@@ -29,6 +29,7 @@
 | 9 | **自己的 BC7 解码器**（`unity/bc7.rs`）：一个 16 bytes 的块装进一个 `u128`，每个栏位是一次移位加遮罩；原本每次取位元（**每个 texel 还要取两次索引**）都走 `getbits_raw` 的 `copy_from_slice`，等于每块约 50 次 memcpy 呼叫。表格与插值都是 BPTC 规格的（照 `texture2ddecoder` 0.1.2 的排法转录，MIT OR Apache-2.0）。关闭开关 `OK_SLOW_BC7=1` | 本轮 | **确定性指标：`banded/decoder bc7` 545 → 169 ms（1 执行绪、C006，−69%，3.2 倍）**。wall（`--sequence`＋`OK_BENCH_PREWARM=concurrent`，交错 n=10～12 取中位数）：**8 执行绪 C006 0.940 → 0.900 s（−4.3%）、C049 1.515 → 1.515 s（0%）**；**2 执行绪（低核机，使用者的目标机）C006 1.365 → 1.225 s（−10.3%）、C049 1.920 → 1.860 s（−3.1%），区间不重叠**。同时段量到的今日上限（`OK_SKIP_BC=1`，8 执行绪）是 −0.225 s／−0.120 s，所以 8 执行绪下只拿到上限的约两成 —— 这条路在 8 执行绪时不是 ALU 受限（见第二节的窗口饱和），**核心少的机器才是它真正赚钱的地方** |
 | 10 | **`head_detail meshes` 拆成三段：挑件（串行）→ 贴图与 rig（并行）→ 眼线阴影与 emit（串行）**。`view_memo` 的命中仍然在开卡自己那条执行绪上拿、算完也在那里存（它的 `IN_VIEW` 是 thread-local，放到 worker 上会静静地不再 memo，让同一套服装的后续衣着状态每次重付贴图）；只有 miss 才发出去，连「算的时候遇到 gap 就不存」那条规则也照旧（worker 回报自己的 `gaps_on_thread`）。关闭开关 `OK_SERIAL_HEAD_DETAIL=1` | 本轮 | **8 执行绪 C006 0.880 → 0.850 s（−3.4%，n=10 交错）**，同一轮量到的上限（`OK_SKIP_HDET_TEX=1`，整段贴图不做）是 0.820 s，**所以它吃到上限的一半**（14 个 mesh 的成本不均，最贵的那个撑着 Amdahl）。2 执行绪 1.200 → 1.180 s（−1.7%）。**重开没有变慢**（同一行程开三次：0.875/0.170/0.080 → 0.850/0.160/0.080），memo 照旧 |
 | 5 | 身体贴图合成链单次解码／编码，不再每步 PNG 往返 | `ac498d042` | `compose_body_texture` C001 214.4 → 181.5 ms（−15%）、klara 91.3 → 69.3 ms（−24%） |
+| 13 | **身体 normal map 的转换提早一个阶段开始**。它本来在 `compose_body_texture` 之后才 spawn，用后面的「遮罩＋MaterialEditor」那一段掩护；但**那一段会随执行绪变多而缩短，转换不会**，所以 8 执行绪下主执行绪在 join 上干等：`body normal convert` 在 8 执行绪是 232 ms、1 执行绪只有 9 ms。来源（卡的 ME normal，否则身体自己的）在上面那个 draw material 就定了，中间 `compose_body_texture` 与 `add_draw_liquid_textures` 都不碰 `normal_map_png`（查过），而 join 处原有的 `normal_now == normal_source` 守卫照旧决定要不要同步重转。关闭开关 `OK_LATE_BODY_NORMAL=1` | 本轮 | **输出位元组逐一相同**（42 份 `--fresh-dump`，同一颗执行档只差那个开关）。`body normal convert` 六张卡 244 → 183 ms（量这一笔时机器被别组占着 25～40%）。wall ABBA 交错 12 对：**配对差中位数 −0.30 s／六张卡 ≈ −50 ms 每张（−4.0%，9/12 同向）**，和「掩掉 39 ms／张的等待」同一个量级。机器闲着时量到的是 −1.1%（3/6）：**没有空闲核心时提早开工买不到东西**，所以这一笔赚的是别组在跑／核心不够的时候 |
 | 12 | **normal map 的两轮 PNG 往返合成一轮**（`normal_map_stored_png`）。专案存下来的每一张 normal map 都先走 `convert_runtime_normal_map_rows`（解码、翻列＋写 R=255＋选择性 sRGB→linear、编码），紧接着走 `linear_texture_to_srgb_png`（再解码、linear→sRGB、再编码）；八个呼叫点全都是这样写的。两段都是对同一个缓冲区逐像素 u8→u8（加一次翻列，只搬动列），中间那张 PNG 是无损 RGBA8，所以合成一轮**不可能改变任何一个位元**。关闭开关 `OK_SLOW_NORMAL_SRGB=1`（走回两轮的写法） | 本轮 | **输出位元组逐一相同**（42 份 `--fresh-dump`，两个边是同一颗执行档、只差那个开关，全部 IDENTICAL）。计数（同一颗执行档、同一时段，两个边各一轮 `OK_PROFILE`）：`encode_png` **558 → 539 次（1501 → 1238 ms）**、normal 的 decode 与 encode 各少 24 次、`convert_runtime_normal_map_rows` 被问 **111 → 65 次**、真的算的 66 → 42 次。wall 交错 8 轮：**8 执行绪中位数 6.442 → 6.124 s（−4.9%，平均 −3.2%，6/8 同向）**；**2 执行绪量不出来**（0.0%、3/6，其中两轮他人占用 41% 与 54%） |
 | 11 | **衣服 create 贴图不再为了翻两次而绕一圈 PNG**。GPU 烘焙读回来的列序**本来就是 Unity `Graphics.Blit` 之后的那个序**，而程式码先把原始像素翻回「来源序」、编码成 PNG，之后 `finalize_clothes_texture` 再把每个 mesh 的那张 PNG 解码、翻回去、重新编码。改成 `clothes_gpu::bake_rows(…, source_order=false)` 直接交出 GPU 的列序，`bake_clothes_create_textures` 保证三个槽**一律是 Blit 列序**（CPU 回退与直通那两条分支在烘焙时各翻一次，成本和以前一样，而且是每槽一次而不是每 mesh 一次），`apply_clothes_create_textures` 回报它写过哪些 mesh，finalize 跳过它们。关闭开关 `OK_SLOW_CLOTH_FLIP=1` | 本轮 | **输出位元组逐一相同**（六张基准卡的每一套服装，42 份 `--fresh-dump` session 全部 IDENTICAL），所以这是纯粹少做工作。`clothes finalize` 六张卡加总 **500 → 345 ms（−31%，剩下的是非烘焙来源贴图那约 15 次翻转）**；wall 交错各 4 轮：**8 执行绪 6.863 → 6.598 s（−3.9%，4 轮中 3 轮同向）、2 执行绪 10.781 → 10.273 s（−4.7%，4/4 同向）** —— **低核机赚得多，和使用者的目标机同向** |
 
@@ -222,6 +223,14 @@ OK 卡不读 mods 树，所以改动 1 对它几乎无效，它的收益来自�
 `OK_SHRINK_BASE=<上限>`（底图上限，量「把底图缩小」的上限用，见第四节第一条）、`OK_SLOW_MIPS=1`（UE 侧）、
 `OK_CLOTH_NOFLIP=1`（衣服贴图上下颠倒；改动 11 的上限是用它量的）。
 真正的关闭开关里另有 `OK_SLOW_CLOTH_FLIP=1`（改动 11 走回旧路，**输出位元组相同**）与 `OK_SERIAL_HEAD_DETAIL=1`。
+11-27 另加：`OK_SLOW_NORMAL_SRGB=1`（改动 12）、`OK_LATE_BODY_NORMAL=1`（改动 13），两条都是输出位元组相同的退路；
+量测用的 `OK_NOTRANSFORM=1`（**输出是错的**，而且它量的不是上限，见 §十八之二）。
+
+**交错 A/B 的两个边要轮流先跑（ABBA）。** 本文件前面说「交错让背景负载平均打在两个边上」，那只在
+**两个边的顺序也轮流**时成立：固定成「A 先、B 后」时，任何和量测回圈同步的负载（别人的工具一张卡一张卡
+地跑，就是这样）会系统性地打在同一个边上。改动 13 固定顺序量到 **−9.8%（9/11 同向）**，同一台机器、
+同一个负载、改成每轮轮流先跑之后是 **−4.0%（9/12）**，而后者才和机制的量级吻合（掩掉 39 ms／张的等待）。
+**配对差的中位数比「两个边各取中位数再相减」可靠**：后者会被单一个被污染的轮次拉走。
 
 ## 四、还没做的
 
@@ -1883,5 +1892,40 @@ decode＋encode 合计约 1.3 s 跨执行绪，8 执行绪下约 160 ms 墙钟�
 | 开关 | 做什么 |
 |---|---|
 | `OK_NOTRANSFORM=1` | 三支朝向／法线转换都原样回传（**输出是错的**）。答的是「这条链连带的下游工作」，不是改动的上限 |
+| `OK_LATE_BODY_NORMAL=1` | 身体 normal map 的转换回到 `compose_body_texture` 之后才 spawn（改动 13 的旧路，输出位元组相同） |
 | `OK_SLOW_NORMAL_SRGB=1` | normal map 走回「convert 一轮、sRGB 再一轮」的旧写法，用来比两边的输出 |
-| `OK_PROFILE=1` 新增的 spot | `normal convert: decode/rows/encode`、`normal+srgb: decode/rows/encode`、`blit flip: decode/rows/encode`、`transform: key`、`transform: lookup` |
+| `OK_PROFILE=1` 新增的 spot | `normal convert: decode/rows/encode`、`normal+srgb: decode/rows/encode`、`blit flip: decode/rows/encode`、`transform: key`、`transform: lookup`、`rig: skin_mesh`、`rig: remap_part_to_body` |
+
+### 五、这一轮重求的地图：整颗开卡从 1 到 8 执行绪只拿到 2.15 倍
+
+六张基准卡、同一颗执行档、`OK_THREADS` 8 与 1 各一轮。**阶段的 ms 是那一段自己的墙钟**（不是跨执行绪
+加总），所以「1 执行绪 ÷ 8 执行绪」就是这一段实拿的并行度；比值接近 1 的那几段，才是 8 执行绪下的瓶颈。
+
+| 阶段（六张卡加总） | 8 执行绪 | 1 执行绪 | 实拿并行度 |
+|---|---:|---:|---:|
+| `extract_session TOTAL` | 6616 | 14246 | **2.15** |
+| `clothes+hair+write` | 4934 | 10782 | 2.19 |
+| `clothes`（九个种类的循环） | 987 | 1243 | **1.26** |
+| `deferred meshes` | 856 | 1394 | 1.63 |
+| `compose_body_texture` | 592 | 2585 | 4.37 |
+| `load_base_bundles` | 583 | 1612 | 2.77 |
+| `head_detail meshes` | 464 | 526 | **1.13** |
+| `batch: transform (par)` | 452 | 856 | 1.89 |
+| `clothes finalize` | 376 | 342 | **0.91** |
+| `body masks+ME` | 302 | 1554 | 5.14 |
+| `body normal convert` | 232 | 9 | **0.04**（纯 join 等待，改动 13） |
+| `batch: emit (serial)` | 162 | 165 | 1.02 |
+
+读法与注意：
+
+- **`clothes+hair+write` 一个人占掉 `extract_card_outfit` 的 84%**，而它里面并行度最差的是
+  **九个种类的那个循环（1.26）**与 `head_detail meshes`（1.13）。要再往下走，这两个是形状最对的。
+- 比值**远大于 1** 的那几段（`compose_body_texture` 4.37、`body masks+ME` 5.14）不是「并行得特别好」，
+  而是**外层段落里面包着别的执行绪在做的工作**：1 执行绪时那些工作算在这一段里，8 执行绪时算在别人身上。
+  别拿这种比值当「这段已经优化完了」。
+- `rig: skin_mesh` 是另一种形状：它是叶节点，但 **8 执行绪 1228 ms、1 执行绪 302 ms**（CPU 多四倍），
+  也就是八条执行绪互相抢（大块配置／页错误）。不过它的墙钟份额只有约 154 ms，**抢资源全消掉也只值
+  1.4%**，所以量过就放下，别被「四倍」吓到。
+- `remap_part_to_body` 里的 `Skeleton::index_of` 是对名字表的线性扫描、还逐一 `eq_ignore_ascii_case`，
+  每根部件骨骼问一次、第二趟再问一次，看起来像 O(n·m) 的教科书错误 —— **量出来整轮只有 2 ms**。
+  先量再改，这条省掉了一次无用的重构。

@@ -115,7 +115,7 @@ pub(crate) fn skin_mesh(mesh: &mut ExtractedMesh, skel: &crate::pose::Skeleton) 
 pub(crate) fn skin_mesh_geometry(mesh:&mut ExtractedMesh,skel:&crate::pose::Skeleton)->bool {
     skin_mesh_impl(mesh,skel,false)
 }
-pub(crate) fn skin_mesh_impl(mesh:&mut ExtractedMesh,skel:&crate::pose::Skeleton,emit_obj:bool)->bool {
+pub(crate) fn skin_mesh_impl(mesh:&mut ExtractedMesh,skel:&crate::pose::Skeleton,emit_obj:bool)->bool {let _spot=crate::profile::spot("rig: skin_mesh");
     let ln = mesh.name.to_ascii_lowercase();
     // Unity skins every renderer with its authored weights. Classifying by
     // asset name made mod hair such as `35_mesh` take the old repair/prune/

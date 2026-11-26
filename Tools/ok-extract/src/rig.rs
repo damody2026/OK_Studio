@@ -504,7 +504,7 @@ pub(crate) fn remap_part_to_body(
     mesh: &mut ExtractedMesh,
     sk: &crate::pose::Skeleton,
     ps: &crate::pose::Skeleton,
-) {
+) {let _spot = crate::profile::spot("rig: remap_part_to_body");
     // A part bone that is not itself in the target skeleton (e.g. the iris mesh
     // has only `cf_J_hitomi_tx_L`, a child of `cf_J_Eye_rz_L`) resolves to its
     // nearest ancestor that is. At rest those coincide, so the part is placed

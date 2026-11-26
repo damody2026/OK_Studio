@@ -632,6 +632,28 @@ pub(crate) fn extract_session_from_info(
         }
         profile_tick("skin+rig body", t_skin);
         check_preempted()?; // a background warm gives way to the card the user opens
+        // The body's normal map converts on another thread while `compose_body_texture` and the masks/MaterialEditor
+        // work below run: the card's MaterialEditor normal map when it has one (it replaces the body's below), else
+        // the body's own. `mesh.normal_map_png` is final from the draw material above, and nothing between here and
+        // the join touches it (checked 2026-11-27); whatever the body ends up with and was not converted here
+        // converts as before, so the join's `normal_now == normal_source` guard still decides.
+        //
+        // It used to start after `compose_body_texture`, and then the main thread waited 39 ms per card for it
+        // (`body normal convert` was 232 ms at 8 threads against 9 ms at 1: the conversion is simply longer than the
+        // masks stage it was hiding behind, and the masks stage shrinks with more threads while it does not).
+        // `OK_LATE_BODY_NORMAL=1` starts it at the old place instead, so one binary can run both arms.
+        let start_normal_job = |mesh: &ExtractedMesh| {
+            let source = parsed_card.as_ref()
+                .and_then(|card| me_texture(Some(&card.me_tex), outfit, "body", None, mesh, "normalmap").map(|png| png.to_vec()))
+                .or_else(|| mesh.normal_map_png.clone());
+            let job = source.clone().map(|png| {
+                let pack = crate::oklib::current_pack_scope();
+                std::thread::spawn(move || { let _pack = crate::oklib::enter_pack_scope(pack); convert_runtime_normal_map(png) })
+            });
+            (source, job)
+        };
+        let start_late = std::env::var_os("OK_LATE_BODY_NORMAL").is_some();
+        let (mut normal_source, mut normal_job) = if start_late { (None, None) } else { start_normal_job(mesh) };
         let t_body_tex = Instant::now();
         compose_body_texture(
             mesh,
@@ -684,16 +706,7 @@ pub(crate) fn extract_session_from_info(
         // material. Keep it separate from MainTex: main_skin samples t0 at
         // the body's UV and clips min(max(r,1-alpha_a),max(g,1-alpha_b)).
         t_mark = Instant::now();
-        // The body's normal map converts on another thread while the masks and MaterialEditor run below: the card's
-        // MaterialEditor normal map when it has one (it replaces the body's below), else the body's own. Whatever the
-        // body ends up with and was not converted here converts as before.
-        let normal_source = parsed_card.as_ref()
-            .and_then(|card| me_texture(Some(&card.me_tex), outfit, "body", None, mesh, "normalmap").map(|png| png.to_vec()))
-            .or_else(|| mesh.normal_map_png.clone());
-        let normal_job = normal_source.clone().map(|png| {
-            let pack = crate::oklib::current_pack_scope();
-            std::thread::spawn(move || { let _pack = crate::oklib::enter_pack_scope(pack); convert_runtime_normal_map(png) })
-        });
+        if start_late { let (s, j) = start_normal_job(mesh); normal_source = s; normal_job = j; }
         let mut body_blend = "opaque";
         if let Some(card) = parsed_card.as_ref() {
             mesh.alpha_mask_png = over_body_mask_png(game_root, card, &vanilla, &mod_catalog, &guid_index, outfit)
