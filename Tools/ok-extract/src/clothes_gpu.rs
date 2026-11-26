@@ -120,14 +120,24 @@ fn quality_unity(bytes:Vec<u8>)->Option<u32> {
 }
 
 pub(crate) fn bake(shader:&[u8],textures:&[Texture;5],constants:&[[f32;4];16],quality:u32)->Result<Vec<u8>,String> {
+    bake_rows(shader,textures,constants,quality,true)
+}
+/// `source_order`: the readback flipped back to the row order of the authored textures (what a reader of a single
+/// baked texture expects). `false` hands back **the rows as the GPU wrote them**, which is already the order a
+/// Unity `Graphics.Blit` assignment ends up in — so the clothes create path takes this and skips
+/// `flip_runtime_blit_v` afterwards, where the flip used to cost a PNG decode and encode per garment mesh
+/// (34 of the ~49 flips in a six-card cold open; the whole flip pass is worth −10.2% at 8 threads, 2026-11-27,
+/// Docs/CARD_OPEN_PERF_20261117.md 第四节). The two orders are the same pixels, so both are correct output;
+/// what makes this safe is that nobody re-flips the one they asked for.
+pub(crate) fn bake_rows(shader:&[u8],textures:&[Texture;5],constants:&[[f32;4];16],quality:u32,source_order:bool)->Result<Vec<u8>,String> {
     let described:Vec<Vec<u8>>=textures.iter().map(texture_key).collect();
-    let numbers=bincode::serialize(&(constants.map(|c|c.map(f32::to_bits)),quality)).unwrap_or_default();
+    let numbers=bincode::serialize(&(constants.map(|c|c.map(f32::to_bits)),quality,source_order)).unwrap_or_default();
     let mut inputs:Vec<&[u8]>=vec![shader,&numbers];
     for (d,t) in described.iter().zip(textures) {inputs.push(d);inputs.push(&t.data);}
-    gpu_memo(gpu_key("bake",&inputs),||bake_now(shader,textures,constants,quality))
+    gpu_memo(gpu_key("bake",&inputs),||bake_now(shader,textures,constants,quality,source_order))
 }
-fn bake_now(shader:&[u8],textures:&[Texture;5],constants:&[[f32;4];16],quality:u32)->Result<Vec<u8>,String> {
-    #[cfg(not(windows))] {let _=(shader,textures,constants,quality);return Err("native clothes GPU unavailable on this platform".into());}
+fn bake_now(shader:&[u8],textures:&[Texture;5],constants:&[[f32;4];16],quality:u32,source_order:bool)->Result<Vec<u8>,String> {
+    #[cfg(not(windows))] {let _=(shader,textures,constants,quality,source_order);return Err("native clothes GPU unavailable on this platform".into());}
     #[cfg(windows)] {
         let width=textures[4].width;let height=textures[4].height;
         let size=(width as usize).checked_mul(height as usize).and_then(|n|n.checked_mul(4)).ok_or("image overflow")?;
@@ -140,7 +150,7 @@ fn bake_now(shader:&[u8],textures:&[Texture;5],constants:&[[f32;4];16],quality:u
         let mut image=image::RgbaImage::from_raw(width,height,output).ok_or("invalid GPU readback")?;
         // The public bake returns source row order; the shared runtime Blit
         // conversion performs the final flip once when assigning the RT.
-        image::imageops::flip_vertical_in_place(&mut image);
+        if source_order {image::imageops::flip_vertical_in_place(&mut image);}
         crate::encode_png(&image).ok_or("PNG encoding failed".into())
     }
 }

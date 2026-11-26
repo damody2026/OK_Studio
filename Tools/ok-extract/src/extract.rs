@@ -2017,10 +2017,10 @@ pub(crate) fn extract_session_from_info(
             profile_tick("clothes bake create", t_part);
             check_preempted()?; // a background warm gives way to the card the user opens
             let t_part = Instant::now();
-            apply_clothes_create_textures(&mut meshes, cmp.as_ref(), &baked);
+            let baked_meshes = apply_clothes_create_textures(&mut meshes, cmp.as_ref(), &baked);
             profile_tick("clothes apply create", t_part);
             let t_part = Instant::now();
-            finalize_clothes_texture(&mut meshes);
+            finalize_clothes_texture(&mut meshes, &baked_meshes);
             profile_tick("clothes finalize", t_part);
             let t_part = Instant::now();
             apply_clothes_emblems(game_root, &vanilla, &mod_catalog, card, kind, &mut meshes, &head_texs, &body_texs);
@@ -2198,8 +2198,8 @@ pub(crate) fn extract_session_from_info(
                 });
                 let (baked, used_mask) = bake_clothes_create_memo(game_root, card, outfit, &format!("sub{kind}"), zip.as_deref(),
                     &entry, cols, &pats, &head_texs, &body_texs);
-                apply_clothes_create_textures(&mut meshes, cmp.as_ref(), &baked);
-                finalize_clothes_texture(&mut meshes);
+                let baked_meshes = apply_clothes_create_textures(&mut meshes, cmp.as_ref(), &baked);
+                finalize_clothes_texture(&mut meshes, &baked_meshes);
                 #[cfg(test)]
                 if let Ok(folder)=std::env::var("OK_AUDIT_SUBPART_OUTPUT") {
                     let folder=PathBuf::from(folder);std::fs::create_dir_all(&folder).unwrap();

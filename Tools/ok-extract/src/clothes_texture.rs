@@ -50,11 +50,21 @@ pub(crate) fn named_texture_gpu(game:&Path,entry:&ListEntry,ab:&str,name:&str)->
 }
 
 pub(crate) fn clothes_gpu_bake(game:&Path,entry:&ListEntry,main_key:&str,mask_key:&str,colors:[[f32;4];4],patterns:&[ClothesPatternSrc])->Result<Vec<u8>,String> {
+    clothes_gpu_bake_rows(game,entry,main_key,mask_key,colors,patterns,true)
+}
+
+/// `source_order=false`: the bake's rows as the GPU wrote them, which is where `flip_runtime_blit_v` would have
+/// taken them anyway (`clothes_gpu::bake_rows`). The caller must then not flip it again.
+pub(crate) fn clothes_gpu_bake_rows(game:&Path,entry:&ListEntry,main_key:&str,mask_key:&str,colors:[[f32;4];4],patterns:&[ClothesPatternSrc],source_order:bool)->Result<Vec<u8>,String> {
     let quality=clothes_gpu::quality(game).ok_or("installed quality profile unresolved")?;
-    clothes_gpu_bake_with_quality(game,entry,main_key,mask_key,colors,patterns,quality)
+    clothes_gpu_bake_with_quality_rows(game,entry,main_key,mask_key,colors,patterns,quality,source_order)
 }
 
 pub(crate) fn clothes_gpu_bake_with_quality(game:&Path,entry:&ListEntry,main_key:&str,mask_key:&str,colors:[[f32;4];4],patterns:&[ClothesPatternSrc],quality:u32)->Result<Vec<u8>,String> {
+    clothes_gpu_bake_with_quality_rows(game,entry,main_key,mask_key,colors,patterns,quality,true)
+}
+
+pub(crate) fn clothes_gpu_bake_with_quality_rows(game:&Path,entry:&ListEntry,main_key:&str,mask_key:&str,colors:[[f32;4];4],patterns:&[ClothesPatternSrc],quality:u32,source_order:bool)->Result<Vec<u8>,String> {
     let texture=|key:&str|named_texture_gpu(game,entry,&clothes_tex_ab(entry,clothes_ab_key_for(key)),&entry.info(key)).ok_or_else(||format!("authored GPU texture unresolved: {key}"));
     let t0=Instant::now();let main=texture(main_key)?;let mask=texture(mask_key)?;profile_tick("gpu bake: textures",t0);let t0=Instant::now();
     let pat=|i:usize|match patterns.get(i) {Some(p) if p.png.is_some()=>p.gpu.clone().ok_or_else(||format!("authored GPU pattern unresolved: {i}")),_=>Ok(clothes_gpu::Texture::white())};
@@ -71,7 +81,7 @@ pub(crate) fn clothes_gpu_bake_with_quality(game:&Path,entry:&ListEntry,main_key
         for k in 0..3 {cb[start+2][k]=srgb_channel_to_linear(cb[start+2][k]);cb[start+3][k]=srgb_channel_to_linear(cb[start+3][k]);}
     }
     if !crate::okstrict::assembling() { return crate::unity::solid_png([1.0;4],1,1).ok_or_else(||"solid png".into()); }
-    let r=clothes_gpu::bake(&shader,&textures,&cb,quality);profile_tick("gpu bake: bake",t0);r
+    let r=clothes_gpu::bake_rows(&shader,&textures,&cb,quality,source_order);profile_tick("gpu bake: bake",t0);r
 }
 
 pub(crate) fn clothes_mask_sampling(game:&Path,entry:&ListEntry,key:&str)->crate::unity::TextureSampling {
@@ -403,13 +413,27 @@ pub(crate) fn apply_clothes_color_mask_sampled(
 pub(crate) fn flip_runtime_blit_v(png: Vec<u8>) -> Vec<u8> {let _spot=crate::profile::spot("flip_runtime_blit_v");
     // The same texture comes again in every garment state of an outfit, other outfits and other cards (a decode and an
     // encode each, ~10–40 ms for a 1–2K texture).
+    FLIPS.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     png_transform_cache::transform("runtime_blit_v1", &png, &[], || crate::teximg::load_from_memory(&png).ok()
         .and_then(|img| {
+            FLIPS.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            FLIPS.2.fetch_add(png.len() as u64, std::sync::atomic::Ordering::Relaxed);
             let mut im = img.to_rgba8();
             image::imageops::flip_vertical_in_place(&mut im);
             encode_png(&im)
         }))
         .unwrap_or(png)
+}
+
+/// (asked, actually decoded+encoded, source bytes of those) for `flip_runtime_blit_v`, for `OK_FLIPDIAG=1`.
+/// Turning the flip off entirely (`OK_CLOTH_NOFLIP=1`, upside-down garments) is worth **−10.3%** of a six-card cold
+/// open at 8 threads (2026-11-27), so the question these counters answer is which half of it is reachable: the same
+/// bytes asked for more than once, or one decode+encode per baked texture that the bake could have avoided.
+static FLIPS: (std::sync::atomic::AtomicUsize, std::sync::atomic::AtomicUsize, std::sync::atomic::AtomicU64) =
+    (std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicU64::new(0));
+pub(crate) fn flip_counts() -> (usize, usize, u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (FLIPS.0.load(Relaxed), FLIPS.1.load(Relaxed), FLIPS.2.load(Relaxed))
 }
 
 /// MaterialEditor's embedded normal_convert shader, Windows PS 4.0:
@@ -534,17 +558,32 @@ pub(crate) fn material_has_rim_property(mat: &crate::unity::MeshMaterial) -> boo
 /// `cf_m_clothesN_create`; Unity's blit writes it vertically flipped relative
 /// to the source `MainTex`, and the renderer samples the RT with the mesh UV.
 /// Our CPU bake has the source orientation, so flip V to match the game.
-pub(crate) fn finalize_clothes_texture(meshes: &mut [ExtractedMesh]) {
+/// `already_blit_order`: the meshes `apply_clothes_create_textures` just handed a baked create texture, which comes
+/// in blit row order already (`bake_clothes_create_textures`) — flipping those would undo the bake. An empty slice
+/// means "none of them", for the callers that assign no baked texture.
+pub(crate) fn finalize_clothes_texture(meshes: &mut [ExtractedMesh], already_blit_order: &[bool]) {
     if std::env::var("OK_CLOTH_NOFLIP").is_ok() {
         return;
     }
     // Each mesh's own texture (decode, flip, encode): all at once.
     use rayon::prelude::*;
-    crate::session::native_parallel_work(|| meshes.par_iter_mut().for_each(|m| {
+    let before = flip_counts();
+    crate::session::native_parallel_work(|| meshes.par_iter_mut().enumerate().for_each(|(index, m)| {
+        if already_blit_order.get(index).copied().unwrap_or(false) { return; }
         if let Some(png) = m.texture_png.take() {
             m.texture_png = Some(flip_runtime_blit_v(png));
         }
     }));
+    if std::env::var_os("OK_FLIPDIAG").is_some() {
+        let now = flip_counts();
+        eprintln!("ok-extract: clothes flip meshes={} asked={} computed={} source={:.1} MiB baked_assigned={}",
+            meshes.len(), now.0 - before.0, now.1 - before.1, (now.2 - before.2) as f64 / 1048576.0,
+            crate::catalog_textures::BAKED_ASSIGNED.load(std::sync::atomic::Ordering::Relaxed));
+        let b = &crate::catalog_textures::BAKE_BRANCH;
+        eprintln!("ok-extract: clothes bake branches gpu={} cpu={} passthrough={}",
+            b.0.load(std::sync::atomic::Ordering::Relaxed), b.1.load(std::sync::atomic::Ordering::Relaxed),
+            b.2.load(std::sync::atomic::Ordering::Relaxed));
+    }
 }
 
 /// Load the three colour channels' pattern textures (cat 430) for a clothes part.

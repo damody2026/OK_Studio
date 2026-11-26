@@ -135,6 +135,13 @@ pub(crate) const CLOTHES_CREATE_KEYS: [(&str, &str); 3] = [
 
 /// Bake the 3 create RTs (`CreateClothesTexture` i=0..2). Slot 0 is required
 /// by the game; 1/2 exist only when `MainTex02`/`MainTex03` are set.
+///
+/// **Every slot comes back in Unity `Graphics.Blit` row order**, which is the order the garment's texture ends up
+/// in once the RT is assigned — so a mesh handed one of these must NOT go through `flip_runtime_blit_v` again
+/// (`apply_clothes_create_textures` reports which meshes those are, and `finalize_clothes_texture` skips them).
+/// Before 2026-11-27 each slot came back in source order and the flip happened once per mesh, costing a PNG decode
+/// and encode each — and for the GPU bake, which is the only branch taken in practice, that was flipping back a
+/// readback the GPU had already written in blit order (第四节 of Docs/CARD_OPEN_PERF_20261117.md).
 pub(crate) fn bake_clothes_create_textures(
     game_root: &Path,
     entry: &ListEntry,
@@ -158,12 +165,21 @@ pub(crate) fn bake_clothes_create_textures(
             profile_tick("bake: list pngs", t0);
             let sampling=clothes_mask_sampling(game_root,entry,mc);
             let main_srgb=clothes_mask_sampling(game_root,entry,mt).srgb;
-            match clothes_gpu_bake(game_root,entry,mt,mc,cols,pats) {
-                Ok(png)=>{eprintln!("ok-extract: native clothes GPU bake key={mt} adapter={}",clothes_gpu::identity());png},
-                Err(error)=>{eprintln!("ok-extract: clothes CPU fallback key={mt}: {error}");apply_clothes_color_mask_sampled(&main,&mask,cols,pats,sampling,Some(main_srgb)).unwrap_or(main)}
+            // Blit row order, like every other slot this function returns (see the doc comment): the GPU bake hands
+            // back its own rows and skips a flip of the raw readback, instead of flipping it here only for
+            // `finalize_clothes_texture` to flip it back through a PNG decode and encode.
+            let blit = blit_order_bake();
+            match crate::clothes_texture::clothes_gpu_bake_rows(game_root,entry,mt,mc,cols,pats,!blit) {
+                Ok(png)=>{eprintln!("ok-extract: native clothes GPU bake key={mt} adapter={}",clothes_gpu::identity());
+                    BAKE_BRANCH.0.fetch_add(1,std::sync::atomic::Ordering::Relaxed);png},
+                Err(error)=>{eprintln!("ok-extract: clothes CPU fallback key={mt}: {error}");
+                    BAKE_BRANCH.1.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+                    let cpu=apply_clothes_color_mask_sampled(&main,&mask,cols,pats,sampling,Some(main_srgb)).unwrap_or(main);
+                    if blit {crate::clothes_texture::flip_runtime_blit_v(cpu)} else {cpu}}
             }
         } else {
-            main
+            BAKE_BRANCH.2.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+            if blit_order_bake() {crate::clothes_texture::flip_runtime_blit_v(main)} else {main}
         };
         baked[i] = Some(tex);
     }
@@ -255,8 +271,8 @@ pub(crate) fn preview_list_item(game_root: &Path, entry: &ListEntry, prefab: &st
     let zip = entry.extra.get("__zip").map(PathBuf::from);
     let map = accessory_bundle_bytes(game_root, zip.as_deref(), entry).and_then(|b| crate::unity::clothes_renderer_map(&b, prefab));
     let (baked, _) = bake_clothes_create_textures(game_root, entry, cols, &[], &[], &[]);
-    apply_clothes_create_textures(meshes, map.as_ref(), &baked);
-    finalize_clothes_texture(meshes);
+    let baked_meshes = apply_clothes_create_textures(meshes, map.as_ref(), &baked);
+    finalize_clothes_texture(meshes, &baked_meshes);
 }
 
 /// Session parts of one list item's meshes through the card pipeline's own finishing (`push_meshes`)
@@ -335,14 +351,33 @@ pub(crate) fn studio_item_preview_normalizes_main_and_mask_rows_once() {
     }
 }
 
+/// False with `OK_SLOW_CLOTH_FLIP=1`: the create textures come back in source row order and
+/// `finalize_clothes_texture` flips each garment mesh's own PNG, as before 2026-11-27. Same pixels either way
+/// (verified byte for byte: 42 `--fresh-dump` sessions, every outfit of the six baseline cards, IDENTICAL), so this
+/// is the A/B switch for the gain and the way back if a garment ever comes out upside down.
+fn blit_order_bake() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("OK_SLOW_CLOTH_FLIP").is_none())
+}
+
+/// How many garment meshes were handed a texture the clothes bake produced (see the counter's use below).
+pub(crate) static BAKED_ASSIGNED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// (GPU bake, CPU fallback, source texture passed through) in `bake_clothes_create_textures`, for `OK_FLIPDIAG=1`.
+/// Only the first two have raw pixels of their own, so only they can take the blit flip for free.
+pub(crate) static BAKE_BRANCH: (std::sync::atomic::AtomicUsize, std::sync::atomic::AtomicUsize, std::sync::atomic::AtomicUsize) =
+    (std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0));
+
+/// Returns, per mesh, whether it was handed one of the baked create textures — those are already in blit row order
+/// (see `bake_clothes_create_textures`), so `finalize_clothes_texture` must leave them alone.
 pub(crate) fn apply_clothes_create_textures(
     meshes: &mut [ExtractedMesh],
     map: Option<&crate::unity::ClothesRendererMap>,
     baked: &[Option<Vec<u8>>; 3],
-) {
-    let Some(map)=map else{return;};
-    if baked[0].is_none(){return;}
-    for m in meshes.iter_mut() {
+) -> Vec<bool> {
+    let mut written = vec![false; meshes.len()];
+    let Some(map)=map else{return written};
+    if baked[0].is_none(){return written}
+    for (index, m) in meshes.iter_mut().enumerate() {
         // `.material` in `ChaControl.ChangeCustomClothes` writes only the
         // renderer's first material. Other submeshes retain their own maps.
         if m.submesh_index != 0 { continue; }
@@ -355,10 +390,16 @@ pub(crate) fn apply_clothes_create_textures(
                 _=>map.accessory.contains(id),
             });
             if selected {if let Some(tex)=baked[slot].as_ref() {
+                // OK_FLIPDIAG=1: how many of the flips in `finalize_clothes_texture` were on a texture the bake
+                // produced (and so could carry the blit order for free) rather than on a source texture from the
+                // bundle. 2026-11-27, Docs/CARD_OPEN_PERF_20261117.md 第四节.
+                BAKED_ASSIGNED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 m.texture_png=Some(tex.clone());mark_runtime_main_texture(m);
+                written[index]=blit_order_bake();
             }}
         }
     }
+    written
 }
 
 /// KCOX ChangeCustomClothes postfix runs after the game's create/emblem writes,
