@@ -533,3 +533,26 @@ archive。測試 `modsindex::migration_resolution_tests::migrate_all_places_a_le
 所以不是「多錄了垃圾」也不是「掉了東西」，是**同一批槽改由 Sideloader 指定的那個 archive 供應**。
 這是這一輪唯一一個大面積改變轉換結果的修正，已先報協調者；**沒有**據此重建既有卡庫（`CrowdAPNG` 等舊卡原封不動，
 它們是重播，不走索引）。要重建的話得先目視抽查幾張（`co_bra_00`、`kks.trial.clothes` 這類 backport id 的卡）。
+#### 目視抽查：7 張卡、修正前後各拍正／側／背，沒有一張換錯部件（2026-11-27）
+
+挑兩類卡各拍一輪：**內容變最多的 4 張**（card1～card4，每張多 6.3～6.5 MB）與**答案裡真的用到 backport id 的 3 張**
+（card5～card7，`co_bra_00`／`kks.trial.clothes`）。用讀卡器 MCP 開同一張卡的修正前（`okcards_fix195`）與修正後
+（`okcards_migrate`）版本，各拍正／側／背三張，再用 `image_diff` 逐張比。
+
+| 卡 | 來源 | 正面差異 |
+|---|---|---|
+| card1 `Koikatu_F_20260516194735116_Gilberta_shibal.png` | 變動最大 | 只有眼睛那一格（118 px） |
+| card2 `Koikatu_F_20260521235111776_Denia_shibal.png` | 變動最大 | **0 px** |
+| card3 `Koikatu_F_20260521235111779_Denia (Transformed)_shibal.png` | 變動最大 | **0 px** |
+| card4 `Koikatu_F_20260507225545233_Klukai_shibal.png` | 變動最大 | **0 px** |
+| card5 `Fatestay night 伊莉雅斯菲尔·冯·爱因兹贝伦.png` | 用 backport id | **0 px** |
+| card6 `Alice_keiyuu.png` | 用 backport id | **0 px** |
+| card7 `KK_007604.png` | 用 backport id | 只有眼睛那一格（689 px） |
+
+兩張有差的都是**眨眼時機**，不是部件：card7 的修正前那張剛好拍在閉眼的瞬間；card1 把**修正前**那張連拍兩次
+（`card1_before_front_r1/r2.png`），兩張自己就不一樣（虹膜高光的有無，畫面尺寸也因為角色外框而不同），
+所以這個差異同一版本內就重現得出來。衣服、胸罩、鞋、配件、頭髮在七張卡的三個視角上都一模一樣。
+
+截圖在 `C:\portable\OpenKoikatsu\Saved\ModCatalog\spotcheck\`（`cardN_before|after_front|side|back.png`、
+`cardN_front_diff.png` 是 `image_diff` 的並排圖，`cards.txt` 是編號對卡名）。**結論：換供應來源之後顯示是對的，
+修正保留。** 仍然沒有據此重建任何卡庫。
