@@ -8051,3 +8051,27 @@ blend `masked` 且 unlit → 配不上任何家族 → `ApplyPartMaterial` 在 `
 
 **下次怎麼避免**：跑任何會**重寫**基礎庫資料檔的 `ok-extract` 命令之前，先確認執行檔比 `Tools/ok-extract/src`
 新（`ls -l` 比日期就夠），不然先建。重建後比一次表清單／列數，不要只看命令有沒有錯。
+
+## 2026-11-27 重建 mods_index.db 變成 schema 2，C 的 UE 建置（schema 1）整個拒絕它
+
+上一條修好之後（用新建的 ok-extract 重建索引，兩張表回來了），讀卡器實測時看到：
+
+```
+OKMODS ...base_v1\mods_index.db is schema 2, this build needs 1: rerun `ok-extract <game> --oklib mods-index ...`
+OKMODS unanswered guids: 46 wanted, library has no index (library index; the tree is never walked on an open)
+```
+
+那張卡（`KK_298455`，outfit 6）的頭髮、襪子、鞋與一堆配件全沒出來，而那些 GUID
+（`ztokki.LongSocks`、`xne_saitoset`、`Lesbianon.shoeretailored`、`yamadamod.accprim`、
+`TedPanda.chokercolletion`、`com.DeathWeasel.AccessoryHairFront`）**在索引裡都查得到**。
+
+**原因**：`modsindex.rs` 的 `SCHEMA` 在 11-25／11-26 從 1 變成 2，但 C 這個 checkout 的 UE Binaries 是
+**11-23** 建的，裡面靜態連結的 Rust 仍要 schema 1。索引寫的是「寫它的那支程式」的版本，讀它的是「UE 裡那支」，
+兩邊各自更新就會對不上。重建前的索引是 11-24 的舊執行檔寫的 schema 1，剛好配得上舊 UE，所以沒人發現；
+我一重建就把平衡打破了，而且這影響整個 checkout，別組在 C 上開卡也會中。
+
+**修正**：重建 UE 目標（`Build.bat OpenKoikatsuEditor Win64 Development`，`MSBUILDDISABLENODEREUSE=1`，
+`may-build` 先問過），讓 UE 端的 Rust 也是 schema 2；同時通知了在 C 上跑讀卡器的 F 組與協調者。
+
+**下次怎麼避免**：重建基礎庫索引不是單純的資料更新，它綁著程式版本。重建後**一定要用 UE 端實際開一張卡**，
+看 log 有沒有 `is schema N, this build needs M`；要改到共用資料格式就連 UE 目標一起建，不要只建 Rust。
