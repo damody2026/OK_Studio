@@ -8142,3 +8142,10 @@ luo_tianyi_2024.png` 從 `OKBREEDGAPS fail` 變 `ok`；十對覆蓋 10/10 `OKHAI
 與 `--no-default-features`、`cargo test --lib`（560 passed，1 failed 是 HEAD 本來就紅的
 `appearance::properties::plugins::tests::known_integer_and_string_fields_are_offered_with_their_type`，與本改動無關）；
 Unreal 兩個目標都重編連結成功。
+
+## 2026-11-27 讀卡器環境光：前兩次解釋都錯，真因是 _ambientshadowG 的 alpha（F 組 f-yvonne）
+- 11-19 先說「門檻 S>1.99」，再說「皮膚 HLSL 寫死、頭髮烤成常數，參數沒接到材質圖」。後者看的是 `KKPreviewActor.cpp` 的程序生成材質，但讀卡器現在走烘好的共用材質（log `High model cooked shared materials root=…StreetDisplay27`），看錯了路徑。
+- 這次開 `OK_MATERIAL_BINDING_AUDIT=1` 看綁定值：`_ambientshadowG` 的 alpha 在皮膚是 0、其他家族是 1。原作程式用 alpha 混 rgb（2·a·rgb 或 1-(1-a)(1-rgb)），兩種情況 rgb 都進不了畫面，所以縮放 rgb 的環境光滑桿按數學就是空的。
+- 處理：滑桿與預設裡的環境光拿掉，`AmbientScale` 固定 1；光影選單改接共用的 `ok.RenderStyle`（原作／HG）與 `ok.RenderRamp`。
+- 順帶抓到：切到 HG 後讀卡器沿用了原作材質建的角色，因為換裝快取的資源簽名沒帶風格。簽名加 `|style=`。
+- 教訓：追材質行為前先從 log 確認畫面走的是哪條材質路徑（程序生成或烘好的共用 parent），再看那條路徑的實際綁定值；讀錯路徑的程式碼推不出畫面。

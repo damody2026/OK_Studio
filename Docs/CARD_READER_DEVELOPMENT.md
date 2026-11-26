@@ -485,22 +485,21 @@ best＋C5 下，cooked 路徑還有兩段工作和 cooked 材質已準備好的�
 
 只影響目前顯示的角色，設定存在 GameUserSettings 的 `[OpenKoikatsu.ReaderLighting]`，下次開讀卡器沿用（`OKGalleryLightingControls.cpp`）。
 
-- **光影預設**：原作預設、柔和卡通、強對比卡通、側光、逆光、無陰影（平光）；改了下面任一項就變「自訂」。
-- **陰影風格**：角色卡原本的陰影，或原作「圖形設定」的 49 種陰影 ramp（原版 13 種＋mod，`Content/KKPreview/Ramps`，中文名取自街區的 zh-TW `ui.toml`），即時換掉所有材質的 `_RampG`。
+- **渲染風格**（2026-11-27）：原作（Koikatsu）或 HG，就是街區與 render studio 用的同一個 `ok.RenderStyle`（`Plugins/OKHGShading`）。HG 有自己烘好的材質 parent（`StreetHG06`），材質是建角色時選 parent，所以切換會重開目前這張卡（log：`OK reader render style=hg: reloading the shown card`，接著 `High model cooked shared materials root=…StreetHG06 style=hg`）。換裝快取的資源簽名帶著 `|style=`，另一種風格建的角色不會被沿用。
+- **光影預設**：原作預設、柔和卡通、強對比卡通、側光、逆光、無陰影（平光）；改了下面任一項就變「自訂」。不改渲染風格。
+- **陰影風格**：角色卡原本的陰影，或原作「圖形設定」的陰影 ramp（`ok-ramps` 匯出到 `Content/KKPreview/Ramps`，中文名取自街區的 zh-TW `ui.toml`），即時換掉所有材質的 `_RampG`；選的 key 同時寫進共用的 `ok.RenderRamp`。
 - **主光水平角／仰角**：跟著鏡頭的主光（`AKKPreviewActor::KeyLightYaw/KeyLightPitch`），0°／40° 是原作捏人畫面的位置。
-- **主光亮度、環境光**：材質的 `_LightColor0`，與 `_ambientshadowG` 的 rgb、`unity_AmbientSky`、`unity_SHA*` 的倍率（`ApplyLightingScales`，記住每個材質實例原本的值，1 就還原）。
+- **主光亮度**：材質的 `_LightColor0` 倍率（`ApplyLightingScales`，記住每個材質實例原本的值，1 就還原）。
+- **衣服陰影深淺（卡片 UTS shader）**：KKUTS 的 `_1st/_2nd_ShadeColor` 往 `_BaseColor` 內插。
+- **環境光滑桿已移除**（2026-11-27）：讀卡器綁 `_ambientshadowG` 時 alpha 在皮膚是 0、其他家族是 1（`KKRuntimeSharedMaterial.cpp`，捏人畫面沒有投影時），原作程式用這個 alpha 混它的 rgb（a≤0.5 時 2·a·rgb，否則 1-(1-a)(1-rgb)），兩種情況 rgb 都乘不進畫面；1c 實測環境光 0～4 兩張卡都不變（`Saved/Reports/reader-shots-2026-11-19/1c/RESULTS.md`）。舊設定檔的 `Ambient` 鍵不再讀。
 
-AI 操作：`reader_call controls` 列出 `control.LightingPresetCombo`、`control.LightingRampCombo`、`control.LightingYawSlider`、`control.LightingPitchSlider`、`control.LightingIntensitySlider`、`control.LightingAmbientSlider`，用 `control_set` 改；`ui_widgets`／`ui_set` 的鍵是 `OKGalleryWidget/LightingPresetCombo`、`OKGalleryWidget/LightingAmbient` 等。2026-11-14 以 C041 實測：預設、ramp、角度、環境光都即時生效。
+AI 操作：`reader_call controls` 列出 `control.LightingStyleCombo`、`control.LightingPresetCombo`、`control.LightingRampCombo`、`control.LightingYawSlider`、`control.LightingPitchSlider`、`control.LightingIntensitySlider`、`control.LightingShadeSlider`，用 `control_set` 改；`ui_widgets`／`ui_set` 的鍵是 `OKGalleryWidget/LightingStyleCombo` 等，要先切到「設定 › 光影」頁才列得出來。
 
-> **2026-11-19 降級（原句與 11-14 的照片保留不刪）**：上面那句的「環境光即時生效」不成立，「預設有效果」只算部分成立。
-> - 根據：原作著色的環境光只出現在 `max(_LightColor0×0.6+0.4, _ambientshadowG.rgb)` 與色相裡（`KKPreviewActor.cpp:2465-2492`）；讀卡器的 `_ambientshadowG.rgb` 是常數 0.502（`KKPreviewActor.cpp:732`），卡片只給 alpha。
->   所以環境光倍率要 `S > (0.6×主光+0.4)/0.502` 才有作用：主光 1 時要 S > 1.99。調低環境光在任何設定下都看不到變化。
-> - 預設的環境光 0.5（強對比卡通）、0.8（側光）、1.3（逆光）、1.6（柔和卡通）全在門檻以下。這些預設看得到的差異，來自主光角度與亮度、陰影 ramp、衣服陰影深淺，不是環境光。
-> - 11-19 的 1b 批次（`Saved/Reports/reader-shots-2026-11-19/1b/`）實測：環境光 1→0 在身體區域的平均亮度是 148.1→148.1，日誌 `scaled=116`（參數有寫進材質，畫面不變）。
-> - 待修：滑桿改成「提亮量」語義（0 = 不提亮，單調往上），預設值重選到有作用的區間。見 `Docs/ERROR_LOG.md` 2026-11-19「環境光滑桿與預設在讀卡器裡沒有作用」。
-> - **同日 17:00 更正**：上面「調到約 2 以上才會提亮」的推論也被實測推翻。1c 批次（`Saved/Reports/reader-shots-2026-11-19/1c/RESULTS.md`）環境光 4 對兩張卡（C041、C044）都完全不變，連頭髮也沒變，而主光變化同一區域明顯。
->   所以環境光滑桿在讀卡器裡**對畫面沒有作用**，原因不是門檻，還沒找到（候選：寫入的參數沒接到材質圖的輸出）。
+> **2026-11-14 的「預設、ramp、角度、環境光都即時生效」與 11-19 的兩次降級**（原文保留在 git 歷史 `3dbf881de` 之前的版本）：環境光那部分不成立，原因見上；11-19 寫的「門檻 S>1.99」與「材質圖沒接參數」兩個解釋也都錯，11-27 的材質綁定審計（`OK_MATERIAL_BINDING_AUDIT=1`）才看到是 alpha 0／1。
 
+### 大腿破圖的對照開關
+
+`OK_SKIP_COPY_BODY_MATERIAL=1`（診斷用）讓開卡跳過 `KK_CopyChaBodyMat` 的移植，log 記 `copy body material skipped … targets=N`，套用時記 `copy body material -> <部件>`。同一個執行檔開、關各拍一次就是大腿修正的陽性對照：C041 服裝二關掉時兩條大腿是白色緊身褲狀的面夾著膚色方塊，開著時是連續膚色（`Saved/Reports/yvonne-20261127/`）。
 ## 拖入角色卡
 
 從檔案總管把角色卡 PNG（原作 KKS 卡或 OK 卡，任何資料夾）拖進 `CardReaderDevelopment.cmd` 開的讀卡器視窗任何位置（卡片牆、3D 預覽、左右面板都可以），左鍵、右鍵拖都行，放開就和按「載入 3D」一樣載入；不在目前清單的卡會加進清單。一次拖多個檔案時只載第一張 PNG。正在載入／套用、還有未套用的修改、在 1 對 1 或工作室畫面時不載入，畫面上方會顯示原因。

@@ -1,4 +1,5 @@
 #include "OKGalleryWidget.h"
+#include "OKHGShading.h"
 #include "Misc/ConfigCacheIni.h"
 #include "OKBusyProgress.h"
 #include "OKReaderMods.h"
@@ -2069,6 +2070,9 @@ void UOKCharacterController::StartLoad3D(bool bAppearanceGeometryOnly)
     }
     if(!PendingPreviewResourceSignature.IsEmpty()){
         PendingPreviewResourceSignature+=FString::Printf(TEXT("|outfit=%d|mode=%s"),OutfitIndex,bIndependentCards?TEXT("portable"):(EffectiveGameRoot.IsEmpty()?TEXT("native"):*EffectiveGameRoot));
+        // The render style picks her cooked parents when her materials are built (ok.RenderStyle): a character or a
+        // warmed outfit made under the other style is not this one (2026-11-27: 渲染風格 → HG reused the Koikatsu one).
+        PendingPreviewResourceSignature+=OKRenderStyle()==1?TEXT("|style=hg"):TEXT("|style=koikatsu");
         if(ClothingPreviewContext!=PendingPreviewResourceSignature)ResetClothingPreviews(PendingPreviewResourceSignature);
         PendingPreviewResourceSignature+=TEXT("|clothes=")+ClothesEnv;
     }

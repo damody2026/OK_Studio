@@ -3333,13 +3333,19 @@ fn apply_foreground_eyes(parts: &mut [crate::session::SessionPart],
 /// `ChaCopyBodyMaterial.CopyMaterial` once the body's draw material is final (`ChaControl.customMatBody`).
 fn apply_copy_body_material(parts: &mut [crate::session::SessionPart], targets: &[(String, Vec<String>, i32)]) {
     if targets.is_empty() { return; }
+    // Diagnostic only: OK_SKIP_COPY_BODY_MATERIAL=1 leaves the targets as the prefab draws them, so the same build can
+    // show the broken thighs (white faces between skin squares) next to the fixed ones.
+    if std::env::var_os("OK_SKIP_COPY_BODY_MATERIAL").is_some() {
+        crate::ffi::ffi_log(0, &format!("ok-extract: copy body material skipped (OK_SKIP_COPY_BODY_MATERIAL) targets={}", targets.len()));
+        return;
+    }
     // The body renderer is emitted first among the "body" parts (genitals follow it).
     let Some(body) = parts.iter().position(|p| p.role == "body") else { return };
     let body = parts[body].clone();
     for part in parts.iter_mut() {
         let Some((_, _, queue)) = targets.iter().find(|(prop, names, _)| part.source_property.as_deref() == Some(prop.as_str())
             && part.source_renderer_names == *names) else { continue };
-        eprintln!("ok-extract: copy body material -> {} ({:?}) queue={queue}", part.name, part.source_property);
+        crate::ffi::ffi_log(0, &format!("ok-extract: copy body material -> {} ({:?}) queue={queue}", part.name, part.source_property));
         part.copy_body_material(&body, *queue);
     }
 }
