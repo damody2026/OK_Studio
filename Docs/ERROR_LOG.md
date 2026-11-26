@@ -8149,3 +8149,8 @@ Unreal 兩個目標都重編連結成功。
 - 處理：滑桿與預設裡的環境光拿掉，`AmbientScale` 固定 1；光影選單改接共用的 `ok.RenderStyle`（原作／HG）與 `ok.RenderRamp`。
 - 順帶抓到：切到 HG 後讀卡器沿用了原作材質建的角色，因為換裝快取的資源簽名沒帶風格。簽名加 `|style=`。
 - 教訓：追材質行為前先從 log 確認畫面走的是哪條材質路徑（程序生成或烘好的共用 parent），再看那條路徑的實際綁定值；讀錯路徑的程式碼推不出畫面。
+
+## 2026-11-27 中止全跑腳本後留下一個不在 slot 裡的讀卡器（F 組 f-yvonne）
+- 第一次 `reader_jump_check.lua` 全跑因 `--images` 目錄不存在（腳本不會自己建），每張卡都被判成缺圖，我中止了腳本，再用 `reader_stop` lane `full` 收讀卡器，回「沒有這個 lane」。實際的 lane 是 `full-C001-17248`（腳本給每張卡加卡名與亂數），那個讀卡器（PID 36872）就留在機器上、不在任何 slot 下，佔掉 Unreal 名額，C 組排不到。
+- 修正：按命令列的 `-OKLane` 找到它，只停那個 PID。
+- 下次：中止全跑腳本後，用 `unreal_slot.lua status` 確認 others 為 0，有剩就查命令列的 `-OKLane` 前綴，按 PID 停；`--images` 目錄先建好。
