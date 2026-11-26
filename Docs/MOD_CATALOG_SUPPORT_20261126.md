@@ -340,3 +340,23 @@ $env:OK_DEBUG_BUNDLE_SOURCE=1; C:\portable\OpenKoikatsu\Tools\ok-extract\target\
 
 修好之後的單元測試建議鎖兩件事：同一個 id 在兩個分類、由兩個 archive 提供時，(a) 兩個分類的答案都要錄進卡，
 (b) 重播時各自指回自己的 archive（模型 id 不同）。
+
+### 根因鏈（到目前為止查實的）與第三次嘗試
+
+1. 兩個 zipmod 送出**同一個 `abdata/list/characustom/ztoki_04L_socks_00_co_socks_00.csv` 路徑、內容不同**的清單檔：
+   `[ztokki]Long Socks.zipmod` 宣告 **cat 111**（襪子），`[RSkoi]Moved Long Socks.zipmod` 宣告 **cat 110**，
+   兩邊都有項目 id 2810「長めのニーソ」。已用 `ok-luakit zip-read --suffix .csv` 逐檔確認。
+2. 錄製時走真實的樹，兩個 archive 各讀各的，所以兩類都在（instrumentation 兩行都印得出來）。
+3. 重播時目錄是從基礎庫的視圖重建的，而那個視圖**依邏輯路徑**回答 `abdata/list/...csv`，兩份同路徑的清單只剩一份
+   （留下的是 cat 110），於是 cat 111 整類消失。
+4. 卡片 outfit 5 的 socks 槽要的正是 cat 111 那一項；它消失後，那塊的貼圖被問到 `f381ebb5…` 這個模型上，
+   而卡內的貼圖是錄在另一份副本 `a98af635…`，於是「4 個問題沒有答案」。
+
+第三次嘗試：`list.rs::load_mods_catalog_tree` 的卡內目錄快照 memo key 原本是
+`format!("catalog\n{key:?}")`，而 `key` 裡有**這台機器的絕對 mods 路徑**與該樹的簽章，所以重播（根是
+`X:/NoGame`）永遠不會命中，只能照第 3 點重建。把它改成固定的 `"catalog"`（一張卡只有一份目錄）後重測三張卡：
+**仍然三張失敗**，已回退。推測快照在錄製時根本沒寫進卡（`put(RES, …)` 的條件還沒查），或重播另有一條更早的路。
+
+所以目前落在第 3 點與第 4 點之間：**要嘛讓基礎庫視圖的清單檔也按 archive 分開（像 bundle 那樣用
+`mods/<archive>|entry` 當鍵），要嘛讓卡片自己把用到的目錄項目錄進去並在重播時真的被用到**。三次嘗試都用那三張卡
+實測、都沒過、都已回退，共用碼現在只多了那個預設關閉的 `OK_DEBUG_BUNDLE_SOURCE`。
