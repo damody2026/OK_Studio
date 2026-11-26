@@ -8119,3 +8119,26 @@ archive 路徑層：子女開卡時 `ChaListCatalog::get` 對 `(106, 3106)` 查�
 pack 與答案（`opens with 2 ancestor card(s) (3 packs)`），她自己的 `okLt` 只有 `guids` 與 `strip-all`
 兩條，所以要查的是父方的 `cat` 答案為什麼沒生效（`list.rs` 的 `cat`／`cat-slot` 答案、`tree_answers` 的
 合併順序）。舊缺陷，不是這兩天的改動造成的。
+
+## 2026-11-27（f-breed-hair）子女自己那條 `guids` 答案遮住了父母更全的答案
+
+**症狀**（前一條「待修」的真因）：`lan × luo_tianyi_2024` 的子女缺父方 mod `jq_lty_ai` 的下衣、短褲、手套、
+褲襪、鞋與兩個配件；父卡自己不缺。`push::lookup_entry` 沒有印 `ERROR KKEx entry missing`，所以斷在更上游：
+GUID→archive 的索引裡根本沒有 `jq_lty_ai`。
+
+**真因**：`tree_answers::lookup_covered` 先用**精確鍵**（`lookup_within`→`lookup`）命中就回傳。子女封卡時會為
+她自己那串 GUID 問題錄一條 `guids` 答案，而封卡當下父母的私有 mod 不在、放不進去，於是那條答案只列了 7 個
+GUID；開卡時她問的正是同一串，精確命中，父親那條列了 `jq_lty_ai` 的答案完全沒被看。量到的：父卡開卡
+`rows` 有 `jq_lty_ai`，子卡 `rows` 沒有，而 `uncovered=[]`（每個名字都有人問過，所以不是「沒人答」）。
+
+**修正**：`lookup_covered` 改成**不管精確命中都做聯集**（`covered_rows`：凡是問過其中任一個名字的答案都併進來，
+全部名字都被問過才算答得出來，否則退回 `lookup_within`）。答案本來就是「關於所問名字的清單」，聯集是它的語義；
+`strip-all` 與 `guids` 兩個呼叫端都適用。單元測試
+`tree_answers::covered_rows_tests::a_narrower_answer_does_not_shadow_a_wider_one` 鎖住：窄答案不能遮住寬答案，
+而有名字沒人問過時仍然是缺口。
+
+**驗證**：子女的缺口從 7 樣（全是父方 mod）降到只剩父卡自己也缺的；`breed_hair_sweep -Pair lan.png,
+luo_tianyi_2024.png` 從 `OKBREEDGAPS fail` 變 `ok`；十對覆蓋 10/10 `OKHAIRCHECK ok`；`cargo check --release`
+與 `--no-default-features`、`cargo test --lib`（560 passed，1 failed 是 HEAD 本來就紅的
+`appearance::properties::plugins::tests::known_integer_and_string_fields_are_offered_with_their_type`，與本改動無關）；
+Unreal 兩個目標都重編連結成功。

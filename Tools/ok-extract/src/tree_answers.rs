@@ -144,9 +144,22 @@ pub fn lookup_within<T: serde::de::DeserializeOwned>(kind: &str, key: &[u8]) -> 
 /// which archive declares each): when no one answer covers every name, the answers of the questions that together
 /// cover them, put together. A card wearing another card's outfit (okclothes) asks about her names and the outfit's
 /// at once, and each card recorded only its own (2026-11-21).
+///
+/// Every answer that was asked about any of these names is put together, the card's own answer to this very question
+/// included: an answer that names fewer archives than another knows about must not shadow it. A bred child records her
+/// own `guids` answer while she is sealed, where her parents' private mods are not there to be placed, and that answer
+/// used to win on the exact key and leave her without her father's mod: her card then lacked his bottom, shoes,
+/// pantyhose and accessories, each reported as `item missing ... guid=...` (lan x luo_tianyi_2024, 2026-11-27).
 pub fn lookup_covered<E: serde::de::DeserializeOwned + Ord>(kind: &str, key: &[u8]) -> Option<Vec<E>> {
-    if let Some(found) = lookup_within::<Vec<E>>(kind, key) { return Some(found); }
-    let table = table()?;
+    let Some(table) = table() else { return lookup_within::<Vec<E>>(kind, key) };
+    match covered_rows::<E>(&table, kind, key) {
+        Some(rows) => Some(rows),
+        None => lookup_within::<Vec<E>>(kind, key),
+    }
+}
+
+/// `lookup_covered` against a table in hand: None when the answers do not together cover every name asked.
+fn covered_rows<E: serde::de::DeserializeOwned + Ord>(table: &Table, kind: &str, key: &[u8]) -> Option<Vec<E>> {
     let lines = |text: &'_ [u8]| text.split(|b| *b == b'\n').filter(|l| !l.is_empty()).map(<[u8]>::to_vec).collect::<std::collections::HashSet<_>>();
     let wanted = lines(key);
     if wanted.is_empty() { return None; }
@@ -288,5 +301,30 @@ mod tests {
         assert_eq!(crate::oklib::png_chunk(&b, CHUNK), Some(&b"two"[..]));
         assert_eq!(crate::oklib::card_identity(&b).unwrap(), id);
         assert_eq!(b.windows(4).filter(|w| *w == CHUNK).count(), 1);
+    }
+}
+
+#[cfg(test)]
+mod covered_rows_tests {
+    use super::*;
+
+    /// A child's own answer names fewer archives than her father's; both are asked about his mod, and his row must
+    /// still reach her (the mod her card then could not place: 2026-11-27, Docs/ERROR_LOG.md).
+    #[test]
+    fn a_narrower_answer_does_not_shadow_a_wider_one() {
+        let rows = |pairs: &[(&str, &str)]| bincode::serialize(
+            &pairs.iter().map(|(g, z)| ((*g).to_owned(), (*z).to_owned())).collect::<Vec<(String, String)>>()).unwrap();
+        let mut table = Table::new();
+        // The father's open asked about both mods and placed both.
+        table.insert(("guids".to_owned(), b"his_mod\nshared_mod".to_vec()), rows(&[("his_mod", "mods/his.zipmod"), ("shared_mod", "mods/shared.zipmod")]));
+        // The child asked the same question while sealed, where his mod was not there to be placed.
+        table.insert(("guids".to_owned(), b"his_mod\nshared_mod".to_vec()), rows(&[("shared_mod", "mods/shared.zipmod")]));
+        // (a map keyed by the question keeps one answer per key, so the child's own is what her card carries)
+        table.insert(("guids".to_owned(), b"his_mod".to_vec()), rows(&[("his_mod", "mods/his.zipmod")]));
+        let found: Vec<(String, String)> = covered_rows(&table, "guids", b"his_mod\nshared_mod").expect("both names are covered");
+        assert!(found.iter().any(|(g, z)| g == "his_mod" && z == "mods/his.zipmod"), "his mod is placed: {found:?}");
+        assert!(found.iter().any(|(g, _)| g == "shared_mod"), "{found:?}");
+        // A name no answer was asked about is still a gap: the caller must not take a partial answer for a whole one.
+        assert!(covered_rows::<(String, String)>(&table, "guids", b"his_mod\nunknown_mod").is_none());
     }
 }
