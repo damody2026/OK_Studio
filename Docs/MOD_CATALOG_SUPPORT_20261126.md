@@ -169,3 +169,64 @@ C:\portable\OpenKoikatsu\Tools\lua\lua.exe C:\portable\OpenKoikatsu\Tools\mod_ca
 涉及 302 個命名空間，最大的是 `com` 162、`mrdelegado` 144、`illusionmods` 97、`mozeeiab` 89、`kks` 83。
 這些**不再嘗試自動下載**：沒有來源可查，硬湊只會裝到來路不明的檔。那 162 條「名稱出現在本機某個檔名中」的列
 是第 3 步 `mods.rs` 的題目（可能其實已裝、只是 GUID 讀法不同），不是下載的題目。
+
+## 3. 支援：拿真卡實測（已完成一輪）
+
+卡片族群（`Saved/ModCatalog/test_cards.txt`）：遊戲 `UserData/chara/female` 的 142 張，加上 `D:\KKS人物卡`
+整棵樹裡**真的是人物卡**的 53 張，共 195 張。那棵樹底下 291 個 PNG 只有 53 個是卡，其餘是 overlay／maintex
+貼圖（轉卡會報 `shown outfit: eof i32`），用「檔案裡有沒有 `KoiKatuChara` 標記」篩出來。
+
+```powershell
+C:\portable\OpenKoikatsu\Tools\lua\lua.exe C:\portable\OpenKoikatsu\Tools\ok_cards.lua convert C:\portable\OpenKoikatsu\Saved\ModCatalog\test_cards.txt C:\portable\OpenKoikatsu\Saved\ModCatalog\okcards_test --zipmods D:/KoikatuSunshinezz/mods --workers 4
+C:\portable\OpenKoikatsu\Tools\lua\lua.exe C:\portable\OpenKoikatsu\Tools\mod_catalog.lua demand --dir C:\portable\OpenKoikatsu\Saved\ModCatalog\convert_test.log
+C:\portable\OpenKoikatsu\Tools\lua\lua.exe C:\portable\OpenKoikatsu\Tools\ok_cards.lua verify C:\portable\OpenKoikatsu\Saved\ModCatalog\okcards_test --jobs 4 --report C:\portable\OpenKoikatsu\Saved\ModCatalog\verify_test.json
+```
+
+### 轉卡：195 張全過，沒有缺 zipmod
+
+`195 made, 0 failed in 619.4s`（12.28 s 一張，4 個 worker）。**`absent=` 全空**：整包補完＋索引重建後，
+這 195 張卡要的 zipmod 一個都不缺。24 張卡有 62 個空槽，逐個追完都不是程式問題：
+
+- 11 個 GUID 索引裡沒有（`klnp`、`pandaman_snekers`、`[RoastDuck]Kipfel_headmod`、`[AgentSKADI]*`、`[纸鸢]露西`…）
+  —— mod 沒裝，而且連使用者那份目錄都沒列，官方整包也沒有。
+- `id=99999999 guid=` 是原版「無」的空槽，不是缺口。
+- `moderchan.HairExtensionPack`（索引有這個 archive）追到底：卡片要 `cat=122 id=1894`，本機裝的 v1.1.1 只有
+  1880–1892、Vol2 是 1897 起，**1894 屬於中間某個版本**。原作遊戲開同一張卡也會缺這個部件。
+
+所以這一輪**沒有「因為這些 mod 而失敗」的類別可以修**，也沒有出現「shader 不支援」。
+
+### 嚴格 verify：193 張裡 3 張開不了，是既有的錄製面缺口（不是這次 mod 造成的）
+
+`verify: 193 cards, 3 failed, 208 outfits lack items (44 severe)`。空槽那 208 筆與上面同源（mod 沒裝）。
+3 張失敗的是真 bug，而且**三張都踩同一件事**：
+
+| 卡 | 開不了的服裝 | 問的問題 | 那個 bundle 由幾個 archive 提供 |
+|---|---|---|---|
+| `KK_298455.png` | outfit 5 | `texture_gpu_named <model> ztoki_socks_00_00_t`、`okLt override abdata/chara/ztoki/ztoki_04_socks_00.unity3d` | 2 |
+| `Hayase_yuuka_keiyuu_V1_02 For KKS.png` | outfit 5 | `okLt override abdata/chara/kurisu_jacket.unity3d` | 3 |
+| `KK_103512.png` | outfit 6 | 同 ztoki socks | 2 |
+
+重現（單一 worker、11 秒，每次都一樣）：
+
+```powershell
+C:\portable\OpenKoikatsu\Tools\ok-extract\target\release\ok-extract.exe X:/NoGame --oklib strict-check C:\portable\OpenKoikatsu\Content\IndependentResources\base_v1 "C:\portable\OpenKoikatsu\Saved\ModCatalog\okcards_test\KK_298455.png"
+```
+
+診斷：轉卡成功（`parts=74`、`absent=` 空），但嚴格開卡時那套服裝問的 `override`／`texture_gpu_named` 在卡內
+沒有答案，錯誤訊息自己標了 `UNMEMOIZED ParsedBundle::with_serialized ... <- motion_catalogue::build`——**錄製
+那一趟走到了 memo 以外的原始 Unity 載入器，所以沒有錄下來**；兩張卡的同一張貼圖算出不同的 model id
+（`13ae0f…a98af635…` 與 `13ae0f…f381ebb5…`），和「那個 bundle 有 2–3 個 archive 都宣告覆寫」對得上：
+錄製與嚴格開卡選到不同的 archive，memo key 就對不上。`--oklib seal` 補不了（連 `X:/NoGame` 與真遊戲目錄都試過），
+它自己的開卡又缺 5 筆 `okLt cat`（401 眼影／410、411 眼睛高光／420、423 身體），所以**修法不是補卡，是補錄製面**。
+
+**這不是這次下載造成的**：三個 bundle 的覆寫 archive 全部是本機原有的（不在 `merge_added.tsv`，也不在
+`KKS_dupes/quarantined.tsv`）；重複覆寫在合併前就存在。這是既有的錄製面缺口，影響 193 張裡 3 張（1.6%）。
+
+**沒有動 `ok-extract`**：錄製面的改動會改變每張卡的轉換結果，而開卡路徑是 C／E／F 三組共用的程式碼
+（改了要 `cargo check` ＋ 建兩個 Unreal 目標）。這一輪沒有任何證據顯示它和這批 mod 有關，所以留成待辦交給
+負責開卡／sealing 的人，不在這裡動刀。開卡路徑沒改，因此也沒有跑冷開基準（`card_open_baseline.lua`）；
+`unreal_slot` 上 e-cardload 的獨佔量測還在排，現在跑只會互相污染。
+
+### 讀卡器實機測試：還沒做
+
+要佔 Unreal slot，排在 e-cardload 的獨佔量測後面。要測的是上面那 3 張卡與幾張用到新增 56 個 zipmod 的卡。
