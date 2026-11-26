@@ -204,7 +204,46 @@ pub(crate) fn derived_png_save(id: &crate::oklib::Id, key: &str, name: &str, png
     }
 }
 
-pub(crate) fn png_from_payload_uncached(tex: unity_asset_decode::texture::Texture2D, object_name: Option<String>) -> Option<(String, Vec<u8>)> {
+/// Mip 0's byte count for the formats whose layout we know, so the next mip can be found after it.
+fn mip0_bytes(format: unity_asset_decode::texture::TextureFormat, w: u32, h: u32) -> Option<usize> {
+    use unity_asset_decode::texture::TextureFormat as F;
+    let blocks = ((w as usize + 3) / 4) * ((h as usize + 3) / 4);
+    let (w, h) = (w as usize, h as usize);
+    Some(match format {
+        F::DXT1 => blocks * 8,
+        F::DXT5 | F::BC7 => blocks * 16,
+        F::RGBA32 | F::BGRA32 | F::ARGB32 => w * h * 4,
+        F::RGB24 => w * h * 3,
+        F::RGB565 | F::ARGB4444 | F::RGBA4444 | F::R16 => w * h * 2,
+        F::Alpha8 => w * h,
+        _ => return None,
+    })
+}
+
+/// **Measurement only (`OK_SHRINK_BASE=<cap>`, or `=1` for 2048), gives WRONG (smaller) textures.** The one open
+/// question with a big ceiling left in `Docs/CARD_OPEN_PERF_20261117.md` 第四节 is "shrink the base textures for
+/// speed and VRAM", which is the user's decision because it changes the stored bytes. This answers "what would it be
+/// worth?" without rebuilding the library or touching any stored format: a payload that carries mips is decoded from
+/// a later mip, so a source albedo wider than the cap arrives at the cap instead. It costs LESS work, not more
+/// (so it cannot show a fake saving), and `clothes_texture.rs`'s mask bake is per output texel, which is where the
+/// saving would come from. Payloads with one mip only, and anything already within the cap, are left alone.
+fn shrink_base_for_measurement(tex: &mut unity_asset_decode::texture::Texture2D) {
+    static CAP: std::sync::OnceLock<Option<i32>> = std::sync::OnceLock::new();
+    let Some(cap) = *CAP.get_or_init(|| match std::env::var("OK_SHRINK_BASE") {
+        Ok(v) => Some(match v.trim().parse::<i32>() { Ok(n) if n >= 256 => n, _ => 2048 }),
+        Err(_) => None,
+    }) else { return };
+    while tex.width > cap && tex.height > cap {
+        let Some(n) = mip0_bytes(tex.format, tex.width as u32, tex.height as u32) else { return };
+        if tex.image_data.len() <= n { return; }   // no mip after this one
+        tex.image_data.drain(..n);
+        tex.width /= 2;
+        tex.height /= 2;
+    }
+}
+
+pub(crate) fn png_from_payload_uncached(mut tex: unity_asset_decode::texture::Texture2D, object_name: Option<String>) -> Option<(String, Vec<u8>)> {
+    shrink_base_for_measurement(&mut tex);
     let _work = crate::unity::note_work_timed("payload", || format!("{} {:?} {}x{}",
         if tex.name.is_empty() { object_name.as_deref().unwrap_or("tex") } else { &tex.name }, tex.format, tex.width, tex.height));
     use std::io::Cursor;
