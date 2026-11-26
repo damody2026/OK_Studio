@@ -568,9 +568,18 @@ pub(crate) fn finalize_clothes_texture(meshes: &mut [ExtractedMesh], already_bli
     // Each mesh's own texture (decode, flip, encode): all at once.
     use rayon::prelude::*;
     let before = flip_counts();
+    let diag = std::env::var_os("OK_FLIPDIAG").is_some();
     crate::session::native_parallel_work(|| meshes.par_iter_mut().enumerate().for_each(|(index, m)| {
         if already_blit_order.get(index).copied().unwrap_or(false) { return; }
         if let Some(png) = m.texture_png.take() {
+            // OK_FLIPDIAG=1: which meshes still pay a decode+flip+encode now that the baked ones do not, with the
+            // texture's size, so the next person can see whether the rest is a family worth another change.
+            if diag {
+                let n = |i: usize| u32::from_be_bytes([png[i], png[i + 1], png[i + 2], png[i + 3]]);
+                let (w, h) = if png.len() >= 24 && png.starts_with(b"\x89PNG") { (n(16), n(20)) } else { (0, 0) };
+                eprintln!("ok-extract: clothes flip mesh '{}' sub={} {}x{} {:.2} MiB shader={}", m.name, m.submesh_index,
+                    w, h, png.len() as f64 / 1048576.0, m.mat.as_ref().map(|x| x.shader.as_str()).unwrap_or("-"));
+            }
             m.texture_png = Some(flip_runtime_blit_v(png));
         }
     }));

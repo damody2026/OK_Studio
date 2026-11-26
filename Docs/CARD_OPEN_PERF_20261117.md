@@ -211,7 +211,7 @@ OK 卡不读 mods 树，所以改动 1 对它几乎无效，它的收益来自�
 | `RAYON_NUM_THREADS=<n>`（量法，不是开关） | **一张卡在 1／2／4／8／16 条执行绪下的冷开**，各 3 趟取中位数：**2.34 / 1.80 / 1.37 / 1.18 / 1.09 s**。1→8 只有 **2.0 倍**，8→16 几乎平（这台机器 32 条硬件执行绪），所以这条路平均只用掉约 2 条执行绪的量。**但不要把它读成「有 6 条核心闲着等人去填」** —— 第四节量过的 prefetch 窗口是那条基础库读取路径饱和（磁碟冷时单项 1.8–2.2 s），加宽与重排都已经各自量过拿不到东西。这组数字的用途是**判断某个阶段的 `profile_tick` 是它自己的工作还是在排队**：把同一个阶段的 1 执行绪与 8 执行绪时间比一下，比值接近 1 的才是它自己的 |
 | `OK_PROFILE=1`（11-19 新增） | **每一行多一个 `@<n>ms`：这一段在这次开卡的哪个位置结束**。没有它，容器那一行只能靠「把子项加起来」检查，而**完全没有任何 row 盖住的那一段看不见**。11-19 就是用它一趟弄清 `clothes+hair+write` 的 514 ms 对 232 ms 子项**不是漏量**——那个容器从身体那一段就开始了，中间每一段都有 row。顺手把开卡的时间轴摊平：`lists` 窗口 0–286 ms，之后 324–845 ms 是**主执行绪的串行链**（见第四节）|
 | `OK_PROFILE=1`（11-19 新增） | `segment head_detail/prepare`／`head_detail/emit`：`head_detail meshes` 这一段里「每个 mesh 自己的贴图与 rig」对「写进 session」。现况 68 ms 对 1 ms（C006、1 执行绪、14 个 mesh），所以要动的是 prepare，不是 emit |
-| `OK_FLIPDIAG=1`（11-27 新增） | **衣服 create 贴图的 Blit 翻转在做什么**：每次 `finalize_clothes_texture` 印 `meshes=.. asked=.. computed=.. source=.. MiB baked_assigned=..`（问了几次、真的解码＋编码几次、来源多少 MiB、至今有几个 mesh 拿到烘焙贴图），以及 `clothes bake branches gpu=.. cpu=.. passthrough=..`。改动 11 就是靠它定案的：**计数比 ms 有用** |
+| `OK_FLIPDIAG=1`（11-27 新增） | **衣服贴图的翻转在做什么**：每次 `finalize_clothes_texture` 印 `meshes=.. asked=.. computed=.. source=.. MiB baked_assigned=..`（问了几次、真的解码＋编码几次、来源多少 MiB、至今有几个 mesh 拿到烘焙贴图）、`clothes bake branches gpu=.. cpu=.. passthrough=..`，以及**还在付翻转的每一个 mesh**（名字、submesh、尺寸、MiB、shader）。改动 11 就是靠它定案的，剩下那 17 次也是靠它查清楚的：**计数比 ms 有用** |
 | `OK_GRID_DIAG=1` | 一次烘焙的贴图与遮罩尺寸、filter |
 | `OK_TILE_DIAG=1` | 同值 texel 比例、`has_pat`，以及查表／逐 texel 两条路径各处理多少 texel |
 
@@ -582,7 +582,42 @@ OK 卡不读 mods 树，所以改动 1 对它几乎无效，它的收益来自�
   | `body normal convert` | 249 | **13** | **0.05** | **抢资源**：8 执行绪下多花 236 ms 等人，自己只有 13 ms |
   | `batch: emit (serial)` | 221 | 228 | 1.03 | 串行，但它的顺序就是 session 的顺序 |
 
-  per-item 的 `prefetch item …`／`meshes_for_entry …` 也有好几笔比值 0.07～0.3（8 执行绪 120～278 ms、
+  **改动 11 之后同一张表（8 执行绪总计 7.405 s、1 执行绪 14.466 s，交错三轮）**，下一个人从这一栏挑：
+
+  | 阶段 | 8 执行绪 | 1 执行绪 | 比值 | 读法 |
+  |---|---:|---:|---:|---|
+  | `deferred meshes` | 999 | 1584 | 1.59 | 一半自己一半在等（现在最大的一笔） |
+  | `clothes` | 967 | 1104 | 1.14 | 串行、自己的工作（1350 → 967） |
+  | `head_detail meshes` | 478 | 584 | 1.22 | 改动 10 吃掉一半，剩一半 |
+  | `face overlays+emit` | 398 | 670 | 1.68 | 部分在等 |
+  | `compose_face_texture` | 367 | 638 | 1.74 | 部分在等 |
+  | `clothes finalize` | 357 | 357 | **1.00** | **剩下的全是「非烘焙的来源贴图」那约 15 次翻转**（627 → 357） |
+  | `clothes bake create` | 336 | 372 | 1.10 | 串行；里面的 GPU 烘焙被那把锁串着（§十七） |
+
+  **`clothes finalize` 剩下的 357 ms 已经查清楚是什么，上限也量了，但两条修法都不便宜（2026-11-27，没做）**：
+
+  - **是什么**：`OK_FLIPDIAG=1` 把每一笔还在付的翻转连 mesh 名字印出来——**17 次、合计 61.8 MiB**，
+    全是 **mod 衣服自己的 `_MainTex`**，几乎都 2048²、有三张 4096²：`top1/top2` 的三个 submesh、
+    `gloves1/2`、`panst1/2`、`shoes1/2`、`o_bra_a2_0`、`kleegloves`、`tekkendenimshorts`、
+    `o_body_allbodytights_top_a`，shader 是 `Shader Forge/main_opaque`／`main_alpha`／`main_item`。
+    它们**没有 create RT**（没有 ColorMask，所以 `baked[0]` 是 None、`apply_clothes_create_textures`
+    直接返回），或者是 `submesh_index != 0`（那条路只写 renderer 的第一个材质）。所以这一笔翻转不是
+    Blit 的补偿，是**来源贴图的朝向修正**（Unity 的 texel 由下往上），和 `orient_raw_mask`／`flip_png_v`
+    是同一件事的三个入口。链是 **payload 解码 → 编码 PNG → 解码 PNG → 翻 → 再编码**，
+    两次解码两次编码，只需要各一次。
+  - **上限**（`OK_CLOTH_NOFLIP=1`，现在只剩这 17 次，交错各 4 轮）：
+    **8 执行绪 7.431 → 7.016 s（−5.6%，4/4 同向）、2 执行绪 11.048 → 10.544 s（−4.6%）**。不小。
+  - **两条修法，各自的挡路处**：（一）**让朝向往上游走**——取具名贴图时就要「已经翻好的」那一版，
+    payload 解码完直接翻再编码一次。问题是那张 PNG 是**按内容共用快取**的，而 `texture_png` 的指派点
+    有三十几处（头发、配件、身体都走同一条），多一个朝向变体就有「某处翻两次」的风险。
+    位元组逐一比对的闸门（42 份 `--fresh-dump`）抓得到，但要一处一处过。
+    （二）**让这 17 次并行**——它们现在分散在 9 个种类的串行循环里，每个种类只有 1～3 个 mesh，
+    所以 `par_iter` 等于空转；`PushBatch` 本来就有并行阶段（`batch: transform (par)`），
+    但翻转必须在 `apply_clothes_emblems`／`apply_clothes_overlay` **之前**完成（它们会往这张贴图上合成），
+    所以不能单纯延后到 flush，得把整个种类循环改成「先全部取 mesh，再一起翻，再跑各自的链」。
+  - **不要重走的**：`OK_RAW_TEXTURES`（阶段之间用 LZ4 raw 取代 PNG）与「C ABI 直接传原始像素」
+    这两条看起来最直接的，第二节与第十六节三已经量过并否决（净负 78 ms／要留 354 MB 换 85 ms）。
+- per-item 的 `prefetch item …`／`meshes_for_entry …` 也有好几笔比值 0.07～0.3（8 执行绪 120～278 ms、
   1 执行绪只有 8～78 ms），那是**同一条基础库读取路径上的排队**，第二节已经量过加宽与重排都拿不到东西。
   `body normal convert` 那 0.05 是同一个形状里最干净的一笔，但它等的是已经结案的那把 GPU 锁（第十七节，
   上限 2.8%）。
