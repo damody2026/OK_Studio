@@ -8040,3 +8040,29 @@ blend `masked` 且 unlit → 配不上任何家族 → `ApplyPartMaterial` 在 `
 **驗證**：`cargo check --release`（含 `--no-default-features`）、`cargo build --release --bin ok-extract`；
 Unreal `OpenKoikatsu` Development 与 `OpenKoikatsuEditor` 都重编连结成功。读卡器实跑：7107 隐藏衣物／头发后
 身体完整（修正前是洞），7110 三视图正常。截图在 `F:\OpenKoikatsu\Saved\BreedShots1126\`。
+
+## 2026-11-27（f-breed-hair）claim 没拿到 slot 还是照样编译，污染了别人的量测
+
+**做错了什么**：把 `unreal_slot.lua claim` 和 `cargo build` 串在同一行里跑。claim 回的是
+`queued: e-cardload holds the whole machine (60 GB)`，我没看就让后面的编译跑了，8 线程压了约一分钟，E 组那一轮
+开卡量测作废。已经去信让他们重测。
+
+**下次怎么避免**：claim 与要跑的东西分成两次命令；claim 的输出里没有 `slot1`／`slot2` 就不要继续。等 slot 用
+`until ... may-build; do sleep 60; done` 的背景等待，不要把等待和工作写在一起。
+
+## 2026-11-27（f-breed-hair）为了救秃头子女，让 breed 的重试互相翻转，一对卡跑了两小时
+
+**做错了什么**：配种自愈循环里加了「两边发型基因都给不出头发时，改从另一方起建」（`forced` 的
+`card.base`），判断写成 `forced.get(BASE_KEY) != Some(&!bred.from_father)`。`bred.from_father` 会跟着翻，
+条件因此永远成立，`Ok` 分支的 `continue` 又没有次数上限 —— cov01（lan × luo_tianyi_2024）从 01:11 一直在
+原地重开同一张卡，到 03:04 还在跑，一对占了近两小时的 slot。
+
+**怎么避免**：自愈循环里每一种「换一个选择再试」都要是一次性的（一个 `bool`，或记在 `forced` 里但判断用
+「改过没有」而不是「现在的值等不等于想要的值」），而且 `Ok` 分支的 `continue` 也要受 `attempt` 上限管。
+
+**顺带的结论**：这条修法本身也救不了秃头 —— 强制 base＝母、hair＝母 之后 cov01 仍然
+`OKHAIRCHECK fail ... she is bald`，所以整段已撤回，`breed.rs` 回到 c6c4c8db5 的状态。秃头的真因另记：
+母卡 lan 的头发是三个 mod 配件（`hair_a_0`／`hair_b_1`／`hair_c_2`，kind 1／4，各约 3 万面），子女只剩
+`o_acs_back01`；同一次开卡还报母方上衣 bundle `chara/jq/jq_tuxian/兔仙上衣/兔仙上衣.unity3d` 在库里没内容。
+另外她的发型槽是 mod 发 `id=990 "Twilek Head"`，被开卡端当 dummy 跳过（`skip dummy hair id=990`）。
+也就是说问题在配件／资源的继承，不在基因抽选，要从这两条查下去。
