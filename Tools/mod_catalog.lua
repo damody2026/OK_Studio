@@ -1,0 +1,319 @@
+-- Mod GUID catalogue vs. what this machine has (Docs/MOD_CATALOG_SUPPORT_20261126.md).
+--
+-- The user's launcher ("洋葱协议") exports a list of zipmod GUIDs and names. This script reconciles such a list
+-- with the three places the project learns about mods from:
+--   * the game tree's zipmods, as recorded in the base library's mods_index.db (GUID -> archive path)
+--   * extra zipmod trees on this machine (_BrokenMods, _mod_backups, ForKK, Mods/ beside a checkout)
+--   * Tools/base_library_shared_mods.txt, the list that decides what is converted into the base library
+--
+--   Tools\lua\lua.exe Tools\mod_catalog.lua report [--catalog <txt>] [--lib <base_v1>] [--game <root>]
+--                                                  [--extra <dir>,...] [--out <dir>]
+--   Tools\lua\lua.exe Tools\mod_catalog.lua scan --dir <dir> [--out <tsv>]   (GUIDs of a zipmod tree, from manifest.xml)
+--
+-- report writes three files into --out (default Saved/ModCatalog): report.json (the numbers), present.tsv and
+-- missing.tsv (one catalogue row each, with where it was found / how it was classified). Nothing is downloaded or
+-- changed; this is the inventory step only.
+local ok = require "ok"
+local path, json, kit, args = ok.path, ok.json, ok.kit, ok.args
+
+local ROOT = ok.root
+local DEFAULT_CATALOG = ROOT .. "/Saved/ModCatalog/mod_guid_catalog.txt"
+local DEFAULT_LIB = ROOT .. "/Content/IndependentResources/base_v1"
+local DEFAULT_OUT = ROOT .. "/Saved/ModCatalog"
+
+local function norm(guid) return (guid or ""):lower():gsub("^%s+", ""):gsub("%s+$", "") end
+
+-- ---------------------------------------------------------------- the catalogue file
+-- Lines are "GUID\tname"; "#" lines are comments and name the sections. Returns the two sections, in file order.
+local function read_catalog(file)
+  local installed, zipmods, section = {}, {}, nil
+  local lineno = 0
+  for line in io.lines(file) do
+    lineno = lineno + 1
+    line = line:gsub("^\239\187\191", ""):gsub("\r$", "")
+    if line:match("^#") then
+      if line:find("已装 Mod", 1, true) then section = "installed"
+      elseif line:find("zipmod", 1, true) then section = "zipmod" end
+    elseif line:match("%S") then
+      local guid, name = line:match("^([^\t]*)\t(.*)$")
+      if not guid then guid, name = line, "" end
+      local row = { guid = guid, name = name, line = lineno }
+      if section == "installed" then installed[#installed + 1] = row else zipmods[#zipmods + 1] = row end
+    end
+  end
+  return installed, zipmods
+end
+
+-- ---------------------------------------------------------------- zipmod trees
+-- GUID -> {paths...} from a mods_index.db (what the game tree offers, without walking it again).
+local function index_guids(lib)
+  local db = lib .. "/mods_index.db"
+  if not path.is_file(db) then return nil, nil, ("no mods_index.db in " .. lib) end
+  local meta = {}
+  for _, r in ipairs(kit.sql_rows(db, "select key, value from meta", nil, { readonly = true })) do meta[r[1]] = r[2] end
+  local map = {}
+  for _, r in ipairs(kit.sql_rows(db,
+    "select guid, (select path from archive where id = archive) from guid", nil, { readonly = true })) do
+    local g = norm(r[1])
+    if g ~= "" then
+      map[g] = map[g] or {}
+      map[g][#map[g] + 1] = r[2]
+    end
+  end
+  return map, meta
+end
+
+-- GUID -> {paths...} by reading manifest.xml out of every zipmod under dir (slow; only the extra trees).
+local function scan_tree(dir)
+  local map, files = {}, {}
+  if not path.is_dir(dir) then return map, files end
+  for _, f in ipairs(path.glob(dir, "**/*.zipmod")) do
+    files[#files + 1] = f
+    local okv, z = pcall(kit.zip_read, f, "manifest.xml")
+    local guid
+    if okv and z and z.texts then
+      for _, t in ipairs(z.texts) do
+        guid = guid or (t.text or t[2] or ""):match("<guid>%s*(.-)%s*</guid>")
+      end
+    end
+    guid = norm(guid)
+    if guid ~= "" then
+      map[guid] = map[guid] or {}
+      map[guid][#map[guid] + 1] = f
+    end
+  end
+  return map, files
+end
+
+-- ---------------------------------------------------------------- classification of the rows we do not have
+-- junk: the row names no mod at all, so there is nothing to look for. A sloppy GUID ("2500" for NekoLingerie) is not
+-- junk -- the mod is real, only its namespace is useless for finding it; those come back as "odd-guid".
+local function is_junk(row)
+  local g, n = row.guid, row.name
+  if g == "" or g == "-" then return "junk:no-guid" end
+  if n == "" or n == "Unknown" or n == "-" then return "junk:unknown-name" end
+  if g == n and (g:match("^%d+$") or g:match("^%d[%d_]*%a?$")) then return "junk:numeric-id" end
+  -- A GUID is a dotted namespace; a numeric id or a file-ish string is the exporter's fallback for a package
+  -- whose manifest has no usable guid. The name still identifies it.
+  if g:match("^%d+$") or (not g:find("%.") and g:find("%s")) then return "odd-guid" end
+  return nil
+end
+
+local function prefix(guid)
+  local p = guid:match("^([^%.]+)%.")
+  return p and p:lower() or nil
+end
+
+local function main()
+  local p = args.parser("reconcile a launcher's mod GUID catalogue with this machine")
+  p:arg("command", { help = "report | scan" })
+  p:opt("--catalog", { default = DEFAULT_CATALOG })
+  p:opt("--lib", { default = DEFAULT_LIB })
+  p:opt("--game", { default = "" })
+  p:opt("--extra", { default = "" , help = "comma separated extra zipmod trees to scan" })
+  p:opt("--dir", { default = "" })
+  p:opt("--out", { default = "" })
+  local a = p:parse()
+
+  if a.command == "scan" then
+    assert(a.dir ~= "", "scan needs --dir")
+    local map, files = scan_tree(a.dir)
+    local lines, n = {}, 0
+    for guid, paths in pairs(map) do for _, f in ipairs(paths) do lines[#lines + 1] = guid .. "\t" .. f; n = n + 1 end end
+    table.sort(lines)
+    local out = a.out ~= "" and a.out or nil
+    if out then path.write_text(out, table.concat(lines, "\n") .. "\n") else print(table.concat(lines, "\n")) end
+    io.stderr:write(("scan %s: %d zipmod(s), %d with a GUID\n"):format(a.dir, #files, n))
+    return
+  end
+  assert(a.command == "report", "command must be report or scan")
+
+  local outdir = a.out ~= "" and a.out or DEFAULT_OUT
+  path.mkdir(outdir)
+  local installed, zipmods = read_catalog(a.catalog)
+
+  -- 1. the project's own mods (mod.toml ids): just confirm they are still on disk.
+  local own = {}
+  for _, dir in ipairs({ ROOT .. "/Mods", ROOT .. "/Content/Mods", ROOT .. "/Tools/ok-mod/examples" }) do
+    for _, f in ipairs(path.glob(dir, "**/mod.toml")) do
+      local text = path.read_text(f) or ""
+      local id = text:match('id%s*=%s*"(.-)"')
+      if id then own[id:lower()] = f end
+    end
+  end
+  local own_missing = {}
+  for _, row in ipairs(installed) do
+    if not own[row.guid:lower()] then own_missing[#own_missing + 1] = row.guid end
+  end
+
+  -- 2. the game tree, through the index the open actually uses.
+  local idx, meta, err = index_guids(a.lib)
+  assert(idx, err)
+
+  -- 3. the other zipmod trees on this machine.
+  local extra_dirs = {}
+  local game = a.game ~= "" and a.game or (meta.mods_dir or ""):gsub("/mods$", "")
+  if game ~= "" then
+    for _, sub in ipairs({ "_BrokenMods", "_mod_backups", "ForKK" }) do
+      if path.is_dir(game .. "/" .. sub) then extra_dirs[#extra_dirs + 1] = game .. "/" .. sub end
+    end
+  end
+  for d in (a.extra or ""):gmatch("[^,]+") do if d:match("%S") then extra_dirs[#extra_dirs + 1] = d end end
+  local extra, extra_files = {}, 0
+  for _, d in ipairs(extra_dirs) do
+    local map, files = scan_tree(d)
+    extra_files = extra_files + #files
+    for g, paths in pairs(map) do
+      extra[g] = extra[g] or {}
+      for _, f in ipairs(paths) do extra[g][#extra[g] + 1] = f end
+    end
+  end
+
+  -- 4. the shared-mod list (paths, not GUIDs): which of them the index still knows.
+  local shared_paths, shared_guids = {}, {}
+  for line in io.lines(ROOT .. "/Tools/base_library_shared_mods.txt") do
+    line = line:gsub("\r$", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if line ~= "" and not line:match("^#") then shared_paths[#shared_paths + 1] = line end
+  end
+  -- The list is relative to the game root and lowercase; the index stores paths relative to mods/. An entry is a whole
+  -- folder (trailing "/"), one bundle inside an archive ("zipmod|abdata/...") or one archive. Since 2026-11-24 the list
+  -- starts with "mods/", i.e. the whole tree is shared, and then every GUID the index knows is shared.
+  local shared_unknown, whole_tree = {}, false
+  local function shared_match(rel, archive)
+    local full = "mods/" .. archive:lower():gsub("\\", "/")
+    rel = rel:lower():gsub("\\", "/"):gsub("|.*$", "")
+    if rel:sub(-1) == "/" then return full:sub(1, #rel) == rel end
+    return full == rel
+  end
+  for _, rel in ipairs(shared_paths) do
+    if rel:lower():gsub("\\", "/") == "mods/" then whole_tree = true end
+    local hit = false
+    for g, paths in pairs(idx) do
+      for _, f in ipairs(paths) do
+        if shared_match(rel, f) then shared_guids[g] = rel; hit = true end
+      end
+    end
+    if not hit then shared_unknown[#shared_unknown + 1] = rel end
+  end
+
+  -- which GUID namespaces come from a Sideloader Modpack archive here: the hint that a missing row
+  -- of the same namespace can be had from the public modpack distribution.
+  local modpack_prefix = {}
+  for g, paths in pairs(idx) do
+    local pre = prefix(g)
+    if pre then
+      for _, f in ipairs(paths) do
+        if f:lower():find("sideloader modpack", 1, true) then modpack_prefix[pre] = true end
+      end
+    end
+  end
+
+  -- Names of the archives this machine has, as one haystack: a missing row whose name shows up in a local file name
+  -- is most likely installed already under a GUID the exporter or the index read differently -- not a download.
+  local hay = {}
+  for _, paths in pairs(idx) do for _, f in ipairs(paths) do hay[#hay + 1] = f:lower() end end
+  for _, paths in pairs(extra) do for _, f in ipairs(paths) do hay[#hay + 1] = f:lower() end end
+  hay = "\n" .. table.concat(hay, "\n") .. "\n"
+  local function name_here(name)
+    name = (name or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    if #name < 6 then return false end
+    return hay:find(name, 1, true) ~= nil
+  end
+
+  -- ---------------------------------------------------------------- reconcile
+  local seen, dupes = {}, 0
+  local present, missing = {}, {}
+  local counts = { catalog = #zipmods, in_index = 0, in_extra = 0, missing = 0, duplicate = 0,
+    junk = 0, modpack_namespace = 0, odd_guid = 0, standalone = 0, shared = 0, name_found_locally = 0 }
+  for _, row in ipairs(zipmods) do
+    local g = norm(row.guid)
+    if g ~= "" and seen[g] then
+      dupes = dupes + 1
+      counts.duplicate = counts.duplicate + 1
+    end
+    if g ~= "" then seen[g] = true end
+    local where, paths
+    if idx[g] then where, paths = "index", idx[g]
+    elseif extra[g] then where, paths = "extra", extra[g] end
+    if where then
+      counts[where == "index" and "in_index" or "in_extra"] = counts[where == "index" and "in_index" or "in_extra"] + 1
+      if shared_guids[g] then counts.shared = counts.shared + 1 end
+      present[#present + 1] = { row.guid, row.name, where, shared_guids[g] and "shared" or "", table.concat(paths, " | ") }
+    else
+      local flag = is_junk(row)
+      local class
+      if flag and flag:match("^junk") then class = flag; counts.junk = counts.junk + 1
+      elseif modpack_prefix[prefix(g) or ""] then class = "modpack-namespace"; counts.modpack_namespace = counts.modpack_namespace + 1
+      elseif flag == "odd-guid" then class = "odd-guid"; counts.odd_guid = counts.odd_guid + 1
+      else class = "standalone"; counts.standalone = counts.standalone + 1 end
+      counts.missing = counts.missing + 1
+      local byname = (not class:match("^junk")) and name_here(row.name)
+      if byname then counts.name_found_locally = counts.name_found_locally + 1 end
+      missing[#missing + 1] = { row.guid, row.name, class, prefix(g) or "", byname and "name-matches-local-file" or "" }
+    end
+  end
+
+  -- The other direction: zipmods this machine has that the catalogue does not list.
+  local extra_here = {}
+  for g, paths in pairs(idx) do
+    if not seen[g] then extra_here[#extra_here + 1] = { g, table.concat(paths, " | ") } end
+  end
+  table.sort(extra_here, function(x, y) return x[1] < y[1] end)
+
+  local function write_tsv(file, header, rows)
+    local out = { table.concat(header, "\t") }
+    for _, r in ipairs(rows) do out[#out + 1] = table.concat(r, "\t") end
+    path.write_text(file, table.concat(out, "\n") .. "\n")
+  end
+  write_tsv(outdir .. "/present.tsv", { "guid", "name", "found_in", "shared", "paths" }, present)
+  write_tsv(outdir .. "/missing.tsv", { "guid", "name", "class", "namespace", "note" }, missing)
+  write_tsv(outdir .. "/not_in_catalog.tsv", { "guid", "paths" }, extra_here)
+
+  -- top missing namespaces, so the download step knows what is worth chasing.
+  local by_ns = {}
+  for _, r in ipairs(missing) do
+    if not r[3]:match("^junk") then
+      local ns = r[4] ~= "" and r[4] or "(no namespace)"
+      by_ns[ns] = (by_ns[ns] or 0) + 1
+    end
+  end
+  local ns_rows = {}
+  for ns, n in pairs(by_ns) do ns_rows[#ns_rows + 1] = { ns = ns, count = n, modpack = modpack_prefix[ns] or false } end
+  table.sort(ns_rows, function(x, y) if x.count ~= y.count then return x.count > y.count end return x.ns < y.ns end)
+  local top = {}
+  for i = 1, math.min(40, #ns_rows) do top[i] = ns_rows[i] end
+
+  local report = {
+    generated_at = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+    catalog = a.catalog,
+    library = a.lib,
+    index_meta = meta,
+    extra_dirs = extra_dirs,
+    extra_zipmods_scanned = extra_files,
+    own_mods = { catalog = #installed, found = #installed - #own_missing, missing = own_missing },
+    shared_list = { paths = #shared_paths, resolved = #shared_paths - #shared_unknown, unresolved = shared_unknown,
+      whole_mods_tree_shared = whole_tree },
+    counts = counts,
+    namespaces_missing_top = top,
+    namespaces_missing_total = #ns_rows,
+    here_not_in_catalog = #extra_here,
+  }
+  path.write_text(outdir .. "/report.json", json.encode(report, { indent = 2, ensure_ascii = false }))
+
+  print(("catalogue rows          %d"):format(counts.catalog))
+  print(("  present (mods_index)  %d"):format(counts.in_index))
+  print(("  present (other trees) %d"):format(counts.in_extra))
+  print(("  duplicate GUID rows   %d"):format(counts.duplicate))
+  print(("  missing               %d"):format(counts.missing))
+  print(("    junk/placeholder    %d"):format(counts.junk))
+  print(("    modpack namespace   %d"):format(counts.modpack_namespace))
+  print(("    odd GUID (real mod) %d"):format(counts.odd_guid))
+  print(("    standalone          %d"):format(counts.standalone))
+  print(("shared-mod list         %d path(s), %d resolved"):format(#shared_paths, #shared_paths - #shared_unknown))
+  print(("own mods (mod.toml)     %d of %d found"):format(#installed - #own_missing, #installed))
+  print(("    name matches a local file  %d (of the %d non-junk rows)"):format(counts.name_found_locally, counts.missing - counts.junk))
+  print(("this machine has but the catalogue does not list: %d GUID(s)"):format(#extra_here))
+  print(("report                  %s"):format(outdir .. "/report.json"))
+end
+
+main()
