@@ -9,6 +9,8 @@
 --   Tools\lua\lua.exe Tools\mod_catalog.lua report [--catalog <txt>] [--lib <base_v1>] [--game <root>]
 --                                                  [--extra <dir>,...] [--out <dir>]
 --   Tools\lua\lua.exe Tools\mod_catalog.lua scan --dir <dir> [--out <tsv>]   (GUIDs of a zipmod tree, from manifest.xml)
+--   Tools\lua\lua.exe Tools\mod_catalog.lua notfound [--out <dir>]           (why each still-missing row cannot be fetched)
+--   Tools\lua\lua.exe Tools\mod_catalog.lua demand --dir <convert log>       (what the cards really ask for and lack)
 --
 -- report writes three files into --out (default Saved/ModCatalog): report.json (the numbers), present.tsv and
 -- missing.tsv (one catalogue row each, with where it was found / how it was classified). Nothing is downloaded or
@@ -119,7 +121,7 @@ end
 
 local function main()
   local p = args.parser("reconcile a launcher's mod GUID catalogue with this machine")
-  p:arg("command", { help = "report | scan | verify-index | demand" })
+  p:arg("command", { help = "report | scan | verify-index | demand | notfound" })
   p:opt("--catalog", { default = DEFAULT_CATALOG })
   p:opt("--lib", { default = DEFAULT_LIB })
   p:opt("--game", { default = "" })
@@ -176,6 +178,50 @@ local function main()
     print(("%d distinct zipmod(s) wanted and absent, %d distinct empty slot(s)"):format(#zip, #slot))
     for i = 1, math.min(15, #zip) do print(("  %4d  %s"):format(zip[i][2], zip[i][1])) end
     print("  " .. outdir .. "/demand_zipmods.tsv, demand_slots.tsv, demand_failures.tsv")
+    return
+  end
+
+  -- notfound: the leftovers after the whole-pack download. Reads missing.tsv from the latest report and says, per
+  -- row, why nothing more can be fetched automatically. There is exactly one automatable source (the Sideloader
+  -- Modpack, now at its 2026-07-28 state), so anything still missing is either not in that pack any more, or was
+  -- never in it.
+  if a.command == "notfound" then
+    local outdir = a.out ~= "" and a.out or DEFAULT_OUT
+    local src = outdir .. "/missing.tsv"
+    assert(path.exists(src), "no " .. src .. " -- run `report` first")
+    local REASON = {
+      ["modpack-namespace"] = "namespace comes from Sideloader Modpack, but the 2026-07-28 pack no longer carries this GUID (renamed or dropped upstream); the pack is the only automatable source",
+      ["odd-guid"] = "GUID is broken, only the name identifies it; no queryable source, needs a by-name search by hand",
+      ["standalone"] = "single-author package, self-distributed (Patreon / Booth / uploader); no automatable source",
+    }
+    local rows, by_class, by_ns = {}, {}, {}
+    local first = true
+    for line in io.lines(src) do
+      if first then first = false
+      else
+        local guid, name, class, ns, note = line:match("^([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t?(.*)$")
+        if guid then
+          local reason = REASON[class] or (class:match("^junk") and "the row does not identify any mod (no GUID / name 'Unknown' / numeric id as name)")
+            or "unclassified"
+          by_class[class] = (by_class[class] or 0) + 1
+          if class ~= "junk" and not class:match("^junk") then by_ns[ns] = (by_ns[ns] or 0) + 1 end
+          rows[#rows + 1] = table.concat({ guid, name, class, ns, note or "", reason }, "\t")
+        end
+      end
+    end
+    path.write_text(outdir .. "/not_found.tsv",
+      "guid\tname\tclass\tnamespace\tnote\treason\n" .. table.concat(rows, "\n") .. "\n")
+    local cl = {}
+    for k, v in pairs(by_class) do cl[#cl + 1] = { k, v } end
+    table.sort(cl, function(x, y) return x[2] > y[2] end)
+    print(("%d row(s) still not obtainable:"):format(#rows))
+    for _, r in ipairs(cl) do print(("  %-20s %5d"):format(r[1], r[2])) end
+    local ns = {}
+    for k, v in pairs(by_ns) do if k ~= "" then ns[#ns + 1] = { k, v } end end
+    table.sort(ns, function(x, y) if x[2] ~= y[2] then return x[2] > y[2] end return x[1] < y[1] end)
+    print(("%d namespace(s); biggest:"):format(#ns))
+    for i = 1, math.min(10, #ns) do print(("  %-24s %4d"):format(ns[i][1], ns[i][2])) end
+    print("  " .. outdir .. "/not_found.tsv")
     return
   end
 
