@@ -517,3 +517,19 @@ archive。測試 `modsindex::migration_resolution_tests::migrate_all_places_a_le
 這條有實際作用面：索引裡有 **112 個 `MigrateAll` 的舊 id 沒有任何 archive 宣告**（`kks.trial.clothes`、
 `co_bra_00`、`nashi.jacket.ver1` 這些），而 195 張測試卡的轉換 log 裡這些 id 出現 619 行
 （`kks.trial.clothes` 966 次、`co_bra_00` 828 次，去重後 619 行 `OKMODS migrated guid`）。
+#### 影響面：193 張卡裡 160 張內容變了（量過，沒有據此重建卡庫）
+
+195 張卡用修正後的 binary 重轉一遍，和修正前的同一批對比：
+
+| 項目 | 結果 |
+|---|---|
+| 轉卡 | 195 成功、0 失敗 |
+| 嚴格 verify | 193 張、**0 失敗**；空槽 208／severe 44，**與修正前一樣** |
+| 轉換 log 的 `OKMODS migrated guid` | **619 行 → 21 行**（剩下的是 `StripAll`，照設計不解析） |
+| `OKMODS unanswered` | 80 行 → 80 行，**沒有新的缺口** |
+| 內容摘要變了的卡 | **193 張裡 160 張**；總大小 10,170,186,773 → 10,216,864,189 bytes（**+0.459%**） |
+
+變大的原因是那些部件現在由接手的 archive 提供並錄進卡裡（以前解析不到，落回原版路徑）。空槽數與未答問題數都沒變，
+所以不是「多錄了垃圾」也不是「掉了東西」，是**同一批槽改由 Sideloader 指定的那個 archive 供應**。
+這是這一輪唯一一個大面積改變轉換結果的修正，已先報協調者；**沒有**據此重建既有卡庫（`CrowdAPNG` 等舊卡原封不動，
+它們是重播，不走索引）。要重建的話得先目視抽查幾張（`co_bra_00`、`kks.trial.clothes` 這類 backport id 的卡）。
