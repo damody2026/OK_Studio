@@ -8032,3 +8032,22 @@ blend `masked` 且 unlit → 配不上任何家族 → `ApplyPartMaterial` 在 `
 
 **下次怎麼避免**：在這台共用機器上，任何滑鼠／鍵盤事件都不准用螢幕座標；先確認前台視窗是不是自己的，
 不是就不要送。
+
+## 2026-11-27 用過期的 release 執行檔重建 mods_index.db，弄掉了 11-25／11-26 才加的兩張表
+
+裝完整包的 zipmod 後照 AGENTS.md 跑 `ok-extract <遊戲> --oklib mods-index <base_v1>` 重建索引，用的是
+`Tools/ok-extract/target/release/ok-extract.exe`。那個執行檔是 **2026-11-24 19:37** 建的，而
+`modsindex.rs` 在 11-25（`52fff7870`，UncensorSelector 宣告收進索引）與 11-26 之後才加上 `migration` 與
+`uncensor` 兩張表。用舊執行檔重建的結果是整個資料庫被原子換成**沒有這兩張表**的版本：
+
+- `modsindex::classify` 查不到 migration，legacy GUID（`MigrateAll`／`StripAll` 搬走的舊 id）會被當成真的缺 mod
+  回報，嚴格開卡會因此拒絕。
+- `uncensor_table()` 回 `None`，開卡退回自己讀 archive 的舊路徑（慢，但結果正確）。
+
+**原因**：索引是「程式寫出來的格式」，重建等於把格式降級到那支執行檔知道的版本，而重建是原子覆蓋，
+舊資料庫就沒了。我只檢查了命令跑完有沒有報錯，沒檢查寫出來的 schema 和重建前一不一樣。
+
+**修正**：先 `cargo build --release` 再重建索引，並比對 `sqlite_master` 的表清單。
+
+**下次怎麼避免**：跑任何會**重寫**基礎庫資料檔的 `ok-extract` 命令之前，先確認執行檔比 `Tools/ok-extract/src`
+新（`ls -l` 比日期就夠），不然先建。重建後比一次表清單／列數，不要只看命令有沒有錯。

@@ -121,7 +121,7 @@ end
 
 local function main()
   local p = args.parser("reconcile a launcher's mod GUID catalogue with this machine")
-  p:arg("command", { help = "report | scan | verify-index | demand | notfound" })
+  p:arg("command", { help = "report | scan | verify-index | demand | notfound | aliases" })
   p:opt("--catalog", { default = DEFAULT_CATALOG })
   p:opt("--lib", { default = DEFAULT_LIB })
   p:opt("--game", { default = "" })
@@ -222,6 +222,68 @@ local function main()
     print(("%d namespace(s); biggest:"):format(#ns))
     for i = 1, math.min(10, #ns) do print(("  %-24s %4d"):format(ns[i][1], ns[i][2])) end
     print("  " .. outdir .. "/not_found.tsv")
+    return
+  end
+
+  -- aliases: the catalogue rows this machine seems to lack, but whose GUID some installed zipmod declares as a legacy
+  -- id (`<migrationInfo><info guidOld=...>`). Sideloader migrates such an id to the archive's current GUID, so the mod
+  -- IS installed and the row is a false gap -- it just carries the pre-migration id. This is the question behind the
+  -- "name matches a local file" rows; mods_index.db only keeps current GUIDs, so the migrations are read here.
+  if a.command == "aliases" then
+    local outdir = a.out ~= "" and a.out or DEFAULT_OUT
+    local src = outdir .. "/missing.tsv"
+    assert(path.exists(src), "no " .. src .. " -- run `report` first")
+    local want, meta = {}, {}
+    local first = true
+    for line in io.lines(src) do
+      if first then first = false else
+        local guid, name, class = line:match("^([^\t]*)\t([^\t]*)\t([^\t]*)")
+        if guid and norm(guid) ~= "" then want[norm(guid)] = true; meta[norm(guid)] = { name, class } end
+      end
+    end
+
+    local game = a.game ~= "" and a.game or ok.game_root(true)
+    assert(game ~= "", "aliases needs --game <root>")
+    local files = path.glob(game .. "/mods", "**/*.zipmod")
+    local hits, scanned = {}, 0
+    for i = 1, #files, 400 do
+      local chunk = {}
+      for j = i, math.min(i + 399, #files) do chunk[#chunk + 1] = files[j] end
+      local out = kit.call({ "zip-read-many", "-", "--suffix", "manifest.xml" },
+        { input = table.concat(chunk, "\n") })
+      for _, z in ipairs(out or {}) do
+        scanned = scanned + 1
+        for _, t in ipairs(z.texts or {}) do
+          local xml = t.text or ""
+          local cur = norm(xml:match("<guid>%s*(.-)%s*</guid>"))
+          for old, kind in xml:gmatch('guidOld="([^"]*)"[^>]*migrationType="([^"]*)"') do
+            if want[norm(old)] then hits[#hits + 1] = { norm(old), cur, kind, z.zip } end
+          end
+          for kind, old in xml:gmatch('migrationType="([^"]*)"[^>]*guidOld="([^"]*)"') do
+            if want[norm(old)] then hits[#hits + 1] = { norm(old), cur, kind, z.zip } end
+          end
+        end
+      end
+    end
+
+    local seen, rows = {}, {}
+    for _, h in ipairs(hits) do
+      local key = h[1] .. "\t" .. h[4]
+      if not seen[key] then
+        seen[key] = true
+        rows[#rows + 1] = table.concat({ h[1], (meta[h[1]] or {})[1] or "", (meta[h[1]] or {})[2] or "",
+          h[3], h[2], h[4] }, "\t")
+      end
+    end
+    table.sort(rows)
+    path.write_text(outdir .. "/aliases.tsv",
+      "catalog_guid\tname\tclass\tmigration\tcurrent_guid\tarchive\n" .. table.concat(rows, "\n") .. "\n")
+    local distinct = {}
+    for _, h in ipairs(hits) do distinct[h[1]] = true end
+    local n = 0; for _ in pairs(distinct) do n = n + 1 end
+    print(("%d zipmod(s) read; %d missing row(s) are a legacy id of an installed mod (%d archive pairing(s))")
+      :format(scanned, n, #rows))
+    print("  " .. outdir .. "/aliases.tsv")
     return
   end
 
