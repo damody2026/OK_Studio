@@ -3,6 +3,38 @@
 使用者從「洋葱協議（輕量啟動器版）1.5.0」匯出一份 mod GUID 目錄，要求：把對應的 mod 下載下來，再讓本專案支援這些 mod。
 這份文件記過程、數字與邊界。目錄本體與所有報表都在 `Saved/ModCatalog/`（本機產物，不進版控）。
 
+## 0. 一張表看完這一輪（2026-11-27 收口）
+
+| 項目 | 數 |
+|---|---:|
+| 目錄的 KK zipmod 列 | 10,476 |
+| 本機已有（索引 ＋ `_BrokenMods` 等旁支） | 6,325 |
+| 下載補到的 | **+3 條目錄缺項**（35.78 GB 下載、56 個新檔） |
+| 查出來其實已裝（legacy GUID，Sideloader 會 migrate） | **90** |
+| 名稱像、實際是別的包（同作者／同系列） | 283 |
+| 索引讀錯 GUID 造成的假缺口 | **0** |
+| 真的拿不到、不再嘗試 | **4,061**（散包 2,565／整包已不帶 1,048／GUID 寫壞 439／垃圾列 9） |
+| 本機有、目錄沒列 | 1,008 |
+
+| 實測 | 結果 |
+|---|---|
+| 轉 OK 卡 | 195 張真卡，**195 成功、0 失敗**，沒有缺 zipmod |
+| 嚴格 `ok_cards.lua verify` | **193 張、0 失敗**（修正前 3 張開不了）；空槽 208 個、severe 44 個 |
+| 既有 OK 卡回溯 | `CrowdAPNG` 每 5 張取 1 共 20 張，**0 失敗** |
+| 卡片內容變動 | 摘要變的 1／195、總大小 +0.013% |
+| 冷開基準 | HEAD 6.14 s 對修正後 6.24 s，`work from scratch` 474 不變（差 1.6%，低於噪音） |
+
+| 改到的共用碼 | 為什麼 | 鎖它的測試 |
+|---|---|---|
+| `unity.rs`（`parsed_if_cached`、`SOURCES`） | 取樣快取鍵分不出同一個 bundle 的兩份副本，查詢記到錯的模型上 | `unity::bundle_cache_identity_tests`（純單元 ＋ 真 zipmod 的 `#[ignore]`） |
+| `clothes_texture.rs`（`named_texture_gpu`） | 改成按 `(archive, entry)` 解析，走來源鍵的快取 | 同上（它是同一條缺陷的另一半） |
+| `oklib.rs`（`Store::lookup`） | 基礎庫回答、但嚴格開卡不准用的答案，要寫進正在錄製的卡 | `oklib::card_pack_completeness_tests` |
+| `modsindex.rs`（`guid_archive`、`migrated_archive`） | `MigrateAll` 的 legacy GUID 要落到接手的 archive，`StripAll` 的不落 | `modsindex::migration_resolution_tests` |
+| `mod_catalog.lua`（`namehits`、`notfound`） | 把「名稱像」與「legacy id」兩個猜測變成逐列的結論 | 無（報表工具，結論寫在 `not_found.tsv` 的 `reason` 欄） |
+
+同時段 F 組修的是 `tree_answers.rs`（`lookup_covered` 精確鍵命中就回傳，改成一律做聯集）與 `gamefs.rs` 的
+`overlay_zip`；兩邊不重疊，`gamefs`／`list.rs` 的解析規則我沒有動。日後追同類缺陷時，這三層要分開看：
+**解析規則（`list.rs`／`tree_answers.rs`）、來源選擇（`mods.rs`／`modsindex.rs`）、bundle 身分（`unity.rs`）。**
 ## 1. 盤點（已完成）
 
 工具：[`Tools/mod_catalog.lua`](../Tools/mod_catalog.lua)
@@ -445,3 +477,43 @@ archive，而卡包裡不一定有該 archive 的 entry，`KK_298455` 的未答�
 `work from scratch` 完全沒變，總時間差 1.6%（低於可讀的 3%），所以這個修正的成本量不出來。
 和 `latest.json` 裡 11-18 那次（commit b86423134、5.39 s）比會看到 +16%，那是這段期間其他改動與機器狀態的差，
 不是這次的：同一時段的 HEAD 對照就是 6.14 s。
+## 5. 兩個收尾問題的答案（2026-11-27）
+
+### 5.1 「名稱已在本機檔名出現」的那些列：不是 GUID 讀法的問題
+
+§1 用檔名比對估出 163 條，標註為「很可能其實已裝，只是 GUID 讀法不同」。那是猜測，現在逐列查了：
+`mod_catalog.lua namehits` 把名稱與檔名都壓成只有英數的字串（要求至少 6 個字元，短名稱會命中一切），
+找出名稱出現在某個本機 zipmod 檔名裡的缺列，再讀那個 archive 的 `manifest.xml` 判定。放寬到壓縮比對後共
+**285 條**命中，結論：
+
+| 判定 | 數 | 意思 |
+|---|---:|---|
+| `index-misread` | **0** | 沒有一條是索引把 GUID 讀錯造成的假缺口 |
+| `legacy-id` | 2 | archive 把它宣告成 `guidOld`，其實已裝（歸到 §5.2 的 90 條裡） |
+| `name-only` | 283 | archive 宣告的是別的 GUID、也沒有對應的 migration：同作者／同系列的另一個包，這個 mod 真的沒有 |
+
+所以 `mods.rs` 的 GUID 讀法**不需要改**。旁證：`verify-index` 逐個 archive 對帳，7,351 個 GUID 裡只有 2 個
+archive 與 manifest 不一致，而那兩個是 manifest 讀不出 `<guid>`、索引卻有答案（`[hg]AndreaDoria`、
+`[hg]Hindenburg`），它們是**已有**的 mod，不是缺列。例子（`Saved/ModCatalog/name_hits.tsv` 有全部 285 條）：
+`[asbdaz]星绘` 的名稱出現在 `[asbdaz]michele.zipmod` 裡，但那個包宣告 `[asbdaz]michele`，是同作者的另一張卡附的包。
+
+這些結論已經寫回 `not_found.tsv` 的 `reason` 欄（逐列說明），所以剩下的 4,061 條每一條都講得出為什麼拿不到。
+
+### 5.2 那 90 條 legacy GUID：原本只分類、不解析，現在會解析了
+
+`mods_index.db` 的 `migration` 表有 219 條（`MigrateAll` 128、`StripAll` 91），是本機 archive 宣告的
+`<migrationInfo><info guidOld=... migrationType=...>`。原本 `modsindex::classify` 只拿它**分類**
+（把這種 id 從 `OKMODS unanswered` 的真缺口裡剔掉），**沒有一條解析路徑**：卡片寫著 migrate 前的舊 GUID 時，
+`guid_archive` 回 `None`，那些部件就靜靜地不見了。Sideloader 自己的 MigrateData 不是這樣：
+
+- `MigrateAll`：舊 id 交給宣告這條 migration 的 archive，部件由它提供；
+- `StripAll`：舊 id 按設計刪掉，而且**同一個 id 上 StripAll 勝過 MigrateAll**（`mods.rs` 既有註解就寫著）。
+
+修法（`Tools/ok-extract/src/modsindex.rs`）：`guid_archive` 在「沒有任何 archive 宣告這個 GUID」時
+走 `migrated_archive`——有 `StripAll` 就維持不解析，否則取 archive 順序第一個宣告 `MigrateAll` 且在本視圖內的
+archive。測試 `modsindex::migration_resolution_tests::migrate_all_places_a_legacy_id_while_strip_all_stays_unplaced`
+把這個規則鎖住（含大小寫、StripAll 優先、視圖外的 archive 不作答）。
+
+這條有實際作用面：索引裡有 **112 個 `MigrateAll` 的舊 id 沒有任何 archive 宣告**（`kks.trial.clothes`、
+`co_bra_00`、`nashi.jacket.ver1` 這些），而 195 張測試卡的轉換 log 裡這些 id 出現 619 行
+（`kks.trial.clothes` 966 次、`co_bra_00` 828 次，去重後 619 行 `OKMODS migrated guid`）。

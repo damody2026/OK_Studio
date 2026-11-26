@@ -115,9 +115,10 @@ pub struct Index {
     pub guids: HashMap<String, Vec<(String, String)>>,
     /// lower-case `abdata/...unity3d` -> every archive shipping it, in walk order
     pub overrides: HashMap<String, Vec<String>>,
-    /// `(guidOld, migrationType, archive)`: which legacy ids the installation migrates away, and who says so. Not a
-    /// resolution path (nothing is stripped because of this) -- it is how an open tells "this id is gone by design"
-    /// from "this mod is missing", so a `StripAll`-ed id does not drown the real gaps in `OKMODS unanswered`.
+    /// `(guidOld, migrationType, archive)`: which legacy ids the installation migrates away, and who says so. Two
+    /// jobs: telling "this id is gone by design" from "this mod is missing" (so a `StripAll`-ed id does not drown the
+    /// real gaps in `OKMODS unanswered`), and placing a `MigrateAll`-ed id on the archive that took it over, which is
+    /// how a card written with the pre-migration id still finds its part (`migrated_archive`).
     pub migrations: Vec<(String, String, String)>,
     /// `(archive, its UncensorSelector manifests)` for the few archives that declare a body, penis or balls, in walk
     /// order. The third map an open used to build by reading every archive: `mods::uncensor_sources` opened all ~7300
@@ -318,6 +319,17 @@ impl Db {
             .map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
     }
 
+    /// Every migration some installed archive declares for this legacy id: `(migrationType, archive)`, in archive
+    /// order. Sideloader's own MigrateData reads them all and lets `StripAll` win, so the caller must see all of them.
+    fn migration_rows(&self, guid: &str) -> Vec<(String, String)> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(mut st) = conn.prepare_cached(
+            "SELECT m.kind, a.path FROM migration m JOIN archive a ON a.id = m.archive WHERE m.guid_old = ? ORDER BY a.id")
+        else { return Vec::new() };
+        st.query_map([guid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
+    }
+
     /// `(migrationType, archive)` if some installed archive migrates this legacy id away.
     fn migration(&self, guid: &str) -> Option<(String, String)> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
@@ -437,8 +449,15 @@ pub fn guid_archive(mods_dir: &Path, guid: &str) -> Option<PathBuf> {
     let db = active()?;
     debug_assert!(serves(mods_dir) || !available());
     let candidates = db.guid_rows(&guid.to_ascii_lowercase());
-    if candidates.is_empty() { return None; }
     let view = visible(mods_dir);
+    // A card written before an installed mod took the id over asks for the id the card has. Sideloader migrates it:
+    // `MigrateAll` moves it to the archive that declares the migration (so that archive serves the part), while
+    // `StripAll` deletes it by design and must stay unplaced. Nothing else is consulted -- the tree is never walked
+    // on an open -- and the migration only answers an id no archive declares itself (2026-11-27: 128 of the index's
+    // 219 migration rows are MigrateAll, and 89 catalogue rows this machine seemed to lack are such ids).
+    if candidates.is_empty() {
+        return migrated_archive(mods_dir, &db, guid, view.as_deref());
+    }
     let mut best: Option<(crate::mods::GuidRank, String)> = None;
     for (rel, version) in candidates {
         if view.as_ref().is_some_and(|v| !v.contains(&rel.to_ascii_lowercase())) { continue; }
@@ -448,6 +467,18 @@ pub fn guid_archive(mods_dir: &Path, guid: &str) -> Option<PathBuf> {
         if best.as_ref().is_none_or(|(cur, _)| rank > *cur) { best = Some((rank, rel)); }
     }
     best.map(|(_, rel)| mods_dir.join(rel))
+}
+
+/// Where a legacy id goes: the first archive, in archive order, that declares `MigrateAll` for it and that this view
+/// serves. `None` when a `StripAll` exists for the id (that wins, as in native MigrateData), when no archive migrates
+/// it, or when the only ones that do are outside the view.
+fn migrated_archive(mods_dir: &Path, db: &Db, guid: &str, view: Option<&std::collections::HashSet<String>>)
+    -> Option<PathBuf> {
+    let rows = db.migration_rows(&guid.to_ascii_lowercase());
+    if rows.iter().any(|(kind, _)| kind.eq_ignore_ascii_case("StripAll")) { return None; }
+    rows.into_iter().find(|(kind, rel)| kind.eq_ignore_ascii_case("MigrateAll")
+        && view.is_none_or(|v| v.contains(&rel.to_ascii_lowercase())))
+        .map(|(_, rel)| mods_dir.join(rel))
 }
 
 /// Which archive replaces `bundle` (a lower-case `abdata/...unity3d` path): the first of this view's archives in
@@ -599,5 +630,45 @@ pub fn report_unplaced(mods_dir: &Path, guid: &str) -> bool {
             false
         }
         Unplaced::Missing => { refuse("guid", guid); true }
+    }
+}
+
+
+#[cfg(test)]
+mod migration_resolution_tests {
+    use super::*;
+
+    /// A card keeps the GUID it was written with. When an installed mod has taken that id over, Sideloader's
+    /// MigrateData decides what happens: `MigrateAll` hands the id to the archive that declares the migration,
+    /// `StripAll` deletes it (and wins over any MigrateAll for the same id). `guid_archive` places the first kind and
+    /// leaves the second unplaced; before 2026-11-27 it placed neither, so such a card silently lost those parts.
+    #[test]
+    fn migrate_all_places_a_legacy_id_while_strip_all_stays_unplaced() {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("ok-modsindex-migration-{stamp}"));
+        let (lib, mods) = (root.join("lib"), root.join("mods"));
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::create_dir_all(&mods).unwrap();
+        let index = Index {
+            archives: vec!["new.zipmod".to_string(), "other.zipmod".to_string()],
+            migrations: vec![
+                ("old.moved".to_string(), "MigrateAll".to_string(), "new.zipmod".to_string()),
+                ("old.gone".to_string(), "StripAll".to_string(), "other.zipmod".to_string()),
+                ("old.gone".to_string(), "MigrateAll".to_string(), "new.zipmod".to_string()),
+            ],
+            ..Default::default()
+        };
+        write(&lib, &mods, &index).expect("index written");
+        let db = open(&lib).expect("index opened");
+        assert_eq!(migrated_archive(&mods, &db, "Old.Moved", None), Some(mods.join("new.zipmod")),
+            "a MigrateAll-ed id belongs to the archive that migrated it (and the id is matched case-insensitively)");
+        assert_eq!(migrated_archive(&mods, &db, "old.gone", None), None,
+            "StripAll wins over MigrateAll for the same id, as native MigrateData does");
+        assert_eq!(migrated_archive(&mods, &db, "old.never-seen", None), None);
+        let narrow: std::collections::HashSet<String> = ["other.zipmod".to_string()].into_iter().collect();
+        assert_eq!(migrated_archive(&mods, &db, "old.moved", Some(&narrow)), None,
+            "an archive this view does not serve cannot answer");
+        drop(db);
+        std::fs::remove_dir_all(&root).ok();
     }
 }

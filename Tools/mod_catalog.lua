@@ -121,7 +121,7 @@ end
 
 local function main()
   local p = args.parser("reconcile a launcher's mod GUID catalogue with this machine")
-  p:arg("command", { help = "report | scan | verify-index | demand | notfound | aliases" })
+  p:arg("command", { help = "report | scan | verify-index | demand | notfound | aliases | namehits" })
   p:opt("--catalog", { default = DEFAULT_CATALOG })
   p:opt("--lib", { default = DEFAULT_LIB })
   p:opt("--game", { default = "" })
@@ -194,6 +194,23 @@ local function main()
       ["odd-guid"] = "GUID is broken, only the name identifies it; no queryable source, needs a by-name search by hand",
       ["standalone"] = "single-author package, self-distributed (Patreon / Booth / uploader); no automatable source",
     }
+    -- What the two follow-up passes found about these rows, so the leftovers carry it instead of a guess:
+    -- `aliases` (the GUID is a legacy id of an installed mod -> not missing at all) and `namehits` (the name turns up
+    -- in a local zipmod's filename; its verdict says whether that means anything).
+    local alias_of, name_hit = {}, {}
+    local function tsv(file, fn)
+      if not path.exists(file) then return end
+      local head = true
+      for line in io.lines(file) do
+        if head then head = false else
+          local cols = {}
+          for cell in (line .. "	"):gmatch("([^	]*)	") do cols[#cols + 1] = cell end
+          if (cols[1] or "") ~= "" then fn(cols) end
+        end
+      end
+    end
+    tsv(outdir .. "/aliases.tsv", function(c) alias_of[norm(c[1])] = { c[5] or "", c[6] or "" } end)
+    tsv(outdir .. "/name_hits.tsv", function(c) name_hit[norm(c[1])] = { c[4] or "", c[5] or "", c[6] or "" } end)
     local rows, by_class, by_ns = {}, {}, {}
     local first = true
     for line in io.lines(src) do
@@ -203,6 +220,20 @@ local function main()
         if guid then
           local reason = REASON[class] or (class:match("^junk") and "the row does not identify any mod (no GUID / name 'Unknown' / numeric id as name)")
             or "unclassified"
+          local alias = alias_of[norm(guid)]
+          local hit = name_hit[norm(guid)]
+          if alias then
+            class = "installed-legacy-id"
+            reason = "NOT missing: an installed zipmod declares this GUID as a guidOld, so Sideloader migrates it to " ..
+              (alias[1] ~= "" and alias[1] or "its current GUID") .. " (" .. (alias[2] or "") .. ")"
+          elseif hit and hit[1] == "index-misread" then
+            class = "index-misread"
+            reason = "NOT missing: " .. (hit[3] or "") .. " declares exactly this GUID; the index did not answer it"
+          elseif hit and hit[1] == "name-only" then
+            reason = reason .. "; the name also appears in " .. (hit[3] or "") .. ", but that archive declares " ..
+              (hit[2] ~= "" and hit[2] or "no readable GUID") ..
+              " and no migration for this one: a pack of the same author or series, not this mod"
+          end
           by_class[class] = (by_class[class] or 0) + 1
           if class ~= "junk" and not class:match("^junk") then by_ns[ns] = (by_ns[ns] or 0) + 1 end
           rows[#rows + 1] = table.concat({ guid, name, class, ns, note or "", reason }, "\t")
@@ -284,6 +315,78 @@ local function main()
     print(("%d zipmod(s) read; %d missing row(s) are a legacy id of an installed mod (%d archive pairing(s))")
       :format(scanned, n, #rows))
     print("  " .. outdir .. "/aliases.tsv")
+    return
+  end
+
+  -- namehits: the missing rows whose NAME turns up in a local zipmod's filename. The report counts them as "very
+  -- likely installed, only the GUID is read differently", which is a guess; this answers it per row by reading the
+  -- matched archive's manifest. A row is then one of:
+  --   index-misread  the archive's manifest declares exactly this GUID, so the index should have answered it (a bug
+  --                  in how the index reads the GUID, which is what `verify-index` checks archive by archive);
+  --   legacy-id      the archive declares it as a guidOld, so Sideloader migrates it: the row is a false gap;
+  --   name-only      the archive declares another GUID and no migration for this one: the names are merely alike,
+  --                  the mod really is absent (a pack of the same author/series, a renamed upload).
+  if a.command == "namehits" then
+    local outdir = a.out ~= "" and a.out or DEFAULT_OUT
+    local src = outdir .. "/missing.tsv"
+    assert(path.exists(src), "no " .. src .. " -- run `report` first")
+    local idx, meta, err = index_guids(a.lib)
+    assert(idx, err)
+    local game = a.game ~= "" and a.game or (meta.mods_dir or ""):gsub("/mods$", "")
+    assert(game ~= "", "namehits needs --game <root>")
+    -- Comparable text: letters and digits only. A short name matches everything, so ask for some substance.
+    local function squash(text) return (text or ""):lower():gsub("[^%w]", "") end
+    local function filename(p2) local s2 = p2:match("[^/]+$") or p2; return (s2:gsub(".*\\", "")) end
+    local files = path.glob(game .. "/mods", "**/*.zipmod")
+    local squashed = {}
+    for _, f in ipairs(files) do squashed[#squashed + 1] = { squash(filename(f)), f } end
+    local rows, first = {}, true
+    for line in io.lines(src) do
+      if first then first = false else
+        local guid, name, class = line:match("^([^	]*)	([^	]*)	([^	]*)")
+        local key = squash(name)
+        if guid and #key >= 6 then
+          local hit
+          for _, sf in ipairs(squashed) do if sf[1]:find(key, 1, true) then hit = sf[2]; break end end
+          if hit then rows[#rows + 1] = { norm(guid), name, class, hit } end
+        end
+      end
+    end
+    -- One manifest read per matched archive, in batches.
+    local wanted, order = {}, {}
+    for _, r in ipairs(rows) do if not wanted[r[4]] then wanted[r[4]] = true; order[#order + 1] = r[4] end end
+    local manifest = {}
+    for i = 1, #order, 200 do
+      local chunk = {}
+      for j = i, math.min(i + 199, #order) do chunk[#chunk + 1] = order[j] end
+      local out = kit.call({ "zip-read-many", "-", "--suffix", "manifest.xml" },
+        { input = table.concat(chunk, "\n") })
+      for _, z in ipairs(out or {}) do
+        local cur, olds = "", {}
+        for _, t in ipairs(z.texts or {}) do
+          local xml = t.text or ""
+          if cur == "" then cur = norm(xml:match("<guid>%s*(.-)%s*</guid>")) end
+          for old in xml:gmatch('guidOld="([^"]*)"') do olds[norm(old)] = true end
+        end
+        manifest[z.zip] = { cur = cur, olds = olds }
+      end
+    end
+    local kinds, out_rows = {}, {}
+    for _, r in ipairs(rows) do
+      local m = manifest[r[4]] or { cur = "", olds = {} }
+      local kind = (m.cur ~= "" and m.cur == r[1]) and "index-misread"
+        or (m.olds[r[1]] and "legacy-id") or "name-only"
+      kinds[kind] = (kinds[kind] or 0) + 1
+      out_rows[#out_rows + 1] = table.concat({ r[1], r[2], r[3], kind, m.cur, r[4] }, "	")
+    end
+    table.sort(out_rows)
+    path.write_text(outdir .. "/name_hits.tsv",
+      "catalog_guid	name	class	verdict	archive_guid	archive\n" .. table.concat(out_rows, "\n") .. "\n")
+    print(("%d missing row(s) whose name appears in a local zipmod filename:"):format(#rows))
+    for _, k in ipairs({ "index-misread", "legacy-id", "name-only" }) do
+      print(("  %-14s %4d"):format(k, kinds[k] or 0))
+    end
+    print("  " .. outdir .. "/name_hits.tsv")
     return
   end
 
