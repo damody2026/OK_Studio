@@ -99,8 +99,49 @@ P2P 傳輸與 UPnP 連接埠轉發（更新程式預設兩個都勾）**都關�
 | 批 | task | 下載 | 暫存 zipmod | 併進遊戲樹 | 已相同 | 衝突 | 遊戲樹檔案數 |
 |---|---|---:|---:|---:|---:|---:|---|
 | 1（試跑） | Exclusive KK and KKS | 179.45 MiB | 45 | 2 | 43 | 0 | 7327 → 7329 |
-| 2 | Animations／KKS Exclusive／Maps／Shaders／Uncensors KK／Uncensors KKS | 8.94 GB | 進行中 | | | | |
-| 3 | Sideloader Modpack（本體） | 26.67 GB | 未開始 | | | | |
+| 2 | Animations／KKS Exclusive／Maps／Shaders／Uncensors KK／Uncensors KKS | 8.94 GB | 176 | 22（0.50 GiB） | 154 | 0 | 7329 → 7351 |
+| 3 | Sideloader Modpack（本體） | 26.67 GB | 4,244 | **426（4.95 GiB）** | 3,994 | 0 | 7351 → **7777** |
+| | **合計** | 35.78 GB | 4,465 | **450（5.45 GiB）** | 4,191 | **0** | 7,327 → 7,777（110.2 → 115.9 GiB） |
+
+三批加起來只有 **450 個檔是本機沒有的**（4,191 個 SHA-256 完全相同，0 個衝突、0 個被覆蓋或刪除）。
+第 2 批新增的 22 個裡 11 個是 `KK_MaterialEditor` 的 shader 包；第 3 批新增的 426 個集中在少數作者目錄
+（`Ktan` 44、`JohnDoe` 42、`anse` 33、`LeiseHG` 11、`Cetol` 11…）。
+
+### 只加不刪會製造 GUID 碰撞，要收回來
+
+重建索引後才看出來：新增的 426 個檔裡 **394 個的 GUID 本機早就有**，只是放在另一個路徑（使用者自己重打包的
+`KKSImportedMods/…/<作者>/mod/`），官方整包又以 `Sideloader Modpack/<作者>/` 放了一份。KKManager 正常更新會把舊的
+那份刪掉，所以官方樹不會有這種重複；這次為了不碰使用者的收藏改成只加不刪，就把重複留下了。
+
+**一個 GUID 只能對到一個壓縮檔**：Sideloader 解析 GUID 時只取其中一個、其餘只留警告，基礎庫的 `mods_index.db`
+同樣會出現兩筆，開卡時可能拿到另一份的 bundle。合併前整棵樹幾乎沒有重複（7,273 筆 ≈ 7,274 個不同 GUID），
+394 個碰撞全是這次合併造成的，所以用 [`Tools/mod_dupe_guard.lua`](../Tools/mod_dupe_guard.lua) 收回：
+
+```powershell
+C:\portable\OpenKoikatsu\Tools\lua\lua.exe C:\portable\OpenKoikatsu\Tools\mod_dupe_guard.lua --game D:/KoikatuSunshinezz --added D:/ModpackStage/KKS/merge_added.tsv --quarantine D:/ModpackStage/KKS_dupes --apply
+```
+
+它**只動 `merge_added.tsv` 裡列的檔**（也就是只動這次自己加進去的），所以碰不到使用者原有的任何一個 zipmod；
+移走的檔保留相對路徑放到 `D:\ModpackStage\KKS_dupes\`，要還原直接搬回去。394 個裡只有 **3 個**的版本號比留下的那份新
+（`pack_newer.tsv`：Creamstar Gloves v1.1 vs v1.0、Evaan Naruto v1.62 vs v1.2、WW_WeaponAccs v2.5.2 vs v2.4）；
+要換成新版就得搬走使用者原有的那一份，那是刪使用者檔案的範圍，所以**沒有自動做**，只列出來。
+
+收回後索引剩 43 個重複 GUID，全部是官方整包自己的結構（同一個 GUID 的 KK 版與 KKS 版各一個檔、`AleX v1.0 (3)/(4)`
+這種），不是這次造成的，留著。
+
+### 下載的淨結果
+
+| 項目 | 下載前 | 下載後 |
+|---|---:|---:|
+| 遊戲樹 zipmod 檔案數 | 7,327 | **7,383**（+56） |
+| 遊戲樹容量 | 110.2 GiB | **111.4 GiB** |
+| 索引的 GUID／bundle 覆寫 | 7,273／23,752 | **7,351／23,951** |
+| 目錄對得上的列 | 6,322 | **6,325** |
+| 目錄缺的列 | 4,154 | **4,151** |
+
+**35.78 GB 下載換到 56 個檔、3 條目錄缺項。** 本機這套 Sideloader Modpack 本來就幾乎等於官方 2026-07-28 的版本，
+目錄裡那 4,151 條缺項**不在官方整包裡**，整包補不到它們；下載前無法知道這件事（只能看到整包 35.62 GB），
+所以這 35.78 GB 不算白跑，但結論很明確：**剩下的只能逐個散包找，沒有可自動化的來源**。
 
 試跑的結論：45 個檔裡 43 個本機已有且 SHA-256 相同，真正新增只有 2 個。**整包大小不等於缺的量**，本機這套
 Sideloader Modpack 已經很接近官方 2026-07-28 的版本；後面兩批預期新增比例也不會高，但只有下完才知道。
@@ -109,3 +150,22 @@ Sideloader Modpack 已經很接近官方 2026-07-28 的版本；後面兩批預�
 「P2P Update Transfer Settings」（兩個勾都要取消再 Apply，設定不會記住），最後才是 task 選單。這些視窗只能用
 送到該 HWND 的訊息操作（`WM_KEYDOWN` 空白鍵最可靠），**不可以用螢幕座標點**：這台機器前台常是別組的 Unreal，
 照座標點會點到別人的視窗（見 `Docs/ERROR_LOG.md` 2026-11-27 那條）。
+
+### 找不到的那 4,151 條，為什麼找不到
+
+```powershell
+C:\portable\OpenKoikatsu\Tools\lua\lua.exe C:\portable\OpenKoikatsu\Tools\mod_catalog.lua notfound
+```
+
+逐列寫進 `Saved/ModCatalog/not_found.tsv`（本機產物），原因只有四種：
+
+| 類 | 數 | 原因 |
+|---|---:|---|
+| `standalone` | 2,566 | 單一作者自分發（Patreon／Booth／各家 uploader），沒有可自動抓的來源 |
+| `modpack-namespace` | 1,133 | 命名空間屬於官方整包，但 2026-07-28 的整包已經沒有這個 GUID（上游改名或移除）；整包是唯一可自動化的來源 |
+| `odd-guid` | 440 | GUID 寫壞（`2500` 這種），只剩名稱可查，要人工按名稱搜尋 |
+| `junk` | 12 | 這一列指認不了任何 mod（沒 GUID、名稱 `Unknown`、純數字 id 當名稱） |
+
+涉及 302 個命名空間，最大的是 `com` 162、`mrdelegado` 144、`illusionmods` 97、`mozeeiab` 89、`kks` 83。
+這些**不再嘗試自動下載**：沒有來源可查，硬湊只會裝到來路不明的檔。那 162 條「名稱出現在本機某個檔名中」的列
+是第 3 步 `mods.rs` 的題目（可能其實已裝、只是 GUID 讀法不同），不是下載的題目。
