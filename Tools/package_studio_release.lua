@@ -538,7 +538,7 @@ local function main()
         local gaps_memo = {}
         local function outfit_gaps(card)
           if not gaps_memo[card] then
-            local _, text = step("gaps-" .. path.stem(card), { win(exe), "X:/NoGame", "--oklib", "outfit-gaps", win(card) }, 1800)
+            local _, text = step("gaps-" .. path.stem(card), { win(exe), "X:/NoGame", "--oklib", "outfit-gaps", lib and win(lib) or "", win(card) }, 1800)
             local set, severe = {}, false
             for kind, rest in ((text or "")):gmatch("OKGAPS (%a[%a%-]*)\t([^\r\n]*)") do
               if kind == "severe" then severe = true end
@@ -583,10 +583,12 @@ local function main()
               if not (outfit_gaps(mother))[token] and not (outfit_gaps(father))[token] then hers[#hers + 1] = token end
             end
             table.sort(hers)
-            if severe or #hers > 0 then
-              problems[#problems + 1] = ("a bred child lacks what her card does not hold (%s x %s): %s%s"):format(
-                path.name(mother), path.name(father), severe and "an outfit lacks something severe; " or "",
-                #hers > 0 and ("hers alone: " .. table.concat(hers, " ")) or "her parents lack the same")
+            -- Only a gap of her own: a parent whose own card lacks something passes that on, and that is the
+            -- parent's card, not breeding.
+            if #hers > 0 then
+              problems[#problems + 1] = ("a bred child lacks what her card does not hold (%s x %s): hers alone%s: %s"):format(
+                path.name(mother), path.name(father), severe and " (an outfit lacks it severely)" or "",
+                table.concat(hers, " "))
             else say(("  OKBREEDGAPS ok\tchild-%d"):format(n)) end
           end
         end

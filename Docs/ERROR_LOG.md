@@ -8091,3 +8091,31 @@ Unreal `OpenKoikatsu` Development 与 `OpenKoikatsuEditor` 都重编连结成功
 `Tools/package_studio_release.lua`）對每個子女跑 `--oklib outfit-gaps`，**子女缺的東西必須是父母也缺的**
 （`OKBREEDGAPS`）；`hair-check` 只看頭髮，這條才看得到配件與其他部件讀不到。sweep 另加 `-Pair 母.png,父.png`
 可以指名要覆蓋的案例。另補兩個單元測試：`gamefs` 的同名別名併條目、`breed` 的 `BodyMask` 跟著上衣基因走。
+
+## 2026-11-27（f-breed-hair）新加的自檢把卡片當成基礎庫傳進去，整條空轉
+
+**做錯了什麼**：`--oklib outfit-gaps` 的第一個位置參數是基礎庫（和 `strict-check` 一樣），我寫成
+`--oklib outfit-gaps <卡>`，於是卡片被當成庫、沒有卡片要掃，命令什麼都不做就回成功。打包自檢因此印出
+三行 `OKBREEDGAPS ok`，而它的 log 檔是 0 bytes——一條永遠會過的檢查比沒有檢查更糟。
+
+**怎麼發現的**：自檢通過後去看 `Saved/StudioRelease/BreedAcc1127/selfcheck-breed-gaps-child-*.log`，
+三個檔都是 0 bytes。
+
+**下次怎麼避免**：新加的檢查要先在**已知會失敗的輸入上跑一次**，看它真的 fail；通過的那次也要看它的 log
+不是空的、數字不是 0。改好之後本機實測：`lan × luo_tianyi_2024` 的子女 `OKBREEDGAPS fail`（見下一條），
+打包那三對 `ok` 且各自真的掃出 8／0／1 個 token、父母也各自掃過。
+
+**修正**：兩個呼叫端都補上庫路徑（`Tools/breed_hair_sweep.lua`、`Tools/package_studio_release.lua`），
+判定也收緊成**只有「她自己才缺」的才算失敗**——父母自己的卡缺的東西會傳下去，那是父母的卡，不是配種
+（`crowd_C011` 自己就缺 9 樣）。
+
+## 2026-11-27（f-breed-hair）待修：子女查不到另一方 mod 的清單條目
+
+新的 `OKBREEDGAPS` 一上線就抓到同一家族的第二個缺陷：`lan × luo_tianyi_2024` 的子女缺
+`bottom:3106 shorts:3114 gloves:3120 pantyhose:3133 shoes_inner/outer:3102 accessory:2268/2273`，
+全是父方 mod `jq_lty_ai` 的東西，而**父卡自己不缺**。報的是清單條目層
+（`outfit_gaps::log` 的 `item missing part=… guid=jq_lty_ai`，沒有 `source=`／`why=`），不是上一條修好的
+archive 路徑層：子女開卡時 `ChaListCatalog::get` 對 `(106, 3106)` 查不到條目。子卡確實帶著兩位祖先的
+pack 與答案（`opens with 2 ancestor card(s) (3 packs)`），她自己的 `okLt` 只有 `guids` 與 `strip-all`
+兩條，所以要查的是父方的 `cat` 答案為什麼沒生效（`list.rs` 的 `cat`／`cat-slot` 答案、`tree_answers` 的
+合併順序）。舊缺陷，不是這兩天的改動造成的。

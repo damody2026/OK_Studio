@@ -53,7 +53,7 @@ local env = { OK_BASE_LIBRARY = o.library, RAYON_NUM_THREADS = "8", OK_NOCACHE =
 local gaps_memo = {}
 local function gaps_of(card)
   if gaps_memo[card] then return gaps_memo[card] end
-  local r = proc.run({ o.exe, o.game, "--oklib", "outfit-gaps", card }, { env = env, capture = true })
+  local r = proc.run({ o.exe, o.game, "--oklib", "outfit-gaps", o.library, card }, { env = env, capture = true })
   local text = (r.stdout or "") .. (r.stderr or "")
   local set, severe = {}, false
   for kind, rest in text:gmatch("OKGAPS (%a[%a%-]*)\t([^\r\n]*)") do
@@ -101,17 +101,19 @@ for n, pair in ipairs(chosen) do
       if not gaps_of(mother).set[token] and not gaps_of(father).set[token] then hers[#hers + 1] = token end
     end
     table.sort(hers)
-    if kid.severe or #hers > 0 then
+    -- Only a gap of her own counts: a parent whose own card lacks something passes that on, and that is the
+    -- parent's card, not breeding.
+    if #hers > 0 then
       failed = failed + 1
-      lines[#lines + 1] = string.format("OKBREEDGAPS fail\t%s\t%s%s", child,
-        kid.severe and "an outfit lacks something severe; " or "",
-        #hers > 0 and ("hers alone: " .. table.concat(hers, " ")) or "her parents lack the same")
+      lines[#lines + 1] = string.format("OKBREEDGAPS fail\t%s\thers alone%s: %s", child,
+        kid.severe and " (an outfit lacks it severely)" or "", table.concat(hers, " "))
     else
-      lines[#lines + 1] = string.format("OKBREEDGAPS ok\t%s", child)
+      lines[#lines + 1] = string.format("OKBREEDGAPS ok\t%s\t%s", child,
+        next(kid.set) and "lacks only what a parent lacks" or "lacks nothing")
     end
   end
 end
 
 for _, l in ipairs(lines) do print(l) end
-print(string.format("BREEDHAIRSWEEP pairs=%d failed=%d out=%s", o.pairs, failed, o.out))
+print(string.format("BREEDHAIRSWEEP pairs=%d failed=%d out=%s", #chosen, failed, o.out))
 if failed > 0 then os.exit(1) end
