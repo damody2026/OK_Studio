@@ -8015,3 +8015,28 @@ blend `masked` 且 unlit → 配不上任何家族 → `ApplyPartMaterial` 在 `
 
 **下次怎麼避免**：接一個外部模型時，先把**模型實際看到的那張圖**存下來看一眼（HairDeck 本來就會寫
 `model_input.png`，一直都在，只是沒人打開）。三個星期的「頭髮生得不好」都在那張圖裡寫著。
+
+## 2026-11-27（f-breed-hair）混搭上衣的配種子女躯干被挖空
+
+**症狀**：alice × megumin（seed 7107）的子女，上半身腰腹整块没画出来，隐藏头发后那块直接透出背景（不是黑
+材质，是身体上的一个洞）。使用者在影片里看到的就是这个。
+
+**原因**：KoiClothesOverlay（`KCOX`）的 `BodyMask` 按「整套服装」存在卡里，它**取代**衣服自带的
+`OverBodyMask`，决定身体哪里不画。配种只搬了衣服 parts、Sideloader 与 Material Editor 的行，没有动
+`KCOX`：孩子以父方（megumin）的套装为底，上衣基因却换成母方（alice）的短夹克，于是留着 megumin 连衣裙的
+`BodyMask`——那张遮罩把整个躯干都挡掉，而短夹克只盖到肋骨，腰腹就成了洞。
+
+**修正**：`Tools/ok-extract/src/breed.rs` 新增 `clothes_overlays`：上衣基因取自另一方时，那套的 `BodyMask`
+也取自那一方（她没有就不留）。其余覆盖层与 `BraMask`／`InnerMask` 仍是底方的。
+
+**量过之后退回的两种做法**（别再走）：
+- 让所有 `ct_*` 覆盖层也跟着基因走：夹克里那层 `cf_m_top_inner04` 没了彩绘，整片变透明，胸口全露。
+- 混搭的那几套干脆把三张遮罩都删掉：洞又回来了——没有 `KCOX` 遮罩时，衣服自带的 `OverBodyMask` 会接管。
+
+**不是 bug 的那部分**：修好以后 seed 7107 的子女仍然胸口裸露，因为这套混搭本身就是「短夹克 + 裙子」，夹克
+底下没有内衬。那是衣服组合的结果，不是绘制错误；要出图就换个 seed（交付用的是 seed 7110，母方上衣没被换掉，
+整套是 megumin 的连衣裙）。
+
+**驗證**：`cargo check --release`（含 `--no-default-features`）、`cargo build --release --bin ok-extract`；
+Unreal `OpenKoikatsu` Development 与 `OpenKoikatsuEditor` 都重编连结成功。读卡器实跑：7107 隐藏衣物／头发后
+身体完整（修正前是洞），7110 三视图正常。截图在 `F:\OpenKoikatsu\Saved\BreedShots1126\`。

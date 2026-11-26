@@ -26,6 +26,7 @@ use std::path::Path;
 pub const DNA_CHUNK: &[u8; 4] = b"okDn";
 const SIDELOADER: &str = "com.bepis.sideloader.universalautoresolver";
 const MATERIAL_EDITOR: &str = "com.deathweasel.bepinex.materialeditor";
+const KCOX: &str = "KCOX";
 const HAIR_OBJECT: i64 = 3;
 
 // ------------------------------------------------------------------ random
@@ -313,6 +314,37 @@ const CLOTHES_GENES: [ClothesGene; 3] = [
     ("underwear", &[2, 3], &["ClothesBra", "ClothesShorts"], false),
 ];
 
+/// KoiClothesOverlay (`KCOX`) keeps, per outfit, the overlay textures painted on each garment and the `BodyMask` /
+/// `BraMask` / `InnerMask`, which replace the masks the garments themselves carry (`OverBodyMask`) and so decide what
+/// of her body is drawn. `BodyMask` goes with the top, which is what covers her torso: a top from the other parent
+/// brings her `BodyMask` too (and leaves none where she painted none), while the rest of the outfit's overlays and
+/// masks stay the base's. (alice x megumin, seed 7107: the mother's cropped jacket over the father's dress mask left
+/// her midriff a hole in her body; dropping the masks altogether put the hole back, because the jacket's own
+/// `OverBodyMask` then applied. 2026-11-27)
+fn clothes_overlays(base: &mut Value, other: &Value, taken: &[(usize, ClothesGene)]) {
+    let find = |v: &Value| v.as_map().and_then(|m| m.iter().find(|(k, _)| k.as_str().is_some_and(|k| k.eq_ignore_ascii_case(KCOX)))
+        .map(|(k, p)| (k.as_str().unwrap_or(KCOX).to_owned(), p.clone())));
+    let split = |p: &Value| match p { Value::Array(a) if a.len() == 2 => (a[0].clone(), a[1].clone()), rest => (Value::from(0), rest.clone()) };
+    let Some((name, plugin)) = find(base) else { return };
+    let (version, mut data) = split(&plugin);
+    let src = find(other).map(|(_, p)| split(&p).1).and_then(|d| map_get(&d, "Overlays").map(unbin)).unwrap_or(Value::Nil);
+    let Some(mut overlays) = map_get(&data, "Overlays").map(unbin).and_then(|v| v.as_map().cloned()) else { return };
+    let mut changed = false;
+    for (o, _) in taken.iter().filter(|(_, gene)| gene.0 == "top") {
+        let from = src.as_map().and_then(|m| m.iter().find(|(k, _)| k.as_i64() == Some(*o as i64)))
+            .and_then(|(_, v)| v.as_map()).and_then(|m| m.iter().find(|(k, _)| k.as_str() == Some("BodyMask")).cloned());
+        let Some((_, entry)) = overlays.iter_mut().find(|(k, _)| k.as_i64() == Some(*o as i64)) else { continue };
+        let Some(rows) = entry.as_map().cloned() else { continue };
+        let mut kept: Vec<(Value, Value)> = rows.into_iter().filter(|(k, _)| k.as_str() != Some("BodyMask")).collect();
+        if let Some(mask) = from { kept.push(mask); }
+        changed = true;
+        *entry = Value::Map(kept);
+    }
+    if !changed { return; }
+    map_set(&mut data, "Overlays", Value::Binary(encode(&Value::Map(overlays))));
+    map_set(base, &name, Value::Array(vec![version, data]));
+}
+
 /// A Coordinate entry's clothes (decoded) and the rest of it: [i32 length][clothes msgpack][accessories, makeup].
 fn split_coordinate(entry: &[u8]) -> Option<(Value, Vec<u8>)> {
     let n = i32::from_le_bytes(entry.get(..4)?.try_into().ok()?);
@@ -510,6 +542,7 @@ fn breed_forced(mother: &[u8], father: &[u8], seed: u64, files: (&Path, &Path), 
             int("ObjectType") == Some(1) && clothes_taken.iter().any(|(o, gene)| int("CoordinateIndex") == Some(*o as i64)
                 && int("Slot").is_some_and(|s| gene.1.contains(&(s as usize))))
         });
+        clothes_overlays(&mut kkex, &other_kkex, &clothes_taken);
     }
     blocks.insert("KKEx".into(), encode(&kkex));
 
