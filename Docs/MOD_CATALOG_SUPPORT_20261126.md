@@ -360,3 +360,36 @@ $env:OK_DEBUG_BUNDLE_SOURCE=1; C:\portable\OpenKoikatsu\Tools\ok-extract\target\
 所以目前落在第 3 點與第 4 點之間：**要嘛讓基礎庫視圖的清單檔也按 archive 分開（像 bundle 那樣用
 `mods/<archive>|entry` 當鍵），要嘛讓卡片自己把用到的目錄項目錄進去並在重播時真的被用到**。三次嘗試都用那三張卡
 實測、都沒過、都已回退，共用碼現在只多了那個預設關閉的 `OK_DEBUG_BUNDLE_SOURCE`。
+
+### 修了一個真的缺口：基礎庫回答的答案要進卡（2026-11-27）
+
+協調者指定的「視圖按 archive 分清單檔」查下去**不是缺口**：`view_catalog` → `tagged_zip_catalog` →
+`catalog_from_zipmod` 本來就是逐個 archive 讀自己的 CSV，兩個分類（110／111）也是不同的鍵，不會互相蓋掉。
+真正的缺口在另一層：
+
+`oklib::Store::lookup` 命中基礎庫的記錄就直接回傳。對**共用**模型沒問題（嚴格開卡可以用基礎庫），但
+`shared-ignore` 排除的模型（第三方 mod 的那 3,889 個，列在 `models/.gitignore`）**嚴格開卡不准向基礎庫要**
+（`okstrict::library_model`）。於是錄製時由基礎庫回答的那些查詢，卡裡沒有、重播又不准用，就變成
+「N 個問題沒有答案」，而轉卡當下一個 gap 都不報。
+
+修法（`Tools/ok-extract/src/oklib.rs`，`lookup`）：基礎庫回答時，若
+`!library_model(id) || !library_answer(query)`，把這筆答案也寫進正在錄製的卡包。單元測試
+`oklib::card_pack_completeness_tests::a_library_answer_is_copied_into_the_card_being_recorded` 鎖住它
+（把修正關掉會紅，已驗過）。
+
+量出來的影響（協調者第 4 步要的數字，195 張卡重轉前後對比）：
+
+| 項目 | 結果 |
+|---|---|
+| 轉卡 | 195 張、0 失敗（11.76 s 一張，與修正前的 12.28 s 同一量級） |
+| 內容摘要變了的卡 | **195 張裡 1 張**（`星街彗星.png`） |
+| 卡片總大小 | 5,774,977,549 → 5,774,649,656 bytes（**−0.006%**） |
+| 嚴格 verify | 193 張裡 3 張失敗、208 個空槽（44 severe）——**和修正前完全一樣，沒有退步** |
+| 既有 OK 卡（`Content/CharacterCards/CrowdAPNG`，每 5 張取 1 共 20 張） | **0 失敗**；這個改動只動錄製，不動重播，舊卡本來就不受影響 |
+
+**但那 3 張卡還是沒修好。** 這個修正讓缺的問題從 4～5 個降到 2～4 個，單獨轉 `KK_103512` 時一度全過，
+換個 worker 數又失敗——**會不會補上取決於那次轉換裡是不是「基礎庫回答了」這條路**，有些查詢根本沒走到 memo
+（行程內的快取先答了，什麼都沒錄）。所以還差一步：**錄製時凡是會進入卡的模型，其答案不能靠行程內快取跳過記錄**。
+
+另外再試並回退的：把「網格實際讀的 archive」錄成 `override` 答案（第一次與這次各試一遍）。它讓重播改去找那個
+archive，而卡包裡不一定有該 archive 的 entry，`KK_298455` 的未答問題反而從 4 個變成 8 個。兩次都回退。
