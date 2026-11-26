@@ -93,3 +93,19 @@ P2P 傳輸與 UPnP 連接埠轉發（更新程式預設兩個都勾）**都關�
 
 - hard link 併入表示暫存樹與遊戲樹指向同一份資料：刪掉暫存檔不影響遊戲樹，但**就地覆寫**同一個檔會同時改到兩邊。
 - 35.62 GB 是「空安裝」的量，不是本機缺的量；實際新增多少以每批 `merge_added.tsv` 為準。
+
+### 批次紀錄
+
+| 批 | task | 下載 | 暫存 zipmod | 併進遊戲樹 | 已相同 | 衝突 | 遊戲樹檔案數 |
+|---|---|---:|---:|---:|---:|---:|---|
+| 1（試跑） | Exclusive KK and KKS | 179.45 MiB | 45 | 2 | 43 | 0 | 7327 → 7329 |
+| 2 | Animations／KKS Exclusive／Maps／Shaders／Uncensors KK／Uncensors KKS | 8.94 GB | 進行中 | | | | |
+| 3 | Sideloader Modpack（本體） | 26.67 GB | 未開始 | | | | |
+
+試跑的結論：45 個檔裡 43 個本機已有且 SHA-256 相同，真正新增只有 2 個。**整包大小不等於缺的量**，本機這套
+Sideloader Modpack 已經很接近官方 2026-07-28 的版本；後面兩批預期新增比例也不會高，但只有下完才知道。
+
+操作上要知道的（每次跑都會遇到）：更新程式會先跳「New version is available」（選否，不自更新）、再跳
+「P2P Update Transfer Settings」（兩個勾都要取消再 Apply，設定不會記住），最後才是 task 選單。這些視窗只能用
+送到該 HWND 的訊息操作（`WM_KEYDOWN` 空白鍵最可靠），**不可以用螢幕座標點**：這台機器前台常是別組的 Unreal，
+照座標點會點到別人的視窗（見 `Docs/ERROR_LOG.md` 2026-11-27 那條）。
