@@ -2645,6 +2645,8 @@ void AOKStreetSocialScene::Touch(int32 Region){
  S.TouchNotice.Reset();
  // Invalidate the old action/audio epochs before replacing the transaction.
  // A reserved collectible remains in stock when its reply is interrupted.
+ // Touching her while she is still voicing a refusal must not take it back either (R16-5).
+ CommitDecidedRefusal(TEXT("touch"));
  FString Error;OKStopCrowdRuntimeSpeech(this,S.Target,Error);ResumeConversationPose(S.Target,Error);ResumeConversationPose(0,Error);OKResetCrowdRuntimeFaceExpression(this,S.Target,Error);
  S.CollectedActive=false;S.AwaitTopicAnswer=false;S.TopicIntroduction=false;S.TopicSequence.Reset();S.CollectedVoiceIds.Reset();S.SilentTopicUntil=0;S.UsedTopic=INDEX_NONE;S.AskedTopic=INDEX_NONE;
  S.RelationshipSequence.Reset();S.RelationshipSilentUntil=0;S.RelationshipPending=false;S.RelationshipVoiceRequired=false;S.RelationshipVoiceCompleted=false;S.BranchLine=false;S.PendingEffect={};S.Node=INDEX_NONE;S.VoiceIds.Reset();S.ClipStarted=false;
@@ -2670,9 +2672,23 @@ void AOKStreetSocialScene::CompleteTouch(){
  ResumeConversationPose(S.Target,Error);ResumeConversationPose(0,Error);S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness);RefreshUI();
 }
 
+// Her refusal was decided when he confessed (talk.rs: favor -25); the voiced lines only tell it. Before, closing the
+// talk or saving while she was still answering dropped the pending effect: she kept her favor (安可 109 after her no,
+// 11-27) and he could confess again at once until she said yes. A yes cut short stays undone (its lines are the scene).
+bool AOKStreetSocialScene::CommitDecidedRefusal(const TCHAR* Why){
+ if(!State)return false;auto& S=*State;
+ if(!S.RelationshipPending||!S.Manifest.Characters.IsValidIndex(S.Target)||S.RelationshipEventName!=TEXT("confession")||!S.PendingEffect.RelationEvent.IsEmpty())return false;
+ UE_LOG(LogTemp,Display,TEXT("Street confession: actor=%d refusal applied before its lines ended (%s)"),S.Target,Why);
+ FString Error;OKStopCrowdRuntimeSpeech(this,S.Target,Error);
+ S.Node=INDEX_NONE;S.VoiceIds.Reset();S.ClipStarted=false;S.RelationshipSequence.Reset();S.RelationshipSilentUntil=0;
+ S.RelationshipVoiceCompleted=true;S.ActiveCategory.Reset();ResumeConversationPose(S.Target,Error);ResumeConversationPose(0,Error);
+ ApplyRelationship();return !S.RelationshipPending;
+}
+
 void AOKStreetSocialScene::EndTalk(){
  if(!State)return;auto& S=*State;
  if(S.PrivateGirl!=INDEX_NONE){FinishPrivate();return;}
+ CommitDecidedRefusal(TEXT("talk closed"));
  S.PendingTopic.Reset(); // a topic queued behind her answer is for this talk only
  if(S.Pair.Conversation()&&S.Pair.Partner!=INDEX_NONE){FinishPhoto(false);return;} // ending the talk ends the meal too, not the other way round
  S.InvitationActive=false;S.InvitationSequence.Reset();S.InvitationQueued=INDEX_NONE;S.InvitationGirl=INDEX_NONE;S.InvitationCommand=INDEX_NONE;

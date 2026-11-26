@@ -793,6 +793,9 @@ private:
  void RelationshipEvent(const FString& Event,bool bHerYes=false); // bHerYes: she said yes in her own words (the judge's accepts)
  void BreakUpSaid(int32 Character); // OKStreetSocialLover.inl: she ended it in her own words
  void ApplyRelationship();
+ // A refused confession whose voiced lines are still playing: its effect (favor -25) is applied now, the rest of the
+ // lines cut. EndTalk and a save call it, so closing the talk or saving mid-answer does not take the refusal back.
+ bool CommitDecidedRefusal(const TCHAR* Why);
  void EndTalk();
  void FailTalk(const FString& Reason);
  void RunRecoveryProbe();

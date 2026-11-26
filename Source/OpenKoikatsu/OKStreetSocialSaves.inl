@@ -76,6 +76,9 @@ static bool OKStreetWriteSlot(const FString& From,const FString& Dir,const FStri
 // the copy runs on a worker (the autosave); a save asked for meanwhile waits for it, the quitting one too (EndPlay).
 bool AOKStreetSocialScene::SaveToSlot(const FString& Slot,bool Background){
  auto& S=*State;if(S.SelfTest||S.Manifest.SavePath.IsEmpty())return false;
+ // A refused confession still being voiced has not reached the store: the slot would keep her old favor. The autosave
+ // waits for her lines (it runs again next tick); a save he asks for, a load or quitting applies the refusal first.
+ if(S.RelationshipPending&&S.RelationshipEventName==TEXT("confession")&&S.PendingEffect.RelationEvent.IsEmpty()){if(Background)return true;CommitDecidedRefusal(TEXT("save"));}
  if(*S.SaveCopyRunning){if(Background)return true;for(int32 Tries=0;*S.SaveCopyRunning&&Tries<10000;++Tries)FPlatformProcess::Sleep(0.001f);}
  const double Began=FPlatformTime::Seconds();
  if(S.FreeTalkLogDirty){S.FreeTalkLogDirty=false;FreeTalkSaveLog();} // the slot copies the file
