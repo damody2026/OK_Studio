@@ -119,7 +119,7 @@ end
 
 local function main()
   local p = args.parser("reconcile a launcher's mod GUID catalogue with this machine")
-  p:arg("command", { help = "report | scan" })
+  p:arg("command", { help = "report | scan | verify-index | demand" })
   p:opt("--catalog", { default = DEFAULT_CATALOG })
   p:opt("--lib", { default = DEFAULT_LIB })
   p:opt("--game", { default = "" })
@@ -128,6 +128,56 @@ local function main()
   p:opt("--out", { default = "" })
   p:opt("--limit", { default = "" })
   local a = p:parse()
+
+  -- demand <conversion log>: which zipmods the cards actually ask for and this machine does not have. The log is the
+  -- output of `ok_cards.lua convert` (OKCARDS lines): `absent=` names the zipmod FILES a card needed and could not
+  -- find, `missing=` the slots that made nothing. Counting them ranks the gap by what the cards really use, instead
+  -- of by what a catalogue happens to list.
+  if a.command == "demand" then
+    assert(a.dir ~= "", "demand needs --dir <conversion log>")
+    local want, slots, cards, failed, with_gap = {}, {}, 0, {}, 0
+    for line in io.lines(a.dir) do
+      if line:match("^OKCARDS ok\t") then
+        cards = cards + 1
+        local absent = line:match("\tabsent=([^\t]*)") or ""
+        local missing = line:match("\tmissing=([^\t]*)") or ""
+        local any = false
+        for item in absent:gmatch("[^|]+") do
+          item = item:gsub("^%s+", ""):gsub("%s+$", "")
+          if item ~= "" then want[item] = (want[item] or 0) + 1; any = true end
+        end
+        for item in missing:gmatch("[^|]+") do
+          item = item:gsub("^%s+", ""):gsub("%s+$", "")
+          if item ~= "" then slots[item] = (slots[item] or 0) + 1; any = true end
+        end
+        if any then with_gap = with_gap + 1 end
+      elseif line:match("^OKCARDS error\t") then
+        failed[#failed + 1] = line:match("^OKCARDS error\t([^\t]*)\t([^\t]*)") and
+          (line:match("^OKCARDS error\t([^\t]*)") .. "\t" .. (line:match("^OKCARDS error\t[^\t]*\t([^\t]*)") or ""))
+      end
+    end
+    local function ranked(t)
+      local l = {}
+      for k, v in pairs(t) do l[#l + 1] = { k, v } end
+      table.sort(l, function(x, y) if x[2] ~= y[2] then return x[2] > y[2] end return x[1] < y[1] end)
+      return l
+    end
+    local zip, slot = ranked(want), ranked(slots)
+    local outdir = a.out ~= "" and a.out or DEFAULT_OUT
+    path.mkdir(outdir)
+    local lines = { "cards\tzipmod" }
+    for _, r in ipairs(zip) do lines[#lines + 1] = r[2] .. "\t" .. r[1] end
+    path.write_text(outdir .. "/demand_zipmods.tsv", table.concat(lines, "\n") .. "\n")
+    local slines = { "cards\tslot" }
+    for _, r in ipairs(slot) do slines[#slines + 1] = r[2] .. "\t" .. r[1] end
+    path.write_text(outdir .. "/demand_slots.tsv", table.concat(slines, "\n") .. "\n")
+    path.write_text(outdir .. "/demand_failures.tsv", table.concat(failed, "\n") .. "\n")
+    print(("%d card(s) converted, %d failed, %d had a gap"):format(cards, #failed, with_gap))
+    print(("%d distinct zipmod(s) wanted and absent, %d distinct empty slot(s)"):format(#zip, #slot))
+    for i = 1, math.min(15, #zip) do print(("  %4d  %s"):format(zip[i][2], zip[i][1])) end
+    print("  " .. outdir .. "/demand_zipmods.tsv, demand_slots.tsv, demand_failures.tsv")
+    return
+  end
 
   if a.command == "scan" then
     assert(a.dir ~= "", "scan needs --dir")
