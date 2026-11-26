@@ -2872,11 +2872,24 @@ pub(crate) fn memo_known<A: serde::Serialize + ?Sized>(id: Option<&Id>, method: 
     store.mode != Mode::Replay || store.get_raw(id, method, &bincode::serialize(args).unwrap_or_default()).is_some()
 }
 
+/// `OK_DEBUG_MEMO=<model id prefix>`: every memo question about that model and what answered it. The question a
+/// card's strict open cannot answer was asked while recording too -- this says whether the library answered it, the
+/// card pack did, or it was computed, and therefore why it did or did not end up in the card
+/// (Docs/MOD_CATALOG_SUPPORT_20261126.md §4).
+fn debug_memo(id: &Id, method: &str, args: &[u8], what: &str) {
+    static WANT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let Some(want) = WANT.get_or_init(|| std::env::var("OK_DEBUG_MEMO").ok().filter(|v| !v.is_empty())) else { return };
+    let hex = hex(id);
+    if !hex.starts_with(want.as_str()) { return; }
+    eprintln!("ok-extract: MEMO {hex} {method} {} -> {what}", describe_args(args));
+}
+
 pub fn memo<A, R, F>(id: Option<&Id>, method: &str, args: &A, f: F) -> R
 where A: serde::Serialize + ?Sized, R: serde::Serialize + serde::de::DeserializeOwned, F: FnOnce() -> R {
     let (Some(store), Some(id)) = (active(), id) else { return f(); };
     let arg_bytes = bincode::serialize(args).unwrap_or_default();
     let stored = if store.mode == Mode::Record && refreshing(method) { None } else { store.get_raw(id, method, &arg_bytes) };
+    debug_memo(id, method, &arg_bytes, if stored.is_some() { "stored" } else { "miss" });
     if let Some(raw) = stored {
         if let Ok(value) = crate::unity::with_texture_plans(|| bincode::deserialize::<R>(&raw)) {
             if store.mode == Mode::Replay { store.hits.fetch_add(1, Ordering::Relaxed); }

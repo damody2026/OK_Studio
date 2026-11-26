@@ -393,3 +393,55 @@ $env:OK_DEBUG_BUNDLE_SOURCE=1; C:\portable\OpenKoikatsu\Tools\ok-extract\target\
 
 另外再試並回退的：把「網格實際讀的 archive」錄成 `override` 答案（第一次與這次各試一遍）。它讓重播改去找那個
 archive，而卡包裡不一定有該 archive 的 entry，`KK_298455` 的未答問題反而從 4 個變成 8 個。兩次都回退。
+
+### 那 3 張卡修好了：根因是 bundle 快取的取樣鍵分不出同一個 bundle 的兩份副本（2026-11-27）
+
+前面三次嘗試都走錯層。真正的根因在 `unity.rs` 的 parsed-bundle 快取：
+
+`content_key` 是**取樣**雜湊（長度＋頭尾各 128 bytes＋n/4、n/2、3n/4 各 32 bytes）。兩個 archive 各自帶著同一個
+`abdata/...unity3d`、只在別處有幾個 byte 不同時，**兩份副本的取樣鍵一模一樣**，於是
+`parse_bundle_ref`／`parsed_if_cached` 會把先前解析好的**另一個 archive 的那一份**交回去。它的模型 id 是另一個
+（id＝長度＋全檔 CRC），所以這次開卡的查詢全部被記在**錯的模型**上，卡片自己的嚴格開卡再去問就沒有人寫過答案。
+這解釋了為什麼現象「換 worker 數就變」——誰先把哪一份塞進快取是時序決定的。
+
+用真 zipmod 寫的測試鎖住這件事（`unity::bundle_cache_identity_tests`）：
+
+- `the_sampled_cache_key_cannot_tell_two_copies_of_a_bundle_apart`：純單元，造兩份只差一個 byte 的同長副本，
+  斷言取樣鍵相同、全檔 id 不同。
+- `two_archives_of_one_bundle_are_two_models`（`#[ignore]`，要真檔）：拿本機兩個 archive 的同一個 bundle，
+  斷言長度相同、`content_key` 相同、`content_id` 不同。已實跑通過。
+
+三處修正：
+
+1. `unity::parsed_if_cached`：命中後比對身分（`hit.lib != source_bundle_id(bytes)` 就當 miss）。身分是全檔 CRC，
+   而這條路每次查詢都會走，所以身分**按活著的來源記一次**（`SOURCES` 多一個欄位，見下）。沒有基礎庫時維持原本
+   的 token 檢查。
+2. `clothes_texture::named_texture_gpu`：原本先挑 bytes 再解析，改成**按 (archive, entry) 解析**，
+   entry 自己的 zip → override archive → `abdata`，三條路各自用 `parse_bundle_zip_cached`／`parse_bundle_path_cached`
+   （這兩個快取用的是來源鍵，不是取樣鍵）。
+3. `unity::SOURCES`：活著的來源多存一個「這份 bytes 的模型 id」。id 是全檔 CRC，每次查詢都算的話冷開會慢 19%；
+   每個來源算一次就量不出來（見下表）。死掉的項目在新來源註冊前就被清掉，所以同一個位址＋長度回來時找不到舊 id；
+   另外存了「當時基礎庫是否啟用」，因為那會決定 id 是什麼。
+
+結果：
+
+| 項目 | 結果 |
+|---|---|
+| 那 3 張卡（`KK_103512`、`KK_298455`、`星街彗星`） | 重轉後 **`ok_cards.lua verify` 全過** |
+| 195 張卡重轉 | 195 張、0 失敗 |
+| 嚴格 verify | **193 張、0 失敗**（修正前 3 張失敗）；空槽 208／severe 44，與修正前一樣 |
+| 內容摘要變了的卡 | 195 張裡 **1 張**；卡片總大小 **+0.013%**（不是大面積改變） |
+| 既有 OK 卡回溯（`CrowdAPNG` 每 5 張取 1，共 20 張，最終版 binary） | **0 失敗** |
+| `cargo test --release --lib` | 559 passed、1 failed——唯一的紅是 `appearance::properties::plugins::tests::known_integer_and_string_fields_are_offered_with_their_type`，**HEAD 本來就紅**，不是這次造成的 |
+
+冷開基準（`Tools/card_open_baseline.lua`，`E:/OKPackage/TestCards-20261118` 六張卡，5 輪）：
+
+| 版本 | 總計中位數 | work from scratch |
+|---|---|---|
+| HEAD（同一時段量的對照） | 6.14 s | 474 |
+| 本次修正 | 6.24 s | 474 |
+| 身分檢查每次查詢都算 CRC 的中間版本 | 6.41 s | 474 |
+
+`work from scratch` 完全沒變，總時間差 1.6%（低於可讀的 3%），所以這個修正的成本量不出來。
+和 `latest.json` 裡 11-18 那次（commit b86423134、5.39 s）比會看到 +16%，那是這段期間其他改動與機器狀態的差，
+不是這次的：同一時段的 HEAD 對照就是 6.14 s。

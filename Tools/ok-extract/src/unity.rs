@@ -67,15 +67,15 @@ impl SourceBytes {
         if (self.len as u64) < MAP_AT_LEAST { return self; }
         let weak = match &self.data { SharedBytes::OwnedVec(v) => WeakSource::Vec(Arc::downgrade(v)), SharedBytes::Mmap(m) => WeakSource::Map(Arc::downgrade(m)), _ => return self };
         let mut table = SOURCES.lock().unwrap_or_else(|e| e.into_inner());
-        table.retain(|(_, _, _, w)| w.alive());
-        table.push((self.as_ptr() as usize, self.len, self.start, weak));
+        table.retain(|(_, _, _, w, _)| w.alive());
+        table.push((self.as_ptr() as usize, self.len, self.start, weak, None));
         self
     }
     fn find(bytes: &[u8]) -> Option<Self> {
         use unity_asset_binary::shared_bytes::SharedBytes;
         if (bytes.len() as u64) < MAP_AT_LEAST { return None; }
         let table = SOURCES.lock().unwrap_or_else(|e| e.into_inner());
-        table.iter().filter(|(ptr, len, _, _)| *ptr == bytes.as_ptr() as usize && *len == bytes.len()).find_map(|(_, len, start, w)| {
+        table.iter().filter(|(ptr, len, _, _, _)| *ptr == bytes.as_ptr() as usize && *len == bytes.len()).find_map(|(_, len, start, w, _)| {
             let data = match w { WeakSource::Vec(v) => SharedBytes::OwnedVec(v.upgrade()?), WeakSource::Map(m) => SharedBytes::Mmap(m.upgrade()?) };
             Some(Self { data, start: *start, len: *len })
         })
@@ -116,8 +116,32 @@ impl SourceBytes {
 }
 enum WeakSource { Vec(std::sync::Weak<Vec<u8>>), Map(std::sync::Weak<memmap2::Mmap>) }
 impl WeakSource { fn alive(&self) -> bool { match self { Self::Vec(v) => v.strong_count() > 0, Self::Map(m) => m.strong_count() > 0 } } }
-/// Live large sources: (address, length, start in the backing bytes, backing).
-static SOURCES: std::sync::Mutex<Vec<(usize, usize, usize, WeakSource)>> = std::sync::Mutex::new(Vec::new());
+/// Live large sources: (address, length, start in the backing bytes, backing, the model id of those bytes once it has
+/// been asked for). The id is a CRC of the whole source and `parsed_if_cached` needs it on every lookup that hits the
+/// cache; computing it once per live source instead keeps it off the open path (per lookup it cost 19% of a cold open).
+/// A dead entry is dropped before a new source registers, so an address+length that comes back for different bytes
+/// cannot find the old id; the flag records whether a library was active, since that decides what an id is.
+type SourceEntry = (usize, usize, usize, WeakSource, Option<(bool, Option<crate::oklib::Id>)>);
+static SOURCES: std::sync::Mutex<Vec<SourceEntry>> = std::sync::Mutex::new(Vec::new());
+/// The identity of these bundle bytes, memoized per live source (see `SOURCES`).
+fn source_bundle_id(bytes: &[u8]) -> Option<crate::oklib::Id> {
+    if (bytes.len() as u64) < MAP_AT_LEAST { return crate::oklib::bundle_id(bytes); }
+    let active = crate::oklib::memo_active();
+    let (ptr, len) = (bytes.as_ptr() as usize, bytes.len());
+    let known = {
+        let table = SOURCES.lock().unwrap_or_else(|e| e.into_inner());
+        table.iter().find(|(p, l, _, w, _)| *p == ptr && *l == len && w.alive()).and_then(|(_, _, _, _, id)| *id)
+    };
+    if let Some((was_active, id)) = known {
+        if was_active == active { return id; }
+    }
+    let id = crate::oklib::bundle_id(bytes);
+    let mut table = SOURCES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(entry) = table.iter_mut().find(|(p, l, _, w, _)| *p == ptr && *l == len && w.alive()) {
+        entry.4 = Some((active, id));
+    }
+    id
+}
 /// Sources at least this large are mapped instead of read.
 pub(crate) const MAP_AT_LEAST: u64 = 8 << 20;
 impl From<Vec<u8>> for SourceBytes {
@@ -2920,7 +2944,16 @@ fn return_free_heap() {
 pub fn parsed_if_cached(bytes: &[u8]) -> Option<Arc<ParsedBundle>> {
     sync_bundle_cache();
     let key = BundleCacheKey::Bytes(content_key(bytes));
-    BUNDLE_CACHE.with(|c| c.borrow().get(&key).cloned())
+    let hit = BUNDLE_CACHE.with(|c| c.borrow().get(&key).cloned())?;
+    // `content_key` samples (length, both ends, three slices): two archives shipping the same `abdata/...unity3d`
+    // with a small difference between them share the key, and this cache would hand back the OTHER copy. Its model
+    // id is a different one (the id is the bytes' length and CRC), so every query of this open would be recorded on
+    // the wrong model, and the card's own strict open then asks for answers nobody wrote
+    // (2026-11-27, Docs/MOD_CATALOG_SUPPORT_20261126.md §4). While a library is active the identity is the id the
+    // parse would give, and comparing it costs one CRC of bytes already in memory; without one it is the cheap
+    // token check it always was.
+    if hit.lib != source_bundle_id(bytes) { return None; }
+    Some(hit)
 }
 
 fn cache_put(key: BundleCacheKey, v: Arc<ParsedBundle>) {
@@ -6258,4 +6291,44 @@ pub fn take_work_counts() -> (u32, u32, Vec<(String, u32)>) {
     let total: u32 = rows.iter().map(|(_, n)| n).sum();
     let repeats: u32 = rows.iter().map(|(_, n)| n.saturating_sub(1)).sum();
     (total, repeats, rows)
+}
+
+#[cfg(test)]
+mod bundle_cache_identity_tests {
+    use super::*;
+
+    /// Why `parsed_if_cached` checks the identity of what it found: its key cannot tell two copies apart.
+    ///
+    /// `content_key` hashes the length, both ends and three 32-byte slices. Two archives shipping the same
+    /// `abdata/...unity3d` differ somewhere in between (`[ztokki]Long Socks.zipmod` and
+    /// `[RSkoi]Moved Long Socks.zipmod` ship `ztoki_04_socks_00.unity3d` at the same length), so they share the key
+    /// while their model ids -- the length and CRC of the bytes -- differ. Handing one copy's parse back for the
+    /// other recorded a card's textures on the wrong model, and the card then failed its own strict open
+    /// (2026-11-27, Docs/MOD_CATALOG_SUPPORT_20261126.md §4).
+    #[test]
+    fn the_sampled_cache_key_cannot_tell_two_copies_of_a_bundle_apart() {
+        let a: Vec<u8> = (0..4096u32).map(|i| (i * 31 % 251) as u8).collect();
+        let mut b = a.clone();
+        // Away from every sampled slice: not the first or last 128 bytes, not n/4, n/2 or 3n/4.
+        b[2000] ^= 0xff;
+        assert_eq!(content_key(&a), content_key(&b), "the key samples, so it cannot see this difference");
+        assert_ne!(crate::oklib::content_id(&a), crate::oklib::content_id(&b), "but they are different models");
+    }
+
+    /// The real pair, when this machine has both archives: the same bundle path, the same length, two model ids.
+    ///   cargo test --release --lib two_archives_of_one_bundle -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn two_archives_of_one_bundle_are_two_models() {
+        let mods = std::path::PathBuf::from(std::env::var("OK_MODS")
+            .unwrap_or_else(|_| "D:/KoikatuSunshinezz/mods".into()));
+        let ab = "chara/ztoki/ztoki_04_socks_00.unity3d";
+        let copies: Vec<(std::path::PathBuf, Vec<u8>)> = ["KKSImportedMods/付费作者系列含mod2/游戏Cetol/mods/[ztokki]Long Socks.zipmod",
+            "Sideloader Modpack/RSkoi/[RSkoi]Moved Long Socks.zipmod"].iter()
+            .filter_map(|rel| { let p = mods.join(rel); crate::mods::zipmod_bundle_named(&p, ab).map(|b| (p, b.to_vec())) }).collect();
+        if copies.len() < 2 { eprintln!("skipped: this machine has {} of the two archives", copies.len()); return; }
+        assert_eq!(copies[0].1.len(), copies[1].1.len(), "the two copies are the same length (that is the trap)");
+        assert_eq!(content_key(&copies[0].1), content_key(&copies[1].1), "and the sampled cache key is the same");
+        assert_ne!(crate::oklib::content_id(&copies[0].1), crate::oklib::content_id(&copies[1].1), "two models");
+    }
 }
