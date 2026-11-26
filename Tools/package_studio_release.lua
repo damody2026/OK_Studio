@@ -533,6 +533,23 @@ local function main()
       else
         -- More than one pair: whether a child comes out bald depends on the pair (her hairstyle gene carries only the
         -- game's hair slots, so a parent whose hair is accessories has an empty one -- Docs/OK_BREEDING.md). The
+        -- What a card's outfits name and nothing provides, as a set of "part:id", and whether any gap is severe
+        -- (`--oklib outfit-gaps`); each card scanned once, parents repeat across the pairs.
+        local gaps_memo = {}
+        local function outfit_gaps(card)
+          if not gaps_memo[card] then
+            local _, text = step("gaps-" .. path.stem(card), { win(exe), "X:/NoGame", "--oklib", "outfit-gaps", win(card) }, 1800)
+            local set, severe = {}, false
+            for kind, rest in ((text or "")):gmatch("OKGAPS (%a[%a%-]*)\t([^\r\n]*)") do
+              if kind == "severe" then severe = true end
+              if kind == "severe" or kind == "minor" then
+                for token in (rest:match("^[^\t]*\t%d+\t%d+\t(.*)$") or ""):gmatch("%S+") do set[token] = true end
+              end
+            end
+            gaps_memo[card] = { set = set, severe = severe }
+          end
+          return gaps_memo[card].set, gaps_memo[card].severe
+        end
         -- HairDeck hair goes on the first child only; that step is about the hair's material, not about the pair.
         local pairs_to_try = { { 1, 2 } }
         if #parents >= 4 then pairs_to_try[#pairs_to_try + 1] = { 3, 4 }; pairs_to_try[#pairs_to_try + 1] = { 1, 4 }
@@ -557,6 +574,20 @@ local function main()
             local ok3, text3, log3 = step(("hair-check-%d"):format(n), { win(exe), "X:/NoGame", "--oklib", "hair-check", win(wearer) }, 1800)
             for line in text3:gmatch("OKHAIRCHECK [^\r\n]*") do say("  " .. line) end
             if not ok3 then problems[#problems + 1] = "a bred child has no hair a cooked game would draw: " .. log3 end
+            -- And she must lack nothing her parents did not lack. hair-check looks only at her hair, so it said
+            -- nothing when her mother's mod accessories read nothing in her card (Docs/ERROR_LOG.md, 2026-11-27):
+            -- a gap of her own means her card does not hold what she wears, whatever one screenshot shows.
+            local kid, severe = outfit_gaps(wearer)
+            local hers = {}
+            for token in pairs(kid) do
+              if not (outfit_gaps(mother))[token] and not (outfit_gaps(father))[token] then hers[#hers + 1] = token end
+            end
+            table.sort(hers)
+            if severe or #hers > 0 then
+              problems[#problems + 1] = ("a bred child lacks what her card does not hold (%s x %s): %s%s"):format(
+                path.name(mother), path.name(father), severe and "an outfit lacks something severe; " or "",
+                #hers > 0 and ("hers alone: " .. table.concat(hers, " ")) or "her parents lack the same")
+            else say(("  OKBREEDGAPS ok\tchild-%d"):format(n)) end
           end
         end
       end

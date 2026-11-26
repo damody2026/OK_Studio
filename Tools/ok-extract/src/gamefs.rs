@@ -1368,6 +1368,29 @@ pub enum Zip {
     Library(Arc<State>, String, ZipIndex, Option<(PathBuf, bool)>),
 }
 
+/// The overlay's record of the archive at `key`, with the entries it keeps for the same archive under another folder
+/// (same file name, same entry names) added.
+///
+/// A card records a zipmod at the path it read it from, and two cards need not agree: a bred child's pack holds her
+/// own entries at the library's `mods/Sideloader Modpack/<file>` while a parent's pack, converted when that archive
+/// sat in `mods/` itself, holds the rest at `mods/<file>`. Keyed by path alone the two never meet, and her mother's
+/// accessories (her hair among them) read nothing: 4 of 10 coverage pairs came out bald that way, with
+/// "its archive is not on this machine" against an archive no machine needs to have (2026-11-27).
+fn overlay_zip(o: &Overlay, key: &str) -> Option<ZipIndex> {
+    let index = o.index.lock().unwrap();
+    let mut own = index.zips.get(key).cloned();
+    let name = key.rsplit('/').next()?;
+    for (k, z) in index.zips.iter() {
+        if k == key || k.rsplit('/').next() != Some(name) { continue; }
+        match &mut own {
+            Some(own) if own.names == z.names => { for (i, e) in &z.entries { own.entries.entry(*i).or_insert_with(|| e.clone()); } }
+            Some(_) => {}
+            none => *none = Some(z.clone()),
+        }
+    }
+    own
+}
+
 /// The library's record of the archive at `key` under another folder: same file name and the same entries.
 fn library_alias(st: &State, key: &str, own: Option<&ZipIndex>) -> Option<ZipIndex> {
     let name = key.rsplit('/').next()?;
@@ -1403,7 +1426,7 @@ pub fn open_zip<P: AsRef<Path>>(path: P) -> Option<Zip> {let _spot=crate::profil
         Mode::Replay => {
             // Library entries, completed by the overlay's (an OK card's pack, or what was read for one).
             let library = st.index.lock().unwrap().zips.get(&key).cloned();
-            let overlaid = replay_overlay().and_then(|o| o.index.lock().unwrap().zips.get(&key).cloned());
+            let overlaid = replay_overlay().and_then(|o| overlay_zip(&o, &key));
             let has_overlay = overlaid.is_some();
             // An OK card's open: a third-party archive from its own pack, with the library's shared entries (list
             // bundles, a shared bundle in it) (okstrict.rs). Sealing reads the library's and copies what is read.
@@ -2020,5 +2043,31 @@ mod mapped_index_tests {
         assert!(real_zip_matches_recorded(&matching, &zip_path));
         assert!(!real_zip_matches_recorded(&stale_kks, &zip_path));
         let _ = std::fs::remove_file(&zip_path);
+    }
+}
+
+#[cfg(test)]
+mod overlay_alias_tests {
+    use super::*;
+
+    /// Two cards record the same archive under different folders: one open must see both their entries.
+    #[test]
+    fn an_overlay_joins_the_same_archive_under_another_folder() {
+        let names = vec![("manifest.xml".to_owned(), 10, 0, false), ("abdata/chara/hair.unity3d".to_owned(), 20, 0, false)];
+        let zip = |entries: Vec<(usize, Entry)>| ZipIndex { names: names.clone(), entries: entries.into_iter().collect() };
+        let mut index = Index::default();
+        index.zips.insert("mods/sideloader modpack/hair.zipmod".to_owned(), zip(vec![(0, Entry::Present(10))]));
+        index.zips.insert("mods/hair.zipmod".to_owned(), zip(vec![(1, Entry::Data(b"bundle".to_vec()))]));
+        let overlay = replay_overlay_of(index);
+        let joined = overlay_zip(&overlay, "mods/sideloader modpack/hair.zipmod").expect("the archive is in the overlay");
+        assert!(matches!(joined.entries.get(&0), Some(Entry::Present(10))), "its own entry stays: {:?}", joined.entries);
+        assert!(matches!(joined.entries.get(&1), Some(Entry::Data(_))), "the other folder's entry joins it: {:?}", joined.entries);
+        // A different archive that happens to share the file name (other entry names) is not joined.
+        let mut other = Index::default();
+        other.zips.insert("mods/hair.zipmod".to_owned(), ZipIndex { names: vec![("manifest.xml".to_owned(), 99, 0, false)], entries: BTreeMap::from([(1, Entry::Present(1))]) });
+        other.zips.insert("mods/sideloader modpack/hair.zipmod".to_owned(), zip(vec![(0, Entry::Present(10))]));
+        let overlay = replay_overlay_of(other);
+        let kept = overlay_zip(&overlay, "mods/sideloader modpack/hair.zipmod").expect("the archive is in the overlay");
+        assert_eq!(kept.entries.len(), 1, "another archive of the same name does not join it: {:?}", kept.entries);
     }
 }

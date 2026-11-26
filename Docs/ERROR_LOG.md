@@ -8066,3 +8066,28 @@ Unreal `OpenKoikatsu` Development 与 `OpenKoikatsuEditor` 都重编连结成功
 `o_acs_back01`；同一次开卡还报母方上衣 bundle `chara/jq/jq_tuxian/兔仙上衣/兔仙上衣.unity3d` 在库里没内容。
 另外她的发型槽是 mod 发 `id=990 "Twilek Head"`，被开卡端当 dummy 跳过（`skip dummy hair id=990`）。
 也就是说问题在配件／资源的继承，不在基因抽选，要从这两条查下去。
+
+## 2026-11-27（f-breed-hair）配種子女禿頭：繼承來的 pack 把同一個 zipmod 記在另一個資料夾下
+
+**症狀**：十對覆蓋裡 4 對子女完全沒有頭髮（`cov01-lan_x_luo2024`、`cov05-march_x_ai`、`cov07-hutao_x_mz`、
+`cov10-klara_x_jeanne`），`--oklib hair-check` 報 `no visible hair part (she is bald)`。母方自己開卡正常，頭髮是
+三個 mod 配件（`hair_a_0`／`hair_b_1`／`hair_c_2`）。
+
+**真因**：卡片把 zipmod 記在它當初讀到的路徑上，而兩張卡不必一致。母卡（當年那個 zipmod 就放在 `mods/` 底下）
+記的是 `mods/[jq][b2.3]lan_head_v1.0.zipmod`，子卡自己的答案走基礎庫的
+`mods/Sideloader Modpack/[jq][B2.3]Lan_head_V1.0.zipmod`。`gamefs` 的 overlay 只用路徑當 key，兩邊永遠碰不到：
+子卡只拿到自己錄下的 4 個條目，母方那幾個配件 bundle（第 2、3、10、11 號）取不到，於是
+`its archive is not on this machine`——而那個檔案本來就不需要存在，資料在 pack 裡。
+
+**修正**：`Tools/ok-extract/src/gamefs.rs` 新增 `overlay_zip`：overlay 取某個 archive 時，把同檔名、同條目清單
+（`names` 相同，確定是同一個 archive）但放在別的資料夾下的條目一起併進來——庫那一側早就有這種別名回退
+（`library_alias`），缺的只是卡片自己 pack 這一側。只改開卡的查找，不必重新配種：原本禿頭的三張子卡直接變
+`OKHAIRCHECK ok`。
+
+**排除過的方向**（別再走）：不是基因抽選——強制 base＝母、hair＝母（母方確實有頭髮）仍然禿；也不是混搭
+弄掉了配件——seed 8102 三件都取母方、完全沒混搭，照樣禿；母卡自交（lan × lan）反而正常，因為兩邊記的路徑一樣。
+
+**自檢補上的兩條**（同一類不會再出現第三次）：`Tools/breed_hair_sweep.lua` 與打包自檢（
+`Tools/package_studio_release.lua`）對每個子女跑 `--oklib outfit-gaps`，**子女缺的東西必須是父母也缺的**
+（`OKBREEDGAPS`）；`hair-check` 只看頭髮，這條才看得到配件與其他部件讀不到。sweep 另加 `-Pair 母.png,父.png`
+可以指名要覆蓋的案例。另補兩個單元測試：`gamefs` 的同名別名併條目、`breed` 的 `BodyMask` 跟著上衣基因走。

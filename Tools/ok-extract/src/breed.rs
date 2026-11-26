@@ -904,6 +904,46 @@ pub mod file {
 mod tests {
     use super::*;
 
+    /// The body mask goes with the top (it is what covers her torso); her other overlays stay the base's.
+    #[test]
+    fn the_body_mask_follows_the_top() {
+        let kcox = |body: &str, bra: &str| {
+            let rows = Value::Map(vec![
+                ("BodyMask".into(), Value::from(body)),
+                ("BraMask".into(), Value::from(bra)),
+                ("ct_clothesTop".into(), Value::from("painted")),
+            ]);
+            let overlays = Value::Map(vec![(Value::from(0), rows)]);
+            Value::Map(vec![(KCOX.into(), Value::Array(vec![Value::from(1),
+                Value::Map(vec![("Overlays".into(), Value::Binary(encode(&overlays)))])]))])
+        };
+        let rows_of = |v: &Value| -> Vec<(String, String)> {
+            let plugin = map_get(v, KCOX).cloned().unwrap();
+            let data = match plugin { Value::Array(a) => a[1].clone(), rest => rest };
+            let overlays = map_get(&data, "Overlays").map(unbin).unwrap();
+            overlays.as_map().unwrap().iter().find(|(k, _)| k.as_i64() == Some(0)).unwrap().1
+                .as_map().unwrap().iter().map(|(k, v)| (k.as_str().unwrap_or("").to_owned(), v.as_str().unwrap_or("").to_owned())).collect()
+        };
+        let top = ("top", &[0usize] as &[usize], &["ClothesTop"] as &[&str], true);
+        // Her top is the other parent's: his body mask comes with it, the rest of her overlays stay hers.
+        let mut base = kcox("hers", "her bra");
+        clothes_overlays(&mut base, &kcox("his", "his bra"), &[(0, top)]);
+        let rows = rows_of(&base);
+        assert_eq!(rows.iter().find(|(k, _)| k == "BodyMask").map(|(_, v)| v.as_str()), Some("his"), "{rows:?}");
+        assert_eq!(rows.iter().find(|(k, _)| k == "BraMask").map(|(_, v)| v.as_str()), Some("her bra"), "{rows:?}");
+        assert_eq!(rows.iter().find(|(k, _)| k == "ct_clothesTop").map(|(_, v)| v.as_str()), Some("painted"), "{rows:?}");
+        // He painted no body mask: she keeps none either, or the top's own OverBodyMask makes a hole in her.
+        let mut base = kcox("hers", "her bra");
+        let bare = Value::Map(vec![(KCOX.into(), Value::Array(vec![Value::from(1),
+            Value::Map(vec![("Overlays".into(), Value::Binary(encode(&Value::Map(vec![(Value::from(0), Value::Map(vec![]))]))))])]))]);
+        clothes_overlays(&mut base, &bare, &[(0, top)]);
+        assert!(!rows_of(&base).iter().any(|(k, _)| k == "BodyMask"), "{:?}", rows_of(&base));
+        // Nothing taken from him: her overlays are untouched.
+        let mut base = kcox("hers", "her bra");
+        clothes_overlays(&mut base, &kcox("his", "his bra"), &[]);
+        assert_eq!(rows_of(&base).iter().find(|(k, _)| k == "BodyMask").map(|(_, v)| v.as_str()), Some("hers"));
+    }
+
     #[test]
     fn mixing_is_repeatable_and_between_the_parents() {
         let face = |v: f32| Value::Map(vec![("shapeValueFace".into(), Value::Array((0..52).map(|_| Value::F32(v)).collect())), ("headId".into(), Value::from(if v < 0.5 { 1 } else { 2 }))]);
