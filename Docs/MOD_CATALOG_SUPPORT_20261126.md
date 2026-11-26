@@ -230,3 +230,66 @@ C:\portable\OpenKoikatsu\Tools\ok-extract\target\release\ok-extract.exe X:/NoGam
 ### 讀卡器實機測試：還沒做
 
 要佔 Unreal slot，排在 e-cardload 的獨佔量測後面。要測的是上面那 3 張卡與幾張用到新增 56 個 zipmod 的卡。
+
+## 4. 那 3 張卡：查到哪裡、改了什麼、為什麼先停手（2026-11-27）
+
+協調者要求把這 3 張卡修掉（「讓兩邊用同一個確定性規則選 archive」）。查下去證據比原本的猜測具體，但**兩次嘗試都沒修好，
+已全部回退**，`Tools/ok-extract` 現在是乾淨的 HEAD。下面是接手的人需要的全部線索。
+
+### 機制（確定的部分）
+
+`abdata/chara/ztoki/ztoki_04_socks_00.unity3d` 由兩個 archive 提供，**長度相同、內容不同**：
+
+| 模型 id | 來源 archive |
+|---|---|
+| `13ae0f0000000000f381ebb54f4b4331` | `KKSImportedMods/付费作者系列含mod2/游戏Cetol/mods/[ztokki]Long Socks.zipmod` |
+| `13ae0f0000000000a98af6354f4b4331` | `Sideloader Modpack/RSkoi/[RSkoi]Moved Long Socks.zipmod` |
+
+模型 id 是 bundle bytes 的「長度＋CRC-32」（`oklib::id_of`），所以兩份副本是兩個不同的模型，兩個都在基礎庫裡
+（`ok-extract X:/NoGame --oklib model <base_v1> <id>` 各自印出自己的 archive）。
+
+轉出來的卡（`--oklib pack-keys`）**同時錄了兩個模型**：`f381ebb5…` 9 筆（網格、renderer_map、blend shape…），
+`a98af635…` 22 筆，而 `texture_gpu_named ztoki_socks_00_00_t／_mc` 只錄在 **`a98af635…`（RSkoi）**。
+嚴格開卡時問的是 **`f381ebb5…`（ztokki）** 的同一張貼圖 → 沒有答案 → 開卡失敗。
+也就是**同一次錄製裡，網格和貼圖走了不同的 archive**。錯誤訊息裡的
+`<- 10: ok_extract::motion_catalogue::build` 是 backtrace 取框取歪了，與動作目錄無關，不要跟著它找。
+
+相關的兩個取用點：
+
+- 網格：`entries.rs::meshes_for_entry(game_root, zip, entry)` → `accessories.rs::accessory_bundle_source_uncached`，
+  順序是「entry 的 archive → override 索引 → 遊戲 abdata」。
+- 貼圖：`clothes_texture.rs::named_texture_gpu` / `clothes_texture.rs:17` 的 sampling，順序是
+  「`entry.extra["__zip"]` → `override_bundle_with_source`（索引）→ 遊戲 abdata」。
+
+兩邊「entry 的 archive」不是同一個東西（傳進來的 `zip` vs `entry.extra["__zip"]`），任一邊第一順位落空就會掉到
+索引或 abdata，於是取到另一份副本。重播（`X:/NoGame`）沒有樹可問，索引那一層必然落空，只剩基礎庫依邏輯路徑給的那份。
+
+### 試過、沒用、已回退
+
+1. **把「網格實際讀的那個 archive」錄成該 bundle 的 `override` 答案**（`mods::record_bundle_source`，由
+   `accessory_bundle_source_uncached` 第一分支呼叫）。卡裡的 override 答案從 19 筆變成 55 筆，**確實有錄到**
+   `abdata/chara/ztoki/ztoki_04_socks_00.unity3d`，但重播仍然問 `f381ebb5…`：貼圖那條路沒有經過這個答案。
+2. **再加一層 per-open 綁定**（同一次開卡裡，某個 bundle 第一次讀自哪個 archive，之後所有讀取都用它；
+   `override_bundle_source` 先查這張表）。仍然失敗，而且這個做法本身有問題：entry 的預取是多執行緒的，
+   「誰先讀到」不是確定的，拿它當確定性規則會變成另一種不確定。
+
+兩次都用那 3 張卡實測（轉卡→`ok_cards.lua verify`），都還是 3 張失敗，所以**沒有留下任何未驗證的共用碼改動**。
+
+### 接手的人下一步該做什麼
+
+加一行 instrumentation（建議 `OK_DEBUG_BUNDLE_SOURCE=1` 之類的環境變數開關），在這三處各印一次
+`(entry.category_no, entry.id, main_ab, 走到第幾個分支, archive, 模型 id)`：
+`accessories.rs::accessory_bundle_source_uncached`、`clothes_texture.rs::named_texture_gpu`、
+`clothes_texture.rs` 的 sampling。錄製一次、嚴格開卡一次，兩份輸出 diff，就能直接看到哪一條路在哪一步岔開。
+修法再照岔開的那一步決定（最可能是讓貼圖和網格用同一個來源，而不是各自 fallback），並在 `Tools/ok-extract`
+加單元測試把規則鎖住：兩個 archive 提供同一個 bundle 時，一次開卡只能看到一個模型 id。
+
+重現（11 秒，每次一樣）：
+
+```powershell
+C:\portable\OpenKoikatsu\Tools\lua\lua.exe C:\portable\OpenKoikatsu\Tools\ok_cards.lua convert C:\portable\OpenKoikatsu\Saved\ModCatalog\three_cards.txt C:\portable\OpenKoikatsu\Saved\ModCatalog\okcards_fix --zipmods D:/KoikatuSunshinezz/mods --workers 2
+C:\portable\OpenKoikatsu\Tools\lua\lua.exe C:\portable\OpenKoikatsu\Tools\ok_cards.lua verify C:\portable\OpenKoikatsu\Saved\ModCatalog\okcards_fix --jobs 2
+```
+
+三張卡：`KK_298455.png`（outfit 5）、`KK_103512.png`（outfit 6）、`Hayase_yuuka_keiyuu_V1_02 For KKS.png`（outfit 5），
+都在 `D:\KoikatuSunshinezz\UserData\chara\female\`。

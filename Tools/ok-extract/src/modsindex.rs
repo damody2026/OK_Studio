@@ -285,7 +285,12 @@ impl Db {
             .ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         if schema != SCHEMA {
             crate::profile::line(format!(
-                "OKMODS {} is schema {schema}, this build needs {SCHEMA}: rerun `ok-extract <game> --oklib mods-index {}`",
+                "OKMODS {} is schema {schema}, this build needs {SCHEMA}: every GUID and override question of an open \
+                 goes unanswered until they match, so cards open with their mod parts missing. The index is written by \
+                 whichever ok-extract built it, so build first, then write it, and build the UE targets too (they link \
+                 their own copy of this code): `cargo build --release --manifest-path Tools/ok-extract/Cargo.toml` -> \
+                 `ok-extract <game> --oklib mods-index {}` -> `Build.bat OpenKoikatsuEditor Win64 Development` (and \
+                 `OpenKoikatsu`). A build older than the index is the other half of this: rebuild it as well.",
                 path.display(), lib.display()));
             return None;
         }
