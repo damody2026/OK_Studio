@@ -23,11 +23,16 @@ impl Cache {
 pub(crate) fn transform(operation:&str,source:&[u8],parameters:&[u8],compute:impl FnOnce()->Option<Vec<u8>>)->Option<Vec<u8>>{
  static CACHE:OnceLock<Mutex<Cache>>=OnceLock::new();
  let cache=CACHE.get_or_init(||Mutex::new(Cache::default()));
+ let t_key=crate::profile::spot("transform: key");
  let mut hash=Sha256::new();
  for field in [operation.as_bytes(),source,parameters]{hash.update((field.len() as u64).to_le_bytes());hash.update(field);}
  let key:[u8;32]=hash.finalize().into();
+ drop(t_key);
  use crate::memosnap::{TEX,get,put};
- if let Some(output)=cache.lock().unwrap_or_else(|e|e.into_inner()).get(&key){put(TEX,&key,||Some(output.clone()));return Some(output);}
+ let t_hit=crate::profile::spot("transform: lookup");
+ let hit=cache.lock().unwrap_or_else(|e|e.into_inner()).get(&key);
+ drop(t_hit);
+ if let Some(output)=hit{put(TEX,&key,||Some(output.clone()));return Some(output);}
  // Replayed from the card (OK_CARD_MEMO=tex).
  if let Some(output)=get(TEX,&key){let output=(*output).clone();cache.lock().unwrap_or_else(|e|e.into_inner()).insert(key,output.clone());return Some(output);}
  // Decode and encode outside the mutex; independent worker preparations do

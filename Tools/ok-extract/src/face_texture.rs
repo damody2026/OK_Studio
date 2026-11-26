@@ -626,6 +626,7 @@ pub(crate) fn face_cavity_is_at_bottom(base: &[u8]) -> bool {
 }
 
 pub(crate) fn flip_png_vertical(png: &[u8]) -> Option<Vec<u8>> {
+    if crate::texture_bake::skip_transforms_for_measurement() { return Some(png.to_vec()); }   // OK_NOTRANSFORM
     png_transform_cache::transform("flip_v_v1",png,&[],||flip_png_vertical_uncached(png))
 }
 pub(crate) fn flip_png_vertical_uncached(png: &[u8]) -> Option<Vec<u8>> {

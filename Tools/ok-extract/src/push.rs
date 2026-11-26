@@ -382,15 +382,14 @@ impl<'a, 's> PushCtx<'a, 's> {
                 if let Some(png) = mesh.normal_map_png.take() {
                     let overridden=me_texture(me_tex,outfit,role,property.as_deref(),&mesh,"normalmap").is_some();
                     let srgb=overridden || mesh.runtime_textures.get("_OKSourceNormalMap").is_some_and(|s|s[3]==1);
-                    let converted=convert_runtime_normal_map_rows(png,srgb,!overridden);
                     // MaterialEditor blits a linear normal source into a sRGB
                     // RenderTexture. Its stored RGB is sRGB encoded, then the
                     // native shader samples it through a sRGB sampler. Keep the
                     // legacy normal representation unchanged.
                     mesh.normal_map_png=Some(if source_program || is_glasses {
                         mark_native_runtime_normal_texture(&mut mesh,"_NormalMap");
-                        linear_texture_to_srgb_png(&converted).unwrap_or(converted)
-                    } else {converted});
+                        normal_map_stored_png(png,srgb,!overridden)
+                    } else {convert_runtime_normal_map_rows(png,srgb,!overridden)});
                 }
             }
             if role.contains("acc") {
@@ -496,8 +495,7 @@ impl<'a, 's> PushCtx<'a, 's> {
                         let data=if matches!(name,"_NormalMapDetail"|"_NormalMapForMatCap"|"_NormalMapa") && convert_normals {
                             let srgb=is_override || mesh.runtime_textures.get(&format!("_OKSource{}",name.trim_start_matches('_'))).is_some_and(|s|s[3]==1);
                             mark_native_runtime_normal_texture(&mut mesh,name);
-                            let converted=convert_runtime_normal_map_rows(data,srgb,!is_override);
-                            linear_texture_to_srgb_png(&converted).unwrap_or(converted)
+                            normal_map_stored_png(data,srgb,!is_override)
                         }else if is_override {data}else{flip_png_v(&data).unwrap_or(data)};
                         mesh.shader_extra_textures.insert(name.into(),data);
                     }

@@ -29,6 +29,7 @@
 | 9 | **自己的 BC7 解码器**（`unity/bc7.rs`）：一个 16 bytes 的块装进一个 `u128`，每个栏位是一次移位加遮罩；原本每次取位元（**每个 texel 还要取两次索引**）都走 `getbits_raw` 的 `copy_from_slice`，等于每块约 50 次 memcpy 呼叫。表格与插值都是 BPTC 规格的（照 `texture2ddecoder` 0.1.2 的排法转录，MIT OR Apache-2.0）。关闭开关 `OK_SLOW_BC7=1` | 本轮 | **确定性指标：`banded/decoder bc7` 545 → 169 ms（1 执行绪、C006，−69%，3.2 倍）**。wall（`--sequence`＋`OK_BENCH_PREWARM=concurrent`，交错 n=10～12 取中位数）：**8 执行绪 C006 0.940 → 0.900 s（−4.3%）、C049 1.515 → 1.515 s（0%）**；**2 执行绪（低核机，使用者的目标机）C006 1.365 → 1.225 s（−10.3%）、C049 1.920 → 1.860 s（−3.1%），区间不重叠**。同时段量到的今日上限（`OK_SKIP_BC=1`，8 执行绪）是 −0.225 s／−0.120 s，所以 8 执行绪下只拿到上限的约两成 —— 这条路在 8 执行绪时不是 ALU 受限（见第二节的窗口饱和），**核心少的机器才是它真正赚钱的地方** |
 | 10 | **`head_detail meshes` 拆成三段：挑件（串行）→ 贴图与 rig（并行）→ 眼线阴影与 emit（串行）**。`view_memo` 的命中仍然在开卡自己那条执行绪上拿、算完也在那里存（它的 `IN_VIEW` 是 thread-local，放到 worker 上会静静地不再 memo，让同一套服装的后续衣着状态每次重付贴图）；只有 miss 才发出去，连「算的时候遇到 gap 就不存」那条规则也照旧（worker 回报自己的 `gaps_on_thread`）。关闭开关 `OK_SERIAL_HEAD_DETAIL=1` | 本轮 | **8 执行绪 C006 0.880 → 0.850 s（−3.4%，n=10 交错）**，同一轮量到的上限（`OK_SKIP_HDET_TEX=1`，整段贴图不做）是 0.820 s，**所以它吃到上限的一半**（14 个 mesh 的成本不均，最贵的那个撑着 Amdahl）。2 执行绪 1.200 → 1.180 s（−1.7%）。**重开没有变慢**（同一行程开三次：0.875/0.170/0.080 → 0.850/0.160/0.080），memo 照旧 |
 | 5 | 身体贴图合成链单次解码／编码，不再每步 PNG 往返 | `ac498d042` | `compose_body_texture` C001 214.4 → 181.5 ms（−15%）、klara 91.3 → 69.3 ms（−24%） |
+| 12 | **normal map 的两轮 PNG 往返合成一轮**（`normal_map_stored_png`）。专案存下来的每一张 normal map 都先走 `convert_runtime_normal_map_rows`（解码、翻列＋写 R=255＋选择性 sRGB→linear、编码），紧接着走 `linear_texture_to_srgb_png`（再解码、linear→sRGB、再编码）；八个呼叫点全都是这样写的。两段都是对同一个缓冲区逐像素 u8→u8（加一次翻列，只搬动列），中间那张 PNG 是无损 RGBA8，所以合成一轮**不可能改变任何一个位元**。关闭开关 `OK_SLOW_NORMAL_SRGB=1`（走回两轮的写法） | 本轮 | **输出位元组逐一相同**（42 份 `--fresh-dump`，两个边是同一颗执行档、只差那个开关，全部 IDENTICAL）。计数（同一颗执行档、同一时段，两个边各一轮 `OK_PROFILE`）：`encode_png` **558 → 539 次（1501 → 1238 ms）**、normal 的 decode 与 encode 各少 24 次、`convert_runtime_normal_map_rows` 被问 **111 → 65 次**、真的算的 66 → 42 次。wall 交错 8 轮：**8 执行绪中位数 6.442 → 6.124 s（−4.9%，平均 −3.2%，6/8 同向）**；**2 执行绪量不出来**（0.0%、3/6，其中两轮他人占用 41% 与 54%） |
 | 11 | **衣服 create 贴图不再为了翻两次而绕一圈 PNG**。GPU 烘焙读回来的列序**本来就是 Unity `Graphics.Blit` 之后的那个序**，而程式码先把原始像素翻回「来源序」、编码成 PNG，之后 `finalize_clothes_texture` 再把每个 mesh 的那张 PNG 解码、翻回去、重新编码。改成 `clothes_gpu::bake_rows(…, source_order=false)` 直接交出 GPU 的列序，`bake_clothes_create_textures` 保证三个槽**一律是 Blit 列序**（CPU 回退与直通那两条分支在烘焙时各翻一次，成本和以前一样，而且是每槽一次而不是每 mesh 一次），`apply_clothes_create_textures` 回报它写过哪些 mesh，finalize 跳过它们。关闭开关 `OK_SLOW_CLOTH_FLIP=1` | 本轮 | **输出位元组逐一相同**（六张基准卡的每一套服装，42 份 `--fresh-dump` session 全部 IDENTICAL），所以这是纯粹少做工作。`clothes finalize` 六张卡加总 **500 → 345 ms（−31%，剩下的是非烘焙来源贴图那约 15 次翻转）**；wall 交错各 4 轮：**8 执行绪 6.863 → 6.598 s（−3.9%，4 轮中 3 轮同向）、2 执行绪 10.781 → 10.273 s（−4.7%，4/4 同向）** —— **低核机赚得多，和使用者的目标机同向** |
 
 **端到端**（同一执行档、全部开关开 vs 全部关、交错 3 轮取中位数，`OK_BENCH_PREWARM=1`）
@@ -1812,3 +1813,75 @@ free-threaded 的，只有 immediate context 不是，所以把锁缩到只圈 c
   合计「至多 24 ms 可省」）：那才是天花板，而分段占比不是。
 - `unity.rs` 的 `SEGMENTS` 注解本来就写着「只有 leaf 才可信，让 `OK_SKIP_*` 的 A/B 决定上限」。
   我读了分段表却没读那段注解，也没读第二节的表。**先读既有的判定，再看新的数字。**
+
+> **更正（§十八）**：上面那句「先给它一个『整件事不做』的开关量上限 —— 结果错也没关系，那就是上限」
+> 要加一个条件。**当那个开关让输出等于输入时，它不是上限**：原本相异的贴图变成相同，下游每一个依
+> 内容做键的快取就开始命中，省下来的是真改动拿不到的东西。证据与数字在 §十八 之二。
+
+## 十八、贴图朝向／法线这一家：合成掉一轮往返，以及「关掉它」量出来的上限是假的（2026-11-27，E 树）
+
+§一 的改动 11 把衣服 create 贴图那一笔做完之后，`clothes finalize` 还剩 357 ms。顺着「别绕 PNG」
+这条线往外看，发现那笔只是这一家里最小的一支。六张基准卡、8 执行绪、**跨执行绪加总**：
+
+| spot | ms | 次数 |
+|---|---:|---:|
+| `png_from_payload` | 2625 | 712 |
+| `encode_png` | 1848 | 559 |
+| **`convert_runtime_normal_map_rows`** | **1497** | **111** |
+| `flip_runtime_blit_v` | 597 | 87 |
+| `flip_png_v` | 361 | 286 |
+| `png_transform_cache` 的键（SHA-256 整张 PNG） | 343 | 1454 |
+| `png_transform_cache` 的查表（含命中时的 clone） | 35 | 1454 |
+
+三支朝向／法线转换都是同一个形状：上游 `png_from_payload` 把 payload 解码、编码成 PNG，下游立刻
+把那张 PNG 解码、改像素、再编码。拆开来看（`blit flip:` 与 `normal convert:` 的 spot）：
+**decode ≈ 36%、改像素 ≈ 25%、encode ≈ 38%**，没有哪一段独大。
+
+快取本身不是杠杆：1454 次呼叫的键合计只有 343 ms（`sha2` 走 SHA-NI），查表 35 ms。**量过了，不用再想。**
+
+### 一、做掉的：`normal_map_stored_png`
+
+每一张存下来的 normal map 都走「convert 一轮、sRGB 再一轮」，八个呼叫点都是
+`linear_texture_to_srgb_png(&convert_runtime_normal_map_rows(…))`。两段都是逐像素 u8→u8（加一次
+翻列），中间那张 PNG 无损，所以合成一轮**不可能改变任何位元**——42 份 `--fresh-dump` 全部 IDENTICAL
+（两个边是同一颗执行档，只差 `OK_SLOW_NORMAL_SRGB`；这比两颗执行档更能隔离出这一笔）。数字见 §一 的第 12 行。
+
+`extract.rs` 那三处只走 convert、后面没有 sRGB，没有动；`push.rs` 的 sRGB 是条件式的，只把走那条
+分支的那半换过去。
+
+### 二、`OK_NOTRANSFORM` 量到的 −18.6% 是假的，`OK_CLOTH_NOFLIP` 的 −10.2%／−5.6% 同一个毛病
+
+先加了一个只给量测用的开关 `OK_NOTRANSFORM=1`，让这三支都原样回传输入（贴图会上下颠倒、法线不转），
+交错各 4 轮量「这一家整个不做」值多少：**8 执行绪 8.958 → 7.294 s（−18.6%，4/4 同向）、
+2 执行绪 11.503 → 10.609 s（−7.8%，4/4）**。看起来很大，但和「这一家加总 2.5 s 跨执行绪、
+除以 8 执行绪约 300 ms」差了四倍，所以去查它到底省掉了什么：
+
+| 同一时段一轮 `OK_PROFILE` | 正常 | `OK_NOTRANSFORM=1` |
+|---|---:|---:|
+| `encode_png` | 1439 ms **x532** | 393 ms **x221** |
+| `png_transform_cache::transform` | x1454 | **x641** |
+| `png_from_payload` | 2505 ms x712 | 2278 ms x712 |
+
+**跳过一个转换会回传它的输入，于是原本相异的贴图变成同一串位元，下游每一个依内容做键的快取都开始命中**：
+311 次编码与 813 次 transform 就这样凭空消失。真改动做不到这件事（它的输出必须各自不同），
+所以这个数字不是「把转换做便宜」的上限，只是「这条贴图转换链连带造成的下游工作有多少」。
+
+这同时解释了 §一 第 11 行记的那个怪事：当时 `OK_CLOTH_NOFLIP` 在 2 执行绪量到的上限是 −1.9%，
+而改完实拿 −4.7%，**比上限还多**。两边都不可信——这种开关量的根本不是同一件事。
+
+`OK_NOTRANSFORM` 留在程式码里，但注解写明它答的是哪个问题（`texture_bake.rs`）。
+
+### 三、剩下的，以及诚实的上限
+
+这一家还剩 `flip_runtime_blit_v`（§一 第 11 行查过的那 17 张衣服贴图）与 `flip_png_v`（眼睛／脸／
+配件，286 次被问）。能省的只有「下游那一次 decode ＋ 上游那一次 encode」，从拆开的 spot 推：
+decode＋encode 合计约 1.3 s 跨执行绪，8 执行绪下约 160 ms 墙钟，**约 2～3%**，而且要把朝向推到
+具名贴图的取用点（三十几处指派点、头发配件身体同一条）。**不是没价值，但别再拿 −5.6% 当它的理由。**
+
+### 四、这一节的开关
+
+| 开关 | 做什么 |
+|---|---|
+| `OK_NOTRANSFORM=1` | 三支朝向／法线转换都原样回传（**输出是错的**）。答的是「这条链连带的下游工作」，不是改动的上限 |
+| `OK_SLOW_NORMAL_SRGB=1` | normal map 走回「convert 一轮、sRGB 再一轮」的旧写法，用来比两边的输出 |
+| `OK_PROFILE=1` 新增的 spot | `normal convert: decode/rows/encode`、`normal+srgb: decode/rows/encode`、`blit flip: decode/rows/encode`、`transform: key`、`transform: lookup` |

@@ -28,8 +28,24 @@ pub(crate) fn encode_png(img: &image::RgbaImage) -> Option<Vec<u8>> {let _spot=c
     crate::teximg::encode_rgba(img)
 }
 
+/// **Measurement only (`OK_NOTRANSFORM=1`), gives WRONG textures**: upside-down eyes, faces and garments and
+/// unconverted normal maps. Every member of the orientation/normal family pays one PNG decode and one PNG encode on
+/// a PNG that `png_from_payload` had just encoded from the raw payload. Thread-summed over the six baseline cards
+/// (2026-11-27): normal convert 1497 ms x111, blit flip 597 ms x87, this 361 ms x286.
+///
+/// **It is NOT a ceiling for making those transforms cheaper, and neither is `OK_CLOTH_NOFLIP`.** Skipping a
+/// transform returns its *input* bytes, so textures that were distinct become identical and every content-keyed
+/// cache downstream starts hitting: with it on, the same six cards run 221 `encode_png` instead of 532 and 641
+/// `png_transform_cache::transform` instead of 1454 (2026-11-27). Its −18.6% at 8 threads is mostly that collapse,
+/// which no real change can have, because a real change keeps every output distinct. What it does answer honestly
+/// is "what does the whole texture-transform chain cost, including the work it makes necessary downstream".
+pub(crate) fn skip_transforms_for_measurement() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("OK_NOTRANSFORM").is_some())
+}
+
 pub(crate) fn flip_png_v(png: &[u8]) -> Option<Vec<u8>> {let _spot=crate::profile::spot("flip_png_v");
-    if std::env::var("OK_EYE_FLIP").as_deref() == Ok("0") {
+    if std::env::var("OK_EYE_FLIP").as_deref() == Ok("0") || skip_transforms_for_measurement() {
         return Some(png.to_vec());
     }
     // Eye and face textures repeat across cards and outfits: decode+flip+encode once per content.

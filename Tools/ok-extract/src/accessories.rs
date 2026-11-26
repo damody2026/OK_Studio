@@ -590,8 +590,7 @@ pub(crate) fn apply_native_skin_draw_settings(
                 let data = if matches!(slot, "_NormalMapForMatCap" | "_NormalMapa") && convert_normals {
                     let srgb = is_override || mesh.runtime_textures.get(&format!("_OKSource{}", slot.trim_start_matches('_'))).is_some_and(|s| s[3] == 1);
                     mark_native_runtime_normal_texture(mesh, slot);
-                    let converted = convert_runtime_normal_map_rows(data, srgb, !is_override);
-                    linear_texture_to_srgb_png(&converted).unwrap_or(converted)
+                    normal_map_stored_png(data, srgb, !is_override)
                 } else if is_override { data } else { flip_png_v(&data).unwrap_or(data) };
                 mesh.shader_extra_textures.insert(slot.into(), data);
             }

@@ -414,14 +414,20 @@ pub(crate) fn flip_runtime_blit_v(png: Vec<u8>) -> Vec<u8> {let _spot=crate::pro
     // The same texture comes again in every garment state of an outfit, other outfits and other cards (a decode and an
     // encode each, ~10–40 ms for a 1–2K texture).
     FLIPS.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    png_transform_cache::transform("runtime_blit_v1", &png, &[], || crate::teximg::load_from_memory(&png).ok()
-        .and_then(|img| {
+    if crate::texture_bake::skip_transforms_for_measurement() { return png; }   // OK_NOTRANSFORM: wrong output, an upper bound
+    png_transform_cache::transform("runtime_blit_v1", &png, &[], || {
+            let t_decode = crate::profile::spot("blit flip: decode");
+            let img = crate::teximg::load_from_memory(&png).ok()?;
+            drop(t_decode);
             FLIPS.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             FLIPS.2.fetch_add(png.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            let t_flip = crate::profile::spot("blit flip: rows");
             let mut im = img.to_rgba8();
             image::imageops::flip_vertical_in_place(&mut im);
+            drop(t_flip);
+            let _t_encode = crate::profile::spot("blit flip: encode");
             encode_png(&im)
-        }))
+        })
         .unwrap_or(png)
 }
 
@@ -448,12 +454,55 @@ pub(crate) fn convert_runtime_normal_map_sampled(png: Vec<u8>,source_srgb:bool) 
 }
 
 pub(crate) fn convert_runtime_normal_map_rows(png: Vec<u8>,source_srgb:bool,flip_rows:bool) -> Vec<u8> {let _spot=crate::profile::spot("convert_runtime_normal_map_rows");
+    if crate::texture_bake::skip_transforms_for_measurement() { return png; }   // OK_NOTRANSFORM: wrong output, an upper bound
     // Same source and switches, same output: outfit switches and shared base normals reuse it (~0.1 s per map).
     png_transform_cache::transform("runtime_normal_v1",&png,&[source_srgb as u8,flip_rows as u8],||Some(convert_runtime_normal_map_rows_uncached(png.clone(),source_srgb,flip_rows))).unwrap_or(png)
 }
+/// `convert_runtime_normal_map_rows` and then `linear_texture_to_srgb_png`, in **one** decode and encode.
+///
+/// Every normal map the project stores went through both, and every one of the seven call sites spelled them as two
+/// PNG round trips: decode, rows, encode, decode, rows, encode. Thread-summed over the six baseline cards
+/// (2026-11-27, 8 threads): the convert alone was 1838 ms x111 (decode 617 / rows 431 / encode 649 of the 68 that
+/// missed the content cache), and the sRGB step pays the same decode and encode again on its output.
+///
+/// Fusing them cannot change a stored byte: both steps are pointwise u8 → u8 over the same buffer (plus the row
+/// flip, which only moves rows), and the PNG between them is lossless RGBA8, so composing them in one pass produces
+/// the same pixels and the same encoder settings produce the same bytes. The `--fresh-dump` gate proves it.
+/// The failure paths agree too: a decode failure makes both spellings return the input unchanged.
+pub(crate) fn normal_map_stored_png(png: Vec<u8>, source_srgb: bool, flip_rows: bool) -> Vec<u8> {
+    let _spot = crate::profile::spot("normal convert+srgb");
+    if crate::texture_bake::skip_transforms_for_measurement() { return png; }   // OK_NOTRANSFORM: wrong output, an upper bound
+    static SLOW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *SLOW.get_or_init(|| std::env::var_os("OK_SLOW_NORMAL_SRGB").is_some()) {
+        // The two-round-trip spelling the call sites used until 2026-11-27, for comparing the two outputs.
+        let converted = convert_runtime_normal_map_rows(png, source_srgb, flip_rows);
+        return crate::face_texture::linear_texture_to_srgb_png(&converted).unwrap_or(converted);
+    }
+    png_transform_cache::transform("runtime_normal_srgb_v1", &png, &[source_srgb as u8, flip_rows as u8], || {
+        let t_decode = crate::profile::spot("normal+srgb: decode");
+        let img = crate::teximg::load_from_memory(&png).ok()?;
+        drop(t_decode);
+        let t_rows = crate::profile::spot("normal+srgb: rows");
+        let mut im = img.to_rgba8();
+        if flip_rows { image::imageops::flip_vertical_in_place(&mut im); }
+        for pixel in im.pixels_mut() {
+            pixel[0] = 255;
+            if source_srgb { for c in 1..3 { pixel[c] = srgb_to_linear_u8(pixel[c]); } }
+            for c in 0..3 { pixel[c] = linear_to_srgb_u8(pixel[c]); }
+        }
+        drop(t_rows);
+        let _t_encode = crate::profile::spot("normal+srgb: encode");
+        encode_png(&im)
+    }).unwrap_or(png)
+}
+
 pub(crate) fn convert_runtime_normal_map_rows_uncached(png: Vec<u8>,source_srgb:bool,flip_rows:bool) -> Vec<u8> {
-    crate::teximg::load_from_memory(&png).ok()
+    let t_decode = crate::profile::spot("normal convert: decode");
+    let decoded = crate::teximg::load_from_memory(&png).ok();
+    drop(t_decode);
+    decoded
         .and_then(|img| {
+            let t_rows = crate::profile::spot("normal convert: rows");
             let mut im = img.to_rgba8();
             if flip_rows {image::imageops::flip_vertical_in_place(&mut im);}
             for pixel in im.pixels_mut() {
@@ -462,6 +511,8 @@ pub(crate) fn convert_runtime_normal_map_rows_uncached(png: Vec<u8>,source_srgb:
                     for c in 1..3 {pixel[c]=srgb_to_linear_u8(pixel[c]);}
                 }
             }
+            drop(t_rows);
+            let _t_encode = crate::profile::spot("normal convert: encode");
             encode_png(&im)
         })
         .unwrap_or(png)

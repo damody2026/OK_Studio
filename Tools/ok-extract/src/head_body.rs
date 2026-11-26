@@ -220,9 +220,8 @@ pub(crate) fn resolve_head_detail_texture(
             if let Some(png) = mesh.normal_map_png.take() {
                 let overridden = me_texture(Some(&card.me_tex), 0, "head", None, mesh, "normalmap").is_some();
                 let srgb = overridden || mesh.runtime_textures.get("_OKSourceNormalMap").is_some_and(|s| s[3] == 1);
-                let converted = convert_runtime_normal_map_rows(png, srgb, !overridden);
                 mark_native_runtime_normal_texture(mesh, "_NormalMap");
-                mesh.normal_map_png = Some(linear_texture_to_srgb_png(&converted).unwrap_or(converted));
+                mesh.normal_map_png = Some(normal_map_stored_png(png, srgb, !overridden));
             }
         }
         for (prop, target) in [("detailmask", "_DetailMask"), ("linemask", "_LineMask"), ("alphamask", "_AlphaMask"), ("colormask", "_ColorMask")] {
@@ -246,8 +245,7 @@ pub(crate) fn resolve_head_detail_texture(
                 let png = if matches!(slot, "_NormalMapForMatCap" | "_NormalMapa") && convert_normals {
                     let srgb = replaced || mesh.runtime_textures.get(&format!("_OKSource{}", slot.trim_start_matches('_'))).is_some_and(|s| s[3] == 1);
                     mark_native_runtime_normal_texture(mesh, slot);
-                    let converted = convert_runtime_normal_map_rows(png, srgb, !replaced);
-                    linear_texture_to_srgb_png(&converted).unwrap_or(converted)
+                    normal_map_stored_png(png, srgb, !replaced)
                 } else if !replaced { flip_png_v(&png).unwrap_or(png) } else { png };
                 mesh.shader_extra_textures.insert(slot.into(), png);
             }
@@ -260,9 +258,8 @@ pub(crate) fn resolve_head_detail_texture(
         let convert_normals=material_editor_converts_normals(game_root);
         if convert_normals {
             if let Some(png)=mesh.normal_map_png.take() {
-                let png=convert_runtime_normal_map(png);
                 mark_native_runtime_normal_texture(mesh,"_NormalMap");
-                mesh.normal_map_png=Some(linear_texture_to_srgb_png(&png).unwrap_or(png));
+                mesh.normal_map_png=Some(normal_map_stored_png(png,false,true));
             }
         }
         if me_maintex(Some(&card.me_tex),0,"head",None,mesh).is_none() {
@@ -277,8 +274,7 @@ pub(crate) fn resolve_head_detail_texture(
                 if replaced {mark_material_editor_texture(mesh,name);}
                 let png=if matches!(name,"_NormalMapDetail"|"_NormalMapForMatCap"|"_NormalMapa")&&convert_normals {
                     mark_native_runtime_normal_texture(mesh,name);
-                    let converted=convert_runtime_normal_map(png);
-                    linear_texture_to_srgb_png(&converted).unwrap_or(converted)
+                    normal_map_stored_png(png,false,true)
                 } else if !replaced {flip_png_v(&png).unwrap_or(png)} else {png};
                 mesh.shader_extra_textures.insert(name.into(),png);
             }
@@ -334,9 +330,8 @@ pub(crate) fn resolve_head_detail_texture(
         if material_editor_converts_normals(game_root) {
             if let Some(png) = mesh.normal_map_png.take() {
                 let srgb = norm_overridden || mesh.runtime_textures.get("_OKSourceNormalMap").is_some_and(|s| s[3] == 1);
-                let converted = convert_runtime_normal_map_rows(png, srgb, !norm_overridden);
                 mark_native_runtime_normal_texture(mesh, "_NormalMap");
-                mesh.normal_map_png = Some(linear_texture_to_srgb_png(&converted).unwrap_or(converted));
+                mesh.normal_map_png = Some(normal_map_stored_png(png, srgb, !norm_overridden));
             }
         }
         if let Some(png) = mesh.normal_map_png.as_ref() {
