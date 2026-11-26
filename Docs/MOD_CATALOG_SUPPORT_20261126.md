@@ -293,3 +293,50 @@ C:\portable\OpenKoikatsu\Tools\lua\lua.exe C:\portable\OpenKoikatsu\Tools\ok_car
 
 三張卡：`KK_298455.png`（outfit 5）、`KK_103512.png`（outfit 6）、`Hayase_yuuka_keiyuu_V1_02 For KKS.png`（outfit 5），
 都在 `D:\KoikatuSunshinezz\UserData\chara\female\`。
+
+### 追加：instrumentation 做好了，而且已經指出真正的岔路（2026-11-27）
+
+`OK_DEBUG_BUNDLE_SOURCE=1` 會在三個取 bundle 的分支各印一行
+`BUNDLESRC <site> cat=<類> id=<項> ab=<bundle> model=<模型 id> zip=<archive>`
+（`mods::debug_bundle_source`，預設關閉；`mesh/entry-zip`、`mesh/override`、`mesh/abdata`、`texture/__zip`、
+`texture/override`、`texture/abdata`）。錄製與嚴格開卡各跑一次、diff 兩份輸出：
+
+```powershell
+$env:OK_DEBUG_BUNDLE_SOURCE=1; $env:OK_NOCACHE=1; C:\portable\OpenKoikatsu\Tools\ok-extract\target\release\ok-extract.exe D:/KoikatuSunshinezz/mods --oklib cards C:\portable\OpenKoikatsu\Content\IndependentResources\base_v1 C:\portable\OpenKoikatsu\Saved\ModCatalog\one_card.txt C:\portable\OpenKoikatsu\Saved\ModCatalog\okcards_dbg
+```
+
+```powershell
+$env:OK_DEBUG_BUNDLE_SOURCE=1; C:\portable\OpenKoikatsu\Tools\ok-extract\target\release\ok-extract.exe X:/NoGame --oklib strict-check C:\portable\OpenKoikatsu\Content\IndependentResources\base_v1 "C:\portable\OpenKoikatsu\Saved\ModCatalog\okcards_dbg\KK_298455.png"
+```
+
+結果（`KK_298455`）：**同一個項目 id 2810（「長めのニーソ」）同時登記在兩個分類，而且來自不同 archive**——
+
+| | 錄製 | 嚴格開卡 |
+|---|---|---|
+| `cat=110`（kind=5） | `[RSkoi]Moved Long Socks.zipmod` → `a98af635…` | 同上，有出現 |
+| `cat=111`（kind=6，卡片的 socks 槽） | `[ztokki]Long Socks.zipmod` → `f381ebb5…` | **完全沒出現** |
+
+也就是說：**岔路不在「選哪個 archive」，而在重播時 cat=111 這一項根本沒被解析出來**（錄製時兩類都讀了，
+嚴格開卡只剩 cat=110），於是 socks 槽要的 `f381ebb5…` 貼圖沒人答。前面「讓兩邊用同一個規則選 archive」
+的兩種改法沒用，正是因為兩邊本來就用同一條分支（`mesh/entry-zip`／`texture/__zip`），差別在**目錄本身**：
+卡片的 `cat` 答案裡沒有 (110,2810) 也沒有 (111,2810)，目錄是用一整塊 `cat-view` 重播的。
+
+下一步因此很明確：看 `list.rs::load_mods_catalog_view` 重播 `cat-view` 時，同一個 id 在兩個分類、由兩個 archive
+提供的情況是怎麼收斂的（很可能一個 id 只留下一筆，於是 cat=111 被 cat=110 蓋掉）。規則要能同時容納兩類，
+單元測試就鎖這件事：兩個 archive 各自在不同分類登記同一個 id，重播後兩個分類都還在、各自指向自己的 archive。
+
+再往下一層看到的（供接手的人直接用）：`list.rs::load_mods_catalog_view` 重播時，目錄是**只用卡片錄下來的
+`cat`／`cat-slot` 答案**重建的（`cat-view` 只是一個「這張卡有目錄答案」的標記，本身沒有內容）。而這張卡的
+`pack-keys` 裡**既沒有 (110,2810) 也沒有 (111,2810)**——它實際穿的那兩個項目，目錄答案根本沒錄進去。
+所以重播時 cat=111 解析不出來，自然不會走到任何取 bundle 的分支。
+
+要查的是「為什麼這兩項沒被錄」。兩個明顯的候選：
+
+1. `TreeCatalog::log`（`list.rs:126`）在 `__zip` 無法轉成相對路徑時**直接 `return`，把整筆答案丟掉**，而且沒有
+   任何訊息。錄製時這些 archive 的路徑長成 `…/base_v1\mods\KKSImportedMods/…`（基礎庫的 gamefs 視圖），
+   和 `tree_answers::relative` 的前綴是不是一致要確認。
+2. 這兩項可能根本不是經由 `ChaListCatalog::get`／`get_slot` 取得的（只有這兩條會 `log`），而是從
+   `entries()`／`by_id` 整批取的，那條路沒有錄。
+
+修好之後的單元測試建議鎖兩件事：同一個 id 在兩個分類、由兩個 archive 提供時，(a) 兩個分類的答案都要錄進卡，
+(b) 重播時各自指回自己的 archive（模型 id 不同）。

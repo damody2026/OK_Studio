@@ -44,9 +44,15 @@ pub(crate) fn named_texture_gpu(game:&Path,entry:&ListEntry,ab:&str,name:&str)->
         if !character_hi_poly() {if let Some(tex)=parsed.texture_gpu_named(&format!("{name}_low")){return Some(tex);}}
         parsed.texture_gpu_named(name)
     };
-    entry.extra.get("__zip").and_then(|z|crate::mods::zipmod_bundle_named(Path::new(z),ab)).and_then(|b|read(b.into()))
-        .or_else(||crate::mods::override_bundle_with_source(&game.join("mods"),ab).and_then(|(_,b)|read(b.into())))
-        .or_else(||crate::gamefs::read_source(game.join("abdata").join(ab)).ok().and_then(read))
+    entry.extra.get("__zip").and_then(|z|crate::mods::zipmod_bundle_named(Path::new(z),ab))
+        .inspect(|b|crate::mods::debug_bundle_source("texture/__zip",ab,entry,entry.extra.get("__zip").map(String::as_str),b))
+        .and_then(|b|read(b.into()))
+        .or_else(||crate::mods::override_bundle_with_source(&game.join("mods"),ab)
+            .inspect(|(z,b)|crate::mods::debug_bundle_source("texture/override",ab,entry,Some(&z.to_string_lossy()),b))
+            .and_then(|(_,b)|read(b.into())))
+        .or_else(||crate::gamefs::read_source(game.join("abdata").join(ab)).ok()
+            .inspect(|b|crate::mods::debug_bundle_source("texture/abdata",ab,entry,None,b))
+            .and_then(read))
 }
 
 pub(crate) fn clothes_gpu_bake(game:&Path,entry:&ListEntry,main_key:&str,mask_key:&str,colors:[[f32;4];4],patterns:&[ClothesPatternSrc])->Result<Vec<u8>,String> {
