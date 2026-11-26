@@ -1562,3 +1562,34 @@ thread_local，九条执行绪各自算一遍同一个答案。
   所以读卡器那条开卡路确实在并行（之前用墙钟量出来的「只有 1.15 倍」是噪声）。
 - **`face overlays+emit`**（原作卡那条串列链里最大的一笔，1264 ms 里的 148）拆出了五个 segment
   （`face/me masks`／`face/overlays`／`face/skin draw`／`face/alpha blend`／`face/emit`），还没动它。
+
+### 五、游戏执行绪建部件的帧预算：在**打包版**上 25/8 → 200/64 省 363 ms（2026-11-26）
+
+`UOKCharacterController::TickPreviewPreparation`（在 controller 上，所以打包版的 DreamGUI 读卡器也走这里）
+每帧只建一部分部件，上限是 `OK_PART_BUDGET_MS` 毫秒或 `OK_PART_STEPS` 个部件，剩下的让给 Slate。
+一张 51 部件的卡在旧预设（25 ms／8 个）要十几帧，每帧都额外付一整帧的开销。
+
+**只能在打包版上量**：编辑器的游戏执行绪由每部件的 `NewObject<UMaterial>` shader 编译与渐进式材质
+（`#if !WITH_EDITOR`）主导，帧数掉到四分之一而时间不动（ERROR_LOG 2026-11-25）。
+为此给 `Tools/run_card_reader_development.lua` 加了 `-Stage <名称|newest>`（不给时行为不变：有编辑器就跑编辑器）。
+stage：`StudioCardPerf1125a`（11-24 的 studio base，没重 cook）。卡：`Tohru.png`，51 部件。
+三个边交错三轮，一次启动一个样本，取**三轮的中位数**：
+
+| `OK_PART_BUDGET_MS`／`OK_PART_STEPS` | 帧数 | 游戏执行绪 | `open_ms` | `texture_prepare_ms` | `OKGUI_LOAD total_ms` |
+|---|---:|---:|---:|---:|---:|
+| 25／8（旧预设） | 14 | 878 ms | 1410 | 279 | 2569 ms |
+| 100／32 | 3 | 674 ms | 1502 | 288 | 2466 ms |
+| **200／64（现在的预设）** | **1** | **515 ms** | 1466 | 284 | **2268 ms** |
+
+三轮的符号全一致（帧数 14/16/13 对 3/6/3 对 1/2/1）。`open_ms` 与 `texture_prepare_ms` 三个边之内没有系统差异，
+省下来的就是帧开销：**14 帧 → 1 帧，游戏执行绪 878 → 515 ms，使用者等的总时间 2569 → 2268 ms**。
+200 ms 的时间闸还在，所以更重的卡会分成两三帧，不是无上限地冻一帧。
+
+顺带两个数字值得记住：
+- **打包版的 `total_ms` 是 2.27～2.57 秒，编辑器版是 4.26～4.61 秒。**本节一到四用的是编辑器版的数字
+  （那几段在编辑器里有代表性），但凡要说「使用者等多久」，要用打包版的。
+- 更大的预算（400/128）没量：200/64 已经是一帧做完，闸不再是限制因素。
+
+**量测脚本的坑**（细节在 ERROR_LOG 2026-11-25）：PowerShell 只要接管启动器的 stdout／stderr
+（`| Out-String`、`*> file` 都算），就会等那个句柄的继承者——游戏与 TTS 服务——而不是等 lua，
+第一次因此空等三个半小时、零个样本。用 `Start-Process -RedirectStandardOutput ... -PassThru` 才只等 lua 自己。

@@ -2260,14 +2260,17 @@ void UOKCharacterController::TickPreviewPreparation()
  // cheap or cached. Spend a bounded amount of this frame, then yield to Slate.
  // A single mesh build is indivisible, so this is a soft time budget. 25 ms keeps
  // the UI near 25 fps while a 50-part card no longer pays ~50 frames of overhead.
- // OK_PART_BUDGET_MS / OK_PART_STEPS (defaults 100 ms, 32 parts): a larger budget builds the hidden character in
+ // OK_PART_BUDGET_MS / OK_PART_STEPS (defaults 200 ms, 64 parts): a larger budget builds the hidden character in
  // fewer frames, at the cost of a less responsive UI while it loads -- and while it loads there is nothing to be
- // responsive to but the progress bar. 25 ms and 8 parts spent 21-28 frames on a 51-part card, each with a whole
- // frame's overhead on top of the part work; 100 ms and 32 take 8 (200 ms and 64 take 5-6, for no further gain).
- // Measured in the reader, four arms interleaved, `OKGUI_LOAD total_ms` medians: 25/8 4493-4609 ms,
- // 100/32 4264-4283, 200/64 4167-4226 (2026-11-25, §十六 of Docs/CARD_OPEN_PERF_20261117.md).
+ // responsive to but the progress bar. Each extra frame costs a whole frame's overhead on top of the part work.
+ // Measured in the PACKAGED reader (the editor pays per-part shader compiles and progressive materials that
+ // `#if !WITH_EDITOR` removes, so its frame counts mean nothing -- ERROR_LOG 2026-11-25), a 51-part card,
+ // three arms interleaved, medians of three rounds: 25/8 14 frames, game thread 878 ms, total 2569 ms;
+ // 100/32 3 frames, 674 ms, 2466 ms; 200/64 1 frame, 515 ms, 2268 ms (sign consistent in 3/3 rounds).
+ // The 200 ms deadline still caps one frame, so a heavier card splits over frames instead of freezing unbounded.
+ // 2026-11-26, section 16 of Docs/CARD_OPEN_PERF_20261117.md.
  auto EnvInt=[](const TCHAR* Name,int32 Default){const int32 V=FCString::Atoi(*FPlatformMisc::GetEnvironmentVariable(Name));return V>0?V:Default;};
- static const int32 BudgetMs=EnvInt(TEXT("OK_PART_BUDGET_MS"),100),Steps=EnvInt(TEXT("OK_PART_STEPS"),32);
+ static const int32 BudgetMs=EnvInt(TEXT("OK_PART_BUDGET_MS"),200),Steps=EnvInt(TEXT("OK_PART_STEPS"),64);
  const double Deadline=FPlatformTime::Seconds()+BudgetMs/1000.;
  bool Ok=true;
  for(int32 Step=0;Step<Steps;++Step){
