@@ -9,6 +9,51 @@ use std::{path::Path, sync::atomic::Ordering, time::Instant};
 #[global_allocator]
 static ALLOC: ok_extract::recycle_alloc::RecyclingAlloc = ok_extract::recycle_alloc::RecyclingAlloc;
 
+/// How busy the machine was while the run happened, and how much of that was somebody else.
+///
+/// Without this every absolute number out of this tool is unreadable afterwards. This machine carries 25-38% of all
+/// cores in the user's own always-on apps, and the slot tool's quiet gate only watches *our* compilers and Unreal,
+/// so six consecutive runs of one binary spread 19.7% and the same binary measured 6.3 s, 8.4 s and 11.5 s within
+/// one night (2026-11-27, Docs/CARD_OPEN_PERF_20261117.md 第三节). A stored total is only comparable with another
+/// one taken under the same `others_pct`; the deterministic work count, and an interleaved A/B, are not.
+#[cfg(windows)]
+mod machine {
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct FileTime { low: u32, high: u32 }
+    extern "system" {
+        fn GetSystemTimes(idle: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
+        fn GetCurrentProcess() -> isize;
+        fn GetProcessTimes(h: isize, creation: *mut FileTime, exit: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
+    }
+    fn ticks(t: FileTime) -> u64 { ((t.high as u64) << 32) | t.low as u64 }
+    /// (all-core idle, all-core total, this process's cpu), in 100 ns ticks.
+    pub fn sample() -> Option<(u64, u64, u64)> {
+        let (mut i, mut k, mut u) = (FileTime::default(), FileTime::default(), FileTime::default());
+        // SAFETY: three out-params we own; the call only writes them.
+        if unsafe { GetSystemTimes(&mut i, &mut k, &mut u) } == 0 { return None }
+        let (mut c, mut e, mut pk, mut pu) = (FileTime::default(), FileTime::default(), FileTime::default(), FileTime::default());
+        // SAFETY: a pseudo-handle to this process and four out-params we own.
+        if unsafe { GetProcessTimes(GetCurrentProcess(), &mut c, &mut e, &mut pk, &mut pu) } == 0 { return None }
+        Some((ticks(i), ticks(k) + ticks(u), ticks(pk) + ticks(pu)))
+    }
+    /// `{"busy_pct": .., "others_pct": .., "mine_pct": ..}` for the window between two samples, as a share of all cores.
+    pub fn load(before: Option<(u64, u64, u64)>, after: Option<(u64, u64, u64)>) -> Option<serde_json::Value> {
+        let (b, a) = (before?, after?);
+        let total = a.1.checked_sub(b.1).filter(|t| *t > 0)? as f64;
+        let idle = a.0.saturating_sub(b.0) as f64;
+        let mine = a.2.saturating_sub(b.2) as f64;
+        let busy = (total - idle).max(0.0);
+        let pct = |x: f64| (x / total * 1000.0).round() / 10.0;
+        Some(serde_json::json!({"busy_pct": pct(busy), "mine_pct": pct(mine), "others_pct": pct((busy - mine).max(0.0))}))
+    }
+}
+#[cfg(not(windows))]
+mod machine {
+    pub fn sample() -> Option<(u64, u64, u64)> { None }
+    pub fn load(_: Option<(u64, u64, u64)>, _: Option<(u64, u64, u64)>) -> Option<serde_json::Value> { None }
+}
+
 fn run() -> Result<serde_json::Value, String> {
     let args: Vec<_> = std::env::args().collect();
     // ok-card-open-bench --compare LIBRARY CARD...: does a fresh open equal the open cache's (older build's) entry?
@@ -103,6 +148,7 @@ fn run() -> Result<serde_json::Value, String> {
         let prewarm = concurrent.then(|| { let lib = lib.to_path_buf(); std::thread::spawn(move || ok_extract::prewarm(&lib)) });
         if !concurrent && std::env::var_os("OK_BENCH_PREWARM").is_some() { ok_extract::prewarm(lib)?; }
         let mut rows = Vec::new();
+        let machine_before = machine::sample();
         for spec in &args[3..] {
             let (card, outfit) = spec.rsplit_once('@').map(|(c, o)| (c, o.parse().unwrap_or(0))).unwrap_or((spec.as_str(), 0));
             let start = Instant::now();
@@ -116,7 +162,12 @@ fn run() -> Result<serde_json::Value, String> {
             rows.push(serde_json::json!({"card": card, "outfit": outfit, "seconds": seconds, "parts": parts}));
         }
         if let Some(prewarm) = prewarm { prewarm.join().map_err(|_| "prewarm panicked")??; }
-        return Ok(serde_json::json!({"library": lib.display().to_string(), "sequence": rows}));
+        let load = machine::load(machine_before, machine::sample());
+        if let Some(l) = &load {
+            eprintln!("ok-card-open-bench: machine busy {}% of all cores during the run, {}% of it not mine",
+                l["busy_pct"], l["others_pct"]);
+        }
+        return Ok(serde_json::json!({"library": lib.display().to_string(), "sequence": rows, "machine": load}));
     }
     if args.len() < 3 { return Err("usage: ok-card-open-bench LIBRARY CARD [CARD ...]".into()); }
     let lib = Path::new(&args[1]);

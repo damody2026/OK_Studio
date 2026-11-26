@@ -167,8 +167,12 @@ local function round(n)
   end
   local total = 0
   for _, s in pairs(seconds) do total = total + s end
-  io.write(("%.2fs\n"):format(total))
-  return { seconds = seconds, stages = stages, scratch = scratch, repeats = repeats, total = total }
+  -- How much of the machine somebody else was using while this round ran (the bench measures it itself). The slot
+  -- tool's quiet gate only watches our compilers and Unreal, and this machine carries 25-38% of all cores in the
+  -- user's own always-on apps, so without this a stored total cannot be compared with anything (2026-11-27).
+  local others = body.machine and body.machine.others_pct
+  io.write(("%.2fs%s\n"):format(total, others and (", others %.0f%% of the machine"):format(others) or ""))
+  return { seconds = seconds, stages = stages, scratch = scratch, repeats = repeats, total = total, others = others }
 end
 
 -- One discarded warm-up round. The open cache is off for good, but the OS file cache for the base library is not:
@@ -220,6 +224,9 @@ local result = {
   stage_median_ms = stage_med,
   from_scratch_median = median(scratch_list),
   repeat_median = median(repeat_list),
+  others_pct_median = (function()
+    local l = {} for _, r in ipairs(runs) do if r.others then l[#l + 1] = r.others end end return median(l)
+  end)(),
 }
 
 print("")
@@ -230,6 +237,10 @@ print(("  %-22s %6.2f s  (each round: %s)"):format("TOTAL (median)", result.tota
 if result.from_scratch_median then
   print(("  work from scratch %d (%d repeat) — this number does not care how busy the machine is")
     :format(result.from_scratch_median, result.repeat_median or 0))
+end
+if result.others_pct_median then
+  print(("  someone else was using %.0f%% of the machine (all cores) while this ran")
+    :format(result.others_pct_median))
 end
 -- The stages worth watching, biggest first. The whole table is in the JSON.
 local ordered = {}
@@ -265,8 +276,21 @@ if before then
     print(("  work from scratch %d → %d (%+d)"):format(before.from_scratch_median, result.from_scratch_median,
       result.from_scratch_median - before.from_scratch_median))
   end
-  print("  With the warm-up round, 3+ rounds on an idle machine repeat to about 1%: read a total change over ~3%")
-  print("  as real, under it as noise;")
-  print("  per-card numbers are noisier. The work count is deterministic — that is the one to trust, and the")
-  print("  only one worth reading at all while another Unreal process is running.")
+  -- What these two totals are worth. Measured 2026-11-27: six consecutive runs of ONE binary spread 19.7%, and the
+  -- same binary gave 6.3 s, 8.4 s and 11.5 s within one night -- because this machine carries 25-38% of all cores in
+  -- the user's own always-on apps and nothing of ours can see that. The old line here promised "about 1%", which is
+  -- how a 11.5% difference in machine state got chased as a code regression for hours.
+  local a, b = result.others_pct_median, before.others_pct_median
+  if a and b then
+    print(("  machine load then %.0f%% → now %.0f%% (someone else's share of all cores)"):format(b, a))
+  elseif a then
+    print(("  someone else was using %.0f%% of the machine now; the older run did not record it"):format(a))
+  end
+  if not (a and b and math.abs(a - b) < 5) then
+    print("  THE TWO TOTALS ABOVE ARE NOT COMPARABLE unless both runs saw the same machine load: this machine's own")
+    print("  background apps alone move the total by tens of percent (one binary, six runs back to back: 19.7%).")
+  end
+  print("  To answer \"is this change slower\", build both versions (a detached worktree each, the same cargo command)")
+  print("  and run them interleaved in the same minutes -- the load then hits both arms alike. Docs/CARD_OPEN_PERF")
+  print("  20261117.md 第三节. The work count is deterministic — it is the one number to trust here.")
 end
