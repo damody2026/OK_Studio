@@ -85,6 +85,19 @@ local function scan_tree(dir)
   return map, files
 end
 
+-- Read the <guid> of many zipmods in one ok-luakit call (zip-read-many takes a list of paths).
+local function guids_of(files)
+  local list = table.concat(files, "\n")
+  local out = kit.call({ "zip-read-many", "-", "--suffix", "manifest.xml" }, { input = list })
+  local map = {}
+  for _, z in ipairs(out or {}) do
+    local guid
+    for _, t in ipairs(z.texts or {}) do guid = guid or (t.text or ""):match("<guid>%s*(.-)%s*</guid>") end
+    map[z.zip] = norm(guid)
+  end
+  return map
+end
+
 -- ---------------------------------------------------------------- classification of the rows we do not have
 -- junk: the row names no mod at all, so there is nothing to look for. A sloppy GUID ("2500" for NekoLingerie) is not
 -- junk -- the mod is real, only its namespace is useless for finding it; those come back as "odd-guid".
@@ -113,6 +126,7 @@ local function main()
   p:opt("--extra", { default = "" , help = "comma separated extra zipmod trees to scan" })
   p:opt("--dir", { default = "" })
   p:opt("--out", { default = "" })
+  p:opt("--limit", { default = "" })
   local a = p:parse()
 
   if a.command == "scan" then
@@ -124,6 +138,44 @@ local function main()
     local out = a.out ~= "" and a.out or nil
     if out then path.write_text(out, table.concat(lines, "\n") .. "\n") else print(table.concat(lines, "\n")) end
     io.stderr:write(("scan %s: %d zipmod(s), %d with a GUID\n"):format(a.dir, #files, n))
+    return
+  end
+  -- verify-index: does the index's GUID agree with what the archive's manifest.xml declares? A row the catalogue
+  -- calls missing could really be installed under a GUID one of the two sides reads differently.
+  if a.command == "verify-index" then
+    local idx, meta, err = index_guids(a.lib)
+    assert(idx, err)
+    local root = (a.game ~= "" and a.game or (meta.mods_dir or "")):gsub("/mods$", "")
+    local mods = root .. "/mods"
+    local by_archive = {}
+    for g, paths in pairs(idx) do for _, f in ipairs(paths) do by_archive[f] = g end end
+    local archives = {}
+    for f in pairs(by_archive) do archives[#archives + 1] = f end
+    table.sort(archives)
+    local limit = tonumber(a.limit) or #archives
+    local bad, checked, blank = {}, 0, 0
+    for i = 1, math.min(limit, #archives), 200 do
+      local batch = {}
+      for k = i, math.min(i + 199, limit, #archives) do batch[#batch + 1] = mods .. "/" .. archives[k] end
+      local got = guids_of(batch)
+      for _, full in ipairs(batch) do
+        checked = checked + 1
+        local rel = full:sub(#mods + 2)
+        local want, have = by_archive[rel], got[full]
+        if have == nil then have = "" end
+        if have == "" then blank = blank + 1 end
+        if have ~= want then bad[#bad + 1] = { rel, want, have } end
+      end
+      io.stderr:write(("verify-index %d/%d\r"):format(checked, math.min(limit, #archives)))
+    end
+    io.stderr:write("\n")
+    print(("checked %d archive(s): %d disagree with the manifest, %d have no readable <guid>"):format(checked, #bad, blank))
+    for i = 1, math.min(20, #bad) do print(("  %s\n    index=%q manifest=%q"):format(bad[i][1], bad[i][2], bad[i][3])) end
+    local outdir = a.out ~= "" and a.out or DEFAULT_OUT
+    path.mkdir(outdir)
+    local lines = { "archive\tindex_guid\tmanifest_guid" }
+    for _, r in ipairs(bad) do lines[#lines + 1] = table.concat(r, "\t") end
+    path.write_text(outdir .. "/index_disagreements.tsv", table.concat(lines, "\n") .. "\n")
     return
   end
   assert(a.command == "report", "command must be report or scan")
