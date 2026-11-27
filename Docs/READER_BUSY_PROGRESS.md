@@ -111,6 +111,25 @@ Studio 本來就有載入框（`SOKStudioLoadOverlay`）：開場景的每一步
 | OK Studio 的載入框（開場景、儲存場景） | `BeginStage` 後緊跟 `ON_SCOPE_EXIT{EndStage();}`，中間每個 `return false`（沒在跑、拍圖失敗、寫檔失敗）都走得到 | 程式；`Depth` 回到 0 框就收起來 |
 | 街區進 1 對 1 的載入字 | 就緒、失敗、`IsFinished()`、模式不見了都在 `TickPrivate` 收掉，`FinishPrivate`（離開鍵、Esc、控制通道）再收一次 | **2026-11-27 實跑過**：`/private {"girl":2}` 之後馬上 `/private {"off":true}`，畫面回到街區、面板寫「已退出高模一對一互動」，中央的載入字不見了，沒有留下轉圈 |
 
+## 2026-11-27 的第二輪盤點：讀卡器其餘按得到的動作（e-testpaths）
+
+第一輪量的是已經知道會久的那些；這一輪把剩下八個 handler 連它們**轉出去的那一層**一起讀過，判定「真的缺條子」還是
+「重活在別處、那邊已經有」。**八個裡七個本來就有或本來就不該有，缺的只有一個**：
+
+| 動作（handler） | 重活在哪 | 判定 |
+|---|---|---|
+| 詳細編輯 › 套用（`OnApplyProperties`） | `RunAppearanceRequest` → `FOkSession::AppearanceRequest`，在執行緒池上 | **真的缺，這次補上**：原本畫面上只有一行「正在產生外觀與可保存資源…」，沒有條子。條子掛在 `RunAppearanceRequest` 裡，所以它的每個呼叫者（詳細編輯的套用、外觀搜尋、預覽）都有；ok-extract 這個 action 不報步驟，所以走 marquee ＋ 步驟名，不編百分比 |
+| 載入一般語音（`OnLoadSpeech`） | 自己在遊戲執行緒上讀索引 | **先只記下來**：已經有計時行（`General speech catalog load (game thread)`），這台機器沒有語音庫、量到 0.00 s／0 句。遊戲執行緒上跑完的工作畫不出會動的條子，要先搬執行緒——照交代不為了加條子去動執行緒 |
+| 載入遊戲來源（`OnLoadGameSource`） | `BeginAnimationPreparation` | 本來就有：「準備配對動畫」／「載入動作」／「整理動畫清單」 |
+| 載入男角（`OnLoadPartner`） | `LoadPartnerFromPath` | 本來就有：「載入配對角色」 |
+| 選遊戲場景（`OnGameSceneSelected`） | 同上那條動畫準備路徑 | 本來就有，自己只動選單 |
+| 開啟卡片資料夾（`OnOpenCardFolder`） | `UseCardDirectory` → `ScanAndShow` | 本來就有：「整理人物卡清單」（真實 `%d/%d`，第一輪搬到工作執行緒的那條） |
+| 詳細編輯開關（`OnEditShapes`） | 只翻一個版面旗標 | 一瞬間，不加 |
+| 進入工作室（`OnEnterOkStudio`） | `UOKStudioGame::Start`，之後讀卡器的 UI 整個讓位 | 不是條子能蓋的範圍（和「進入1對1互動場景」同一類）；Studio 自己的載入框接手 |
+
+補上那條的收尾：`FScope` 用 `MakeShared` 綁進背景與回遊戲執行緒的兩個 lambda，所以成功、失敗、視窗已經不在了都會收掉；
+快的那種（`catalog`）在條子等的那半秒內就做完，不會閃一下。
+
 ## 剩下的限制
 
 **在遊戲執行緒上跑完的工作畫不出動態條子**：UI 這段時間根本不重繪。`FinishLoad3D` 的顯示建立（實測約 0.3 s，開卡那一段才是大頭）與掃完卡片牆後的 `SelectIndex(0)` 仍在遊戲執行緒上。要讓它們也有會動的條子，得先把工作搬開，不是加一行 `Begin`。

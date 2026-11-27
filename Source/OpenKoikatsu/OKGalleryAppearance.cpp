@@ -1,4 +1,4 @@
-#include "OKGalleryWidget.h"
+﻿#include "OKGalleryWidget.h"
 #include "OKBusyProgress.h"
 #include "KKTextureLifetimeLog.h"
 #include "OKComboBox.h"
@@ -94,9 +94,16 @@ void UOKCharacterController::RunAppearanceRequest(TSharedRef<FJsonObject> Reques
  FString CardInput,CardOutput,RequestTarget;Request->TryGetStringField(TEXT("card"),CardInput);Request->TryGetStringField(TEXT("output"),CardOutput);Request->TryGetStringField(TEXT("target"),RequestTarget);
  const bool bCatalog=Request->GetStringField(TEXT("action"))==TEXT("catalog");
  const int32 ContextSelection=SelectedIndex,ContextGeneration=LoadGeneration;
+ // Every caller of this waits on one ok-extract appearance request (the detail editor's apply, the appearance search,
+ // the previews): seconds for an apply, so it owes the person a bar (Docs/READER_BUSY_PROGRESS.md). The scope is bound
+ // into both lambdas, so it is released whether the request succeeds, fails, or the window is gone by then; the quick
+ // ones (the catalog) finish inside the half second the bar waits before showing, so nothing flashes.
+ // ok-extract reports no steps inside this action, so the bar sweeps and the step name says what it is doing.
+ const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(bCatalog?TEXT("整理外觀選項"):TEXT("套用外觀"));
+ Busy->Report(-1.f,bCatalog?TEXT("讀出這個部位可選的樣式"):TEXT("產生外觀與可保存資源"));
  double RequestOutfit=0;Request->TryGetNumberField(TEXT("outfit"),RequestOutfit);TArray<uint8> RequestClothes;RequestClothes.Append(ClothesStates,9);
  const double Queued=FPlatformTime::Seconds();
- Async(EAsyncExecution::ThreadPool,[Weak,Input,Output,Root,CardInput,CardOutput,RequestTarget,RequestOutfit,RequestClothes,CardJob,Queued,bCatalog,ContextSelection,ContextGeneration,Complete=MoveTemp(Complete)]() mutable {
+ Async(EAsyncExecution::ThreadPool,[Weak,Input,Output,Root,CardInput,CardOutput,RequestTarget,RequestOutfit,RequestClothes,CardJob,Queued,bCatalog,ContextSelection,ContextGeneration,Busy,Complete=MoveTemp(Complete)]() mutable {
   if(CardJob)CardJob->QueueMs=(FPlatformTime::Seconds()-Queued)*1000.;
   FString Error;TSharedPtr<FJsonObject> Result;
   auto Execute=[&](FString& Failure){FString Text;if(!FOkSession::AppearanceRequest(Root,Input,Output,Failure))return false;
@@ -124,7 +131,7 @@ void UOKCharacterController::RunAppearanceRequest(TSharedRef<FJsonObject> Reques
    CardJob->PreviewPrepareMs=(FPlatformTime::Seconds()-PrepareStart)*1000.;
   }
   if(CardJob){auto Timing=MakeShared<FJsonObject>();Timing->SetBoolField(TEXT("valid"),Succeeded);Timing->SetBoolField(TEXT("worker_thread"),!IsInGameThread());Timing->SetStringField(TEXT("card"),CardInput);Timing->SetStringField(TEXT("output"),CardOutput);Timing->SetStringField(TEXT("error"),Error);Timing->SetNumberField(TEXT("snapshot_ms"),CardJob->SnapshotMs);Timing->SetNumberField(TEXT("queue_ms"),CardJob->QueueMs);Timing->SetNumberField(TEXT("input_save_ms"),CardJob->SaveMs);Timing->SetNumberField(TEXT("native_request_ms"),CardJob->RequestMs);Timing->SetNumberField(TEXT("output_read_ms"),CardJob->ReadMs);FString Text;FJsonSerializer::Serialize(Timing,TJsonWriterFactory<>::Create(&Text));FFileHelper::SaveStringToFile(Text,*(Input+TEXT(".timing.json")),FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);}
-  AsyncTask(ENamedThreads::GameThread,[Weak,Result,Error,CardJob,PreparedContext,bRebase,bCatalog,ContextPath,RequestOutfit,ContextSelection,ContextGeneration,Complete=MoveTemp(Complete)]() mutable {if(auto* G=Weak.Get()){
+  AsyncTask(ENamedThreads::GameThread,[Weak,Result,Error,CardJob,PreparedContext,bRebase,bCatalog,ContextPath,RequestOutfit,ContextSelection,ContextGeneration,Busy,Complete=MoveTemp(Complete)]() mutable {if(auto* G=Weak.Get()){
    const bool Current=ContextSelection==G->SelectedIndex&&ContextGeneration==G->LoadGeneration&&int32(RequestOutfit)==G->OutfitIndex;
    Complete(G,Result,Error);
    // A complete geometry transaction may increment LoadGeneration while
