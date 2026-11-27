@@ -10,8 +10,8 @@
 //
 // The order is the same one the game itself uses, so a machine set up for the reader is set up for the tests too:
 //   1. OK_GAME_ROOT in the environment (what a test runner or a CI step would set),
-//   2. the user's own choice, GameUserSettings.ini [OKGameRoot] Root (the reader's 設定 › 遊戲目錄 page),
-//   3. Config/DefaultGame.ini [/Script/KKSideloader.KKGameRoot] Root.
+//   2. the user's own choice, GameUserSettings.ini [OKGameRoot] Root (the reader's game-directory page),
+//   3. the project's own [/Script/KKSideloader.KKGameRoot] Root (DefaultGame.ini, through GGameIni).
 // KKCard cannot link KKSideloader (it is the other way round), so this reads the two ini files as text rather than
 // through UKKGameRoot. A test that needs the game asks for the root and skips itself when there is none.
 namespace KKTest
@@ -20,14 +20,12 @@ namespace KKTest
 	inline FString GameRoot()
 	{
 		FString Root=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_GAME_ROOT"));
-		auto FromIni=[](const FString& IniPath,const TCHAR* Section)
-		{
-			FString Value;
-			if(FPaths::FileExists(IniPath))GConfig->GetString(Section,TEXT("Root"),Value,IniPath);
-			return Value;
-		};
-		if(Root.IsEmpty())Root=FromIni(GGameUserSettingsIni,TEXT("OKGameRoot"));
-		if(Root.IsEmpty())Root=FromIni(FPaths::ProjectConfigDir()/TEXT("DefaultGame.ini"),TEXT("/Script/KKSideloader.KKGameRoot"));
+		// Read the way UKKGameRoot reads them (KKGameRoot.cpp ReadUser): through GConfig's own hierarchy names, not by
+		// opening a file. GGameUserSettingsIni / GGameIni are hierarchy keys -- the first run of this checked that they
+		// were existing files first, which they need not be, so every test skipped itself on a machine that does have
+		// the game (caught by the automation run, 2026-11-27).
+		if(Root.IsEmpty()&&GConfig)GConfig->GetString(TEXT("OKGameRoot"),TEXT("Root"),Root,GGameUserSettingsIni);
+		if(Root.IsEmpty()&&GConfig)GConfig->GetString(TEXT("/Script/KKSideloader.KKGameRoot"),TEXT("Root"),Root,GGameIni);
 		Root=Root.TrimStartAndEnd().Replace(TEXT("\\"),TEXT("/"));
 		while(Root.EndsWith(TEXT("/")))Root.LeftChopInline(1);
 		return FPaths::DirectoryExists(Root)?Root:FString();
