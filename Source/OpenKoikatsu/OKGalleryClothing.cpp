@@ -337,22 +337,34 @@ static bool OKIsCoordinateCardFile(const FString& Path){
  }
  return false;
 }
-TArray<FString> UOKCharacterController::OkClothesFiles() const{
- TArray<FString> Folders{OKClothesFolder(OutputDirectoryInput),FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()/TEXT("UserData/okclothes"))};
- TArray<TPair<FDateTime,FString>> Found;
- for(int32 I=0;I<Folders.Num();++I){
-  if(Folders.IndexOfByPredicate([&](const FString& F){return FPaths::IsSamePath(F,Folders[I]);})!=I)continue;
-  TArray<FString> Names;IFileManager::Get().FindFiles(Names,*(Folders[I]/TEXT("*.okclothes")),true,false);
-  for(const FString& Name:Names){if(OKIsHiddenCardPath(Name))continue;const FString Path=Folders[I]/Name;Found.Emplace(IFileManager::Get().GetTimeStamp(*Path),Path);}
-  // The game's own outfit cards as they come: the folder may also hold character cards (the save folder does), so
-  // only the ones marked as a coordinate card are listed.
-  TArray<FString> Pngs;IFileManager::Get().FindFiles(Pngs,*(Folders[I]/TEXT("*.png")),true,false);
-  for(const FString& Name:Pngs){const FString Path=Folders[I]/Name;if(!OKIsHiddenCardPath(Name)&&OKIsCoordinateCardFile(Path))Found.Emplace(IFileManager::Get().GetTimeStamp(*Path),Path);}
+// Which folders the outfit cards come from: read here, because the save folder is a field on screen (the game thread),
+// while the reading of the folders themselves is not (ScanOkClothesFiles).
+TArray<FString> UOKCharacterController::OkClothesFolders() const{
+ return TArray<FString>{OKClothesFolder(OutputDirectoryInput),FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()/TEXT("UserData/okclothes"))};
+}
+// Any thread: nothing here touches a UObject. OnProgress gets (how many PNGs read, how many there are) -- a folder of
+// hundreds of cards takes seconds, and that is a fraction the reader can really show (OKBusyProgress.h), not a guess.
+TArray<FString> UOKCharacterController::ScanOkClothesFiles(const TArray<FString>& FoldersIn,TFunction<void(int32,int32)> OnProgress){
+ TArray<FString> Folders;
+ for(const FString& Folder:FoldersIn)if(!Folders.ContainsByPredicate([&](const FString& Seen){return FPaths::IsSamePath(Seen,Folder);}))Folders.Add(Folder);
+ TArray<TPair<FDateTime,FString>> Found;TArray<FString> Pngs;
+ for(const FString& Folder:Folders){
+  TArray<FString> Names;IFileManager::Get().FindFiles(Names,*(Folder/TEXT("*.okclothes")),true,false);
+  for(const FString& Name:Names){if(OKIsHiddenCardPath(Name))continue;const FString Path=Folder/Name;Found.Emplace(IFileManager::Get().GetTimeStamp(*Path),Path);}
+  TArray<FString> PngNames;IFileManager::Get().FindFiles(PngNames,*(Folder/TEXT("*.png")),true,false);
+  for(const FString& Name:PngNames)if(!OKIsHiddenCardPath(Name))Pngs.Add(Folder/Name);
+ }
+ // The game's own outfit cards as they come: the folder may also hold character cards (the save folder does), so
+ // only the ones marked as a coordinate card are listed. Each one is opened, which is the slow half of the listing.
+ for(int32 I=0;I<Pngs.Num();++I){
+  if(OKIsCoordinateCardFile(Pngs[I]))Found.Emplace(IFileManager::Get().GetTimeStamp(*Pngs[I]),Pngs[I]);
+  if(OnProgress&&(I%8==7||I+1==Pngs.Num()))OnProgress(I+1,Pngs.Num());
  }
  Found.Sort([](const auto& A,const auto& B){return A.Key>B.Key;});
  TArray<FString> Out;for(const auto& F:Found)Out.Add(F.Value);
  return Out;
 }
+TArray<FString> UOKCharacterController::OkClothesFiles() const{return ScanOkClothesFiles(OkClothesFolders());}
 // The action on screen now takes its step and its fraction from ok-extract's own progress slot when it said it would
 // (OKBusy::Begin(..., bFollowsExtract)). The sealing steps are child processes of seconds each and stream their
 // progress back (ok-extract progress.rs), so the percentage keeps moving inside them instead of sitting at one number.
@@ -423,6 +435,8 @@ void UOKCharacterController::OnImportClothesCard(){
  Report(TEXT("轉換服裝卡中…"));
  TWeakObjectPtr<UOKCharacterController> Weak(this);
  const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("轉換服裝卡"));
+ // ok-extract does not report steps inside this one, so the bar sweeps; the step name says what it is doing.
+ Busy->Report(-1.f,TEXT("讀遊戲的服裝卡，寫出 .okclothes"));
  Async(EAsyncExecution::Thread,[Weak,Coordinate,Output,Busy](){
   FString Summary;const bool Ok=FOkSession::ClothesImport(Coordinate,Output,Summary);
   UE_LOG(LogTemp,Display,TEXT("OK clothes import %s -> %s: %s"),*Coordinate,*Output,*Summary);

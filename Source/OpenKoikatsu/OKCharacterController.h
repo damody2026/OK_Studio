@@ -454,6 +454,11 @@ public:
 	 *  UserData/okclothes) and in UserData/okclothes, plus the game's own coordinate cards (*.png marked
 	 *  【KoiKatuClothes】) dropped into those folders, newest first. */
 	TArray<FString> OkClothesFiles() const;
+	/** The folders OkClothesFiles reads (the save folder is a field on screen, so this is the game thread's part), and
+	 *  the reading itself, which any thread may do: the reader lists them on a worker thread with a progress bar, since
+	 *  every PNG in the folder is opened to see whether it is a coordinate card. OnProgress gets (read, to read). */
+	TArray<FString> OkClothesFolders() const;
+	static TArray<FString> ScanOkClothesFiles(const TArray<FString>& Folders, TFunction<void(int32, int32)> OnProgress = nullptr);
 	/** The folder 匯出服裝卡 writes to and 開啟資料夾 opens: the save folder when one is typed, else UserData/okclothes.
 	 *  Made when it does not exist, so the button always opens something. */
 	FString OkClothesFolderPath() const;

@@ -2245,7 +2245,9 @@ void UOKReaderScreen::BuildCardGrid(UDreamWidget* Page,bool bClothes)
 		});
 		// The mode button is wide, so these two go on a row of their own; beside it they fall off the panel's edge.
 		UDreamWidget* Row2=MakePanel(Page,true,6.f);
-		MakeOwnButton(Row2,TEXT("重新整理"),[WeakSelf](){if(UOKReaderScreen* Self=WeakSelf.Get())Self->FillCardGrid();});
+		// Cards dropped into the folder from File Explorer are not announced, so this reads the folders again (the
+		// search field only refilters what was read -- ClothesListFor=-1 is what asks for a new read).
+		MakeOwnButton(Row2,TEXT("重新整理"),[WeakSelf](){if(UOKReaderScreen* Self=WeakSelf.Get()){Self->ClothesListFor=-1;Self->FillCardGrid();}});
 		// The folder the tiles come from, so the player can drop the game's own outfit cards (*.png) straight in.
 		TWeakObjectPtr<UOKCharacterController> WeakG(G);
 		MakeOwnButton(Row2,TEXT("開啟資料夾"),[WeakG,WeakSelf]()
@@ -2258,7 +2260,7 @@ void UOKReaderScreen::BuildCardGrid(UDreamWidget* Page,bool bClothes)
 			FString Folder=C->OkClothesFolderPath();FPaths::MakePlatformFilename(Folder);
 			UE_LOG(LogTemp,Display,TEXT("OK clothes folder opened: %s"),*Folder);
 			FPlatformProcess::ExploreFolder(*Folder);
-			if(UOKReaderScreen* Self=WeakSelf.Get())Self->FillCardGrid();
+			if(UOKReaderScreen* Self=WeakSelf.Get()){Self->ClothesListFor=-1;Self->FillCardGrid();}
 		});
 	}
 	else
@@ -2395,9 +2397,48 @@ void UOKReaderScreen::BuildHairDeckPage(UDreamWidget* Page)
 	HairDeckLabel=Text(Page,FString());
 }
 
+// The outfit-card list, read off the game thread: the folders hold the game's own coordinate cards as they come, and
+// telling one from a character card means opening it, so a folder of hundreds takes seconds. On the game thread that
+// froze the window with nothing on screen; here the progress bar fills with the real fraction (the files are counted
+// before they are read) and the tiles appear when it lands. 匯入／轉換服裝卡 raises OkClothesVersion, which asks for a
+// new read, so the bar carries on from the conversion into the listing instead of leaving a gap.
+void UOKReaderScreen::BeginClothesListScan()
+{
+	UOKCharacterController* G=Controller.Get();if(!G)return;
+	if(bClothesListInFlight){bClothesListStale=true;return;}
+	const TArray<FString> Folders=G->OkClothesFolders();	// the save-folder field: the game thread's part
+	const int32 Version=G->OkClothesVersion;
+	bClothesListInFlight=true;
+	TWeakObjectPtr<UOKReaderScreen> WeakSelf(this);
+	const auto BusyBarJob=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("整理服裝卡清單"));
+	Async(EAsyncExecution::ThreadPool,[WeakSelf,Folders,Version,BusyBarJob]()
+	{
+		const double Began=FPlatformTime::Seconds();
+		TArray<FString> Files=UOKCharacterController::ScanOkClothesFiles(Folders,[BusyBarJob](int32 Read,int32 Total)
+		{
+			BusyBarJob->Report(Total>0?float(Read)/float(Total):-1.f,FString::Printf(TEXT("看資料夾裡哪些是服裝卡（%d/%d）"),Read,Total));
+		});
+		UE_LOG(LogTemp,Display,TEXT("OK clothes list: %d outfit cards in %.2fs"),Files.Num(),FPlatformTime::Seconds()-Began);
+		AsyncTask(ENamedThreads::GameThread,[WeakSelf,Files=MoveTemp(Files),Version,BusyBarJob]()
+		{
+			UOKReaderScreen* Self=WeakSelf.Get();if(!IsValid(Self))return;
+			Self->bClothesListInFlight=false;
+			Self->ClothesListed=Files;
+			// A 重新整理 while this one read: kept as read, but asked for again (FillCardGrid starts the next read).
+			Self->ClothesListFor=Self->bClothesListStale?-1:Version;
+			Self->bClothesListStale=false;
+			if(Self->bClothesGrid&&IsValid(Self->CardGrid))Self->FillCardGrid();
+		});
+	});
+}
+
 void UOKReaderScreen::FillCardGrid()
 {
 	UOKCharacterController* G=Controller.Get();if(!G||!IsValid(CardGrid))return;
+	// The tiles are UMG widgets, so this part stays on the game thread (it cannot draw a moving bar): timed in the log,
+	// which is the evidence for whether it ever crosses half a second (Docs/READER_BUSY_PROGRESS.md).
+	const double FillBegan=FPlatformTime::Seconds();
+	ON_SCOPE_EXIT{UE_LOG(LogTemp,Verbose,TEXT("OK card grid filled (%s): %d tiles in %.2fs"),bClothesGrid?TEXT("outfit cards"):TEXT("characters"),CardButtons.Num(),FPlatformTime::Seconds()-FillBegan);};
 	TArray<UOKDreamControl*> Old;for(UOKDreamControl* Tile:CardButtons)Old.Add(Tile);
 	ClearCardTiles();
 	for(UOKDreamControl* Tile:Old)if(IsValid(Tile))Tile->DestroyWidget();
@@ -2406,7 +2447,9 @@ void UOKReaderScreen::FillCardGrid()
 	if(bClothesGrid)
 	{
 		ShownClothesVersion=G->OkClothesVersion;
-		const TArray<FString> Files=G->OkClothesFiles();All=Files.Num();
+		// Read on a worker thread; the tiles appear when it lands, and the bar says how far along it is meanwhile.
+		if(ClothesListFor!=G->OkClothesVersion)BeginClothesListScan();
+		const TArray<FString>& Files=ClothesListed;All=Files.Num();
 		for(const FString& File:Files)
 		{
 			const FString Name=FPaths::GetBaseFilename(File);
@@ -2453,7 +2496,8 @@ void UOKReaderScreen::FillCardGrid()
 	if(UOKDreamControl* Count=GridCount.Get())
 	{
 		FString Say;
-		if(bClothesGrid&&All==0)Say=TEXT("還沒有服裝卡：在「編輯」載入角色後按「匯出服裝卡」，或按「開啟資料夾」把 .okclothes 或遊戲原版的服裝卡（*.png）放進去。點縮圖會套到目前選的角色身上。");
+		if(bClothesGrid&&bClothesListInFlight&&All==0)Say=TEXT("正在整理服裝卡清單…（資料夾裡每張 PNG 都要看一下是不是服裝卡）");
+		else if(bClothesGrid&&All==0)Say=TEXT("還沒有服裝卡：在「編輯」載入角色後按「匯出服裝卡」，或按「開啟資料夾」把 .okclothes 或遊戲原版的服裝卡（*.png）放進去。點縮圖會套到目前選的角色身上。");
 		else if(bClothesGrid)Say=Filter.IsEmpty()?FString::Printf(TEXT("服裝卡 %d 張，點縮圖套到目前選的角色身上。"),All):FString::Printf(TEXT("服裝卡 %d 張，符合 %d 張。"),All,Paths.Num());
 		else Say=Filter.IsEmpty()?FString::Printf(TEXT("人物卡 %d 張。點一下只選取（不動畫面上的角色），按「載入3D」或在卡片上按右鍵才載入。"),All)
 			:FString::Printf(TEXT("人物卡 %d 張，符合 %d 張。點一下只選取，右鍵直接載入。"),All,Paths.Num());

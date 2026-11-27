@@ -301,6 +301,14 @@ private:
 	// wears the outfit card whole or only its clothes.
 	FString CardFilter,ClothesFilter;
 	int32 ShownClothesVersion=-1;
+	// The outfit-card list is read on a worker thread (every PNG in the folder is opened to see whether it is a
+	// coordinate card), so the window keeps drawing and the progress bar can move. The grid fills from ClothesListed;
+	// ClothesListFor is the OkClothesVersion it was read at (-1: must be read again), and a 重新整理 that lands while a
+	// read is on the way marks it stale instead of starting a second one.
+	TArray<FString> ClothesListed;
+	int32 ClothesListFor=-1;
+	bool bClothesListInFlight=false,bClothesListStale=false;
+	void BeginClothesListScan();
 	bool bWearClothesOnly=false;
 	int32 ShownCardSelection=INDEX_NONE;
 	// How many cards were marked as not opening when the list was last marked.
