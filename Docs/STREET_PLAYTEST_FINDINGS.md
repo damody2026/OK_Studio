@@ -1063,3 +1063,5 @@
 |---|---|---|---|---|
 | R16-10 | 觸碰反應 351 句只有日文，簡中遊戲摸她時字幕是日文（英文遊戲觸碰與告白台詞顯示中文） | 資料（翻譯工具漏收） | 已修已驗（工具 828adcc60；字幕表是本機資料不進版控；conq1127k 摸刻晴的手顯示「啊，十指相扣呢。这个……我有点憧憬过呢」，原本只有「あっ、恋人繋ぎね…」） | `i18n_extract_dialogue.lua`／`i18n_merge_dialogue.lua` 加收 topics.json touch 與 relationships.json；extract 加 `--missing` 只抽表裡沒有的行，merge 加 `--keep` 在既有表上補。抽出 2438 句分 10 塊翻譯（zh-CN、en，原本沒有中文的另給 zh-TW），`i18n_check_dialogue --merge` 全過，zh-CN／en 17251→19689 句，舊鍵 0 遺失，zh-TW 2173→2545。遊戲載入「Street subtitles: 19828 lines for zh-CN」。再掃觸碰與告白台詞缺 0 句。字幕表在 `original_data_manifest.json` 的 street-dialogue 群組，下次打開發資源包時要帶這版。 |
 | R16-11 | 手機「她的記錄」的類別在簡中遊戲有 6 個是繁體（約定、約會、爽約、出遊、禮物、邀約），心事與今日小結等 5 類顯示成英文 [initiative]、[summary] | 呈現（C++ 寫死繁中字表） | 已修已驗（403b59b54；conq1127k 刻晴的記錄顯示 [触碰][巧遇][请客][用餐][心事][今日小结]） | `OKHistoryKindLabel` 原本是繁中字表再靠 OKT 反查，改成 `ui.history_kind.<kind>`（ui.toml 三語 30 類），查不到才顯示 kind。給她的情境說明的地點隱私程度改成 `ui.privacy.*`。 |
+
+- 第十一段（conq1127k，9/6 17:10–19:39，咖啡廳）：貞德·Alter 0→24（日常話題 27 次：+3 八次、+1 三次、+0 其餘，含一次「说实话我不想聊那个，换个话题吧。」），惠惠 0→15（10 次）。沒看到不合理行為。存欄位 33。
