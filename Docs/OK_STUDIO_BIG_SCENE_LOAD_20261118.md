@@ -158,3 +158,15 @@ SD42 另外用 1024×576 窗口开一次，载入框完整没被裁掉（`big-sm
   （每趟日志 `import scene export … JSON X MB` 的 X 是 3.6／2.6 MB 对 347.7／297.3 MB）。
   要看的是**同轮差值**，不是绝对值——量测时机器上还有另一个 Unreal，绝对数字本来就偏高，这点原文已经写了。
 - 「同一执行档」目前仍是**断言**：那时还没有 `batch_header.json`。以后每趟写表头，它才变成证据。
+
+## 2026-11-27：光頭的 14 張卡重轉好了（F 組 f-yvonne）
+
+- **上面「本機沒有那些 zipmod」不對。** 2026-11-27 全盤列出 14 774 個 zipmod，`UserData/Studio/scene` 裡帶 `okAb` 的 14 張卡（63-2 四張、SD42 full 十張）缺的 14 個 zipmod 全都在 `D:\KoikatuSunshinezz\mods`（多數另有一份在 `D:\ModpackStage\KKS\mods`）。11-18 只找了 `D:\KoikatuSunshine`、`C:\portable\KoikatuSunshine`、E:、F: 四處，抽查 4 個。
+- 光頭與缺件一一對得上卡內 `okAb`：Belle（63-2 #62／#198）缺 `[makise]zzz-ling.zipmod` 2 個部件就是她的頭髮；SD42 有 3 張缺 `[V-Katsu]Clothes and Hair - Part 1` 的 `vhair02_b/f_02`、3 張缺 `[makise]nv zhu`；其餘是衣服、襪子、紋理。不是配種那條的三個原因（overlay 路徑當 key、子卡 guids 答案、HairDeck 捐贈部件）：那些是開卡時找不到卡內有的資料，這裡是卡一做出來就沒有那些資料。
+- 修法：同一個場景匯入用的指令（`--oklib card-outfit <遊戲> <基礎庫> <卡> <輸出> <服裝> <執行緒>`），遊戲根換成 `D:/KoikatuSunshinezz`，每張照場景裡的服裝重轉。腳本與紀錄：`Saved/Reports/okab-reconvert-20261127/`（`reconvert.lua`、`reconvert.txt`，原卡備份在 `backup/`）。
+  - 輸入要是**去掉 ok* 區塊但留著 `okId` 的卡**：直接給 OK 卡，封卡時會把輸入原本的 `okAb` 原樣帶進新卡（`seal` 的 `known = absent_parts(card)`），缺口照舊；全部去掉又會算出新的 `okId`（`keep_identity` 只在輸入帶 `okId` 或 `okLb` 時沿用）。這兩種都試過，結果都沒換卡、已還原。
+  - 結果：14 張 `okId` 全部不變、`okAb` 全部消失，卡變大（例如 SD42 char_1775 9.1 → 48.7 MB）。char_1273 第一次重轉仍留 2 個缺口，同一個指令重跑就沒了，原因沒查。
+  - `Tools/ok_cards.lua verify`（每張一個新行程、無快取、每套服裝嚴格開卡）：14 張 0 失敗；6 套服裝有 minor 提示（`bra`／`bottom` 指名 99999999），不算失敗。
+  - 實拍：SceneEditor 開 63-2，資源檢查「0 項缺件」（`Saved/OKStudio/mcp_ui/okab-after-63-2.png`），Belle 有頭髮與衣服（`okab-after-63-2-loaded.png`）；修前同一畫面資源檢查 4 項缺件、Belle 光頭（`okab-resources-63-2-win.png`）。
+- 以後碰到 `okAb`：先用 Studio 的資源檢查（U280）或 `okAb` 區塊看缺哪些 zipmod，再全盤找那些檔名（不要只抽查幾個資料夾），找得到就照上面的方法重轉。
+

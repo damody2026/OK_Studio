@@ -8197,3 +8197,9 @@ Unreal 兩個目標都重編連結成功。
 - 機制（推測，未釘死）：`sqlcache::inventory::cached` 靠 `appearance/catalog_watch.rs` 的 `Watch` 判快取是否還新；`changed()` 看的是「核心設好的 event」加上「看守執行緒數到的變更計數」。測試連著做 write／rename／remove，每一步都假設下一次 `get()` 立刻看到新內容；看守執行緒在 `ResetEvent` 與重新 `ReadDirectoryChangesW` 之間、或 `Watch::for_directory` 建立時那段最多 50 ms 的「等 event 變回未signalled」的迴圈裡，會讓某一步的變更晚一拍才算進去，於是回了上一份快照。
 - 影響面：這是開卡熱路徑的快取失效條件（`Docs/CARD_OPEN_PERF_20261117.md` §十三／§十四 那個 watch），真實後果是剛裝進去的 zipmod 可能有一次開卡還讀到舊 inventory。改它要動 Win32 overlapped watch 的重新佈署順序，是共用碼，值得單獨一輪帶 `OK_WATCH_TRACE` 的實測，不該順手改，所以這次只留紀錄。
 - 給接手的人：先用 `OK_WATCH_TRACE=1` 跑上面那條單測，看每一步的變更有沒有被 named 出來、是哪一步沒算進計數；判「是測試假設太強」還是「失效條件真的會漏一拍」，再決定改測試還是改 watch。
+
+## 2026-11-27 場景卡光頭被判成「本機沒有 zipmod」，其實在 D:/KoikatuSunshinezz（F 組 f-yvonne，更正 11-18 f-studio-ui）
+- 錯誤：11-18 只在四個資料夾抽查 4 個 zipmod，就寫下「本機沒有、只能拿到 zipmod 再重轉」，14 張光頭／缺衣服的場景卡一直留著。全盤列出後 14 個 zipmod 都在 `D:\KoikatuSunshinezz\mods`。
+- 修正：照場景匯入的 `card-outfit` 指令、遊戲根換成那裡重轉，14 張 `okId` 不變、`okAb` 消失、`ok_cards.lua verify` 0 失敗，Belle 有頭髮（`Docs/OK_STUDIO_BIG_SCENE_LOAD_20261118.md` 2026-11-27 那節）。
+- 重轉時又踩兩次：直接給 OK 卡會把舊 `okAb` 原樣帶進新卡；全部去掉 ok* 區塊會換掉 `okId`。輸入要去掉 ok* 但留 `okId`。兩次都由腳本的檢查（`okId` 相同、沒有 `okAb` 才換卡）擋下，第二次已替換的卡從備份還原並逐檔比對。
+- 教訓：說「本機沒有某個檔」之前要全盤找檔名，不能只找幾個常用的遊戲資料夾；這台機器上有好幾份遊戲與 mod 包（`D:\KoikatuSunshine*`、`D:\ModpackStage`）。
