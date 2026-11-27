@@ -264,4 +264,5 @@ OK card HairDeck hair not applied: base has no hair material donor
 - 在讀卡器編輯依賴卡後另存，會走「編輯過的 OK 卡」流程，結果是完整卡（不再依賴父母）。
 - 卡片圖（`breed_picture`）是 T 字姿勢的正面照；三視角大圖用讀卡器的站姿另外拍。
 - 用飾品做的頭髮跟著衣服那一方（飾品在服裝裡），不跟「髮型」基因走；要讓它跟頭髮走，得把頭部飾品從另一方的服裝搬過來。
+- 另一方 mod 做的「髮型」在子女身上被當 dummy 跳過：`custom_value(custom, "hair", <path>)` 對不上 `ChaFileHair.HairBack` 的 mod 槽號（量到的例子是 slot=990 「Twilek Head」，開卡端印 `skip dummy hair id=990 cat=101`）。現在看起來沒事是因為那位的頭髮同時有飾品，但「mod 髮型在子女身上被當 dummy」本身是錯的（2026-11-27 查到，未修）。
 - ABMX 骨骼、膚色貼圖疊加的混合；顯性／隱性等位基因（隔代遺傳）；能力值與比賽。
