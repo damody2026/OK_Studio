@@ -307,7 +307,15 @@ void AOKStreetSocialScene::ComposeHerText(int32 Girl,const FString& Why,const FS
  const FString Nudge=OKT(TEXT("ui.phone_inbox.you_text_him_because"))+Why+SuspicionNote(Girl)+OKT(TEXT("ui.phone_inbox.reply_only_message_hint"));
  FOKFreeTalkSettings Settings;FString System,User,Error;
  S.PhoneComposing=Girl;const bool Ok=PrepareFreeTalk(Girl,Nudge,Settings,System,User,Error);S.PhoneComposing=0;
- if(!Ok){UE_LOG(LogTemp,Warning,TEXT("Street phone: cannot write for actor %d: %s"),Girl,*Error);return;}
+ if(!Ok){
+  // No model to write it (no key): a message the game itself relies on still comes, in a built-in line. Her yes after
+  // running off from his confession never came, and all he saw was that she ran off without a word (R16-19).
+  if(Kind==TEXT("confession")){
+   const FString Line=OKT(TEXT("ui.scene.confession_ran_away_text"));
+   HistoryAdd(Girl,TEXT("message"),TEXT("her"),Line,S.Agents.IsValidIndex(Girl-1)?PlaceHere(S.Agents[Girl-1].Position):FString());
+   S.FreeTalkNotice=OKMsg(TEXT("ui.bank.heroine_reply_line"),{{TEXT("heroine_name"),*OKStreetScriptedName(S.Manifest.Characters[Girl].Name)},{TEXT("reply"),*OKPhoneShown(Line)}});
+   UE_LOG(LogTemp,Display,TEXT("Street phone: actor %d writes (%s, built-in line, no model): %s"),Girl,*Kind,*Line);RefreshUI();return;}
+  UE_LOG(LogTemp,Warning,TEXT("Street phone: cannot write for actor %d: %s"),Girl,*Error);return;}
  S.PhoneInFlight=true;
  TWeakPtr<FOKStreetSceneState> WeakState=State;TWeakObjectPtr<AOKStreetSocialScene> Weak(this);
  // Through the heroine mind (ok-mind): it calls the model and retries what can be retried.

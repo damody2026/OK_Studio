@@ -1549,6 +1549,7 @@ confession_shy_refused_note = "(System note, not his words) He just confessed to
 confession_shy_onlookers_hint = "She is too shy to answer with people around. Try again when it's just the two of you."
 confession_ran_away = "{name} turned bright red and ran off without a word..."
 confession_ran_away_why = "He just confessed to you, and you were so shy you ran away on the spot. You are actually happy: now text him your yes; from now on you are lovers."
+confession_ran_away_text = "Sorry for running off like that... I was just too embarrassed. My answer is yes. From today, we're together ♡"
 wait_her_finish_line = "Wait for her to finish this line."
 accepted_date_activity = "Accepted his invitation to do \"{activity}\" together"
 action_prep_wait = "This character's animation is still being prepared in the background. Please wait."
