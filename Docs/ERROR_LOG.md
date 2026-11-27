@@ -8220,3 +8220,11 @@ Unreal 兩個目標都重編連結成功。
 - E 用 500 次寫入做 probe：`immediate=495 late=5 lost=0 worst=2.14ms`。**`lost=0`** —— 沒有「裝了 mod、開卡還是舊的」這種正確性問題；是那幾條斷言要求零送達延遲，而 `ReadDirectoryChangesW` 的通知偶爾晚個 2 ms 才到。
 - 所以上面我寫的「漏一拍的窗口」是**推測錯了**：窗口存在，但變更不會丟，只會晚到。修法在測試側（`catalog_watch::settle` 的 barrier）加一條保留的契約測試，產品碼不動。
 - 對別組的意思：E 提交之後這族就不該再紅。**再看到就是新問題，不要再當「本來就紅」放過去。**
+
+## 2026-11-28：拿 `--appearance` 當讀卡指令，把 alice.png 與 megumin.png 蓋成 72 bytes 的錯誤訊息
+
+量 KSOX 疊圖時我打了 `ok-extract X:/NoGame --appearance overlays <卡>`，以為 `overlays` 是動作、卡是輸入。**`--appearance` 的兩個參數是 `<request JSON> <report JSON>`**（`main.rs:47`），所以 `overlays` 被當成不存在的 request，而 `Content/CharacterCards/StreetHeroines/alice.png`、`megumin.png` 被當成 report 的輸出路徑，直接覆寫成 72 bytes 的 `{"error":"系統找不到指定的檔案。..."}`。角色卡不進版控，`git checkout` 救不回來；這次是從 C 樹（`C:\portable\OpenKoikatsu\Content\CharacterCards\StreetHeroines\`）複製回來的，md5 對過一致。
+
+- **教訓一：寫出檔案的 CLI，參數順序記不清就先查 `main.rs`／`oklib.rs` 的那一行，不要靠印象試。** 這類工具不會問「這個檔已存在，要覆寫嗎」。
+- **教訓二：拿不進版控的資料（角色卡、基礎庫）當參數時，先確認那個位置是輸入還是輸出。** 輸出路徑一律指到 `Saved/` 底下。
+- 事後掃過 `Content/CharacterCards`、`Saved`、`UserData` 的 `*.png`，小於 2 KB 的只有 ramp 與貼圖，沒有別的卡被毀。

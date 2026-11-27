@@ -30,7 +30,7 @@ MCP（`reader_call`）：`{"action":"action","command":"breed_parent","role":"mo
 | 其他角色參數（個性、聲音高低…） | 數值混合，選項來自其中一人 |
 
 - 用到 mod 部件時，孩子的臉／身體／頭髮 Sideloader 對照（一筆只在數值等於它的 `Slot` 時生效）只留「她的值來自那位、且值等於 `Slot`」的那筆；兩人值相同時用當底那位的。原本兩人的對照全帶上，一位父母沒在用的 mod 對照剛好等於另一位的原作編號時，孩子就戴上沒人戴過的 mod 部件（第二代的眼睛高光 cat 410 1919，封裝時開不了卡）。頭髮的 Material Editor 設定跟著頭髮那一方。
-- ABMX 骨骼、膚色貼圖疊加（KSOX）、UncensorSelector 等仍是當底那位的。
+- ABMX 骨骼**數值混合**、膚色疊加（KSOX）**按層分組跟一方**（2026-11-28，見下方「ABMX 與膚色疊加」）。UncensorSelector、Pushup、HairAccessoryCustomizer 等其餘外掛資料仍是當底那位的。
 - 混搭的那套服裝封裝時開不了（上衣、下衣來自不同父母，要一張兩人的卡都沒問過的身體遮罩：`texture_payload … bodymask`），那一套改回當底那位的整套再封（`okDn` 的 `clothes_not_mixed` 記哪幾套）；和缺目錄項目的基因同一個重試迴圈，最多 7 次。
 - 衣服混搭的抽籤排在所有基因之後：同一對父母、同一個種子，臉、身體、頭髮和加入混搭前一樣。KoiClothesOverlay（KCOX）的衣服疊圖**跟著件走**（2026-11-28）：疊圖是畫在**槽**上不是畫在件上，所以哪個槽的件換成另一方的，那個槽的疊圖與遮罩就一起換成另一方的，對方那個槽沒畫就是沒有。每組基因管哪些槽寫在 `CLOTHES_GENES` 的最後一欄（上衣帶 `ct_clothesTop`、`ct_top_parts_A/B/C` 與 `BodyMask`／`BraMask`／`InnerMask` 三個遮罩，下衣帶 `ct_clothesBot`，內衣帶 `ct_bra`／`ct_shorts`），分組和服裝店那邊的 `overlays_off` 一致。
 - 卡片多一個 `okDn` chunk（JSON）：父母的身分、名字、檔名、第幾代、種子、當底的是誰、每組基因來自誰。孩子有自己的 `okId`（由父母身分與種子算出），KKS 卡的 `About.dataID` 也換成她自己的。
@@ -264,8 +264,53 @@ OK card HairDeck hair not applied: base has no hair material donor
 - 在讀卡器編輯依賴卡後另存，會走「編輯過的 OK 卡」流程，結果是完整卡（不再依賴父母）。
 - 卡片圖（`breed_picture`）是 T 字姿勢的正面照；三視角大圖用讀卡器的站姿另外拍。
 - 用飾品做的頭髮跟著衣服那一方（飾品在服裝裡），不跟「髮型」基因走；要讓它跟頭髮走，得把頭部飾品從另一方的服裝搬過來。
-- ABMX 骨骼、膚色貼圖疊加的混合；顯性／隱性等位基因（隔代遺傳）；能力值與比賽。
+- 顯性／隱性等位基因（隔代遺傳）；能力值與比賽。
 
+
+## ABMX 與膚色疊加（2026-11-28）
+
+兩種資料不同性質，混法也不同。**數值的線性平均是中間，兩張圖的平均不是**——這兩句話就是這一節的全部。
+
+### 量到的現況（改之前）
+
+| 資料 | alice | megumin | 孩子（種子 5001，當底是母） | 孩子（種子 9002，當底是父） |
+|---|---|---|---|---|
+| ABMX `boneData` | `bin(1823)` | `bin(147)` | `bin(1823)` | `bin(147)` |
+| KSOX `BodyUnder`／`FaceUnder` | 362181／521951 | 2160359／247861 | 同 alice | 同 megumin |
+
+兩者都**整份跟著當底那位**，和種子無關：`breed_forced` 的 `kkex` 是當底那位的整份 KKEx，只有 Sideloader 對照、頭髮與衣服的 Material Editor 列、KCOX 衣服疊圖會動，其餘外掛資料原封不動帶過去。
+
+### ABMX：按骨頭數值混合
+
+ABMX（`KKABMPlugin.ABMData` 的 `boneData`，ext 99 包 [原長][LZ4] 的骨頭清單）是每根骨頭的 scale／length／position／rotation，和身形滑桿同一種連續數值，所以**混**而不是跟一方：
+
+- 取兩人骨頭名稱的聯集，逐根在 0.25～0.75 之間抽一個權重做線性內插。
+- **只有一方動過的骨頭，和預設值（scale 1、length 1、不位移、不旋轉）混**，所以那一方的偏移以一部分的幅度傳給孩子，不是全有或全無。另一方沒有 ABMX 時也一樣。
+- **一根骨頭一個權重**，不是每個分量各抽一次：x 放大 1.3、z 放大 1.3 的骨頭不能混成 x 1.25、z 1.05。
+- 每套服裝各有修改的骨頭（清單長度大於 1）逐套對齊；長度 1 表示套用到所有服裝，和長一方對齊時整份重複。混完回到預設值的骨頭直接丟掉。
+- 寫回去的 blob 用和 `okclothes::exchange_abmx`、`editor_mods::encode` 同一套格式；測試用正式的 `abmx::decode` 讀回來，確定寫出來的是遊戲與讀卡器讀得懂的那種。
+
+量出來：alice × megumin 的孩子 `boneData` 是 2033、2047、2056 bytes（看種子），兩位父母是 1823 與 147——不是任何一方的。
+
+### 膚色疊加（KSOX）：按層分組跟一方
+
+KSOX 的每一層是一張 PNG（刺青、妝、身體彩繪）。**兩張圖逐像素平均，出來是兩邊的特徵都變淡、誰都不像**，所以像衣服一樣按組抽一方（`SKIN_GENES`）：
+
+| 基因 | `TexType` | 說明 |
+|---|---|---|
+| `skin` | 1、2、3、4 | `BodyOver`／`FaceOver`／`BodyUnder`／`FaceUnder`：臉和身體是**同一張皮** |
+| `skin.eyes` | 7、8、9、10 | 兩眼的 under／over，兩眼一組 |
+| `skin.brows` | 20、30 | `EyebrowUnder`、`EyelineUnder` |
+
+抽到的那位那一組沒畫，孩子那一組就是空的；兩人都沒畫的組不抽籤。抽到的結果記在 `okDn` 的 `picks`（`"skin":"father"`）。
+
+**臉和身體為什麼不能分開**：第一版給臉一個基因、身體一個基因，alice × megumin 種子 9111（當底 alice、臉跟母、身體跟父）生出來的是 alice 的白臉配 megumin 的奶油色身體，**脖子一條接縫**（`F:\OpenKoikatsu\Saved\BreedSkin\shots\nude_child9111.png`）。疊圖帶著膚色本身，兩半不能來自不同的人。合成一組之後重拍：種子 9111（`skin` 跟父）整個人是 megumin 的膚色、種子 9112（`skin` 跟母）整個人是 alice 的膚色，都沒有接縫（`nude_d9111.png`、`nude_d9112.png`，父母的對照在 `nude_alice.png`、`nude_megumin.png`，三視角在同一個資料夾）。
+
+版本 0／1 的舊版面（PNG 直接掛在 `TexType` 名稱下，沒有 `Lookup` 表）不處理，整份留著當底那位的——寫出一個我們讀不回來的版面會把她的疊圖弄丟。
+
+### 抽籤位置
+
+這兩個抽籤排在衣服之後、所有其他基因之後：同一對父母、同一個種子，臉、身體、頭髮、衣服和加這兩項之前一樣。
 ## 兩個查過是**假警報**的，別再追
 
 ### `skip dummy hair id=990 cat=101 Twilek Head` 不是部件掉了

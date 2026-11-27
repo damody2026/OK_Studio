@@ -370,6 +370,194 @@ fn clothes_overlays(base: &mut Value, other: &Value, taken: &[(usize, ClothesGen
     map_set(base, &name, Value::Array(vec![version, data]));
 }
 
+// ------------------------------------------------- the skin's own plugin data: ABMX bones and KSOX overlays
+
+const ABMX: &str = "KKABMPlugin.ABMData";
+const KSOX: &str = "KSOX";
+
+/// A field of one ABMX entry (`[name, coordinates, location]`, or the same keyed 0/1/2).
+fn abmx_field<'a>(v: &'a Value, i: i64) -> Option<&'a Value> {
+    match v {
+        Value::Array(a) => a.get(i as usize),
+        Value::Map(m) => m.iter().find(|(k, _)| k.as_i64() == Some(i)).map(|(_, v)| v),
+        _ => None,
+    }
+}
+
+/// `boneData`: ext 99 of [uncompressed length][LZ4 block] of the bone list (`okclothes::exchange_abmx`).
+fn abmx_list(kkex: &Value) -> Option<Vec<Value>> {
+    let plugin = map_get(kkex, ABMX)?;
+    let data = match plugin { Value::Array(a) if a.len() >= 2 => &a[1], rest => rest };
+    let raw = map_get(data, "boneData").and_then(|v| v.as_slice())?;
+    let Some(Value::Ext(99, payload)) = decode(raw) else { return None };
+    let mut c = Cursor::new(&payload[..]);
+    let length = rmpv::decode::read_value(&mut c).ok().and_then(|v| v.as_u64())? as usize;
+    let list = lz4_flex::block::decompress(&payload[c.position() as usize..], length).ok()?;
+    decode(&list)?.as_array().cloned()
+}
+
+fn abmx_write(kkex: &mut Value, list: &[Value]) {
+    let packed = encode(&Value::Array(list.to_vec()));
+    let mut payload = encode(&Value::from(packed.len() as u32));
+    payload.extend(lz4_flex::block::compress(&packed));
+    let (version, mut data) = match map_get(kkex, ABMX) {
+        Some(Value::Array(a)) if a.len() >= 2 => (a[0].clone(), a[1].clone()),
+        Some(rest) => (Value::from(2), rest.clone()),
+        None => (Value::from(2), Value::Map(Vec::new())),
+    };
+    map_set(&mut data, "boneData", Value::Binary(encode(&Value::Ext(99, payload))));
+    map_set(kkex, ABMX, Value::Array(vec![version, data]));
+}
+
+/// One bone modifier as numbers: scale xyz, length, position xyz, rotation xyz. Absent is the default modifier
+/// (scale 1, length 1, no move, no turn), which is what a bone the parent never touched has.
+const ABMX_DEFAULT: [f32; 10] = [1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+fn abmx_data(v: Option<&Value>) -> [f32; 10] {
+    let Some(v) = v else { return ABMX_DEFAULT };
+    let mut out = ABMX_DEFAULT;
+    for (at, n) in [(0usize, 3usize), (1, 1), (2, 3), (3, 3)] {
+        let Some(f) = abmx_field(v, at as i64) else { continue };
+        let slot = match at { 0 => 0, 1 => 3, 2 => 4, _ => 7 };
+        if n == 1 {
+            if let Some(x) = as_f64(f) { out[slot] = x as f32; }
+            continue;
+        }
+        for j in 0..n {
+            if let Some(x) = f.as_array().and_then(|a| a.get(j)).and_then(as_f64) { out[slot + j] = x as f32; }
+        }
+    }
+    out
+}
+fn abmx_data_value(d: &[f32; 10]) -> Value {
+    let a = |s: usize| Value::Array((0..3).map(|j| Value::F32(d[s + j])).collect());
+    Value::Array(vec![a(0), Value::F32(d[3]), a(4), a(7)])
+}
+
+/// ABMX (advanced body shape, `KKABMPlugin.ABMData`): per-bone scale, length, position and rotation -- continuous
+/// numbers of the same kind as the shape sliders, so they **blend** rather than come from one parent. A bone only one
+/// parent moved blends against the default, so that parent's deviation reaches the child at a fraction of its size
+/// instead of all or nothing. One weight per bone (not per component): a bone scaled 1.3 in x and 1.3 in z must not
+/// come out 1.25 in x and 1.05 in z.
+///
+/// Measured before this (alice x megumin, 2026-11-28): the child's `boneData` was byte-identical to the base parent's
+/// (alice 1823 bytes, megumin 147), whoever the base was -- the whole of ABMX came from one side.
+fn abmx_bones(base: &mut Value, other: &Value, mixer: &mut Mixer) {
+    let (la, lb) = (abmx_list(base).unwrap_or_default(), abmx_list(other).unwrap_or_default());
+    if la.is_empty() && lb.is_empty() { return }
+    let name_of = |b: &Value| abmx_field(b, 0).and_then(|v| v.as_str()).map(str::to_owned);
+    let mut names: Vec<String> = Vec::new();
+    for n in la.iter().chain(lb.iter()).filter_map(name_of) { if !names.contains(&n) { names.push(n); } }
+    let mut out: Vec<Value> = Vec::new();
+    for name in &names {
+        let w = mixer.rng.range(0.25, 0.75);
+        let find = |l: &[Value]| l.iter().find(|b| name_of(b).as_deref() == Some(name.as_str())).cloned();
+        let (a, b) = (find(&la), find(&lb));
+        // A list of one applies to every outfit; a longer one is per-outfit. The child's is as long as the longer.
+        let coords = |e: &Option<Value>| e.as_ref().and_then(|e| abmx_field(e, 1)).and_then(|c| c.as_array()).cloned().unwrap_or_default();
+        let (ca, cb) = (coords(&a), coords(&b));
+        let at = |c: &Vec<Value>, i: usize| -> Option<Value> { if c.len() == 1 { c.first().cloned() } else { c.get(i).cloned() } };
+        let coord: Vec<Value> = (0..ca.len().max(cb.len()).max(1)).map(|i| {
+            let (x, y) = (abmx_data(at(&ca, i).as_ref()), abmx_data(at(&cb, i).as_ref()));
+            let mut d = ABMX_DEFAULT;
+            for k in 0..10 { d[k] = (x[k] as f64 + (y[k] as f64 - x[k] as f64) * w) as f32; }
+            abmx_data_value(&d)
+        }).collect();
+        if coord.iter().all(|c| abmx_data(Some(c)) == ABMX_DEFAULT) { continue }
+        let location = a.as_ref().or(b.as_ref()).and_then(|e| abmx_field(e, 2)).cloned().unwrap_or(Value::from(0));
+        out.push(Value::Array(vec![name.clone().into(), Value::Array(coord), location]));
+    }
+    abmx_write(base, &out);
+}
+
+/// Skin overlays (KoiSkinOverlayX, `KSOX`): PNG layers painted on her skin -- a tattoo, makeup, body art. **The linear
+/// average of two numbers is the middle, but the average of two pictures is neither of them**: blending alice's and
+/// megumin's face layers pixel by pixel leaves a washed-out ghost of both and looks like no one. So a group of layers
+/// comes whole from one parent, the way a piece of clothing does (`clothes_overlays`): her face makeup from one, her
+/// body art from the other, and where that parent painted nothing she has nothing.
+///
+/// What one group is was measured, not guessed. **Her face and her body are one skin**: the first cut here gave the
+/// face its own gene, and alice x megumin seed 9111 (base alice, face hers, body his) came out with alice's pale face
+/// on megumin's cream body and a seam at the neck -- the overlays carry the skin's tone, so the two halves cannot come
+/// from different parents. The eyes and the brows are detail on their own meshes and do stay separate; the two eyes
+/// are one group, because one eye's overlay from each parent is not a face. `TexType` numbers as `card::parse_ksox`
+/// names them.
+///
+/// Measured before this (2026-11-28): the child's overlays were byte-identical to the base parent's -- alice
+/// `BodyUnder` 362181 + `FaceUnder` 521951, megumin `BodyUnder` 2160359 + `FaceUnder` 247861 -- whoever the base was.
+const SKIN_GENES: [(&str, &[i64]); 3] = [
+    ("skin", &[1, 2, 3, 4]),        // BodyOver, FaceOver, BodyUnder, FaceUnder: one skin
+    ("skin.eyes", &[7, 8, 9, 10]),  // EyeUnder/EyeOver, left and right
+    ("skin.brows", &[20, 30]),      // EyebrowUnder, EyelineUnder
+];
+type SkinLayer = ((i64, i64), Vec<u8>);
+fn skin_overlays(base: &mut Value, other: &Value, base_is_father: bool, mixer: &mut Mixer) {
+    let find = |v: &Value| v.as_map().and_then(|m| m.iter().find(|(k, _)| k.as_str().is_some_and(|n| n.eq_ignore_ascii_case(KSOX)))
+        .map(|(k, p)| (k.as_str().unwrap_or(KSOX).to_owned(), p.clone())));
+    let split = |p: &Value| match p { Value::Array(a) if a.len() == 2 => (a[0].clone(), a[1].clone()), rest => (Value::from(0), rest.clone()) };
+    // Versions 0 and 1 keep the PNGs flat under their `TexType` names instead of the `Lookup` table; rewriting a
+    // layout we cannot read back would lose her overlays, so leave such a pair alone.
+    let legacy = |v: &Value| find(v).is_some_and(|(_, p)| split(&p).0.as_i64().unwrap_or(0) <= 1);
+    if legacy(base) || legacy(other) { return }
+    let layers = |v: &Value| -> Vec<SkinLayer> {
+        let Some((_, p)) = find(v) else { return Vec::new() };
+        let data = split(&p).1;
+        let mut tex: HashMap<i64, Vec<u8>> = HashMap::new();
+        for (k, val) in data.as_map().into_iter().flatten() {
+            if let (Some(id), Some(b)) = (k.as_str().and_then(|n| n.strip_prefix("_TextureID_")).and_then(|n| n.parse::<i64>().ok()), val.as_slice()) {
+                tex.insert(id, b.to_vec());
+            }
+        }
+        let mut out: Vec<SkinLayer> = Vec::new();
+        let Some(lookup) = map_get(&data, "Lookup").map(unbin) else { return out };
+        for (coord, tmap) in lookup.as_map().into_iter().flatten() {
+            let Some(coord) = coord.as_i64() else { continue };
+            for (t, tid) in tmap.as_map().into_iter().flatten() {
+                let (Some(t), Some(tid)) = (t.as_i64(), tid.as_i64()) else { continue };
+                if let Some(png) = tex.get(&tid) { out.push(((coord, t), png.clone())); }
+            }
+        }
+        out
+    };
+    let (mine, theirs) = (layers(base), layers(other));
+    if mine.is_empty() && theirs.is_empty() { return }
+    let gene_of = |t: i64| SKIN_GENES.iter().find(|(_, types)| types.contains(&t)).map(|(n, _)| *n);
+    // Whose each group is. A group neither parent painted is not drawn for (no gene, nothing to decide).
+    let mut from_other: BTreeMap<&str, bool> = BTreeMap::new();
+    for (name, types) in SKIN_GENES.iter() {
+        let has = |l: &[SkinLayer]| l.iter().any(|((_, t), _)| types.contains(t));
+        if !has(&mine) && !has(&theirs) { continue }
+        from_other.insert(name, mixer.pick((*name).to_owned()) != base_is_father);
+    }
+    let takes = |t: i64| gene_of(t).and_then(|g| from_other.get(g).copied());
+    let mut kept: Vec<SkinLayer> = Vec::new();
+    // Hers unless that group is his; a type no group names (a plugin newer than this list) stays hers.
+    kept.extend(mine.iter().filter(|((_, t), _)| takes(*t) != Some(true)).cloned());
+    kept.extend(theirs.iter().filter(|((_, t), _)| takes(*t) == Some(true)).cloned());
+    let Some((name, plugin)) = find(base).or_else(|| find(other)) else { return };
+    let (version, old) = split(&plugin);
+    let mut rows: Vec<(Value, Value)> = old.as_map().cloned().unwrap_or_default().into_iter()
+        .filter(|(k, _)| !k.as_str().is_some_and(|n| n == "Lookup" || n.starts_with("_TextureID_"))).collect();
+    let (mut ids, mut lookup): (Vec<Vec<u8>>, Vec<(Value, Value)>) = (Vec::new(), Vec::new());
+    for ((coord, t), png) in kept {
+        let id = match ids.iter().position(|p| *p == png) { Some(i) => i, None => { ids.push(png); ids.len() - 1 } } as i64;
+        let at = match lookup.iter().position(|(k, _)| k.as_i64() == Some(coord)) {
+            Some(at) => at,
+            None => { lookup.push((Value::from(coord), Value::Map(Vec::new()))); lookup.len() - 1 }
+        };
+        if let Value::Map(m) = &mut lookup[at].1 {
+            if !m.iter().any(|(k, _)| k.as_i64() == Some(t)) { m.push((Value::from(t), Value::from(id))); }
+        }
+    }
+    if lookup.is_empty() {
+        // Every group went to a parent who painted none: she has no skin overlays, so the plugin section goes.
+        if let Value::Map(m) = base { m.retain(|(k, _)| !k.as_str().is_some_and(|n| n.eq_ignore_ascii_case(KSOX))); }
+        return;
+    }
+    for (i, png) in ids.iter().enumerate() { rows.push((format!("_TextureID_{i}").into(), Value::Binary(png.clone()))); }
+    rows.push(("Lookup".into(), Value::Binary(encode(&Value::Map(lookup)))));
+    map_set(base, &name, Value::Array(vec![version, Value::Map(rows)]));
+}
+
 /// A Coordinate entry's clothes (decoded) and the rest of it: [i32 length][clothes msgpack][accessories, makeup].
 fn split_coordinate(entry: &[u8]) -> Option<(Value, Vec<u8>)> {
     let n = i32::from_le_bytes(entry.get(..4)?.try_into().ok()?);
@@ -569,6 +757,10 @@ fn breed_forced(mother: &[u8], father: &[u8], seed: u64, files: (&Path, &Path), 
         });
         clothes_overlays(&mut kkex, &other_kkex, &clothes_taken);
     }
+    // Her skin's own plugin data, drawn after the clothes so a seed's earlier genes stay what they were: the bones
+    // blend, the skin's overlays go by group.
+    abmx_bones(&mut kkex, &other_kkex, &mut mixer);
+    skin_overlays(&mut kkex, &other_kkex, from_father, &mut mixer);
     blocks.insert("KKEx".into(), encode(&kkex));
 
     // Her own identity: from her parents and the seed (the same child is the same person).
@@ -928,6 +1120,137 @@ pub mod file {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn mixer(seed: u64, picks: &[(&str, bool)]) -> Mixer {
+        Mixer { rng: Rng(seed), picks: picks.iter().map(|(k, v)| ((*k).to_owned(), *v)).collect(),
+            sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new() }
+    }
+
+    /// A `KKEx` with ABMX data for the named bones, each scaled `s` on all three axes.
+    fn abm(bones: &[(&str, f32)]) -> Value {
+        let mut kkex = Value::Map(Vec::new());
+        let list: Vec<Value> = bones.iter().map(|(name, s)| Value::Array(vec![(*name).into(),
+            Value::Array(vec![abmx_data_value(&[*s, *s, *s, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])]), Value::from(0)])).collect();
+        abmx_write(&mut kkex, &list);
+        kkex
+    }
+    /// The x scale of each bone of a `KKEx`, read back through the production decoder (`abmx::decode`), which is also
+    /// what proves the ext 99 / LZ4 blob `abmx_write` makes is the shape the game and the card reader read.
+    fn abm_scales(kkex: &Value) -> Vec<(String, f32)> {
+        let plugin = map_get(kkex, ABMX).expect("ABMX kept");
+        let data = match plugin { Value::Array(a) => a[1].clone(), rest => rest.clone() };
+        let raw = map_get(&data, "boneData").and_then(|v| v.as_slice()).expect("boneData");
+        crate::abmx::decode(raw).into_iter().map(|b| (b.name, b.coord[0].scale[0])).collect()
+    }
+
+    #[test]
+    fn the_bones_blend_and_a_bone_only_one_parent_moved_comes_partway() {
+        // Both parents moved the bone: hers 1.0, his 2.0, so the child is somewhere between, neither parent's value.
+        let (mut base, other) = (abm(&[("cf_j_bust00_L", 1.0)]), abm(&[("cf_j_bust00_L", 2.0)]));
+        abmx_bones(&mut base, &other, &mut mixer(1, &[]));
+        let x = abm_scales(&base)[0].1;
+        assert!(x > 1.0 && x < 2.0, "blended between the parents, got {x}");
+
+        // Only she moved it (his card has no ABMX at all): it blends against the default, so the child keeps part of
+        // her deviation -- not all of it, and not none of it.
+        let mut base = abm(&[("cf_j_bust00_L", 2.0)]);
+        abmx_bones(&mut base, &Value::Map(Vec::new()), &mut mixer(2, &[]));
+        let x = abm_scales(&base)[0].1;
+        assert!(x > 1.0 && x < 2.0, "blended against the default, got {x}");
+
+        // Only he moved it: the bone is in the child even though the base parent never had it.
+        let mut base = Value::Map(Vec::new());
+        abmx_bones(&mut base, &abm(&[("cf_j_bust00_L", 2.0)]), &mut mixer(3, &[]));
+        let bones = abm_scales(&base);
+        assert_eq!(bones.len(), 1, "{bones:?}");
+        assert!(bones[0].1 > 1.0 && bones[0].1 < 2.0, "{bones:?}");
+
+        // Neither has any: nothing is written, so a card with no ABMX does not grow one.
+        let mut base = Value::Map(Vec::new());
+        abmx_bones(&mut base, &Value::Map(Vec::new()), &mut mixer(4, &[]));
+        assert!(map_get(&base, ABMX).is_none(), "{base:?}");
+
+        // A bone both moved back to the default is dropped rather than kept as a row of 1s.
+        let mut base = abm(&[("a", 1.0), ("cf_j_bust00_L", 2.0)]);
+        abmx_bones(&mut base, &abm(&[("a", 1.0), ("cf_j_bust00_L", 2.0)]), &mut mixer(5, &[]));
+        assert_eq!(abm_scales(&base).iter().map(|b| b.0.as_str()).collect::<Vec<_>>(), ["cf_j_bust00_L"]);
+    }
+
+    #[test]
+    fn the_skin_overlays_go_by_group() {
+        // A KSOX section (version 2) painting one PNG per (outfit 0, TexType).
+        let ksox = |layers: &[(i64, &str)]| {
+            let mut rows: Vec<(Value, Value)> = Vec::new();
+            let mut lookup: Vec<(Value, Value)> = Vec::new();
+            for (i, (t, png)) in layers.iter().enumerate() {
+                rows.push((format!("_TextureID_{i}").into(), Value::Binary(png.as_bytes().to_vec())));
+                lookup.push((Value::from(0), Value::Map(vec![(Value::from(*t), Value::from(i as i64))])));
+            }
+            // (one row per TexType under outfit 0: `skin_overlays` reads every pair the table holds)
+            rows.push(("Lookup".into(), Value::Binary(encode(&Value::Map(lookup)))));
+            Value::Map(vec![(KSOX.into(), Value::Array(vec![Value::from(2), Value::Map(rows)]))])
+        };
+        let painted = |v: &Value| -> Vec<(i64, String)> {
+            let Some(plugin) = map_get(v, KSOX) else { return Vec::new() };
+            let data = match plugin { Value::Array(a) => a[1].clone(), rest => rest.clone() };
+            let tex: Vec<(i64, String)> = data.as_map().unwrap().iter().filter_map(|(k, val)| {
+                let id = k.as_str()?.strip_prefix("_TextureID_")?.parse::<i64>().ok()?;
+                Some((id, String::from_utf8_lossy(val.as_slice()?).into_owned()))
+            }).collect();
+            let mut out: Vec<(i64, String)> = Vec::new();
+            for (_, tmap) in map_get(&data, "Lookup").map(unbin).unwrap().as_map().unwrap() {
+                for (t, id) in tmap.as_map().unwrap() {
+                    let png = tex.iter().find(|(i, _)| Some(*i) == id.as_i64()).map(|(_, p)| p.clone()).unwrap();
+                    out.push((t.as_i64().unwrap(), png));
+                }
+            }
+            out.sort();
+            out
+        };
+        // (base is the mother, so a pick of the father means the group comes from the other parent)
+        let skin_his = [("skin", true), ("skin.eyes", false)];
+        let skin_hers = [("skin", false), ("skin.eyes", true)];
+
+        // Both painted both halves of the skin: all of it goes to one parent, and it is that parent's own layers,
+        // not a pixel average of the two -- which would look like no one.
+        let (hers, his) = (ksox(&[(4, "her face"), (3, "her body")]), ksox(&[(4, "his face"), (3, "his body")]));
+        let mut base = hers.clone();
+        skin_overlays(&mut base, &his, false, &mut mixer(1, &skin_his));
+        assert_eq!(painted(&base), vec![(3, "his body".into()), (4, "his face".into())]);
+        let mut base = hers.clone();
+        skin_overlays(&mut base, &his, false, &mut mixer(1, &skin_hers));
+        assert_eq!(painted(&base), vec![(3, "her body".into()), (4, "her face".into())]);
+
+        // Her face and her body are one skin: whatever is drawn, she never wears one parent's face over the other
+        // parent's body (alice's pale face on megumin's cream body, with a seam at the neck -- seed 9111).
+        for picks in [&skin_his, &skin_hers] {
+            let mut base = hers.clone();
+            skin_overlays(&mut base, &his, false, &mut mixer(1, picks));
+            let rows = painted(&base);
+            let whose = |t: i64| rows.iter().find(|(k, _)| *k == t).map(|(_, p)| p.split(' ').next().unwrap().to_owned());
+            assert_eq!(whose(3), whose(4), "face and body came from different parents: {rows:?}");
+        }
+
+        // Only one parent painted anything: drawn to the parent who painted none she is bare, and drawn to the one
+        // who did she has his, even where the base parent had nothing.
+        let mut base = ksox(&[(4, "her face")]);
+        skin_overlays(&mut base, &ksox(&[(3, "his body")]), false, &mut mixer(1, &skin_hers));
+        assert_eq!(painted(&base), vec![(4, "her face".into())], "his body must not be printed under her face");
+        let mut base = ksox(&[(4, "her face")]);
+        skin_overlays(&mut base, &ksox(&[(3, "his body")]), false, &mut mixer(1, &skin_his));
+        assert_eq!(painted(&base), vec![(3, "his body".into())], "her face goes with the skin she did not get");
+
+        // Neither painted anything: a card with no KSOX does not grow one.
+        let mut base = Value::Map(Vec::new());
+        skin_overlays(&mut base, &Value::Map(Vec::new()), false, &mut mixer(1, &skin_his));
+        assert!(map_get(&base, KSOX).is_none(), "{base:?}");
+
+        // The eyes are their own group, and both eyes are one: she cannot take one eye from each parent.
+        let mut base = ksox(&[(7, "her left"), (9, "her right"), (3, "her body")]);
+        skin_overlays(&mut base, &ksox(&[(7, "his left"), (9, "his right"), (3, "his body")]), false,
+            &mut mixer(1, &[("skin.eyes", true), ("skin", false)]));
+        assert_eq!(painted(&base), vec![(3, "her body".into()), (7, "his left".into()), (9, "his right".into())]);
+    }
 
     /// What is painted on a slot goes with the piece that slot is wearing: the top's overlays and the three masks
     /// travel with the top, the bottom's with the bottom, and a slot the donor left unpainted ends up unpainted.
