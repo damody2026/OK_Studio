@@ -10,6 +10,9 @@
 --        skipped while an exclusive measurement ([need >= 60]) holds a slot; --full always scans. Glance with --quiet.
 --   Tools\lua\lua.exe Tools\unreal_slot.lua may-build                             exit 0 go, exit 3 wait
 --        scans the machine: ask it once, right before a build starts. A session that is waiting does not poll it.
+--   A claim nobody uses is given back while someone waits: held 5 min and no Unreal of its own seen for 5 min in a
+--   row (see reap_dead_claims_locked; only the claim is released, no process is stopped). Launch right after claiming.
+--   Tests: Tools\lua\lua.exe Tools\tests\test_unreal_slot.lua
 --
 -- claim only succeeds when no agent of higher priority is queued, a slot is free, fewer than two Unreal processes of
 -- slot holders run (those started since the earliest current claim; an older one, e.g. the user's own game, does not
@@ -234,7 +237,7 @@ end
 -- other = started before every current claim (the user's own game, or one left over from a released slot) }.
 -- Slot holders launch after they claim, so a process older than every claim cannot be theirs (2026-11-16: the
 -- user's game counted against the two slots and kept slot2 empty all evening with 70 GB free).
-local function unreal_counts()
+local function unreal_counts(starts)
   local first
   for i = 1, SLOTS do
     local who, text = owner(i)
@@ -246,10 +249,77 @@ local function unreal_counts()
     end
   end
   local held, other = 0, 0
-  for _, start in ipairs(unreal_starts()) do
+  for _, start in ipairs(starts or unreal_starts()) do
     if first and start >= first then held = held + 1 else other = other + 1 end
   end
   return held, other
+end
+
+-- A claim nobody uses is given back (2026-11-28: c-conquest's 19:36 claim --wait was granted in the background and held
+-- 237 min with no Unreal of its own while the whole queue waited, until the coordinator released it by hand). Same
+-- rule as unreal_counts: a slot's own process is an Unreal started at or after its claim time. A slot is released only
+-- when (1) it has been held DEAD_CLAIM_MIN, (2) every check for DEAD_CLAIM_MIN in a row saw no process of its own (the
+-- first sighting is kept in slotN/absent.txt, any sighting of one clears it: a holder relaunching between trips is
+-- not dead), and (3) someone is waiting (a dead claim blocks nobody otherwise, and waiters poll every 20 s, so the
+-- checks are dense). It only writes owner.txt empty: no process is ever stopped.
+-- 5 min from measured claim-to-process times (2026-11-28): an editor 4 s, the street launcher 38 s (52 s when it
+-- rebuilds ok-mind), the card reader with an up-to-date build 24 s, with an incremental editor build about 96 s more.
+local DEAD_CLAIM_MIN = 5
+local function absent_file(i) return path.join(ROOT, "slot" .. i, "absent.txt") end
+local function claim_stamp(line)
+  local y, mo, d, h, mi, se = (line or ""):match(".*(%d%d%d%d)-(%d%d)-(%d%d) (%d%d):(%d%d):(%d%d)")
+  return y and (y .. mo .. d .. h .. mi .. se) or nil
+end
+-- Call with the claim lock held. starts: unreal_starts(). waiting: someone is queued. Returns what was released, as lines.
+local function reap_dead_claims_locked(starts, waiting)
+  local released = {}
+  -- Which slot each Unreal belongs to: in start order, each goes to the latest claim made before it that has none yet
+  -- (holders launch soon after claiming). Plain "started after the claim" let the later holder's game cover an earlier
+  -- dead claim. A spare process (an editor and its commandlet) counts for an older claim: it errs on keeping a claim.
+  local claims = {}
+  for i = 1, SLOTS do
+    local who, text = owner(i)
+    local stamp = who and claim_stamp(text:match("^[^\n]*") or "")
+    if stamp then claims[#claims + 1] = { slot = i, stamp = stamp } end
+  end
+  table.sort(claims, function(a, b) return a.stamp < b.stamp end)
+  local sorted = {}
+  for _, s in ipairs(starts) do sorted[#sorted + 1] = s end
+  table.sort(sorted)
+  local has = {}
+  for _, s in ipairs(sorted) do
+    for k = #claims, 1, -1 do
+      if claims[k].stamp <= s and not has[claims[k].slot] then has[claims[k].slot] = true; break end
+    end
+  end
+  for i = 1, SLOTS do
+    local who, text = owner(i)
+    local line = who and (text:match("^[^\n]*") or "")
+    local stamp = line and claim_stamp(line)
+    if stamp then -- a holder without a readable claim time is never released
+      local alive = has[i] == true
+      local f = absent_file(i)
+      if alive then
+        if path.is_file(f) then pcall(path.remove, f) end
+      else
+        local okr, prev = pcall(path.read_text, f)
+        local key, since = (okr and prev or ""):match("^(.-)\n(%d+)")
+        if key ~= line then since = os.time(); path.write_text(f, line .. "\n" .. since .. "\n") end
+        local absent = math.floor(os.difftime(os.time(), tonumber(since)) / 60)
+        local held = held_min(i) or 0
+        if waiting and held >= DEAD_CLAIM_MIN and absent >= DEAD_CLAIM_MIN then
+          local _, again = owner(i)
+          if again == text then
+            path.write_text(owner_file(i), "")
+            pcall(path.remove, f)
+            released[#released + 1] = "released dead claim: slot" .. i .. " " .. who .. " held " .. held .. " min, no Unreal of its own for "
+              .. absent .. " min while others waited (only the claim was released; no process was stopped)"
+          end
+        end
+      end
+    end
+  end
+  return released
 end
 
 -- GB a queued agent asked for ("need N" line of its queue entry; entries without one are ordinary claims).
@@ -334,7 +404,10 @@ local FAKE = os.getenv("OK_UNREAL_SLOTS") and os.getenv("OK_UNREAL_SLOTS_FAKE") 
 if FAKE then
   local free, pause = tonumber(FAKE:match("free=(%d+)")) or 200, tonumber(FAKE:match("pause=([%d.]+)")) or 0
   local busy = FAKE:match("busy=(%d+)")
-  unreal_starts = function() return {} end
+  -- starts=<yyyyMMddHHmmss>;<…>: the Unreal processes the probe would find (their start times)
+  local fake_starts = {}
+  for s in (FAKE:match("starts=([%d;]+)") or ""):gmatch("%d+") do fake_starts[#fake_starts + 1] = s end
+  unreal_starts = function() return fake_starts end
   free_commit_gb = function() return free end
   busy_unreal = function() return busy and { busy .. " X:/Fake/UnrealEditor-Cmd.exe (+500 ms CPU in 2 s)" } or {} end
   FAKE = { pause = pause }
@@ -376,6 +449,9 @@ end
 -- One attempt: the slot index taken (or already held), or nil and why not.
 local function try_claim_locked(agent, note, need_gb)
   for i = 1, SLOTS do if owner(i) == agent then return i end end
+  -- this claimer is waiting, so dead claims are given back first (stderr: stdout is the answer scripts read)
+  local starts = unreal_starts()
+  for _, l in ipairs(reap_dead_claims_locked(starts, true)) do io.stderr:write(l, "\n") end
   -- A higher-priority waiter blocks this claim. An exclusive waiter only blocks it when lending would delay it: it
   -- starts once every held slot is back, so a free slot is lent until the latest of those returns ([until=], enforced
   -- by yield); with no slot held it gets the machine next (2026-11-18: a queued [need 60] kept slot2 empty for 14 min).
@@ -391,7 +467,7 @@ local function try_claim_locked(agent, note, need_gb)
   end
   local conflict = exclusive_conflict(agent, need_gb)
   if conflict then return nil, conflict end
-  local held, other = unreal_counts()
+  local held, other = unreal_counts(starts)
   if held >= SLOTS then return nil, held .. " Unreal processes of slot holders already run" end
   if held + other >= MAX_UNREAL then
     return nil, (held + other) .. " Unreal processes run (" .. other .. " not a slot holder's); the machine allows " .. MAX_UNREAL
@@ -462,6 +538,16 @@ end
 -- three trees compiling while c-lowspec was walking a quiet route). Call this before starting ANY build or cook:
 -- exit 0 = go ahead, exit 3 = an exclusive measurement holds the machine, wait and ask again.
 local function may_build()
+  -- A dead claim (see reap_dead_claims_locked) may be what holds the machine: checked only when someone waits and a slot
+  -- has been held long enough to be one, so an ordinary may-build still starts no process scan for it.
+  local waiting = #queued() > 0
+  local long_held = false
+  for i = 1, SLOTS do if (owner(i) and (held_min(i) or 0) >= DEAD_CLAIM_MIN) then long_held = true end end
+  if waiting and long_held then
+    local starts = unreal_starts()
+    local released = with_lock(function() return reap_dead_claims_locked(starts, true) end) or {}
+    for _, l in ipairs(released) do io.stderr:write(l, "\n") end
+  end
   for i = 1, SLOTS do
     local who, text = owner(i)
     local need = who and tonumber((text or ""):match("%[need (%d+)%]"))
@@ -497,6 +583,14 @@ local function status(scan)
     if need and need >= EXCLUSIVE_GB then exclusive = who end
   end
   if scan == nil then scan = not exclusive end
+  -- With a scan, dead claims are given back first, so the board shows what is really held.
+  local starts
+  if scan then
+    starts = unreal_starts()
+    local waiting = #queued() > 0
+    local released = with_lock(function() return reap_dead_claims_locked(starts, waiting) end) or {}
+    for _, l in ipairs(released) do print(l) end
+  end
   for i = 1, SLOTS do
     local who, text = owner(i)
     -- three states: no owner file yet, an empty one (released), a holder; claim treats the first two alike
@@ -527,7 +621,7 @@ local function status(scan)
       or "process scan skipped (--quiet); queue entries judged by age only\n")
     return 0
   end
-  local held, other = unreal_counts()
+  local held, other = unreal_counts(starts)
   io.write("unreal processes: ", held + other, " (slot holders ", held, ", others ", other, ")\n")
   local busy = busy_unreal()
   io.write("using CPU (Unreal / Insights): ", #busy > 0 and table.concat(busy, "; ") or "none", "\n")

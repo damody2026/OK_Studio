@@ -8075,3 +8075,20 @@ OKMODS unanswered guids: 46 wanted, library has no index (library index; the tre
 
 **下次怎麼避免**：重建基礎庫索引不是單純的資料更新，它綁著程式版本。重建後**一定要用 UE 端實際開一張卡**，
 看 log 有沒有 `is schema N, this build needs M`；要改到共用資料格式就連 UE 目標一起建，不要只建 Rust。
+
+## 2026-11-28：領了 slot 不用的 claim 卡住整機排隊一整天（c-street-city）
+
+**根因**：`Tools/unreal_slot.lua claim --wait` 在背景輪詢，被授予 slot 時沒有任何機制要求領到的人真的把 Unreal 開起來。c-conquest 19:36 的 claim 就這樣握了 237 分鐘，整機沒有一個屬於它的程式，排隊的人全部卡住，最後協調者手動 `release` 才解開。F 先前的修正只讓等的人不要乾等，沒有阻止死 claim 產生。
+
+**守衛**（`reap_dead_claims_locked`）：`claim`（鎖內）、`status`（有掃描時）、`may-build`（有人排隊且有 slot 持有超過 5 分鐘時才掃）都會檢查。同時滿足三件才收：
+1. 持有滿 5 分鐘；
+2. 連續 5 分鐘的檢查都沒看到屬於它的 Unreal。第一次沒看到記在 `slotN/absent.txt`，之後只要看到一次就清掉，所以兩趟之間重開遊戲的持有者不會被判死；
+3. 有人在排隊。沒人等時死 claim 不擋任何人；有人等時等待者每 20 s 輪詢，觀察夠密。
+
+只把 owner.txt 寫空，**不停任何程式**。輸出一行 `released dead claim: slotN <agent> held N min, no Unreal of its own for M min …`；`claim`／`may-build` 寫到 stderr，stdout 照舊是腳本讀的答案。
+
+**程式歸屬**：沿用 `unreal_counts` 的「claim 之後啟動的 Unreal 算持有者的」，但改成逐一配對：每個程式依啟動先後，配給在它之前、最晚、還沒配到程式的那個 claim。單純看「claim 之後有沒有 Unreal」時，後 claim 那個人的遊戲會蓋掉先 claim 的死 claim，237 分鐘那次多半就是這種形狀，沙箱測試第一版就抓到這點。多出來的程式（編輯器加它的 commandlet）會算給較早的 claim，寧可留著不收。
+
+**5 分鐘怎麼來的**（2026-11-28 實測 claim 到程式出現）：編輯器 4 s；街區啟動器 38 s，重編 ok-mind 時約 52 s；讀卡器入口在建置已是最新時 24 s；加上編輯器增量建置約多 96 s。5 分鐘比最慢的約 2 分鐘多一倍以上餘量。
+
+**驗證**：`Tools/tests/test_unreal_slot.lua` 17 條（沙箱 `OK_UNREAL_SLOTS`，FAKE 新增 `starts=` 假造程式啟動時間），包括持有中不誤收、死 claim 被收、沒人等不收、剛領的不收、後持有者的遊戲不蓋掉先前的死 claim、兩個持有者各有程式都不收、may-build 收掉死的獨占持有者後回 go，以及原本的 may-build／status 行為。真實板子上有等待者（我）時跑 `status --full`：f-yvonne-hg（編輯器）與 c-conquest（街區）都沒被收，也沒寫出 absent.txt。
