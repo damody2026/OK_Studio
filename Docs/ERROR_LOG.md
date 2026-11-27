@@ -8203,3 +8203,5 @@ Unreal 兩個目標都重編連結成功。
 - 修正：照場景匯入的 `card-outfit` 指令、遊戲根換成那裡重轉，14 張 `okId` 不變、`okAb` 消失、`ok_cards.lua verify` 0 失敗，Belle 有頭髮（`Docs/OK_STUDIO_BIG_SCENE_LOAD_20261118.md` 2026-11-27 那節）。
 - 重轉時又踩兩次：直接給 OK 卡會把舊 `okAb` 原樣帶進新卡；全部去掉 ok* 區塊會換掉 `okId`。輸入要去掉 ok* 但留 `okId`。兩次都由腳本的檢查（`okId` 相同、沒有 `okAb` 才換卡）擋下，第二次已替換的卡從備份還原並逐檔比對。
 - 教訓：說「本機沒有某個檔」之前要全盤找檔名，不能只找幾個常用的遊戲資料夾；這台機器上有好幾份遊戲與 mod 包（`D:\KoikatuSunshine*`、`D:\ModpackStage`）。
+- 流程規則（2026-11-27 起）：判一個 zipmod「本機沒有」一律全盤比對檔名，不靠抽查資料夾。`mods_index.db`（基礎庫旁）只記建庫那一份遊戲的 mods，不是全盤索引，不能拿它證明「別處也沒有」。中文檔名要用 Unicode 的搜尋（PowerShell `Get-ChildItem`），`cmd dir` 的輸出會變亂碼、比對不到。
+- 工具擋住：`Tools/ok_cards.lua verify` 以前只看嚴格開卡，帶 `okAb` 的卡照樣「ok」（14 張光頭卡修前都過）。現在這種卡判 ABSENT 失敗並列出缺哪些 zipmod（`Tools/ok_card_absent.lua`；`--allow-absent 1` 才放行），`ok_cards.lua selftest` 鎖住判定。

@@ -8,6 +8,11 @@
 --     Every card in a new process with an empty temporary folder and no disk cache: every outfit must open strictly
 --     (okLc/okLt and shared resources only). A gap is a conversion bug. Do not run conversions meanwhile. Also lists the
 --     outfits that name items nothing provides (outfit_gaps.rs: severe or minor); those do not fail it.
+--     A card converted without parts (its okAb chunk: zipmods the converting machine did not find) fails as ABSENT and
+--     names those zipmods, although it opens: the parts never show (bald, half dressed). Search the whole machine for
+--     the file names before taking them as missing (2026-11-27); --allow-absent 1 lets such cards pass.
+--   Tools\lua\lua.exe Tools\ok_cards.lua selftest
+--     Checks the okAb reading verify relies on, on cards made in memory.
 --     --sample N takes every Nth card: the quick check to run after touching anything the open asks of the mods tree.
 --   Tools\lua\lua.exe Tools\ok_cards.lua reseal <card dir|list> [--jobs N] [--report FILE] [--dry-run 1]
 --     Strict-opens every card and re-seals in place the ones that do not open (okLt recorded again, library data
@@ -29,6 +34,7 @@ local ok = require "ok"
 local fs = require "okfs"
 local path, proc = ok.path, ok.proc
 local voice = require "ok_card_voice"
+local absent = require "ok_card_absent"
 
 local root = path.parent(path.parent(path.abs(arg[0])))
 local lib = path.join(root, "Content/IndependentResources/base_v1")
@@ -130,8 +136,18 @@ elseif cmd == "verify" and pos[1] then
   each(cards, jobs, function(card) return { opts.exe, "X:/NoGame", "--oklib", "strict-check", lib, card } end, function(card, text)
     local line = text:match("OKSTRICT [^\n]*") or ("OKSTRICT error\t" .. card .. "\tno result")
     local passed = line:find("^OKSTRICT ok") ~= nil
-    if not passed then failed = failed + 1 end
-    rows[#rows + 1] = (passed and "ok\t" or "FAIL\t") .. path.name(card) .. "\t" .. (passed and "" or line:gsub("\t", " "):sub(1, 4000))
+    -- A card converted without parts (okAb) opens strictly, since its strict open accepts exactly those gaps, but
+    -- the parts never show (2026-11-27: fourteen bald scene cards passed verify). It fails here and names the zipmods:
+    -- search the whole machine for those file names before calling them missing, then convert again.
+    -- --allow-absent 1 lets them pass (a card knowingly made without a zipmod nobody has).
+    local gone = passed and absent.of(path.read_bytes(card) or "") or nil
+    if gone and opts["allow-absent"] ~= "1" then
+      failed = failed + 1
+      rows[#rows + 1] = "ABSENT\t" .. path.name(card) .. "\t" .. absent.describe(gone)
+    else
+      if not passed then failed = failed + 1 end
+      rows[#rows + 1] = (passed and "ok\t" or "FAIL\t") .. path.name(card) .. "\t" .. (passed and (gone and absent.describe(gone) or "") or line:gsub("\t", " "):sub(1, 4000))
+    end
     print(rows[#rows]:sub(1, 300)); io.stdout:flush()
   end)
   table.sort(rows)
@@ -235,7 +251,28 @@ elseif cmd == "install-named" and pos[2] then
     n = n + 1
   end
   print(("installed %d OK cards in %s"):format(n, dest))
+elseif cmd == "selftest" then
+  -- The okAb reading verify fails cards by, on PNGs made in memory (no card files, no ok-extract).
+  local function chunk(kind, data) return string.pack(">I4", #data) .. kind .. data .. "\0\0\0\0" end
+  local function card(chunks) return "\137PNG\r\n\26\n" .. chunk("IHDR", ("\0"):rep(13)) .. table.concat(chunks) .. chunk("IEND", "") .. "card data okAb after IEND" end
+  local gaps = "GAMEFS zip-entry mods/kksimportedmods/makise/m/mod/[makise]zzz-ling.zipmod|abdata/chara/[makise]zzz-ling.unity3d\n" ..
+    "GAMEFS zip-entry mods/kksimportedmods/makise/m/mod/[makise]zzz-ling.zipmod|abdata/chara/[makise]zzz-ling_short.unity3d\n" ..
+    "GAMEFS zip-entry mods/sideloader modpack/xne/[xne]swimset01.zipmod|abdata/chara/xne/xne_co_bot_spats_s.unity3d\n" ..
+    "GAMEFS some gap naming no zipmod"
+  local failures = 0
+  local function check(what, cond) if not cond then failures = failures + 1; print("FAIL " .. what) else print("ok   " .. what) end end
+  local bald = absent.of(card({ chunk("okLb", "{}"), chunk("okLc", "pack mentioning okAb"), chunk("okAb", gaps), chunk("okId", ("a"):rep(64)) }))
+  check("a card with okAb is absent", bald ~= nil)
+  check("four parts", bald and bald.parts == 4)
+  check("grouped by zipmod file name", bald and bald.zipmods["[makise]zzz-ling.zipmod"] == 2 and bald.zipmods["[xne]swimset01.zipmod"] == 1)
+  check("a gap naming no zipmod counts under ?", bald and bald.zipmods["?"] == 1)
+  check("described with counts", bald and absent.describe(bald):find("4 part(s) from 3 zipmod(s)", 1, true) ~= nil)
+  check("a sealed card without okAb is not absent (okAb text inside its pack or after IEND does not count)",
+    absent.of(card({ chunk("okLb", "{}"), chunk("okLc", "okAb inside the pack") })) == nil)
+  check("an empty okAb is not absent", absent.of(card({ chunk("okAb", "") })) == nil)
+  print(failures == 0 and "selftest: ok" or ("selftest: %d failed"):format(failures))
+  os.exit(failures == 0 and 0 or 1)
 else
-  io.stderr:write("usage: ok_cards.lua convert|verify|cold|install ... (see the top of this file)\n")
+  io.stderr:write("usage: ok_cards.lua convert|verify|selftest|cold|install ... (see the top of this file)\n")
   os.exit(2)
 end
