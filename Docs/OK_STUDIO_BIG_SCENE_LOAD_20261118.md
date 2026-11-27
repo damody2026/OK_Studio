@@ -185,3 +185,12 @@ SD42 另外用 1024×576 窗口开一次，载入框完整没被裁掉（`big-sm
 | `UserData/okbreed/` 的 2 張洛天依配種卡（`…luo_tianyi_2024_7001.png`、`…_7002.png`） | `[jq][b2.3]lan_head_v1.0.zipmod`（頭模） | 全盤找過（D:、C:\portable、E:、F:，PowerShell Unicode 搜尋）都沒有；同卡另缺的三個九泉 zipmod 在 `D:\KoikatuSunshinezz\mods\Sideloader Modpack`。配種卡帶遺傳資料，不能用一般 `--oklib card` 重做 | 配種線（f-breeding） |
 | `UserData/Studio/import/2026_0221_1637_17_768_b0af0c56_cards/char_170.png`、`char_363.png` | 服裝 1、2、4 指名 `hair_accessory:200560`，沒有任何 zipmod 提供（`ok_cards.lua verify` 的 outfit-gaps 判 severe） | 卡片本身指名的物件不存在，重轉也一樣；那幾套服裝少那個頭髮配件 | 找到提供 200560 的 mod 後重轉 |
 
+
+### 2026-11-28：配種那一列已結案，`lan_head` 其實不需要存在
+重新量過（HEAD，F 樹）：那兩張卡是 **11-27 兩個修之前** 配出來的，`okAb` 記的是那一次配種看不到的東西，不是這台機器真的少了什麼。
+- `c17bbe570`（`gamefs` 的 overlay 對同檔名、`names` 相同但在別的資料夾下的條目做別名回退）與 `939e93350`（`tree_answers::lookup_covered` 精確命中也要做聯集）之後，母卡 pack 裡的那些部件查得到了。
+- 用同一對父母、同樣的種子 7001／7002 重配：`ok_cards.lua verify UserData/okbreed` 從「44 cards, **2 failed**」變成「44 cards, **0 failed**」，兩張都沒有 `okAb`；`--oklib hair-check` 兩張都 ok（頭髮是 `hair_a_0`／`hair_b_1` 配件，29845 tris）；`strict-check` 無輸出、exit 0。
+- 父母自己都是乾淨的（`verify` 兩張 ok、沒有 `okAb`），所以資料一直都在卡裡，只是舊的那次配種透過「只用路徑當 key」的 overlay 看不到。
+- 剩下的 `OKGAPS severe`（服裝 5 的 `top:3185 bottom:3186`，7002 另有 `shorts:1234`）是**父卡 `luo_tianyi_2024` 自己就缺**的（它自己服裝 5 缺 `top:3185 bottom:3186 shorts:1234 gloves:3188 accessory:1005 accessory:3120`），按 `OKBREEDGAPS` 的規則「子女只能缺父母也缺的」，這是對的，不是配種的洞。`breed_hair_sweep.lua -Pair lan.png,luo_tianyi_2024.png` 新配的子女也是 `OKHAIRCHECK ok` ＋ `OKBREEDGAPS ok`。
+
+所以**不要再去找 `[jq][b2.3]lan_head_v1.0.zipmod`**：它沒有也開得出來。以後碰到配種卡報 `okAb`，先確認它是不是在這兩個修之前配的，重配一次再說。（`char_170`／`char_363` 的 `hair_accessory:200560` 那一列不變，那是卡片指名的物件真的沒有來源。）
