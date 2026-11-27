@@ -21,6 +21,7 @@
 - **錯誤紀錄**：做錯的事與修正寫進 `Docs/ERROR_LOG.md`（街頭相關寫 `Docs/STREET_ERRORS.md`），兩邊合併時兩邊的列都保留。
 - **共用工作樹**：其他 session 可能同時改同一批檔案，只提交自己的 hunk。
 - **不能讓別組編譯失敗**：C／E／F 三組共用 `Tools/ok-extract`、`Tools/ok-rules`、`Plugins/`、`Source/`，任何一組的改動讓另一組編譯或連結失敗都是重大 bug，最優先修。改到這些共用程式碼（含 `Cargo.toml`／`Cargo.lock`、`.Build.cs`）的提交，提交前除了 `cargo check`（Rust 另跑 `--no-default-features`，那是 `build-release.cmd` 給 Unreal 的版本），還要實際建置會連結它的 Unreal 目標（遊戲 `OpenKoikatsu` Development 與編輯器）並確認連結成功。
+- **所有建置與 ok-* 工具最多 8 條執行緒**：一台機器上常同時跑好幾個 session，不設上限機器會卡死。`cargo` 一律帶 `-j 8`；`Build.bat`／UBT 與打包、cook 用的 UAT（BuildCookRun）都帶 `-MaxParallelActions=8`；ok-extract、ok-rules、ok-game-mcp 等 ok-* 程式以 `RAYON_NUM_THREADS=8` 執行。
 - **建置前問 `may-build`、slot 領了就用**（整機只跑 `C:\portable\OpenKoikatsu\Tools\unreal_slot.lua`，E／F 的副本只轉發）：建置或 cook 前問一次 `Tools\lua\lua.exe Tools\unreal_slot.lua may-build`，回 `wait` 就先不建。除了獨占量測，同一棵樹有 Unreal 編輯器開著時它也回 `wait`（編輯器鎖著這棵樹的 DLL，editor 目標會 `LNK1104`），這時可以用 `may-build --game-only` 先建 game 目標。它每次都掃一次整機程式，**等待中不要拿它輪詢**，要等 slot 就用 `claim --wait`。`claim` 領到 slot 後要馬上把 Unreal 開起來：有人排隊時，領了 5 分鐘、又連續 5 分鐘沒有自己的 Unreal 的 claim 會被自動收回（只收 claim，不停程式）。
 
 ## 打包街區交流 demo（StreetSocial.cmd 執行的版本）
