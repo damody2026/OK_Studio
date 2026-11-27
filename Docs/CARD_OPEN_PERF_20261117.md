@@ -2038,19 +2038,48 @@ F 在开卡热路径上看到一条**偶发红**，判断是 watch 失效的条�
 一半的状态：**还没重现，也还没修**。F 的输出（测试名、失败文字原样、是不是完整并行、有没有 trace log）还没到，
 第一个要回答的问题是**那是单元套件还是对真实 game root 跑的**——那一个事实就把搜寻范围砍一半。
 
-### 一、结构事实：单元套件到不了那条 watch 路径（不依赖 F 的回覆）
+### 一、更正：结构事实成立，但我从它推出的结论是错的（2026-11-28 更正）
 
-`Watch::trace` 只从 [`mods.rs:478`](../Tools/ok-extract/src/mods.rs) 的 `watched_tree_zips` 进来，而那条路**需要一棵
-真实的 mods 树**（安装目录约 7000–8200 个 archive）；`catalog_watch` 自己的测试直接呼叫 `Watch::new`，永远走不到
-`trace`。所以：
+原本这一节写「单元套件到不了那条 watch 路径，所以 F 那条红若出现在普通 `cargo test` 里就不可能在 watch 路径上」。
+**后半是错的，F 验过并更正了，我也自己核过**：
 
-- **`OK_WATCH_TRACE=1` 跑完整单元套件得到零行 `WATCH`，不是 trace 坏了，是那条路径没被进去。** 我三轮完整套件都是零行。
-- 推论：**如果 F 那条红是在普通 `cargo test` 里出现的，它就不可能在 `watched_tree_zips` 的 watch 路径上**，
-  只是长得像 watch 问题；要嘛是别的机制，要嘛 F 跑的是对真实 game root 的开卡（读卡器／CLI），不是单元套件。
-  这两种是完全不同的 bug，先分清楚再查。
-- 顺带钉死一个容易被怀疑的开关：[`profile.rs:57`](../Tools/ok-extract/src/profile.rs) 的 `profile::line` 是
-  **单纯的 `eprintln!` ＋ `ffi_log`，不受 `OK_PROFILE` 影响**，所以 `OK_WATCH_TRACE` 单独开就有输出。
-  零行不是因为少开了 `OK_PROFILE`。
+- 对的部分：`Watch::trace` 确实只从 [`mods.rs:478`](../Tools/ok-extract/src/mods.rs) 的 `watched_tree_zips` 进来，
+  那条路需要真实 mods 树；所以 `OK_WATCH_TRACE=1` 跑单元套件得到零行 `WATCH` 不是 trace 坏了，是 **`trace` 那一支**没进去。
+- **错的部分**：不能从「trace 没进去」推到「机制不同」。[`catalog_watch.rs:238-239`](../Tools/ok-extract/src/appearance/catalog_watch.rs)
+  的 `Watch::new` 与 `Watch::for_directory` **都只是 `platform::Watch::for_directories` 的包装**，而
+  [`sqlcache/inventory.rs:31`](../Tools/ok-extract/src/sqlcache/inventory.rs)、
+  [`mods_migration_cache.rs`](../Tools/ok-extract/src/mods_migration_cache.rs) 走的是 `for_directory`。
+  **所以那些单元测试跑的是和读卡器同一套 `ReadDirectoryChangesW` 看守码**，只差没走 `trace`。
+- 教训：「某个 trace 没输出」只能证明那一支没被进去，**不能用来证明整个机制没被进去**——尤其当入口是薄包装时。
+  我上一轮就是拿这个去排除掉了正确的方向。
+
+### 一之二、重现得出来，而且不需要并行或负载
+
+F：单跑、闲置机器就中——`cargo test --release --lib sqlcache`（15 条、0.05 秒）连跑 5 次中 1 次，再连跑 24 次又中 1 次；
+机器忙时更容易中但**不是必要条件**。我 2026-11-28 在 E 树两轮完整套件也各中一条（见下）。
+所以上一节「序列、闲置机器下不重现」那三条排除**作废**：我试的是 `catalog_watch` 自己那条测试与
+`strip_all_inventory_cache_invalidates_on_changes_and_root`，**挑错了测试**，不是条件不对。
+
+### 一之三、这个 bug 有两个方向，其中一个是正确性问题
+
+目前已知中过的测试（F 四条＋E 两条），分成两类，**代价完全不同**：
+
+| 方向 | 例子 | 症状 | 代价 |
+|---|---|---|---|
+| **误报 changed** | `mods::migration_cache::tests::bounded_roots_and_unavailable_sources`（`mods_migration_cache.rs:58`，`len 3 != CAPACITY 4`）、F 的 `shared_snapshot_tracks_add_rewrite_rename_remove_and_old_lifetime`（`left: 2 right: 1`） | 发布是 `complete && watch.available() && !watch.changed()` 把关的，误报就**不发布**／回上一份 | 白走一趟（重走树）。**只是效能** |
+| **漏掉真的变更** | `mods::migration_cache::tests::change_during_load_cannot_publish`（`mods_migration_cache.rs:78`：load 中途写入 `manifest`，断言快取**不该**发布，却发布了）、F 的 `capacity_partial_change_during_load_missing_and_poison_fall_back`、`bundle_path_cache_validates_file_and_parser_lifetime` | 看守没看到「建立 watch 之后、读完之前」那段变更，于是把读到的旧值发布成有效快取 | **正确性**：在真实路径（`watched_tree_zips`／`sqlcache::inventory`／`mods_migration_cache`）上就是**拿装 mod 之前的快取当现况** |
+
+**所以这不只是一条偶发红。** 漏一拍那一半在读卡器上的表现会是「装了 mod／改了档，开卡还是旧的」，而且不会报错。
+
+### 一之四、漏一拍的机制（读码推出来的，还没用 trace 证实）
+
+[`watch_loop`](../Tools/ok-extract/src/appearance/catalog_watch.rs) 的回圈顺序是
+`ResetEvent` → `ReadDirectoryChangesW` → 等 event → `GetOverlappedResult` → `changes.fetch_add` → 回圈顶端再 `ResetEvent`。
+**在 `fetch_add` 之后到下一轮 `ReadDirectoryChangesW` 之前，没有任何 read 在飞**——落在这个 re-arm 空档里的变更
+根本不会被记录。程式码注解只为「开场」守了这件事（「The read must be in flight before the caller walks the tree」），
+但同一个空档**每次 re-arm 都会出现一次**。`change_during_load_cannot_publish` 正好是在 load 中途写档，撞上这个空档
+就会漏掉。要修就得让「收下一个变更」与「下一个 read 在飞」之间没有空隙（例如双缓冲／两个重叠读轮替），
+不是把 50 ms 预算调大。
 
 ### 二、排除掉的假设（每条都写清楚条件，条件之外不算排除）
 
@@ -2060,7 +2089,7 @@ F 在开卡热路径上看到一条**偶发红**，判断是 watch 失效的条�
 | `mods::migration_tests::strip_all_inventory_cache_invalidates_on_changes_and_root` 偶发（我先前记的 `inventory` 疑似 flake） | 同上，25 轮，并断言「这个测试真的跑了」 | 25/25 跑到且全绿 |
 | 完整并行套件下才出现 | `cargo test --release --lib` 不加 filter，3 轮，`OK_WATCH_TRACE=1` | 3×558 passed / 0 failed |
 
-**这三条只排除了「序列或并行、闲置机器、单元套件」这个条件下的偶发**，不是「这个 bug 不存在」。
+**这三条已作废**（见一之二）：条件没错，是我挑错了测试——该挑的是 `sqlcache` 与 `mods::migration_cache` 那两族。
 
 ### 三、作废的实验：负载没有和被测期间重叠（不计入）
 
