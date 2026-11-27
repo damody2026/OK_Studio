@@ -3628,12 +3628,21 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             if let Some(chunk) = png_chunk(&bytes, PACK_CHUNK) {
                 let raw = decode_card_pack_bytes(chunk)?;
                 let pack: CardPack = bincode::deserialize(&raw).map_err(|e| e.to_string())?;
-                for PackRecord(id, query, a, value) in &pack.records { lines.push(format!("record {} {query} {} {}", hex(id), hex(a), hex(&hash16(value)))); }
-                for (k, e) in &pack.index.files { lines.push(format!("file {k} {}", hex(&hash16(&bincode::serialize(e).unwrap_or_default())))); }
+                for PackRecord(id, query, a, value) in &pack.records { lines.push(format!("record {} {query} {} {} bytes={}", hex(id), hex(a), hex(&hash16(value)), value.len())); }
+                // `bytes=` and, for an index entry that names a model, `model=`: what a trim has to weigh (the records
+                // are the payload, the index is metadata plus small files) and what it must not orphan (a kept index
+                // entry whose model was dropped is a card that stops opening). Docs/OK_BREEDING.md.
+                let describe = |e: &crate::gamefs::Entry| match e {
+                    crate::gamefs::Entry::Data(d) => format!("bytes={}", d.len()),
+                    crate::gamefs::Entry::Model(id, len) => format!("model={} bytes={len}", hex(id)),
+                    crate::gamefs::Entry::Present(len) => format!("present bytes={len}"),
+                    other => format!("{other:?}"),
+                };
+                for (k, e) in &pack.index.files { lines.push(format!("file {k} {} {}", hex(&hash16(&bincode::serialize(e).unwrap_or_default())), describe(e))); }
                 for (k, d) in &pack.index.dirs { lines.push(format!("dir {k} {}", d.len())); }
                 for (k, z) in &pack.index.zips {
                     lines.push(format!("zip {k} names={}", z.names.len()));
-                    for (i, e) in &z.entries { lines.push(format!("entry {k} {i} {}", hex(&hash16(&bincode::serialize(e).unwrap_or_default())))); }
+                    for (i, e) in &z.entries { lines.push(format!("entry {k} {i} {} {}", hex(&hash16(&bincode::serialize(e).unwrap_or_default())), describe(e))); }
                 }
             }
             if let Some(table) = crate::tree_answers::parse(&bytes) {

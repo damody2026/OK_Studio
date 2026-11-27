@@ -364,3 +364,20 @@ tris 的飾品），子女跟著一樣。守衛：`entries.rs` 的 `dummy_part_t
   2. **過濾聯集**：用一組開卡（`outfits-check` 每套服裝＋`hair-check` 的 HairDeck）觀察到的 used 集合去篩聯集。今天就做得出來，但它要假設「量到的就是全部」，而上面已經寫明那不成立（HairDeck／外觀編輯／Studio 會問別的 record；跨機器時卡自己的包正是基礎庫答不對時的退路）。
 
 這個岔路該由管封卡契約的人選，不要順手挑一條做。量測與基準都已經就位（上面兩節），選定之後就能動手。
+
+### 第二步的設計已經被數字定下來（2026-11-28）
+
+`pack-keys` 的 `record`／`file`／`entry` 行加了 `bytes=`，索引裡指到模型的還加 `model=<id>`，所以「要裁的是哪一塊」可以直接讀出來（未壓縮的 payload，包本身壓完是 41／90 MB）：
+
+| | record payload | 索引的 `Data` payload | 索引指到模型（`Model`） | 索引裡只記存在（`Present`） |
+|---|---:|---:|---:|---:|
+| 第 1 代 | 318 MB | 1 MB | 74 | 40 |
+| 第 4 代 | 912 MB | 2 MB | 118 | 68 |
+
+- **payload 幾乎全在 record 裡**，索引的實際內容只有 1–2 MB（清單 CSV、設定那類小檔）。所以裁的對象就是 record，索引不值得動。
+- 索引**必須整份繼承**，而且不只因為小：`begin_card_pack` 會把 gamefs 的 overlay 換成一個記錄用的空 overlay，而開卡時 `overlay()` 優先用掛著的 `PackScope` 的（唯讀）—— 重錄時新的 overlay 收不到東西，所以新包的索引只能沿用舊的。
+- 索引裡的 `Entry::Model(id, len)` 指到 record：**留著索引就不能把它指到的 record 裁掉**，否則走那條路的開卡會找不到東西，卡就開不起來。所以保留集合是「重錄到的 ∪ 索引指到的模型」，後者只有 74–118 個。
+
+機制上現成的零件：`refresh_edited_ok_card` 已經在用 `open_outfits(lib, &bytes, "refresh")` 把每一套服裝都開一次，`store.touched()` 也記著這輪開卡碰過的模型；重錄只要在那組開卡之前把 `store.pack` 換成 `Store::recording_in_memory()`（不要走 `begin_card_pack`，它會連 overlay 一起換掉），開完把錄到的 record 取出來，配上舊索引寫回 `okLc`。
+
+預期：第 4 代的 record 從 1514 降到 486（全服裝讀到的）加上索引指到的那些，包應該從 90 MB 掉到三分之一上下。做法先做成獨立的子命令（不要一上來就改 `breed-export`），這樣可以在不動既有卡的情況下量裁減幅度並跑完五條底線。
