@@ -23,7 +23,7 @@
 --   --mcp       ok-game-mcp.exe (default Tools/ok-game-mcp/target/release/ok-game-mcp.exe)
 --   --extra     more reader arguments, space separated (e.g. -OKLowMemory: the 16 GB laptop path, where textures drop
 --               their CPU pixels after upload; RESULT says lowmem=on|off as the reader's log decided it)
---   With --images every view is also checked (all black, all white, or no character: a PNG of the bare background),
+--   With --images every view is also checked (all black or all white: 90% of the pixels or a mean luma past 25/235; or no character: a PNG of the bare background),
 --   and the log is counted for "Attempting to load a BulkData object that cannot be loaded from disk" (bulk=):
 --   either one makes the card a card_fail.
 --
@@ -159,6 +159,9 @@ local images
 -- A view image that shows no character (the low-memory black LUT, 2026-11-17, covered the whole 3D view): a view all
 -- black or all white by image_stats (whole image), or a PNG so small it can only be the bare grey background (a view
 -- with a character is hundreds of KB; the background alone compresses to a few KB). nil when the image looks fine.
+-- "All" means 90% of the pixels or a mean luma past 25/235: a light part filling the view is not a missing character
+-- (C016 Ahri's white fox tails: white 0.53-0.62 but mean 201-208, her outlines and body still drawn; 2026-11-27, the
+-- old 50% share called that a failure).
 local imgbad = {}
 local function image_bad(path)
   local f = io.open(path, "rb"); if not f then return "missing" end
@@ -168,8 +171,8 @@ local function image_bad(path)
   local black, white = tonumber(text:match('"black"%s*:%s*([%d.]+)')), tonumber(text:match('"white"%s*:%s*([%d.]+)'))
   local mean = tonumber(text:match('"mean"%s*:%s*([%d.]+)'))
   if not mean then return nil end
-  if black > 0.5 or mean < 25 then return ("black%.2f"):format(black) end
-  if white > 0.5 or mean > 235 then return ("white%.2f"):format(white) end
+  if black > 0.9 or mean < 25 then return ("black%.2f"):format(black) end
+  if white > 0.9 or mean > 235 then return ("white%.2f"):format(white) end
   return nil
 end
 local function views()
