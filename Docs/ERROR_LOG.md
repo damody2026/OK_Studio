@@ -8190,3 +8190,10 @@ Unreal 兩個目標都重編連結成功。
 - 結論：**`plugins.rs` 是唯一一處真的保留了兩側互斥的程式**。其餘衝突都是兩邊各加不同東西，解得是對的（`appearance.rs` 的 `mod ops/textures/overlays` 與 `eye_overlay` 都在、`OKCharacterMCP.cpp` 的 `thumbnails`／`appearance_page` 與 `ops`／`textures` 都在且舊的 inline 版已刪、`OKReaderScreen.cpp` 的三個眼睛分頁都在、`DreamUIRenderer.cpp` 把 A 的 `DreamUIExperimentBackdropMode()!=2` 條件和 B 的 `.GetReference()` 併成一行、`portable_hair.rs` 留了較強的 `masked` fallback 並把兩邊的註解合起來、`reader_call` 的工具說明是兩邊的超集）。
 - 唯一的殘留是裝飾性的：`OKReaderScreen.cpp` 的 `#include "Dom/JsonObject.h"` 被合併加成兩次（另有 `Engine/Texture.h`、`Framework/Application/SlateApplication.h` 也各兩次，來自別的提交）。有 include guard，行為沒差，但正是同一個「兩邊都留」簽章，順手刪掉後面那三行（保留第一次出現的，因為 B 側註解要求 `Dom/JsonObject.h` 在 controller 標頭之前）。
 - 日後整合怎麼檢：（1）合併後跑完整 `cargo test --release --lib`，不要只看建置過不過 —— 這個 bug 不會讓任何東西編不過；（2）看一遍新增的 `unreachable pattern`／`dead_code` 警告，合併殘留只會讓功能安靜消失；（3）對同一個函式裡解過衝突的地方，逐一問「兩邊是互斥的改法還是各加一塊」，互斥就只能留一邊；（4）衝突多的整合可以用上面那招重建自動合併再 diff，比憑記憶回想解過什麼可靠。
+
+## 2026-11-27 sqlcache／unity 看目錄變更的快取測試偶發紅：是程式的競態，沒順手改（F 組 f-plugintest）
+- 現象：全跑 `cargo test --release --lib` 會偶發掛一條，三條輪流中過 —— `sqlcache::inventory::tests::shared_snapshot_tracks_add_rewrite_rename_remove_and_old_lifetime`（`assert_eq!(removed.stamps.len(),1)` 得到 2）、`sqlcache::override_lookup_tracks_zip_changes_and_owned_indexes`、`unity::tests::bundle_path_cache_validates_file_and_parser_lifetime`。
+- 不是哪次改動造成的：只跑 `cargo test --release --lib sqlcache`（15 條，0.05 秒，機器上沒有別的事）連跑 5 次，第 3 次就中 1 次。和 `plugins.rs` 毫無關係，機器忙的時候更容易中。
+- 機制（推測，未釘死）：`sqlcache::inventory::cached` 靠 `appearance/catalog_watch.rs` 的 `Watch` 判快取是否還新；`changed()` 看的是「核心設好的 event」加上「看守執行緒數到的變更計數」。測試連著做 write／rename／remove，每一步都假設下一次 `get()` 立刻看到新內容；看守執行緒在 `ResetEvent` 與重新 `ReadDirectoryChangesW` 之間、或 `Watch::for_directory` 建立時那段最多 50 ms 的「等 event 變回未signalled」的迴圈裡，會讓某一步的變更晚一拍才算進去，於是回了上一份快照。
+- 影響面：這是開卡熱路徑的快取失效條件（`Docs/CARD_OPEN_PERF_20261117.md` §十三／§十四 那個 watch），真實後果是剛裝進去的 zipmod 可能有一次開卡還讀到舊 inventory。改它要動 Win32 overlapped watch 的重新佈署順序，是共用碼，值得單獨一輪帶 `OK_WATCH_TRACE` 的實測，不該順手改，所以這次只留紀錄。
+- 給接手的人：先用 `OK_WATCH_TRACE=1` 跑上面那條單測，看每一步的變更有沒有被 named 出來、是哪一步沒算進計數；判「是測試假設太強」還是「失效條件真的會漏一拍」，再決定改測試還是改 watch。
