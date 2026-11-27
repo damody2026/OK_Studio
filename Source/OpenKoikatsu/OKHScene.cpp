@@ -75,6 +75,7 @@ void OKHNoteCry(const FString& Path); // her cries' loudness (PlayHVoice)
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/ProgressBar.h"
 #include "Components/CircularThrobber.h"
+#include "OKStreetRules.h"
 #include "Components/ScrollBox.h"
 #include "Components/ScrollBoxSlot.h"
 #include "Components/SizeBox.h"
@@ -1270,18 +1271,26 @@ void UOKHScenePanel::Click(int32 Kind){
     }
     const auto& X=Exp();
     switch(Kind){
-    case Faster:
-        // From a standstill the button only starts them moving (start, move); faster only once moving.
-        if(HIsLoop(Base)){SpeedValue=FMath::Min(1.f,SpeedValue+.15f);if(Speed)Speed->SetValue(SpeedValue);}
-        if(Mode==1&&(Base==TEXT("Idle")||Base==TEXT("Stop_Idle")||Base.EndsWith(TEXT("_A"))))Want(TEXT("WLoop"));
-        else if(Mode==2&&Base==TEXT("InsertIdle"))Want(P(TEXT("WLoop")));
-        break;
-    case Slower:
-        SpeedValue=FMath::Max(0.f,SpeedValue-.15f);if(Speed)Speed->SetValue(SpeedValue);
-        if(Mode==2&&SpeedValue<=0.f&&HIsLoop(Base))Want(P(TEXT("InsertIdle")));
-        break;
-    case Toggle:if(HIsLoop(Base)){bStrong=Base==TEXT("WLoop");Want(P(bStrong?TEXT("SLoop"):TEXT("WLoop")));}break;
-    case Stop:Want(Mode==1?(Has(TEXT("Stop_Idle"))?TEXT("Stop_Idle"):TEXT("Idle")):P(TEXT("InsertIdle")));break;
+    // Where these four go is the rules' (hstate.rs h_state, "press"): the scene only plays what comes back. Without the
+    // rules DLL (the card reader's one-on-one) the same moves are made here.
+    case Faster: case Slower: case Toggle: case Stop:{
+        const FString Press=Kind==Faster?TEXT("faster"):Kind==Slower?TEXT("slower"):Kind==Toggle?TEXT("toggle"):TEXT("stop");
+        if(const TSharedPtr<FJsonObject> Said=AskState(Press)){
+            double Rate=0;if(Said->TryGetNumberField(TEXT("speed"),Rate)){SpeedValue=FMath::Clamp(float(Rate),0.f,1.f);if(Speed)Speed->SetValue(SpeedValue);}
+            bool Strong=false;if(Said->TryGetBoolField(TEXT("strong"),Strong))bStrong=Strong;
+            FString To;if(Said->TryGetStringField(TEXT("want"),To)&&!To.IsEmpty())Want(To);
+            break;}
+        if(Kind==Faster){
+            // From a standstill the button only starts them moving (start, move); faster only once moving.
+            if(HIsLoop(Base)){SpeedValue=FMath::Min(1.f,SpeedValue+.15f);if(Speed)Speed->SetValue(SpeedValue);}
+            if(Mode==1&&(Base==TEXT("Idle")||Base==TEXT("Stop_Idle")||Base.EndsWith(TEXT("_A"))))Want(TEXT("WLoop"));
+            else if(Mode==2&&Base==TEXT("InsertIdle"))Want(P(TEXT("WLoop")));}
+        else if(Kind==Slower){
+            SpeedValue=FMath::Max(0.f,SpeedValue-.15f);if(Speed)Speed->SetValue(SpeedValue);
+            if(Mode==2&&SpeedValue<=0.f&&HIsLoop(Base))Want(P(TEXT("InsertIdle")));}
+        else if(Kind==Toggle){if(HIsLoop(Base)){bStrong=Base==TEXT("WLoop");Want(P(bStrong?TEXT("SLoop"):TEXT("WLoop")));}}
+        else Want(Mode==1?(Has(TEXT("Stop_Idle"))?TEXT("Stop_Idle"):TEXT("Idle")):P(TEXT("InsertIdle")));
+        break;}
     case Inside:Finish(Mode==2&&Her>=70.f&&!bLockHer?(bStrong?TEXT("sameS"):TEXT("sameW")):TEXT("inside"));break; // with her gauge locked she does not come with him
     case Outside:Finish(TEXT("outside"));break;
     case Drink:++Swallowed;Chain({TEXT("Drink_IN"),TEXT("Drink"),TEXT("Drink_A")});Note(OKT(TEXT("ui.hscene.event_drink")));break;
@@ -1762,6 +1771,7 @@ void UOKHScenePanel::TickAtIdle(){if(!bIdleTickOwed)return;bIdleTickOwed=false;T
 static void OKHSetText(UTextBlock* Block,const FString& Text){if(Block&&!Block->GetText().ToString().Equals(Text,ESearchCase::CaseSensitive))Block->SetText(FText::FromString(Text));}
 void UOKHScenePanel::TickScene(float Delta){
     TRACE_CPUPROFILER_EVENT_SCOPE(OK_HSceneTick);
+    ReadLimits(); // the state machine's marks, from the rules, when her level or the loaded rules changed
     if(Poses.IsEmpty()&&!Gallery->NativePairs.IsEmpty()){LoadPoses();BuildList();}
     // Taken after her no (street PrivateConsent, experience "forced"): first of all she says how could he.
     // After the scene has settled (3 s): a line asked while her first pose was put on was dropped as from before it.
@@ -1910,7 +1920,6 @@ void UOKHScenePanel::TickScene(float Delta){
     const float Rate=SpeedValue,Strong=Base==TEXT("SLoop")?1.25f:1.f;
     if(SpeedCover){const bool bCover=Mode==0&&TouchArea!=INDEX_NONE&&TouchArea!=0&&NeverHad(TouchArea);
         const ESlateVisibility Want=bCover?ESlateVisibility::HitTestInvisible:ESlateVisibility::Hidden;if(SpeedCover->GetVisibility()!=Want)SpeedCover->SetVisibility(Want);}
-    static const float HerByLevel[]={.55f,.8f,1.f,1.35f};
     // Caress (HAibu): resting on a place she is being touched; her gauge by how used to it she is, and too hard on a
     // place she has never been touched there makes her pull away (JudgeDislikesis70).
     if(Mode==0&&Queue.IsEmpty()&&TouchArea!=INDEX_NONE&&BodyTouching()&&!Base.EndsWith(TEXT("Dislikes"))&&!Base.StartsWith(TEXT("Orgasm"))){
@@ -1923,24 +1932,49 @@ void UOKHScenePanel::TickScene(float Delta){
         const float Used=FMath::Clamp(AreaExperience(TouchArea)/100.f,0.f,1.f);
         // The original's rate (HandCtrl: FemaleGaugeUp(deltaTime * rateClickGauge), rateClickGauge 2 in the H scene's HFlag,
         // level8): two points a second, fifty seconds to her climax.
-        Her+=Delta*2.f*CVarHHerRate.GetValueOnGameThread();if(bLockHer)Her=FMath::Min(Her,95.f);
-        if(Rate>=.7f&&Used<=0.f&&TouchArea!=0){Note(OKT(TEXT("ui.hscene.too_hard")));Chain({TouchArea>=3&&TouchArea<=4?TEXT("Back_Dislikes"):TEXT("Front_Dislikes"),TEXT("Idle")});TouchArea=INDEX_NONE;}
-        else if(Her>=100.f){Her=0.f;++AreaClimaxes[TouchArea];TouchArea=INDEX_NONE;ReleaseHeld();Chain({TEXT("Orgasm_Start"),TEXT("Orgasm_Loop"),TEXT("Orgasm_A"),TEXT("Idle")});Note(OKT(TEXT("ui.hscene.event_her_orgasm")));CountHerOrgasm();FOKInteractionModEvents::FireFinish(Gallery,TEXT("orgTouch"));}
+        Her+=Delta*2.f*CVarHHerRate.GetValueOnGameThread();if(bLockHer)Her=FMath::Min(Her,Limits.LockHer);
+        // Both marks are the rules' (hstate.rs limits: too hard at 70% of the speed where she is not used to it, her
+        // climax at 100). Crossed, the rules say what to play; the scene only counts and plays it.
+        if((Rate>=Limits.TooHardRate&&Used<=0.f&&TouchArea!=0)||Her>=Limits.Climax){
+            const bool bCame=!(Rate>=Limits.TooHardRate&&Used<=0.f&&TouchArea!=0);
+            TArray<FString> Play;FString Why;
+            if(const TSharedPtr<FJsonObject> Said=AskState(FString())){
+                const TArray<TSharedPtr<FJsonValue>>* Steps=nullptr;if(Said->TryGetArrayField(TEXT("chain"),Steps))for(const auto& V:*Steps)Play.Add(V->AsString());
+                Said->TryGetStringField(TEXT("note"),Why);}
+            if(Play.IsEmpty()){Play=bCame?TArray<FString>{TEXT("Orgasm_Start"),TEXT("Orgasm_Loop"),TEXT("Orgasm_A"),TEXT("Idle")}:TArray<FString>{TouchArea>=3&&TouchArea<=4?TEXT("Back_Dislikes"):TEXT("Front_Dislikes"),TEXT("Idle")};
+                Why=bCame?TEXT("ui.hscene.event_her_orgasm"):TEXT("ui.hscene.too_hard");}
+            if(bCame){Her=0.f;++AreaClimaxes[TouchArea];}
+            TouchArea=INDEX_NONE;if(bCame)ReleaseHeld();else bLipsTouch=false;
+            Chain(Play);
+            Note(OKT(*Why));
+            if(bCame){CountHerOrgasm();FOKInteractionModEvents::FireFinish(Gallery,TEXT("orgTouch"));}}
     }else if(Mode==0&&SoloInfo){ // she plays by herself: TickSolo has her gauge (here it rose twice and finished as with him)
     }else if(Queue.IsEmpty()&&HIsLoop(Base)){
-        if(Mode==1){His+=Delta*(2.5f+8.f*Rate)*Strong*CVarHHisRate.GetValueOnGameThread();if(bLockHis)His=FMath::Min(His,69.f);Her=FMath::Min(69.f,Her+Delta*.8f);if(His>=70.f&&Wanted.IsEmpty())Want(TEXT("OLoop"));}
-        else{const float Both=Delta*(1.5f+6.f*Rate)*Strong*HerByLevel[FMath::Clamp(Level(),0,3)]; // he rises as fast as she does (user 2026-11-04); the panel's rates set them apart
+        if(Mode==1){His+=Delta*(2.5f+8.f*Rate)*Strong*CVarHHisRate.GetValueOnGameThread();if(bLockHis)His=FMath::Min(His,Limits.LockHisService);Her=FMath::Min(Limits.LockHisService,Her+Delta*.8f);
+            // His mark for the last loop is the rules' (70 in the original).
+            if(His>=Limits.HisReady&&Wanted.IsEmpty()){FString To;if(const TSharedPtr<FJsonObject> Said=AskState(FString()))Said->TryGetStringField(TEXT("want"),To);Want(To.IsEmpty()?TEXT("OLoop"):To);}}
+        else{const float Both=Delta*(1.5f+6.f*Rate)*Strong*Limits.HerByLevel; // he rises as fast as she does (user 2026-11-04); the panel's rates set them apart
             His+=Both*CVarHHisRate.GetValueOnGameThread();Her+=Both*CVarHHerRate.GetValueOnGameThread();
-            if(bLockHer)Her=FMath::Min(Her,95.f);if(bLockHis)His=FMath::Min(His,95.f);
+            if(bLockHer)Her=FMath::Min(Her,Limits.LockHer);if(bLockHis)His=FMath::Min(His,Limits.LockHis);
             // Locked, he does not come with her (as she does not come with him locked: the line below).
             // Nor without a condom in her vagina: he rises as fast as she does, so that would be every time and he never chose.
-            if(Her>=100.f)Finish(His>=70.f&&!bLockHis&&(bCondom||bAnalPlay)?(Strong>1.f?TEXT("sameS"):TEXT("sameW")):(Strong>1.f?TEXT("orgS"):TEXT("orgW")));
-            else if(His>=100.f)Finish(!bCondom?TEXT("outside"):Her>=70.f&&!bLockHer?(Strong>1.f?TEXT("sameS"):TEXT("sameW")):TEXT("inside"));}
-    }else if(Queue.IsEmpty()&&Base==TEXT("OLoop")&&Mode==1){His=FMath::Min(bLockHis?95.f:100.f,His+Delta*3.f);if(His>=100.f)Finish(Poses.IsValidIndex(ActivePose)&&FinishInMouth()?TEXT("inside"):TEXT("outside"));}
+            // Whichever gauge fills first, whose climax it is is the rules' (hstate.rs finish_on_her / finish_on_him).
+            if(Her>=Limits.Climax||His>=Limits.Climax){FString Kind;
+                if(const TSharedPtr<FJsonObject> Said=AskState(FString()))Said->TryGetStringField(TEXT("finish"),Kind);
+                if(Kind.IsEmpty())Kind=Her>=Limits.Climax?(His>=Limits.HisReady&&!bLockHis&&(bCondom||bAnalPlay)?(Strong>1.f?TEXT("sameS"):TEXT("sameW")):(Strong>1.f?TEXT("orgS"):TEXT("orgW")))
+                                                         :(!bCondom?TEXT("outside"):Her>=70.f&&!bLockHer?(Strong>1.f?TEXT("sameS"):TEXT("sameW")):TEXT("inside"));
+                Finish(*Kind);}}
+    }else if(Queue.IsEmpty()&&Base==TEXT("OLoop")&&Mode==1){His=FMath::Min(bLockHis?Limits.LockHis:Limits.Climax,His+Delta*3.f);
+        if(His>=Limits.Climax){FString Kind;if(const TSharedPtr<FJsonObject> Said=AskState(FString()))Said->TryGetStringField(TEXT("finish"),Kind);
+            Finish(*(Kind.IsEmpty()?FString(Poses.IsValidIndex(ActivePose)&&FinishInMouth()?TEXT("inside"):TEXT("outside")):Kind));}}
     else if(Queue.IsEmpty()){Her=FMath::Max(0.f,Her-Delta*3.f);His=FMath::Max(0.f,His-Delta*3.f);}
     Her=FMath::Clamp(Her,0.f,100.f);His=FMath::Clamp(His,0.f,100.f);
     // In her mouth she decides herself if he waits (HHoushi Oral_Idle: drink or spit after a while).
-    if(Queue.IsEmpty()&&Base==TEXT("Oral_Idle")&&OralIdleSince>0.&&Now-OralIdleSince>8.){OralIdleSince=0.;static const float DrinkChance[]={.2f,.35f,.6f,.85f};Click(FMath::FRand()<DrinkChance[FMath::Clamp(Level(),0,3)]?Drink:Vomit);} // her own choice: the more used to it, the likelier she swallows
+    // Her own choice once he has waited: how long and how likely she swallows are the rules' (hstate.rs drink_chance,
+    // the more used to it the likelier).
+    if(Queue.IsEmpty()&&Base==TEXT("Oral_Idle")&&OralIdleSince>0.&&Now-OralIdleSince>Limits.OralIdle){OralIdleSince=0.;
+        float Chance=Limits.DrinkChance;if(const TSharedPtr<FJsonObject> Said=AskState(FString())){double V=0;if(Said->TryGetNumberField(TEXT("drink_chance"),V))Chance=float(V);}
+        Click(FMath::FRand()<Chance?Drink:Vomit);}
     {TRACE_CPUPROFILER_EVENT_SCOPE(OK_HTickSpeed);ApplySpeed();UpdateMotion(Delta);UpdateCaress(Delta);UpdateCaressItems(Delta);}
     // Her spoken answer is over: her breathing goes on (the line stopped it).
     // What is being put on stays on screen until it is on: without it the wait looks like a hang (user 2026-11-07).
@@ -3646,6 +3680,41 @@ void UOKHScenePanel::HoldAlignment(bool bBefore){
     AKKPreviewActor* Girl=Gallery?Gallery->PreviewActor.Get():nullptr;
     if(bBefore){if(HerHolds++==0&&IsValid(Girl)&&AlignedHer==Girl){HerAlignHeld=HerApplied;MoveParts(Girl,FVector::ZeroVector,HerApplied);}}
     else if(HerHolds>0&&--HerHolds==0){const FVector Want=HerAlignHeld;HerAlignHeld=FVector::ZeroVector;if(IsValid(Girl)&&AlignedHer==Girl)MoveParts(Girl,Want,HerApplied);}
+}
+// The rules' numbers for the state machine, read once a level (the DLL can be swapped while the game runs, so its
+// generation counts too). Without the rules the scene keeps the same numbers written into FHLimits.
+void UOKHScenePanel::ReadLimits(){
+    FOKStreetRules* Rules=OKStreetActiveRules();const int32 Hers=FMath::Clamp(Level(),0,3);
+    const int32 Want=Rules&&Rules->IsOpen()?Hers+16*Rules->Generation():Hers;if(Want==LimitsFor)return;LimitsFor=Want;
+    if(!Rules||!Rules->IsOpen())return;
+    auto Ask=MakeShared<FJsonObject>();Ask->SetStringField(TEXT("rule"),TEXT("h_state_limits"));Ask->SetNumberField(TEXT("level"),Hers);
+    FString Error;const TSharedPtr<FJsonObject> Said=Rules->Eval(Ask,Error);
+    if(!Said.IsValid()){UE_LOG(LogTemp,Warning,TEXT("H scene: the rules gave no state limits (%s), keeping the scene's own"),*Error);return;}
+    auto Read=[&](const TCHAR* Key,float& Out){double V=0;if(Said->TryGetNumberField(Key,V))Out=float(V);};
+    Read(TEXT("too_hard_rate"),Limits.TooHardRate);Read(TEXT("his_ready"),Limits.HisReady);Read(TEXT("climax"),Limits.Climax);
+    Read(TEXT("lock_her_at"),Limits.LockHer);Read(TEXT("lock_his_service_at"),Limits.LockHisService);Read(TEXT("lock_his_at"),Limits.LockHis);
+    Read(TEXT("her_rate_by_level"),Limits.HerByLevel);Read(TEXT("drink_chance"),Limits.DrinkChance);Read(TEXT("oral_idle_seconds"),Limits.OralIdle);
+    UE_LOG(LogTemp,Display,TEXT("H scene: state limits from the rules for level %d (his %.0f, climax %.0f, her rate %.2f)"),Hers,Limits.HisReady,Limits.Climax,Limits.HerByLevel);
+}
+// What to play now: the scene's own facts to the rules, their answer back. Press is one of faster / slower / toggle /
+// stop, or empty when a gauge reached its mark. Null when there are no rules to ask (the scene then does it itself).
+TSharedPtr<FJsonObject> UOKHScenePanel::AskState(const FString& Press){
+    FOKStreetRules* Rules=OKStreetActiveRules();if(!Rules||!Rules->IsOpen())return nullptr;
+    const FString State=Current();
+    auto Ask=MakeShared<FJsonObject>();Ask->SetStringField(TEXT("rule"),TEXT("h_state"));
+    Ask->SetNumberField(TEXT("mode"),Mode);Ask->SetStringField(TEXT("state"),State);
+    Ask->SetNumberField(TEXT("her"),Her);Ask->SetNumberField(TEXT("his"),His);Ask->SetNumberField(TEXT("rate"),SpeedValue);
+    Ask->SetNumberField(TEXT("level"),Level());Ask->SetBoolField(TEXT("strong"),bStrong);
+    Ask->SetBoolField(TEXT("condom"),bCondom);Ask->SetBoolField(TEXT("anal"),bAnalPlay);
+    Ask->SetBoolField(TEXT("lock_her"),bLockHer);Ask->SetBoolField(TEXT("lock_his"),bLockHis);
+    Ask->SetBoolField(TEXT("has_stop_idle"),Has(TEXT("Stop_Idle")));
+    Ask->SetBoolField(TEXT("in_mouth"),Poses.IsValidIndex(ActivePose)&&FinishInMouth());
+    Ask->SetNumberField(TEXT("touch_area"),TouchArea);Ask->SetNumberField(TEXT("area_used"),TouchArea>=0?AreaExperience(TouchArea):0.f);
+    Ask->SetNumberField(TEXT("idle_seconds"),OralIdleSince>0.?FPlatformTime::Seconds()-OralIdleSince:0.);
+    if(!Press.IsEmpty())Ask->SetStringField(TEXT("press"),Press);
+    FString Error;const TSharedPtr<FJsonObject> Said=Rules->Eval(Ask,Error);
+    if(!Said.IsValid()){UE_LOG(LogTemp,Warning,TEXT("H scene: the rules said nothing for %s in %s (%s)"),Press.IsEmpty()?TEXT("the gauges"):*Press,*State,*Error);return nullptr;}
+    return Said;
 }
 void UOKHScenePanel::SyncPair(){if(Gallery&&Gallery->PairedPlayback)Gallery->PairedPlayback->SyncAsync();}
 // The two of them stepped and turned together, around her (MoveBase). Step is in her own frame (forward is where she

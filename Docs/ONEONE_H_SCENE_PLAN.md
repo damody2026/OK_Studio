@@ -195,3 +195,37 @@ MCP：`/hscene` 的回覆多了 `panel`（`hidden`、`settings_open`、`leave_sh
 MCP：`/hscene` 的 `panel` 這次補了 `moved`（X、Y、轉了幾度）、`move_kind`（3600）與 `light`（ramp／from／tint／camera，用 `game_exec` 設 `ok.HScene.*` 改）。**上一段沒驗到的 `panel` 這次驗了**：`{"hidden":false,"hide_kind":2304,"leave_kind":2305,"leave_shown":false,"light":{...},"move_kind":3600,"moved":[0,0,0],"room":0,"settings_kind":2300,"settings_open":false}`；按 `{"kind":2304}` 之後 `hidden` 變 true，畫面右上出現「顯示面板」，再按一次回來。
 
 截圖：`E:\OpenKoikatsu\Saved\StreetSocial\Play-20261127T151240\control_shots\shot.0001.png`（位置那排）、`shot.0002.png`（兩人挪開並轉過）、`shot.0003.png`（面板收起只剩「顯示面板」）。
+
+## 8. 狀態機依模式自動推進（實作順序第 4 步，2026-11-27）
+
+**先核對**：自動推進本來就有——場景從頭到尾沒有要玩家選狀態，`Chain`／`Queue`／`Want` 自己走（按「開始動」→ WLoop、她的計量滿 → Orgasm_Start→Loop→A→Idle、他滿 → 射精收尾）。讀卡器那個狀態下拉（`PairStateCombo`）是**播放用的機構**，面板透過它把想要的狀態送進配對播放，不是要玩家手選；它照指示留著，`/hscene` 也還能強制跳狀態。
+
+**這次做的是把「決定」搬到規則裡**（`Tools/ok-rules/src/hstate.rs`，無狀態）：
+
+| 規則回答什麼 | 進去的事實 | 原作出處 |
+|---|---|---|
+| `h_state_limits`：場景每幀要比的那些數 | 她的經驗等級 | 70（他可以射）、100（計量滿）、70% 速度（太用力）、鎖住時停在 95／69、她的上升倍率四級、嘴裡等 8 秒與吞下機率四級 |
+| `h_state`：現在該播什麼 | 模式、現在的狀態、兩個計量、速度、強弱、保險套、肛門、兩個鎖、她的等級、摸的部位與那個部位的熟練度、嘴裡與否、等了幾秒、這一下按了什麼 | `HSceneProc`／`HAibu`／`HHoushi`／`HSonyu` |
+
+回傳的是「播什麼」：`chain`（一串狀態，例如她的高潮 `Orgasm_Start→Orgasm_Loop→Orgasm_A→Idle`）、`want`（下一個狀態）、`finish`（`orgW`／`sameS`／`inside`／`outside`…）、`note`（文字 id）、`speed`／`strong`、`drink_chance`，外加 `limits`。UE 只負責播與計數。
+
+**怎麼不每幀呼叫**：門檻（`limits`）在她的等級或規則 DLL 換掉時讀一次存起來，場景每幀比的是這份數；**跨過門檻或他按了那四個鍵時才問一次** `h_state`。沒有規則 DLL 時（讀卡器開的 1 對 1）落回場景裡原本那幾個數，行為不變。
+
+**和原作對照**：
+
+- 男 ≥70 才進 OLoop／才給射精：照原作。
+- 太用力的拒絕：速度 ≥70%、那個部位熟練度 0、不是嘴唇（area 0），且她的卡沒說她不拒絕（原作的 `denial.aibu`）——四個條件都照原作，測試一條一條鎖住。
+- **和原作不同**：生插入在陰道裡時他不跟著她一起高潮（`finish_on_her` 要 `condom || anal`）。原作沒有這條；這裡他的計量和她一樣快，不擋的話每次都會變成內射，玩家等於沒選過（使用者 2026-11-04 的決定）。肛門裡沒有這個問題，所以照舊一起。
+- 她的上升倍率四級 `0.55 / 0.8 / 1.0 / 1.35` 是這邊實玩調出來的，不是原作的曲線；搬進規則時原樣帶過去，沒有順手改。
+
+**驗收**：`cargo test --lib hstate` 8 passed（三種模式的正常推進與邊界：計量滿、速度歸零、未經驗被拒、保險套切換、肛門許可、鎖住計量、嘴裡等待），全套 **317 passed / 0 failed**。
+
+**遊戲裡實跑（貞德，淫亂，`-Editor -Control`，2026-11-27）**：規則真的被問到了——`H scene: state limits from the rules for level 3 (his 70, climax 100, her rate 1.35)`，整場沒有一行 `the rules said nothing`。三種模式各走一輪，狀態序列用 `/hscene` 連續取樣記下來：
+
+| 模式 | 狀態序列 | 看的是什麼 |
+|---|---|---|
+| 愛撫 | `M_Idle → Orgasm_Start → Orgasm_Loop → Orgasm_A → Idle` | 她的計量滿了自己走完整串，**Start 沒有被跳過**，最後回到 Idle 不卡住 |
+| 奉仕（單手口交） | `Idle → WLoop → OLoop → IN_Loop → Oral_Idle → Drink_A` | 他到 70 自己進 OLoop、到頂自己射在嘴裡、`Oral_Idle` 等了 8 秒之後**她自己決定**吞下（淫亂 0.85） |
+| 插入（正常位） | `Idle → Insert → WLoop → OLoop → WF_IN_Loop → WS_IN_A` | 插入動作不被跳過、律動自己推進到兩人一起高潮的收尾 |
+
+截圖 `E:\OpenKoikatsu\Saved\StreetSocial\Play-20261127T153921\control_shots\shot.0001.png`。手選狀態下拉照指示留著（`PairStateCombo`，`/hscene` 可強制跳狀態），自動化驗收還要用它。

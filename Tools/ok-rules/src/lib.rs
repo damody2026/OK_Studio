@@ -28,6 +28,7 @@ pub mod heroine;
 pub mod clinic;
 pub mod wardrobe;
 pub mod hexp;
+pub mod hstate;
 mod hexp_edges;
 pub mod pregnancy;
 pub mod invite;
@@ -188,6 +189,7 @@ impl Rules {
                     .or_else(|| invite::eval(tuning.places_in(locale::lang(&request)), &kind, &request))
                     .or_else(|| mind::eval(&kind, &request))
                     .or_else(|| hexp::eval(&kind, &request))
+                    .or_else(|| hstate::eval(&kind, &request))
                     .or_else(|| clinic::eval(&kind, &request))
                     .or_else(|| wardrobe::eval(&kind, &request))
                     .or_else(|| pregnancy::eval(&kind, &request))

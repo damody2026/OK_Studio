@@ -580,6 +580,13 @@ private:
     void FeetToHers(class AKKPreviewActor* Girl,class AKKPreviewActor* Him,FVector (&Out)[2]) const;
     // The pair solves its next frame in the background (ok.Anim.AsyncPair): wait for it before touching either session.
     void SyncPair();
+    // The state machine's numbers and its answers come from the rules (Tools/ok-rules hstate.rs, no state of their own):
+    // the marks are read once a level (ReadLimits) and compared here every frame, and when one is crossed, or he presses
+    // one of the four, AskState says what to play. Without the rules DLL (the card reader's one-on-one) the scene falls
+    // back to the same numbers written in it.
+    struct FHLimits{float TooHardRate=.7f,HisReady=70.f,Climax=100.f,LockHer=95.f,LockHisService=69.f,LockHis=95.f,HerByLevel=1.f,DrinkChance=.6f,OralIdle=8.f;};
+    FHLimits Limits;int32 LimitsFor=-1;void ReadLimits();
+    TSharedPtr<FJsonObject> AskState(const FString& Press);
     void RestoreAlign();
     float AlignFoot=0.f,AlignPushed=0.f,AlignDeep=0.f;
     float FeetMin[2]={0,0},FeetMax[2]={0,0},FeetShown[4]={0,0,0,0}; // his and her lower ankle over the floor, range in the last two seconds // his lower ankle above her floor (cm), for /hscene
