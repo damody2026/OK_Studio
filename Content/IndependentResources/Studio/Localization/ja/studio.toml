@@ -8,3 +8,7 @@
 "load.stage_objects" = "シーンのオブジェクトを整理中 {done, number} / {total, number}"
 "load.stage_open" = "シーンを開いています…"
 "load.stage_release" = "前のシーンを解放中…"
+"save.title" = "シーンを保存中"
+"save.stage_write" = "シーンファイルを書き込み中…"
+"save.stage_views" = "シーンの画像を撮影中…"
+"save.stage_card" = "シーンカードを書き込み中（キャラカードを含む）…"

@@ -26,6 +26,8 @@ namespace
 	{
 		int32 Depth = 0;
 		FString Scene, Text, Step;
+		/** The box's heading (a text id): which kind of work holds the thread, loading a scene or saving one. */
+		FString Title = TEXT("load.title");
 		/** The scene the last steps were for: the build after them shows it (an imported KStudio scene has no file of
 		 *  its own until it is saved, so the studio's File is empty then). */
 		FString LastScene;
@@ -73,10 +75,10 @@ namespace
 	}
 }
 
-void SOKStudioLoadOverlay::BeginStage(const FString& SceneName)
+void SOKStudioLoadOverlay::BeginStage(const FString& SceneName, const TCHAR* TitleId)
 {
 	FLoadStage& S = Stage();
-	if (S.Depth++ == 0) { S.Scene = SceneName; S.Step = TEXT("load.waiting"); S.Text = OKStudioT(TEXT("load.waiting")); S.Done = S.Total = 0; PaintNow(true); }
+	if (S.Depth++ == 0) { S.Scene = SceneName; S.Title = TitleId; S.Step = TEXT("load.waiting"); S.Text = OKStudioT(TEXT("load.waiting")); S.Done = S.Total = 0; PaintNow(true); }
 }
 
 void SOKStudioLoadOverlay::SetStage(const TCHAR* Step, const FString& Text, int32 Done, int32 Total)
@@ -96,7 +98,7 @@ int32 SOKStudioLoadOverlay::StagePaints() { return Stage().Paints; }
 void SOKStudioLoadOverlay::EndStage()
 {
 	FLoadStage& S = Stage();
-	if (S.Depth > 0 && --S.Depth == 0) { S.Text.Reset(); S.LastScene = MoveTemp(S.Scene); S.Scene.Reset(); }
+	if (S.Depth > 0 && --S.Depth == 0) { S.Text.Reset(); S.LastScene = MoveTemp(S.Scene); S.Scene.Reset(); S.Title = TEXT("load.title"); }
 }
 
 TSharedRef<FJsonObject> SOKStudioLoadOverlay::StateJson(const UOKStudioGame* InGame)
@@ -174,7 +176,7 @@ void SOKStudioLoadOverlay::Construct(const FArguments& InArgs)
 							]
 							+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
 							[
-								Label(FText::FromString(OKStudioT(TEXT("load.title"))), 16.f)
+								Label(TAttribute<FText>::CreateSP(this, &SOKStudioLoadOverlay::Title), 16.f)
 							]
 							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 							[
@@ -188,7 +190,7 @@ void SOKStudioLoadOverlay::Construct(const FArguments& InArgs)
 						]
 						+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 12.f, 0.f, 0.f)
 						[
-							SNew(SBox).HeightOverride(8.f)
+							SNew(SBox).HeightOverride(8.f).Visibility(this, &SOKStudioLoadOverlay::BarShown)
 							[
 								SNew(SProgressBar).Percent(this, &SOKStudioLoadOverlay::Fraction).FillColorAndOpacity(On())
 								.BackgroundImage(Brush(ListArea()))
@@ -209,6 +211,12 @@ EVisibility SOKStudioLoadOverlay::Shown() const
 {
 	int32 Built, Total;
 	return Stage().Depth > 0 || Progress(Game.Get(), Built, Total) ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+}
+
+FText SOKStudioLoadOverlay::Title() const
+{
+	// The steps say what they are for (saving a scene, loading one); the build after them is always a load.
+	return FText::FromString(OKStudioT(Stage().Depth > 0 ? *Stage().Title : TEXT("load.title")));
 }
 
 FText SOKStudioLoadOverlay::SceneName() const
@@ -238,11 +246,20 @@ FText SOKStudioLoadOverlay::PercentText() const
 
 TOptional<float> SOKStudioLoadOverlay::Fraction() const
 {
-	// A step that counts (cards converted, objects read) fills the bar for that step.
-	if (Stage().Depth > 0) return Stage().Total > 0 ? float(Stage().Done) / float(Stage().Total) : 0.f;
+	// A step that counts (cards converted, objects read) fills the bar for that step. A step that counts nothing has no
+	// share to give: no percent, and BarShown takes the bar away rather than let it stand at 0 or (as SProgressBar's
+	// marquee draws with this style, a solid block across the whole width) look finished. The throbber beside the title
+	// is what says it is still working then. No invented percentages (Docs/READER_BUSY_PROGRESS.md).
+	if (Stage().Depth > 0) return Stage().Total > 0 ? TOptional<float>(float(Stage().Done) / float(Stage().Total)) : TOptional<float>();
 	int32 Built, Total;
-	if (!Progress(Game.Get(), Built, Total) || Total <= 0) return 0.f;
+	if (!Progress(Game.Get(), Built, Total) || Total <= 0) return TOptional<float>();
 	return float(Built) / float(Total);
+}
+
+EVisibility SOKStudioLoadOverlay::BarShown() const
+{
+	// Only where there is a real share to show (see Fraction).
+	return Fraction().IsSet() ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
 }
 
 float SOKStudioLoadOverlay::Scale() const

@@ -105,7 +105,9 @@ UWorld* UOKStudioGame::GetTickableGameObjectWorld() const { return SceneActor ? 
 
 TArray<FString> UOKStudioGame::AvailableCards()
 {
+	const double Began = FPlatformTime::Seconds();
 	TArray<FString> Files;
+	ON_SCOPE_EXIT { UE_LOG(LogTemp, Verbose, TEXT("Studio card list: %d cards in %.2fs"), Files.Num(), FPlatformTime::Seconds() - Began); };
 	// Hidden folders below CharacterCards are skipped; the project path itself may be relative ("../../..") and must
 	// not count, so only the part below the cards folder is looked at.
 	const FString Root = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / TEXT("CharacterCards"));
@@ -776,6 +778,14 @@ TArray<int32> UOKStudioGame::SelectionRoots() const
 
 bool UOKStudioGame::Save(const FString& Path, FString& OutError)
 {
+	const double SaveBegan = FPlatformTime::Seconds();
+	ON_SCOPE_EXIT { UE_LOG(LogTemp, Verbose, TEXT("Studio scene save: %.2fs (%s)"), FPlatformTime::Seconds() - SaveBegan, *Path); };
+	// The save holds the game thread, as the open does: writing a scene card writes every character card into it and
+	// takes the three views first (2026-11-27: 0.28 s with one character, 0.61 s with two, and it grows with them, a
+	// card being tens of MB). Over half a second with nothing moving reads as a hang, so the loading box says what it
+	// is doing here too (Docs/READER_BUSY_PROGRESS.md); under half a second it never appears.
+	SOKStudioLoadOverlay::BeginStage(FPaths::GetBaseFilename(Path), TEXT("save.title"));
+	ON_SCOPE_EXIT { SOKStudioLoadOverlay::EndStage(); };
 	FOKStudioModRegistry::Get().NotifySceneSave();
 	IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
 	Document->SavedView.bSet = true;
@@ -788,21 +798,25 @@ bool UOKStudioGame::Save(const FString& Path, FString& OutError)
 		// OK scene card: the current view and the three views, with the scene and its character cards inside. Written beside
 		// the file first: the old card stays whole until the new one is complete.
 		if (!Viewer || !SceneActor) { OutError = TEXT("studio not running"); return false; }
+		SOKStudioLoadOverlay::SetStage(TEXT("save.stage_views"), OKStudioT(TEXT("save.stage_views")));
 		UpdateViewer();
 		SyncNow();
 		const UCameraComponent* Camera = Viewer->GetCameraComponent();
 		TArray<TArray<uint8>> Views;
 		if (!FOKSceneCard::CaptureViews(SceneActor, Camera->GetComponentTransform(), Camera->FieldOfView, &Camera->PostProcessSettings, Views, OutError)) return false;
+		SOKStudioLoadOverlay::SetStage(TEXT("save.stage_card"), OKStudioT(TEXT("save.stage_card")));
 		const FString Temp = FPaths::GetPath(Path) / FPaths::GetBaseFilename(Path) + TEXT(".saving.png");
 		if (!FOKSceneCard::Write(Document, Views, Temp, OutError)) { IFileManager::Get().Delete(*Temp, false, true, true); return false; }
 		if (!UOKSceneDocument::ReplaceFile(Temp, Path, OutError)) return false;
 	}
 	else
 	{
+		SOKStudioLoadOverlay::SetStage(TEXT("save.stage_write"), OKStudioT(TEXT("save.stage_write")));
 		if (!Document->SaveToFile(Path, OutError)) return false;
 		// The list shows this picture (U226). The scene is saved whether or not it could be taken.
 		if (Viewer && SceneActor)
 		{
+			SOKStudioLoadOverlay::SetStage(TEXT("save.stage_views"), OKStudioT(TEXT("save.stage_views")));
 			UpdateViewer();
 			SyncNow();
 			const UCameraComponent* Camera = Viewer->GetCameraComponent();
@@ -2158,6 +2172,8 @@ FString UOKStudioGame::ExportOkAnim(int32 Id, float Fps, FString& OutError)
 
 bool UOKStudioGame::CaptureToPng(const FString& Path, int32 Width, int32 Height, FString& OutError, bool bTransparent)
 {
+	const double ShotBegan = FPlatformTime::Seconds();
+	ON_SCOPE_EXIT { UE_LOG(LogTemp, Verbose, TEXT("Studio capture to png: %dx%d in %.2fs"), Width, Height, FPlatformTime::Seconds() - ShotBegan); };
 	if (!Viewer || !SceneActor) { OutError = TEXT("studio not running"); return false; }
 	Width = FMath::Clamp(Width, 16, 8192);
 	Height = FMath::Clamp(Height, 16, 8192);

@@ -680,6 +680,17 @@ void AOKStreetSocialScene::BeginPrivate(int32 Character,const FString& TryCard,i
     .Text(FText::FromString(OKT(TryOn?TEXT("ui.clothes.try_done"):TEXT("ui.contacts.leave_one_on_one"))))
     .OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(Weak.IsValid())Weak->FinishPrivate();return FReply::Handled();})]];
   GEngine->GameViewport->AddViewportWidgetContent(S.PrivateLeave.ToSharedRef(),20);
+  // Her high model opens in the background (seconds: the card, her materials, her textures, OKInteractionMode.cpp), and
+  // until it is up the street overlay is hidden and the H panel does not exist yet, so ContactsNotice above is set but
+  // nowhere on screen: pressing 開始 looked like nothing happened. This says it is loading until the scene is ready
+  // (the rule: anything over half a second says what it is doing, Docs/READER_BUSY_PROGRESS.md). No share to show --
+  // the steps are of very different lengths -- so it is the turning throbber and the words, never a made-up percentage.
+  S.PrivateLoading=SNew(SBox).HAlign(HAlign_Center).VAlign(VAlign_Center)
+   [SNew(SBorder).BorderImage(OKStreetGlassPanel()).Padding(FMargin(22,16))
+    [SNew(SHorizontalBox)
+     +SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0,0,12,0)[SNew(SCircularThrobber).Radius(11.f).NumPieces(8).Period(0.9f)]
+     +SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(STextBlock).Text(FText::FromString(OKT(TEXT("ui.contacts.loading_one_on_one")))).AutoWrapText(true).WrapTextAt(420)]]];
+  GEngine->GameViewport->AddViewportWidgetContent(S.PrivateLoading.ToSharedRef(),21);
   // The microphone too (user, 2026-11-12): the street's panel with it is put away here. Bottom left, under the H panel's settings buttons (top left).
   if(!TryOn){S.PrivateMic=SNew(SBox).HAlign(HAlign_Left).VAlign(VAlign_Bottom).Padding(FMargin(16,0,0,16))[SNew(SBox).WidthOverride(340)[SNew(SBorder).BorderImage(OKStreetGlassPanel()).Padding(10)[SAssignNew(S.PrivateMicHolder,SBox)]]];
    RefreshPrivateMic();GEngine->GameViewport->AddViewportWidgetContent(S.PrivateMic.ToSharedRef(),20);}}
@@ -754,6 +765,8 @@ void AOKStreetSocialScene::FinishPrivate(){
  if(auto* PC=GetWorld()->GetFirstPlayerController())PC->SetViewTarget(S.Camera.Get());
  if(S.Overlay)S.Overlay->SetVisibility(EVisibility::Visible);
  if(S.PrivateLeave.IsValid()){if(GEngine&&GEngine->GameViewport)GEngine->GameViewport->RemoveViewportWidgetContent(S.PrivateLeave.ToSharedRef());S.PrivateLeave.Reset();}
+ // Left (or it failed) while she was still opening: the loading words go with it, never left turning on the street.
+ if(S.PrivateLoading.IsValid()){if(GEngine&&GEngine->GameViewport)GEngine->GameViewport->RemoveViewportWidgetContent(S.PrivateLoading.ToSharedRef());S.PrivateLoading.Reset();}
  if(S.PrivateMic.IsValid()){if(GEngine&&GEngine->GameViewport)GEngine->GameViewport->RemoveViewportWidgetContent(S.PrivateMic.ToSharedRef());S.PrivateMic.Reset();S.PrivateMicHolder.Reset();}
  // Her memory of the session: when it started (the memory's own time), how long, and every thing they did, in order.
  if(S.HighPrivateResult.IsValid()&&!S.PrivateTryOn&&S.Manifest.Characters.IsValidIndex(Girl)){
@@ -811,6 +824,10 @@ bool AOKStreetSocialScene::TickPrivate(double Now){
   for(const auto& Agent:S.Agents)OKSetCrowdRuntimeCharacterMotion(this,Agent.Slot,FTransform(S.RenderedRotations[Agent.Slot],Agent.Position+OKStreetOffstage),0.f,Hidden);}
  // Esc leaves it like the leave button (the scene's own Esc check sees only real keys, not the control channel's).
  if(S.PrivateMode.IsValid()&&OKKeyPressed(GetWorld()->GetFirstPlayerController(),EKeys::Escape)){FinishPrivate();return true;}
+ // Her high model is up (or the scene gave up): the loading words go away, the H panel takes over.
+ if(S.PrivateLoading.IsValid()&&(!S.PrivateMode.IsValid()||S.PrivateMode->IsReady()||S.PrivateMode->IsFinished()||!S.PrivateMode->Error.IsEmpty())){
+  if(GEngine&&GEngine->GameViewport)GEngine->GameViewport->RemoveViewportWidgetContent(S.PrivateLoading.ToSharedRef());S.PrivateLoading.Reset();
+  UE_LOG(LogTemp,Display,TEXT("Street private: her high model ready after %.1f s"),FPlatformTime::Seconds()-S.HighPrivateAt);}
  if(S.PrivateMode.IsValid()){
   // Talk while it happens: his line from the H panel goes to her as free talk (she is the partner while the scene is
   // open, FreeTalkPartner), with what she is in the middle of; her answer is shown on the panel.

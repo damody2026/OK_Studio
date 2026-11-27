@@ -1,6 +1,7 @@
 // OK Studio panel: floating windows and their saved places, the dialog, the workspace tree's editing, scene files
 // (browser, backups, the open report, the resource check, stories), screenshots, the timeline and its export, settings.
 #include "SOKStudioPanel.h"
+#include "Misc/ScopeExit.h"
 #include "KKCardReader.h"
 #include "KKCardWorkspace.h"
 #include "KKRustExtract.h"
@@ -971,6 +972,10 @@ FString SOKStudioPanel::ScenePicture(const FString& File)
 
 void SOKStudioPanel::ScanScenes()
 {
+	// Every PNG in the folder is opened to tell a scene card from any other picture (FOKSceneCard::Kind), as the card
+	// reader's wall does: how long that takes decides whether it needs to say so on screen.
+	const double ScanBegan = FPlatformTime::Seconds();
+	ON_SCOPE_EXIT { UE_LOG(LogTemp, Verbose, TEXT("Studio scene list: %d scenes in %.2fs (%s%s)"), SceneList.Num(), FPlatformTime::Seconds() - ScanBegan, *SceneFolder, bSceneRecursive ? TEXT(", recursive") : TEXT("")); };
 	if (SceneFolder.IsEmpty()) SceneFolder = UOKStudioGame::SceneDirectory();
 	SceneList.Reset();
 	if (bSceneRecursive)
@@ -2491,6 +2496,8 @@ TSharedRef<SWidget> SOKStudioPanel::BuildStories()
 
 FString SOKStudioPanel::TakeShot()
 {
+	const double ShotBegan = FPlatformTime::Seconds();
+	ON_SCOPE_EXIT { UE_LOG(LogTemp, Verbose, TEXT("Studio screenshot: %dx%d in %.2fs"), ShotW, ShotH, FPlatformTime::Seconds() - ShotBegan); };
 	if (!Game.IsValid()) return FString();
 	const FString Folder = ShotDirectory();
 	IFileManager::Get().MakeDirectory(*Folder, true);

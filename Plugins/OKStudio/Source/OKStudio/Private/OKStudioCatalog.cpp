@@ -9,6 +9,7 @@
 #include "UObject/StrongObjectPtr.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+#include "Misc/ScopeExit.h"
 
 namespace
 {
@@ -40,6 +41,10 @@ const FOKStudioCatalog& FOKStudioCatalog::Get()
 {
 	if (!GCatalog)
 	{
+		// Read once per process, the first time something asks (a browser opening, a scene building): ~8 MB of JSON.
+		// How long that takes decides whether it needs to say so on screen (Docs/READER_BUSY_PROGRESS.md).
+		const double Began = FPlatformTime::Seconds();
+		ON_SCOPE_EXIT { UE_LOG(LogTemp, Verbose, TEXT("Studio catalogue load: %.2fs"), FPlatformTime::Seconds() - Began); };
 		GCatalog = MakeUnique<FOKStudioCatalog>();
 		GCatalog->Load(AOKSceneActor::LibraryDirectory() / TEXT("studio_items.json"));
 		GCatalog->LoadModItems(AOKSceneActor::LibraryDirectory() / TEXT("studio_mod_items.json"));

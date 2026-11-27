@@ -35,8 +35,10 @@ public:
 	 *  cards in child processes, the walk over its objects; opening a scene file), so nothing ticks or paints by
 	 *  itself. They say what they are doing here, and the overlay shows it, painted on the spot (a new step at once, the same step at most every 0.2 s; only Slate is drawn, the 3D view is not rendered again).
 	 *  BeginStage names the scene and shows the box; EndStage hands over to the build's own progress. Painting
-	 *  happens only while a studio runs in a game viewport (an import from the editor or a commandlet paints nothing). */
-	static void BeginStage(const FString& SceneName);
+	 *  happens only while a studio runs in a game viewport (an import from the editor or a commandlet paints nothing).
+	 *  TitleId is the box's heading: the open's own ("load.title"), or what else holds the thread (saving a scene with
+	 *  its character cards inside takes seconds too: "save.title"). */
+	static void BeginStage(const FString& SceneName, const TCHAR* TitleId = TEXT("load.title"));
 	/** The current step (its text id: a new id paints at once, the same one only on the 0.2 s clock), its words and,
 	 *  when it counts something, how far it is (Total <= 0: no count). */
 	static void SetStage(const TCHAR* Step, const FString& Text, int32 Done = 0, int32 Total = 0);
@@ -51,9 +53,11 @@ public:
 private:
 	TWeakObjectPtr<UOKStudioGame> Game;
 	EVisibility Shown() const;
+	FText Title() const;
 	FText SceneName() const;
 	FText ProgressText() const;
 	FText PercentText() const;
 	TOptional<float> Fraction() const;
+	EVisibility BarShown() const;
 	float Scale() const;
 };

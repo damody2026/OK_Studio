@@ -10,3 +10,7 @@
 "load.stage_objects" = "整理場景物件 {done, number} / {total, number}"
 "load.stage_open" = "開啟場景…"
 "load.stage_release" = "釋放上一個場景…"
+"save.title" = "儲存場景"
+"save.stage_write" = "寫入場景檔…"
+"save.stage_views" = "拍場景的圖…"
+"save.stage_card" = "寫入場景卡（連角色卡一起）…"

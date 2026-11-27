@@ -1,6 +1,15 @@
-# 讀卡器的進度條（2026-11-24，F）
+# 三個畫面的進度條：讀卡器、OK Studio、街區與 1 對 1（2026-11-24 起）
 
 規則（使用者 2026-11-24）：**`CardReaderDevelopment.cmd` 裡任何超過 0.5 秒的 UI 動作都要顯示載入進度條。**
+2026-11-27 起同一條規則也用在 **OK Studio（`SceneEditor.cmd`）** 與 **街區／1 對 1**：超過 0.5 秒的動作要讓人看到它在做什麼，報不出比例就不要編一個出來。三個畫面各有自己的那套，不共用一個元件：
+
+| 畫面 | 用哪一套 | 在哪 |
+|---|---|---|
+| 讀卡器 | `OKBusy`（本文件下半部） | [`Source/OpenKoikatsu/OKBusyProgress.h`](../Source/OpenKoikatsu/OKBusyProgress.h) |
+| OK Studio | 載入框（Slate，`SOKStudioLoadOverlay`）＋狀態列 `PaintStatus` | [`Plugins/OKStudio/.../SOKStudioLoadOverlay.h`](../Plugins/OKStudio/Source/OKStudio/Private/SOKStudioLoadOverlay.h) |
+| 街區／1 對 1 | 讀檔的 movie loading screen、H 面板的提示字（`OutfitLoadingText` 等）、街區的 `ContactsNotice` | [`OKStreetSocialSaves.inl`](../Source/OpenKoikatsu/OKStreetSocialSaves.inl)、[`OKHScene.cpp`](../Source/OpenKoikatsu/OKHScene.cpp) |
+
+讀卡器的 `OKBusy` 畫在讀卡器自己的 UMG 畫面上，Studio 與街區沒有那個畫面，所以**不是把 `OKBusy` 搬過去**，而是各自掛在上表那套上。
 
 條子在 3D 視圖上方（通知列原本的位置，有條子時通知往下讓位），一行字加一條進度。實拍：
 
@@ -56,6 +65,39 @@
 | 存成 KKS 卡 | 0.07 s | `KKS card save (game thread)` | 門檻內，不加 |
 | 一般語音載入 | 0.00 s／0 句 | `General speech catalog load` | 這台沒有語音庫，**沒有在有語音庫的機器上量過**，先留計時行 |
 | 進入1對1互動場景／進入工作室 | 沒量 | — | 換地圖，讀卡器的 UI 本身會消失，不是條子能蓋的範圍 |
+
+## 2026-11-27 的盤點：OK Studio
+
+Studio 本來就有載入框（`SOKStudioLoadOverlay`）：開場景的每一步（讀卡、轉角色卡、整理物件）與之後建物件都在上面，建物件那段是真實 `已建 N / 共 M`。這次把按得到的其他動作逐一量過（E 樹、`SceneEditor.cmd`、`-LogCmds="LogTemp Verbose"`）：
+
+| 動作 | 實測 | log 行 | 處置 |
+|---|---|---|---|
+| 儲存場景（OK 場景卡，含角色卡與三視圖） | **0.28 s**（1 個角色）／**0.61 s**（2 個角色）；角色愈多愈久，一張場景卡可以上百 MB | `Studio scene save` | **過門檻，這次補上**：載入框加「儲存場景」標題與步驟（拍場景的圖／寫入場景卡／寫入場景檔）。原本只有狀態列一行「儲存中…」 |
+| 開場景（OK 場景卡，2 個角色） | 0.30 s＋建物件 | `OK studio: opened` | 本來就有載入框 |
+| 加角色、加道具 | 建物件那段（單角色的那一幀實測 2.3 s） | — | 本來就有載入框（`HasPendingBuilds`） |
+| 場景清單掃描（`ScanScenes`，每張 PNG 都開起來看是不是場景卡） | 0.08 s（69 個）／**0.18 s（370 個）** → 約 0.5 ms 一個檔 | `Studio scene list` | 門檻內，**不加**；資料夾要上千個場景檔才會超過半秒 |
+| 道具／動畫目錄載入（6 個 JSON，約 8 MB） | **0.20 s**（一個行程只做一次） | `Studio catalogue load` | 門檻內，**不加** |
+| 人物卡清單（`AvailableCards`，只列檔名不開檔） | 0.00 s（129 張） | `Studio card list` | 門檻內，**不加** |
+| 截圖 3840×2160 | **0.20 s** | `Studio capture to png` | 門檻內，**不加** |
+
+載入框還改了一點：**報不出比例的步驟不再留一條條子**。Slate 的 `SProgressBar` 在這個樣式下畫 marquee 等於整條填滿（量的時候試過，看起來像做完了），而留一條空的又像沒在動；現在沒有比例就把條子整條收起來，由標題旁邊的轉圈說明它還在做。有比例（轉角色卡、整理物件、建物件）才有條子。
+
+實拍（`OK_STUDIO_STAGE_SHOT=<資料夾>` 讓每個步驟自己拍一張，因為這段遊戲執行緒是停住的，一般截圖拍不到）：`Saved/ClothesBusyCheck/busy_studio_save_views_20261127.png`（儲存場景 · 拍場景的圖…）與 `busy_studio_save_card_20261127.png`（…寫入場景卡（連角色卡一起）…）。
+
+## 2026-11-27 的盤點：街區與 1 對 1
+
+量法：街區用 `Tools/lua/lua.exe Tools/run_street_social_development.lua -Editor -Control`（`-Editor` 跑編輯器建置的地圖，不必 cook），1 對 1 從控制通道 `/private {"girl":1}` 開；讀卡器那條走 `進入1對1互動場景`。
+
+| 動作 | 實測 | 原本看得到什麼 | 處置 |
+|---|---|---|---|
+| 街區進 1 對 1（她的高模：讀卡、session、材質、貼圖，全在背景執行緒） | **12.9 s**（三月七／貞德這類卡） | **畫面中央什麼都沒有**：`ContactsNotice` 設了「正在載入高模一對一互動」，但同一段程式把街區的 overlay 收起來，H 面板又要等場景就緒才建，所以那行字沒有地方顯示 | **過門檻，這次補上**：`S.PrivateLoading`（轉圈＋同一句話）掛在視埠上，就緒／失敗／中途離開都收掉（`Street private: her high model ready after %.1f s`）。報不出比例（每一步長短差太多），所以只有轉圈，沒有編出來的百分比 |
+| 讀卡器進 1 對 1（複製已載入的模型） | 進場約 6 s、夥伴再 4 s、就緒共約 **9–10 s** | 讀卡器的條子（載入配對角色／準備配對動畫）＋進場後畫面上就有她與面板 | 本來就有，不動 |
+| 1 對 1 換服裝 | — | H 面板的提示字（`OutfitLoadingText`，使用者 2026-11-07 補的，衣服穿上前一直留在畫面上） | 本來就有，不動 |
+| 街區存檔（一格） | **0.08 s**（flush 61 ms＋copy 19 ms） | — | 門檻內，**不加** |
+| 街區讀檔（換地圖重開） | 沒量（要整個重開） | movie loading screen（`OKStreetSocialSaves.inl`，2026 年因為「看起來像當掉」才加的） | 本來就有 |
+| 街區進場（角色載入中 N/11） | 每張卡幾秒，11 張要一兩分鐘 | 畫面上的 `角色載入中 4/11；載好的會先出現，可以先走動` | 本來就有真實 `N/M`，不動 |
+
+實拍：`Saved/ClothesBusyCheck/busy_street_one_on_one_20261127.png`（中央「正在載入高模一對一互動；返回後繼續原街區。」）。
 
 ## 剩下的限制
 

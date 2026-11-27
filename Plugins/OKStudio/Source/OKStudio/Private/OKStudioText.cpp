@@ -21,6 +21,10 @@ namespace
 		{TEXT("load.stage_objects"), TEXT("整理場景物件 {done, number} / {total, number}")},
 		{TEXT("load.stage_open"), TEXT("開啟場景…")},
 		{TEXT("load.stage_release"), TEXT("釋放上一個場景…")},
+		{TEXT("save.title"), TEXT("儲存場景")},
+		{TEXT("save.stage_write"), TEXT("寫入場景檔…")},
+		{TEXT("save.stage_views"), TEXT("拍場景的圖…")},
+		{TEXT("save.stage_card"), TEXT("寫入場景卡（連角色卡一起）…")},
 	};
 
 	struct FTable

@@ -8,3 +8,7 @@
 "load.stage_objects" = "Reading scene objects {done, number} / {total, number}"
 "load.stage_open" = "Opening the scene…"
 "load.stage_release" = "Releasing the previous scene…"
+"save.title" = "Saving scene"
+"save.stage_write" = "Writing the scene file…"
+"save.stage_views" = "Taking the scene's pictures…"
+"save.stage_card" = "Writing the scene card (with its character cards)…"
