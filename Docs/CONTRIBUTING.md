@@ -183,3 +183,34 @@ unused variable 從 11 掉到 4，就是那七個。
 
 另外注意：這份清單裡有一條來自 `Tools/vendor/unity-asset-binary/object.rs`（`object_bytes`）——那是 vendor 進來的依賴，
 不是我們自己的程式碼，同一次 `cargo check` 一起報出來的，不要算進 `ok-extract` 的帳。
+
+### 待查清單第三批：57 條「完全沒有引用」的，以及 pickaxe 的盲區（2026-11-27）
+
+**先講最重要的限度**：這個 repo 的根 commit `a4f2c5fd1`（2026-10-20）**沒有 parent**——歷史被壓成一包過（之後 3448 個
+commit）。所以 `git log -S '<名字>'` 對「生命全在根 commit 裡面」的符號**查不到任何東西**：那個拿掉呼叫者的 commit
+已經不存在了。**「pickaxe 找不到」既不等於「刻意死的」也不等於「被切斷」，而是證據被壓掉了。**
+57 條（已扣掉 vendor 的 `object_bytes`）裡：
+
+| | 數量 | 意思 |
+|---|---:|---|
+| pickaxe 盲區（只出現在根 commit） | **27** | git 考古答不了，只能讀碼。`dbone.rs` 的 `hang_*` 六件一家（`hang_serialized`／`hang_bones`／`hang_from_files`／`hang_from_bytes`／`hang_clothes_on_body`／`hang_from_path`）整家都在這堆 |
+| 有根 commit 之後的 commit 碰過 | **30** | 可以追，下面是這批查到的 |
+
+**優先範圍已經查完了**：`appearance/`、`oklib.rs`、`extract.rs` **一條都沒有**（這三處在「完全沒有引用」這一軸上是乾淨的），
+`mods.rs` 那五條就是第一批判定過的那五條。所以整合碰過的檔案與開卡主路徑沒有第二個 `plugins.rs`。
+
+**查到的（這批沒有一條是被切斷的消費者）**
+
+| 群 | commit | 結論 |
+|---|---|---|
+| `unity/tints.rs` 的 `tint_hair_png`、`multiply_line_tex`、`blend_mask_tint`、`stamp_overtex` | `23e1501b9`（2026-10-29 重構 5c） | **pickaxe 打到的是「搬家」不是「拿掉呼叫者」**：那個 commit 把配色程式碼從 `unity.rs` 搬到 `unity/tints.rs`，diffstat 幾乎對稱（468−／469＋） |
+| `unity/prefabs.rs` 的 `meshes_from_loaded_bundle`、`skeleton_for_mesh_pathid`、`meshes_from_bundle_bytes`、`collect_prefab_mesh_map` | `4627cccce`（2026-10-29 重構 5d） | 同上，767−／768＋ 的搬家 |
+| `h_playback.rs` 的 `apply_contacts_prepared_with_policy` | `eb1c806db`（2026-11-06） | **這條真的是「commit 拿掉了唯一的呼叫者」**（`ffi.rs` 裡那行被刪掉），但同一個 hunk 就把它換成了 `apply_contacts_roles(female, male, third…)`——多吃一個第三人的新入口。**是乾淨的取代，功能搬走了不是掉了**。證據強度比 `mods.rs` 那五條好：刪除與取代在同一個 hunk 裡看得到 |
+
+**`-S` 的三個假線索（都在這一批踩到）**：它回答的是「哪些 commit 讓這個字串的出現次數變了」，所以會打到
+①檔案拆分搬家（上面兩群）、②同一個 commit 裡別的檔案提到這個名字（`eb1c806db` 在 `h_playback.rs` 裡根本沒動到那個名字，
+真正的那行在 `ffi.rs`）、③**完全無關的編輯**——`bin/ok-preview-pack.rs` 的 `main` 列出 `478e58a8e`，那是我自己清 import
+的那個 commit，只因為碰到同一個檔案。**所以 pickaxe 的每個命中都要把 diff 讀完才能信，不能只看 commit 清單下結論。**
+
+**下一個人從哪裡接**：剩下 27 條盲區要讀碼（`hang_*` 那一家六件先一起看，整家一起死通常是整個子系統退役）；
+另外 26 條可追的還沒逐條看完（只看了上面三群）。
