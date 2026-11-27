@@ -146,3 +146,40 @@ unused variable 從 11 掉到 4，就是那七個。
 **為什麼沒判定**：我用的是「按名字 grep 全 crate 找呼叫點」，而這些名字和同名的欄位／區域變數撞在一起——`resolver` grep
 出 14 處、`guid` 417 處，但 rustc 說從來沒被用過，所以那些數字不是呼叫點。要判定它們得逐個讀（或用 rust-analyzer
 的 references），不能靠名字比對。**別把這 13 條當成已經查過。**
+
+### 待查清單第二批：第一批剩下的 13 條，與整份清單的分流（2026-11-27）
+
+**先講方法**：`rustc` 的 dead_code 本身就是精確的引用分析，它說「從來沒被用過」就是真的沒被用過——所以要查的不是
+「有沒有被用」，而是**哪一種**：預期如此／刻意死的／疑似被切斷的消費者。另外，lib crate 裡從 crate root 到得了的
+`pub` 項目不會被報 dead，所以**凡是被報出來的，都不可能是「別的 crate 在用」**。
+
+**13 條的結論：全部是「預期如此」——唯一的消費者在測試裡，沒有一條是被切斷的消費者。**
+
+| 項目 | 消費者 |
+|---|---|
+| `appearance.rs resolver`、`clear_material_conflicts` | 只有 `appearance.rs` 自己的 `#[cfg(test)]` 區塊（:730／:919、:739／:908／:919） |
+| `appearance/live_head.rs dirty_categories` | 只有 `live_head.rs` 的測試（:392／:404） |
+| `card.rs parse_material_editor_textures`、`unwrap_bin_map` | 只有 `card.rs` 的測試（:2678／:2726、:3298） |
+| `card.rs parse_material_editor_textures_borrowed` | 唯一的非測試引用在 `card.rs:829`，也就是**在 `parse_material_editor_textures` 裡面**，而那個本身只有測試在用——整條鏈是測試專用 |
+| `mods.rs strip_all_manifest` | 只有 `mods.rs` 的測試（5 處 `super::strip_all_manifest`） |
+| `mods.rs uncensor_draw_material` | 只有 `skin_source.rs:325` 的測試 |
+| `mods.rs uncensor_draw_bundle` | 唯一的非測試引用在 `mods.rs:1188`，在 `uncensor_draw_material` 裡面，而那個只有測試在用——同樣整條鏈 |
+| `mods.rs zipmod_one_unity3d` | `tests.rs` 四處＋`session.rs:6153` 的測試；另一個引用在已死的 `zipmod_unity3d_bytes` 裡面 |
+| `appearance/properties/plugins.rs` 的 `guid` 欄位 | 欄位，不是函式；同樣只有測試路徑在讀 |
+
+**一個偵測上的坑**：判斷「是不是測試」只找 inline 的 `#[cfg(test)]` 區塊會漏掉**整個檔案都是測試**的那種
+（`tests.rs`、`session_renderer_tests.rs` 由 `lib.rs` 的 `#[cfg(test)] mod` 引入，檔案開頭直接就是 `#[test] fn`，
+裡面沒有 inline 的 cfg 區塊）。第一次跑時那些引用被誤標成 prod。要自己寫這種偵測，記得把整份測試檔也算進去。
+
+### 剩下那一百多條的分流（2026-11-27）
+
+`ok-extract` 目前 **143 條** never-used 的函式／方法。把「引用來自另一個也已死的函式」也算成不算引用（做一次遞移），分成三堆：
+
+| 堆 | 數量 | 怎麼處理 |
+|---|---:|---|
+| 只有測試在用（含透過已死的外殼） | **46** | 「預期如此」，benign。清單可以把這堆整批劃掉 |
+| 完全沒有任何引用 | **58** | **最值得查的一堆**——第一批判定的那四條就是從這裡來的。下一個人從這裡開始 |
+| 還有看起來活著的引用 | **39** | **這 39 條我沒判定，而且不能用文字比對判定**：名字是 `apply`、`blend`、`bake`、`color`、`count`、`decode`、`angles` 這類，`名字(` 這個比對會打到**任何型別上同名的方法呼叫**，所以那些「引用」多半是撞名。要判定得用 `rust-analyzer` 的 references（`~/.cargo/bin/rust-analyzer` 有裝）或逐個讀 |
+
+另外注意：這份清單裡有一條來自 `Tools/vendor/unity-asset-binary/object.rs`（`object_bytes`）——那是 vendor 進來的依賴，
+不是我們自己的程式碼，同一次 `cargo check` 一起報出來的，不要算進 `ok-extract` 的帳。
