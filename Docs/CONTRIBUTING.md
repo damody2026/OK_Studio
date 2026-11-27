@@ -126,3 +126,23 @@ unused variable 從 11 掉到 4，就是那七個。
 
 **這個負結果的限度**：偵測是比對「整行文字」，所以抓不到「語意重複但寫法不同」的兩支（例如整合時一邊改了變數名）。
 真要再掃一次，從別的角度下手（例如同一函式裡對同一個 key 的兩次寫入、同一條件的兩次早退），不要重跑同一套文字比對。
+
+### 待查清單第一批：和 11-26 整合有交集的 never-used（2026-11-27）
+
+範圍是那 15 個整合檔案加上 `appearance/` 底下全部，共 **18 條** never-used（`cargo check --release --all-targets`，
+預設 feature；每一條都同時在 `--no-default-features` 下也是 never-used，所以沒有「只有給 Unreal 那套在用」的情況）。
+**一條都沒刪**，只給結論。
+
+**判定出來的（5 條）**
+
+| 項目 | 結論 |
+|---|---|
+| `mods.rs guid_rank_for`、`guid_from_zipmod`＋`guid_from_zipmod_uncached`、`uncensor_config_flag`、`zipmod_unity3d_bytes` | **刻意死的，不是整合切斷的消費者，沒有東西要復原。** 全crate 零個呼叫者（`guid_from_zipmod_uncached` 唯一的「使用」在 `mods.rs:1002`，也就是 `guid_from_zipmod` 自己裡面；`zipmod_one_unity3d` 在 `mods.rs:1997` 的使用同理在 `zipmod_unity3d_bytes` 裡面——兩對都是「快取外殼＋工作函式」整對一起死）。它們屬於「讀整棵 mods 樹／建 GUID 索引／快取」那一代，而 `8d837ea3b` 依使用者的硬規定（**永遠不準快取、永遠不能讀整棵 mods 樹**）把那條路退掉，GUID→archive 與覆寫資料改由基礎庫自己帶。**注意**：我沒有證明那個 commit 刪了它們的呼叫者（在它的 `mods.rs` diff 裡找不到這些名字的移除行），證據是那個 commit 自述的用途＋那條長期規則。所以：將來要刪它們是安全的，**但前提是那條規則還成立**。 |
+| `mods.rs uncensor_body_bytes` | 唯一呼叫者是 `tests.rs:1560`，非測試建置自然報 unused——屬於第二批那類「預期如此」。 |
+
+**還沒判定的（13 條）**：`appearance.rs resolver`／`clear_material_conflicts`、`appearance/live_head.rs dirty_categories`、
+`appearance/properties/plugins.rs` 的 `guid` 欄位、`card.rs parse_material_editor_textures`／`..._borrowed`／
+`unwrap_bin_map`、`mods.rs strip_all_manifest`／`uncensor_draw_bundle`／`uncensor_draw_material`／`zipmod_one_unity3d`。
+**為什麼沒判定**：我用的是「按名字 grep 全 crate 找呼叫點」，而這些名字和同名的欄位／區域變數撞在一起——`resolver` grep
+出 14 處、`guid` 417 處，但 rustc 說從來沒被用過，所以那些數字不是呼叫點。要判定它們得逐個讀（或用 rust-analyzer
+的 references），不能靠名字比對。**別把這 13 條當成已經查過。**
