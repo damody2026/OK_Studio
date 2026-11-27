@@ -136,6 +136,10 @@ void AOKStreetSocialScene::TickAutoFriendship(){
  // A passing note in the talk panel (she became his friend at her cap; a favor change like "79 → 78, he keeps quiet"); left
  // up for the rest of the talk it read as if her favor were stuck there (R16-12), or stood under four topics that had
  // taken her to 93 (R16-15). It goes after 20 s, unless something else took its place.
+ // Every note there passes, not only the ones written with a timer: "you patted her head: she went along" stood on under
+ // the topics that followed (R16-18). A new note starts its own 20 s; "she is thinking" waits for her answer.
+ if(!S.FreeTalkNotice.IsEmpty()&&S.FreeTalkNotice!=S.TimedNotice){S.TimedNotice=S.FreeTalkNotice;S.TimedNoticeUntil=FPlatformTime::Seconds()+20;}
+ if(S.FreeTalkBusy&&S.TimedNoticeUntil>0)S.TimedNoticeUntil=FMath::Max(S.TimedNoticeUntil,FPlatformTime::Seconds()+20);
  if(S.TimedNoticeUntil>0&&FPlatformTime::Seconds()>=S.TimedNoticeUntil){if(S.FreeTalkNotice==S.TimedNotice){S.FreeTalkNotice.Reset();RefreshUI();}S.TimedNoticeUntil=0;S.TimedNotice.Reset();}
  // Mid-conversation she says she is glad, once what she is saying now is over; his half-typed line stays his.
  for(auto It=S.HerSaysNext.CreateIterator();It;++It){
