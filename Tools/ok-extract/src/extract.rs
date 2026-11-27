@@ -93,9 +93,8 @@ pub(crate) fn extract_session_from_info(
         }
     }
 
-    let ListsStage { vanilla, ramp_png, mods_dir, mod_catalog, guid_index, selected_clothes, selected_top_type,
-        selected_top_subparts, state_types, linked_not_bot, linked_not_shorts, requested_states, reference_flags,
-        resolved_states, selected_hair_gloss, clothes_scope: _clothes_scope, prefetch_guard: _prefetch_guard } =
+    let ListsStage { vanilla, ramp_png, mods_dir, mod_catalog, guid_index, selected_clothes,
+        selected_top_subparts, selected_hair_gloss, clothes_scope: _clothes_scope, prefetch_guard: _prefetch_guard } =
         lists_stage(game_root, &parsed_card, outfit, out_dir, &mut manifest)?;
     let mod_catalog = &*mod_catalog;
     profile_tick("lists+mods+guids", t);
@@ -3035,14 +3034,12 @@ struct ListsStage {
     mod_catalog: std::sync::Arc<ChaListCatalog>,
     guid_index: std::collections::HashMap<String, PathBuf>,
     selected_clothes: Option<Vec<SelectedClothes>>,
-    selected_top_type: i32,
     selected_top_subparts: Option<Vec<SelectedTopSubpart>>,
-    state_types: [Option<u8>; 9],
-    linked_not_bot: bool,
-    linked_not_shorts: bool,
-    requested_states: [u8; 9],
-    reference_flags: [bool; 4],
-    resolved_states: [u8; 9],
+    // The worn clothes' state values (`state_types`, `requested_states`, `reference_flags`, `resolved_states`, the two
+    // `linked_not_*` and `selected_top_type`) are NOT returned: their consumer is this stage itself, which sets them on
+    // the session (`set_session_clothes_states`) and writes `resolved_states` into the manifest, then hands back the
+    // scope that keeps them applied (`clothes_scope`). Returning them as well was surplus from the 2b refactor
+    // (`2f70a89d3`) and nothing ever read them.
     selected_hair_gloss: Option<(Vec<u8>, crate::unity::TextureSampling)>,
     clothes_scope: crate::unity::ClothesStatesScope,
     prefetch_guard: PrefetchGuard,
@@ -3240,8 +3237,7 @@ fn lists_stage(game_root: &Path, parsed_card: &Option<CardInfo>, outfit: i32, ou
         .and_then(|card| selected_hair_gloss_texture(game_root, card, &vanilla, &mod_catalog, &guid_index));
     profile_tick("lists: hair gloss", t_sub);
     Ok(ListsStage { vanilla, ramp_png, mods_dir, mod_catalog: mod_catalog_shared, guid_index, selected_clothes,
-        selected_top_type, selected_top_subparts, state_types, linked_not_bot, linked_not_shorts, requested_states,
-        reference_flags, resolved_states, selected_hair_gloss, clothes_scope: _clothes_scope,
+        selected_top_subparts, selected_hair_gloss, clothes_scope: _clothes_scope,
         prefetch_guard: _prefetch_guard })
 }
 
