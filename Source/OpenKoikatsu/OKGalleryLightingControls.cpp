@@ -11,7 +11,9 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "Misc/CommandLine.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Misc/Parse.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Styling/CoreStyle.h"
@@ -137,6 +139,15 @@ void UOKCharacterController::BuildLightingControls(UVerticalBox* Parent)
 		GConfig->GetString(LightingSection, TEXT("Ramp"), Ramp, GGameUserSettingsIni);
 		GConfig->GetString(LightingSection, TEXT("Style"), Style, GGameUserSettingsIni);
 	}
+	// -OKRenderStyle=hg|koikatsu (2026-11-27): this reader only, never written back to GameUserSettings, so a run that
+	// needs HG (reader_jump_check --style hg) does not hand HG to the next reader someone else opens in this checkout.
+	FString CommandLineStyle;
+	if (FParse::Value(FCommandLine::Get(), TEXT("-OKRenderStyle="), CommandLineStyle))
+	{
+		Style = CommandLineStyle.ToLower();
+		bLightingStyleFromCommandLine = true;
+		UE_LOG(LogTemp, Display, TEXT("OK reader render style=%s from the command line (not saved)"), *Style);
+	}
 	// Set before the first card is built: the cooked-parent root is chosen when her materials are made.
 	OKSetRenderStyle(Style == TEXT("hg") ? 1 : 0);
 
@@ -190,7 +201,8 @@ void UOKCharacterController::SyncLightingWidgets()
 	GConfig->SetFloat(LightingSection, TEXT("Yaw"), LightingYawSlider->GetValue(), GGameUserSettingsIni);
 	GConfig->SetFloat(LightingSection, TEXT("Pitch"), LightingPitchSlider->GetValue(), GGameUserSettingsIni);
 	GConfig->SetFloat(LightingSection, TEXT("Intensity"), LightingIntensitySlider->GetValue(), GGameUserSettingsIni);
-	GConfig->SetString(LightingSection, TEXT("Style"), OKRenderStyle() == 1 ? TEXT("hg") : TEXT("koikatsu"), GGameUserSettingsIni);
+	if (!bLightingStyleFromCommandLine)
+		GConfig->SetString(LightingSection, TEXT("Style"), OKRenderStyle() == 1 ? TEXT("hg") : TEXT("koikatsu"), GGameUserSettingsIni);
 	GConfig->SetFloat(LightingSection, TEXT("Shade"), LightingShadeSlider->GetValue(), GGameUserSettingsIni);
 	GConfig->Flush(false, GGameUserSettingsIni);
 }
