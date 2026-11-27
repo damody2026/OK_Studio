@@ -93,13 +93,16 @@ fn int_spec(name:&str,path:&str,v:&Value,binding:Option<i64>)->Option<(i64,i64)>
  }
  (path.starts_with("plugins.MaterialEditor.")&&name=="RenderQueue").then_some((-1,5000))
 }
+/// `int` is the leaf's integer spec (`int_spec`), threaded down from the map that named the field: the whitelisted
+/// integer rows (Accessory States' binding／state／shoe type, ME `RenderQueue`) exist only because of it. A merge once
+/// left the old `visit()`-only Map／Array arms of this match in front of these two, which the compiler reported as
+/// unreachable patterns and which silently dropped every integer row (2026-11-27, Docs/ERROR_LOG.md). One Map arm,
+/// one Array arm — do not let a merge grow a second pair.
 fn visit_with(v:&Value,path:&str,labels:&str,color:bool,outfit:usize,out:&mut Vec<J>,int:Option<(i64,i64)>){
  match v{
   // MaterialEditor keeps every outfit's clothes (ObjectType 1) and accessory (2) entries in one list: only the edited
   // outfit's can change the preview, so the others are not offered (an edit there showed no change at all).
   Value::Map(m) if {let int=|key:&str|m.iter().find(|(k,_)|k.as_str()==Some(key)).and_then(|(_,v)|v.as_i64());matches!(int("ObjectType"),Some(1|2))&&int("CoordinateIndex").is_some_and(|c|c!=outfit as i64)}=>{},
-  Value::Map(m)=>{let mut context=labels.to_string();for(key,title)in [("MaterialName","材質"),("RendererName","網格"),("Property","屬性")]{if let Some(s)=m.iter().find(|(k,_)|k.as_str()==Some(key)).and_then(|(_,v)|v.as_str()){context.push_str(&format!("／{title} {s}"));}}for(i,(k,v))in m.iter().enumerate(){let name=k.as_str().map(str::to_string).unwrap_or_else(||k.to_string());if name.to_ascii_lowercase().contains("texture")||name.ends_with("Original") {continue;}visit(v,&format!("{path}.{}",map_step(k,i)),&format!("{context}／{}",label(&name)),color||name.to_ascii_lowercase().contains("color"),outfit,out)}},
-  Value::Array(a)=>for(i,v)in a.iter().enumerate(){visit(v,&format!("{path}.a{i}"),&format!("{labels}／{}",if color&&a.len()==4{["紅","綠","藍","透明度"][i].into()}else{format!("{}",i+1)}),color,outfit,out)},
   Value::Map(m)=>{let mut context=labels.to_string();for(key,title)in [("MaterialName","材質"),("RendererName","網格"),("Property","屬性")]{if let Some(s)=m.iter().find(|(k,_)|k.as_str()==Some(key)).and_then(|(_,v)|v.as_str()){context.push_str(&format!("／{title} {s}"));}}let binding=m.iter().find(|(k,_)|k.as_str()==Some("_binding")).and_then(|(_,v)|v.as_i64());for(i,(k,v))in m.iter().enumerate(){let name=k.as_str().map(str::to_string).unwrap_or_else(||k.to_string());if name.to_ascii_lowercase().contains("texture")||name.ends_with("Original") {continue;}visit_with(v,&format!("{path}.{}",map_step(k,i)),&format!("{context}／{}",label(&name)),color||name.to_ascii_lowercase().contains("color"),outfit,out,int_spec(&name,path,v,binding))}},
   // An integer spec reaches into lists (`_state`'s pairs), never into a nested map.
   Value::Array(a)=>for(i,v)in a.iter().enumerate(){visit_with(v,&format!("{path}.a{i}"),&format!("{labels}／{}",if color&&a.len()==4{["紅","綠","藍","透明度"][i].into()}else{format!("{}",i+1)}),color,outfit,out,int)},

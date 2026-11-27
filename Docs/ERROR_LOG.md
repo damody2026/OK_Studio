@@ -8174,3 +8174,11 @@ Unreal 兩個目標都重編連結成功。
 - 錯誤：PageFault 重現腳本用 `game_launch` 開 sandbox 街區遊戲當「另一個大行程」，沒先確認 F 樹有沒有啟動器認得的街區 build。F 樹只有 `StudioBreed*` 的 stage，啟動器回報 `No StreetSocial build under Saved/` 就從 Content＋Source 重建（host＋遊戲執行檔、cook、base、stage、patch，16:12–16:25），`game_launch` 300 秒逾時後遊戲還是自己起來了，pid 沒被腳本記到。
 - 影響：12 分鐘的建置與 cook 和別組的實跑同時吃 CPU；機器上一度三個 Unreal（我的讀卡器、我的街區、E 組街區）。產物 `Saved/StreetSocial/Build/StreetAuto202611271612.stage` 是 HEAD `3f085dcbe` 的完整建置，留著（F 樹原本沒有能認的街區 build，下一個開街區的人不必再重建）。遊戲 16792 已用 `reader_stop` 依 pid 停掉。
 - 教訓：呼叫會啟動建置的工具（`game_launch`、`StreetSocial.cmd`）前，先用 `Tools/street_stage.lua newest` 確認有現成 build；拿不到 pid 的啟動要在逾時後自己查行程收掉。
+
+## 2026-11-27 合併留下重複的 match 分支，外掛整數欄位整組消失、測試長紅好幾天（F 組 f-plugintest）
+- 現象：`appearance::properties::plugins::tests::known_integer_and_string_fields_are_offered_with_their_type` 從 11-26 起一直紅，三組每次跑 `cargo test --release --lib` 都要先記住「這條本來就紅」。
+- 根因：`65551a150`（整合：合入 F 樹）把兩邊的 `visit_with` 都留下了。C／E 那側的 `Value::Map`／`Value::Array` 分支（呼叫 `visit`，不帶 `int`）排在 F 樹帶 `int_spec` 的那兩個分支前面，於是帶整數規格的分支變成死碼，Accessory States 的 `_binding`／`_state`／`_shoetype` 與 ME 的 `RenderQueue` 一個都沒再被列出來（只剩 `_parented` 這種 bool 還在）。測試的期望沒有過時，是程式真的壞了。
+- 編譯器本來就講了：`warning: unreachable pattern … no value can reach this`（plugins.rs:103 與 105）。155 條 warning 裡沒人看到。
+- 修正：刪掉前面那兩個舊分支，`visit_with` 只留一個 Map、一個 Array 分支，並在函式上方註明「不要讓合併長出第二對」。
+- 下次：整合後至少看一遍新增的 `unreachable pattern`／`dead_code` warning，這類合併殘留不會讓建置失敗，只會讓功能安靜消失；長紅的測試要當天查，紅著就會蓋掉真正的新失敗。
+- 順手查到、沒動：`sqlcache::inventory::tests::shared_snapshot_tracks_add_rewrite_rename_remove_and_old_lifetime` 與 `unity::tests::bundle_path_cache_validates_file_and_parser_lifetime` 在機器忙的時候會偶發失敗（全跑第一次兩條都掛，單獨跑與第二次全跑都過）。兩條都是靠 (長度, mtime) 判快取失效的 temp fixture，像是 mtime 粒度問題，不是這次的改動；要修得動 `sqlcache`／`unity` 的失效條件，是共用碼，另案。
