@@ -37,7 +37,10 @@ namespace OKReaderUi
 				// The grid: rail 127.33 + parameters 430 on the left, tools 278.67 on the right, a 76-high top bar.
 				// The left panel is the two left regions, so dragging it in below that would break the grid: its
 				// minimum is its designed width and the handle can only widen it.
-				Each.Style = FStyle{ 557.f, 557.f, 279.f, 76.f, -96.f, 127.f };
+				// Its buttons are see-through, so dimming the others marks nothing: the entry you are on carries the
+				// red wash (design/tokens.json control.tabs activeColor, kept to a wash so the ink label stays readable
+				// -- the same reason its TabOn is a wash and not a fill).
+				Each.Style = FStyle{ 557.f, 557.f, 279.f, 76.f, -96.f, 127.f, FColor(218, 41, 28, 26) };
 			}
 			{
 				// No DreamGUI screen at all: the controller's own UMG gallery stays drawn, which is what -LegacyReader

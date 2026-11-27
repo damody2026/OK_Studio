@@ -29,6 +29,10 @@ namespace OKReaderUi
 		float NoticeTop = -76.f;
 		// The category rail's buttons (the .dui gives the rail host its own width; the buttons fill it).
 		float RailButtonWidth = 104.f;
+		// The wash painted on the rail entry and the second-level entry you are on. Transparent (the default) means
+		// the set marks the current entry by dimming the others alone, which is enough where the buttons are filled
+		// and nothing at all where they are see-through: see PaintEntry in OKReaderScreen.cpp.
+		FColor CurrentMark = FColor(0, 0, 0, 0);
 	};
 
 	struct FSet

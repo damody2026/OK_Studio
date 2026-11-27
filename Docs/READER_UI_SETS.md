@@ -57,6 +57,12 @@ UOKReaderScreen::SwitchTo(name)
 - **三色两字阶**：纸 `#F2EFE8`、墨 `#000000`、红 `#DA291C`，其余一律由透明度派生（0.10／0.20／0.55）；页标题 40，其余 11–12。写在 `DUI/SwissPreset.dui`。
 - **直线**：圆角、阴影、渐层全部关掉，分隔线是 20%／10% 墨色细线。
 - **自己的资讯架构**：编辑分页 6 类 22 页（设计包重排的 `pages.json`），预设那套的 `pages.json` 一个字都没动，两份互不影响。
+- **目前在哪一页看得出来**（2026-11-28 补）：分类栏与二级选单上，你正在的那一项带红色淡底。
+  原本只有「其余项淡到 70%」这一个标记 —— 那在预设介面够用（它的按钮是实心的，一个变暗的实心方块看得出来），
+  但瑞士的按钮是透明的，于是只剩文字 100% 黑对 70% 黑，**第一眼根本看不出自己在哪**（这是我把按钮改透明时带进来的）。
+  做法是 `OKReaderUi::FStyle::CurrentMark`：留空（预设介面就是留空）＝ 维持原本只靠变暗的行为，一个像素都没变；
+  给了颜色就画上淡底（`PaintEntry`，`OKReaderScreen.cpp`）。不用墨色实心，因为标记只换按钮样式不换文字颜色，
+  填满墨色会变成黑底黑字 —— 和 `TabOn` 不填满是同一个理由。
 - **读卡主干全通**（实机）：扫目录 → 选卡 → 载入 3D → 换服装；进度条、通知框、相机列、卡片墙缩图、MCP 全部照常。
 
 - **控件外观**（T3／T4／T5／T6，2026-11-28 补）：滑杆是 2px 墨 20% 轨道＋墨色方形滑块、hover 变红（`tokens.control.slider.thumbHover`）；输入框、下拉、数字框是淡墨色凹槽、无圆角、墨色文字；勾选框与单选都是方框（瑞士没有圆控件），下拉清单画在**不透明**的纸色上（它浮在 3D 视窗上）。
@@ -100,6 +106,7 @@ UOKReaderScreen::SwitchTo(name)
    ```
    （`--set all` 编全部；需要先建好编辑器目标。编辑器开着时存档 `.dui` 会自动重编。）
 5. `Source/OpenKoikatsu/OKReaderUi.cpp` 的 `Sets()` 加一笔：`Name`／`Label`／`About`／`Content`（就是 `<Name>`）／可选的 `PagesFile`／`FStyle`（面板宽度、顶栏高度那几个 C++ 才知道的数字）。
+   **如果你那套的按钮是透明的，记得给 `CurrentMark` 一个颜色**，否则分类栏与二级选单上「你在哪一页」只剩文字深浅，等于没有标记。
 6. `Config/DefaultGame.ini` 加 `+DirectoriesToAlwaysCook=(Path="/Game/UI/<Name>")`（这些资产是按路径载入的，没有地图参照它们，不加就不会进包）。
 7. 要自己的页面就加 `Config/ReaderEditor/pages.<name>.json`（schema 见 [READER_DATA_DRIVEN_PAGES_DESIGN.md](READER_DATA_DRIVEN_PAGES_DESIGN.md)；`builder` 只认 C++ 认得的那几个）。
 8. `Tools\lua\lua.exe Tools\tests\test_reader_pages.lua`：里面有一条会检查每一套宣告的 `Content` 资料夹与 `PagesFile` 真的存在。

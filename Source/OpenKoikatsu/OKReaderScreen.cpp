@@ -2947,6 +2947,30 @@ void UOKReaderScreen::CheckLocalLibrary(const FString& Library)
 // raised face, so 編輯 looked chosen on every tab. Both looks come from the same .dui for every reader screen: taken
 // once, before any tab changed. Also used when a page of another tab is opened directly (前往 設定 › 遊戲目錄).
 static TOptional<FDreamButtonStyle> GTabOnStyle,GTabOffStyle;
+// The category rail's current entry, and the second-level menu's: drawn as the UI set says.
+//
+// Dimming the others is the whole mark in the classic set, and it works there because its buttons are filled -- a
+// dimmed filled box reads as dimmer. A set whose buttons are see-through has nothing to dim: only the label's ink
+// goes from 100% to 70%, which at a glance is no mark at all (the Swiss set, 2026-11-28). Such a set names a wash
+// for the current entry (OKReaderUi::FStyle::CurrentMark) and it is painted on instead; a set that leaves the wash
+// transparent, as classic does, keeps exactly the behaviour it always had.
+//
+// Rail buttons outlive a category switch, so the one that was current has to be given its own look back; the
+// second-level buttons are built afresh each time and start pristine.
+static TOptional<FDreamButtonStyle> GEntryStyle;
+static void PaintEntry(UOKDreamControl* Entry,bool bCurrent,float Dim)
+{
+	if(!IsValid(Entry))return;
+	Entry->SetRenderOpacity(bCurrent?1.f:Dim);
+	const FColor Mark=OKReaderUi::Active().Style.CurrentMark;
+	if(Mark.A==0)return;
+	UDreamButton* B=Entry->Button;if(!B)return;
+	if(!GEntryStyle.IsSet())GEntryStyle=B->GetStyle();
+	FDreamButtonStyle Style=GEntryStyle.GetValue();
+	if(bCurrent){Style.Normal=Mark;Style.Hovered=Mark;Style.Pressed=Mark;Style.Focused=Mark;}
+	B->SetStyle(Style);
+}
+
 static void PaintTabs(UDreamButton* const (&Tabs)[4],int32 Current)
 {
 	if(!GTabOnStyle.IsSet()&&Tabs[0]&&Tabs[1]){GTabOnStyle=Tabs[0]->GetStyle();GTabOffStyle=Tabs[1]->GetStyle();}
@@ -2990,7 +3014,7 @@ void UOKReaderScreen::ShowCategory(int32 Index,int32 SubIndex)
 	ClearPage();
 	Category=Index;const FCategory& C=Categories[Index];
 	if(C.Tab!=Tab){Tab=C.Tab;UDreamButton* Tabs[4]={Tab0,Tab1,Tab2,Tab3};PaintTabs(Tabs,Tab);}
-	for(int32 I=0;I<RailButtons.Num();++I)if(RailButtons[I])RailButtons[I]->SetRenderOpacity(I==Index?1.f:.7f);
+	for(int32 I=0;I<RailButtons.Num();++I)PaintEntry(RailButtons[I],I==Index,.7f);
 	if(auto* T=TextOf(CategoryTitle))T->SetText(FText::FromString(C.Name));
 	// Only the page shown has its own controls up (its enter shows them again).
 	OKReaderPageItems::ShowOnly(nullptr);
@@ -3000,7 +3024,7 @@ void UOKReaderScreen::ShowCategory(int32 Index,int32 SubIndex)
 	if(C.Groups.Num()>1)for(int32 I=0;I<C.Groups.Num();++I)
 	{
 		UOKDreamControl* B=MakeOwnButton(SubMenuHost,C.Groups[I].Name,[this,Index,I](){ShowCategory(Index,I);});
-		if(B){B->SetRenderOpacity(I==Sub?1.f:.65f);SubButtons.Add(B);Controls.Remove(B);}
+		if(B){PaintEntry(B,I==Sub,.65f);SubButtons.Add(B);Controls.Remove(B);}
 	}
 	if(SubMenuHost)SubMenuHost->SetShown(C.Groups.Num()>1);
 	if(LeftScroll&&C.Groups.IsValidIndex(Sub))
