@@ -445,6 +445,9 @@ public:
 	bool FollowEyeLookCamera(int32 Pattern = 1);
 	bool AdvanceEyeLook(float DeltaSeconds);
 	bool FollowHeadLookCamera(bool Enabled);
+	// Her head turned to a world point instead of the camera (the H scene's gaze by state and experience,
+	// OKHScene TickLook): false gives the head back to the animation. Give it again as the point moves.
+	bool SetHeadLookTarget(FVector World,bool Enabled);
 	/** Host solver (OKPhysXSecondary) for this character. Each user adds itself and removes itself after; with no
 	 *  user the character keeps the built-in DynamicBone solver. Users: the interaction scene, a paired playback,
 	 *  and the gallery physics menu (UseGalleryPhysics). Crowd and street NPCs never register. */

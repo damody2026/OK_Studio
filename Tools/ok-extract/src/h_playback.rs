@@ -1176,10 +1176,57 @@ pub fn h_pose_table(game:&Path)->String {
                     "use_desk":int(field(row,"useDesk"))!=0,"use_chair":int(field(row,"useChair"))!=0,"splash":int(field(row,"isSplash"))!=0,
                     "release":int(field(row,"isRelease"))!=0,"categories":categories,
                     "female":cast("pathFemaleBase","paramFemale"),"male":cast("pathMaleBase","paramMale"),"second":cast("pathSecondChar","paramSecondChar"),
+                    // Which EyeNeckFemaleData table her gaze reads in this pose (HSceneProc.cs:1900 eyeneckFemale.Load(paramFemale.fileMotionNeck)).
+                    "motion_neck":text(female.and_then(|f|field(f,"fileMotionNeck"))),"motion_neck_male":text(field(row,"paramMale").and_then(|f|field(f,"fileMotionNeck"))),
                     "second_upper_cloth":int(field(row,"numFemaleUpperCloth1")),"second_lower_cloth":int(field(row,"numFemaleLowerCloth1")),
                 }));
             }
         }});
     }
     serde_json::to_string_pretty(&rows.into_values().collect::<Vec<_>>()).unwrap_or_else(|_|"[]".into())
+}
+/// Her gaze in the original H scene (`HMotionEyeNeckFemale`, `HMotionEyeNeck`): the `eyeneckbase` pattern table and, per
+/// animation table (a pose's `paramFemale.fileMotionNeck`), each state's pattern per experience level.
+///
+/// `{"version":1,"patterns":[{"id","behaviour","target_neck","target_eye","rate_neck","rate_eye"}],`
+///  `"tables":{<asset>:[{"anim","ids":[4],"no_voice","eye_free","neck_free","range_neck":[up,down,left,right],"range_face":[..]}]},`
+///  `"male":{<asset>:[{"anim","id","eye_free","neck_free","range_neck","range_face"}]}}`
+///
+/// The rules (`ok-rules` `h_look`) pick the pattern and resolve it; nothing here decides anything.
+pub fn h_look_table(game:&Path)->String {
+    let Ok(paths)=catalogue_paths(game) else{return "{}".into();};
+    let int=|v:Option<&UnityValue>|v.and_then(|v|v.as_i64().or_else(||v.as_bool().map(i64::from))).unwrap_or(0);
+    let num=|v:Option<&UnityValue>|v.and_then(|v|v.as_f64()).unwrap_or(0.0);
+    let range=|v:Option<&UnityValue>|{let g=|k|v.and_then(|v|field(v,k)).and_then(|v|v.as_f64()).unwrap_or(0.0);
+        serde_json::json!([g("up"),g("down"),g("left"),g("right")])};
+    let (mut patterns,mut tables,mut male)=(std::collections::BTreeMap::new(),std::collections::BTreeMap::new(),std::collections::BTreeMap::new());
+    for path in &paths {
+        let Ok(bytes)=crate::gamefs::read(path) else {continue;};
+        let parsed=crate::unity::parse_bundle_cached(bytes);
+        parsed.with_serialized(|files|for file in files {for info in file.objects_of_type(114) {
+            let Ok(obj)=UnityObject::from_serialized_file(file,&info) else {continue;};
+            let Some(name)=obj.name() else {continue;};
+            let Some(rows)=obj.class.properties().get("param").and_then(|v|v.as_array()).filter(|r|!r.is_empty()) else {continue;};
+            // EyeNeckBaseData: the pattern each id stands for. EyeNeckFemaleData: four ids per state (her experience).
+            if field(&rows[0],"behaviour").is_some()&&field(&rows[0],"targetEye").is_some() {
+                for row in rows {let id=int(field(row,"id"));patterns.insert(id,serde_json::json!({"id":id,
+                    "behaviour":int(field(row,"behaviour")),"target_neck":int(field(row,"targetNeck")),"target_eye":int(field(row,"targetEye")),
+                    "rate_neck":num(field(row,"rateNeck")),"rate_eye":num(field(row,"rateEye"))}));}
+            } else if field(&rows[0],"idEyeNecks").is_some() {
+                let states:Vec<_>=rows.iter().map(|row|{let ids:Vec<i64>=field(row,"idEyeNecks").and_then(|v|v.as_array())
+                        .map(|a|a.iter().map(|v|v.as_i64().unwrap_or(-1)).collect()).unwrap_or_default();
+                    serde_json::json!({"anim":text(field(row,"anim")),"ids":ids,"no_voice":field(row,"idEyeNeckNoVoice").and_then(|v|v.as_i64()).unwrap_or(-1),
+                        "eye_free":int(field(row,"isConfigEyeDisregard"))!=0,"neck_free":int(field(row,"isConfigNeckDisregard"))!=0,
+                        "range_neck":range(field(row,"rangeNeck")),"range_face":range(field(row,"rangeFace"))})}).collect();
+                tables.insert(name.to_string(),serde_json::Value::Array(states));
+            } else if field(&rows[0],"idEyeNeck").is_some() {
+                let states:Vec<_>=rows.iter().map(|row|serde_json::json!({"anim":text(field(row,"anim")),"id":int(field(row,"idEyeNeck")),
+                    "eye_free":int(field(row,"isConfigEyeDisregard"))!=0,"neck_free":int(field(row,"isConfigNeckDisregard"))!=0,
+                    "range_neck":range(field(row,"rangeNeck")),"range_face":range(field(row,"rangeFace"))})).collect();
+                male.insert(name.to_string(),serde_json::Value::Array(states));
+            }
+        }});
+    }
+    serde_json::to_string_pretty(&serde_json::json!({"version":1,"patterns":patterns.into_values().collect::<Vec<_>>(),
+        "tables":tables,"male":male})).unwrap_or_else(|_|"{}".into())
 }

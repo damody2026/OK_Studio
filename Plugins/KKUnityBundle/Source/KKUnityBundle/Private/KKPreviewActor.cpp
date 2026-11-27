@@ -10247,6 +10247,14 @@ bool AKKPreviewActor::FollowHeadLookCamera(bool Enabled)
     if(!Session.SetHeadLook(FVector(-Local.X/100.f,Local.Z/100.f,Local.Y/100.f),Enabled))return false;
     bHeadLookFollowCamera=Enabled;bHeadLookPoseDirty=true;return true;
 }
+bool AKKPreviewActor::SetHeadLookTarget(FVector World,bool Enabled)
+{
+    if(World.ContainsNaN())return false;
+    const FVector Local=Enabled?GetActorTransform().InverseTransformPosition(World):FVector::ZeroVector;
+    if(!Session.SetHeadLook(FVector(-Local.X/100.f,Local.Z/100.f,Local.Y/100.f),Enabled))return false;
+    if(Enabled)bHeadLookFollowCamera=false;
+    bHeadLookPoseDirty=true;return true;
+}
 void AKKPreviewActor::UpdateHeadLookTarget()
 {
     if(!bHeadLookFollowCamera||!StudioCam)return;

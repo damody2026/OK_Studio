@@ -452,6 +452,10 @@ public:
     TWeakObjectPtr<class AKKPreviewActor> MouthClipHim;int32 MouthClipPart=INDEX_NONE;int32 MouthClipVerts=0;bool bMouthAimed=false;FVector MouthAim=FVector::ZeroVector;float MouthTurned=0.f;FVector MouthDbg=FVector::ZeroVector;double DripAt=0,MilkAt=0,NippleSprayAt=0,SquirtAt=0,ClimaxUntil=0,ClimaxLoopFor=0;bool bTrembling=false,bVaginaLogged=false;void Tremble(double Now);bool StreetOnani() const;int32 MilkTurn=0,HerDrips=0,HerMilk=0;int32 HerDripTimes=0,HerMilkTimes=0;double DripBoutAt=-100.,MilkBoutAt=-100.; // drops, and the times she ran (a pause of 3 s starts another; the result shows these)
     void ClearLine();
     void TickEyeDull(float Delta);float EyeDullScale=0.f;bool bEyeDullHidden=false; // her pupils and highlight (a yandere, or worn out)
+    // Her gaze: the original's table for the state she is in and how used to this she is (ok-rules h_look,
+    // StreetSocialData/h_look.json). bLookMine: her eyes and head are ours now, not the camera checkbox's.
+    void TickLook(AKKPreviewActor* Girl,float Delta);bool PosePlaying(FString& Category,int32& Id) const;
+    FString LookKey;TSharedPtr<FJsonObject> LookNow;bool bLookMine=false;
     void TickEyeLook(AKKPreviewActor* Girl,float Delta);void RestoreEyeLook();TWeakObjectPtr<AKKPreviewActor> EyeLookActor;float EyeLookWait=0.f; // the panel's pupil shape and colour, her eyelids
     struct FHStyled{TWeakObjectPtr<class AKKPreviewActor> Actor;float Shown=0.f;FVector Base=FVector::ZeroVector;TArray<float> CardFace,CardBody,Face,Body;};
     FHStyled Styled[2];float StyleWait=0.f;bool bStyleOpen=false; // her, him

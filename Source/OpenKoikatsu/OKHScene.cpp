@@ -2766,6 +2766,7 @@ void UOKHScenePanel::TickEyeDull(float Delta){ TRACE_CPUPROFILER_EVENT_SCOPE(OK_
         PupilShakeNow=FMath::Lerp(PupilShakeFrom,PupilShakeTo,PupilShakeClock);Girl->SetPupilOffset(PupilShakeNow.X,PupilShakeNow.Y);}
     else if(!PupilShakeNow.IsZero()){PupilShakeNow=PupilShakeFrom=PupilShakeTo=FVector2f::ZeroVector;Girl->SetPupilOffset(0.f,0.f);}
     {TRACE_CPUPROFILER_EVENT_SCOPE(OK_HTickEyeLook);TickEyeLook(Girl,Delta);}
+    TickLook(Girl,Delta);
     const bool bHide=Want>1.f||CVarHPupilHighlight.GetValueOnGameThread()==0||bVoiceNoHighlight;const float Sized=Want*CVarHPupilSize.GetValueOnGameThread();
     const float Now=EyeDullScale>0.f?FMath::FInterpConstantTo(EyeDullScale,Sized,Delta,.3f):Sized;
     if(Now==EyeDullScale&&bHide==bEyeDullHidden)return;
@@ -2829,6 +2830,103 @@ void UOKHScenePanel::RestoreEyeLook(){
     if(IrisHsvShown!=FVector3f(0.f,1.f,1.f))Girl->SetIrisHsv(0.f,1.f,1.f);
     if(PupilMarksShown.Any())Girl->SetPupilMarks(FOKIrisMarks());
     if(EyeFrameShown!=0.f)Girl->MarkShapeDirty(Gallery->Selected.Face.ShapeValueFace,Gallery->Selected.Body.ShapeValueBody);
+}
+// Where she looks: the original's gaze per animation state and per how used to this she is (HMotionEyeNeckFemale),
+// exported as StreetSocialData/h_look.json (ok-hposes) and resolved by the rules (ok-rules h_look). This only turns
+// the answer into a world point: her eyes track it with the look pattern the rules name, her head turns to it where
+// the pattern asks for it. Nothing here decides who she looks at.
+// Her ahegao, the deep-insertion face and sucking him hold her eyes themselves (TickAhegao, TickDeepFace, OralSuck):
+// while one of those runs the gaze keeps out of the way.
+static TAutoConsoleVariable<int32> CVarHGaze(TEXT("ok.HScene.Gaze"),1,TEXT("1: her eyes and head follow the original's gaze table for the state and her experience (ok-rules h_look); 0: as before (only the camera checkboxes)"));
+// The gaze tables: {"patterns":[...],"tables":{<asset>:[rows]}} as ok-extract's h_look_table writes them.
+static const TSharedPtr<FJsonObject>& HLookData(){
+    static TSharedPtr<FJsonObject> Data;static bool Loaded=false;
+    if(Loaded)return Data;Loaded=true;FString Json;
+    if(FFileHelper::LoadFileToString(Json,*(FPaths::ProjectContentDir()/TEXT("IndependentResources/StreetSocialData/h_look.json"))))
+        FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json),Data);
+    const TSharedPtr<FJsonObject>* Tables=nullptr;
+    UE_LOG(LogTemp,Display,TEXT("H scene: %d gaze tables, %d patterns"),Data.IsValid()&&Data->TryGetObjectField(TEXT("tables"),Tables)?(*Tables)->Values.Num():0,
+        Data.IsValid()&&Data->HasTypedField<EJson::Array>(TEXT("patterns"))?Data->GetArrayField(TEXT("patterns")).Num():0);
+    return Data;
+}
+// The pose playing now, as h_poses.json names it: its table of states is under its paramFemale.fileMotionNeck.
+bool UOKHScenePanel::PosePlaying(FString& Category,int32& Id) const{
+    if(Mode==0){if(!AibuPoses.IsValidIndex(ActiveAibu))return false;Category=FString::Printf(TEXT("AnimationInfo_%02d"),AibuPoses[ActiveAibu].Info);Id=AibuPoses[ActiveAibu].Id;return true;}
+    if(!Poses.IsValidIndex(ActivePose)||!Gallery||!Gallery->NativePairs.IsValidIndex(Poses[ActivePose].Pair))return false;
+    const auto& Pair=Gallery->NativePairs[Poses[ActivePose].Pair];if(!Pair)return false;
+    Category=Pair->GetStringField(TEXT("category"));Id=int32(Pair->GetNumberField(TEXT("id")));return true;
+}
+void UOKHScenePanel::TickLook(AKKPreviewActor* Girl,float Delta){ TRACE_CPUPROFILER_EVENT_SCOPE(OK_HTickLook);
+    if(!IsValid(Girl)||!Gallery)return;
+    if(CVarHGaze.GetValueOnGameThread()==0||bAhegaoShown||bDeepFace||OralSuck>.05f){
+        if(bLookMine){bLookMine=false;LookKey.Reset();LookNow.Reset();} // given back to whatever holds her eyes now
+        return;}
+    const FString State=Mode==0?SoloState:Current();if(State.IsEmpty())return;
+    FString Category;int32 PoseId=0;if(!PosePlaying(Category,PoseId))return;
+    // The pose's own table of states, by the asset the original loads for it (paramFemale.fileMotionNeck).
+    const FString Key=FString::Printf(TEXT("%s:%d|%s|%d|%d%d"),*Category,PoseId,*State,Level(),HEyesOnCamera()?1:0,bHeadCamera?1:0);
+    if(Key!=LookKey){
+        LookKey=Key;LookNow.Reset();
+        const TSharedPtr<FJsonObject>& Data=HLookData();FOKStreetRules* Rules=OKStreetActiveRules();
+        const TSharedPtr<FJsonObject>* Meta=HPoseMeta().Find(FString::Printf(TEXT("%s:%d"),*Category,PoseId));
+        FString Table;if(Meta)(*Meta)->TryGetStringField(TEXT("motion_neck"),Table);
+        const TSharedPtr<FJsonObject>* Tables=nullptr;
+        if(Data.IsValid()&&Rules&&Rules->IsOpen()&&!Table.IsEmpty()&&Data->TryGetObjectField(TEXT("tables"),Tables)){
+            auto Ask=MakeShared<FJsonObject>();Ask->SetStringField(TEXT("rule"),TEXT("h_look"));
+            Ask->SetStringField(TEXT("state"),HBase(State));Ask->SetNumberField(TEXT("level"),Level());Ask->SetNumberField(TEXT("mode"),Mode);
+            Ask->SetBoolField(TEXT("config_eyes"),HEyesOnCamera());Ask->SetBoolField(TEXT("config_neck"),bHeadCamera);
+            // Her line's face is not an eyeneck id here (our faces come from the voice table, not the original's
+            // lstFaceNormal ids), so the state's own id for her experience is what answers: voice_face stays -1.
+            Ask->SetNumberField(TEXT("voice_face"),-1);
+            Ask->SetArrayField(TEXT("patterns"),Data->GetArrayField(TEXT("patterns")));
+            const TArray<TSharedPtr<FJsonValue>>* Mine=nullptr;
+            if((*Tables)->TryGetArrayField(Table,Mine))Ask->SetArrayField(TEXT("table"),*Mine);
+            FString Error;const TSharedPtr<FJsonObject> Said=Rules->Eval(Ask,Error);
+            if(!Said.IsValid()){UE_LOG(LogTemp,Warning,TEXT("H scene: the rules said nothing about her gaze in %s (%s)"),*State,*Error);}
+            else{LookNow=Said;
+                bool bTurns=false;Said->TryGetBoolField(TEXT("neck_turns"),bTurns);
+                const TSharedPtr<FJsonObject>* Eyes=nullptr;const TSharedPtr<FJsonObject>* Head=nullptr;
+                UE_LOG(LogTemp,Display,TEXT("H scene: her gaze in %s (%s, level %d): pattern %d, eyes %d at %s, head %s"),*State,*Table,Level(),
+                    int32(Said->HasField(TEXT("id"))?Said->GetNumberField(TEXT("id")):-1),
+                    int32(Said->HasField(TEXT("eye_pattern"))?Said->GetNumberField(TEXT("eye_pattern")):-1),
+                    Said->TryGetObjectField(TEXT("eye"),Eyes)?*(*Eyes)->GetStringField(TEXT("at")):TEXT("-"),
+                    bTurns&&Said->TryGetObjectField(TEXT("neck"),Head)?*(*Head)->GetStringField(TEXT("at")):TEXT("-"));}
+        }
+        if(!LookNow.IsValid()&&bLookMine){bLookMine=false;Girl->StopEyeLookTracking();Girl->SetHeadLookTarget(FVector::ZeroVector,false);}
+    }
+    if(!LookNow.IsValid())return;
+    AKKPreviewActor* Him=Gallery->PartnerActor.Get();
+    // Where a target of the original's sits on the two of them (HMotionEyeNeck SetEyesTarget / SetNeckTarget).
+    auto Where=[this,Girl,Him](const TSharedPtr<FJsonObject>& At,FVector& Out)->bool{
+        const FString Kind=At->GetStringField(TEXT("at"));FVector P;
+        if(Kind==TEXT("camera")){if(!Girl->StudioCam)return false;Out=Girl->StudioCam->GetActorLocation();return true;}
+        if(Kind==TEXT("his_face")){if(!IsValid(Him)||!HBone(Him,TEXT("j_head"),P))return false;Out=P;return true;}
+        if(Kind==TEXT("his_crotch")){if(!IsValid(Him))return false;if(!HBone(Him,TEXT("J_dan100_00"),P)&&!HBone(Him,TEXT("j_hips"),P))return false;Out=P;return true;}
+        if(Kind==TEXT("her_crotch")){if(!HBone(Girl,TEXT("J_Kokan"),P)&&!HBone(Girl,TEXT("j_hips"),P))return false;Out=P;return true;}
+        if(Kind==TEXT("her_face")){AKKPreviewActor* She=Second.Get();if(!IsValid(She)||!HBone(She,TEXT("j_head"),P))return false;Out=P;return true;}
+        if(Kind==TEXT("her_crotch_second")){AKKPreviewActor* She=Second.Get();if(!IsValid(She))return false;if(!HBone(She,TEXT("J_Kokan"),P)&&!HBone(She,TEXT("j_hips"),P))return false;Out=P;return true;}
+        if(Kind!=TEXT("direction"))return false;
+        // The dial: 2 m out in front of her face, lifted by the rate and turned round the way she faces, every 45
+        // degrees from straight up (ChaControl.cs:7634; dis 2 m, range 1 m).
+        FVector Head,Neck,L,R;if(!HBone(Girl,TEXT("j_head"),Head)||!HBone(Girl,TEXT("j_neck"),Neck))return false;
+        FVector Up=(Head-Neck).GetSafeNormal(),Side;
+        const bool bMouth=HBone(Girl,TEXT("J_Mouth_L"),L)&&HBone(Girl,TEXT("J_Mouth_R"),R);
+        if(bMouth)Side=L-R;
+        else{FVector SL,SR;if(!HBone(Girl,TEXT("j_arm00_L"),SL)||!HBone(Girl,TEXT("j_arm00_R"),SR))return false;Side=SL-SR;}
+        Side=(Side-Up*(Side|Up)).GetSafeNormal();if(Side.IsNearlyZero()||Up.IsNearlyZero())return false;
+        FVector Fwd=FVector::CrossProduct(Side,Up).GetSafeNormal();
+        if(bMouth&&(((L+R)*.5f-Head)|Fwd)<0.f)Fwd=-Fwd;
+        const float Deg=float(At->HasField(TEXT("deg"))?At->GetNumberField(TEXT("deg")):0.),Rate=float(At->HasField(TEXT("rate"))?At->GetNumberField(TEXT("rate")):.5);
+        const FVector Lift=FQuat(Fwd,FMath::DegreesToRadians(Deg)).RotateVector(Up)*(100.f*FMath::Clamp(Rate,0.f,1.f));
+        Out=Head+Fwd*200.f+Lift;return true;};
+    FVector At;
+    const TSharedPtr<FJsonObject>* Eye=nullptr;
+    if(LookNow->TryGetObjectField(TEXT("eye"),Eye)&&Where(*Eye,At)){
+        const int32 Pattern=int32(LookNow->HasField(TEXT("eye_pattern"))?LookNow->GetNumberField(TEXT("eye_pattern")):4.);
+        if(Girl->SetEyeLookTarget(At,Pattern,true))bLookMine=true;}
+    const TSharedPtr<FJsonObject>* Neck=nullptr;
+    bool bTurns=false;LookNow->TryGetBoolField(TEXT("neck_turns"),bTurns);
+    if(bTurns&&!bHeadCamera&&LookNow->TryGetObjectField(TEXT("neck"),Neck)&&Where(*Neck,At)){Girl->SetHeadLookTarget(At,true);bLookMine=true;}
 }
 void UOKHScenePanel::TickDeepFace(float Delta){ TRACE_CPUPROFILER_EVENT_SCOPE(OK_HTickDeepFace);
     auto* Girl=Gallery?Gallery->PreviewActor.Get():nullptr;if(!IsValid(Girl))return;
@@ -4741,6 +4839,16 @@ TSharedRef<FJsonObject> UOKHScenePanel::Describe() const{
     // nipples' spray have left (Docs/H_DEVELOPMENT_EXPERIENCE_PLAN.md).
     {auto D=MakeShared<FJsonObject>();for(const TCHAR* A:{TEXT("crotch"),TEXT("anal"),TEXT("oral"),TEXT("chest"),TEXT("nipple")})D->SetNumberField(A,FMath::RoundToFloat(Dev(A)*100.f));O->SetObjectField(TEXT("dev"),D);
      const double Now=FPlatformTime::Seconds();O->SetNumberField(TEXT("climax_left"),FMath::Max(0.,ClimaxUntil-Now));O->SetNumberField(TEXT("nipple_left"),FMath::Max(0.,NippleUntil-Now));}O->SetNumberField(TEXT("speed"),SpeedValue);O->SetBoolField(TEXT("condom"),bCondom);O->SetBoolField(TEXT("anal_play"),bAnalPlay);
+    // Her gaze now (TickLook): the pattern the rules gave, what her eyes and head are turned to, and whether the
+    // scene is holding them at all (ok.HScene.Gaze 0, or her ahegao has them).
+    {auto G=MakeShared<FJsonObject>();G->SetBoolField(TEXT("on"),bLookMine);G->SetStringField(TEXT("key"),LookKey);
+     const TSharedPtr<FJsonObject>* Part=nullptr;
+     if(LookNow.IsValid()){G->SetNumberField(TEXT("id"),LookNow->HasField(TEXT("id"))?LookNow->GetNumberField(TEXT("id")):-1);
+        if(LookNow->HasField(TEXT("eye_pattern")))G->SetNumberField(TEXT("eye_pattern"),LookNow->GetNumberField(TEXT("eye_pattern")));
+        if(LookNow->TryGetObjectField(TEXT("eye"),Part))G->SetStringField(TEXT("eye"),(*Part)->GetStringField(TEXT("at")));
+        if(LookNow->TryGetObjectField(TEXT("neck"),Part))G->SetStringField(TEXT("neck"),(*Part)->GetStringField(TEXT("at")));
+        bool bTurns=false;LookNow->TryGetBoolField(TEXT("neck_turns"),bTurns);G->SetBoolField(TEXT("neck_turns"),bTurns);}
+     O->SetObjectField(TEXT("gaze"),G);}
     O->SetStringField(TEXT("title"),Title?Title->GetText().ToString():FString());O->SetStringField(TEXT("hint"),Hint?Hint->GetText().ToString():FString());O->SetStringField(TEXT("face"),FaceKey); /* eye/brow/openness now (UpdateFace) */
     // Her breath's face beyond eyes and brows (FaceListCtrl.SetFace): blinking, the blink's openness now, tears shown.
     if(auto* G=Gallery?Gallery->PreviewActor.Get():nullptr;IsValid(G)){O->SetBoolField(TEXT("blink"),G->bHBreathFaceBlink);O->SetNumberField(TEXT("blink_rate"),G->BlinkEyeRate);O->SetNumberField(TEXT("tears"),FaceTears);O->SetNumberField(TEXT("tears_running"),Tears.Num());

@@ -229,3 +229,96 @@ MCP：`/hscene` 的 `panel` 這次補了 `moved`（X、Y、轉了幾度）、`mo
 | 插入（正常位） | `Idle → Insert → WLoop → OLoop → WF_IN_Loop → WS_IN_A` | 插入動作不被跳過、律動自己推進到兩人一起高潮的收尾 |
 
 截圖 `E:\OpenKoikatsu\Saved\StreetSocial\Play-20261127T153921\control_shots\shot.0001.png`。手選狀態下拉照指示留著（`PairStateCombo`，`/hscene` 可強制跳狀態），自動化驗收還要用它。
+
+## 9. 表情與視線（2026-11-27，實作順序第 5 步）
+
+### 先核對：表情早就在，視線整塊缺
+
+第 5 節的表格把這一步寫成「完成（原作表情表、眼淚、紅暈、啊黑顏、眼睛盯鏡頭）」。照程式核對過，**表情那半確實在**：
+
+| 項目 | 在哪裡 | 怎麼來的 |
+|---|---|---|
+| 眼、眉、眼開合 | `UOKHScenePanel::UpdateFace` | 每句喘息／台詞帶的那張臉（原作 `FaceListCtrl.SetFace` 的 `eye`／`eyebrow`／`openMaxEye`），沒有臉時才走場景自己那串（狀態、計量、經驗） |
+| 眨眼、眼睛高光、眼淚 | 同上 ＋ `TickEyeDull` | `eyesblink`／`highlight`／`tearsLv`，眼淚走自己的 `FOKTears`（使用者 2026-11-09：不要眼淚，`ok.HScene.Tears` 預設 0） |
+| 紅暈 | `UpdateBlush` | 她的計量＋那張臉的 `cheek`，幾秒上去、二十秒下來，來過一次就不再全退 |
+| 啊黑顏 | `UpdateFace`／`TickAhegao` | 四次高潮之後（`KKS_Ahegao` 的設定值），翻白眼、吐舌、比 ya |
+
+**視線那半沒有做**：原作的視線是資料驅動的——每個姿勢有自己的 `EyeNeckFemaleData`（`paramFemale.fileMotionNeck`），表裡每個動畫狀態存四個 pattern id（`idEyeNecks[(int)heroine.HExperience]`，**經驗不同看的地方不同**），id 再經 `eyeneckbase` 查出眼睛與脖子的 look pattern（`ChangeLookEyesPtn`／`ChangeLookNeckPtn`）與看向的對象（`SetEyesTarget`／`SetNeckTarget`：鏡頭、他的臉、他的下身、自己的下身、繞著臉每 45 度的八個方向）。這兩份資料**整個倉庫裡一個字都沒有**（`grep eyeneck` 全無），所以這一步的工作是把它轉出來、把選擇寫成規則、在遊戲裡套上。
+
+### 轉出來：`h_look.json`
+
+`ok-extract` 新增 `h_look_table`（`Tools/ok-extract/src/h_playback.rs`），和既有的 `h_pose_table` 走同一條路（`abdata/h/list` 的 114 物件），`ok-hposes` 多收一個輸出參數：
+
+```powershell
+.\Tools\ok-extract\target\release\ok-hposes.exe D:/KoikatuSunshinezz Content\IndependentResources\StreetSocialData\h_poses.json Content\IndependentResources\StreetSocialData\h_look.json
+```
+
+本機轉出來的量：**362 個 pattern、143 份女方狀態表、108 份男方**（1.79 MB）。`h_poses.json` 同時多了 `motion_neck`／`motion_neck_male`（哪個姿勢讀哪份表）。兩個檔都是原作衍生資料，不進版控：`.gitignore` 與 `Tools/original_data_manifest.json` 的 `h-poses` 群組都加了 `h_look.json`，`original_data.lua restore --game` 會一起產生。
+
+資料本身就看得出經驗真的有差，例如 `neck_kha_f_00`（立愛撫）的 `Idle`：`ids = [13,13,1,1]`——沒經驗的看 id 13（鏡頭），慣れ以上看 id 1（他的臉）。
+
+### 規則：`h_look`（`Tools/ok-rules/src/hlook.rs`）
+
+無狀態，照既有做法：請求帶姿勢那份表、pattern 表、她在哪個狀態、經驗等級、模式與兩個玩家設定，回傳要看哪裡：
+
+```json
+{"rule":"h_look","state":"Idle","level":3,"mode":2,"voice_face":-1,
+ "config_eyes":false,"config_neck":false,"table":[...],"patterns":[...]}
+→ {"id":1,"eye_pattern":5,"eye":{"at":"his_face"},"neck_pattern":3,"neck":{"at":"camera"},
+   "neck_turns":true,"range_face":[-25,25,-40,40],"why":"the state's id for her experience"}
+```
+
+和原作對照（`D:\KoikatuSunshinezz\kks_decomp`）：
+
+| 原作 | 這裡 |
+|---|---|
+| `idEyeNecks[HExperience]`（`HMotionEyeNeckFemale.cs:118`） | `level` 取 0–3，超出就取最後一欄 |
+| `idEyeNeckNoVoice != -1 && faceVoice != -1` 先用前者（同檔 112 行） | 一樣；`why` 會說是哪一條 |
+| 沒有 `no_voice` 時語音的臉 id **自己就是 pattern id** | 一樣保留（我們的臉來自語音表而不是原作的 `lstFaceNormal` id，所以 UE 目前固定傳 `-1`，寫在呼叫處） |
+| `behaviour` 0–11 → 眼睛 4／5／7 與脖子 0／3／5／6 的十二種組合（`HMotionEyeNeck.cs:227`） | 照抄，`behaviour` 表外的值照原作落回 (4,3) |
+| 目標 0 鏡頭、1 他的臉、2 他的下身、3 自己的下身、4–11 八方向、12／13 另一位女生 | 照抄；**愛撫模式下 1／2 落回鏡頭**（原作 `flags.mode != EMode.aibu`），回傳裡會寫 `instead_of` 說它原本要看哪 |
+| `SetEyeNeckPtn` 把 `rateNeck` 一起傳給眼睛（同檔 223 行），`rateEye` 從來沒被讀 | **照原作保留**：看起來是原作的手誤，但視線是照這個調出來的，所以不改，並在規則註解與這裡寫明 |
+| 1000／1001／1002 是玩家設定（眼睛盯鏡頭、脖子朝鏡頭） | 一樣；姿勢標了 `isConfigEyeDisregard`／`NeckDisregard` 的那幾個狀態不被設定拉走 |
+| 表裡沒有這個狀態時原作什麼都不做 | 回 `{"known":false}`，UE 保持她原本的眼神，不亂猜 |
+
+單元測試八條：經驗決定看哪裡（0／1 對 2／3 兩組）、愛撫落回鏡頭、語音臉的兩條分支、八方向的角度與 rate、玩家設定蓋掉與被 `disregard` 擋住、沒有該狀態時什麼都不回、pattern 表缺 id 時報 `missing_pattern` 不瞎猜、缺 state 直接錯。
+
+### 遊戲裡套上：`TickLook`
+
+`Source/OpenKoikatsu/OKHScene.cpp` 的 `TickLook`（`ok.HScene.Gaze`，預設 1）只做兩件事：狀態／姿勢／經驗／設定一變就問一次規則（**不是每幀問**），然後把回傳的對象換成世界座標——鏡頭用 `StudioCam`，他的臉 `j_head`，他的下身 `J_dan100_00`（沒有就 `j_hips`），自己的下身 `J_Kokan`，八方向照原作在她臉前 2 公尺、依 rate 抬高 1 公尺、繞她的正面每 45 度轉。眼睛走既有的 `SetEyeLookTarget(世界點, pattern)`，脖子走新加的 `AKKPreviewActor::SetHeadLookTarget`（原本只有 `FollowHeadLookCamera`）。
+
+她的啊黑顏、深插入的翻白眼與含著他的時候本來就自己管眼睛（`TickAhegao`／`TickDeepFace`／`OralSuck`），這三個在跑的時候 `TickLook` 整個讓開，不去搶。`ok.HScene.HeadCamera` 開著時脖子也讓給它。
+
+**和原作不同、寫明在這裡的**：每個狀態的 `rangeNeck`／`rangeFace`（脖子與臉能轉多少度）轉出來了也回傳了，但目前沒有套用——我們的 head look 用自己的上限（`head_look.rs`）。要照姿勢限角得把範圍一路傳進 Rust 的 head look，留作後續。
+
+MCP 讀得到也改得到：`/hscene` 的 `gaze` 欄（`on`、`key`、`id`、`eye_pattern`、`eye`、`neck`、`neck_turns`），開關與測試用 `game_exec ok.HScene.Gaze 0|1`。
+
+### 驗收（2026-11-27 實跑，`Play-20261127T162310`）
+
+規則單元測試：`cargo test --release --lib hlook` 八條全過；`ok-rules` 全套 325 過 0 失敗 1 ignored。兩種 feature 的 `cargo check` 乾淨，UE 兩個目標（`OpenKoikatsuEditor`、`OpenKoikatsu`，Development Win64）都 `Result: Succeeded`。
+
+遊戲裡（`-Editor -Control`，`/private` 開 1 對 1，站立愛撫，她是 level 3「淫亂」）：
+
+| 做了什麼 | `/hscene` 的 `gaze` |
+|---|---|
+| 剛進場（Idle） | `id 1`、`eye_pattern 5`、眼睛與脖子都 `camera` |
+| 按「摸胸部」後進 `M_Idle` | `id 229`、`eye 5`、眼睛與脖子都 `direction`（八方向） |
+| 愛撫結束回 `Idle` | 回到 `id 1`、`camera` |
+| 「眼睛追鏡頭」關掉 | key 的設定位從 `…\|3\|10` 變成 `…\|3\|00`，答案照表走（Idle 本來就是 camera） |
+| `ok.HScene.Gaze 0` | `{"on":false,"key":""}`，她的眼神交還給原本管它的（啊黑顏／深插入／含著） |
+| `ok.HScene.Gaze 1` | 立刻回到 `id 1` |
+
+game.log 的對應行（`H scene: her gaze in <狀態> (<表>, level N): pattern …`）實際出現了 `Idle`、`M_Touch`、`M_Idle`、`Front_Dislikes` 四個狀態，表都是這個姿勢該讀的 `neck_kha_f_00`。截圖：`E:\OpenKoikatsu\Saved\StreetSocial\Play-20261127T162310\control_shots\shot.0001.png`。
+
+**依經驗不同**是拿遊戲裡那顆 `ok_rules.dll`（`/rules action=eval`）掃同一張表的十四個狀態驗的，`config_eyes`／`config_neck` 都關（不讓玩家設定蓋掉）：
+
+| 狀態 | 經驗 0 | 經驗 3 |
+|---|---|---|
+| `Idle` | `id 13`，眼 7／鏡頭，脖子 3／鏡頭 | `id 1`，眼 5／鏡頭 |
+| `M_Touch`／`M_Idle`／`A_Touch`／`A_Idle` | `id 234`，眼 7／**鏡頭** | `id 229`，眼 5／**八方向** |
+| `S_Touch`／`S_Idle` | `id 13`，眼 7／鏡頭 | `id 11`，眼 5／八方向 |
+| `K_Touch`／`K_Loop`、`Orgasm_Start`／`Orgasm_Loop` | `id 0`，眼 4／鏡頭 | 同上（原作這幾欄四個經驗同值） |
+| `Front_Dislikes`／`Back_Dislikes` | `id 17`，眼 5／鏡頭 | 同上 |
+| `Orgasm_A` | `id 1`，眼 5／鏡頭 | 同上 |
+
+沒經驗的她被摸的時候眼睛是 pattern 7（低垂）盯著鏡頭，有經驗的是 pattern 5 看向八方向——這就是原作 `idEyeNecks[HExperience]` 的差別，照抄出來的。玩家設定打開時 `Idle` 經驗 0 被拉成眼 5／脖子 5 都朝鏡頭（`eyes_forced`／`neck_forced` 為真）；表裡沒有的狀態回 `{"known":false,"why":"the pose's gaze table has no row for this state"}`，不瞎猜。

@@ -47,7 +47,7 @@ local GROUPS = {
   { name = "base-sounds", need = "game", step = "sounds", paths = { LIB .. "/studio/voice/", LIB .. "/studio_voices.json", LIB .. "/studio/bgm/", LIB .. "/h/" } },
   { name = "base-anims", need = "game", step = "anims", paths = { LIB .. "/anims/", LIB .. "/studio_anims.json" } },
   { name = "base-paired", need = "game", step = "paired", paths = { LIB .. "/paired/" } },
-  { name = "h-poses", need = "game", step = "paired", paths = { SSD .. "/h_poses.json" } },
+  { name = "h-poses", need = "game", step = "paired", paths = { SSD .. "/h_poses.json", SSD .. "/h_look.json" } },
   { name = "base-other", need = "zip", step = "archive", paths = { LIB .. "/" } },
   { name = "runtime-clips", need = "game", step = "runtime-clips", paths = { RA .. "/" } },
   { name = "preview", need = "game", step = "preview", paths = { "Content/KKPreview/" } },
@@ -354,7 +354,7 @@ local function cmd_restore(o)
     for _, n in ipairs({ "manifest.json", "editor-demos.json" }) do path.copy(PAIRED_SOURCES .. "/" .. n, src .. "/" .. n) end
     run_logged(log, { paired_exe, "convert", src, lib .. "/paired" })
     -- The H scene's pose list (OKHScene.cpp).
-    run_logged(log, { hposes_exe, game, ROOT .. "/" .. SSD .. "/h_poses.json" })
+    run_logged(log, { hposes_exe, game, ROOT .. "/" .. SSD .. "/h_poses.json", ROOT .. "/" .. SSD .. "/h_look.json" })
   end)
   step("runtime-clips", "street animation clips", function()
     path.mkdir(ROOT .. "/" .. RA .. "/library", true)
