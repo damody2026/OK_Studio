@@ -240,7 +240,17 @@ local function slot(cmd, reason)
 end
 local function others_waiting()
   local p = io.popen(SLOT .. " status"); local st = p:read("a"); p:close()
-  for holder in st:gmatch("slot%d+: (%S+)") do if holder ~= "(free)" and not holder:match("^f%-yvonne") then return true end end
+  -- A claim past the 20 minute cap while no slot holder runs an Unreal is a claim left behind, not someone using the
+  -- machine: waiting on it stalled the HG full run for an hour (2026-11-27, c-conquest's slot1 held 67 min, nothing
+  -- running). Such a holder is not waited for; one inside the cap, or any holder while one runs, still is.
+  -- My own reader counts among the slot holders' Unreals while I hold a slot.
+  local mine = st:find("\nslot%d+: f%-yvonne") or st:find("^slot%d+: f%-yvonne")
+  local idle = (tonumber(st:match("slot holders (%d+)")) or 99) <= (mine and 1 or 0)
+  for line in st:gmatch("slot%d+: [^\n]*") do
+    local holder = line:match("^slot%d+: (%S+)")
+    local stale = idle and line:find("over the 20 min cap", 1, true)
+    if holder ~= "(free)" and not holder:match("^f%-yvonne") and not stale then return true end
+  end
   local queue = st:match("queue:([^\n]*)") or ""
   for item in queue:gmatch("[^,]+") do
     local name = item:match("^%s*(%S+)")
