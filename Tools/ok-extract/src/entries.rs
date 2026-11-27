@@ -631,6 +631,36 @@ pub(crate) fn is_dummy_part(mesh_name: &str, display: Option<&str>) -> bool {
     n.contains("p_dummy") || d.contains("p_dummy")
 }
 
+#[cfg(test)]
+mod dummy_part_tests {
+    use super::*;
+    /// A mod may register a hair slot whose own ChaList row is `p_dummy`, and skipping it is right: that is what
+    /// `ChangeHairNoAsync` does. Measured row, from `enimaroah_Twilek_Head_v1.0.zipmod`'s
+    /// `abdata/list/characustom/Twi'lek_Head-33_bo_hair_b_33.csv` (2026-11-28):
+    ///
+    /// ```text
+    /// ID ,Kind,Possess,Name,MainManifest,MainAB             ,MainData,SetHair,ThumbAB             ,ThumbTex
+    /// 990,0   ,1      ,None,abdata      ,chara/etc.unity3d  ,p_dummy ,0      ,chara/etc.unity3d   ,thumb_none
+    /// ```
+    ///
+    /// The Twi'lek head replaces the head, so its hair slot is a placeholder and the character's visible hair is
+    /// accessories. A card wearing it logs `skip dummy hair id=990 cat=101 Twilek Head` and looks right, on the card
+    /// itself and on a bred child of it alike -- so that line is not a part gone missing, and the sideloader resolve
+    /// is found (`enimaroah.TwilekHead` / "Twilek Head" / slot 990 / cat 101). It was mistaken for a breeding bug
+    /// once (Docs/OK_BREEDING.md): do not "fix" it by matching the resolve's display name instead.
+    #[test]
+    fn a_mods_own_p_dummy_hair_row_is_skipped_but_its_display_name_is_not_what_decides() {
+        // The row above: MainData decides, and it is the one the open passes as `mesh_name`.
+        assert!(is_dummy_part("p_dummy", Some("None")));
+        // The sideloader resolve's display name alone never makes a part a dummy: a real mod hair resolves to its own
+        // row (`九泉-洛天依-公式服-后发` / `houfa`) and must be drawn.
+        assert!(!is_dummy_part("houfa", Some("Twilek Head")));
+        assert!(!is_dummy_part("", Some("Twilek Head")));
+        // Vanilla's empty slot is the same shape with a Japanese name.
+        assert!(is_dummy_part("p_dummy", Some("なし")));
+    }
+}
+
 pub(crate) const EXTRACT_CACHE_VER: &str = "v-sacbody-353-native-mirrored-lossy-scale";
 /// `o_body_a` SMR bone order for the mod-body skin data (`m_Skin` indices).
 pub(crate) const SAC_BODY_BONES: &str = include_str!("../data/sac_body_bones.txt");

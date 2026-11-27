@@ -8211,3 +8211,7 @@ Unreal 兩個目標都重編連結成功。
 - **這條最有指向性**：它故意在 `load` 進行中寫 `new.zipmod`，然後斷言快取不該存下這份（樹在讀的時候變了）。它失敗就表示 `Watch` 有時看不到「建立 watch 之後、讀完之前」那段做的變更 —— 正是漏一拍的窗口，而且就在 `cached()` 這條真實路徑上。0.05 秒一輪、不碰 7000 個 archive，從這條下手最省事。
 - 不需要並行或負載：單跑、閒置機器上 5 次中 1 次、24 次中 1 次；並行的完整全跑也中過（`Saved/Logs/test-scan2.log`），機器忙時更容易中，但不是必要條件。
 - `OK_WATCH_TRACE` 在這幾條身上印不出東西，因為 `Watch::trace` 只從 `watched_tree_zips`（`mods.rs:480`）進來，那條要真實 mods 樹。**但別因此推論「不在 watch 路徑上」**：`sqlcache/inventory.rs:31` 用的 `Watch::for_directory` 和真實路徑的 `Watch::new` 都只是 `platform::Watch::for_directories` 的包裝（`catalog_watch.rs:238-239`），走的是同一套 `ReadDirectoryChangesW` 看守碼，只有 trace 那一支沒進去。
+
+### 第五條，而且重現條件和前四條不同（2026-11-28）
+- `mods::migration_tests::strip_all_inventory_cache_invalidates_on_changes_and_root`（`panicked at src\mods.rs:224:48: assertion failed: !super::strip_all_guids(&root).contains("another")`，log `F:\OpenKoikatsu\Saved\Logs\test-dummy.log`）。形狀一樣：`remove_file(&second)` 之後還回著含 `another` 的舊快照。這條走 `mods_migration_cache.rs:22` 的 `Watch::for_directory`。
+- **這條單跑 25 次是綠的（E 量過），要完整並行全跑才中**；前四條反過來，`cargo test --release --lib sqlcache` 單跑就會中。所以「單跑 N 次綠」不能用來排除這一族，要排除得是「完整全跑 N 輪都沒中」。
