@@ -27,6 +27,7 @@ bool OKReaderPicturesShown();	// ok.ReaderPictures (below)
 #include "Core/Components/DreamText.h"
 #include "Core/Components/DreamImage.h"
 #include "Core/Components/DreamRectBlock.h"
+#include "DreamTweener.h"
 #include "Core/Components/DreamCanvas.h"
 #include "Core/Components/DreamPanelLayouts.h"
 #include "Core/Components/DreamPanelSlot.h"
@@ -3158,6 +3159,58 @@ void UOKReaderScreen::ShowCategory(int32 Index,int32 SubIndex)
 		// The card list: a search and a grid of the cards' pictures (BuildCardGrid).
 		if(Tab==1&&Page&&Controller.IsValid())BuildCardGrid(Page,false);
 		LeftScroll->ScrollToStart();
+		PlayPageIn(Page);
+	}
+}
+
+// Off for a measurement or for someone who would rather have none: ok.ReaderMotion 0. It only stops the page coming
+// in; the controls' own hover and press transitions are their style's (DUI/SwissPreset.dui).
+static TAutoConsoleVariable<int32> GReaderMotion(TEXT("ok.ReaderMotion"),1,
+	TEXT("1: the card reader's page animation where its interface asks for one. 0: pages open at once."),ECVF_Default);
+
+// The page that just opened, coming in (the set's, FStyle::bMotion). Two properties and no others: the page's render
+// opacity and its render offset, both of which the renderer applies to what is already laid out -- the package's
+// motion spec (UI-RESET/docs/MOTION.md: 167 ms, cubic-out, 24 px, rows 40 ms apart) and its budget (no layout, no
+// texture, no allocation per frame) come to the same thing.
+//
+// Nothing in the reader waits for this. The page is built, filled and hit-testable before the first frame of it is
+// drawn; pressing something while it runs acts at once, and opening the next page destroys this one with its tweens.
+// A machine that is already struggling gets none of it: three slow frames in a row turn it off until the next page.
+void UOKReaderScreen::PlayPageIn(UDreamWidget* Page)
+{
+	PageInDeadline=-1.f;
+	// Re-evaluated here and nowhere else: the frames since the last slow one are what says the machine is keeping up.
+	if(bMotionOff&&SlowFrames==0)bMotionOff=false;
+	if(!Page||!OKReaderUi::Active().Style.bMotion||bMotionOff||GReaderMotion.GetValueOnGameThread()==0)return;
+	constexpr float Duration=.167f,RowStep=.04f,Slide=24.f;
+	Page->SetRenderOpacity(0.f);
+	Page->SetRenderTranslation(FVector(0,-Slide,0));
+	Page->RenderOpacityTo(1.f,Duration,0.f,EDreamTweenEase::OutCubic);
+	Page->RenderOffsetTo(FVector2D::ZeroVector,Duration,0.f,EDreamTweenEase::OutCubic);
+	// The rows after it, 40 ms apart -- but only the first ten steps and only the first two dozen rows: a page of 60
+	// (全部屬性) would otherwise take two and a half seconds to finish arriving, which is the opposite of the point.
+	int32 N=0;
+	for(UDreamWidget* Row:Page->GetChildren())
+	{
+		if(!IsValid(Row))continue;
+		Row->SetRenderOpacity(0.f);
+		Row->RenderOpacityTo(1.f,Duration,FMath::Min(N,9)*RowStep,EDreamTweenEase::OutCubic);
+		if(++N>=24)break;
+	}
+	if(N>0)PageInDeadline=GetWorld()?GetWorld()->GetTimeSeconds()+1.f:-1.f;
+}
+
+// Whatever happened to the tweens, nothing stays invisible: a second after the page came in, every row it hid is
+// shown. (A tween that is replaced or killed leaves its property where it was, and a row left at zero would be a
+// blank page with no way back.)
+void UOKReaderScreen::TickPageIn()
+{
+	if(PageInDeadline<0.f||!GetWorld()||GetWorld()->GetTimeSeconds()<PageInDeadline)return;
+	PageInDeadline=-1.f;
+	if(UDreamWidget* Page=PageWidgets.Num()?PageWidgets.Last():nullptr;IsValid(Page))
+	{
+		if(Page->GetRenderOpacity()<1.f)Page->SetRenderOpacity(1.f);
+		for(UDreamWidget* Row:Page->GetChildren())if(IsValid(Row)&&Row->GetRenderOpacity()<1.f)Row->SetRenderOpacity(1.f);
 	}
 }
 
@@ -3512,6 +3565,11 @@ void UOKReaderScreen::Tick(float DeltaSeconds)
 		bShownModelLayout=Controller->bModelLayout;ShowTab(bShownModelLayout?0:1);
 	}
 	if(!bBuilt)return;
+	// The page animation gives way to the frame rate: three frames over 12 ms in a row and the next pages open at
+	// once, until one opens on a machine that is keeping up again (MOTION.md: 掉帧是硬伤).
+	SlowFrames=DeltaSeconds>.012f?SlowFrames+1:0;
+	if(SlowFrames>=3)bMotionOff=true;
+	TickPageIn();
 	// Logged only, once per entry: DreamGUI takes keys only while the game viewport has Slate's keyboard focus
 	// (FDreamUISlateInputSource::IsKeyForThisWorld), so focus inside the hidden UMG layer would leave its fields deaf.
 	// Measured 2026-11-18 with ui_focus (clicks, typing, motions, cards): never happened; nothing is done about it here.

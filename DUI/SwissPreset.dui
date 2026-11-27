@@ -263,6 +263,8 @@ style Glow {
 // The one action a page wants most: filled ink, paper label. Holds a Text : ui.LabelOnAccent.
 style ButtonPrimary {
     StyleSource = Inline
+    // hover 120 ms, press inside the same (MOTION.md C/D ask 120 and 90; a DreamGUI style carries one duration).
+    Style.TransitionDuration = 0.12
     Style.Normal = @EdgeStrong
     Style.Hovered = @Accent
     Style.Pressed = #A81F15
@@ -275,6 +277,7 @@ style ButtonPrimary {
 // Every other action: paper with a hairline frame, hovered it washes 10% ink, pressed 20%. Holds a Text : ui.Label.
 style ButtonSecondary {
     StyleSource = Inline
+    Style.TransitionDuration = 0.12
     Style.Normal = #00000000
     Style.Hovered = #0000001A
     Style.Pressed = #00000033
@@ -292,6 +295,7 @@ style ButtonSecondary {
 // red wash is the same signal within the three colours, and keeps the label readable.
 style TabOn {
     StyleSource = Inline
+    Style.TransitionDuration = 0.12
     Style.Normal = @AccentSoft
     Style.Hovered = @AccentSoft
     Style.Pressed = @AccentSoft
@@ -302,6 +306,7 @@ style TabOn {
 }
 style TabOff {
     StyleSource = Inline
+    Style.TransitionDuration = 0.12
     Style.Normal = #00000000
     Style.Hovered = #0000001A
     Style.Pressed = #00000033

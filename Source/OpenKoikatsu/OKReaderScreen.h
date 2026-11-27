@@ -448,6 +448,13 @@ private:
 	int32 RightMeasureFrame=0;
 	int32 PageMeasureFrame=0;
 	void MirrorRows(const TArray<UWidget*>& Kids,UDreamWidget* Target,bool bHorizontal);
+	// The page coming in, and the one-shot that makes sure nothing it hid stays hidden (OKReaderUi::FStyle::bMotion).
+	void PlayPageIn(UDreamWidget* Page);
+	void TickPageIn();
+	float PageInDeadline=-1.f;
+	// Three frames over 12 ms in a row and the page animation stops until the next page opens.
+	bool bMotionOff=false;
+	int32 SlowFrames=0;
 	void MirrorChildren(UPanelWidget* Source,UDreamWidget* Target,bool bHorizontal);
 	void AddToHost(UDreamWidget* Host,UDreamWidget* Child,bool bFill);
 };

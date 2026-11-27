@@ -67,6 +67,11 @@ namespace OKReaderUi
 		// hairline, before the run. The page definitions cannot say it -- items take no section field, measured in the
 		// package's docs/PAGES-VALIDATION.md -- so it is read off the captions. Needs Controls/Section.dui in the set.
 		bool bGroupHeadings = false;
+		// The page that opens slides 24 design pixels in from the left and fades up, and its first rows fade in one
+		// after another (UOKReaderScreen::PlayPageIn). Only opacity and the render offset move -- never a size, an
+		// anchor or a text -- so nothing is laid out again and nothing waits for the animation: the next thing you
+		// press lands on the frame you press it, and a page that opens while the frames are slow opens at once.
+		bool bMotion = false;
 	};
 
 	struct FSet
