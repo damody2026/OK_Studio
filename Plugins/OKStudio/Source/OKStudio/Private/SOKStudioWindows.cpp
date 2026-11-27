@@ -8,7 +8,10 @@
 #include "Misc/Base64.h"
 #include "Algo/Find.h"
 #include "Async/Async.h"
+#include "HAL/FileManager.h"
 #include "HAL/PlatformApplicationMisc.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Widgets/SToolTip.h"
 #include "Widgets/SWindow.h"
@@ -2344,6 +2347,54 @@ TSharedRef<SWidget> SOKStudioPanel::BuildReport()
 		];
 }
 
+// The parts an OK card was converted without (its `okAb` chunk, oklib.rs ABSENT_CHUNK: one strict-open gap a line, e.g.
+// "GAMEFS zip-entry mods/.../[xne]swimset01.zipmod|abdata/chara/xne/xne_co_bot_spats_s.unity3d"), grouped by the zipmod
+// the converting machine lacked: file name -> parts. Those parts do not show on any machine (Docs/OK_STUDIO_BIG_SCENE_
+// LOAD_20261118.md, 2026-11-18: a scene's characters bald), and only that zipmod and a new conversion bring them back.
+// Read once per card file version; a card without the chunk gives an empty map.
+static const TMap<FString, int32>& OKCardAbsentParts(const FString& Card, int32& OtherParts)
+{
+	struct FEntry { FDateTime Stamp; TMap<FString, int32> Zipmods; int32 Other = 0; };
+	static TMap<FString, FEntry> Cache;
+	const FDateTime Stamp = IFileManager::Get().GetTimeStamp(*Card);
+	FEntry& E = Cache.FindOrAdd(Card);
+	if (E.Stamp != Stamp)
+	{
+		E = FEntry();
+		E.Stamp = Stamp;
+		TArray<uint8> Png;
+		if (FFileHelper::LoadFileToArray(Png, *Card) && Png.Num() > 8)
+		{
+			for (int64 At = 8; At + 12 <= Png.Num();)
+			{
+				const uint8* H = Png.GetData() + At;
+				const int64 Len = (int64(H[0]) << 24) | (int64(H[1]) << 16) | (int64(H[2]) << 8) | int64(H[3]);
+				if (At + 12 + Len > Png.Num()) break;
+				if (FMemory::Memcmp(H + 4, "okAb", 4) == 0)
+				{
+					FString Text;
+					FFileHelper::BufferToString(Text, H + 8, int32(Len));
+					TArray<FString> Gaps;
+					Text.ParseIntoArrayLines(Gaps);
+					for (const FString& Gap : Gaps)
+					{
+						FString Zip;
+						const int32 Entry = Gap.Find(TEXT("zip-entry "));
+						if (Entry != INDEX_NONE) Zip = Gap.Mid(Entry + 10);
+						int32 Bar;
+						if (!Zip.IsEmpty() && Zip.FindChar(TEXT('|'), Bar)) Zip = FPaths::GetCleanFilename(Zip.Left(Bar));
+						if (Zip.IsEmpty()) ++E.Other; else ++E.Zipmods.FindOrAdd(Zip);
+					}
+					break;
+				}
+				At += 12 + Len;
+			}
+		}
+	}
+	OtherParts = E.Other;
+	return E.Zipmods;
+}
+
 TSharedRef<SWidget> SOKStudioPanel::BuildResources()
 {
 	// Every character card and item model the scene needs, and what is missing (from the shown scene and the files).
@@ -2422,6 +2473,23 @@ TSharedRef<SWidget> SOKStudioPanel::BuildResources()
 				if (!Check) ModsNote += TEXT("（檢查中…）");
 				else if (!Check->bOk) ModsNote += TEXT("（檢查失敗：") + Check->Error + TEXT("）");
 				else ModsNote += Check->Absent.IsEmpty() ? FString(TEXT("，都找得到")) : FString::Printf(TEXT("，缺 %d 個"), Check->Absent.Num());
+			}
+			// An OK card made on a machine without some of its zipmods: those parts were never in the card.
+			int32 OtherGaps = 0;
+			const TMap<FString, int32> Unconverted = Kind.StartsWith(TEXT("OK 卡")) ? OKCardAbsentParts(Card, OtherGaps) : TMap<FString, int32>();
+			int32 UnconvertedParts = OtherGaps;
+			for (const TPair<FString, int32>& Z : Unconverted) UnconvertedParts += Z.Value;
+			if (UnconvertedParts > 0)
+			{
+				ModsNote += FString::Printf(TEXT("，轉卡時缺 %d 個 zipmod、%d 個部件不顯示"), Unconverted.Num(), UnconvertedParts);
+				TArray<FString> Names;
+				Unconverted.GetKeys(Names);
+				Names.Sort();
+				Lines.Add(FString::Printf(TEXT("#%d %s：轉卡時缺 zipmod %s（要拿到後重新轉卡）"), O.Id, *O.Name, *FString::Join(Names, TEXT("、"))));
+				Chars.Add(FString::Printf(TEXT("#%d %s：%s，%s%s"), O.Id, *O.Name, *Kind, bShown ? TEXT("已顯示") : TEXT("未顯示"), *ModsNote));
+				for (const FString& N : Names) Chars.Add(FString::Printf(TEXT("#%d 　　轉卡時缺少　%s（%d 個部件）"), O.Id, *N, Unconverted[N]));
+				if (OtherGaps > 0) Chars.Add(FString::Printf(TEXT("#%d 　　其他缺口 %d 個"), O.Id, OtherGaps));
+				continue;
 			}
 			Chars.Add(FString::Printf(TEXT("#%d %s：%s，%s%s"), O.Id, *O.Name, *Kind, bShown ? TEXT("已顯示") : TEXT("未顯示"), *ModsNote));
 			if (Check && Check->bOk && !Check->Absent.IsEmpty()) Lines.Add(FString::Printf(TEXT("#%d %s：缺 zipmod %s"), O.Id, *O.Name, *FString::Join(Check->Absent, TEXT("、"))));

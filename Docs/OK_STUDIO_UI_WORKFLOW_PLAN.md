@@ -1608,6 +1608,12 @@ U49～U52 做完後再看 `Saved/StudioUIRef/hs2/` 的 07、12、13、14、15、
 - 順帶修正：載入框 `SOKStudioLoadOverlay`（ZOrder 30，蓋住整個視窗）本身是 `Visible`，載入結束後仍是整個畫面最上層的命中點；改成 `SelfHitTestInvisible`。
 - 驗證（2026-11-18，`Saved/Reports/bigscene/modalcheck.sh`，物件是主光，`Saved/OKStudio/mcp_ui/u279-*.png`）：G 向右 100 px 位置 X 0→13.4，Esc 回 0；G＋X 斜移只動 X（10.7），左鍵保留；R 旋轉後右鍵放回原值；S＋Z 只改 Z 縮放（1.007），Enter 保留；Ctrl+Z 撤銷縮放。點工作區的列落在列上，不再落在載入框。Editor 與 Game 兩個目標都建置成功。真人滑鼠沒有測；縮放的靈敏度沿用手柄（50 px 約 0.7%），比 Blender 的「距離比」慢。
 
+### U280　資源檢查列出 OK 卡轉卡時缺的 zipmod（2026-11-27，F 組 f-yvonne）
+
+- 問題：OK 卡轉卡時機器上沒有某些 zipmod，缺口記在卡內 `okAb`（`oklib.rs` `ABSENT_CHUNK`，一行一個 `GAMEFS zip-entry <zipmod>|<包內檔案>`），那些部件在任何機器上都不顯示（11-18 那批場景卡的角色光頭）。資源檢查窗對 OK 卡只寫「OK 卡（自帶資源），已顯示」，看不出缺了什麼。
+- 做法（`SOKStudioWindows.cpp` `OKCardAbsentParts`）：讀卡內 `okAb`，依 zipmod 檔名分組（同一張卡依檔案時間快取）。角色列寫「轉卡時缺 N 個 zipmod、M 個部件不顯示」，下面逐個列「轉卡時缺少 <zipmod>（k 個部件）」；上方缺件清單也多一行「#id 名字：轉卡時缺 zipmod …（要拿到後重新轉卡）」，點一下選取那個角色。
+- 驗證（`Saved/OKStudio/mcp_ui/okab-resources-63-2-win.png`）：開 63-2，資源檢查 4 項缺件，#62 Belle 缺 `[makise]zzz-ling.zipmod` 2 個部件（就是她光頭的頭髮），#31 poison men 缺 6 個 zipmod 各 1 個部件。Editor 與 Game 兩個目標建置成功。
+- 這幾個 zipmod 其實在本機 `D:/KoikatuSunshinezz/mods`（11-18 只找了 `D:/KoikatuSunshine` 等四處）；14 張卡的重轉見 [OK_STUDIO_BIG_SCENE_LOAD_20261118.md](OK_STUDIO_BIG_SCENE_LOAD_20261118.md) 2026-11-27 那節。
 ### U277　拖入 FBX、任意人物卡直接匯入；每個物件的材質可編輯（2026-11-16，F 組）
 
 使用者要求：可以拉 FBX、任意人物卡到程式後自動直接匯入；每個物體的材質可以任意編輯。
