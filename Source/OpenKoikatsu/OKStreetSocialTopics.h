@@ -24,7 +24,10 @@ struct FOKStreetTopics {
 inline bool OKStreetReadTopicParts(const TArray<TSharedPtr<FJsonValue>>& Values,int32 Personality,TArray<FOKStreetTopicPart>& Out,FString& Error){
  FString Male;
  for(const auto& V:Values){const auto Obj=V->AsObject();if(!Obj){Error=TEXT("topic_part_invalid");return false;}FString Speaker,Text,TextZh;Obj->TryGetStringField(TEXT("speaker"),Speaker);Obj->TryGetStringField(TEXT("text_jp"),Text);Obj->TryGetStringField(TEXT("text_zh"),TextZh);
-  if(Speaker==TEXT("male")){Male=OKStreetLineLabel(TextZh,Text,TEXT(""));continue;}
+  // Two of his lines in a row are both said: the earlier one becomes a part of its own (a male-only part plays as a
+  // short silent beat). Before, the later line overwrote it, so the confession lost 「呃，不是那个意思」 and 「反应好慢」
+  // and her yes read as coming before her surprise (R16-7); 84 topic offers lost a line the same way.
+  if(Speaker==TEXT("male")){FString Label=OKStreetLineLabel(TextZh,Text,TEXT(""));if(Label.IsEmpty())continue;if(!Male.IsEmpty()){FOKStreetTopicPart His;His.MaleText=MoveTemp(Male);Out.Add(MoveTemp(His));}Male=MoveTemp(Label);continue;}
   FOKStreetTopicPart Part;Part.MaleText=MoveTemp(Male);Part.Line.TextJp=Text;Part.Line.TextZh=TextZh;Part.Line.PersonalityId=Personality;Part.Line.Category=TEXT("daily");Part.Line.Spoken=true;Obj->TryGetStringField(TEXT("face"),Part.Line.FacialExpression);
   if(Speaker!=TEXT("female")){Error=TEXT("topic_speaker_invalid");return false;}
   Out.Add(MoveTemp(Part));
