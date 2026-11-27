@@ -352,3 +352,15 @@ tris 的飾品），子女跟著一樣。守衛：`entries.rs` 的 `dummy_part_t
 ### `outfits-check` 跑既有的卡（2026-11-28 的基準）
 
 `UserData/okbreed/` 的 44 張配種卡（含依賴卡與匯出的完整卡）：`OKOUTFITSALL cards=44 failed=0`，每一張的每一套服裝都開得起來且有可見部件（log `Saved/Logs/outfits-check-okbreed.log`）。這是動手裁之前的乾淨基準：裁完要用同一條命令跑同一批卡，仍然 0 failed。
+
+### 動手前撞到的設計岔路（2026-11-28，還沒選）
+
+要「照實際讀到的重錄」就得在匯出時一邊**從舊的包讀**、一邊**錄一份新的包**，而現在的程式做不到這件事，不是補個呼叫就好：
+
+- `Store::pack` 只有一個槽，`begin_card_pack` 把它換成 `Mode::Record` 的 store，而 `memo_bytes_visit` 開頭就是 `if store.mode != Mode::Replay || store.recording_pack().is_some() { return None; }` —— **錄的時候讀取路徑整條關掉**，呼叫端改去讀真正的來源（基礎庫＋遊戲／zipmod）再把讀到的錄下來。原作卡封成 OK 卡時這樣是對的，因為來源就在機器上。
+- 匯出一張完整卡時，除了基礎庫，唯一的來源就是**這張卡自己的包**（那個聯集）。OK 卡的開卡是用 thread-local 的 `PackScope` 掛舊包的，`Store::pack()` 在 Replay 下也優先用它 —— 但上面那行在錄的時候先 `return None`，`PackScope` 根本輪不到。
+- 所以兩條路：
+  1. **重錄**（想要的）：讓錄的時候仍能從掛著的 `PackScope` 讀、並把讀到的錄進新包。改動落在 `memo_bytes_visit`／`Store::pack` 這條封卡與開卡共用的路上，是 OK 卡契約的正中心，錯了就是「卡不能獨立開」。
+  2. **過濾聯集**：用一組開卡（`outfits-check` 每套服裝＋`hair-check` 的 HairDeck）觀察到的 used 集合去篩聯集。今天就做得出來，但它要假設「量到的就是全部」，而上面已經寫明那不成立（HairDeck／外觀編輯／Studio 會問別的 record；跨機器時卡自己的包正是基礎庫答不對時的退路）。
+
+這個岔路該由管封卡契約的人選，不要順手挑一條做。量測與基準都已經就位（上面兩節），選定之後就能動手。
