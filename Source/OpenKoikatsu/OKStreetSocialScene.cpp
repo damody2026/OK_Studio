@@ -376,6 +376,7 @@ struct FOKStreetSceneState {
  TMap<int32,float> StreetBlockedFor;TMap<int32,double> StreetDetourAt; // a free heroine held up on her street walk, and when she may be routed round again
  uint32 AutoFriendshipNext=0; // whose turn it is to be asked (TickAutoFriendship)
  double AutoFriendshipAt=0; // wall time of the next girl's turn: every 0.1 s, not every frame (0.15 ms a frame, 2026-11-13)
+ FString FriendshipNotice;double FriendshipNoticeUntil=0; // "became friends (her cap 68)" in the talk panel: gone after 20 s (R16-12)
  // Where he stood when the restroom and the campus stairs/office were last looked at: both depend only on that, and
  // looked at every frame they cost 0.15 ms while he stood still (the one-on-one, 2026-11-13).
  FVector RestroomCheckedAt=FVector(TNumericLimits<double>::Max()),CampusCheckedAt=FVector(TNumericLimits<double>::Max());
