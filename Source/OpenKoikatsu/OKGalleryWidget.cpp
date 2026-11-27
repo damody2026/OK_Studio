@@ -2006,11 +2006,25 @@ void UOKCharacterController::OnSaveApng()
 	const int32 PoseBefore=PreviewActor->PoseMode;
 	OKCardPreviewCapture::BeginTPoseViews(PreviewActor,[Weak,PoseBefore,Card=MoveTemp(Card),Output,SourceCardPath,LowPoly,LowPolyError](TArray<TArray<uint8>> Views,FString Error) mutable
 	{
+		// This callback is on the game thread (it enables the widgets again below). Composing the APNG and writing the
+		// card out is tens of megabytes of PNG encode and file IO -- 38.5 MB for a crowd card, 156.6 MB for the
+		// biggest -- and it used to run right here: the reader froze for it, and with the capture's own bars already
+		// ended and 保存服裝資源's not yet begun, nothing was on the progress bar for that window. Both steps are pure
+		// data (KKCard links no Rust session and no thread-local game root; IKKDeferredCardPreview requires writers to
+		// work on a save worker), so they go to one and the bar covers them. Docs/READER_BUSY_PROGRESS.md.
+		// The widgets stay disabled and bApngCaptureInFlight stays true until the write finishes, as before.
+		const auto WriteBusy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("寫入 APNG 卡"));
+		Async(EAsyncExecution::ThreadPool,[Weak,PoseBefore,Card=MoveTemp(Card),Views=MoveTemp(Views),Output,SourceCardPath,LowPoly,LowPolyError,Error,WriteBusy]() mutable
+		{
 		TArray<uint8> Preview;
 		bool Saved=false;
+		const double WriteBegan=FPlatformTime::Seconds();
 		if(Error.IsEmpty()&&FKKAnimatedPng::BuildOkCardPreview(Card.Header.PreviewPng,Views,Preview,Error))
 		{Card.Header.PreviewPng=MoveTemp(Preview);Saved=UKKCardWriter::SaveWithEdits(Card,Output,Error);}
+		UE_LOG(LogTemp,Display,TEXT("APNG card write (worker): saved=%d seconds=%.3f output=%s"),Saved,FPlatformTime::Seconds()-WriteBegan,*Output);
         const FString Message=Saved?FString::Printf(TEXT("已另存 APNG：%s\n768×1024，原卡圖 3 秒，T-pose 三視圖各 1 秒，無限循環。"),*Output):Error;
+        AsyncTask(ENamedThreads::GameThread,[Weak,PoseBefore,Output,SourceCardPath,LowPoly,LowPolyError,Message,Saved,WriteBusy]()
+        {
         if(auto* Widget=Weak.Get()){
          Widget->bApngCaptureInFlight=false;Widget->SetIsEnabled(true);Widget->RestoreAnimationAfterCapture(PoseBefore);
          if(Saved)Widget->FinishPortableSave(SourceCardPath,Output,Message,true);
@@ -2034,6 +2048,8 @@ void UOKCharacterController::OnSaveApng()
                     Widget->InspectorText->SetText(FText::FromString(Widget->InspectorText->GetText().ToString()+TEXT("\n")+Line));
             });
         });
+        });
+		});
 	});
 }
 

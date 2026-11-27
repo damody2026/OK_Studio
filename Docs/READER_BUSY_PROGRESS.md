@@ -130,9 +130,58 @@ Studio 本來就有載入框（`SOKStudioLoadOverlay`）：開場景的每一步
 補上那條的收尾：`FScope` 用 `MakeShared` 綁進背景與回遊戲執行緒的兩個 lambda，所以成功、失敗、視窗已經不在了都會收掉；
 快的那種（`catalog`）在條子等的那半秒內就做完，不會閃一下。
 
+## 2026-11-28 的第三輪：真的把一個長動作搬開了（e-cardload）
+
+第二輪留下的那一條待辦是「**在遊戲執行緒上跑完的長動作畫不出會動的條子，要先搬執行緒，不是加一行
+`Begin`**」。這一輪挑了一個做完：**另存新檔（`OnSaveApng`）寫卡那一段**。
+
+### 候選怎麼挑的（先量，再挑）
+
+把讀卡器所有「重 I/O 的處理函式」掃了一遍（按「重活次數×是不是已經走 async×有沒有條子」分類），然後實測：
+
+| 候選 | 量到 | 判定 |
+|---|---|---|
+| 另存新檔（`OnSaveApng`）寫卡 | **0.874 s**（C000，38.5 MB 的 OK 卡） | **搬了**。它在擷圖完成回呼裡，而那個回呼在遊戲執行緒上（它接著就 `SetIsEnabled(true)`）。更糟的是：擷圖自己的兩條條子已經收掉、`保存服裝資源` 那條還沒開始，所以那 0.87 秒畫面上**連條子都沒有** |
+| 存成 KKS 卡（`OnSaveKks`） | **0.05 s**（同一張 37 MB 卡） | 不搬。我上一輪在註解裡寫的「tens of megabytes」**是錯的**：`PlainCardPng` 先把 APNG 影格與 `ok*` 區塊剝掉，寫出去的是 9.4 MB 的純卡，成本不跟來源卡大小走。註解已更正 |
+| 另存新卡（身材／名稱）（`OnSave`） | 沒量 | 不動。它寫的是整張卡（沒剝），**但現在的 DUI 畫面接不到它** —— 只有 legacy UMG gallery（`-LegacyReader`）與回歸測試綁它。使用者感覺不到的東西不是這一輪的目標 |
+| 切換介面（`OKReaderScreen`） | 註解寫 >0.5 s | **搬不走**：那是 UMG 建頁面，必須在遊戲執行緒上。要讓它的條子會動得把建頁面切成跳幀分段，是另一件事 |
+| 拍人物視圖 | — | 留著：擷圖要 render thread 往返；編碼那半本來就在工作執行緒上 |
+
+### 搬之前查了什麼（thread-local 與遊戲執行緒約束）
+
+- **留在遊戲執行緒**：`SetIsEnabled`、`RestoreAnimationAfterCapture`、`FinishPortableSave`、`InspectorText`、`ScreenNote`
+  —— 都吃 UObject／UMG。
+- **搬得動**：`FKKAnimatedPng::BuildOkCardPreview`（合 APNG）與 `UKKCardWriter::SaveWithEdits`（寫檔）。
+  依據不是猜的：KKCard 模組只連 Core／CoreUObject／Engine／ImageWrapper，`KKCardWriter.cpp` 裡
+  `FOkSession`／`ok_*`／`gamefs`／`thread_local`／`GEngine`／`GetWorld` **一個都沒有**；而
+  `IKKDeferredCardPreview` 的契約原文就要求實作「must support copies of a card and concurrent save workers」。
+  所以 `ok.root`／`PackScope` 那類 thread-local 的坑在這條路上不存在 —— 這點特意查過，因為那正是同一晨在別處踩到的坑。
+- 改完之後 `bApngCaptureInFlight` 與 `SetIsEnabled(false)` **仍然撐到寫完為止**，與原本一致；只是現在那段時間
+  條子上有「寫入 APNG 卡」。
+
+### 量到的前後差別
+
+同一張卡（C000，38.5 MB）。UE 的 log 每行都帶幀號，所以「遊戲執行緒當時有沒有在跑」是量得出來的：
+
+| | 存檔視窗內最慢的一段 | 幀數 | 等效 |
+|---|---|---|---|
+| 搬之前 | 0.717 s | **1** | **1.4 fps** —— 畫面不重繪，所以條子不可能會動 |
+| 搬之後 | 8.048 s | 480 | **59.6 fps** —— 整個視窗沒有一段卡住 |
+
+寫卡本身：`APNG card write (worker): saved=1 seconds=0.874`，從工作執行緒印出來的（這行是這次新加的，
+以後要量不用再經過信箱往返）。
+
+### 沒拿到的証據（要寫清楚）
+
+`busy=寫入 APNG 卡` 那一行 **我沒抓到**。`busy=` 要靠 `ok.ReaderScreen tab` 取樣，而每次取樣光是起一個
+行程就 ~1 秒，和 0.874 秒的視窗同一個量級；兩輪（16 次與 40 次取樣，後者還用了兩條錯開的輪詢）都只抓到前面的
+`拍人物視圖`／`編碼人物視圖`。條子覆蓋到寫卡那一段是靠 `WriteBusy` 這個 `MakeShared<FScope>` 綁進背景與回
+遊戲執行緒兩個 lambda 保証的（成功、失敗、視窗沒了都收得掉），**不是靠實拍**。要實拍得找一張寫卡要好幾秒
+的卡（C049 是 156.6 MB，按比例推算約 3.5 秒），但它得先載入 3D，那超過一段 20 分鐘的 slot。
+
 ## 剩下的限制
 
-**在遊戲執行緒上跑完的工作畫不出動態條子**：UI 這段時間根本不重繪。`FinishLoad3D` 的顯示建立（實測約 0.3 s，開卡那一段才是大頭）與掃完卡片牆後的 `SelectIndex(0)` 仍在遊戲執行緒上。要讓它們也有會動的條子，得先把工作搬開，不是加一行 `Begin`。
+**在遊戲執行緒上跑完的工作畫不出動態條子**：UI 這段時間根本不重繪。`FinishLoad3D` 的顯示建立（實測約 0.3 s，開卡那一段才是大頭）與掃完卡片牆後的 `SelectIndex(0)` 仍在遊戲執行緒上。要讓它們也有會動的條子，得先把工作搬開，不是加一行 `Begin`。**2026-11-28 照這條做過一次**（另存新檔的寫卡那段，見上面第三輪）：量到搬之前那 0.717 秒內只前進 1 幀（1.4 fps），搬之後整個視窗最慢的一段也有 59.6 fps。剩下這兩個還沒搬；`切換介面` 則是搬不走的那一類（UMG 建頁面），要它的條子會動得改成跨幀分段。
 
 **載入3D 沒有真百分比**：ok-extract 的 `progress.rs` 目前只有封卡那條路在填（`wear_into`）。開卡那條路要填就得在 `extract.rs` 的階段上加 `progress::step`，而讀卡器會同時有背景預熱在開別的卡，共用那一個全行程插槽會互相蓋掉——要做得先讓插槽分執行緒。先給步驟名與 marquee。
 

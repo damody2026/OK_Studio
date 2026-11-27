@@ -146,8 +146,11 @@ void UOKCharacterController::OnSaveKks()
 	Card.Header.PreviewPng = PlainCardPng(Card.Header.PreviewPng);
 	Card.Header.PngEndOffset = Card.Header.PreviewPng.Num();
 
-	// Written on the game thread (tens of megabytes for an OK card): timed so the log says whether it crosses half a
-	// second, which is when it would have to move off the thread before a progress bar could be drawn at all.
+	// Stays on the game thread, measured: 0.05 s for a 37 MB OK card (2026-11-28). The "tens of megabytes" this
+	// comment used to claim was wrong -- PlainCardPng above strips the APNG frames and the ok* chunks first, so what
+	// is written is the plain card (9.4 MB out of that 37), and the cost does not follow the source card's size.
+	// The timing stays as a Verbose line so a future card shape that does cross half a second shows up.
+	// Docs/READER_BUSY_PROGRESS.md.
 	const double WriteBegan = FPlatformTime::Seconds();
 	ON_SCOPE_EXIT{ UE_LOG(LogTemp, Verbose, TEXT("KKS card save (game thread): %.2fs"), FPlatformTime::Seconds() - WriteBegan); };
 	const FString Source = Entries[SelectedIndex].Path;
