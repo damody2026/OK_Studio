@@ -24,6 +24,10 @@ struct FBreathIndex {
     TMap<FString,TArray<FString>> VoiceFiles; // personality|id: its file in each bank
     TMap<FString,TArray<int32>> VoiceFaceIds; // personality|id: the face each bank puts on (VoiceInfo.face)
     TMap<FString,FKKHFace> VoiceFaceRows;     // personality|face: HFaceList_cNN_01_03 (the voices' faces)
+    TMap<int32,TArray<FBreathInfo>> Shorts;   // the short-gasp patterns (shortbreath_00), keyed by the touched area
+    TMap<FString,TArray<FString>> ShortFiles; // personality|id: its file in each bank
+    TMap<FString,TArray<int32>> ShortFaceIds; // personality|id: the face each bank puts on (ShortBreathInfo.face)
+    TMap<FString,FKKHFace> ShortFaceRows;     // personality|face: HFaceList_cNN_02_00
 };
 bool ReadFace(const TSharedPtr<FJsonObject>& Row,FKKHFace& Face){
     double Mouth=0.,Open=0.,V=0.;
@@ -116,6 +120,28 @@ bool LoadIndex(const FString& Root,TSharedPtr<const FBreathIndex,ESPMode::Thread
         TArray<FString>& Bank=Fresh.VoiceFiles.Add(Key2(int32(P),int32(Id)));for(const auto& F:*Files)Bank.Add(F.IsValid()?F->AsString():FString());
         TArray<int32> FaceIds;if(ReadInts(Row,TEXT("faces"),FaceIds))Fresh.VoiceFaceIds.Add(Key2(int32(P),int32(Id)),MoveTemp(FaceIds));
     }
+    const TArray<TSharedPtr<FJsonValue>>* ShortRows=nullptr;
+    if(Json->TryGetArrayField(TEXT("shorts"),ShortRows))for(const TSharedPtr<FJsonValue>& Value:*ShortRows){
+        const TSharedPtr<FJsonObject> Row=Value.IsValid()?Value->AsObject():nullptr;if(!Row.IsValid())continue;
+        double Id=0.;const TArray<TSharedPtr<FJsonValue>>* Info=nullptr;if(!Row->TryGetNumberField(TEXT("id"),Id)||!Row->TryGetArrayField(TEXT("info"),Info))continue;
+        TArray<FBreathInfo>& Infos=Fresh.Shorts.Add(int32(Id));
+        for(const TSharedPtr<FJsonValue>& InfoValue:*Info){const TSharedPtr<FJsonObject> InfoRow=InfoValue.IsValid()?InfoValue->AsObject():nullptr;if(!InfoRow.IsValid())continue;
+            FBreathInfo Item;ReadInts(InfoRow,TEXT("cond"),Item.Cond);ReadInts(InfoRow,TEXT("voices"),Item.Voices);
+            double State=0.;if(InfoRow->TryGetNumberField(TEXT("state"),State))Item.State=int32(State);Infos.Add(MoveTemp(Item));}
+    }
+    const TArray<TSharedPtr<FJsonValue>>* ShortClips=nullptr;
+    if(Json->TryGetArrayField(TEXT("shortClips"),ShortClips))for(const TSharedPtr<FJsonValue>& Value:*ShortClips){
+        const TSharedPtr<FJsonObject> Row=Value.IsValid()?Value->AsObject():nullptr;if(!Row.IsValid())continue;
+        double P=0.,Id=0.;const TArray<TSharedPtr<FJsonValue>>* Files=nullptr;if(!Row->TryGetNumberField(TEXT("p"),P)||!Row->TryGetNumberField(TEXT("id"),Id)||!Row->TryGetArrayField(TEXT("files"),Files))continue;
+        TArray<FString>& Bank=Fresh.ShortFiles.Add(Key2(int32(P),int32(Id)));for(const auto& F:*Files)Bank.Add(F.IsValid()?F->AsString():FString());
+        TArray<int32> FaceIds;if(ReadInts(Row,TEXT("faces"),FaceIds))Fresh.ShortFaceIds.Add(Key2(int32(P),int32(Id)),MoveTemp(FaceIds));
+    }
+    const TArray<TSharedPtr<FJsonValue>>* ShortFaces=nullptr;
+    if(Json->TryGetArrayField(TEXT("shortFaces"),ShortFaces))for(const TSharedPtr<FJsonValue>& Value:*ShortFaces){
+        const TSharedPtr<FJsonObject> Row=Value.IsValid()?Value->AsObject():nullptr;if(!Row.IsValid())continue;
+        double P=0.,Id=0.;FKKHFace Face;
+        if(Row->TryGetNumberField(TEXT("p"),P)&&Row->TryGetNumberField(TEXT("id"),Id)&&ReadFace(Row,Face))Fresh.ShortFaceRows.Add(Key2(int32(P),int32(Id)),Face);
+    }
     if(Fresh.Patterns.IsEmpty()||Fresh.Files.IsEmpty()){Error=TEXT("性愛喘息索引是空的");return false;}
     Index=MakeShared<FBreathIndex,ESPMode::ThreadSafe>(MoveTemp(Fresh));
     {FScopeLock Guard(&Lock);if(Cache.Num()>=8)Cache.Reset();Cache.Add(CachePath,FEntry{Size,Modified,Index});}return true;
@@ -146,9 +172,42 @@ bool AllowsNow(int32 Condition,const FKKHBreathContext& C,int32 MainVoice){
 // HVoiceCtrl.GetStateSelect: her bank, 淫乱 always the last; states 8 / 9 the first bank until she has had it there.
 int32 BankFor(int32 State,const FKKHBreathContext& C){
     const int32 Experience=FMath::Clamp(C.Experience,0,3);if(Experience==3)return 3;
-    if(State==8)return C.bHadVaginal?Experience:0;
-    if(State==9)return C.bHadAnal?Experience:0;
-    return State==0?Experience:0;
+    // Every row's own gate, as the original has it: her experience, but the first bank until she has had anything there
+    // (the original's 0.05 on hAreaExps / countKokanH / countAnalH). massageExps (7 / 10) are not kept here, so those
+    // rows stay on the first bank unless she is 淫乱, which the line above already answered.
+    switch(State){
+    case 0:return Experience;
+    case 1:return C.bKissed?FMath::Max(Experience,1):0; // isKiss: her first time still moves up a bank
+    case 2:return C.ChestDev>=.05f?Experience:0;
+    case 3:return C.CrotchDev>=.05f?Experience:0;
+    case 4:return C.AnalDev>=.05f?Experience:0;
+    case 5:return C.ButtDev>=.05f?Experience:0;
+    case 6:return C.NippleDev>=.05f?Experience:0;
+    case 8:return C.bHadVaginal?Experience:0;
+    case 9:return C.bHadAnal?Experience:0;
+    default:return 0; // 7 / 10: her massage experience, which this project does not keep
+    }
+}
+// HVoiceCtrl.IsShortPtnConditions for the one-on-one's own modes (0 caress, 1 service, 2 intercourse; no 3P here, so the
+// 3P branches of 0 / 1 / 2 are left out and those conditions reduce to what the original does for a plain scene).
+bool ShortAllows(int32 Condition,int32 Mode,const FString& State,const FKKHBreathContext& C){
+    const bool bLoop=State==TEXT("WLoop")||State==TEXT("SLoop")||State==TEXT("OLoop")||State==TEXT("IN_Start")||State==TEXT("IN_Loop");
+    switch(Condition){
+    case 0:return !(Mode==1&&(C.SysTaii==1||C.SysTaii==2)&&bLoop);
+    case 1:return bLoop&&Mode==1&&C.SysTaii==1;
+    case 2:return bLoop&&Mode==1&&C.SysTaii==2;
+    case 3:return !C.bWeakTouch;
+    case 4:return C.bWeakTouch;
+    case 5:return C.VoiceKind!=1;
+    case 6:return C.VoiceKind!=0;
+    // Her mouth round him: the service pose's loop action 7, or a pose whose voices are the oral ones in its oral loops.
+    case 7:case 8:{const bool bOral=(Mode==1&&((C.HoushiLoopW==7&&State==TEXT("WLoop"))||(C.HoushiLoopS==7&&State==TEXT("SLoop"))))
+            ||(C.VoiceKind==2&&(State==TEXT("OLoop")||State==TEXT("IN_Start")||State==TEXT("IN_Loop")));
+        return Condition==7?!bOral:bOral;}
+    case 9:return C.bAfterLine;
+    case 10:return !C.bAfterLine;
+    default:return true; // the original's switch has no other case: an unknown condition does not refuse the row
+    }
 }
 // HVoiceCtrl.IsPtnConditionsSonyu with what the one-on-one scene knows. Items are off, so the rows that ask whether an
 // item is stuck anywhere (3 / 12) are left with only their other half, her anus' 100; 4 and 13 read her weak point,
@@ -253,6 +312,45 @@ bool KKSpeech::CollectHVoice(const FString& Root,int32 Personality,int32 Row,int
             Seen.Add(File);Out.Add(MoveTemp(Cue));}
     }
     if(Out.IsEmpty()){Error=FString::Printf(TEXT("第 %d 列沒有已擷取的叫聲"),Row);return false;}
+    return true;
+}
+// HandCtrl's AibuColliderKind - 1 into HAibu's short-gasp patterns {-1,0,1,2,3,4,5} (her lips have none), and anything
+// past her six touched areas is the hit reaction's own pattern 6 (HandCtrl.cs:1411).
+int32 KKSpeech::HShortPatternForArea(int32 Area){
+    switch(Area){
+    case 0:return -1;  // her lips (the kiss): the original plays no short gasp
+    case 1:return 0;   // her chest (muneL)
+    case 2:return 2;   // her crotch (kokan)
+    case 3:return 3;   // her anus
+    case 4:return 4;   // her buttocks (siriL)
+    case 5:return 1;   // her nipples: the breast's other side (muneR)
+    default:return Area>5?6:-1;
+    }
+}
+bool KKSpeech::CollectHShortBreath(const FString& Root,int32 Personality,int32 Pattern,int32 Mode,const FString& State,const FKKHBreathContext& Context,TArray<FKKHBreathCue>& Out,FString& Error){
+    Out.Reset();Error.Reset();
+    if(Pattern<0){Error=TEXT("這個部位沒有短喘");return false;}
+    TSharedPtr<const FBreathIndex,ESPMode::ThreadSafe> SharedIndex;if(!LoadIndex(Root,SharedIndex,Error))return false;const FBreathIndex& Index=*SharedIndex;
+    const TArray<FBreathInfo>* Infos=Index.Shorts.Find(Pattern);
+    if(!Infos){Error=FString::Printf(TEXT("短喘表沒有第 %d 組（舊索引：用 ok-hbreath 重新匯出）"),Pattern);return false;}
+    TSet<FString> Seen;
+    for(const FBreathInfo& Info:*Infos){
+        bool bAllowed=true;for(const int32 Condition:Info.Cond)if(!ShortAllows(Condition,Mode,State,Context)){bAllowed=false;break;}
+        if(!bAllowed)continue;
+        const int32 B=BankFor(Info.State,Context);
+        for(const int32 Voice:Info.Voices){
+            const TArray<FString>* Banks=Index.ShortFiles.Find(Key2(Personality,Voice));if(!Banks||Banks->IsEmpty())continue;
+            const int32 Used=Banks->IsValidIndex(B)&&!(*Banks)[B].IsEmpty()?B:0;const FString& File=(*Banks)[Used];
+            if(File.IsEmpty()||Seen.Contains(File))continue;
+            FKKHBreathCue Cue;Cue.Name=File;Cue.Path=Root/FString::Printf(TEXT("audio/c%02d/h/%s.ogg"),Personality,*File);
+            if(!IFileManager::Get().FileExists(*Cue.Path))continue;
+            // The face the gasp puts on (SetFace(shortInfo.face, kind 2, action 0)): one, as the gasp.
+            if(const TArray<int32>* FaceIds=Index.ShortFaceIds.Find(Key2(Personality,Voice));FaceIds&&FaceIds->IsValidIndex(Used))
+                if(const FKKHFace* Face=Index.ShortFaceRows.Find(Key2(Personality,(*FaceIds)[Used]))){Cue.Mouths.Add(Face->Mouth);Cue.OpenMins.Add(Face->MouthOpen);Cue.Faces.Add(*Face);}
+            Seen.Add(File);Out.Add(MoveTemp(Cue));
+        }
+    }
+    if(Out.IsEmpty()){Error=FString::Printf(TEXT("第 %d 組短喘在這個條件下沒有已擷取的音檔"),Pattern);return false;}
     return true;
 }
 bool KKSpeech::CollectHBreath(const FString& Root,int32 Personality,int32 Mode,const FString& State,int32 AnimId,const FKKHBreathContext& Context,TArray<FKKHBreathCue>& Out,FString& Error){

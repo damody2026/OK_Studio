@@ -1033,6 +1033,8 @@ pub fn h_breath_table(game:&Path)->String {
     let num=|s:&str|s.parse::<i64>().ok();
     let (mut patterns,mut clips,mut mouths,mut main_voice)=(std::collections::BTreeMap::new(),std::collections::BTreeMap::new(),std::collections::BTreeMap::new(),std::collections::BTreeMap::new());
     let (mut voices,mut voice_clips,mut voice_faces)=(std::collections::BTreeMap::new(),std::collections::BTreeMap::new(),std::collections::BTreeMap::new());
+    // Her short gasps when he touches her (HVoiceCtrl shortbreath_00 / personality_shortbreath_cNN_00, faces kind 2).
+    let (mut shorts,mut short_clips,mut short_faces)=(std::collections::BTreeMap::new(),std::collections::BTreeMap::new(),std::collections::BTreeMap::new());
     const VOICE_TABLE:i64=3;
     for path in &paths {
         let Ok(bytes)=crate::gamefs::read(path) else {continue;};
@@ -1062,6 +1064,26 @@ pub fn h_breath_table(game:&Path)->String {
                         clips.insert((personality,mode,id),serde_json::json!({"p":personality,"m":mode,"id":id,"file":file,"files":files,"faces":faces}));
                     }
                 }
+            } else if name=="shortbreath_00" {
+                // Each pattern (the touched area: 0 her left breast .. 5 her right buttock, 6 the rest of her body as a
+                // hit reaction, 7 / 8 him entering her or her anus) and which voices it may use under which conditions.
+                for row in list {
+                    let id=int(field(row,"id"));
+                    let infos:Vec<_>=field(row,"lstInfo").and_then(|v|v.as_array()).map(|a|a.iter().map(|i|serde_json::json!({
+                        "cond":ints(field(i,"lstConditions")),"voices":ints(field(i,"lstVoice")),"state":int(field(i,"state")),
+                    })).collect()).unwrap_or_default();
+                    shorts.insert(id,serde_json::json!({"id":id,"info":infos}));
+                }
+            } else if let Some(personality)=name.strip_prefix("personality_shortbreath_c").and_then(|r|r.get(..2)).and_then(num) {
+                for datum in list {
+                    let banks:Vec<&UnityValue>=field(datum,"infos").and_then(|v|v.as_array()).map(|a|a.iter().collect()).unwrap_or_default();
+                    let files:Vec<String>=banks.iter().map(|b|text(field(b,"nameFile"))).collect();
+                    if files.first().is_none_or(|f|f.is_empty()){continue;}
+                    // The face each bank's gasp puts on (SetFace(shortInfo.face, kind 2, action 0)).
+                    let faces:Vec<i64>=banks.iter().map(|b|field(b,"face").and_then(|v|v.as_i64()).unwrap_or(-1)).collect();
+                    let id=int(field(datum,"id"));
+                    short_clips.insert((personality,id),serde_json::json!({"p":personality,"id":id,"files":files,"faces":faces}));
+                }
             } else if name==format!("voice_{VOICE_TABLE:02}_00") {
                 for row in list {
                     let id=int(field(row,"id"));
@@ -1086,14 +1108,15 @@ pub fn h_breath_table(game:&Path)->String {
                 // HFaceList_<personality>_<voice kind>_<action> (FaceListCtrl.LoadInfo): kind 0 the breaths, kind 1 the
                 // spoken voices; of those only the intercourse cries (action 3) play here and go to `voiceFaces`.
                 let (Some(personality),Some(kind),Some(action))=(rest.get(..2).and_then(num),rest.get(3..5).and_then(num),rest.get(6..).and_then(num)) else {continue;};
-                if !(kind==0||kind==1&&action==VOICE_TABLE){continue;}
+                // kind 2 action 0 are the faces of the short gasps (SetFace(..., 2, 0)).
+                if !(kind==0||kind==1&&action==VOICE_TABLE||kind==2&&action==0){continue;}
                 let spoken=kind==1;
                 for row in list {
                     let id=int(field(row,"id"));
                     let float=|k:&str,d:f64|field(row,k).and_then(|v|v.as_f64()).unwrap_or(d);
                     // The whole face FaceListCtrl.SetFace puts on with the voice: brow, eyes (and how far they open), mouth
                     // (and its floor), tears, cheek flush, eye highlight and blinking.
-                    let target=if spoken{&mut voice_faces}else{&mut mouths};
+                    let target=if kind==2{&mut short_faces}else if spoken{&mut voice_faces}else{&mut mouths};
                     target.insert((personality,action,id),serde_json::json!({"p":personality,"m":action,"id":id,"mouth":int(field(row,"mouth")),"open":float("openMinMouth",0.0),
                         "eye":int(field(row,"eye")),"brow":int(field(row,"eyebrow")),"eyeOpen":float("openMaxEye",1.0),"tears":int(field(row,"tears")),
                         "cheek":float("cheek",0.0),"highlight":field(row,"highlight").map_or(true,|v|int(Some(v))!=0),"blink":field(row,"eyesblink").map_or(true,|v|int(Some(v))!=0)}));
@@ -1109,7 +1132,9 @@ pub fn h_breath_table(game:&Path)->String {
     serde_json::json!({"version":2,"patterns":patterns.into_values().collect::<Vec<_>>(),"clips":clips.into_values().collect::<Vec<_>>(),
         "mouths":mouths.into_values().collect::<Vec<_>>(),"mainVoice":main_voice.into_values().collect::<Vec<_>>(),
         "voices":voices.into_values().collect::<Vec<_>>(),"voiceClips":voice_clips.into_values().collect::<Vec<_>>(),
-        "voiceFaces":voice_faces.into_values().collect::<Vec<_>>()}).to_string()
+        "voiceFaces":voice_faces.into_values().collect::<Vec<_>>(),
+        "shorts":shorts.into_values().collect::<Vec<_>>(),"shortClips":short_clips.into_values().collect::<Vec<_>>(),
+        "shortFaces":short_faces.into_values().collect::<Vec<_>>()}).to_string()
 }
 /// The original H sound effects (HSeCtrl): each pose's HSEData (AnimationInfo paramFemale.fileSe) and, per state, the
 /// normalized time and clip of each sound: `{"poses":[{"m","id","file"}],"files":{file:[{anim,key,loop,switch,bundle,se,
@@ -1178,6 +1203,10 @@ pub fn h_pose_table(game:&Path)->String {
                     "female":cast("pathFemaleBase","paramFemale"),"male":cast("pathMaleBase","paramMale"),"second":cast("pathSecondChar","paramSecondChar"),
                     // Which EyeNeckFemaleData table her gaze reads in this pose (HSceneProc.cs:1900 eyeneckFemale.Load(paramFemale.fileMotionNeck)).
                     "motion_neck":text(female.and_then(|f|field(f,"fileMotionNeck"))),"motion_neck_male":text(field(row,"paramMale").and_then(|f|field(f,"fileMotionNeck"))),
+                    // What her short gasps ask about this pose (HVoiceCtrl.IsShortPtnConditions 5-8).
+                    "voice_kind":field(row,"numVoiceKindID").and_then(|v|v.as_i64()).unwrap_or(-1),
+                    "houshi_loop_w":field(row,"houshiLoopActionW").and_then(|v|v.as_i64()).unwrap_or(-1),
+                    "houshi_loop_s":field(row,"houshiLoopActionS").and_then(|v|v.as_i64()).unwrap_or(-1),
                     "second_upper_cloth":int(field(row,"numFemaleUpperCloth1")),"second_lower_cloth":int(field(row,"numFemaleLowerCloth1")),
                 }));
             }

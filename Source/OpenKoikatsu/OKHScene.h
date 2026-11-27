@@ -455,6 +455,11 @@ public:
     // Her gaze: the original's table for the state she is in and how used to this she is (ok-rules h_look,
     // StreetSocialData/h_look.json). bLookMine: her eyes and head are ours now, not the camera checkbox's.
     void TickLook(AKKPreviewActor* Girl,float Delta);bool PosePlaying(FString& Category,int32& Id) const;
+    // Her short gasp when he touches her (HVoiceCtrl's short breath): by the area he touched, or by the original's own
+    // pattern number (6 the rest of her body as a hit reaction, 7 / 8 him entering her or her anus).
+    void ShortGasp(int32 Area);void ShortGaspPattern(int32 Pattern);
+    FKKHBreathContext ShortContext() const;
+    int32 GaspPattern=INDEX_NONE;FString GaspName; // the last gasp, for /hscene
     FString LookKey;TSharedPtr<FJsonObject> LookNow;bool bLookMine=false;
     void TickEyeLook(AKKPreviewActor* Girl,float Delta);void RestoreEyeLook();TWeakObjectPtr<AKKPreviewActor> EyeLookActor;float EyeLookWait=0.f; // the panel's pupil shape and colour, her eyelids
     struct FHStyled{TWeakObjectPtr<class AKKPreviewActor> Actor;float Shown=0.f;FVector Base=FVector::ZeroVector;TArray<float> CardFace,CardBody,Face,Body;};

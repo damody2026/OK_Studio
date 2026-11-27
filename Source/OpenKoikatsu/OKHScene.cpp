@@ -454,7 +454,8 @@ void UOKHScenePanel::Touch(int32 Area){
         if(bLickMode){static const TCHAR* Parts[]={TEXT(""),TEXT("chest"),TEXT("crotch"),TEXT("anal"),TEXT("butt"),TEXT("nipple")};
             Note(OKMsg(First?TEXT("ui.hscene.event_first_body"):TEXT("ui.hscene.event_body"),{{TEXT("how"),TEXT("kiss")},{TEXT("part"),OKT(*(FString(TEXT("ui.hscene.part_"))+Parts[Area]))}}));}
         else Note(OKT(First?FirstEvents[Area]:TouchEvents[Area]));}
-    TouchArea=Area;Chain({FString(Prefix[Area])+TEXT("Touch"),FString(Prefix[Area])+TEXT("Idle")});
+    const bool bNew=TouchArea!=Area;TouchArea=Area;Chain({FString(Prefix[Area])+TEXT("Touch"),FString(Prefix[Area])+TEXT("Idle")});
+    if(bNew)ShortGasp(Area); // HandCtrl sets playShorts to the area's pattern as he presses it
 }
 // Her head, hand, thigh, calf, foot (or her lips) touched or kissed: no caress clip of hers in the original, which plays
 // its HitReaction there (HandCtrl reac_head / reac_arm / reac_leg): the part flinches, again every few seconds while he
@@ -471,6 +472,8 @@ void UOKHScenePanel::TouchBody(int32 Area){
     if(TouchArea!=Area||(Area==0)){const bool First=Area!=0&&AreaExperience(Area)<.05f&&AreaSeconds[Area]<=0.f;
         Note(OKMsg(First?TEXT("ui.hscene.event_first_body"):TEXT("ui.hscene.event_body"),{{TEXT("how"),How},{TEXT("part"),Part}}));}
     const bool bNewPlace=TouchArea!=Area||StrokeBone.IsEmpty();TouchArea=Area;Flinch(Area);
+    // The original's HitReaction plays pattern 6 with it (HandCtrl.cs:1411); her lips have no gasp of their own.
+    if(bNewPlace)ShortGasp(Area);
     // Stroked there: the part sways with his hand, as far as it flinches (at least 4 degrees), on one axis kept while he
     // stays on it. A third of the flinch (0.3..4 degrees) could not be seen (2026-11-16).
     if(bNewPlace){StrokeBone=FlinchBone;StrokePhase=0.f;StrokeAxis=FVector(FMath::FRandRange(-1.f,1.f),FMath::FRandRange(-1.f,1.f),FMath::FRandRange(-1.f,1.f)).GetSafeNormal()*FMath::Max(FlinchTurn.Size(),4.f)*CVarHStrokeAmp.GetValueOnGameThread();}
@@ -1322,7 +1325,7 @@ void UOKHScenePanel::Click(int32 Kind){
             bRawPressed=true;Note(OKT(TEXT("ui.hscene.raw_after_asking")));}
         // Her line as he enters her (HSonyu 307, user 2026-11-01: a virgin, an unused, a used and a lewd girl each say
         // their own): the bank is her experience, the first one until she has had it there (GetStateSelect).
-        bCondomFresh=false;bAnalPlay=false;Chain({TEXT("Insert"),TEXT("InsertIdle")});PlayHVoice(7);Note(OKT(bCondom?TEXT("ui.hscene.event_insert"):TEXT("ui.hscene.event_insert_raw")),false);break;
+        bCondomFresh=false;bAnalPlay=false;Chain({TEXT("Insert"),TEXT("InsertIdle")});PlayHVoice(7);ShortGaspPattern(7);Note(OKT(bCondom?TEXT("ui.hscene.event_insert"):TEXT("ui.hscene.event_insert_raw")),false);break;
     case InsertAnal:{
         // Asked once a scene: her anal experience is the chance she agrees (isAnalInsertOK), more for a lover or a lewd girl.
         // Already said no today (another scene): still no, not asked again.
@@ -1331,7 +1334,7 @@ void UOKHScenePanel::Click(int32 Kind){
             const bool Resentful=X.IsValid()&&X->HasField(TEXT("resentful"))&&X->GetBoolField(TEXT("resentful")); // she resents him: no
             bAnalRefused=Resentful||FMath::FRand()>=FMath::Max(Chance,.1f);}
         if(bAnalRefused){Note(OKT(TEXT("ui.hscene.anal_refused")));break;}
-        bCondomFresh=false;bAnalPlay=true;Chain({TEXT("A_Insert"),TEXT("A_InsertIdle")});PlayHVoice(7);Note(OKT(TEXT("ui.hscene.event_insert_anal")),false);break;}
+        bCondomFresh=false;bAnalPlay=true;Chain({TEXT("A_Insert"),TEXT("A_InsertIdle")});PlayHVoice(7);ShortGaspPattern(8);Note(OKT(TEXT("ui.hscene.event_insert_anal")),false);break;}
     case Pull:
         if(HBase(Current())==TEXT("InsertIdle"))PlayHVoice(bAnalPlay?6:3); // HSonyu: pulled out while still, 303 / 306
         if(bInsideFinished)Chain({P(TEXT("Pull")),P(TEXT("Drop")),P(TEXT("OUT_A"))});else Chain({P(TEXT("Pull")),P(TEXT("Idle"))});
@@ -1819,6 +1822,9 @@ void UOKHScenePanel::TickScene(float Delta){
          // (hand.IsKissAction, her lips with the kiss and not only touched), her fertile day (危険日) and how used to
          // her anus she is (hAreaExps[3], whose 100 splits two rows).
          B.bHand=TouchArea!=INDEX_NONE;B.bKiss=TouchArea==0&&!bLipsTouch;B.AnalDev=Dev(TEXT("anal"))*100.f;
+         // The other areas, for the bank each row's own `state` asks for (GetStateSelect 1-6).
+         B.ChestDev=Dev(TEXT("chest"))*100.f;B.CrotchDev=Dev(TEXT("crotch"))*100.f;B.ButtDev=Dev(TEXT("butt"))*100.f;B.NippleDev=Dev(TEXT("nipple"))*100.f;
+         B.bKissed=(X.IsValid()&&X->HasField(TEXT("kissed"))&&X->GetBoolField(TEXT("kissed")))||AreaSeconds[0]>0.f;
          const TSharedPtr<FJsonObject>* Preg=nullptr;B.bDanger=X.IsValid()&&X->TryGetObjectField(TEXT("pregnancy"),Preg)&&(*Preg)->HasField(TEXT("ovulate"))&&(*Preg)->GetBoolField(TEXT("ovulate"));}
         // A change in any of them changes which rows may play, so the matching set starts at once.
         if(!bTalkSpoken&&((B.Gauge>=50.f)!=Was50||B.bFast!=WasFast||B.bHand!=WasHand||B.bKiss!=WasKiss)){if(Mode==0)CaressBreath();else if(Gallery->PairedPlayback)Gallery->StartPairBreath();}}
@@ -2868,6 +2874,50 @@ bool UOKHScenePanel::PosePlaying(FString& Category,int32& Id) const{
     if(!Poses.IsValidIndex(ActivePose)||!Gallery||!Gallery->NativePairs.IsValidIndex(Poses[ActivePose].Pair))return false;
     const auto& Pair=Gallery->NativePairs[Poses[ActivePose].Pair];if(!Pair)return false;
     Category=Pair->GetStringField(TEXT("category"));Id=int32(Pair->GetNumberField(TEXT("id")));return true;
+}
+static TAutoConsoleVariable<int32> CVarHShortBreath(TEXT("ok.HScene.ShortBreath"),1,TEXT("Her short gasp when he touches her (HVoiceCtrl's short breath); 0 off"));
+// Her breath context with what only her short gasps ask about (HVoiceCtrl.IsShortPtnConditions): this pose's own
+// fields, whether this is a weak spot (we keep no weak point, as the original's touches that do not judge one) and
+// whether a spoken line was the last thing out of her (conditions 9 / 10).
+FKKHBreathContext UOKHScenePanel::ShortContext() const{
+    FKKHBreathContext Context=Gallery?Gallery->HBreath:FKKHBreathContext();
+    FString Category;int32 PoseId=0;
+    if(PosePlaying(Category,PoseId))
+        if(const TSharedPtr<FJsonObject>* M=HPoseMeta().Find(FString::Printf(TEXT("%s:%d"),*Category,PoseId))){
+            const auto Read=[&M](const TCHAR* Field,int32 Default){double V=0.;return (*M)->TryGetNumberField(Field,V)?int32(V):Default;};
+            Context.SysTaii=Read(TEXT("sys_taii"),0);Context.VoiceKind=Read(TEXT("voice_kind"),-1);
+            Context.HoushiLoopW=Read(TEXT("houshi_loop_w"),-1);Context.HoushiLoopS=Read(TEXT("houshi_loop_s"),-1);}
+    Context.bWeakTouch=false;Context.bAfterLine=bTalkSpoken;
+    return Context;
+}
+// Her short gasp when he touches her (HVoiceCtrl.ShortBreathProc): the area's own pattern played once over her
+// breathing, which comes back when it ends. The original lets it overwrite a breath but not a spoken line.
+void UOKHScenePanel::ShortGasp(int32 Area){
+    GaspPattern=INDEX_NONE;GaspName.Reset();
+    if(!Gallery||!IsValid(Gallery->PreviewActor)||CVarHShortBreath.GetValueOnGameThread()==0)return;
+    const int32 Pattern=KKSpeech::HShortPatternForArea(Area);if(Pattern<0)return;
+    ShortGaspPattern(Pattern);
+}
+void UOKHScenePanel::ShortGaspPattern(int32 Pattern){
+    GaspPattern=INDEX_NONE;GaspName.Reset();
+    if(!Gallery||!IsValid(Gallery->PreviewActor)||CVarHShortBreath.GetValueOnGameThread()==0||Pattern<0)return;
+    auto* Girl=Gallery->PreviewActor.Get();
+    if(Girl->IsSpeaking()&&!Girl->bHBreath)return; // she is saying something: a gasp does not cut her line
+    const FString Root=UOKCharacterController::DefaultVoiceRoot();const int32 Personality=Gallery->Selected.Personality;
+    const FString State=Mode==0?SoloState:HBase(Current());
+    const FKKHBreathContext Context=ShortContext();
+    TArray<FKKHBreathCue> Cues;FString Error;
+    if(!KKSpeech::CollectHShortBreath(Root,Personality,Pattern,Mode,State,Context,Cues,Error)||Cues.IsEmpty()){
+        UE_LOG(LogTemp,Display,TEXT("H scene: no short gasp %d in %s: %s"),Pattern,*State,*Error);return;}
+    const FKKHBreathCue One=Cues[FMath::RandRange(0,Cues.Num()-1)];
+    const float Pitch=FMath::Lerp(.94f,1.06f,Gallery->Selected.VoiceRate);
+    TArray<FKKHBreathCue> Single;Single.Add(One);
+    if(!Girl->BeginHBreath(Single,Pitch,Error)){UE_LOG(LogTemp,Display,TEXT("H scene: her short gasp did not play: %s"),*Error);return;}
+    GaspPattern=Pattern;GaspName=One.Name;
+    // Her breathing again when the gasp ends (the original's BreathProc picks one on the next frame).
+    FString Category;int32 PoseId=0;TArray<FKKHBreathCue> Back;FString Why;
+    if(PosePlaying(Category,PoseId)&&KKSpeech::CollectHBreath(Root,Personality,Mode,State,PoseId,Context,Back,Why)&&Back.Num())Girl->QueueHBreathCues(Back);
+    UE_LOG(LogTemp,Display,TEXT("H scene: her short gasp %d in %s: %s (%d to pick from, %d breaths after it)"),Pattern,*State,*One.Name,Cues.Num(),Back.Num());
 }
 void UOKHScenePanel::TickLook(AKKPreviewActor* Girl,float Delta){ TRACE_CPUPROFILER_EVENT_SCOPE(OK_HTickLook);
     if(!IsValid(Girl)||!Gallery)return;
@@ -4862,6 +4912,7 @@ TSharedRef<FJsonObject> UOKHScenePanel::Describe() const{
         if(LookNow->TryGetObjectField(TEXT("neck"),Part))G->SetStringField(TEXT("neck"),(*Part)->GetStringField(TEXT("at")));
         bool bTurns=false;LookNow->TryGetBoolField(TEXT("neck_turns"),bTurns);G->SetBoolField(TEXT("neck_turns"),bTurns);}
      O->SetObjectField(TEXT("gaze"),G);}
+    O->SetNumberField(TEXT("gasp"),GaspPattern);O->SetStringField(TEXT("gasp_file"),GaspName); // her last short gasp (ShortGasp)
     // The breath / voice tables' own conditions as they stand now (HVoiceCtrl's flags), so a wrong cry can be read back.
     if(Gallery){const FKKHBreathContext& B=Gallery->HBreath;auto V=MakeShared<FJsonObject>();
         V->SetNumberField(TEXT("gauge"),B.Gauge);V->SetBoolField(TEXT("fast"),B.bFast);V->SetBoolField(TEXT("moving"),B.bMoving);

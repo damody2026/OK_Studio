@@ -123,4 +123,85 @@ bool FKKHBreathConditions::RunTest(const FString&){
         TestEqual(TEXT("voice: just under 100 is still learning"),Voice(C),TEXT("v_anal_learning,v_nohand,v_nokiss,v_safe"));}
     return true;
 }
+// Her short gasps (HVoiceCtrl's short breath): the area he touched picks the pattern, the pattern's conditions pick
+// the row (the service pose's posture, this pose's voice kind, whether a line was the last thing out of her), and the
+// row's own `state` picks her bank (the first one until she has had anything there).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKHShortBreath,"OpenKoikatsu.Speech.HShortBreath",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FKKHShortBreath::RunTest(const FString&){
+    // The areas the panel knows, in its own order, into the original's patterns (HAibu {-1,0,1,2,3,4,5}, 6 the rest).
+    TestEqual(TEXT("her lips have no gasp"),KKSpeech::HShortPatternForArea(0),-1);
+    TestEqual(TEXT("her chest"),KKSpeech::HShortPatternForArea(1),0);
+    TestEqual(TEXT("her crotch"),KKSpeech::HShortPatternForArea(2),2);
+    TestEqual(TEXT("her anus"),KKSpeech::HShortPatternForArea(3),3);
+    TestEqual(TEXT("her buttocks"),KKSpeech::HShortPatternForArea(4),4);
+    TestEqual(TEXT("her nipples"),KKSpeech::HShortPatternForArea(5),1);
+    TestEqual(TEXT("her head"),KKSpeech::HShortPatternForArea(6),6);
+    TestEqual(TEXT("her foot"),KKSpeech::HShortPatternForArea(10),6);
+    const FString Root=FPaths::ProjectSavedDir()/TEXT("Tests/HShortBreath")/FGuid::NewGuid().ToString();
+    IFileManager::Get().MakeDirectory(*(Root/TEXT("audio/c00/h")),true);
+    // Pattern 0: one row per condition pair, so the file names which one answered. Its banks are the four experience
+    // banks of one voice; row "state" 2 asks for her chest, so bank 0 until she has had anything there.
+    const FString Json=TEXT("{\"patterns\":[{\"m\":0,\"anim\":\"M_Idle\",\"info\":[{\"ids\":[-1],\"cond\":[],\"voices\":[9]}]}],")
+        TEXT("\"clips\":[{\"p\":0,\"m\":0,\"id\":9,\"file\":\"breath\",\"faces\":[]}],")
+        TEXT("\"shorts\":[{\"id\":0,\"info\":[")
+        TEXT("{\"cond\":[0,5,3,7],\"voices\":[1],\"state\":2},")
+        TEXT("{\"cond\":[1,3,7],\"voices\":[2],\"state\":2},")
+        TEXT("{\"cond\":[2,3,7],\"voices\":[3],\"state\":2},")
+        TEXT("{\"cond\":[4],\"voices\":[4],\"state\":2},")
+        TEXT("{\"cond\":[6],\"voices\":[5],\"state\":2},")
+        TEXT("{\"cond\":[8],\"voices\":[6],\"state\":2},")
+        TEXT("{\"cond\":[9],\"voices\":[7],\"state\":2}]},")
+        TEXT("{\"id\":6,\"info\":[{\"cond\":[],\"voices\":[8],\"state\":0}]}],")
+        TEXT("\"shortClips\":[")
+        TEXT("{\"p\":0,\"id\":1,\"files\":[\"plain_first\",\"plain_b1\",\"plain_b2\",\"plain_lewd\"],\"faces\":[30,31,32,33]},")
+        TEXT("{\"p\":0,\"id\":2,\"files\":[\"taii1\"],\"faces\":[]},")
+        TEXT("{\"p\":0,\"id\":3,\"files\":[\"taii2\"],\"faces\":[]},")
+        TEXT("{\"p\":0,\"id\":4,\"files\":[\"weak\"],\"faces\":[]},")
+        TEXT("{\"p\":0,\"id\":5,\"files\":[\"kind_not_0\"],\"faces\":[]},")
+        TEXT("{\"p\":0,\"id\":6,\"files\":[\"oral\"],\"faces\":[]},")
+        TEXT("{\"p\":0,\"id\":7,\"files\":[\"after_line\"],\"faces\":[]},")
+        TEXT("{\"p\":0,\"id\":8,\"files\":[\"reaction\"],\"faces\":[]}],")
+        TEXT("\"shortFaces\":[{\"p\":0,\"m\":0,\"id\":30,\"mouth\":14,\"open\":0.5,\"eye\":3,\"brow\":4,\"eyeOpen\":1,\"tears\":0,\"cheek\":0.5,\"highlight\":true,\"blink\":false}]}");
+    for(const TCHAR* Name:{TEXT("breath"),TEXT("plain_first"),TEXT("plain_b1"),TEXT("plain_b2"),TEXT("plain_lewd"),TEXT("taii1"),TEXT("taii2"),
+        TEXT("weak"),TEXT("kind_not_0"),TEXT("oral"),TEXT("after_line"),TEXT("reaction")})
+        if(!TestTrue(TEXT("Write clip fixture"),FFileHelper::SaveStringToFile(TEXT("fixture"),*(Root/TEXT("audio/c00/h")/(FString(Name)+TEXT(".ogg"))))))return false;
+    if(!TestTrue(TEXT("Write index"),FFileHelper::SaveStringToFile(Json,*(Root/TEXT("h_breath_index.json")))))return false;
+    TArray<FKKHBreathCue> Cues;FString Error;
+    auto Gasp=[&](int32 Pattern,int32 Mode,const TCHAR* State,const FKKHBreathContext& C){
+        if(!KKSpeech::CollectHShortBreath(Root,0,Pattern,Mode,State,C,Cues,Error))return FString(TEXT("-"));
+        TArray<FString> N;for(const FKKHBreathCue& Cue:Cues)N.Add(Cue.Name);N.Sort();return FString::Join(N,TEXT(","));};
+    // Caressed: not a service posture, her voice kind 0, no oral loop, no line just said.
+    {FKKHBreathContext C;C.VoiceKind=0;
+        TestEqual(TEXT("caress: only the plain row (the one that wants a line just said stays out)"),Gasp(0,0,TEXT("M_Idle"),C),TEXT("plain_first"));}
+    // The service poses' postures (conditions 1 / 2) only in the loop states.
+    {FKKHBreathContext C;C.VoiceKind=0;C.SysTaii=1;
+        TestEqual(TEXT("service posture 1 in WLoop"),Gasp(0,1,TEXT("WLoop"),C),TEXT("taii1"));}
+    {FKKHBreathContext C;C.VoiceKind=0;C.SysTaii=2;
+        TestEqual(TEXT("service posture 2 in WLoop"),Gasp(0,1,TEXT("WLoop"),C),TEXT("taii2"));}
+    {FKKHBreathContext C;C.VoiceKind=0;C.SysTaii=1;
+        TestEqual(TEXT("out of the loops the postures say nothing"),Gasp(0,1,TEXT("Idle"),C),TEXT("plain_first"));}
+    // A weak spot, her voice kind, her mouth round him, and a line just said.
+    {FKKHBreathContext C;C.VoiceKind=0;C.bWeakTouch=true;
+        TestEqual(TEXT("a weak spot"),Gasp(0,0,TEXT("M_Idle"),C),TEXT("weak"));}
+    {FKKHBreathContext C;C.VoiceKind=1;
+        TestEqual(TEXT("her voice kind 1 drops the plain row and takes the other"),Gasp(0,0,TEXT("M_Idle"),C),TEXT("kind_not_0"));}
+    {FKKHBreathContext C;C.VoiceKind=2;
+        TestEqual(TEXT("her mouth round him in his oral loop"),Gasp(0,2,TEXT("OLoop"),C),TEXT("kind_not_0,oral"));}
+    {FKKHBreathContext C;C.VoiceKind=0;C.bAfterLine=true;
+        TestEqual(TEXT("a line was the last thing out of her"),Gasp(0,0,TEXT("M_Idle"),C),TEXT("after_line,plain_first"));}
+    // The row's bank: her chest untouched keeps the first bank whatever her experience; developed, it follows her.
+    {FKKHBreathContext C;C.VoiceKind=0;C.Experience=2;
+        TestEqual(TEXT("her chest untouched: the first bank"),Gasp(0,0,TEXT("M_Idle"),C),TEXT("plain_first"));
+        C.ChestDev=30.f;TestEqual(TEXT("her chest developed: her own bank"),Gasp(0,0,TEXT("M_Idle"),C),TEXT("plain_b2"));
+        C.Experience=3;TestEqual(TEXT("淫乱 always the last bank"),Gasp(0,0,TEXT("M_Idle"),C),TEXT("plain_lewd"));}
+    // The hit reaction's own pattern, and the face it brings.
+    {FKKHBreathContext C;C.VoiceKind=0;
+        TestEqual(TEXT("the rest of her body"),Gasp(6,0,TEXT("Idle"),C),TEXT("reaction"));
+        TestEqual(TEXT("an area with no pattern"),Gasp(-1,0,TEXT("Idle"),C),TEXT("-"));
+        Gasp(0,0,TEXT("M_Idle"),C);
+        const FKKHBreathCue* Plain=Cues.FindByPredicate([](const FKKHBreathCue& Cue){return Cue.Name==TEXT("plain_first");});
+        if(TestTrue(TEXT("the plain gasp is there"),Plain!=nullptr&&Plain->Faces.Num()==1)){
+            TestEqual(TEXT("its face's eyes"),Plain->Faces[0].Eye,3);TestEqual(TEXT("its mouth"),Plain->Mouths[0],14);}}
+    return true;
+}
 #endif

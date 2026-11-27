@@ -399,3 +399,60 @@ game.log 的對應行（`H scene: her gaze in <狀態> (<表>, level N): pattern
 **「【玩家說】（剛剛發生的事：兩人換成「仰躺愛撫」。…）」**，接著 game.log 連續幾句
 `H scene: her line spoken on her (<hash>.ogg)`——她真的為換姿勢說了話。截圖
 `E:\OpenKoikatsu\Saved\StreetSocial\Play-20261127T190956\control_shots\shot.0002.png`。
+
+## 11. 短喘（2026-11-27，第 6 步的另一半）
+
+第 3 節第 6 步寫的是「喘息依狀態／量表／速度／經驗欄位；**短喘 shortbreath（觸摸部位）**」。喘息那半在第 10 節做完了，
+**短喘整塊沒有做**：`grep -i shortbreath` 在 `Plugins/`、`Source/`、`Tools/ok-extract/src/` 全無。原作裡短喘是他碰到她哪裡
+時那一聲極短的反應（`HVoiceCtrl.ShortBreathProc`），和持續的喘息是兩套資料、兩套條件。
+
+### 原作怎麼選（decomp 行號）
+
+| 原作 | 這裡 |
+|---|---|
+| `flags.voice.playShorts[0]` 由碰到的部位決定：`HAibu.cs:653` 的 `{-1,0,1,2,3,4,5}`（照 `AibuColliderKind-1`，**嘴唇沒有短喘**） | `KKSpeech::HShortPatternForArea`：面板的部位序（0 嘴唇、1 胸、2 下面、3 肛門、4 臀、5 乳頭）轉成原作的 pattern |
+| 身體其他地方的 HitReaction 用 pattern 6（`HandCtrl.cs:1411`） | 面板的 6..10（頭、手、腿、小腿、腳）與嘴唇以外的部位都走 6 |
+| 插進去時 pattern 7／8（`HSonyu.cs:708` `isAnalPlay ? 8 : 7`） | 插入與後庭插入各自 `ShortGaspPattern(7/8)` |
+| `shortbreath_00`（pattern → 條件、voices、state）與 `personality_shortbreath_cNN_00`（四個經驗欄位的檔名與表情） | `ok-hbreath` 轉出 `shorts`／`shortClips`（9 組 pattern、3,600 個 clip 列） |
+| 短喘的表情是 `SetFace(face, kind 2, action 0)` | 另外轉出 `HFaceList_cNN_02_00` 成 `shortFaces`（9,720 列） |
+| `IsShortPtnConditions` 的 0–10 | `ShortAllows`：0／1／2 是奉仕姿勢的 `sysTaii` 與迴圈狀態，3／4 弱點，5／6 這個姿勢的 `numVoiceKindID`，7／8 嘴含著他（`houshiLoopActionW/S == 7` 或 voice kind 2 的口迴圈），9／10 上一句是不是台詞 |
+| `GetStateSelect` 的 0–10 決定讀哪個經驗欄位 | `BankFor` 補完：原本只認 0／8／9（其餘一律第 0 欄），現在 1–6 各看對應部位的開發度（胸、下面、肛門、臀、乳頭），**這同時修好了喘息與叫聲的欄位**——這些表裡 `state` 是 2～6 的列以前永遠只讀第 0 欄 |
+
+姿勢表也補了短喘條件要的三個欄位：`voice_kind`、`houshi_loop_w`、`houshi_loop_s`（`h_poses.json`，`sys_taii` 本來就有）。
+
+### 遊戲裡套上
+
+`UOKHScenePanel::ShortGasp(部位)`／`ShortGaspPattern(組)`：挑中那一組裡隨機一句，用 `BeginHBreath` 蓋在她的喘息上播一次，
+再把這個狀態該有的喘息 `QueueHBreathCues` 排在它後面——播完就自己回到喘息（原作是下一幀 `BreathProc` 重挑）。
+她正在說話（TTS）時不搶，照原作「短喘不會打斷語音」。開關 `ok.HScene.ShortBreath`（預設 1），
+`/hscene` 的 `gasp`／`gasp_file` 讀得到最後那一聲。
+
+**和原作不同、寫明在這裡的**：條件 3／4 讀 `isShortsPlayTouchWeak`（碰到弱點），這個專案不記弱點，所以一律當不是弱點
+（原作每個觸碰點也都把它設成 false，只有弱點判定成立才為真）；條件 0／1／2 的 3P 分枝沒有（街區只有一位男主）。
+
+### 驗收（2026-11-27 實跑，`Play-20261127T193917`）
+
+單元測試 `OpenKoikatsu.Speech.HShortBreath`：部位→pattern 的八條對應，加上 fixture 索引上的條件與欄位——
+愛撫時只有「不在奉仕姿勢」那列、奉仕 `sysTaii` 1／2 各自只在迴圈狀態裡成立、迴圈外又回到前者、弱點那列、
+`numVoiceKindID` 1 換另一列、口迴圈多一列、剛說過台詞那列、胸沒開發讀第 0 欄而開發後讀她自己的欄位、
+`淫乱` 一律最後一欄、HitReaction 的第 6 組、沒有 pattern 的部位什麼都不回、短喘帶的表情。
+與 `HBreathConditions` 一起在 `UnrealEditor-Cmd -NullRHI` 下 `Result={Success}`。
+UE 兩個目標（Editor 與遊戲，Development Win64）都 `Result: Succeeded`。
+
+遊戲裡（站立愛撫、`ok.HScene.TtsLines 0` 讓她不在說話，c17 的 `淫乱` 欄位）：
+
+| 按下 | `/hscene` 的 `gasp` | 檔案 |
+|---|---|---|
+| 摸胸部 | 0 | `h_ko_17_03_005_01` |
+| 玩弄乳頭 | 1 | `h_ko_17_03_005_06` |
+| 摸下面 | 2 | `h_ko_17_03_005_00` |
+| 摸臀 | 4 | `h_ko_17_03_005_05` |
+| 摸頭（身體其他處） | 6 | `h_ko_17_03_005_00` |
+
+game.log 每一聲都有 `H scene: her short gasp <組> in Idle: <檔> (20 to pick from, 2 breaths after it)`
+——20 句裡挑一句，後面接回這個狀態的 2 句喘息。截圖
+`E:\OpenKoikatsu\Saved\StreetSocial\Play-20261127T193917\control_shots\shot.0004.png`。
+
+**要注意的一件事**：索引（`h_breath_index.json`）是基礎庫裡那份（`base_v1/h/voice/`，`ok-extract --oklib h-voices` 產生，
+`Voice root:` 那行 log 會說是哪個）。舊索引沒有 `shorts`，短喘就會每次都說「短喘表沒有第 N 組（舊索引：用 ok-hbreath
+重新匯出）」——這次實跑一開始就是這樣，換上新轉的索引才有聲音。音檔本來就都在庫裡，不必重轉。
