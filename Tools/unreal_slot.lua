@@ -1,4 +1,7 @@
 -- Machine-wide Unreal slots shared by every agent and checkout (C:, E:, F:): at most two Unreal processes at once.
+-- ONLY C:\portable\OpenKoikatsu\Tools\unreal_slot.lua arbitrates; the E/F copies forward to it (see ARBITER). When the
+-- trees are merged, C's version of this file wins: never resolve a conflict here with an E/F side. After a merge run
+-- Tools\lua\lua.exe Tools\tests\test_unreal_slot.lua: the dead-claim cases (2026-11-28) must still pass.
 -- slotN\owner.txt names who holds a slot (first word = agent), queue\<agent>.txt says who is waiting.
 --
 --   Tools\lua\lua.exe Tools\unreal_slot.lua claim <agent> "<what for>" [--wait] [--need-gb N] [--lane <name>]
