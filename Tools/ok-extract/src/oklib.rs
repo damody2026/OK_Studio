@@ -2931,18 +2931,83 @@ fn describe_args(bytes: &[u8]) -> String {
 pub(crate) fn memo_bytes_visit<A: serde::Serialize + ?Sized, T>(bytes: &[u8], method: &str, args: &A, visit: impl FnOnce(&[u8]) -> Option<T>) -> Option<T> {
     if !ACTIVE.load(Ordering::Relaxed) { return None; }
     let store = active()?;
-    if store.mode != Mode::Replay || store.recording_pack().is_some() { return None; }
+    if store.mode != Mode::Replay { return None; }
+    let recording = store.recording_pack();
+    if !may_read_while_recording(recording.is_some(), pack_scope().is_some_and(|s| s.store.is_some())) { return None; }
     let id = content_id(bytes);
     let arg_bytes = bincode::serialize(args).ok()?;
     // (an OK card's own model: its pack only; one it lacks goes through memo_bytes, okstrict.rs)
     let own = crate::okstrict::active().is_some()
         && (!crate::okstrict::library_model(&id) || !crate::okstrict::library_answer(method));
     let library = if own { None } else { store.get_own_source(&id, method, &arg_bytes) };
-    let raw = library.or_else(|| store.pack().and_then(|p| p.get_own_source(&id, method, &arg_bytes))
-        .inspect(|_| note_pack_use(&id, method, &arg_bytes)))?;
+    let (raw, from_pack) = match library {
+        Some(raw) => (raw, false),
+        None => (store.pack().and_then(|p| p.get_own_source(&id, method, &arg_bytes))
+            .inspect(|_| note_pack_use(&id, method, &arg_bytes))?, true),
+    };
     let value = visit(&raw)?;
+    // A pack read served here is one the caller never recomputes, so nothing else would put it in the pack being
+    // recorded: recorded while serving, with the bytes the mounted pack holds (they are already the record's value).
+    // The library's own answers are not recorded -- being everywhere is what the shared library is for.
+    if from_pack { if let Some(card_pack) = recording { card_pack.put_raw(&id, method, &arg_bytes, &raw); } }
     store.hits.fetch_add(1, Ordering::Relaxed);
     Some(value)
+}
+
+/// Whether the read path may answer a query while a card pack is being recorded.
+///
+/// While recording, the read path is off: the caller has to read the real source (the library plus the game and its
+/// zipmods) so that what it reads is what gets recorded. That is right for an original card becoming an OK card --
+/// the source is on this machine, and **no `PackScope` is mounted on that path**.
+///
+/// The one exception is a card whose only source here is its own pack: a whole card exported from a bred child, whose
+/// open mounts that pack as a `PackScope`. Then the mounted pack *is* the source, so it may answer, and
+/// `memo_bytes_visit` records what it answers (the caller sees no miss and would record nothing).
+///
+/// So: with no pack mounted this is exactly the old behaviour, and the new behaviour can only happen on the new path.
+/// That is the safety boundary of the whole change -- the sealing of original cards must not shift by one byte.
+fn may_read_while_recording(recording: bool, pack_mounted: bool) -> bool { !recording || pack_mounted }
+
+#[cfg(test)]
+mod recording_reads_tests {
+    use super::*;
+    /// The safety boundary, in both directions. The second assertion is the one that matters: with no pack mounted --
+    /// which is every original card being sealed -- recording still turns the read path off, exactly as before.
+    #[test]
+    fn a_mounted_pack_may_answer_while_recording_and_nothing_else_may() {
+        assert!(may_read_while_recording(true, true), "a mounted pack is the only source there is");
+        assert!(!may_read_while_recording(true, false), "sealing an original card must read the real source");
+        // Not recording: the read path is on either way, as it always was.
+        assert!(may_read_while_recording(false, false));
+        assert!(may_read_while_recording(false, true));
+    }
+
+    /// End to end: a record only the mounted pack can answer is answered while recording, and lands in the pack being
+    /// recorded. `OK_BASE_LIBRARY` is needed because the read path asks the library first.
+    #[test]
+    #[ignore = "needs OK_BASE_LIBRARY (the shared base library) to activate a store"]
+    fn a_pack_only_record_is_served_and_recorded() {
+        let Some(lib) = configured_library() else { return };
+        if !lib.is_dir() { return }
+        if activate(&lib, Mode::Replay).is_err() { return }
+        let store = active().expect("store");
+        let bytes = b"a model nothing else holds".to_vec();
+        let (id, args) = (content_id(&bytes), bincode::serialize(&()).unwrap());
+        let raw = bincode::serialize(&7u32).unwrap();
+        let old = Arc::new(Store::in_memory([((id, "answered_by_the_pack".to_owned(), args.clone()),
+            crate::unity::SourceBytes::from(raw.clone()))]));
+        let scope = Arc::new(PackScope { overlay: crate::gamefs::replay_overlay_of(Default::default()),
+            store: Some(old), identity: String::new(), mods_identity: String::new(),
+            fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree: None, strict: None });
+        let _guard = enter_pack_scope(Some(scope));
+        let recorder = Arc::new(Store::recording_in_memory());
+        *store.pack.write().unwrap() = Some(recorder.clone());
+        let got: Option<u32> = memo_bytes_visit(&bytes, "answered_by_the_pack", &(), |raw| bincode::deserialize(raw).ok());
+        *store.pack.write().unwrap() = None;
+        assert_eq!(got, Some(7), "the mounted pack is the only source and must answer");
+        assert_eq!(recorder.get_own(&id, "answered_by_the_pack", &args), Some(raw),
+            "what the mounted pack answered has to reach the pack being recorded, or the trimmed card loses it");
+    }
 }
 
 /// Memo for raw bundle/serialized bytes consumers (free functions).
