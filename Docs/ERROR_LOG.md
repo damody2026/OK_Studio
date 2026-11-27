@@ -8215,3 +8215,8 @@ Unreal 兩個目標都重編連結成功。
 ### 第五條，而且重現條件和前四條不同（2026-11-28）
 - `mods::migration_tests::strip_all_inventory_cache_invalidates_on_changes_and_root`（`panicked at src\mods.rs:224:48: assertion failed: !super::strip_all_guids(&root).contains("another")`，log `F:\OpenKoikatsu\Saved\Logs\test-dummy.log`）。形狀一樣：`remove_file(&second)` 之後還回著含 `another` 的舊快照。這條走 `mods_migration_cache.rs:22` 的 `Watch::for_directory`。
 - **這條單跑 25 次是綠的（E 量過），要完整並行全跑才中**；前四條反過來，`cargo test --release --lib sqlcache` 單跑就會中。所以「單跑 N 次綠」不能用來排除這一族，要排除得是「完整全跑 N 輪都沒中」。
+
+### 結論（E 查出來的，2026-11-28）：不是漏掉變更，是通知送達延遲
+- E 用 500 次寫入做 probe：`immediate=495 late=5 lost=0 worst=2.14ms`。**`lost=0`** —— 沒有「裝了 mod、開卡還是舊的」這種正確性問題；是那幾條斷言要求零送達延遲，而 `ReadDirectoryChangesW` 的通知偶爾晚個 2 ms 才到。
+- 所以上面我寫的「漏一拍的窗口」是**推測錯了**：窗口存在，但變更不會丟，只會晚到。修法在測試側（`catalog_watch::settle` 的 barrier）加一條保留的契約測試，產品碼不動。
+- 對別組的意思：E 提交之後這族就不該再紅。**再看到就是新問題，不要再當「本來就紅」放過去。**

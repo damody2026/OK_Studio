@@ -3793,6 +3793,53 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             let summary = crate::portable::hairdeck::put_into_card(&card, (cards != "-").then(|| Path::new(cards)), &opts, &out)?;
             println!("OKHAIRPUT {summary} -> {}", out.display());
         }
+        "outfits-check" => {
+            // outfits-check <card>...: open EVERY saved outfit of each card, one after another, as the reader does
+            // when the player clicks through her coordinates. `strict-check` only asks whether the card's answers
+            // cover its outfits and `hair-check` opens outfit 0 alone, so neither says whether outfit 5 really draws
+            // -- and neither reads a model, so `OK_PACK_USED` stays empty under them. This is also how the used set
+            // of a whole card's pack is totalled over all her outfits (Docs/OK_BREEDING.md, the pack-trimming
+            // measurement): run it with `OK_PACK_USED=<file>` and `sort -u` the file.
+            let mut failed = 0;
+            for name in &args[1..] {
+                let card = PathBuf::from(name);
+                let bytes = match std::fs::read(&card) { Ok(b) => b, Err(e) => { failed += 1; println!("OKOUTFITS fail\t{}\t{e}", card.display()); continue } };
+                let count = match crate::card::parse_card_bytes_mode(&bytes, 0, false) {
+                    Ok(info) => info.coordinate_count,
+                    Err(e) => { failed += 1; println!("OKOUTFITS fail\t{}\tcard not read: {e}", card.display()); continue }
+                };
+                let mut parts = Vec::new();
+                let mut bad = Vec::new();
+                for outfit in 0..count {
+                    // An OK card opens from the library alone; an original card from the game and its zipmods (as hair-check).
+                    let opened = (|| -> Result<crate::session::OkSession, String> {
+                        match open_original_card(game, &card, outfit as i32) {
+                            Some(r) => r,
+                            None => crate::session::open(&configured_library().ok_or("OK base library not configured")?, Some(&card), outfit as i32),
+                        }
+                    })();
+                    match opened {
+                        // A visible part, not just "no error": an outfit that opens with nothing drawn is a failure
+                        // the player sees as an invisible character.
+                        Ok(s) => {
+                            let visible = s.parts.iter().filter(|p| p.render_visible).count();
+                            parts.push(visible);
+                            if visible == 0 { bad.push(format!("outfit {outfit}: opened with no visible part")); }
+                        }
+                        Err(e) => { parts.push(0); bad.push(format!("outfit {outfit}: {e}")); }
+                    }
+                }
+                if bad.is_empty() {
+                    println!("OKOUTFITS ok\t{}\toutfits={count}\tvisible parts={}", card.display(),
+                        parts.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(","));
+                } else {
+                    failed += 1;
+                    println!("OKOUTFITS fail\t{}\toutfits={count}\t{}", card.display(), bad.join("; "));
+                }
+            }
+            println!("OKOUTFITSALL cards={} failed={failed}", args.len() - 1);
+            if failed > 0 { std::process::exit(1); }
+        }
         "hair-check" => {
             // hair-check <card>...: open each card as the reader does (her own HairDeck hair, `okHk`, put on) and
             // require a visible hair part a cooked game can draw. A bred child whose hair the package dropped looked
