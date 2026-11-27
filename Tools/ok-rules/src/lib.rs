@@ -62,6 +62,8 @@ use std::sync::RwLock;
 use tuning::Tuning;
 
 pub const ABI_VERSION: u32 = 1;
+/// `git describe` of the checkout the DLL was built from plus a hash of the crate's sources (build.rs).
+pub const BUILD: &str = env!("OK_RULES_BUILD");
 
 thread_local! {
     static LAST_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -172,7 +174,7 @@ impl Rules {
         }
         let tuning = self.tuning.read().map_err(|_| "tuning_lock_poisoned")?;
         let answer = match kind.as_str() {
-            "status" => json!({"abi": ABI_VERSION, "version": env!("CARGO_PKG_VERSION"), "tuning": tuning.sources()}),
+            "status" => json!({"abi": ABI_VERSION, "version": env!("CARGO_PKG_VERSION"), "build": BUILD, "tuning_hash": tuning.content_hash(), "tuning": tuning.sources()}),
             "debug_panic" => panic!("debug_panic requested"),
             "talk_load" => {
                 let data = talk::load(&request)?;

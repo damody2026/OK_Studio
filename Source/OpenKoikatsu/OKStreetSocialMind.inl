@@ -23,7 +23,7 @@ void AOKStreetSocialScene::StartCalendarAndMind(){
  // The game rules (ok_rules.dll) are required: without them the error is shown and the game quits.
  {S.Rules=MakeUnique<FOKStreetRules>();FString Error;
   if(S.Rules->Open(Error)){OKStreetSetActiveRules(S.Rules.Get());OKRulesSyncDefaults(S);
-   UE_LOG(LogTemp,Display,TEXT("StreetSocial rules: %s (tuning %s)"),*S.Rules->DllPath(),*FOKStreetRules::TuningDir());}
+   UE_LOG(LogTemp,Display,TEXT("StreetSocial rules: %s (tuning %s; %s)"),*S.Rules->DllPath(),*FOKStreetRules::TuningDir(),*S.Rules->Stamp());}
   else{S.Rules.Reset();OKStreetRulesFatal(Error);return;}}
  LoadCatalog();
  OKStreetRepairSavedJobs(S); // jobs taken out of the catalogue since the save was written

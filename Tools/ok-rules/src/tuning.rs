@@ -54,6 +54,30 @@ pub struct Tuning {
     /// The words of every language (locale.rs).
     pub texts: crate::locale::Texts,
     sources: Vec<(&'static str, String)>,
+    /// A hash of the tuning as read (`content_hash`); the game logs it with the DLL's build stamp.
+    hash: String,
+}
+
+/// FNV-1a over every file the tuning was read from (in `sources` order, CR dropped so CRLF and LF checkouts agree);
+/// a built-in table counts by its name (its text is part of the build, which the build stamp covers).
+fn content_hash(sources: &[(&'static str, String)]) -> String {
+    let mut hash = 0xcbf29ce484222325u64;
+    let mut feed = |bytes: &[u8]| {
+        for b in bytes.iter().filter(|b| **b != b'\r') {
+            hash ^= *b as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+    };
+    for (name, source) in sources {
+        feed(name.as_bytes());
+        for part in source.split(';') {
+            match std::fs::read(part) {
+                Ok(bytes) if Path::new(part).is_file() => feed(&bytes),
+                _ => feed(part.as_bytes()),
+            }
+        }
+    }
+    format!("{hash:016x}")
 }
 
 impl Tuning {
@@ -122,7 +146,8 @@ impl Tuning {
             }
             bonds_by_lang.insert(lang.to_string(), b);
         }
-        Ok(Tuning { bonds, needs, places, acts, activities, events, motions, anchors, activities_by_lang, property, catalog, regions, properties, catalogs, places_by_lang, property_jsons, acts_by_lang, bonds_by_lang, texts, sources })
+        let hash = content_hash(&sources);
+        Ok(Tuning { bonds, needs, places, acts, activities, events, motions, anchors, activities_by_lang, property, catalog, regions, properties, catalogs, places_by_lang, property_jsons, acts_by_lang, bonds_by_lang, texts, sources, hash })
     }
 
     /// The catalog / property market in a region's money (the request's region: locale::region).
@@ -164,6 +189,10 @@ impl Tuning {
 
     pub fn sources(&self) -> Value {
         Value::Object(self.sources.iter().map(|(k, v)| (k.to_string(), json!(v))).collect())
+    }
+
+    pub fn content_hash(&self) -> &str {
+        &self.hash
     }
 }
 
@@ -320,4 +349,25 @@ fn load_data(dir: Option<&Path>, name: &'static str, builtin: &str, sources: &mu
     }
     sources.push((name, format!("builtin:{name}")));
     serde_json::from_str(builtin).map_err(|e| format!("built-in {name}: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn content_hash_follows_the_files_not_their_line_endings() {
+        let dir = std::env::temp_dir().join(format!("ok-rules-hash-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("acts.toml");
+        let source = |text: &[u8]| {
+            std::fs::write(&file, text).unwrap();
+            content_hash(&[("acts", file.display().to_string())])
+        };
+        let lf = source(b"a = 1\nb = 2\n");
+        assert_eq!(lf, source(b"a = 1\r\nb = 2\r\n"));
+        assert_ne!(lf, source(b"a = 1\nb = 3\n"));
+        assert_ne!(content_hash(&[("acts", "builtin:acts.toml".into())]), lf);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -13,6 +13,8 @@ public:
  void Close();
  bool IsOpen() const { return Handle != nullptr; }
  const FString& DllPath() const { return LoadedFrom; }
+ // "build <git describe> src <hash>, tuning <hash>" from the open DLL's status rule, for the log (A/B runs).
+ FString Stamp();
  // Bumped on every open and reload: callers caching values from the rules re-read them when it changes.
  int32 Generation() const { return Gen; }
  // Request {"kind": ...}; null on failure (Error says why). Any thread (the DLL is thread-safe; Reload and Close wait
