@@ -8161,3 +8161,18 @@ prefab 状态节点**，网格本身就不一样。
      路徑本來就不碰那些資源。兩輪都要：有原作時真的跑起來（看到測試自己的檢查過），沒有時才跳過。
      **全綠不等於全過，可能是全跳過。**
 - **修正**：`KKTestPaths.h` 的 `GameRoot()` 改走 GConfig 的 hierarchy 名稱，只留 `DirectoryExists` 那一道。
+
+## 2026-11-27（e-testpaths）整合時同一個 match 兩邊都保留，後一支變死碼
+
+- **錯在哪**：11-26 三樹整合（`65551a150`／`60aa6208a`）在
+  [`Tools/ok-extract/src/appearance/properties/plugins.rs`](../Tools/ok-extract/src/appearance/properties/plugins.rs)
+  的 `visit_with` 裡，把兩邊的 `Value::Map` 與 `Value::Array` 分支**都留了下來**。Rust 走第一個對上的分支，所以舊的那兩支
+  （呼叫 `visit()`，把整數範圍 `int_spec` 丟掉）贏了，新的那兩支（把 `int_spec`／`int` 往下傳）整個成為死碼。
+- **後果**：`Value::Integer` 那支要有範圍才會產生列，而範圍永遠傳不到，所以 Accessory States 的
+  `_binding`／`_state`／`_shoetype` 三個整數欄位在人物卡的詳細編輯裡**一個都沒出現**，
+  `appearance::properties::plugins` 那條測試從整合當天起一直紅著。這和 F 組修掉的 `7ffca7ede` 是同一個形狀。
+- **一般教訓**：**整合時同一個 `match` 兩邊都保留 = 後一支變死碼**。`cargo` 本來就會報 `unreachable_pattern`，
+  但這個 crate 編譯時有一百多條既有 warning，一條新的埋在裡面看不見。**整合完要跑一次全測當閘**
+  （`cargo test --release --lib` 兩套 feature 都跑），別只看編得過。
+- **修正**：刪掉那兩支舊分支，保留會把整數範圍往下傳的那兩支；`cargo test --release --lib` 從 557 passed / 1 failed
+  變成 **558 passed / 0 failed**，`plugins.rs` 也不再有 `unreachable_pattern`。
