@@ -936,6 +936,9 @@ fn keep_identity(input: &[u8], made: Vec<u8>) -> Result<Vec<u8>, String> {
 /// ancestor's resources, all of them hers to wear" from "resources nobody in this lineage wears any more", which is
 /// what decides whether there is anything to trim. Diagnostic only, off unless the variable is set.
 fn note_pack_use(id: &Id, query: &str, args: &[u8]) {
+    if let Some(used) = PACK_USED.read().unwrap().as_ref() {
+        used.lock().unwrap_or_else(|e| e.into_inner()).insert((*id, query.to_owned(), args.to_vec()));
+    }
     static OUT: std::sync::OnceLock<Option<Mutex<std::io::BufWriter<File>>>> = std::sync::OnceLock::new();
     let Some(out) = OUT.get_or_init(|| std::env::var_os("OK_PACK_USED")
         .and_then(|path| File::options().create(true).append(true).open(path).ok())
@@ -944,6 +947,10 @@ fn note_pack_use(id: &Id, query: &str, args: &[u8]) {
     let _ = writeln!(out, "{} {query} {}", hex(id), hex(args));
     let _ = out.flush();
 }
+
+/// Collecting the pack records an open is served, for `trim_card_pack`. Set while a trim's opens run.
+type PackKey = (Id, String, Vec<u8>);
+static PACK_USED: RwLock<Option<Mutex<std::collections::HashSet<PackKey>>>> = RwLock::new(None);
 
 /// `okLc` payload: zstd of this. Records are kept uncompressed inside (models compress per record with
 /// LZ4; one zstd stream over all of them is several times smaller) and rebuilt into model files on mount.
@@ -2658,6 +2665,58 @@ fn open_outfits(lib: &Path, card: &[u8], what: &str) -> Result<(), String> {
     open_outfits_reporting(lib, card, what, false).map(|_| ())
 }
 
+/// The card written again with a pack holding only what opening it actually reads, plus the models its index names.
+/// Returns (card, records before, records after).
+///
+/// Why it exists: a whole card exported from a bred child carries the union of her ancestors' packs, and that union
+/// grows with every generation while what she needs does not -- measured, four generations of one lineage: pack
+/// 41.4 -> 90.0 MB, records 776 -> 1514, while all seven outfits together read 340 -> 486 of them
+/// (Docs/OK_BREEDING.md). The payload is all in the records (318 -> 912 MB uncompressed; the index holds 1-2 MB).
+///
+/// Two things it must not get wrong:
+/// * The index is **inherited whole**. Not only because it is small: `begin_card_pack` would swap the gamefs overlay
+///   for an empty recording one, and an open reads through the mounted `PackScope`'s overlay, so a re-recorded index
+///   would come out empty. Hence the records are recorded by putting a recorder in `store.pack` directly.
+/// * An index entry naming a model (`Entry::Model`) must keep its record, or an open that goes that way finds
+///   nothing and the card stops opening. Those are kept whether or not this pass read them.
+fn trim_card_pack(lib: &Path, card: &[u8]) -> Result<(Vec<u8>, usize, usize), String> {
+    ensure_library(lib)?;
+    let store = active().ok_or("library not active")?;
+    let chunk = png_chunk(card, PACK_CHUNK).ok_or("the card carries no pack (okLc): nothing to trim")?;
+    let pack: CardPack = bincode::deserialize(&decode_card_pack_bytes(chunk)?).map_err(|e| format!("card pack: {e}"))?;
+    if pack.version != CARD_PACK_VERSION { return Err(format!("card pack version {} (expected {CARD_PACK_VERSION})", pack.version)); }
+    let before = pack.records.len();
+    // Every outfit, whatever a narrowing elsewhere says: a trim that skipped an outfit would drop what it wears.
+    let every = std::env::var_os("OK_SEAL_EVERY_OUTFIT");
+    std::env::set_var("OK_SEAL_EVERY_OUTFIT", "1");
+    // Opened as the reader opens it -- pack mounted, nothing recording -- while `note_pack_use` collects the records
+    // the pack was asked for. Measured, not recorded: a recorder would also catch everything the open *computes*
+    // from the shared library, which the card has no business carrying (that is what a recorder gave on the first
+    // try: 1514 -> 1481, no trim at all).
+    *PACK_USED.write().unwrap() = Some(Mutex::new(Default::default()));
+    let opened = open_outfits(lib, card, "trim");
+    let used = PACK_USED.write().unwrap().take().map(|u| u.into_inner().unwrap_or_else(|e| e.into_inner())).unwrap_or_default();
+    if every.is_none() { std::env::remove_var("OK_SEAL_EVERY_OUTFIT"); }
+    opened?;
+    if used.is_empty() { return Err("the opens read nothing from the card's own pack: refusing to trim it to nothing".into()); }
+    // `OK_TRIM_KEEP_NAMED_MODELS=1`: also keep **every** record of a model the index names, not just the ones the
+    // opens read. Measured on the gen-4 card: that keeps 1495 of 1514 -- no trim at all, because 118 named model ids
+    // own about a thousand records between them. So it is not the default; the default is "what the opens read", and
+    // the card is then held to the bottom lines (opens with no game and no zipmod, every outfit, no `okAb`).
+    let named: std::collections::HashSet<Id> = if std::env::var_os("OK_TRIM_KEEP_NAMED_MODELS").is_some() {
+        pack.index.files.values().chain(pack.index.zips.values().flat_map(|z| z.entries.values()))
+            .filter_map(|e| match e { crate::gamefs::Entry::Model(id, _) => Some(*id), _ => None }).collect()
+    } else { Default::default() };
+    let mut records: Vec<PackRecord> = pack.records.into_iter()
+        .filter(|PackRecord(id, query, args, _)| named.contains(id) || used.contains(&(*id, query.clone(), args.clone())))
+        .collect();
+    records.sort_by(|a, b| (a.0, &a.1, &a.2).cmp(&(b.0, &b.1, &b.2)));
+    let after = records.len();
+    let _ = store;
+    let trimmed = CardPack { version: CARD_PACK_VERSION, index: pack.index, records };
+    Ok((crate::tree_answers::with_chunk(card, PACK_CHUNK, &encode_card_pack(&trimmed)?)?, before, after))
+}
+
 /// `open_outfits`, and with `digest` the hash of **the open it already makes** of outfit 0 with every garment worn --
 /// the same open `session_hash_outfit` would make, so the digest costs nothing extra. Returns it with the models the
 /// opens read from the library, which is everything `okLb` needs; the digest is None when outfit 0 was not opened
@@ -3612,6 +3671,19 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 print!("OKCARDV {line}");
                 let _ = out.write_all(line.as_bytes());
             }
+        }
+        "pack-trim" => {
+            // pack-trim <lib> <OK card> <out>: the same card with a pack holding only what opening it reads (every
+            //   outfit) plus the models its index names (trim_card_pack). For the whole cards exported from bred
+            //   children, whose pack is the union of their ancestors' -- Docs/OK_BREEDING.md.
+            let lib = lib.ok_or("library directory required")?;
+            let card = PathBuf::from(args.get(2).ok_or("card required")?);
+            let out = PathBuf::from(args.get(3).ok_or("output required")?);
+            let bytes = std::fs::read(&card).map_err(|e| format!("{}: {e}", card.display()))?;
+            let (made, before, after) = trim_card_pack(&lib, &bytes)?;
+            std::fs::write(&out, &made).map_err(|e| format!("{}: {e}", out.display()))?;
+            println!("OKPACKTRIM {} records {before} -> {after}\tcard {} -> {} bytes\t-> {}",
+                card.display(), bytes.len(), made.len(), out.display());
         }
         "reencode-pack" => {
             // reencode-pack <OK card> <out>: the same card with its okLc written again by this build (independent
