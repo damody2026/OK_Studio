@@ -54,6 +54,10 @@ namespace OKReaderUi
 		// with the slot. The package asks for 54 and no caption at all (design/tokens.json control.grid); the reader
 		// keeps the caption, because two mod thumbnails of the same hairstyle are told apart by their names.
 		FVector2D PickTile = FVector2D(112, 150);
+		// One card of the card wall (人物卡總欄), picture over name. Same contract as PickTile: the set's
+		// Controls/CardTile.dui has to be drawn to this size. The package's wall is six across a whole screen
+		// (design/tokens.json control.card); this one lives in the left panel, so a set picks what fills its column.
+		FVector2D CardTile = FVector2D(156, 252);
 		// The frame round the tile the card has on. Transparent (the default) leaves the mark to the ▶ in front of the
 		// caption, which is what the dark set has always shown; a set that would rather point at the tile itself puts
 		// this 2px frame round it (design/tokens.json control.grid.selectedBorder) and keeps the ▶ as well.

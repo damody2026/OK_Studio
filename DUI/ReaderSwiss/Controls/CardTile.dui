@@ -7,14 +7,15 @@ use "SwissPreset.dui" as ui
 style CjkLabel : ui.Label { Font = @ui.FontRegular }
 
 Widget Root {
-    AnchorData.SizeDelta = (156, 252)
+    AnchorData.SizeDelta = (174, 274)
     + Overlay { }
     RectBlock Face : ui.Card {
         @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
     }
-    // A card is 252 x 352: 144 x 201 keeps its shape, with the name under it.
+    // A card is 252 x 352: 162 x 227 keeps its shape, with the name under it. 174 wide fills the parameters column two
+    // across; the size here and OKReaderUi::FStyle::CardTile have to agree (the picture does not shrink with the slot).
     Image Picture {
-        @slot { HorizontalAlignment = Center  VerticalAlignment = Top  Padding = (6, 6, 6, 0)  MinDesiredSize = (144, 201)  MaxDesiredSize = (144, 201) }
+        @slot { HorizontalAlignment = Center  VerticalAlignment = Top  Padding = (6, 6, 6, 0)  MinDesiredSize = (162, 227)  MaxDesiredSize = (162, 227) }
     }
     // Over the picture and see-through (hovered or pressed only tints): the whole tile takes the click.
     // 5 = left and right (one bit per EDreamUIMouseButtonType): a left click selects the card, a right click loads it
@@ -26,8 +27,8 @@ Widget Root {
         // with the default DownAndUp the right button had already been released by the time the handler ran, so
         // a right click selected the card like a left one and never loaded it.
         ClickMethod = MouseDown
-        Style.Height = 252
-        Style.ContentPadding = (6, 212, 6, 4)
+        Style.Height = 274
+        Style.ContentPadding = (6, 236, 6, 4)
         Style.Hovered = #FFFFFF1F
         Style.Pressed = #00000040
         Style.Focused = #FFFFFF0A

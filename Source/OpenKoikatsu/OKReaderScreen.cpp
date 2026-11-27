@@ -184,6 +184,24 @@ void UOKDreamControl::SetOpen(bool bNewOpen)
 	if(auto* T=TextOf(Arrow))T->SetText(FText::FromString(bOpen?TEXT("▼"):TEXT("▶")));
 }
 
+// The frame round a tile that is the one in use -- the item the card has on, the card the wall has selected -- where
+// the set asks for one (OKReaderUi::FStyle::SelectedFrame): 2px of its ink, and the tile's own hairline back when it
+// is not the one (kept from the first call, so the .dui stays the one place that says what a quiet tile looks like).
+// A set that leaves the colour transparent draws nothing here and keeps the mark in front of the caption alone.
+//
+// Face is a UDreamWidget, as every node field is: the element itself is its GetVisual() (declared as a
+// UDreamRectBlock it is always null -- that compiles and draws nothing).
+void UOKDreamControl::ShowChosen(bool bChosen)
+{
+	const FColor Frame=OKReaderUi::Active().Style.SelectedFrame;if(Frame.A==0||!Face)return;
+	UDreamRectBlock* Rect=Cast<UDreamRectBlock>(Face->GetVisual());if(!Rect)return;
+	if(!QuietFrame.IsSet())QuietFrame=TPair<float,FColor>(Rect->GetBorderWidth(),Rect->GetBorderColor());
+	if(ShownChosen==(bChosen?1:0))return;
+	ShownChosen=bChosen?1:0;
+	Rect->SetBorderWidth(bChosen?2.f:QuietFrame->Key);
+	Rect->SetBorderColor(bChosen?Frame:QuietFrame->Value);
+}
+
 void UOKDreamControl::Sync()
 {
 	UWidget* S=Source.Get();
@@ -233,20 +251,7 @@ void UOKDreamControl::Sync()
 	{
 		SetText((A->bChosen?TEXT("▶ "):TEXT(""))+TextIn(A->Caption));
 		if(Button)Button->SetIsEnabled(A->GetIsEnabled());
-		// The frame round the tile the card has on, where the set asks for one: 2px of its ink, and the tile's own
-		// hairline back when it is not the one (kept from the first Sync, so the .dui stays the one place that says
-		// what a quiet tile looks like).
-		if(const FColor Frame=OKReaderUi::Active().Style.SelectedFrame;Frame.A>0&&Face)
-		if(UDreamRectBlock* Rect=Cast<UDreamRectBlock>(Face->GetVisual()))
-		{
-			if(!QuietFrame.IsSet())QuietFrame=TPair<float,FColor>(Rect->GetBorderWidth(),Rect->GetBorderColor());
-			if(ShownChosen!=(A->bChosen?1:0))
-			{
-				ShownChosen=A->bChosen?1:0;
-				Rect->SetBorderWidth(A->bChosen?2.f:QuietFrame->Key);
-				Rect->SetBorderColor(A->bChosen?Frame:QuietFrame->Value);
-			}
-		}
+		ShowChosen(A->bChosen);
 		UTexture* Texture=A->Thumbnail&&OKReaderPicturesShown()?Cast<UTexture>(A->Thumbnail->GetBrush().GetResourceObject()):nullptr;
 		if(Picture&&Texture!=ShownTexture.Get())
 		{
@@ -1902,6 +1907,9 @@ void UOKReaderScreen::MarkCurrentCard()
 		const bool bCurrent=CardEntries.IsValidIndex(I)&&CardEntries[I]==Current;
 		B->FixedText=(bCurrent?TEXT("▶ "):TEXT(""))+FString(bBad?TEXT("開不了："):TEXT(""))+CardTexts[I];B->SetText(B->FixedText);
 		B->SetRenderOpacity(bCurrent||bBad?1.f:.72f);
+		// The same mark the picture picker's tiles carry: on paper, 72% of one colour thumbnail beside 100% of
+		// another is not a mark anyone reads.
+		B->ShowChosen(bCurrent);
 	}
 }
 
@@ -2664,7 +2672,7 @@ void UOKReaderScreen::FillCardGrid()
 				if(bRight&&G->SelectedIndex==I)G->OnLoad3D();
 			};
 			B->FixedText=Texts[K];B->SetText(Texts[K]);
-			if(UDreamPanelSlot* Slot=B->GetPanelSlot()){Slot->SetHorizontalAlignment(EDreamPanelHorizontalAlignment::Left);Slot->SetMinDesiredSize(FVector2D(156,252));Slot->SetMaxDesiredSize(FVector2D(156,252));}
+			if(UDreamPanelSlot* Slot=B->GetPanelSlot()){const FVector2D Tile=OKReaderUi::Active().Style.CardTile;Slot->SetHorizontalAlignment(EDreamPanelHorizontalAlignment::Left);Slot->SetMinDesiredSize(Tile);Slot->SetMaxDesiredSize(Tile);}
 			if(B->Picture)B->Picture->SetShown(false);
 		}
 		CardButtons.Add(B);CardTexts.Add(Texts[K]);CardEntries.Add(Indices[K]);CardPaths.Add(Paths[K]);CardThumbs.Add(nullptr);CardThumbLoading.Add(false);

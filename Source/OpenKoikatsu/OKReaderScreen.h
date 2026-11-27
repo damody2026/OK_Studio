@@ -60,6 +60,8 @@ public:
 	// A tile's own plate, behind its picture: a set may frame it to mark the item the card has on
 	// (OKReaderUi::FStyle::SelectedFrame).
 	UPROPERTY() TObjectPtr<UDreamWidget> Face;
+	// Draw this tile as the one in use (OKReaderUi::FStyle::SelectedFrame); nothing where the set asks for nothing.
+	void ShowChosen(bool bChosen);
 
 	// The UMG control this one shows (null for a control of the screen's own).
 	TWeakObjectPtr<UWidget> Source;
