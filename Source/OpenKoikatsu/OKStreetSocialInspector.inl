@@ -64,7 +64,32 @@ FString AOKStreetSocialScene::TestCommand(const TArray<FString>& Args){
   const double Before=S.NextAutoSave;const bool Pending=S.RelationshipPending;SaveToSlot(TEXT("auto"),true);
   return FString::Printf(TEXT("autosave: %s (relationship pending=%d, her line playing=%d)"),S.NextAutoSave!=Before?TEXT("saved"):TEXT("waited"),Pending?1:0,S.Node!=INDEX_NONE?1:0);
  }
- return TEXT("ok.Street.Test touch [region] | autosave");
+ // confess [accept|refuse]: her personality's scripted confession lines through the real playback, nothing committed.
+ if(What==TEXT("confess")){
+  const int32 Girl=S.Target;if(!S.Manifest.Characters.IsValidIndex(Girl)||S.Node!=INDEX_NONE||S.RelationshipPending)return TEXT("confess: talk with her first, while nothing is playing");
+  const int32 Personality=S.Manifest.Characters[Girl].PersonalityId;const auto* D=S.RelationshipDialogues.FindByPredicate([&](const FOKStreetRelationshipDialogue& X){return X.Personality==Personality;});
+  if(!D)return FString::Printf(TEXT("confess: no lines for personality %d"),Personality);
+  const bool Refuse=Args.Num()>1&&Args[1].ToLower()==TEXT("refuse");
+  S.PendingEffect={};S.RelationshipPending=true;S.RelationshipDryRun=true;S.RelationshipEventName=TEXT("confession");S.BranchLine=false;S.RelationshipVoiceRequired=true;S.RelationshipVoiceCompleted=false;S.RelationshipVoices=0;
+  S.PlayerLine.Reset();S.RelationshipSilentUntil=0;S.RelationshipSequence=Refuse?D->Refuse:D->Accept;S.RelationshipPart=0;const int32 Parts=S.RelationshipSequence.Num();AdvanceRelationshipDialogue();
+  return FString::Printf(TEXT("confess: actor=%d personality=%d %s parts=%d (dry run)"),Girl,Personality,Refuse?TEXT("refuse"):TEXT("accept"),Parts);
+ }
+ // offer: tell her a topic whose original lines have two of his in a row (R16-7), through UseCollectedTopic.
+ if(What==TEXT("offer")){
+  const int32 Girl=S.Target;if(!S.Manifest.Characters.IsValidIndex(Girl))return TEXT("offer: talk with her first");
+  const auto* Profile=S.CollectedTopics.Profile(S.Manifest.Characters[Girl].PersonalityId);if(!Profile)return TEXT("offer: no topic profile");
+  // offer jp: one with a line of his that has only Japanese (R16-8) instead
+  const bool JpOnly=Args.Num()>1&&Args[1].ToLower()==TEXT("jp");
+  auto Runs=[JpOnly](const TArray<FOKStreetTopicPart>& Seq){
+   if(JpOnly){for(const auto& P:Seq)if(!P.MaleJp.IsEmpty()&&P.MaleText==P.MaleJp)return true;return false;}
+   for(int32 I=0;I+1<Seq.Num();++I)if(Seq[I].Node==INDEX_NONE&&!Seq[I].MaleText.IsEmpty()&&!Seq[I+1].MaleText.IsEmpty())return true;return false;};
+  int32 Best=INDEX_NONE,BestRuns=0,BestTotal=0;
+  for(const auto& O:Profile->Offers){int32 N=0;for(const auto& Seq:O.Value)if(Runs(Seq))++N;if(N&&(Best==INDEX_NONE||N*BestTotal>BestRuns*O.Value.Num())){Best=O.Key;BestRuns=N;BestTotal=O.Value.Num();}}
+  if(Best==INDEX_NONE)return FString::Printf(TEXT("offer: personality %d has no topic with two of his lines in a row"),S.Manifest.Characters[Girl].PersonalityId);
+  S.Store.TopicStock.FindOrAdd(Best)+=1;UseCollectedTopic(Best);
+  return FString::Printf(TEXT("offer: topic %d (%d of %d choices have his two lines) active=%d"),Best,BestRuns,BestTotal,S.CollectedActive?1:0);
+ }
+ return TEXT("ok.Street.Test touch [region] | autosave | confess [accept|refuse] | offer [jp]");
 }
 
 static void OKStreetTestCommand(const TArray<FString>& Args,UWorld* World){

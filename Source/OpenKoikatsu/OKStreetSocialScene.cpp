@@ -671,7 +671,7 @@ FString VoicePickDescription,VoicePickNotice,TtsVoiceInstruct;int32 VoicePickTar
  bool BranchLine=false,RelationshipPending=false;
  // A result he should read after the talk closed (her no and what it cost, R16-6): the "E to talk with her" hint goes
  // under it for a few seconds instead of replacing it at once.
- FString HeldResultLine;double HeldResultUntil=0;
+ FString HeldResultLine;double HeldResultUntil=0;bool RelationshipDryRun=false;
  bool RelationshipVoiceRequired=false,RelationshipVoiceCompleted=false;
  bool RecoveryChecked=false,RecoveryAttempted=false,ExpectedVoiceAdmissionFault=false;
  int32 ExpectedVoiceAdmissionFailures=0;
@@ -2491,7 +2491,7 @@ void AOKStreetSocialScene::RelationshipEvent(const FString& Event,bool bHerYes){
  if(!Preview.Resolved&&Event==TEXT("confession")&&bHerYes&&S.Target!=INDEX_NONE){S.TellHer.Add(OKT(TEXT("ui.scene.confession_not_yet_note")));S.ConfessionPending.Add(S.Target,OKStreetMindNow(S));}
  if(!Preview.Resolved){S.Message=Answer->GetStringField(TEXT("message"));RefreshUI();return;} // the rules say why, with the numbers
  S.RelationshipShy.Reset();Answer->TryGetStringField(TEXT("shy"),S.RelationshipShy);
- S.PendingEffect=Preview.Effect;S.RelationshipPending=true;S.RelationshipEventName=Event;S.BranchLine=false;S.RelationshipVoiceRequired=Preview.Playable;S.RelationshipVoiceCompleted=false;
+ S.PendingEffect=Preview.Effect;S.RelationshipPending=true;S.RelationshipDryRun=false;S.RelationshipEventName=Event;S.BranchLine=false;S.RelationshipVoiceRequired=Preview.Playable;S.RelationshipVoiceCompleted=false;
  UE_LOG(LogTemp,Display,TEXT("Street relationship preview: event=%s actor=%d chance=%d roll=%d refusal=%d reason=%s policy=%s shy=%s"),*Event,S.Target,Preview.ChancePercent,Preview.Roll,Preview.Refusal,*Preview.Reason,*Preview.Policy,*S.RelationshipShy);
  // Too shy to say yes to his face: it is settled now, she runs off, and her yes comes by phone a minute later.
  if(Event==TEXT("confession")&&S.RelationshipShy==TEXT("runs_away")){
@@ -2520,6 +2520,7 @@ void AOKStreetSocialScene::AdvanceRelationshipDialogue(){
  auto& S=*State;if(!S.RelationshipPending||S.Target==INDEX_NONE)return;
  if(S.RelationshipSequence.IsValidIndex(S.RelationshipPart)){
   const auto Part=S.RelationshipSequence[S.RelationshipPart++];
+  UE_LOG(LogTemp,Display,TEXT("Street relationship part %d/%d: him=\"%s\" shown=\"%s\" her=\"%s\""),S.RelationshipPart,S.RelationshipSequence.Num(),*Part.MaleText,*OKStreetMaleLine(Part.MaleText,Part.MaleJp),Part.Node==INDEX_NONE?TEXT(""):*Part.Line.TextZh);
   if(Part.Node==INDEX_NONE){SetSourcePlayerLine(OKStreetMaleLine(Part.MaleText,Part.MaleJp));S.Message.Reset();S.RelationshipSilentUntil=SceneTime()+2;RefreshUI();return;}
   if(!QueueNode(Part.Node,TEXT("relationship")))return;SetSourcePlayerLine(OKStreetMaleLine(Part.MaleText,Part.MaleJp));RefreshUI();return;
  }
@@ -2527,7 +2528,10 @@ void AOKStreetSocialScene::AdvanceRelationshipDialogue(){
 }
 
 void AOKStreetSocialScene::ApplyRelationship(){
- if(!State||!OKStreetRelationshipMayCommit(State->RelationshipPending,State->Target!=INDEX_NONE,State->Node!=INDEX_NONE,State->RelationshipVoiceRequired,State->RelationshipVoiceCompleted))return;auto& S=*State;auto Candidate=S.Store;const FString Transaction=FGuid::NewGuid().ToString(EGuidFormats::Digits);FString Error;
+ if(!State||!OKStreetRelationshipMayCommit(State->RelationshipPending,State->Target!=INDEX_NONE,State->Node!=INDEX_NONE,State->RelationshipVoiceRequired,State->RelationshipVoiceCompleted))return;auto& S=*State;
+ if(S.RelationshipDryRun){ // ok.Street.Test confess: her lines were played, nothing is committed
+  UE_LOG(LogTemp,Display,TEXT("Street relationship dry run finished: actor=%d parts=%d voices=%d"),S.Target,S.RelationshipSequence.Num(),S.RelationshipVoices);
+  S.RelationshipDryRun=false;S.RelationshipSequence.Reset();S.RelationshipSilentUntil=0;S.RelationshipPending=false;S.RelationshipVoiceRequired=false;S.RelationshipVoiceCompleted=false;S.PendingEffect={};RefreshUI();return;}auto Candidate=S.Store;const FString Transaction=FGuid::NewGuid().ToString(EGuidFormats::Digits);FString Error;
  const auto ViewBefore=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget);const FString StageBefore=ViewBefore.Stage;
  const auto Result=OKRulesTalkCommit(S,Candidate,OKStreetStableId(S.Manifest.Characters[S.Target]),Transaction,S.PendingEffect);
  if(!Result.Applied||!OKStreetAtomicSave(S.Manifest.SavePath,OKStreetWriteSave(Candidate),Error)){S.Errors.Add(TEXT("Relationship save failed: ")+Result.Reason+Error);S.Message=OKT(TEXT("ui.scene.relation_not_saved"))+Result.Reason+Error;RefreshUI();return;}
@@ -2592,6 +2596,7 @@ void AOKStreetSocialScene::AdvanceCollectedTopic(){
  auto& S=*State;if(!S.CollectedActive||S.Target==INDEX_NONE)return;
  if(S.TopicSequence.IsValidIndex(S.TopicPart)){
   const auto Part=S.TopicSequence[S.TopicPart++];
+  UE_LOG(LogTemp,Display,TEXT("Street topic part %d/%d: him=\"%s\" shown=\"%s\" her=\"%s\""),S.TopicPart,S.TopicSequence.Num(),*Part.MaleText,*OKStreetMaleLine(Part.MaleText,Part.MaleJp),Part.Node==INDEX_NONE?TEXT(""):*Part.Line.TextZh);
   if(Part.Node==INDEX_NONE){S.PlayerLine=OKStreetMaleLine(Part.MaleText,Part.MaleJp);S.SilentTopicUntil=SceneTime()+1.5;RefreshUI();return;}
   S.MaleLineOverride=OKStreetMaleLine(Part.MaleText,Part.MaleJp);
   if(!QueueNode(Part.Node,TEXT("collected"))){S.MaleLineOverride.Reset();return;}
