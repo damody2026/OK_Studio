@@ -1,3 +1,4 @@
+#include "Misc/ScopeExit.h"
 #include "OKCharacterController.h"
 #include "OKReaderMods.h"
 #include "OKStudioCharacterStyle.h"
@@ -145,6 +146,10 @@ void UOKCharacterController::OnSaveKks()
 	Card.Header.PreviewPng = PlainCardPng(Card.Header.PreviewPng);
 	Card.Header.PngEndOffset = Card.Header.PreviewPng.Num();
 
+	// Written on the game thread (tens of megabytes for an OK card): timed so the log says whether it crosses half a
+	// second, which is when it would have to move off the thread before a progress bar could be drawn at all.
+	const double WriteBegan = FPlatformTime::Seconds();
+	ON_SCOPE_EXIT{ UE_LOG(LogTemp, Verbose, TEXT("KKS card save (game thread): %.2fs"), FPlatformTime::Seconds() - WriteBegan); };
 	const FString Source = Entries[SelectedIndex].Path;
 	FString OutPath = UKKCardWorkspace::NewCardPath(FPaths::ConvertRelativePathToFull(Directory), Source);
 	OutPath = FPaths::GetPath(OutPath) / FPaths::GetBaseFilename(OutPath).Replace(TEXT("_edited"), TEXT("_kks")) + TEXT(".png");

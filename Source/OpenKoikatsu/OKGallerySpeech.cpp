@@ -49,6 +49,10 @@ void UOKCharacterController::OnSpeechVoiceSelected(FString,ESelectInfo::Type) {
     if(IsValid(PairedPlayback))StartPairBreath();
 }
 void UOKCharacterController::OnLoadSpeech() {
+    // The catalog is read on the game thread; timed so the log says whether it crosses half a second (the threshold
+    // at which the reader owes the person a progress bar -- Docs/READER_BUSY_PROGRESS.md).
+    const double LoadBegan=FPlatformTime::Seconds();
+    ON_SCOPE_EXIT{UE_LOG(LogTemp,Verbose,TEXT("General speech catalog load (game thread): %.2fs, %d lines"),FPlatformTime::Seconds()-LoadBegan,SpeechIds.Num());};
     bSpeechWasPlaying=false;SpeechIds.Reset();if(SpeechCombo)SpeechCombo->ClearOptions();
     if(!IsValid(PreviewActor)||!SpeechRootInput){
         if(SpeechStatus)SpeechStatus->SetText(FText::FromString(TEXT("請先載入3D角色")));return;

@@ -1,5 +1,6 @@
 #include "OKGalleryWidget.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Misc/ScopeExit.h"
 #include "OKBusyProgress.h"
 #include "OKReaderMods.h"
 #include "KKTextureLifetimeLog.h"
@@ -1181,6 +1182,10 @@ void UOKCharacterController::StartInstalledModIndex(const FString& Mods)
 void UOKCharacterController::ScanAndShow()
 {
 	if (bLoadInFlight) return;
+	// The card wall's scan: every PNG in the folder is probed (an OK card? an original card?) on the game thread, and
+	// it ends by selecting the first card. Timed, because a frozen game thread cannot draw a bar at all.
+	const double ScanBegan=FPlatformTime::Seconds();
+	ON_SCOPE_EXIT{UE_LOG(LogTemp,Verbose,TEXT("Card wall scan (game thread): %.2fs, %d cards"),FPlatformTime::Seconds()-ScanBegan,Entries.Num());};
 	// Which folder the wall lists at the first scan: a folder this launch names (OK_CARD_DIRECTORY: -CardDirectory, a
 	// card dropped on the launcher), else the user's own choice (人物卡總欄 › 選擇人物卡目錄), else where the launcher
 	// says to start when they have never chosen one (OK_CARD_DIRECTORY_DEFAULT) -- their choice outlives the default.
@@ -1206,13 +1211,42 @@ void UOKCharacterController::ScanAndShow()
 	if(PreviewImage)PreviewImage->SetBrush(FSlateBrush());
 	// Both sexes and shipped defaults use the same card import path.
 	// Preserve each full path: equal filenames can identify different cards.
+	const int32 Generation=++CardScanGeneration;
 	if (bIndependentCards)
 	{
 		// Probe PNG chunk headers without decompressing every embedded model.
 		// Visible rows fetch metadata asynchronously; the list never parses every model.
-		TArray<FString> Files;IFileManager::Get().FindFilesRecursive(Files,*Folder,TEXT("*.png"),true,false);Files.Sort();
-		// OK cards and original ones alike: each opens the way it needs when chosen (SelectIndex).
-		for(const FString& Path:Files)if(!OKIsHiddenCardPath(Path,Folder)&&(!UKKCardWorkspace::PortableSourcePath(Path).IsEmpty()||OKIsOriginalCharacterCard(Path))){FKKCardListEntry Entry;Entry.Path=Path;Entry.FileName=FPaths::GetCleanFilename(Path);Entries.Add(MoveTemp(Entry));}
+		// Each card is opened for that probe, so a folder of OK cards takes seconds (101 APNG cards: 7.6 s here,
+		// 2026-11-27): read on a worker thread, with the real fraction on the progress bar, or the window freezes
+		// with nothing on it (Docs/READER_BUSY_PROGRESS.md). The wall fills when the read lands.
+		bCardScanInFlight=true;
+		RefreshCardList();
+		TWeakObjectPtr<UOKCharacterController> Weak(this);
+		const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("整理人物卡清單"));
+		Async(EAsyncExecution::ThreadPool,[Weak,Folder,Generation,Busy]()
+		{
+			const double Began=FPlatformTime::Seconds();
+			TArray<FString> Files;IFileManager::Get().FindFilesRecursive(Files,*Folder,TEXT("*.png"),true,false);Files.Sort();
+			// OK cards and original ones alike: each opens the way it needs when chosen (SelectIndex).
+			TArray<FKKCardListEntry> Found;
+			for(int32 I=0;I<Files.Num();++I)
+			{
+				const FString& Path=Files[I];
+				if(!OKIsHiddenCardPath(Path,Folder)&&(!UKKCardWorkspace::PortableSourcePath(Path).IsEmpty()||OKIsOriginalCharacterCard(Path)))
+				{FKKCardListEntry Entry;Entry.Path=Path;Entry.FileName=FPaths::GetCleanFilename(Path);Found.Add(MoveTemp(Entry));}
+				if(I%4==3||I+1==Files.Num())Busy->Report(float(I+1)/float(FMath::Max(1,Files.Num())),FString::Printf(TEXT("看資料夾裡哪些是人物卡（%d/%d）"),I+1,Files.Num()));
+			}
+			UE_LOG(LogTemp,Display,TEXT("Card wall scan (worker): %d of %d files are cards, %.2fs"),Found.Num(),Files.Num(),FPlatformTime::Seconds()-Began);
+			AsyncTask(ENamedThreads::GameThread,[Weak,Found=MoveTemp(Found),Folder,Generation,Busy]()mutable
+			{
+				UOKCharacterController* Self=Weak.Get();if(!IsValid(Self))return;
+				if(Self->CardScanGeneration!=Generation)return;	// another folder was asked for while this one read
+				Self->bCardScanInFlight=false;
+				Self->Entries=MoveTemp(Found);
+				Self->FinishScan(Folder);
+			});
+		});
+		return;
 	}
 	else if (Root)
 	{
@@ -1234,14 +1268,23 @@ void UOKCharacterController::ScanAndShow()
 		}
 	}
 
+	FinishScan(Folder);
+}
+
+// The wall, once the cards are known: from the scan above, or from the worker that read a folder of OK cards.
+void UOKCharacterController::FinishScan(const FString& Folder)
+{
 	// The installed mods' GUID index is built on a worker: read on the game thread, the manifests of a real mods/
 	// folder (7,296 packages here) froze the reader for minutes with nothing on screen (the user, 2026-11-24).
-	if (!bIndependentCards && Root) StartInstalledModIndex(Root->Mods());
+	if (UKKGameRoot* Root = bIndependentCards ? nullptr : UKKGameRoot::Get()) StartInstalledModIndex(Root->Mods());
 	RefreshPartnerMales();
 	RefreshCardList();
 	if (Entries.Num() > 0)
 	{
+		// Selecting the first card reads it: timed apart from the scan, since it is the game thread's own share.
+		const double SelectBegan=FPlatformTime::Seconds();
 		SelectIndex(0);
+		UE_LOG(LogTemp,Verbose,TEXT("Card wall first card selected (game thread): %.2fs"),FPlatformTime::Seconds()-SelectBegan);
 	}
 	else if (InspectorText)
 	{
@@ -1636,6 +1679,11 @@ void UOKCharacterController::OnSave()
 		});
 		return;
 	}
+	// Everything from here to the background tail (轉成 OK 卡 / 保存服裝資源, each on the bar) runs on the game thread:
+	// the zipmods copied beside the card, the resource pack, and the card itself written out. Timed so the log says
+	// whether it crosses half a second, which is when it would need moving off the thread to be shown at all.
+	const double WriteBegan=FPlatformTime::Seconds();
+	ON_SCOPE_EXIT{UE_LOG(LogTemp,Verbose,TEXT("OK card save (game thread part): %.2fs"),FPlatformTime::Seconds()-WriteBegan);};
 	const FString OutPath = UKKCardWorkspace::NewCardPath(FPaths::ConvertRelativePathToFull(Directory), Entries.IsValidIndex(SelectedIndex) ? Entries[SelectedIndex].Path : TEXT("card.png"));
 	IFileManager::Get().MakeDirectory(*FPaths::GetPath(OutPath), true);
 	FString Err;

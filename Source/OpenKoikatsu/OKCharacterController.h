@@ -339,6 +339,12 @@ public:
 	FString AnimationOptionForSelection() const;
 	void ApplyStudioMotion(FName Row, const FString& Label);
 	void ScanAndShow();
+	/** The second half of ScanAndShow (the wall, the males, the first card), once the cards are known: a folder of OK
+	 *  cards is read on a worker thread, because every card is opened to see what it is. CardScanGeneration drops a
+	 *  read that lands after another folder was asked for; bCardScanInFlight is true while one is on the way. */
+	void FinishScan(const FString& Folder);
+	int32 CardScanGeneration = 0;
+	bool bCardScanInFlight = false;
 	void RefreshCardList();
  void TickCardListMetadata();
 	void SelectIndex(int32 Index);
