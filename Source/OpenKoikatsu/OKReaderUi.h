@@ -72,6 +72,10 @@ namespace OKReaderUi
 		// anchor or a text -- so nothing is laid out again and nothing waits for the animation: the next thing you
 		// press lands on the frame you press it, and a page that opens while the frames are slow opens at once.
 		bool bMotion = false;
+		// Space takes the two panels away so the whole window is the model, and brings them back; so does the pointer
+		// resting at either edge of the screen. The model is not moved or reframed -- the panels are drawn over the
+		// view, so hiding them only uncovers it (UOKReaderScreen::ShowPanels).
+		bool bSpaceHides = false;
 	};
 
 	struct FSet

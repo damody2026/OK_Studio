@@ -40,7 +40,7 @@ namespace OKReaderUi
 				// Its buttons are see-through, so dimming the others marks nothing: the entry you are on carries the
 				// red wash (design/tokens.json control.tabs activeColor, kept to a wash so the ink label stays readable
 				// -- the same reason its TabOn is a wash and not a fill).
-				Each.Style = FStyle{ 557.f, 557.f, 279.f, 76.f, -96.f, 127.f, FColor(218, 41, 28, 26), .4f, true, true, 2, FVector2D(84, 112), FVector2D(174, 274), FColor(0, 0, 0, 255), true, true };
+				Each.Style = FStyle{ 557.f, 557.f, 279.f, 76.f, -96.f, 127.f, FColor(218, 41, 28, 26), .4f, true, true, 2, FVector2D(84, 112), FVector2D(174, 274), FColor(0, 0, 0, 255), true, true, true };
 			}
 			{
 				// No DreamGUI screen at all: the controller's own UMG gallery stays drawn, which is what -LegacyReader

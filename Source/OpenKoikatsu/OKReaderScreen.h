@@ -229,6 +229,10 @@ public:
 	// "pagefit": the shown page's height against the left scroll box (its view, how far it lets you scroll): a page
 	// taller than the view must scroll to its end (MISMATCH otherwise). Read a few frames after the page opens.
 	FString PageFit() const;
+	// Space takes the two panels away and brings them back, where the set asks for it
+	// (OKReaderUi::FStyle::bSpaceHides); "ok.ReaderScreen panels [0|1]" does the same from a script.
+	void ShowPanels(bool bShow);
+	bool PanelsShown()const{return bPanelsShown;}
 	// Show another UI set now (ok.ReaderUI use <name>, or 設定／介面 › 介面風格): the screen that is up comes down,
 	// the other set's screen opens over the same UMG model, and the choice is saved for the next start. OutNote says
 	// what happened, for the console and the notice. False when no set has that name, or when the other screen would
@@ -451,6 +455,10 @@ private:
 	// The page coming in, and the one-shot that makes sure nothing it hid stays hidden (OKReaderUi::FStyle::bMotion).
 	void PlayPageIn(UDreamWidget* Page);
 	void TickPageIn();
+	void TickPanels(float DeltaSeconds);
+	bool bPanelsShown=true;
+	float HidePanelsAt=-1.f;
+	float EdgeHold=0.f;
 	float PageInDeadline=-1.f;
 	// Three frames over 12 ms in a row and the page animation stops until the next page opens.
 	bool bMotionOff=false;

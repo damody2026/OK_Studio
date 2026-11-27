@@ -111,6 +111,8 @@ FString ScreenAssetPath()
 {
 	return FString::Printf(TEXT("/Game/UI/%s/WBP_ReaderScreen.WBP_ReaderScreen_C"),*OKReaderUi::Active().Content);
 }
+// The notice key for "Space 顯示面板" (ShowPanels).
+constexpr int32 OKReaderPanelsNote=0x5350;
 TWeakObjectPtr<UOKReaderScreen> GScreen;
 
 // Who moved the reader's camera last (ok.ReaderScreen look): the player controller says so when the mouse turns, pans or
@@ -3214,6 +3216,58 @@ void UOKReaderScreen::TickPageIn()
 	}
 }
 
+// Space (and the pointer resting at either edge) takes the two panels away and brings them back, where the set asks
+// for it. They fade and slide 12 px outwards together, 167 ms, the same clock as a page coming in; the model is not
+// touched, because the panels are drawn over the view rather than beside it -- hiding them only uncovers what is
+// already there. Once the fade is over they are SetShown(false), so an invisible panel cannot swallow a click.
+void UOKReaderScreen::ShowPanels(bool bShow)
+{
+	if(bPanelsShown==bShow)return;
+	bPanelsShown=bShow;
+	constexpr float Duration=.167f,Slide=12.f;
+	UDreamWidget* Both[2]={LeftPanel,RightPanel};
+	const float Out[2]={-Slide,Slide};
+	for(int32 I=0;I<2;++I)if(UDreamWidget* P=Both[I])
+	{
+		if(bShow)P->SetShown(true);
+		P->RenderOpacityTo(bShow?1.f:0.f,Duration,0.f,EDreamTweenEase::OutCubic);
+		P->RenderOffsetTo(FVector2D(bShow?0.f:Out[I],0.f),Duration,0.f,EDreamTweenEase::OutCubic);
+	}
+	// Taken away, they are hidden for good once the fade is over; brought back, nothing is left to do.
+	HidePanelsAt=bShow?-1.f:(GetWorld()?GetWorld()->GetTimeSeconds()+Duration:-1.f);
+	if(bShow)ShowNotice(OKReaderPanelsNote,0.f,FColor::White,FString());
+	else ShowNotice(OKReaderPanelsNote,3.f,FColor(90,90,90),TEXT("Space 顯示面板"));
+}
+
+// Space, and the pointer resting at either edge for 400 ms. Not while a field is being typed into: the reader's
+// search boxes are DreamGUI's own, so the question goes to its event system rather than to Slate's focus.
+void UOKReaderScreen::TickPanels(float DeltaSeconds)
+{
+	if(HidePanelsAt>0.f&&GetWorld()&&GetWorld()->GetTimeSeconds()>=HidePanelsAt)
+	{
+		HidePanelsAt=-1.f;
+		if(!bPanelsShown){if(LeftPanel)LeftPanel->SetShown(false);if(RightPanel)RightPanel->SetShown(false);}
+	}
+	if(!OKReaderUi::Active().Style.bSpaceHides){if(!bPanelsShown)ShowPanels(true);return;}
+	APlayerController* PC=GetOwningPlayer();
+	if(PC&&PC->WasInputKeyJustPressed(EKeys::SpaceBar))
+	{
+		const UDreamEventSystem* Events=UDreamEventSystem::GetDreamEventSystemInstance(this,0);
+		const UDreamWidget* Picked=Events?Events->GetCurrentSelectedComponent(DreamUIPointerIds::Mouse):nullptr;
+		const bool bTyping=Picked&&(Picked->IsA<UDreamTextInput>()||Picked->GetTypedOuter<UDreamTextInput>()!=nullptr);
+		if(!bTyping){ShowPanels(!bPanelsShown);return;}
+	}
+	if(bPanelsShown){EdgeHold=0.f;return;}
+	// Back when the pointer rests at an edge for 400 ms, so brushing past on the way somewhere does not undo it.
+	float X=0.f,Y=0.f;int32 W=0,H=0;
+	if(!PC||!PC->GetMousePosition(X,Y)){EdgeHold=0.f;return;}
+	PC->GetViewportSize(W,H);
+	if(W<=0){EdgeHold=0.f;return;}
+	const float Edge=8.f*FMath::Max(1.f,H/1080.f);
+	EdgeHold=(X<=Edge||X>=W-Edge)?EdgeHold+DeltaSeconds:0.f;
+	if(EdgeHold>=.4f){EdgeHold=0.f;ShowPanels(true);}
+}
+
 UOKCharacterController* UOKReaderScreen::GetController() const{return Controller.Get();}
 
 // The page's picker and editor, opened with its scope once the controller can: a page entered while the catalog is read
@@ -3570,6 +3624,7 @@ void UOKReaderScreen::Tick(float DeltaSeconds)
 	SlowFrames=DeltaSeconds>.012f?SlowFrames+1:0;
 	if(SlowFrames>=3)bMotionOff=true;
 	TickPageIn();
+	TickPanels(DeltaSeconds);
 	// Logged only, once per entry: DreamGUI takes keys only while the game viewport has Slate's keyboard focus
 	// (FDreamUISlateInputSource::IsKeyForThisWorld), so focus inside the hidden UMG layer would leave its fields deaf.
 	// Measured 2026-11-18 with ui_focus (clicks, typing, motions, cards): never happened; nothing is done about it here.
@@ -3767,6 +3822,14 @@ static FAutoConsoleCommand GReaderScreenCommand(TEXT("ok.ReaderScreen"),
 			if(Done)Out.Logf(TEXT("card=%d file=%s"),I,*S->CardFile(I));
 		}
 		// "scroll <0..1>": the left page to that point of its length (screenshots of a long page).
+		// "panels" / "panels 0|1": what Space does to the two panels, for a script that wants the model alone.
+		else if(Verb==TEXT("panels"))
+		{
+			if(!Value.IsEmpty()){Done=Value.IsNumeric();if(Done)S->ShowPanels(FCString::Atoi(*Value)!=0);}
+			Out.Logf(TEXT("panels %s space_hides=%d"),S->PanelsShown()?TEXT("shown"):TEXT("hidden"),
+				OKReaderUi::Active().Style.bSpaceHides?1:0);
+			if(Value.IsEmpty())return;
+		}
 		else if(Verb==TEXT("pagefit"))Out.Log(S->PageFit());
 		else if(Verb==TEXT("scroll")){Done=Value.IsNumeric();if(Done)S->ScrollLeftPage(FCString::Atof(*Value));}
 		else if(Verb==TEXT("width")){Done=Value.IsNumeric();if(Done)S->SetLeftWidth(FCString::Atof(*Value));}
