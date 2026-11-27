@@ -8160,6 +8160,7 @@ Unreal 兩個目標都重編連結成功。
 - 不是剛提交的 `c2a008327`（`ok.RenderStyle`）：當機前那一步是 `style=koikatsu ramp=card` 全預設，材質 parent 仍是 StreetDisplay27；簽章與 E 樹 11-18 起 133 份 log 同一個 shader（`Docs/CARD_READER_DREAMGUI.md`）。
 - 當下 C 組的街區遊戲也在跑（`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261127T081500\game.log`，08:15:25–08:22:54），正是 `CARD_READER_DREAMGUI.md`「迴避措施的成立條件」寫的無效格（多個 Unreal 共用 GPU）；`r.RDG.ParallelExecute=0` 與 `d3d12.VRAMTexturePoolDefrag 0` 都開著仍當，和文件一致，不是新反例。
 - 同一執行檔在 C 組遊戲結束後從 C013 重跑：C013 全部服裝通過（`F:\OpenKoikatsu\Saved\Logs\CardReader\20261127-082325-4d0fd5e2.log`）。
+- 同一趟後段 C095 又當一次（14:41:53，同一個 shader，log `F:\OpenKoikatsu\Saved\Logs\CardReader\20261127-143921-5822624f.log`，Aftermath `F:\OpenKoikatsu\Saved\Logs\D3D12.0.2026.11.27-14.41.53.nv-gpudmp`）；E 組 e-busybar 的 Unreal 在 34 秒前（14:41:19）占了 slot2。等機器上沒有其他 Unreal 再跑，C095–nun_angel 6 張全過。
 - 教訓：全跑腳本的 `--polite` 只讓出 slot，不保證機器上只有一個 Unreal；當機時先查同時段其他樹的 log 有沒有遊戲在跑，再判斷是不是自己的改動或新反例。
 
 ## 2026-11-27 Yvonne（C041）服裝二大腿破圖：HEAD 已修，這次只是確認根因（F 組 f-yvonne）

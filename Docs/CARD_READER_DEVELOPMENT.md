@@ -497,6 +497,18 @@ AI 操作：`reader_call controls` 列出 `control.LightingStyleCombo`、`contro
 
 > **2026-11-14 的「預設、ramp、角度、環境光都即時生效」與 11-19 的兩次降級**（原文保留在 git 歷史 `3dbf881de` 之前的版本）：環境光那部分不成立，原因見上；11-19 寫的「門檻 S>1.99」與「材質圖沒接參數」兩個解釋也都錯，11-27 的材質綁定審計（`OK_MATERIAL_BINDING_AUDIT=1`）才看到是 alpha 0／1。
 
+### 渲染風格提交後的全卡回歸（2026-11-27，`c2a008327`）
+
+`Tools/reader_jump_check.lua` 跑全部 101 張 CrowdAPNG（C000–C099、nun_angel），每張全部服裝 ＋ 光影檢查，原作風格；結果與截圖在 `Saved/Reports/yvonne-20261127/`（`fullrun.txt`、`fullrun2.txt`、`fullrun3.txt`）。
+
+| 類別 | 張數 | 說明 |
+|---|---:|---|
+| 通過 | 101 | 其中 C013、C095 是重跑後通過 |
+| 真的失敗 | 0 | |
+| 量表誤報 | 1（C016） | Ahri 的白色狐尾占滿畫面，舊量表白像素 50% 就判「沒有角色」；量表已改成 90% 或平均亮度過 25／235（`69f33f2ee`），全部 3942＋666 張圖重判 0 張 |
+| 環境中止 | 2（C013、C095） | 讀卡器 GPU PageFault，DreamGUI 舊族（Shader Hash `E6753E1EA9F1F20775D8BC0AD963B1EF`），兩次當下都有另一個 Unreal 在跑；機器上只剩一個 Unreal 時重跑都通過。見 `Docs/ERROR_LOG.md` 2026-11-27 |
+
+沒有抽查 HG 風格下的全卡（全跑只跑原作風格）；HG 只在 C041 實拍過。
 ### 大腿破圖的對照開關
 
 `OK_SKIP_COPY_BODY_MATERIAL=1`（診斷用）讓開卡跳過 `KK_CopyChaBodyMat` 的移植，log 記 `copy body material skipped … targets=N`，套用時記 `copy body material -> <部件>`。同一個執行檔開、關各拍一次就是大腿修正的陽性對照：C041 服裝二關掉時兩條大腿是白色緊身褲狀的面夾著膚色方塊，開著時是連續膚色（`Saved/Reports/yvonne-20261127/`）。
