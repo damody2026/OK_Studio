@@ -407,13 +407,18 @@ while i <= #cards do
         local name = item:match("^%s*(%S+)")
         if name and not item:find("stale", 1, true) and not name:match("^f%-yvonne") then set[name] = true end
       end
-      return set
+      return set, st:find("slot%d+: %(free%)") ~= nil
     end
-    local before = queued_others()
+    -- An agent that stays queued while a slot stands free is not coming for it (2026-11-27: e-testpaths queued, slot2
+    -- free, nobody claiming; the HG run would have sat out the whole hour). Four polls in a row (2 min) of that end the wait.
+    local before, idle_polls = queued_others(), 0
     for _ = 1, 120 do
-      local now, left = queued_others(), false
+      local now, free = queued_others()
+      local left = false
       for name in pairs(before) do if now[name] then left = true end end
       if not left then break end
+      idle_polls = free and idle_polls + 1 or 0
+      if idle_polls >= 4 then out:write("FAIR queued agents did not claim a free slot in 2 min; going on\n"); out:flush(); break end
       sleep(30)
     end
   end
