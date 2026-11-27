@@ -8079,3 +8079,28 @@ blend `masked` 且 unlit → 配不上任何家族 → `ApplyPartMaterial` 在 `
 改完之后是 −4.0%（9/12），和机制量级吻合。另外**看配对差的中位数，不要「两个边各取中位数再相减」**：
 后者会被单一个被污染的轮次拉走（这次有一轮 others=76%）。写在
 `Docs/CARD_OPEN_PERF_20261117.md` §三 末尾。
+
+### 2026-11-27（e-cardload）把衣服种类搬到工作执行绪，thread-local 的服装状态没跟着过去
+
+（这笔改动后来按使用者「效能调优留到最后再处理」的指示回退了，没有进 master，见
+`Docs/CARD_OPEN_PERF_20261117.md` §十九；下面这条教训与改动本身无关，永久有效。）
+
+九个服装种类的 prepare 半边改成并行（`extract.rs` 的 `prepare_clothes`）之后，**普通服装的 42 份
+dump 全部位元组相同**，看起来干干净净。加上服装状态变体一起比，252 份里**有 121 份不同**：差在
+`bind_poses`（1e-10 级）与 `bone_idx` 的长度（例如 `o_shorts_b` 1062 对 874），也就是**选到了不同的
+prefab 状态节点**，网格本身就不一样。
+
+**原因**：一次开卡所依附的几个 scope 全是 thread-local——`ACTIVE_CLOTHES_STATES`、
+`REQUESTED_CLOTHES_STATES`（`unity/clothes_states.rs`）与 `crate::profile` 的开关覆写。工作执行绪
+上这些是空的，于是 `clothes_states()` 退回读环境变数（全 0），状态变体就按「全部默认」选了 prefab。
+`entries.rs` 的 `prefetch_entries` 早就把这三样带给它的 helper 执行绪了（第 364~372 行），我搬这段时
+没照着做。
+
+**改成怎么做**：在闭包开头照 `prefetch_entries` 的写法把三样都带进去（`profile::scope(&snapshot)`、
+`request_clothes_states`、`set_session_clothes_states`）。修完 252 份全等。
+
+**下一次的检查**：**凡是把工作搬到别的执行绪，先列出它读到的 thread-local，再决定带哪些过去**；
+`grep thread_local!` 在 `ok-extract` 里会列出服装状态、profile 覆写、view memo、entry prefetch、
+背景开卡旗标（后者另见 `check_preempted_for`）。还有一条更一般的：**gate 的覆盖范围要大于改动的
+影响面**。这笔动到服装可见度与种类顺序，若只跑平常那 42 份（每张卡每套服装一份），它会判成完全干净；
+要带 `OK_FRESH_STATES=1`（每套服装再加 5 个状态变体，六张卡 252 份）。

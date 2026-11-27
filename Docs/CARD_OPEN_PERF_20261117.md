@@ -1929,3 +1929,105 @@ decode＋encode 合计约 1.3 s 跨执行绪，8 执行绪下约 160 ms 墙钟�
 - `remap_part_to_body` 里的 `Skeleton::index_of` 是对名字表的线性扫描、还逐一 `eq_ignore_ascii_case`，
   每根部件骨骼问一次、第二趟再问一次，看起来像 O(n·m) 的教科书错误 —— **量出来整轮只有 2 ms**。
   先量再改，这条省掉了一次无用的重构。
+
+## 十九、九个服装种类一起 prepare：量过、位元组过了，但先回退（2026-11-27，E 树）
+
+**状态：没有进 master。** 使用者 2026-11-27 指示「效能调优留到最后再处理」（机器上同时有很多工作在
+跑，这一轮量测的 `others` 在 22%~56% 之间乱跳），所以这条线暂停。程式码已回到原样，改动存成
+`Saved/Reports/clothespar-gate/parallel-clothes-20261127.patch`（8 个 hunk，动 `extract.rs` 与
+`entries.rs`）——**`Saved/` 是可丢弃的，所以这一节才是权威，patch 不在就照这里重做**。
+**机器安静时，这是第一件要做的事。**
+
+§十八之五 把下一个目标指成「九个种类的那个循环（并行度 1.26）」。以下是量到的东西。
+
+### 这个循环的钱在哪里
+
+量测开关 `OK_CLOTHPAR` 印出每个种类的 wall 怎么分成「只读的那半边」与「写共享状态的那半边」
+（六张卡、34 个种类、8 执行绪）：
+
+| | 六张卡合计 |
+|---|---:|
+| prepare（解码、options、图样、create 贴图、finalize、emblems、overlay） | **970.0 ms** |
+| serial（dynamics 写 `body_skel`、`push_meshes`） | **33.5 ms** |
+
+**97% 在只读的那半边**。同一轮的 PROFILE 分项说清楚成本的形状：
+
+| 分项 | 六张卡合计 |
+|---|---:|
+| `clothes finalize`（贴图朝向，§十八那一家） | 381.8 ms ×34 |
+| `clothes bake create`（GPU 合成，§十七那把锁） | 332.3 ms ×34 |
+| `clothes options` | 105.8 ms ×34 |
+| `clothes emblems` / `dynamics` / `push` / `patterns` / `renderer map` / `apply create` | 各 ≤ 16.3 ms |
+| `clothes meshes_for_entry` | **14.9 ms** ×34 |
+
+`meshes_for_entry` 只有 14.9 ms 值得单独记一句：**种类的 bundle 解码不是这个循环的成本**，entry
+prefetch 早就把它暖掉了。不要再去优化那一格。
+
+### 有效上限怎么算的（不要再用「关掉它」）
+
+照 §十八 的教训，这里的上限**不是**把 finalize 或 bake 关掉量出来的（那会让输出相等、让下游依内容
+做键的快取开始命中，量出来是假的）。改成：**每张卡的 sum(prepare) 对 max(prepare)** —— 完美并行时
+这个循环只要最慢的那个种类。六张卡分别省 42.9／64.5／178.8／220.7／54.7／102.2 ms，合计
+**−663.8 ms**，对当时 8.75 s 的墙钟是 **7.6%**。这个数字来自实测的串行时间，不会被去重灌水。
+
+拿不到全部的理由也量过：`clothes bake create` 的 332 ms 在 GPU readback 那把全域锁里面（§十七），
+并行时它们互相排队。所以**机制预测的是「上限 −664 ms 扣掉 GPU 锁住的那 34%（332/970）≈ −440 ms」**。
+
+### 量到多少，以及证据有多强
+
+| | |
+|---|---|
+| 输出位元组 | **两个边都 252/252 全等**（见下一节的 gate） |
+| wall（8 执行绪，ABBA 交错 6 对） | 配对差中位数 **−0.449 s／六张卡（−6.7%）**，**只有 4/6 同向** |
+| 和机制对帐 | 预测 −440 ms，量到 −449 ms —— 吻合 |
+| 机器状态 | `others` **22%~56%**，同一对里 serial 32% 对 par 54% 都出现过 |
+| peak working set | 这轮**没量到**（`PeakWorkingSet64` 在行程结束后读 0） |
+
+**所以这笔不算量完。** 4/6 同向在这个噪声下太弱；两个边各取中位数甚至会得出相反方向
+（serial 6.670 s < par 7.071 s），正是 §三 末尾那条「看配对差，不要两个边各取中位数再相减」的情形。
+预测与量测吻合是强的旁证，但它不能代替样本。
+
+**下次机器安静时怎么收这一笔**：
+
+1. 套上 patch，`cargo build --release -j 8`。
+2. `OK_FRESH_STATES=1` 的 252 份 dump 对 `clothespar-gate/ref` 重跑一次（ref 要重新产生：C 组
+   `eab84be84` 的 legacy GUID 解析会改卡的内容摘要）。
+3. ABBA 交错 **12 对**、8 执行绪，`others` 全程低于 ~10% 才算；再量一次 2 执行绪（低配目标）。
+   取样 peak working set 要在**行程还活着**的时候每 250 ms 读 `PeakWorkingSet64`，结束后读是 0。
+4. 总计超过约 3%、而且同向比例干净，才写进 §一。
+
+### 把工作搬到别的执行绪，要先问它读到哪些 thread-local
+
+第一轮 gate：**`serial` 那边 252/252 全等**（重构本身没改位元组），**`par` 那边 121 份不同**，
+差在 `bind_poses`（1e-10）与 `bone_idx` 的长度（`o_shorts_b` 1062 对 874）——网格本身不一样。
+
+而**那 121 份全是服装状态变体，42 份普通服装 dump 全部全等**。原因是一次开卡所依附的 scope 都是
+thread-local：`ACTIVE_CLOTHES_STATES`、`REQUESTED_CLOTHES_STATES`（`unity/clothes_states.rs`）与
+`crate::profile` 的开关覆写；工作执行绪上是空的，`clothes_states()` 退回读环境变数（全 0），状态
+变体就按「全部默认」选了 prefab 节点。`entries.rs` 的 `prefetch_entries`（第 364~372 行）早就把
+这三样带给它的 helper 了，照着补上之后两个边都 252/252 全等。
+
+**这一节留两条规矩（和改动本身无关，永久有效）**：
+
+1. **凡是把一段工作搬到别的执行绪，先列出它读到的 thread-local**（`grep thread_local!`：服装状态、
+   profile 覆写、view memo、entry prefetch、背景开卡旗标），再决定带哪些过去。`pack_parallel` 只
+   负责 pack scope（gap 回报与找卡靠它，`okstrict::active()` 走 `oklib::pack_scope()`），其余要
+   自己带。背景开卡旗标要另外补一个 `check_preempted_for(background)`：`thread_is_background` 是
+   thread-local，工作执行绪上永远是 false，不补的话**搬过去的阶段会悄悄不再让路**给使用者刚点的卡。
+   （已查过不必带的：`tree_answers` 的录制是全域 atomic ＋ mutex；`UV_LEGACY_PADDING`／
+   `CHANNEL_DIM_UNMASKED` 只在 `oklib_convert.rs` 那条转换路设；`TEXTURE_PLAN_*` 在同一个呼叫堆叠
+   里设与读。）
+2. **gate 的覆盖范围要大于改动的影响面**。这笔动到服装可见度与种类顺序，平常那 42 份（每张卡每套
+   服装一份）会把它判成完全干净；要带 `OK_FRESH_STATES=1`，每套服装再加 5 个状态变体，六张卡 252 份。
+
+### 重做时已知的风险与待办
+
+- **记忆体**：`entries.rs` 记着「同一个大包的项目散到整个 pool，每条执行绪各解压一份，有张卡因此
+  吃到 20 GB」——`prefetch_entries` 为此按来源 bundle 分组。这个循环同样可能让同一个 zipmod 被多条
+  执行绪各解一份，所以重做时**一定要量 peak working set**（低配目标是 16 GB／8 GB VRAM）。要是它
+  变成问题，照 `prefetch_entries` 的做法按 `(zip, main_ab)` 分组。
+- **`rig: skin_mesh`**：8 执行绪 1228 ms ×133 次、1 执行绪 302 ms（CPU 多四倍，八条执行绪互相抢大块
+  配置／页错误）。墙钟份额只有约 154 ms，**抢资源全消掉也只值 1.4%**，所以优先度低于这个循环；
+  列成待办是因为它是目前唯一还没试过的「叶节点级」候选。
+- 三个上衣子部件（`subclothes`）是同形状的循环，但它在 PROFILE 的前 22 名里都排不进去，没有动。
+- `push_batch.flush`（`deferred meshes` 995.8 ms／六张卡）**已经是 rayon 并行的结果**，不是候选。
