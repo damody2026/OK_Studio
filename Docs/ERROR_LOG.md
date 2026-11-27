@@ -8144,3 +8144,20 @@ prefab 状态节点**，网格本身就不一样。
   （`KKTest::GameRoot()`／`FemaleCard()`／`VoiceRoot()`，與 `KKTEST_SKIP_WITHOUT_GAME()`／`..._VOICES()` 兩個跳過巨集），
   41 處全部改走它。KKCard 不能連 KKSideloader（依賴方向相反），所以是讀兩個 ini 的文字而不是走 `UKKGameRoot`——
   這是刻意的，不是漏接，檔案註解裡也寫了。
+
+## 2026-11-27（e-testpaths）`GGameUserSettingsIni` 當成檔案路徑檢查，於是「該跑的測試」全部跳過
+
+- **錯在哪**：上一條（測試不要寫死本機遊戲路徑）的 `KKTest::GameRoot()` 讀設定前先用
+  `FPaths::FileExists(GGameUserSettingsIni)`／`FileExists(DefaultGame.ini)` 擋一下。**那兩個是 GConfig 的 hierarchy
+  名稱，不保證是磁碟上存在的檔案**，所以檢查永遠失敗、使用者設定與專案設定都讀不到，解析結果永遠是空的。
+- **後果**：這台機器明明有原作（`D:/KoikatuSunshinezz`），automation 跑起來每一條都寫
+  「no original game on this machine … skipped」然後**以 Success 收掉**。報告一片綠，而那片綠是「全部跳過」。
+- **一般教訓（兩條）**：
+  1. **GConfig 的 hierarchy 名稱不是檔案路徑**（`GGameUserSettingsIni`、`GGameIni`、`GEngineIni`…）。要讀就照
+     `UKKGameRoot::ReadUser`（[KKGameRoot.cpp](../Plugins/KKSideloader/Source/KKSideloader/Private/KKGameRoot.cpp)）
+     那樣直接 `GConfig->GetString(節, 鍵, 值, GGameUserSettingsIni)`，不要先去 `FileExists`。
+     「這台機器到底有沒有原作」只看**解析出來的那個目錄** `FPaths::DirectoryExists`。
+  2. **會跳過的測試一定要有一輪刻意讓「該跑的真的跑」**。只驗「沒有原作時乾淨跳過」的那一輪一定會過——跳過的
+     路徑本來就不碰那些資源。兩輪都要：有原作時真的跑起來（看到測試自己的檢查過），沒有時才跳過。
+     **全綠不等於全過，可能是全跳過。**
+- **修正**：`KKTestPaths.h` 的 `GameRoot()` 改走 GConfig 的 hierarchy 名稱，只留 `DirectoryExists` 那一道。
