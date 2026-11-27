@@ -904,6 +904,13 @@ pub const PACK_CHUNK: &[u8; 4] = b"okLc";
 /// had before (Tools/prepare_street_social_selection.lua `card_identity`, `apng-<id>`). Names, profiles and the save
 /// know a heroine by it; without it a card remade with a new pack (same character, new bytes) became a stranger.
 pub const IDENTITY_CHUNK: &[u8; 4] = b"okId";
+/// A card whose pack was trimmed to what its opens read (`pack-trim`): JSON with the base library it was trimmed
+/// against. **A trimmed pack is a card with an implicit dependency on that library.** The records it dropped were
+/// the ones the shared library answered here; another machine's library (another version, or shared resources made
+/// again) may answer differently and ask for a record this trim did not keep -- and the card would look as
+/// self-sufficient as ever until it fails to open there. So the stamp is kept, and a failed open says it
+/// (`trim_note`). Docs/OK_BREEDING.md.
+pub const TRIM_CHUNK: &[u8; 4] = b"okTm";
 
 /// A card's identity: its `okId` chunk when it has one, else the sha256 of its bytes without the `okVo` chunk (its
 /// own TTS voice) and the mods' `okMx`/`okMr` (okmods.rs `IDENTITY_EXCLUDED`), as `card_identity` in
@@ -1788,7 +1795,8 @@ pub fn png_has_chunk(bytes: &[u8], kind: &[u8; 4]) -> bool {
     false
 }
 
-/// The card without OK chunks (`okLb`, `okLc`, `okLt`, `okId`) and a legacy `okPv` snapshot: the original KKS card data.
+/// The card without OK chunks (`okLb`, `okLc`, `okLt`, `okId`, `okTm`) and a legacy `okPv` snapshot: the original
+/// KKS card data.
 pub fn strip_ok_chunks(bytes: &[u8]) -> Result<Vec<u8>, String> {
     if bytes.len() < 8 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" { return Err("not a PNG card".into()); }
     let mut out = bytes[..8].to_vec();
@@ -1798,7 +1806,8 @@ pub fn strip_ok_chunks(bytes: &[u8]) -> Result<Vec<u8>, String> {
         let end = pos.checked_add(12 + len).filter(|e| *e <= bytes.len()).ok_or("truncated PNG chunk")?;
         let kind = &bytes[pos + 4..pos + 8];
         if kind == b"IEND" { out.extend_from_slice(&bytes[pos..]); return Ok(out); }
-        if kind != CARD_CHUNK && kind != PACK_CHUNK && kind != crate::tree_answers::CHUNK && kind != IDENTITY_CHUNK && kind != b"okPv" { out.extend_from_slice(&bytes[pos..end]); }
+        if kind != CARD_CHUNK && kind != PACK_CHUNK && kind != crate::tree_answers::CHUNK && kind != IDENTITY_CHUNK
+            && kind != TRIM_CHUNK && kind != b"okPv" { out.extend_from_slice(&bytes[pos..end]); }
         pos = end;
     }
     Err("missing PNG IEND".into())
@@ -2714,7 +2723,42 @@ fn trim_card_pack(lib: &Path, card: &[u8]) -> Result<(Vec<u8>, usize, usize), St
     let after = records.len();
     let _ = store;
     let trimmed = CardPack { version: CARD_PACK_VERSION, index: pack.index, records };
-    Ok((crate::tree_answers::with_chunk(card, PACK_CHUNK, &encode_card_pack(&trimmed)?)?, before, after))
+    let made = crate::tree_answers::with_chunk(card, PACK_CHUNK, &encode_card_pack(&trimmed)?)?;
+    // The library this trim was taken against, in the card: what it dropped is what this library answered.
+    let note = serde_json::json!({"library": library_identity(lib), "records_before": before, "records_after": after});
+    Ok((crate::tree_answers::with_chunk(&made, TRIM_CHUNK, &serde_json::to_vec(&note).map_err(|e| e.to_string())?)?, before, after))
+}
+
+/// What to say when a trimmed card does not open: which library it was trimmed against, and which one is here. A
+/// trimmed pack dropped the records the shared library answered at trim time, so a different library can ask for one
+/// that is not there -- and the gap alone looks like an ordinary missing part, with nothing pointing at the trim.
+/// None when the card was never trimmed, or when the library is the same one (then the trim is not the explanation).
+pub fn trim_note(card: &[u8], lib: &Path) -> Option<String> {
+    let note: serde_json::Value = serde_json::from_slice(png_chunk(card, TRIM_CHUNK)?).ok()?;
+    trim_mismatch(note.get("library")?.as_str()?, &library_identity(lib),
+        note.get("records_after").and_then(|v| v.as_u64()).unwrap_or(0),
+        note.get("records_before").and_then(|v| v.as_u64()).unwrap_or(0))
+}
+
+/// The sentence `trim_note` prints, apart from where the two stamps come from. None when they are the same library:
+/// then the trim is not the explanation and saying so would only mislead.
+fn trim_mismatch(was: &str, now: &str, after: u64, before: u64) -> Option<String> {
+    if was == now { return None; }
+    Some(format!("this card's pack was trimmed against base library {was} (kept {after} of {before} records); this one \
+        is {now}. A trimmed pack holds only what the opens read with that library -- convert or re-export the card \
+        here, or open it with that library."))
+}
+
+#[cfg(test)]
+mod trim_note_tests {
+    use super::*;
+    #[test]
+    fn the_hint_only_appears_when_the_library_is_another_one() {
+        assert_eq!(trim_mismatch("same", "same", 527, 1514), None, "the same library: the trim explains nothing");
+        let note = trim_mismatch("trimmed-against", "here-now", 527, 1514).expect("a different library must be said");
+        // Both stamps, and the numbers: whoever reads it has to be able to tell which library to look for.
+        assert!(note.contains("trimmed-against") && note.contains("here-now") && note.contains("527") && note.contains("1514"), "{note}");
+    }
 }
 
 /// `open_outfits`, and with `digest` the hash of **the open it already makes** of outfit 0 with every garment worn --
@@ -3980,7 +4024,10 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                         parts.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(","));
                 } else {
                     failed += 1;
-                    println!("OKOUTFITS fail\t{}\toutfits={count}\t{}", card.display(), bad.join("; "));
+                    // Same hint as strict-check: a trimmed pack opened against another library looks like missing parts.
+                    let hint = configured_library().and_then(|lib| trim_note(&bytes, &lib))
+                        .map(|n| format!("\t{n}")).unwrap_or_default();
+                    println!("OKOUTFITS fail\t{}\toutfits={count}\t{}{hint}", card.display(), bad.join("; "));
                 }
             }
             println!("OKOUTFITSALL cards={} failed={failed}", args.len() - 1);
@@ -4157,7 +4204,14 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                         }
                         println!("OKSTRICT ok\t{}\t{:.1}s", card.display(), t.elapsed().as_secs_f64());
                     }
-                    Err(e) => { failed += 1; println!("OKSTRICT error\t{}\t{e}", card.display()); }
+                    Err(e) => {
+                        failed += 1;
+                        // A trimmed pack that fails here usually fails because the library is not the one it was
+                        // trimmed against; without this the gap reads as an ordinary missing part.
+                        let hint = std::fs::read(&card).ok().and_then(|b| trim_note(&b, &lib))
+                            .map(|n| format!("\t{n}")).unwrap_or_default();
+                        println!("OKSTRICT error\t{}\t{e}{hint}", card.display());
+                    }
                 }
             }
             if failed > 0 { return Err(format!("{failed} card(s) failed")); }

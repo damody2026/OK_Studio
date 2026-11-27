@@ -399,3 +399,15 @@ tris 的飾品），子女跟著一樣。守衛：`entries.rs` 的 `dummy_part_t
 - `ok_cards.lua verify`：`2 cards, 0 failed, 0 outfits lack items (0 severe)`（裁的與未裁的放一起比），沒有 `okAb`。
 
 還沒做：接到 `breed-export` 上，以及拿 44 張既有卡全部裁一遍再跑一次五條底線。
+
+### 裁減後的卡對基礎庫有隱含依賴（一定要知道）
+
+`pack-trim` 丟掉的是「這台機器、這個基礎庫版本下，開卡沒有從卡自己的包讀到」的那些 —— 也就是當時由**共用基礎庫**答掉的那些。別人的基礎庫版本不同（或共用資源重新產生過）時，開卡可能會問到這次沒留下來的 record，而卡看起來仍然自給自足，**直到真的在那台機器上開不起來**。
+
+所以：
+
+- 裁完的卡帶一個 `okTm` chunk（JSON）記下**裁減當時的基礎庫標識**（`library_identity`，內容為本、換 clone 或 checkout 不變）與 `records_before`／`records_after`。第 4 代那張：`{"library":"2587da2272bc0e7c5e5206054b064c1e","records_after":527,"records_before":1514}`。
+- 開卡失敗時講得出來：`strict-check` 與 `outfits-check` 的失敗行會多一句（`trim_note`）：「這張卡的包是針對基礎庫 X 裁減的（留了 527／1514 筆），這裡是 Y」。基礎庫相同時不印 —— 那時裁減不是原因，講了只會誤導。
+- `strip_ok_chunks` 把 `okTm` 和其他 OK chunk 一起去掉：從卡片資料重新封出來的卡不再是裁減過的卡，標記不該留著。
+
+**所以 `pack-trim` 是明確的、使用者自己決定的操作，沒有接上 `breed-export`**：自動裁會悄悄發生，而代價要到別人的機器上才爆。要不要接、什麼時候接，等這工具用過一段時間再說。
