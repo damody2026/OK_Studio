@@ -36,12 +36,23 @@ cd ..\ok-rules;      $env:RUSTFLAGS="-D unreachable_patterns"; cargo check --rel
 
 ### 現有 warning 基準（2026-11-27，`cargo check --release --all-targets`）
 
-| crate | warning 數 |
-|---|---:|
-| `ok-extract` | **154**（132 unused function、27 unused import、15 多餘 `mut`、11 unused variable、11 unused method、9 unused field，其餘零散） |
-| `ok-rules` | **2** |
+數字一定要標是**哪個 target 那一行**的：`cargo` 每個 target 各報一次，`(lib)` 與 `(lib test)` 不一樣，
+拿兩個不同 target 的數字比會得出假的升降。
 
-`ok-extract` 這 154 條就是上面那個 bug 藏了一個禮拜的原因：`unreachable_patterns` 本來就會報，但一條新的埋在一百多條
+| crate / target | 清掉七個綁定前 | 之後 |
+|---|---:|---:|
+| `ok-extract` (lib) | 224 | **217** |
+| `ok-extract` (lib test) | 153（130 duplicates） | **146**（123 duplicates） |
+| `ok-rules` (lib) | 1 | 1 |
+
+`ok-extract` (lib) 那 224 條的組成：132 unused function、27 unused import、15 多餘 `mut`、11 unused variable、
+11 unused method、9 unused field，其餘零散。清掉 `ListsStage` 七個沒人讀的回傳欄位（`f642f8573`）之後
+unused variable 從 11 掉到 4，就是那七個。
+
+**閘沒有真的跑起來時連數字都會變**：lint 名字寫成單數的那一輪，`(lib)` 報 225（多 1 duplicate）、
+`(lib test)` 報 154——多出來的那一條正是 `E0602: unknown lint` 自己。所以不要把「數字看起來差不多」當成閘跑過了。
+
+`ok-extract` 這 200 多條就是上面那個 bug 藏了一個禮拜的原因：`unreachable_patterns` 本來就會報，但一條新的埋在一百多條
 既有 warning 裡沒人看得見。清這些有價值，但**132 個 unused function 與 9 個 unused field 不要直接刪**：裡面可能有
 「本來該被呼叫、整合時被遮掉」的東西，刪掉就把證據也刪了。待查清單：
 
@@ -53,3 +64,13 @@ cd ..\ok-rules;      $env:RUSTFLAGS="-D unreachable_patterns"; cargo check --rel
   （3159 `set_session_clothes_states(resolved_states)` 把狀態設進 session，再把 scope 交回來——呼叫端留著
   `clothes_scope: _clothes_scope` 就是為了讓那個 guard 活著）。所以清法是**把這七個從 `ListsStage` 拿掉**
   （或在呼叫端加底線），**沒有功能影響**；和 `plugins.rs` 那條「三個欄位真的不見了」不是同一回事。
+
+### 已知 flake
+
+- `ok-extract` 的 `cargo test --release --lib` 2026-11-27 出現過一次 `557 passed; 1 failed`，同樣的命令重跑是
+  `558 passed; 0 failed`。**失敗的那條測試名沒抓下來就重跑了，所以不知道是哪一條**，只能說沒重現。
+  這個 session 早先另外看過 `sqlcache::inventory` 的載入 flake，可能是同一條也可能不是——沒有證據就不要當成同一條。
+  懷疑的方向：測試共用來源根目錄下的 `.ok_cache.sqlite`，多條測試同時寫同一份快取。
+- **做法**：下次再紅，**先把整份輸出存檔再 grep 測試名**（`cargo test ... > out.log 2>&1` 然後讀 `out.log`），
+  不要直接重跑——一重跑它就消失，下一個人又得從頭查。suite 的尾巴只印總數，「1 failed」埋在中間和那
+  兩百多條 warning 一樣看不見。
