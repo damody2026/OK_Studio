@@ -46,6 +46,11 @@ resources {
     Color Legendary  = #DA291C
     // The plate under what is drawn over the 3D view (the camera bar, the notice, the progress bar): paper, nearly
     // opaque, so the view shows through only faintly. No shadow anywhere.
+    // The two panels are frosted glass over the 3D view (OVERLAY.md §3): paper at 88% over a 16px blur, and -- when the
+    // blur is off -- paper at 96% with nothing behind it. The frame round them is the full 55% ink line, not the
+    // hairline: against a dark model the hairline disappears.
+    Color Glass      = #F2EFE8E0
+    Color GlassFlat  = #F2EFE8F5
     Color Scrim      = #F2EFE8F0
     Color Shadow     = #00000000
 

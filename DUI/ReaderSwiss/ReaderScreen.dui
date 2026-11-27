@@ -41,7 +41,21 @@ Widget Root : ui.FillParent {
         AnchorData.AnchoredPosition = (0, 0)
         AnchorData.SizeDelta = (557, 0)
         + Overlay { }
-        RectBlock LeftFace : ui.Panel : ui.FillSlot
+        // Frosted glass, not paper: the panel is drawn over the 3D view, so what is behind it shows through blurred
+        // (OVERLAY.md §3 -- 16px, paper at 88%). The blur goes behind the face, and the face keeps only the frame;
+        // its body colour is what code puts back when the blur is turned off (ok.ReaderGlass 0).
+        BackgroundBlur LeftGlass : ui.FillSlot {
+            BlurStrength = 16
+            MaxDownSampleLevel = 2
+            TintMode = Blend
+            TintStrength = 1
+            Color = @ui.Glass
+            bRaycastTarget = false
+        }
+        RectBlock LeftFace : ui.Panel : ui.FillSlot {
+            BodyColor = #00000000
+            BorderColor = @ui.InkSoft
+        }
 
         VerticalBox LeftColumn : ui.FillSlot {
             Padding = (12, 12, 16, 12)
@@ -215,7 +229,19 @@ Widget Root : ui.FillParent {
         AnchorData.AnchoredPosition = (0, 0)
         AnchorData.SizeDelta = (279, 0)
         + Overlay { }
-        RectBlock RightFace : ui.Panel : ui.FillSlot
+        // The same glass as the left panel's (LeftGlass).
+        BackgroundBlur RightGlass : ui.FillSlot {
+            BlurStrength = 16
+            MaxDownSampleLevel = 2
+            TintMode = Blend
+            TintStrength = 1
+            Color = @ui.Glass
+            bRaycastTarget = false
+        }
+        RectBlock RightFace : ui.Panel : ui.FillSlot {
+            BodyColor = #00000000
+            BorderColor = @ui.InkSoft
+        }
 
         VerticalBox RightColumn : ui.FillSlot {
             Padding = (14, 12, 12, 12)

@@ -27,6 +27,7 @@ bool OKReaderPicturesShown();	// ok.ReaderPictures (below)
 #include "Core/Components/DreamText.h"
 #include "Core/Components/DreamImage.h"
 #include "Core/Components/DreamRectBlock.h"
+#include "Extensions/Effects/DreamBackgroundBlur.h"
 #include "DreamTweener.h"
 #include "Core/Components/DreamCanvas.h"
 #include "Core/Components/DreamPanelLayouts.h"
@@ -113,6 +114,10 @@ FString ScreenAssetPath()
 }
 // The notice key for "Space 顯示面板" (ShowPanels).
 constexpr int32 OKReaderPanelsNote=0x5350;
+// The frosted glass behind the two panels, off for a measurement or where real-time blur is not to be had.
+static TAutoConsoleVariable<int32> GReaderGlass(TEXT("ok.ReaderGlass"),1,
+	TEXT("1: the reader's two panels are frosted glass over the 3D view (the sets that have it). 0: paper at 96%, nothing blurred."),
+	ECVF_Default);
 TWeakObjectPtr<UOKReaderScreen> GScreen;
 
 // Who moved the reader's camera last (ok.ReaderScreen look): the player controller says so when the mouse turns, pans or
@@ -3216,6 +3221,26 @@ void UOKReaderScreen::TickPageIn()
 	}
 }
 
+// The two panels are frosted glass over the 3D view, where the set has the nodes for it (DUI/ReaderSwiss: a
+// BackgroundBlur behind each panel's face, the face itself only the frame). "ok.ReaderGlass 0" takes the blur away
+// and puts paper at 96% back in the face, which is also what the design package asks for where real-time blur is
+// not to be had. A set without those nodes -- classic, legacy -- is not touched at all.
+void UOKReaderScreen::ApplyGlass()
+{
+	const int32 Want=GReaderGlass.GetValueOnGameThread()!=0?1:0;
+	if(ShownGlass==Want)return;
+	ShownGlass=Want;
+	// Paper at 96% when the blur is off; nothing at all when it is on, because the glass behind already carries it.
+	const FColor Body=Want?FColor(0,0,0,0):FColor(242,239,232,245);
+	UDreamWidget* Glass[2]={LeftGlass,RightGlass};
+	UDreamWidget* Faces[2]={LeftFace,RightFace};
+	for(int32 I=0;I<2;++I)
+	{
+		if(UDreamWidget* G=Glass[I])G->SetShown(Want!=0);
+		if(UDreamWidget* F=Faces[I])if(UDreamRectBlock* Rect=Cast<UDreamRectBlock>(F->GetVisual()))Rect->SetBodyColor(Body);
+	}
+}
+
 // Space (and the pointer resting at either edge) takes the two panels away and brings them back, where the set asks
 // for it. They fade and slide 12 px outwards together, 167 ms, the same clock as a page coming in; the model is not
 // touched, because the panels are drawn over the view rather than beside it -- hiding them only uncovers what is
@@ -3625,6 +3650,7 @@ void UOKReaderScreen::Tick(float DeltaSeconds)
 	if(SlowFrames>=3)bMotionOff=true;
 	TickPageIn();
 	TickPanels(DeltaSeconds);
+	ApplyGlass();
 	// Logged only, once per entry: DreamGUI takes keys only while the game viewport has Slate's keyboard focus
 	// (FDreamUISlateInputSource::IsKeyForThisWorld), so focus inside the hidden UMG layer would leave its fields deaf.
 	// Measured 2026-11-18 with ui_focus (clicks, typing, motions, cards): never happened; nothing is done about it here.

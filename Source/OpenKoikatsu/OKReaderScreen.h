@@ -164,6 +164,12 @@ public:
 	UPROPERTY() TObjectPtr<UDreamWidget> CameraBar;
 	UPROPERTY() TObjectPtr<UDreamWidget> NamePlate;
 	UPROPERTY() TObjectPtr<UDreamWidget> RightPanel;
+	// The frosted glass behind each panel and the frame over it: only the Swiss set has these nodes, so every other
+	// set is left exactly as it was (UOKReaderScreen::ApplyGlass).
+	UPROPERTY() TObjectPtr<UDreamWidget> LeftGlass;
+	UPROPERTY() TObjectPtr<UDreamWidget> RightGlass;
+	UPROPERTY() TObjectPtr<UDreamWidget> LeftFace;
+	UPROPERTY() TObjectPtr<UDreamWidget> RightFace;
 	UPROPERTY() TObjectPtr<UDreamButton> BackToLauncher;
 	UPROPERTY() TObjectPtr<UDreamButton> Tab0;
 	UPROPERTY() TObjectPtr<UDreamButton> Tab1;
@@ -456,6 +462,9 @@ private:
 	void PlayPageIn(UDreamWidget* Page);
 	void TickPageIn();
 	void TickPanels(float DeltaSeconds);
+	// The glass on or off (ok.ReaderGlass): off, the panels are paper at 96% with nothing blurred behind them.
+	void ApplyGlass();
+	int32 ShownGlass=-1;
 	bool bPanelsShown=true;
 	float HidePanelsAt=-1.f;
 	float EdgeHold=0.f;
