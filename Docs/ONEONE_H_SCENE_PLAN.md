@@ -57,3 +57,52 @@
 - 2026-10-30：她的反應：場景中的事件（插入、初次、拒絕、換姿勢、脫衣、高潮等）以系統提示交給她回一句（`UOKHScenePanel::React`，只留最新一則；喘得說不出話時不送）；愛撫時播原作喘息（`CaressBreath`，mode 0）。原作語音根目錄自動找 `voice_extract`（`UOKCharacterController::DefaultVoiceRoot`）。
 - 2026-10-30：同意依個性與狀態值（`hexp.rs experience`）：貞操低、淫亂度高的女主較早允許生插入與肛門，被他吸引、沒有怨恨的女主在成為戀人前也肯接吻；回傳 `chastity` 給面板。
 - 2026-10-30：脫衣：修好脫衣後的當機（`Restore` 懸空參考，見 `Docs/STREET_ERRORS.md`）；面板的服裝改成逐件脫／穿（`AKKPreviewActor::SetClothingPartsHidden`，只改可見度與身體遮罩，不重載角色；重載會結束場景）。拿掉「全部半脫」。
+
+## 5. 接手現況（2026-11-27，e-busybar 盤點）
+
+**先說怎麼讀這份文件**：上面第 1～4 節停在 2026-10-30，**已經嚴重落後**。這條線後來的實際進度在
+[`Docs/ONEONE_PERFECTION_CHECKLIST.md`](ONEONE_PERFECTION_CHECKLIST.md)（實玩清單，168 ✅／19 🟡／8 ❌／2 ⬜，最後一輪 2026-11-16）
+與 [`Docs/H_SCENE_ADDITIONS_PLAN.md`](H_SCENE_ADDITIONS_PLAN.md)（補充功能，最後一輪 2026-11-06）。
+本節是照程式、`git log` 與今天實跑核對過的現況，不是照文件日期猜的。
+
+### 使用者那四個目標現在都已經有東西在跑
+
+| 目標 | 現況 |
+|---|---|
+| 自有 1 對 1 UI（取代左側測試面板） | `UOKHScenePanel`（[`Source/OpenKoikatsu/OKHScene.cpp`](../Source/OpenKoikatsu/OKHScene.cpp)，4,764 行）。今天實跑看到的分頁：**愛撫／自慰／偷窺／女女／3P／奉仕·手／奉仕·口／奉仕·胸／插入／服裝**，右側兩條量表、速度、強弱、姿勢清單（沒玩過的標 New） |
+| 五種經驗寫進記憶 | `Tools/ok-rules/src/hexp.rs`（916 行）：`h_experience`／`h_session_end` 兩條規則，`ext.hexp.<女主>` 存五個部位的開發度、四級經驗、處女、懷孕、服務次數、同性與三人次數；結束時寫記憶事件（初次、破處、部位熟練、等級變化）。女女／3P 時**每位女角各跑一次** `h_session_end`，各有自己的帳 |
+| TTS 台詞 | `AOKInteractionMode::HSceneSpeak`：場景事件交給她回一句，用街區同一套 TTS 說出，畫面下方雙方字幕（她粉紅、他淡藍） |
+| 原作 H 語音（喘息、短反應） | `UOKHScenePanel::PlayHVoice`＋`KKSpeech::CollectHBreath`；表情照原作 `FaceListCtrl.SetFace`（眨眼、眼淚、眼睛高光）接上每句喘息 |
+
+### 第 3 節那八步的現況
+
+| 步 | 現況 |
+|---|---|
+| 1 五種經驗規則 | 完成（`hexp.rs`；2026-11-03 使用者決定開發度只算每次高潮 +10） |
+| 2 場景統計 | 完成（`FHLedger`→`result.json` 的 `h`／`counts`；結果畫面列次數、流水、乳汁、懷孕週數） |
+| 3 專用 UI | 完成並超出原計畫：另加自慰、偷窺、女女、3P（`h_poses.json` 共 **140 個姿勢**：愛撫 11、奉仕 47、插入 52、自慰 7、偷窺 2、女女 3、3P 18） |
+| 4 狀態機 | 完成（照原作 `HSonyu`／`HHoushi`／`HAibu` 的狀態流程，含保險套、後庭同意、吞／吐、再來一次、抽送迴圈的 motion 漂移） |
+| 5 表情與視線 | 完成（原作表情表、眼淚、紅暈、啊黑顏、眼睛盯鏡頭） |
+| 6 語音 | 完成（喘息依狀態／量表／經驗欄位；台詞走 TTS） |
+| 7 記憶 | 完成（`h_session_end` 的記憶事件，事後對話讀得到；懷孕到得知整條走過） |
+| 8 測試 | 進行中：清單 A～D 全 ✅，第二～十三輪實玩紀錄在清單裡；問題記在 `Docs/STREET_ERRORS.md` |
+
+### 還開著的事（挑下一步從這裡挑）
+
+1. **視覺類 ❌（都在「陰莖／肚皮隆起」這個子題）**：躺姿後入陰莖插進地板、桌球桌口交陰莖被拉成細線、肚皮包覆的幾條（深度上限只算不套用、細格子隆起、投影高度線）。
+   使用者說過**不要為了繞過問題去改陰莖角度或對位**，這幾條多半要等使用者決定做法。
+2. **🟡 未在遊戲內複驗**：肚皮骨（`ok.HScene.Wrap 3`）的各批姿勢截圖、口交嘴型那幾條。
+3. **使用者當時決定先不做**：自動模式（おまかせ）、燈光、道具（`ok.HScene.Props` 預設 0，所以椅子／馬桶類姿勢現在人坐在空中）、原作雙男主 3P（街區只有一位男主）。
+4. **mod 那邊要的**：`UOKHScenePanel::Note()` 目前只傳翻譯好的顯示文字，沒有語義 id，約 50 個呼叫點；`Docs/OK_MOD_S13a_PAIR_PREREQ.md` 已經標成工作項 13 的前置。
+5. **觀察未改**：懷孕得知後她不會主動傳訊息；摸頭時事件文字沿用「親著、舔著」那句。
+6. **效能**：`Docs/H_SCENE_120FPS_PLAN.md`、`Docs/ONE_ON_ONE_FRAME_DEPENDENCIES.md`——**使用者指示效能調優留到最後，現在不要碰**。
+
+### 今天實跑核對到的（第一手）
+
+- 街區 `-Editor` 跑得起來（不必 cook）；`/private {"girl":N}` 開 1 對 1，**從按下到場景就緒 12.9 秒**，H 面板與十個分頁都在。
+- 1 對 1 載入時原本畫面中央沒有提示，已補（見 `Docs/READER_BUSY_PROGRESS.md`）。
+- `pair_call`／`/hscene`／`ui_*` 可操作面板；`game_call /private {"off":true}` 可中途離開。
+
+### 下一步怎麼算完成
+
+每個增量都要：原作 `D:\KoikatuSunshine\kks_decomp` 的對應程式先讀過 → 規則邏輯寫在 `Tools/ok-rules`（UE C++ 只做呈現）→ 文字走 id＋ICU → 在遊戲裡用 `/private`＋`/hscene` 實跑 → 截圖或 log 存證 → 清單那一列從 ⬜／🟡 改成 ✅ 並寫明證據 → 提交（本機）。
