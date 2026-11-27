@@ -13,7 +13,7 @@
 --   --images    copy the view images there (default: left where the reader wrote them)
 --   --polite    before each segment wait while another group (not f-yvonne*) holds or waits for an Unreal slot
 --   --fair      after each segment wait until every agent queued at the release has had the slot once
---   --lighting  instead of the outfits: each lighting preset and the light / ambient sliders at 2, measured against
+--   --lighting  instead of the outfits: each lighting preset, the light slider at 2 and the HG render style, measured against
 --               原作預設 (LIGHTING lines; needs --images and an --mcp with image_diff)
 --   --clip      the clip played per outfit instead of 「Demo：蹦跳」 (e.g. "Demo：坐姿 01" for the C000 black hair faces);
 --               @FILE reads it from a UTF-8 file (a command line from cmd / Start-Process is not UTF-8)
@@ -51,6 +51,8 @@
 -- a step that did not take (the jump did not start, a control did not set) with no failure of the card; env is a reader
 -- that never got ready for the load (still busy / not ready after every retry; C046 11-18 hung at "Waiting for
 -- ZenServer to be ready"), and the card is tried once more in a fresh reader; env_abort is not the card and stops the run.
+-- A reader that dies on the known DreamGUI GPU PageFault (its log has "GPU crash detected" and Shader Hash E6753E1E..)
+-- writes `<card> GPUCRASH ...; RETRY` and the card runs once more in a fresh reader; a second one on that card is env_abort.
 -- The old full runs wrote a busy reader as LOADFAIL (C025, a misjudgement).
 
 local function sleep(s) os.execute(("ping -n %d 127.0.0.1 >nul"):format(math.max(1, math.floor(s + 0.5)) + 1)) end
@@ -124,6 +126,21 @@ local function call_once(tool, json)
 end
 
 local EnvAbort = {}
+-- The reader died on the known DreamGUI GPU PageFault (Shader Hash E6753E1E.., Docs/CARD_READER_GPU_PAGEFAULT_SLOTS_20261120.md
+-- section 12): it comes with another process allocating a lot of GPU memory (a game starting or loading its map), not
+-- with the card. The card is tried once more in a fresh reader; a second crash on the same card stops the run.
+local GpuCrash = {}
+local curlog -- the current reader's log (check_card sets it)
+-- OK_JUMP_FAKE_GPU_CRASH=N (a test of this path): the first N readers are stopped right after their card loads and
+-- read as that crash (1: the retry passes; 2: the same card twice, the run stops).
+local fake_left = tonumber(os.getenv("OK_JUMP_FAKE_GPU_CRASH") or "0")
+local faking = false
+local function known_gpu_crash()
+  if faking then faking = false; return true end
+  local f = curlog and io.open(curlog, "rb"); if not f then return false end
+  local t = f:read("a"); f:close()
+  return t:find("GPU crash detected", 1, true) ~= nil and t:find("E6753E1EA9F1F20775D8BC0AD963B1EF", 1, true) ~= nil
+end
 local function alive(p)
   local h = io.popen(('tasklist /FI "PID eq %s" /NH 2>nul'):format(p)); local t = h:read("a"); h:close()
   return t:find(" " .. p .. " ", 1, true) ~= nil
@@ -134,7 +151,10 @@ local function call(tool, json)
   local wait = 1
   for _ = 1, 8 do
     local text, code = call_once(tool, json)
-    if code == "not_ready" and pid and not alive(pid) then error({ EnvAbort, "the reader (pid " .. pid .. ") exited" }) end
+    if code == "not_ready" and pid and not alive(pid) then
+      if known_gpu_crash() then error({ GpuCrash, "the reader (pid " .. pid .. ") hit the known GPU PageFault, log " .. curlog }) end
+      error({ EnvAbort, "the reader (pid " .. pid .. ") exited" })
+    end
     if code == "busy" or code == "not_ready" then retries = retries + 1; sleep(wait); wait = math.min(wait * 2, 16)
     elseif code == "no_reader" or code == "ambiguous_target" then error({ EnvAbort, code .. ": " .. (text:match("Error: (.-)%s*$") or text) })
     else return text, code end
@@ -256,8 +276,10 @@ local function lighting_check(c, lit, log)
   set("control.LightingPresetCombo", '"原作預設"'); sleep(1)
   set("control.LightingIntensitySlider", "2"); sleep(2)
   measure("light=2", function() set("control.LightingIntensitySlider", "1"); sleep(1) end)
-  set("control.LightingAmbientSlider", "2"); sleep(2)
-  measure("ambient=2", function() set("control.LightingAmbientSlider", "1"); sleep(1) end)
+  -- The render style (原作 / HG, ok.RenderStyle) reloads the shown card with the HG material parents (2026-11-27; the
+  -- ambient slider it replaces never reached a pixel). Back to 原作 after the measure.
+  set("control.LightingStyleCombo", '"HG"'); sleep(2); idle(); sleep(2)
+  measure("style=hg", function() set("control.LightingStyleCombo", '"原作（Koikatsu）"'); sleep(2); idle() end)
 end
 
 local function check_card(c)
@@ -275,6 +297,7 @@ local function check_card(c)
   pid = launched:match('"pid"%s*:%s*(%d+)')
   local log = launched:match('"log"%s*:%s*"([^"]+)"')
   if log then log = log:gsub("\\\\", "/") end
+  curlog = log
   if not pid then error({ EnvAbort, "reader " .. tag .. " never came up: " .. launched:gsub("%s+", " "):sub(1, 200) }) end
   sleep(10)
   local fail, note = nil, {}
@@ -286,6 +309,11 @@ local function check_card(c)
     fail = (code == "busy" or code == "not_ready") and "env" or "card_fail"
   else
     idle()
+    if fake_left > 0 then
+      fake_left = fake_left - 1; faking = true
+      emit(("%s FAKE GPU crash: stopping reader %s (OK_JUMP_FAKE_GPU_CRASH)"):format(c, pid))
+      call_once("reader_stop", ('{"pid":%s}'):format(pid))
+    end
     set("control.LightingPresetCombo", '"原作預設"'); sleep(2); local lit = views()
     set("control.LightingPresetCombo", '"無陰影（平光）"'); sleep(2); local flat = views()
     set("control.LightingPresetCombo", '"原作預設"'); sleep(1)
@@ -334,7 +362,15 @@ while i <= #cards do
       local t = os.time()
       local c = cards[i]; i = i + 1 -- (a card that aborts is not retried: the run stops there)
       -- a reader that never got ready (env): the same card once more in a fresh reader
-      if check_card(c) == "env" then emit(("%s RETRY (the reader never got ready)"):format(c)); check_card(c) end
+      local okc, r = pcall(check_card, c)
+      if not okc and type(r) == "table" and r[1] == GpuCrash then
+        kill(pid); pid = nil
+        emit(("%s GPUCRASH %s; RETRY in a fresh reader"):format(c, r[2]))
+        okc, r = pcall(check_card, c)
+        if not okc and type(r) == "table" and r[1] == GpuCrash then r = { EnvAbort, r[2] .. " (twice on this card)" } end
+      end
+      if not okc then error(r, 0) end
+      if r == "env" then emit(("%s RETRY (the reader never got ready)"):format(c)); check_card(c) end
       done = done + 1; per_card = per_card + (os.time() - t)
       -- another card only if it still ends inside the claim (the average so far, plus a minute)
     until i > #cards or os.time() - start + per_card / done + 60 > minutes * 60
