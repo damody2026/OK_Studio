@@ -175,3 +175,13 @@ SD42 另外用 1024×576 窗口开一次，载入框完整没被裁掉（`big-sm
   - `Saved/` 下另有 117 張帶 `okAb` 的卡，是測試與轉換的中間產物，沒動。
 - 以後碰到 `okAb`：先用 Studio 的資源檢查（U280）或 `okAb` 區塊看缺哪些 zipmod，再全盤找那些檔名（不要只抽查幾個資料夾），找得到就照上面的方法重轉。
 
+
+## 待辦（2026-11-27 留下，都是**缺來源**，不是 `okAb` 轉卡缺件）
+
+兩件都要「找到那個 mod，否則就是開不出來」，不能靠重轉或改程式補。
+
+| 卡 | 缺什麼 | 現況 | 歸屬 |
+|---|---|---|---|
+| `UserData/okbreed/` 的 2 張洛天依配種卡（`…luo_tianyi_2024_7001.png`、`…_7002.png`） | `[jq][b2.3]lan_head_v1.0.zipmod`（頭模） | 全盤找過（D:、C:\portable、E:、F:，PowerShell Unicode 搜尋）都沒有；同卡另缺的三個九泉 zipmod 在 `D:\KoikatuSunshinezz\mods\Sideloader Modpack`。配種卡帶遺傳資料，不能用一般 `--oklib card` 重做 | 配種線（f-breeding） |
+| `UserData/Studio/import/2026_0221_1637_17_768_b0af0c56_cards/char_170.png`、`char_363.png` | 服裝 1、2、4 指名 `hair_accessory:200560`，沒有任何 zipmod 提供（`ok_cards.lua verify` 的 outfit-gaps 判 severe） | 卡片本身指名的物件不存在，重轉也一樣；那幾套服裝少那個頭髮配件 | 找到提供 200560 的 mod 後重轉 |
+
