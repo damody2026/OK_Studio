@@ -8169,3 +8169,8 @@ Unreal 兩個目標都重編連結成功。
 - 確認方式（陽性對照）：同一個執行檔加 `OK_SKIP_COPY_BODY_MATERIAL=1` 關掉移植，破圖重現（log `copy body material skipped … targets=2`）；開著時正面、腿部近拍、右側、背面都是連續膚色（log `copy body material -> …`）。圖在 `F:\OpenKoikatsu\Saved\Reports\yvonne-20261127\`（`off_legs_front.png`、`on_full_front.png`、`on_legs_front.png`、`on_side.png`、`on_back.png`）。
 - 缺這一項：沒有和原作遊戲實機對照（無人值守時開不了原作）。
 - 全卡回歸的量表誤報：`reader_jump_check.lua` 原本白／黑像素占 50% 就判「沒有角色」，C016（Ahri）的白色狐尾占滿畫面（白 0.53–0.62、平均亮度 201–208，描邊與身體都在）被判 card_fail。改成 90% 或平均亮度超過 25／235 才算；兩輪全跑的 1299 張圖舊規則誤判 3 張、新規則 0 張，平均亮度全落在 95.9–207.7。
+
+## 2026-11-27 為了重現當機呼叫 game_launch，觸發 F 樹整套街區重建（F 組 f-yvonne）
+- 錯誤：PageFault 重現腳本用 `game_launch` 開 sandbox 街區遊戲當「另一個大行程」，沒先確認 F 樹有沒有啟動器認得的街區 build。F 樹只有 `StudioBreed*` 的 stage，啟動器回報 `No StreetSocial build under Saved/` 就從 Content＋Source 重建（host＋遊戲執行檔、cook、base、stage、patch，16:12–16:25），`game_launch` 300 秒逾時後遊戲還是自己起來了，pid 沒被腳本記到。
+- 影響：12 分鐘的建置與 cook 和別組的實跑同時吃 CPU；機器上一度三個 Unreal（我的讀卡器、我的街區、E 組街區）。產物 `Saved/StreetSocial/Build/StreetAuto202611271612.stage` 是 HEAD `3f085dcbe` 的完整建置，留著（F 樹原本沒有能認的街區 build，下一個開街區的人不必再重建）。遊戲 16792 已用 `reader_stop` 依 pid 停掉。
+- 教訓：呼叫會啟動建置的工具（`game_launch`、`StreetSocial.cmd`）前，先用 `Tools/street_stage.lua newest` 確認有現成 build；拿不到 pid 的啟動要在逾時後自己查行程收掉。

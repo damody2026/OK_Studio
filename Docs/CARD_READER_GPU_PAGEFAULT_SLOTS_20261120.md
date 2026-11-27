@@ -204,3 +204,39 @@
 ### 11.5 還沒解
 
 並行 RDG 下的舊描述子來源。第 4 節的排除實驗（離線描述子位元組、rename、區塊大小、texture reference）全部是序列 RDG 做的，並行下要重做才算數。
+
+## 12. 補丁＋序列 RDG 下仍會當：另一個行程大量配置顯存的時候（2026-11-27，F 組 f-yvonne，F 樹／`F:\UE5.8`）
+
+### 12.1 兩次當機的條件
+
+F 引擎已有 `ClearRecycledOnlineDescriptors`（11-22 起，DLL 11-23 建），讀卡器以 `r.RDG.ParallelExecute=0` 啟動。CrowdAPNG 全卡回歸（`Tools/reader_jump_check.lua`，每張卡一個新讀卡器，開卡、切七套服裝、播動作、截圖）當了兩次，簽章同第 2 節（`Shader Hash = E6753E1EA9F1F20775D8BC0AD963B1EF`、`MainPS`、PageFault／AddressTranslationError Read、VRAM 2.3 GB／31 GB）：
+
+| 卡 | 當機 | 讀卡器 log／Aftermath | 同一時間另一個行程在做什麼 |
+|---|---|---|---|
+| C013 服裝 6 | 08:21:21 | `Saved/Logs/CardReader/20261127-081753-79ae927a.log`、`Saved/Logs/D3D12.0.2026.11.27-08.21.21.nv-gpudmp` | C 組街區遊戲 08:20:56 讀檔、整張 `UniversityCityWP` 重載，遊戲執行緒卡 17 秒後 00:21:15 起大量串流（`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261127T081500\game.log`） |
+| C095 | 14:41:53 | `Saved/Logs/CardReader/20261127-143921-5822624f.log`、`Saved/Logs/D3D12.0.2026.11.27-14.41.53.nv-gpudmp` | E 組編輯器 14:41:19 剛啟動（34 秒前占 slot2） |
+
+兩次都是**另一個行程正在大量配置顯存**（遊戲啟動、整張地圖載入），不只是「機器上有兩個 Unreal」。等機器上只剩一個 Unreal 從同一張卡重跑，兩次都通過。全趟 101 張卡、約 7 小時，只當這兩次。
+
+### 12.2 想按需重現，三種做法都沒重現（驅動 `Saved/Reports/pagefault-two-unreal-20261127/two.lua`，紀錄在同目錄）
+
+| 趟 | 做法 | 結果 |
+|---|---|---|
+| `cyc1` | 兩個讀卡器同時輪流開卡（各自不同的卡，停 6 秒） | 18 分鐘、各 79 張共 158 次開卡，乾淨 |
+| `budget256` | 一個讀卡器，`D3D12.ResidencyDebugBudgetMB=256`（主控台查得 `LastSetBy: SystemSettingsIni`）壓低 residency 預算 | 12 分鐘 77 張，乾淨 |
+| `street2` | 一個讀卡器輪流開卡並切服裝，每 4 張啟動一次 sandbox 街區遊戲 | 18 分鐘 21 張，乾淨；期間我的街區遊戲 16:25 啟動載圖、E 組街區遊戲 16:24 啟動，兩次重載都蓋到 |
+
+讀法與限制：
+
+- `budget256` 期間讀卡器自報 VRAM 仍 1.7–2 GB：residency 管理只驅逐一段時間沒用的物件，每幀都在用的沒法驅逐。所以它只說明「閒置物件被驅逐不會讓 DreamGUI 讀到壞位址」，是 residency 假設的弱反證，不是排除。
+- 失焦驅逐（`D3D12.EvictAllResidentResourcesInBackground`，`D3D12Adapter.cpp:1926`）預設 0，專案沒開，排除。
+- `street2` 第一次 `game_launch` 時 F 樹沒有能認的街區 build，啟動器自己從 Content＋Source 重建了一份（`Saved/StreetSocial/Build/StreetAuto202611271612.stage`，HEAD `3f085dcbe`，12 分鐘），那段時間讀卡器只停在第一張卡；所以 `street2` 實際有效的開卡只有 21 張。
+- 重現率太低：全卡回歸約 7 小時、其他組遊戲啟動／載圖不下十次，只當兩次。三趟共約 48 分鐘不足以否定這個條件。
+
+### 12.3 結論與迴避（給三組的規則）
+
+- **原因還沒找到**。根因修正（第 10 節）之後，序列 RDG 下的殘留機率很低，而且只在另一個行程大量配置顯存時出現；這比 11-19 的「兩個 Unreal 就當」窄得多。三組照常並行測試沒有問題，不用為了讀卡器錯開一般操作。
+- **讀卡器長跑（全卡回歸、批次截圖）會碰到它**。`reader_jump_check.lua` 現在認得這個簽章：讀卡器死掉、log 有 `GPU crash detected` 和這個 shader hash 時，記一行 `<卡> GPUCRASH …; RETRY`，在新讀卡器重跑那張卡一次；同一張卡再當才整趟中止（以前是第一次就 `env_abort`，要人手從那張卡重跑）。
+- 這類中止不算卡片失敗，也不算新改動的回歸：先看同一時間其他樹的 log 有沒有遊戲在啟動或載圖（見 `Docs/ERROR_LOG.md` 2026-11-27）。
+- 下一步（放回待辦）：要按需重現，可能得讓另一個行程在讀卡器正在開卡、切服裝的同一時刻反覆載入整張大地圖（`street2` 的頻率是每 4 張一次，太稀），或在當機 dump 的 `fault_va` 上沿用第 10.2 節的環形緩衝量具，看那個舊描述子是 online heap 裡哪一段留下的。
+
