@@ -30,6 +30,7 @@ pub mod wardrobe;
 pub mod hexp;
 pub mod hstate;
 pub mod hlook;
+pub mod hsay;
 mod hexp_edges;
 pub mod pregnancy;
 pub mod invite;
@@ -192,6 +193,7 @@ impl Rules {
                     .or_else(|| hexp::eval(&kind, &request))
                     .or_else(|| hstate::eval(&kind, &request))
                     .or_else(|| hlook::eval(&kind, &request))
+                    .or_else(|| hsay::eval(&kind, &request))
                     .or_else(|| clinic::eval(&kind, &request))
                     .or_else(|| wardrobe::eval(&kind, &request))
                     .or_else(|| pregnancy::eval(&kind, &request))

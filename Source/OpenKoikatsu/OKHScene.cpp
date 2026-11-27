@@ -1103,6 +1103,9 @@ void UOKHScenePanel::Finish(const TCHAR* Kind){ TRACE_CPUPROFILER_EVENT_SCOPE(OK
     const FString K=Kind;++LineEpoch;
     FOKInteractionModEvents::FireFinish(Gallery,Kind);
     JustCameAt=FPlatformTime::Seconds();JustCame=K.StartsWith(TEXT("org"))?1:K.StartsWith(TEXT("same"))?2:0;
+    // What she has not said anything about yet (the rules' after_* moments; her own climax has its own event).
+    if(K==TEXT("inside"))FinishMoment=Mode==1&&FinishInMouth()?TEXT("mouth"):Mode==1?TEXT("outside"):TEXT("inside");
+    else if(K==TEXT("outside"))FinishMoment=TEXT("outside");
     if(Mode==1){
         ++ServiceFinishes;++HisFinishes;His=0.f;const float OralBefore=Dev(TEXT("oral"));
         // In her mouth only for a mouth pose: on her chest or in her hand is outside her (not swallowed or spat).
@@ -1281,6 +1284,7 @@ void UOKHScenePanel::Click(int32 Kind){
     // rules DLL (the card reader's one-on-one) the same moves are made here.
     case Faster: case Slower: case Toggle: case Stop:{
         const FString Press=Kind==Faster?TEXT("faster"):Kind==Slower?TEXT("slower"):Kind==Toggle?TEXT("toggle"):TEXT("stop");
+        if(Kind==Faster)SpeedUpAt=FPlatformTime::Seconds(); // the original's ClickKind.speedup: she answers it at once
         if(const TSharedPtr<FJsonObject> Said=AskState(Press)){
             double Rate=0;if(Said->TryGetNumberField(TEXT("speed"),Rate)){SpeedValue=FMath::Clamp(float(Rate),0.f,1.f);if(Speed)Speed->SetValue(SpeedValue);}
             bool Strong=false;if(Said->TryGetBoolField(TEXT("strong"),Strong))bStrong=Strong;
@@ -2032,17 +2036,50 @@ void UOKHScenePanel::TickScene(float Delta){
     {TRACE_CPUPROFILER_EVENT_SCOPE(OK_HTickActions);BuildActions();}
 }
 
-static TAutoConsoleVariable<float> CVarHChatEvery(TEXT("ok.HScene.ChatEvery"),5.f,TEXT("She says something by herself after this many quiet seconds, whenever she can talk (0: only answers and reactions)"));
-// Quiet means: nothing of hers on its way (asked, waiting for its answer, or playing) and nothing of his waiting to be
-// sent. Then, every ChatEvery seconds she can talk (not her mouth on him, not x2 and faster: CannotAnswer), a line of
-// her own about how it is now; what he says goes first as before (the Outbox is his).
+static TAutoConsoleVariable<float> CVarHChatEvery(TEXT("ok.HScene.ChatEvery"),0.f,TEXT("Seconds between her own lines; 0: the rules' own windows (the original's 15-25 s, 3 s once she is close), -1: she only answers"));
+// When she says something of her own: the rules decide the moment (ok-rules h_voice_moment, the original's own
+// conditions and timers), this only keeps the timer and hands the moment to her as an event. Quiet means nothing of
+// hers is on its way (asked, waiting for its answer, or playing) and nothing of his is waiting to be sent; her mouth
+// on him and him in her at x2 or faster are CannotAnswer, which the rules refuse every moment for.
 void UOKHScenePanel::TickChatter(){ TRACE_CPUPROFILER_EVENT_SCOPE(OK_H_TickChatter);
     const double Now=FPlatformTime::Seconds();const float Every=CVarHChatEvery.GetValueOnGameThread();
+    if(Every<0.f){QuietSince=Now;return;} // -1: only her answers and reactions
     auto* Girl=Gallery?Gallery->PreviewActor.Get():nullptr;
-    const bool bBusy=!Outbox.IsEmpty()||bReplyPending||(IsValid(Girl)&&Girl->IsSpeaking()&&!Girl->bHBreath)||CannotAnswer();
-    if(QuietSince==0.||bBusy){QuietSince=Now;return;}
-    if(Every<=0.f||Now-QuietSince<Every)return;
-    QuietSince=Now;React(OKT(TEXT("ui.hscene.chat_event")),OKT(TEXT("ui.hscene.chat_note")));
+    const bool bBusy=!Outbox.IsEmpty()||bReplyPending||(IsValid(Girl)&&Girl->IsSpeaking()&&!Girl->bHBreath);
+    if(QuietSince==0.){QuietSince=Now;return;}
+    // The original clears that flag as soon as her gauge falls back under 70 (H3PDarkSonyu.cs:72): a second climb
+    // towards her climax is said again.
+    if(Her<70.f)bSaidClose=false;
+    FOKStreetRules* Rules=OKStreetActiveRules();
+    if(!Rules||!Rules->IsOpen()){ // no rules: the old flat wait, so she is not mute
+        if(bBusy||CannotAnswer()){QuietSince=Now;return;}
+        if(Now-QuietSince<5.)return;
+        QuietSince=Now;React(OKT(TEXT("ui.hscene.chat_event")),OKT(TEXT("ui.hscene.chat_note")));return;}
+    auto Ask=MakeShared<FJsonObject>();Ask->SetStringField(TEXT("rule"),TEXT("h_voice_moment"));
+    Ask->SetStringField(TEXT("state"),Mode==0?SoloState:HBase(Current()));
+    Ask->SetNumberField(TEXT("gauge"),Her);Ask->SetBoolField(TEXT("fast"),Gallery&&Gallery->HBreath.bFast);
+    Ask->SetBoolField(TEXT("busy"),bBusy);Ask->SetBoolField(TEXT("cannot_answer"),CannotAnswer());
+    Ask->SetBoolField(TEXT("hand"),TouchArea!=INDEX_NONE);Ask->SetBoolField(TEXT("said_70"),bSaidClose);
+    Ask->SetBoolField(TEXT("speedup"),SpeedUpAt>QuietSince); // he pressed faster since she last spoke
+    Ask->SetStringField(TEXT("finish"),FinishMoment.IsEmpty()?TEXT("none"):*FinishMoment);
+    Ask->SetBoolField(TEXT("after_line"),FinishMoment.IsEmpty());
+    Ask->SetNumberField(TEXT("idle_elapsed"),Now-QuietSince);
+    Ask->SetNumberField(TEXT("idle_target"),Every>0.f?Every:(IdleTarget>0.f?IdleTarget:20.f));
+    FString Error;const TSharedPtr<FJsonObject> Said=Rules->Eval(Ask,Error);
+    if(!Said.IsValid()){UE_LOG(LogTemp,Warning,TEXT("H scene: the rules said nothing about when she talks (%s)"),*Error);QuietSince=Now;return;}
+    // The window she waits for next is the rules' (the original's 15-25 s, or 3 s once she is close).
+    if(Every<=0.f){const float Min=float(Said->HasField(TEXT("wait_min"))?Said->GetNumberField(TEXT("wait_min")):15.);
+        const float Max=float(Said->HasField(TEXT("wait_max"))?Said->GetNumberField(TEXT("wait_max")):25.);
+        if(IdleTarget<=0.f||IdleWindow!=Min)
+            {IdleWindow=Min;IdleTarget=FMath::FRandRange(Min,FMath::Max(Min,Max));}}
+    bool bSay=false;Said->TryGetBoolField(TEXT("say"),bSay);
+    if(!bSay){if(bBusy||CannotAnswer())QuietSince=Now;return;}
+    FString Moment,Event;Said->TryGetStringField(TEXT("moment"),Moment);Said->TryGetStringField(TEXT("event"),Event);
+    bool bMark=false;Said->TryGetBoolField(TEXT("mark_70"),bMark);if(bMark)bSaidClose=true;
+    if(Moment.StartsWith(TEXT("after_")))FinishMoment.Reset(); // said her line about it: the plain idle line again after this
+    SpeedUpAt=0.;QuietSince=Now;IdleTarget=0.f;
+    UE_LOG(LogTemp,Display,TEXT("H scene: she speaks of her own (%s, %s)"),*Moment,*Event);
+    React(Event.IsEmpty()?OKT(TEXT("ui.hscene.chat_event")):OKT(*Event),OKT(TEXT("ui.hscene.chat_note")));
 }
 bool UOKHScenePanel::CannotAnswer() const{
     const FString Cur=Current(),Base=Mode==0?Cur:HBase(Cur);
@@ -4913,6 +4950,12 @@ TSharedRef<FJsonObject> UOKHScenePanel::Describe() const{
         bool bTurns=false;LookNow->TryGetBoolField(TEXT("neck_turns"),bTurns);G->SetBoolField(TEXT("neck_turns"),bTurns);}
      O->SetObjectField(TEXT("gaze"),G);}
     O->SetNumberField(TEXT("gasp"),GaspPattern);O->SetStringField(TEXT("gasp_file"),GaspName); // her last short gasp (ShortGasp)
+    // When she next says something of her own (h_voice_moment): the window she is waiting out, what she has not
+    // spoken about yet, and whether her "I am close" line has been said since her gauge last rose past 70.
+    {auto C=MakeShared<FJsonObject>();C->SetNumberField(TEXT("quiet"),QuietSince>0.?FPlatformTime::Seconds()-QuietSince:0.);
+     C->SetNumberField(TEXT("idle_target"),IdleTarget);C->SetBoolField(TEXT("said_close"),bSaidClose);
+     C->SetStringField(TEXT("finish_moment"),FinishMoment);C->SetBoolField(TEXT("cannot_answer"),CannotAnswer());
+     O->SetObjectField(TEXT("chat"),C);}
     // The breath / voice tables' own conditions as they stand now (HVoiceCtrl's flags), so a wrong cry can be read back.
     if(Gallery){const FKKHBreathContext& B=Gallery->HBreath;auto V=MakeShared<FJsonObject>();
         V->SetNumberField(TEXT("gauge"),B.Gauge);V->SetBoolField(TEXT("fast"),B.bFast);V->SetBoolField(TEXT("moving"),B.bMoving);

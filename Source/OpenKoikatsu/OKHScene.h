@@ -274,7 +274,11 @@ private:
     // Taken after her no (experience "forced"): her first words and her talk context (Context).
     bool Forced() const;bool bForcedSaid=false;double ForcedSayAt=0.;
     // She talks by herself every ok.HScene.ChatEvery seconds she can (user 2026-11-09), his words go on as before.
-    void TickChatter();double QuietSince=0.;
+    // Her own lines: the rules say when (ok-rules h_voice_moment), this keeps the timer. IdleTarget is the seconds
+    // rolled from the window they give (IdleWindow remembers which window it was rolled from), bSaidClose that her
+    // once-a-scene line about being close has been said, FinishMoment what he last did that she has not spoken about
+    // yet, SpeedUpAt when he last pressed faster.
+    void TickChatter();double QuietSince=0.,SpeedUpAt=0.;float IdleTarget=0.f,IdleWindow=-1.f;bool bSaidClose=false;FString FinishMoment;
     TMap<TWeakObjectPtr<class USceneComponent>,FTransform> TongueRest;TWeakObjectPtr<class AKKPreviewActor> TongueGirl;int32 TongueOutPattern=-2,TongueOutChecked=-1;bool bTongueRaised=false;
     void TickCameraLight(bool bEnd);bool bCameraLit=false; // their key light from the camera
     TMap<TWeakObjectPtr<class UMaterialInstanceDynamic>,FLinearColor> CameraLightWas;FVector CameraLightShown=FVector::ZeroVector;

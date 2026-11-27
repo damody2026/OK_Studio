@@ -456,3 +456,48 @@ game.log 每一聲都有 `H scene: her short gasp <組> in Idle: <檔> (20 to pi
 **要注意的一件事**：索引（`h_breath_index.json`）是基礎庫裡那份（`base_v1/h/voice/`，`ok-extract --oklib h-voices` 產生，
 `Voice root:` 那行 log 會說是哪個）。舊索引沒有 `shorts`，短喘就會每次都說「短喘表沒有第 N 組（舊索引：用 ok-hbreath
 重新匯出）」——這次實跑一開始就是這樣，換上新轉的索引才有聲音。音檔本來就都在庫裡，不必重轉。
+
+## 12. 台詞由 TTS 產生：她什麼時候自己開口（2026-11-27，第 6 步的台詞那半）
+
+喘息與短喘用原作錄好的 H 語音（第 10、11 節），**台詞不用原作的錄音**，改由 AI 依當下狀態寫一句、TTS 唸出來
+（`AOKInteractionMode::HSceneSpeak`，街區本來就有的那條路）。所以要移植的不是檔名表，是**時機與條件**：原作在哪個
+時候播 0xx／1xx／2xx／3xx 的台詞，我們就在那個時候要一句。
+
+規則寫在 [`Tools/ok-rules/src/hsay.rs`](../Tools/ok-rules/src/hsay.rs)（`h_voice_moment`），`UOKHScenePanel::TickChatter`
+只管計時與把「這是哪個時機」當事件交出去，自己不判斷。原作對照（`D:\KoikatuSunshinezz\kks_decomp`）：
+
+| 原作的條件 | 在哪 | 這裡的時機 |
+|---|---|---|
+| `!hand.IsAction() && nowVoices[0].state == breath && flags.voice.Is<Mode>IdleTime()` | `HSonyu.cs:145/291`、`HHoushi`、`HAibu` 同形 | `idle`：他手離開、她只在喘、計時器到 |
+| `HFlag.TimeWait` 的 `timeIdleMin/Max` | `HFlag.cs` | 等待窗 15–25 秒，每次說完重抽 |
+| `gaugeFemale >= 70f` 且 `!isFemale70PercentageVoicePlay` | `HSonyu.cs:1006` | `close`／`close_fast`（看他是否快），一次爬升只說一次 |
+| `SetSonyuWaitTime(false)` 的 `time70Min/Max` | `HFlag.cs` | 過 70 之後等待窗縮成 3 秒——快到的時候她話變多 |
+| 量表掉回 70 以下清掉那個旗標 | `H3PDarkSonyu.cs:72` | 掉回 70 以下 `said_close` 歸零，再爬上去會再說一次 |
+| `flags.click == ClickKind.speedup` | `HSonyu.cs:687` | `speedup`：他按快一點，不等計時器，立刻一句 |
+| 331／335／336 在結束後的待機計時上播，且沒有 after 語音在播時 | `HSonyu.cs:716/810/886` | `after_inside`／`after_outside`／`after_mouth`，說過一次就回到 `idle` |
+
+**不該說的時候不說**，三種都在規則裡擋掉（`say:false` 並附理由）：
+
+- `busy`——她自己的叫聲或上一句台詞還在播（`Outbox` 不空、等回覆中，或 `IsSpeaking() && !bHBreath`）。
+- `cannot_answer`——嘴裡含著他、或他在她裡面速度 x2 以上（專案 2026-11-07 的決定，`UOKHScenePanel::CannotAnswer`）。
+- `hand`——他的手正摸著她：原作也要求手離開才說待機台詞，摸的那一下本來就有短喘回應。
+
+新的控制 MCP 讀得到也改得到：`/hscene` 的 `chat` 有 `quiet`、`idle_target`、`said_close`、`finish_moment`、
+`cannot_answer`；`ok.HScene.ChatEvery` 預設從原本寫死的 5 秒改成 **0 = 用規則給的窗**（>0 為固定秒數，-1 = 她只回答不自己開口）。
+文字走 id ＋ ICU：`ui.hscene.event_voice_{idle,close,close_fast,speedup,after_inside,after_outside,after_mouth}`，三語都有。
+
+驗收：
+
+- `hsay` 八條單元測試（不吃網路、不吃遊戲資料）鎖住時機與條件挑選；`ok-rules` 全套 333 passed / 0 failed。
+- 兩套 feature 的 `cargo check` 乾淨，UE 兩個目標（Editor 與遊戲，Development Win64）`Result: Succeeded`。
+- 活著的 `ok_rules.dll` 用 `/rules action=eval` 九種情形逐一對過（計時器沒到不說、到了說 `idle`、他的手在說不出口、
+  量表 71 說 `close`、快的時候 `close_fast`、按快一點 `speedup`、結束後 `after_inside`、`busy` 與 `cannot_answer` 都閉嘴）。
+- 遊戲實跑（`Saved/StreetSocial/Play-20261127T200136`）：game.log 每隔 15–25 秒一次
+  `H scene: she speaks of her own (idle, ui.hscene.event_voice_idle)`，接著是 TTS 唸出來的
+  `H scene: her line spoken on her (<hash>.ogg)`，然後才回到 `caress breath ... playing`——
+  台詞與喘息沒有互相蓋掉；`/hscene` 的 `idle_target` 每次說完重抽（15.5→17.0→18.5→20.7），她在說話時 `quiet` 歸零、規則一律拒絕。
+  截圖 `E:\OpenKoikatsu\Saved\StreetSocial\Play-20261127T200136\control_shots\shot.0002.png`。
+
+**和原作不一樣的地方**：原作每個時機是固定的錄音編號，這裡只傳出「是哪個時機」，句子由 AI 寫、TTS 唸，所以同一個時機
+每次講的不一樣；TTS 走街區既有的那條路，沒有把哪一家服務寫進規則或面板裡（要換只改街區那一層）。另外原作的 0xx／1xx
+還有一批「他問她答」的台詞，那部分走的是她回答玩家的既有路徑（`React`／`TakeLine`），不在這條待機計時上。
