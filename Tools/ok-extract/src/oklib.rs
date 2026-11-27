@@ -574,14 +574,14 @@ impl Store {
         // non-shared model's is, and the caller recomputes.
         if self.mode == Mode::Replay && crate::okstrict::active().is_some()
             && (!crate::okstrict::library_model(id) || !crate::okstrict::library_answer(query)) {
-            if let Some(raw) = self.pack().and_then(|p| p.get_own(id, query, args)) { return Some((raw, true)); }
+            if let Some(raw) = self.pack().and_then(|p| p.get_own(id, query, args)) { note_pack_use(id, query, args); return Some((raw, true)); }
             let raw = self.get_own(id, query, args)?;
             if crate::okstrict::complete(|a| { a.records.insert((*id, query.to_owned(), args.to_vec()), raw.clone()); }) { return Some((raw, true)); }
             if gap_if_missing { crate::okstrict::gap(|| format!("model {} {query} {}", hex(id), describe_args(args))); }
             return None;
         }
         if let Some(raw) = self.get_own(id, query, args) { return Some((raw, false)); }
-        self.pack().and_then(|p| p.get_own(id, query, args)).map(|raw| (raw, true))
+        self.pack().and_then(|p| p.get_own(id, query, args)).map(|raw| { note_pack_use(id, query, args); (raw, true) })
     }
 
     /// `get_own` without holding a large result in memory (decompressed into a mapped temporary file).
@@ -922,6 +922,27 @@ fn keep_identity(input: &[u8], made: Vec<u8>) -> Result<Vec<u8>, String> {
     let made = crate::okmods::carry_over(input, made)?;
     if png_chunk(input, CARD_CHUNK).is_none() && png_chunk(input, IDENTITY_CHUNK).is_none() { return Ok(made); }
     match card_identity(input) { Some(id) => with_card_identity(&made, &id), None => Ok(made) }
+}
+
+/// `OK_PACK_USED=<file>`: every pack record an open answers from, appended as it is served, one line
+/// `<id> <query> <args>` in the same spelling as `--oklib pack-keys`'s `record` lines (fields 2-4), so the two
+/// `sort -u` against each other. Duplicates are not filtered here -- the open asks for the same record many times and
+/// filtering would need a set as large as the pack.
+///
+/// What it is for: a bred child exported as a whole card carries the union of her ancestors' packs
+/// (`refresh_edited_ok_card` keeps a pack that already covers every outfit as it is, rather than recording a fresh
+/// one), so the card grows with every generation -- measured on one lineage, 2026-11-28: whole card 93.5 MB (gen 1),
+/// 105.0, 124.9, 137.6 (gen 4), pack 41.4 -> 90.0 MB, records 776 -> 1514. These lines are how to tell "one more
+/// ancestor's resources, all of them hers to wear" from "resources nobody in this lineage wears any more", which is
+/// what decides whether there is anything to trim. Diagnostic only, off unless the variable is set.
+fn note_pack_use(id: &Id, query: &str, args: &[u8]) {
+    static OUT: std::sync::OnceLock<Option<Mutex<std::io::BufWriter<File>>>> = std::sync::OnceLock::new();
+    let Some(out) = OUT.get_or_init(|| std::env::var_os("OK_PACK_USED")
+        .and_then(|path| File::options().create(true).append(true).open(path).ok())
+        .map(|f| Mutex::new(std::io::BufWriter::new(f)))) else { return };
+    let mut out = out.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = writeln!(out, "{} {query} {}", hex(id), hex(args));
+    let _ = out.flush();
 }
 
 /// `okLc` payload: zstd of this. Records are kept uncompressed inside (models compress per record with
@@ -2917,7 +2938,8 @@ pub(crate) fn memo_bytes_visit<A: serde::Serialize + ?Sized, T>(bytes: &[u8], me
     let own = crate::okstrict::active().is_some()
         && (!crate::okstrict::library_model(&id) || !crate::okstrict::library_answer(method));
     let library = if own { None } else { store.get_own_source(&id, method, &arg_bytes) };
-    let raw = library.or_else(|| store.pack().and_then(|p| p.get_own_source(&id, method, &arg_bytes)))?;
+    let raw = library.or_else(|| store.pack().and_then(|p| p.get_own_source(&id, method, &arg_bytes))
+        .inspect(|_| note_pack_use(&id, method, &arg_bytes)))?;
     let value = visit(&raw)?;
     store.hits.fetch_add(1, Ordering::Relaxed);
     Some(value)
