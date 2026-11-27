@@ -65,12 +65,16 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
  if(!InPlace(RowSpot)){static TSet<FString> Told; // asked every 2 s: said once per heroine and place
   if(!Told.Contains(FString::Printf(TEXT("%d %s"),I,*PlaceId))){Told.Add(FString::Printf(TEXT("%d %s"),I,*PlaceId));UE_LOG(LogTemp,Display,TEXT("Street spot: actor %d at %s, row spot %s is outside the place"),I,*PlaceId,*RowSpot.ToCompactString());}}
  if(OKStreetCityMode()&&GetWorld()){
-  auto Clear=[&](const FVector& At){FCollisionQueryParams Q(SCENE_QUERY_STAT(StreetSpotClear),false,this);
+  // What keeps her off a spot, or nullptr when she can stand there. The checks and their order are Clear()'s own; each
+  // says which one failed, for the log (one "is blocked" sent the next reader to the map's furniture for a heroine that
+  // stood in another's place).
+  auto Blocker=[&](const FVector& At)->const TCHAR*{FCollisionQueryParams Q(SCENE_QUERY_STAT(StreetSpotClear),false,this);
    // Not where another heroine already stands (刻晴 and 爱丽丝 were both moved to the same free spot by the booth).
-   for(const auto& Other:State->Agents)if(Other.Slot!=I&&FVector::Dist2D(Other.Position,At)<50.f&&FMath::Abs(Other.Position.Z-At.Z)<100.f)return false;
+   for(const auto& Other:State->Agents)if(Other.Slot!=I&&FVector::Dist2D(Other.Position,At)<50.f&&FMath::Abs(Other.Position.Z-At.Z)<100.f)return TEXT("is taken by another heroine");
    // A seat or a tabletop under her feet, traced from above her head (the ground snap's 70 cm start is under a table's top).
-   {FHitResult Top;if(GetWorld()->LineTraceSingleByChannel(Top,At+FVector(0,0,150),At-FVector(0,0,30),ECC_WorldStatic,Q)&&Top.ImpactPoint.Z>At.Z+20.f)return false;}
-   return !GetWorld()->OverlapAnyTestByChannel(At+FVector(0,0,OKStreetBodyLift()),FQuat::Identity,ECC_WorldStatic,FCollisionShape::MakeCapsule(25,OKStreetBodyHalf()),Q);};
+   {FHitResult Top;if(GetWorld()->LineTraceSingleByChannel(Top,At+FVector(0,0,150),At-FVector(0,0,30),ECC_WorldStatic,Q)&&Top.ImpactPoint.Z>At.Z+20.f)return TEXT("has a seat or a tabletop under her feet");}
+   return GetWorld()->OverlapAnyTestByChannel(At+FVector(0,0,OKStreetBodyLift()),FQuat::Identity,ECC_WorldStatic,FCollisionShape::MakeCapsule(25,OKStreetBodyHalf()),Q)?TEXT("puts her body into furniture or a wall"):nullptr;};
+  auto Clear=[&](const FVector& At){return Blocker(At)==nullptr;};
   // The anchor may be the seat itself (the drink shop's booth: work fell back to a seat, the bench is under every one of
   // the three): then round it, 80 then 140 cm out, still inside the place.
   TArray<FVector> Tries;for(const FVector& Try:{Spot+Turn.RotateVector(FVector(Row,Side,0)),Spot+Turn.RotateVector(FVector(0,Side,0))})if(InPlace(Try))Tries.Add(Try);Tries.Add(Spot);
@@ -81,8 +85,8 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
   const bool Forced=CVarOKStreetSpotForceSearch.GetValueOnGameThread()!=0;
   // Why the row spot was given up, said as it is: every move used to read "is in furniture", also for a row spot
   // outside the place (c-conquest conq1127b: 安可's spot 2 cm outside the convenience store's west wall).
-  const bool Outside=!InPlace(RowSpot),Blocked=!Outside&&!Clear(RowSpot);
-  const TCHAR* Why=Outside?TEXT("is outside the place"):Blocked?TEXT("is blocked (furniture, a seat or another heroine)"):TEXT("was searched again (ok.street.SpotForceSearch)");
+  const bool Outside=!InPlace(RowSpot);const TCHAR* BlockedBy=Outside?nullptr:Blocker(RowSpot);const bool Blocked=BlockedBy!=nullptr;
+  const TCHAR* Why=Outside?TEXT("is outside the place"):Blocked?BlockedBy:TEXT("was searched again (ok.street.SpotForceSearch)");
   if(Forced||Outside||Blocked){
    static TMap<FString,FVector> Chosen;const FString Key=FString::Printf(TEXT("%d %s %.0f %.0f"),I,*PlaceId,RowSpot.X,RowSpot.Y);
    if(const FVector* Was=Chosen.Find(Key);Was&&!Forced)return *Was;
