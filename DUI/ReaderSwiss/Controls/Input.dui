@@ -1,0 +1,11 @@
+// A text or number field mirrored from the character controller.
+class /Game/UI/ReaderSwiss/Controls/WBP_OKInput
+use "SwissPreset.dui" as ui
+
+Widget Root {
+    AnchorData.SizeDelta = (200, 40)
+    + Overlay { }
+    Native.TextInput Input {
+        @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+    }
+}

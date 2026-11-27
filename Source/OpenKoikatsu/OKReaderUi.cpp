@@ -1,0 +1,128 @@
+#include "OKReaderUi.h"
+#include "Misc/CommandLine.h"
+#include "Misc/ConfigCacheIni.h"
+#include "Misc/Parse.h"
+
+namespace OKReaderUi
+{
+	static const TCHAR* Section = TEXT("OK.Reader");
+	static const TCHAR* Key = TEXT("UiSet");
+
+	const TArray<FSet>& Sets()
+	{
+		static const TArray<FSet> All = []()
+		{
+			TArray<FSet> Out;
+			{
+				// The interface the reader has shown since 2026-11-18 (Docs/CARD_READER_DREAMGUI.md): the left panel with
+				// the tabs, the category rail and the controls, the 3D view in the middle, the drawers on the right.
+				FSet& Each = Out.AddDefaulted_GetRef();
+				Each.Name = TEXT("classic");
+				Each.Label = TEXT("預設介面");
+				Each.About = TEXT("左欄分頁與分類、中間 3D 視窗、右欄抽屜（2026-11-18 起的版面）。");
+				Each.Content = TEXT("Reader");
+				// Its pages are the shared ReaderEditor/pages.json.
+				Each.Style = FStyle{ 560.f, 540.f, 440.f, 56.f, -76.f, 104.f };
+			}
+			{
+				// Swiss / International Typographic Style, after the design package of 2026-11-26: a four-region grid
+				// (rail / parameters / view / tools), paper and ink with one red, two type sizes, hairlines and no
+				// rounding. It carries its own page definitions, which gather the 40 pages into 22.
+				FSet& Each = Out.AddDefaulted_GetRef();
+				Each.Name = TEXT("swiss");
+				Each.Label = TEXT("瑞士風格");
+				Each.About = TEXT("四區網格、紙與墨加一點紅、兩級字階、細線無圓角；頁面收斂成 22 頁。");
+				Each.Content = TEXT("ReaderSwiss");
+				Each.PagesFile = TEXT("ReaderEditor/pages.swiss.json");
+				// The grid: rail 127.33 + parameters 430 on the left, tools 278.67 on the right, a 76-high top bar.
+				// The left panel is the two left regions, so dragging it in below that would break the grid: its
+				// minimum is its designed width and the handle can only widen it.
+				Each.Style = FStyle{ 557.f, 557.f, 279.f, 76.f, -96.f, 127.f };
+			}
+			{
+				// No DreamGUI screen at all: the controller's own UMG gallery stays drawn, which is what -LegacyReader
+				// has always given. Kept for comparing against the others.
+				FSet& Each = Out.AddDefaulted_GetRef();
+				Each.Name = TEXT("legacy");
+				Each.Label = TEXT("舊版 UMG");
+				Each.About = TEXT("最早的 UMG 畫面（UOKGalleryWidget），留著做對照。");
+			}
+			return Out;
+		}();
+		return All;
+	}
+
+	const FSet* Find(const FString& Name)
+	{
+		if (Name.IsEmpty()) return nullptr;
+		for (const FSet& Each : Sets()) if (Each.Name.Equals(Name, ESearchCase::IgnoreCase)) return &Each;
+		return nullptr;
+	}
+
+	FString SavedName()
+	{
+		FString Name;
+		if (GConfig) GConfig->GetString(Section, Key, Name, GGameUserSettingsIni);
+		return Name;
+	}
+
+	void Save(const FString& Name)
+	{
+		if (!GConfig) return;
+		GConfig->SetString(Section, Key, *Name, GGameUserSettingsIni);
+		GConfig->Flush(false, GGameUserSettingsIni);
+	}
+
+	// Null until the first Active(); then the set in use, which only Use() moves.
+	static const FSet* GActive = nullptr;
+
+	const FSet& Active()
+	{
+		if (GActive) return *GActive;
+		const FSet& Chosen = []() -> const FSet&
+		{
+			const TArray<FSet>& All = Sets();
+			FString Wanted;
+			const TCHAR* Where = TEXT("");
+			if (FParse::Value(FCommandLine::Get(), TEXT("-ReaderUI="), Wanted) && !Wanted.IsEmpty())
+			{
+				Where = TEXT("-ReaderUI=");
+			}
+			else if (FParse::Param(FCommandLine::Get(), TEXT("LegacyReader")))
+			{
+				// The flag that predates the sets, and what the launcher still passes.
+				Wanted = TEXT("legacy");
+				Where = TEXT("-LegacyReader");
+			}
+			else if (!(Wanted = SavedName()).IsEmpty())
+			{
+				Where = TEXT("the saved choice");
+			}
+			if (Wanted.IsEmpty()) return All[0];
+			if (const FSet* Found = Find(Wanted))
+			{
+				UE_LOG(LogTemp, Log, TEXT("ok.ReaderUI: %s (%s)"), *Found->Name, Where);
+				return *Found;
+			}
+			// A name no set has: say so and open the default, rather than leave the reader with nothing drawn.
+			FString Names;
+			for (const FSet& Each : All) Names += (Names.IsEmpty() ? TEXT("") : TEXT(", ")) + Each.Name;
+			UE_LOG(LogTemp, Warning, TEXT("ok.ReaderUI: no UI set named \"%s\" (%s); opening %s. There are: %s"),
+				*Wanted, Where, *All[0].Name, *Names);
+			return All[0];
+		}();
+		GActive = &Chosen;
+		return Chosen;
+	}
+
+	bool Use(const FString& Name)
+	{
+		const FSet* Found = Find(Name);
+		if (!Found) return false;
+		Active();	// resolve the startup choice first, so GActive is never set before it was read
+		GActive = Found;
+		return true;
+	}
+
+	FString ActiveName() { return Active().Name; }
+}

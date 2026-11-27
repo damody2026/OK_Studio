@@ -1,0 +1,456 @@
+{
+  "version": 1,
+  "about": "瑞士風格介面（ReaderSwiss）的頁面定義：資訊架構照 2026-11-26 設計包的 UI RESET v0.21.1，編輯頁 6 類 22 頁。預設介面讀的是 pages.json，兩份互不影響。見 Docs/READER_UI_SETS.md。",
+  "categories": [
+    {
+      "name": "臉",
+      "subs": [
+        {
+          "name": "臉型",
+          "sources": [
+            {
+              "shape": "face",
+              "group": 0
+            },
+            {
+              "shape": "face",
+              "group": 1
+            },
+            {
+              "shape": "face",
+              "group": 2
+            }
+          ],
+          "bone_category": "原遊戲參數",
+          "pickers": {
+            "targets": [
+              "cheek",
+              "mole"
+            ],
+            "properties": [
+              "cheek",
+              "mole"
+            ]
+          }
+        },
+        {
+          "name": "眉毛",
+          "sources": [
+            {
+              "shape": "face",
+              "group": 3
+            }
+          ],
+          "bone_category": "原遊戲參數",
+          "pickers": {
+            "targets": [
+              "eyebrow"
+            ],
+            "properties": [
+              "eyebrow"
+            ]
+          }
+        },
+        {
+          "name": "眼睛",
+          "sources": [
+            {
+              "shape": "face",
+              "group": 4
+            }
+          ],
+          "bone_category": "原遊戲參數",
+          "pickers": {
+            "targets": [
+              "pupil",
+              "gradation",
+              "eye_white",
+              "eye_hi_",
+              "eyeline_",
+              "eyeshadow"
+            ],
+            "properties": [
+              "pupil",
+              "grad",
+              "white",
+              "hlUp",
+              "hlDown",
+              "eyeline",
+              "eyeshadow"
+            ]
+          }
+        },
+        {
+          "name": "瞳孔貼圖",
+          "builder": "eye_overlays",
+          "bone_category": "原遊戲參數"
+        },
+        {
+          "name": "鼻子・嘴巴・耳朵",
+          "sources": [
+            {
+              "shape": "face",
+              "group": 5
+            },
+            {
+              "shape": "face",
+              "group": 6
+            },
+            {
+              "shape": "face",
+              "group": 7
+            }
+          ],
+          "bone_category": "原遊戲參數",
+          "pickers": {
+            "targets": [
+              "nose",
+              "lip"
+            ],
+            "properties": [
+              "lip"
+            ]
+          }
+        },
+        {
+          "name": "眼球骨骼",
+          "sources": [
+            {
+              "widget": "bone_axes"
+            },
+            {
+              "rows": "bones"
+            }
+          ],
+          "shown_only": true,
+          "bone_category": "骨骼調整：眼球",
+          "signature": "bone_category",
+          "needs": "bones"
+        },
+        {
+          "name": "膚質與頭型",
+          "bone_category": "原遊戲參數",
+          "pickers": {
+            "targets": [
+              "head",
+              "face_detail",
+              "facepaint"
+            ],
+            "properties": [
+              "detail",
+              "paint",
+              "skin"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "頭髮",
+      "subs": [
+        {
+          "name": "髮型",
+          "pickers": {
+            "targets": [
+              "hair0",
+              "hair1",
+              "hair2",
+              "hair3",
+              "hair_gloss"
+            ],
+            "properties": []
+          }
+        },
+        {
+          "name": "髮色",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "hair",
+              "髮"
+            ]
+          }
+        },
+        {
+          "name": "追加髮型",
+          "builder": "hairdeck"
+        }
+      ]
+    },
+    {
+      "name": "身子",
+      "subs": [
+        {
+          "name": "身體",
+          "sources": [
+            {
+              "shape": "body",
+              "group": 0
+            },
+            {
+              "shape": "body",
+              "group": 2
+            },
+            {
+              "shape": "body",
+              "group": 3
+            }
+          ],
+          "bone_category": "原遊戲參數"
+        },
+        {
+          "name": "胸部",
+          "sources": [
+            {
+              "shape": "body",
+              "group": 1
+            },
+            {
+              "rows": "bust"
+            }
+          ],
+          "bone_category": "原遊戲參數"
+        },
+        {
+          "name": "手臂與腿部",
+          "sources": [
+            {
+              "shape": "body",
+              "group": 4
+            },
+            {
+              "shape": "body",
+              "group": 5
+            }
+          ],
+          "bone_category": "原遊戲參數"
+        },
+        {
+          "name": "骨骼",
+          "sources": [
+            {
+              "widget": "bone_category"
+            },
+            {
+              "widget": "bone_axes"
+            },
+            {
+              "rows": "bones"
+            }
+          ],
+          "shown_only": true,
+          "signature": "bone_category",
+          "enter": "first_bone_category"
+        },
+        {
+          "name": "懷孕",
+          "sources": [
+            {
+              "widget": "pregnancy_box"
+            }
+          ],
+          "bone_category": "腹部形變"
+        },
+        {
+          "name": "皮膚",
+          "pickers": {
+            "targets": [
+              "body_detail",
+              "sunburn",
+              "nipple",
+              "underhair",
+              "bodypaint"
+            ],
+            "properties": [
+              "body.",
+              "sunburn",
+              "nip",
+              "underhair"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "衣服",
+      "subs": [
+        {
+          "name": "穿著",
+          "sources": [
+            {
+              "drawer": "Clothes"
+            }
+          ]
+        },
+        {
+          "name": "服裝",
+          "sources": [
+            {
+              "widget": "outfit_row"
+            },
+            {
+              "widget": "outfit_nav"
+            }
+          ],
+          "pickers": {
+            "targets": [
+              "clothes",
+              "pattern",
+              "emblem",
+              "sub"
+            ],
+            "properties": []
+          }
+        },
+        {
+          "name": "顏色",
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "clothes"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "配件",
+      "subs": [
+        {
+          "name": "飾品",
+          "sources": [
+            {
+              "widget": "appearance_panel"
+            }
+          ],
+          "enter": "accessory_slot_scope",
+          "own_buttons": [
+            {
+              "label": "新增飾品欄位",
+              "action": "add_accessory_slot"
+            }
+          ],
+          "pickers": {
+            "targets": [],
+            "properties": [
+              "accessory",
+              "飾品"
+            ]
+          }
+        },
+        {
+          "name": "屬性",
+          "sources": [
+            {
+              "widget": "property_panel"
+            }
+          ],
+          "enter": "all_properties"
+        }
+      ]
+    },
+    {
+      "name": "角色資訊",
+      "subs": [
+        {
+          "name": "角色",
+          "sources": [
+            {
+              "widget": "inspect_col"
+            }
+          ],
+          "enter": "show_inspect_col"
+        }
+      ]
+    },
+    {
+      "name": "人物卡總欄",
+      "tab": 1,
+      "subs": [
+        {
+          "name": "人物卡",
+          "sources": [
+            {
+              "widget": "card_col"
+            }
+          ]
+        },
+        {
+          "name": "配種",
+          "builder": "breed"
+        }
+      ]
+    },
+    {
+      "name": "衣服卡總欄",
+      "tab": 2,
+      "subs": [
+        {
+          "name": "服裝卡",
+          "sources": [
+            {
+              "named": "OkClothesRow"
+            }
+          ],
+          "builder": "okclothes_grid"
+        }
+      ]
+    },
+    {
+      "name": "設定／介面",
+      "tab": 3,
+      "subs": [
+        {
+          "name": "介面",
+          "items": [
+            {
+              "widget": "font_size_row"
+            },
+            {
+              "kind": "choice",
+              "key": "reader.lang",
+              "label_id": "reader.settings.language"
+            }
+          ]
+        },
+        {
+          "name": "效能",
+          "builder": "ui_rate"
+        },
+        {
+          "name": "介面風格",
+          "builder": "ui_set"
+        },
+        {
+          "name": "光影",
+          "sources": [
+            {
+              "drawer": "Lighting"
+            }
+          ]
+        },
+        {
+          "name": "角色風格",
+          "sources": [
+            {
+              "widget": "style_box"
+            }
+          ],
+          "bone_category": "角色風格"
+        },
+        {
+          "name": "物理",
+          "sources": [
+            {
+              "rows": "physics"
+            }
+          ]
+        },
+        {
+          "name": "遊戲目錄",
+          "builder": "game_root"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+// A check box and its caption, mirrored from the character controller.
+class /Game/UI/ReaderSwiss/Controls/WBP_OKToggle
+use "SwissPreset.dui" as ui
+
+Widget Root {
+    AnchorData.SizeDelta = (300, 36)
+    + HorizontalBox { Spacing = 8 }
+    Native.Toggle Toggle {
+        @slot { VerticalAlignment = Center  MinDesiredSize = (18, 18)  MaxDesiredSize = (18, 18) }
+    }
+    Text Label : ui.Body {
+        Text = ""
+        FontSize = @ui.SizeCaption
+        @slot { VerticalAlignment = Center  SizeRule = Fill }
+    }
+}

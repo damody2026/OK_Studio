@@ -140,15 +140,36 @@ end)
 T:case("a_bad_page_file_never_brings_back_the_old_ui", function(t)
   local screen = read("Source/OpenKoikatsu/OKReaderScreen.cpp")
   local gallery = read("Source/OpenKoikatsu/OKGalleryWidget.cpp")
-  local loader = screen:match("void UOKReaderScreen::BuildCategories%(%)(.-)\nvoid UOKReaderScreen::")
-  t:truthy(loader, "BuildCategories found")
+  -- The page file is read in BuildBaseCategories; BuildCategories is the wrapper that calls it and adds the mod pages.
+  local loader = screen:match("void UOKReaderScreen::BuildBaseCategories%(%)(.-)\nvoid UOKReaderScreen::")
+  t:truthy(loader, "BuildBaseCategories found")
   t:contains(loader, "NEVER fall back to the old UMG reader")
   loader = loader:gsub("//[^\n]*", "")	-- the code, not what its comments say about it
   t:contains(loader, "暫用內建頁面")
   t:falsy(loader:find("LegacyReader", 1, true), "the page loader must not decide on the old UI")
   t:falsy(loader:find("return nullptr", 1, true), "the page loader must not give up the screen")
-  -- The old reader is reached by -LegacyReader alone (or a failed screen open, which is not about the page file).
-  t:contains(gallery, 'if(!FParse::Param(FCommandLine::Get(),TEXT("LegacyReader")))if((ReaderScreen=UOKReaderScreen::Open(this))!=nullptr)')
+  -- The old reader is reached only by asking for the "legacy" UI set -- -ReaderUI=legacy, the -LegacyReader flag that
+  -- means the same, or the saved choice (OKReaderUi.cpp) -- or by a failed screen open, which is not about the page
+  -- file. The startup path itself asks the set and nothing else.
+  t:contains(gallery, "if(!OKReaderUi::Active().IsLegacy())AdoptReaderScreen(UOKReaderScreen::Open(this));")
+  local sets = read("Source/OpenKoikatsu/OKReaderUi.cpp")
+  t:contains(sets, 'Each.Name = TEXT("legacy")')
+  t:contains(sets, 'TEXT("LegacyReader")')	-- the old flag keeps working
+end)
+
+-- Each UI set names a folder of compiled widgets and may bring its own page file; both must exist, or the reader opens
+-- a set with nothing to draw (the Swiss set's pages are its own, so a rename would silently fall back to the default).
+T:case("every_ui_set_has_its_widgets_and_its_pages", function(t)
+  local sets = read("Source/OpenKoikatsu/OKReaderUi.cpp")
+  for content in sets:gmatch('Each%.Content = TEXT%("([^"]+)"%)') do
+    t:truthy(ok.path.is_file(ok.path.join(ok.root, "DUI/" .. content .. "/widgets.json")),
+      "DUI/" .. content .. "/widgets.json for UI set content " .. content)
+    t:truthy(ok.path.is_file(ok.path.join(ok.root, "DUI/" .. content .. "/ReaderScreen.dui")),
+      "DUI/" .. content .. "/ReaderScreen.dui")
+  end
+  for pages in sets:gmatch('Each%.PagesFile = TEXT%("([^"]+)"%)') do
+    t:truthy(ok.path.is_file(ok.path.join(ok.root, "Config/" .. pages)), "Config/" .. pages)
+  end
 end)
 
 T:run()

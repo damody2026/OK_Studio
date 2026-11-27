@@ -1019,6 +1019,10 @@ public:
 	UPROPERTY() TObjectPtr<UTextBlock> FpsText;
 	// The DreamGUI screen that shows these UMG controls (OKReaderScreen.h); null keeps the UMG controls on screen.
 	UPROPERTY() TObjectPtr<class UOKReaderScreen> ReaderScreen;
+	// Take this screen as the one drawing the interface (null: none, so these UMG controls are the interface again).
+	// Both the reader's startup and a switch between UI sets (UOKReaderScreen::SwitchTo) go through here, so what it
+	// takes to hide or restore this layer is written once.
+	void AdoptReaderScreen(class UOKReaderScreen* Screen);
 	// A report for the user (loaded, saved, a mod missing): on the DreamGUI screen's notice when it is shown, else the
 	// engine's on-screen messages (those draw at the top left, over the screen's left panel). Key replaces a report
 	// with the same key, as AddOnScreenDebugMessage does.

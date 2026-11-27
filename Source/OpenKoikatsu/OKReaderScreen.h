@@ -218,6 +218,11 @@ public:
 	// "pagefit": the shown page's height against the left scroll box (its view, how far it lets you scroll): a page
 	// taller than the view must scroll to its end (MISMATCH otherwise). Read a few frames after the page opens.
 	FString PageFit() const;
+	// Show another UI set now (ok.ReaderUI use <name>, or 設定／介面 › 介面風格): the screen that is up comes down,
+	// the other set's screen opens over the same UMG model, and the choice is saved for the next start. OutNote says
+	// what happened, for the console and the notice. False when no set has that name, or when the other screen would
+	// not open -- then the reader is left on the legacy UMG controls, which is said in OutNote.
+	static bool SwitchTo(const FString& Name,FString& OutNote);
 	void ShowTabPublic(int32 Index){ShowTab(Index);}
 	void SetLeftWidth(float Width);
 	// 設定 › 遊戲目錄 from outside the page (ok.ReaderScreen gameroot/library): saved as the page saves it, and the page,
@@ -397,6 +402,8 @@ private:
 	void BuildGameRootPage(UDreamWidget* Page);
 	// 設定 › 介面更新率: how many times a second the DreamGUI interface updates (DreamUI.UpdateRate), apart from the 3D view.
 	void BuildUIRatePage(UDreamWidget* Page);
+	// 設定／介面 › 介面風格: which UI set the reader shows (OKReaderUi.h), switched here and saved.
+	void BuildUiSetPage(UDreamWidget* Page);
 	void CheckGameRoot(const FString& Root);
 	void CheckLocalLibrary(const FString& Library);
 	static FString PickFolder(const FString& Title,const FString& Start);

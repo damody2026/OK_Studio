@@ -8176,3 +8176,20 @@ prefab 状态节点**，网格本身就不一样。
   （`cargo test --release --lib` 兩套 feature 都跑），別只看編得過。
 - **修正**：刪掉那兩支舊分支，保留會把整數範圍往下傳的那兩支；`cargo test --release --lib` 從 557 passed / 1 failed
   變成 **558 passed / 0 failed**，`plugins.rs` 也不再有 `unreachable_pattern`。
+
+## 2026-11-28（e-reader-ui2）測試用函式名當錨點，函式一拆這條檢查就空轉了
+
+- **錯在哪**：`Tools/tests/test_reader_pages.lua` 的 `a_bad_page_file_never_brings_back_the_old_ui`
+  用 `void UOKReaderScreen::BuildCategories%(%)(.-)\nvoid UOKReaderScreen::` 把那個函式的本文抓出來檢查。
+  後來頁面讀取的程式搬進了 `BuildBaseCategories`，`BuildCategories` 只剩三行包裝，於是這條檢查抓到的是包裝，
+  裡面什麼都沒有。**這次接手時它就是紅的**（不是這輪改壞的），我加 UI 集合之前先確認過 HEAD 也紅。
+- **後果**：那條規則（「頁面定義檔壞掉也絕不回到舊版 UMG 畫面」是使用者 2026-11-19 定的）有一段時間沒有真的被檢查；
+  同一個檔案裡其他 15 條是綠的，所以跑測試的人看到的是「一條紅的」，很容易當成已知失敗略過。
+- **一般教訓**：**用函式名當錨點的原始碼檢查，會在重構時安靜地失去目標**。抓不到內容時要當成失敗
+  （這條有 `t:truthy(loader, ...)`，但它抓得到包裝，所以仍然算「抓到了」）。錨點要選**規則本身的字串**
+  （這裡是 `NEVER fall back to the old UMG reader` 那句註解與 `暫用內建頁面`），或在抓到的片段上加一條
+  「這段必須有幾行以上」的下限。
+- **修正**：錨點改成 `BuildBaseCategories`，並在同一條裡把「啟動路徑只問 UI 集合」寫成新的字串檢查
+  （`if(!OKReaderUi::Active().IsLegacy())AdoptReaderScreen(...)`）；另加一條
+  `every_ui_set_has_its_widgets_and_its_pages`，檢查每一套 UI 宣告的 `DUI/<Content>/` 與 `PagesFile` 真的在。
+  `Tools\lua\lua.exe Tools\tests\test_reader_pages.lua`：17 passed / 0 failed。

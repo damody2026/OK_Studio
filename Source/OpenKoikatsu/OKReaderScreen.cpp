@@ -1,4 +1,5 @@
 #include "OKReaderScreen.h"
+#include "OKReaderUi.h"
 #include "UObject/UObjectIterator.h"
 #include "Engine/Texture.h"
 #include "RHIStats.h"
@@ -102,7 +103,12 @@ bool OKReaderPicturesShown();	// ok.ReaderPictures (below)
 
 namespace
 {
-const TCHAR* GScreenPath=TEXT("/Game/UI/Reader/WBP_ReaderScreen.WBP_ReaderScreen_C");
+// The screen and the control assets of the UI set the reader was opened with (OKReaderUi.h): the set names the folder
+// they were compiled into, so a second set is a second .dui tree rather than a copy of this class.
+FString ScreenAssetPath()
+{
+	return FString::Printf(TEXT("/Game/UI/%s/WBP_ReaderScreen.WBP_ReaderScreen_C"),*OKReaderUi::Active().Content);
+}
 TWeakObjectPtr<UOKReaderScreen> GScreen;
 
 // Who moved the reader's camera last (ok.ReaderScreen look): the player controller says so when the mouse turns, pans or
@@ -539,8 +545,9 @@ UOKReaderScreen* UOKReaderScreen::Open(UOKCharacterController* Controller)
 			return nullptr;
 		}
 	}
-	UClass* Class=LoadClass<UOKReaderScreen>(nullptr,GScreenPath);
-	if(!Class){UE_LOG(LogTemp,Warning,TEXT("Reader screen %s missing: the reader keeps its UMG controls"),GScreenPath);return nullptr;}
+	const FString ScreenPath=ScreenAssetPath();
+	UClass* Class=LoadClass<UOKReaderScreen>(nullptr,*ScreenPath);
+	if(!Class){UE_LOG(LogTemp,Warning,TEXT("Reader screen %s missing: the reader keeps its UMG controls"),*ScreenPath);return nullptr;}
 	// D3D12 moves textures to compact its texture pool (after a collection frees many, a card switch); with the reader's
 	// DreamGUI screen up, a draw then sampled a moved texture's old place: a GPU page fault ("DefragFree: 1" on the
 	// released texture in the D3D12 tracking log). 2026-11-19: eight rounds of card loads + source switches + obj gc with
@@ -558,6 +565,12 @@ UOKReaderScreen* UOKReaderScreen::Open(UOKCharacterController* Controller)
 	auto* Screen=Cast<UOKReaderScreen>(UDreamUIBPLibrary::AddWidgetOfClassToViewport(Controller,Class,10));
 	if(!Screen)return nullptr;
 	Screen->Controller=Controller;GScreen=Screen;Screen->UiScale=UiScaleOf(Controller);
+	// The panel widths and the bar over the view are the set's (OKReaderUi::FStyle): the .dui lays its own tree out, but
+	// the C++ is what keeps the panels against the viewport and the 3D view between them.
+	{
+		const OKReaderUi::FStyle& Style=OKReaderUi::Active().Style;
+		Screen->LeftWidth=Style.LeftWidth;Screen->RightWidth=Style.RightWidth;Screen->NoticeTop=Style.NoticeTop;
+	}
 	// The one-on-one and the studio collapse the controller's UMG layer, and with it its NativeTick, which is what ticks
 	// this screen: nothing hid it, and it went on drawing under those modes (screenshots 2026-11-19) while press reported
 	// its controls not shown. Its own ticker follows the controller instead (FollowController).
@@ -587,6 +600,51 @@ UOKReaderScreen* UOKReaderScreen::Open(UOKCharacterController* Controller)
 	return Screen;
 }
 
+bool UOKReaderScreen::SwitchTo(const FString& Name,FString& OutNote)
+{
+	const OKReaderUi::FSet* Wanted=OKReaderUi::Find(Name);
+	if(!Wanted)
+	{
+		FString Names;for(const OKReaderUi::FSet& Each:OKReaderUi::Sets())Names+=(Names.IsEmpty()?TEXT(""):TEXT(", "))+Each.Name;
+		OutNote=FString::Printf(TEXT("沒有叫「%s」的介面；有：%s"),*Name,*Names);return false;
+	}
+	UOKReaderScreen* Up=GScreen.Get();
+	// The controller is the model under every set, and it outlives the screens: with the legacy set up there is no
+	// screen to ask, so it is found the way the rest of the project finds it.
+	UOKCharacterController* G=Up?Up->GetController():nullptr;
+	if(!G)for(TObjectIterator<UOKCharacterController> It;It;++It)if(IsValid(*It)&&It->GetWorld()){G=*It;break;}
+	if(!G){OutNote=TEXT("讀卡器還沒開起來");return false;}
+	if(Wanted->Name==OKReaderUi::ActiveName()&&((Up!=nullptr)!=Wanted->IsLegacy()))
+	{
+		OutNote=FString::Printf(TEXT("已經是「%s」"),*Wanted->Label);OKReaderUi::Save(Wanted->Name);return true;
+	}
+	// Building the other set's screen is a page build per tab plus the card tiles: over half a second on a full folder,
+	// so it says what it is doing (Docs/READER_BUSY_PROGRESS.md).
+	OKBusy::FScope Busy(FString::Printf(TEXT("切換介面：%s"),*Wanted->Label));
+	if(Up)
+	{
+		// Decodes on worker threads stop reporting to a screen that is going away, and its tiles let go of the pictures.
+		Up->ClearCardTiles();
+		G->AdoptReaderScreen(nullptr);
+		Up->RemoveFromParent();
+		GScreen.Reset();
+	}
+	else G->AdoptReaderScreen(nullptr);
+	OKReaderUi::Use(Wanted->Name);
+	OKReaderUi::Save(Wanted->Name);
+	if(Wanted->IsLegacy()){OutNote=FString::Printf(TEXT("換成「%s」"),*Wanted->Label);return true;}
+	UOKReaderScreen* Opened=UOKReaderScreen::Open(G);
+	G->AdoptReaderScreen(Opened);
+	if(!Opened)
+	{
+		OutNote=FString::Printf(TEXT("「%s」的畫面開不起來（%s 的 widget 還沒編？見 Docs/READER_UI_SETS.md）；先留在舊版 UMG 控制項"),
+			*Wanted->Label,*Wanted->Content);
+		return false;
+	}
+	OutNote=FString::Printf(TEXT("換成「%s」"),*Wanted->Label);
+	return true;
+}
+
 void UOKReaderScreen::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
@@ -610,8 +668,9 @@ void UOKReaderScreen::HandleTab3(){ShowTab(3);}
 
 UOKDreamControl* UOKReaderScreen::MakeControl(const TCHAR* Kind,UDreamWidget* Into)
 {
-	UClass* Class=LoadClass<UOKDreamControl>(nullptr,*FString::Printf(TEXT("/Game/UI/Reader/Controls/WBP_OK%s.WBP_OK%s_C"),Kind,Kind));
-	if(!Class){UE_LOG(LogTemp,Warning,TEXT("Reader control WBP_OK%s missing"),Kind);return nullptr;}
+	const FString& Content=OKReaderUi::Active().Content;
+	UClass* Class=LoadClass<UOKDreamControl>(nullptr,*FString::Printf(TEXT("/Game/UI/%s/Controls/WBP_OK%s.WBP_OK%s_C"),*Content,Kind,Kind));
+	if(!Class){UE_LOG(LogTemp,Warning,TEXT("Reader control %s/WBP_OK%s missing"),*Content,Kind);return nullptr;}
 	auto* C=Cast<UOKDreamControl>(UDreamUIBPLibrary::CreateDreamWidgetOfClass(this,Class));
 	if(!C)return nullptr;
 	// The .dui gives its root the control's natural size: the control takes that size and its root fills it, so a panel that
@@ -1144,6 +1203,7 @@ void UOKReaderScreen::BuildBaseCategories()
 						}
 						else if(Value==TEXT("game_root"))Out.Build=[this](UDreamWidget* Page){BuildGameRootPage(Page);};
 						else if(Value==TEXT("ui_rate"))Out.Build=[this](UDreamWidget* Page){BuildUIRatePage(Page);};
+						else if(Value==TEXT("ui_set"))Out.Build=[this](UDreamWidget* Page){BuildUiSetPage(Page);};
 						else if(Value==TEXT("okclothes_grid"))Out.Build=[this](UDreamWidget* Page){BuildCardGrid(Page,true);};
 						else if(Value==TEXT("breed"))Out.Build=[this](UDreamWidget* Page){BuildBreedPage(Page);};
 						else if(Value==TEXT("hairdeck"))Out.Build=[this](UDreamWidget* Page){BuildHairDeckPage(Page);};
@@ -1550,6 +1610,7 @@ void UOKReaderScreen::BuildBaseCategories()
 	// The game folder (where zipmods are looked for) and the local library: a page of the screen's own, first.
 	{FGroup Folders;Folders.Name=TEXT("遊戲目錄");Folders.Build=[this](UDreamWidget* Page){BuildGameRootPage(Page);};Settings.Groups.Add(MoveTemp(Folders));}
 	{FGroup Rate;Rate.Name=TEXT("介面更新率");Rate.Build=[this](UDreamWidget* Page){BuildUIRatePage(Page);};Settings.Groups.Add(MoveTemp(Rate));}
+	{FGroup Style;Style.Name=TEXT("介面風格");Style.Build=[this](UDreamWidget* Page){BuildUiSetPage(Page);};Settings.Groups.Add(MoveTemp(Style));}
 	for(UOKDrawerButton* D:G->MotionDrawers)if(D&&D->Key==TEXT("Lighting")){Settings.Groups.Add(Group(TEXT("光影"),{D->Body.Get()}));Settings.Groups.Last().OnEnter=OpenDrawer(D);}
 	// The style box shows only under the bone category 角色風格 (OKGalleryBoneControls): this page selects it.
 	if(G->StyleBox){Settings.Groups.Add(Group(TEXT("角色風格"),{G->StyleBox.Get()}));Settings.Groups.Last().OnEnter=BoneCategory(TEXT("角色風格"));}
@@ -1577,7 +1638,10 @@ FString UOKReaderScreen::PagesFile() const
 	// A packaged stage carries only the Config it was staged with: the launcher names the checkout's file.
 	FString File;
 	if(FParse::Value(FCommandLine::Get(),TEXT("-ReaderPages="),File)&&!File.IsEmpty())return File;
-	return FPaths::ConvertRelativePathToFull(FPaths::ProjectConfigDir()/TEXT("ReaderEditor/pages.json"));
+	// A UI set may bring its own information architecture (the Swiss set gathers the 40 pages into 22); the others read
+	// the shared file.
+	const FString& Own=OKReaderUi::Active().PagesFile;
+	return FPaths::ConvertRelativePathToFull(FPaths::ProjectConfigDir()/(Own.IsEmpty()?TEXT("ReaderEditor/pages.json"):*Own));
 }
 
 void UOKReaderScreen::ShowPagesErrors(UDreamWidget* Page)
@@ -2707,6 +2771,39 @@ void UOKReaderScreen::BuildUIRatePage(UDreamWidget* Page)
 	Text(Page,TEXT("設定會存下來，下次開程式還在。"));
 }
 
+void UOKReaderScreen::BuildUiSetPage(UDreamWidget* Page)
+{
+	if(!Page)return;
+	auto Text=[this](UDreamWidget* Into,const FString& Value)
+	{
+		UOKDreamControl* C=MakeControl(TEXT("Label"),Into);
+		if(C){C->FixedText=Value;C->SetText(Value);if(UDreamPanelSlot* Slot=C->GetPanelSlot())Slot->SetMaxDesiredSize(FVector2D::ZeroVector);}
+		return C;
+	};
+	Text(Page,TEXT("讀卡器的介面有好幾套，每一套是自己的一棵 widget 樹（版面、控制項、配色都自己的），共用同一份人物資料與頁面機制。按下去就換，選的那套會存下來，下次開讀卡器還是它。"));
+	UOKDreamControl* Status=Text(Page,FString::Printf(TEXT("目前：%s"),*OKReaderUi::Active().Label));
+	TWeakObjectPtr<UOKDreamControl> WeakStatus(Status);
+	for(const OKReaderUi::FSet& Each:OKReaderUi::Sets())
+	{
+		const FString SetName=Each.Name;
+		const bool bNow=Each.Name==OKReaderUi::ActiveName();
+		UDreamWidget* Row=MakePanel(Page,true,8.f);
+		MakeOwnButton(Row,bNow?FString::Printf(TEXT("▸ %s"),*Each.Label):Each.Label,[SetName,WeakStatus]()
+		{
+			// The press destroys the very page this button is on (the whole screen goes), so the switch waits for the
+			// next frame, as 前往 設定 › 遊戲目錄 does.
+			AsyncTask(ENamedThreads::GameThread,[SetName]()
+			{
+				FString Note;const bool bDone=UOKReaderScreen::SwitchTo(SetName,Note);
+				UE_LOG(LogTemp,Display,TEXT("ok.ReaderUI: %s %s"),bDone?TEXT("ok"):TEXT("failed"),*Note);
+				if(UOKReaderScreen* S=GScreen.Get())S->ShowNotice(0x5549,6.f,bDone?FColor::White:FColor(255,70,70),Note);
+			});
+		});
+		Text(Row,Each.About);
+	}
+	Text(Page,TEXT("也可以在啟動時指定：CardReaderDevelopment.cmd -- -ReaderUI=swiss（-LegacyReader 等於 -ReaderUI=legacy）。自動化用主控台指令 ok.ReaderUI list｜state｜use <名稱>。怎麼再加一套見 Docs/READER_UI_SETS.md。"));
+}
+
 void UOKReaderScreen::BuildGameRootPage(UDreamWidget* Page)
 {
 	auto Text=[this](UDreamWidget* Into,const FString& Value)
@@ -2882,7 +2979,7 @@ void UOKReaderScreen::ShowTab(int32 Index)
 		if(First==INDEX_NONE&&Categories[I].Tab==Tab)First=I;
 		if(RailHost&&Categories[I].Name==TEXT("設定／介面"))if(UDreamWidget* Gap=MakePanel(RailHost,false,0.f)){RailSpacers.Add(Gap);if(auto* Slot=Gap->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);}
 		UOKDreamControl* B=MakeOwnButton(RailHost,Categories[I].Name,[this,I](){ShowCategory(I);});
-		if(B){B->SetWidth(104);if(auto* Slot=B->GetPanelSlot())Slot->SetHorizontalAlignment(EDreamPanelHorizontalAlignment::Fill);RailButtons.Add(B);}
+		if(B){B->SetWidth(OKReaderUi::Active().Style.RailButtonWidth);if(auto* Slot=B->GetPanelSlot())Slot->SetHorizontalAlignment(EDreamPanelHorizontalAlignment::Fill);RailButtons.Add(B);}
 	}
 	if(First!=INDEX_NONE)ShowCategory(First);
 }
@@ -3131,7 +3228,7 @@ bool UOKReaderScreen::ViewSpan(const FVector2D& ViewportSize,float& OutLeft,floa
 	const float Scale=ViewportSize.Y/1080.f*UiScale;
 	OutLeft=LeftWidth*Scale;OutRight=ViewportSize.X-RightWidth*Scale;
 	// Below the camera bar (12 from the top, 56 high) and a gap.
-	OutTop=(12.f+56.f+8.f)*Scale;
+	OutTop=(12.f+OKReaderUi::Active().Style.CameraBarHeight+8.f)*Scale;
 	// And below the notice while it shows.
 	if(Notice&&bNoticeShown&&!ShownNotice.IsEmpty())OutTop+=(Notice->GetHeight()+8.f)*Scale;
 	return OutRight>OutLeft;
@@ -3143,7 +3240,8 @@ void UOKReaderScreen::SetLeftWidth(float Width)
 	float Max=1000.f;
 	if(GEngine&&GEngine->GameViewport&&GEngine->GameViewport->Viewport){const FIntPoint Size=GEngine->GameViewport->Viewport->GetSizeXY();if(Size.Y>0)Max=FMath::Min(Max,Size.X*1080.f/Size.Y-RightWidth-32.f-CameraBarWidth);}
 	// 540: narrower cuts the slider rows (their label, value and reset button keep their widths).
-	LeftWidth=FMath::Clamp(Width,540.f,FMath::Max(540.f,Max));Layout();
+	const float Min=OKReaderUi::Active().Style.LeftMin;
+	LeftWidth=FMath::Clamp(Width,Min,FMath::Max(Min,Max));Layout();
 }
 
 void UOKReaderScreen::Layout()
@@ -3151,7 +3249,7 @@ void UOKReaderScreen::Layout()
 	if(LeftPanel)LeftPanel->SetWidth(LeftWidth);
 	if(RightPanel)RightPanel->SetWidth(RightWidth);
 	// The camera bar spans the 3D view between the two panels, 16 px clear of each.
-	if(CameraBar){CameraBar->SetSizeDelta(FVector2D(-(LeftWidth+RightWidth+32.f),56.f));CameraBar->SetHorizontalAnchoredPosition((LeftWidth-RightWidth)*.5f);}
+	if(CameraBar){CameraBar->SetSizeDelta(FVector2D(-(LeftWidth+RightWidth+32.f),OKReaderUi::Active().Style.CameraBarHeight));CameraBar->SetHorizontalAnchoredPosition((LeftWidth-RightWidth)*.5f);}
 	if(NamePlate)NamePlate->SetHorizontalAnchoredPosition(-(RightWidth+16.f));
 	// The notice spans the 3D view as the camera bar does; its height follows its lines (TickNotice).
 	if(Notice){Notice->SetSizeDelta(FVector2D(-(LeftWidth+RightWidth+32.f),Notice->GetSizeDelta().Y));Notice->SetHorizontalAnchoredPosition((LeftWidth-RightWidth)*.5f);ShownNotice.Reset();}
@@ -3324,11 +3422,42 @@ bool OKReaderScreenUnderCursor()
 	APlayerController* PC=S->GetOwningPlayer();float X=0,Y=0;if(!PC||!PC->GetMousePosition(X,Y))return false;
 	const FIntPoint Size=GEngine->GameViewport->Viewport->GetSizeXY();if(Size.Y<=0)return false;
 	const float Scale=Size.Y/1080.f*S->GetUiScale();
-	return X<=(S->GetLeftWidth()+10.f)*Scale||X>=Size.X-440.f*Scale||Y<=80.f*Scale;
+	const OKReaderUi::FStyle& Style=OKReaderUi::Active().Style;
+	return X<=(S->GetLeftWidth()+10.f)*Scale||X>=Size.X-Style.RightWidth*Scale||Y<=(Style.CameraBarHeight+24.f)*Scale;
 }
 
 // For the game MCP (ui_exec) and tests: the screen's own navigation, which has no UMG control to set.
 //   ok.ReaderScreen tab <0-3> | category <name> | sub <name> | width <px> | state
+// Which interface the reader shows, for the game MCP (ui_exec) and tests. The screen that is up comes down and the
+// other set's opens; the choice is saved for the next start (Docs/READER_UI_SETS.md).
+//   ok.ReaderUI list | state | use <name>
+static FAutoConsoleCommand GReaderUiCommand(TEXT("ok.ReaderUI"),
+	TEXT("ok.ReaderUI list | state | use <classic|swiss|legacy>: which interface the card reader shows"),
+	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args,UWorld*,FOutputDevice& Out)
+	{
+		const FString Verb=Args.Num()>0?Args[0]:TEXT("state");
+		if(Verb==TEXT("list"))
+		{
+			for(const OKReaderUi::FSet& Each:OKReaderUi::Sets())
+				Out.Logf(TEXT("%s %s (%s) %s"),Each.Name==OKReaderUi::ActiveName()?TEXT("*"):TEXT("-"),*Each.Name,*Each.Label,*Each.About);
+			return;
+		}
+		if(Verb==TEXT("use"))
+		{
+			if(Args.Num()<2){Out.Log(TEXT("failed use <name>: ok.ReaderUI list says which"));return;}
+			FString Note;const bool bDone=UOKReaderScreen::SwitchTo(Args[1],Note);
+			Out.Logf(TEXT("%s %s"),bDone?TEXT("ok"):TEXT("failed"),*Note);
+			if(bDone)if(UOKReaderScreen* S=GScreen.Get())S->ShowNotice(0x5549,6.f,FColor::White,Note);
+			return;
+		}
+		if(Verb!=TEXT("state")){Out.Log(TEXT("ok.ReaderUI list | state | use <name>"));return;}
+		const OKReaderUi::FSet& Now=OKReaderUi::Active();
+		const FString Saved=OKReaderUi::SavedName();
+		Out.Logf(TEXT("ok ui=%s label=%s screen=%s saved=%s pages=%s"),*Now.Name,*Now.Label,
+			GScreen.IsValid()?TEXT("up"):TEXT("none"),Saved.IsEmpty()?TEXT("-"):*Saved,
+			Now.PagesFile.IsEmpty()?TEXT("ReaderEditor/pages.json"):*Now.PagesFile);
+	}));
+
 static FAutoConsoleCommand GReaderScreenCommand(TEXT("ok.ReaderScreen"),
 	TEXT("ok.ReaderScreen tab <0-3> | category <name> | sub <name> | width <px> | press <path|text> [#N] | set <path|text> [#N] = <value> | controls [filter] | card <N> | scroll <0-1> | look | gameroot [folder|default] | library [folder|default] | cardfolder [folder|default] | state: the card reader's DreamGUI screen"),
 	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args,UWorld*,FOutputDevice& Out)

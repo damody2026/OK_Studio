@@ -32,6 +32,7 @@
 #include "Misc/FileHelper.h"
 #include "KKShapeRows.h"
 #include "OKReaderScreen.h"
+#include "OKReaderUi.h"
 #include "Kismet/GameplayStatics.h"
 #include "KKCardReader.h"
 #include "KKCardWriter.h"
@@ -1079,12 +1080,19 @@ void UOKGalleryWidget::NativeConstruct()
 			OnLoad3D();
 		}
 	}
-	// The DreamGUI screen (DUI/Reader/ReaderScreen.dui) shows the controls; these UMG ones stay as its model, see-through
-	// and letting the pointer through. It is the reader's interface from every entry (CardReaderDevelopment.cmd, MCP
-	// reader_launch, a stage exe run directly); -LegacyReader shows the old UMG gallery instead, kept for comparison
-	// until the new screen is complete (the user, 2026-11-19: the old UI is not to show up again).
-	if(!FParse::Param(FCommandLine::Get(),TEXT("LegacyReader")))if((ReaderScreen=UOKReaderScreen::Open(this))!=nullptr)
+	// Which interface the reader shows is the UI set's (OKReaderUi.h, Docs/READER_UI_SETS.md): a DreamGUI screen of its
+	// own widget tree, or, for the "legacy" set, none at all, which leaves these UMG controls drawn as they always were
+	// (what -LegacyReader gives, now one of the sets). The reader opens with the same set from every entry
+	// (CardReaderDevelopment.cmd, MCP reader_launch, a stage exe run directly).
+	if(!OKReaderUi::Active().IsLegacy())AdoptReaderScreen(UOKReaderScreen::Open(this));
+}
+
+void UOKCharacterController::AdoptReaderScreen(UOKReaderScreen* Screen)
+{
+	ReaderScreen=Screen;
+	if(Screen)
 	{
+		// These UMG controls stay as the screen's model, see-through and letting the pointer through.
 		SetRenderOpacity(0.f);SetVisibility(ESlateVisibility::HitTestInvisible);
 		// Only a model now: its controls' values, lists and handlers are read and driven by the DreamGUI screen, which also
 		// reads each control's own visibility flag (IsUmgShown), and none of that needs Slate to lay out or paint them.
@@ -1092,6 +1100,13 @@ void UOKGalleryWidget::NativeConstruct()
 		// and a 12-14 ms repaint on every change a click made to it (2026-11-20 trace). Collapsing its content leaves this
 		// widget itself visible, so its NativeTick (which ticks the DreamGUI screen) keeps running.
 		if(UWidget* Content=GetRootWidget())Content->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	else
+	{
+		// No screen over them any more (the legacy set, or a screen that would not open): they are the interface again.
+		SetRenderOpacity(1.f);
+		if(UWidget* Content=GetRootWidget())Content->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		SetModelLayout(bModelLayout);	// recomputes this widget's own visibility, which keys off ReaderScreen
 	}
 }
 

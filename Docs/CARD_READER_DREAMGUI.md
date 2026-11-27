@@ -1,5 +1,10 @@
 # 讀卡器 DreamGUI 介面（2026-11-18）
 
+> **2026-11-28 起這份文件講的是「`classic`」那一套。** 讀卡器現在可以有好幾套介面（UI set），每一套是自己的一棵
+> widget 樹，共用同一份人物資料與頁面機制；預設仍是這一套，另有瑞士風格的 `swiss` 與舊 UMG 的 `legacy`，
+> `-LegacyReader` 等於 `-ReaderUI=legacy`。切換方式、第二套做到哪裡、怎麼再加一套見
+> [READER_UI_SETS.md](READER_UI_SETS.md)。
+
 `CardReaderDevelopment.cmd` 的讀卡器／人物編輯器改用 [DreamGUI](https://github.com/TypeDreamMoon/DreamGUI)（MIT，`Plugins/DreamGUI/`，commit 4ac86e8f）顯示，版面照使用者 2026-11-18 的草圖：
 
 | 區域 | 內容 |

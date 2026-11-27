@@ -1,0 +1,341 @@
+// The look of the card reader's "swiss" UI set (OKReaderUi.h, Docs/READER_UI_SETS.md): Swiss / International
+// Typographic Style, after the design package of 2026-11-26 (UI RESET v0.21.1) and its design/tokens.json.
+//
+// A library in the shape of a DreamGUI preset: the same names as the plugin's four presets, with Swiss values, so the
+// Swiss screen and its controls wear it with one `use` line and every other screen in the project keeps the look
+// DUI/Theme.dui gives it. A name may not be declared twice (DUI3014), so this is a copy of Presets/Paper.dui with the
+// values changed -- which is what the plugin's "Presets" page says to do for a preset of your own.
+//
+// The three rules the package states, and what they mean here:
+//   1. Three colours only -- paper #F2EFE8, ink #000000, red #DA291C -- and anything else derived from them by
+//      transparency alone (0.10 / 0.20 / 0.55). There is no second hue in this file.
+//   2. Two type sizes only: 40 for a page title (SizeDisplay, which the Swiss screen gives its category title) and
+//      11-12 for everything else. SizeLead and SizeTitle are therefore 12 as well, not a third and fourth step.
+//   3. Straight lines only: every corner radius is 0, every shadow and gradient is off, and groups are separated by
+//      hairlines (Edge at 0.20, the fainter one at 0.10).
+
+resources {
+    // Surfaces. Swiss has one surface -- paper -- so the four steps are the same colour; what separates a panel from
+    // what is on it is a hairline, not a shade. A well is the only exception: ink at 10%, which reads as a faint grey.
+    Color Base       = #F2EFE8
+    Color Surface    = #F2EFE8
+    Color Raised     = #F2EFE8
+    Color Sunken     = #0000001A
+    // Lines: the hairline between rows (0.20) and the full ink line that frames what is selected.
+    Color Edge       = #00000033
+    Color EdgeStrong = #000000
+    // Text: ink, and ink at 55% for units, counts and anything that can be skipped.
+    Color Ink        = #000000
+    Color InkSoft    = #0000008C
+    Color InkFaint   = #0000008C
+    // The one accent: red, kept under 15% of the area (a selected tab's fill, a slider's thumb when hovered).
+    Color Accent     = #DA291C
+    Color AccentSoft = #DA291C1A
+    Color AccentGlow = #DA291C00
+    Color AccentEdge = #DA291C
+    Color OnAccent   = #F2EFE8
+    // States. No third hue: what went well is ink, what went wrong is the red.
+    Color Good       = #000000
+    Color Bad        = #DA291C
+    Color Warn       = #DA291C
+    // Rarity (the reader shows none of these): ink, so nothing can bring in a colour by accident.
+    Color Common     = #0000008C
+    Color Uncommon   = #000000
+    Color Rare       = #000000
+    Color Epic       = #000000
+    Color Legendary  = #DA291C
+    // The plate under what is drawn over the 3D view (the camera bar, the notice, the progress bar): paper, nearly
+    // opaque, so the view shows through only faintly. No shadow anywhere.
+    Color Scrim      = #F2EFE8F0
+    Color Shadow     = #00000000
+
+    // Type sizes. Two steps, as above: 40 and 11-12.
+    Number SizeCaption = 11
+    Number SizeBody    = 12
+    Number SizeLead    = 12
+    Number SizeTitle   = 12
+    Number SizeHeading = 24
+    Number SizeDisplay = 40
+    // Spacing steps, in pixels at the 1920 x 1080 design size.
+    Number Gap1 = 4
+    Number Gap2 = 8
+    Number Gap3 = 12
+    Number Gap4 = 16
+    Number Gap5 = 24
+    Number Gap6 = 32
+    Number Gap7 = 48
+    Number Gap8 = 64
+    // Straight lines only: no corner is rounded.
+    Number RadiusSmall = 0
+    Number Radius      = 0
+    Number RadiusLarge = 0
+    Number EdgeWidth   = 1
+
+    Asset FontRegular = /DreamGUI/DefaultFont_DistanceField
+    Asset FontBold    = /DreamGUI/DefaultFont_DistanceField_Bold
+}
+
+// ---------------------------------------------------------------------------------------------------------- text
+
+style Display {
+    HAlign = Left
+    Font = @FontBold
+    FontSize = @SizeDisplay
+    Color = @Ink
+}
+style Heading {
+    HAlign = Left
+    Font = @FontBold
+    FontSize = @SizeHeading
+    Color = @Ink
+}
+style Title {
+    HAlign = Left
+    Font = @FontBold
+    FontSize = @SizeTitle
+    Color = @Ink
+}
+style Lead {
+    HAlign = Left
+    Font = @FontRegular
+    FontSize = @SizeLead
+    Color = @Ink
+}
+style Body {
+    HAlign = Left
+    Font = @FontRegular
+    FontSize = @SizeBody
+    Color = @Ink
+    LineHeightPercentage = 1.3
+}
+style Caption {
+    HAlign = Left
+    Font = @FontRegular
+    FontSize = @SizeCaption
+    Color = @InkSoft
+}
+// A small label over a group: the section rule's caption, spaced out.
+style Overline {
+    HAlign = Left
+    Font = @FontRegular
+    FontSize = @SizeCaption
+    Color = @InkSoft
+    TextTransform = ToUpper
+    FontSpace = (2, 0)
+}
+style Figure {
+    HAlign = Left
+    Font = @FontBold
+    FontSize = @SizeTitle
+    Color = @Ink
+}
+style AccentText {
+    HAlign = Left
+    Font = @FontRegular
+    FontSize = @SizeBody
+    Color = @Accent
+}
+style GoodText {
+    HAlign = Left
+    Font = @FontRegular
+    FontSize = @SizeBody
+    Color = @Good
+}
+style BadText {
+    HAlign = Left
+    Font = @FontRegular
+    FontSize = @SizeBody
+    Color = @Bad
+}
+style WarnText {
+    HAlign = Left
+    Font = @FontRegular
+    FontSize = @SizeBody
+    Color = @Warn
+}
+// The label inside a button or a tab. Left-aligned: a Swiss row reads from its left edge, and the reader's buttons
+// carry long Chinese captions that centring makes harder to scan down a column.
+style Label {
+    Font = @FontRegular
+    FontSize = @SizeBody
+    Color = @Ink
+    HAlign = Left
+    VAlign = Middle
+}
+style LabelOnAccent : Label {
+    Color = @OnAccent
+}
+style LabelQuiet : Label {
+    Color = @InkSoft
+}
+
+// ------------------------------------------------------------------------------------------------------ surfaces
+
+style ScreenBackdrop {
+    CornerRadius = (0, 0, 0, 0)
+    bEnableBodyGradient = false
+    BodyColor = @Base
+}
+// A panel: paper with a hairline down the edge that faces the 3D view. No corner, no shadow.
+style Panel {
+    CornerRadius = (0, 0, 0, 0)
+    bEnableBodyGradient = false
+    BodyColor = @Surface
+    bEnableBorder = true
+    BorderWidthUnitMode = Value
+    BorderWidth = @EdgeWidth
+    BorderColor = @Edge
+}
+// A tile or a row block on a panel: paper framed by a hairline.
+style Card {
+    CornerRadius = (0, 0, 0, 0)
+    bEnableBodyGradient = false
+    BodyColor = @Surface
+    bEnableBorder = true
+    BorderWidthUnitMode = Value
+    BorderWidth = @EdgeWidth
+    BorderColor = @Edge
+}
+// The same tile selected: the 2px ink frame the package asks for, with the paper body kept.
+style CardSelected : Card {
+    BorderWidth = 2
+    BorderColor = @EdgeStrong
+}
+style Well {
+    CornerRadius = (0, 0, 0, 0)
+    bEnableBodyGradient = false
+    BodyColor = @Sunken
+    bEnableBorder = true
+    BorderWidthUnitMode = Value
+    BorderWidth = @EdgeWidth
+    BorderColor = @Edge
+}
+// The plate under what sits over the 3D view: paper, a hairline, no corner.
+style Plate {
+    CornerRadius = (0, 0, 0, 0)
+    bEnableBodyGradient = false
+    BodyColor = @Scrim
+    bEnableBorder = true
+    BorderWidthUnitMode = Value
+    BorderWidth = @EdgeWidth
+    BorderColor = @Edge
+}
+style Chip {
+    CornerRadius = (0, 0, 0, 0)
+    BodyColor = @AccentSoft
+}
+style KeyCap {
+    CornerRadius = (0, 0, 0, 0)
+    BodyColor = @Surface
+    bEnableBorder = true
+    BorderWidthUnitMode = Value
+    BorderWidth = @EdgeWidth
+    BorderColor = @EdgeStrong
+}
+// The hairline between groups. Give it a height (or width) of 2 in its slot: at 1280 x 720 that is still more than
+// one pixel, which is why the package's 0.5pt rule is drawn as a 1px line at 20% ink rather than a thinner one.
+style Divider {
+    AnchorData.SizeDelta = (0, 0)
+    CornerRadius = (0, 0, 0, 0)
+    BodyColor = @Edge
+}
+// A solid bar of the accent: under the tab that is current.
+style AccentBar {
+    AnchorData.SizeDelta = (0, 0)
+    CornerRadius = (0, 0, 0, 0)
+    BodyColor = @Accent
+}
+// Swiss has no fades and no glows; both are declared (the names must all exist) and draw nothing.
+style AccentFade {
+    AnchorData.SizeDelta = (0, 0)
+    CornerRadius = (0, 0, 0, 0)
+    bEnableBodyGradient = false
+    BodyColor = @AccentGlow
+}
+style Glow {
+    CornerRadius = (0, 0, 0, 0)
+    bEnableBodyGradient = false
+    BodyColor = @AccentGlow
+}
+
+// ------------------------------------------------------------------------------------------------------ controls
+
+// The one action a page wants most: filled ink, paper label. Holds a Text : ui.LabelOnAccent.
+style ButtonPrimary {
+    StyleSource = Inline
+    Style.Normal = @EdgeStrong
+    Style.Hovered = @Accent
+    Style.Pressed = #A81F15
+    Style.Focused = @Accent
+    Style.Disabled = @Sunken
+    Style.CornerRadius = 0
+    Style.ContentPadding = (12, 3, 12, 3)
+    Style.Height = 41
+}
+// Every other action: paper with a hairline frame, hovered it washes 10% ink, pressed 20%. Holds a Text : ui.Label.
+style ButtonSecondary {
+    StyleSource = Inline
+    Style.Normal = #00000000
+    Style.Hovered = #0000001A
+    Style.Pressed = #00000033
+    Style.Focused = #0000001A
+    Style.Disabled = #0000000D
+    Style.CornerRadius = 0
+    Style.ContentPadding = (12, 3, 12, 3)
+    Style.Height = 41
+}
+// A tab or a selected row: the current one carries a weak red wash, the others are paper until the pointer is over
+// them (the reader also draws the others at 62% opacity, UOKReaderScreen::ShowTab).
+//
+// Not filled ink, although the package's segmented control is: the reader marks the current tab by copying this
+// style onto the button and leaves the label alone (ShowTab), so an ink fill would put a black label on black. The
+// red wash is the same signal within the three colours, and keeps the label readable.
+style TabOn {
+    StyleSource = Inline
+    Style.Normal = @AccentSoft
+    Style.Hovered = @AccentSoft
+    Style.Pressed = @AccentSoft
+    Style.Focused = @AccentSoft
+    Style.CornerRadius = 0
+    Style.ContentPadding = (9, 3, 9, 3)
+    Style.Height = 41
+}
+style TabOff {
+    StyleSource = Inline
+    Style.Normal = #00000000
+    Style.Hovered = #0000001A
+    Style.Pressed = #00000033
+    Style.Focused = #0000001A
+    Style.CornerRadius = 0
+    Style.ContentPadding = (9, 3, 9, 3)
+    Style.Height = 41
+}
+// A bar: the progress bar under the camera bar. A 2px ink fill on a hairline track, no corner.
+style Meter {
+    StyleSource = Inline
+    Style.TrackColor = @Edge
+    Style.FillColor = @EdgeStrong
+    Style.CornerRadius = 0
+    Style.Height = 8
+}
+style MeterGood : Meter {
+    Style.FillColor = @Good
+}
+style MeterBad : Meter {
+    Style.FillColor = @Bad
+}
+style MeterWarn : Meter {
+    Style.FillColor = @Warn
+}
+
+// -------------------------------------------------------------------------------------------------------- layout
+
+style FillParent {
+    AnchorData.AnchorMin = (0, 0)
+    AnchorData.AnchorMax = (1, 1)
+    AnchorData.SizeDelta = (0, 0)
+}
+style FillSlot {
+    AnchorData.SizeDelta = (0, 0)
+    @slot { HorizontalAlignment = Fill  VerticalAlignment = Fill }
+}

@@ -1,0 +1,71 @@
+#pragma once
+#include "CoreMinimal.h"
+
+// Which interface the card reader shows: one of several UI sets, picked at startup and switchable while it runs.
+//
+// A set is a whole widget tree of its own, not a skin applied to one tree: it names the DreamGUI screen asset and the
+// control assets that screen builds its rows from (/Game/UI/<Content>/...), the few layout numbers the C++ keeps
+// outside the .dui, and, when it wants its own information architecture, its own page definition file. Everything else
+// -- the mirroring of the controller's UMG controls, the pages, the progress bar, the game MCP -- is shared, so a set
+// costs a .dui tree and an entry in Sets(), not a copy of UOKReaderScreen.
+//
+// "legacy" is the one set with no DreamGUI screen: it leaves the controller's own UMG gallery (UOKGalleryWidget) drawn,
+// which is what -LegacyReader has always done.
+//
+// Docs/READER_UI_SETS.md says how the switch works and how to add a set.
+namespace OKReaderUi
+{
+	// The numbers the screen's C++ needs and the .dui cannot give it (it lays the panels out against the viewport).
+	// Design pixels on a 1080-high screen, as everywhere in the reader's interface.
+	struct FStyle
+	{
+		// The left panel's width when the screen opens, and how far in it can be dragged.
+		float LeftWidth = 560.f;
+		float LeftMin = 540.f;
+		// The right panel, which is not resizable.
+		float RightWidth = 440.f;
+		// The bar over the 3D view, and where the notice hangs under it with no progress bar up.
+		float CameraBarHeight = 56.f;
+		float NoticeTop = -76.f;
+		// The category rail's buttons (the .dui gives the rail host its own width; the buttons fill it).
+		float RailButtonWidth = 104.f;
+	};
+
+	struct FSet
+	{
+		// What it is called on the command line, in the console command and in the saved setting.
+		FString Name;
+		// What the person reads in 設定／介面 › 介面風格.
+		FString Label;
+		// One line on what it looks like, shown under the choice and by `ok.ReaderUI list`.
+		FString About;
+		// The folder its widget Blueprints were compiled into: /Game/UI/<Content>/WBP_ReaderScreen and
+		// /Game/UI/<Content>/Controls/WBP_OK*. Empty for "legacy", which has no DreamGUI screen.
+		FString Content;
+		// Its own page definitions, relative to the project's Config (empty: the shared ReaderEditor/pages.json).
+		// -ReaderPages= on the command line still wins over this, as it always did.
+		FString PagesFile;
+		FStyle Style;
+		bool IsLegacy() const { return Content.IsEmpty(); }
+	};
+
+	// Every set, in the order they are offered.
+	const TArray<FSet>& Sets();
+	// By name, case-insensitively; null for a name no set has.
+	const FSet* Find(const FString& Name);
+	// The set the reader is showing. Resolved on the first call -- -ReaderUI=<name> first, then -LegacyReader (the old
+	// flag, kept working), then the saved choice, then the first set -- and after that only changed by Use(). A name
+	// nothing matches is logged and the default used, so a typo cannot leave the reader with no interface at all.
+	const FSet& Active();
+	// Make this the active set, for a switch while the reader runs: the next screen that opens is this one's.
+	// False for a name no set has. UOKReaderScreen::SwitchTo is what callers want -- it takes the screen that is up
+	// down and opens the other one; this only moves the pointer.
+	bool Use(const FString& Name);
+	// The set to show after a restart, as saved (empty when nothing was ever chosen).
+	FString SavedName();
+	// Remember this set as the one to open with. It does not change the screen that is up: UOKReaderScreen::UseSet
+	// does that, and calls this.
+	void Save(const FString& Name);
+	// The active set's name, for the game MCP and the logs ("classic", "swiss", "legacy").
+	FString ActiveName();
+}
