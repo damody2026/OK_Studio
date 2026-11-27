@@ -4,19 +4,21 @@
 #include "Misc/AutomationTest.h"
 #include "HAL/PlatformMisc.h"
 #include <limits>
+#include "KKTestPaths.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKStudioProfileTest,"OpenKoikatsu.AnimationCatalog.StudioSourceInitialization",
     EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FKKStudioProfileTest::RunTest(const FString& Parameters)
 {
+    KKTEST_SKIP_WITHOUT_GAME();
     UKKAnimationCatalog* Catalog=UKKAnimationCatalog::LoadDefaultCatalog();if(!TestNotNull(TEXT("persistent source catalog"),Catalog)) return false;
     const FString OldSkip=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_NODB")),OldExternal=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_UE_ANIM"));
     struct FRestore{FString Skip,External;~FRestore(){FPlatformMisc::SetEnvironmentVar(TEXT("OK_NODB"),Skip.IsEmpty()?nullptr:*Skip);FPlatformMisc::SetEnvironmentVar(TEXT("OK_UE_ANIM"),External.IsEmpty()?nullptr:*External);}} Restore{OldSkip,OldExternal};
     int32 Frames=0,Positive=0,Atomic=0;
     for(const TCHAR* Card:{TEXT("[Card] March_7th_keiyuu"),TEXT("Alice_keiyuu"),TEXT("Hayase_yuuka_keiyuu_V1_02 For KKS"),TEXT("KK_091207"),TEXT("KK_384283")}) {
         FPlatformMisc::SetEnvironmentVar(TEXT("OK_NODB"),nullptr);FOkSession Session;FString Error;
-        if(!Session.Open(TEXT("C:/portable/KoikatuSunshine"),FString(TEXT("C:/portable/KoikatuSunshine/UserData/chara/female/"))+Card+TEXT(".png"),0,Error)) {AddError(Error);return false;}
+        if(!Session.Open(KKTest::GameRoot(),KKTest::FemaleCard(Card),0,Error)) {AddError(Error);return false;}
         FPlatformMisc::SetEnvironmentVar(TEXT("OK_NODB"),TEXT("1"));
         auto Snapshot=[&Session](){TArray<FTransform> Out;for(int32 I=0;I<Session.SkelBoneCount();++I){OkBoneView V{};if(!Session.SkelBoneAt(I,V)) return TArray<FTransform>();
             Out.Add(FTransform(FQuat(V.pose_rot[0],V.pose_rot[1],V.pose_rot[2],V.pose_rot[3]),FVector(V.pose_pos[0],V.pose_pos[1],V.pose_pos[2]),FVector(V.pose_scl[0],V.pose_scl[1],V.pose_scl[2])));}return Out;};

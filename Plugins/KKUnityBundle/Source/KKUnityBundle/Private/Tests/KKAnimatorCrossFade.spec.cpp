@@ -6,16 +6,18 @@
 #include "Serialization/JsonSerializer.h"
 #include "HAL/PlatformMisc.h"
 #include <limits>
+#include "KKTestPaths.h"
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKAnimatorCrossFadeTest,"OpenKoikatsu.AnimationCatalog.AnimatorCrossFade",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FKKAnimatorCrossFadeTest::RunTest(const FString&)
 {
+    KKTEST_SKIP_WITHOUT_GAME();
     const FString Old=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_UE_ANIM"));
     struct FRestore{FString Value;~FRestore(){FPlatformMisc::SetEnvironmentVar(TEXT("OK_UE_ANIM"),Value.IsEmpty()?nullptr:*Value);}}Restore{Old};
     FPlatformMisc::SetEnvironmentVar(TEXT("OK_UE_ANIM"),nullptr);
     int32 Frames=0,Cards=0,Changed=0,Rejected=0;
     for(const TCHAR* Card:{TEXT("[Card] March_7th_keiyuu"),TEXT("Alice_keiyuu"),TEXT("Hayase_yuuka_keiyuu_V1_02 For KKS"),TEXT("KK_091207"),TEXT("KK_384283")}) {
-        FOkSession Session;FString Error;if(!Session.Open(TEXT("C:/portable/KoikatuSunshine"),FString(TEXT("C:/portable/KoikatuSunshine/UserData/chara/female/"))+Card+TEXT(".png"),0,Error)){AddError(Error);return false;}Session.SkelBoneCount();Session.SetAnimSceneMode(0);
+        FOkSession Session;FString Error;if(!Session.Open(KKTest::GameRoot(),KKTest::FemaleCard(Card),0,Error)){AddError(Error);return false;}Session.SkelBoneCount();Session.SetAnimSceneMode(0);
         FString Stem=Card;for(TCHAR& C:Stem)if(!FChar::IsAlnum(C)&&C!=TEXT('_'))C=TEXT('_');
         FString Json;TArray<TSharedPtr<FJsonValue>> Rows;
         if(!FFileHelper::LoadFileToString(Json,*(FPaths::ProjectSavedDir()/TEXT("Tests/AnimatorCrossFade301")/(Stem+TEXT("AnimatorCrossFade301.json.crossfade.json"))))||!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json),Rows)||Rows.Num()!=15)return false;

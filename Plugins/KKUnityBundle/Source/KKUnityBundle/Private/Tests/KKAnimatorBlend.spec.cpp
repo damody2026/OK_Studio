@@ -3,18 +3,20 @@
 #include "Misc/AutomationTest.h"
 #include "HAL/PlatformMisc.h"
 #include <limits>
+#include "KKTestPaths.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKAnimatorBlendTest,"OpenKoikatsu.AnimationCatalog.Animator1DBlends",
     EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FKKAnimatorBlendTest::RunTest(const FString& Parameters)
 {
+    KKTEST_SKIP_WITHOUT_GAME();
     const FString OldExternal=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_UE_ANIM"));
     struct FRestore {FString Value;~FRestore(){FPlatformMisc::SetEnvironmentVar(TEXT("OK_UE_ANIM"),Value.IsEmpty()?nullptr:*Value);}} Restore{OldExternal};
     int32 Cards=0,Frames=0;
     for(const TCHAR* Card:{TEXT("[Card] March_7th_keiyuu"),TEXT("Alice_keiyuu"),TEXT("Hayase_yuuka_keiyuu_V1_02 For KKS"),TEXT("KK_091207"),TEXT("KK_384283")}) {
         FOkSession Session;FString Error;
-        if(!Session.Open(TEXT("C:/portable/KoikatuSunshine"),FString(TEXT("C:/portable/KoikatuSunshine/UserData/chara/female/"))+Card+TEXT(".png"),0,Error)) {AddError(Error);return false;}
+        if(!Session.Open(KKTest::GameRoot(),KKTest::FemaleCard(Card),0,Error)) {AddError(Error);return false;}
         if(!TestTrue(TEXT("nonempty evaluated skeleton"),Session.SkelBoneCount()>0)) return false;
         for(const TCHAR* State:{TEXT("Base Layer.Main.Locomotion_Anger"),TEXT("Base Layer.Twoshot.Twoshot_00"),TEXT("Base Layer.Lesbian.Lesbian3")}) {
             if(!TestTrue(TEXT("exact source state"),Session.SetAnimClip(FString(TEXT("states:action/animator/00.unity3d|base / "))+State))) return false;

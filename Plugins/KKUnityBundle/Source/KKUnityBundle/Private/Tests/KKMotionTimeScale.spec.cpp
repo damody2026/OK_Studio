@@ -5,12 +5,14 @@
 #include "Misc/Paths.h"
 #include "Serialization/JsonSerializer.h"
 #include "HAL/PlatformMisc.h"
+#include "KKTestPaths.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKMotionTimeScaleTest,"OpenKoikatsu.AnimationCatalog.AnimatorMotionTimeScale",
     EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FKKMotionTimeScaleTest::RunTest(const FString&)
 {
+    KKTEST_SKIP_WITHOUT_GAME();
     const FString OldExternal=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_UE_ANIM"));
     struct FRestore{FString Old;~FRestore(){FPlatformMisc::SetEnvironmentVar(TEXT("OK_UE_ANIM"),Old.IsEmpty()?nullptr:*Old);}} Restore{OldExternal};
     FPlatformMisc::SetEnvironmentVar(TEXT("OK_UE_ANIM"),nullptr);
@@ -20,7 +22,7 @@ bool FKKMotionTimeScaleTest::RunTest(const FString&)
     int32 Frames=0,Cards=0,ScaledClocks=0,SyncedClocks=0,Changed=0;
     for(const TCHAR* Card:{TEXT("[Card] March_7th_keiyuu"),TEXT("Alice_keiyuu"),TEXT("Hayase_yuuka_keiyuu_V1_02 For KKS"),TEXT("KK_091207"),TEXT("KK_384283")}) {
         FOkSession Session;FString Error;
-        if(!Session.Open(TEXT("C:/portable/KoikatuSunshine"),FString(TEXT("C:/portable/KoikatuSunshine/UserData/chara/female/"))+Card+TEXT(".png"),0,Error)) {AddError(Error);return false;}
+        if(!Session.Open(KKTest::GameRoot(),KKTest::FemaleCard(Card),0,Error)) {AddError(Error);return false;}
         Session.SkelBoneCount();Session.SetAnimSceneMode(0);
         FString Stem=Card;for(TCHAR& C:Stem) if(!FChar::IsAlnum(C)&&C!=TEXT('_')) C=TEXT('_');
         FString Json;TArray<TSharedPtr<FJsonValue>> Data;

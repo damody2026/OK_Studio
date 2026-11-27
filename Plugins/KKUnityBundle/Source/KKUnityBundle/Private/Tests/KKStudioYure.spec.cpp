@@ -3,12 +3,14 @@
 #include "KKRustExtract.h"
 #include "HAL/PlatformMisc.h"
 #include "ok_extract.h"
+#include "KKTestPaths.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKStudioYureTest,"OpenKoikatsu.AnimationCatalog.StudioYureInitialization",
     EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FKKStudioYureTest::RunTest(const FString&)
 {
+    KKTEST_SKIP_WITHOUT_GAME();
     auto* Catalog=UKKAnimationCatalog::LoadDefaultCatalog();if(!TestNotNull(TEXT("imported catalog"),Catalog)) return false;
     const FString OldSkip=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_NODB")),OldExternal=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_UE_ANIM"));
     struct FRestore {FString Skip,External;~FRestore(){FPlatformMisc::SetEnvironmentVar(TEXT("OK_NODB"),Skip.IsEmpty()?nullptr:*Skip);FPlatformMisc::SetEnvironmentVar(TEXT("OK_UE_ANIM"),External.IsEmpty()?nullptr:*External);}} Restore{OldSkip,OldExternal};
@@ -18,8 +20,8 @@ bool FKKStudioYureTest::RunTest(const FString&)
     const FName HRow=RowFor(TEXT("2"),TEXT("128")),NormalRow=RowFor(TEXT("0"),TEXT("3")),FallbackRow=RowFor(TEXT("9"),TEXT("183"));
     int32 Frames=0,Positive=0,Atomic=0;
     for(const TCHAR* Card:{TEXT("[Card] March_7th_keiyuu"),TEXT("Alice_keiyuu"),TEXT("Hayase_yuuka_keiyuu_V1_02 For KKS"),TEXT("KK_091207"),TEXT("KK_384283")}) {
-        FOkSession Session,Control;FString Error;const FString Path=FString(TEXT("C:/portable/KoikatuSunshine/UserData/chara/female/"))+Card+TEXT(".png");
-        if(!Session.Open(TEXT("C:/portable/KoikatuSunshine"),Path,0,Error)||!Control.Open(TEXT("C:/portable/KoikatuSunshine"),Path,0,Error)) {AddError(Error);return false;}
+        FOkSession Session,Control;FString Error;const FString Path=KKTest::FemaleCard(Card);
+        if(!Session.Open(KKTest::GameRoot(),Path,0,Error)||!Control.Open(KKTest::GameRoot(),Path,0,Error)) {AddError(Error);return false;}
         // Match the real viewer: GPU export first, H is the first animation.
         if(!TestTrue(TEXT("cold GPU export"),Session.SkelBoneCount()>0&&Control.SkelBoneCount()>0)) return false;
         auto Select=[&](FOkSession& S,FName Row,bool Profile){bool IsH,IsMotion;int32 Layer;FString Key,Yure,Owner;

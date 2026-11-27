@@ -5,6 +5,7 @@
 #include "KKCardWriter.h"
 #include "KKTestFixtures.h"
 #include "HAL/FileManager.h"
+#include "KKTestPaths.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -47,7 +48,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FKKRealCardCustomTest::RunTest(const FString& Parameters)
 {
-	const FString Path = TEXT("C:/portable/KoikatuSunshine/UserData/chara/female/KK_091207.png");
+ KKTEST_SKIP_WITHOUT_GAME();
+	const FString Path = KKTest::FemaleCard(TEXT("KK_091207"));
 	if (!FPaths::FileExists(Path))
 	{
 		AddWarning(TEXT("skip: real card not present"));

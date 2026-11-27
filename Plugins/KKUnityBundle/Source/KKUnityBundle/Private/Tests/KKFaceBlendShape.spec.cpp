@@ -7,6 +7,7 @@
 #include "ok_extract.h"
 #include <limits>
 #include <cmath>
+#include "KKTestPaths.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKAnimationStreamsTest,"OpenKoikatsu.AnimationCatalog.MutableStreams",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
@@ -56,11 +57,12 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKEyeLookPlaybackTest,
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FKKEyeLookPlaybackTest::RunTest(const FString& Parameters)
 {
+    KKTEST_SKIP_WITHOUT_GAME();
     int32 Cards=0,Steps=0;
     for(const TCHAR* Card:{TEXT("[Card] March_7th_keiyuu"),TEXT("Alice_keiyuu"),TEXT("Hayase_yuuka_keiyuu_V1_02 For KKS"),TEXT("KK_091207"),TEXT("KK_384283")})
     {
         FOkSession Session;FString Error;
-        if(!Session.Open(TEXT("C:/portable/KoikatuSunshine"),FString(TEXT("C:/portable/KoikatuSunshine/UserData/chara/female/"))+Card+TEXT(".png"),0,Error)) {AddError(Error);return false;}
+        if(!Session.Open(KKTest::GameRoot(),KKTest::FemaleCard(Card),0,Error)) {AddError(Error);return false;}
         if(!TestEqual(TEXT("actual rig states survive session cache"),Session.EyeLookPatternCount(),6)) return false;
         Session.SetAnimSceneMode(4);Session.ApplyAnimFrame(.4f,0.f);
         float Rates[3]={0.f,0.f,0.f};FVector Target(.4f,1.5f,2.f);
@@ -197,6 +199,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKNativeFaceControlsTest,
 
 bool FKKNativeFaceControlsTest::RunTest(const FString& Parameters)
 {
+    KKTEST_SKIP_WITHOUT_GAME();
     int32 TotalCases = 0, Compared = 0, SourcePairs = 0, ShadowPairs = 0;
     for (const auto& Fixture : {TPair<FString,FString>(TEXT("GameMarchFace282"),TEXT("[Card] March_7th_keiyuu")),
         TPair<FString,FString>(TEXT("GameAliceFace282"),TEXT("Alice_keiyuu"))})
@@ -206,7 +209,7 @@ bool FKKNativeFaceControlsTest::RunTest(const FString& Parameters)
             *(FPaths::ProjectSavedDir()/TEXT("Tests/FaceControls282")/(Fixture.Key+TEXT(".json.face-controls.tsv")))))) return false;
         FOkSession Session;
         if (!TestTrue(TEXT("load actual card's runtime FBS metadata"), Session.Open(
-            TEXT("C:/portable/KoikatuSunshine"), TEXT("C:/portable/KoikatuSunshine/UserData/chara/female")/(Fixture.Value+TEXT(".png")),0,Error)))
+            KKTest::GameRoot(), KKTest::FemaleCards()/(Fixture.Value+TEXT(".png")),0,Error)))
         { AddError(Error); return false; }
         TMap<FString,int32> Parts;
         for (int32 Part = 0; Part < Session.PartCount(); ++Part)
@@ -324,6 +327,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKNativeFaceTimeTest,
 
 bool FKKNativeFaceTimeTest::RunTest(const FString& Parameters)
 {
+    KKTEST_SKIP_WITHOUT_GAME();
     int32 FrameCount=0, WeightCount=0, BlinkCount=0, PairCount=0, Settings=0;
     for(const auto& Fixture : {TPair<FString,FString>(TEXT("GameMarchTime283"),TEXT("[Card] March_7th_keiyuu")),
         TPair<FString,FString>(TEXT("GameAliceTime283"),TEXT("Alice_keiyuu"))})
@@ -332,7 +336,7 @@ bool FKKNativeFaceTimeTest::RunTest(const FString& Parameters)
         if(!TestTrue(TEXT("native timed FBS fixture"),FFileHelper::LoadFileToString(Text,
             *(FPaths::ProjectSavedDir()/TEXT("Tests/FaceTime283")/(Fixture.Key+TEXT(".json.face-time.tsv")))))) return false;
         FOkSession Session;
-        if(!Session.Open(TEXT("C:/portable/KoikatuSunshine"),TEXT("C:/portable/KoikatuSunshine/UserData/chara/female")/(Fixture.Value+TEXT(".png")),0,Error))
+        if(!Session.Open(KKTest::GameRoot(),KKTest::FemaleCards()/(Fixture.Value+TEXT(".png")),0,Error))
         { AddError(Error); return false; }
         TMap<FString,int32> Parts;
         for(int32 Part=0;Part<Session.PartCount();++Part)
@@ -431,6 +435,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKNativeEyeGazeTest,
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FKKNativeEyeGazeTest::RunTest(const FString& Parameters)
 {
+    KKTEST_SKIP_WITHOUT_GAME();
     int32 Cases=0,Compared=0,UvCompared=0,Settings=0,Pairs=0;
     for(const auto& Fixture:{TPair<FString,FString>(TEXT("GameMarchGaze284"),TEXT("[Card] March_7th_keiyuu")),
         TPair<FString,FString>(TEXT("GameAliceGaze284"),TEXT("Alice_keiyuu"))})
@@ -439,7 +444,7 @@ bool FKKNativeEyeGazeTest::RunTest(const FString& Parameters)
         if(!TestTrue(TEXT("native gaze table"),FFileHelper::LoadFileToString(Text,
             *(FPaths::ProjectSavedDir()/TEXT("Tests/EyeGaze284")/(Fixture.Key+TEXT(".json.eye-gaze.tsv")))))) return false;
         FOkSession Session;
-        if(!Session.Open(TEXT("C:/portable/KoikatuSunshine"),TEXT("C:/portable/KoikatuSunshine/UserData/chara/female")/(Fixture.Value+TEXT(".png")),0,Error)) {AddError(Error);return false;}
+        if(!Session.Open(KKTest::GameRoot(),KKTest::FemaleCards()/(Fixture.Value+TEXT(".png")),0,Error)) {AddError(Error);return false;}
         TMap<FString,int32> Parts;
         for(int32 Part=0;Part<Session.PartCount();++Part) {OkMeshView View={};if(Session.PartAt(Part,View)&&View.name) Parts.Add(UTF8_TO_TCHAR(View.name),Part);}
         TArray<FString> Lines;Text.ParseIntoArrayLines(Lines);

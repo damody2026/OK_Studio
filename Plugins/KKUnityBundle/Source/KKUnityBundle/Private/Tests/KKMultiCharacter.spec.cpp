@@ -12,6 +12,7 @@
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "ProceduralMeshComponent.h"
 #include "RenderingThread.h"
+#include "KKTestPaths.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 namespace {
@@ -211,11 +212,12 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKClothedActorScaleTest,"OpenKoikatsu.Import.C
     EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FKKClothedActorScaleTest::RunTest(const FString&)
 {
+    KKTEST_SKIP_WITHOUT_GAME();
     FOwnedTestWorld Scope;if(!TestNotNull(TEXT("world"),Scope.World))return false;
     TArray<AKKPreviewActor*> Actors;
     for(const TCHAR* Relative:{TEXT("female/KK_226176.png"),TEXT("male/KK_224305.png")}){
         auto Actor=Scope.World->SpawnActor<AKKPreviewActor>();if(!Actor)return false;
-        FString Error;const FString Game=TEXT("C:/portable/KoikatuSunshine");
+        FString Error;const FString Game=KKTest::GameRoot();
         if(!Actor->Session.Open(Game,Game/TEXT("UserData/chara")/Relative,0,Error)||!Actor->LoadSession(Error)){AddError(Error);return false;}
         const bool WantCpu=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_CPU_SKIN"))==TEXT("1");
         if(!TestTrue(TEXT("requested body renderer selected"),WantCpu?Actor->BodySkel==nullptr:Actor->BodySkel!=nullptr))return false;

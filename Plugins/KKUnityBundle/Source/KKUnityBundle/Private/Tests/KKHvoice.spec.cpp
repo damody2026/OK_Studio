@@ -4,12 +4,15 @@
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
+#include "KKTestPaths.h"
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
-namespace {const FString BreathRoot=TEXT("C:/portable/KoikatuSunshine/voice_extract");}
+// The voice dump this machine has (KKTestPaths.h), asked for when a test runs: not a file-scope
+// constant, which would be built before the config is loaded.
+namespace {FString BreathRoot(){return KKTest::VoiceRoot();}}
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKHBreathSelection,"OpenKoikatsu.Speech.HBreath",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
-bool FKKHBreathSelection::RunTest(const FString&){
+bool FKKHBreathSelection::RunTest(const FString&){KKTEST_SKIP_WITHOUT_VOICES();
     TArray<FKKHBreathCue> Cues;FString Error;
-    if(!TestTrue(TEXT("sonyu WLoop breath"),KKSpeech::CollectHBreath(BreathRoot,0,2,TEXT("WLoop"),0,true,Cues,Error))){AddError(Error);return false;}
+    if(!TestTrue(TEXT("sonyu WLoop breath"),KKSpeech::CollectHBreath(BreathRoot(),0,2,TEXT("WLoop"),0,true,Cues,Error))){AddError(Error);return false;}
     if(!TestEqual(TEXT("two normal-speed moans"),Cues.Num(),2))return false;
     TestEqual(TEXT("first moan"),Cues[0].Name,TEXT("h_ko_00_00_075"));
     TestEqual(TEXT("second moan"),Cues[1].Name,TEXT("h_ko_00_00_076"));
@@ -19,11 +22,11 @@ bool FKKHBreathSelection::RunTest(const FString&){
     TSharedPtr<const FKKSpeechPcm,ESPMode::ThreadSafe> Pcm;
     if(!TestTrue(TEXT("moan decodes"),KKSpeech::DecodeOgg(Cues[0].Path,Pcm,Error))){AddError(Error);return false;}
     TestTrue(TEXT("moan samples"),Pcm->Samples.Num()>0);
-    TestFalse(TEXT("animation filter"),KKSpeech::CollectHBreath(BreathRoot,0,2,TEXT("WLoop"),5,true,Cues,Error));
-    TestFalse(TEXT("unknown state"),KKSpeech::CollectHBreath(BreathRoot,0,2,TEXT("NotAState"),0,true,Cues,Error));
-    if(!TestTrue(TEXT("idle breath"),KKSpeech::CollectHBreath(BreathRoot,0,2,TEXT("Idle"),0,true,Cues,Error))){AddError(Error);return false;}
+    TestFalse(TEXT("animation filter"),KKSpeech::CollectHBreath(BreathRoot(),0,2,TEXT("WLoop"),5,true,Cues,Error));
+    TestFalse(TEXT("unknown state"),KKSpeech::CollectHBreath(BreathRoot(),0,2,TEXT("NotAState"),0,true,Cues,Error));
+    if(!TestTrue(TEXT("idle breath"),KKSpeech::CollectHBreath(BreathRoot(),0,2,TEXT("Idle"),0,true,Cues,Error))){AddError(Error);return false;}
     TestTrue(TEXT("idle is not the thrust moan"),Cues.Num()>0&&Cues[0].Name!=TEXT("h_ko_00_00_075"));
-    if(!TestTrue(TEXT("other heroine"),KKSpeech::CollectHBreath(BreathRoot,30,2,TEXT("WLoop"),0,true,Cues,Error))){AddError(Error);return false;}
+    if(!TestTrue(TEXT("other heroine"),KKSpeech::CollectHBreath(BreathRoot(),30,2,TEXT("WLoop"),0,true,Cues,Error))){AddError(Error);return false;}
     TestTrue(TEXT("c30 bank"),Cues.Num()>0&&Cues[0].Path.Contains(TEXT("audio/c30/h/")));
     return true;
 }

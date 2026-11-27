@@ -13,6 +13,7 @@
 #include "HAL/PlatformMisc.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/ScopeExit.h"
+#include "KKTestPaths.h"
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 namespace {
 struct FSpeechDisplayWorld {
@@ -45,9 +46,9 @@ bool Compare(FAutomationTestBase* Test,const FSpeechDisplaySnapshot& Actual,cons
 }
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKSpeechRenderedMouth,"OpenKoikatsu.Speech.RenderedMouth",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
-bool FKKSpeechRenderedMouth::RunTest(const FString&){
+bool FKKSpeechRenderedMouth::RunTest(const FString&){KKTEST_SKIP_WITHOUT_GAME();
     const bool Cpu=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_CPU_SKIN"))==TEXT("1");
-    const FString Game=TEXT("C:/portable/KoikatuSunshine"),Voice=Game/TEXT("voice_extract");FString Error;
+    const FString Game=KKTest::GameRoot(),Voice=Game/TEXT("voice_extract");FString Error;
     TSharedPtr<const FKKSpeechPcm,ESPMode::ThreadSafe> Pcm;
     if(!KKSpeech::DecodeOgg(Voice/TEXT("audio/c32/adv/sun_tk_32_000.ogg"),Pcm,Error)){AddError(Error);return false;}
     FSpeechDisplayWorld Scope;if(!TestNotNull(TEXT("world"),Scope.World))return false;
@@ -119,9 +120,9 @@ bool FKKSpeechRenderedMouth::RunTest(const FString&){
     A->Destroy();B->Destroy();FlushRenderingCommands();return !HasAnyErrors();
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKNativeStreamSources,"OpenKoikatsu.Animation.StreamSources",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
-bool FKKNativeStreamSources::RunTest(const FString&){
+bool FKKNativeStreamSources::RunTest(const FString&){KKTEST_SKIP_WITHOUT_GAME();
     FSpeechDisplayWorld Scope;if(!Scope.World)return false;auto* Actor=Scope.World->SpawnActor<AKKPreviewActor>();if(!Actor)return false;
-    const FString Game=TEXT("C:/portable/KoikatuSunshine");FString Error;
+    const FString Game=KKTest::GameRoot();FString Error;
     if(!Actor->Session.Open(Game,Game/TEXT("UserData/chara/female/[Card] March_7th_keiyuu.png"),0,Error)||!Actor->LoadSession(Error)){AddError(Error);return false;}
     Actor->SetActorTickEnabled(false);
     struct FSnapshot {UProceduralMeshComponent* Mesh;TArray<FProcMeshSection> Sections;};TArray<FSnapshot> Saved;

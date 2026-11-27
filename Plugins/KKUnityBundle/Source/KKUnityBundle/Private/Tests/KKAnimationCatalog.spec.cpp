@@ -2,6 +2,7 @@
 #include "KKRustExtract.h"
 #include "ok_extract.h"
 #include "Misc/AutomationTest.h"
+#include "KKTestPaths.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKImportedCatalogTest,
@@ -66,11 +67,12 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKImportedCatalogPlaybackTest,
 
 bool FKKImportedCatalogPlaybackTest::RunTest(const FString& Parameters)
 {
+ KKTEST_SKIP_WITHOUT_GAME();
 	UKKAnimationCatalog* Catalog = UKKAnimationCatalog::LoadDefaultCatalog();
 	if (!TestNotNull(TEXT("catalog"), Catalog)) return false;
 	FOkSession Session; FString Error;
-	if (!TestTrue(TEXT("real card loads"), Session.Open(TEXT("C:/portable/KoikatuSunshine"),
-		TEXT("C:/portable/KoikatuSunshine/UserData/chara/female/Alice_keiyuu.png"), 0, Error))) return false;
+	if (!TestTrue(TEXT("real card loads"), Session.Open(KKTest::GameRoot(),
+		KKTest::FemaleCard(TEXT("Alice_keiyuu")), 0, Error))) return false;
 	const TArray<FName> Rows = Catalog->FindRows(TEXT("studio_catalog"), TEXT("clip"), TEXT("f_aruki_00_00_01"));
 	if (Rows.IsEmpty()) return false;
 	const FString Source = Catalog->StudioSource(Rows[0]);
@@ -93,9 +95,10 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKHandShapesPlaybackTest,
 
 bool FKKHandShapesPlaybackTest::RunTest(const FString& Parameters)
 {
+ KKTEST_SKIP_WITHOUT_GAME();
 	FOkSession Session; FString Error;
-	if (!TestTrue(TEXT("actual card session"), Session.Open(TEXT("C:/portable/KoikatuSunshine"),
-		TEXT("C:/portable/KoikatuSunshine/UserData/chara/female/Alice_keiyuu.png"), 0, Error))) return false;
+	if (!TestTrue(TEXT("actual card session"), Session.Open(KKTest::GameRoot(),
+		KKTest::FemaleCard(TEXT("Alice_keiyuu")), 0, Error))) return false;
 	if (!TestEqual(TEXT("actual KKS hand key count"), Session.HandShapeCount(), 24)) return false;
 	if (!Session.SetAnimClip(TEXT("states:studio/anime/00.unity3d|walk_run / Base Layer.f_aruki_00_00_01"))) return false;
 	Session.SetAnimSceneMode(4);

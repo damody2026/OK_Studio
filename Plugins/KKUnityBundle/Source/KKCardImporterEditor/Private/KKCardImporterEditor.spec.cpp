@@ -10,9 +10,10 @@
 #include "Misc/PackageName.h"
 #include "ImageUtils.h"
 #include "Misc/FileHelper.h"
+#include "KKTestPaths.h"
 #if WITH_DEV_AUTOMATION_TESTS
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKImporterInterfaceTest,"OpenKoikatsu.CardImporter.Interface",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
-bool FKKImporterInterfaceTest::RunTest(const FString& Parameters){
+bool FKKImporterInterfaceTest::RunTest(const FString& Parameters){KKTEST_SKIP_WITHOUT_GAME();
  for(const FName MenuName:{FName(TEXT("LevelEditor.MainMenu.Tools")),FName(TEXT("ContentBrowser.AddNewContextMenu"))}){auto* Menu=UToolMenus::Get()->FindMenu(MenuName);if(TestNotNull(TEXT("Importer menu registered"),Menu)){auto* Section=Menu->FindSection(TEXT("OpenKoikatsu"));if(TestNotNull(TEXT("Importer section registered"),Section))TestNotNull(TEXT("Importer action registered"),Section->FindEntry(TEXT("KKImportIndependentCard")));}}
  auto* Tools=UToolMenus::Get()->FindMenu(TEXT("LevelEditor.MainMenu.Tools"));
  if(Tools){auto* Section=Tools->FindSection(TEXT("OpenKoikatsu"));if(Section){auto* Entry=Section->FindEntry(TEXT("KKImportIndependentCard"));if(Entry){TestTrue(TEXT("Menu executes importer window action"),Entry->TryExecuteToolUIAction(FToolMenuContext()));bool Found=false;for(const auto& Window:FSlateApplication::Get().GetTopLevelWindows())if(Window->GetTitle().ToString()==TEXT("Import KKS / Independent Character Card")){Found=true;TestTrue(TEXT("Importer has widget content"),Window->GetContent()->GetChildren()->Num()>0);Window->SlatePrepass();FSlateApplication::Get().Tick();TArray<FColor> Pixels;FIntVector Size;
@@ -29,7 +30,7 @@ bool FKKImporterInterfaceTest::RunTest(const FString& Parameters){
  if(Destination.IsEmpty()){AddError(TEXT("Set OK_UI_IMPORT_DESTINATION to a fresh /Game/ folder for actual interface service import"));return false;}
  TestFalse(TEXT("Newline injection rejected"),KKCardImporter::Validate(Card+TEXT("\n"),Destination,0,Error));
  TestNull(TEXT("Out of range outfit rejected by native importer"),KKCardImporter::Import(Card,Destination+TEXT("Range"),10000,Error));TestTrue(TEXT("Range error visible"),!Error.IsEmpty());
- const FString Raw=TEXT("C:/portable/KoikatuSunshine/UserData/chara/female/KK_346095.png");
+ const FString Raw=KKTest::FemaleCard(TEXT("KK_346095"));
  if(IFileManager::Get().FileExists(*Raw)){AddExpectedError(TEXT("missing adjacent zipmod GUIDs"),EAutomationExpectedErrorFlags::Contains,1);TestNull(TEXT("Raw KKS cannot bypass independent requirement"),KKCardImporter::Import(Raw,Destination+TEXT("Raw"),0,Error));TestTrue(TEXT("Native raw failure visible"),Error.Contains(TEXT("missing adjacent zipmod GUIDs")));TestFalse(TEXT("Rejected raw writes no folder"),IFileManager::Get().DirectoryExists(*FPackageName::LongPackageNameToFilename(Destination+TEXT("Raw"))));}
  TestTrue(TEXT("Fresh input accepted"),KKCardImporter::Validate(Card,Destination,0,Error));
  auto* Result=KKCardImporter::Import(Card,Destination,-1,Error);if(!TestNotNull(TEXT("Interface service returns saved manifest"),Result)){AddError(Error);return false;}

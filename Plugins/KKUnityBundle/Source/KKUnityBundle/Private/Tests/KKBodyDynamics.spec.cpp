@@ -2,6 +2,7 @@
 #include "ok_extract.h"
 #include "Misc/AutomationTest.h"
 #include "HAL/PlatformMisc.h"
+#include "KKTestPaths.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 namespace
@@ -45,6 +46,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKBodyDynamicsPlaybackTest,
     EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FKKBodyDynamicsPlaybackTest::RunTest(const FString& Parameters)
 {
+    KKTEST_SKIP_WITHOUT_GAME();
     FBodyEnvironment Environment;
     Environment.Set(TEXT("OK_GPU_SKIN"),TEXT("1"));
     Environment.Set(TEXT("OK_SKELMESH"),TEXT("1"));
@@ -54,7 +56,7 @@ bool FKKBodyDynamicsPlaybackTest::RunTest(const FString& Parameters)
     for(const TCHAR* Card:{TEXT("[Card] March_7th_keiyuu"),TEXT("Alice_keiyuu"),TEXT("Hayase_yuuka_keiyuu_V1_02 For KKS"),TEXT("KK_091207"),TEXT("KK_384283")})
     {
         FOkSession Session;FString Error;
-        if(!Session.Open(TEXT("C:/portable/KoikatuSunshine"),FString(TEXT("C:/portable/KoikatuSunshine/UserData/chara/female/"))+Card+TEXT(".png"),0,Error)) {AddError(Error);return false;}
+        if(!Session.Open(KKTest::GameRoot(),KKTest::FemaleCard(Card),0,Error)) {AddError(Error);return false;}
         if(!TestTrue(TEXT("source Studio walk"),Session.SetAnimClip(TEXT("states:studio/anime/00.unity3d|walk_run / Base Layer.f_aruki_00_00_01"))) ||
             !TestTrue(TEXT("Studio body helpers"),Session.SetAnimSceneMode(4))) return false;
         const float Duration=Session.AnimDuration();

@@ -2,12 +2,14 @@
 #include "ok_extract.h"
 #include "Misc/AutomationTest.h"
 #include "HAL/PlatformMisc.h"
+#include "KKTestPaths.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKAnimatorParametersTest,"OpenKoikatsu.AnimationCatalog.AnimatorParameterPropagation",
     EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FKKAnimatorParametersTest::RunTest(const FString& Parameters)
 {
+    KKTEST_SKIP_WITHOUT_GAME();
     const FString OldSkip=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_NODB"));
     const FString OldExternal=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_UE_ANIM"));
     struct FRestore {FString Skip,External;~FRestore(){FPlatformMisc::SetEnvironmentVar(TEXT("OK_NODB"),Skip.IsEmpty()?nullptr:*Skip);FPlatformMisc::SetEnvironmentVar(TEXT("OK_UE_ANIM"),External.IsEmpty()?nullptr:*External);}} Restore{OldSkip,OldExternal};
@@ -22,7 +24,7 @@ bool FKKAnimatorParametersTest::RunTest(const FString& Parameters)
     for(const TCHAR* Card:{TEXT("[Card] March_7th_keiyuu"),TEXT("Alice_keiyuu"),TEXT("Hayase_yuuka_keiyuu_V1_02 For KKS"),TEXT("KK_091207"),TEXT("KK_384283")}) {
         FOkSession Session;FString Error;
         FPlatformMisc::SetEnvironmentVar(TEXT("OK_NODB"),OldSkip.IsEmpty()?nullptr:*OldSkip);
-        if(!Session.Open(TEXT("C:/portable/KoikatuSunshine"),FString(TEXT("C:/portable/KoikatuSunshine/UserData/chara/female/"))+Card+TEXT(".png"),0,Error)) {AddError(Error);return false;}
+        if(!Session.Open(KKTest::GameRoot(),KKTest::FemaleCard(Card),0,Error)) {AddError(Error);return false;}
         // SetAnimClip must enter source mode itself after Open. This exercises
         // the common entry, without a test-only workaround for T-pose mode.
         FPlatformMisc::SetEnvironmentVar(TEXT("OK_NODB"),TEXT("1"));

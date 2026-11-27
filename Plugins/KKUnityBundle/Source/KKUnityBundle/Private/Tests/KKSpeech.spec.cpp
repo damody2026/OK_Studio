@@ -9,19 +9,21 @@
 #include "HAL/PlatformTime.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "KKTestPaths.h"
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
-namespace {const FString SpeechRoot=TEXT("C:/portable/KoikatuSunshine/voice_extract");}
+// See KKHvoice.spec.cpp: asked for when a test runs, not at static-init time.
+namespace {FString SpeechRoot(){return KKTest::VoiceRoot();}}
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKSpeechCore,"OpenKoikatsu.Speech.Core",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
-bool FKKSpeechCore::RunTest(const FString&){
+bool FKKSpeechCore::RunTest(const FString&){KKTEST_SKIP_WITHOUT_VOICES();
     FString Error;TArray<FKKSpeechLine> Lines;
-    if(!TestTrue(TEXT("general catalog"),KKSpeech::LoadLines(SpeechRoot,32,Lines,Error)))return false;
+    if(!TestTrue(TEXT("general catalog"),KKSpeech::LoadLines(SpeechRoot(),32,Lines,Error)))return false;
     for(int32 I=0;I<Lines.Num();++I){TestTrue(TEXT("common talk only"),Lines[I].Id.StartsWith(TEXT("sun_tk_")));TestEqual(TEXT("personality"),Lines[I].Personality,32);if(I)TestTrue(TEXT("sorted"),Lines[I-1].Id<=Lines[I].Id);}
-    TestFalse(TEXT("unavailable personality"),KKSpeech::LoadLines(SpeechRoot,999,Lines,Error));
-    TestFalse(TEXT("missing index"),KKSpeech::LoadLines(SpeechRoot/TEXT("missing"),32,Lines,Error));
+    TestFalse(TEXT("unavailable personality"),KKSpeech::LoadLines(SpeechRoot(),999,Lines,Error));
+    TestFalse(TEXT("missing index"),KKSpeech::LoadLines(SpeechRoot()/TEXT("missing"),32,Lines,Error));
     TSharedPtr<const FKKSpeechPcm,ESPMode::ThreadSafe> Decoded;
-    if(!TestTrue(TEXT("actual OGG"),KKSpeech::DecodeOgg(SpeechRoot/TEXT("audio/c32/adv/sun_tk_32_000.ogg"),Decoded,Error)))return false;
+    if(!TestTrue(TEXT("actual OGG"),KKSpeech::DecodeOgg(SpeechRoot()/TEXT("audio/c32/adv/sun_tk_32_000.ogg"),Decoded,Error)))return false;
     TestTrue(TEXT("decoded nonempty"),Decoded->Samples.Num()>0);
-    TestFalse(TEXT("reject JSON as audio"),KKSpeech::DecodeOgg(SpeechRoot/TEXT("comm_lines.json"),Decoded,Error));
+    TestFalse(TEXT("reject JSON as audio"),KKSpeech::DecodeOgg(SpeechRoot()/TEXT("comm_lines.json"),Decoded,Error));
     for(int32 Channels:{1,2})for(int32 Rate:{44100,48000}){
         auto Pcm=MakeShared<FKKSpeechPcm,ESPMode::ThreadSafe>();Pcm->Channels=Channels;Pcm->SampleRate=Rate;Pcm->Samples.SetNumZeroed(Rate*Channels);
         for(int32 I=0;I<Rate;++I)Pcm->Samples[I*Channels]=16384;
@@ -41,11 +43,11 @@ bool FKKSpeechCore::RunTest(const FString&){
     return !HasAnyErrors();
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKSpeechCorpus,"OpenKoikatsu.Speech.CatalogCorpus",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
-bool FKKSpeechCorpus::RunTest(const FString&){
+bool FKKSpeechCorpus::RunTest(const FString&){KKTEST_SKIP_WITHOUT_VOICES();
     FString Error,Csv=TEXT("personality,id,sample_rate,channels,frames,duration_seconds\n");int32 Count=0;int64 Frames=0;
     for(int32 Personality=0;Personality<40;++Personality){
         TArray<FKKSpeechLine> Lines;
-        if(!KKSpeech::LoadLines(SpeechRoot,Personality,Lines,Error)){AddError(Error);return false;}
+        if(!KKSpeech::LoadLines(SpeechRoot(),Personality,Lines,Error)){AddError(Error);return false;}
         TestEqual(TEXT("snapshot common lines per personality"),Lines.Num(),29);
         for(const auto& Line:Lines){
             TSharedPtr<const FKKSpeechPcm,ESPMode::ThreadSafe> Pcm;
@@ -73,7 +75,7 @@ public:
             GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);FAudioDeviceParams Params;Params.AssociatedWorld=World;Params.Scope=EAudioDeviceScope::Shared;
             World->SetAudioDevice(FAudioDeviceManager::Get()->RequestAudioDevice(Params));World->BeginPlay();
             A=World->SpawnActor<AKKPreviewActor>();B=World->SpawnActor<AKKPreviewActor>();FString Error;
-            if(!A||!B||!A->LoadGeneralSpeech(SpeechRoot,32,1.f,Error)||!B->LoadGeneralSpeech(SpeechRoot,32,1.f,Error)||!A->SpeakGeneralLine(TEXT("sun_tk_32_000"),Error)){Test->AddError(TEXT("play failed: ")+Error);Cleanup();return true;}
+            if(!A||!B||!A->LoadGeneralSpeech(SpeechRoot(),32,1.f,Error)||!B->LoadGeneralSpeech(SpeechRoot(),32,1.f,Error)||!A->SpeakGeneralLine(TEXT("sun_tk_32_000"),Error)){Test->AddError(TEXT("play failed: ")+Error);Cleanup();return true;}
             // The editor is not a running PIE game: mark only this test source as UI audio
             // so the editor pause policy cannot repeatedly suspend it between latent ticks.
             A->SpeechAudio->SetUISound(true);A->MouthOpen01=.2f;B->MouthOpen01=.7f;Meter=A->SpeechWave->Meter;ExpectedSeconds=A->SpeechWave->Duration;Started=FPlatformTime::Seconds();
@@ -91,7 +93,7 @@ public:
             Test->TestTrue(TEXT("device playback duration"),FMath::Abs(Elapsed-ExpectedSeconds)<1.5);
             if(Phase<2){
                 const float Pitch=Phase==0?.94f:1.06f;FString Error;++Phase;
-                if(!A->LoadGeneralSpeech(SpeechRoot,32,Pitch,Error)||!A->SpeakGeneralLine(TEXT("sun_tk_32_000"),Error)){Test->AddError(Error);Cleanup();return true;}
+                if(!A->LoadGeneralSpeech(SpeechRoot(),32,Pitch,Error)||!A->SpeakGeneralLine(TEXT("sun_tk_32_000"),Error)){Test->AddError(Error);Cleanup();return true;}
                 A->SpeechAudio->SetUISound(true);Meter=A->SpeechWave->Meter;ExpectedSeconds=A->SpeechWave->Duration/Pitch;
                 Started=FPlatformTime::Seconds();SawFrames=false;SawMouth=false;return false;
             }

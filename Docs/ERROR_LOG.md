@@ -8132,3 +8132,15 @@ prefab 状态节点**，网格本身就不一样。
   修正見 `Docs/ONEONE_H_SCENE_PLAN.md` 第 10 節與 commit `c047c81b2`。
 - **下次之前**：移植一張原作的表之後，把它的每個條件逐條問一次「這個值現在是從哪裡來的？」，寫死成常數的那幾條
   要嘛接上真實狀態、要嘛在註解與文件裡寫明為什麼現在只能是常數（例如道具關著、我們不記弱點）。
+
+## 2026-11-27（e-testpaths）測試寫死本機遊戲路徑，缺原作時以「路徑錯誤」失敗而不是跳過
+
+- **錯在哪**：25 個 spec、41 處寫死 `C:/portable/KoikatuSunshine`。這台機器上早就沒有這個路徑（遊戲根在
+  `D:/KoikatuSunshinezz`，由讀卡器「設定 › 遊戲目錄」存進 `GameUserSettings.ini`），所以每一條需要人物卡或語音轉出的
+  測試都以路徑錯誤長紅。三組每次跑測試都要先記住「這幾條本來就紅」——真的壞掉時就看不出來了。
+- **一般教訓**：**測試不要寫死本機的遊戲路徑**；按程式自己那套順序解析（環境變數 → 使用者設定 → ini），而且
+  **本機沒有原作時要乾淨地跳過並說明原因，不是失敗**。測試的紅燈只能代表程式壞了，不能代表這台機器沒裝原作。
+- **修正**：新增 [`Plugins/KKCard/Source/KKCard/Public/KKTestPaths.h`](../Plugins/KKCard/Source/KKCard/Public/KKTestPaths.h)
+  （`KKTest::GameRoot()`／`FemaleCard()`／`VoiceRoot()`，與 `KKTEST_SKIP_WITHOUT_GAME()`／`..._VOICES()` 兩個跳過巨集），
+  41 處全部改走它。KKCard 不能連 KKSideloader（依賴方向相反），所以是讀兩個 ini 的文字而不是走 `UKKGameRoot`——
+  這是刻意的，不是漏接，檔案註解裡也寫了。

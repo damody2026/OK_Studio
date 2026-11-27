@@ -3,12 +3,14 @@
 #include "KKRustExtract.h"
 #include "ok_extract.h"
 #include "HAL/PlatformMisc.h"
+#include "KKTestPaths.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKStudioPVTest,"OpenKoikatsu.AnimationCatalog.StudioPVPlayback",
     EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FKKStudioPVTest::RunTest(const FString&)
 {
+    KKTEST_SKIP_WITHOUT_GAME();
     auto* Catalog=UKKAnimationCatalog::LoadDefaultCatalog();if(!TestNotNull(TEXT("source catalog"),Catalog)) return false;
     FName H=NAME_None,Normal=NAME_None;int32 HCount=0,NormalCount=0;
     for(FName R:Catalog->FindRows(TEXT("studio_catalog"),TEXT("id"),TEXT("0")))
@@ -22,8 +24,8 @@ bool FKKStudioPVTest::RunTest(const FString&)
     struct FRestore {FString Old;~FRestore(){FPlatformMisc::SetEnvironmentVar(TEXT("OK_UE_ANIM"),Old.IsEmpty()?nullptr:*Old);}} Restore{OldExternal};
     int32 Frames=0,Positive=0,Atomic=0;
     for(const TCHAR* Card:{TEXT("[Card] March_7th_keiyuu"),TEXT("Alice_keiyuu"),TEXT("Hayase_yuuka_keiyuu_V1_02 For KKS"),TEXT("KK_091207"),TEXT("KK_384283")}) {
-        FOkSession Session,Control;FString Error;const FString Path=FString(TEXT("C:/portable/KoikatuSunshine/UserData/chara/female/"))+Card+TEXT(".png");
-        if(!Session.Open(TEXT("C:/portable/KoikatuSunshine"),Path,0,Error)||!Control.Open(TEXT("C:/portable/KoikatuSunshine"),Path,0,Error)) {AddError(Error);return false;}
+        FOkSession Session,Control;FString Error;const FString Path=KKTest::FemaleCard(Card);
+        if(!Session.Open(KKTest::GameRoot(),Path,0,Error)||!Control.Open(KKTest::GameRoot(),Path,0,Error)) {AddError(Error);return false;}
         Session.SkelBoneCount();Control.SkelBoneCount();
         auto Select=[&](FOkSession& S,FName Row) {bool IsH,IsMotion;int32 Layer;FString Key,Yure,Owner;
             if(!Catalog->StudioSettings(Row,IsH,Layer,IsMotion)||!Catalog->ResolveStudioAnimation(Row,S.ClipNamesForSource(Catalog->StudioSource(Row)),Key,Error)) return false;

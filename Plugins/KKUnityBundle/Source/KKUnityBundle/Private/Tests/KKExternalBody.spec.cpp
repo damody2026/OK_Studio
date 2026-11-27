@@ -7,6 +7,7 @@
 #include "Animation/AnimData/IAnimationDataController.h"
 #include "Misc/AutomationTest.h"
 #include "HAL/PlatformMisc.h"
+#include "KKTestPaths.h"
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKExternalSparseTest,"OpenKoikatsu.AnimationCatalog.ExternalSparseTracks",
     EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
@@ -41,6 +42,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKExternalBodyTest,"OpenKoikatsu.AnimationCata
     EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FKKExternalBodyTest::RunTest(const FString& Parameters)
 {
+    KKTEST_SKIP_WITHOUT_GAME();
     const FString OldSkip=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_NODB"));
     struct FRestore {FString Value;~FRestore(){FPlatformMisc::SetEnvironmentVar(TEXT("OK_NODB"),Value.IsEmpty()?nullptr:*Value);}} Restore{OldSkip};
     FPlatformMisc::SetEnvironmentVar(TEXT("OK_NODB"),nullptr);
@@ -49,7 +51,7 @@ bool FKKExternalBodyTest::RunTest(const FString& Parameters)
     int32 Frames=0,Cards=0;
     for(const TCHAR* Card:{TEXT("[Card] March_7th_keiyuu"),TEXT("Alice_keiyuu"),TEXT("Hayase_yuuka_keiyuu_V1_02 For KKS"),TEXT("KK_091207"),TEXT("KK_384283")}) {
         FOkSession Session;FString Error;
-        if(!Session.Open(TEXT("C:/portable/KoikatuSunshine"),FString(TEXT("C:/portable/KoikatuSunshine/UserData/chara/female/"))+Card+TEXT(".png"),0,Error)) {AddError(Error);return false;}
+        if(!Session.Open(KKTest::GameRoot(),KKTest::FemaleCard(Card),0,Error)) {AddError(Error);return false;}
         USkeleton* Target=OKBuildSharedSkeleton(Session,GetTransientPackage());
         if(!TestNotNull(TEXT("target skeleton"),Target)) return false;
         TArray<int32> Joints;int32 Hips=INDEX_NONE;

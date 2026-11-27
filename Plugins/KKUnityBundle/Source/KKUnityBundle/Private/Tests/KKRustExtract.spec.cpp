@@ -4,6 +4,7 @@
 #include "HAL/FileManager.h"
 #include "KKRustExtract.h"
 #include "ok_extract.h"
+#include "KKTestPaths.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 
@@ -46,7 +47,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FKKRustExtractVanillaTest::RunTest(const FString& Parameters)
 {
-	const FString GameRoot = TEXT("C:/portable/KoikatuSunshine");
+ KKTEST_SKIP_WITHOUT_GAME();
+	const FString GameRoot = KKTest::GameRoot();
 	if (!IFileManager::Get().DirectoryExists(*(GameRoot / TEXT("abdata"))))
 	{
 		AddWarning(TEXT("skip: GameRoot abdata not present"));
@@ -112,7 +114,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FKKRustExtractAnimationIdentityTest::RunTest(const FString& Parameters)
 {
-	const FString GameRoot = TEXT("C:/portable/KoikatuSunshine");
+ KKTEST_SKIP_WITHOUT_GAME();
+	const FString GameRoot = KKTest::GameRoot();
 	const FString Card = GameRoot / TEXT("UserData/chara/female/KK_384283.png");
 	if (!FPaths::FileExists(Card))
 	{
@@ -173,8 +176,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FKKRustExtractRealCardTest::RunTest(const FString& Parameters)
 {
-	const FString GameRoot = TEXT("C:/portable/KoikatuSunshine");
-	const FString CardPath = TEXT("C:/portable/KoikatuSunshine/UserData/chara/female/KK_091207.png");
+ KKTEST_SKIP_WITHOUT_GAME();
+	const FString GameRoot = KKTest::GameRoot();
+	const FString CardPath = KKTest::FemaleCard(TEXT("KK_091207"));
 	if (!FPaths::FileExists(CardPath) || !IFileManager::Get().DirectoryExists(*(GameRoot / TEXT("abdata"))))
 	{
 		AddWarning(TEXT("skip: real card or abdata not present"));

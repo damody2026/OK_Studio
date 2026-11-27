@@ -3,12 +3,14 @@
 #include "Misc/AutomationTest.h"
 #include "HAL/PlatformMisc.h"
 #include <limits>
+#include "KKTestPaths.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKAnimatorClockTest,"OpenKoikatsu.AnimationCatalog.AnimatorStateClock",
     EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FKKAnimatorClockTest::RunTest(const FString& Parameters)
 {
+    KKTEST_SKIP_WITHOUT_GAME();
     const FString OldSkip=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_NODB"));
     const FString OldExternal=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_UE_ANIM"));
     struct FRestore {FString Skip,External;~FRestore(){FPlatformMisc::SetEnvironmentVar(TEXT("OK_NODB"),Skip.IsEmpty()?nullptr:*Skip);FPlatformMisc::SetEnvironmentVar(TEXT("OK_UE_ANIM"),External.IsEmpty()?nullptr:*External);}} Restore{OldSkip,OldExternal};
@@ -16,7 +18,7 @@ bool FKKAnimatorClockTest::RunTest(const FString& Parameters)
     for(const TCHAR* Card:{TEXT("[Card] March_7th_keiyuu"),TEXT("Alice_keiyuu"),TEXT("Hayase_yuuka_keiyuu_V1_02 For KKS"),TEXT("KK_091207"),TEXT("KK_384283")}) {
         FPlatformMisc::SetEnvironmentVar(TEXT("OK_NODB"),nullptr);
         FOkSession Session;FString Error;
-        if(!Session.Open(TEXT("C:/portable/KoikatuSunshine"),FString(TEXT("C:/portable/KoikatuSunshine/UserData/chara/female/"))+Card+TEXT(".png"),0,Error)) {AddError(Error);return false;}
+        if(!Session.Open(KKTest::GameRoot(),KKTest::FemaleCard(Card),0,Error)) {AddError(Error);return false;}
         FPlatformMisc::SetEnvironmentVar(TEXT("OK_NODB"),TEXT("1"));
         if(!TestTrue(TEXT("actual exported skeleton"),Session.SkelBoneCount()>0)) return false;
         auto Snapshot=[&Session]() {

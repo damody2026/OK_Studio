@@ -5,16 +5,17 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Serialization/JsonSerializer.h"
+#include "KKTestPaths.h"
 
 // Plays a video-derived clip (Saved/VideoMotions, Tools/video_motion) on a game
 // session and a portable APNG session. Mapped bones must follow the clip, and
 // the game session must still switch back to a native clip afterwards.
-//   OK_VIDEO_TEST_GAME  game root (default C:/portable/KoikatuSunshine)
+//   OK_VIDEO_TEST_GAME  game root (default: the game root this machine has, KKTestPaths.h)
 //   OK_VIDEO_TEST_CARD  game card PNG (skips the game half if missing)
 //   OK_VIDEO_TEST_APNG  portable card (default CrowdAPNG/C000.png)
 //   OK_VIDEO_TEST_DUMP  optional JSON path for sampled local rotations
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKVideoMotionPlaybackTest,"OpenKoikatsu.VideoMotion.Playback",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
-bool FKKVideoMotionPlaybackTest::RunTest(const FString&){
+bool FKKVideoMotionPlaybackTest::RunTest(const FString&){KKTEST_SKIP_WITHOUT_GAME();
  const TArray<FString> Keys=FOkSession::VideoClipNames();
  if(Keys.IsEmpty()){AddInfo(TEXT("No Saved/VideoMotions/*.okanim; import a video first (Tools/ok-video: ok-video.exe import <video>)"));return true;}
  const FString Key=Keys[0];
@@ -45,7 +46,7 @@ bool FKKVideoMotionPlaybackTest::RunTest(const FString&){
   return TestTrue(Label+TEXT(": bones follow the video clip"),Travel>0.1f);
  };
 
- const FString Game=Env(TEXT("OK_VIDEO_TEST_GAME"),TEXT("C:/portable/KoikatuSunshine"));
+ const FString Game=Env(TEXT("OK_VIDEO_TEST_GAME"),KKTest::GameRoot());
  const FString Card=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_VIDEO_TEST_CARD"));
  if(!Card.IsEmpty()&&FPaths::FileExists(Card)){
   FOkSession Session;FString Error;
