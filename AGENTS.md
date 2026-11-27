@@ -27,7 +27,7 @@
 - **用本 checkout 的 `Tools\lua\lua.exe`**：`ok.root` 由載入的那份 `Tools/lua/ok/init.lua` 決定，拿別棵樹的 `lua.exe` 跑，腳本讀寫的就是那棵樹（在 C 的工作資料夾用 E 的 `lua.exe`，`ok.root` 是 `E:/OpenKoikatsu`）。
 - **發布包不帶 `.pdb`**（使用者 2026-11-23）：`Tools/package_studio_release.lua` 打包時排除並自檢，發現 `.pdb` 就失敗。
 - **所有建置與 ok-* 工具最多 8 條執行緒**：一台機器上常同時跑好幾個 session，不設上限機器會卡死。`cargo` 一律帶 `-j 8`；`Build.bat`／UBT 與打包、cook 用的 UAT（BuildCookRun）都帶 `-MaxParallelActions=8`；ok-extract、ok-rules、ok-game-mcp 等 ok-* 程式以 `RAYON_NUM_THREADS=8` 執行。
-- **建置前問 `may-build`、slot 領了就用**（整機只跑 `C:\portable\OpenKoikatsu\Tools\unreal_slot.lua`，E／F 的副本只轉發）：建置或 cook 前問一次 `Tools\lua\lua.exe Tools\unreal_slot.lua may-build`，回 `wait` 就先不建。除了獨占量測，同一棵樹有 Unreal 編輯器開著時它也回 `wait`（編輯器鎖著這棵樹的 DLL，editor 目標會 `LNK1104`），這時可以用 `may-build --game-only` 先建 game 目標。它每次都掃一次整機程式，**等待中不要拿它輪詢**，要等 slot 就用 `claim --wait`。`claim` 領到 slot 後要馬上把 Unreal 開起來：有人排隊時，領了 5 分鐘、又連續 5 分鐘沒有自己的 Unreal 的 claim 會被自動收回（只收 claim，不停程式）。
+- **建置前問 `may-build`、slot 領了就用**（整機只跑 `C:\portable\OpenKoikatsu\Tools\unreal_slot.lua`，E／F 的副本只轉發）：建置或 cook 前問一次 `Tools\lua\lua.exe Tools\unreal_slot.lua may-build`，回 `wait` 就先不建。除了獨占量測，同一棵樹有 Unreal 編輯器開著時它也回 `wait`（編輯器鎖著這棵樹的 DLL，editor 目標會 `LNK1104`），這時可以用 `may-build --game-only` 先建 game 目標。它每次都掃一次整機程式，**等待中不要拿它輪詢**，要等 slot 就用 `claim --wait`。`claim` 領到 slot 後要馬上把 Unreal 開起來：有人排隊時，領了 5 分鐘、又連續 5 分鐘沒有自己的 Unreal 的 claim 會被自動收回（只收 claim，不停程式）。`may-build` 與 `claim` 都用結束碼表達結果（0 放行／領到，2 排隊中，3 等待），**不要接進管線或 `&&` 鏈**：bash 的 `may-build | tail && 建置` 拿到的是 `tail` 的 0，建置照跑（2026-11-28 F 組，工具已回 `wait` 並點名持有者，建置還是開了）；PowerShell 接 `| Select-Object -First N` 會提早停掉它，`$LASTEXITCODE` 變成 -1。先單獨執行，讀它的結束碼與那行訊息，再決定建不建。
 
 ## 打包街區交流 demo（StreetSocial.cmd 執行的版本）
 
