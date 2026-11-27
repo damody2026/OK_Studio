@@ -47,12 +47,12 @@ bool AOKStreetSocialScene::SeesHim(int32 I) const{
 
 // A rumour about him (and maybe a heroine): who knows it, who saw it and grew jealous, which old ones fall away are rules
 // (social.rs rumor_make); here only who stood within 25 m.
-void AOKStreetSocialScene::MakeRumor(int32 About,const FString& Kind,const FString& Text,float Heat,bool bSecret){
+void AOKStreetSocialScene::MakeRumor(int32 About,const FString& Kind,const FString& Text,float Heat,bool bSecret,float SeenFavor){
  auto& S=*State;const bool HasAbout=S.Manifest.Characters.IsValidIndex(About)&&About>0;
  auto Request=OKRulesRequest(TEXT("rumor_make"));
  Request->SetStringField(TEXT("about"),HasAbout?OKStreetStableId(S.Manifest.Characters[About]):FString());Request->SetStringField(TEXT("about_mode"),HasAbout?FString::Chr(DramaModeOf(About)):FString());
  Request->SetStringField(TEXT("global_mode"),FString::Chr(S.DramaMode));Request->SetStringField(TEXT("kind"),Kind);Request->SetStringField(TEXT("text"),Text);Request->SetNumberField(TEXT("heat"),Heat);
- Request->SetBoolField(TEXT("secret"),bSecret);Request->SetNumberField(TEXT("day"),S.Store.CalendarDay);Request->SetNumberField(TEXT("minute"),double(OKStreetMindNow(S)%1440));Request->SetStringField(TEXT("place"),PlaceHere(S.Male));
+ Request->SetBoolField(TEXT("secret"),bSecret);Request->SetNumberField(TEXT("seen_favor"),SeenFavor);Request->SetNumberField(TEXT("day"),S.Store.CalendarDay);Request->SetNumberField(TEXT("minute"),double(OKStreetMindNow(S)%1440));Request->SetStringField(TEXT("place"),PlaceHere(S.Male));
  // Who can see him (the walls, the floor) and how far she stands: who saw it is the rules' (social.rs WITNESS_METRES).
  TArray<TSharedPtr<FJsonValue>> Near;for(int32 I=1;I<S.Manifest.Characters.Num();++I)if(I!=About&&SeesHim(I)){const TSharedRef<FJsonObject> L=RulesListener(I);
   L->SetNumberField(TEXT("dist"),FVector::Dist2D(S.Agents[I-1].Position,S.Male)/100.0);Near.Add(MakeShared<FJsonValueObject>(L));}
@@ -66,6 +66,14 @@ void AOKStreetSocialScene::MakeRumor(int32 About,const FString& Kind,const FStri
  Candidate.Rumors.RemoveAll([&](const FOKStreetRumor& X){return Remove.Contains(X.Id);});
  ApplyRulesEffects(Candidate,*Answer);
  CommitStore(MoveTemp(Candidate));
+ // A lover who saw it there and then (R16-20): he is told, under what the act did ("you kissed (cafe): ...").
+ const TArray<TSharedPtr<FJsonValue>>* Seen=nullptr;
+ if(Answer->TryGetArrayField(TEXT("seen_by"),Seen))for(const auto& V:*Seen){const TSharedPtr<FJsonObject> O=V->AsObject();if(!O)continue;
+  const int32 Before=FMath::RoundToInt(O->GetNumberField(TEXT("before"))),After=FMath::RoundToInt(O->GetNumberField(TEXT("after")));
+  const FString Name=O->GetStringField(TEXT("name"));
+  S.FreeTalkNotice+=OKMsg(TEXT("ui.scene.lover_saw_it"),{{TEXT("name"),*OKStreetScriptedName(Name)},{TEXT("before"),Before},{TEXT("after"),After}});
+  UE_LOG(LogTemp,Display,TEXT("Street seen: %s saw him with actor %d (%s), favor %d -> %d"),*Name,About,*Kind,Before,After);}
+ if(Seen&&Seen->Num()>0)RefreshUI();
 }
 
 // Hearing that he was with another heroine: jealousy toward her (social.rs jealousy_news).

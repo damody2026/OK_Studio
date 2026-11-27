@@ -1551,6 +1551,7 @@ confession_shy_onlookers_hint = "她太害羞了，旁邊有人時說不出口�
 confession_ran_away = "{name}滿臉通紅，一句話也沒說就跑開了……"
 confession_ran_away_why = "他剛才向你告白，你害羞得當場跑掉了。其實你很高興，現在用手機傳訊息答應他，你們從此是戀人。"
 confession_ran_away_text = "剛才突然跑掉，對不起……我只是太害羞了。我的回答是：好。從今天起，我們在一起吧♡"
+lover_saw_it = "；{name}都看見了（好感 {before} → {after}）"
 wait_her_finish_line = "等她把這句話說完。"
 accepted_date_activity = "答應了他的邀約，一起去做「{activity}」"
 action_prep_wait = "這位角色的動作仍在背景準備，請稍候。"

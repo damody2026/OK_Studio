@@ -340,7 +340,7 @@ private:
  void RefreshDramaCast() const;
  TSharedRef<class FJsonObject> RulesListener(int32 I) const;
  int32 FoilOf() const;
- void MakeRumor(int32 About,const FString& Kind,const FString& Text,float Heat,bool bSecret);
+ void MakeRumor(int32 About,const FString& Kind,const FString& Text,float Heat,bool bSecret,float SeenFavor=0.f);
  void ApplyJealousyNews(int32 Listener,const FString& AboutId,float Confidence);
  FString HeardText(int32 Character) const;
  void Encounter(int32 A,int32 B,bool bOverheard);

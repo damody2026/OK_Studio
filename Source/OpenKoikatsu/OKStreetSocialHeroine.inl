@@ -69,7 +69,8 @@ void AOKStreetSocialScene::HeroineApplyRecord(int32 Girl,const FJsonObject& Answ
   else{HistoryAdd(Girl,History,(*Record)->GetBoolField(TEXT("hers"))?TEXT("her"):TEXT("him"),Text,Place);MindRemember(Girl,History,Text,Place,-1.f);}
  }
  const TSharedPtr<FJsonObject>* Rumor=nullptr;
- if(Answer.TryGetObjectField(TEXT("rumor"),Rumor))MakeRumor(Girl,(*Rumor)->GetStringField(TEXT("kind")),(*Rumor)->GetStringField(TEXT("text")),float((*Rumor)->GetNumberField(TEXT("heat"))),(*Rumor)->GetBoolField(TEXT("secret")));
+ if(Answer.TryGetObjectField(TEXT("rumor"),Rumor)){double SeenFavor=0;(*Rumor)->TryGetNumberField(TEXT("seen_favor"),SeenFavor);
+  MakeRumor(Girl,(*Rumor)->GetStringField(TEXT("kind")),(*Rumor)->GetStringField(TEXT("text")),float((*Rumor)->GetNumberField(TEXT("heat"))),(*Rumor)->GetBoolField(TEXT("secret")),float(SeenFavor));}
 }
 
 // Below the gate (his idea): it goes into her memory, costs respect and trust when the rules say (once per 20 s), and
