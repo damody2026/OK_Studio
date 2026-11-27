@@ -135,10 +135,19 @@
 
 ### 統計欄位：哪些是真的，哪些還是暫代
 
-`h_session_end` 吃的 `counts` 就是 H 面板自己記的 `FOKHSceneResult::Counts`（`OKHScene.h:132`），不是從別處猜的：部位觸碰秒數、接吻、插入與最深、各部位高潮、他射幾次／射在哪、吞下、保險套、流水乳汁、姿勢名單都是場景裡真的記下來的。**還沒填滿的**：`group`／`with`（多人同場的對象清單，只有 3P 路徑會填）、`her_milk_times`、`siru` 的後兩格在部分姿勢不更新。這些是第 2 步要收的。
+`h_session_end` 吃的 `counts` 就是 H 面板自己記的（`UOKHScenePanel::Result()`，`OKHScene.cpp:4639`），不是從別處猜的：部位觸碰秒數、接吻、各部位高潮、插入與最深、他射幾次／射在哪（裡面／保險套／外面／嘴裡／吞下）、生插入與是否被逼、保險套用掉幾個、流水與乳汁的次數與總量、精液落在她身上哪五處、姿勢名單、多人同場的 `group`／`with`，全部都有實際的累加點。**2026-11-27 逐欄對過**：`counts` 寫出去的每一欄都有人寫、也都有人讀（`hexp.rs` 讀規則要的，`OKStreetSocialContacts.inl` 讀 `siru`／`her_drips`／`her_milk` 貼到她身上、讀 `*_times` 顯示在結果面板），沒有暫代欄位、沒有寫了沒人用的欄位。所以第 2 步（場景統計寫進 `h_counts`）在第 1 步之前就已經做完了，剩下的是實跑核對數字對不對（見下）。
 
 ### 驗收（2026-11-27 實跑）
 
 - `cargo test --release --lib hexp`：29 passed；全套 308 passed / 1 failed，失敗的是 `anchors::tests::a_query_over_the_whole_table_is_fast`（機器忙時的計時測試，把本次改動 stash 掉一樣失敗，與這次無關）。
 - 街區 `-Editor -Control` 實跑：**Lan（初次，level 0）** 的自慰分頁七個體位全部是「角落自慰（她還不習慣）」且點不動（`/hscene {"button":511}` 送進去，pose 仍是站立愛撫）；貞德、貞德·Alter（淫亂）同一列是解鎖的。
 - 同一場摸胸約 20 秒後結束離開，`game.log`：`Street private: experience 0 -> 1 (不習慣)`、`result shown (初次 -> 不習慣, 12 places)`；結果面板寫「經驗：初次 → 不習慣」「胸部 0% → 17%（+17）」「★ 第一次和他有了親密接觸」，好感 24 → 32。截圖 `E:\OpenKoikatsu\Saved\StreetSocial\Play-20261127T134652\control_shots\shot.0001.png`，log `E:\OpenKoikatsu\Saved\StreetSocial\Play-20261127T134652\game.log`。
+
+### 第 2 步（場景統計寫進 `h_counts`）的核對結果（2026-11-27）
+
+計劃第 1–4 節寫的 `h_counts` 其實就是現在的 `counts`，而且早就做完了。這次做的是逐欄核對，靜態與實跑各一遍：
+
+- **靜態**：`counts` 寫出去的每一欄都有累加點，也都有人讀。`hexp.rs` 讀的每一欄（`areas`、`climax_areas`、`kiss`、`crotch`／`anal` 的 `inserted`／`climaxes`、`dev_set`、`raw`、`raw_pressed`、`his_inside*`、`his_mouth`、`swallowed`、`her_orgasms`、`service*`、`street_onani`、`group`／`with`、`poses`）在 `Result()` 裡都有產出，沒有缺。反過來 `siru`、`her_drips`／`her_milk`（街上她身上的痕跡）、`her_drip_times`／`her_milk_times`、`his_finishes`／`his_outside`／`swallowed`（結果面板與記憶摘要）也都有人讀。**沒有暫代欄位**。
+- **實跑**（貞德，淫亂，`-Editor -Control`）：一場 10 分鐘，插入→動→他射→再來，離開後結果面板與 `counts` 完全對上：`his_finishes` 4 ／`his_outside` 4 ／`siru [0,2,0,0,0]`（他射在外面兩次留在她身前）／`crotch {inserted:true, climaxes:5, deepest:90}`／`her_orgasms` 7 ／流水 7 次 乳汁 7 次 ／私處 89% → 100% ／累計 做愛 2 次（陰道 2）她高潮 9 次。截圖 `E:\OpenKoikatsu\Saved\StreetSocial\Play-20261127T140429\control_shots\shot.0002.png`。
+- **唯一沒在這次實跑到的**：他射在「裡面」（`his_inside`／`his_inside_raw`／`his_inside_vagina_raw`）。不是沒做，是走不到：`BuildActions` 只在律動狀態且他 ≥70 時才給「射在裡面／外面」，而控制通道照同一條規則擋（`H scene: action 2004 not offered now`），他的計量到 100 會自己射在外面，用 `2018 鎖住他` 凍住計量也剛好卡在她高潮的狀態。那一行計數（`++(K=="outside"?HisOutside:HisInside)`）和已驗過的「外面」是同一行。
+- **順手記下來的既有行為，不是 bug**：結果面板「他射精 N 次：裡面 M」的 M 是 `his_inside_raw`（沒戴套的那幾次），戴套的算在「保險套」那欄；控制通道按一個當下沒給的按鈕會被擋下並寫 log，不會偷跑。
