@@ -129,6 +129,7 @@ Native.Slider Slider {
 | `CardTile` | 卡片墙的卡固定 156×252；在 557 的栏位里两张之后空一条白边 |
 | `bGroupHeadings` | 长页面（全部屬性 96 页）是一面没有分段的墙 |
 | `bMotion` | 切页是瞬间换掉（预设介面一直是这样） |
+| `bSpaceHides` | Space 不做任何事，两块面板一直在 |
 
 这些预设介面都不受影响（留空＝走原本的路径），所以**不会有人替你先发现**。
 
@@ -163,6 +164,7 @@ Native.Slider Slider {
 - **素材格对上 `control.grid`**（T8）：四栏（`FStyle::PickTile`，瑞士 84×112；预设仍是 112×150 ＝ 三栏），**目前套用的那一格四边是 2px 墨框**（`FStyle::SelectedFrame`，预设透明＝只有标题前的「▶」，和以前一样）。T8 原文说「素材格要新写、资料自己从 abdata／mods 读」——**这个前提在这个专案不成立**：读卡器早就有素材格，它镜像 UMG 的外观选择器（`UOKAppearanceButton`），资料就是从 abdata 与 mods 建出来的外观目录（配件 7885 项、髮型 306 项）。设计包作者没有源码，看不到这件事。
 - **长页面有分段**（T7）：行标题是「组名／细项」的（`物理／頭髮（後髮）`、`臉部／眉毛顏色／紅`），连续三行以上同组、且同一栏有两组以上时，组名会以一条 hairline ＋ 10px 标签插在那一段前面（`FStyle::bGroupHeadings`，新控件 `Controls/Section.dui`）。页面定义档给不了这个（`items` 没有 `section` 栏位，设计包 `docs/PAGES-VALIDATION.md` 实测过），所以是从标题推的。
 - **卡片墙填满栏位、选中的那张有墨框**（T10 的可做部分）：卡片大小进了 UI set（`FStyle::CardTile`，瑞士 174×274），选中那张四边 2px 墨框（和素材格共用 `UOKDreamControl::ShowChosen`）。
+- **Space 收起两侧面板**（T13）：两块各往外滑 12 设计像素并淡出（167ms、cubic-out），窗口只剩 3D 视图；**模型不动、不重新取景**——面板本来就是盖在视图上的，收走只是把底下露出来。淡出跑完才 `SetShown(false)`，所以看不见的面板不会吃掉点击。再按一次 Space，或游标停在萤幕左右任一边 8 设计像素内 400ms，就拿回来；游标在输入框里的时候 Space 不作用。收起时左上角有「Space 顯示面板」（走既有的 notice）。
 - **切页有动效**（T11）：开出来的页面从左边 24 设计像素滑进来并淡上去（167ms、cubic-out），前几行再依序淡入（每行 40ms，上限前 24 行、前 10 个梯次）；hover／按下是控件样式自己的 `TransitionDuration`（0.12）。只动 render opacity 与 render offset，**不碰 layout**。页面是建好、可以点了之后才开始动的，动画期间按什麽都立刻生效；连续三帧超过 12ms 就自动关掉，`ok.ReaderMotion 0` 可以手动关掉。
 - **读卡主干全通**（实机）：扫目录 → 选卡 → 载入 3D → 换服装；进度条、通知框、相机列、卡片墙缩图、右栏抽屉、MCP 全部照常。
 
@@ -177,6 +179,7 @@ Native.Slider Slider {
 | 卡片墙 6 栏 × 2 列、灰度 | **两栏、保留彩色** | 六栏要在 380 宽的栏位里把卡缩到看不清；灰度会让「靠缩图认人」这件事变难，而那正是卡片墙的用途 |
 | 素材格的 8px 序号 | **不做** | 格子的标题本来就带编号（`類型 1881・模組`），再放一个序号就是同一格裡第三种文字。规范的格子没有标题才需要序号 |
 | 右栏「哪一页显示哪些工具」 | **不做** | KK 的 18 个区块是编辑器各页的工具，所以要跟著页面换；这裡右栏的四块（表情、左右手、动画、人物编辑）是角色的全域状态，每一页都用得到，跟著页面藏起来只会让人找不到 |
+| 面板收起状态存档 | **不存** | 下次启动一定是两块都在。开起来是空画面，会让人以为读卡器坏了 |
 | 整屏卡片墙 | **不做，卡片墙留在左面板** | 2026-11-28 协调者替使用者定的：整屏牆要动的是整个版面的骨架（左面板本来就不准盖掉相机列与 3D 视窗），为一套皮肤改骨架不值得。不要再把这条当待办 |
 | 行进场逐行延迟 40ms（不限行数） | **只对前 24 行、前 10 个梯次** | 规范的示意图是 7 行；这裡「全部屬性」一页 60 行，照抄要两秒半才到齐 |
 | hover 120ms、按下 90ms 两个时长 | **都是 0.12** | DreamGUI 一个 style struct 只有一个 `TransitionDuration`；0.12 仍在规范允许的 90–200ms 内 |
@@ -189,7 +192,7 @@ Native.Slider Slider {
 |---|---|---|
 | T10 余项 | 整屏 6×2 卡片墙 | 没做。要先决定**卡片墙换位置**（现在在左面板里，`SetLeftWidth` 不准左面板盖掉相机列与 3D 视窗）。这是使用者的决定 |
 | T11 验收第 1 条 | 「切 10 页，Game 增量 ≤ 0.3 ms」 | **没量到**。用 `stat unit` 截图量了两组 on／off（各 18 次切页）：2.62／1.91 与 1.93／2.43，两组方向相反——差异落在这个量法的杂讯里（约 ±0.7ms）。要判这一条得用 CSV profiler 取动画那几帧的 Game 分布。静止时没有常驻成本 |
-| T13／T14 | 浮层与毛玻璃（`Space` 收合两片浮层） | 没做 |
+| T14 | 毛玻璃 | 没做。下一项 |
 | — | `Spin`／`Radio`／`Progress`／`Color` 四个控件 | **编得过、也套了样式，但没有在画面上看过**——只有 mod 页会用，本机装的 mod（Hello）只有勾选框 |
 | — | 设计包的 `tools/verify_ui.py` | 没跑。专案不收 `.py`；而且它量的是设计稿，不是这里的实机画面 |
 
@@ -238,6 +241,7 @@ Native.Slider Slider {
 | `ui_state`／`ui_screenshot`／`ui_mouse` | 照常（`ui_mouse` 实测点得中 18×18 的勾选框、hover 得到滑杆） |
 | `reader_call state` | `screen` 多了 `ui`（`classic`／`swiss`）；`legacy` 时没有 `screen` 物件，改报最上层的 `reader_ui` |
 | `ui_exec` | `ok.ReaderUI list｜state｜use <名称>` 切换与查询；版面导览仍是 `ok.ReaderScreen tab｜category｜sub｜press｜set｜width` |
+| `ui_exec ok.ReaderScreen panels ｜ panels 0｜1` | 查询与设定两侧面板收起／展开（`space_hides=` 说这一套吃不吃 Space）。要拍只有模型的画面时用 `panels 0` |
 | `ui_exec ok.ReaderMotion 0｜1` | 切页动效的开关（量测、或不想要动效的人）。预设 1；介面本身没有动效的话这个开关没有作用 |
 | `ui_exec ok.ReaderScreen pagefit` | 两行：`pagefit` 是左边那一页，`rightfit` 是右栏（区块数、内容高、视窗高、`scroll_end`、`need`、`view_fraction`）。两边都该是 `ok` |
 
