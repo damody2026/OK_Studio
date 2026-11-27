@@ -445,6 +445,7 @@ private:
 	float ShownRightHeight=-1.f;
 	int32 RightMeasureFrame=0;
 	int32 PageMeasureFrame=0;
+	void MirrorRows(const TArray<UWidget*>& Kids,UDreamWidget* Target,bool bHorizontal);
 	void MirrorChildren(UPanelWidget* Source,UDreamWidget* Target,bool bHorizontal);
 	void AddToHost(UDreamWidget* Host,UDreamWidget* Child,bool bFill);
 };

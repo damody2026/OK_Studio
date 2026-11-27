@@ -820,6 +820,28 @@ static void FitButtonRow(UDreamWidget* Target)
 	}
 }
 
+// The first text down a row, for its group heading: the caption is the row's first text block, sometimes inside a size
+// box or a box of its own.
+static FString OKFirstText(UWidget* W,int32 Depth)
+{
+	if(const auto* T=Cast<UTextBlock>(W))return T->GetText().ToString();
+	if(Depth<=0)return FString();
+	if(const auto* P=Cast<UPanelWidget>(W))
+		for(int32 I=0;I<P->GetChildrenCount();++I)
+			if(const FString S=OKFirstText(P->GetChildAt(I),Depth-1);!S.IsEmpty())return S;
+	return FString();
+}
+
+// A row's group: the name before the first ／ in its caption (物理／飾品 1 -> 物理), empty when the caption has none or
+// the name is too long to be one (a caption that happens to contain a slash). OKReaderUi::FStyle::bGroupHeadings.
+static FString OKRowGroup(UWidget* Row)
+{
+	const FString Caption=OKFirstText(Row,3);int32 At=INDEX_NONE;
+	if(!Caption.FindChar(TCHAR(0xFF0F),At))return FString();	// ／, the full-width slash the captions use
+	const FString Name=Caption.Left(At).TrimStartAndEnd();
+	return Name.Len()>=1&&Name.Len()<=6?Name:FString();
+}
+
 void UOKReaderScreen::Mirror(UWidget* Source,UDreamWidget* Into,bool bInRow)
 {
 	if(!Source||!Into)return;
@@ -917,7 +939,7 @@ void UOKReaderScreen::Mirror(UWidget* Source,UDreamWidget* Into,bool bInRow)
 		FOKDreamMirrorPanel Panel;Panel.Source=Cast<UPanelWidget>(Source);Panel.Target=Target;Panel.bHorizontal=bHorizontal;
 		const TArray<UWidget*> Kids=ChildrenOf(Source);Panel.Children=Kids.Num();for(UWidget* K:Kids)Panel.Kids.Add(K);
 		Target->SetShown(IsUmgShown(Source));
-		for(UWidget* Child:Kids)Mirror(Child,Target,bHorizontal);
+		MirrorRows(Kids,Target,bHorizontal);
 		if(bHorizontal)FitButtonRow(Target);
 		if(Panel.Source.IsValid())Panels.Add(Panel);
 	}
@@ -927,8 +949,41 @@ void UOKReaderScreen::MirrorChildren(UPanelWidget* Source,UDreamWidget* Target,b
 {
 	if(!Source||!Target)return;
 	for(UDreamWidget* Child:TArray<UDreamWidget*>(Target->GetChildren()))if(Child)Child->DestroyWidget();
-	for(int32 I=0;I<Source->GetChildrenCount();++I)Mirror(Source->GetChildAt(I),Target,bHorizontal);
+	TArray<UWidget*> Kids;for(int32 I=0;I<Source->GetChildrenCount();++I)Kids.Add(Source->GetChildAt(I));
+	MirrorRows(Kids,Target,bHorizontal);
 	if(bHorizontal)FitButtonRow(Target);
+}
+
+// The rows of one mirrored column or row, with the group headings a set asks for (FStyle::bGroupHeadings).
+//
+// Both ways in come through here: a page is built once with Mirror, and SyncAll mirrors a panel again whenever its
+// children change -- which is how the 全部屬性 page gets its rows at all (they are filled in after the page opens), so
+// headings put in by Mirror alone were thrown away again a frame later (2026-11-28).
+void UOKReaderScreen::MirrorRows(const TArray<UWidget*>& Kids,UDreamWidget* Target,bool bHorizontal)
+{
+	// The rows' captions carry their group in front of a ／ (物理／飾品 1, then 臉部／眉毛顏色／紅): 96 pages of them
+	// running into each other read as one wall. Only a run of three or more gets a heading, and only where the column
+	// holds more than one such run, so an ordinary panel whose two rows happen to share a prefix is left alone.
+	TArray<FString> Heads;
+	if(OKReaderUi::Active().Style.bGroupHeadings&&!bHorizontal&&Kids.Num()>=6)
+	{
+		TArray<FString> Groups;Groups.Reserve(Kids.Num());
+		for(UWidget* Child:Kids)Groups.Add(OKRowGroup(Child));
+		Heads.SetNum(Kids.Num());int32 Runs=0;
+		for(int32 I=0;I<Groups.Num();)
+		{
+			int32 J=I;while(J<Groups.Num()&&Groups[J]==Groups[I])++J;
+			if(!Groups[I].IsEmpty()&&J-I>=3){Heads[I]=Groups[I];++Runs;}
+			I=J;
+		}
+		if(Runs<2)Heads.Reset();
+	}
+	for(int32 I=0;I<Kids.Num();++I)
+	{
+		if(Heads.IsValidIndex(I)&&!Heads[I].IsEmpty())
+			if(UOKDreamControl* Head=MakeControl(TEXT("Section"),Target)){Head->FixedText=Heads[I];Head->SetText(Heads[I]);}
+		Mirror(Kids[I],Target,bHorizontal);
+	}
 }
 
 static UWidget* OKRegistryControl(UOKCharacterController* G,const TSharedPtr<FJsonObject>& P);	// below, with the audit

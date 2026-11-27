@@ -58,6 +58,11 @@ namespace OKReaderUi
 		// caption, which is what the dark set has always shown; a set that would rather point at the tile itself puts
 		// this 2px frame round it (design/tokens.json control.grid.selectedBorder) and keeps the ▶ as well.
 		FColor SelectedFrame = FColor(0, 0, 0, 0);
+		// Headings down a long mirrored list: where several rows in a row share the name before their caption's first
+		// ／ (物理／頭髮（後髮）, 物理／飾品 1, ... then 臉部／肌肋強度), the set with this on draws that name once, on a
+		// hairline, before the run. The page definitions cannot say it -- items take no section field, measured in the
+		// package's docs/PAGES-VALIDATION.md -- so it is read off the captions. Needs Controls/Section.dui in the set.
+		bool bGroupHeadings = false;
 	};
 
 	struct FSet

@@ -15,6 +15,7 @@
   { "asset": "/Game/UI/ReaderSwiss/Controls/WBP_OKColor", "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderSwiss/Controls/Color.dui" },
   { "asset": "/Game/UI/ReaderSwiss/Controls/WBP_OKList", "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderSwiss/Controls/List.dui" },
   { "asset": "/Game/UI/ReaderSwiss/Controls/WBP_OKTabs", "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderSwiss/Controls/Tabs.dui" },
+  { "asset": "/Game/UI/ReaderSwiss/Controls/WBP_OKSection", "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderSwiss/Controls/Section.dui" },
   { "asset": "/Game/UI/ReaderSwiss/Controls/WBP_OKScroll", "parent": "/Script/OpenKoikatsu.OKDreamControl", "source": "ReaderSwiss/Controls/Scroll.dui" },
   { "asset": "/Game/UI/ReaderSwiss/WBP_ReaderScreen",      "parent": "/Script/OpenKoikatsu.OKReaderScreen", "source": "ReaderSwiss/ReaderScreen.dui" }
 ] }
