@@ -476,7 +476,7 @@ void AOKStreetSocialScene::QueueHeroineWalk(int32 I,const FVector& From,const FV
 void AOKStreetSocialScene::FinishHeroineWalk(int32 I,const FOKStreetPendingMove& Move,TArray<FVector>&& Path){
  auto& S=*State;if(!S.Agents.IsValidIndex(I-1))return;auto& A=S.Agents[I-1];
  // Taken by him (a talk, a call, an elevator) while it was being routed: the walk is dropped like a commute.
- if(BusyWithPlayer(I)||S.LiftWalks.Contains(I)||S.LiftPins.Contains(I))return;
+ if(BusyWithPlayer(I)||S.LiftWalks.Contains(I)||S.LiftPins.Contains(I)){UE_LOG(LogTemp,Display,TEXT("Street plan: actor %d is taken (with him or a lift); the walk to %s is dropped"),I,*Move.Place);return;}
  // Waiting for him (she said so, or wrote him where she is): a walk routed before she said it does not take her off.
  // 三月七 said "I'll wait here" and the route found a moment later walked her out of the library (R6-121).
  if(S.WaitsForHim.FindRef(I,0)>OKStreetMindNow(S)){int32 Ix=INDEX_NONE;

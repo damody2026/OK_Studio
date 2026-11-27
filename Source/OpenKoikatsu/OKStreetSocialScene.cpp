@@ -374,6 +374,7 @@ struct FOKStreetSceneState {
  TMap<int32,FOKStreetPendingMove> PendingMoves; // heroines whose walk is still being routed (TickRouteJobs)
  TMap<int32,FOKStreetStairHop> StairHops; // heroines on their way to a shop's stairs
  TMap<int32,float> StreetBlockedFor;TMap<int32,double> StreetDetourAt; // a free heroine held up on her street walk, and when she may be routed round again
+ TSet<int32> DetourHeld; // held for a walk out of a place on the grid (Tick): let go if that walk never started (R16-14)
  uint32 AutoFriendshipNext=0; // whose turn it is to be asked (TickAutoFriendship)
  double AutoFriendshipAt=0; // wall time of the next girl's turn: every 0.1 s, not every frame (0.15 ms a frame, 2026-11-13)
  FString FriendshipNotice;double FriendshipNoticeUntil=0; // "became friends (her cap 68)" in the talk panel: gone after 20 s (R16-12)
@@ -4683,6 +4684,14 @@ void AOKStreetSocialScene::Tick(float Dt){
   // out there too. A wall before that stop: she walks out to it on the grid (through the door), then the street walk
   // takes her (R3-211). Looked at once a second at most.
   {QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_AgentInsideDetour);
+  // Held for that walk out, but the walk never came (its route dropped while she was still with him, a found route that
+  // was not taken): she stood where the talk ended, frozen in the dorm doorway for minutes with him wedged behind her
+  // (R16-14). With no walk, route search or lift left for her and nothing of his holding her, she is let go.
+  if(S.DetourHeld.Contains(Agent.Slot)){
+   if(!Agent.Held)S.DetourHeld.Remove(Agent.Slot);
+   else if(!S.Commutes.Contains(Agent.Slot)&&!S.PendingMoves.Contains(Agent.Slot)&&!S.NpcLifts.Contains(Agent.Slot)&&!S.LiftWalks.Contains(Agent.Slot)&&!S.ScheduleHeld.Contains(Agent.Slot)&&!BusyWithPlayer(Agent.Slot)){
+    Agent.Held=false;Agent.Stuck=0;S.DetourHeld.Remove(Agent.Slot);
+    UE_LOG(LogTemp,Display,TEXT("Street walk: actor %d held for a walk out that never started: back on her street walk"),Agent.Slot);}}
   if(!Agent.Held&&!S.Commutes.Contains(Agent.Slot)&&!S.PendingMoves.Contains(Agent.Slot)&&!S.SelfTest&&!BusyWithPlayer(Agent.Slot)&&SceneTime()>=S.StreetDetourAt.FindRef(Agent.Slot))
    for(const auto& P:OKStreetPlaces())if(!P.Rooms.IsEmpty()&&OKStreetInsidePlace(P,Agent.Position)){
     S.StreetDetourAt.Add(Agent.Slot,SceneTime()+1.0);
@@ -4692,7 +4701,7 @@ void AOKStreetSocialScene::Tick(float Dt){
     // Only when a wall stands between: an open place on her way (the playground) is walked across as before.
     FHitResult Hit;FCollisionQueryParams Query(SCENE_QUERY_STAT(StreetWalkWall),false,this);
     if(OKStreetInsidePlace(P,Stop)||!GetWorld()->LineTraceSingleByChannel(Hit,Agent.Position+FVector(0,0,85),FVector(Stop.X,Stop.Y,Agent.Position.Z+85),ECC_WorldStatic,Query))break;
-    Agent.Held=true;Agent.Stuck=0;S.StreetDetourAt.Add(Agent.Slot,SceneTime()+8.0);QueueHeroineWalk(Agent.Slot,Agent.Position,Stop,true,false,FVector::ZeroVector,P.Door,S.Rotations[Agent.Slot].Yaw,P.Id);
+    Agent.Held=true;Agent.Stuck=0;S.DetourHeld.Add(Agent.Slot);S.StreetDetourAt.Add(Agent.Slot,SceneTime()+8.0);QueueHeroineWalk(Agent.Slot,Agent.Position,Stop,true,false,FVector::ZeroVector,P.Door,S.Rotations[Agent.Slot].Yaw,P.Id);
     UE_LOG(LogTemp,Display,TEXT("Street walk: actor %d is inside %s, a wall before her next stop %s: out on the grid"),Agent.Slot,P.Id,*Stop.ToCompactString());
     break;}
   }
