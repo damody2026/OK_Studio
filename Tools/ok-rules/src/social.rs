@@ -120,6 +120,25 @@ impl Listener {
         jealousy_news(rel, &t, mode, is_foil, about, confidence);
         fx.relation(rel, &before);
     }
+    /// She saw it with her own eyes (an intimate act with another, acts.toml seen_favor): a lover takes it badly there and
+    /// then, once: favor down by as much as she cares and how jealous she is by nature, never more than the act's worth
+    /// times 1.5, and never below 0. Not a stranger's or a friend's business, nor anyone's in mode A (R16-20).
+    fn sees(&mut self, seen_favor: f32, fx: &mut Effects) -> Option<(f32, f32)> {
+        if seen_favor <= 0.0 || self.mode() == 'A' {
+            return None;
+        }
+        let t = Traits::from_profile(&self.profile);
+        let rel = self.relation.as_mut().filter(|r| r.stage == "lover")?;
+        let cares = ((rel.liking() - 25.0) / 75.0).clamp(0.0, 1.0);
+        let loss = (seen_favor * (0.5 + t.jealousy_prone as f32 / 100.0) * cares).round().min(rel.favor);
+        if loss < 1.0 {
+            return None;
+        }
+        let before = rel.clone();
+        rel.favor -= loss;
+        fx.relation(rel, &before);
+        Some((before.favor, rel.favor))
+    }
 }
 
 fn jealousy_kind(r: &Value) -> Result<Value, String> {
@@ -172,6 +191,8 @@ fn rumor_make(r: &Value) -> Result<Value, String> {
     }
     let mut near: Vec<Listener> = serde_json::from_value(r.get("near").cloned().unwrap_or(json!([]))).map_err(|e| format!("near: {e}"))?;
     let place = s(r, "place");
+    let seen_favor = n(r, "seen_favor") as f32;
+    let mut seen_by = Vec::new();
     for l in near.iter_mut().filter(|l| l.id != about && witnessed(l.dist)) {
         if !rumor.known_by.contains(&l.id) {
             rumor.known_by.push(l.id.clone());
@@ -179,6 +200,9 @@ fn rumor_make(r: &Value) -> Result<Value, String> {
         fx.observe(&l.id, "gossip", &crate::tr::m("social.saw_with_own_eyes", &[("text", crate::tr::a(&text))]), place, 0.5, "observation");
         if !about.is_empty() {
             l.hear(about, 1.0, &mut fx);
+            if let Some((before, after)) = l.sees(seen_favor, &mut fx) {
+                seen_by.push(json!({"id": l.id, "actor": l.actor, "name": l.name, "before": before, "after": after}));
+            }
         }
     }
     if b(r, "secret") {
@@ -187,7 +211,7 @@ fn rumor_make(r: &Value) -> Result<Value, String> {
     // Old cold rumours fall away.
     let remove: Vec<i64> = r.get("rumors").and_then(Value::as_array).into_iter().flatten().filter(|x| n(x, "heat") < 5.0 || day - n(x, "day") as i32 > 30).map(|x| n(x, "id") as i64).collect();
     let keep_new = rumor.heat >= 5.0;
-    Ok(json!({"skip": false, "rumor": if keep_new { json!(rumor) } else { Value::Null }, "remove": remove, "effects": fx.into_value()}))
+    Ok(json!({"skip": false, "rumor": if keep_new { json!(rumor) } else { Value::Null }, "remove": remove, "seen_by": seen_by, "effects": fx.into_value()}))
 }
 
 // ------------------------------------------------------------------------------------------------ bond heat
@@ -1359,6 +1383,30 @@ mod tests {
             came += near["come"].as_array().unwrap().len();
         }
         assert!(came > 0, "from 6 m she may");
+    }
+
+    #[test]
+    fn a_lover_who_sees_it_takes_it_badly_once_others_do_not() {
+        // R16-20: he kissed a with lovers b (9 m) and c (11 m) there; d was not there at all; e is only a friend; f is a
+        // lover in mode A (no drama).
+        let l = |id: &str, stage: &str, mode: &str, d: f64| json!({"id": id, "name": id, "actor": 2, "relation": rel(json!({"id": id, "stage": stage, "favor": 80})), "profile": {}, "mode": mode, "dist": d});
+        let near = json!([l("b", "lover", "B", 9.0), l("c", "lover", "B", 11.0), l("e", "friend", "B", 5.0), l("f", "lover", "A", 5.0)]);
+        let ask = |heat: f64, near: &Value| rumor_make(&json!({"about": "a", "kind": "act", "text": "他和a當眾接吻", "heat": heat, "seen_favor": 6, "day": 1, "global_mode": "B", "near": near, "rumors": []})).unwrap();
+        let v = ask(25.0, &near);
+        let seen: Vec<&str> = v["seen_by"].as_array().unwrap().iter().filter_map(|x| x["id"].as_str()).collect();
+        assert_eq!(seen, vec!["b"], "only the lover within 10 m who can see it");
+        let (before, after) = (v["seen_by"][0]["before"].as_f64().unwrap(), v["seen_by"][0]["after"].as_f64().unwrap());
+        assert!(before - after >= 1.0 && before - after <= 9.0, "a clear loss, not a ruin: {before} -> {after}");
+        let relations: Vec<&str> = v["effects"].as_array().unwrap().iter().filter(|e| e["op"] == "relation").filter_map(|e| e["id"].as_str()).collect();
+        assert!(!relations.contains(&"c") && !relations.contains(&"d"), "11 m away or not there: nothing");
+        assert_eq!(v["rumor"]["heat"], 25.0, "kissing in public goes round (the hearers only grow jealous)");
+        // "seen": nothing goes round, only who stood there knows.
+        let seen_only = ask(0.0, &near);
+        assert!(seen_only["rumor"].is_null() && seen_only["seen_by"].as_array().unwrap().len() == 1);
+        // Alone (nobody can see him): nobody reacts.
+        let alone = ask(25.0, &json!([]));
+        assert!(alone["seen_by"].as_array().unwrap().is_empty());
+        assert!(!alone["effects"].as_array().unwrap().iter().any(|e| e["op"] == "relation"));
     }
 
     #[test]

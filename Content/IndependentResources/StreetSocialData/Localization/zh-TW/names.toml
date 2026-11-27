@@ -24,6 +24,11 @@ phone_call = "講電話"
 share_food = "分食"
 
 [ui.name.act_rumor_text]
+head_pat = "他摸了%n的頭"
+hug = "他和%n當眾擁抱"
+kiss = "他和%n當眾接吻"
+lap_pillow = "%n讓他枕在腿上"
+lie_down = "他和%n躺在一起"
 breakup = "聽說%n和他分手了"
 gift = "他送了%n%s"
 intimacy = "%n和他好像在交往"
