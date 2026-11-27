@@ -133,9 +133,10 @@ void AOKStreetSocialScene::InitStrangerCap(const FString& Id,const TSharedPtr<FJ
 // A stranger whose favor reached her cap is his friend now (whatever raised it: talk, topics, gifts, the test panel).
 void AOKStreetSocialScene::TickAutoFriendship(){
  auto& S=*State;if(S.SelfTest)return;
- // The notice that she became his friend says her cap; left up for the rest of the talk it read as if her favor were stuck
- // there (R16-12). It goes after 20 s, unless something else took its place.
- if(S.FriendshipNoticeUntil>0&&FPlatformTime::Seconds()>=S.FriendshipNoticeUntil){if(S.FreeTalkNotice==S.FriendshipNotice){S.FreeTalkNotice.Reset();RefreshUI();}S.FriendshipNoticeUntil=0;S.FriendshipNotice.Reset();}
+ // A passing note in the talk panel (she became his friend at her cap; a favor change like "79 → 78, he keeps quiet"); left
+ // up for the rest of the talk it read as if her favor were stuck there (R16-12), or stood under four topics that had
+ // taken her to 93 (R16-15). It goes after 20 s, unless something else took its place.
+ if(S.TimedNoticeUntil>0&&FPlatformTime::Seconds()>=S.TimedNoticeUntil){if(S.FreeTalkNotice==S.TimedNotice){S.FreeTalkNotice.Reset();RefreshUI();}S.TimedNoticeUntil=0;S.TimedNotice.Reset();}
  // Mid-conversation she says she is glad, once what she is saying now is over; his half-typed line stays his.
  for(auto It=S.HerSaysNext.CreateIterator();It;++It){
   const int32 Girl=It.Key();if(FreeTalkPartner()!=Girl){It.RemoveCurrent();continue;}
@@ -162,7 +163,7 @@ void AOKStreetSocialScene::TickAutoFriendship(){
   {FOKHeroineArgs A;A.RecordOnly=true;A.Detail=OKMsg(TEXT("ui.heroine.favor_reached"), {{TEXT("cap"), Cap}});Interact(Girl,TEXT("friendship"),A);}
   S.MindRecent.Add(Id,OKT(TEXT("ui.heroine.already_friends_thought")));
   if(FreeTalkPartner()==Girl)S.HerSaysNext.Add(Girl,OKT(TEXT("ui.heroine.friendship_prompt_note")));
-  S.Message=OKMsg(TEXT("ui.heroine.became_friends"), {{TEXT("name"), *S.Manifest.Characters[Girl].Name}, {TEXT("cap"), Cap}});S.FreeTalkNotice=S.Message;S.FriendshipNotice=S.Message;S.FriendshipNoticeUntil=FPlatformTime::Seconds()+20;
+  S.Message=OKMsg(TEXT("ui.heroine.became_friends"), {{TEXT("name"), *S.Manifest.Characters[Girl].Name}, {TEXT("cap"), Cap}});S.FreeTalkNotice=S.Message;S.TimedNotice=S.Message;S.TimedNoticeUntil=FPlatformTime::Seconds()+20;
   UE_LOG(LogTemp,Display,TEXT("Street auto friendship: actor=%d cap=%d"),Girl,Cap);
   RefreshUI();break;
  }

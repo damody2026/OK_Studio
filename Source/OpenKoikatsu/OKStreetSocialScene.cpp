@@ -377,7 +377,7 @@ struct FOKStreetSceneState {
  TSet<int32> DetourHeld; // held for a walk out of a place on the grid (Tick): let go if that walk never started (R16-14)
  uint32 AutoFriendshipNext=0; // whose turn it is to be asked (TickAutoFriendship)
  double AutoFriendshipAt=0; // wall time of the next girl's turn: every 0.1 s, not every frame (0.15 ms a frame, 2026-11-13)
- FString FriendshipNotice;double FriendshipNoticeUntil=0; // "became friends (her cap 68)" in the talk panel: gone after 20 s (R16-12)
+ FString TimedNotice;double TimedNoticeUntil=0; // a passing note in the talk panel ("became friends (her cap 68)", "favor 79 → 78 he keeps quiet"): gone after 20 s (R16-12, R16-15)
  // Where he stood when the restroom and the campus stairs/office were last looked at: both depend only on that, and
  // looked at every frame they cost 0.15 ms while he stood still (the one-on-one, 2026-11-13).
  FVector RestroomCheckedAt=FVector(TNumericLimits<double>::Max()),CampusCheckedAt=FVector(TNumericLimits<double>::Max());
@@ -2154,6 +2154,7 @@ void AOKStreetSocialScene::ApplyFreeTalkFavor(int32 Character,int32 Delta,const 
   QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_FavorSet);SetCharacterStat(Character,0,Gain.IsValid()?float(Gain->GetNumberField(TEXT("favor"))):FMath::Clamp(Before.Favor+Delta,0.f,Limit));}
  QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_FavorAfter);const float After=OKStreetViewRelation(S.Store,Id,S.Manifest.TalkBudget).Favor;
  S.FreeTalkNotice=OKMsg(TEXT("ui.scene.favor_change"), {{TEXT("before"), FMath::RoundToInt(Before.Favor)}, {TEXT("after"), FMath::RoundToInt(After)}, {TEXT("delta"), FMath::RoundToInt(After)-FMath::RoundToInt(Before.Favor)}})+(Reason.IsEmpty()?FString():OKT(TEXT("ui.accounts_app.ideographic_space"))+Reason);
+ S.TimedNotice=S.FreeTalkNotice;S.TimedNoticeUntil=FPlatformTime::Seconds()+20; // a passing note, not a standing one (R16-15)
 }
 
 // Leaving the conversation while the microphone is open: drop the recording.
