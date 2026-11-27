@@ -8182,3 +8182,11 @@ Unreal 兩個目標都重編連結成功。
 - 修正：刪掉前面那兩個舊分支，`visit_with` 只留一個 Map、一個 Array 分支，並在函式上方註明「不要讓合併長出第二對」。
 - 下次：整合後至少看一遍新增的 `unreachable pattern`／`dead_code` warning，這類合併殘留不會讓建置失敗，只會讓功能安靜消失；長紅的測試要當天查，紅著就會蓋掉真正的新失敗。
 - 順手查到、沒動：`sqlcache::inventory::tests::shared_snapshot_tracks_add_rewrite_rename_remove_and_old_lifetime` 與 `unity::tests::bundle_path_cache_validates_file_and_parser_lifetime` 在機器忙的時候會偶發失敗（全跑第一次兩條都掛，單獨跑與第二次全跑都過）。兩條都是靠 (長度, mtime) 判快取失效的 temp fixture，像是 mtime 粒度問題，不是這次的改動；要修得動 `sqlcache`／`unity` 的失效條件，是共用碼，另案。
+
+## 2026-11-27 整合時兩邊改同一個 match，合併保留兩側會讓後面的分支變死碼：掃過整輪的合併（F 組 f-plugintest）
+- 由來：上一條（外掛整數欄位消失）的根因是 `65551a150` 把兩邊的 `visit_with` 都留下來，不帶 `int_spec` 的 Map／Array 分支排在前面，帶規格的那對成了死碼。同一類錯誤不會只有一處，所以把整輪的合併掃了一遍。
+- 掃的方法（不用開 Unreal，純 git）：對每一筆合併，先取 `git merge-base` 兩個 parent 得 base，再對「相對兩個 parent 都有改動」的檔案跑 `git merge-file -p <a> <base> <b>`，重建一份帶衝突標記的自動合併，然後和實際提交的版本 diff。有衝突標記的地方就是當初手工解過的地方，一個一個看「該留一邊的留了兩邊嗎」「該留兩邊的掉了一邊嗎」。再補兩個機械檢查：`cargo build` 的 `unreachable pattern` 警告，以及每個檔案裡相距 15 行內的重複長行。
+- 掃的範圍：`65551a150`（10 個程式檔，7 處衝突）、`60aa6208a`（3 個，1 處）、同輪的 `9b4ce986b`（4 個，3 處）、`32334fe08`／`deebd4a40`／`884d23fe7`／`7620382d2`（兩邊都改的程式檔 0 個）。
+- 結論：**`plugins.rs` 是唯一一處真的保留了兩側互斥的程式**。其餘衝突都是兩邊各加不同東西，解得是對的（`appearance.rs` 的 `mod ops/textures/overlays` 與 `eye_overlay` 都在、`OKCharacterMCP.cpp` 的 `thumbnails`／`appearance_page` 與 `ops`／`textures` 都在且舊的 inline 版已刪、`OKReaderScreen.cpp` 的三個眼睛分頁都在、`DreamUIRenderer.cpp` 把 A 的 `DreamUIExperimentBackdropMode()!=2` 條件和 B 的 `.GetReference()` 併成一行、`portable_hair.rs` 留了較強的 `masked` fallback 並把兩邊的註解合起來、`reader_call` 的工具說明是兩邊的超集）。
+- 唯一的殘留是裝飾性的：`OKReaderScreen.cpp` 的 `#include "Dom/JsonObject.h"` 被合併加成兩次（另有 `Engine/Texture.h`、`Framework/Application/SlateApplication.h` 也各兩次，來自別的提交）。有 include guard，行為沒差，但正是同一個「兩邊都留」簽章，順手刪掉後面那三行（保留第一次出現的，因為 B 側註解要求 `Dom/JsonObject.h` 在 controller 標頭之前）。
+- 日後整合怎麼檢：（1）合併後跑完整 `cargo test --release --lib`，不要只看建置過不過 —— 這個 bug 不會讓任何東西編不過；（2）看一遍新增的 `unreachable pattern`／`dead_code` 警告，合併殘留只會讓功能安靜消失；（3）對同一個函式裡解過衝突的地方，逐一問「兩邊是互斥的改法還是各加一塊」，互斥就只能留一邊；（4）衝突多的整合可以用上面那招重建自動合併再 diff，比憑記憶回想解過什麼可靠。
