@@ -196,7 +196,11 @@ fn experience(r: &Value) -> Result<Value, String> {
     let easy = lewd / 100.0 + (50.0 - chaste) / 100.0; // about -0.45 (chaste, innocent) .. 1.45 (lewd, loose)
     let kiss_ok = lover || h.kissed || (resentment < 30.0 && attraction + 30.0 * easy >= 45.0 + 0.3 * chaste);
     let raw_ok = level == 3 || (level == 2 && (h.raw_count >= 5 || lover)) || (level >= 1 && easy >= 0.9) || (lover && level >= 1 && t.worship >= 70);
-    let anal_chance = (h.area(ANAL) / 100.0 + 0.25 * easy).clamp(0.0, 1.0);
+    // The original rolls min(100, hAreaExps[3] + countAnalH) percent (HSceneProc.cs:1238, the same number HAibu.cs:749
+    // and HandCtrl.cs:3020 read): her development back there plus what she has taken back there, so a girl who has had
+    // it a few times says yes more often even before the place is developed. We take that number and add her character
+    // on top (easy: lewd and loose says yes sooner), which the original has no room for.
+    let anal_chance = (h.judged(ANAL) / 100.0 + 0.25 * easy).clamp(0.0, 1.0);
     // How many times in one scene she serves him to the end (hand, mouth, breasts) before she has had enough: more
     // as she gets used to it, is lewd and loose, or is his lover; once if she resents him.
     let service_rounds = if resentment >= 50.0 { 1 } else { (1 + level + (1.5 * easy).round() as i32 + i32::from(lover)).clamp(1, 6) };
@@ -905,11 +909,96 @@ mod tests {
         assert_eq!(out["level_after"], 0);
     }
 
+    /// Whether result.firsts holds this memory: it holds the words, so the test asks for the same id's words back.
+    fn had_first(out: &Value, id: &'static str) -> bool {
+        let want = crate::tr::t(id);
+        out["result"]["firsts"].as_array().is_some_and(|a| a.iter().any(|v| v.as_str() == Some(want)))
+    }
+    /// What is in result.firsts, for a failing test to print.
+    fn firsts(out: &Value) -> Vec<String> {
+        out["result"]["firsts"].as_array().map_or_else(Vec::new, |a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+    }
+
+    #[test]
+    fn only_his_being_in_her_vagina_takes_her_virginity() {
+        // User's rule (2026-11-03): a virgin is a girl he has not been inside vaginally. His mouth, her anus, his hands
+        // and her own climaxes leave her one, however much they develop her.
+        let counts = json!({"played": true, "her_orgasms": 3, "his_mouth": 2, "service_finishes": 2,
+            "anal": {"inserted": true, "climaxes": 1}, "areas": {"crotch": 120, "chest": 80}, "kiss": 40});
+        let out = session_end(&json!({"girl": "g", "relation": rel(0.0), "ext": {}, "counts": counts})).unwrap();
+        let h = &out["ext"]["hexp"]["g"];
+        assert_eq!(h["virgin"], true, "mouth, anus and hands do not take it");
+        assert_eq!(h["anal_virgin"], false, "his being in her anus does take that one");
+        assert!(!had_first(&out, "hexp.lost_virginity"), "{:?}", firsts(&out));
+        assert!(had_first(&out, "hexp.first_anal"), "{:?}", firsts(&out));
+        assert_eq!(experience(&json!({"girl": "g", "relation": rel(0.0), "ext": out["ext"]})).unwrap()["virgin"], true);
+        // The next scene he is in her: now it is gone, and only now.
+        let after = session_end(&json!({"girl": "g", "relation": rel(0.0), "ext": out["ext"], "counts": {"played": true, "crotch": {"inserted": true, "climaxes": 0}}})).unwrap();
+        assert_eq!(after["ext"]["hexp"]["g"]["virgin"], false);
+        assert!(had_first(&after, "hexp.lost_virginity"), "{:?}", firsts(&after));
+    }
+
+    #[test]
+    fn a_rebuilt_hymen_does_not_give_her_virginity_back() {
+        // The clinic can rebuild it (clinic.rs): the next time hurts and bleeds as the first did, but she is not a
+        // virgin again — no "he took her first time" memory, and the scene is told both things apart.
+        let ext = json!({"hexp": {"g": {"count": 4, "virgin": false, "hymen_restored": true, "areas": [0, 0, 40, 0, 0, 0]}}});
+        let e = experience(&json!({"girl": "g", "relation": rel(0.0), "ext": ext})).unwrap();
+        assert_eq!(e["hymen_restored"], true);
+        assert_eq!(e["virgin"], true, "the field the scene reads for the pain and the blood, not her standing");
+        assert_eq!(e["count"], 4, "she has been through four scenes all the same");
+        let out = session_end(&json!({"girl": "g", "relation": rel(0.0), "ext": ext, "counts": {"played": true, "crotch": {"inserted": true, "climaxes": 1}}})).unwrap();
+        let h = &out["ext"]["hexp"]["g"];
+        assert_eq!(h["virgin"], false);
+        assert_eq!(h["hymen_restored"], false, "broken again");
+        let had = firsts(&out);
+        assert!(had_first(&out, "hexp.restored_hymen_broken"), "{had:?}");
+        assert!(!had_first(&out, "hexp.lost_virginity"), "she lost it long ago: {had:?}");
+        assert!(!had_first(&out, "hexp.first_time"), "{had:?}");
+    }
+
+    #[test]
+    fn her_level_follows_the_original_and_the_memories_say_what_changed() {
+        // Heroine.HExperience: 初めて while she has had none, 淫乱 at lewdness 100, 慣れ once every one of the five
+        // places (with its intercourse) is at 100, 不慣れ otherwise.
+        let fresh = experience(&json!({"girl": "g", "relation": rel(0.0), "ext": {}})).unwrap();
+        assert_eq!((fresh["level"].as_i64(), fresh["used"].as_bool()), (Some(0), Some(false)));
+        // A place crossing 30, 60 and 100 is a memory each time, and only the highest crossed in one scene.
+        let ext = json!({"hexp": {"g": {"count": 1, "virgin": false, "areas": [0, 25, 0, 0, 0, 0]}}});
+        // Her chest touched for 20 seconds: half a point a second, 25 -> 35, which crosses 30.
+        let out = session_end(&json!({"girl": "g", "relation": rel(0.0), "ext": ext, "counts": {"played": true, "her_orgasms": 1, "areas": {"chest": 20}}})).unwrap();
+        assert_eq!(out["ext"]["hexp"]["g"]["areas"][CHEST], 35.0);
+        let areas = out["effects"].as_array().unwrap().iter().filter(|e| e.get("act").and_then(Value::as_str) == Some("h_area")).count();
+        assert_eq!(areas, 1, "chest 25 -> 35 crosses 30 once");
+        // Every place at 100 and she is 慣れ; the level change itself is a memory (h_level).
+        let full = json!({"hexp": {"g": {"count": 5, "virgin": false, "areas": [0, 100, 100, 100, 100, 100]}}});
+        let out = session_end(&json!({"girl": "g", "relation": rel(0.0), "ext": full, "counts": {"played": true, "her_orgasms": 1}})).unwrap();
+        assert_eq!((out["level_before"].as_i64(), out["level_after"].as_i64()), (Some(2), Some(2)));
+        let e = experience(&json!({"girl": "g", "relation": rel(0.0), "ext": full})).unwrap();
+        assert_eq!((e["level"].as_i64(), e["used"].as_bool()), (Some(2), Some(true)));
+        assert_eq!(experience(&json!({"girl": "g", "relation": rel(100.0), "ext": full})).unwrap()["level"], 3);
+    }
+
+    #[test]
+    fn a_girl_who_resents_him_is_refused_everything_she_can_refuse() {
+        let ext = json!({"hexp": {"g": {"count": 3, "virgin": false, "areas": [100, 100, 100, 100, 100, 100]}}});
+        let mut r = rel(0.0);
+        r["resentment"] = json!(60.0);
+        let e = experience(&json!({"girl": "g", "relation": r, "ext": ext})).unwrap();
+        assert_eq!(e["resentful"], true, "no anal at all, whatever the roll says");
+        assert_eq!(e["service_rounds"], 1);
+        assert_eq!(e["climax_limit"], 1, "she wants it over");
+    }
+
     #[test]
     fn raw_and_anal_follow_experience() {
         let e = experience(&json!({"girl": "g", "relation": rel(0.0), "ext": {"hexp": {"g": {"count": 1, "anal_h": 30, "areas": [0, 0, 0, 50, 0, 0]}}}})).unwrap();
         assert_eq!(e["raw_ok"], false);
-        assert!((e["anal_chance"].as_f64().unwrap() - 0.5).abs() < 1e-6, "her anal development 50; its intercourse (anal_h) only judges her level");
+        // The original's roll: min(100, hAreaExps[3] + countAnalH) percent (HSceneProc.cs:1238), so what she has taken
+        // back there counts as well as the development; a plain girl (easy 0) adds nothing of her own.
+        assert!((e["anal_chance"].as_f64().unwrap() - 0.8).abs() < 1e-6, "development 50 + anal_h 30: {}", e["anal_chance"]);
+        let full = experience(&json!({"girl": "g", "relation": rel(0.0), "ext": {"hexp": {"g": {"count": 1, "anal_h": 60, "areas": [0, 0, 0, 80, 0, 0]}}}})).unwrap();
+        assert!((full["anal_chance"].as_f64().unwrap() - 1.0).abs() < 1e-6, "the original clamps the sum at 100");
         assert_eq!(e["kiss_ok"], false);
         assert_eq!(ladder(5), 32.0);
     }

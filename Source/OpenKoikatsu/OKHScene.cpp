@@ -361,13 +361,17 @@ void UOKHScenePanel::LoadAibuPoses(){
     for(const auto& V:Rows){const auto Row=V->AsObject();if(!Row||Row->GetIntegerField(TEXT("participants"))!=1||Row->GetStringField(TEXT("category"))!=TEXT("AnimationInfo_00"))continue;
         if(!HFitsRoom(TEXT("AnimationInfo_00"),Row->GetIntegerField(TEXT("id"))))continue;
         FAibuPose& Pose=AibuPoses.AddDefaulted_GetRef();Pose.Source=Row->GetStringField(TEXT("female_source"));Pose.Layer=Row->GetIntegerField(TEXT("female_layer"));Pose.Id=Row->GetIntegerField(TEXT("id"));Pose.Prop=FMath::Max(0,HPropKind(TEXT("AnimationInfo_00"),Pose.Id));
-        const FString Raw=Row->GetStringField(TEXT("name"));Pose.Name=Raw.IsEmpty()?FString::Printf(TEXT("#%d"),Row->GetIntegerField(TEXT("id"))):OKMotionLabelDisplay(Raw);}
+        const FString Raw=Row->GetStringField(TEXT("name"));Pose.Name=Raw.IsEmpty()?FString::Printf(TEXT("#%d"),Row->GetIntegerField(TEXT("id"))):OKMotionLabelDisplay(Raw);
+        // The original keeps a caress pose from a girl who has not been through enough (本棚愛撫 needs 慣れ): its
+        // stateRestriction is in the authored table, not in the pair list this loop reads.
+        if(const TSharedPtr<FJsonObject>* M=HPoseMeta().Find(FString::Printf(TEXT("AnimationInfo_00:%d"),Pose.Id)))Pose.StateRestriction=int32((*M)->GetNumberField(TEXT("state_restriction")));}
     // Masturbation and peeping (AnimationInfo_03, _04): not in the pair list, their roles are in h_poses.json.
     for(const auto& Pair:HPoseMeta()){const TSharedPtr<FJsonObject>& O=Pair.Value;const int32 Info=int32(O->GetNumberField(TEXT("mode")));
         const TSharedPtr<FJsonObject>* Female=nullptr;if(Info<3||Info>5||!O->TryGetObjectField(TEXT("female"),Female))continue;
         FAibuPose& Pose=AibuPoses.AddDefaulted_GetRef();Pose.Info=Info;Pose.Ctrl=int32(O->GetNumberField(TEXT("num_ctrl")));Pose.Id=int32(O->GetNumberField(TEXT("id")));Pose.Prop=FMath::Max(0,HPropKind(FString::Printf(TEXT("AnimationInfo_%02d"),Info),Pose.Id));
         Pose.UpperCloth=int32(O->GetNumberField(TEXT("upper_cloth")));Pose.LowerCloth=int32(O->GetNumberField(TEXT("lower_cloth")));Pose.SecondUpper=int32(O->GetNumberField(TEXT("second_upper_cloth")));Pose.SecondLower=int32(O->GetNumberField(TEXT("second_lower_cloth")));
         Pose.Source=(*Female)->GetStringField(TEXT("source"));Pose.Layer=int32((*Female)->GetNumberField(TEXT("layer")));Pose.Name=OKMotionLabelDisplay(O->GetStringField(TEXT("name")));
+        Pose.StateRestriction=int32(O->GetNumberField(TEXT("state_restriction")));	// all seven masturbation poses need 不慣れ in the original
         const TSharedPtr<FJsonObject>* Other=nullptr;if(O->TryGetObjectField(TEXT("second"),Other)){Pose.SecondSource=(*Other)->GetStringField(TEXT("source"));Pose.SecondLayer=int32((*Other)->GetNumberField(TEXT("layer")));}}
     AibuPoses.StableSort([](const FAibuPose& A,const FAibuPose& B){return A.Info!=B.Info?A.Info<B.Info:A.Id<B.Id;});
     UE_LOG(LogTemp,Display,TEXT("H scene: %d caress poses"),AibuPoses.Num());
@@ -731,12 +735,22 @@ void UOKHScenePanel::BuildList(){
             return;}
         Add(SecondChange,OKMsg(TEXT("ui.hscene.second_change"),{{TEXT("name"),SecondName}}),!(Mode==2&&HBase(Current())!=TEXT("Idle")),false); // not with him in one of themAdd(SecondClothes,OKT(bSecondBare?TEXT("ui.hscene.second_dress"):TEXT("ui.hscene.second_bare")),true,bSecondBare);
     }
-    if(Tab==TabAibu||Tab==TabSolo||Tab==TabPeep||Tab==TabGirls){if(!bAibuLoaded)LoadAibuPoses();const int32 Info=Tab==TabSolo?3:Tab==TabPeep?4:Tab==TabGirls?5:0;
-        for(int32 I=0;I<AibuPoses.Num();++I)if(AibuPoses[I].Info==Info)Add(AibuBase+I,AibuPoses[I].Name+Fresh(AibuPoses[I].Name),true,(I==ActiveAibu&&Mode==0)||I==PendingAibu);return;}
     const bool Used=Gallery&&Gallery->HExperience.IsValid()&&Gallery->HExperience->GetBoolField(TEXT("used"));
+    // Her experience level (hexp.rs h_experience, 0 初めて … 3 淫乱) for the poses the original keeps from a girl who has
+    // not been through enough: free H lists a pose only while stateRestriction <= HExperience (HSceneProc.cs:2064).
+    // Eight of the 140 poses have one: the seven masturbation poses need 不慣れ and 本棚愛撫 needs 慣れ. The threshold
+    // itself comes from the rules, this only shows it; unlike the original we leave the pose in the list with the same
+    // lock mark as the 慣れ gate, so she can see there is more later. isExperience is the other gate (1: needs 慣れ;
+    // 2: never gated — the original's `isExperience != 2`).
+    const int32 HLevel=Gallery&&Gallery->HExperience.IsValid()?int32(Gallery->HExperience->GetNumberField(TEXT("level"))):0;
+    if(Tab==TabAibu||Tab==TabSolo||Tab==TabPeep||Tab==TabGirls){if(!bAibuLoaded)LoadAibuPoses();const int32 Info=Tab==TabSolo?3:Tab==TabPeep?4:Tab==TabGirls?5:0;
+        for(int32 I=0;I<AibuPoses.Num();++I)if(AibuPoses[I].Info==Info){
+            const bool Locked=AibuPoses[I].StateRestriction>HLevel;
+            Add(AibuBase+I,AibuPoses[I].Name+(Locked?FString(OKT(TEXT("ui.hscene.locked_mark"))):FString())+Fresh(AibuPoses[I].Name),!Locked,(I==ActiveAibu&&Mode==0)||I==PendingAibu);}
+        return;}
     for(int32 I=0;I<Poses.Num();++I){const FOKHPose& Pose=Poses[I];
         const bool Shown=Tab==Tab3P?Pose.bThree:!Pose.bThree&&(Tab==TabSonyu?Pose.Mode==2:Pose.Mode==1&&Pose.KindHoushi==Tab-TabHand);if(!Shown)continue;
-        const bool PregLocked=PregLocks(Pose);const bool Locked=Pose.IsExperience==1&&!Used||PregLocked;
+        const bool PregLocked=PregLocks(Pose);const bool Locked=(Pose.IsExperience==1&&!Used)||Pose.StateRestriction>HLevel||PregLocked;
         // Her service rounds used up (she said so): no hand, mouth or breast pose to pick, as she would not start it.
         const bool Spent=Pose.Mode==1&&(bServiceRefused||OKHServiceSpent(ServiceFinishes,Exp()));
         FString Label=Pose.Name;if(Pose.Anal)Label+=OKT(TEXT("ui.hscene.anal_mark"));
@@ -750,6 +764,13 @@ void UOKHScenePanel::BuildList(){
 static TAutoConsoleVariable<float> CVarHCondomMouthSeconds(TEXT("ok.HScene.CondomMouthSeconds"),6.f,TEXT("How long she is at it when she puts the condom on him with her mouth."));
 void UOKHScenePanel::SelectPose(int32 Index){
     if(!Gallery||!Poses.IsValidIndex(Index)||!Gallery->PairCombo)return;
+    // What her experience keeps from her (the original's isExperience and stateRestriction, HSceneProc.cs:2059-2064):
+    // the list greys these out, and here so that the control channel cannot pick one either.
+    {const bool Used=Gallery->HExperience.IsValid()&&Gallery->HExperience->GetBoolField(TEXT("used"));
+     const int32 HLevel=Gallery->HExperience.IsValid()?int32(Gallery->HExperience->GetNumberField(TEXT("level"))):0;
+     if((Poses[Index].IsExperience==1&&!Used)||Poses[Index].StateRestriction>HLevel){
+         UE_LOG(LogTemp,Display,TEXT("H scene: pose %s needs more experience than she has (%d)"),*Poses[Index].Name,HLevel);
+         Note(OKT(TEXT("ui.hscene.pose_locked")),false);return;}}
     int32 Option=Gallery->PairVisibleIndices.Find(Poses[Index].Pair);
     if(Option==INDEX_NONE&&Gallery->PairCategoryCombo){Gallery->PairCategoryCombo->SetSelectedIndex(0);Option=Gallery->PairVisibleIndices.Find(Poses[Index].Pair);}
     if(Option==INDEX_NONE){Note(OKT(TEXT("ui.hscene.pose_missing")),false);return;}
@@ -1140,7 +1161,11 @@ void UOKHScenePanel::Click(int32 Kind){
     if(Kind==SecondClothes){bSecondBare=!bSecondBare;if(!bSecondBare)FMemory::Memzero(SecondPieces,9);ApplySecondClothes();BuildList();return;}
     if(Mode==0&&SoloInfo&&Kind>=TouchChest&&Kind<=LickToggle)return; // his hands are not on her
     if(Kind>=PoseBase&&Kind<PoseBase+1000){SelectPose(Kind-PoseBase);return;}
-    if(Kind>=AibuBase&&Kind<PoseBase){SelectAibu(Kind-AibuBase);return;}
+    if(Kind>=AibuBase&&Kind<PoseBase){
+        // The same gate the list shows (stateRestriction): the control channel cannot pick what the panel greys out.
+        const int32 At=Kind-AibuBase;const int32 HLevel=Gallery&&Gallery->HExperience.IsValid()?int32(Gallery->HExperience->GetNumberField(TEXT("level"))):0;
+        if(AibuPoses.IsValidIndex(At)&&AibuPoses[At].StateRestriction>HLevel){UE_LOG(LogTemp,Display,TEXT("H scene: pose %s needs experience %d, she is %d"),*AibuPoses[At].Name,AibuPoses[At].StateRestriction,HLevel);return;}
+        SelectAibu(At);return;}
     if(Kind>=RoomBase&&Kind<=RoomBase+1){Room=Kind-RoomBase;PropKey.Reset();Note(OKT(Room==1?TEXT("ui.hscene.event_room_bed"):TEXT("ui.hscene.event_room_floor")),false);BuildList();return;}
     // A single touch (bStrokeOnce) lets go by itself: a place with its caress clip once the touch has played and her
     // hand-held moment is over, the others after their flinch.

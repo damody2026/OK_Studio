@@ -5,7 +5,7 @@
 - 原作 H 場景的互動功能全部做進去：當場換衣服、換地點、換姿勢、切速度，每個姿勢有不同的狀態、表情、對話。
 - 對話用 TTS；沒有台詞的 H 短語音（喘息、短反應）用原作 H 語音。
 - 左側是測試用 UI（Gallery 的 `UOKCharacterController` 面板），要改成像原作那樣專門的 1 對 1 互動 UI。
-- 參考 `D:\KoikatuSunshine\kks_decomp\Assembly-CSharp`（`HSceneProc.cs`、`HFlag.cs`、`HSprite.cs`、`HVoiceCtrl.cs`、`HandCtrl.cs`、`SaveData\Heroine.cs`）。
+- 參考 `D:\KoikatuSunshinezz\kks_decomp\Assembly-CSharp`（`HSceneProc.cs`、`HFlag.cs`、`HSprite.cs`、`HVoiceCtrl.cs`、`HandCtrl.cs`、`SaveData\Heroine.cs`）。
 
 ## 1. 原作要點（decomp 行號）
 
@@ -105,4 +105,40 @@
 
 ### 下一步怎麼算完成
 
-每個增量都要：原作 `D:\KoikatuSunshine\kks_decomp` 的對應程式先讀過 → 規則邏輯寫在 `Tools/ok-rules`（UE C++ 只做呈現）→ 文字走 id＋ICU → 在遊戲裡用 `/private`＋`/hscene` 實跑 → 截圖或 log 存證 → 清單那一列從 ⬜／🟡 改成 ✅ 並寫明證據 → 提交（本機）。
+每個增量都要：原作 `D:\KoikatuSunshinezz\kks_decomp` 的對應程式先讀過 → 規則邏輯寫在 `Tools/ok-rules`（UE C++ 只做呈現）→ 文字走 id＋ICU → 在遊戲裡用 `/private`＋`/hscene` 實跑 → 截圖或 log 存證 → 清單那一列從 ⬜／🟡 改成 ✅ 並寫明證據 → 提交（本機）。
+
+## 6. 五種經驗規則與原作的對照（2026-11-27，實作順序第 1 步）
+
+反編譯在 **`D:\KoikatuSunshinezz\kks_decomp`**（AGENTS.md 與舊文件寫的 `D:\KoikatuSunshine\…` 已經不存在，上面第 8 行與第 108 行一併改了）。規則全部在 `Tools/ok-rules/src/hexp.rs`（無狀態 DLL），UE C++ 只讀它回傳的欄位來顯示與擋按鈕。
+
+### 兩個入口
+
+| 入口 | 做什麼 | 誰呼叫 |
+|---|---|---|
+| `h_experience` | 查她目前的等級與門檻：`level`／`level_name`、`virgin`／`anal_virgin`、`raw_ok`、`anal_chance`、`service_rounds`、`climax_limit`、`resentful`、`touch_ok`、`kiss_ok`、`had_enough` | H 面板開場與每次重建清單（`UOKHScenePanel::HExperience`） |
+| `h_session_end` | 依本次統計更新 `ext.hexp.<女主>`，回傳等級前後、記憶事件（初次／破處／部位熟練／等級變化）、淫亂度與好感 | `OKStreetSocialContacts.inl` 的 `FinishPrivate()`——**街區所有進 1 對 1 的路徑（邀約、聯絡人、電話、路上搭話、街頭自慰）都走這裡出來**，所以只接這一條就全接到了；同場的其他女角各自用自己的 counts 再呼叫一次（同檔 790 行） |
+
+讀卡器開的 1 對 1（`AOKInteractionMode::EnterReader`／`EnterCards`）沒有街區存檔，沒有 `ext` 可寫，所以不呼叫 `h_session_end`——這是刻意的，不是漏接。
+
+### 數值對照
+
+| 項目 | 原作 | 這裡 | 為什麼 |
+|---|---|---|---|
+| 經驗等級 | `Heroine.HExperienceKind` 初めて／不慣れ／慣れ／淫乱 | `HExp::level()` 同樣四級，由做過幾次＋五個部位的熟練度＋淫亂度算 | 原作等級是劇情推進給的，街區沒有劇情線，改成由實際發生過的事推出來 |
+| 生插入許可 | `HFlag.NamaInsertCheck`（HFlag.cs:1298）：`notCondom` 旗標；或 慣れ ＋（安全日 or `countNamaInsert>=5`）；或 慣れ ＋ 關係≥戀人 ＋ 同條件；或 淫乱 | `raw_ok`：淫亂；或 慣れ ＋（生過 5 次 or 戀人）；或 不慣れ以上且她本來就隨便；或 戀人 ＋ 不慣れ以上 ＋ 崇拜他 | **刻意不同**：安全日那一項拿掉了（街區的排卵與懷孕是自己一套，`pregnancy`，拿安全日當放行條件會和「他想要就戴」那條規則打架），改成由她的性格（easy／worship）補上。已實玩驗過，不改 |
+| 肛門機率 | `min(100, hAreaExps[3] + countAnalH)`（HSceneProc.cs:1238） | `anal_chance = (judged(ANAL)/100 + 0.25*easy).clamp(0,1)`，其中 `judged(ANAL)` 就是「後面的開發度＋她被插過幾次的階梯」 | 分子照原作；只多一項她的性格。**2026-11-27 修**：之前只看開發度不看次數，和原作不合 |
+| 體位解鎖 | `isExperience != 2 && isExperience > experience` 不顯示；自由 H 另看 `stateRestriction > HExperience`（HSceneProc.cs:2059-2064） | `FAibuPose::IsExperience`／`StateRestriction` 都讀進來，`BuildList` 兩個條件都判 | **呈現不同**：原作是整列藏起來，這裡是灰掉並在名字後面加「（她還不習慣）」，讓玩家知道有這個東西、要養。`Click`／`SelectPose` 兩處都擋，控制通道也繞不過去 |
+| 她拒絕 | 原作靠 `denial` 旗標 | `resentful`（恨意 ≥50）：不做肛門、侍奉只剩 1 輪、高潮上限 1 | 街區有恨意這個量，原作沒有；旗標那套沒有對應資料 |
+| 處女 | `Heroine.isVirgin` | `virgin` 只在 `counts.crotch.inserted` 時變 false | **硬規矩**：口／肛／摸都不破處；診所重建處女膜（`hymen_restored`）只讓那一次重現初夜的痛與血，`virgin` 不會變回 true。兩條都有單元測試鎖住（`only_his_being_in_her_vagina_takes_her_virginity`、`a_rebuilt_hymen_does_not_give_her_virginity_back`） |
+
+記憶事件的文字全部走 id（`hexp.first_time`、`hexp.lost_virginity`、`hexp.restored_hymen_broken`、`hexp.first_anal`、`hexp.area_used_to`、`hexp.level_up`、`hexp.session_summary`…），由 `tr::t`／`tr::m` 取，沒有硬寫字串。
+
+### 統計欄位：哪些是真的，哪些還是暫代
+
+`h_session_end` 吃的 `counts` 就是 H 面板自己記的 `FOKHSceneResult::Counts`（`OKHScene.h:132`），不是從別處猜的：部位觸碰秒數、接吻、插入與最深、各部位高潮、他射幾次／射在哪、吞下、保險套、流水乳汁、姿勢名單都是場景裡真的記下來的。**還沒填滿的**：`group`／`with`（多人同場的對象清單，只有 3P 路徑會填）、`her_milk_times`、`siru` 的後兩格在部分姿勢不更新。這些是第 2 步要收的。
+
+### 驗收（2026-11-27 實跑）
+
+- `cargo test --release --lib hexp`：29 passed；全套 308 passed / 1 failed，失敗的是 `anchors::tests::a_query_over_the_whole_table_is_fast`（機器忙時的計時測試，把本次改動 stash 掉一樣失敗，與這次無關）。
+- 街區 `-Editor -Control` 實跑：**Lan（初次，level 0）** 的自慰分頁七個體位全部是「角落自慰（她還不習慣）」且點不動（`/hscene {"button":511}` 送進去，pose 仍是站立愛撫）；貞德、貞德·Alter（淫亂）同一列是解鎖的。
+- 同一場摸胸約 20 秒後結束離開，`game.log`：`Street private: experience 0 -> 1 (不習慣)`、`result shown (初次 -> 不習慣, 12 places)`；結果面板寫「經驗：初次 → 不習慣」「胸部 0% → 17%（+17）」「★ 第一次和他有了親密接觸」，好感 24 → 32。截圖 `E:\OpenKoikatsu\Saved\StreetSocial\Play-20261127T134652\control_shots\shot.0001.png`，log `E:\OpenKoikatsu\Saved\StreetSocial\Play-20261127T134652\game.log`。
