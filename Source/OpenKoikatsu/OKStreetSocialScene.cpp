@@ -2492,6 +2492,9 @@ void AOKStreetSocialScene::RelationshipEvent(const FString& Event,bool bHerYes){
  if(!Preview.Resolved&&Event==TEXT("confession")&&bHerYes&&S.Target!=INDEX_NONE){S.TellHer.Add(OKT(TEXT("ui.scene.confession_not_yet_note")));S.ConfessionPending.Add(S.Target,OKStreetMindNow(S));}
  if(!Preview.Resolved){S.Message=Answer->GetStringField(TEXT("message"));RefreshUI();return;} // the rules say why, with the numbers
  S.RelationshipShy.Reset();Answer->TryGetStringField(TEXT("shy"),S.RelationshipShy);
+ // Confessing (or asking her to be friends) is him talking: it ends a silence like a topic does. Before, the quiet before
+ // his confession carried over and "he keeps quiet" -1 came 14 s after her refusal (R16-13).
+ S.FreeTalkSilenceSince=FPlatformTime::Seconds();S.FreeTalkSilencePenalties=0;S.FreeTalkLeavePending=false;
  S.PendingEffect=Preview.Effect;S.RelationshipPending=true;S.RelationshipDryRun=false;S.RelationshipEventName=Event;S.BranchLine=false;S.RelationshipVoiceRequired=Preview.Playable;S.RelationshipVoiceCompleted=false;
  UE_LOG(LogTemp,Display,TEXT("Street relationship preview: event=%s actor=%d chance=%d roll=%d refusal=%d reason=%s policy=%s shy=%s"),*Event,S.Target,Preview.ChancePercent,Preview.Roll,Preview.Refusal,*Preview.Reason,*Preview.Policy,*S.RelationshipShy);
  // Too shy to say yes to his face: it is settled now, she runs off, and her yes comes by phone a minute later.
