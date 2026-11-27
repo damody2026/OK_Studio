@@ -485,6 +485,16 @@ best＋C5 下，cooked 路徑還有兩段工作和 cooked 材質已準備好的�
 
 只影響目前顯示的角色，設定存在 GameUserSettings 的 `[OpenKoikatsu.ReaderLighting]`，下次開讀卡器沿用（`OKGalleryLightingControls.cpp`）。
 
+**目前狀態（2026-11-28）**：
+
+| 項目 | 有哪些 | 驗到什麼程度 |
+|---|---|---|
+| 渲染風格 | 原作（Koikatsu，預設）、HG | 兩種都跑過全卡（101 張 CrowdAPNG，每張全部服裝）：都是 101 張全過、真失敗 0（見下方兩節） |
+| 光影預設 | 原作預設、柔和卡通、強對比卡通、側光、逆光、無陰影（平光） | 「原作預設」與「無陰影」在兩次全卡回歸裡每張都拍過；其他四種只在少數卡用 `reader_jump_check.lua --lighting` 量過，沒有跑全卡 |
+| 陰影風格（ramp）、主光角度／亮度、衣服陰影深淺 | 見下方清單 | 只在少數卡實測（`Saved/Reports/reader-shots-2026-11-19/1c/`），沒有跑全卡 |
+
+使用者怎麼切：讀卡器右側「動作與表情」最上方的光影區，先選「渲染風格」（原作／HG，切換會重開目前這張卡），再選「光影預設」或細調下面的滑桿；選的值下次開讀卡器沿用。只想讓這一次的讀卡器用某種風格、不改存檔設定時，用命令列 `-OKRenderStyle=hg` 或 `-OKRenderStyle=koikatsu`。
+
 - **渲染風格**（2026-11-27）：原作（Koikatsu）或 HG，就是街區與 render studio 用的同一個 `ok.RenderStyle`（`Plugins/OKHGShading`）。HG 有自己烘好的材質 parent（`StreetHG06`），材質是建角色時選 parent，所以切換會重開目前這張卡（log：`OK reader render style=hg: reloading the shown card`，接著 `High model cooked shared materials root=…StreetHG06 style=hg`）。換裝快取的資源簽名帶著 `|style=`，另一種風格建的角色不會被沿用。命令列 `-OKRenderStyle=hg|koikatsu`（2026-11-27）只給這一個讀卡器用，不寫回 GameUserSettings（log `OK reader render style=hg from the command line (not saved)`）：全跑要用 HG 時 `reader_jump_check.lua --extra "-OKRenderStyle=hg"`，同一個 checkout 別人之後開的讀卡器仍是原本的風格。
 - **光影預設**：原作預設、柔和卡通、強對比卡通、側光、逆光、無陰影（平光）；改了下面任一項就變「自訂」。不改渲染風格。
 - **陰影風格**：角色卡原本的陰影，或原作「圖形設定」的陰影 ramp（`ok-ramps` 匯出到 `Content/KKPreview/Ramps`，中文名取自街區的 zh-TW `ui.toml`），即時換掉所有材質的 `_RampG`；選的 key 同時寫進共用的 `ok.RenderRamp`。
