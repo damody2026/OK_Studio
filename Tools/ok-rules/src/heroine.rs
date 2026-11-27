@@ -307,7 +307,10 @@ fn interact(acts: &ActsTuning, places: &PlacesTuning, request: &Value) -> Result
     record_and_rumor(a, &detail, &detail, importance, hers, &name, &mut out);
     // She refused: nothing happened that anyone could see or tell. 胡桃 pulled him away from the kiss, and four lovers at
     // the next table still lost favor for "seeing him kiss her", with "he kissed 胡桃 in public" going round (R16-20).
-    if reaction == Reaction::Refuse {
+    // The same touch again within the hour is no news to those watching either: three head pats of 刻晴 in a minute
+    // cost each of seven lovers at the table 3 favor, where 刻晴 herself counted only the first (R16-22).
+    let again = request.get("since_same").and_then(Value::as_f64).is_some_and(|m| (0.0..SAME_ACT_MINUTES).contains(&m));
+    if reaction == Reaction::Refuse || again {
         out.remove("rumor");
     }
     if awkward >= 0.3 {
@@ -426,6 +429,10 @@ mod tests {
         let refused = interact(&t.acts, &t.places, &req(json!({"act": "kiss", "relation": {"id": "a", "stage": "lover"}, "place": "cafeteria", "hours": 12.5, "traits": {"shyness": 1.0, "public_boldness": 0.0}}))).unwrap();
         assert_eq!(refused["reaction"], 3, "a shy one in the lunch crowd refuses");
         assert!(refused.get("rumor").is_none(), "refused: nothing for anyone to see or tell");
+        let again = interact(&t.acts, &t.places, &req(json!({"act": "kiss", "relation": {"id": "a", "stage": "lover"}, "place": "library", "hours": 10.0, "since_same": 2.0}))).unwrap();
+        assert!(again.get("rumor").is_none(), "the same kiss again within the hour: no new rumour, no new witness loss (R16-22)");
+        let later = interact(&t.acts, &t.places, &req(json!({"act": "kiss", "relation": {"id": "a", "stage": "lover"}, "place": "library", "hours": 10.0, "since_same": 90.0}))).unwrap();
+        assert!(later.get("rumor").is_some(), "an hour and a half later it is news again");
         let mine = interact(&t.acts, &t.places, &req(json!({"act": "kiss", "hers": true, "relation": {"id": "a", "stage": "lover"}, "place": "library", "hours": 10.0, "traits": {"shyness": 1.0}}))).unwrap();
         assert_ne!(mine["reaction"], 3, "her own idea is not refused by her");
         assert!(v["awkward_memory"]["importance"].as_f64().unwrap() >= 0.3);
