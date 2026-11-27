@@ -1608,6 +1608,11 @@ U49～U52 做完後再看 `Saved/StudioUIRef/hs2/` 的 07、12、13、14、15、
 - 順帶修正：載入框 `SOKStudioLoadOverlay`（ZOrder 30，蓋住整個視窗）本身是 `Visible`，載入結束後仍是整個畫面最上層的命中點；改成 `SelfHitTestInvisible`。
 - 驗證（2026-11-18，`Saved/Reports/bigscene/modalcheck.sh`，物件是主光，`Saved/OKStudio/mcp_ui/u279-*.png`）：G 向右 100 px 位置 X 0→13.4，Esc 回 0；G＋X 斜移只動 X（10.7），左鍵保留；R 旋轉後右鍵放回原值；S＋Z 只改 Z 縮放（1.007），Enter 保留；Ctrl+Z 撤銷縮放。點工作區的列落在列上，不再落在載入框。Editor 與 Game 兩個目標都建置成功。真人滑鼠沒有測；縮放的靈敏度沿用手柄（50 px 約 0.7%），比 Blender 的「距離比」慢。
 
+### U282　讀取報告「複製缺的 zipmod」（2026-11-27，F 組 f-yvonne）
+
+- 問題：U281 的讀取報告每個角色一行，同一個 zipmod 在不同角色重複出現，還夾著名字與部件數；拿去全盤找檔案（11-27 那 14 個 zipmod 就是在另一個安裝裡找到的）要自己整理。
+- 做法：有轉卡缺 zipmod 的角色時，讀取報告下方多一個「複製缺的 zipmod（N）」按鈕：場景所有角色卡的 `okAb` 缺的 zipmod 檔名去重、排序，一行一個複製到剪貼簿，狀態列說複製了幾個。沒有這種角色時按鈕不出現。
+- 驗證：SceneEditor 以命令列開 U281 那份 63-2 測試副本（`Saved/Reports/okab-reconvert-20261127/test/63-2-okab.okscene`），讀取報告自己打開，按鈕寫「複製缺的 zipmod（7）」（兩位 poison men 共 6 個、兩位 Belle 共 1 個，去重後 7 個）；按下後狀態列「複製了 7 個缺的 zipmod 檔名，一行一個」，剪貼簿是排序過的 7 行檔名（`Saved/OKStudio/mcp_ui/u282-copy-zipmods.png`）。Editor 與 Game 兩個目標建置成功。
 ### U281　讀取報告自己跳出「轉卡時缺 zipmod」（2026-11-27，F 組 f-yvonne）
 
 - 問題：U280 只在資源檢查窗列出 `okAb`，要自己去開才看得到；開到光頭的場景時畫面什麼都沒說。

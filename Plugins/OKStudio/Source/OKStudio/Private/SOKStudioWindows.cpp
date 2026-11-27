@@ -2345,15 +2345,34 @@ TSharedRef<SWidget> SOKStudioPanel::BuildReport()
 	Says.Add(TEXT("點一行選取該物件。"));
 	TSharedRef<STextBlock> Note = OKStudioStyle::Label(FText::FromString(FString::Join(Says, TEXT(""))), 10.f, TextSoft());
 	Note->SetAutoWrapText(true);
+	// U282: the zipmods to search the disk for, each once and one a line (the report lines repeat a zipmod per character
+	// and carry names and counts, which a file search cannot take as is).
+	TArray<FString> Zipmods;
+	if (Unconverted > 0 && Game.IsValid())
+	{
+		const FString Project = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir());
+		for (const FOKSceneObject& O : Game->Document->Objects)
+		{
+			if (O.Kind != EOKSceneObjectKind::Character || O.Character.Card.IsEmpty()) continue;
+			const FString Card = FPaths::IsRelative(O.Character.Card) ? Project / O.Character.Card : O.Character.Card;
+			int32 Other = 0;
+			for (const TPair<FString, int32>& Z : OKCardAbsent::Parts(Card, Other)) Zipmods.AddUnique(Z.Key);
+		}
+		Zipmods.Sort();
+	}
+	TSharedRef<SHorizontalBox> Buttons = SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0.f, 0.f, 3.f, 0.f)[Button(FText::FromString(TEXT("複製問題清單")), [Lines] { FPlatformApplicationMisc::ClipboardCopy(*FString::Join(Lines, TEXT("\n"))); }, 0.f, 20.f)];
+	if (!Zipmods.IsEmpty())
+		Buttons->AddSlot().FillWidth(1.f).Padding(0.f, 0.f, 3.f, 0.f)[Button(FText::FromString(FString::Printf(TEXT("複製缺的 zipmod（%d）"), Zipmods.Num())), [this, Zipmods]
+		{
+			FPlatformApplicationMisc::ClipboardCopy(*FString::Join(Zipmods, TEXT("\n")));
+			SetStatus(FString::Printf(TEXT("複製了 %d 個缺的 zipmod 檔名，一行一個"), Zipmods.Num()));
+		}, 0.f, 20.f)];
+	Buttons->AddSlot().FillWidth(1.f)[Button(FText::FromString(TEXT("重新整理")), [this] { ReportLines.Reset(); DeferFloat(TEXT("report")); }, 0.f, 20.f)];
 	return SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()[Note]
 		+ SVerticalBox::Slot().FillHeight(1.f).Padding(0.f, 3.f)[TextList(Lines, [this, Lines](int32 I) { const int32 Id = LineId(Lines[I]); if (Id > 0 && Game.IsValid()) Game->Select(Id); }, 220.f)]
-		+ SVerticalBox::Slot().AutoHeight()
-		[
-			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0.f, 0.f, 3.f, 0.f)[Button(FText::FromString(TEXT("複製問題清單")), [Lines] { FPlatformApplicationMisc::ClipboardCopy(*FString::Join(Lines, TEXT("\n"))); }, 0.f, 20.f)]
-			+ SHorizontalBox::Slot().FillWidth(1.f)[Button(FText::FromString(TEXT("重新整理")), [this] { ReportLines.Reset(); DeferFloat(TEXT("report")); }, 0.f, 20.f)]
-		];
+		+ SVerticalBox::Slot().AutoHeight()[Buttons];
 }
 
 TSharedRef<SWidget> SOKStudioPanel::BuildResources()
