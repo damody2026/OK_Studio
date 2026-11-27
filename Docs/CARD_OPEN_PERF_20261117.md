@@ -2031,3 +2031,61 @@ thread-local：`ACTIVE_CLOTHES_STATES`、`REQUESTED_CLOTHES_STATES`（`unity/clo
   列成待办是因为它是目前唯一还没试过的「叶节点级」候选。
 - 三个上衣子部件（`subclothes`）是同形状的循环，但它在 PROFILE 的前 22 名里都排不进去，没有动。
 - `push_batch.flush`（`deferred meshes` 995.8 ms／六张卡）**已经是 rayon 并行的结果**，不是候选。
+
+## 二十、watch 偶发红：三个排除掉的假设、一个作废的实验，以及「单元套件到不了那条路」（2026-11-28，E 树）
+
+F 在开卡热路径上看到一条**偶发红**，判断是 watch 失效的条件，建议带 `OK_WATCH_TRACE` 单独查一轮。这一节是查到
+一半的状态：**还没重现，也还没修**。F 的输出（测试名、失败文字原样、是不是完整并行、有没有 trace log）还没到，
+第一个要回答的问题是**那是单元套件还是对真实 game root 跑的**——那一个事实就把搜寻范围砍一半。
+
+### 一、结构事实：单元套件到不了那条 watch 路径（不依赖 F 的回覆）
+
+`Watch::trace` 只从 [`mods.rs:478`](../Tools/ok-extract/src/mods.rs) 的 `watched_tree_zips` 进来，而那条路**需要一棵
+真实的 mods 树**（安装目录约 7000–8200 个 archive）；`catalog_watch` 自己的测试直接呼叫 `Watch::new`，永远走不到
+`trace`。所以：
+
+- **`OK_WATCH_TRACE=1` 跑完整单元套件得到零行 `WATCH`，不是 trace 坏了，是那条路径没被进去。** 我三轮完整套件都是零行。
+- 推论：**如果 F 那条红是在普通 `cargo test` 里出现的，它就不可能在 `watched_tree_zips` 的 watch 路径上**，
+  只是长得像 watch 问题；要嘛是别的机制，要嘛 F 跑的是对真实 game root 的开卡（读卡器／CLI），不是单元套件。
+  这两种是完全不同的 bug，先分清楚再查。
+- 顺带钉死一个容易被怀疑的开关：[`profile.rs:57`](../Tools/ok-extract/src/profile.rs) 的 `profile::line` 是
+  **单纯的 `eprintln!` ＋ `ffi_log`，不受 `OK_PROFILE` 影响**，所以 `OK_WATCH_TRACE` 单独开就有输出。
+  零行不是因为少开了 `OK_PROFILE`。
+
+### 二、排除掉的假设（每条都写清楚条件，条件之外不算排除）
+
+| 假设 | 怎么试的 | 结果 |
+|---|---|---|
+| `appearance::catalog_watch::recursive_watch_detects_asset_changes_without_timed_cache_expiry` 本身偶发 | `OK_WATCH_TRACE=1`，**序列、闲置机器**，30 轮 | 30/30 绿 |
+| `mods::migration_tests::strip_all_inventory_cache_invalidates_on_changes_and_root` 偶发（我先前记的 `inventory` 疑似 flake） | 同上，25 轮，并断言「这个测试真的跑了」 | 25/25 跑到且全绿 |
+| 完整并行套件下才出现 | `cargo test --release --lib` 不加 filter，3 轮，`OK_WATCH_TRACE=1` | 3×558 passed / 0 failed |
+
+**这三条只排除了「序列或并行、闲置机器、单元套件」这个条件下的偶发**，不是「这个 bug 不存在」。
+
+### 三、作废的实验：负载没有和被测期间重叠（不计入）
+
+想补上「CPU／档案系统负载」这个条件，于是一边跑 `cargo check --all-targets` 与一个反覆 touch／删档的回圈当负载，
+一边跑三轮完整套件。**作废**，因为负载只和第 1 轮部分重叠：`load-check.log` 在 00:36:32 结束，而第 1 轮
+00:36:10 就跑完了，第 2、3 轮是 00:37:35／00:38:56——跑在负载结束之后。touch 回圈同样在第 1 轮内就跑完了。
+
+**教训（和「全绿等于全跳过」同一家）：并行实验要断言「负载确实与被测期间重叠」**（记两边的起止时间，或让负载
+回圈持续到被测结束才停），否则拿到的绿是另一种假绿——看起来验了负载条件，其实是在闲置机器上又跑了两轮。
+
+### 四、两条还没证实的读码推论（是推论，不是证据）
+
+读 [`catalog_watch.rs`](../Tools/ok-extract/src/appearance/catalog_watch.rs) 看到两处会让**时间性断言**在负载下变脆，
+两条都**没有被 trace 证实过**，写在这里是给下一个人当起点，不是结论：
+
+1. **`Watch::for_directories` 的 50 ms 快照预算**：它最多等 50 ms 让 event 变回未触发，然后才快照 `seen`。
+   预算到期时若 event **仍然 signalled**，`seen` 就是在触发状态下拍的，之后每次 `changed()` 都会因为
+   `WaitForSingleObject(event,0)==0` 回报 true，直到 watcher 执行绪重新 arm。要证实它，得用 trace 抓到
+   「预算到期时仍 signalled」真的发生过。
+2. **`watch_loop` 在回圈顶端才 `ResetEvent`**：所以 `changes.fetch_add` 之后到下一轮 arm 之前，event 一直是触发的。
+   程式码注解把由此而来的「同一个变化被回答两次」当成良性（「costs one walk and never a stale answer」）——
+   对正确性而言是对的，但那正是会让**时间性**断言在负载下变脆的窗口。
+
+### 五、下一步
+
+等 F 的输出。**不要在目标还不确定的情况下再造第四个实验**；拿到「单元套件还是真实 game root」这个答案之后，
+若指向 watch 路径就从上面第四节那两条推论开始（先用 trace 证实预算到期那条），若指向别的机制，上面三条排除
+至少把单元套件这一半划掉了。
