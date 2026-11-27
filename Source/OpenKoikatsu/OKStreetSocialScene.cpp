@@ -1186,7 +1186,10 @@ static FString OKStreetAddress(const FString& Text,const FString& Name){
 
 // An original line of his (confessions, topics, touches: Chinese only, no Japanese to key a subtitle by) in the
 // player's language: the subtitle table's, else (zh-CN) its own Chinese in Simplified (locale.rs script_texts), kept.
-static FString OKStreetMaleLine(const FString& Text){
+// With its Japanese (topic and confession parts) it is first looked up by both, as the table keys his lines; one with only
+// Japanese (Text==Jp: its Chinese is empty) is keyed with an empty Chinese, and showed in Japanese before (R16-8).
+static FString OKStreetMaleLine(const FString& Text,const FString& Jp=FString()){
+ if(!Jp.IsEmpty())if(const FString* Known=OKStreetSubtitles().Find(OKStreetSubtitleKey(Jp,Text==Jp?FString():Text)))return *Known;
  if(Text.IsEmpty()||GOKStreetLang==TEXT("zh-TW"))return Text;
  const FString Key=OKStreetSubtitleKey(FString(),Text);
  if(const FString* Known=OKStreetSubtitles().Find(Key))return *Known;
@@ -2517,8 +2520,8 @@ void AOKStreetSocialScene::AdvanceRelationshipDialogue(){
  auto& S=*State;if(!S.RelationshipPending||S.Target==INDEX_NONE)return;
  if(S.RelationshipSequence.IsValidIndex(S.RelationshipPart)){
   const auto Part=S.RelationshipSequence[S.RelationshipPart++];
-  if(Part.Node==INDEX_NONE){SetSourcePlayerLine(OKStreetMaleLine(Part.MaleText));S.Message.Reset();S.RelationshipSilentUntil=SceneTime()+2;RefreshUI();return;}
-  if(!QueueNode(Part.Node,TEXT("relationship")))return;SetSourcePlayerLine(OKStreetMaleLine(Part.MaleText));RefreshUI();return;
+  if(Part.Node==INDEX_NONE){SetSourcePlayerLine(OKStreetMaleLine(Part.MaleText,Part.MaleJp));S.Message.Reset();S.RelationshipSilentUntil=SceneTime()+2;RefreshUI();return;}
+  if(!QueueNode(Part.Node,TEXT("relationship")))return;SetSourcePlayerLine(OKStreetMaleLine(Part.MaleText,Part.MaleJp));RefreshUI();return;
  }
  S.RelationshipVoiceCompleted=true;S.ActiveCategory.Reset();FString Error;ResumeConversationPose(S.Target,Error);ResumeConversationPose(0,Error);ApplyRelationship();
 }
@@ -2589,8 +2592,8 @@ void AOKStreetSocialScene::AdvanceCollectedTopic(){
  auto& S=*State;if(!S.CollectedActive||S.Target==INDEX_NONE)return;
  if(S.TopicSequence.IsValidIndex(S.TopicPart)){
   const auto Part=S.TopicSequence[S.TopicPart++];
-  if(Part.Node==INDEX_NONE){S.PlayerLine=OKStreetMaleLine(Part.MaleText);S.SilentTopicUntil=SceneTime()+1.5;RefreshUI();return;}
-  S.MaleLineOverride=OKStreetMaleLine(Part.MaleText);
+  if(Part.Node==INDEX_NONE){S.PlayerLine=OKStreetMaleLine(Part.MaleText,Part.MaleJp);S.SilentTopicUntil=SceneTime()+1.5;RefreshUI();return;}
+  S.MaleLineOverride=OKStreetMaleLine(Part.MaleText,Part.MaleJp);
   if(!QueueNode(Part.Node,TEXT("collected"))){S.MaleLineOverride.Reset();return;}
   S.CollectedVoiceIds.Append(S.VoiceIds);
   RefreshUI();return;
