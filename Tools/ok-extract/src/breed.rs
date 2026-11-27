@@ -307,20 +307,34 @@ fn material_rows(base: &mut Value, from: &Value, take: &dyn Fn(&Value) -> bool) 
 /// A piece of clothing that goes from one parent as a whole: its gene name, its `ChaFileClothes.parts` slots (the
 /// Material Editor clothing slots too), the Sideloader properties after `outfitN.ChaFileClothes.` (prefixes: a piece's
 /// pattern and emblem entries go with it), and whether the top's sub parts (sailor, jacket) go with it.
-type ClothesGene = (&'static str, &'static [usize], &'static [&'static str], bool);
+/// The last field is the KoiClothesOverlay (`KCOX`) slots the piece is painted on, which travel with it (see
+/// `clothes_overlays`). The three masks belong to the top: they are what hides the body, bra and inner under it, which
+/// is also how the clothes shop groups them (`appearance/properties.rs` `overlays_off`). Keep the two lists in step.
+type ClothesGene = (&'static str, &'static [usize], &'static [&'static str], bool, &'static [&'static str]);
 const CLOTHES_GENES: [ClothesGene; 3] = [
-    ("top", &[0], &["ClothesTop", "ClothesSailorSub", "ClothesJacketSub"], true),
-    ("bottom", &[1], &["ClothesBot"], false),
-    ("underwear", &[2, 3], &["ClothesBra", "ClothesShorts"], false),
+    ("top", &[0], &["ClothesTop", "ClothesSailorSub", "ClothesJacketSub"], true,
+        &["ct_clothesTop", "ct_top_parts_A", "ct_top_parts_B", "ct_top_parts_C", "BodyMask", "BraMask", "InnerMask"]),
+    ("bottom", &[1], &["ClothesBot"], false, &["ct_clothesBot"]),
+    ("underwear", &[2, 3], &["ClothesBra", "ClothesShorts"], false, &["ct_bra", "ct_shorts"]),
 ];
 
 /// KoiClothesOverlay (`KCOX`) keeps, per outfit, the overlay textures painted on each garment and the `BodyMask` /
 /// `BraMask` / `InnerMask`, which replace the masks the garments themselves carry (`OverBodyMask`) and so decide what
-/// of her body is drawn. `BodyMask` goes with the top, which is what covers her torso: a top from the other parent
-/// brings her `BodyMask` too (and leaves none where she painted none), while the rest of the outfit's overlays and
-/// masks stay the base's. (alice x megumin, seed 7107: the mother's cropped jacket over the father's dress mask left
-/// her midriff a hole in her body; dropping the masks altogether put the hole back, because the jacket's own
-/// `OverBodyMask` then applied. 2026-11-27)
+/// of her body is drawn.
+///
+/// An overlay is painted on the **slot**, not on the piece (`appearance/properties.rs` `overlays_off`: 安可's red
+/// cheongsam was printed over the shop's floral dress). So a piece that comes from the other parent brings that slot's
+/// overlays with it, and leaves none where that parent painted none -- the same rule `BodyMask` has had since
+/// 2026-11-27, now for every slot a gene owns. What measured it (alice x megumin, outfit 0; alice paints
+/// `ct_bra`/`BodyMask`/`InnerMask`, megumin paints `ct_clothesTop`/`ct_clothesBot`/`BodyMask`, 2026-11-28):
+/// * seed 9001, outfits and top from alice, **bottom from megumin**: the child had alice's three rows exactly, so
+///   megumin's `ct_clothesBot` (42350 bytes) -- painted for the very bottom she is wearing -- was dropped.
+/// * seed 9003, outfits from megumin, **top and bottom from alice**: the child kept megumin's `ct_clothesTop` (48377)
+///   and `ct_clothesBot` (42350), printed onto alice's garments. `BodyMask` was already alice's (5623), which is what
+///   the top-only rule did right.
+///
+/// `BodyMask` keeps its old reason for travelling with the top: dropping the masks altogether put a hole back in her
+/// midriff, because the jacket's own `OverBodyMask` then applied (alice x megumin, seed 7107).
 fn clothes_overlays(base: &mut Value, other: &Value, taken: &[(usize, ClothesGene)]) {
     let find = |v: &Value| v.as_map().and_then(|m| m.iter().find(|(k, _)| k.as_str().is_some_and(|k| k.eq_ignore_ascii_case(KCOX)))
         .map(|(k, p)| (k.as_str().unwrap_or(KCOX).to_owned(), p.clone())));
@@ -330,13 +344,24 @@ fn clothes_overlays(base: &mut Value, other: &Value, taken: &[(usize, ClothesGen
     let src = find(other).map(|(_, p)| split(&p).1).and_then(|d| map_get(&d, "Overlays").map(unbin)).unwrap_or(Value::Nil);
     let Some(mut overlays) = map_get(&data, "Overlays").map(unbin).and_then(|v| v.as_map().cloned()) else { return };
     let mut changed = false;
-    for (o, _) in taken.iter().filter(|(_, gene)| gene.0 == "top") {
-        let from = src.as_map().and_then(|m| m.iter().find(|(k, _)| k.as_i64() == Some(*o as i64)))
-            .and_then(|(_, v)| v.as_map()).and_then(|m| m.iter().find(|(k, _)| k.as_str() == Some("BodyMask")).cloned());
-        let Some((_, entry)) = overlays.iter_mut().find(|(k, _)| k.as_i64() == Some(*o as i64)) else { continue };
+    for (o, gene) in taken.iter() {
+        let slots = gene.4;
+        if slots.is_empty() { continue; }
+        let owns = |k: &Value| k.as_str().is_some_and(|n| slots.contains(&n));
+        let from: Vec<(Value, Value)> = src.as_map().and_then(|m| m.iter().find(|(k, _)| k.as_i64() == Some(*o as i64)))
+            .and_then(|(_, v)| v.as_map())
+            .map(|m| m.iter().filter(|(k, _)| owns(k)).cloned().collect())
+            .unwrap_or_default();
+        // She may have painted nothing on this outfit at all: the row is made so his paint still travels.
+        let at = match overlays.iter().position(|(k, _)| k.as_i64() == Some(*o as i64)) {
+            Some(at) => at,
+            None if from.is_empty() => continue,
+            None => { overlays.push((Value::from(*o as i64), Value::Map(Vec::new()))); overlays.len() - 1 }
+        };
+        let entry = &mut overlays[at].1;
         let Some(rows) = entry.as_map().cloned() else { continue };
-        let mut kept: Vec<(Value, Value)> = rows.into_iter().filter(|(k, _)| k.as_str() != Some("BodyMask")).collect();
-        if let Some(mask) = from { kept.push(mask); }
+        let mut kept: Vec<(Value, Value)> = rows.into_iter().filter(|(k, _)| !owns(k)).collect();
+        kept.extend(from);
         changed = true;
         *entry = Value::Map(kept);
     }
@@ -904,14 +929,16 @@ pub mod file {
 mod tests {
     use super::*;
 
-    /// The body mask goes with the top (it is what covers her torso); her other overlays stay the base's.
+    /// What is painted on a slot goes with the piece that slot is wearing: the top's overlays and the three masks
+    /// travel with the top, the bottom's with the bottom, and a slot the donor left unpainted ends up unpainted.
     #[test]
-    fn the_body_mask_follows_the_top() {
+    fn the_overlays_of_a_slot_follow_the_piece() {
         let kcox = |body: &str, bra: &str| {
             let rows = Value::Map(vec![
                 ("BodyMask".into(), Value::from(body)),
                 ("BraMask".into(), Value::from(bra)),
-                ("ct_clothesTop".into(), Value::from("painted")),
+                ("ct_clothesTop".into(), Value::from(format!("{body} top"))),
+                ("ct_clothesBot".into(), Value::from(format!("{body} bottom"))),
             ]);
             let overlays = Value::Map(vec![(Value::from(0), rows)]);
             Value::Map(vec![(KCOX.into(), Value::Array(vec![Value::from(1),
@@ -924,20 +951,45 @@ mod tests {
             overlays.as_map().unwrap().iter().find(|(k, _)| k.as_i64() == Some(0)).unwrap().1
                 .as_map().unwrap().iter().map(|(k, v)| (k.as_str().unwrap_or("").to_owned(), v.as_str().unwrap_or("").to_owned())).collect()
         };
-        let top = ("top", &[0usize] as &[usize], &["ClothesTop"] as &[&str], true);
-        // Her top is the other parent's: his body mask comes with it, the rest of her overlays stay hers.
+        // The real genes, so the slot lists under test are the ones breeding uses.
+        let gene = |name: &str| *CLOTHES_GENES.iter().find(|g| g.0 == name).unwrap();
+        let (top, bottom) = (gene("top"), gene("bottom"));
+        let at = |rows: &[(String, String)], k: &str| rows.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        // Her top is the other parent's: his top overlays and his three masks come with it, and what is painted on
+        // the slots she still owns stays hers.
         let mut base = kcox("hers", "her bra");
         clothes_overlays(&mut base, &kcox("his", "his bra"), &[(0, top)]);
         let rows = rows_of(&base);
-        assert_eq!(rows.iter().find(|(k, _)| k == "BodyMask").map(|(_, v)| v.as_str()), Some("his"), "{rows:?}");
-        assert_eq!(rows.iter().find(|(k, _)| k == "BraMask").map(|(_, v)| v.as_str()), Some("her bra"), "{rows:?}");
-        assert_eq!(rows.iter().find(|(k, _)| k == "ct_clothesTop").map(|(_, v)| v.as_str()), Some("painted"), "{rows:?}");
-        // He painted no body mask: she keeps none either, or the top's own OverBodyMask makes a hole in her.
+        assert_eq!(at(&rows, "BodyMask").as_deref(), Some("his"), "{rows:?}");
+        assert_eq!(at(&rows, "BraMask").as_deref(), Some("his bra"), "{rows:?}");
+        // Her paint must not be left on his garment: 安可's cheongsam over the shop's dress, in breeding.
+        assert_eq!(at(&rows, "ct_clothesTop").as_deref(), Some("his top"), "{rows:?}");
+        // Her bottom is still hers, so it keeps her bottom's paint.
+        assert_eq!(at(&rows, "ct_clothesBot").as_deref(), Some("hers bottom"), "{rows:?}");
+        // Only the bottom is his (seed 9001's shape): his bottom paint travels, her top and masks do not move.
+        let mut base = kcox("hers", "her bra");
+        clothes_overlays(&mut base, &kcox("his", "his bra"), &[(0, bottom)]);
+        let rows = rows_of(&base);
+        assert_eq!(at(&rows, "ct_clothesBot").as_deref(), Some("his bottom"), "{rows:?}");
+        assert_eq!(at(&rows, "BodyMask").as_deref(), Some("hers"), "{rows:?}");
+        assert_eq!(at(&rows, "ct_clothesTop").as_deref(), Some("hers top"), "{rows:?}");
+        // He painted nothing on this outfit: every slot his pieces bring ends up unpainted. Leaving her masks there
+        // is what put a hole in her midriff (seed 7107), and leaving her top paint prints it on his garment.
         let mut base = kcox("hers", "her bra");
         let bare = Value::Map(vec![(KCOX.into(), Value::Array(vec![Value::from(1),
             Value::Map(vec![("Overlays".into(), Value::Binary(encode(&Value::Map(vec![(Value::from(0), Value::Map(vec![]))]))))])]))]);
         clothes_overlays(&mut base, &bare, &[(0, top)]);
-        assert!(!rows_of(&base).iter().any(|(k, _)| k == "BodyMask"), "{:?}", rows_of(&base));
+        let rows = rows_of(&base);
+        for slot in ["BodyMask", "BraMask", "ct_clothesTop"] { assert!(at(&rows, slot).is_none(), "{slot} in {rows:?}"); }
+        assert_eq!(at(&rows, "ct_clothesBot").as_deref(), Some("hers bottom"), "{rows:?}");
+        // She painted nothing on this outfit and he did: the row is made, so his paint still reaches his garment.
+        let mut base = Value::Map(vec![(KCOX.into(), Value::Array(vec![Value::from(1),
+            Value::Map(vec![("Overlays".into(), Value::Binary(encode(&Value::Map(vec![]))))])]))]);
+        clothes_overlays(&mut base, &kcox("his", "his bra"), &[(0, top)]);
+        let rows = rows_of(&base);
+        assert_eq!(at(&rows, "ct_clothesTop").as_deref(), Some("his top"), "{rows:?}");
+        assert_eq!(at(&rows, "BodyMask").as_deref(), Some("his"), "{rows:?}");
+        assert!(at(&rows, "ct_clothesBot").is_none(), "{rows:?}");
         // Nothing taken from him: her overlays are untouched.
         let mut base = kcox("hers", "her bra");
         clothes_overlays(&mut base, &kcox("his", "his bra"), &[]);

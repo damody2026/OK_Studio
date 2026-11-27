@@ -32,7 +32,7 @@ MCP（`reader_call`）：`{"action":"action","command":"breed_parent","role":"mo
 - 用到 mod 部件時，孩子的臉／身體／頭髮 Sideloader 對照（一筆只在數值等於它的 `Slot` 時生效）只留「她的值來自那位、且值等於 `Slot`」的那筆；兩人值相同時用當底那位的。原本兩人的對照全帶上，一位父母沒在用的 mod 對照剛好等於另一位的原作編號時，孩子就戴上沒人戴過的 mod 部件（第二代的眼睛高光 cat 410 1919，封裝時開不了卡）。頭髮的 Material Editor 設定跟著頭髮那一方。
 - ABMX 骨骼、膚色貼圖疊加（KSOX）、UncensorSelector 等仍是當底那位的。
 - 混搭的那套服裝封裝時開不了（上衣、下衣來自不同父母，要一張兩人的卡都沒問過的身體遮罩：`texture_payload … bodymask`），那一套改回當底那位的整套再封（`okDn` 的 `clothes_not_mixed` 記哪幾套）；和缺目錄項目的基因同一個重試迴圈，最多 7 次。
-- 衣服混搭的抽籤排在所有基因之後：同一對父母、同一個種子，臉、身體、頭髮和加入混搭前一樣。KoiClothesOverlay（KCOX）的衣服疊圖還沒跟著件走：仍是當底那位的，換來的那件原本的疊圖會不見，當底那位的疊圖可能疊到換來的那件上。
+- 衣服混搭的抽籤排在所有基因之後：同一對父母、同一個種子，臉、身體、頭髮和加入混搭前一樣。KoiClothesOverlay（KCOX）的衣服疊圖**跟著件走**（2026-11-28）：疊圖是畫在**槽**上不是畫在件上，所以哪個槽的件換成另一方的，那個槽的疊圖與遮罩就一起換成另一方的，對方那個槽沒畫就是沒有。每組基因管哪些槽寫在 `CLOTHES_GENES` 的最後一欄（上衣帶 `ct_clothesTop`、`ct_top_parts_A/B/C` 與 `BodyMask`／`BraMask`／`InnerMask` 三個遮罩，下衣帶 `ct_clothesBot`，內衣帶 `ct_bra`／`ct_shorts`），分組和服裝店那邊的 `overlays_off` 一致。
 - 卡片多一個 `okDn` chunk（JSON）：父母的身分、名字、檔名、第幾代、種子、當底的是誰、每組基因來自誰。孩子有自己的 `okId`（由父母身分與種子算出），KKS 卡的 `About.dataID` 也換成她自己的。
 - 同一對父母、同一個種子永遠生出同一個孩子。
 
@@ -264,5 +264,31 @@ OK card HairDeck hair not applied: base has no hair material donor
 - 在讀卡器編輯依賴卡後另存，會走「編輯過的 OK 卡」流程，結果是完整卡（不再依賴父母）。
 - 卡片圖（`breed_picture`）是 T 字姿勢的正面照；三視角大圖用讀卡器的站姿另外拍。
 - 用飾品做的頭髮跟著衣服那一方（飾品在服裝裡），不跟「髮型」基因走；要讓它跟頭髮走，得把頭部飾品從另一方的服裝搬過來。
-- 另一方 mod 做的「髮型」在子女身上被當 dummy 跳過：`custom_value(custom, "hair", <path>)` 對不上 `ChaFileHair.HairBack` 的 mod 槽號（量到的例子是 slot=990 「Twilek Head」，開卡端印 `skip dummy hair id=990 cat=101`）。現在看起來沒事是因為那位的頭髮同時有飾品，但「mod 髮型在子女身上被當 dummy」本身是錯的（2026-11-27 查到，未修）。
 - ABMX 骨骼、膚色貼圖疊加的混合；顯性／隱性等位基因（隔代遺傳）；能力值與比賽。
+
+## 兩個查過是**假警報**的，別再追
+
+### `skip dummy hair id=990 cat=101 Twilek Head` 不是部件掉了
+
+11-27 記下「另一方 mod 做的髮型在子女身上被當 dummy 跳過，這條本身是錯的」。11-28 量下去，**那條記錯了**：sideloader
+的解析找得到（`enimaroah.TwilekHead` / `Twilek Head` / `ChaFileHair.HairBack` / slot 990 / cat 101），它指到的清單
+條目是 **mod 自己寫的 `p_dummy` 列**，不是查不到後退回原版：
+
+```text
+ID ,Kind,Possess,Name,MainManifest,MainAB           ,MainData,SetHair,ThumbAB          ,ThumbTex
+990,0   ,1      ,None,abdata      ,chara/etc.unity3d,p_dummy ,0      ,chara/etc.unity3d,thumb_none
+```
+
+（`enimaroah_Twilek_Head_v1.0.zipmod` 的 `abdata/list/characustom/Twi'lek_Head-33_bo_hair_b_33.csv`。）Twi'lek 頭
+是換頭的 mod，髮型槽本來就是佔位，她看得見的頭髮是飾品。原作 `ChangeHairNoAsync` 也只看 `MainData == "p_dummy"`
+就跳過，所以開卡端跳過它**和原作一致**。母卡 `lan.png` 自己開也印同一行、`OKHAIRCHECK ok`（頭髮是 29845／30518
+tris 的飾品），子女跟著一樣。守衛：`entries.rs` 的 `dummy_part_tests`（釘住「決定的是 MainData，不是解析的顯示名」，
+免得有人又把它當 bug 去放寬比對）。
+
+### 配種卡報 `okAb` 不等於這台機器少檔
+
+`okAb` 是**產出當時的快照**，不是現在的事實。11-28 的例子：`UserData/okbreed/lan×luo_tianyi_2024_7001.png`／`_7002.png`
+報缺 6 個部件、3–4 個 zipmod（含全盤都找不到的 `[jq][b2.3]lan_head_v1.0.zipmod`），看起來像資料遺失；實際上那兩張是
+`c17bbe570`（`gamefs` 同名別名回退）與 `939e93350`（`lookup_covered` 聯集）**之前**配出來的。同一對父母、同樣的種子
+重配一次，`ok_cards.lua verify UserData/okbreed` 就從「2 failed」變「0 failed」，兩張都沒有 `okAb`；父母自己一直是
+乾淨的，資料從頭到尾都在卡裡。**判定缺檔之前，先用同樣的輸入重配（或 `ok_cards.lua reseal`）一次**，再去全盤找檔名。
