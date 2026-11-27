@@ -110,6 +110,37 @@ struct Mixer { rng: Rng, picks: BTreeMap<String, bool>, sources: BTreeMap<String
     /// Fields where what she shows is a gene that skipped a generation: her parent carried it without showing it.
     surfaced: std::collections::BTreeSet<String> }
 
+
+/// Fields whose `0` really is "nothing there". **Not every id 0 is nothing**: `face.headId` 0 is a real head, and
+/// `face.foregroundEyes` 0 is a setting turned off, so this is a named list rather than a rule about the number 0.
+/// A hair slot's 0 is the one that matters most -- it is the `p_dummy` entry, and it is why a child came out bald.
+fn absent_at_zero(key: &str) -> bool {
+    matches!(key, "face.moleId" | "face.lipLineId" | "face.baseMakeup.cheekId" | "face.baseMakeup.lipId"
+        | "face.baseMakeup.eyeshadowId" | "face.eyeshadowId" | "face.cheekId")
+        || (key.starts_with("hair.parts.") && key.ends_with(".id"))
+}
+
+/// 有壓過無 (2026-11-28, Docs/OK_BREEDING.md): where one of the two alleles is **nothing** -- no hair in that slot,
+/// no mole, no lipstick -- and the other is an actual part, the part is what shows, and the nothing is carried like
+/// any other recessive allele. `Some(true)`: the father's allele is the present one, `Some(false)`: the mother's,
+/// `None`: both are present or both are nothing, and the ordinary draw decides.
+///
+/// This is the only dominance rule with anything in the data behind it (the "none" entry of a list is a thing the
+/// card itself names: id 0 in the fields above, `なし`, or an empty name). Nothing says head 12 beats head 7, and
+/// none is invented.
+fn present_over_absent(key: &str, mother: &Value, father: &Value) -> Option<bool> {
+    let absent = |v: &Value| match v {
+        Value::String(s) => matches!(s.as_str(), Some("") | Some("なし")),
+        Value::Integer(n) => n.as_i64() == Some(0) && absent_at_zero(key),
+        _ => false,
+    };
+    match (absent(mother), absent(father)) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        _ => None,
+    }
+}
+
 /// The group a whole-number field belongs to: decided once for all of it.
 fn group(section: &str, path: &str) -> String {
     let top = path.split(['.', '[']).next().unwrap_or(path);
@@ -205,6 +236,9 @@ impl Mixer {
                 let ((ma, m_carried), (fa, f_carried)) =
                     (self.allele(section, path, &key, a, false), self.allele(section, path, &key, b, true));
                 let mut father = ma != fa && self.pick(group(section, path));
+                // 有壓過無: the part shows, the nothing is carried (`present_over_absent`). The group's draw above
+                // still happens, so the rest of the group is decided as it always was.
+                if let Some(has) = present_over_absent(&key, &ma, &fa) { father = has; }
                 // (a gene her parents' data could not show, taken from the other parent: `file::breed_whole`)
                 if ma != fa { if let Some(f) = self.forced.get(&key) { father = *f; } }
                 self.sources.insert(key.clone(), (ma != fa).then_some(father));
@@ -1198,6 +1232,57 @@ pub mod file {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 有壓過無: a part beats nothing, and the nothing is carried on like any other recessive allele.
+    #[test]
+    fn a_part_shows_over_nothing_and_the_nothing_is_still_carried() {
+        let hair = |id: i64| Value::Map(vec![("parts".into(), Value::Array(vec![
+            Value::Map(vec![("id".into(), Value::from(id))])]))]);
+        const KEY: &str = "hair.parts.0.id";
+        let run = |seed: u64, carried: (BTreeMap<String, Value>, BTreeMap<String, Value>), a: i64, b: i64| {
+            let mut m = Mixer { rng: Rng(seed), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(),
+                groups: BTreeMap::new(), carried, contributed: BTreeMap::new(),
+                hidden: BTreeMap::new(), surfaced: Default::default() };
+            let child = m.mix("hair", "", &hair(a), &hair(b));
+            let id = map_get(&child, "parts").and_then(|p| p.as_array().and_then(|a| a.first().cloned()))
+                .and_then(|p| map_get(&p, "id").and_then(|i| i.as_i64())).unwrap();
+            (id, m.hidden.get(KEY).and_then(|v| v.as_i64()))
+        };
+        // She has no hair in this slot, he does: every seed gives the child his, not a coin toss -- this is the
+        // "child came out bald" case. And her nothing is carried: it is recessive, not thrown away.
+        for seed in 0..32u64 {
+            assert_eq!(run(seed, Default::default(), 0, 12), (12, Some(0)), "seed {seed}");
+            assert_eq!(run(seed, Default::default(), 12, 0), (12, Some(0)), "seed {seed}, the other way round");
+        }
+        // Both have a part: nothing is dominant here, the ordinary draw decides, so both outcomes still happen.
+        let seen: std::collections::BTreeSet<i64> = (0..32u64).map(|s| run(s, Default::default(), 7, 12).0).collect();
+        assert_eq!(seen, [7, 12].into_iter().collect(), "two real parts are still drawn: {seen:?}");
+        // Both have nothing: she has nothing, and nothing to carry either.
+        assert_eq!(run(1, Default::default(), 0, 0), (0, None));
+
+        // The nothing is not thrown away, it is recessive -- and recessive means it shows when **both** sides give
+        // it. Two parents who each show a part but carry a nothing have children with no hair in that slot now and
+        // then, which is the grandparents' trait coming back.
+        let carriers: BTreeMap<String, Value> = [(KEY.to_owned(), Value::from(0))].into_iter().collect();
+        let got: std::collections::BTreeSet<i64> =
+            (0..64u64).map(|s| run(s, (carriers.clone(), carriers.clone()), 12, 12).0).collect();
+        assert!(got.contains(&0), "a carried nothing must be able to show again: {got:?}");
+        assert!(got.contains(&12), "and the part still shows the rest of the time: {got:?}");
+        // Against a parent who has a part on both of her alleles it never shows -- that is the whole point of
+        // calling it recessive, and it is why the child is not bald half the time any more.
+        let only_her: std::collections::BTreeSet<i64> =
+            (0..64u64).map(|s| run(s, (carriers.clone(), BTreeMap::new()), 12, 12).0).collect();
+        assert_eq!(only_her, [12].into_iter().collect(), "one carrier is not enough: {only_her:?}");
+
+        // Only the named fields treat 0 as nothing: head 0 is a real head, and `foregroundEyes` 0 is a setting off.
+        assert!(present_over_absent("hair.parts.3.id", &Value::from(0), &Value::from(9)).is_some());
+        assert!(present_over_absent("face.moleId", &Value::from(0), &Value::from(9)).is_some());
+        assert!(present_over_absent("face.headId", &Value::from(0), &Value::from(9)).is_none(), "head 0 is a head");
+        assert!(present_over_absent("face.foregroundEyes", &Value::from(0), &Value::from(1)).is_none());
+        // A name says it plainly, whatever the field.
+        assert_eq!(present_over_absent("x.y", &Value::from("なし"), &Value::from("a bow")), Some(true));
+        assert_eq!(present_over_absent("x.y", &Value::from("a bow"), &Value::from("")), Some(false));
+    }
 
     /// A gene she does not show she still carries, and it can show again in her own children. The draw happens only
     /// where something is carried, so two ordinary cards make the child they always made.
