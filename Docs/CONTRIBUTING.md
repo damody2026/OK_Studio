@@ -102,3 +102,27 @@ unused variable 從 11 掉到 4，就是那七個。
 - **做法**：下次再紅，**先把整份輸出存檔再 grep 測試名**（`cargo test ... > out.log 2>&1` 然後讀 `out.log`），
   不要直接重跑——一重跑它就消失，下一個人又得從頭查。suite 的尾巴只印總數，「1 failed」埋在中間和那
   兩百多條 warning 一樣看不見。
+
+### 11-26 整合的非 lint 重複形狀：掃過，無發現（2026-11-27）
+
+`unreachable_patterns` 抓得到「同一個 `match` 兩邊都保留」，但抓不到別的重複形狀（重複的 `if let` 鏈、重複的早退、
+同一個 key 插兩次）——那些編得過也不會有 warning。`65551a150`／`60aa6208a` 兩次整合碰到的 **15 個 Rust 檔**
+（`appearance.rs`、`appearance/{ops,overlays,properties,textures}.rs`、`appearance/properties/plugins.rs`、`card.rs`、
+`ok-game-mcp/{control,guard}.rs`、`breed.rs`、`mods.rs`、`oklib.rs`、`portable_hair.rs`、`portable_hairdeck.rs`、
+`tree_answers.rs`）逐一掃過：**除了已修的 `plugins.rs`（`6726a7821`），沒有第二處。**
+
+做法與結果：找「同一個函式裡，同一行非瑣碎語句出現兩次」——那是「兩邊都保留」的特徵。共 18 處候選，逐處讀過，
+**全部是兄弟分支共用同一段語句文字**，都可達、都該留：
+
+| 候選 | 為什麼不是 bug |
+|---|---|
+| `plugins.rs replace()` :155／:160 | 一支是 `@name`（字串 map key）、一支是 `#n`（整數 map key），`return replace(..)` 只是碰巧同一行 |
+| `oklib.rs pack_parallel()` :1328／:1333 | 一支用 `WITH_FALLBACK` pool（fallback 開著時）、一支用 `OUTSIDE` pool |
+| `mods.rs find_guids_uncached()` :710／:714 | 同一個 `match` 的 `Some`（舊項過期／版本較低，先 remove）與 `None`（沒有快取）兩臂 |
+| 同上 :722／:739 | 先走快取，`merge_zip_guids` 從磁碟補完快取後再解一次（中間有 `out.clear()`） |
+| `portable_hair.rs install()` :197／:227 | `_HairGloss` 兩個來源：`other_gloss`／`m.gloss_mask`，與從 portable 資源包解出來的 |
+| `appearance.rs request()` 5 處 | 一個 action dispatcher，各臂共用同一段「輸出已存在就報錯」的 guard 與 `return export_edited(..)` |
+| 其餘（`card.rs apply_hair`、`mods.rs uncensor_sources_in_tree`、`oklib.rs take_card_pack`／`cli`、`appearance.rs patch_extended_data`） | 同樣是不同條件／不同子命令的兄弟分支 |
+
+**這個負結果的限度**：偵測是比對「整行文字」，所以抓不到「語意重複但寫法不同」的兩支（例如整合時一邊改了變數名）。
+真要再掃一次，從別的角度下手（例如同一函式裡對同一個 key 的兩次寫入、同一條件的兩次早退），不要重跑同一套文字比對。
