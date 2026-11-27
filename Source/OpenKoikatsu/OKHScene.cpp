@@ -74,6 +74,7 @@ void OKHNoteCry(const FString& Path); // her cries' loudness (PlayHVoice)
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/ProgressBar.h"
+#include "Components/CircularThrobber.h"
 #include "Components/ScrollBox.h"
 #include "Components/ScrollBoxSlot.h"
 #include "Components/SizeBox.h"
@@ -598,6 +599,18 @@ TSharedRef<SWidget> UOKHScenePanel::RebuildWidget(){
         if(auto* S=Row->AddChildToHorizontalBox(Over))S->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
         Box->AddChildToVerticalBox(Row)->SetPadding(FMargin(0,3));
     }
+    {   // The move axis (MoveBase, as the original's 移動): the two of them stepped and turned where they are, and put
+        // back. Always there, so a pose that ends up in a wall can be walked out of it without leaving the room.
+        UHorizontalBox* Row=WidgetTree->ConstructWidget<UHorizontalBox>();
+        auto* L=WidgetTree->ConstructWidget<UTextBlock>();L->SetText(FText::FromString(OKT(TEXT("ui.hscene.move_axis"))));L->SetColorAndOpacity(FSlateColor(FLinearColor::White));
+        if(auto* S=Row->AddChildToHorizontalBox(L)){S->SetPadding(FMargin(0,0,8,0));S->SetVerticalAlignment(VAlign_Center);}
+        UWrapBox* Keys=WidgetTree->ConstructWidget<UWrapBox>();Keys->SetInnerSlotPadding(FVector2D(4,4));
+        for(const TPair<int32,const TCHAR*>& One:TArray<TPair<int32,const TCHAR*>>{{0,TEXT("ui.hscene.move_fwd")},{1,TEXT("ui.hscene.move_back")},{2,TEXT("ui.hscene.move_left")},{3,TEXT("ui.hscene.move_right")},{4,TEXT("ui.hscene.turn_left")},{5,TEXT("ui.hscene.turn_right")},{6,TEXT("ui.hscene.move_reset")}}){
+            auto* B=WidgetTree->ConstructWidget<UOKHSceneButton>();B->Kind=MoveBase+One.Key;B->Owner=this;B->OnClicked.AddDynamic(B,&UOKHSceneButton::HandleClick);
+            auto* T=WidgetTree->ConstructWidget<UTextBlock>();FSlateFontInfo F=T->GetFont();F.Size=16;T->SetFont(F);T->SetColorAndOpacity(FSlateColor(FLinearColor::White));T->SetText(FText::FromString(OKT(One.Value)));B->SetContent(T);Keys->AddChildToWrapBox(B);}
+        if(auto* S=Row->AddChildToHorizontalBox(Keys))S->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+        Box->AddChildToVerticalBox(Row)->SetPadding(FMargin(0,3));
+    }
     {
         PenisBox=WidgetTree->ConstructWidget<UVerticalBox>();PenisBox->SetVisibility(bPenisPanel?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
         auto Row=[&](const TCHAR* Key,float Value,USlider*& Out){UHorizontalBox* R=WidgetTree->ConstructWidget<UHorizontalBox>();
@@ -645,7 +658,15 @@ TSharedRef<SWidget> UOKHScenePanel::RebuildWidget(){
         Style->OnSelectionChanged.AddDynamic(this,&UOKHScenePanel::OnLightStyle);From->OnSelectionChanged.AddDynamic(this,&UOKHScenePanel::OnLightFrom);Tint->OnSelectionChanged.AddDynamic(this,&UOKHScenePanel::OnLightTint);
     }
     Actions=WidgetTree->ConstructWidget<UWrapBox>();Actions->SetInnerSlotPadding(FVector2D(6,6));Box->AddChildToVerticalBox(Actions)->SetPadding(FMargin(0,8));
-    Hint=Text(12.f,FLinearColor(1.f,.9f,.6f));
+    {   // The hint, and beside it a turning ring while something is being loaded for the scene (an outfit: seconds, not a
+        // frame, so the panel must say it is working and not look stuck). It cannot say how far along it is, so it turns.
+        UHorizontalBox* Row=WidgetTree->ConstructWidget<UHorizontalBox>();
+        Working=WidgetTree->ConstructWidget<UCircularThrobber>();Working->SetVisibility(ESlateVisibility::Collapsed);
+        if(auto* S=Row->AddChildToHorizontalBox(Working)){S->SetPadding(FMargin(0,0,8,0));S->SetVerticalAlignment(VAlign_Center);}
+        Hint=WidgetTree->ConstructWidget<UTextBlock>();{FSlateFontInfo F=Hint->GetFont();F.Size=12;Hint->SetFont(F);}Hint->SetColorAndOpacity(FSlateColor(FLinearColor(1.f,.9f,.6f)));Hint->SetAutoWrapText(true);
+        if(auto* S=Row->AddChildToHorizontalBox(Hint))S->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+        Box->AddChildToVerticalBox(Row)->SetPadding(FMargin(0,2));
+    }
     Caption=Text(13.f,FLinearColor(1.f,1.f,1.f));
     Input=WidgetTree->ConstructWidget<UEditableTextBox>();Input->SetHintText(FText::FromString(OKT(TEXT("ui.hscene.say_hint"))));Input->OnTextCommitted.AddDynamic(this,&UOKHScenePanel::OnInputCommitted);
     Box->AddChildToVerticalBox(Input)->SetPadding(FMargin(0,4));
@@ -1171,6 +1192,11 @@ void UOKHScenePanel::Click(int32 Kind){
         const int32 At=Kind-AibuBase;const int32 HLevel=Gallery&&Gallery->HExperience.IsValid()?int32(Gallery->HExperience->GetNumberField(TEXT("level"))):0;
         if(AibuPoses.IsValidIndex(At)&&AibuPoses[At].StateRestriction>HLevel){UE_LOG(LogTemp,Display,TEXT("H scene: pose %s needs experience %d, she is %d"),*AibuPoses[At].Name,AibuPoses[At].StateRestriction,HLevel);return;}
         SelectAibu(At);return;}
+    // The two of them moved where they are (MoveBase): 20 cm a step, 15 degrees a turn, and back to where they started.
+    if(Kind>=MoveBase&&Kind<=MoveBase+6){const int32 Which=Kind-MoveBase;
+        if(Which==6)MovePair(FVector::ZeroVector,0.f,true);
+        else MovePair(Which<4?FVector(Which==0?20.:Which==1?-20.:0.,Which==3?20.:Which==2?-20.:0.,0.):FVector::ZeroVector,Which==4?-15.f:Which==5?15.f:0.f,false);
+        Note(OKT(Which==6?TEXT("ui.hscene.event_move_reset"):TEXT("ui.hscene.event_moved")),false);return;}
     if(Kind>=RoomBase&&Kind<=RoomBase+1){Room=Kind-RoomBase;PropKey.Reset();Note(OKT(Room==1?TEXT("ui.hscene.event_room_bed"):TEXT("ui.hscene.event_room_floor")),false);BuildList();return;}
     // A single touch (bStrokeOnce) lets go by itself: a place with its caress clip once the touch has played and her
     // hand-held moment is over, the others after their flinch.
@@ -1918,7 +1944,11 @@ void UOKHScenePanel::TickScene(float Delta){
     {TRACE_CPUPROFILER_EVENT_SCOPE(OK_HTickSpeed);ApplySpeed();UpdateMotion(Delta);UpdateCaress(Delta);UpdateCaressItems(Delta);}
     // Her spoken answer is over: her breathing goes on (the line stopped it).
     // What is being put on stays on screen until it is on: without it the wait looks like a hang (user 2026-11-07).
-    if(!OutfitLoadingText.IsEmpty()){AOKInteractionMode* Changing=Interaction();if(!Changing||!Changing->IsChangingOutfit())OutfitLoadingText.Reset();else if(Hint)Hint->SetText(FText::FromString(OutfitLoadingText));}
+    if(!OutfitLoadingText.IsEmpty()){AOKInteractionMode* Changing=Interaction();
+        if(!Changing||!Changing->IsChangingOutfit()){OutfitLoadingText.Reset();UE_LOG(LogTemp,Display,TEXT("H scene: the outfit took %.2fs"),FPlatformTime::Seconds()-OutfitLoadingAt);}
+        else if(Hint)Hint->SetText(FText::FromString(OutfitLoadingText));}
+    // The ring turns while her outfit is coming in (seconds) and goes with the words.
+    if(Working){const bool bWorking=!OutfitLoadingText.IsEmpty();if(bWorking!=(Working->GetVisibility()!=ESlateVisibility::Collapsed))Working->SetVisibility(bWorking?ESlateVisibility::HitTestInvisible:ESlateVisibility::Collapsed);}
     // Chat opens and closes by itself; what he said while it was closed she answers as soon as it opens.
     {const bool bChat=!CannotAnswer();if(bChat!=bChatOpen){TRACE_CPUPROFILER_EVENT_SCOPE(OK_HTickChatOpen);bChatOpen=bChat;if(Input)Input->SetHintText(FText::FromString(OKT(bChat?TEXT("ui.hscene.say_hint"):TEXT("ui.hscene.say_hint_busy"))));if(bChat)ReleaseHeld(TEXT("ui.hscene.held_note_calm"));}}
     // Her breathing waits for the whole answer, not each of its lines (bReplyPending: more of it is still to be said).
@@ -3618,6 +3648,28 @@ void UOKHScenePanel::HoldAlignment(bool bBefore){
     else if(HerHolds>0&&--HerHolds==0){const FVector Want=HerAlignHeld;HerAlignHeld=FVector::ZeroVector;if(IsValid(Girl)&&AlignedHer==Girl)MoveParts(Girl,Want,HerApplied);}
 }
 void UOKHScenePanel::SyncPair(){if(Gallery&&Gallery->PairedPlayback)Gallery->PairedPlayback->SyncAsync();}
+// The two of them stepped and turned together, around her (MoveBase). Step is in her own frame (forward is where she
+// faces), so the buttons mean the same whichever way the pose left them. The props are placed from her bones each time
+// the pose is set up, so PropKey is dropped to have them put again where the two of them now are.
+void UOKHScenePanel::MovePair(const FVector& Step,float Turn,bool bHome){
+    if(!Gallery)return;AKKPreviewActor* const Two[2]={Gallery->PreviewActor.Get(),Gallery->PartnerActor.Get()};
+    if(!IsValid(Two[0]))return;
+    auto Place=[](AKKPreviewActor* A,const FVector& At,const FRotator& Facing){A->SetActorLocationAndRotation(At,Facing);
+        if(A->bPairOriginSet)A->PairOrigin=FTransform(Facing,At);}; // a pose still starts on the two of them where they now are
+    // Back to where the pose put them: the transforms kept the first time they were moved, so nothing accumulates error.
+    if(bHome){if(!bPairHome)return;for(int32 I=0;I<2;++I)if(IsValid(Two[I]))Place(Two[I],PairHome[I].GetLocation(),PairHome[I].Rotator());
+        bPairHome=false;PairMoved=FVector::ZeroVector;PairTurned=0.f;PropKey.Reset();SyncPair();
+        UE_LOG(LogTemp,Display,TEXT("H scene: the two of them are back where the pose put them"));return;}
+    if(!bPairHome){bPairHome=true;for(int32 I=0;I<2;++I)PairHome[I]=IsValid(Two[I])?Two[I]->GetActorTransform():FTransform::Identity;}
+    const FTransform Hers=Two[0]->GetActorTransform();const FVector World=Hers.TransformVectorNoScale(Step);const FVector Pivot=Hers.GetLocation()+World;
+    for(AKKPreviewActor* A:Two){if(!IsValid(A))continue;
+        FVector At=A->GetActorLocation()+World;FRotator Facing=A->GetActorRotation();
+        if(!FMath::IsNearlyZero(Turn)){At=Pivot+FRotator(0.f,Turn,0.f).RotateVector(At-Pivot);Facing.Yaw+=Turn;}
+        Place(A,At,Facing);
+    }
+    PairMoved+=World;PairTurned+=Turn;PropKey.Reset();SyncPair();
+    UE_LOG(LogTemp,Display,TEXT("H scene: the two of them moved by %s, turned %.0f (from where the pose put them: %s / %.0f)"),*World.ToCompactString(),Turn,*PairMoved.ToCompactString(),PairTurned);
+}
 void UOKHScenePanel::HoldFeet(AKKPreviewActor* A,bool bStands,const FVector& Offset,const FVector (&Feet)[2],FVector (&Kept)[2],bool& bIk,bool bPin,const FVector* PinHands,FVector* KeptHands,int32* KeptSet){
     if(!IsValid(A)||!A->Session.IsOpen())return;
     if(PendingIk.ContainsByPredicate([](const FPendingIk& P){return P.Frame<GFrameCounter;}))SendPendingIk(true);
@@ -4632,6 +4684,11 @@ TSharedRef<FJsonObject> UOKHScenePanel::Describe() const{
     // The panel's own chrome, so the control channel sees and works the same things a player does: the header buttons
     // are kinds like any other ({"kind":2304} puts the panel away and back, 2300 the settings, 2305 leaves).
     {auto P=MakeShared<FJsonObject>();P->SetBoolField(TEXT("hidden"),bPanelHidden);P->SetBoolField(TEXT("settings_open"),bSettingsOpen);P->SetBoolField(TEXT("leave_shown"),LeaveButton&&LeaveButton->GetVisibility()!=ESlateVisibility::Collapsed);
+     {TArray<TSharedPtr<FJsonValue>> M;for(double V:{PairMoved.X,PairMoved.Y,double(PairTurned)})M.Add(MakeShared<FJsonValueNumber>(V));P->SetArrayField(TEXT("moved"),M);P->SetNumberField(TEXT("move_kind"),MoveBase);} // {"kind":3600..3606}: forward, back, left, right, turn left, turn right, back to the start
+     // The light (the panel's three rows): kept in cvars, so the control channel reads them here and sets them with
+     // game_exec ("ok.HScene.LightRamp <key>", "ok.HScene.LightFrom <0..5>", "ok.HScene.LightTint <0..4>").
+     {auto L=MakeShared<FJsonObject>();auto Get=[](const TCHAR* Name){IConsoleVariable* V=HSettingVar(Name);return V?V->GetString():FString();};
+      L->SetStringField(TEXT("ramp"),Get(TEXT("LightRamp")));L->SetStringField(TEXT("from"),Get(TEXT("LightFrom")));L->SetStringField(TEXT("tint"),Get(TEXT("LightTint")));L->SetStringField(TEXT("camera"),Get(TEXT("CameraLight")));P->SetObjectField(TEXT("light"),L);}
      P->SetNumberField(TEXT("hide_kind"),PanelHideToggle);P->SetNumberField(TEXT("settings_kind"),SettingsToggle);P->SetNumberField(TEXT("leave_kind"),LeaveToggle);P->SetNumberField(TEXT("room"),Room);O->SetObjectField(TEXT("panel"),P);}
     O->SetObjectField(TEXT("result"),Result());
     return O;
@@ -4786,6 +4843,7 @@ bool UOKHScenePanel::WearOutfit(int32 Outfit,const FString& Coordinate,FString& 
     }
     if(Card.IsEmpty()&&Outfit==Gallery->OutfitIndex&&M->WornCoordinate.IsEmpty()){Why=OKT(TEXT("ui.hscene.outfit_same"));return false;}
     if(!M->ChangeOutfit(Outfit,Card,bCoordinateAccessories)){Why=OKT(TEXT("ui.hscene.outfit_none"));return false;}
+    OutfitLoadingAt=FPlatformTime::Seconds();
     OutfitLoadingText=OKMsg(TEXT("ui.hscene.outfit_loading_name"),{{TEXT("name"),Card.IsEmpty()?FString(OKT(*FString::Printf(TEXT("ui.hscene.outfit_%d"),FMath::Clamp(Outfit,0,7)))):FPaths::GetBaseFilename(Card)}});
     BuildList();return true;
 }

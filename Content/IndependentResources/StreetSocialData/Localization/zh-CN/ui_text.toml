@@ -2246,6 +2246,16 @@ stats_total = "累计　做爱 {sex} 次（阴道 {vaginal}、肛门 {anal}）�
 stats_where = "高潮的部位：{where}"
 
 [ui.hscene]
+move_axis = "位置"
+move_fwd = "前"
+move_back = "后"
+move_left = "左"
+move_right = "右"
+turn_left = "左转"
+turn_right = "右转"
+move_reset = "归位"
+event_moved = "把两人挪到新的位置"
+event_move_reset = "两人回到原来的位置"
 her_gauge = "她"
 dev_line = "开发度　接吻 {kiss}%{kiss_gain}　胸部 {chest}%{chest_gain}　乳头 {nipple}%{nipple_gain}　屁股 {butt}%{butt_gain}　阴部 {crotch}%{crotch_gain}　屁眼 {anal}%{anal_gain}　口 {oral}%{oral_gain}　头 {head}%{head_gain}　手背 {hand}%{hand_gain}　大腿 {thigh}%{thigh_gain}　小腿 {calf}%{calf_gain}　脚 {foot}%{foot_gain}"
 dev_gain = "（+{n}）"

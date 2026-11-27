@@ -2246,6 +2246,16 @@ stats_total = "In all: sex {sex} times (vaginal {vaginal}, anal {anal}); she cam
 stats_where = "Where she came: {where}"
 
 [ui.hscene]
+move_axis = "Place"
+move_fwd = "Forward"
+move_back = "Back"
+move_left = "Left"
+move_right = "Right"
+turn_left = "Turn left"
+turn_right = "Turn right"
+move_reset = "Back to start"
+event_moved = "He moves the two of them somewhere else"
+event_move_reset = "The two of them are back where they started"
 her_gauge = "Her"
 dev_line = "Development  kiss {kiss}%{kiss_gain}  chest {chest}%{chest_gain}  nipples {nipple}%{nipple_gain}  butt {butt}%{butt_gain}  vagina {crotch}%{crotch_gain}  anus {anal}%{anal_gain}  mouth {oral}%{oral_gain}  head {head}%{head_gain}  hands {hand}%{hand_gain}  thighs {thigh}%{thigh_gain}  calves {calf}%{calf_gain}  feet {foot}%{foot_gain}"
 dev_gain = " (+{n})"

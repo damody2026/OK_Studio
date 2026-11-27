@@ -199,6 +199,7 @@ public:
         Faster=2001,Slower=2002,Toggle=2003,Inside=2004,Outside=2005,Drink=2006,Vomit=2007,Again=2008,Insert=2009,InsertAnal=2010,Pull=2011,Condom=2012,Stop=2014,Continue=2015,ToggleMale=2016,LockHer=2017,LockHis=2018,MaleBottom=2019,PenisXRayToggle=2020,PhysicsNext=2021,GrayRoomToggle=2022,PenisPanelToggle=2023,PenisReset=2024,FluidClear=2025,FeetPinToggle=2026,HandsPinToggle=2027,SkinLitToggle=2028,VoiceToggle=2029,
         SecondChange=3690,SecondClothes=3691,SecondBase=3700, // the second heroine (lesbian, 3P)
         ClothesBase=3000,RoomBase=3200,OutfitBase=3300,CoordinateToggle=3310,CoordinateAccessories=3311,CoordinateBase=3400,
+        MoveBase=3600, // the move axis: +0 forward, +1 back, +2 left, +3 right, +4 turn left, +5 turn right, +6 back to where they started
     };
 private:
     // Caress (AnimationInfo_00): her own animation, him hidden (HAibu); each state is prepared up front.
@@ -420,7 +421,8 @@ private:
     struct FHLine {FString Text,Note;bool System=false;};
     TArray<FHLine> Outbox;
     TArray<FString> Held;
-    bool bTalkSpoken=false,bReplyPending=false,bChatOpen=true;FString OutfitLoadingText;
+    bool bTalkSpoken=false,bReplyPending=false,bChatOpen=true;FString OutfitLoadingText;double OutfitLoadingAt=0.;
+    UPROPERTY() TObjectPtr<class UCircularThrobber> Working; // beside the hint while an outfit is coming in
     // 0.5x to 4x while moving; past 2x she has no breath to answer.
     float PlaybackSpeed() const {return .5f+3.5f*SpeedValue;}
     bool CannotAnswer() const;
@@ -453,6 +455,9 @@ public:
     void TickEyeLook(AKKPreviewActor* Girl,float Delta);void RestoreEyeLook();TWeakObjectPtr<AKKPreviewActor> EyeLookActor;float EyeLookWait=0.f; // the panel's pupil shape and colour, her eyelids
     struct FHStyled{TWeakObjectPtr<class AKKPreviewActor> Actor;float Shown=0.f;FVector Base=FVector::ZeroVector;TArray<float> CardFace,CardBody,Face,Body;};
     FHStyled Styled[2];float StyleWait=0.f;bool bStyleOpen=false; // her, him
+    // The two of them moved in the room (MoveBase, as the original's 移動): what they have been shifted and turned by,
+    // so it can be put back. The props are placed from her bones, so they follow; the camera looks at them.
+    FVector PairMoved=FVector::ZeroVector;float PairTurned=0.f;FTransform PairHome[2];bool bPairHome=false;void MovePair(const FVector& Step,float Turn,bool bHome);
     void TickStyle(float Delta);void ApplyStyle(FHStyled& S,float Style);void RestoreStyle();const TArray<float>& HerFace() const;const TArray<float>& HerBody() const;
     FVector2f PupilStretchShown=FVector2f(1.f,1.f);FVector3f IrisHsvShown=FVector3f(0.f,1.f,1.f);FOKIrisMarks PupilMarksShown;float EyeFrameShown=0.f;
     float PupilShakeClock=0.f;FVector2f PupilShakeFrom=FVector2f::ZeroVector,PupilShakeTo=FVector2f::ZeroVector,PupilShakeNow=FVector2f::ZeroVector; // her pupils' tremble
