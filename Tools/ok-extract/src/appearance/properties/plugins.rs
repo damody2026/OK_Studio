@@ -93,6 +93,11 @@ fn int_spec(name:&str,path:&str,v:&Value,binding:Option<i64>)->Option<(i64,i64)>
  }
  (path.starts_with("plugins.MaterialEditor.")&&name=="RenderQueue").then_some((-1,5000))
 }
+/// `int` is the leaf's integer spec (`int_spec`), threaded down from the map that named the field: the whitelisted
+/// integer rows (Accessory States' binding／state／shoe type, ME `RenderQueue`) exist only because of it. A merge once
+/// left the old `visit()`-only Map／Array arms of this match in front of these two, which the compiler reported as
+/// unreachable patterns and which silently dropped every integer row (2026-11-27, Docs/ERROR_LOG.md). One Map arm,
+/// one Array arm — do not let a merge grow a second pair.
 fn visit_with(v:&Value,path:&str,labels:&str,color:bool,outfit:usize,out:&mut Vec<J>,int:Option<(i64,i64)>){
  match v{
   // MaterialEditor keeps every outfit's clothes (ObjectType 1) and accessory (2) entries in one list: only the edited
