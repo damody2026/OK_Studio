@@ -59,11 +59,28 @@ UOKReaderScreen::SwitchTo(name)
 - **自己的资讯架构**：编辑分页 6 类 22 页（设计包重排的 `pages.json`），预设那套的 `pages.json` 一个字都没动，两份互不影响。
 - **读卡主干全通**（实机）：扫目录 → 选卡 → 载入 3D → 换服装；进度条、通知框、相机列、卡片墙缩图、MCP 全部照常。
 
+- **控件外观**（T3／T4／T5／T6，2026-11-28 补）：滑杆是 2px 墨 20% 轨道＋墨色方形滑块、hover 变红（`tokens.control.slider.thumbHover`）；输入框、下拉、数字框是淡墨色凹槽、无圆角、墨色文字；勾选框与单选都是方框（瑞士没有圆控件），下拉清单画在**不透明**的纸色上（它浮在 3D 视窗上）。
+
+**怎么改到的（这条是事实，别再试错一遍）**：**`Native.Slider` 不吃自己写的 `Fill`／`Handle` 子 widget。**
+`UDreamSlider` 的注解讲得很清楚——它的五个节点（track、fill area＋fill、handle area＋handle）是**程式建的，不是资产**，
+`Fill`／`Handle` 这两个属性是指向那些程式建出来的节点的 `TWeakObjectPtr`，不是 `.dui` 可以填的插槽。
+能改外观的是**控件自己的 style struct**（`Plugins/DreamGUI/Source/DreamGUIControls/Public/Controls/DreamControlStyles.h`），
+在 `.dui` 里写成 `StyleSource = Inline` 加上 `Style.<栏位>`：
+
+| 控件 | 有用的栏位 |
+|---|---|
+| `FDreamSliderStyle` | `TrackThickness`、`TrackColor`、`FillColor`、`HandleSize`(FVector2D)、`Handle{Normal,Hovered,Pressed,Focused,Disabled}`、`TransitionDuration` |
+| `FDreamTextInputStyle` | `Height`、`CornerRadius`、`Background{,Hovered,Focused,Disabled}`、`TextColor`、`PlaceholderColor`、`FontSize`、`CaretColor`、`CaretWidth`、`SelectionColor`、`ErrorColor` |
+| `FDreamDropdownStyle` | `Height`、`CornerRadius`、`Face{Normal,Hovered,Pressed,Focused,Disabled}`、`TextColor`、`ArrowColor`、`ListBackground`、`ItemHeight`、`Item{Hovered,Focused,Disabled}`、`CheckColor`、`FontSize` |
+| `FDreamToggleStyle`／`FDreamRadioButtonStyle` | `BoxSize`、`TickSize`／`DotSize`、`CornerRadius`、`Box{Normal,Hovered,Pressed,Focused,Disabled}`、`TickChecked`／`DotChecked`、`TickUnchecked`／`DotUnchecked` |
+| `FDreamProgressBarStyle` | `Height`、`CornerRadius`、`TrackColor`、`FillColor` |
+| `FDreamSpinBoxStyle` | `Height`、`CornerRadius`、`ButtonWidth`、`Button{Normal,…}`、`FieldBackground{,Hovered}`、`TextColor`、`FontSize` |
+
 **没做的（照实写）**：
 
-- **滑杆与输入框还是 DreamGUI 的原生外观**（蓝色填充、深色框），不是设计包 T3／T4 要的 2px 轨道＋10×10 直角滑块。那要给 `Native.Slider` 自己的 `Fill`／`Handle` 子 widget，形状是我没有把握不先验证就写的；留作下一轮。目前这是瑞士画面上最明显的不协调处。
-- **勾选框画 18×18，不是规范的 13×13**。13 设计像素在 1280×720 的窗口里不到 9 个实际像素，按不中；刻意偏离并记在这里。
+- **两处刻意偏离规范的尺寸，理由都是按得到比合规重要**：滑块画 **14×14** 不是 10×10，勾选框与单选画 **18×18** 不是 13×13。这些是 1080 高画面上的设计像素，所以 10 在 1280×720 的窗口里只有 6.7 个实际像素、13 不到 9 个，而滑块与方框就是整个拖曳／点击目标。18×18 那个 2026-11-28 用真实滑鼠点过，点得中。
 - **卡片墙没有改成 6 栏 × 2 列的灰度墙**（T10）：卡片列表在左面板里（557 宽），不是整屏，照搬会挤成一团。
+- **数字框、下拉、勾选的样式只在读卡器会用到的那几个页面看过**；`Spin`／`Radio`／`Progress`／`Color` 四个只有 mod 页会用，本机装的 mod（Hello）只有勾选框，所以那四个**编得过、也套了样式，但没有在画面上看过**。
 - **素材格（T8）、右栏 18 区块工具面板（T9）、分组标题（T7）、动效（T11）、浮层与毛玻璃（T13／T14）都没做。**
 - 设计包的 `tools/verify_ui.py` 没有跑（专案不收 `.py`；而且它量的是设计稿，不是这里的实机画面）。
 
