@@ -463,7 +463,6 @@ pub(crate) fn sample_rgba_linear(image:&image::RgbaImage,u:f32,v:f32)->[f32;4] {
 }
 
 pub(crate) fn composite_over(under: &[u8], over: &[u8]) -> Option<Vec<u8>> {
-    use std::io::Cursor;
     let mut dst = crate::teximg::load_from_memory(under).ok()?.into_rgba8();
     let src = crate::teximg::load_from_memory(over).ok()?.into_rgba8();
     let (dw, dh) = dst.dimensions();

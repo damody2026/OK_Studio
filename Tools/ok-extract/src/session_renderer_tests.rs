@@ -363,8 +363,8 @@ fn native_eyeline_slot_inputs() {
         let main=entry.as_ref().map(|e|e.info("MainData")).filter(|s|!s.is_empty()&&s!="0").unwrap_or_else(||"p_cf_head_00".into());
         let (meshes,_)=parsed.meshes_for_maindata(&main);let stroke=crate::pick_named(&meshes,"cf_O_eyeline").unwrap();
         let actual_slot=parsed.renderer_material_slot(&stroke.renderer_ids,1).expect("native source slot1 required; fallback is not an oracle");
-        let mut shadow=crate::eyeline_shadow_mesh(&parsed,stroke);assert_eq!(shadow.mat.as_ref().unwrap().name,actual_slot.name);
-        let mut upper=stroke.clone();let lower=crate::pick_named(&meshes,"cf_O_eyeline_low").unwrap().clone();
+        let shadow=crate::eyeline_shadow_mesh(&parsed,stroke);assert_eq!(shadow.mat.as_ref().unwrap().name,actual_slot.name);
+        let upper=stroke.clone();let lower=crate::pick_named(&meshes,"cf_O_eyeline_low").unwrap().clone();
         let mut parts=Vec::new();
         for (slot,mut mesh) in [(0,upper),(1,shadow),(0,lower)] {
             crate::resolve_head_detail_texture(game,&vanilla,&mods,&card,&guids,0,&mut mesh,&[],&[]);

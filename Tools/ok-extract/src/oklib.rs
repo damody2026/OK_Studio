@@ -16,7 +16,7 @@
 //!   missing.txt                replay queries that were not recorded (coverage gaps)
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -2666,7 +2666,7 @@ fn open_outfits_reporting(lib: &Path, card: &[u8], what: &str, digest: bool) -> 
     let (first, last) = (only.unwrap_or(0), only.map_or(outfits, |o| o + 1));
     let total = ((last - first).max(1) * (1 + CLOTHES_STATE_VARIANTS.len() as i32)) as f32;
     let mut opened = 0.0f32;
-    let mut tick = |opened: f32| println!("OKPROGRESS {:.4}", opened / total);
+    let tick = |opened: f32| println!("OKPROGRESS {:.4}", opened / total);
     for outfit in first..last {
         let t = std::time::Instant::now();
         // Outfit 0 fully worn is the card's digest open; the others are opened only for what they read.

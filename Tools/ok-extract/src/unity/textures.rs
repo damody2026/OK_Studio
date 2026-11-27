@@ -246,7 +246,6 @@ pub(crate) fn png_from_payload_uncached(mut tex: unity_asset_decode::texture::Te
     shrink_base_for_measurement(&mut tex);
     let _work = crate::unity::note_work_timed("payload", || format!("{} {:?} {}x{}",
         if tex.name.is_empty() { object_name.as_deref().unwrap_or("tex") } else { &tex.name }, tex.format, tex.width, tex.height));
-    use std::io::Cursor;
     use unity_asset_decode::texture::{TextureFormat,TextureProcessor};
     let proc=TextureProcessor::new(version());
     if tex.image_data.is_empty() {
@@ -1022,7 +1021,6 @@ pub(crate) fn mesh_stream_bytes<B: StreamBytes>(
 }
 
 pub fn unpack_illusion_albedo(png: &[u8]) -> Option<Vec<u8>> {
-    use std::io::Cursor;
     let img = crate::teximg::load_from_memory(png).ok()?.into_rgba8();
     let mut rsum = 0u64;
     let mut gsum = 0u64;
@@ -1081,7 +1079,6 @@ pub fn unpack_illusion_albedo(png: &[u8]) -> Option<Vec<u8>> {
 }
 
 pub fn solid_png(color: [f32; 4], w: u32, h: u32) -> Option<Vec<u8>> {
-    use std::io::Cursor;
     let px = image::Rgba([
         (color[0].clamp(0.0, 1.0) * 255.0) as u8,
         (color[1].clamp(0.0, 1.0) * 255.0) as u8,

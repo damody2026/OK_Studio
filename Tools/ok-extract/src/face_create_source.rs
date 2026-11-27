@@ -1,6 +1,6 @@
 //! Catalog/material inputs for the native face create shader. Source kind,
 //! not mouth pixels or the character name, determines texture row conversion.
-use crate::{card::CardInfo, list::{ChaListCatalog, ListEntry}, face_create::{self, Inputs, Texture},
+use crate::{card::CardInfo, list::{ChaListCatalog, ListEntry}, face_create::{Inputs, Texture},
             unity::{MeshMaterial, TextureSampling}};
 use std::{collections::HashMap, path::{Path, PathBuf}};
 

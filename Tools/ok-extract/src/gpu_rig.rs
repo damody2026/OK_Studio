@@ -10,7 +10,6 @@ pub(crate) mod walk;
 #[cfg(test)]
 mod tests {
     use crate::pose::Mat4;
-    use std::path::Path;
 
     fn mul(a: &Mat4, b: &Mat4) -> Mat4 { crate::pose::mat_mul_pub(a, b) }
 

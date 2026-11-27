@@ -1465,7 +1465,7 @@ pub(crate) fn body_proxy_capsules(skel: &Skeleton) -> Vec<crate::px::OkPxCapsule
     for (id, tf) in &skel.tfs { by_name.entry(tf.name.as_str()).or_insert(*id); }
     let mut pos = |name: &str| by_name.get(name).map(|id| pos_of(&world_of(*id, &skel.tfs, &mut cache)));
     let mut out: Vec<crate::px::OkPxCapsule> = Vec::new();
-    let mut seg = |out: &mut Vec<crate::px::OkPxCapsule>, a: Option<[f32; 3]>, b: Option<[f32; 3]>, ratio: f32| {
+    let seg = |out: &mut Vec<crate::px::OkPxCapsule>, a: Option<[f32; 3]>, b: Option<[f32; 3]>, ratio: f32| {
         if let (Some(a), Some(b)) = (a, b) {
             let len = vlen(vsub(b, a));
             if len > 1e-4 { out.push(crate::px::OkPxCapsule { a, b, radius: len * ratio }); }

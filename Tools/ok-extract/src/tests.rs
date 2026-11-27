@@ -935,7 +935,7 @@ fn face_skin_max_edge_stays_tight() {
     let bytes = crate::gamefs::read(&head_path).unwrap();
     let parsed = crate::unity::parse_bundle_cached(bytes);
     let (meshes, mut skel) = parsed.meshes_for_maindata("p_cf_head_00");
-    let mut face = meshes
+    let face = meshes
         .iter()
         .find(|m| m.name.eq_ignore_ascii_case("cf_O_face"))
         .cloned()
@@ -5711,7 +5711,7 @@ fn profile_shape_morph_speed() {
         t.elapsed().as_secs_f64() * 1000.0 / n as f64
     );
 
-    let mut mesh = body_meshes
+    let mesh = body_meshes
         .iter()
         .filter(|m| m.name.eq_ignore_ascii_case("o_body_a") && !m.weights.is_empty())
         .max_by_key(|m| m.positions.len())

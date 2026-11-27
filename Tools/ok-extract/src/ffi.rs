@@ -2950,7 +2950,6 @@ mod tests {
     #[test]
     #[ignore = "installed KKS fixture; run alone"]
     fn compact_animation_snapshot_preserves_native_palettes_and_apng() {
-        use std::path::Path;
         let root = &crate::test_support::game_path("");
         let card = root.join("UserData/chara/female/[Card] March_7th_keiyuu.png");
         let source = crate::session::open(root, Some(&card), 0).unwrap();

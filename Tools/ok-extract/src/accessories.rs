@@ -2,7 +2,6 @@
 use super::*;
 
 pub(crate) fn simple_iris_png() -> Option<Vec<u8>> {
-    use std::io::Cursor;
     let w = 64u32;
     let mut img = image::RgbaImage::new(w, w);
     let cx = (w as f32 - 1.0) * 0.5;

@@ -1,11 +1,9 @@
 #[allow(unused_imports)] use crate::gamefs::GamePath as _;
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
+use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use zip::ZipArchive;
 #[path="mods_migration_cache.rs"]
 mod migration_cache;
 

@@ -151,8 +151,8 @@ use crate::card::{parse_card_outfit, CardInfo};
 pub use crate::card::{parse_card, parse_card_outfit as parse_card_for_outfit};
 use crate::list::{catalog_from_zipmod, load_characustom_dir, ChaListCatalog, ListEntry};
 use crate::unity::{
-    attach_with_hint, is_mesh_category, load_base_bundle, meshes_for_maindata,
-    meshes_skel_from_memory, named_png_from_bundle, pick_largest, pick_maindata, pick_named,
+    is_mesh_category, load_base_bundle, meshes_for_maindata,
+    named_png_from_bundle, pick_largest, pick_named,
     pick_named_png, role_for_category, ExtractedMesh,
 };
 

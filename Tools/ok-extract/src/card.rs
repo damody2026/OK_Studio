@@ -1,6 +1,5 @@
 #[allow(unused_imports)] use crate::gamefs::GamePath as _;
 use rmpv::Value;
-use std::fs;
 use std::io::Cursor;
 use std::path::Path;
 
@@ -2879,7 +2878,6 @@ mod tests {
     #[test]
     #[ignore]
     fn diag_kk384283_material_editor() {
-        use std::io::Seek;
         let path = crate::test_support::game_path(r"\UserData\chara\female\KK_384283.png");
         if !path.ok_exists() {
             return;

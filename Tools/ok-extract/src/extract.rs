@@ -2715,7 +2715,7 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
         }
     }
     let t_body = Instant::now();
-    let (mut body_meshes, mut body_skel, mut body_texs) = load_base_bundle(&body_bundle);
+    let (mut body_meshes, mut body_skel, body_texs) = load_base_bundle(&body_bundle);
     profile_tick("load_base_bundle body", t_body);
     check_preempted()?; // a background warm gives way to the card the user opens
     // StudioEditor builds the head from the armature prefab `p_cf_head_bone`
@@ -2941,7 +2941,7 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
     eprintln!("ok-extract: head eye look materials {:?}",head_eye_materials.iter().map(|(k,v)|(k.as_str(),v[0],v[9])).collect::<Vec<_>>());
     // Emitted material passes may have a different display name but retain
     // the source renderer's entire FBS controller identity.
-    let mut head_fbs_sources = std::collections::HashMap::<String, String>::new();
+    let head_fbs_sources = std::collections::HashMap::<String, String>::new();
     eprintln!("ok-extract: head FaceBlendShape mouth targets={} eyes={} eyebrow={}",
         head_mouth_patterns.len(),head_eye_patterns.len(),head_eyebrow_patterns.len());
     // ChaControl.cs:8115 + 8497: aaWeightsHead.CreateBoneList(objHeadBone =
@@ -3008,7 +3008,7 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
             crate::pose::apply_low_poly_body_references(sk);
         }
     }
-    let mut body_rest = body_skel.clone();
+    let body_rest = body_skel.clone();
     // Parse local PPtrs against the original prefab IDs. Merging the tree
     // into the SMR rig assigns synthetic IDs; runtime rebinds by these names.
     let body_dynamics = parsed_body.skeleton_for_prefab_name("p_cf_body_bone")
@@ -3016,7 +3016,7 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
     let body_colliders = parsed_body.skeleton_for_prefab_name("p_cf_body_bone")
         .map(|s| parsed_body.body_colliders_for_skeleton(&s)).unwrap_or_default();
     profile_tick("base: body dynamics+colliders", t_base_seg);
-    let mut clothes_dynamics = crate::dbone::DBoneSet::default();
+    let clothes_dynamics = crate::dbone::DBoneSet::default();
     eprintln!("ok-extract: body Ver02 components={}", body_dynamics.len());
     let head_rest = head_skel.clone();
     Ok(BaseStage { body_bundle, skin_material_bundle, vanilla_head_bundle, body_meshes, body_skel, body_texs,

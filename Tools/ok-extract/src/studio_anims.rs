@@ -335,7 +335,7 @@ pub fn catalog_with_mods(game: &Path, mod_motions: &std::collections::BTreeSet<(
             if !sheets.is_empty() { sheet_sets.push((true, sheets)); }
         }
     }
-    let mut source_of = |modded: bool, path: &str| if modded { mod_bundle(game, &shipped, path) } else { bundle(path) };
+    let source_of = |modded: bool, path: &str| if modded { mod_bundle(game, &shipped, path) } else { bundle(path) };
     for (modded, sheets) in sheet_sets {
         for (name, rows) in sheets {
             let kind = name.split('_').next().unwrap_or_default().to_owned();

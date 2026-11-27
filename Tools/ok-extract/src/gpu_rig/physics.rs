@@ -179,7 +179,7 @@ impl Physics {
             // Ids of this set's skeleton the chains use, then their ancestors up to a body bone (clothes) or the top.
             let is_rig = |id: i64| set == SetRef::Clothes && rig_index.contains_key(&id);
             let mut needed: Vec<i64> = Vec::new();
-            let mut want = |id: i64, needed: &mut Vec<i64>| if !needed.contains(&id) { needed.push(id); };
+            let want = |id: i64, needed: &mut Vec<i64>| if !needed.contains(&id) { needed.push(id); };
             for c in &chains {
                 want(c.root, &mut needed); want(c.component, &mut needed);
                 for p in &c.particles { if let Some(id) = p.id { want(id, &mut needed); } }
@@ -310,7 +310,7 @@ impl Physics {
     /// every node above it (a world is built from the parent's).
     pub fn chain_reads(&self, c: &PhysChain) -> Vec<usize> {
         let mut out = Vec::new();
-        let mut up = |n: usize, out: &mut Vec<usize>| { let mut k = n; loop { out.push(k); match self.nodes[k].parent { Parent::Node(p) if out.len() < 8192 => k = p, _ => break } } };
+        let up = |n: usize, out: &mut Vec<usize>| { let mut k = n; loop { out.push(k); match self.nodes[k].parent { Parent::Node(p) if out.len() < 8192 => k = p, _ => break } } };
         up(c.root, &mut out); up(c.component, &mut out);
         for p in &c.particles { if let Some(n) = p.node { up(n, &mut out); } }
         for col in &c.colliders { if let Ref::Node(n) = col.at { up(n, &mut out); } }

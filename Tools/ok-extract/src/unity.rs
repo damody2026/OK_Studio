@@ -5957,7 +5957,6 @@ mod shader_dxbc_probe {
     #[test]
     #[ignore = "installed game: dump a map shader's DXBC programs"]
     fn dump_shader_dxbc() {
-        use unity_asset_binary::object::UnityObject;
         let path = std::env::var("OK_SF_BUNDLE").unwrap_or_else(|_| crate::test_support::game_path("/abdata/studio/map/livestage_s.unity3d").to_string_lossy().into_owned());
         let wanted: Vec<String> = std::env::var("OK_SF_SHADERS").unwrap_or_else(|_| "Shader Forge/volumeLight,Shader Forge/electricLight".into()).split(',').map(str::to_owned).collect();
         let out = std::path::PathBuf::from(std::env::var("OK_SF_OUT").expect("OK_SF_OUT"));

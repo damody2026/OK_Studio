@@ -787,7 +787,7 @@ fn fallback_listing(key: &str) -> Option<Vec<(String, bool)>> {
     // Archives the library already records elsewhere under mods/ are not listed twice. Only the mods root lists
     // fallback archives: building this set for every listed directory cost ~1.3 s per walk of the mods tree.
     let recorded: Option<Arc<std::collections::HashSet<String>>> = if key != "mods" { None } else { state().map(|st| held_zip_names(&st)) };
-    let mut add_zip = |name: String, add: &mut dyn FnMut(String, bool)| {
+    let add_zip = |name: String, add: &mut dyn FnMut(String, bool)| {
         let lower = name.to_ascii_lowercase();
         let already_held = recorded.as_ref().is_some_and(|set| set.contains(&lower));
         if (lower.ends_with(".zipmod") || lower.ends_with(".zip")) && !already_held { add(name, false); }

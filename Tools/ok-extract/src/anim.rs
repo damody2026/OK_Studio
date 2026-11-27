@@ -2408,7 +2408,7 @@ fn motion_plan(game_root:&Path,want:&str,parameters:&HashMap<String,f32>) -> Opt
     let (source,label)=want.split_once('|')?;
     let source=source.strip_prefix(controller::SOURCE_PREFIX)?;
     let resolved=source_path(game_root,source)?;
-    let mut entry=controller::entries(&resolved).iter().find(|e|e.label==label)?.clone();
+    let entry=controller::entries(&resolved).iter().find(|e|e.label==label)?.clone();
     motion_plan_entry(game_root,source,entry,parameters)
 }
 
@@ -3117,7 +3117,6 @@ fn apply_binding_values_legacy(game_root:&Path,skel:&mut Skeleton,state:&str,bin
 mod tests {
     use super::*;
     use crate::unity::meshes_and_skeleton_from_path;
-    use std::path::PathBuf;
 
     #[test]
     fn resident_layer_masks_match_traversal_and_invalidate_topology() {

@@ -5,7 +5,6 @@ use std::path::Path;
 
 use rmpv::Value;
 use unity_asset_binary::asset::parse_serialized_file;
-use unity_asset_binary::bundle::load_bundle;
 use unity_asset_decode::object::UnityObject;
 use unity_asset_core::UnityValue;
 
