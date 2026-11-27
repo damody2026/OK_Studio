@@ -99,6 +99,18 @@ Studio 本來就有載入框（`SOKStudioLoadOverlay`）：開場景的每一步
 
 實拍：`Saved/ClothesBusyCheck/busy_street_one_on_one_20261127.png`（中央「正在載入高模一對一互動；返回後繼續原街區。」）。
 
+## 取消與失敗都收得乾淨（2026-11-27 查過一遍）
+
+每一條新加的條子都有人收，沒有一條會一直轉下去：
+
+| 條子 | 怎麼收 | 查法 |
+|---|---|---|
+| 整理服裝卡清單、整理人物卡清單（讀卡器） | `OKBusy::FScope` 用 `MakeShared` 綁在兩個 lambda 上，最後一個 lambda 死掉就 `End`：視窗沒了（`!IsValid(Self)`）、結果過期（generation 不符）都一樣會收 | 看程式：兩條路的提前 return 都在 lambda 內，scope 跟著消滅 |
+| 卡片牆「正在整理人物卡清單…」那行字 | `bCardScanInFlight` 改成在每次 `ScanAndShow` 開頭先設 false：**換到不用背景掃描的來源（遊戲目錄）時，舊的掃描不會把那行字永遠留在畫面上**（2026-11-27 補的，原本的寫法會留） | 程式；那行字只在牆是空的時候出現 |
+| 套用服裝卡／匯出服裝卡／轉換服裝卡 | `OKBusy::FScope` 的 `ON_SCOPE_EXIT`；失敗時條子收掉、畫面上寫原因 | 2026-11-26 實跑過：一次缺 mod 的套用失敗後 `busy=-`，缺的 mod 列在畫面上 |
+| OK Studio 的載入框（開場景、儲存場景） | `BeginStage` 後緊跟 `ON_SCOPE_EXIT{EndStage();}`，中間每個 `return false`（沒在跑、拍圖失敗、寫檔失敗）都走得到 | 程式；`Depth` 回到 0 框就收起來 |
+| 街區進 1 對 1 的載入字 | 就緒、失敗、`IsFinished()`、模式不見了都在 `TickPrivate` 收掉，`FinishPrivate`（離開鍵、Esc、控制通道）再收一次 | **2026-11-27 實跑過**：`/private {"girl":2}` 之後馬上 `/private {"off":true}`，畫面回到街區、面板寫「已退出高模一對一互動」，中央的載入字不見了，沒有留下轉圈 |
+
 ## 剩下的限制
 
 **在遊戲執行緒上跑完的工作畫不出動態條子**：UI 這段時間根本不重繪。`FinishLoad3D` 的顯示建立（實測約 0.3 s，開卡那一段才是大頭）與掃完卡片牆後的 `SelectIndex(0)` 仍在遊戲執行緒上。要讓它們也有會動的條子，得先把工作搬開，不是加一行 `Begin`。

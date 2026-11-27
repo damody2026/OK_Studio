@@ -827,7 +827,8 @@ bool AOKStreetSocialScene::TickPrivate(double Now){
  // Her high model is up (or the scene gave up): the loading words go away, the H panel takes over.
  if(S.PrivateLoading.IsValid()&&(!S.PrivateMode.IsValid()||S.PrivateMode->IsReady()||S.PrivateMode->IsFinished()||!S.PrivateMode->Error.IsEmpty())){
   if(GEngine&&GEngine->GameViewport)GEngine->GameViewport->RemoveViewportWidgetContent(S.PrivateLoading.ToSharedRef());S.PrivateLoading.Reset();
-  UE_LOG(LogTemp,Display,TEXT("Street private: her high model ready after %.1f s"),FPlatformTime::Seconds()-S.HighPrivateAt);}
+  const bool Up=S.PrivateMode.IsValid()&&S.PrivateMode->IsReady();
+  UE_LOG(LogTemp,Display,TEXT("Street private: loading words taken away after %.1f s (%s)"),FPlatformTime::Seconds()-S.HighPrivateAt,Up?TEXT("her high model is up"):TEXT("it gave up or was left"));}
  if(S.PrivateMode.IsValid()){
   // Talk while it happens: his line from the H panel goes to her as free talk (she is the partner while the scene is
   // open, FreeTalkPartner), with what she is in the middle of; her answer is shown on the panel.

@@ -2499,6 +2499,9 @@ void UOKReaderScreen::FillCardGrid()
 		if(bClothesGrid&&bClothesListInFlight&&All==0)Say=TEXT("正在整理服裝卡清單…（資料夾裡每張 PNG 都要看一下是不是服裝卡）");
 		else if(bClothesGrid&&All==0)Say=TEXT("還沒有服裝卡：在「編輯」載入角色後按「匯出服裝卡」，或按「開啟資料夾」把 .okclothes 或遊戲原版的服裝卡（*.png）放進去。點縮圖會套到目前選的角色身上。");
 		else if(bClothesGrid)Say=Filter.IsEmpty()?FString::Printf(TEXT("服裝卡 %d 張，點縮圖套到目前選的角色身上。"),All):FString::Printf(TEXT("服裝卡 %d 張，符合 %d 張。"),All,Paths.Num());
+		// The wall is read on a worker thread (UOKCharacterController::ScanAndShow): while it reads, an empty wall says so
+		// rather than "人物卡 0 張", which reads as "there are none here". The bar over the view has the share read.
+		else if(G&&G->bCardScanInFlight&&All==0)Say=TEXT("正在整理人物卡清單…（資料夾裡每張 PNG 都要開起來看是不是人物卡）");
 		else Say=Filter.IsEmpty()?FString::Printf(TEXT("人物卡 %d 張。點一下只選取（不動畫面上的角色），按「載入3D」或在卡片上按右鍵才載入。"),All)
 			:FString::Printf(TEXT("人物卡 %d 張，符合 %d 張。點一下只選取，右鍵直接載入。"),All,Paths.Num());
 		if(Paths.Num()>MaxTiles)Say+=FString::Printf(TEXT("只列前 %d 張，請用搜尋縮小範圍。"),MaxTiles);

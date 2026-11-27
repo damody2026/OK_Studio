@@ -1211,7 +1211,10 @@ void UOKCharacterController::ScanAndShow()
 	if(PreviewImage)PreviewImage->SetBrush(FSlateBrush());
 	// Both sexes and shipped defaults use the same card import path.
 	// Preserve each full path: equal filenames can identify different cards.
+	// A read still on its way is superseded here: its result is dropped (the generation), and the state it set goes with
+	// it, or a folder that needs no read (the game's own) would keep saying it is reading for ever.
 	const int32 Generation=++CardScanGeneration;
+	bCardScanInFlight=false;
 	if (bIndependentCards)
 	{
 		// Probe PNG chunk headers without decompressing every embedded model.
