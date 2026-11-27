@@ -8205,3 +8205,9 @@ Unreal 兩個目標都重編連結成功。
 - 教訓：說「本機沒有某個檔」之前要全盤找檔名，不能只找幾個常用的遊戲資料夾；這台機器上有好幾份遊戲與 mod 包（`D:\KoikatuSunshine*`、`D:\ModpackStage`）。
 - 流程規則（2026-11-27 起）：判一個 zipmod「本機沒有」一律全盤比對檔名，不靠抽查資料夾。`mods_index.db`（基礎庫旁）只記建庫那一份遊戲的 mods，不是全盤索引，不能拿它證明「別處也沒有」。中文檔名要用 Unicode 的搜尋（PowerShell `Get-ChildItem`），`cmd dir` 的輸出會變亂碼、比對不到。
 - 工具擋住：`Tools/ok_cards.lua verify` 以前只看嚴格開卡，帶 `okAb` 的卡照樣「ok」（14 張光頭卡修前都過）。現在這種卡判 ABSENT 失敗並列出缺哪些 zipmod（`Tools/ok_card_absent.lua`；`--allow-absent 1` 才放行），`ok_cards.lua selftest` 鎖住判定。
+
+### 待辦（2026-11-28 補上的證據，接手的人從這裡開始）
+- 又中了第四條：`sqlcache::inventory::tests::capacity_partial_change_during_load_missing_and_poison_fall_back`（`panicked at src\sqlcache\inventory.rs:84:115: assertion failed: partial.lock().unwrap().entries.is_empty()`，log `F:\OpenKoikatsu\Saved\Logs\WatchFlake\run18.log`）。連跑 24 次 `cargo test --release --lib sqlcache` 中 1 次。
+- **這條最有指向性**：它故意在 `load` 進行中寫 `new.zipmod`，然後斷言快取不該存下這份（樹在讀的時候變了）。它失敗就表示 `Watch` 有時看不到「建立 watch 之後、讀完之前」那段做的變更 —— 正是漏一拍的窗口，而且就在 `cached()` 這條真實路徑上。0.05 秒一輪、不碰 7000 個 archive，從這條下手最省事。
+- 不需要並行或負載：單跑、閒置機器上 5 次中 1 次、24 次中 1 次；並行的完整全跑也中過（`Saved/Logs/test-scan2.log`），機器忙時更容易中，但不是必要條件。
+- `OK_WATCH_TRACE` 在這幾條身上印不出東西，因為 `Watch::trace` 只從 `watched_tree_zips`（`mods.rs:480`）進來，那條要真實 mods 樹。**但別因此推論「不在 watch 路徑上」**：`sqlcache/inventory.rs:31` 用的 `Watch::for_directory` 和真實路徑的 `Watch::new` 都只是 `platform::Watch::for_directories` 的包裝（`catalog_watch.rs:238-239`），走的是同一套 `ReadDirectoryChangesW` 看守碼，只有 trace 那一支沒進去。
