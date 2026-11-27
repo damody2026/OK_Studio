@@ -48,6 +48,10 @@ pub(super) fn get(root:&Path)->Arc<Snapshot>{
 mod tests {
     use super::*;
     use std::{cell::Cell,fs,time::{SystemTime,UNIX_EPOCH}};
+    // Every change below is followed by a read that must see it. The watch reports a change a couple of
+    // milliseconds after it completes, not instantly (catalog_watch::Tree), so the read has to wait for
+    // delivery or it is a 1-in-100 failure -- which is what it was until 2026-11-28.
+    use crate::appearance::catalog_watch::settle;
     fn fixture()->PathBuf{
         let root=std::env::temp_dir().join(format!("ok-inventory-shared-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
         fs::create_dir_all(&root).unwrap();root
@@ -57,10 +61,10 @@ mod tests {
         let root=fixture();let a=root.join("a.zipmod");fs::write(&a,b"first").unwrap();
         let first=get(&root);let other=root.clone();
         let worker=std::thread::spawn(move||get(&other)).join().unwrap();assert!(Arc::ptr_eq(&first,&worker));
-        fs::write(&a,b"second-longer").unwrap();let edited=get(&root);assert_ne!(first.sig,edited.sig);assert_eq!(first.stamps[0].1,5);
-        let nested=root.join("nested");fs::create_dir(&nested).unwrap();fs::write(nested.join("b.ZIPMOD"),b"b").unwrap();assert_eq!(get(&root).stamps.len(),2);
-        fs::rename(&a,root.join("c.zipmod")).unwrap();let renamed=get(&root);assert_ne!(edited.sig,renamed.sig);
-        fs::remove_file(root.join("c.zipmod")).unwrap();let removed=get(&root);assert_eq!(removed.stamps.len(),1);
+        settle(&root,||{fs::write(&a,b"second-longer").unwrap();});let edited=get(&root);assert_ne!(first.sig,edited.sig);assert_eq!(first.stamps[0].1,5);
+        let nested=root.join("nested");settle(&root,||{fs::create_dir(&nested).unwrap();fs::write(nested.join("b.ZIPMOD"),b"b").unwrap();});assert_eq!(get(&root).stamps.len(),2);
+        settle(&root,||{fs::rename(&a,root.join("c.zipmod")).unwrap();});let renamed=get(&root);assert_ne!(edited.sig,renamed.sig);
+        settle(&root,||{fs::remove_file(root.join("c.zipmod")).unwrap();});let removed=get(&root);assert_eq!(removed.stamps.len(),1);
         assert_eq!(removed.sig,sig_of(&super::super::stamp_zips(&root)));
         assert_eq!(first.stamps.len(),1);assert_eq!(first.stamps[0].0,a);
     }
@@ -81,7 +85,7 @@ mod tests {
         assert!(!cache.lock().unwrap().entries.iter().any(|e|e.key.canonical==roots[0].canonicalize().unwrap()));
         let partial=Mutex::new(Cache::default());let calls=Cell::new(0);
         for _ in 0..2{cached(&partial,&roots[0],|p|{calls.set(calls.get()+1);(load(p).0,false)});}assert_eq!(calls.get(),2);assert!(partial.lock().unwrap().entries.is_empty());
-        cached(&partial,&roots[0],|p|{let result=load(p);fs::write(p.join("new.zipmod"),b"new").unwrap();result});assert!(partial.lock().unwrap().entries.is_empty());
+        cached(&partial,&roots[0],|p|{let result=load(p);settle(p,||{fs::write(p.join("new.zipmod"),b"new").unwrap();});result});assert!(partial.lock().unwrap().entries.is_empty());
         assert_eq!(cached(&partial,&roots[0],load).stamps.len(),1);
         let missing=roots[0].join("missing");assert!(cached(&partial,&missing,load).stamps.is_empty());fs::create_dir(&missing).unwrap();fs::write(missing.join("a.zipmod"),b"a").unwrap();assert_eq!(cached(&partial,&missing,load).stamps.len(),1);
         let poisoned=Arc::new(Mutex::new(Cache::default()));let other=poisoned.clone();assert!(std::thread::spawn(move||{let _lock=other.lock().unwrap();panic!("injected inventory cache failure");}).join().is_err());

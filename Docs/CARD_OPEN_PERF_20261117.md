@@ -2032,7 +2032,7 @@ thread-local：`ACTIVE_CLOTHES_STATES`、`REQUESTED_CLOTHES_STATES`（`unity/clo
 - 三个上衣子部件（`subclothes`）是同形状的循环，但它在 PROFILE 的前 22 名里都排不进去，没有动。
 - `push_batch.flush`（`deferred meshes` 995.8 ms／六张卡）**已经是 rayon 并行的结果**，不是候选。
 
-## 二十、watch 偶发红：三个排除掉的假设、一个作废的实验，以及「单元套件到不了那条路」（2026-11-28，E 树）
+## 二十、watch 偶发红：查完并修掉了，是**投递延迟**，不是漏掉变更（2026-11-28，E 树）
 
 F 在开卡热路径上看到一条**偶发红**，判断是 watch 失效的条件，建议带 `OK_WATCH_TRACE` 单独查一轮。这一节是查到
 一半的状态：**还没重现，也还没修**。F 的输出（测试名、失败文字原样、是不是完整并行、有没有 trace log）还没到，
@@ -2053,14 +2053,18 @@ F 在开卡热路径上看到一条**偶发红**，判断是 watch 失效的条�
 - 教训：「某个 trace 没输出」只能证明那一支没被进去，**不能用来证明整个机制没被进去**——尤其当入口是薄包装时。
   我上一轮就是拿这个去排除掉了正确的方向。
 
-### 一之二、重现得出来，而且不需要并行或负载
+### 一之二、【部分更正，见一之九】重现得出来，而且不需要并行或负载
+
+「单跑也重现得出来」是对的，但「不需要并行」说得太满：完整并行全跑的出现率是单跑的约 **33 倍**，而有一条（第十条）**只在并行全跑里现形**。见一之九、一之十。
 
 F：单跑、闲置机器就中——`cargo test --release --lib sqlcache`（15 条、0.05 秒）连跑 5 次中 1 次，再连跑 24 次又中 1 次；
 机器忙时更容易中但**不是必要条件**。我 2026-11-28 在 E 树两轮完整套件也各中一条（见下）。
 所以上一节「序列、闲置机器下不重现」那三条排除**作废**：我试的是 `catalog_watch` 自己那条测试与
 `strip_all_inventory_cache_invalidates_on_changes_and_root`，**挑错了测试**，不是条件不对。
 
-### 一之三、这个 bug 有两个方向，其中一个是正确性问题
+### 一之三、【已作废，见一之五／一之六】这个 bug 有两个方向，其中一个是正确性问题
+
+**下面这张表的右半是错的**：量过之后确定「漏掉真的变更」不存在——变更只会**迟到**，不会丢掉，而迟到的那一份在被端出去之前就会被下一次检查作废。原文保留，因为它是我连续两轮推错的同一个错。
 
 目前已知中过的测试（F 四条＋E 两条），分成两类，**代价完全不同**：
 
@@ -2071,7 +2075,9 @@ F：单跑、闲置机器就中——`cargo test --release --lib sqlcache`（15 
 
 **所以这不只是一条偶发红。** 漏一拍那一半在读卡器上的表现会是「装了 mod／改了档，开卡还是旧的」，而且不会报错。
 
-### 一之四、漏一拍的机制（读码推出来的，还没用 trace 证实）
+### 一之四、【已作废，见一之五】漏一拍的机制（读码推出来的，还没用 trace 证实）
+
+**这一节的机制是错的，连带「两个重叠读轮替」那个修法也是错的。** re-arm 空档不会漏掉变更：`ReadDirectoryChangesW` 的核心缓冲区**在两次 read 之间继续累积**（满了才是 `ERROR_NOTIFY_ENUM_DIR` 1022，而程式码本来就在处理这个错误码，那本身就是「会累积」的旁证），所以「下一个 read 还没在飞」期间发生的变更照样会在下一次 read 收到。500 次量测里 `lost=0` 是直接证据：轮替双缓冲一微秒都动不了真正的原因。
 
 [`watch_loop`](../Tools/ok-extract/src/appearance/catalog_watch.rs) 的回圈顺序是
 `ResetEvent` → `ReadDirectoryChangesW` → 等 event → `GetOverlappedResult` → `changes.fetch_add` → 回圈顶端再 `ResetEvent`。
@@ -2113,8 +2119,174 @@ F：单跑、闲置机器就中——`cargo test --release --lib sqlcache`（15 
    程式码注解把由此而来的「同一个变化被回答两次」当成良性（「costs one walk and never a stale answer」）——
    对正确性而言是对的，但那正是会让**时间性**断言在负载下变脆的窗口。
 
-### 五、下一步
+### 五、【已完成】下一步
+
+**这一节已经停止有效：整个问题在 2026-11-28 查完并修掉了，见一之五到一之十一。**当时的计划（用 trace 证实预算到期那条）没有用上：直接量投递延迟就定案了。
 
 等 F 的输出。**不要在目标还不确定的情况下再造第四个实验**；拿到「单元套件还是真实 game root」这个答案之后，
 若指向 watch 路径就从上面第四节那两条推论开始（先用 trace 证实预算到期那条），若指向别的机制，上面三条排除
 至少把单元套件这一半划掉了。
+
+### 一之五、量出来的原因：变更是**迟到**，不是丢掉（2026-11-28，直接证据）
+
+不再推论。写一支探针：建 watch → 写一个档 → 立刻 `changed()`；问不到就每 200 µs 再问，直到看到或 2 秒超时。500 次：
+
+```
+immediate=495  late=5  lost=0  worst=2.1419ms
+```
+
+**一个已经完成的变更，99% 的情况下下一条指令就看得到，约 1% 会迟到最多 2.14 ms，但从来不会丢。**
+原因是 `fs::write`／`remove_file` **先返回，核心才记下这笔变更**——不是看守坏了，是看守不可能比核心的投递快。
+程式码里原本写着相反的话（「The kernel sets `event` the moment it records a change -- as synchronously as
+`FindFirstChangeNotification` did, so an archive installed a moment before an open is still seen」），
+**那句话是假的**，而它就是让我和 F 都把这件事读成正确性 bug 的起点。已经改掉。
+
+### 一之六、所以读卡器没有正确性问题（这点我上一轮写错了）
+
+发布一份「建立 watch 之后、读完之前」就过期的快取，**不会把旧值端给使用者**，因为那笔快取只能透过 `changed()`
+被取用：变更一投递到（最多 2.14 ms 后），`changed()` 就回报 true，那一份就被作废、重走一次。也就是说旧值
+**连一次都不会被端出去**。真正会踩到的只剩一种情况：变更完成后 **2 ms 以内**就去检查——人装完 mod 再去开卡至少
+隔上百毫秒，所以「装了 mod、开卡还是旧的」**不会从这里发生**。
+
+量到过的八个断言（四条测试），每一个都在要求「投递延迟＝0」：
+
+| 断言 | 它在等什么 |
+|---|---|
+| [`sqlcache/inventory.rs:60`](../Tools/ok-extract/src/sqlcache/inventory.rs)（`assert_ne!(first.sig,edited.sig)`） | 改写内容后立刻重读 |
+| `sqlcache/inventory.rs:63`（`assert_eq!(removed.stamps.len(),1)`） | 删档后立刻重读 |
+| `sqlcache/inventory.rs:84`（`entries.is_empty()`） | load 中途写档，发布闸门立刻看到 |
+| [`mods_migration_cache.rs:78`](../Tools/ok-extract/src/mods_migration_cache.rs)（`entries.is_empty()`） | 同上 |
+| [`mods.rs:221`](../Tools/ok-extract/src/mods.rs)（`updated.contains("replacement_longer")`） | 改写 zipmod 后立刻重读 |
+| `mods.rs:222`（`!...contains("another")`） | 删 zipmod 后立刻重读 |
+| `mods.rs:216`（`changed.contains("new")`） | 改写 zipmod 后立刻重读 |
+| [`sqlcache.rs:1119`](../Tools/ok-extract/src/sqlcache.rs)（`!Arc::ptr_eq(&original,&ensure_mods(..))`） | 改写 zip 后 `ensure_mods` 立刻要看到 |
+
+### 一之七、修法：让测试等投递，而不是假设它是零
+
+产品码只改注解（把那句假话换成量出来的契约）。真正的修在测试侧，加一个屏障
+[`catalog_watch::settle`](../Tools/ok-extract/src/appearance/catalog_watch.rs)：它在变更**之前**开一个 watch，
+跑完变更后**等到那个 watch 回报为止**，带 5 秒上限。重点是那个上限——它让屏障仍然是**在测 watch**，而不是一个
+`sleep`：投递真的坏掉时，它会以「a completed change under ... was never delivered」指名失败。另外把探针留成一条
+常设测试 `watch_delivery_is_late_but_never_lost`（100 轮，只断言「没有丢」，不断言延迟数字——那是核心的事）。
+
+**屏障的第一版是错的，而且只有「跑同样轮数」才抓得到。** 它用呼叫端传进来的路径开 watch，但 `tree_watcher`
+是拿**路径字串原样**当表的键，而 `sqlcache::inventory` 看的是 `canonicalize()` 之后那个拼法——于是屏障开的是
+**另一个 handle**（自己的 event、自己的计数），而「投递到这个 handle」推不出「投递到那个 handle」。那一版跑完
+800 轮还剩 **3 次**红，而且红在同样那两个断言上；改成先 `canonicalize()`、和被测的快取共用同一棵 `Tree`
+之后才干净。**一轮绿会把这一版放过去。**
+
+### 一之八、修前／修后：两种跑法、同样轮数
+
+同一支测试执行档，每次执行都断言「真的选到测试了」，输出先存档再 grep。
+
+| 跑法 | 轮数 | 投递族失败：修前 | 修后 | 修前中到的测试 |
+|---|---:|---:|---:|---|
+| 单跑 filter（`sqlcache`、`mods::migration` 各 400 轮） | 800 | **13** | **0** | `shared_snapshot_tracks_add_rewrite_rename_remove_and_old_lifetime` 5、`change_during_load_cannot_publish` 5、`strip_all_inventory_cache_invalidates_on_changes_and_root` 3 |
+| 完整并行全跑（`cargo test --release --lib`，不加 filter） | 12 | **6** | **0** | `strip_all_inventory_cache_invalidates_on_changes_and_root` 3、`shared_snapshot_tracks_add_rewrite_rename_remove_and_old_lifetime` 2、`bundle_path_cache_validates_file_and_parser_lifetime` 1、`capacity_partial_change_during_load_missing_and_poison_fall_back` 1 |
+
+完整并行全跑那一列要说清楚：修后 **投递族零次**，但那 12 轮里还会看到
+`unity::tests::bundle_path_cache_validates_file_and_parser_lifetime`（修前 1 次、修后 1 次）。
+**那是另一个毛病，不在这次的修范围内，见一之十之二。**
+
+（那一列「修前中到的测试」把七次失败全列了，其中 `bundle_path_cache_validates_file_and_parser_lifetime` 那 1 次不算在「投递族 6」里。）
+
+**修后那一栏有多强**：以修前单跑的每轮失败率 13/800 ≈ 1.625% 算，bug 还在却连 800 轮全绿的
+机率是 **2×10⁻⁶**。所以这一栏不是「这次没中」，而是「以修前的出现率解释不了」。
+
+另外 `catalog_watch` filter（含新那条常设测试）400 轮全绿；完整套件 **559 passed / 0 failed**
+（修前 558，多的那条就是新测试）。
+
+### 一之九、更正「排除判准」：跑法和轮数都错，而且跑法是主因
+
+F 指出 `strip_all_inventory_cache_invalidates_on_changes_and_root` 在完整并行全跑里会挂，而我先前用「25/25 绿」
+就把它排除掉了。**那个排除无效，而且我第一版的检讨还把原因说小了**。同一条测试、同一棵树，两种跑法的出现率：
+
+| 跑法 | 轮数 | 中到 | 每轮出现率 |
+|---|---:|---:|---:|
+| 单跑 `--lib mods::migration` | 400 | 3 | 0.75% |
+| 完整并行全跑 | 12 | 3 | **25%** |
+
+**差了大约 33 倍。** 所以跑法是主因：它在单跑下也会现形（不是「只在并行下才有」），
+但要等到 400 轮那个量级才看得到；换成完整并行全跑，12 轮就中三次。
+
+轮数那一半同样不成立：0.75% 下 25 轮全绿的机率是 `0.9925^25 ≈ 0.83`。
+**即使 bug 在，我那次「25/25 绿」本来就有八成机会发生。** 它什么都没排除。
+
+所以判准改成两条，缺一不可：
+
+1. **先找最灵敏的跑法**。这一族的最灵敏跑法是完整并行全跑（`cargo test --release --lib`，不加 filter）：
+   修前 12 轮中 6 轮有失败，而单跑 filter 要 800 次执行才累到 13 次。并行更灵敏有两个原因：
+   它把几百条测试和文件系统操作挤在一起（抬高投递延迟），而且有些干扰本身就**来自其他测试**（见一之十）。
+2. **再按那个跑法的出现率定轮数**。要以「N 轮全绿」排除一条偏发，N 要大到「bug 还在却全绿」的机率低到
+   可以接受（0.75% 的量级下 95% 信心要 N≈400；25% 的量级下 N≈11 就够）。
+   光说「我跑了 N 次都绿」而不说是哪种跑法、N 配不配得上出现率，得到的是另一种假绿。
+
+### 一之十、完整并行全跑又抓出第十条（同一个毛病，已修）
+
+把前面那三条修好、再跑完整并行全跑时，又冲出一条单跑 1200 次都没中过的：
+`sqlcache::override_lookup_tracks_zip_changes_and_owned_indexes`（`sqlcache.rs:1119`，1/12）。形状一模一样——
+改写 zip 之后 `ensure_mods` 要在下一次呼叫就回一份新的 `Arc`。已用同一个屏障修掉（四个变更点）。
+
+**这正好是一之九的例证**：它在单跑 1200 次里一次都没现形，换成完整并行全跑 12 轮就中了。
+如果我只用单跑那一种跑法收工，这一条会留到别人身上。
+
+### 一之十之二、还有一条是另一个毛病（测试隔离，本轮未修）
+
+完整并行全跑的修前 12 轮里另外中了一条：
+[`unity::tests::bundle_path_cache_validates_file_and_parser_lifetime`](../Tools/ok-extract/src/unity/tests.rs)
+（`unity/tests.rs:52`，1/12）。F 也列过它。**它和投递延迟无关**，两个假设都被量死了：
+
+- 「是 watch 投递」：`parse_bundle_path_cached` 根本**没有用 Watch**，它按 canonical path + 长度 + mtime 校验。
+- 「是 mtime 写完还会动」（NTFS 延迟刷时间戳）：探针量 500 次，`stable=500 moved=0`。**写完就不动了**。
+
+真正的原因是**测试之间共用了一个行程全域的快取世代**：`unity.rs:2784` 的 `BUNDLE_CACHE_GENERATION`
+是 `static AtomicU64`，`clear_bundle_cache()` 把它 +1，而每条线程下一次 `sync_bundle_cache()` 就清掉自己的
+thread-local 快取。而 `clear_bundle_cache()` 的呼叫者里有一个是**产品程式**：
+[`unity/references.rs:236`](../Tools/ok-extract/src/unity/references.rs) 的 `inventory_signature`。
+所以任何一条同时在跑、会算 mod inventory 签名的测试，都会在这条测试中途把它已经解析好的 bundle 清掉，
+于是它那四条 `Arc::ptr_eq`「同一份檔重用同一个 parser」的断言就假了。这也解释为什么它**只在完整并行全跑里现形**：
+干扰源是别的测试，单跑 filter 时那些测试根本没跑。
+
+**本轮没修它，是有意的**：修法要改写两条不是我写的测试的整个本文（在每一条重用断言前先查世代有没有动、
+动了就丢掉这次尝试重试），用字串手术改很容易**安静地让某条断言不再跑**，而且要再花一轮 12 回验收。
+下一个人接这条时：机制已经确定，不用再查；修法就是让这两条测试的身份断言只在世代没动的尝试里算数，
+**不要改产品程式**（那个全域世代在真实开卡路径上是对的）。
+
+
+### 一之十之三、同形状但从未中过的候选（机械扫描，没动它们）
+
+为了不打地鼠，把「改了文件系统，紧接着读一个被 watch 守的快取」这个形状扫了一遍
+（入口是 `stamp_zips`、`mod_inventory_signature`、`ensure_mods`、`override_*`、`strip_all_guids`，
+以及测试直接呼叫的 `cached`／`get`）。**下面这些是非 ignored、形状相同、但在本轮
+所有跑法里一次都没中过的**：
+
+| 测试 | 位置 |
+|---|---|
+| `shared_catalog_reuses_and_invalidates_same_size_writes_and_removal` | `catalog_cache.rs:47` |
+| `shared_catalog_does_not_publish_a_generation_changed_during_load` | `catalog_cache.rs:78` |
+| `shared_catalog_never_publishes_partial_reads` | `catalog_cache.rs:91` |
+| `narrow_view_lists_only_the_needed_archives` | `gamefs.rs:384` |
+| `aliases_keep_exact_original_signature_spelling` | `sqlcache/inventory.rs:71` |
+| `linked_external_sources_are_read_without_publishing_root_only_watch` | `sqlcache/inventory.rs:94` |
+| `linked_mod_sources_remain_fresh_without_publishing_root_only_cache` | `mods.rs:240` |
+| `duplicate_guid_prefers_highest_manifest_version` | `mods.rs:259` |
+| `poisoned_cache_preserves_direct_reads` | `mods_migration_cache.rs:82` |
+| `parallel_work_of_no_open_is_not_the_open_of_another` | `oklib.rs:1366` |
+
+**没有先挂屏障是有意的。** 这是候选名单，不是缺陷名单：里面有不少根本不依赖
+「看到变更」（写一次就读、或故意测「不该发布」），给它们加一个等不到的屏障只会探 5 秒再失败。
+下一个人在这几条里碰到偏发红时，先用一之六 那张表对形状，是就挂 `settle`，不是再查一遍机制。
+
+**这份扫描自己的盲区要记下来**：我第一版是按「下一个 `fn` 开头」切出函式本文的，
+结果被嵌在测试里的 `fn package` 切成两段，**恰好漏掉的就是第十条**。改成按 `#[test]` 切才齐。
+
+### 一之十一、这条界线：从这里开始，投递族再红就是新问题
+
+`sqlcache::inventory`、`mods::migration_cache`、`mods::migration_tests` 与 `catalog_watch` 这几族
+（**不**包括一之十那条 `unity` 的），在上面两种跑法、那些轮数下都不该再有一次失败。
+所以之后再看到它们里任何一条 `1 failed`：
+
+- **不要当成「这几条本来就偏发」重跑一次当过。** 那条偏发已经有原因、有修、有上面那两组数字当基准。
+- 先把测试名与断言行号抓下来（输出存档再 grep），再和一之六那六个断言对照。
+- 如果失败的是 `settle` 自己的「a completed change under ... was never delivered」，
+  那是**投递真的坏了**（watch 或核心侧），不是时序脆弱，跟这一节的结论汇报起来。

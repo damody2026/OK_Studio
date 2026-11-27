@@ -8193,3 +8193,37 @@ prefab 状态节点**，网格本身就不一样。
   （`if(!OKReaderUi::Active().IsLegacy())AdoptReaderScreen(...)`）；另加一條
   `every_ui_set_has_its_widgets_and_its_pages`，檢查每一套 UI 宣告的 `DUI/<Content>/` 與 `PagesFile` 真的在。
   `Tools\lua\lua.exe Tools\tests\test_reader_pages.lua`：17 passed / 0 failed。
+
+
+## 2026-11-28（e-cardload）同一條偶發紅，我憑讀碼推了兩輪機制，兩輪都錯；一支探針就定案
+
+- **錯在哪（機制）**：`sqlcache::inventory`／`mods::migration_cache` 那條偶發紅，我**沒有先量就把機制寫進文件**。
+  第一輪推成「單元套件到不了那條 watch 路徑」（F 更正：`Watch::new` 與 `Watch::for_directory` 都只是
+  `platform::Watch::for_directories` 的薄包裝）。第二輪改推成「`watch_loop` 的 re-arm 空檔會漏掉變更，
+  所以漏一拍是**正確性**問題」，還在 `Docs/CARD_OPEN_PERF_20261117.md` §20 寫下修法「兩個重疊讀輪替」。
+  **也是錯的**：`ReadDirectoryChangesW` 的核心緩衝區在兩次 read 之間繼續累積，空檔一筆都不會丟。
+- **怎麼定案的**：一支 20 行探針（建 watch → 寫檔 → 立刻問 → 問不到就每 200 µs 再問），500 次：
+  `immediate=495 late=5 lost=0 worst=2.1419ms`。**變更只會遲到最多約 2 ms，從來不會丟**，所以不是正確性問題；
+  量到過的八個斷言全都在要求「投遞延遲＝0」。一次量測推翻兩輪讀碼。
+- **為什麼會連錯兩輪**：兩輪都把**程式碼註解當成證據**。那裡原本寫着「The kernel sets `event` the moment it
+  records a change -- as synchronously as `FindFirstChangeNotification` did」，這句是假的；我和 F 都從它出發，
+  才會把「看守沒看到」讀成「看守漏掉了」。註解把一個沒量過的假設寫成了事實。
+- **錯在哪（排除判準）**：我先前以「`strip_all_inventory_cache_invalidates_on_changes_and_root` 25/25 綠」
+  排除掉它，F 指出它在完整並行全跑裡會掛。**那個排除無效，而我第一版的檢討還把原因說小了**——同一條測試、
+  同一棵樹，單跑 `--lib mods::migration` 400 輪中 3 次（0.75%），完整並行全跑 12 輪中 3 次（**25%**），
+  **差約 33 倍**。所以跑法是主因；輪數那一半同樣不成立：0.75% 下 25 輪全綠的機率是 `0.9925^25 ≈ 0.83`，
+  **bug 還在，那次「25/25 綠」本來就有八成機會發生**。
+- **一般教訓**：
+  1. **偶發失敗的機制要量，不要讀。** 讀碼只能產生待驗的假設；寫一支直接問「它到底是遲到還是丟掉」的探針，
+     通常比讀三遍 loop 快，而且結論是數字。
+  2. **不要把程式碼註解當成關於作業系統行為的證據。** 註解只能證明寫它的人當時這樣相信；量完要回頭改掉那句話
+     （已改），否則下一個人還會從同一個假前提出發。
+  3. **排除一條偶發要先挑最靈敏的跑法，再按那個跑法的出現率定輪數。** 這一族最靈敏的是完整並行全跑
+     （`cargo test --release --lib` 不加 filter）：修前 12 輪中 6 輪有失敗，而單跑 filter 要 800 次執行才累到 13 次。
+     只說「我跑了 N 次都綠」而不說是哪種跑法、N 配不配得上出現率，得到的是另一種假綠。
+  4. **修完要用同樣的輪數、兩種跑法各驗一次。** 我這次屏障的第一版（watch 開在未 `canonicalize` 的路徑上，
+     於是開到另一個 handle）單跑一輪是綠的，跑滿同樣 800 次才看到還剩 3 次紅；而第十條
+     `sqlcache::override_lookup_tracks_zip_changes_and_owned_indexes` 在單跑 1200 次裡一次都沒現形，
+     換成完整並行全跑 12 輪就中了——只用一種跑法收工，那一條會留給別人。
+- **修正**：§20 的一之三（兩個方向）與一之四（re-arm 空檔）標為已作廢並寫明哪裡錯，新增一之五到一之十一
+  （量測、真正的原因、八個斷言、修法、兩種跑法的修前修後數字、排除判準的更正、第十條、另一個毛病、界線）。
