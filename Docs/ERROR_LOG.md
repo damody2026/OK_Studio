@@ -8161,3 +8161,10 @@ Unreal 兩個目標都重編連結成功。
 - 當下 C 組的街區遊戲也在跑（`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261127T081500\game.log`，08:15:25–08:22:54），正是 `CARD_READER_DREAMGUI.md`「迴避措施的成立條件」寫的無效格（多個 Unreal 共用 GPU）；`r.RDG.ParallelExecute=0` 與 `d3d12.VRAMTexturePoolDefrag 0` 都開著仍當，和文件一致，不是新反例。
 - 同一執行檔在 C 組遊戲結束後從 C013 重跑：C013 全部服裝通過（`F:\OpenKoikatsu\Saved\Logs\CardReader\20261127-082325-4d0fd5e2.log`）。
 - 教訓：全跑腳本的 `--polite` 只讓出 slot，不保證機器上只有一個 Unreal；當機時先查同時段其他樹的 log 有沒有遊戲在跑，再判斷是不是自己的改動或新反例。
+
+## 2026-11-27 Yvonne（C041）服裝二大腿破圖：HEAD 已修，這次只是確認根因（F 組 f-yvonne）
+- 現象：讀卡器 `F:\OpenKoikatsu\Content\CharacterCards\CrowdAPNG\C041.png` 切到服裝二，兩條大腿上是白色緊身褲狀的面夾著不規則膚色／粉色方塊。
+- 根因：大腿那件 `nakay.kuikomi.thigh.cbs`（`o_thihisocks_thigh_L/R`）在原作由 KK_CopyChaBodyMat 換成身體材質，移植前讀卡器照它自己的材質畫。11-14 `26ffc8e81`（`extract.rs` `apply_copy_body_material`）已補上，HEAD 已修。
+- 確認方式（陽性對照）：同一個執行檔加 `OK_SKIP_COPY_BODY_MATERIAL=1` 關掉移植，破圖重現（log `copy body material skipped … targets=2`）；開著時正面、腿部近拍、右側、背面都是連續膚色（log `copy body material -> …`）。圖在 `F:\OpenKoikatsu\Saved\Reports\yvonne-20261127\`（`off_legs_front.png`、`on_full_front.png`、`on_legs_front.png`、`on_side.png`、`on_back.png`）。
+- 缺這一項：沒有和原作遊戲實機對照（無人值守時開不了原作）。
+- 全卡回歸的量表誤報：`reader_jump_check.lua` 原本白／黑像素占 50% 就判「沒有角色」，C016（Ahri）的白色狐尾占滿畫面（白 0.53–0.62、平均亮度 201–208，描邊與身體都在）被判 card_fail。改成 90% 或平均亮度超過 25／235 才算；兩輪全跑的 1299 張圖舊規則誤判 3 張、新規則 0 張，平均亮度全落在 95.9–207.7。
