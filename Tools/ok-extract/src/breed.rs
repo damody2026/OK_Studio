@@ -1174,6 +1174,25 @@ mod tests {
         let mut base = abm(&[("a", 1.0), ("cf_j_bust00_L", 2.0)]);
         abmx_bones(&mut base, &abm(&[("a", 1.0), ("cf_j_bust00_L", 2.0)]), &mut mixer(5, &[]));
         assert_eq!(abm_scales(&base).iter().map(|b| b.0.as_str()).collect::<Vec<_>>(), ["cf_j_bust00_L"]);
+
+        // **Never outside the two parents**, so there is no range to clamp to and none is invented: the weight is
+        // between 0.25 and 0.75 of the way from one value to the other, with no mutation term (the shape sliders have
+        // one, `Mixer::blend(shape: true)`, and those are clamped there). Both ends are values a real card already
+        // has, so the child's is a proportion neither parent exceeds -- even for two body shapes as far apart as
+        // 0.2 and 3.0. The project's own sanity bounds (`editor_mods::valid`) are what the result is held to.
+        for seed in 0..64u64 {
+            let mut base = abm(&[("cf_j_bust00_L", 0.2)]);
+            abmx_bones(&mut base, &abm(&[("cf_j_bust00_L", 3.0)]), &mut mixer(seed, &[]));
+            let x = abm_scales(&base)[0].1;
+            assert!((0.2..=3.0).contains(&x), "seed {seed} left the parents' range: {x}");
+        }
+        let mut base = abm(&[("cf_j_bust00_L", 0.2)]);
+        abmx_bones(&mut base, &abm(&[("cf_j_bust00_L", 3.0)]), &mut mixer(7, &[]));
+        let plugin = map_get(&base, ABMX).unwrap();
+        let data = match plugin { Value::Array(a) => a[1].clone(), rest => rest.clone() };
+        let raw = map_get(&data, "boneData").and_then(|v| v.as_slice()).unwrap();
+        assert!(crate::editor_mods::valid(&crate::editor_mods::EditorMods {
+            abm: crate::abmx::decode(raw), pregnancy: Default::default() }), "the blend must pass the project's own bounds");
     }
 
     #[test]
