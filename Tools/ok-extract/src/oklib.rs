@@ -2722,6 +2722,11 @@ fn trim_card_pack(lib: &Path, card: &[u8]) -> Result<(Vec<u8>, usize, usize), St
     records.sort_by(|a, b| (a.0, &a.1, &a.2).cmp(&(b.0, &b.1, &b.2)));
     let after = records.len();
     let _ = store;
+    // Nothing to trim: the card is handed back untouched. Most cards are already minimal -- only a whole card
+    // exported from a bred child carries the union -- and marking an untrimmed card as trimmed would be a lie that
+    // costs it the `okTm` bytes and earns a misleading hint when it ever fails to open (measured on the 31 cards of
+    // `UserData/okbreed/` that have a pack: 29 of them had nothing to trim).
+    if after == before { return Ok((card.to_vec(), before, after)); }
     let trimmed = CardPack { version: CARD_PACK_VERSION, index: pack.index, records };
     let made = crate::tree_answers::with_chunk(card, PACK_CHUNK, &encode_card_pack(&trimmed)?)?;
     // The library this trim was taken against, in the card: what it dropped is what this library answered.
