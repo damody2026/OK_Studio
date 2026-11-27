@@ -614,6 +614,12 @@ public:
 	bool ContinueSessionLoad(FString& OutError);
 	static constexpr int32 SessionLoadSetupStages = 5;
 	bool IsSessionLoadComplete() const { return bSessionLoadComplete; }
+	/** Parts built so far, out of the session's own part count: a real fraction for a progress bar over a
+	 *  progressive load (`ContinueSessionLoad`), so the caller does not have to sweep a marquee. The five setup
+	 *  stages are not counted -- they all run inside the first batch and cost under a millisecond together -- so
+	 *  the fraction sits at 0 through that first batch and then moves once per part. 0/0 before a load starts. */
+	int32 SessionLoadPartsDone() const { return SessionLoadNextPart; }
+	int32 SessionLoadPartCount() const { return Session.IsOpen() ? Session.PartCount() : 0; }
 private:
 	struct FSessionLoadState;
     struct FPartBuildOutput;

@@ -2359,6 +2359,13 @@ void UOKCharacterController::TickPreviewPreparation()
   Ok=PreparingPreview->ContinueSessionLoad(Error);
   if(!Ok||PreparingPreview->IsSessionLoadComplete()||FPlatformTime::Seconds()>=Deadline)break;
  }
+ // 「建立顯示」 reports a real fraction, not a marquee: the part count is the session's own, and one part is at most
+ // ~16 ms, so the bar moves several times inside the window instead of sweeping. The first batch does the setup
+ // stages, the cooked shared materials and UE's FlushAsyncLoading before part 0, so the first step takes ~0.2 s
+ // for its first couple of parts and the rest follow quickly. Uneven, but true -- which is the point of a fraction
+ // over a marquee. Docs/READER_BUSY_PROGRESS.md.
+ if(const int32 Total=PreparingPreview->SessionLoadPartCount())
+  OKBusy::Progress(LoadBusyId,float(PreparingPreview->SessionLoadPartsDone())/float(Total),TEXT("建立顯示"));
  if(Ok&&PreparingPreview->IsSessionLoadComplete()){
   PreparingPreview->SetActorTickEnabled(false);
   if(!PreparingPreview->BeginProgressiveMaterials())return;
