@@ -30,9 +30,37 @@ cd ..\ok-rules;      $env:RUSTFLAGS="-D unreachable_patterns"; cargo check --rel
 
 `-D unreachable_patterns` 2026-11-27 在 `ok-extract` 與 `ok-rules` 都跑過，兩邊都是乾淨的 0。
 
+**會跳過的測試要兩輪都跑過才算驗過**，`KKTestPaths.h` 那套 2026-11-27 的實測就是範本：
+
+| | 怎麼跑 | 該看到什麼 |
+|---|---|---|
+| mode A | 照這台機器原本的設定 | 要卡片／語音的那幾條**真的跑起來**（`RealCardCustom`、`Speech.Core` 是 `Result={Success}` 且**沒有** skip 那行） |
+| mode B | `OK_GAME_ROOT=X:/NoGameHere OK_VOICE_ROOT=X:/NoVoicesHere` | 那兩條印出跳過的原因並通過，其餘照常跑，`Result={Fail`／`Error` 數為 **0** |
+
+只跑 mode B 一定會過——跳過的路徑本來就不碰那些資源，所以那一輪什麼都沒驗到。
+
 **不要用 `cargo fix` 清 `unused_variables`。** 它會把沒用到的綁定加上底線前綴，而「整合把某個值的使用者斷掉」留下的
 痕跡**正好就是這個 warning**——自動加底線等於把證據一起擦掉。`unused_variables` 一律先讀再改；
 `unused_imports` 與多餘的 `mut` 才是機械的。
+
+### 清機械 warning 的兩個習慣（2026-11-27 學到的）
+
+**一、動手前先取兩套 feature 的交集。** 一個在預設 feature 下沒用到的 import，可能在 `--no-default-features`
+下是活的——**那套才是 `build-release.cmd` 給 Unreal 的版本**，刪了就讓別組連結不起來（AGENTS.md 說這是重大 bug）。
+兩邊各跑一次、只動兩邊都報的那些：
+
+```powershell
+cargo check --release -j 8 --all-targets                       # 預設
+cargo check --release -j 8 --all-targets --no-default-features  # 給 Unreal 的那套
+```
+
+`ok-extract` 的 warning 數兩套一直差 2 條（184 / 186），所以**量升降一定要標是哪一套**，拿兩套的數字比會得出假的升降。
+
+**二、`mut` 按 rustc 報的 `(line, column)` 精準切，不要照眼睛數，切之前先斷言那個位置真的是 `"mut "`。**
+一行上有好幾個 `mut` 時眼睛會數錯：`extract.rs:2718` 是
+`let (mut body_meshes, mut body_skel, mut body_texs) = load_base_bundle(..)`，rustc 報的 col 42 是
+**`body_texs`**，不是看起來最像的 `body_skel`——照眼睛改就會把 `mut` 從一個真的會被改的綁定上拿掉。
+斷言不符就中止，不要讓它默默改錯一個位置。
 
 ### 現有 warning 基準（2026-11-27，`cargo check --release --all-targets`）
 
