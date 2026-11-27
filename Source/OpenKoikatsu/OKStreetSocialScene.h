@@ -26,6 +26,10 @@ public:
  virtual void EndPlay(const EEndPlayReason::Type Reason) override;
  // Plan §16 P12: the whole simulated state as JSON (ok.Street.Inspect).
  FString InspectJson(const FString& Only);
+ // ok.Street.Test (OKStreetSocialInspector.inl): timing the tests cannot reach by hand, run now for the control channel's
+ // game_exec. "touch [region]" clicks her body with the touch ray (0 head, 1 cheek, 2 hand, 4 chest); "autosave" runs the
+ // background autosave now and says whether it saved or waited (a refused confession still being voiced, R16-5).
+ FString TestCommand(const TArray<FString>& Args);
  // Plan §15 apps: a button press that only produced a message (refused, not enough money...) must still show it.
  FString FinMessageNow() const;
  void FinClickDone(const FString& MessageBefore);

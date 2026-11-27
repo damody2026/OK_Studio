@@ -48,4 +48,29 @@ static void OKStreetInspectCommand(const TArray<FString>& Args,UWorld* World){
  }
  UE_LOG(LogTemp,Warning,TEXT("ok.Street.Inspect: no StreetSocial scene in this world"));
 }
+FString AOKStreetSocialScene::TestCommand(const TArray<FString>& Args){
+ if(!State)return TEXT("no state");auto& S=*State;const FString What=Args.Num()?Args[0].ToLower():FString();
+ if(What==TEXT("touch")){
+  const int32 Girl=S.Target;if(!S.Manifest.Characters.IsValidIndex(Girl)||!S.RenderedRotations.IsValidIndex(Girl))return TEXT("touch: not talking with anyone");
+  const int32 Region=Args.Num()>1?FCString::Atoi(*Args[1]):0;
+  const FName Bones[]={TEXT("cf_j_head"),TEXT("cf_j_head"),TEXT("cf_j_hand_L"),TEXT("cf_j_hand_L"),TEXT("cf_j_bust02_L"),TEXT("cf_j_bust02_L")};
+  FVector Point;if(!OKGetCrowdRuntimeBonePosition(this,Girl,Bones[FMath::Clamp(Region,0,5)],Point))return TEXT("touch: bone missing");
+  const FVector Forward=FRotationMatrix(S.RenderedRotations[Girl]).GetUnitAxis(EAxis::Y);
+  if(Region<2)Point+=FVector(0,0,Region==0?13:3)+Forward*(Region==0?0:7); // as RunTouchReactionProbe aims
+  const bool PendingBefore=S.RelationshipPending;const int32 Hit=TouchRay(Point+Forward*35,-Forward);
+  return FString::Printf(TEXT("touch: actor=%d region=%d hit=%d pending %d->%d touch_active=%d"),Girl,Region,Hit,PendingBefore?1:0,S.RelationshipPending?1:0,S.TouchActive?1:0);
+ }
+ if(What==TEXT("autosave")){
+  const double Before=S.NextAutoSave;const bool Pending=S.RelationshipPending;SaveToSlot(TEXT("auto"),true);
+  return FString::Printf(TEXT("autosave: %s (relationship pending=%d, her line playing=%d)"),S.NextAutoSave!=Before?TEXT("saved"):TEXT("waited"),Pending?1:0,S.Node!=INDEX_NONE?1:0);
+ }
+ return TEXT("ok.Street.Test touch [region] | autosave");
+}
+
+static void OKStreetTestCommand(const TArray<FString>& Args,UWorld* World){
+ if(!World)return;
+ for(TActorIterator<AOKStreetSocialScene> It(World);It;++It){UE_LOG(LogTemp,Display,TEXT("ok.Street.Test %s"),*It->TestCommand(Args));return;}
+ UE_LOG(LogTemp,Warning,TEXT("ok.Street.Test: no StreetSocial scene in this world"));
+}
+static FAutoConsoleCommandWithWorldAndArgs GOKStreetTest(TEXT("ok.Street.Test"),TEXT("Test-only: touch [region] clicks her with the touch ray; autosave runs the background autosave now and logs saved/waited"),FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&OKStreetTestCommand));
 static FAutoConsoleCommandWithWorldAndArgs GOKStreetInspect(TEXT("ok.Street.Inspect"),TEXT("Write the StreetSocial simulation state to Saved/StreetSocial/inspect.json; optional heroine name logs her"),FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&OKStreetInspectCommand));
