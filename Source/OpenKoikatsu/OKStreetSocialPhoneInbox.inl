@@ -9,12 +9,9 @@
 
 namespace {
 // The UI font has no emoji: astral-plane characters (surrogate pairs) and the variation selector are left out of what is shown.
-// The record's kinds in words.
+// The record's kinds in words (ui.toml [ui.history_kind]); a kind without one shows as it is.
 FString OKHistoryKindLabel(const FString& Kind){
- static const TMap<FString,FString> Labels={{TEXT("talk"),TEXT("對話")},{TEXT("message"),TEXT("訊息")},{TEXT("call"),TEXT("通話")},{TEXT("call_missed"),TEXT("未接")},{TEXT("act"),TEXT("親密")},{TEXT("topic"),TEXT("話題")},{TEXT("touch"),TEXT("觸碰")},{TEXT("confession"),TEXT("告白")},{TEXT("act_refused"),TEXT("被拒")},
-  {TEXT("activity"),TEXT("活動")},{TEXT("encounter"),TEXT("巧遇")},{TEXT("treat"),TEXT("請客")},{TEXT("errand"),TEXT("跑腿")},{TEXT("friends"),TEXT("聚會")},{TEXT("stage"),TEXT("關係")},{TEXT("breakup"),TEXT("分手")},
-  {TEXT("promise"),TEXT("約定")},{TEXT("date"),TEXT("約會")},{TEXT("betrayal"),TEXT("爽約")},{TEXT("outing"),TEXT("出遊")},{TEXT("meal"),TEXT("用餐")},{TEXT("gift"),TEXT("禮物")},{TEXT("intimacy"),TEXT("親密")},{TEXT("sleep_together"),TEXT("過夜")},{TEXT("invite"),TEXT("邀約")}};
- const FString* L=Labels.Find(Kind);return L?FString(OKT(**L)):Kind;
+ const FString Key=TEXT("ui.history_kind.")+Kind;const TCHAR* L=OKT(*Key);return FCString::Strcmp(L,*Key)==0?Kind:FString(L);
 }
 FString OKPhoneShown(const FString& In){FString Out;Out.Reserve(In.Len());for(const TCHAR C:In){if((C>=0xD800&&C<=0xDFFF)||C==0xFE0F||C==0x200D)continue;Out.AppendChar(C);}return Out;}
 constexpr int32 OKHistoryKeep=2000,OKHistoryPromptEvents=8,OKHistoryPromptPhone=8;
