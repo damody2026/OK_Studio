@@ -669,6 +669,9 @@ FString VoicePickDescription,VoicePickNotice,TtsVoiceInstruct;int32 VoicePickTar
  bool ListenerStarted=false,CancelChecked=false,RelationshipChecked=false;
  double DualActionSeconds=0;
  bool BranchLine=false,RelationshipPending=false;
+ // A result he should read after the talk closed (her no and what it cost, R16-6): the "E to talk with her" hint goes
+ // under it for a few seconds instead of replacing it at once.
+ FString HeldResultLine;double HeldResultUntil=0;
  bool RelationshipVoiceRequired=false,RelationshipVoiceCompleted=false;
  bool RecoveryChecked=false,RecoveryAttempted=false,ExpectedVoiceAdmissionFault=false;
  int32 ExpectedVoiceAdmissionFailures=0;
@@ -2522,7 +2525,7 @@ void AOKStreetSocialScene::AdvanceRelationshipDialogue(){
 
 void AOKStreetSocialScene::ApplyRelationship(){
  if(!State||!OKStreetRelationshipMayCommit(State->RelationshipPending,State->Target!=INDEX_NONE,State->Node!=INDEX_NONE,State->RelationshipVoiceRequired,State->RelationshipVoiceCompleted))return;auto& S=*State;auto Candidate=S.Store;const FString Transaction=FGuid::NewGuid().ToString(EGuidFormats::Digits);FString Error;
- const FString StageBefore=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget).Stage;
+ const auto ViewBefore=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget);const FString StageBefore=ViewBefore.Stage;
  const auto Result=OKRulesTalkCommit(S,Candidate,OKStreetStableId(S.Manifest.Characters[S.Target]),Transaction,S.PendingEffect);
  if(!Result.Applied||!OKStreetAtomicSave(S.Manifest.SavePath,OKStreetWriteSave(Candidate),Error)){S.Errors.Add(TEXT("Relationship save failed: ")+Result.Reason+Error);S.Message=OKT(TEXT("ui.scene.relation_not_saved"))+Result.Reason+Error;RefreshUI();return;}
  S.Store=MoveTemp(Candidate);
@@ -2530,7 +2533,11 @@ void AOKStreetSocialScene::ApplyRelationship(){
   if(S.RelationshipEventName==TEXT("confession")){A.Detail=StageAfter==TEXT("lover")?OKT(TEXT("ui.scene.you_accepted_lovers_suffix")):OKT(TEXT("ui.scene.you_refused_suffix"));Interact(S.Target,TEXT("confession"),A);
    // The confession was the original voiced lines, not her conversation: she is told what just happened, so what she
    // says next follows from it (and her talk remembers it).
-   if(S.RelationshipShy==TEXT("onlookers")){S.TellHer.Add(OKT(TEXT("ui.scene.confession_shy_refused_note")));S.Message=OKT(TEXT("ui.scene.confession_shy_onlookers_hint"));}
+   // A no is shown with what it cost, as every topic is ("好感 104 → 79"); before, the -25 appeared nowhere until the next
+   // topic's line (R16-6). Too shy with people around costs nothing, and the hint says what to do instead.
+   if(StageAfter!=TEXT("lover")){const auto ViewAfter=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget);
+    S.Message=OKStreetFormatSavedTopicResult(ViewBefore.Favor,ViewAfter.Favor,ViewBefore.Lewdness,ViewAfter.Lewdness);}
+   if(S.RelationshipShy==TEXT("onlookers")){S.TellHer.Add(OKT(TEXT("ui.scene.confession_shy_refused_note")));S.Message=S.Message+TEXT("\n")+OKT(TEXT("ui.scene.confession_shy_onlookers_hint"));}
    else if(S.RelationshipShy!=TEXT("runs_away"))S.TellHer.Add(OKT(StageAfter==TEXT("lover")?TEXT("ui.scene.confession_accepted_note"):TEXT("ui.scene.confession_refused_note")));}
   else if(StageAfter!=StageBefore){Interact(S.Target,TEXT("friendship"),A);}}
  S.Transactions.Add(Transaction);S.RelationshipSequence.Reset();S.RelationshipSilentUntil=0;S.RelationshipPending=false;S.RelationshipVoiceRequired=false;S.RelationshipVoiceCompleted=false;RefreshUI();
@@ -2688,7 +2695,8 @@ bool AOKStreetSocialScene::CommitDecidedRefusal(const TCHAR* Why){
 void AOKStreetSocialScene::EndTalk(){
  if(!State)return;auto& S=*State;
  if(S.PrivateGirl!=INDEX_NONE){FinishPrivate();return;}
- CommitDecidedRefusal(TEXT("talk closed"));
+ // Her no, applied as he walks off, keeps its line ("好感 104 → 79", the shy hint) above the controls (R16-6).
+ FString RefusalLine;if(CommitDecidedRefusal(TEXT("talk closed"))){FString Hint;OKStreetSplitMessageHint(S.Message,RefusalLine,Hint);}
  S.PendingTopic.Reset(); // a topic queued behind her answer is for this talk only
  if(S.Pair.Conversation()&&S.Pair.Partner!=INDEX_NONE){FinishPhoto(false);return;} // ending the talk ends the meal too, not the other way round
  S.InvitationActive=false;S.InvitationSequence.Reset();S.InvitationQueued=INDEX_NONE;S.InvitationGirl=INDEX_NONE;S.InvitationCommand=INDEX_NONE;
@@ -2714,7 +2722,8 @@ void AOKStreetSocialScene::EndTalk(){
  S.RelationshipSequence.Reset();S.RelationshipPart=0;S.RelationshipSilentUntil=0;S.TopicsOpen=false;S.TouchNotice.Reset();S.TouchActive=false;S.TouchCounts.Reset();S.TouchRegion=INDEX_NONE;S.TopicCommandCounts.Reset();
  if(Ending){FString Error;OKStopCrowdRuntimeSpeech(this,S.Target,Error);OKResetCrowdRuntimeFaceExpression(this,S.Target,Error);ResumeBehavior(S.Target,Error);ResumeBehavior(0,Error);if(S.Agents.IsValidIndex(S.Target-1))S.Agents[S.Target-1].Held=false;S.CandidateExplicit=false;S.Candidate=INDEX_NONE;S.CandidateCount=0;}
  S.SilentTopicUntil=0;S.CollectedVoiceIds.Reset();S.CollectedActive=false;S.AwaitTopicAnswer=false;S.TopicIntroduction=false;S.TopicSequence.Reset();S.UsedTopic=INDEX_NONE;S.AskedTopic=INDEX_NONE;S.PlayerLine.Reset();S.Target=INDEX_NONE;S.Node=INDEX_NONE;S.VoiceIds.Reset();S.ClipStarted=false;S.ActiveCategory.Reset();S.RelationshipPending=false;S.RelationshipVoiceRequired=false;S.RelationshipVoiceCompleted=false;S.BranchLine=false;S.PendingEffect=FOKStreetEffect{};
- S.Message=OKT(TEXT("ui.scene.controls_full_hint"));RefreshUI();
+ if(!RefusalLine.IsEmpty()){S.HeldResultLine=RefusalLine;S.HeldResultUntil=FPlatformTime::Seconds()+8.0;}
+ S.Message=RefusalLine.IsEmpty()?FString(OKT(TEXT("ui.scene.controls_full_hint"))):RefusalLine+TEXT("\n")+OKT(TEXT("ui.scene.controls_full_hint"));RefreshUI();
 }
 
 void AOKStreetSocialScene::ApplyMouseMode(bool Focused){
@@ -4906,7 +4915,9 @@ void AOKStreetSocialScene::Tick(float Dt){
   if(Result.AdmitSlot!=INDEX_NONE){if(BeginTalk(Result.AdmitSlot)){S.FreeTalkOpen=true;FreeTalkLiveSet(true);}} // E opens the conversation and the microphone together
   else if(S.UserPaused){} // the paused line stays
   else if(S.Candidate!=INDEX_NONE&&S.Manifest.Characters.IsValidIndex(S.Candidate)&&AsleepToHim(S.Candidate)){const FString Hint=OKMsg(TEXT("ui.scene.she_is_asleep"),{{TEXT("name"),S.Manifest.Characters[S.Candidate].Name}});if(Hint!=S.Message)S.Message=Hint;} // not "E to talk with her"
-  else if(S.Candidate!=INDEX_NONE&&S.Manifest.Characters.IsValidIndex(S.Candidate)){const FString Hint=OKStreetTalkCandidateHint(S.Manifest.Characters[S.Candidate].Name,S.CandidateCount);if(!Hint.IsEmpty()&&Hint!=S.Message)S.Message=Hint;} // the box binds to the message (OKStreetDigestMessage): no rebuild
+  else if(S.Candidate!=INDEX_NONE&&S.Manifest.Characters.IsValidIndex(S.Candidate)){FString Hint=OKStreetTalkCandidateHint(S.Manifest.Characters[S.Candidate].Name,S.CandidateCount);
+   if(!Hint.IsEmpty()&&!S.HeldResultLine.IsEmpty()){if(FPlatformTime::Seconds()<S.HeldResultUntil)Hint=S.HeldResultLine+TEXT("\n")+Hint;else S.HeldResultLine.Reset();}
+   if(!Hint.IsEmpty()&&Hint!=S.Message)S.Message=Hint;} // the box binds to the message (OKStreetDigestMessage): no rebuild
   else if(Interact&&Result.RejectedInteract){
    // E pressed and nobody was taken: say why for each girl in reach (distance, line of sight, readiness, angle off the view).
    FString Why;for(const auto& Sm:Samples)if(Sm.DistanceCm<OKStreetTalkRangeCm*2.f){const FVector2D Dir=FVector2D(Sm.Offset.X,Sm.Offset.Y).GetSafeNormal();const float Ang=FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(float(FVector2D::DotProduct(Dir,FVector2D(View.Horizontal.X,View.Horizontal.Y))),-1.f,1.f)));Why+=FString::Printf(TEXT(" [slot %d dist=%.0f los=%d ready=%d visible=%d actions=%d queried=%d stale=%d angle=%.0f]"),Sm.Slot,Sm.DistanceCm,Sm.LineOfSightClear?1:0,Sm.Ready?1:0,Sm.Visible?1:0,Sm.ActionsReady?1:0,Sm.Queried?1:0,Sm.Stale?1:0,Ang);}
