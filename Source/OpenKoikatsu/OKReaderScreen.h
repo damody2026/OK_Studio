@@ -13,6 +13,7 @@ class UDreamTextInput;
 class UDreamScrollBox;
 class UDreamSpinBox;
 class UDreamProgressBar;
+class UDreamRectBlock;
 class UDreamRadioButton;
 class UDreamTabView;
 class UDreamListView;
@@ -56,6 +57,9 @@ public:
 	UPROPERTY() TObjectPtr<UDreamListView> List;
 	UPROPERTY() TObjectPtr<UDreamScrollBox> Scroll;
 	UPROPERTY() TObjectPtr<UDreamWidget> Swatch;
+	// A tile's own plate, behind its picture: a set may frame it to mark the item the card has on
+	// (OKReaderUi::FStyle::SelectedFrame).
+	UPROPERTY() TObjectPtr<UDreamWidget> Face;
 
 	// The UMG control this one shows (null for a control of the screen's own).
 	TWeakObjectPtr<UWidget> Source;
@@ -124,6 +128,9 @@ private:
 	bool bOpen=true;
 	// The opacity Sync last set for "takes no input" (OKReaderUi::FStyle::DisabledDim); -1 before it set any.
 	float ShownDim=-1.f;
+	// A picture-picker tile: the quiet frame its .dui drew (width, colour) and whether it is drawn as the chosen one.
+	TOptional<TPair<float,FColor>> QuietFrame;
+	int32 ShownChosen=-1;
 	bool bCaptionFitted=false;
 	FString ShownText;
 	TArray<FString> ShownOptions;

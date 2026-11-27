@@ -49,6 +49,15 @@ namespace OKReaderUi
 		// Three fits a 440-wide panel; a narrower one needs fewer, or the long labels overrun their third and paint
 		// over the neighbour -- which only shows where the buttons are see-through (2026-11-28, the Swiss set).
 		int32 ActionColumns = 3;
+		// One tile of a picture picker (髮型, 配件欄 N, 眼睛貼圖...), with its caption under its thumbnail. The set's
+		// .dui tile (Controls/PickTile.dui) must be drawn to the same size -- the picture inside it does not shrink
+		// with the slot. The package asks for 54 and no caption at all (design/tokens.json control.grid); the reader
+		// keeps the caption, because two mod thumbnails of the same hairstyle are told apart by their names.
+		FVector2D PickTile = FVector2D(112, 150);
+		// The frame round the tile the card has on. Transparent (the default) leaves the mark to the ▶ in front of the
+		// caption, which is what the dark set has always shown; a set that would rather point at the tile itself puts
+		// this 2px frame round it (design/tokens.json control.grid.selectedBorder) and keeps the ▶ as well.
+		FColor SelectedFrame = FColor(0, 0, 0, 0);
 	};
 
 	struct FSet

@@ -26,6 +26,7 @@ bool OKReaderPicturesShown();	// ok.ReaderPictures (below)
 #include "Core/DreamWidgetTree.h"
 #include "Core/Components/DreamText.h"
 #include "Core/Components/DreamImage.h"
+#include "Core/Components/DreamRectBlock.h"
 #include "Core/Components/DreamCanvas.h"
 #include "Core/Components/DreamPanelLayouts.h"
 #include "Core/Components/DreamPanelSlot.h"
@@ -232,6 +233,20 @@ void UOKDreamControl::Sync()
 	{
 		SetText((A->bChosen?TEXT("▶ "):TEXT(""))+TextIn(A->Caption));
 		if(Button)Button->SetIsEnabled(A->GetIsEnabled());
+		// The frame round the tile the card has on, where the set asks for one: 2px of its ink, and the tile's own
+		// hairline back when it is not the one (kept from the first Sync, so the .dui stays the one place that says
+		// what a quiet tile looks like).
+		if(const FColor Frame=OKReaderUi::Active().Style.SelectedFrame;Frame.A>0&&Face)
+		if(UDreamRectBlock* Rect=Cast<UDreamRectBlock>(Face->GetVisual()))
+		{
+			if(!QuietFrame.IsSet())QuietFrame=TPair<float,FColor>(Rect->GetBorderWidth(),Rect->GetBorderColor());
+			if(ShownChosen!=(A->bChosen?1:0))
+			{
+				ShownChosen=A->bChosen?1:0;
+				Rect->SetBorderWidth(A->bChosen?2.f:QuietFrame->Key);
+				Rect->SetBorderColor(A->bChosen?Frame:QuietFrame->Value);
+			}
+		}
 		UTexture* Texture=A->Thumbnail&&OKReaderPicturesShown()?Cast<UTexture>(A->Thumbnail->GetBrush().GetResourceObject()):nullptr;
 		if(Picture&&Texture!=ShownTexture.Get())
 		{
@@ -819,7 +834,7 @@ void UOKReaderScreen::Mirror(UWidget* Source,UDreamWidget* Into,bool bInRow)
 	};
 	// The picture picker's items: a tile with the item's thumbnail (the button's own label is only its caption).
 	// Every tile the same size (a long caption such as 類型 1806 · 模組 widened its tile, so rows held two or three).
-	if(Source->IsA<UOKAppearanceButton>()){if(UOKDreamControl* C=MakeControl(TEXT("PickTile"),Into)){C->Source=Source;if(C->Picture)C->Picture->SetShown(false);if(UDreamPanelSlot* Slot=C->GetPanelSlot()){Slot->SetMinDesiredSize(FVector2D(112,150));Slot->SetMaxDesiredSize(FVector2D(112,150));}C->Sync();}return;}
+	if(Source->IsA<UOKAppearanceButton>()){if(UOKDreamControl* C=MakeControl(TEXT("PickTile"),Into)){C->Source=Source;if(C->Picture)C->Picture->SetShown(false);if(UDreamPanelSlot* Slot=C->GetPanelSlot()){const FVector2D Tile=OKReaderUi::Active().Style.PickTile;Slot->SetMinDesiredSize(Tile);Slot->SetMaxDesiredSize(Tile);}C->Sync();}return;}
 	if(Source->IsA<UButton>()){UOKDreamControl* C=MakeControl(TEXT("Button"),Into);const FString T=TextIn(Source);Place(C,FMath::Max(56.f,TextWidth(T,20.f)+36.f),false);return;}
 	if(Source->IsA<USlider>()){Place(MakeControl(TEXT("Slider"),Into),0,true);return;}
 	if(Source->IsA<UCheckBox>()){Place(MakeControl(TEXT("Toggle"),Into),FMath::Max(80.f,TextWidth(TextIn(Source),18.f)+56.f),false);return;}
@@ -2770,7 +2785,7 @@ void UOKReaderScreen::BuildEyeOverlayPage(UDreamWidget* Page)
 		{
 			UOKDreamControl* B=MakeControl(TEXT("PickTile"),Grid);if(!B)return;
 			B->FixedText=Caption;B->SetText(Caption);B->OnPressed=MoveTemp(Press);
-			if(UDreamPanelSlot* S=B->GetPanelSlot()){S->SetMinDesiredSize(FVector2D(112,150));S->SetMaxDesiredSize(FVector2D(112,150));}
+			if(UDreamPanelSlot* S=B->GetPanelSlot()){const FVector2D Tile=OKReaderUi::Active().Style.PickTile;S->SetMinDesiredSize(Tile);S->SetMaxDesiredSize(Tile);}
 			OKReaderThumbs::Show(B,Picture);
 		};
 		Tile(bPresent?TEXT("無"):TEXT("▸ 無"),nullptr,[Weak,Material,Property](){if(Weak.IsValid())Weak->SetEyeOverlay(Material,Property,FString());});
