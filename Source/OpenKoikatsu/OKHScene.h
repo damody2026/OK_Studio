@@ -398,6 +398,7 @@ private:
     float PenisLength=1.f,PenisScale=1.f,PenisSetLength=1.f,PenisSetScale=1.f;FVector2D RootPad=FVector2D::ZeroVector;FVector2D RootPadNow=FVector2D::ZeroVector;float RootPadScale=1.f;bool bPenisPanel=false;bool bPanelHidden=false;
     UPROPERTY() TObjectPtr<class UTextBlock> PanelHideText;
     UPROPERTY() TObjectPtr<class UButton> LeaveButton; // the card reader's one-on-one only (LeaveToggle)
+    UPROPERTY() TObjectPtr<class UButton> PanelShow; // over the scene while the panel is put away: the one button that brings it back
     bool bLeaveChecked=false;
     // Twice the 8 cm it was (user, 2026-11-02: the pad's edge reaches where (0,2) did).
     static constexpr float RootReach=16.f;

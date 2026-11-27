@@ -508,16 +508,11 @@ TSharedRef<SWidget> UOKHScenePanel::RebuildWidget(){
      auto Button=[&](int32 Kind,const TCHAR* Key){auto* B=WidgetTree->ConstructWidget<UOKHSceneButton>();B->Kind=Kind;B->Owner=this;B->OnClicked.AddDynamic(B,&UOKHSceneButton::HandleClick);B->SetContent(Label(OKT(Key),10.f,FLinearColor::White));return B;};
      UVerticalBox* Left=WidgetTree->ConstructWidget<UVerticalBox>();
      if(auto* S=Root->AddChildToHorizontalBox(Left)){S->SetPadding(FMargin(16,72,0,16));S->SetVerticalAlignment(VAlign_Fill);}
-     // The settings, and the panel on the right put away to see them (user 2026-11-09): this side stays to bring it back.
-     {UHorizontalBox* Top=WidgetTree->ConstructWidget<UHorizontalBox>();
-      if(auto* S=Top->AddChildToHorizontalBox(Button(SettingsToggle,TEXT("ui.hscene.settings"))))S->SetPadding(FMargin(0,0,6,0));
-      auto* Hide=Button(PanelHideToggle,bPanelHidden?TEXT("ui.hscene.panel_show"):TEXT("ui.hscene.panel_hide"));PanelHideText=Cast<UTextBlock>(Hide->GetContent());Top->AddChildToHorizontalBox(Hide);
-      // Opened from the card reader (user 2026-11-09: its one-on-one as the street's): the street's leave button is the
-      // street's own, so the panel has one here.
-      // Shown once the tick knows which it was opened from (the panel is built before its Gallery is set).
-      LeaveButton=Button(LeaveToggle,TEXT("ui.hscene.leave_reader"));LeaveButton->SetVisibility(ESlateVisibility::Collapsed);
-      if(auto* S=Top->AddChildToHorizontalBox(LeaveButton))S->SetPadding(FMargin(6,0,0,0));
-      if(auto* S=Left->AddChildToVerticalBox(Top))S->SetHorizontalAlignment(HAlign_Left);}
+     // 2026-11-27: the settings, putting the panel away and leaving are the scene's own header now (in the panel on the
+     // right, below), so this side holds the settings alone and is empty while they are closed. Put away, the panel
+     // leaves a single button over the scene (PanelShow) to bring it back.
+     PanelShow=Button(PanelHideToggle,TEXT("ui.hscene.panel_show"));PanelShow->SetVisibility(bPanelHidden?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
+     if(UOverlaySlot* S=Layer->AddChildToOverlay(PanelShow)){S->SetHorizontalAlignment(HAlign_Right);S->SetVerticalAlignment(VAlign_Top);S->SetPadding(FMargin(0,72,16,0));}
      SettingsBox=WidgetTree->ConstructWidget<USizeBox>();SettingsBox->SetWidthOverride(260.f);SettingsBox->SetVisibility(ESlateVisibility::Collapsed);
      if(auto* S=Left->AddChildToVerticalBox(SettingsBox)){S->SetSize(FSlateChildSize(ESlateSizeRule::Fill));S->SetPadding(FMargin(0,6,0,0));}
      UBorder* Back=WidgetTree->ConstructWidget<UBorder>();Back->SetBrushColor(FLinearColor(.06f,.02f,.05f,.82f));Back->SetPadding(FMargin(10));SettingsBox->AddChild(Back);
@@ -563,6 +558,16 @@ TSharedRef<SWidget> UOKHScenePanel::RebuildWidget(){
     UScaleBox* Half=WidgetTree->ConstructWidget<UScaleBox>();Half->SetStretch(EStretch::UserSpecified);Half->SetUserSpecifiedScale(.5f);Half->SetStretchDirection(EStretchDirection::Both);Width->AddChild(Half);
     HalfInner=WidgetTree->ConstructWidget<USizeBox>();HalfInner->SetWidthOverride(680.f);Half->AddChild(HalfInner);HalfInner->AddChild(Back);PanelWidth=Width;if(bPanelHidden)Width->SetVisibility(ESlateVisibility::Collapsed);
     UVerticalBox* Box=WidgetTree->ConstructWidget<UVerticalBox>();Back->AddChild(Box);
+    // The scene's own header (2026-11-27): the settings, putting the panel away, and leaving where the scene was opened
+    // from the card reader (the street has its own leave button; shown once the tick knows which it was).
+    {UHorizontalBox* Top=WidgetTree->ConstructWidget<UHorizontalBox>();
+     auto Head=[&](int32 Kind,const TCHAR* Key){auto* B=WidgetTree->ConstructWidget<UOKHSceneButton>();B->Kind=Kind;B->Owner=this;B->OnClicked.AddDynamic(B,&UOKHSceneButton::HandleClick);
+      auto* T=WidgetTree->ConstructWidget<UTextBlock>();FSlateFontInfo F=T->GetFont();F.Size=18;T->SetFont(F);T->SetColorAndOpacity(FSlateColor(FLinearColor::White));T->SetText(FText::FromString(OKT(Key)));B->SetContent(T);
+      if(auto* S=Top->AddChildToHorizontalBox(B))S->SetPadding(FMargin(0,0,8,0));return B;};
+     Head(SettingsToggle,TEXT("ui.hscene.settings"));
+     PanelHideText=Cast<UTextBlock>(Head(PanelHideToggle,TEXT("ui.hscene.panel_hide"))->GetContent());
+     LeaveButton=Head(LeaveToggle,TEXT("ui.hscene.leave_reader"));LeaveButton->SetVisibility(ESlateVisibility::Collapsed);
+     Box->AddChildToVerticalBox(Top)->SetPadding(FMargin(0,0,0,6));}
     auto Text=[&](float Size,const FLinearColor& Color){auto* T=WidgetTree->ConstructWidget<UTextBlock>();FSlateFontInfo F=T->GetFont();F.Size=Size;T->SetFont(F);T->SetColorAndOpacity(FSlateColor(Color));T->SetAutoWrapText(true);Box->AddChildToVerticalBox(T)->SetPadding(FMargin(0,2));return T;};
     auto Gauge=[&](const TCHAR* Label,const FLinearColor& Color){
         UHorizontalBox* Row=WidgetTree->ConstructWidget<UHorizontalBox>();
@@ -1192,6 +1197,7 @@ void UOKHScenePanel::Click(int32 Kind){
     if(Kind==FeetPinToggle){bPinFeet=!bPinFeet;ActionsKey.Reset();UE_LOG(LogTemp,Display,TEXT("H scene: soles pinned while in her %s"),bPinFeet?TEXT("on"):TEXT("off"));return;}
     if(Kind==LeaveToggle){if(AOKInteractionMode* M=Interaction())M->Exit();return;}
     if(Kind==PanelHideToggle){bPanelHidden=!bPanelHidden;if(PanelWidth)PanelWidth->SetVisibility(bCoordinateList||bPanelHidden?ESlateVisibility::Collapsed:ESlateVisibility::Visible);
+        if(PanelShow)PanelShow->SetVisibility(bPanelHidden?ESlateVisibility::Visible:ESlateVisibility::Collapsed); // put away, the one button that brings it back
         if(PanelHideText)PanelHideText->SetText(FText::FromString(OKT(bPanelHidden?TEXT("ui.hscene.panel_show"):TEXT("ui.hscene.panel_hide"))));return;}
     if(Kind==PenisPanelToggle){bPenisPanel=!bPenisPanel;if(PenisBox)PenisBox->SetVisibility(bPenisPanel?ESlateVisibility::Visible:ESlateVisibility::Collapsed);ActionsKey.Reset();return;}
     if(Kind==PenisReset){SetPenis(1.f,1.f);SetRootPad(FVector2D::ZeroVector);return;}
@@ -4623,6 +4629,10 @@ TSharedRef<FJsonObject> UOKHScenePanel::Describe() const{
     auto Buttons=[](UPanelWidget* Panel){TArray<TSharedPtr<FJsonValue>> Out;if(Panel)for(int32 I=0;I<Panel->GetChildrenCount();++I)if(auto* B=Cast<UOKHSceneButton>(Panel->GetChildAt(I))){auto R=MakeShared<FJsonObject>();R->SetNumberField(TEXT("kind"),B->Kind);R->SetBoolField(TEXT("enabled"),B->GetIsEnabled());
         if(auto* L=Cast<UTextBlock>(B->GetContent()))R->SetStringField(TEXT("label"),L->GetText().ToString());Out.Add(MakeShared<FJsonValueObject>(R));}return Out;};
     O->SetArrayField(TEXT("actions"),Buttons(Actions));O->SetArrayField(TEXT("list"),Buttons(List));O->SetNumberField(TEXT("tab"),Tab);
+    // The panel's own chrome, so the control channel sees and works the same things a player does: the header buttons
+    // are kinds like any other ({"kind":2304} puts the panel away and back, 2300 the settings, 2305 leaves).
+    {auto P=MakeShared<FJsonObject>();P->SetBoolField(TEXT("hidden"),bPanelHidden);P->SetBoolField(TEXT("settings_open"),bSettingsOpen);P->SetBoolField(TEXT("leave_shown"),LeaveButton&&LeaveButton->GetVisibility()!=ESlateVisibility::Collapsed);
+     P->SetNumberField(TEXT("hide_kind"),PanelHideToggle);P->SetNumberField(TEXT("settings_kind"),SettingsToggle);P->SetNumberField(TEXT("leave_kind"),LeaveToggle);P->SetNumberField(TEXT("room"),Room);O->SetObjectField(TEXT("panel"),P);}
     O->SetObjectField(TEXT("result"),Result());
     return O;
 }
