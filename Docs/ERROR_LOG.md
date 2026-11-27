@@ -8092,3 +8092,15 @@ OKMODS unanswered guids: 46 wanted, library has no index (library index; the tre
 **5 分鐘怎麼來的**（2026-11-28 實測 claim 到程式出現）：編輯器 4 s；街區啟動器 38 s，重編 ok-mind 時約 52 s；讀卡器入口在建置已是最新時 24 s；加上編輯器增量建置約多 96 s。5 分鐘比最慢的約 2 分鐘多一倍以上餘量。
 
 **驗證**：`Tools/tests/test_unreal_slot.lua` 17 條（沙箱 `OK_UNREAL_SLOTS`，FAKE 新增 `starts=` 假造程式啟動時間），包括持有中不誤收、死 claim 被收、沒人等不收、剛領的不收、後持有者的遊戲不蓋掉先前的死 claim、兩個持有者各有程式都不收、may-build 收掉死的獨占持有者後回 go，以及原本的 may-build／status 行為。真實板子上有等待者（我）時跑 `status --full`：f-yvonne-hg（編輯器）與 c-conquest（街區）都沒被收，也沒寫出 absent.txt。
+## 2026-11-28：may-build 放行過注定 LNK1104 的建置（c-street-city）
+
+**現象**：F 組那輪 `may-build` 回 `go`，game 目標編過了，editor 目標卻在連結時 `LNK1104` 打不開 `UnrealEditor-OKHGShading.dll`。原因是別人的讀卡器編輯器（pid 5920）開著，鎖住那個 DLL。仲裁器只看 slot 與獨占量測，不看會鎖住建置產物的程式，等於放行了一個注定失敗的建置，而且要編到連結那一步才知道。
+
+**修正**：`may-build` 在放行前列出整機的 Unreal（新的 `unreal_procs`：pid、執行檔、命令列上 `.uproject` 所在的資料夾），用和死 claim 守衛同一套逐一配對（`pair_processes`）認出屬於哪個 slot。
+- 只有**同一棵樹的編輯器**（`UnrealEditor.exe`／`UnrealEditor-Cmd.exe`，包括用編輯器跑 `-game` 的讀卡器）才擋：回 `wait: an Unreal editor of this checkout runs (pid …, …, <持有者> (slotN)) …`，結束碼 3（和既有的 wait 同一個碼）。三棵樹各有自己的 `Binaries/Win64`，別棵樹的編輯器不擋；打包遊戲在 stage 裡跑，不鎖產物，也不擋。
+- 呼叫者是哪棵樹：從工作資料夾往上找 `OpenKoikatsu.uproject`（E／F 的 forwarder 會把呼叫者的工作資料夾帶過來），或用 `--tree <checkout>` 指定。
+- 判不出來時（工作資料夾不在任何一棵樹裡，或編輯器的命令列沒帶專案），只在 stderr 印 `note:`，照樣回 `go`：擋錯一個能連結的建置，比放行一個連結失敗的更糟。
+- `--game-only`：只建 game 目標的人不受編輯器鎖影響。
+- 只報告，不停任何程式、不解鎖、不刪 DLL。`go` 的 stdout 契約不變。
+
+**驗證**：`Tools/tests/test_unreal_slot.lua` 24 條全過，原 17 條加新 7 條：同樹編輯器擋、`--game-only` 放行、別棵樹的編輯器不擋、打包遊戲不擋、沒帶專案只警告、訊息點名 slot 持有者、`--tree` 選樹。真實機器上，F 樹的編輯器 pid 69524（f-yvonne-hg，slot1）開著時，從 F 問回 `wait` 並點名，從 F 加 `--game-only` 回 `go`，從 C、E 問都回 `go`。

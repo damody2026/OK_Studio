@@ -16,7 +16,7 @@ local function exists(f) return get(f) ~= nil end
 -- Runs the arbiter: stdout and stderr together unless split; nopath empties PATH so no PowerShell can start.
 local function run(cmd, o)
   o = o or {}
-  local env = 'set "OK_UNREAL_SLOTS=' .. ROOT .. '" && set "OK_UNREAL_SLOTS_FAKE=free=200 starts=' .. (o.starts or "") .. '" && '
+  local env = 'set "OK_UNREAL_SLOTS=' .. ROOT .. '" && set "OK_UNREAL_SLOTS_FAKE=free=200 starts=' .. (o.starts or "") .. ' ' .. (o.fake or "") .. '" && '
     .. (o.nopath and 'set "PATH=" && ' or "")
   local out, code = sh(env .. '"' .. LUA .. '" "' .. SLOT .. '" ' .. cmd .. (o.split and (' 2>"' .. ROOT .. '\\err.txt"') or " 2>&1"))
   return out, code, o.split and (get("err.txt") or "") or nil
@@ -139,6 +139,42 @@ T:case("may_build_releases_a_dead_exclusive_holder_and_goes", function(t)
   put("slot1\\owner.txt", LINE .. " [need 60]\n"); waiter("f-w"); absent_since(6, LINE .. " [need 60]")
   local out, code = run("may-build", { starts = OLDER })
   t:eq(code, 0); t:contains(out, "released dead claim"); t:contains(out, "go\n"); t:eq(get("slot1\\owner.txt"), "")
+end)
+
+-- editor locks (may-build) -----------------------------------------------------------------------------------------
+-- Run from the project root, so the caller's checkout is this one.
+local HERE = ok.path.abs("."):gsub("\\", "/")
+local function editor(min_ago, project) return pstamp(NOW - min_ago * 60) .. "@" .. project end
+
+T:case("may_build_waits_for_an_editor_of_this_checkout", function(t)
+  local out, code = run("may-build", { fake = "editors=" .. editor(3, HERE) })
+  t:eq(code, 3); t:contains(out, "wait: an Unreal editor of this checkout runs"); t:contains(out, "LNK1104")
+  t:contains(out, "may-build --game-only")
+end)
+T:case("may_build_game_only_goes_past_that_editor", function(t)
+  local out, code = run("may-build --game-only", { fake = "editors=" .. editor(3, HERE) })
+  t:eq(code, 0); t:eq(out, "go\n")
+end)
+T:case("an_editor_of_another_checkout_does_not_block", function(t)
+  local out, code = run("may-build", { fake = "editors=" .. editor(3, "E:/OpenKoikatsu") })
+  t:eq(code, 0); t:eq(out, "go\n")
+end)
+T:case("a_packaged_game_does_not_block", function(t)
+  local out, code = run("may-build", { starts = pstamp(NOW - 120) })
+  t:eq(code, 0); t:eq(out, "go\n")
+end)
+T:case("an_editor_without_a_project_only_warns", function(t)
+  local out, code, err = run("may-build", { fake = "editors=" .. editor(3, "-"), split = true })
+  t:eq(code, 0); t:eq(out, "go\n"); t:contains(err, "without a project on its command line")
+end)
+T:case("the_editor_is_named_with_its_slot_holder", function(t)
+  put("slot1\\owner.txt", "f-r reader " .. stamp(NOW - 5 * 60) .. "\n")
+  local out, code = run("may-build", { fake = "editors=" .. editor(4, HERE) })
+  t:eq(code, 3); t:contains(out, "f-r (slot1)")
+end)
+T:case("may_build_tree_option_picks_the_checkout", function(t)
+  local out, code = run("may-build --tree E:/OpenKoikatsu", { fake = "editors=" .. editor(3, "E:/OpenKoikatsu") })
+  t:eq(code, 3); t:contains(out, "an Unreal editor of this checkout runs")
 end)
 
 T:run()

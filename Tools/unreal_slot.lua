@@ -11,8 +11,10 @@
 --   Tools\lua\lua.exe Tools\unreal_slot.lua status [--quiet | --full]
 --        --quiet reads the slot and queue files only (no process scan, no PowerShell); without a flag the scan is
 --        skipped while an exclusive measurement ([need >= 60]) holds a slot; --full always scans. Glance with --quiet.
---   Tools\lua\lua.exe Tools\unreal_slot.lua may-build                             exit 0 go, exit 3 wait
+--   Tools\lua\lua.exe Tools\unreal_slot.lua may-build [--game-only] [--tree <checkout>]   exit 0 go, exit 3 wait
 --        scans the machine: ask it once, right before a build starts. A session that is waiting does not poll it.
+--        Also waits while an Unreal editor of the caller's checkout (the working folder's, or --tree) runs: it locks
+--        that checkout's module DLLs and the editor target fails LNK1104. --game-only: only the game target is built.
 --   A claim nobody uses is given back while someone waits: held 5 min and no Unreal of its own seen for 5 min in a
 --   row (see reap_dead_claims_locked; only the claim is released, no process is stopped). Launch right after claiming.
 --   Tests: Tools\lua\lua.exe Tools\tests\test_unreal_slot.lua
@@ -112,6 +114,24 @@ local function unreal_starts()
   local list = {}
   for start, exe in out:gmatch("(%d+) ([^\r\n]+)") do
     if not exe:lower():match("\\windows\\[^\\]+%.exe$") then list[#list + 1] = start end
+  end
+  return list
+end
+
+-- The same Unreal processes as unreal_starts with what may-build needs: { pid, start, exe, project } where project is
+-- the folder of the .uproject on the command line (nil when none is given) and editor is true for UnrealEditor(-Cmd),
+-- the ones that load this tree's own module DLLs (a packaged game runs from its stage and locks none of them).
+local function unreal_procs()
+  local out = proc.output({ "powershell", "-NoProfile", "-Command",
+    "Get-CimInstance Win32_Process | ?{$_.Name -match '^(UnrealEditor(-Cmd)?|OpenKoikatsu|StreetSocialCity(-Cmd)?)\\.exe$'} | " ..
+    "%{ '' + $_.ProcessId + '|' + $_.CreationDate.ToString('yyyyMMddHHmmss') + '|' + $_.ExecutablePath + '|' + $_.CommandLine }" }, { check = false }) or ""
+  local list = {}
+  for pid, start, exe, cmd in out:gmatch("(%d+)|(%d+)|([^|\r\n]*)|([^\r\n]*)") do
+    if not exe:lower():match("\\windows\\[^\\]+%.exe$") then
+      local uproject = cmd:match('"([^"]-%.uproject)"') or cmd:match("(%a:[^%s\"]-%.uproject)")
+      list[#list + 1] = { pid = tonumber(pid), start = start, exe = exe, editor = exe:lower():match("\\unrealeditor[^\\]*%.exe$") ~= nil,
+        project = uproject and uproject:gsub("[\\/][^\\/]*$", "") or nil }
+    end
   end
   return list
 end
@@ -274,11 +294,11 @@ local function claim_stamp(line)
   return y and (y .. mo .. d .. h .. mi .. se) or nil
 end
 -- Call with the claim lock held. starts: unreal_starts(). waiting: someone is queued. Returns what was released, as lines.
-local function reap_dead_claims_locked(starts, waiting)
-  local released = {}
-  -- Which slot each Unreal belongs to: in start order, each goes to the latest claim made before it that has none yet
-  -- (holders launch soon after claiming). Plain "started after the claim" let the later holder's game cover an earlier
-  -- dead claim. A spare process (an editor and its commandlet) counts for an older claim: it errs on keeping a claim.
+-- Which slot each Unreal belongs to: in start order, each goes to the latest claim made before it that has none yet
+-- (holders launch soon after claiming). Plain "started after the claim" let the later holder's game cover an earlier
+-- dead claim. A spare process (an editor and its commandlet) counts for an older claim: it errs on keeping a claim.
+-- procs: { {start = "yyyyMMddHHmmss", …}, … }; sets .slot on the ones paired and returns { [slot] = true }.
+local function pair_processes(procs)
   local claims = {}
   for i = 1, SLOTS do
     local who, text = owner(i)
@@ -287,14 +307,22 @@ local function reap_dead_claims_locked(starts, waiting)
   end
   table.sort(claims, function(a, b) return a.stamp < b.stamp end)
   local sorted = {}
-  for _, s in ipairs(starts) do sorted[#sorted + 1] = s end
-  table.sort(sorted)
+  for _, p in ipairs(procs) do sorted[#sorted + 1] = p end
+  table.sort(sorted, function(a, b) return a.start < b.start end)
   local has = {}
-  for _, s in ipairs(sorted) do
+  for _, p in ipairs(sorted) do
     for k = #claims, 1, -1 do
-      if claims[k].stamp <= s and not has[claims[k].slot] then has[claims[k].slot] = true; break end
+      if claims[k].stamp <= p.start and not has[claims[k].slot] then has[claims[k].slot] = true; p.slot = claims[k].slot; break end
     end
   end
+  return has
+end
+
+local function reap_dead_claims_locked(starts, waiting)
+  local released = {}
+  local procs = {}
+  for _, s in ipairs(starts) do procs[#procs + 1] = { start = s } end
+  local has = pair_processes(procs)
   for i = 1, SLOTS do
     local who, text = owner(i)
     local line = who and (text:match("^[^\n]*") or "")
@@ -410,7 +438,15 @@ if FAKE then
   -- starts=<yyyyMMddHHmmss>;<…>: the Unreal processes the probe would find (their start times)
   local fake_starts = {}
   for s in (FAKE:match("starts=([%d;]+)") or ""):gmatch("%d+") do fake_starts[#fake_starts + 1] = s end
+  -- editors=<yyyyMMddHHmmss>@<project folder, or - for none>,…: Unreal editors among them (the others are games)
+  local fake_procs = {}
+  for _, s in ipairs(fake_starts) do fake_procs[#fake_procs + 1] = { pid = 100 + #fake_procs, start = s, exe = "X:\\Fake\\OpenKoikatsu.exe", editor = false } end
+  for s, project in (FAKE:match("editors=(%S+)") or ""):gmatch("(%d+)@([^,]+)") do
+    fake_procs[#fake_procs + 1] = { pid = 100 + #fake_procs, start = s, exe = "X:\\Fake\\UnrealEditor.exe", editor = true, project = project ~= "-" and project or nil }
+    fake_starts[#fake_starts + 1] = s
+  end
   unreal_starts = function() return fake_starts end
+  unreal_procs = function() return fake_procs end
   free_commit_gb = function() return free end
   busy_unreal = function() return busy and { busy .. " X:/Fake/UnrealEditor-Cmd.exe (+500 ms CPU in 2 s)" } or {} end
   FAKE = { pause = pause }
@@ -540,7 +576,46 @@ end
 -- Builds take no slot, so they used to run straight through someone else's exclusive measurement (2026-11-18 20:25:
 -- three trees compiling while c-lowspec was walking a quiet route). Call this before starting ANY build or cook:
 -- exit 0 = go ahead, exit 3 = an exclusive measurement holds the machine, wait and ask again.
-local function may_build()
+-- The checkout a path is in: the folder holding OpenKoikatsu.uproject, lower case with forward slashes, or nil.
+local function tree_of(dir)
+  local d = (dir or ""):gsub("\\", "/"):gsub("/+$", "")
+  while d ~= "" do
+    if path.is_file(d .. "/OpenKoikatsu.uproject") then return d:lower() end
+    local up = d:match("^(.*)/[^/]*$")
+    if not up or up == d then break end
+    d = up
+  end
+end
+local function norm(dir) return dir and (dir:gsub("\\", "/"):gsub("/+$", ""):lower()) or nil end
+
+-- An editor of the caller's checkout locks that checkout's module DLLs, so its editor target cannot link (2026-11-28:
+-- F got "go", built the game target, and the editor target failed LNK1104 on UnrealEditor-OKHGShading.dll held by
+-- another session's card reader editor, pid 5920). Only an editor of the same checkout blocks (each has its own
+-- Binaries); a packaged game blocks nothing. When the caller's checkout or an editor's project cannot be told, it is
+-- only said on stderr and "go" stands: holding back a build that would link is worse than one link error.
+-- Returns the stdout "wait: …" line, or nil.
+local function editor_lock(tree)
+  local procs = unreal_procs()
+  pair_processes(procs)
+  for _, p in ipairs(procs) do
+    if p.editor then
+      local who = p.slot and (owner(p.slot) .. " (slot" .. p.slot .. ")") or "not a slot holder's"
+      if not tree then
+        io.stderr:write("note: an Unreal editor runs (pid ", p.pid, ", ", p.exe, ", ", who, ") and this checkout cannot be told from the",
+          " working folder; if it is this checkout's, the editor target will fail to link (give --tree <checkout>)\n")
+      elseif not p.project then
+        io.stderr:write("note: an Unreal editor runs (pid ", p.pid, ", ", p.exe, ", ", who, ") without a project on its command",
+          " line; if it is this checkout's, the editor target will fail to link\n")
+      elseif norm(p.project) == tree then
+        return "wait: an Unreal editor of this checkout runs (pid " .. p.pid .. ", " .. p.exe .. ", " .. who .. ") and locks its"
+          .. " module DLLs: the editor target would fail to link (LNK1104); build only the game target now"
+          .. " (may-build --game-only) or wait until it closes"
+      end
+    end
+  end
+end
+
+local function may_build(game_only, tree)
   -- A dead claim (see reap_dead_claims_locked) may be what holds the machine: checked only when someone waits and a slot
   -- has been held long enough to be one, so an ordinary may-build still starts no process scan for it.
   local waiting = #queued() > 0
@@ -570,6 +645,10 @@ local function may_build()
         since and (", since " .. os.date("%H:%M:%S", since)) or "", "); a build would spoil its measurement\n")
       return 3
     end
+  end
+  if not game_only then
+    local locked = editor_lock(tree)
+    if locked then io.write(locked, "\n"); return 3 end
   end
   io.write("go\n")
   return 0
@@ -647,7 +726,7 @@ local function main()
   local note = table.concat(rest, " ")
   -- An agent name starting with "-" is a flag written where the name belongs (`claim --agent f-sceneload --what …`
   -- queued a phantom "--agent" that nobody would ever claim for, 2026-11-19). The name is positional: say it first.
-  if agent and cmd ~= "status" and agent:sub(1, 1) == "-" then
+  if agent and cmd ~= "status" and cmd ~= "may-build" and agent:sub(1, 1) == "-" then
     error("the agent name comes first and takes no flag: claim <agent> \"<what for>\" [--wait] [--need-gb N] [--lane <name>]", 0)
   end
   if agent and not agent:match("^[%w%-_]+$") then error("agent name: letters, digits, - or _", 0) end
@@ -681,7 +760,14 @@ local function main()
       os.exit(3)
     end
     io.write("keep\n"); os.exit(0)
-  elseif cmd == "may-build" then os.exit(may_build())
+  elseif cmd == "may-build" then
+    -- --game-only: only the game target is built (an editor does not lock it); --tree <checkout>: whose editor counts
+    -- (default: the checkout of the working folder, which a forwarding E/F copy passes on)
+    local game_only, tree = false, nil
+    for k = 2, #arg do
+      if arg[k] == "--game-only" then game_only = true elseif arg[k] == "--tree" then tree = arg[k + 1] end
+    end
+    os.exit(may_build(game_only, tree and (tree_of(tree) or norm(tree)) or tree_of(require("lfs").currentdir())))
   elseif cmd == "status" or not cmd then
     local scan
     for k = 2, #arg do if arg[k] == "--quiet" then scan = false elseif arg[k] == "--full" then scan = true end end
