@@ -21,6 +21,11 @@
 - **錯誤紀錄**：做錯的事與修正寫進 `Docs/ERROR_LOG.md`（街頭相關寫 `Docs/STREET_ERRORS.md`），兩邊合併時兩邊的列都保留。
 - **共用工作樹**：其他 session 可能同時改同一批檔案，只提交自己的 hunk。
 - **不能讓別組編譯失敗**：C／E／F 三組共用 `Tools/ok-extract`、`Tools/ok-rules`、`Plugins/`、`Source/`，任何一組的改動讓另一組編譯或連結失敗都是重大 bug，最優先修。改到這些共用程式碼（含 `Cargo.toml`／`Cargo.lock`、`.Build.cs`）的提交，提交前除了 `cargo check`（Rust 另跑 `--no-default-features`，那是 `build-release.cmd` 給 Unreal 的版本），還要實際建置會連結它的 Unreal 目標（遊戲 `OpenKoikatsu` Development 與編輯器）並確認連結成功。
+- **開卡不做每張卡的快取、不讀整棵 mods 樹**（使用者的硬規定，[Docs/CARD_OPEN_PERF_20261117.md](Docs/CARD_OPEN_PERF_20261117.md) 第十節）：開卡永遠是冷讀取，效能要從冷讀取本身省；卡片沒錄到的 mod 答案走基礎庫的 `mods_index.db` 點查詢，不去掃全部 zipmod。共用資源的快取可以，不行的是針對每張卡的快取。
+- **只停自己啟動的程式**：記下自己啟動時的 PID，或比對命令列裡自己的 port 再停；不要照 exe 名字、路徑或啟動時間停（同一個 exe 常同時被好幾個遊戲用，2026-10-25 這樣停掉了 C 遊戲的 ok-tts，見 Docs/ERROR_LOG.md）。
+- **Unreal 名額**：整機最多兩個 slot 持有者的 Unreal，加上使用者自己開的一個；一次握 slot 最多 20 分鐘，有人排隊就讓（`Tools/unreal_slot.lua` 的 `MAX_UNREAL`、`MAX_HOLD_MIN`，使用者的規定）。用完立刻關掉 Unreal 並 release：閒著的編輯器會鎖住這棵樹的 DLL，別人的 editor 目標連結不了。
+- **用本 checkout 的 `Tools\lua\lua.exe`**：`ok.root` 由載入的那份 `Tools/lua/ok/init.lua` 決定，拿別棵樹的 `lua.exe` 跑，腳本讀寫的就是那棵樹（在 C 的工作資料夾用 E 的 `lua.exe`，`ok.root` 是 `E:/OpenKoikatsu`）。
+- **發布包不帶 `.pdb`**（使用者 2026-11-23）：`Tools/package_studio_release.lua` 打包時排除並自檢，發現 `.pdb` 就失敗。
 - **所有建置與 ok-* 工具最多 8 條執行緒**：一台機器上常同時跑好幾個 session，不設上限機器會卡死。`cargo` 一律帶 `-j 8`；`Build.bat`／UBT 與打包、cook 用的 UAT（BuildCookRun）都帶 `-MaxParallelActions=8`；ok-extract、ok-rules、ok-game-mcp 等 ok-* 程式以 `RAYON_NUM_THREADS=8` 執行。
 - **建置前問 `may-build`、slot 領了就用**（整機只跑 `C:\portable\OpenKoikatsu\Tools\unreal_slot.lua`，E／F 的副本只轉發）：建置或 cook 前問一次 `Tools\lua\lua.exe Tools\unreal_slot.lua may-build`，回 `wait` 就先不建。除了獨占量測，同一棵樹有 Unreal 編輯器開著時它也回 `wait`（編輯器鎖著這棵樹的 DLL，editor 目標會 `LNK1104`），這時可以用 `may-build --game-only` 先建 game 目標。它每次都掃一次整機程式，**等待中不要拿它輪詢**，要等 slot 就用 `claim --wait`。`claim` 領到 slot 後要馬上把 Unreal 開起來：有人排隊時，領了 5 分鐘、又連續 5 分鐘沒有自己的 Unreal 的 claim 會被自動收回（只收 claim，不停程式）。
 
