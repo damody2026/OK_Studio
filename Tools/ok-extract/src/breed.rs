@@ -98,7 +98,17 @@ fn write_sections(parts: &[Value], form: &Form) -> Vec<u8> {
 struct Mixer { rng: Rng, picks: BTreeMap<String, bool>, sources: BTreeMap<String, Option<bool>>, forced: BTreeMap<String, bool>,
     /// Groups (`group`) whose parent is settled before the draw: the hair of a parent whose own hairstyle cannot be
     /// shown is no hair at all, so it comes from the other one (`file::breed_whole`).
-    groups: BTreeMap<String, bool> }
+    groups: BTreeMap<String, bool>,
+    /// Recessive (carried) alleles: what each parent holds unseen, per field ("face.pupil.0.id"), read from her `okDn`
+    /// (`alleles`); `.0` the mother's, `.1` the father's. A card that is not a bred child has none, and then nothing
+    /// here draws or decides anything -- the same seed makes the same child it did before this existed.
+    carried: (BTreeMap<String, Value>, BTreeMap<String, Value>),
+    /// Which allele a parent passes on, decided once per gene group per side (`group#mother`).
+    contributed: BTreeMap<String, bool>,
+    /// What the child herself carries unseen: the allele of the pair she did not express.
+    hidden: BTreeMap<String, Value>,
+    /// Fields where what she shows is a gene that skipped a generation: her parent carried it without showing it.
+    surfaced: std::collections::BTreeSet<String> }
 
 /// The group a whole-number field belongs to: decided once for all of it.
 fn group(section: &str, path: &str) -> String {
@@ -112,6 +122,30 @@ fn group(section: &str, path: &str) -> String {
 }
 
 impl Mixer {
+    /// The allele one parent passes on for this field: what she shows, or what she carries unseen.
+    ///
+    /// A parent holds two alleles of a gene -- the one her card shows and the one her own parents gave her that she
+    /// did not express (`okDn`'s `alleles`) -- and passes on one of them, drawn **once per gene group** so a gene
+    /// whose parts were made together (the hair, the eyes as a pair) stays whole. A card that is not a bred child
+    /// carries nothing, and then this draws nothing and returns what she shows: **a pair with no carried alleles
+    /// consumes exactly the randomness it did before carriers existed and makes the same child.**
+    ///
+    /// A forced field (`file::breed_whole`'s retry, after a child could not be opened) uses what the parents show,
+    /// never a carried allele: that retry is the way out when a resurfaced grandparent's part has no Sideloader
+    /// entry in either parent (`sideloader_select` keeps only the parents' own).
+    fn allele(&mut self, section: &str, path: &str, key: &str, shown: &Value, from_father: bool) -> (Value, bool) {
+        if !matches!(section, "face" | "body" | "hair") { return (shown.clone(), false) }
+        if self.forced.contains_key(key) { return (shown.clone(), false) }
+        let carried = if from_father { self.carried.1.get(key) } else { self.carried.0.get(key) };
+        let Some(carried) = carried.cloned() else { return (shown.clone(), false) };
+        if carried == *shown { return (shown.clone(), false) }
+        let g = format!("{}#{}", group(section, path), if from_father { "father" } else { "mother" });
+        let take = match self.contributed.get(&g) {
+            Some(&take) => take,
+            None => { let take = self.rng.chance(0.5); self.contributed.insert(g, take); take }
+        };
+        if take { (carried, true) } else { (shown.clone(), false) }
+    }
     fn pick(&mut self, group: String) -> bool {
         if let Some(&picked) = self.picks.get(&group) { return picked; }
         let settled = self.groups.get(&group).copied();
@@ -167,11 +201,22 @@ impl Mixer {
                 }
             }
             _ => {
-                let mut father = a != b && self.pick(group(section, path));
-                // (a gene her parents' data could not show, taken from the other parent: ile::breed_whole)
-                if a != b { if let Some(f) = self.forced.get(&format!("{section}.{path}")) { father = *f; } }
-                self.sources.insert(format!("{section}.{path}"), (a != b).then_some(father));
-                if father { b.clone() } else { a.clone() }
+                let key = format!("{section}.{path}");
+                let ((ma, m_carried), (fa, f_carried)) =
+                    (self.allele(section, path, &key, a, false), self.allele(section, path, &key, b, true));
+                let mut father = ma != fa && self.pick(group(section, path));
+                // (a gene her parents' data could not show, taken from the other parent: `file::breed_whole`)
+                if ma != fa { if let Some(f) = self.forced.get(&key) { father = *f; } }
+                self.sources.insert(key.clone(), (ma != fa).then_some(father));
+                // A gene that skipped a generation: what she shows is an allele her parent carried without showing it.
+                if if father { f_carried } else { m_carried } { self.surfaced.insert(key.clone()); }
+                let (shown, unseen) = if father { (fa, ma) } else { (ma, fa) };
+                // What she did not express she still carries, so it can show again in a grandchild. Only her body,
+                // face and hair: a personality option or a birthday resurfacing is noise, not a trait (`allele`
+                // ignores the rest on the way in too, and her name is written over further down).
+                if matches!(section, "face" | "body" | "hair") && unseen != shown { self.hidden.insert(key, unseen); }
+                else { self.hidden.remove(&key); }
+                shown
             }
         }
     }
@@ -703,7 +748,8 @@ fn unmixed_key(outfit: usize) -> String { format!("clothes.outfit{outfit}") }
 /// reed with some whole-number fields (section.path) taken from the father (	rue) or the mother whatever the draw.
 fn breed_forced(mother: &[u8], father: &[u8], seed: u64, files: (&Path, &Path), forced: &BTreeMap<String, bool>,
     groups: &BTreeMap<String, bool>) -> Result<Bred, String> {
-    let mut mixer = Mixer { rng: Rng(seed ^ 0x6F6B_4272_6565_6421), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: forced.clone(), groups: groups.clone() };
+    let mut mixer = Mixer { rng: Rng(seed ^ 0x6F6B_4272_6565_6421), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: forced.clone(), groups: groups.clone(),
+        carried: (carried_alleles(mother), carried_alleles(father)), contributed: BTreeMap::new(), hidden: BTreeMap::new(), surfaced: Default::default() };
     let (bm, bf) = (crate::appearance::blocks_from_card(mother)?, crate::appearance::blocks_from_card(father)?);
     let from_father = mixer.rng.chance(0.5);
     let (base_card, base, other) = if from_father { (father, &bf, &bm) } else { (mother, &bm, &bf) };
@@ -795,6 +841,10 @@ fn breed_forced(mother: &[u8], father: &[u8], seed: u64, files: (&Path, &Path), 
         "clothes_not_mixed": unmixed,
         "bottom_added": skirted,
         "hairdeck": if hairdeck { serde_json::Value::from(side(hair_from_father)) } else { serde_json::Value::Null },
+        // What she carries unseen: the allele of each pair she did not express, for her own children (`allele`).
+        "alleles": alleles_record(&mixer.hidden),
+        // Genes that skipped a generation: she shows what a parent carried without showing it.
+        "carried_from_grandparent": mixer.surfaced.iter().cloned().collect::<Vec<_>>(),
     });
     let card = crate::tree_answers::with_chunk(&card, DNA_CHUNK, &serde_json::to_vec(&record).unwrap())?;
     let pick = |g: &str| side(mixer.picks.get(g).copied().unwrap_or(from_father));
@@ -838,6 +888,34 @@ fn genes_to_change(bred: &Bred, gaps: &[(i64, i64)]) -> BTreeMap<String, bool> {
         }
     }
     out
+}
+
+
+// --------------------------------------------------------- recessive (carried) alleles
+
+/// What a card carries unseen: her `okDn`'s `alleles`, a field ("face.pupil.0.id") to the allele she holds but does
+/// not show. An ordinary card (not a bred child) carries nothing, and then breeding behaves exactly as it did before
+/// carriers existed. Only whole numbers and names travel: a carried value has to be one a card can hold on its own,
+/// and that also keeps a resurfaced allele to the kind of field `sideloader_select` can reason about.
+fn carried_alleles(card: &[u8]) -> BTreeMap<String, Value> {
+    let Some(record) = dna(card) else { return BTreeMap::new() };
+    let Some(alleles) = record.get("alleles").and_then(|a| a.as_object()) else { return BTreeMap::new() };
+    alleles.iter().filter_map(|(k, v)| Some((k.clone(), match v {
+        serde_json::Value::Number(n) if n.is_i64() => Value::from(n.as_i64()?),
+        serde_json::Value::String(s) => Value::from(s.as_str()),
+        serde_json::Value::Bool(b) => Value::from(*b),
+        _ => return None,
+    }))).collect()
+}
+
+/// The child's own carried alleles for her `okDn`, in the same shape `carried_alleles` reads.
+fn alleles_record(hidden: &BTreeMap<String, Value>) -> serde_json::Value {
+    serde_json::Value::Object(hidden.iter().filter_map(|(k, v)| Some((k.clone(), match v {
+        Value::Integer(n) => serde_json::Value::from(n.as_i64()?),
+        Value::String(s) => serde_json::Value::from(s.as_str()?),
+        Value::Boolean(b) => serde_json::Value::from(*b),
+        _ => return None,
+    }))).collect())
 }
 
 // ------------------------------------------------------------------ depending on the parents
@@ -1121,9 +1199,75 @@ pub mod file {
 mod tests {
     use super::*;
 
+    /// A gene she does not show she still carries, and it can show again in her own children. The draw happens only
+    /// where something is carried, so two ordinary cards make the child they always made.
+    #[test]
+    fn a_carried_gene_can_show_again_in_the_next_generation() {
+        const KEY: &str = "face.pupil.id";
+        let face = |id: i64| Value::Map(vec![("pupil".into(), Value::Map(vec![("id".into(), Value::from(id))]))]);
+        let id_of = |v: &Value| map_get(v, "pupil").and_then(|p| map_get(p, "id")).and_then(|i| i.as_i64()).unwrap();
+        let carrying = |pairs: &[(&str, i64)]| -> BTreeMap<String, Value> {
+            pairs.iter().map(|(k, v)| ((*k).to_owned(), Value::from(*v))).collect()
+        };
+        let run = |seed: u64, carried: (BTreeMap<String, Value>, BTreeMap<String, Value>), a: i64, b: i64| {
+            let mut m = Mixer { rng: Rng(seed), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(),
+                groups: BTreeMap::new(), carried, contributed: BTreeMap::new(), hidden: BTreeMap::new(), surfaced: Default::default() };
+            let child = m.mix("face", "", &face(a), &face(b));
+            (id_of(&child), m.hidden.get(KEY).and_then(|v| v.as_i64()), m.contributed.len())
+        };
+
+        // Two ordinary cards: she shows one parent's pupils and carries the other's, and **nothing was drawn for
+        // the carrier** (`contributed` empty) -- that is what keeps a seed making the same child as before.
+        for seed in 0..32u64 {
+            let (shown, hidden, draws) = run(seed, Default::default(), 3, 8);
+            assert!(shown == 3 || shown == 8, "{shown}");
+            assert_eq!(hidden, Some(if shown == 3 { 8 } else { 3 }), "the allele she did not show is the one she carries");
+            assert_eq!(draws, 0, "a pair that carries nothing must not draw");
+        }
+
+        // Her mother shows 3 and carries 8 (from the grandparents); the father shows 5. The child can show 8 --
+        // a gene neither of her parents shows -- and whatever happens it is one of the three alleles in play.
+        let mut seen: std::collections::BTreeSet<i64> = Default::default();
+        for seed in 0..64u64 {
+            let (shown, _, _) = run(seed, (carrying(&[(KEY, 8)]), BTreeMap::new()), 3, 5);
+            assert!([3, 5, 8].contains(&shown), "an allele out of nowhere: {shown}");
+            seen.insert(shown);
+        }
+        assert!(seen.contains(&8), "a carried allele must be able to show again: saw {seen:?}");
+        assert!(seen.contains(&5) && seen.contains(&3), "and the shown ones still do: saw {seen:?}");
+
+        // Both show the same and one carries another: the pair can still be two different alleles, so what she
+        // does not show is carried on.
+        let (shown, hidden, _) = run(7, (carrying(&[(KEY, 8)]), BTreeMap::new()), 3, 3);
+        assert!(shown == 3 || shown == 8);
+        assert_eq!(hidden, Some(if shown == 3 { 8 } else { 3 }));
+
+        // Carried alleles travel as `okDn` does: what `alleles_record` writes, `carried_alleles` reads back.
+        let hidden: BTreeMap<String, Value> = carrying(&[(KEY, 8), ("face.head.id", 2)]);
+        let record = alleles_record(&hidden);
+        assert_eq!(record["face.pupil.id"], serde_json::json!(8));
+        assert_eq!(record["face.head.id"], serde_json::json!(2));
+
+        // The retry that saves a child who cannot be opened (`file::breed_whole`) must be able to get rid of a
+        // resurfaced allele: a forced field uses what the parents show, never what they carry.
+        let mut m = Mixer { rng: Rng(1), picks: BTreeMap::new(), sources: BTreeMap::new(),
+            forced: [(KEY.to_owned(), true)].into_iter().collect(), groups: BTreeMap::new(),
+            carried: (carrying(&[(KEY, 8)]), BTreeMap::new()), contributed: BTreeMap::new(), hidden: BTreeMap::new(), surfaced: Default::default() };
+        assert_eq!(id_of(&m.mix("face", "", &face(3), &face(5))), 5, "forced takes the father's own value");
+        assert_eq!(m.contributed.len(), 0, "and does not draw a carrier at all");
+
+        // Only the body, face and hair carry: a personality option resurfacing is noise, not a trait.
+        let mut m = Mixer { rng: Rng(1), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(),
+            groups: BTreeMap::new(), carried: (carrying(&[("parameter.personality", 8)]), BTreeMap::new()),
+            contributed: BTreeMap::new(), hidden: BTreeMap::new(), surfaced: Default::default() };
+        let _ = m.mix("parameter", "", &Value::Map(vec![("personality".into(), Value::from(3))]),
+            &Value::Map(vec![("personality".into(), Value::from(5))]));
+        assert_eq!(m.contributed.len(), 0, "parameters do not carry");
+    }
+
     fn mixer(seed: u64, picks: &[(&str, bool)]) -> Mixer {
         Mixer { rng: Rng(seed), picks: picks.iter().map(|(k, v)| ((*k).to_owned(), *v)).collect(),
-            sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new() }
+            sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new(), carried: Default::default(), contributed: BTreeMap::new(), hidden: BTreeMap::new(), surfaced: Default::default() }
     }
 
     /// A `KKEx` with ABMX data for the named bones, each scaled `s` on all three axes.
@@ -1341,7 +1485,7 @@ mod tests {
     #[test]
     fn mixing_is_repeatable_and_between_the_parents() {
         let face = |v: f32| Value::Map(vec![("shapeValueFace".into(), Value::Array((0..52).map(|_| Value::F32(v)).collect())), ("headId".into(), Value::from(if v < 0.5 { 1 } else { 2 }))]);
-        let run = |seed| { let mut m = Mixer { rng: Rng(seed), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new() }; m.mix("face", "", &face(0.2), &face(0.8)) };
+        let run = |seed| { let mut m = Mixer { rng: Rng(seed), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new(), carried: Default::default(), contributed: BTreeMap::new(), hidden: BTreeMap::new(), surfaced: Default::default() }; m.mix("face", "", &face(0.2), &face(0.8)) };
         assert_eq!(run(7), run(7));
         let child = run(7);
         let values: Vec<f64> = map_get(&child, "shapeValueFace").unwrap().as_array().unwrap().iter().map(|v| as_f64(v).unwrap()).collect();
@@ -1352,14 +1496,14 @@ mod tests {
 
     #[test]
     fn colours_blend_as_one() {
-        let mut m = Mixer { rng: Rng(3), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new() };
+        let mut m = Mixer { rng: Rng(3), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new(), carried: Default::default(), contributed: BTreeMap::new(), hidden: BTreeMap::new(), surfaced: Default::default() };
         let c = |r: f32| Value::Array(vec![Value::F32(r), Value::F32(r), Value::F32(r), Value::F32(1.0)]);
         let out = m.mix("hair", "baseColor", &c(0.0), &c(1.0));
         let v: Vec<f64> = out.as_array().unwrap().iter().map(|v| as_f64(v).unwrap()).collect();
         assert!((v[0] - v[1]).abs() < 0.2 && (v[1] - v[2]).abs() < 0.2 && v[3] == 1.0, "{v:?}");
         // Hair in HSV: red and blue meet as a bright purple, not RGB's darker half.
         for seed in 0..32 {
-            let mut m = Mixer { rng: Rng(seed), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new() };
+            let mut m = Mixer { rng: Rng(seed), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new(), carried: Default::default(), contributed: BTreeMap::new(), hidden: BTreeMap::new(), surfaced: Default::default() };
             let rgb = |r: f32, g: f32, b: f32| Value::Array(vec![Value::F32(r), Value::F32(g), Value::F32(b), Value::F32(1.0)]);
             let out = m.mix("hair", "parts.0.baseColor", &rgb(0.9, 0.1, 0.1), &rgb(0.1, 0.1, 0.9));
             let v: Vec<f64> = out.as_array().unwrap().iter().map(|v| as_f64(v).unwrap()).collect();
@@ -1399,7 +1543,7 @@ mod tests {
             clothes_parts(&c).iter().take(4).map(|p| map_get(p, "id").unwrap().as_i64().unwrap()).collect::<Vec<_>>() };
         for seed in 0..64 {
             let (mut mine, theirs) = (blocks([1, 2, 3, 4]), blocks([11, 0, 13, 14]));
-            let mut m = Mixer { rng: Rng(seed), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new() };
+            let mut m = Mixer { rng: Rng(seed), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new(), carried: Default::default(), contributed: BTreeMap::new(), hidden: BTreeMap::new(), surfaced: Default::default() };
             let taken = mix_clothes(&mut mine, &theirs, false, &mut m, &[]);
             let got = ids(&mine);
             // Never undressed: the father wears no bottom, so hers stays. Bra and shorts go together.
@@ -1410,7 +1554,7 @@ mod tests {
         }
         // An outfit kept whole: nothing taken.
         let (mut mine, theirs) = (blocks([1, 2, 3, 4]), blocks([11, 12, 13, 14]));
-        let mut m = Mixer { rng: Rng(3), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new() };
+        let mut m = Mixer { rng: Rng(3), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new(), carried: Default::default(), contributed: BTreeMap::new(), hidden: BTreeMap::new(), surfaced: Default::default() };
         assert!(mix_clothes(&mut mine, &theirs, false, &mut m, &[0]).is_empty());
         assert_eq!(ids(&mine), [1, 2, 3, 4]);
         assert_eq!(failing_outfits("sealing open failed: outfit 4: x | outfit 4 clothes [1] | outfit 12: y"), [4, 12]);
@@ -1419,7 +1563,7 @@ mod tests {
         for seed in 0..64 {
             let (base, other) = (blocks([11, 0, 13, 14]), blocks([1, 2, 3, 4]));
             let mut mine = base.clone();
-            let mut m = Mixer { rng: Rng(seed), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new() };
+            let mut m = Mixer { rng: Rng(seed), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new(), carried: Default::default(), contributed: BTreeMap::new(), hidden: BTreeMap::new(), surfaced: Default::default() };
             let taken = mix_clothes(&mut mine, &other, true, &mut m, &[]);
             let skirted = cover_bare_outfits(&mut mine, &base, &other, &taken);
             let got = ids(&mine);

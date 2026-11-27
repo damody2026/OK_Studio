@@ -990,3 +990,48 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
  #[test]fn legacy_portable_restores_exact_original_mod_metadata(){let root=&crate::test_support::game_path("");let p=Path::new(crate::test_support::project_path!("Content/CharacterCards/CrowdAPNG/C000.png"));if !root.ok_exists()||!p.ok_exists(){return;}let bytes=crate::gamefs::read(p).unwrap();let cache=Path::new(crate::test_support::project_path!("Saved/AppearanceEditor/cache"));fs::create_dir_all(cache).unwrap();let metadata=original_metadata(root,cache,&bytes).unwrap().expect("legacy metadata restored");let t=targets().into_iter().find(|t|t.key=="eyebrow").unwrap();let result=patch_with_metadata(&bytes,&t,None,0,Some(metadata)).unwrap();let card=crate::card::parse_card_bytes_mode(&result,0,false).unwrap();assert!(card.resolves.len()>10,"original mod references missing");assert!(!card.me_tex.keys().any(|k|k.3.contains("mayuge")&&k.4=="maintex"),"old eyebrow texture override survived");assert!(card.me_tex.keys().any(|k|k.3.contains("body")),"unrelated body textures were removed");assert_eq!(card.eyebrow_id,0);let data=blocks_from_card(&result).unwrap();let kkex=decode(&data["KKEx"]).unwrap();assert!(kkex.as_map().unwrap().iter().any(|(k,_)|k.as_str()==Some(PROVENANCE)));}
  #[test]fn patch_preserves_other_blocks_and_values(){let path=Path::new(crate::test_support::project_path!("Content/CharacterCards/CrowdAPNG/C000.png"));if !path.ok_exists(){return;}let original=crate::gamefs::read(path).unwrap();let before=crate::card::parse_card_bytes_mode(&original,0,false).unwrap();let t=targets().into_iter().find(|t|t.key=="eyebrow").unwrap();let item=Item{key:"test".into(),guid:String::new(),source:String::new(),entry:crate::list::ListEntry{id:3,category_no:406,..Default::default()}};let patched=patch(&original,&t,Some(&item),0).unwrap();let after=crate::card::parse_card_bytes_mode(&patched,0,false).unwrap();assert_eq!(after.eyebrow_id,3);assert_eq!(after.shape_face,before.shape_face);assert_eq!(after.shape_body,before.shape_body);assert_eq!(after.clothes_ids,before.clothes_ids);assert_eq!(after.hair_ids,before.hair_ids);assert_eq!(after.pupil_ids,before.pupil_ids);}
 }
+/// Why `--appearance`'s report path must not be written to, if it must not. The two arguments are
+/// `<request JSON> <report JSON>`, and on 2026-11-28 a `--appearance overlays <card>` -- `overlays` read as the
+/// request, the card as the report -- overwrote `Content/CharacterCards/StreetHeroines/alice.png` and `megumin.png`
+/// with a 72-byte error object (Docs/ERROR_LOG.md). Character cards are not in version control, so there is nothing
+/// to check out. The report is JSON: a path that names a picture, or that lives among the cards, is a mistake, and
+/// so is an existing file that begins with a PNG signature.
+pub fn refuse_report_path(path: &std::path::Path) -> Option<String> {
+    let says = |why: &str| Some(format!("--appearance writes its report here and would overwrite {}: {why}. \
+        Its two arguments are <request JSON> <report JSON>; write the report under Saved/.", path.display()));
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if matches!(ext.as_str(), "png" | "apng" | "jpg" | "jpeg") { return says("that is a picture, not a report") }
+    if path.components().any(|c| c.as_os_str().eq_ignore_ascii_case("CharacterCards")) {
+        return says("it is inside CharacterCards, where the character cards live");
+    }
+    let mut head = [0u8; 8];
+    if std::fs::File::open(path).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_ok()
+        && head == *b"\x89PNG\r\n\x1a\n" { return says("the file already there is a PNG") }
+    None
+}
+
+#[cfg(test)]
+mod report_path_tests {
+    use std::path::Path;
+    #[test]
+    fn a_card_is_never_taken_for_the_report_to_write() {
+        // What actually happened: the card's own path in the report slot.
+        assert!(super::refuse_report_path(Path::new("Content/CharacterCards/StreetHeroines/alice.png")).is_some());
+        // Either reason alone is enough: a picture anywhere, and anything inside CharacterCards.
+        assert!(super::refuse_report_path(Path::new("Saved/whatever.png")).is_some());
+        assert!(super::refuse_report_path(Path::new("Content/CharacterCards/notes.json")).is_some());
+        assert!(super::refuse_report_path(Path::new("content/charactercards/x.json")).is_some(), "the check ignores case");
+        // An ordinary report path is left alone, whether or not it exists yet.
+        assert!(super::refuse_report_path(Path::new("Saved/Reports/appearance.json")).is_none());
+        // An existing PNG under another name is still refused (the third reason: what is already there).
+        let dir = std::env::temp_dir().join("ok-report-path-test");
+        let _ = std::fs::create_dir_all(&dir);
+        let card = dir.join("looks-like-a-report.json");
+        std::fs::write(&card, b"\x89PNG\r\n\x1a\nrest of a card").unwrap();
+        assert!(super::refuse_report_path(&card).is_some(), "an existing PNG is refused whatever it is called");
+        let plain = dir.join("real-report.json");
+        std::fs::write(&plain, b"{\"valid\":true}").unwrap();
+        assert!(super::refuse_report_path(&plain).is_none(), "an existing JSON report is overwritten as before");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

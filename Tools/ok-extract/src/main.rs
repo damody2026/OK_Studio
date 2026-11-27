@@ -47,6 +47,7 @@ fn main() {
     if out == "--appearance" {
         let request=args.next().expect("request JSON required");
         let report=args.next().expect("report JSON required");
+        if let Some(why)=ok_extract::appearance::refuse_report_path(PathBuf::from(&report).as_path()){eprintln!("ok-extract: {why}");std::process::exit(2);}
         let result=ok_extract::appearance::request(&game,PathBuf::from(request).as_path());
         let value=match result {Ok(v)=>v,Err(e)=>serde_json::json!({"valid":false,"error":e})};
         std::fs::write(report,serde_json::to_vec(&value).unwrap()).expect("write appearance report");

@@ -8228,3 +8228,5 @@ Unreal 兩個目標都重編連結成功。
 - **教訓一：寫出檔案的 CLI，參數順序記不清就先查 `main.rs`／`oklib.rs` 的那一行，不要靠印象試。** 這類工具不會問「這個檔已存在，要覆寫嗎」。
 - **教訓二：拿不進版控的資料（角色卡、基礎庫）當參數時，先確認那個位置是輸入還是輸出。** 輸出路徑一律指到 `Saved/` 底下。
 - 事後掃過 `Content/CharacterCards`、`Saved`、`UserData` 的 `*.png`，小於 2 KB 的只有 ramp 與貼圖，沒有別的卡被毀。
+
+**2026-11-28 補上守衛**：`--appearance` 寫 report 之前先過 `appearance::refuse_report_path`（`appearance.rs`）—— 輸出路徑若是圖片副檔名、落在 `CharacterCards` 底下，或那個位置已經放著一個 PNG，就印出「它的兩個參數是 `<request JSON> <report JSON>`，report 寫到 `Saved/` 底下」並以 exit 2 結束，不寫任何東西。當初毀掉卡的那行指令現在原封不動再打一次，卡還是 78,779,821 bytes。
