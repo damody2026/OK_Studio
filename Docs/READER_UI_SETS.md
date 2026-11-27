@@ -57,6 +57,13 @@ UOKReaderScreen::SwitchTo(name)
 - **三色两字阶**：纸 `#F2EFE8`、墨 `#000000`、红 `#DA291C`，其余一律由透明度派生（0.10／0.20／0.55）；页标题 40，其余 11–12。写在 `DUI/SwissPreset.dui`。
 - **直线**：圆角、阴影、渐层全部关掉，分隔线是 20%／10% 墨色细线。
 - **自己的资讯架构**：编辑分页 6 类 22 页（设计包重排的 `pages.json`），预设那套的 `pages.json` 一个字都没动，两份互不影响。
+- **忙的时候看得出来**（2026-11-28 补）：进度条是墨色（不是 DreamGUI 预设的蓝）、通知文字是墨色或红色（不是为深色介面挑的青／黄／橘／绿，那些在纸上几乎看不见）、**此刻不收输入的控件整个淡到 40%**。
+  最后一条尤其要紧：读卡器很少停用单一控件，它停用的是**整个面板**（套用外观素材时的 `ShapePanel`）或**整个控制器**（写人物卡时），
+  而 UMG 的子控件自己的 enabled 旗标仍是 true，所以 `S->GetIsEnabled()` 在一整页冻住时每个控件都说「我好得很」——
+  `Sync` 因此是往上走整条 parent 链问（链尾的控制器是 `UUserWidget`，不在 `GetParent()` 链上，要另外问一次）。
+  预设介面的控件是实心的，本来就有停用色，所以 `DisabledDim` 留 1 ＝ 不碰它。
+  **这只是外观**：`IsOperable()`（以及 MCP 报什么、拒绝什么）仍只看控件自己的旗标，没有跟着放宽——改它会动到
+  `ui_press`／`ok.ReaderScreen` 在那些时段的行为，而别的 session 的脚本正在用。
 - **目前在哪一页看得出来**（2026-11-28 补）：分类栏与二级选单上，你正在的那一项带红色淡底。
   原本只有「其余项淡到 70%」这一个标记 —— 那在预设介面够用（它的按钮是实心的，一个变暗的实心方块看得出来），
   但瑞士的按钮是透明的，于是只剩文字 100% 黑对 70% 黑，**第一眼根本看不出自己在哪**（这是我把按钮改透明时带进来的）。
@@ -106,7 +113,13 @@ UOKReaderScreen::SwitchTo(name)
    ```
    （`--set all` 编全部；需要先建好编辑器目标。编辑器开着时存档 `.dui` 会自动重编。）
 5. `Source/OpenKoikatsu/OKReaderUi.cpp` 的 `Sets()` 加一笔：`Name`／`Label`／`About`／`Content`（就是 `<Name>`）／可选的 `PagesFile`／`FStyle`（面板宽度、顶栏高度那几个 C++ 才知道的数字）。
-   **如果你那套的按钮是透明的，记得给 `CurrentMark` 一个颜色**，否则分类栏与二级选单上「你在哪一页」只剩文字深浅，等于没有标记。
+   **如果你那套的按钮是透明的或底色是浅的，这三个旗标都要给**：`CurrentMark`（否则「你在哪一页」只剩文字深浅，等于没有标记）、
+   `DisabledDim`（否则冻住的页面看起来仍然可按）、`bNoticeOnPaper`（否则控制器那些为深色介面挑的青／黄／白通知在浅底上看不见）。
+   这三条都是**浅色或透明介面才会踩到的坑**，预设介面不受影响，所以不会有人替你先发现。
+6b. **控件的外观不在 preset 里**：`Native.Slider`／`TextInput`／`Dropdown`／`ProgressBar`／`ScrollBox` 这些控件各自有
+   style struct，preset 的 `style` 区块碰不到它们，不写就是 DreamGUI 的预设深色与蓝色。连**画面自己的**
+   `BusyBar`、`LeftScroll`／`RightScroll` 也要写（它们在 `ReaderScreen.dui` 里，不在 Controls/）。
+   巢状的也可以：`Style.Bar.Thickness`、`Style.Bar.HandleNormal`（ScrollBox 的捲軸）。
 6. `Config/DefaultGame.ini` 加 `+DirectoriesToAlwaysCook=(Path="/Game/UI/<Name>")`（这些资产是按路径载入的，没有地图参照它们，不加就不会进包）。
 7. 要自己的页面就加 `Config/ReaderEditor/pages.<name>.json`（schema 见 [READER_DATA_DRIVEN_PAGES_DESIGN.md](READER_DATA_DRIVEN_PAGES_DESIGN.md)；`builder` 只认 C++ 认得的那几个）。
 8. `Tools\lua\lua.exe Tools\tests\test_reader_pages.lua`：里面有一条会检查每一套宣告的 `Content` 资料夹与 `PagesFile` 真的存在。

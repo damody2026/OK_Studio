@@ -101,6 +101,15 @@ Widget Root : ui.FillParent {
                         @slot HorizontalAlignment = Fill
                     }
                     Native.ScrollBox LeftScroll {
+                        StyleSource = Inline
+                        Style.CornerRadius = 0
+                        Style.Bar.Thickness = 6
+                        Style.Bar.CornerRadius = 0
+                        Style.Bar.TrackColor = @ui.AccentGlow
+                        Style.Bar.HandleNormal = @ui.Edge
+                        Style.Bar.HandleHovered = @ui.InkSoft
+                        Style.Bar.HandlePressed = @ui.EdgeStrong
+                        Style.Bar.HandleFocused = @ui.InkSoft
                         @slot { HorizontalAlignment = Fill  SizeRule = Fill }
                     }
                 }
@@ -166,8 +175,16 @@ Widget Root : ui.FillParent {
                 Text = ""
                 @slot HorizontalAlignment = Fill
             }
+            // Styled here and not left to the preset: a control's own look comes from its style struct, which no
+            // preset style reaches, so an unstyled bar draws DreamGUI's blue on the paper (2026-11-28, seen while a
+            // card loaded). The mod pages' bar is the same thing in Controls/Progress.dui.
             Native.ProgressBar BusyBar {
                 Percent = 0
+                StyleSource = Inline
+                Style.Height = 6
+                Style.CornerRadius = 0
+                Style.TrackColor = @ui.Edge
+                Style.FillColor = @ui.EdgeStrong
                 @slot { HorizontalAlignment = Fill  MinDesiredSize = (0, 10) }
             }
         }
@@ -205,6 +222,15 @@ Widget Root : ui.FillParent {
             Spacing = 10
             // The drawers: a title row each, filled by code.
             Native.ScrollBox RightScroll {
+                StyleSource = Inline
+                Style.CornerRadius = 0
+                Style.Bar.Thickness = 6
+                Style.Bar.CornerRadius = 0
+                Style.Bar.TrackColor = @ui.AccentGlow
+                Style.Bar.HandleNormal = @ui.Edge
+                Style.Bar.HandleHovered = @ui.InkSoft
+                Style.Bar.HandlePressed = @ui.EdgeStrong
+                Style.Bar.HandleFocused = @ui.InkSoft
                 @slot { HorizontalAlignment = Fill  SizeRule = Fill }
             }
             RectBlock PluginRule : ui.Divider {

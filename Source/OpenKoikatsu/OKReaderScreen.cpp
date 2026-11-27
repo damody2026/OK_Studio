@@ -202,6 +202,24 @@ void UOKDreamControl::Sync()
 		if(Companion->GetShown()!=bWant)Companion->SetShown(bWant);
 	}
 	if(!GetShown())return;
+	// Dimmed while it takes no input, for a set that asks for it (OKReaderUi::FStyle::DisabledDim).
+	//
+	// Whether it takes input is asked of the whole chain, not of the control alone: the reader hardly ever disables a
+	// single widget -- it disables a panel (ShapePanel while appearance work runs) or the controller itself, and UMG
+	// leaves each child's own flag true, so S->GetIsEnabled() says "fine" for every control on a frozen page. The walk
+	// ends at the controller, which is a UUserWidget and so is not in GetParent()'s chain.
+	//
+	// This is the look only. IsOperable(), and with it what the game MCP reports and refuses, still asks the control's
+	// own flag as it always has: widening that would change what ui_press and ok.ReaderScreen do during those windows,
+	// which other sessions' scripts drive.
+	if(const float Dim=OKReaderUi::Active().Style.DisabledDim;Dim<1.f)
+	{
+		bool bLive=true;
+		for(UWidget* W=S;W&&bLive;W=W->GetParent())bLive=W->GetIsEnabled();
+		if(bLive)if(UUserWidget* Owner=S->GetTypedOuter<UUserWidget>())bLive=Owner->GetIsEnabled();
+		const float Want=bLive?1.f:Dim;
+		if(!FMath::IsNearlyEqual(ShownDim,Want)){ShownDim=Want;SetRenderOpacity(Want);}
+	}
 	TGuardValue<bool> Guard(bPushing,true);
 	if(auto* Drawer=Cast<UOKDrawerButton>(S))
 	{
@@ -1879,6 +1897,15 @@ FString UOKReaderScreen::NoticeState() const
 }
 
 // The notice under the camera bar: the reports still due, oldest first, coloured after the latest, as tall as its lines.
+// A report's colour on a light panel: a warning keeps a red, everything else becomes ink. "Reddish" is red clearly
+// ahead of green and blue, which catches FColor::Red and the softer (255,70,70) and leaves orange and yellow -- both
+// of which carry a high green -- as ordinary reports, since the controller uses them for progress, not for trouble.
+static FColor NoticeOnPaper(const FColor& Wanted)
+{
+	const bool bWarning=Wanted.R>160&&Wanted.G<110&&Wanted.B<110;
+	return bWarning?FColor(218,41,28,255):FColor(0,0,0,255);
+}
+
 void UOKReaderScreen::TickNotice()
 {
 	const double Now=FPlatformTime::Seconds();
@@ -1892,7 +1919,11 @@ void UOKReaderScreen::TickNotice()
 	if(UDreamText* T=TextOf(NoticeText))
 	{
 		T->SetText(FText::FromString(Text));
-		if(Latest)T->SetColor(Latest->Color.WithAlpha(255));
+		// The reports come in the colours the controller has always used -- cyan, yellow, orange, green, white -- which
+		// were picked to read on the dark interface. On a light one most of them are barely there (2026-11-28: a yellow
+		// 正在打開 C003.png on paper), and the reader says everything through this box. A set with a light panel maps
+		// them onto its own palette instead: anything reddish stays a warning in its red, everything else is its ink.
+		if(Latest)T->SetColor(OKReaderUi::Active().Style.bNoticeOnPaper?NoticeOnPaper(Latest->Color):Latest->Color.WithAlpha(255));
 		const float Width=FMath::Max(120.f,Notice->GetWidth()-28.f);
 		const float Height=T->GetPreferredSizeWithin(FDreamMeasureSpec::Exactly(Width),FDreamMeasureSpec::Undefined()).Y;
 		Notice->SetHeight(FMath::Max(44.f,Height+12.f));

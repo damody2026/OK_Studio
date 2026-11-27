@@ -33,6 +33,14 @@ namespace OKReaderUi
 		// the set marks the current entry by dimming the others alone, which is enough where the buttons are filled
 		// and nothing at all where they are see-through: see PaintEntry in OKReaderScreen.cpp.
 		FColor CurrentMark = FColor(0, 0, 0, 0);
+		// How far a control is dimmed while it takes no input. 1 (the default) leaves it to the control's own
+		// disabled colours, which is what the filled sets want; a set whose controls are see-through has no such
+		// colour to show -- its label keeps its ink and a dead control looks live -- so it dims the whole control.
+		// UOKDreamControl::Sync.
+		float DisabledDim = 1.f;
+		// The panels are light, so the reports under the camera bar are drawn in this set's own ink and red instead
+		// of the controller's cyan / yellow / orange / green, which were chosen to read on a dark interface.
+		bool bNoticeOnPaper = false;
 	};
 
 	struct FSet

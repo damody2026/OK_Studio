@@ -122,6 +122,8 @@ protected:
 private:
 	bool bPushing=false;
 	bool bOpen=true;
+	// The opacity Sync last set for "takes no input" (OKReaderUi::FStyle::DisabledDim); -1 before it set any.
+	float ShownDim=-1.f;
 	bool bCaptionFitted=false;
 	FString ShownText;
 	TArray<FString> ShownOptions;
