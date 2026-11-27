@@ -79,7 +79,11 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
   // and a stub of wall, and he walked into that wall 30 times (round 12, 2026-11-15). Chosen once per heroine, place
   // and spot (asked every 2 s); none reachable: the first clear one, as before.
   const bool Forced=CVarOKStreetSpotForceSearch.GetValueOnGameThread()!=0;
-  if(Forced||!InPlace(RowSpot)||!Clear(RowSpot)){
+  // Why the row spot was given up, said as it is: every move used to read "is in furniture", also for a row spot
+  // outside the place (c-conquest conq1127b: 安可's spot 2 cm outside the convenience store's west wall).
+  const bool Outside=!InPlace(RowSpot),Blocked=!Outside&&!Clear(RowSpot);
+  const TCHAR* Why=Outside?TEXT("is outside the place"):Blocked?TEXT("is blocked (furniture, a seat or another heroine)"):TEXT("was searched again (ok.street.SpotForceSearch)");
+  if(Forced||Outside||Blocked){
    static TMap<FString,FVector> Chosen;const FString Key=FString::Printf(TEXT("%d %s %.0f %.0f"),I,*PlaceId,RowSpot.X,RowSpot.Y);
    if(const FVector* Was=Chosen.Find(Key);Was&&!Forced)return *Was;
    // None reachable: the first clear one, kept 30 s and then asked again (the world there may not have been loaded;
@@ -97,11 +101,11 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
    for(const FVector& Try:Tries)if(Clear(Try)){if(!First)First=&Try;
     if(FPlatformTime::Seconds()>SearchUntil){OutOfTime=true;break;}
     const TArray<FVector> Way=GridRoute(Inside,Try,0.f);++Routed;if(Forced||Way.Num()<2||FVector::Dist2D(Way.Last(),Try)>60.f)continue;
-    UE_LOG(LogTemp,Display,TEXT("Street spot: actor %d at %s, %s is in furniture, %s instead"),I,*PlaceId,*RowSpot.ToCompactString(),*Try.ToCompactString());
+    UE_LOG(LogTemp,Display,TEXT("Street spot: actor %d at %s, %s %s, %s instead"),I,*PlaceId,*RowSpot.ToCompactString(),Why,*Try.ToCompactString());
     Chosen.Add(Key,Try);return Try;}
    Measured();
    if(First&&OutOfTime){Retry.Add(Key,TPair<FVector,double>(*First,FPlatformTime::Seconds()+2.0));return *First;}
-   if(First){Retry.Add(Key,TPair<FVector,double>(*First,FPlatformTime::Seconds()+30.0));UE_LOG(LogTemp,Display,TEXT("Street spot: actor %d at %s, %s is in furniture, %s instead (none walkable from the door; asked again in 30 s)"),I,*PlaceId,*RowSpot.ToCompactString(),*First->ToCompactString());return *First;}}}
+   if(First){Retry.Add(Key,TPair<FVector,double>(*First,FPlatformTime::Seconds()+30.0));UE_LOG(LogTemp,Display,TEXT("Street spot: actor %d at %s, %s %s, %s instead (none walkable from the door; asked again in 30 s)"),I,*PlaceId,*RowSpot.ToCompactString(),Why,*First->ToCompactString());return *First;}}}
  return InPlace(RowSpot)?RowSpot:Spot;
 }
 
