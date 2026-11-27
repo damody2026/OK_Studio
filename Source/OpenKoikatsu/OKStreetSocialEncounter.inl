@@ -39,8 +39,19 @@ TSharedRef<FJsonObject> AOKStreetSocialScene::RulesListener(int32 I) const{
 bool AOKStreetSocialScene::SeesHim(int32 I) const{
  const auto& S=*State;if(!S.Agents.IsValidIndex(I-1))return false;const FVector& P=S.Agents[I-1].Position;
  if(FVector::Dist2D(P,S.Male)>=2500.f||FMath::Abs(P.Z-S.Male.Z)>=150.f)return false;
+ // Asleep she sees nothing: 胡桃 asleep in her room "saw him kiss 安可" in the lounge next door (R16-21).
+ if(const FOKStreetPlanBlock* B=LifeBlock(I,int32(OKStreetMindNow(S)%1440));B&&B->Kind==TEXT("sleep"))return false;
  // Out in the open (the street, the park) both can see across; a wall stands between only when one is indoors.
- const FString Hers=PlaceHere(P),His=PlaceHere(S.Male);if(Hers==His)return true;
+ const FString Hers=PlaceHere(P),His=PlaceHere(S.Male);
+ if(Hers==His){
+  // One building is not one room: her bedroom and the lounge share the place but not the view. Seen only when nothing
+  // stands between at chest or head height (as for walking up to talk); a hit right at her is her, not a wall.
+  const FOKStreetPlace* Pl=Hers.IsEmpty()?nullptr:OKStreetFindPlace(Hers);
+  if(!Pl||Pl->Rooms.IsEmpty()||!GetWorld())return true;
+  FCollisionQueryParams Query(SCENE_QUERY_STAT(StreetSeesHim),false,this);
+  for(const float Height:{120.f,165.f}){FHitResult Hit;const FVector To=P+FVector(0,0,Height);
+   if(!GetWorld()->LineTraceSingleByChannel(Hit,S.Male+FVector(0,0,Height),To,ECC_Visibility,Query)||FVector::Dist(Hit.ImpactPoint,To)<80.f)return true;}
+  return false;}
  auto Indoors=[](const FString& Id){const FOKStreetPlace* Pl=Id.IsEmpty()?nullptr:OKStreetFindPlace(Id);return Pl&&!Pl->Rooms.IsEmpty();};
  return !Indoors(Hers)&&!Indoors(His);
 }
