@@ -8104,3 +8104,20 @@ prefab 状态节点**，网格本身就不一样。
 背景开卡旗标（后者另见 `check_preempted_for`）。还有一条更一般的：**gate 的覆盖范围要大于改动的
 影响面**。这笔动到服装可见度与种类顺序，若只跑平常那 42 份（每张卡每套服装一份），它会判成完全干净；
 要带 `OK_FRESH_STATES=1`（每套服装再加 5 个状态变体，六张卡 252 份）。
+
+## E-251　用 C 樹的 `lua.exe` 跑 E 樹的腳本，整個啟動跑到 C 的專案（2026-11-27）
+
+- **做了什麼**：在 `E:\OpenKoikatsu` 裡要實跑街區，為了省事直接用剛才量 slot 用的那支
+  `C:/portable/OpenKoikatsu/Tools/lua/lua.exe` 執行 `Tools/run_street_social_development.lua -Editor -Control`。
+- **症狀**：log 第一行就是 `StreetSocial build: D:/PhysX/UE5.8/...UnrealEditor.exe`、`Patch: C:/portable/...`，
+  選角清單寫到 `C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261127T190826\`，起來的 UnrealEditor（pid 39532）
+  命令列是 `C:/portable/OpenKoikatsu/OpenKoikatsu.uproject`。**跑的是 C 組的專案與 D 的引擎，不是我剛建好的 E 版本**，
+  而且在 C 的 sandbox 開了一組 TTS／ASR／song 伺服器。
+- **原因（已證實）**：`Tools/lua/ok/init.lua:50-57` 把倉庫根算成「這個檔案的 `../../../..`」，而 `package.path` 是跟著
+  解譯器的目錄來的——所以**用哪個 checkout 的 `lua.exe`，`ok.root` 就是那個 checkout**，`-Editor` 的引擎也跟著
+  那邊的 `Tools/engine.local.json`。腳本路徑寫相對的、cwd 在 E 都沒有用。
+- **處置**：停掉自己開的 pid 39532 與三個語音伺服器（16496、73652、73960；C 組的遊戲 pid 68200 沒有碰），
+  改用 `E:/OpenKoikatsu/Tools/lua/lua.exe` 重跑。
+- **下次之前**：**E 樹的腳本一律用 `E:\OpenKoikatsu\Tools\lua\lua.exe`**。唯一的例外是 `unreal_slot.lua`
+  （設計上就是全機仲裁，要跑 `C:\portable\OpenKoikatsu\Tools\lua\lua.exe`）；除它以外看到命令列裡出現
+  `C:/portable/OpenKoikatsu/Tools/lua/lua.exe` 就是寫錯了。log 第一行的 build／Patch 路徑是最快的自檢點。

@@ -322,3 +322,80 @@ game.log 的對應行（`H scene: her gaze in <狀態> (<表>, level N): pattern
 | `Orgasm_A` | `id 1`，眼 5／鏡頭 | 同上 |
 
 沒經驗的她被摸的時候眼睛是 pattern 7（低垂）盯著鏡頭，有經驗的是 pattern 5 看向八方向——這就是原作 `idEyeNecks[HExperience]` 的差別，照抄出來的。玩家設定打開時 `Idle` 經驗 0 被拉成眼 5／脖子 5 都朝鏡頭（`eyes_forced`／`neck_forced` 為真）；表裡沒有的狀態回 `{"known":false,"why":"the pose's gaze table has no row for this state"}`，不瞎猜。
+
+## 10. 語音（2026-11-27，實作順序第 6 步）
+
+### 先核對：表選得對，但有一半的條件被當成「場景剛開始」
+
+第 5 節把這一步寫成「完成（喘息依狀態／量表／經驗欄位；台詞走 TTS）」。照程式核對，**選表的骨架確實是照原作搬的**：
+`KKSpeech::CollectHBreath`／`CollectHVoice`（[`KKHvoice.cpp`](../Plugins/KKUnityBundle/Source/KKUnityBundle/Private/KKHvoice.cpp)）照原作
+`HVoiceCtrl.BreathProc` 的次序走：先依模式與動畫狀態找 `BreathPtn`，再用 `IsBreathAnimationList`（`lstAnimID`，空或含 -1 就全過）
+篩姿勢，再用 `IsBreathPtnConditions` 篩條件，最後用 `GetStateSelect` 選她的欄位（`淫乱` 一律最後一欄；秘部／肛門那兩條沒經驗前用第 0 欄）。
+
+**真正的缺口在條件**。`IsBreathPtnConditions` 有 20 個條件、`IsPtnConditionsSonyu` 有 18 個，而我們的實作把其中一半寫死成
+「Gallery 沒有這些東西時的場景起始值」——那是給讀卡器畫廊用的，1 對 1 場景其實早就知道這些事了：
+
+| 原作條件 | 原本寫死成 | 場景其實知道 |
+|---|---|---|
+| 喘息 2／3：`hand.IsAction()`（他的手在她身上） | 2 永遠不過、3 永遠過 | `TouchArea`（愛撫的部位，奉仕與插入時也能摸） |
+| 喘息 8／9：`hand.IsKissAction()`（親） | 8 永遠不過、9 永遠過 | 嘴唇那一區且不是只碰到（`TouchArea==0 && !bLipsTouch`） |
+| 台詞 2／11：他的手 | 2 不過、11 過 | 同上 |
+| 台詞 5／6：親 | 5 不過、6 過 | 同上 |
+| 台詞 9／10：危險日／安全日 | 一律當安全日 | 她的週期（`pregnancy.ovulate`，`game_ovulate` 可調） |
+| 台詞 3／12：道具沒插在肛門 **且** `hAreaExps[3]` 未滿／已滿 100 | 兩條都不過 | 道具關著時前半恆真，所以只剩肛門開發度這一半（`Dev("anal")`） |
+| 台詞 13：有在摸且她沒有弱點 | 不過 | 他在摸（我們不記弱點，等同原作 `weakPoint == -1`） |
+
+結果是：**要求「他正在摸」「正在親」「被溫柔對待」「危險日」「肛門已經習慣」的那些喘息與叫聲，一句都播不出來**——
+檔案在、表也選對了，就是條件永遠不成立。這一步把這八對條件接上場景真正的狀態。
+
+### 改了什麼
+
+- `FKKHBreathContext`（[`KKSpeech.h`](../Plugins/KKUnityBundle/Source/KKUnityBundle/Public/KKSpeech.h)）多四個欄位：
+  `bHand`、`bKiss`、`bDanger`、`AnalDev`，`AllowsNow` 與 `SonyuAllows` 照上表用它們。
+- `UOKHScenePanel::TickScene` 每幀填這四個；其中任何一個變了就像量表過 50、速度過門檻那樣**立刻換上對得上的那組**
+  （不然要等這一句播完才換，條件變了卻還在喘上一組的）。
+- `/hscene` 多一個 `voice_conditions`（`gauge`、`fast`、`moving`、`bank`、`hand`、`kiss`、`danger_day`、
+  `anal_dev`、`anal`、`condom`、`virgin_first`、`anal_virgin_first`、`had_vaginal`、`had_anal`），MCP 讀得到；
+  要改就按面板的鈕（摸胸部、摸嘴唇）、`{"dev":{"anal":100}}`、街區的 `game_ovulate`。
+- 台詞事件補上**換姿勢**（第 3 節第 6 步列的五個事件裡唯一沒有的）：新姿勢真的開始播時 `React` 一句
+  `ui.hscene.event_pose`（id＋ICU，三個語言都加了），愛撫換姿勢也一樣；場景開場的第一個姿勢與「用嘴幫他戴套」
+  那段繞路不說（後者自己有一句）。開始＝`event_together` 之前的進場、插入、高潮、結束（`event_afterglow`）本來就在。
+
+**和原作不同、寫明在這裡的**：條件 4 與 13 讀她的「弱點」（`Heroine.weakPoint`），這個專案不記弱點，所以照原作
+`weakPoint == -1` 的行為走（4 永遠不過，13 只要他在摸就過）。條件 3／12 的「道具沒插在肛門」那半在道具關著時恆真
+（`ok.HScene.Props` 預設 0），所以只剩開發度那半。第二位女角（女女／3P）的喘息用她自己的 context，這四個欄位留預設。
+
+**核對時改掉的一條判斷**：原本把條件 10／11 的 `flags.voice.gentles` 當成面板的「強弱」接上去，查了 decomp 之後改回來——
+`gentles` 不是強弱：`HVoiceCtrl` 只在語音的 link 鏈（`link.etc == 1`、`link.condition == 2` 的後續語音播完）把它設成 true，
+結束狀態（`IN_A`、`M_OUT_Start` 等）再清掉，`HFlag.cs:239` 開場就是 false。這個專案沒有 link 鏈的資料（索引裡沒有 link 欄），
+所以照原作「還沒有任何 link 播過」的樣子走：條件 10 恆過、11 恆不過，和原本寫死的一樣，這一對沒有改。
+
+### 驗收（2026-11-27 實跑，`Play-20261127T190956`）
+
+單元測試：新增 `OpenKoikatsu.Speech.HBreathConditions`（`KKHvoice.spec.cpp`，fixture 索引裡每個條件各一列，
+用檔名看是哪一列答的）——手沒碰／沒親 → `nohand,nokiss`；手碰＋親 → `hand,kiss`；只碰不親 → `hand,nokiss`；
+台詞表安全日＋肛門未滿 100 → `v_anal_learning,v_nohand,v_nokiss,v_safe`；手碰＋親＋危險日＋肛門滿 100 →
+`v_anal_used,v_danger,v_hand,v_kiss`；99.9 還算未滿（原作的界線在 100 不在附近）。
+`UnrealEditor-Cmd -NullRHI` 跑出 `Test Completed. Result={Success}`。
+
+兩個 UE 目標（`OpenKoikatsuEditor`、`OpenKoikatsu`，Development Win64，`-MaxParallelActions=8`）都 `Result: Succeeded`。
+
+遊戲裡（`-Editor -Control`，站立愛撫，她 `bank 3`「淫亂」，安全日）照 `/hscene` 的 `voice_conditions` 看：
+
+| 做了什麼 | `hand` | `kiss` | `anal_dev` | 狀態 |
+|---|---|---|---|---|
+| 剛進場 | false | false | 10 | `Idle` |
+| 按「摸胸部」 | **true** | false | 10 | `M_Idle` |
+| 再按「親」 | true | **true** | 10 | `K_Loop` |
+| 「放開」後 | false | false | 10 | `Idle` |
+| `{"dev":{"anal":100}}` | false | false | **100** | `Idle` |
+
+`gauge` 跟著她的快感走（17 → 27 → 0），`danger_day` 在安全日是 false，`had_vaginal` true。
+條件一變就換上對得上的那組：game.log 有 `H scene: caress breath Idle cues=2 playing` → `M_Idle cues=2 playing`
+→ 回 `Idle cues=2 playing`（`M_Touch` 那個狀態原作本來就沒有喘息表，log 照實說「動作 M_Touch 沒有喘息表」）。
+
+換姿勢的台詞事件：把愛撫姿勢換成「仰躺愛撫」後，她的 mind trace
+（`Saved/StreetSocial/Sandbox/Control/mind/trace.jsonl`）裡出現
+**「【玩家說】（剛剛發生的事：兩人換成「仰躺愛撫」。…）」**，接著 game.log 連續幾句
+`H scene: her line spoken on her (<hash>.ogg)`——她真的為換姿勢說了話。截圖
+`E:\OpenKoikatsu\Saved\StreetSocial\Play-20261127T190956\control_shots\shot.0002.png`。

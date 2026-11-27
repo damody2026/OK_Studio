@@ -127,8 +127,13 @@ bool AllowsNow(int32 Condition,const FKKHBreathContext& C,int32 MainVoice){
     switch(Condition){
     case 0:return C.Gauge>=50.f;
     case 1:return C.Gauge<50.f;
-    case 3:case 6:case 9:case 10:case 15:case 16:return true;
-    case 2:case 7:case 8:case 11:case 14:case 17:return false;
+    // No items (speedItem, IsItemTouch), the main girl, and gentles false (no link chain here, as at a scene's start).
+    case 6:case 10:case 15:case 16:return true;
+    case 7:case 11:case 14:case 17:return false;
+    case 2:return C.bHand;                // hand.IsAction: his hands on her
+    case 3:return !C.bHand;
+    case 8:return C.bKiss;                 // hand.IsKissAction
+    case 9:return !C.bKiss;
     case 4:return !C.bFast;
     case 5:return C.bFast;
     case 12:return C.bMoving;
@@ -145,20 +150,30 @@ int32 BankFor(int32 State,const FKKHBreathContext& C){
     if(State==9)return C.bHadAnal?Experience:0;
     return State==0?Experience:0;
 }
-// HVoiceCtrl.IsPtnConditionsSonyu with what a scene knows: no hands, items, kiss or her cycle (taken as a safe day).
+// HVoiceCtrl.IsPtnConditionsSonyu with what the one-on-one scene knows. Items are off, so the rows that ask whether an
+// item is stuck anywhere (3 / 12) are left with only their other half, her anus' 100; 4 and 13 read her weak point,
+// which this project does not keep, so they behave as the original's weakPoint == -1 (4 never, 13 whenever he touches).
 bool SonyuAllows(int32 Condition,const FKKHBreathContext& C){
     if(Condition>=90)return false;
     switch(Condition){
     case 0:return !C.bAnal;
     case 1:return C.bAnal;
-    case 6:case 10:case 11:return true;           // no kiss, a safe day, his hands idle
+    case 2:return C.bHand;
+    case 11:return !C.bHand;
+    case 3:return C.AnalDev<100.f;
+    case 12:return C.AnalDev>=100.f;
+    case 5:return C.bKiss;
+    case 6:return !C.bKiss;
     case 7:return C.bCondom;
     case 8:return !C.bCondom;
+    case 9:return C.bDanger;
+    case 10:return !C.bDanger;
+    case 13:return C.bHand;
     case 14:return C.bVirginFirst;
     case 15:return !C.bVirginFirst;
     case 16:return C.bAnalVirginFirst;
     case 17:return !C.bAnalVirginFirst;
-    default:return false;                          // 2-5, 9, 12, 13, 18, 19: his hands, a kiss, a danger day
+    default:return false;                          // 4 (her weak point), 18, 19
     }
 }
 bool Allows(int32 Condition,bool bMoving,int32 MainVoice){

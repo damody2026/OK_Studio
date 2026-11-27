@@ -410,8 +410,11 @@ void UOKHScenePanel::SelectAibu(int32 Index){
             if(G->PairedPlayback){G->PairedPlayback->Stop();G->PairedPlayback->Destroy();G->PairedPlayback=nullptr;}
             if(G->PartnerActor){G->PartnerActor->StopHBreath();G->PartnerActor->SetActorHiddenInGame(true);}
             G->PreviewActor->SetActorTickEnabled(true);G->PreviewActor->SetGameSceneMode(3,false);G->SelectedGameSceneMode=3;
+            const bool WasPlaying=UI->ActiveAibu!=INDEX_NONE||UI->ActivePose!=INDEX_NONE;
             UI->SoloKeys=MoveTemp(Keys);UI->ActiveAibu=UI->PendingAibu;UI->PendingAibu=INDEX_NONE;UI->ClearLine();UI->ActivePose=INDEX_NONE;UI->Mode=0;UI->SoloState.Reset();
             G->NoteAction(TEXT("pair"),UI->AibuPoses[UI->ActiveAibu].Name);
+            // The caress pose changed, as above: not the one the scene opens with.
+            if(WasPlaying)UI->React(OKMsg(TEXT("ui.hscene.event_pose"),{{TEXT("pose"),*UI->AibuPoses[UI->ActiveAibu].Name}}));
             UI->SoloInfo=Info;UI->SecondKeys=MoveTemp(Others);UI->SecondState.Reset();if(Info>=3)UI->PoseClothes(UI->AibuPoses[UI->ActiveAibu].UpperCloth,UI->AibuPoses[UI->ActiveAibu].LowerCloth);UI->PlaySolo(First);UI->BuildList();if(UI->Hint)UI->Hint->SetText(FText::FromString(UI->AibuPoses[UI->ActiveAibu].Name)); // loaded: the hint no longer says loading
             if(UI->bAfterglow){UI->Note(OKT(TEXT("ui.hscene.event_afterglow")));if(UI->Hint)UI->Hint->SetText(FText::FromString(OKT(TEXT("ui.hscene.afterglow_hint"))));}
         });
@@ -1807,12 +1810,18 @@ void UOKHScenePanel::TickScene(float Delta){
     // Her breathing as the original picks it (HVoiceCtrl): her gauge past 50 and his fast motion (voice.speedMotion,
     // with its own up and down marks) change the cries, her experience the bank. A change starts the matching set
     // (user, 2026-11-01: in her it kept the first, quiet set the caress also uses).
-    {FKKHBreathContext& B=Gallery->HBreath;const bool Was50=B.Gauge>=50.f,WasFast=B.bFast;
+    {FKKHBreathContext& B=Gallery->HBreath;const bool Was50=B.Gauge>=50.f,WasFast=B.bFast,WasHand=B.bHand,WasKiss=B.bKiss;
         B.Gauge=Her;B.bFast=WasFast?SpeedValue>.4f:SpeedValue>.6f;B.Experience=FMath::Clamp(Level(),0,3);
         B.bHadVaginal|=Level()>=1||(Mode==2&&bCrotch);B.bHadAnal|=Mode==2&&bAnal;
         // The voice table conditions (IsPtnConditionsSonyu): where he is, his condom, her first time there while a virgin.
-        {const auto& X=Exp();B.bAnal=bAnalPlay;B.bCondom=bCondom;B.bVirginFirst=X.IsValid()&&X->GetBoolField(TEXT("virgin"))&&!bCrotch;B.bAnalVirginFirst=X.IsValid()&&X->GetBoolField(TEXT("anal_virgin"))&&!bAnal;}
-        if(!bTalkSpoken&&((B.Gauge>=50.f)!=Was50||B.bFast!=WasFast)){if(Mode==0)CaressBreath();else if(Gallery->PairedPlayback)Gallery->StartPairBreath();}}
+        {const auto& X=Exp();B.bAnal=bAnalPlay;B.bCondom=bCondom;B.bVirginFirst=X.IsValid()&&X->GetBoolField(TEXT("virgin"))&&!bCrotch;B.bAnalVirginFirst=X.IsValid()&&X->GetBoolField(TEXT("anal_virgin"))&&!bAnal;
+         // What the gallery never had, so its rows could not play: his hands on her (hand.IsAction), the kiss
+         // (hand.IsKissAction, her lips with the kiss and not only touched), her fertile day (危険日) and how used to
+         // her anus she is (hAreaExps[3], whose 100 splits two rows).
+         B.bHand=TouchArea!=INDEX_NONE;B.bKiss=TouchArea==0&&!bLipsTouch;B.AnalDev=Dev(TEXT("anal"))*100.f;
+         const TSharedPtr<FJsonObject>* Preg=nullptr;B.bDanger=X.IsValid()&&X->TryGetObjectField(TEXT("pregnancy"),Preg)&&(*Preg)->HasField(TEXT("ovulate"))&&(*Preg)->GetBoolField(TEXT("ovulate"));}
+        // A change in any of them changes which rows may play, so the matching set starts at once.
+        if(!bTalkSpoken&&((B.Gauge>=50.f)!=Was50||B.bFast!=WasFast||B.bHand!=WasHand||B.bKiss!=WasKiss)){if(Mode==0)CaressBreath();else if(Gallery->PairedPlayback)Gallery->StartPairBreath();}}
     // Shoes off, hers and his: the one-on-one room is her own room, and the original's map table (h/list h_map_dependent)
     // has shoes=1 for every 自室 (hotel, inn, training camp) and the shower: HSceneProc.LoadMapDependent sets clothes
     // states 7 and 8 to 3 for everyone there.
@@ -1858,6 +1867,7 @@ void UOKHScenePanel::TickScene(float Delta){
     if((Mode!=0||PendingPose!=INDEX_NONE)&&Playback&&!Gallery->bPairPreparing&&Gallery->PairStateCombo&&Gallery->PairStateCombo->GetOptionCount()>1){
         const int32 Found=Poses.IndexOfByPredicate([Playing](const FOKHPose& Pose){return Pose.Pair==Playing;});
         if(Found!=INDEX_NONE&&(Found!=ActivePose||PendingPose==Found)){
+            const int32 WasPose=ActivePose;const bool WasCaress=Mode==0&&ActiveAibu!=INDEX_NONE;
             ActivePose=Found;PendingPose=INDEX_NONE;Mode=Poses[Found].Mode;ClearLine();Queue.Reset();Wanted.Reset();bAnalPlay=false;bInsideFinished=false;bStrong=false;
             if(Has(TEXT("Idle")))Want(TEXT("Idle"));
             // At the condom with her mouth; another pose picked meanwhile ends it, nothing used.
@@ -1865,6 +1875,9 @@ void UOKHScenePanel::TickScene(float Delta){
             if(bMouthing){Want(TEXT("WLoop"));CondomMouthAt=Now+CVarHCondomMouthSeconds.GetValueOnGameThread();}
             // A new service pose past her rounds: she says no as to "once more" (the panel then offers no start).
             if(Mode==1&&!bMouthing&&!bServiceRefused&&OKHServiceSpent(ServiceFinishes,Exp())){bServiceRefused=true;Note(OKT(TEXT("ui.hscene.again_refused")));}
+            // The new pose is one of the plan's line events: she says something about it (TTS), but not about the
+            // pose the scene opens with, nor the detour to put his condom on with her mouth (which says its own).
+            if((WasPose!=INDEX_NONE||WasCaress)&&!bMouthing&&CondomMouthFrom==INDEX_NONE)React(OKMsg(TEXT("ui.hscene.event_pose"),{{TEXT("pose"),*Poses[Found].Name}}));
             if(Mode==1&&Poses[Found].KindHoushi==2)BareChest();
             Tab=Poses[Found].bThree?Tab3P:Mode==2?TabSonyu:TabHand+Poses[Found].KindHoushi;BuildList();if(Hint)Hint->SetText(FText::FromString(Mode==1&&bServiceRefused?OKT(TEXT("ui.hscene.again_refused")):Poses[Found].Name)); // the new pose (or why she will not start it), not the last one's event
             // Her mouth is full until she has it on: what she says comes back in the pose.
@@ -4849,6 +4862,14 @@ TSharedRef<FJsonObject> UOKHScenePanel::Describe() const{
         if(LookNow->TryGetObjectField(TEXT("neck"),Part))G->SetStringField(TEXT("neck"),(*Part)->GetStringField(TEXT("at")));
         bool bTurns=false;LookNow->TryGetBoolField(TEXT("neck_turns"),bTurns);G->SetBoolField(TEXT("neck_turns"),bTurns);}
      O->SetObjectField(TEXT("gaze"),G);}
+    // The breath / voice tables' own conditions as they stand now (HVoiceCtrl's flags), so a wrong cry can be read back.
+    if(Gallery){const FKKHBreathContext& B=Gallery->HBreath;auto V=MakeShared<FJsonObject>();
+        V->SetNumberField(TEXT("gauge"),B.Gauge);V->SetBoolField(TEXT("fast"),B.bFast);V->SetBoolField(TEXT("moving"),B.bMoving);
+        V->SetNumberField(TEXT("bank"),FMath::Clamp(B.Experience,0,3));V->SetBoolField(TEXT("hand"),B.bHand);V->SetBoolField(TEXT("kiss"),B.bKiss);
+        V->SetBoolField(TEXT("danger_day"),B.bDanger);V->SetNumberField(TEXT("anal_dev"),B.AnalDev);
+        V->SetBoolField(TEXT("anal"),B.bAnal);V->SetBoolField(TEXT("condom"),B.bCondom);V->SetBoolField(TEXT("virgin_first"),B.bVirginFirst);
+        V->SetBoolField(TEXT("anal_virgin_first"),B.bAnalVirginFirst);V->SetBoolField(TEXT("had_vaginal"),B.bHadVaginal);V->SetBoolField(TEXT("had_anal"),B.bHadAnal);
+        O->SetObjectField(TEXT("voice_conditions"),V);}
     O->SetStringField(TEXT("title"),Title?Title->GetText().ToString():FString());O->SetStringField(TEXT("hint"),Hint?Hint->GetText().ToString():FString());O->SetStringField(TEXT("face"),FaceKey); /* eye/brow/openness now (UpdateFace) */
     // Her breath's face beyond eyes and brows (FaceListCtrl.SetFace): blinking, the blink's openness now, tears shown.
     if(auto* G=Gallery?Gallery->PreviewActor.Get():nullptr;IsValid(G)){O->SetBoolField(TEXT("blink"),G->bHBreathFaceBlink);O->SetNumberField(TEXT("blink_rate"),G->BlinkEyeRate);O->SetNumberField(TEXT("tears"),FaceTears);O->SetNumberField(TEXT("tears_running"),Tears.Num());

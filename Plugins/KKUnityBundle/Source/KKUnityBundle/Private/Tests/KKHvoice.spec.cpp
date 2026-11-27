@@ -78,4 +78,49 @@ bool FKKHVoiceFace::RunTest(const FString&){
     TestEqual(TEXT("eye"),F.Eye,13);TestEqual(TEXT("tears"),F.Tears,2);TestFalse(TEXT("blink"),F.bBlink);TestEqual(TEXT("mouth"),Cues[0].Mouths[0],5);
     return true;
 }
+// The breath and voice tables' conditions the one-on-one scene knows and the gallery never did (HVoiceCtrl's
+// IsBreathPtnConditions 2/3 hands, 8/9 kiss; IsPtnConditionsSonyu 2/11 hands, 5/6 kiss, 9/10 her day, 3/12 her anus
+// past 100): each pair must pick exactly the row that matches, and the other pair's row stays out.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKHBreathConditions,"OpenKoikatsu.Speech.HBreathConditions",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FKKHBreathConditions::RunTest(const FString&){
+    const FString Root=FPaths::ProjectSavedDir()/TEXT("Tests/HBreathConditions")/FGuid::NewGuid().ToString();
+    IFileManager::Get().MakeDirectory(*(Root/TEXT("audio/c00/h")),true);
+    // One breath row per condition, so the chosen file names which one answered; the voice table the same for the
+    // intercourse conditions. Every clip has its own file, and the row with no condition is always allowed.
+    const FString Json=TEXT("{\"patterns\":[{\"m\":2,\"anim\":\"WLoop\",\"info\":[")
+        TEXT("{\"ids\":[-1],\"cond\":[2],\"voices\":[2]},{\"ids\":[-1],\"cond\":[3],\"voices\":[3]},")
+        TEXT("{\"ids\":[-1],\"cond\":[8],\"voices\":[8]},{\"ids\":[-1],\"cond\":[9],\"voices\":[9]}]}],")
+        TEXT("\"clips\":[{\"p\":0,\"m\":2,\"id\":2,\"file\":\"hand\",\"faces\":[]},{\"p\":0,\"m\":2,\"id\":3,\"file\":\"nohand\",\"faces\":[]},")
+        TEXT("{\"p\":0,\"m\":2,\"id\":8,\"file\":\"kiss\",\"faces\":[]},{\"p\":0,\"m\":2,\"id\":9,\"file\":\"nokiss\",\"faces\":[]}],")
+        TEXT("\"voices\":[{\"t\":3,\"id\":7,\"info\":[")
+        TEXT("{\"ids\":[-1],\"cond\":[2],\"voices\":[2],\"state\":0},{\"ids\":[-1],\"cond\":[11],\"voices\":[11],\"state\":0},")
+        TEXT("{\"ids\":[-1],\"cond\":[5],\"voices\":[5],\"state\":0},{\"ids\":[-1],\"cond\":[6],\"voices\":[6],\"state\":0},")
+        TEXT("{\"ids\":[-1],\"cond\":[9],\"voices\":[9],\"state\":0},{\"ids\":[-1],\"cond\":[10],\"voices\":[10],\"state\":0},")
+        TEXT("{\"ids\":[-1],\"cond\":[3],\"voices\":[3],\"state\":0},{\"ids\":[-1],\"cond\":[12],\"voices\":[12],\"state\":0}]}],")
+        TEXT("\"voiceClips\":[{\"p\":0,\"t\":3,\"id\":2,\"files\":[\"v_hand\"],\"faces\":[]},{\"p\":0,\"t\":3,\"id\":11,\"files\":[\"v_nohand\"],\"faces\":[]},")
+        TEXT("{\"p\":0,\"t\":3,\"id\":5,\"files\":[\"v_kiss\"],\"faces\":[]},{\"p\":0,\"t\":3,\"id\":6,\"files\":[\"v_nokiss\"],\"faces\":[]},")
+        TEXT("{\"p\":0,\"t\":3,\"id\":9,\"files\":[\"v_danger\"],\"faces\":[]},{\"p\":0,\"t\":3,\"id\":10,\"files\":[\"v_safe\"],\"faces\":[]},")
+        TEXT("{\"p\":0,\"t\":3,\"id\":3,\"files\":[\"v_anal_learning\"],\"faces\":[]},{\"p\":0,\"t\":3,\"id\":12,\"files\":[\"v_anal_used\"],\"faces\":[]}]}");
+    for(const TCHAR* Name:{TEXT("hand"),TEXT("nohand"),TEXT("kiss"),TEXT("nokiss"),
+        TEXT("v_hand"),TEXT("v_nohand"),TEXT("v_kiss"),TEXT("v_nokiss"),TEXT("v_danger"),TEXT("v_safe"),TEXT("v_anal_learning"),TEXT("v_anal_used")})
+        if(!TestTrue(TEXT("Write clip fixture"),FFileHelper::SaveStringToFile(TEXT("fixture"),*(Root/TEXT("audio/c00/h")/(FString(Name)+TEXT(".ogg"))))))return false;
+    if(!TestTrue(TEXT("Write index"),FFileHelper::SaveStringToFile(Json,*(Root/TEXT("h_breath_index.json")))))return false;
+    TArray<FKKHBreathCue> Cues;FString Error;
+    auto Names=[&Cues](){TArray<FString> N;for(const FKKHBreathCue& C:Cues)N.Add(C.Name);N.Sort();return FString::Join(N,TEXT(","));};
+    auto Breath=[&](const FKKHBreathContext& C){return KKSpeech::CollectHBreath(Root,0,2,TEXT("WLoop"),0,C,Cues,Error)?Names():FString(TEXT("-"));};
+    auto Voice=[&](const FKKHBreathContext& C){return KKSpeech::CollectHVoice(Root,0,7,0,C,Cues,Error)?Names():FString(TEXT("-"));};
+    {FKKHBreathContext C;                                      // his hands off her, no kiss
+        TestEqual(TEXT("breath: hands off, no kiss"),Breath(C),TEXT("nohand,nokiss"));}
+    {FKKHBreathContext C;C.bHand=true;C.bKiss=true;
+        TestEqual(TEXT("breath: his hands on her and the kiss"),Breath(C),TEXT("hand,kiss"));}
+    {FKKHBreathContext C;C.bHand=true;                         // touched but not kissed
+        TestEqual(TEXT("breath: touched, not kissed"),Breath(C),TEXT("hand,nokiss"));}
+    {FKKHBreathContext C;                                      // a safe day, her anus still learning
+        TestEqual(TEXT("voice: hands off, no kiss, safe day, anus learning"),Voice(C),TEXT("v_anal_learning,v_nohand,v_nokiss,v_safe"));}
+    {FKKHBreathContext C;C.bHand=true;C.bKiss=true;C.bDanger=true;C.AnalDev=100.f;
+        TestEqual(TEXT("voice: his hands, the kiss, her fertile day, her anus used to him"),Voice(C),TEXT("v_anal_used,v_danger,v_hand,v_kiss"));}
+    {FKKHBreathContext C;C.AnalDev=99.9f;                      // the original's split is at 100, not near it
+        TestEqual(TEXT("voice: just under 100 is still learning"),Voice(C),TEXT("v_anal_learning,v_nohand,v_nokiss,v_safe"));}
+    return true;
+}
 #endif

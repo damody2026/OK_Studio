@@ -87,6 +87,15 @@ struct FKKHBreathContext {
     bool bCondom=false;
     bool bVirginFirst=false;
     bool bAnalVirginFirst=false;
+    // What the one-on-one scene knows and the gallery does not (HVoiceCtrl's own flags, so the rows that ask for them
+    // can play at all): his hands on her (hand.IsAction), the kiss (hand.IsKissAction), her fertile day
+    // (HFlag.GetMenstruation == 危険日) and how used to her anus she is (hAreaExps[3], whose 100 splits two of the
+    // intercourse table's conditions). flags.voice.gentles is NOT the panel's 強弱: HVoiceCtrl sets it from a voice
+    // link chain this project does not keep, so it stays false, as it does in the original before any link plays.
+    bool bHand=false;
+    bool bKiss=false;
+    bool bDanger=false;
+    float AnalDev=0.f;
 };
 namespace KKSpeech {
     // A voice's general lines, parsed once per index file (comm_lines.json) and voice; waits for a running prefetch.
