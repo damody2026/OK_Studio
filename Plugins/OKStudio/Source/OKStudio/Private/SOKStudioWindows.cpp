@@ -4,6 +4,7 @@
 #include "KKCardReader.h"
 #include "KKCardWorkspace.h"
 #include "KKRustExtract.h"
+#include "OKCardAbsentParts.h"
 #include "ImageUtils.h"
 #include "Misc/Base64.h"
 #include "Algo/Find.h"
@@ -2334,7 +2335,15 @@ TSharedRef<SWidget> SOKStudioPanel::BuildReport()
 {
 	if (ReportLines.IsEmpty() && Game.IsValid()) ReportLines = Game->LoadReport();
 	const TArray<FString> Lines = ReportLines;
-	TSharedRef<STextBlock> Note = OKStudioStyle::Label(FText::FromString(FString::Printf(TEXT("%d 個物件沒有顯示；它們仍在場景裡（工作區名稱後標「（未顯示）」），補齊資源後重新開啟就會出現。點一行選取該物件。"), Lines.Num())), 10.f, TextSoft());
+	// Two kinds of line (U281): an object that did not build, and a character that shows without the parts its OK card
+	// was converted without (LoadReport's "轉卡時缺 zipmod" lines).
+	const int32 Unconverted = Lines.FilterByPredicate([](const FString& L) { return L.Contains(TEXT("轉卡時缺 zipmod")); }).Num();
+	const int32 Hidden = Lines.Num() - Unconverted;
+	TArray<FString> Says;
+	if (Hidden > 0) Says.Add(FString::Printf(TEXT("%d 個物件沒有顯示；它們仍在場景裡（工作區名稱後標「（未顯示）」），補齊資源後重新開啟就會出現。"), Hidden));
+	if (Unconverted > 0) Says.Add(FString::Printf(TEXT("%d 個角色的 OK 卡轉卡時缺 zipmod，那些部件（常是頭髮、衣服）不會顯示；先全盤找那些 zipmod，找到後重新轉卡。"), Unconverted));
+	Says.Add(TEXT("點一行選取該物件。"));
+	TSharedRef<STextBlock> Note = OKStudioStyle::Label(FText::FromString(FString::Join(Says, TEXT(""))), 10.f, TextSoft());
 	Note->SetAutoWrapText(true);
 	return SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()[Note]
@@ -2345,54 +2354,6 @@ TSharedRef<SWidget> SOKStudioPanel::BuildReport()
 			+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0.f, 0.f, 3.f, 0.f)[Button(FText::FromString(TEXT("複製問題清單")), [Lines] { FPlatformApplicationMisc::ClipboardCopy(*FString::Join(Lines, TEXT("\n"))); }, 0.f, 20.f)]
 			+ SHorizontalBox::Slot().FillWidth(1.f)[Button(FText::FromString(TEXT("重新整理")), [this] { ReportLines.Reset(); DeferFloat(TEXT("report")); }, 0.f, 20.f)]
 		];
-}
-
-// The parts an OK card was converted without (its `okAb` chunk, oklib.rs ABSENT_CHUNK: one strict-open gap a line, e.g.
-// "GAMEFS zip-entry mods/.../[xne]swimset01.zipmod|abdata/chara/xne/xne_co_bot_spats_s.unity3d"), grouped by the zipmod
-// the converting machine lacked: file name -> parts. Those parts do not show on any machine (Docs/OK_STUDIO_BIG_SCENE_
-// LOAD_20261118.md, 2026-11-18: a scene's characters bald), and only that zipmod and a new conversion bring them back.
-// Read once per card file version; a card without the chunk gives an empty map.
-static const TMap<FString, int32>& OKCardAbsentParts(const FString& Card, int32& OtherParts)
-{
-	struct FEntry { FDateTime Stamp; TMap<FString, int32> Zipmods; int32 Other = 0; };
-	static TMap<FString, FEntry> Cache;
-	const FDateTime Stamp = IFileManager::Get().GetTimeStamp(*Card);
-	FEntry& E = Cache.FindOrAdd(Card);
-	if (E.Stamp != Stamp)
-	{
-		E = FEntry();
-		E.Stamp = Stamp;
-		TArray<uint8> Png;
-		if (FFileHelper::LoadFileToArray(Png, *Card) && Png.Num() > 8)
-		{
-			for (int64 At = 8; At + 12 <= Png.Num();)
-			{
-				const uint8* H = Png.GetData() + At;
-				const int64 Len = (int64(H[0]) << 24) | (int64(H[1]) << 16) | (int64(H[2]) << 8) | int64(H[3]);
-				if (At + 12 + Len > Png.Num()) break;
-				if (FMemory::Memcmp(H + 4, "okAb", 4) == 0)
-				{
-					FString Text;
-					FFileHelper::BufferToString(Text, H + 8, int32(Len));
-					TArray<FString> Gaps;
-					Text.ParseIntoArrayLines(Gaps);
-					for (const FString& Gap : Gaps)
-					{
-						FString Zip;
-						const int32 Entry = Gap.Find(TEXT("zip-entry "));
-						if (Entry != INDEX_NONE) Zip = Gap.Mid(Entry + 10);
-						int32 Bar;
-						if (!Zip.IsEmpty() && Zip.FindChar(TEXT('|'), Bar)) Zip = FPaths::GetCleanFilename(Zip.Left(Bar));
-						if (Zip.IsEmpty()) ++E.Other; else ++E.Zipmods.FindOrAdd(Zip);
-					}
-					break;
-				}
-				At += 12 + Len;
-			}
-		}
-	}
-	OtherParts = E.Other;
-	return E.Zipmods;
 }
 
 TSharedRef<SWidget> SOKStudioPanel::BuildResources()
@@ -2476,7 +2437,7 @@ TSharedRef<SWidget> SOKStudioPanel::BuildResources()
 			}
 			// An OK card made on a machine without some of its zipmods: those parts were never in the card.
 			int32 OtherGaps = 0;
-			const TMap<FString, int32> Unconverted = Kind.StartsWith(TEXT("OK 卡")) ? OKCardAbsentParts(Card, OtherGaps) : TMap<FString, int32>();
+			const TMap<FString, int32> Unconverted = Kind.StartsWith(TEXT("OK 卡")) ? OKCardAbsent::Parts(Card, OtherGaps) : TMap<FString, int32>();
 			int32 UnconvertedParts = OtherGaps;
 			for (const TPair<FString, int32>& Z : Unconverted) UnconvertedParts += Z.Value;
 			if (UnconvertedParts > 0)

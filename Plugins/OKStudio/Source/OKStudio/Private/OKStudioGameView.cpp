@@ -4,6 +4,7 @@
 #include "OKStudioGameInternal.h"
 #include "OKStudioSettings.h"
 #include "OKSceneActor.h"
+#include "OKCardAbsentParts.h"
 #include "KKAffineProceduralMeshComponent.h"
 #include "KKPreviewActor.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
@@ -682,5 +683,16 @@ TArray<FString> UOKStudioGame::LoadReport() const
 		Lines.Add(FString::Printf(TEXT("#%d %s：%s"), E.Key, O ? *O->Name : TEXT("?"), *E.Value));
 	}
 	if (!SceneActor->MapError.IsEmpty()) Lines.Add(TEXT("地圖：") + SceneActor->MapError);
+	// U281: an OK card converted without some zipmods (okAb) opens, but those parts never show (bald, half dressed). It
+	// is said here, so the report opens by itself after the scene loads, instead of only in the resource window.
+	const FString Project = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir());
+	for (const FOKSceneObject& O : Document->Objects)
+	{
+		if (O.Kind != EOKSceneObjectKind::Character || O.Character.Card.IsEmpty()) continue;
+		const FString Card = FPaths::IsRelative(O.Character.Card) ? Project / O.Character.Card : O.Character.Card;
+		if (!FPaths::FileExists(Card)) continue;
+		const FString Absent = OKCardAbsent::Describe(Card);
+		if (!Absent.IsEmpty()) Lines.Add(FString::Printf(TEXT("#%d %s：%s"), O.Id, *O.Name, *Absent));
+	}
 	return Lines;
 }

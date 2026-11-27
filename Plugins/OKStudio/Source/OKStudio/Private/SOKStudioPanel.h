@@ -2410,6 +2410,8 @@ public:
 	TSharedRef<SWidget> BuildResources();
 	TSharedRef<SWidget> BuildStories();
 	void ShowLoadReport();
+	/** The open report once the scene opened at start (-OKScene=, before this panel existed) has built, as LoadFile does. */
+	void ReportAfterLoad() { ReportPending = 90; }
 	TArray<FString> ReportLines;
 
 	// --- Look (U8). ---
