@@ -8154,3 +8154,10 @@ Unreal 兩個目標都重編連結成功。
 - 第一次 `reader_jump_check.lua` 全跑因 `--images` 目錄不存在（腳本不會自己建），每張卡都被判成缺圖，我中止了腳本，再用 `reader_stop` lane `full` 收讀卡器，回「沒有這個 lane」。實際的 lane 是 `full-C001-17248`（腳本給每張卡加卡名與亂數），那個讀卡器（PID 36872）就留在機器上、不在任何 slot 下，佔掉 Unreal 名額，C 組排不到。
 - 修正：按命令列的 `-OKLane` 找到它，只停那個 PID。
 - 下次：中止全跑腳本後，用 `unreal_slot.lua status` 確認 others 為 0，有剩就查命令列的 `-OKLane` 前綴，按 PID 停；`--images` 目錄先建好。
+
+## 2026-11-27 讀卡器全跑 C013 服裝 6 GPU PageFault：已知 DreamGUI 舊族，當下機器上有兩個 Unreal（F 組 f-yvonne）
+- 現象：`reader_jump_check.lua` 跑 CrowdAPNG，C000–C012 共 13/13 過；C013 服裝 6 `load3d ok=1` 後約 5 秒讀卡器 `DXGI_ERROR_DEVICE_HUNG`（PageFault／AddressTranslationError Read，Pixel `MainPS`，Shader Hash `E6753E1EA9F1F20775D8BC0AD963B1EF`，VRAM 2.3G/31G）。log `F:\OpenKoikatsu\Saved\Logs\CardReader\20261127-081753-79ae927a.log`，Aftermath `F:\OpenKoikatsu\Saved\Logs\D3D12.0.2026.11.27-08.21.21.nv-gpudmp`，crash 資料夾 `F:\OpenKoikatsu\Saved\Crashes\UECC-Windows-7ADF7540402C69255B6BF797E196C2B5_0000`。
+- 不是剛提交的 `c2a008327`（`ok.RenderStyle`）：當機前那一步是 `style=koikatsu ramp=card` 全預設，材質 parent 仍是 StreetDisplay27；簽章與 E 樹 11-18 起 133 份 log 同一個 shader（`Docs/CARD_READER_DREAMGUI.md`）。
+- 當下 C 組的街區遊戲也在跑（`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261127T081500\game.log`，08:15:25–08:22:54），正是 `CARD_READER_DREAMGUI.md`「迴避措施的成立條件」寫的無效格（多個 Unreal 共用 GPU）；`r.RDG.ParallelExecute=0` 與 `d3d12.VRAMTexturePoolDefrag 0` 都開著仍當，和文件一致，不是新反例。
+- 同一執行檔在 C 組遊戲結束後從 C013 重跑：C013 全部服裝通過（`F:\OpenKoikatsu\Saved\Logs\CardReader\20261127-082325-4d0fd5e2.log`）。
+- 教訓：全跑腳本的 `--polite` 只讓出 slot，不保證機器上只有一個 Unreal；當機時先查同時段其他樹的 log 有沒有遊戲在跑，再判斷是不是自己的改動或新反例。
