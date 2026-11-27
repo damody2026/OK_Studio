@@ -41,6 +41,14 @@ namespace OKReaderUi
 		// The panels are light, so the reports under the camera bar are drawn in this set's own ink and red instead
 		// of the controller's cyan / yellow / orange / green, which were chosen to read on a dark interface.
 		bool bNoticeOnPaper = false;
+		// The right panel's drawers when the screen opens. Folded (the default) shows their titles alone, which is
+		// how the reader has always drawn them; open shows the tools themselves, the way KK1's right column does
+		// (Saved/Incoming/okstudio-ui-swiss/UI-RESET/docs/KK-TOOLPANEL.md). Either way the titles still fold them.
+		bool bDrawersOpen = false;
+		// How many of the editor's own actions (載入3D, 另存新檔, ...) share a row at the bottom of the right panel.
+		// Three fits a 440-wide panel; a narrower one needs fewer, or the long labels overrun their third and paint
+		// over the neighbour -- which only shows where the buttons are see-through (2026-11-28, the Swiss set).
+		int32 ActionColumns = 3;
 	};
 
 	struct FSet

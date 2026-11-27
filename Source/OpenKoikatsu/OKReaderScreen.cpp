@@ -1688,14 +1688,17 @@ void UOKReaderScreen::BuildDrawers()
 {
 	UOKCharacterController* G=Controller.Get();if(!G||!RightScroll)return;
 	// The sketch (2026-11-18, again 11-18 noon): the titled drawers on top, folded, then the editor's own button block.
+	// A set whose right column is meant to be read as a tool panel rather than a list of titles opens them instead
+	// (bDrawersOpen): the titles still fold them, the column just does not start empty.
+	const bool bOpenDrawers=OKReaderUi::Active().Style.bDrawersOpen;
 	for(UOKDrawerButton* D:G->MotionDrawers)
 	{
 		if(!D||D->Key==TEXT("Clothes")||D->Key==TEXT("Lighting"))continue;	// those are left-panel categories
 		UOKDreamControl* Drawer=MakeControl(TEXT("Drawer"),RightScroll);if(!Drawer)continue;
 		Drawer->Body=MakePanel(RightScroll,false,6.f);
 		// Folded to their titles at first, as drawn; the UMG drawer folds with it (its layer is not seen).
-		if(D->bOpen)D->SetOpen(false,false);
-		Drawer->Source=D;Drawer->SetOpen(false);Drawers.Add(Drawer);
+		if(D->bOpen!=bOpenDrawers)D->SetOpen(bOpenDrawers,false);
+		Drawer->Source=D;Drawer->SetOpen(bOpenDrawers);Drawers.Add(Drawer);
 		if(D->Body)Mirror(D->Body,Drawer->Body,false);
 		Drawer->Sync();
 	}
@@ -1704,27 +1707,35 @@ void UOKReaderScreen::BuildDrawers()
 	{
 		Main->FixedText=TEXT("人物編輯");Main->SetText(Main->FixedText);Main->Body=MakePanel(RightScroll,false,6.f);Main->SetOpen(true);Drawers.Add(Main);
 		UDreamWidget* Grid=MakePanel(Main->Body,false,6.f);
-		auto Row=[&](std::initializer_list<const TCHAR*> Names)
+		// Equal columns, one line each: a long label (重設到預設值, 進入1對1互動場景) shrinks to fit instead of wrapping
+		// and making its row taller than the others. How many share a row is the set's (FStyle::ActionColumns): three
+		// on a 440-wide panel, fewer on a narrower one, where 進入1對1互動場景 cannot shrink to a third of the width and
+		// ran over its neighbour -- which is invisible while the buttons are filled and plain once they are not.
+		const int32 Columns=FMath::Max(1,OKReaderUi::Active().Style.ActionColumns);
+		static const TCHAR* const Actions[]={
+			TEXT("ResetAllShapes"),TEXT("ShapeLoad3D"),TEXT("BackGallery"),
+			TEXT("EditorInteraction"),TEXT("EditorStudio"),TEXT("EditorStudioTimeline"),
+			TEXT("ModelApngSave"),TEXT("EditorSaveKks"),TEXT("EditorHands")};
+		UDreamWidget* R=nullptr;int32 InRow=Columns;
+		for(const TCHAR* Name:Actions)
 		{
-			UDreamWidget* R=MakePanel(Grid,true,6.f);
-			for(const TCHAR* Name:Names)if(UWidget* W=G->WidgetTree->FindWidget(FName(Name)))
+			UWidget* W=G->WidgetTree->FindWidget(FName(Name));if(!W)continue;
+			if(InRow>=Columns){R=MakePanel(Grid,true,6.f);InRow=0;}
+			const int32 Before=R->GetChildren().Num();Mirror(W,R,true);
+			if(R->GetChildren().Num()<=Before)continue;
+			++InRow;
+			UDreamWidget* B=R->GetChildren().Last();B->SetWidth(0);
+			if(auto* Slot=B->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);
+			if(auto* Control=Cast<UOKDreamControl>(B))if(UDreamText* T=TextOf(Control->Label))
 			{
-				const int32 Before=R->GetChildren().Num();Mirror(W,R,true);
-				if(R->GetChildren().Num()<=Before)continue;
-				// Equal thirds, one line each: a long label (重設到預設值, 進入1對1互動場景) shrinks to fit instead of
-				// wrapping and making its row taller than the others.
-				UDreamWidget* B=R->GetChildren().Last();B->SetWidth(0);
-				if(auto* Slot=B->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);
-				if(auto* Control=Cast<UOKDreamControl>(B))if(UDreamText* T=TextOf(Control->Label))
-				{
-					T->SetAutoWrapText(false);T->SetOverflowType(EDreamUITextOverflowType::HorizontalOverflow);
-					T->SetBestFit(true);T->SetBestFitMinSize(12.f);
-				}
+				// Ellipsis and not HorizontalOverflow: a label that still does not fit after shrinking to 12 is cut
+				// short instead of being painted over the button beside it.
+				T->SetAutoWrapText(false);T->SetOverflowType(EDreamUITextOverflowType::Ellipsis);
+				// Down to 10, the smallest the package allows (design/tokens.json type: 10-12 and nothing else): at
+				// 12 the longest label, 進入1對1互動場景, does not fit half of a 279-wide panel and loses its tail.
+				T->SetBestFit(true);T->SetBestFitMinSize(10.f);
 			}
-		};
-		Row({TEXT("ResetAllShapes"),TEXT("ShapeLoad3D"),TEXT("BackGallery")});
-		Row({TEXT("EditorInteraction"),TEXT("EditorStudio"),TEXT("EditorStudioTimeline")});
-		Row({TEXT("ModelApngSave"),TEXT("EditorSaveKks"),TEXT("EditorHands")});
+		}
 		if(G->OutfitCombo)Mirror(G->OutfitCombo.Get(),Grid,false);
 		if(G->PhysicsCombo)Mirror(G->PhysicsCombo.Get(),Grid,false);
 	}
@@ -3095,7 +3106,25 @@ void UOKReaderScreen::ApplyWantedScopes()
 
 FString UOKReaderScreen::PageFit() const
 {
-	if(!LeftScroll||PageWidgets.IsEmpty())return TEXT("pagefit: no page");
+	// The right column is measured the same way and reported on its own line: it scrolls its blocks the way the left
+	// one scrolls a page, and when a set opens the blocks it has to.
+	FString Right=TEXT("rightfit: no column");
+	if(RightScroll)
+	{
+		const UDreamWidget* Content=RightScroll->GetContentNode();
+		const UDreamLayoutContainer* Layout=Content?Content->GetLayoutContainer():nullptr;
+		const float Height=Layout?Layout->GetLayoutPreferredSize().Y:-1.f;
+		const float View=RightScroll->GetHeight(),End=RightScroll->GetScrollOffsetOfEnd();
+		const float Need=FMath::Max(0.f,Height-View);
+		// Both ways round, unlike the page above: a column whose extent is left over from taller content scrolls past
+		// its own end into empty paper, which is what a stale extent looks like (measured 2026-11-28: fold a block
+		// with no RefreshContentExtent and content falls to 1700 while scroll_end stays at 3052).
+		const float Slack=FMath::Max(8.f,Need*.03f);
+		const bool bOk=Height>=0&&End+Slack>=Need&&End-Slack<=Need;
+		Right=FString::Printf(TEXT("rightfit blocks=%d content=%.0f view=%.0f scroll_end=%.0f need=%.0f view_fraction=%.3f %s"),
+			Drawers.Num(),Height,View,End,Need,RightScroll->GetViewFraction(),bOk?TEXT("ok"):TEXT("MISMATCH"));
+	}
+	if(!LeftScroll||PageWidgets.IsEmpty())return TEXT("pagefit: no page\n")+Right;
 	const UDreamWidget* Page=PageWidgets.Last();
 	const UDreamLayoutContainer* PageLayout=Page?Page->GetLayoutContainer():nullptr;
 	const float Height=PageLayout?PageLayout->GetLayoutPreferredSize().Y:-1.f;
@@ -3104,7 +3133,7 @@ FString UOKReaderScreen::PageFit() const
 	const float Need=FMath::Max(0.f,Height-View);
 	const bool bOk=Height>=0&&End+FMath::Max(8.f,Need*.03f)>=Need;
 	const FString Where=Categories.IsValidIndex(Category)&&Categories[Category].Groups.IsValidIndex(Sub)?Categories[Category].Name+TEXT("›")+Categories[Category].Groups[Sub].Name:CurrentCategory();
-	return FString::Printf(TEXT("pagefit %s page=%.0f view=%.0f scroll_end=%.0f need=%.0f view_fraction=%.3f %s"),*Where,Height,View,End,Need,LeftScroll->GetViewFraction(),bOk?TEXT("ok"):TEXT("MISMATCH"));
+	return FString::Printf(TEXT("pagefit %s page=%.0f view=%.0f scroll_end=%.0f need=%.0f view_fraction=%.3f %s\n%s"),*Where,Height,View,End,Need,LeftScroll->GetViewFraction(),bOk?TEXT("ok"):TEXT("MISMATCH"),*Right);
 }
 
 void UOKReaderScreen::ScrollLeftPage(float Progress){if(LeftScroll)LeftScroll->SetScrollProgress(FMath::Clamp(Progress,0.f,1.f));}
@@ -3449,6 +3478,18 @@ void UOKReaderScreen::Tick(float DeltaSeconds)
 		const UDreamLayoutContainer* Layout=Page?Page->GetLayoutContainer():nullptr;
 		const float Height=Layout?Layout->GetLayoutPreferredSize().Y:-1.f;
 		if(!FMath::IsNearlyEqual(Height,ShownPageHeight,0.5f)){ShownPageHeight=Height;LeftScroll->RefreshContentExtent();}
+	}
+	// The right column has the same catch, and shows it as soon as its blocks are taller than the panel: the drawers
+	// fold and unfold under it, and a set may open them from the start (FStyle::bDrawersOpen), after which nothing
+	// below the first screenful could be reached -- the bar was drawn from the extent taken while they were folded
+	// and the wheel did nothing (2026-11-28, the Swiss set).
+	if(RightScroll&&Drawers.Num()&&++RightMeasureFrame>=6)
+	{
+		RightMeasureFrame=0;
+		const UDreamWidget* Content=RightScroll->GetContentNode();
+		const UDreamLayoutContainer* Layout=Content?Content->GetLayoutContainer():nullptr;
+		const float Height=Layout?Layout->GetLayoutPreferredSize().Y:-1.f;
+		if(!FMath::IsNearlyEqual(Height,ShownRightHeight,0.5f)){ShownRightHeight=Height;RightScroll->RefreshContentExtent();}
 	}
 }
 

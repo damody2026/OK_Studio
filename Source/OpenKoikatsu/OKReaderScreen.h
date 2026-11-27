@@ -435,6 +435,8 @@ private:
 	// The left page's measured height when the scroll box last took its extent (it measures only when content is added,
 	// and a page is added empty and filled after).
 	float ShownPageHeight=-1.f;
+	float ShownRightHeight=-1.f;
+	int32 RightMeasureFrame=0;
 	int32 PageMeasureFrame=0;
 	void MirrorChildren(UPanelWidget* Source,UDreamWidget* Target,bool bHorizontal);
 	void AddToHost(UDreamWidget* Host,UDreamWidget* Child,bool bFill);
