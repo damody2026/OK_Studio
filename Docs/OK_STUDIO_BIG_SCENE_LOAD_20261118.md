@@ -168,5 +168,10 @@ SD42 另外用 1024×576 窗口开一次，载入框完整没被裁掉（`big-sm
   - 結果：14 張 `okId` 全部不變、`okAb` 全部消失，卡變大（例如 SD42 char_1775 9.1 → 48.7 MB）。char_1273 第一次重轉仍留 2 個缺口，同一個指令重跑就沒了，原因沒查。
   - `Tools/ok_cards.lua verify`（每張一個新行程、無快取、每套服裝嚴格開卡）：14 張 0 失敗；6 套服裝有 minor 提示（`bra`／`bottom` 指名 99999999），不算失敗。
   - 實拍：SceneEditor 開 63-2，資源檢查「0 項缺件」（`Saved/OKStudio/mcp_ui/okab-after-63-2.png`），Belle 有頭髮與衣服（`okab-after-63-2-loaded.png`）；修前同一畫面資源檢查 4 項缺件、Belle 光頭（`okab-resources-63-2-win.png`）。
+- **同一批判斷下轉出的其他卡**（全樹掃 `okAb`：`Content/CharacterCards` 0 張，`UserData` 32 張，清單 `Saved/Reports/okab-reconvert-20261127/userdata_okab.tsv`）：
+  - `UserData/Studio/import/` 的 30 張（63-2、65、SD42 full、2026_0221_1637_17_768、Evelyn on Top 的匯入快取；重開同一張原作場景時會沿用）不知道當初用哪套服裝，改用 `--oklib card` 轉全部服裝（`reconvert_list.lua`，原卡在 `backup_list/`）：30 張全修好，`okId` 不變。缺的 zipmod 全在 `D:\KoikatuSunshinezz\mods`（中文檔名的五個要用 PowerShell 才找得到，`cmd dir` 列出來是亂碼）。
+  - `ok_cards.lua verify`（已加 ABSENT 判定）對這 30 張加上場景的 14 張：44 張 0 失敗、0 張 ABSENT。另有 21 套服裝列出沒有來源的物件，其中 severe 6 套：2026_0221 的 `char_170`、`char_363` 服裝 1／2／4 指名 `hair_accessory:200560`，沒有任何 zipmod 提供（服裝本身指名缺件，不是 `okAb`），沒處理。
+  - `UserData/okbreed/` 的 2 張配種卡沒重轉：缺的 `[jq][b2.3]lan_head_v1.0.zipmod` 全盤都沒有；另外三個九泉 zipmod 在 `D:\KoikatuSunshinezz\mods\Sideloader Modpack`。配種卡帶遺傳資料，交給配種那條線決定怎麼重做。
+  - `Saved/` 下另有 117 張帶 `okAb` 的卡，是測試與轉換的中間產物，沒動。
 - 以後碰到 `okAb`：先用 Studio 的資源檢查（U280）或 `okAb` 區塊看缺哪些 zipmod，再全盤找那些檔名（不要只抽查幾個資料夾），找得到就照上面的方法重轉。
 
