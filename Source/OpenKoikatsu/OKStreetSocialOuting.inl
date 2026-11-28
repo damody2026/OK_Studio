@@ -316,6 +316,12 @@ bool AOKStreetSocialScene::StartSleep(const FOKStreetModelAnchor& Bed,const FOKS
   FVector Shift(OKStreetSoineShiftX,OKStreetSoineShiftY,0);FParse::Value(FCommandLine::Get(),TEXT("StreetSocialSoineShiftX="),Shift.X);FParse::Value(FCommandLine::Get(),TEXT("StreetSocialSoineShiftY="),Shift.Y);
   const FVector Moved=Bed.Position+FRotator(0,Bed.Yaw,0).RotateVector(Shift);S.SleepBed=Moved;S.Male=Moved;Agent.Position=Moved;S.SleepGirlBed=Moved;
  }
+ // On the mattress, not in it: the bed anchor is the frame's height, the mattress top is above it. She was put on the
+ // surface by her ground step, he stayed at the anchor and lay hidden inside the mattress ("you lie side by side" with
+ // only her on the bed, R17-7). Both go to the surface under the spot.
+ {float Top=0;if(OKStreetGroundZ(GetWorld(),S.SleepBed,Top)&&Top>S.SleepBed.Z&&Top-S.SleepBed.Z<80.f){
+   UE_LOG(LogTemp,Display,TEXT("Street sleep: on the mattress at %.0f (anchor %.0f)"),Top,S.SleepBed.Z);
+   S.SleepBed.Z=Top;S.Male.Z=Top;if(S.SleepGirl!=INDEX_NONE&&S.Agents.IsValidIndex(S.SleepGirl-1)){S.SleepGirlBed.Z=Top;S.Agents[S.SleepGirl-1].Position.Z=Top;}}}
  float CamYaw=0;FParse::Value(FCommandLine::Get(),TEXT("StreetSocialSleepCamYaw="),CamYaw);S.SleepPhase=1;S.SleepAt=SceneTime();S.Yaw=Bed.Yaw+CamYaw;S.Pitch=-40;S.Distance=420;S.MouseUI=true;
  S.Message=bNap?OKMsg(TEXT("ui.outing.lying_down_with_her"), {{TEXT("sleep_place"), *S.SleepPlace}}):OKMsg(TEXT("ui.outing.lying_down_prepare_sleep"), {{TEXT("sleep_place"), *S.SleepPlace}});RefreshUI();
  if(S.SleepGirl!=INDEX_NONE)HeroineNote(S.SleepGirl,bNap?TEXT("nap_together"):TEXT("sleep_together"),OKMsg(TEXT("ui.outing.sleep_together_at"), {{TEXT("sleep_place"), *S.SleepPlace}}),Place?FString(Place->Id):FString(),-1.f,S.SleepPlace);
