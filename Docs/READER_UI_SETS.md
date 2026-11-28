@@ -55,7 +55,7 @@ UOKReaderScreen::SwitchTo(name)
 
 ## 2. 怎么再加一套 UI
 
-照这八步走。前五步是必要的，后三步看你要不要自己的页面与打包。
+照这八步走。前五步是必要的，第 6–8 步看你要不要自己的页面与打包；第 9 步不是步骤，是这一轮踩过的坑。
 
 ### 第 1 步：复制一棵现成的树
 
@@ -145,6 +145,36 @@ Native.Slider Slider {
 
 - `Config/DefaultGame.ini` 加 `+DirectoriesToAlwaysCook=(Path="/Game/UI/<Name>")`。这些资产是**按路径载入**的，没有地图参照它们，不加就不会进包。
 - `Tools\lua\lua.exe Tools\tests\test_reader_pages.lua`：里面有一条会检查每一套宣告的 `Content` 资料夹与 `PagesFile` 真的存在。
+- `Tools\lua\lua.exe Tools\tests\reader_ui_sweep.lua --set <name>`：**拿真实卡片扫一轮**。
+  它把一个资料夹的卡一张张开起来，走过「版面会随卡片变」的四页，每页用 `ok.ReaderScreen pagefit` 判定
+  （左页对左捲动框、右栏对右捲动框，任一边捲不到底就是 MISMATCH；每页还有一个高度下限，低于它算空页）。
+  101 张约一小时（一次 MCP 呼叫约 2 秒），分批跑（`--from`／`--to`），批次之间放掉 Unreal 槽。
+  **它判不出横向溢出**，所以会换行的东西还是要自己看一眼。
+
+### 第 9 步：这一轮真正踩到的坑
+
+做第二套的时候，这六件事各花了一轮试错。先看过，别再走一遍。
+
+1. **镜像有两条路，加东西要两边都顾。** `UOKReaderScreen::Mirror` 是第一次建的时候走的；
+   `SyncAll` 在 UMG 面板的子项数量变了之后会走 `MirrorChildren` 重镜一次（「全部屬性」正是这种
+   —— 行是后来才到的）。分组标题第一版只加在 `Mirror` 里，结果那一页永远没有标题。
+   现在两条路都走 `MirrorRows`。
+2. **`UDreamScrollBox` 只在 `AddContent` 的时候量一次内容高度。** 内容后来变高（页面先建空的再填、
+   右栏的抽屉展开）它不知道，捲动条按旧高度画、滚轮没反应。要在高度变了之后自己呼叫
+   `RefreshContentExtent()`；`UOKReaderScreen::Tick` 每六帧比一次左页与右栏的高度。
+   `ok.ReaderScreen pagefit` 两行就是在判这件事。
+3. **节点栏位绑到的是 `UDreamWidget`，不是元件本身。** 把 `Face` 宣告成 `UDreamRectBlock*`
+   编得过、跑起来**永远是 null**，什麽也没画，也不会报错。要 `Cast<UDreamRectBlock>(Face->GetVisual())`。
+4. **会换行的文字要自己钉住。** 格子的标题是绝对定位在下方的，长标题不会把格子撑高，只会往外溢、
+   盖到别的东西。`OverflowType = Ellipsis` 加 `@slot { MaxDesiredSize = (0, 高度) }`。
+   `pagefit` 判不出这个。
+5. **毛玻璃不用自己写材质**：`BackgroundBlur`（`DreamGUIExtensions`）是 DreamGUI 自绘渲染器自己的
+   后处理视觉，screen-space canvas 直接吃。说明在
+   [`Plugins/DreamGUI/Docs/concepts/backdrop-effects.md`](../Plugins/DreamGUI/Docs/concepts/backdrop-effects.md)。
+6. **毛玻璃放错地方会变一片灰**：这类后处理视觉若在「被单独画出来的容器」里（`GroupOpacity < 1`、
+   非 Normal 的 `GroupBlendMode`、`GroupMask`、`Isolation = Isolated`）读到的是群组自己的贴图，
+   背后什麽都没有。容器的 `RenderOpacity` **不算**群组（每个小孩各自淡），所以用
+   `RenderOpacityTo` 做面板淡入淡出是安全的；`ApplyAlphaToBlur` 预设开著，alpha 淡掉模糊强度会跟著淡。
 
 ---
 
@@ -188,15 +218,27 @@ Native.Slider Slider {
 
 ### 没做的
 
-一条一条列，看了可以自己决定要不要继续：
+T1–T14 都收掉了（做了、或列进上面的偏离表）。留著的只有两条**量不出来的验收**，不是没做的功能：
 
 | # | 项目 | 状态与我的判断 |
 |---|---|---|
-| T10 余项 | 整屏 6×2 卡片墙 | 没做。要先决定**卡片墙换位置**（现在在左面板里，`SetLeftWidth` 不准左面板盖掉相机列与 3D 视窗）。这是使用者的决定 |
 | T11 验收第 1 条 | 「切 10 页，Game 增量 ≤ 0.3 ms」 | **没量到**。用 `stat unit` 截图量了两组 on／off（各 18 次切页）：2.62／1.91 与 1.93／2.43，两组方向相反——差异落在这个量法的杂讯里（约 ±0.7ms）。要判这一条得用 CSV profiler 取动画那几帧的 Game 分布。静止时没有常驻成本 |
 | T14 效能那条 | 「模糊 pass ≤ 0.4 ms」 | **没判定**。A／B 量到 2.86ms／2.17ms（差 0.69ms），但重测时另一个 session 的 Unreal 开始吃 GPU，机器不安静，那个数只能当上限。要判这一条得在空机上用 GPU profiler |
-| — | `Spin`／`Radio`／`Progress`／`Color` 四个控件 | **编得过、也套了样式，但没有在画面上看过**——只有 mod 页会用，本机装的 mod（Hello）只有勾选框 |
-| — | 设计包的 `tools/verify_ui.py` | 没跑。专案不收 `.py`；而且它量的是设计稿，不是这里的实机画面 |
+
+两条都要**空机**才量得出来（C 在跑街区、F 在跑配种的时候别量，量到的只是别人的 GPU）。
+
+### 验到哪里、哪里没验到
+
+- **101 张 CrowdAPNG 全扫过**（`Tools\lua\lua.exe Tools\tests\reader_ui_sweep.lua --set swiss`）：
+  第一轮四页（配件›全部屬性、配件›飾品、衣服›外觀選擇、人物卡總欄›人物卡）**404 checks／0 bad**；
+  第二轮两个素材格页加上「空页」判定 **202 checks／0 bad**。
+- **`pagefit` 判不出横向溢出**。卡片墙的长标题就是这样漏掉的（自己造一张 60 字档名、无暱称的卡才试出来，
+  已修：标题 `OverflowType = Ellipsis` 加高度上限）。往后加会换行的东西，要嘛比照办理，要嘛自己看一眼。
+- **这批卡覆盖不到「长名字」**：档名都是 `C0xx`，长度一样。「服装数不同、部件特别多」是靠
+  全部屬性 那一页的高度间接覆盖的，没有逐张挑最极端的那几张。
+- `Spin`／`Radio`／`Progress`／`Color` 四个控件**编得过、也套了样式，但没有在画面上看过**——
+  只有 mod 页会用，本机装的 mod（Hello）只有勾选框。
+- 设计包的 `tools/verify_ui.py` 没跑：专案不收 `.py`，而且它量的是设计稿，不是这里的实机画面。
 
 ---
 
