@@ -44,10 +44,12 @@ static UDreamText* ModTextOf(UDreamWidget* W){return W?Cast<UDreamText>(W->GetVi
 
 namespace
 {
-using FItem=TSharedPtr<FJsonObject>;
+// OKReaderPageItems.cpp 的匿名命名空間也有一個 FItem：兩個落進同一個 unity 單元就撞名（2026-11-28），
+// 所以這裡用自己的名字。
+using FModItem=TSharedPtr<FJsonObject>;
 
-FString Str(const FItem& I,const TCHAR* Field){FString S;I->TryGetStringField(Field,S);return S;}
-double Num(const FItem& I,const TCHAR* Field,double Default){double N=Default;I->TryGetNumberField(Field,N);return N;}
+FString Str(const FModItem& I,const TCHAR* Field){FString S;I->TryGetStringField(Field,S);return S;}
+double Num(const FModItem& I,const TCHAR* Field,double Default){double N=Default;I->TryGetNumberField(Field,N);return N;}
 
 // The apply-on-load switches are the reader's own setting, not a mod value (OKReaderMods::ApplyOnLoad).
 TSharedPtr<FJsonValue> ValueOf(const FString& Key)
@@ -71,7 +73,7 @@ FString AsText(const TSharedPtr<FJsonValue>& V)
 	return FString();
 }
 // An item's options: their values and the texts shown.
-void OptionsOf(const FItem& I,TArray<FString>& Values,TArray<FString>& Labels)
+void OptionsOf(const FModItem& I,TArray<FString>& Values,TArray<FString>& Labels)
 {
 	const TArray<TSharedPtr<FJsonValue>>* Options=nullptr;
 	if(!I->TryGetArrayField(TEXT("options"),Options))return;
@@ -80,7 +82,7 @@ void OptionsOf(const FItem& I,TArray<FString>& Values,TArray<FString>& Labels)
 		if(!O.IsValid())continue;
 		if(O->Type==EJson::String){Values.Add(O->AsString());Labels.Add(O->AsString());continue;}
 		if(O->Type!=EJson::Object)continue;
-		const FItem OO=O->AsObject();FString V=AsText(OO->TryGetField(TEXT("value")));
+		const FModItem OO=O->AsObject();FString V=AsText(OO->TryGetField(TEXT("value")));
 		FString L=OKReaderMods::ItemText(OO,TEXT("label"));if(L.IsEmpty())L=V;
 		Values.Add(V);Labels.Add(L);
 	}
@@ -116,7 +118,7 @@ void UOKReaderScreen::AddModCategory()
 	UOKCharacterController* G=Controller.Get();
 	if(!G||!OKReaderMods::Active())return;
 	FCategory Mods;Mods.Name=TEXT("Mods");Mods.Tab=3;
-	auto AddPage=[&](const FString& Name,const FItem& Spec)
+	auto AddPage=[&](const FString& Name,const FModItem& Spec)
 	{
 		FGroup Out;Out.Name=Name;
 		// Built when the page opens (and again each time): the page is a group with no title of its own.
@@ -150,8 +152,8 @@ void UOKReaderScreen::AddModCategory()
 	}
 	for(const OKReaderMods::FPage& Page:OKReaderMods::Pages())
 	{
-		FItem Spec=Page.Spec;
-		if(!Spec.IsValid()){Spec=MakeShared<FJsonObject>();TArray<TSharedPtr<FJsonValue>> Items;for(const FItem& I:Page.Items)Items.Add(MakeShared<FJsonValueObject>(I));Spec->SetArrayField(TEXT("items"),Items);}
+		FModItem Spec=Page.Spec;
+		if(!Spec.IsValid()){Spec=MakeShared<FJsonObject>();TArray<TSharedPtr<FJsonValue>> Items;for(const FModItem& I:Page.Items)Items.Add(MakeShared<FJsonValueObject>(I));Spec->SetArrayField(TEXT("items"),Items);}
 		// A page of per-slot controls ({"accessory": true}): a slot chooser first, then a dividing line; its values are
 		// the chosen slot's (reader.values / reader.control carry {"outfit","slot"}).
 		bool bAccessory=false;
@@ -185,7 +187,7 @@ float UOKReaderScreen::BuildModItems(UDreamWidget* Into,const TArray<TSharedPtr<
 	return Height;
 }
 
-UDreamWidget* UOKReaderScreen::ModRow(UDreamWidget* Into,const FItem& Item,bool bRow)
+UDreamWidget* UOKReaderScreen::ModRow(UDreamWidget* Into,const FModItem& Item,bool bRow)
 {
 	const FString Label=OKReaderMods::ItemText(Item,TEXT("label"));
 	if(Label.IsEmpty())return Into;
@@ -200,7 +202,7 @@ UDreamWidget* UOKReaderScreen::ModRow(UDreamWidget* Into,const FItem& Item,bool 
 	return Row;
 }
 
-float UOKReaderScreen::BuildModItem(UDreamWidget* Into,const FItem& Item,const FString& Where,bool bRow)
+float UOKReaderScreen::BuildModItem(UDreamWidget* Into,const FModItem& Item,const FString& Where,bool bRow)
 {
 	UOKCharacterController* G=Controller.Get();
 	if(!G||!Into||!Item.IsValid())return 0;
@@ -256,7 +258,7 @@ float UOKReaderScreen::BuildModItem(UDreamWidget* Into,const FItem& Item,const F
 			for(const TSharedPtr<FJsonValue>& V:Items)
 			{
 				if(!V.IsValid()||V->Type!=EJson::Object){Bad(TEXT("分頁不是物件，略過"));continue;}
-				const FItem TabSpec=V->AsObject();
+				const FModItem TabSpec=V->AsObject();
 				FString Name=OKReaderMods::ItemText(TabSpec,TEXT("label"));if(Name.IsEmpty())Name=OKReaderMods::ItemText(TabSpec,TEXT("name"));
 				if(Name.IsEmpty())Name=FString::Printf(TEXT("%d"),Labels.Num()+1);
 				UDreamWidget* Page=MakePanel(nullptr,false,8.f);C->Tabs->AddPage(Page);Labels.Add(FText::FromString(Name));

@@ -709,8 +709,16 @@ void UOKReaderScreen::NativeOnInitialized()
 }
 
 // The words written into the UI set's .dui: the four tabs, the back button and the plugin heading.
+UOKDreamControl* UOKReaderScreen::OwnLabel(const TCHAR* Id,UOKDreamControl* Made)
+{
+	if(Made)OwnLabels.Add(TPair<FString,TWeakObjectPtr<UOKDreamControl>>(Id,Made));
+	return Made;
+}
+
 void UOKReaderScreen::RefreshChromeLabels()
 {
+	for(const TPair<FString,TWeakObjectPtr<UOKDreamControl>>& Each:OwnLabels)
+		if(UOKDreamControl* C=Each.Value.Get()){C->FixedText=OKReaderT(*Each.Key);C->SetText(C->FixedText);}
 	auto Say=[](UDreamWidget* W,const TCHAR* Id)
 	{
 		if(!W)return;
@@ -929,7 +937,7 @@ void UOKReaderScreen::Mirror(UWidget* Source,UDreamWidget* Into,bool bInRow)
 		C->Source=Source;C->Companion=Search;
 		if(Search&&Search->Input)
 		{
-			Search->Input->SetPlaceholder(FText::FromString(TEXT("搜尋動作（名稱或編號，空格隔開多個詞）")));
+			Search->Input->SetPlaceholder(FText::FromString(OKReaderT(TEXT("reader.anim.search_motions"))));
 			// Not kept across a rebuild of its panel: measured 2026-11-18 (ui_type while playing motions, switching outfit,
 			// drawers, tabs and cards) and no panel holding it was mirrored again; SyncAll logs it if one ever is.
 			Search->Input->GetOnTextChangedEvent().AddWeakLambda(C,[C](const FString& Text){C->Filter=Text.TrimStartAndEnd();C->Sync();});
@@ -1096,7 +1104,7 @@ void UOKReaderScreen::BuildBaseCategories()
 			UOKCharacterController* C=Controller.Get();
 			if(C&&!C->bModelLayout)if(UOKDreamControl* L=MakeControl(TEXT("Label"),Page))
 			{
-				const FString Say=TEXT("要先在「人物卡總欄」選一張卡並按「載入3D」，這裡才有外觀選擇與詳細編輯。");
+				const FString Say=OKReaderT(TEXT("reader.page.need_card_for_edit"));
 				L->FixedText=Say;L->SetText(Say);
 				if(UDreamPanelSlot* Slot=L->GetPanelSlot())Slot->SetMaxDesiredSize(FVector2D::ZeroVector);
 			}
@@ -1849,7 +1857,7 @@ void UOKReaderScreen::BuildDrawers()
 	// The editor's own buttons, below the drawers (the user: "this belongs here").
 	if(UOKDreamControl* Main=MakeControl(TEXT("Drawer"),RightScroll))
 	{
-		Main->FixedText=TEXT("人物編輯");Main->SetText(Main->FixedText);Main->Body=MakePanel(RightScroll,false,6.f);Main->SetOpen(true);Drawers.Add(Main);
+		Main->FixedText=OKReaderT(TEXT("reader.page.editor_drawer"));Main->SetText(Main->FixedText);OwnLabel(TEXT("reader.page.editor_drawer"),Main);Main->Body=MakePanel(RightScroll,false,6.f);Main->SetOpen(true);Drawers.Add(Main);
 		UDreamWidget* Grid=MakePanel(Main->Body,false,6.f);
 		// Equal columns, one line each: a long label (重設到預設值, 進入1對1互動場景) shrinks to fit instead of wrapping
 		// and making its row taller than the others. How many share a row is the set's (FStyle::ActionColumns): three
@@ -1904,15 +1912,15 @@ void UOKReaderScreen::BuildCameraBar()
 		// (the framing buttons) keeps the side the camera is on.
 		if(!FMath::IsNaN(Yaw)){A->OrbitYaw=Yaw;}A->OrbitPitch=Pitch;A->OrbitDistance=Full*Distance;A->ApplyOrbitCamera();
 	};
-	MakeOwnButton(CameraBarHost,TEXT("全身"),[View](){View(NAN,0,1,0);});
-	MakeOwnButton(CameraBarHost,TEXT("半身"),[View](){View(NAN,0,.55f,1);});
-	MakeOwnButton(CameraBarHost,TEXT("臉部"),[View](){View(NAN,0,.22f,2);});
-	MakeOwnButton(CameraBarHost,TEXT("腿部"),[View](){View(NAN,0,.6f,3);});
-	MakeOwnButton(CameraBarHost,TEXT("正面"),[View](){View(0,0,1,0);});
-	MakeOwnButton(CameraBarHost,TEXT("左側"),[View](){View(-90,0,1,0);});
-	MakeOwnButton(CameraBarHost,TEXT("右側"),[View](){View(90,0,1,0);});
-	MakeOwnButton(CameraBarHost,TEXT("背面"),[View](){View(180,0,1,0);});
-	MakeOwnButton(CameraBarHost,TEXT("俯視"),[View](){View(NAN,35,1,0);});
+	OwnLabel(TEXT("reader.capture.view_full"),MakeOwnButton(CameraBarHost,OKReaderT(TEXT("reader.capture.view_full")),[View](){View(NAN,0,1,0);}));
+	OwnLabel(TEXT("reader.capture.view_half"),MakeOwnButton(CameraBarHost,OKReaderT(TEXT("reader.capture.view_half")),[View](){View(NAN,0,.55f,1);}));
+	OwnLabel(TEXT("reader.capture.view_face"),MakeOwnButton(CameraBarHost,OKReaderT(TEXT("reader.capture.view_face")),[View](){View(NAN,0,.22f,2);}));
+	OwnLabel(TEXT("reader.capture.view_legs"),MakeOwnButton(CameraBarHost,OKReaderT(TEXT("reader.capture.view_legs")),[View](){View(NAN,0,.6f,3);}));
+	OwnLabel(TEXT("reader.capture.view_front"),MakeOwnButton(CameraBarHost,OKReaderT(TEXT("reader.capture.view_front")),[View](){View(0,0,1,0);}));
+	OwnLabel(TEXT("reader.capture.view_left"),MakeOwnButton(CameraBarHost,OKReaderT(TEXT("reader.capture.view_left")),[View](){View(-90,0,1,0);}));
+	OwnLabel(TEXT("reader.capture.view_right"),MakeOwnButton(CameraBarHost,OKReaderT(TEXT("reader.capture.view_right")),[View](){View(90,0,1,0);}));
+	OwnLabel(TEXT("reader.capture.view_back"),MakeOwnButton(CameraBarHost,OKReaderT(TEXT("reader.capture.view_back")),[View](){View(180,0,1,0);}));
+	OwnLabel(TEXT("reader.capture.view_top"),MakeOwnButton(CameraBarHost,OKReaderT(TEXT("reader.capture.view_top")),[View](){View(NAN,35,1,0);}));
 	// The bar is as wide as the 3D view between the panels: the buttons share what is over their own width, and
 	// SetLeftWidth keeps the left panel from squeezing the view below that (they would run under the right panel).
 	// Two characters each, on one line: at the narrowest view each keeps 64 design pixels (two 20 px glyphs and the
@@ -2009,7 +2017,7 @@ void UOKReaderScreen::TickBusy()
 	FString Text=Job.Label;
 	if(!Job.Stage.IsEmpty())Text+=TEXT(" · ")+Job.Stage;
 	if(Job.Done>=0.f)Text=FString::Printf(TEXT("%d%%　%s"),FMath::Clamp(FMath::RoundToInt(Job.Done*100.f),0,100),*Text);
-	Text+=FString::Printf(TEXT("（%.0f 秒）"),Job.Elapsed());
+	Text+=OKReaderMsg(TEXT("reader.busy.seconds"),OKReaderArgs(TEXT("seconds"),FMath::RoundToInt(Job.Elapsed())));
 	if(Text!=ShownBusy)
 	{
 		ShownBusy=Text;
@@ -2604,47 +2612,47 @@ void UOKReaderScreen::BuildHairDeckPage(UDreamWidget* Page)
 		if(C){C->FixedText=Value;C->SetText(Value);if(UDreamPanelSlot* Slot=C->GetPanelSlot())Slot->SetMaxDesiredSize(FVector2D::ZeroVector);}
 		return C;
 	};
-	Text(Page,TEXT("用一張角色圖生成頭髮（HairDeck），換掉她原本的頭髮與髮飾。背景單純或去背的圖效果最好。換上後按「存進卡片」，之後開這張卡就是新頭髮，配種時孩子也會跟著髮型遺傳。"));
+	Text(Page,OKReaderT(TEXT("reader.hairdeck.about")));
 	TWeakObjectPtr<UOKCharacterController> Weak(G);
 	// The picture's path: kept on the controller, so rebuilding the page does not clear what was typed or picked.
 	UOKDreamControl* Input=MakeControl(TEXT("Input"),Page);
 	if(Input&&Input->Input)
 	{
 		Input->Input->SetText(G->HairDeckImage);
-		Input->Input->SetPlaceholder(FText::FromString(TEXT("參考圖路徑（PNG）")));
+		Input->Input->SetPlaceholder(FText::FromString(OKReaderT(TEXT("reader.hairdeck.image_hint"))));
 		Input->Input->GetOnTextChangedEvent().AddWeakLambda(this,[Weak](const FString& Typed){if(Weak.IsValid())Weak->HairDeckImage=Typed.TrimStartAndEnd();});
 	}
 	TWeakObjectPtr<UOKDreamControl> WeakInput(Input);
 	UDreamWidget* Row=MakePanel(Page,true,6.f);
-	MakeOwnButton(Row,TEXT("選參考圖…"),[Weak,WeakInput]()
+	MakeOwnButton(Row,OKReaderT(TEXT("reader.hairdeck.pick_image")),[Weak,WeakInput]()
 	{
 		if(!Weak.IsValid())return;
-		const FString Chosen=PickFile(TEXT("選擇參考圖"),Weak->HairDeckImage);
+		const FString Chosen=PickFile(OKReaderT(TEXT("reader.hairdeck.pick_image_title")),Weak->HairDeckImage);
 		if(Chosen.IsEmpty())return;
 		Weak->HairDeckImage=Chosen;if(WeakInput.IsValid()&&WeakInput->Input)WeakInput->Input->SetText(Chosen);
 	});
-	MakeOwnButton(Row,TEXT("生成並換上"),[Weak](){if(Weak.IsValid())Weak->GenerateHairDeckHair(Weak->HairDeckImage);});
-	MakeOwnButton(Row,TEXT("換上頭髮檔…"),[Weak]()
+	MakeOwnButton(Row,OKReaderT(TEXT("reader.hairdeck.generate")),[Weak](){if(Weak.IsValid())Weak->GenerateHairDeckHair(Weak->HairDeckImage);});
+	MakeOwnButton(Row,OKReaderT(TEXT("reader.hairdeck.apply_file")),[Weak]()
 	{
 		if(!Weak.IsValid())return;
 		const FString Start=FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/TEXT("HairDeck"));
-		const FString Chosen=PickPath(TEXT("選擇 HairDeck 頭髮檔（cards_seed0.json）"),Start,false,TEXT("HairDeck"),TEXT("cards_*.json"));
+		const FString Chosen=PickPath(OKReaderT(TEXT("reader.hairdeck.pick_file_title")),Start,false,TEXT("HairDeck"),TEXT("cards_*.json"));
 		if(Chosen.IsEmpty())return;
 		FString Report;const bool bOk=Weak->ApplyHairDeckHair(Chosen,FString(),Report);
-		Weak->HairDeckStatus=bOk?TEXT("已換上（還沒存進卡片）：\n")+Chosen:TEXT("換不上：")+Report;
+		Weak->HairDeckStatus=bOk?OKReaderMsg(TEXT("reader.hairdeck.applied"),OKReaderArgs(TEXT("path"),Chosen)):OKReaderMsg(TEXT("reader.hairdeck.apply_failed"),OKReaderArgs(TEXT("why"),Report));
 	});
 	UDreamWidget* Row2=MakePanel(Page,true,6.f);
-	MakeOwnButton(Row2,TEXT("存進卡片"),[Weak]()
+	MakeOwnButton(Row2,OKReaderT(TEXT("reader.hairdeck.save")),[Weak]()
 	{
 		if(!Weak.IsValid())return;
 		FString Report;const bool bOk=Weak->SaveHairDeckToCard(FString(),false,Report);
-		Weak->HairDeckStatus=bOk?TEXT("已存進卡片：")+Weak->PreviewCardPath:TEXT("存不了：")+Report;
+		Weak->HairDeckStatus=bOk?OKReaderMsg(TEXT("reader.hairdeck.saved"),OKReaderArgs(TEXT("path"),Weak->PreviewCardPath)):OKReaderMsg(TEXT("reader.hairdeck.save_failed"),OKReaderArgs(TEXT("why"),Report));
 	});
-	MakeOwnButton(Row2,TEXT("從卡片拿掉"),[Weak]()
+	MakeOwnButton(Row2,OKReaderT(TEXT("reader.hairdeck.remove")),[Weak]()
 	{
 		if(!Weak.IsValid())return;
 		FString Report;const bool bOk=Weak->SaveHairDeckToCard(FString(),true,Report);
-		Weak->HairDeckStatus=bOk?TEXT("卡片不再帶 HairDeck 頭髮，重新載入她原本的頭髮。"):TEXT("拿不掉：")+Report;
+		Weak->HairDeckStatus=bOk?OKReaderT(TEXT("reader.hairdeck.removed")):OKReaderMsg(TEXT("reader.hairdeck.remove_failed"),OKReaderArgs(TEXT("why"),Report));
 		if(bOk)Weak->StartLoad3D(false);
 	});
 	HairDeckLabel=Text(Page,FString());
@@ -2663,13 +2671,13 @@ void UOKReaderScreen::BeginClothesListScan()
 	const int32 Version=G->OkClothesVersion;
 	bClothesListInFlight=true;
 	TWeakObjectPtr<UOKReaderScreen> WeakSelf(this);
-	const auto BusyBarJob=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("整理服裝卡清單"));
+	const auto BusyBarJob=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.okclothes.busy_list")));
 	Async(EAsyncExecution::ThreadPool,[WeakSelf,Folders,Version,BusyBarJob]()
 	{
 		const double Began=FPlatformTime::Seconds();
 		TArray<FString> Files=UOKCharacterController::ScanOkClothesFiles(Folders,[BusyBarJob](int32 Read,int32 Total)
 		{
-			BusyBarJob->Report(Total>0?float(Read)/float(Total):-1.f,FString::Printf(TEXT("看資料夾裡哪些是服裝卡（%d/%d）"),Read,Total));
+			BusyBarJob->Report(Total>0?float(Read)/float(Total):-1.f,OKReaderMsg(TEXT("reader.okclothes.scanning"),OKReaderArgs(TEXT("read"),Read,TEXT("total"),Total)));
 		});
 		UE_LOG(LogTemp,Display,TEXT("OK clothes list: %d outfit cards in %.2fs"),Files.Num(),FPlatformTime::Seconds()-Began);
 		AsyncTask(ENamedThreads::GameThread,[WeakSelf,Files=MoveTemp(Files),Version,BusyBarJob]()
@@ -2875,28 +2883,28 @@ void UOKReaderScreen::BuildEyeOverlayPage(UDreamWidget* Page)
 		if(C){C->FixedText=Value;C->SetText(Value);if(UDreamPanelSlot* Slot=C->GetPanelSlot())Slot->SetMaxDesiredSize(FVector2D::ZeroVector);}
 		return C;
 	};
-	if(!G->bModelLayout){Text(Page,TEXT("要先在「人物卡總欄」選一張卡並按「載入3D」，這一頁才讀得到它的瞳孔覆蓋貼圖。"));return;}
-	if(G->bLoadInFlight){Text(Page,TEXT("等角色載入完成後讀取瞳孔覆蓋貼圖…"));return;}
+	if(!G->bModelLayout){Text(Page,OKReaderT(TEXT("reader.eyeover.need_card")));return;}
+	if(G->bLoadInFlight){Text(Page,OKReaderT(TEXT("reader.eyeover.wait_load")));return;}
 	const FString Card=G->Entries.IsValidIndex(G->SelectedIndex)?G->Entries[G->SelectedIndex].Path:FString();
 	// Read once per card (and again after a pick); a failed read waits for 重新讀取 instead of retrying on every rebuild.
 	if(!G->bEyeOverlayBusy&&G->EyeOverlayStatus.IsEmpty()&&(!G->EyeOverlayData.IsValid()||G->EyeOverlayCard!=Card))
 	{
 		G->EyeOverlayData.Reset();
 		AsyncTask(ENamedThreads::GameThread,[Weak=TWeakObjectPtr<UOKCharacterController>(G)](){if(Weak.IsValid())Weak->RequestEyeOverlays();});
-		Text(Page,TEXT("正在讀取這張卡的瞳孔覆蓋貼圖…"));
+		Text(Page,OKReaderT(TEXT("reader.eyeover.reading")));
 		return;
 	}
 	if(!G->EyeOverlayStatus.IsEmpty())Text(Page,G->EyeOverlayStatus);
 	{
 		UDreamWidget* Row=MakePanel(Page,true,6.f);
 		TWeakObjectPtr<UOKCharacterController> Weak(G);
-		MakeOwnButton(Row,TEXT("重新讀取"),[Weak](){if(Weak.IsValid()&&!Weak->bEyeOverlayBusy){Weak->EyeOverlayStatus.Reset();Weak->EyeOverlayData.Reset();Weak->RequestEyeOverlays();}});
+		MakeOwnButton(Row,OKReaderT(TEXT("reader.eyeover.reread")),[Weak](){if(Weak.IsValid()&&!Weak->bEyeOverlayBusy){Weak->EyeOverlayStatus.Reset();Weak->EyeOverlayData.Reset();Weak->RequestEyeOverlays();}});
 	}
 	const TSharedPtr<FJsonObject> Data=G->EyeOverlayData;
 	if(!Data.IsValid()||G->bEyeOverlayBusy)return;
 	const TArray<TSharedPtr<FJsonValue>>* Slots=nullptr;const TArray<TSharedPtr<FJsonValue>>* Candidates=nullptr;
 	Data->TryGetArrayField(TEXT("slots"),Slots);Data->TryGetArrayField(TEXT("candidates"),Candidates);
-	if(!Slots||Slots->IsEmpty()){Text(Page,TEXT("這張卡的眼睛材質沒有可設定覆蓋貼圖的槽位。"));return;}
+	if(!Slots||Slots->IsEmpty()){Text(Page,OKReaderT(TEXT("reader.eyeover.no_slots")));return;}
 	int32 Unused=0,Other=0;
 	if(Candidates)for(const TSharedPtr<FJsonValue>& V:*Candidates){bool bEye=false;if(V->AsObject())V->AsObject()->TryGetBoolField(TEXT("eye"),bEye);if(!bEye)++Other;}
 	for(const TSharedPtr<FJsonValue>& SlotValue:*Slots)
@@ -2906,12 +2914,12 @@ void UOKReaderScreen::BuildEyeOverlayPage(UDreamWidget* Page)
 		if(!bApplies){++Unused;continue;}
 		FString Label,Material,Property,Current;Slot->TryGetStringField(TEXT("label"),Label);Slot->TryGetStringField(TEXT("material"),Material);Slot->TryGetStringField(TEXT("property"),Property);Slot->TryGetStringField(TEXT("candidate"),Current);
 		bool bPresent=false;Slot->TryGetBoolField(TEXT("present"),bPresent);
-		Text(Page,FString::Printf(TEXT("%s（%s › %s）"),*Label,*Material,*Property));
+		Text(Page,OKReaderMsg(TEXT("reader.eyeover.slot"),OKReaderArgs(TEXT("label"),Label,TEXT("material"),Material,TEXT("property"),Property)));
 		UDreamWidget* Grid=UDreamUIBPLibrary::ConstructWidget(this,TEXT("Grid"),nullptr);
 		if(!Grid)continue;
 		if(auto* Wrap=Grid->CreateNewLayoutContainer<UDreamLayoutContainerWrapBox>())Wrap->SetSpacing(FVector2D(6,6));
 		Grid->SetSizeDelta(FVector2D::ZeroVector);AddToHost(Page,Grid,false);
-		if(UOKDreamControl* Anchor=Text(Grid,FString::Printf(TEXT("%s（%s › %s）"),*Label,*Material,*Property)))Anchor->SetShown(false);	// names the row for ControlPath
+		if(UOKDreamControl* Anchor=Text(Grid,OKReaderMsg(TEXT("reader.eyeover.slot"),OKReaderArgs(TEXT("label"),Label,TEXT("material"),Material,TEXT("property"),Property))))Anchor->SetShown(false);	// names the row for ControlPath
 		TWeakObjectPtr<UOKCharacterController> Weak(G);
 		auto Tile=[this,Grid](const FString& Caption,UTexture2D* Picture,TFunction<void()> Press)
 		{
@@ -2920,7 +2928,7 @@ void UOKReaderScreen::BuildEyeOverlayPage(UDreamWidget* Page)
 			if(UDreamPanelSlot* S=B->GetPanelSlot()){const FVector2D Tile=OKReaderUi::Active().Style.PickTile;S->SetMinDesiredSize(Tile);S->SetMaxDesiredSize(Tile);}
 			OKReaderThumbs::Show(B,Picture);
 		};
-		Tile(bPresent?TEXT("無"):TEXT("▸ 無"),nullptr,[Weak,Material,Property](){if(Weak.IsValid())Weak->SetEyeOverlay(Material,Property,FString());});
+		Tile(bPresent?OKReaderT(TEXT("reader.eyeover.none")):OKReaderT(TEXT("reader.eyeover.none_current")),nullptr,[Weak,Material,Property](){if(Weak.IsValid())Weak->SetEyeOverlay(Material,Property,FString());});
 		if(Candidates)for(const TSharedPtr<FJsonValue>& V:*Candidates)
 		{
 			const TSharedPtr<FJsonObject> C=V->AsObject();if(!C)continue;
@@ -2930,8 +2938,8 @@ void UOKReaderScreen::BuildEyeOverlayPage(UDreamWidget* Page)
 			Tile(Caption,G->EyeOverlayThumb(Png),[Weak,Material,Property,Id](){if(Weak.IsValid())Weak->SetEyeOverlay(Material,Property,Id);});
 		}
 	}
-	if(Unused)Text(Page,FString::Printf(TEXT("另有 %d 個槽位這條開卡路徑不畫（瞳孔材質上的高光貼圖走「眼睛」頁的高光種類），不列出。"),Unused));
-	if(Other)Text(Page,FString::Printf(TEXT("這張卡另有 %d 張用在衣服或配件上的貼圖，不列在這裡。"),Other));
+	if(Unused)Text(Page,OKReaderMsg(TEXT("reader.eyeover.unused_slots"),OKReaderArgs(TEXT("count"),Unused)));
+	if(Other)Text(Page,OKReaderMsg(TEXT("reader.eyeover.other_textures"),OKReaderArgs(TEXT("count"),Other)));
 }
 
 void UOKReaderScreen::BuildUIRatePage(UDreamWidget* Page)
@@ -3349,7 +3357,7 @@ void UOKReaderScreen::ShowPanels(bool bShow)
 	// Taken away, they are hidden for good once the fade is over; brought back, nothing is left to do.
 	HidePanelsAt=bShow?-1.f:(GetWorld()?GetWorld()->GetTimeSeconds()+Duration:-1.f);
 	if(bShow)ShowNotice(OKReaderPanelsNote,0.f,FColor::White,FString());
-	else ShowNotice(OKReaderPanelsNote,3.f,FColor(90,90,90),TEXT("Space 顯示面板"));
+	else ShowNotice(OKReaderPanelsNote,3.f,FColor(90,90,90),OKReaderT(TEXT("reader.page.space_shows_panels")));
 }
 
 // Space, and the pointer resting at either edge for 400 ms. Not while a field is being typed into: the reader's

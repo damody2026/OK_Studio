@@ -90,7 +90,7 @@ root_ok     = "✓ mods/ found, {count, plural, one {# zipmod} other {# zipmods}
 .\Tools\lua\lua.exe Tools\tests\test_reader_text.lua
 ```
 
-四項：
+六項：
 
 1. 三個語言的 id 集合一模一樣（少一個、只有一個語言有，都算錯）。
 2. 程式與 `pages.json`／`pages.swiss.json` 問到的每個 id，三個語言都查得到。
@@ -99,6 +99,11 @@ root_ok     = "✓ mods/ found, {count, plural, one {# zipmod} other {# zipmods}
    只有一個點的是 MCP 事件名，結尾是點的是 `Printf` 拼 id 的前綴，都不算。
 3. 同一個 id 在三個語言吃一樣的參數（plural／select 的選擇子可以多出來）。
 4. 英文的數量句有 plural。
+5. 沒有人把 `*OKReaderT(...)`／`*OKReaderMsg(...)` 的指標放進活得比它久的地方（上一節）。判法是往前
+   走到最近一個沒配對的開括號：`(` 是引數，放行；`{` 是初始化串列，擋下；走到 `;` 的再看那句有沒有
+   宣告 `TCHAR*`。
+6. 第 5 項自己的反面測試：拿兩種壞寫法與三種好寫法餵它，確認擋的擋、放的放。**第 5 項只有在抓得到的
+   時候才有意義**，所以這一項跟著它一起留著。
 
 順帶印兩個數字：文字表裡的 `reader.*` id、還寫死在程式裡的中文。
 
@@ -150,6 +155,7 @@ if(OKReaderSetLanguage(*Value))
 | 設定頁的項目 | `OKReaderPageItems::Relabel()` |
 | 左欄的分類鈕、目前這一頁 | `UOKReaderScreen::LanguageChanged()`（就地改名，再 `ShowCategory`） |
 | 分頁列、返回鍵（`.dui` 的字） | `UOKReaderScreen::RefreshChromeLabels()` |
+| 鏡頭列、右欄的「人物編輯」抽屜 | 同上（`OwnLabel()` 記下 id，`RefreshChromeLabels()` 一起重寫） |
 | 外掛標題 `PluginTitle` | **還沒做**：從程式寫進去，CjkOverline 標題會留著量過的寬度、只畫得出一個字，要先讓 dui 那邊重量 |
 | 卡片來源下拉 | `RefreshCardSourceLabels()` |
 | 外觀目錄與素材格 | `RefreshAppearanceLabels()` |
@@ -177,9 +183,11 @@ if(OKReaderSetLanguage(*Value))
 
 | | |
 |---|---|
-| 文字表 `reader.*` id（三語一致） | 664 |
-| 還寫死在程式裡的中文 | 1672 條 — 其中 `data` 2261 個字面量（動作名字典與 ABMX 名）與 `api` 55 條照規矩不搬 |
-| 還要搬的 | `--screen` 131 條、`--unknown` 467 條。按檔：`OKReaderScreen.cpp` 210（內建備用頁面樹與幾段說明）、`OKGalleryWidget.cpp` 92（右欄的按鈕與說明）、`OKVideoMotionPanel.cpp` 51、`OKReaderModPage.cpp` 21（多半是診斷）、其餘零星 |
+| 文字表 `reader.*` id（三語一致） | 705 |
+| 還寫死在程式裡的中文 | 1632 條 — 其中 `data` 2261 個字面量（動作名字典與 ABMX 名）與 `api` 55 條照規矩不搬 |
+| 還要搬的 | `--screen` 約 120 條、`--unknown` 約 430 條。**`OKReaderScreen.cpp` 的大宗不是畫面字**：內建後備頁面樹（`pages.json` 讀不到才用，正常開機看不到，例如「材質貼圖」頁）、`ok.ReaderScreen` 的
+主控台報告與頁面定義檔的檢查訊息，都照規矩不搬。它真的會畫出來的字已經搬完（鏡頭列、進度條的秒、
+搜尋提示、HairDeck 頁、瞳孔覆蓋貼圖頁、服裝卡清單）。剩下的集中在 `OKGalleryWidget.cpp` 92|
 | 另外知道還沒做的 | `PluginTitle`、進度條的「秒」字尾、陰影 ramp 的名字（街區 `ui.toml` 的繁體資料表，與動作名字典同一類） |
 
 走查紀錄在 `Docs/READER_WALKTHROUGH_FINDINGS_20261128.md`。

@@ -183,7 +183,11 @@ public:
 	UPROPERTY() TObjectPtr<UDreamWidget> Tab2Label;
 	UPROPERTY() TObjectPtr<UDreamWidget> Tab3Label;
 	UPROPERTY() TObjectPtr<UDreamWidget> PluginTitle;
+	class UOKDreamControl* OwnLabel(const TCHAR* Id,class UOKDreamControl* Made);
 	void RefreshChromeLabels();
+	// Built once at startup, so a language change has to write them again: the framing bar over the 3D view and
+	// the editor's own drawer on the right (Docs/READER_I18N.md).
+	TArray<TPair<FString, TWeakObjectPtr<class UOKDreamControl>>> OwnLabels;
 	UPROPERTY() TObjectPtr<UDreamWidget> RailHost;
 	UPROPERTY() TObjectPtr<UDreamWidget> SubMenuHost;
 	UPROPERTY() TObjectPtr<UDreamWidget> CategoryTitle;

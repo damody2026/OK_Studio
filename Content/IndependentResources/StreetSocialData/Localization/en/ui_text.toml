@@ -3202,6 +3202,7 @@ studio_prefix = "Studio: "
 studio_load_failed = "This studio motion could not be loaded: "
 playing_studio = "Playing the studio motion: "
 search_hint = "Search by name, group or source..."
+search_motions = "Search motions by name or number; space between words"
 
 [reader.page]
 settings = "Settings"
@@ -3222,6 +3223,9 @@ accessories = "Accessories"
 character = "Character"
 card_wall = "Character cards"
 clothes_wall = "Clothing cards"
+need_card_for_edit = "Pick a card under Character cards and press Load 3D; the look and the detailed edits appear then."
+editor_drawer = "Character editing"
+space_shows_panels = "Space shows the panels"
 [reader.properties]
 plugin_group_rows = "{group} ({count, plural, one {# row} other {# rows}})"
 [reader.mods]
@@ -3430,6 +3434,15 @@ timeout = "Capturing the preview views timed out"
 no_target = "The preview render target could not be read"
 load_3d_first = "Load the character in 3D first"
 no_mesh = "The character has no model to capture"
+view_full = "Full"
+view_half = "Upper"
+view_face = "Face"
+view_legs = "Legs"
+view_front = "Front"
+view_left = "Left"
+view_right = "Right"
+view_back = "Back"
+view_top = "Top"
 
 [reader.drop]
 not_a_card = "What was dropped is not a character-card PNG: "
@@ -3503,3 +3516,39 @@ skin_and_head = "Skin and head shape"
 torso = "Torso"
 whole_body = "Whole body"
 worn = "Worn"
+
+[reader.busy]
+seconds = " ({seconds, plural, one {# second} other {# seconds}})"
+
+[reader.hairdeck]
+about = "Grows hair (HairDeck) from one picture of a character and replaces her own hair and hair accessories. A plain or cut-out background works best. Press Save into the card afterwards: the card then opens with the new hair, and children inherit it when breeding."
+image_hint = "Reference picture (PNG)"
+pick_image = "Pick a picture…"
+pick_image_title = "Choose a reference picture"
+generate = "Grow it and put it on"
+apply_file = "Put on a hair file…"
+pick_file_title = "Choose a HairDeck hair file (cards_seed0.json)"
+applied = "Put on, not saved into the card yet:\n{path}"
+apply_failed = "Could not put it on: {why}"
+save = "Save into the card"
+saved = "Saved into the card: {path}"
+save_failed = "Could not save it: {why}"
+remove = "Take it off the card"
+removed = "The card no longer carries HairDeck hair; her own hair is loaded again."
+remove_failed = "Could not take it off: {why}"
+
+[reader.okclothes]
+busy_list = "Listing the outfit cards"
+scanning = "Finding the outfit cards in the folder ({read}/{total})"
+
+[reader.eyeover]
+need_card = "Pick a card under Character cards and press Load 3D; this page reads its pupil overlays then."
+wait_load = "Reading the pupil overlays once she has loaded…"
+reading = "Reading this card's pupil overlays…"
+reread = "Read again"
+no_slots = "This card's eye materials have no slot that takes an overlay."
+slot = "{label} ({material} › {property})"
+none = "None"
+none_current = "▸ None"
+unused_slots = "{count, plural, one {# more slot is} other {# more slots are}} not drawn on this open path (a highlight texture on the pupil material goes through the highlight kind on the Eyes page), so they are not listed."
+other_textures = "This card has {count, plural, one {# more texture} other {# more textures}} used on clothes or accessories; they are not listed here."

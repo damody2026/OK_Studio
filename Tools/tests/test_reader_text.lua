@@ -111,6 +111,72 @@ local function asked_ids()
   return asked
 end
 
+-- `*OKReaderT(...)` 取的是暫時 FString 的內容指標，只在同一個完整運算式裡有效。當成呼叫的引數沒問題；
+-- 放進大括號初始化串列、或指派給 TCHAR* 變數，那個指標就活得比字串久，畫出來的是那塊記憶體當下的
+-- 任何東西（2026-11-28 的物理後端下拉：見 Docs/ERROR_LOG.md）。編譯不會警告，上面那幾項也查不到。
+--
+-- 判法：往前走到最近一個沒配對的開括號。是 "(" 就是引數，放行；是 "{" 就是初始化串列，擋下。
+-- 走到 ";" 還沒遇到開括號的，是一般敘述，看它有沒有宣告／指派 TCHAR*。
+local NEWLINE = string.char(10)
+local function blank_literals(text)
+  -- 先把字串與字元常數塗白，免得字面量裡的括號影響上面的配對。
+  local out, i, n = {}, 1, #text
+  while i <= n do
+    local c = text:sub(i, i)
+    if c == '"' or c == "'" then
+      local quote, j = c, i + 1
+      while j <= n do
+        local d = text:sub(j, j)
+        if d == "\\" then j = j + 2
+        elseif d == quote then break
+        elseif d == NEWLINE then break
+        else j = j + 1 end
+      end
+      out[#out + 1] = (" "):rep(math.min(j, n) - i + 1)
+      i = math.min(j, n) + 1
+    else
+      out[#out + 1] = c
+      i = i + 1
+    end
+  end
+  return table.concat(out)
+end
+
+local function dangling_uses(text, where)
+  local bare = blank_literals(text)
+  local found = {}
+  local at = 1
+  while true do
+    local start = bare:find("%*%s*OKReader[TM]%w*%s*%(", at)
+    if not start then break end
+    at = start + 1
+    local parens, braces, i, verdict = 0, 0, start - 1, nil
+    while i >= 1 and not verdict do
+      local c = bare:sub(i, i)
+      if c == ")" then parens = parens + 1
+      elseif c == "}" then braces = braces + 1
+      elseif c == "(" then
+        if parens > 0 then parens = parens - 1 else verdict = "arg" end
+      elseif c == "{" then
+        if braces > 0 then braces = braces - 1 else verdict = "brace" end
+      elseif c == ";" and parens == 0 and braces == 0 then verdict = "statement"
+      end
+      i = i - 1
+    end
+    local line = select(2, text:sub(1, start):gsub(NEWLINE, "")) + 1
+    if verdict == "brace" then
+      found[#found + 1] = ("%s:%d 把 *OKReader… 放進初始化串列（指標會懸垂，那一欄改存 id）"):format(where, line)
+    elseif verdict ~= "arg" then
+      local stmt = text:sub(math.max(1, start - 200), start)
+      stmt = stmt:match("[;{}]([^;{}]*)$") or stmt
+      if stmt:find("TCHAR%s*%*") then
+        found[#found + 1] = ("%s:%d 把 *OKReader… 指派給 TCHAR*（指標會懸垂，改存 FString 或 id）"):format(where, line)
+      end
+    end
+  end
+  return found
+end
+
 local TABLES = {}
 for _, lang in ipairs(LANGS) do TABLES[lang] = table_ids(lang) end
 local ASKED = asked_ids()
@@ -178,6 +244,42 @@ T:case("a_count_in_english_says_one_and_many_apart", function(t)
   end
   table.sort(flat)
   t:eq(flat, {})
+end)
+
+T:case("no_reader_string_pointer_outlives_its_string", function(t)
+  local bad = {}
+  local function walk(dir)
+    for entry in lfs.dir(dir) do
+      if entry ~= "." and entry ~= ".." then
+        local path = dir .. "/" .. entry
+        local mode = lfs.attributes(path, "mode")
+        if mode == "directory" then walk(path)
+        elseif entry:match("%.cpp$") or entry:match("%.inl$") or entry:match("%.h$") then
+          for _, hit in ipairs(dangling_uses(read(path) or "", path)) do bad[#bad + 1] = hit end
+        end
+      end
+    end
+  end
+  walk("Source/OpenKoikatsu")
+  table.sort(bad)
+  t:eq(bad, {})
+end)
+
+T:case("the_dangling_pointer_check_catches_both_shapes", function(t)
+  -- 反面測試：上面那一項只有在抓得到的時候才有意義。
+  local caught = dangling_uses([[
+    struct FRow{const TCHAR* Label;int32 N;};
+    const FRow Rows[]={{*OKReaderT(TEXT("reader.phys.physx")),0}};
+    const TCHAR* Name = *OKReaderT(TEXT("reader.phys.verlet"));
+  ]], "fake.cpp")
+  t:eq(#caught, 2)
+  -- 當成引數的照樣放行，不然誰都不敢用。
+  local fine = dangling_uses([[
+    Row(*OKReaderT(TEXT("reader.display.font_size")),TEXT("EditorFontSize"),6,24,Value);
+    Button(TEXT("LoadPartner"),*OKReaderT(TEXT("reader.pair.load_partner")));
+    if(!OKPickFile(*OKReaderT(TEXT("reader.clothes.filter_ok")),*OKReaderT(TEXT("reader.clothes.pick_to_apply")),Out))return;
+  ]], "fake.cpp")
+  t:eq(fine, {})
 end)
 
 -- 還剩多少條寫死的中文（和 Tools/count_reader_text.lua 同一個數法）：只報數，不讓測試失敗——

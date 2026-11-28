@@ -24,3 +24,26 @@ FString OKReaderT(const FString& Id);
 int32 OKReaderMissingTextIds();
 // A message with ICU arguments ({name} / {count, plural, ...}); Id when the rules or the id are missing.
 FString OKReaderMsg(const FString& Id, const TSharedPtr<FJsonObject>& Args);
+
+// The argument object in one expression: OKReaderMsg(TEXT("…"), OKReaderArgs(TEXT("name"), Who, TEXT("count"), N)).
+// Numbers go in as numbers, so {count, plural, …} picks the right branch; everything else as a string.
+inline void OKReaderArgPut(const TSharedRef<FJsonObject>& A, const TCHAR* Name, const FString& Value) { A->SetStringField(Name, Value); }
+inline void OKReaderArgPut(const TSharedRef<FJsonObject>& A, const TCHAR* Name, const TCHAR* Value) { A->SetStringField(Name, Value); }
+// One overload for every number (int32, float, …): two of them would be ambiguous for the types that convert to both.
+template<typename NumberType>
+typename TEnableIf<TIsArithmetic<NumberType>::Value>::Type
+OKReaderArgPut(const TSharedRef<FJsonObject>& A, const TCHAR* Name, NumberType Value) { A->SetNumberField(Name, double(Value)); }
+inline void OKReaderArgsFill(const TSharedRef<FJsonObject>&) {}
+template<typename ValueType, typename... RestType>
+void OKReaderArgsFill(const TSharedRef<FJsonObject>& A, const TCHAR* Name, const ValueType& Value, RestType&&... Rest)
+{
+	OKReaderArgPut(A, Name, Value);
+	OKReaderArgsFill(A, Forward<RestType>(Rest)...);
+}
+template<typename... PairType>
+TSharedPtr<FJsonObject> OKReaderArgs(PairType&&... Pairs)
+{
+	const TSharedRef<FJsonObject> A = MakeShared<FJsonObject>();
+	OKReaderArgsFill(A, Forward<PairType>(Pairs)...);
+	return A;
+}

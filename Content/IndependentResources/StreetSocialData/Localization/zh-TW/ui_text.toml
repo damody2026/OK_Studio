@@ -3203,6 +3203,7 @@ studio_prefix = "工作室："
 studio_load_failed = "無法載入這個工作室動作："
 playing_studio = "正在播放工作室動作："
 search_hint = "搜尋名稱、分類或來源…"
+search_motions = "搜尋動作（名稱或編號，空格隔開多個詞）"
 
 [reader.page]
 settings = "設定／介面"
@@ -3223,6 +3224,9 @@ accessories = "配件"
 character = "角色資訊"
 card_wall = "人物卡總欄"
 clothes_wall = "衣服卡總欄"
+need_card_for_edit = "要先在「人物卡總欄」選一張卡並按「載入3D」，這裡才有外觀選擇與詳細編輯。"
+editor_drawer = "人物編輯"
+space_shows_panels = "Space 顯示面板"
 [reader.properties]
 plugin_group_rows = "{group}（{count, plural, other {# 項}}）"
 [reader.mods]
@@ -3431,6 +3435,15 @@ timeout = "預覽視圖擷取逾時"
 no_target = "無法讀取預覽視圖 render target"
 load_3d_first = "請先載入角色 3D"
 no_mesh = "角色沒有可擷取的模型"
+view_full = "全身"
+view_half = "半身"
+view_face = "臉部"
+view_legs = "腿部"
+view_front = "正面"
+view_left = "左側"
+view_right = "右側"
+view_back = "背面"
+view_top = "俯視"
 
 [reader.drop]
 not_a_card = "拖進來的不是角色卡 PNG："
@@ -3504,3 +3517,39 @@ skin_and_head = "膚質與頭型"
 torso = "軀幹"
 whole_body = "全身"
 worn = "穿著"
+
+[reader.busy]
+seconds = "（{seconds} 秒）"
+
+[reader.hairdeck]
+about = "用一張角色圖生成頭髮（HairDeck），換掉她原本的頭髮與髮飾。背景單純或去背的圖效果最好。換上後按「存進卡片」，之後開這張卡就是新頭髮，配種時孩子也會跟著髮型遺傳。"
+image_hint = "參考圖路徑（PNG）"
+pick_image = "選參考圖…"
+pick_image_title = "選擇參考圖"
+generate = "生成並換上"
+apply_file = "換上頭髮檔…"
+pick_file_title = "選擇 HairDeck 頭髮檔（cards_seed0.json）"
+applied = "已換上（還沒存進卡片）：\n{path}"
+apply_failed = "換不上：{why}"
+save = "存進卡片"
+saved = "已存進卡片：{path}"
+save_failed = "存不了：{why}"
+remove = "從卡片拿掉"
+removed = "卡片不再帶 HairDeck 頭髮，重新載入她原本的頭髮。"
+remove_failed = "拿不掉：{why}"
+
+[reader.okclothes]
+busy_list = "整理服裝卡清單"
+scanning = "看資料夾裡哪些是服裝卡（{read}/{total}）"
+
+[reader.eyeover]
+need_card = "要先在「人物卡總欄」選一張卡並按「載入3D」，這一頁才讀得到它的瞳孔覆蓋貼圖。"
+wait_load = "等角色載入完成後讀取瞳孔覆蓋貼圖…"
+reading = "正在讀取這張卡的瞳孔覆蓋貼圖…"
+reread = "重新讀取"
+no_slots = "這張卡的眼睛材質沒有可設定覆蓋貼圖的槽位。"
+slot = "{label}（{material} › {property}）"
+none = "無"
+none_current = "▸ 無"
+unused_slots = "另有 {count} 個槽位這條開卡路徑不畫（瞳孔材質上的高光貼圖走「眼睛」頁的高光種類），不列出。"
+other_textures = "這張卡另有 {count} 張用在衣服或配件上的貼圖，不列在這裡。"
