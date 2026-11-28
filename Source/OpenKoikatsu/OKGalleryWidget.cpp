@@ -258,6 +258,8 @@ void UOKCharacterController::RefreshGalleryLabels()
 	Relist(GameSceneCombo,{TEXT("reader.anim.scene_by_source"),TEXT("reader.anim.scene_maker"),TEXT("reader.anim.scene_game"),TEXT("reader.anim.scene_h"),TEXT("reader.anim.scene_studio")});
 	// The pregnancy page: the check box's own word, and a list whose rows are the preset names.
 	RefreshPregnancyLabels();
+	// The slider rows: the name in front of each and its 重置, in every panel that builds rows once.
+	RefreshSliderLabels();
 	// The hand combos' first row (跟隨動作) and every 手勢 N under it.
 	RefreshHandControls();
 	// The property page draws its own rows, its page counter and its status line from what is loaded.

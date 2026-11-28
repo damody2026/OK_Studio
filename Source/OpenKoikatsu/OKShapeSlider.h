@@ -62,6 +62,14 @@ public:
  UPROPERTY() TObjectPtr<UComboBoxString> ModSide;
  UPROPERTY() TObjectPtr<UWidget> ModRow;
  UPROPERTY() TObjectPtr<UButton> ModReset;
+ // A row is built once and never built again, so the words on it would keep the language they were
+ // written in. The row remembers which id each of its words came from and
+ // UOKCharacterController::RefreshSliderLabels() writes them again (Docs/READER_I18N.md).
+ // RowLabelId is empty for a row whose name is source data (the ABMX names in OKBoneControls.h),
+ // which is a dictionary, not a sentence of ours, and does not follow the interface language.
+ FString RowLabelId, ResetLabelId;
+ UPROPERTY() TObjectPtr<UTextBlock> RowLabel;
+ UPROPERTY() TObjectPtr<UTextBlock> ResetLabel;
  UFUNCTION() void OnModSideChanged(FString SelectedSide, ESelectInfo::Type Type);
 
 	UPROPERTY()

@@ -110,6 +110,8 @@ void UOKCharacterController::BuildStyleControls()
 		auto Slider = WidgetTree->ConstructWidget<UOKShapeSlider>();
 		Slider->Owner = this;
 		Slider->StyleParameter = Def.Key;
+		Slider->RowLabel = Label;
+		Slider->RowLabelId = Def.LabelId;
 		Slider->ModAxis = 7;	// the label shows the value as it is
 		Slider->ModRow = Row;
 		Slider->SetMinValue(Def.Min);
@@ -133,6 +135,8 @@ void UOKCharacterController::BuildStyleControls()
 		Reset->SetContent(Text);
 		Reset->OnClicked.AddDynamic(Slider, &UOKShapeSlider::OnResetClicked);
 		Row->AddChild(Reset);
+		Slider->ResetLabel = Text;
+		Slider->ResetLabelId = TEXT("reader.ctl.reset");
 		StyleBox->AddChild(Row);
 		StyleSliders.Add(Slider);
 		Slider->RefreshValueLabel();

@@ -42,10 +42,12 @@ void UOKCharacterController::BuildPregnancyControls(){
   auto Row=WidgetTree->ConstructWidget<UHorizontalBox>();auto Box=WidgetTree->ConstructWidget<USizeBox>();Box->SetWidthOverride(128.f);Box->SetMinDesiredHeight(44.f);
   auto Label=WidgetTree->ConstructWidget<UTextBlock>();Label->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",16));Label->SetAutoWrapText(true);Label->SetWrapTextAt(128.f);Label->SetText(FText::FromString(OKReaderT(Def.LabelId)));Box->SetContent(Label);Row->AddChild(Box);
   auto Slider=WidgetTree->ConstructWidget<UOKShapeSlider>();Slider->Owner=this;Slider->PregnancyParameter=Def.Key;Slider->ModRow=Row;
+  Slider->RowLabel=Label;Slider->RowLabelId=Def.LabelId;
   Slider->SetMinValue(Def.Min);Slider->SetMaxValue(Def.Max);Slider->SetValue(0);Slider->SetSliderBarColor(FLinearColor(.35f,.85f,.9f));
   Slider->OnValueChanged.AddDynamic(Slider,&UOKShapeSlider::OnSliderMoved);auto RowSlot=Row->AddChildToHorizontalBox(Slider);RowSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));RowSlot->SetVerticalAlignment(VAlign_Center);
   auto ValueBox=WidgetTree->ConstructWidget<USizeBox>();ValueBox->SetWidthOverride(48.f);ValueBox->SetContent(Slider->MakeValueField(WidgetTree,16,48.f));Row->AddChild(ValueBox);
   auto Reset=WidgetTree->ConstructWidget<UButton>();auto Text=WidgetTree->ConstructWidget<UTextBlock>();Text->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",14));Text->SetAutoWrapText(false);Text->SetText(FText::FromString(OKReaderT(TEXT("reader.ctl.reset"))));Reset->SetContent(Text);Reset->OnClicked.AddDynamic(Slider,&UOKShapeSlider::OnResetClicked);Row->AddChild(Reset);
+  Slider->ResetLabel=Text;Slider->ResetLabelId=TEXT("reader.ctl.reset");
   PregnancyBox->AddChild(Row);BoneSliders.Add(Slider);Slider->RefreshValueLabel();
  }
  ShapeBox->AddChild(PregnancyBox);PregnancyBox->SetVisibility(ESlateVisibility::Collapsed);

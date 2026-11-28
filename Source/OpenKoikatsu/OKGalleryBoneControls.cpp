@@ -44,6 +44,31 @@ void UOKCharacterController::SelectBoneCategory(const FString& Key){
  const int32 Row=BoneCategoryRow(Key);
  if(Row!=INDEX_NONE&&BoneCategoryCombo&&BoneCategoryCombo->GetSelectedIndex()!=Row)BoneCategoryCombo->SetSelectedIndex(Row);
 }
+// Every slider row built once (the bust rows, the pregnancy page, the character-style page): the word in
+// front of it and the word on its reset button are written again in the language now chosen. Only the text
+// is touched -- the slider's value, the row's visibility and which row is chosen are not, because nothing
+// here is rebuilt. A row whose name is source data (the ABMX names in OKBoneControls.h) has no RowLabelId
+// and is left as it is: that dictionary is one language's reading of the original names, not our sentence.
+void UOKCharacterController::RefreshSliderLabels(){
+ auto Write=[](UOKShapeSlider* Slider){
+  if(!IsValid(Slider))return;
+  if(Slider->RowLabel&&!Slider->RowLabelId.IsEmpty())Slider->RowLabel->SetText(FText::FromString(OKReaderT(*Slider->RowLabelId)));
+  if(Slider->ResetLabel&&!Slider->ResetLabelId.IsEmpty())Slider->ResetLabel->SetText(FText::FromString(OKReaderT(*Slider->ResetLabelId)));
+ };
+ for(UOKShapeSlider* Slider:BoneSliders)Write(Slider);
+ // The side chooser on a two-sided row: its three rows are words, so the list is made again and the
+ // row that was chosen is chosen again (a UComboBoxString cannot rename one row in place).
+ for(UOKShapeSlider* Slider:BoneSliders){
+  if(!IsValid(Slider)||!Slider->ModSide||Slider->ModSide->GetOptionCount()==0)continue;
+  const int32 Row=FMath::Max(Slider->ModSide->GetSelectedIndex(),0);
+  TGuardValue<bool> Quiet(bSyncingBoneControls,true);
+  Slider->ModSide->ClearOptions();
+  for(const TCHAR* Side:{TEXT("reader.bone.axis_both"),TEXT("reader.bone.axis_left"),TEXT("reader.bone.axis_right")})Slider->ModSide->AddOption(OKReaderT(Side));
+  Slider->ModSide->SetSelectedIndex(Row);
+ }
+ if(BoneAxesLabel)BoneAxesLabel->SetText(FText::FromString(OKReaderT(TEXT("reader.bone.axis_hint"))));
+ for(UOKShapeSlider* Slider:StyleSliders)Write(Slider);
+}
 void UOKCharacterController::RefreshBoneCategoryLabels(){
  if(!BoneCategoryCombo||BoneCategoryKeys.IsEmpty())return;
  const int32 Row=FMath::Max(BoneCategoryCombo->GetSelectedIndex(),0);
@@ -88,16 +113,18 @@ void UOKCharacterController::BuildBoneControls(){
  BoneCategoryKeys.Reset();
  for(const TCHAR* Key:{TEXT("game_params"),TEXT("bones_all")}){BoneCategoryKeys.Add(Key);BoneCategoryCombo->AddOption(BoneCategoryLabel(Key));}
  BoneAxesCheck=WidgetTree->ConstructWidget<UCheckBox>();auto AxesText=WidgetTree->ConstructWidget<UTextBlock>();AxesText->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",14));AxesText->SetAutoWrapText(true);
- AxesText->SetText(FText::FromString(OKReaderT(TEXT("reader.bone.axis_hint"))));BoneAxesCheck->SetContent(AxesText);
+ AxesText->SetText(FText::FromString(OKReaderT(TEXT("reader.bone.axis_hint"))));BoneAxesCheck->SetContent(AxesText);BoneAxesLabel=AxesText;
  BoneAxesCheck->OnCheckStateChanged.AddDynamic(this,&UOKCharacterController::OnBoneAxesChanged);
  for(const auto& Pair:{TPair<FString,FString>(TEXT("bustSoftness"),OKReaderT(TEXT("reader.bone.bust_softness"))),TPair<FString,FString>(TEXT("bustWeight"),OKReaderT(TEXT("reader.bone.bust_weight")))}){
   auto Row=WidgetTree->ConstructWidget<UHorizontalBox>();auto Box=WidgetTree->ConstructWidget<USizeBox>();Box->SetWidthOverride(128.f);Box->SetMinDesiredHeight(44.f);
   auto Label=WidgetTree->ConstructWidget<UTextBlock>();Label->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",16));Label->SetAutoWrapText(true);Label->SetWrapTextAt(128.f);Label->SetText(FText::FromString(Pair.Value));Box->SetContent(Label);Row->AddChild(Box);
   auto Slider=WidgetTree->ConstructWidget<UOKShapeSlider>();Slider->Owner=this;Slider->BodyParameter=Pair.Key;Slider->ModCategory=TEXT("BodyBreast2");Slider->ModRow=Row;
+  Slider->RowLabel=Label;Slider->RowLabelId=Pair.Key==TEXT("bustSoftness")?TEXT("reader.bone.bust_softness"):TEXT("reader.bone.bust_weight");
   Slider->SetMinValue(0);Slider->SetMaxValue(1);Slider->SetValue(.5f);Slider->OnValueChanged.AddDynamic(Slider,&UOKShapeSlider::OnSliderMoved);
   auto PhysicsSlot=Row->AddChildToHorizontalBox(Slider);PhysicsSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));PhysicsSlot->SetVerticalAlignment(VAlign_Center);
   {auto ValueSlot=Row->AddChildToHorizontalBox(Slider->MakeValueField(WidgetTree,16,48.f));ValueSlot->SetVerticalAlignment(VAlign_Center);}
   auto Reset=WidgetTree->ConstructWidget<UButton>();auto Text=WidgetTree->ConstructWidget<UTextBlock>();Text->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",14));Text->SetAutoWrapText(false);Text->SetText(FText::FromString(OKReaderT(TEXT("reader.ctl.reset"))));Reset->SetContent(Text);Reset->OnClicked.AddDynamic(Slider,&UOKShapeSlider::OnResetClicked);Row->AddChild(Reset);
+  Slider->ResetLabel=Text;Slider->ResetLabelId=TEXT("reader.ctl.reset");
   ShapeBox->AddChild(Row);BoneSliders.Add(Slider);Slider->RefreshValueLabel();
  }
  for(const auto& Def:OKBoneControls){
@@ -120,7 +147,7 @@ void UOKCharacterController::BuildBoneControls(){
    Slider->ModSide->SetSelectedIndex(0);Slider->ModSide->OnSelectionChanged.AddDynamic(Slider,&UOKShapeSlider::OnModSideChanged);Row->AddChild(Slider->ModSide);
   }
   auto Reset=WidgetTree->ConstructWidget<UButton>();auto Text=WidgetTree->ConstructWidget<UTextBlock>();Text->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",14));Text->SetAutoWrapText(false);Text->SetText(FText::FromString(OKReaderT(TEXT("reader.ctl.reset"))));Reset->SetContent(Text);
-  Slider->ModReset=Reset;
+  Slider->ModReset=Reset;Slider->ResetLabel=Text;Slider->ResetLabelId=TEXT("reader.ctl.reset");
   Reset->OnClicked.AddDynamic(Slider,&UOKShapeSlider::OnResetClicked);Row->AddChild(Reset);
   ShapeBox->AddChild(Row);BoneSliders.Add(Slider);Row->SetVisibility(ESlateVisibility::Collapsed);
  }

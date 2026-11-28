@@ -455,6 +455,8 @@ public:
  UPROPERTY() TObjectPtr<UTextBlock> PregnancyEnabledLabel;
  UPROPERTY() TObjectPtr<UComboBoxString> PregnancyPreset;
  void RefreshPregnancyLabels();
+ void RefreshSliderLabels();
+ UPROPERTY() TObjectPtr<UTextBlock> BoneAxesLabel;
  UPROPERTY() TObjectPtr<UVerticalBox> PregnancyBox;
  bool bEditorModsDirty=false;
 

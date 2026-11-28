@@ -202,11 +202,19 @@ if(OKReaderSetLanguage(*Value))
 | `fb` 備援字 | 6（`OKReaderUi.cpp` 的 `Sets()`） | 這份靜態清單在語言還不知道的時候就建好了；畫出來的那一份走 `reader.settings.uiset_*`，讀不到才落回它。**影響**：只有文字表整個壞掉時才看得到。 |
 | `own` 各語言自己的寫法 | 2（語言選單的「繁體中文」「简体中文」，行末標 `OK_ENDONYM`） | 語言的名字用它自己的語言寫，本來就不該跟著介面語言換。**影響**：無，這是對的。 |
 
+**滑桿列也跟著換了。** 一列滑桿建一次就不再建，所以它把自己每個字的 id 記在
+`UOKShapeSlider` 上（`RowLabelId`、`ResetLabelId`，還有那個 `UTextBlock` 本身），
+`UOKCharacterController::RefreshSliderLabels()` 換語言時逐列重寫。它**只改字**：滑桿的數值、
+列的顯示與否、選到哪一列都不動，因為沒有任何一列被重建（2026-11-28 實機量過：把 `頭部 縮放` 調到
+125、懷孕選「多胞胎」，繁→英→简→繁走一圈，每一格數字與選取都一樣）。兩側選擇（兩側／左／右）
+是三列字，照 `UComboBoxString` 的規矩整份重建並選回原本那一列。
+`RowLabelId` 空的那種列是**名字來自來源資料**的（`OKBoneControls.h` 的 ABMX 名），不動：那是字典，
+不是我們的句子。
+
 還沒做完的（都不是「寫死的中文」，是別的缺口）：
 
 | | |
 |---|---|
-| 建一次的滑桿列不跟著換語言 | **懷孕頁與骨骼頁的滑桿名、每列的「重置」在換語言後仍是原本那個語言**（字在表裡，只是沒人重寫它們）。`BuildPregnancyControls`／`BuildBoneControls` 建完就不再碰那些 `UTextBlock`。要補的是把 `LabelId` 記在 `UOKShapeSlider` 上，再加一支 `RefreshSliderLabels()` 掛進 `RefreshGalleryLabels()`。 |
 | 其他 | `PluginTitle`（要 dui 那邊重新量）、陰影 ramp 的名字（街區 `ui.toml` 的繁體資料表，與動作名字典同一類）。 |
 
 **開機首帧的缺字不是 bug。** 2026-11-28 量過：讀卡器第一帧偶爾會把「進入1對1互動場景」畫成「入1 1 動」那樣，第二帧就正常，是 DreamGUI 的字形快取在暖機。三種語言都看過，**繁體、简体、English 都只有首帧**（英文的字形集小，連首帧都沒缺過），所以不改。要是哪天英文下持續缺字，那就不是暖機了。
