@@ -450,6 +450,14 @@ fn profile_comes_from_content_when_the_save_has_none() {
     crate::profile::Profiles::new(&shipped, None).save(&shipped_now).unwrap();
     let again = profiles.load("apng-seed").unwrap().unwrap();
     assert_eq!((again.tastes.gift_likes.clone(), again.tastes.gift_style.as_str(), again.age_in_setting), (vec!["sweet".to_string()], "practical", 25));
+    // So are the talk topics she likes / dislikes (round 17), and they survive a save of the profile.
+    shipped_now.tastes.topic_likes = vec![0, 3];
+    shipped_now.tastes.topic_dislikes = vec![1];
+    crate::profile::Profiles::new(&shipped, None).save(&shipped_now).unwrap();
+    let topics = profiles.load("apng-seed").unwrap().unwrap();
+    assert_eq!((topics.tastes.topic_likes.clone(), topics.tastes.topic_dislikes.clone()), (vec![0, 3], vec![1]));
+    let json = serde_json::to_value(&topics).unwrap();
+    assert_eq!(json["tastes"]["topic_likes"], serde_json::json!([0, 3]));
 }
 
 #[test]

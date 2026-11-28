@@ -108,6 +108,13 @@ pub struct Tastes {
     pub gift_dislikes: Vec<String>,
     pub lucky_numbers: Vec<i32>,
     pub favorite_teams: Vec<String>,
+    /// The talk topics she likes / dislikes, as topics.json categories (0 outdoor, 1 land nature and sky, 2 the sea,
+    /// 3 local food, culture and souvenirs, 4 the erotic): a topic branch of a liked kind lands more often, a disliked
+    /// one less (ok-rules talk.rs, talk.toml). Empty on older profiles: nothing moves.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub topic_likes: Vec<i32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub topic_dislikes: Vec<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -394,6 +401,11 @@ impl Profiles {
                     p.tastes.gift_likes = s.tastes.gift_likes;
                     p.tastes.gift_dislikes = s.tastes.gift_dislikes;
                     p.tastes.gift_style = s.tastes.gift_style;
+                }
+                // The talk topics she likes / dislikes (round 17): written after the saves were seeded.
+                if !s.tastes.topic_likes.is_empty() || !s.tastes.topic_dislikes.is_empty() {
+                    p.tastes.topic_likes = s.tastes.topic_likes;
+                    p.tastes.topic_dislikes = s.tastes.topic_dislikes;
                 }
             }
         }
