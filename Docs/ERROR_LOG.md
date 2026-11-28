@@ -8243,3 +8243,20 @@ Unreal 兩個目標都重編連結成功。
 修法：`PackScope` 多一個 `tree_identity`（`okLt` chunk 的雜湊），`oklib::mounted_answers_identity()` 取用；`extract.rs` 的 view epoch 與 `entries.rs` 的 `pack_memo` key（`shared_memo_key`）都加進去。同一張卡自己的各套服裝照舊共用，跨卡不再共用。守衛測試 `shared_memo_key_tests::two_cards_that_share_a_pack_do_not_share_a_memo`。
 
 **對別組的意思**：讀卡器與打包版在同一個行程裡開很多張卡，這個洩漏不只影響檢查工具 —— 先開姐姐再開妹妹，妹妹拿到的是姐姐的目錄。再看到「單獨開沒事、批次開有事」的卡，先想這一類，不要先懷疑卡。
+
+## 2026-11-28：出貨包少了 `RESOURCES.json`，而打包自檢在包自己的樹裡看不出來
+
+打包版讀卡器的端到端驗收（`Docs/OK_BREEDING.md`）發現：**用出貨包自己的 `ok-extract --oklib` 開卡會被擋下** ——「這份安裝（program 包）少了資源版本記錄 RESOURCES.json」。GUI 流程完全正常，被擋的只有包裡的 CLI。
+
+原因是兩件事疊起來：
+
+- `E:\OKPackage\Studio-20261124-release-e`（完整包，2026-11-24 做的）**沒有 `Content/IndependentResources/RESOURCES.json`**，連 `PACKAGE.json` 都還沒有 `kind` 欄位 —— 它比相容性閘本身還早。
+- `resources.rs` 的 `install_kind` 只認 `kind` 是 `program`／`full` 的 `PACKAGE.json`。所以**在完整包自己的樹裡**，那個基礎庫讀起來是「開發樹」，缺記錄只是 Warn；**program 包疊上去之後**，上面那層 `PACKAGE.json` 寫著 `program`，同一個基礎庫就變成 Block。
+
+所以舊的打包自檢（拿完整包原地的基礎庫強制開十張卡）必然看不到這個問題：它在 Warn 的那一側。`--program-only` 的自檢等於放過了「程式包交出去之後一條路開不了」。
+
+修法：
+
+- `Tools/resources_stamp.lua <安裝資料夾>`：替既有安裝寫／刷新 `RESOURCES.json`，數字一律問程式（`ok-extract --oklib resources-stamp <lib>`），不自己解析庫格式；寫完用 `--oklib resources-check` 確認閘真的找到它。`--check` 只報不寫。release-e 已經補上（version 3），包裡的 CLI 現在開得了那張配種出來的孩子卡（`OKSTRICT ok`）。
+- `Tools/package_studio_release.lua` 自檢加一條：對它要跑的那份資源跑 `resources-check`，**按記錄存不存在判斷，不是按開卡過不過**（原地開卡只會 Warn）；缺了就打包失敗，並直接給補檔的那行命令。新增 `--check-only`，可以只跑自檢不重打包、不壓縮。
+- `Tools/package_street_social.lua`：完整包寫完 `RESOURCES.json` 之後讀回來，格式與版本不對、或和程式的 `[min,max]` 對不上就讓打包失敗，不讓它無聲出貨。
