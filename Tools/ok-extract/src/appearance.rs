@@ -469,7 +469,15 @@ fn export_edited(root:&Path,r:&J,raw:&[u8],output:&Path)->Result<J,String>{
    struct Restore(Vec<(&'static str,Option<std::ffi::OsString>)>);impl Drop for Restore{fn drop(&mut self){for(k,v)in &self.0{if let Some(v)=v{std::env::set_var(k,v)}else{std::env::remove_var(k)}}}}
    let _restore=Restore(["OK_GPU_SKIN","OK_SKELMESH","OK_NOPOSE","OK_UE_ANIM","OK_HEAD_GPUSKIN"].into_iter().map(|k|(k,std::env::var_os(k))).collect());
    let _clothes=crate::unity::request_clothes_states([0;9]);
-   let resources=Path::new(text(&r,"resources")?);
+   // Only an original card needs the split shared pack (Content/IndependentResources/v1): an OK card returned above,
+   // from its own okLc plus the base library. A package does not carry v1 (4.8 GB, and no OK card wants it), so the
+   // reader leaves the field out there -- say which card and what is missing instead of failing on a path that is
+   // not there (measured 2026-11-28: an OK card edits and saves fine with no v1 anywhere).
+   let resources=match r["resources"].as_str().filter(|p|!p.is_empty()){
+       Some(p) if Path::new(p).is_dir()=>Path::new(p),
+       Some(p)=>return Err(format!("這張不是 OK 卡，編輯它的外觀需要獨立卡共用資源包，而它不在：{p}")),
+       None=>return Err("這張不是 OK 卡，編輯它的外觀需要獨立卡共用資源包（Content/IndependentResources/v1）；這個套件沒有附".into()),
+   };
    // Scope follows the data registry, not the visible target's naming prefix.
    // Patterns, emblems and sailor/jacket subparts are Coordinate edits too.
    let coordinate_only=r["action"]=="accessory_slot_add" || (r["action"]=="apply" &&

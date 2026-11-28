@@ -118,7 +118,7 @@ void UOKCharacterController::OnApplyProperties(){
  const FString Folder=AppearanceWorkFolder(Entries[SelectedIndex].Path),Id=FGuid::NewGuid().ToString(EGuidFormats::Digits),Input=Folder/(Id+TEXT(".input.png")),Output=Folder/(Id+TEXT(".png"));
  auto CardJob=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
  TArray<TSharedPtr<FJsonValue>> Edits;for(auto& E:PendingProperties){auto V=MakeShared<FJsonObject>();V->SetStringField(TEXT("key"),E.Key);V->SetField(TEXT("value"),E.Value);Edits.Add(MakeShared<FJsonValueObject>(V));}
- auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("properties_apply"));R->SetStringField(TEXT("card"),Input);R->SetStringField(TEXT("output"),Output);R->SetStringField(TEXT("resources"),FPaths::ProjectContentDir()/TEXT("IndependentResources/v1"));R->SetNumberField(TEXT("outfit"),OutfitIndex);R->SetArrayField(TEXT("edits"),Edits);
+ auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("properties_apply"));R->SetStringField(TEXT("card"),Input);R->SetStringField(TEXT("output"),Output);R->SetStringField(TEXT("resources"),OKPortableSplitResources());R->SetNumberField(TEXT("outfit"),OutfitIndex);R->SetArrayField(TEXT("edits"),Edits);
  // A staged hair main colour carries the original's whole action with it (every slot, the gradient, the outline and
  // the gloss, as the four settings say). The staged rows go along and win over the action's own fields, so the colour
  // the person is looking at is the colour that lands; the rest of what the original writes comes from the action.
@@ -207,7 +207,7 @@ FString UOKCharacterController::ApplyPropertyOps(const TArray<TSharedPtr<FJsonVa
  if(PropertySource!=Entries[SelectedIndex].Path||PropertyOutfit!=OutfitIndex)return TEXT("Character or outfit changed; reopen the detailed editor");
  const FString Folder=AppearanceWorkFolder(Entries[SelectedIndex].Path),Id=FGuid::NewGuid().ToString(EGuidFormats::Digits),Input=Folder/(Id+TEXT(".input.png")),Output=Folder/(Id+TEXT(".png"));
  auto CardJob=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
- auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("properties_apply"));R->SetStringField(TEXT("card"),Input);R->SetStringField(TEXT("output"),Output);R->SetStringField(TEXT("resources"),FPaths::ProjectContentDir()/TEXT("IndependentResources/v1"));R->SetNumberField(TEXT("outfit"),OutfitIndex);R->SetArrayField(TEXT("ops"),Ops);
+ auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("properties_apply"));R->SetStringField(TEXT("card"),Input);R->SetStringField(TEXT("output"),Output);R->SetStringField(TEXT("resources"),OKPortableSplitResources());R->SetNumberField(TEXT("outfit"),OutfitIndex);R->SetArrayField(TEXT("ops"),Ops);
  bPropertyBusy=true;bAppearanceBusy=true;if(PropertyPanel)PropertyPanel->SetIsEnabled(false);if(ShapePanel)ShapePanel->SetIsEnabled(false);
  if(PropertyStatus)PropertyStatus->SetText(FText::FromString(TEXT("正在套用這個動作並產生外觀…")));
  const int32 Selection=SelectedIndex,Generation=LoadGeneration,Outfit=OutfitIndex;
@@ -270,7 +270,7 @@ FString UOKCharacterController::ApplyTextureChanges(const TArray<TSharedPtr<FJso
   Input=Folder/(Id+TEXT(".input.png")),Output=Folder/(Id+TEXT(".png"));
  auto CardJob=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
  auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("textures_apply"));R->SetStringField(TEXT("card"),Input);
- R->SetStringField(TEXT("output"),Output);R->SetStringField(TEXT("resources"),FPaths::ProjectContentDir()/TEXT("IndependentResources/v1"));
+ R->SetStringField(TEXT("output"),Output);R->SetStringField(TEXT("resources"),OKPortableSplitResources());
  R->SetNumberField(TEXT("outfit"),OutfitIndex);R->SetArrayField(TEXT("changes"),Changes);
  bTextureBusy=true;bAppearanceBusy=true;if(PropertyPanel)PropertyPanel->SetIsEnabled(false);
  TextureNote=TEXT("正在寫入貼圖並產生外觀…");++TextureGeneration;

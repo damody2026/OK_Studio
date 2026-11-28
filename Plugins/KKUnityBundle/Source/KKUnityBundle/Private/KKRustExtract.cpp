@@ -658,8 +658,10 @@ bool FOkSession::Open(const FString& GameRoot, const FString& CardPath, int32 Ou
 	OKPrepareLiveGpuEnv();
 	if (GameRoot.IsEmpty() && FPlatformMisc::GetEnvironmentVariable(TEXT("OK_BUILTIN_RESOURCES")).IsEmpty())
 	{
+		// Only when it is actually there. A package carries no v1 (Docs/READER_LOOSE_FILES_IN_PACKAGE.md) and an OK
+		// card does not want it, so naming it would hand every open an environment variable pointing at nothing.
 		const FString Resources = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / TEXT("IndependentResources/v1"));
-		FPlatformMisc::SetEnvironmentVar(TEXT("OK_BUILTIN_RESOURCES"), *Resources);
+		if (FPaths::DirectoryExists(Resources)) FPlatformMisc::SetEnvironmentVar(TEXT("OK_BUILTIN_RESOURCES"), *Resources);
 	}
 	OKPrepareCardEnvironment();
 	if (!InitBindings() || !GRust.session_open)

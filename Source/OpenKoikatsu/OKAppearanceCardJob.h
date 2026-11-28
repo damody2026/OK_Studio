@@ -17,6 +17,13 @@ struct FOKAppearanceCardJob
         TFunctionRef<bool(FString&)> Request, FString& Error);
 };
 
+// Content/IndependentResources/v1, the split shared pack an ORIGINAL card is edited against -- or "" when it is not
+// installed, which is the normal state of a package (it is 4.8 GB and an OK card has no use for it: it carries its own
+// okLc and opens against the base library). Requests carry what this returns, so an absent pack is an empty field and
+// ok-extract can say which card actually needed it, instead of a path pointing at nothing.
+// Measured 2026-11-28: editing and saving an OK card with no v1 anywhere works. Docs/READER_LOOSE_FILES_IN_PACKAGE.md.
+FString OKPortableSplitResources();
+
 class FOkAppearanceCheckpoint;
 // One immutable resource revision shared by all copies of the working card.
 class FOKAppearanceDeferredPreview final : public IKKDeferredCardPreview

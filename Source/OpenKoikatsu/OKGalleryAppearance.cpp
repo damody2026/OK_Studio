@@ -9,6 +9,12 @@
 #include "KKCardWorkspace.h"
 #include "KKPreviewActor.h"
 #include "Blueprint/WidgetTree.h"
+
+FString OKPortableSplitResources()
+{
+ const FString Path=FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir()/TEXT("IndependentResources/v1"));
+ return FPaths::DirectoryExists(Path)?Path:FString();
+}
 #include "Components/WrapBox.h"
 #include "Components/WrapBoxSlot.h"
 #include "Components/VerticalBox.h"
@@ -471,7 +477,7 @@ void UOKCharacterController::ApplyAppearanceItem(const FString& Key){
  if(bAddSlot){auto* Root=UKKGameRoot::Get();AppearanceRoot=Root?Root->Root:FString();}
  const FString Folder=AppearanceWorkFolder(Entries[SelectedIndex].Path),Id=FGuid::NewGuid().ToString(EGuidFormats::Digits),Input=Folder/(Id+TEXT(".input.png")),Output=Folder/(Id+TEXT(".png"));IFileManager::Get().MakeDirectory(*Folder,true);
  auto CardJob=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
- bAppearanceBusy=true;if(ShapePanel)ShapePanel->SetIsEnabled(false);AppearancePanel->SetVisibility(ESlateVisibility::Visible);AppearanceTarget->SetIsEnabled(false);AppearanceSearch->SetIsEnabled(false);AppearanceStatus->SetText(FText::FromString(TEXT("正在套用素材與建立可保存資源，完成後更新角色…")));auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),bAddSlot?TEXT("accessory_slot_add"):TEXT("apply"));R->SetStringField(TEXT("card"),Input);R->SetStringField(TEXT("output"),Output);R->SetStringField(TEXT("resources"),FPaths::ProjectContentDir()/TEXT("IndependentResources/v1"));R->SetStringField(TEXT("target"),AppearanceTargetKey);R->SetStringField(TEXT("item"),Key);R->SetNumberField(TEXT("outfit"),OutfitIndex);
+ bAppearanceBusy=true;if(ShapePanel)ShapePanel->SetIsEnabled(false);AppearancePanel->SetVisibility(ESlateVisibility::Visible);AppearanceTarget->SetIsEnabled(false);AppearanceSearch->SetIsEnabled(false);AppearanceStatus->SetText(FText::FromString(TEXT("正在套用素材與建立可保存資源，完成後更新角色…")));auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),bAddSlot?TEXT("accessory_slot_add"):TEXT("apply"));R->SetStringField(TEXT("card"),Input);R->SetStringField(TEXT("output"),Output);R->SetStringField(TEXT("resources"),OKPortableSplitResources());R->SetStringField(TEXT("target"),AppearanceTargetKey);R->SetStringField(TEXT("item"),Key);R->SetNumberField(TEXT("outfit"),OutfitIndex);
  const int32 Selection=SelectedIndex,Generation=LoadGeneration,Outfit=OutfitIndex;const FString Target=AppearanceTargetKey;
  RunAppearanceRequest(R,[Selection,Generation,Outfit,Target,Key,Output,CardJob](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){G->bAppearanceBusy=false;if(G->ShapePanel)G->ShapePanel->SetIsEnabled(true);G->AppearanceTarget->SetIsEnabled(true);G->AppearanceSearch->SetIsEnabled(true);if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;if(!Data){G->AppearanceStatus->SetText(FText::FromString(TEXT("外觀素材套用失敗，保留目前角色：")+Failure));return;}
   G->AppearanceLastTiming=MakeShared<FJsonObject>();
@@ -517,7 +523,7 @@ void UOKCharacterController::SetEyeOverlay(const FString& Material,const FString
  const FString Folder=AppearanceWorkFolder(Entries[SelectedIndex].Path),Id=FGuid::NewGuid().ToString(EGuidFormats::Digits),Input=Folder/(Id+TEXT(".input.png")),Output=Folder/(Id+TEXT(".png"));IFileManager::Get().MakeDirectory(*Folder,true);
  auto CardJob=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
  auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("eye_overlay_set"));R->SetStringField(TEXT("card"),Input);R->SetStringField(TEXT("output"),Output);
- R->SetStringField(TEXT("resources"),FPaths::ProjectContentDir()/TEXT("IndependentResources/v1"));R->SetNumberField(TEXT("outfit"),OutfitIndex);
+ R->SetStringField(TEXT("resources"),OKPortableSplitResources());R->SetNumberField(TEXT("outfit"),OutfitIndex);
  R->SetStringField(TEXT("material"),Material);R->SetStringField(TEXT("property"),Property);if(!Candidate.IsEmpty())R->SetStringField(TEXT("candidate"),Candidate);
  if(auto* GameRoot=UKKGameRoot::Get())AppearanceRoot=GameRoot->Root;
  bEyeOverlayBusy=true;EyeOverlayStatus=Candidate.IsEmpty()?TEXT("正在清掉這個槽位的覆蓋貼圖…"):TEXT("正在套用覆蓋貼圖，完成後更新角色…");++EyeOverlayGeneration;
