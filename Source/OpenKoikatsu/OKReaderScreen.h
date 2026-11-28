@@ -184,6 +184,9 @@ public:
 	UPROPERTY() TObjectPtr<UDreamWidget> Tab3Label;
 	UPROPERTY() TObjectPtr<UDreamWidget> PluginTitle;
 	class UOKDreamControl* OwnLabel(const TCHAR* Id,class UOKDreamControl* Made);
+	// The search fields above the motion lists: their placeholder is set once when the panel is built, so the
+	// language change writes it again (Docs/READER_I18N.md).
+	TArray<TPair<FString, TWeakObjectPtr<class UOKDreamControl>>> OwnPlaceholders;
 	void RefreshChromeLabels();
 	// Built once at startup, so a language change has to write them again: the framing bar over the 3D view and
 	// the editor's own drawer on the right (Docs/READER_I18N.md).

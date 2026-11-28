@@ -168,6 +168,56 @@ namespace
 	}
 }
 
+// Remembers the word's id with the widget that shows it: these are built once here, so a language change
+// has nothing to go on unless we keep the id (Docs/READER_I18N.md, the Refresh*Labels() family).
+UTextBlock* UOKCharacterController::OKSay(UTextBlock* Which,const TCHAR* Id)
+{
+	if(!Which)return Which;
+	Which->SetText(FText::FromString(OKReaderT(Id)));
+	GalleryTexts.Add(TPair<FString,TWeakObjectPtr<UWidget>>(Id,Which));
+	return Which;
+}
+
+void UOKCharacterController::OKTip(UWidget* Which,const TCHAR* Id)
+{
+	if(!Which)return;
+	Which->SetToolTipText(FText::FromString(OKReaderT(Id)));
+	GalleryTips.Add(TPair<FString,TWeakObjectPtr<UWidget>>(Id,Which));
+}
+
+void UOKCharacterController::RefreshGalleryLabels()
+{
+	for(const TPair<FString,TWeakObjectPtr<UWidget>>& Each:GalleryTexts)
+		if(UTextBlock* Text=Cast<UTextBlock>(Each.Value.Get()))Text->SetText(FText::FromString(OKReaderT(*Each.Key)));
+	for(const TPair<FString,TWeakObjectPtr<UWidget>>& Each:GalleryTips)
+		if(UWidget* Which=Each.Value.Get())Which->SetToolTipText(FText::FromString(OKReaderT(*Each.Key)));
+	for(UOKDrawerButton* Header:MotionDrawers)
+		if(IsValid(Header)&&!Header->TitleId.IsEmpty())
+		{
+			Header->Title=OKReaderT(Header->TitleId);
+			if(Header->Label)Header->Label->SetText(FText::FromString(Header->Title));
+		}
+	RefreshClothesStateLabels();
+	// Two drop-downs whose options are words, added once when the panel was built: the whole list is made again
+	// and the row that was chosen is chosen again (UComboBoxString cannot rename one option in place).
+	auto Relist=[](UComboBoxString* Combo,std::initializer_list<const TCHAR*> Ids)
+	{
+		if(!Combo||Combo->GetOptionCount()==0)return;
+		const int32 Row=FMath::Max(Combo->GetSelectedIndex(),0);
+		Combo->ClearOptions();
+		for(const TCHAR* Id:Ids)Combo->AddOption(OKReaderT(Id));
+		Combo->SetSelectedIndex(FMath::Min(Row,Combo->GetOptionCount()-1));
+	};
+	Relist(PhysicsCombo,{TEXT("reader.phys.cloth_dynamicbone"),TEXT("reader.phys.cloth_physx"),TEXT("reader.phys.cloth_flex")});
+	// A copy: ShowAnimationStatusId clears AnimationStatusId before it writes it, so a pointer into that same
+	// string would be read after it was freed.
+	// Two lines whose words carry a value or a mode: written again from what they stand for now.
+	if(FaceFlattenLabel){IConsoleVariable* Strength=IConsoleManager::Get().FindConsoleVariable(TEXT("ok.FaceFlatten"));OnFaceFlattenLabel(Strength?Strength->GetFloat():0.f);}
+	if(EyeModeLabel){const TCHAR* Ids[]={TEXT("reader.face.eyes_forward"),TEXT("reader.face.eyes_mouse"),TEXT("reader.face.eyes_camera")};EyeModeLabel->SetText(FText::FromString(OKReaderT(Ids[FMath::Clamp(EyeMode,0,2)])));}
+	if(!AnimationStatusId.IsEmpty()){const FString Keep=AnimationStatusId;ShowAnimationStatusId(*Keep);}
+	Relist(GameSceneCombo,{TEXT("reader.anim.scene_by_source"),TEXT("reader.anim.scene_maker"),TEXT("reader.anim.scene_game"),TEXT("reader.anim.scene_h"),TEXT("reader.anim.scene_studio")});
+}
+
 TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 {
 	if (!WidgetTree)
@@ -194,7 +244,7 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	ShapeBorder->SetBrushColor(FLinearColor(0.12f, 0.16f, 0.18f, 0.92f));
 	UVerticalBox* ShapeCol = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("ShapeCol"));
 	UTextBlock* ShapeTitle = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("ShapeTitle"));
-	ShapeTitle->SetText(FText::FromString(TEXT("身體／臉部參數")));
+	static_cast<UOKCharacterController*>(this)->OKSay(ShapeTitle,TEXT("reader.panel.shape_title"));
 	// Body/face sliders and animation controls scroll independently on each side.
 	MotionPanel = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("MotionSize"));
 	MotionPanel->SetWidthOverride(360.f);
@@ -204,7 +254,7 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	ShapeBorder->SetPadding(FMargin(8.f));
 	UVerticalBox* MotionFrame = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("MotionFrame"));
 	UTextBlock* MotionTitle = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("MotionTitle"));
-	MotionTitle->SetText(FText::FromString(TEXT("動作與表情")));
+	static_cast<UOKCharacterController*>(this)->OKSay(MotionTitle,TEXT("reader.panel.motion_title"));
 	MotionFrame->AddChildToVerticalBox(MotionTitle)->SetPadding(FMargin(0.f, 0.f, 0.f, 8.f));
 	MotionTitle->SetVisibility(ESlateVisibility::Collapsed);	// the first drawer carries this title
 	// Where what the reader has to say goes in the legacy UMG set: its own line at the top of this panel. Before this
@@ -225,10 +275,10 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	// KK-style drawers: each category folds away under its title row. Only the most used two start open; the open
 	// state is kept in GameUserSettings [OKGalleryDrawers], not in any save.
 	MotionDrawers.Reset();
-	auto AddDrawer=[&](const TCHAR* Key,const TCHAR* Title,bool bDefaultOpen,const TCHAR* Tip)
+	auto AddDrawer=[&](const TCHAR* Key,const TCHAR* TitleId,bool bDefaultOpen,const TCHAR* TipId)
 	{
 		UOKDrawerButton* Header=WidgetTree->ConstructWidget<UOKDrawerButton>(UOKDrawerButton::StaticClass(),*FString::Printf(TEXT("Drawer%s"),Key));
-		Header->Key=Key;Header->Title=Title;
+		Header->Key=Key;Header->TitleId=TitleId;Header->Title=OKReaderT(TitleId);
 		Header->Label=WidgetTree->ConstructWidget<UTextBlock>();
 		Header->Label->SetFont(FCoreStyle::GetDefaultFontStyle("Bold",22));	// the column is scaled down (MotionContentScale)
 		Header->Label->SetColorAndOpacity(FSlateColor(FLinearColor::White));
@@ -238,7 +288,7 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 		Style.Hovered=FSlateColorBrush(FLinearColor::FromSRGBColor(FColor(60,78,98)));
 		Style.Pressed=FSlateColorBrush(FLinearColor::FromSRGBColor(FColor(32,42,54)));
 		Header->SetStyle(Style);
-		Header->SetToolTipText(FText::FromString(Tip?FString(Tip):TEXT("點標題展開／收合")));
+		static_cast<UOKCharacterController*>(this)->OKTip(Header,TipId?TipId:TEXT("reader.panel.drawer_toggle"));
 		Header->OnClicked.AddDynamic(Header,&UOKDrawerButton::Toggle);
 		MotionCol->AddChildToVerticalBox(Header)->SetPadding(FMargin(0.f,4.f,0.f,2.f));
 		UVerticalBox* Body=WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(),*FString::Printf(TEXT("Drawer%sBody"),Key));
@@ -250,11 +300,11 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 		MotionDrawers.Add(Header);
 		return Body;
 	};
-	UVerticalBox* ExpressionCol=AddDrawer(TEXT("Expression"),TEXT("動作與表情"),true,TEXT("嘴型、語音、眨眼、視線與眉眼。點標題展開／收合。"));
-	UVerticalBox* LightingCol=AddDrawer(TEXT("Lighting"),TEXT("光影風格"),false,nullptr);
-	UVerticalBox* HandCol=AddDrawer(TEXT("Hands"),TEXT("左右手動作（獨立設定）"),false,nullptr);
-	UVerticalBox* ClothesCol=AddDrawer(TEXT("Clothes"),TEXT("衣服"),false,TEXT("穿上、半脫、全脫會按遊戲的衣服狀態重載角色。沒有對應網格的單品會自動跳到下一個可用狀態。全脫拿掉上衣、下裝、胸罩和內褲，身體遮罩打開後才看得到解碼的身體。點標題展開／收合。"));
-	UVerticalBox* AnimationCol=AddDrawer(TEXT("Animation"),TEXT("選擇動畫"),true,nullptr);
+	UVerticalBox* ExpressionCol=AddDrawer(TEXT("Expression"),TEXT("reader.panel.drawer_expression"),true,TEXT("reader.panel.drawer_expression_tip"));
+	UVerticalBox* LightingCol=AddDrawer(TEXT("Lighting"),TEXT("reader.panel.drawer_lighting"),false,nullptr);
+	UVerticalBox* HandCol=AddDrawer(TEXT("Hands"),TEXT("reader.panel.drawer_hands"),false,nullptr);
+	UVerticalBox* ClothesCol=AddDrawer(TEXT("Clothes"),TEXT("reader.panel.drawer_clothes"),false,TEXT("reader.panel.drawer_clothes_tip"));
+	UVerticalBox* AnimationCol=AddDrawer(TEXT("Animation"),TEXT("reader.panel.drawer_animation"),true,nullptr);
 	BuildLightingControls(LightingCol);
 	MotionFrame->AddChildToVerticalBox(MotionScroll)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	MotionBorder->AddChild(MotionFrame);
@@ -292,8 +342,8 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	UButton* BtnW = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("PoseW"));
 	UTextBlock* TxtT = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
 	UTextBlock* TxtW = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-	TxtT->SetText(FText::FromString(TEXT("Ｔ字站姿")));
-	TxtW->SetText(FText::FromString(TEXT("走路")));
+	static_cast<UOKCharacterController*>(this)->OKSay(TxtT,TEXT("reader.pose.t_pose"));
+	static_cast<UOKCharacterController*>(this)->OKSay(TxtW,TEXT("reader.pose.walk"));
 	TxtT->SetColorAndOpacity(FSlateColor(FLinearColor::White));
 	TxtW->SetColorAndOpacity(FSlateColor(FLinearColor::White));
 	BtnT->AddChild(TxtT);
@@ -305,14 +355,14 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	UHorizontalBox* LoadNav = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("LoadNav"));
 	ShapeLoadButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("ShapeLoad3D"));
 	Load3DLabel = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("ShapeLoad3DText"));
-	Load3DLabel->SetText(FText::FromString(TEXT("載入3D")));
+	static_cast<UOKCharacterController*>(this)->OKSay(Load3DLabel,TEXT("reader.panel.load_3d"));
 	Load3DLabel->SetColorAndOpacity(FSlateColor(FLinearColor::White));
 	ShapeLoadButton->AddChild(Load3DLabel);
 	StylePoseButton(ShapeLoadButton);
 	ShapeLoadButton->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnLoad3D);
 	UButton* BackBtn = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("BackGallery"));
 	UTextBlock* BackText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("BackGalleryText"));
-	BackText->SetText(FText::FromString(TEXT("返回")));
+	static_cast<UOKCharacterController*>(this)->OKSay(BackText,TEXT("reader.pose.back"));
 	BackText->SetColorAndOpacity(FSlateColor(FLinearColor::White));
 	BackBtn->AddChild(BackText);
 	StylePoseButton(BackBtn);
@@ -402,12 +452,12 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 		VSlot->SetPadding(FMargin(0.f, 2.f, 4.f, 2.f));
 		UButton* Reset = WidgetTree->ConstructWidget<UButton>();
 		UTextBlock* ResetLabel = WidgetTree->ConstructWidget<UTextBlock>();
-		ResetLabel->SetText(FText::FromString(TEXT("重置")));
+		static_cast<UOKCharacterController*>(this)->OKSay(ResetLabel,TEXT("reader.shape.reset_one"));
 		ResetLabel->SetFont(FCoreStyle::GetDefaultFontStyle("Regular", 12));
 		ResetLabel->SetColorAndOpacity(FSlateColor(FLinearColor::White));
 		Reset->SetContent(ResetLabel);
 		StylePoseButton(Reset);
-		Reset->SetToolTipText(FText::FromString(TEXT("將此參數重置為原遊戲相同性別角色的預設值。")));
+		static_cast<UOKCharacterController*>(this)->OKTip(Reset,TEXT("reader.shape.reset_one_tip"));
 		Reset->OnClicked.AddDynamic(Slider, &UOKShapeSlider::OnResetClicked);
 		UHorizontalBoxSlot* ResetSlot = Row->AddChildToHorizontalBox(Reset);
 		ResetSlot->SetVerticalAlignment(VAlign_Center);
@@ -427,40 +477,40 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	ShapeScroll->AddChild(ShapeBox);
 	UButton* ResetAll = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("ResetAllShapes"));
 	UTextBlock* ResetAllLabel = WidgetTree->ConstructWidget<UTextBlock>();
-	ResetAllLabel->SetText(FText::FromString(TEXT("重設到預設值")));
+	static_cast<UOKCharacterController*>(this)->OKSay(ResetAllLabel,TEXT("reader.shape.reset_all"));
 	ResetAllLabel->SetColorAndOpacity(FSlateColor(FLinearColor::White));
 	ResetAll->SetContent(ResetAllLabel);
 	StylePoseButton(ResetAll);
-	ResetAll->SetToolTipText(FText::FromString(TEXT("一次重設全部身體與臉部參數，使用原遊戲相同性別角色的預設值。")));
+	static_cast<UOKCharacterController*>(this)->OKTip(ResetAll,TEXT("reader.shape.reset_all_tip"));
 	ResetAll->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnResetAllShapes);
 	ShapeCol->AddChildToVerticalBox(ResetAll)->SetPadding(FMargin(0.f, 0.f, 0.f, 4.f));
 	ShapeCol->AddChild(LoadNav);
 	UButton* InteractionButton=WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(),TEXT("EditorInteraction"));
 	UTextBlock* InteractionLabel=WidgetTree->ConstructWidget<UTextBlock>();
-	InteractionLabel->SetText(FText::FromString(TEXT("進入1對1互動場景")));InteractionButton->SetContent(InteractionLabel);StylePoseButton(InteractionButton);
-	InteractionButton->SetToolTipText(FText::FromString(TEXT("開啟獨立的一對一互動場景，返回後繼續人物編輯。")));
+	static_cast<UOKCharacterController*>(this)->OKSay(InteractionLabel,TEXT("reader.editor.enter_interaction"));InteractionButton->SetContent(InteractionLabel);StylePoseButton(InteractionButton);
+	static_cast<UOKCharacterController*>(this)->OKTip(InteractionButton,TEXT("reader.editor.enter_interaction_tip"));
 	InteractionButton->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnEnterInteraction);ShapeCol->AddChild(InteractionButton);
 	UButton* StudioButton=WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(),TEXT("EditorStudio"));
 	UTextBlock* StudioLabel=WidgetTree->ConstructWidget<UTextBlock>();
-	StudioLabel->SetText(FText::FromString(TEXT("進入工作室")));StudioButton->SetContent(StudioLabel);StylePoseButton(StudioButton);
-	StudioButton->SetToolTipText(FText::FromString(TEXT("OK Studio：以目前的角色開新場景，可加入角色、道具、燈光、相機，用操作軸擺放並存成場景檔。")));
+	static_cast<UOKCharacterController*>(this)->OKSay(StudioLabel,TEXT("reader.editor.enter_studio"));StudioButton->SetContent(StudioLabel);StylePoseButton(StudioButton);
+	static_cast<UOKCharacterController*>(this)->OKTip(StudioButton,TEXT("reader.editor.enter_studio_tip"));
 	StudioButton->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnEnterOkStudio);ShapeCol->AddChild(StudioButton);
 	UButton* TimelineButton=WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(),TEXT("EditorStudioTimeline"));
 	UTextBlock* TimelineLabel=WidgetTree->ConstructWidget<UTextBlock>();
-	TimelineLabel->SetText(FText::FromString(TEXT("動作時間軸")));TimelineButton->SetContent(TimelineLabel);StylePoseButton(TimelineButton);
-	TimelineButton->SetToolTipText(FText::FromString(TEXT("在 OK Studio 開啟目前的角色並打開時間軸：移動／旋轉／縮放、打關鍵幀、輸出影片。影片產生的動作在下方的影片動作區匯入。")));
+	static_cast<UOKCharacterController*>(this)->OKSay(TimelineLabel,TEXT("reader.editor.timeline"));TimelineButton->SetContent(TimelineLabel);StylePoseButton(TimelineButton);
+	static_cast<UOKCharacterController*>(this)->OKTip(TimelineButton,TEXT("reader.editor.timeline_tip"));
 	TimelineButton->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnEnterOkStudioTimeline);ShapeCol->AddChild(TimelineButton);
 	UButton* ModelApngSave=WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(),TEXT("ModelApngSave"));
 	UTextBlock* ModelApngLabel=WidgetTree->ConstructWidget<UTextBlock>();
-	ModelApngLabel->SetText(FText::FromString(TEXT("另存新檔")));
+	static_cast<UOKCharacterController*>(this)->OKSay(ModelApngLabel,TEXT("reader.editor.save_as"));
 	ModelApngSave->AddChild(ModelApngLabel);StylePoseButton(ModelApngSave);
-	ModelApngSave->SetToolTipText(FText::FromString(TEXT("另存新檔：內嵌資源的 OK 卡存成 APNG（原卡圖 3 秒，加上 T-pose 三視圖各 1 秒），其他卡存成 KKS 卡。")));
+	static_cast<UOKCharacterController*>(this)->OKTip(ModelApngSave,TEXT("reader.editor.save_as_tip"));
 	ModelApngSave->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnSaveApng);
 	ShapeCol->AddChild(ModelApngSave);
 	UButton* KksSave=WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(),TEXT("EditorSaveKks"));
 	UTextBlock* KksSaveLabel=WidgetTree->ConstructWidget<UTextBlock>();
-	KksSaveLabel->SetText(FText::FromString(TEXT("存成 KKS 卡")));KksSave->SetContent(KksSaveLabel);StylePoseButton(KksSave);
-	KksSave->SetToolTipText(FText::FromString(TEXT("把目前的角色存成原作 KKS 卡（存到另存資料夾）：身材、臉部與骨骼調整，角色風格也寫進滑桿與 ABMX 骨骼；風格的骨骼與整體大小要 KKS 裝 ABMX 才看得到。")));
+	static_cast<UOKCharacterController*>(this)->OKSay(KksSaveLabel,TEXT("reader.editor.save_kks"));KksSave->SetContent(KksSaveLabel);StylePoseButton(KksSave);
+	static_cast<UOKCharacterController*>(this)->OKTip(KksSave,TEXT("reader.editor.save_kks_tip"));
 	KksSave->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnSaveKks);
 	ShapeCol->AddChild(KksSave);
 	OutfitCombo = WidgetTree->ConstructWidget<UOKComboBoxString>(UOKComboBoxString::StaticClass(), TEXT("OutfitCombo"));
@@ -472,29 +522,29 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	ShapeCol->AddChild(OutfitBox);
 	// Physics of her skirts, sleeves and drapes (ok.ClothPx / ok.ClothSolver).
 	PhysicsCombo = WidgetTree->ConstructWidget<UOKComboBoxString>(UOKComboBoxString::StaticClass(), TEXT("PhysicsCombo"));
-	PhysicsCombo->AddOption(TEXT("原始物理（DynamicBone）"));
-	PhysicsCombo->AddOption(TEXT("PhysX 布料"));
-	PhysicsCombo->AddOption(TEXT("FleX 布料"));
+	PhysicsCombo->AddOption(OKReaderT(TEXT("reader.phys.cloth_dynamicbone")));
+	PhysicsCombo->AddOption(OKReaderT(TEXT("reader.phys.cloth_physx")));
+	PhysicsCombo->AddOption(OKReaderT(TEXT("reader.phys.cloth_flex")));
 	{
 		const IConsoleVariable* Px = IConsoleManager::Get().FindConsoleVariable(TEXT("ok.ClothPx"));
 		const IConsoleVariable* Solver = IConsoleManager::Get().FindConsoleVariable(TEXT("ok.ClothSolver"));
 		const int32 Current = (!Px || Px->GetInt() == 0) ? 0 : (Solver && Solver->GetInt() == 1 ? 2 : 1);
 		PhysicsCombo->SetSelectedIndex(Current);
 	}
-	PhysicsCombo->SetToolTipText(FText::FromString(TEXT("裙子、袖子與垂布用哪種物理：原作的 DynamicBone、PhysX 布料，或 NVIDIA FleX 布料（各層布料互相碰撞、碰撞她的身體網格）。換 PhysX／FleX 會重新載入模型。")));
+	static_cast<UOKCharacterController*>(this)->OKTip(PhysicsCombo,TEXT("reader.phys.cloth_tip"));
 	PhysicsCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnPhysicsSelected);
 	USizeBox* PhysicsBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("PhysicsBox"));
 	PhysicsBox->SetWidthOverride(180.f);
 	PhysicsBox->SetHeightOverride(32.f);
 	PhysicsBox->AddChild(PhysicsCombo);
 	ShapeCol->AddChild(PhysicsBox);
-	auto* HandsButton=WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(),TEXT("EditorHands"));auto* HandsLabel=WidgetTree->ConstructWidget<UTextBlock>();HandsLabel->SetText(FText::FromString(TEXT("左右手動作")));HandsButton->SetContent(HandsLabel);StylePoseButton(HandsButton);HandsButton->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnOpenHandControls);ShapeCol->AddChild(HandsButton);
+	auto* HandsButton=WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(),TEXT("EditorHands"));auto* HandsLabel=WidgetTree->ConstructWidget<UTextBlock>();static_cast<UOKCharacterController*>(this)->OKSay(HandsLabel,TEXT("reader.editor.hands"));HandsButton->SetContent(HandsLabel);StylePoseButton(HandsButton);HandsButton->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnOpenHandControls);ShapeCol->AddChild(HandsButton);
 	HandCombos.Reset();
 	HandBlendSliders.Reset();
 	for (int32 Side = 0; Side < 2; ++Side)
 	{
 		UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-		Label->SetText(FText::FromString(Side == 0 ? TEXT("左手動作甲 → 乙") : TEXT("右手動作甲 → 乙")));
+		static_cast<UOKCharacterController*>(this)->OKSay(Label,Side == 0 ? TEXT("reader.hand.ab_left") : TEXT("reader.hand.ab_right"));
 		HandCol->AddChild(Label);
 		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 		for (int32 End = 0; End < 2; ++End)
@@ -506,7 +556,7 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 		HandCol->AddChild(Row);
 		USlider* Blend = WidgetTree->ConstructWidget<USlider>(USlider::StaticClass());
 		Blend->SetMinValue(0.f); Blend->SetMaxValue(1.f); Blend->SetValue(SelectedHandBlend[Side]);
-		Blend->SetToolTipText(FText::FromString(TEXT("姿勢混合：0 為甲，1 為乙")));
+		static_cast<UOKCharacterController*>(this)->OKTip(Blend,TEXT("reader.hand.blend_tip"));
 		HandCol->AddChild(Blend); HandBlendSliders.Add(Blend);
 	}
 	HandCombos[0]->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnLeftHandA);
@@ -519,7 +569,7 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	{
 		auto* Reset = WidgetTree->ConstructWidget<UButton>();
 		auto* Label = WidgetTree->ConstructWidget<UTextBlock>();
-		Label->SetText(FText::FromString(Side == 0 ? TEXT("左手跟隨動作") : TEXT("右手跟隨動作")));
+		static_cast<UOKCharacterController*>(this)->OKSay(Label,Side == 0 ? TEXT("reader.hand.follow_left") : TEXT("reader.hand.follow_right"));
 		Label->SetAutoWrapText(true);
 		Reset->SetContent(Label);
 		StylePoseButton(Reset);
@@ -531,12 +581,13 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	AnimationCol->AddChild(PoseNav);
 	{
 		UTextBlock* ClothesTitle = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("ClothesStateTitle"));
-		ClothesTitle->SetText(FText::FromString(TEXT("衣服")));
+		static_cast<UOKCharacterController*>(this)->OKSay(ClothesTitle,TEXT("reader.clothes.state_title"));
 		ClothesTitle->SetColorAndOpacity(FSlateColor(FLinearColor::White));
 		ClothesTitle->SetAutoWrapText(true);
-		ClothesTitle->SetToolTipText(FText::FromString(TEXT("穿上、半脫、全脫會按遊戲的衣服狀態重載角色。沒有對應網格的單品會自動跳到下一個可用狀態。全脫拿掉上衣、下裝、胸罩和內褲，身體遮罩打開後才看得到解碼的身體。")));
+		static_cast<UOKCharacterController*>(this)->OKTip(ClothesTitle,TEXT("reader.panel.drawer_clothes_tip"));
 		UHorizontalBox* Bulk = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("ClothesBulk"));
-		const TCHAR* BulkLabels[] = {TEXT("穿上"), TEXT("半脫"), TEXT("全脫")};
+		// The three bulk buttons and the nine slots: ids, resolved when the row is drawn and again on a language change.
+		const TCHAR* BulkLabelIds[] = {TEXT("reader.clothes.bulk_on"), TEXT("reader.clothes.bulk_half"), TEXT("reader.clothes.bulk_off")};
 		const int32 BulkKinds[] = {100, 101, 102};
 		ClothesStateButtons.Reset();
 		ClothesStateLabels.Reset();
@@ -547,7 +598,7 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 			Button->Owner = this;
 			Button->OnClicked.AddDynamic(Button, &UOKClothesStateButton::HandleClick);
 			UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>();
-			Label->SetText(FText::FromString(BulkLabels[Index]));
+			OKSay(Label,BulkLabelIds[Index]);
 			Label->SetColorAndOpacity(FSlateColor(FLinearColor::White));
 			Button->AddChild(Label);
 			StyleMotionButton(Button);
@@ -555,14 +606,14 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 			ClothesStateButtons.Add(Button);
 		}
 		ClothesCol->AddChild(Bulk);
-		const TCHAR* SlotNames[] = {TEXT("上衣"), TEXT("下裝"), TEXT("胸罩"), TEXT("內褲"), TEXT("手套"), TEXT("褲襪"), TEXT("襪子"), TEXT("內鞋"), TEXT("外鞋")};
+		const TCHAR* SlotNameIds[] = {TEXT("reader.clothes.slot_top"), TEXT("reader.clothes.slot_bottom"), TEXT("reader.clothes.slot_bra"), TEXT("reader.clothes.slot_pants"), TEXT("reader.clothes.slot_gloves"), TEXT("reader.clothes.slot_panst"), TEXT("reader.clothes.slot_socks"), TEXT("reader.clothes.slot_inner_shoes"), TEXT("reader.clothes.slot_outer_shoes")};
 		for (int32 Kind = 0; Kind < 9; ++Kind)
 		{
 			UOKClothesStateButton* Button = WidgetTree->ConstructWidget<UOKClothesStateButton>(UOKClothesStateButton::StaticClass(), *FString::Printf(TEXT("ClothesState%d"), Kind));
 			Button->Kind = Kind;
 			Button->Owner = this;
 			Button->OnClicked.AddDynamic(Button, &UOKClothesStateButton::HandleClick);
-			Button->SetToolTipText(FText::FromString(FString::Printf(TEXT("切換%s：穿著、半脫、再半、全脫。"), SlotNames[Kind])));
+			Button->SetToolTipText(FText::FromString(OKReaderMsg(TEXT("reader.clothes.state_tip"),OKReaderArgs(TEXT("slot"),OKReaderT(SlotNameIds[Kind])))));
 			UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>();
 			Label->SetColorAndOpacity(FSlateColor(FLinearColor::White));
 			Button->AddChild(Label);
@@ -576,19 +627,19 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	// Retain source controls only for internal synchronization and diagnostic
 	// commands. They are not attached to the editor's visible control tree.
 	GameSourceCombo = WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(), TEXT("GameSourceCombo"));
-	GameSourceCombo->AddOption(TEXT("基本動作"));
+	GameSourceCombo->AddOption(OKReaderT(TEXT("reader.anim.basic")));
 	GameSourceCombo->SetSelectedIndex(0);
 	GameSourceCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnGameSourceSelected);
 	GameSourceCombo->SetVisibility(ESlateVisibility::Collapsed);
 	GameClipCombo = WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(), TEXT("GameClipCombo"));
 	GameClipCombo->AddOption(OKReaderT(TEXT("reader.anim.choose_game_motion")));
 	GameClipCombo->SetSelectedIndex(0);
-	GameClipCombo->SetToolTipText(FText::FromString(TEXT("搜尋並選擇動畫即可播放，會自動載入對應的動畫檔。")));
+	static_cast<UOKCharacterController*>(this)->OKTip(GameClipCombo,TEXT("reader.anim.clip_tip"));
 	GameClipCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnGameClipSelected);
 	AnimationCol->AddChild(GameClipCombo);
 	AnimationStatus=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(),TEXT("AnimationStatus"));
 	AnimationStatus->SetAutoWrapText(true);AnimationCol->AddChild(AnimationStatus);
-	ShowAnimationStatus(TEXT("直接選擇上方的遊戲動作，會自動載入對應來源。"));
+	ShowAnimationStatusId(TEXT("reader.anim.pick_above"));
 	// User video motions: own searchable list, import and delete (the built-in list above stays native-only).
 	VideoMotionPanel=NewObject<UOKVideoMotionPanel>(this);
 	VideoMotionPanel->Build(WidgetTree,AnimationCol,static_cast<UOKCharacterController*>(this));
@@ -603,48 +654,48 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	StudioMotionCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnStudioMotionSelected);
 	AnimationCol->AddChild(StudioMotionCombo);
 	GameSceneCombo = WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(), TEXT("GameSceneCombo"));
-	GameSceneCombo->AddOption(TEXT("場景校正：依動作來源"));
-	GameSceneCombo->AddOption(TEXT("場景校正：角色編輯器"));
-	GameSceneCombo->AddOption(TEXT("場景校正：一般遊戲"));
-	GameSceneCombo->AddOption(TEXT("場景校正：親密互動／美容"));
-	GameSceneCombo->AddOption(TEXT("場景校正：工作室"));
+	GameSceneCombo->AddOption(OKReaderT(TEXT("reader.anim.scene_by_source")));
+	GameSceneCombo->AddOption(OKReaderT(TEXT("reader.anim.scene_maker")));
+	GameSceneCombo->AddOption(OKReaderT(TEXT("reader.anim.scene_game")));
+	GameSceneCombo->AddOption(OKReaderT(TEXT("reader.anim.scene_h")));
+	GameSceneCombo->AddOption(OKReaderT(TEXT("reader.anim.scene_studio")));
 	GameSceneCombo->SetSelectedIndex(0);
 	GameSceneCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnGameSceneSelected);
 	AnimationCol->AddChild(GameSceneCombo);
 	GameSourceInput = WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass(), TEXT("GameSourceInput"));
-	GameSourceInput->SetHintText(FText::FromString(TEXT("abdata/...unity3d 或 mods/...zipmod!...unity3d")));
+	GameSourceInput->SetHintText(FText::FromString(OKReaderT(TEXT("reader.anim.bundle_hint"))));
 	GameSourceInput->SetVisibility(ESlateVisibility::Collapsed);
-    auto PlaybackButton=[&](const TCHAR* Name,const TCHAR* Label){UButton* B=WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(),Name);UTextBlock* T=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());T->SetText(FText::FromString(Label));B->AddChild(T);StyleMotionButton(B);AnimationCol->AddChild(B);return B;};
-    PlaybackButton(TEXT("PausePlayback"),TEXT("暫停／繼續"))->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPausePlayback);
-    PlaybackButton(TEXT("ReplayPlayback"),TEXT("從頭重播"))->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnReplayPlayback);
-    UTextBlock* PartnerMaleText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());PartnerMaleText->SetText(FText::FromString(TEXT("配對男角（點名字）")));PartnerMaleText->SetColorAndOpacity(FSlateColor(FLinearColor::White));AnimationCol->AddChild(PartnerMaleText);
+    auto PlaybackButton=[&](const TCHAR* Name,const TCHAR* LabelId){UButton* B=WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(),Name);UTextBlock* T=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());static_cast<UOKCharacterController*>(this)->OKSay(T,LabelId);B->AddChild(T);StyleMotionButton(B);AnimationCol->AddChild(B);return B;};
+    PlaybackButton(TEXT("PausePlayback"),TEXT("reader.pose.pause"))->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPausePlayback);
+    PlaybackButton(TEXT("ReplayPlayback"),TEXT("reader.pose.replay"))->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnReplayPlayback);
+    UTextBlock* PartnerMaleText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());static_cast<UOKCharacterController*>(this)->OKSay(PartnerMaleText,TEXT("reader.pair.male_row"));PartnerMaleText->SetColorAndOpacity(FSlateColor(FLinearColor::White));AnimationCol->AddChild(PartnerMaleText);
     PartnerMaleCombo=WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(),TEXT("PartnerMale"));PartnerMaleCombo->AddOption(OKReaderT(TEXT("reader.pair.choose_male")));PartnerMaleCombo->SetSelectedIndex(0);PartnerMaleCombo->SetToolTipText(FText::FromString(TEXT("也可以從這裡選男角。下面的名字按鈕同樣有效。")));PartnerMaleCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPartnerMaleSelected);AnimationCol->AddChild(PartnerMaleCombo);
     PartnerMaleList=WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(),TEXT("PartnerMaleList"));AnimationCol->AddChild(PartnerMaleList);
-    PlaybackButton(TEXT("LoadPartner"),*OKReaderT(TEXT("reader.pair.load_partner")))->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnLoadPartner);
-    PairStatus=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(),TEXT("PairStatus"));PairStatus->SetAutoWrapText(true);PairStatus->SetColorAndOpacity(FSlateColor(FLinearColor(1.f,.92f,.45f)));PairStatus->SetText(FText::FromString(TEXT("先點一位男角，再按載入配對角色。")));AnimationCol->AddChild(PairStatus);
-    UTextBlock* PairPoseText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());PairPoseText->SetText(FText::FromString(TEXT("做愛姿勢")));PairPoseText->SetColorAndOpacity(FSlateColor(FLinearColor::White));AnimationCol->AddChild(PairPoseText);
+    PlaybackButton(TEXT("LoadPartner"),TEXT("reader.pair.load_partner"))->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnLoadPartner);
+    PairStatus=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(),TEXT("PairStatus"));PairStatus->SetAutoWrapText(true);PairStatus->SetColorAndOpacity(FSlateColor(FLinearColor(1.f,.92f,.45f)));static_cast<UOKCharacterController*>(this)->OKSay(PairStatus,TEXT("reader.pair.pick_male_first"));AnimationCol->AddChild(PairStatus);
+    UTextBlock* PairPoseText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());static_cast<UOKCharacterController*>(this)->OKSay(PairPoseText,TEXT("reader.pair.pose_row"));PairPoseText->SetColorAndOpacity(FSlateColor(FLinearColor::White));AnimationCol->AddChild(PairPoseText);
     PairPreparationStatus=WidgetTree->ConstructWidget<UTextBlock>();PairPreparationStatus->SetAutoWrapText(true);AnimationCol->AddChild(PairPreparationStatus);
     PairCategoryCombo=WidgetTree->ConstructWidget<UOKComboBoxString>();PairCategoryCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPairCategorySelected);AnimationCol->AddChild(PairCategoryCombo);
     PairCombo=WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(),TEXT("NativePair"));PairCombo->AddOption(OKReaderT(TEXT("reader.pair.choose_pose")));PairCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPairSelected);AnimationCol->AddChild(PairCombo);
     UHorizontalBox* PairPoseNav=WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(),TEXT("PairPoseNav"));
-    UButton* PairPrev=PlaybackButton(TEXT("PairPosePrev"),TEXT("上一個姿勢"));PairPrev->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPairPosePrev);
-    UButton* PairNext=PlaybackButton(TEXT("PairPoseNext"),TEXT("下一個姿勢"));PairNext->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPairPoseNext);
+    UButton* PairPrev=PlaybackButton(TEXT("PairPosePrev"),TEXT("reader.pair.pose_prev"));PairPrev->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPairPosePrev);
+    UButton* PairNext=PlaybackButton(TEXT("PairPoseNext"),TEXT("reader.pair.pose_next"));PairNext->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPairPoseNext);
     AnimationCol->RemoveChild(PairPrev);AnimationCol->RemoveChild(PairNext);PairPoseNav->AddChild(PairPrev);PairPoseNav->AddChild(PairNext);AnimationCol->AddChild(PairPoseNav);
-    UTextBlock* PairPhaseText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());PairPhaseText->SetText(FText::FromString(TEXT("動作階段")));AnimationCol->AddChild(PairPhaseText);
+    UTextBlock* PairPhaseText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());static_cast<UOKCharacterController*>(this)->OKSay(PairPhaseText,TEXT("reader.pair.phase_row"));AnimationCol->AddChild(PairPhaseText);
     PairStateCombo=WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(),TEXT("NativePairState"));PairStateCombo->AddOption(OKReaderT(TEXT("reader.pair.choose_stage")));PairStateCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPairStateSelected);AnimationCol->AddChild(PairStateCombo);
-    UTextBlock* PairSpeedText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());PairSpeedText->SetText(FText::FromString(TEXT("雙人時鐘速度（0–4 倍）")));AnimationCol->AddChild(PairSpeedText);
+    UTextBlock* PairSpeedText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());static_cast<UOKCharacterController*>(this)->OKSay(PairSpeedText,TEXT("reader.pair.speed_row"));AnimationCol->AddChild(PairSpeedText);
     PairSpeedSlider=WidgetTree->ConstructWidget<USlider>(USlider::StaticClass(),TEXT("PairSpeed"));PairSpeedSlider->SetValue(.25f);PairSpeedSlider->OnValueChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPairSpeed);AnimationCol->AddChild(PairSpeedSlider);
-    {UTextBlock* PhysicsText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());PhysicsText->SetText(FText::FromString(TEXT("物理系統（即時切換）")));AnimationCol->AddChild(PhysicsText);
+    {UTextBlock* PhysicsText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());static_cast<UOKCharacterController*>(this)->OKSay(PhysicsText,TEXT("reader.phys.backend_row"));AnimationCol->AddChild(PhysicsText);
      PhysicsBackendCombo=WidgetTree->ConstructWidget<UOKComboBoxString>(UOKComboBoxString::StaticClass(),TEXT("PhysicsBackend"));ApplyStartupPhysicsBackend();FillPhysicsBackendCombo();PhysicsBackendCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPhysicsBackendSelected);AnimationCol->AddChild(PhysicsBackendCombo);
-     UTextBlock* SoftText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());SoftText->SetText(FText::FromString(TEXT("頭髮／衣物硬度（1 最軟 → 10 最硬＝原設定）")));AnimationCol->AddChild(SoftText);
+     UTextBlock* SoftText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());static_cast<UOKCharacterController*>(this)->OKSay(SoftText,TEXT("reader.phys.hardness"));AnimationCol->AddChild(SoftText);
      PhysicsSoftnessSlider=WidgetTree->ConstructWidget<USlider>(USlider::StaticClass(),TEXT("PhysicsSoftness"));if(IConsoleVariable* Soft=IConsoleManager::Get().FindConsoleVariable(TEXT("OKPhysXSecondary.Hardness"))){PhysicsSoftnessSlider->SetMinValue(1.f);PhysicsSoftnessSlider->SetMaxValue(10.f);PhysicsSoftnessSlider->SetStepSize(1.f);PhysicsSoftnessSlider->SetValue(Soft->GetFloat());}PhysicsSoftnessSlider->OnValueChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPhysicsSoftness);AnimationCol->AddChild(PhysicsSoftnessSlider);
-     UTextBlock* WeightText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());WeightText->SetText(FText::FromString(TEXT("頭髮／衣物重量（1 原設定 → 10 加上完整重力）")));AnimationCol->AddChild(WeightText);
+     UTextBlock* WeightText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());static_cast<UOKCharacterController*>(this)->OKSay(WeightText,TEXT("reader.phys.weight"));AnimationCol->AddChild(WeightText);
      PhysicsWeightSlider=WidgetTree->ConstructWidget<USlider>(USlider::StaticClass(),TEXT("PhysicsWeight"));if(IConsoleVariable* W=IConsoleManager::Get().FindConsoleVariable(TEXT("OKPhysXSecondary.Weight"))){PhysicsWeightSlider->SetMinValue(1.f);PhysicsWeightSlider->SetMaxValue(10.f);PhysicsWeightSlider->SetStepSize(1.f);PhysicsWeightSlider->SetValue(W->GetFloat());}PhysicsWeightSlider->OnValueChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPhysicsWeight);AnimationCol->AddChild(PhysicsWeightSlider);
-     UTextBlock* TailText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());TailText->SetText(FText::FromString(TEXT("尾巴彈性（0 原設定 → 1 預設 → 2 最彈）")));AnimationCol->AddChild(TailText);
+     UTextBlock* TailText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());static_cast<UOKCharacterController*>(this)->OKSay(TailText,TEXT("reader.phys.tail"));AnimationCol->AddChild(TailText);
      PhysicsTailSlider=WidgetTree->ConstructWidget<USlider>(USlider::StaticClass(),TEXT("PhysicsTail"));if(IConsoleVariable* Tail=IConsoleManager::Get().FindConsoleVariable(TEXT("OKPhysXSecondary.TailBounce"))){PhysicsTailSlider->SetMinValue(0.f);PhysicsTailSlider->SetMaxValue(2.f);PhysicsTailSlider->SetStepSize(.1f);PhysicsTailSlider->SetValue(Tail->GetFloat());}PhysicsTailSlider->OnValueChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPhysicsTail);AnimationCol->AddChild(PhysicsTailSlider);}
-    PlaybackButton(TEXT("StopPair"),TEXT("結束雙人播放"))->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnStopPair);
+    PlaybackButton(TEXT("StopPair"),TEXT("reader.pair.stop"))->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnStopPair);
     PenisCheck=WidgetTree->ConstructWidget<UCheckBox>(UCheckBox::StaticClass(),TEXT("PenisVisible"));
-    {UTextBlock* PenisLabel=WidgetTree->ConstructWidget<UTextBlock>();PenisLabel->SetText(FText::FromString(TEXT("顯示陰莖")));PenisCheck->SetContent(PenisLabel);PenisCheck->SetIsChecked(false);PenisCheck->SetToolTipText(FText::FromString(TEXT("顯示男角分開的陰莖與陰囊。保險套不顯示。預設關閉。")));PenisCheck->OnCheckStateChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPenisVisible);AnimationCol->AddChild(PenisCheck);}
+    {UTextBlock* PenisLabel=WidgetTree->ConstructWidget<UTextBlock>();static_cast<UOKCharacterController*>(this)->OKSay(PenisLabel,TEXT("reader.pair.penis_visible"));PenisCheck->SetContent(PenisLabel);PenisCheck->SetIsChecked(false);static_cast<UOKCharacterController*>(this)->OKTip(PenisCheck,TEXT("reader.pair.penis_visible_tip"));PenisCheck->OnCheckStateChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPenisVisible);AnimationCol->AddChild(PenisCheck);}
 
 	GameAnimationParameters=WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(),TEXT("GameAnimationParameters"));
 	AnimationCol->AddChild(GameAnimationParameters);
@@ -701,13 +752,13 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	NicknameBox = WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass(), TEXT("Nick"));
 	UButton* Save = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("Save"));
 	UTextBlock* SaveText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("SaveText"));
-	SaveText->SetText(FText::FromString(TEXT("另存新卡（身材／名稱）")));
+	static_cast<UOKCharacterController*>(this)->OKSay(SaveText,TEXT("reader.editor.save_new_card"));
 	Save->AddChild(SaveText);
 	Save->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnSave);
 	UButton* Load3D = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("Load3D"));
 	UTextBlock* Load3DText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("Load3DText"));
-	Load3DText->SetText(FText::FromString(TEXT("載入3D（人物編輯器）")));
-	Load3D->SetToolTipText(FText::FromString(TEXT("載入所選角色到人物編輯器，編輯身材、臉部與服裝。")));
+	static_cast<UOKCharacterController*>(this)->OKSay(Load3DText,TEXT("reader.editor.load_3d_editor"));
+	static_cast<UOKCharacterController*>(this)->OKTip(Load3D,TEXT("reader.editor.load_3d_editor_tip"));
 	Load3D->AddChild(Load3DText);
 	Load3D->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnLoad3D);
 	Load3DButton = Load3D;
@@ -738,8 +789,8 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	PreviewSize->AddChild(PreviewScale);
 	USizeBox* EditorEntry=WidgetTree->ConstructWidget<USizeBox>();EditorEntry->SetHeightOverride(40.f);EditorEntry->AddChild(Load3D);InspectCol->AddChild(EditorEntry);
 	UButton* CardInteraction=WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(),TEXT("CardInteraction"));auto* CardInteractionText=WidgetTree->ConstructWidget<UTextBlock>();
-	CardInteractionText->SetText(FText::FromString(TEXT("進入1對1互動場景")));CardInteractionText->SetAutoWrapText(true);CardInteraction->SetContent(CardInteractionText);CardInteraction->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnEnterInteraction);
-	CardInteraction->SetToolTipText(FText::FromString(TEXT("載入所選女角到獨立互動場景；不取代人物編輯器。")));
+	static_cast<UOKCharacterController*>(this)->OKSay(CardInteractionText,TEXT("reader.editor.enter_interaction"));CardInteractionText->SetAutoWrapText(true);CardInteraction->SetContent(CardInteractionText);CardInteraction->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnEnterInteraction);
+	static_cast<UOKCharacterController*>(this)->OKTip(CardInteraction,TEXT("reader.editor.enter_interaction_tip2"));
 	USizeBox* InteractionEntry=WidgetTree->ConstructWidget<USizeBox>();InteractionEntry->SetHeightOverride(44.f);InteractionEntry->AddChild(CardInteraction);InspectCol->AddChild(InteractionEntry);
 	UScrollBox* InspectorScroll=WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(),TEXT("InspectorScroll"));InspectorScroll->SetAlwaysShowScrollbar(true);InspectorScroll->AddChild(Right);
 	InspectCol->AddChildToVerticalBox(InspectorScroll)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
@@ -748,23 +799,23 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	Right->AddChild(NicknameBox);
 	UButton* EditShapes = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("EditCardShapes"));
 	UTextBlock* EditShapesText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-	EditShapesText->SetText(FText::FromString(TEXT("顯示／收起身材參數"))); EditShapes->AddChild(EditShapesText);
+	static_cast<UOKCharacterController*>(this)->OKSay(EditShapesText,TEXT("reader.shape.toggle_panel")); EditShapes->AddChild(EditShapesText);
 	EditShapes->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnEditShapes); Right->AddChild(EditShapes);
 	OutputDirectoryInput = WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass(), TEXT("OutputDirectory"));
-	OutputDirectoryInput->SetHintText(FText::FromString(TEXT("另存資料夾")));
+	OutputDirectoryInput->SetHintText(FText::FromString(OKReaderT(TEXT("reader.editor.save_folder"))));
 	const FString Output = GetDefault<UKKCardWorkspace>()->OutputDirectory;
 	OutputDirectoryInput->SetText(FText::FromString(Output.IsEmpty() ? FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("EditedCards")) : Output));
 	Right->AddChild(OutputDirectoryInput);
 	CopyZipmodsCheck = WidgetTree->ConstructWidget<UCheckBox>(UCheckBox::StaticClass(), TEXT("CopyLocalZipmods"));
 	UTextBlock* CopyText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-	CopyText->SetText(FText::FromString(TEXT("一併複製同目錄所需模組檔"))); CopyZipmodsCheck->AddChild(CopyText);
+	static_cast<UOKCharacterController*>(this)->OKSay(CopyText,TEXT("reader.editor.copy_mods")); CopyZipmodsCheck->AddChild(CopyText);
 	CopyZipmodsCheck->SetIsChecked(GetDefault<UKKCardWorkspace>()->bCopyLocalZipmods); Right->AddChild(CopyZipmodsCheck);
 	Right->AddChild(Save);
 	UButton* ApngSave = WidgetTree->ConstructWidget<UButton>();
 	UTextBlock* ApngSaveText = WidgetTree->ConstructWidget<UTextBlock>();
-	ApngSaveText->SetText(FText::FromString(TEXT("另存新檔")));
+	static_cast<UOKCharacterController*>(this)->OKSay(ApngSaveText,TEXT("reader.editor.save_as"));
 	ApngSave->AddChild(ApngSaveText);
-	ApngSave->SetToolTipText(FText::FromString(TEXT("另存新檔：內嵌資源的 OK 卡存成 APNG（原卡圖 3 秒，加上 T-pose 三視圖各 1 秒），其他卡存成 KKS 卡。")));
+	static_cast<UOKCharacterController*>(this)->OKTip(ApngSave,TEXT("reader.editor.save_as_tip"));
 	ApngSave->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnSaveApng);
 	Right->AddChild(ApngSave);
 	Right->AddChild(OutfitNav);
@@ -788,7 +839,7 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	// Expressions, gaze and hand poses belong with the motion controls.
 	UHorizontalBox* MouthRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("MouthRow"));
 	UTextBlock* MouthLab = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-	MouthLab->SetText(FText::FromString(TEXT("嘴巴開合")));
+	static_cast<UOKCharacterController*>(this)->OKSay(MouthLab,TEXT("reader.speech.mouth_open"));
 	USlider* MouthSlider = WidgetTree->ConstructWidget<USlider>(USlider::StaticClass(), TEXT("MouthOpen"));
 	MouthOpenSlider = MouthSlider;
 	MouthSlider->SetMinValue(0.f);
@@ -809,23 +860,23 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	ExpressionCol->AddChild(MouthPatternCombo);
 	SpeechRootInput=WidgetTree->ConstructWidget<UEditableTextBox>();
 	SpeechRootInput->SetText(FText::FromString(DefaultVoiceRoot()));
-	SpeechRootInput->SetHintText(FText::FromString(TEXT("一般對話語音資料夾")));
+	SpeechRootInput->SetHintText(FText::FromString(OKReaderT(TEXT("reader.speech.voice_root"))));
 	ExpressionCol->AddChild(SpeechRootInput);
 	UTextBlock* VoiceLabel=WidgetTree->ConstructWidget<UTextBlock>();
-	VoiceLabel->SetText(FText::FromString(TEXT("女角聲音")));
+	static_cast<UOKCharacterController*>(this)->OKSay(VoiceLabel,TEXT("reader.speech.girl_voice"));
 	ExpressionCol->AddChild(VoiceLabel);
 	SpeechVoiceCombo=WidgetTree->ConstructWidget<UOKComboBoxString>(UOKComboBoxString::StaticClass(),TEXT("SpeechVoice"));
 	FillVoiceCombo(SpeechVoiceCombo,TEXT("reader.speech.card_personality"));
 	SpeechVoiceCombo->SetSelectedIndex(SelectedSpeechVoice<0?0:SelectedSpeechVoice+1);
-	SpeechVoiceCombo->SetToolTipText(FText::FromString(TEXT("遊戲女角聲線 c00–c39。卡片性格用這張卡自己的性格；男角沒有一般話題，請改選一條女角聲線。")));
+	static_cast<UOKCharacterController*>(this)->OKTip(SpeechVoiceCombo,TEXT("reader.speech.voice_tip"));
 	SpeechVoiceCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnSpeechVoiceSelected);
 	ExpressionCol->AddChild(SpeechVoiceCombo);
 	SpeechCombo=WidgetTree->ConstructWidget<UOKComboBoxString>();ExpressionCol->AddChild(SpeechCombo);
 	UHorizontalBox* SpeechButtons=WidgetTree->ConstructWidget<UHorizontalBox>();
-	const TCHAR* SpeechLabels[]={TEXT("載入語音"),TEXT("說話"),TEXT("停止語音")};
+	const TCHAR* SpeechLabels[]={TEXT("reader.speech.load_voice"),TEXT("reader.speech.speak"),TEXT("reader.speech.stop_voice")};
 	for(int32 I=0;I<3;++I){
 		UButton* Button=WidgetTree->ConstructWidget<UButton>();UTextBlock* Label=WidgetTree->ConstructWidget<UTextBlock>();
-		Label->SetText(FText::FromString(SpeechLabels[I]));Button->AddChild(Label);SpeechButtons->AddChild(Button);
+		static_cast<UOKCharacterController*>(this)->OKSay(Label,SpeechLabels[I]);Button->AddChild(Label);SpeechButtons->AddChild(Button);
 		if(I==0)Button->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnLoadSpeech);
 		else if(I==1)Button->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnSpeak);
 		else Button->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnStopSpeech);
@@ -836,13 +887,13 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	UHorizontalBox* BlinkRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	AutomaticBlinkCheck = WidgetTree->ConstructWidget<UCheckBox>(UCheckBox::StaticClass());
 	UTextBlock* BlinkLabel = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-	BlinkLabel->SetText(FText::FromString(TEXT("自動眨眼")));
+	static_cast<UOKCharacterController*>(this)->OKSay(BlinkLabel,TEXT("reader.face.auto_blink"));
 	AutomaticBlinkCheck->AddChild(BlinkLabel);
 	AutomaticBlinkCheck->OnCheckStateChanged.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnAutomaticBlink);
 	BlinkRow->AddChild(AutomaticBlinkCheck);
 	UButton* BlinkButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass());
 	UTextBlock* BlinkButtonLabel = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-	BlinkButtonLabel->SetText(FText::FromString(TEXT("眨眼一次")));
+	static_cast<UOKCharacterController*>(this)->OKSay(BlinkButtonLabel,TEXT("reader.face.blink_once"));
 	BlinkButton->AddChild(BlinkButtonLabel);
 	BlinkButton->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnForceBlink);
 	BlinkRow->AddChild(BlinkButton);
@@ -852,8 +903,8 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	{
 		UHorizontalBox* Row=WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 		UTextBlock* Label=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-		const TCHAR* Labels[]={TEXT("左眼視線"),TEXT("右眼視線"),TEXT("視線上下")};
-		Label->SetText(FText::FromString(Labels[Index]));Row->AddChild(Label);
+		const TCHAR* Labels[]={TEXT("reader.face.gaze_left"),TEXT("reader.face.gaze_right"),TEXT("reader.face.gaze_updown")};
+		static_cast<UOKCharacterController*>(this)->OKSay(Label,Labels[Index]);Row->AddChild(Label);
 		USlider* Slider=WidgetTree->ConstructWidget<USlider>(USlider::StaticClass());
 		Slider->SetMinValue(-1.f);Slider->SetMaxValue(1.f);Slider->SetValue(0.f);
 		Row->AddChildToHorizontalBox(Slider)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
@@ -864,13 +915,13 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	GazeSliders[2]->OnValueChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnGazeVertical);
 	{
 		UButton* EyeModeButton=WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(),TEXT("EyeMode"));
-		EyeModeLabel=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());EyeModeLabel->SetText(FText::FromString(TEXT("眼睛：面向前方")));
+		EyeModeLabel=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());EyeModeLabel->SetText(FText::FromString(OKReaderT(TEXT("reader.face.eyes_forward"))));
 		EyeModeButton->AddChild(EyeModeLabel);StyleMotionButton(EyeModeButton);ExpressionCol->AddChild(EyeModeButton);
 		EyeModeButton->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnEyeModeNext);
 	}
 	EyeLookCameraCheck=WidgetTree->ConstructWidget<UCheckBox>();
 	{
-		auto* Label=WidgetTree->ConstructWidget<UTextBlock>();Label->SetText(FText::FromString(TEXT("眼睛跟隨鏡頭")));
+		auto* Label=WidgetTree->ConstructWidget<UTextBlock>();static_cast<UOKCharacterController*>(this)->OKSay(Label,TEXT("reader.face.eyes_follow_camera"));
 		EyeLookCameraCheck->SetContent(Label);ExpressionCol->AddChild(EyeLookCameraCheck);
 		EyeLookCameraCheck->OnCheckStateChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnEyeLookCamera);
 	}
@@ -884,9 +935,9 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 		Slider->SetMinValue(0.f);Slider->SetMaxValue(.9f);Slider->SetStepSize(.05f);Slider->SetValue(Strength?Strength->GetFloat():0.f);
 		Row->AddChildToHorizontalBox(Slider)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));ExpressionCol->AddChild(Row);
 		Slider->OnValueChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnFaceFlatten);
-		FaceFlattenLabel->SetText(FText::FromString(FString::Printf(TEXT("臉部壓扁 %.2f"),Strength?Strength->GetFloat():0.f)));
+		static_cast<UOKCharacterController*>(this)->OnFaceFlattenLabel(Strength?Strength->GetFloat():0.f);
 		UCheckBox* LockCheck=WidgetTree->ConstructWidget<UCheckBox>();
-		auto* Label=WidgetTree->ConstructWidget<UTextBlock>();Label->SetText(FText::FromString(TEXT("固定壓扁方向（轉視角檢查）")));
+		auto* Label=WidgetTree->ConstructWidget<UTextBlock>();static_cast<UOKCharacterController*>(this)->OKSay(Label,TEXT("reader.face.squash_fixed"));
 		LockCheck->SetContent(Label);LockCheck->SetIsChecked(Lock&&Lock->GetInt()!=0);ExpressionCol->AddChild(LockCheck);
 		LockCheck->OnCheckStateChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnFaceFlattenLock);
 	}
@@ -894,7 +945,7 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	{
 		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 		UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-		Label->SetText(FText::FromString(Index == 0 ? TEXT("眼睛開合") : TEXT("眉毛開合")));
+		static_cast<UOKCharacterController*>(this)->OKSay(Label,Index == 0 ? TEXT("reader.face.eye_open") : TEXT("reader.face.brow_open"));
 		Row->AddChild(Label);
 		USlider* Slider = WidgetTree->ConstructWidget<USlider>(USlider::StaticClass());
 		Slider->SetMinValue(0.f); Slider->SetMaxValue(1.f);
@@ -956,7 +1007,7 @@ void UOKCharacterController::SetLoadBusy(bool bBusy)
 	if (OutfitCombo) OutfitCombo->SetIsEnabled(!bBusy);
 	if (Load3DLabel)
 	{
-		Load3DLabel->SetText(FText::FromString(bBusy ? TEXT("載入中…") : TEXT("載入3D")));
+		Load3DLabel->SetText(FText::FromString(OKReaderT(bBusy ? TEXT("reader.load.loading") : TEXT("reader.panel.load_3d"))));
 	}
 	if (Load3DButton)
 	{
@@ -2945,7 +2996,7 @@ void UOKCharacterController::OnAutomaticBlink(bool bEnabled)
 void UOKCharacterController::OnFaceFlatten(float Value)
 {
     if(IConsoleVariable* V=IConsoleManager::Get().FindConsoleVariable(TEXT("ok.FaceFlatten")))V->Set(Value,ECVF_SetByConsole);
-    if(FaceFlattenLabel)FaceFlattenLabel->SetText(FText::FromString(FString::Printf(TEXT("臉部壓扁 %.2f"),Value)));
+    OnFaceFlattenLabel(Value);
 }
 void UOKCharacterController::OnFaceFlattenLock(bool Locked)
 {
@@ -2957,13 +3008,13 @@ void UOKCharacterController::OnEyeLookCamera(bool Enabled)
     if(Enabled) {
         if(!PreviewActor->FollowEyeLookCamera(PreviewActor->Session.EyeLookPatternCount()>1?1:0)) {EyeLookCameraCheck->SetIsChecked(false);Enabled=false;}
     } else PreviewActor->StopEyeLookTracking();
-    EyeMode=Enabled?2:0;if(EyeModeLabel)EyeModeLabel->SetText(FText::FromString(Enabled?TEXT("眼睛：看 Camera"):TEXT("眼睛：面向前方")));
+    EyeMode=Enabled?2:0;if(EyeModeLabel)EyeModeLabel->SetText(FText::FromString(OKReaderT(Enabled?TEXT("reader.face.eyes_camera"):TEXT("reader.face.eyes_forward"))));
 }
 void UOKCharacterController::OnEyeModeNext() {SetEyeMode((EyeMode+1)%3);}
 void UOKCharacterController::SetEyeMode(int32 Mode)
 {
-    const TCHAR* Labels[]={TEXT("眼睛：面向前方"),TEXT("眼睛：看鼠標"),TEXT("眼睛：看 Camera")};
-    EyeMode=Mode;EyeModeActor=PreviewActor;if(EyeModeLabel)EyeModeLabel->SetText(FText::FromString(Labels[Mode]));
+    const TCHAR* Labels[]={TEXT("reader.face.eyes_forward"),TEXT("reader.face.eyes_mouse"),TEXT("reader.face.eyes_camera")};
+    EyeMode=Mode;EyeModeActor=PreviewActor;if(EyeModeLabel)EyeModeLabel->SetText(FText::FromString(OKReaderT(Labels[Mode])));
     if(EyeLookCameraCheck)EyeLookCameraCheck->SetIsChecked(Mode==2);
     if(!PreviewActor)return;
     if(Mode==2)PreviewActor->FollowEyeLookCamera(PreviewActor->Session.EyeLookPatternCount()>1?1:0);
@@ -3001,7 +3052,7 @@ void UOKCharacterController::UpdateGaze()
 {
     if(PreviewActor) PreviewActor->StopEyeLookTracking();
     if(EyeLookCameraCheck) EyeLookCameraCheck->SetIsChecked(false);
-    EyeMode=0;if(EyeModeLabel)EyeModeLabel->SetText(FText::FromString(TEXT("眼睛：面向前方")));
+    EyeMode=0;if(EyeModeLabel)EyeModeLabel->SetText(FText::FromString(OKReaderT(TEXT("reader.face.eyes_forward"))));
     if(PreviewActor && GazeSliders.Num()==3)
         PreviewActor->SetEyeGaze(GazeSliders[0]->GetValue(),GazeSliders[1]->GetValue(),GazeSliders[2]->GetValue());
 }
@@ -3188,13 +3239,13 @@ void UOKCharacterController::OnClothesState(int32 Kind)
 }
 void UOKCharacterController::RefreshClothesStateLabels()
 {
-	const TCHAR* Names[] = {TEXT("上衣"), TEXT("下裝"), TEXT("胸罩"), TEXT("內褲"), TEXT("手套"), TEXT("褲襪"), TEXT("襪子"), TEXT("內鞋"), TEXT("外鞋")};
-	const TCHAR* States[] = {TEXT("穿著"), TEXT("半脫"), TEXT("再半"), TEXT("全脫")};
+	const TCHAR* NameIds[] = {TEXT("reader.clothes.slot_top"), TEXT("reader.clothes.slot_bottom"), TEXT("reader.clothes.slot_bra"), TEXT("reader.clothes.slot_pants"), TEXT("reader.clothes.slot_gloves"), TEXT("reader.clothes.slot_panst"), TEXT("reader.clothes.slot_socks"), TEXT("reader.clothes.slot_inner_shoes"), TEXT("reader.clothes.slot_outer_shoes")};
+	const TCHAR* StateIds[] = {TEXT("reader.clothes.worn"), TEXT("reader.clothes.half"), TEXT("reader.clothes.half_again"), TEXT("reader.clothes.off")};
 	for (int32 Index = 0; Index < ClothesStateLabels.Num() && Index < 9; ++Index)
 	{
 		if (!ClothesStateLabels[Index]) continue;
 		const int32 State = FMath::Clamp<int32>(ClothesStates[Index], 0, 3);
-		ClothesStateLabels[Index]->SetText(FText::FromString(FString::Printf(TEXT("%s：%s"), Names[Index], States[State])));
+		ClothesStateLabels[Index]->SetText(FText::FromString(OKReaderMsg(TEXT("reader.clothes.slot_state"),OKReaderArgs(TEXT("slot"),OKReaderT(NameIds[Index]),TEXT("state"),OKReaderT(StateIds[State])))));
 	}
 }
 void UOKCharacterController::ShowPairStatus(const FString& Text,bool bOnScreen){
@@ -3843,7 +3894,15 @@ void UOKCharacterController::RestorePairAfterReload(){
  }
  if(PairStateCombo&&PairStateCombo->GetSelectedIndex()>0)OnPairStateSelected(PairStateCombo->GetSelectedOption(),ESelectInfo::Direct);
 }
+void UOKCharacterController::OnFaceFlattenLabel(float Value){
+	if(FaceFlattenLabel)FaceFlattenLabel->SetText(FText::FromString(OKReaderMsg(TEXT("reader.face.squash"),OKReaderArgs(TEXT("value"),FString::Printf(TEXT("%.2f"),Value)))));
+}
+void UOKCharacterController::ShowAnimationStatusId(const TCHAR* Id){
+	ShowAnimationStatus(OKReaderT(Id));
+	AnimationStatusId=Id;
+}
 void UOKCharacterController::ShowAnimationStatus(const FString& Text,bool bError){
+	AnimationStatusId.Reset();
  if(AnimationStatus){AnimationStatus->SetText(FText::FromString(Text));AnimationStatus->SetColorAndOpacity(FSlateColor(bError?FLinearColor(1.f,.35f,.25f):FLinearColor(1.f,.92f,.45f)));}
 }
 

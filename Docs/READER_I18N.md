@@ -161,6 +161,7 @@ if(OKReaderSetLanguage(*Value))
 | 外觀目錄與素材格 | `RefreshAppearanceLabels()` |
 | 語音下拉 | `RefreshVoiceLabels()` |
 | 動畫區各下拉的第 0 列、配對分組、服裝 | `RefreshAnimationLabels()` |
+| 舊 UMG 右欄的每一個字與提示 | `RefreshGalleryLabels()`（`OKSay()`／`OKTip()` 建的時候就記下 id） |
 | 光影預設、陰影風格第 0 列、各列標題 | `RefreshLightingLabels()` |
 | 顯示字級／編輯欄寬那兩列 | `RefreshDisplayLabels()` |
 | 物理後端下拉 | `FillPhysicsBackendCombo()`（整份重建） |
@@ -183,11 +184,11 @@ if(OKReaderSetLanguage(*Value))
 
 | | |
 |---|---|
-| 文字表 `reader.*` id（三語一致） | 705 |
-| 還寫死在程式裡的中文 | 1632 條 — 其中 `data` 2261 個字面量（動作名字典與 ABMX 名）與 `api` 55 條照規矩不搬 |
+| 文字表 `reader.*` id（三語一致） | 831 |
+| 還寫死在程式裡的中文 | 1504 條 — 其中 `data` 2261 個字面量（動作名字典與 ABMX 名）與 `api` 55 條照規矩不搬 |
 | 還要搬的 | `--screen` 約 120 條、`--unknown` 約 430 條。**`OKReaderScreen.cpp` 的大宗不是畫面字**：內建後備頁面樹（`pages.json` 讀不到才用，正常開機看不到，例如「材質貼圖」頁）、`ok.ReaderScreen` 的
 主控台報告與頁面定義檔的檢查訊息，都照規矩不搬。它真的會畫出來的字已經搬完（鏡頭列、進度條的秒、
-搜尋提示、HairDeck 頁、瞳孔覆蓋貼圖頁、服裝卡清單）。剩下的集中在 `OKGalleryWidget.cpp` 92|
-| 另外知道還沒做的 | `PluginTitle`、進度條的「秒」字尾、陰影 ramp 的名字（街區 `ui.toml` 的繁體資料表，與動作名字典同一類） |
+搜尋提示、HairDeck 頁、瞳孔覆蓋貼圖頁、服裝卡清單）。剩下的集中在 `OKVideoMotionPanel.cpp` 51（影片動作面板，下一批）、`OKGalleryWidget.cpp` 11（卡片資訊那一段的中英混排）|
+| 另外知道還沒做的 | `PluginTitle`、陰影 ramp 的名字（街區 `ui.toml` 的繁體資料表，與動作名字典同一類）、**內建後備頁面樹永遠是繁體**（`OKReaderScreen.cpp` 的 `BuildBuiltinPages`：只有在我們自己的 `pages.json` 壞掉、讀不出來時才會出現，所以不入表；真的走到它，左欄與子頁會是繁體，而那本身就代表定義檔出了問題） |
 
 走查紀錄在 `Docs/READER_WALKTHROUGH_FINDINGS_20261128.md`。

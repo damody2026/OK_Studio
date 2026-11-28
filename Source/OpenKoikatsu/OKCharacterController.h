@@ -91,6 +91,8 @@ class OPENKOIKATSU_API UOKDrawerButton : public UButton
 public:
 	FString Key;
 	FString Title;
+	// The text table's id for Title, so a language change can write the header again (RefreshGalleryLabels()).
+	FString TitleId;
 	UPROPERTY() TObjectPtr<class UTextBlock> Label;
 	UPROPERTY() TObjectPtr<class UWidget> Body;
 	bool bOpen = false;
@@ -131,6 +133,11 @@ public:
 	void LaunchAnimationPreparation();
 	void FinishAnimationPreparation(TSharedRef<FOKAnimationMenuJob> Job);
 	void ShowAnimationStatus(const FString& Text, bool bError = false);
+	// A fixed line from the table (not a report about what just happened): kept by id, so a language change
+	// writes it again instead of leaving the last language's words on screen.
+	void ShowAnimationStatusId(const TCHAR* Id);
+	void OnFaceFlattenLabel(float Value);
+	FString AnimationStatusId;
 	// "影片動作 名稱  t=1.23s / 10.37s  第 37 幀" while a video clip plays; empty otherwise.
 	FString VideoClipTimeLabel() const;
 	// Plays a user video motion (`video:|name`) from the video motion panel.
@@ -328,6 +335,13 @@ public:
  FString SelectedLightingPreset() const;
  void SetLightingPresetQuietly(const FString& Key);
  void RefreshLightingLabels();
+ // The legacy UMG panel's words: every one is built once in RebuildWidget, so each is remembered with its id
+ // and written again when the language changes (Docs/READER_I18N.md).
+ class UTextBlock* OKSay(class UTextBlock* Which,const TCHAR* Id);
+ void OKTip(class UWidget* Which,const TCHAR* Id);
+ void RefreshGalleryLabels();
+ TArray<TPair<FString, TWeakObjectPtr<class UWidget>>> GalleryTexts;
+ TArray<TPair<FString, TWeakObjectPtr<class UWidget>>> GalleryTips;
  void RefreshDisplayLabels();
  TArray<FString> LightingPresetKeys;
  // Each lighting row's label and the id it was written from, so a language change can write it again.

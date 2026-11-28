@@ -719,6 +719,8 @@ void UOKReaderScreen::RefreshChromeLabels()
 {
 	for(const TPair<FString,TWeakObjectPtr<UOKDreamControl>>& Each:OwnLabels)
 		if(UOKDreamControl* C=Each.Value.Get()){C->FixedText=OKReaderT(*Each.Key);C->SetText(C->FixedText);}
+	for(const TPair<FString,TWeakObjectPtr<UOKDreamControl>>& Each:OwnPlaceholders)
+		if(UOKDreamControl* C=Each.Value.Get())if(C->Input)C->Input->SetPlaceholder(FText::FromString(OKReaderT(*Each.Key)));
 	auto Say=[](UDreamWidget* W,const TCHAR* Id)
 	{
 		if(!W)return;
@@ -938,6 +940,7 @@ void UOKReaderScreen::Mirror(UWidget* Source,UDreamWidget* Into,bool bInRow)
 		if(Search&&Search->Input)
 		{
 			Search->Input->SetPlaceholder(FText::FromString(OKReaderT(TEXT("reader.anim.search_motions"))));
+			OwnPlaceholders.Add(TPair<FString,TWeakObjectPtr<UOKDreamControl>>(TEXT("reader.anim.search_motions"),Search));
 			// Not kept across a rebuild of its panel: measured 2026-11-18 (ui_type while playing motions, switching outfit,
 			// drawers, tabs and cards) and no panel holding it was mirrored again; SyncAll logs it if one ever is.
 			Search->Input->GetOnTextChangedEvent().AddWeakLambda(C,[C](const FString& Text){C->Filter=Text.TrimStartAndEnd();C->Sync();});
