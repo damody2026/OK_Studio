@@ -336,6 +336,22 @@ local function main()
   for _, rel in ipairs({ "OKStudio.cmd", "CardReaderDevelopment.cmd", "WriteMcpConfig.cmd", "PACKAGE.json", "OK_STUDIO_MOD_PACKAGE.md",
       stage_rel .. "/Windows/OpenKoikatsu/Binaries/Win64/OpenKoikatsu.exe", stage_rel .. "/Mods/.installed.toml",
       "Tools/ok-mod/examples", "Docs/OK_MOD_AUTHORING.md" }) do need(rel) end
+  -- Every card-reader UI set, by file (Docs/READER_UI_SETS.md). A set is a cooked .dui tree plus a page definition,
+  -- and neither shows up as a failure in the checkout: the editor reads them from the project, so a set can be whole
+  -- there and absent from the package. Checked the way F checks RESOURCES.json -- does the file exist -- rather than
+  -- by starting the reader, because a missing set does not crash it, it quietly falls back (2026-11-28: with no page
+  -- file every set answered `builtin, 49 pages`). Keep this list following `OKReaderUi::Sets()`; `legacy` has no
+  -- content of its own (it is the old UMG gallery) so it is not here.
+  for _, set in ipairs({ { content = "Reader", pages = "pages.json" }, { content = "ReaderSwiss", pages = "pages.swiss.json" } }) do
+    need(stage_rel .. "/Windows/OpenKoikatsu/Config/ReaderEditor/" .. set.pages, "reader UI set page definition missing")
+    -- The .dui tree is cooked into the pak, so the file to look at is the staging manifest that lists what went in.
+    local mf = path.join(out, stage_rel, "Windows/Manifest_UFSFiles_Win64.txt")
+    local want = "OpenKoikatsu/Content/UI/" .. set.content .. "/WBP_ReaderScreen.uasset"
+    if not path.is_file(mf) then problems[#problems + 1] = "missing: " .. stage_rel .. "/Windows/Manifest_UFSFiles_Win64.txt"
+    elseif not path.read_text(mf):find(want, 1, true) then
+      problems[#problems + 1] = "reader UI set not cooked into the pak: " .. want
+    end
+  end
   if not program then
     for _, rel in ipairs({ "Content/IndependentResources/base_v1/sources.okidx", "Content/IndependentResources/base_v1/anims",
         -- Without this an original card's open has no GUID / override answers and may not walk the mods tree.
