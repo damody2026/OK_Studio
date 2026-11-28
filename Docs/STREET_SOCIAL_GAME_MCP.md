@@ -71,6 +71,13 @@ E:\OpenKoikatsu\Tools\lua\lua.exe E:\OpenKoikatsu\Tools\tests\package_street_smo
 - 會自動略過這個套件做不到的事，並且說出來：program-only 套件沒有資源（開不了卡），
   舊 build 沒有多套 UI（`ok.ReaderUI` 不是它的指令），Studio 套件沒有街區（沒有 `StreetSocial.cmd`，
   `--studio` 刻意不收）。這幾種是「這個套件沒有這個能力」，不算失敗。
+- **街區那支：驗到哪裡為止（2026-11-28）**。驗過的是前半段——「這個套件有沒有街區」（Studio 套件沒有
+  `StreetSocial.cmd`，略過並說明）、三個散檔在不在（兩個方向都試過：缺 `topics.json` 會 FAIL，補回去就過），
+  以及「有 `StreetSocial.cmd` 卻沒有任何 `.stage` 帶 `StreetSocial.umap`」會立刻 FAIL 並列出看過的 stage。
+  **沒驗過的是起來之後那幾步**（走路、交談、存讀檔、截圖）：E 這個 checkout 裡**沒有街區可跑**——
+  四個 stage 都是 Studio stage（pak 裡只有 `Entry.umap` 與 `Template_Default.umap`），
+  也沒有任何街區套件；要有一個就得重新 cook 整座城（整合時才跑的完整流程），為了測一支測試不值得。
+  打出街區套件的人請拿它跑一次，並補上那一段的反面測試（搬走 `RuntimeV2/topics.json`，確認真的 FAIL）。
 - **每一支都要有反面測試**，否則不知道它測不測得出來。做法：把它依賴的某個散檔搬走，重跑，確認那一步
   真的 FAIL，再放回去。量過的例子：讀卡器要把 stage 與套件根目錄**兩份**頁面定義都搬走才會退回 builtin
   （只搬一份，啟動器用 `-ReaderPages=` 指到另一份，照樣是好的）；Studio 搬走 `effects.json` 之後

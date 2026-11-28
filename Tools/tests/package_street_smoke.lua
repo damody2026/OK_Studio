@@ -47,7 +47,27 @@ for _, f in ipairs(loose) do
   end)
 end
 
-local started = step("starts and answers", function()
+-- A street package always ships a stage whose pak has the street map in it. Without one the launcher would start,
+-- find no street and sit there until the timeout -- ten minutes to learn one fact. Read the staging manifest
+-- instead and say it at once. (A checkout is the common case: its stages are often Studio-only, cooked with
+-- Entry + Template_Default and nothing else.)
+local street_stage_name
+step("has a build with the street in it", function()
+  local build = path.join(pkg, "Saved/StreetSocial/Build")
+  local looked = {}
+  for _, name in ipairs(path.is_dir(build) and path.list(build) or {}) do
+    local mf = path.join(build, name, "Windows/Manifest_UFSFiles_Win64.txt")
+    if path.is_file(mf) then
+      looked[#looked + 1] = name
+      if path.read_text(mf):find("StreetSocial.umap", 1, true) then street_stage_name = name; break end
+    end
+  end
+  if street_stage_name then return true, street_stage_name end
+  return false, ("no .stage under Saved/StreetSocial/Build carries StreetSocial.umap (looked at %s) -- this build was cooked without the street"):format(
+    #looked > 0 and table.concat(looked, ", ") or "none"), ""
+end)
+
+local started = street_stage_name and step("starts and answers", function()
   local out, repro = call("game_launch", { timeout_s = 600 })
   if not out:find('"pid"', 1, true) then return false, out:gsub("%s+", " "):sub(1, 200), repro end
   return true, "pid " .. (out:match('"pid"%s*:%s*(%d+)') or "?")
