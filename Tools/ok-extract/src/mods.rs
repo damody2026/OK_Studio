@@ -213,15 +213,18 @@ mod migration_tests {
         let threaded=root.clone();let reused=std::thread::spawn(move||super::strip_all_guids(&threaded)).join().unwrap();
         assert_eq!(*original,*reused);
         if cfg!(windows){assert!(std::sync::Arc::ptr_eq(&original,&reused),"new background workers share immutable migration results");}
-        let size=crate::gamefs::metadata(&first).unwrap().len();package(&first,"new");
+        let size=crate::gamefs::metadata(&first).unwrap().len();
+        // Each change is read back immediately, and the watch needs a couple of milliseconds to report one
+        // (catalog_watch::Tree), so each one waits for delivery first.
+        crate::appearance::catalog_watch::settle(&root,||package(&first,"new"));
         assert_eq!(crate::gamefs::metadata(&first).unwrap().len(),size);
         let changed=super::strip_all_guids(&root);assert!(changed.contains("new")&&!changed.contains("old"));
         assert!(original.contains("old"),"existing callers retain immutable prior generation");
-        let second=root.join("second.zipmod");package(&second,"another");
+        let second=root.join("second.zipmod");crate::appearance::catalog_watch::settle(&root,||package(&second,"another"));
         assert!(super::strip_all_guids(&root).contains("another"));
-        package(&first,"replacement_longer");let updated=super::strip_all_guids(&root);
+        crate::appearance::catalog_watch::settle(&root,||package(&first,"replacement_longer"));let updated=super::strip_all_guids(&root);
         assert!(!updated.contains("old"));assert!(updated.contains("replacement_longer"));
-        std::fs::remove_file(&second).unwrap();assert!(!super::strip_all_guids(&root).contains("another"));
+        crate::appearance::catalog_watch::settle(&root,||{std::fs::remove_file(&second).unwrap();});assert!(!super::strip_all_guids(&root).contains("another"));
         let other=root.join("other");std::fs::create_dir(&other).unwrap();assert!(super::strip_all_guids(&other).is_empty());
         assert!(super::strip_all_guids(&root).contains("replacement_longer"));
         std::fs::remove_file(first).unwrap();std::fs::remove_dir(other).unwrap();std::fs::remove_dir(root).unwrap();

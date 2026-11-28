@@ -654,13 +654,28 @@ mod tests {
     fn watched_epoch_skips_walk_until_installed_sources_change() {
         let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let root = std::env::temp_dir().join(format!("ok-reference-watch-{id}"));
-        std::fs::create_dir_all(root.join("abdata/chara")).unwrap();
-        std::fs::create_dir_all(root.join("mods")).unwrap();
-        std::fs::write(root.join("abdata/chara/a.unity3d"), [1]).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        // The setup's own writes are a change under `root`, and `fs::write` returns before the kernel records it
+        // (`catalog_watch`, measured 2026-11-28): a watch armed straight afterwards can be invalidated by the tree
+        // this test has not touched since. So wait for the last write to be delivered, and if a straggler still
+        // lands, arm again -- only this setup can produce one, and the deadline keeps it a test of the watch and not
+        // a sleep. This was the ninth assertion of that family, found in a full parallel run.
+        // One `settle` per change: it waits for one delivery, so several changes in one call would leave the later
+        // ones in flight.
+        use crate::appearance::catalog_watch::settle;
+        settle(&root, || { std::fs::create_dir_all(root.join("abdata/chara")).unwrap(); });
+        settle(&root, || { std::fs::create_dir_all(root.join("mods")).unwrap(); });
+        settle(&root, || { std::fs::write(root.join("abdata/chara/a.unity3d"), [1]).unwrap(); });
         std::thread::spawn(move || {
-            let first = watch_current_thread(&root);
-            assert_eq!(begin_load(&root), first, "unchanged sources reuse the epoch");
-            assert!(watched_unchanged(&root).is_some());
+            let armed = std::time::Instant::now();
+            let first = loop {
+                let first = watch_current_thread(&root);
+                assert_eq!(begin_load(&root), first, "unchanged sources reuse the epoch");
+                if watched_unchanged(&root).is_some() { break first; }
+                assert!(armed.elapsed() < std::time::Duration::from_secs(5),
+                    "a watch armed on a tree nothing is writing to kept reporting changes");
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            };
             std::fs::write(root.join("mods/b.zipmod"), [2, 3]).unwrap();
             let start = std::time::Instant::now();
             let changed = loop {

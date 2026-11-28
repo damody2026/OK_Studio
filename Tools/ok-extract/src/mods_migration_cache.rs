@@ -44,6 +44,7 @@ pub(super) fn get(root:&Path,load:impl FnOnce(&Path)->(HashSet<String>,bool))->A
 mod tests {
     use super::*;
     use std::{cell::Cell,fs,time::{SystemTime,UNIX_EPOCH}};
+    use crate::appearance::catalog_watch::settle; // a change is delivered milliseconds late, not instantly
     fn fixture()->PathBuf{
         let root=std::env::temp_dir().join(format!("ok-migrations-shared-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
         fs::create_dir_all(&root).unwrap();root
@@ -73,7 +74,7 @@ mod tests {
     fn change_during_load_cannot_publish(){
         let root=fixture();fs::write(root.join("manifest"),"old").unwrap();let cache=Mutex::new(Cache::default());
         let before=cached(&cache,&root,|p|{
-            let value=read(p);fs::write(p.join("manifest"),"new").unwrap();value
+            let value=read(p);settle(p,||{fs::write(p.join("manifest"),"new").unwrap();});value
         });
         assert!(before.contains("old"));assert!(cache.lock().unwrap().entries.is_empty());
         let after=cached(&cache,&root,read);assert!(after.contains("new"));

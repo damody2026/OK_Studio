@@ -1104,7 +1104,10 @@ fn override_lookup_tracks_zip_changes_and_owned_indexes() {
     assert_eq!(override_source(&mods,"abdata/studio/base/00.unity3d"),None);
     assert!(crate::mods::override_bundle(&mods,"studio/base/00.unity3d").is_none());
     let first=mods.join("nested/first.ZIPMOD");
-    package(&first,"abdata/studio/base/00.unity3d",b"first bundle fixture payload");
+    // Each change below is expected to be visible to the very next lookup, and a directory change is delivered a
+    // couple of milliseconds after the call that made it returns (catalog_watch::Tree), so each one waits for
+    // delivery. Without this, the `!Arc::ptr_eq(&original,&ensure_mods(..))` below failed in 1 of 12 full-parallel rounds.
+    crate::appearance::catalog_watch::settle(&mods,||package(&first,"abdata/studio/base/00.unity3d",b"first bundle fixture payload"));
     assert_eq!(crate::mods::override_bundle(&mods,"STUDIO\\BASE\\00.UNITY3D").unwrap(),b"first bundle fixture payload");
     let mut reference:Vec<_>=crate::mods::all_zipmods(&mods).into_iter().filter_map(|p|file_stamp(&p).map(|(len,mt)|(p,len,mt))).collect();
     reference.sort_by_key(|row|zip_path_identity(&row.0));
@@ -1114,13 +1117,13 @@ fn override_lookup_tracks_zip_changes_and_owned_indexes() {
     assert_eq!(override_source(&mods,"abdata/missing.unity3d"),Some(None));
     let mut owned=override_index(&mods).unwrap();owned.clear();
     assert_eq!(override_source(&mods,"abdata/studio/base/00.unity3d"),Some(Some(first.clone())));
-    package(&first,"abdata/studio/base/00.unity3d",b"modified and longer");
+    crate::appearance::catalog_watch::settle(&mods,||package(&first,"abdata/studio/base/00.unity3d",b"modified and longer"));
     assert_eq!(crate::mods::override_bundle(&mods,"studio/base/00.unity3d").unwrap(),b"modified and longer");
     assert!(!Arc::ptr_eq(&original,&ensure_mods(&mods)));
-    fs::rename(&first,first.with_extension("retired")).unwrap();
+    crate::appearance::catalog_watch::settle(&mods,||{fs::rename(&first,first.with_extension("retired")).unwrap();});
     assert!(crate::mods::override_bundle(&mods,"studio/base/00.unity3d").is_none());
     let second=mods.join("replacement.zipmod");
-    package(&second,"abdata/studio/base/00.unity3d",b"replacement bundle fixture payload");
+    crate::appearance::catalog_watch::settle(&mods,||package(&second,"abdata/studio/base/00.unity3d",b"replacement bundle fixture payload"));
     assert_eq!(crate::mods::override_bundle(&mods,"studio/base/00.unity3d").unwrap(),b"replacement bundle fixture payload");
     assert_eq!(original.overrides.get("abdata/studio/base/00.unity3d"),Some(&first));
     assert_eq!(override_source(&root.join("absent"),"abdata/studio/base/00.unity3d"),None);

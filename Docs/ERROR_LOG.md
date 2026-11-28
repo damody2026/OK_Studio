@@ -8260,3 +8260,16 @@ Unreal 兩個目標都重編連結成功。
 - `Tools/resources_stamp.lua <安裝資料夾>`：替既有安裝寫／刷新 `RESOURCES.json`，數字一律問程式（`ok-extract --oklib resources-stamp <lib>`），不自己解析庫格式；寫完用 `--oklib resources-check` 確認閘真的找到它。`--check` 只報不寫。release-e 已經補上（version 3），包裡的 CLI 現在開得了那張配種出來的孩子卡（`OKSTRICT ok`）。
 - `Tools/package_studio_release.lua` 自檢加一條：對它要跑的那份資源跑 `resources-check`，**按記錄存不存在判斷，不是按開卡過不過**（原地開卡只會 Warn）；缺了就打包失敗，並直接給補檔的那行命令。新增 `--check-only`，可以只跑自檢不重打包、不壓縮。
 - `Tools/package_street_social.lua`：完整包寫完 `RESOURCES.json` 之後讀回來，格式與版本不對、或和程式的 `[min,max]` 對不上就讓打包失敗，不讓它無聲出貨。
+
+## 2026-11-28：watch 偶發紅在 F 這棵樹清掉；一次 `fs::write` 是兩筆通知，等到第一筆回來還不夠
+
+F 的完整驗證一直有兩條紅得不穩：`sqlcache::override_lookup_tracks_zip_changes_and_owned_indexes` 與 `unity::references::tests::watched_epoch_skips_walk_until_installed_sources_change`。每次都要人工判斷「這兩個是既有 flaky」—— 那正是會把真失敗放過去的狀態，所以清掉它。
+
+E 已經把機制查完並量過（投遞會遲到、從來不會丟；`catalog_watch::settle` 屏障＋八個斷言改成等投遞，E 的 `54a7f5b0d`）。這裡把那份 Rust 改動原樣撿過來（`catalog_watch.rs`、`mods.rs`、`mods_migration_cache.rs`、`sqlcache.rs`、`sqlcache/inventory.rs`；文件留在 E 的提交裡，避免整合時兩邊重複），再補兩件 E 沒遇到的：
+
+- **`unity::references` 那條**（第九條）：它的 setup 自己就是一筆變更，而 `fs::write` 回來得比核心記下那筆早，所以緊接著 arm 的 watch 會被自己的 setup 作廢（`watched_unchanged` 變 None）。改成每一筆 setup 各 `settle` 一次，再加一個「被作廢就重新 arm」的有界重試。
+- **`sqlcache::inventory::tests::aliases_keep_exact_original_signature_spelling`**（第十條，400 輪 filter 裡 6 次）：只加 `settle` 沒有用。`OK_WATCH_TRACE=1` 在紅的那一輪印出來的是**三筆**通知 —— `added inner`、`added a.zipmod`、**`modified a.zipmod`**。也就是**一次 `fs::write` 會報 added 再報 modified**，屏障等到第一筆就回來，剩下那筆正好落在呼叫端接著 arm 的 watch 上，等於屏障沒作用。改法：`settle` 等到投遞之後，再等這棵樹**靜下來 20 ms**（測到的最差投遞是 2.14 ms），5 秒上限照舊，所以失敗仍會指名「changes under ... never stopped arriving」，不是睡一下賭它好了。
+
+**教訓**：「等到變更被看到」不等於「變更都被看到了」。一個檔案操作可以是好幾筆通知，屏障要等的是**安靜**，不是第一筆。
+
+修前／修後（同樣輪數、兩種跑法）：filter 400 輪 6 → **0**；完整並行全跑 6 輪（571 passed）2 → **0**。
