@@ -1,3 +1,4 @@
+#include "OKReaderText.h"
 #include "OKMotionLabelZh.h"
 #include "OKGalleryWidget.h"
 #include "KKPreviewActor.h"
@@ -16,11 +17,11 @@
 static TAutoConsoleVariable<int32> CVarPairPrepareThreads(TEXT("ok.Pair.PrepareThreads"),4,TEXT("Threads that prepare the remaining states of a paired pose after its first state starts playing (each keeps its own decoded-bundle cache)."));
 
 
-static FString PairCategoryLabel(const FString& Key){
-    if(Key==TEXT("AnimationInfo_00"))return TEXT("愛撫");
-    if(Key==TEXT("AnimationInfo_01"))return TEXT("奉仕");
-    if(Key==TEXT("AnimationInfo_02"))return TEXT("插入");
-    if(Key==TEXT("AnimationInfo_03"))return TEXT("特殊");
+FString UOKCharacterController::PairCategoryLabel(const FString& Key){
+    if(Key==TEXT("AnimationInfo_00"))return OKReaderT(TEXT("reader.pair.cat_caress"));
+    if(Key==TEXT("AnimationInfo_01"))return OKReaderT(TEXT("reader.pair.cat_service"));
+    if(Key==TEXT("AnimationInfo_02"))return OKReaderT(TEXT("reader.pair.cat_insert"));
+    if(Key==TEXT("AnimationInfo_03"))return OKReaderT(TEXT("reader.pair.cat_special"));
     return Key; // Preserve new source categories instead of dropping unknown groups.
 }
 int32 UOKCharacterController::SelectedPairCatalogueIndex() const {
@@ -92,20 +93,24 @@ static void WarmPairCatalogue(const TArray<TSharedPtr<FJsonObject>>& Rows){
 void UOKCharacterController::PreparePairCatalogue(const TArray<TSharedPtr<FJsonObject>>& Rows,const TArray<FString>& Labels){
     WarmPairCatalogue(Rows);
     PairCatalogueJsonRows.Reset();PairCatalogueLabels.Reset();for(const FString& Label:Labels)PairCatalogueLabels.Add(OKMotionLabelDisplay(Label));PairCatalogueProcessed=0;ReadyPairs.SetNum(Rows.Num());
-    TArray<FString> Categories;
-    for(const auto& Row:Rows){FString Json;FJsonSerializer::Serialize(Row.ToSharedRef(),TJsonWriterFactory<>::Create(&Json));PairCatalogueJsonRows.Add(MoveTemp(Json));Categories.AddUnique(PairCategoryLabel(Row->GetStringField(TEXT("category"))));}
-    if(PairCategoryCombo){PairCategoryCombo->ClearOptions();PairCategoryCombo->AddOption(TEXT("全部"));for(const auto& Category:Categories)PairCategoryCombo->AddOption(Category);PairCategoryCombo->SetSelectedIndex(0);}
+    // The combo's rows, not its words, pick the group: row 0 is every pose, row N the key kept here.
+    PairCategoryKeys.Reset();PairCategoryKeys.Add(FString());
+    for(const auto& Row:Rows){FString Json;FJsonSerializer::Serialize(Row.ToSharedRef(),TJsonWriterFactory<>::Create(&Json));PairCatalogueJsonRows.Add(MoveTemp(Json));PairCategoryKeys.AddUnique(Row->GetStringField(TEXT("category")));}
+    if(PairCategoryCombo){PairCategoryCombo->ClearOptions();PairCategoryCombo->AddOption(OKReaderT(TEXT("reader.pair.all")));for(int32 I=1;I<PairCategoryKeys.Num();++I)PairCategoryCombo->AddOption(PairCategoryLabel(PairCategoryKeys[I]));PairCategoryCombo->SetSelectedIndex(0);}
 }
 void UOKCharacterController::OnPairCategorySelected(FString Item,ESelectInfo::Type){
     if(bSuppressPairControls||!PairCombo)return;
+    const int32 Row=PairCategoryCombo?FMath::Max(PairCategoryCombo->GetSelectedIndex(),0):0;
+    const FString Key=PairCategoryKeys.IsValidIndex(Row)?PairCategoryKeys[Row]:FString();
     CancelPairCatalogue();CancelPairPreparation();
     const int32 Previous=SelectedPairCatalogueIndex();
-    bSuppressPairControls=true;PairCombo->ClearOptions();PairCombo->AddOption(TEXT("選擇動作"));PairVisibleIndices.Reset();
-    for(int32 I=0;I<NativePairs.Num();++I)if(Item==TEXT("全部")||PairCategoryLabel(NativePairs[I]->GetStringField(TEXT("category")))==Item){PairVisibleIndices.Add(I);PairCombo->AddOption(PairCatalogueLabels[I]);}
+    bSuppressPairControls=true;PairCombo->ClearOptions();PairCombo->AddOption(OKReaderT(TEXT("reader.pair.choose_motion")));PairVisibleIndices.Reset();
+    for(int32 I=0;I<NativePairs.Num();++I)if(Key.IsEmpty()||NativePairs[I]->GetStringField(TEXT("category"))==Key){PairVisibleIndices.Add(I);PairCombo->AddOption(PairCatalogueLabels[I]);}
     const int32 PriorOption=PairVisibleIndices.Find(Previous);PairCombo->SetSelectedIndex(PriorOption==INDEX_NONE?0:PriorOption+1);
-    if(PriorOption==INDEX_NONE&&PairStateCombo){PairStateCombo->ClearOptions();PairStateCombo->AddOption(TEXT("選擇階段"));PairStateCombo->SetSelectedIndex(0);}
+    if(PriorOption==INDEX_NONE&&PairStateCombo){PairStateCombo->ClearOptions();PairStateCombo->AddOption(OKReaderT(TEXT("reader.pair.choose_stage")));PairStateCombo->SetSelectedIndex(0);}
     bSuppressPairControls=false;
-    if(PairPreparationStatus)PairPreparationStatus->SetText(FText::FromString(FString::Printf(TEXT("%s · %d 個動作；選取後載入"),*Item,PairVisibleIndices.Num())));
+    if(PairPreparationStatus){auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("category"),PairCategoryCombo?PairCategoryCombo->GetOptionAtIndex(Row):Item);Args->SetNumberField(TEXT("count"),PairVisibleIndices.Num());
+        PairPreparationStatus->SetText(FText::FromString(OKReaderMsg(TEXT("reader.pair.category_count"),Args)));}
     if(!PairedPlayback&&PartnerActor&&!PairVisibleIndices.IsEmpty()){bPairAutoStartPending=true;TryStartPreparedPair();}
 }
 void UOKCharacterController::ResumePairCatalogue(){
@@ -194,7 +199,8 @@ void UOKCharacterController::PreparePairSelection(int32 I){
                 G->bPairCataloguePreparing=false;G->bPairPreparing=false;
                 if(Prepared->FemaleKeys.IsEmpty()){G->ShowPairStatus(TEXT("此動作載入失敗或無雙方共用階段；請選其他動作"),true);if(G->PairPreparationStatus)G->PairPreparationStatus->SetText(FText::FromString(TEXT("載入失敗：")+Prepared->Label));return;}
                 G->ReadyPairs[I]=Prepared;++G->PairCatalogueProcessed;
-                if(G->PairPreparationStatus)G->PairPreparationStatus->SetText(FText::FromString(FString::Printf(TEXT("已載入：%s（其餘 %d 個階段背景準備中）"),*Prepared->Label,Prepared->FemaleKeys.Num()-1)));
+                if(G->PairPreparationStatus){auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("label"),Prepared->Label);Args->SetNumberField(TEXT("count"),Prepared->FemaleKeys.Num()-1);
+                    G->PairPreparationStatus->SetText(FText::FromString(OKReaderMsg(TEXT("reader.pair.prepared_rest"),Args)));}
                 if(G->SelectedPairCatalogueIndex()==I)G->OnPairSelected(G->PairCombo->GetSelectedOption(),ESelectInfo::Direct);
                 UE_LOG(LogTemp,Display,TEXT("OK pair first state ready index=%d states=%d first_seconds=%.2f"),I,Prepared->FemaleKeys.Num(),FirstSeconds);
             });
@@ -223,7 +229,7 @@ void UOKCharacterController::PreparePairSelection(int32 I){
                     // Drop the states that could not be prepared from the menu, keeping the current selection.
                     G->bSuppressPairControls=true;for(const FString& State:Failed)G->PairStateCombo->RemoveOption(State);G->bSuppressPairControls=false;
                 }
-                if(G->PairPreparationStatus&&G->SelectedPairCatalogueIndex()==I)G->PairPreparationStatus->SetText(FText::FromString(TEXT("已載入：")+Prepared->Label));
+                if(G->PairPreparationStatus&&G->SelectedPairCatalogueIndex()==I)G->PairPreparationStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.pair.prepared_prefix"))+Prepared->Label));
                 UE_LOG(LogTemp,Display,TEXT("OK pair demand prepared index=%d states=%d failed=%d all_seconds=%.2f threads=%d"),I,Prepared->FemaleKeys.Num(),Failed.Num(),AllSeconds,Threads);
             });
             return;
@@ -234,7 +240,7 @@ void UOKCharacterController::PreparePairSelection(int32 I){
             G->bPairCataloguePreparing=false;G->bPairPreparing=false;
             if(Prepared->FemaleKeys.IsEmpty()){G->ShowPairStatus(TEXT("此動作載入失敗或無雙方共用階段；請選其他動作"),true);if(G->PairPreparationStatus)G->PairPreparationStatus->SetText(FText::FromString(TEXT("載入失敗：")+Prepared->Label));return;}
             G->ReadyPairs[I]=Prepared;++G->PairCatalogueProcessed;
-            if(G->PairPreparationStatus)G->PairPreparationStatus->SetText(FText::FromString(TEXT("已載入：")+Prepared->Label));
+            if(G->PairPreparationStatus)G->PairPreparationStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.pair.prepared_prefix"))+Prepared->Label));
             if(G->SelectedPairCatalogueIndex()==I)G->OnPairSelected(G->PairCombo->GetSelectedOption(),ESelectInfo::Direct);
             UE_LOG(LogTemp,Display,TEXT("OK pair demand prepared index=%d states=%d"),I,Prepared->FemaleKeys.Num());
         });

@@ -312,6 +312,11 @@ public:
  /** 女角聲音 c00-c39: the combo's rows, written in the reader's language (the row in use is kept). */
  void FillVoiceCombo(class UComboBoxString* Combo,const TCHAR* FirstId);
  void RefreshVoiceLabels();
+ // The animation combos' row 0 (and the pair groups) are drawn words too: written again on a language change.
+ void RefreshAnimationLabels();
+ static FString PairCategoryLabel(const FString& Key);
+ UPROPERTY(Transient) class UTextBlock* OutfitPrevLabel = nullptr;
+ UPROPERTY(Transient) class UTextBlock* OutfitNextLabel = nullptr;
  // Which card and outfit AppearanceTargets were read for: a page entered again does not read the catalog again.
  FString AppearanceCatalogPath;
  int32 AppearanceCatalogOutfit=INDEX_NONE;
@@ -817,6 +822,8 @@ public:
     UPROPERTY() TObjectPtr<UComboBoxString> PairCategoryCombo;
     UPROPERTY() TObjectPtr<UComboBoxString> PairCombo;
     TArray<int32> PairVisibleIndices;
+    // The pair category combo's rows, in its own order: row 0 empty (every pose), row N a source category key.
+    TArray<FString> PairCategoryKeys;
     int32 SelectedPairCatalogueIndex() const;
     UFUNCTION() void OnPairCategorySelected(FString Item,ESelectInfo::Type Type);
     void PreparePairSelection(int32 Index);

@@ -581,7 +581,7 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	GameSourceCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnGameSourceSelected);
 	GameSourceCombo->SetVisibility(ESlateVisibility::Collapsed);
 	GameClipCombo = WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(), TEXT("GameClipCombo"));
-	GameClipCombo->AddOption(TEXT("選擇遊戲動作"));
+	GameClipCombo->AddOption(OKReaderT(TEXT("reader.anim.choose_game_motion")));
 	GameClipCombo->SetSelectedIndex(0);
 	GameClipCombo->SetToolTipText(FText::FromString(TEXT("搜尋並選擇動畫即可播放，會自動載入對應的動畫檔。")));
 	GameClipCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnGameClipSelected);
@@ -593,12 +593,12 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	VideoMotionPanel=NewObject<UOKVideoMotionPanel>(this);
 	VideoMotionPanel->Build(WidgetTree,AnimationCol,static_cast<UOKCharacterController*>(this));
 	StudioCategoryCombo = WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(), TEXT("StudioCategoryCombo"));
-	StudioCategoryCombo->AddOption(TEXT("工作室動作分類"));
+	StudioCategoryCombo->AddOption(OKReaderT(TEXT("reader.anim.studio_category")));
 	StudioCategoryCombo->SetSelectedIndex(0);
 	StudioCategoryCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnStudioCategorySelected);
 	AnimationCol->AddChild(StudioCategoryCombo);
 	StudioMotionCombo = WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(), TEXT("StudioMotionCombo"));
-	StudioMotionCombo->AddOption(TEXT("選擇工作室動作"));
+	StudioMotionCombo->AddOption(OKReaderT(TEXT("reader.anim.choose_studio_motion")));
 	StudioMotionCombo->SetSelectedIndex(0);
 	StudioMotionCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnStudioMotionSelected);
 	AnimationCol->AddChild(StudioMotionCombo);
@@ -618,20 +618,20 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
     PlaybackButton(TEXT("PausePlayback"),TEXT("暫停／繼續"))->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPausePlayback);
     PlaybackButton(TEXT("ReplayPlayback"),TEXT("從頭重播"))->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnReplayPlayback);
     UTextBlock* PartnerMaleText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());PartnerMaleText->SetText(FText::FromString(TEXT("配對男角（點名字）")));PartnerMaleText->SetColorAndOpacity(FSlateColor(FLinearColor::White));AnimationCol->AddChild(PartnerMaleText);
-    PartnerMaleCombo=WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(),TEXT("PartnerMale"));PartnerMaleCombo->AddOption(TEXT("選擇男角"));PartnerMaleCombo->SetSelectedIndex(0);PartnerMaleCombo->SetToolTipText(FText::FromString(TEXT("也可以從這裡選男角。下面的名字按鈕同樣有效。")));PartnerMaleCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPartnerMaleSelected);AnimationCol->AddChild(PartnerMaleCombo);
+    PartnerMaleCombo=WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(),TEXT("PartnerMale"));PartnerMaleCombo->AddOption(OKReaderT(TEXT("reader.pair.choose_male")));PartnerMaleCombo->SetSelectedIndex(0);PartnerMaleCombo->SetToolTipText(FText::FromString(TEXT("也可以從這裡選男角。下面的名字按鈕同樣有效。")));PartnerMaleCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPartnerMaleSelected);AnimationCol->AddChild(PartnerMaleCombo);
     PartnerMaleList=WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(),TEXT("PartnerMaleList"));AnimationCol->AddChild(PartnerMaleList);
     PlaybackButton(TEXT("LoadPartner"),*OKReaderT(TEXT("reader.pair.busy_load_partner")))->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnLoadPartner);
     PairStatus=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(),TEXT("PairStatus"));PairStatus->SetAutoWrapText(true);PairStatus->SetColorAndOpacity(FSlateColor(FLinearColor(1.f,.92f,.45f)));PairStatus->SetText(FText::FromString(TEXT("先點一位男角，再按載入配對角色。")));AnimationCol->AddChild(PairStatus);
     UTextBlock* PairPoseText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());PairPoseText->SetText(FText::FromString(TEXT("做愛姿勢")));PairPoseText->SetColorAndOpacity(FSlateColor(FLinearColor::White));AnimationCol->AddChild(PairPoseText);
     PairPreparationStatus=WidgetTree->ConstructWidget<UTextBlock>();PairPreparationStatus->SetAutoWrapText(true);AnimationCol->AddChild(PairPreparationStatus);
     PairCategoryCombo=WidgetTree->ConstructWidget<UOKComboBoxString>();PairCategoryCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPairCategorySelected);AnimationCol->AddChild(PairCategoryCombo);
-    PairCombo=WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(),TEXT("NativePair"));PairCombo->AddOption(TEXT("選擇姿勢"));PairCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPairSelected);AnimationCol->AddChild(PairCombo);
+    PairCombo=WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(),TEXT("NativePair"));PairCombo->AddOption(OKReaderT(TEXT("reader.pair.choose_pose")));PairCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPairSelected);AnimationCol->AddChild(PairCombo);
     UHorizontalBox* PairPoseNav=WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(),TEXT("PairPoseNav"));
     UButton* PairPrev=PlaybackButton(TEXT("PairPosePrev"),TEXT("上一個姿勢"));PairPrev->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPairPosePrev);
     UButton* PairNext=PlaybackButton(TEXT("PairPoseNext"),TEXT("下一個姿勢"));PairNext->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPairPoseNext);
     AnimationCol->RemoveChild(PairPrev);AnimationCol->RemoveChild(PairNext);PairPoseNav->AddChild(PairPrev);PairPoseNav->AddChild(PairNext);AnimationCol->AddChild(PairPoseNav);
     UTextBlock* PairPhaseText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());PairPhaseText->SetText(FText::FromString(TEXT("動作階段")));AnimationCol->AddChild(PairPhaseText);
-    PairStateCombo=WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(),TEXT("NativePairState"));PairStateCombo->AddOption(TEXT("選擇階段"));PairStateCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPairStateSelected);AnimationCol->AddChild(PairStateCombo);
+    PairStateCombo=WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(),TEXT("NativePairState"));PairStateCombo->AddOption(OKReaderT(TEXT("reader.pair.choose_stage")));PairStateCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPairStateSelected);AnimationCol->AddChild(PairStateCombo);
     UTextBlock* PairSpeedText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());PairSpeedText->SetText(FText::FromString(TEXT("雙人時鐘速度（0–4 倍）")));AnimationCol->AddChild(PairSpeedText);
     PairSpeedSlider=WidgetTree->ConstructWidget<USlider>(USlider::StaticClass(),TEXT("PairSpeed"));PairSpeedSlider->SetValue(.25f);PairSpeedSlider->OnValueChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPairSpeed);AnimationCol->AddChild(PairSpeedSlider);
     {UTextBlock* PhysicsText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());PhysicsText->SetText(FText::FromString(TEXT("物理系統（即時切換）")));AnimationCol->AddChild(PhysicsText);
@@ -716,14 +716,15 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	UButton* OutfitNext = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("OutfitNext"));
 	UTextBlock* OutfitPrevText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("OutfitPrevT"));
 	UTextBlock* OutfitNextText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("OutfitNextT"));
-	OutfitPrevText->SetText(FText::FromString(TEXT("< 服裝")));
-	OutfitNextText->SetText(FText::FromString(TEXT("服裝 >")));
+	OutfitPrevText->SetText(FText::FromString(OKReaderT(TEXT("reader.load.outfit_prev"))));
+	OutfitNextText->SetText(FText::FromString(OKReaderT(TEXT("reader.load.outfit_next"))));
 	OutfitPrev->AddChild(OutfitPrevText);
 	OutfitNext->AddChild(OutfitNextText);
+	OutfitPrevLabel = OutfitPrevText; OutfitNextLabel = OutfitNextText;
 	OutfitPrev->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnOutfitPrev);
 	OutfitNext->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnOutfitNext);
 	OutfitLabel = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("OutfitLabel"));
-	OutfitLabel->SetText(FText::FromString(TEXT("服裝 0")));
+	OutfitLabel->SetText(FText::FromString(OKReaderT(TEXT("reader.load.outfit_none"))));
 	OutfitNav->AddChild(OutfitPrev);
 	OutfitNav->AddChild(OutfitLabel);
 	OutfitNav->AddChild(OutfitNext);
@@ -2663,6 +2664,48 @@ void UOKCharacterController::CheckAbsentMods(const FString& Card,int32 Generatio
 	});
 }
 
+// The combos above are built once and then only rebuilt when the card or the catalogue changes, so a
+// language change has to write their row 0 again. The rows themselves do not move: only the word on row 0.
+static void OKRelabelFirstOption(UComboBoxString* Combo,const FString& Word)
+{
+	if(!Combo||Combo->GetOptionCount()==0||Combo->GetOptionAtIndex(0)==Word)return;
+	TArray<FString> Options;Options.Reserve(Combo->GetOptionCount());
+	for(int32 I=0;I<Combo->GetOptionCount();++I)Options.Add(Combo->GetOptionAtIndex(I));
+	Options[0]=Word;
+	const int32 Selected=FMath::Max(Combo->GetSelectedIndex(),0);
+	Combo->ClearOptions();
+	for(const FString& Option:Options)Combo->AddOption(Option);
+	Combo->SetSelectedIndex(Selected);
+}
+void UOKCharacterController::RefreshAnimationLabels()
+{
+	TGuardValue<bool> Clip(bSuppressClipCombo,true);
+	TGuardValue<bool> Pair(bSuppressPairControls,true);
+	TGuardValue<bool> Male(bSuppressPartnerMale,true);
+	OKRelabelFirstOption(GameClipCombo,OKReaderT(TEXT("reader.anim.choose_game_motion")));
+	OKRelabelFirstOption(StudioCategoryCombo,OKReaderT(TEXT("reader.anim.studio_category")));
+	OKRelabelFirstOption(StudioMotionCombo,OKReaderT(TEXT("reader.anim.choose_studio_motion")));
+	OKRelabelFirstOption(PartnerMaleCombo,OKReaderT(TEXT("reader.pair.choose_male")));
+	OKRelabelFirstOption(PairCombo,OKReaderT(TEXT("reader.pair.choose_pose")));
+	OKRelabelFirstOption(PairStateCombo,OKReaderT(TEXT("reader.pair.choose_stage")));
+	OKRelabelFirstOption(PairCategoryCombo,OKReaderT(TEXT("reader.pair.all")));
+	if(PairCategoryCombo)
+	{
+		TGuardValue<bool> Quiet(bSuppressPairControls,true);
+		for(int32 I=1;I<PairCategoryKeys.Num()&&I<PairCategoryCombo->GetOptionCount();++I)
+		{
+			const FString Word=PairCategoryLabel(PairCategoryKeys[I]);
+			if(PairCategoryCombo->GetOptionAtIndex(I)==Word)continue;
+			TArray<FString> Options;for(int32 J=0;J<PairCategoryCombo->GetOptionCount();++J)Options.Add(PairCategoryCombo->GetOptionAtIndex(J));
+			Options[I]=Word;const int32 Row=FMath::Max(PairCategoryCombo->GetSelectedIndex(),0);
+			PairCategoryCombo->ClearOptions();for(const FString& Option:Options)PairCategoryCombo->AddOption(Option);
+			PairCategoryCombo->SetSelectedIndex(Row);
+		}
+	}
+	if(OutfitPrevLabel)OutfitPrevLabel->SetText(FText::FromString(OKReaderT(TEXT("reader.load.outfit_prev"))));
+	if(OutfitNextLabel)OutfitNextLabel->SetText(FText::FromString(OKReaderT(TEXT("reader.load.outfit_next"))));
+	RefreshOutfitList();
+}
 void UOKCharacterController::RefreshOutfitList()
 {
  TRACE_CPUPROFILER_EVENT_SCOPE(KK_GalleryOutfits);
@@ -2677,7 +2720,8 @@ void UOKCharacterController::RefreshOutfitList()
 	{
 		// A mod may name the outfit (outfit-names); the number stays, so every option is still unique.
 		const FString Name = Entries.IsValidIndex(SelectedIndex) ? OKReaderMods::OutfitName(Entries[SelectedIndex].Path, i) : FString();
-		OutfitCombo->AddOption(Name.IsEmpty() ? FString::Printf(TEXT("服裝 %d"), i + 1) : FString::Printf(TEXT("服裝 %d：%s"), i + 1, *Name));
+		auto Args = MakeShared<FJsonObject>(); Args->SetNumberField(TEXT("n"), i + 1); Args->SetStringField(TEXT("name"), Name);
+		OutfitCombo->AddOption(OKReaderMsg(Name.IsEmpty() ? TEXT("reader.load.outfit_n") : TEXT("reader.load.outfit_named"), Args));
 	}
 	const int32 Index = FMath::Clamp(OutfitIndex, 0, N - 1);
 	OutfitIndex = Index;
@@ -3063,7 +3107,7 @@ void UOKCharacterController::OnStopPair(){
     }
     if(GameAnimationParameters)GameAnimationParameters->SetVisibility(ESlateVisibility::Visible);
     FemalePairStates.Empty();MalePairStates.Empty();
-    if(PairStateCombo){bSuppressPairControls=true;PairStateCombo->ClearOptions();PairStateCombo->AddOption(TEXT("選擇階段"));PairStateCombo->SetSelectedIndex(0);bSuppressPairControls=false;}
+    if(PairStateCombo){bSuppressPairControls=true;PairStateCombo->ClearOptions();PairStateCombo->AddOption(OKReaderT(TEXT("reader.pair.choose_stage")));PairStateCombo->SetSelectedIndex(0);bSuppressPairControls=false;}
 }
 void UOKCharacterController::OnPairSpeed(float Value){
     if(!PairedPlayback)return;
@@ -3089,7 +3133,7 @@ void UOKCharacterController::OnReplayPlayback(){
 void UOKCharacterController::RefreshPairs(){
  TRACE_CPUPROFILER_EVENT_SCOPE(KK_GalleryPairs);
     CancelPairCatalogue();ReadyPairs.Reset();CancelPairPreparation();
-    NativePairs.Empty();if(!PairCombo||!PreviewActor)return;bSuppressPairControls=true;PairCombo->ClearOptions();PairCombo->AddOption(TEXT("選擇姿勢"));
+    NativePairs.Empty();if(!PairCombo||!PreviewActor)return;bSuppressPairControls=true;PairCombo->ClearOptions();PairCombo->AddOption(OKReaderT(TEXT("reader.pair.choose_pose")));
     TArray<TSharedPtr<FJsonValue>> Rows;
     const bool Prepared=PendingLoadPairGeneration==LoadGeneration;
     const FString Json=Prepared?MoveTemp(PendingLoadPairJson):PreviewActor->Session.NativeAnimationPairs();
@@ -3098,12 +3142,13 @@ void UOKCharacterController::RefreshPairs(){
     TMap<FString,int32> Counts;TArray<FString> Labels;Labels.Reserve(NativePairs.Num());
     for(const TSharedPtr<FJsonObject>& P:NativePairs){
         const FString Category=P->GetStringField(TEXT("category"));
-        const FString Mode=Category==TEXT("AnimationInfo_01")?TEXT("奉仕"):Category==TEXT("AnimationInfo_02")?TEXT("插入"):Category;
+        const FString Mode=Category==TEXT("AnimationInfo_01")?OKReaderT(TEXT("reader.pair.cat_service")):Category==TEXT("AnimationInfo_02")?OKReaderT(TEXT("reader.pair.cat_insert")):Category;
         const FString Name=P->GetStringField(TEXT("name"));
-        const FString Label=Name.IsEmpty()?FString::Printf(TEXT("%s · 編號 %d"),*Mode,int32(P->GetNumberField(TEXT("id")))):FString::Printf(TEXT("%s · %s"),*Mode,*Name);
+        auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("mode"),Mode);Args->SetNumberField(TEXT("id"),P->GetNumberField(TEXT("id")));Args->SetStringField(TEXT("name"),Name);
+        const FString Label=OKReaderMsg(Name.IsEmpty()?TEXT("reader.pair.pose_numbered"):TEXT("reader.pair.pose_named"),Args);
         Counts.FindOrAdd(Label)++;Labels.Add(Label);
     }
-    for(int32 I=0;I<Labels.Num();++I)if(Counts.FindRef(Labels[I])>1)Labels[I]+=FString::Printf(TEXT("（%d）"),int32(NativePairs[I]->GetNumberField(TEXT("id"))));
+    for(int32 I=0;I<Labels.Num();++I)if(Counts.FindRef(Labels[I])>1){auto Args=MakeShared<FJsonObject>();Args->SetNumberField(TEXT("id"),NativePairs[I]->GetNumberField(TEXT("id")));Labels[I]+=OKReaderMsg(TEXT("reader.pair.pose_duplicate"),Args);}
     if(PreviewActor->Session.IsPortable()){
         PreparePairCatalogue(NativePairs,Labels);bSuppressPairControls=false;OnPairCategorySelected(TEXT("全部"),ESelectInfo::Direct);return;
     }
@@ -3203,7 +3248,7 @@ void UOKCharacterController::RefreshPartnerMales(){
     if(!PartnerMaleCombo)return;
     FString Keep;if(PartnerMalePaths.IsValidIndex(SelectedPartnerMale))Keep=PartnerMalePaths[SelectedPartnerMale];
     PartnerMalePaths.Reset();PartnerMaleLabels.Reset();
-    bSuppressPartnerMale=true;PartnerMaleCombo->ClearOptions();PartnerMaleCombo->AddOption(TEXT("選擇男角"));
+    bSuppressPartnerMale=true;PartnerMaleCombo->ClearOptions();PartnerMaleCombo->AddOption(OKReaderT(TEXT("reader.pair.choose_male")));
     if(!CurrentCardDirectory.IsEmpty()){
         TArray<FString> Files;IFileManager::Get().FindFilesRecursive(Files,*CurrentCardDirectory,TEXT("*.png"),true,false);Files.Sort();
         for(const auto& Path:Files){FKKCharacterFile Card;FString Error;if(OKIsHiddenCardPath(Path,CurrentCardDirectory)||UKKCardWorkspace::PortableSourcePath(Path).IsEmpty()||!UKKCardReader::LoadFromFile(Path,Card,Error)||Card.Sex!=0)continue;
@@ -3342,7 +3387,7 @@ void UOKCharacterController::OnPairSelected(FString Item,ESelectInfo::Type Type)
     if(bPairAutoStartPending){bPairAutoStartPending=false;bPairPreparing=false;}
     ++AnimationPrepareGeneration;PendingAnimationKind=-1;
     if(bSuppressPairControls||!PreviewActor||!PairCombo)return;
-    const int32 Index=SelectedPairCatalogueIndex();if(!NativePairs.IsValidIndex(Index)){if(Item!=TEXT("選擇姿勢"))ShowPairStatus(OKReaderT(TEXT("reader.pair.pose_no_data")),true);return;}
+    const int32 Index=SelectedPairCatalogueIndex();if(!NativePairs.IsValidIndex(Index)){if(PairCombo->GetSelectedIndex()>0)ShowPairStatus(OKReaderT(TEXT("reader.pair.pose_no_data")),true);return;}
     if(!PartnerActor){ShowPairStatus(OKReaderT(TEXT("reader.pair.press_male_to_change_pose")),true);bSuppressPairControls=true;PairCombo->SetSelectedIndex(0);bSuppressPairControls=false;return;}
     CancelPairCatalogue();CancelPairPreparation();
     PairRequestAt=FPlatformTime::Seconds();
@@ -3375,7 +3420,7 @@ void UOKCharacterController::OnPairSelected(FString Item,ESelectInfo::Type Type)
     auto Collect=[](FOkSession& Session,const FString& Source,TMap<FString,FString>& Out){TSet<FString> Duplicates;for(const auto& Label:Session.ClipNamesForSource(Source)){const FString Prefix=TEXT(" / [Controller layer 0] Base Layer.");int32 At=Label.Find(Prefix);if(At==INDEX_NONE)continue;FString State=Label.Mid(At+Prefix.Len());if(State.Contains(TEXT(".")))continue;if(Out.Contains(State))Duplicates.Add(State);else Out.Add(State,Source+TEXT("|")+Label);}for(const auto& State:Duplicates)Out.Remove(State);};
     if((ReadyPairs.IsValidIndex(Index)&&ReadyPairs[Index].IsValid())){FemalePairStates=ReadyPairs[Index]->FemaleStates;MalePairStates=ReadyPairs[Index]->MaleStates;}
     else{Collect(Female->Session,P->GetStringField(TEXT("female_source")),FemalePairStates);Collect(Male->Session,P->GetStringField(TEXT("male_source")),MalePairStates);}
-    bSuppressPairControls=true;PairStateCombo->ClearOptions();PairStateCombo->AddOption(TEXT("選擇階段"));TArray<FString> States;FemalePairStates.GetKeys(States);States.Sort();for(const auto& State:States)if(MalePairStates.Contains(State))PairStateCombo->AddOption(State);PairStateCombo->SetSelectedIndex(0);bSuppressPairControls=false;
+    bSuppressPairControls=true;PairStateCombo->ClearOptions();PairStateCombo->AddOption(OKReaderT(TEXT("reader.pair.choose_stage")));TArray<FString> States;FemalePairStates.GetKeys(States);States.Sort();for(const auto& State:States)if(MalePairStates.Contains(State))PairStateCombo->AddOption(State);PairStateCombo->SetSelectedIndex(0);bSuppressPairControls=false;
     if(PairStateCombo->GetOptionCount()<2){ShowPairStatus(OKReaderT(TEXT("reader.pair.no_shared_stage")),true);return;}
     FString State=PairStateCombo->FindOptionIndex(TEXT("WLoop"))>0?TEXT("WLoop"):PairStateCombo->FindOptionIndex(TEXT("Idle"))>0?TEXT("Idle"):PairStateCombo->GetOptionAtIndex(1);
     // In the H scene the wanted state is waited for (OnPairStateSelected moves it to the front): started on the first one ready
@@ -3624,7 +3669,7 @@ void UOKCharacterController::PopulateGameClips(const TArray<FString>& Clips,cons
  TGuardValue<bool> Suppress(bSuppressClipCombo, true);
  AddAnimationSourceClips(SelectedGameSource, Clips);
  GameClipCombo->ClearOptions();
- GameClipCombo->AddOption(TEXT("選擇遊戲動作"));
+ GameClipCombo->AddOption(OKReaderT(TEXT("reader.anim.choose_game_motion")));
  TArray<FString> RawOptions;
  GameRawClipKeys.GetKeys(RawOptions);
  RawOptions.Sort();
@@ -3923,8 +3968,8 @@ void UOKCharacterController::RefreshStudioCatalog()
  TRACE_CPUPROFILER_EVENT_SCOPE(KK_GalleryStudioCatalog);
 	if (!StudioCategoryCombo || !StudioMotionCombo) return;
 	StudioCategoryRows.Reset(); StudioMotionRows.Reset();GameMotionRows.Reset();GameMotionOptions.Reset();
-	StudioCategoryCombo->ClearOptions(); StudioCategoryCombo->AddOption(TEXT("工作室動作分類"));
-	StudioMotionCombo->ClearOptions(); StudioMotionCombo->AddOption(TEXT("選擇工作室動作"));
+	StudioCategoryCombo->ClearOptions(); StudioCategoryCombo->AddOption(OKReaderT(TEXT("reader.anim.studio_category")));
+	StudioMotionCombo->ClearOptions(); StudioMotionCombo->AddOption(OKReaderT(TEXT("reader.anim.choose_studio_motion")));
 	const FKKExportCatalogTable* Table = AnimationCatalog ? AnimationCatalog->FindTable(TEXT("studio_catalog")) : nullptr;
 	if (Table)
 	{
@@ -3954,10 +3999,10 @@ void UOKCharacterController::OnStudioCategorySelected(FString SelectedItem, ESel
 	++AnimationPrepareGeneration;PendingAnimationKind=-1;
 	bSuppressClipCombo = true;
 	StudioMotionRows.Reset(); StudioMotionCombo->ClearOptions();
-	StudioMotionCombo->AddOption(TEXT("選擇工作室動作"));
+	StudioMotionCombo->AddOption(OKReaderT(TEXT("reader.anim.choose_studio_motion")));
 	if (const TArray<FName>* Rows = StudioCategoryRows.Find(SelectedItem))
 	{
-		TSet<FString> Used;Used.Add(TEXT("選擇工作室動作"));
+		TSet<FString> Used;Used.Add(StudioMotionCombo->GetOptionAtIndex(0));
 		StudioMotionRows = *Rows;
 		for (FName Row : *Rows)
 		{
