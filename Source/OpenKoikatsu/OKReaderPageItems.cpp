@@ -283,7 +283,7 @@ void UOKPageItemChoice::Selected(FString Option,ESelectInfo::Type SelectionType)
 		if(OKReaderSetLanguage(*Value))
 		{
 			OKReaderPageItems::Relabel();G->RebuildPropertyControls();
-			G->RefreshCardSourceLabels();G->RefreshAppearanceLabels();
+			G->RefreshCardSourceLabels();G->RefreshAppearanceLabels();G->RefreshVoiceLabels();
 			// The screen's own words (rail, titles, the pages it draws) wait for the next frame: showing the page
 			// again destroys this very dropdown, and it is still inside its own callback here.
 			AsyncTask(ENamedThreads::GameThread,[](){if(UOKReaderScreen* S=UOKReaderScreen::Shown())S->LanguageChanged();});

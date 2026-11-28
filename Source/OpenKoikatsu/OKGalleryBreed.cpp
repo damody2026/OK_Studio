@@ -1,6 +1,7 @@
 // Breeding (配種): a child card from two parent cards (ok-extract breed.rs), opened at once and then pictured as she
 // looks. Docs/OK_BREEDING.md.
 #include "OKGalleryWidget.h"
+#include "OKReaderText.h"
 #include "OKBusyProgress.h"
 #include "KKPreviewActor.h"
 #include "KKCardWorkspace.h"
@@ -23,7 +24,7 @@ static const TCHAR* BreedFaceBox=TEXT("0,143,768,911");
 
 FString UOKCharacterController::BreedParentName(const FString& Path) const
 {
-	if(Path.IsEmpty())return TEXT("（未選）");
+	if(Path.IsEmpty())return OKReaderT(TEXT("reader.breed.unset"));
 	const FKKCardListEntry* E=Entries.FindByPredicate([&](const FKKCardListEntry& X){return FPaths::IsSamePath(X.Path,Path);});
 	const FString Name=E?(E->LastName+TEXT(" ")+E->FirstName).TrimStartAndEnd():FString();
 	return Name.IsEmpty()?FPaths::GetBaseFilename(Path):Name;
@@ -32,9 +33,10 @@ FString UOKCharacterController::BreedParentName(const FString& Path) const
 bool UOKCharacterController::SetBreedParent(bool bFather,const FString& PathIn)
 {
 	const FString Path=!PathIn.IsEmpty()?PathIn:(Entries.IsValidIndex(SelectedIndex)?Entries[SelectedIndex].Path:FString());
-	if(Path.IsEmpty()||!IFileManager::Get().FileExists(*Path)){BreedStatus=TEXT("請先在卡片牆點一張卡，再按「設為母親」或「設為父親」。");return false;}
+	if(Path.IsEmpty()||!IFileManager::Get().FileExists(*Path)){BreedStatus=OKReaderT(TEXT("reader.breed.pick_a_card"));return false;}
 	(bFather?BreedFather:BreedMother)=Path;
-	BreedStatus=FString::Printf(TEXT("%s設為 %s。"),bFather?TEXT("父親"):TEXT("母親"),*BreedParentName(Path));
+	{auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("name"),BreedParentName(Path));
+	BreedStatus=OKReaderMsg(bFather?TEXT("reader.breed.parent_set_father"):TEXT("reader.breed.parent_set_mother"),Args);}
 	return true;
 }
 
@@ -42,10 +44,10 @@ void UOKCharacterController::BreedChild(uint64 SeedIn,TFunction<void(bool,const 
 {
 	if(!Done)Done=[](bool,const FString&){};
 	auto Fail=[this,&Done](const FString& Why){BreedStatus=Why;Done(false,Why);};
-	if(BreedMother.IsEmpty()||BreedFather.IsEmpty()){Fail(TEXT("要先設好母親與父親。"));return;}
-	if(FPaths::IsSamePath(BreedMother,BreedFather)){Fail(TEXT("母親和父親是同一張卡，請選兩張不同的卡。"));return;}
-	if(bBreeding){Fail(TEXT("上一次配種還在進行。"));return;}
-	if(bLoadInFlight){Fail(TEXT("卡片載入中，請稍候再配種。"));return;}
+	if(BreedMother.IsEmpty()||BreedFather.IsEmpty()){Fail(OKReaderT(TEXT("reader.breed.need_both")));return;}
+	if(FPaths::IsSamePath(BreedMother,BreedFather)){Fail(OKReaderT(TEXT("reader.breed.same_card")));return;}
+	if(bBreeding){Fail(OKReaderT(TEXT("reader.breed.already_running")));return;}
+	if(bLoadInFlight){Fail(OKReaderT(TEXT("reader.breed.card_loading")));return;}
 	// A new child each time: nine digits (short enough to read off and give back to MCP's "seed") from the clock and the
 	// cycle counter, scrambled (the clock alone is coarse: every seed ended in 00001).
 	const uint64 Seed=SeedIn?SeedIn:((uint64(FDateTime::UtcNow().GetTicks())^(uint64(FPlatformTime::Cycles64())<<7))*0x9E3779B97F4A7C15ull>>24)%1000000000ull+1;
@@ -62,10 +64,12 @@ void UOKCharacterController::BreedChild(uint64 SeedIn,TFunction<void(bool,const 
 	{
 	UOKCharacterController* Self=Weak.Get();
 	if(!Self)return;
-	Self->BreedStatus=FString::Printf(TEXT("配種中（種子 %llu）：%s × %s …（OK 卡要重新封裝，約半分鐘）"),Seed,*Self->BreedParentName(Mother),*Self->BreedParentName(Father));
+	{auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("seed"),FString::Printf(TEXT("%llu"),Seed));
+	Args->SetStringField(TEXT("mother"),Self->BreedParentName(Mother));Args->SetStringField(TEXT("father"),Self->BreedParentName(Father));
+	Self->BreedStatus=OKReaderMsg(TEXT("reader.breed.running"),Args);}
 	const FString MotherFace=BreedFaceCurrent(Mother)?BreedFacePath(Mother):FString(),FatherFace=BreedFaceCurrent(Father)?BreedFacePath(Father):FString();
 	const FString HairExe=OKHairDeckExe();
-	const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("配種"));
+	const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.breed.busy")));
 	Async(EAsyncExecution::Thread,[Weak,Mother,Father,Seed,Output,Done,MotherFace,FatherFace,HairExe,Busy]()
 	{
 		FString Summary;
@@ -92,15 +96,16 @@ void UOKCharacterController::BreedChild(uint64 SeedIn,TFunction<void(bool,const 
 			UE_LOG(LogTemp,Display,TEXT("OK breed seed %llu -> %s: %s"),Seed,*Output,*Summary);
 			UOKCharacterController* Self=Weak.Get();
 			if(!Self)return;
-			if(!Ok){Self->bBreeding=false;Self->BreedStatus=TEXT("配種失敗：")+Summary;Done(false,Summary);return;}
+			if(!Ok){Self->bBreeding=false;Self->BreedStatus=OKReaderT(TEXT("reader.breed.failed"))+Summary;Done(false,Summary);return;}
 			// Opened at once, as a worn outfit card is.
 			Self->bIndependentCards=!UKKCardWorkspace::PortableSourcePath(Output).IsEmpty();
 			int32 Index=Self->Entries.IndexOfByPredicate([&](const FKKCardListEntry& E){return FPaths::IsSamePath(E.Path,Output);});
 			if(Index==INDEX_NONE){FKKCardListEntry E;E.Path=Output;E.FileName=FPaths::GetCleanFilename(Output);Index=Self->Entries.Add(E);}
 			Self->SelectIndex(Index);
-			if(Self->SelectedIndex!=Index){Self->bBreeding=false;Self->BreedStatus=TEXT("孩子的卡讀不出來：")+Output;Done(false,Self->BreedStatus);return;}
+			if(Self->SelectedIndex!=Index){Self->bBreeding=false;Self->BreedStatus=OKReaderT(TEXT("reader.breed.child_unreadable"))+Output;Done(false,Self->BreedStatus);return;}
 			Self->OutfitIndex=0;Self->RefreshOutfitList();Self->OnLoad3D();
-			Self->BreedStatus=FString::Printf(TEXT("生出 %s（種子 %llu），拍照中…"),*Self->BreedParentName(Output),Seed);
+			{auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("name"),Self->BreedParentName(Output));
+			Args->SetStringField(TEXT("seed"),FString::Printf(TEXT("%llu"),Seed));Self->BreedStatus=OKReaderMsg(TEXT("reader.breed.born_picturing"),Args);}
 			// Pictured once she shows (and a moment more for her textures): her own picture instead of the base parent's.
 			const double Until=FPlatformTime::Seconds()+180.0;
 			TSharedRef<double> ShownAt=MakeShared<double>(0.0);
@@ -114,7 +119,7 @@ void UOKCharacterController::BreedChild(uint64 SeedIn,TFunction<void(bool,const 
 				{
 					*ShownAt=0.0;
 					if(Now<Until)return true;
-					Self->bBreeding=false;Self->BreedStatus=TEXT("孩子已存好，但沒有顯示出來，卡片圖沒換：")+Output;Done(true,Output);
+					Self->bBreeding=false;Self->BreedStatus=OKReaderT(TEXT("reader.breed.saved_not_shown"))+Output;Done(true,Output);
 					return false;
 				}
 				if(*ShownAt==0.0){*ShownAt=Now;return true;}
@@ -125,7 +130,8 @@ void UOKCharacterController::BreedChild(uint64 SeedIn,TFunction<void(bool,const 
 		});
 	});
 	};
-	BreedStatus=FString::Printf(TEXT("拍父母的臉（孩子的頭髮由兩人的頭髮混合生成）：%s × %s …"),*BreedParentName(Mother),*BreedParentName(Father));
+	{auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("mother"),BreedParentName(Mother));Args->SetStringField(TEXT("father"),BreedParentName(Father));
+	BreedStatus=OKReaderMsg(TEXT("reader.breed.picturing_parents"),Args);}
 	EnsureBreedFace(Mother,[Weak,Father,Breed](bool)
 	{
 		if(UOKCharacterController* Self=Weak.Get())Self->EnsureBreedFace(Father,[Breed](bool){Breed();});
@@ -191,14 +197,14 @@ void UOKCharacterController::ExportBredChild(const FString& PathIn,TFunction<voi
 {
 	if(!Done)Done=[](bool,const FString&){};
 	const FString Card=!PathIn.IsEmpty()?PathIn:(Entries.IsValidIndex(SelectedIndex)?Entries[SelectedIndex].Path:FString());
-	if(Card.IsEmpty()){BreedStatus=TEXT("請先在卡片牆點一張配出來的卡，再按「匯出完整卡」。");Done(false,BreedStatus);return;}
-	if(bBreeding){BreedStatus=TEXT("上一次配種還在進行。");Done(false,BreedStatus);return;}
+	if(Card.IsEmpty()){BreedStatus=OKReaderT(TEXT("reader.breed.pick_child"));Done(false,BreedStatus);return;}
+	if(bBreeding){BreedStatus=OKReaderT(TEXT("reader.breed.already_running"));Done(false,BreedStatus);return;}
 	const FString Output=FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()/TEXT("UserData/okbreed/export")/FPaths::GetCleanFilename(Card));
 	IFileManager::Get().MakeDirectory(*FPaths::GetPath(Output),true);
 	bBreeding=true;
-	BreedStatus=FString::Printf(TEXT("匯出完整卡：%s …（合併父母的資源並逐套服裝檢查，約半分鐘）"),*BreedParentName(Card));
+	{auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("name"),BreedParentName(Card));BreedStatus=OKReaderMsg(TEXT("reader.breed.exporting"),Args);}
 	TWeakObjectPtr<UOKCharacterController> Weak(this);
-	const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("匯出完整卡"));
+	const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.breed.busy_export")));
 	Async(EAsyncExecution::Thread,[Weak,Card,Output,Done,Busy]()
 	{
 		FString Summary;
@@ -209,7 +215,8 @@ void UOKCharacterController::ExportBredChild(const FString& PathIn,TFunction<voi
 			UOKCharacterController* Self=Weak.Get();
 			if(!Self)return;
 			Self->bBreeding=false;
-			Self->BreedStatus=Ok?FString::Printf(TEXT("已匯出完整卡（不需要父母卡就能開）：\n%s"),*Output):TEXT("匯出失敗：")+Summary;
+			if(Ok){auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("path"),Output);Self->BreedStatus=OKReaderMsg(TEXT("reader.breed.exported"),Args);}
+			else Self->BreedStatus=OKReaderT(TEXT("reader.breed.export_failed"))+Summary;
 			Done(Ok,Ok?Output:Summary);
 		});
 	});
@@ -226,14 +233,16 @@ void UOKCharacterController::PictureBredChild(const FString& Output,TFunction<vo
 		if(!Self)return;
 		Self->bBreeding=false;
 		if(bPictured)++Self->CardPicturesVersion;
-		Self->BreedStatus=FString::Printf(TEXT("生出 %s%s\n%s"),*Self->BreedParentName(Output),bPictured?TEXT("。"):*(TEXT("（卡片圖沒換：")+Note+TEXT("）")),*Output);
+		{auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("name"),Self->BreedParentName(Output));
+		Args->SetStringField(TEXT("path"),Output);Args->SetStringField(TEXT("why"),Note);
+		Self->BreedStatus=OKReaderMsg(bPictured?TEXT("reader.breed.born"):TEXT("reader.breed.born_no_picture"),Args);}
 		Done(true,Output);
 	};
 	OKCardPreviewCapture::Begin(PreviewActor,[Weak,Picture,Output,Finish](TArray<TArray<uint8>> Views,FString Error)
 	{
-		if(!Error.IsEmpty()||Views.Num()<2||Views[1].Num()==0||!FFileHelper::SaveArrayToFile(Views[1],*Picture)){Finish(false,Error.IsEmpty()?TEXT("拍照失敗"):Error);return;}
+		if(!Error.IsEmpty()||Views.Num()<2||Views[1].Num()==0||!FFileHelper::SaveArrayToFile(Views[1],*Picture)){Finish(false,Error.IsEmpty()?OKReaderT(TEXT("reader.breed.picture_failed")):Error);return;}
 		// The card rewritten (tens of MB) off the game thread.
-		const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("寫回孩子的卡面"));
+		const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.breed.busy_picture")));
 		Async(EAsyncExecution::Thread,[Weak,Picture,Output,Finish,Busy]()
 		{
 			FString Summary;

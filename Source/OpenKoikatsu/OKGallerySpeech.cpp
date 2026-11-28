@@ -1,4 +1,5 @@
 #include "OKGalleryWidget.h"
+#include "OKReaderText.h"
 #include "OKReaderMods.h"
 #include "OKInteractionScene.h"
 #include "KKPreviewActor.h"
@@ -17,22 +18,34 @@
 
 namespace {
 // VoiceInfo.Param.Personality for No 0–39, from abdata/etcetra/list/config/00.unity3d.
-const TCHAR* HeroineVoiceNames[]={
-    TEXT("性感"),TEXT("大小姐"),TEXT("高傲"),TEXT("後輩"),TEXT("神秘"),
-    TEXT("電波"),TEXT("大和撫子"),TEXT("假小子"),TEXT("純真"),TEXT("單純"),
-    TEXT("中二"),TEXT("母性"),TEXT("大姐頭"),TEXT("辣妹"),TEXT("不良少女"),
-    TEXT("野性"),TEXT("高冷"),TEXT("彆扭"),TEXT("不幸少女"),TEXT("文學少女"),
-    TEXT("害羞"),TEXT("正統派"),TEXT("跟風"),TEXT("宅女"),TEXT("病嬌"),
-    TEXT("懶散"),TEXT("無口"),TEXT("固執"),TEXT("古風"),TEXT("坦率高冷"),
-    TEXT("好相處"),TEXT("好勝"),TEXT("真誠"),TEXT("艷麗"),TEXT("歸國子女"),
-    TEXT("方言"),TEXT("抖S"),TEXT("無感情"),TEXT("一絲不苟"),TEXT("島娘")
-};
+// The 40 names are in the text tables (reader.voice.c00 ... c39); the game's own order is kept.
+constexpr int32 HeroineVoiceCount=40;
+FString HeroineVoiceName(int32 Personality){return OKReaderT(FString::Printf(TEXT("reader.voice.c%02d"),Personality));}
 }
 FString UOKCharacterController::HeroineVoiceLabel(int32 Personality) {
-    if(Personality>=0&&Personality<UE_ARRAY_COUNT(HeroineVoiceNames))
-        return FString::Printf(TEXT("c%02d %s"),Personality,HeroineVoiceNames[Personality]);
-    return FString::Printf(TEXT("性格 %d"),Personality);
+    if(Personality>=0&&Personality<HeroineVoiceCount)
+        return FString::Printf(TEXT("c%02d %s"),Personality,*HeroineVoiceName(Personality));
+    auto Args=MakeShared<FJsonObject>();Args->SetNumberField(TEXT("id"),Personality);
+    return OKReaderMsg(TEXT("reader.speech.personality_n"),Args);
 }
+// The combo's rows: the first one is what the caller calls "no choice", then c00-c39 in the game's order. Called
+// again when 設定 › 介面 › 語言 changes, which is why the row in use is kept rather than the word that was in it.
+void UOKCharacterController::FillVoiceCombo(UComboBoxString* Combo,const TCHAR* FirstId)
+{
+    if(!Combo)return;
+    const int32 Row=Combo->GetSelectedIndex();
+    Combo->ClearOptions();
+    Combo->AddOption(OKReaderT(FirstId));
+    for(int32 I=0;I<HeroineVoiceCount;++I)Combo->AddOption(HeroineVoiceLabel(I));
+    if(Row>=0)Combo->SetSelectedIndex(FMath::Clamp(Row,0,HeroineVoiceCount));
+}
+
+// The two voice combos written again in the reader's language (OKReaderPageItems calls this on a language change).
+void UOKCharacterController::RefreshVoiceLabels()
+{
+    FillVoiceCombo(SpeechVoiceCombo,TEXT("reader.speech.card_personality"));
+}
+
 void UOKCharacterController::SyncSpeechVoiceToCard() {
     SelectedSpeechVoice=Selected.Sex==1&&Selected.Personality>=0&&Selected.Personality<=39?Selected.Personality:-1;
     if(!SpeechVoiceCombo)return;
@@ -55,14 +68,14 @@ void UOKCharacterController::OnLoadSpeech() {
     ON_SCOPE_EXIT{UE_LOG(LogTemp,Verbose,TEXT("General speech catalog load (game thread): %.2fs, %d lines"),FPlatformTime::Seconds()-LoadBegan,SpeechIds.Num());};
     bSpeechWasPlaying=false;SpeechIds.Reset();if(SpeechCombo)SpeechCombo->ClearOptions();
     if(!IsValid(PreviewActor)||!SpeechRootInput){
-        if(SpeechStatus)SpeechStatus->SetText(FText::FromString(TEXT("請先載入3D角色")));return;
+        if(SpeechStatus)SpeechStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.speech.need_3d"))));return;
     }
     // Card mode keeps the native rule: this common-topic catalog has no male bank,
     // including Voice.infoTable[-100]. An explicit c00–c39 pick is the user's choice.
     const bool bCardVoice=SelectedSpeechVoice<0;
     if(bCardVoice&&Selected.Sex!=1){
         PreviewActor->StopSpeech();
-        if(SpeechStatus)SpeechStatus->SetText(FText::FromString(TEXT("此一般話題索引沒有男角語音；請改選 c00–c39 女角聲線")));return;
+        if(SpeechStatus)SpeechStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.speech.no_male_voice"))));return;
     }
     const int32 Personality=bCardVoice?Selected.Personality:SelectedSpeechVoice;
     if(InteractionWidget){InteractionWidget->PrepareSpeechCatalog(SpeechRootInput->GetText().ToString(),Personality,FMath::Lerp(.94f,1.06f,Selected.VoiceRate));return;}
@@ -75,7 +88,8 @@ void UOKCharacterController::OnLoadSpeech() {
         SpeechIds.Add(Line.Id);if(SpeechCombo)SpeechCombo->AddOption(Line.Text.IsEmpty()?Line.Id:Line.Text);
     }
     if(SpeechCombo&&!SpeechIds.IsEmpty())SpeechCombo->SetSelectedIndex(0);
-    if(SpeechStatus)SpeechStatus->SetText(FText::FromString(FString::Printf(TEXT("%s · %d 句一般對話"),*HeroineVoiceLabel(Personality),SpeechIds.Num())));
+    if(SpeechStatus){auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("name"),HeroineVoiceLabel(Personality));Args->SetNumberField(TEXT("count"),SpeechIds.Num());
+    SpeechStatus->SetText(FText::FromString(OKReaderMsg(TEXT("reader.speech.lines"),Args)));}
     if(InteractionWidget)InteractionWidget->PreloadSpeech();
 }
 void UOKCharacterController::OnSpeak() {
@@ -84,13 +98,13 @@ void UOKCharacterController::OnSpeak() {
     FString Error;
     if(!PreviewActor->SpeakGeneralLine(SpeechIds[Index],Error)){
         if(SpeechStatus)SpeechStatus->SetText(FText::FromString(Error));
-    }else {bSpeechWasPlaying=true;if(SpeechStatus)SpeechStatus->SetText(FText::FromString(TEXT("說話中")));OKReaderMods::Speech(this,SpeechCombo->GetSelectedOption());}
+    }else {bSpeechWasPlaying=true;if(SpeechStatus)SpeechStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.speech.speaking"))));OKReaderMods::Speech(this,SpeechCombo->GetSelectedOption());}
 }
 void UOKCharacterController::OnStopSpeech() {
     bSpeechWasPlaying=false;
     if(IsValid(PreviewActor)){PreviewActor->SetSpeechPaused(false);PreviewActor->StopHBreath();}
     if(IsValid(PartnerActor)){PartnerActor->SetSpeechPaused(false);PartnerActor->StopHBreath();}
-    if(SpeechStatus)SpeechStatus->SetText(FText::FromString(TEXT("語音已停止")));
+    if(SpeechStatus)SpeechStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.speech.stopped"))));
 }
 FString UOKCharacterController::DefaultVoiceRoot(){
     static FString Found;if(!Found.IsEmpty())return Found;
@@ -154,11 +168,12 @@ void UOKCharacterController::StartPairBreath() {
     if(!(bMoving?MovingReady:StillReady)&&bHScene){UE_LOG(LogTemp,Display,TEXT("Pair breath: none for mode %d %s, she goes on as before: %s"),Mode,*State,*Error);return;}
     Female->StopHBreath();
     if(!(bMoving?MovingReady:StillReady)||!Female->BeginHBreath(Cues,FMath::Lerp(.94f,1.06f,Rate),Error)){
-        if(SpeechStatus)SpeechStatus->SetText(FText::FromString(Error.IsEmpty()?TEXT("這個動作沒有可播放的喘息"):Error));
+        if(SpeechStatus)SpeechStatus->SetText(FText::FromString(Error.IsEmpty()?OKReaderT(TEXT("reader.speech.no_breath")):Error));
         UE_LOG(LogTemp,Display,TEXT("Pair breath: none for mode %d %s moving=%d: %s"),Mode,*State,bMoving,*Error);
         return;
     }
     bSpeechWasPlaying=true;
     UE_LOG(LogTemp,Display,TEXT("Pair breath: mode %d %s moving=%d cues=%d playing (gauge %.0f fast %d experience %d: %s)"),Mode,*State,bMoving,Cues.Num(),HBreath.Gauge,HBreath.bFast,HBreath.Experience,*FString::JoinBy(Cues,TEXT(" "),[](const FKKHBreathCue& C){return C.Name;}));
-    if(SpeechStatus)SpeechStatus->SetText(FText::FromString(FString::Printf(TEXT("喘息 %s · %s · %d 種叫聲"),*HeroineVoiceLabel(Personality),*State,Cues.Num())));
+    if(SpeechStatus){auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("pose"),HeroineVoiceLabel(Personality));Args->SetStringField(TEXT("state"),State);Args->SetNumberField(TEXT("count"),Cues.Num());
+    SpeechStatus->SetText(FText::FromString(OKReaderMsg(TEXT("reader.speech.breath"),Args)));}
 }

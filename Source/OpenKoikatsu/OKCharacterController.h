@@ -309,6 +309,9 @@ public:
  UPROPERTY() TObjectPtr<class UButton> AppearancePrevButton;
  UPROPERTY() TObjectPtr<class UButton> AppearanceNextButton;
  void RefreshAppearanceLabels();
+ /** 女角聲音 c00-c39: the combo's rows, written in the reader's language (the row in use is kept). */
+ void FillVoiceCombo(class UComboBoxString* Combo,const TCHAR* FirstId);
+ void RefreshVoiceLabels();
  // Which card and outfit AppearanceTargets were read for: a page entered again does not read the catalog again.
  FString AppearanceCatalogPath;
  int32 AppearanceCatalogOutfit=INDEX_NONE;

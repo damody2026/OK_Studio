@@ -814,8 +814,7 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	VoiceLabel->SetText(FText::FromString(TEXT("女角聲音")));
 	ExpressionCol->AddChild(VoiceLabel);
 	SpeechVoiceCombo=WidgetTree->ConstructWidget<UOKComboBoxString>(UOKComboBoxString::StaticClass(),TEXT("SpeechVoice"));
-	SpeechVoiceCombo->AddOption(TEXT("卡片性格"));
-	for(int32 Personality=0;Personality<=39;++Personality) SpeechVoiceCombo->AddOption(HeroineVoiceLabel(Personality));
+	FillVoiceCombo(SpeechVoiceCombo,TEXT("reader.speech.card_personality"));
 	SpeechVoiceCombo->SetSelectedIndex(SelectedSpeechVoice<0?0:SelectedSpeechVoice+1);
 	SpeechVoiceCombo->SetToolTipText(FText::FromString(TEXT("遊戲女角聲線 c00–c39。卡片性格用這張卡自己的性格；男角沒有一般話題，請改選一條女角聲線。")));
 	SpeechVoiceCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnSpeechVoiceSelected);
@@ -1340,7 +1339,7 @@ void UOKCharacterController::OnOpenCardFolder()
 	if (bLoadInFlight || !CardDirectoryInput) return;
 	FString Error;
 	if (!UseCardDirectory(CardDirectoryInput->GetText().ToString(), Error) && InspectorText)
-		InspectorText->SetText(FText::FromString(TEXT("請輸入存在的卡片資料夾。")));
+		InspectorText->SetText(FText::FromString(OKReaderT(TEXT("reader.save.folder_needed"))));
 }
 
 // Where the cards on the wall come from, as a folder a person can open: the chosen one, or the game's own female
@@ -1357,11 +1356,11 @@ FString UOKCharacterController::ListedCardFolder() const
 // package), then the list is built again from it. No text field needed, so the reader screen can call it too.
 bool UOKCharacterController::UseCardDirectory(const FString& Directory,FString& Error)
 {
-	if(bLoadInFlight){Error=TEXT("卡片載入中，請稍候再換目錄。");return false;}
+	if(bLoadInFlight){Error=OKReaderT(TEXT("reader.save.card_loading"));return false;}
 	FString Folder=Directory.TrimStartAndEnd();
 	Folder.RemoveFromStart(TEXT("\""));Folder.RemoveFromEnd(TEXT("\""));
-	if(Folder.IsEmpty()){Error=TEXT("沒有選擇資料夾。");return false;}
-	if(!IFileManager::Get().DirectoryExists(*Folder)){Error=FString::Printf(TEXT("資料夾不存在：%s"),*Folder);return false;}
+	if(Folder.IsEmpty()){Error=OKReaderT(TEXT("reader.save.no_folder_chosen"));return false;}
+	if(!IFileManager::Get().DirectoryExists(*Folder)){auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("path"),Folder);Error=OKReaderMsg(TEXT("reader.save.folder_missing"),Args);return false;}
 	UKKCardWorkspace* Settings=GetMutableDefault<UKKCardWorkspace>();
 	Settings->CardDirectory=FPaths::ConvertRelativePathToFull(Folder);
 	if(!IsStreetHeroineCardDirectory(Settings->CardDirectory))Settings->ApngCardDirectory=Settings->CardDirectory;
@@ -1723,7 +1722,7 @@ void UOKCharacterController::OnSave()
 		Selected.Nickname = NicknameBox->GetText().ToString();
 	}
 	const FString Directory = OutputDirectoryInput ? OutputDirectoryInput->GetText().ToString().TrimStartAndEnd() : FString();
-	if (Directory.IsEmpty()) { if (InspectorText) InspectorText->SetText(FText::FromString(TEXT("請填寫另存資料夾。"))); return; }
+	if (Directory.IsEmpty()) { if (InspectorText) InspectorText->SetText(FText::FromString(OKReaderT(TEXT("reader.save.need_folder_short")))); return; }
 	// A card saved as an OK card (no legacy okPv snapshot) is an APNG: the original card image for 3 s, then the
 	// T-pose front, side and back views for 1 s each. Captured from the loaded 3D of this card and outfit first;
 	// the save continues when the views are in (without a loaded 3D the card keeps its image).
@@ -1767,7 +1766,7 @@ void UOKCharacterController::OnSave()
     if (bIndependentCards && UKKCardWorkspace::PortableSourcePath(Entries[SelectedIndex].Path) == SourcePack)
     {
         if (IFileManager::Get().Copy(*OutputPack, *SourcePack, false) != COPY_OK)
-        { if (InspectorText) InspectorText->SetText(FText::FromString(TEXT("複製獨立資源包失敗；未另存卡片。"))); return; }
+        { if (InspectorText) InspectorText->SetText(FText::FromString(OKReaderT(TEXT("reader.save.resources_failed")))); return; }
         bCopiedPack = true;
     }
     const bool bSaved = UKKCardWriter::SaveWithEdits(Selected, OutPath, Err);
@@ -1777,7 +1776,7 @@ void UOKCharacterController::OnSave()
 		UKKCardWorkspace* Settings = GetMutableDefault<UKKCardWorkspace>(); Settings->OutputDirectory = Directory;
 		Settings->bCopyLocalZipmods = CopyZipmodsCheck && CopyZipmodsCheck->IsChecked(); Settings->SaveConfig();
 	}
- const FString SavedMessage=FString::Printf(TEXT("已另存 %s\n身材數值已寫入；預覽圖片保留原圖。"),*OutPath);
+ FString SavedMessage;{auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("path"),OutPath);SavedMessage=OKReaderMsg(TEXT("reader.save.saved"),Args);}
  // A card without a legacy okPv snapshot (an OK card, or an original KKS card) is saved as an OK card: made again from
  // the OK base library so its models list and pack match the edited card data.
  if(bSaved&&!OKPngHasChunk(OutPath,"okPv"))FinishOkCardSave(OutPath,SavedMessage);
@@ -1817,15 +1816,15 @@ bool UOKCharacterController::OKPngHasChunk(const FString& Path,const ANSICHAR* T
 void UOKCharacterController::FinishOkCardSave(const FString& Output,const FString& Message)
 {
  bPortableSaveInFlight=true;
- if(InspectorText)InspectorText->SetText(FText::FromString(TEXT("卡片已寫入，正在背景轉成 OK 卡…")));
+ if(InspectorText)InspectorText->SetText(FText::FromString(OKReaderT(TEXT("reader.save.converting_ok"))));
  const TWeakObjectPtr<UOKCharacterController> Weak(this);
  // On the progress bar until the last of these lambdas is destroyed, whichever way it ends (OKBusyProgress.h).
- const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("轉成 OK 卡"));
+ const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.save.busy_ok_card")));
  Async(EAsyncExecution::ThreadPool,[Weak,Output,Message,Busy](){
   FString Summary;const double Start=FPlatformTime::Seconds();
   const bool Made=FOkSession::MakeOkCard(Output,Output,Summary);
   UE_LOG(LogTemp,Display,TEXT("OK card save made=%d seconds=%.3f output=%s summary=%s"),Made,FPlatformTime::Seconds()-Start,*Output,*Summary);
-  const FString Note=Made?TEXT("\n已轉成 OK 卡（OK 共用資源 + 卡內資源）。"):TEXT("\nOK 卡轉換失敗：")+Summary;
+  const FString Note=Made?OKReaderT(TEXT("reader.save.made_ok_card")):OKReaderT(TEXT("reader.save.ok_convert_failed"))+Summary;
   AsyncTask(ENamedThreads::GameThread,[Weak,Output,Message,Note,Made,Busy](){
    // The mods' card data goes in last: the OK card is made again from the file above (okMx carried over).
    if(auto* Widget=Weak.Get())OKReaderMods::Saved(Widget,Output);
@@ -1839,13 +1838,13 @@ void UOKCharacterController::FinishPortableSave(const FString& Source,const FStr
 {
  if(!CopyStates){OKReaderMods::Saved(this,Output);if(InspectorText)InspectorText->SetText(FText::FromString(Message));return;}
  bPortableSaveInFlight=true;
- if(InspectorText)InspectorText->SetText(FText::FromString(TEXT("卡片已寫入，正在背景保存服裝資源…")));
+ if(InspectorText)InspectorText->SetText(FText::FromString(OKReaderT(TEXT("reader.save.saving_clothes"))));
  const TWeakObjectPtr<UOKCharacterController> Weak(this);
- const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("保存服裝資源"));
+ const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.save.busy_clothes")));
  Async(EAsyncExecution::ThreadPool,[Weak,Source,Output,Message,Busy](){
   FString Warning;const double Start=FPlatformTime::Seconds();
   const bool Copied=FOkSession::CopyPortableClothingStates(Source,Output,Warning);
-  if(!Copied)Warning=TEXT("\n衣服狀態資源複製失敗：")+Warning;
+  if(!Copied)Warning=OKReaderT(TEXT("reader.save.clothes_failed"))+Warning;
   UE_LOG(LogTemp,Display,TEXT("Portable save resources copied=%d background_seconds=%.3f output=%s warning=%s"),Copied,FPlatformTime::Seconds()-Start,*Output,*Warning);
   AsyncTask(ENamedThreads::GameThread,[Weak,Output,Message,Warning,Copied,Busy](){
    if(auto* Widget=Weak.Get())OKReaderMods::Saved(Widget,Output);
@@ -2036,17 +2035,17 @@ void UOKCharacterController::OnSaveApng()
 	auto Report=[this](const FString& Text){if(InspectorText)InspectorText->SetText(FText::FromString(Text));ScreenNote(1,8.f,FColor::Cyan,Text);};
 	if(bApngCaptureInFlight||bPortableSaveInFlight)return;
 	if(!Entries.IsValidIndex(SelectedIndex)||!IsValid(PreviewActor)||PreviewCardPath!=Entries[SelectedIndex].Path||PreviewOutfitIndex!=OutfitIndex)
-	{Report(TEXT("請先載入這張卡片的 3D，再另存。"));return;}
+	{Report(OKReaderT(TEXT("reader.save.need_3d")));return;}
 	// 另存 means save: a card that cannot become an APNG (an original KKS card, or one still using an external
 	// okpreview) is saved as the plain KKS card instead, which is what the person pressing 另存新檔 wants. Telling
 	// them to press the button next to it was handing them our own internal distinction
 	// (Docs/READER_WALKTHROUGH_FINDINGS_20261128.md UI-2).
 	if(!PreviewActor->Session.IsPortable())
-	{SaveKksCard(TEXT("這張不是內嵌資源的 OK 卡，APNG 需要卡內資源，所以存成了遊戲讀得懂的 KKS 卡。"));return;}
+	{SaveKksCard(OKReaderT(TEXT("reader.save.not_ok_card")));return;}
 	if(UKKCardWorkspace::PortableSourcePath(Entries[SelectedIndex].Path)!=Entries[SelectedIndex].Path)
-	{SaveKksCard(TEXT("這張卡仍使用外部 okpreview，APNG 需要卡內資源，所以存成了遊戲讀得懂的 KKS 卡。"));return;}
+	{SaveKksCard(OKReaderT(TEXT("reader.save.external_preview")));return;}
 	const FString Directory=OutputDirectoryInput?OutputDirectoryInput->GetText().ToString().TrimStartAndEnd():FString();
-	if(Directory.IsEmpty()){Report(TEXT("請先在卡片列表填寫另存資料夾。"));return;}
+	if(Directory.IsEmpty()){Report(OKReaderT(TEXT("reader.save.need_folder")));return;}
 	const FString Output=UKKCardWorkspace::NewCardPath(FPaths::ConvertRelativePathToFull(Directory),Entries[SelectedIndex].Path);
 	IFileManager::Get().MakeDirectory(*FPaths::GetPath(Output),true);
 	const FString SourceCardPath=Entries[SelectedIndex].Path;
@@ -2069,7 +2068,7 @@ void UOKCharacterController::OnSaveApng()
 		// data (KKCard links no Rust session and no thread-local game root; IKKDeferredCardPreview requires writers to
 		// work on a save worker), so they go to one and the bar covers them. Docs/READER_BUSY_PROGRESS.md.
 		// The widgets stay disabled and bApngCaptureInFlight stays true until the write finishes, as before.
-		const auto WriteBusy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("寫入 APNG 卡"));
+		const auto WriteBusy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.save.busy_apng")));
 		Async(EAsyncExecution::ThreadPool,[Weak,PoseBefore,Card=MoveTemp(Card),Views=MoveTemp(Views),Output,SourceCardPath,LowPoly,LowPolyError,Error,WriteBusy]() mutable
 		{
 		TArray<uint8> Preview;
@@ -2078,7 +2077,8 @@ void UOKCharacterController::OnSaveApng()
 		if(Error.IsEmpty()&&FKKAnimatedPng::BuildOkCardPreview(Card.Header.PreviewPng,Views,Preview,Error))
 		{Card.Header.PreviewPng=MoveTemp(Preview);Saved=UKKCardWriter::SaveWithEdits(Card,Output,Error);}
 		UE_LOG(LogTemp,Display,TEXT("APNG card write (worker): saved=%d seconds=%.3f output=%s"),Saved,FPlatformTime::Seconds()-WriteBegan,*Output);
-        const FString Message=Saved?FString::Printf(TEXT("已另存 APNG：%s\n768×1024，原卡圖 3 秒，T-pose 三視圖各 1 秒，無限循環。"),*Output):Error;
+        FString Message=Error;
+        if(Saved){auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("path"),Output);Message=OKReaderMsg(TEXT("reader.save.apng_saved"),Args);}
         AsyncTask(ENamedThreads::GameThread,[Weak,PoseBefore,Output,SourceCardPath,LowPoly,LowPolyError,Message,Saved,WriteBusy]()
         {
         if(auto* Widget=Weak.Get()){
@@ -2095,8 +2095,9 @@ void UOKCharacterController::OnSaveApng()
             const bool Good=LowPoly->Export(Output,0,Summary,Error);
             AsyncTask(ENamedThreads::GameThread,[Weak,Good,Summary,Error,Output,Busy]()
             {
-                const FString Line=Good?FString::Printf(TEXT("低模已輸出：%s\n%s"),*FOkLowPoly::GlbPath(Output),*Summary)
-                    :FString::Printf(TEXT("低模輸出失敗：%s"),*Error);
+                auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("path"),FOkLowPoly::GlbPath(Output));
+                Args->SetStringField(TEXT("summary"),Summary);Args->SetStringField(TEXT("why"),Error);
+                const FString Line=OKReaderMsg(Good?TEXT("reader.save.lowpoly_done"):TEXT("reader.save.lowpoly_failed"),Args);
                 UE_LOG(LogTemp,Display,TEXT("APNG low-poly %s: %s"),Good?TEXT("PASS"):TEXT("FAILED"),*Line);
                 if(auto* Noted=Weak.Get())Noted->ScreenNote(2,8.f,Good?FColor::Cyan:FColor::Orange,Line);
                 auto* Widget=Weak.Get();

@@ -32,7 +32,7 @@ void UOKCharacterController::InitializeInteractionControls(bool Bind){
     if(IConsoleVariable* Soft=IConsoleManager::Get().FindConsoleVariable(TEXT("OKPhysXSecondary.Hardness"))){PhysicsSoftnessSlider->SetMinValue(1.f);PhysicsSoftnessSlider->SetMaxValue(10.f);PhysicsSoftnessSlider->SetStepSize(1.f);PhysicsSoftnessSlider->SetValue(Soft->GetFloat());}
     SpeechRootInput=WidgetTree->ConstructWidget<UEditableTextBox>();Root->AddChild(SpeechRootInput);SpeechRootInput->SetText(FText::FromString(DefaultVoiceRoot()));
     SpeechVoiceCombo=Combo();SpeechCombo=Combo();SpeechStatus=Text();
-    SpeechVoiceCombo->AddOption(TEXT("跟隨角色聲線"));for(int32 I=0;I<40;++I)SpeechVoiceCombo->AddOption(HeroineVoiceLabel(I));SpeechVoiceCombo->SetSelectedIndex(0);
+    FillVoiceCombo(SpeechVoiceCombo,TEXT("reader.speech.follow_character"));SpeechVoiceCombo->SetSelectedIndex(0);
     RefreshPartnerMales();
     if(Bind)BindInteractionControls();
 }

@@ -2569,15 +2569,15 @@ void UOKReaderScreen::BuildBreedPage(UDreamWidget* Page)
 		if(C){C->FixedText=Value;C->SetText(Value);if(UDreamPanelSlot* Slot=C->GetPanelSlot())Slot->SetMaxDesiredSize(FVector2D::ZeroVector);}
 		return C;
 	};
-	Text(Page,TEXT("在下面的卡片牆點一張卡按「設為母親」，再點另一張按「設為父親」，然後按「配種」。孩子混合兩人的臉、身材、髮型與顏色，偶爾突變；衣服與飾品來自其中一人。每按一次都是不同的孩子，存在 UserData/okbreed，生出來直接打開，並拍一張她自己的照片當卡片圖。孩子的卡只放父母沒有的資源，開卡時讀父母的卡（父母卡要留著）；要給別人或單獨帶走時，選她按「匯出完整卡」。"));
+	Text(Page,OKReaderT(TEXT("reader.breed.page_intro")));
 	TWeakObjectPtr<UOKCharacterController> Weak(G);
 	UDreamWidget* Row=MakePanel(Page,true,6.f);
-	MakeOwnButton(Row,TEXT("設為母親"),[Weak](){if(Weak.IsValid())Weak->SetBreedParent(false);});
-	MakeOwnButton(Row,TEXT("設為父親"),[Weak](){if(Weak.IsValid())Weak->SetBreedParent(true);});
-	MakeOwnButton(Row,TEXT("對調"),[Weak](){if(UOKCharacterController* C=Weak.Get())Swap(C->BreedMother,C->BreedFather);});
-	MakeOwnButton(Row,TEXT("配種"),[Weak](){if(Weak.IsValid())Weak->BreedChild(0);});
+	MakeOwnButton(Row,OKReaderT(TEXT("reader.breed.as_mother")),[Weak](){if(Weak.IsValid())Weak->SetBreedParent(false);});
+	MakeOwnButton(Row,OKReaderT(TEXT("reader.breed.as_father")),[Weak](){if(Weak.IsValid())Weak->SetBreedParent(true);});
+	MakeOwnButton(Row,OKReaderT(TEXT("reader.breed.swap")),[Weak](){if(UOKCharacterController* C=Weak.Get())Swap(C->BreedMother,C->BreedFather);});
+	MakeOwnButton(Row,OKReaderT(TEXT("reader.breed.breed")),[Weak](){if(Weak.IsValid())Weak->BreedChild(0);});
 	UDreamWidget* Row2=MakePanel(Page,true,6.f);
-	MakeOwnButton(Row2,TEXT("匯出完整卡"),[Weak](){if(Weak.IsValid())Weak->ExportBredChild();});
+	MakeOwnButton(Row2,OKReaderT(TEXT("reader.breed.export")),[Weak](){if(Weak.IsValid())Weak->ExportBredChild();});
 	BreedLabel=Text(Page,FString());
 }
 
@@ -3686,7 +3686,9 @@ void UOKReaderScreen::SyncAll()
 		else if(IsValid(CardGrid)&&!bClothesGrid&&G->CardPicturesVersion!=ShownPicturesVersion)FillCardGrid();
 		if(UOKDreamControl* L=BreedLabel.Get())
 		{
-			const FString Say=FString::Printf(TEXT("母親：%s　　父親：%s\n%s"),*G->BreedParentName(G->BreedMother),*G->BreedParentName(G->BreedFather),*G->BreedStatus);
+			auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("mother"),G->BreedParentName(G->BreedMother));
+			Args->SetStringField(TEXT("father"),G->BreedParentName(G->BreedFather));Args->SetStringField(TEXT("status"),G->BreedStatus);
+			const FString Say=OKReaderMsg(TEXT("reader.breed.parents"),Args);
 			if(Say!=L->FixedText){L->FixedText=Say;L->SetText(Say);}
 		}
 		if(UOKDreamControl* L=HairDeckLabel.Get())

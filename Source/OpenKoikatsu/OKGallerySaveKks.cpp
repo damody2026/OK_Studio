@@ -1,4 +1,5 @@
 #include "Misc/ScopeExit.h"
+#include "OKReaderText.h"
 #include "OKCharacterController.h"
 #include "OKReaderMods.h"
 #include "OKStudioCharacterStyle.h"
@@ -96,7 +97,7 @@ void UOKCharacterController::SaveKksCard(const FString& Lead)
 	};
 	if (NicknameBox) Selected.Nickname = NicknameBox->GetText().ToString();
 	const FString Directory = OutputDirectoryInput ? OutputDirectoryInput->GetText().ToString().TrimStartAndEnd() : FString();
-	if (Directory.IsEmpty()) { Report(TEXT("請先在卡片列表填寫另存資料夾。")); return; }
+	if (Directory.IsEmpty()) { Report(OKReaderT(TEXT("reader.save.need_folder"))); return; }
 
 	FKKCharacterFile Card = Selected;
 	FString Note;
@@ -118,7 +119,7 @@ void UOKCharacterController::SaveKksCard(const FString& Lead)
 			TArray<TSharedPtr<FJsonValue>> Style;
 			if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(EditorModsJson()), Mods) || !Mods.IsValid()
 				|| !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(OKStudioStyleBones(CharacterStyle, Scale)), Style))
-			{ Report(TEXT("讀不出卡片的骨骼資料，未存檔。")); return; }
+			{ Report(OKReaderT(TEXT("reader.save.no_bones"))); return; }
 			// The whole character's size: the reader scales the actor, the card scales its height bone (feet at the root),
 			// and lifts it (Unity metres) by what the longer legs sink.
 			auto HeightBone = MakeShared<FJsonObject>();
@@ -138,12 +139,15 @@ void UOKCharacterController::SaveKksCard(const FString& Lead)
 			FJsonSerializer::Serialize(Mods.ToSharedRef(), TJsonWriterFactory<>::Create(&Json));
 			TArray<uint8> Extended;
 			if (!FOkSession::EncodeEditorMods(Card.RawBlocks.FindRef(TEXT("KKEx")), Json, Extended))
-			{ Report(TEXT("卡片的模組資料版本或格式不支援，未存檔。")); return; }
+			{ Report(OKReaderT(TEXT("reader.save.mod_data_unsupported"))); return; }
 			Card.RawBlocks.Add(TEXT("KKEx"), MoveTemp(Extended));
 			if (!Card.Blocks.ContainsByPredicate([](const FKKBlockInfo& B) { return B.Name == TEXT("KKEx"); })) { FKKBlockInfo B; B.Name = TEXT("KKEx"); Card.Blocks.Add(B); }
-			Note = FString::Printf(TEXT("\n角色風格 %.2f（臉 %.2f）已寫進滑桿與 ABMX 骨骼，整體大小 ×%.2f；KKS 要裝 ABMX 才看得到骨骼部分。"), CharacterStyle, CharacterFaceStyle, Scale);
+			{auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("style"),FString::Printf(TEXT("%.2f"),CharacterStyle));
+			Args->SetStringField(TEXT("face"),FString::Printf(TEXT("%.2f"),CharacterFaceStyle));Args->SetStringField(TEXT("scale"),FString::Printf(TEXT("%.2f"),Scale));
+			Note = OKReaderMsg(TEXT("reader.save.style_written"),Args);}
 		}
-		else Note = FString::Printf(TEXT("\n臉風格 %.2f 已寫進臉部滑桿。"), CharacterFaceStyle);
+		else {auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("face"),FString::Printf(TEXT("%.2f"),CharacterFaceStyle));
+		Note = OKReaderMsg(TEXT("reader.save.face_style_written"),Args);}
 	}
 	Card.Header.PreviewPng = PlainCardPng(Card.Header.PreviewPng);
 	Card.Header.PngEndOffset = Card.Header.PreviewPng.Num();
@@ -162,9 +166,9 @@ void UOKCharacterController::SaveKksCard(const FString& Lead)
 		OutPath = FPaths::GetPath(OutPath) / FString::Printf(TEXT("%s_kks_%d.png"), *FPaths::GetBaseFilename(Source), Suffix);
 	IFileManager::Get().MakeDirectory(*FPaths::GetPath(OutPath), true);
 	FString Error;
-	if (!UKKCardWriter::SaveWithEdits(Card, OutPath, Error)) { Report(TEXT("存成 KKS 卡失敗：") + Error); return; }
+	if (!UKKCardWriter::SaveWithEdits(Card, OutPath, Error)) { Report(OKReaderT(TEXT("reader.save.kks_failed")) + Error); return; }
 	// The mods' card data rides along (okMx; the original game ignores the chunk).
 	OKReaderMods::Saved(this, OutPath);
 	UE_LOG(LogTemp, Display, TEXT("KKS card saved: %s style=%.2f face_style=%.2f"), *OutPath, CharacterStyle, CharacterFaceStyle);
-	Report(FString::Printf(TEXT("已存成 KKS 卡：%s\n身材、臉部與骨骼調整已寫入。"), *OutPath) + Note);
+	{auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("path"),OutPath);Report(OKReaderMsg(TEXT("reader.save.kks_saved"),Args) + Note);}
 }
