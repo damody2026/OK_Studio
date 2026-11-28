@@ -560,7 +560,7 @@ int64 BankruptCheckHour=-1,BankruptLogTick=-1;double BankruptShowAt=0;TArray<FSt
  TArray<TWeakObjectPtr<AStaticMeshActor>> FacilityProps;
  TArray<TPair<TWeakObjectPtr<AStaticMeshActor>,FVector>> FacilityHandProps;
  FOKStreetManifestSocial Manifest;
- FOKStreetCatalogue Catalogue;FString TopicCataloguePath;float CollectedDesire=0;FString TopicMood;int32 TopicMoodCategory=INDEX_NONE;FString ResultNote;int32 ResultNoteGirl=INDEX_NONE;double ResultNoteUntil=0;int32 RelationshipChance=-1;int32 ConfessWatchGirl=INDEX_NONE;float ConfessWatchFavor=-1;FString ConfessWatchStage;mutable TMap<FString,int32> FavorLimitCache;bool LineInterrupted=false;bool SilentLine=false;double SilentLineUntil=0;TMap<uint64,TFunction<void(bool,const FString&,const FString&)>> MindChats;
+ FOKStreetCatalogue Catalogue;FString TopicCataloguePath;float CollectedDesire=0;FString TopicMood;int32 TopicMoodCategory=INDEX_NONE;FString ResultNote;int32 ResultNoteGirl=INDEX_NONE;double ResultNoteUntil=0;int32 RelationshipChance=-1;int32 ConfessWatchGirl=INDEX_NONE;float ConfessWatchFavor=-1;FString ConfessWatchStage;bool ConfessTopReady=false;FString ConfessTopLabel;mutable TMap<FString,int32> FavorLimitCache;bool LineInterrupted=false;bool SilentLine=false;double SilentLineUntil=0;TMap<uint64,TFunction<void(bool,const FString&,const FString&)>> MindChats;
  TArray<FOKStreetInvitation> Invitations;
  bool InvitationActive=false,InvitationAccepted=false,InvitationOnlyTest=false;
  int32 InvitationCommand=INDEX_NONE,InvitationQueued=INDEX_NONE,InvitationGirl=INDEX_NONE;
@@ -2494,13 +2494,18 @@ static FOKStreetConfessOutlook OKStreetConfessOutlook(const FOKStreetSceneState&
 // Her favor crossing what a confession needs is said once, under her favor, with her chance (R17-3). Run every tick for
 // the girl he is talking to; whatever raised it (a topic, an item, a touch, free talk).
 static void OKStreetWatchConfessGate(FOKStreetSceneState& S){
- if(S.Target<=0||!S.Manifest.Characters.IsValidIndex(S.Target)){S.ConfessWatchGirl=INDEX_NONE;return;}
+ if(S.Target<=0||!S.Manifest.Characters.IsValidIndex(S.Target)){S.ConfessWatchGirl=INDEX_NONE;S.ConfessTopReady=false;return;}
  const auto R=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget);
- if(S.ConfessWatchGirl!=S.Target||S.ConfessWatchStage!=R.Stage){S.ConfessWatchGirl=S.Target;S.ConfessWatchStage=R.Stage;S.ConfessWatchFavor=R.Favor;return;}
- if(R.Favor==S.ConfessWatchFavor)return;
- const float Before=S.ConfessWatchFavor;S.ConfessWatchFavor=R.Favor;
- if(R.Stage!=TEXT("friend")||R.Favor<=Before)return;
- const auto O=OKStreetConfessOutlook(S,S.Target);if(!O.Valid||!O.Ready||Before>=float(O.Gate))return;
+ const bool NewGirl=S.ConfessWatchGirl!=S.Target||S.ConfessWatchStage!=R.Stage;
+ if(!NewGirl&&R.Favor==S.ConfessWatchFavor)return;
+ const float Before=NewGirl?R.Favor:S.ConfessWatchFavor;S.ConfessWatchGirl=S.Target;S.ConfessWatchStage=R.Stage;S.ConfessWatchFavor=R.Favor;
+ // While she can be asked, the confession button sits right under the result note at the top of the panel, where "you
+ // can confess now" shows; lower down, under the talk buttons, it was below the fold (R17-3 follow-up).
+ const auto O=R.Stage==TEXT("friend")?OKStreetConfessOutlook(S,S.Target):FOKStreetConfessOutlook();
+ S.ConfessTopReady=O.Valid&&O.Ready;
+ if(S.ConfessTopReady)S.ConfessTopLabel=OKMsg(TEXT("ui.scene.confess_button_chance"),{{TEXT("chance"),O.Chance},{TEXT("refuse"),O.Refuse}});
+ if(NewGirl||R.Stage!=TEXT("friend")||R.Favor<=Before)return;
+ if(!O.Valid||!O.Ready||Before>=float(O.Gate))return;
  UE_LOG(LogTemp,Display,TEXT("Street confession gate: actor=%d favor %.0f -> %.0f crossed %d, chance %d"),S.Target,Before,R.Favor,O.Gate,O.Chance);
  S.Message+=TEXT("\n")+OKMsg(TEXT("ui.scene.confess_now_possible"),{{TEXT("name"),*S.Manifest.Characters[S.Target].Name},{TEXT("chance"),O.Chance},{TEXT("refuse"),O.Refuse}});
 }
@@ -3069,6 +3074,13 @@ void AOKStreetSocialScene::RebuildUI(uint32 Regions){
   .Visibility_Lambda([Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();return L&&!L->ResultNote.IsEmpty()&&L->Target==L->ResultNoteGirl&&L->Node==INDEX_NONE&&FPlatformTime::Seconds()<L->ResultNoteUntil?EVisibility::Visible:EVisibility::Collapsed;})
   [SNew(STextBlock).AutoWrapText(true).WrapTextAt(350).ColorAndOpacity(FLinearColor(1,.83f,.35f))
   .Text_Lambda([Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();return L?FText::FromString(L->ResultNote):FText::GetEmpty();})]]; // the talk's results: favor, a topic gained, her reaction
+ // She can be asked now: the confession button right here under "you can confess now", not below the fold with the
+ // other talk buttons (OKStreetWatchConfessGate keeps it; the talk buttons leave theirs out meanwhile).
+ Settings->AddSlot().AutoHeight().HAlign(HAlign_Left).Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton())
+  .Visibility_Lambda([Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();return L&&L->ConfessTopReady&&L->Target!=INDEX_NONE&&L->Target==L->ConfessWatchGirl&&L->Node==INDEX_NONE?EVisibility::Visible:EVisibility::Collapsed;})
+  .IsEnabled_Lambda([Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();return L&&!L->RelationshipPending&&!L->CollectedActive;})
+  .Text_Lambda([Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();return L?FText::FromString(L->ConfessTopLabel):FText::GetEmpty();})
+  .OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(Weak.IsValid())Weak->RelationshipEvent(TEXT("confession"));return FReply::Handled();})];
  {if(S.LangOptions.IsEmpty())for(const TCHAR* L:{TEXT("zh-TW"),TEXT("zh-CN"),TEXT("en")})S.LangOptions.Add(MakeShared<FString>(L));
   const int32 LangIndex=FMath::Max(0,S.LangOptions.IndexOfByPredicate([&](const TSharedPtr<FString>& L){return *L==S.Lang;}));
   Settings->AddSlot().AutoHeight().HAlign(HAlign_Left).Padding(4,1)[SNew(SComboBox<TSharedPtr<FString>>).OptionsSource(&S.LangOptions).InitiallySelectedItem(S.LangOptions[LangIndex])
@@ -3228,9 +3240,9 @@ void AOKStreetSocialScene::RebuildUI(uint32 Regions){
   }
   if(OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget).Stage!=TEXT("lover")){
   // The confession button says her chance and what a no costs once she can be asked, and the favor it needs before (R17-3).
-  FString ConfessLabel=OKT(TEXT("ui.scene.confess_button"));
-  if(const auto O=OKStreetConfessOutlook(S,S.Target);O.Valid&&O.Stage==TEXT("friend"))ConfessLabel=O.Ready?OKMsg(TEXT("ui.scene.confess_button_chance"),{{TEXT("chance"),O.Chance},{TEXT("refuse"),O.Refuse}}):OKMsg(TEXT("ui.scene.confess_button_gate"),{{TEXT("gate"),O.Gate}});
-  auto Events=SNew(SVerticalBox);for(const FString Event:{FString(TEXT("friendship")),FString(TEXT("confession"))})Events->AddSlot().AutoHeight().Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).IsEnabled(S.Node==INDEX_NONE&&!S.RelationshipPending&&!S.CollectedActive).Text(FText::FromString(Event==TEXT("friendship")?OKT(TEXT("ui.scene.friendship_progress")):ConfessLabel)).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this),Event](){if(Weak.IsValid())Weak->RelationshipEvent(Event);return FReply::Handled();})];Box->AddSlot().AutoHeight()[Events];
+  FString ConfessLabel=OKT(TEXT("ui.scene.confess_button"));bool ConfessUpTop=false;
+  if(const auto O=OKStreetConfessOutlook(S,S.Target);O.Valid&&O.Stage==TEXT("friend")){ConfessLabel=O.Ready?OKMsg(TEXT("ui.scene.confess_button_chance"),{{TEXT("chance"),O.Chance},{TEXT("refuse"),O.Refuse}}):OKMsg(TEXT("ui.scene.confess_button_gate"),{{TEXT("gate"),O.Gate}});ConfessUpTop=O.Ready;}
+  auto Events=SNew(SVerticalBox);for(const FString Event:{FString(TEXT("friendship")),FString(TEXT("confession"))})if(!(ConfessUpTop&&Event==TEXT("confession")))Events->AddSlot().AutoHeight().Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).IsEnabled(S.Node==INDEX_NONE&&!S.RelationshipPending&&!S.CollectedActive).Text(FText::FromString(Event==TEXT("friendship")?OKT(TEXT("ui.scene.friendship_progress")):ConfessLabel)).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this),Event](){if(Weak.IsValid())Weak->RelationshipEvent(Event);return FReply::Handled();})];Box->AddSlot().AutoHeight()[Events];
   }
 
  }
