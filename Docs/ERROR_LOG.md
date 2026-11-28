@@ -2,16 +2,39 @@
 
 這份紀錄供 `HANDOFF2.md` 的實作與驗證使用。每次出現錯誤、視覺退步或錯誤推論，當次增列一筆：寫明變更、可重現的症狀、已證實與仍待查的原因、回退／修正、下一次試驗前的檢查。未證實的原因不得寫成結論；保留診斷圖片與 log 路徑。正式截圖只放在 `Saved/Screenshots` 根目錄，失敗圖放 `Saved/DebugShots`。
 
-## 2026-11-29　換物理後端的重載期間，`set` 直接沒有回覆
+## 2026-11-29　把「不是 JSON 的回覆」印成「沒有回覆」，然後去追一個不存在的 bug
 
-- **症狀**：詳細屬性逐格套用時連續改 `physics.hair.back` → `front` → `side`，第一格成功，
-  後兩格的 `reader_call set` **沒有任何回覆**（不是 busy、不是錯誤，是空的），於是腳本判成 FAIL。
-  等重載完再送同樣兩格就都成功。
-- **已證實**：換 PhysX／FleX 會重新載入模型（`AGENTS.md` 已寫），重載那段時間是這兩次沒回覆的時間窗。
-- **未證實**：沒回覆的確切機制（信箱被丟掉、逾時、還是回覆寫不出去），這次沒有往下查。
-- **影響**：自動化一格一格走的時候會看到假 FAIL。人手操作不太會撞到，因為會等畫面回來。
-- **下次**：要麼在重載期間讓 `set` 答一句「忙碌中」，要麼讓它排隊；在那之前，自動化腳本碰到
-  沒回覆要重試一次再判定。
+- **我寫錯的**：屬性逐格走查的腳本只會解 JSON，解不出來就印 `no answer`。連改三格
+  `physics.hair.*` 時後兩格印了 `no answer`，我就在 `Docs/CHARACTER_EDITOR_MCP_COVERAGE.md`
+  與這份紀錄裡寫成「`set` 直接沒有回覆（不是忙碌、不是錯誤，是空的）」。**那句話我證不出來。**
+- **實際上**：讀卡器過了 deadline 會答 `Request expired; re-query state before retrying`，
+  忙碌時會答 `Busy: the card reader is loading...`，`ok-game-mcp` 等不到會印
+  `the card reader did not answer in N s`。三種都是回覆，只是都不是 JSON。
+  回去重現同一串（`physics.hair.back` 套用完立刻送 `front`）這次直接成功，拿不到當時的原文。
+- **修正**：`Tools/tests/property_cell_walk.lua` 解不出 JSON 時改印**原始回覆**。
+  下一次再發生，紙上就會寫著它到底說了什麼，而不是「沒有回覆」。
+- **教訓**：工具自己的輸出也是證據的一部分。把「我看不懂」寫成「它沒講」，等於自己造一個 bug 出來，
+  而且會讓別人照著去改一個沒壞的地方。
+
+## 2026-11-29　配對畫面男角頭髮整片純黑：不是男角那條路，是頭髮光澤色根本沒接進畫面
+
+- **症狀**：讀卡器配對畫面裡男角（遊戲目錄的 `KK_224305.png`）頭髮整片純黑、毫無明暗；
+  女角正常。`settling` 顯示 `materials_ready: true`、`shaders_compiling: false`，不是編譯中。
+- **查出來的**：
+  1. 把**女角**的 `hair.parts.0.baseColor` 設成 (0,0,0) 再套用，女角的頭髮也變成一模一樣的純黑。
+     所以與男女無關，是「底色是黑的」就這樣。男角卡的頭髮底色在卡裡本來就是 `(0,0,0,1)`
+     （log 的 `OK head item draw ... color=(0,0,0,1)`），女角是 `(0.97,0.93,0.95)`。
+  2. 底色黑的情況下，把 `hair.parts.0.glossColor` 設成亮黃 (1,0.9,0.2)：**畫面完全沒變**。
+  3. 把底色改成中灰紫 (0.35,0.33,0.4)、光澤仍是亮黃：頭髮有明暗了（髮絲深淺看得出來），
+     但**沒有任何黃色光澤**。所以光澤色無論底色是什麼都沒有作用，只是底色黑的時候整片一起黑。
+- **線索**：`_GlossColor` 在 Rust 這邊有解析也有寫進材質（`accessories.rs`
+  `set_material_color(mesh,"_GlossColor",hair.gloss_color)`），在
+  `Plugins/KKRuntimePose/.../SharedShaders/KoikanoHairSun*Bindings.inl` 也看得到，
+  但 `Plugins/KKUnityBundle`（讀卡器預覽建材質的地方）與 `Source/OpenKoikatsu` **一次都沒有引用它**。
+  讀卡器預覽的頭髮光澤是靠 `_HairGloss` 貼圖（`KoikanoHairGlossUv.inl`、`HairGlossST`），
+  看起來是被底色乘過去的。
+- **沒做的**：沒有修。要修的是讀卡器預覽材質把 `_GlossColor` 接起來，並和原作比對黑髮該長什麼樣；
+  那要拿原作當參照，是另一件事。
 
 ## 2026-11-29　套件裡開原作卡，畫面上寫的是開發用的半句話
 

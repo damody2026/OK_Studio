@@ -72,16 +72,25 @@ for i, item in ipairs(todo) do
     io.write(("%-44s SKIP  not a parameter here\n"):format(item.key)); goto continue
   end
   do
-    local set = parse(run("reader_call",
+    local raw_set = run("reader_call",
       ('{"action":"set","edits":[{"key":"%s","value":%s}]}'):format(item.key, item.value),
-      SCRATCH .. "\\set.json"))
+      SCRATCH .. "/set.json")
+    local set = parse(raw_set)
     if not set or (set.pending_properties or 0) < 1 then
-      io.write(("%-44s FAIL  set did not stage it (%s)\n"):format(item.key,
-        set and tostring(set.property_status):sub(1, 70) or "no answer"))
+      -- Print what actually came back. An answer that is not JSON is still an answer: the card reader says
+      -- "Request expired; re-query state before retrying" and the tool says "the card reader did not answer in
+      -- N s". Printing either of those as "no answer" sent me looking for a missing reply that was never
+      -- missing (2026-11-29, the physics-backend cells).
+      io.write(("%-44s FAIL  set did not stage it: %s\n"):format(item.key,
+        set and tostring(set.property_status):sub(1, 70) or (raw_set:gsub("%s+", " "):sub(1, 150))))
       bad = bad + 1; goto continue
     end
-    local applied = parse(run("reader_call", '{"action":"apply"}', SCRATCH .. "\\apply.json"))
-    if not applied then io.write(("%-44s FAIL  apply gave no answer\n"):format(item.key)); bad = bad + 1; goto continue end
+    local raw_apply = run("reader_call", '{"action":"apply"}', SCRATCH .. "/apply.json")
+    local applied = parse(raw_apply)
+    if not applied then
+      io.write(("%-44s FAIL  apply: %s\n"):format(item.key, raw_apply:gsub("%s+", " "):sub(1, 150)))
+      bad = bad + 1; goto continue
+    end
     local status = tostring(applied.property_status or "")
     if (applied.pending_properties or 0) ~= 0 then
       io.write(("%-44s FAIL  still staged after apply: %s\n"):format(item.key, status:sub(1, 70)))

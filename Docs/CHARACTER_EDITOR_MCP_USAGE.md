@@ -268,6 +268,7 @@ Tools/lua/lua.exe Tools/character_mcp/build.lua --test
 | `character_state` | 無；正式人物狀態及版本 |
 | `editor_progress` | 無；不排在長作業後的診斷 heartbeat |
 | `character_load` | S、R、path；載入 PNG 卡 |
+| `reader_call action=open`（ok-game-mcp） | path｜index｜兩者都不給（開目前選中的那張）；**從卡牆進到人物編輯模式**的唯一一條路，等同按「載入3D」。下面每一個會改卡的動作都要求已經在編輯模式，所以它們都不可能是帶你進去的那一個 |
 | `parameters_list` | S；參數目錄／分頁搜尋 |
 | `parameters_get` | S、keys；讀取值 |
 | `parameters_set` | S、R、edits；批次寫入 |

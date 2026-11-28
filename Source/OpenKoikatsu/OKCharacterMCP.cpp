@@ -481,7 +481,7 @@ void UOKCharacterController::TickCharacterMCP()
  if(!S.Request)return;if(!FMath::IsFinite(S.Deadline)||FDateTime::UtcNow().ToUnixTimestamp()>S.Deadline){Finish(S,nullptr,TEXT("Request expired; re-query state before retrying"),TEXT("expired"));return;}
  if(S.Phase==6){DriveShapeRamp(this,S);return;}
  if(S.Phase>0&&Busy(this)){S.ReadyAt=0;return;}
- auto LoadCard=[&](const FString& Path){bIndependentCards=!UKKCardWorkspace::PortableSourcePath(Path).IsEmpty();int32 Index=Entries.IndexOfByPredicate([&](const auto& E){return FPaths::IsSamePath(E.Path,Path);});if(Index==INDEX_NONE){FKKCardListEntry E;E.Path=Path;E.FileName=FPaths::GetCleanFilename(Path);Index=Entries.Add(E);}SelectIndex(Index);if(SelectedIndex!=Index){Finish(S,nullptr,TEXT("Card could not be read"));return;}OnLoad3D();S.Selection=SelectedIndex;S.Outfit=OutfitIndex;S.Source=Source(this);S.Phase=4;S.ReadyAt=0;};
+ auto LoadCard=[&](const FString& Path){bIndependentCards=!UKKCardWorkspace::PortableSourcePath(Path).IsEmpty();int32 Index=Entries.IndexOfByPredicate([&](const auto& E){return FPaths::IsSamePath(E.Path,Path);});if(Index==INDEX_NONE){FKKCardListEntry E;E.Path=Path;E.FileName=FPaths::GetCleanFilename(Path);Index=Entries.Add(E);}SelectIndex(Index);if(SelectedIndex!=Index){Finish(S,nullptr,TEXT("Card could not be read"),TEXT("load_failed"));return;}OnLoad3D();S.Selection=SelectedIndex;S.Outfit=OutfitIndex;S.Source=Source(this);S.Phase=4;S.ReadyAt=0;};
  const bool Interaction=bInteractionOnly||InteractionWidget||InteractionScene||bEnterInteractionAfterLoad;
  // The card wall and the state need no character.
  if(S.Phase==0&&S.Action==TEXT("state")){Finish(S,State(this,S));return;}
@@ -492,6 +492,36 @@ void UOKCharacterController::TickCharacterMCP()
   // folder): answering ok then made the next 載入3D open the old card (2026-11-19, f-sceneload: always card 0).
   if(SelectedIndex!=int32(Index)){const FString* Why=UnopenableCards.Find(Wanted);Finish(S,nullptr,FString::Printf(TEXT("Card %d (%s) did not open, the selection stays on card %d: %s"),int32(Index),*FPaths::GetCleanFilename(Wanted),Was,Why?**Why:TEXT("not selected")),TEXT("load_failed"));return;}
   Finish(S,State(this,S));return;}
+ // The one way from the card wall INTO character edit mode. Everything else that touches a card already requires
+ // being there, so none of them can be what gets you there, and `load` only works while no preview actor exists at
+ // all -- which left pressing the 載入3D button by its (translated) caption as the only way for a tool
+ // (2026-11-29, driving a package's reader). path or index opens that card; neither opens the selected one.
+ if(S.Phase==0&&S.Action==TEXT("open"))
+ {
+  if(Busy(this)){FinishBusy();return;}
+  if(Interaction){Finish(S,nullptr,TEXT("In the 1-on-1 scene: leave it before opening a card"),TEXT("wrong_screen"));return;}
+  FString Path;double Index=-1;
+  if(S.Request->TryGetStringField(TEXT("path"),Path)&&!Path.IsEmpty())
+  {
+   if(FPaths::IsRelative(Path)||!FPaths::GetExtension(Path).Equals(TEXT("png"),ESearchCase::IgnoreCase)||!IFileManager::Get().FileExists(*Path))
+   {Finish(S,nullptr,TEXT("Provide an existing absolute PNG card path"),TEXT("bad_request"));return;}
+   LoadCard(Path);return;
+  }
+  if(S.Request->TryGetNumberField(TEXT("index"),Index))
+  {
+   if(!Entries.IsValidIndex(int32(Index))){Finish(S,nullptr,TEXT("No such card index"),TEXT("bad_request"));return;}
+   const FString Wanted=CardSources.Contains(int32(Index))?CardSources[int32(Index)].Key:Entries[int32(Index)].Path;
+   const int32 Was=SelectedIndex;SelectIndex(int32(Index));
+   if(SelectedIndex!=int32(Index))
+   {const FString* Why=UnopenableCards.Find(Wanted);
+    Finish(S,nullptr,FString::Printf(TEXT("Card %d (%s) did not open, the selection stays on card %d: %s"),int32(Index),*FPaths::GetCleanFilename(Wanted),Was,Why?**Why:TEXT("not selected")),TEXT("load_failed"));return;}
+  }
+  if(!Entries.IsValidIndex(SelectedIndex)){Finish(S,nullptr,TEXT("No card is selected: give path or index, or select one first"),TEXT("bad_request"));return;}
+  // A card that already failed to open stays in the list, marked. Say why rather than start a load that repeats it.
+  if(const FString* Why=UnopenableCards.Find(Entries[SelectedIndex].Path))
+  {Finish(S,nullptr,FString::Printf(TEXT("%s did not open: %s"),*Entries[SelectedIndex].FileName,**Why),TEXT("load_failed"));return;}
+  OnLoad3D();S.Selection=SelectedIndex;S.Outfit=OutfitIndex;S.Source=Source(this);S.Phase=4;S.ReadyAt=0;return;
+ }
  if(S.Phase==0&&S.Action==TEXT("load")&&!Interaction&&!IsValid(PreviewActor)){FString Path;if(Busy(this)){FinishBusy();return;}if(!S.Request->TryGetStringField(TEXT("path"),Path)||FPaths::IsRelative(Path)||!FPaths::GetExtension(Path).Equals(TEXT("png"),ESearchCase::IgnoreCase)||!IFileManager::Get().FileExists(*Path)){Finish(S,nullptr,TEXT("Provide an existing absolute PNG card path"),TEXT("bad_request"));return;}LoadCard(Path);return;}
  if(!bOkStudioOpen&&GetVisibility()==ESlateVisibility::Collapsed){Finish(S,nullptr,TEXT("In the 1-on-1 scene: use ui_widgets, ui_press, ui_set"),TEXT("wrong_screen"));return;}
  static const TSet<FString> InInteraction={TEXT("controls"),TEXT("control_set"),TEXT("action"),TEXT("screenshot")};
