@@ -2589,14 +2589,16 @@ fn native_material_editor_normal_rt_encodes_linear_source_rgb() {
 }
 
 #[test]
-fn native_material_editor_normal_srgb_source_is_not_encoded_twice() {
+fn native_material_editor_normal_srgb_source_reads_its_stored_vector() {
+    // 2026-11-29: a normal map is never sRGB-linearised (before, 188 became 128 here and a neutral 128 became 55).
+    // The native draw samples the sRGB-encoded copy through an sRGB view, so the shader reads the stored 188 back.
     let source=encode_png(&image::RgbaImage::from_pixel(1,1,image::Rgba([32,188,188,73]))).unwrap();
-    let linear=convert_runtime_normal_map_sampled(source.clone(),true);
-    assert_eq!(crate::teximg::load_from_memory(&linear).unwrap().into_rgba8().get_pixel(0,0).0,[255,128,128,73]);
-    let encoded=linear_texture_to_srgb_png(&linear).unwrap();
-    assert_eq!(crate::teximg::load_from_memory(&encoded).unwrap().into_rgba8().get_pixel(0,0).0,[255,188,188,73]);
-    let wrong=linear_texture_to_srgb_png(&convert_runtime_normal_map_sampled(source,false)).unwrap();
-    assert!(crate::teximg::load_from_memory(&wrong).unwrap().into_rgba8().get_pixel(0,0)[1]>210);
+    let converted=convert_runtime_normal_map_sampled(source,true);
+    assert_eq!(crate::teximg::load_from_memory(&converted).unwrap().into_rgba8().get_pixel(0,0).0,[255,188,188,73]);
+    let encoded=linear_texture_to_srgb_png(&converted).unwrap();
+    let sampled=crate::teximg::load_from_memory(&encoded).unwrap().into_rgba8().get_pixel(0,0).0;
+    for c in 1..3 {assert!((crate::texture_bake::srgb_to_linear_u8(sampled[c]) as i16-188).abs()<=1,"{sampled:?}");}
+    assert_eq!(sampled[3],73);
 }
 
 #[test]
@@ -2617,13 +2619,28 @@ fn body_under_rows_match_native_rt_coordinates() {
 }
 
 #[test]
+fn opaque_normal_override_keeps_its_red_as_x() {
+    // 2026-11-29, deliberately unlike the game's normal_convert: an opaque source (no x in alpha) keeps red as x;
+    // one pixel below 255 means the alpha carries x and is left alone.
+    let opaque=encode_png(&image::RgbaImage::from_raw(1,2,vec![40,128,250,255, 200,90,240,255]).unwrap()).unwrap();
+    let out=crate::teximg::load_from_memory(&convert_runtime_normal_map_rows(opaque,true,false)).unwrap().into_rgba8();
+    assert_eq!(out.get_pixel(0,0).0,[255,128,250,40]);
+    assert_eq!(out.get_pixel(0,1).0,[255,90,240,200]);
+    let dxt5nm=encode_png(&image::RgbaImage::from_raw(1,2,vec![255,128,128,128, 255,90,90,254]).unwrap()).unwrap();
+    let out=crate::teximg::load_from_memory(&convert_runtime_normal_map_rows(dxt5nm,true,false)).unwrap().into_rgba8();
+    assert_eq!(out.get_pixel(0,0).0,[255,128,128,128]);
+    assert_eq!(out.get_pixel(0,1).0,[255,90,90,254]);
+}
+
+#[test]
 fn normal_override_keeps_texture_container_rt_rows() {
     let source=image::RgbaImage::from_raw(1,2,vec![255,188,128,73,255,80,220,191]).unwrap();
     let png=encode_png(&source).unwrap();
     let output=convert_runtime_normal_map_rows(png.clone(),true,false);
     let actual=crate::teximg::load_from_memory(&output).unwrap().into_rgba8();
-    assert_eq!(actual.get_pixel(0,0).0,[255,128,55,73]);
-    assert_eq!(actual.get_pixel(0,1).0,[255,20,183,191]);
+    // values as stored (no sRGB linearisation since 2026-11-29); rows kept as given (flip_rows false)
+    assert_eq!(actual.get_pixel(0,0).0,[255,188,128,73]);
+    assert_eq!(actual.get_pixel(0,1).0,[255,80,220,191]);
     assert_ne!(output,convert_runtime_normal_map_rows(png,true,true));
 }
 #[test]

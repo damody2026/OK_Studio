@@ -434,8 +434,12 @@ pub(crate) fn convert_runtime_normal_map_rows(png: Vec<u8>,source_srgb:bool,flip
 /// Unity's UnpackNormalmapRGorAG for a non-DXT5nm map. A source whose alpha carries x (any pixel below 255) is as before.
 /// OK_NORMAL_X_FROM_RED=0 restores the game's conversion (comparisons against a game dump).
 fn normal_x_from_red() -> bool { std::env::var("OK_NORMAL_X_FROM_RED").map_or(true, |v| v != "0") }
-/// Diagnostic: OK_NORMAL_RAW=1 keeps an sRGB source's G/B (and the x taken from red) as stored instead of linearised.
-fn normal_raw() -> bool { std::env::var_os("OK_NORMAL_RAW").is_some() }
+/// A normal map's values are vectors, never sRGB-decoded (2026-11-29, a fix, unlike x from red above, which deliberately
+/// departs from the game). Before, a source taken as sRGB (every MaterialEditor override) had G/B linearised here and
+/// was then sampled through an sRGB view of its re-encoding, so the shader read the linearised value: a neutral 128
+/// became 55, y = -0.57, and every such normal tipped one way (KKUTS clothes from the front sat in shade). Now the
+/// shader reads the stored value. OK_NORMAL_RAW=0 brings the old linearisation back.
+fn normal_raw() -> bool { std::env::var("OK_NORMAL_RAW").map_or(true, |v| v != "0") }
 pub(crate) fn convert_runtime_normal_map_rows_uncached(png: Vec<u8>,source_srgb:bool,flip_rows:bool) -> Vec<u8> {
     let source_srgb = source_srgb && !normal_raw();
     crate::teximg::load_from_memory(&png).ok()
