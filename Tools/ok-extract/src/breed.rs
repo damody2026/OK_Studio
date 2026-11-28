@@ -1153,6 +1153,18 @@ pub fn with_parents(bytes: Vec<u8>, path: &Path) -> Result<std::sync::Arc<Vec<u8
     Ok(card)
 }
 
+/// A dependent child's card as it opens -- hers merged with her ancestors' -- with the record of whom she depends on
+/// cleared. These are bytes to **open**, not to write: the opener merges by what `okDn` says, and a merged card still
+/// says it, so opening the merged bytes from somewhere else (the library's `work/` copy a strict open makes) would go
+/// looking for her parents a second time, from a folder they are not near. `export_into` writes a card like this on
+/// purpose and records `exported_from`; a save only opens one.
+pub fn merged_for_open(bytes: Vec<u8>, path: &Path) -> Result<Vec<u8>, String> {
+    let whole = with_parents(bytes, path)?;
+    let Some(mut record) = dna(&whole) else { return Ok(std::sync::Arc::unwrap_or_clone(whole)) };
+    record["depends"] = serde_json::Value::Null;
+    crate::tree_answers::with_chunk(&whole, DNA_CHUNK, &serde_json::to_vec(&record).unwrap())
+}
+
 /// File operations for the CLI (`--oklib breed`) and the reader (`ok_breed_file`).
 pub mod file {
     use super::*;
@@ -1404,6 +1416,28 @@ mod parent_lookup_tests {
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&other);
         if let Some(p) = elsewhere.parent() { let _ = std::fs::remove_dir_all(p); }
+    }
+
+    /// The bytes a save opens must not say "I depend on my parents" any more: a strict open copies the card into the
+    /// library's `work/` folder, and from there the merge would start again, looking for parents that are nowhere near
+    /// it. Measured as exactly that: `--oklib card` on a child whose parents were only findable from her own folder
+    /// failed inside the refreshed open with "her parent ... is missing" (2026-11-28).
+    #[test]
+    fn the_merged_card_a_save_opens_no_longer_depends_on_anyone() {
+        let root = temp("merged");
+        let id = "c".repeat(64);
+        std::fs::write(root.join("mother.png"), card(&id)).unwrap();
+        let record = serde_json::json!({ "generation": 1, "depends": { "mother": true, "father": false },
+            "mother": { "name": "Mother", "file": "mother.png", "id": id, "relative": "mother.png" } });
+        let child = crate::tree_answers::with_chunk(&card(&"d".repeat(64)), DNA_CHUNK, &serde_json::to_vec(&record).unwrap()).unwrap();
+        let child_path = root.join("child.png");
+        std::fs::write(&child_path, &child).unwrap();
+        assert!(is_dependent(&child), "the fixture has to be a dependent child");
+        let merged = merged_for_open(child, &child_path).unwrap();
+        assert!(!is_dependent(&merged), "a save would open these bytes and merge all over again");
+        // Her own file is untouched: only what a save *opens* loses the record, never what it writes.
+        assert!(is_dependent(&std::fs::read(&child_path).unwrap()), "the card on disk must still be the dependent one");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The search must not become a walk of a card library, and must not follow a junction into one.

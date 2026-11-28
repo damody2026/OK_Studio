@@ -1710,7 +1710,11 @@ void UOKCharacterController::FinishOkCardSave(const FString& Output,const FStrin
   FString Summary;const double Start=FPlatformTime::Seconds();
   const bool Made=FOkSession::MakeOkCard(Output,Output,Summary);
   UE_LOG(LogTemp,Display,TEXT("OK card save made=%d seconds=%.3f output=%s summary=%s"),Made,FPlatformTime::Seconds()-Start,*Output,*Summary);
-  const FString Note=Made?TEXT("\n已轉成 OK 卡（OK 共用資源 + 卡內資源）。"):TEXT("\nOK 卡轉換失敗：")+Summary;
+  // A bred child that depends on her parents stays that way, and the message says so: a save must never quietly turn
+  // the small card that needs her parents into the whole one that does not (ffi.rs `depends=parents`, 2026-11-28).
+  const bool Depends=Summary.Contains(TEXT("depends=parents"));
+  const FString Note=Made?(Depends?TEXT("\n已轉成 OK 卡，並保持依賴父母（她自己只放父母沒有的部分；要單獨帶走用「匯出完整卡」）。")
+   :TEXT("\n已轉成 OK 卡（OK 共用資源 + 卡內資源）。")):TEXT("\nOK 卡轉換失敗：")+Summary;
   AsyncTask(ENamedThreads::GameThread,[Weak,Output,Message,Note,Made,Busy](){
    // The mods' card data goes in last: the OK card is made again from the file above (okMx carried over).
    if(auto* Widget=Weak.Get())OKReaderMods::Saved(Widget,Output);

@@ -1836,6 +1836,15 @@ pub fn remake_ok_card(lib: &Path, game: &Path, card: &Path) -> Result<(String, u
     // chunks): when they still cover every outfit it is kept as it is, with its digest and models made again. Made
     // from the zipmods only otherwise: a player without the card's third-party zipmods could not save an edited OK
     // card at all (tester's alice, 2026-11-16: 30 things lacking).
+    // A bred child that depends on her parents is kept dependent, and that is decided here rather than left to
+    // whether she happens to carry answers of her own: she opens through her parents' cards, so her own file holds
+    // only what they do not. Before this, such a card went to `refresh_edited_ok_card`, which declines a card with no
+    // `okLt` of its own (a child whose answers her parents already cover), and the card-data remake below would then
+    // seal everything it read into her -- an 11 MB child silently becoming a 36 MB card that no longer needs anyone,
+    // which the user never asked for and could not see (2026-11-28).
+    if crate::breed::is_dependent(&std::fs::read(card).map_err(|e| format!("{}: {e}", card.display()))?) {
+        return refresh_dependent_child(lib, card);
+    }
     let refreshed = match refresh_edited_ok_card(lib, card) {
         Ok(Some(made)) => return Ok(made),
         Ok(None) => None,
@@ -1845,6 +1854,52 @@ pub fn remake_ok_card(lib: &Path, game: &Path, card: &Path) -> Result<(String, u
         Some(own) => format!("{e} (with its own pack and answers: {own})"),
         None => e,
     })
+}
+
+/// `remake_ok_card` for a bred child that depends on her parents (`okDn` with `depends`): she is opened **as she
+/// opens** -- her own card merged with her parents' and theirs (`breed::with_parents`) -- and only her `okLb` (digest
+/// and models) is written again. Her own pack and answers, and the record of who her parents are, stay exactly as they
+/// were, so the saved card is still the small dependent one.
+///
+/// It never falls back to making a whole card. Carrying everything is a different card (and roughly three times the
+/// size); the user asks for that with 匯出完整卡 / `--oklib breed-export`, and a save must not quietly do it instead.
+/// So when the refreshed open cannot be done -- her parents' cards are not findable, or an edit needs something nobody
+/// has -- this fails and says so.
+fn refresh_dependent_child(lib: &Path, card: &Path) -> Result<(String, usize, Vec<u8>, usize), String> {
+    let own = std::fs::read(card).map_err(|e| format!("{}: {e}", card.display()))?;
+    let explain = |what: &str, e: String, whole: usize| {
+        // One reason, not one per outfit and clothing state: `open_outfits` joins every variant's failure with " | ",
+        // and the same "her parent is missing" then arrives forty times over in the one line the reader shows.
+        let first = e.split(" | ").next().unwrap_or(&e).to_owned();
+        let e = if first.len() < e.len() { format!("{first}（其餘服裝同一個原因）") } else { e };
+        // The whole size is only known once the merge succeeded; when it did not, saying "0.0 MB" would be a lie.
+        let sizes = if whole > 0 { format!("她自己只有父母沒有的部分：{:.1} MB，整包會是 {:.1} MB", own.len() as f64 / 1e6, whole as f64 / 1e6) }
+            else { format!("她自己只有父母沒有的部分：{:.1} MB", own.len() as f64 / 1e6) };
+        format!("{e}\n這張卡是配種出來的孩子，開卡要讀父母的卡（{sizes}）。\
+{what}另存不會自動把她變成完整卡 —— 那是另一種卡，要的話用「匯出完整卡」（--oklib breed-export）明確做一張。")
+    };
+    let whole = crate::breed::merged_for_open(own.clone(), card)
+        .map_err(|e| explain("把父母的卡放回去，或和她放在一起，就能照常另存。", e, 0))?;
+    ensure_library(lib)?;
+    let store = active().ok_or("library not active")?;
+    // Nothing an earlier open in this process kept may stand in for this card's reads (as make_ok_card).
+    crate::unity::release_bundle_caches();
+    crate::clear_entry_memo();
+    store.forget_models();
+    let t_refresh = std::time::Instant::now();
+    open_outfits(lib, &whole, "refresh").map_err(|e| explain("", e, whole.len()))?;
+    crate::profile_tick("refresh: every outfit opened", t_refresh);
+    let touched: Vec<String> = store.touched().iter().map(id_hex).collect();
+    let nocache = std::env::var_os("OK_NOCACHE");
+    std::env::set_var("OK_NOCACHE", "1");
+    let digest = session_hash_outfit(lib, card, 0);
+    if nocache.is_none() { std::env::remove_var("OK_NOCACHE"); }
+    let (digest, parts, _) = digest.map_err(|e| explain("", e, whole.len()))?;
+    let made = ok_card_with_answers(&own, &touched, &digest)?;
+    let pack = png_chunk(&made, PACK_CHUNK).map_or(0, <[u8]>::len);
+    eprintln!("ok-extract: {}: 保持依賴父母（她自己 {:.1} MB，整包會是 {:.1} MB；digest {digest}）",
+        card.display(), made.len() as f64 / 1e6, whole.len() as f64 / 1e6);
+    Ok((digest, parts, made, pack))
 }
 
 /// `remake_ok_card` for an OK card carrying its answers (`okLt`): every outfit opened strictly from its own data and
