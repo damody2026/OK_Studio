@@ -1,97 +1,145 @@
-# 三樹整合預檢（2026-11-28，e-cardload）
+# 三樹整合預檢（2026-11-28，e-cardload；14:46 重新盤點）
 
-**只是預檢，沒有做任何整合。** 沒有 merge、沒有 cherry-pick、沒有動別人的樹（三棵都只讀）。
-整合的時機由使用者決定，順序照慣例：先提交全部已完成的工作，全部合併後才編譯。
+**只是預檢，沒有做任何整合。** 沒有 merge、沒有 cherry-pick、沒有建暫時分支、沒有動別人的樹
+（三棵都只用 `git -C <路徑> log/diff` 讀）。整合的時機由使用者決定，順序照慣例：先提交全部已完成的
+工作，全部合併後才編譯。
 
-這份東西的用處是：整合的人不必自己從三棵樹的 175 個 commit 裡重建上下文，直接看哪些檔案會撞、
-撞的是不是同一件事、建議怎麼解。
+這份東西的用處是：整合的人不必自己從三棵樹的 268 個 commit 裡重建上下文，直接看哪些檔案會撞、
+撞的是不是同一件事、建議怎麼解。**今天早上那一版已經過時**（當時 E 55 個 commit、F 43 個、重疊 20 檔），
+這一版是 14:46 的狀態。
 
-## 共同起點
+## 共同起點與現況
 
-三棵樹最新的共同 commit 是 **`60aa6208a`（2026-11-26 10:51）**，也就是上一次整合本身。從那裡起：
+三棵樹最新的共同 commit 仍是 **`60aa6208a`（2026-11-26 10:51）**，也就是上一次整合本身。從那裡起：
 
-| 樹 | 路徑 | 分支 | commit 數 | 改到的檔案 |
-|---|---|---|---:|---:|
-| C | `C:\portable\OpenKoikatsu` | master | 77 | 35 |
-| E | `E:\OpenKoikatsu` | master | 55 | 158 |
-| F | `F:\OpenKoikatsu` | master | 43 | 28 |
+| 樹 | 路徑 | 分支 | HEAD | commit 數 | 改到的檔案 |
+|---|---|---|---|---:|---:|
+| C | `C:\portable\OpenKoikatsu` | master | `bb9530777` | 118 | 65 |
+| E | `E:\OpenKoikatsu` | master | `fbcf69871` | 95 | 180 |
+| F | `F:\OpenKoikatsu` | master | `f4cbd6122` | 55 | 40 |
 
-**兩棵以上都改到的檔案共 20 個。** 其餘的各自獨佔，整合時不會撞。
+各自這一天在共用檔案上做的事，一句話：
 
-## 三件不能弄錯的
+- **C**：街區（ok-rules 的話題成功率／喜好／告白提示與版本戳、街區場景第 16–17 輪）、
+  `unreal_slot.lua`、`ok-game-mcp` 的 goto、以及開卡的 bundle 來源除錯（`OK_DEBUG_BUNDLE_SOURCE`、
+  `OK_DEBUG_MEMO`）與「錄 OK 卡時把嚴格開卡不准用的答案寫進卡裡」。
+- **E**：讀卡器的多套 UI（`swiss`／`legacy`）、進度條、打包版的頁面定義與介面選擇、三支打包 smoke 測、
+  `catalog_watch::settle`、開卡路徑的幾處（normal map 階段、衣服 GPU 列序）。
+- **F**：`oklib` 的 `tree_identity`／`shared_memo_key`／`find_parent`／`refresh_dependent_child`／
+  `absent_at_zero`、配種與頭髮、打包閘（`resources_stamp`、`--check-only`）、Studio 的讀取報告、
+  以及 `settle` 的 20 ms 靜默窗。
 
-這三件如果照「留一邊」解，會重演 11-26 那次的事故（整合把兩邊的分支都留下，造成 `plugins.rs` 死碼、
-Accessory States 三個欄位消失一整週）。
+**兩棵以上都改到的檔案共 29 個**（早上是 20 個）。其餘各自獨佔，整合時不會撞。
 
-### 1. `Tools/ok-extract/src/appearance/properties/plugins.rs` —— **C 的那份是壞的，要被覆蓋**
+## 四件不能弄錯的
 
-- E 與 F 現在**逐位元組相同**（`2dc0c480`）：F 的 `7ffca7ede` 與 E 的 `6726a7821` 修的是**同一處**，
-  E 的 `fae2f83e5` 已經把兩邊對齊。
-- C 還是舊的那份（`47737f68`），**也就是還帶著那個重複 match 分支的死碼**。
-- **怎麼解**：取 E／F 的版本。合併工具若把 C 當成一邊來「保留」，長紅測試會再回來。
-  合併後跑 `cargo test --release --lib` 確認那條外掛屬性的整數欄位測試是綠的。
+照「留一邊」解會出事的，今天多了一件（`settle`）。
 
-### 2. `Tools/ok-extract/src/oklib.rs` —— **C 與 F 改的是同一個函式的相鄰兩行，兩邊都要留**
+### 1. `Tools/ok-extract/src/appearance/catalog_watch.rs` —— **E 與 F 各寫了一份 `settle`，取一份，別兩份都留**
 
-同一個 `get` 裡：
+兩棵樹的這個檔**只差 `settle` 的函式本體**（其餘逐行相同：`Tree` 的 doc comment、`changed()` 的註解、
+`watch_delivery_is_late_but_never_lost` 都一樣）。兩份做的是同一件事，寫法不同：
 
-- **C**（`ead2d7019`、`7012f4349`）把 `get_own` 那一支展開：錄製 OK 卡時，基礎庫給的答案若嚴格開卡不准用，
-  要寫進卡裡（否則轉卡報「沒有缺」而開卡報「N 個沒答案」）。
-- **F**（`efab4de8c` 等 7 個 commit，共 +284／−10）把 `pack()` 那一支加上 `note_pack_use(...)`，
-  那是 `pack-trim` 用來知道「開卡實際從卡自己的包讀了什麼」的紀錄點。
-- `note_pack_use` **只有 F 有**（新函式），所以合併時定義與呼叫要一起進來。
-- **怎麼解**：人工合併，兩個分支各自保留。留一邊會靜悄悄拿掉 C 的嚴格開卡紀錄，或讓 F 的 `pack-trim`
-  裁到不該裁的東西。E 在這個檔只有 `478e58a8e` 的 unused import 清理（+2／−2），與兩邊都不衝突。
+- **F**（`897ab31f6`）：先 `while !watch.changed()` 等第一次投遞，再 `while quiet.elapsed()<20ms` 等安靜。
+- **E**（撿 F 的修法時自己寫的）：一個迴圈，`quiet_since` 在每次 `changed()` 時重設，`None` 時代表還沒投遞過。
 
-### 3. `Tools/unreal_slot.lua` —— **以 C 為準，不是衝突但別被覆蓋回去**
+兩者都是「等到一次投遞 → 再等樹安靜 20 ms → 5 秒上限」，失敗訊息也都分得出
+`a completed change was never delivered` 與 `changes never stopped arriving`。
 
-- C 改了三次（`d7c906c93` 同樹編輯器開著就不放行、`78ee8a52c` 死 claim 自動釋放、`d43eda380` 檔頭寫明
-  「整機只跑 C 這支，合併時以 C 為準」），現在 778 行。
-- E 與 F 的副本都還是基準那份（`8145587d`，595 行，兩邊逐位元組相同），**沒有人改過**，所以不會產生衝突。
-- **怎麼解**：讓 C 的覆蓋過去就好。要注意的是別讓「E／F 的副本比較舊」被當成反向改動。
+- **怎麼解**：**取其中一份就好**（我建議取 F 的，它是原始那份，E 是照它重寫的）。
+  危險在於文字合併會把兩份疊在一起 —— 那會是兩個 `settle` 定義（編不過），
+  或更糟：疊成一個把 20 ms 那段漏掉的版本，而那正是 §20 那條間歇紅的解藥。
+- 合併後跑 `cargo test --release --lib sqlcache::inventory` 幾百輪確認不再間歇紅。
 
-## 20 個重疊檔案逐個
+### 2. `Tools/ok-extract/src/oklib.rs` —— **C 與 F 改的是同一個 `Store::get`，兩邊都要留**
 
-「行段」欄是兩邊改動的行範圍（±3 行上下文）有沒有真的相交 —— 相交才會是合併工具要你決定的衝突。
+這條和早上那版一樣，但位置更精確了。同一個函式裡：
+
+- **C**（`6506a0278`）把 `if let Some(raw) = self.get_own(...) { return Some((raw,false)); }` 展開：
+  錄製中的卡遇到「模型只有第三方 mod 有」或「這個 query 不該由基礎庫回答」時，要 `pack.put_raw(...)`
+  寫進卡裡，否則轉卡報沒有缺、開卡報「N 個沒答案」。
+- **F** 在它上下兩行各加一個 `note_pack_use(id, query, args)`（嚴格分支的 `get_own`、以及最後那行
+  `self.pack().and_then(...)`），那是 `pack-trim` 用來知道「開卡實際從卡自己的包讀了什麼」的紀錄點。
+- 兩邊動到的行**相鄰但不是同一行**，語意也不衝突：合併後的 `get` 要同時有 C 的 recording 區塊和
+  F 的兩個 `note_pack_use`。
+- `note_pack_use` 與 F 的其他新函式（`tree_identity`、`shared_memo_key`、`find_parent`、
+  `refresh_dependent_child`、`absent_at_zero`）**只有 F 有**，定義與呼叫要一起進來，否則連結失敗。
+- E 在這個檔只有兩行（import 與一處 `open_outfits_reporting` 的簽名），與兩邊都不衝突。
+
+### 3. `Tools/ok-extract/src/appearance/properties/plugins.rs` —— **C 的那份是壞的，要被覆蓋**
+
+沒有變：E 與 F 逐位元組相同（`2dc0c480`），C 還停在基準那份（`47737f68`），也就是還帶著重複 match
+分支的死碼。**取 E／F**。合併後跑 `cargo test --release --lib` 確認那條外掛屬性的整數欄位測試是綠的。
+
+### 4. `Tools/unreal_slot.lua` —— **以 C 為準**
+
+C 又改過（整機仲裁、記憶體不足時排隊）。E 與 F 的副本仍是基準那份，沒人動過，所以不會產生衝突；
+讓 C 的覆蓋過去就好，別把「E／F 的比較舊」當成反向改動。
+
+## 29 個重疊檔案逐個
+
+「行段」欄：兩邊改動的行範圍（±3 行上下文）有沒有真的相交。相交才會是合併工具要你決定的衝突。
+每一列的 diff 都實際看過。
 
 | 檔案 | 誰改了什麼 | 行段 | 建議 |
 |---|---|---|---|
-| `Tools/ok-extract/src/appearance/properties/plugins.rs` | E／F 已逐位元組相同（同一處修），C 還是壞的 | 相交 4 處 | **取 E／F**，見上 |
-| `Tools/ok-extract/src/oklib.rs` | C 嚴格開卡紀錄＋bundle 快取鍵；F `pack-trim`／`note_pack_use`；E 只清 import | C／F 相交 2 處 | **人工合併，兩邊都留**，見上 |
-| `Tools/ok-extract/src/clothes_texture.rs` | C 把取 bundle 的鏈改走 `parse_bundle_zip_cached`／`override_bundle_source`；E 新增 `clothes_gpu_bake_rows`（GPU 列序不再繞 PNG） | 相交 2 處（相鄰，不同事） | 兩邊都留；E 的是**新函式**，C 的是**改寫既有鏈**，機械合併即可，但不要把 C 的改寫當成舊碼丟掉 |
-| `Tools/ok-extract/src/unity.rs` | C +79／−6（bundle 快取取樣鍵分不出同一 bundle 的兩份副本）；E −1（unused import） | 不相交 | 直接合；C 的改動要連同它的測試一起看（見下方「順帶提醒」） |
-| `Tools/ok-extract/src/mods.rs` | C 新增 `debug_bundle_source`（`OK_DEBUG_BUNDLE_SOURCE`）；E 的 watch 投遞屏障（測試內）＋import | 不相交 | 直接合 |
-| `Tools/ok-extract/src/extract.rs` | E +39／−30（四個 commit：清 import、ListsStage 少回七個欄位、normal map 提早一階段、衣服 create 列序）；F +7／−1（render style） | 不相交 | 直接合 |
-| `Tools/ok-extract/src/gamefs.rs` | E −1／+1（import）；F +50（配種子女禿頭：繼承的 pack 把同一 zipmod 記在別的資料夾下） | 不相交 | 直接合 |
-| `Tools/ok-extract/src/list.rs` | C +30（錄 OK 卡時寫進嚴格開卡不准用的答案）；E −1（import） | 不相交 | 直接合 |
-| `Tools/ok-extract/src/accessories.rs` | C +9／−3（`OK_DEBUG_BUNDLE_SOURCE`）；E +1／−3（import／mut） | 不相交 | 直接合 |
-| `Source/OpenKoikatsu/OKGalleryWidget.cpp` | E +107／−15（進度條那條線的六個 commit）；F +4（render style 選單） | 相交 1 處：**兩邊都在檔頭加 `#include`**（E `Misc/ScopeExit.h`、F `OKHGShading.h`） | 兩個 include 都留 |
-| `Source/OpenKoikatsu/OKReaderScreen.cpp` | E +249／−18（瑞士 UI、忙碌顯示、進度條收尾）；F −3（刪掉合併留下的重複 include） | 不相交 | 直接合；F 刪的那三行是 11-26 合併的殘留，**不要讓 E 的那一邊把它加回來** |
-| `Source/OpenKoikatsu/OKCharacterController.h` | E +15（多套 UI、背景掃描的狀態）；F +6／−1（`-OKRenderStyle=`、光影選單） | 不相交 | 直接合 |
-| `Source/OpenKoikatsu/OKStreetSocialScene.cpp` | C +65／−15（街區第 16 輪九個 commit：沉默計時、通知收掉、被 held 放開）；E +3／−1（進 1 對 1 的載入提示） | 不相交 | 直接合 |
-| `Plugins/OKStudio/.../OKStudioGame.cpp` | E +16（存場景的載入提示）；F +95／−93（讀取報告列出缺的 zipmod、命令列開場景也開報告） | 不相交 | 直接合；F 的改動量大但與 E 的那一處不同地方 |
-| `Plugins/OKStudio/.../SOKStudioWindows.cpp` | E +7（載入提示）；F +55／−7（讀取報告、「複製缺的 zipmod」） | 相交 1 處：**兩邊都在檔頭加 `#include`**（E `Misc/ScopeExit.h`、F `OKCardAbsentParts.h`） | 兩個 include 都留 |
-| `Content/.../Localization/{en,zh-CN,zh-TW}/ui_text.toml`（三個檔） | C +1（沒有 AI 金鑰時告白後的內建句子）；E +19（1 對 1 台詞、UI 轉圈等） | 不相交 | **兩邊都留**；id 不同，不是同一句 |
-| `AGENTS.md` | C +9／−2（五個 commit：may-build／claim 用法、八條執行緒、索引 schema 綁程式版本等）；E +1（多套 UI） | 不相交 | 兩邊都留 |
-| `Docs/ERROR_LOG.md` | C +89（5 條）、E +212（11 條）、F +213（20 條），三棵都往檔尾附 | **三方都相交**（都在檔尾） | **三邊的條目全部保留**，按日期排好；這是慣例，不是衝突 |
+| `…/appearance/catalog_watch.rs` | E +68／−6、F +69／−6，**只差 `settle` 的本體** | E/F 相交 3 處 | **取一份**（建議 F 的），見上 |
+| `…/appearance/properties/plugins.rs` | E／F 逐位元組相同；C 還是壞的 | E/F 相交 4 處（同一處修） | **取 E／F**，見上 |
+| `Tools/ok-extract/src/oklib.rs` | C +55／−1（錄卡補答案、`OK_DEBUG_MEMO`）；F +357／−14（`note_pack_use`、identity、配種）；E +2／−2 | C/F 相交 2 處 | **人工合併，兩邊都留**，見上 |
+| `Tools/ok-extract/src/mods.rs` | E／F 的最終檔**只差 3 行 import**（F 是超集：`RefCell`／`File`／`ZipArchive`）；C 另外在 ~877 行加 `debug_bundle_source` | E/F 相交 14 處 | **E/F 取 F 的整個檔**，再把 C 那一段函式加回去（位置相隔六百行，機械合併） |
+| `Tools/ok-extract/src/sqlcache/inventory.rs` | F 是超集：同一個測試的 setup 包了兩次 `settle`，E 還是單行 | E/F 相交 4 處 | **取 F 的** |
+| `Tools/ok-extract/src/sqlcache.rs` | E／F 逐位元組相同（`1a638fcd`） | 相交 10 處 | 取任一邊，不是衝突 |
+| `Tools/ok-extract/src/mods_migration_cache.rs` | E／F 逐位元組相同（`af363411`） | 相交 2 處 | 取任一邊 |
+| `Tools/ok-extract/src/clothes_texture.rs` | C 重寫 `named_texture_gpu`（改走 `parse_bundle_zip_cached`／`override_bundle_source`）；E 在它下面新增 `clothes_gpu_bake_rows` 一族與 normal map 的改動 | C/E 相交 2 處（**相鄰，不是同一段**） | 兩邊都留；別把 C 的重寫當舊碼丟掉 |
+| `Tools/ok-extract/src/appearance.rs` | E +9／−1（v1 不在時不送路徑）；F +45（配種相關） | 不相交 | 直接合 |
+| `Tools/ok-extract/src/extract.rs` | E +39／−30；F +11／−2 | 不相交 | 直接合 |
+| `Tools/ok-extract/src/ffi.rs` | E −1（import）；F +5／−1 | 不相交 | 直接合 |
+| `Tools/ok-extract/src/gamefs.rs` | E +1／−1；F +50（配種子女禿頭） | 不相交 | 直接合 |
+| `Tools/ok-extract/src/unity.rs` | C +79／−6（bundle 快取取樣鍵）；E −1 | 不相交 | 直接合（見下方提醒） |
+| `Tools/ok-extract/src/list.rs` | C +30；E −1 | 不相交 | 直接合 |
+| `Tools/ok-extract/src/accessories.rs` | C +9／−3；E +1／−3 | 不相交 | 直接合 |
+| `Tools/ok-rules/src/lib.rs` | C +11／−3（話題成功率、喜好、版本戳）；E +6 | 不相交 | 直接合 |
+| `Source/OpenKoikatsu/OKGalleryWidget.cpp` | E +107／−15；F +9／−1 | 相交 1 處：**兩邊都在檔頭加 `#include`** | 兩個 include 都留 |
+| `Source/OpenKoikatsu/OKReaderScreen.cpp` | E +555／−48（多套 UI 全部）；F −3（刪 11-26 合併留下的重複 include） | 不相交 | 直接合；**別讓 E 那一邊把 F 刪掉的三行加回來** |
+| `Source/OpenKoikatsu/OKCharacterController.h` | E +15；F +6／−1 | 不相交 | 直接合 |
+| `Source/OpenKoikatsu/OKStreetSocialScene.cpp` | C +149／−23（街區 16–17 輪）；E +3／−1 | 不相交 | 直接合 |
+| `Plugins/OKStudio/…/OKStudioGame.cpp` | E +16（存場景的載入提示）；F +95／−93（讀取報告） | 相交 1 處（E 的 `AvailableCards` 與 F 的匿名 namespace 相鄰） | 兩邊都留 |
+| `Plugins/OKStudio/…/SOKStudioWindows.cpp` | E +7；F +55／−7 | 相交 1 處：**兩邊都在檔頭加 `#include`** | 兩個 include 都留 |
+| `Tools/package_studio_release.lua` | E +44／−1（三套 UI 自檢、散檔自檢、印 smoke 測命令）；F +77／−6（`--check-only`、配種缺口、resources stamp） | 相交 1 處：E 在 `selfcheck.txt "ok"` 後插入，F 改它**下一行**的 `if a.zip_only…` | 兩邊都留，順序：E 的區塊，然後 F 改過的 `if` |
+| `Tools/package_street_social.lua` | E +6（說明）；F +21／−1 | 不相交 | 直接合 |
+| `Content/…/Localization/{en,zh-CN,zh-TW}/ui_text.toml`（三個檔） | C +21／−5；E +19 | 不相交 | **兩邊都留**；id 不同，不是同一句 |
+| `AGENTS.md` | C 在第 15／24／81 行三處（may-build、八條執行緒等）；E 在第 22 行插 7 行（打完包走一輪、反面測試） | 相交 2 處（**同一個清單的兩處插入**） | 兩邊都留，順序無所謂 |
+| `Docs/ERROR_LOG.md` | C +89、E +212、F +267，三棵都往檔尾附 | 三方都相交（都在檔尾） | **三邊條目全部保留**，按日期排好；慣例，不是衝突 |
+
+`README.md` 只有 E 改（三套 UI、打包之後怎麼驗），不在重疊清單裡。
+
+## 兩邊各自往後附就好的
+
+- `Docs/ERROR_LOG.md`：三棵都只在檔尾加條目，合起來按日期排。
+- `Content/…/ui_text.toml` 三個語系：兩邊加的是不同 id 的句子。
+- `AGENTS.md`：兩邊加的是同一份清單的不同條目。
+- `README.md`：只有一邊動。
 
 ## 順帶提醒（不在重疊清單裡，但整合時會咬人）
 
-- **C 的 `unity.rs` 動到 bundle 快取的取樣鍵**（`7012f4349`）。E 這邊有一條**已知的測試隔離臭蟲**在同一個檔：
+- **C 的 `unity.rs` 動到 bundle 快取的取樣鍵**。E 這邊有一條**已知的測試隔離臭蟲**在同一個檔：
   `unity::tests::bundle_path_cache_validates_file_and_parser_lifetime` 在並行全跑裡會被別的測試清掉
   `BUNDLE_CACHE_GENERATION` 而偶發紅（查完沒修，見 `Docs/CARD_OPEN_PERF_20261117.md` §二十之十之二）。
-  合併後那條紅**不是 C 的改動造成的**，別浪費時間往回查。
-- **`note_pack_use` 只有 F 有**：任何一棵樹若只拿了 F 的 `oklib.rs` 呼叫端而沒拿定義，連結就會失敗。
-  `Tools/ok-extract`／`Plugins/`／`Source/` 是三組共用的，照 AGENTS.md 的規矩，提交前要實際建過
-  會連結它的 Unreal 目標（遊戲與編輯器），不只 `cargo check`。
-- **三棵樹的 `plugins.rs` 現在有兩種版本**，所以「合併後跑一次全部 Rust 測試」是這次的必要步驟，
+  合併後那條紅**不是 C 的改動造成的**。
+- **F 的新函式只有 F 有**（`note_pack_use`、`tree_identity`、`shared_memo_key`、`find_parent`、
+  `refresh_dependent_child`、`absent_at_zero`）：只拿呼叫端不拿定義，連結就會失敗。
+  `Tools/ok-extract`／`Plugins/`／`Source/` 是三組共用的，照 AGENTS.md 的規矩，提交前要實際建過會連結它的
+  Unreal 目標（遊戲與編輯器），不只 `cargo check`。
+- **`settle` 與 `plugins.rs` 都是「兩種版本並存」**，所以「合併後跑一次全部 Rust 測試」是必要步驟，
   不是可選的 —— 11-26 那次就是沒跑才讓死碼活了一個禮拜。
+- **打完包還要走一輪**（AGENTS.md 這一天新加的規矩）：`Tools/tests/package_reader_smoke.lua`、
+  `package_studio_smoke.lua`、`package_street_smoke.lua`，套件資料夾當參數。整合後的第一個套件尤其該跑。
 
 ## 這份預檢沒有做的
 
 - 沒有實際試過合併（沒有 `git merge --no-commit`、沒有建暫時分支），所以「行段不相交」是**算出來的**
-  （`git diff -U0` 的行範圍 ±3 行上下文），不是 git 自己跑過的結果。真正合併時 git 可能在我標成
+  （`git diff -U0` 的行範圍 ±3 行上下文），不是 git 自己跑過的結果。真正合併時 git 可能在標成
   「不相交」的檔案上仍要求決定（rename、換行、檔尾）。
-- 沒有編譯、沒有跑測試、沒有佔 slot。
+- 沒有編譯、沒有跑測試、沒有佔 slot、沒有動任何一棵樹。
 - 只看了「兩棵以上都改到同一個檔案」。**一棵樹單獨改了共用程式碼而讓別棵樹編不過**這種情形，
   要靠合併後實際建置才看得出來；這份清單不能代替那一步。
