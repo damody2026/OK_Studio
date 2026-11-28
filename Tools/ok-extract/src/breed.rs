@@ -1274,6 +1274,22 @@ pub mod file {
                     // child who drew that empty hairstyle from the parent she is not built on came out with no hair at
                     // all (lan x luo_tianyi_2024, 2026-11-25). Seen on the sealed child, the hairstyle comes from the
                     // other parent instead; nothing to do when the other one leaves her bald too.
+                    // Two hairstyles at once. Her hairstyle gene carries only the game's hair slots, while hair made
+                    // of **accessories** comes with the outfits, from the base parent. When the two are different
+                    // people the child wears both: megumin × raiden seed 44 (2026-11-28) had megumin's bob on her
+                    // head and Raiden's braid hanging off the back of it, in two colours -- a wig on top of hair, and
+                    // the first thing anyone would notice. So when the base's own hair is made of accessories, the
+                    // hairstyle gene comes from the base too: the slots and the accessories are then the pair that
+                    // parent's head was built from (hers may be empty, and her accessory hair is the hair). Only the
+                    // base is asked -- the other parent's accessory hair is not inherited at all, so nothing stacks.
+                    if !groups.contains_key("hair") && bred.hair_from_father != bred.from_father
+                        && hair_is_all_accessories(&lib, game, if bred.from_father { father } else { mother }) {
+                        groups.insert("hair".to_owned(), bred.from_father);
+                        crate::profile::line(format!("ok-extract: breed: the {}'s hair is all accessories, and accessories come with her outfits: \
+taking the hairstyle gene from her too, so the child does not wear two hairstyles",
+                            if bred.from_father { "father" } else { "mother" }));
+                        continue;
+                    }
                     if !groups.contains_key("hair") && bald_card(&lib, game, out) {
                         groups.insert("hair".to_owned(), !bred.hair_from_father);
                         eprintln!("ok-extract: breed: the child had no hair (her hairstyle gene came from the {}, whose own hair is not in the hairstyle slots): taking it from the other parent",
@@ -1298,6 +1314,27 @@ pub mod file {
             }
         }
         unreachable!()
+    }
+
+    /// Whether **all** of this card's hair is made of accessories: she has hair-ish accessories and nothing in the
+    /// game's hair slots. Raiden, Keqing, Hu Tao and Alice are like this (measured 2026-11-28: no `hair_*` part at
+    /// all); megumin is not (`hair_b` + 7 × `hair_f` under her ribbons). Hair-ish is `portable::hairdeck`'s telling
+    /// apart (a hair shader, "hair"/"kami" in the mesh or renderer name, or the 髪 accessory category), the same one
+    /// that decides what a HairDeck picture of her face may leave out -- so hats, bunny ears, pins and ribbons do
+    /// not count. "Some of her hair is accessories" is **not** enough to ask this question: nearly every card has a
+    /// ribbon, and tying the hairstyle gene to the base for all of them would end the gene.
+    fn hair_is_all_accessories(lib: &Path, game: &Path, card: &Path) -> bool {
+        match crate::oklib::open_original_card(game, card, 0).unwrap_or_else(|| crate::session::open(lib, Some(card), 0)) {
+            Ok(s) => {
+                let not_hair = crate::portable::hairdeck::non_hair_accessory_parts(&s);
+                let visible = |p: &crate::session::SessionPart| p.render_visible;
+                let slots = s.parts.iter().any(|p| visible(p) && p.role.starts_with("hair"));
+                let accessory_hair = s.parts.iter().enumerate()
+                    .any(|(i, p)| visible(p) && p.role == "accessory" && !not_hair.contains(&i));
+                accessory_hair && !slots
+            }
+            Err(e) => { crate::profile::line(format!("ok-extract: breed: {}: accessory hair not checked ({e})", card.display())); false }
+        }
     }
 
     /// She opens with no hair at all (`portable::hairdeck::visible_hair_parts`). A card that cannot be opened is not
