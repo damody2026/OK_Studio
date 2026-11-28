@@ -13,7 +13,8 @@
 --   --images    copy the view images there (default: left where the reader wrote them)
 --   --polite    before each segment wait while another group (not f-yvonne*) holds or waits for an Unreal slot
 --   --fair      after each segment wait until every agent queued at the release has had the slot once
---   --lighting  instead of the outfits: each lighting preset, the light slider at 2 and the HG render style, measured against
+--   --lighting  instead of the outfits: each lighting preset, each control below it alone (ramp, yaw, pitch, light 0.5 / 2,
+--               shade 0) and the HG render style (--no-style leaves it out: it reloads the card), measured against
 --               原作預設 (LIGHTING lines; needs --images and an --mcp with image_diff)
 --   --clip      the clip played per outfit instead of 「Demo：蹦跳」 (e.g. "Demo：坐姿 01" for the C000 black hair faces);
 --               @FILE reads it from a UTF-8 file (a command line from cmd / Start-Process is not UTF-8)
@@ -65,6 +66,7 @@ do
     if k == "--polite" then args.polite = true; i = i + 1
     elseif k == "--fair" then args.fair = true; i = i + 1
     elseif k == "--lighting" then args.lighting = true; i = i + 1
+    elseif k == "--no-style" then args["no-style"] = true; i = i + 1
     elseif k:sub(1, 2) == "--" then args[k:sub(3)] = arg[i + 1]; i = i + 2
     else error("unexpected argument " .. k) end
   end
@@ -263,7 +265,8 @@ end
 -- clothes until CardShaderShade; every shader family has to be checked.) For each preset and for the light / ambient
 -- sliders at 2: the views against 原作預設 (image_diff on the front view: whole-image mean |diff| and the worst tile)
 -- and how many material instances ApplyLightingScales wrote (scaled=, from the reader's log line for that change).
--- A change that moves the picture by almost nothing (mean < 0.3) is written NOEFFECT.
+-- A change that moves no part of the picture (worst tile < 3; the whole-image mean is diluted by the background: C000
+-- 無陰影 moved the arms by 17 but the mean by 0.29, 2026-11-28) is written NOEFFECT.
 local function lighting_check(c, lit, log)
   local base = (args.images or "") .. "/" .. (lit:match("^([^,]+)") or "")
   local function front(names) return (args.images or "") .. "/" .. (names:match("^([^,]+)") or "") end
@@ -272,20 +275,38 @@ local function lighting_check(c, lit, log)
     for n in (t or ""):gmatch("reader lighting[^\n]-scaled=(%d+)") do s = n end
     return s
   end
-  local function measure(label, after)
+  local function measure(label, after, against)
     local names = views()
-    local d = call_once("image_diff", ('{"a":"%s","b":"%s"}'):format(base, front(names)))
+    local d = call_once("image_diff", ('{"a":"%s","b":"%s"}'):format(against or base, front(names)))
     local mean, tile = d:match('"mean"%s*:%s*([%d.]+)'), d:match('"tile"%s*:%s*([%d.]+)')
     emit(("%s LIGHTING %s scaled=%s mean=%s tile=%s%s views=%s"):format(c, label, scaled_now(), mean or "?", tile or "?",
-      (tonumber(mean or "") or 99) < 0.3 and " NOEFFECT" or "", names))
+      (tonumber(tile or "") or 99) < 3 and " NOEFFECT" or "", names))
     if after then after() end
+    return front(names)
   end
+  local function reset() set("control.LightingPresetCombo", '"原作預設"'); sleep(1) end
   for _, p in ipairs({ "柔和卡通", "強對比卡通", "側光", "逆光", "無陰影（平光）" }) do
     set("control.LightingPresetCombo", ('"%s"'):format(p)); sleep(2); measure("preset:" .. p)
   end
-  set("control.LightingPresetCombo", '"原作預設"'); sleep(1)
-  set("control.LightingIntensitySlider", "2"); sleep(2)
-  measure("light=2", function() set("control.LightingIntensitySlider", "1"); sleep(1) end)
+  -- Each of the controls below 光影預設 alone, from 原作預設 (2026-11-28: the presets move several at once, so a control
+  -- that reaches no pixel could hide behind another one): a ramp no preset uses (kk_3 帶邊界線的陰影), the key light 90° to the side
+  -- and from below, the light at 0.5 and 2, the clothes' UTS shade at 0. NOEFFECT on shade=0 is expected on a card
+  -- with no KKUTS clothes (scaled= says how many materials took it).
+  reset(); set("control.LightingRampCombo", '"帶邊界線的陰影"'); sleep(2)
+  measure("ramp=kk_3", reset)
+  for _, s in ipairs({ { "LightingYawSlider", "90", "yaw=90" }, { "LightingPitchSlider", "-20", "pitch=-20" },
+    { "LightingIntensitySlider", "0.5", "light=0.5" }, { "LightingIntensitySlider", "2", "light=2" },
+    { "LightingShadeSlider", "0", "shade=0" } }) do
+    set("control." .. s[1], s[2]); sleep(2); measure(s[3], reset)
+  end
+  -- The 無陰影 ramp (kk_6) under the side light, against the side light with the card's ramp: in the front view a card
+  -- can have nothing in shadow for 無陰影 to lift (C001 Alice, shadow colours 0.9: preset 無陰影 moved the worst tile by
+  -- 1.8), so the ramp reaching the materials is judged here, where there is a shaded side.
+  set("control.LightingYawSlider", "90"); sleep(2)
+  local side = measure("yaw=90:card")
+  set("control.LightingRampCombo", '"無陰影"'); sleep(2)
+  measure("yaw=90:ramp=kk_6", reset, side)
+  if args["no-style"] then return end
   -- The render style (原作 / HG, ok.RenderStyle) reloads the shown card with the HG material parents (2026-11-27; the
   -- ambient slider it replaces never reached a pixel). Back to 原作 after the measure.
   set("control.LightingStyleCombo", '"HG"'); sleep(2); idle(); sleep(2)
