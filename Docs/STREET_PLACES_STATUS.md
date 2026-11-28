@@ -151,7 +151,7 @@
 | dentist 牙醫 | PARTIAL | OK | 洗牙 ¥40、半年一次 |
 | district_office 區公所 | PARTIAL | OK | 申請證明；結婚登記等沒有 |
 | post 郵局 | PARTIAL | 部分 | 買得到郵務用品，不能寄 |
-| civic 市民中心 | PARTIAL | OK | 規範補了；辦事在樓裡的郵局、區公所 |
+| civic 市民中心 | PARTIAL | OK | 規範補了；辦事在樓裡的郵局（區公所在另一棟 S13） |
 | bike_shop 單車行 | PARTIAL | 部分 | 買得到進背包，不能騎、不能租 |
 | cat_cafe 貓咪咖啡 | PARTIAL | OK | 菜單與營業時間；貓零食不能餵 |
 | realty 租屋仲介 | PARTIAL | 部分 | 打開公司 app 的不動產；要先開公司 |
@@ -212,7 +212,7 @@
 | OK：櫃台服務，一個人付錢做一件事 | 30 | bank 銀行、clinic_general 家醫科、dentist 牙醫、arcade 遊戲中心、station 交通站、bowling 保齡球、batting 打擊場、skating 溜冰場、waterpark 滑水道、jetski 水上摩托、gym 健身房、gym_hall 體育館、orchard 採果農園、cinema 電影院、karaoke KTV、livehouse Live House、manga_cafe 漫畫網咖、planetarium 天文館、museum 美術館、zoo 動物園、pool 室內泳池、boat 天鵝船、beach 海水浴場、photo_studio 寫真館、salon 髮廊、fishing 釣魚台、craft 手作教室、fortune 占卜屋、onsen 溫泉、amusement 遊樂園 |
 | OK：自己的菜單，一個人買得到（吃掉、進背包或送人） | 31 | aquarium 水族館（禮品）、bbq、beach_house、bookstore、boys_dorm、breakfast、cafe、cafeteria、conveni、crepe、department、drinkshop、fastfood、festival、fruitshop、girls_dorm、hotel（飲料小點；房型要她一起）、izakaya、minshuku（抹茶；房型要她一起）、park（魚飼料）、petshop、restaurant、shrine、snack、sushi、yakiniku、ramen、jewelry、observation、cat_cafe、district_office |
 | OK：打工、讀書、櫃台或公司 | 16 | campus_ad、campus_e1、campus_ee、campus_gate、campus_ib、campus_ma、campus_rb、campus_sports、campus_t1、campus_t2、campus_t4、lecture、library、school（讀書、打工）、lottery（彩券櫃台）、lodge（打工、公司；房型要她一起） |
-| 只能看，或只有和她一起才有意義 | 20 | 景觀點：hill 小山、rooftop 屋頂、xmas_tree 聖誕樹、flower_field 花海、church 教堂、auditorium 禮堂；和她一起的：playground 遊樂場（玩水、打西瓜）、gym_storage 體育倉庫、infirmary 保健室（陪她休息；他沒有生病狀態）、nursery 親子館、nail 美甲、art_room 美術教室、club_room 社團教室、clinic_beauty 醫美、clinic_gyn 婦科（都是給她做的）；通道與設施：四個廁所、civic 市民中心（辦事在樓裡的郵局、區公所） |
+| 只能看，或只有和她一起才有意義 | 20 | 景觀點：hill 小山、rooftop 屋頂、xmas_tree 聖誕樹、flower_field 花海、church 教堂、auditorium 禮堂；和她一起的：playground 遊樂場（玩水、打西瓜）、gym_storage 體育倉庫、infirmary 保健室（陪她休息；他沒有生病狀態）、nursery 親子館、nail 美甲、art_room 美術教室、club_room 社團教室、clinic_beauty 醫美、clinic_gyn 婦科（都是給她做的）；通道與設施：四個廁所、civic 市民中心（郵局在 2F，樓裡另有銀行、診所、電影院等；區公所在另一棟 S13） |
 | 部分：做得到一部分，缺的要等狀態系統 | 16 | clothing、clothing_s10、s30、s46、s94、lingerie、swimwear、yukata（衣服是幫她挑的；他沒有自己的衣櫃）、optician 眼鏡（不能戴）、phone_shop 手機（不能辦門號）、police 派出所（沒有遺失物）、post 郵局（不能寄）、bike_shop 單車（不能騎）、realty 仲介（要先開公司）、supermarket 超市（不能做飯）、bridal 婚紗（不能穿戴，禮品可送） |
 | **合計** | **113** | |
 
@@ -357,3 +357,19 @@
 | yakiniku | 燒肉店（S88 改建） | yakiniku | 燒肉店（S88 改建） 看菜单 | OK |  |
 | yukata | 浴衣租借（S76 改建） | yukata | 浴衣租借（S76 改建） 看菜单 | OK |  |
 | zoo | 小型動物園 | zoo | — | OK |  |
+
+## 合併走查（2026-11-29）
+
+七批都是各自測的，這次用同一個存檔（slot 34 起，9/6 一 14:20、¥2,593、背包空）一路往下走，中間存到 slot 44、讀別的檔再讀回來對。conq1129n，腳本每一步讀控制通道 `/state` 的所在地點、說明句、錢包、背包（95e95d22f 加的 `place_hint`、`bag`）。
+
+| 類別 | 走過的地點與結果 |
+|---|---|
+| 櫃台服務 6 | 銀行存 ¥100（錢包 −100、存款 +100）、遊戲中心抓娃娃 ¥2、保齡球 ¥15（14:39→15:20）、動物園 ¥10（15:44→16:44）、KTV ¥8 打分、釣魚 ¥8 |
+| 自己的菜單 6 | 拉麵 ¥38（百貨 9F，小地點優先：菜單是拉麵店的）、書局漫畫 ¥19 進背包、咖啡 ¥32、神社御守 ¥43 進背包、可麗餅 ¥30、手搖飲 ¥4 |
+| 打工／讀書／公司 | 便利店應徵店員（明天上班）、第一教學大樓讀書（讀書中，智力 55.0）、百貨「公司」開出公司 app |
+| 只能看 6 | 小山、教堂、親子館、保健室、聖誕樹、操場、市民中心都讀到那句說明（31a08cb65），截圖確認顯示在錢包下面 |
+| 部分 4 | 手機店 iPhone 錢不夠（不扣）、眼鏡清潔組 ¥15 進背包、單車 ¥299 進背包、超市洗衣液 ¥18 進背包；郵局 18:03 已打烊，面板寫「郵局 那裡現在沒開（營業 8–17 點）」 |
+
+對帳：每一步錢包的變化都等於那一步的價錢，背包依序多了漫畫、眼鏡清潔組、御守、單車、洗衣液；存到 slot 44（15:40、¥2,404、2 件；19:15、¥1,952、5 件）後讀 slot 34 再讀回 44，時間、錢包、背包都相同。存檔清單的金額是現金加存款（¥2,404＋存款 ¥100 顯示 ¥2,504），設計如此。
+
+走查找到並修掉的：二十個只能看的地點到場面板只有錢包、什麼都不說（31a08cb65）。其餘沒有發現互相打到的地方：小地點優先與房間菜單、營業時間與打烊提示、錢包與背包都對得上。
