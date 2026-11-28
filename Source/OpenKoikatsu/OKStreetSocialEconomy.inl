@@ -71,9 +71,8 @@ FString AOKStreetSocialScene::ShopPlaceHere() const{
  // with no menu of its own shows none, never the building's: the police station, the nail salon and the skating rink in
  // the park offered its fish food, the art room the cafeteria's lunch, the ramen shop "大学城百货 看菜单" (places audit,
  // 2026-11-28; the department store's shops now carry their own items in catalog.json).
- for(const auto& Place:OKStreetPlaces())if(OKStreetInsidePlace(Place,S.Male)){
-  if(S.Catalog.Items.ContainsByPredicate([&](const FOKStreetCatalogItem& I){return I.Place==Place.Id;}))return Place.Id;
-  break;}
+ // At its door too (PlaceHere): at the post office's door on the civic centre's 2F there was no menu.
+ if(const FString Here=PlaceHere(S.Male);!Here.IsEmpty()&&S.Catalog.Items.ContainsByPredicate([&](const FOKStreetCatalogItem& I){return I.Place==Here;}))return Here;
  // At an open-air stall's own tables and seats, set out in front of its counter outside its box: still the stall. At the
  // beach house's table 三月七 and he ordered two plates of fried noodles that "are not on the menu here" (R6-188d).
  for(const auto& Place:OKStreetPlaces())if(Place.Outdoor&&S.Catalog.Items.ContainsByPredicate([&](const FOKStreetCatalogItem& I){return I.Place==Place.Id;}))
