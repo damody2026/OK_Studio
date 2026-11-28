@@ -105,6 +105,7 @@ void AOKStreetSocialScene::PlayGesture(int32 Girl,const FString& Gesture,const F
  if(!State||!S_ValidGirl(Girl))return;auto& S=*State;
  if(S.Pair.Partner==Girl){if(Gesture==TEXT("another_pose")||Gesture.StartsWith(TEXT("twoshot_")))SwitchPhotoPose(Gesture==TEXT("another_pose")?FString():Gesture);return;}
  if(S.Pair.Partner!=INDEX_NONE||S.SoloGirl==Girl||S.LoverReact.Girl!=INDEX_NONE||S.LoverPose.Girl!=INDEX_NONE||S.TouchActive||S.Node!=INDEX_NONE)return;
+ if(S.SleepGirl==Girl||S.SleepGirl2==Girl)return; // lying beside him: her words alone, she does not stand up to gesture (R17-6)
  if(FVector::Dist2D(S.Agents[Girl-1].Position,S.Male)>400.f)return;
  auto Ask=OKRulesRequest(TEXT("motion_gesture"));Ask->SetStringField(TEXT("gesture"),Gesture);Ask->SetStringField(TEXT("posture"),TEXT("stand"));Ask->SetNumberField(TEXT("seed"),S.Random.RandRange(0,1<<30));
  Ask->SetStringField(TEXT("emotion"),Emotion);Ask->SetNumberField(TEXT("speech_seconds"),SpeechSeconds);

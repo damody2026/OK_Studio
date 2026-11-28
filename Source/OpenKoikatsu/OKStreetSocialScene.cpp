@@ -3181,7 +3181,16 @@ void AOKStreetSocialScene::RebuildUI(uint32 Regions){
   }
   Box->AddSlot().AutoHeight().Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).Text(FText::FromString(S.OutingGirl!=INDEX_NONE?OKT(TEXT("ui.scene.cancel_going")):OKT(TEXT("ui.scene.end_walking_together")))).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(Weak.IsValid()){if(Weak->State->OutingGirl!=INDEX_NONE)Weak->CancelOuting(OKT(TEXT("ui.scene.go_cancelled")));else Weak->FarewellCompanion();}return FReply::Handled();})];
  }
- Mark(TEXT("party"));BluffUI(Box); // 吹牛 with the group (OKStreetSocialBluff.inl)
+ // Lying down together (a nap after a lap pillow or lying down, R17-6): a short scene of its own. What they say goes
+ // through the live talk below; the rows that would have them get up and do something else (goodbye, follow, her
+ // talk buttons, the shop) wait, and "get up" ends it now.
+ const bool Napping=S.SleepPhase!=0&&S.SleepNap;
+ if(Napping){
+  Box->AddSlot().AutoHeight().Padding(8,4)[SNew(STextBlock).AutoWrapText(true).WrapTextAt(360).Text(FText::FromString(OKT(TEXT("ui.scene.nap_lying_note"))))];
+  Box->AddSlot().AutoHeight().HAlign(HAlign_Left).Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).Text(FText::FromString(OKT(TEXT("ui.scene.nap_get_up_button"))))
+   .OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(Weak.IsValid()&&Weak->State->SleepPhase!=0&&Weak->State->SleepNap){Weak->State->SleepWake=true;UE_LOG(LogTemp,Display,TEXT("Street sleep: he gets up from the nap"));}return FReply::Handled();})];
+ }
+ Mark(TEXT("party"));if(!Napping)BluffUI(Box); // 吹牛 with the group (OKStreetSocialBluff.inl)
 // Follow me: who walks with him, and the girls nearby he can call over (any number; OKStreetSocialParty.inl).
 // Talking: anyone in calling distance, her too; walking alone: the girl right beside him.
  {
@@ -3194,10 +3203,10 @@ void AOKStreetSocialScene::RebuildUI(uint32 Regions){
   {const int32 Partner=FreeTalkPartner();if(Partner!=INDEX_NONE&&!S.Party.Contains(Partner)&&!S.Party.IsEmpty())Goodbye(Partner);}
   for(const int32 G:S.Party)Goodbye(G);
   for(int32 G=1;G<S.Manifest.Characters.Num();++G)if(PartyCanJoin(G)&&(S.Target!=INDEX_NONE||FreeTalkPartner()!=INDEX_NONE||(S.Agents.IsValidIndex(G-1)&&FVector::Dist2D(S.Agents[G-1].Position,S.Male)<400.f))){Any=true;Row->AddSlot().Padding(2)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).Text(FText::FromString(OKMsg(TEXT("ui.scene.call_follow_me"), {{TEXT("name"), *S.Manifest.Characters[G].Name}}))).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this),G](){if(Weak.IsValid())Weak->PartyJoin(G);return FReply::Handled();})];}
-  if(Any)Box->AddSlot().AutoHeight().Padding(4,1)[Row];
+  if(Any&&!Napping)Box->AddSlot().AutoHeight().Padding(4,1)[Row];
  }
  Mark(TEXT("target"));
- if(S.Target!=INDEX_NONE){
+ if(S.Target!=INDEX_NONE&&!Napping){
   const int32 Partner=S.Target;
   Box->AddSlot().AutoHeight().Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).Text(FText::FromString(S.TopicsOpen?OKT(TEXT("ui.scene.collapse_topics")):OKT(TEXT("ui.scene.throw_topic")))).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(Weak.IsValid()){Weak->State->TopicsOpen=!Weak->State->TopicsOpen;Weak->RefreshUI();}return FReply::Handled();})];
    auto Row=SNew(SVerticalBox);const TCHAR* Labels[]={OKT(TEXT("ui.scene.topic_daily")),OKT(TEXT("ui.scene.topic_romance")),OKT(TEXT("ui.scene.topic_sexual"))};const TCHAR* Categories[]={TEXT("daily"),TEXT("romance"),TEXT("intimacy")};
@@ -3288,7 +3297,7 @@ FreeTalk->AddSlot().AutoHeight().Padding(8,2,2,2)[SNew(SCheckBox).IsChecked_Lamb
   }
  }
  // The shop rows: a region of their own (the menu changes as he walks into a shop or it closes).
- Box->AddSlot().AutoHeight()[SAssignNew(S.UiShopHolder,SBox)];
+ if(!Napping)Box->AddSlot().AutoHeight()[SAssignNew(S.UiShopHolder,SBox)];else S.UiShopHolder.Reset();
  Mark(TEXT("finance"));BuildFinanceRows(Box);Mark(TEXT("campus"));BuildCampusRows(Box);Mark(TEXT("phone"));BuildPhoneRow(Box);Mark(TEXT("company"));BuildCompanyRow(Box);Mark(TEXT("appointments"));BuildAppointmentRows(Box);
  Mark(TEXT("swap"));S.UiRightHolder->SetContent(Box);S.UiRightBox=Box;S.UiRightScroll->SetScrollOffset(S.RightScrollOffset);
  Regions|=OKStreetUi::Shop;
@@ -5020,12 +5029,15 @@ void AOKStreetSocialScene::Tick(float Dt){
   const bool Tab=GameInput&&OKKeyPressed(PC,EKeys::Tab);
   // Paused by him: E starts nothing (she does not talk while the street stands still); it says why.
   const bool PausedE=S.UserPaused&&GameInput&&OKKeyPressed(PC,EKeys::E);if(PausedE){const FString Why=OKT(TEXT("ui.scene.paused_no_talk"));if(S.Message!=Why)S.Message=Why;}
-  const bool Interact=!S.UserPaused&&GameInput&&OKKeyPressed(PC,EKeys::E);
+  // Lying down together (a nap): E opens no conversation; she would stand up from the bed to talk (R17-6). Words go through
+  // the live talk as they lie there; the panel has "get up".
+  const bool NapE=S.SleepPhase!=0&&!S.UserPaused&&GameInput&&OKKeyPressed(PC,EKeys::E);if(NapE){const FString Why=OKT(TEXT("ui.scene.napping_no_talk"));if(S.Message!=Why)S.Message=Why;}
+  const bool Interact=!S.UserPaused&&S.SleepPhase==0&&GameInput&&OKKeyPressed(PC,EKeys::E);
   const FOKStreetTalkSelectionResult Result=OKStreetResolveTalkSelection(Current,Samples,View.Horizontal,Tab,Interact);
   S.Candidate=Result.Selection.Selected;S.CandidateCount=Result.Selection.Count;S.CandidateExplicit=Result.Selection.Explicit;
   if(Interact&&Result.AdmitSlot==INDEX_NONE&&FreeTalkPartner()!=INDEX_NONE&&!S.FreeTalkLive){S.FreeTalkOpen=true;FreeTalkLiveSet(true);} // E again: back to the live conversation
   if(Result.AdmitSlot!=INDEX_NONE){if(BeginTalk(Result.AdmitSlot)){S.FreeTalkOpen=true;FreeTalkLiveSet(true);}} // E opens the conversation and the microphone together
-  else if(S.UserPaused){} // the paused line stays
+  else if(S.UserPaused||S.SleepPhase!=0){} // the paused or lying-down line stays
   else if(S.Candidate!=INDEX_NONE&&S.Manifest.Characters.IsValidIndex(S.Candidate)&&AsleepToHim(S.Candidate)){const FString Hint=OKMsg(TEXT("ui.scene.she_is_asleep"),{{TEXT("name"),S.Manifest.Characters[S.Candidate].Name}});if(Hint!=S.Message)S.Message=Hint;} // not "E to talk with her"
   else if(S.Candidate!=INDEX_NONE&&S.Manifest.Characters.IsValidIndex(S.Candidate)){FString Hint=OKStreetTalkCandidateHint(S.Manifest.Characters[S.Candidate].Name,S.CandidateCount);
    if(!Hint.IsEmpty()&&!S.HeldResultLine.IsEmpty()){if(FPlatformTime::Seconds()<S.HeldResultUntil)Hint=S.HeldResultLine+TEXT("\n")+Hint;else S.HeldResultLine.Reset();}

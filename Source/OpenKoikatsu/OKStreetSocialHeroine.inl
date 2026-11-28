@@ -254,6 +254,18 @@ FOKHeroineResult AOKStreetSocialScene::Interact(int32 Girl,const FString& ActId,
   UE_LOG(LogTemp,Display,TEXT("Street act: actor=%d act=%s not done: no bed within 5 m of him (place=%s)"),Girl,*ActId,*Here);
   Out.Refused=true;Out.Why=TEXT("no_bed");ModsAction(Girl,ActId,Args,Out,Here);RefreshUI();return Out;
  }
+ // Lying down together (a nap, R17-6): an act face to face does not happen while they lie there, and that is what is
+ // said. Lying down or a lap pillow again: they already are (pressing it said "you lie down" and nothing moved).
+ if(!Args.RecordOnly&&S.SleepPhase!=0&&!RemoteWith(Girl)){
+  const FOKHeroineAct* Act=OKHeroineFind(ActId);
+  if(Act&&Act->Cat==TEXT("act")&&Act->FaceToFace){
+   const FString& Name=S.Manifest.Characters[Girl].Name;const bool Lying=ActId==TEXT("lap_pillow")||ActId==TEXT("lie_down");
+   const FString ActName=ActId==TEXT("lap_pillow")?OKT(TEXT("ui.lover.act_lap_pillow")):ActId==TEXT("lie_down")?OKT(TEXT("ui.lover.act_lie_down")):Act->Name;
+   S.FreeTalkNotice=OKMsg(Lying?TEXT("ui.lover.already_lying"):TEXT("ui.lover.napping_act"),{{TEXT("name"),*Name},{TEXT("act"),*ActName}});
+   UE_LOG(LogTemp,Display,TEXT("Street act: actor=%d act=%s not done: they are lying down (sleep phase %d)"),Girl,*ActId,S.SleepPhase);
+   Out.Refused=true;Out.Why=TEXT("lying_down");ModsAction(Girl,ActId,Args,Out,Here);RefreshUI();return Out;
+  }
+ }
  auto Request=OKRulesHeroineRequest(S,TEXT("heroine_act"),Id);
  Request->SetStringField(TEXT("act"),ActId);Request->SetBoolField(TEXT("hers"),Args.Hers);Request->SetBoolField(TEXT("record_only"),Args.RecordOnly);
  Request->SetStringField(TEXT("detail"),Args.Detail);Request->SetStringField(TEXT("rumor_detail"),Args.RumorDetail);Request->SetNumberField(TEXT("importance"),Args.Importance);
