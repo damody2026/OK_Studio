@@ -358,7 +358,7 @@ static FMCPObject OKAppearancePage(UOKCharacterController* G,const FString& Page
    if(!Slots.Contains(Slot))
    {
     Slots.Add(Slot);Kinds.Add(Slot,FMCPRows());
-    FString Label=T->GetStringField(TEXT("label"));int32 Colon=INDEX_NONE;
+    FString Label;T->TryGetStringField(TEXT("label"),Label);int32 Colon=INDEX_NONE;
     if(Label.FindChar(TEXT('：'),Colon))Label=Label.Left(Colon);
     Labels.Add(Slot,Label);
    }

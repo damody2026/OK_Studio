@@ -70,6 +70,12 @@ FString UOKCharacterController::AppearanceWorkFolder(const FString& CardPath)
 }
 
 namespace {
+// A target without a "label" is ordinary (the catalog does not name every one), but GetStringField shouts about it:
+// opening a material page wrote four 「Field label was not found」 plus 「Json Value of type 'Null' used as a
+// 'String'」 into the log every time (2026-11-28 walkthrough UI-4). Ask for it the quiet way.
+FString TargetLabel(const TSharedPtr<FJsonObject>& Target){
+ FString Value;return Target.IsValid()&&Target->TryGetStringField(TEXT("label"),Value)?Value:FString();
+}
 void CopyPendingHeadEdits(const FKKCharacterFile& Source,FKKCharacterFile& Destination){
  Destination.LastName=Source.LastName;Destination.FirstName=Source.FirstName;Destination.Nickname=Source.Nickname;
  Destination.Sex=Source.Sex;Destination.Personality=Source.Personality;Destination.VoiceRate=Source.VoiceRate;
@@ -169,7 +175,7 @@ void UOKCharacterController::RefreshAccessorySlots(){
   int32 Under;if(!Key.FindChar(TEXT('_'),Under))continue;const FString Number=Key.Mid(9,Under-9);if(!Number.IsNumeric())continue;
   // SlotIndex, not Slot: a local named Slot hides the widget's own member and the game target fails with C4458.
   const int32 SlotIndex=FCString::Atoi(*Number);if(AccessorySlots.Contains(SlotIndex))continue;
-  FString Label=T->GetStringField(TEXT("label"));int32 Colon;if(Label.FindChar(TEXT('：'),Colon))Label=Label.Left(Colon);
+  FString Label=TargetLabel(T);int32 Colon;if(Label.FindChar(TEXT('：'),Colon))Label=Label.Left(Colon);
   // What the slot holds now (the catalog's current), so the slot list says which slots are used.
   const FString Prefix=FString::Printf(TEXT("accessory%d_"),SlotIndex);for(const auto& C:AppearanceCurrent)if(C.Key.StartsWith(Prefix)&&C.Value.IsValid()){FString Name;C.Value->TryGetStringField(TEXT("name"),Name);FString Item;C.Value->TryGetStringField(TEXT("item"),Item);if(!Name.IsEmpty())Label+=TEXT("：")+Name.Left(24)+(Item.IsEmpty()?TEXT("（來源缺失）"):TEXT(""));break;}
   AccessorySlots.Add(SlotIndex);Labels.Add(Label);
@@ -211,8 +217,8 @@ void UOKCharacterController::OnAccessorySlotChoice(FString Value,ESelectInfo::Ty
  FString Category=AppearanceTarget?AppearanceTarget->GetSelectedOption():FString();int32 Colon;Category=Category.FindChar(TEXT('：'),Colon)?Category.Mid(Colon):FString();
  AppearanceScope={AccessorySlotScope()};
  // The slot's own category when it holds something (current), else the category shown before.
- FString Preferred;for(const auto& C:AppearanceCurrent)if(C.Key.StartsWith(AccessorySlotScope())){for(auto T:AppearanceTargets)if(T->GetStringField(TEXT("key"))==C.Key){Preferred=T->GetStringField(TEXT("label"));break;}break;}
- if(Preferred.IsEmpty())for(auto T:AppearanceTargets){const FString L=T->GetStringField(TEXT("label"));if(T->GetStringField(TEXT("key")).StartsWith(AccessorySlotScope())&&!Category.IsEmpty()&&L.EndsWith(Category)){Preferred=L;break;}}
+ FString Preferred;for(const auto& C:AppearanceCurrent)if(C.Key.StartsWith(AccessorySlotScope())){for(auto T:AppearanceTargets)if(T->GetStringField(TEXT("key"))==C.Key){Preferred=TargetLabel(T);break;}break;}
+ if(Preferred.IsEmpty())for(auto T:AppearanceTargets){const FString L=TargetLabel(T);if(T->GetStringField(TEXT("key")).StartsWith(AccessorySlotScope())&&!Category.IsEmpty()&&L.EndsWith(Category)){Preferred=L;break;}}
  FillAppearanceTargets(Preferred);
 }
 // The target list as AppearanceScope keeps it: Preferred stays chosen when it is in the list, else the first.
@@ -221,17 +227,17 @@ void UOKCharacterController::FillAppearanceTargets(const FString& Preferred){
  if(AccessorySlotChoice)AccessorySlotChoice->SetVisibility(AppearanceScope.Num()==1&&AppearanceScope[0].StartsWith(TEXT("accessory"))?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
  TArray<FString> Labels;
  // In the scope's order (頭髮: 後髮 … before 光澤), the catalog's order within each prefix.
- if(AppearanceScope.IsEmpty())for(auto T:AppearanceTargets)Labels.Add(T->GetStringField(TEXT("label")));
- for(const FString& P:AppearanceScope)for(auto T:AppearanceTargets)if(T->GetStringField(TEXT("key")).StartsWith(P))Labels.AddUnique(T->GetStringField(TEXT("label")));
+ if(AppearanceScope.IsEmpty())for(auto T:AppearanceTargets)Labels.Add(TargetLabel(T));
+ for(const FString& P:AppearanceScope)for(auto T:AppearanceTargets)if(T->GetStringField(TEXT("key")).StartsWith(P))Labels.AddUnique(TargetLabel(T));
  // One accessory slot: the category the slot holds (current) rather than 髮飾 first.
  FString Chosen=Labels.Contains(Preferred)?Preferred:FString();
- if(Chosen.IsEmpty()&&AppearanceScope.Num()==1&&AppearanceScope[0].StartsWith(TEXT("accessory")))for(auto T:AppearanceTargets){const FString L=T->GetStringField(TEXT("label"));if(Labels.Contains(L)&&AppearanceCurrent.Contains(T->GetStringField(TEXT("key")))){Chosen=L;break;}}
+ if(Chosen.IsEmpty()&&AppearanceScope.Num()==1&&AppearanceScope[0].StartsWith(TEXT("accessory")))for(auto T:AppearanceTargets){const FString L=TargetLabel(T);if(Labels.Contains(L)&&AppearanceCurrent.Contains(T->GetStringField(TEXT("key")))){Chosen=L;break;}}
  if(Chosen.IsEmpty()&&Labels.Num())Chosen=Labels[0];
  bool Same=Labels.Num()==AppearanceTarget->GetOptionCount();for(int32 I=0;Same&&I<Labels.Num();++I)Same=AppearanceTarget->GetOptionAtIndex(I)==Labels[I];
  if(!Same){AppearanceTarget->ClearOptions();for(const FString& L:Labels)AppearanceTarget->AddOption(L);}
  if(AppearanceTarget->GetSelectedOption()!=Chosen||!Same)AppearanceTarget->SetSelectedOption(Chosen);
  // SetSelectedOption fires OnAppearanceTarget only for a change: the page is built here otherwise.
- FString Key;for(auto T:AppearanceTargets)if(T->GetStringField(TEXT("label"))==Chosen){Key=T->GetStringField(TEXT("key"));break;}
+ FString Key;for(auto T:AppearanceTargets)if(TargetLabel(T)==Chosen){Key=T->GetStringField(TEXT("key"));break;}
  if(Key!=AppearanceTargetKey||AppearanceButtons.IsEmpty())OnAppearanceTarget(Chosen,ESelectInfo::Direct);
  if(Labels.IsEmpty()&&AppearanceStatus)AppearanceStatus->SetText(FText::FromString(TEXT("這張卡沒有這一類可換的項目。")));
 }
@@ -282,7 +288,7 @@ void UOKCharacterController::RefreshAppearanceCatalog(bool bSelectNewestSlot){
   // What the card has now: marked in the grid; a mod not installed here is told in the status line.
   G->AppearanceCurrent.Reset();const TSharedPtr<FJsonObject>* Current=nullptr;
   if(Data->TryGetObjectField(TEXT("current"),Current))for(const auto& P:(*Current)->Values){const TSharedPtr<FJsonObject> O=P.Value.IsValid()?P.Value->AsObject():nullptr;if(!O)continue;const FString Key(P.Key);G->AppearanceCurrent.Add(Key,O);FString Item;if(O->TryGetStringField(TEXT("item"),Item)&&!Item.IsEmpty())G->AppearanceSelectedKeys.Add(Key,Item);}
-  FString Chosen=TEXT("眉毛種類");for(auto T:G->AppearanceTargets){if(bSelectNewestSlot&&T->GetStringField(TEXT("key")).StartsWith(TEXT("accessory"))&&T->GetIntegerField(TEXT("category"))==121)Chosen=T->GetStringField(TEXT("label"));}
+  FString Chosen=TEXT("眉毛種類");for(auto T:G->AppearanceTargets){if(bSelectNewestSlot&&T->GetStringField(TEXT("key")).StartsWith(TEXT("accessory"))&&T->GetIntegerField(TEXT("category"))==121)Chosen=TargetLabel(T);}
   G->AppearanceCatalogPath=G->Entries.IsValidIndex(G->SelectedIndex)?G->Entries[G->SelectedIndex].Path:FString();G->AppearanceCatalogOutfit=G->OutfitIndex;
   G->RefreshAccessorySlots();
   // A slot just added: the reader's 飾品 page moves to it (its scope is one slot's categories).
@@ -295,7 +301,7 @@ void UOKCharacterController::RefreshAppearanceCatalog(bool bSelectNewestSlot){
  });
 }
 void UOKCharacterController::OnCloseAppearance(){if(MaterializeAppearance([](UOKCharacterController* G){G->OnCloseAppearance();}))return;if(AppearancePanel)AppearancePanel->SetVisibility(ESlateVisibility::Collapsed);if(MotionPanel)MotionPanel->SetVisibility(bModelLayout?ESlateVisibility::Visible:ESlateVisibility::Collapsed);WarmClothingPreviews();}
-void UOKCharacterController::OnAppearanceTarget(FString Value,ESelectInfo::Type){for(auto T:AppearanceTargets)if(T->GetStringField(TEXT("label"))==Value){AppearanceTargetKey=T->GetStringField(TEXT("key"));break;}AppearancePage=0;bAppearanceJumpToChosen=true;RebuildAppearancePage();}
+void UOKCharacterController::OnAppearanceTarget(FString Value,ESelectInfo::Type){for(auto T:AppearanceTargets)if(TargetLabel(T)==Value){AppearanceTargetKey=T->GetStringField(TEXT("key"));break;}AppearancePage=0;bAppearanceJumpToChosen=true;RebuildAppearancePage();}
 void UOKCharacterController::OnAppearanceSearch(const FText&){AppearancePage=0;RebuildAppearancePage();}
 void UOKCharacterController::OnAppearancePrev(){AppearancePage=FMath::Max(0,AppearancePage-1);RebuildAppearancePage();}
 void UOKCharacterController::OnAppearanceNext(){AppearancePage++;RebuildAppearancePage();}
