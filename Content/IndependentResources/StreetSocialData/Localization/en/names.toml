@@ -879,6 +879,11 @@ restaurant_kitchen = "Kitchen Helper"
 snack_clerk = "Snack Shop Clerk"
 
 [ui.name.norm]
+civic = "Civic center, an indoor public building with a caretaker"
+restroom_campus = "Public restroom"
+restroom_north = "Public restroom"
+restroom_park = "Public restroom"
+restroom_resort = "Public restroom"
 aquarium = "Aquarium, no food or drink in the exhibit areas"
 bookstore = "Bookstore, quiet"
 boys_dorm = "Off-campus men's dorm"

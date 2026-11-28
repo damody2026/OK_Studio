@@ -879,6 +879,11 @@ restaurant_kitchen = "內場助手"
 snack_clerk = "店員"
 
 [ui.name.norm]
+civic = "市民文化與生活中心，室內公共設施，有管理員"
+restroom_campus = "公廁"
+restroom_north = "公廁"
+restroom_park = "公廁"
+restroom_resort = "公廁"
 aquarium = "水族館，展區禁止飲食"
 bookstore = "書局，安靜"
 boys_dorm = "校外男生宿舍"
