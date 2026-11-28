@@ -106,7 +106,9 @@
       7,
       3
     ],
-    "favorite_teams": []
+    "favorite_teams": [],
+    "topic_likes": [0, 3],
+    "topic_dislikes": [1]
   },
   "traits": {
     "worship_proneness": 40,
