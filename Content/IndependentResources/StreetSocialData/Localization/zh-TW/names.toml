@@ -24,6 +24,7 @@ phone_call = "講電話"
 share_food = "分食"
 
 [ui.name.act_rumor_text]
+hold_hands = "他牽著%n的手"
 head_pat = "他摸了%n的頭"
 hug = "他和%n當眾擁抱"
 kiss = "他和%n當眾接吻"

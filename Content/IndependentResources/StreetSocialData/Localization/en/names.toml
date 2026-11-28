@@ -24,6 +24,7 @@ phone_call = "Phone Call"
 share_food = "Sharing Food"
 
 [ui.name.act_rumor_text]
+hold_hands = "he held %n's hand"
 head_pat = "he patted %n on the head"
 hug = "he hugged %n in public"
 kiss = "he kissed %n in public"

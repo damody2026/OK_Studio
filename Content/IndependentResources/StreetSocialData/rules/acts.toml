@@ -25,6 +25,10 @@ awkward = true
 history = "act"
 text = "他和你%s"
 button = "牽手"
+# 和摸頭同一層（R16-20 漏了它，R17-12）：在場的戀人看見一樣會吃醋，不傳開
+rumor = "seen"
+rumor_text = "他牽著%n的手"
+seen_favor = 2
 
 [[act]]
 id = "head_pat"

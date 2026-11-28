@@ -426,6 +426,9 @@ mod tests {
         assert!(v["recent"].as_str().unwrap().contains("管理員過來提醒"));
         assert_eq!(v["play_act"], true);
         assert_eq!((v["rumor"]["heat"].as_f64(), v["rumor"]["seen_favor"].as_f64()), (Some(25.0), Some(6.0)), "kissed in public: seen and told (R16-20)");
+        // Holding hands is the head pat's tier: a lover who sees it takes it badly too, nothing goes round (R17-12).
+        let hands = interact(&t.acts, &t.places, &req(json!({"act": "hold_hands", "relation": {"id": "a", "stage": "lover"}, "place": "park", "hours": 15.0}))).unwrap();
+        assert_eq!((hands["rumor"]["heat"].as_f64(), hands["rumor"]["seen_favor"].as_f64()), (Some(0.0), Some(2.0)), "held hands where a lover sees it (R17-12): {hands}");
         let refused = interact(&t.acts, &t.places, &req(json!({"act": "kiss", "relation": {"id": "a", "stage": "lover"}, "place": "cafeteria", "hours": 12.5, "traits": {"shyness": 1.0, "public_boldness": 0.0}}))).unwrap();
         assert_eq!(refused["reaction"], 3, "a shy one in the lunch crowd refuses");
         assert!(refused.get("rumor").is_none(), "refused: nothing for anyone to see or tell");
