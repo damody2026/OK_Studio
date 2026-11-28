@@ -620,7 +620,7 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
     UTextBlock* PartnerMaleText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());PartnerMaleText->SetText(FText::FromString(TEXT("配對男角（點名字）")));PartnerMaleText->SetColorAndOpacity(FSlateColor(FLinearColor::White));AnimationCol->AddChild(PartnerMaleText);
     PartnerMaleCombo=WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(),TEXT("PartnerMale"));PartnerMaleCombo->AddOption(TEXT("選擇男角"));PartnerMaleCombo->SetSelectedIndex(0);PartnerMaleCombo->SetToolTipText(FText::FromString(TEXT("也可以從這裡選男角。下面的名字按鈕同樣有效。")));PartnerMaleCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPartnerMaleSelected);AnimationCol->AddChild(PartnerMaleCombo);
     PartnerMaleList=WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(),TEXT("PartnerMaleList"));AnimationCol->AddChild(PartnerMaleList);
-    PlaybackButton(TEXT("LoadPartner"),TEXT("載入配對角色"))->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnLoadPartner);
+    PlaybackButton(TEXT("LoadPartner"),*OKReaderT(TEXT("reader.pair.busy_load_partner")))->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnLoadPartner);
     PairStatus=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(),TEXT("PairStatus"));PairStatus->SetAutoWrapText(true);PairStatus->SetColorAndOpacity(FSlateColor(FLinearColor(1.f,.92f,.45f)));PairStatus->SetText(FText::FromString(TEXT("先點一位男角，再按載入配對角色。")));AnimationCol->AddChild(PairStatus);
     UTextBlock* PairPoseText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());PairPoseText->SetText(FText::FromString(TEXT("做愛姿勢")));PairPoseText->SetColorAndOpacity(FSlateColor(FLinearColor::White));AnimationCol->AddChild(PairPoseText);
     PairPreparationStatus=WidgetTree->ConstructWidget<UTextBlock>();PairPreparationStatus->SetAutoWrapText(true);AnimationCol->AddChild(PairPreparationStatus);
@@ -1732,7 +1732,7 @@ void UOKCharacterController::OnSave()
 		ApplyPendingEditorMods();
 		PreviewActor->ApplyShapes(Selected.Face.ShapeValueFace,Selected.Body.ShapeValueBody);
 		bApngCaptureInFlight=true;SetIsEnabled(false);
-		if(InspectorText)InspectorText->SetText(FText::FromString(TEXT("正在擷取 T-pose 正面、側面、背面三視圖…")));
+		if(InspectorText)InspectorText->SetText(FText::FromString(OKReaderT(TEXT("reader.load.capturing_views"))));
 		const int32 PoseBefore=PreviewActor->PoseMode;
 		TWeakObjectPtr<UOKCharacterController> Weak(this);
 		OKCardPreviewCapture::BeginTPoseViews(PreviewActor,[Weak,PoseBefore](TArray<TArray<uint8>> Views,FString Error)
@@ -2018,7 +2018,7 @@ void UOKCharacterController::NativeTick(const FGeometry& Geometry,float DeltaSec
         // Paired playback turns actor tick off and advances the female mouth itself.
         if(!IsValid(PairedPlayback)&&!SpeechActor->IsActorTickEnabled()) SpeechActor->AdvanceSpeech();
         if(!SpeechActor->IsSpeaking()){
-            bSpeechWasPlaying=false;if(SpeechStatus)SpeechStatus->SetText(FText::FromString(TEXT("語音播放完畢")));
+            bSpeechWasPlaying=false;if(SpeechStatus)SpeechStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.load.speech_done"))));
         }
     }
 	if(!PreviewImage||AnimatedPreviewTextures.IsEmpty())return;
@@ -2056,7 +2056,7 @@ void UOKCharacterController::OnSaveApng()
 	// Copy the shaped session now; the remesh runs on a worker after the card is saved.
 	FString LowPolyError;
 	auto LowPoly=FOkLowPoly::Capture(PreviewActor->Session,LowPolyError);
-	bApngCaptureInFlight=true;SetIsEnabled(false);Report(TEXT("正在擷取 T-pose 正面、側面、背面三視圖…"));
+	bApngCaptureInFlight=true;SetIsEnabled(false);Report(OKReaderT(TEXT("reader.load.capturing_views")));
 	TWeakObjectPtr<UOKCharacterController> Weak(this);
 	const int32 PoseBefore=PreviewActor->PoseMode;
 	OKCardPreviewCapture::BeginTPoseViews(PreviewActor,[Weak,PoseBefore,Card=MoveTemp(Card),Output,SourceCardPath,LowPoly,LowPolyError](TArray<TArray<uint8>> Views,FString Error) mutable
@@ -2088,7 +2088,7 @@ void UOKCharacterController::OnSaveApng()
         }
         if(!Saved)return;
         if(!LowPoly){UE_LOG(LogTemp,Warning,TEXT("APNG low-poly skipped: %s"),*LowPolyError);return;}
-        const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("產生低模"));
+        const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.load.busy_lowpoly")));
         Async(EAsyncExecution::ThreadPool,[Weak,LowPoly,Output,Busy]()
         {
             FString Summary,Error;
@@ -2142,7 +2142,7 @@ void UOKCharacterController::StartLoad3D(bool bAppearanceGeometryOnly)
 	if (bIndependentCards && (!Entries.IsValidIndex(SelectedIndex) ||
         UKKCardWorkspace::LoadableSourcePath(Entries[SelectedIndex].Path).IsEmpty()))
     {
-        if (InspectorText) InspectorText->SetText(FText::FromString(TEXT("請使用含獨立資源的 PNG，或先轉換同名 .okpreview 原型包。")));
+        if (InspectorText) InspectorText->SetText(FText::FromString(OKReaderT(TEXT("reader.load.need_portable_png"))));
         return;
     }
 	KeepPartnerForReload();
@@ -2156,7 +2156,7 @@ void UOKCharacterController::StartLoad3D(bool bAppearanceGeometryOnly)
 	{
 		if (GEngine)
 		{
-			ScreenNote(1, 2.f, FColor::Yellow, TEXT("正在加載，请稍候"));
+			ScreenNote(1, 2.f, FColor::Yellow, OKReaderT(TEXT("reader.load.loading_wait")));
 		}
 		RestorePairAfterReload();
 		return;
@@ -2179,7 +2179,7 @@ void UOKCharacterController::StartLoad3D(bool bAppearanceGeometryOnly)
 			// A card dragged in from D:/KoikatuSunshine’s own UserData/chara/female while the settings named
 			// D:/XKoikatuSunshine (nowhere) found 1 of its 19 zipmods and wore the missing-texture green (2026-11-24).
 			UE_LOG(LogTemp,Display,TEXT("OK load3d: the card’s own game %s is used, not the folder in the settings (%s)"),
-				*Choice.Root,Configured&&!Configured->Root.IsEmpty()?*Configured->Root:TEXT("<未設定>"));
+				*Choice.Root,Configured&&!Configured->Root.IsEmpty()?*Configured->Root:TEXT("<not set>"));
 			if(Choice.bConfiguredMissing||!Configured||Configured->Root.IsEmpty())
 			{
 				// Nothing usable was set, so this is the game folder from now on: the next card, from wherever, finds the
@@ -2195,9 +2195,9 @@ void UOKCharacterController::StartLoad3D(bool bAppearanceGeometryOnly)
 			// otherwise come out wrong in silence.
 			const FString Gone=Configured?Configured->Root:FString();
 			if(Choice.bFromCard)
-				ScreenNote(9,8.f,FColor::Cyan,FString::Printf(TEXT("設定的遊戲目錄不在了（%s），改用這張卡自己所在的遊戲：%s"),*Gone,*Choice.Root));
+				{auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("set"),Gone);Args->SetStringField(TEXT("used"),Choice.Root); ScreenNote(9,8.f,FColor::Cyan,OKReaderMsg(TEXT("reader.load.game_gone_use_card"),Args));}
 			else
-				ScreenNote(9,10.f,FColor::Orange,FString::Printf(TEXT("設定的遊戲目錄找不到 mods/：%s\n這張卡只會用卡片旁邊的 zipmod 與基礎庫，mod 的衣服可能不對。到 設定 › 遊戲目錄 重新指定。"),*Gone));
+				{auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("path"),Gone); ScreenNote(9,10.f,FColor::Orange,OKReaderMsg(TEXT("reader.load.no_mods_folder"),Args));}
 			UE_LOG(LogTemp,Warning,TEXT("OK load3d: the game folder in the settings has no mods/: %s"),*Gone);
 		}
 	}
@@ -2255,18 +2255,18 @@ void UOKCharacterController::StartLoad3D(bool bAppearanceGeometryOnly)
 	UE_LOG(LogTemp, Display, TEXT("OK load3d card=%s root=%s outfit=%d"), *CardPath, *GameRoot, Outfit);
 	if (InspectorText)
 	{
-		InspectorText->SetText(FText::FromString(TEXT("正在打開角色…")));
+		InspectorText->SetText(FText::FromString(OKReaderT(TEXT("reader.load.opening"))));
 	}
 	if (GEngine)
 	{
-		ScreenNote(1, 8.f, FColor::Yellow, FString::Printf(TEXT("正在打開 %s"), *FPaths::GetCleanFilename(CardPath)));
+		{auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("name"),FPaths::GetCleanFilename(CardPath)); ScreenNote(1, 8.f, FColor::Yellow, OKReaderMsg(TEXT("reader.load.opening_name"),Args));}
 	}
 	if ((!bIndependentCards && !Root) || CardPath.IsEmpty())
 	{
 		SetLoadBusy(false);
 		if (InspectorText)
 		{
-			InspectorText->SetText(FText::FromString(Root ? TEXT("没有選中角色卡") : TEXT("找不到游戏目录")));
+			InspectorText->SetText(FText::FromString(Root ? OKReaderT(TEXT("reader.load.no_card_selected")) : OKReaderT(TEXT("reader.load.no_game_folder"))));
 		}
 		return;
 	}
@@ -2288,7 +2288,7 @@ void UOKCharacterController::StartLoad3D(bool bAppearanceGeometryOnly)
 		OKBackgroundWorkerPriority();
 		FOkSession::InitBindings();
 		const double WorkerStart=FPlatformTime::Seconds();
-		OKBusy::Progress(BusyId,-1.f,TEXT("讀卡片、組出她的模型"));
+		OKBusy::Progress(BusyId,-1.f,OKReaderT(TEXT("reader.load.busy_open")));
 		Job->bOk = Job->Session.Open(GameRoot, CardPath, Outfit, Job->Err,RequestedClothes.GetData());
 		const double OpenDone=FPlatformTime::Seconds();
 		if(Job->bOk){
@@ -2355,12 +2355,12 @@ void UOKCharacterController::FinishLoad3D(int32 Generation, FOkSession Session, 
 {
  if(Generation!=LoadGeneration)return;
  // The card is read; what is left is the Unreal side (meshes, textures, materials) on this thread.
- OKBusy::Progress(LoadBusyId,-1.f,TEXT("建立顯示"));
+ OKBusy::Progress(LoadBusyId,-1.f,OKReaderT(TEXT("reader.load.busy_display")));
  PendingLoadPairJson=PreparedPairs;PendingLoadPairGeneration=bOk?Generation:INDEX_NONE;
  UWorld* World=GetWorld();
  const bool KeepView=AppearanceGeometryLoadGeneration==Generation&&IsValid(StalePreview)&&IsValid(StalePreview->StudioCam);
  AKKPreviewActor* Actor=World?World->SpawnActor<AKKPreviewActor>(KeepView?StalePreview->GetActorLocation():FVector(0,0,100),KeepView?StalePreview->GetActorRotation():FRotator::ZeroRotator):nullptr;
- if(!Actor){SetLoadBusy(false);RestoreStaleAfterFailedLoad(KeepView);if(InspectorText)InspectorText->SetText(FText::FromString(TEXT("載入立體角色失敗：無法建立預覽")));return;}
+ if(!Actor){SetLoadBusy(false);RestoreStaleAfterFailedLoad(KeepView);if(InspectorText)InspectorText->SetText(FText::FromString(OKReaderT(TEXT("reader.load.preview_failed"))));return;}
  Actor->SetActorHiddenInGame(true);Actor->SetActorTickEnabled(false);
  Actor->Session=MoveTemp(Session);
  Actor->UseGalleryPhysics();
@@ -2422,7 +2422,7 @@ void UOKCharacterController::TickPreviewPreparation()
  // for its first couple of parts and the rest follow quickly. Uneven, but true -- which is the point of a fraction
  // over a marquee. Docs/READER_BUSY_PROGRESS.md.
  if(const int32 Total=PreparingPreview->SessionLoadPartCount())
-  OKBusy::Progress(LoadBusyId,float(PreparingPreview->SessionLoadPartsDone())/float(Total),TEXT("建立顯示"));
+  OKBusy::Progress(LoadBusyId,float(PreparingPreview->SessionLoadPartsDone())/float(Total),OKReaderT(TEXT("reader.load.busy_display")));
  if(Ok&&PreparingPreview->IsSessionLoadComplete()){
   PreparingPreview->SetActorTickEnabled(false);
   if(!PreparingPreview->BeginProgressiveMaterials())return;
@@ -2450,7 +2450,7 @@ void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool b
 	{
 		if (InspectorText)
 		{
-			InspectorText->SetText(FText::FromString(TEXT("即時載入失敗，改用靜態模型擷取…")));
+			InspectorText->SetText(FText::FromString(OKReaderT(TEXT("reader.load.live_failed_static"))));
 		}
 		if (OKExtractCard(Root->Root, CardPath, OutDir, LocalErr, OutfitIndex))
 		{
@@ -2582,7 +2582,7 @@ void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool b
 			CacheClothingPreview(StalePreview,PreviewResourceSignature);
 		}
 		StalePreview = nullptr;
-		Report = FString::Printf(TEXT("已加载3D\n"));
+		Report = OKReaderT(TEXT("reader.load.loaded"));
 		PreviewCardPath=CardPath;
 		PreviewIndex=SelectedIndex;
 		PreviewResourceSignature=PendingPreviewResourceSignature;
@@ -2591,10 +2591,10 @@ void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool b
 		PreviewOutfitIndex=OutfitIndex;
 		if (Actor->MissingMods.Num() > 0)
 		{
-			Report += TEXT("缺少模组：\n");
+			Report += OKReaderT(TEXT("reader.load.missing_mods_head"));
 			for (const FString& M : Actor->MissingMods)
 			{
-				Report += FString::Printf(TEXT("  [缺] %s\n"), *M);
+				{auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("mod"),M); Report += OKReaderMsg(TEXT("reader.load.missing_mod_line"),Args);}
 			}
 		}
 		SetModelLayout(true);
@@ -2603,7 +2603,7 @@ void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool b
 	{
 		Actor->Destroy();
 		RestoreStaleAfterFailedLoad(GeometryOnly);
-		Report = LocalErr.IsEmpty() ? TEXT("加載3D失败") : LocalErr;
+		Report = LocalErr.IsEmpty() ? OKReaderT(TEXT("reader.load.load_failed")) : LocalErr;
 		FMemory::Memcpy(ClothesStates,LoadedClothesStates,sizeof(ClothesStates));
 		RefreshClothesStateLabels();
 		SetModelLayout(IsValid(PreviewActor));
@@ -2639,7 +2639,7 @@ void UOKCharacterController::CheckAbsentMods(const FString& Card,int32 Generatio
 {
 	if(Card.IsEmpty())return;
 	TWeakObjectPtr<UOKCharacterController> Weak(this);
-	const int64 Busy=OKBusy::Begin(TEXT("檢查缺少的 mod"));
+	const int64 Busy=OKBusy::Begin(OKReaderT(TEXT("reader.load.busy_check_mods")));
 	UE::Tasks::Launch(TEXT("OKAbsentMods"),[Weak,Card,Generation,Busy]()
 	{
 		TArray<FString> Absent;FString Error;
@@ -2654,9 +2654,9 @@ void UOKCharacterController::CheckAbsentMods(const FString& Card,int32 Generatio
 			UE_LOG(LogTemp,Display,TEXT("OK absent mods: %d for %s%s%s"),Absent.Num(),*Card,Absent.IsEmpty()?TEXT(""):TEXT(": "),*FString::Join(Absent,TEXT(", ")));
 			G->PreviewActor->MissingMods=Absent;
 			if(Absent.IsEmpty())return;
-			FString Report=FString::Printf(TEXT("已加载3D，但缺少 %d 個 mod，這些部件沒穿上：\n"),Absent.Num());
-			for(const FString& M:Absent)Report+=FString::Printf(TEXT("  [缺] %s\n"),*M);
-			Report+=TEXT("把這些 zipmod 裝進遊戲目錄的 mods/（或放在卡片旁邊）再載入一次。");
+			FString Report;{auto Args=MakeShared<FJsonObject>();Args->SetNumberField(TEXT("count"),Absent.Num()); Report=OKReaderMsg(TEXT("reader.load.loaded_missing_mods"),Args);}
+			for(const FString& M:Absent){auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("mod"),M); Report+=OKReaderMsg(TEXT("reader.load.missing_mod_line"),Args);}
+			Report+=OKReaderT(TEXT("reader.load.install_mods"));
 			if(G->InspectorText)G->InspectorText->SetText(FText::FromString(Report));
 			G->ScreenNote(1,20.f,FColor::Yellow,Report);
 		});
@@ -3036,7 +3036,7 @@ void UOKCharacterController::CancelPairPreparation(){
     PairRequestAt=0.;
     bPairAutoStartPending=false;
     ++AnimationPrepareGeneration;PendingAnimationKind=-1;
-    ++PairPrepareGeneration;if(bPairPreparing){bPairPreparing=false;ShowPairStatus(TEXT("已取消動畫切換。"),true);}
+    ++PairPrepareGeneration;if(bPairPreparing){bPairPreparing=false;ShowPairStatus(OKReaderT(TEXT("reader.pair.switch_cancelled")),true);}
 }
 void UOKCharacterController::OnStopPair(){
     bVideoPairActive=false;PairRestoreKind=0;
@@ -3079,11 +3079,11 @@ void UOKCharacterController::OnReplayPlayback(){
  CancelPairPreparation();FString Error;
  if(PairedPlayback){
   if(!PairedPlayback->Restart(Error)){PairedPlayback->Stop();if(InspectorText)InspectorText->SetText(FText::FromString(Error));ShowAnimationStatus(Error,true);return;}
-  StartPairBreath();ShowAnimationStatus(TEXT("正在重播雙人動作。"));
+  StartPairBreath();ShowAnimationStatus(OKReaderT(TEXT("reader.pair.replaying_pair")));
  }else if(PreviewActor&&!SelectedGameClip.IsEmpty()){
   PreviewActor->SetActorTickEnabled(true);
   const bool Ready=SelectedStudioRow.IsNone()?PreviewActor->SetGameAnimation(SelectedGameClip):PreviewActor->SetStudioAnimation(AnimationCatalog,SelectedStudioRow,Error,SavedStudioOptions.X,SavedStudioOptions.Y,SavedStudioOptions.Z);
-  ShowAnimationStatus(Ready?TEXT("正在重播：")+SelectedGameClip:(Error.IsEmpty()?TEXT("動作重播失敗。"):Error),!Ready);
+  ShowAnimationStatus(Ready?OKReaderT(TEXT("reader.pair.replaying"))+SelectedGameClip:(Error.IsEmpty()?OKReaderT(TEXT("reader.pair.replay_failed")):Error),!Ready);
  }
 }
 void UOKCharacterController::RefreshPairs(){
@@ -3125,7 +3125,7 @@ void UOKCharacterController::OnClothesState(int32 Kind)
  // and can parse the whole mod catalogue on the input callback.
  if(Kind==100||Kind==102)FMemory::Memset(Next,Kind==102?3:0,sizeof(Next));
  else if(!FOkSession::ClothingTransition(Root?Root->Root:FString(),Entries[SelectedIndex].Path,OutfitIndex,ClothesStates,Kind,Next,Error)){
-  if(InspectorText)InspectorText->SetText(FText::FromString(TEXT("無法切換服裝狀態：")+Error));return;
+  if(InspectorText)InspectorText->SetText(FText::FromString(OKReaderT(TEXT("reader.load.clothes_state_failed"))+Error));return;
  }
  FMemory::Memcpy(ClothesStates,Next,sizeof(ClothesStates));
 	RefreshClothesStateLabels();
@@ -3191,12 +3191,12 @@ void UOKCharacterController::SelectPartnerMale(int32 Index){
         }
     }
     const FString Who=PartnerMaleLabels.IsValidIndex(Index)?PartnerMaleLabels[Index]:FPaths::GetBaseFilename(PartnerMalePaths[Index]);
-    ShowPairStatus(FString::Printf(TEXT("已選男角：%s。再按「載入配對角色」。"),*Who),true);
+    {auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("name"),Who); ShowPairStatus(OKReaderMsg(TEXT("reader.pair.chose_male"),Args),true);}
 }
 void UOKCharacterController::OnPartnerMaleSelected(FString Item,ESelectInfo::Type Type){
     if(bSuppressPartnerMale||!PartnerMaleCombo)return;
     const int32 Index=PartnerMaleCombo->FindOptionIndex(Item)-1;
-    if(!PartnerMalePaths.IsValidIndex(Index)){SelectedPartnerMale=INDEX_NONE;RebuildPartnerMaleButtons();ShowPairStatus(TEXT("請點下面一位男角的名字。"),true);return;}
+    if(!PartnerMalePaths.IsValidIndex(Index)){SelectedPartnerMale=INDEX_NONE;RebuildPartnerMaleButtons();ShowPairStatus(OKReaderT(TEXT("reader.pair.press_a_male")),true);return;}
     if(Index!=SelectedPartnerMale)SelectPartnerMale(Index);
 }
 void UOKCharacterController::RefreshPartnerMales(){
@@ -3221,7 +3221,7 @@ void UOKCharacterController::RefreshPartnerMales(){
                 if(OKIsHiddenCardPath(Name))continue;
                 const FString Path=Folder/Name;FKKCharacterFile Card;FString Error;if(!UKKCardReader::LoadFromFile(Path,Card,Error)||Card.Sex!=0)continue;
                 FString Who=FString::Printf(TEXT("%s %s"),*Card.LastName,*Card.FirstName).TrimStartAndEnd();if(Who.IsEmpty())Who=FPaths::GetBaseFilename(Name);else Who+=FString::Printf(TEXT("（%s）"),*FPaths::GetBaseFilename(Name));
-                if(!CurrentCardDirectory.IsEmpty())Who+=TEXT("（遊戲卡）");
+                if(!CurrentCardDirectory.IsEmpty())Who+=OKReaderT(TEXT("reader.pair.game_card"));
                 PartnerMaleCombo->AddOption(Who);PartnerMalePaths.Add(Path);PartnerMaleLabels.Add(Who);
             }
         }
@@ -3229,8 +3229,8 @@ void UOKCharacterController::RefreshPartnerMales(){
     SelectedPartnerMale=INDEX_NONE;for(int32 I=0;I<PartnerMalePaths.Num();++I)if(PartnerMalePaths[I]==Keep){SelectedPartnerMale=I;break;}
     PartnerMaleCombo->SetSelectedIndex(SelectedPartnerMale==INDEX_NONE?0:SelectedPartnerMale+1);bSuppressPartnerMale=false;
     RebuildPartnerMaleButtons();
-    if(PartnerMalePaths.IsValidIndex(SelectedPartnerMale))ShowPairStatus(FString::Printf(TEXT("已選男角：%s。再按「載入配對角色」。"),*PartnerMaleLabels[SelectedPartnerMale]),false);
-    else ShowPairStatus(PartnerMalePaths.Num()?FString::Printf(TEXT("男角 %d 位。點名字，再按「載入配對角色」。"),PartnerMalePaths.Num()):TEXT("找不到男性卡片：目前資料夾沒有男性獨立卡，遊戲目錄的 UserData/chara/male、DefaultData/chara/male 也沒有（或尚未設定遊戲目錄）。可在互動場景輸入男性卡片路徑。"),false);
+    if(PartnerMalePaths.IsValidIndex(SelectedPartnerMale)){auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("name"),PartnerMaleLabels[SelectedPartnerMale]); ShowPairStatus(OKReaderMsg(TEXT("reader.pair.chose_male"),Args),false);}
+    else {auto Args=MakeShared<FJsonObject>();Args->SetNumberField(TEXT("count"),PartnerMalePaths.Num()); ShowPairStatus(PartnerMalePaths.Num()?OKReaderMsg(TEXT("reader.pair.male_count"),Args):OKReaderT(TEXT("reader.pair.no_male_cards")),false);}
 }
 void UOKCharacterController::OnPenisVisible(bool bEnabled){(void)bEnabled;ApplyPenisVisible();}
 void UOKCharacterController::ApplyPenisVisible(){
@@ -3239,37 +3239,37 @@ void UOKCharacterController::ApplyPenisVisible(){
     if(PartnerActor)PartnerActor->SetGenitalVisible(bShow);
     if(!bShow||!InspectorText)return;
     const int32 Meshes=(PreviewActor?PreviewActor->GenitalPrimitives.Num():0)+(PartnerActor?PartnerActor->GenitalPrimitives.Num():0);
-    if(Meshes==0)InspectorText->SetText(FText::FromString(TEXT("沒有分開的陰莖與陰囊可開關。若已做進身體網格，這個選項切不到。")));
+    if(Meshes==0)InspectorText->SetText(FText::FromString(OKReaderT(TEXT("reader.pair.no_separate_parts"))));
 }
 void UOKCharacterController::OnLoadPartner(){
     UE_LOG(LogTemp,Display,TEXT("OK pair click load selected=%d combo=%d males=%d independent=%d actor=%d busy=%d"),SelectedPartnerMale,PartnerMaleCombo?PartnerMaleCombo->GetSelectedIndex():-2,PartnerMalePaths.Num(),bIndependentCards?1:0,PreviewActor?1:0,bLoadInFlight?1:0);
 
-    if(!PreviewActor){ShowPairStatus(TEXT("請先按「加載3D」，再選男角。"),true);return;}
-    if(bLoadInFlight){ShowPairStatus(TEXT("角色還在載入，請稍候。"),true);return;}
+    if(!PreviewActor){ShowPairStatus(OKReaderT(TEXT("reader.pair.load_3d_first_male")),true);return;}
+    if(bLoadInFlight){ShowPairStatus(OKReaderT(TEXT("reader.pair.still_loading")),true);return;}
     int32 Index=SelectedPartnerMale;
     if(PartnerMaleCombo){const int32 ComboIndex=PartnerMaleCombo->GetSelectedIndex()-1;if(PartnerMalePaths.IsValidIndex(ComboIndex))Index=ComboIndex;}
-    if(!PartnerMalePaths.IsValidIndex(Index)){ShowPairStatus(PartnerMalePaths.Num()?TEXT("請先點一位男角的名字。"):TEXT("此目錄沒有男性卡片；請輸入男性 APNG 路徑。"),true);return;}
+    if(!PartnerMalePaths.IsValidIndex(Index)){ShowPairStatus(PartnerMalePaths.Num()?OKReaderT(TEXT("reader.pair.press_a_male_first")):OKReaderT(TEXT("reader.pair.no_male_here")),true);return;}
     const FString Who=PartnerMaleLabels.IsValidIndex(Index)?PartnerMaleLabels[Index]:FPaths::GetBaseFilename(PartnerMalePaths[Index]);
-    ShowPairStatus(FString::Printf(TEXT("正在載入 %s…"),*Who),true);
+    {auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("name"),Who); ShowPairStatus(OKReaderMsg(TEXT("reader.pair.loading_name"),Args),true);}
     LoadPartnerFromPath(PartnerMalePaths[Index]);
 }
 void UOKCharacterController::LoadPartnerFromPath(const FString& Path){
     if(PreviewActor){
-        if(bLoadInFlight){ShowPairStatus(TEXT("女角仍在載入"),true);return;}
+        if(bLoadInFlight){ShowPairStatus(OKReaderT(TEXT("reader.pair.female_still_loading")),true);return;}
         const FString PortablePath=UKKCardWorkspace::PortableSourcePath(Path);
         const FString CardPath=PortablePath.IsEmpty()?Path:PortablePath;
         const auto* NativeRoot=PortablePath.IsEmpty()?UKKGameRoot::Get():nullptr;
         const FString GameRoot=NativeRoot?NativeRoot->Root:FString();
-        if(PortablePath.IsEmpty()&&GameRoot.IsEmpty()){ShowPairStatus(TEXT("原始男性卡片需要設定遊戲資源目錄"),true);return;}
-        if(PartnerLoadsPending>0){++PartnerLoadGeneration;PendingPartnerPath=Path;bPartnerLoadInFlight=true;ShowPairStatus(TEXT("已更新男性選擇；正在完成上一個背景載入"),false);return;}
+        if(PortablePath.IsEmpty()&&GameRoot.IsEmpty()){ShowPairStatus(OKReaderT(TEXT("reader.pair.male_needs_game")),true);return;}
+        if(PartnerLoadsPending>0){++PartnerLoadGeneration;PendingPartnerPath=Path;bPartnerLoadInFlight=true;ShowPairStatus(OKReaderT(TEXT("reader.pair.male_choice_updated")),false);return;}
         const FString MetadataPath=Path;
         const uint8 RequiredSex=Selected.Sex==0?1:0;
         const int32 Gen=++PartnerLoadGeneration;bPartnerLoadInFlight=true;++PartnerLoadsPending;
         TWeakObjectPtr<UOKCharacterController> Weak(this);TWeakObjectPtr<AKKPreviewActor> Female=PreviewActor;
         auto Job=MakeShared<FOkAsyncLoad,ESPMode::ThreadSafe>();
-        ShowPairStatus(TEXT("背景載入男性角色；目前互動繼續播放"),false);
+        ShowPairStatus(OKReaderT(TEXT("reader.pair.male_in_background")),false);
         const bool PrepareSkeleton=OKLiveGpuSkinRequested();
-        const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("載入配對角色"));
+        const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.pair.busy_load_partner")));
         Async(EAsyncExecution::Thread,[Weak,Female,Gen,CardPath,GameRoot,MetadataPath,RequiredSex,Job,PrepareSkeleton,Busy](){
             FKKCharacterFile Card;
             Job->bOk=UKKCardReader::LoadFromFile(MetadataPath,Card,Job->Err)&&Card.Sex==RequiredSex;
@@ -3282,15 +3282,15 @@ void UOKCharacterController::LoadPartnerFromPath(const FString& Path){
                 if(!Next.IsEmpty()){G->bPartnerLoadInFlight=false;G->LoadPartnerFromPath(Next);return;}
                 if(Gen!=G->PartnerLoadGeneration||G->PreviewActor!=Female.Get()||!Female.IsValid())return;
                 G->bPartnerLoadInFlight=false;
-                if(!Job->bOk){G->ShowPairStatus(Job->Err.IsEmpty()?TEXT("請選擇有效的男性角色卡片"):Job->Err,true);return;}
-                auto* Partner=G->GetWorld()->SpawnActor<AKKPreviewActor>();if(!Partner){G->ShowPairStatus(TEXT("無法生成男性角色"),true);return;}
+                if(!Job->bOk){G->ShowPairStatus(Job->Err.IsEmpty()?OKReaderT(TEXT("reader.pair.pick_valid_male")):Job->Err,true);return;}
+                auto* Partner=G->GetWorld()->SpawnActor<AKKPreviewActor>();if(!Partner){G->ShowPairStatus(OKReaderT(TEXT("reader.pair.male_build_failed")),true);return;}
                 Partner->bPreserveSourceWorld=Female->bPreserveSourceWorld;Partner->SetActorTransform(Female->GetActorTransform());Partner->Session=MoveTemp(Job->Session);Partner->UseGalleryPhysics();Partner->bShareIdenticalPose=bool(G->InteractionWidget);Partner->bUsePrivateGpuPlayback=bool(G->InteractionWidget);
                 FString Error;if(!Partner->LoadSession(Error)){Partner->Destroy();G->ShowPairStatus(Error,true);return;}
                 Partner->PreparePlaybackMaterials(false);
                 if(G->bStudioMode&&IsValid(G->PartnerActor))G->PartnerActor->Destroy();  // studio OnStopPair keeps partners
                 G->OnStopPair();G->PartnerActor=Partner;G->PartnerCardPath=MetadataPath;G->PartnerPersonality=Card.Personality;G->PartnerVoiceRate=Card.VoiceRate;
                 Partner->SetActorTickEnabled(false);G->ApplyPenisVisible();
-                if(G->bStudioMode&&G->PendingVideoPair.Num()!=3){G->ShowPairStatus(TEXT("男角已載入工作室"),false);return;}
+                if(G->bStudioMode&&G->PendingVideoPair.Num()!=3){G->ShowPairStatus(OKReaderT(TEXT("reader.pair.male_in_studio")),false);return;}
                 if(G->PendingVideoPair.Num()==3){
                     // Auto-loaded for a video pair motion: play it instead of a native pair pose.
                     const TArray<FString> Pending=MoveTemp(G->PendingVideoPair);G->PendingVideoPair.Reset();
@@ -3300,16 +3300,16 @@ void UOKCharacterController::LoadPartnerFromPath(const FString& Path){
                 if(G->NativePairs.IsEmpty()&&!G->bPairCataloguePreparing)G->RefreshPairs();
                 G->bPairAutoStartPending=true;G->bPairPreparing=true;G->TryStartPreparedPair();
                 if(!G->PairedPlayback){
-                    if(G->PairCombo&&G->PairCombo->GetOptionCount()>1)G->ShowPairStatus(TEXT("男角已載入；正在背景準備顯示材質"),false);
-                    else if(G->bPairCataloguePreparing)G->ShowPairStatus(TEXT("男角已載入；正在背景準備雙人姿勢"),false);
-                    else if(G->NativePairs.IsEmpty()){G->bPairAutoStartPending=false;G->bPairPreparing=false;G->ShowPairStatus(TEXT("男角已載入；缺少共用雙人動畫資源，請安裝 PairedAnimations"),true);}
+                    if(G->PairCombo&&G->PairCombo->GetOptionCount()>1)G->ShowPairStatus(OKReaderT(TEXT("reader.pair.male_materials")),false);
+                    else if(G->bPairCataloguePreparing)G->ShowPairStatus(OKReaderT(TEXT("reader.pair.male_poses")),false);
+                    else if(G->NativePairs.IsEmpty()){G->bPairAutoStartPending=false;G->bPairPreparing=false;G->ShowPairStatus(OKReaderT(TEXT("reader.pair.male_no_paired_assets")),true);}
                 }
                 UE_LOG(LogTemp,Display,TEXT("OK interaction portable partner committed actor=%s pairs=%d"),*Partner->GetName(),G->NativePairs.Num());
             });
         });return;
     }
 
-    ShowPairStatus(TEXT("請先按「加載3D」，再載入配對角色。"),true);
+    ShowPairStatus(OKReaderT(TEXT("reader.pair.load_3d_first_partner")),true);
 }
 void UOKCharacterController::OnPairPosePrev(){StepPairPose(-1);}
 void UOKCharacterController::OnPairPoseNext(){StepPairPose(1);}
@@ -3328,10 +3328,10 @@ void UOKCharacterController::TryStartPreparedPair(){
     else PairCombo->SetSelectedIndex(Pose);
 }
 void UOKCharacterController::StepPairPose(int32 Delta){
-    if(!PreviewActor){ShowPairStatus(TEXT("請先按「加載3D」。"),true);return;}
-    if(!PartnerActor){ShowPairStatus(TEXT("請先點一位男角，再按「載入配對角色」。"),true);return;}
-    if(PreviewActor->Session.IsPortable()&&(!PreviewActor->PreparePlaybackMaterials(false)||!PartnerActor->PreparePlaybackMaterials(false))){ShowPairStatus(TEXT("正在背景準備雙方顯示材質"),false);return;}
-    if(!PairCombo||PairCombo->GetOptionCount()<2){ShowPairStatus(TEXT("沒有可播放的做愛姿勢。"),true);return;}
+    if(!PreviewActor){ShowPairStatus(OKReaderT(TEXT("reader.pair.load_3d_first")),true);return;}
+    if(!PartnerActor){ShowPairStatus(OKReaderT(TEXT("reader.pair.press_male_then_load")),true);return;}
+    if(PreviewActor->Session.IsPortable()&&(!PreviewActor->PreparePlaybackMaterials(false)||!PartnerActor->PreparePlaybackMaterials(false))){ShowPairStatus(OKReaderT(TEXT("reader.pair.both_materials")),false);return;}
+    if(!PairCombo||PairCombo->GetOptionCount()<2){ShowPairStatus(OKReaderT(TEXT("reader.pair.no_poses")),true);return;}
     int32 Index=PairCombo->GetSelectedIndex();
     if(Index<1)Index=Delta<0?PairCombo->GetOptionCount()-1:1;
     else{Index+=Delta;if(Index<1)Index=PairCombo->GetOptionCount()-1;else if(Index>=PairCombo->GetOptionCount())Index=1;}
@@ -3342,28 +3342,28 @@ void UOKCharacterController::OnPairSelected(FString Item,ESelectInfo::Type Type)
     if(bPairAutoStartPending){bPairAutoStartPending=false;bPairPreparing=false;}
     ++AnimationPrepareGeneration;PendingAnimationKind=-1;
     if(bSuppressPairControls||!PreviewActor||!PairCombo)return;
-    const int32 Index=SelectedPairCatalogueIndex();if(!NativePairs.IsValidIndex(Index)){if(Item!=TEXT("選擇姿勢"))ShowPairStatus(TEXT("這個做愛姿勢沒有對應資料。"),true);return;}
-    if(!PartnerActor){ShowPairStatus(TEXT("請先點一位男角，再按「載入配對角色」，才能換做愛姿勢。"),true);bSuppressPairControls=true;PairCombo->SetSelectedIndex(0);bSuppressPairControls=false;return;}
+    const int32 Index=SelectedPairCatalogueIndex();if(!NativePairs.IsValidIndex(Index)){if(Item!=TEXT("選擇姿勢"))ShowPairStatus(OKReaderT(TEXT("reader.pair.pose_no_data")),true);return;}
+    if(!PartnerActor){ShowPairStatus(OKReaderT(TEXT("reader.pair.press_male_to_change_pose")),true);bSuppressPairControls=true;PairCombo->SetSelectedIndex(0);bSuppressPairControls=false;return;}
     CancelPairCatalogue();CancelPairPreparation();
     PairRequestAt=FPlatformTime::Seconds();
     if(ReadyPairs.IsValidIndex(Index)&&ReadyPairs[Index].IsValid()&&ReadyPairs[Index]->Progress&&ReadyPairs[Index]->Progress->bCancelled&&!ReadyPairs[Index]->Progress->bFinished)ReadyPairs[Index].Reset();
     if(PreviewActor->Session.IsPortable()&&!(ReadyPairs.IsValidIndex(Index)&&ReadyPairs[Index].IsValid())){PreparePairSelection(Index);return;}
     if(!bPairCataloguePrepared&&!(ReadyPairs.IsValidIndex(Index)&&ReadyPairs[Index].IsValid())){
-        auto* Game=UKKGameRoot::Get();if(!Game){ShowPairStatus(TEXT("找不到遊戲資源目錄。"),true);return;}
+        auto* Game=UKKGameRoot::Get();if(!Game){ShowPairStatus(OKReaderT(TEXT("reader.pair.no_game_assets")),true);return;}
         const int32 Gen=++PairPrepareGeneration;const FString Root=PreviewActor->Session.IsPortable()?FOkSession::CommonPairRoot():Game->Root;
         const FString FemaleSource=NativePairs[Index]->GetStringField(TEXT("female_source")),MaleSource=NativePairs[Index]->GetStringField(TEXT("male_source"));
         TWeakObjectPtr<UOKCharacterController> Weak(this);TWeakObjectPtr<AKKPreviewActor> Preview=PreviewActor,Partner=PartnerActor;
-        bPairPreparing=true;ShowPairStatus(TEXT("正在準備動畫…"),true);
-        const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("準備配對動畫"));
+        bPairPreparing=true;ShowPairStatus(OKReaderT(TEXT("reader.pair.preparing_animation")),true);
+        const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.pair.busy_pair_animation")));
         Async(EAsyncExecution::Thread,[Weak,Preview,Partner,Gen,Index,Item,Type,Root,FemaleSource,MaleSource,Busy](){
             const double Start=FPlatformTime::Seconds();
             const bool Ready=FOkSession::PrepareAnimationSource(Root,FemaleSource)&&FOkSession::PrepareAnimationSource(Root,MaleSource);
             const double Seconds=FPlatformTime::Seconds()-Start;
             AsyncTask(ENamedThreads::GameThread,[Weak,Preview,Partner,Gen,Index,Item,Type,Ready,Seconds,Busy](){
                 auto* G=Weak.Get();if(!G||Gen!=G->PairPrepareGeneration)return;G->bPairPreparing=false;
-                if(G->PreviewActor!=Preview.Get()||G->PartnerActor!=Partner.Get()||!Preview.IsValid()||!Partner.IsValid()||!G->PairCombo||G->SelectedPairCatalogueIndex()!=Index){G->ShowPairStatus(TEXT("已取消動畫切換。"),true);return;}
+                if(G->PreviewActor!=Preview.Get()||G->PartnerActor!=Partner.Get()||!Preview.IsValid()||!Partner.IsValid()||!G->PairCombo||G->SelectedPairCatalogueIndex()!=Index){G->ShowPairStatus(OKReaderT(TEXT("reader.pair.switch_cancelled")),true);return;}
                 UE_LOG(LogTemp,Display,TEXT("OK animation catalogue worker ready=%d seconds=%.6f"),Ready?1:0,Seconds);
-                if(!Ready){G->ShowPairStatus(TEXT("動畫控制器無有效狀態。"),true);return;}
+                if(!Ready){G->ShowPairStatus(OKReaderT(TEXT("reader.pair.no_controller_state")),true);return;}
                 G->bPairCataloguePrepared=true;G->OnPairSelected(Item,Type);G->bPairCataloguePrepared=false;
             });
         });return;
@@ -3376,7 +3376,7 @@ void UOKCharacterController::OnPairSelected(FString Item,ESelectInfo::Type Type)
     if((ReadyPairs.IsValidIndex(Index)&&ReadyPairs[Index].IsValid())){FemalePairStates=ReadyPairs[Index]->FemaleStates;MalePairStates=ReadyPairs[Index]->MaleStates;}
     else{Collect(Female->Session,P->GetStringField(TEXT("female_source")),FemalePairStates);Collect(Male->Session,P->GetStringField(TEXT("male_source")),MalePairStates);}
     bSuppressPairControls=true;PairStateCombo->ClearOptions();PairStateCombo->AddOption(TEXT("選擇階段"));TArray<FString> States;FemalePairStates.GetKeys(States);States.Sort();for(const auto& State:States)if(MalePairStates.Contains(State))PairStateCombo->AddOption(State);PairStateCombo->SetSelectedIndex(0);bSuppressPairControls=false;
-    if(PairStateCombo->GetOptionCount()<2){ShowPairStatus(TEXT("這個姿勢沒有雙方都有的動作階段。"),true);return;}
+    if(PairStateCombo->GetOptionCount()<2){ShowPairStatus(OKReaderT(TEXT("reader.pair.no_shared_stage")),true);return;}
     FString State=PairStateCombo->FindOptionIndex(TEXT("WLoop"))>0?TEXT("WLoop"):PairStateCombo->FindOptionIndex(TEXT("Idle"))>0?TEXT("Idle"):PairStateCombo->GetOptionAtIndex(1);
     // In the H scene the wanted state is waited for (OnPairStateSelected moves it to the front): started on the first one ready
     // (A_Drop by name) the panel had no way on from it and the pose could not be played.
@@ -3394,43 +3394,43 @@ void UOKCharacterController::OnPairStateSelected(FString Item,ESelectInfo::Type 
     auto Female=Selected.Sex==1?PreviewActor.Get():PartnerActor.Get();auto Male=Selected.Sex==0?PreviewActor.Get():PartnerActor.Get();
     const FString FemaleKey=(ReadyPairs.IsValidIndex(Index)&&ReadyPairs[Index].IsValid())?ReadyPairs[Index]->FemaleKeys.FindRef(Item):Female->Session.NativePairClip(FemalePairStates[Item],int32(P->GetNumberField(TEXT("female_layer"))));
     const FString MaleKey=(ReadyPairs.IsValidIndex(Index)&&ReadyPairs[Index].IsValid())?ReadyPairs[Index]->MaleKeys.FindRef(Item):Male->Session.NativePairClip(MalePairStates[Item],int32(P->GetNumberField(TEXT("male_layer"))));
-    if(FemaleKey.IsEmpty()||MaleKey.IsEmpty()){ShowPairStatus(TEXT("此狀態的原生動畫層尚無可驗證的對應。"),true);return;}
+    if(FemaleKey.IsEmpty()||MaleKey.IsEmpty()){ShowPairStatus(OKReaderT(TEXT("reader.pair.no_native_layer")),true);return;}
     if(PairRequestAt==0.)PairRequestAt=FPlatformTime::Seconds();
     if(ReadyPairs.IsValidIndex(Index)&&ReadyPairs[Index].IsValid()&&ReadyPairs[Index]->Progress){
         const TSharedPtr<FOKPairProgress,ESPMode::ThreadSafe> Progress=ReadyPairs[Index]->Progress;
         const int32 StateReady=Progress->StateOf(Item);
-        if(StateReady<0){ShowPairStatus(TEXT("此階段載入失敗；請選其他階段"),true);return;}
+        if(StateReady<0){ShowPairStatus(OKReaderT(TEXT("reader.pair.stage_failed")),true);return;}
         if(StateReady==0){
             // Still in the background queue: move it to the front and start it as soon as it is ready.
             Progress->Bump(Item);
             const int32 Gen=PairPrepareGeneration;
             TWeakObjectPtr<UOKCharacterController> Weak(this);
-            bPairPreparing=true;ShowPairStatus(TEXT("正在準備階段：")+Item+TEXT("；目前動作繼續播放"),false);
+            bPairPreparing=true;ShowPairStatus(OKReaderT(TEXT("reader.pair.preparing_stage"))+Item+OKReaderT(TEXT("reader.pair.keeps_playing")),false);
             FTimerHandle Handle;GetWorld()->GetTimerManager().SetTimer(Handle,[Weak,Gen,Index,Item,Type,Progress](){
                 auto* G=Weak.Get();if(!G||Gen!=G->PairPrepareGeneration)return;
                 G->bPairPreparing=false;
                 if(!G->PairCombo||G->SelectedPairCatalogueIndex()!=Index||!G->PairStateCombo||G->PairStateCombo->GetSelectedOption()!=Item)return;
-                if(Progress->bCancelled&&Progress->StateOf(Item)==0){G->ShowPairStatus(TEXT("已取消動畫切換。"),true);return;}
+                if(Progress->bCancelled&&Progress->StateOf(Item)==0){G->ShowPairStatus(OKReaderT(TEXT("reader.pair.switch_cancelled")),true);return;}
                 G->OnPairStateSelected(Item,Type);
             },.1f,false);return;
         }
     }
     if(!bPairClipPrepared&&!(ReadyPairs.IsValidIndex(Index)&&ReadyPairs[Index].IsValid())){
-        auto* Game=UKKGameRoot::Get();if(!Game){ShowPairStatus(TEXT("找不到遊戲資源目錄。"),true);return;}
+        auto* Game=UKKGameRoot::Get();if(!Game){ShowPairStatus(OKReaderT(TEXT("reader.pair.no_game_assets")),true);return;}
         const int32 Gen=++PairPrepareGeneration;const FString Root=PreviewActor->Session.IsPortable()?FOkSession::CommonPairRoot():Game->Root;
         const FString FemaleMotion=P->GetStringField(TEXT("female_motion")),MaleMotion=P->GetStringField(TEXT("male_motion"));
         TWeakObjectPtr<UOKCharacterController> Weak(this);TWeakObjectPtr<AKKPreviewActor> Preview=PreviewActor,Partner=PartnerActor;
-        bPairPreparing=true;ShowPairStatus(TEXT("正在準備動畫片段…"),true);
-        const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("準備配對動作片段"));
+        bPairPreparing=true;ShowPairStatus(OKReaderT(TEXT("reader.pair.preparing_clip")),true);
+        const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.pair.busy_pair_clip")));
         Async(EAsyncExecution::Thread,[Weak,Preview,Partner,Gen,Index,Item,Type,Root,FemaleKey,MaleKey,FemaleMotion,MaleMotion,Busy](){
             const double Start=FPlatformTime::Seconds();
             const bool Ready=FOkSession::PrepareAnimationClip(Root,FemaleKey)&&FOkSession::PrepareAnimationClip(Root,MaleKey)&&FOkSession::PrepareAnimationPair(Root,Item,FemaleMotion,MaleMotion);
             const double Seconds=FPlatformTime::Seconds()-Start;
             AsyncTask(ENamedThreads::GameThread,[Weak,Preview,Partner,Gen,Index,Item,Type,Ready,Seconds,Busy](){
                 auto* G=Weak.Get();if(!G||Gen!=G->PairPrepareGeneration)return;G->bPairPreparing=false;
-                if(G->PreviewActor!=Preview.Get()||G->PartnerActor!=Partner.Get()||!Preview.IsValid()||!Partner.IsValid()||!G->PairCombo||G->SelectedPairCatalogueIndex()!=Index||!G->PairStateCombo||G->PairStateCombo->GetSelectedOption()!=Item){G->ShowPairStatus(TEXT("已取消動畫切換。"),true);return;}
+                if(G->PreviewActor!=Preview.Get()||G->PartnerActor!=Partner.Get()||!Preview.IsValid()||!Partner.IsValid()||!G->PairCombo||G->SelectedPairCatalogueIndex()!=Index||!G->PairStateCombo||G->PairStateCombo->GetSelectedOption()!=Item){G->ShowPairStatus(OKReaderT(TEXT("reader.pair.switch_cancelled")),true);return;}
                 UE_LOG(LogTemp,Display,TEXT("OK animation clip worker ready=%d seconds=%.6f"),Ready?1:0,Seconds);
-                if(!Ready){G->ShowPairStatus(TEXT("動畫片段準備失敗。"),true);return;}
+                if(!Ready){G->ShowPairStatus(OKReaderT(TEXT("reader.pair.clip_failed")),true);return;}
                 G->bPairClipPrepared=true;G->OnPairStateSelected(Item,Type);G->bPairClipPrepared=false;
             });
         });return;
@@ -3442,7 +3442,7 @@ void UOKCharacterController::OnPairStateSelected(FString Item,ESelectInfo::Type 
     if(!FemaleReady||!MaleReady){
         const int32 Gen=PairPrepareGeneration;
         TWeakObjectPtr<UOKCharacterController> Weak(this);TWeakObjectPtr<AKKPreviewActor> Preview=PreviewActor,Partner=PartnerActor;
-        bPairPreparing=true;ShowPairStatus(TEXT("正在背景準備雙方顯示材質；目前動作繼續播放"),false);
+        bPairPreparing=true;ShowPairStatus(OKReaderT(TEXT("reader.pair.both_materials_playing")),false);
         FTimerHandle Handle;GetWorld()->GetTimerManager().SetTimer(Handle,[Weak,Preview,Partner,Gen,Index,Item,Type](){
             auto* G=Weak.Get();if(!G||Gen!=G->PairPrepareGeneration||G->PreviewActor!=Preview.Get()||G->PartnerActor!=Partner.Get()||!Preview.IsValid()||!Partner.IsValid())return;
             G->bPairPreparing=false;
@@ -3451,12 +3451,12 @@ void UOKCharacterController::OnPairStateSelected(FString Item,ESelectInfo::Type 
         },.05f,false);return;
     }
     const double CommitStart=FPlatformTime::Seconds();
-    if(!PairedPlayback)PairedPlayback=GetWorld()->SpawnActor<AKKPairedPlayback>();if(!PairedPlayback){ShowPairStatus(TEXT("無法開始雙人播放。"),true);return;}FString Error;
+    if(!PairedPlayback)PairedPlayback=GetWorld()->SpawnActor<AKKPairedPlayback>();if(!PairedPlayback){ShowPairStatus(OKReaderT(TEXT("reader.pair.pair_start_failed")),true);return;}FString Error;
     // In the room any pose can always start (user 2026-11-07): the two apart for whatever reason, he comes to her.
     if(bHScene&&IsValid(PreviewActor)&&IsValid(PartnerActor)&&!PreviewActor->PairFrame().Equals(PartnerActor->PairFrame(),.01f)){const FTransform Frame=PreviewActor->PairFrame();
         UE_LOG(LogTemp,Warning,TEXT("OK pair: partner brought to %s from %s (origin set %d / %d)"),*Frame.ToString(),*PartnerActor->PairFrame().ToString(),PreviewActor->bPairOriginSet,PartnerActor->bPairOriginSet);
         if(PartnerActor->bPairOriginSet)PartnerActor->PairOrigin=Frame;else PartnerActor->SetActorTransform(Frame);}
-    if(!PairedPlayback->Start(Selected.Sex==1?PreviewActor.Get():PartnerActor.Get(),Selected.Sex==0?PreviewActor.Get():PartnerActor.Get(),FemaleKey,MaleKey,Item,P->GetStringField(TEXT("female_motion")),P->GetStringField(TEXT("male_motion")),Error)){ShowPairStatus(Error.IsEmpty()?TEXT("這個姿勢播放失敗。"):Error,true);PairedPlayback->Destroy();PairedPlayback=nullptr;if(HPanel)HPanel->PoseFailed(Error);return;}
+    if(!PairedPlayback->Start(Selected.Sex==1?PreviewActor.Get():PartnerActor.Get(),Selected.Sex==0?PreviewActor.Get():PartnerActor.Get(),FemaleKey,MaleKey,Item,P->GetStringField(TEXT("female_motion")),P->GetStringField(TEXT("male_motion")),Error)){ShowPairStatus(Error.IsEmpty()?OKReaderT(TEXT("reader.pair.pose_play_failed")):Error,true);PairedPlayback->Destroy();PairedPlayback=nullptr;if(HPanel)HPanel->PoseFailed(Error);return;}
     const double PlaybackDone=FPlatformTime::Seconds();
     ActiveBodyPairKey=FString::Printf(TEXT("%s:%d"),*P->GetStringField(TEXT("category")),P->GetIntegerField(TEXT("id")));
     OnPairSpeed(PairSpeedSlider?PairSpeedSlider->GetValue():.25f);
@@ -3496,28 +3496,28 @@ void UOKCharacterController::BeginAnimationPreparation(int32 Kind,const FString&
  ++AnimationPrepareGeneration;PendingAnimationKind=Kind;PendingAnimationItem=Item;PendingAnimationType=Type;
  // Preparation owns immutable data; the next selection may supersede it.
  if(GameClipCombo)GameClipCombo->SetIsEnabled(true);
- ShowAnimationStatus((Kind==0||Kind==3)?TEXT("正在讀取動作清單…仍可選擇其他動作。") : TEXT("正在準備：")+Item+TEXT("（仍可改選其他動作）"));
+ ShowAnimationStatus((Kind==0||Kind==3)?OKReaderT(TEXT("reader.anim.reading_list")) : OKReaderT(TEXT("reader.anim.preparing"))+Item+OKReaderT(TEXT("reader.anim.can_still_change")));
  if(!bAnimationPreparing)LaunchAnimationPreparation();
 }
 void UOKCharacterController::LaunchAnimationPreparation(){
  if(PendingAnimationKind<0)return;
- auto* Game=UKKGameRoot::Get();if(!Game||!PreviewActor||!PreviewActor->Session.IsOpen()){PendingAnimationKind=-1;bAnimationPreparing=false;if(GameClipCombo)GameClipCombo->SetIsEnabled(true);ShowAnimationStatus(TEXT("請先載入角色，再選擇動作。"),true);return;}
+ auto* Game=UKKGameRoot::Get();if(!Game||!PreviewActor||!PreviewActor->Session.IsOpen()){PendingAnimationKind=-1;bAnimationPreparing=false;if(GameClipCombo)GameClipCombo->SetIsEnabled(true);ShowAnimationStatus(OKReaderT(TEXT("reader.anim.load_character_first")),true);return;}
  auto Job=MakeShared<FOKAnimationMenuJob>();Job->Kind=PendingAnimationKind;Job->Item=PendingAnimationItem;Job->Type=PendingAnimationType;PendingAnimationKind=-1;
  Job->Generation=AnimationPrepareGeneration;Job->LoadGeneration=LoadGeneration;Job->Root=Game->Root;Job->Actor=PreviewActor;Job->Start=FPlatformTime::Seconds();
  if(Job->Kind==0)Job->Source=Job->Item==TEXT("基本動作")?FString():GameSourceKey(Job->Item);
- else if(Job->Kind==1){if(const FName* Row=GameMotionRows.Find(Job->Item))Job->Row=*Row;else {Job->Key=GameRawClipKeys.FindRef(Job->Item);if(Job->Key.IsEmpty()){ShowAnimationStatus(TEXT("找不到所選動畫，請重新選擇。"),true);if(GameClipCombo)GameClipCombo->SetIsEnabled(true);return;}FString Source,Clip;Job->Source=Job->Key.Split(TEXT("|"),&Source,&Clip)?Source:FString();}}
+ else if(Job->Kind==1){if(const FName* Row=GameMotionRows.Find(Job->Item))Job->Row=*Row;else {Job->Key=GameRawClipKeys.FindRef(Job->Item);if(Job->Key.IsEmpty()){ShowAnimationStatus(OKReaderT(TEXT("reader.anim.animation_not_found")),true);if(GameClipCombo)GameClipCombo->SetIsEnabled(true);return;}FString Source,Clip;Job->Source=Job->Key.Split(TEXT("|"),&Source,&Clip)?Source:FString();}}
  else if(Job->Kind==3)Job->Source=GameSourceKey(Job->Item.TrimStartAndEnd());
  else if(Job->Kind==4){Job->Source=SelectedGameSource;Job->Key=SelectedGameClip;Job->Row=SelectedStudioRow;}
- else if(Job->Kind==2){const int32 Index=StudioMotionCombo?StudioMotionCombo->FindOptionIndex(Job->Item)-1:INDEX_NONE;if(!StudioMotionRows.IsValidIndex(Index)){Job->Error=TEXT("找不到所選動作。請重新選擇。");FinishAnimationPreparation(Job);return;}Job->Row=StudioMotionRows[Index];}
+ else if(Job->Kind==2){const int32 Index=StudioMotionCombo?StudioMotionCombo->FindOptionIndex(Job->Item)-1:INDEX_NONE;if(!StudioMotionRows.IsValidIndex(Index)){Job->Error=OKReaderT(TEXT("reader.anim.motion_not_found"));FinishAnimationPreparation(Job);return;}Job->Row=StudioMotionRows[Index];}
  if(!Job->Row.IsNone()){
-  bool Motion=false;int32 Layer=0;if(!AnimationCatalog||!AnimationCatalog->StudioSettings(Job->Row,Job->StudioH,Layer,Motion)){Job->Error=TEXT("動作目錄無效。請重新選擇。");FinishAnimationPreparation(Job);return;}Job->Source=AnimationCatalog->StudioSource(Job->Row);AnimationCatalog->StudioYureSource(Job->Row,Job->YureSource,Job->YureOwner);
+  bool Motion=false;int32 Layer=0;if(!AnimationCatalog||!AnimationCatalog->StudioSettings(Job->Row,Job->StudioH,Layer,Motion)){Job->Error=OKReaderT(TEXT("reader.anim.catalog_invalid"));FinishAnimationPreparation(Job);return;}Job->Source=AnimationCatalog->StudioSource(Job->Row);AnimationCatalog->StudioYureSource(Job->Row,Job->YureSource,Job->YureOwner);
  }
- bAnimationPreparing=true;if(InspectorText)InspectorText->SetText(FText::FromString(TEXT("正在準備動作…")));
+ bAnimationPreparing=true;if(InspectorText)InspectorText->SetText(FText::FromString(OKReaderT(TEXT("reader.anim.preparing_motion"))));
  // Portable resources are Unreal assets: enumerate/load on the game thread,
  // without invoking the native source-file preparation worker.
  if(PreviewActor->Session.IsPortable()&&!Job->Key.StartsWith(TEXT("states:"))){
   Job->Names=Job->Source.IsEmpty()?PreviewActor->Session.ClipNames():PreviewActor->Session.ClipNamesForSource(Job->Source);
-  if(!Job->Row.IsNone())Job->Error=TEXT("離線卡片請選已匯入的共用原始片段；此控制器狀態尚未匯入。");
+  if(!Job->Row.IsNone())Job->Error=OKReaderT(TEXT("reader.anim.offline_needs_import"));
   else Job->Ready=(Job->Kind==0||Job->Kind==3)?!Job->Names.IsEmpty():PreviewActor->Session.HasAnimationClip(Job->Key);
   FinishAnimationPreparation(Job);return;
  }
@@ -3525,7 +3525,7 @@ void UOKCharacterController::LaunchAnimationPreparation(){
  // just like native game animations. Imported Unreal clips use the path above.
  if(PreviewActor->Session.IsPortable())Job->Root=FOkSession::CommonPairRoot();
  TWeakObjectPtr<UOKCharacterController> Weak(this);
- const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("載入動作"));
+ const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.anim.busy_load_motion")));
  Async(EAsyncExecution::Thread,[Weak,Job,Busy](){
   // Exact catalogue keys already identify their source and state. Prepare in
   // one native scope so source indexing and curve loading reuse the same bytes.
@@ -3544,7 +3544,7 @@ void UOKCharacterController::LaunchAnimationPreparation(){
    if(Job->Generation!=G->AnimationPrepareGeneration||Job->Actor.Get()!=G->PreviewActor||Job->LoadGeneration!=G->LoadGeneration){G->FinishAnimationPreparation(Job);return;}
    if(!Job->Row.IsNone()&&(!G->AnimationCatalog||!G->AnimationCatalog->ResolveStudioAnimation(Job->Row,Job->Names,Job->Key,Job->Error))){G->FinishAnimationPreparation(Job);return;}
    if(Job->Kind==0||Job->Kind==3){Job->Ready=!Job->Names.IsEmpty();G->FinishAnimationPreparation(Job);return;}
-   G->ShowAnimationStatus(TEXT("正在載入動作：")+Job->Item+TEXT("（仍可改選其他動作）"));
+   G->ShowAnimationStatus(OKReaderT(TEXT("reader.anim.loading_motion"))+Job->Item+OKReaderT(TEXT("reader.anim.can_still_change")));
    Async(EAsyncExecution::Thread,[Weak,Job,Busy](){
     Job->Ready=(Job->Row.IsNone()||!Job->StudioH)?FOkSession::PrepareAnimationClip(Job->Root,Job->Key):FOkSession::PrepareStudioAnimation(Job->Root,Job->Key,Job->YureSource,Job->YureOwner);
     AsyncTask(ENamedThreads::GameThread,[Weak,Job,Busy](){if(auto* G=Weak.Get())G->FinishAnimationPreparation(Job);});
@@ -3563,7 +3563,7 @@ void UOKCharacterController::FinishAnimationPreparation(TSharedRef<FOKAnimationM
    UE_LOG(LogTemp,Display,TEXT("OK animation menu ready=1 kind=%d worker_total_ms=%.3f commit_ms=%.3f"),Job->Kind,(Commit-Job->Start)*1000.,(FPlatformTime::Seconds()-Commit)*1000.);
    bAnimationPrepared=false;PreparedAnimationNames.Reset();PreparedAnimationStateNames.Reset();
   }else {
-   const FString Error=Job->Error.IsEmpty()?((Job->Kind==0||Job->Kind==3)?TEXT("此來源沒有可播放的動作，請檢查資源路徑。"):TEXT("動作準備失敗，保留目前播放。")):Job->Error;
+   const FString Error=Job->Error.IsEmpty()?((Job->Kind==0||Job->Kind==3)?OKReaderT(TEXT("reader.anim.source_has_no_motion")):OKReaderT(TEXT("reader.anim.prepare_failed_keep"))):Job->Error;
    ShowAnimationStatus(Error,true);if(InspectorText)InspectorText->SetText(FText::FromString(Error));
    // The failed source was never committed: keep its prior list and selector consistent.
    if(Job->Kind==0&&GameSourceCombo){bSuppressClipCombo=true;GameSourceCombo->SetSelectedOption(SelectedGameSource.IsEmpty()?TEXT("基本動作"):GameSourceLabel(SelectedGameSource));bSuppressClipCombo=false;}
@@ -3573,7 +3573,7 @@ void UOKCharacterController::FinishAnimationPreparation(TSharedRef<FOKAnimationM
   }
  }else {
   UE_LOG(LogTemp,Display,TEXT("OK animation menu stale=1 kind=%d generation=%d"),Job->Kind,Job->Generation);
-  if(PendingAnimationKind<0)ShowAnimationStatus(TEXT("已取消動作準備。請重新選擇動畫。"));
+  if(PendingAnimationKind<0)ShowAnimationStatus(OKReaderT(TEXT("reader.anim.prepare_cancelled")));
  }
  bAnimationPreparing=false;
  if(PendingAnimationKind>=0)LaunchAnimationPreparation();
@@ -3699,9 +3699,9 @@ void UOKCharacterController::BuildAnimationLookup()
  const FString Root = UKKGameRoot::Get()->Root;
  const int32 Sex = Selected.Sex;
  bAnimationLookupBuilding = true;
- ShowAnimationStatus(TEXT("正在整理動畫清單，已列出的動畫可以直接選擇播放…"));
+ ShowAnimationStatus(OKReaderT(TEXT("reader.anim.building_catalog")));
  TWeakObjectPtr<UOKCharacterController> Weak(this);
- const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("整理動畫清單"));
+ const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.anim.busy_catalog")));
  Async(EAsyncExecution::Thread, [Weak, Generation, ActorGeneration, Root, Sex, Busy, Sources = MoveTemp(Sources)]()
  {
   if (FRunnableThread* Thread = FRunnableThread::GetRunnableThread()) Thread->SetThreadPriority(TPri_Lowest);
@@ -3722,7 +3722,7 @@ void UOKCharacterController::BuildAnimationLookup()
    G->bAnimationLookupBuilding = false;
    G->PopulateGameClips({});
    if (!G->bAnimationPreparing && G->SelectedGameClip.IsEmpty())
-    G->ShowAnimationStatus(TEXT("搜尋並選擇動畫即可播放。"));
+    G->ShowAnimationStatus(OKReaderT(TEXT("reader.anim.search_and_play")));
    UE_LOG(LogTemp, Display, TEXT("OK animation lookup ready=1 sources=%d raw=%d catalog=%d"), Entries.Num(), G->GameRawClipKeys.Num(), G->GameMotionRows.Num());
   });
  });
@@ -3732,21 +3732,22 @@ FString UOKCharacterController::VideoClipTimeLabel() const{
  const float Duration=FMath::Max(PreviewActor->AnimDuration,1.e-3f);
  const float Time=PreviewActor->bGameAnimLooping?FMath::Fmod(PreviewActor->AnimPhase,Duration):FMath::Min(PreviewActor->AnimPhase,Duration);
  // Video clips are written at 30 fps (Tools/video_motion); the frame matches motion.npz rows.
- return FString::Printf(TEXT("影片動作 %s  t=%.2fs / %.2fs  第 %d 幀"),*SelectedGameClip.Mid(7),Time,Duration,FMath::FloorToInt(Time*30.f+1.e-3f));
+ auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("name"),SelectedGameClip.Mid(7));Args->SetStringField(TEXT("at"),FString::Printf(TEXT("%.2f"),Time));Args->SetStringField(TEXT("length"),FString::Printf(TEXT("%.2f"),Duration));Args->SetNumberField(TEXT("frame"),FMath::FloorToInt(Time*30.f+1.e-3f));
+ return OKReaderMsg(TEXT("reader.anim.video_frame"),Args);
 }
 bool UOKCharacterController::PlayVideoMotion(const FString& Key,const FString& Label){
  PendingVideoPair.Reset();  // a newer selection replaces a pair waiting for its partner
- if(!PreviewActor||!PreviewActor->Session.IsOpen()){ShowAnimationStatus(TEXT("請先載入角色，再選擇動作。"),true);return false;}
+ if(!PreviewActor||!PreviewActor->Session.IsOpen()){ShowAnimationStatus(OKReaderT(TEXT("reader.anim.load_character_first")),true);return false;}
  OnStopPair();
  PreviewActor->SetActorTickEnabled(true);
- if(!PreviewActor->SetGameAnimation(Key)){ShowAnimationStatus(TEXT("影片動作套用失敗：")+Label,true);return false;}
+ if(!PreviewActor->SetGameAnimation(Key)){ShowAnimationStatus(OKReaderT(TEXT("reader.anim.video_failed"))+Label,true);return false;}
  SelectedStudioRow=NAME_None;SelectedGameClip=Key;SelectedGameSource=TEXT("video:");
  {TGuardValue<bool> Suppress(bSuppressClipCombo,true);if(GameClipCombo)GameClipCombo->SetSelectedIndex(0);}
- RefreshGameAnimationParameters();ShowAnimationStatus(TEXT("正在播放影片動作：")+Label);
+ RefreshGameAnimationParameters();ShowAnimationStatus(OKReaderT(TEXT("reader.anim.playing_video"))+Label);
  return true;
 }
 FString UOKCharacterController::PlayVideoPair(const FString& FemaleKey,const FString& MaleKey,const FString& Label){
- if(!PreviewActor||!PreviewActor->Session.IsOpen())return TEXT("請先載入角色，再選擇動作。");
+ if(!PreviewActor||!PreviewActor->Session.IsOpen())return OKReaderT(TEXT("reader.anim.load_character_first"));
  // Keep the loaded partner (OnStopPair would destroy it); only stop native pair playback.
  CancelPairPreparation();
  if(IsValid(PairedPlayback)){PairedPlayback->Stop();PairedPlayback->Destroy();PairedPlayback=nullptr;}
@@ -3760,19 +3761,20 @@ FString UOKCharacterController::PlayVideoPair(const FString& FemaleKey,const FSt
  const bool M=!bMain||bPartner?Play(Male,MaleKey):false;
  SelectedStudioRow=NAME_None;SelectedGameClip=bMain?FemaleKey:MaleKey;SelectedGameSource=TEXT("video:");
  {TGuardValue<bool> Suppress(bSuppressClipCombo,true);if(GameClipCombo)GameClipCombo->SetSelectedIndex(0);}
- FString Text;bool bError=false;
+ FString Text;bool bError=false;auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("motion"),Label);
  if(!bPartner&&bMain&&!bPartnerLoadInFlight&&PartnerMalePaths.Num()>0){
   // No partner yet: load the selected (or first) male card and start the pair when it is ready.
   const int32 Index=PartnerMalePaths.IsValidIndex(SelectedPartnerMale)?SelectedPartnerMale:0;
   PendingVideoPair={FemaleKey,MaleKey,Label};
   LoadPartnerFromPath(PartnerMalePaths[Index]);
-  Text=FString::Printf(TEXT("女方已開始；正在自動載入男角「%s」，載入後兩人同步播放【雙人】%s。"),*PartnerMaleLabels[Index],*Label);
+  Args->SetStringField(TEXT("name"),PartnerMaleLabels[Index]);Text=OKReaderMsg(TEXT("reader.anim.auto_loading_male"),Args);
   bError=!F;
  }
- else if(!bPartner){Text=FString::Printf(TEXT("只播放%s方：%s"),bMain?TEXT("女"):TEXT("男"),
-  bMain?TEXT("找不到可用的男性卡片（遊戲目錄 UserData/chara/male 或目前資料夾的男性獨立卡）。"):TEXT("主角色是男性，請先載入一位女性配對角色。"));bError=!(bMain?F:M);}
- else if(F&&M){Text=FString::Printf(TEXT("雙人播放中：%s（兩人同一原點、同時開始）"),*Label);bVideoPairActive=true;}
- else {Text=FString::Printf(TEXT("雙人動作套用失敗：女方%s、男方%s"),F?TEXT("成功"):TEXT("失敗"),M?TEXT("成功"):TEXT("失敗"));bError=true;}
+ else if(!bPartner){Args->SetStringField(TEXT("side"),OKReaderT(bMain?TEXT("reader.anim.female"):TEXT("reader.anim.male")));
+  Args->SetStringField(TEXT("why"),bMain?OKReaderT(TEXT("reader.anim.no_male_card_found")):OKReaderT(TEXT("reader.anim.main_is_male")));
+  Text=OKReaderMsg(TEXT("reader.anim.one_side_only"),Args);bError=!(bMain?F:M);}
+ else if(F&&M){Text=OKReaderMsg(TEXT("reader.anim.pair_playing"),Args);bVideoPairActive=true;}
+ else {Args->SetStringField(TEXT("female"),OKReaderT(F?TEXT("reader.anim.ok"):TEXT("reader.anim.failed")));Args->SetStringField(TEXT("male"),OKReaderT(M?TEXT("reader.anim.ok"):TEXT("reader.anim.failed")));Text=OKReaderMsg(TEXT("reader.anim.pair_failed"),Args);bError=true;}
  ShowAnimationStatus(Text,bError);
  return Text;
 }
@@ -3811,7 +3813,7 @@ void UOKCharacterController::OnGameClipSelected(FString SelectedItem, ESelectInf
 		OnStopPair();
 		PreviewActor->SetActorTickEnabled(true);
 		const FString Key=GameRawClipKeys.FindRef(SelectedItem);
-		if(Key.IsEmpty()){ShowAnimationStatus(TEXT("找不到所選動畫，請重新選擇。"),true);return;}
+		if(Key.IsEmpty()){ShowAnimationStatus(OKReaderT(TEXT("reader.anim.animation_not_found")),true);return;}
 		if(DemoAnimationOptions.Contains(SelectedItem)){
 			SelectedGameSceneMode=1;
 			TGuardValue<bool> Suppress(bSuppressClipCombo,true);
@@ -3825,9 +3827,9 @@ void UOKCharacterController::OnGameClipSelected(FString SelectedItem, ESelectInf
             const FString Label=SelectedGameSource.IsEmpty()?TEXT("基本動作"):GameSourceLabel(SelectedGameSource);
             if(GameSourceCombo->FindOptionIndex(Label)<0)GameSourceCombo->AddOption(Label);
             GameSourceCombo->SetSelectedOption(Label);bSuppressClipCombo=Previous;
-            RefreshGameAnimationParameters();ShowAnimationStatus(TEXT("正在播放：")+SelectedItem);
+            RefreshGameAnimationParameters();ShowAnimationStatus(OKReaderT(TEXT("reader.anim.playing"))+SelectedItem);
         }
-		else ShowAnimationStatus(TEXT("動作套用失敗，請改選其他動作。"),true);
+		else ShowAnimationStatus(OKReaderT(TEXT("reader.anim.apply_failed")),true);
 	}
 }
 
@@ -3846,8 +3848,8 @@ void UOKCharacterController::OnGameSourceSelected(FString SelectedItem, ESelectI
 	const TArray<FString>& Clips = PreparedAnimationNames;
 	PopulateGameClips(Clips);
 	bSuppressClipCombo = false;
-	ShowAnimationStatus(FString::Printf(TEXT("已載入 %d 個原始片段。亦可直接選目錄動作，自動載入來源。"),Clips.Num()));
-	if(InspectorText)InspectorText->SetText(FText::FromString(TEXT("動作來源已載入，請選擇遊戲動作播放。")));
+	{auto Args=MakeShared<FJsonObject>();Args->SetNumberField(TEXT("count"),Clips.Num()); ShowAnimationStatus(OKReaderMsg(TEXT("reader.anim.clips_loaded"),Args));}
+	if(InspectorText)InspectorText->SetText(FText::FromString(OKReaderT(TEXT("reader.anim.source_loaded"))));
 }
 void UOKCharacterController::SyncGameAnimationSelection(const FString& Key)
 {
@@ -3893,7 +3895,7 @@ void UOKCharacterController::OnLoadGameSource()
 	const TArray<FString>& Clips = PreparedAnimationNames;
 	if (Clips.IsEmpty())
 	{
-		if (InspectorText) InspectorText->SetText(FText::FromString(TEXT("此來源找不到動畫片段，請檢查資源包路徑")));
+		if (InspectorText) InspectorText->SetText(FText::FromString(OKReaderT(TEXT("reader.anim.source_no_clips"))));
 		return;
 	}
 	const FString SourceLabel = GameSourceLabel(Source);
@@ -3932,7 +3934,7 @@ void UOKCharacterController::RefreshStudioCatalog()
 			if (Kind != TEXT("anime") && Kind != TEXT("hanime")) continue;
 			const FString Group = AnimationCatalog->GetCell(Table->Name, Row, TEXT("group_name"));
 			const FString Category = AnimationCatalog->GetCell(Table->Name, Row, TEXT("category_name"));
-			const FString Label = (Kind == TEXT("hanime") ? TEXT("親密互動：") : TEXT("工作室："))
+			const FString Label = (Kind == TEXT("hanime") ? OKReaderT(TEXT("reader.anim.intimate_prefix")) : TEXT("工作室："))
 				+ Group + TEXT(" / ") + Category;
 			StudioCategoryRows.FindOrAdd(Label).Add(Row);
             const FString Base=Label+TEXT(" / ")+AnimationCatalog->GetCell(Table->Name,Row,TEXT("name"));
@@ -3987,8 +3989,8 @@ void UOKCharacterController::ApplyStudioMotion(FName Row,const FString& Selected
 	if (!AnimationCatalog->ResolveStudioAnimation(Row, PreparedAnimationNames, Key, Error)
 		|| !PreviewActor->SetStudioAnimation(AnimationCatalog,Row,Error))
 	{
-		if (InspectorText) InspectorText->SetText(FText::FromString(TEXT("無法載入這個工作室動作：") + Error));
-		ShowAnimationStatus(TEXT("無法載入這個工作室動作：")+Error,true);
+		if (InspectorText) InspectorText->SetText(FText::FromString(OKReaderT(TEXT("reader.anim.studio_load_failed")) + Error));
+		ShowAnimationStatus(OKReaderT(TEXT("reader.anim.studio_load_failed"))+Error,true);
 		return;
 	}
 	SelectedGameClip = Key; SelectedGameSource = Source; SelectedGameSceneMode = 4;
@@ -4004,7 +4006,7 @@ void UOKCharacterController::ApplyStudioMotion(FName Row,const FString& Selected
     GameClipCombo->SetSelectedOption(AnimationOptionForSelection());
 	bSuppressClipCombo = false;
 	RefreshGameAnimationParameters();
-	ShowAnimationStatus(TEXT("正在播放工作室動作：")+SelectedItem);
+	ShowAnimationStatus(OKReaderT(TEXT("reader.anim.playing_studio"))+SelectedItem);
 }
 
 void UOKCharacterController::OnPoseTpose()
