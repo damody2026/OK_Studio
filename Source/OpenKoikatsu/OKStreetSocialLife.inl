@@ -540,7 +540,7 @@ void AOKStreetSocialScene::TickActivityWatch(){
  if(Girl!=INDEX_NONE&&S.ActGirl==INDEX_NONE){
   S.ActGirl=Girl;S.ActSig=Sig;S.ActStart=OKStreetMindNow(S);S.ActFirstAppointment=S.Store.NextAppointment;S.ActCutShort=false;S.ActTimeCut=false;S.ActLover=S.LoverPose.Girl!=INDEX_NONE; // a kiss or an embrace is not an outing activity
   if(S.LastActivityGirl==Girl&&!S.LastActivity.IsEmpty()&&SceneTime()-S.LastActivityAt<20.0)S.ActId=S.LastActivity;
-  else if(const auto* F=S.Facility!=INDEX_NONE?OKStreetFacilityActivity(S.Facility):nullptr)S.ActId=F->Id;
+  else if(const auto* F=S.Facility!=INDEX_NONE?OKStreetFacilityActivity(S.Facility,PlaceHere(S.FacilitySavedMale)):nullptr)S.ActId=F->Id;
   else if(S.Pair.Partner!=INDEX_NONE)S.ActId=S.Pair.Seated?TEXT("sit_talk"):S.Pair.PhoneUse?TEXT("phone_together"):S.Pair.Meal?TEXT("meal"):S.Pair.Drink?TEXT("drink"):TEXT("photo");
   else S.ActId=S.SoloGirl!=INDEX_NONE&&!S.SoloId.IsEmpty()?S.SoloId:FString(TEXT("solo")); // the solo activity she is doing (watching the fish)
   S.LastActivity.Reset();S.LastActivityGirl=INDEX_NONE;

@@ -65,7 +65,8 @@ FString AOKStreetSocialScene::OrderShopHere(int32 Girl) const{
 FString AOKStreetSocialScene::ShopPlaceHere() const{
  const auto& S=*State;
  // In a facility (the restaurant's private room) he is in its own room, away from the place's floor: that place's menu.
- if(const auto* F=S.Facility!=INDEX_NONE?OKStreetFacilityActivity(S.Facility):nullptr)
+ // The place he went in from (a rest room at the lodge got the hotel's menu: facility 1 is shared).
+ if(const auto* F=S.Facility!=INDEX_NONE?OKStreetFacilityActivity(S.Facility,PlaceHere(S.FacilitySavedMale)):nullptr)
   if(S.Catalog.Items.ContainsByPredicate([&](const FOKStreetCatalogItem& I){return I.Place==F->Place;}))return F->Place;
  // Only the menu of the place he is in: the smallest one around him (OKStreetPlaces lists the smallest first). A shop
  // with no menu of its own shows none, never the building's: the police station, the nail salon and the skating rink in
@@ -1093,11 +1094,14 @@ TSharedRef<SWidget> AOKStreetSocialScene::BuildMenuCard(const FString& Title,int
   if(Item->Category==TEXT("clinic")){List->AddSlot().AutoHeight().Padding(0,3)[Row];AddClinicRows(List,*Item,Her);continue;}
   // Clothes are tried on and bought for her (OKStreetSocialWardrobe.inl).
   if(Item->Category==TEXT("clothes")){List->AddSlot().AutoHeight().Padding(0,3)[Row];AddClothesRows(List,*Item,Her);continue;}
-  if(Item->Consumable||Item->UsedOnTheSpot())
+  // A room (a rest room, a night, the spa, the family bath) is the facility they go into together: alone he paid ¥130
+  // for the lodge's rest room and nothing happened, and "takeaway" offered a spa session in a bag (re-sweep 2026-11-29).
+  const bool Room=Item->Category==TEXT("stay")||Item->Category==TEXT("spa")||Item->Category==TEXT("bath");
+  if((Item->Consumable||Item->UsedOnTheSpot())&&(!Room||Her!=INDEX_NONE))
    Row->AddSlot().AutoWidth().Padding(2,0)[Button(OKT(TEXT("ui.economy.i_want_button")),[Weak,Id](){Weak->AddToCart(Id,false);})];
   if(Her!=INDEX_NONE&&Item->Consumable)Row->AddSlot().AutoWidth().Padding(2,0)[Button(OKT(TEXT("ui.economy.order_for_her_button")),[Weak,Id](){Weak->AddToCart(Id,true);})];
   if(Item->Giftable)Row->AddSlot().AutoWidth().Padding(2,0)[Button(OKT(TEXT("ui.economy.buy_as_gift_label")),[Weak,Id](){Weak->BuyForGift(Id);})];
-  else if(Item->Consumable)Row->AddSlot().AutoWidth().Padding(2,0)[Button(OKT(TEXT("ui.economy.takeaway_label")),[Weak,Id](){Weak->BuyForGift(Id);})];
+  else if(Item->Consumable&&!Room)Row->AddSlot().AutoWidth().Padding(2,0)[Button(OKT(TEXT("ui.economy.takeaway_label")),[Weak,Id](){Weak->BuyForGift(Id);})];
   // Goods for himself (an umbrella, a comic, a notebook): bought into his bag.
   else if(Item->Category==TEXT("goods"))Row->AddSlot().AutoWidth().Padding(2,0)[Button(OKT(TEXT("ui.economy.buy_for_self_button")),[Weak,Id](){Weak->BuyForGift(Id);})];
   // What she can buy herself with him there (tag she_buys: condoms, user 2026-11-03), kept on her (items_her_buy).
