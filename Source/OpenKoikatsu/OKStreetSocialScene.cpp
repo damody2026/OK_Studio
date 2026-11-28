@@ -560,7 +560,7 @@ int64 BankruptCheckHour=-1,BankruptLogTick=-1;double BankruptShowAt=0;TArray<FSt
  TArray<TWeakObjectPtr<AStaticMeshActor>> FacilityProps;
  TArray<TPair<TWeakObjectPtr<AStaticMeshActor>,FVector>> FacilityHandProps;
  FOKStreetManifestSocial Manifest;
- FOKStreetCatalogue Catalogue;FString TopicCataloguePath;float CollectedDesire=0;FString TopicMood;int32 TopicMoodCategory=INDEX_NONE;FString TopicReaction;int32 TopicReactionGirl=INDEX_NONE;double TopicReactionUntil=0;mutable TMap<FString,int32> FavorLimitCache;bool LineInterrupted=false;bool SilentLine=false;double SilentLineUntil=0;TMap<uint64,TFunction<void(bool,const FString&,const FString&)>> MindChats;
+ FOKStreetCatalogue Catalogue;FString TopicCataloguePath;float CollectedDesire=0;FString TopicMood;int32 TopicMoodCategory=INDEX_NONE;FString ResultNote;int32 ResultNoteGirl=INDEX_NONE;double ResultNoteUntil=0;mutable TMap<FString,int32> FavorLimitCache;bool LineInterrupted=false;bool SilentLine=false;double SilentLineUntil=0;TMap<uint64,TFunction<void(bool,const FString&,const FString&)>> MindChats;
  TArray<FOKStreetInvitation> Invitations;
  bool InvitationActive=false,InvitationAccepted=false,InvitationOnlyTest=false;
  int32 InvitationCommand=INDEX_NONE,InvitationQueued=INDEX_NONE,InvitationGirl=INDEX_NONE;
@@ -1154,14 +1154,12 @@ void AOKStreetSocialScene::Topic(const FString& Category){
 
 // Her reaction to what a topic was about (talk.rs: "liked" / "disliked" by her profile): one line under the result, so
 // the player sees why it went well or flat and what to bring up next time. Nothing for a topic about nothing in particular.
-// The result message goes to the log and the control channel; on screen the dialog box shows only lines, so the
-// reaction also stands under her name and favor at the top of the panel for 20 s (TopicReaction).
+// Appended to the result message, which the panel shows under her name and favor (ResultNote, OKStreetDigestMessage).
 static FString OKStreetScriptedName(const FString& Name);
 static FString OKStreetTopicMoodLine(FOKStreetSceneState& S){
  if(S.Target==INDEX_NONE||S.TopicMoodCategory<0||(S.TopicMood!=TEXT("liked")&&S.TopicMood!=TEXT("disliked")))return FString();
  const FString Cat=OKT(*FString::Printf(TEXT("ui.scene.topic_category_%d"),S.TopicMoodCategory));
  const FString Line=OKMsg(S.TopicMood==TEXT("liked")?TEXT("ui.scene.topic_mood_liked"):TEXT("ui.scene.topic_mood_disliked"),{{TEXT("name"),*OKStreetScriptedName(S.Manifest.Characters[S.Target].Name)},{TEXT("category"),*Cat}});
- S.TopicReaction=Line.TrimStartAndEnd();S.TopicReactionGirl=S.Target;S.TopicReactionUntil=FPlatformTime::Seconds()+20;
  return Line;
 }
 // KKS ADV name tokens: [H...] is the heroine, [P...] the player, whoever speaks the line.
@@ -2823,6 +2821,10 @@ static void OKStreetDigestMessage(FOKStreetSceneState& S){
  if(!Said.IsEmpty())S.DialogueText=Speaker+Said;
  S.DialogueColor=OKStreetSpeakerColor(OKStreetLineSpeaker(S.DialogueText,OKStreetCharacterNames(S)));
  if(!Hint.IsEmpty()&&Hint!=S.HintText){S.HintText=Hint;S.HintUnread=!S.HintOpen;}
+ // In a talk, a message that is not her line is a result ("saved, favor 12 -> 22", "got a topic", her reaction, "no talks
+ // left today"). The galgame dialog box shows only lines, so these stood nowhere on screen; they go under her name and
+ // favor at the top of the panel instead, for 20 s or until her next line or another girl.
+ if(S.Node==INDEX_NONE&&S.Target!=INDEX_NONE&&!Said.TrimStartAndEnd().IsEmpty()){S.ResultNote=Said.TrimStartAndEnd();S.ResultNoteGirl=S.Target;S.ResultNoteUntil=FPlatformTime::Seconds()+20;}
 }
 
 // His pace on the street, 1 to 10 times (the right panel's slider, user 2026-11-14): his own walk and run, and the
@@ -3011,9 +3013,6 @@ void AOKStreetSocialScene::RebuildUI(uint32 Regions){
  auto Heading=[Weak=TWeakPtr<FOKStreetSceneState>(State)](){auto L=Weak.Pin();if(!L||L->Target==INDEX_NONE)return FText::FromString(OKT(TEXT("ui.scene.app_title_apng")));const auto Relation=OKStreetViewRelation(L->Store,OKStreetStableId(L->Manifest.Characters[L->Target]),L->Manifest.TalkBudget);const float Spirits=Relation.MoodLevel*FMath::Pow(.5f,float(FMath::Max<int64>(0,OKStreetMindNow(*L)-Relation.MoodMinute))/360.f); // her spirits (R3-269)
  return FText::FromString(OKStreetScriptedName(L->Manifest.Characters[L->Target].Name)+OKMsg(TEXT("ui.scene.stats_line"), {{TEXT("favor"), Relation.Favor}, {TEXT("arousal"), Relation.Lewdness}, {TEXT("mood"), OKStreetMoodBand(Spirits)},{TEXT("stage"), Relation.Stage==TEXT("lover")?OKT(TEXT("ui.bonds.lover_stage")):Relation.Stage==TEXT("friend")?OKT(TEXT("ui.bonds.friend_stage")):OKT(TEXT("ui.scene.stage_new"))}}));};
  Settings->AddSlot().AutoHeight().Padding(8)[SNew(STextBlock).Text_Lambda(Heading).AutoWrapText(true).WrapTextAt(360).Font(FCoreStyle::GetDefaultFontStyle("Bold",20))];
- Settings->AddSlot().AutoHeight().Padding(8,0)[SNew(STextBlock).AutoWrapText(true).WrapTextAt(360).ColorAndOpacity(FLinearColor(1,.83f,.35f))
-  .Visibility_Lambda([Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();return L&&!L->TopicReaction.IsEmpty()&&L->Target==L->TopicReactionGirl&&FPlatformTime::Seconds()<L->TopicReactionUntil?EVisibility::Visible:EVisibility::Collapsed;})
-  .Text_Lambda([Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();return L?FText::FromString(L->TopicReaction):FText::GetEmpty();})]; // her reaction to what the topic was about
  if(!S.TouchNotice.IsEmpty())Settings->AddSlot().AutoHeight().Padding(8)[SNew(STextBlock).Text(FText::FromString(S.TouchNotice)).AutoWrapText(true).WrapTextAt(360)];
  if(!S.TalkFailureNotice.IsEmpty())Settings->AddSlot().AutoHeight().Padding(8)[SNew(STextBlock).Text(FText::FromString(S.TalkFailureNotice)).AutoWrapText(true).WrapTextAt(360)];
  Settings->AddSlot().AutoHeight().HAlign(HAlign_Left).Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).IsFocusable(S.Target!=INDEX_NONE).IsEnabled(!Busy&&!S.OtherLanguage.Nodes.IsEmpty()).Text(FText::FromString(S.Japanese?OKT(TEXT("ui.scene.voice_ja")):OKT(TEXT("ui.scene.voice_zh")))).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(Weak.IsValid())Weak->ToggleLanguage();return FReply::Handled();})];
@@ -3028,6 +3027,12 @@ void AOKStreetSocialScene::RebuildUI(uint32 Regions){
   +SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)[SNew(SSlider).MinValue(1.f).MaxValue(10.f).StepSize(.5f).MouseUsesStep(true).IsFocusable(false)
    .Value_Lambda([](){return OKStreetMoveScale();})
    .OnValueChanged_Lambda([](float Value){CVarOKStreetMoveSpeed->Set(FMath::Clamp(Value,1.f,10.f),ECVF_SetByConsole);})]];
+ // The talk's results, kept clear of the engine's stat fps readout (on in every scene, drawn over the UI at the top right,
+ // where it covered the lines right under her name): here, below the speed slider, on an opaque backing.
+ Settings->AddSlot().AutoHeight().Padding(8,0)[SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(.04f,.05f,.08f,1.f)).Padding(FMargin(6,3))
+  .Visibility_Lambda([Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();return L&&!L->ResultNote.IsEmpty()&&L->Target==L->ResultNoteGirl&&L->Node==INDEX_NONE&&FPlatformTime::Seconds()<L->ResultNoteUntil?EVisibility::Visible:EVisibility::Collapsed;})
+  [SNew(STextBlock).AutoWrapText(true).WrapTextAt(350).ColorAndOpacity(FLinearColor(1,.83f,.35f))
+  .Text_Lambda([Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();return L?FText::FromString(L->ResultNote):FText::GetEmpty();})]]; // the talk's results: favor, a topic gained, her reaction
  {if(S.LangOptions.IsEmpty())for(const TCHAR* L:{TEXT("zh-TW"),TEXT("zh-CN"),TEXT("en")})S.LangOptions.Add(MakeShared<FString>(L));
   const int32 LangIndex=FMath::Max(0,S.LangOptions.IndexOfByPredicate([&](const TSharedPtr<FString>& L){return *L==S.Lang;}));
   Settings->AddSlot().AutoHeight().HAlign(HAlign_Left).Padding(4,1)[SNew(SComboBox<TSharedPtr<FString>>).OptionsSource(&S.LangOptions).InitiallySelectedItem(S.LangOptions[LangIndex])
