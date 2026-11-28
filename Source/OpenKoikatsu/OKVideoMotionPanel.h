@@ -30,6 +30,9 @@ public:
 	static TArray<FPair> ReadPairs(TArray<FString>* Problems = nullptr);
 	void Build(UWidgetTree* Tree, UPanelWidget* Column, UOKCharacterController* InOwner);
 	void Refresh(const FString& Select = FString());
+	// The language changed: every word this panel drew is written again (the list is rebuilt, since
+	// the pair entries carry a translated prefix).
+	void RefreshLabels();
 	void Tick();
 	// Same as a user selection (MCP / tests); false when the item is unknown.
 	bool SelectItem(const FString& Item);
@@ -55,6 +58,19 @@ public:
 private:
 	FString SelectedKey() const;
 	void SetStatus(const FString& Text, bool bError = false);
+	// Every word in this panel is set once in Build(), so each is remembered with its id and written again
+	// when the language changes (RefreshLabels, Docs/READER_I18N.md). A status line that is a fixed message
+	// keeps its id too; one that reports what just happened does not.
+	class UTextBlock* Say(class UTextBlock* Which, const TCHAR* Id);
+	void Tip(class UWidget* Which, const TCHAR* Id);
+	class UEditableTextBox* SaidField(class UWidgetTree* Tree, class UPanelWidget* Column, const TCHAR* TitleId,
+		const FString& Default, const TCHAR* HintId, const TCHAR* HelpId, const TCHAR* Hint = nullptr);
+	void SetStatusId(const TCHAR* Id, bool bError = false);
+	TArray<TPair<FString, TWeakObjectPtr<class UWidget>>> Texts;
+	TArray<TPair<FString, TWeakObjectPtr<class UWidget>>> Tips;
+	TArray<TPair<FString, TWeakObjectPtr<class UWidget>>> Hints;
+	FString StatusId, DeleteLabelId, StartLabelId;
+	bool bStatusError = false;
 	void FinishImport();
 	void ParseOutput(bool bFinal);
 	// ok-video.exe (Rust converter), empty when not built.

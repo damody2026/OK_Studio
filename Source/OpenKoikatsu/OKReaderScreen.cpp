@@ -719,6 +719,8 @@ void UOKReaderScreen::RefreshChromeLabels()
 {
 	for(const TPair<FString,TWeakObjectPtr<UOKDreamControl>>& Each:OwnLabels)
 		if(UOKDreamControl* C=Each.Value.Get()){C->FixedText=OKReaderT(*Each.Key);C->SetText(C->FixedText);}
+	for(const TPair<TWeakObjectPtr<UEditableTextBox>,TWeakObjectPtr<UOKDreamControl>>& Each:MirroredHints)
+		if(UEditableTextBox* Box=Each.Key.Get())if(UOKDreamControl* C=Each.Value.Get())if(C->Input)C->Input->SetPlaceholder(Box->GetHintText());
 	for(const TPair<FString,TWeakObjectPtr<UOKDreamControl>>& Each:OwnPlaceholders)
 		if(UOKDreamControl* C=Each.Value.Get())if(C->Input)C->Input->SetPlaceholder(FText::FromString(OKReaderT(*Each.Key)));
 	auto Say=[](UDreamWidget* W,const TCHAR* Id)
@@ -954,7 +956,9 @@ void UOKReaderScreen::Mirror(UWidget* Source,UDreamWidget* Into,bool bInRow)
 	if(Source->IsA<UComboBoxString>()){Place(MakeControl(TEXT("Choice"),Into),0,true);return;}
 	if(Source->IsA<UEditableTextBox>()||Source->IsA<USpinBox>()){UOKDreamControl* C=MakeControl(TEXT("Input"),Into);Place(C,bPropertyRow?0.f:bInRow?84.f:0.f,bPropertyRow);
 		// The UMG field's hint (搜尋名稱、編號或模組來源 ...) as the placeholder: an empty box said nothing.
-		if(auto* E=Cast<UEditableTextBox>(Source))if(C&&C->Input&&!E->GetHintText().IsEmpty())C->Input->SetPlaceholder(E->GetHintText());
+		// Copied once, so it keeps the language it was mirrored in: the pair is remembered and copied again
+		// when the language changes (RefreshChromeLabels).
+		if(auto* E=Cast<UEditableTextBox>(Source))if(C&&C->Input&&!E->GetHintText().IsEmpty()){C->Input->SetPlaceholder(E->GetHintText());MirroredHints.Add(TPair<TWeakObjectPtr<UEditableTextBox>,TWeakObjectPtr<UOKDreamControl>>(E,C));}
 		return;}
 	if(Source->IsA<UTextBlock>())
 	{

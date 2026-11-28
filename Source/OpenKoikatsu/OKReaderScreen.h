@@ -187,6 +187,8 @@ public:
 	// The search fields above the motion lists: their placeholder is set once when the panel is built, so the
 	// language change writes it again (Docs/READER_I18N.md).
 	TArray<TPair<FString, TWeakObjectPtr<class UOKDreamControl>>> OwnPlaceholders;
+	// A mirrored UMG field and the Dream control showing it: the placeholder is copied from the UMG hint.
+	TArray<TPair<TWeakObjectPtr<class UEditableTextBox>, TWeakObjectPtr<class UOKDreamControl>>> MirroredHints;
 	void RefreshChromeLabels();
 	// Built once at startup, so a language change has to write them again: the framing bar over the 3D view and
 	// the editor's own drawer on the right (Docs/READER_I18N.md).

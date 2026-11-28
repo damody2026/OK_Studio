@@ -1,5 +1,7 @@
 #include "OKVideoMotionPanel.h"
 
+#include "OKReaderText.h"
+
 #include "Blueprint/WidgetTree.h"
 #include "Components/Button.h"
 #include "Components/CheckBox.h"
@@ -33,7 +35,8 @@
 
 namespace
 {
-	const TCHAR* const Placeholder = TEXT("選擇影片動作（可輸入文字搜尋）");
+	// Row 0 of the list is a word, so it is read when the list is built (Refresh runs again on a language change).
+	const TCHAR* const PlaceholderId = TEXT("reader.video.choose");
 
 	// The panel's colours, in one place: body text, field titles, notes (status, the advanced heading), errors, and the
 	// text boxes' text and hint. The hint is drawn at HintOpacity of the text colour (Slate's default 0.35 left
@@ -91,9 +94,11 @@ namespace
 	}
 
 	// Text box with its recommended default prefilled and explained.
-	UEditableTextBox* Field(UWidgetTree* Tree, UPanelWidget* Column, const FString& Title, const FString& Default, const FString& Hint, const FString& Help)
+	UEditableTextBox* Field(UWidgetTree* Tree, UPanelWidget* Column, const FString& Title, const FString& Default, const FString& Hint, const FString& Help, UTextBlock** OutTitle = nullptr)
 	{
-		Column->AddChild(Label(Tree, Title, 13, PanelStyle::FieldTitle));
+		UTextBlock* TitleBlock = Label(Tree, Title, 13, PanelStyle::FieldTitle);
+		if (OutTitle) *OutTitle = TitleBlock;
+		Column->AddChild(TitleBlock);
 		UEditableTextBox* Box = Tree->ConstructWidget<UEditableTextBox>();
 		FEditableTextBoxStyle Style = Box->GetWidgetStyle();
 		Style.SetForegroundColor(FSlateColor(PanelStyle::FieldText)).SetFocusedForegroundColor(FSlateColor(PanelStyle::FieldText));
@@ -117,73 +122,71 @@ namespace
 void UOKVideoMotionPanel::Build(UWidgetTree* Tree, UPanelWidget* Column, UOKCharacterController* InOwner)
 {
 	Owner = InOwner;
-	Column->AddChild(Label(Tree, TEXT("影片動作（自行匯入）"), 18));
+	Column->AddChild(Say(Label(Tree, OKReaderT(TEXT("reader.video.section")), 18), TEXT("reader.video.section")));
 	Combo = Tree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(), TEXT("VideoMotionCombo"));
-	Combo->SetToolTipText(FText::FromString(TEXT("從影片轉換出的動作，與上方的內建動作分開列出。展開後可輸入文字搜尋。")));
+	Tip(Combo, TEXT("reader.video.list_tip"));
 	Combo->OnSelectionChanged.AddDynamic(this, &UOKVideoMotionPanel::OnSelected);
 	Column->AddChild(Combo);
 
 	UHorizontalBox* Row = Tree->ConstructWidget<UHorizontalBox>();
-	UButton* Browse = Button(Tree, TEXT("選擇影片…"));
-	Browse->SetToolTipText(FText::FromString(TEXT("選擇要轉換的影片檔（mp4、mov、mkv、avi、webm）。")));
+	UTextBlock* BrowseText = nullptr;
+	UButton* Browse = Button(Tree, OKReaderT(TEXT("reader.video.browse")), &BrowseText);
+	Say(BrowseText, TEXT("reader.video.browse"));
+	Tip(Browse, TEXT("reader.video.browse_tip"));
 	Browse->OnClicked.AddDynamic(this, &UOKVideoMotionPanel::OnBrowse);
 	Row->AddChildToHorizontalBox(Browse)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	UTextBlock* DeleteText = nullptr;
-	UButton* Delete = Button(Tree, TEXT("刪除選取的動作"), &DeleteText);
+	UButton* Delete = Button(Tree, OKReaderT(TEXT("reader.video.delete")), &DeleteText);
+	DeleteLabelId = TEXT("reader.video.delete");
 	DeleteLabel = DeleteText;
-	Delete->SetToolTipText(FText::FromString(TEXT("刪除下拉選單中選取的影片動作（只限自行匯入的動作，按兩次確認）。")));
+	Tip(Delete, TEXT("reader.video.delete_tip"));
 	Delete->OnClicked.AddDynamic(this, &UOKVideoMotionPanel::OnDelete);
 	Row->AddChildToHorizontalBox(Delete)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	Column->AddChild(Row);
 
-	PathBox = Field(Tree, Column, TEXT("影片檔"), FString(), TEXT("按「選擇影片…」或貼上影片完整路徑"),
-		TEXT("影片中只拍一個人、全身入鏡、光線充足時效果最好。"));
-	NameBox = Field(Tree, Column, TEXT("動作名稱"), FString(), TEXT("預設為影片檔名"),
-		TEXT("顯示在影片動作清單中的名稱。不可包含 \\ / : * ? \" < > |。同名會覆蓋。"));
+	PathBox = SaidField(Tree, Column, TEXT("reader.video.file_title"), FString(), TEXT("reader.video.file_hint"), TEXT("reader.video.file_help"));
+	NameBox = SaidField(Tree, Column, TEXT("reader.video.name_title"), FString(), TEXT("reader.video.name_hint"), TEXT("reader.video.name_help"));
 	StaticCamera = Tree->ConstructWidget<UCheckBox>();
 	StaticCamera->SetIsChecked(true);
-	StaticCamera->SetContent(Label(Tree, TEXT("鏡頭固定不動（建議：腳架或固定機位的影片勾選）"), 13));
-	StaticCamera->SetToolTipText(FText::FromString(TEXT("勾選時直接假設鏡頭不動，結果最穩定。手持或跟拍的影片請取消，會另外估算鏡頭移動。")));
+	StaticCamera->SetContent(Say(Label(Tree, OKReaderT(TEXT("reader.video.static_camera")), 13), TEXT("reader.video.static_camera")));
+	Tip(StaticCamera, TEXT("reader.video.static_camera_tip"));
 	Column->AddChild(StaticCamera);
 	UseFlowHMR = Tree->ConstructWidget<UCheckBox>();
 	UseFlowHMR->SetIsChecked(false);
-	UseFlowHMR->SetContent(Label(Tree, TEXT("用 FlowHMR 估計 3D 動作（不勾＝GVHMR）"), 13));
-	UseFlowHMR->SetToolTipText(FText::FromString(TEXT("FlowHMR 是較新的模型，動作較符合物理、少滑步。目前只支援單人影片，需要 FlowHMR 權重與 SAM 3D Body 影像特徵，見 Docs/VIDEO_MOTION.md。")));
+	UseFlowHMR->SetContent(Say(Label(Tree, OKReaderT(TEXT("reader.video.flowhmr")), 13), TEXT("reader.video.flowhmr")));
+	Tip(UseFlowHMR, TEXT("reader.video.flowhmr_tip"));
 	Column->AddChild(UseFlowHMR);
 	PairVideo = Tree->ConstructWidget<UCheckBox>();
 	PairVideo->SetIsChecked(false);
-	PairVideo->SetContent(Label(Tree, TEXT("雙人影片（一男一女，各自產生動作並貼合身體）"), 13));
-	PairVideo->SetToolTipText(FText::FromString(TEXT("兩人貼身互動的影片。會分別估計兩人的動作，對齊到同一個空間並讓身體保持影片中的接觸；需要遊戲目錄中至少一張男性角色卡。播放時女角播女方、已載入的配對男角播男方。")));
+	PairVideo->SetContent(Say(Label(Tree, OKReaderT(TEXT("reader.video.pair_video")), 13), TEXT("reader.video.pair_video")));
+	Tip(PairVideo, TEXT("reader.video.pair_video_tip"));
 	Column->AddChild(PairVideo);
 	MaleLeft = Tree->ConstructWidget<UCheckBox>();
 	MaleLeft->SetIsChecked(true);
-	MaleLeft->SetContent(Label(Tree, TEXT("　男性在畫面左邊（取消＝女性在左）"), 13));
-	MaleLeft->SetToolTipText(FText::FromString(TEXT("用來分辨兩人：依整段影片中兩人的平均左右位置判斷。")));
+	MaleLeft->SetContent(Say(Label(Tree, OKReaderT(TEXT("reader.video.male_left")), 13), TEXT("reader.video.male_left")));
+	Tip(MaleLeft, TEXT("reader.video.male_left_tip"));
 	Column->AddChild(MaleLeft);
 	// 進階參數: folded away until opened (the open state is the panel's own setting, not the save).
 	UTextBlock* AdvancedText = nullptr;
 	UButton* AdvancedToggle = Button(Tree, FString(), &AdvancedText);
 	AdvancedLabel = AdvancedText;
 	AdvancedLabel->SetColorAndOpacity(FSlateColor(PanelStyle::Note));
-	AdvancedToggle->SetToolTipText(FText::FromString(TEXT("手臂比例、鎖骨幅度、平滑程度、鏡頭焦距。已預填建議值，一般不需修改。")));
+	Tip(AdvancedToggle, TEXT("reader.video.advanced_tip"));
 	AdvancedToggle->OnClicked.AddDynamic(this, &UOKVideoMotionPanel::OnToggleAdvanced);
 	Column->AddChild(AdvancedToggle);
 	AdvancedBox = Tree->ConstructWidget<UVerticalBox>();
 	Column->AddChild(AdvancedBox);
 	UPanelWidget* Advanced = AdvancedBox;
-	ArmReachBox = Field(Tree, Advanced,TEXT("手臂比例修正　建議 1.0（範圍 0–1）"), TEXT("1.0"), TEXT("1.0"),
-		TEXT("戀活角色手臂比真人長約 20%。1.0：垂下的手落在臀側，手肘自然微彎；0：照抄影片角度，手會垂到大腿中段。"));
-	CollarBox = Field(Tree, Advanced,TEXT("鎖骨幅度　建議 0.5（範圍 0–1）"), TEXT("0.5"), TEXT("0.5"),
-		TEXT("影片中鎖骨的轉動通常比原作大，0.5 可避免肩膀被拉伸；聳肩動作很明顯時可提高到 0.8。"));
-	SmoothBox = Field(Tree, Advanced,TEXT("平滑程度　建議 1.0（0 為關閉，最大 2.5）"), TEXT("1.0"), TEXT("1.0"),
-		TEXT("去除影片辨識的抖動。數值越大越平順但會吃掉快速動作的細節；轉換時若仍偵測到抖動會自動加強。"));
-	FocalBox = Field(Tree, Advanced,TEXT("鏡頭焦距 mm（全片幅等效）　建議留空＝自動"), FString(), TEXT("留空＝自動估計"),
-		TEXT("只有知道拍攝焦距時才填，例如手機主鏡頭約 24、2 倍鏡頭約 48。"));
+	ArmReachBox = SaidField(Tree, Advanced, TEXT("reader.video.arm_title"), TEXT("1.0"), nullptr, TEXT("reader.video.arm_help"), TEXT("1.0"));
+	CollarBox = SaidField(Tree, Advanced, TEXT("reader.video.collar_title"), TEXT("0.5"), nullptr, TEXT("reader.video.collar_help"), TEXT("0.5"));
+	SmoothBox = SaidField(Tree, Advanced, TEXT("reader.video.smooth_title"), TEXT("1.0"), nullptr, TEXT("reader.video.smooth_help"), TEXT("1.0"));
+	FocalBox = SaidField(Tree, Advanced, TEXT("reader.video.focal_title"), FString(), TEXT("reader.video.focal_hint"), TEXT("reader.video.focal_help"));
 
 	UTextBlock* StartText = nullptr;
-	UButton* Start = Button(Tree, TEXT("開始轉換"), &StartText);
+	UButton* Start = Button(Tree, OKReaderT(TEXT("reader.video.start")), &StartText);
+	StartLabelId = TEXT("reader.video.start");
 	StartLabel = StartText;
-	Start->SetToolTipText(FText::FromString(TEXT("在背景轉換，期間可繼續操作。轉換會自動修復關節、腳步與比例，並逐幀驗證，完成後自動加入清單並播放。")));
+	Tip(Start, TEXT("reader.video.start_tip"));
 	Start->OnClicked.AddDynamic(this, &UOKVideoMotionPanel::OnStart);
 	Column->AddChild(Start);
 	Status = Label(Tree, FString(), 13, PanelStyle::Note);
@@ -195,9 +198,9 @@ void UOKVideoMotionPanel::Build(UWidgetTree* Tree, UPanelWidget* Column, UOKChar
 	const FString Exe = ImporterExe();
 	// Two different cases: no ok-video.exe is a broken install; no weights is what every package is (SMPL-X and GVHMR
 	// cannot be redistributed), so it says what to bring instead of looking like a bug.
-	if (Exe.IsEmpty()) SetStatus(TEXT("找不到影片轉換程式 ok-video.exe，請先建置 Tools/ok-video（cargo-cuda.cmd build --release），見 Docs/VIDEO_MOTION.md。"), true);
-	else if (OKVideoWeights(Exe).IsEmpty()) SetStatus(TEXT("此功能需要自備 SMPL-X／GVHMR 權重（僅限非商業用途），發佈包不附。取得方法與放置位置見發佈包的 Docs/VIDEO_WEIGHTS.md，或用環境變數 OK_GVHMR_MODELS 指向你的 checkpoints 資料夾。"), true);
-	else SetStatus(TEXT("選擇影片後按「開始轉換」。"));
+	if (Exe.IsEmpty()) SetStatusId(TEXT("reader.video.no_exe"), true);
+	else if (OKVideoWeights(Exe).IsEmpty()) SetStatusId(TEXT("reader.video.no_weights"), true);
+	else SetStatusId(TEXT("reader.video.pick_then_start"));
 }
 
 TArray<UOKVideoMotionPanel::FPair> UOKVideoMotionPanel::ReadPairs(TArray<FString>* Problems)
@@ -233,13 +236,13 @@ void UOKVideoMotionPanel::Refresh(const FString& Select)
 	OptionKeys.Reset();
 	Pairs.Reset();
 	Combo->ClearOptions();
-	Combo->AddOption(Placeholder);
+	Combo->AddOption(OKReaderT(PlaceholderId));
 	// Pair motions (<name>.pair.json) are one entry; their two clips are not listed alone.
 	TSet<FString> Members;
 	TArray<FString> Problems;
 	for (const FPair& Pair : ReadPairs(&Problems))
 	{
-		const FString Option = TEXT("【雙人】") + Pair.Name;
+		const FString Option = OKReaderMsg(TEXT("reader.video.pair_prefix"), OKReaderArgs(TEXT("name"), Pair.Name));
 		OptionKeys.Add(Option, TEXT("pair:|") + Pair.Name);
 		Pairs.Add(Pair.Name, Pair);
 		Members.Add(Pair.Female);
@@ -280,8 +283,60 @@ FString UOKVideoMotionPanel::SelectedKey() const
 	return Combo ? OptionKeys.FindRef(Combo->GetSelectedOption()) : FString();
 }
 
+UTextBlock* UOKVideoMotionPanel::Say(UTextBlock* Which, const TCHAR* Id)
+{
+	if (Which) Texts.Add(TPair<FString, TWeakObjectPtr<UWidget>>(Id, Which));
+	return Which;
+}
+
+void UOKVideoMotionPanel::Tip(UWidget* Which, const TCHAR* Id)
+{
+	if (!Which) return;
+	Which->SetToolTipText(FText::FromString(OKReaderT(Id)));
+	Tips.Add(TPair<FString, TWeakObjectPtr<UWidget>>(Id, Which));
+}
+
+// Field() with the three words given as ids: the title block, the hint and the help are all remembered.
+// Hint is the literal hint for the boxes whose hint is a number (the suggested value), not a sentence.
+UEditableTextBox* UOKVideoMotionPanel::SaidField(UWidgetTree* Tree, UPanelWidget* Column, const TCHAR* TitleId,
+	const FString& Default, const TCHAR* HintId, const TCHAR* HelpId, const TCHAR* Hint)
+{
+	UTextBlock* Title = nullptr;
+	UEditableTextBox* Box = Field(Tree, Column, OKReaderT(TitleId), Default,
+		HintId ? OKReaderT(HintId) : FString(Hint ? Hint : TEXT("")), OKReaderT(HelpId), &Title);
+	Say(Title, TitleId);
+	if (HintId) Hints.Add(TPair<FString, TWeakObjectPtr<UWidget>>(HintId, Box));
+	Tips.Add(TPair<FString, TWeakObjectPtr<UWidget>>(HelpId, Box));
+	return Box;
+}
+
+void UOKVideoMotionPanel::SetStatusId(const TCHAR* Id, bool bError)
+{
+	SetStatus(OKReaderT(Id), bError);
+	StatusId = Id;
+	bStatusError = bError;
+}
+
+void UOKVideoMotionPanel::RefreshLabels()
+{
+	for (const TPair<FString, TWeakObjectPtr<UWidget>>& Each : Texts)
+		if (UTextBlock* Text = Cast<UTextBlock>(Each.Value.Get())) Text->SetText(FText::FromString(OKReaderT(*Each.Key)));
+	for (const TPair<FString, TWeakObjectPtr<UWidget>>& Each : Tips)
+		if (UWidget* Which = Each.Value.Get()) Which->SetToolTipText(FText::FromString(OKReaderT(*Each.Key)));
+	for (const TPair<FString, TWeakObjectPtr<UWidget>>& Each : Hints)
+		if (UEditableTextBox* Box = Cast<UEditableTextBox>(Each.Value.Get())) Box->SetHintText(FText::FromString(OKReaderT(*Each.Key)));
+	if (AdvancedLabel) AdvancedLabel->SetText(FText::FromString(OKReaderT(bAdvancedOpen ? TEXT("reader.video.advanced_open") : TEXT("reader.video.advanced_closed"))));
+	if (DeleteLabel && !DeleteLabelId.IsEmpty()) DeleteLabel->SetText(FText::FromString(OKReaderT(*DeleteLabelId)));
+	if (StartLabel && !StartLabelId.IsEmpty()) StartLabel->SetText(FText::FromString(OKReaderT(*StartLabelId)));
+	// A copy: SetStatusId writes StatusId, so a pointer into that same string would be read after it was freed.
+	if (!StatusId.IsEmpty()) { const FString Keep = StatusId; SetStatusId(*Keep, bStatusError); }
+	// The list carries 【雙人】 on the pair entries, so it is built again with the row that was chosen kept.
+	Refresh(Combo ? Combo->GetSelectedOption() : FString());
+}
+
 void UOKVideoMotionPanel::SetStatus(const FString& Text, bool bError)
 {
+	StatusId.Reset();
 	if (!Status) return;
 	Status->SetText(FText::FromString(Text));
 	Status->SetColorAndOpacity(FSlateColor(bError ? PanelStyle::Error : PanelStyle::Note));
@@ -295,7 +350,7 @@ void UOKVideoMotionPanel::OnSelected(FString Item, ESelectInfo::Type Type)
 	const FString Key = OptionKeys.FindRef(Item);
 	if (Key.IsEmpty()) return;
 	DeleteArmedUntil = 0.;
-	if (DeleteLabel) DeleteLabel->SetText(FText::FromString(TEXT("刪除選取的動作")));
+	if (DeleteLabel) { DeleteLabel->SetText(FText::FromString(OKReaderT(TEXT("reader.video.delete")))); DeleteLabelId = TEXT("reader.video.delete"); }
 	if (Key.StartsWith(TEXT("pair:|")))
 	{
 		if (const FPair* Pair = Pairs.Find(Key.Mid(6)); Pair && PlayOverride)
@@ -305,7 +360,7 @@ void UOKVideoMotionPanel::OnSelected(FString Item, ESelectInfo::Type Type)
 		return;
 	}
 	if (PlayOverride) { PlayOverride(Key, FString(), Item); return; }
-	if (!Owner->PlayVideoMotion(Key, Item)) SetStatus(TEXT("無法播放：") + Item, true);
+	if (!Owner->PlayVideoMotion(Key, Item)) SetStatus(OKReaderMsg(TEXT("reader.video.cannot_play"), OKReaderArgs(TEXT("name"), Item)), true);
 }
 
 void UOKVideoMotionPanel::OnBrowse()
@@ -317,18 +372,21 @@ void UOKVideoMotionPanel::OnBrowse()
 	if (GEngine && GEngine->GameViewport)
 		if (TSharedPtr<SWindow> Window = GEngine->GameViewport->GetWindow())
 			if (Window->GetNativeWindow().IsValid()) Dialog.hwndOwner = (HWND)Window->GetNativeWindow()->GetOSWindowHandle();
-	Dialog.lpstrFilter = TEXT("影片檔\0*.mp4;*.mov;*.mkv;*.avi;*.webm;*.m4v\0所有檔案\0*.*\0");
+	// The filter is one string with NUL between its parts, so it is kept whole and handed over as it is.
+	const FString Filter = OKReaderT(TEXT("reader.video.file_filter"));
+	Dialog.lpstrFilter = *Filter;
 	Dialog.lpstrFile = File;
 	Dialog.nMaxFile = UE_ARRAY_COUNT(File);
-	Dialog.lpstrTitle = TEXT("選擇要轉換成動作的影片");
+	const FString DialogTitle = OKReaderT(TEXT("reader.video.pick_video_title"));
+	Dialog.lpstrTitle = *DialogTitle;
 	Dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
 	if (!GetOpenFileNameW(&Dialog)) return;
 	const FString Path(File);
 	PathBox->SetText(FText::FromString(Path));
 	NameBox->SetText(FText::FromString(FPaths::GetBaseFilename(Path)));
-	SetStatus(TEXT("確認名稱與鏡頭設定後按「開始轉換」。"));
+	SetStatusId(TEXT("reader.video.check_then_start"));
 #else
-	SetStatus(TEXT("此平台請直接貼上影片路徑。"), true);
+	SetStatusId(TEXT("reader.video.paste_path"), true);
 #endif
 }
 
@@ -342,7 +400,7 @@ bool UOKVideoMotionPanel::StartImport(const FString& Path, const FString& Name, 
 {
 	if (Proc.IsValid() || !PathBox || !NameBox) return false;
 	if (!Method.IsEmpty() && !Method.Equals(TEXT("gvhmr"), ESearchCase::IgnoreCase) && !Method.Equals(TEXT("flowhmr"), ESearchCase::IgnoreCase))
-	{ SetStatus(TEXT("method 只能是 gvhmr 或 flowhmr：") + Method, true); return false; }
+	{ SetStatus(OKReaderMsg(TEXT("reader.video.bad_method"), OKReaderArgs(TEXT("method"), Method)), true); return false; }
 	PathBox->SetText(FText::FromString(Path));
 	NameBox->SetText(FText::FromString(Name));
 	if (StaticCamera) StaticCamera->SetIsChecked(bStatic);
@@ -360,22 +418,22 @@ void UOKVideoMotionPanel::OnStart()
 		// Second press while running cancels.
 		FPlatformProcess::TerminateProc(Proc, true);
 		FinishImport();
-		SetStatus(TEXT("已取消轉換。"), true);
+		SetStatusId(TEXT("reader.video.cancelled"), true);
 		return;
 	}
 	FString Path = PathBox->GetText().ToString().TrimStartAndEnd().TrimQuotes();
-	if (!FPaths::FileExists(Path)) { SetStatus(TEXT("找不到影片檔，請先按「選擇影片…」。"), true); return; }
+	if (!FPaths::FileExists(Path)) { SetStatusId(TEXT("reader.video.no_video_file"), true); return; }
 	FString Name = NameBox->GetText().ToString().TrimStartAndEnd();
 	if (Name.IsEmpty()) Name = FPaths::GetBaseFilename(Path);
 	for (const TCHAR* Bad : {TEXT("\\"), TEXT("/"), TEXT(":"), TEXT("*"), TEXT("?"), TEXT("\""), TEXT("<"), TEXT(">"), TEXT("|"), TEXT("..")})
-		if (Name.Contains(Bad)) { SetStatus(TEXT("動作名稱不可包含 \\ / : * ? \" < > | 或 ..。"), true); return; }
+		if (Name.Contains(Bad)) { SetStatusId(TEXT("reader.video.bad_name"), true); return; }
 	const FString Exe = ImporterExe();
 	if (Exe.IsEmpty())
 	{ SetStatus(TEXT("找不到影片轉換程式 ok-video.exe，請先建置 Tools/ok-video（cargo-cuda.cmd build --release），見 Docs/VIDEO_MOTION.md。"), true); return; }
 	{
 		TArray<FString> Tried;
 		if (OKVideoWeights(Exe, &Tried).IsEmpty())
-		{ SetStatus(FString(TEXT("此功能需要自備 SMPL-X／GVHMR 權重（僅限非商業用途），發佈包不附。取得方法與放置位置見發佈包的 Docs/VIDEO_WEIGHTS.md，或用環境變數 OK_GVHMR_MODELS 指向你的 checkpoints 資料夾。\n找過：")) + FString::Join(Tried, TEXT("；")), true); return; }
+		{ SetStatus(OKReaderMsg(TEXT("reader.video.no_weights_looked"), OKReaderArgs(TEXT("message"), OKReaderT(TEXT("reader.video.no_weights")), TEXT("paths"), FString::Join(Tried, TEXT("；")))), true); return; }
 	}
 	auto Number = [](UEditableTextBox* Box, float Default, float Lo, float Hi)
 	{
@@ -388,7 +446,7 @@ void UOKVideoMotionPanel::OnStart()
 	if (UseFlowHMR && UseFlowHMR->IsChecked())
 	{
 		if (PairVideo && PairVideo->IsChecked())
-		{ SetStatus(TEXT("雙人影片目前只支援 GVHMR，請取消「用 FlowHMR 估計 3D 動作」。"), true); return; }
+		{ SetStatusId(TEXT("reader.video.pair_gvhmr_only"), true); return; }
 		Args += TEXT(" --method flowhmr");
 	}
 	const UKKGameRoot* Game = UKKGameRoot::Get();
@@ -396,7 +454,7 @@ void UOKVideoMotionPanel::OnStart()
 	if (PairVideo && PairVideo->IsChecked())
 	{
 		if (Root.IsEmpty() || !FPaths::DirectoryExists(Root / TEXT("UserData/chara/male")))
-		{ SetStatus(TEXT("雙人影片需要遊戲目錄中的男性角色卡（UserData/chara/male），請先設定遊戲目錄。"), true); return; }
+		{ SetStatusId(TEXT("reader.video.pair_needs_male"), true); return; }
 		Args += FString::Printf(TEXT(" --pair --left %s"), MaleLeft->IsChecked() ? TEXT("male") : TEXT("female"));
 	}
 	// The game root also supplies a validation card when the bundled one has no portable snapshot.
@@ -404,21 +462,21 @@ void UOKVideoMotionPanel::OnStart()
 	const FString Focal = FocalBox->GetText().ToString().TrimStartAndEnd();
 	if (Focal.IsNumeric() && FCString::Atoi(*Focal) > 0) Args += FString::Printf(TEXT(" --f_mm %d"), FCString::Atoi(*Focal));
 	if (!FPlatformProcess::CreatePipe(ReadPipe, WritePipe))
-	{ SetStatus(FString::Printf(TEXT("無法建立轉換程序的輸出管道（Win32 錯誤 %u）。"), FPlatformMisc::GetLastError()), true); return; }
+	{ SetStatus(OKReaderMsg(TEXT("reader.video.no_pipe"), OKReaderArgs(TEXT("code"), int32(FPlatformMisc::GetLastError()))), true); return; }
 	Proc = FPlatformProcess::CreateProc(*Exe, *Args, false, true, true, nullptr, 0, *FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()), WritePipe);
 	if (!Proc.IsValid())
 	{
 		const uint32 Error = FPlatformMisc::GetLastError();
 		FinishImport();
-		SetStatus(FString::Printf(TEXT("無法啟動轉換程序（CreateProc 失敗，Win32 錯誤 %u）：%s"), Error, *Exe), true);
+		SetStatus(OKReaderMsg(TEXT("reader.video.no_start"), OKReaderArgs(TEXT("code"), int32(Error), TEXT("command"), Exe)), true);
 		return;
 	}
 	RunningName = Name;
 	Pending.Reset();
 	LastLine.Reset();
 	ErrorLines.Reset();
-	if (StartLabel) StartLabel->SetText(FText::FromString(TEXT("取消轉換")));
-	SetStatus(FString::Printf(TEXT("轉換中：%s（第一次執行要轉換模型權重並編譯 GPU 程式，約多 1 分鐘）"), *Name));
+	if (StartLabel) { StartLabel->SetText(FText::FromString(OKReaderT(TEXT("reader.video.cancel")))); StartLabelId = TEXT("reader.video.cancel"); }
+	SetStatus(OKReaderMsg(TEXT("reader.video.converting"), OKReaderArgs(TEXT("name"), Name)));
 }
 
 void UOKVideoMotionPanel::ParseOutput(bool bFinal)
@@ -441,7 +499,7 @@ void UOKVideoMotionPanel::ParseOutput(bool bFinal)
 			|| Clean.StartsWith(TEXT("round ")) || Clean.StartsWith(TEXT("wrote ")) || Clean.StartsWith(TEXT("pair fit"));
 		if (!Progress) continue;
 		LastLine = Clean.Left(200);
-		if (!bFinal) SetStatus(FString::Printf(TEXT("轉換中：%s\n%s"), *RunningName, *LastLine));
+		if (!bFinal) SetStatus(OKReaderMsg(TEXT("reader.video.converting_line"), OKReaderArgs(TEXT("name"), RunningName, TEXT("line"), LastLine)));
 	}
 }
 
@@ -449,7 +507,7 @@ void UOKVideoMotionPanel::SetAdvancedOpen(bool bOpen)
 {
 	bAdvancedOpen = bOpen;
 	if (AdvancedBox) AdvancedBox->SetVisibility(bOpen ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-	if (AdvancedLabel) AdvancedLabel->SetText(FText::FromString(bOpen ? TEXT("－ 進階參數（已預填建議值，一般不需修改）") : TEXT("＋ 進階參數（手臂比例、鎖骨、平滑、焦距）")));
+	if (AdvancedLabel) AdvancedLabel->SetText(FText::FromString(OKReaderT(bOpen ? TEXT("reader.video.advanced_open") : TEXT("reader.video.advanced_closed"))));
 	GConfig->SetBool(TEXT("OKVideoMotionPanel"), TEXT("AdvancedOpen"), bOpen, GGameUserSettingsIni);
 }
 
@@ -480,7 +538,7 @@ void UOKVideoMotionPanel::Tick()
 	if (Code == 0 && (FPaths::FileExists(VideoMotionFile(Name, TEXT(".okanim"))) || FPaths::FileExists(VideoMotionFile(Name, TEXT(".pair.json")))))
 	{
 		Refresh(Name);
-		SetStatus(FString::Printf(TEXT("完成：%s\n%s"), *Name, *LastLine));
+		SetStatus(OKReaderMsg(TEXT("reader.video.done"), OKReaderArgs(TEXT("name"), Name, TEXT("line"), LastLine)));
 		if (PlayOverride)
 		{
 			if (const FPair* Pair = Pairs.Find(Name)) PlayOverride(TEXT("video:|") + Pair->Female, TEXT("video:|") + Pair->Male, Name);
@@ -494,9 +552,9 @@ void UOKVideoMotionPanel::Tick()
 		return;
 	}
 	const FString Detail = ErrorLines.IsEmpty()
-		? FString::Printf(TEXT("轉換程序沒有回報原因（可能被中止，或 Python 環境損毀）。最後的進度：%s"), *LastLine)
+		? OKReaderMsg(TEXT("reader.video.no_reason"), OKReaderArgs(TEXT("line"), LastLine))
 		: FString::Join(ErrorLines, TEXT("\n"));
-	SetStatus(FString::Printf(TEXT("轉換失敗（結束代碼 %d）：%s\n%s"), Code, *Name, *Detail), true);
+	SetStatus(OKReaderMsg(TEXT("reader.video.failed"), OKReaderArgs(TEXT("code"), Code, TEXT("name"), Name, TEXT("line"), Detail)), true);
 }
 
 void UOKVideoMotionPanel::FinishImport()
@@ -506,25 +564,25 @@ void UOKVideoMotionPanel::FinishImport()
 	if (ReadPipe || WritePipe) FPlatformProcess::ClosePipe(ReadPipe, WritePipe);
 	ReadPipe = WritePipe = nullptr;
 	RunningName.Reset();
-	if (StartLabel) StartLabel->SetText(FText::FromString(TEXT("開始轉換")));
+	if (StartLabel) { StartLabel->SetText(FText::FromString(OKReaderT(TEXT("reader.video.start")))); StartLabelId = TEXT("reader.video.start"); }
 }
 
 void UOKVideoMotionPanel::OnDelete()
 {
 	const FString Key = SelectedKey();
-	if (Key.IsEmpty()) { SetStatus(TEXT("先在上方清單選擇要刪除的影片動作。"), true); return; }
+	if (Key.IsEmpty()) { SetStatusId(TEXT("reader.video.pick_to_delete"), true); return; }
 	const bool bPair = Key.StartsWith(TEXT("pair:|"));
 	const FString Name = Key.Mid(bPair ? 6 : 7);
 	const double Now = FPlatformTime::Seconds();
 	if (Now > DeleteArmedUntil)
 	{
 		DeleteArmedUntil = Now + 4.;
-		if (DeleteLabel) DeleteLabel->SetText(FText::FromString(TEXT("再按一次確認刪除")));
-		SetStatus(FString::Printf(TEXT("確定刪除「%s」？4 秒內再按一次刪除。"), *Name), true);
+		if (DeleteLabel) { DeleteLabel->SetText(FText::FromString(OKReaderT(TEXT("reader.video.delete_again")))); DeleteLabelId = TEXT("reader.video.delete_again"); }
+		SetStatus(OKReaderMsg(TEXT("reader.video.delete_confirm"), OKReaderArgs(TEXT("name"), Name)), true);
 		return;
 	}
 	DeleteArmedUntil = 0.;
-	if (DeleteLabel) DeleteLabel->SetText(FText::FromString(TEXT("刪除選取的動作")));
+	if (DeleteLabel) { DeleteLabel->SetText(FText::FromString(OKReaderT(TEXT("reader.video.delete")))); DeleteLabelId = TEXT("reader.video.delete"); }
 	IFileManager& Files = IFileManager::Get();
 	auto SafeDir = [](const FString& Dir) { return !Dir.IsEmpty() && !Dir.Contains(TEXT("..")) && !Dir.Contains(TEXT("/")) && !Dir.Contains(TEXT("\\")); };
 	if (const FPair* Pair = bPair ? Pairs.Find(Name) : nullptr)
@@ -534,7 +592,7 @@ void UOKVideoMotionPanel::OnDelete()
 			for (const TCHAR* Extra : {TEXT(".okanim"), TEXT(".json"), TEXT(".validation.json")}) Files.Delete(*VideoMotionFile(Clip, Extra), false, true, true);
 		if (SafeDir(Pair->Work)) Files.DeleteDirectory(*(FOkSession::VideoMotionDirectory() / TEXT("work") / Pair->Work), false, true);
 		Refresh();
-		SetStatus(Ok ? FString::Printf(TEXT("已刪除雙人動作：%s"), *Name) : FString::Printf(TEXT("刪除失敗：%s"), *Name), !Ok);
+		SetStatus(OKReaderMsg(Ok ? TEXT("reader.video.deleted_pair") : TEXT("reader.video.delete_failed"), OKReaderArgs(TEXT("name"), Name)), !Ok);
 		return;
 	}
 	// The importer records its ASCII working directory (GVHMR cannot use
@@ -549,7 +607,7 @@ void UOKVideoMotionPanel::OnDelete()
 	if (!Work.IsEmpty() && !Work.Contains(TEXT("..")) && !Work.Contains(TEXT("/")) && !Work.Contains(TEXT("\\")))
 		Files.DeleteDirectory(*(FOkSession::VideoMotionDirectory() / TEXT("work") / Work), false, true);
 	Refresh();
-	SetStatus(Ok ? FString::Printf(TEXT("已刪除：%s"), *Name) : FString::Printf(TEXT("刪除失敗：%s"), *Name), !Ok);
+	SetStatus(OKReaderMsg(Ok ? TEXT("reader.video.deleted") : TEXT("reader.video.delete_failed"), OKReaderArgs(TEXT("name"), Name)), !Ok);
 }
 
 void UOKVideoMotionPanel::BeginDestroy()

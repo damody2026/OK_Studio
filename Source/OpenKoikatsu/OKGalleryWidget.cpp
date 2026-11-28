@@ -215,6 +215,7 @@ void UOKCharacterController::RefreshGalleryLabels()
 	if(FaceFlattenLabel){IConsoleVariable* Strength=IConsoleManager::Get().FindConsoleVariable(TEXT("ok.FaceFlatten"));OnFaceFlattenLabel(Strength?Strength->GetFloat():0.f);}
 	if(EyeModeLabel){const TCHAR* Ids[]={TEXT("reader.face.eyes_forward"),TEXT("reader.face.eyes_mouse"),TEXT("reader.face.eyes_camera")};EyeModeLabel->SetText(FText::FromString(OKReaderT(Ids[FMath::Clamp(EyeMode,0,2)])));}
 	if(!AnimationStatusId.IsEmpty()){const FString Keep=AnimationStatusId;ShowAnimationStatusId(*Keep);}
+	if(VideoMotionPanel)VideoMotionPanel->RefreshLabels();
 	Relist(GameSceneCombo,{TEXT("reader.anim.scene_by_source"),TEXT("reader.anim.scene_maker"),TEXT("reader.anim.scene_game"),TEXT("reader.anim.scene_h"),TEXT("reader.anim.scene_studio")});
 }
 
@@ -669,7 +670,7 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
     PlaybackButton(TEXT("PausePlayback"),TEXT("reader.pose.pause"))->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPausePlayback);
     PlaybackButton(TEXT("ReplayPlayback"),TEXT("reader.pose.replay"))->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnReplayPlayback);
     UTextBlock* PartnerMaleText=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());static_cast<UOKCharacterController*>(this)->OKSay(PartnerMaleText,TEXT("reader.pair.male_row"));PartnerMaleText->SetColorAndOpacity(FSlateColor(FLinearColor::White));AnimationCol->AddChild(PartnerMaleText);
-    PartnerMaleCombo=WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(),TEXT("PartnerMale"));PartnerMaleCombo->AddOption(OKReaderT(TEXT("reader.pair.choose_male")));PartnerMaleCombo->SetSelectedIndex(0);PartnerMaleCombo->SetToolTipText(FText::FromString(TEXT("也可以從這裡選男角。下面的名字按鈕同樣有效。")));PartnerMaleCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPartnerMaleSelected);AnimationCol->AddChild(PartnerMaleCombo);
+    PartnerMaleCombo=WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(),TEXT("PartnerMale"));PartnerMaleCombo->AddOption(OKReaderT(TEXT("reader.pair.choose_male")));PartnerMaleCombo->SetSelectedIndex(0);static_cast<UOKCharacterController*>(this)->OKTip(PartnerMaleCombo,TEXT("reader.pair.male_combo_tip2"));PartnerMaleCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnPartnerMaleSelected);AnimationCol->AddChild(PartnerMaleCombo);
     PartnerMaleList=WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(),TEXT("PartnerMaleList"));AnimationCol->AddChild(PartnerMaleList);
     PlaybackButton(TEXT("LoadPartner"),TEXT("reader.pair.load_partner"))->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnLoadPartner);
     PairStatus=WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(),TEXT("PairStatus"));PairStatus->SetAutoWrapText(true);PairStatus->SetColorAndOpacity(FSlateColor(FLinearColor(1.f,.92f,.45f)));static_cast<UOKCharacterController*>(this)->OKSay(PairStatus,TEXT("reader.pair.pick_male_first"));AnimationCol->AddChild(PairStatus);
@@ -853,7 +854,7 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	MouthPatternCombo = WidgetTree->ConstructWidget<UOKComboBoxString>(UOKComboBoxString::StaticClass(), TEXT("MouthPatternCombo"));
 	for (int32 Pattern = 0; Pattern < 54; ++Pattern)
 	{
-		MouthPatternCombo->AddOption(FString::Printf(TEXT("嘴型 %d"), Pattern));
+		MouthPatternCombo->AddOption(OKReaderMsg(TEXT("reader.face.mouth_pattern"),OKReaderArgs(TEXT("n"),Pattern)));
 	}
 	MouthPatternCombo->SetSelectedIndex(SelectedMouthPattern);
 	MouthPatternCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnMouthPatternSelected);
@@ -993,7 +994,7 @@ void UOKCharacterController::SetLoadBusy(bool bBusy)
 {
 	// 載入3D is the longest thing the reader does on a press, and every path into it goes through here, so this is
 	// where its progress bar begins and ends (OKBusyProgress.h).
-	if(bBusy&&!bLoadInFlight){LoadBusyAt=FPlatformTime::Seconds();LoadBusyId=OKBusy::Begin(TEXT("載入3D"),true);}
+	if(bBusy&&!bLoadInFlight){LoadBusyAt=FPlatformTime::Seconds();LoadBusyId=OKBusy::Begin(OKReaderT(TEXT("reader.panel.load_3d")),true);}
 	else if(!bBusy&&bLoadInFlight)
 	{
 		OKBusy::End(LoadBusyId);LoadBusyId=0;
@@ -1315,7 +1316,7 @@ void UOKCharacterController::ScanAndShow()
 		bCardScanInFlight=true;
 		RefreshCardList();
 		TWeakObjectPtr<UOKCharacterController> Weak(this);
-		const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("整理人物卡清單"));
+		const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.cards.busy_list")));
 		Async(EAsyncExecution::ThreadPool,[Weak,Folder,Generation,Busy]()
 		{
 			const double Began=FPlatformTime::Seconds();
@@ -1586,7 +1587,7 @@ void UOKCharacterController::SelectIndex(int32 Index)
  if (!UKKCardReader::LoadFromFile(SourcePath, LoadedCard, Err))
 	{
 		UnopenableCards.Add(SourcePath,Err);
-		ScreenNote(1,8.f,FColor::Red,FString::Printf(TEXT("讀不到這張角色卡：%s\n%s"),*FPaths::GetCleanFilename(SourcePath),*Err));
+		ScreenNote(1,8.f,FColor::Red,OKReaderMsg(TEXT("reader.cards.unreadable"),OKReaderArgs(TEXT("file"),FPaths::GetCleanFilename(SourcePath),TEXT("why"),Err)));
 		if (InspectorText)
 		{
 			InspectorText->SetText(FText::FromString(Err));

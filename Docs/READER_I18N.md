@@ -184,11 +184,13 @@ if(OKReaderSetLanguage(*Value))
 
 | | |
 |---|---|
-| 文字表 `reader.*` id（三語一致） | 831 |
-| 還寫死在程式裡的中文 | 1504 條 — 其中 `data` 2261 個字面量（動作名字典與 ABMX 名）與 `api` 55 條照規矩不搬 |
+| 文字表 `reader.*` id（三語一致） | 884 |
+| 還寫死在程式裡的中文 | 1432 條 — 其中 `data` 2261 個字面量（動作名字典與 ABMX 名）與 `api` 55 條照規矩不搬 |
 | 還要搬的 | `--screen` 約 120 條、`--unknown` 約 430 條。**`OKReaderScreen.cpp` 的大宗不是畫面字**：內建後備頁面樹（`pages.json` 讀不到才用，正常開機看不到，例如「材質貼圖」頁）、`ok.ReaderScreen` 的
 主控台報告與頁面定義檔的檢查訊息，都照規矩不搬。它真的會畫出來的字已經搬完（鏡頭列、進度條的秒、
-搜尋提示、HairDeck 頁、瞳孔覆蓋貼圖頁、服裝卡清單）。剩下的集中在 `OKVideoMotionPanel.cpp` 51（影片動作面板，下一批）、`OKGalleryWidget.cpp` 11（卡片資訊那一段的中英混排）|
+搜尋提示、HairDeck 頁、瞳孔覆蓋貼圖頁、服裝卡清單）。剩下的畫面字集中在 `OKGalleryWidget.cpp` 57（卡片資訊那一段的中英混排、`GameSourceCombo` 那組兼當 map key 的選項字，要先拆值與顯示字）、`OKReaderModPage.cpp` 21、`OKReaderPageItems.cpp` 8；`OKMotionLabelZh.cpp` 1069 與 `OKCharacterMCP*` 55 照規矩不搬。`OKVideoMotionPanel.cpp` 已搬完（剩的 5 條是 `ok-video.exe` 的建置指引與 `[錯誤]`／`[步驟]` 這類輸出比對字）|
 | 另外知道還沒做的 | `PluginTitle`、陰影 ramp 的名字（街區 `ui.toml` 的繁體資料表，與動作名字典同一類）、**內建後備頁面樹永遠是繁體**（`OKReaderScreen.cpp` 的 `BuildBuiltinPages`：只有在我們自己的 `pages.json` 壞掉、讀不出來時才會出現，所以不入表；真的走到它，左欄與子頁會是繁體，而那本身就代表定義檔出了問題） |
+
+**開機首帧的缺字不是 bug。** 2026-11-28 量過：讀卡器第一帧偶爾會把「進入1對1互動場景」畫成「入1 1 動」那樣，第二帧就正常，是 DreamGUI 的字形快取在暖機。三種語言都看過，**繁體、简体、English 都只有首帧**（英文的字形集小，連首帧都沒缺過），所以不改。要是哪天英文下持續缺字，那就不是暖機了。
 
 走查紀錄在 `Docs/READER_WALKTHROUGH_FINDINGS_20261128.md`。
