@@ -520,7 +520,8 @@ void AOKStreetSocialScene::TickShopArrival(){
 // A shop that closes while they are in it: the meal or drink ends, and she is told so she can suggest somewhere else.
 void AOKStreetSocialScene::TickPlaceClosing(){
  auto& S=*State;const double Wall=FPlatformTime::Seconds();if(Wall<S.PlaceClosingAt)return;S.PlaceClosingAt=Wall+1.0;
- const FString Place=PlaceHere(S.Male);
+ // Inside its rooms only: at the door outside (PlaceHere counts it) nobody is shown out.
+ FString Place;for(const auto& P:OKStreetPlaces())if(OKStreetInsidePlace(P,S.Male)){Place=P.Id;break;}
  if(Place.IsEmpty()){S.ClosedNoticePlace.Reset();return;}
  FString Why;if(!PlaceClosedNow(Place,Why)){S.ClosedNoticePlace.Reset();return;}
  // Doing something that belongs to another place, open now, whose spot lies inside this one: the park's fountain photo

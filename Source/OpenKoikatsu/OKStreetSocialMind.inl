@@ -811,8 +811,16 @@ FString AOKStreetSocialScene::MenuText(float Satiety,float Appetite,int32 Girl) 
 }
 
 // The place a point stands in (walk-in places only), or empty on the street.
+// At its entrance (within 2.5 m of the door) is that place too: the door is the spot where they arrive, outside its
+// rooms. At the church's, the station's or the amusement park's door he was "on the street", at the post office's on
+// the civic centre's 2F "in the civic centre" (places audit, 2026-11-28). The smallest place first, as with rooms; a
+// door that is another place's door too (the restrooms', the school's: the building's front door) is the building's.
 FString AOKStreetSocialScene::PlaceHere(const FVector& Where) const{
- for(const auto& Place:OKStreetPlaces())if(OKStreetInsidePlace(Place,Where))return Place.Id;
+ const auto& Places=OKStreetPlaces();
+ auto AtOwnDoor=[&](const FOKStreetPlace& Place){
+  if(Place.Rooms.IsEmpty()||FMath::Abs(Place.Door.Z-Where.Z)>=200.f||FVector::Dist2D(Place.Door,Where)>=250.f)return false;
+  return !Places.ContainsByPredicate([&](const FOKStreetPlace& Q){return &Q!=&Place&&FVector::Dist(Q.Door,Place.Door)<50.f;});};
+ for(const auto& Place:Places)if(OKStreetInsidePlace(Place,Where)||AtOwnDoor(Place))return Place.Id;
  return FString();
 }
 
