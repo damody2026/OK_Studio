@@ -1130,8 +1130,8 @@ int32 AOKStreetSocialScene::EntryCompanion(const FString& Place) const{
  const FVector& At=S.Agents[S.Target-1].Position;const FOKStreetPlace* P=OKStreetFindPlace(Place);
  return PlaceHere(At)==Place||(P&&FVector::Dist2D(P->Door,At)<1000)?S.Target:INDEX_NONE;
 }
-bool AOKStreetSocialScene::PayEntry(const FString& Place,int32 MinutesInside){
- auto& S=*State;const int32 Her=EntryCompanion(Place);const bool With=S.Manifest.Characters.IsValidIndex(Her)&&Her>0;
+bool AOKStreetSocialScene::PayEntry(const FString& Place,int32 MinutesInside,bool* bRefused){
+ auto& S=*State;if(bRefused)*bRefused=false;const int32 Her=EntryCompanion(Place);const bool With=S.Manifest.Characters.IsValidIndex(Her)&&Her>0;
  // What he is saying to her may be who pays: wait for her answer. 三月七's ticket was bought by her own lean while he
  // was saying 「门票我请」, and she answered 「说好你请的，怎么变成我自己掏钱了」 (R6-111).
  if(With&&S.FreeTalkBusy&&S.Target==Her)return false;
@@ -1144,6 +1144,7 @@ bool AOKStreetSocialScene::PayEntry(const FString& Place,int32 MinutesInside){
  bool bWait=false;if(Out->TryGetBoolField(TEXT("wait"),bWait)&&bWait)return false;if(Out->GetNumberField(TEXT("fee"))<=0)return true;
  const FString Notice=Out->GetStringField(TEXT("notice"));
  if(!Out->GetBoolField(TEXT("ok"))){
+  if(bRefused)*bRefused=true;
   if(const FOKStreetPlace* P=OKStreetFindPlace(Place)){S.Male=P->Door;S.EntryPlace.Reset();}
   S.FreeTalkNotice=Notice;S.Message=Notice;UE_LOG(LogTemp,Display,TEXT("Street entry: %s refused (%s)"),*Place,*Notice);RefreshUI();return true;}
  auto Candidate=S.Store;OKRulesTakeExt(Candidate,*Out);ApplyRulesEffects(Candidate,*Out);if(!CommitStore(MoveTemp(Candidate)))return true;FlushRulesEffects();

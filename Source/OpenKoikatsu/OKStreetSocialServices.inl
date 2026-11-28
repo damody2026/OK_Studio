@@ -55,14 +55,25 @@ void AOKStreetSocialScene::DoService(const FString& Place,const FString& Id){
  // With her on the way somewhere, the ride is the walk's own bus button (TakeTransit): she is not left at the station.
  if(Id.StartsWith(TEXT("bus:"))&&S.OutingGirl!=INDEX_NONE){S.FreeTalkNotice=OKT(TEXT("ui.services.bus_with_her"));RefreshUI();return;}
  auto Request=ServiceRequest(TEXT("place_service"),Place);Request->SetStringField(TEXT("id"),Id);
- const TSharedPtr<FJsonObject> Answer=OKRulesEval(S,Request);if(!Answer){UE_LOG(LogTemp,Warning,TEXT("Street service: %s %s: no answer"),*Place,*Id);return;}
- const FString Notice=Answer->GetStringField(TEXT("notice"));
+ const TSharedPtr<FJsonObject> First=OKRulesEval(S,Request);if(!First){UE_LOG(LogTemp,Warning,TEXT("Street service: %s %s: no answer"),*Place,*Id);return;}
+ FString Notice=First->GetStringField(TEXT("notice"));
  // Not past closing: picking strawberries for 40 minutes began at 16:44 at an orchard closing at 17:00 (batch 5).
- {double Takes=0;FString Why;if(Answer->GetBoolField(TEXT("ok"))&&!Id.StartsWith(TEXT("bus:"))&&Answer->TryGetNumberField(TEXT("minutes"),Takes)&&Takes>1
+ {double Takes=0;FString Why;if(First->GetBoolField(TEXT("ok"))&&!Id.StartsWith(TEXT("bus:"))&&First->TryGetNumberField(TEXT("minutes"),Takes)&&Takes>1
    &&PlaceClosedAt(Place,StreetNow()+FTimespan::FromMinutes(Takes-1),Why)){
   const FOKStreetPlace* P=OKStreetFindPlace(Place);
   S.FreeTalkNotice=OKMsg(TEXT("ui.services.closes_first"),{{TEXT("place"),P?FString(P->Name):Place},{TEXT("minutes"),int32(Takes)}});
   UE_LOG(LogTemp,Display,TEXT("Street service: %s %s refused, %d min would run past closing"),*Place,*Id,int32(Takes));RefreshUI();return;}}
+ // Admission first (the onsen's ¥74): pressed at the door, where walking past is not going in, he soaked in the
+ // public bath "included in admission" with no ticket bought (re-sweep 2026-11-29). Can't pay: no bath.
+ TSharedPtr<FJsonObject> Answer=First;
+ if(First->GetBoolField(TEXT("ok"))&&!Id.StartsWith(TEXT("bus:"))){bool bRefused=false;const int64 Before=S.Store.PlayerCash;
+  if(PayEntry(Place,2,&bRefused)){S.EntryPlace=Place;S.EntryMinutes=2;S.bEntrySettled=true;}
+  if(bRefused){UE_LOG(LogTemp,Display,TEXT("Street service: %s %s refused, admission not paid"),*Place,*Id);return;}
+  // The ticket changed his wallet and his record (ext.entries): the service is asked again on top of them, or its
+  // ext would drop today's ticket and the door charge him once more.
+  if(S.Store.PlayerCash!=Before){auto Again=ServiceRequest(TEXT("place_service"),Place);Again->SetStringField(TEXT("id"),Id);
+   Answer=OKRulesEval(S,Again);if(!Answer){UE_LOG(LogTemp,Warning,TEXT("Street service: %s %s: no answer"),*Place,*Id);RefreshUI();return;}
+   Notice=S.FreeTalkNotice+TEXT(" ")+Answer->GetStringField(TEXT("notice"));}} // the ticket's line, then the bath's
  if(Answer->GetBoolField(TEXT("ok"))){
   auto Candidate=S.Store;OKRulesTakeExt(Candidate,*Answer);ApplyRulesEffects(Candidate,*Answer);
   const TArray<TSharedPtr<FJsonValue>>* Give=nullptr;if(Answer->TryGetArrayField(TEXT("give"),Give))for(const auto& V:*Give)Candidate.Inventory.Add(V->AsString());
