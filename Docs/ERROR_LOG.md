@@ -8273,3 +8273,12 @@ E 已經把機制查完並量過（投遞會遲到、從來不會丟；`catalog_
 **教訓**：「等到變更被看到」不等於「變更都被看到了」。一個檔案操作可以是好幾筆通知，屏障要等的是**安靜**，不是第一筆。
 
 修前／修後（同樣輪數、兩種跑法）：filter 400 輪 6 → **0**；完整並行全跑 6 輪（571 passed）2 → **0**。
+
+## 2026-11-28：乾净 clone 对照跑出来的两个洞（闸编造游戏路径、还原没跑完没人报）
+
+AGENTS.md 的规则是「改动基础库或 `gamefs`／`oklib` 之后，在乾净 clone 跑 `kks-verify` 与 `okcard-check … live`，并和完整本机基础库的结果对照」。这条配种线改过 `oklib` 与 `resources`，这次真的跑了（三个环境、七张原作卡，结果与分类见 [Docs/OK_BREEDING.md](OK_BREEDING.md) 的「乾净 clone 对照」）。跑出来两件事：
+
+- **闸给的「重建索引」那行会写出这台机器没有的游戏路径**：开卡路径上的闸只知道库在哪，不知道游戏在哪（`oklib::activate` 传 `game = None`），`rebuild_index_command` 就回退到写死的 `D:/KoikatuSunshine`。乾净 clone 第一个撞到的正是这条（库没有 `mods_index.db`），而讯息给的指令贴上去只会换到第二个错误。改成 `OK_GAME`／`OK_GAME_ROOT`，两个都没有就写 `<遊戲目錄>`——**宁可让人填，不要编一个看起来能跑的路径**。测试 `the_rebuild_line_never_invents_a_game_directory`。
+- **还原跑到一半的基础库，闸放它过，做出来的 OK 卡开不回它录的 digest**：`F:\OKCleanYvonne` 少了 `shader_states.json`、`anims/`、`paired/`、`h/`、`studio_items.json`（还原中途停了），闸只检查「清单档在不在」，所以它过了；七张卡有三张 `recorded != closed`，而且 `gaps=0`、`game_reads=0`，从结果看不出来是环境的问题。加了 `restore_incomplete`（**注意级，不是挡下**：只带程式的出货包本来就不含动画与 Studio 那几块，闸分不出来），列出少哪几项并指到 `Saved/OriginalData/restore.log` 与 `--only <步骤>` 重跑。测试 `a_half_finished_restore_is_noticed`。
+
+**教训**：乾净 clone 的价值不在 digest 对不对得上（两个库的模型本来就是不同程式转的，抽样 60 个两边都有的 id，56 个档案内容不一样），而在**第一眼撞到什么**——那是真实使用者会撞到的东西。两个猜法量过是错的，别再走：缺 `shader_states.json` 不影响卡的 digest（移走再做卡，一模一样）；没有来源记录的模型（完整库 48 个）也不是差异来源（全列进 `models/.gitignore` 再做卡，digest 不变）。

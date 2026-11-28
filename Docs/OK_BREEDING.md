@@ -356,6 +356,7 @@ OK card HairDeck hair not applied: base has no hair material donor
 | 父母搬過位置也找得回 | 有（搬過、同名不同人、找不到的訊息、深度與預算） | 有（四種情況） | **有**（搬進子資料夾後新行程重開，log 寫出在哪找到） |
 | 另存依賴卡保持依賴 | 有（`merged_for_open` 不再依賴任何人） | 有（四種情況） | **有**（兩條另存路徑都試過，畫面寫出「保持依賴父母」） |
 | 打包版配種、開孩子、切七套 | — | — | **有**（兩輪） |
+| 乾净 clone 对照（`kks-verify`／`okcard-check … live`） | 有（闸的两条：不编造游戏路径、还原没跑完会报） | 有（三个环境、七张卡，见「乾净 clone 对照」） | — |
 
 **還沒驗到的**：第三代以上的孩子在打包版 GUI 裡配（CLI 驗過三代）；多人同時在同一個資料夾配種；孩子卡被改名之後自己找回自己（找父母是按父母的檔名，孩子自己改名不影響）。**剩下的待辦**見下面「未做」。
 
@@ -367,6 +368,7 @@ OK card HairDeck hair not applied: base has no hair material donor
 - 卡片圖（`breed_picture`）是 T 字姿勢的正面照；三視角大圖用讀卡器的站姿另外拍。
 - 用飾品做的頭髮仍然跟著衣服那一方（飾品在服裝裡），不跟「髮型」基因走。**最難看的那一種（兩個髮型疊在一起）2026-11-28 修掉了**，見「兩個髮型疊在一起」；剩下的是「她少了那位的招牌髮飾」這種看不出錯的情況，不打算為它搬飾品。
 - 能力值與比賽。攜帶等位基因、隔代遺傳與「有壓過無」已經做了，見「隱性基因」；別的編號之間誰壓誰沒有資料依據，不做。
+- **真正的乾净基线还没有**：digest 层级的乾净对照要在当下 HEAD 的 clone 全量跑 `original_data.lua restore --game`（1～3 小时、几十 GB），这台机器三组共用，所以没跑。卡片层的验收不等它，见「乾净 clone 对照」。顺带：`F:\OKCleanYvonne` 那份还原没跑完的库做出来的卡有三张开不回录的 digest，原因没追（环境本身不对，闸现在会报出来）。
 
 
 ## ABMX 與膚色疊加（2026-11-28）
@@ -519,6 +521,54 @@ KSOX 的每一層是一張 PNG（刺青、妝、身體彩繪）。**兩張圖逐
 ### 一個順帶發現（不是這輪改壞的）
 
 用**包自己的** `ok-extract` 開那張孩子卡會被擋下：`[擋下] 這份安裝（program 包）少了資源版本記錄 RESOURCES.json`。原因是 `Studio-20261124-release-e` 這個完整包裡**本來就沒有 `Content/IndependentResources/RESOURCES.json`**（`resources.rs`：出貨包缺它是 Block，開發樹只是 Warn）。讀卡器的 GUI 流程不受影響（上面整套都成功），受影響的是出貨安裝裡跑 `--oklib` CLI。下一個完整包會帶這個檔；要用舊的完整包跑 CLI，得先補上它。
+
+## 乾净 clone 对照：`kks-verify` 与 `okcard-check … live`（2026-11-28，F）
+
+AGENTS.md 那条规则：**改动基础库或 `gamefs`／`oklib` 之后，要在乾净 clone 跑 `kks-verify` 与 `okcard-check … live`，并和完整本机基础库的结果对照**。这条线改过 `oklib`（`remake_ok_card`／`refresh_dependent_child`）与 `resources`，所以跑了。
+
+**怎么跑的**：同一个 exe、同一份七张原作卡清单、同一个游戏 `D:\KoikatuSunshinezz`，三个环境各跑 `kks-verify` → `cards` → `okcard-check … live`，cwd 各在自己的 checkout：
+
+| 环境 | 基础库 | 模型数 |
+|---|---|---|
+| 完整本机库（对照组） | `F:\OpenKoikatsu\Content\IndependentResources\base_v1` | 673 |
+| `C:\portable\OKGameOnly` | 11-04 只靠游戏还原的快照 | 618 |
+| `F:\OKCleanYvonne` | 11-19 HEAD 的 clone，**还原跑到一半** | 614 |
+
+七张卡都在 `D:\KoikatuSunshinezz\UserData\chara\female\`：`KK_007604.png`、`KK_019440.png`、`KK_091207.png`、`Alice_keiyuu.png`、`Jeanne V1.11.png`、`[Card] March_7th_keiyuu.png`、`kke re刻晴 abmx修复.png`。
+
+### 结果
+
+| 环境 | 做卡 | `recorded == closed` | `gaps` | `game_reads` | 与 live 相同 |
+|---|---|---|---|---|---|
+| 完整本机库 | 7/7 | **7/7** | 0 | 0 | 0/7 |
+| OKGameOnly | 7/7 | **7/7** | 0 | 0 | 2/7 |
+| OKCleanYvonne（没跑完的还原） | 7/7 | **4/7** | 0 | 0 | 3/7 |
+
+真正的验收条件——**OK 卡重开出来就是它录的那个（`recorded == closed`）、开卡不读游戏（`game_reads=0`）、没有缺口（`gaps=0`）**——在两个**完整**的库上七张全过。`kks-verify` 三个环境都是 7/7 `DIFFERENT`，也就是「库模式 == 游戏模式」在今天任何环境里都不成立，这条差异 [Docs/CHARACTER_EDITOR_PARITY_CLOTHES.md](CHARACTER_EDITOR_PARITY_CLOTHES.md) 早就写过（每个部件的 `_OKShaderState`／`_OKShaderCull`／`_OKShaderOutline`／`_OKShaderQueue`／`_OKShaderZWrite` 与 `_GlassRamp`：CLI 的库模式不套 `shader_states.json`），不是这条线造成的。
+
+### 查清楚的三件事
+
+1. **乾净环境第一个撞到的是闸，不是卡**：两个乾净 clone 的 `kks-verify` 一开始全是 `LIBRARY_ERROR`——「資源包沒有 mod 索引」。闸挡得对，讯息也讲明了要什么（`--oklib mods-index`）。但**那行指令以前会写出这台机器没有的 `D:/KoikatuSunshine`**：开卡路径上的闸不知道游戏在哪（`oklib::activate` 传 `None`），就回退到一个写死的路径，贴上去只会换到第二个错误（`game_root missing abdata`）。已修成 `OK_GAME`／`OK_GAME_ROOT`，两个都没有就写 `<遊戲目錄>`；测试 `the_rebuild_line_never_invents_a_game_directory`。
+2. **两边 digest 不同不是这条线改坏的**：抽样 60 个两个库都有的模型 id，**56 个档案内容不一样**（转换程式与来源安装都不同）；完整库另外多 56 个第三方 mod 的模型（`--oklib needs` 量过：Alice 那张在乾净库要现场读 14 个 zipmod，完整库一个都不用读）。所以环境之间的差异是「库里有没有、转得一不一样」，和卡片层的验收无关——那一层两边一致。
+3. **还原跑到一半的库会悄悄做出开不回原样的卡**（我们真的漏了）：Yvonne 那份少了 `shader_states.json`、`anims/`、`paired/`、`h/`、`studio_items.json`，闸照样放它过，做出来的七张卡有**三张 `recorded != closed`**（而且 `gaps=0`、`game_reads=0`，所以不是缺件，看不出来）。加了闸的 `restore_incomplete`：本机转出来的库（有 `converted.tsv`）少了还原会产生的那几项就报出来，列出少哪几项，指到 `Saved/OriginalData/restore.log` 与 `--only <步骤>` 重跑。**是注意级，不是挡下**——只带程式的出货包本来就不含动画与 Studio 那几块，闸分不出来。测试 `a_half_finished_restore_is_noticed`；实测对 Yvonne 报出来、对两个完整的库不报。
+
+**量过排除的两个猜法（别再走一遍）**：
+- 缺 `shader_states.json` 不会让 `recorded != closed`——在 OKGameOnly 把它移走再做卡，digest 一模一样（也就顺便证实 CLI 库模式真的不套它）。
+- 没有来源记录的模型不是 digest 差异的原因——完整库有 48 个这种模型（`shared-ignore` 说 `without_source=39`，都不在排除清单里），把它们全列进 `models/.gitignore` 再做 Alice，digest 不变。
+
+Yvonne 那三张为什么开不回去，**没有继续追**：那份库本身就是没跑完的还原，不是能当对照的环境；要追就先把还原跑完。
+
+顺手做的：完整库的 `models/.gitignore` 是 11-04 产生的，按 AGENTS 用 `--oklib shared-ignore` 重产生了一次。排除的 21 个 id 和旧档完全一样，所以只是把 3988 行的旧清单换成当下的 29 行，开卡行为不变。
+
+### 真正的乾净基线还没有
+
+`C:\portable\OKGameOnly`（11-04 的程式转的）与 `F:\OKCleanYvonne`（还原没跑完）都不能当 digest 的基线——[Docs/CHARACTER_EDITOR_PARITY_CLOTHES.md](CHARACTER_EDITOR_PARITY_CLOTHES.md) 也这么写过。要有一份就得在当下 HEAD 的 clone 跑
+
+```
+.\Tools\lua\lua.exe Tools\original_data.lua restore --game D:/KoikatuSunshinezz
+```
+
+1～3 小时、8 个执行绪、几十 GB，而这台机器 C／E 两组同时在用，所以这次没跑。卡片层的验收（上面那张表）不等这份基线也成立。
 
 ## 兩個查過是**假警報**的，別再追
 
