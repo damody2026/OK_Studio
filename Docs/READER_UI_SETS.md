@@ -144,6 +144,14 @@ Native.Slider Slider {
 ### 第 8 步：打包与测试
 
 - `Config/DefaultGame.ini` 加 `+DirectoriesToAlwaysCook=(Path="/Game/UI/<Name>")`。这些资产是**按路径载入**的，没有地图参照它们，不加就不会进包。
+- 有自己的页面定义，就确认它**进得了打包版**：UAT 只把 `Config/Default*.ini` 收进 pak，其余 Config 一律不进，
+  所以 `Config/ReaderEditor/*.json` 是由 `Tools/stage_interaction_runtime.lua` 另外复制到
+  `<stage>/Windows/OpenKoikatsu/Config/ReaderEditor/`（散档，放在打包版 `FPaths::ProjectConfigDir()` 看的地方）。
+  新增一份 `pages.<name>.json` 不必改那支脚本（它复制整个资料夹），但要在
+  `Tools/package_studio_release.lua` 的 UI set 表上加一列，自检才挡得住「这套整个没进包」。
+- **自检表要跟著 `Sets()` 走**：`package_studio_release.lua` 对每一套查两件事——页面定义散档在不在、
+  `Manifest_UFSFiles_Win64.txt` 里有没有 `OpenKoikatsu/Content/UI/<Content>/WBP_ReaderScreen.uasset`。
+  判准是**档案在不在**，不是读卡器跑不跑得起来：少了这些它不会崩，会安静退回 builtin 版型。
 - `Tools\lua\lua.exe Tools\tests\test_reader_pages.lua`：里面有一条会检查每一套宣告的 `Content` 资料夹与 `PagesFile` 真的存在。
 - `Tools\lua\lua.exe Tools\tests\reader_ui_sweep.lua --set <name>`：**拿真实卡片扫一轮**。
   它把一个资料夹的卡一张张开起来，走过「版面会随卡片变」的四页，每页用 `ok.ReaderScreen pagefit` 判定
@@ -238,6 +246,28 @@ T1–T14 都收掉了（做了、或列进上面的偏离表）。留著的只�
 - **legacy 扫不了，也不需要扫**：它根本没有 DreamGUI 树（`Sets()` 里它连 `Content` 都没有），
   `ok.ReaderScreen` 回「no reader screen」。它的卡片列是 UMG 的单行文字列，长档名在面板边缘被裁掉、
   不会溢出到别处——也就是说它没有 `CardTile`／`PickTile`，这一类问题在它身上不存在。
+
+### 打包版验到哪里（2026-11-28）
+
+在树里过不等于打包版能用。这一轮照 F 踩到的那类问题（打包版少了 `RESOURCES.json`，GUI 正常、CLI 整条死）
+把三套 UI 在**打包版**里实走一遍，查出两个本来就坏的东西，都修了：
+
+| 查的事 | 结果 |
+|---|---|
+| `-ReaderUI=swiss` 起得来 | 可以；`ok.ReaderUI state` 答 `ui=swiss saved=…` |
+| 每套读到**自己**的页面定义 | 修好后可以：swiss 读 stage 自己的 `pages.swiss.json`（9 分类 32 页 0 problems），classic 读同一个资料夹的 `pages.json`（9 分类 41 页 0 problems）。**修之前打包版根本没有这个资料夹**，启动器指回 checkout，别人机器上就是 builtin 的 49 页 |
+| `設定 › 介面風格` 换得动 | 可以，classic 与 swiss 两套的那一页都在打包版里点过 |
+| **换了存得住（重开还是那套）** | 修好后三套都可以。**修之前一套都存不住**：`UGameUserSettings::ValidateSettings()` 版本验不过时会 `FindBranch("GameUserSettings")->Delete()`，把整个 GameUserSettings.ini 清掉（种在旁边的探针段一起消失）。选择改存 `<Saved>/Config/<平台>/OKReaderUi.ini` 后才留得下来 |
+| `ok.ReaderUI use <名称>` | classic／swiss／legacy 三套都换得动，也都写得进档案 |
+| 打包自检挡不挡得住 | 挡得住：拿掉 `pages.swiss.json` → `reader UI set page definition missing`；从 manifest 拿掉 `UI/ReaderSwiss/WBP_ReaderScreen.uasset` → `reader UI set not cooked into the pak` |
+
+用的包：`Saved/StreetSocial/Build/StudioUiSets1128b.stage`（`rebuild_street_social_runtime.lua --studio`，
+第二轮用 `--skip-cook --skip-base` 只重编执行档），自检跑的是
+`package_studio_release.lua --program-only --out E:\OKPackage\UiSetsCheck`（唯一的 failure 是既有的
+`breeding not tried`，跟 UI 无关）。
+
+没在打包版里验的：各套的版面扫描（`reader_ui_sweep.lua` 那 101 张与 12 张极端卡都是在树里跑的；
+版面是同一批 `.dui`，打包版只是换个载入来源）、以及下面那两条要空机才量得出来的效能项。
 
 ### 预设介面也有同一个缺陷（没改，等你决定）
 
