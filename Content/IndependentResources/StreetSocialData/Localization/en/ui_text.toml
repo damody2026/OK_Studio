@@ -2841,6 +2841,28 @@ library_unset = "Not set: local_v1 beside the base library is used, if there is 
 library_ok = "✓ folder found: {path}"
 library_missing = "✗ This folder cannot be found."
 
+[reader.cards]
+clothes_mode_only = "A tile changes the clothes alone (every accessory kept)"
+clothes_mode_keep_hair = "A tile changes the outfit (her hair kept)"
+refresh = "Read again"
+open_folder = "Open the folder"
+open_card_folder = "Open the card folder"
+no_card_folder = "There is no card folder yet: pick one with \"Choose the card folder\", or name the game's folder under Settings > Game folder."
+card_folder_missing = "The card folder does not exist: {path}"
+choose_card_folder = "Choose the card folder"
+card_folder_set = "Card folder: {path}"
+search_clothes = "Search the outfit cards (file name; * ? wildcards, several words separated by spaces)"
+search_cards = "Search the character cards (name or file name; * ? wildcards, several words separated by spaces)"
+clothes_scanning = "Reading the outfit cards... (every PNG in the folder has to be looked at)"
+clothes_none = "No outfit cards yet: load a character under Edit and press \"export an outfit card\", or press \"Open the folder\" and put .okclothes or the game's own outfit cards (*.png) in it. A tile is worn by the character selected now."
+clothes_count = "{count} outfit cards; a tile is worn by the character selected now."
+clothes_filtered = "{count} outfit cards, {shown} match."
+cards_scanning = "Reading the character cards... (every PNG in the folder has to be opened to see whether it is one)"
+cards_count = "{count} character cards. A click only selects one (the character on screen stays); press Load 3D, or right-click a card, to load it."
+cards_filtered = "{count} character cards, {shown} match. A click only selects; a right click loads."
+only_first = "Only the first {count} are listed; narrow it down with the search."
+unopenable = "cannot open: "
+
 [reader.page]
 settings = "Settings"
 game_root = "Game folder"

@@ -1946,7 +1946,7 @@ void UOKReaderScreen::MarkCurrentCard()
 		const bool bBad=CardPaths.IsValidIndex(I)&&G->UnopenableCards.Contains(CardPaths[I]);
 		// U+00A0 after the mark: the line breaks inside a long name rather than leave the mark alone on its own line.
 		const bool bCurrent=CardEntries.IsValidIndex(I)&&CardEntries[I]==Current;
-		B->FixedText=(bCurrent?TEXT("▶ "):TEXT(""))+FString(bBad?TEXT("開不了："):TEXT(""))+CardTexts[I];B->SetText(B->FixedText);
+		B->FixedText=(bCurrent?TEXT("▶ "):TEXT(""))+(bBad?OKReaderT(TEXT("reader.cards.unopenable")):FString())+CardTexts[I];B->SetText(B->FixedText);
 		B->SetRenderOpacity(bCurrent||bBad?1.f:.72f);
 		// The same mark the picture picker's tiles carry: on paper, 72% of one colour thumbnail beside 100% of
 		// another is not a mark anyone reads.
@@ -2461,7 +2461,7 @@ void UOKReaderScreen::BuildCardGrid(UDreamWidget* Page,bool bClothes)
 		// What a tile does: the outfit's clothes and accessories with her hair and head accessories kept
 		// (okclothes::WearScope::KeepHair), or only its clothes (all her accessories kept).
 		UDreamWidget* Row=MakePanel(Page,true,6.f);
-		auto ModeText=[](bool bOnly){return FString(bOnly?TEXT("點縮圖＝只換衣服（飾品全保留）"):TEXT("點縮圖＝換衣服（保留頭髮）"));};
+		auto ModeText=[](bool bOnly){return OKReaderT(bOnly?TEXT("reader.cards.clothes_mode_only"):TEXT("reader.cards.clothes_mode_keep_hair"));};
 		ClothesModeButton=MakeOwnButton(Row,ModeText(bWearClothesOnly),[WeakSelf,ModeText]()
 		{
 			UOKReaderScreen* Self=WeakSelf.Get();if(!Self)return;
@@ -2472,10 +2472,10 @@ void UOKReaderScreen::BuildCardGrid(UDreamWidget* Page,bool bClothes)
 		UDreamWidget* Row2=MakePanel(Page,true,6.f);
 		// Cards dropped into the folder from File Explorer are not announced, so this reads the folders again (the
 		// search field only refilters what was read -- ClothesListFor=-1 is what asks for a new read).
-		MakeOwnButton(Row2,TEXT("重新整理"),[WeakSelf](){if(UOKReaderScreen* Self=WeakSelf.Get()){Self->ClothesListFor=-1;Self->FillCardGrid();}});
+		MakeOwnButton(Row2,OKReaderT(TEXT("reader.cards.refresh")),[WeakSelf](){if(UOKReaderScreen* Self=WeakSelf.Get()){Self->ClothesListFor=-1;Self->FillCardGrid();}});
 		// The folder the tiles come from, so the player can drop the game's own outfit cards (*.png) straight in.
 		TWeakObjectPtr<UOKCharacterController> WeakG(G);
-		MakeOwnButton(Row2,TEXT("開啟資料夾"),[WeakG,WeakSelf]()
+		MakeOwnButton(Row2,OKReaderT(TEXT("reader.cards.open_folder")),[WeakG,WeakSelf]()
 		{
 			UOKCharacterController* C=WeakG.Get();if(!C)return;
 			// A Windows path: ExploreFolder hands it to ILCreateFromPath, which refuses forward slashes. The log line
@@ -2494,15 +2494,15 @@ void UOKReaderScreen::BuildCardGrid(UDreamWidget* Page,bool bClothes)
 		// setting (UKKCardWorkspace, as 設定 › 遊戲目錄 saves its paths), so the next start lists the same folder.
 		TWeakObjectPtr<UOKCharacterController> WeakG(G);
 		UDreamWidget* Row=MakePanel(Page,true,6.f);
-		MakeOwnButton(Row,TEXT("開啟人物卡目錄"),[WeakG]()
+		MakeOwnButton(Row,OKReaderT(TEXT("reader.cards.open_card_folder")),[WeakG]()
 		{
 			UOKCharacterController* C=WeakG.Get();if(!C)return;
 			FString Folder=C->ListedCardFolder();
 			if(Folder.IsEmpty()||!FPaths::DirectoryExists(Folder))
 			{
-				C->ScreenNote(9,10.f,FColor::Red,Folder.IsEmpty()
-					?TEXT("還沒有人物卡目錄：按「選擇人物卡目錄」挑一個，或到「設定 › 遊戲目錄」指定原作資料夾。")
-					:FString::Printf(TEXT("人物卡目錄不存在：%s"),*Folder));
+				FString Say=OKReaderT(TEXT("reader.cards.no_card_folder"));
+				if(!Folder.IsEmpty()){auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("path"),Folder);Say=OKReaderMsg(TEXT("reader.cards.card_folder_missing"),Args);}
+				C->ScreenNote(9,10.f,FColor::Red,Say);
 				return;
 			}
 			// ExploreFolder hands the path to ILCreateFromPath, which refuses forward slashes. The log line is the
@@ -2511,22 +2511,22 @@ void UOKReaderScreen::BuildCardGrid(UDreamWidget* Page,bool bClothes)
 			UE_LOG(LogTemp,Display,TEXT("OK character card folder opened: %s"),*Folder);
 			FPlatformProcess::ExploreFolder(*Folder);
 		});
-		MakeOwnButton(Row,TEXT("選擇人物卡目錄"),[WeakG,WeakSelf]()
+		MakeOwnButton(Row,OKReaderT(TEXT("reader.cards.choose_card_folder")),[WeakG,WeakSelf]()
 		{
 			UOKCharacterController* C=WeakG.Get();UOKReaderScreen* Self=WeakSelf.Get();if(!C||!Self)return;
-			const FString Picked=Self->PickFolder(TEXT("選擇人物卡目錄"),C->ListedCardFolder());
+			const FString Picked=Self->PickFolder(OKReaderT(TEXT("reader.cards.choose_card_folder")),C->ListedCardFolder());
 			if(Picked.IsEmpty())return;	// cancelled
 			FString Error;
 			if(!C->UseCardDirectory(Picked,Error)){C->ScreenNote(9,10.f,FColor::Red,Error);return;}
 			// ScanAndShow rebuilt the list; the wall is only refilled on its own when the count changed.
 			Self->FillCardGrid();
-			C->ScreenNote(9,6.f,FColor::Green,FString::Printf(TEXT("人物卡目錄：%s"),*C->CurrentCardDirectory));
+			{auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("path"),C->CurrentCardDirectory);C->ScreenNote(9,6.f,FColor::Green,OKReaderMsg(TEXT("reader.cards.card_folder_set"),Args));}
 		});
 	}
 	if(UOKDreamControl* Search=MakeControl(TEXT("Input"),Page);Search&&Search->Input)
 	{
 		Search->Input->SetText(bClothes?ClothesFilter:CardFilter);
-		Search->Input->SetPlaceholder(FText::FromString(bClothes?TEXT("搜尋服裝卡（檔名；* ? 萬用字元，空格隔開多個詞）"):TEXT("搜尋人物卡（名字或檔名；* ? 萬用字元，空格隔開多個詞）")));
+		Search->Input->SetPlaceholder(FText::FromString(OKReaderT(bClothes?TEXT("reader.cards.search_clothes"):TEXT("reader.cards.search_cards"))));
 		Search->Input->GetOnTextChangedEvent().AddWeakLambda(this,[this,bClothes](const FString& Typed)
 		{
 			(bClothes?ClothesFilter:CardFilter)=Typed.TrimStartAndEnd();
@@ -2720,16 +2720,16 @@ void UOKReaderScreen::FillCardGrid()
 	}
 	if(UOKDreamControl* Count=GridCount.Get())
 	{
+		auto Args=MakeShared<FJsonObject>();Args->SetNumberField(TEXT("count"),All);Args->SetNumberField(TEXT("shown"),Paths.Num());
 		FString Say;
-		if(bClothesGrid&&bClothesListInFlight&&All==0)Say=TEXT("正在整理服裝卡清單…（資料夾裡每張 PNG 都要看一下是不是服裝卡）");
-		else if(bClothesGrid&&All==0)Say=TEXT("還沒有服裝卡：在「編輯」載入角色後按「匯出服裝卡」，或按「開啟資料夾」把 .okclothes 或遊戲原版的服裝卡（*.png）放進去。點縮圖會套到目前選的角色身上。");
-		else if(bClothesGrid)Say=Filter.IsEmpty()?FString::Printf(TEXT("服裝卡 %d 張，點縮圖套到目前選的角色身上。"),All):FString::Printf(TEXT("服裝卡 %d 張，符合 %d 張。"),All,Paths.Num());
+		if(bClothesGrid&&bClothesListInFlight&&All==0)Say=OKReaderT(TEXT("reader.cards.clothes_scanning"));
+		else if(bClothesGrid&&All==0)Say=OKReaderT(TEXT("reader.cards.clothes_none"));
+		else if(bClothesGrid)Say=OKReaderMsg(Filter.IsEmpty()?TEXT("reader.cards.clothes_count"):TEXT("reader.cards.clothes_filtered"),Args);
 		// The wall is read on a worker thread (UOKCharacterController::ScanAndShow): while it reads, an empty wall says so
 		// rather than "人物卡 0 張", which reads as "there are none here". The bar over the view has the share read.
-		else if(G&&G->bCardScanInFlight&&All==0)Say=TEXT("正在整理人物卡清單…（資料夾裡每張 PNG 都要開起來看是不是人物卡）");
-		else Say=Filter.IsEmpty()?FString::Printf(TEXT("人物卡 %d 張。點一下只選取（不動畫面上的角色），按「載入3D」或在卡片上按右鍵才載入。"),All)
-			:FString::Printf(TEXT("人物卡 %d 張，符合 %d 張。點一下只選取，右鍵直接載入。"),All,Paths.Num());
-		if(Paths.Num()>MaxTiles)Say+=FString::Printf(TEXT("只列前 %d 張，請用搜尋縮小範圍。"),MaxTiles);
+		else if(G&&G->bCardScanInFlight&&All==0)Say=OKReaderT(TEXT("reader.cards.cards_scanning"));
+		else Say=OKReaderMsg(Filter.IsEmpty()?TEXT("reader.cards.cards_count"):TEXT("reader.cards.cards_filtered"),Args);
+		if(Paths.Num()>MaxTiles){auto More=MakeShared<FJsonObject>();More->SetNumberField(TEXT("count"),MaxTiles);Say+=OKReaderMsg(TEXT("reader.cards.only_first"),More);}
 		Count->FixedText=Say;Count->SetText(Say);
 	}
 	MarkCurrentCard();
