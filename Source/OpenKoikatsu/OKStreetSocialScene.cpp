@@ -560,7 +560,7 @@ int64 BankruptCheckHour=-1,BankruptLogTick=-1;double BankruptShowAt=0;TArray<FSt
  TArray<TWeakObjectPtr<AStaticMeshActor>> FacilityProps;
  TArray<TPair<TWeakObjectPtr<AStaticMeshActor>,FVector>> FacilityHandProps;
  FOKStreetManifestSocial Manifest;
- FOKStreetCatalogue Catalogue;FString TopicCataloguePath;float CollectedDesire=0;FString TopicMood;int32 TopicMoodCategory=INDEX_NONE;FString ResultNote;int32 ResultNoteGirl=INDEX_NONE;double ResultNoteUntil=0;mutable TMap<FString,int32> FavorLimitCache;bool LineInterrupted=false;bool SilentLine=false;double SilentLineUntil=0;TMap<uint64,TFunction<void(bool,const FString&,const FString&)>> MindChats;
+ FOKStreetCatalogue Catalogue;FString TopicCataloguePath;float CollectedDesire=0;FString TopicMood;int32 TopicMoodCategory=INDEX_NONE;FString ResultNote;int32 ResultNoteGirl=INDEX_NONE;double ResultNoteUntil=0;int32 RelationshipChance=-1;int32 ConfessWatchGirl=INDEX_NONE;float ConfessWatchFavor=-1;FString ConfessWatchStage;mutable TMap<FString,int32> FavorLimitCache;bool LineInterrupted=false;bool SilentLine=false;double SilentLineUntil=0;TMap<uint64,TFunction<void(bool,const FString&,const FString&)>> MindChats;
  TArray<FOKStreetInvitation> Invitations;
  bool InvitationActive=false,InvitationAccepted=false,InvitationOnlyTest=false;
  int32 InvitationCommand=INDEX_NONE,InvitationQueued=INDEX_NONE,InvitationGirl=INDEX_NONE;
@@ -2477,6 +2477,34 @@ void AOKStreetSocialScene::ToggleLanguage(){
  State->Message=State->Japanese?OKT(TEXT("ui.scene.voice_policy_ja")):OKT(TEXT("ui.scene.voice_policy_zh_first"));RefreshUI();
 }
 
+// The confession as it stands now (talk.rs confession_outlook), nothing rolled: the button shows her chance and what a no
+// costs, crossing the favor it needs is said, and a no says it was the chance (R17-3: the player confessed blind at 28 %
+// and saw only "favor 74 -> 49").
+struct FOKStreetConfessOutlook{bool Valid=false,Ready=false;int32 Gate=70,Chance=0,Refuse=-25,EvenAt=100,CertainAt=150;FString Stage;};
+static FOKStreetConfessOutlook OKStreetConfessOutlook(const FOKStreetSceneState& S,int32 Girl){
+ FOKStreetConfessOutlook O;if(Girl<=0||!S.Manifest.Characters.IsValidIndex(Girl))return O;
+ const auto& Meta=S.Manifest.Characters[Girl];
+ const TSharedPtr<FJsonObject> A=OKRulesEval(S,OKRulesTalkRequest(S,TEXT("confession_outlook"),OKStreetViewRelation(S.Store,OKStreetStableId(Meta),S.Manifest.TalkBudget),&Meta));
+ if(!A||!A->HasField(TEXT("ready")))return O;
+ O.Valid=true;O.Ready=A->GetBoolField(TEXT("ready"));O.Gate=int32(A->GetNumberField(TEXT("gate")));O.Chance=int32(A->GetNumberField(TEXT("chance")));
+ O.Refuse=FMath::RoundToInt(A->GetNumberField(TEXT("refuse_favor")));O.EvenAt=int32(A->GetNumberField(TEXT("even_at")));O.CertainAt=int32(A->GetNumberField(TEXT("certain_at")));A->TryGetStringField(TEXT("stage"),O.Stage);
+ return O;
+}
+
+// Her favor crossing what a confession needs is said once, under her favor, with her chance (R17-3). Run every tick for
+// the girl he is talking to; whatever raised it (a topic, an item, a touch, free talk).
+static void OKStreetWatchConfessGate(FOKStreetSceneState& S){
+ if(S.Target<=0||!S.Manifest.Characters.IsValidIndex(S.Target)){S.ConfessWatchGirl=INDEX_NONE;return;}
+ const auto R=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget);
+ if(S.ConfessWatchGirl!=S.Target||S.ConfessWatchStage!=R.Stage){S.ConfessWatchGirl=S.Target;S.ConfessWatchStage=R.Stage;S.ConfessWatchFavor=R.Favor;return;}
+ if(R.Favor==S.ConfessWatchFavor)return;
+ const float Before=S.ConfessWatchFavor;S.ConfessWatchFavor=R.Favor;
+ if(R.Stage!=TEXT("friend")||R.Favor<=Before)return;
+ const auto O=OKStreetConfessOutlook(S,S.Target);if(!O.Valid||!O.Ready||Before>=float(O.Gate))return;
+ UE_LOG(LogTemp,Display,TEXT("Street confession gate: actor=%d favor %.0f -> %.0f crossed %d, chance %d"),S.Target,Before,R.Favor,O.Gate,O.Chance);
+ S.Message+=TEXT("\n")+OKMsg(TEXT("ui.scene.confess_now_possible"),{{TEXT("name"),*S.Manifest.Characters[S.Target].Name},{TEXT("chance"),O.Chance},{TEXT("refuse"),O.Refuse}});
+}
+
 void AOKStreetSocialScene::RelationshipEvent(const FString& Event,bool bHerYes){
  if(!State)return;
  UE_LOG(LogTemp,Display,TEXT("Street relationship event requested: %s (target=%d node=%d pending=%d collected=%d)"),*Event,State->Target,State->Node,State->RelationshipPending?1:0,State->CollectedActive?1:0);
@@ -2512,6 +2540,7 @@ void AOKStreetSocialScene::RelationshipEvent(const FString& Event,bool bHerYes){
  // Confessing (or asking her to be friends) is him talking: it ends a silence like a topic does. Before, the quiet before
  // his confession carried over and "he keeps quiet" -1 came 14 s after her refusal (R16-13).
  S.FreeTalkSilenceSince=FPlatformTime::Seconds();S.FreeTalkSilencePenalties=0;S.FreeTalkLeavePending=false;S.FreeTalkNudgeAt=S.FreeTalkSilenceSince+FMath::FRandRange(5.f,10.f)*S.FreeTalkSilenceScale;
+ S.RelationshipChance=Event==TEXT("confession")?Preview.ChancePercent:-1;
  S.PendingEffect=Preview.Effect;S.RelationshipPending=true;S.RelationshipDryRun=false;S.RelationshipEventName=Event;S.BranchLine=false;S.RelationshipVoiceRequired=Preview.Playable;S.RelationshipVoiceCompleted=false;
  UE_LOG(LogTemp,Display,TEXT("Street relationship preview: event=%s actor=%d chance=%d roll=%d refusal=%d reason=%s policy=%s shy=%s"),*Event,S.Target,Preview.ChancePercent,Preview.Roll,Preview.Refusal,*Preview.Reason,*Preview.Policy,*S.RelationshipShy);
  // Too shy to say yes to his face: it is settled now, she runs off, and her yes comes by phone a minute later.
@@ -2564,7 +2593,10 @@ void AOKStreetSocialScene::ApplyRelationship(){
    // A no is shown with what it cost, as every topic is ("好感 104 → 79"); before, the -25 appeared nowhere until the next
    // topic's line (R16-6). Too shy with people around costs nothing, and the hint says what to do instead.
    if(StageAfter!=TEXT("lover")){const auto ViewAfter=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget);
-    S.Message=OKStreetFormatSavedTopicResult(ViewBefore.Favor,ViewAfter.Favor,ViewBefore.Lewdness,ViewAfter.Lewdness);}
+    S.Message=OKStreetFormatSavedTopicResult(ViewBefore.Favor,ViewAfter.Favor,ViewBefore.Lewdness,ViewAfter.Lewdness);
+    // A no on the roll says so: her chance this time, and that more favor makes it likelier (R17-3).
+    if(S.RelationshipShy!=TEXT("onlookers")&&S.RelationshipChance>=0){const auto O=OKStreetConfessOutlook(S,S.Target);
+     S.Message=OKMsg(TEXT("ui.scene.confess_refused_chance"),{{TEXT("chance"),S.RelationshipChance}})+TEXT("\n")+S.Message+TEXT("\n")+OKMsg(TEXT("ui.scene.confess_refused_how"),{{TEXT("even_at"),O.EvenAt},{TEXT("certain_at"),O.CertainAt}});}}
    if(S.RelationshipShy==TEXT("onlookers")){S.TellHer.Add(OKT(TEXT("ui.scene.confession_shy_refused_note")));S.Message=S.Message+TEXT("\n")+OKT(TEXT("ui.scene.confession_shy_onlookers_hint"));}
    else if(S.RelationshipShy!=TEXT("runs_away"))S.TellHer.Add(OKT(StageAfter==TEXT("lover")?TEXT("ui.scene.confession_accepted_note"):TEXT("ui.scene.confession_refused_note")));}
   else if(StageAfter!=StageBefore){Interact(S.Target,TEXT("friendship"),A);}}
@@ -3191,7 +3223,10 @@ void AOKStreetSocialScene::RebuildUI(uint32 Regions){
   if(AnyStock||S.AwaitTopicAnswer)Box->AddSlot().AutoHeight()[SNew(SBox).MaxDesiredHeight(150)[SNew(SScrollBox)+SScrollBox::Slot()[Bag]]];
   }
   if(OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget).Stage!=TEXT("lover")){
-  auto Events=SNew(SVerticalBox);for(const FString Event:{FString(TEXT("friendship")),FString(TEXT("confession"))})Events->AddSlot().AutoHeight().Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).IsEnabled(S.Node==INDEX_NONE&&!S.RelationshipPending&&!S.CollectedActive).Text(FText::FromString(Event==TEXT("friendship")?OKT(TEXT("ui.scene.friendship_progress")):OKT(TEXT("ui.scene.confess_button")))).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this),Event](){if(Weak.IsValid())Weak->RelationshipEvent(Event);return FReply::Handled();})];Box->AddSlot().AutoHeight()[Events];
+  // The confession button says her chance and what a no costs once she can be asked, and the favor it needs before (R17-3).
+  FString ConfessLabel=OKT(TEXT("ui.scene.confess_button"));
+  if(const auto O=OKStreetConfessOutlook(S,S.Target);O.Valid&&O.Stage==TEXT("friend"))ConfessLabel=O.Ready?OKMsg(TEXT("ui.scene.confess_button_chance"),{{TEXT("chance"),O.Chance},{TEXT("refuse"),O.Refuse}}):OKMsg(TEXT("ui.scene.confess_button_gate"),{{TEXT("gate"),O.Gate}});
+  auto Events=SNew(SVerticalBox);for(const FString Event:{FString(TEXT("friendship")),FString(TEXT("confession"))})Events->AddSlot().AutoHeight().Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).IsEnabled(S.Node==INDEX_NONE&&!S.RelationshipPending&&!S.CollectedActive).Text(FText::FromString(Event==TEXT("friendship")?OKT(TEXT("ui.scene.friendship_progress")):ConfessLabel)).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this),Event](){if(Weak.IsValid())Weak->RelationshipEvent(Event);return FReply::Handled();})];Box->AddSlot().AutoHeight()[Events];
   }
 
  }
@@ -4547,6 +4582,7 @@ void AOKStreetSocialScene::Tick(float Dt){
  }
  if(S.FreeTalkLogDirty&&FPlatformTime::Seconds()-S.FreeTalkLogSavedAt>1.0){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_FreeTalkSaveLog);S.FreeTalkLogDirty=false;S.FreeTalkLogSavedAt=FPlatformTime::Seconds();FreeTalkSaveLog();}
  {QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickDigestMessage);
+ OKStreetWatchConfessGate(S);
  OKStreetDigestMessage(S);
  }
  // The panel put away (the one-on-one's private room collapses it): what was asked for waits, rebuilt once it shows

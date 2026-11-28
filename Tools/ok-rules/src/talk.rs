@@ -1338,6 +1338,26 @@ pub fn confession(data: &TalkData, r: &Relation, who: &Who, roll: i32) -> EventR
     res
 }
 
+/// What a confession would be now, for the player to see before he asks (R17-3): whether it can be asked, the favor it
+/// needs (`gate`), her chance, what a no costs and a yes gives, and where the chance becomes even (over 100) and certain
+/// (150). Nothing is rolled; the numbers are the ones `confession` uses.
+pub fn confession_outlook(data: &TalkData, r: &Relation, who: &Who) -> Value {
+    let gate = data.rules.step_up.map(|s| (s[1].min(100) as f32 * 0.7).ceil() as i32).unwrap_or(70);
+    let res = confession(data, r, who, 0);
+    let ready = !matches!(res.reason.as_str(), "already_lover" | "confession_requires_friend" | "confession_favor_below_0_7" | "stepup_limit_missing");
+    json!({
+        "ready": ready,
+        "stage": r.stage,
+        "favor": r.favor,
+        "gate": gate,
+        "chance": if ready { res.chance } else { 0 },
+        "refuse_favor": CONFESS_REFUSE_FAVOR,
+        "accept_favor": CONFESS_ACCEPT_FAVOR,
+        "even_at": 100,
+        "certain_at": 150,
+    })
+}
+
 // ------------------------------------------------------------------------------------------------ invitations, topics
 
 pub fn invitation_token(command: i32) -> String {
@@ -1505,6 +1525,7 @@ pub fn eval(data: Option<&TalkData>, kind: &str, r: &Value) -> Option<Result<Val
                 out["message"] = json!(event_message(d, &rel, &res));
                 Ok(out)
             }
+            "confession_outlook" => Ok(confession_outlook(need()?, &relation(r)?, &Who::from(r))),
             "auto_friendship" => {
                 // A stranger whose favor reached her cap is his friend now (whatever raised it).
                 let d = need()?;
@@ -1877,6 +1898,25 @@ mod tests {
         let mut c = yes();
         super::shy_confession(&mut c, 85, 0, "", 22.5, 75);
         assert!(!c.refusal && c.shy.is_empty());
+    }
+
+    #[test]
+    fn the_confession_outlook_shows_the_gate_and_the_same_chance_the_roll_uses() {
+        let d = fixture();
+        let low = super::confession_outlook(&d, &rel(json!({"stage": "friend", "favor": 69})), &who());
+        assert_eq!(low["ready"], false);
+        assert_eq!(low["gate"], 70);
+        assert_eq!(low["chance"], 0);
+        for favor in [70.0, 74.0, 101.0, 150.0] {
+            let r = rel(json!({"stage": "friend", "favor": favor}));
+            let o = super::confession_outlook(&d, &r, &who());
+            assert_eq!(o["ready"], true, "favor {favor}");
+            assert_eq!(o["chance"], confession(&d, &r, &who(), 0).chance, "favor {favor}");
+            assert_eq!(o["refuse_favor"].as_f64().unwrap() as f32, super::CONFESS_REFUSE_FAVOR);
+        }
+        assert_eq!(super::confession_outlook(&d, &rel(json!({"stage": "friend", "favor": 150})), &who())["chance"], 100);
+        assert_eq!(super::confession_outlook(&d, &rel(json!({"stage": "lover", "favor": 10})), &who())["ready"], false);
+        assert_eq!(super::confession_outlook(&d, &rel(json!({"stage": "stranger", "favor": 40})), &who())["ready"], false);
     }
 
     #[test]
