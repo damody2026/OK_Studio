@@ -522,7 +522,12 @@ void AOKStreetSocialScene::TickPlaceClosing(){
  auto& S=*State;const double Wall=FPlatformTime::Seconds();if(Wall<S.PlaceClosingAt)return;S.PlaceClosingAt=Wall+1.0;
  // Inside its rooms only: at the door outside (PlaceHere counts it) nobody is shown out.
  FString Place;for(const auto& P:OKStreetPlaces())if(OKStreetInsidePlace(P,S.Male)){Place=P.Id;break;}
- if(Place.IsEmpty()){S.ClosedNoticePlace.Reset();return;}
+ // Out of the place that asked him to leave: its words go. The breakfast shop's "please leave" stayed on screen all
+ // the way to the department store (places audit, 2026-11-28).
+ if(!S.ClosedNoticePlace.IsEmpty()&&Place!=S.ClosedNoticePlace){
+  if(S.Message.EndsWith(OKT(TEXT("ui.economy.closing_time_leave")))){S.Message.Reset();RefreshUI();}
+  S.ClosedNoticePlace.Reset();}
+ if(Place.IsEmpty())return;
  FString Why;if(!PlaceClosedNow(Place,Why)){S.ClosedNoticePlace.Reset();return;}
  // Doing something that belongs to another place, open now, whose spot lies inside this one: the park's fountain photo
  // stands in the festival plaza, closed in the morning, and 三月七's photo at 9:44 ended as "the festival is closed" (R6-244).
