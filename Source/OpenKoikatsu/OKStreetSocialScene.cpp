@@ -4325,8 +4325,21 @@ void AOKStreetSocialScene::FinishFacility(){
  ResumeBehavior(S.FacilityCharacter,Error);
  if(S.Agents.IsValidIndex(S.FacilityCharacter-1)){S.Agents[S.FacilityCharacter-1]=S.FacilitySavedAgent;S.Rotations[S.FacilityCharacter]=S.FacilitySavedRotation;}
  if(S.FacilityEntered){S.Male=S.FacilitySavedMale;S.Rotations[0]=S.FacilitySavedMaleRotation;S.Yaw=S.FacilitySavedYaw;S.Pitch=S.FacilitySavedPitch;S.Distance=S.FacilitySavedDistance;S.MouseUI=S.FacilitySavedMouse;ApplyMouseMode(S.ViewportFocused);}
+ // Leaving the rest room: the two of them get up by its bed, where a lap pillow and lying down together happen, not back
+ // in the corridor he entered from 16 m away (R17-5 follow-up: the game took them to the lodge to rest and then the
+ // bed's own acts said "no bed nearby"). A rest room whose place has no bed on this floor returns them as before.
+ const bool WasRest=S.Facility==1&&S.FacilityEntered;bool ByBed=false;
+ if(WasRest&&S.Agents.IsValidIndex(FacilityGirl-1)){
+  if(const auto* Bed=OKStreetNearestBed(S.Male,3000,nullptr)){
+   FVector Side=S.Male-Bed->Position;Side.Z=0;Side=Side.IsNearlyZero()?FVector(1,0,0):Side.GetSafeNormal();
+   const FVector Stand=FVector(Bed->Position.X,Bed->Position.Y,S.Male.Z)+Side*150.f;
+   S.Male=Stand;S.Rotations[0]=FRotator(0,(Bed->Position-Stand).Rotation().Yaw-90.f,0);
+   S.Agents[FacilityGirl-1].Position=FVector(Stand.X,Stand.Y,S.Agents[FacilityGirl-1].Position.Z)+FVector(-Side.Y,Side.X,0)*80.f;
+   ByBed=true;UE_LOG(LogTemp,Display,TEXT("Street facility: rest over, actor=%d and he stand by the bed at (%.0f,%.0f)"),FacilityGirl,Bed->Position.X,Bed->Position.Y);
+  }
+ }
  for(auto& Prop:S.FacilityProps)DestroyLater(Prop.Get());S.FacilityProps.Reset();S.FacilityHandProps.Reset();S.Facility=INDEX_NONE;S.FacilityCharacter=INDEX_NONE;S.FacilityStartedAt=0;S.FacilityEntered=false;
- S.Message=OKT(TEXT("ui.scene.left_facility_returned"));RefreshUI();ResumeTalkQuiet(FacilityGirl);
+ S.Message=ByBed?OKT(TEXT("ui.scene.left_rest_by_bed")):OKT(TEXT("ui.scene.left_facility_returned"));RefreshUI();ResumeTalkQuiet(FacilityGirl);
 }
 void AOKStreetSocialScene::TickFacility(double Now){
  auto& S=*State;if(S.Facility==INDEX_NONE)return;FOKRuntimeCharacterStatus Character;FOKRuntimeActionStreamStatus Action;
