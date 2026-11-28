@@ -2,6 +2,78 @@
  "version": 2,
  "currency": "CNY",
  "places": {
+  "batting": {
+   "open": [
+    [
+     10,
+     23
+    ]
+   ]
+  },
+  "skating": {
+   "open": [
+    [
+     10,
+     21
+    ]
+   ]
+  },
+  "waterpark": {
+   "open": [
+    [
+     9,
+     18
+    ]
+   ]
+  },
+  "jetski": {
+   "open": [
+    [
+     9,
+     18
+    ]
+   ]
+  },
+  "orchard": {
+   "open": [
+    [
+     8,
+     17
+    ]
+   ]
+  },
+  "gym": {
+   "open": [
+    [
+     6,
+     23
+    ]
+   ]
+  },
+  "gym_hall": {
+   "open": [
+    [
+     8,
+     22
+    ]
+   ]
+  },
+  "bike_shop": {
+   "open": [
+    [
+     9,
+     20
+    ]
+   ]
+  },
+  "realty": {
+   "open": [
+    [
+     10,
+     20
+    ]
+   ]
+  },
   "clothing_s10": {
    "open": [
     [
@@ -8336,6 +8408,112 @@
    "id": "dist_residence",
    "place": "district_office",
    "name": "\u5c45\u4f4f\u8b49\u660e",
+   "category": "goods",
+   "price": {
+    "": 5
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false
+  },
+  {
+   "id": "bike_buy",
+   "place": "bike_shop",
+   "name": "\u57ce\u5e02\u81ea\u884c\u8eca\uff08\u8cb7\u4e00\u8f1b\uff09",
+   "category": "goods",
+   "price": {
+    "": 299
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false
+  },
+  {
+   "id": "bike_day_pass",
+   "place": "bike_shop",
+   "name": "\u81ea\u884c\u8eca\u4e00\u65e5\u79df\u501f\u5238",
+   "category": "goods",
+   "price": {
+    "": 10
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false
+  },
+  {
+   "id": "bike_lock",
+   "place": "bike_shop",
+   "name": "\u8eca\u9396",
+   "category": "goods",
+   "price": {
+    "": 25
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false
+  },
+  {
+   "id": "cat_entry",
+   "place": "cat_cafe",
+   "name": "\u5165\u5834\uff08\u542b\u4e00\u676f\u98f2\u6599\uff09",
+   "category": "drink",
+   "price": {
+    "": 25
+   },
+   "season": null,
+   "tags": [
+    "hot"
+   ],
+   "prop": "cup",
+   "options": [],
+   "effects": {
+    "mood": 10,
+    "satiety": 5
+   },
+   "giftable": false,
+   "consumable": true
+  },
+  {
+   "id": "cat_cake",
+   "place": "cat_cafe",
+   "name": "\u8c93\u638c\u9b06\u9905",
+   "category": "dessert",
+   "price": {
+    "": 18
+   },
+   "season": null,
+   "tags": [
+    "cute"
+   ],
+   "prop": "plate",
+   "options": [],
+   "effects": {
+    "mood": 10,
+    "satiety": 15
+   },
+   "giftable": false,
+   "consumable": true
+  },
+  {
+   "id": "cat_treat",
+   "place": "cat_cafe",
+   "name": "\u8c93\u54aa\u96f6\u98df\uff08\u9935\u8c93\u7528\uff09",
    "category": "goods",
    "price": {
     "": 5
