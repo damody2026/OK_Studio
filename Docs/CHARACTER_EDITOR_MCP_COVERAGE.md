@@ -82,6 +82,67 @@
 
 Loss 為 `0.7 × (1 − IoU) + 0.3 × 邊界誤差／影像高度`，對三視圖取平均；不是公分誤差，也不是任意照片還原率。目標、最佳遮罩與每次試驗保存在 [驗收目錄](../Saved/Tests/CharacterMCP/LiveR12)；完整搜尋紀錄見 [run JSON](../Saved/Tests/CharacterMCP/LiveR12/mailbox/fitting/run-9b11cd4bf64b45c18b2724030f96c174.json)。不同參數可能得到相近輪廓，本例驗證形狀吻合與持久化，不宣稱解唯一。
 
+## 詳細屬性逐格套用（2026-11-29）
+
+原作卡 `Alice_keiyuu.png`（KKS 遊戲目錄 `D:/KoikatuSunshinezz`，checkout 有 `v1`）在讀卡器裡，
+**一格一格** `set` 然後 `apply`，每一格套用前後都把全部 6,452 個參數 dump 下來對照，確認三件事：
+那一格真的變了、狀態行講的跟實際一致、**別的格子沒有被連帶改掉**。
+
+需要 apply 的「詳細屬性」共 **4,384 格**（`requires_apply: true`，category 一律是 `properties`）。
+逐格跑完 4,384 次不現實（一次約 17–25 秒），所以按 key 的前兩段分群，**每群至少三格**，
+並補齊所有 `kind`。走過的範圍：
+
+| 群 | 該群格數 | 走了幾格 |
+|---|---:|---:|
+| `face.pupil` / `face.baseMakeup` / `face.*`（頂層） | 22 / 28 / 數十 | 3 / 3 / 2 |
+| `body.skinMainColor` / `body.paintColor` / `body.*`（頂層） | 4 / 8 / 數十 | 3 / 3 / 1 |
+| `makeup.paintColor` | 8 | 3 |
+| `hair.parts` | 188 | 3（＋1 次單獨重現連動） |
+| `clothes.parts` | 487 | 3 |
+| `accessory.parts` | 962 | 3 ＋ 3 個 `parentKey` |
+| `physics.outfit0` / `physics.hair` | 18 / 4 | 3 / 3 |
+| `plugins.MaterialEditor` | 350 | 3 |
+| `plugins.HairAccessoryCustomizer` | 1,680 | 3 |
+| `plugins.Pushup` | 252 | 3 |
+| `plugins.AccessoryStates` | 113 | 3 |
+
+`kind` 五種全走到：`number`、`color`、`bool`、`choice`、`parent`。
+**沒走到的群**：`plugins.MoreAccessories`（72）、`plugins.AccessoryStateSync`（68），以及
+`face`／`body` 底下其餘每群 4 格的顏色欄（`eyebrowColor`、`moleColor`、`nipColor` 之類），
+它們和走過的顏色欄是同一條路徑。
+
+**結果：51 格全部過**（45 格主表 ＋ 3 格 `parentKey` ＋ 2 格重試 ＋ 1 格連動重現）。每一格套用後
+那一格的值確實變成設定值，狀態行都是「已套用並保存外觀，可繼續編輯或另存角色卡。」，與實際一致。
+整數欄會取整再回報（`@_binding` 給 2.25 存成 2），回報的是存進去的值，不是輸入值。
+
+兩件要知道的事：
+
+- **頭髮主顏色是會連動的，而且是故意的**：改 `hair.parts.N.baseColor.C` 一格，四個髮片的
+  `baseColor`／`startColor`／`endColor`／`outlineColor`／`glossColor` 都跟著動（單獨重現那次是 20 格）。
+  這是「同一設定／漸層／外框／光澤」四個開關的行為（`OnApplyProperties` 的 `HairColourOpsForStagedEdits`），
+  連動範圍只在頭髮顏色欄裡，沒有波及別的東西。對照時要用容差：存回來是 float32，
+  `0.72` 讀回來是 `0.7200000286102295`，逐位元比會把這種誤差當成「別的格子動了」。
+- **換物理後端會重載模型，那段時間 `set` 收不到回覆**：連續改
+  `physics.hair.back`／`front`／`side` 時，後兩格的 `set` 直接沒有回應（不是「忙碌中」之類的答覆）。
+  等重載完再送就成功。這是 MCP 的一個粗糙處，見 [ERROR_LOG](ERROR_LOG.md) 2026-11-29。
+
+畫面確實跟著變：把 `hair.parts.0.baseColor` 三個通道設成紅色再套用，前後兩張截圖差 71,572 px。
+
+## 配對角色（2026-11-29）
+
+同一個讀卡器裡，`reader_call action=partner` 帶男角卡路徑（`D:/KoikatuSunshinezz/UserData/chara/male/KK_224305.png`，
+等同畫面上點名字再按「載入配對角色」）：
+
+- 載入：`partner_loading` 先 true、再轉 `partner_loaded: true`，`pair_status` 變成選中的配對動作
+  （「侍奉 · 玩弄龜頭 · WLoop」）。
+- 雙人播放：兩個角色都在畫面上、姿勢正確，`anim_phase` 在走（124.7），連拍兩張差 6,372 px，確實在動。
+- 離開：按「返回」回到「人物卡總欄」，卡片列完好（那張標的是「▶ Alice」不是「開不了」），
+  `busy=false`、`pending_properties=0`、`status=applied`。回到卡牆之後，會改卡的 `reader_call`
+  正確地答 `wrong_screen`（不是默默做掉），要再按一次「載入3D」才會進編輯模式。
+
+**一個沒有診斷的觀察**：配對畫面裡男角的頭髮整片純黑、沒有明暗，女角的頭髮是正常的。
+用的是遊戲目錄裡的 `KK_224305.png`。這次沒有查原因，單獨記著。
+
 ## 使用條件與精度邊界
 
 - 參考圖必須為可用的人物輪廓，並與角色的固定姿勢相符。接受二值遮罩、透明背景，或明確指定 RGB 背景的分割；複雜照片的語義分割與姿勢／透視反推由外部 AI 處理。
