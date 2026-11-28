@@ -112,6 +112,16 @@ fn quote(r: &Value) -> Result<Value, String> {
     Ok(json!({"walk": {"minutes": walk_min}, "bus": bus, "taxi": taxi, "suggest": suggest}))
 }
 
+/// The bus fare for this many riders (region money).
+pub fn bus_fare(people: i64) -> i64 {
+    crate::region::fixed("bus_fare", BUS_FARE) * people.max(1)
+}
+
+/// A bus ride of this many metres between stops, the wait included (services.rs: from the station).
+pub fn bus_minutes(stops_m: f64) -> i64 {
+    BUS_WAIT_MIN as i64 + minutes(stops_m * ROAD_FACTOR, BUS_M_PER_MIN)
+}
+
 pub fn eval(kind: &str, r: &Value) -> Option<Result<Value, String>> {
     match kind {
         "transit_stops" => Some(Ok(json!({"stops": STOPS}))),

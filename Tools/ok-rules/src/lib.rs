@@ -42,6 +42,7 @@ pub mod property;
 pub mod relation;
 pub mod rng;
 pub mod series;
+pub mod services;
 pub mod shop;
 pub mod social;
 pub mod song;
@@ -221,6 +222,7 @@ impl Rules {
                     .or_else(|| series::eval(&kind, &request))
                     .or_else(|| weather::eval(&kind, &request))
                     .or_else(|| transit::eval(&kind, &request))
+                    .or_else(|| services::eval(&kind, &request))
                     .or_else(|| errand::eval(&kind, &request))
                     .or_else(|| contacts::eval(&kind, &request))
                     .or_else(|| events::eval(&kind, &request))
