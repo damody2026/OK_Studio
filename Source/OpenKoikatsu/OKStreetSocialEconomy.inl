@@ -524,7 +524,11 @@ void AOKStreetSocialScene::TickPlaceClosing(){
  // Out of the place that asked him to leave: its words go. The breakfast shop's "please leave" stayed on screen all
  // the way to the department store (places audit, 2026-11-28).
  if(!S.ClosedNoticePlace.IsEmpty()&&Place!=S.ClosedNoticePlace){
-  if(S.Message.EndsWith(OKT(TEXT("ui.economy.closing_time_leave")))){S.Message.Reset();RefreshUI();}
+  const FString Leave=OKT(TEXT("ui.economy.closing_time_leave"));
+  // The bottom box keeps the last line shown when the message empties (her line stays up): that line goes too. The
+  // orchard's "please leave" was still there at the bike shop (places audit batch 5).
+  if(S.DialogueText.EndsWith(Leave))S.DialogueText.Reset();
+  if(S.Message.EndsWith(Leave)){S.Message.Reset();RefreshUI();}
   S.ClosedNoticePlace.Reset();}
  if(Place.IsEmpty())return;
  FString Why;if(!PlaceClosedNow(Place,Why)){S.ClosedNoticePlace.Reset();return;}
