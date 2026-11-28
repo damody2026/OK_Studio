@@ -79,6 +79,23 @@ local function main()
   path.mkdir(path.parent(plugin_manifest))
   path.write_text(plugin_manifest, json.encode(json.object({ { "Contents", plugin_entries } }), { indent = 4, ensure_ascii = false }) .. "\n",
     { bom = true })
+  -- The card reader's page definitions (Config/ReaderEditor/*.json). UAT stages only `Config/Default*.ini` into the
+  -- pak -- checked in the manifest of an earlier stage, where `OpenKoikatsu/Config/` has four Default*.ini and
+  -- nothing else -- so without this the packaged reader finds no page file and every UI set falls back to the
+  -- built-in layout (measured 2026-11-28: point -ReaderPages= at a path that is not there and both sets answer
+  -- `builtin, 49 pages, 1 problems`). They go in loose beside the pak, which is where FPaths::ProjectConfigDir()
+  -- looks in a staged build, so no launcher flag is needed on a machine that has only the package.
+  do
+    local from = path.join(project_root, "Config/ReaderEditor")
+    if not path.is_dir(from) then error("Config/ReaderEditor is missing: the reader's pages cannot be staged", 0) end
+    local into = path.join(stage, "Windows/OpenKoikatsu/Config/ReaderEditor")
+    path.mkdir(into)
+    local copied = 0
+    for _, n in ipairs(path.list(from)) do
+      if n:lower():match("%.json$") then path.copy(path.join(from, n), path.join(into, n)); copied = copied + 1 end
+    end
+    if copied == 0 then error("no pages*.json in " .. win(from), 0) end
+  end
   -- Writes the stage's stage.json as its last step (Tools/street_stage.lua).
   local staged = stage_street_social.stage(path.join(host_root, "Binaries/Win64/OpenKoikatsu.exe"), a.destination, a.base_dir)
   io.write(staged, "\n")

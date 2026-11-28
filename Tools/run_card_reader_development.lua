@@ -171,13 +171,19 @@ local function main()
     error(("-Physics must be one of: %s"):format(table.concat(names, ", ")), 0)
   end
   args[#args + 1] = "-OKPhysics=" .. physics
-  -- The reader screen's pages (Docs/READER_DATA_DRIVEN_PAGES_DESIGN.md): a stage has only the Config it was staged with,
-  -- so the checkout's file is named; the editor target reads the same file without it.
+  -- The reader screen's pages (Docs/READER_DATA_DRIVEN_PAGES_DESIGN.md). A stage carries its own copy since
+  -- 2026-11-28 (Tools/stage_interaction_runtime.lua), and it is the one to read: a package on someone else's
+  -- machine has no checkout, so naming this one would point at a path that is not there and every UI set would
+  -- fall back to the built-in layout. The editor target reads the project's Config without a flag either, so the
+  -- default is only still here for a checkout whose stage predates that change.
   -- A -ReaderPages= given after "--" (reader_launch extra) is the one used: the screen reads the first one on the
   -- command line, so the default is left out rather than put in front of it.
   local own_pages = false
   for _, x in ipairs(o.passthrough) do if x:lower():find("^%-readerpages=") then own_pages = true end end
-  if not own_pages then args[#args + 1] = "-ReaderPages=" .. (path.join(root, "Config/ReaderEditor/pages.json"):gsub("\\", "/")) end
+  local staged_pages = stage_exe and path.is_file(path.join(path.parent(path.parent(path.parent(stage_exe))), "Config/ReaderEditor/pages.json"))
+  if not own_pages and not staged_pages then
+    args[#args + 1] = "-ReaderPages=" .. (path.join(root, "Config/ReaderEditor/pages.json"):gsub("\\", "/"))
+  end
   for _, x in ipairs(o.passthrough) do args[#args + 1] = x end
   local receipt = json.object({ { "project", project }, { "executable", exe }, { "arguments", json.array({ table.unpack(args, 2) }) },
     { "module", module }, { "card_directory", cards }, { "log", log }, { "skinning", gpu and "GPU" or "CPU" } })
