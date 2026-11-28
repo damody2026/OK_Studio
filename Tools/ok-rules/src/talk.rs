@@ -1196,11 +1196,17 @@ pub const SHY_CROWD: f32 = 0.5;
 /// A very shy girl and a confession: with people around (another girl near, or a busy place at this hour) she cannot
 /// say yes and refuses, without holding it against him unless she would have refused anyway; alone, a yes may come
 /// out as running off and answering by phone ((shyness - 60) x 3 %, 75 % at 85).
+/// Whether she is too shy to say yes here and now (a very shy girl with people around): what `shy_confession` turns a
+/// yes into a refusal for, and what the confession button says before he asks (R17-9).
+pub fn shy_crowded(shyness: i32, others_near: i32, place: &str, hours: f64) -> bool {
+    shyness >= VERY_SHY && (others_near > 0 || crate::places::crowd_at(place, hours) >= SHY_CROWD)
+}
+
 pub fn shy_confession(res: &mut EventResult, shyness: i32, others_near: i32, place: &str, hours: f64, shy_roll: i32) {
     if !res.resolved || shyness < VERY_SHY {
         return;
     }
-    let crowded = others_near > 0 || crate::places::crowd_at(place, hours) >= SHY_CROWD;
+    let crowded = shy_crowded(shyness, others_near, place, hours);
     // A refusal anyway stays a plain refusal: 雷电将军 at favor 88 said no, lost 25, and was told "find a time when it is
     // just the two of you", which would have been no as well (round 12, 2026-11-15).
     if crowded {
@@ -1525,7 +1531,16 @@ pub fn eval(data: Option<&TalkData>, kind: &str, r: &Value) -> Option<Result<Val
                 out["message"] = json!(event_message(d, &rel, &res));
                 Ok(out)
             }
-            "confession_outlook" => Ok(confession_outlook(need()?, &relation(r)?, &Who::from(r))),
+            "confession_outlook" => {
+                // With the same people-around fields as the confession itself: a very shy girl would refuse here now
+                // whatever her chance, and the button says so (R17-9: it showed 100 % and she refused).
+                let mut out = confession_outlook(need()?, &relation(r)?, &Who::from(r));
+                let shyness = r.get("profile").map(|p| crate::traits::Traits::from_profile(p).shyness).unwrap_or(0);
+                let others = r.get("others_near").and_then(Value::as_i64).unwrap_or(0) as i32;
+                let crowded = r.get("others_near").is_some() && shy_crowded(shyness, others, r.get("place").and_then(Value::as_str).unwrap_or(""), r.get("hours").and_then(Value::as_f64).unwrap_or(12.0));
+                out["onlookers"] = json!(crowded);
+                Ok(out)
+            }
             "auto_friendship" => {
                 // A stranger whose favor reached her cap is his friend now (whatever raised it).
                 let d = need()?;
@@ -1883,6 +1898,8 @@ mod tests {
         let mut c = yes();
         super::shy_confession(&mut c, 85, 1, "park", 15.0, 0);
         assert!(c.refusal && c.shy == "onlookers" && c.effect.favor == 0.0 && c.effect.relation_event.is_empty());
+        // What the confession button is told before he asks (R17-9): the same test, nothing rolled.
+        assert!(super::shy_crowded(85, 1, "park", 15.0) && !super::shy_crowded(85, 0, "", 22.5) && !super::shy_crowded(60, 1, "park", 15.0));
         let mut c = yes();
         super::shy_confession(&mut c, 85, 0, "cafeteria", 12.0, 0);
         assert_eq!(c.shy, "onlookers");

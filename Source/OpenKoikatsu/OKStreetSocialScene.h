@@ -197,6 +197,9 @@ private:
  bool PlaceClosedNow(const FString& PlaceId,FString& Why) const;
  bool CommitStore(struct FOKStreetStore&& Candidate);
  TSharedPtr<class FJsonObject> ProfileOf(int32 Character) const;
+ // Who is around her for a confession (talk.rs shy_crowded): profile, others_near, place, hours; with Key only a cheap
+ // key of those that changes when the answer may (R17-9).
+ TSharedPtr<class FJsonObject> ConfessCrowdFields(int32 Girl,FString* Key=nullptr) const;
  float SatietyMax(int32 Character) const; // her appetite, profile satiety_max 50..1000, 100 ordinary (R3-269)
  float MoodNow(int32 Character) const; // her spirits now, -100..100 (relation.rs mood_at)
  void AddToCart(const FString& ItemId,bool ForHer);

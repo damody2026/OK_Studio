@@ -560,7 +560,7 @@ int64 BankruptCheckHour=-1,BankruptLogTick=-1;double BankruptShowAt=0;TArray<FSt
  TArray<TWeakObjectPtr<AStaticMeshActor>> FacilityProps;
  TArray<TPair<TWeakObjectPtr<AStaticMeshActor>,FVector>> FacilityHandProps;
  FOKStreetManifestSocial Manifest;
- FOKStreetCatalogue Catalogue;FString TopicCataloguePath;float CollectedDesire=0;FString TopicMood;int32 TopicMoodCategory=INDEX_NONE;FString ResultNote;int32 ResultNoteGirl=INDEX_NONE;double ResultNoteUntil=0;int32 RelationshipChance=-1;int32 ConfessWatchGirl=INDEX_NONE;float ConfessWatchFavor=-1;FString ConfessWatchStage;bool ConfessTopReady=false;FString ConfessTopLabel;mutable TMap<FString,int32> FavorLimitCache;bool LineInterrupted=false;bool SilentLine=false;double SilentLineUntil=0;TMap<uint64,TFunction<void(bool,const FString&,const FString&)>> MindChats;
+ FOKStreetCatalogue Catalogue;FString TopicCataloguePath;float CollectedDesire=0;FString TopicMood;int32 TopicMoodCategory=INDEX_NONE;FString ResultNote;int32 ResultNoteGirl=INDEX_NONE;double ResultNoteUntil=0;int32 RelationshipChance=-1;int32 ConfessWatchGirl=INDEX_NONE;float ConfessWatchFavor=-1;FString ConfessWatchStage;bool ConfessTopReady=false;FString ConfessTopLabel,ConfessWatchCrowd;mutable TMap<FString,int32> FavorLimitCache;bool LineInterrupted=false;bool SilentLine=false;double SilentLineUntil=0;TMap<uint64,TFunction<void(bool,const FString&,const FString&)>> MindChats;
  TArray<FOKStreetInvitation> Invitations;
  bool InvitationActive=false,InvitationAccepted=false,InvitationOnlyTest=false;
  int32 InvitationCommand=INDEX_NONE,InvitationQueued=INDEX_NONE,InvitationGirl=INDEX_NONE;
@@ -2477,33 +2477,50 @@ void AOKStreetSocialScene::ToggleLanguage(){
  State->Message=State->Japanese?OKT(TEXT("ui.scene.voice_policy_ja")):OKT(TEXT("ui.scene.voice_policy_zh_first"));RefreshUI();
 }
 
+TSharedPtr<FJsonObject> AOKStreetSocialScene::ConfessCrowdFields(int32 Girl,FString* Key) const{
+ if(!State||!State->Agents.IsValidIndex(Girl-1))return nullptr;const auto& S=*State;
+ // A very shy girl answers differently with people around (another girl within 10 m of her, or a busy place now).
+ const FVector Her=S.Agents[Girl-1].Position;int32 Others=0;
+ for(int32 G=1;G<S.Manifest.Characters.Num();++G)if(G!=Girl&&S.Agents.IsValidIndex(G-1)&&FVector::Dist(S.Agents[G-1].Position,Her)<1000.f)++Others;
+ const FDateTime Now=StreetNow();const FString Place=PlaceHere(Her);
+ if(Key){*Key=FString::Printf(TEXT("%d|%s|%d"),Others>0?1:0,*Place,Now.GetHour());return nullptr;}
+ auto F=MakeShared<FJsonObject>();if(const auto P=ProfileOf(Girl))F->SetObjectField(TEXT("profile"),P.ToSharedRef());
+ F->SetNumberField(TEXT("others_near"),Others);F->SetStringField(TEXT("place"),Place);F->SetNumberField(TEXT("hours"),Now.GetHour()+Now.GetMinute()/60.0);
+ return F;
+}
+
 // The confession as it stands now (talk.rs confession_outlook), nothing rolled: the button shows her chance and what a no
 // costs, crossing the favor it needs is said, and a no says it was the chance (R17-3: the player confessed blind at 28 %
 // and saw only "favor 74 -> 49").
-struct FOKStreetConfessOutlook{bool Valid=false,Ready=false;int32 Gate=70,Chance=0,Refuse=-25,EvenAt=100,CertainAt=150;FString Stage;};
-static FOKStreetConfessOutlook OKStreetConfessOutlook(const FOKStreetSceneState& S,int32 Girl){
+struct FOKStreetConfessOutlook{bool Valid=false,Ready=false,Onlookers=false;int32 Gate=70,Chance=0,Refuse=-25,EvenAt=100,CertainAt=150;FString Stage;};
+// Crowd: who is around her (ConfessCrowdFields): a very shy girl would refuse here now, and the button says so (R17-9).
+static FOKStreetConfessOutlook OKStreetConfessOutlook(const FOKStreetSceneState& S,int32 Girl,const TSharedPtr<FJsonObject>& Crowd=nullptr){
  FOKStreetConfessOutlook O;if(Girl<=0||!S.Manifest.Characters.IsValidIndex(Girl))return O;
  const auto& Meta=S.Manifest.Characters[Girl];
- const TSharedPtr<FJsonObject> A=OKRulesEval(S,OKRulesTalkRequest(S,TEXT("confession_outlook"),OKStreetViewRelation(S.Store,OKStreetStableId(Meta),S.Manifest.TalkBudget),&Meta));
+ auto Ask=OKRulesTalkRequest(S,TEXT("confession_outlook"),OKStreetViewRelation(S.Store,OKStreetStableId(Meta),S.Manifest.TalkBudget),&Meta);
+ if(Crowd)for(const auto& F:Crowd->Values)Ask->SetField(F.Key,F.Value);
+ const TSharedPtr<FJsonObject> A=OKRulesEval(S,Ask);
  if(!A||!A->HasField(TEXT("ready")))return O;
  O.Valid=true;O.Ready=A->GetBoolField(TEXT("ready"));O.Gate=int32(A->GetNumberField(TEXT("gate")));O.Chance=int32(A->GetNumberField(TEXT("chance")));
- O.Refuse=FMath::RoundToInt(A->GetNumberField(TEXT("refuse_favor")));O.EvenAt=int32(A->GetNumberField(TEXT("even_at")));O.CertainAt=int32(A->GetNumberField(TEXT("certain_at")));A->TryGetStringField(TEXT("stage"),O.Stage);
+ O.Refuse=FMath::RoundToInt(A->GetNumberField(TEXT("refuse_favor")));O.EvenAt=int32(A->GetNumberField(TEXT("even_at")));O.CertainAt=int32(A->GetNumberField(TEXT("certain_at")));A->TryGetStringField(TEXT("stage"),O.Stage);A->TryGetBoolField(TEXT("onlookers"),O.Onlookers);
  return O;
 }
 
 // Her favor crossing what a confession needs is said once, under her favor, with her chance (R17-3). Run every tick for
 // the girl he is talking to; whatever raised it (a topic, an item, a touch, free talk).
-static void OKStreetWatchConfessGate(FOKStreetSceneState& S){
+// Crowd and CrowdKey: who is around her (ConfessCrowdFields); the label is worked out again when that changes too.
+static void OKStreetWatchConfessGate(FOKStreetSceneState& S,TFunctionRef<TSharedPtr<FJsonObject>()> Crowd,const FString& CrowdKey){
  if(S.Target<=0||!S.Manifest.Characters.IsValidIndex(S.Target)){S.ConfessWatchGirl=INDEX_NONE;S.ConfessTopReady=false;return;}
  const auto R=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget);
  const bool NewGirl=S.ConfessWatchGirl!=S.Target||S.ConfessWatchStage!=R.Stage;
- if(!NewGirl&&R.Favor==S.ConfessWatchFavor)return;
+ if(!NewGirl&&R.Favor==S.ConfessWatchFavor&&CrowdKey==S.ConfessWatchCrowd)return;
+ S.ConfessWatchCrowd=CrowdKey;
  const float Before=NewGirl?R.Favor:S.ConfessWatchFavor;S.ConfessWatchGirl=S.Target;S.ConfessWatchStage=R.Stage;S.ConfessWatchFavor=R.Favor;
  // While she can be asked, the confession button sits right under the result note at the top of the panel, where "you
  // can confess now" shows; lower down, under the talk buttons, it was below the fold (R17-3 follow-up).
- const auto O=R.Stage==TEXT("friend")?OKStreetConfessOutlook(S,S.Target):FOKStreetConfessOutlook();
+ const auto O=R.Stage==TEXT("friend")?OKStreetConfessOutlook(S,S.Target,Crowd()):FOKStreetConfessOutlook();
  S.ConfessTopReady=O.Valid&&O.Ready;
- if(S.ConfessTopReady)S.ConfessTopLabel=OKMsg(TEXT("ui.scene.confess_button_chance"),{{TEXT("chance"),O.Chance},{TEXT("refuse"),O.Refuse}});
+ if(S.ConfessTopReady)S.ConfessTopLabel=OKMsg(O.Onlookers?TEXT("ui.scene.confess_button_onlookers"):TEXT("ui.scene.confess_button_chance"),{{TEXT("chance"),O.Chance},{TEXT("refuse"),O.Refuse}});
  if(NewGirl||R.Stage!=TEXT("friend")||R.Favor<=Before)return;
  if(!O.Valid||!O.Ready||Before>=float(O.Gate))return;
  UE_LOG(LogTemp,Display,TEXT("Street confession gate: actor=%d favor %.0f -> %.0f crossed %d, chance %d"),S.Target,Before,R.Favor,O.Gate,O.Chance);
@@ -2524,11 +2541,9 @@ void AOKStreetSocialScene::RelationshipEvent(const FString& Event,bool bHerYes){
  auto Ask=OKRulesTalkRequest(S,TEXT("talk_event"),OKStreetViewRelation(S.Store,OKStreetStableId(Meta),S.Manifest.TalkBudget),&Meta);Ask->SetStringField(TEXT("event"),Event);Ask->SetNumberField(TEXT("roll"),S.Random.RandRange(0,99));Ask->SetBoolField(TEXT("her_yes"),bHerYes);
  // A very shy girl answers differently with people around (another girl within 10 m of her, or a busy place now).
  if(Event==TEXT("confession")&&S.Agents.IsValidIndex(S.Target-1)){
-  const FVector Her=S.Agents[S.Target-1].Position;int32 Others=0;
-  for(int32 G=1;G<S.Manifest.Characters.Num();++G)if(G!=S.Target&&S.Agents.IsValidIndex(G-1)&&FVector::Dist(S.Agents[G-1].Position,Her)<1000.f)++Others;
-  const FDateTime Now=StreetNow();
-  if(const auto P=ProfileOf(S.Target))Ask->SetObjectField(TEXT("profile"),P.ToSharedRef());
-  Ask->SetNumberField(TEXT("others_near"),Others);Ask->SetStringField(TEXT("place"),PlaceHere(Her));Ask->SetNumberField(TEXT("hours"),Now.GetHour()+Now.GetMinute()/60.0);Ask->SetNumberField(TEXT("shy_roll"),S.Random.RandRange(0,99));
+  // The same fields the confession button was worked out from (R17-9).
+  if(const auto Crowd=ConfessCrowdFields(S.Target))for(const auto& F:Crowd->Values)Ask->SetField(F.Key,F.Value);
+  Ask->SetNumberField(TEXT("shy_roll"),S.Random.RandRange(0,99));
  }
  const TSharedPtr<FJsonObject> Answer=OKRulesEval(S,Ask);if(!Answer){S.Message=OKT(TEXT("ui.scene.dialog_rule_no_response"));RefreshUI();return;}
  struct{bool Resolved=false,Refusal=false,Playable=false;int32 ChancePercent=0,Roll=0,LineNode=INDEX_NONE;FString Reason,Policy;FOKStreetEffect Effect;} Preview;
@@ -4620,7 +4635,7 @@ void AOKStreetSocialScene::Tick(float Dt){
  }
  if(S.FreeTalkLogDirty&&FPlatformTime::Seconds()-S.FreeTalkLogSavedAt>1.0){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_FreeTalkSaveLog);S.FreeTalkLogDirty=false;S.FreeTalkLogSavedAt=FPlatformTime::Seconds();FreeTalkSaveLog();}
  {QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickDigestMessage);
- OKStreetWatchConfessGate(S);
+ {FString CrowdKey;if(S.Target>0)ConfessCrowdFields(S.Target,&CrowdKey);OKStreetWatchConfessGate(S,[this,&S](){return ConfessCrowdFields(S.Target);},CrowdKey);}
  OKStreetDigestMessage(S);
  }
  // The panel put away (the one-on-one's private room collapses it): what was asked for waits, rebuilt once it shows
