@@ -2834,3 +2834,4 @@ press_key = "請按鍵…"
 
 [ui.services]
 bus_with_her = "和她一起走在路上時，搭車請用路上的公車按鈕，她才會一起上車。"
+closes_first = "{place}快打烊了，這要約 {minutes} 分鐘，來不及；明天早點來。"

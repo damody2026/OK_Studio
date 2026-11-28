@@ -57,16 +57,25 @@ void AOKStreetSocialScene::DoService(const FString& Place,const FString& Id){
  auto Request=ServiceRequest(TEXT("place_service"),Place);Request->SetStringField(TEXT("id"),Id);
  const TSharedPtr<FJsonObject> Answer=OKRulesEval(S,Request);if(!Answer){UE_LOG(LogTemp,Warning,TEXT("Street service: %s %s: no answer"),*Place,*Id);return;}
  const FString Notice=Answer->GetStringField(TEXT("notice"));
+ // Not past closing: picking strawberries for 40 minutes began at 16:44 at an orchard closing at 17:00 (batch 5).
+ {double Takes=0;FString Why;if(Answer->GetBoolField(TEXT("ok"))&&!Id.StartsWith(TEXT("bus:"))&&Answer->TryGetNumberField(TEXT("minutes"),Takes)&&Takes>1
+   &&PlaceClosedAt(Place,StreetNow()+FTimespan::FromMinutes(Takes-1),Why)){
+  const FOKStreetPlace* P=OKStreetFindPlace(Place);
+  S.FreeTalkNotice=OKMsg(TEXT("ui.services.closes_first"),{{TEXT("place"),P?FString(P->Name):Place},{TEXT("minutes"),int32(Takes)}});
+  UE_LOG(LogTemp,Display,TEXT("Street service: %s %s refused, %d min would run past closing"),*Place,*Id,int32(Takes));RefreshUI();return;}}
  if(Answer->GetBoolField(TEXT("ok"))){
   auto Candidate=S.Store;OKRulesTakeExt(Candidate,*Answer);ApplyRulesEffects(Candidate,*Answer);
   const TArray<TSharedPtr<FJsonValue>>* Give=nullptr;if(Answer->TryGetArrayField(TEXT("give"),Give))for(const auto& V:*Give)Candidate.Inventory.Add(V->AsString());
   if(!CommitStore(MoveTemp(Candidate)))return;FlushRulesEffects();
-  // The bus: set down at the stop's door, the ride's minutes gone by (not past the day's end, as TakeTransit).
-  FString To;if(Answer->TryGetStringField(TEXT("move_to"),To))if(const FOKStreetPlace* Stop=OKStreetFindPlace(To)){
-   StopNavigation(FString());S.Male=Stop->Door;
-   const double Minutes=Answer->GetNumberField(TEXT("minutes"));
+  // The bus: set down at the stop's door.
+  FString To;if(Answer->TryGetStringField(TEXT("move_to"),To))if(const FOKStreetPlace* Stop=OKStreetFindPlace(To)){StopNavigation(FString());S.Male=Stop->Door;}
+  // What it takes (the ride, a game of bowling, an hour at the gym): the clock goes on by it, not past the day's end
+  // (as TakeTransit and an activity's time).
+  double Minutes=0;if(Answer->TryGetNumberField(TEXT("minutes"),Minutes)&&Minutes>0){
    const double Hours=S.ClockPaused?S.ClockStartHours:OKStreetClockHours(S.ClockStartHours,FPlatformTime::Seconds()-S.ClockStartWall);
    const double Add=FMath::Min(Minutes/60.0,FMath::Max(0.0,23.75-Hours));if(Add>0){S.ClockStartHours+=Add;S.NextSunUpdate=0;}}
+  // The realty's listings are the company app's units.
+  FString App;if(Answer->TryGetStringField(TEXT("open_app"),App)&&!App.IsEmpty()){S.FreeTalkNotice=Notice;OpenApp(App,false);}
  }
  UE_LOG(LogTemp,Display,TEXT("Street service: %s %s ok=%d cash=%lld bank=%lld: %s"),*Place,*Id,Answer->GetBoolField(TEXT("ok"))?1:0,S.Store.PlayerCash,S.Store.PlayerBank,*Notice);
  S.FreeTalkNotice=Notice;S.UiShopKey.Reset();RefreshUI();

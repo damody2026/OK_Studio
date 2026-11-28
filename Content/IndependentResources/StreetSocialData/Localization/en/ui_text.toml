@@ -2833,3 +2833,4 @@ press_key = "Press a key…"
 
 [ui.services]
 bus_with_her = "While walking somewhere with her, take the bus from the walk's own bus button so she rides with you."
+closes_first = "{place} closes soon; this takes about {minutes} minutes and there is not enough time. Come earlier tomorrow."
