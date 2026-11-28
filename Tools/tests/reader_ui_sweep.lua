@@ -48,12 +48,26 @@ local function exec(command) return call("ui_exec", { command = command }) end
 -- are filled from the global catalogue, so they are never legitimately short. The other two are: 全部屬性 is as
 -- long as the card has accessories (a card with none measures 274 -- minimal_kks does), and the card wall is as
 -- long as the folder has cards. Judging those two by height would call a plain card a fault.
-local ALL_PAGES = {
-  { "配件", "全部屬性", 0 },  -- the long page, where the group headings are
-  { "配件", "飾品", 400 },     -- a picture picker (素材格)
-  { "衣服", "外觀選擇", 400 }, -- the other picture picker
-  { "人物卡總欄", "人物卡", 0 }, -- the card wall
+-- A set may bring its own information architecture, so the pages are named per set: the Swiss set gathers the
+-- shared file's pages into fewer and renames them (配件›全部屬性 is 配件›屬性 there, and its 衣服 has no
+-- 外觀選擇 -- the picture picker lives under 服裝). Keep this table following `OKReaderUi::Sets()` and the
+-- `Config/ReaderEditor/pages*.json` each set names; a sub that the set does not have is simply never opened,
+-- and the sweep would then judge whatever page was already up.
+local BY_SET = {
+  ["*"] = {
+    { "配件", "全部屬性", 0 },  -- the long page, where the group headings are
+    { "配件", "飾品", 400 },     -- a picture picker (素材格)
+    { "衣服", "外觀選擇", 400 }, -- the other picture picker
+    { "人物卡總欄", "人物卡", 0 }, -- the card wall
+  },
+  swiss = {
+    { "配件", "屬性", 0 },
+    { "配件", "飾品", 400 },
+    { "衣服", "服裝", 400 },
+    { "人物卡總欄", "人物卡", 0 },
+  },
 }
+local ALL_PAGES = BY_SET[args.set] or BY_SET["*"]
 -- --pages pickers: only the two picture pickers, for a second pass that costs a third of the time.
 local PAGES = ALL_PAGES
 if ok.args.value(arg, "--pages", "all") == "pickers" then

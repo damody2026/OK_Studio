@@ -1736,12 +1736,22 @@ void UOKReaderScreen::BuildBaseCategories()
 
 FString UOKReaderScreen::PagesFile() const
 {
-	// A packaged stage carries only the Config it was staged with: the launcher names the checkout's file.
-	FString File;
-	if(FParse::Value(FCommandLine::Get(),TEXT("-ReaderPages="),File)&&!File.IsEmpty())return File;
-	// A UI set may bring its own information architecture (the Swiss set gathers the 40 pages into 22); the others read
+	// A UI set may bring its own information architecture (the Swiss set gathers the pages into fewer); the others read
 	// the shared file.
 	const FString& Own=OKReaderUi::Active().PagesFile;
+	// A packaged stage carries only the Config it was staged with: the launcher names the checkout's file.
+	FString Named;
+	if(FParse::Value(FCommandLine::Get(),TEXT("-ReaderPages="),Named)&&!Named.IsEmpty())
+	{
+		// What it names is the SHARED file. A set that has pages of its own still wants its own, so look for them
+		// beside the file named and fall back to it only when they are not there. Without this every set the
+		// launcher starts reads the shared pages -- which is how the Swiss set ran on the shared 41-page layout
+		// instead of its own 32-page one from the day it was added until this was measured (2026-11-28, with
+		// "ok.ReaderScreen pages": both sets answered `file .../pages.json, 43 pages`).
+		if(Own.IsEmpty())return Named;
+		const FString Beside=FPaths::GetPath(Named)/FPaths::GetCleanFilename(Own);
+		return IFileManager::Get().FileExists(*Beside)?Beside:Named;
+	}
 	return FPaths::ConvertRelativePathToFull(FPaths::ProjectConfigDir()/(Own.IsEmpty()?TEXT("ReaderEditor/pages.json"):*Own));
 }
 
