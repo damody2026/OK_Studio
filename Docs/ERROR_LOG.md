@@ -8338,5 +8338,13 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 
 原作 Maker 的外掛跑完後，用 `Get-Process | ? ProcessName -match 'Koikatsu'` 找殘留的原作，結果把別組正在跑的 `OpenKoikatsu.exe`（PID 57104，`E:\OKPackage\overlay-test-1124f\...\StudioNoV11129c.stage`）也算進去，沒看 Path 就 `Stop-Process -Force`。
 
-- 已立刻回報協調者，請被中斷的那組重跑。
-- **規則**：要結束程序，只用自己 `Start-Process -PassThru` 拿到的 PID，或核對完整 Path（原作是 `<遊戲目錄>\KoikatsuSunshine.exe`）。名稱比對 `Koikatsu` 會同時命中 `OpenKoikatsu`，不能用來決定殺誰。
+- 已立刻回報協調者。被中斷的是 E 組的套件 smoke（ui-dreamui-ui），已請它重跑。
+
+**規矩**：
+1. **只停自己啟動的 PID**：`Start-Process -PassThru`、`reader_launch`、`studio_launch` 回傳的那個 PID。
+2. 要找某個程序是否還在，一律用自己的 PID 查，或比對**完整路徑**。絕不用 exe 名、`ProcessName -match`、`taskkill /IM` 這類名稱比對：`Koikatsu` 同時命中原作和所有 `OpenKoikatsu.exe`，`OpenKoikatsu` 又同時命中三組的遊戲。
+3. 不要「順手清理」看起來像殘留的別人的實例。不是自己的 PID 就不動；真的覺得卡住了，回報協調者，由持有的人處理。
+4. 範圍不只原作 Maker：自己寫的找程序程式碼都照這條。
+   - 這次查過 `Tools/reader_jump_check.lua`：用 `tasklist /FI "PID eq <自己的 pid>"`，結束用 `reader_stop` 帶自己的 pid，符合規矩。
+   - `Saved/Reports/yvonne-*` 的腳本沒有找或殺程序的程式碼。
+   - 出事的是臨時打的一行命令，已改成存檔的 `Saved/Reports/yvonne-20261129/maker/maker_run.lua`，只等、只停它自己啟動的 PID。
