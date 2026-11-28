@@ -29,17 +29,17 @@ const CLAW_WIN: f32 = 0.15;
 const CLAW_PRIZE: &str = "dept_small_bear";
 
 /// The places with services here, for Unreal to know when the panel needs them.
-pub const PLACES: [&str; 31] = [
+pub const PLACES: [&str; 32] = [
     "bank", "police", "clinic_general", "dentist", "arcade", "station", "bowling", "batting", "skating", "waterpark", "jetski", "gym", "gym_hall",
     "orchard", "realty", "cinema", "karaoke", "livehouse", "manga_cafe", "planetarium", "museum", "zoo", "pool", "boat", "beach", "photo_studio",
-    "salon", "fishing", "craft", "fortune", "onsen",
+    "salon", "fishing", "craft", "fortune", "onsen", "amusement",
 ];
 
 /// A go at a place's own thing, on his own (batch 5 of the places audit; batch 7, the re-sweep of 2026-11-29: the
 /// places judged OK for what he does with her, where alone he had nothing): (place, price in base yuan, minutes it
 /// takes, score range: a score kept as his best, or (0, 0) for a count of times). The sports hall is free for
 /// students, the sea for anyone.
-const PLAYS: [(&str, i64, i64, (i32, i32)); 22] = [
+const PLAYS: [(&str, i64, i64, (i32, i32)); 23] = [
     ("bowling", 15, 40, (60, 250)),
     ("batting", 5, 15, (0, 20)),
     ("skating", 12, 60, (0, 0)),
@@ -64,6 +64,7 @@ const PLAYS: [(&str, i64, i64, (i32, i32)); 22] = [
     ("craft", 20, 90, (0, 0)),
     // Admission was paid at the door (shop.rs entry_fee): the public bath itself is in it.
     ("onsen", 0, 60, (0, 0)),
+    ("amusement", 8, 30, (0, 0)),
 ];
 /// What a go gives into his bag (the workshop's piece is his to keep or give).
 const PLAY_GIVES: [(&str, &str); 1] = [("craft", "craft_piece")];
