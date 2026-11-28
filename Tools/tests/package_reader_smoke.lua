@@ -18,19 +18,12 @@
 -- Every step prints `ok`/`FAIL`; a failure prints the command to run by hand, so the next person starts where
 -- this stopped instead of from the beginning. Exit code 0 only when nothing failed.
 local ok = require "ok"
-local path, proc, json = ok.path, ok.proc, ok.json
+local path, json = ok.path, ok.json
+local smoke = require "package_smoke"
+local win, step = smoke.win, smoke.step
 
-local function win(p) return (path.norm(p):gsub("/", "\\")) end
-
-local pkg = arg[1]
-if not pkg or pkg:sub(1, 2) == "--" then error("usage: package_reader_smoke.lua <package folder> [--card <png>] [--lane smoke]", 0) end
-pkg = path.abs(pkg):gsub("/+$", "")
-local args = {
-  card = ok.args.value(arg, "--card", ""),
-  lane = ok.args.value(arg, "--lane", "smoke"),
-  no_restart = ok.args.has(arg, "--no-restart"),
-  keep = ok.args.has(arg, "--keep"),
-}
+local pkg, args = smoke.start(arg, "package_reader_smoke.lua",
+  { card = "", lane = "smoke", no_restart = false, keep = false })
 -- --set may be given more than once; without any, every set the reader lists.
 local want_sets = {}
 for i, v in ipairs(arg) do if v == "--set" and arg[i + 1] then want_sets[#want_sets + 1] = arg[i + 1] end end
@@ -38,37 +31,22 @@ for i, v in ipairs(arg) do if v == "--set" and arg[i + 1] then want_sets[#want_s
 if not path.is_file(path.join(pkg, "Tools/run_card_reader_development.lua")) then
   error(win(pkg) .. " is not a card reader package (no Tools/run_card_reader_development.lua)", 0)
 end
--- The package's own MCP binary when it ships one, so a package can be tested on a machine with no checkout.
-local mcp = path.join(pkg, "Tools/ok-game-mcp/target/release/ok-game-mcp.exe")
-if not path.is_file(mcp) then mcp = path.join(ok.root, "Tools/ok-game-mcp/target/release/ok-game-mcp.exe") end
-if not path.is_file(mcp) then error("no ok-game-mcp.exe in the package or this checkout; cargo build --release -j 8", 0) end
-mcp = win(mcp)
+local mcp = smoke.mcp(pkg)
+local raw_call = smoke.caller(pkg, mcp)
 
 -- A program-only package carries no resources: cards cannot open there at all, by design (they come from the
 -- installation it is laid over). Those steps are then skipped and said to be skipped, rather than failed.
 local has_library = path.is_file(path.join(pkg, "Content/IndependentResources/base_v1/oklib.json"))
 
-local failures, pid = {}, nil
+local pid = nil
 
+-- The module's caller already builds the repeat-command; these keep the old two-value shape.
 local function call(tool, payload)
-  local body = json.encode(payload)
-  local r = proc.run({ mcp, "call", tool, body }, { capture = true, env = { OK_ROOT = pkg } })
-  return (r.stdout or "") .. (r.ok and "" or (r.stderr or "")), body
+  local out, repro = raw_call(tool, payload)
+  return out, repro
 end
 
--- One step. `run` returns ok, detail; a false ok records the failure together with the command to repeat it.
-local function step(name, run)
-  local good, detail, repro = run()
-  io.write(("%-34s %s%s\n"):format(name, good and "ok" or "FAIL", detail and detail ~= "" and ("  " .. detail) or ""))
-  io.flush()
-  if not good then failures[#failures + 1] = { name = name, detail = detail, repro = repro } end
-  return good
-end
-
-local function exec(command)
-  local out, body = call("ui_exec", { command = command })
-  return out, ("set OK_ROOT=%s && %s call ui_exec %s"):format(win(pkg), mcp, body)
-end
+local function exec(command) return call("ui_exec", { command = command }) end
 
 -- The reader answers `ok ...` or `failed ...` on the first line of `output`.
 local function console(command)
@@ -81,9 +59,8 @@ local function launch(extra)
   local payload = { root = pkg, lane = args.lane, timeout_s = 420 }
   if extra then payload.extra = extra end
   if args.card ~= "" then payload.card_directory = path.parent(path.abs(args.card)) end
-  local out, body = call("reader_launch", payload)
-  local found = tonumber(out:match('"pid"%s*:%s*(%d+)'))
-  return found, out, ("set OK_ROOT=%s && %s call reader_launch %s"):format(win(pkg), mcp, body)
+  local out, repro = call("reader_launch", payload)
+  return tonumber(out:match('"pid"%s*:%s*(%d+)')), out, repro
 end
 
 local function stop()
@@ -150,14 +127,12 @@ if pid then
     end
     step("opens an OK card", function()
       if card == "" then return false, "no .png under " .. win(path.join(pkg, "Content/CharacterCards")), "" end
-      local out, body = call("reader_call", { action = "load", path = path.abs(card) })
-      local repro = ("set OK_ROOT=%s && %s call reader_call %s"):format(win(pkg), mcp, body)
+      local out, repro = call("reader_call", { action = "load", path = path.abs(card) })
       if not out:find('"card"', 1, true) then return false, out:gsub("%s+", " "):sub(1, 200), repro end
       return true, path.name(card)
     end)
     step("changes one piece of clothing", function()
-      local out, body = call("reader_call", { action = "action", command = "clothing", clothing_kind = 0 })
-      local repro = ("set OK_ROOT=%s && %s call reader_call %s"):format(win(pkg), mcp, body)
+      local out, repro = call("reader_call", { action = "action", command = "clothing", clothing_kind = 0 })
       if out:find('"error"', 1, true) or out:find("^Error", 1, false) then return false, out:gsub("%s+", " "):sub(1, 200), repro end
       local states = out:match('"clothing_states"%s*:%s*%[(.-)%]')
       return true, states and ("states " .. (states:gsub("%s+", ""))) or ""
@@ -192,17 +167,16 @@ if pid then
   end
 
   step("takes a screenshot", function()
-    local out, body = call("ui_screenshot", {})
+    local out, repro = call("ui_screenshot", {})
     local shot = out:match("(%S+%.png)")
-    if not shot then return false, out:gsub("%s+", " "):sub(1, 200), ("set OK_ROOT=%s && %s call ui_screenshot %s"):format(win(pkg), mcp, body) end
+    if not shot then return false, out:gsub("%s+", " "):sub(1, 200), repro end
     return true, shot
   end)
 
   -- Leave the package as it was found: the first set is the default one.
   if has_sets and sets[1] and not args.keep then console("ok.ReaderUI use " .. sets[1]) end
   step("stops", function()
-    local out, body = call("reader_stop", { pid = pid })
-    local repro = ("set OK_ROOT=%s && %s call reader_stop %s"):format(win(pkg), mcp, body)
+    local out, repro = call("reader_stop", { pid = pid })
     pid = nil
     if not out:find('"stopped"', 1, true) then return false, out:gsub("%s+", " "):sub(1, 200), repro end
     return true, ""
@@ -210,14 +184,4 @@ if pid then
 end
 
 stop()
-io.write("\n")
-if #failures == 0 then
-  io.write("all steps passed\n")
-  os.exit(0)
-end
-io.write(("%d step(s) failed:\n"):format(#failures))
-for _, f in ipairs(failures) do
-  io.write(("  %s: %s\n"):format(f.name, f.detail or ""))
-  if f.repro and f.repro ~= "" then io.write("    repeat it: " .. f.repro .. "\n") end
-end
-os.exit(1)
+smoke.finish()
