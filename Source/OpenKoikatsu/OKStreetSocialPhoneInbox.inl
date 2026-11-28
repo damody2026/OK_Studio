@@ -314,11 +314,15 @@ void AOKStreetSocialScene::ComposeHerText(int32 Girl,const FString& Why,const FS
   // running off from his confession never came, and all he saw was that she ran off without a word (R16-19). Her own
   // reaching out (an initiative: hungry, lonely, wants to treat him...) likewise: without a key no lover ever wrote to
   // him at all (R17-8); the line follows her reason (social.rs initiative), a plain "can we meet" otherwise.
-  const FString Builtin=Kind==TEXT("confession")?FString(OKT(TEXT("ui.scene.confession_ran_away_text"))):Kind==TEXT("initiative")?[&Why]{
+  // Not his lover: the friend's wording where the lover's would read as a confession ("突然有点想你" from 贞德, a friend at
+  // favor 0, R17-13).
+  const bool Lover=OKStreetViewRelation(S.Store,Id,S.Manifest.TalkBudget).Stage==TEXT("lover");
+  auto StageLine=[Lover](const FString& Key){if(!Lover){const FString Key2=Key+TEXT("_friend");const FString F=OKT(*Key2);if(!F.IsEmpty()&&F!=Key2)return F;}return FString(OKT(*Key));};
+  const FString Builtin=Kind==TEXT("confession")?FString(OKT(TEXT("ui.scene.confession_ran_away_text"))):Kind==TEXT("initiative")?[&Why,&StageLine]{
    for(const TCHAR* K:{TEXT("invite_dinner"),TEXT("lonely_chat"),TEXT("return_treat"),TEXT("rain_share_umbrella"),TEXT("introduce_friend"),TEXT("ask_his_advice"),TEXT("ask_loan_tight")}){
     const FString Reason=OKT(*(FString(TEXT("social."))+K));
-    if(!Reason.IsEmpty()&&!Reason.StartsWith(TEXT("social."))&&Why.StartsWith(Reason))return FString(OKT(*(FString(TEXT("ui.phone_inbox.builtin_text_"))+K)));}
-   return FString(OKT(TEXT("ui.phone_inbox.builtin_text_generic")));}():FString();
+    if(!Reason.IsEmpty()&&!Reason.StartsWith(TEXT("social."))&&Why.StartsWith(Reason))return StageLine(FString(TEXT("ui.phone_inbox.builtin_text_"))+K);}
+   return StageLine(TEXT("ui.phone_inbox.builtin_text_generic"));}():FString();
   if(!Builtin.IsEmpty()){
    const FString Line=Builtin;
    HistoryAdd(Girl,TEXT("message"),TEXT("her"),Line,S.Agents.IsValidIndex(Girl-1)?PlaceHere(S.Agents[Girl-1].Position):FString());
