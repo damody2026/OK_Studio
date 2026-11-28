@@ -287,6 +287,11 @@ T1–T14 都收掉了（做了、或列进上面的偏离表）。留著的只�
 自检加在哪里，在 [READER_LOOSE_FILES_IN_PACKAGE.md](READER_LOOSE_FILES_IN_PACKAGE.md)；
 那份文件里也更正了下面这段关于页面定义的说法（旧套件的页面定义其实读得到，是经由启动器）。
 
+### 照使用者的方式走一遍，发现了什么
+
+三套介面各走一遍、把看得到的控制一个一个按过去的结果（六条编号发现，按「使用者照正常流程会不会踩到」
+排序，哪几条修了）在 [READER_WALKTHROUGH_FINDINGS_20261128.md](READER_WALKTHROUGH_FINDINGS_20261128.md)。
+
 ### 预设介面也有同一个缺陷（没改，等你决定）
 
 `DUI/Reader/Controls/CardTile.dui`（classic 自己的那份）的标题**没有** `OverflowType` 与高度上限，

@@ -103,7 +103,22 @@ FString UOKCharacterController::DefaultVoiceRoot(){
     // Everything here is relative to something this machine knows (the library, the folder the user named, this
     // program's own): no drive letters. "C:/portable/..." and friends were one developer's machine and nobody else's
     // (the user, 2026-11-24: 「每台電腦都不一樣」「你應該用相對路徑去找」).
-    for(const FString& C:Candidates)if(FPaths::FileExists(C/TEXT("h_breath_index.json"))){Found=C;break;}
+    // Both indexes decide this, not just the H one: the base library's h/voice carries only the H breath
+    // (h_breath_index.json), while the general dialogue index comm_lines.json lives in <game>/voice_extract.
+    // Picking on h_breath_index.json alone always chose the library, so 「載入語音」 said it could not find
+    // comm_lines.json although the dump was right there (2026-11-28 walkthrough UI-1; Docs/ERROR_LOG.md has the
+    // same thing with OK_VOICE_ROOT as a workaround). Prefer a folder that has both, then one with the general
+    // index, then one with only the breath index; OK_VOICE_ROOT wins outright, it is the folder the user named.
+    auto Score=[](const FString& Dir){
+        const int32 Comm=FPaths::FileExists(Dir/TEXT("comm_lines.json"))?2:0;
+        const int32 Breath=FPaths::FileExists(Dir/TEXT("h_breath_index.json"))?1:0;
+        return Comm+Breath;
+    };
+    if(!Env.IsEmpty()&&Score(Env)>0)Found=Env;
+    if(Found.IsEmpty()){
+        int32 Best=0;
+        for(const FString& C:Candidates)if(const int32 S=Score(C);S>Best){Best=S;Found=C;}
+    }
     if(Found.IsEmpty())Found=Candidates.IsEmpty()?FString():Candidates[0];
     UE_LOG(LogTemp,Display,TEXT("Voice root: %s"),*Found);return Found;
 }
