@@ -4633,6 +4633,8 @@ void AOKStreetSocialScene::Tick(float Dt){
   FString Key=Shop.IsEmpty()?FString():Shop+(PlaceClosedNow(Shop,Why)?TEXT("|closed"):TEXT("|open"));
   // And a counter of his own to use (OKStreetSocialServices.inl), opening and closing too.
   if(const FString Counter=ServicePlaceHere();!Counter.IsEmpty())Key+=TEXT("|svc:")+Counter+(PlaceClosedNow(Counter,Why)?TEXT("|closed"):TEXT("|open"));
+  // Walking into a place that only has its line (the hill, the church): the panel shows it.
+  if(const FString Hint=PlaceHintHere();!Hint.IsEmpty())Key+=TEXT("|hint:")+PlaceHere(S.Male);
   if(Key!=S.UiShopKey){S.UiShopKey=Key;S.UiDirty=true;S.UiDirtyRegions|=OKStreetUi::Shop;S.UiDirtyFile=__FILE__;S.UiDirtyLine=__LINE__;}
  }
  }

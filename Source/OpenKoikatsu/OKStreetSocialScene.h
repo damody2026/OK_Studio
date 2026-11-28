@@ -176,6 +176,7 @@ private:
  FDateTime StreetNow() const;
  FString ShopPlaceHere() const;
  // OKStreetSocialServices.inl: what he can do on his own at a counter (ok-rules services.rs), as buttons under the shop rows.
+ FString PlaceHintHere() const; // OKStreetSocialServices.inl: why a place has nothing for him alone
  FString ServicePlaceHere() const;
  TSharedRef<class FJsonObject> ServiceRequest(const TCHAR* Rule,const FString& Place) const;
  void BuildServiceRows(const TSharedRef<class SVerticalBox>& Panel);

@@ -1024,6 +1024,8 @@ void AOKStreetSocialScene::BuildShopPanel(const TSharedRef<SVerticalBox>& Box){
  TWeakObjectPtr<AOKStreetSocialScene> Weak(this);
  auto Button=[&](const FString& Text,TFunction<void()> Do,bool Enabled=true){return SNew(SButton).ButtonStyle(OKStreetGlassButton()).IsEnabled(Enabled).Text(FText::FromString(Text)).OnClicked_Lambda([Weak,Do](){if(Weak.IsValid())Do();return FReply::Handled();});};
  Panel->AddSlot().AutoHeight().Padding(2)[SNew(STextBlock).Text(FText::FromString(OKMsg(TEXT("ui.economy.wallet_line"), {{TEXT("cash"), S.Store.PlayerCash}, {TEXT("bag_part"), S.Store.Inventory.IsEmpty()?TEXT(""):*OKMsg(TEXT("ui.economy.bag_count_suffix"), {{TEXT("item_count"), S.Store.Inventory.Num()}})}})))];
+ // A place with nothing for him alone says what it is for (PlaceHintHere).
+ if(const FString Hint=PlaceHintHere();!Hint.IsEmpty())Panel->AddSlot().AutoHeight().Padding(2)[SNew(STextBlock).AutoWrapText(true).Text(FText::FromString(Hint))];
  // His books: read one for an hour (reading.rs), alone; with her it is the reading activities.
  {TSet<FString> Seen;auto Books=SNew(SWrapBox).UseAllottedSize(true);
   for(const FString& Id:S.Store.Inventory)if(const auto* I=S.Catalog.Find(Id);I&&I->Tags.Contains(TEXT("book"))&&!Seen.Contains(Id)){Seen.Add(Id);

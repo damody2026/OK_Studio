@@ -4,6 +4,16 @@
 // rules say what can be done and what it costs; this shows them as buttons under the shop rows and applies the answer:
 // money through the books, his record in ext, what he gets into his bag, and for the bus, where he is and the clock.
 
+// What a place is for when there is nothing he can do there alone (a view, a room for her, the restroom): one line
+// (ui.place_hint.<place>) so arriving says why, not a blank panel (merged walkthrough, 2026-11-29). Alone only, and
+// not in a room with her; empty where there is no line.
+FString AOKStreetSocialScene::PlaceHintHere() const{
+ const auto& S=*State;if(S.Facility!=INDEX_NONE||FreeTalkPartner()!=INDEX_NONE)return FString();
+ const FString Place=PlaceHere(S.Male);if(Place.IsEmpty())return FString();
+ const FString Key=TEXT("ui.place_hint.")+Place;const FString Line=OKT(*Key);
+ return Line==Key?FString():Line;
+}
+
 // The places that have services (the rules' list, asked once).
 static const TSet<FString>& OKStreetServicePlaces(const FOKStreetSceneState& S){
  static TSet<FString> Ids;static bool Asked=false;
