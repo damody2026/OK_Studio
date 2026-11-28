@@ -51,18 +51,30 @@ E:\OpenKoikatsu\Tools\ok-game-mcp\target\release\ok-game-mcp.exe call ui_exec '{
   不是讀錯檔案，比對頁數時要記得這件事。
 - 兩個 root 的遊戲可以同時跑：連接埠各自挑，`reader_stop` 只停自己 root 底下的那個 pid。
 
-### 一行跑完一輪（`package_reader_smoke.lua`）
+### 一行跑完一輪（三支 smoke 測）
 
 ```powershell
 E:\OpenKoikatsu\Tools\lua\lua.exe E:\OpenKoikatsu\Tools\tests\package_reader_smoke.lua <套件資料夾>
+E:\OpenKoikatsu\Tools\lua\lua.exe E:\OpenKoikatsu\Tools\tests\package_studio_smoke.lua <套件資料夾>
+E:\OpenKoikatsu\Tools\lua\lua.exe E:\OpenKoikatsu\Tools\tests\package_street_smoke.lua <套件資料夾>
 ```
 
-套件路徑是參數，任何套件都能跑。它做的就是上面那一輪：起來 → 讀到的是頁面定義還是 builtin →
-開一張 OK 卡 → 換一件衣服 → 每一套 UI 各切一次、每切一次重開確認存得住 → 截圖 → 停。
-每一步印 `ok`／`FAIL`，失敗那一步連**重跑它的那一行命令**一起印出來。全過才 exit 0。
+套件路徑是參數，任何套件都能跑。三支共用 `Tools/tests/package_smoke.lua`，規矩一樣：
+每一步印 `ok`／`FAIL`，失敗那一步連**重跑它的那一行命令**一起印出來，全過才 exit 0。
+
+| 這一支 | 走的一輪 |
+|---|---|
+| 讀卡器 | 起來 → 讀到的是頁面定義還是 builtin → 開一張 OK 卡 → 換一件衣服 → 每套 UI 各切一次、每切一次重開確認存得住 → 截圖 → 停 |
+| OK Studio | 散檔在不在 → 起來 → 目錄有東西（item 群組＋效果清單）→ 加一個物件 → 存一次 → 讀回來（比對 `scene_file`）→ 截圖 → 停 |
+| 街區 | 散檔在不在 → 起來 → 看得到女角 → 走過去 → 交談一次 → 存讀自己的槽（`--slot`，預設 98）→ 截圖 → 停 |
 
 - 會自動略過這個套件做不到的事，並且說出來：program-only 套件沒有資源（開不了卡），
-  舊 build 沒有多套 UI（`ok.ReaderUI` 不是它的指令）。這兩種是「這個套件沒有這個能力」，不算失敗。
+  舊 build 沒有多套 UI（`ok.ReaderUI` 不是它的指令），Studio 套件沒有街區（沒有 `StreetSocial.cmd`，
+  `--studio` 刻意不收）。這幾種是「這個套件沒有這個能力」，不算失敗。
+- **每一支都要有反面測試**，否則不知道它測不測得出來。做法：把它依賴的某個散檔搬走，重跑，確認那一步
+  真的 FAIL，再放回去。量過的例子：讀卡器要把 stage 與套件根目錄**兩份**頁面定義都搬走才會退回 builtin
+  （只搬一份，啟動器用 `-ReaderPages=` 指到另一份，照樣是好的）；Studio 搬走 `effects.json` 之後
+  **照樣起得來、item 目錄照樣是滿的**，只有效果清單空了——最該抓的就是這種。
 - 用套件自己的 `ok-game-mcp.exe`（沒有才退回 checkout 的），所以沒有 checkout 的機器也跑得動。
 - `--set <名稱>` 只測指定的那幾套，`--no-restart` 不做重開那一步（快很多，但就測不到「存得住」），
   `--card <png>` 指定要開哪一張，`--keep` 不把 UI 選擇換回預設。
