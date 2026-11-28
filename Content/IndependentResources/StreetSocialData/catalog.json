@@ -8005,99 +8005,21 @@
    "floor": 4
   },
   {
-   "id": "arc_tokens",
-   "place": "arcade",
-   "name": "\u904a\u6232\u4ee3\u5e63\uff08\u5341\u679a\uff09",
-   "category": "game",
+   "id": "opt_glasses",
+   "place": "optician",
+   "name": "\u96b1\u5f62\u773c\u93e1\uff08\u6708\u62cb\uff09",
+   "category": "goods",
    "price": {
-    "": 10
+    "": 299
    },
    "season": null,
    "tags": [],
    "prop": "none",
    "options": [],
-   "effects": {
-    "fun": 20
-   },
+   "effects": {},
    "giftable": false,
    "consumable": false,
-   "floor": 8
-  },
-  {
-   "id": "arc_claw",
-   "place": "arcade",
-   "name": "\u5a03\u5a03\u6a5f\uff08\u4e00\u6b21\uff09",
-   "category": "game",
-   "price": {
-    "": 2
-   },
-   "season": null,
-   "tags": [],
-   "prop": "none",
-   "options": [],
-   "effects": {
-    "fun": 10
-   },
-   "giftable": false,
-   "consumable": false,
-   "floor": 8
-  },
-  {
-   "id": "arc_photobooth",
-   "place": "arcade",
-   "name": "\u62cd\u8cbc\u6a5f\uff08\u4e00\u6b21\uff09",
-   "category": "game",
-   "price": {
-    "": 15
-   },
-   "season": null,
-   "tags": [],
-   "prop": "none",
-   "options": [],
-   "effects": {
-    "fun": 15
-   },
-   "giftable": false,
-   "consumable": false,
-   "floor": 8
-  },
-  {
-   "id": "arc_racing",
-   "place": "arcade",
-   "name": "\u8cfd\u8eca\u904a\u6232\uff08\u4e00\u5c40\uff09",
-   "category": "game",
-   "price": {
-    "": 3
-   },
-   "season": null,
-   "tags": [],
-   "prop": "none",
-   "options": [],
-   "effects": {
-    "fun": 10
-   },
-   "giftable": false,
-   "consumable": false,
-   "floor": 8
-  },
-  {
-   "id": "arc_rhythm",
-   "place": "arcade",
-   "name": "\u7bc0\u594f\u904a\u6232\uff08\u4e00\u5c40\uff09",
-   "category": "game",
-   "price": {
-    "": 3
-   },
-   "season": null,
-   "tags": [],
-   "prop": "none",
-   "options": [],
-   "effects": {
-    "fun": 10
-   },
-   "giftable": false,
-   "consumable": false,
-   "floor": 8
+   "floor": 4
   },
   {
    "id": "sm_bento",

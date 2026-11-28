@@ -377,7 +377,12 @@ fn return_money_settle(r: &Value) -> Result<Value, String> {
 // ------------------------------------------------------------------------------------------------ activities
 
 /// Fixed prices of what is not on the menu (base yuan for both; region::price at use), how long it takes (game minutes), what it does to her.
-const COSTS: [(&str, i32, i32, &str, f32); 12] = [
+// The arcade's machines take coins for each play (not a menu: places audit, 2026-11-28): the claw machine a few tries,
+// a racing or rhythm round each, the photo booth one sheet. Their fun is activities.toml's feed, not added twice here.
+const COSTS: [(&str, i32, i32, &str, f32); 15] = [
+    ("arcade_claw", 6, 15, "fun", 0.0),
+    ("arcade_seat", 6, 30, "fun", 0.0),
+    ("arcade_photobooth", 15, 10, "fun", 0.0),
     ("onsen", 80, 60, "hygiene", 30.0),
     ("pool", 60, 45, "fun", 20.0),
     ("hotel_spa", 240, 90, "energy", 25.0),
@@ -1133,6 +1138,9 @@ mod tests {
         // A machine drink: the fee once, nothing more when the drink was already settled at the machine (R3-240).
         let machine = activity_end(&c, &json!({"id": "vending_girls_dorm", "kind": "solo", "name": "售貨機", "player_cash": 1000, "relation": rel(json!({"cash": 50})), "profile": {}, "seed": 1})).unwrap();
         assert_eq!(machine["price"].as_i64(), Some(6));
+        // The arcade's machines take coins for each play; the fun is the activities table's, once.
+        let claw = activity_end(&c, &json!({"id": "arcade_claw", "kind": "solo", "name": "夾娃娃", "player_cash": 1000, "relation": rel(json!({"cash": 50})), "profile": {}, "seed": 1, "table_feed": {"fun": 12}})).unwrap();
+        assert_eq!((claw["price"].as_i64(), claw["feed"]["fun"].as_f64()), (Some(6), Some(12.0)));
         let settled = activity_end(&c, &json!({"id": "vending_girls_dorm", "kind": "solo", "name": "售貨機", "bought_at_counter": true, "player_cash": 1000, "relation": rel(json!({"cash": 50})), "profile": {}, "seed": 1})).unwrap();
         assert_eq!(settled["price"].as_i64(), Some(0));
         assert_eq!(settled["feed"]["satiety"], 5.0, "she still had the drink");
