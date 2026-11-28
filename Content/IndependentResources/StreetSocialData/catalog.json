@@ -8233,6 +8233,120 @@
    "effects": {},
    "giftable": true,
    "consumable": false
+  },
+  {
+   "id": "post_stamp",
+   "place": "post",
+   "name": "\u90f5\u7968\uff08\u4e00\u5f35\uff09",
+   "category": "goods",
+   "price": {
+    "": 2
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false
+  },
+  {
+   "id": "post_postcard",
+   "place": "post",
+   "name": "\u98a8\u666f\u660e\u4fe1\u7247",
+   "category": "gift",
+   "price": {
+    "": 3
+   },
+   "season": null,
+   "tags": [
+    "gift"
+   ],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": true,
+   "consumable": false
+  },
+  {
+   "id": "post_envelope",
+   "place": "post",
+   "name": "\u4fe1\u5c01",
+   "category": "goods",
+   "price": {
+    "": 1
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false
+  },
+  {
+   "id": "post_box",
+   "place": "post",
+   "name": "\u5305\u88f9\u7d19\u7bb1",
+   "category": "goods",
+   "price": {
+    "": 5
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false
+  },
+  {
+   "id": "dist_household",
+   "place": "district_office",
+   "name": "\u6236\u7c4d\u8b04\u672c",
+   "category": "goods",
+   "price": {
+    "": 8
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false
+  },
+  {
+   "id": "dist_seal",
+   "place": "district_office",
+   "name": "\u5370\u9451\u8b49\u660e",
+   "category": "goods",
+   "price": {
+    "": 5
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false
+  },
+  {
+   "id": "dist_residence",
+   "place": "district_office",
+   "name": "\u5c45\u4f4f\u8b49\u660e",
+   "category": "goods",
+   "price": {
+    "": 5
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false
   }
  ],
  "jobs": [
