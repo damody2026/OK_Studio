@@ -560,7 +560,7 @@ int64 BankruptCheckHour=-1,BankruptLogTick=-1;double BankruptShowAt=0;TArray<FSt
  TArray<TWeakObjectPtr<AStaticMeshActor>> FacilityProps;
  TArray<TPair<TWeakObjectPtr<AStaticMeshActor>,FVector>> FacilityHandProps;
  FOKStreetManifestSocial Manifest;
- FOKStreetCatalogue Catalogue;FString TopicCataloguePath;float CollectedDesire=0;mutable TMap<FString,int32> FavorLimitCache;bool LineInterrupted=false;bool SilentLine=false;double SilentLineUntil=0;TMap<uint64,TFunction<void(bool,const FString&,const FString&)>> MindChats;
+ FOKStreetCatalogue Catalogue;FString TopicCataloguePath;float CollectedDesire=0;FString TopicMood;int32 TopicMoodCategory=INDEX_NONE;FString TopicReaction;int32 TopicReactionGirl=INDEX_NONE;double TopicReactionUntil=0;mutable TMap<FString,int32> FavorLimitCache;bool LineInterrupted=false;bool SilentLine=false;double SilentLineUntil=0;TMap<uint64,TFunction<void(bool,const FString&,const FString&)>> MindChats;
  TArray<FOKStreetInvitation> Invitations;
  bool InvitationActive=false,InvitationAccepted=false,InvitationOnlyTest=false;
  int32 InvitationCommand=INDEX_NONE,InvitationQueued=INDEX_NONE,InvitationGirl=INDEX_NONE;
@@ -1128,7 +1128,7 @@ void AOKStreetSocialScene::Topic(const FString& Category){
  // quiet again" arrived right after his question.
  if(S.Catalogue.Nodes.IsEmpty()){S.Message=OKT(TEXT("ui.scene.free_talk_only_hint"));RefreshUI();return;}
  if(S.FreeTalkBusy){S.PendingTopic=Category;UE_LOG(LogTemp,Display,TEXT("Street topic %s waits for her answer in progress"),*Category);return;}
- S.BranchLine=false;S.RelationshipPending=false;S.PlayerLine.Reset();
+ S.BranchLine=false;S.RelationshipPending=false;S.PlayerLine.Reset();S.TopicMood.Reset();S.TopicMoodCategory=INDEX_NONE;
  // Picking a topic is him talking: it ends a silence like a typed line does (R15-33: topics every 8 s still cost "he keeps quiet").
  // Her "you went quiet" nudge waits too: one already due went out a second after his topic, over her answer (R16-17).
  S.FreeTalkSilenceSince=FPlatformTime::Seconds();S.FreeTalkSilencePenalties=0;S.FreeTalkLeavePending=false;S.FreeTalkNudgeAt=S.FreeTalkSilenceSince+FMath::FRandRange(5.f,10.f)*S.FreeTalkSilenceScale;
@@ -1144,7 +1144,7 @@ void AOKStreetSocialScene::Topic(const FString& Category){
  const int32* Node=S.Catalogue.ById.Find(NodeId);if(!Node){S.Message=OKT(TEXT("ui.scene.line_not_found"))+NodeId;RefreshUI();return;}
  FString Branch;
  if(Answer->TryGetStringField(TEXT("branch"),Branch)){
-  S.PendingEffect=OKRulesReadEffect(*Answer->GetObjectField(TEXT("effect")));S.BranchLine=true;S.LastBranchId=Branch;
+  S.PendingEffect=OKRulesReadEffect(*Answer->GetObjectField(TEXT("effect")));S.BranchLine=true;S.LastBranchId=Branch;Answer->TryGetStringField(TEXT("mood"),S.TopicMood);{double C=-1;Answer->TryGetNumberField(TEXT("topic_category"),C);S.TopicMoodCategory=int32(C);}
   UE_LOG(LogTemp,Display,TEXT("Street branch decision: branch=%s node=%s role=%s roll=%d reason=%s new_round=%d"),*Branch,*NodeId,*Answer->GetStringField(TEXT("role")),int32(Answer->GetNumberField(TEXT("roll"))),*Answer->GetStringField(TEXT("reason")),Answer->GetBoolField(TEXT("new_round"))?1:0);
   QueueNode(*Node,Category,Branch);return;
  }
@@ -1152,6 +1152,18 @@ void AOKStreetSocialScene::Topic(const FString& Category){
  QueueNode(*Node,Category);
 }
 
+// Her reaction to what a topic was about (talk.rs: "liked" / "disliked" by her profile): one line under the result, so
+// the player sees why it went well or flat and what to bring up next time. Nothing for a topic about nothing in particular.
+// The result message goes to the log and the control channel; on screen the dialog box shows only lines, so the
+// reaction also stands under her name and favor at the top of the panel for 20 s (TopicReaction).
+static FString OKStreetScriptedName(const FString& Name);
+static FString OKStreetTopicMoodLine(FOKStreetSceneState& S){
+ if(S.Target==INDEX_NONE||S.TopicMoodCategory<0||(S.TopicMood!=TEXT("liked")&&S.TopicMood!=TEXT("disliked")))return FString();
+ const FString Cat=OKT(*FString::Printf(TEXT("ui.scene.topic_category_%d"),S.TopicMoodCategory));
+ const FString Line=OKMsg(S.TopicMood==TEXT("liked")?TEXT("ui.scene.topic_mood_liked"):TEXT("ui.scene.topic_mood_disliked"),{{TEXT("name"),*OKStreetScriptedName(S.Manifest.Characters[S.Target].Name)},{TEXT("category"),*Cat}});
+ S.TopicReaction=Line.TrimStartAndEnd();S.TopicReactionGirl=S.Target;S.TopicReactionUntil=FPlatformTime::Seconds()+20;
+ return Line;
+}
 // KKS ADV name tokens: [H...] is the heroine, [P...] the player, whoever speaks the line.
 // [X名] full name, [X] / [X姓] family name (as in "[H]さん"), [Xあだ名] given name.
 static FString OKStreetFillName(FString Text,const TCHAR* Prefix,const FString& CardName){
@@ -1353,6 +1365,7 @@ void AOKStreetSocialScene::FinishLine(){
     S.VoicedEffects.Add(MoveTemp(Record));if(OKStreetFavorIncreased(Before.Favor,After.Favor))++S.PositiveFavorCommits;
    }
    S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness);
+   if(S.BranchLine)S.Message+=OKStreetTopicMoodLine(S); // she shows whether she likes what it was about
   }
  }
  if(Dropped)if(const auto* T=S.CollectedTopics.Find(DropTopic))S.Message+=OKT(TEXT("ui.scene.topic_gained_label"))+T->Name+OKMsg(TEXT("ui.scene.topic_held_count"), {{TEXT("count"), S.Store.TopicStock.FindRef(T->No)}});
@@ -2598,7 +2611,7 @@ void AOKStreetSocialScene::UseCollectedTopic(int32 No){
  const TSharedPtr<FJsonObject> Worthy=OKRulesEval(S,Worth);if(!Worthy)return;
  if(Asked){const FOKStreetTopicListen* Listen=nullptr;for(const auto& L:Profile->Listen)if(L.Topic==Asked->No)Listen=&L;if(!Listen)return;const int32 Match=int32(Worthy->GetNumberField(TEXT("match")));const auto& Choices=Match==0?Listen->Success:Match==1?Listen->Normal:Listen->Failure;if(Choices.IsEmpty())return;Sequence.Add(Choices[S.Random.RandRange(0,Choices.Num()-1)]);}
  else{if(!Answer)return;if(Answer->Rarity>=2&&Relation.Topics.Contains(OKStreetTopicToken(No))){S.Message=OKT(TEXT("ui.scene.rare_topic_used"));RefreshUI();return;}const auto* Choices=Profile->Offers.Find(No);if(!Choices||Choices->IsEmpty())return;Sequence=(*Choices)[S.Random.RandRange(0,Choices->Num()-1)];S.AskedTopic=INDEX_NONE;}
- S.CollectedEffect=OKRulesReadEffect(*Worthy->GetObjectField(TEXT("effect")));S.CollectedPoint=int32(Worthy->GetNumberField(TEXT("point")));S.CollectedDesire=float(Worthy->GetNumberField(TEXT("sex_desire")));
+ S.CollectedEffect=OKRulesReadEffect(*Worthy->GetObjectField(TEXT("effect")));S.CollectedPoint=int32(Worthy->GetNumberField(TEXT("point")));S.TopicMood.Reset();Worthy->TryGetStringField(TEXT("mood"),S.TopicMood);{double C=-1;Worthy->TryGetNumberField(TEXT("category"),C);S.TopicMoodCategory=int32(C);}S.CollectedDesire=float(Worthy->GetNumberField(TEXT("sex_desire")));
  S.UsedTopic=No;S.CollectedActive=true;S.TopicIntroduction=false;S.AwaitTopicAnswer=false;S.TopicSequence=MoveTemp(Sequence);S.TopicPart=0;S.CollectedVoiceIds.Reset();
  S.PlayerLine=Answer?OKT(TEXT("ui.scene.i_know_topic"))+Answer->Name:OKT(TEXT("ui.scene.dont_understand"));AdvanceCollectedTopic();
 }
@@ -2631,7 +2644,7 @@ void AOKStreetSocialScene::CompleteCollectedTopic(){
  {FOKHeroineArgs A;A.RecordOnly=true;const int32 No=S.AskedTopic!=INDEX_NONE?S.AskedTopic:S.UsedTopic;const auto* T=S.CollectedTopics.Find(No);A.Detail=T?T->Name:FString(OKT(TEXT("ui.scene.one_topic")));
   S.Store=MoveTemp(Candidate);Interact(S.Target,TEXT("topic_collected"),A);}
  ++S.CollectedCommits;S.CollectedActive=false;S.AwaitTopicAnswer=false;S.TopicSequence.Reset();S.Node=INDEX_NONE;S.VoiceIds.Reset();S.ActiveCategory.Reset();S.ClipStarted=false;
- S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness)+OKMsg(TEXT("ui.scene.topic_stock_updated"), {{TEXT("desire"), After.SexDesire}});
+ S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness)+OKMsg(TEXT("ui.scene.topic_stock_updated"), {{TEXT("desire"), After.SexDesire}})+OKStreetTopicMoodLine(S);
  ResumeConversationPose(S.Target,Error);ResumeConversationPose(0,Error);RefreshUI();
 }
 
@@ -2998,6 +3011,9 @@ void AOKStreetSocialScene::RebuildUI(uint32 Regions){
  auto Heading=[Weak=TWeakPtr<FOKStreetSceneState>(State)](){auto L=Weak.Pin();if(!L||L->Target==INDEX_NONE)return FText::FromString(OKT(TEXT("ui.scene.app_title_apng")));const auto Relation=OKStreetViewRelation(L->Store,OKStreetStableId(L->Manifest.Characters[L->Target]),L->Manifest.TalkBudget);const float Spirits=Relation.MoodLevel*FMath::Pow(.5f,float(FMath::Max<int64>(0,OKStreetMindNow(*L)-Relation.MoodMinute))/360.f); // her spirits (R3-269)
  return FText::FromString(OKStreetScriptedName(L->Manifest.Characters[L->Target].Name)+OKMsg(TEXT("ui.scene.stats_line"), {{TEXT("favor"), Relation.Favor}, {TEXT("arousal"), Relation.Lewdness}, {TEXT("mood"), OKStreetMoodBand(Spirits)},{TEXT("stage"), Relation.Stage==TEXT("lover")?OKT(TEXT("ui.bonds.lover_stage")):Relation.Stage==TEXT("friend")?OKT(TEXT("ui.bonds.friend_stage")):OKT(TEXT("ui.scene.stage_new"))}}));};
  Settings->AddSlot().AutoHeight().Padding(8)[SNew(STextBlock).Text_Lambda(Heading).AutoWrapText(true).WrapTextAt(360).Font(FCoreStyle::GetDefaultFontStyle("Bold",20))];
+ Settings->AddSlot().AutoHeight().Padding(8,0)[SNew(STextBlock).AutoWrapText(true).WrapTextAt(360).ColorAndOpacity(FLinearColor(1,.83f,.35f))
+  .Visibility_Lambda([Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();return L&&!L->TopicReaction.IsEmpty()&&L->Target==L->TopicReactionGirl&&FPlatformTime::Seconds()<L->TopicReactionUntil?EVisibility::Visible:EVisibility::Collapsed;})
+  .Text_Lambda([Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();return L?FText::FromString(L->TopicReaction):FText::GetEmpty();})]; // her reaction to what the topic was about
  if(!S.TouchNotice.IsEmpty())Settings->AddSlot().AutoHeight().Padding(8)[SNew(STextBlock).Text(FText::FromString(S.TouchNotice)).AutoWrapText(true).WrapTextAt(360)];
  if(!S.TalkFailureNotice.IsEmpty())Settings->AddSlot().AutoHeight().Padding(8)[SNew(STextBlock).Text(FText::FromString(S.TalkFailureNotice)).AutoWrapText(true).WrapTextAt(360)];
  Settings->AddSlot().AutoHeight().HAlign(HAlign_Left).Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).IsFocusable(S.Target!=INDEX_NONE).IsEnabled(!Busy&&!S.OtherLanguage.Nodes.IsEmpty()).Text(FText::FromString(S.Japanese?OKT(TEXT("ui.scene.voice_ja")):OKT(TEXT("ui.scene.voice_zh")))).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(Weak.IsValid())Weak->ToggleLanguage();return FReply::Handled();})];

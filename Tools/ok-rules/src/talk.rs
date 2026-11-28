@@ -929,6 +929,10 @@ pub struct Decision {
     pub role: String,
     pub reason: String,
     pub effect: Effect,
+    /// What the branch is about (a topics.json category, -1 none) and whether she likes it ("liked", "disliked" or
+    /// empty), for the scene to show her reaction.
+    pub topic: i32,
+    pub mood: String,
 }
 
 fn finish(data: &TalkData, r: &Relation, who: &Who, b: &Branch, chosen: i32, d: &mut Decision) {
@@ -951,7 +955,7 @@ fn finish(data: &TalkData, r: &Relation, who: &Who, b: &Branch, chosen: i32, d: 
 
 /// A branch's outcome: by her preference axes, by weights, or by talk temper.
 pub fn resolve_branch(data: &TalkData, r: &Relation, who: &Who, b: &Branch, roll: i32) -> Decision {
-    let mut d = Decision::default();
+    let mut d = Decision { topic: -1, ..Decision::default() };
     if stage_index(&r.stage) != b.stage {
         d.reason = "stage_mismatch".into();
         return d;
@@ -981,6 +985,8 @@ pub fn resolve_branch(data: &TalkData, r: &Relation, who: &Who, b: &Branch, roll
             // The street passes no attribute type: for attribute_weights her own chance (her_weights, talk.toml).
             let (w, note) = if b.kind == "attribute_weights" {
                 let (w, chance, mood) = her_weights(data, r, who, b);
+                d.topic = branch_topic(data, b).unwrap_or(-1);
+                d.mood = mood.into();
                 let topic = branch_topic(data, b).map(|c| format!(" topic={c}")).unwrap_or_default();
                 (w, format!(" chance={chance:.1}{topic}{}", if mood.is_empty() { String::new() } else { format!(" {mood}") }))
             } else {
@@ -1049,7 +1055,7 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
             let mut e = d.effect.clone();
             e.memory = b.id.clone();
             e.cooldown_days = 1;
-            return Some(json!({"node": data.nodes[d.node.unwrap()].id, "branch": b.id, "effect": e, "role": d.role, "roll": roll, "reason": d.reason, "new_round": ignore_cooling}));
+            return Some(json!({"node": data.nodes[d.node.unwrap()].id, "branch": b.id, "effect": e, "role": d.role, "roll": roll, "reason": d.reason, "new_round": ignore_cooling, "topic_category": d.topic, "mood": d.mood}));
         }
         Some(json!({"message": crate::tr::m("talk.reply_unplayable", &[("reason", crate::tr::a(&d.reason))])}))
     };
@@ -1729,6 +1735,11 @@ mod tests {
         let dislikes = Who { dislikes: vec![0], ..who() };
         assert_eq!((lands(&d, &stranger, &likes, &b), lands(&d, &stranger, &who(), &b), lands(&d, &stranger, &dislikes, &b)), (80, 60, 50));
         assert_eq!(her_weights(&d, &stranger, &dislikes, &b).2, "disliked");
+        // The decision tells the scene what it was about and how she took it (her reaction line).
+        let decided = resolve_branch(&d, &stranger, &likes, &b, 0);
+        assert_eq!((decided.topic, decided.mood.as_str()), (0, "liked"));
+        let plain = resolve_branch(&d, &stranger, &who(), &b, 0);
+        assert_eq!((plain.topic, plain.mood.as_str()), (0, ""));
         // The shy girl who dislikes it: 40 - 10 would be 30, the floor keeps it at 35.
         let shy = Who { shyness: 75, charm_resistance: 65, dislikes: vec![0], ..who() };
         assert_eq!(lands(&d, &stranger, &shy, &b), 35);
