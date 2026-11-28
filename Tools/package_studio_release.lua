@@ -352,13 +352,30 @@ local function main()
       problems[#problems + 1] = "reader UI set not cooked into the pak: " .. want
     end
   end
+  -- Loose data the reader reads with ordinary file IO, not as a cooked uasset (Docs/READER_LOOSE_FILES_IN_PACKAGE.md).
+  -- These do not fail in the checkout -- the project has them -- and most of them do not fail loudly in a package
+  -- either: the reader carries on with the colour transform off, an empty motion list, the game's own ramp names.
+  -- Checked by existence, like the resources' RESOURCES.json, for the same reason: "it starts" proves nothing.
+  -- Tracked files: in every package, program-only included.
+  for _, rel in ipairs({
+      "Config/UncensorSelector.cfg",                                                   -- body choice for a card with no game beside it
+      "Content/IndependentResources/StreetSocialData/name_overrides.json",             -- the name the reader calls her
+      "Content/IndependentResources/StreetSocialData/Localization/zh-TW/ui.toml",       -- the ramp names on 設定／光影
+    }) do need(rel, "loose reader data missing") end
   if not program then
     for _, rel in ipairs({ "Content/IndependentResources/base_v1/sources.okidx", "Content/IndependentResources/base_v1/anims",
         -- Without this an original card's open has no GUID / override answers and may not walk the mods tree.
         "Content/IndependentResources/base_v1/mods_index.db",
         "Content/IndependentResources/base_v1/studio/voice", "Content/IndependentResources/RuntimeAnimations",
         -- What the resources carry, for a later program to check them against (package_street_social.lua).
-        "Content/IndependentResources/RESOURCES.json" }) do need(rel) end
+        "Content/IndependentResources/RESOURCES.json",
+        -- Loose reader data that comes from the original data manifest, so only a package that carries resources has
+        -- it (a program-only package takes these from the installation it is laid over).
+        "Content/KKPreview/KKSDefaultSaturationLUT16.png",                 -- the display colour transform; without it the view is simply not graded
+        "Content/KKPreview/Ramps/ramps.json",                              -- the shadow ramps 設定／光影 offers
+        "Content/IndependentResources/MotionCatalogue/MotionCatalogue.json", -- 選擇動畫; without it the list is empty, with a Warning in the log
+        "Content/IndependentResources/BodyInteractions/catalog-v1.json",   -- touch reactions (this one does fail loudly: 缺少共享身體互動資料)
+        "Content/IndependentResources/BodyInteractions/hit-reaction-v1.json" }) do need(rel) end
   else
     -- Not one resource file: they would overwrite the installation's own (Docs/PROGRAM_ONLY_UPDATE_PLAN.md).
     local resource = {}
