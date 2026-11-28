@@ -1553,8 +1553,19 @@ pub fn eval(data: Option<&TalkData>, kind: &str, r: &Value) -> Option<Result<Val
             "topic_effect" => {
                 let d = need()?;
                 let n = |k: &str| r.get(k).and_then(Value::as_i64).map(|v| v as i32);
-                let interests: Vec<i32> = r.get("interests").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_i64).map(|v| v as i32).collect();
+                // What she likes is the same set the talk branches use (talk.toml): her card's interests and her
+                // profile's tastes.topic_likes; the original's interest bonus goes to those.
+                let who = Who::from(r);
+                let interests = who.likes.clone();
                 let (answer, asked) = (n("answer"), n("asked"));
+                // The topic he tells her about (not an answer to hers): its category and whether she likes it, for the
+                // player to see (the scene's reaction line).
+                let told = if asked.is_none() { answer.and_then(|a| d.topics.find(a)).map(|t| t.category) } else { None };
+                let mood = match told {
+                    Some(c) if who.likes.contains(&c) => "liked",
+                    Some(c) if who.dislikes.contains(&c) => "disliked",
+                    _ => "",
+                };
                 let mut e = collected_effect(&d.topics, answer, asked, &interests);
                 e.topic_id = if asked.is_some() { -1 } else { answer.unwrap_or(-1) };
                 e.memory = match asked {
@@ -1565,7 +1576,7 @@ pub fn eval(data: Option<&TalkData>, kind: &str, r: &Value) -> Option<Result<Val
                 // An erotic topic stirs her as much as her own sex drive lets it (libido 50: as before; 100: half again).
                 let libido = crate::traits::Traits::from_profile(r.get("profile").unwrap_or(&Value::Null)).libido;
                 let desire = desire * (0.5 + libido as f32 / 100.0);
-                Ok(json!({"effect": e, "match": asked.map(|q| topic_match(&d.topics, answer, q)), "point": point, "sex_desire": desire}))
+                Ok(json!({"effect": e, "match": asked.map(|q| topic_match(&d.topics, answer, q)), "point": point, "sex_desire": desire, "category": told.unwrap_or(-1), "mood": mood}))
             }
             "topic_drop" => {
                 // After a dialogue line: its topic, and whether it drops into his stock.
@@ -1876,5 +1887,26 @@ mod tests {
         let e = collected_effect(&t, Some(2), None, &[4]);
         assert_eq!((e.favor, e.lewdness), (0.0, 15.0));
         assert!(topic_drop(&t, 0, 0, 0, 1, 69) && !topic_drop(&t, 0, 0, 0, 1, 70) && !topic_drop(&t, 99, 0, 2, 99, 0));
+    }
+
+    #[test]
+    fn a_topic_item_she_likes_by_her_profile_earns_the_interest_bonus_and_says_so() {
+        let t = parse_topics(&json!({"topics": [{"No": 0, "Category": 0, "Rarity": 0, "Name": "hike"}],
+            "talk_points": [{"favor": 8, "point": 2}, {"favor": 12, "point": 4}, {"favor": 30, "point": 5}, {"favor": 75, "point": 10}, {"favor": 100, "point": 20}],
+            "listen_points": [{"common": 20, "rare": 30, "point": 3}, {"common": 5, "rare": 10, "point": 2}, {"common": 0, "rare": 0, "point": 1}],
+            "interest": [{"favor": 2, "lewdness": 0, "point": 0}, {"favor": 2, "lewdness": 0, "point": 0}, {"favor": 2, "lewdness": 0, "point": 0}, {"favor": 2, "lewdness": 0, "point": 0}, {"favor": 0, "lewdness": 5, "point": 0}]})).unwrap();
+        let d = TalkData { topics: t, ..TalkData::default() };
+        let tell = |tastes: Value| eval(Some(&d), "topic_effect", &json!({"answer": 0, "interests": [], "profile": {"tastes": tastes}})).unwrap().unwrap();
+        // Liked through her profile alone (no card interest): the original's interest bonus, and the scene is told.
+        let liked = tell(json!({"topic_likes": [0]}));
+        assert_eq!((liked["effect"]["favor"].as_f64(), liked["mood"].as_str(), liked["category"].as_i64()), (Some(10.0), Some("liked"), Some(0)));
+        // Disliked: the plain value (no new penalty), marked for the reaction line.
+        let disliked = tell(json!({"topic_dislikes": [0]}));
+        assert_eq!((disliked["effect"]["favor"].as_f64(), disliked["mood"].as_str()), (Some(8.0), Some("disliked")));
+        let neither = tell(json!({}));
+        assert_eq!((neither["effect"]["favor"].as_f64(), neither["mood"].as_str()), (Some(8.0), Some("")));
+        // Answering a topic she asked about is not telling one: no mood.
+        let answer = eval(Some(&d), "topic_effect", &json!({"answer": 0, "asked": 0, "profile": {"tastes": {"topic_likes": [0]}}})).unwrap().unwrap();
+        assert_eq!((answer["mood"].as_str(), answer["category"].as_i64()), (Some(""), Some(-1)));
     }
 }
