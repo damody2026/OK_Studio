@@ -6,8 +6,8 @@ head_pat = "摸頭"
 hold_hands = "牽手"
 hug = "擁抱"
 kiss = "親吻"
-lap_pillow = "膝枕"
-lie_down = "一起躺下"
+lap_pillow = "膝枕（要在床邊）"
+lie_down = "一起躺下（要在床邊）"
 
 [ui.name.act_name]
 alcohol = "一起喝酒"

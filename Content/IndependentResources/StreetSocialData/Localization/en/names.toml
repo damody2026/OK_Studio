@@ -6,8 +6,8 @@ head_pat = "Pat Head"
 hold_hands = "Hold Hands"
 hug = "Hug"
 kiss = "Kiss"
-lap_pillow = "Lap Pillow"
-lie_down = "Lie Down Together"
+lap_pillow = "Lap Pillow (by a bed)"
+lie_down = "Lie Down Together (by a bed)"
 
 [ui.name.act_name]
 alcohol = "Drinking Together"

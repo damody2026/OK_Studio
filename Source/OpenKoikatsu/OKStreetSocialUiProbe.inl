@@ -285,7 +285,7 @@ void AOKStreetSocialScene::TickUiProbe(){
   {TEXT("@do:kiss"),Wait},{TEXT("（等待）"),Wait},{TEXT("（等待）"),Wait},{TEXT("（等待）"),Wait},{TEXT("（等待）"),Wait},
   {TEXT("@hers:hug"),Wait},{TEXT("（等待）"),Wait},{TEXT("（等待）"),Wait},{TEXT("（等待）"),Wait},{TEXT("（等待）"),Wait},
   {TEXT("@lean"),Wait},{TEXT("@promise"),Wait},{TEXT("@lean"),[](FOKStreetSceneState& L){return L.HerTreatPromise.Num()==1;}},{TEXT("@giftnote"),Wait},{TEXT("（等待）"),Wait},
-  {TEXT("@talk"),Wait},{TEXT("（等待）"),Wait},{TEXT("（等待）"),Wait},{TEXT("膝枕"),Wait},{TEXT("（等待）"),Wait},{TEXT("（等待）"),Wait},{TEXT("@shot:lap"),Wait},
+  {TEXT("@talk"),Wait},{TEXT("（等待）"),Wait},{TEXT("（等待）"),Wait},{TEXT("膝枕（要在床邊）"),Wait},{TEXT("（等待）"),Wait},{TEXT("（等待）"),Wait},{TEXT("@shot:lap"),Wait},
   {TEXT("@missbooking"),[](FOKStreetSceneState& L){const int32* U=L.Store.Blacklist.Find(TEXT("lottery"));return U&&*U>L.Store.CalendarDay;}},
  };
  // OK_STREET_UI_PROBE=panel: his lover in front of him, talking, and every button of her panel pressed for real (the
@@ -296,7 +296,7 @@ void AOKStreetSocialScene::TickUiProbe(){
   {TEXT("@summonlover"),Wait},{TEXT("（等待）"),Wait},{TEXT("@talk"),Wait},{TEXT("（等待）"),Wait},{TEXT("（等待）"),Panel},
   {TEXT("借她 ¥200"),Panel},{TEXT("（等待）"),Panel},{TEXT("（等待）"),Panel},{TEXT("一起喝酒"),Panel},{TEXT("（等待）"),Panel},{TEXT("更親密"),Panel},{TEXT("（等待）"),Panel},{TEXT("（等待）"),Panel},{TEXT("（等待）"),Panel},
   {TEXT("@talk"),Wait},{TEXT("（等待）"),Wait},{TEXT("牽手"),Panel},{TEXT("（等待）"),Panel},{TEXT("摸頭"),Panel},{TEXT("（等待）"),Panel},{TEXT("擁抱"),Panel},{TEXT("（等待）"),Panel},
-  {TEXT("親吻"),Panel},{TEXT("（等待）"),Panel},{TEXT("膝枕"),Panel},{TEXT("（等待）"),Panel},{TEXT("一起躺下"),Panel},{TEXT("（等待）"),Panel},
+  {TEXT("親吻"),Panel},{TEXT("（等待）"),Panel},{TEXT("膝枕（要在床邊）"),Panel},{TEXT("（等待）"),Panel},{TEXT("一起躺下（要在床邊）"),Panel},{TEXT("（等待）"),Panel},
   {TEXT("一起喝酒"),Panel},{TEXT("（等待）"),Panel},{TEXT("@endpair"),Wait},{TEXT("@talk"),Wait},{TEXT("（等待）"),Wait},{TEXT("借她 ¥200"),Panel},{TEXT("（等待）"),Panel},{TEXT("（等待）"),Panel},
   {TEXT("@endpair"),Wait},{TEXT("@talk"),Wait},{TEXT("（等待）"),Wait},{TEXT("更親密"),Panel},{TEXT("（等待）"),Panel},{TEXT("（等待）"),Panel},
  };
