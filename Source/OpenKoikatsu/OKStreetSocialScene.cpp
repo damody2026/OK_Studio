@@ -3457,6 +3457,7 @@ static int64 OKStreetMindNow(const FOKStreetSceneState& S);
 #include "OKStreetSocialBooks.inl"
 #include "OKStreetSocialOuting.inl"
 #include "OKStreetSocialTransit.inl"
+#include "OKStreetSocialServices.inl"
 #include "OKStreetSocialElevator.inl"
 #include "OKStreetSocialHeroine.inl"
 #include "OKStreetSocialLover.inl"
@@ -4629,7 +4630,9 @@ void AOKStreetSocialScene::Tick(float Dt){
  {QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickShopCheck);
  if(const double WallNow=FPlatformTime::Seconds();WallNow>=S.UiShopCheckAt){
   S.UiShopCheckAt=WallNow+.4;FString Why;const FString Shop=ShopPlaceHere();
-  const FString Key=Shop.IsEmpty()?FString():Shop+(PlaceClosedNow(Shop,Why)?TEXT("|closed"):TEXT("|open"));
+  FString Key=Shop.IsEmpty()?FString():Shop+(PlaceClosedNow(Shop,Why)?TEXT("|closed"):TEXT("|open"));
+  // And a counter of his own to use (OKStreetSocialServices.inl), opening and closing too.
+  if(const FString Counter=ServicePlaceHere();!Counter.IsEmpty())Key+=TEXT("|svc:")+Counter+(PlaceClosedNow(Counter,Why)?TEXT("|closed"):TEXT("|open"));
   if(Key!=S.UiShopKey){S.UiShopKey=Key;S.UiDirty=true;S.UiDirtyRegions|=OKStreetUi::Shop;S.UiDirtyFile=__FILE__;S.UiDirtyLine=__LINE__;}
  }
  }

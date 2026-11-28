@@ -1034,6 +1034,7 @@ void AOKStreetSocialScene::BuildShopPanel(const TSharedRef<SVerticalBox>& Box){
   S.ShopOpen=false;if(S.UiMenuHolder.IsValid())S.UiMenuHolder->SetContent(SNullWidget::NullWidget);
  }
  {QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_ShopJobs);BuildJobRows(Panel);}
+ {QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_ShopServices);BuildServiceRows(Panel);} // a counter of his own (OKStreetSocialServices.inl)
  if(!S.Cart.IsEmpty()){
   for(int32 Index=0;Index<S.Cart.Num();++Index){const auto& L=S.Cart[Index];const auto* I=S.Catalog.Find(L.ItemId);if(!I)continue;
    auto Row=SNew(SHorizontalBox);

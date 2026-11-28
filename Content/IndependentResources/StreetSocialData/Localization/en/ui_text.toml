@@ -2830,3 +2830,6 @@ missing = "This card uses {count, plural, one {a mod} other {# mods}} that {coun
 apply_on_load = "Apply mod data on card load"
 hotkeys = "Hotkeys"
 press_key = "Press a key…"
+
+[ui.services]
+bus_with_her = "While walking somewhere with her, take the bus from the walk's own bus button so she rides with you."

@@ -175,6 +175,11 @@ private:
  void LoadCatalog();
  FDateTime StreetNow() const;
  FString ShopPlaceHere() const;
+ // OKStreetSocialServices.inl: what he can do on his own at a counter (ok-rules services.rs), as buttons under the shop rows.
+ FString ServicePlaceHere() const;
+ TSharedRef<class FJsonObject> ServiceRequest(const TCHAR* Rule,const FString& Place) const;
+ void BuildServiceRows(const TSharedRef<class SVerticalBox>& Panel);
+ void DoService(const FString& Place,const FString& Id);
  FString HerCounterHere(int32 Girl) const; // the shop she works in when he is at its counter (OKStreetSocialEconomy.inl)
  void RecordPayAgreed(int32 Girl,const FString& How,const FString& Going=FString()); // OKStreetSocialEconomy.inl; Going: what they set off to do now (the judge's do_now)
  FString PayAgreed(int32 Girl) const; // OKStreetSocialEconomy.inl

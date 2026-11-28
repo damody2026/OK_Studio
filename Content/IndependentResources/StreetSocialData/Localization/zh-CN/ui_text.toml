@@ -2830,3 +2830,6 @@ missing = "这张卡用到未安装的 mod：{mods}。它们的资料会原样�
 apply_on_load = "载入卡片时套用 mod 资料"
 hotkeys = "热键"
 press_key = "请按键…"
+
+[ui.services]
+bus_with_her = "和她一起走在路上时，搭车请用路上的公车按钮，她才会一起上车。"

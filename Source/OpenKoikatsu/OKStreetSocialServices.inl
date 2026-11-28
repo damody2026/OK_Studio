@@ -1,0 +1,73 @@
+// What he can do on his own at a counter, with no talk (ok-rules services.rs; places audit 2026-11-28: every place
+// needs something one player can do without the AI): the bank's cash in and out, the police box's lost-property desk,
+// a check-up at the clinic, a cleaning at the dentist, a coin in the arcade's machines, the bus from the station. The
+// rules say what can be done and what it costs; this shows them as buttons under the shop rows and applies the answer:
+// money through the books, his record in ext, what he gets into his bag, and for the bus, where he is and the clock.
+
+// The places that have services (the rules' list, asked once).
+static const TSet<FString>& OKStreetServicePlaces(const FOKStreetSceneState& S){
+ static TSet<FString> Ids;static bool Asked=false;
+ if(!Asked){Asked=true;if(const TSharedPtr<FJsonObject> Out=OKRulesEval(S,OKRulesRequest(TEXT("service_places")))){
+  const TArray<TSharedPtr<FJsonValue>>* A=nullptr;if(Out->TryGetArrayField(TEXT("places"),A))for(const auto& V:*A)Ids.Add(V->AsString());}}
+ return Ids;
+}
+
+FString AOKStreetSocialScene::ServicePlaceHere() const{
+ const FString Place=PlaceHere(State->Male);
+ return OKStreetServicePlaces(*State).Contains(Place)?Place:FString();
+}
+
+// The request for a place's services: his wallet, savings, the day, his record; at the station the bus stops (m).
+TSharedRef<FJsonObject> AOKStreetSocialScene::ServiceRequest(const TCHAR* Rule,const FString& Place) const{
+ const auto& S=*State;auto R=OKRulesRequest(Rule);R->SetStringField(TEXT("place"),Place);
+ R->SetNumberField(TEXT("cash"),double(S.Store.PlayerCash));R->SetNumberField(TEXT("bank"),double(S.Store.PlayerBank));
+ R->SetNumberField(TEXT("day"),S.Store.CalendarDay);R->SetNumberField(TEXT("seed"),FMath::Rand());
+ OKRulesPutExt(S,R);
+ if(Place==TEXT("station"))if(const FOKStreetPlace* Here=OKStreetFindPlace(Place)){
+  TArray<TSharedPtr<FJsonValue>> From;From.Add(MakeShared<FJsonValueNumber>(Here->Door.X/100.0));From.Add(MakeShared<FJsonValueNumber>(Here->Door.Y/100.0));
+  R->SetArrayField(TEXT("from"),From);
+  TArray<TSharedPtr<FJsonValue>> Stops;
+  if(const TSharedPtr<FJsonObject> Out=OKRulesEval(S,OKRulesRequest(TEXT("transit_stops")))){const TArray<TSharedPtr<FJsonValue>>* A=nullptr;
+   if(Out->TryGetArrayField(TEXT("stops"),A))for(const auto& V:*A)if(const FOKStreetPlace* P=OKStreetFindPlace(V->AsString())){
+    auto O=MakeShared<FJsonObject>();O->SetStringField(TEXT("id"),P->Id);O->SetStringField(TEXT("name"),P->Name);
+    O->SetNumberField(TEXT("x"),P->Door.X/100.0);O->SetNumberField(TEXT("y"),P->Door.Y/100.0);Stops.Add(MakeShared<FJsonValueObject>(O));}}
+  R->SetArrayField(TEXT("stops"),Stops);
+ }
+ return R;
+}
+
+void AOKStreetSocialScene::BuildServiceRows(const TSharedRef<SVerticalBox>& Panel){
+ auto& S=*State;const FString Place=ServicePlaceHere();if(Place.IsEmpty())return;
+ // Closed: no counter (the closing notice says so, as for the shops).
+ {FString Why;if(PlaceClosedNow(Place,Why))return;}
+ const TSharedPtr<FJsonObject> List=OKRulesEval(S,ServiceRequest(TEXT("place_services"),Place));if(!List)return;
+ const TArray<TSharedPtr<FJsonValue>>* Items=nullptr;if(!List->TryGetArrayField(TEXT("services"),Items)||Items->IsEmpty())return;
+ TWeakObjectPtr<AOKStreetSocialScene> Weak(this);auto Row=SNew(SWrapBox).UseAllottedSize(true);
+ for(const auto& V:*Items){const TSharedPtr<FJsonObject> O=V->AsObject();if(!O)continue;const FString Id=O->GetStringField(TEXT("id"));
+  Row->AddSlot().Padding(1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).Text(FText::FromString(O->GetStringField(TEXT("label"))))
+   .OnClicked_Lambda([Weak,Place,Id](){if(Weak.IsValid())Weak->DoService(Place,Id);return FReply::Handled();})];}
+ Panel->AddSlot().AutoHeight().Padding(2)[Row];
+}
+
+void AOKStreetSocialScene::DoService(const FString& Place,const FString& Id){
+ auto& S=*State;
+ {FString Why;if(PlaceClosedNow(Place,Why)){S.FreeTalkNotice=Why;RefreshUI();return;}}
+ // With her on the way somewhere, the ride is the walk's own bus button (TakeTransit): she is not left at the station.
+ if(Id.StartsWith(TEXT("bus:"))&&S.OutingGirl!=INDEX_NONE){S.FreeTalkNotice=OKT(TEXT("ui.services.bus_with_her"));RefreshUI();return;}
+ auto Request=ServiceRequest(TEXT("place_service"),Place);Request->SetStringField(TEXT("id"),Id);
+ const TSharedPtr<FJsonObject> Answer=OKRulesEval(S,Request);if(!Answer){UE_LOG(LogTemp,Warning,TEXT("Street service: %s %s: no answer"),*Place,*Id);return;}
+ const FString Notice=Answer->GetStringField(TEXT("notice"));
+ if(Answer->GetBoolField(TEXT("ok"))){
+  auto Candidate=S.Store;OKRulesTakeExt(Candidate,*Answer);ApplyRulesEffects(Candidate,*Answer);
+  const TArray<TSharedPtr<FJsonValue>>* Give=nullptr;if(Answer->TryGetArrayField(TEXT("give"),Give))for(const auto& V:*Give)Candidate.Inventory.Add(V->AsString());
+  if(!CommitStore(MoveTemp(Candidate)))return;FlushRulesEffects();
+  // The bus: set down at the stop's door, the ride's minutes gone by (not past the day's end, as TakeTransit).
+  FString To;if(Answer->TryGetStringField(TEXT("move_to"),To))if(const FOKStreetPlace* Stop=OKStreetFindPlace(To)){
+   StopNavigation(FString());S.Male=Stop->Door;
+   const double Minutes=Answer->GetNumberField(TEXT("minutes"));
+   const double Hours=S.ClockPaused?S.ClockStartHours:OKStreetClockHours(S.ClockStartHours,FPlatformTime::Seconds()-S.ClockStartWall);
+   const double Add=FMath::Min(Minutes/60.0,FMath::Max(0.0,23.75-Hours));if(Add>0){S.ClockStartHours+=Add;S.NextSunUpdate=0;}}
+ }
+ UE_LOG(LogTemp,Display,TEXT("Street service: %s %s ok=%d cash=%lld bank=%lld: %s"),*Place,*Id,Answer->GetBoolField(TEXT("ok"))?1:0,S.Store.PlayerCash,S.Store.PlayerBank,*Notice);
+ S.FreeTalkNotice=Notice;S.UiShopKey.Reset();RefreshUI();
+}
