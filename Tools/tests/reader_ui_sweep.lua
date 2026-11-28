@@ -10,6 +10,12 @@
 -- scrolled to its end). Eyes are not the judge here: a page that is one row too tall looks fine in a screenshot.
 --
 -- It changes nothing and saves nothing in the game; the report is a text file under Saved/Reports/.
+--
+-- **A card that fails here is opened again on its own before anything is "fixed".** Opening card after card in
+-- one process is exactly how a cross-card leak shows itself: F found one in Tools/ok-extract on 2026-11-28
+-- (the view memo and its epoch were keyed by the card pack's hash alone, so a child card that carries no pack
+-- of its own -- it hangs off its parents' -- inherited the catalogue of whichever card ran before it). A card
+-- that opens cleanly alone and fails only in a sweep is that kind of bug, not a layout fault.
 local ok = require "ok"
 local proc = require "ok.proc"
 
@@ -35,12 +41,21 @@ local function exec(command) return call("ui_exec", { command = command }) end
 -- The pages whose layout the card decides: how many accessories it wears, how many outfits, how long the names
 -- are. Pages of plain sliders are the same height whatever the card, so they are not swept. Kept in category
 -- order: each call costs about two seconds, so the two 配件 pages share one category call.
-local PAGES = {
-  { "配件", "全部屬性" },   -- the long page, where the group headings are
-  { "配件", "飾品" },       -- a picture picker (素材格)
-  { "衣服", "外觀選擇" },   -- the other picture picker
-  { "人物卡總欄", "人物卡" }, -- the card wall
+-- The third field is the height below which the page is taken to be empty rather than short. A picture picker
+-- that has not grown its tiles yet is a page of a title and two buttons, and "fits the view" perfectly -- so
+-- without this a reader whose appearance catalogue is still being built would sweep clean and prove nothing
+-- (its empty 外觀選擇 measures 242; a filled one is in the thousands).
+local ALL_PAGES = {
+  { "配件", "全部屬性", 600 }, -- the long page, where the group headings are
+  { "配件", "飾品", 400 },     -- a picture picker (素材格)
+  { "衣服", "外觀選擇", 400 }, -- the other picture picker
+  { "人物卡總欄", "人物卡", 300 }, -- the card wall
 }
+-- --pages pickers: only the two picture pickers, for a second pass that costs a third of the time.
+local PAGES = ALL_PAGES
+if ok.args.value(arg, "--pages", "all") == "pickers" then
+  PAGES = { ALL_PAGES[2], ALL_PAGES[3] }
+end
 
 local function card_files(folder)
   local out = {}
@@ -90,6 +105,12 @@ for i = args.from, last do
         fit = exec("ok.ReaderScreen pagefit")
       end
       checked = checked + 1
+      -- An empty page fits the view, so judge its height too (see PAGES).
+      local height = tonumber(fit:match("page=(%d+)") or "0")
+      if height < page[3] then
+        bad = bad + 1
+        lines[#lines + 1] = ("%s  %s / %s  EMPTY page=%d (under %d)"):format(file, page[1], page[2], height, page[3])
+      end
       for line in fit:gmatch("[^\r\n]+") do
         if line:find("MISMATCH", 1, true) or line:find("no page", 1, true) then
           bad = bad + 1

@@ -34,6 +34,13 @@ Widget Root {
             Text = ""
             FontSize = @ui.SizeCaption
             HAlign = Center
+            // A long name must not grow the tile or hang out of it: the title area is what the button's content
+            // padding leaves (112 - 82 - 2 = 28), so it is capped there and what does not fit ends in an ellipsis.
+            // A card whose file name is 60 characters wrapped to four lines and ran over the picture below it
+            // (measured 2026-11-28 with a deliberately long file name; the card wall shows the file name when
+            // the card carries no nickname).
+            OverflowType = Ellipsis
+            @slot { MaxDesiredSize = (0, 28) }
         }
     }
 }
