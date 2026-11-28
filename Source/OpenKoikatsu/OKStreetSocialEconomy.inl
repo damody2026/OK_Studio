@@ -67,7 +67,15 @@ FString AOKStreetSocialScene::ShopPlaceHere() const{
  // In a facility (the restaurant's private room) he is in its own room, away from the place's floor: that place's menu.
  if(const auto* F=S.Facility!=INDEX_NONE?OKStreetFacilityActivity(S.Facility):nullptr)
   if(S.Catalog.Items.ContainsByPredicate([&](const FOKStreetCatalogItem& I){return I.Place==F->Place;}))return F->Place;
- for(const auto& Place:OKStreetPlaces())if(OKStreetInsidePlace(Place,S.Male)&&S.Catalog.Items.ContainsByPredicate([&](const FOKStreetCatalogItem& I){return I.Place==Place.Id;}))return Place.Id;
+ // The place he is in is the smallest one around him (OKStreetPlaces lists the smallest first). A shop with no menu of
+ // its own sells what the building around it sells on that floor (the department store's 9F counter is the ramen shop),
+ // but not a whole-place menu: the police station, the nail salon and the skating rink in the park offered its fish food,
+ // the art room and the club room the cafeteria's lunch (places audit, 2026-11-28).
+ bool Inner=true;
+ for(const auto& Place:OKStreetPlaces())if(OKStreetInsidePlace(Place,S.Male)){
+  const int32 Floor=Inner?0:FloorHere(Place.Id);
+  if(S.Catalog.Items.ContainsByPredicate([&](const FOKStreetCatalogItem& I){return I.Place==Place.Id&&(Inner||(I.Floor>0&&I.Floor==Floor));}))return Place.Id;
+  Inner=false;}
  // At an open-air stall's own tables and seats, set out in front of its counter outside its box: still the stall. At the
  // beach house's table 三月七 and he ordered two plates of fried noodles that "are not on the menu here" (R6-188d).
  for(const auto& Place:OKStreetPlaces())if(Place.Outdoor&&S.Catalog.Items.ContainsByPredicate([&](const FOKStreetCatalogItem& I){return I.Place==Place.Id;}))
