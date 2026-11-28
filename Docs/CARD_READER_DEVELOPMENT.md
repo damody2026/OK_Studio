@@ -691,7 +691,7 @@ AI 操作：`reader_call controls` 列出 `control.LightingStyleCombo`、`contro
 - **受影響的卡**：審計全部 101 張的每套服裝（`Saved/Reports/yvonne-20261129/parts/audit.lua`、`audit.txt`）：C037、C038、C041、C042、C048、C049、C051、C052、C053、C055、C057、C063、C064、C065，共 14 張。都是同一類：上衣 `kks.co_top_70`／`kks.co_top_73` 被 StripAll。
 - **舊 OK 卡要重轉**：卡的 `okLt` 只記了錯的那個答案，新程式問到 mod 目錄時找不到，卡片打不開（`okLt cat 105 343`）。這 14 張要從原始卡重轉。
 
-#### xukmi/MainOpaquePlus 沒有實作（2026-11-29，還沒修）
+#### xukmi/MainOpaquePlus 沒有實作（2026-11-29，讀卡器已接上，見下一節）
 
 - **症狀**：C041 服裝 2 的比基尼、腿環顏色不對。
 - **原作的材質**：Maker 裡傾印每個 renderer 的材質（`maker/mat/*_materials.tsv`）。
@@ -700,6 +700,30 @@ AI 操作：`reader_call controls` 列出 `control.LightingStyleCombo`、`contro
 - **我們的做法**：`me_shader_registration_in_tree` 只放行 `xukmi/MainItemPlus`，其他 `xukmi/` 一律當成沒註冊，材質留在 Forge `main_opaque`（kind 2）。Forge 沒有反射項，所以白貼圖就畫成白的。
 - **影響面**：原始卡找得到的 60 張裡，30 張用了 `MainOpaquePlus`（`parts/xukmi_count.lua`）。多數沒有設反射色，看不出差別。
 - **要修得照 `MainItemPlus` 的做法**：從安裝的 Vanilla Plus 轉一份 `MainOpaquePlus` 的 DXBC 程式（`Tools/shader_program_codegen.lua`），接 C++ 材質、session 的 shader kind 與屬性綁定。
+
+#### 讀卡器用原作 MainOpaquePlus 程式畫（2026-11-29）
+
+- **範圍**：只有「卡片的 Material Editor 把材質換成 `xukmi/MainOpaquePlus`，而且給了自己的 `_ReflectCol`」的材質。
+  - 沒設反射色的卡維持原樣。MainOpaquePlus 本身預設 `_ReflectiveBlend=0.05`，全換會讓 30 張卡都變。
+  - 只有讀卡器（編輯器建置）。打包的街區、工作室仍用 Forge `main_opaque` 的共用母材質，沒有變。
+- **程式**：`Tools/generate_mainopaqueplus.lua` 從 `[xukmi][KKS] Vanilla Plus v1.7.2.zipmod` 的 shader bundle 轉出 Forward（blob 6）與 Outline（blob 1）。
+  - 產物：`Plugins/KKUnityBundle/.../Shaders/MainOpaquePlus{Program.inl,Bindings.inl,Bindings.json}`；DXBC 與反組譯留在本機 `Saved/ShaderDxbcVanillaPlus/MainOpaquePlus/`。
+  - 同一支腳本換成 `xukmi/MainItemPlus` 轉出來的程式本體，和版控裡的 `MainItemPlusProgram.inl` 一字不差（只有檔頭與符號名不同），所以轉法與 MainItemPlus 一致。
+- **接線**：
+  - Rust `accessories::mark_main_opaque_plus`（`push_meshes` 呼叫）：條件成立時，在 Forge 替身材質上加值 `__OK_MainOpaquePlus=1`。shader kind 仍是 2，其他地方都不受影響。`SESSION_CACHE_REVISION` 47。
+  - UE `KKMainOpaquePlus.cpp`：照 `KKMainItemPlus.cpp` 畫。自己的命名空間與函式名，避免 unity build 合併時撞名；外框推遠量共用 `ok.OutlinePushBack`。
+  - `KKPreviewRuntimeMaterials.inl`：編輯器裡有這個值的部件不用共用母材質，改走部件自己的材質圖。
+  - `KKPreviewActor.cpp`：收它自己的 uniform／貼圖，然後用 `OKMakeMainOpaquePlusMaterial` 畫。
+- **驗證**（讀卡器，原作預設光，正面；原作 Maker 每張卡單獨開一次實拍）：
+  - C041 服裝 2 的比基尼：白 → 粉，和原作一致。
+  - C057 服裝 1 的項圈：白 → 灰，接近原作的灰銀色。
+  - C047 服裝 1 的項圈：白 → 米白，和原作差不多。
+  - 沒有被標記的 10 張（C000、C001、C003、C010、C015、C020、C021、C030、C034、C046）和改動前的同條件截圖比，差異都 ≤1。C001、C021、C034、C046 都有 MainOpaquePlus 但沒設反射色。C046 只有眼睛不同，是兩次截圖眨眼的時間點不同。
+  - 證據只留本機：`Saved/Reports/yvonne-20261129/maker/plus/`、`maker/mat/`，以及 `Saved/Reports/yvonne-20261128/normal_ab.txt` 的 `visnew`／`zerochk` 兩列。
+- **還沒對上**：
+  - C041 腿環（`O_chocker`，材質 `acs_m_schandbag`）：原作是棕色，讀卡器有走新程式但還是黑的。它和比基尼不同的地方是有 `_AnotherRamp` 貼圖（灰階 8→231），而且 `_AnotherRampFull=1`；原作的棕色看起來是 ramp 中段乘上粉色反射。待查 ramp 的取樣座標。
+  - C057 的外套原作是深灰黑，讀卡器是白色。改動前就是這樣，和這次無關，還沒查。
+  - C098 用中文檔名，經環境變數傳給原作時亂碼，沒拍到。
 ## 拖入角色卡
 
 從檔案總管把角色卡 PNG（原作 KKS 卡或 OK 卡，任何資料夾）拖進 `CardReaderDevelopment.cmd` 開的讀卡器視窗任何位置（卡片牆、3D 預覽、左右面板都可以），左鍵、右鍵拖都行，放開就和按「載入 3D」一樣載入；不在目前清單的卡會加進清單。一次拖多個檔案時只載第一張 PNG。正在載入／套用、還有未套用的修改、在 1 對 1 或工作室畫面時不載入，畫面上方會顯示原因。

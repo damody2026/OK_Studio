@@ -1594,7 +1594,9 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// 44: a clothes mask (OverBodyMask/OverBraMask/OverInnerMask) is the texture of that exact name or none, as the game loads it.
 /// 45: an opaque MaterialEditor normal map keeps its red as x (clothes_texture::convert_runtime_normal_map_rows).
 /// 46: MaterialEditor normal maps are no longer sRGB-linearised (the shader reads the stored vector).
-const SESSION_CACHE_REVISION: u32 = 46;
+/// 47: a clothing slot without an archive keeps to its own category (select_card_clothes); a MaterialEditor switch to
+/// xukmi/MainOpaquePlus with its own `_ReflectCol` marks the material (accessories::mark_main_opaque_plus).
+const SESSION_CACHE_REVISION: u32 = 47;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {
