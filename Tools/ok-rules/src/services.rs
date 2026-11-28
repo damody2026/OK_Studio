@@ -29,7 +29,36 @@ const CLAW_WIN: f32 = 0.15;
 const CLAW_PRIZE: &str = "dept_small_bear";
 
 /// The places with services here, for Unreal to know when the panel needs them.
-pub const PLACES: [&str; 6] = ["bank", "police", "clinic_general", "dentist", "arcade", "station"];
+pub const PLACES: [&str; 15] = [
+    "bank", "police", "clinic_general", "dentist", "arcade", "station", "bowling", "batting", "skating", "waterpark", "jetski", "gym", "gym_hall",
+    "orchard", "realty",
+];
+
+/// A go at a place's own thing, on his own (batch 5 of the places audit): (place, price in base yuan, minutes it takes,
+/// score range: a score kept as his best, or (0, 0) for a count of times). The sports hall is free for students.
+const PLAYS: [(&str, i64, i64, (i32, i32)); 7] = [
+    ("bowling", 15, 40, (60, 250)),
+    ("batting", 5, 15, (0, 20)),
+    ("skating", 12, 60, (0, 0)),
+    ("waterpark", 10, 20, (0, 0)),
+    ("jetski", 80, 30, (0, 0)),
+    ("gym", 20, 60, (0, 0)),
+    ("gym_hall", 0, 60, (0, 0)),
+];
+/// The orchard: a basket picked, what it gives (a fruit shop item, into his bag).
+const ORCHARD: (i64, i64, &str) = (30, 40, "fr_strawberry");
+
+fn play_of(place: &str) -> Option<(i64, i64, (i32, i32))> {
+    PLAYS.iter().find(|p| p.0 == place).map(|p| (p.1, p.2, p.3))
+}
+
+fn price_text(y: i64) -> String {
+    if y == 0 { crate::tr::t("services.free").to_string() } else { crate::tr::money(crate::region::price(y)) }
+}
+
+fn text_of(place: &str, what: &str) -> &'static str {
+    crate::tr::lookup(&format!("services.{place}_{what}"), "")
+}
 
 fn player(ext: &Value) -> Value {
     ext.get("player").cloned().filter(Value::is_object).unwrap_or_else(|| json!({}))
@@ -89,6 +118,12 @@ fn list(r: &Value) -> Value {
             add("racing".into(), crate::tr::m("services.racing_button", &[("price", crate::tr::a(&money(MACHINE)))]));
             add("rhythm".into(), crate::tr::m("services.rhythm_button", &[("price", crate::tr::a(&money(MACHINE)))]));
         }
+        p if play_of(p).is_some() => {
+            let (price, minutes, _) = play_of(p).unwrap();
+            add("play".into(), crate::tr::m("services.play_button", &[("what", crate::tr::a(text_of(p, "button"))), ("price", crate::tr::a(&price_text(price))), ("minutes", crate::tr::a(&minutes))]));
+        }
+        "orchard" => add("pick".into(), crate::tr::m("services.orchard_button", &[("price", crate::tr::a(&price_text(ORCHARD.0))), ("minutes", crate::tr::a(&ORCHARD.1))])),
+        "realty" => add("listings".into(), crate::tr::t("services.realty_button").into()),
         "station" => {
             if let Some(from) = here(r) {
                 for (id, name, at) in stops(r) {
@@ -224,6 +259,57 @@ fn act(r: &Value) -> Result<Value, String> {
             out["minutes"] = json!(minutes);
             (crate::tr::m("services.bus_done", &[("stop", crate::tr::a(&name)), ("fare", crate::tr::a(&money(fare))), ("minutes", crate::tr::a(&minutes))]), ext)
         }
+        (p, "play") if play_of(p).is_some() => {
+            let (base, minutes, (lo, hi)) = play_of(p).unwrap();
+            let price = crate::region::price(base);
+            if cash < price {
+                return Ok(refused(short(price), &ext));
+            }
+            fx.cash(-price, "service", text_of(p, "note"));
+            out["minutes"] = json!(minutes);
+            let mut pl = player(&ext);
+            let what = text_of(p, "name");
+            if hi > 0 {
+                // A score, kept as his best.
+                let score = RandomStream::new(i(r, "seed") as i32).rand_range(lo, hi) as i64;
+                let key = format!("{p}_best");
+                let best = pl.get(&key).and_then(Value::as_i64);
+                let record = best.is_some_and(|b| score > b);
+                let best = best.map_or(score, |b| b.max(score));
+                pl[&key] = json!(best);
+                (
+                    crate::tr::m(
+                        if record { "services.play_record" } else { "services.play_scored" },
+                        &[("what", crate::tr::a(what)), ("price", crate::tr::a(&price_text(base))), ("score", crate::tr::a(&score)), ("unit", crate::tr::a(text_of(p, "unit"))), ("best", crate::tr::a(&best))],
+                    ),
+                    with_player(&ext, pl),
+                )
+            } else {
+                // A count of times.
+                let key = format!("{p}_times");
+                let n = pl.get(&key).and_then(Value::as_i64).unwrap_or(0) + 1;
+                pl[&key] = json!(n);
+                (
+                    crate::tr::m(if base == 0 { "services.play_counted_free" } else { "services.play_counted" }, &[("what", crate::tr::a(what)), ("price", crate::tr::a(&price_text(base))), ("minutes", crate::tr::a(&minutes)), ("count", crate::tr::a(&n))]),
+                    with_player(&ext, pl),
+                )
+            }
+        }
+        ("orchard", "pick") => {
+            let price = crate::region::price(ORCHARD.0);
+            if cash < price {
+                return Ok(refused(short(price), &ext));
+            }
+            fx.cash(-price, "shopping", crate::tr::t("services.orchard_note"));
+            give.push(ORCHARD.2);
+            out["minutes"] = json!(ORCHARD.1);
+            (crate::tr::m("services.orchard_done", &[("price", crate::tr::a(&money(price))), ("minutes", crate::tr::a(&ORCHARD.1))]), ext)
+        }
+        // The units for rent or sale are the company app's (property.json): the agent shows them there.
+        ("realty", "listings") => {
+            out["open_app"] = json!("company");
+            (crate::tr::t("services.realty_open").to_string(), ext)
+        }
         _ => return Err(format!("no such service: {} {id}", s(r, "place"))),
     };
     out["ok"] = json!(true);
@@ -316,6 +402,36 @@ mod tests {
         assert!(v["minutes"].as_i64().unwrap() > 0);
         let broke = act(&req("station", "bus:park", json!({"stops": stops, "from": [0.0, 0.0], "cash": 0}))).unwrap();
         assert_eq!((broke["ok"].as_bool(), broke.get("move_to").is_none()), (Some(false), true));
+    }
+
+    #[test]
+    fn a_go_costs_takes_time_and_keeps_a_score_or_a_count() {
+        let first = act(&req("bowling", "play", json!({}))).unwrap();
+        assert_eq!((ops(&first), first["minutes"].as_i64()), (vec![("cash".into(), -15)], Some(40)));
+        let best = first["ext"]["player"]["bowling_best"].as_i64().unwrap();
+        assert!((60..=250).contains(&best));
+        for seed in 0..20 {
+            let v = act(&req("bowling", "play", json!({"ext": first["ext"].clone(), "seed": seed}))).unwrap();
+            assert!(v["ext"]["player"]["bowling_best"].as_i64().unwrap() >= best, "the best never goes down");
+        }
+        let once = act(&req("skating", "play", json!({}))).unwrap();
+        let twice = act(&req("skating", "play", json!({"ext": once["ext"].clone()}))).unwrap();
+        assert_eq!(twice["ext"]["player"]["skating_times"], 2);
+        let hall = act(&req("gym_hall", "play", json!({"cash": 0}))).unwrap();
+        assert_eq!((hall["ok"].as_bool(), ops(&hall).len()), (Some(true), 0), "free for students");
+        let poor = act(&req("jetski", "play", json!({"cash": 50}))).unwrap();
+        assert_eq!((poor["ok"].as_bool(), ops(&poor).len(), poor.get("minutes").is_none()), (Some(false), 0, true));
+    }
+
+    #[test]
+    fn orchard_gives_fruit_and_realty_opens_the_listings() {
+        let v = act(&req("orchard", "pick", json!({}))).unwrap();
+        assert_eq!((ops(&v), v["give"][0].as_str()), (vec![("cash".into(), -30)], Some("fr_strawberry")));
+        let v = act(&req("realty", "listings", json!({}))).unwrap();
+        assert_eq!((v["open_app"].as_str(), ops(&v).len()), (Some("company"), 0));
+        for p in PLACES {
+            assert!(!list(&json!({"place": p, "stops": [{"id": "park", "name": "x", "x": 1.0, "y": 1.0}], "from": [0.0, 0.0]}))["services"].as_array().unwrap().is_empty(), "{p}");
+        }
     }
 
     #[test]
