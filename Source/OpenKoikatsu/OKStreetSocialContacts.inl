@@ -524,7 +524,7 @@ float AOKStreetSocialScene::StepNavigation(float Dt){
   if(Clear)Next=Goal;
  }
  FVector Delta=Next-S.Male;Delta.Z=0;const float Distance=Delta.Size();if(Distance<1)return 0;
- const float Step=FMath::Min(Distance,OKStreetMaleRunSpeed*OKStreetMoveScale()*FMath::Min(Dt,.05f)); // the speed slider
+ const float Step=FMath::Min(Distance,OKStreetMaleRunSpeed*OKStreetMoveScale()*BikeScale()*FMath::Min(Dt,.05f)); // the speed slider
  const double Now=SceneTime();
  const FVector Moved=StreetStep(S.Male,Delta/Distance,Step);
  if(Moved==S.Male){

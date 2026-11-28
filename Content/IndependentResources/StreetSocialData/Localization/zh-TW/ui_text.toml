@@ -2858,3 +2858,8 @@ restroom_north = "廁所：和她一起時，她可以去用（你在外面等�
 restroom_park = "廁所：和她一起時，她可以去用（你在外面等）。"
 restroom_resort = "廁所：和她一起時，她可以去用（你在外面等）。"
 civic = "市民中心：郵局在 2F，樓裡還有銀行、診所、牙醫、電影院、美術館、天文館；這裡只有候位座椅。"
+
+[ui.bag]
+open_button = "背包（{count} 件）· 展開"
+close_button = "背包（{count} 件）· 收起"
+parked_at_door = "進門前把單車停在門口了（室內不能騎）。"

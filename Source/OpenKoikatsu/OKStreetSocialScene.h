@@ -176,6 +176,7 @@ private:
  FDateTime StreetNow() const;
  FString ShopPlaceHere() const;
  // OKStreetSocialServices.inl: what he can do on his own at a counter (ok-rules services.rs), as buttons under the shop rows.
+ TSharedRef<FJsonObject> BagRequest(const TCHAR* Rule) const; void BuildBagRows(const TSharedRef<SVerticalBox>& Panel); void UseBagItem(const FString& Item,const FString& Action); float BikeScale() const; bool IndoorsNow() const; // OKStreetSocialBag.inl
  FString PlaceHintHere() const; // OKStreetSocialServices.inl: why a place has nothing for him alone
  FString ServicePlaceHere() const;
  TSharedRef<class FJsonObject> ServiceRequest(const TCHAR* Rule,const FString& Place) const;
@@ -494,8 +495,8 @@ private:
  void TickThenAction(); // the judge's then: what they agreed to do once this is over (OKStreetSocialLiveTalk.inl)
  void TickEnsureFreeTalk();
  void TickPlaceClosing();
- void BeginStroll(int32 Girl,FString& Error,bool bRun=false);
  void TickNoticeAlone(); // OKStreetSocialServices.inl: alone, the last notice goes to the message box
+ void BeginStroll(int32 Girl,FString& Error,bool bRun=false);
  void TickLiveTalkTest(double Now);
  void TickFreeTalkLive(double Now);
  FString FreeTalkLiveStatus() const;

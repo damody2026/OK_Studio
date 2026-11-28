@@ -535,6 +535,8 @@ void AOKStreetSocialScene::TickPlaceClosing(){
   if(S.Message.EndsWith(Leave)){S.Message.Reset();RefreshUI();}
   S.ClosedNoticePlace.Reset();};
  if(!S.ClosedNoticePlace.IsEmpty()&&Place!=S.ClosedNoticePlace)DropNotice();
+ // Riding into a building: the bike stays at its door (no riding indoors; open-air places are ridden through).
+ if(S.Riding&&IndoorsNow()){S.Riding=false;S.FreeTalkNotice=OKT(TEXT("ui.bag.parked_at_door"));S.UiShopKey.Reset();RefreshUI();}
  if(Place.IsEmpty())return;
  FString Why;if(!PlaceClosedNow(Place,Why)){if(!S.ClosedNoticePlace.IsEmpty())DropNotice();return;}
  // Doing something that belongs to another place, open now, whose spot lies inside this one: the park's fountain photo
@@ -1026,6 +1028,8 @@ void AOKStreetSocialScene::BuildShopPanel(const TSharedRef<SVerticalBox>& Box){
  Panel->AddSlot().AutoHeight().Padding(2)[SNew(STextBlock).Text(FText::FromString(OKMsg(TEXT("ui.economy.wallet_line"), {{TEXT("cash"), S.Store.PlayerCash}, {TEXT("bag_part"), S.Store.Inventory.IsEmpty()?TEXT(""):*OKMsg(TEXT("ui.economy.bag_count_suffix"), {{TEXT("item_count"), S.Store.Inventory.Num()}})}})))];
  // A place with nothing for him alone says what it is for (PlaceHintHere).
  if(const FString Hint=PlaceHintHere();!Hint.IsEmpty())Panel->AddSlot().AutoHeight().Padding(2)[SNew(STextBlock).AutoWrapText(true).Text(FText::FromString(Hint))];
+ // What he carries and what he can do with it here (OKStreetSocialBag.inl).
+ if(S.Facility==INDEX_NONE){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_ShopBag);BuildBagRows(Panel);}
  // His books: read one for an hour (reading.rs), alone; with her it is the reading activities.
  {TSet<FString> Seen;auto Books=SNew(SWrapBox).UseAllottedSize(true);
   for(const FString& Id:S.Store.Inventory)if(const auto* I=S.Catalog.Find(Id);I&&I->Tags.Contains(TEXT("book"))&&!Seen.Contains(Id)){Seen.Add(Id);

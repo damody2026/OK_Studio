@@ -2857,3 +2857,8 @@ restroom_north = "Restroom: with her, she can use it while you wait outside."
 restroom_park = "Restroom: with her, she can use it while you wait outside."
 restroom_resort = "Restroom: with her, she can use it while you wait outside."
 civic = "Civic centre: the post office is on 2F, with the bank, clinics, cinema, museum and planetarium in the building; this hall only has seats."
+
+[ui.bag]
+open_button = "Bag ({count}) · show"
+close_button = "Bag ({count}) · hide"
+parked_at_door = "You left the bike at the door (no riding indoors)."

@@ -405,6 +405,8 @@ struct FOKStreetSceneState {
  int32 FinHeroDay=-1,WatchGirl=INDEX_NONE,PcPaidHours=0,LotZone2=1,LotDraws=1;int64 FinClaims=0,ScratchTicket=0,PcStartMinute=0;FString PcPlace,LotTab=TEXT("star649"),LotGame=TEXT("star649"),WebTab=TEXT("home"),ScratchTheme,BetStake=TEXT("20");
  TSharedPtr<FJsonObject> FinLotto,FinBoard,FinTickets,FinNotebook,FinQuote,FinAccount,FinWatch,FinMovers,FinSummary,FinSearch,DrawShow;
  bool NearCounter=false;
+ // The bag list open, and riding his bike (OKStreetSocialBag.inl).
+ bool BagOpen=false,Riding=false;
  // NPC idles: when each last moved, how long she has stood still, and whether her current stop was lengthened.
  TMap<int32,int32> IdlePose;TMap<int32,double> LastMovedAt,StillSince;TMap<int32,float> LastWalk,PrevDwell;int32 ProbeStep=-1;double ProbeAt=0;FString ProbeWhy;TArray<TSharedPtr<FJsonValue>> ProbeRows; // OK_STREET_UI_PROBE
  // Campus (OKStreetSocialCampus.inl): upstairs commute targets, studying, stair/office proximity, attendance, exams.
@@ -3460,6 +3462,7 @@ static int64 OKStreetMindNow(const FOKStreetSceneState& S);
 #include "OKStreetSocialOuting.inl"
 #include "OKStreetSocialTransit.inl"
 #include "OKStreetSocialServices.inl"
+#include "OKStreetSocialBag.inl"
 #include "OKStreetSocialElevator.inl"
 #include "OKStreetSocialHeroine.inl"
 #include "OKStreetSocialLover.inl"
@@ -4758,7 +4761,7 @@ void AOKStreetSocialScene::Tick(float Dt){
    if(SceneTime()-S.ManualMoveAt>3.0){S.Message=OKT(TEXT("ui.scene.walking_self_hint"));RefreshUI();}
    S.ManualMoveAt=SceneTime();S.ManualReplan=true;
   }
-  if(Direction.Normalize()){const float Pace=(OKKeyDown(PC,EKeys::LeftShift)||OKKeyDown(PC,EKeys::RightShift))?OKStreetMaleRunSpeed:OKStreetMaleWalkSpeed;const float Rate=Pace*OKStreetMoveScale();const FVector Candidate=StreetStep(S.Male,Direction,Rate*FMath::Min(Dt,.05f));
+  if(Direction.Normalize()){const float Pace=(OKKeyDown(PC,EKeys::LeftShift)||OKKeyDown(PC,EKeys::RightShift))?OKStreetMaleRunSpeed:OKStreetMaleWalkSpeed;const float Rate=Pace*OKStreetMoveScale()*BikeScale();const FVector Candidate=StreetStep(S.Male,Direction,Rate*FMath::Min(Dt,.05f));
    // His legs at most at a run's pace however fast the slider takes him.
    if(Candidate!=S.Male){S.Rotations[0]=OKStreetFacingMovement(Candidate-S.Male,S.Rotations[0]);S.Male=Candidate;Speed=FMath::Min(Rate,OKStreetMaleRunSpeed)/OKStreetWalkSpeed;}
   }
