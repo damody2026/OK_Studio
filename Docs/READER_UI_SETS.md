@@ -249,9 +249,15 @@ T1–T14 都收掉了（做了、或列进上面的偏离表）。留著的只�
 
 ### 打包版验到哪里（2026-11-28）
 
-> 打包版可以用 MCP 驱动，不必人手点：`OK_ROOT=<套件>` 加
-> `ok-game-mcp.exe call <工具> '<JSON>'`，`reader_launch`／`ui_exec`／`reader_call` 都通。
-> 做法与注意事项在 [STREET_SOCIAL_GAME_MCP.md](STREET_SOCIAL_GAME_MCP.md)「驅動套件裡的遊戲／讀卡器」。
+> 打包版可以用 MCP 驱动，不必人手点。整轮有现成的一行：
+> `Tools\lua\lua.exe Tools\tests\package_reader_smoke.lua <套件资料夹>`——起来、开卡、换衣服、
+> 三套 UI 各切一次并确认重开存得住、截图、停，哪一步失败就印出重跑那一步的命令。打完包就跑它。
+> 机制（`OK_ROOT` 加 `ok-game-mcp.exe call`）与注意事项在
+> [STREET_SOCIAL_GAME_MCP.md](STREET_SOCIAL_GAME_MCP.md)「驅動套件裡的遊戲／讀卡器」。
+>
+> 页面定义有**两个**来源：stage 自己的 `Config/ReaderEditor/`，以及套件根目录那一份
+> （stage 没有时，启动器用 `-ReaderPages=` 指过去）。两个都搬走，读卡器才会退回 builtin 版型——
+> 2026-11-28 做反面测试时量到的，只搬走一个它照样是好的。
 
 
 在树里过不等于打包版能用。这一轮照 F 踩到的那类问题（打包版少了 `RESOURCES.json`，GUI 正常、CLI 整条死）

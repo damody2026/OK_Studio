@@ -51,6 +51,23 @@ E:\OpenKoikatsu\Tools\ok-game-mcp\target\release\ok-game-mcp.exe call ui_exec '{
   不是讀錯檔案，比對頁數時要記得這件事。
 - 兩個 root 的遊戲可以同時跑：連接埠各自挑，`reader_stop` 只停自己 root 底下的那個 pid。
 
+### 一行跑完一輪（`package_reader_smoke.lua`）
+
+```powershell
+E:\OpenKoikatsu\Tools\lua\lua.exe E:\OpenKoikatsu\Tools\tests\package_reader_smoke.lua <套件資料夾>
+```
+
+套件路徑是參數，任何套件都能跑。它做的就是上面那一輪：起來 → 讀到的是頁面定義還是 builtin →
+開一張 OK 卡 → 換一件衣服 → 每一套 UI 各切一次、每切一次重開確認存得住 → 截圖 → 停。
+每一步印 `ok`／`FAIL`，失敗那一步連**重跑它的那一行命令**一起印出來。全過才 exit 0。
+
+- 會自動略過這個套件做不到的事，並且說出來：program-only 套件沒有資源（開不了卡），
+  舊 build 沒有多套 UI（`ok.ReaderUI` 不是它的指令）。這兩種是「這個套件沒有這個能力」，不算失敗。
+- 用套件自己的 `ok-game-mcp.exe`（沒有才退回 checkout 的），所以沒有 checkout 的機器也跑得動。
+- `--set <名稱>` 只測指定的那幾套，`--no-restart` 不做重開那一步（快很多，但就測不到「存得住」），
+  `--card <png>` 指定要開哪一張，`--keep` 不把 UI 選擇換回預設。
+- 它只會改一個人按那些按鈕也會改的東西（UI 選擇，跑完換回去），自己起的讀卡器一定會停掉。
+
 為什麼要這樣測：有幾類問題**只有打包版看得到**（頁面定義有沒有進包、介面選擇重開存不存得住），
 在 checkout 裡永遠是綠的。見 [READER_UI_SETS.md](READER_UI_SETS.md)、
 [READER_LOOSE_FILES_IN_PACKAGE.md](READER_LOOSE_FILES_IN_PACKAGE.md)。

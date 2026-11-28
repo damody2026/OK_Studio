@@ -24,6 +24,9 @@
 --   7. package       package_street_social.lua --studio --private --cards --mods --readme Docs/OK_STUDIO_MOD_PACKAGE.md
 --                    (the base library goes in as files; the launchers junction the stage's Content to it on first start)
 --   8. self-check    the package: entries, stage exe, tools, mods, panels, paks, maps, the ok-extract.exe search
+--                    (files only -- it then names Tools/tests/package_reader_smoke.lua, which starts the package's
+--                    own reader and walks one round trip: open a card, change clothing, each UI set and whether the
+--                    choice survives a restart. That half cannot be judged from the file list.)
 --
 -- --zip-only zips a package made earlier without --zip: preflight (the folder with its PACKAGE.json, no zip yet), the
 -- self-check, then <out>.zip of what packaging put there -- the files PACKAGE.json lists, PACKAGE.json and the stage's
@@ -603,6 +606,12 @@ local function main()
     fail("self-check failed:\n  - " .. table.concat(problems, "\n  - "))
   end
   path.write_text(path.join(logs, "selfcheck.txt"), "ok\n")
+  -- The self-check only looks at files. Whether the reader in this package actually starts, opens a card and keeps
+  -- the UI set it was told to keep is a different question, and the kind that is green in the checkout and broken
+  -- in a package (Docs/READER_UI_SETS.md). One command walks it:
+  say("self-check passed. Now run the package's reader once:")
+  say(("  %s %s %s"):format(win(path.join(root, "Tools/lua/lua.exe")),
+    win(path.join(root, "Tools/tests/package_reader_smoke.lua")), win(out)))
   if a.zip_only or (a.program_only and a.zip) then
     -- What packaging put in the folder: the files PACKAGE.json lists, PACKAGE.json itself and the stage's stage.json
     -- (written after the list). A zip made with --zip at packaging time holds exactly these (checked on
