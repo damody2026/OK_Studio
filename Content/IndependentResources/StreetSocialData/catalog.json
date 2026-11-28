@@ -2,6 +2,106 @@
  "version": 2,
  "currency": "CNY",
  "places": {
+  "bank": {
+   "open": [
+    [
+     9,
+     15.5
+    ]
+   ],
+   "closed_weekdays": [
+    5,
+    6
+   ]
+  },
+  "post": {
+   "open": [
+    [
+     8,
+     17
+    ]
+   ],
+   "closed_weekdays": [
+    6
+   ]
+  },
+  "district_office": {
+   "open": [
+    [
+     8,
+     17
+    ]
+   ],
+   "closed_weekdays": [
+    5,
+    6
+   ]
+  },
+  "clinic_general": {
+   "open": [
+    [
+     8,
+     12
+    ],
+    [
+     14,
+     21
+    ]
+   ],
+   "closed_weekdays": [
+    6
+   ]
+  },
+  "dentist": {
+   "open": [
+    [
+     9,
+     12
+    ],
+    [
+     14,
+     21
+    ]
+   ],
+   "closed_weekdays": [
+    6
+   ]
+  },
+  "cinema": {
+   "open": [
+    [
+     10,
+     25
+    ]
+   ]
+  },
+  "karaoke": {
+   "open": [
+    [
+     11,
+     30
+    ]
+   ]
+  },
+  "cat_cafe": {
+   "open": [
+    [
+     11,
+     21
+    ]
+   ],
+   "closed_weekdays": [
+    1
+   ]
+  },
+  "bowling": {
+   "open": [
+    [
+     10,
+     26
+    ]
+   ]
+  },
   "amusement": {
    "open": [
     [
