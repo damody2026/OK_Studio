@@ -221,8 +221,15 @@ pub(crate) fn select_card_clothes(
             None => (String::new(), cid, cid),
         };
         let zip_path = if guid.is_empty() { None } else { guid_path(index, &guid).cloned() };
-        let entry = lookup_entry(vanilla, &mut zip_lists, zip_path.as_deref(),
-            &guid, cat, slot, local).or_else(|| {
+        // Without an archive (no GUID, one a StripAll migration removed, or one not installed) the id belongs to this
+        // slot's own category, as in Sideloader: the vanilla list, then (no GUID) a mod item with that id. The vanilla
+        // `get_slot` tries the category first and, failing that, any category; an answer from another category is
+        // dropped here, never worn: C041's jacket `kks.co_top_70` id 343, StripAll-ed by KK_Backport_Compatibility,
+        // came out as the seal head accessory 122/343 at the feet instead of the jacket 105/343 (2026-11-29).
+        // Asked through `get_slot` still, so an OK card's recorded answers (okLt "cat-slot") serve the same question.
+        let entry = lookup_entry(vanilla, &mut zip_lists, zip_path.as_deref(), &guid, cat, slot, local)
+            .filter(|e| zip_path.is_some() || e.category_no == cat)
+            .or_else(|| {
                 if guid.is_empty() {
                     mod_catalog.get(cat, slot).cloned().or_else(|| vanilla.get(cat, slot).cloned())
                 } else { None }
@@ -1015,5 +1022,32 @@ pub(crate) fn acc_tint_for(color: [f32; 4]) -> Option<[f32; 4]> {
         None
     } else {
         Some(color)
+    }
+}
+
+#[cfg(test)]
+mod clothes_selection_tests {
+    use crate::list::{ChaListCatalog, ListEntry};
+
+    fn entry(category_no: i32, id: i32, name: &str) -> ListEntry {
+        ListEntry { category_no, id, name: name.into(), ..Default::default() }
+    }
+
+    /// C041 outfit 2 (2026-11-29): the top `kks.co_top_70` id 343 loses its GUID to a StripAll migration. The vanilla
+    /// list has no top 343 but has the head accessory 122/343; a mod lists top 105/343. The top slot must take the
+    /// mod's top, as Sideloader does, never the accessory from another category.
+    #[test]
+    fn clothing_slot_without_archive_stays_in_its_category() {
+        let mut vanilla = ChaListCatalog::default();
+        vanilla.insert_all(vec![entry(122, 343, "seal head accessory")]);
+        let mut mods = ChaListCatalog::default();
+        mods.insert_all(vec![entry(105, 343, "jacket")]);
+        let mut card = crate::card::CardInfo::default();
+        card.clothes_ids = vec![343, 0, 0, 0, 0, 0, 0, 0, 0];
+        let picked = super::select_card_clothes(&card, 1, &vanilla, &mods, &std::collections::HashMap::new());
+        assert_eq!(picked[0].as_ref().map(|(e, guid, _)| (e.category_no, e.name.as_str(), guid.as_str())), Some((105, "jacket", "")));
+        // Nothing in the slot's category anywhere: the slot stays empty rather than borrowing the accessory.
+        let picked = super::select_card_clothes(&card, 1, &vanilla, &ChaListCatalog::default(), &std::collections::HashMap::new());
+        assert!(picked[0].is_none());
     }
 }
