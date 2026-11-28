@@ -25,6 +25,18 @@ T:case("the_checked_in_file_has_every_key_and_matches_itself", function(t)
   t:eq(#lines, 0); t:eq(#unknown, 0)
 end)
 
+T:case("a_note_is_a_row_of_its_own_and_needs_a_label", function(t)
+  -- 2026-11-28: the 介面 page gained a note (reader.settings.language_scope) and the validator did not know the
+  -- kind, so it called the page invalid -- a red test that would have hidden the next real change to pages.json.
+  local before = doc({ name = "介面", items = { { kind = "note", label_id = "reader.settings.language_scope" } } })
+  local lines, unknown = pages.compare(before, before, groups, keys)
+  t:eq(lines, {}); t:eq(unknown, {})
+  local other = doc({ name = "介面", items = { { kind = "note", label_id = "reader.settings.language" } } })
+  t:eq(#pages.compare(before, other, groups, keys), 1)
+  local bad = doc({ name = "介面", items = { { kind = "note" } } })
+  t:contains(pages.compare(bad, bad, groups, keys)[1], "note without label")
+end)
+
 T:case("a_shape_group_swapped_for_its_keys_shows_the_same_rows", function(t)
   local before = doc({ name = "臉型", sources = { { shape = "face", group = 0 } }, bone_category = "原遊戲參數" })
   local items = {}

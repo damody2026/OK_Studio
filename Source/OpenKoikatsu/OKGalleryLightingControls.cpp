@@ -27,17 +27,20 @@ namespace
 	// the first ramp row: its word only, the row itself is LightingRampKeys[0] (an empty key)
 	FString CardRampLabel(){return OKReaderT(TEXT("reader.light.card_shadow"));}
 
-	struct FLightingPreset { const TCHAR* Name; const TCHAR* Ramp; float Yaw, Pitch, Intensity, Ambient, Shade; };
+	// Key: what the ini keeps and what every comparison here uses. Was: the drawn name, so a language change
+	// lost the saved preset. Was是 the Chinese word -- see OldName, which still reads an ini written back then.
+	struct FLightingPreset { const TCHAR* Key; const TCHAR* OldName; const TCHAR* LabelId; const TCHAR* Ramp; float Yaw, Pitch, Intensity, Ambient, Shade; };
 	// Ramp keys from Content/KKPreview/Ramps/ramps.json; "" keeps each material's card ramp.
 	const FLightingPreset LightingPresets[] = {
-		{ TEXT("原作預設"), TEXT(""), 0.f, 40.f, 1.f, 1.f, 1.f },
-		{ TEXT("柔和卡通"), TEXT("kk_0"), 0.f, 40.f, 0.95f, 1.6f, 0.6f },
-		{ TEXT("強對比卡通"), TEXT("kk_1"), 35.f, 30.f, 1.15f, 0.5f, 1.f },
-		{ TEXT("側光"), TEXT(""), 90.f, 20.f, 1.f, 0.8f, 1.f },
-		{ TEXT("逆光"), TEXT(""), 180.f, 25.f, 1.f, 1.3f, 1.f },
-		{ TEXT("無陰影（平光）"), TEXT("kk_6"), 0.f, 40.f, 1.f, 1.f, 0.f },
+		{ TEXT("default"), TEXT("原作預設"), TEXT("reader.light.p_default"), TEXT(""), 0.f, 40.f, 1.f, 1.f, 1.f },
+		{ TEXT("soft"), TEXT("柔和卡通"), TEXT("reader.light.p_soft"), TEXT("kk_0"), 0.f, 40.f, 0.95f, 1.6f, 0.6f },
+		{ TEXT("contrast"), TEXT("強對比卡通"), TEXT("reader.light.p_contrast"), TEXT("kk_1"), 35.f, 30.f, 1.15f, 0.5f, 1.f },
+		{ TEXT("side"), TEXT("側光"), TEXT("reader.light.p_side"), TEXT(""), 90.f, 20.f, 1.f, 0.8f, 1.f },
+		{ TEXT("back"), TEXT("逆光"), TEXT("reader.light.p_back"), TEXT(""), 180.f, 25.f, 1.f, 1.3f, 1.f },
+		{ TEXT("flat"), TEXT("無陰影（平光）"), TEXT("reader.light.p_flat"), TEXT("kk_6"), 0.f, 40.f, 1.f, 1.f, 0.f },
 	};
-	constexpr const TCHAR* CustomPresetName = TEXT("自訂");
+	constexpr const TCHAR* CustomPresetKey = TEXT("custom");
+	constexpr const TCHAR* CustomPresetOldName = TEXT("自訂");
 
 	/** zh-TW names of the ramps (the street's ui.toml, [ui.settings] ramp_<key>); the game's own name otherwise. */
 	TMap<FString, FString> RampNames()
@@ -73,7 +76,7 @@ void UOKCharacterController::BuildLightingControls(UVerticalBox* Parent)
 		T->SetColorAndOpacity(FSlateColor(FLinearColor::White));
 		return T;
 	};
-	auto Labeled = [&](const FString& Label, UWidget* Control, UWidget* Value)
+	auto Labeled = [&](const FString& Label, UWidget* Control, UWidget* Value, const TCHAR* LabelId = nullptr)
 	{
 		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
 		USizeBox* Box = WidgetTree->ConstructWidget<USizeBox>();
@@ -100,9 +103,10 @@ void UOKCharacterController::BuildLightingControls(UVerticalBox* Parent)
 			Row->AddChildToHorizontalBox(ValueBox)->SetVerticalAlignment(VAlign_Center);
 		}
 		Control->SetToolTipText(FText::FromString(Label));
+		if (LabelId) LightingRowLabels.Add({ LabelId, T });
 		Parent->AddChildToVerticalBox(Row)->SetPadding(FMargin(0.f, 1.f));
 	};
-	auto Slider = [&](const FString& Label, const TCHAR* Name, float Min, float Max, float Step, float Value)
+	auto Slider = [&](const TCHAR* LabelId, const TCHAR* Name, float Min, float Max, float Step, float Value)
 	{
 		USlider* S = WidgetTree->ConstructWidget<USlider>(USlider::StaticClass(), Name);
 		S->SetMinValue(Min);
@@ -115,7 +119,7 @@ void UOKCharacterController::BuildLightingControls(UVerticalBox* Parent)
 		UOKValueField* V = nullptr;
 		UWidget* Field = UOKValueField::Make(WidgetTree, S, 14, 52.f, &V);
 		V->Format = [this, S](float) { return FormatLighting(this, S); };
-		Labeled(Label, S, Field);
+		Labeled(OKReaderT(LabelId), S, Field, LabelId);
 		LightingValueLabels.Add({ S, V });
 		return S;
 	};
@@ -127,7 +131,7 @@ void UOKCharacterController::BuildLightingControls(UVerticalBox* Parent)
 		if (GConfig) GConfig->GetFloat(LightingSection, Key, V, GGameUserSettingsIni);
 		return FMath::IsFinite(V) ? V : Default;
 	};
-	FString Preset = LightingPresets[0].Name, Ramp;
+	FString Preset = LightingPresets[0].Key, Ramp;
 	if (GConfig)
 	{
 		GConfig->GetString(LightingSection, TEXT("Preset"), Preset, GGameUserSettingsIni);
@@ -135,11 +139,13 @@ void UOKCharacterController::BuildLightingControls(UVerticalBox* Parent)
 	}
 
 	LightingPresetCombo = WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(), TEXT("LightingPresetCombo"));
-	for (const FLightingPreset& P : LightingPresets) LightingPresetCombo->AddOption(P.Name);
-	LightingPresetCombo->AddOption(CustomPresetName);
-	LightingPresetCombo->SetSelectedOption(LightingPresetCombo->FindOptionIndex(Preset) >= 0 ? Preset : FString(CustomPresetName));
+	LightingPresetKeys.Reset();
+	for (const FLightingPreset& P : LightingPresets) { LightingPresetKeys.Add(P.Key); LightingPresetCombo->AddOption(OKReaderT(P.LabelId)); }
+	LightingPresetKeys.Add(CustomPresetKey);
+	LightingPresetCombo->AddOption(OKReaderT(TEXT("reader.light.p_custom")));
+	LightingPresetCombo->SetSelectedIndex(FMath::Max(0, LightingPresetKeys.IndexOfByKey(LightingPresetKey(Preset))));
 	LightingPresetCombo->OnSelectionChanged.AddDynamic(this, &UOKCharacterController::OnLightingPreset);
-	Labeled(OKReaderT(TEXT("reader.light.preset")), LightingPresetCombo, nullptr);
+	Labeled(OKReaderT(TEXT("reader.light.preset")), LightingPresetCombo, nullptr, TEXT("reader.light.preset"));
 
 	LightingRampCombo = WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(), TEXT("LightingRampCombo"));
 	LightingRampKeys.Reset();
@@ -157,23 +163,79 @@ void UOKCharacterController::BuildLightingControls(UVerticalBox* Parent)
 	const int32 RampIndex = FMath::Max(0, LightingRampKeys.IndexOfByKey(Ramp));
 	LightingRampCombo->SetSelectedIndex(RampIndex);
 	LightingRampCombo->OnSelectionChanged.AddDynamic(this, &UOKCharacterController::OnLightingRamp);
-	Labeled(OKReaderT(TEXT("reader.light.ramp_style")), LightingRampCombo, nullptr);
+	Labeled(OKReaderT(TEXT("reader.light.ramp_style")), LightingRampCombo, nullptr, TEXT("reader.light.ramp_style"));
 
-	LightingYawSlider = Slider(OKReaderT(TEXT("reader.light.yaw")), TEXT("LightingYaw"), -180.f, 180.f, 1.f, Float(TEXT("Yaw"), 0.f));
-	LightingPitchSlider = Slider(OKReaderT(TEXT("reader.light.pitch")), TEXT("LightingPitch"), -30.f, 89.f, 1.f, Float(TEXT("Pitch"), 40.f));
-	LightingIntensitySlider = Slider(OKReaderT(TEXT("reader.light.intensity")), TEXT("LightingIntensity"), 0.f, 2.f, 0.01f, Float(TEXT("Intensity"), 1.f));
-	LightingAmbientSlider = Slider(OKReaderT(TEXT("reader.light.ambient")), TEXT("LightingAmbient"), 0.f, 4.f, 0.01f, Float(TEXT("Ambient"), 1.f));
+	LightingYawSlider = Slider(TEXT("reader.light.yaw"), TEXT("LightingYaw"), -180.f, 180.f, 1.f, Float(TEXT("Yaw"), 0.f));
+	LightingPitchSlider = Slider(TEXT("reader.light.pitch"), TEXT("LightingPitch"), -30.f, 89.f, 1.f, Float(TEXT("Pitch"), 40.f));
+	LightingIntensitySlider = Slider(TEXT("reader.light.intensity"), TEXT("LightingIntensity"), 0.f, 2.f, 0.01f, Float(TEXT("Intensity"), 1.f));
+	LightingAmbientSlider = Slider(TEXT("reader.light.ambient"), TEXT("LightingAmbient"), 0.f, 4.f, 0.01f, Float(TEXT("Ambient"), 1.f));
 	// Clothes etc. on a card shader (UTS2) shade with their own colours, which the ramp above never reaches.
-	LightingShadeSlider = Slider(OKReaderT(TEXT("reader.light.shade")), TEXT("LightingShade"), 0.f, 1.f, 0.01f, Float(TEXT("Shade"), 1.f));
+	LightingShadeSlider = Slider(TEXT("reader.light.shade"), TEXT("LightingShade"), 0.f, 1.f, 0.01f, Float(TEXT("Shade"), 1.f));
 	for (const auto& L : LightingValueLabels) L.Value->Refresh(true);
 	Parent->AddChildToVerticalBox(WidgetTree->ConstructWidget<USizeBox>())->SetPadding(FMargin(0.f, 0.f, 0.f, 10.f));
+}
+
+// The row's key. An ini written before this change holds the Chinese name instead; it reads once, and the
+// next SyncLightingWidgets writes the key back.
+FString UOKCharacterController::LightingPresetKey(const FString& Saved)
+{
+	for (const FLightingPreset& P : LightingPresets) if (Saved == P.Key || Saved == P.OldName) return P.Key;
+	if (Saved == CustomPresetKey || Saved == CustomPresetOldName) return CustomPresetKey;
+	return LightingPresets[0].Key;
+}
+FString UOKCharacterController::SelectedLightingPreset() const
+{
+	const int32 Row = LightingPresetCombo ? LightingPresetCombo->GetSelectedIndex() : INDEX_NONE;
+	return LightingPresetKeys.IsValidIndex(Row) ? LightingPresetKeys[Row] : FString();
+}
+void UOKCharacterController::SetLightingPresetQuietly(const FString& Key)
+{
+	const int32 Row = LightingPresetKeys.IndexOfByKey(Key);
+	if (Row == INDEX_NONE || !LightingPresetCombo) return;
+	auto Changed = LightingPresetCombo->OnSelectionChanged;
+	LightingPresetCombo->OnSelectionChanged.Clear();
+	LightingPresetCombo->SetSelectedIndex(Row);
+	LightingPresetCombo->OnSelectionChanged = Changed;
+}
+// 設定 › 介面 › 語言: the preset drop-down is built once, so its words are written again here.
+void UOKCharacterController::RefreshLightingLabels()
+{
+	for (const auto& Row : LightingRowLabels)
+		if (Row.Value)
+		{
+			const FString Word = OKReaderT(*Row.Key);
+			Row.Value->SetText(FText::FromString(Word));
+			Row.Value->SetToolTipText(FText::FromString(Word));
+		}
+	if (!LightingPresetCombo || LightingPresetKeys.IsEmpty()) return;
+	const int32 Row = FMath::Max(LightingPresetCombo->GetSelectedIndex(), 0);
+	auto Changed = LightingPresetCombo->OnSelectionChanged;
+	LightingPresetCombo->OnSelectionChanged.Clear();
+	LightingPresetCombo->ClearOptions();
+	for (const FLightingPreset& P : LightingPresets) LightingPresetCombo->AddOption(OKReaderT(P.LabelId));
+	LightingPresetCombo->AddOption(OKReaderT(TEXT("reader.light.p_custom")));
+	LightingPresetCombo->SetSelectedIndex(Row);
+	LightingPresetCombo->OnSelectionChanged = Changed;
+	if (LightingRampCombo && LightingRampCombo->GetOptionCount() > 0 && LightingRampCombo->GetOptionAtIndex(0) != CardRampLabel())
+	{
+		TArray<FString> Options;
+		for (int32 I = 0; I < LightingRampCombo->GetOptionCount(); ++I) Options.Add(LightingRampCombo->GetOptionAtIndex(I));
+		Options[0] = CardRampLabel();
+		const int32 Ramp = FMath::Max(LightingRampCombo->GetSelectedIndex(), 0);
+		auto RampChanged = LightingRampCombo->OnSelectionChanged;
+		LightingRampCombo->OnSelectionChanged.Clear();
+		LightingRampCombo->ClearOptions();
+		for (const FString& Option : Options) LightingRampCombo->AddOption(Option);
+		LightingRampCombo->SetSelectedIndex(Ramp);
+		LightingRampCombo->OnSelectionChanged = RampChanged;
+	}
 }
 
 void UOKCharacterController::SyncLightingWidgets()
 {
 	for (const auto& L : LightingValueLabels) if (L.Key && L.Value) L.Value->Refresh();
 	if (!GConfig || !LightingPresetCombo) return;
-	GConfig->SetString(LightingSection, TEXT("Preset"), *LightingPresetCombo->GetSelectedOption(), GGameUserSettingsIni);
+	GConfig->SetString(LightingSection, TEXT("Preset"), *SelectedLightingPreset(), GGameUserSettingsIni);
 	const int32 Ramp = LightingRampCombo ? LightingRampCombo->GetSelectedIndex() : 0;
 	GConfig->SetString(LightingSection, TEXT("Ramp"), *(LightingRampKeys.IsValidIndex(Ramp) ? LightingRampKeys[Ramp] : FString()), GGameUserSettingsIni);
 	GConfig->SetFloat(LightingSection, TEXT("Yaw"), LightingYawSlider->GetValue(), GGameUserSettingsIni);
@@ -186,9 +248,10 @@ void UOKCharacterController::SyncLightingWidgets()
 
 void UOKCharacterController::OnLightingPreset(FString Value, ESelectInfo::Type Type)
 {
+	const FString Chosen = SelectedLightingPreset();
 	for (const FLightingPreset& P : LightingPresets)
 	{
-		if (Value != P.Name) continue;
+		if (Chosen != P.Key) continue;
 		// Set the controls quietly (their own callbacks would call the look custom), then apply once.
 		TGuardValue<bool> Guard(bApplyingLightingPreset, true);
 		LightingRampCombo->SetSelectedIndex(FMath::Max(0, LightingRampKeys.IndexOfByKey(FString(P.Ramp))));
@@ -207,13 +270,7 @@ void UOKCharacterController::OnLightingRamp(FString Value, ESelectInfo::Type Typ
 {
 	if (bApplyingLightingPreset) return;
 	// Only a person's (or MCP's) pick makes the look custom.
-	if (LightingPresetCombo && LightingPresetCombo->GetSelectedOption() != CustomPresetName)
-	{
-		auto Changed = LightingPresetCombo->OnSelectionChanged;
-		LightingPresetCombo->OnSelectionChanged.Clear();
-		LightingPresetCombo->SetSelectedOption(CustomPresetName);
-		LightingPresetCombo->OnSelectionChanged = Changed;
-	}
+	if (SelectedLightingPreset() != CustomPresetKey) SetLightingPresetQuietly(CustomPresetKey);
 	ApplyLighting(true);
 	SyncLightingWidgets();
 }
@@ -221,19 +278,15 @@ void UOKCharacterController::OnLightingRamp(FString Value, ESelectInfo::Type Typ
 void UOKCharacterController::OnLightingSlider(float Value)
 {
 	if (bApplyingLightingPreset) return;
-	if (LightingPresetCombo && LightingPresetCombo->GetSelectedOption() != CustomPresetName)
+	if (SelectedLightingPreset() != CustomPresetKey)
 	{
 		// A slider moved off its preset's value makes the look custom.
+		const FString Chosen = SelectedLightingPreset();
 		for (const FLightingPreset& P : LightingPresets)
-			if (LightingPresetCombo->GetSelectedOption() == P.Name &&
+			if (Chosen == P.Key &&
 				(!FMath::IsNearlyEqual(LightingYawSlider->GetValue(), P.Yaw, .5f) || !FMath::IsNearlyEqual(LightingPitchSlider->GetValue(), P.Pitch, .5f) ||
 				 !FMath::IsNearlyEqual(LightingIntensitySlider->GetValue(), P.Intensity, .005f) || !FMath::IsNearlyEqual(LightingAmbientSlider->GetValue(), P.Ambient, .005f) || !FMath::IsNearlyEqual(LightingShadeSlider->GetValue(), P.Shade, .005f)))
-			{
-				auto Changed = LightingPresetCombo->OnSelectionChanged;
-				LightingPresetCombo->OnSelectionChanged.Clear();
-				LightingPresetCombo->SetSelectedOption(CustomPresetName);
-				LightingPresetCombo->OnSelectionChanged = Changed;
-			}
+				SetLightingPresetQuietly(CustomPresetKey);
 	}
 	ApplyLighting(true);
 	SyncLightingWidgets();

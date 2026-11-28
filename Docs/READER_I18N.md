@@ -53,8 +53,15 @@ struct FStyleControl { const TCHAR* Key; const TCHAR* LabelId; float Min; float 
 - **來源資料的名字**：動作來源名、clip 名、state 名、角色卡檔名。它們是資料，不是句子。
 - **下拉的那一列**：選到哪一列用「行號」或「key」判斷，不要比字。見下節。
 - **MCP 的控制項名稱與工具說明**（`OKCharacterMCP*.cpp`）：agent 會對字串比對，語言一變就對不上。
-- **存檔裡的值**：例如光影預設存在 `GameUserSettings` 的 `OpenKoikatsu.ReaderLighting` 裡是「名字」，所以那幾個預設名目前還沒入表（要先改成存 key）。
+- **存檔裡的值**：存檔存的一律是 key，不是畫面上的字。光影預設原本把顯示名寫進 `GameUserSettings` 的
+  `OpenKoikatsu.ReaderLighting`，換語言後就讀不回自己的設定；現在存 `default`／`soft`／`custom` 這種 key，
+  `LightingPresetKey()` 認得舊的中文名並就地升級。新的設定一開始就存 key。
 - **`.dui` 裡的預設字**：`.dui` 留一個看得懂的預設，開機與換語言時由 `RefreshChromeLabels()` 覆寫。
+
+### 不要留 `OKReaderT` 回傳字串的指標
+
+`OKReaderT` 回傳的是 `FString`。`*OKReaderT(...)` 只在同一個完整運算式裡有效，當場傳給 `SetText`／`AddOption` 沒問題；寫進活過這一行的表格或成員就是**懸垂指標**（2026-11-28：物理後端下拉
+畫出來的是那個位址當下的任何東西，像 `Public/KKCardTypes.h`）。表格那一欄存 id，要用的時候才取字。
 
 ### 下拉：值與顯示字要拆開
 
@@ -148,6 +155,9 @@ if(OKReaderSetLanguage(*Value))
 | 外觀目錄與素材格 | `RefreshAppearanceLabels()` |
 | 語音下拉 | `RefreshVoiceLabels()` |
 | 動畫區各下拉的第 0 列、配對分組、服裝 | `RefreshAnimationLabels()` |
+| 光影預設、陰影風格第 0 列、各列標題 | `RefreshLightingLabels()` |
+| 顯示字級／編輯欄寬那兩列 | `RefreshDisplayLabels()` |
+| 物理後端下拉 | `FillPhysicsBackendCombo()`（整份重建） |
 | 骨骼分類下拉 | `RefreshBoneCategoryLabels()` |
 
 `UComboBoxString` 不能就地改某一列的字：整列重建後把 index 還原（`OKRelabelFirstOption`）。
@@ -167,9 +177,9 @@ if(OKReaderSetLanguage(*Value))
 
 | | |
 |---|---|
-| 文字表 `reader.*` id（三語一致） | 611 |
+| 文字表 `reader.*` id（三語一致） | 664 |
 | 還寫死在程式裡的中文 | 1672 條 — 其中 `data` 2261 個字面量（動作名字典與 ABMX 名）與 `api` 55 條照規矩不搬 |
 | 還要搬的 | `--screen` 131 條、`--unknown` 467 條。按檔：`OKReaderScreen.cpp` 210（內建備用頁面樹與幾段說明）、`OKGalleryWidget.cpp` 92（右欄的按鈕與說明）、`OKVideoMotionPanel.cpp` 51、`OKReaderModPage.cpp` 21（多半是診斷）、其餘零星 |
-| 另外知道還沒做的 | 光影預設的名字（存檔裡是值）、`PluginTitle`、`OKGalleryDisplayControls` 那兩列標題沒換語言重寫、進度條的「秒」字尾、`pages.json` 的子頁有一些還沒 `name_id`（人物卡／配種） |
+| 另外知道還沒做的 | `PluginTitle`、進度條的「秒」字尾、陰影 ramp 的名字（街區 `ui.toml` 的繁體資料表，與動作名字典同一類） |
 
 走查紀錄在 `Docs/READER_WALKTHROUGH_FINDINGS_20261128.md`。

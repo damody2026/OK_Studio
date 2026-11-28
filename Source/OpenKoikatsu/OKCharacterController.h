@@ -323,6 +323,16 @@ public:
  FString SelectedBoneCategory() const;
  void SelectBoneCategory(const FString& Key);
  void RefreshBoneCategoryLabels();
+ // The lighting preset drop-down: the ini keeps the row's key, never the word on screen.
+ static FString LightingPresetKey(const FString& Saved);
+ FString SelectedLightingPreset() const;
+ void SetLightingPresetQuietly(const FString& Key);
+ void RefreshLightingLabels();
+ void RefreshDisplayLabels();
+ TArray<FString> LightingPresetKeys;
+ // Each lighting row's label and the id it was written from, so a language change can write it again.
+ TArray<TPair<FString, TObjectPtr<class UTextBlock>>> LightingRowLabels;
+ TArray<TPair<FString, TObjectPtr<class UTextBlock>>> DisplayRowLabels;
  TArray<FString> BoneCategoryKeys;
  static FString PairCategoryLabel(const FString& Key);
  UPROPERTY(Transient) class UTextBlock* OutfitPrevLabel = nullptr;

@@ -6,7 +6,7 @@
       "name": "臉", "name_id": "reader.page.face",
       "subs": [
         {
-          "name": "臉型",
+          "name": "臉型", "name_id": "reader.sub.face_shape",
           "sources": [
             {
               "shape": "face",
@@ -34,7 +34,7 @@
           }
         },
         {
-          "name": "眉毛",
+          "name": "眉毛", "name_id": "reader.sub.eyebrows",
           "sources": [
             {
               "shape": "face",
@@ -52,7 +52,7 @@
           }
         },
         {
-          "name": "眼睛",
+          "name": "眼睛", "name_id": "reader.sub.eyes",
           "sources": [
             {
               "shape": "face",
@@ -81,12 +81,12 @@
           }
         },
         {
-          "name": "瞳孔貼圖",
+          "name": "瞳孔貼圖", "name_id": "reader.sub.pupil_texture",
           "builder": "eye_overlays",
           "bone_category": "game_params"
         },
         {
-          "name": "鼻子・嘴巴・耳朵",
+          "name": "鼻子・嘴巴・耳朵", "name_id": "reader.sub.nose_mouth_ears",
           "sources": [
             {
               "shape": "face",
@@ -113,7 +113,7 @@
           }
         },
         {
-          "name": "眼球骨骼",
+          "name": "眼球骨骼", "name_id": "reader.sub.eye_bones",
           "sources": [
             {
               "widget": "bone_axes"
@@ -128,7 +128,7 @@
           "needs": "bones"
         },
         {
-          "name": "膚質與頭型",
+          "name": "膚質與頭型", "name_id": "reader.sub.skin_and_head",
           "bone_category": "game_params",
           "pickers": {
             "targets": [
@@ -149,7 +149,7 @@
       "name": "頭髮", "name_id": "reader.page.hair",
       "subs": [
         {
-          "name": "髮型",
+          "name": "髮型", "name_id": "reader.sub.hair_style",
           "pickers": {
             "targets": [
               "hair0",
@@ -162,7 +162,7 @@
           }
         },
         {
-          "name": "髮色",
+          "name": "髮色", "name_id": "reader.sub.hair_colour",
           "pickers": {
             "targets": [],
             "properties": [
@@ -172,7 +172,7 @@
           }
         },
         {
-          "name": "追加髮型",
+          "name": "追加髮型", "name_id": "reader.sub.hair_extra",
           "builder": "hairdeck"
         }
       ]
@@ -181,7 +181,7 @@
       "name": "身子", "name_id": "reader.page.body",
       "subs": [
         {
-          "name": "身體",
+          "name": "身體", "name_id": "reader.sub.body",
           "sources": [
             {
               "shape": "body",
@@ -199,7 +199,7 @@
           "bone_category": "game_params"
         },
         {
-          "name": "胸部",
+          "name": "胸部", "name_id": "reader.sub.bust",
           "sources": [
             {
               "shape": "body",
@@ -212,7 +212,7 @@
           "bone_category": "game_params"
         },
         {
-          "name": "手臂與腿部",
+          "name": "手臂與腿部", "name_id": "reader.sub.arms_and_legs",
           "sources": [
             {
               "shape": "body",
@@ -226,7 +226,7 @@
           "bone_category": "game_params"
         },
         {
-          "name": "骨骼",
+          "name": "骨骼", "name_id": "reader.sub.bones",
           "sources": [
             {
               "widget": "bone_category"
@@ -243,7 +243,7 @@
           "enter": "first_bone_category"
         },
         {
-          "name": "懷孕",
+          "name": "懷孕", "name_id": "reader.sub.pregnancy",
           "sources": [
             {
               "widget": "pregnancy_box"
@@ -252,7 +252,7 @@
           "bone_category": "belly"
         },
         {
-          "name": "皮膚",
+          "name": "皮膚", "name_id": "reader.sub.skin",
           "pickers": {
             "targets": [
               "body_detail",
@@ -275,7 +275,7 @@
       "name": "衣服", "name_id": "reader.page.clothes",
       "subs": [
         {
-          "name": "穿著",
+          "name": "穿著", "name_id": "reader.sub.worn",
           "sources": [
             {
               "drawer": "Clothes"
@@ -283,7 +283,7 @@
           ]
         },
         {
-          "name": "服裝",
+          "name": "服裝", "name_id": "reader.sub.outfit",
           "sources": [
             {
               "widget": "outfit_row"
@@ -303,7 +303,7 @@
           }
         },
         {
-          "name": "顏色",
+          "name": "顏色", "name_id": "reader.sub.colour",
           "pickers": {
             "targets": [],
             "properties": [
@@ -317,7 +317,7 @@
       "name": "配件", "name_id": "reader.page.accessories",
       "subs": [
         {
-          "name": "飾品",
+          "name": "飾品", "name_id": "reader.sub.accessory",
           "sources": [
             {
               "widget": "appearance_panel"
@@ -339,7 +339,7 @@
           }
         },
         {
-          "name": "屬性",
+          "name": "屬性", "name_id": "reader.sub.properties",
           "sources": [
             {
               "widget": "property_panel"
@@ -353,7 +353,7 @@
       "name": "角色資訊", "name_id": "reader.page.character",
       "subs": [
         {
-          "name": "角色",
+          "name": "角色", "name_id": "reader.sub.character",
           "sources": [
             {
               "widget": "inspect_col"
@@ -368,7 +368,7 @@
       "tab": 1,
       "subs": [
         {
-          "name": "人物卡",
+          "name": "人物卡", "name_id": "reader.sub.character_card",
           "sources": [
             {
               "widget": "card_col"
@@ -376,7 +376,7 @@
           ]
         },
         {
-          "name": "配種",
+          "name": "配種", "name_id": "reader.sub.breeding",
           "builder": "breed"
         }
       ]
@@ -386,7 +386,7 @@
       "tab": 2,
       "subs": [
         {
-          "name": "服裝卡",
+          "name": "服裝卡", "name_id": "reader.sub.outfit_card",
           "sources": [
             {
               "named": "OkClothesRow"

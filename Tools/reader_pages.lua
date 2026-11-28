@@ -94,6 +94,12 @@ function M.page_rows(sub, groups)
     -- key from a number row into a toggle is a change; a button is its action.
     local kind = spec.kind == "toggle" and "bool" or spec.kind == "dropdown" and "choice" or spec.kind
     if kind == "button" then rows[#rows + 1] = "button " .. tostring(spec.action)
+    -- "note": a line the page has to say for itself, no key and nothing to operate. It is a row like any other
+    -- (its order matters), and what identifies it is the text it names: label_id, or label on an old entry.
+    elseif kind == "note" then
+      rows[#rows + 1] = "note " .. tostring(spec.label_id or spec.label)
+      -- OKReaderPageItems refuses a note with neither (「note 要有 label 或 label_id」): catch it here first.
+      if not spec.label_id and not spec.label then err = err or "bad entry: note without label or label_id" end
     elseif spec.key ~= nil and kind and kind ~= "number" then rows[#rows + 1] = kind .. " " .. tostring(spec.key)
     elseif spec.key ~= nil then rows[#rows + 1] = "key " .. tostring(spec.key)
     else

@@ -60,11 +60,14 @@ namespace
 {
     // Menu option -> OKPhysXSecondary.Backend (-1 = per component, -2 = the built-in Verlet: OKPhysXSecondary.Enabled 0).
     // Backend 3 (Bullet) is not shipped; its number stays reserved, so the menu skips it.
-    struct FOKPhysicsBackendOption{const TCHAR* Label;int32 Backend;};
+    // The row keeps the id, not the word: this array lives for the whole run, so a pointer into an
+    // FString that OKReaderT returned would dangle (2026-11-28: the menu drew whatever was at that
+    // address). FillPhysicsBackendCombo() resolves the id, and runs again on a language change.
+    struct FOKPhysicsBackendOption{const TCHAR* LabelId;int32 Backend;};
     // Jolt and MuJoCo are comparison backends, not in Shipping builds (OKPhysXSecondary.Build.cs).
-    const FOKPhysicsBackendOption PhysicsBackendOptions[]={{*OKReaderT(TEXT("reader.phys.per_component")),-1},{*OKReaderT(TEXT("reader.phys.verlet")),-2},{*OKReaderT(TEXT("reader.phys.dynamicbone")),6},{*OKReaderT(TEXT("reader.phys.physx")),0},{*OKReaderT(TEXT("reader.phys.kawaii")),1},{*OKReaderT(TEXT("reader.phys.chaos")),2}
+    const FOKPhysicsBackendOption PhysicsBackendOptions[]={{TEXT("reader.phys.per_component"),-1},{TEXT("reader.phys.verlet"),-2},{TEXT("reader.phys.dynamicbone"),6},{TEXT("reader.phys.physx"),0},{TEXT("reader.phys.kawaii"),1},{TEXT("reader.phys.chaos"),2}
 #if !UE_BUILD_SHIPPING
-        ,{*OKReaderT(TEXT("reader.phys.jolt")),4},{*OKReaderT(TEXT("reader.phys.mujoco")),5}
+        ,{TEXT("reader.phys.jolt"),4},{TEXT("reader.phys.mujoco"),5}
 #endif
     };
 }
@@ -95,7 +98,7 @@ void UOKCharacterController::ApplyStartupPhysicsBackend(){
 void UOKCharacterController::FillPhysicsBackendCombo(){
     if(!PhysicsBackendCombo)return;
     PhysicsBackendCombo->ClearOptions();
-    for(const FOKPhysicsBackendOption& Option:PhysicsBackendOptions)PhysicsBackendCombo->AddOption(Option.Label);
+    for(const FOKPhysicsBackendOption& Option:PhysicsBackendOptions)PhysicsBackendCombo->AddOption(OKReaderT(Option.LabelId));
     IConsoleVariable* Enabled=IConsoleManager::Get().FindConsoleVariable(TEXT("OKPhysXSecondary.Enabled"));
     IConsoleVariable* Backend=IConsoleManager::Get().FindConsoleVariable(TEXT("OKPhysXSecondary.Backend"));
     const int32 Current=(!Enabled||!Enabled->GetBool())?-2:(Backend?Backend->GetInt():-1);

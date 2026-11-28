@@ -8227,3 +8227,14 @@ prefab 状态节点**，网格本身就不一样。
      換成完整並行全跑 12 輪就中了——只用一種跑法收工，那一條會留給別人。
 - **修正**：§20 的一之三（兩個方向）與一之四（re-arm 空檔）標為已作廢並寫明哪裡錯，新增一之五到一之十一
   （量測、真正的原因、八個斷言、修法、兩種跑法的修前修後數字、排除判準的更正、第十條、另一個毛病、界線）。
+
+## 2026-11-28　讀卡器文字表：`*OKReaderT(...)` 存進活得比它久的表格
+
+把物理後端的選單搬進文字表時，`FOKPhysicsBackendOption` 那一欄寫成 `const TCHAR* Label`，
+再用 `{*OKReaderT(TEXT("reader.phys.physx")),0}` 初始化檔案層級的常量陣列。`OKReaderT` 回傳
+`FString`，那個暫時物件在初始化那一行結束就沒了，陣列留下的是**懸垂指標**：執行時選單畫出來的是
+那塊記憶體當下的任何東西（實機看到 `Group '{0}' already exists`、`Public/KKCardTypes.h`、亂碼）。
+編譯沒有警告，四項文字表檢查也都過——它只在實機拉開那個下拉時看得見。
+
+修法：表格那一欄改成存 id（`const TCHAR* LabelId`），`FillPhysicsBackendCombo()` 要用的時候才
+`OKReaderT(Option.LabelId)`，順便讓它在換語言時重跑。規矩寫進 `Docs/READER_I18N.md`。

@@ -16,10 +16,13 @@ void UOKCharacterController::BuildEditorDisplayControls(UVerticalBox* Parent)
 {
  GConfig->GetFloat(DisplaySection,TEXT("PanelWidth"),EditorPanelWidth,GGameUserSettingsIni);
  GConfig->GetFloat(DisplaySection,TEXT("PanelFontSize"),EditorFontSize,GGameUserSettingsIni);
- auto Row=[&](const TCHAR* Label,const TCHAR* Name,float Minimum,float Maximum,float Value){
+ // Each row keeps its id so a language change can rewrite the label: these two are built once at
+ // startup (RefreshDisplayLabels(), Docs/READER_I18N.md).
+ auto Row=[&](const TCHAR* LabelId,const TCHAR* Name,float Minimum,float Maximum,float Value){
   UHorizontalBox* Box=WidgetTree->ConstructWidget<UHorizontalBox>();
   UTextBlock* Text=WidgetTree->ConstructWidget<UTextBlock>();
-  Text->SetText(FText::FromString(Label));Text->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",16));
+  Text->SetText(FText::FromString(OKReaderT(LabelId)));Text->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",16));
+  DisplayRowLabels.Add(TPair<FString,TObjectPtr<UTextBlock>>(LabelId,Text));
   Box->AddChildToHorizontalBox(Text)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
   USpinBox* Input=WidgetTree->ConstructWidget<USpinBox>(USpinBox::StaticClass(),Name);
   Input->SetMinValue(Minimum);Input->SetMaxValue(Maximum);
@@ -27,11 +30,18 @@ void UOKCharacterController::BuildEditorDisplayControls(UVerticalBox* Parent)
   Input->SetMinFractionalDigits(0);Input->SetMaxFractionalDigits(0);Input->SetValue(Value);
   Input->SetMinDesiredWidth(100.f);Box->AddChild(Input);Parent->AddChild(Box);return Input;
  };
- EditorWidthInput=Row(*OKReaderT(TEXT("reader.display.editor_width")),TEXT("EditorPanelWidth"),320,960,EditorPanelWidth);
- EditorFontInput=Row(*OKReaderT(TEXT("reader.display.font_size")),TEXT("EditorFontSize"),6,24,EditorFontSize);
+ EditorWidthInput=Row(TEXT("reader.display.editor_width"),TEXT("EditorPanelWidth"),320,960,EditorPanelWidth);
+ EditorFontInput=Row(TEXT("reader.display.font_size"),TEXT("EditorFontSize"),6,24,EditorFontSize);
  EditorWidthInput->OnValueChanged.AddDynamic(this,&UOKCharacterController::OnEditorPanelWidthChanged);
  EditorFontInput->OnValueChanged.AddDynamic(this,&UOKCharacterController::OnEditorFontSizeChanged);
  EditorFontInput->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.display.font_tip"))));
+}
+
+void UOKCharacterController::RefreshDisplayLabels()
+{
+ for(const TPair<FString,TObjectPtr<UTextBlock>>& Row:DisplayRowLabels)
+  if(Row.Value)Row.Value->SetText(FText::FromString(OKReaderT(*Row.Key)));
+ if(EditorFontInput)EditorFontInput->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.display.font_tip"))));
 }
 
 void UOKCharacterController::ApplyEditorDisplaySettings()
