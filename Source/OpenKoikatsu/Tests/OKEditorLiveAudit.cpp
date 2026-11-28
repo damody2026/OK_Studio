@@ -1,3 +1,4 @@
+#include "../OKReaderText.h"
 #include "../OKGalleryWidget.h"
 #include "../OKShapeSlider.h"
 #include "../OKBoneControls.h"
@@ -37,7 +38,7 @@ struct FRun:TSharedFromThis<FRun>{
   auto* A=G->PreviewActor.Get();if(!A||!A->Session.IsPortable())return Stop(TEXT("Portable actor missing"));
   if(Stage==1){
    for(const auto& Def:OKBoneControls){const FString Label=Def.Label;bool Chinese=false;for(TCHAR C:Label){Chinese|=C>=0x3400&&C<=0x9fff;if((C>='a'&&C<='z')||(C>='A'&&C<='W'))return Stop(TEXT("Untranslated bone control"));}if(!Chinese)return Stop(TEXT("Bone label lacks Chinese text"));}
-   for(const auto& Preset:OKPregnancyPresets)if(G->PregnancyPreset->FindOptionIndex(Preset.Label)==INDEX_NONE||G->PregnancyPreset->FindOptionIndex(Preset.Name)!=INDEX_NONE)return Stop(TEXT("Preset display is not localized"));
+   for(const auto& Preset:OKPregnancyPresets)if(G->PregnancyPreset->FindOptionIndex(OKReaderT(Preset.LabelId))==INDEX_NONE||G->PregnancyPreset->FindOptionIndex(Preset.Name)!=INDEX_NONE)return Stop(TEXT("Preset display is not localized"));
    Add(TEXT("all_bone_settings_and_presets_chinese"));
    G->OnResetAllShapes();G->BoneCategoryCombo->SetSelectedOption(TEXT("骨骼調整：上半身"));
    G->EditorWidthInput->OnValueChanged.Broadcast(600);G->EditorFontInput->OnValueChanged.Broadcast(24);StageStart=FPlatformTime::Seconds();Stage=2;return true;}

@@ -106,24 +106,63 @@ namespace
 				TArray<TSharedPtr<FJsonValue>> Values;
 				if(FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(FString(Decoded.Length(),Decoded.Get())),Values)&&Values.Num()==4) {
 					const FString Owner=Values[3]->AsString().IsEmpty()?Values[1]->AsString():Values[3]->AsString();
-					const FString Base=TEXT("工作室：")+Owner;FString Label=Base;int32 Suffix=2;
+					const FString Base=OKReaderMsg(TEXT("reader.anim.src_studio"),OKReaderArgs(TEXT("owner"),Owner));FString Label=Base;int32 Suffix=2;
 					while(StudioLabelKeys.Contains(Label)&&StudioLabelKeys[Label]!=Source) Label=Base+FString::Printf(TEXT(" (%d)"),Suffix++);
 					StudioSourceLabels.Add(Source,Label);StudioLabelKeys.Add(Label,Source);return Label;
 				}
 			}
 		}
-		const FString Role=Source.Contains(TEXT("h/anim/male/"))?TEXT("男角："):(Source.Contains(TEXT("h/anim/female/"))?TEXT("女角："):TEXT(""));
-		return Role+(Source.StartsWith(TEXT("states:"))
-			? TEXT("控制器狀態：") + Source.RightChop(7) : Source);
+		const FString Role=Source.Contains(TEXT("h/anim/male/"))?OKReaderT(TEXT("reader.anim.src_male")):(Source.Contains(TEXT("h/anim/female/"))?OKReaderT(TEXT("reader.anim.src_female")):FString());
+		const FString Label=Role+(Source.StartsWith(TEXT("states:"))
+			? OKReaderT(TEXT("reader.anim.src_controller")) + Source.RightChop(7) : Source);
+		// Remembered both ways: GameSourceKey must never read the words back out of the label, or a
+		// translated prefix would stop matching (Docs/READER_I18N.md「值不是那個字」).
+		StudioLabelKeys.Add(Label,Source);
+		return Label;
+	}
+
+	FString BaseMotionLabel()
+	{
+		return OKReaderT(TEXT("reader.anim.src_basic"));
 	}
 
 	FString GameSourceKey(const FString& Label)
 	{
 		if(const FString* Source=StudioLabelKeys.Find(Label)) return *Source;
-		FString Value=Label;
-		if(Value.StartsWith(TEXT("男角："))||Value.StartsWith(TEXT("女角："))) Value=Value.RightChop(3);
-		const FString Prefix = TEXT("控制器狀態：");
-		return Value.StartsWith(Prefix) ? TEXT("states:") + Value.RightChop(Prefix.Len()) : Value;
+		return Label;	// a source whose label is the path itself
+	}
+
+	// A language change throws the remembered labels away: they are in the old language.
+	void ForgetGameSourceLabels()
+	{
+		StudioSourceLabels.Reset();StudioLabelKeys.Reset();
+	}
+
+	// Every row of the source list, written again in the language now chosen. A row is turned back into
+	// its source through the map that made its label -- never by reading the words out of it. Row 0 has
+	// no source of its own (基本動作), and the video row's source is the bundle prefix.
+	void RelabelGameSources(UComboBoxString* Combo,TMap<FString,FString>* InteractionSources)
+	{
+		if(!Combo||Combo->GetOptionCount()==0)return;
+		const int32 Row=FMath::Max(Combo->GetSelectedIndex(),0);
+		TArray<FString> Sources;
+		for(int32 I=0;I<Combo->GetOptionCount();++I)
+		{
+			const FString Option=Combo->GetOptionAtIndex(I);
+			const FString* Found=StudioLabelKeys.Find(Option);
+			Sources.Add(Found?*Found:(InteractionSources?InteractionSources->FindRef(Option):FString()));
+		}
+		ForgetGameSourceLabels();
+		Combo->ClearOptions();
+		if(InteractionSources)InteractionSources->Reset();
+		for(const FString& Source:Sources)
+		{
+			const FString Label=Source.IsEmpty()?BaseMotionLabel()
+				:(Source==TEXT("video:")?OKReaderT(TEXT("reader.anim.src_video")):GameSourceLabel(Source));
+			Combo->AddOption(Label);
+			if(InteractionSources&&!Source.IsEmpty())InteractionSources->Add(Label,Source);
+		}
+		Combo->SetSelectedIndex(FMath::Min(Row,Combo->GetOptionCount()-1));
 	}
 
 	UTexture2D* TextureFromPng(const TArray<uint8>& Png)
@@ -217,6 +256,17 @@ void UOKCharacterController::RefreshGalleryLabels()
 	if(!AnimationStatusId.IsEmpty()){const FString Keep=AnimationStatusId;ShowAnimationStatusId(*Keep);}
 	if(VideoMotionPanel)VideoMotionPanel->RefreshLabels();
 	Relist(GameSceneCombo,{TEXT("reader.anim.scene_by_source"),TEXT("reader.anim.scene_maker"),TEXT("reader.anim.scene_game"),TEXT("reader.anim.scene_h"),TEXT("reader.anim.scene_studio")});
+	// The pregnancy page: the check box's own word, and a list whose rows are the preset names.
+	RefreshPregnancyLabels();
+	// The hand combos' first row (跟隨動作) and every 手勢 N under it.
+	RefreshHandControls();
+	// The property page draws its own rows, its page counter and its status line from what is loaded.
+	if(PropertyRows)RebuildPropertyControls();
+	// Every animation source carries a word in front of its own name, and the labels remembered against
+	// their source paths are in the old language: each row is turned back into its source and written again.
+	RelabelGameSources(GameSourceCombo,&InteractionMotionSources);
+	// The clip list is made of those words too; it rebuilds itself from the open session.
+	if(PreviewActor&&GameClipCombo)BuildAnimationLookup();
 }
 
 TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
@@ -822,19 +872,20 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	Right->AddChild(OutfitNav);
 	// OK clothes (.okclothes): the shown outfit out, one in as the shown outfit (new card), or a game coordinate card in.
 	UHorizontalBox* OkClothesRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("OkClothesRow"));
-	auto OkClothesButton=[this,OkClothesRow](const TCHAR* Label,const TCHAR* Tip){
+	auto OkClothesButton=[this,OkClothesRow](const TCHAR* LabelId,const TCHAR* TipId){
 		UButton* Button=WidgetTree->ConstructWidget<UButton>();UTextBlock* Text=WidgetTree->ConstructWidget<UTextBlock>();
-		Text->SetText(FText::FromString(Label));Text->SetAutoWrapText(true);Button->AddChild(Text);Button->SetToolTipText(FText::FromString(Tip));
+		static_cast<UOKCharacterController*>(this)->OKSay(Text,LabelId);Text->SetAutoWrapText(true);Button->AddChild(Text);
+		static_cast<UOKCharacterController*>(this)->OKTip(Button,TipId);
 		OkClothesRow->AddChildToHorizontalBox(Button)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 		return Button;
 	};
-	OkClothesButton(TEXT("匯出服裝卡"),TEXT("把目前顯示的這套服裝存成服裝卡 .okclothes（另存資料夾，沒填就是 UserData/okclothes）；OK 卡的第三方模型一起帶走。"))
+	OkClothesButton(TEXT("reader.okclothes.export"),TEXT("reader.okclothes.export_tip"))
 		->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnExportOkClothes);
-	OkClothesButton(TEXT("套用服裝卡"),TEXT("選一張服裝卡 .okclothes，穿成目前角色的這套服裝並立刻顯示：衣服與身上的飾品換成服裝卡的，頭髮與頭上的飾品保留角色自己的（工作卡，原卡不變；要保留請另存）。"))
+	OkClothesButton(TEXT("reader.okclothes.apply"),TEXT("reader.okclothes.apply_tip"))
 		->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnWearOkClothes);
-	OkClothesButton(TEXT("只換衣服"),TEXT("同「套用服裝卡」，但角色自己的飾品全部保留，服裝卡的飾品都不穿，只換衣服。"))
+	OkClothesButton(TEXT("reader.okclothes.clothes_only"),TEXT("reader.okclothes.clothes_only_tip"))
 		->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnWearOkClothesOnly);
-	OkClothesButton(TEXT("轉換服裝卡"),TEXT("把遊戲的服裝卡（KoiKatuClothes）轉成 .okclothes。"))
+	OkClothesButton(TEXT("reader.okclothes.convert"),TEXT("reader.okclothes.convert_tip"))
 		->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnImportClothesCard);
 	Right->AddChild(OkClothesRow);
 	// Expressions, gaze and hand poses belong with the motion controls.
@@ -1328,7 +1379,7 @@ void UOKCharacterController::ScanAndShow()
 				const FString& Path=Files[I];
 				if(!OKIsHiddenCardPath(Path,Folder)&&(!UKKCardWorkspace::PortableSourcePath(Path).IsEmpty()||OKIsOriginalCharacterCard(Path)))
 				{FKKCardListEntry Entry;Entry.Path=Path;Entry.FileName=FPaths::GetCleanFilename(Path);Found.Add(MoveTemp(Entry));}
-				if(I%4==3||I+1==Files.Num())Busy->Report(float(I+1)/float(FMath::Max(1,Files.Num())),FString::Printf(TEXT("看資料夾裡哪些是人物卡（%d/%d）"),I+1,Files.Num()));
+				if(I%4==3||I+1==Files.Num())Busy->Report(float(I+1)/float(FMath::Max(1,Files.Num())),OKReaderMsg(TEXT("reader.cards.scanning"),OKReaderArgs(TEXT("done"),I+1,TEXT("total"),Files.Num())));
 			}
 			UE_LOG(LogTemp,Display,TEXT("Card wall scan (worker): %d of %d files are cards, %.2fs"),Found.Num(),Files.Num(),FPlatformTime::Seconds()-Began);
 			AsyncTask(ENamedThreads::GameThread,[Weak,Found=MoveTemp(Found),Folder,Generation,Busy]()mutable
@@ -1383,7 +1434,7 @@ void UOKCharacterController::FinishScan(const FString& Folder)
 	else if (InspectorText)
 	{
 		InspectorText->SetText(FText::FromString(
-			FString::Printf(TEXT("此目录没有角色卡：%s"), *Folder)));
+			OKReaderMsg(TEXT("reader.cards.none_in_folder"), OKReaderArgs(TEXT("path"), Folder))));
 	}
 }
 
@@ -1629,24 +1680,26 @@ void UOKCharacterController::SelectIndex(int32 Index)
 	// Which kind of card this is, in the two senses the page used to blur into one: an OK card (its resources are inside
 	// it) or an original card, and which game it came from. "种类 KKS" alone read as if an OK card were an original one,
 	// which is why the list of missing sibling zipmods under it looked like a defect in the card (2026-11-19).
-	Body += FString::Printf(TEXT("卡片 %s  来源 %s  性别 %d  性格 %d\n"),
-		bIndependentCards ? TEXT("OK 卡（资源在卡内）") : TEXT("原作卡"),
-		*KindName(Selected.Header.Kind), Selected.Sex, Selected.Personality);
-	Body += FString::Printf(TEXT("头 %d  头发前/后/侧/扩 %d/%d/%d/%d\n"),
-		Selected.Face.HeadId, Selected.Hair.Front.Id, Selected.Hair.Back.Id, Selected.Hair.Side.Id, Selected.Hair.Extension.Id);
-	Body += FString::Printf(TEXT("脸滑杆 %d  身体滑杆 %d  服装0 %d\n"),
-		Selected.Face.ShapeValueFace.Num(), Selected.Body.ShapeValueBody.Num(),
-		Selected.Outfits.Num() > 0 ? Selected.Outfits[0].Clothes.Num() : 0);
-	Body += FString::Printf(TEXT("UAR %d  服装 %d\n"), Selected.Resolves.Num(), OutfitIndex);
+	Body += OKReaderMsg(TEXT("reader.cardinfo.head"), OKReaderArgs(
+		TEXT("kind"), OKReaderT(bIndependentCards ? TEXT("reader.cardinfo.kind_ok") : TEXT("reader.cardinfo.kind_native")),
+		TEXT("source"), KindName(Selected.Header.Kind), TEXT("sex"), Selected.Sex,
+		TEXT("personality"), Selected.Personality)) + TEXT("\n");
+	Body += OKReaderMsg(TEXT("reader.cardinfo.head_hair"), OKReaderArgs(
+		TEXT("head"), Selected.Face.HeadId, TEXT("front"), Selected.Hair.Front.Id, TEXT("back"), Selected.Hair.Back.Id,
+		TEXT("side"), Selected.Hair.Side.Id, TEXT("extra"), Selected.Hair.Extension.Id)) + TEXT("\n");
+	Body += OKReaderMsg(TEXT("reader.cardinfo.sliders"), OKReaderArgs(
+		TEXT("face"), Selected.Face.ShapeValueFace.Num(), TEXT("body"), Selected.Body.ShapeValueBody.Num(),
+		TEXT("clothes"), Selected.Outfits.Num() > 0 ? Selected.Outfits[0].Clothes.Num() : 0)) + TEXT("\n");
+	Body += OKReaderMsg(TEXT("reader.cardinfo.uar"), OKReaderArgs(
+		TEXT("uar"), Selected.Resolves.Num(), TEXT("outfit"), OutfitIndex)) + TEXT("\n");
 	// An OK card is self-contained: it opens from its own okLc/okLt plus the shared resources and never looks for a
 	// zipmod again (AGENTS.md「OK 卡自足」). So the sibling-zipmod scan belongs to original cards only — run on an OK
 	// card it listed every recorded mod as "缺少同目錄 zipmod", which is not something an OK card can lack. A gap in an
 	// OK card's own resources shows up as an error when it is opened, not as a missing-zipmod note on this page.
 	if (bIndependentCards)
 	{
-		Body += FString::Printf(TEXT("OK 卡：%d 项 mod 资源都录在卡内（okLc／okLt），不需要同目录 zipmod 或游戏 mods/。\n"),
-			Selected.Resolves.Num());
-		Body += TEXT("可編輯身材；載入 3D 後另存 APNG：原卡圖 3 秒＋T-pose 三視圖各 1 秒。\n");
+		Body += OKReaderMsg(TEXT("reader.cardinfo.ok_mods"), OKReaderArgs(TEXT("count"), Selected.Resolves.Num())) + TEXT("\n");
+		Body += OKReaderT(TEXT("reader.cardinfo.editable")) + TEXT("\n");
 	}
 	else
 	{
@@ -1658,16 +1711,17 @@ void UOKCharacterController::SelectIndex(int32 Index)
 			// A card inside a game installation (dragged in from its UserData/chara/female, say) while the index is
 			// about another folder or not built yet: index that game's mods/ now, in the background.
 			StartInstalledModIndex(LocalMods.GameRoot / TEXT("mods"));
-			Body += FString::Printf(TEXT("  這張卡在原作遊戲資料夾裡（%s），正在背景建立它的 mods/ 索引；建好後重新選這張卡才列得出 zipmod。\n"), *LocalMods.GameRoot);
+			Body += TEXT("  ") + OKReaderMsg(TEXT("reader.cardinfo.indexing"), OKReaderArgs(TEXT("root"), LocalMods.GameRoot)) + TEXT("\n");
 		}
 		for (const FKKLocalModRequirement& Item : LocalMods.Resolve(Selected.Resolves))
 		{
-			const TCHAR* State = Item.Status == EKKLocalModStatus::Found ? TEXT("已找到；3D 轉換尚待支援") :
-				(Item.Status == EKKLocalModStatus::Conflict ? TEXT("GUID 衝突") : TEXT("缺少同目錄 zipmod"));
-			Body += FString::Printf(TEXT("  [%s] %s\n"), State, *Item.Guid);
+			// An FString: the word comes from the text table, whose buffer ends with this statement.
+			const FString State = OKReaderT(Item.Status == EKKLocalModStatus::Found ? TEXT("reader.cardinfo.mod_found") :
+				(Item.Status == EKKLocalModStatus::Conflict ? TEXT("reader.cardinfo.mod_conflict") : TEXT("reader.cardinfo.mod_missing")));
+			Body += FString::Printf(TEXT("  [%s] %s\n"), *State, *Item.Guid);
 		}
 		for (const FString& Diagnostic : LocalMods.Diagnostics) Body += Diagnostic + TEXT("\n");
-		Body += TEXT("可編輯身材；載入 3D 後另存 APNG：原卡圖 3 秒＋T-pose 三視圖各 1 秒。\n");
+		Body += OKReaderT(TEXT("reader.cardinfo.editable")) + TEXT("\n");
 	}
 	TSet<FString> Seen;
 	for (const FKKResolveInfo& Info : Selected.Resolves)
@@ -1679,7 +1733,7 @@ void UOKCharacterController::SelectIndex(int32 Index)
 		}
 		Seen.Add(Info.ModID);
 		const bool bHave = ModIndex.Find(Info.ModID) != nullptr;
-		Body += FString::Printf(TEXT("  %s %s\n"), bHave ? TEXT("[有]") : TEXT("[缺]"), *Info.ModID);
+		Body += FString::Printf(TEXT("  %s %s\n"), *OKReaderT(bHave ? TEXT("reader.cardinfo.have") : TEXT("reader.cardinfo.lack")), *Info.ModID);
 	}
 	if (InspectorText)
 	{
@@ -2565,7 +2619,7 @@ void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool b
 			{
 				if(!GameSourceMatchesSex(SelectedGameSource,Selected.Sex)) {SelectedGameSource.Empty();SelectedGameClip.Empty();SelectedStudioRow=NAME_None;}
 				GameSourceCombo->ClearOptions();
-				GameSourceCombo->AddOption(TEXT("基本動作"));
+				GameSourceCombo->AddOption(BaseMotionLabel());
 				for (const FString& Source : Actor->Session.ClipSources())
 				{
 					if(GameSourceMatchesSex(Source,Selected.Sex)) GameSourceCombo->AddOption(GameSourceLabel(Source));
@@ -2863,10 +2917,10 @@ void UOKCharacterController::RefreshHandControls()
 		UComboBoxString* A = HandCombos[Side * 2];
 		UComboBoxString* B = HandCombos[Side * 2 + 1];
 		A->ClearOptions(); B->ClearOptions();
-		A->AddOption(TEXT("跟隨動作"));
+		A->AddOption(OKReaderT(TEXT("reader.anim.src_follow")));
 		for (int32 Pattern = 0; Pattern < Count; ++Pattern)
 		{
-			const FString Name = FString::Printf(TEXT("手勢 %d"), Pattern);
+			const FString Name = OKReaderMsg(TEXT("reader.hand.gesture"), OKReaderArgs(TEXT("n"), Pattern));
 			A->AddOption(Name); B->AddOption(Name);
 		}
 		SelectedHandA[Side] = FMath::Clamp(SelectedHandA[Side], -1, Count - 1);
@@ -2958,7 +3012,7 @@ void UOKCharacterController::RefreshFaceControls()
         FaceCombos[Index]->ClearOptions();
         for (int32 Pattern = 0; Pattern < Count; ++Pattern)
             FaceCombos[Index]->AddOption(FString::Printf(TEXT("%s %d"),
-                Index == 0 ? TEXT("眼型") : TEXT("眉型"), Pattern));
+                *OKReaderT(Index == 0 ? TEXT("reader.face.eye_shape") : TEXT("reader.face.brow_shape")), Pattern));
         FaceCombos[Index]->SetIsEnabled(Count > 0);
         FaceOpenSliders[Index]->SetIsEnabled(Count > 0 && !Automatic);
         SelectedFacePattern[Index] = FMath::Clamp(SelectedFacePattern[Index], 0, FMath::Max(Count - 1, 0));
@@ -3202,9 +3256,9 @@ void UOKCharacterController::RefreshPairs(){
     }
     for(int32 I=0;I<Labels.Num();++I)if(Counts.FindRef(Labels[I])>1){auto Args=MakeShared<FJsonObject>();Args->SetNumberField(TEXT("id"),NativePairs[I]->GetNumberField(TEXT("id")));Labels[I]+=OKReaderMsg(TEXT("reader.pair.pose_duplicate"),Args);}
     if(PreviewActor->Session.IsPortable()){
-        PreparePairCatalogue(NativePairs,Labels);bSuppressPairControls=false;OnPairCategorySelected(TEXT("全部"),ESelectInfo::Direct);return;
+        PreparePairCatalogue(NativePairs,Labels);bSuppressPairControls=false;OnPairCategorySelected(OKReaderT(TEXT("reader.pair.all")),ESelectInfo::Direct);return;
     }
-    PreparePairCatalogue(NativePairs,Labels);bSuppressPairControls=false;OnPairCategorySelected(TEXT("全部"),ESelectInfo::Direct);
+    PreparePairCatalogue(NativePairs,Labels);bSuppressPairControls=false;OnPairCategorySelected(OKReaderT(TEXT("reader.pair.all")),ESelectInfo::Direct);
 }
 void UOKPartnerMaleButton::HandleClick(){if(Owner)Owner->SelectPartnerMale(Index);}
 void UOKClothesStateButton::HandleClick(){if(Owner)Owner->OnClothesState(Kind);}
@@ -3601,7 +3655,7 @@ void UOKCharacterController::LaunchAnimationPreparation(){
  auto* Game=UKKGameRoot::Get();if(!Game||!PreviewActor||!PreviewActor->Session.IsOpen()){PendingAnimationKind=-1;bAnimationPreparing=false;if(GameClipCombo)GameClipCombo->SetIsEnabled(true);ShowAnimationStatus(OKReaderT(TEXT("reader.anim.load_character_first")),true);return;}
  auto Job=MakeShared<FOKAnimationMenuJob>();Job->Kind=PendingAnimationKind;Job->Item=PendingAnimationItem;Job->Type=PendingAnimationType;PendingAnimationKind=-1;
  Job->Generation=AnimationPrepareGeneration;Job->LoadGeneration=LoadGeneration;Job->Root=Game->Root;Job->Actor=PreviewActor;Job->Start=FPlatformTime::Seconds();
- if(Job->Kind==0)Job->Source=Job->Item==TEXT("基本動作")?FString():GameSourceKey(Job->Item);
+ if(Job->Kind==0)Job->Source=Job->Item==BaseMotionLabel()?FString():GameSourceKey(Job->Item);
  else if(Job->Kind==1){if(const FName* Row=GameMotionRows.Find(Job->Item))Job->Row=*Row;else {Job->Key=GameRawClipKeys.FindRef(Job->Item);if(Job->Key.IsEmpty()){ShowAnimationStatus(OKReaderT(TEXT("reader.anim.animation_not_found")),true);if(GameClipCombo)GameClipCombo->SetIsEnabled(true);return;}FString Source,Clip;Job->Source=Job->Key.Split(TEXT("|"),&Source,&Clip)?Source:FString();}}
  else if(Job->Kind==3)Job->Source=GameSourceKey(Job->Item.TrimStartAndEnd());
  else if(Job->Kind==4){Job->Source=SelectedGameSource;Job->Key=SelectedGameClip;Job->Row=SelectedStudioRow;}
@@ -3663,7 +3717,7 @@ void UOKCharacterController::FinishAnimationPreparation(TSharedRef<FOKAnimationM
    const FString Error=Job->Error.IsEmpty()?((Job->Kind==0||Job->Kind==3)?OKReaderT(TEXT("reader.anim.source_has_no_motion")):OKReaderT(TEXT("reader.anim.prepare_failed_keep"))):Job->Error;
    ShowAnimationStatus(Error,true);if(InspectorText)InspectorText->SetText(FText::FromString(Error));
    // The failed source was never committed: keep its prior list and selector consistent.
-   if(Job->Kind==0&&GameSourceCombo){bSuppressClipCombo=true;GameSourceCombo->SetSelectedOption(SelectedGameSource.IsEmpty()?TEXT("基本動作"):GameSourceLabel(SelectedGameSource));bSuppressClipCombo=false;}
+   if(Job->Kind==0&&GameSourceCombo){bSuppressClipCombo=true;GameSourceCombo->SetSelectedOption(SelectedGameSource.IsEmpty()?BaseMotionLabel():GameSourceLabel(SelectedGameSource));bSuppressClipCombo=false;}
    // A clip or studio motion that failed: the menu goes back to what still plays, not left on the one that did not load.
    if((Job->Kind==1||Job->Kind==2)&&GameClipCombo){const FString Playing=AnimationOptionForSelection();bSuppressClipCombo=true;if(Playing.IsEmpty())GameClipCombo->ClearSelection();else GameClipCombo->SetSelectedOption(Playing);bSuppressClipCombo=false;}
    UE_LOG(LogTemp,Warning,TEXT("OK animation menu ready=0 kind=%d source=%s error=%s"),Job->Kind,*Job->Source,*Error);
@@ -3694,15 +3748,18 @@ void UOKCharacterController::AddAnimationSourceClips(const FString& Source, cons
   FString Bundle, Name;
   if (!Key.Split(TEXT("|"), &Bundle, &Name)) Name = Clip;
   if (!GameSourceMatchesSex(Bundle, Selected.Sex)) continue;
-  FString Group = TEXT("基本動作");
-  if (Bundle == TEXT("video:")) Group = TEXT("影片動作");
-  else if (Bundle.Contains(TEXT("studio"))) Group = TEXT("Studio 片段");
-  else if (Bundle.Contains(TEXT("h/anim/"))) Group = TEXT("H 動作");
-  else if (Bundle.Contains(TEXT("esthetic/"))) Group = TEXT("美容動作");
-  else if (Bundle.Contains(TEXT("adv/"))) Group = TEXT("對話動作");
-  else if (Bundle.Contains(TEXT("action/"))) Group = TEXT("日常動作");
-  else if (Bundle.Contains(TEXT("custom/"))) Group = TEXT("角色編輯動作");
-  if (Bundle.StartsWith(TEXT("states:"))) Group += TEXT("狀態");
+  // Only the word in front of the clip's own name: the row is looked up by GameRawClipKeys, never
+  // by reading this back out of the option.
+  const TCHAR* GroupId = TEXT("reader.anim.g_basic");
+  if (Bundle == TEXT("video:")) GroupId = TEXT("reader.anim.g_video");
+  else if (Bundle.Contains(TEXT("studio"))) GroupId = TEXT("reader.anim.g_studio");
+  else if (Bundle.Contains(TEXT("h/anim/"))) GroupId = TEXT("reader.anim.g_h");
+  else if (Bundle.Contains(TEXT("esthetic/"))) GroupId = TEXT("reader.anim.g_esthetic");
+  else if (Bundle.Contains(TEXT("adv/"))) GroupId = TEXT("reader.anim.g_talk");
+  else if (Bundle.Contains(TEXT("action/"))) GroupId = TEXT("reader.anim.g_daily");
+  else if (Bundle.Contains(TEXT("custom/"))) GroupId = TEXT("reader.anim.g_editor");
+  FString Group = OKReaderT(GroupId);
+  if (Bundle.StartsWith(TEXT("states:"))) Group += OKReaderT(TEXT("reader.anim.g_state_suffix"));
   const FString Base = Group + TEXT("：") + Name;
   FString Option = Base;
   int32 Suffix = 1;
@@ -3929,7 +3986,7 @@ void UOKCharacterController::OnGameClipSelected(FString SelectedItem, ESelectInf
             SelectedStudioRow=NAME_None;SelectedGameClip=Key;
             FString Source,Clip;SelectedGameSource=Key.Split(TEXT("|"),&Source,&Clip)?Source:FString();
             const bool Previous=bSuppressClipCombo;bSuppressClipCombo=true;
-            const FString Label=SelectedGameSource.IsEmpty()?TEXT("基本動作"):GameSourceLabel(SelectedGameSource);
+            const FString Label=SelectedGameSource.IsEmpty()?BaseMotionLabel():GameSourceLabel(SelectedGameSource);
             if(GameSourceCombo->FindOptionIndex(Label)<0)GameSourceCombo->AddOption(Label);
             GameSourceCombo->SetSelectedOption(Label);bSuppressClipCombo=Previous;
             RefreshGameAnimationParameters();ShowAnimationStatus(OKReaderT(TEXT("reader.anim.playing"))+SelectedItem);
@@ -3946,7 +4003,7 @@ void UOKCharacterController::OnGameSourceSelected(FString SelectedItem, ESelectI
 	}
 	if(!bAnimationPrepared){BeginAnimationPreparation(0,SelectedItem,SelectionType);return;}
 	CancelPairPreparation();
-	SelectedGameSource = SelectedItem == TEXT("基本動作") ? FString() : GameSourceKey(SelectedItem);
+	SelectedGameSource = SelectedItem == BaseMotionLabel() ? FString() : GameSourceKey(SelectedItem);
 	// Source browsing keeps the current animation until a prepared clip is chosen.
 	RefreshGameAnimationParameters();
 	bSuppressClipCombo = true;
@@ -3961,7 +4018,7 @@ void UOKCharacterController::SyncGameAnimationSelection(const FString& Key)
     FString Source,Clip;if(!Key.Split(TEXT("|"),&Source,&Clip)){Source.Reset();Clip=Key;}
     SelectedGameClip=Key;SelectedGameSource=Source;SelectedStudioRow=NAME_None;
     TGuardValue<bool> Suppress(bSuppressClipCombo,true);
-    if(GameSourceCombo){const FString Label=Source.IsEmpty()?TEXT("基本動作"):GameSourceLabel(Source);if(GameSourceCombo->FindOptionIndex(Label)<0)GameSourceCombo->AddOption(Label);GameSourceCombo->SetSelectedOption(Label);}
+    if(GameSourceCombo){const FString Label=Source.IsEmpty()?BaseMotionLabel():GameSourceLabel(Source);if(GameSourceCombo->FindOptionIndex(Label)<0)GameSourceCombo->AddOption(Label);GameSourceCombo->SetSelectedOption(Label);}
     AddAnimationSourceClips(FString(), {Key});
     PopulateGameClips({});
     RefreshGameAnimationParameters();
@@ -4039,7 +4096,7 @@ void UOKCharacterController::RefreshStudioCatalog()
 			if (Kind != TEXT("anime") && Kind != TEXT("hanime")) continue;
 			const FString Group = AnimationCatalog->GetCell(Table->Name, Row, TEXT("group_name"));
 			const FString Category = AnimationCatalog->GetCell(Table->Name, Row, TEXT("category_name"));
-			const FString Label = (Kind == TEXT("hanime") ? OKReaderT(TEXT("reader.anim.intimate_prefix")) : TEXT("工作室："))
+			const FString Label = (Kind == TEXT("hanime") ? OKReaderT(TEXT("reader.anim.intimate_prefix")) : OKReaderT(TEXT("reader.anim.src_studio_prefix")))
 				+ Group + TEXT(" / ") + Category;
 			StudioCategoryRows.FindOrAdd(Label).Add(Row);
             const FString Base=Label+TEXT(" / ")+AnimationCatalog->GetCell(Table->Name,Row,TEXT("name"));
@@ -4652,7 +4709,7 @@ void UOKCharacterController::RefreshInteractionMotionSources(){
     for(const auto& Source:Sources)if(GameSourceMatchesSex(Source,Selected.Sex)){
         const FString Label=GameSourceLabel(Source);InteractionMotionSources.Add(Label,Source);GameSourceCombo->AddOption(Label);
     }
-    if(!FOkSession::VideoClipNames().IsEmpty()){InteractionMotionSources.Add(TEXT("影片動作"),TEXT("video:"));GameSourceCombo->AddOption(TEXT("影片動作"));}
+    if(!FOkSession::VideoClipNames().IsEmpty()){const FString Video=OKReaderT(TEXT("reader.anim.src_video"));InteractionMotionSources.Add(Video,TEXT("video:"));GameSourceCombo->AddOption(Video);}
     const int32 Existing=GameSourceCombo->FindOptionIndex(GameSourceLabel(SelectedGameSource));
     GameSourceCombo->SetSelectedIndex(Existing>=0?Existing:0);
     if(const auto* Source=InteractionMotionSources.Find(GameSourceCombo->GetSelectedOption()))SelectedGameSource=*Source;

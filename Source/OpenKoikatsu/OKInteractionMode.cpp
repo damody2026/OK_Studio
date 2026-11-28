@@ -1,4 +1,5 @@
 #include "OKInteractionMode.h"
+#include "OKReaderText.h"
 #include "OKInteractionMod.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "OKCharacterController.h"
@@ -608,7 +609,7 @@ void AOKInteractionMode::Tick(float Delta){
     {TRACE_CPUPROFILER_EVENT_SCOPE(OK_IM_PreviewPreparation);if(!OwnController)Controller->TickPreviewPreparation();}
     if(!Activated){
         if(Controller->bLoadInFlight)return;
-        {TRACE_CPUPROFILER_EVENT_SCOPE(OK_IM_Activate);Controller->InteractionReturnLabel=ReturnLabel;Controller->ActivateInteraction();}
+        {TRACE_CPUPROFILER_EVENT_SCOPE(OK_IM_Activate);Controller->InteractionReturnLabel=ReturnLabel.IsEmpty()?OKReaderT(TEXT("reader.editor.back_to_editor")):ReturnLabel;Controller->ActivateInteraction();}
         if(!Controller->InteractionWidget)return;
         Activated=true;OriginalPosition=Controller->PreviewActor->GetActorLocation();
         if(bFitting){Controller->InteractionWidget->SetVisibility(ESlateVisibility::Collapsed);if(auto* PC=Cast<AOpenKoikatsuPlayerController>(Controller->GetOwningPlayer()))PC->SetPaintPreviewActive(false);}

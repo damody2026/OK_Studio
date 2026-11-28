@@ -46,7 +46,7 @@ bool RulesReady()
 
 const TArray<TPair<FString,FString>>& OKReaderLanguages()
 {
-	static const TArray<TPair<FString,FString>> Languages={{TEXT("zh-TW"),TEXT("繁體中文")},{TEXT("zh-CN"),TEXT("简体中文")},{TEXT("en"),TEXT("English")}};
+	static const TArray<TPair<FString,FString>> Languages={{TEXT("zh-TW"),/* OK_ENDONYM */ TEXT("繁體中文")},{TEXT("zh-CN"),/* OK_ENDONYM */ TEXT("简体中文")},{TEXT("en"),TEXT("English")}};
 	return Languages;
 }
 

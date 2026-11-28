@@ -451,7 +451,10 @@ public:
  UFUNCTION() void OnPregnancyEnabled(bool Value);
  UFUNCTION() void OnPregnancyPreset(FString Value,ESelectInfo::Type Type);
  UPROPERTY() TObjectPtr<UCheckBox> PregnancyEnabled;
+ // The check box's own word and the preset list: built once, so RefreshGalleryLabels writes them again.
+ UPROPERTY() TObjectPtr<UTextBlock> PregnancyEnabledLabel;
  UPROPERTY() TObjectPtr<UComboBoxString> PregnancyPreset;
+ void RefreshPregnancyLabels();
  UPROPERTY() TObjectPtr<UVerticalBox> PregnancyBox;
  bool bEditorModsDirty=false;
 
@@ -599,7 +602,7 @@ public:
 	FString PartnerCardPath;
 	UFUNCTION() void OnExitInteraction();
     // Shared interaction services; no card browser is constructed by this class.
-    FString InteractionReturnLabel=TEXT("返回人物編輯器");
+    FString InteractionReturnLabel;	// reader.editor.back_to_editor, filled in by the constructor and on a language change
     TFunction<void()> InteractionReturned;
     // What the player chose in the interaction scene (pair, state, clip, scene, motion) with the seconds since the
     // scene opened: returned with the interaction's result so her memory keeps the whole session (StreetSocial).

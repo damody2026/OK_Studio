@@ -258,7 +258,7 @@ void UOKVideoMotionPanel::Refresh(const FString& Select)
 		Combo->AddOption(Name);
 	}
 	int32 Index = Select.IsEmpty() ? INDEX_NONE : Combo->FindOptionIndex(Select);
-	if (Index < 0 && !Select.IsEmpty()) Index = Combo->FindOptionIndex(TEXT("【雙人】") + Select);
+	if (Index < 0 && !Select.IsEmpty()) Index = Combo->FindOptionIndex(TEXT("【雙人】") + Select);	// OK_IDENTITY: the prefix a pair motion's own name carries
 	Combo->SetSelectedIndex(Index > 0 ? Index : 0);
 }
 
@@ -429,7 +429,7 @@ void UOKVideoMotionPanel::OnStart()
 		if (Name.Contains(Bad)) { SetStatusId(TEXT("reader.video.bad_name"), true); return; }
 	const FString Exe = ImporterExe();
 	if (Exe.IsEmpty())
-	{ SetStatus(TEXT("找不到影片轉換程式 ok-video.exe，請先建置 Tools/ok-video（cargo-cuda.cmd build --release），見 Docs/VIDEO_MOTION.md。"), true); return; }
+	{ SetStatusId(TEXT("reader.video.no_tool"), true); return; }
 	{
 		TArray<FString> Tried;
 		if (OKVideoWeights(Exe, &Tried).IsEmpty())
@@ -493,9 +493,9 @@ void UOKVideoMotionPanel::ParseOutput(bool bFinal)
 		// Importer protocol: [步驟]/[資訊]/[1/2]/[2/2] progress, [錯誤] causes
 		// (API exception type and message, likely reason, log path), "round N"
 		// repair loop. Library logs, warnings and tqdm bars are ignored.
-		if (Clean.StartsWith(TEXT("[錯誤]"))) { ErrorLines.Add(Clean.Mid(4).TrimStart()); continue; }
+		if (Clean.StartsWith(TEXT("[錯誤]"))) { ErrorLines.Add(Clean.Mid(4).TrimStart()); continue; }	// OK_IDENTITY: ok-video's own output
 		const bool Stage = Clean.Len() > 4 && Clean[0] == TCHAR('[') && FChar::IsDigit(Clean[1]) && Clean[2] == TCHAR('/');  // [1/3]
-		const bool Progress = Stage || Clean.StartsWith(TEXT("[步驟]")) || Clean.StartsWith(TEXT("[資訊]"))
+		const bool Progress = Stage || Clean.StartsWith(TEXT("[步驟]")) || Clean.StartsWith(TEXT("[資訊]"))	// OK_IDENTITY: ok-video's own output
 			|| Clean.StartsWith(TEXT("round ")) || Clean.StartsWith(TEXT("wrote ")) || Clean.StartsWith(TEXT("pair fit"));
 		if (!Progress) continue;
 		LastLine = Clean.Left(200);

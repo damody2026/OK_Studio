@@ -160,9 +160,9 @@ void UOKReaderScreen::AddModCategory()
 		if(Spec->TryGetBoolField(TEXT("accessory"),bAccessory)&&bAccessory)
 		{
 			auto Chooser=MakeShared<FJsonObject>();Chooser->SetStringField(TEXT("kind"),TEXT("dropdown"));Chooser->SetStringField(TEXT("key"),TEXT("reader.mod_accessory_slot"));
-			Chooser->SetStringField(TEXT("label"),TEXT("飾品欄"));
+			Chooser->SetStringField(TEXT("label"),OKReaderT(TEXT("reader.mods.chooser_slot")));
 			TArray<TSharedPtr<FJsonValue>> Options;
-			for(int32 S=0;S<20;++S){auto O=MakeShared<FJsonObject>();O->SetStringField(TEXT("value"),FString::FromInt(S));O->SetStringField(TEXT("label"),FString::Printf(TEXT("飾品欄 %d"),S+1));Options.Add(MakeShared<FJsonValueObject>(O));}
+			for(int32 S=0;S<20;++S){auto O=MakeShared<FJsonObject>();O->SetStringField(TEXT("value"),FString::FromInt(S));O->SetStringField(TEXT("label"),OKReaderMsg(TEXT("reader.mods.chooser_slot_n"),OKReaderArgs(TEXT("n"),S+1)));Options.Add(MakeShared<FJsonValueObject>(O));}
 			Chooser->SetArrayField(TEXT("options"),Options);
 			auto Rule=MakeShared<FJsonObject>();Rule->SetStringField(TEXT("kind"),TEXT("separator"));
 			TArray<TSharedPtr<FJsonValue>> Items{MakeShared<FJsonValueObject>(Chooser),MakeShared<FJsonValueObject>(Rule)};

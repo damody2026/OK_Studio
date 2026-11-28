@@ -168,7 +168,7 @@ void UOKCharacterController::SyncBoneSliders(){
    (AnySide?Usable:Unusable).Add(Slider);
    if(auto Row=Cast<UPanelWidget>(Slider->ModRow))if(auto LabelBox=Cast<USizeBox>(Row->GetChildAt(0)))if(auto Label=Cast<UTextBlock>(LabelBox->GetContent()))
     Label->SetColorAndOpacity(FSlateColor(AnySide?FLinearColor(1.f,.72f,.35f):FLinearColor(.45f,.45f,.45f)));
-   Slider->ModRow->SetToolTipText(FText::FromString(Supported?TEXT("雙側顯示左側數值；拖動會同步雙側。左右可各自調整。") : AnySide?TEXT("選擇模型現有的左側或右側後即可調整。") : TEXT("目前模型沒有此骨骼。")));
+   Slider->ModRow->SetToolTipText(FText::FromString(OKReaderT(Supported?TEXT("reader.bone.both_sides_tip") : AnySide?TEXT("reader.bone.one_side_tip") : TEXT("reader.bone.missing_tip"))));
   }
   float Value=Slider->ModAxis>=4?0.f:1.f;
   for(const auto& B:*Bones){auto Bone=B->AsObject();if(!Bone.IsValid()||Bone->GetStringField(TEXT("name"))!=Name||Bone->GetIntegerField(TEXT("location"))>=10)continue;
@@ -189,7 +189,7 @@ void UOKCharacterController::SyncBoneSliders(){
 bool UOKCharacterController::CommitEditorMods(const TSharedPtr<FJsonObject>& Mods){
  FString Json;FJsonSerializer::Serialize(Mods.ToSharedRef(),TJsonWriterFactory<>::Create(&Json));TArray<uint8> Extended;
  if(!FOkSession::EncodeEditorMods(Selected.RawBlocks.FindRef(TEXT("KKEx")),Json,Extended)){
-  if(InspectorText)InspectorText->SetText(FText::FromString(TEXT("模組資料版本或格式不支援，未覆寫角色資料。")));
+  if(InspectorText)InspectorText->SetText(FText::FromString(OKReaderT(TEXT("reader.bone.mod_unsupported"))));
   SyncBoneSliders();return false;
  }
  Selected.RawBlocks.Add(TEXT("KKEx"),MoveTemp(Extended));

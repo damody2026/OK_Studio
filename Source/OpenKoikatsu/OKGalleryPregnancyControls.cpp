@@ -20,10 +20,13 @@
 #include "OKReaderMods.h"
 
 void UOKCharacterController::BuildPregnancyControls(){
- BoneCategoryCombo->AddOption(TEXT("腹部形變"));PregnancyBox=WidgetTree->ConstructWidget<UVerticalBox>();
- PregnancyEnabled=WidgetTree->ConstructWidget<UCheckBox>();auto EnabledLabel=WidgetTree->ConstructWidget<UTextBlock>();EnabledLabel->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",16));EnabledLabel->SetAutoWrapText(true);EnabledLabel->SetText(FText::FromString(TEXT("啟用腹部形變")));
+ // The row is registered with its key, like every other bone category: SelectBoneCategory("belly")
+ // (the 懷孕 page's bone_category) looks the row up by key, and RefreshBoneCategoryLabels builds the
+ // whole list from the keys -- a row added by word alone was not found and was dropped on a language change.
+ BoneCategoryKeys.Add(TEXT("belly"));BoneCategoryCombo->AddOption(BoneCategoryLabel(TEXT("belly")));PregnancyBox=WidgetTree->ConstructWidget<UVerticalBox>();
+ PregnancyEnabled=WidgetTree->ConstructWidget<UCheckBox>();auto EnabledLabel=WidgetTree->ConstructWidget<UTextBlock>();EnabledLabel->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",16));EnabledLabel->SetAutoWrapText(true);PregnancyEnabledLabel=EnabledLabel;EnabledLabel->SetText(FText::FromString(OKReaderT(TEXT("reader.preg.enable"))));
  PregnancyEnabled->SetContent(EnabledLabel);PregnancyEnabled->SetIsChecked(true);PregnancyEnabled->OnCheckStateChanged.AddDynamic(this,&UOKCharacterController::OnPregnancyEnabled);PregnancyBox->AddChild(PregnancyEnabled);
- PregnancyPreset=WidgetTree->ConstructWidget<UOKComboBoxString>();for(const auto& Preset:OKPregnancyPresets)PregnancyPreset->AddOption(Preset.Label);
+ PregnancyPreset=WidgetTree->ConstructWidget<UOKComboBoxString>();for(const auto& Preset:OKPregnancyPresets)PregnancyPreset->AddOption(OKReaderT(Preset.LabelId));
  PregnancyPreset->SetSelectedIndex(0);PregnancyPreset->OnSelectionChanged.AddDynamic(this,&UOKCharacterController::OnPregnancyPreset);PregnancyBox->AddChild(PregnancyPreset);
  struct FControl{const TCHAR* Key;const TCHAR* LabelId;float Min;float Max;};
  const FControl Controls[]={
@@ -61,7 +64,8 @@ void UOKCharacterController::OnPregnancyEnabled(bool Value){
 void UOKCharacterController::OnPregnancyPreset(FString Value,ESelectInfo::Type Type){
  if(bSyncingBoneControls||InteractionWidget||InteractionScene||bEnterInteractionAfterLoad)return;TSharedPtr<FJsonObject> Mods;
  if(!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(EditorModsJson()),Mods))return;
- for(const auto& Preset:OKPregnancyPresets)if(Value==Preset.Label||Value==Preset.Name){TSharedPtr<FJsonObject> Preg;
+ // Either the word on the row or the preset's own name (the MCP and ok.* commands send the name).
+ for(const auto& Preset:OKPregnancyPresets)if(Value==OKReaderT(Preset.LabelId)||Value==Preset.Name){TSharedPtr<FJsonObject> Preg;
   if(FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(FString(Preset.Json)),Preg)){Mods->SetObjectField(TEXT("pregnancy"),Preg);CommitEditorMods(Mods);SyncBoneSliders();}break;
  }
 }
@@ -91,4 +95,17 @@ void UOKCharacterController::OnBodyPhysicsChanged(const FString& Parameter,float
  if(bSyncingBoneControls||InteractionWidget||InteractionScene||bEnterInteractionAfterLoad||!FMath::IsFinite(NewValue))return;
  if(Parameter==TEXT("bustSoftness"))Selected.Body.BustSoftness=NewValue;else if(Parameter==TEXT("bustWeight"))Selected.Body.BustWeight=NewValue;else return;
  bEditorModsDirty=true;OKReaderMods::PropertyChanged(this,TEXT("physics.")+Parameter);
+}
+
+// Built once in BuildPregnancyControls: the check box's own word and the preset rows are written
+// again when the language changes (RefreshGalleryLabels). A UComboBoxString cannot rename one row,
+// so the list is made again and the row that was chosen is chosen again.
+void UOKCharacterController::RefreshPregnancyLabels()
+{
+ if(PregnancyEnabledLabel)PregnancyEnabledLabel->SetText(FText::FromString(OKReaderT(TEXT("reader.preg.enable"))));
+ if(!PregnancyPreset||PregnancyPreset->GetOptionCount()==0)return;
+ const int32 Row=FMath::Max(PregnancyPreset->GetSelectedIndex(),0);
+ PregnancyPreset->ClearOptions();
+ for(const auto& Preset:OKPregnancyPresets)PregnancyPreset->AddOption(OKReaderT(Preset.LabelId));
+ PregnancyPreset->SetSelectedIndex(FMath::Min(Row,PregnancyPreset->GetOptionCount()-1));
 }

@@ -180,16 +180,34 @@ if(OKReaderSetLanguage(*Value))
 4. 開機時只建一次的控制項 → 把它掛進上表某一支 `Refresh*Labels()`。
 5. 送出前跑 `Tools\lua\lua.exe Tools\tests\test_reader_text.lua`，並在繁體下確認一字不差、log 沒有 `table has no id`。
 
-## 目前進度（2026-11-28）
+## 目前進度（2026-11-28，UI-7 收尾）
+
+**會畫出來的字已經全部入表。** `Tools\lua\lua.exe Tools\list_reader_screen_text.lua` 的 `screen` 與 `?`
+兩格都是 0，而且這件事現在有守門員：`Tools/tests/test_reader_text.lua` 的
+`no_new_hardcoded_screen_text` 用同一份分類，只要再出現一條畫面上的寫死中文，或一條沒人判過的，
+測試就 FAIL。（反面測試做過兩次：加一行 `SetText(TEXT("…"))` 抓得到，加一行誰都不碰的
+`const FString X=TEXT("…")` 也抓得到，兩次都移掉了。）
 
 | | |
 |---|---|
-| 文字表 `reader.*` id（三語一致） | 884 |
-| 還寫死在程式裡的中文 | 1432 條 — 其中 `data` 2261 個字面量（動作名字典與 ABMX 名）與 `api` 55 條照規矩不搬 |
-| 還要搬的 | `--screen` 約 120 條、`--unknown` 約 430 條。**`OKReaderScreen.cpp` 的大宗不是畫面字**：內建後備頁面樹（`pages.json` 讀不到才用，正常開機看不到，例如「材質貼圖」頁）、`ok.ReaderScreen` 的
-主控台報告與頁面定義檔的檢查訊息，都照規矩不搬。它真的會畫出來的字已經搬完（鏡頭列、進度條的秒、
-搜尋提示、HairDeck 頁、瞳孔覆蓋貼圖頁、服裝卡清單）。剩下的畫面字集中在 `OKGalleryWidget.cpp` 57（卡片資訊那一段的中英混排、`GameSourceCombo` 那組兼當 map key 的選項字，要先拆值與顯示字）、`OKReaderModPage.cpp` 21、`OKReaderPageItems.cpp` 8；`OKMotionLabelZh.cpp` 1069 與 `OKCharacterMCP*` 55 照規矩不搬。`OKVideoMotionPanel.cpp` 已搬完（剩的 5 條是 `ok-video.exe` 的建置指引與 `[錯誤]`／`[步驟]` 這類輸出比對字）|
-| 另外知道還沒做的 | `PluginTitle`、陰影 ramp 的名字（街區 `ui.toml` 的繁體資料表，與動作名字典同一類）、**內建後備頁面樹永遠是繁體**（`OKReaderScreen.cpp` 的 `BuildBuiltinPages`：只有在我們自己的 `pages.json` 壞掉、讀不出來時才會出現，所以不入表；真的走到它，左欄與子頁會是繁體，而那本身就代表定義檔出了問題） |
+| 文字表 `reader.*` id（三語一致） | 977 |
+| 還寫死在程式裡的中文 | 1355 條，**全部都判過不搬**，分成下面六類 |
+
+| 類別 | 幾條 | 為什麼不搬，影響是什麼 |
+|---|---:|---|
+| `data` 來源資料的譯名字典 | 2261 個字面量（`OKMotionLabelZh.cpp`、`OKBoneControls.h`） | 它們不是 UI 的句子，是原作日文動作名與 ABMX 骨骼名的中文讀法，一列對一個來源識別碼；`OKBoneControls.h` 還是 `Tools/generate_bone_controls.lua` 產生的，手改會被蓋掉。**影響**：簡體與英文下這些名字是繁體。要做就是另外出一份簡體／英文字典，不是搬進 `ui_text.toml`。 |
+| `def` 定義檔檢查與內建後備頁面樹 | 169（`OKReaderScreen.cpp` 的 `BuildBaseCategories`、`ShowPagesErrors`、`BuildModItem(s)`、`OKReaderPageItems::Build`） | 檢查訊息只在我們自己的 `pages.json`／mod 的頁面定義壞掉時才印；後備頁面樹只在 `pages.json` 讀不出來時才建得起來。**影響**：真的走到它，左欄與子頁會是繁體——而那本身就代表定義檔出了問題，不是給使用者看的畫面。 |
+| `api` 外部介面的鍵 | 80（`OKCharacterMCP*`、行末標 `OK_IDENTITY` 的那些） | agent 與 `ok.*` 指令對這些字串做字面比對：設定頁欄位的 MCP 鍵、頁面自己的 `Name`、控制項路徑前綴、光影預設在舊 ini 裡的值、`ok-video` 輸出的 `[錯誤]`／`[步驟]`。跟著介面語言換就會壞掉。**影響**：無——它們本來就不畫在畫面上（畫出來的那一份另有 `name_id`／`LabelId`）。 |
+| `log` 只進 log 或主控台 | 29（`UE_LOG`、`FAutoConsoleCommand`、`ok.ReaderScreen` 的 audit、`ok.ReaderUI` 的 `OutNote`） | 開發者讀的，不在畫面上。**影響**：無。 |
+| `fb` 備援字 | 6（`OKReaderUi.cpp` 的 `Sets()`） | 這份靜態清單在語言還不知道的時候就建好了；畫出來的那一份走 `reader.settings.uiset_*`，讀不到才落回它。**影響**：只有文字表整個壞掉時才看得到。 |
+| `own` 各語言自己的寫法 | 2（語言選單的「繁體中文」「简体中文」，行末標 `OK_ENDONYM`） | 語言的名字用它自己的語言寫，本來就不該跟著介面語言換。**影響**：無，這是對的。 |
+
+還沒做完的（都不是「寫死的中文」，是別的缺口）：
+
+| | |
+|---|---|
+| 建一次的滑桿列不跟著換語言 | **懷孕頁與骨骼頁的滑桿名、每列的「重置」在換語言後仍是原本那個語言**（字在表裡，只是沒人重寫它們）。`BuildPregnancyControls`／`BuildBoneControls` 建完就不再碰那些 `UTextBlock`。要補的是把 `LabelId` 記在 `UOKShapeSlider` 上，再加一支 `RefreshSliderLabels()` 掛進 `RefreshGalleryLabels()`。 |
+| 其他 | `PluginTitle`（要 dui 那邊重新量）、陰影 ramp 的名字（街區 `ui.toml` 的繁體資料表，與動作名字典同一類）。 |
 
 **開機首帧的缺字不是 bug。** 2026-11-28 量過：讀卡器第一帧偶爾會把「進入1對1互動場景」畫成「入1 1 動」那樣，第二帧就正常，是 DreamGUI 的字形快取在暖機。三種語言都看過，**繁體、简体、English 都只有首帧**（英文的字形集小，連首帧都沒缺過），所以不改。要是哪天英文下持續缺字，那就不是暖機了。
 

@@ -1,4 +1,5 @@
 #include "OKAppearanceCardJob.h"
+#include "OKReaderText.h"
 #include "KKCardReader.h"
 #include "KKCardWriter.h"
 #include "KKRustExtract.h"
@@ -21,7 +22,7 @@ bool FOKAppearanceCardJob::Run(const FString& Input, const FString& Output,
     double Start = FPlatformTime::Seconds();
     const bool Saved = UKKCardWriter::SaveWithEdits(Card, Input, Error);
     SaveMs = (FPlatformTime::Seconds() - Start) * 1000.;
-    if (!Saved) { Error = TEXT("保存編輯快照失敗：") + Error; return false; }
+    if (!Saved) { Error = OKReaderT(TEXT("reader.appearance.save_snapshot_failed")) + Error; return false; }
     Start = FPlatformTime::Seconds();
     const bool Requested = Request(Error);
     RequestMs = (FPlatformTime::Seconds() - Start) * 1000.;
@@ -30,7 +31,7 @@ bool FOKAppearanceCardJob::Run(const FString& Input, const FString& Output,
     Start = FPlatformTime::Seconds();
     const bool Loaded = UKKCardReader::LoadFromFile(Output, Card, Error);
     ReadMs = (FPlatformTime::Seconds() - Start) * 1000.;
-    if (!Loaded) { Error = TEXT("讀取新卡片失敗：") + Error; return false; }
+    if (!Loaded) { Error = OKReaderT(TEXT("reader.appearance.read_new_card_failed")) + Error; return false; }
     return true;
 }
 

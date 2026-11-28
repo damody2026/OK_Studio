@@ -310,7 +310,7 @@ void UOKCharacterController::RefreshAppearanceCatalog(bool bSelectNewestSlot){
   // What the card has now: marked in the grid; a mod not installed here is told in the status line.
   G->AppearanceCurrent.Reset();const TSharedPtr<FJsonObject>* Current=nullptr;
   if(Data->TryGetObjectField(TEXT("current"),Current))for(const auto& P:(*Current)->Values){const TSharedPtr<FJsonObject> O=P.Value.IsValid()?P.Value->AsObject():nullptr;if(!O)continue;const FString Key(P.Key);G->AppearanceCurrent.Add(Key,O);FString Item;if(O->TryGetStringField(TEXT("item"),Item)&&!Item.IsEmpty())G->AppearanceSelectedKeys.Add(Key,Item);}
-  FString Chosen=TEXT("眉毛種類");for(auto T:G->AppearanceTargets){if(bSelectNewestSlot&&T->GetStringField(TEXT("key")).StartsWith(TEXT("accessory"))&&T->GetIntegerField(TEXT("category"))==121)Chosen=TargetLabel(T);}
+  FString Chosen=TEXT("眉毛種類");	// OK_IDENTITY: the appearance catalogue's own target labelfor(auto T:G->AppearanceTargets){if(bSelectNewestSlot&&T->GetStringField(TEXT("key")).StartsWith(TEXT("accessory"))&&T->GetIntegerField(TEXT("category"))==121)Chosen=TargetLabel(T);}
   G->AppearanceCatalogPath=G->Entries.IsValidIndex(G->SelectedIndex)?G->Entries[G->SelectedIndex].Path:FString();G->AppearanceCatalogOutfit=G->OutfitIndex;
   G->RefreshAccessorySlots();
   // A slot just added: the reader's 飾品 page moves to it (its scope is one slot's categories).

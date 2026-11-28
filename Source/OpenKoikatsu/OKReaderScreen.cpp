@@ -638,9 +638,10 @@ UOKReaderScreen* UOKReaderScreen::Open(UOKCharacterController* Controller)
 		AsyncTask(ENamedThreads::GameThread,[Weak]()
 		{
 			UOKReaderScreen* Self=Weak.Get();if(!IsValid(Self))return;
-			for(int32 I=0;I<Self->Categories.Num();++I)if(Self->Categories[I].Name==TEXT("設定／介面"))
+						// a page is found by its own Name from pages.json, never by the word drawn on the rail
+			for(int32 I=0;I<Self->Categories.Num();++I)if(Self->Categories[I].Name==TEXT("設定／介面"))	// OK_IDENTITY
 			{
-				const int32 Sub=Self->Categories[I].Groups.IndexOfByPredicate([](const FGroup& Each){return Each.Name==TEXT("遊戲目錄");});
+				const int32 Sub=Self->Categories[I].Groups.IndexOfByPredicate([](const FGroup& Each){return Each.Name==TEXT("遊戲目錄");});	// OK_IDENTITY: the sub-page's own Name
 				Self->ShowCategory(I,FMath::Max(0,Sub));return;
 			}
 		});
@@ -651,6 +652,8 @@ UOKReaderScreen* UOKReaderScreen::Open(UOKCharacterController* Controller)
 	}
 	return Screen;
 }
+
+static FString SetWord(const FString& Set,const TCHAR* Suffix,const FString& Fallback);	// below, with the UI set page
 
 bool UOKReaderScreen::SwitchTo(const FString& Name,FString& OutNote)
 {
@@ -672,7 +675,7 @@ bool UOKReaderScreen::SwitchTo(const FString& Name,FString& OutNote)
 	}
 	// Building the other set's screen is a page build per tab plus the card tiles: over half a second on a full folder,
 	// so it says what it is doing (Docs/READER_BUSY_PROGRESS.md).
-	OKBusy::FScope Busy(FString::Printf(TEXT("切換介面：%s"),*Wanted->Label));
+	OKBusy::FScope Busy(OKReaderMsg(TEXT("reader.chrome.switching_ui"),OKReaderArgs(TEXT("name"),SetWord(Wanted->Name,TEXT(""),Wanted->Label))));
 	if(Up)
 	{
 		// Decodes on worker threads stop reporting to a screen that is going away, and its tiles let go of the pictures.
@@ -3064,7 +3067,8 @@ void UOKReaderScreen::BuildGameRootPage(UDreamWidget* Page)
 	UKKGameRoot* Game=UKKGameRoot::Get();
 	const FString Root=Game?Game->Root:FString();
 	// The first argument is the field's key for the game MCP, not a word on the screen: it stays as it is.
-	RootInput=Field(Page,TEXT("遊戲目錄"),OKReaderT(TEXT("reader.settings.root_caption")),Root,OKReaderT(TEXT("reader.settings.root_hint")),
+	RootInput=Field(Page,TEXT("遊戲目錄"),	// OK_IDENTITY: the field key the game MCP addresses, never a word on the screen
+		OKReaderT(TEXT("reader.settings.root_caption")),Root,OKReaderT(TEXT("reader.settings.root_hint")),
 		[this](const FString& Typed){CheckGameRoot(Typed);},
 		// Saved the same way ok.ReaderScreen's folder command saves it: a new game folder also gets its mods index.
 		[this](const FString& Typed){ApplyFolderSetting(false,Typed,Typed.IsEmpty());},
@@ -3072,7 +3076,8 @@ void UOKReaderScreen::BuildGameRootPage(UDreamWidget* Page)
 		[](){UKKGameRoot::ClearUserRoot();return UKKGameRoot::Get()->Root;});
 	RootStatus=Text(Page,FString());
 	const FString Library=Game?Game->LocalLibrary:FString();
-	LibraryInput=Field(Page,TEXT("本機模型庫"),OKReaderT(TEXT("reader.settings.library_caption")),Library,OKReaderT(TEXT("reader.settings.library_hint")),
+	LibraryInput=Field(Page,TEXT("本機模型庫"),	// OK_IDENTITY: the field key the game MCP addresses, never a word on the screen
+		OKReaderT(TEXT("reader.settings.library_caption")),Library,OKReaderT(TEXT("reader.settings.library_hint")),
 		[this](const FString& Typed){CheckLocalLibrary(Typed);},
 		[this](const FString& Typed){ApplyFolderSetting(true,Typed,Typed.IsEmpty());},
 		[this](){return PickFolder(OKReaderT(TEXT("reader.settings.pick_library_title")),UKKGameRoot::ResolvedLocalLibrary());},
@@ -3222,7 +3227,8 @@ void UOKReaderScreen::ShowTab(int32 Index)
 	for(int32 I=0;I<Categories.Num();++I)
 	{
 		if(First==INDEX_NONE&&Categories[I].Tab==Tab)First=I;
-		if(RailHost&&Categories[I].Name==TEXT("設定／介面"))if(UDreamWidget* Gap=MakePanel(RailHost,false,0.f)){RailSpacers.Add(Gap);if(auto* Slot=Gap->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);}
+		// the rail's gap sits before 設定／介面: the page's own Name from pages.json, not the word drawn
+		if(RailHost&&Categories[I].Name==TEXT("設定／介面")/* OK_IDENTITY */)if(UDreamWidget* Gap=MakePanel(RailHost,false,0.f)){RailSpacers.Add(Gap);if(auto* Slot=Gap->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);}
 		UOKDreamControl* B=MakeOwnButton(RailHost,PageText(Categories[I].Name,Categories[I].NameId),[this,I](){ShowCategory(I);});
 		if(B){B->SetWidth(OKReaderUi::Active().Style.RailButtonWidth);if(auto* Slot=B->GetPanelSlot())Slot->SetHorizontalAlignment(EDreamPanelHorizontalAlignment::Fill);RailButtons.Add(B);}
 	}

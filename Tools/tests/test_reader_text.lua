@@ -181,6 +181,29 @@ local TABLES = {}
 for _, lang in ipairs(LANGS) do TABLES[lang] = table_ids(lang) end
 local ASKED = asked_ids()
 
+-- 同一個區段裡寫兩次同一個鍵：TOML 讀不下去，整張表開不起來，畫面上每一條字都變成 id
+-- （2026-11-28 就是這樣，reader.mods.accessory_slot 重覆）。
+T:case("no_id_is_written_twice", function(t)
+  local twice = {}
+  for _, lang in ipairs(LANGS) do
+    local text = assert(read(TABLE_DIR:format(lang)))
+    local seen, section = {}, nil
+    for line in text:gmatch("[^\r\n]+") do
+      local name = line:match("^%[([^%]]+)%]")
+      if name then section = name
+      elseif section then
+        local key = line:match("^%s*([%w_]+)%s*=")
+        if key then
+          local full = section .. "." .. key
+          if seen[full] then twice[#twice + 1] = lang .. " " .. full else seen[full] = true end
+        end
+      end
+    end
+  end
+  table.sort(twice)
+  t:eq(twice, {})
+end)
+
 T:case("the_three_tables_hold_the_same_ids", function(t)
   local missing = {}
   for _, lang in ipairs(LANGS) do
@@ -282,8 +305,30 @@ T:case("the_dangling_pointer_check_catches_both_shapes", function(t)
   t:eq(fine, {})
 end)
 
+-- 會畫出來的字已經全部入表（UI-7 第十二批）。這一項是守門員：以後有人再寫死一條畫面上的中文，
+-- 這裡就 FAIL。分類用的是 Tools/list_reader_screen_text.lua 那一份規則（screen／log／api／data／
+-- def／fb／own），不在這裡另寫一套；判斷不了的會落進「?」，那也要 FAIL——每一條都要有人判過。
+local function buckets()
+  OK_READER_TEXT_AS_MODULE = true
+  local scan = dofile("Tools/list_reader_screen_text.lua")
+  OK_READER_TEXT_AS_MODULE = nil
+  return scan
+end
+
+T:case("no_new_hardcoded_screen_text", function(t)
+  local scan = buckets()
+  local left = {}
+  for _, row in ipairs(scan.listed) do
+    if row.tag == "screen" or row.tag == "?" then
+      left[#left + 1] = row.tag .. " " .. row.where .. "	" .. row.what
+    end
+  end
+  table.sort(left)
+  t:eq(left, {})
+end)
+
 -- 還剩多少條寫死的中文（和 Tools/count_reader_text.lua 同一個數法）：只報數，不讓測試失敗——
--- 這個數要一批一批往下掉，到 0 之前它不是錯，是進度。
+-- 剩下的都是判過不搬的那幾類（動作名字典、後備頁面樹與主控台報告、MCP 的鍵）。
 local function hardcoded()
   local total, files = 0, 0
   local function walk(dir)

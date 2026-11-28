@@ -1,4 +1,5 @@
 #include "OKCardListView.h"
+#include "OKReaderText.h"
 #include "OKGalleryWidget.h"
 #include "OKCardRowButton.h"
 #include "Blueprint/WidgetTree.h"
@@ -49,6 +50,8 @@ void UOKCardListEntry::RefreshLabel()
  Button->Owner=Valid?G:nullptr;Button->Index=Valid?Item->Index:INDEX_NONE;
  if(!Valid){Label->SetText(FText::GetEmpty());return;}
  const auto& E=G->Entries[Item->Index];
- const TCHAR* Kind=E.Kind==EKKCardKind::KKS?TEXT("KKS"):E.Kind==EKKCardKind::KK?TEXT("KK"):E.Kind==EKKCardKind::KKSP?TEXT("KKSP"):TEXT("卡片");
- Label->SetText(FText::FromString(FString::Printf(TEXT("%s %s  [%s]  %s"),*E.LastName,*E.FirstName,Kind,*E.FileName)));
+ // An FString, not a const TCHAR*: the last arm comes from the text table, whose FString ends with
+ // this statement (Docs/READER_I18N.md).
+ const FString Kind=E.Kind==EKKCardKind::KKS?TEXT("KKS"):E.Kind==EKKCardKind::KK?TEXT("KK"):E.Kind==EKKCardKind::KKSP?FString(TEXT("KKSP")):OKReaderT(TEXT("reader.cards.kind_other"));
+ Label->SetText(FText::FromString(FString::Printf(TEXT("%s %s  [%s]  %s"),*E.LastName,*E.FirstName,*Kind,*E.FileName)));
 }

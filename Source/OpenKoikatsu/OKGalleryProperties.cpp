@@ -67,9 +67,10 @@ void UOKCharacterController::OnOpenProperties(){
   G->EditorUnknownPluginSectionsCard=G->Entries.IsValidIndex(G->SelectedIndex)?G->Entries[G->SelectedIndex].Path:FString();G->EditorUnknownPluginSectionsOutfit=G->OutfitIndex;
   if(Unknown)for(auto V:*Unknown){const FString S=V->AsString();if(!S.IsEmpty())G->EditorUnknownPluginSections.Add(S);}
   G->RebuildPropertyControls();
-  if(!G->EditorUnknownPluginSections.IsEmpty())G->PropertyStatus->SetText(FText::FromString(FString::Printf(
-   TEXT("這張卡有 %d 個尚未支援的外掛區段，內容不會顯示也不會被改到：%s"),
-   G->EditorUnknownPluginSections.Num(),*FString::Join(G->EditorUnknownPluginSections,TEXT("、")))));},CardJob);
+  if(!G->EditorUnknownPluginSections.IsEmpty())G->PropertyStatus->SetText(FText::FromString(
+   OKReaderMsg(TEXT("reader.props.unknown_sections"),OKReaderArgs(
+    TEXT("count"),G->EditorUnknownPluginSections.Num(),
+    TEXT("names"),FString::Join(G->EditorUnknownPluginSections,TEXT("、"))))));},CardJob);
 }
 void UOKCharacterController::OnPropertySearch(const FText& Value){PropertyPage=0;RebuildPropertyControls();}
 void UOKCharacterController::OnPropertyPrev(){PropertyPage=FMath::Max(0,PropertyPage-1);RebuildPropertyControls();}
@@ -79,7 +80,7 @@ void UOKCharacterController::SetEditorProperty(const FString& Key,TSharedPtr<FJs
  TSharedPtr<FJsonValue> BaseValue;for(auto P:EditorProperties)if(P->GetStringField(TEXT("key"))==Key){BaseValue=P->Values[TEXT("value")];break;}
  // reader.property_change only for a value that changed: the page writes every row's value back when it is built.
  {const TSharedPtr<FJsonValue>* Was=PendingProperties.Find(Key);if(!Equal(Was?*Was:BaseValue,Value))OKReaderMods::PropertyChanged(this,Key);}
- const bool Same=Equal(BaseValue,Value);if(Same)PendingProperties.Remove(Key);else PendingProperties.Add(Key,Value);RefreshPropertyColor();PropertyStatus->SetText(FText::FromString(FString::Printf(TEXT("已修改 %d 項；按「套用並更新角色」產生可保存的外觀。"),PendingProperties.Num())));}
+ const bool Same=Equal(BaseValue,Value);if(Same)PendingProperties.Remove(Key);else PendingProperties.Add(Key,Value);RefreshPropertyColor();PropertyStatus->SetText(FText::FromString(OKReaderMsg(TEXT("reader.props.changed"),OKReaderArgs(TEXT("count"),PendingProperties.Num()))));}
 void UOKCharacterController::OnResetProperties(){if(bPropertyBusy)return;PendingProperties.Reset();RebuildPropertyControls();}
 void UOKCharacterController::ResetEditorProperty(const FString& Key){if(bPropertyBusy)return;PendingProperties.Remove(Key);RebuildPropertyControls();}
 void UOKCharacterController::OnPropertyColorTarget(FString Option,ESelectInfo::Type SelectionType){PropertyColorKey=PropertyColorLabels.FindRef(Option);RefreshPropertyColor();}
@@ -89,7 +90,7 @@ void UOKCharacterController::RefreshPropertyColor(){
  const FColor C(Channels[0],Channels[1],Channels[2],Channels[3]);PropertyColorHex->SetText(FText::FromString(TEXT("#")+C.ToHex()));PropertyColorSwatch->SetBrushColor(FLinearColor::FromSRGBColor(C));
 }
 void UOKCharacterController::OnPropertyColorHex(const FText& Text,ETextCommit::Type CommitType){
- if(CommitType!=ETextCommit::OnEnter||bPropertyBusy)return;FString Hex=Text.ToString().TrimStartAndEnd();Hex.RemoveFromStart(TEXT("#"));if(Hex.Len()!=6&&Hex.Len()!=8){PropertyStatus->SetText(FText::FromString(TEXT("色碼請輸入六位 RGB 或八位 RGBA 十六進位值。")));return;}for(TCHAR C:Hex)if(!FChar::IsHexDigit(C)){PropertyStatus->SetText(FText::FromString(TEXT("色碼只能包含 0–9 與 A–F。")));return;}
+ if(CommitType!=ETextCommit::OnEnter||bPropertyBusy)return;FString Hex=Text.ToString().TrimStartAndEnd();Hex.RemoveFromStart(TEXT("#"));if(Hex.Len()!=6&&Hex.Len()!=8){PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.hex_len"))));return;}for(TCHAR C:Hex)if(!FChar::IsHexDigit(C)){PropertyStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.props.hex_chars"))));return;}
  auto* Keys=PropertyColorGroups.Find(PropertyColorKey);if(!Keys||Keys->Num()!=4)return;const TArray<FString> Copy=*Keys;const FColor C=FColor::FromHex(Hex);const uint8 Values[4]={C.R,C.G,C.B,C.A};for(int32 I=0;I<(Hex.Len()==8?4:3);++I)SetEditorProperty(Copy[I],MakeShared<FJsonValueNumber>(Values[I]/255.));RebuildPropertyControls();
 }
 void UOKCharacterController::RebuildPropertyControls(){
@@ -115,8 +116,8 @@ void UOKCharacterController::RebuildPropertyControls(){
   else{auto* Input=WidgetTree->ConstructWidget<UOKPropertyInput>();Input->Owner=this;Input->Key=Key;Input->Generation=PropertyGeneration;Input->bBoolean=Kind==TEXT("bool");Input->SetMinValue(Kind==TEXT("color")||Input->bBoolean?0.f:-1000000.f);Input->SetMaxValue(Kind==TEXT("color")||Input->bBoolean?1.f:1000000.f);Input->SetDelta(Input->bBoolean?1.f:.01f);Input->SetValue(Input->bBoolean?(V->AsBool()?1.f:0.f):V->AsNumber());Input->OnValueChanged.AddDynamic(Input,&UOKPropertyInput::Changed);Width->SetContent(Input);}
   auto* Reset=WidgetTree->ConstructWidget<UOKPropertyReset>();Reset->Owner=this;Reset->Key=Key;auto* ResetText=WidgetTree->ConstructWidget<UTextBlock>();ResetText->SetText(FText::FromString(OKReaderT(TEXT("reader.props.undo"))));Reset->SetContent(ResetText);Reset->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.props.undo_tip"))));Reset->OnClicked.AddDynamic(Reset,&UOKPropertyReset::Reset);Row->AddChild(Reset);PropertyRows->AddChild(Row);
  }
- PropertyPageText->SetText(FText::FromString(FString::Printf(TEXT("%d／%d 頁"),PropertyPage+1,FMath::Max(1,(PropertyMatches+63)/64))));
- PropertyStatus->SetText(FText::FromString(FString::Printf(TEXT("符合 %d／%d 項；顏色可輸入色碼或調整 0–1 色彩通道。飾品變形組依原作為兩組位置、旋轉角度與縮放。"),Count,EditorProperties.Num())));
+ PropertyPageText->SetText(FText::FromString(OKReaderMsg(TEXT("reader.props.page_of"),OKReaderArgs(TEXT("page"),PropertyPage+1,TEXT("total"),FMath::Max(1,(PropertyMatches+63)/64)))));
+ PropertyStatus->SetText(FText::FromString(OKReaderMsg(TEXT("reader.props.matched"),OKReaderArgs(TEXT("count"),Count,TEXT("total"),EditorProperties.Num()))));
 }
 void UOKCharacterController::OnApplyProperties(){
  if(bPropertyBusy||bAppearanceBusy||bLoadInFlight||bAnimationPreparing||PendingProperties.IsEmpty()||!Entries.IsValidIndex(SelectedIndex))return;
@@ -263,7 +264,7 @@ void UOKCharacterController::LoadTextureRows(){
   if(!Data){G->TextureSource.Empty();G->TextureOutfit=INDEX_NONE;G->TextureNote=OKReaderT(TEXT("reader.props.tex_failed"))+Error;return;}
   for(auto V:Data->GetArrayField(TEXT("textures")))G->EditorTextures.Add(V->AsObject());
   G->TextureNote=G->EditorTextures.IsEmpty()?OKReaderT(TEXT("reader.props.tex_none"))
-   :FString::Printf(TEXT("%d 筆材質貼圖覆寫。"),G->EditorTextures.Num());
+   :OKReaderMsg(TEXT("reader.props.tex_count"),OKReaderArgs(TEXT("count"),G->EditorTextures.Num()));
  },CardJob);
 }
 // 一批修改一次送出，和 ApplyPropertyOps 同一个理由：卡片不会停在半套用的状态，开卡也只发生一次。
