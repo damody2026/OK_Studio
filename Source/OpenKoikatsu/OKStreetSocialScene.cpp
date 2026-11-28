@@ -2592,6 +2592,10 @@ void AOKStreetSocialScene::ApplyRelationship(){
    // says next follows from it (and her talk remembers it).
    // A no is shown with what it cost, as every topic is ("好感 104 → 79"); before, the -25 appeared nowhere until the next
    // topic's line (R16-6). Too shy with people around costs nothing, and the hint says what to do instead.
+   // A yes is said too, as becoming friends is: lovers now, her favor starting again, and what being lovers opens
+   // (invite.rs lover base, heroine.rs private_chance, the phone inbox, the kiss). Before, only the heading changed.
+   if(StageAfter==TEXT("lover")){const auto ViewAfter=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget);
+    S.Message=OKMsg(TEXT("ui.scene.confess_accepted_result"),{{TEXT("name"),*S.Manifest.Characters[S.Target].Name},{TEXT("favor"),FMath::RoundToInt(ViewAfter.Favor)}})+TEXT("\n")+OKT(TEXT("ui.scene.confess_accepted_next"));}
    if(StageAfter!=TEXT("lover")){const auto ViewAfter=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget);
     S.Message=OKStreetFormatSavedTopicResult(ViewBefore.Favor,ViewAfter.Favor,ViewBefore.Lewdness,ViewAfter.Lewdness);
     // A no on the roll says so: her chance this time, and that more favor makes it likelier (R17-3).
