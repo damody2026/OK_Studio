@@ -425,14 +425,19 @@ pub(crate) fn convert_runtime_normal_map_sampled(png: Vec<u8>,source_srgb:bool) 
 
 pub(crate) fn convert_runtime_normal_map_rows(png: Vec<u8>,source_srgb:bool,flip_rows:bool) -> Vec<u8> {let _spot=crate::profile::spot("convert_runtime_normal_map_rows");
     // Same source and switches, same output: outfit switches and shared base normals reuse it (~0.1 s per map).
-    png_transform_cache::transform("runtime_normal_v1",&png,&[source_srgb as u8,flip_rows as u8],||Some(convert_runtime_normal_map_rows_uncached(png.clone(),source_srgb,flip_rows))).unwrap_or(png)
+    png_transform_cache::transform("runtime_normal_v1",&png,&[source_srgb as u8,flip_rows as u8,normal_x_from_red() as u8],||Some(convert_runtime_normal_map_rows_uncached(png.clone(),source_srgb,flip_rows))).unwrap_or(png)
 }
+/// Diagnostic (2026-11-28, C039's KKUTS tops all in shade): OK_NORMAL_X_FROM_RED=1 keeps an opaque source's red as the
+/// x the DXT5nm sampling reads from alpha, instead of the alpha 255 (x = +1) normal_convert passes on.
+fn normal_x_from_red() -> bool { std::env::var_os("OK_NORMAL_X_FROM_RED").is_some() }
 pub(crate) fn convert_runtime_normal_map_rows_uncached(png: Vec<u8>,source_srgb:bool,flip_rows:bool) -> Vec<u8> {
+    let x_from_red = normal_x_from_red();
     crate::teximg::load_from_memory(&png).ok()
         .and_then(|img| {
             let mut im = img.to_rgba8();
             if flip_rows {image::imageops::flip_vertical_in_place(&mut im);}
             for pixel in im.pixels_mut() {
+                if x_from_red && pixel[3] == 255 {pixel[3] = pixel[0];}
                 pixel[0] = 255;
                 if source_srgb {
                     for c in 1..3 {pixel[c]=srgb_to_linear_u8(pixel[c]);}
