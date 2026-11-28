@@ -3882,6 +3882,32 @@ static FAutoConsoleCommand GReaderUiCommand(TEXT("ok.ReaderUI"),
 			Now.PagesFile.IsEmpty()?TEXT("ReaderEditor/pages.json"):*Now.PagesFile);
 	}));
 
+// A package cannot be driven to the language dropdown by name: the buttons on the way there are themselves
+// translated. This is the same switch the dropdown makes (Tools/tests/package_reader_smoke.lua uses it).
+static FAutoConsoleCommand GReaderLangCommand(TEXT("ok.ReaderLang"),
+	TEXT("ok.ReaderLang list | state | use <zh-TW|zh-CN|en>: which language the card reader's words are in"),
+	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args,UWorld*,FOutputDevice& Out)
+	{
+		const FString Verb=Args.Num()>0?Args[0]:TEXT("state");
+		if(Verb==TEXT("list"))
+		{
+			for(const TPair<FString,FString>& Each:OKReaderLanguages())
+				Out.Logf(TEXT("%s %s (%s)"),Each.Key==OKReaderLanguage()?TEXT("*"):TEXT("-"),*Each.Key,*Each.Value);
+			return;
+		}
+		if(Verb==TEXT("use"))
+		{
+			if(Args.Num()<2){Out.Log(TEXT("failed use <lang>: ok.ReaderLang list says which"));return;}
+			UOKCharacterController* G=UOKReaderScreen::Shown()?UOKReaderScreen::Shown()->GetController():nullptr;
+			if(!G){Out.Log(TEXT("failed the reader is not up"));return;}
+			if(!OKReaderPageItems::ApplyLanguage(G,Args[1])){Out.Logf(TEXT("failed no such language %s"),*Args[1]);return;}
+			Out.Logf(TEXT("ok lang=%s"),*OKReaderLanguage());
+			return;
+		}
+		if(Verb!=TEXT("state")){Out.Log(TEXT("ok.ReaderLang list | state | use <lang>"));return;}
+		Out.Logf(TEXT("ok lang=%s"),*OKReaderLanguage());
+	}));
+
 static FAutoConsoleCommand GReaderScreenCommand(TEXT("ok.ReaderScreen"),
 	TEXT("ok.ReaderScreen tab <0-3> | category <name> | sub <name> | width <px> | press <path|text> [#N] | set <path|text> [#N] = <value> | controls [filter] | card <N> | scroll <0-1> | look | gameroot [folder|default] | library [folder|default] | cardfolder [folder|default] | state: the card reader's DreamGUI screen"),
 	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args,UWorld*,FOutputDevice& Out)

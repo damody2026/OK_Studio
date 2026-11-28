@@ -967,6 +967,22 @@ fn body_tights_torso_is_sheer() {
     assert_eq!(main_alpha(&parts[0]), 255, "and so does its material");
 }
 
+/// Why an original card cannot be opened without the original game's `abdata`. The reader shows this string
+/// as it is, so it has to say what is missing and what to do about it. It used to be
+/// "game_root missing abdata: " -- the fragment plus an empty path, which told the person nothing (2026-11-29,
+/// found by opening an original card in a card reader package: it has no game and no `v1`, so this is the first
+/// thing such a card hits, long before any apply).
+pub(crate) fn no_abdata(game_root: &Path) -> String {
+    const WHERE_TO_SET: &str = "
+  在讀卡器的「設定 › 遊戲目錄」指到原作安裝的資料夾（底下應該有 abdata），注意拼字。
+  發佈包不附原作資料：那裡只有 OK 卡開得起來，OK 卡不需要遊戲。";
+    if game_root.as_os_str().is_empty() {
+        format!("這張是原作卡，要開它得有原作遊戲的 abdata，而現在沒有設遊戲目錄。{WHERE_TO_SET}")
+    } else {
+        format!("這張是原作卡，要開它得有原作遊戲的 abdata，而設定的遊戲目錄底下沒有 abdata：{}{WHERE_TO_SET}", game_root.display())
+    }
+}
+
 pub(crate) fn extract_session(
     game_root: &Path,
     card_path: Option<&Path>,
@@ -974,7 +990,7 @@ pub(crate) fn extract_session(
     out_dir: Option<&Path>,
 ) -> Result<crate::session::OkSession, String> {
     if !game_root.join("abdata").ok_is_dir() {
-        return Err(format!("game_root missing abdata: {}", game_root.display()));
+        return Err(no_abdata(game_root));
     }
     // Reject an invalid or missing card before touching an existing export.
     // Otherwise a mistyped path silently becomes the default character and

@@ -11,7 +11,7 @@ pub(crate) fn extract_session_from_info(
     mut parsed_card:Option<CardInfo>,
 )->Result<crate::session::OkSession,String>{
     if !game_root.join("abdata").ok_is_dir(){
-        return Err(format!("game_root missing abdata: {}",game_root.display()));
+        return Err(crate::no_abdata(game_root));
     }
     if let Some(card)=parsed_card.as_mut() { card.abm=crate::abmx::for_outfit(&card.abm,outfit.max(0) as usize); }
     if let Some(card)=parsed_card.as_mut(){crate::mods::apply_strip_all_migrations(game_root,card);}

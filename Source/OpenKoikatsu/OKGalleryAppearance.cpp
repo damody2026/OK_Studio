@@ -144,7 +144,7 @@ void UOKCharacterController::RunAppearanceRequest(TSharedRef<FJsonObject> Reques
   const FString ContextPath=bCatalog?CardInput:CardOutput;
   if(bRebase){
    PreparedContext=MakeShared<FOkAppearanceContext,ESPMode::ThreadSafe>();FString PrepareError;
-   if(!PreparedContext->Open(Root,ContextPath,FPaths::ProjectContentDir()/TEXT("IndependentResources/v1"),FPaths::ProjectSavedDir()/TEXT("AppearanceEditor/cache"),int32(RequestOutfit),PrepareError)){
+   if(!PreparedContext->Open(Root,ContextPath,OKPortableSplitResources(),FPaths::ProjectSavedDir()/TEXT("AppearanceEditor/cache"),int32(RequestOutfit),PrepareError)){
     UE_LOG(LogTemp,Display,TEXT("Appearance context unavailable, retaining full preparation: %s"),*PrepareError);PreparedContext.Reset();
    }
   }

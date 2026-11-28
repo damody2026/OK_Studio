@@ -59,8 +59,79 @@
   「這張不是 OK 卡，編輯它的外觀需要獨立卡共用資源包（Content/IndependentResources/v1）；這個套件沒有附」。
   不静默、也不半套。
 
-**没有验的**：原作卡（没有 `okLc`）在套件里按下套用，实际看到的就是上面那句——本机与出货套件里都没有
-原作卡可测，这条是看程式码确认的，不是量到的。自检不加这一项：加了会让每个既有套件都失败。
+### 实跑（2026-11-29，补上「没有验的」那一条）
+
+上面那句原本只看过程式码。现在在**出货套件的根目录**上，用**现在这棵树的** `ok-appearance.exe`
+（读卡器套用走的就是它）各跑了一次，原作卡从 `D:\KoikatuSunshinezz\UserData\chara\female` 拿一张
+放进 `E:\OKPackage\NoV1Cards`，`OK_BASE_LIBRARY` 指到套件自己的 `base_v1`：
+
+| 卡 | 请求 | 结果 |
+|---|---|---|
+| 原作卡 `Alice_keiyuu.png` | `apply` target `eyebrow`，`resources:""` | `valid:false`，0.16 s，`這張不是 OK 卡，編輯它的外觀需要獨立卡共用資源包（Content/IndependentResources/v1）；這個套件沒有附` |
+| 同上 | `properties_apply` 改一格 `face.detailPower` | 同一句，0.23 s |
+| 同上 | `resources` 指向套件里不存在的 `v1` | `這張不是 OK 卡，編輯它的外觀需要獨立卡共用資源包，而它不在：<路径>` |
+| OK 卡 `TestCards-20261118/crowd_C001.png` | `apply` target `eyebrow`，`resources:""` | `valid:true`，0.31 s，写出 51.7 MB |
+
+**所以三件事都成立**：原作卡不会静静失败、不会被当成成功、讲的是缺什么而不是指向一个不存在的资料夹；
+OK 卡在同一个没有 `v1` 的套件里照样套得完。
+
+两点是跑的时候才看到的：
+
+- `configured_library()` 读的是 `OK_BASE_LIBRARY`。**不设它，连 OK 卡都会被判成「不是 OK 卡」**
+  （`export_edited` 的提前返回要卡片有 `okLc` **而且**有设定好的基础库）。读卡器自己会设，
+  但用 `ok-appearance.exe` 手动重现时忘了设，就会看到一句与事实相反的讯息。手动重现一律带上它。
+- 输出档旁边的 `<output>.source.png` 是 `create_new` 开的；上一轮留下来没清，下一轮会拿到
+  `檔案存在。 (os error 80)` 这种光秃秃的 OS 错误。读卡器每次请求用新的 GUID 当档名，不会撞；
+  只有手动重现会。
+
+### 在读卡器里实跑（2026-11-29，把 CLI 那半补成整件事）
+
+上面那一轮是拿 `ok-appearance.exe` 对着套件根目录跑的，**不是读卡器**。补跑读卡器才发现：
+**原作卡在套件里根本走不到「套用」那一步**——它在「载入3D」就被挡住了，因为套件没有原作游戏，
+也不该有。所以这件事真正该验的是开卡那一下讲了什么。
+
+跑法（出货套件覆盖安装到一个有 `base_v1` 的既有安装，就是 [PROGRAM_ONLY_UPDATE_PLAN.md](PROGRAM_ONLY_UPDATE_PLAN.md)
+第 4 节写的玩家装法；覆盖时**先删再写**，不要直接覆写：fixture 跟出货包共用 hard link，原地截断会连
+那个包一起改掉）：
+
+| 当时画面上写什么 | 判断 |
+|---|---|
+| 改之前：`game_root missing abdata:`（冒号后面空的） | **不合格**。既不是人话，又指着一个不存在的路径——正是这次要抓的那三种之一 |
+| 改之后：`這張是原作卡，要開它得有原作遊戲的 abdata，而現在沒有設遊戲目錄。` 另加两行：去哪里设、发布包为什么没有 | 合格。红色常驻通知，卡片列那一张也标着「開不了：」 |
+
+改的是 `Tools/ok-extract/src/lib.rs` 的 `no_abdata()`（`extract.rs` 与 `lib.rs` 两处共用一句），
+分成「没设游戏目录」与「设了但底下没有 abdata」两种讲法；后者才印路径，所以不会再出现冒号后面空着。
+
+顺带量到的两件事：
+
+- **套件里 OK 卡开不开得了，跟资源版本有关**：这次用的 fixture 的 `base_v1` 是 schema 1，新程式要 2，
+  于是 OK 卡被资源闸挡下（讯息本身是对的，告诉你怎么重建索引）。冒烟测把这种情形讲成
+  **skipped 并附上闸的原话**，不报成读卡器的错——它不是读卡器坏了，是这份安装的资源比程式旧。
+- **MCP 进不了编辑模式**：`reader_call` 会编辑卡的动作全都要求「已经在人物编辑模式」，而把卡从
+  卡墙带进编辑模式的只有「載入3D」那颗按钮，没有对应的 `reader_call`。冒烟测只好用 `ui_press`
+  配上从套件自己的文字表查出来的按钮字。这是 MCP 的一个缺口，值得之后补。
+
+### 自检与冒烟测
+
+套件自检（只看档案在不在）**不加**「有没有 `v1`」这一项：加了会让每个既有套件都失败，而且没有 `v1`
+本来就是产品决定。这件事改由 `Tools/tests/package_reader_smoke.lua` 走一遍——它跑的是套件自己的读卡器：
+
+- `says why an original card cannot be opened here`：套件里没有 `v1` 时，用 `--original-card <png>`
+  指定的原作卡开一次，画面上要讲出为什么（含「原作」与 `abdata`）。三种讲了等于没讲都算 FAIL：
+  开发用的那句 `game_root missing abdata`、冒号后面空着的路径、以及完全没提缺什么。
+  它若真的**开起来了**也算 FAIL（没有 `v1` 又没有游戏，不该开得起来）。
+  没给 `--original-card` 就说自己被跳过（套件本来就不带原作卡）。
+- `ships one text table per language, each readable`：套件带的三份 `ui_text.toml`，同一区段里不能有
+  重覆的键（重覆一次整张表就读不下去，画面每个字都变 id），三份的 `reader.*` id 数量要一样。
+- `switches through every language`：用 `ok.ReaderLang use <zh-TW|zh-CN|en>` 在套件里真的换一轮再换回来，
+  而且每换一次要确认那个语言的一句字**真的出现在画面上**（只看指令回 `ok` 不够：表不见时照样回 ok，
+  画面却整片变 id——2026-11-29 把 `en/ui_text.toml` 搬走就是这样混过去的）。
+  旧 build 没有这个指令就说自己被跳过。
+- `asked for no id the tables lack`：走完上面之后，翻套件里最新那份读卡器 log，不能有 `table has no id`。
+
+**checkout 的那两支 i18n 测试在套件里跑不了**：`Tools/tests/test_reader_text.lua` 读的是
+`Source/OpenKoikatsu`、`Tools/tests/test_reader_pages.lua` 读的是 `Plugins/KKCard/...` 与
+`Source/OpenKoikatsu/OKBoneControls.h`，套件两者都没有。上面那四步是套件**能**回答的那一半。
 
 ## 一条更正
 

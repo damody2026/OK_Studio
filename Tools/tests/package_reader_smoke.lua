@@ -2,11 +2,17 @@
 --
 --   Tools\lua\lua.exe Tools\tests\package_reader_smoke.lua <package folder> [--card <png>] [--lane smoke]
 --                                                          [--set <name>]... [--no-restart] [--keep]
+--                                                          [--original-card <png>]
 --
 -- A few kinds of fault are invisible in the checkout and only appear once the thing is packaged: a page
 -- definition that never got staged, a setting that cannot be saved because the engine wipes the file it was in,
 -- data the reader reads with ordinary file IO that nobody put in the package. All three were found by hand in
 -- one day (Docs/READER_UI_SETS.md, Docs/READER_LOOSE_FILES_IN_PACKAGE.md). This is that walk, as a command.
+--
+-- The text tables are the same kind of thing: a duplicate key makes the whole TOML unreadable and every word on
+-- the screen becomes its id, and an id the tables lack only shows up once something asks for it. The checkout's
+-- Tools/tests/test_reader_text.lua cannot run here (it reads Source/OpenKoikatsu, which a package has none of),
+-- so the part that a package CAN answer is asked here: the tables it ships, and the reader's own log.
 --
 -- It changes nothing in the package except what a person clicking those buttons would change (the saved UI-set
 -- choice, which it puts back), and it stops every reader it started.
@@ -23,7 +29,7 @@ local smoke = require "package_smoke"
 local win, step = smoke.win, smoke.step
 
 local pkg, args = smoke.start(arg, "package_reader_smoke.lua",
-  { card = "", lane = "smoke", no_restart = false, keep = false })
+  { card = "", original_card = "", lane = "smoke", no_restart = false, keep = false })
 -- --set may be given more than once; without any, every set the reader lists.
 local want_sets = {}
 for i, v in ipairs(arg) do if v == "--set" and arg[i + 1] then want_sets[#want_sets + 1] = arg[i + 1] end end
@@ -40,6 +46,24 @@ local has_library = path.is_file(path.join(pkg, "Content/IndependentResources/ba
 
 local pid = nil
 
+-- The card the walk uses, chosen before the reader starts: reader_launch opens it and loads it in 3D, and every
+-- reader_call that edits anything needs that (without it they all answer "Open character edit mode and load a 3D
+-- character first" -- 2026-11-29, the first time this ran against a package that HAS a library).
+local card = args.card
+if has_library and card == "" then
+  local dir = path.join(pkg, "Content/CharacterCards")
+  for _, name in ipairs(path.is_dir(dir) and path.list(dir) or {}) do
+    local full = path.join(dir, name)
+    if path.is_dir(full) then
+      for _, n in ipairs(path.list(full)) do
+        if n:lower():match("%.png$") then card = path.join(full, n); break end
+      end
+    end
+    if card ~= "" then break end
+  end
+end
+if card ~= "" then card = path.abs(card) end
+
 -- The module's caller already builds the repeat-command; these keep the old two-value shape.
 local function call(tool, payload)
   local out, repro = raw_call(tool, payload)
@@ -55,10 +79,60 @@ local function console(command)
   return text:gsub("\\r\\n", " "):gsub("\\n", " "), repro, out
 end
 
-local function launch(extra)
+-- The caption of one id, read out of the table the package ships for the language the reader is in. Pressing a
+-- button by name is the only way into character edit mode (every reader_call that edits a card needs to be there
+-- already, so none of them can be what opens it -- worth closing on the MCP side one day).
+local function caption(id, lang)
+  local section, key = id:match("^(.*)%.([^.]+)$")
+  local file = path.join(pkg, "Content/IndependentResources/StreetSocialData/Localization", lang, "ui_text.toml")
+  local f = io.open(file, "rb"); if not f then return nil end
+  local text = f:read("a"); f:close()
+  local here = nil
+  for line in text:gmatch("[^\r\n]+") do
+    local name = line:match("^%[([^%]]+)%]")
+    if name then here = name
+    elseif here == section then
+      local k, v = line:match('^%s*([%w_]+)%s*=%s*"(.*)"%s*$')
+      if k == key then return v end
+    end
+  end
+  return nil
+end
+
+-- Wait until the reader is in character edit mode with a character loaded: cold opens take a while, and
+-- reader_launch comes back as soon as the channels answer, long before any of that.
+local function wait_for_edit_mode(seconds)
+  for _ = 1, math.max(1, math.floor((seconds or 300) / 2)) do
+    local out = call("reader_call", { action = "controls" })
+    if not out:find("wrong_screen", 1, true) then return true end
+    os.execute("ping -n 3 127.0.0.1 >nul")
+  end
+  return false
+end
+
+-- The last thing the reader put on the screen, taken from its own log (it writes every notice there).
+local function last_notice()
+  local dir = path.join(pkg, "Saved/Logs/CardReader")
+  local newest, when = nil, 0
+  for _, n in ipairs(path.is_dir(dir) and path.list(dir) or {}) do
+    local full = path.join(dir, n)
+    local at = path.mtime and path.mtime(full) or 0
+    if n:match("%.log$") and at >= when then newest, when = full, at end
+  end
+  if not newest then return "" end
+  local f = io.open(newest, "rb"); local text = f and f:read("a") or ""; if f then f:close() end
+  local last = ""
+  for line in text:gmatch("ok%.ReaderScreen notice: ([^\r\n]*)") do if line ~= "" then last = line end end
+  return last
+end
+
+local function launch(extra, card_override)
   local payload = { root = pkg, lane = args.lane, timeout_s = 420 }
   if extra then payload.extra = extra end
-  if args.card ~= "" then payload.card_directory = path.parent(path.abs(args.card)) end
+  -- reader_launch with a card opens it AND loads it in 3D, which is what the original-card step wants: the
+  -- refusal it is after happens at that open.
+  local open_this = card_override or (card ~= "" and card or nil)
+  if open_this then payload.card = open_this; payload.card_directory = path.parent(open_this) end
   local out, repro = call("reader_launch", payload)
   return tonumber(out:match('"pid"%s*:%s*(%d+)')), out, repro
 end
@@ -111,32 +185,43 @@ if pid then
     return true, ("%s, %s pages"):format(path.name(file), pages or "?")
   end)
 
+  local opened = false
   if has_library then
-    local card = args.card
-    if card == "" then
-      -- Any card the package ships.
-      for _, dir in ipairs(path.is_dir(path.join(pkg, "Content/CharacterCards")) and path.list(path.join(pkg, "Content/CharacterCards")) or {}) do
-        local full = path.join(pkg, "Content/CharacterCards", dir)
-        if path.is_dir(full) then
-          for _, n in ipairs(path.list(full)) do
-            if n:lower():match("%.png$") then card = path.join(full, n); break end
-          end
-        end
-        if card ~= "" then break end
-      end
-    end
     step("opens an OK card", function()
       if card == "" then return false, "no .png under " .. win(path.join(pkg, "Content/CharacterCards")), "" end
-      local out, repro = call("reader_call", { action = "load", path = path.abs(card) })
-      if not out:find('"card"', 1, true) then return false, out:gsub("%s+", " "):sub(1, 200), repro end
+      local out, repro = call("reader_call", { action = "state" })
+      local has = out:match('"card"%s*:%s*"(.-)"') or ""
+      if has == "" then return false, out:gsub("%s+", " "):sub(1, 200), repro end
+      if path.name(has:gsub("\\\\", "/")) ~= path.name(card) then
+        return false, ("the reader has %s, not %s"):format(has, path.name(card)), repro
+      end
+      -- Selected is not open: press 載入3D and wait for it, the way a person does.
+      local lang = (console("ok.ReaderLang state"):match("lang=(%S+)")) or "zh-TW"
+      local label = caption("reader.panel.load_3d", lang)
+      if not label then return false, "no reader.panel.load_3d in the " .. lang .. " table", "" end
+      local pressed, prepro = call("ui_press", { label = label })
+      if not pressed:find('"ok"', 1, true) then return false, "could not press " .. label .. ": " .. pressed:sub(1, 160), prepro end
+      if not wait_for_edit_mode(300) then
+        -- The resources gate may have stopped it on purpose: this installation's base library is older than the
+        -- program laid over it (Docs/PROGRAM_ONLY_UPDATE_PLAN.md section 2). That is the gate doing its job, not
+        -- something this walk can fix, so it is said and skipped rather than reported as a reader fault.
+        local blocked = last_notice()
+        if blocked:find("擋下", 1, true) then
+          return true, "skipped: the gate stopped it -- " .. blocked:gsub("%s+", " "):sub(1, 110)
+        end
+        return false, "pressed " .. label .. " but it never reached edit mode", prepro
+      end
+      opened = true
       return true, path.name(card)
     end)
     step("changes one piece of clothing", function()
+      if not opened then return true, "skipped: no card is open" end
       local out, repro = call("reader_call", { action = "action", command = "clothing", clothing_kind = 0 })
       if out:find('"error"', 1, true) or out:find("^Error", 1, false) then return false, out:gsub("%s+", " "):sub(1, 200), repro end
       local states = out:match('"clothing_states"%s*:%s*%[(.-)%]')
       return true, states and ("states " .. (states:gsub("%s+", ""))) or ""
     end)
+
   end
 
   -- 3. Every set can be switched to, and the choice survives a restart. This is the one that was broken: the
@@ -166,6 +251,163 @@ if pid then
     end
   end
 
+  -- Back to the default set before anything else: the last one tried is legacy (the old UMG gallery), which has
+  -- no DreamGUI screen at all, so the steps below would be asking a screen that is not there.
+  if has_sets and sets[1] then console("ok.ReaderUI use " .. sets[1]) end
+
+  -- 4. The text tables the package ships. A duplicate key inside one section makes the TOML unreadable, and then
+  --    every word on the screen is its id (2026-11-28, reader.mods.accessory_slot). The checkout's own gate
+  --    (Tools/tests/test_reader_text.lua) cannot run here: it reads Source/OpenKoikatsu.
+  local langs = { "zh-TW", "zh-CN", "en" }
+  step("ships one text table per language, each readable", function()
+    local counts, trouble = {}, {}
+    for _, lang in ipairs(langs) do
+      local file = path.join(pkg, "Content/IndependentResources/StreetSocialData/Localization", lang, "ui_text.toml")
+      local f = io.open(file, "rb")
+      if not f then trouble[#trouble + 1] = lang .. ": no ui_text.toml"
+      else
+        local text = f:read("a"); f:close()
+        local ids, section, twice = {}, nil, 0
+        for line in text:gmatch("[^\r\n]+") do
+          local name = line:match("^%[([^%]]+)%]")
+          if name then section = name
+          elseif section then
+            local key = line:match("^%s*([%w_]+)%s*=")
+            if key then
+              local full = section .. "." .. key
+              if ids[full] then twice = twice + 1; trouble[#trouble + 1] = lang .. ": " .. full .. " twice"
+              else ids[full] = true end
+            end
+          end
+        end
+        local n = 0
+        for id in pairs(ids) do if id:match("^reader%.") then n = n + 1 end end
+        counts[lang] = n
+      end
+    end
+    if #trouble > 0 then return false, table.concat(trouble, "; "), "" end
+    for _, lang in ipairs(langs) do
+      if counts[lang] ~= counts["zh-TW"] then
+        return false, ("%s has %d reader.* ids, zh-TW has %d"):format(lang, counts[lang], counts["zh-TW"]), ""
+      end
+    end
+    return true, ("%d reader.* ids in each of %s"):format(counts["zh-TW"], table.concat(langs, ", "))
+  end)
+
+  -- 5. Every language, switched in the package itself. A build without ok.ReaderLang says so and is skipped
+  --    (the settings page's dropdown cannot be reached by name: the buttons on the way are translated too).
+  local back_to = nil
+  step("switches through every language", function()
+    local state, repro = console("ok.ReaderLang state")
+    if state:find("not a known command", 1, true) then
+      return true, "skipped: this build has no ok.ReaderLang"
+    end
+    back_to = state:match("lang=(%S+)")
+    local went = {}
+    for _, lang in ipairs(langs) do
+      local text, r2 = console("ok.ReaderLang use " .. lang)
+      if not text:find("ok lang=" .. lang, 1, true) then return false, lang .. ": " .. text:sub(1, 160), r2 end
+      -- "ok" is not enough: with the table gone the reader switches just the same and draws every word as its id
+      -- (2026-11-29, found by moving en/ui_text.toml away -- this step said ok through it). So one caption from
+      -- that language has to be on the screen afterwards.
+      local want = caption("reader.panel.load_3d", lang)
+      if not want then return false, lang .. ": switched, but the package has no table for it", r2 end
+      local widgets = call("ui_widgets", {})
+      if not widgets:find(want, 1, true) then
+        return false, ("%s: switched, but %q is not on the screen -- the words did not follow"):format(lang, want), r2
+      end
+      went[#went + 1] = lang
+    end
+    if back_to then console("ok.ReaderLang use " .. back_to) end
+    return true, table.concat(went, " -> ") .. (back_to and (" -> " .. back_to) or ""), repro
+  end)
+
+  -- 6. The reader says so in its own log when a word it asked for is not in the table. After the walk above
+  --    (which has touched every page it opens, in every language it can), there must be none.
+  step("asked for no id the tables lack", function()
+    local dir = path.join(pkg, "Saved/Logs/CardReader")
+    if not path.is_dir(dir) then return true, "skipped: no reader log folder in the package" end
+    local newest, when = nil, 0
+    for _, n in ipairs(path.list(dir)) do
+      local full = path.join(dir, n)
+      local at = path.mtime and path.mtime(full) or 0
+      if n:match("%.log$") and at >= when then newest, when = full, at end
+    end
+    if not newest then return true, "skipped: no reader log yet" end
+    local f = io.open(newest, "rb"); local text = f and f:read("a") or ""; if f then f:close() end
+    local missing = {}
+    for id in text:gmatch("table has no id ([%w%.%-]+)") do missing[#missing + 1] = id end
+    if #missing > 0 then
+      local seen, uniq = {}, {}
+      for _, id in ipairs(missing) do if not seen[id] then seen[id] = true; uniq[#uniq + 1] = id end end
+      return false, ("%d in %s: %s"):format(#missing, path.name(newest), table.concat(uniq, ", "):sub(1, 200)), ""
+    end
+    return true, path.name(newest)
+  end)
+
+  -- 7. An ORIGINAL card (no okLc) in a package. A package has no game and no Content/IndependentResources/v1
+  --    (the 4.8 GB split pack), and is not meant to: OK cards open from their own okLc plus base_v1, original
+  --    cards do not open at all. So the refusal lands at the OPEN, long before any material or property apply,
+  --    and the only thing that matters is that the reader SAYS why -- not a silent nothing, not a half-opened
+  --    character reported as fine, and not a developer fragment with an empty path after it. It said exactly
+  --    that until 2026-11-29: "game_root missing abdata: ", with nothing after the colon.
+  --    A package ships no original card, so one has to be named; without it the step says it was skipped.
+  step("says why an original card cannot be opened here", function()
+    if path.is_dir(path.join(pkg, "Content/IndependentResources/v1")) then
+      return true, "skipped: this package carries v1, so there is nothing to refuse"
+    end
+    if args.original_card == "" then
+      return true, "skipped: no --original-card <png> (a package ships none)"
+    end
+    local original = path.abs(args.original_card)
+    if not path.is_file(original) then return false, "no such file: " .. win(original), "" end
+
+    -- Its own reader, opened on that card: reader_launch with a card loads it in 3D by itself.
+    stop()
+    local found, out, repro = launch(nil, original)
+    pid = found
+    if not pid then return false, (out:gsub("%s+", " "):sub(1, 200)), repro end
+
+    -- What the person sees is the notice the screen puts up, which the reader also writes to its own log.
+    local dir = path.join(pkg, "Saved/Logs/CardReader")
+    local newest, when = nil, 0
+    for _, n in ipairs(path.is_dir(dir) and path.list(dir) or {}) do
+      local full = path.join(dir, n)
+      local at = path.mtime and path.mtime(full) or 0
+      if n:match("%.log$") and at >= when then newest, when = full, at end
+    end
+    if not newest then return false, "no reader log under " .. win(dir), repro end
+    local lang = (console("ok.ReaderLang state"):match("lang=(%S+)")) or "zh-TW"
+    local label = caption("reader.panel.load_3d", lang)
+    if not label then return false, "no reader.panel.load_3d in the " .. lang .. " table", "" end
+    call("ui_press", { label = label })
+    local result, notice = nil, nil
+    for _ = 1, 60 do
+      local f = io.open(newest, "rb"); local text = f and f:read("a") or ""; if f then f:close() end
+      result = text:match("OK load3d result ok=(%d[^\r\n]*)")
+      for line in text:gmatch("ok%.ReaderScreen notice: ([^\r\n]*)") do notice = line end
+      if result then break end
+      os.execute("ping -n 2 127.0.0.1 >nul")
+    end
+    if not result then return false, "the reader never finished opening it (no load3d result in " .. path.name(newest) .. ")", repro end
+    if result:match("^1") then
+      return false, "it opened -- a package with no v1 and no game should not be able to open an original card", repro
+    end
+    notice = notice or ""
+    -- Three ways of saying nothing, each one a real failure seen before: the fragment, an empty path after the
+    -- colon, and a notice that does not name what is missing at all.
+    if notice:find("game_root missing abdata", 1, true) then
+      return false, "still the developer fragment: " .. notice:sub(1, 160), repro
+    end
+    if notice:match("abdata[：:]%s*$") then
+      return false, "names a folder that is not there (nothing after the colon): " .. notice:sub(1, 160), repro
+    end
+    if not (notice:find("原作", 1, true) and notice:find("abdata", 1, true)) then
+      return false, "did not say why: " .. (notice == "" and "(nothing on screen)" or notice:sub(1, 160)), repro
+    end
+    return true, notice:gsub("%s+", " "):sub(1, 120)
+  end)
+
   step("takes a screenshot", function()
     local out, repro = call("ui_screenshot", {})
     local shot = out:match("(%S+%.png)")
@@ -173,8 +415,6 @@ if pid then
     return true, shot
   end)
 
-  -- Leave the package as it was found: the first set is the default one.
-  if has_sets and sets[1] and not args.keep then console("ok.ReaderUI use " .. sets[1]) end
   step("stops", function()
     local out, repro = call("reader_stop", { pid = pid })
     pid = nil

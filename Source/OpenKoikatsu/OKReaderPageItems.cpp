@@ -274,20 +274,28 @@ void UOKPageItemToggle::Changed(bool bNewChecked)
 	if(UOKCharacterController* G=Owner.Get())Write(G,{Edit(Key,MakeShared<FJsonValueBoolean>(bNewChecked))});
 }
 
+// Everything the reader has to write again when the language changes, in one place: the settings page's own
+// dropdown and ok.ReaderLang both come here. False: not one of the languages the tables carry.
+bool OKReaderPageItems::ApplyLanguage(UOKCharacterController* G,const FString& Lang)
+{
+	if(!G||!OKReaderSetLanguage(Lang))return false;
+	OKReaderPageItems::Relabel();G->RebuildPropertyControls();
+	G->RefreshCardSourceLabels();G->RefreshAppearanceLabels();G->RefreshVoiceLabels();G->RefreshAnimationLabels();
+	G->RefreshBoneCategoryLabels();G->RefreshLightingLabels();G->RefreshDisplayLabels();G->FillPhysicsBackendCombo();
+	G->RefreshGalleryLabels();
+	// The screen's own words (rail, titles, the pages it draws) wait for the next frame: showing the page again
+	// destroys the dropdown this can be called from, and that call is still inside its own callback.
+	AsyncTask(ENamedThreads::GameThread,[](){if(UOKReaderScreen* S=UOKReaderScreen::Shown())S->LanguageChanged();});
+	return true;
+}
+
 void UOKPageItemChoice::Selected(FString Option,ESelectInfo::Type SelectionType)
 {
 	UOKCharacterController* G=Owner.Get();const FString* Value=Values.Find(Option);
 	if(bQuiet||!G||!Value)return;
 	if(Key==LanguageKey)
 	{
-		if(OKReaderSetLanguage(*Value))
-		{
-			OKReaderPageItems::Relabel();G->RebuildPropertyControls();
-			G->RefreshCardSourceLabels();G->RefreshAppearanceLabels();G->RefreshVoiceLabels();G->RefreshAnimationLabels();G->RefreshBoneCategoryLabels();G->RefreshLightingLabels();G->RefreshDisplayLabels();G->FillPhysicsBackendCombo();G->RefreshGalleryLabels();
-			// The screen's own words (rail, titles, the pages it draws) wait for the next frame: showing the page
-			// again destroys this very dropdown, and it is still inside its own callback here.
-			AsyncTask(ENamedThreads::GameThread,[](){if(UOKReaderScreen* S=UOKReaderScreen::Shown())S->LanguageChanged();});
-		}
+		OKReaderPageItems::ApplyLanguage(G,*Value);
 		return;
 	}
 	Write(G,{Edit(Key,MakeShared<FJsonValueString>(*Value))});

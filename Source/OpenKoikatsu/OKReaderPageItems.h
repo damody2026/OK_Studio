@@ -32,6 +32,9 @@ namespace OKReaderPageItems
 	void Refresh(UOKCharacterController* G,float DeltaSeconds);
 	// Captions from label_id follow the reader's language.
 	void Relabel();
+	// Switch the reader's language and write every built-once word again (the settings dropdown and
+	// ok.ReaderLang both call this). False: not one of OKReaderLanguages.
+	bool ApplyLanguage(class UOKCharacterController* G,const FString& Lang);
 	// A reader action by name: what a button item, the pages' own_buttons and (later) mods run.
 	bool IsKnownAction(const FString& Action);
 	bool RunAction(UOKCharacterController* G,const FString& Action,FString& Error);
