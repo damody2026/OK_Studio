@@ -524,19 +524,23 @@ void AOKStreetSocialScene::TickPlaceClosing(){
  FString Place;for(const auto& P:OKStreetPlaces())if(OKStreetInsidePlace(P,S.Male)){Place=P.Id;break;}
  // Out of the place that asked him to leave: its words go. The breakfast shop's "please leave" stayed on screen all
  // the way to the department store (places audit, 2026-11-28).
- if(!S.ClosedNoticePlace.IsEmpty()&&Place!=S.ClosedNoticePlace){
+ // The words go with the notice whenever it is dropped: out of that place, or the place open again. The lodge opened
+ // while he stood in it, the notice was dropped and its "please leave" stayed up to the bank and the phone shop
+ // (re-sweep, 2026-11-29).
+ auto DropNotice=[this,&S](){
   const FString Leave=OKT(TEXT("ui.economy.closing_time_leave"));
   // The bottom box keeps the last line shown when the message empties (her line stays up): that line goes too. The
   // orchard's "please leave" was still there at the bike shop (places audit batch 5).
   if(S.DialogueText.EndsWith(Leave))S.DialogueText.Reset();
   if(S.Message.EndsWith(Leave)){S.Message.Reset();RefreshUI();}
-  S.ClosedNoticePlace.Reset();}
+  S.ClosedNoticePlace.Reset();};
+ if(!S.ClosedNoticePlace.IsEmpty()&&Place!=S.ClosedNoticePlace)DropNotice();
  if(Place.IsEmpty())return;
- FString Why;if(!PlaceClosedNow(Place,Why)){S.ClosedNoticePlace.Reset();return;}
+ FString Why;if(!PlaceClosedNow(Place,Why)){if(!S.ClosedNoticePlace.IsEmpty())DropNotice();return;}
  // Doing something that belongs to another place, open now, whose spot lies inside this one: the park's fountain photo
  // stands in the festival plaza, closed in the morning, and 三月七's photo at 9:44 ended as "the festival is closed" (R6-244).
  if(S.ActGirl!=INDEX_NONE)if(const FOKStreetActivity* A=OKStreetFindActivity(S.ActId);A&&A->Place&&*A->Place&&Place!=A->Place){
-  FString Own;if(!PlaceClosedNow(A->Place,Own)){S.ClosedNoticePlace.Reset();return;}}
+  FString Own;if(!PlaceClosedNow(A->Place,Own)){if(!S.ClosedNoticePlace.IsEmpty())DropNotice();return;}}
  // Staff early for a shift here (within the hour): he waits inside for the doors to open, not shown out as a customer.
  {const int64 NowMinute=OKStreetMindNow(S);if(S.Store.Appointments.ContainsByPredicate([&](const FOKStreetAppointment& A){return A.Kind==TEXT("shift")&&A.Place==Place&&A.Start>=NowMinute&&A.Start-NowMinute<=60;}))return;}
  // Not open yet but opening within a quarter of an hour (they came for breakfast at 6:56): they wait, nothing closes.
