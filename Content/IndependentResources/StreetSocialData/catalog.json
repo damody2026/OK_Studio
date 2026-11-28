@@ -2,6 +2,93 @@
  "version": 2,
  "currency": "CNY",
  "places": {
+  "livehouse": {
+   "open": [
+    [
+     18,
+     23
+    ]
+   ]
+  },
+  "fortune": {
+   "open": [
+    [
+     12,
+     21
+    ]
+   ]
+  },
+  "museum": {
+   "open": [
+    [
+     9,
+     17
+    ]
+   ],
+   "closed_weekdays": [
+    "mon"
+   ]
+  },
+  "craft": {
+   "open": [
+    [
+     10,
+     18
+    ]
+   ],
+   "closed_weekdays": [
+    "wed"
+   ]
+  },
+  "boat": {
+   "open": [
+    [
+     9,
+     17
+    ]
+   ]
+  },
+  "planetarium": {
+   "open": [
+    [
+     10,
+     18
+    ]
+   ],
+   "closed_weekdays": [
+    "tue"
+   ]
+  },
+  "photo_studio": {
+   "open": [
+    [
+     10,
+     19
+    ]
+   ],
+   "closed_weekdays": [
+    "thu"
+   ]
+  },
+  "pool": {
+   "open": [
+    [
+     6,
+     22
+    ]
+   ]
+  },
+  "zoo": {
+   "open": [
+    [
+     9,
+     17
+    ]
+   ],
+   "closed_weekdays": [
+    "wed"
+   ]
+  },
   "batting": {
    "open": [
     [
@@ -671,6 +758,22 @@
   }
  },
  "items": [
+  {
+   "id": "craft_piece",
+   "place": "craft_made",
+   "name": "手作陶杯",
+   "category": "gift",
+   "price": {
+    "": 20
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": true,
+   "consumable": false
+  },
   {
    "id": "bh_yakisoba",
    "place": "beach_house",
