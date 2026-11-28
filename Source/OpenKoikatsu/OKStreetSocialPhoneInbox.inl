@@ -384,8 +384,9 @@ void AOKStreetSocialScene::BuildPhoneRow(const TSharedRef<SVerticalBox>& Panel){
   Row->AddSlot().Padding(2)[OKFinButton(Weak,OKT(TEXT("ui.phone_inbox.answer_button")),[Weak](){Weak->PhoneAnswer(true);},true,FLinearColor(.5f,1,.5f))];
   Row->AddSlot().Padding(2)[OKFinButton(Weak,OKT(TEXT("ui.phone_inbox.decline_button")),[Weak](){Weak->PhoneAnswer(false);},true,FLinearColor(1,.5f,.5f))];
  }
- // A table booked here for later (a reservation: come, or the shop remembers).
- {const FString Here=PlaceHere(S.Male);const FString Label=Here.IsEmpty()?FString():FString(OKStreetNormsOf(Here).Label);
+ // A table booked here for later (a reservation: come, or the shop remembers). Not from a room with her: the lodge's
+ // rest room stands in the hotel's box and offered a table at the hotel.
+ if(S.Facility==INDEX_NONE){const FString Here=PlaceHere(S.Male);const FString Label=Here.IsEmpty()?FString():FString(OKStreetNormsOf(Here).Label);
   if(!Here.IsEmpty()&&(Here==TEXT("restaurant")||Here==TEXT("cafe")||Here==TEXT("hotel")||Here==TEXT("snack")||Here==TEXT("dept_food")||Label.Contains(OKT(TEXT("ui.phone_inbox.meal_suffix")))))
    Row->AddSlot().Padding(2)[OKFinButton(Weak,OKT(TEXT("ui.phone_inbox.book_here_two_hours")),[Weak,Here](){Weak->BookTable(Here);})];}
  if(S.RemoteMode==2&&S.Manifest.Characters.IsValidIndex(S.RemotePeer)){
