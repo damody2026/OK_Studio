@@ -758,9 +758,14 @@ pub fn commit(data: &TalkData, r: &mut Relation, transaction: &str, e: &Effect, 
         add_token(&mut r.topics, &topic_token(e.topic_id));
     }
     if e.cooldown_days > 0 {
-        let id = if e.topic_id >= 0 { topic_token(e.topic_id) } else { e.memory.clone() };
-        if !id.is_empty() {
-            r.cooldowns.insert(id, r.day + e.cooldown_days);
+        // The topic and what was said (a branch's id) both rest: an answer that drops a topic used to cool only the
+        // topic, so the branch came back the same day and paid again (R17-2: 胡桃 k17 six times in a row, +3 each).
+        let until = r.day + e.cooldown_days;
+        if e.topic_id >= 0 {
+            r.cooldowns.insert(topic_token(e.topic_id), until);
+        }
+        if !e.memory.is_empty() {
+            r.cooldowns.insert(e.memory.clone(), until);
         }
     }
     add_token(&mut r.committed, transaction);
@@ -1553,8 +1558,20 @@ mod tests {
     }
 
     #[test]
-    fn commits_and_caps() {
-        // Ported from OKStreetCheckCommit.
+    fn a_branch_whose_answer_drops_a_topic_still_rests_for_the_day() {
+        // R17-2: the answer carried a topic, so only "topic:N" cooled and the same branch came back at once.
+        let d = fixture();
+        let mut r = rel(json!({"day": 1}));
+        let e = Effect { favor: 3.0, memory: "b1".into(), topic_id: 7, cooldown_days: 1, ..Effect::new() };
+        commit(&d, &mut r, "t1", &e, false).unwrap();
+        assert!(topic_cooling(&r, "b1") && topic_cooling(&r, &topic_token(7)), "{:?}", r.cooldowns);
+        // So that day it only comes back once everything else was said (a new round), not as a fresh topic.
+        let v = topic(&d, &json!({"category": "daily", "relation": serde_json::to_value(&r).unwrap(), "personality": "0", "seed": 3})).unwrap();
+        assert_eq!(v["new_round"], true, "{v}");
+    }
+
+    #[test]
+    fn commits_and_caps() {        // Ported from OKStreetCheckCommit.
         let d = fixture();
         let mut r = rel(json!({"favor": 70}));
         let e = Effect { favor: 10.0, memory: "hello".into(), cooldown_days: 1, ..Effect::new() };
