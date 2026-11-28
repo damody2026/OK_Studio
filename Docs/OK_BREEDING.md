@@ -396,6 +396,28 @@ KSOX 的每一層是一張 PNG（刺青、妝、身體彩繪）。**兩張圖逐
 - 三代實例：`alice × megumin` 種子 9101 生出 g1，g1 × `keqing` 種子 9301／9302／9303 生出三個孫女，`carried_from_grandparent` 各列出 7～8 個欄位（9301 連 `face.headId` 與兩眼 `pupil.id` 都是隔代來的）。四張卡 `outfits-check` 七套全開、全有可見部件。
 - 照片在 `F:\OpenKoikatsu\Saved\BreedSkin\rec\`（`g2.png` 與父母 `g1_mother.png`、`keqing_father.png`，祖父母 `gran_alice.png`、`gran_megumin.png`）。**眼睛看得出孫女是她父母的孩子**；隔代的那幾項要對照祖父母才分辨得出來，所以哪幾個是隔代來的以 `okDn` 的 `carried_from_grandparent` 為準。
 
+
+## 打包版端到端：照玩家的流程配一次種（2026-11-28，F）
+
+前面幾輪都是在樹裡用 CLI 驗的。這一輪是**打包、啟動打包版讀卡器、在裡面配一次種、開出孩子、七套服裝全切過**。
+
+### 怎麼做的
+
+1. 程式包：`Tools\lua\lua.exe Tools\package_studio_release.lua --tag BreedE2E1128f --program-only --resources-from E:/OKPackage/Studio-20261124-release-e --out F:/OKPackage/Studio-20261128-program-f-breed-e2e`。八步全過，自檢的配種那段配了三個孩子，每個 `OKHAIRCHECK ok` ＋ `OKBREEDGAPS ok`。
+2. 跑起來的那份：把程式包整個複製成 `F:/OKPackage/Studio-20261128-e2e-run`，缺的資源（`Content/CharacterCards`、`KKPreview`、`Koikatsu`、`Scenes`、`IndependentResources/base_v1`／`BodyInteractions`／`MotionCatalogue`、`HairDeckData`）用 junction 接到完整包，`UserData` 複製一份可寫的。**沒有改到完整包任何東西。**
+3. 照玩家的流程操作讀卡器（`reader_launch` 帶 `root` 跑包裡 staged 的 `OpenKoikatsu.exe`，之後 `OK_ROOT=<包>` 讓 MCP 對上包自己的信箱）：人物卡總欄 › 配種 → 點 `heroine_keqing` 按「設為母親」→ 點 `heroine_megumin` 按「設為父親」→ 按「配種」。
+
+### 結果
+
+- 畫面上「母親：re 刻晴　父親：Komazoku Megumin」，按下配種後包自己生出孩子：`…StudioBreedE2E1128f.stage\Windows\OpenKoikatsu\UserData\okbreed\heroine_keqing×heroine_megumin_673736743.png`（18,400,957 bytes），**而且讀卡器自己把她載入了**。
+- 七套服裝全切過（下拉選單「服裝 1..7」，每次 `state` 的 `outfit` 都跟著變 0..6），每一套都拍了圖：`F:\OpenKoikatsu\Saved\BreedPkgE2E\child_o0.png` … `child_o6.png`。**每一套都有頭髮、沒有缺件、沒有穿模**；她是刻晴的髮型與服裝、臉與身材混過。
+- 包裡 **`.pdb` 0 個**（程式包與跑起來的那份都掃過）。
+- 孩子卡在**沒有遊戲、沒有 zipmod** 的環境開得起來：`ok-extract X:/NoGame --oklib outfits-check <孩子卡>` 配樹裡的基礎庫，七套全開（可見部件 38,37,35,46,46,36,41），`failed=0`。
+
+### 一個順帶發現（不是這輪改壞的）
+
+用**包自己的** `ok-extract` 開那張孩子卡會被擋下：`[擋下] 這份安裝（program 包）少了資源版本記錄 RESOURCES.json`。原因是 `Studio-20261124-release-e` 這個完整包裡**本來就沒有 `Content/IndependentResources/RESOURCES.json`**（`resources.rs`：出貨包缺它是 Block，開發樹只是 Warn）。讀卡器的 GUI 流程不受影響（上面整套都成功），受影響的是出貨安裝裡跑 `--oklib` CLI。下一個完整包會帶這個檔；要用舊的完整包跑 CLI，得先補上它。
+
 ## 兩個查過是**假警報**的，別再追
 
 ### `skip dummy hair id=990 cat=101 Twilek Head` 不是部件掉了
