@@ -993,7 +993,7 @@ fn find_parent(record: &serde_json::Value, child: &Path) -> Result<(std::path::P
     for path in candidates.into_iter().flatten() {
         if let Ok(bytes) = std::fs::read(&path) {
             if crate::oklib::card_identity(&bytes).as_deref() != Some(id) {
-                eprintln!("ok-extract: breed: {} is not the card the child was bred from (its identity changed); used anyway", path.display());
+                crate::profile::line(format!("ok-extract: breed: {} is not the card the child was bred from (its identity changed); used anyway", path.display()));
             }
             return Ok((path, bytes));
         }
@@ -1021,13 +1021,13 @@ fn find_parent(record: &serde_json::Value, child: &Path) -> Result<(std::path::P
             let Some(found) = found else { tried.push(format!("{}\\**\\{name}", root.display())); continue };
             let Ok(bytes) = std::fs::read(&found) else { continue };
             if crate::oklib::card_identity(&bytes).as_deref() == Some(id) {
-                eprintln!("ok-extract: breed: her parent {} was not where the card says; found at {}", name, found.display());
+                crate::profile::line(format!("ok-extract: breed: her parent {} was not where the card says; found at {}", name, found.display()));
                 return Ok((found, bytes));
             }
             if named.is_none() { named = Some((found, bytes)); }
         }
         if let Some((found, bytes)) = named {
-            eprintln!("ok-extract: breed: {} is not the card the child was bred from (its identity changed); used anyway", found.display());
+            crate::profile::line(format!("ok-extract: breed: {} is not the card the child was bred from (its identity changed); used anyway", found.display()));
             return Ok((found, bytes));
         }
     }
@@ -1145,7 +1145,7 @@ pub fn with_parents(bytes: Vec<u8>, path: &Path) -> Result<std::sync::Arc<Vec<u8
     let mut card = without(&bytes, &[crate::oklib::PACK_CHUNK, crate::tree_answers::CHUNK])?;
     if let Some(pack) = crate::oklib::merge_pack_payloads(&packs_ref)? { card = crate::tree_answers::with_chunk(&card, crate::oklib::PACK_CHUNK, &pack)?; }
     if let Some(table) = crate::tree_answers::merge_payloads(&answers_ref)? { card = crate::tree_answers::with_chunk(&card, crate::tree_answers::CHUNK, &table)?; }
-    eprintln!("ok-extract: breed: {} opens with {} ancestor card(s) ({} packs, {} bytes) in {:.2}s", path.display(), stamps.len() - 1, packs.len(), card.len(), t.elapsed().as_secs_f64());
+    crate::profile::line(format!("ok-extract: breed: {} opens with {} ancestor card(s) ({} packs, {} bytes) in {:.2}s", path.display(), stamps.len() - 1, packs.len(), card.len(), t.elapsed().as_secs_f64()));
     let card = Arc::new(card);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     if last.len() >= 2 { last.remove(0); }

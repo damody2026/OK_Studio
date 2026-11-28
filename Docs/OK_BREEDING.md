@@ -61,6 +61,25 @@ MCP（`reader_call`）：`{"action":"action","command":"breed_parent","role":"mo
 - 大小：刻晴 × 雷電的孩子 90 MB → 24 MB（剩下的是卡片本身的資料，雷電的 Material Editor 貼圖跟著衣服那一方），惠惠 × 胡桃的孩子 35 MB → 3.9 MB。
 - 父母卡要留著（搬家時連父母一起搬，資料夾相對位置不變就好）。
 
+### 打包版回歸：這兩天做的五件事，照玩家的流程在打包版 GUI 再跑一次（2026-11-28，F）
+
+除了最早那次端到端，隱性攜帶、有壓過無、跨卡 memo、父母搬走找回、依賴卡另存都是在樹裡用 CLI 驗的。**樹裡過了不等於打包版過**（同一天的 `RESOURCES.json` 就是這樣漏掉的），所以重打一份程式包（`--program-only`，自檢含資源記錄那條與三個配種孩子），把資源用 junction 接上完整包，照玩家的流程跑一遍。
+
+| 步驟 | 打包版 GUI 的結果 |
+|---|---|
+| 配種（卡片牆點卡 → 設為母親 → 設為父親 → 配種） | 畫面「母親：Jeanne　父親：re 胡桃」，進度條「配種（50 秒）」，孩子 `heroine_jeanne×heroine_hu_tao_998284888.png` 12.1 MB（**依賴卡**，完整會是 35 MB），生完自己載入 |
+| 切七套服裝 | `outfit` 跟著 0..6，七套都有頭髮、沒有缺件（`Saved/BreedPkgRegress/child_o0..o6.png`） |
+| 父母搬進 `parents/` 子資料夾後重開孩子（**新的行程**，沒有任何快取） | 照常開；log 兩行 `her parent ... was not where the card says; found at ...parents\heroine_hu_tao.png`，再 `opens with 2 ancestor card(s)` |
+| 改暱稱後按「另存新卡（身材／名稱）」 | `OK card save made=1 ... pack=72306 depends=parents`，畫面上寫「已轉成 OK 卡，**並保持依賴父母**（她自己只放父母沒有的部分；要單獨帶走用「匯出完整卡」）」（`Saved/BreedPkgRegress/save_keeps_dependency.png`）。另存出來的卡：配父母 `OKSTRICT ok`、`opens with 2 ancestor card(s)`；父母搬到搆不著的地方 `OKSTRICT error` —— 她仍然是依賴卡 |
+| 把另存出來的卡搬到找不到父母的地方開 | 開不了，畫面上就是那整段訊息（找過哪些地方、父母放回去、`OK_BREED_PARENT_DIRS`、要單獨帶走用匯出完整卡） |
+
+**跑出來的兩個差異，都修掉了：**
+
+1. **找回父母那兩行在打包版的 log 裡看不到。** 行為一樣（她照常開），但 `with_parents`／`find_parent` 用的是 `eprintln!`，而打包版的 log 只收得到走 `ffi_log` 的（`profile::line`）。改成 `profile::line` 後，打包版 log 就有那兩行了（上表第三列是修完重打一次包驗的）。
+2. **預設畫面的「另存新檔」不是 OK 卡重做。** 它是 `OnSaveApng`（存成帶四視圖 APNG 的卡），不會走 `remake_ok_card`，所以依賴關係本來就原封不動。會走重做的是卡片列表那邊的「**另存新卡（身材／名稱）**」（`OnSave`），上表第四列就是按它。兩條都驗過，兩條都保持依賴。
+
+跑的東西：程式包 `F:/OKPackage/Studio-20261128-program-f-regress2`（tag `BreedReg1128g`），跑起來的那份 `F:/OKPackage/Studio-20261128-regress2-run`（第一輪是 `...-regress`／`...-regress-run`）。**完整包沒有被改到**（資源都是 junction 進去的）。
+
 ### 另存不會把依賴卡悄悄變成完整卡（2026-11-28，F）
 
 開孩子卡、調個暱稱或身形、另存 —— 使用者不會知道這一下做了什麼。以前這條路由「她剛好有沒有自己的 `okLt`」決定：
@@ -302,6 +321,22 @@ OK card HairDeck hair not applied: base has no hair material donor
   沒有光頭頂、沒有鱗片。截圖在 `F:\OpenKoikatsu\Saved\BreedPkgShots\`。
 - 只有程式包開不了任何卡：基礎庫 `base_v1`、`Content/KKPreview`（陰影 ramp）與卡片都在完整包那邊。
   疊到完整包上才是玩家實際的樣子；這輪測試是用 junction 把這三樣接進程式包，測完拆掉。
+
+## 這條線現在到哪裡（2026-11-28 收尾，F）
+
+驗到哪一層分三級：**單元測試**（守衛，跑在 `cargo test`）、**CLI 實卡**（真的卡、`X:/NoGame` 沒有遊戲沒有 zipmod）、**打包版 GUI**（照玩家流程按）。
+
+| 做的事 | 單元測試 | CLI 實卡 | 打包版 GUI |
+|---|---|---|---|
+| ABMX 逐骨混合、膚色疊加按層分組 | 有（含 64 種子不外推） | 有（體型差最大的一對，七套服裝逐套看過） | 隨配種一起跑到 |
+| 攜帶的等位基因（隔代遺傳） | 有（能分辨顯／隱） | 有（三代 alice × megumin × keqing） | 隨配種一起跑到 |
+| 有壓過無（`id 0`／`なし` 當隱性） | 有 | 有（光頭／缺部件比例前後對照） | 隨配種一起跑到 |
+| 同行程裡姐妹卡互相污染（memo 按卡自己的答案分） | 有（`shared_memo_key_tests`） | 有（32 張子卡 `outfits-check` 32/32） | 隨配種一起跑到 |
+| 父母搬過位置也找得回 | 有（搬過、同名不同人、找不到的訊息、深度與預算） | 有（四種情況） | **有**（搬進子資料夾後新行程重開，log 寫出在哪找到） |
+| 另存依賴卡保持依賴 | 有（`merged_for_open` 不再依賴任何人） | 有（四種情況） | **有**（兩條另存路徑都試過，畫面寫出「保持依賴父母」） |
+| 打包版配種、開孩子、切七套 | — | — | **有**（兩輪） |
+
+**還沒驗到的**：第三代以上的孩子在打包版 GUI 裡配（CLI 驗過三代）；多人同時在同一個資料夾配種；孩子卡被改名之後自己找回自己（找父母是按父母的檔名，孩子自己改名不影響）。**剩下的待辦**見下面「未做」。
 
 ## 未做
 
