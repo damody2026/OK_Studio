@@ -495,6 +495,7 @@ private:
  void TickEnsureFreeTalk();
  void TickPlaceClosing();
  void BeginStroll(int32 Girl,FString& Error,bool bRun=false);
+ void TickNoticeAlone(); // OKStreetSocialServices.inl: alone, the last notice goes to the message box
  void TickLiveTalkTest(double Now);
  void TickFreeTalkLive(double Now);
  FString FreeTalkLiveStatus() const;

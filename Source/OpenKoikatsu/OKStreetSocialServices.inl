@@ -14,6 +14,14 @@ FString AOKStreetSocialScene::PlaceHintHere() const{
  return Line==Key?FString():Line;
 }
 
+// Alone, the notice of what he just did (a counter, a purchase, the bag) is shown in the message box: it was only drawn
+// inside the free-talk box with her, so a bowling score, "not enough money" or "too late" alone showed nothing on screen
+// (merged walkthrough, 2026-11-29). With her it stays in the free-talk box as before.
+void AOKStreetSocialScene::TickNoticeAlone(){
+ auto& S=*State;if(S.FreeTalkNotice==S.NoticeShown)return;S.NoticeShown=S.FreeTalkNotice;
+ if(S.FreeTalkNotice.IsEmpty()||FreeTalkPartner()!=INDEX_NONE)return;
+ S.Message=S.FreeTalkNotice;RefreshUI();
+}
 // The places that have services (the rules' list, asked once).
 static const TSet<FString>& OKStreetServicePlaces(const FOKStreetSceneState& S){
  static TSet<FString> Ids;static bool Asked=false;
