@@ -206,6 +206,15 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	MotionTitle->SetText(FText::FromString(TEXT("動作與表情")));
 	MotionFrame->AddChildToVerticalBox(MotionTitle)->SetPadding(FMargin(0.f, 0.f, 0.f, 8.f));
 	MotionTitle->SetVisibility(ESlateVisibility::Collapsed);	// the first drawer carries this title
+	// Where what the reader has to say goes in the legacy UMG set: its own line at the top of this panel. Before this
+	// it went to the engine's on-screen debug messages, painted across the model and the left column
+	// (Docs/READER_WALKTHROUGH_FINDINGS_20261128.md UI-3). classic/swiss never came here -- they have the reader
+	// screen's notice. The line stays until the next message; it is a status line, not a timed toast.
+	LegacyNotice = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("LegacyNotice"));
+	LegacyNotice->SetAutoWrapText(true);
+	LegacyNotice->SetFont(FCoreStyle::GetDefaultFontStyle("Regular", 18));
+	LegacyNotice->SetVisibility(ESlateVisibility::Collapsed);
+	MotionFrame->AddChildToVerticalBox(LegacyNotice)->SetPadding(FMargin(0.f, 0.f, 0.f, 6.f));
 	UScrollBox* MotionScroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("MotionScroll"));
 	HandMotionScroll=MotionScroll;
 	MotionScroll->SetAlwaysShowScrollbar(true);
@@ -1145,6 +1154,19 @@ static bool OKIsOriginalCharacterCard(const FString& Path)
 void UOKCharacterController::ScreenNote(int32 Key, float Seconds, const FColor& Color, const FString& Text)
 {
 	if(ReaderScreen){ReaderScreen->ShowNotice(Key,Seconds,Color,Text);return;}
+	// Legacy UMG: the panel's own notice line (model layout) or the card list's status line, not the engine's
+	// on-screen messages over the model and the left column (walkthrough UI-3).
+	// Only when that line is actually on screen: in model layout the panel folds away while the appearance picker is
+	// open, and a notice written into a hidden widget is a notice nobody reads -- then the screen message is right.
+	const bool bPanelShown = MotionPanel && MotionPanel->GetVisibility() == ESlateVisibility::Visible;
+	UTextBlock* Line = bModelLayout ? (bPanelShown ? LegacyNotice.Get() : nullptr) : InspectorText.Get();
+	if(IsValid(Line))
+	{
+		Line->SetText(FText::FromString(Text));
+		Line->SetColorAndOpacity(FSlateColor(FLinearColor::FromSRGBColor(Color)));
+		Line->SetVisibility(ESlateVisibility::HitTestInvisible);
+		return;
+	}
 	if(GEngine)GEngine->AddOnScreenDebugMessage(Key,Seconds,Color,Text);
 }
 

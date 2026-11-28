@@ -861,6 +861,12 @@ public:
 	UPROPERTY()
 	TObjectPtr<UTextBlock> InspectorText;
 
+	/** The legacy UMG right panel's notice line (its top row). Without it ScreenNote fell back to the engine's
+	 *  on-screen debug messages, which paint across the model and the left column
+	 *  (Docs/READER_WALKTHROUGH_FINDINGS_20261128.md UI-3). classic/swiss use the reader screen's own notice. */
+	UPROPERTY()
+	TObjectPtr<UTextBlock> LegacyNotice;
+
 	UPROPERTY()
 	TObjectPtr<UImage> PreviewImage;
 	UPROPERTY() TArray<TObjectPtr<class UTexture2D>> AnimatedPreviewTextures;
