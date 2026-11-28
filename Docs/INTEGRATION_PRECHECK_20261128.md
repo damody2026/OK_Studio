@@ -135,6 +135,41 @@ C 又改過（整機仲裁、記憶體不足時排隊）。E 與 F 的副本仍�
 - **打完包還要走一輪**（AGENTS.md 這一天新加的規矩）：`Tools/tests/package_reader_smoke.lua`、
   `package_studio_smoke.lua`、`package_street_smoke.lua`，套件資料夾當參數。整合後的第一個套件尤其該跑。
 
+## E 這棵樹在 HEAD 上的完整驗證（`53b1078ce`，2026-11-28 15:10）
+
+今天 E 累了 95 個 commit、180 個檔案，每一筆各自驗過，但**沒有人在最後的 HEAD 上一次跑完全部**。
+「不能讓別組編譯失敗」是在這個層級成立或不成立的，所以在這個 commit 上從頭跑了一輪。全過。
+
+| 項目 | 結果 |
+|---|---|
+| `cargo check --release` | Finished |
+| `cargo check --release --no-default-features`（`build-release.cmd` 給 Unreal 的那個版本） | Finished |
+| `cargo test --release --lib`（**不 filter**） | **559 passed / 0 failed**（541 ignored，需要遊戲或 fixture 的那些），103.84 s |
+| `Build.bat OpenKoikatsu Win64 Development` | **Result: Succeeded**，4 個 action：`Compile Module.KKUnityBundle.2.cpp`、`Compile Module.OpenKoikatsu.6.cpp`、**`Link OpenKoikatsu.exe`** |
+| `Build.bat OpenKoikatsuEditor Win64 Development` | **Result: Succeeded**，10 個 action，含 **`Link UnrealEditor-OpenKoikatsu.dll`** |
+| `Tools/tests/test_reader_pages.lua` | 17 passed / 0 failed |
+| `pagefit`／`rightfit`：`classic` | 人物卡總欄 `page=13638 view=894 … ok`；`rightfit blocks=4 … ok` |
+| `pagefit`／`rightfit`：`swiss` | 人物卡總欄 `page=14750 view=880 … ok`；`rightfit blocks=4 … ok` |
+| `pagefit`／`rightfit`：`legacy` | `no reader screen` —— 它沒有 DreamGUI 樹（`Sets()` 裡連 `Content` 都沒有），這一項對它不成立，不是失敗 |
+| 版面會變的四頁，一張卡：`classic` | 4 checks / 0 bad |
+| 版面會變的四頁，一張卡：`swiss` | 4 checks / 0 bad |
+| `package_reader_smoke.lua`（`E:\OKPackage\UiSetsCheck`） | all steps passed（三套各切一次、各重開一次都存得住） |
+| `package_studio_smoke.lua`（`E:\OKPackage\Studio-20261124-release-e`） | all steps passed |
+| `package_street_smoke.lua`（Studio 套件） | all steps passed（如預期停在「這個套件沒有街區」） |
+
+兩件要說清楚的：
+
+- **兩個 UE 目標都是真的編譯連結，不是「全部最新」。** 第一次跑編輯器目標時 UBT 回報 `0 action(s)`
+  ——那不算，所以 `touch` 了 `OKReaderUi.cpp` 與 `KKRustExtract.cpp`（只動 mtime，內容沒變，git 看不到），
+  讓專案模組與外掛模組各自重編並重新連結，上表的 action 數與 `Link …` 就是那一次的。
+- **第一次跑四頁掃描時兩個素材格頁讀到 `EMPTY`**，那是**冷的外觀目錄**：讀卡器正在「整理外觀選項」
+  （state 顯示 `busy=整理外觀選項 59.7s`），頁面當時真的還是空的。等它跑完（約 2 分鐘）再跑，兩套都是
+  4 checks / 0 bad。掃描腳本的每頁重試只有 5×0.4 秒，擋不住分鐘級的目錄建置 —— 要掃的人先開一張卡
+  把目錄暖起來，或看著 `busy=`。
+
+沒有在這一輪跑的：`Docs/READER_UI_SETS.md` 裡那兩條要空機才量得出來的效能驗收（T11 切頁 Game 增量、
+T14 模糊 pass）。F 正在跑 101 張光影回歸、C 在測街區，機器不安靜，量到的只會是別人的 GPU。
+
 ## 這份預檢沒有做的
 
 - 沒有實際試過合併（沒有 `git merge --no-commit`、沒有建暫時分支），所以「行段不相交」是**算出來的**
