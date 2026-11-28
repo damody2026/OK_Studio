@@ -16,7 +16,9 @@
 | UI-3 | 自己的訊息畫在模型與左欄上（`legacy`） | 中：看起來像壞掉 | 已修 |
 | UI-4 | 開素材格頁／顏色與設定頁會噴 `LogJson: Warning: Field label was not found` | 低：功能正常，log 髒 | 已修 |
 | UI-5 | 38 個控制項沒有給人看的名字（`label == key`） | 低：只有 MCP／自動化看得到 | 已修 |
-| UI-6 | 不認得的 `reader_call` action 回「wrong_screen: 先載入 3D 角色」 | 低：查錯會走錯方向 | 未修 |
+| UI-6 | 不認得的 `reader_call` action 回「wrong_screen: 先載入 3D 角色」 | 低：查錯會走錯方向 | 未修（理由見下） |
+| UI-7 | 介面語言切了，畫面幾乎沒有東西跟著變 | 中：選了英文還是一片繁體 | 未修（工程量大） |
+| UI-8 | 從 1 對 1 回到讀卡後，油漆的提示列留在讀卡畫面上 | 低：畫面殘留 | 已修 |
 
 ## UI-1 遊戲目錄設好了，「載入語音」還是說找不到 `comm_lines.json`
 
@@ -118,6 +120,38 @@ action」，就得把所有 action 的名字另外抄一份清單；抄漏一個
 ——為了一條錯誤訊息冒這個險不值得。真要修，做法是讓末尾那句 `Finish(S,nullptr,TEXT("Unknown action"))`
 的判斷由各分支自己登記，而不是手抄第二份清單。
 
+## UI-7 介面語言切了，畫面幾乎沒有東西跟著變
+
+設定 › 介面 › 語言有「繁體中文／简体中文／English」。切成「简体中文」之後，**只有它自己那一列的標題**
+從「語言」變成「语言」，畫面上其他每一個字（設定／介面、遊戲目錄、臉、頭髮、身子、另存新檔、載入3D…）
+都還是繁體。選 English 也一樣。
+
+量到的數字：讀卡器這一側的程式碼裡寫死的中文字串有 **2297 條**（`Source/OpenKoikatsu` 扣掉街區／人群／
+Studio／互動／油漆那幾組的 `TEXT("…")` 中文字面量），而文字表（`Localization/<lang>/ui_text.toml`）裡
+`reader.*` 只有 **5 組 id**（`reader.settings`、`reader.plugin_group`、`reader.unsupported`、
+`reader.properties`、`reader.mods`）。也就是說「切語言」目前只對那 5 組生效，對其餘的寫死字串無能為力。
+
+**沒修**：這不是一條可以一個 commit 修掉的 bug，是整個讀卡器的文字還沒進表（專案的規矩是
+`Localization/<lang>/*.toml` 加語意 id、程式用 `OKT`／`OKMsg`）。真要做是一輪獨立的工作。
+在那之前，至少該讓這個選項不要看起來像壞掉——例如在那一頁講明「目前只有部分文字支援切換」。
+
+## UI-8 從 1 對 1 回到讀卡後，油漆的提示列留在讀卡畫面上
+
+**重現**：讀卡器開一張女角卡 → 載入 3D → 按「進入1對1互動場景」→ 進去之後按「離開（回到讀卡）」。
+回到讀卡畫面後，左上角多了一條「▶ 油漆設定：A + 左鍵噴射 / R 清除」，切分頁也不會消失。
+進 1 對 1 之前沒有這條。
+
+1 對 1 的場景用 `SetPaintPreviewActive(true)` 打開油漆（這個函式的 `bShowControls` 預設是 `true`，
+所以連控制面板一起顯示），讀卡器自己的 `SetModelLayout` 傳的是 `false`（只要功能、不要面板）。
+
+**真正的地方是回來時的「還原」**：`AOKInteractionMode::Leave` 記的是進來之前油漆「開著沒有」這一個 bool
+（`PreviousPaint`），還原時寫 `O->SetPaintPreviewActive(PreviousPaint)` —— 沒有第二個參數，就吃到預設的
+`bShowControls=true`，於是把讀卡器本來藏著的面板打開了。修法是還原成讀卡器要的那個樣子：
+`SetPaintPreviewActive(PreviousPaint,false)`。
+
+（繞路一次：先在 `OnExitInteraction` 加了一行 `SetControlsVisible(false)`，建置、實機跑完之後面板照樣在
+——因為 `Leave` 的還原在它之後執行，又把面板打開。那一行已經撤掉，修在真正的地方。）
+
 ## 走過而且是好的
 
 - **三套介面都能開卡、換服裝**：`outfit:1`、畫面變了 59,672 px。
@@ -130,9 +164,31 @@ action」，就得把所有 action 的名字另外抄一份清單；抄漏一個
   （只有已知的 `LogUIActionRouter` CommonUI 那條與引擎／編輯器自己的雜訊）。
 - **`存成 KKS 卡`**：見 UI-2。
 
-## 沒走到的
+## 第二輪走的四項（2026-11-28 下午）
 
-- `classic` 的設定頁逐項（只看了 `swiss` 的七頁）。
-- 相機操作（滑鼠 gesture）只在 MCP 的 `camera` 層面看過，沒有用滑鼠實際拖。
-- 1 對 1 互動入口、配對角色。
-- 素材格「套用」與屬性「套用」在原作卡上的結果（OK 卡上看過頁面與警告，沒有逐格套用比對）。
+- **`classic` 的設定七頁逐項**：遊戲目錄、介面更新率、介面風格、光影、角色風格、物理、介面，七頁都開得起來，
+  `pagefit`／`rightfit` 全 ok（角色風格那頁要捲，`need=411`，捲得到底）。遊戲目錄頁顯示
+  `D:/KoikatuSunshinezz` 與「✓ 找到 mods/，7351 個 zipmod」。**介面更新率是按了真的會動**：按「30 次」
+  之後 `Saved/Config/WindowsEditor/GameUserSettings.ini` 立刻寫下 `UIUpdateRate=30`，按回「每幀」變回 `0`。
+  光影那頁的控制（光影預設、陰影風格、主光水平角／仰角／亮度、環境光、衣服陰影深淺）都在。語言那一欄見 UI-7。
+- **素材格套用在原作卡上（有 `v1`）**：`Alice_keiyuu.png`（原作卡＋mod）在 `classic` 載入 3D，
+  外觀目錄建得起來（頭髮頁 257 項）；把「側髮」從「なし」套成「ふとロング」，
+  狀態列寫「目前是『ふとロング』（剛套用…；套用前是『なし』）」，`status=applied`，畫面上的頭髮真的變了。
+  所以**有 `v1` 時，原作卡的素材格套用是通的**。（`reader_call catalog` 不給 `target` 時回的是頭型那一類，
+  要指定 `{"action":"catalog","target":"hair2"}` 才是該欄位的 22 項——這是用法，不是 bug。）
+- **1 對 1 入口**：按「進入1對1互動場景」→ 場景起得來、她在裡面、H 面板與姿勢清單都在、對白出得來；
+  按「離開（回到讀卡）」回得到讀卡畫面，卡片與狀態都還在。**起得來、有人、回得來，三樣都成立**。
+  唯一的殘留是 UI-8。（註：讀卡器裡的 1 對 1 跑在自己的控制器上，`pair_call` 連不到它的 47971 埠——
+  那個通道是街區那邊的；讀卡器這邊照 `reader_call` 的提示用 `ui_*`。）
+- **滑鼠拖相機**：滾輪可以，`distance` 407→557；**左鍵拖曳沒辦法用 MCP 驗**——
+  `AOpenKoikatsuPlayerController::GetCameraMouseButtons()` 讀的是
+  `FSlateApplication::GetPressedMouseButtons()`（實體按鍵狀態），MCP 合成出來的 Slate 事件不會進那個集合，
+  所以拖曳的 gesture 根本不會開始（`yaw` 一直是 0）。這是**測不到**，不是**壞了**：要確定它好不好，
+  得有人真的用滑鼠拖一次。
+
+## 還沒走到的
+
+- 配對角色（1 對 1 裡的男角載入與雙人播放）。
+- 屬性「套用」在原作卡上的逐項比對（頁面與警告看過，沒有逐格套用）。
+- 沒有 `v1` 的那條路只在文件上對過（`Docs/READER_LOOSE_FILES_IN_PACKAGE.md`）：套件裡沒有 `v1`，
+  程式不會指向不存在的資料夾，要編輯外觀時會講明白。這一輪沒有在套件裡實際跑一次原作卡的素材格。
