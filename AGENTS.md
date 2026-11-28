@@ -19,6 +19,13 @@
 - **雙線開發**：C（`C:\portable\OpenKoikatsu`，`master`，引擎 `D:\PhysX\UE5.8`）做大世界；E（`E:\OpenKoikatsu`，`duo2`，引擎 `E:\PhysX\UE5.8`）做 1 對 1 互動與 OK Studio。規則見 [Docs/DUAL_LINE_DEVELOPMENT.md](Docs/DUAL_LINE_DEVELOPMENT.md)。
 - **腳本與工具**：專案腳本用 Lua（`Tools\lua\lua.exe`），不新增 `.py`／`.ps1`；交付的工具用 Rust。
 - **錯誤紀錄**：做錯的事與修正寫進 `Docs/ERROR_LOG.md`（街頭相關寫 `Docs/STREET_ERRORS.md`），兩邊合併時兩邊的列都保留。
+- **打完包要走一輪**：打包腳本的自檢只看檔案在不在；套件裡的讀卡器／OK Studio／街區起不起得來、
+  開不開得了卡、設定重開還在不在，是另一半，而且**在 checkout 裡永遠是綠的**。打完包跑
+  `Tools/tests/package_reader_smoke.lua`、`package_studio_smoke.lua`、`package_street_smoke.lua`
+  （套件資料夾當參數），用法見 [Docs/STREET_SOCIAL_GAME_MCP.md](Docs/STREET_SOCIAL_GAME_MCP.md)。
+- **每一支 smoke 測都要有反面測試**：把它依賴的某個散檔搬走、確認那一步真的 FAIL，再放回去。
+  沒做過反面測試的檢查，不知道它測不測得出來（2026-11-28：少了 `effects.json`，OK Studio 照樣起得來、
+  item 目錄照樣是滿的，只有效果清單空了）。
 - **共用工作樹**：其他 session 可能同時改同一批檔案，只提交自己的 hunk。
 - **不能讓別組編譯失敗**：C／E／F 三組共用 `Tools/ok-extract`、`Tools/ok-rules`、`Plugins/`、`Source/`，任何一組的改動讓另一組編譯或連結失敗都是重大 bug，最優先修。改到這些共用程式碼（含 `Cargo.toml`／`Cargo.lock`、`.Build.cs`）的提交，提交前除了 `cargo check`（Rust 另跑 `--no-default-features`，那是 `build-release.cmd` 給 Unreal 的版本），還要實際建置會連結它的 Unreal 目標（遊戲 `OpenKoikatsu` Development 與編輯器）並確認連結成功。
 

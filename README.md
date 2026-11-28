@@ -13,6 +13,7 @@
 - **讀卡並顯示 3D 角色**：身體、頭部、頭髮、衣服、飾品、ABMX、UncensorSelector、Material Editor 等卡片資料。
 - **OK 卡**：把原作卡轉成自帶資源的 APNG 卡，之後不需要遊戲與 zipmod 也能還原人物。
 - **卡片牆與人物預覽**：選卡、換服裝、播動畫，96 個身形／臉部滑桿，眨眼、視線、嘴型。
+- **讀卡器有三套介面**：`classic`（預設）、`swiss`（瑞士風格）、`legacy`（最早的 UMG 畫面），在「設定 › 介面風格」按一下就換，下次開還是它。
 - **動畫**：遊戲動畫目錄、Animator 取樣、多層動畫與 CrossFade。
 - **影片動作（動補）**：把真人影片轉成角色動作。
 - **OK Studio**：匯入 Studio 場景卡，含道具、地圖、天空與燈光。
@@ -65,6 +66,10 @@
 
 `-CardDirectory ""` 改用 `Config/DefaultGame.ini` 設定的遊戲卡片目錄。第一次啟動若引擎與專案建置不符，會先重新建置 `OpenKoikatsuEditor`。
 
+介面有三套，共用同一份人物資料：`classic`（預設）、`swiss`、`legacy`。在「設定 › 介面風格」按一下就換，
+選的那套會存下來，下次開還是它；也可以啟動時指定 `-ReaderUI=swiss`。做法與加第四套的步驟見
+[讀卡器的多套 UI](Docs/READER_UI_SETS.md)。
+
 ## StreetSocial.cmd：街區交流 demo
 
 獨立製作的一男五女街區：在街上走動、靠近女角按 E 用文字或語音自由對話（AI 依角色性格回應，TTS 配音），還有好感度、約定、手機、一起吃飯購物、觸碰互動與一對一場景。
@@ -75,6 +80,28 @@
 ```
 
 `<女角清單.json>` 列出五張 OK 卡：`{"cards": ["D:/cards/a.png", "D:/cards/b.png", ...]}`；`-MaleCard <png>` 指定男主角。啟動的是 `Saved/StreetSocial/Build/` 裡最新打包的版本，打包方式見 [AGENTS.md](AGENTS.md)。
+
+## 打包之後怎麼驗
+
+打包腳本的自檢只看檔案在不在。「這個套件的讀卡器起不起得來、開不開得了卡、介面選擇重開還在不在」
+是另一半，而且正是**在 checkout 裡永遠正常、只有打包版才壞**的那一半，所以另外有三支走一輪的測試。
+套件資料夾是參數，任何套件都能跑；每一步印 `ok`／`FAIL`，失敗那一步連重跑它的命令一起印：
+
+```powershell
+.\Tools\lua\lua.exe .\Tools\tests\package_reader_smoke.lua <套件資料夾>
+.\Tools\lua\lua.exe .\Tools\tests\package_studio_smoke.lua <套件資料夾>
+.\Tools\lua\lua.exe .\Tools\tests\package_street_smoke.lua <套件資料夾>
+```
+
+| 這一支 | 走的一輪 | 驗到哪裡（2026-11-28） |
+|---|---|---|
+| 讀卡器 | 起來 → 讀到的是頁面定義還是內建版型 → 開一張 OK 卡 → 換一件衣服 → 三套介面各切一次、每切一次重開確認存得住 → 截圖 → 停 | 整輪都在兩個實際套件上跑過 |
+| OK Studio | 散檔在不在 → 起來 → 目錄有東西 → 加一個物件 → 存一次 → 讀回來 → 截圖 → 停 | 整輪在實際出貨的套件上跑過 |
+| 街區 | 散檔在不在 → 起來 → 走到女角旁 → 交談一次 → 存讀自己的存檔格 → 截圖 → 停 | **只驗到前半**：散檔檢查，以及「這個套件沒有街區」會講明白。起來之後那幾步沒驗過（這台機器上沒有街區套件可跑） |
+
+「這個套件沒有這個能力」和「這個套件壞了」是分開的：program-only 套件沒有資源所以開不了卡、
+Studio 套件沒有街區——這些會說是略過，不算失敗。細節見
+[街區遊戲 MCP](Docs/STREET_SOCIAL_GAME_MCP.md)。
 
 ## 影片動作（動補）
 
