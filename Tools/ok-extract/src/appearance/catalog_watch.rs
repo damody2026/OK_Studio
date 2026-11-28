@@ -279,9 +279,22 @@ pub(crate) fn settle(directory:&Path,change:impl FnOnce()){
  assert!(watch.available(),"cannot watch {} to wait for a change",canonical.display());
  let _=watch.changed(); // start from quiet: anything already delivered belongs to the state before `change`
  change();
+ // Waiting for the FIRST delivery is not enough. One `fs::write` is reported twice -- `added`, then `modified` --
+ // and a barrier that returns on the first leaves the second to land on whatever watch the caller arms next, which
+ // is the very thing under test. F caught the three notifications one write makes with OK_WATCH_TRACE=1 on
+ // `sqlcache::inventory::aliases_keep_exact_original_signature_spelling`; with only the first-delivery barrier that
+ // test was 6 red in 400 runs, and 0 in 400 once this waits for quiet (F's tree, 2026-11-28, 897ab31f6).
+ // So: wait for delivery, then wait for the tree to stop reporting for 20 ms -- ten times the worst delivery
+ // measured on this machine (2.14 ms, see the note below). The 5 s cap still makes a watch that really broke fail
+ // here by name rather than hang.
+ const QUIET:std::time::Duration=std::time::Duration::from_millis(20);
  let start=std::time::Instant::now();
- while !watch.changed(){
-  assert!(start.elapsed()<std::time::Duration::from_secs(5),"a completed change under {} was never delivered",
+ let mut quiet_since=None;
+ loop{
+  if watch.changed(){quiet_since=Some(std::time::Instant::now());}
+  else if let Some(since)=quiet_since{if since.elapsed()>=QUIET{break;}}
+  assert!(start.elapsed()<std::time::Duration::from_secs(5),"{} under {}",
+   if quiet_since.is_some(){"changes never stopped arriving"}else{"a completed change was never delivered"},
    canonical.display());
   std::thread::sleep(std::time::Duration::from_micros(200));
  }
