@@ -63,6 +63,9 @@ local function sorted(set)
   return out
 end
 
+-- pages.json 的控制項鍵長得像 id，但不是文字（它們是 reader.<control> 的鍵）。
+local NOT_TEXT_IDS = { ["reader.lang"] = true, ["reader.font"] = true, ["reader.ui_set"] = true }
+
 -- 程式與頁面定義檔問到的 id。
 local function asked_ids()
   local asked = {}
@@ -85,6 +88,14 @@ local function asked_ids()
             local text = read(path) or ""
             for call in text:gmatch("OKReader[TM][%w]*(%b())") do
               for id in call:gmatch('TEXT%("(reader%.[%w_%.]+)"%)') do note(id, path) end
+            end
+            -- 表格那種寫法：一列資料直接把 id 當欄位（reader.style.<key>、reader.bone.<key>…），
+            -- 畫的時候才 OKReaderT(Def.LabelId)。括號裡看不到，所以整份檔案再撈一次 TEXT("reader.…")，
+            -- 扣掉 NOT_TEXT_IDS 裡那些「控制項的鍵」（pages.json 的 key，不是文字）。
+            for id in text:gmatch('TEXT%("(reader%.[%w_%.]+)"%)') do
+              -- 文字 id 一律是 reader.<區段>.<鍵>：兩個點、結尾不是點。只有一個點的是 MCP 事件名
+              -- （reader.outfit_change…），結尾是點的是 Printf 拼 id 用的前綴（reader.mod_apply.）。
+              if id:match("^reader%.[%w_]+%.[%w_%.]+$") and not NOT_TEXT_IDS[id] then note(id, path) end
             end
           end
         end

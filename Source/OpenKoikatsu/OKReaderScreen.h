@@ -175,6 +175,15 @@ public:
 	UPROPERTY() TObjectPtr<UDreamButton> Tab1;
 	UPROPERTY() TObjectPtr<UDreamButton> Tab2;
 	UPROPERTY() TObjectPtr<UDreamButton> Tab3;
+	// The .dui's own words (the tab bar, the back button, the plugin heading): the screen writes them from the
+	// text table at start-up and again on a language change, so a UI set's file keeps only a readable default.
+	UPROPERTY() TObjectPtr<UDreamWidget> BackLabel;
+	UPROPERTY() TObjectPtr<UDreamWidget> Tab0Label;
+	UPROPERTY() TObjectPtr<UDreamWidget> Tab1Label;
+	UPROPERTY() TObjectPtr<UDreamWidget> Tab2Label;
+	UPROPERTY() TObjectPtr<UDreamWidget> Tab3Label;
+	UPROPERTY() TObjectPtr<UDreamWidget> PluginTitle;
+	void RefreshChromeLabels();
 	UPROPERTY() TObjectPtr<UDreamWidget> RailHost;
 	UPROPERTY() TObjectPtr<UDreamWidget> SubMenuHost;
 	UPROPERTY() TObjectPtr<UDreamWidget> CategoryTitle;

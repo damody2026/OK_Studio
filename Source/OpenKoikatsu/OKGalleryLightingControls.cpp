@@ -1,4 +1,5 @@
 #include "OKCharacterController.h"
+#include "OKReaderText.h"
 #include "OKMotionComboBox.h"
 #include "OKHGShading.h"
 #include "OKShapeSlider.h"
@@ -23,7 +24,8 @@
 namespace
 {
 	constexpr const TCHAR* LightingSection = TEXT("OpenKoikatsu.ReaderLighting");
-	constexpr const TCHAR* CardRampLabel = TEXT("角色卡原本的陰影");
+	// the first ramp row: its word only, the row itself is LightingRampKeys[0] (an empty key)
+	FString CardRampLabel(){return OKReaderT(TEXT("reader.light.card_shadow"));}
 
 	struct FLightingPreset { const TCHAR* Name; const TCHAR* Ramp; float Yaw, Pitch, Intensity, Ambient, Shade; };
 	// Ramp keys from Content/KKPreview/Ramps/ramps.json; "" keeps each material's card ramp.
@@ -71,7 +73,7 @@ void UOKCharacterController::BuildLightingControls(UVerticalBox* Parent)
 		T->SetColorAndOpacity(FSlateColor(FLinearColor::White));
 		return T;
 	};
-	auto Labeled = [&](const TCHAR* Label, UWidget* Control, UWidget* Value)
+	auto Labeled = [&](const FString& Label, UWidget* Control, UWidget* Value)
 	{
 		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
 		USizeBox* Box = WidgetTree->ConstructWidget<USizeBox>();
@@ -100,7 +102,7 @@ void UOKCharacterController::BuildLightingControls(UVerticalBox* Parent)
 		Control->SetToolTipText(FText::FromString(Label));
 		Parent->AddChildToVerticalBox(Row)->SetPadding(FMargin(0.f, 1.f));
 	};
-	auto Slider = [&](const TCHAR* Label, const TCHAR* Name, float Min, float Max, float Step, float Value)
+	auto Slider = [&](const FString& Label, const TCHAR* Name, float Min, float Max, float Step, float Value)
 	{
 		USlider* S = WidgetTree->ConstructWidget<USlider>(USlider::StaticClass(), Name);
 		S->SetMinValue(Min);
@@ -137,11 +139,11 @@ void UOKCharacterController::BuildLightingControls(UVerticalBox* Parent)
 	LightingPresetCombo->AddOption(CustomPresetName);
 	LightingPresetCombo->SetSelectedOption(LightingPresetCombo->FindOptionIndex(Preset) >= 0 ? Preset : FString(CustomPresetName));
 	LightingPresetCombo->OnSelectionChanged.AddDynamic(this, &UOKCharacterController::OnLightingPreset);
-	Labeled(TEXT("光影預設"), LightingPresetCombo, nullptr);
+	Labeled(OKReaderT(TEXT("reader.light.preset")), LightingPresetCombo, nullptr);
 
 	LightingRampCombo = WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(), TEXT("LightingRampCombo"));
 	LightingRampKeys.Reset();
-	LightingRampCombo->AddOption(CardRampLabel);
+	LightingRampCombo->AddOption(CardRampLabel());
 	LightingRampKeys.Add(FString());
 	const TMap<FString, FString> Names = RampNames();
 	for (const FOKRenderRamp& R : OKRenderRamps())
@@ -155,14 +157,14 @@ void UOKCharacterController::BuildLightingControls(UVerticalBox* Parent)
 	const int32 RampIndex = FMath::Max(0, LightingRampKeys.IndexOfByKey(Ramp));
 	LightingRampCombo->SetSelectedIndex(RampIndex);
 	LightingRampCombo->OnSelectionChanged.AddDynamic(this, &UOKCharacterController::OnLightingRamp);
-	Labeled(TEXT("陰影風格"), LightingRampCombo, nullptr);
+	Labeled(OKReaderT(TEXT("reader.light.ramp_style")), LightingRampCombo, nullptr);
 
-	LightingYawSlider = Slider(TEXT("主光水平角（0 鏡頭方向、正值往右）"), TEXT("LightingYaw"), -180.f, 180.f, 1.f, Float(TEXT("Yaw"), 0.f));
-	LightingPitchSlider = Slider(TEXT("主光仰角"), TEXT("LightingPitch"), -30.f, 89.f, 1.f, Float(TEXT("Pitch"), 40.f));
-	LightingIntensitySlider = Slider(TEXT("主光亮度"), TEXT("LightingIntensity"), 0.f, 2.f, 0.01f, Float(TEXT("Intensity"), 1.f));
-	LightingAmbientSlider = Slider(TEXT("環境光"), TEXT("LightingAmbient"), 0.f, 4.f, 0.01f, Float(TEXT("Ambient"), 1.f));
+	LightingYawSlider = Slider(OKReaderT(TEXT("reader.light.yaw")), TEXT("LightingYaw"), -180.f, 180.f, 1.f, Float(TEXT("Yaw"), 0.f));
+	LightingPitchSlider = Slider(OKReaderT(TEXT("reader.light.pitch")), TEXT("LightingPitch"), -30.f, 89.f, 1.f, Float(TEXT("Pitch"), 40.f));
+	LightingIntensitySlider = Slider(OKReaderT(TEXT("reader.light.intensity")), TEXT("LightingIntensity"), 0.f, 2.f, 0.01f, Float(TEXT("Intensity"), 1.f));
+	LightingAmbientSlider = Slider(OKReaderT(TEXT("reader.light.ambient")), TEXT("LightingAmbient"), 0.f, 4.f, 0.01f, Float(TEXT("Ambient"), 1.f));
 	// Clothes etc. on a card shader (UTS2) shade with their own colours, which the ramp above never reaches.
-	LightingShadeSlider = Slider(TEXT("衣服陰影深淺（卡片 UTS shader）"), TEXT("LightingShade"), 0.f, 1.f, 0.01f, Float(TEXT("Shade"), 1.f));
+	LightingShadeSlider = Slider(OKReaderT(TEXT("reader.light.shade")), TEXT("LightingShade"), 0.f, 1.f, 0.01f, Float(TEXT("Shade"), 1.f));
 	for (const auto& L : LightingValueLabels) L.Value->Refresh(true);
 	Parent->AddChildToVerticalBox(WidgetTree->ConstructWidget<USizeBox>())->SetPadding(FMargin(0.f, 0.f, 0.f, 10.f));
 }

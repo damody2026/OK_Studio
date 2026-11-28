@@ -1,4 +1,5 @@
 #include "OKGalleryWidget.h"
+#include "OKReaderText.h"
 #include "OKShapeSlider.h"
 #include "OKStudioCharacterStyle.h"
 #include "KKPreviewActor.h"
@@ -22,33 +23,33 @@
 namespace
 {
 	using T = FOKStudioStyleTuning;
-	struct FStyleControl { const TCHAR* Key; const TCHAR* Label; float Min; float Max; float T::* Field; };
+	struct FStyleControl { const TCHAR* Key; const TCHAR* LabelId; float Min; float Max; float T::* Field; };
 	const FStyleControl StyleControls[] = {
-		{ TEXT("style"), TEXT("身體風格（-1 寫實、1 Q 版）"), -1.f, 1.f, nullptr },
-		{ TEXT("face_style"), TEXT("臉風格（-1 寫實、1 Q 版）"), -1.f, 1.f, nullptr },
-		{ TEXT("heads"), TEXT("頭身"), 7.f, 15.f, &T::Heads },
-		{ TEXT("head_size"), TEXT("頭大小"), 0.8f, 1.5f, &T::HeadSize },
-		{ TEXT("shoulders"), TEXT("肩寬"), 0.7f, 2.f, &T::Shoulders },
-		{ TEXT("upper"), TEXT("上半身寬"), 0.7f, 2.f, &T::Upper },
-		{ TEXT("waist"), TEXT("腰寬"), 0.6f, 2.f, &T::Waist },
-		{ TEXT("hips"), TEXT("臀寬"), 0.7f, 2.2f, &T::Hips },
-		{ TEXT("upper_arm"), TEXT("大手臂粗"), 0.7f, 2.5f, &T::UpperArm },
-		{ TEXT("forearm"), TEXT("小手臂粗"), 0.7f, 2.5f, &T::Forearm },
-		{ TEXT("thigh"), TEXT("大腿粗"), 0.7f, 2.5f, &T::Thigh },
-		{ TEXT("calf"), TEXT("小腿粗"), 0.7f, 2.5f, &T::Calf },
-		{ TEXT("arm_growth"), TEXT("手臂長度"), 0.f, 1.2f, &T::ArmGrowth },
-		{ TEXT("leg_length"), TEXT("腿長"), 0.7f, 1.3f, &T::LegLength },
-		{ TEXT("bust"), TEXT("胸部大小"), 0.6f, 2.f, &T::Bust },
-		{ TEXT("breast_scale"), TEXT("胸部大小倍率"), 1.f, 2.f, &T::BreastScale },
-		{ TEXT("bust_height"), TEXT("胸部上下位置倍率"), 1.f, 2.f, &T::BustHeight },
-		{ TEXT("hem"), TEXT("衣服下擺寬"), 0.6f, 1.5f, &T::Hem },
-		{ TEXT("real_jaw"), TEXT("寫實下巴變化"), 0.f, 1.f, &T::RealJaw },
-		{ TEXT("real_face"), TEXT("寫實五官變化"), 0.f, 1.f, &T::RealFace },
-		{ TEXT("real_eye"), TEXT("寫實眼睛上移"), 0.f, 1.f, &T::RealEye },
-		{ TEXT("real_chin"), TEXT("寫實下巴尖圓度"), 0.f, 1.f, &T::RealChin },
-		{ TEXT("chibi_chin"), TEXT("Q 版下巴尖圓度"), 0.f, 1.f, &T::ChibiChin },
-		{ TEXT("chibi_head"), TEXT("Q 版頭大小"), 0.5f, 1.2f, &T::ChibiHead },
-		{ TEXT("chibi_jaw"), TEXT("Q 版下巴加寬上限"), 0.f, 0.6f, &T::ChibiJaw },
+		{ TEXT("style"), TEXT("reader.style.style"), -1.f, 1.f, nullptr },
+		{ TEXT("face_style"), TEXT("reader.style.face_style"), -1.f, 1.f, nullptr },
+		{ TEXT("heads"), TEXT("reader.style.heads"), 7.f, 15.f, &T::Heads },
+		{ TEXT("head_size"), TEXT("reader.style.head_size"), 0.8f, 1.5f, &T::HeadSize },
+		{ TEXT("shoulders"), TEXT("reader.style.shoulders"), 0.7f, 2.f, &T::Shoulders },
+		{ TEXT("upper"), TEXT("reader.style.upper"), 0.7f, 2.f, &T::Upper },
+		{ TEXT("waist"), TEXT("reader.style.waist"), 0.6f, 2.f, &T::Waist },
+		{ TEXT("hips"), TEXT("reader.style.hips"), 0.7f, 2.2f, &T::Hips },
+		{ TEXT("upper_arm"), TEXT("reader.style.upper_arm"), 0.7f, 2.5f, &T::UpperArm },
+		{ TEXT("forearm"), TEXT("reader.style.forearm"), 0.7f, 2.5f, &T::Forearm },
+		{ TEXT("thigh"), TEXT("reader.style.thigh"), 0.7f, 2.5f, &T::Thigh },
+		{ TEXT("calf"), TEXT("reader.style.calf"), 0.7f, 2.5f, &T::Calf },
+		{ TEXT("arm_growth"), TEXT("reader.style.arm_growth"), 0.f, 1.2f, &T::ArmGrowth },
+		{ TEXT("leg_length"), TEXT("reader.style.leg_length"), 0.7f, 1.3f, &T::LegLength },
+		{ TEXT("bust"), TEXT("reader.style.bust"), 0.6f, 2.f, &T::Bust },
+		{ TEXT("breast_scale"), TEXT("reader.style.breast_scale"), 1.f, 2.f, &T::BreastScale },
+		{ TEXT("bust_height"), TEXT("reader.style.bust_height"), 1.f, 2.f, &T::BustHeight },
+		{ TEXT("hem"), TEXT("reader.style.hem"), 0.6f, 1.5f, &T::Hem },
+		{ TEXT("real_jaw"), TEXT("reader.style.real_jaw"), 0.f, 1.f, &T::RealJaw },
+		{ TEXT("real_face"), TEXT("reader.style.real_face"), 0.f, 1.f, &T::RealFace },
+		{ TEXT("real_eye"), TEXT("reader.style.real_eye"), 0.f, 1.f, &T::RealEye },
+		{ TEXT("real_chin"), TEXT("reader.style.real_chin"), 0.f, 1.f, &T::RealChin },
+		{ TEXT("chibi_chin"), TEXT("reader.style.chibi_chin"), 0.f, 1.f, &T::ChibiChin },
+		{ TEXT("chibi_head"), TEXT("reader.style.chibi_head"), 0.5f, 1.2f, &T::ChibiHead },
+		{ TEXT("chibi_jaw"), TEXT("reader.style.chibi_jaw"), 0.f, 0.6f, &T::ChibiJaw },
 	};
 	/** The sliders' numbers, kept between runs and readable from outside. */
 	FString TuningFile()
@@ -86,13 +87,11 @@ namespace
 void UOKCharacterController::BuildStyleControls()
 {
 	// Second in the list: the bone categories run long.
-	TArray<FString> Categories;
-	for (int32 I = 0; I < BoneCategoryCombo->GetOptionCount(); ++I) Categories.Add(BoneCategoryCombo->GetOptionAtIndex(I));
-	Categories.Insert(TEXT("角色風格"), FMath::Min(1, Categories.Num()));
-	const FString Shown = BoneCategoryCombo->GetSelectedOption();
+	const FString Shown = SelectedBoneCategory();
+	BoneCategoryKeys.Insert(TEXT("style"), FMath::Min(1, BoneCategoryKeys.Num()));
 	BoneCategoryCombo->ClearOptions();
-	for (const FString& Category : Categories) BoneCategoryCombo->AddOption(Category);
-	BoneCategoryCombo->SetSelectedOption(Shown);
+	for (const FString& Key : BoneCategoryKeys) BoneCategoryCombo->AddOption(BoneCategoryLabel(Key));
+	SelectBoneCategory(Shown);
 	LoadTuning();
 	StyleBox = WidgetTree->ConstructWidget<UVerticalBox>();
 	for (const FStyleControl& Def : StyleControls)
@@ -105,7 +104,7 @@ void UOKCharacterController::BuildStyleControls()
 		Label->SetFont(FCoreStyle::GetDefaultFontStyle("Regular", 16));
 		Label->SetAutoWrapText(true);
 		Label->SetWrapTextAt(128.f);
-		Label->SetText(FText::FromString(Def.Label));
+		Label->SetText(FText::FromString(OKReaderT(Def.LabelId)));
 		Box->SetContent(Label);
 		Row->AddChild(Box);
 		auto Slider = WidgetTree->ConstructWidget<UOKShapeSlider>();
@@ -130,7 +129,7 @@ void UOKCharacterController::BuildStyleControls()
 		auto Text = WidgetTree->ConstructWidget<UTextBlock>();
 		Text->SetFont(FCoreStyle::GetDefaultFontStyle("Regular", 14));
 		Text->SetAutoWrapText(false);
-		Text->SetText(FText::FromString(TEXT("重置")));
+		Text->SetText(FText::FromString(OKReaderT(TEXT("reader.ctl.reset"))));
 		Reset->SetContent(Text);
 		Reset->OnClicked.AddDynamic(Slider, &UOKShapeSlider::OnResetClicked);
 		Row->AddChild(Reset);

@@ -43,7 +43,7 @@ Widget Root : ui.FillParent {
                 Spacing = 6
                 @slot HorizontalAlignment = Fill
                 Native.Button BackToLauncher : ui.ButtonSecondary : TopButton {
-                    Text : CjkLabel { Text = "返回啟動器" }
+                    Text BackLabel : CjkLabel { Text = "返回啟動器" }
                 }
                 Native.Button Tab0 : ui.TabOn : TopButton {
                     @fill

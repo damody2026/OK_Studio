@@ -1,6 +1,7 @@
 // The gallery's way into OK Studio (Plugins/OKStudio): the loaded card becomes the scene's first character; the gallery
 // hides while the studio runs and comes back when it closes. The 動作時間軸 button opens the timeline window too.
 #include "OKCharacterController.h"
+#include "OKReaderText.h"
 #include "KKPreviewActor.h"
 #include "OKSceneActor.h"
 #include "OKStudioGame.h"
@@ -11,14 +12,14 @@ void UOKCharacterController::OnEnterOkStudio()
 	if (bOkStudioOpen || InteractionWidget || InteractionScene) return;
 	if (!IsValid(PreviewActor) || !PreviewActor->Session.IsOpen() || bLoadInFlight)
 	{
-		ShowAnimationStatus(TEXT("請先載入角色，再進入工作室。"), true);
+		ShowAnimationStatus(OKReaderT(TEXT("reader.studio.load_first")), true);
 		return;
 	}
 	ApplyPendingEditorMods();
 	const FString Card = !PreviewCardPath.IsEmpty() ? PreviewCardPath : (Entries.IsValidIndex(SelectedIndex) ? Entries[SelectedIndex].Path : FString());
 	FString Error;
 	UOKStudioGame* Game = Card.IsEmpty() ? nullptr : UOKStudioGame::Start(GetWorld(), FString(), Error);
-	if (!Game) { ShowAnimationStatus(TEXT("無法開啟工作室：") + (Card.IsEmpty() ? FString(TEXT("沒有角色卡")) : Error), true); return; }
+	if (!Game) { ShowAnimationStatus(OKReaderT(TEXT("reader.studio.cannot_open")) + (Card.IsEmpty() ? FString(OKReaderT(TEXT("reader.studio.no_card"))) : Error), true); return; }
 	bOkStudioOpen = true;
 	OnStopPair();
 	// The studio scene stands where the gallery character stood; the gallery hides until the studio closes.

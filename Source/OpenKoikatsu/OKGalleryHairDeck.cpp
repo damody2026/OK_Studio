@@ -1,4 +1,5 @@
 #include "OKGalleryWidget.h"
+#include "OKReaderText.h"
 #include "OKBusyProgress.h"
 #include "KKPreviewActor.h"
 #include "HAL/IConsoleManager.h"
@@ -16,7 +17,7 @@
 // hair in the open session, then her meshes are rebuilt like an editor geometry change.
 bool UOKCharacterController::ApplyHairDeckHair(const FString& CardsJson,const FString& OptsJson,FString& OutReport)
 {
-	if(!PreviewActor){OutReport=TEXT("沒有載入的角色");return false;}
+	if(!PreviewActor){OutReport=OKReaderT(TEXT("reader.hair.no_character"));return false;}
 	// Every session this character loads from now on (clothing variants, reopened outfits) gets it too.
 	const FString OldCards=PreviewActor->HairDeckCards,OldOpts=PreviewActor->HairDeckOpts;
 	PreviewActor->HairDeckCards=CardsJson;PreviewActor->HairDeckOpts=OptsJson;
@@ -41,17 +42,17 @@ void UOKCharacterController::GenerateHairDeckHair(const FString& ImageIn)
 {
 	const FString Image=FPaths::ConvertRelativePathToFull(ImageIn.TrimStartAndEnd().TrimQuotes());
 	HairDeckImage=Image;
-	if(bHairDeckBusy){HairDeckStatus=TEXT("上一次生成還在進行。");return;}
-	if(!PreviewActor){HairDeckStatus=TEXT("請先打開一張卡。");return;}
-	if(ImageIn.TrimStartAndEnd().IsEmpty()||!FPaths::FileExists(Image)){HairDeckStatus=TEXT("找不到參考圖：")+Image;return;}
+	if(bHairDeckBusy){HairDeckStatus=OKReaderT(TEXT("reader.hair.still_running"));return;}
+	if(!PreviewActor){HairDeckStatus=OKReaderT(TEXT("reader.hair.open_a_card"));return;}
+	if(ImageIn.TrimStartAndEnd().IsEmpty()||!FPaths::FileExists(Image)){HairDeckStatus=OKReaderT(TEXT("reader.hair.no_reference"))+Image;return;}
 	const FString Exe=OKHairDeckExe();
-	if(Exe.IsEmpty()){TArray<FString> Tried;OKFindTool(TEXT("ok-hairdeck"),&Tried);HairDeckStatus=TEXT("找不到 ok-hairdeck.exe，找過：\n")+FString::Join(Tried,TEXT("\n"));return;}
+	if(Exe.IsEmpty()){TArray<FString> Tried;OKFindTool(TEXT("ok-hairdeck"),&Tried);HairDeckStatus=OKReaderT(TEXT("reader.hair.no_exe"))+FString::Join(Tried,TEXT("\n"));return;}
 	const FString Out=FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/TEXT("HairDeck")/FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S")));
 	const FString Args=FString::Printf(TEXT("generate --image \"%s\" --out \"%s\""),*Image,*Out);
 	bHairDeckBusy=true;
-	HairDeckStatus=TEXT("生成頭髮中…（載入模型約半分鐘）");
+	HairDeckStatus=OKReaderT(TEXT("reader.hair.busy"));
 	TWeakObjectPtr<UOKCharacterController> Weak(this);
-	const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("生成頭髮"));
+	const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.hair.generate")));
 	Async(EAsyncExecution::Thread,[Weak,Exe,Args,Out,Busy]()
 	{
 		int32 Code=-1;FString StdOut,StdErr;
@@ -62,10 +63,10 @@ void UOKCharacterController::GenerateHairDeckHair(const FString& ImageIn)
 			if(!Self)return;
 			Self->bHairDeckBusy=false;
 			const FString Cards=Out/TEXT("cards_seed0.json");
-			if(Code!=0||!FPaths::FileExists(Cards)){Self->HairDeckStatus=TEXT("頭髮生成失敗：")+StdErr.TrimStartAndEnd().Right(1200);UE_LOG(LogTemp,Warning,TEXT("OK HairDeck generate failed (%d): %s"),Code,*StdErr);return;}
+			if(Code!=0||!FPaths::FileExists(Cards)){Self->HairDeckStatus=OKReaderT(TEXT("reader.hair.failed"))+StdErr.TrimStartAndEnd().Right(1200);UE_LOG(LogTemp,Warning,TEXT("OK HairDeck generate failed (%d): %s"),Code,*StdErr);return;}
 			FString Report;const bool bOk=Self->ApplyHairDeckHair(Cards,FString(),Report);
 			UE_LOG(LogTemp,Display,TEXT("OK HairDeck generated %s: %s"),*Cards,*Report);
-			Self->HairDeckStatus=bOk?TEXT("已換上生成的頭髮（還沒存進卡片）：\n")+Cards:TEXT("頭髮已生成，但換不上：")+Report;
+			Self->HairDeckStatus=bOk?OKReaderT(TEXT("reader.hair.worn_unsaved"))+Cards:OKReaderT(TEXT("reader.hair.cannot_wear"))+Report;
 		});
 	});
 }
@@ -74,8 +75,8 @@ void UOKCharacterController::GenerateHairDeckHair(const FString& ImageIn)
 // and bred children inherit it with the hairstyle. Written to the card itself unless Out names another file.
 bool UOKCharacterController::SaveHairDeckToCard(const FString& OutIn,bool bRemove,FString& OutReport)
 {
-	if(!PreviewActor||PreviewCardPath.IsEmpty()){OutReport=TEXT("沒有載入的角色");return false;}
-	if(!bRemove&&PreviewActor->HairDeckCards.IsEmpty()){OutReport=TEXT("她身上沒有新換的 HairDeck 頭髮（先生成或換上頭髮檔）");return false;}
+	if(!PreviewActor||PreviewCardPath.IsEmpty()){OutReport=OKReaderT(TEXT("reader.hair.no_character"));return false;}
+	if(!bRemove&&PreviewActor->HairDeckCards.IsEmpty()){OutReport=OKReaderT(TEXT("reader.hair.no_hairdeck"));return false;}
 	const FString Card=PreviewCardPath;
 	const FString Out=OutIn.IsEmpty()?Card:FPaths::ConvertRelativePathToFull(OutIn);
 	if(Out!=Card)IFileManager::Get().MakeDirectory(*FPaths::GetPath(Out),true);
@@ -98,7 +99,7 @@ static FAutoConsoleCommand ReaderHairDeckSaveCmd(TEXT("ok.ReaderHairDeckSave"),
 			if(!It->HasPreviewCharacter())continue;
 			FString Report;const bool bOk=It->SaveHairDeckToCard(bRemove?FString():Arg,bRemove,Report);
 			UE_LOG(LogTemp,Display,TEXT("OK HairDeck save %s: %s"),bOk?TEXT("ok"):TEXT("failed"),*Report);
-			It->ScreenNote(2,8.f,bOk?FColor::Cyan:FColor::Orange,bOk?(bRemove?TEXT("卡片不再帶 HairDeck 頭髮（重新載入後換回原本頭髮）"):TEXT("HairDeck 頭髮已存進卡片")):Report);
+			It->ScreenNote(2,8.f,bOk?FColor::Cyan:FColor::Orange,bOk?(bRemove?OKReaderT(TEXT("reader.hair.taken_out")):OKReaderT(TEXT("reader.hair.saved"))):Report);
 			return;
 		}
 	}));
@@ -115,7 +116,7 @@ static FAutoConsoleCommand ReaderHairDeckCmd(TEXT("ok.ReaderHairDeck"),
 			if(!It->HasPreviewCharacter())continue;
 			FString Report;const bool bOk=It->ApplyHairDeckHair(Cards,Opts,Report);
 			UE_LOG(LogTemp,Display,TEXT("OK HairDeck %s: %s"),bOk?TEXT("ok"):TEXT("failed"),*Report);
-			It->ScreenNote(2,8.f,bOk?FColor::Cyan:FColor::Orange,bOk?TEXT("已換上 HairDeck 頭髮"):Report);
+			It->ScreenNote(2,8.f,bOk?FColor::Cyan:FColor::Orange,bOk?OKReaderT(TEXT("reader.hair.worn")):Report);
 			return;
 		}
 	}));

@@ -1,4 +1,5 @@
 #include "OKGalleryWidget.h"
+#include "OKReaderText.h"
 #include "KKCardWorkspace.h"
 #include "KKPreviewActor.h"
 #include "Framework/Application/IInputProcessor.h"
@@ -82,22 +83,22 @@ bool UOKCharacterController::OpenDroppedCard(const FString& Raw)
 	};
 	if (!FPaths::GetExtension(Path).Equals(TEXT("png"), ESearchCase::IgnoreCase) || !IFileManager::Get().FileExists(*Path))
 	{
-		Say(TEXT("拖進來的不是角色卡 PNG：") + Path, FColor::Yellow);
+		Say(OKReaderT(TEXT("reader.drop.not_a_card")) + Path, FColor::Yellow);
 		return false;
 	}
 	if (!CanAcceptDroppedCard())
 	{
-		Say(TEXT("目前的畫面不能載入角色卡"), FColor::Yellow);
+		Say(OKReaderT(TEXT("reader.drop.wrong_screen")), FColor::Yellow);
 		return false;
 	}
 	if (bLoadInFlight || PreparingPreview || bPropertyBusy || bAppearanceBusy || bAnimationPreparing || bPortableSaveInFlight || bApngCaptureInFlight)
 	{
-		Say(TEXT("正在處理上一個動作，請稍候再拖入"), FColor::Yellow);
+		Say(OKReaderT(TEXT("reader.drop.busy")), FColor::Yellow);
 		return false;
 	}
 	if (!PendingProperties.IsEmpty())
 	{
-		Say(TEXT("還有尚未套用的修改，先套用或重置再拖入"), FColor::Yellow);
+		Say(OKReaderT(TEXT("reader.drop.unapplied")), FColor::Yellow);
 		return false;
 	}
 	// Same as the MCP's load: an OK card (or one with an okpreview beside it) opens in the APNG source mode, an original
@@ -114,10 +115,10 @@ bool UOKCharacterController::OpenDroppedCard(const FString& Raw)
 	SelectIndex(Index);
 	if (SelectedIndex != Index)
 	{
-		Say(TEXT("讀不到這張角色卡：") + Path, FColor::Orange);
+		Say(OKReaderT(TEXT("reader.drop.unreadable")) + Path, FColor::Orange);
 		return false;
 	}
-	Say(TEXT("載入拖入的角色卡：") + FPaths::GetCleanFilename(Path), FColor::Cyan);
+	Say(OKReaderT(TEXT("reader.drop.loading")) + FPaths::GetCleanFilename(Path), FColor::Cyan);
 	OnLoad3D();
 	return true;
 }

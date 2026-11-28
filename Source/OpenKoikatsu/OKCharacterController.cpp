@@ -1,4 +1,5 @@
 #include "OKCharacterController.h"
+#include "OKReaderText.h"
 #include "KKPreviewActor.h"
 #include "OKComboBox.h"
 #include "Blueprint/WidgetTree.h"
@@ -61,9 +62,9 @@ namespace
     // Backend 3 (Bullet) is not shipped; its number stays reserved, so the menu skips it.
     struct FOKPhysicsBackendOption{const TCHAR* Label;int32 Backend;};
     // Jolt and MuJoCo are comparison backends, not in Shipping builds (OKPhysXSecondary.Build.cs).
-    const FOKPhysicsBackendOption PhysicsBackendOptions[]={{TEXT("物理：依元件（卡片／預設）"),-1},{TEXT("物理：原始 Verlet"),-2},{TEXT("物理：原作 DynamicBone＋碰撞"),6},{TEXT("物理：PhysX 5.11"),0},{TEXT("物理：KawaiiPhysics"),1},{TEXT("物理：Chaos PBD"),2}
+    const FOKPhysicsBackendOption PhysicsBackendOptions[]={{*OKReaderT(TEXT("reader.phys.per_component")),-1},{*OKReaderT(TEXT("reader.phys.verlet")),-2},{*OKReaderT(TEXT("reader.phys.dynamicbone")),6},{*OKReaderT(TEXT("reader.phys.physx")),0},{*OKReaderT(TEXT("reader.phys.kawaii")),1},{*OKReaderT(TEXT("reader.phys.chaos")),2}
 #if !UE_BUILD_SHIPPING
-        ,{TEXT("物理：Jolt 5.6"),4},{TEXT("物理：MuJoCo 3.15"),5}
+        ,{*OKReaderT(TEXT("reader.phys.jolt")),4},{*OKReaderT(TEXT("reader.phys.mujoco")),5}
 #endif
     };
 }
@@ -101,7 +102,7 @@ void UOKCharacterController::FillPhysicsBackendCombo(){
     int32 Index=3;// an unknown or reserved number runs as PhysX (OKPhysXSecondary falls back to 0)
     for(int32 I=0;I<UE_ARRAY_COUNT(PhysicsBackendOptions);++I)if(PhysicsBackendOptions[I].Backend==Current)Index=I;
     PhysicsBackendCombo->SetSelectedIndex(Index);
-    PhysicsBackendCombo->SetToolTipText(FText::FromString(TEXT("頭髮／衣物／胸部的物理解算器，執行中即時切換（OKPhysXSecondary.Enabled / Backend）")));
+    PhysicsBackendCombo->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.phys.backend_tip"))));
 }
 void UOKCharacterController::OnPhysicsTail(float Value){
     if(!FMath::IsFinite(Value))return;

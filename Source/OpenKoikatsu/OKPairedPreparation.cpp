@@ -120,7 +120,7 @@ void UOKCharacterController::ResumePairCatalogue(){
 void UOKCharacterController::PreparePairSelection(int32 I){
     if(!NativePairs.IsValidIndex(I)||!PreviewActor||!PartnerActor)return;
     CancelPairCatalogue();const int32 Gen=PairCatalogueGeneration,Request=++PairPrepareGeneration;
-    const FString Root=FOkSession::CommonPairRoot();if(Root.IsEmpty()){ShowPairStatus(TEXT("缺少共用雙人動畫資料庫"),true);return;}
+    const FString Root=FOkSession::CommonPairRoot();if(Root.IsEmpty()){ShowPairStatus(OKReaderT(TEXT("reader.pair.no_shared_library")),true);return;}
     if(ActivePairProgress)ActivePairProgress->bCancelled=true; // the previous pose stops completing its other states
     PairCatalogueCancelled=MakeShared<FThreadSafeBool,ESPMode::ThreadSafe>(false);auto Cancelled=PairCatalogueCancelled;
     auto Progress=MakeShared<FOKPairProgress,ESPMode::ThreadSafe>();ActivePairProgress=Progress;
@@ -128,8 +128,8 @@ void UOKCharacterController::PreparePairSelection(int32 I){
     bPairCataloguePreparing=true;bPairPreparing=true;
     auto Prepared=MakeShared<FOKReadyPair,ESPMode::ThreadSafe>();Prepared->Json=PairCatalogueJsonRows[I];Prepared->Label=PairCatalogueLabels[I];
     TWeakObjectPtr<UOKCharacterController> Weak(this);TWeakObjectPtr<AKKPreviewActor> Actor=PreviewActor,Partner=PartnerActor;
-    ShowPairStatus(TEXT("正在載入：")+Prepared->Label+TEXT("；目前動作繼續播放"),false);
-    if(PairPreparationStatus)PairPreparationStatus->SetText(FText::FromString(TEXT("載入中：")+Prepared->Label));
+    ShowPairStatus(OKReaderT(TEXT("reader.pair.loading_prefix"))+Prepared->Label+OKReaderT(TEXT("reader.pair.keeps_playing2")),false);
+    if(PairPreparationStatus)PairPreparationStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.pair.loading_short"))+Prepared->Label));
     const FString SpeechRoot=SpeechRootInput?SpeechRootInput->GetText().ToString():FString();
     Async(EAsyncExecution::Thread,[Weak,Actor,Partner,Cancelled,Finished,Prepared,Progress,Root,SpeechRoot,Gen,Request,I](){
         ON_SCOPE_EXIT{*Finished=true;};
@@ -197,7 +197,7 @@ void UOKCharacterController::PreparePairSelection(int32 I){
             AsyncTask(ENamedThreads::GameThread,[Weak,Actor,Partner,Cancelled,Prepared,Gen,Request,I,FirstSeconds](){
                 auto* G=Weak.Get();if(!G||*Cancelled||Gen!=G->PairCatalogueGeneration||Request!=G->PairPrepareGeneration||!Actor.IsValid()||!Partner.IsValid()||G->PreviewActor!=Actor.Get()||G->PartnerActor!=Partner.Get())return;
                 G->bPairCataloguePreparing=false;G->bPairPreparing=false;
-                if(Prepared->FemaleKeys.IsEmpty()){G->ShowPairStatus(TEXT("此動作載入失敗或無雙方共用階段；請選其他動作"),true);if(G->PairPreparationStatus)G->PairPreparationStatus->SetText(FText::FromString(TEXT("載入失敗：")+Prepared->Label));return;}
+                if(Prepared->FemaleKeys.IsEmpty()){G->ShowPairStatus(OKReaderT(TEXT("reader.pair.motion_failed")),true);if(G->PairPreparationStatus)G->PairPreparationStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.pair.load_failed_prefix"))+Prepared->Label));return;}
                 G->ReadyPairs[I]=Prepared;++G->PairCatalogueProcessed;
                 if(G->PairPreparationStatus){auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("label"),Prepared->Label);Args->SetNumberField(TEXT("count"),Prepared->FemaleKeys.Num()-1);
                     G->PairPreparationStatus->SetText(FText::FromString(OKReaderMsg(TEXT("reader.pair.prepared_rest"),Args)));}
@@ -238,7 +238,7 @@ void UOKCharacterController::PreparePairSelection(int32 I){
         AsyncTask(ENamedThreads::GameThread,[Weak,Actor,Partner,Cancelled,Prepared,Gen,Request,I](){
             auto* G=Weak.Get();if(!G||*Cancelled||Gen!=G->PairCatalogueGeneration||Request!=G->PairPrepareGeneration||!Actor.IsValid()||!Partner.IsValid()||G->PreviewActor!=Actor.Get()||G->PartnerActor!=Partner.Get())return;
             G->bPairCataloguePreparing=false;G->bPairPreparing=false;
-            if(Prepared->FemaleKeys.IsEmpty()){G->ShowPairStatus(TEXT("此動作載入失敗或無雙方共用階段；請選其他動作"),true);if(G->PairPreparationStatus)G->PairPreparationStatus->SetText(FText::FromString(TEXT("載入失敗：")+Prepared->Label));return;}
+            if(Prepared->FemaleKeys.IsEmpty()){G->ShowPairStatus(OKReaderT(TEXT("reader.pair.motion_failed")),true);if(G->PairPreparationStatus)G->PairPreparationStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.pair.load_failed_prefix"))+Prepared->Label));return;}
             G->ReadyPairs[I]=Prepared;++G->PairCatalogueProcessed;
             if(G->PairPreparationStatus)G->PairPreparationStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.pair.prepared_prefix"))+Prepared->Label));
             if(G->SelectedPairCatalogueIndex()==I)G->OnPairSelected(G->PairCombo->GetSelectedOption(),ESelectInfo::Direct);

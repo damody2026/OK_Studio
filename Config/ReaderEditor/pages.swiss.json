@@ -3,7 +3,7 @@
   "about": "瑞士風格介面（ReaderSwiss）的頁面定義：資訊架構照 2026-11-26 設計包的 UI RESET v0.21.1，編輯頁 6 類 22 頁。預設介面讀的是 pages.json，兩份互不影響。見 Docs/READER_UI_SETS.md。",
   "categories": [
     {
-      "name": "臉",
+      "name": "臉", "name_id": "reader.page.face",
       "subs": [
         {
           "name": "臉型",
@@ -21,7 +21,7 @@
               "group": 2
             }
           ],
-          "bone_category": "原遊戲參數",
+          "bone_category": "game_params",
           "pickers": {
             "targets": [
               "cheek",
@@ -41,7 +41,7 @@
               "group": 3
             }
           ],
-          "bone_category": "原遊戲參數",
+          "bone_category": "game_params",
           "pickers": {
             "targets": [
               "eyebrow"
@@ -59,7 +59,7 @@
               "group": 4
             }
           ],
-          "bone_category": "原遊戲參數",
+          "bone_category": "game_params",
           "pickers": {
             "targets": [
               "pupil",
@@ -83,7 +83,7 @@
         {
           "name": "瞳孔貼圖",
           "builder": "eye_overlays",
-          "bone_category": "原遊戲參數"
+          "bone_category": "game_params"
         },
         {
           "name": "鼻子・嘴巴・耳朵",
@@ -101,7 +101,7 @@
               "group": 7
             }
           ],
-          "bone_category": "原遊戲參數",
+          "bone_category": "game_params",
           "pickers": {
             "targets": [
               "nose",
@@ -123,13 +123,13 @@
             }
           ],
           "shown_only": true,
-          "bone_category": "骨骼調整：眼球",
+          "bone_category": "FaceEyes2",
           "signature": "bone_category",
           "needs": "bones"
         },
         {
           "name": "膚質與頭型",
-          "bone_category": "原遊戲參數",
+          "bone_category": "game_params",
           "pickers": {
             "targets": [
               "head",
@@ -146,7 +146,7 @@
       ]
     },
     {
-      "name": "頭髮",
+      "name": "頭髮", "name_id": "reader.page.hair",
       "subs": [
         {
           "name": "髮型",
@@ -178,7 +178,7 @@
       ]
     },
     {
-      "name": "身子",
+      "name": "身子", "name_id": "reader.page.body",
       "subs": [
         {
           "name": "身體",
@@ -196,7 +196,7 @@
               "group": 3
             }
           ],
-          "bone_category": "原遊戲參數"
+          "bone_category": "game_params"
         },
         {
           "name": "胸部",
@@ -209,7 +209,7 @@
               "rows": "bust"
             }
           ],
-          "bone_category": "原遊戲參數"
+          "bone_category": "game_params"
         },
         {
           "name": "手臂與腿部",
@@ -223,7 +223,7 @@
               "group": 5
             }
           ],
-          "bone_category": "原遊戲參數"
+          "bone_category": "game_params"
         },
         {
           "name": "骨骼",
@@ -249,7 +249,7 @@
               "widget": "pregnancy_box"
             }
           ],
-          "bone_category": "腹部形變"
+          "bone_category": "belly"
         },
         {
           "name": "皮膚",
@@ -272,7 +272,7 @@
       ]
     },
     {
-      "name": "衣服",
+      "name": "衣服", "name_id": "reader.page.clothes",
       "subs": [
         {
           "name": "穿著",
@@ -314,7 +314,7 @@
       ]
     },
     {
-      "name": "配件",
+      "name": "配件", "name_id": "reader.page.accessories",
       "subs": [
         {
           "name": "飾品",
@@ -350,7 +350,7 @@
       ]
     },
     {
-      "name": "角色資訊",
+      "name": "角色資訊", "name_id": "reader.page.character",
       "subs": [
         {
           "name": "角色",
@@ -364,7 +364,7 @@
       ]
     },
     {
-      "name": "人物卡總欄",
+      "name": "人物卡總欄", "name_id": "reader.page.card_wall",
       "tab": 1,
       "subs": [
         {
@@ -382,7 +382,7 @@
       ]
     },
     {
-      "name": "衣服卡總欄",
+      "name": "衣服卡總欄", "name_id": "reader.page.clothes_wall",
       "tab": 2,
       "subs": [
         {
@@ -440,7 +440,7 @@
               "widget": "style_box"
             }
           ],
-          "bone_category": "角色風格"
+          "bone_category": "style"
         },
         {
           "name": "物理", "name_id": "reader.page.physics",

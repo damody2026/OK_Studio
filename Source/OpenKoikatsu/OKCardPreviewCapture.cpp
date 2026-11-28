@@ -1,4 +1,5 @@
 #include "OKCardPreviewCapture.h"
+#include "OKReaderText.h"
 #include "OKBusyProgress.h"
 #include "KKPreviewActor.h"
 #include "KKAnimatedPng.h"
@@ -77,7 +78,7 @@ struct FJob : TSharedFromThis<FJob>
     double Started=FPlatformTime::Seconds();
     FTimerHandle Timer;
     // On the progress bar while the views are taken (several frames, and cold materials can make it many more).
-    OKBusy::FScope Busy{TEXT("拍人物視圖")};
+    OKBusy::FScope Busy{OKReaderT(TEXT("reader.capture.busy_shoot"))};
 
     void Finish(FString Error)
     {
@@ -90,7 +91,7 @@ struct FJob : TSharedFromThis<FJob>
         if(!Error.IsEmpty()||RawViews.IsEmpty()){Complete(MoveTemp(Views),MoveTemp(Error));return;}
         // zlib level 9 (~20% smaller frames than the encoder's default 3) costs ~0.7 s per view: the views are
         // encoded in parallel on workers, and the caller continues on the game thread.
-        const auto Encoding=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("編碼人物視圖"));
+        const auto Encoding=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.capture.busy_encode")));
         Async(EAsyncExecution::ThreadPool,[Raw=MoveTemp(RawViews),Done=MoveTemp(Complete),Encoding]() mutable
         {
             TArray<TArray<uint8>> Encoded;Encoded.SetNum(Raw.Num());TArray<bool> Ok;Ok.Init(false,Raw.Num());
@@ -104,20 +105,20 @@ struct FJob : TSharedFromThis<FJob>
                 const TArray64<uint8>& Png=Wrapper->GetCompressed(-9);
                 Encoded[I].Append(Png.GetData(),int32(Png.Num()));Ok[I]=!Encoded[I].IsEmpty();
             });
-            FString EncodeError=Ok.Contains(false)?TEXT("無法編碼預覽"):FString();
+            FString EncodeError=Ok.Contains(false)?OKReaderT(TEXT("reader.capture.encode_failed")):FString();
             AsyncTask(ENamedThreads::GameThread,[Encoded=MoveTemp(Encoded),EncodeError,Done=MoveTemp(Done),Encoding]() mutable{Done(MoveTemp(Encoded),EncodeError);});
         });
     }
     void Step()
     {
         auto* A=Actor.Get();auto* C=Camera.Get();
-        if(!A||!C){Finish(TEXT("角色或世界已關閉"));return;}
+        if(!A||!C){Finish(OKReaderT(TEXT("reader.capture.gone")));return;}
         // Timers may run multiple times during a slow frame; require rendered frames.
         if(GFrameCounter==ObservedFrame) return;
         ObservedFrame=GFrameCounter;
         // Shader compilation and slow frames can invoke a timer many times.
         // Count actual frames and allow cold material preparation a bounded 5m.
-        if(FPlatformTime::Seconds()-Started>300){Finish(TEXT("預覽視圖擷取逾時"));return;}
+        if(FPlatformTime::Seconds()-Started>300){Finish(OKReaderT(TEXT("reader.capture.timeout")));return;}
         ++Waits;
         if(GShaderCompilingManager&&GShaderCompilingManager->IsCompiling())return;
         if(Pending)
@@ -125,7 +126,7 @@ struct FJob : TSharedFromThis<FJob>
             if(GFrameCounter<Frame+4) return;
             TArray<FColor> Pixels;FReadSurfaceDataFlags Flags(RCM_UNorm);Flags.SetLinearToGamma(false);
             if(!C->TextureTarget->GameThread_GetRenderTargetResource()->ReadPixels(Pixels,Flags)||Pixels.Num()!=768*1024)
-            {Finish(TEXT("無法讀取預覽視圖 render target"));return;}
+            {Finish(OKReaderT(TEXT("reader.capture.no_target")));return;}
             RawViews.Add(MoveTemp(Pixels));
             Pending=false;++View;
             if(View==(HairRef?1:4)){Finish(FString());return;}
@@ -178,20 +179,20 @@ void BeginHairReference(AKKPreviewActor* Actor,FComplete Complete){Start(Actor,M
 
 void BeginTPoseViews(AKKPreviewActor* Actor,FComplete Complete)
 {
-    if(!IsValid(Actor)||!Actor->GetWorld()){Complete({},TEXT("請先載入角色 3D"));return;}
+    if(!IsValid(Actor)||!Actor->GetWorld()){Complete({},OKReaderT(TEXT("reader.capture.load_3d_first")));return;}
     // T-pose first; the bounds are read a few frames later so the views frame the posed (wider) character.
     Actor->SetPoseMode(0);
     TWeakObjectPtr<AKKPreviewActor> Weak(Actor);
     FTimerHandle Delay;
     Actor->GetWorldTimerManager().SetTimer(Delay,FTimerDelegate::CreateLambda([Weak,Complete=MoveTemp(Complete)]() mutable
     {
-        if(AKKPreviewActor* A=Weak.Get())Start(A,MoveTemp(Complete),true);else Complete({},TEXT("角色或世界已關閉"));
+        if(AKKPreviewActor* A=Weak.Get())Start(A,MoveTemp(Complete),true);else Complete({},OKReaderT(TEXT("reader.capture.gone")));
     }),.3f,false);
 }
 
 static void Start(AKKPreviewActor* Actor,FComplete Complete,bool bBodyOnly,bool bHairRef)
 {
-    if(!IsValid(Actor)||!Actor->GetWorld()){Complete({},TEXT("請先載入角色 3D"));return;}
+    if(!IsValid(Actor)||!Actor->GetWorld()){Complete({},OKReaderT(TEXT("reader.capture.load_3d_first")));return;}
     auto Job=MakeShared<FJob>();Job->Actor=Actor;Job->World=Actor->GetWorld();Job->Complete=MoveTemp(Complete);
     Job->BodyOnly=bBodyOnly;Job->HairRef=bHairRef;Job->View=bBodyOnly?1:0;
     // The views are encoded on workers; the module is loaded here, on the game thread.
@@ -224,7 +225,7 @@ static void Start(AKKPreviewActor* Actor,FComplete Complete,bool bBodyOnly,bool 
         for(int32 S=0;S<Part.Comp->GetNumSections();++S) if(auto* Section=Part.Comp->GetProcMeshSection(S);Section&&Section->bSectionVisible)
             for(const auto& V:Section->ProcVertexBuffer)
             {const FVector P=Part.Comp->GetRenderMatrix().TransformPosition(V.Position);Points.Add(P);Job->Body+=P;if(Part.bFaceSphereNormals)Job->Face+=P;if(HairParts.Contains(Part.SessionIndex))Job->Hair+=P;}
-    if(!Job->Body.IsValid){Job->Finish(TEXT("角色沒有可擷取的模型"));return;}
+    if(!Job->Body.IsValid){Job->Finish(OKReaderT(TEXT("reader.capture.no_mesh")));return;}
     if(!Job->Face.IsValid)
     {
         const FVector Center=Job->Body.GetCenter();const double Top=Job->Body.Max.Z;

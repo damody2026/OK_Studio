@@ -314,6 +314,16 @@ public:
  void RefreshVoiceLabels();
  // The animation combos' row 0 (and the pair groups) are drawn words too: written again on a language change.
  void RefreshAnimationLabels();
+ // The bone category drop-down: the row's identity is its key (pages.json's bone_category, ModCategory,
+ // the page signature); only the word shown comes from the text table.
+ static FString BoneCategoryLabel(const FString& Key);
+ static bool BoneCategoryIsBones(const FString& Key);
+ int32 BoneCategoryRow(const FString& Key) const;
+ FString BoneCategoryKeyAt(int32 Row) const;
+ FString SelectedBoneCategory() const;
+ void SelectBoneCategory(const FString& Key);
+ void RefreshBoneCategoryLabels();
+ TArray<FString> BoneCategoryKeys;
  static FString PairCategoryLabel(const FString& Key);
  UPROPERTY(Transient) class UTextBlock* OutfitPrevLabel = nullptr;
  UPROPERTY(Transient) class UTextBlock* OutfitNextLabel = nullptr;

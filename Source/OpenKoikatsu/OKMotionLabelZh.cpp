@@ -1,5 +1,6 @@
 #include "OKMotionLabelZh.h"
 #include "OKMotionCatalogue.h"
+#include "OKReaderText.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #endif
@@ -613,6 +614,12 @@ namespace
 FString OKMotionLabelDisplay(const FString& Source)
 {
 	if (Source.IsEmpty())
+	{
+		return Source;
+	}
+	// A motion's name is the source data's, not the reader's: this table is a Chinese reading of it, so it only
+	// applies while the reader is in Chinese. In English the original name stands (Docs/READER_I18N.md).
+	if (!OKReaderLanguage().StartsWith(TEXT("zh")))
 	{
 		return Source;
 	}

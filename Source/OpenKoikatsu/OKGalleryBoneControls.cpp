@@ -17,25 +17,42 @@
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/EditableTextBox.h"
+#include "OKReaderText.h"
 #include "Components/Button.h"
 #include "Serialization/JsonSerializer.h"
 #include "Styling/CoreStyle.h"
 
-namespace {
-FString BoneCategoryLabel(const FString& Key){
- static const TMap<FString,FString> Names={
- {TEXT("FaceHead"),TEXT("頭部")},{TEXT("FaceEar"),TEXT("耳朵")},{TEXT("FaceChin"),TEXT("下巴")},{TEXT("FaceCheek"),TEXT("臉頰")},
- {TEXT("FaceEyebrow"),TEXT("眉毛")},{TEXT("FaceEyes2"),TEXT("眼球")},{TEXT("FaceEye01"),TEXT("眼眶")},
- {TEXT("FaceEyelashUp"),TEXT("上眼線")},{TEXT("FaceEyelashDn"),TEXT("下眼線")},{TEXT("FaceNose"),TEXT("鼻子")},
- {TEXT("FaceMouth"),TEXT("嘴")},{TEXT("FaceMouth2"),TEXT("口腔")},{TEXT("BodyAll"),TEXT("全體")},
- {TEXT("BodyBreast"),TEXT("胸部")},{TEXT("BodyBreast2"),TEXT("胸型")},{TEXT("BodyNipples"),TEXT("乳頭")},
- {TEXT("BodyUpper"),TEXT("上半身")},{TEXT("BodyUpper2"),TEXT("胸腔")},{TEXT("BodyLower"),TEXT("下半身")},
- {TEXT("BodyLower2"),TEXT("腹腔")},{TEXT("BodyArm"),TEXT("上肢")},{TEXT("BodyArm2"),TEXT("上臂")},
- {TEXT("BodyForearms"),TEXT("前臂")},{TEXT("BodyHands"),TEXT("手掌與手指")},{TEXT("BodyLeg"),TEXT("腳")},
- {TEXT("BodyThighs"),TEXT("大腿")},{TEXT("BodyFeet"),TEXT("腳掌與小腿")},{TEXT("BodySkirtScl"),TEXT("裙子")},
- {TEXT("BodyGenitals"),TEXT("私密部位")},{TEXT("BodyUnderhair"),TEXT("陰毛")}};
- return TEXT("骨骼調整：")+(Names.FindRef(Key).IsEmpty()?Key:Names.FindRef(Key));
+FString UOKCharacterController::BoneCategoryLabel(const FString& Key){
+ // The drawn words only. The row's identity is the key itself (BoneCategoryKeys), so a language change
+ // moves nothing: pages.json, ModCategory and the signature all name the key.
+ if(Key==TEXT("game_params"))return OKReaderT(TEXT("reader.page.game_params"));
+ if(Key==TEXT("bones_all"))return OKReaderT(TEXT("reader.bone.group_all"));
+ if(Key==TEXT("belly"))return OKReaderT(TEXT("reader.preg.group"));
+ if(Key==TEXT("style"))return OKReaderT(TEXT("reader.style.group"));
+ const FString Id=TEXT("reader.bone.")+Key;
+ const FString Name=OKReaderT(*Id);
+ auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("name"),Name==Id?Key:Name);
+ return OKReaderMsg(TEXT("reader.bone.group"),Args);
 }
+bool UOKCharacterController::BoneCategoryIsBones(const FString& Key){
+ return Key!=TEXT("game_params")&&Key!=TEXT("bones_all")&&Key!=TEXT("belly")&&Key!=TEXT("style");
+}
+int32 UOKCharacterController::BoneCategoryRow(const FString& Key) const{return BoneCategoryKeys.IndexOfByKey(Key);}
+FString UOKCharacterController::BoneCategoryKeyAt(int32 Row) const{return BoneCategoryKeys.IsValidIndex(Row)?BoneCategoryKeys[Row]:FString();}
+FString UOKCharacterController::SelectedBoneCategory() const{return BoneCategoryKeyAt(BoneCategoryCombo?BoneCategoryCombo->GetSelectedIndex():INDEX_NONE);}
+void UOKCharacterController::SelectBoneCategory(const FString& Key){
+ const int32 Row=BoneCategoryRow(Key);
+ if(Row!=INDEX_NONE&&BoneCategoryCombo&&BoneCategoryCombo->GetSelectedIndex()!=Row)BoneCategoryCombo->SetSelectedIndex(Row);
+}
+void UOKCharacterController::RefreshBoneCategoryLabels(){
+ if(!BoneCategoryCombo||BoneCategoryKeys.IsEmpty())return;
+ const int32 Row=FMath::Max(BoneCategoryCombo->GetSelectedIndex(),0);
+ TGuardValue<bool> Quiet(bSyncingBoneControls,true);
+ BoneCategoryCombo->ClearOptions();
+ for(const FString& Key:BoneCategoryKeys)BoneCategoryCombo->AddOption(BoneCategoryLabel(Key));
+ BoneCategoryCombo->SetSelectedIndex(Row);
+}
+namespace {
 TArray<TSharedPtr<FJsonValue>> Vec3(float X,float Y,float Z){return {MakeShared<FJsonValueNumber>(X),MakeShared<FJsonValueNumber>(Y),MakeShared<FJsonValueNumber>(Z)};}
 FString OriginalCategory(bool Body,int32 Index){
  if(Body){if(Index<2)return TEXT("BodyAll");if(Index<4||(Index>=14&&Index<=19))return TEXT("BodyUpper");if(Index<=10)return TEXT("BodyBreast2");if(Index<=13)return TEXT("BodyNipples");if(Index==21)return TEXT("BodyLower2");if(Index<=27)return TEXT("BodyLower");if(Index<=33)return TEXT("BodyThighs");if(Index<=36)return TEXT("BodyFeet");if(Index<=42)return TEXT("BodyArm2");return TEXT("BodyForearms");}
@@ -67,24 +84,25 @@ void UOKCharacterController::PrepareEditorModsJson() const{
 }
 void UOKCharacterController::BuildBoneControls(){
  BoneSliders.Reset();
- BoneCategoryCombo=WidgetTree->ConstructWidget<UOKComboBoxString>();BoneCategoryCombo->AddOption(TEXT("原遊戲參數"));
- BoneCategoryCombo->AddOption(TEXT("骨骼調整：全部"));
+ BoneCategoryCombo=WidgetTree->ConstructWidget<UOKComboBoxString>();
+ BoneCategoryKeys.Reset();
+ for(const TCHAR* Key:{TEXT("game_params"),TEXT("bones_all")}){BoneCategoryKeys.Add(Key);BoneCategoryCombo->AddOption(BoneCategoryLabel(Key));}
  BoneAxesCheck=WidgetTree->ConstructWidget<UCheckBox>();auto AxesText=WidgetTree->ConstructWidget<UTextBlock>();AxesText->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",14));AxesText->SetAutoWrapText(true);
- AxesText->SetText(FText::FromString(TEXT("進階：X／Y／Z、位置與旋轉")));BoneAxesCheck->SetContent(AxesText);
+ AxesText->SetText(FText::FromString(OKReaderT(TEXT("reader.bone.axis_hint"))));BoneAxesCheck->SetContent(AxesText);
  BoneAxesCheck->OnCheckStateChanged.AddDynamic(this,&UOKCharacterController::OnBoneAxesChanged);
- for(const auto& Pair:{TPair<FString,FString>(TEXT("bustSoftness"),TEXT("胸部柔軟度")),TPair<FString,FString>(TEXT("bustWeight"),TEXT("胸部重量"))}){
+ for(const auto& Pair:{TPair<FString,FString>(TEXT("bustSoftness"),OKReaderT(TEXT("reader.bone.bust_softness"))),TPair<FString,FString>(TEXT("bustWeight"),OKReaderT(TEXT("reader.bone.bust_weight")))}){
   auto Row=WidgetTree->ConstructWidget<UHorizontalBox>();auto Box=WidgetTree->ConstructWidget<USizeBox>();Box->SetWidthOverride(128.f);Box->SetMinDesiredHeight(44.f);
   auto Label=WidgetTree->ConstructWidget<UTextBlock>();Label->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",16));Label->SetAutoWrapText(true);Label->SetWrapTextAt(128.f);Label->SetText(FText::FromString(Pair.Value));Box->SetContent(Label);Row->AddChild(Box);
-  auto Slider=WidgetTree->ConstructWidget<UOKShapeSlider>();Slider->Owner=this;Slider->BodyParameter=Pair.Key;Slider->ModCategory=BoneCategoryLabel(TEXT("BodyBreast2"));Slider->ModRow=Row;
+  auto Slider=WidgetTree->ConstructWidget<UOKShapeSlider>();Slider->Owner=this;Slider->BodyParameter=Pair.Key;Slider->ModCategory=TEXT("BodyBreast2");Slider->ModRow=Row;
   Slider->SetMinValue(0);Slider->SetMaxValue(1);Slider->SetValue(.5f);Slider->OnValueChanged.AddDynamic(Slider,&UOKShapeSlider::OnSliderMoved);
   auto PhysicsSlot=Row->AddChildToHorizontalBox(Slider);PhysicsSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));PhysicsSlot->SetVerticalAlignment(VAlign_Center);
   {auto ValueSlot=Row->AddChildToHorizontalBox(Slider->MakeValueField(WidgetTree,16,48.f));ValueSlot->SetVerticalAlignment(VAlign_Center);}
-  auto Reset=WidgetTree->ConstructWidget<UButton>();auto Text=WidgetTree->ConstructWidget<UTextBlock>();Text->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",14));Text->SetAutoWrapText(false);Text->SetText(FText::FromString(TEXT("重置")));Reset->SetContent(Text);Reset->OnClicked.AddDynamic(Slider,&UOKShapeSlider::OnResetClicked);Row->AddChild(Reset);
+  auto Reset=WidgetTree->ConstructWidget<UButton>();auto Text=WidgetTree->ConstructWidget<UTextBlock>();Text->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",14));Text->SetAutoWrapText(false);Text->SetText(FText::FromString(OKReaderT(TEXT("reader.ctl.reset"))));Reset->SetContent(Text);Reset->OnClicked.AddDynamic(Slider,&UOKShapeSlider::OnResetClicked);Row->AddChild(Reset);
   ShapeBox->AddChild(Row);BoneSliders.Add(Slider);Slider->RefreshValueLabel();
  }
  for(const auto& Def:OKBoneControls){
-  const FString Category=BoneCategoryLabel(Def.Category);
-  if(BoneCategoryCombo->FindOptionIndex(Category)==INDEX_NONE)BoneCategoryCombo->AddOption(Category);
+  const FString Category=Def.Category;
+  if(BoneCategoryRow(Category)==INDEX_NONE){BoneCategoryKeys.Add(Category);BoneCategoryCombo->AddOption(BoneCategoryLabel(Category));}
   auto Row=WidgetTree->ConstructWidget<UHorizontalBox>();
   auto LabelBox=WidgetTree->ConstructWidget<USizeBox>();LabelBox->SetWidthOverride(128.f);LabelBox->SetMinDesiredHeight(44.f);
   auto Label=WidgetTree->ConstructWidget<UTextBlock>();Label->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",16));Label->SetAutoWrapText(true);Label->SetWrapTextAt(128.f);Label->SetText(FText::FromString(Def.Label));
@@ -98,10 +116,10 @@ void UOKCharacterController::BuildBoneControls(){
   auto ValueBox=WidgetTree->ConstructWidget<USizeBox>();ValueBox->SetWidthOverride(42.f);ValueBox->SetContent(Slider->MakeValueField(WidgetTree,16,42.f));
   Row->AddChild(ValueBox);
   if(!Slider->ModRight.IsEmpty()){
-   Slider->ModSide=WidgetTree->ConstructWidget<UOKComboBoxString>();for(const TCHAR* Side:{TEXT("雙側"),TEXT("左"),TEXT("右")})Slider->ModSide->AddOption(Side);
+   Slider->ModSide=WidgetTree->ConstructWidget<UOKComboBoxString>();for(const TCHAR* Side:{TEXT("reader.bone.axis_both"),TEXT("reader.bone.axis_left"),TEXT("reader.bone.axis_right")})Slider->ModSide->AddOption(OKReaderT(Side));
    Slider->ModSide->SetSelectedIndex(0);Slider->ModSide->OnSelectionChanged.AddDynamic(Slider,&UOKShapeSlider::OnModSideChanged);Row->AddChild(Slider->ModSide);
   }
-  auto Reset=WidgetTree->ConstructWidget<UButton>();auto Text=WidgetTree->ConstructWidget<UTextBlock>();Text->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",14));Text->SetAutoWrapText(false);Text->SetText(FText::FromString(TEXT("重置")));Reset->SetContent(Text);
+  auto Reset=WidgetTree->ConstructWidget<UButton>();auto Text=WidgetTree->ConstructWidget<UTextBlock>();Text->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",14));Text->SetAutoWrapText(false);Text->SetText(FText::FromString(OKReaderT(TEXT("reader.ctl.reset"))));Reset->SetContent(Text);
   Slider->ModReset=Reset;
   Reset->OnClicked.AddDynamic(Slider,&UOKShapeSlider::OnResetClicked);Row->AddChild(Reset);
   ShapeBox->AddChild(Row);BoneSliders.Add(Slider);Row->SetVisibility(ESlateVisibility::Collapsed);
@@ -112,20 +130,20 @@ void UOKCharacterController::BuildBoneControls(){
 }
 void UOKCharacterController::OnBoneAxesChanged(bool Value){OnBoneCategoryChanged(FString(),ESelectInfo::Direct);}
 void UOKCharacterController::OnBoneCategoryChanged(FString Value,ESelectInfo::Type Type){
- const FString Category=BoneCategoryCombo?BoneCategoryCombo->GetSelectedOption():TEXT("原遊戲參數");
- for(UWidget* Line:ShapeSeparators)if(Line)Line->SetVisibility(Category==TEXT("原遊戲參數")?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
- for(UOKShapeSlider* Slider:ShapeSliders)if(Slider&&Slider->GetParent())Slider->GetParent()->SetVisibility((Category==TEXT("原遊戲參數")||Category==BoneCategoryLabel(OriginalCategory(Slider->bBody,Slider->Index)))?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
+ FString Category=SelectedBoneCategory();if(Category.IsEmpty())Category=TEXT("game_params");
+ for(UWidget* Line:ShapeSeparators)if(Line)Line->SetVisibility(Category==TEXT("game_params")?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
+ for(UOKShapeSlider* Slider:ShapeSliders)if(Slider&&Slider->GetParent())Slider->GetParent()->SetVisibility((Category==TEXT("game_params")||Category==OriginalCategory(Slider->bBody,Slider->Index))?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
  for(UOKShapeSlider* Slider:BoneSliders){
   if(!Slider->PregnancyParameter.IsEmpty())continue;
-  if(!Slider->BodyParameter.IsEmpty()){Slider->ModRow->SetVisibility((Category==TEXT("原遊戲參數")||Category==Slider->ModCategory)?ESlateVisibility::Visible:ESlateVisibility::Collapsed);continue;}
-  const bool Group=Category==TEXT("骨骼調整：全部")||Slider->ModCategory==Category;
+  if(!Slider->BodyParameter.IsEmpty()){Slider->ModRow->SetVisibility((Category==TEXT("game_params")||Category==Slider->ModCategory)?ESlateVisibility::Visible:ESlateVisibility::Collapsed);continue;}
+  const bool Group=Category==TEXT("bones_all")||Slider->ModCategory==Category;
   const bool Axes=BoneAxesCheck&&BoneAxesCheck->IsChecked();
   bool HasUniform=false;if(Slider->ModAxis>=0&&Slider->ModAxis<3)for(UOKShapeSlider* Other:BoneSliders)if(Other->ModBone==Slider->ModBone&&Other->ModAxis==-1){HasUniform=true;break;}
   const bool Show=Group&&(Slider->ModAxis==3||(Axes?Slider->ModAxis!=-1:Slider->ModAxis==-1||(Slider->ModAxis<3&&!HasUniform)));
   Slider->ModRow->SetVisibility(Show?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
  }
- if(PregnancyBox)PregnancyBox->SetVisibility(Category==TEXT("腹部形變")?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
- if(StyleBox)StyleBox->SetVisibility(Category==TEXT("角色風格")?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
+ if(PregnancyBox)PregnancyBox->SetVisibility(Category==TEXT("belly")?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
+ if(StyleBox)StyleBox->SetVisibility(Category==TEXT("style")?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
  SyncBoneSliders();
 }
 void UOKCharacterController::SyncBoneSliders(){

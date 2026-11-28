@@ -1,4 +1,5 @@
 #include "OKMotionComboBox.h"
+#include "OKReaderText.h"
 #include "OKMotionLabelZh.h"
 #include "Widgets/Text/STextBlock.h"
 #include "Widgets/Input/SSearchBox.h"
@@ -37,7 +38,7 @@ TSharedRef<SWidget> UOKMotionComboBox::RebuildWidget()
 		+ SVerticalBox::Slot().AutoHeight().Padding(4.f)
 		[
 			SAssignNew(SearchBox, SSearchBox)
-			.HintText(FText::FromString(TEXT("搜尋名稱、分類或來源…")))
+			.HintText(FText::FromString(OKReaderT(TEXT("reader.anim.search_hint"))))
 			.DelayChangeNotificationsWhileTyping(false)
 			.OnTextChanged(BIND_UOBJECT_DELEGATE(FOnTextChanged, SetSearchText))
 			.OnTextCommitted(BIND_UOBJECT_DELEGATE(FOnTextCommitted, HandleSearchCommitted))

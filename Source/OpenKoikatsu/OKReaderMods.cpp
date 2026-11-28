@@ -283,7 +283,7 @@ void OKReaderMods::Loaded(UOKCharacterController* G,const FString& Card,int32 Ou
 		for(const auto& M:*Missing){const auto O=M->AsObject();if(!O.IsValid())continue;FString V;O->TryGetStringField(TEXT("version"),V);Names.Add(V.IsEmpty()?O->GetStringField(TEXT("id")):O->GetStringField(TEXT("id"))+TEXT(" ")+V);}
 		auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("mods"),FString::Join(Names,TEXT("、")));Args->SetNumberField(TEXT("count"),Names.Num());
 		FString Note=OKReaderMsg(TEXT("reader.mods.missing"),Args);
-		if(Note==TEXT("reader.mods.missing"))Note=TEXT("這張卡用到未安裝的 mod：")+FString::Join(Names,TEXT("、"));
+		if(Note==TEXT("reader.mods.missing"))Note=OKReaderT(TEXT("reader.mods.missing_mods"))+FString::Join(Names,TEXT("、"));
 		G->ScreenNote(42,10.f,FColor::Yellow,Note);
 		UE_LOG(LogOKMod,Display,TEXT("reader: %s uses mods that are not here: %s"),*Full,*FString::Join(Names,TEXT(", ")));
 	}
@@ -487,7 +487,7 @@ TArray<TSharedPtr<FJsonValue>> OKReaderMods::Rows(UOKCharacterController* G)
 	{
 		auto Row=MakeShared<FJsonObject>();
 		Row->SetStringField(TEXT("key"),AccessorySlotKey);Row->SetStringField(TEXT("kind"),TEXT("number"));
-		Row->SetStringField(TEXT("label"),TEXT("Mods／飾品欄（0 起算）"));Row->SetStringField(TEXT("category"),TEXT("mods"));
+		Row->SetStringField(TEXT("label"),OKReaderT(TEXT("reader.mods.accessory_slot")));Row->SetStringField(TEXT("category"),TEXT("mods"));
 		Row->SetNumberField(TEXT("min"),0);Row->SetNumberField(TEXT("max"),19);Row->SetNumberField(TEXT("decimals"),0);
 		Row->SetBoolField(TEXT("supported"),true);Row->SetBoolField(TEXT("requires_apply"),false);Row->SetNumberField(TEXT("value"),GSlot);
 		Out.Add(MakeShared<FJsonValueObject>(Row));

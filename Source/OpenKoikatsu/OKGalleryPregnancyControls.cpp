@@ -1,4 +1,5 @@
 #include "OKGalleryWidget.h"
+#include "OKReaderText.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "OKComboBox.h"
 #include "OKShapeSlider.h"
@@ -24,24 +25,24 @@ void UOKCharacterController::BuildPregnancyControls(){
  PregnancyEnabled->SetContent(EnabledLabel);PregnancyEnabled->SetIsChecked(true);PregnancyEnabled->OnCheckStateChanged.AddDynamic(this,&UOKCharacterController::OnPregnancyEnabled);PregnancyBox->AddChild(PregnancyEnabled);
  PregnancyPreset=WidgetTree->ConstructWidget<UOKComboBoxString>();for(const auto& Preset:OKPregnancyPresets)PregnancyPreset->AddOption(Preset.Label);
  PregnancyPreset->SetSelectedIndex(0);PregnancyPreset->OnSelectionChanged.AddDynamic(this,&UOKCharacterController::OnPregnancyPreset);PregnancyBox->AddChild(PregnancyPreset);
- struct FControl{const TCHAR* Key;const TCHAR* Label;float Min;float Max;};
+ struct FControl{const TCHAR* Key;const TCHAR* LabelId;float Min;float Max;};
  const FControl Controls[]={
- {TEXT("inflationSize"),TEXT("腹部大小"),0,40}, {TEXT("inflationMultiplier"),TEXT("膨脹倍率"),-2,2},
- {TEXT("inflationRoundness"),TEXT("圓潤程度"),-.75f,.75f}, {TEXT("inflationMoveY"),TEXT("上下移動"),-.375f,.375f},
- {TEXT("inflationMoveZ"),TEXT("前後移動"),-.15f,.15f}, {TEXT("inflationStretchX"),TEXT("左右伸展"),-.6f,.6f},
- {TEXT("inflationStretchY"),TEXT("上下伸展"),-.6f,.6f}, {TEXT("inflationShiftY"),TEXT("上下偏移"),-.2f,.2f},
- {TEXT("inflationShiftZ"),TEXT("前後偏移"),-.15f,.15f}, {TEXT("inflationTaperY"),TEXT("上下收束"),-.075f,.075f},
- {TEXT("inflationTaperZ"),TEXT("前後收束"),-.075f,.075f}, {TEXT("inflationDrop"),TEXT("下垂"),0,1},
- {TEXT("inflationClothOffset"),TEXT("衣服間距"),-20,20}, {TEXT("inflationFatFold"),TEXT("脂肪褶皺"),0,2},
- {TEXT("inflationFatFoldHeight"),TEXT("褶皺高度"),-1,1}, {TEXT("inflationFatFoldGap"),TEXT("褶皺間距"),-1,1}};
+ {TEXT("inflationSize"),TEXT("reader.preg.inflationSize"),0,40}, {TEXT("inflationMultiplier"),TEXT("reader.preg.inflationMultiplier"),-2,2},
+ {TEXT("inflationRoundness"),TEXT("reader.preg.inflationRoundness"),-.75f,.75f}, {TEXT("inflationMoveY"),TEXT("reader.preg.inflationMoveY"),-.375f,.375f},
+ {TEXT("inflationMoveZ"),TEXT("reader.preg.inflationMoveZ"),-.15f,.15f}, {TEXT("inflationStretchX"),TEXT("reader.preg.inflationStretchX"),-.6f,.6f},
+ {TEXT("inflationStretchY"),TEXT("reader.preg.inflationStretchY"),-.6f,.6f}, {TEXT("inflationShiftY"),TEXT("reader.preg.inflationShiftY"),-.2f,.2f},
+ {TEXT("inflationShiftZ"),TEXT("reader.preg.inflationShiftZ"),-.15f,.15f}, {TEXT("inflationTaperY"),TEXT("reader.preg.inflationTaperY"),-.075f,.075f},
+ {TEXT("inflationTaperZ"),TEXT("reader.preg.inflationTaperZ"),-.075f,.075f}, {TEXT("inflationDrop"),TEXT("reader.preg.inflationDrop"),0,1},
+ {TEXT("inflationClothOffset"),TEXT("reader.preg.inflationClothOffset"),-20,20}, {TEXT("inflationFatFold"),TEXT("reader.preg.inflationFatFold"),0,2},
+ {TEXT("inflationFatFoldHeight"),TEXT("reader.preg.inflationFatFoldHeight"),-1,1}, {TEXT("inflationFatFoldGap"),TEXT("reader.preg.inflationFatFoldGap"),-1,1}};
  for(const auto& Def:Controls){
   auto Row=WidgetTree->ConstructWidget<UHorizontalBox>();auto Box=WidgetTree->ConstructWidget<USizeBox>();Box->SetWidthOverride(128.f);Box->SetMinDesiredHeight(44.f);
-  auto Label=WidgetTree->ConstructWidget<UTextBlock>();Label->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",16));Label->SetAutoWrapText(true);Label->SetWrapTextAt(128.f);Label->SetText(FText::FromString(Def.Label));Box->SetContent(Label);Row->AddChild(Box);
+  auto Label=WidgetTree->ConstructWidget<UTextBlock>();Label->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",16));Label->SetAutoWrapText(true);Label->SetWrapTextAt(128.f);Label->SetText(FText::FromString(OKReaderT(Def.LabelId)));Box->SetContent(Label);Row->AddChild(Box);
   auto Slider=WidgetTree->ConstructWidget<UOKShapeSlider>();Slider->Owner=this;Slider->PregnancyParameter=Def.Key;Slider->ModRow=Row;
   Slider->SetMinValue(Def.Min);Slider->SetMaxValue(Def.Max);Slider->SetValue(0);Slider->SetSliderBarColor(FLinearColor(.35f,.85f,.9f));
   Slider->OnValueChanged.AddDynamic(Slider,&UOKShapeSlider::OnSliderMoved);auto RowSlot=Row->AddChildToHorizontalBox(Slider);RowSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));RowSlot->SetVerticalAlignment(VAlign_Center);
   auto ValueBox=WidgetTree->ConstructWidget<USizeBox>();ValueBox->SetWidthOverride(48.f);ValueBox->SetContent(Slider->MakeValueField(WidgetTree,16,48.f));Row->AddChild(ValueBox);
-  auto Reset=WidgetTree->ConstructWidget<UButton>();auto Text=WidgetTree->ConstructWidget<UTextBlock>();Text->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",14));Text->SetAutoWrapText(false);Text->SetText(FText::FromString(TEXT("重置")));Reset->SetContent(Text);Reset->OnClicked.AddDynamic(Slider,&UOKShapeSlider::OnResetClicked);Row->AddChild(Reset);
+  auto Reset=WidgetTree->ConstructWidget<UButton>();auto Text=WidgetTree->ConstructWidget<UTextBlock>();Text->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",14));Text->SetAutoWrapText(false);Text->SetText(FText::FromString(OKReaderT(TEXT("reader.ctl.reset"))));Reset->SetContent(Text);Reset->OnClicked.AddDynamic(Slider,&UOKShapeSlider::OnResetClicked);Row->AddChild(Reset);
   PregnancyBox->AddChild(Row);BoneSliders.Add(Slider);Slider->RefreshValueLabel();
  }
  ShapeBox->AddChild(PregnancyBox);PregnancyBox->SetVisibility(ESlateVisibility::Collapsed);

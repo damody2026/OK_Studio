@@ -1,0 +1,175 @@
+# 讀卡器的多語言：規矩與做法
+
+2026-11-28。走查 UI-7（選簡體或英文時讀卡器幾乎沒變）收尾時寫下來的，給之後在讀卡器加字串的人看。
+介面本身有好幾套版面（`classic`／`swiss`／`legacy`），見 [讀卡器的多套 UI](READER_UI_SETS.md)；這份講的是**字**，不是版面。
+
+## 一句話
+
+**畫面上的字一律從文字表來，程式裡只留 id；值（身分）永遠不是那個字。**
+
+## 文字表在哪
+
+```
+Content/IndependentResources/StreetSocialData/Localization/<zh-TW|zh-CN|en>/ui_text.toml
+```
+
+讀卡器的區段都以 `reader.` 開頭。程式這一側兩支函式（[`Source/OpenKoikatsu/OKReaderText.h`](../Source/OpenKoikatsu/OKReaderText.h)）：
+
+```cpp
+OKReaderT(TEXT("reader.load.loaded"))                 // 沒有參數的
+auto Args=MakeShared<FJsonObject>();
+Args->SetNumberField(TEXT("count"),Absent.Num());
+OKReaderMsg(TEXT("reader.load.loaded_missing_mods"),Args)   // 有參數的，走 ICU MessageFormat
+```
+
+查不到的 id 會原樣回傳那個 id，並在 log 記一次 `table has no id`。**驗收時 log 不該有這行。**
+
+## id 怎麼命名
+
+`reader.<區段>.<鍵>`，兩層，小寫底線。區段照畫面的區域或流程分，不照檔案分：
+
+| 區段 | 放什麼 |
+|---|---|
+| `reader.settings`、`reader.page`、`reader.chrome` | 設定七頁、頁面名稱、分頁列與返回鍵等外框 |
+| `reader.cards`、`reader.load`、`reader.save`、`reader.breed` | 卡片牆、開卡、另存、配種 |
+| `reader.anim`、`reader.pair` | 動畫區、配對流程 |
+| `reader.appearance`、`reader.props`、`reader.clothes`、`reader.hair` | 外觀選擇、詳細編輯、服裝卡、HairDeck |
+| `reader.bone`、`reader.style`、`reader.preg`、`reader.light`、`reader.phys`、`reader.display` | 骨骼／角色風格／腹部形變／光影／物理／顯示的滑桿與下拉 |
+| `reader.speech`、`reader.voice`、`reader.capture`、`reader.drop`、`reader.mods`、`reader.studio`、`reader.ctl` | 語音、四視圖、拖放、mod、工作室、共用小字（`reader.ctl.reset`） |
+
+**有 ASCII 鍵的表格，id 就用那個鍵**：`reader.style.<Key>`、`reader.preg.<Key>`、`reader.bone.<Category>`。
+這種表格把 id 直接寫進那一列（欄位叫 `LabelId`），畫的時候才 `OKReaderT(Def.LabelId)`：
+
+```cpp
+struct FStyleControl { const TCHAR* Key; const TCHAR* LabelId; float Min; float Max; float T::* Field; };
+{ TEXT("heads"), TEXT("reader.style.heads"), 7.f, 15.f, &T::Heads },
+```
+
+## 什麼算「身分」，不進文字表
+
+身分是**拿來比對、存檔、組路徑或給外部程式讀的值**。它跟著語言變，東西就會壞掉。身分一律維持原樣（目前是繁體或原文），只有畫出來的字換：
+
+- **頁面的 `Name`**：`ok.ReaderScreen <category>|<sub>` 的路徑、MCP 控制項的鍵（`Dream/設定／介面›遊戲目錄›遊戲目錄`）、`pages.json` 的 `bone_category` 都用它。顯示走 `name_id`／`label_id`。
+- **來源資料的名字**：動作來源名、clip 名、state 名、角色卡檔名。它們是資料，不是句子。
+- **下拉的那一列**：選到哪一列用「行號」或「key」判斷，不要比字。見下節。
+- **MCP 的控制項名稱與工具說明**（`OKCharacterMCP*.cpp`）：agent 會對字串比對，語言一變就對不上。
+- **存檔裡的值**：例如光影預設存在 `GameUserSettings` 的 `OpenKoikatsu.ReaderLighting` 裡是「名字」，所以那幾個預設名目前還沒入表（要先改成存 key）。
+- **`.dui` 裡的預設字**：`.dui` 留一個看得懂的預設，開機與換語言時由 `RefreshChromeLabels()` 覆寫。
+
+### 下拉：值與顯示字要拆開
+
+這是 UI-7 第五、六批抓到最多問題的地方。拆法有兩種，照情況挑：
+
+1. **看行號**。哨兵（`選擇遊戲動作`、`選擇男角`、`選擇階段`…）都在第 0 列，選取一律 `GetSelectedIndex()>0` 或 `FindOptionIndex(...)-1`，不要比字。
+   （改之前 `OnPairSelected` 比的是「選擇姿勢」四個字，可是另一個檔加的哨兵是「選擇動作」，那個比對從來沒中過。）
+2. **另外存一排 key**，和下拉的列一一對應：`ECardSource`（卡片來源）、`PairCategoryKeys`（配對分組）、`BoneCategoryKeys`（骨骼分類）、`LightingRampKeys`（陰影）。
+   比對、存檔、`pages.json` 都用 key；`BoneCategoryLabel(Key)` 只負責把 key 變成當下語言的字。
+
+## ICU：複數不要用參數代換敷衍
+
+`OKReaderMsg` 走 ICU MessageFormat。**英文的數量句一律用 `plural`**，不要只是把數字塞進去：
+
+```toml
+# en
+cards_count = "{count, plural, one {# character card} other {# character cards}}. A click only selects one …"
+root_ok     = "✓ mods/ found, {count, plural, one {# zipmod} other {# zipmods}}."
+```
+
+中文沒有單複數，照原句寫就好；`{count}` 仍然要在。`test_reader_text.lua` 會擋下「英文有 `{count}`／`{shown}`／`{seconds}` 卻沒有 plural」。
+
+## 檢查：`Tools/tests/test_reader_text.lua`
+
+```powershell
+.\Tools\lua\lua.exe Tools\tests\test_reader_text.lua
+```
+
+四項：
+
+1. 三個語言的 id 集合一模一樣（少一個、只有一個語言有，都算錯）。
+2. 程式與 `pages.json`／`pages.swiss.json` 問到的每個 id，三個語言都查得到。
+   收集方式：`OKReaderT(…)`／`OKReaderMsg(…)` 括號裡的 `TEXT("reader.…")`，**加上**整份原始碼裡所有
+   `TEXT("reader.<區段>.<鍵>")`（表格那種把 id 當欄位的寫法），兩個點、結尾不是點；
+   只有一個點的是 MCP 事件名，結尾是點的是 `Printf` 拼 id 的前綴，都不算。
+3. 同一個 id 在三個語言吃一樣的參數（plural／select 的選擇子可以多出來）。
+4. 英文的數量句有 plural。
+
+順帶印兩個數字：文字表裡的 `reader.*` id、還寫死在程式裡的中文。
+
+## 還沒搬的怎麼找：`Tools/list_reader_screen_text.lua`
+
+```powershell
+.\Tools\lua\lua.exe Tools\list_reader_screen_text.lua            # 每一類幾條
+.\Tools\lua\lua.exe Tools\list_reader_screen_text.lua --screen   # 還要搬的
+.\Tools\lua\lua.exe Tools\list_reader_screen_text.lua --unknown  # 還沒判過的
+```
+
+**判別看的是這個字面量待在哪一個呼叫裡，不是它讀起來像什麼**：
+
+| 類別 | 判準 | 要不要搬 |
+|---|---|---|
+| `screen` | `SetText`／`FText::FromString`／`AddOption`／`SetToolTipText`／`FixedText`／`SetHintText`／`ScreenNote`／`ShowNotice`／`Show*Status`／`OKBusy`／`OKReaderT` | 要 |
+| `log` | `UE_LOG`／`UE_CLOG`／`FAutoConsoleCommand`／`TAutoConsoleVariable`／`AddError`／`AddInfo`／`TestEqual`／`checkf` | 不要 |
+| `api` | `OKCharacterMCP*`：MCP 控制項名稱與工具說明 | 不要（身分） |
+| `data` | `OKMotionLabelZh.cpp`（日文動作名的中文讀法）、`OKBoneControls.h`（`Tools/generate_bone_controls.lua` 產生的 ABMX 滑桿名） | 不要（見下） |
+| `?` | 上面都不符，多半是表格的一列或多行運算式 | 人看一眼再決定 |
+
+一個例外要講清楚：**頁面定義檔（`pages.json`）壞掉時印的那些話**（「：沒有 name」「不認得的欄位 …」）
+是寫給改這個檔的人看的診斷，雖然壞掉時畫面上也會出現前幾條，**仍然留繁體不入表**。
+`pages.json` 是我們自己出的，玩家不會看到它壞掉。
+
+## 來源資料的譯名字典
+
+`OKMotionLabelZh.cpp` 有一千多列日文動作名的中文讀法。那不是 UI 的句子，是**資料的一種語言版本**，
+所以不入 `ui_text.toml`；`OKMotionLabelDisplay()` 只在讀卡器語言是 `zh*` 時套用，英文直接顯示原名。
+已知缺口：簡體下目前套的是繁體那份字典（沒有簡體版）。
+`OKBoneControls.h`（ABMX 的 1190 個滑桿名）同理，而且它是產生出來的，手改會被蓋掉。
+
+## 換語言時要重寫哪些字
+
+`設定 › 介面 › 語言` 一變，**開機時只建一次的 UMG／DreamGUI 控制項不會自己重畫**，要一支一支寫回去。
+處理器在 [`OKReaderPageItems.cpp`](../Source/OpenKoikatsu/OKReaderPageItems.cpp) 的 `reader.lang`：
+
+```cpp
+if(OKReaderSetLanguage(*Value))
+{
+    OKReaderPageItems::Relabel();G->RebuildPropertyControls();
+    G->RefreshCardSourceLabels();G->RefreshAppearanceLabels();G->RefreshVoiceLabels();G->RefreshAnimationLabels();
+    AsyncTask(ENamedThreads::GameThread,[](){if(UOKReaderScreen* S=UOKReaderScreen::Shown())S->LanguageChanged();});
+}
+```
+
+| 要重寫的 | 誰負責 |
+|---|---|
+| 設定頁的項目 | `OKReaderPageItems::Relabel()` |
+| 左欄的分類鈕、目前這一頁 | `UOKReaderScreen::LanguageChanged()`（就地改名，再 `ShowCategory`） |
+| 分頁列、返回鍵（`.dui` 的字） | `UOKReaderScreen::RefreshChromeLabels()` |
+| 外掛標題 `PluginTitle` | **還沒做**：從程式寫進去，CjkOverline 標題會留著量過的寬度、只畫得出一個字，要先讓 dui 那邊重量 |
+| 卡片來源下拉 | `RefreshCardSourceLabels()` |
+| 外觀目錄與素材格 | `RefreshAppearanceLabels()` |
+| 語音下拉 | `RefreshVoiceLabels()` |
+| 動畫區各下拉的第 0 列、配對分組、服裝 | `RefreshAnimationLabels()` |
+| 骨骼分類下拉 | `RefreshBoneCategoryLabels()` |
+
+`UComboBoxString` 不能就地改某一列的字：整列重建後把 index 還原（`OKRelabelFirstOption`）。
+**換語言時 `AsyncTask` 延一幀**，否則在語言下拉自己的回呼裡重建它，會把自己拆掉。
+
+**狀態列與一次性的提示不重寫**：它們是「那一刻發生的事」，下一次動作就換掉了。
+
+## 以後加新字串的規矩
+
+1. 畫面上看得到的字 → 三個語言的 `ui_text.toml` 都加一筆，程式裡只寫 id。
+2. 這個字會被拿去比對、存檔或組路徑嗎？會的話先拆值與顯示字（行號或 key），再入表。
+3. 英文有數量 → 用 `plural`。
+4. 開機時只建一次的控制項 → 把它掛進上表某一支 `Refresh*Labels()`。
+5. 送出前跑 `Tools\lua\lua.exe Tools\tests\test_reader_text.lua`，並在繁體下確認一字不差、log 沒有 `table has no id`。
+
+## 目前進度（2026-11-28）
+
+| | |
+|---|---|
+| 文字表 `reader.*` id（三語一致） | 611 |
+| 還寫死在程式裡的中文 | 1672 條 — 其中 `data` 2261 個字面量（動作名字典與 ABMX 名）與 `api` 55 條照規矩不搬 |
+| 還要搬的 | `--screen` 131 條、`--unknown` 467 條。按檔：`OKReaderScreen.cpp` 210（內建備用頁面樹與幾段說明）、`OKGalleryWidget.cpp` 92（右欄的按鈕與說明）、`OKVideoMotionPanel.cpp` 51、`OKReaderModPage.cpp` 21（多半是診斷）、其餘零星 |
+| 另外知道還沒做的 | 光影預設的名字（存檔裡是值）、`PluginTitle`、`OKGalleryDisplayControls` 那兩列標題沒換語言重寫、進度條的「秒」字尾、`pages.json` 的子頁有一些還沒 `name_id`（人物卡／配種） |
+
+走查紀錄在 `Docs/READER_WALKTHROUGH_FINDINGS_20261128.md`。

@@ -1,4 +1,5 @@
 #include "OKGalleryWidget.h"
+#include "OKReaderText.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
@@ -26,11 +27,11 @@ void UOKCharacterController::BuildEditorDisplayControls(UVerticalBox* Parent)
   Input->SetMinFractionalDigits(0);Input->SetMaxFractionalDigits(0);Input->SetValue(Value);
   Input->SetMinDesiredWidth(100.f);Box->AddChild(Input);Parent->AddChild(Box);return Input;
  };
- EditorWidthInput=Row(TEXT("編輯欄寬度"),TEXT("EditorPanelWidth"),320,960,EditorPanelWidth);
- EditorFontInput=Row(TEXT("顯示字級"),TEXT("EditorFontSize"),6,24,EditorFontSize);
+ EditorWidthInput=Row(*OKReaderT(TEXT("reader.display.editor_width")),TEXT("EditorPanelWidth"),320,960,EditorPanelWidth);
+ EditorFontInput=Row(*OKReaderT(TEXT("reader.display.font_size")),TEXT("EditorFontSize"),6,24,EditorFontSize);
  EditorWidthInput->OnValueChanged.AddDynamic(this,&UOKCharacterController::OnEditorPanelWidthChanged);
  EditorFontInput->OnValueChanged.AddDynamic(this,&UOKCharacterController::OnEditorFontSizeChanged);
- EditorFontInput->SetToolTipText(FText::FromString(TEXT("同步調整文字與操作元件大小；字級較大時會保留欄位所需的最小寬度。")));
+ EditorFontInput->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.display.font_tip"))));
 }
 
 void UOKCharacterController::ApplyEditorDisplaySettings()

@@ -1,4 +1,5 @@
 #include "OKGalleryWidget.h"
+#include "OKReaderText.h"
 #include "OKBusyProgress.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "KKPreviewActor.h"
@@ -109,7 +110,7 @@ bool UOKCharacterController::TryClothingPreview(const FString& Key){
  ProfileStep(TEXT("hands_pose"));
  ApplyPenisVisible();SetModelLayout(true);
  ProfileStep(TEXT("layout"));
- if(InspectorText)InspectorText->SetText(FText::FromString(Error.IsEmpty()?TEXT("已切換服裝狀態"):Error));
+ if(InspectorText)InspectorText->SetText(FText::FromString(Error.IsEmpty()?OKReaderT(TEXT("reader.clothes.state_changed")):Error));
  bLastClothingSwitchCached=true;UE_LOG(LogTemp,Display,TEXT("OK clothing preview cache hit %s"),*Key);return true;
 }
 static bool ClothingWarmDisabled(){
@@ -258,11 +259,11 @@ static FString OKClothesFolder(const UEditableTextBox* SaveFolder){
 }
 void UOKCharacterController::OnExportOkClothes(){
  auto Report=[this](const FString& Text){if(InspectorText)InspectorText->SetText(FText::FromString(Text));ScreenNote(1,8.f,FColor::Cyan,Text);};
- ExportOkClothesTo(FString(),[Report](bool bOk,const FString& What){Report(bOk?TEXT("已匯出服裝卡：")+What:TEXT("匯出服裝卡失敗：")+What);});
+ ExportOkClothesTo(FString(),[Report](bool bOk,const FString& What){Report(bOk?OKReaderT(TEXT("reader.clothes.exported"))+What:OKReaderT(TEXT("reader.clothes.export_failed"))+What);});
 }
 void UOKCharacterController::ExportOkClothesTo(const FString& OutIn,TFunction<void(bool,const FString&)> Done){
  if(!Done)Done=[](bool,const FString&){};
- if(!Entries.IsValidIndex(SelectedIndex)){Done(false,TEXT("請先選擇一張角色卡。"));return;}
+ if(!Entries.IsValidIndex(SelectedIndex)){Done(false,OKReaderT(TEXT("reader.clothes.pick_card_first")));return;}
  const FString Card=Entries[SelectedIndex].Path;const int32 Outfit=OutfitIndex;
  const FString Output=!OutIn.IsEmpty()?OutIn:OKClothesFolder(OutputDirectoryInput)/FString::Printf(TEXT("%s_outfit%d.okclothes"),*FPaths::GetBaseFilename(Card),Outfit);
  IFileManager::Get().MakeDirectory(*FPaths::GetPath(Output),true);
@@ -270,7 +271,7 @@ void UOKCharacterController::ExportOkClothesTo(const FString& OutIn,TFunction<vo
  // An OK card's outfit carries its resources with it (tens of megabytes): off the game thread, with a progress bar,
  // or the whole window stops for seconds with nothing to show for it.
  auto Export=[Weak,Card,Outfit,Output,Done](const FString& Picture){
-  const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("匯出服裝卡"));
+  const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.clothes.busy_export")));
   Async(EAsyncExecution::Thread,[Weak,Card,Outfit,Output,Done,Picture,Busy](){
    FString Summary;const bool Ok=Picture.IsEmpty()?FOkSession::ClothesExport(Card,Outfit,Output,Summary):FOkSession::ClothesExportPictured(Card,Outfit,Picture,Output,Summary);
    UE_LOG(LogTemp,Display,TEXT("OK clothes export %s outfit %d -> %s: %s"),*Card,Outfit,*Output,*Summary);
@@ -290,9 +291,9 @@ void UOKCharacterController::ExportOkClothesTo(const FString& OutIn,TFunction<vo
  });
 }
 static void OKWearPicked(UOKCharacterController* Self,bool bClothesOnly,TFunction<void(const FString&)> Report){
- FString Clothes;if(!OKPickFile(TEXT("OK 服裝卡\0*.okclothes\0所有檔案\0*.*\0"),TEXT("選擇要套用的服裝卡"),Clothes))return;
- Report(TEXT("套用服裝卡中…"));
- Self->WearOkClothesFrom(Clothes,bClothesOnly,[Report](bool bOk,const FString& What){Report(bOk?TEXT("已套用服裝卡（工作卡，要保留請另存）：")+What:TEXT("套用服裝卡失敗：")+What);});
+ FString Clothes;if(!OKPickFile(*OKReaderT(TEXT("reader.clothes.filter_ok")),*OKReaderT(TEXT("reader.clothes.pick_to_apply")),Clothes))return;
+ Report(OKReaderT(TEXT("reader.clothes.applying")));
+ Self->WearOkClothesFrom(Clothes,bClothesOnly,[Report](bool bOk,const FString& What){Report(bOk?OKReaderT(TEXT("reader.clothes.applied"))+What:OKReaderT(TEXT("reader.clothes.apply_failed"))+What);});
 }
 void UOKCharacterController::OnWearOkClothes(){
  OKWearPicked(this,false,[this](const FString& Text){if(InspectorText)InspectorText->SetText(FText::FromString(Text));ScreenNote(1,8.f,FColor::Cyan,Text);});
@@ -303,8 +304,8 @@ void UOKCharacterController::OnWearOkClothesOnly(){
 void UOKCharacterController::WearOkClothesReported(const FString& Clothes,bool bClothesOnly){
  TWeakObjectPtr<UOKCharacterController> Weak(this);
  auto Report=[Weak](const FString& Text){if(UOKCharacterController* Self=Weak.Get()){if(Self->InspectorText)Self->InspectorText->SetText(FText::FromString(Text));Self->ScreenNote(1,8.f,FColor::Cyan,Text);}};
- Report((bClothesOnly?TEXT("只換衣服中…："):TEXT("套用服裝卡中…："))+FPaths::GetBaseFilename(Clothes));
- WearOkClothesFrom(Clothes,bClothesOnly,[Report](bool bOk,const FString& What){Report(bOk?TEXT("已套用服裝卡（工作卡，要保留請另存）：")+What:TEXT("套用服裝卡失敗：")+What);});
+ Report((bClothesOnly?OKReaderT(TEXT("reader.clothes.only_clothes")):OKReaderT(TEXT("reader.clothes.applying_named")))+FPaths::GetBaseFilename(Clothes));
+ WearOkClothesFrom(Clothes,bClothesOnly,[Report](bool bOk,const FString& What){Report(bOk?OKReaderT(TEXT("reader.clothes.applied"))+What:OKReaderT(TEXT("reader.clothes.apply_failed"))+What);});
 }
 FString UOKCharacterController::OkClothesFolderPath() const{
  const FString Folder=OKClothesFolder(OutputDirectoryInput);
@@ -380,16 +381,16 @@ void UOKCharacterController::TickBusyProgress(){
 }
 void UOKCharacterController::WearOkClothesFrom(const FString& Clothes,bool bClothesOnly,TFunction<void(bool,const FString&)> Done){
  if(!Done)Done=[](bool,const FString&){};
- if(!Entries.IsValidIndex(SelectedIndex)){Done(false,TEXT("請先選擇一張角色卡。"));return;}
- if(bWearingOkClothes){Done(false,TEXT("另一次套用還在進行。"));return;}
- if(!IFileManager::Get().FileExists(*Clothes)){Done(false,TEXT("找不到服裝卡：")+Clothes);return;}
+ if(!Entries.IsValidIndex(SelectedIndex)){Done(false,OKReaderT(TEXT("reader.clothes.pick_card_first")));return;}
+ if(bWearingOkClothes){Done(false,OKReaderT(TEXT("reader.clothes.another_apply")));return;}
+ if(!IFileManager::Get().FileExists(*Clothes)){Done(false,OKReaderT(TEXT("reader.clothes.not_found"))+Clothes);return;}
  const FString Card=Entries[SelectedIndex].Path;const int32 Outfit=OutfitIndex;
  // A work card: the card shown stays as it was; saving keeps the result (the reader's save).
  const FString Output=FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/TEXT("OKClothes/Worn")/FString::Printf(TEXT("%s+%s.png"),*FPaths::GetBaseFilename(Card).Left(60),*FPaths::GetBaseFilename(Clothes).Left(60)));
  IFileManager::Get().MakeDirectory(*FPaths::GetPath(Output),true);
  bWearingOkClothes=true;WearProgressBegan=FPlatformTime::Seconds();BusyProgressAt=0.;
  // The whole of it, from the press to her standing there dressed: the reseal here and the open OnLoad3D does after.
- const int64 BusyId=OKBusy::Begin(TEXT("套用服裝卡"),true);
+ const int64 BusyId=OKBusy::Begin(OKReaderT(TEXT("reader.clothes.busy_apply")),true);
  TWeakObjectPtr<UOKCharacterController> Weak(this);
  // An OK card is sealed again for her new clothes (ok-extract.exe, seconds): off the game thread.
  // The two halves of "點縮圖到她換好衣服" are timed and logged, always: the wear (resealing the card, which is
@@ -416,9 +417,9 @@ void UOKCharacterController::WearOkClothesFrom(const FString& Clothes,bool bClot
    if(Index==INDEX_NONE){FKKCardListEntry E;E.Path=Output;E.FileName=FPaths::GetCleanFilename(Output);Index=Self->Entries.Add(E);}
    else Self->Entries[Index].FileName=FPaths::GetCleanFilename(Output);
    Self->SelectIndex(Index);
-   if(Self->SelectedIndex!=Index){Done(false,TEXT("套好的卡讀不出來：")+Output);return;}
+   if(Self->SelectedIndex!=Index){Done(false,OKReaderT(TEXT("reader.clothes.cannot_read"))+Output);return;}
    // The wear is done but she is not on screen yet; the open and the display build are the last ~20% of the wait.
-   OKBusy::Progress(BusyId,.97f,TEXT("開卡並建立顯示"));
+   OKBusy::Progress(BusyId,.97f,OKReaderT(TEXT("reader.clothes.busy_open")));
    Self->OutfitIndex=FMath::Max(0,Outfit);Self->RefreshOutfitList();Self->OnLoad3D();
    Done(true,Output);
   });
@@ -427,23 +428,23 @@ void UOKCharacterController::WearOkClothesFrom(const FString& Clothes,bool bClot
 void UOKCharacterController::OnImportClothesCard(){
  auto Report=[this](const FString& Text){if(InspectorText)InspectorText->SetText(FText::FromString(Text));ScreenNote(1,8.f,FColor::Cyan,Text);};
  const FString Directory=OutputDirectoryInput?OutputDirectoryInput->GetText().ToString().TrimStartAndEnd():FString();
- if(Directory.IsEmpty()){Report(TEXT("請先在卡片列表填寫另存資料夾。"));return;}
- FString Coordinate;if(!OKPickFile(TEXT("服裝卡\0*.png\0所有檔案\0*.*\0"),TEXT("選擇遊戲的服裝卡"),Coordinate))return;
+ if(Directory.IsEmpty()){Report(OKReaderT(TEXT("reader.clothes.need_save_dir")));return;}
+ FString Coordinate;if(!OKPickFile(*OKReaderT(TEXT("reader.clothes.filter_game")),*OKReaderT(TEXT("reader.clothes.pick_game_card")),Coordinate))return;
  const FString Output=FPaths::ConvertRelativePathToFull(Directory)/(FPaths::GetBaseFilename(Coordinate)+TEXT(".okclothes"));
  IFileManager::Get().MakeDirectory(*FPaths::GetPath(Output),true);
  // Reading a game coordinate card and writing an .okclothes takes seconds: off the game thread, with a progress bar.
- Report(TEXT("轉換服裝卡中…"));
+ Report(OKReaderT(TEXT("reader.clothes.converting")));
  TWeakObjectPtr<UOKCharacterController> Weak(this);
- const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("轉換服裝卡"));
+ const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.clothes.busy_convert")));
  // ok-extract does not report steps inside this one, so the bar sweeps; the step name says what it is doing.
- Busy->Report(-1.f,TEXT("讀遊戲的服裝卡，寫出 .okclothes"));
+ Busy->Report(-1.f,OKReaderT(TEXT("reader.clothes.convert_note")));
  Async(EAsyncExecution::Thread,[Weak,Coordinate,Output,Busy](){
   FString Summary;const bool Ok=FOkSession::ClothesImport(Coordinate,Output,Summary);
   UE_LOG(LogTemp,Display,TEXT("OK clothes import %s -> %s: %s"),*Coordinate,*Output,*Summary);
   AsyncTask(ENamedThreads::GameThread,[Weak,Output,Ok,Summary,Busy](){
    UOKCharacterController* Self=Weak.Get();if(!Self)return;
    if(Ok)++Self->OkClothesVersion;
-   const FString Text=Ok?TEXT("已轉成 OK 服裝：")+Output:TEXT("轉換服裝卡失敗：")+Summary;
+   const FString Text=Ok?OKReaderT(TEXT("reader.clothes.converted"))+Output:OKReaderT(TEXT("reader.clothes.convert_failed"))+Summary;
    if(Self->InspectorText)Self->InspectorText->SetText(FText::FromString(Text));
    Self->ScreenNote(1,8.f,FColor::Cyan,Text);
   });
