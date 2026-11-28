@@ -263,7 +263,9 @@ void AOKStreetSocialScene::ReachOutByPhone(int32 Girl){
  auto& S=*State;FString Why=S.InitiativeReason.FindRef(Girl);S.InitiativeReason.Remove(Girl);if(Why.IsEmpty())Why=OKT(TEXT("ui.phone_inbox.miss_him_hint"));
  const FOKStreetRelation R=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[Girl]),S.Manifest.TalkBudget);
  if(!HasHerNumber(Girl,true))return;
- if(R.Stage==TEXT("lover")&&FMath::FRand()<0.5f&&S.RingGirl==INDEX_NONE&&S.RemoteMode==0&&S.Target==INDEX_NONE&&SelfTextAllowed(Girl)){
+ // A call is a live conversation: without a model to speak for her she writes instead (R17-8).
+ FOKFreeTalkSettings Ai;FString AiWhy;const bool CanCall=OKStreetFreeTalkLoadSettings(Ai,AiWhy);
+ if(R.Stage==TEXT("lover")&&CanCall&&FMath::FRand()<0.5f&&S.RingGirl==INDEX_NONE&&S.RemoteMode==0&&S.Target==INDEX_NONE&&SelfTextAllowed(Girl)){
   S.RingGirl=Girl;S.RingWhy=Why;S.RingUntil=SceneTime()+20.0;
   S.Message=OKMsg(TEXT("ui.phone_inbox.girl_calling_hint"), {{TEXT("girl_name"), *OKStreetScriptedName(S.Manifest.Characters[Girl].Name)}});RefreshUI();
   UE_LOG(LogTemp,Display,TEXT("Street phone: actor %d calls him (%s)"),Girl,*Why);return;
@@ -309,9 +311,16 @@ void AOKStreetSocialScene::ComposeHerText(int32 Girl,const FString& Why,const FS
  S.PhoneComposing=Girl;const bool Ok=PrepareFreeTalk(Girl,Nudge,Settings,System,User,Error);S.PhoneComposing=0;
  if(!Ok){
   // No model to write it (no key): a message the game itself relies on still comes, in a built-in line. Her yes after
-  // running off from his confession never came, and all he saw was that she ran off without a word (R16-19).
-  if(Kind==TEXT("confession")){
-   const FString Line=OKT(TEXT("ui.scene.confession_ran_away_text"));
+  // running off from his confession never came, and all he saw was that she ran off without a word (R16-19). Her own
+  // reaching out (an initiative: hungry, lonely, wants to treat him...) likewise: without a key no lover ever wrote to
+  // him at all (R17-8); the line follows her reason (social.rs initiative), a plain "can we meet" otherwise.
+  const FString Builtin=Kind==TEXT("confession")?FString(OKT(TEXT("ui.scene.confession_ran_away_text"))):Kind==TEXT("initiative")?[&Why]{
+   for(const TCHAR* K:{TEXT("invite_dinner"),TEXT("lonely_chat"),TEXT("return_treat"),TEXT("rain_share_umbrella"),TEXT("introduce_friend"),TEXT("ask_his_advice"),TEXT("ask_loan_tight")}){
+    const FString Reason=OKT(*(FString(TEXT("social."))+K));
+    if(!Reason.IsEmpty()&&!Reason.StartsWith(TEXT("social."))&&Why.StartsWith(Reason))return FString(OKT(*(FString(TEXT("ui.phone_inbox.builtin_text_"))+K)));}
+   return FString(OKT(TEXT("ui.phone_inbox.builtin_text_generic")));}():FString();
+  if(!Builtin.IsEmpty()){
+   const FString Line=Builtin;
    HistoryAdd(Girl,TEXT("message"),TEXT("her"),Line,S.Agents.IsValidIndex(Girl-1)?PlaceHere(S.Agents[Girl-1].Position):FString());
    S.FreeTalkNotice=OKMsg(TEXT("ui.bank.heroine_reply_line"),{{TEXT("heroine_name"),*OKStreetScriptedName(S.Manifest.Characters[Girl].Name)},{TEXT("reply"),*OKPhoneShown(Line)}});
    UE_LOG(LogTemp,Display,TEXT("Street phone: actor %d writes (%s, built-in line, no model): %s"),Girl,*Kind,*Line);RefreshUI();return;}
