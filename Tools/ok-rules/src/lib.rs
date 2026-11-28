@@ -137,7 +137,8 @@ impl Rules {
         *self.tuning.write().map_err(|_| "tuning_lock_poisoned")? = fresh;
         let paths = self.talk.read().map_err(|_| "talk_lock_poisoned")?.as_ref().map(|t| t.paths.clone());
         if let Some(paths) = paths {
-            let fresh = talk::load(&paths)?;
+            let mut fresh = talk::load(&paths)?;
+            fresh.odds = self.tuning.read().map_err(|_| "tuning_lock_poisoned")?.talk.odds.clone();
             *self.talk.write().map_err(|_| "talk_lock_poisoned")? = Some(fresh);
         }
         Ok(())
@@ -177,7 +178,8 @@ impl Rules {
             "status" => json!({"abi": ABI_VERSION, "version": env!("CARGO_PKG_VERSION"), "build": BUILD, "tuning_hash": tuning.content_hash(), "tuning": tuning.sources()}),
             "debug_panic" => panic!("debug_panic requested"),
             "talk_load" => {
-                let data = talk::load(&request)?;
+                let mut data = talk::load(&request)?;
+                data.odds = tuning.talk.odds.clone();
                 let out = json!({"nodes": data.nodes.len(), "branches": data.branches.len(), "skipped": data.skipped, "warnings": data.warnings, "step_up": data.rules.step_up, "beyond": data.rules.beyond, "topics": data.topics.topics.len()});
                 *self.talk.write().map_err(|_| "talk_lock_poisoned")? = Some(data);
                 out

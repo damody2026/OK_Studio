@@ -1,0 +1,29 @@
+# How likely a talk topic goes well (talk.rs, the branches whose outcome the original picks by weights:
+# "attribute_weights"). The original gives every girl the same weights on the street (no attribute is ever passed),
+# so ten girls only differed by the dice. Here the chance that the topic lands (her "success" answers, +favor) comes
+# from what she already is:
+#
+#   chance = the original's own split (its "matched" weights when she is interested in the kind of talk, else its
+#            "not matched" ones: 70 % / 60 % for small talk)
+#          - (shyness - shyness_center) x shyness_per_point            her profile's traits.shyness (0..100)
+#          - (charm_resistance - charm_center) x charm_per_point       traits.charm_resistance (0..100)
+#          + favor_progress x her favor / her stage's cap  warming up as she gets to know him
+#          + matched_bonus when she is interested in it
+#   then kept between floor and ceiling.
+#
+# The centers are the cast's own middle (the ten heroines: shyness 30..75 around 60, charm resistance 45..65 around
+# 55), so the cast as a whole lands as often as before and only who she is spreads it: not a penalty for everyone.
+# The floor keeps every girl moving: at the floor a topic still lands about one time in three, and the plain lines
+# between topics always give their own favor, so nobody gets stuck at +0.
+# "Interested in it": her interest categories (topics.json categories 0..4) hold 4, the erotic category, for the
+# intimacy topics. Small talk and romance rows carry no topic category, so for them only her traits and favor count.
+
+[odds]
+floor = 35
+ceiling = 90
+shyness_center = 60
+shyness_per_point = 0.5
+charm_center = 55
+charm_per_point = 0.5
+favor_progress = 15
+matched_bonus = 10

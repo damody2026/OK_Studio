@@ -31,6 +31,8 @@ pub struct Tuning {
     pub needs: NeedsTuning,
     pub places: PlacesTuning,
     pub acts: ActsTuning,
+    /// talk.toml: a topic's chance from her traits and favor (talk.rs her_weights).
+    pub talk: crate::talk::TalkTuning,
     /// The activities together (activities.toml), the data's own names.
     pub activities: ActivitiesTuning,
     /// Festivals and exam weeks (events.toml).
@@ -91,6 +93,7 @@ impl Tuning {
         let needs = load_into(dir, "needs", NEEDS_BUILTIN, &mut sources)?;
         let places = load_into(dir, "places", PLACES_BUILTIN, &mut sources)?;
         let acts: ActsTuning = load_into(dir, "acts", ACTS_BUILTIN, &mut sources)?;
+        let talk: crate::talk::TalkTuning = load_into(dir, "talk", crate::talk::TALK_BUILTIN, &mut sources)?;
         let activities: ActivitiesTuning = load_into(dir, "activities", ACTIVITIES_BUILTIN, &mut sources)?;
         let events: EventsTuning = load_into(dir, "events", EVENTS_BUILTIN, &mut sources)?;
         let motions: crate::motions::MotionsTuning = load_into(dir, "motions", MOTIONS_BUILTIN, &mut sources)?;
@@ -147,7 +150,7 @@ impl Tuning {
             bonds_by_lang.insert(lang.to_string(), b);
         }
         let hash = content_hash(&sources);
-        Ok(Tuning { bonds, needs, places, acts, activities, events, motions, anchors, activities_by_lang, property, catalog, regions, properties, catalogs, places_by_lang, property_jsons, acts_by_lang, bonds_by_lang, texts, sources, hash })
+        Ok(Tuning { bonds, needs, places, acts, talk, activities, events, motions, anchors, activities_by_lang, property, catalog, regions, properties, catalogs, places_by_lang, property_jsons, acts_by_lang, bonds_by_lang, texts, sources, hash })
     }
 
     /// The catalog / property market in a region's money (the request's region: locale::region).

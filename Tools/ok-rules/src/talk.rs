@@ -166,6 +166,38 @@ pub struct TalkData {
     pub warnings: Vec<String>,
     pub skipped: i32,
     pub paths: Value,
+    /// talk.toml: how her traits and favor move a topic's chance (set from the tuning after loading).
+    pub odds: TalkOdds,
+}
+
+pub const TALK_BUILTIN: &str = include_str!("../../../Content/IndependentResources/StreetSocialData/rules/talk.toml");
+
+/// talk.toml [odds]: the chance (percent) that a weighted topic branch lands, from her traits and favor.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct TalkOdds {
+    pub floor: f64,
+    pub ceiling: f64,
+    pub shyness_center: f64,
+    pub shyness_per_point: f64,
+    pub charm_center: f64,
+    pub charm_per_point: f64,
+    pub favor_progress: f64,
+    pub matched_bonus: f64,
+}
+
+impl Default for TalkOdds {
+    /// The values of the built-in talk.toml (a test keeps the two equal).
+    fn default() -> Self {
+        TalkOdds { floor: 35.0, ceiling: 90.0, shyness_center: 60.0, shyness_per_point: 0.5, charm_center: 55.0, charm_per_point: 0.5, favor_progress: 15.0, matched_bonus: 10.0 }
+    }
+}
+
+/// The whole talk.toml.
+#[derive(Deserialize, Debug, Clone, Default)]
+#[serde(default)]
+pub struct TalkTuning {
+    pub odds: TalkOdds,
 }
 
 pub const MAX_CHOICES: usize = 8;
@@ -656,20 +688,58 @@ pub fn topic_cooling(r: &Relation, id: &str) -> bool {
     !id.is_empty() && r.cooldowns.get(id).map(|until| r.day < *until).unwrap_or(false)
 }
 
-/// Facts about who is talking: her personality (string and number), the talk budget switch.
+/// Facts about who is talking: her personality (string and number), the talk budget switch, and what moves a topic's
+/// chance (talk.toml): her traits (profile) and interest categories.
 pub struct Who {
     pub personality: String,
     pub personality_id: i32,
     pub talk_limit: bool,
     pub budget: i32,
+    pub shyness: i32,
+    pub charm_resistance: i32,
+    pub interests: Vec<i32>,
 }
 
 impl Who {
     fn from(r: &Value) -> Who {
         let p = r.get("personality").and_then(Value::as_str).unwrap_or("").to_string();
         let id = r.get("personality_id").and_then(Value::as_i64).map(|v| v as i32).or_else(|| canonical_int(&p)).unwrap_or(-1);
-        Who { personality: p, personality_id: id, talk_limit: r.get("talk_limit").and_then(Value::as_bool).unwrap_or(false), budget: r.get("budget").and_then(Value::as_i64).unwrap_or(5) as i32 }
+        // No profile (older callers, tests): the middle of every trait, which moves nothing.
+        let traits = r.get("profile").map(crate::traits::Traits::from_profile).unwrap_or_default();
+        let interests = r.get("interests").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_i64).map(|v| v as i32).filter(|v| *v >= 0).collect();
+        Who { personality: p, personality_id: id, talk_limit: r.get("talk_limit").and_then(Value::as_bool).unwrap_or(false), budget: r.get("budget").and_then(Value::as_i64).unwrap_or(5) as i32, shyness: traits.shyness, charm_resistance: traits.charm_resistance, interests }
     }
+}
+
+/// The erotic topic category (topics.json): an interest in it makes the intimacy topics "matched".
+const EROTIC_CATEGORY: i32 = 4;
+
+/// A weighted branch's weights with her chance applied (talk.toml [odds]): the original's split (matched or not)
+/// moved by her traits and favor, kept between floor and ceiling, then spread over the success and failure answers in
+/// their own proportions. Also the chance, for the log. Unchanged when the branch has only one kind of answer.
+fn her_weights(data: &TalkData, r: &Relation, who: &Who, b: &Branch) -> (Vec<i32>, f64, bool) {
+    let matched = b.category == "intimacy" && who.interests.contains(&EROTIC_CATEGORY);
+    let base = if matched && !b.weights_matched.is_empty() { &b.weights_matched } else { &b.weights_unmatched };
+    let good = |k: usize| b.indexer.get(k).is_some_and(|m| m.role == "success");
+    let (mut ok, mut all) = (0.0, 0.0);
+    for (k, w) in base.iter().enumerate() {
+        all += *w as f64;
+        if good(k) {
+            ok += *w as f64;
+        }
+    }
+    if all <= 0.0 || ok <= 0.0 || ok >= all || base.iter().any(|w| *w == 100) {
+        return (base.clone(), if all > 0.0 { 100.0 * ok / all } else { 0.0 }, matched);
+    }
+    let o = &data.odds;
+    let progress = data.favor_limit(r, &r.stage).filter(|l| *l > 0).map(|l| (r.favor as f64 / l as f64).clamp(0.0, 1.0)).unwrap_or(0.0);
+    let chance = (100.0 * ok / all - (who.shyness as f64 - o.shyness_center) * o.shyness_per_point - (who.charm_resistance as f64 - o.charm_center) * o.charm_per_point + progress * o.favor_progress + if matched { o.matched_bonus } else { 0.0 })
+        .clamp(o.floor.min(o.ceiling), o.ceiling);
+    // Percent weights (the roll is 0..99): no single one can be 100 (weight_index's "always this one") while floor > 0
+    // and ceiling < 100 leave both kinds of answer a share; the floor and ceiling are kept inside 1..99 for that.
+    let chance = chance.clamp(1.0, 99.0);
+    let out = base.iter().enumerate().map(|(k, w)| ((*w as f64 * if good(k) { chance / ok } else { (100.0 - chance) / (all - ok) }).round() as i32).clamp(0, 99)).collect();
+    (out, chance, matched)
 }
 
 fn line_eligible(n: &Node, r: &Relation, who: &Who) -> Result<(), String> {
@@ -867,11 +937,16 @@ pub fn resolve_branch(data: &TalkData, r: &Relation, who: &Who, b: &Branch, roll
             finish(data, r, who, b, if pass { b.index_when_true } else { b.index_when_false }, &mut d);
         }
         "attribute_weights" | "random_weights" => {
-            // No attribute type is supplied on the street: the weights for "not matched".
-            let w = if b.kind == "attribute_weights" { &b.weights_unmatched } else { &b.weights };
-            match weight_index(w, roll) {
+            // The street passes no attribute type: for attribute_weights her own chance (her_weights, talk.toml).
+            let (w, note) = if b.kind == "attribute_weights" {
+                let (w, chance, matched) = her_weights(data, r, who, b);
+                (w, format!(" chance={chance:.1}{}", if matched { " matched" } else { "" }))
+            } else {
+                (b.weights.clone(), String::new())
+            };
+            match weight_index(&w, roll) {
                 Ok(k) => {
-                    d.reason = format!("{}:{}", b.kind, w.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","));
+                    d.reason = format!("{}:{}{note}", b.kind, w.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","));
                     finish(data, r, who, b, k as i32, &mut d);
                 }
                 Err(e) => d.reason = e,
@@ -1525,7 +1600,76 @@ mod tests {
     }
 
     fn who() -> Who {
-        Who { personality: "0".into(), personality_id: 0, talk_limit: false, budget: 5 }
+        Who { personality: "0".into(), personality_id: 0, talk_limit: false, budget: 5, shyness: 50, charm_resistance: 50, interests: vec![] }
+    }
+
+    /// A small-talk branch like the original's stranger rows: success, success, failure with 30,40,30 matched and
+    /// 20,40,40 not matched (60 % lands).
+    fn weighted(category: &str) -> (TalkData, Branch) {
+        let mut d = fixture();
+        let yes = d.by_id["yes"];
+        let no = d.by_id["no"];
+        let m = |node, role: &str| Member { row: 0, part_index: 0, node: Some(node), role: role.into() };
+        let b = Branch { id: "w".into(), category: category.into(), group: "Talk".into(), kind: "attribute_weights".into(), personality: 0, stage: 0, weights_matched: vec![30, 40, 30], weights_unmatched: vec![20, 40, 40], indexer: vec![m(yes, "success"), m(yes, "success"), m(no, "failure")], ..Default::default() };
+        // Centered at 50 here so the arithmetic below reads plainly (the shipped centers are the cast's: talk.toml).
+        d.odds = TalkOdds { shyness_center: 50.0, charm_center: 50.0, ..TalkOdds::default() };
+        (d, b)
+    }
+
+    fn lands(d: &TalkData, r: &Relation, w: &Who, b: &Branch) -> usize {
+        (0..100).filter(|roll| resolve_branch(d, r, w, b, *roll).role == "success").count()
+    }
+
+    #[test]
+    fn the_built_in_talk_toml_is_the_default() {
+        assert_eq!(toml::from_str::<TalkTuning>(TALK_BUILTIN).unwrap().odds, TalkOdds::default());
+    }
+
+    #[test]
+    fn a_topic_lands_by_her_traits_and_favor_never_below_the_floor() {
+        let (d, b) = weighted("daily");
+        let stranger = rel(json!({}));
+        // The middle of every trait at favor 0: the original's 60 %.
+        assert_eq!(lands(&d, &stranger, &who(), &b), 60);
+        // Outgoing (shyness 30) lands more often, shy and resistant (75, 65) less; warming up (favor at the cap) helps.
+        let open = Who { shyness: 30, charm_resistance: 45, ..who() };
+        let shy = Who { shyness: 75, charm_resistance: 65, ..who() };
+        assert_eq!(lands(&d, &stranger, &open, &b), 72);
+        assert_eq!(lands(&d, &stranger, &shy, &b), 40);
+        assert_eq!(lands(&d, &rel(json!({"favor": 75})), &shy, &b), 55);
+        // However shy she is, a topic still lands at the floor (35 %): small talk never turns into +0 forever.
+        let wall = Who { shyness: 100, charm_resistance: 100, ..who() };
+        assert_eq!(lands(&d, &stranger, &wall, &b), 35);
+        // And never above the ceiling.
+        let easy = Who { shyness: 0, charm_resistance: 0, ..who() };
+        assert_eq!(lands(&d, &rel(json!({"favor": 75})), &easy, &b), 90);
+        // The weights stay percent weights the roll can use (never a lone 100, which weight_index takes as "always").
+        let (w, chance, _) = her_weights(&d, &stranger, &shy, &b);
+        assert!(w.iter().all(|x| (0..100).contains(x)) && (chance - 40.0).abs() < 1e-9, "{w:?} {chance}");
+        // The shipped centers: a girl in the cast's middle (shyness 60, charm resistance 55) lands as before.
+        let mut shipped = d.clone();
+        shipped.odds = TalkOdds::default();
+        assert_eq!(lands(&shipped, &stranger, &Who { shyness: 60, charm_resistance: 55, ..who() }, &b), 60);
+    }
+
+    #[test]
+    fn an_interest_in_the_erotic_category_matches_the_intimacy_topics() {
+        let (d, b) = weighted("intimacy");
+        let stranger = rel(json!({}));
+        // Matched: the original's 70 % plus the matched bonus.
+        assert_eq!(lands(&d, &stranger, &Who { interests: vec![4], ..who() }, &b), 80);
+        assert_eq!(lands(&d, &stranger, &who(), &b), 60);
+        // Small talk carries no topic category: the interest does not count there.
+        let (d, b) = weighted("daily");
+        assert_eq!(lands(&d, &stranger, &Who { interests: vec![4], ..who() }, &b), 60);
+    }
+
+    #[test]
+    fn her_profile_and_interests_come_with_the_request() {
+        let w = Who::from(&json!({"personality": "0", "profile": {"traits": {"shyness": 70, "charm_resistance": 60}}, "interests": [4, -1]}));
+        assert_eq!((w.shyness, w.charm_resistance, w.interests), (70, 60, vec![4]));
+        let w = Who::from(&json!({"personality": "0"}));
+        assert_eq!((w.shyness, w.charm_resistance, w.interests.len()), (50, 50, 0));
     }
 
     #[test]
@@ -1571,7 +1715,8 @@ mod tests {
     }
 
     #[test]
-    fn commits_and_caps() {        // Ported from OKStreetCheckCommit.
+    fn commits_and_caps() {
+        // Ported from OKStreetCheckCommit.
         let d = fixture();
         let mut r = rel(json!({"favor": 70}));
         let e = Effect { favor: 10.0, memory: "hello".into(), cooldown_days: 1, ..Effect::new() };

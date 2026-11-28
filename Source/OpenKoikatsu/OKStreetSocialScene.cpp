@@ -1135,6 +1135,9 @@ void AOKStreetSocialScene::Topic(const FString& Category){
  const auto& Meta=S.Manifest.Characters[S.Target];
  auto Request=OKRulesTalkRequest(S,TEXT("talk_topic"),OKStreetViewRelation(S.Store,OKStreetStableId(Meta),S.Manifest.TalkBudget),&Meta);
  Request->SetStringField(TEXT("category"),Category);Request->SetStringField(TEXT("previous_node"),S.PreviousNode);Request->SetStringField(TEXT("last_branch"),S.LastBranchId);Request->SetNumberField(TEXT("seed"),S.Random.RandRange(0,MAX_int32-1));
+ // How likely the topic lands is hers (talk.toml): her traits and interest categories go with it.
+ if(const auto P=ProfileOf(S.Target))Request->SetObjectField(TEXT("profile"),P.ToSharedRef());
+ {TArray<TSharedPtr<FJsonValue>> Interests;for(const int32 C:Meta.InterestCategories)Interests.Add(MakeShared<FJsonValueNumber>(C));Request->SetArrayField(TEXT("interests"),Interests);}
  const TSharedPtr<FJsonObject> Answer=OKRulesEval(S,Request);if(!Answer){S.Message=OKT(TEXT("ui.scene.dialog_rule_no_response"));RefreshUI();return;}
  FString NodeId;
  if(!Answer->TryGetStringField(TEXT("node"),NodeId)){S.Message=Answer->GetStringField(TEXT("message"));RefreshUI();return;}

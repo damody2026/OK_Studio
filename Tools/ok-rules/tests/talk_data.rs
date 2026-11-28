@@ -100,7 +100,7 @@ fn portable_catalogue_branches_and_farewells() {
     assert!(!data.rules.preference.is_empty(), "source preferences load");
     let (mut playable, mut refusals) = (0, 0);
     for b in data.branches.iter().filter(|b| b.group == "Talk" && b.stage == 0 && !b.indexer.is_empty()) {
-        let who = Who { personality: b.personality.to_string(), personality_id: b.personality, talk_limit: false, budget: 5 };
+        let who = Who { personality: b.personality.to_string(), personality_id: b.personality, talk_limit: false, budget: 5, shyness: 50, charm_resistance: 50, interests: vec![] };
         for roll in [0, 99] {
             let d = resolve_branch(&data, &Relation { id: "portable".into(), ..Default::default() }, &who, b, roll);
             if d.decided && d.playable {
@@ -110,7 +110,7 @@ fn portable_catalogue_branches_and_farewells() {
         }
     }
     assert!(playable > 0 && refusals > 0, "voiced success and refusal: {playable} {refusals}");
-    let who = Who { personality: "0".into(), personality_id: 0, talk_limit: false, budget: 5 };
+    let who = Who { personality: "0".into(), personality_id: 0, talk_limit: false, budget: 5, shyness: 50, charm_resistance: 50, interests: vec![] };
     for talks in [5, 1, 0] {
         let lines = farewell_lines(&data, &Relation { id: "end".into(), talks_remaining: talks, ..Default::default() }, &who);
         assert!(!lines.is_empty(), "a farewell at {talks} talks");
