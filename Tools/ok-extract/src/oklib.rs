@@ -1230,6 +1230,7 @@ pub fn mount_card_pack(card: &Path) -> Result<Option<PackMount>, String> {
     // original card being made into one (its pack recorded) reads its zipmods.
     let strict = (png_chunk(&bytes, CARD_CHUNK).is_some() && !recording_card_pack()).then(crate::okstrict::for_open);
     let tree = crate::tree_answers::parse(&bytes);
+    let tree_identity = png_chunk(&bytes, crate::tree_answers::CHUNK).map(|c| hex(&hash16(c))).unwrap_or_default();
     if strict.is_some() && tree.is_none() && !crate::tree_answers::recording() {
         return Err(format!("{}: the OK card has no okLt answers (made before 2026-10-28; ok-extract X:/NoGame --oklib seal \
             <base library> <card> completes it)", card.display()));
@@ -1238,7 +1239,7 @@ pub fn mount_card_pack(card: &Path) -> Result<Option<PackMount>, String> {
         if strict.is_none() { return Ok(None) }
         active().filter(|s| s.mode == Mode::Replay).ok_or("library not active")?;
         return Ok(Some(mount_scope(PackScope { overlay: crate::gamefs::replay_overlay_of(Default::default()), store: None,
-            identity: String::new(), mods_identity: String::new(), fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree, strict })));
+            identity: String::new(), mods_identity: String::new(), fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree, tree_identity, strict })));
     };
     // Each open has its own pack (PackScope), held in memory for that open only: many pack-carrying cards open at
     // once, and nothing is written to disk.
@@ -1268,7 +1269,7 @@ pub fn mount_card_pack(card: &Path) -> Result<Option<PackMount>, String> {
         else { hash16_serialized(&(files, dirs, &index.zips)).map(|id| hex(&id)).unwrap_or_else(|| identity.clone()) }
     };
     Ok(Some(mount_scope(PackScope { overlay: crate::gamefs::replay_overlay_of(index), store: Some(pack_store), identity,
-        mods_identity: mods_view, fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree, strict })))
+        mods_identity: mods_view, fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree, tree_identity, strict })))
 }
 
 fn mount_scope(scope: PackScope) -> PackMount {
@@ -1291,6 +1292,12 @@ pub struct PackScope {
     pub fallback_used: AtomicBool,
     /// What the card answers of its open's mods-tree questions (`okLt`, tree_answers.rs).
     pub tree: Option<Arc<crate::tree_answers::Table>>,
+    /// The identity of those answers (the `okLt` chunk hashed; "" when the card has none). **Two different cards can
+    /// mount the same pack**: two children of the same parents carry no pack of their own and open from their
+    /// parents', so their pack identity is equal. What a view memoises is built from these answers, not from the
+    /// pack, so keyed on the pack alone the second sibling opened in one process reused the first one's catalogue,
+    /// and then asked a question that only its own card answers (`okLt cat 412 9992`, 2026-11-28).
+    tree_identity: String,
     /// An OK card's open: its own data and the shared resources only (okstrict.rs).
     pub strict: Option<Arc<crate::okstrict::Strict>>,
     pool: std::sync::OnceLock<Option<rayon::ThreadPool>>,
@@ -1386,7 +1393,7 @@ mod pack_scope_threads {
     use super::*;
     fn scope() -> PackScope {
         PackScope { overlay: crate::gamefs::replay_overlay_of(Default::default()), store: None, identity: String::new(), mods_identity: String::new(),
-            fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree: None, strict: None }
+            fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree: None, tree_identity: String::new(), strict: None }
     }
     #[test]
     fn a_thread_of_its_own_is_not_the_open_of_another() {
@@ -1405,6 +1412,13 @@ mod pack_scope_threads {
         assert!(scan.join().unwrap(), "a scan by a thread outside the open reads for nobody");
         drop(mount);
     }
+}
+
+/// Identity of the open card's own `okLt` answers ("" when it has none, or outside an open). What a view memoises is
+/// built from these, so every memo whose value can depend on them keys on this **as well as** on the pack: two
+/// children of the same parents mount the same pack and answer differently (`PackScope::tree_identity`).
+pub fn mounted_answers_identity() -> String {
+    match pack_scope() { Some(scope) => scope.tree_identity.clone(), None => String::new() }
 }
 
 static MOUNTED_PACK: Mutex<String> = Mutex::new(String::new());
@@ -2289,7 +2303,7 @@ fn make_ok_card_for_outfit(lib: &Path, game: &Path, card: &Path, outfit: i32) ->
         };
         let scope = PackScope { overlay: crate::gamefs::process_overlay().ok_or("no recording overlay")?,
             store: store.pack.read().unwrap().clone(), identity: view.clone(), mods_identity: view,
-            fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree: None, strict: Some(strict.clone()) };
+            fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree: None, tree_identity: String::new(), strict: Some(strict.clone()) };
         let mount = mount_scope(scope);
         let mut first = None;
         let mut failed = Vec::new();
@@ -3106,7 +3120,7 @@ mod recording_reads_tests {
             crate::unity::SourceBytes::from(raw.clone()))]));
         let scope = Arc::new(PackScope { overlay: crate::gamefs::replay_overlay_of(Default::default()),
             store: Some(old), identity: String::new(), mods_identity: String::new(),
-            fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree: None, strict: None });
+            fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree: None, tree_identity: String::new(), strict: None });
         let _guard = enter_pack_scope(Some(scope));
         let recorder = Arc::new(Store::recording_in_memory());
         *store.pack.write().unwrap() = Some(recorder.clone());

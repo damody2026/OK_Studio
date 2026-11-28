@@ -42,7 +42,10 @@ pub(crate) fn extract_session_from_info(
     // 0's accessories again. Their reads were recorded by that first open into the same pack. Any other open starts
     // afresh (begin_load still clears on a changed reference signature).
     let view = crate::oklib::mounted_pack_identity();
-    let epoch = format!("{}|{view}|{}|{}", game_root.display(), crate::oklib::mounted_pack_mods_identity(), crate::dbone::dynamic_bones_fix_enabled(game_root));
+    // Her own answers are part of the view too: two children of the same parents carry no pack of their own and open
+    // from their parents', so the pack identity above is equal while the answers differ (`mounted_answers_identity`).
+    let epoch = format!("{}|{view}|{}|{}|{}", game_root.display(), crate::oklib::mounted_answers_identity(),
+        crate::oklib::mounted_pack_mods_identity(), crate::dbone::dynamic_bones_fix_enabled(game_root));
     let previous = ENTRY_EPOCH.with(|e| e.replace(epoch.clone()));
     if view.is_empty() || previous != epoch { clear_entry_memo(); }
     let _view_memo = crate::ViewMemoScope::begin();

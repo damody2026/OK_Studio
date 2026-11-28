@@ -8230,3 +8230,16 @@ Unreal 兩個目標都重編連結成功。
 - 事後掃過 `Content/CharacterCards`、`Saved`、`UserData` 的 `*.png`，小於 2 KB 的只有 ramp 與貼圖，沒有別的卡被毀。
 
 **2026-11-28 補上守衛**：`--appearance` 寫 report 之前先過 `appearance::refuse_report_path`（`appearance.rs`）—— 輸出路徑若是圖片副檔名、落在 `CharacterCards` 底下，或那個位置已經放著一個 PNG，就印出「它的兩個參數是 `<request JSON> <report JSON>`，report 寫到 `Saved/` 底下」並以 exit 2 結束，不寫任何東西。當初毀掉卡的那行指令現在原封不動再打一次，卡還是 78,779,821 bytes。
+
+## 2026-11-28：同一個行程裡，姐妹卡會互相污染（memo 只按「卡包」分，沒按「卡自己的答案」分）
+
+`hair-check`／`outfits-check` 一次檢查多張卡時，`g2_9502` 報「1 unanswered question(s): okLt cat 412 9992」，單獨檢查卻完全正常，而且**只有排在 `g2_9501` 後面才會**（9503 之後不會，反過來也不會）。查出來不是卡有問題，是**行程內的 memo 跨卡洩漏**：
+
+- 一次 open 的 view memo（`entries.rs` `VIEW_MEMO`／`pack_memo`）與要不要清掉它（`extract.rs` 的 `epoch`）都只按 `mounted_pack_identity()`（卡包 `okLc` 的雜湊）分。
+- **但兩張不同的卡可以掛同一個卡包**：依賴父母的孩子自己沒有卡包，開卡時掛的是父母的，所以同一對父母的兩個孩子卡包雜湊一模一樣。
+- 而 view memo 裡存的東西（最關鍵的是 `list.rs` 的 `mods_catalog|<mods_dir>`）是**從卡自己的 `okLt` 答案建出來的**，不是從卡包建的。於是第二個孩子沿用了第一個孩子的目錄，開卡走到另一條路，問了一個只有她自己的卡答得出來的問題，被當成「這張卡沒封好」。
+- `seal` 重封沒有用（重封那次的 open 自己也不會問那個問題），`OK_NOCACHE=1` 也沒有用（不是磁碟快取）。
+
+修法：`PackScope` 多一個 `tree_identity`（`okLt` chunk 的雜湊），`oklib::mounted_answers_identity()` 取用；`extract.rs` 的 view epoch 與 `entries.rs` 的 `pack_memo` key（`shared_memo_key`）都加進去。同一張卡自己的各套服裝照舊共用，跨卡不再共用。守衛測試 `shared_memo_key_tests::two_cards_that_share_a_pack_do_not_share_a_memo`。
+
+**對別組的意思**：讀卡器與打包版在同一個行程裡開很多張卡，這個洩漏不只影響檢查工具 —— 先開姐姐再開妹妹，妹妹拿到的是姐姐的目錄。再看到「單獨開沒事、批次開有事」的卡，先想這一類，不要先懷疑卡。

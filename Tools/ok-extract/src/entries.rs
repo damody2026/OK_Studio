@@ -89,6 +89,28 @@ pub(crate) fn entry_sql_key(game_root: &Path, zip: Option<&Path>, entry: &ListEn
         || entry_sql_key_view(game_root, zip, entry))
 }
 
+/// The key a `pack_memo` value is kept under. **The card's own `okLt` answers belong in it as well as the pack**:
+/// two children of the same parents carry no pack of their own and open from their parents', so their pack identity
+/// is equal while what they answer is not, and what a view memoises (the mods catalogue above all) is built from
+/// those answers. Keyed on the pack alone, the second sibling opened in one process reused the first one's catalogue
+/// and then asked a question only its own card answers -- `okLt cat 412 9992`, reported as an unsealed card when the
+/// card was complete (2026-11-28, Docs/ERROR_LOG.md).
+fn shared_memo_key(pack: &str, answers: &str, generation: u64, key: &str) -> String {
+    format!("{pack}|{answers}|{generation}|{key}")
+}
+
+#[cfg(test)]
+mod shared_memo_key_tests {
+    #[test]
+    fn two_cards_that_share_a_pack_do_not_share_a_memo() {
+        let key = |answers: &str| super::shared_memo_key("samepack", answers, 1, "mods_catalog|X:/NoGame/mods");
+        assert_ne!(key("hers"), key("his"), "sisters answer differently; their memos must not be the same one");
+        assert_eq!(key("hers"), key("hers"), "the same card's own opens (its outfits) still share it");
+        // A card with no answers of its own keeps the behaviour it had before this was keyed on them.
+        assert_eq!(super::shared_memo_key("samepack", "", 1, "k"), "samepack||1|k");
+    }
+}
+
 /// `make()` once per mounted card pack's tree (its identity and the fallback's generation) and key, for every thread
 /// of its opens (the open's own, the entry prefetch helpers, pool work): a view_memo that the helpers share. Without a
 /// pack (a game folder): view_memo.
@@ -97,7 +119,8 @@ pub(crate) fn pack_memo<T: Clone + Send + Sync + 'static>(key: String, make: imp
     if pack.is_empty() || std::env::var_os("OK_NO_VIEW_MEMO").is_some() { return view_memo(key, make); }
     type Slot = std::sync::Arc<dyn std::any::Any + Send + Sync>;
     static SHARED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Slot>>> = std::sync::LazyLock::new(Default::default);
-    let shared_key = format!("{pack}|{}|{key}", crate::gamefs::fallback_generation());
+    let shared_key = shared_memo_key(&pack, &crate::oklib::mounted_answers_identity(),
+        crate::gamefs::fallback_generation(), &key);
     if let Some(hit) = SHARED.lock().unwrap_or_else(|e| e.into_inner()).get(&shared_key).and_then(|v| v.downcast_ref::<T>().cloned()) { return hit; }
     let gaps = crate::okstrict::gaps_on_thread();
     let made = make();
