@@ -138,7 +138,10 @@ impl Rules {
         let paths = self.talk.read().map_err(|_| "talk_lock_poisoned")?.as_ref().map(|t| t.paths.clone());
         if let Some(paths) = paths {
             let mut fresh = talk::load(&paths)?;
-            fresh.odds = self.tuning.read().map_err(|_| "tuning_lock_poisoned")?.talk.odds.clone();
+            let tuning = self.tuning.read().map_err(|_| "tuning_lock_poisoned")?;
+            fresh.odds = tuning.talk.odds.clone();
+            fresh.branch_topics = tuning.talk.branch_topics.clone();
+            drop(tuning);
             *self.talk.write().map_err(|_| "talk_lock_poisoned")? = Some(fresh);
         }
         Ok(())
@@ -180,6 +183,7 @@ impl Rules {
             "talk_load" => {
                 let mut data = talk::load(&request)?;
                 data.odds = tuning.talk.odds.clone();
+                data.branch_topics = tuning.talk.branch_topics.clone();
                 let out = json!({"nodes": data.nodes.len(), "branches": data.branches.len(), "skipped": data.skipped, "warnings": data.warnings, "step_up": data.rules.step_up, "beyond": data.rules.beyond, "topics": data.topics.topics.len()});
                 *self.talk.write().map_err(|_| "talk_lock_poisoned")? = Some(data);
                 out
