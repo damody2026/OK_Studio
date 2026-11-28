@@ -324,7 +324,14 @@ local function check_card(c)
   -- ok-game-mcp reader_launch: starts the reader with -OKLane=<tag>, waits until its UI channel and reader mailbox
   -- answer, and returns its pid and log (no polling of the process list here).
   pid = nil
-  local launched = call_once("reader_launch", ('{"lane":"%s","no_build":true,"extra":[%s],"timeout_s":450}'):format(tag, table.concat(extra, ",")))
+  local launched
+  for _ = 1, 20 do
+    launched = call_once("reader_launch", ('{"lane":"%s","no_build":true,"extra":[%s],"timeout_s":450}'):format(tag, table.concat(extra, ",")))
+    -- the machine's two Unreals are taken for a moment (another group's game stopping while its next one starts:
+    -- c-conquest 11-28 stopped the lighting run at C009): wait, it is not this card or the environment being broken
+    if not launched:find("Unreal processes already run", 1, true) then break end
+    emit(("%s WAIT the machine already runs 2 Unreal processes; trying again in 30 s"):format(c)); sleep(30)
+  end
   pid = launched:match('"pid"%s*:%s*(%d+)')
   local log = launched:match('"log"%s*:%s*"([^"]+)"')
   if log then log = log:gsub("\\\\", "/") end
