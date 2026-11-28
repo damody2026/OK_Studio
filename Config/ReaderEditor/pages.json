@@ -89,15 +89,15 @@
       ]
     },
     {
-      "name": "設定／介面", "tab": 3,
+      "name": "設定／介面", "name_id": "reader.page.settings", "tab": 3,
       "subs": [
-        { "name": "遊戲目錄", "builder": "game_root" },
-        { "name": "介面更新率", "builder": "ui_rate" },
-        { "name": "介面風格", "builder": "ui_set" },
-        { "name": "光影", "sources": [{ "drawer": "Lighting" }] },
-        { "name": "角色風格", "sources": [{ "widget": "style_box" }], "bone_category": "角色風格" },
-        { "name": "物理", "sources": [{ "rows": "physics" }] },
-        { "name": "介面", "items": [{ "widget": "font_size_row" }, { "kind": "choice", "key": "reader.lang", "label_id": "reader.settings.language" }, { "kind": "note", "label_id": "reader.settings.language_scope" }] }
+        { "name": "遊戲目錄", "name_id": "reader.page.game_root", "builder": "game_root" },
+        { "name": "介面更新率", "name_id": "reader.page.ui_rate", "builder": "ui_rate" },
+        { "name": "介面風格", "name_id": "reader.page.ui_set", "builder": "ui_set" },
+        { "name": "光影", "name_id": "reader.page.lighting", "sources": [{ "drawer": "Lighting" }] },
+        { "name": "角色風格", "name_id": "reader.page.character_style", "sources": [{ "widget": "style_box" }], "bone_category": "角色風格" },
+        { "name": "物理", "name_id": "reader.page.physics", "sources": [{ "rows": "physics" }] },
+        { "name": "介面", "name_id": "reader.page.interface", "items": [{ "widget": "font_size_row" }, { "kind": "choice", "key": "reader.lang", "label_id": "reader.settings.language" }, { "kind": "note", "label_id": "reader.settings.language_scope" }] }
       ]
     }
   ]

@@ -194,6 +194,9 @@ public:
 	static UOKReaderScreen* Open(UOKCharacterController* Controller);
 	// The reader screen up now, or null.
 	static UOKReaderScreen* Shown();
+	// 設定 › 介面 › 語言 changed: the words this screen builds itself (the rail, the title, the second-level menu
+	// and the page up) are put up again in the new language, so the page need not be reopened.
+	void LanguageChanged();
 	// Its controls a person operates that no UMG control stands behind (BoundKind), on screen now.
 	TArray<UOKDreamControl*> BoundControls() const;
 	// Every frame from the controller's tick.
@@ -287,9 +290,12 @@ private:
 	// Sources: UMG widgets mirrored onto the page; Build: a page of the screen's own (no UMG counterpart).
 	// bShownOnly: only the sources shown now are mirrored (the bone rows: hundreds, most folded away by the category);
 	// Signature: the page is built again when it changes (the bone category and the X／Y／Z switch).
-	struct FGroup {FString Name;TArray<TWeakObjectPtr<UWidget>> Sources;TFunction<void()> OnEnter;TFunction<void(UDreamWidget*)> Build;bool bShownOnly=false;TFunction<FString()> Signature;};
+	// Name is the page's identity (its path, the console's `category`/`sub`, the layout tests): it stays as written in
+	// the page definition. NameId is what the person reads, from the text table, so the rail, the title and the sub
+	// buttons follow 設定 › 介面 › 語言 (Docs/READER_WALKTHROUGH_FINDINGS_20261128.md UI-7).
+	struct FGroup {FString Name;FString NameId;TArray<TWeakObjectPtr<UWidget>> Sources;TFunction<void()> OnEnter;TFunction<void(UDreamWidget*)> Build;bool bShownOnly=false;TFunction<FString()> Signature;};
 	FString ShownSignature;
-	struct FCategory {FString Name;int32 Tab=0;TArray<FGroup> Groups;TFunction<void()> OnEnter;};
+	struct FCategory {FString Name;FString NameId;int32 Tab=0;TArray<FGroup> Groups;TFunction<void()> OnEnter;};
 
 	TWeakObjectPtr<UOKCharacterController> Controller;
 	TArray<FCategory> Categories;
@@ -444,6 +450,9 @@ private:
 
 	UOKDreamControl* MakeControl(const TCHAR* Kind,UDreamWidget* Into);
 	UOKDreamControl* MakeOwnButton(UDreamWidget* Into,const FString& Text,TFunction<void()> Press);
+	/** What a page is called on screen: the text table's words for NameId, or Name when it has no id yet (the
+	 *  pages still waiting to be moved into the tables -- walkthrough UI-7). */
+	static FString PageText(const FString& Name,const FString& NameId);
 	// A toggle of the screen's own, for a setting that is the player's and not a field of the card.
 	UOKDreamControl* MakeOwnToggle(UDreamWidget* Into,const FString& Text,bool bOn,TFunction<void(bool)> Switched);
 	UDreamWidget* MakePanel(UDreamWidget* Into,bool bHorizontal,float Spacing);

@@ -9,7 +9,9 @@
 #include "Dom/JsonObject.h"
 #include "OKCharacterController.h"
 #include "OKCharacterMCPRegistry.h"
+#include "Async/Async.h"
 #include "OKReaderMods.h"
+#include "OKReaderScreen.h"
 #include "OKReaderText.h"
 #include "Styling/CoreStyle.h"
 
@@ -278,7 +280,13 @@ void UOKPageItemChoice::Selected(FString Option,ESelectInfo::Type SelectionType)
 	if(bQuiet||!G||!Value)return;
 	if(Key==LanguageKey)
 	{
-		if(OKReaderSetLanguage(*Value)){OKReaderPageItems::Relabel();G->RebuildPropertyControls();}
+		if(OKReaderSetLanguage(*Value))
+		{
+			OKReaderPageItems::Relabel();G->RebuildPropertyControls();
+			// The screen's own words (rail, titles, the pages it draws) wait for the next frame: showing the page
+			// again destroys this very dropdown, and it is still inside its own callback here.
+			AsyncTask(ENamedThreads::GameThread,[](){if(UOKReaderScreen* S=UOKReaderScreen::Shown())S->LanguageChanged();});
+		}
 		return;
 	}
 	Write(G,{Edit(Key,MakeShared<FJsonValueString>(*Value))});

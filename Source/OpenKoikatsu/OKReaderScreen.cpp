@@ -571,7 +571,13 @@ namespace OKReaderUIRate
 	float Saved(){float Value=0.f;if(GConfig)GConfig->GetFloat(Section,Key,Value,GGameUserSettingsIni);return FMath::Max(0.f,Value);}
 	void Apply(float Value){if(IConsoleVariable* Rate=IConsoleManager::Get().FindConsoleVariable(TEXT("DreamUI.UpdateRate")))Rate->Set(Value,ECVF_SetByGameSetting);}
 	void Save(float Value){if(GConfig){GConfig->SetFloat(Section,Key,Value,GGameUserSettingsIni);GConfig->Flush(false,GGameUserSettingsIni);}Apply(Value);}
-	FString Describe(float Value){return Value>0.f?FString::Printf(TEXT("目前：介面每秒更新 %d 次，3D 畫面照常每幀畫。"),FMath::RoundToInt(Value)):FString(TEXT("目前：介面每幀更新（和 3D 畫面一樣）。"));}
+	// The page shows this, so it comes out of the text table and follows 設定 › 介面 › 語言 (reader.settings.rate_status*).
+	FString Describe(float Value)
+	{
+		if(Value<=0.f)return OKReaderT(TEXT("reader.settings.rate_status_frame"));
+		auto Args=MakeShared<FJsonObject>();Args->SetNumberField(TEXT("count"),FMath::RoundToInt(Value));
+		return OKReaderMsg(TEXT("reader.settings.rate_status"),Args);
+	}
 }
 
 // ------------------------------------------------------------------------------------------------- UOKReaderScreen
@@ -731,6 +737,13 @@ UOKDreamControl* UOKReaderScreen::MakeControl(const TCHAR* Kind,UDreamWidget* In
 	// Its height is the designed one: a slider measures itself 100 high and stretched every row to that.
 	if(Height>0)if(UDreamPanelSlot* Slot=C->GetPanelSlot()){Slot->SetMinDesiredSize(FVector2D(0,Height));Slot->SetMaxDesiredSize(FVector2D(0,Height));}
 	Controls.Add(C);return C;
+}
+
+FString UOKReaderScreen::PageText(const FString& Name,const FString& NameId)
+{
+	if(NameId.IsEmpty())return Name;
+	const FString Text=OKReaderT(NameId);
+	return Text==NameId?Name:Text;	// a missing id shows the page's own name, not the id (OKReaderT logs it)
 }
 
 UOKDreamControl* UOKReaderScreen::MakeOwnButton(UDreamWidget* Into,const FString& Text,TFunction<void()> Press)
@@ -1141,8 +1154,8 @@ void UOKReaderScreen::BuildBaseCategories()
 				if(!Weak.IsValid()||!Weak->BoneCategoryCombo)return FString();
 				return Weak->BoneCategoryCombo->GetSelectedOption()+(Weak->BoneAxesCheck&&Weak->BoneAxesCheck->IsChecked()?TEXT("|axes"):TEXT(""));
 			};
-			static const TSet<FString> CategoryFields={TEXT("name"),TEXT("tab"),TEXT("subs")};
-			static const TSet<FString> SubFields={TEXT("name"),TEXT("sources"),TEXT("pickers"),TEXT("bone_category"),TEXT("enter"),TEXT("signature"),TEXT("shown_only"),TEXT("builder"),TEXT("own_buttons"),TEXT("needs"),TEXT("items")};
+			static const TSet<FString> CategoryFields={TEXT("name"),TEXT("name_id"),TEXT("tab"),TEXT("subs")};
+			static const TSet<FString> SubFields={TEXT("name"),TEXT("name_id"),TEXT("sources"),TEXT("pickers"),TEXT("bone_category"),TEXT("enter"),TEXT("signature"),TEXT("shown_only"),TEXT("builder"),TEXT("own_buttons"),TEXT("needs"),TEXT("items")};
 			TArray<FCategory> Built;TSet<FString> CategoryNames;
 			TMap<FString,TSharedPtr<FJsonObject>> Registry;	// OKCharacterMCPRegistry::Parameters by key, read when an item first needs it
 			for(int32 CI=0;CI<CategoryList->Num();++CI)
@@ -1151,6 +1164,7 @@ void UOKReaderScreen::BuildBaseCategories()
 				FString CatWhere=FString::Printf(TEXT("categories[%d]"),CI);
 				if(!(*CategoryList)[CI]->TryGetObject(CO)){PagesErrors.Add(CatWhere+TEXT("：不是物件"));continue;}
 				if(!(*CO)->TryGetStringField(TEXT("name"),Cat.Name)||Cat.Name.IsEmpty()){PagesErrors.Add(CatWhere+TEXT("：沒有 name"));continue;}
+				(*CO)->TryGetStringField(TEXT("name_id"),Cat.NameId);
 				CatWhere=Cat.Name;
 				if(CategoryNames.Contains(Cat.Name)){PagesErrors.Add(CatWhere+TEXT("：分類名稱重複（路徑會重複），略過"));continue;}
 				CategoryNames.Add(Cat.Name);
@@ -1171,6 +1185,7 @@ void UOKReaderScreen::BuildBaseCategories()
 					if(!(*SubList)[SI]->TryGetObject(SO)){PagesErrors.Add(Where+TEXT("：不是物件"));continue;}
 					const TSharedPtr<FJsonObject>& S=*SO;
 					if(!S->TryGetStringField(TEXT("name"),Out.Name)||Out.Name.IsEmpty()){PagesErrors.Add(Where+TEXT("：沒有 name"));continue;}
+					S->TryGetStringField(TEXT("name_id"),Out.NameId);
 					Where=CatWhere+TEXT("›")+Out.Name;
 					if(SubNames.Contains(Out.Name)){PagesErrors.Add(Where+TEXT("：子頁名稱重複（路徑會重複），略過"));continue;}
 					SubNames.Add(Out.Name);
@@ -1707,7 +1722,7 @@ void UOKReaderScreen::BuildBaseCategories()
 	ClothesCards.Groups.Last().Build=[this](UDreamWidget* Page){BuildCardGrid(Page,true);};
 	Categories.Add(MoveTemp(ClothesCards));
 
-	FCategory Settings;Settings.Name=TEXT("設定／介面");Settings.Tab=3;
+	FCategory Settings;Settings.Name=TEXT("設定／介面");Settings.NameId=TEXT("reader.page.settings");Settings.Tab=3;
 	// The game folder (where zipmods are looked for) and the local library: a page of the screen's own, first.
 	{FGroup Folders;Folders.Name=TEXT("遊戲目錄");Folders.Build=[this](UDreamWidget* Page){BuildGameRootPage(Page);};Settings.Groups.Add(MoveTemp(Folders));}
 	{FGroup Rate;Rate.Name=TEXT("介面更新率");Rate.Build=[this](UDreamWidget* Page){BuildUIRatePage(Page);};Settings.Groups.Add(MoveTemp(Rate));}
@@ -1729,6 +1744,14 @@ void UOKReaderScreen::BuildBaseCategories()
 	// 介面: 顯示字級 (the font size row, caption and number) scales this screen (UiScaleOf). The UMG panel width has the
 	// screen's own drag handle instead.
 	if(G->EditorFontInput&&G->EditorFontInput->GetParent())Settings.Groups.Add(Group(TEXT("介面"),{static_cast<UWidget*>(G->EditorFontInput->GetParent())}));
+	// Each of these pages has the same name id as the page files give it (reader.page.*), so the rail and the
+	// titles read out of the text table here too.
+	{
+		static const TMap<FString,FString> Ids={{TEXT("遊戲目錄"),TEXT("reader.page.game_root")},{TEXT("介面更新率"),TEXT("reader.page.ui_rate")},
+			{TEXT("介面風格"),TEXT("reader.page.ui_set")},{TEXT("光影"),TEXT("reader.page.lighting")},{TEXT("角色風格"),TEXT("reader.page.character_style")},
+			{TEXT("物理"),TEXT("reader.page.physics")},{TEXT("介面"),TEXT("reader.page.interface")}};
+		for(FGroup& Each:Settings.Groups)if(Each.NameId.IsEmpty())if(const FString* Id=Ids.Find(Each.Name))Each.NameId=*Id;
+	}
 	for(FGroup& Each:Settings.Groups)Each.Sources.RemoveAll([](const TWeakObjectPtr<UWidget>& W){return !W.IsValid();});
 	Settings.Groups.RemoveAll([](const FGroup& Each){return Each.Sources.IsEmpty()&&!Each.Build;});
 	Categories.Add(MoveTemp(Settings));
@@ -2892,21 +2915,31 @@ void UOKReaderScreen::BuildUIRatePage(UDreamWidget* Page)
 		if(C){C->FixedText=Value;C->SetText(Value);if(UDreamPanelSlot* Slot=C->GetPanelSlot())Slot->SetMaxDesiredSize(FVector2D::ZeroVector);}
 		return C;
 	};
-	Text(Page,TEXT("介面（按鈕、滑桿、文字）每秒更新幾次，和 3D 畫面的幀率分開。選 30 時介面最多每秒更新 30 次，角色與鏡頭照常每幀畫；省下的是介面排版與更新的時間。捲動、拖曳與動畫的速度不變，只是介面畫面換得沒那麼密。"));
+	Text(Page,OKReaderT(TEXT("reader.settings.rate_intro")));
 	UOKDreamControl* Status=Text(Page,OKReaderUIRate::Describe(OKReaderUIRate::Saved()));
 	TWeakObjectPtr<UOKDreamControl> WeakStatus(Status);
 	UDreamWidget* Row=MakePanel(Page,true,6.f);
-	const TPair<const TCHAR*,float> Choices[]={{TEXT("每幀"),0.f},{TEXT("60 次"),60.f},{TEXT("30 次"),30.f},{TEXT("20 次"),20.f}};
+	// The buttons name themselves out of the text table; the value beside each one is what gets saved.
+	const TPair<const TCHAR*,float> Choices[]={{TEXT("reader.settings.rate_every_frame"),0.f},{TEXT("reader.settings.rate_60"),60.f},{TEXT("reader.settings.rate_30"),30.f},{TEXT("reader.settings.rate_20"),20.f}};
 	for(const TPair<const TCHAR*,float>& Choice:Choices)
 	{
 		const float Value=Choice.Value;
-		MakeOwnButton(Row,Choice.Key,[WeakStatus,Value]()
+		MakeOwnButton(Row,OKReaderT(Choice.Key),[WeakStatus,Value]()
 		{
 			OKReaderUIRate::Save(Value);
 			if(UOKDreamControl* C=WeakStatus.Get()){const FString Said=OKReaderUIRate::Describe(Value);C->FixedText=Said;C->SetText(Said);}
 		});
 	}
-	Text(Page,TEXT("設定會存下來，下次開程式還在。"));
+	Text(Page,OKReaderT(TEXT("reader.settings.rate_saved")));
+}
+
+// A UI set's name and its one-liner out of the text table (reader.settings.uiset_<set>[_about]). Sets() is a static
+// list built once, before the language is known, so what it carries itself is the fallback.
+static FString SetWord(const FString& Set,const TCHAR* Suffix,const FString& Fallback)
+{
+	const FString Id=FString::Printf(TEXT("reader.settings.uiset_%s%s"),*Set,Suffix);
+	const FString Text=OKReaderT(Id);
+	return Text==Id?Fallback:Text;
 }
 
 void UOKReaderScreen::BuildUiSetPage(UDreamWidget* Page)
@@ -2918,15 +2951,17 @@ void UOKReaderScreen::BuildUiSetPage(UDreamWidget* Page)
 		if(C){C->FixedText=Value;C->SetText(Value);if(UDreamPanelSlot* Slot=C->GetPanelSlot())Slot->SetMaxDesiredSize(FVector2D::ZeroVector);}
 		return C;
 	};
-	Text(Page,TEXT("讀卡器的介面有好幾套，每一套是自己的一棵 widget 樹（版面、控制項、配色都自己的），共用同一份人物資料與頁面機制。按下去就換，選的那套會存下來，下次開讀卡器還是它。"));
-	UOKDreamControl* Status=Text(Page,FString::Printf(TEXT("目前：%s"),*OKReaderUi::Active().Label));
+	Text(Page,OKReaderT(TEXT("reader.settings.uiset_intro")));
+	auto Now=MakeShared<FJsonObject>();Now->SetStringField(TEXT("name"),SetWord(OKReaderUi::ActiveName(),TEXT(""),OKReaderUi::Active().Label));
+	UOKDreamControl* Status=Text(Page,OKReaderMsg(TEXT("reader.settings.uiset_current"),Now));
 	TWeakObjectPtr<UOKDreamControl> WeakStatus(Status);
 	for(const OKReaderUi::FSet& Each:OKReaderUi::Sets())
 	{
 		const FString SetName=Each.Name;
 		const bool bNow=Each.Name==OKReaderUi::ActiveName();
 		UDreamWidget* Row=MakePanel(Page,true,8.f);
-		MakeOwnButton(Row,bNow?FString::Printf(TEXT("▸ %s"),*Each.Label):Each.Label,[SetName,WeakStatus]()
+		const FString Shown=SetWord(Each.Name,TEXT(""),Each.Label);
+		MakeOwnButton(Row,bNow?FString::Printf(TEXT("▸ %s"),*Shown):Shown,[SetName,WeakStatus]()
 		{
 			// The press destroys the very page this button is on (the whole screen goes), so the switch waits for the
 			// next frame, as 前往 設定 › 遊戲目錄 does.
@@ -2937,9 +2972,9 @@ void UOKReaderScreen::BuildUiSetPage(UDreamWidget* Page)
 				if(UOKReaderScreen* S=GScreen.Get())S->ShowNotice(0x5549,6.f,bDone?FColor::White:FColor(255,70,70),Note);
 			});
 		});
-		Text(Row,Each.About);
+		Text(Row,SetWord(Each.Name,TEXT("_about"),Each.About));
 	}
-	Text(Page,TEXT("也可以在啟動時指定：CardReaderDevelopment.cmd -- -ReaderUI=swiss（-LegacyReader 等於 -ReaderUI=legacy）。自動化用主控台指令 ok.ReaderUI list｜state｜use <名稱>。怎麼再加一套見 Docs/READER_UI_SETS.md。"));
+	Text(Page,OKReaderT(TEXT("reader.settings.uiset_footer")));
 }
 
 void UOKReaderScreen::BuildGameRootPage(UDreamWidget* Page)
@@ -2968,14 +3003,14 @@ void UOKReaderScreen::BuildGameRootPage(UDreamWidget* Page)
 			}
 		}
 		TWeakObjectPtr<UOKDreamControl> WeakInput(Input);
-		MakeOwnButton(Row,TEXT("選資料夾…"),[WeakInput,Pick,Save,Changed]()
+		MakeOwnButton(Row,OKReaderT(TEXT("reader.settings.pick_folder")),[WeakInput,Pick,Save,Changed]()
 		{
 			// Logged: the system dialog is out of the game MCP's reach, so its outcome is read here.
 			const FString Chosen=Pick();UE_LOG(LogTemp,Display,TEXT("ok.ReaderScreen: folder dialog %s%s"),Chosen.IsEmpty()?TEXT("cancelled"):TEXT("picked "),*Chosen);if(Chosen.IsEmpty())return;
 			if(WeakInput.IsValid()&&WeakInput->Input)WeakInput->Input->SetText(Chosen);
 			Save(Chosen);Changed(Chosen);
 		});
-		MakeOwnButton(Row,TEXT("還原預設"),[WeakInput,Reset,Changed]()
+		MakeOwnButton(Row,OKReaderT(TEXT("reader.settings.reset_default")),[WeakInput,Reset,Changed]()
 		{
 			const FString Default=Reset();
 			if(WeakInput.IsValid()&&WeakInput->Input)WeakInput->Input->SetText(Default);
@@ -2985,21 +3020,22 @@ void UOKReaderScreen::BuildGameRootPage(UDreamWidget* Page)
 	};
 	UKKGameRoot* Game=UKKGameRoot::Get();
 	const FString Root=Game?Game->Root:FString();
-	RootInput=Field(Page,TEXT("遊戲目錄"),TEXT("遊戲目錄（原作 Koikatsu Sunshine 的資料夾：開卡時從它的 mods/ 找 zipmod）"),Root,TEXT("例如 D:/KoikatuSunshine"),
+	// The first argument is the field's key for the game MCP, not a word on the screen: it stays as it is.
+	RootInput=Field(Page,TEXT("遊戲目錄"),OKReaderT(TEXT("reader.settings.root_caption")),Root,OKReaderT(TEXT("reader.settings.root_hint")),
 		[this](const FString& Typed){CheckGameRoot(Typed);},
 		// Saved the same way ok.ReaderScreen's folder command saves it: a new game folder also gets its mods index.
 		[this](const FString& Typed){ApplyFolderSetting(false,Typed,Typed.IsEmpty());},
-		[this](){return PickFolder(TEXT("選擇遊戲目錄"),UKKGameRoot::Get()->Root);},
+		[this](){return PickFolder(OKReaderT(TEXT("reader.settings.pick_root_title")),UKKGameRoot::Get()->Root);},
 		[](){UKKGameRoot::ClearUserRoot();return UKKGameRoot::Get()->Root;});
 	RootStatus=Text(Page,FString());
 	const FString Library=Game?Game->LocalLibrary:FString();
-	LibraryInput=Field(Page,TEXT("本機模型庫"),TEXT("本機模型庫（LocalLibrary：在這台電腦轉出的第三方 mod 模型；空白就用基礎庫旁的 local_v1）"),Library,TEXT("空白：基礎庫旁的 local_v1"),
+	LibraryInput=Field(Page,TEXT("本機模型庫"),OKReaderT(TEXT("reader.settings.library_caption")),Library,OKReaderT(TEXT("reader.settings.library_hint")),
 		[this](const FString& Typed){CheckLocalLibrary(Typed);},
 		[this](const FString& Typed){ApplyFolderSetting(true,Typed,Typed.IsEmpty());},
-		[this](){return PickFolder(TEXT("選擇本機模型庫"),UKKGameRoot::ResolvedLocalLibrary());},
+		[this](){return PickFolder(OKReaderT(TEXT("reader.settings.pick_library_title")),UKKGameRoot::ResolvedLocalLibrary());},
 		[](){UKKGameRoot::ClearUserLocalLibrary();return UKKGameRoot::Get()->LocalLibrary;});
 	LibraryStatus=Text(Page,FString());
-	Text(Page,TEXT("按 Enter 或選資料夾就存下（下次開程式還在），下一次開卡就用新的路徑，不必重開程式。卡片清單若列的是遊戲的卡片資料夾，到「人物卡總欄」按「使用遊戲卡片目錄」重新列出。"));
+	Text(Page,OKReaderT(TEXT("reader.settings.root_footer")));
 	CheckGameRoot(Root);CheckLocalLibrary(Library);
 }
 
@@ -3017,24 +3053,27 @@ void UOKReaderScreen::CheckGameRoot(const FString& Root)
 {
 	const int32 Generation=++RootCheckGeneration;
 	auto Say=[this](const FString& Value){if(UOKDreamControl* C=RootStatus.Get()){C->FixedText=Value;C->SetText(Value);}};
-	if(Root.IsEmpty()){Say(UKKGameRoot::NoGame()?TEXT("未設定：這個包沒有原作遊戲，只用卡片旁邊的 zipmod 與基礎庫。"):TEXT("未設定：只用卡片旁邊的 zipmod 與基礎庫。"));return;}
-	Say(TEXT("檢查中…"));
+	if(Root.IsEmpty()){Say(OKReaderT(UKKGameRoot::NoGame()?TEXT("reader.settings.root_unset_nogame"):TEXT("reader.settings.root_unset")));return;}
+	Say(OKReaderT(TEXT("reader.settings.checking")));
 	TWeakObjectPtr<UOKReaderScreen> Weak(this);
 	UE::Tasks::Launch(TEXT("OKReaderGameRoot"),[Weak,Root,Generation]()
 	{
-		FString Message;
+		// The worker counts; the sentence is put together on the game thread, because the text tables are asked for
+		// words there alone (OKReaderText.cpp keeps the missing ids in a set of its own).
 		const FString Mods=Root/TEXT("mods");
-		if(!FPaths::DirectoryExists(Root))Message=FString::Printf(TEXT("✗ 設定的遊戲目錄不存在：%s"),*Root);
-		else if(!FPaths::DirectoryExists(Mods))Message=FString::Printf(TEXT("✗ 這個路徑底下沒有 mods/ 資料夾，找不到 zipmod：%s"),*Root);
-		else
-		{
-			TArray<FString> Found;IFileManager::Get().FindFilesRecursive(Found,*Mods,TEXT("*.zipmod"),true,false);
-			Message=FString::Printf(TEXT("✓ 找到 mods/，%d 個 zipmod。"),Found.Num());
-			if(!FPaths::DirectoryExists(Root/TEXT("abdata")))Message+=TEXT("（沒有 abdata/：不像原作遊戲的資料夾）");
-		}
-		AsyncTask(ENamedThreads::GameThread,[Weak,Generation,Message]()
+		const bool bRoot=FPaths::DirectoryExists(Root);
+		const bool bMods=bRoot&&FPaths::DirectoryExists(Mods);
+		int32 Count=0;
+		if(bMods){TArray<FString> Found;IFileManager::Get().FindFilesRecursive(Found,*Mods,TEXT("*.zipmod"),true,false);Count=Found.Num();}
+		const bool bData=bMods&&FPaths::DirectoryExists(Root/TEXT("abdata"));
+		AsyncTask(ENamedThreads::GameThread,[Weak,Generation,Root,bRoot,bMods,Count,bData]()
 		{
 			UOKReaderScreen* Self=Weak.Get();if(!Self||Self->RootCheckGeneration!=Generation)return;
+			auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("path"),Root);Args->SetNumberField(TEXT("count"),Count);
+			FString Message;
+			if(!bRoot)Message=OKReaderMsg(TEXT("reader.settings.root_missing"),Args);
+			else if(!bMods)Message=OKReaderMsg(TEXT("reader.settings.root_no_mods"),Args);
+			else{Message=OKReaderMsg(TEXT("reader.settings.root_ok"),Args);if(!bData)Message+=OKReaderT(TEXT("reader.settings.root_no_abdata"));}
 			if(UOKDreamControl* C=Self->RootStatus.Get()){C->FixedText=Message;C->SetText(Message);}
 		});
 	});
@@ -3072,11 +3111,12 @@ void UOKReaderScreen::ApplyFolderSetting(bool bLibrary,const FString& Folder,boo
 void UOKReaderScreen::CheckLocalLibrary(const FString& Library)
 {
 	FString Message;
-	if(Library.IsEmpty())Message=TEXT("未設定：用基礎庫旁的 local_v1（有的話）。");
+	if(Library.IsEmpty())Message=OKReaderT(TEXT("reader.settings.library_unset"));
 	else
 	{
 		const FString Full=FPaths::IsRelative(Library)?FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()/Library):Library;
-		Message=FPaths::DirectoryExists(Full)?FString::Printf(TEXT("✓ 找到資料夾 %s"),*Full):TEXT("✗ 找不到這個資料夾。");
+		if(!FPaths::DirectoryExists(Full))Message=OKReaderT(TEXT("reader.settings.library_missing"));
+		else{auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("path"),Full);Message=OKReaderMsg(TEXT("reader.settings.library_ok"),Args);}
 	}
 	if(UOKDreamControl* C=LibraryStatus.Get()){C->FixedText=Message;C->SetText(Message);}
 }
@@ -3140,10 +3180,19 @@ void UOKReaderScreen::ShowTab(int32 Index)
 	{
 		if(First==INDEX_NONE&&Categories[I].Tab==Tab)First=I;
 		if(RailHost&&Categories[I].Name==TEXT("設定／介面"))if(UDreamWidget* Gap=MakePanel(RailHost,false,0.f)){RailSpacers.Add(Gap);if(auto* Slot=Gap->GetPanelSlot())Slot->SetSizeRule(EDreamPanelSizeRule::Fill);}
-		UOKDreamControl* B=MakeOwnButton(RailHost,Categories[I].Name,[this,I](){ShowCategory(I);});
+		UOKDreamControl* B=MakeOwnButton(RailHost,PageText(Categories[I].Name,Categories[I].NameId),[this,I](){ShowCategory(I);});
 		if(B){B->SetWidth(OKReaderUi::Active().Style.RailButtonWidth);if(auto* Slot=B->GetPanelSlot())Slot->SetHorizontalAlignment(EDreamPanelHorizontalAlignment::Fill);RailButtons.Add(B);}
 	}
 	if(First!=INDEX_NONE)ShowCategory(First);
+}
+
+void UOKReaderScreen::LanguageChanged()
+{
+	// The rail is not rebuilt (that would take you back to the first category): its buttons are renamed where they
+	// are, and the page you are on is shown again, which redraws the title, the second-level menu and the page.
+	for(int32 I=0;I<RailButtons.Num()&&I<Categories.Num();++I)
+		if(IsValid(RailButtons[I])){const FString Shown=PageText(Categories[I].Name,Categories[I].NameId);RailButtons[I]->FixedText=Shown;RailButtons[I]->SetText(Shown);}
+	if(Categories.IsValidIndex(Category))ShowCategory(Category,Sub);
 }
 
 void UOKReaderScreen::ShowCategory(int32 Index,int32 SubIndex)
@@ -3153,7 +3202,7 @@ void UOKReaderScreen::ShowCategory(int32 Index,int32 SubIndex)
 	Category=Index;const FCategory& C=Categories[Index];
 	if(C.Tab!=Tab){Tab=C.Tab;UDreamButton* Tabs[4]={Tab0,Tab1,Tab2,Tab3};PaintTabs(Tabs,Tab);}
 	for(int32 I=0;I<RailButtons.Num();++I)PaintEntry(RailButtons[I],I==Index,.7f);
-	if(auto* T=TextOf(CategoryTitle))T->SetText(FText::FromString(C.Name));
+	if(auto* T=TextOf(CategoryTitle))T->SetText(FText::FromString(PageText(C.Name,C.NameId)));
 	// Only the page shown has its own controls up (its enter shows them again).
 	OKReaderPageItems::ShowOnly(nullptr);
 	if(C.OnEnter)C.OnEnter();
@@ -3161,7 +3210,7 @@ void UOKReaderScreen::ShowCategory(int32 Index,int32 SubIndex)
 	// The second-level menu: one button per group; the page shows the chosen group.
 	if(C.Groups.Num()>1)for(int32 I=0;I<C.Groups.Num();++I)
 	{
-		UOKDreamControl* B=MakeOwnButton(SubMenuHost,C.Groups[I].Name,[this,Index,I](){ShowCategory(Index,I);});
+		UOKDreamControl* B=MakeOwnButton(SubMenuHost,PageText(C.Groups[I].Name,C.Groups[I].NameId),[this,Index,I](){ShowCategory(Index,I);});
 		if(B){PaintEntry(B,I==Sub,.65f);SubButtons.Add(B);Controls.Remove(B);}
 	}
 	if(SubMenuHost)SubMenuHost->SetShown(C.Groups.Num()>1);
