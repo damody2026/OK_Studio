@@ -1003,8 +1003,102 @@ fn find_parent(record: &serde_json::Value, child: &Path) -> Result<(std::path::P
         let path = dir.join(name);
         if let Ok(bytes) = std::fs::read(&path) { if crate::oklib::card_identity(&bytes).as_deref() == Some(id) { return Ok((path, bytes)); } }
         tried.push(path.display().to_string());
+        // Every spelling the card remembers is now wrong, which is what moving the child, moving the whole family or
+        // tidying the card folders does -- and the card is usually still right there, one folder away. So look for it
+        // by name under the folders this child and those spellings point at (`search_roots`). The identity is still
+        // what decides: a file of that name whose `okId` matches is her parent, one that does not is only used if
+        // nothing matches, with the same warning as an edited parent above.
+        let mut budget = 4000usize;
+        let mut named = None;
+        for (root, depth) in search_roots(dir, record) {
+            // Each root gets a slice of the budget, so one wide folder (a card library, a user profile) cannot starve
+            // the roots after it -- which is what happened when the folder above the child was the whole of the
+            // temp directory and the family's own folder was never reached.
+            let slice = budget.min(600);
+            let mut mine = slice;
+            let found = find_named(&root, name, depth, &mut mine);
+            budget -= slice - mine;
+            let Some(found) = found else { tried.push(format!("{}\\**\\{name}", root.display())); continue };
+            let Ok(bytes) = std::fs::read(&found) else { continue };
+            if crate::oklib::card_identity(&bytes).as_deref() == Some(id) {
+                eprintln!("ok-extract: breed: her parent {} was not where the card says; found at {}", name, found.display());
+                return Ok((found, bytes));
+            }
+            if named.is_none() { named = Some((found, bytes)); }
+        }
+        if let Some((found, bytes)) = named {
+            eprintln!("ok-extract: breed: {} is not the card the child was bred from (its identity changed); used anyway", found.display());
+            return Ok((found, bytes));
+        }
     }
-    Err(format!("{}: her parent {} is missing (looked for {})", child.display(), record["name"].as_str().unwrap_or("?"), tried.join(", ")))
+    Err(format!("{}: her parent {} is missing (looked for {}). Keep the parents' cards: a child made this way carries only \
+what they do not, so she opens with theirs. Put them back, or keep them together with her, or give the folders they are \
+in through OK_BREED_PARENT_DIRS (separated by ;). A card to pass on alone is made with 匯出完整卡 / --oklib breed-export.",
+        child.display(), record["name"].as_str().unwrap_or("?"), tried.join(", ")))
+}
+
+/// Extra folders to look for a parent card in, `;`-separated: for an installation that keeps its cards somewhere this
+/// child has never seen (the reader's own folders, a shared drive).
+const PARENT_DIRS_ENV: &str = "OK_BREED_PARENT_DIRS";
+
+/// Where to look for a parent whose recorded spellings have all gone stale, nearest first: the child's own folder, the
+/// two folders above it (she may have been moved into a subfolder of the family's), the folders the record names, and
+/// `OK_BREED_PARENT_DIRS`. Each is searched a few levels deep, so "the parents are in a subfolder" is covered without
+/// ever walking a whole drive.
+fn search_roots(dir: &Path, record: &serde_json::Value) -> Vec<(std::path::PathBuf, usize)> {
+    let mut roots: Vec<(std::path::PathBuf, usize)> = Vec::new();
+    let mut add = |p: std::path::PathBuf, depth: usize, roots: &mut Vec<(std::path::PathBuf, usize)>| {
+        let p = absolute(&p);
+        if p.is_dir() && !roots.iter().any(|(r, _)| r.as_os_str().eq_ignore_ascii_case(p.as_os_str())) { roots.push((p, depth)); }
+    };
+    add(dir.to_owned(), 4, &mut roots);
+    // Upwards, only the folder itself and its immediate subfolders: that covers "she was moved into a subfolder of
+    // the familys" and "the parents are in the folder next to hers", while the folder above a card folder can be
+    // anything at all (a user profile, a whole drive) and must never be walked deeply.
+    let mut up = absolute(dir);
+    for _ in 0..2 {
+        let Some(parent) = up.parent().map(Path::to_owned) else { break };
+        add(parent.clone(), 1, &mut roots);
+        up = parent;
+    }
+    for key in ["relative", "path"] {
+        if let Some(spelling) = record[key].as_str() {
+            let named = if key == "relative" { dir.join(spelling) } else { std::path::PathBuf::from(spelling) };
+            if let Some(folder) = named.parent() { add(folder.to_owned(), 4, &mut roots); }
+        }
+    }
+    if let Some(extra) = std::env::var_os(PARENT_DIRS_ENV) {
+        for entry in extra.to_string_lossy().split(';').map(str::trim).filter(|s| !s.is_empty()) {
+            add(std::path::PathBuf::from(entry), 4, &mut roots);
+        }
+    }
+    roots
+}
+
+/// The first file named `name` under `root`, no deeper than `depth` folders below it. Breadth first, so the nearest
+/// one wins. Reparse points are not followed (a junction into a card library would turn this into a walk of it), and
+/// `budget` caps the folders looked in across every root of one lookup, so a failed lookup in a card folder of
+/// thousands stays cheap.
+fn find_named(root: &Path, name: &str, depth: usize, budget: &mut usize) -> Option<std::path::PathBuf> {
+    let mut level = vec![root.to_owned()];
+    for _ in 0..=depth {
+        let mut next = Vec::new();
+        for dir in level {
+            if *budget == 0 { return None; }
+            *budget -= 1;
+            let direct = dir.join(name);
+            if direct.is_file() { return Some(direct); }
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            for entry in entries.flatten() {
+                let Ok(kind) = entry.file_type() else { continue };
+                // `is_dir` follows a link; a reparse point is skipped whether it points at a folder or not.
+                if kind.is_dir() && !kind.is_symlink() { next.push(entry.path()); }
+            }
+        }
+        if next.is_empty() { break; }
+        level = next;
+    }
+    None
 }
 
 /// Gathers the packs and answers a card opens with, in precedence order: her own, then each parent's (the base parent
@@ -1226,6 +1320,108 @@ pub mod file {
         let made = repicture(&read(card)?, &read(picture)?)?;
         write(out, &made)?;
         Ok(format!("picture {} bytes", made.len()))
+    }
+}
+
+#[cfg(test)]
+mod parent_lookup_tests {
+    use super::*;
+
+    /// A card file with an identity and nothing else: enough for `find_parent`, which decides by the `okId` chunk.
+    fn card(id: &str) -> Vec<u8> {
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        for (kind, data) in [(b"IHDR", &[0u8; 13][..]), (b"IDAT", b"x"), (b"IEND", b"")] {
+            png.extend((data.len() as u32).to_be_bytes());
+            png.extend(kind);
+            png.extend(data);
+            png.extend(crc32(kind, data).to_be_bytes());
+        }
+        crate::oklib::with_card_identity(&png, id).unwrap()
+    }
+    fn crc32(kind: &[u8], data: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffffu32;
+        for byte in kind.iter().chain(data) {
+            crc ^= *byte as u32;
+            for _ in 0..8 { crc = if crc & 1 == 1 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 }; }
+        }
+        !crc
+    }
+    fn temp(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("ok-breed-parent-{name}-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// The card remembers where her parent was; a user who moves her, or tidies the folders, makes every one of those
+    /// spellings wrong while the parent card is still right there. She has to open anyway: she carries only what her
+    /// parents do not, so "the path changed" would otherwise mean "the card is dead".
+    #[test]
+    fn a_parent_that_moved_is_found_by_name_and_identity() {
+        // An identity is 64 hex digits (`ok_card_mods::card_identity`); anything else is not read as one.
+        let (mine, hers) = ("a".repeat(64), "b".repeat(64));
+        let root = temp("moved");
+        // A folder of its own, not under `root`: "moved away entirely" has to be a tree the search cannot reach from
+        // her, because reaching the family from two folders up is the whole point of the search.
+        let elsewhere = temp("elsewhere").join("deeper");
+        let family = root.join("family");
+        std::fs::create_dir_all(&family).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(family.join("mother.png"), card(&mine)).unwrap();
+        // What the child recorded: both spellings point at where the card is not any more.
+        let record = serde_json::json!({ "name": "Mother", "file": "mother.png",
+            "relative": "../gone/mother.png", "path": root.join("gone/mother.png").display().to_string(), "id": mine });
+
+        // She sits beside her parent: found in her own folder.
+        let (found, _) = find_parent(&record, &family.join("child.png")).unwrap();
+        assert_eq!(found, family.join("mother.png"));
+        // She was moved into a subfolder of the family's: found one level up.
+        let under = family.join("children");
+        std::fs::create_dir_all(&under).unwrap();
+        let (found, _) = find_parent(&record, &under.join("child.png")).unwrap();
+        assert_eq!(found, family.join("mother.png"));
+        // She was moved away entirely and the folders are not related: nothing is found, and the message says what
+        // was looked for and what to do -- never a silent wrong parent.
+        let message = find_parent(&record, &elsewhere.join("child.png")).unwrap_err();
+        assert!(message.contains("mother.png"), "{message}");
+        assert!(message.contains(PARENT_DIRS_ENV), "the way out has to be in the message: {message}");
+        // ... unless the folder she is in is given.
+        std::env::set_var(PARENT_DIRS_ENV, format!("{}", family.display()));
+        let (found, _) = find_parent(&record, &elsewhere.join("child.png")).unwrap();
+        std::env::remove_var(PARENT_DIRS_ENV);
+        assert_eq!(found, family.join("mother.png"));
+
+        // Same name, different person: used only because nothing else matched, which is the existing warning's case.
+        let other = temp("other");
+        std::fs::write(other.join("mother.png"), card(&hers)).unwrap();
+        let (found, _) = find_parent(&record, &other.join("child.png")).unwrap();
+        assert_eq!(found, other.join("mother.png"));
+        // The real one wins over the namesake when both are in reach.
+        std::fs::create_dir_all(other.join("real")).unwrap();
+        std::fs::write(other.join("real/mother.png"), card(&mine)).unwrap();
+        let (found, _) = find_parent(&record, &other.join("real/child.png")).unwrap();
+        assert_eq!(found, other.join("real/mother.png"));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&other);
+        if let Some(p) = elsewhere.parent() { let _ = std::fs::remove_dir_all(p); }
+    }
+
+    /// The search must not become a walk of a card library, and must not follow a junction into one.
+    #[test]
+    fn the_search_is_bounded_in_depth_and_folders() {
+        let root = temp("bounded");
+        let mut deep = root.clone();
+        for level in 0..8 { deep = deep.join(format!("l{level}")); }
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("mother.png"), card(&"a".repeat(64))).unwrap();
+        let mut budget = 4000usize;
+        assert!(find_named(&root, "mother.png", 4, &mut budget).is_none(), "deeper than the depth asked for");
+        let mut spent = 0usize;
+        assert!(find_named(&root, "mother.png", 8, &mut spent).is_none(), "no folders left in the budget");
+        let mut enough = 4000usize;
+        assert_eq!(find_named(&root, "mother.png", 8, &mut enough), Some(deep.join("mother.png")));
+        assert!(enough < 4000, "the budget is spent as folders are looked in");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 
