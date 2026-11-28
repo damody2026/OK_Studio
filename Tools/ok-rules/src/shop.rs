@@ -189,7 +189,13 @@ fn checkout(c: &Catalog, r: &Value) -> Result<Value, String> {
     for (girl, items) in others {
         fx.note_rumor(&girl, "treat", &crate::tr::m("shop.group_dinner_treat", &[("place_name", crate::tr::a(&place_name)), ("items", crate::tr::a(&(items.join(crate::tr::t("bank.list_separator")))))]), place, -1.0, place_name);
     }
-    let mut notice = crate::tr::m("shop.checkout_summary", &[("total", crate::tr::a(&crate::tr::money(total))), ("player_pays", crate::tr::a(&player_pays)), ("her_pays", crate::tr::a(&her_pays)), ("said", crate::tr::a(&said))]);
+    // On his own (nobody at the table): who pays is no question ("you pay 130, she pays 0" at the lodge, alone).
+    let alone = her.is_none() && cart.iter().all(|l| l.girl.is_empty() && !l.for_her);
+    let mut notice = if alone {
+        crate::tr::m("shop.checkout_summary_alone", &[("total", crate::tr::a(&crate::tr::money(total))), ("said", crate::tr::a(&said))])
+    } else {
+        crate::tr::m("shop.checkout_summary", &[("total", crate::tr::a(&crate::tr::money(total))), ("player_pays", crate::tr::a(&player_pays)), ("her_pays", crate::tr::a(&her_pays)), ("said", crate::tr::a(&said))])
+    };
     if !remembered.is_empty() {
         notice += crate::tr::t("shop.she_notices_taste");
     }
@@ -900,7 +906,12 @@ fn entry_fee(c: &Catalog, r: &Value) -> Result<Value, String> {
     }
     ext["entries"][place] = json!(day);
     if let Some(k) = &her_key { ext["entries"][k.as_str()] = json!(day); }
-    let notice = crate::tr::m("shop.entry_paid", &[("fee", crate::tr::a(&crate::tr::money(his_fee + her_fee))), ("his_pay", crate::tr::a(&crate::tr::money(his_pay))), ("her_pay", crate::tr::a(&crate::tr::money(her_pay)))]);
+    // Alone: just his ticket ("you pay 74, she pays 0" at the onsen with nobody there, re-sweep 2026-11-29).
+    let notice = if her.is_none() {
+        crate::tr::m("shop.entry_paid_alone", &[("fee", crate::tr::a(&crate::tr::money(his_fee)))])
+    } else {
+        crate::tr::m("shop.entry_paid", &[("fee", crate::tr::a(&crate::tr::money(his_fee + her_fee))), ("his_pay", crate::tr::a(&crate::tr::money(his_pay))), ("her_pay", crate::tr::a(&crate::tr::money(her_pay)))])
+    };
     Ok(json!({"ok": true, "fee": his_fee + her_fee, "his_pay": his_pay, "her_pay": her_pay, "notice": notice, "effects": fx.into_value(), "ext": ext}))
 }
 
