@@ -2803,6 +2803,7 @@ foreground_on = "画在前面"
 
 [reader.settings]
 language = "语言"
+language_scope = "目前只有一部分画面文字会跟着这个设定换；其余还写死在程式里，正在一批一批搬进文字表。"
 
 [reader.properties]
 plugin_group_rows = "{group}（{count, plural, other {# 项}}）"

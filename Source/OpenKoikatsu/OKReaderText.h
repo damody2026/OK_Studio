@@ -19,5 +19,8 @@ int32 OKReaderLanguageGeneration();
 
 // A message without arguments in the reader's language; Id when the rules or the id are missing.
 FString OKReaderT(const FString& Id);
+// How many ids the table did not have this run (each one is also logged once, with the id). The words still written
+// into the C++ as literals are not in here -- they never ask for an id; Tools/count_reader_text.lua counts those.
+int32 OKReaderMissingTextIds();
 // A message with ICU arguments ({name} / {count, plural, ...}); Id when the rules or the id are missing.
 FString OKReaderMsg(const FString& Id, const TSharedPtr<FJsonObject>& Args);

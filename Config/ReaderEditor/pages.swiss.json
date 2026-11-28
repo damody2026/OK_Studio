@@ -410,6 +410,10 @@
               "kind": "choice",
               "key": "reader.lang",
               "label_id": "reader.settings.language"
+            },
+            {
+              "kind": "note",
+              "label_id": "reader.settings.language_scope"
             }
           ]
         },

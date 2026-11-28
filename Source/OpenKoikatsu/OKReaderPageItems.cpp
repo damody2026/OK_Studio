@@ -78,7 +78,9 @@ bool Shown(const FItem& I){return I.Box.IsValid()&&I.Box->GetVisibility()!=ESlat
 
 bool OKReaderPageItems::IsItemKind(const FString& Kind)
 {
-	return Kind==TEXT("bool")||Kind==TEXT("toggle")||Kind==TEXT("choice")||Kind==TEXT("dropdown")||Kind==TEXT("color")||Kind==TEXT("text")||Kind==TEXT("button");
+	// "note": a line of text and nothing to operate -- what a page has to say for itself. It takes label_id like the
+	// rest, so it is one of the strings that follows the language setting.
+	return Kind==TEXT("bool")||Kind==TEXT("toggle")||Kind==TEXT("choice")||Kind==TEXT("dropdown")||Kind==TEXT("color")||Kind==TEXT("text")||Kind==TEXT("button")||Kind==TEXT("note");
 }
 
 bool OKReaderPageItems::IsKnownAction(const FString& Action)
@@ -117,7 +119,11 @@ UWidget* OKReaderPageItems::Build(UOKCharacterController* G,UVerticalBox*& Box,c
 	if(I.Kind==TEXT("toggle"))I.Kind=TEXT("bool");
 	if(I.Kind==TEXT("dropdown"))I.Kind=TEXT("choice");
 	if(!IsItemKind(I.Kind)){Error=TEXT("不認得的 kind ")+I.Kind;return nullptr;}
-	if(I.Kind==TEXT("button"))
+	if(I.Kind==TEXT("note"))
+	{
+		if(I.Label.IsEmpty()&&I.LabelId.IsEmpty()){Error=TEXT("note 要有 label 或 label_id");return nullptr;}
+	}
+	else if(I.Kind==TEXT("button"))
 	{
 		if(I.Action.IsEmpty()){Error=TEXT("button 要有 action");return nullptr;}
 		if(!IsKnownAction(I.Action)){Error=TEXT("不認得的 action ")+I.Action;return nullptr;}
@@ -137,7 +143,20 @@ UWidget* OKReaderPageItems::Build(UOKCharacterController* G,UVerticalBox*& Box,c
 		GBoxes.Add(Box);
 	}
 	I.Box=Box;
-	auto* Row=Make<UHorizontalBox>(G,I.Key.IsEmpty()?I.Action:I.Key);
+	if(I.Kind==TEXT("note"))
+	{
+		// Straight into the column, not into a row: a row sizes itself to the text and the sentence then runs off the
+		// panel's right edge instead of wrapping (seen on the first try, 2026-11-28).
+		auto* T=Make<UTextBlock>(G,(I.LabelId.IsEmpty()?I.Label:I.LabelId)+TEXT("_Note"));
+		T->SetText(FText::FromString(Caption(I)));T->SetAutoWrapText(true);
+		T->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",13));
+		T->SetColorAndOpacity(FSlateColor(FLinearColor(.72f,.76f,.82f)));
+		I.Caption=T;I.Control=T;
+		Box->AddChild(T);
+		GItems.Add(I);
+		return T;
+	}
+	auto* Row=Make<UHorizontalBox>(G,I.Key.IsEmpty()?(I.Action.IsEmpty()?I.LabelId:I.Action):I.Key);
 	if(I.Kind==TEXT("button"))
 	{
 		auto* B=Make<UOKPageItemButton>(G,I.Action);B->Owner=G;B->Action=I.Action;
@@ -179,12 +198,12 @@ void OKReaderPageItems::Refresh(UOKCharacterController* G,float DeltaSeconds)
 	if(!G||GSinceRefresh<.25f)return;
 	GSinceRefresh=0.f;
 	bool bAny=false,bRegistry=false;
-	for(const FItem& I:GItems)if(Shown(I)){bAny=true;bRegistry|=I.Kind!=TEXT("button")&&I.Key!=LanguageKey;}
+	for(const FItem& I:GItems)if(Shown(I)){bAny=true;bRegistry|=I.Kind!=TEXT("button")&&I.Kind!=TEXT("note")&&I.Key!=LanguageKey;}
 	if(!bAny)return;
 	const TMap<FString,TSharedPtr<FJsonObject>> Rows=bRegistry?RegistryRows(G):TMap<FString,TSharedPtr<FJsonObject>>();
 	for(const FItem& I:GItems)
 	{
-		if(!Shown(I)||I.Kind==TEXT("button"))continue;
+		if(!Shown(I)||I.Kind==TEXT("button")||I.Kind==TEXT("note"))continue;
 		UWidget* W=I.Control.Get();
 		if(I.Key==LanguageKey)
 		{

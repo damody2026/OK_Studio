@@ -97,7 +97,7 @@
         { "name": "光影", "sources": [{ "drawer": "Lighting" }] },
         { "name": "角色風格", "sources": [{ "widget": "style_box" }], "bone_category": "角色風格" },
         { "name": "物理", "sources": [{ "rows": "physics" }] },
-        { "name": "介面", "items": [{ "widget": "font_size_row" }, { "kind": "choice", "key": "reader.lang", "label_id": "reader.settings.language" }] }
+        { "name": "介面", "items": [{ "widget": "font_size_row" }, { "kind": "choice", "key": "reader.lang", "label_id": "reader.settings.language" }, { "kind": "note", "label_id": "reader.settings.language_scope" }] }
       ]
     }
   ]

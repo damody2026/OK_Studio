@@ -65,15 +65,35 @@ bool OKReaderSetLanguage(const FString& Lang)
 
 int32 OKReaderLanguageGeneration(){return GLanguageGeneration;}
 
+namespace
+{
+// Ids the table does not have: OKT hands the id back, so the screen shows the id. Each one is said once, and the
+// running count goes with it -- that number is the work left on the id side, and it must go to zero as the reader's
+// words move into the tables (Docs/READER_WALKTHROUGH_FINDINGS_20261128.md UI-7). It does not count the words still
+// written into the C++ as literals: those never ask for an id at all, and Tools/count_reader_text.lua counts those.
+TSet<FString> GMissingIds;
+void NoteMissing(const FString& Id)
+{
+	if(GMissingIds.Contains(Id))return;
+	GMissingIds.Add(Id);
+	UE_LOG(LogTemp,Warning,TEXT("Card reader text: the %s table has no id %s (%d missing so far)"),*OKReaderLanguage(),*Id,GMissingIds.Num());
+}
+}
+
+int32 OKReaderMissingTextIds(){return GMissingIds.Num();}
+
 FString OKReaderT(const FString& Id)
 {
 	if(Id.IsEmpty()||!RulesReady())return Id;
-	return FString(OKT(*Id));
+	const FString Text=FString(OKT(*Id));
+	if(Text==Id)NoteMissing(Id);
+	return Text;
 }
 
 FString OKReaderMsg(const FString& Id,const TSharedPtr<FJsonObject>& Args)
 {
 	FString Out;
-	if(Id.IsEmpty()||!RulesReady()||!OKStreetRulesText(*Id,Args,Out))return Id;
+	if(Id.IsEmpty()||!RulesReady()||!OKStreetRulesText(*Id,Args,Out)){if(!Id.IsEmpty())NoteMissing(Id);return Id;}
+	if(Out==Id)NoteMissing(Id);
 	return Out;
 }

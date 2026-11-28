@@ -2803,6 +2803,7 @@ foreground_on = "In front"
 
 [reader.settings]
 language = "Language"
+language_scope = "Only part of the reader's text follows this setting yet; the rest is still fixed Chinese and is being moved into the text table batch by batch."
 
 [reader.properties]
 plugin_group_rows = "{group} ({count, plural, one {# row} other {# rows}})"
