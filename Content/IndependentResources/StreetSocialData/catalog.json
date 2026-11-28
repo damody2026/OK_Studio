@@ -4217,7 +4217,7 @@
   },
   {
    "id": "dept_necklace",
-   "place": "department",
+   "place": "jewelry",
    "name": "項鍊",
    "category": "gift",
    "price": {
@@ -4237,7 +4237,7 @@
   },
   {
    "id": "dept_watch",
-   "place": "department",
+   "place": "jewelry",
    "name": "手錶",
    "category": "gift",
    "price": {
@@ -4457,7 +4457,7 @@
   },
   {
    "id": "dept_iphone4",
-   "place": "department",
+   "place": "phone_shop",
    "name": "iPhone 4 16G",
    "category": "goods",
    "price": {
@@ -4476,7 +4476,7 @@
   },
   {
    "id": "dept_htc",
-   "place": "department",
+   "place": "phone_shop",
    "name": "HTC Desire",
    "category": "goods",
    "price": {
@@ -4572,7 +4572,7 @@
   },
   {
    "id": "dept_ramen",
-   "place": "department",
+   "place": "ramen",
    "name": "豚骨拉麵",
    "category": "meal",
    "price": {
@@ -4587,6 +4587,72 @@
    "effects": {
     "satiety": 45,
     "mood": 5
+   },
+   "giftable": false,
+   "consumable": true,
+   "floor": 9
+  },
+  {
+   "id": "ramen_shoyu",
+   "place": "ramen",
+   "name": "醬油拉麵",
+   "category": "meal",
+   "price": {
+    "": 32
+   },
+   "season": null,
+   "tags": [
+    "hot"
+   ],
+   "prop": "bowl",
+   "options": [],
+   "effects": {
+    "satiety": 40,
+    "mood": 5
+   },
+   "giftable": false,
+   "consumable": true,
+   "floor": 9
+  },
+  {
+   "id": "ramen_gyoza",
+   "place": "ramen",
+   "name": "煎餃（六顆）",
+   "category": "light",
+   "price": {
+    "": 18
+   },
+   "season": null,
+   "tags": [
+    "shareable"
+   ],
+   "prop": "plate",
+   "options": [],
+   "effects": {
+    "satiety": 15,
+    "mood": 4
+   },
+   "giftable": false,
+   "consumable": true,
+   "floor": 9
+  },
+  {
+   "id": "ramen_oolong",
+   "place": "ramen",
+   "name": "烏龍茶",
+   "category": "drink",
+   "price": {
+    "": 6
+   },
+   "season": null,
+   "tags": [
+    "cold"
+   ],
+   "prop": "cup",
+   "options": [],
+   "effects": {
+    "satiety": 2,
+    "mood": 2
    },
    "giftable": false,
    "consumable": true,
@@ -4682,7 +4748,7 @@
   },
   {
    "id": "dept_view_set",
-   "place": "department",
+   "place": "observation",
    "name": "雙人景觀套餐（10F）",
    "category": "meal",
    "price": {
@@ -4707,7 +4773,7 @@
   },
   {
    "id": "dept_view_steak",
-   "place": "department",
+   "place": "observation",
    "name": "單點牛排（10F）",
    "category": "meal",
    "price": {
@@ -4729,7 +4795,7 @@
   },
   {
    "id": "dept_view_wine",
-   "place": "department",
+   "place": "observation",
    "name": "杯裝紅酒（10F）",
    "category": "alcohol",
    "price": {
@@ -4753,7 +4819,7 @@
   },
   {
    "id": "dept_view_coffee",
-   "place": "department",
+   "place": "observation",
    "name": "熱咖啡（10F）",
    "category": "drink",
    "price": {
@@ -4775,7 +4841,7 @@
   },
   {
    "id": "dept_view_tea",
-   "place": "department",
+   "place": "observation",
    "name": "熱紅茶（10F）",
    "category": "drink",
    "price": {
@@ -4797,7 +4863,7 @@
   },
   {
    "id": "dept_view_dessert",
-   "place": "department",
+   "place": "observation",
    "name": "景觀甜點（10F）",
    "category": "dessert",
    "price": {
