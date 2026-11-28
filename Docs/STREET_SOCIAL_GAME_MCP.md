@@ -27,6 +27,34 @@ Tools/ok-game-mcp（Rust）
   `Tools/ok-game-mcp/target/release/ok-game-mcp.exe call <工具> '<JSON 參數>'`，`--check` 看找到的專案、埠號與遊戲是否在線。
 - 以前的 `Tools/street_play.lua`（curl 呼叫同一組端點）已移除，功能都在這裡。
 
+## 驅動「套件裡」的遊戲／讀卡器（2026-11-28）
+
+打包出去的套件是**自己一個 root**：它的遊戲把控制通道註冊在 `<套件>/Saved/OKControl/<pid>.json`，
+連接埠也是它自己挑的。這個 session 載入的 MCP 的 root 是 checkout，所以它**看不到套件裡那一個**
+（`game_instances` 回空的，`ui_exec` 回「no game answers」）。這不是缺功能，是 root 不同；
+現成的機制就是 `OK_ROOT`，不要另外發明一套。
+
+```powershell
+$env:OK_ROOT = "E:\OKPackage\Studio-20261124-release-e"
+E:\OpenKoikatsu\Tools\ok-game-mcp\target\release\ok-game-mcp.exe call reader_launch '{"root":"E:/OKPackage/Studio-20261124-release-e","lane":"pkg"}'
+E:\OpenKoikatsu\Tools\ok-game-mcp\target\release\ok-game-mcp.exe call ui_exec '{"command":"ok.ReaderScreen pages"}'
+```
+
+- **`OK_ROOT` 要每一次呼叫都給**，不是只給 `reader_launch`：之後的 `ui_*`、`reader_call`、
+  `reader_stop`、`game_instances` 全都靠它找註冊檔。
+- `reader_launch` 的 `root` 參數決定**跑哪一個套件的執行檔**，`OK_ROOT` 決定**去哪裡找它的通道**。
+  兩個都給，而且給同一個路徑。
+- 2026-11-28 量到可用的：`reader_launch`、`ui_exec`、`ui_screenshot`、`reader_call`（開卡）、`reader_stop`。
+- 套件的讀卡器**不需要任何旗標**就開著通道（和所有模式一樣），不用 `-Control`。
+- **套件裡頁數會比 checkout 多**：套件裝了 mod，mod 會往讀卡器加分頁。同一份
+  `pages.swiss.json` 在 checkout 答 9 分類 32 頁，在裝了 19 個 mod 的套件答 10 分類 41 頁。
+  不是讀錯檔案，比對頁數時要記得這件事。
+- 兩個 root 的遊戲可以同時跑：連接埠各自挑，`reader_stop` 只停自己 root 底下的那個 pid。
+
+為什麼要這樣測：有幾類問題**只有打包版看得到**（頁面定義有沒有進包、介面選擇重開存不存得住），
+在 checkout 裡永遠是綠的。見 [READER_UI_SETS.md](READER_UI_SETS.md)、
+[READER_LOOSE_FILES_IN_PACKAGE.md](READER_LOOSE_FILES_IN_PACKAGE.md)。
+
 ## 工具
 
 | 工具 | 做什麼 |

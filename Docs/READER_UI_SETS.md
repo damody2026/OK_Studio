@@ -249,6 +249,11 @@ T1–T14 都收掉了（做了、或列进上面的偏离表）。留著的只�
 
 ### 打包版验到哪里（2026-11-28）
 
+> 打包版可以用 MCP 驱动，不必人手点：`OK_ROOT=<套件>` 加
+> `ok-game-mcp.exe call <工具> '<JSON>'`，`reader_launch`／`ui_exec`／`reader_call` 都通。
+> 做法与注意事项在 [STREET_SOCIAL_GAME_MCP.md](STREET_SOCIAL_GAME_MCP.md)「驅動套件裡的遊戲／讀卡器」。
+
+
 在树里过不等于打包版能用。这一轮照 F 踩到的那类问题（打包版少了 `RESOURCES.json`，GUI 正常、CLI 整条死）
 把三套 UI 在**打包版**里实走一遍，查出两个本来就坏的东西，都修了：
 
