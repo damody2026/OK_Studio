@@ -1,7 +1,10 @@
 #include "OKReaderUi.h"
+#include "HAL/PlatformProperties.h"
 #include "Misc/CommandLine.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
+#include "Misc/Paths.h"
 
 namespace OKReaderUi
 {
@@ -62,18 +65,41 @@ namespace OKReaderUi
 		return nullptr;
 	}
 
+	// The choice lives in a file of the reader's own, NOT in GameUserSettings.ini. Measured in the package on
+	// 2026-11-28: the choice was written there, the file on disk did carry it after the game closed, and the next
+	// launch came up on the default with the section gone -- a probe section planted beside it disappeared too,
+	// while the two sections the running gallery rewrites every frame survived and hid the wipe. The cause is in
+	// the engine: UGameUserSettings::ValidateSettings() calls `GConfig->FindBranch(FName("GameUserSettings"),
+	// ...)->Delete()` when the version does not validate, which empties the whole file, every section in it, not
+	// just its own. In the editor it validates, which is why saving had always looked like it worked.
+	// GConfig cannot own this file either: a file it picks up through Find() is marked NoSave, so it would read
+	// and never write. Hence FFileHelper, one line, read and written here.
+	const FString& StorePath()
+	{
+		static const FString Path = FPaths::Combine(FPaths::GeneratedConfigDir(),
+			ANSI_TO_TCHAR(FPlatformProperties::PlatformName()), TEXT("OKReaderUi.ini"));
+		return Path;
+	}
+
 	FString SavedName()
 	{
-		FString Name;
-		if (GConfig) GConfig->GetString(Section, Key, Name, GGameUserSettingsIni);
-		return Name;
+		FString Text;
+		if (FFileHelper::LoadFileToString(Text, *StorePath()))
+		{
+			FString Name;
+			if (FParse::Value(*Text, TEXT("UiSet="), Name) && !Name.IsEmpty()) return Name;
+		}
+		// Up to 2026-11-28 the choice was kept in GameUserSettings.ini: honour what is still there (the editor
+		// keeps its copy), so a machine that had chosen a set does not silently fall back to the default.
+		FString Legacy;
+		if (GConfig) GConfig->GetString(Section, Key, Legacy, GGameUserSettingsIni);
+		return Legacy;
 	}
 
 	void Save(const FString& Name)
 	{
-		if (!GConfig) return;
-		GConfig->SetString(Section, Key, *Name, GGameUserSettingsIni);
-		GConfig->Flush(false, GGameUserSettingsIni);
+		const FString Text = FString::Printf(TEXT("[%s]") LINE_TERMINATOR TEXT("%s=%s") LINE_TERMINATOR, Section, Key, *Name);
+		FFileHelper::SaveStringToFile(Text, *StorePath());
 	}
 
 	// Null until the first Active(); then the set in use, which only Use() moves.
