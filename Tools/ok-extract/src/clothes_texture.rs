@@ -425,19 +425,28 @@ pub(crate) fn convert_runtime_normal_map_sampled(png: Vec<u8>,source_srgb:bool) 
 
 pub(crate) fn convert_runtime_normal_map_rows(png: Vec<u8>,source_srgb:bool,flip_rows:bool) -> Vec<u8> {let _spot=crate::profile::spot("convert_runtime_normal_map_rows");
     // Same source and switches, same output: outfit switches and shared base normals reuse it (~0.1 s per map).
-    png_transform_cache::transform("runtime_normal_v1",&png,&[source_srgb as u8,flip_rows as u8,normal_x_from_red() as u8],||Some(convert_runtime_normal_map_rows_uncached(png.clone(),source_srgb,flip_rows))).unwrap_or(png)
+    png_transform_cache::transform("runtime_normal_v1",&png,&[source_srgb as u8,flip_rows as u8,normal_x_from_red() as u8,normal_raw() as u8],||Some(convert_runtime_normal_map_rows_uncached(png.clone(),source_srgb,flip_rows))).unwrap_or(png)
 }
-/// Diagnostic (2026-11-28, C039's KKUTS tops all in shade): OK_NORMAL_X_FROM_RED=1 keeps an opaque source's red as the
-/// x the DXT5nm sampling reads from alpha, instead of the alpha 255 (x = +1) normal_convert passes on.
-fn normal_x_from_red() -> bool { std::env::var_os("OK_NORMAL_X_FROM_RED").is_some() }
+/// An opaque source keeps its red as the x the DXT5nm sampling reads from alpha (2026-11-28, deliberately brighter than
+/// the game). MaterialEditor's normal_convert passes alpha on, so an opaque RGB normal map there gives x = +1: every
+/// normal tips onto its tangent and KKUTS clothes fall into shade from the front (C037, C039, C040). The game does the
+/// same; the user ruled for C050 that KKS drawing KKUTS dark is KKS's fault and ours should not copy it. x from red is
+/// Unity's UnpackNormalmapRGorAG for a non-DXT5nm map. A source whose alpha carries x (any pixel below 255) is as before.
+/// OK_NORMAL_X_FROM_RED=0 restores the game's conversion (comparisons against a game dump).
+fn normal_x_from_red() -> bool { std::env::var("OK_NORMAL_X_FROM_RED").map_or(true, |v| v != "0") }
+/// Diagnostic: OK_NORMAL_RAW=1 keeps an sRGB source's G/B (and the x taken from red) as stored instead of linearised.
+fn normal_raw() -> bool { std::env::var_os("OK_NORMAL_RAW").is_some() }
 pub(crate) fn convert_runtime_normal_map_rows_uncached(png: Vec<u8>,source_srgb:bool,flip_rows:bool) -> Vec<u8> {
-    let x_from_red = normal_x_from_red();
+    let source_srgb = source_srgb && !normal_raw();
     crate::teximg::load_from_memory(&png).ok()
         .and_then(|img| {
             let mut im = img.to_rgba8();
             if flip_rows {image::imageops::flip_vertical_in_place(&mut im);}
+            let x_from_red = normal_x_from_red() && im.pixels().all(|p| p[3] == 255);
             for pixel in im.pixels_mut() {
-                if x_from_red && pixel[3] == 255 {pixel[3] = pixel[0];}
+                // x goes where y goes: G is linearised for an sRGB source, and the alpha it lands in is never
+                // sRGB-decoded by the sampler, so linearise it here.
+                if x_from_red {pixel[3] = if source_srgb {srgb_to_linear_u8(pixel[0])} else {pixel[0]};}
                 pixel[0] = 255;
                 if source_srgb {
                     for c in 1..3 {pixel[c]=srgb_to_linear_u8(pixel[c]);}

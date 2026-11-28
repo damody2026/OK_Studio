@@ -1592,7 +1592,8 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// 42: an accessory id taken by number from a mod hangs on its list Parent; BetterPenetration body DynamicBones (cf_J_Vagina/cf_J_Belly) are held outside H scenes.
 /// 43: a skinned part's bones follow its bind poses when the skeleton was another renderer's (rig::align_bones_to_bind_poses).
 /// 44: a clothes mask (OverBodyMask/OverBraMask/OverInnerMask) is the texture of that exact name or none, as the game loads it.
-const SESSION_CACHE_REVISION: u32 = 44;
+/// 45: an opaque MaterialEditor normal map keeps its red as x (clothes_texture::convert_runtime_normal_map_rows).
+const SESSION_CACHE_REVISION: u32 = 45;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {
