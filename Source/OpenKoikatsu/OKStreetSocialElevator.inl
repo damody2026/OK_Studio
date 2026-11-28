@@ -369,7 +369,11 @@ bool AOKStreetSocialScene::PlanNavLift(const FVector& Goal){
   UE_LOG(LogTemp,Display,TEXT("Street navigation: by the elevator of %s to floor %d (%d points to the landing)"),Places[PlaceIx].Id,Floor,S.NavPath.Num());
   return true;};
  // Upstairs in the girls' dorm is their rooms: said before any ride.
- if(OKStreetUpstairs(Goal))if(const FOKStreetPlace* Dorm=OKStreetFindPlace(TEXT("girls_dorm")))if(OKStreetInsidePlace(*Dorm,Goal)){StopNavigation(OKT(TEXT("ui.elevator.dorm_upstairs_restricted")));return true;}
+ // Going to her and she is up there: said by name, that he cannot see her now (R17-11: only "men cannot go up" was said,
+ // and the lovers were up there all morning).
+ if(OKStreetUpstairs(Goal))if(const FOKStreetPlace* Dorm=OKStreetFindPlace(TEXT("girls_dorm")))if(OKStreetInsidePlace(*Dorm,Goal)){
+  const bool Her=!S.NavPointActive&&S.Manifest.Characters.IsValidIndex(S.NavGirl)&&S.NavGirl>0;
+  StopNavigation(Her?OKMsg(TEXT("ui.elevator.dorm_upstairs_her"),{{TEXT("name"),*S.Manifest.Characters[S.NavGirl].Name}}):OKT(TEXT("ui.elevator.dorm_upstairs_restricted")));return true;}
  // Upstairs: down (or across floors in the same building).
  if(OKStreetUpstairs(S.Male))for(int32 P=0;P<Places.Num();++P){
   if(!OKStreetInsidePlace(Places[P],S.Male))continue;const auto Lifts=OKStreetPlaceLifts(Places[P]);if(Lifts.IsEmpty()||ElevatorOfPlace(P)==INDEX_NONE)continue;

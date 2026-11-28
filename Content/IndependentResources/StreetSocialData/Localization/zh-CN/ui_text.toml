@@ -583,6 +583,7 @@ sleeves_3 = "袖子 3"
 
 [ui.elevator]
 dorm_upstairs_restricted = "女生宿舍的楼上是寝室，男生不能上去。"
+dorm_upstairs_her = "{name}在女生宿舍楼上的寝室，男生不能上去，现在见不到她；等她下楼再来。"
 floor_arrived = "{floor_label} 到了。"
 press_floor_button = "按下 {floor_label}。"
 waiting_for_floor = "按了电梯，等它到 {called_floor_label}…"

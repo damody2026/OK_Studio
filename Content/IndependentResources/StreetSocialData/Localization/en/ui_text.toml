@@ -583,6 +583,7 @@ sleeves_3 = "Sleeves 3"
 
 [ui.elevator]
 dorm_upstairs_restricted = "Upstairs in the women's dorm are the bedrooms, and men aren't allowed up."
+dorm_upstairs_her = "{name} is in her room upstairs in the girls' dorm, where men cannot go; you cannot see her now. Come back when she comes down."
 floor_arrived = "{floor_label} has arrived."
 press_floor_button = "Pressed {floor_label}."
 waiting_for_floor = "Called the elevator, waiting for it to reach {called_floor_label}…"
