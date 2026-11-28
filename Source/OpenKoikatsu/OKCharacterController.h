@@ -431,6 +431,10 @@ public:
 	 *  baked into the sliders and ABMX bones, the preview without the OK card's frames and chunks. */
 	UFUNCTION()
 	void OnSaveKks();
+	/** What OnSaveKks does, with a line in front of the result saying why this route was taken (empty: the button
+	 *  itself). 另存新檔 uses it for a card that cannot become an APNG — Docs/READER_WALKTHROUGH_FINDINGS_20261128.md
+	 *  UI-2: the save button must save, not send the person to the button next to it. */
+	void SaveKksCard(const FString& Lead);
 	/** OK clothes (.okclothes, OKGalleryClothing.cpp): export the shown outfit, wear one as the shown outfit (a new
 	 *  card in the save folder), or turn a game coordinate card into one. */
 	UFUNCTION()

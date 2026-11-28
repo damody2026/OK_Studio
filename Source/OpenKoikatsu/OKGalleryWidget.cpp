@@ -444,7 +444,7 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	UTextBlock* ModelApngLabel=WidgetTree->ConstructWidget<UTextBlock>();
 	ModelApngLabel->SetText(FText::FromString(TEXT("另存新檔")));
 	ModelApngSave->AddChild(ModelApngLabel);StylePoseButton(ModelApngSave);
-	ModelApngSave->SetToolTipText(FText::FromString(TEXT("另存 APNG 新卡：原卡圖 3 秒，加上 T-pose 三視圖各 1 秒。")));
+	ModelApngSave->SetToolTipText(FText::FromString(TEXT("另存新檔：內嵌資源的 OK 卡存成 APNG（原卡圖 3 秒，加上 T-pose 三視圖各 1 秒），其他卡存成 KKS 卡。")));
 	ModelApngSave->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnSaveApng);
 	ShapeCol->AddChild(ModelApngSave);
 	UButton* KksSave=WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(),TEXT("EditorSaveKks"));
@@ -752,7 +752,7 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	UTextBlock* ApngSaveText = WidgetTree->ConstructWidget<UTextBlock>();
 	ApngSaveText->SetText(FText::FromString(TEXT("另存新檔")));
 	ApngSave->AddChild(ApngSaveText);
-	ApngSave->SetToolTipText(FText::FromString(TEXT("另存 APNG 新卡：原卡圖 3 秒，加上 T-pose 三視圖各 1 秒。")));
+	ApngSave->SetToolTipText(FText::FromString(TEXT("另存新檔：內嵌資源的 OK 卡存成 APNG（原卡圖 3 秒，加上 T-pose 三視圖各 1 秒），其他卡存成 KKS 卡。")));
 	ApngSave->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnSaveApng);
 	Right->AddChild(ApngSave);
 	Right->AddChild(OutfitNav);
@@ -1985,10 +1985,16 @@ void UOKCharacterController::OnSaveApng()
 	if(MaterializeAppearance([](UOKCharacterController* G){G->OnSaveApng();}))return;
 	auto Report=[this](const FString& Text){if(InspectorText)InspectorText->SetText(FText::FromString(Text));ScreenNote(1,8.f,FColor::Cyan,Text);};
 	if(bApngCaptureInFlight||bPortableSaveInFlight)return;
-	if(!Entries.IsValidIndex(SelectedIndex)||!IsValid(PreviewActor)||PreviewCardPath!=Entries[SelectedIndex].Path||PreviewOutfitIndex!=OutfitIndex||!PreviewActor->Session.IsPortable())
-	{Report(TEXT("請先載入這張獨立卡片的 3D，再匯出 APNG。"));return;}
+	if(!Entries.IsValidIndex(SelectedIndex)||!IsValid(PreviewActor)||PreviewCardPath!=Entries[SelectedIndex].Path||PreviewOutfitIndex!=OutfitIndex)
+	{Report(TEXT("請先載入這張卡片的 3D，再另存。"));return;}
+	// 另存 means save: a card that cannot become an APNG (an original KKS card, or one still using an external
+	// okpreview) is saved as the plain KKS card instead, which is what the person pressing 另存新檔 wants. Telling
+	// them to press the button next to it was handing them our own internal distinction
+	// (Docs/READER_WALKTHROUGH_FINDINGS_20261128.md UI-2).
+	if(!PreviewActor->Session.IsPortable())
+	{SaveKksCard(TEXT("這張不是內嵌資源的 OK 卡，APNG 需要卡內資源，所以存成了遊戲讀得懂的 KKS 卡。"));return;}
 	if(UKKCardWorkspace::PortableSourcePath(Entries[SelectedIndex].Path)!=Entries[SelectedIndex].Path)
-	{Report(TEXT("請先轉換為內嵌資源的新卡，再匯出 APNG；這張卡仍使用外部 okpreview。"));return;}
+	{SaveKksCard(TEXT("這張卡仍使用外部 okpreview，APNG 需要卡內資源，所以存成了遊戲讀得懂的 KKS 卡。"));return;}
 	const FString Directory=OutputDirectoryInput?OutputDirectoryInput->GetText().ToString().TrimStartAndEnd():FString();
 	if(Directory.IsEmpty()){Report(TEXT("請先在卡片列表填寫另存資料夾。"));return;}
 	const FString Output=UKKCardWorkspace::NewCardPath(FPaths::ConvertRelativePathToFull(Directory),Entries[SelectedIndex].Path);

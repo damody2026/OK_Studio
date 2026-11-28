@@ -81,16 +81,18 @@ namespace
 	}
 }
 
-void UOKCharacterController::OnSaveKks()
+void UOKCharacterController::OnSaveKks() { SaveKksCard(FString()); }
+void UOKCharacterController::SaveKksCard(const FString& Lead)
 {
 	if (bAppearanceBusy || bPropertyBusy || bLoadInFlight) return;
-	if (MaterializeAppearance([](UOKCharacterController* G) { G->OnSaveKks(); })) return;
+	if (MaterializeAppearance([Lead](UOKCharacterController* G) { G->SaveKksCard(Lead); })) return;
 	if (bApngCaptureInFlight || bPortableSaveInFlight) return;
 	if (Selected.OriginalBytes.Num() == 0 || !Entries.IsValidIndex(SelectedIndex)) return;
-	const auto Report = [this](const FString& Text)
+	const auto Report = [this, Lead](const FString& Text)
 	{
-		if (InspectorText) InspectorText->SetText(FText::FromString(Text));
-		ScreenNote(1, 10.f, FColor::Green, Text);
+		const FString Shown = Lead.IsEmpty() ? Text : Lead + LINE_TERMINATOR + Text;
+		if (InspectorText) InspectorText->SetText(FText::FromString(Shown));
+		ScreenNote(1, 10.f, FColor::Green, Shown);
 	};
 	if (NicknameBox) Selected.Nickname = NicknameBox->GetText().ToString();
 	const FString Directory = OutputDirectoryInput ? OutputDirectoryInput->GetText().ToString().TrimStartAndEnd() : FString();
