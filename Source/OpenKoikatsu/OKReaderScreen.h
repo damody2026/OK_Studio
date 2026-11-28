@@ -453,6 +453,8 @@ private:
 	/** What a page is called on screen: the text table's words for NameId, or Name when it has no id yet (the
 	 *  pages still waiting to be moved into the tables -- walkthrough UI-7). */
 	static FString PageText(const FString& Name,const FString& NameId);
+	// A row of buttons that wraps instead of running off the panel (the labels' width changes with the language).
+	UDreamWidget* MakeWrapPanel(UDreamWidget* Into,float Spacing);
 	// A toggle of the screen's own, for a setting that is the player's and not a field of the card.
 	UOKDreamControl* MakeOwnToggle(UDreamWidget* Into,const FString& Text,bool bOn,TFunction<void(bool)> Switched);
 	UDreamWidget* MakePanel(UDreamWidget* Into,bool bHorizontal,float Spacing);

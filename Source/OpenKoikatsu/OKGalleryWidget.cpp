@@ -3,6 +3,7 @@
 #include "Misc/ScopeExit.h"
 #include "OKBusyProgress.h"
 #include "OKReaderMods.h"
+#include "OKReaderText.h"
 #include "KKTextureLifetimeLog.h"
 #include "OKHScene.h"
 #include "OKComboBox.h"
@@ -670,19 +671,20 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	CardCol = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("Left"));
 	UVerticalBox* Left = CardCol;
 	CardSourceCombo=WidgetTree->ConstructWidget<UOKComboBoxString>(UOKComboBoxString::StaticClass(),TEXT("CardSource"));
-	CardSourceCombo->AddOption(TEXT("APNG 內嵌資源卡片"));CardSourceCombo->AddOption(TEXT("街頭女主角卡片"));CardSourceCombo->AddOption(TEXT("KKS 遊戲目錄卡片"));
+	// Added in ECardSource order; RefreshCardSourceLabels writes them again when the language changes.
+	for(const TCHAR* Id:{TEXT("reader.cards.source_apng"),TEXT("reader.cards.source_street"),TEXT("reader.cards.source_game")})CardSourceCombo->AddOption(OKReaderT(Id));
 	Left->AddChild(CardSourceCombo);
 	CardSourceCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this),&UOKCharacterController::OnCardSourceChanged);
 	CardDirectoryInput = WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass(), TEXT("CardDirectory"));
-	CardDirectoryInput->SetHintText(FText::FromString(TEXT("APNG 卡片目錄")));
+	CardDirectoryInput->SetHintText(FText::FromString(OKReaderT(TEXT("reader.cards.apng_folder_hint"))));
 	CardDirectoryInput->SetText(FText::FromString(GetDefault<UKKCardWorkspace>()->ApngCardDirectory.IsEmpty()?GetDefault<UKKCardWorkspace>()->CardDirectory:GetDefault<UKKCardWorkspace>()->ApngCardDirectory));
 	UButton* OpenCards = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("OpenCardFolder"));
-	UTextBlock* OpenCardsText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-	OpenCardsText->SetText(FText::FromString(TEXT("載入此 APNG 目錄"))); OpenCards->AddChild(OpenCardsText);
+	OpenCardsText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+	OpenCardsText->SetText(FText::FromString(OKReaderT(TEXT("reader.cards.load_apng_folder")))); OpenCards->AddChild(OpenCardsText);
 	OpenCards->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnOpenCardFolder);
 	UButton* GameCards = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("UseGameCards"));
-	UTextBlock* GameCardsText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-	GameCardsText->SetText(FText::FromString(TEXT("使用遊戲卡片目錄"))); GameCards->AddChild(GameCardsText);
+	GameCardsText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+	GameCardsText->SetText(FText::FromString(OKReaderT(TEXT("reader.cards.use_game_folder")))); GameCards->AddChild(GameCardsText);
 	GameCards->OnClicked.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnUseGameCards);
 	Left->AddChild(CardDirectoryInput); Left->AddChild(OpenCards); Left->AddChild(GameCards);
 	CardCountLabel = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("CardCount"));
@@ -1238,7 +1240,7 @@ void UOKCharacterController::ScanAndShow()
 	}
 	const FString CardFolderSetting=CurrentCardDirectory;
 	bIndependentCards = !CardFolderSetting.IsEmpty();
-	if(CardSourceCombo)CardSourceCombo->SetSelectedOption(!bIndependentCards?TEXT("KKS 遊戲目錄卡片"):IsStreetHeroineCardDirectory(CardFolderSetting)?TEXT("街頭女主角卡片"):TEXT("APNG 內嵌資源卡片"));
+	if(CardSourceCombo)CardSourceCombo->SetSelectedIndex(int32(CardSourceOf(CardFolderSetting)));
 	UKKGameRoot* Root = bIndependentCards ? nullptr : UKKGameRoot::Get();
 	const FString Folder = bIndependentCards ? CardFolderSetting : (Root ? Root->Root : FString());
 	Entries.Reset();CardSources.Reset();
@@ -1382,24 +1384,50 @@ void UOKCharacterController::OnUseGameCards()
 	SetModelLayout(false); ScanAndShow();
 }
 
+// Which source a listed folder is: no folder at all is the game's own, and the street heroines have a folder of
+// their own; anything else is an APNG folder the user picked.
+UOKCharacterController::ECardSource UOKCharacterController::CardSourceOf(const FString& Directory) const
+{
+ if(Directory.IsEmpty())return ECardSource::Game;
+ return IsStreetHeroineCardDirectory(Directory)?ECardSource::Street:ECardSource::Apng;
+}
+
+void UOKCharacterController::RefreshCardSourceLabels()
+{
+ if(CardSourceCombo)
+ {
+  // The rows are rebuilt, so the selection is set again afterwards -- by kind, which no language changes.
+  const int32 Chosen=CardSourceCombo->GetSelectedIndex();
+  CardSourceCombo->ClearOptions();
+  for(const TCHAR* Id:{TEXT("reader.cards.source_apng"),TEXT("reader.cards.source_street"),TEXT("reader.cards.source_game")})CardSourceCombo->AddOption(OKReaderT(Id));
+  CardSourceCombo->SetSelectedIndex(FMath::Clamp(Chosen,0,2));
+ }
+ if(CardDirectoryInput)CardDirectoryInput->SetHintText(FText::FromString(OKReaderT(TEXT("reader.cards.apng_folder_hint"))));
+ if(OpenCardsText)OpenCardsText->SetText(FText::FromString(OKReaderT(TEXT("reader.cards.load_apng_folder"))));
+ if(GameCardsText)GameCardsText->SetText(FText::FromString(OKReaderT(TEXT("reader.cards.use_game_folder"))));
+ RefreshCardList();	// 共 N 張卡片
+}
+
+// The combo hands back the word it shows; the row it sits on is what this works from (ECardSource).
 void UOKCharacterController::OnCardSourceChanged(FString Item,ESelectInfo::Type)
 {
- if(!bCardDirectoryInitialized||bLoadInFlight)return;
- if(Item==TEXT("KKS 遊戲目錄卡片")){if(!CurrentCardDirectory.IsEmpty())OnUseGameCards();return;}
- const FString Previous=CurrentCardDirectory.IsEmpty()?TEXT("KKS 遊戲目錄卡片"):IsStreetHeroineCardDirectory(CurrentCardDirectory)?TEXT("街頭女主角卡片"):TEXT("APNG 內嵌資源卡片");
- if(Item==Previous||!CardDirectoryInput)return;
- if(Item==TEXT("街頭女主角卡片"))CardDirectoryInput->SetText(FText::FromString(StreetHeroineCardDirectory()));
- else if(Item==TEXT("APNG 內嵌資源卡片")){
+ if(!bCardDirectoryInitialized||bLoadInFlight||!CardSourceCombo)return;
+ const int32 Row=CardSourceCombo->GetSelectedIndex();if(Row<0||Row>2)return;
+ const ECardSource Chosen=ECardSource(Row);
+ if(Chosen==ECardSource::Game){if(!CurrentCardDirectory.IsEmpty())OnUseGameCards();return;}
+ const ECardSource Previous=CardSourceOf(CurrentCardDirectory);
+ if(Chosen==Previous||!CardDirectoryInput)return;
+ if(Chosen==ECardSource::Street)CardDirectoryInput->SetText(FText::FromString(StreetHeroineCardDirectory()));
+ else{
   // Back to the remembered APNG folder (the input may still show the street folder).
   const FString Remembered=GetDefault<UKKCardWorkspace>()->ApngCardDirectory;const FString Typed=CardDirectoryInput->GetText().ToString();
   if(!Remembered.IsEmpty()&&!IsStreetHeroineCardDirectory(Remembered))CardDirectoryInput->SetText(FText::FromString(Remembered));
   else if(Typed.IsEmpty()||IsStreetHeroineCardDirectory(Typed))CardDirectoryInput->SetText(FText::FromString(FPaths::ProjectContentDir()/TEXT("CharacterCards/CrowdAPNG")));
  }
- else return;
  OnOpenCardFolder();
  // The folder did not open: show the source that is still loaded.
- const FString Now=CurrentCardDirectory.IsEmpty()?TEXT("KKS 遊戲目錄卡片"):IsStreetHeroineCardDirectory(CurrentCardDirectory)?TEXT("街頭女主角卡片"):TEXT("APNG 內嵌資源卡片");
- if(Now!=Item&&CardSourceCombo)CardSourceCombo->SetSelectedOption(Now);
+ const ECardSource Now=CardSourceOf(CurrentCardDirectory);
+ if(Now!=Chosen)CardSourceCombo->SetSelectedIndex(int32(Now));
 }
 
 void UOKCharacterController::OnEditShapes()
@@ -1416,7 +1444,7 @@ void UOKCharacterController::RefreshCardList()
   auto* Item=NewObject<UOKCardListItem>(this);Item->Owner=this;Item->Index=I;Item->Path=Entries[I].Path;Items.Add(Item);
  }
  CardListView->SetListItems(Items);CardListView->ScrollToTop();
- if(CardCountLabel)CardCountLabel->SetText(FText::FromString(FString::Printf(TEXT("共 %d 張卡片"),Entries.Num())));
+ if(CardCountLabel){auto Args=MakeShared<FJsonObject>();Args->SetNumberField(TEXT("count"),Entries.Num());CardCountLabel->SetText(FText::FromString(OKReaderMsg(TEXT("reader.cards.total"),Args)));}
 }
 
 void UOKCharacterController::TickCardListMetadata()

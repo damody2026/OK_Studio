@@ -301,6 +301,14 @@ public:
  UFUNCTION() void OnAccessorySlotChoice(FString Value,ESelectInfo::Type Type);
  // The picker's 關閉 (the reader's pages show the picker as part of the page: it is not mirrored there).
  UPROPERTY() TObjectPtr<class UButton> AppearanceCloseButton;
+ // The picker's other buttons, kept so 設定 › 介面 › 語言 can write their words again (RefreshAppearanceLabels).
+ UPROPERTY() TObjectPtr<class UButton> AppearanceOpenButton;
+ UPROPERTY() TObjectPtr<class UButton> AddAccessoryButton;
+ UPROPERTY() TObjectPtr<class UButton> AppearanceRandomButton;
+ UPROPERTY() TObjectPtr<class UButton> AppearanceResetButton;
+ UPROPERTY() TObjectPtr<class UButton> AppearancePrevButton;
+ UPROPERTY() TObjectPtr<class UButton> AppearanceNextButton;
+ void RefreshAppearanceLabels();
  // Which card and outfit AppearanceTargets were read for: a page entered again does not read the catalog again.
  FString AppearanceCatalogPath;
  int32 AppearanceCatalogOutfit=INDEX_NONE;
@@ -514,6 +522,16 @@ public:
 	bool bCardDirectoryInitialized=false;
 	UPROPERTY()
 	TObjectPtr<UComboBoxString> CardSourceCombo;
+	/** The three rows of 卡片來源, in the order the combo holds them. The combo can only carry strings and those
+	 *  strings change with 設定 › 介面 › 語言, so every comparison is made on this kind (the row's own position) and
+	 *  the words are only ever what is drawn (reader.cards.source_*). */
+	enum class ECardSource : int32 { Apng = 0, Street = 1, Game = 2 };
+	/** Which source the folder listed now came from. */
+	ECardSource CardSourceOf(const FString& Directory) const;
+	/** The combo's rows, the folder hint and the two buttons beside them, written again in the reader's language. */
+	void RefreshCardSourceLabels();
+	UPROPERTY() TObjectPtr<UTextBlock> OpenCardsText;
+	UPROPERTY() TObjectPtr<UTextBlock> GameCardsText;
 	UFUNCTION()
 	void OnEditShapes();
 

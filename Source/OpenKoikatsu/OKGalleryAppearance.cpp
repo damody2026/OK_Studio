@@ -1,5 +1,6 @@
 ﻿#include "OKGalleryWidget.h"
 #include "OKBusyProgress.h"
+#include "OKReaderText.h"
 #include "KKTextureLifetimeLog.h"
 #include "OKComboBox.h"
 #include "OKAppearanceButton.h"
@@ -81,27 +82,43 @@ void CopyPendingHeadEdits(const FKKCharacterFile& Source,FKKCharacterFile& Desti
  Destination.Sex=Source.Sex;Destination.Personality=Source.Personality;Destination.VoiceRate=Source.VoiceRate;
  Destination.Face.ShapeValueFace=Source.Face.ShapeValueFace;Destination.Body=Source.Body;
 }
-UButton* Button(UWidgetTree* Tree,UHorizontalBox* Row,const TCHAR* Label){auto* B=Tree->ConstructWidget<UButton>();auto* T=Tree->ConstructWidget<UTextBlock>();T->SetText(FText::FromString(Label));T->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",16));B->SetContent(T);Row->AddChildToHorizontalBox(B)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));return B;}
+UButton* Button(UWidgetTree* Tree,UHorizontalBox* Row,const FString& Label){auto* B=Tree->ConstructWidget<UButton>();auto* T=Tree->ConstructWidget<UTextBlock>();T->SetText(FText::FromString(Label));T->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",16));B->SetContent(T);Row->AddChildToHorizontalBox(B)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));return B;}
 UTexture2D* Thumbnail(const FString& Path){TArray<uint8> Bytes;if(!FFileHelper::LoadFileToArray(Bytes,*Path))return nullptr;auto& Module=FModuleManager::LoadModuleChecked<IImageWrapperModule>(TEXT("ImageWrapper"));auto Wrapper=Module.CreateImageWrapper(EImageFormat::PNG);if(!Wrapper||!Wrapper->SetCompressed(Bytes.GetData(),Bytes.Num())||Wrapper->GetWidth()>2048||Wrapper->GetHeight()>2048)return nullptr;TArray64<uint8> Raw;if(!Wrapper->GetRaw(ERGBFormat::BGRA,8,Raw))return nullptr;auto* Texture=UTexture2D::CreateTransient(Wrapper->GetWidth(),Wrapper->GetHeight(),PF_B8G8R8A8);if(!Texture)return nullptr;OKLogRuntimeTextureLife(TEXT("created(appearance-thumb)"),Texture,0);void* Data=Texture->GetPlatformData()->Mips[0].BulkData.Lock(LOCK_READ_WRITE);FMemory::Memcpy(Data,Raw.GetData(),Raw.Num());Texture->GetPlatformData()->Mips[0].BulkData.Unlock();Texture->UpdateResource();return Texture;}
 }
 void UOKAppearanceButton::SelectItem(){if(Owner)Owner->ApplyAppearanceItem(ItemKey);}
-void UOKCharacterController::BuildAppearanceControls(UVerticalBox* Parent){auto* Row=WidgetTree->ConstructWidget<UHorizontalBox>();Button(WidgetTree,Row,TEXT("圖片式外觀選擇"))->OnClicked.AddDynamic(this,&UOKCharacterController::OnOpenAppearance);Button(WidgetTree,Row,TEXT("新增飾品欄位"))->OnClicked.AddDynamic(this,&UOKCharacterController::OnAddAccessorySlot);Parent->AddChild(Row);BuildPropertyControls(Parent);}
+void UOKCharacterController::BuildAppearanceControls(UVerticalBox* Parent){auto* Row=WidgetTree->ConstructWidget<UHorizontalBox>();AppearanceOpenButton=Button(WidgetTree,Row,OKReaderT(TEXT("reader.appearance.open_picker")));AppearanceOpenButton->OnClicked.AddDynamic(this,&UOKCharacterController::OnOpenAppearance);AddAccessoryButton=Button(WidgetTree,Row,OKReaderT(TEXT("reader.appearance.add_accessory_slot")));AddAccessoryButton->OnClicked.AddDynamic(this,&UOKCharacterController::OnAddAccessorySlot);Parent->AddChild(Row);BuildPropertyControls(Parent);}
 void UOKCharacterController::BuildAppearancePanel(){
  AppearancePanel=WidgetTree->ConstructWidget<USizeBox>();AppearancePanel->SetWidthOverride(560);AppearancePanel->SetVisibility(ESlateVisibility::Collapsed);
  auto* Border=WidgetTree->ConstructWidget<UBorder>();Border->SetBrushColor(FLinearColor(.035,.10,.14,1));AppearancePanel->SetContent(Border);auto* Col=WidgetTree->ConstructWidget<UVerticalBox>();Border->SetContent(Col);
- auto* Nav=WidgetTree->ConstructWidget<UHorizontalBox>();Button(WidgetTree,Nav,TEXT("隨機"))->OnClicked.AddDynamic(this,&UOKCharacterController::OnAppearanceRandom);Button(WidgetTree,Nav,TEXT("重置類型"))->OnClicked.AddDynamic(this,&UOKCharacterController::OnAppearanceReset);AppearanceCloseButton=Button(WidgetTree,Nav,TEXT("關閉"));AppearanceCloseButton->OnClicked.AddDynamic(this,&UOKCharacterController::OnCloseAppearance);Col->AddChild(Nav);
+ auto* Nav=WidgetTree->ConstructWidget<UHorizontalBox>();AppearanceRandomButton=Button(WidgetTree,Nav,OKReaderT(TEXT("reader.appearance.random")));AppearanceRandomButton->OnClicked.AddDynamic(this,&UOKCharacterController::OnAppearanceRandom);AppearanceResetButton=Button(WidgetTree,Nav,OKReaderT(TEXT("reader.appearance.reset_type")));AppearanceResetButton->OnClicked.AddDynamic(this,&UOKCharacterController::OnAppearanceReset);AppearanceCloseButton=Button(WidgetTree,Nav,OKReaderT(TEXT("reader.appearance.close")));AppearanceCloseButton->OnClicked.AddDynamic(this,&UOKCharacterController::OnCloseAppearance);Col->AddChild(Nav);
  // Shown only while the picker lists one accessory slot (the reader's 飾品 page, FillAppearanceTargets); in the tree so ui_* reach it.
  AccessorySlotChoice=WidgetTree->ConstructWidget<UOKComboBoxString>();AccessorySlotChoice->OnSelectionChanged.AddDynamic(this,&UOKCharacterController::OnAccessorySlotChoice);AccessorySlotChoice->SetVisibility(ESlateVisibility::Collapsed);Col->AddChild(AccessorySlotChoice);
  AppearanceTarget=WidgetTree->ConstructWidget<UOKComboBoxString>();AppearanceTarget->OnSelectionChanged.AddDynamic(this,&UOKCharacterController::OnAppearanceTarget);Col->AddChild(AppearanceTarget);
- AppearanceSearch=WidgetTree->ConstructWidget<UEditableTextBox>();AppearanceSearch->SetHintText(FText::FromString(TEXT("搜尋名稱、編號或模組來源")));AppearanceSearch->OnTextChanged.AddDynamic(this,&UOKCharacterController::OnAppearanceSearch);Col->AddChild(AppearanceSearch);
+ AppearanceSearch=WidgetTree->ConstructWidget<UEditableTextBox>();AppearanceSearch->SetHintText(FText::FromString(OKReaderT(TEXT("reader.appearance.search_hint"))));AppearanceSearch->OnTextChanged.AddDynamic(this,&UOKCharacterController::OnAppearanceSearch);Col->AddChild(AppearanceSearch);
  AppearanceStatus=WidgetTree->ConstructWidget<UTextBlock>();AppearanceStatus->SetAutoWrapText(true);AppearanceStatus->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",16));Col->AddChild(AppearanceStatus);
- {auto* RootRow=WidgetTree->ConstructWidget<UHorizontalBox>();AppearanceRootButton=Button(WidgetTree,RootRow,TEXT("前往 設定 › 遊戲目錄"));AppearanceRootButton->OnClicked.AddDynamic(this,&UOKCharacterController::OnAppearanceGoRoot);AppearanceRootButton->SetVisibility(ESlateVisibility::Collapsed);Col->AddChild(RootRow);}
+ {auto* RootRow=WidgetTree->ConstructWidget<UHorizontalBox>();AppearanceRootButton=Button(WidgetTree,RootRow,OKReaderT(TEXT("reader.appearance.go_game_folder")));AppearanceRootButton->OnClicked.AddDynamic(this,&UOKCharacterController::OnAppearanceGoRoot);AppearanceRootButton->SetVisibility(ESlateVisibility::Collapsed);Col->AddChild(RootRow);}
  auto* Scroll=WidgetTree->ConstructWidget<UScrollBox>();AppearanceGrid=WidgetTree->ConstructWidget<UWrapBox>();AppearanceGrid->SetInnerSlotPadding(FVector2D(4,4));Scroll->AddChild(AppearanceGrid);Col->AddChildToVerticalBox(Scroll)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
- auto* PageNav=WidgetTree->ConstructWidget<UHorizontalBox>();Button(WidgetTree,PageNav,TEXT("上一頁"))->OnClicked.AddDynamic(this,&UOKCharacterController::OnAppearancePrev);AppearancePageText=WidgetTree->ConstructWidget<UTextBlock>();PageNav->AddChild(AppearancePageText);Button(WidgetTree,PageNav,TEXT("下一頁"))->OnClicked.AddDynamic(this,&UOKCharacterController::OnAppearanceNext);Col->AddChild(PageNav);
+ auto* PageNav=WidgetTree->ConstructWidget<UHorizontalBox>();AppearancePrevButton=Button(WidgetTree,PageNav,OKReaderT(TEXT("reader.appearance.prev_page")));AppearancePrevButton->OnClicked.AddDynamic(this,&UOKCharacterController::OnAppearancePrev);AppearancePageText=WidgetTree->ConstructWidget<UTextBlock>();PageNav->AddChild(AppearancePageText);AppearanceNextButton=Button(WidgetTree,PageNav,OKReaderT(TEXT("reader.appearance.next_page")));AppearanceNextButton->OnClicked.AddDynamic(this,&UOKCharacterController::OnAppearanceNext);Col->AddChild(PageNav);
+}
+// 設定 › 介面 › 語言 changed: this screen's buttons and hints were written once, when it was built, so they are
+// written again here. The grid and the status line are redrawn by RebuildAppearancePage.
+void UOKCharacterController::RefreshAppearanceLabels()
+{
+ auto Say=[](UButton* B,const FString& Text){if(B)if(auto* T=Cast<UTextBlock>(B->GetContent()))T->SetText(FText::FromString(Text));};
+ Say(AppearanceOpenButton,OKReaderT(TEXT("reader.appearance.open_picker")));
+ Say(AddAccessoryButton,OKReaderT(TEXT("reader.appearance.add_accessory_slot")));
+ Say(AppearanceRandomButton,OKReaderT(TEXT("reader.appearance.random")));
+ Say(AppearanceResetButton,OKReaderT(TEXT("reader.appearance.reset_type")));
+ Say(AppearanceCloseButton,OKReaderT(TEXT("reader.appearance.close")));
+ Say(AppearanceRootButton,OKReaderT(TEXT("reader.appearance.go_game_folder")));
+ Say(AppearancePrevButton,OKReaderT(TEXT("reader.appearance.prev_page")));
+ Say(AppearanceNextButton,OKReaderT(TEXT("reader.appearance.next_page")));
+ if(AppearanceSearch)AppearanceSearch->SetHintText(FText::FromString(OKReaderT(TEXT("reader.appearance.search_hint"))));
+ RebuildAppearancePage();
 }
 void UOKCharacterController::RunAppearanceRequest(TSharedRef<FJsonObject> Request,TFunction<void(UOKCharacterController*,TSharedPtr<FJsonObject>,const FString&)> Complete,TSharedPtr<FOKAppearanceCardJob,ESPMode::ThreadSafe> CardJob){
  const FString Folder=FPaths::ProjectSavedDir()/TEXT("AppearanceEditor");IFileManager::Get().MakeDirectory(*Folder,true);const FString Id=FGuid::NewGuid().ToString(EGuidFormats::Digits),Input=Folder/(Id+TEXT(".request.json")),Output=Folder/(Id+TEXT(".report.json"));
- Request->SetStringField(TEXT("cache"),Folder/TEXT("cache"));FString Text;FJsonSerializer::Serialize(Request,TJsonWriterFactory<>::Create(&Text));if(!FFileHelper::SaveStringToFile(Text,*Input,FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)){Complete(this,nullptr,TEXT("無法寫入圖片選擇請求"));return;}
+ Request->SetStringField(TEXT("cache"),Folder/TEXT("cache"));FString Text;FJsonSerializer::Serialize(Request,TJsonWriterFactory<>::Create(&Text));if(!FFileHelper::SaveStringToFile(Text,*Input,FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)){Complete(this,nullptr,OKReaderT(TEXT("reader.appearance.request_write_failed")));return;}
  TWeakObjectPtr<UOKCharacterController> Weak(this);const FString Root=AppearanceRoot;
  FString CardInput,CardOutput,RequestTarget;Request->TryGetStringField(TEXT("card"),CardInput);Request->TryGetStringField(TEXT("output"),CardOutput);Request->TryGetStringField(TEXT("target"),RequestTarget);
  const bool bCatalog=Request->GetStringField(TEXT("action"))==TEXT("catalog");
@@ -111,15 +128,15 @@ void UOKCharacterController::RunAppearanceRequest(TSharedRef<FJsonObject> Reques
  // into both lambdas, so it is released whether the request succeeds, fails, or the window is gone by then; the quick
  // ones (the catalog) finish inside the half second the bar waits before showing, so nothing flashes.
  // ok-extract reports no steps inside this action, so the bar sweeps and the step name says what it is doing.
- const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(bCatalog?TEXT("整理外觀選項"):TEXT("套用外觀"));
- Busy->Report(-1.f,bCatalog?TEXT("讀出這個部位可選的樣式"):TEXT("產生外觀與可保存資源"));
+ const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(bCatalog?TEXT("reader.appearance.busy_catalog"):TEXT("reader.appearance.busy_apply")));
+ Busy->Report(-1.f,OKReaderT(bCatalog?TEXT("reader.appearance.busy_catalog_step"):TEXT("reader.appearance.busy_apply_step")));
  double RequestOutfit=0;Request->TryGetNumberField(TEXT("outfit"),RequestOutfit);TArray<uint8> RequestClothes;RequestClothes.Append(ClothesStates,9);
  const double Queued=FPlatformTime::Seconds();
  Async(EAsyncExecution::ThreadPool,[Weak,Input,Output,Root,CardInput,CardOutput,RequestTarget,RequestOutfit,RequestClothes,CardJob,Queued,bCatalog,ContextSelection,ContextGeneration,Busy,Complete=MoveTemp(Complete)]() mutable {
   if(CardJob)CardJob->QueueMs=(FPlatformTime::Seconds()-Queued)*1000.;
   FString Error;TSharedPtr<FJsonObject> Result;
   auto Execute=[&](FString& Failure){FString Text;if(!FOkSession::AppearanceRequest(Root,Input,Output,Failure))return false;
-   if(!FFileHelper::LoadFileToString(Text,*Output)||!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Result)||!Result){Failure=TEXT("無法讀取圖片選擇結果");return false;}bool Valid=true;if(Result->TryGetBoolField(TEXT("valid"),Valid)&&!Valid){Failure=TEXT("圖片選擇結果未通過驗證");return false;}return true;};
+   if(!FFileHelper::LoadFileToString(Text,*Output)||!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Result)||!Result){Failure=OKReaderT(TEXT("reader.appearance.result_read_failed"));return false;}bool Valid=true;if(Result->TryGetBoolField(TEXT("valid"),Valid)&&!Valid){Failure=OKReaderT(TEXT("reader.appearance.result_invalid"));return false;}return true;};
   const bool Succeeded=CardJob?CardJob->Run(CardInput,CardOutput,Execute,Error):Execute(Error);
   if(!Succeeded)Result.Reset();
   TSharedPtr<FOkAppearanceContext,ESPMode::ThreadSafe> PreparedContext;
@@ -177,7 +194,7 @@ void UOKCharacterController::RefreshAccessorySlots(){
   const int32 SlotIndex=FCString::Atoi(*Number);if(AccessorySlots.Contains(SlotIndex))continue;
   FString Label=TargetLabel(T);int32 Colon;if(Label.FindChar(TEXT('：'),Colon))Label=Label.Left(Colon);
   // What the slot holds now (the catalog's current), so the slot list says which slots are used.
-  const FString Prefix=FString::Printf(TEXT("accessory%d_"),SlotIndex);for(const auto& C:AppearanceCurrent)if(C.Key.StartsWith(Prefix)&&C.Value.IsValid()){FString Name;C.Value->TryGetStringField(TEXT("name"),Name);FString Item;C.Value->TryGetStringField(TEXT("item"),Item);if(!Name.IsEmpty())Label+=TEXT("：")+Name.Left(24)+(Item.IsEmpty()?TEXT("（來源缺失）"):TEXT(""));break;}
+  const FString Prefix=FString::Printf(TEXT("accessory%d_"),SlotIndex);for(const auto& C:AppearanceCurrent)if(C.Key.StartsWith(Prefix)&&C.Value.IsValid()){FString Name;C.Value->TryGetStringField(TEXT("name"),Name);FString Item;C.Value->TryGetStringField(TEXT("item"),Item);if(!Name.IsEmpty())Label+=TEXT("：")+Name.Left(24)+(Item.IsEmpty()?OKReaderT(TEXT("reader.appearance.source_missing")):FString());break;}
   AccessorySlots.Add(SlotIndex);Labels.Add(Label);
  }
  if(!AccessorySlots.Contains(AccessorySlot)&&AccessorySlots.Num())AccessorySlot=AccessorySlots[0];
@@ -196,18 +213,21 @@ FString UOKCharacterController::CurrentAppearanceNote() const{
  if(const FString* Applied=AppearanceSelectedKeys.Find(AppearanceTargetKey);Applied&&!Applied->IsEmpty()&&*Applied!=Item)
  {
   auto Shown=[](const TSharedPtr<FJsonObject>& Row){const TSharedPtr<FJsonObject>* E=nullptr;FString N;
-   if(Row->TryGetObjectField(TEXT("entry"),E)&&E->IsValid()){(*E)->TryGetStringField(TEXT("name"),N);if(N.IsEmpty())N=FString::Printf(TEXT("類型 %d"),int32((*E)->GetNumberField(TEXT("id"))));}
+   if(Row->TryGetObjectField(TEXT("entry"),E)&&E->IsValid()){(*E)->TryGetStringField(TEXT("name"),N);if(N.IsEmpty()){auto A=MakeShared<FJsonObject>();A->SetNumberField(TEXT("id"),(*E)->GetNumberField(TEXT("id")));N=OKReaderMsg(TEXT("reader.appearance.type_n"),A);}}
    return N;};
-  const FString Before=Name.IsEmpty()?FString():FString::Printf(TEXT("；套用前是「%s」"),*Name);
+  FString Before;if(!Name.IsEmpty()){auto A=MakeShared<FJsonObject>();A->SetStringField(TEXT("name"),Name);Before=OKReaderMsg(TEXT("reader.appearance.before_was"),A);}
+  auto Note=[&Before](const TCHAR* Id,const FString& Shown,int32 Page)
+  {auto A=MakeShared<FJsonObject>();A->SetStringField(TEXT("name"),Shown);A->SetNumberField(TEXT("page"),Page);A->SetStringField(TEXT("before"),Before);return OKReaderMsg(Id,A);};
   for(int32 I=0;I<AppearanceFiltered.Num();++I){const TSharedPtr<FJsonObject>& Row=AppearanceItems[AppearanceFiltered[I]];
-   if(Row->GetStringField(TEXT("key"))==*Applied)return FString::Printf(TEXT("\n目前是「%s」（剛套用，第 %d 頁，名稱前標 ▶%s）。"),*Shown(Row),I/32+1,*Before);}
-  for(const TSharedPtr<FJsonObject>& Row:AppearanceItems)if(Row->GetStringField(TEXT("key"))==*Applied)return FString::Printf(TEXT("\n目前是「%s」（剛套用，不在搜尋結果裡%s）。"),*Shown(Row),*Before);
-  return FString::Printf(TEXT("\n目前是剛套用的項目（不在這一類的清單裡%s）。"),*Before);
+   if(Row->GetStringField(TEXT("key"))==*Applied)return Note(TEXT("reader.appearance.now_applied_page"),Shown(Row),I/32+1);}
+  for(const TSharedPtr<FJsonObject>& Row:AppearanceItems)if(Row->GetStringField(TEXT("key"))==*Applied)return Note(TEXT("reader.appearance.now_applied_unlisted"),Shown(Row),0);
+  return Note(TEXT("reader.appearance.now_applied_elsewhere"),FString(),0);
  }
  if(!Current||!Current->IsValid())return FString();
- if(Item.IsEmpty())return FString::Printf(TEXT("\n目前是「%s」：來源缺失，這台沒裝 mod %s。"),*Name,Guid.IsEmpty()?TEXT("（無 GUID）"):*Guid);
- for(int32 I=0;I<AppearanceFiltered.Num();++I)if(AppearanceItems[AppearanceFiltered[I]]->GetStringField(TEXT("key"))==Item)return FString::Printf(TEXT("\n目前是「%s」（第 %d 頁，名稱前標 ▶）。"),*Name,I/32+1);
- return FString::Printf(TEXT("\n目前是「%s」（不在搜尋結果裡）。"),*Name);
+ auto Args=[&Name](int32 Page){auto A=MakeShared<FJsonObject>();A->SetStringField(TEXT("name"),Name);A->SetNumberField(TEXT("page"),Page);return A;};
+ if(Item.IsEmpty()){auto A=Args(0);A->SetStringField(TEXT("guid"),Guid.IsEmpty()?OKReaderT(TEXT("reader.appearance.no_guid")):Guid);return OKReaderMsg(TEXT("reader.appearance.now_missing_mod"),A);}
+ for(int32 I=0;I<AppearanceFiltered.Num();++I)if(AppearanceItems[AppearanceFiltered[I]]->GetStringField(TEXT("key"))==Item)return OKReaderMsg(TEXT("reader.appearance.now_page"),Args(I/32+1));
+ return OKReaderMsg(TEXT("reader.appearance.now_unlisted"),Args(0));
 }
 void UOKCharacterController::OnAccessorySlotChoice(FString Value,ESelectInfo::Type Type){
  if(bFillingAccessorySlots||!AccessorySlotChoice)return;
@@ -239,7 +259,7 @@ void UOKCharacterController::FillAppearanceTargets(const FString& Preferred){
  // SetSelectedOption fires OnAppearanceTarget only for a change: the page is built here otherwise.
  FString Key;for(auto T:AppearanceTargets)if(TargetLabel(T)==Chosen){Key=T->GetStringField(TEXT("key"));break;}
  if(Key!=AppearanceTargetKey||AppearanceButtons.IsEmpty())OnAppearanceTarget(Chosen,ESelectInfo::Direct);
- if(Labels.IsEmpty()&&AppearanceStatus)AppearanceStatus->SetText(FText::FromString(TEXT("這張卡沒有這一類可換的項目。")));
+ if(Labels.IsEmpty()&&AppearanceStatus)AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.nothing_here"))));
 }
 void UOKCharacterController::OnAppearanceGoRoot(){if(OnWantGameRootSettings)OnWantGameRootSettings();}
 // The catalog's status while it is built: the first build reads every abdata bundle and zipmod (minutes), later ones the
@@ -247,7 +267,8 @@ void UOKCharacterController::OnAppearanceGoRoot(){if(OnWantGameRootSettings)OnWa
 void UOKCharacterController::TickAppearanceCatalogStatus(){
  if(AppearanceCatalogStarted<=0||!bAppearanceBusy||!AppearanceStatus)return;
  const int32 Second=int32(FPlatformTime::Seconds()-AppearanceCatalogStarted);if(Second==AppearanceCatalogShownSecond)return;AppearanceCatalogShownSecond=Second;
- AppearanceStatus->SetText(FText::FromString(FString::Printf(TEXT("正在建立外觀目錄（讀遊戲的 abdata 與 mods），第一次約需數分鐘，之後會快取…已 %d 秒"),Second)));
+ auto Args=MakeShared<FJsonObject>();Args->SetNumberField(TEXT("seconds"),Second);
+ AppearanceStatus->SetText(FText::FromString(OKReaderMsg(TEXT("reader.appearance.building"),Args)));
 }
 // A path that was set but is not there must not read as "nothing is set": the folder can be renamed or on a
 // drive that is not mounted, and then every picker page is simply empty with nothing said (2026-11-19: the
@@ -255,10 +276,11 @@ void UOKCharacterController::TickAppearanceCatalogStatus(){
 FString UOKCharacterController::GameRootProblem() const
 {
  auto* Root=UKKGameRoot::Get();const FString Dir=Root?Root->Root:FString();
- if(Dir.IsEmpty())return TEXT("沒有設定遊戲資料夾");
- if(!IFileManager::Get().DirectoryExists(*Dir))return FString::Printf(TEXT("設定的遊戲資料夾不存在：%s"),*Dir);
- if(!IFileManager::Get().DirectoryExists(*(Dir/TEXT("abdata"))))return FString::Printf(TEXT("設定的資料夾底下沒有 abdata/：%s"),*Dir);
- if(!IFileManager::Get().DirectoryExists(*(Dir/TEXT("mods"))))return FString::Printf(TEXT("設定的資料夾底下沒有 mods/：%s"),*Dir);
+ if(Dir.IsEmpty())return OKReaderT(TEXT("reader.appearance.no_game_folder"));
+ auto Says=[&Dir](const TCHAR* Id){auto A=MakeShared<FJsonObject>();A->SetStringField(TEXT("path"),Dir);return OKReaderMsg(Id,A);};
+ if(!IFileManager::Get().DirectoryExists(*Dir))return Says(TEXT("reader.appearance.game_folder_missing"));
+ if(!IFileManager::Get().DirectoryExists(*(Dir/TEXT("abdata"))))return Says(TEXT("reader.appearance.no_abdata"));
+ if(!IFileManager::Get().DirectoryExists(*(Dir/TEXT("mods"))))return Says(TEXT("reader.appearance.no_mods"));
  return FString();
 }
 void UOKCharacterController::RefreshAppearanceCatalog(bool bSelectNewestSlot){
@@ -274,15 +296,15 @@ void UOKCharacterController::RefreshAppearanceCatalog(bool bSelectNewestSlot){
   UE_LOG(LogTemp,Warning,TEXT("OK appearance catalogue unavailable: %s"),*Problem);
   // Loud on the reader's own screen too, not only on the Gallery's status line: a Root that was set but is not
   // there used to leave every picker page blank with nothing said.
-  ScreenNote(7,20.f,FColor::Red,Problem+TEXT("\n到「設定 › 遊戲目錄」重新指定含 abdata/ 與 mods/ 的原作資料夾。"));
-  AppearanceStatus->SetText(FText::FromString(TEXT("要先在「設定 › 遊戲目錄」指定遊戲資料夾（含 abdata/ 與 mods/ 的原作資料夾）才有選項；")+Where));
+  ScreenNote(7,20.f,FColor::Red,Problem+OKReaderT(TEXT("reader.appearance.go_set_root")));
+  AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.need_game_folder"))+Where));
   if(AppearanceRootButton)AppearanceRootButton->SetVisibility(ESlateVisibility::Visible);
   return;
  }
  if(AppearanceRootButton)AppearanceRootButton->SetVisibility(ESlateVisibility::Collapsed);
  bAppearanceBusy=true;AppearanceCatalogStarted=FPlatformTime::Seconds();AppearanceCatalogShownSecond=-1;TickAppearanceCatalogStatus();auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("catalog"));R->SetStringField(TEXT("card"),Entries[SelectedIndex].Path);R->SetNumberField(TEXT("outfit"),OutfitIndex);
  const int32 Selection=SelectedIndex,Outfit=OutfitIndex,Generation=LoadGeneration;
- RunAppearanceRequest(R,[Selection,Outfit,Generation,bSelectNewestSlot](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Error){G->bAppearanceBusy=false;G->AppearanceCatalogStarted=0;if(Selection!=G->SelectedIndex||Outfit!=G->OutfitIndex||Generation!=G->LoadGeneration)return;if(!Data){G->AppearanceStatus->SetText(FText::FromString(TEXT("外觀目錄讀取失敗：")+Error));return;}
+ RunAppearanceRequest(R,[Selection,Outfit,Generation,bSelectNewestSlot](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Error){G->bAppearanceBusy=false;G->AppearanceCatalogStarted=0;if(Selection!=G->SelectedIndex||Outfit!=G->OutfitIndex||Generation!=G->LoadGeneration)return;if(!Data){G->AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.catalog_failed"))+Error));return;}
   G->AppearanceTargets.Reset();G->AppearanceItems.Reset();G->AppearanceTarget->ClearOptions();
   for(auto V:Data->GetArrayField(TEXT("targets")))G->AppearanceTargets.Add(V->AsObject());for(auto V:Data->GetArrayField(TEXT("items")))G->AppearanceItems.Add(V->AsObject());
   // What the card has now: marked in the grid; a mod not installed here is told in the status line.
@@ -311,20 +333,23 @@ void UOKCharacterController::OnAddAccessorySlot(){ApplyAppearanceItem(TEXT("__ad
 void UOKCharacterController::RebuildAppearancePage(){
  if(!AppearanceGrid||bAppearanceBusy)return;int32 Category=-1;for(auto T:AppearanceTargets)if(T->GetStringField(TEXT("key"))==AppearanceTargetKey)Category=T->GetIntegerField(TEXT("category"));
  const FString Search=AppearanceSearch->GetText().ToString();AppearanceFiltered.Reset();for(int32 I=0;I<AppearanceItems.Num();++I){auto Item=AppearanceItems[I];auto E=Item->GetObjectField(TEXT("entry"));if(E->GetIntegerField(TEXT("category_no"))!=Category)continue;
-  const FString Text=(Item->GetStringField(TEXT("source")).IsEmpty()?TEXT("原始遊戲 類型 "):TEXT("模組 類型 "))+E->GetStringField(TEXT("name"))+TEXT(" ")+FString::FromInt(E->GetIntegerField(TEXT("id")))+TEXT(" ")+Item->GetStringField(TEXT("source"));if(!Search.IsEmpty()&&!Text.Contains(Search))continue;AppearanceFiltered.Add(I);}
+  // The haystack is what the tiles show, so a search in the reader's language finds what is on screen.
+  const FString Text=OKReaderT(Item->GetStringField(TEXT("source")).IsEmpty()?TEXT("reader.appearance.stock"):TEXT("reader.appearance.mod"))+TEXT(" ")+OKReaderT(TEXT("reader.appearance.type_word"))+TEXT(" ")+E->GetStringField(TEXT("name"))+TEXT(" ")+FString::FromInt(E->GetIntegerField(TEXT("id")))+TEXT(" ")+Item->GetStringField(TEXT("source"));if(!Search.IsEmpty()&&!Text.Contains(Search))continue;AppearanceFiltered.Add(I);}
  // A target just chosen opens on the page of what the card has.
  if(bAppearanceJumpToChosen){bAppearanceJumpToChosen=false;const FString Chosen=AppearanceSelectedKeys.FindRef(AppearanceTargetKey);if(!Chosen.IsEmpty())for(int32 I=0;I<AppearanceFiltered.Num();++I)if(AppearanceItems[AppearanceFiltered[I]]->GetStringField(TEXT("key"))==Chosen){AppearancePage=I/32;break;}}
  AppearancePage=FMath::Clamp(AppearancePage,0,FMath::Max(0,(AppearanceFiltered.Num()-1)/32));++AppearancePageGeneration;AppearanceGrid->ClearChildren();AppearanceButtons.Reset();AppearanceTextures.Reset();
  for(int32 At=AppearancePage*32;At<FMath::Min((AppearancePage+1)*32,AppearanceFiltered.Num());++At){auto Item=AppearanceItems[AppearanceFiltered[At]];auto E=Item->GetObjectField(TEXT("entry"));auto* B=WidgetTree->ConstructWidget<UOKAppearanceButton>();B->Owner=this;B->ItemKey=Item->GetStringField(TEXT("key"));B->OnClicked.AddDynamic(B,&UOKAppearanceButton::SelectItem);B->SetToolTipText(FText::FromString(E->GetStringField(TEXT("name"))+TEXT("\n")+Item->GetStringField(TEXT("source"))));
   B->bChosen=AppearanceSelectedKeys.FindRef(AppearanceTargetKey)==B->ItemKey;if(B->bChosen)B->SetBackgroundColor(FLinearColor(.95,.45,.25));auto* Box=WidgetTree->ConstructWidget<USizeBox>();Box->SetWidthOverride(124);auto* Col=WidgetTree->ConstructWidget<UVerticalBox>();Box->SetContent(Col);B->SetContent(Box);
-  B->Thumbnail=WidgetTree->ConstructWidget<UImage>();B->Thumbnail->SetDesiredSizeOverride(FVector2D(104,104));auto* ThumbBox=WidgetTree->ConstructWidget<USizeBox>();ThumbBox->SetWidthOverride(104);ThumbBox->SetHeightOverride(104);ThumbBox->SetContent(B->Thumbnail);Col->AddChild(ThumbBox);B->ThumbnailStatus=WidgetTree->ConstructWidget<UTextBlock>();B->ThumbnailStatus->SetText(FText::FromString(TEXT("讀取縮圖…")));B->ThumbnailStatus->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",12));Col->AddChild(B->ThumbnailStatus);auto* Text=WidgetTree->ConstructWidget<UTextBlock>();Text->SetText(FText::FromString(FString::Printf(TEXT("類型 %d · %s"),E->GetIntegerField(TEXT("id")),Item->GetStringField(TEXT("source")).IsEmpty()?TEXT("原始遊戲"):TEXT("模組"))));Text->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",14));Text->SetAutoWrapText(true);Col->AddChild(Text);B->Caption=Text;AppearanceGrid->AddChild(B);AppearanceButtons.Add(B);
+  B->Thumbnail=WidgetTree->ConstructWidget<UImage>();B->Thumbnail->SetDesiredSizeOverride(FVector2D(104,104));auto* ThumbBox=WidgetTree->ConstructWidget<USizeBox>();ThumbBox->SetWidthOverride(104);ThumbBox->SetHeightOverride(104);ThumbBox->SetContent(B->Thumbnail);Col->AddChild(ThumbBox);B->ThumbnailStatus=WidgetTree->ConstructWidget<UTextBlock>();B->ThumbnailStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.thumb_loading"))));B->ThumbnailStatus->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",12));Col->AddChild(B->ThumbnailStatus);auto* Text=WidgetTree->ConstructWidget<UTextBlock>();{auto A=MakeShared<FJsonObject>();A->SetNumberField(TEXT("id"),E->GetIntegerField(TEXT("id")));A->SetStringField(TEXT("source"),OKReaderT(Item->GetStringField(TEXT("source")).IsEmpty()?TEXT("reader.appearance.stock"):TEXT("reader.appearance.mod")));Text->SetText(FText::FromString(OKReaderMsg(TEXT("reader.appearance.tile_caption"),A)));}Text->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",14));Text->SetAutoWrapText(true);Col->AddChild(Text);B->Caption=Text;AppearanceGrid->AddChild(B);AppearanceButtons.Add(B);
  }
- AppearancePageText->SetText(FText::FromString(FString::Printf(TEXT("%d／%d 頁"),AppearancePage+1,FMath::Max(1,(AppearanceFiltered.Num()+31)/32))));AppearanceStatus->SetText(FText::FromString(FString::Printf(TEXT("共 %d 個項目；點選圖片套用，原始卡片不會被覆寫。"),AppearanceFiltered.Num())+CurrentAppearanceNote()));LoadAppearanceThumbnails();
+ {auto A=MakeShared<FJsonObject>();A->SetNumberField(TEXT("page"),AppearancePage+1);A->SetNumberField(TEXT("pages"),FMath::Max(1,(AppearanceFiltered.Num()+31)/32));AppearancePageText->SetText(FText::FromString(OKReaderMsg(TEXT("reader.appearance.page_of"),A)));}
+ {auto A=MakeShared<FJsonObject>();A->SetNumberField(TEXT("count"),AppearanceFiltered.Num());AppearanceStatus->SetText(FText::FromString(OKReaderMsg(TEXT("reader.appearance.item_count"),A)+CurrentAppearanceNote()));}
+ LoadAppearanceThumbnails();
 }
 void UOKCharacterController::LoadAppearanceThumbnails(){
  if(bAppearanceThumbBusy||AppearanceButtons.IsEmpty())return;const int32 Generation=AppearancePageGeneration;bAppearanceThumbBusy=true;auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("thumbnails"));TArray<TSharedPtr<FJsonValue>> Keys;for(UOKAppearanceButton* B:AppearanceButtons)Keys.Add(MakeShared<FJsonValueString>(B->ItemKey));R->SetArrayField(TEXT("keys"),Keys);
- RunAppearanceRequest(R,[Generation](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Error){G->bAppearanceThumbBusy=false;if(Generation!=G->AppearancePageGeneration){G->LoadAppearanceThumbnails();return;}if(!Data){G->AppearanceStatus->SetText(FText::FromString(TEXT("縮圖讀取失敗：")+Error));return;}
-  for(auto V:Data->GetArrayField(TEXT("thumbnails"))){auto Row=V->AsObject();FString Path;Row->TryGetStringField(TEXT("path"),Path);for(UOKAppearanceButton* B:G->AppearanceButtons)if(B->ItemKey==Row->GetStringField(TEXT("key"))){UTexture2D* T=nullptr;T=G->CachedThumb(Path);if(T){G->AppearanceTextures.Add(T);B->Thumbnail->SetBrushFromTexture(T);B->ThumbnailStatus->SetVisibility(ESlateVisibility::Collapsed);}else B->ThumbnailStatus->SetText(FText::FromString(TEXT("素材未提供縮圖")));}}
+ RunAppearanceRequest(R,[Generation](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Error){G->bAppearanceThumbBusy=false;if(Generation!=G->AppearancePageGeneration){G->LoadAppearanceThumbnails();return;}if(!Data){G->AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.thumb_failed"))+Error));return;}
+  for(auto V:Data->GetArrayField(TEXT("thumbnails"))){auto Row=V->AsObject();FString Path;Row->TryGetStringField(TEXT("path"),Path);for(UOKAppearanceButton* B:G->AppearanceButtons)if(B->ItemKey==Row->GetStringField(TEXT("key"))){UTexture2D* T=nullptr;T=G->CachedThumb(Path);if(T){G->AppearanceTextures.Add(T);B->Thumbnail->SetBrushFromTexture(T);B->ThumbnailStatus->SetVisibility(ESlateVisibility::Collapsed);}else B->ThumbnailStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.no_thumb"))));}}
  });
 }
 bool UOKCharacterController::MaterializeAppearance(TFunction<void(UOKCharacterController*)> Complete){
@@ -334,13 +359,13 @@ bool UOKCharacterController::MaterializeAppearance(TFunction<void(UOKCharacterCo
  const FString Output=AppearanceWorkFolder(Entries[SelectedIndex].Path)/(FGuid::NewGuid().ToString(EGuidFormats::Digits)+TEXT(".png"));
  const FString Before=Entries[SelectedIndex].Path;const int32 Selection=SelectedIndex,Generation=LoadGeneration,Outfit=OutfitIndex;
  bAppearanceBusy=true;SetIsEnabled(false);TWeakObjectPtr<UOKCharacterController> Weak(this);
- const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("寫入人物卡"));
+ const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.appearance.busy_write_card")));
  Async(EAsyncExecution::ThreadPool,[Weak,Job,Output,Before,Selection,Generation,Outfit,Busy,Complete=MoveTemp(Complete)]() mutable {
   FString Error;const bool Saved=UKKCardWriter::SaveWithEdits(Job->Card,Output,Error);
   AsyncTask(ENamedThreads::GameThread,[Weak,Job,Output,Before,Selection,Generation,Outfit,Saved,Error,Busy,Complete=MoveTemp(Complete)]() mutable {
    auto* G=Weak.Get();if(!G)return;G->bAppearanceBusy=false;G->SetIsEnabled(true);
    if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;
-   if(!Saved){if(G->AppearanceStatus)G->AppearanceStatus->SetText(FText::FromString(TEXT("保存目前外觀失敗，保留編輯供重試：")+Error));return;}
+   if(!Saved){if(G->AppearanceStatus)G->AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.save_failed"))+Error));return;}
    G->Selected=MoveTemp(Job->Card);G->SetWorkingCardPath(Output);
    if(G->PreviewCardPath==Before)G->PreviewCardPath=Output;
    if(G->AppearanceContextPath==Before)G->AppearanceContextPath=Output;
@@ -365,10 +390,10 @@ bool UOKCharacterController::ApplyPreparedAppearance(const FString& Key){
  CopyPendingHeadEdits(Selected,Job->Card);Job->SnapshotMs=(FPlatformTime::Seconds()-SnapshotAt)*1000.;
  const int32 Selection=SelectedIndex,Generation=LoadGeneration,Outfit=OutfitIndex;
  bAppearanceBusy=true;if(ShapePanel)ShapePanel->SetIsEnabled(false);AppearanceTarget->SetIsEnabled(false);AppearanceSearch->SetIsEnabled(false);
- AppearanceStatus->SetText(FText::FromString(TEXT("正在套用外觀…")));
+ AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.applying"))));
  TWeakObjectPtr<UOKCharacterController> Weak(this);
  const double Queued=FPlatformTime::Seconds();
- const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("套用外觀"));
+ const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.appearance.busy_apply")));
  Async(EAsyncExecution::ThreadPool,[Weak,Context,Job,Selection,Generation,Outfit,Target,Key,Queued,Busy]{
   Job->QueueMs=(FPlatformTime::Seconds()-Queued)*1000.;
   FString Error;double Start=FPlatformTime::Seconds();auto Candidate=Context->Prepare(Target,Key,Error);
@@ -415,7 +440,7 @@ bool UOKCharacterController::ApplyPreparedAppearance(const FString& Key){
    // Selection does not change the catalog or thumbnails. Keep existing
    // widgets/textures rather than decoding and uploading the entire page.
    for(UOKAppearanceButton* B:G->AppearanceButtons)B->bChosen=B->ItemKey==Key,B->SetBackgroundColor(B->ItemKey==Key?FLinearColor(.95f,.45f,.25f):FLinearColor::White);
-   G->AppearanceStatus->SetText(FText::FromString(TEXT("外觀已套用；另存時會保存完整角色資源。")));
+   G->AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.applied"))));
   });
  });
  return true;
@@ -432,9 +457,9 @@ bool UOKCharacterController::ApplyPreparedGeometry(const FString& Key){
  CopyPendingHeadEdits(Selected,Job->Card);Job->SnapshotMs=(FPlatformTime::Seconds()-SnapshotAt)*1000.;
  const int32 Selection=SelectedIndex,Generation=LoadGeneration,Outfit=OutfitIndex;
  bAppearanceBusy=true;if(ShapePanel)ShapePanel->SetIsEnabled(false);AppearanceTarget->SetIsEnabled(false);AppearanceSearch->SetIsEnabled(false);
- AppearanceStatus->SetText(FText::FromString(TEXT("正在套用外觀…")));
+ AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.applying"))));
  TWeakObjectPtr<UOKCharacterController> Weak(this);const double Queued=FPlatformTime::Seconds();
- const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(TEXT("套用外觀"));
+ const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.appearance.busy_apply")));
  Async(EAsyncExecution::ThreadPool,[Weak,Context,Job,Selection,Generation,Outfit,Target,Key,Queued,Busy]{
   Job->QueueMs=(FPlatformTime::Seconds()-Queued)*1000.;
   FString Error;double Start=FPlatformTime::Seconds();auto Candidate=Context->PrepareGeometry(Target,Key,Error);
@@ -471,7 +496,7 @@ bool UOKCharacterController::ApplyPreparedGeometry(const FString& Key){
    G->AppearanceLastTiming->SetNumberField(TEXT("metadata_copy_ms"),MetadataCopyMs);G->AppearanceLastTiming->SetNumberField(TEXT("output_read_ms"),Job->ReadMs);
    G->AppearanceLastTiming->SetNumberField(TEXT("output_save_ms"),Job->SaveMs);G->AppearanceLastTiming->SetNumberField(TEXT("preview_commit_ms"),(FPlatformTime::Seconds()-Start)*1000.);
    for(UOKAppearanceButton* B:G->AppearanceButtons)B->bChosen=B->ItemKey==Key,B->SetBackgroundColor(B->ItemKey==Key?FLinearColor(.95f,.45f,.25f):FLinearColor::White);
-   G->AppearanceStatus->SetText(FText::FromString(TEXT("外觀已套用；另存時會保存完整角色資源。")));
+   G->AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.applied"))));
   });
  });
  return true;
@@ -483,9 +508,9 @@ void UOKCharacterController::ApplyAppearanceItem(const FString& Key){
  if(bAddSlot){auto* Root=UKKGameRoot::Get();AppearanceRoot=Root?Root->Root:FString();}
  const FString Folder=AppearanceWorkFolder(Entries[SelectedIndex].Path),Id=FGuid::NewGuid().ToString(EGuidFormats::Digits),Input=Folder/(Id+TEXT(".input.png")),Output=Folder/(Id+TEXT(".png"));IFileManager::Get().MakeDirectory(*Folder,true);
  auto CardJob=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
- bAppearanceBusy=true;if(ShapePanel)ShapePanel->SetIsEnabled(false);AppearancePanel->SetVisibility(ESlateVisibility::Visible);AppearanceTarget->SetIsEnabled(false);AppearanceSearch->SetIsEnabled(false);AppearanceStatus->SetText(FText::FromString(TEXT("正在套用素材與建立可保存資源，完成後更新角色…")));auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),bAddSlot?TEXT("accessory_slot_add"):TEXT("apply"));R->SetStringField(TEXT("card"),Input);R->SetStringField(TEXT("output"),Output);R->SetStringField(TEXT("resources"),OKPortableSplitResources());R->SetStringField(TEXT("target"),AppearanceTargetKey);R->SetStringField(TEXT("item"),Key);R->SetNumberField(TEXT("outfit"),OutfitIndex);
+ bAppearanceBusy=true;if(ShapePanel)ShapePanel->SetIsEnabled(false);AppearancePanel->SetVisibility(ESlateVisibility::Visible);AppearanceTarget->SetIsEnabled(false);AppearanceSearch->SetIsEnabled(false);AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.applying_assets"))));auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),bAddSlot?TEXT("accessory_slot_add"):TEXT("apply"));R->SetStringField(TEXT("card"),Input);R->SetStringField(TEXT("output"),Output);R->SetStringField(TEXT("resources"),OKPortableSplitResources());R->SetStringField(TEXT("target"),AppearanceTargetKey);R->SetStringField(TEXT("item"),Key);R->SetNumberField(TEXT("outfit"),OutfitIndex);
  const int32 Selection=SelectedIndex,Generation=LoadGeneration,Outfit=OutfitIndex;const FString Target=AppearanceTargetKey;
- RunAppearanceRequest(R,[Selection,Generation,Outfit,Target,Key,Output,CardJob](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){G->bAppearanceBusy=false;if(G->ShapePanel)G->ShapePanel->SetIsEnabled(true);G->AppearanceTarget->SetIsEnabled(true);G->AppearanceSearch->SetIsEnabled(true);if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;if(!Data){G->AppearanceStatus->SetText(FText::FromString(TEXT("外觀素材套用失敗，保留目前角色：")+Failure));return;}
+ RunAppearanceRequest(R,[Selection,Generation,Outfit,Target,Key,Output,CardJob](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){G->bAppearanceBusy=false;if(G->ShapePanel)G->ShapePanel->SetIsEnabled(true);G->AppearanceTarget->SetIsEnabled(true);G->AppearanceSearch->SetIsEnabled(true);if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration||Outfit!=G->OutfitIndex)return;if(!Data){G->AppearanceStatus->SetText(FText::FromString(OKReaderT(TEXT("reader.appearance.apply_failed"))+Failure));return;}
   G->AppearanceLastTiming=MakeShared<FJsonObject>();
   G->AppearanceLastTiming->SetNumberField(TEXT("input_save_ms"),CardJob->SaveMs);G->AppearanceLastTiming->SetNumberField(TEXT("native_request_ms"),CardJob->RequestMs);
   G->AppearanceLastTiming->SetNumberField(TEXT("output_read_ms"),CardJob->ReadMs);G->AppearanceLastTiming->SetNumberField(TEXT("preview_session_prepare_ms"),CardJob->PreviewPrepareMs);
@@ -512,14 +537,14 @@ void UOKCharacterController::RequestEyeOverlays(){
  auto CardJob=MakeShared<FOKAppearanceCardJob,ESPMode::ThreadSafe>(Selected);
  auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("action"),TEXT("eye_overlays"));R->SetStringField(TEXT("card"),Input);R->SetNumberField(TEXT("outfit"),OutfitIndex);
  if(auto* GameRoot=UKKGameRoot::Get())AppearanceRoot=GameRoot->Root;	// as the catalog: the request reads the game's abdata
- bEyeOverlayBusy=true;EyeOverlayStatus=TEXT("正在讀取這張卡的瞳孔覆蓋貼圖…");++EyeOverlayGeneration;
+ bEyeOverlayBusy=true;EyeOverlayStatus=OKReaderT(TEXT("reader.appearance.pupil_reading"));++EyeOverlayGeneration;
  const int32 Selection=SelectedIndex;
  RunAppearanceRequest(R,[Selection](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){
   G->bEyeOverlayBusy=false;++G->EyeOverlayGeneration;
   if(Selection!=G->SelectedIndex)return;
   bool bValid=false;if(Data)Data->TryGetBoolField(TEXT("valid"),bValid);
   G->EyeOverlayStatus.Reset();
-  if(!Data||!bValid){G->EyeOverlayData.Reset();FString Why=Failure;if(Data)Data->TryGetStringField(TEXT("error"),Why);G->EyeOverlayStatus=TEXT("讀不到瞳孔覆蓋貼圖：")+Why;return;}
+  if(!Data||!bValid){G->EyeOverlayData.Reset();FString Why=Failure;if(Data)Data->TryGetStringField(TEXT("error"),Why);G->EyeOverlayStatus=OKReaderT(TEXT("reader.appearance.pupil_read_failed"))+Why;return;}
   G->EyeOverlayData=Data;G->EyeOverlayCard=G->Entries.IsValidIndex(G->SelectedIndex)?G->Entries[G->SelectedIndex].Path:FString();G->EyeOverlayStatus.Reset();
   UE_LOG(LogTemp,Display,TEXT("Eye overlays read: slots=%d candidates=%d"),Data->GetArrayField(TEXT("slots")).Num(),Data->GetArrayField(TEXT("candidates")).Num());
  },CardJob);
@@ -532,14 +557,14 @@ void UOKCharacterController::SetEyeOverlay(const FString& Material,const FString
  R->SetStringField(TEXT("resources"),OKPortableSplitResources());R->SetNumberField(TEXT("outfit"),OutfitIndex);
  R->SetStringField(TEXT("material"),Material);R->SetStringField(TEXT("property"),Property);if(!Candidate.IsEmpty())R->SetStringField(TEXT("candidate"),Candidate);
  if(auto* GameRoot=UKKGameRoot::Get())AppearanceRoot=GameRoot->Root;
- bEyeOverlayBusy=true;EyeOverlayStatus=Candidate.IsEmpty()?TEXT("正在清掉這個槽位的覆蓋貼圖…"):TEXT("正在套用覆蓋貼圖，完成後更新角色…");++EyeOverlayGeneration;
+ bEyeOverlayBusy=true;EyeOverlayStatus=Candidate.IsEmpty()?OKReaderT(TEXT("reader.appearance.overlay_clearing")):OKReaderT(TEXT("reader.appearance.overlay_applying"));++EyeOverlayGeneration;
  UE_LOG(LogTemp,Display,TEXT("Eye overlay set material=%s property=%s candidate=%s"),*Material,*Property,Candidate.IsEmpty()?TEXT("(clear)"):*Candidate);
  const int32 Selection=SelectedIndex,Generation=LoadGeneration;
  RunAppearanceRequest(R,[Selection,Generation,Output,CardJob](UOKCharacterController* G,TSharedPtr<FJsonObject> Data,const FString& Failure){
   G->bEyeOverlayBusy=false;++G->EyeOverlayGeneration;
   if(Selection!=G->SelectedIndex||Generation!=G->LoadGeneration)return;
   bool bValid=false;if(Data)Data->TryGetBoolField(TEXT("valid"),bValid);
-  if(!Data||!bValid){FString Why=Failure;if(Data)Data->TryGetStringField(TEXT("error"),Why);G->EyeOverlayStatus=TEXT("覆蓋貼圖套用失敗，保留目前角色：")+Why;return;}
+  if(!Data||!bValid){FString Why=Failure;if(Data)Data->TryGetStringField(TEXT("error"),Why);G->EyeOverlayStatus=OKReaderT(TEXT("reader.appearance.overlay_failed"))+Why;return;}
   // As an appearance item: the new work card becomes the selection, the head textures follow it.
   G->Selected=MoveTemp(CardJob->Card);G->SetWorkingCardPath(Output);G->bIndependentCards=true;
   FString UpdateError;const bool Incremental=CardJob->AppearanceSession&&IsValid(G->PreviewActor.Get())&&G->PreviewActor->ApplyHeadTextureSession(*CardJob->AppearanceSession,UpdateError);

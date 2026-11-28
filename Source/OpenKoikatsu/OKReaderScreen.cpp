@@ -766,6 +766,20 @@ UOKDreamControl* UOKReaderScreen::MakeOwnToggle(UDreamWidget* Into,const FString
 	return C;
 }
 
+// A row whose buttons move to the next line when they do not fit the panel's width. Every label on this screen comes
+// out of the text table now, so a word's width changes with the language: English "Choose the card folder" is wider
+// than 選擇人物卡目錄 and used to be cut off by the left panel's edge (2026-11-28). A row that wraps costs nothing
+// where the labels do fit -- it draws exactly as the horizontal row did.
+UDreamWidget* UOKReaderScreen::MakeWrapPanel(UDreamWidget* Into,float Spacing)
+{
+	UDreamWidget* W=UDreamUIBPLibrary::ConstructWidget(this,TEXT("Row"),nullptr);
+	if(!W)return nullptr;
+	if(auto* L=W->CreateNewLayoutContainer<UDreamLayoutContainerWrapBox>())L->SetSpacing(FVector2D(Spacing,Spacing));
+	W->SetSizeDelta(FVector2D::ZeroVector);
+	if(Into)AddToHost(Into,W,false);
+	return W;
+}
+
 UDreamWidget* UOKReaderScreen::MakePanel(UDreamWidget* Into,bool bHorizontal,float Spacing)
 {
 	UDreamWidget* W=UDreamUIBPLibrary::ConstructWidget(this,bHorizontal?TEXT("Row"):TEXT("Column"),nullptr);
@@ -2493,7 +2507,7 @@ void UOKReaderScreen::BuildCardGrid(UDreamWidget* Page,bool bClothes)
 		// Where the cards on the wall come from: open that folder, or pick another one. The choice is the user's own
 		// setting (UKKCardWorkspace, as 設定 › 遊戲目錄 saves its paths), so the next start lists the same folder.
 		TWeakObjectPtr<UOKCharacterController> WeakG(G);
-		UDreamWidget* Row=MakePanel(Page,true,6.f);
+		UDreamWidget* Row=MakeWrapPanel(Page,6.f);
 		MakeOwnButton(Row,OKReaderT(TEXT("reader.cards.open_card_folder")),[WeakG]()
 		{
 			UOKCharacterController* C=WeakG.Get();if(!C)return;
@@ -2991,7 +3005,7 @@ void UOKReaderScreen::BuildGameRootPage(UDreamWidget* Page)
 		Text(Into,Caption);
 		// The path on a line of its own (a folder path is long), the buttons under it.
 		UOKDreamControl* Input=MakeControl(TEXT("Input"),Into);
-		UDreamWidget* Row=MakePanel(Into,true,6.f);
+		UDreamWidget* Row=MakeWrapPanel(Into,6.f);
 		if(Input)
 		{
 			Input->PathName=Name;	// the game MCP's key, one per field: Dream/設定／介面›遊戲目錄›<Name>
