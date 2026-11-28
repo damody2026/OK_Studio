@@ -34,6 +34,55 @@ static FObject Number(const FString& Key,const FString& Label,double Value,doubl
  // pregnancy, style) keep the hard limit they always had. A row whose data the game does not bound drops them (shape.*).
  P->SetNumberField(TEXT("limit_min"),Min);P->SetNumberField(TEXT("limit_max"),Max);return P;
 }
+// Controls whose widget carries no text of its own: no checkbox label, no label box beside it, no tooltip. Their
+// name in the reader's own words, keyed by the控制項's UPROPERTY name, so `controls` reads as something a person
+// (or another agent) understands instead of echoing the key back (walkthrough UI-5,
+// Docs/READER_WALKTHROUGH_FINDINGS_20261128.md). AGENTS.md asks that a new control be readable and settable through
+// MCP; a key standing in for a label is only half of that. A new control with no on-screen text belongs here.
+const TMap<FString,FString>& NamedControls()
+{
+ static const TMap<FString,FString> Names={
+  {TEXT("control.AccessorySlotChoice"),TEXT("飾品欄位")},
+  {TEXT("control.AppearanceSearch"),TEXT("外觀搜尋（名稱、編號或模組來源）")},
+  {TEXT("control.AppearanceTarget"),TEXT("外觀部位")},
+  {TEXT("control.BoneCategoryCombo"),TEXT("骨骼分類")},
+  {TEXT("control.CardDirectoryInput"),TEXT("卡片資料夾")},
+  {TEXT("control.CardSourceCombo"),TEXT("卡片來源")},
+  {TEXT("control.EditorWidthInput"),TEXT("編輯欄寬度")},
+  {TEXT("control.FaceOpenSliders.0"),TEXT("眼睛開合")},
+  {TEXT("control.FaceOpenSliders.1"),TEXT("眉毛開合")},
+  {TEXT("control.GameSceneCombo"),TEXT("遊戲場景")},
+  {TEXT("control.GameSourceCombo"),TEXT("遊戲動畫來源")},
+  {TEXT("control.GameSourceInput"),TEXT("遊戲動畫來源路徑")},
+  {TEXT("control.GazeSliders.0"),TEXT("左眼視線")},
+  {TEXT("control.GazeSliders.1"),TEXT("右眼視線")},
+  {TEXT("control.GazeSliders.2"),TEXT("視線上下")},
+  {TEXT("control.HandCombos.0"),TEXT("左手動作甲")},
+  {TEXT("control.HandCombos.1"),TEXT("左手動作乙")},
+  {TEXT("control.HandCombos.2"),TEXT("右手動作甲")},
+  {TEXT("control.HandCombos.3"),TEXT("右手動作乙")},
+  {TEXT("control.MouthOpenSlider"),TEXT("嘴巴開合")},
+  {TEXT("control.NicknameBox"),TEXT("暱稱")},
+  {TEXT("control.OutfitCombo"),TEXT("服裝")},
+  {TEXT("control.OutputDirectoryInput"),TEXT("另存資料夾")},
+  {TEXT("control.PairCategoryCombo"),TEXT("配對動作分類")},
+  {TEXT("control.PairCombo"),TEXT("配對動作")},
+  {TEXT("control.PairSpeedSlider"),TEXT("配對播放速度")},
+  {TEXT("control.PairStateCombo"),TEXT("配對狀態")},
+  {TEXT("control.PhysicsSoftnessSlider"),TEXT("次要物理：硬度")},
+  {TEXT("control.PhysicsTailSlider"),TEXT("次要物理：尾端彈跳")},
+  {TEXT("control.PhysicsWeightSlider"),TEXT("次要物理：重量")},
+  {TEXT("control.PregnancyPreset"),TEXT("懷孕預設")},
+  {TEXT("control.PropertyColorHex"),TEXT("屬性顏色（十六進位）")},
+  {TEXT("control.PropertyColorTarget"),TEXT("屬性顏色對象")},
+  {TEXT("control.PropertySearch"),TEXT("屬性搜尋")},
+  {TEXT("control.SpeechCombo"),TEXT("一般對話台詞")},
+  {TEXT("control.SpeechRootInput"),TEXT("語音根目錄")},
+  {TEXT("control.StudioCategoryCombo"),TEXT("Studio 動作分類")},
+  {TEXT("control.StudioMotionCombo"),TEXT("Studio 動作")},
+ };
+ return Names;
+}
 FString Label(UWidget* W)
 {
  if(auto* C=Cast<UCheckBox>(W))if(auto* T=Cast<UTextBlock>(C->GetContent()))return T->GetText().ToString();
@@ -220,7 +269,7 @@ FRows Controls(UOKCharacterController* G,TMap<FString,UWidget*>* Widgets)
   else if(auto* Check=Cast<UCheckBox>(W)){P=MakeShared<FJsonObject>();P->SetBoolField(TEXT("value"),Check->IsChecked());P->SetStringField(TEXT("kind"),TEXT("bool"));Bound=Check->OnCheckStateChanged.IsBound();}
   else if(auto* T=Cast<UEditableTextBox>(W)){P=MakeShared<FJsonObject>();P->SetStringField(TEXT("value"),T->GetText().ToString());P->SetStringField(TEXT("kind"),TEXT("text"));Bound=true;}
   else if(auto* Spin=Cast<USpinBox>(W)){P=Number(Key,Label(W),Spin->GetValue(),Spin->GetMinValue(),Spin->GetMaxValue(),Spin->GetValue());P->RemoveField(TEXT("default"));Bound=Spin->OnValueChanged.IsBound()||Spin->OnValueCommitted.IsBound();}
-  if(!P||Used.Contains(Key))continue;Used.Add(Key);P->SetStringField(TEXT("key"),Key);P->SetStringField(TEXT("label"),Label(W).IsEmpty()?Key:Label(W));P->SetStringField(TEXT("class"),W->GetClass()->GetName());P->SetBoolField(TEXT("stable_key"),Stable);P->SetBoolField(TEXT("supported"),Bound&&W->GetIsEnabled());P->SetBoolField(TEXT("visible"),W->IsVisible());P->SetStringField(TEXT("persistence"),TEXT("editor_callback"));Rows.Add(MakeShared<FJsonValueObject>(P));if(Widgets)Widgets->Add(Key,W);
+  if(!P||Used.Contains(Key))continue;Used.Add(Key);P->SetStringField(TEXT("key"),Key);const FString Named=Label(W).IsEmpty()?NamedControls().FindRef(Key):Label(W);P->SetStringField(TEXT("label"),Named.IsEmpty()?Key:Named);P->SetStringField(TEXT("class"),W->GetClass()->GetName());P->SetBoolField(TEXT("stable_key"),Stable);P->SetBoolField(TEXT("supported"),Bound&&W->GetIsEnabled());P->SetBoolField(TEXT("visible"),W->IsVisible());P->SetStringField(TEXT("persistence"),TEXT("editor_callback"));Rows.Add(MakeShared<FJsonValueObject>(P));if(Widgets)Widgets->Add(Key,W);
  }
  Rows.Sort([](auto A,auto B){return A->AsObject()->GetStringField(TEXT("key"))<B->AsObject()->GetStringField(TEXT("key"));});return Rows;
 }

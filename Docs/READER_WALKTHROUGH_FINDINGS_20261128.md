@@ -12,10 +12,10 @@
 | 編號 | 一句話 | 嚴重度 | 狀態 |
 |---|---|---|---|
 | UI-1 | 遊戲目錄設好了，「載入語音」還是說找不到 `comm_lines.json` | 高：有語音檔也用不到 | 已修 |
-| UI-2 | `legacy` 的「另存新檔」對原作卡回一段在講 APNG 的話 | 中：使用者不知道要按旁邊那顆 | 未修 |
-| UI-3 | 引擎／自己的螢幕訊息畫在模型與左欄上 | 中：看起來像壞掉 | 未修 |
+| UI-2 | 「另存新檔」對原作卡回一段在講 APNG 的話，不存檔 | 中：使用者不知道要按旁邊那顆 | 已修 |
+| UI-3 | 自己的訊息畫在模型與左欄上（`legacy`） | 中：看起來像壞掉 | 已修 |
 | UI-4 | 開素材格頁／顏色與設定頁會噴 `LogJson: Warning: Field label was not found` | 低：功能正常，log 髒 | 已修 |
-| UI-5 | 多數控制項沒有給人看的名字（`label == key`） | 低：只有 MCP／自動化看得到 | 未修 |
+| UI-5 | 38 個控制項沒有給人看的名字（`label == key`） | 低：只有 MCP／自動化看得到 | 已修 |
 | UI-6 | 不認得的 `reader_call` action 回「wrong_screen: 先載入 3D 角色」 | 低：查錯會走錯方向 | 未修 |
 
 ## UI-1 遊戲目錄設好了，「載入語音」還是說找不到 `comm_lines.json`
@@ -51,14 +51,35 @@
 「存成 KKS 卡」按下去就成功了（`Saved/EditedCards/Alice_keiyuu_kks.png`，51,772,717 bytes，
 比原卡多 3 bytes，PNG chunk 正常、資料接在 `IEND` 後面，也就是正規的 KKS 卡）。
 
-要嘛讓「另存新檔」對原作卡就去做「存成 KKS 卡」做的事，要嘛訊息直接講「原作卡請用『存成 KKS 卡』」。
+**修法（產品決定：讓它做對的事）**：「另存」就是要存這張卡，把內部區分丟給使用者是不對的。
+不能做成 APNG 的卡（原作卡，或仍用外部 okpreview 的卡）改成直接走「存成 KKS 卡」那條，結果訊息前面
+加一行說明為什麼走這條，後面照舊講存成什麼、存到哪。真正該擋的情況（沒載入 3D、畫面上的卡與載入的
+不是同一張、服裝對不上）仍然擋，訊息改成「請先載入這張卡片的 3D，再另存」。
+`OnSaveKks` 拆成 `SaveKksCard(Lead)`，按鈕走 `Lead` 為空的那條，它的行為一個字都沒變。
 
-## UI-3 引擎／自己的螢幕訊息畫在模型與左欄上
+**修完的實測**：`legacy`、`Alice_keiyuu.png`、按「另存新檔」→
+「這張卡仍使用外部 okpreview，APNG 需要卡內資源，所以存成了遊戲讀得懂的 KKS 卡。
+已存成 KKS 卡：E:/OpenKoikatsu/Saved/EditedCards/Alice_keiyuu_kks_2.png」，檔案 51,772,717 bytes。
+`classic` 按「存成 KKS 卡」仍然只有原本那一句，沒有多出前言。
 
-`legacy` 載入後，畫面上固定有一行灰字 `...ableAllScreenMessages' to suppress`（引擎的螢幕訊息）壓在左欄上，
-自己的綠字（「已加載3D」、上面那句 APNG 的話）也畫在模型與左欄上，不是進狀態列。
-右欄其實有狀態文字的位置，狀態就該寫在那裡；螢幕訊息留給真的除錯用。
-（`Source/OpenKoikatsu/OKGalleryWidget.cpp:1148` 的 `ScreenMessage` 是自己那幾條的出口。）
+## UI-3 自己的訊息畫在模型與左欄上（`legacy`）
+
+`legacy` 載入後，自己的綠字（「已加載3D」、上面那句 APNG 的話）畫在模型與左欄上，不是進狀態列；
+畫面上還固定有一行灰字 `...ableAllScreenMessages' to suppress`（引擎在有螢幕訊息時附的提示）壓在左欄上。
+
+出口是 `ScreenNote`（`Source/OpenKoikatsu/OKGalleryWidget.cpp`）：有 DreamGUI 畫面時走畫面自己的 notice
+（`classic`、`swiss` 本來就沒這個問題），沒有時就退回引擎的 `AddOnScreenDebugMessage`。
+
+**修法**：`legacy` 的右欄頂端加一行自己的 notice（`LegacyNotice`），模型版面的訊息寫在那裡，卡片列表
+版面寫在它本來就有的 `InspectorText`；兩個都沒有才退回螢幕訊息。這是把文字放進既有位置，`classic`
+與 `swiss` 完全沒碰到（它們走的是另一條）。那一行是狀態列，留到下一則訊息蓋掉為止，不是會消失的提示。
+
+引擎那行灰字：自己的訊息不再送去螢幕之後，它也跟著不見了（實測；它本來就是引擎在有螢幕訊息時附的提示）。
+
+**修完的實測**：`legacy` 開原作卡，按「另存新檔」——結果寫在右欄頂端（兩行：為什麼走這條、存到哪），
+模型與左欄上沒有任何文字，引擎那行灰字也不在了。`classic` 按「存成 KKS 卡」，
+`ok.ReaderScreen state` 的 `notice=已存成 KKS 卡：…`，照舊走畫面自己的 notice，沒有變。
+卡片列表版面那條（`InspectorText`）是本來就有的路徑，這一輪沒有單獨再拍一次。
 
 ## UI-4 開素材格頁／顏色與設定頁會噴 `LogJson: Warning: Field label was not found`
 
@@ -77,11 +98,25 @@
 label 空的。對照之下 96 個 `shape.*` 都有中文名（`shape.body.0` →「身高」）。
 不影響人用滑鼠操作，但 MCP／腳本只能看 key 猜。
 
+**修法**：`OKCharacterMCPRegistry.cpp` 加一張 `NamedControls()` 表，把這 38 個（整張卡載入後 `controls`
+列出來、`label == key` 的全部 `control.*`）一個一個寫上中文名；widget 自己有文字的仍然用它自己的。
+`widget.OKValueField_*` 那批沒有進表：它們是滑桿旁邊的數值框，跟著滑桿走，沒有自己的意思。
+AGENTS.md 的規矩是新增的控制要讓 MCP 讀得到也改得到——新加的控制若畫面上沒有文字，就該補進這張表。
+
+**修完的實測**：同一張卡、同一個狀態下再抓一次 `controls`（700 列），`label == key` 從 665 降到 627
+（正好少 38），`control.*` 裡**一個都不剩**；例如 `control.SpeechRootInput` → 「語音根目錄」、
+`control.GazeSliders.0` → 「左眼視線」、`control.HandCombos.2` → 「右手動作甲」。
+
 ## UI-6 不認得的 `reader_call` action 回「先載入 3D 角色」
 
 `{"action":"bogus_action_xyz"}` 回 `wrong_screen: Open character edit mode and load a 3D character first`
 （`Source/OpenKoikatsu/OKCharacterMCP.cpp:501` 那道共同關卡）。打錯字會被導去完全錯的方向。
 應該在最後面加一道「不認得這個 action」。
+
+**先不動（2026-11-28 的判斷，協調者同意）**：那道關卡在所有 action 分支之前，要在它前面認出「不認得的
+action」，就得把所有 action 的名字另外抄一份清單；抄漏一個，那個本來好好的 action 會被擋成「不認得」
+——為了一條錯誤訊息冒這個險不值得。真要修，做法是讓末尾那句 `Finish(S,nullptr,TEXT("Unknown action"))`
+的判斷由各分支自己登記，而不是手抄第二份清單。
 
 ## 走過而且是好的
 
