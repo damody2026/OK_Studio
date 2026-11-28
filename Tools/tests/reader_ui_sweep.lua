@@ -41,15 +41,18 @@ local function exec(command) return call("ui_exec", { command = command }) end
 -- The pages whose layout the card decides: how many accessories it wears, how many outfits, how long the names
 -- are. Pages of plain sliders are the same height whatever the card, so they are not swept. Kept in category
 -- order: each call costs about two seconds, so the two 配件 pages share one category call.
--- The third field is the height below which the page is taken to be empty rather than short. A picture picker
--- that has not grown its tiles yet is a page of a title and two buttons, and "fits the view" perfectly -- so
--- without this a reader whose appearance catalogue is still being built would sweep clean and prove nothing
--- (its empty 外觀選擇 measures 242; a filled one is in the thousands).
+-- The third field is the height below which the page is taken to be empty rather than short, 0 for "any height
+-- is legitimate". A picture picker that has not grown its tiles yet is a page of a title and two buttons and
+-- "fits the view" perfectly, so without this a reader whose appearance catalogue is still being built would
+-- sweep clean and prove nothing (an empty 外觀選擇 measures 242; a filled one is in the thousands). The pickers
+-- are filled from the global catalogue, so they are never legitimately short. The other two are: 全部屬性 is as
+-- long as the card has accessories (a card with none measures 274 -- minimal_kks does), and the card wall is as
+-- long as the folder has cards. Judging those two by height would call a plain card a fault.
 local ALL_PAGES = {
-  { "配件", "全部屬性", 600 }, -- the long page, where the group headings are
+  { "配件", "全部屬性", 0 },  -- the long page, where the group headings are
   { "配件", "飾品", 400 },     -- a picture picker (素材格)
   { "衣服", "外觀選擇", 400 }, -- the other picture picker
-  { "人物卡總欄", "人物卡", 300 }, -- the card wall
+  { "人物卡總欄", "人物卡", 0 }, -- the card wall
 }
 -- --pages pickers: only the two picture pickers, for a second pass that costs a third of the time.
 local PAGES = ALL_PAGES
@@ -96,17 +99,21 @@ for i = args.from, last do
       if page[1] ~= category then category = page[1]; exec("ok.ReaderScreen category " .. category) end
       exec("ok.ReaderScreen sub " .. page[2])
       -- A page is filled, then measured, and its scroll box re-takes the extent only once the height stops
-      -- moving (every sixth frame): asked a moment too early it says MISMATCH and a second later says ok.
-      -- So a MISMATCH is only believed after it has held for a second (measured 2026-11-28 on C003).
-      local fit = exec("ok.ReaderScreen pagefit")
-      for _ = 1, 4 do
-        if not fit:find("MISMATCH", 1, true) then break end
-        require("okfs").sleep(0.4)
+      -- moving (every sixth frame): asked a moment too early the page is still short and says MISMATCH, and a
+      -- second later it says ok. So neither verdict is believed until it has held for a second (measured
+      -- 2026-11-28: C003 read MISMATCH at once and ok a second later; C057 and luo_tianyi_gsf read as empty
+      -- the moment their card finished loading and were 3600 high right after).
+      local fit, height
+      local function measure()
         fit = exec("ok.ReaderScreen pagefit")
+        height = tonumber(fit:match("page=(%d+)") or "0")
+        return not fit:find("MISMATCH", 1, true) and height >= page[3]
+      end
+      for _ = 1, 5 do
+        if measure() then break end
+        require("okfs").sleep(0.4)
       end
       checked = checked + 1
-      -- An empty page fits the view, so judge its height too (see PAGES).
-      local height = tonumber(fit:match("page=(%d+)") or "0")
       if height < page[3] then
         bad = bad + 1
         lines[#lines + 1] = ("%s  %s / %s  EMPTY page=%d (under %d)"):format(file, page[1], page[2], height, page[3])
