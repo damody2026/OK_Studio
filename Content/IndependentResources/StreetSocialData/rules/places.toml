@@ -141,7 +141,7 @@ hold_hands = { min_privacy = 0, max_crowd = 1.0, food = false, loud = false, int
 head_pat = { min_privacy = 0, max_crowd = 0.7, food = false, loud = false, intimate = true, name = "摸頭" }
 hug = { min_privacy = 1, max_crowd = 0.4, food = false, loud = false, intimate = true, name = "擁抱" }
 kiss = { min_privacy = 1, max_crowd = 0.2, food = false, loud = false, intimate = true, name = "親吻" }
-lap_pillow = { min_privacy = 1, max_crowd = 0.4, food = false, loud = false, intimate = true, name = "膝枕" }
+lap_pillow = { min_privacy = 1, max_crowd = 0.4, food = false, loud = false, intimate = true, name = "並肩枕著同一個枕頭躺著" }
 lie_down = { min_privacy = 2, max_crowd = 0.2, food = false, loud = false, intimate = false, name = "躺下" }
 alcohol = { min_privacy = 0, max_crowd = 1.0, food = true, loud = false, intimate = false, name = "喝酒" }
 # 她唱歌給他聽（女主唱歌）：會大聲，人多會害羞；她只在自在的地方開口（heroine_place_ease）。

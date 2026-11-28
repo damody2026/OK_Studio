@@ -103,14 +103,14 @@ id = "lap_pillow"
 cat = "act"
 name = "膝枕"
 stage = 2
-wanted = "躺在你腿上"
+wanted = "和你並肩枕著同一個枕頭躺著"
 face_to_face = true
 awkward = true
 history = "act"
 text = "他和你%s"
 button = "膝枕（要在床邊）"
 rumor = "seen"
-rumor_text = "%n讓他枕在腿上"
+rumor_text = "%n和他並肩枕著同一個枕頭躺著"
 seen_favor = 5
 
 [[act]]
