@@ -28,19 +28,39 @@
 | `Content/IndependentResources/RESOURCES.json` | 之后的 program 套件拿来对照 | 带资源的 | program 套件无从检查它覆盖的是什么 | 有（F 补的） |
 | `<Saved>/Config/<平台>/OKReaderUi.ini` | `OKReaderUi::SavedName/Save` | 不进套件（执行时产生） | 第一次开是预设那套，正常 | 不需要 |
 
-## 还没解决的一项：`Content/IndependentResources/v1`
+## 已知：套件没有 `Content/IndependentResources/v1`（2026-11-28 实测，已处理）
 
-读卡器的**素材格套用**与**属性套用**（`OKGalleryAppearance.cpp`、`OKGalleryProperties.cpp`）把
-`Content/IndependentResources/v1` 当成 `resources` 传给 ok-extract，`KKRustExtract.cpp` 也会把
-`OK_BUILTIN_RESOURCES` 设成这个路径。
+读卡器的**素材格套用**与**属性套用**（`OKGalleryAppearance.cpp`、`OKGalleryProperties.cpp`）会把
+`Content/IndependentResources/v1` 当成 `resources` 传给 ok-extract。这个资料夹既不在版控、也不在
+`original_data_manifest.json` 里，所以**任何套件都没有**——实际出货的
+`E:\OKPackage\Studio-20261124-release-e` 也没有。本机它是 4.8 GB。
 
-这个资料夹**既不在版控、也不在 `original_data_manifest.json` 里**，所以它不在任何套件里——
-查过实际出货的 `E:\OKPackage\Studio-20261124-release-e`，确实没有。本机它是 4.8 GB。
-`portable_resources.rs` 的 `builtin_root()` 拿到环境变数就直接回传，不检查存不存在，
-所以打包版里这条路径是指向一个不存在的资料夹，坏起来是在真的去读某个资源的时候。
+**产品决定（协调者 2026-11-28）：不塞进套件。** OK 卡的底线是「自带资源＋共用基础库就能开」，
+`v1` 是独立卡的拆分共用包，不该每个使用者都背。
 
-**没有验**：打包版里实际按下素材套用会发生什么（会报错还是能用 OK 卡自己的 `okLc` 走完）。
-在确认之前不加自检，因为现在加就是让每个既有套件都失败；也没有把 4.8 GB 塞进套件，那是产品决定，不是打包 bug。
+**实测：OK 卡不需要它，套用照样走得完。** 拿出货套件里的 OK 卡（`TestCards-20261118/crowd_C001.png`）、
+套件自己的 `base_v1`、`resources` 指向那个不存在的 `v1`，跑
+`ok-appearance <套件> <request.json> <report.json>`：
+
+| 请求 | 结果 |
+|---|---|
+| `{"action":"apply","target":"eyebrow","item":"","resources":"<不存在的 v1>"}` | `valid: true`，0.20 s，输出 51.7 MB |
+| 同上但 `"resources":""`（＝现在读卡器在套件里送的） | `valid: true`，0.16 s |
+| 两个输出各跑 `ok_cards.lua verify` | `2 cards, 0 failed` |
+
+原因在 `appearance.rs` 的 `export_edited`：卡片带 `okLc` 且有设定好的基础库时，整条独立卡拆分路径
+**在读 `resources` 之前就返回了**；`v1` 只有**原作卡**（没有 `okLc`）才会用到。
+
+**做法**（照「能走完就别让它看起来像坏的」）：
+- `KKRustExtract.cpp`：只有资料夹真的在，才设 `OK_BUILTIN_RESOURCES`。
+- `OKGalleryAppearance.cpp` / `OKGalleryProperties.cpp`：请求里的 `resources` 改走
+  `OKPortableSplitResources()`（在就给路径，不在就给空字串），不再送一个指向不存在资料夹的路径。
+- `appearance.rs`：真的需要它而它不在时，讲明白是哪一类卡、缺什么——
+  「這張不是 OK 卡，編輯它的外觀需要獨立卡共用資源包（Content/IndependentResources/v1）；這個套件沒有附」。
+  不静默、也不半套。
+
+**没有验的**：原作卡（没有 `okLc`）在套件里按下套用，实际看到的就是上面那句——本机与出货套件里都没有
+原作卡可测，这条是看程式码确认的，不是量到的。自检不加这一项：加了会让每个既有套件都失败。
 
 ## 一条更正
 
