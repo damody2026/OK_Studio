@@ -8752,3 +8752,22 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 - 審計 101 張：14 張有同樣的欄位，要從原始卡重轉（細節在 `Docs/CARD_READER_DEVELOPMENT.md`「StripAll 之後跨類別取錯衣服」）。
 
 **教訓**：照 id 找清單項目的後備路徑，不能跨類別；StripAll 留下的 id 的意思是「本類別的這個 id」。改了 OK 卡會問的問題時，先確認舊卡的 `okLt` 答得出來。
+
+## 2026-11-30：頭比脖子以下白——沒有 create 貼圖的頭部行被烘成白臉
+
+**現象**（使用者指出）：角色的頭與脖子以下有色差，頭偏白、身體帶著卡片的膚色。
+
+**根因**：`face_create_source::compose` 走原作的 `Koikano/create_skinface` DXBC 烘臉。那支 shader 的膚色是**靠顏色遮罩**生效的：
+`source * ((1 + mask.r * (skin - 1)) * (1 + mask.g * (sub - 1))).max(mask.b)`。
+部分頭部清單行（`OK_DEBUG_FACE_CREATE=1` 會印出 `main=0@0 mask=@`，`cf_m_face_create` 材質本身也沒有這兩個槽的預設）
+根本沒有 create 貼圖，舊程式仍然照烘：主貼圖代成 1×1 白、遮罩缺席（取樣讀白），`.max(mask.b)` 又把整個係數夾回 1，
+於是膚色一點都沒進臉，臉是純白 (255,255,255)，而身體走 `create_skinbody` 照常套上膚色（Gilberta 這張是 242,227,216）。
+195 張測試卡抽樣（每 5 張取 1）**26 張裡有 6 張**走到這條路。
+
+**修法**：`compose` 在 `MainTex`／`MainTexAB` 為 `0` 時直接回 `None`，交給既有的 legacy 合成器（它對沒有遮罩的情況是
+整張 `tint_png(base, skin)`，結果與身體一致）。單元測試
+`face_create::no_mask_tests::without_a_colour_mask_the_create_shader_cannot_tint_the_face` 鎖住「沒有遮罩就沒有膚色」
+這個事實與有遮罩時的正確值。
+
+**教訓**：拿原作 shader 重放不等於結果一定對——**輸入缺席時原作根本不會呼叫它**。烘之前要先問「這張卡有沒有東西可烘」。
+診斷用 `OK_DEBUG_FACE_CREATE=1`（預設關閉）印出頭部行、主貼圖／遮罩的來源與平均值。

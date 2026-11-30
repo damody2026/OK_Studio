@@ -44,14 +44,22 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
     let entry = super::resolve_face_entry(vanilla, card, guids, &mut lists)?;
     let main_name = entry.main_tex.clone();
     let main_ab=entry_ab(&entry,"MainTexAB");
-    let mut main = if main_name=="0" || main_ab=="0" {
-        ImageSource{image:image::RgbaImage::from_pixel(1,1,image::Rgba([255;4])),
-                    sampling:TextureSampling::default(),gpu:crate::clothes_gpu::Texture::white()}
-    } else {
-        source(game,&entry,&main_ab,&main_name)
-            .or_else(|| (main_name == "cf_face_00_t").then(|| source(game, &entry, "chara/bo_head_00.unity3d", &main_name)).flatten())
-            .or_else(|| { eprintln!("ok-extract: face create main texture {main_name} is in neither {main_ab} nor the vanilla head bundle"); None })?
-    };
+    // A head row with no create texture at all (`MainTex`/`MainTexAB` = 0, and the `cf_m_face_create` material has no
+    // default for the slot either) has nothing for this shader to bake. Baking it anyway produced a WHITE face: the
+    // create shader's skin tint is `source * ((1 + mask.r * (skin - 1)) * ...).max(mask.b)`, and with no colour mask
+    // either that factor collapses to 1, so the face came out untinted while the body carried the card's skin colour
+    // -- the head was visibly paler than everything below the neck (2026-11-30, `OK_DEBUG_FACE_CREATE=1` shows
+    // `main=0@0 mask=@`). The legacy compositor tints the head's own texture with the skin colour for exactly this
+    // case, so hand it over instead of baking white.
+    if main_name == "0" || main_ab == "0" {
+        if std::env::var_os("OK_DEBUG_FACE_CREATE").is_some() {
+            eprintln!("FACECREATE head={} has no create main texture ({main_name}@{main_ab}): legacy compositor", card.head_id);
+        }
+        return None;
+    }
+    let mut main = source(game,&entry,&main_ab,&main_name)
+        .or_else(|| (main_name == "cf_face_00_t").then(|| source(game, &entry, "chara/bo_head_00.unity3d", &main_name)).flatten())
+        .or_else(|| { eprintln!("ok-extract: face create main texture {main_name} is in neither {main_ab} nor the vanilla head bundle"); None })?;
     // Hooks.OverlayBlitImpl creates a temporary sRGB RT only for underlays.
     // Linear source bytes must first undergo that Blit before its overlay.
     if let Some(overlay) = super::ksox_overlay_png(card, outfit, 4) {
@@ -116,6 +124,19 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
         colors: [skin,skin_sub,card.paint_colors[0],card.cheek_color,card.lip_line_color,card.mole_color,card.paint_colors[1]],
         cheek_uv: material.color("_tex4uv")?,lipline_uv: material.color("_tex5uv")?,
         paint_uv,mole_uv:[super::lerp_f(0.25,-0.25,l[0]),super::lerp_f(0.3,-0.3,l[1]),0.,0.7*l[3]] };
+    // OK_DEBUG_FACE_CREATE=1: which head row this card uses and what the create shader is fed. The colour mask is
+    // what carries the skin tint in `Koikano/create_skinface` (t = 1 + (skin - 1) * mask.r), so a card whose face
+    // comes out untinted while its body is tinted is first of all a question about this mask.
+    if std::env::var_os("OK_DEBUG_FACE_CREATE").is_some() {
+        let mean = |s: &ImageSource| {
+            let n = s.image.pixels().len().max(1) as f64;
+            let sum = s.image.pixels().fold([0f64; 4], |mut a, p| { for c in 0..4 { a[c] += p.0[c] as f64; } a });
+            sum.map(|v| (v / n).round() as u32)
+        };
+        eprintln!("FACECREATE head={} main={main_name}@{main_ab} mask={mask_name}@{mask_ab} mask_found={} main_mean={:?} mask_mean={:?} skin={skin:?} material_main={:?} material_mask={:?}",
+            card.head_id, mask.is_some(), mean(&main), mask.as_ref().map(mean),
+            material.slot("_MainTex"), material.slot("_ColorMask"));
+    }
     let size = if super::character_hi_poly() { 1024 } else { 512 };
     let transparent=||{let mut t=crate::clothes_gpu::Texture::white();t.data=vec![0;4];t};
     let overlay=|s:&Option<ImageSource>|s.as_ref().map(|s|s.gpu.clone()).unwrap_or_else(transparent);

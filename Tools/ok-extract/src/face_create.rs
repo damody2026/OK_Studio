@@ -77,3 +77,39 @@ pub(crate) fn bake(inputs: &Inputs<'_>, width: u32, height: u32) -> RgbaImage {
             if c < 3 { super::linear_channel_to_srgb(value[c]) } else { value[c] })))
     })
 }
+#[cfg(test)]
+mod no_mask_tests {
+    use super::*;
+
+    /// Why a head row with no create texture must NOT be baked by this shader. The skin tint lives in the colour
+    /// mask: `source * ((1 + mask.r * (skin - 1)) * (1 + mask.g * (sub - 1))).max(mask.b)`. With no mask the sampler
+    /// reads white, and `.max(mask.b)` with `mask.b = 1` clamps the whole factor back to 1, so the skin colour never
+    /// reaches the face. Baking a white face that way left the head paler than the body, which carries the same
+    /// skin colour through `create_skinbody` (2026-11-30, Docs/ERROR_LOG.md); `face_create_source::compose` now hands
+    /// such a row to the legacy compositor instead.
+    #[test]
+    fn without_a_colour_mask_the_create_shader_cannot_tint_the_face() {
+        let white = RgbaImage::from_pixel(1, 1, image::Rgba([255; 4]));
+        let skin = [0.95, 0.89, 0.85, 1.0];
+        let inputs = Inputs {
+            main: Texture { image: &white, sampling: TextureSampling::default(), st: [1., 1., 0., 0.] },
+            mask: None, cheek: None, lipline: None, paint: [None, None], paint_mask: None, mole: None,
+            colors: [skin, [1.; 4], [1.; 4], [1.; 4], [1.; 4], [1.; 4], [1.; 4]],
+            cheek_uv: [1., 1., 0., 0.], lipline_uv: [1., 1., 0., 0.],
+            paint_uv: [[1., 1., 0., 0.]; 2], mole_uv: [1., 1., 0., 0.],
+        };
+        let baked = bake(&inputs, 2, 2);
+        assert_eq!(baked.get_pixel(0, 0).0, [255, 255, 255, 255],
+            "no mask means no tint: the face stays the source white, not the card's skin colour");
+
+        // With the mask the game actually ships (red where the skin is tinted, blue 0 so nothing clamps it), the
+        // same shader does apply the skin colour -- that is the path a real head row takes.
+        let mask_image = RgbaImage::from_pixel(1, 1, image::Rgba([255, 0, 0, 255]));
+        let inputs = Inputs {
+            mask: Some(Texture { image: &mask_image, sampling: TextureSampling::default(), st: [1., 1., 0., 0.] }),
+            ..inputs
+        };
+        let tinted = bake(&inputs, 2, 2).get_pixel(0, 0).0;
+        assert_eq!(&tinted[..3], &[242, 227, 217], "the skin colour reaches the face through the mask");
+    }
+}
