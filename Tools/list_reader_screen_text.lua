@@ -57,7 +57,7 @@ local SCREEN = {
 }
 local LOGONLY = {
   "UE_LOG", "UE_CLOG", "FAutoConsoleCommand", "TAutoConsoleVariable", "IConsoleManager",
-  "AddError", "AddInfo", "TestEqual", "TestTrue", "checkf", "ensureMsgf",
+  "AddError", "AddInfo", "TestEqual", "TestNotEqual", "TestTrue", "TestFalse", "checkf", "ensureMsgf",
 }
 
 -- 一整個函式都是「照規矩不搬」的：認出函式開頭那一行，直到下一個頂格的定義為止都算。

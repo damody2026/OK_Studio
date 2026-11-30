@@ -3986,6 +3986,7 @@ gesture = "手勢 {n}"
 
 [reader.face]
 mouth_pattern = "嘴型 {n}"
+mouth_pattern_mapped = "嘴型 {n}：{from} → {to}"
 auto_blink = "自動眨眼"
 blink_once = "眨眼一次"
 eyes_forward = "眼睛：面向前方"

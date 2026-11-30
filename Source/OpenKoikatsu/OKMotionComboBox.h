@@ -30,7 +30,12 @@ protected:
 	FReply HandleListKey(const FGeometry& Geometry, const FKeyEvent& Event);
 	void CloseSearchMenu();
 	TArray<TSharedPtr<FString>> FilteredOptions;
+	// Each option's search text: the source name and its reading, one above the other, kept because the search box
+	// filters 12,966 rows on every keystroke. The reading is in whatever language was showing when it was cached,
+	// so the language's own
+	// generation is kept beside it and the cache is dropped when that moves (Docs/READER_I18N.md).
 	TMap<FString, FString> SearchLabels;
+	int32 SearchLabelLanguage = -1;
 	TSharedPtr<SSearchBox> SearchBox;
 	TSharedPtr<SListView<TSharedPtr<FString>>> SearchList;
 	FString SearchText;

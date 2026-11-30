@@ -2,6 +2,50 @@
 
 這份紀錄供 `HANDOFF2.md` 的實作與驗證使用。每次出現錯誤、視覺退步或錯誤推論，當次增列一筆：寫明變更、可重現的症狀、已證實與仍待查的原因、回退／修正、下一次試驗前的檢查。未證實的原因不得寫成結論；保留診斷圖片與 log 路徑。正式截圖只放在 `Saved/Screenshots` 根目錄，失敗圖放 `Saved/DebugShots`。
 
+## 2026-12-01　換語言之後整張配對動作清單留在舊語言；順便量到「守門測被 zhconv 救了」
+
+**症狀**：讀卡器（與借用它的 1 對 1 場景）換語言後，配對動作下拉的 118 列全部留在換之前那個語言。
+`Refresh*Labels()` 那一族只把第 0 列「選擇動作」重寫了，底下每一列沒有人動。
+
+**為什麼**：`PairCatalogueLabels` 存的是**已經翻好的字串**（`PreparePairCatalogue` 當時就
+`OKMotionLabelDisplay` 過一次），之後只是把它塞進 `AddOption`。值存成字，換語言就沒救了
+（[READER_I18N.md](READER_I18N.md)「值（身分）永遠不是那個字」）。
+**修法**：那張清單改成**從 `NativePairs` 的列現寫**（`OKPairCatalogueLabel`／`RebuildPairCatalogueLabels`），
+`RefreshAnimationLabels` 換語言時整張重寫、選中那一列按序號挑回來。同一支函式順手修掉另一個毛病：
+讀音現在只取**名字那一段**（片語表就是用名字當鍵的），不再套在組好的整句上——套在整句上會逐段命中，
+同一列兩種讀法於是變成不同的詞（繁 `玩弄龜頭` 對簡 `亀头玩弄`）。
+
+**同一類、一起找出來的**：`MouthPatternCombo` 的 54 列也是開機建一次。它的字還來自
+`AKKPreviewActor::GetMouthPatternLabel()`，那是**外掛裡**寫死的繁體「嘴型 N：A → B」。
+外掛不該有自己的詞：改成多一支 `GetMouthPatternMapping()` 只回那兩個 morph 名（身分），
+讀卡器用 `reader.face.mouth_pattern_mapped` 自己寫。`UOKMotionComboBox::SearchLabels`（搜尋用的快取，
+12,966 列）也會留在舊語言，改成跟著 `OKReaderLanguageGeneration()` 丟掉。
+
+**我寫錯又修掉的一個守門測**：第一版的 `OpenKoikatsu.Pair.CatalogueLabelLanguage` 斷言
+「三種語言的標籤互不相同、簡體裡不能有 `龜`」。把讀音寫死成繁體去反面測試，**它照樣綠的**。
+去量才知道為什麼：`ok-rules` 的 `tr::m` 會把**參數名含 `name` 的每一個 ICU 參數**丟進
+`zhconv`，照當下語言轉成簡／繁（[`Tools/ok-rules/src/tr.rs`](../Tools/ok-rules/src/tr.rs) `script_name`）。
+所以 `{name}` 那一段永遠是對的字體，拿它當證據什麼也證不到。改成斷言**模式那個詞**
+（`奉仕`／`侍奉`／`Service`，只來自文字表、不經 zhconv），再用真正的 bug 形狀反面測試
+（把標籤快取起來），測試就紅了並點名四條斷言。**毒不紅的守門測等於沒有守門測**，和 11-30
+那條「158 個繁體字不能在測試裡現算」是同一個教訓。
+
+**掃過整棵樹**：`Tools/tests/test_reader_text.lua` 多一項
+`every_word_dropdown_is_written_again_on_a_language_change`：選項是文字表的字的下拉，要嘛自己就在
+`Refresh*`／`Fill*`／`Relabel*` 裡被寫，要嘛被 `Relist(…)`／`Relabel…(…)`／`OKRelabelFirstOption(…)`
+點名，否則 FAIL（反面測試：把真的 `LightingStyleCombo` 改名成沒人重寫的，當場紅）。
+目前讀卡器那邊沒有漏的了。**它看不到的兩類，寫在這裡免得以為掃乾淨了**：
+清單裡存「已經翻好的字串」（這次這個 bug 本身）只能靠行為測試擋；
+`OKHScene.cpp` 與 `OKInteractionScene.cpp` 走的是 `ui.*` 那張表、不在這支測試的範圍內，
+它們的下拉（H 場景的光源風格／方向／色調、1 對 1 的 `ReadyMotionCombo`）一樣是建一次不重寫，
+而且 `OKInteractionScene.cpp` 的提示字還整句寫死在程式裡（`選擇動作（共 %d 個，可搜尋）`），
+要先入表才談得上重寫。
+
+**驗過**：實機讀卡器開卡後 `ok.ReaderLang use` 走 zh-CN → en → zh-TW，每次讀 `reader_call controls`：
+配對動作是 `奉仕 · 玩弄龜頭`／`侍奉 · 玩弄龟头`／`Service - 亀頭いじり`（英文留原名，照 READER_I18N 的規矩），
+嘴型、配對分類、階段、布料物理、渲染風格全部跟著換，選中那一列也還在。
+`SearchLabels` 那一條只有程式上的修正，沒有實機驗過。
+
 ## 2026-11-30　配對男角頭髮全黑：量到底是「這張卡本來就是黑的」，不是管線壞了
 
 接上一條。照「不要從程式推它應該畫成什麼，去量它實際是什麼」做，新加 `ok.Mat`
@@ -129,6 +173,12 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
   下一次再發生，紙上就會寫著它到底說了什麼，而不是「沒有回覆」。
 - **教訓**：工具自己的輸出也是證據的一部分。把「我看不懂」寫成「它沒講」，等於自己造一個 bug 出來，
   而且會讓別人照著去改一個沒壞的地方。
+- **2026-12-01 補**：這條被轉述成一條待辦（「`physics reload` 的 `set` 回傳空」）又傳回來一次，而轉述沒帶原文。
+  整條實機再走一遍：`parameters query physics.hair` 回 4 列、`set physics.hair.front=physx` 回完整 state、
+  `get` 是 `staged`／pending 1、`apply` 回完整 state 且 pending 0、`control_set` 兩顆下拉都回完整 state、
+  `ok.ReaderScreen set` 答「is not shown now」講明理由；連當時那一串（`back` 套用完立刻送 `front`）也成功。
+  這棵樹裡沒有叫 `physics reload` 的指令。**這條已結案，不要再當待辦往下傳。**
+  轉述別人的 bug 不帶原文，就是製造一條查不下去的待辦。
 
 ## 2026-11-29　配對畫面男角頭髮整片純黑：不是男角那條路，是頭髮光澤色根本沒接進畫面
 

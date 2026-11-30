@@ -6,6 +6,7 @@
 #include "Async/Async.h"
 #include "Misc/ScopeExit.h"
 #include "Misc/ScopeLock.h"
+#include "Misc/AutomationTest.h"
 #include "Components/ComboBoxString.h"
 #include "Components/TextBlock.h"
 #include "Components/EditableTextBox.h"
@@ -90,9 +91,41 @@ static void WarmPairCatalogue(const TArray<TSharedPtr<FJsonObject>>& Rows){
         UE_LOG(LogTemp,Display,TEXT("OK pair catalogue warmed controllers=%d (%.1f s) first-state clips=%d seconds=%.1f"),Sources.Num(),Controllers,Clips,FPlatformTime::Seconds()-Start);
     });
 }
-void UOKCharacterController::PreparePairCatalogue(const TArray<TSharedPtr<FJsonObject>>& Rows,const TArray<FString>& Labels){
+// One pose's words: the mode in front of it and a reading of its own name. The row is the identity (category, id,
+// the source data's name); nothing here is stored, so it can be written again in another language.
+// The reading is taken of the name ALONE, which is what the phrase table is keyed on. Running it over the finished
+// label matched pieces of it instead, and the two readings of one row came out as different words
+// (繁 玩弄龜頭 / 簡 亀头玩弄), Docs/RUST_SIDE_I18N_PLAN_20261129.md.
+FString OKPairCatalogueLabel(const TSharedPtr<FJsonObject>& Row)
+{
+    if(!Row.IsValid())return FString();
+    const FString Category=Row->GetStringField(TEXT("category"));
+    const FString Mode=Category==TEXT("AnimationInfo_01")?OKReaderT(TEXT("reader.pair.cat_service"))
+        :Category==TEXT("AnimationInfo_02")?OKReaderT(TEXT("reader.pair.cat_insert")):Category;
+    const FString Name=Row->GetStringField(TEXT("name"));
+    auto Args=MakeShared<FJsonObject>();
+    Args->SetStringField(TEXT("mode"),Mode);
+    Args->SetNumberField(TEXT("id"),Row->GetNumberField(TEXT("id")));
+    Args->SetStringField(TEXT("name"),OKMotionLabelDisplay(Name));
+    return OKReaderMsg(Name.IsEmpty()?TEXT("reader.pair.pose_numbered"):TEXT("reader.pair.pose_named"),Args);
+}
+
+void UOKCharacterController::RebuildPairCatalogueLabels(){
+    PairCatalogueLabels.Reset();PairCatalogueLabels.Reserve(NativePairs.Num());
+    TMap<FString,int32> Counts;
+    for(const TSharedPtr<FJsonObject>& Row:NativePairs){const FString Label=OKPairCatalogueLabel(Row);Counts.FindOrAdd(Label)++;PairCatalogueLabels.Add(Label);}
+    // Two poses whose words come out the same are told apart by their own id, as they were before.
+    for(int32 I=0;I<PairCatalogueLabels.Num();++I)
+        if(Counts.FindRef(PairCatalogueLabels[I])>1)
+        {
+            auto Args=MakeShared<FJsonObject>();Args->SetNumberField(TEXT("id"),NativePairs[I]->GetNumberField(TEXT("id")));
+            PairCatalogueLabels[I]+=OKReaderMsg(TEXT("reader.pair.pose_duplicate"),Args);
+        }
+}
+
+void UOKCharacterController::PreparePairCatalogue(const TArray<TSharedPtr<FJsonObject>>& Rows){
     WarmPairCatalogue(Rows);
-    PairCatalogueJsonRows.Reset();PairCatalogueLabels.Reset();for(const FString& Label:Labels)PairCatalogueLabels.Add(OKMotionLabelDisplay(Label));PairCatalogueProcessed=0;ReadyPairs.SetNum(Rows.Num());
+    PairCatalogueJsonRows.Reset();RebuildPairCatalogueLabels();PairCatalogueProcessed=0;ReadyPairs.SetNum(Rows.Num());
     // The combo's rows, not its words, pick the group: row 0 is every pose, row N the key kept here.
     PairCategoryKeys.Reset();PairCategoryKeys.Add(FString());
     for(const auto& Row:Rows){FString Json;FJsonSerializer::Serialize(Row.ToSharedRef(),TJsonWriterFactory<>::Create(&Json));PairCatalogueJsonRows.Add(MoveTemp(Json));PairCategoryKeys.AddUnique(Row->GetStringField(TEXT("category")));}
@@ -246,3 +279,37 @@ void UOKCharacterController::PreparePairSelection(int32 I){
         });
     });
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+// A pose's words must come out of the language showing now, not the one that was showing when the catalogue was
+// read: the list used to keep the translated strings, so a language change left the whole pose list behind
+// (2026-12-01, Docs/ERROR_LOG.md). This exercises the one function those words are written by.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKPairCatalogueLabelLanguageTest, "OpenKoikatsu.Pair.CatalogueLabelLanguage", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKPairCatalogueLabelLanguageTest::RunTest(const FString&)
+{
+	const FString Was=OKReaderLanguage();
+	auto Row=MakeShared<FJsonObject>();
+	Row->SetStringField(TEXT("category"),TEXT("AnimationInfo_01"));
+	Row->SetNumberField(TEXT("id"),7);
+	// A name whose reading differs between the two: 亀頭いじり is 玩弄龜頭 / 玩弄龟头.
+	Row->SetStringField(TEXT("name"),TEXT("亀頭いじり"));	// OK_IDENTITY: the source animation's own name
+	TMap<FString,FString> Said;
+	for(const TCHAR* Lang:{TEXT("zh-TW"),TEXT("zh-CN"),TEXT("en")})
+		if(OKReaderSetLanguage(Lang))Said.Add(Lang,OKPairCatalogueLabel(Row));
+	OKReaderSetLanguage(Was);
+	TestEqual(TEXT("every language answered"),Said.Num(),3);
+	// The word in front of the pose comes from the text table and nowhere else: 奉仕 / 侍奉 / Service. It is what
+	// tells a label written now from one kept since the language before -- ok-rules runs every {…name…} argument
+	// through zhconv into the showing script (Tools/ok-rules/src/tr.rs script_name), so the pose name itself comes
+	// out right even when the label is stale, and asserting on it would prove nothing.
+	TestTrue(TEXT("zh-TW says the mode its own way"),Said.FindRef(TEXT("zh-TW")).StartsWith(TEXT("奉仕")));
+	TestTrue(TEXT("zh-CN says the mode its own way"),Said.FindRef(TEXT("zh-CN")).StartsWith(TEXT("侍奉")));
+	TestTrue(TEXT("en says the mode its own way"),Said.FindRef(TEXT("en")).StartsWith(TEXT("Service")));
+	// The reading is taken of the name alone, so each Chinese side is the whole phrase, not a piecewise assembly.
+	TestTrue(TEXT("zh-TW reads the whole phrase"),Said.FindRef(TEXT("zh-TW")).Contains(TEXT("玩弄龜頭")));
+	TestTrue(TEXT("zh-CN reads the whole phrase"),Said.FindRef(TEXT("zh-CN")).Contains(TEXT("玩弄龟头")));
+	// English keeps the source data's own name: this table is a Chinese reading, not a translation.
+	TestTrue(TEXT("en keeps the source name"),Said.FindRef(TEXT("en")).Contains(TEXT("亀頭いじり")));
+	return true;
+}
+#endif

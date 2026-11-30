@@ -168,10 +168,16 @@ JSON 重新產生過（要先用 `Tools\run_interaction_pair.lua --dump-motion-c
 換語言不會重建）：簡體下 118 個配對動作選項**沒有一個帶繁體專用字**（`侍奉 · 亀头玩弄`、`侍奉 · 单手交`、
 `插入 · 桌上躺位`），繁體下是 `侍奉 · 玩弄龜頭`、`插入 · 機寢位`。
 
-**順手發現、還沒修**：同一列在兩種讀法下有時是**不同的詞**（繁 `玩弄龜頭` 對簡 `亀头玩弄`，繁 `機寢位`
-對簡 `桌上躺位`），也就是其中一邊整句命中片語表、另一邊逐段拼。兩邊都看得懂，但不一致；要修得先找出
-那個下拉的標籤到底經過幾手翻譯（`OKPairedPreparation` 先翻一次、`OKMotionComboBox` 顯示時再翻一次）。
-另外這些下拉**換語言不會重建**，和讀卡器那些 `Refresh*Labels()` 是同一類缺口。
+**這兩條 2026-12-01 修掉了**（見 [ERROR_LOG](ERROR_LOG.md) 2026-12-01 那條）：
+配對動作的標籤改成從 `NativePairs` 的列現寫（`OKPairCatalogueLabel`／`RebuildPairCatalogueLabels`），
+讀音只取**名字那一段**、不再套在組好的整句上，所以兩種讀法不會再是不同的詞；
+`RefreshAnimationLabels` 換語言時把整張清單重寫，選中那一列按序號挑回來。
+
+那一輪另外量到一件會影響這份計畫的事：**`ok-rules` 的 `tr::m` 會把參數名含 `name` 的每一個 ICU 參數
+丟進 `zhconv`**，照當下語言轉簡／繁（`Tools/ok-rules/src/tr.rs` 的 `script_name`）。所以凡是經過
+`OKReaderMsg` 的 `{…name…}`，字體本來就會對。B 類那 583 句簡體讀法仍然有用，因為目錄的名字還有
+**不經過 ICU** 的路：`MotionCatalogue.json` 直接被讀、`OKMotionLabelDisplay` 的結果直接
+`FText::FromString`（1 對 1 的動作下拉就是這條）。寫守門測時要記得這層會「救」掉錯誤的斷言。
 
 ## 守門
 

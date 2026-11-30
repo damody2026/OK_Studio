@@ -22,7 +22,7 @@ void UOKCharacterController::InitializeInteractionControls(bool Bind){
     auto Text=[&](){auto* W=WidgetTree->ConstructWidget<UTextBlock>();Root->AddChild(W);return W;};
     EyeLookCameraCheck=WidgetTree->ConstructWidget<UCheckBox>();Root->AddChild(EyeLookCameraCheck);
     MouthPatternCombo=Combo();MouthOpenSlider=WidgetTree->ConstructWidget<USlider>();Root->AddChild(MouthOpenSlider);
-    for(int32 I=0;I<54;++I)MouthPatternCombo->AddOption(OKReaderMsg(TEXT("reader.face.mouth_pattern"),OKReaderArgs(TEXT("n"),I)));
+    for(int32 I=0;I<54;++I)MouthPatternCombo->AddOption(MouthPatternLabel(I));
     MouthPatternCombo->SetSelectedIndex(SelectedMouthPattern);MouthOpenSlider->SetValue(SelectedMouthOpen);
     GameSourceCombo=Combo();GameClipCombo=Combo();GameSceneCombo=Combo();StudioCategoryCombo=Combo();StudioMotionCombo=Combo();AnimationStatus=Text();
     PartnerMaleCombo=Combo();PairCategoryCombo=Combo();PairCombo=Combo();PairStateCombo=Combo();PairSpeedSlider=WidgetTree->ConstructWidget<USlider>();Root->AddChild(PairSpeedSlider);PairSpeedSlider->SetValue(.25f);PairStatus=Text();PairPreparationStatus=Text();

@@ -133,6 +133,11 @@ FReply UOKMotionComboBox::HandleListKey(const FGeometry& Geometry, const FKeyEve
 void UOKMotionComboBox::SetSearchText(const FText& Text)
 {
 	SearchText = Text.ToString();
+	if (SearchLabelLanguage != OKReaderLanguageGeneration())
+	{
+		SearchLabels.Reset();
+		SearchLabelLanguage = OKReaderLanguageGeneration();
+	}
 	TArray<FString> Terms;
 	SearchText.ParseIntoArrayWS(Terms);
 	FilteredOptions.Reset();

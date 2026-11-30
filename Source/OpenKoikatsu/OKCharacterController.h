@@ -889,9 +889,15 @@ public:
     int32 PairCatalogueProcessed=0;
     UPROPERTY() TObjectPtr<UTextBlock> PairPreparationStatus;
     void CancelPairCatalogue();
-    void PreparePairCatalogue(const TArray<TSharedPtr<FJsonObject>>& Rows,const TArray<FString>& Labels);
+    void PreparePairCatalogue(const TArray<TSharedPtr<FJsonObject>>& Rows);
+    // Every pose's words, written from the rows kept in NativePairs. The rows are the identity; the words are
+    // never stored translated, so a language change just calls this again (RefreshAnimationLabels).
+    void RebuildPairCatalogueLabels();
     void ResumePairCatalogue();
     void RefreshInteractionMotionSources();
+    // The 54 mouth patterns' words; the card's own morph names come from the actor (identity).
+    FString MouthPatternLabel(int32 Pattern) const;
+    void RefreshMouthPatterns();
     TMap<FString,FString> InteractionMotionSources;
     double PairRequestAt=0.,LastPairSwitchMs=0.;
     TMap<FString,FString> FemalePairStates,MalePairStates;

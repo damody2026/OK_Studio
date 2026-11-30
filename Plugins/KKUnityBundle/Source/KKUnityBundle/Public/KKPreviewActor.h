@@ -393,6 +393,9 @@ public:
 	void SetMouthPattern(int32 Pattern, bool bBlend = true);
 	int32 GetMouthPatternCount() const;
 	FString GetMouthPatternLabel(int32 Pattern) const;
+	// The pattern's own two morph names: identity, with no words of ours, so the caller can label it in its
+	// own language. False when this pattern maps nothing.
+	bool GetMouthPatternMapping(int32 Pattern, FString& OutFrom, FString& OutTo) const;
 	// Manual fixed-rate controls: 1=Eyes, 2=Eyebrow. Source target mappings.
 	UFUNCTION(BlueprintCallable, Category="Koikatsu|Expression")
 	bool SetFaceControl(int32 Control, int32 Pattern, float Open01, bool bBlend = false);

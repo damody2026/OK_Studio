@@ -332,6 +332,87 @@ local function buckets()
   return scan
 end
 
+-- 下拉選單的選項是文字表的字時，換語言要有人把整張清單重寫一次：UComboBoxString 不能就地改一列的字，
+-- 所以只有「整張清單再寫一次、選中的那一列按序號（身分）挑回來」這一招。開機建一次、沒有人重寫的下拉，
+-- 玩家換了語言畫面上就有一塊留在舊語言（2026-11-30 的渲染風格下拉、2026-12-01 的嘴型清單都是這樣）。
+--
+-- 判法：某個成員在 AddOption(…OKReaderT／OKReaderMsg…) 裡拿到表裡的字，那它要嘛本身就在
+-- Refresh*／Fill*／Relabel* 這一族函式裡被寫，要嘛被 Relist(…)／Relabel…(…)／OKRelabelFirstOption(…)
+-- 這種「幫手」點名。兩者都沒有就是漏的。
+-- 看不到的那一類：清單裡存的是「已經翻好的字串」（PairCatalogueLabels 以前就是），這裡查不出來，
+-- 由 C++ 的 OpenKoikatsu.Pair.CatalogueLabelLanguage 用行為擋。
+local COMBO_LOCALS = { Combo = true, C = true, A = true, B = true, Choice = true,
+                       Style = true, From = true, Tint = true, Input = true, Slider = true }
+
+local function combo_relist(texts)
+  local built, relisted = {}, {}
+  for path, text in pairs(texts) do
+    local fn = "?"
+    for line in text:gmatch("[^" .. NEWLINE .. "]+") do
+      local name = line:match("^[%w_]+[%w_:<>&*%s]*::([%w_]+)%s*%(")
+      if name then fn = name end
+      local refresh = fn:match("^Refresh") or fn:match("^Fill") or fn:match("^Relabel")
+      for who in line:gmatch("Relist%s*%(%s*([%w_]+)") do relisted[who] = true end
+      for who in line:gmatch("Relabel[%w_]*%s*%(%s*([%w_]+)") do relisted[who] = true end
+      for who, args in line:gmatch("([%w_]+)%s*%->%s*AddOption%s*(%b())") do
+        if (args:find("OKReaderT", 1, true) or args:find("OKReaderMsg", 1, true)) and not COMBO_LOCALS[who] then
+          if refresh then relisted[who] = true
+          else built[who] = built[who] or (path .. " 的 " .. fn) end
+        end
+      end
+    end
+  end
+  local missing = {}
+  for who, where in pairs(built) do
+    if not relisted[who] then
+      missing[#missing + 1] = ("%s 的選項是表裡的字，建在 %s，換語言沒有人重寫"):format(who, where)
+    end
+  end
+  table.sort(missing)
+  return missing
+end
+
+local function reader_sources()
+  local texts = {}
+  local function walk(dir)
+    for entry in lfs.dir(dir) do
+      if entry ~= "." and entry ~= ".." then
+        local path = dir .. "/" .. entry
+        local mode = lfs.attributes(path, "mode")
+        if mode == "directory" then walk(path)
+        elseif entry:match("%.cpp$") or entry:match("%.inl$") then
+          local skip = false
+          for _, sk in ipairs(SKIP) do if path:find(sk, 1, true) then skip = true end end
+          if not skip then texts[path] = read(path) or "" end
+        end
+      end
+    end
+  end
+  walk("Source/OpenKoikatsu")
+  return texts
+end
+
+T:case("every_word_dropdown_is_written_again_on_a_language_change", function(t)
+  t:eq(combo_relist(reader_sources()), {})
+end)
+
+T:case("the_dropdown_check_catches_one_that_is_never_rewritten", function(t)
+  -- 反面測試：抓不到的守門測等於沒有。
+  local caught = combo_relist({ ["fake.cpp"] = [[
+void UOKCharacterController::BuildThings()
+{
+	ForgottenCombo->AddOption(OKReaderT(TEXT("reader.light.style_hg")));
+	MindedCombo->AddOption(OKReaderT(TEXT("reader.light.style_hg")));
+}
+void UOKCharacterController::RefreshThingLabels()
+{
+	MindedCombo->ClearOptions();MindedCombo->AddOption(OKReaderT(TEXT("reader.light.style_hg")));
+}
+]] })
+  t:eq(#caught, 1)
+  t:contains(caught[1], "ForgottenCombo")
+end)
+
 T:case("no_new_hardcoded_screen_text", function(t)
   local scan = buckets()
   local left = {}

@@ -3985,6 +3985,7 @@ gesture = "Gesture {n}"
 
 [reader.face]
 mouth_pattern = "Mouth shape {n}"
+mouth_pattern_mapped = "Mouth shape {n}: {from} -> {to}"
 auto_blink = "Blink by itself"
 blink_once = "Blink once"
 eyes_forward = "Eyes: straight ahead"

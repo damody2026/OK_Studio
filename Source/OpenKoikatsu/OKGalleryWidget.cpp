@@ -271,6 +271,8 @@ void UOKCharacterController::RefreshGalleryLabels()
 	RelabelGameSources(GameSourceCombo,&InteractionMotionSources);
 	// The clip list is made of those words too; it rebuilds itself from the open session.
 	if(PreviewActor&&GameClipCombo)BuildAnimationLookup();
+	// Every mouth pattern carries a word in front of its two morph names.
+	RefreshMouthPatterns();
 }
 
 TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
@@ -909,7 +911,7 @@ TSharedRef<SWidget> UOKGalleryWidget::RebuildWidget()
 	MouthPatternCombo = WidgetTree->ConstructWidget<UOKComboBoxString>(UOKComboBoxString::StaticClass(), TEXT("MouthPatternCombo"));
 	for (int32 Pattern = 0; Pattern < 54; ++Pattern)
 	{
-		MouthPatternCombo->AddOption(OKReaderMsg(TEXT("reader.face.mouth_pattern"),OKReaderArgs(TEXT("n"),Pattern)));
+		MouthPatternCombo->AddOption(static_cast<UOKCharacterController*>(this)->MouthPatternLabel(Pattern));
 	}
 	MouthPatternCombo->SetSelectedIndex(SelectedMouthPattern);
 	MouthPatternCombo->OnSelectionChanged.AddDynamic(static_cast<UOKCharacterController*>(this), &UOKCharacterController::OnMouthPatternSelected);
@@ -2600,13 +2602,8 @@ void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool b
 		Actor->BeginFaceDisplayUpdate();
 		if (MouthPatternCombo)
 		{
-			MouthPatternCombo->ClearOptions();
-			for (int32 Pattern = 0; Pattern < Actor->GetMouthPatternCount(); ++Pattern)
-			{
-				MouthPatternCombo->AddOption(Actor->GetMouthPatternLabel(Pattern));
-			}
 			SelectedMouthPattern = FMath::Clamp(SelectedMouthPattern, 0, Actor->GetMouthPatternCount() - 1);
-			MouthPatternCombo->SetSelectedIndex(SelectedMouthPattern);
+			RefreshMouthPatterns();
 		}
 		ProfileStep(TEXT("face_mouth_combo"));
 		Actor->SetMouthPattern(SelectedMouthPattern, false);
@@ -2794,6 +2791,27 @@ static void OKRelabelFirstOption(UComboBoxString* Combo,const FString& Word)
 	for(const FString& Option:Options)Combo->AddOption(Option);
 	Combo->SetSelectedIndex(Selected);
 }
+// The 54 mouth patterns: a word of ours in front of the two morph names the card itself carries. Built in one
+// place so a language change (RefreshGalleryLabels) can write them again with the chosen row kept by its number.
+FString UOKCharacterController::MouthPatternLabel(int32 Pattern) const
+{
+	FString From,To;
+	if(PreviewActor&&PreviewActor->GetMouthPatternMapping(Pattern,From,To))
+		return OKReaderMsg(TEXT("reader.face.mouth_pattern_mapped"),OKReaderArgs(TEXT("n"),Pattern,TEXT("from"),From,TEXT("to"),To));
+	return OKReaderMsg(TEXT("reader.face.mouth_pattern"),OKReaderArgs(TEXT("n"),Pattern));
+}
+
+void UOKCharacterController::RefreshMouthPatterns()
+{
+	if(!MouthPatternCombo)return;
+	const int32 Count=PreviewActor?PreviewActor->GetMouthPatternCount():MouthPatternCombo->GetOptionCount();
+	if(Count<=0)return;
+	const int32 Row=FMath::Clamp(MouthPatternCombo->GetSelectedIndex(),0,Count-1);
+	MouthPatternCombo->ClearOptions();
+	for(int32 Pattern=0;Pattern<Count;++Pattern)MouthPatternCombo->AddOption(MouthPatternLabel(Pattern));
+	MouthPatternCombo->SetSelectedIndex(Row);
+}
+
 void UOKCharacterController::RefreshAnimationLabels()
 {
 	TGuardValue<bool> Clip(bSuppressClipCombo,true);
@@ -2818,6 +2836,18 @@ void UOKCharacterController::RefreshAnimationLabels()
 			PairCategoryCombo->ClearOptions();for(const FString& Option:Options)PairCategoryCombo->AddOption(Option);
 			PairCategoryCombo->SetSelectedIndex(Row);
 		}
+	}
+	// The pose list's rows: each one is the mode in front of a reading of the pose's own name, so the whole list
+	// is written again from the rows kept in NativePairs. The chosen pose is chosen by its number, not its words.
+	if(PairCombo&&!PairVisibleIndices.IsEmpty())
+	{
+		RebuildPairCatalogueLabels();
+		const int32 Row=FMath::Max(PairCombo->GetSelectedIndex(),0);
+		PairCombo->ClearOptions();
+		// Row 0 while a category is listed is 「選擇動作」, the word OnPairCategorySelected put there.
+		PairCombo->AddOption(OKReaderT(TEXT("reader.pair.choose_motion")));
+		for(int32 I:PairVisibleIndices)if(PairCatalogueLabels.IsValidIndex(I))PairCombo->AddOption(PairCatalogueLabels[I]);
+		PairCombo->SetSelectedIndex(FMath::Min(Row,PairCombo->GetOptionCount()-1));
 	}
 	if(OutfitPrevLabel)OutfitPrevLabel->SetText(FText::FromString(OKReaderT(TEXT("reader.load.outfit_prev"))));
 	if(OutfitNextLabel)OutfitNextLabel->SetText(FText::FromString(OKReaderT(TEXT("reader.load.outfit_next"))));
@@ -3256,20 +3286,12 @@ void UOKCharacterController::RefreshPairs(){
     const FString Json=Prepared?MoveTemp(PendingLoadPairJson):PreviewActor->Session.NativeAnimationPairs();
     PendingLoadPairGeneration=INDEX_NONE;
     if(FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json),Rows)){for(const auto& Row:Rows){auto P=Row->AsObject();double Participants=0;if(!P||!P->TryGetNumberField(TEXT("participants"),Participants)||(Participants!=2&&!(bInteractionOnly&&Participants==3)))continue;NativePairs.Add(P);}}
-    TMap<FString,int32> Counts;TArray<FString> Labels;Labels.Reserve(NativePairs.Num());
-    for(const TSharedPtr<FJsonObject>& P:NativePairs){
-        const FString Category=P->GetStringField(TEXT("category"));
-        const FString Mode=Category==TEXT("AnimationInfo_01")?OKReaderT(TEXT("reader.pair.cat_service")):Category==TEXT("AnimationInfo_02")?OKReaderT(TEXT("reader.pair.cat_insert")):Category;
-        const FString Name=P->GetStringField(TEXT("name"));
-        auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("mode"),Mode);Args->SetNumberField(TEXT("id"),P->GetNumberField(TEXT("id")));Args->SetStringField(TEXT("name"),Name);
-        const FString Label=OKReaderMsg(Name.IsEmpty()?TEXT("reader.pair.pose_numbered"):TEXT("reader.pair.pose_named"),Args);
-        Counts.FindOrAdd(Label)++;Labels.Add(Label);
-    }
-    for(int32 I=0;I<Labels.Num();++I)if(Counts.FindRef(Labels[I])>1){auto Args=MakeShared<FJsonObject>();Args->SetNumberField(TEXT("id"),NativePairs[I]->GetNumberField(TEXT("id")));Labels[I]+=OKReaderMsg(TEXT("reader.pair.pose_duplicate"),Args);}
+    // The words of each pose are written by PreparePairCatalogue from the rows themselves, so a language change
+    // can write them again (RebuildPairCatalogueLabels).
     if(PreviewActor->Session.IsPortable()){
-        PreparePairCatalogue(NativePairs,Labels);bSuppressPairControls=false;OnPairCategorySelected(OKReaderT(TEXT("reader.pair.all")),ESelectInfo::Direct);return;
+        PreparePairCatalogue(NativePairs);bSuppressPairControls=false;OnPairCategorySelected(OKReaderT(TEXT("reader.pair.all")),ESelectInfo::Direct);return;
     }
-    PreparePairCatalogue(NativePairs,Labels);bSuppressPairControls=false;OnPairCategorySelected(OKReaderT(TEXT("reader.pair.all")),ESelectInfo::Direct);
+    PreparePairCatalogue(NativePairs);bSuppressPairControls=false;OnPairCategorySelected(OKReaderT(TEXT("reader.pair.all")),ESelectInfo::Direct);
 }
 void UOKPartnerMaleButton::HandleClick(){if(Owner)Owner->SelectPartnerMale(Index);}
 void UOKClothesStateButton::HandleClick(){if(Owner)Owner->OnClothesState(Kind);}

@@ -9730,6 +9730,23 @@ void AKKPreviewActor::EndHandDisplayUpdate()
     }
 }
 
+// What the pattern maps, with no words of our own: the reader writes the label from its text table
+// (reader.face.mouth_pattern_mapped). GetMouthPatternLabel below stays for callers outside the reader.
+bool AKKPreviewActor::GetMouthPatternMapping(int32 Pattern, FString& OutFrom, FString& OutTo) const
+{
+	for (const FOkMouthSlot& Slot : MouthSlots)
+	{
+		if (Slot.Patterns.IsValidIndex(Pattern) && !Slot.Patterns[Pattern].Key.IsNone()
+			&& !Slot.Patterns[Pattern].Value.IsNone())
+		{
+			OutFrom = Slot.Patterns[Pattern].Key.ToString();
+			OutTo = Slot.Patterns[Pattern].Value.ToString();
+			return true;
+		}
+	}
+	return false;
+}
+
 FString AKKPreviewActor::GetMouthPatternLabel(int32 Pattern) const
 {
 	for (const FOkMouthSlot& Slot : MouthSlots)
