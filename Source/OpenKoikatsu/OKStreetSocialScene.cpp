@@ -290,6 +290,8 @@ struct FOKStreetSceneState {
  bool FreeTalkOpen=false,FreeTalkBusy=false,FreeTalkListening=false,FreeTalkAsrBusy=false;FString FreeTalkDraft;FOKStreetNotice FreeTalkNotice;
  // Alone, a counter's or a purchase's notice also goes to the message box (TickNoticeAlone): the serial last shown there.
  uint32 NoticeShown=0;
+ // The words TickNoticeAlone put in the message box, and the place he was in then (they go when he is somewhere else).
+ FString NoticeMirrored,NoticePlace;double NoticePlaceAt=0;
  // Free talk: per-girl model memory (stable id -> turns), the shared on-screen log, bottom-box captions, replay queue.
  TMap<FString,TArray<FOKFreeTalkTurn>> FreeTalkMemory;TArray<FOKFreeTalkLine> FreeTalkLog;bool FreeTalkLogLoaded=false,FreeTalkHistoryOpen=false;int64 FreeTalkSerial=0;
  // The bottom box keeps the last thing said (gal-game style); control hints wait behind the "?".
