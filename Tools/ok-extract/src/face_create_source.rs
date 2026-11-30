@@ -37,6 +37,18 @@ fn st(material: &MeshMaterial, slot: &str) -> [f32; 4] {
         .unwrap_or(if i < 2 { 1. } else { 0. }))
 }
 
+/// Whether `Koikano/create_skinface` can produce a face wearing the card's skin colour from this head row.
+///
+/// The shader's tint is `source * ((1 + mask.r * (skin - 1)) * (1 + mask.g * (sub - 1))).max(mask.b)`: it needs a
+/// main texture to tint and a colour mask to tint it by. A row naming neither (`MainTex`/`MainTexAB` = `0`) or no
+/// mask leaves the factor at 1, and the bake returns the source untinted -- a white face over a body that carries
+/// the skin colour from `create_skinbody`, which is what the head looking paler than everything below the neck was
+/// (2026-11-30, Docs/ERROR_LOG.md). Neither case is this shader's job: the legacy compositor tints the head's own
+/// texture with the skin colour, so `compose` hands those rows over to it.
+fn bakes_a_tinted_face(main_name: &str, main_ab: &str, has_mask: bool) -> bool {
+    main_name != "0" && main_ab != "0" && has_mask
+}
+
 pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatalog,
     card: &CardInfo, skin: [f32; 4], skin_sub: [f32; 4], outfit: i32,
     guids: &HashMap<String, PathBuf>) -> Option<Vec<u8>> {
@@ -51,15 +63,14 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
     // -- the head was visibly paler than everything below the neck (2026-11-30, `OK_DEBUG_FACE_CREATE=1` shows
     // `main=0@0 mask=@`). The legacy compositor tints the head's own texture with the skin colour for exactly this
     // case, so hand it over instead of baking white.
-    if main_name == "0" || main_ab == "0" {
-        if std::env::var_os("OK_DEBUG_FACE_CREATE").is_some() {
-            eprintln!("FACECREATE head={} has no create main texture ({main_name}@{main_ab}): legacy compositor", card.head_id);
-        }
-        return None;
-    }
-    let mut main = source(game,&entry,&main_ab,&main_name)
-        .or_else(|| (main_name == "cf_face_00_t").then(|| source(game, &entry, "chara/bo_head_00.unity3d", &main_name)).flatten())
-        .or_else(|| { eprintln!("ok-extract: face create main texture {main_name} is in neither {main_ab} nor the vanilla head bundle"); None })?;
+    let mut main = if main_name == "0" || main_ab == "0" {
+        ImageSource{image:image::RgbaImage::from_pixel(1,1,image::Rgba([255;4])),
+                    sampling:TextureSampling::default(),gpu:crate::clothes_gpu::Texture::white()}
+    } else {
+        source(game,&entry,&main_ab,&main_name)
+            .or_else(|| (main_name == "cf_face_00_t").then(|| source(game, &entry, "chara/bo_head_00.unity3d", &main_name)).flatten())
+            .or_else(|| { eprintln!("ok-extract: face create main texture {main_name} is in neither {main_ab} nor the vanilla head bundle"); None })?
+    };
     // Hooks.OverlayBlitImpl creates a temporary sRGB RT only for underlays.
     // Linear source bytes must first undergo that Blit before its overlay.
     if let Some(overlay) = super::ksox_overlay_png(card, outfit, 4) {
@@ -82,6 +93,25 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
             if asked { eprintln!("ok-extract: face create colour mask {mask_name} is in neither {mask_ab} nor the vanilla head bundle"); }
             None
         });
+    // The skin colour this row cannot get from the shader is put on the source first, exactly where the legacy
+    // compositor puts it (`tint_png(base, skin)` before the overlays), so the cheek, lipline and mole colours still
+    // go on untinted. Doing it here and not by handing the row to the legacy compositor is deliberate: that
+    // compositor asks questions of its own (`okLt override abdata/chara/thumb.unity3d` for heroine_klara), and an OK
+    // card made before today has no answer for them, so it would stop opening. This way the pixels change and the
+    // questions do not (2026-11-30).
+    if !bakes_a_tinted_face(&main_name, &main_ab, mask.is_some()) {
+        if std::env::var_os("OK_DEBUG_FACE_CREATE").is_some() {
+            eprintln!("FACECREATE head={} cannot be tinted by the shader (main={main_name}@{main_ab} mask={mask_name}@{mask_ab} found={}): tinting the source with the skin colour",
+                card.head_id, mask.is_some());
+        }
+        if let Some(tinted) = super::encode_png(&main.image).and_then(|png| crate::unity::tint_png(&png, skin)) {
+            main.image = crate::teximg::load_from_memory(&tinted).ok()?.into_rgba8();
+            let mut authored = main.image.clone();
+            image::imageops::flip_vertical_in_place(&mut authored);
+            main.gpu = crate::clothes_gpu::Texture{data:authored.into_raw(),width:main.image.width(),height:main.image.height(),
+                format:29,mips:1,sampling:main.sampling,aniso:0,bias:0.};
+        }
+    }
     let ab="chara/mm_base.unity3d";
     // Sideloader overrides individual assets. A partial mm_base replacement
     // containing only clothes assets cannot hide the vanilla face material.
@@ -153,4 +183,22 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
     if let Some(overlay) = super::ksox_overlay_png(card,outfit,2) {
         super::composite_overlay(&png,&overlay)
     } else { Some(png) }
+}
+#[cfg(test)]
+mod tinted_face_tests {
+    use super::bakes_a_tinted_face;
+
+    /// The two shapes of head row this shader cannot tint. The second one (a main texture but no colour mask) is the
+    /// one no card of the 39 sampled on 2026-11-30 happened to have: it is here because the sample is not the rule,
+    /// and because baking it would put another white face into every card converted from such a row.
+    #[test]
+    fn a_row_without_a_main_texture_or_without_a_colour_mask_is_not_baked() {
+        assert!(bakes_a_tinted_face("cf_face_00_t", "chara/bo_head_00.unity3d", true),
+            "an ordinary head row: main texture, colour mask, so the create shader tints it");
+        assert!(!bakes_a_tinted_face("0", "0", true), "no create texture at all");
+        assert!(!bakes_a_tinted_face("cf_face_00_t", "0", true), "the row clears the bundle, so there is no texture");
+        assert!(!bakes_a_tinted_face("0", "chara/bo_head_00.unity3d", true), "the row clears the texture name");
+        assert!(!bakes_a_tinted_face("cf_face_00_t", "chara/bo_head_00.unity3d", false),
+            "a main texture but no colour mask: the tint factor stays 1 and the face comes out untinted");
+    }
 }
