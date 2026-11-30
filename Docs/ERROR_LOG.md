@@ -8760,3 +8760,11 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 - 決定：照使用者 C050 的決定不跟進（原作那種暗就是這個失敗），C045 不算 bug。細節與 33 張受影響的卡：`Docs/CARD_READER_DEVELOPMENT.md`「原作這台載不進 KKUTS，我們刻意不跟進」。
 
 **教訓**：和原作對照材質前，先看原作 log 有沒有 `Could not load shader`、Maker 傾印的材質表裡實際是哪個 shader。卡片寫的 shader 不一定是原作畫出來的那個。
+
+## 2026-11-30：C041 腿環發黑，追錯了部件（以為是 `O_chocker` 的 `_AnotherRamp`）
+
+- 以為：腿環是 `O_chocker`（xukmi/MainOpaquePlus），黑色來自 `_AnotherRamp` 的取樣座標或黑色反射 cubemap。
+- 實際：腿環是 `o_thihisocks`，ME 換成 `KKUTSalpha`，和 C045 旗袍同一類（原作載不進 KKUTS），照使用者 C050 的決定不跟進。C057 外套也是同一類（KKUTS）。
+- 怎麼證明的：在 MainOpaquePlus 程式加臨時強制值（只在本機，沒提交），把反射色、光色、自發光改成極端值，腿環完全不變；改 `_Cutoff=2` 時消失的是比基尼下身。
+
+**教訓**：先確認畫面上那一塊是哪個部件、用哪個 shader（讀卡器 log 的 `OK part png name=… shader=`、`OK blended part=… shader=`），再去讀 shader 程式。部件名（`chocker`）和卡片作者放的位置不一定對得上。讓一個部件「整個消失」是最快的對照法。

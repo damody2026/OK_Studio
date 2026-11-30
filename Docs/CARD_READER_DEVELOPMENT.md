@@ -682,6 +682,7 @@ AI 操作：`reader_call controls` 列出 `control.LightingStyleCombo`、`contro
 
 **受影響的卡**（CrowdAPNG 101 張裡 33 張帶 KKUTS／KKUSS 的 ME 條目，`Saved/Reports/yvonne-20261130/crowd_me_shaders.txt`，用同目錄的 `me_shaders.lua` 掃）：
 - KKUTS（28 張）：C037–C060、C063–C065、C092；其中 KKUTSalpha／KKUTShair 是 C037–C060、C063–C065（27 張）。
+- 已知因此和原作看起來不同的部件：C045 旗袍（KKUTS，原作 main_alpha 半透明）、C041 腿環（KKUTSalpha，原作棕色）、C057 外套（KKUTS，原作深灰黑）。
 - KKUTSitem：C002、C032、C035、C098。
 - KKUSS：C035、C056、C058、C094；KKUSSitem：C032。
   - C041 頭髮亮粉**不是問題**：原作 Maker 單獨開 C041 實拍（`maker/c041all/`、`maker/mat/`）也是亮粉，和讀卡器相近；10-17 的 SnowShot 比較暗是那張的問題，撤掉待查。
@@ -744,8 +745,10 @@ AI 操作：`reader_call controls` 列出 `control.LightingStyleCombo`、`contro
   - 沒有被標記的 10 張（C000、C001、C003、C010、C015、C020、C021、C030、C034、C046）和改動前的同條件截圖比，差異都 ≤1。C001、C021、C034、C046 都有 MainOpaquePlus 但沒設反射色。C046 只有眼睛不同，是兩次截圖眨眼的時間點不同。
   - 證據只留本機：`Saved/Reports/yvonne-20261129/maker/plus/`、`maker/mat/`，以及 `Saved/Reports/yvonne-20261128/normal_ab.txt` 的 `visnew`／`zerochk` 兩列。
 - **還沒對上**：
-  - C041 腿環（`O_chocker`，材質 `acs_m_schandbag`）：原作是棕色，讀卡器有走新程式但還是黑的。它和比基尼不同的地方是有 `_AnotherRamp` 貼圖（灰階 8→231），而且 `_AnotherRampFull=1`；原作的棕色看起來是 ramp 中段乘上粉色反射。待查 ramp 的取樣座標。
-  - C057 的外套原作是深灰黑，讀卡器是白色。改動前就是這樣，和這次無關，還沒查。
+  - C041 腿環：原作是棕色，讀卡器是暗色。**11-30 查清，部件認錯了**：腿環不是 `O_chocker`，是 `o_thihisocks`（襪子槽，材質 `m_thsocks01`），卡片用 ME 換成 `KKUTSalpha`。原作載不進 KKUTS，畫的是 Forge `main_alpha`；讀卡器照卡畫 KKUTSalpha。屬於「原作這台載不進 KKUTS，我們刻意不跟進」那一節，不修。
+    - 怎麼認出來的：除錯時把 MainOpaquePlus 的 `_ReflectCol`、`_LightColor0`、`_EmissionColor` 強制成極端值，腿環都不變；強制 `_Cutoff=2` 時消失的是比基尼下身，腿環還在。`O_chocker` 的 `_AnotherRamp` 在 `_UseKKMetal=0` 時乘 0，本來就不影響顏色。
+    - 原作 `O_chocker` 的完整屬性（Maker 單次實拍、`Shader.GetPropertyCount` 列舉）：`Saved/Reports/yvonne-20261130/maker_c041props/`；原作 Maker 的環境反射是 `UnityBlackCube`（場景沒有 ReflectionProbe），和讀卡器的黑色 cubemap 相同。
+  - C057 的外套原作是深灰黑，讀卡器是白色：**同一類**。外套（`coat`，服裝 0 衣服槽 4）被 ME 換成 `KKUTS`，原作畫回 Forge；照決定不跟進。
   - C098 用中文檔名，經環境變數傳給原作時亂碼，沒拍到。
 ## 拖入角色卡
 
