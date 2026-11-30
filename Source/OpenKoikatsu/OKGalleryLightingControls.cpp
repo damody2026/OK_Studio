@@ -47,9 +47,9 @@ namespace
 	};
 	constexpr const TCHAR* CustomPresetKey = TEXT("custom");
 	constexpr const TCHAR* CustomPresetOldName = TEXT("自訂");	// OK_IDENTITY: the older ini's value
-	// 渲染風格 options, in ok.RenderStyle order (0 Koikatsu, 1 HG). TODO(整合 2026-11-30): these two words still
-	// come from the code, not the text table -- Docs/READER_I18N.md requires ids; follow-up after integration.
-	constexpr const TCHAR* RenderStyleNames[] = { TEXT("原作（Koikatsu）"), TEXT("HG") };
+	// The render style options, in ok.RenderStyle order (0 Koikatsu, 1 HG). Ids, not words: the row the player
+	// picked is its index (OnLightingStyle reads GetSelectedIndex), so the words are free to follow the language.
+	constexpr const TCHAR* RenderStyleIds[] = { TEXT("reader.light.style_koikatsu"), TEXT("reader.light.style_hg") };
 
 	/** zh-TW names of the ramps (the street's ui.toml, [ui.settings] ramp_<key>); the game's own name otherwise. */
 	TMap<FString, FString> RampNames()
@@ -160,10 +160,10 @@ void UOKCharacterController::BuildLightingControls(UVerticalBox* Parent)
 	OKSetRenderStyle(Style == TEXT("hg") ? 1 : 0);
 
 	LightingStyleCombo = WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(), TEXT("LightingStyleCombo"));
-	for (const TCHAR* Name : RenderStyleNames) LightingStyleCombo->AddOption(Name);
+	for (const TCHAR* Id : RenderStyleIds) LightingStyleCombo->AddOption(OKReaderT(Id));
 	LightingStyleCombo->SetSelectedIndex(OKRenderStyle() == 1 ? 1 : 0);
 	LightingStyleCombo->OnSelectionChanged.AddDynamic(this, &UOKCharacterController::OnLightingStyle);
-	Labeled(TEXT("渲染風格"), LightingStyleCombo, nullptr);
+	Labeled(OKReaderT(TEXT("reader.light.style")), LightingStyleCombo, nullptr, TEXT("reader.light.style"));
 
 	LightingPresetCombo = WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(), TEXT("LightingPresetCombo"));
 	LightingPresetKeys.Reset();
@@ -233,6 +233,17 @@ void UOKCharacterController::RefreshLightingLabels()
 			Row.Value->SetText(FText::FromString(Word));
 			Row.Value->SetToolTipText(FText::FromString(Word));
 		}
+	if (LightingStyleCombo && LightingStyleCombo->GetOptionCount() > 0)
+	{
+		// Keep the row the player is on: it is the style's index, not its name (OKRenderStyle's own order).
+		const int32 Style = FMath::Max(LightingStyleCombo->GetSelectedIndex(), 0);
+		auto StyleChanged = LightingStyleCombo->OnSelectionChanged;
+		LightingStyleCombo->OnSelectionChanged.Clear();
+		LightingStyleCombo->ClearOptions();
+		for (const TCHAR* Id : RenderStyleIds) LightingStyleCombo->AddOption(OKReaderT(Id));
+		LightingStyleCombo->SetSelectedIndex(Style);
+		LightingStyleCombo->OnSelectionChanged = StyleChanged;
+	}
 	if (!LightingPresetCombo || LightingPresetKeys.IsEmpty()) return;
 	const int32 Row = FMath::Max(LightingPresetCombo->GetSelectedIndex(), 0);
 	auto Changed = LightingPresetCombo->OnSelectionChanged;

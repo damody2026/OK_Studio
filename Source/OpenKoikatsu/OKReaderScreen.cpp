@@ -3895,7 +3895,10 @@ static FAutoConsoleCommand GReaderLangCommand(TEXT("ok.ReaderLang"),
 		if(Verb==TEXT("use"))
 		{
 			if(Args.Num()<2){Out.Log(TEXT("failed use <lang>: ok.ReaderLang list says which"));return;}
+			// The DreamGUI screen is only one of the UI sets: -LegacyReader has no screen, and the gallery widget
+			// is the controller itself, so look for it before giving up (Docs/READER_UI_SETS.md).
 			UOKCharacterController* G=UOKReaderScreen::Shown()?UOKReaderScreen::Shown()->GetController():nullptr;
+			if(!G)for(TObjectIterator<UOKCharacterController> It;It&&!G;++It)if(IsValid(*It)&&It->GetWorld())G=*It;
 			if(!G){Out.Log(TEXT("failed the reader is not up"));return;}
 			if(!OKReaderPageItems::ApplyLanguage(G,Args[1])){Out.Logf(TEXT("failed no such language %s"),*Args[1]);return;}
 			Out.Logf(TEXT("ok lang=%s"),*OKReaderLanguage());

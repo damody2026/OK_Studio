@@ -3672,6 +3672,9 @@ p_side = "Side light"
 p_back = "Back light"
 p_flat = "No shading (flat)"
 p_custom = "Custom"
+style = "Render style"
+style_koikatsu = "Original (Koikatsu)"
+style_hg = "HG"
 
 [reader.phys]
 per_component = "Physics: per component (card / default)"

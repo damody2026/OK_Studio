@@ -3672,6 +3672,9 @@ p_side = "侧光"
 p_back = "逆光"
 p_flat = "无阴影（平光）"
 p_custom = "自定"
+style = "渲染风格"
+style_koikatsu = "原作（Koikatsu）"
+style_hg = "HG"
 
 [reader.phys]
 per_component = "物理：依元件（卡片／预设）"
