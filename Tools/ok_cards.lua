@@ -18,6 +18,11 @@
 --     Strict-opens every card and re-seals in place the ones that do not open (okLt recorded again, library data
 --     copied in; okId, voice and preview kept), then opens them again. The repair for cards older than the code:
 --     an open asks questions the binary that made the card never asked. --dry-run only lists them.
+--   Tools\lua\lua.exe Tools\ok_cards.lua remake <card dir|list> [--game DIR] [--jobs N] [--report FILE] [--dry-run 1]
+--     The repair sealing cannot do: a card made again from its own card data and the game's mods, keeping its okId.
+--     For an answer the card never recorded that the base library cannot give either (a catalog row only a machine
+--     with that zipmod knows). Needs the game. Only cards failing a strict open are touched, and one is written over
+--     only when the new card strict-opens and kept its identity.
 --   Tools\lua\lua.exe Tools\ok_cards.lua cold <card dir|list> [--report FILE]
 --     Outfit 0 opened once per card in a new process (empty temporary folder, no cache), one card at a time: the cold
 --     read. Take both machine-wide slots first (C:\portable\OpenKoikatsu\Saved\UnrealSlots\slot1 and slot2, owner.txt
@@ -35,6 +40,7 @@ local fs = require "okfs"
 local path, proc = ok.path, ok.proc
 local voice = require "ok_card_voice"
 local absent = require "ok_card_absent"
+local identity = require "ok_card_identity"
 
 local root = path.parent(path.parent(path.abs(arg[0])))
 local lib = path.join(root, "Content/IndependentResources/base_v1")
@@ -205,6 +211,64 @@ elseif cmd == "reseal" and pos[1] then
   report(opts.report, "result\tcard\tdetail", rows)
   print(("reseal: %d card(s) sealed and opening, %d still failing"):format(sealed, still))
   os.exit(still == 0 and 0 or 1)
+elseif cmd == "remake" and pos[1] then
+  -- The repair sealing cannot do. Sealing runs with `X:/NoGame` and copies in library data; it records no answers.
+  -- So an answer the card never recorded and the library cannot give either stays a gap for ever -- `okLt cat 105 343`
+  -- on twelve of the hundred crowd cards (2026-12-01): a catalog row only a machine with that zipmod installed knows.
+  -- Here the card is made again from its own card data and the game's mods (`oklib::remake_ok_card`), which carries
+  -- over the `okId` it already had (`keep_identity`). That id is the heroine: her name, her saves and her voice all
+  -- hang off it, so a new identity is a different girl and the card is then left alone.
+  -- Only cards that fail a strict open are made again, and one is written over only when the new card strict-opens
+  -- as well: a working old card is never replaced by a failing new one.
+  local cards = cards_of(pos[1])
+  local jobs = tonumber(opts.jobs) or 4
+  local game = opts.game or ok.game_root(true)
+  assert(game ~= "" and path.is_dir(game), "the game is what answers what the card never recorded: --game <game root>")
+  local work = opts.work or path.join(root, "Saved/Reports/okcard-remake")
+  path.mkdir(work, true)
+  local function strict(card) return { opts.exe, "X:/NoGame", "--oklib", "strict-check", lib, card } end
+  local broken, rows = {}, {}
+  each(cards, jobs, strict, function(card, text)
+    if not text:match("OKSTRICT ok") then
+      broken[#broken + 1] = card
+      rows[#rows + 1] = "stale\t" .. path.name(card) .. "\t" .. ((text:match("OKSTRICT [^\n]*") or "no result"):gsub("\t", " "):sub(1, 2000))
+      print(rows[#rows]:sub(1, 300)); io.stdout:flush()
+    end
+  end)
+  print(("remake: %d of %d card(s) do not open"):format(#broken, #cards))
+  if opts["dry-run"] then report(opts.report, "result\tcard\tdetail", rows); os.exit(0) end
+  local fixed = 0
+  -- One card per process, sequential: a conversion takes the whole machine.
+  each(broken, 1, function(card) return { opts.exe, game, "--oklib", "card", lib, card, path.join(work, path.name(card)) } end,
+    function(card, text)
+      local made = path.join(work, path.name(card))
+      rows[#rows + 1] = "made\t" .. path.name(card) .. "\t" ..
+        ((text:match("OKCARD [^\n]*parts=[^\n]*") or text:match("OKCARD error[^\n]*") or "no result"):gsub("\t", " "):sub(1, 2000))
+      print(rows[#rows]:sub(1, 300)); io.stdout:flush()
+      if not path.is_file(made) then return end
+      local before = identity.of(path.read_bytes(card) or "")
+      local after = identity.of(path.read_bytes(made) or "")
+      if before and before ~= after then
+        rows[#rows + 1] = ("FAIL\t%s\tokId changed %s -> %s, not written"):format(path.name(card), before, tostring(after))
+        print(rows[#rows]); io.stdout:flush()
+        return
+      end
+      local check = proc.run({ opts.exe, "X:/NoGame", "--oklib", "strict-check", lib, made }, { stdout_only = true })
+      local res = ((check.stdout or ""):match("OKSTRICT [^\n]*") or "no result"):gsub("\t", " ")
+      if not res:match("^OKSTRICT ok") then
+        rows[#rows + 1] = "FAIL\t" .. path.name(card) .. "\tthe card made again does not open either, kept the old one: " .. res:sub(1, 1500)
+        print(rows[#rows]:sub(1, 300)); io.stdout:flush()
+        return
+      end
+      path.write_bytes(card, voice.keep(path.read_bytes(made), card), { atomic = true })
+      fixed = fixed + 1
+      rows[#rows + 1] = "fixed\t" .. path.name(card) .. "\tokId " .. (before or "(none)")
+      print(rows[#rows]:sub(1, 300)); io.stdout:flush()
+    end)
+  table.sort(rows)
+  report(opts.report, "result\tcard\tdetail", rows)
+  print(("remake: %d of %d card(s) made again and opening"):format(fixed, #broken))
+  os.exit(fixed == #broken and 0 or 1)
 elseif cmd == "cold" and pos[1] then
   local cards, rows, times = cards_of(pos[1]), {}, {}
   each(cards, 1, function(card) return { bench, "--sequence", lib, card .. "@0" } end, function(card, text)
@@ -273,6 +337,6 @@ elseif cmd == "selftest" then
   print(failures == 0 and "selftest: ok" or ("selftest: %d failed"):format(failures))
   os.exit(failures == 0 and 0 or 1)
 else
-  io.stderr:write("usage: ok_cards.lua convert|verify|selftest|cold|install ... (see the top of this file)\n")
+  io.stderr:write("usage: ok_cards.lua convert|verify|selftest|reseal|remake|cold|install|install-named ... (see the top of this file)\n")
   os.exit(2)
 end
