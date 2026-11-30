@@ -8771,3 +8771,43 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 
 **教訓**：拿原作 shader 重放不等於結果一定對——**輸入缺席時原作根本不會呼叫它**。烘之前要先問「這張卡有沒有東西可烘」。
 診斷用 `OK_DEBUG_FACE_CREATE=1`（預設關閉）印出頭部行、主貼圖／遮罩的來源與平均值。
+
+## 2026-11-30：從安裝目錄拿到的 MaterialEditor shader 答案沒有寫進卡裡
+
+**現象**：`demo_C050.png` 轉卡成功，但嚴格開卡失敗：`okLt me-shader xukmi/eyewplustess`（`ok_cards.lua verify` 擋下來，
+`--oklib seal` 也補不回去）。
+
+**根因**：`accessories::me_shader_registration_now` 的前兩個分支是從**安裝目錄**讀 MaterialEditor 的 shader 資源
+（`kks_decomp\plugins\KKS_Plugins\KKS_MaterialEditor` 的 `default.xml` 與 shader bundle）來回答的，而它們直接 `return`，
+沒有把答案記進正在錄製的卡；只有最後走 mods 樹那條路才記。於是對著安裝目錄轉出來的卡沒有這筆答案，而它自己的嚴格開卡
+看到的那份資源不一樣（或根本沒有），就問出一個沒人寫過的問題。重播時重新推導不是解法：答案必須是**轉卡當下用的那個**。
+
+**修法**：把卡片答案的查詢與記錄移到 `me_shader_registration_now` 的最外層，所有分支的結果都經過它
+（推導本身移到 `me_shader_registration_derive`）。測試
+`accessories::me_shader_recording_tests::an_early_answer_is_still_recorded_for_the_card` 鎖住「早回傳的答案也要記下來」。
+實測同一張卡（Gilberta）的 `me-shader` 答案由 3 筆變 10 筆，嚴格開卡 ok。
+
+**同一類的教訓**（和 11-27 的 `oklib::Store::lookup` 一樣）：**凡是靠「這台機器現在有什麼」回答的查詢，答案都要寫進卡裡**；
+提早回傳的捷徑最容易漏掉這件事。
+
+**順帶查清楚的邊界**：`demo_C050` 剩下的 `okLt cat 411 1911 / 420 7428 / 423 700` 是**舊版 ok-extract 轉出來的卡**
+留下的缺口，今天的轉卡路徑重轉同一批卡不會產生（195 張全過）；而 `--oklib seal` 補不了 `okLt` 這類答案，
+因為 `seal_card_mode` 的子步驟一律以 `X:/NoGame` 執行（只看基礎庫，不看安裝目錄），`Additions` 也只帶 index 與
+model record、沒有 answers。要救這種舊卡只能從原作卡重轉。
+### 同一天的後續：改成「卡片答案優先」會打壞所有舊卡
+
+第一版修法是把 `me-shader` 的卡片答案查詢搬到最外層（先問卡，再推導）。單元測試當場紅了 8 條
+（`pregnancy`、`appearance`、`editor_mods`、`hit_reaction` 那幾條開 `CrowdAPNG/C000.png` 的），訊息是
+`okLt me-shader shader forge/main_alpha`：**基礎庫本身就把那份 MaterialEditor 資源當共用資源供著**，
+所以在這之前轉出來的每一張卡對原作 Shader Forge 那幾支 shader 都沒有記答案，一直是從那份資源推導出來的；
+先問卡就把它們全變成缺口。最後的修法是**順序不動**（推導裡原本的查詢留在原處），只是在最外層把結果記下來：
+新卡帶著答案，舊卡照舊從共用資源推導。驗證：593 passed、0 failed。
+
+### 另一個還開著的（本輪沒修，先讓它出聲）
+
+`CrowdAPNG` 的 C042／C049／C063 與 `demo_C050` 嚴格開卡缺 `okLt cat 105 343`。**今天兩個修正都還原後照樣失敗**，
+是舊版轉出來的卡就有的缺口；今天重轉 195 張全過，所以現在的轉卡路徑看不出會再產生它。機制查到
+`list.rs` 的 `TreeCatalog::log`：答案所屬的 archive 如果不在這次錄製的 mods 資料夾底下
+（`tree_answers::relative` 回 None），**整筆答案就不記了，連「沒有」都不記**，卡片寫出來照樣成功，
+等到自己嚴格開卡才炸。這一輪在那裡加了一行警告（`OKCARD unrecorded answer: …`），把靜悄悄的壞掉變成轉卡當下看得見；
+真正要救那幾張舊卡只能從原作卡重轉。

@@ -281,6 +281,25 @@ pub(crate) fn me_shader_registration(game_root: &Path, shader: &str) -> (bool, O
 }
 
 fn me_shader_registration_now(game_root: &Path, shader: &str) -> (bool, Option<bool>) {
+    // Whatever answered, the card being recorded gets the answer. The branches inside are not all name-only: the
+    // first two read MaterialEditor's shader resources (`kks_decomp\plugins\KKS_Plugins\KKS_MaterialEditor`), and
+    // they used to return without recording, so a card converted against an installation carried no answer for such
+    // a shader and its own strict open asked a question nobody had written down (`okLt me-shader
+    // xukmi/eyewplustess`, demo_C050, 2026-11-30).
+    //
+    // The lookup stays INSIDE the derivation, where it always was, and is not pulled in front of those branches:
+    // the base library serves those same MaterialEditor resources as a shared resource, so every OK card made
+    // before this recorded nothing for the stock Shader Forge shaders and still answers them from there. Asking the
+    // card first would turn every one of those into a gap (`okLt me-shader shader forge/main_alpha`, CrowdAPNG C000
+    // and 7 library tests, caught before this was committed).
+    let found = me_shader_registration_derive(game_root, shader);
+    if crate::tree_answers::recording() {
+        crate::tree_answers::record("me-shader", shader.to_ascii_lowercase().as_bytes(), &found);
+    }
+    found
+}
+
+fn me_shader_registration_derive(game_root: &Path, shader: &str) -> (bool, Option<bool>) {
     static DEFAULT: std::sync::OnceLock<Option<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
     static DEFAULT_RIM: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Option<bool>>>> = std::sync::OnceLock::new();
     static MOD_RESULTS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (bool, Option<bool>)>>> = std::sync::OnceLock::new();
@@ -327,9 +346,7 @@ fn me_shader_registration_now(game_root: &Path, shader: &str) -> (bool, Option<b
     let question = shader.to_ascii_lowercase();
     if let Some(found) = crate::tree_answers::lookup::<(bool, Option<bool>)>("me-shader", question.as_bytes()) { return found; }
     if crate::tree_answers::unanswered("me-shader", question.as_bytes()) { return (false, None); }
-    let found = crate::okstrict::scanning(|| me_shader_registration_in_tree(game_root, shader, &MOD_RESULTS));
-    crate::tree_answers::record("me-shader", question.as_bytes(), &found);
-    found
+    crate::okstrict::scanning(|| me_shader_registration_in_tree(game_root, shader, &MOD_RESULTS))
 }
 
 /// `me_shader_registration` for a shader MaterialEditor's own resources do not declare: the tree's manifests.
@@ -1110,5 +1127,26 @@ mod clothes_selection_tests {
         assert_eq!(marked(&switch_to("xukmi/MainOpaquePlus"), &pink), ("Shader Forge/main_opaque".to_string(), Some(1.0)));
         assert_eq!(marked(&switch_to("xukmi/MainOpaquePlus"), &Default::default()).1, None);
         assert_eq!(marked(&switch_to("xukmi/MainAlphaPlus"), &pink).1, None);
+    }
+}
+#[cfg(test)]
+mod me_shader_recording_tests {
+    /// Every answer this question gets must land in the card being recorded, including the ones the early branches
+    /// give. Two of those branches read MaterialEditor's shader resources out of the installation
+    /// (`kks_decomp\plugins\KKS_Plugins\KKS_MaterialEditor`), and they used to return without recording: the card
+    /// then had no answer, and its own strict open -- which sees a different copy of those resources, or none --
+    /// failed with `okLt me-shader <shader>` (demo_C050, 2026-11-30). This test takes the simplest of those early
+    /// paths (no installation at all, so the defaults cannot be read) and asks only that the answer was written down.
+    #[test]
+    fn an_early_answer_is_still_recorded_for_the_card() {
+        let root = std::env::temp_dir().join("ok-me-shader-recording-no-such-game");
+        crate::tree_answers::begin(&root);
+        let answered = super::me_shader_registration_now(&root, "xukmi/EyewPlusTess");
+        let payload = crate::tree_answers::end().expect("answers encoded");
+        let table = crate::tree_answers::parse_payload(&payload).expect("answers readable");
+        let recorded: (bool, Option<bool>) = table.get(&("me-shader".to_owned(), b"xukmi/eyewplustess".to_vec()))
+            .and_then(|v| bincode::deserialize(v).ok())
+            .expect("the card carries an answer for this shader");
+        assert_eq!(recorded, answered, "the recorded answer is the one the open used");
     }
 }

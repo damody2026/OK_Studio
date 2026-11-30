@@ -127,7 +127,19 @@ impl TreeCatalog {
         let found = match found.cloned() {
             Some(mut e) => {
                 if let Some(zip) = e.extra.get("__zip") {
-                    let Some(relative) = crate::tree_answers::relative(Path::new(zip)) else { return };
+                    // The archive is not under the mods folder this recording is about (an extra folder such as
+                    // `_BrokenMods`, a zipmod beside the card, another root), so there is no relative name to write
+                    // down -- and nothing at all is recorded for this question. The card is written anyway and its
+                    // own strict open then asks it and finds no answer: `okLt cat <cat> <id>`, which is how
+                    // CrowdAPNG C042/C049/C063 and demo_C050 fail on `cat 105 343` to this day. Say it while the
+                    // card is being made, where the archive is still known (2026-11-30, Docs/ERROR_LOG.md).
+                    let Some(relative) = crate::tree_answers::relative(Path::new(zip)) else {
+                        crate::profile::line(format!(
+                            "OKCARD unrecorded answer: {kind} {} comes from {zip}, outside this recording's mods                              folder -- the card will have no answer for it and its strict open will report a gap",
+                            String::from_utf8_lossy(&bincode::serialize(key).unwrap_or_default())
+                                .chars().filter(|c| !c.is_control()).collect::<String>()));
+                        return;
+                    };
                     e.extra.insert("__zip".into(), relative);
                 }
                 Some(e)
