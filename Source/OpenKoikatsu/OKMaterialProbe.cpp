@@ -1,0 +1,135 @@
+// Read and change the materials a character is actually drawn with, from the live game.
+//
+// Why this exists: twice now a material question was answered by reading the code that builds materials, and twice
+// the screen turned out to be drawn by the other path (Docs/ERROR_LOG.md 2026-11-27 ambient light, 2026-11-30 the
+// male's black hair). The way out is to measure the thing on screen: which parent, which textures, which values --
+// and then change one of them in the running game and look, instead of rebuilding once per guess.
+//
+//   ok.Mat list [filter]                 the mesh components whose name contains `filter`, with their material slots
+//   ok.Mat show <filter> [param-filter]  every parameter of those materials: parent, vectors, scalars, textures
+//   ok.Mat set <filter> <param> <v...>   1 value sets a scalar, 3 or 4 set a vector; prints what it changed
+//
+// `filter` matches the component's name (the part name, e.g. cf_hair_b_03_00), case-insensitively; an empty filter
+// is every mesh component in the world, which is a lot, so `list` is the one to start from.
+
+#include "CoreMinimal.h"
+#include "Components/MeshComponent.h"
+#include "Engine/Engine.h"
+#include "Engine/Texture.h"
+#include "Engine/Texture2D.h"
+#include "HAL/IConsoleManager.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
+#include "UObject/UObjectIterator.h"
+
+namespace
+{
+// Every (component, slot, material) whose component name contains `Filter`. Components are iterated rather than
+// walked from an actor: the preview builds its meshes under several owners and this has to see all of them.
+void ForEachMaterial(UWorld* World, const FString& Filter,
+	TFunctionRef<void(UMeshComponent&, int32, UMaterialInterface&)> Fn)
+{
+	for (TObjectIterator<UMeshComponent> It; It; ++It)
+	{
+		UMeshComponent* Component = *It;
+		if (!IsValid(Component) || (World && Component->GetWorld() != World)) continue;
+		if (!Filter.IsEmpty() && !Component->GetName().Contains(Filter, ESearchCase::IgnoreCase)) continue;
+		for (int32 Slot = 0; Slot < Component->GetNumMaterials(); ++Slot)
+			if (UMaterialInterface* Material = Component->GetMaterial(Slot)) Fn(*Component, Slot, *Material);
+	}
+}
+
+FString TextureName(UTexture* Texture)
+{
+	if (!Texture) return TEXT("null");
+	const UTexture2D* Tex2D = Cast<UTexture2D>(Texture);
+	return Tex2D ? FString::Printf(TEXT("%s(%dx%d%s)"), *Tex2D->GetName(), Tex2D->GetSizeX(), Tex2D->GetSizeY(),
+		Tex2D->SRGB ? TEXT(" sRGB") : TEXT("")) : Texture->GetName();
+}
+
+void Show(FOutputDevice& Out, UMeshComponent& Component, int32 Slot, UMaterialInterface& Material,
+	const FString& ParamFilter)
+{
+	const auto Wanted = [&ParamFilter](const FName& Name)
+	{
+		return ParamFilter.IsEmpty() || Name.ToString().Contains(ParamFilter, ESearchCase::IgnoreCase);
+	};
+	Out.Logf(TEXT("%s[%d] material=%s parent=%s"), *Component.GetName(), Slot, *Material.GetName(),
+		Material.GetBaseMaterial() ? *Material.GetBaseMaterial()->GetName() : TEXT("none"));
+	TArray<FMaterialParameterInfo> Infos; TArray<FGuid> Ids;
+	Material.GetAllVectorParameterInfo(Infos, Ids);
+	for (const FMaterialParameterInfo& Info : Infos)
+	{
+		FLinearColor Value;
+		if (Wanted(Info.Name) && Material.GetVectorParameterValue(Info, Value))
+			Out.Logf(TEXT("    v %s = %.6f %.6f %.6f %.6f"), *Info.Name.ToString(), Value.R, Value.G, Value.B, Value.A);
+	}
+	Material.GetAllScalarParameterInfo(Infos, Ids);
+	for (const FMaterialParameterInfo& Info : Infos)
+	{
+		float Value = 0.f;
+		if (Wanted(Info.Name) && Material.GetScalarParameterValue(Info, Value))
+			Out.Logf(TEXT("    s %s = %.6f"), *Info.Name.ToString(), Value);
+	}
+	Material.GetAllTextureParameterInfo(Infos, Ids);
+	for (const FMaterialParameterInfo& Info : Infos)
+	{
+		UTexture* Value = nullptr;
+		if (Wanted(Info.Name) && Material.GetTextureParameterValue(Info, Value))
+			Out.Logf(TEXT("    t %s = %s"), *Info.Name.ToString(), *TextureName(Value));
+	}
+}
+
+FAutoConsoleCommandWithWorldArgsAndOutputDevice GMatCommand(TEXT("ok.Mat"),
+	TEXT("ok.Mat list [filter] | show <filter> [param] | set <filter> <param> <v [v v [v]]>: the materials a part is drawn with now"),
+	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda(
+		[](const TArray<FString>& Args, UWorld* World, FOutputDevice& Out)
+{
+	const FString Verb = Args.Num() > 0 ? Args[0] : TEXT("list");
+	const FString Filter = Args.Num() > 1 ? Args[1] : FString();
+	if (Verb == TEXT("list"))
+	{
+		int32 Count = 0;
+		ForEachMaterial(World, Filter, [&Out, &Count](UMeshComponent& C, int32 Slot, UMaterialInterface& M)
+		{
+			++Count;
+			Out.Logf(TEXT("%s[%d] %s parent=%s"), *C.GetName(), Slot, *M.GetName(),
+				M.GetBaseMaterial() ? *M.GetBaseMaterial()->GetName() : TEXT("none"));
+		});
+		Out.Logf(TEXT("ok %d material slot(s)"), Count);
+		return;
+	}
+	if (Verb == TEXT("show"))
+	{
+		if (Filter.IsEmpty()) { Out.Log(TEXT("failed show <filter> [param]")); return; }
+		const FString ParamFilter = Args.Num() > 2 ? Args[2] : FString();
+		int32 Count = 0;
+		ForEachMaterial(World, Filter, [&](UMeshComponent& C, int32 Slot, UMaterialInterface& M)
+		{
+			++Count; Show(Out, C, Slot, M, ParamFilter);
+		});
+		Out.Logf(TEXT("ok %d material slot(s)"), Count);
+		return;
+	}
+	if (Verb == TEXT("set"))
+	{
+		if (Args.Num() < 4) { Out.Log(TEXT("failed set <filter> <param> <v [v v [v]]>")); return; }
+		const FName Param(*Args[2]);
+		TArray<float> Values;
+		for (int32 i = 3; i < Args.Num(); ++i) Values.Add(FCString::Atof(*Args[i]));
+		int32 Changed = 0;
+		ForEachMaterial(World, Filter, [&](UMeshComponent& C, int32 Slot, UMaterialInterface& M)
+		{
+			UMaterialInstanceDynamic* Mid = Cast<UMaterialInstanceDynamic>(&M);
+			if (!Mid) { Out.Logf(TEXT("%s[%d] is not a dynamic instance, not changed"), *C.GetName(), Slot); return; }
+			if (Values.Num() == 1) Mid->SetScalarParameterValue(Param, Values[0]);
+			else Mid->SetVectorParameterValue(Param, FLinearColor(Values[0], Values[1], Values[2],
+				Values.Num() > 3 ? Values[3] : 1.f));
+			++Changed;
+		});
+		Out.Logf(TEXT("ok %s set on %d material slot(s)"), *Param.ToString(), Changed);
+		return;
+	}
+	Out.Log(TEXT("ok.Mat list [filter] | show <filter> [param] | set <filter> <param> <v [v v [v]]>"));
+}));
+}

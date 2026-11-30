@@ -2,6 +2,41 @@
 
 這份紀錄供 `HANDOFF2.md` 的實作與驗證使用。每次出現錯誤、視覺退步或錯誤推論，當次增列一筆：寫明變更、可重現的症狀、已證實與仍待查的原因、回退／修正、下一次試驗前的檢查。未證實的原因不得寫成結論；保留診斷圖片與 log 路徑。正式截圖只放在 `Saved/Screenshots` 根目錄，失敗圖放 `Saved/DebugShots`。
 
+## 2026-11-30　配對男角頭髮全黑：量到底是「這張卡本來就是黑的」，不是管線壞了
+
+接上一條。照「不要從程式推它應該畫成什麼，去量它實際是什麼」做，新加 `ok.Mat`
+（[`Source/OpenKoikatsu/OKMaterialProbe.cpp`](../Source/OpenKoikatsu/OKMaterialProbe.cpp)）：
+
+```
+ok.Mat list [filter]                 畫面上每個 mesh component 的材質槽與 parent
+ok.Mat show <filter> [param]         那些材質的全部參數：parent、向量、純量、貼圖（含尺寸與 sRGB）
+ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，當場改、當場看
+```
+
+一次開著不關，在同一個執行裡換伴侶卡，量出來的：
+
+1. **並排比**（`ok.Mat show Part_4 Color`）：女角頭髮 `MID_M_ForgeHair_0` 是 `_Color=1,1,1`、
+   `_ColorMask=T_black(1x1)`；男角前髮 `MID_M_ForgeHairFront_0` 是 `_Color=_Color2=_Color3=0,0,0`、
+   `_ColorMask=Texture2D_136(1024x1024)`。差別就只有顏色。
+2. **管線沒壞**（陽性對照）：`ok.Mat set Part_25 _Color 1 0 0 1` → 他頭上立刻多一撮紅色；
+   `ok.Mat set Part_ _Color 0.15 0.15 0.15 1` → 原本整片純黑的髮變成 `(73,56,69)` 的灰，有明暗。
+   所以 `_Color` 確實一路到畫面，黑是因為它就是 0。
+3. **原作也是黑的**：`KK_224305.png` 自己的 Maker 預覽圖（就是原作畫的）頭頂那塊量下去
+   4,000 個像素裡 3,054 個是近乎全黑（平均 `(0.7, 1.2, 15.9)`，那點藍是天空的邊緣混色）。
+   卡片資料也一致：`baseColor`／`startColor` 全 0、十個髮配件的卡片顏色也全 0。
+4. **其他男卡正常**：同一個執行裡把伴侶換成 `DefaultData/chara/male/ill_male_01.png`，頭髮是
+   `(93,76,88)`、1,797 種顏色、只有 106 個純黑像素，和它自己的卡圖一致。
+
+**結論：不是管線的 bug，是那張卡的髮色本來就是黑的，原作畫出來也是黑的。** 1 對 1 場景如果用的是
+`KK_224305`，看到的就會是這樣。要讓他有頭髮的形狀，是改卡（髮色調亮一點）或換一張男卡，不是改程式。
+
+**還沒排除的**（如果使用者堅持原作看起來不一樣）：那張卡沒有 HairAccessoryCustomizer 段落，而遊戲裡
+`KKS_HairAccessoryCustomizer.dll` 是裝著的——若 HAC 對「沒有存檔資料的髮配件」預設就是 colorMatch 開，
+原作裡那十個配件會跟著髮色而不是用卡片的黑。試過照這個假設改（配件顏色補成髮色），綁定值確實變成
+0.0196，但畫面沒變，因為擋在最前面的 `cf_hair_f_103_00` 不是 HAC 管的配件（`has_hair_component=false`），
+它那份黑是卡片自己的。這條沒有證據，已回退。要證實只能在原作實機開同一張卡、用同樣的方式讀它的
+`_Color`，或看 HAC 的程式。
+
 ## 2026-11-30　配對男角頭髮全黑：先前「`_GlossColor` 沒接上」的診斷是看錯材質路徑
 
 症狀：讀卡器載入男性伴侶（`D:/KoikatuSunshinezz/UserData/chara/male/KK_224305.png`）後，他的頭髮是一塊
