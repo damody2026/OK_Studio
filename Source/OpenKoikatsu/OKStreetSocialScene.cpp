@@ -248,6 +248,15 @@ struct FOKStreetStairHop {FVector At=FVector::ZeroVector,Landing=FVector::ZeroVe
 // What her card says of her body (read once, OKStreetHerCard): bust size (shapeBody 4, 0..1) and KK_SkinEffects' settings.
 struct FOKStreetHerCard {bool Read=false,HymenRegen=false,HymenStretched=false,Fragile=false;float Bust=0.f;};
 
+// The notice of what he just did: a string that counts every assignment (Serial), so the same words twice are a new
+// notice too (TickNoticeAlone).
+struct FOKStreetNotice:FString {
+ uint32 Serial=0;
+ using FString::FString;
+ FOKStreetNotice()=default;
+ template<typename T> FOKStreetNotice& operator=(T&& V){FString::operator=(Forward<T>(V));++Serial;return *this;}
+};
+
 struct FOKStreetSceneState {
  FOKStreetPairSession Pair,PhotoProbeSession,SeatedProbeSession,PhoneUseProbeSession;
  // Her desire past 100 and what runs out of her after a scene (TickArousal): the flush set on her, her desire last read,
@@ -276,9 +285,9 @@ struct FOKStreetSceneState {
  bool PresentationOnlyTest=false;int32 PresentationPhase=0,PresentationGirl=1,PresentationStandChecks=0,PresentationStatPhase=0,PresentationTopicButtons=0,DebugSliders=0;double PresentationAt=0;TSet<int32> PresentationRunActors;FOKStreetStore PresentationStore;
  TArray<FOKStreetRelationshipDialogue> RelationshipDialogues;TArray<FOKStreetTopicPart> RelationshipSequence;int32 RelationshipPart=0,RelationshipVoices=0;double RelationshipSilentUntil=0;
  bool ContextOnlyTest=false;int32 ContextPhase=0,ContextGirl=1,ContextCategory=0,ContextChecks=0,ContextConfessions=0,ContextRefusals=0;double ContextAt=0;FString ContextSave,ActivePromptBranch;TArray<TSharedPtr<FJsonValue>> ContextEvidence;
- bool FreeTalkOpen=false,FreeTalkBusy=false,FreeTalkListening=false,FreeTalkAsrBusy=false;FString FreeTalkDraft,FreeTalkNotice;
- // Alone, a counter's or a purchase's notice also goes to the message box (TickNoticeAlone): the last one shown there.
- FString NoticeShown;
+ bool FreeTalkOpen=false,FreeTalkBusy=false,FreeTalkListening=false,FreeTalkAsrBusy=false;FString FreeTalkDraft;FOKStreetNotice FreeTalkNotice;
+ // Alone, a counter's or a purchase's notice also goes to the message box (TickNoticeAlone): the serial last shown there.
+ uint32 NoticeShown=0;
  // Free talk: per-girl model memory (stable id -> turns), the shared on-screen log, bottom-box captions, replay queue.
  TMap<FString,TArray<FOKFreeTalkTurn>> FreeTalkMemory;TArray<FOKFreeTalkLine> FreeTalkLog;bool FreeTalkLogLoaded=false,FreeTalkHistoryOpen=false;int64 FreeTalkSerial=0;
  // The bottom box keeps the last thing said (gal-game style); control hints wait behind the "?".

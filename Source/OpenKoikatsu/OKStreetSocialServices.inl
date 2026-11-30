@@ -16,9 +16,10 @@ FString AOKStreetSocialScene::PlaceHintHere() const{
 
 // Alone, the notice of what he just did (a counter, a purchase, the bag) is shown in the message box: it was only drawn
 // inside the free-talk box with her, so a bowling score, "not enough money" or "too late" alone showed nothing on screen
-// (merged walkthrough, 2026-11-29). With her it stays in the free-talk box as before.
+// (merged walkthrough, 2026-11-29). With her it stays in the free-talk box as before. Every new notice counts, the same
+// words too: a second "not enough money" was not shown, its text had not changed (screen check, 2026-11-29).
 void AOKStreetSocialScene::TickNoticeAlone(){
- auto& S=*State;if(S.FreeTalkNotice==S.NoticeShown)return;S.NoticeShown=S.FreeTalkNotice;
+ auto& S=*State;if(S.FreeTalkNotice.Serial==S.NoticeShown)return;S.NoticeShown=S.FreeTalkNotice.Serial;
  if(S.FreeTalkNotice.IsEmpty()||FreeTalkPartner()!=INDEX_NONE)return;
  S.Message=S.FreeTalkNotice;RefreshUI();
 }

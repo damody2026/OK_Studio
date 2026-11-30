@@ -22,6 +22,9 @@ void AOKStreetSocialScene::BuildBagRows(const TSharedRef<SVerticalBox>& Panel){
  const TSharedPtr<FJsonObject> List=OKRulesEval(S,BagRequest(TEXT("bag_uses")));if(!List)return;
  const TArray<TSharedPtr<FJsonValue>>* Rows=nullptr;if(!List->TryGetArrayField(TEXT("rows"),Rows))return;
  for(const auto& V:*Rows){const TSharedPtr<FJsonObject> O=V->AsObject();if(!O)continue;
+  // A row with no button says why it only sits in the bag: wrapped, its reason was cut at the panel edge.
+  const TArray<TSharedPtr<FJsonValue>>* None=nullptr;
+  if(!O->TryGetArrayField(TEXT("actions"),None)||None->IsEmpty()){Panel->AddSlot().AutoHeight().Padding(6,2)[SNew(STextBlock).AutoWrapText(true).Text(FText::FromString(O->GetStringField(TEXT("label"))))];continue;}
   auto Row=SNew(SWrapBox).UseAllottedSize(true);
   Row->AddSlot().Padding(4,2).VAlign(VAlign_Center)[SNew(STextBlock).Text(FText::FromString(O->GetStringField(TEXT("label"))))];
   const TArray<TSharedPtr<FJsonValue>>* Acts=nullptr;

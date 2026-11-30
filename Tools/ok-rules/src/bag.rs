@@ -61,6 +61,35 @@ fn ride_actions(r: &Value) -> Vec<Value> {
     }
 }
 
+/// What an item with no button here is for, or why it only sits in the bag (coordinator 2026-11-29: say it rather than
+/// show a button that does nothing). A text key: a use somewhere else (the umbrella in the rain, a book to read), only a
+/// gift, or what is missing in the game for it.
+fn idle_note(item: &crate::catalog::Item, r: &Value, bag: &[String]) -> &'static str {
+    let id = item.id.as_str();
+    let tag = |t: &str| item.tags.iter().any(|x| x == t);
+    match id {
+        "cv_umbrella" => "bag.note_umbrella",
+        "bk_sketchbook" => "bag.note_sketchbook",
+        "dept_sketchbook" => "bag.note_sketchbook_dept",
+        "bk_notebook" | "bk_pen" | "dept_notebook" | "dept_pen" | "dept_stationery" => "bag.note_stationery",
+        "cv_condom" => "bag.note_condom",
+        "cv_medicine" => "bag.note_medicine",
+        "bike_lock" => "bag.note_lock",
+        BIKE_PASS if can_ride(r, bag) => "bag.note_pass_owned",
+        "opt_glasses" | "opt_contacts" | "opt_cleaner" => "bag.note_glasses",
+        "dept_iphone4" | "dept_htc" => "bag.note_phone",
+        "pet_treat" | "pet_toy" => "bag.note_pet",
+        "shrine_ema" => "bag.note_ema",
+        _ if tag("book") => if item.giftable { "bag.note_book_gift" } else { "bag.note_book" },
+        _ if id.starts_with("sm_") => "bag.note_daily",
+        _ if id.starts_with("post_") && !item.giftable => "bag.note_post",
+        _ if id.starts_with("dist_") => "bag.note_certificate",
+        _ if tag("wear") && !item.giftable => "bag.note_his_clothes",
+        _ if item.giftable => "bag.gift_note",
+        _ => "bag.note_none",
+    }
+}
+
 /// The list. Request: bag [item ids], place, day, ext, riding, indoors. Answer: rows [{item, label, actions [{id, label,
 /// enabled, why}]}], in the order he got them, one row per kind of item.
 fn uses(c: &Catalog, r: &Value) -> Value {
@@ -91,8 +120,8 @@ fn uses(c: &Catalog, r: &Value) -> Value {
             acts.push(action("rent", crate::tr::t("bag.rent_button"), !indoors(r), crate::tr::t("bag.not_indoors")));
         }
         let mut label = crate::tr::m("bag.row", &[("name", crate::tr::a(&item.name)), ("count", crate::tr::a(&n))]);
-        if acts.is_empty() && item.giftable {
-            label += crate::tr::t("bag.gift_note");
+        if acts.is_empty() {
+            label += crate::tr::t(idle_note(item, r, &bag));
         }
         rows.push(json!({"item": id, "label": label, "actions": acts}));
     }
@@ -265,5 +294,29 @@ mod tests {
         let row = &l["rows"][0];
         assert!(row["actions"].as_array().unwrap().is_empty());
         assert!(row["label"].as_str().unwrap().len() > "太陽眼鏡".len());
+    }
+
+    #[test]
+    fn what_only_sits_in_the_bag_says_why() {
+        let c = Catalog::parse(&json!({"items": [
+            {"id": "cv_umbrella", "place": "conveni", "name": "傘", "category": "goods", "price": {"": 5}},
+            {"id": "bk_comic", "place": "bookstore", "name": "漫畫", "category": "goods", "price": {"": 5}, "tags": ["book"]},
+            {"id": "sm_tissue", "place": "supermarket", "name": "面紙", "category": "goods", "price": {"": 5}},
+            {"id": "bike_day_pass", "place": "bike_shop", "name": "租借券", "category": "goods", "price": {"": 10}},
+            {"id": "bike_buy", "place": "bike_shop", "name": "單車", "category": "goods", "price": {"": 299}}
+        ]}));
+        let r = json!({"bag": ["cv_umbrella", "bk_comic", "sm_tissue", "bike_day_pass", "bike_buy"]});
+        let item = |id: &str| c.find(id).unwrap();
+        let b = bag(&r);
+        assert_eq!(idle_note(item("cv_umbrella"), &r, &b), "bag.note_umbrella");
+        assert_eq!(idle_note(item("bk_comic"), &r, &b), "bag.note_book");
+        assert_eq!(idle_note(item("sm_tissue"), &r, &b), "bag.note_daily");
+        assert_eq!(idle_note(item("bike_day_pass"), &r, &b), "bag.note_pass_owned", "he has a bike already");
+        let l = uses(&c, &r);
+        for row in l["rows"].as_array().unwrap() {
+            if row["item"] != "bike_buy" {
+                assert!(row["actions"].as_array().unwrap().is_empty(), "no dead buttons: {row}");
+            }
+        }
     }
 }

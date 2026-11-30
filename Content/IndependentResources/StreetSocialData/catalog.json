@@ -3853,7 +3853,7 @@
     "": 17
    },
    "season": null,
-   "tags": [],
+   "tags": ["book"],
    "prop": "none",
    "options": [],
    "effects": {},
@@ -4753,7 +4753,7 @@
     "": 19
    },
    "season": null,
-   "tags": [],
+   "tags": ["book"],
    "prop": "bag",
    "options": [],
    "effects": {},
@@ -4770,7 +4770,7 @@
     "": 26
    },
    "season": null,
-   "tags": [],
+   "tags": ["book"],
    "prop": "bag",
    "options": [],
    "effects": {},
@@ -5781,7 +5781,7 @@
     "": 19
    },
    "season": null,
-   "tags": [],
+   "tags": ["book"],
    "prop": "none",
    "options": [],
    "effects": {},
@@ -5797,7 +5797,7 @@
     "": 26
    },
    "season": null,
-   "tags": [],
+   "tags": ["book"],
    "prop": "none",
    "options": [],
    "effects": {},
@@ -5831,7 +5831,7 @@
     "": 74
    },
    "season": null,
-   "tags": [],
+   "tags": ["book"],
    "prop": "none",
    "options": [],
    "effects": {},
