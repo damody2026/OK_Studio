@@ -5,8 +5,9 @@
 // money through the books, his record in ext, what he gets into his bag, and for the bus, where he is and the clock.
 
 // What a place is for when there is nothing he can do there alone (a view, a room for her, the restroom): one line
-// (ui.place_hint.<place>) so arriving says why, not a blank panel (merged walkthrough, 2026-11-29). Alone only, and
-// not in a room with her; empty where there is no line.
+// (ui.place_hint.<place>) so arriving says why, not a blank panel (merged walkthrough, 2026-11-29). A shop where part of
+// what it sells cannot be used yet (glasses not worn, nothing posted) says what works and what not (2026-12-01). Alone
+// only, and not in a room with her; empty where there is no line.
 FString AOKStreetSocialScene::PlaceHintHere() const{
  const auto& S=*State;if(S.Facility!=INDEX_NONE||FreeTalkPartner()!=INDEX_NONE)return FString();
  const FString Place=PlaceHere(S.Male);if(Place.IsEmpty())return FString();
