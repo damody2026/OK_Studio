@@ -5035,6 +5035,7 @@ void AOKStreetSocialScene::Tick(float Dt){
    const bool Out=!To.IsNearlyZero()&&FVector::DotProduct(To,Ahead)<FMath::Cos(FMath::DegreesToRadians(35.f));
    if(!Out)S.TalkOutOfViewSince=0;else if(S.TalkOutOfViewSince<=0)S.TalkOutOfViewSince=FPlatformTime::Seconds();
    if(Out&&FPlatformTime::Seconds()-S.TalkOutOfViewSince>1.5){const float Want=float((S.Agents[With-1].Position-S.Male).Rotation().Yaw);
+    {static double Logged=0;if(FPlatformTime::Seconds()-Logged>2){Logged=FPlatformTime::Seconds();UE_LOG(LogTemp,Display,TEXT("Street camera: she is out of view, turning from yaw %.0f to %.0f (pair %d, pair yaw %.0f)"),S.Yaw,Want,S.Pair.Partner,S.Pair.Yaw);}}
     const float Delta=FMath::FindDeltaAngleDegrees(S.Yaw,Want);S.Yaw+=FMath::Clamp(Delta,-240.f*Dt,240.f*Dt);if(FMath::Abs(Delta)<10.f)S.TalkOutOfViewSince=0;}}
   else S.TalkOutOfViewSince=0;}
  }
@@ -5076,7 +5077,7 @@ void AOKStreetSocialScene::Tick(float Dt){
       if(OKGetCrowdRuntimeBonePosition(this,LensWith,TEXT("cf_j_head"),Head)&&!Head.ContainsNaN()){Bodies.Add(Head);Bodies.Add((Head+S.Agents[LensWith-1].Position)*.5f);}
       // From what the lens looks at (Focus), not the point it circles (Pivot): talking, it looks at her from beside him,
       // and measured from between them the door frame of the S10 shop's fitting room beside her line of sight was missed.
-      Room=&Seen.Add(Key,OKStreetLensRoom(this,Focus,W,Bodies,S.Pair.Partner!=INDEX_NONE&&S.Pair.Conversation()?5.f:140.f));UE_LOG(LogTemp,Display,TEXT("Street camera: seen room toward yaw %.0f: %.0f cm (wanted %.0f)"),S.Yaw+T,*Room==FLT_MAX?-1.f:*Room,float(FVector::Dist(Focus,W)));}
+      Room=&Seen.Add(Key,OKStreetLensRoom(this,Focus,W,Bodies,S.Pair.Partner!=INDEX_NONE&&S.Pair.Conversation()?5.f:140.f));UE_LOG(LogTemp,Display,TEXT("Street camera: seen room toward yaw %.0f: %.0f cm (wanted %.0f; view yaw %.0f, pair yaw %.0f)"),S.Yaw+T,*Room==FLT_MAX?-1.f:*Room,float(FVector::Dist(Focus,W)),S.Yaw,S.Pair.Yaw);}
      const float Clear=*Room-30.f;if(Clear<FVector::Dist(Focus,Out))Out=Focus+(W-Focus).GetSafeNormal()*FMath::Max(Clear,40.f);}
     // A prop without collision (the Christmas tree: the photo's view was all branches) counts as no room at all.
     if(OKStreetBlockedPoint(Out,10.f))return 0.f;return float(FVector::Dist(Pivot,Out));};
