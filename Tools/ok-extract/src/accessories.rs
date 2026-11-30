@@ -787,7 +787,7 @@ pub(crate) fn color_accessory_meshes(
             0
         };
         if std::env::var("OK_ACCCOLOR").is_ok() {
-            eprintln!("ok-extract: ACCROLE {} cat={} role={role} known={known} ids={:?} hint(normal={} alpha={} hair={} custom={} rendacc={} hairC={} accC={})",
+            eprintln!("ok-extract: ACCROLE {} cat={} role={role} known={known} card_cols={card_cols:?} ids={:?} hint(normal={} alpha={} hair={} custom={} rendacc={} hairC={} accC={})",
                 m.name, entry.category_no, m.renderer_ids,
                 use_hint.as_ref().map(|u|u.normal.len()).unwrap_or(0),
                 use_hint.as_ref().map(|u|u.alpha.len()).unwrap_or(0),

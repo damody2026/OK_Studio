@@ -43,6 +43,20 @@ Specular、沒有套 `_GlossColor`），但讀卡器走的是**烘好的共用�
 （`_SpeclarHeight`／`_rimpower`／`_rimV`）。下一步要在原作遊戲裡開同一張卡對照，或用
 `OK_SHARED_PARAM_DUMP` 逐段比 `ForgeHairProgram.inl`，**不要再從手搭材質那條路推**。
 
+**同一天稍後，又排除了三條**（都實機量過，別再重走）：
+
+- **不是配件顏色**。試著照 HairAccessoryCustomizer 的預設（卡片沒有那一格的段落時當成 colorMatch 開著）
+  把十個髮配件的 `_Color/_Color2/_Color3` 從 0 改成髮位的 0.15，綁定值確實變成 0.0196（審計可見），
+  但畫面上那塊髮**還是一個像素不差的純黑**（`Saved/OKControl/shots/53608-0001.png`，髮區 25,531 個
+  `(0,0,0)`）。既然顏色不是閘門，而且這張卡根本沒有 HAC 段落（反而暗示它是在沒裝 HAC 的環境做的，
+  那樣配件的黑就是玩家看到的），這個改動沒有證據支撐，**已回退**，只留診斷。
+- **不是描邊蓋住**。`ok.Debug.Outline 0` 之後剪影一模一樣。
+- **不是 ramp／渲染風格**。`ok.RenderStyle 1`（HG）之後髮區仍是 25,006 個 `(0,0,0)`。
+
+所以 `_Color` 給 0.0196、`_MainTex` 是 8×8 全白替代圖、`_ShadowColor` 是 1 的情況下，畫面還是 0——
+中間一定還有一項把它乘成零（`_ColorMask` 的解讀、或這幾個 renderer 根本沒走到我以為的那個 program）。
+下一步：`OK_SHARED_PARAM_DUMP` 逐段比 `ForgeHairProgram.inl`，或在原作實機開同一張卡對照。
+
 ## 2026-11-30　把標籤搬進文字表時，讀卡器變成每一列都去問一次規則 DLL
 
 詳細屬性的名字從 `label`（一句寫死的繁體）改成 `label_ids`（一段一個 id）之後，開卡會卡在
