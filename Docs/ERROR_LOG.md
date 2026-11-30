@@ -8833,3 +8833,27 @@ C037 實測：`okId` 前後一致（`6efd50c6…0075`），嚴格開卡 ok。
 
 **收尾**：這條做成 `ok_cards.lua remake`（只重做嚴格開卡不過的卡；新卡要嚴格開得過、`okId` 要一樣，兩個條件都成立
 才寫回去，否則保留舊卡）。**能用的舊卡絕不被開不了的新卡換掉**，`okId` 比對寫進工具裡，不再靠人記得比。
+
+### 同一天的收尾：卡庫全量與「為什麼不是全批重轉」
+
+四個卡庫 129 張全量嚴格開卡：`CrowdAPNG` 100（修前 86 過／14 不過）、`StreetHeroines` 19 全過、
+`RefCards20261109` 8 全過、`Demo` 2 裡 `C050` 不過（缺 `okLt cat 105 343` 與 `me-shader xukmi/eyewplustess`）。
+15 張用 `ok_cards.lua remake` 做好，`okId` 全部不變，現在 129 張全過。
+
+**為什麼不是全批重轉**：全新轉換（輸入原作卡）的 `okId` 就是新卡自身的雜湊，沒有舊卡可以 `keep_identity` 接回去，
+名字、存檔、語音全部對不上（11-30 實測：193 張裡 175 張變了）。能動既有卡的只有兩條路：
+`reseal`（卡比程式舊、缺的是 model record 或共用資源答得出來的東西）與 `remake`（缺的是只有安裝目錄才知道的答案）。
+`Docs/CARD_AND_SAVE_VERSION_PLAN.md` 驗收第 3 條原本寫「要用原作卡重轉」，已改掉；
+`Docs/OK_BASE_LIBRARY_PLAN.md` 本來就寫對了（「輸入可以是 OK 卡本身」）。
+
+**重做會不會弄丟卡裡才有的東西**：不會，實測不是讀程式。`strip_ok_chunks` 只丟
+`okLb/okLc/okLt/okId/okTm/okPv`，其餘區塊與 IEND 之後的原作卡資料原樣留下，`keep_identity` 另外把
+`okHk`／`okMx`／`okMr`／`okId` 搬回去。C037：區塊組成、IDAT、IEND 之後的原作卡資料 sha256 全部相同
+（所以暱稱與捏人參數不會動）。`qiu_wuji`（`okVo` 58,503 bytes，輸出到別的資料夾沒碰原卡）：
+`okVo` 整塊 sha256 與 `okId` 都一樣 —— **轉卡程式本身就留著語音**，`ok_card_voice.keep` 是第二道保險。
+
+**白臉的全量清單**：322 張（四個卡庫 129 ＋ 轉卡測試集 193）裡只有 3 張走到「著色器上不了色」那條路，
+全是同一個人（`klara`／`克拉拉`，`head=111735`，點名的遮罩 `[B2.2]Klara_face_color@chara/thumb.unity3d`
+`found=false`）。24 張沒印出 `FACECREATE` 的是**用不到 create 那條路**（開卡都是過的），不是沒量到。
+**掃描腳本做了反面測試**：把 `OK_DEBUG_FACE_CREATE` 關掉重跑要報 `NOLINE`——第一版漏了 `proc.run` 的
+`capture`，129 張會全部假報「沒問題」，就是這道 guard 擋下來的。
