@@ -17,6 +17,10 @@ const TArray<TPair<FString, FString>>& OKReaderLanguages();
 // Changes each time the language does (callers rebuild text they cached).
 int32 OKReaderLanguageGeneration();
 
+// Empty while the rules are open. Otherwise what failed, why, and the command that fixes it, in the reader's language
+// (written in the C++: the tables are what failed). The reader screen keeps it on screen in red.
+FString OKReaderRulesProblem();
+
 // A message without arguments in the reader's language; Id when the rules or the id are missing.
 FString OKReaderT(const FString& Id);
 // How many ids the table did not have this run (each one is also logged once, with the id). The words still written

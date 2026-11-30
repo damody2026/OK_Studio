@@ -8768,3 +8768,12 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 - 怎麼證明的：在 MainOpaquePlus 程式加臨時強制值（只在本機，沒提交），把反射色、光色、自發光改成極端值，腿環完全不變；改 `_Cutoff=2` 時消失的是比基尼下身。
 
 **教訓**：先確認畫面上那一塊是哪個部件、用哪個 shader（讀卡器 log 的 `OK part png name=… shader=`、`OK blended part=… shader=`），再去讀 shader 程式。部件名（`chocker`）和卡片作者放的位置不一定對得上。讓一個部件「整個消失」是最快的對照法。
+
+## 2026-11-30：規則載不進來時，讀卡器滿畫面文字 id，一句話都不說
+
+- 現象：F 的 `Tools/ok-rules/target/release/ok_rules.dll` 停在 11-25，讀不懂 11-28 在 `rules/acts.toml` 新增的 `seen_favor`，`ok_rules` 整套打不開。讀卡器每個字都退回顯示文字 id（按鈕寫著 `reader.load.outfit_next`、服裝下拉寫著 `reader.load.outfit_n`），連服裝都切不了（每個選項的字一樣）。
+- 為什麼沒人發現：它看起來像「介面還沒做完」，不像「載入失敗」。原因只寫在 log 的一行 Warning（`Card reader text: rules not open, the reader shows text ids`），畫面上什麼都沒有。換的是別人的 DLL 時，看到的人更不會往載入去想。
+- 修正：`OKReaderRulesProblem()`（`OKReaderText.cpp`）在規則打不開時組出一段話：載不進來的是什麼、為什麼（DLL 找不到／規則檔有 DLL 讀不懂的欄位，附規則停在哪個檔哪一行）、怎麼辦（重建的那道 cargo 指令）。讀卡器畫面（`UOKReaderScreen`）整段執行期間用紅字常駐顯示。這段話寫在 C++ 裡、三種語言各一份，因為文字表正是失敗的那一個。log 那行改成 Error。
+- 反面測試：`OK_RULES_TUNING` 指到一份複製的規則目錄，在 `acts.toml` 第一個 `[[act]]` 加一個 DLL 不認得的欄位，確認畫面真的講出來；不設時沒有這則通知。
+
+**以後怎麼擋**：「某個東西載不進來，就退回顯示預設值／id」的地方，退回之外一定要在畫面上講出來；只寫 log 等於沒講。尤其是退回後的樣子看起來像正常但沒做完的介面時。

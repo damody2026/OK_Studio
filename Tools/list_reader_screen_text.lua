@@ -72,6 +72,8 @@ local REGIONS = {
   ["UOKReaderScreen::ControlPath"] = "api",
   ["UOKReaderScreen::CurrentTab"] = "api",
   ["const TArray<FSet>& Sets()"] = "fb",
+  -- 規則（文字表的來源）打不開時的那段紅字：表格就是壞掉的那一個，只能寫在 C++ 裡，三種語言各一份（ERROR_LOG 2026-11-30）。
+  ["FString OKReaderRulesProblem()"] = "def",
 }
 
 local function any(list, text)

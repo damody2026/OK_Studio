@@ -3732,6 +3732,9 @@ void UOKReaderScreen::SyncAll()
 		MarkCurrentCard();
 	}
 	TickBusy();
+	// The rules every word comes from did not open: say so in red for the whole run, rather than let a screen of text
+	// ids pass for the interface (OKReaderRulesProblem). Asked each frame until it has an answer; one check after that.
+	if(!bRulesProblemSaid){const FString Problem=OKReaderRulesProblem();if(!Problem.IsEmpty()){ShowNotice(7302,1.0e6f,FColor::Red,Problem);bRulesProblemSaid=true;}}
 	TickNotice();
 	if(UOKCharacterController* G=Controller.Get())if(auto* T=TextOf(CardName))
 	{

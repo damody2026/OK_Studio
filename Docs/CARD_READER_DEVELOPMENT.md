@@ -663,7 +663,8 @@ AI 操作：`reader_call controls` 列出 `control.LightingStyleCombo`、`contro
   - C045 白旗袍腹部的暗斑：單獨重拍的原作旗袍是半透明白，腹部沒有暗斑，讀卡器兩條都開時有。
     - 原作的旗袍（`clothes_a`）是 `Shader Forge/main_alpha`，看得到底下的身體。
     - 讀卡器畫得幾乎不透明，腹部有大塊深灰。
-    - **11-30 查清：不是 main_alpha 的錯，是原作載不進 KKUTS**。卡片用 ME 把旗袍換成 `KKUTS`，我們照卡畫 KKUTS，原作換 shader 失敗、留著 main_alpha。刻意不跟進，見下一節。腹部暗斑改在 KKUTS 路徑裡查。
+    - **11-30 查清：不是 main_alpha 的錯，是原作載不進 KKUTS**。卡片用 ME 把旗袍換成 `KKUTS`，我們照卡畫 KKUTS，原作換 shader 失敗、留著 main_alpha。刻意不跟進，見下一節。
+    - **腹部暗斑結案（11-30，照決定 A）**：實機看得到（`Saved/Reports/yvonne-20261130/c045_reader_torso.png`），是 KKUTS 照卡片法線畫出的陰影（腹肌、胸型的形狀）。原作那件從來不是 KKUTS（半透明 main_alpha，透出底下的身體），沒有 KKUTS 的參考可對，所以這個差異就是「我們畫 KKUTS、原作畫 Forge」本身，不另外修。
 
 #### 原作這台載不進 KKUTS，我們刻意不跟進（2026-11-30）
 
