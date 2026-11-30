@@ -43,9 +43,7 @@
   這樣符合「值不是那個字」，也讓換語言走既有的 `Refresh*Labels()` 機制。
   **這會動到 MCP 的回傳形狀**，`Docs/READER_UI_APPEARANCE_API.md` 已同步改，
   而且外部 AI 可能在用 `label`，所以 `label` 沒有拿掉。
-- **B（動作名）最後，而且要先決定**：它同時是身分（同名 clip 要靠來源區分）。
-  傾向跟 A 一樣加 `label_id`，但 29,956 列 metadata 要一次給 id 不現實；
-  可能只給分類與常用動作，其餘維持原名當 fallback。**這一類先不要動，等討論**。
+- **B（動作名）最後，已決定（2026-11-30）**：**不加 id，加一欄讀音**。見下面「B 類的做法」。
 
 ## C 類做完了（2026-11-30）
 
@@ -111,6 +109,44 @@
 - `properties/plugins.rs`（5 個 id）：**也做完了**（2026-11-30 第二批）。`飾品欄 3／綁定骨架`、`停止擺動`、`顏色層 2／紅`、
   MaterialEditor 的 `材質`／`網格`／`屬性`。`visit_with` 與 `xml_rows` 都多帶一條 id 鏈；
   MaterialEditor 的 `材質 {name}`／`網格 {name}`／`屬性 {name}` 裡的名字是這張卡自己的資料，所以當參數帶進去。
+
+## B 類的做法（2026-11-30 決定）與第一批
+
+查完之後，B 跟 A 不是同一種東西，所以做法也不一樣：
+
+- **動作的名字是來源資料**（Unity animator state，`"<family> / <layer>.<state>"`），它是身分，永遠不變。
+  會變的是**它旁邊那個中文讀法**——而那個讀法本來就不是程式寫死的，是
+  `motion_catalogue.rs` 這支**開發期產生器**從一份約 220 字的詞彙表組出來，寫進
+  `Content/IndependentResources/MotionCatalogue/MotionCatalogue.json`（12,966 列）。
+- 所以 **29,956 列不需要 id**。產生器一列輸出兩個讀法就夠了：`z`（繁體，欄名沿用）與 `s`（簡體）。
+  要翻的只有那 220 個詞，不是一萬多列。檔案格式升到 `version: 2`；version 1 的舊檔照樣載得進去，
+  讀卡器退回 `z`，並在 log 說一次。
+- **英文維持顯示原名**。這不是這次決定的，是 `OKMotionLabelDisplay` 本來就寫著的：
+  「動作的名字是來源資料的，這張表是它的中文讀法，所以只在中文介面下套用」。
+  替三萬個日文 animator state 想英文名不是翻譯，是發明；原名才是對得上外部資料的那個。
+- **錯在哪裡**：`OKMotionLabelDisplay` 判斷的是 `語言.StartsWith("zh")`，所以**簡體使用者一直看到繁體讀法**。
+  這就是 B 類真正要修的東西。
+
+### 第一批做了什麼（產生器這一半）
+
+`TOKENS`（175）與 `FAMILIES`（46）變成三欄（鍵、繁、簡），`size`／`side`／`aibu_part`／`kh_category`／
+`khp_item` 與 `render` 裡的 `變化A`／`後庭`／`級` 也都帶 `Reading`。`build()` 把每一列跑兩次，輸出 `z` 與 `s`。
+`FOKMotionCatalogue::Label` 依讀卡器語言挑，zh-CN 沒有 `s` 時退回 `z`。
+
+**不是照字轉的**：`桌球` 在簡體是撞球，桌球要寫 `乒乓球`；`班導` 是 `班主任`；`螢光棒` 是 `荧光棒`。
+守門 `the_simplified_column_is_not_traditional` 擋「把繁體欄複製過去」這件事：那 85 個字是**從這張表自己
+算出來的**（繁體欄有、簡體欄沒有的字）。反面測試做過：把 `循環` 複製進簡體欄，`loop [環] 循環` FAIL。
+
+JSON 重新產生過（要先用 `Tools\run_interaction_pair.lua --dump-motion-catalogue` 產出
+`Saved/MotionCatalogue.tsv`，再 `ok-extract . --motion-catalogue <tsv> <json>`），
+`original_data.lua manifest-add body-motion-data <json>` 更新 manifest。順帶一提，重產之後是 12,966 列，
+舊檔（10-16）是 12,963：中間動作資源有變動，這不是語言造成的差異。
+
+### 第二批（還沒做）：`OKMotionLabelZh.cpp` 的 583 句
+
+目錄裡**配對動作**那一層的名字（`正常位(女)` 這種）不是產生器組的，是 dump 當下由
+`OKMotionLabelZh.cpp` 的 `GPhrases`（583 條日文→繁體）寫進 TSV 的，所以**那一層在簡體下還是繁體**。
+要補：`GPhrases` 加一欄簡體 → 重新 dump → 重新產生 JSON。順序只能這樣，因為 dump 吃的是那張表。
 
 ## 守門
 

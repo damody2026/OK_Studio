@@ -1,4 +1,5 @@
 #include "OKMotionCatalogue.h"
+#include "OKReaderText.h"
 #include "Dom/JsonObject.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -43,6 +44,7 @@ namespace
 				FOKMotionCatalogueEntry Entry;
 				Entry.Key = (*Item)->GetStringField(TEXT("k"));
 				Entry.Zh = (*Item)->GetStringField(TEXT("z"));
+				(*Item)->TryGetStringField(TEXT("s"), Entry.Cn);
 				int32 Bar = INDEX_NONE;
 				if (!Entry.Key.FindChar(TEXT('|'), Bar))
 				{
@@ -52,7 +54,10 @@ namespace
 				const FString Name = Entry.Name;
 				Result.ByName.Add(Name, Result.Entries.Add(MoveTemp(Entry)));
 			}
-			UE_LOG(LogTemp, Display, TEXT("OK motion catalogue: %d motions"), Result.Entries.Num());
+			int32 Version = 0;
+			Root->TryGetNumberField(TEXT("version"), Version);
+			UE_LOG(LogTemp, Display, TEXT("OK motion catalogue: %d motions, file version %d%s"), Result.Entries.Num(), Version,
+				Version < 2 ? TEXT(" (no Simplified readings: a zh-CN reader sees the Traditional ones)") : TEXT(""));
 			return Result;
 		}();
 		return Catalogue;
@@ -68,5 +73,13 @@ const FString* FOKMotionCatalogue::Label(const FString& Name)
 {
 	const FCatalogue& C = Loaded();
 	const int32* Index = C.ByName.Find(Name);
-	return Index ? &C.Entries[*Index].Zh : nullptr;
+	if (!Index)
+	{
+		return nullptr;
+	}
+	const FOKMotionCatalogueEntry& Entry = C.Entries[*Index];
+	// zh-CN gets its own reading when the file has one; otherwise the Traditional one, which is still a reading
+	// of the same name and better than the raw animator state.
+	const bool bSimplified = OKReaderLanguage() == TEXT("zh-CN");
+	return bSimplified && !Entry.Cn.IsEmpty() ? &Entry.Cn : &Entry.Zh;
 }

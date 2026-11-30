@@ -11,81 +11,88 @@
 use std::collections::{HashMap, HashSet};
 
 /// Vocabulary (lower-case token -> Chinese).
-const TOKENS: &[(&str, &str)] = &[
+const TOKENS: &[(&str, &str, &str)] = &[
     // H-motion state machine
-    ("idle", "待機"), ("loop", "循環"), ("start", "開始"), ("stop", "停止"), ("in", "進入"), ("out", "離開"),
-    ("wloop", "弱循環"), ("sloop", "強循環"), ("mloop", "中循環"), ("oloop", "高潮前循環"), ("orgasm", "高潮"),
-    ("insert", "插入"), ("insertidle", "插入待機"), ("pull", "拔出"), ("drop", "落下"), ("touch", "觸碰"),
-    ("drink", "吞下"), ("vomit", "吐出"), ("oral", "口交"), ("dislikes", "討厭"), ("back", "背面"), ("front", "正面"),
-    ("base", "基本"), ("action", "動作"), ("reaction", "反應"), ("attack", "攻擊"), ("defense", "防禦"), ("down", "倒下"),
-    ("cutin", "特寫"),
+    ("idle", "待機", "待机"), ("loop", "循環", "循环"), ("start", "開始", "开始"), ("stop", "停止", "停止"), ("in", "進入", "进入"), ("out", "離開", "离开"),
+    ("wloop", "弱循環", "弱循环"), ("sloop", "強循環", "强循环"), ("mloop", "中循環", "中循环"), ("oloop", "高潮前循環", "高潮前循环"), ("orgasm", "高潮", "高潮"),
+    ("insert", "插入", "插入"), ("insertidle", "插入待機", "插入待机"), ("pull", "拔出", "拔出"), ("drop", "落下", "落下"), ("touch", "觸碰", "触碰"),
+    ("drink", "吞下", "吞下"), ("vomit", "吐出", "吐出"), ("oral", "口交", "口交"), ("dislikes", "討厭", "讨厌"), ("back", "背面", "背面"), ("front", "正面", "正面"),
+    ("base", "基本", "基本"), ("action", "動作", "动作"), ("reaction", "反應", "反应"), ("attack", "攻擊", "攻击"), ("defense", "防禦", "防御"), ("down", "倒下", "倒下"),
+    ("cutin", "特寫", "特写"),
     // touch-layer vocabulary (romaji)
-    ("te", "手"), ("yubi", "手指"), ("sita", "舌頭"), ("denma", "電動按摩棒"), ("vibe", "震動棒"),
-    ("mune", "胸部"), ("kokan", "下體"), ("anal", "後庭"), ("siri", "臀部"),
-    ("sawari", "輕觸"), ("sawri", "輕觸"), ("momu", "揉捏"), ("kosuru", "摩擦"), ("ijiru", "撥弄"), ("tutuku", "戳弄"),
-    ("hipparu", "拉扯"), ("ireru", "放入"), ("kakimawasu", "攪動"), ("nameru", "舔"), ("namemawasu", "環舔"),
-    ("ositukeru", "壓上"), ("nademawasu", "撫摸"),
+    ("te", "手", "手"), ("yubi", "手指", "手指"), ("sita", "舌頭", "舌头"), ("denma", "電動按摩棒", "电动按摩棒"), ("vibe", "震動棒", "震动棒"),
+    ("mune", "胸部", "胸部"), ("kokan", "下體", "下体"), ("anal", "後庭", "后庭"), ("siri", "臀部", "臀部"),
+    ("sawari", "輕觸", "轻触"), ("sawri", "輕觸", "轻触"), ("momu", "揉捏", "揉捏"), ("kosuru", "摩擦", "摩擦"), ("ijiru", "撥弄", "拨弄"), ("tutuku", "戳弄", "戳弄"),
+    ("hipparu", "拉扯", "拉扯"), ("ireru", "放入", "放入"), ("kakimawasu", "攪動", "搅动"), ("nameru", "舔", "舔"), ("namemawasu", "環舔", "环舔"),
+    ("ositukeru", "壓上", "压上"), ("nademawasu", "撫摸", "抚摸"),
     // daily-life / studio vocabulary
-    ("stand", "站立"), ("tachi", "站姿"), ("suwari", "坐姿"), ("sleep", "睡覺"), ("soine", "陪睡"), ("syagami", "蹲下"),
-    ("talk", "對話"), ("walk", "走路"), ("run", "跑步"), ("aruki", "走"), ("hasiru", "跑"), ("dance", "舞蹈"), ("dansu", "舞蹈"),
-    ("eat", "飲食"), ("chase", "追逐"), ("cheer", "應援"), ("penlight", "螢光棒"), ("live", "演唱會"), ("call", "呼喊"),
-    ("kiss", "接吻"), ("twoshot", "雙人合照"), ("undou", "運動"), ("yoga", "瑜伽"), ("stretch", "伸展"), ("sadou", "茶道"),
-    ("manken", "網咖"), ("koikatu", "Koikatsu"), ("isu", "椅子"), ("tukue", "桌子"), ("ne", "躺"), ("nugi", "脫衣"),
-    ("meka", "機械"), ("nage", "投擲"), ("kasa", "傘"), ("katana", "日本刀"), ("konbou", "棍棒"), ("tyugosi", "背對"),
-    ("fantasy", "奇幻"), ("halloween", "萬聖節"), ("xmas", "聖誕"), ("beachball", "沙灘球"), ("beachchair", "沙灘椅"),
-    ("beach", "海灘"), ("date", "約會"), ("kokuhaku", "告白"), ("pool", "泳池"), ("drink_", "飲料"), ("shopping", "購物"),
-    ("tabletennis", "桌球"), ("tennis", "網球"), ("bsk", "籃球"), ("airmat", "氣墊"), ("surf", "衝浪"), ("ukiwa", "泳圈"),
-    ("suiei", "游泳"), ("dive", "潛水"), ("kaigara", "貝殼"), ("sunaijiri", "玩沙"), ("onsen", "溫泉"), ("engawa", "緣廊"),
-    ("taki", "瀑布"), ("tsuri", "釣魚"), ("sora", "看天空"), ("kansatsu", "觀察"), ("sanshin", "三線琴"), ("uchiwa", "團扇"),
-    ("bingata", "紅型"), ("sisa", "風獅爺"), ("esthetic", "美容"), ("aquarium", "水族館"), ("shimakko", "條紋"),
-    ("poster", "海報"), ("pole", "鋼管"), ("tpose", "T字姿勢"), ("squat", "蹲"), ("land", "著地"), ("ecg", "事件CG"),
-    ("ks", "KKS"), ("mc", "男主"), ("mannequin", "模特兒"), ("fmannequin", "女模特兒"), ("mmannequin", "男模特兒"),
-    ("lewd", "挑逗"), ("ang", "生氣"), ("joy", "開心"), ("sat", "悲傷"), ("oth", "其他"), ("other", "其他"), ("pose", "姿勢"),
-    ("gsit", "地面坐"), ("gsleep", "地面睡"), ("mstand", "男站姿"), ("h", "H"), ("adv", "ADV"),
-    ("math", "數學"), ("teacher", "老師"), ("homeroom", "班導"), ("yuka", "地面"), ("chair", "椅子"), ("desk", "桌子"),
-    ("floor", "地板"), ("summer", "夏日"), ("wa", "和風"), ("male", "男性"), ("female", "女性"),
+    ("stand", "站立", "站立"), ("tachi", "站姿", "站姿"), ("suwari", "坐姿", "坐姿"), ("sleep", "睡覺", "睡觉"), ("soine", "陪睡", "陪睡"), ("syagami", "蹲下", "蹲下"),
+    ("talk", "對話", "对话"), ("walk", "走路", "走路"), ("run", "跑步", "跑步"), ("aruki", "走", "走"), ("hasiru", "跑", "跑"), ("dance", "舞蹈", "舞蹈"), ("dansu", "舞蹈", "舞蹈"),
+    ("eat", "飲食", "饮食"), ("chase", "追逐", "追逐"), ("cheer", "應援", "应援"), ("penlight", "螢光棒", "荧光棒"), ("live", "演唱會", "演唱会"), ("call", "呼喊", "呼喊"),
+    ("kiss", "接吻", "接吻"), ("twoshot", "雙人合照", "双人合照"), ("undou", "運動", "运动"), ("yoga", "瑜伽", "瑜伽"), ("stretch", "伸展", "伸展"), ("sadou", "茶道", "茶道"),
+    ("manken", "網咖", "网咖"), ("koikatu", "Koikatsu", "Koikatsu"), ("isu", "椅子", "椅子"), ("tukue", "桌子", "桌子"), ("ne", "躺", "躺"), ("nugi", "脫衣", "脱衣"),
+    ("meka", "機械", "机械"), ("nage", "投擲", "投掷"), ("kasa", "傘", "伞"), ("katana", "日本刀", "日本刀"), ("konbou", "棍棒", "棍棒"), ("tyugosi", "背對", "背对"),
+    ("fantasy", "奇幻", "奇幻"), ("halloween", "萬聖節", "万圣节"), ("xmas", "聖誕", "圣诞"), ("beachball", "沙灘球", "沙滩球"), ("beachchair", "沙灘椅", "沙滩椅"),
+    ("beach", "海灘", "海滩"), ("date", "約會", "约会"), ("kokuhaku", "告白", "告白"), ("pool", "泳池", "泳池"), ("drink_", "飲料", "饮料"), ("shopping", "購物", "购物"),
+    ("tabletennis", "桌球", "乒乓球"), ("tennis", "網球", "网球"), ("bsk", "籃球", "篮球"), ("airmat", "氣墊", "气垫"), ("surf", "衝浪", "冲浪"), ("ukiwa", "泳圈", "泳圈"),
+    ("suiei", "游泳", "游泳"), ("dive", "潛水", "潜水"), ("kaigara", "貝殼", "贝壳"), ("sunaijiri", "玩沙", "玩沙"), ("onsen", "溫泉", "温泉"), ("engawa", "緣廊", "缘廊"),
+    ("taki", "瀑布", "瀑布"), ("tsuri", "釣魚", "钓鱼"), ("sora", "看天空", "看天空"), ("kansatsu", "觀察", "观察"), ("sanshin", "三線琴", "三线琴"), ("uchiwa", "團扇", "团扇"),
+    ("bingata", "紅型", "红型"), ("sisa", "風獅爺", "风狮爷"), ("esthetic", "美容", "美容"), ("aquarium", "水族館", "水族馆"), ("shimakko", "條紋", "条纹"),
+    ("poster", "海報", "海报"), ("pole", "鋼管", "钢管"), ("tpose", "T字姿勢", "T字姿势"), ("squat", "蹲", "蹲"), ("land", "著地", "着地"), ("ecg", "事件CG", "事件CG"),
+    ("ks", "KKS", "KKS"), ("mc", "男主", "男主"), ("mannequin", "模特兒", "模特儿"), ("fmannequin", "女模特兒", "女模特儿"), ("mmannequin", "男模特兒", "男模特儿"),
+    ("lewd", "挑逗", "挑逗"), ("ang", "生氣", "生气"), ("joy", "開心", "开心"), ("sat", "悲傷", "悲伤"), ("oth", "其他", "其他"), ("other", "其他", "其他"), ("pose", "姿勢", "姿势"),
+    ("gsit", "地面坐", "地面坐"), ("gsleep", "地面睡", "地面睡"), ("mstand", "男站姿", "男站姿"), ("h", "H", "H"), ("adv", "ADV", "ADV"),
+    ("math", "數學", "数学"), ("teacher", "老師", "老师"), ("homeroom", "班導", "班主任"), ("yuka", "地面", "地面"), ("chair", "椅子", "椅子"), ("desk", "桌子", "桌子"),
+    ("floor", "地板", "地板"), ("summer", "夏日", "夏日"), ("wa", "和風", "和风"), ("male", "男性", "男性"), ("female", "女性", "女性"),
     // weapons / fighting
-    ("fighta", "格鬥A"), ("fightb", "格鬥B"), ("aurashot", "氣功波"), ("sword", "劍"), ("shieldsword", "盾劍"),
-    ("dagger1", "短劍1"), ("dagger2", "短劍2"), ("gun1", "手槍1"), ("gun2", "手槍2"), ("throwing", "投擲武器"),
-    ("magicwand", "魔杖"), ("magicbook", "魔導書"), ("largesword", "大劍"), ("rod", "長棍"), ("spear", "長槍"),
-    ("hammer", "鎚"), ("sickle", "鐮刀"), ("rifle", "步槍"), ("bow", "弓"),
+    ("fighta", "格鬥A", "格斗A"), ("fightb", "格鬥B", "格斗B"), ("aurashot", "氣功波", "气功波"), ("sword", "劍", "剑"), ("shieldsword", "盾劍", "盾剑"),
+    ("dagger1", "短劍1", "短剑1"), ("dagger2", "短劍2", "短剑2"), ("gun1", "手槍1", "手枪1"), ("gun2", "手槍2", "手枪2"), ("throwing", "投擲武器", "投掷武器"),
+    ("magicwand", "魔杖", "魔杖"), ("magicbook", "魔導書", "魔导书"), ("largesword", "大劍", "大剑"), ("rod", "長棍", "长棍"), ("spear", "長槍", "长枪"),
+    ("hammer", "鎚", "锤"), ("sickle", "鐮刀", "镰刀"), ("rifle", "步槍", "步枪"), ("bow", "弓", "弓"),
 ];
-const FAMILIES: &[(&str, &str)] = &[
-    ("action", "動作"), ("action_05", "動作05"), ("action_19", "動作19"), ("action_19_2", "動作19-2"), ("adv", "ADV劇情"),
-    ("chair", "椅子"), ("chair_desk", "椅子與桌子"), ("custom_pose", "自訂姿勢"), ("dance", "舞蹈"), ("dance_02", "舞蹈02"),
-    ("dance_19", "舞蹈19"), ("eat", "飲食"), ("emotion", "情緒表情"), ("fantasy", "奇幻"), ("floor", "地板"),
-    ("gravure_00", "寫真"), ("live", "演唱會"), ("male", "男性動作"), ("meka", "機械"), ("nage", "投擲"), ("nugi", "脫衣"),
-    ("outdoor_00", "戶外"), ("pose", "姿勢"), ("pose_04", "睡姿"), ("pose_05", "坐姿"), ("pose_07", "姿勢07"),
-    ("pose_08", "姿勢08"), ("pose_09", "姿勢09"), ("pose_10", "姿勢10"), ("pose_12", "萬聖節"), ("pose_13", "姿勢13"),
-    ("pose_17", "聖誕"), ("pose_19", "姿勢19"), ("pose_31", "姿勢31"), ("reaction", "反應"), ("sleep", "睡覺"),
-    ("summer", "夏日"), ("tachi", "站姿"), ("talk", "對話"), ("tpose", "T字姿勢"), ("wa", "和風"), ("walk_run", "走路與跑步"),
-    ("koikatsuS_f_anim", "KKS 女角動作"), ("koikatsuS_m_anim", "KKS 男角動作"), ("f_cutin", "女 特寫"), ("m_cutin", "男 特寫"),
+const FAMILIES: &[(&str, &str, &str)] = &[
+    ("action", "動作", "动作"), ("action_05", "動作05", "动作05"), ("action_19", "動作19", "动作19"), ("action_19_2", "動作19-2", "动作19-2"), ("adv", "ADV劇情", "ADV剧情"),
+    ("chair", "椅子", "椅子"), ("chair_desk", "椅子與桌子", "椅子与桌子"), ("custom_pose", "自訂姿勢", "自定姿势"), ("dance", "舞蹈", "舞蹈"), ("dance_02", "舞蹈02", "舞蹈02"),
+    ("dance_19", "舞蹈19", "舞蹈19"), ("eat", "飲食", "饮食"), ("emotion", "情緒表情", "情绪表情"), ("fantasy", "奇幻", "奇幻"), ("floor", "地板", "地板"),
+    ("gravure_00", "寫真", "写真"), ("live", "演唱會", "演唱会"), ("male", "男性動作", "男性动作"), ("meka", "機械", "机械"), ("nage", "投擲", "投掷"), ("nugi", "脫衣", "脱衣"),
+    ("outdoor_00", "戶外", "户外"), ("pose", "姿勢", "姿势"), ("pose_04", "睡姿", "睡姿"), ("pose_05", "坐姿", "坐姿"), ("pose_07", "姿勢07", "姿势07"),
+    ("pose_08", "姿勢08", "姿势08"), ("pose_09", "姿勢09", "姿势09"), ("pose_10", "姿勢10", "姿势10"), ("pose_12", "萬聖節", "万圣节"), ("pose_13", "姿勢13", "姿势13"),
+    ("pose_17", "聖誕", "圣诞"), ("pose_19", "姿勢19", "姿势19"), ("pose_31", "姿勢31", "姿势31"), ("reaction", "反應", "反应"), ("sleep", "睡覺", "睡觉"),
+    ("summer", "夏日", "夏日"), ("tachi", "站姿", "站姿"), ("talk", "對話", "对话"), ("tpose", "T字姿勢", "T字姿势"), ("wa", "和風", "和风"), ("walk_run", "走路與跑步", "走路与跑步"),
+    ("koikatsuS_f_anim", "KKS 女角動作", "KKS 女角动作"), ("koikatsuS_m_anim", "KKS 男角動作", "KKS 男角动作"), ("f_cutin", "女 特寫", "女 特写"), ("m_cutin", "男 特寫", "男 特写"),
 ];
 const GROUP_ORDER: &[&str] = &["自訂姿勢", "日常", "戰鬥", "H・愛撫", "H・奉仕", "H・插入", "H・其他", "H・道具"];
 
-fn lookup(table: &[(&str, &'static str)], key: &str) -> Option<&'static str> {
-    table.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+/// Which reading of a word to use. The name itself (the Unity state) is identity and never changes; this picks
+/// the language of the *reading* beside it (Docs/READER_I18N.md, Docs/RUST_SIDE_I18N_PLAN_20261129.md).
+#[derive(Clone, Copy, PartialEq)]
+pub enum Reading { Tw, Cn }
+impl Reading { fn pick(self, tw: &'static str, cn: &'static str) -> &'static str { if self == Reading::Cn { cn } else { tw } } }
+
+fn lookup(table: &[(&str, &'static str, &'static str)], key: &str, r: Reading) -> Option<&'static str> {
+    table.iter().find(|(k, _, _)| *k == key).map(|(_, tw, cn)| r.pick(tw, cn))
 }
 fn size(low: &str) -> Option<&'static str> { match low { "s" => Some("S型"), "m" => Some("M型"), "l" => Some("L型"), _ => None } }
-fn side(low: &str) -> &'static str { match low { "l" => "左", "r" => "右", "f" => "前", _ => "後" } }
+fn side(low: &str, r: Reading) -> &'static str { match low { "l" => "左", "r" => "右", "f" => "前", _ => r.pick("後", "后") } }
 /// Aibu (caress) body-part letters: mune / siri / kokan / anal
-fn aibu_part(low: &str) -> Option<&'static str> { match low { "m" => Some("胸部"), "s" => Some("臀部"), "k" => Some("下體"), "a" => Some("後庭"), _ => None } }
+fn aibu_part(low: &str, r: Reading) -> Option<&'static str> { match low { "m" => Some("胸部"), "s" => Some("臀部"), "k" => Some(r.pick("下體", "下体")), "a" => Some(r.pick("後庭", "后庭")), _ => None } }
 fn sex(code: &str) -> &'static str { match code { "f" => "女", "m" => "男", _ => "" } }
-fn kh_category(cat: &str) -> Option<&'static str> {
-    Some(match cat { "a" => "愛撫", "h" => "奉仕", "s" => "插入", "t" => "高潮動作(kht)", "n" => "愛撫疊加(khn)", "r" => "愛撫疊加(khr)", "h3" => "奉仕2", "s3" => "插入2", _ => return None })
+fn kh_category(cat: &str, r: Reading) -> Option<&'static str> {
+    Some(match cat { "a" => r.pick("愛撫", "爱抚"), "h" => "奉仕", "s" => "插入", "t" => r.pick("高潮動作(kht)", "高潮动作(kht)"),
+        "n" => r.pick("愛撫疊加(khn)", "爱抚叠加(khn)"), "r" => r.pick("愛撫疊加(khr)", "爱抚叠加(khr)"), "h3" => "奉仕2", "s3" => "插入2", _ => return None })
 }
-fn khp_item(item: &str) -> &str { match item { "denma" => "電動按摩棒", "sita" => "舌頭", "te" => "手", "yubi" => "手指", "vibe" => "震動棒", other => other } }
+fn khp_item(item: &str, r: Reading) -> &str { match item { "denma" => r.pick("電動按摩棒", "电动按摩棒"), "sita" => r.pick("舌頭", "舌头"), "te" => "手", "yubi" => "手指", "vibe" => r.pick("震動棒", "震动棒"), other => other } }
 fn is_digits(s: &str) -> bool { !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()) }
 
 /// Chinese for one token, or None when it is a plain code/number.
-fn tok(t: &str) -> Option<String> {
+fn tok(t: &str, r: Reading) -> Option<String> {
     let low = t.to_lowercase();
-    if let Some(z) = lookup(TOKENS, &low) { return Some(z.to_owned()); }
+    if let Some(z) = lookup(TOKENS, &low, r) { return Some(z.to_owned()); }
     // sloop1, wloop2, dagger1 ...
     let split = low.find(|c: char| !c.is_ascii_lowercase()).unwrap_or(low.len());
     let (word, number) = low.split_at(split);
     if !word.is_empty() && is_digits(number) {
-        if let Some(z) = lookup(TOKENS, word) { return Some(format!("{z}{number}")); }
+        if let Some(z) = lookup(TOKENS, word, r) { return Some(format!("{z}{number}")); }
     }
     None
 }
@@ -93,7 +100,7 @@ fn tok(t: &str) -> Option<String> {
 /// Split 'Stand_Ang_00' / 'ks_f_airmat_00_00_action' / 'isu tukue.ks_f_...' into tokens.
 fn words(text: &str) -> Vec<&str> { text.split(['_', ' ', '.']).filter(|p| !p.is_empty()).collect() }
 
-fn render(tokens: &[&str], aibu: bool) -> String {
+fn render(tokens: &[&str], aibu: bool, r: Reading) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut nums: Vec<&str> = Vec::new();
     let n = tokens.len();
@@ -118,22 +125,22 @@ fn render(tokens: &[&str], aibu: bool) -> String {
         } else if (low == "f" || low == "m") && (first || (i > 0 && prev == "ks")) {
             out.push(if low == "f" { "女" } else { "男" }.to_owned());
         } else if low == "a" && i > 0 && ["in", "out", "orgasm", "drink", "vomit"].contains(&prev.as_str()) {
-            out.push("變化A".to_owned());
+            out.push(r.pick("變化A", "变化A").to_owned());
         } else if low == "b" && i > 0 && prev == "orgasm" {
-            out.push("變化B".to_owned());
+            out.push(r.pick("變化B", "变化B").to_owned());
         } else if low == "a" && (i == 0 || size(&prev).is_some()) {
-            out.push("後庭".to_owned());
-        } else if aibu && aibu_part(&low).is_some() && i + 1 < n && ["idle", "loop", "touch"].contains(&lower(i + 1).as_str()) {
-            out.push(aibu_part(&low).unwrap().to_owned());
+            out.push(r.pick("後庭", "后庭").to_owned());
+        } else if aibu && aibu_part(&low, r).is_some() && i + 1 < n && ["idle", "loop", "touch"].contains(&lower(i + 1).as_str()) {
+            out.push(aibu_part(&low, r).unwrap().to_owned());
         } else if ["l", "r", "f", "b"].contains(&low.as_str()) && i == n - 1 && i > 0 {
-            out.push(side(&low).to_owned());
+            out.push(side(&low, r).to_owned());
         } else if (low == "c" || low == "d") && i + 1 < n {
-            match tok(tokens[i + 1]) {
+            match tok(tokens[i + 1], r) {
                 Some(next) => { out.push(format!("{next}({})", t.to_uppercase())); i += 1; }
-                None => out.push(format!("{}級", t.to_uppercase())),
+                None => out.push(format!("{}{}", t.to_uppercase(), r.pick("級", "级"))),
             }
         } else {
-            out.push(tok(t).unwrap_or_else(|| t.to_owned()));
+            out.push(tok(t, r).unwrap_or_else(|| t.to_owned()));
         }
         first = false;
         i += 1;
@@ -146,7 +153,7 @@ fn group_for_cat(cat: &str) -> &'static str {
     match cat { "a" => "H・愛撫", "h" | "h3" => "H・奉仕", "s" | "s3" => "H・插入", _ => "H・其他" }
 }
 
-fn family_label(fam: &str, pair_zh: &HashMap<String, String>) -> (String, &'static str) {
+fn family_label(fam: &str, pair_zh: &HashMap<String, String>, r: Reading) -> (String, &'static str) {
     // kh<cat>_<sex>[_<rest>]
     if let Some(after) = fam.strip_prefix("kh") {
         if let Some(us) = after.find('_') {
@@ -164,7 +171,7 @@ fn family_label(fam: &str, pair_zh: &HashMap<String, String>) -> (String, &'stat
                                 return (format!("{pair}{}", if s.is_empty() { String::new() } else { format!("({s})") }), group_for_cat(cat));
                             }
                         }
-                        let name = kh_category(cat).map(str::to_owned).unwrap_or_else(|| format!("kh{cat}"));
+                        let name = kh_category(cat, r).map(str::to_owned).unwrap_or_else(|| format!("kh{cat}"));
                         let mut extra = String::new();
                         if let Some(rest) = rest {
                             extra = if rest.starts_with("base") { " 基本".to_owned() } else { format!(" {}", rest.replace("_base", " 基本").replace('_', "-")) };
@@ -182,7 +189,7 @@ fn family_label(fam: &str, pair_zh: &HashMap<String, String>) -> (String, &'stat
             let (item, tail) = (&after[..us], &after[us..]);
             let side = match tail { "_item" => Some(""), "_itemL" => Some("左"), "_itemR" => Some("右"), _ => None };
             if let Some(side) = side.filter(|_| !item.is_empty() && item.chars().all(|c| c.is_ascii_lowercase())) {
-                return (format!("道具 {}{}", khp_item(item), if side.is_empty() { String::new() } else { format!(" {side}") }), "H・道具");
+                return (format!("道具 {}{}", khp_item(item, r), if side.is_empty() { String::new() } else { format!(" {side}") }), "H・道具");
             }
         }
     }
@@ -190,27 +197,27 @@ fn family_label(fam: &str, pair_zh: &HashMap<String, String>) -> (String, &'stat
     let mut parts = fam.splitn(3, '_');
     if let (Some(sx @ ("f" | "m")), Some(number), Some(weapon)) = (parts.next(), parts.next(), parts.next()) {
         if is_digits(number) && !weapon.is_empty() && weapon.chars().all(|c| c.is_alphanumeric() || c == '_') {
-            let label: Vec<String> = weapon.split('_').map(|p| tok(p).unwrap_or_else(|| p.to_owned())).collect();
+            let label: Vec<String> = weapon.split('_').map(|p| tok(p, r).unwrap_or_else(|| p.to_owned())).collect();
             return (format!("{}{}", if sx == "f" { "女 " } else { "男 " }, label.join("・")), "戰鬥");
         }
     }
-    if let Some(z) = lookup(FAMILIES, fam) {
+    if let Some(z) = lookup(FAMILIES, fam, r) {
         let group = if fam == "custom_pose" { "自訂姿勢" } else if fam.contains("cutin") { "戰鬥" } else { "日常" };
         return (z.to_owned(), group);
     }
     (fam.to_owned(), "日常")
 }
 
-fn label(name: &str, pair_zh: &HashMap<String, String>) -> (String, &'static str) {
+fn label(name: &str, pair_zh: &HashMap<String, String>, r: Reading) -> (String, &'static str) {
     let Some((fam, rest)) = name.split_once(" / ") else { return (name.to_owned(), "日常") };
     let Some((layer, state)) = rest.split_once('.') else { return (name.to_owned(), "日常") };
-    let (famz, group) = family_label(fam, pair_zh);
+    let (famz, group) = family_label(fam, pair_zh, r);
     let detail = if layer != "Base Layer" {
         // "52:Denma_mune_sawari_L" -> tool / body part / action / side
         let body = layer.split_once(':').map_or(layer, |(_, b)| b);
-        render(&words(body), false)
+        render(&words(body), false, r)
     } else {
-        render(&words(state), fam.starts_with("kha"))
+        render(&words(state), fam.starts_with("kha"), r)
     };
     (format!("{famz}｜{detail}"), group)
 }
@@ -227,22 +234,25 @@ pub fn build(tsv: &str) -> Result<(String, usize, String), String> {
         }
     }
     let mut seen = HashSet::new();
-    let mut items: Vec<(usize, usize, String, String)> = Vec::new(); // (group rank, order, key, label)
+    // (group rank, order, key, Traditional reading, Simplified reading)
+    let mut items: Vec<(usize, usize, String, String, String)> = Vec::new();
     for (order, r) in rows.iter().filter(|r| r[0] == "solo").enumerate() {
         let (source, name) = (*r.get(1).ok_or("solo row without source")?, *r.get(2).ok_or("solo row without name")?);
         if !seen.insert(name) { continue; }
-        let (z, group) = label(name, &pair_zh);
+        let (z, group) = label(name, &pair_zh, Reading::Tw);
+        let (s, _) = label(name, &pair_zh, Reading::Cn);
         let rank = GROUP_ORDER.iter().position(|g| *g == group).unwrap_or(99);
-        items.push((rank, order, format!("{source}|{name}"), z));
+        items.push((rank, order, format!("{source}|{name}"), z, s));
     }
     items.sort_by_key(|x| (x.0, x.1));
-    let motions: Vec<String> = items.iter().map(|(_, _, k, z)| {
-        format!("{{\"k\":{},\"z\":{}}}", serde_json::to_string(k).unwrap(), serde_json::to_string(z).unwrap())
+    let motions: Vec<String> = items.iter().map(|(_, _, k, z, s)| {
+        format!("{{\"k\":{},\"z\":{},\"s\":{}}}", serde_json::to_string(k).unwrap(), serde_json::to_string(z).unwrap(), serde_json::to_string(s).unwrap())
     }).collect();
-    let json = format!("{{\"version\":1,\"count\":{},\"motions\":[{}]}}", items.len(), motions.join(","));
+    // version 2: every motion carries both readings. A version 1 file still loads -- the reader falls back to `z`.
+    let json = format!("{{\"version\":2,\"count\":{},\"motions\":[{}]}}", items.len(), motions.join(","));
     // Leftovers: tokens that stayed romaji (letters only, not single-letter codes).
     let mut left: Vec<(String, usize)> = Vec::new();
-    for (_, _, _, z) in &items {
+    for (_, _, _, z, _) in &items {
         let chars: Vec<char> = z.chars().collect();
         let mut i = 0;
         while i < chars.len() {
@@ -280,14 +290,46 @@ mod tests {
     #[test]
     fn labels_follow_the_vocabulary() {
         let pairs = HashMap::from([("khs_f_00".to_owned(), "正常位".to_owned())]);
-        assert_eq!(label("custom_pose / Base Layer.Fmannequin_00", &pairs), ("自訂姿勢｜女模特兒・00".to_owned(), "自訂姿勢"));
-        assert_eq!(label("khs_f_00 / Base Layer.M_SLoop", &pairs).0, "正常位(女)｜M型・強循環");
-        assert_eq!(label("khh_m_base / Base Layer.Idle", &pairs), ("奉仕(男) 基本｜待機".to_owned(), "H・奉仕"));
-        assert_eq!(label("khp_denma_itemL / 52:Denma_mune_sawari_L.x", &pairs), ("道具 電動按摩棒 左｜電動按摩棒・胸部・輕觸・左".to_owned(), "H・道具"));
-        assert_eq!(label("f_03_Sword / Base Layer.attack_01", &pairs), ("女 劍｜攻擊・01".to_owned(), "戰鬥"));
+        let tw = |n: &str| label(n, &pairs, Reading::Tw);
+        assert_eq!(tw("custom_pose / Base Layer.Fmannequin_00"), ("自訂姿勢｜女模特兒・00".to_owned(), "自訂姿勢"));
+        assert_eq!(tw("khs_f_00 / Base Layer.M_SLoop").0, "正常位(女)｜M型・強循環");
+        assert_eq!(tw("khh_m_base / Base Layer.Idle"), ("奉仕(男) 基本｜待機".to_owned(), "H・奉仕"));
+        assert_eq!(tw("khp_denma_itemL / 52:Denma_mune_sawari_L.x"), ("道具 電動按摩棒 左｜電動按摩棒・胸部・輕觸・左".to_owned(), "H・道具"));
+        assert_eq!(tw("f_03_Sword / Base Layer.attack_01"), ("女 劍｜攻擊・01".to_owned(), "戰鬥"));
         // A leading S/M/L is the body size; an aibu body-part letter only counts after it.
-        assert_eq!(label("kha_f_00 / Base Layer.M_Idle", &pairs).0, "愛撫(女) 00｜M型・待機");
-        assert_eq!(label("kha_f_00 / Base Layer.S_M_Idle", &pairs).0, "愛撫(女) 00｜S型・胸部・待機");
-        assert_eq!(label("no separator", &pairs), ("no separator".to_owned(), "日常"));
+        assert_eq!(tw("kha_f_00 / Base Layer.M_Idle").0, "愛撫(女) 00｜M型・待機");
+        assert_eq!(tw("kha_f_00 / Base Layer.S_M_Idle").0, "愛撫(女) 00｜S型・胸部・待機");
+        assert_eq!(tw("no separator"), ("no separator".to_owned(), "日常"));
+    }
+
+    /// The same motions read in Simplified. The group is a sort key, not a word on screen, so it does not change.
+    #[test]
+    fn the_simplified_reading_is_the_simplified_one() {
+        let pairs = HashMap::from([("khs_f_00".to_owned(), "正常位".to_owned())]);
+        let cn = |n: &str| label(n, &pairs, Reading::Cn);
+        assert_eq!(cn("custom_pose / Base Layer.Fmannequin_00"), ("自定姿势｜女模特儿・00".to_owned(), "自訂姿勢"));
+        assert_eq!(cn("khs_f_00 / Base Layer.M_SLoop").0, "正常位(女)｜M型・强循环");
+        assert_eq!(cn("khh_m_base / Base Layer.Idle").0, "奉仕(男) 基本｜待机");
+        assert_eq!(cn("khp_denma_itemL / 52:Denma_mune_sawari_L.x").0, "道具 电动按摩棒 左｜电动按摩棒・胸部・轻触・左");
+        assert_eq!(cn("f_03_Sword / Base Layer.attack_01").0, "女 剑｜攻击・01");
+        assert_eq!(cn("kha_f_00 / Base Layer.S_M_Idle").0, "爱抚(女) 00｜S型・胸部・待机");
+        // A name with no reading at all is the name itself, in either language: it is the source data's.
+        assert_eq!(cn("no separator").0, "no separator");
+    }
+
+    /// No Simplified column still carries a Traditional-only character -- that is what a column filled by copying
+    /// the Traditional one across looks like, and it reads as Traditional to the player it was written for.
+    /// The mirror of the zh-TW guard in Tools/tests/test_reader_text.lua; not a script converter, a short list.
+    #[test]
+    fn the_simplified_column_is_not_traditional() {
+        const TRADITIONAL_ONLY: &str = "傘傷兒劇劍動勢厭團報墊壓學寫對導師強後應戶撥撫擊擲攪數書會條槍機殼氣溫潛灘爺獅環禦節籃約紅紋網緒線緣聖脫與萬著螢衝覺觀觸訂討話誕貝購輕進運釣鋼鎚鐮長開雙離電頭風飲館體鬥魚"; // every character this vocabulary writes one way in zh-TW and another in zh-CN
+        let mut bad: Vec<String> = Vec::new();
+        for (key, _, cn) in TOKENS.iter().chain(FAMILIES.iter()) {
+            for c in cn.chars() {
+                if TRADITIONAL_ONLY.contains(c) { bad.push(format!("{key} [{c}] {cn}")); break; }
+            }
+        }
+        bad.sort();
+        assert!(bad.is_empty(), "Traditional characters in the Simplified column: {bad:?}");
     }
 }
