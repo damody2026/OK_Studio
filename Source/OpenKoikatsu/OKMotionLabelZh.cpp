@@ -468,6 +468,7 @@ namespace
 		{TEXT("飲む待機"), TEXT("喝等待"), TEXT("喝等待"), 4},
 		{TEXT("駄々っ子"), TEXT("撒嬌鬧"), TEXT("撒娇闹"), 4},
 		{TEXT("髪を直す"), TEXT("整理頭髮"), TEXT("整理头发"), 4},
+		{TEXT("後背位"), TEXT("後背位"), TEXT("后背位"), 3},
 		{TEXT("あくび"), TEXT("打哈欠"), TEXT("打哈欠"), 3},
 		{TEXT("いじり"), TEXT("玩弄"), TEXT("玩弄"), 3},
 		{TEXT("やすめ"), TEXT("休息"), TEXT("休息"), 3},
@@ -543,6 +544,10 @@ namespace
 		{TEXT("驚恥他"), TEXT("驚恥其他"), TEXT("惊耻其他"), 3},
 		{TEXT("高笑い"), TEXT("高聲笑"), TEXT("高声笑"), 3},
 		{TEXT("魔法本"), TEXT("魔法書"), TEXT("魔法书"), 3},
+		{TEXT("愛撫"), TEXT("愛撫"), TEXT("爱抚"), 2},
+		{TEXT("側位"), TEXT("側位"), TEXT("侧位"), 2},
+		{TEXT("事後"), TEXT("事後"), TEXT("事后"), 2},
+		{TEXT("投擲"), TEXT("投擲"), TEXT("投掷"), 2},
 		{TEXT("のむ"), TEXT("吞"), TEXT("吞"), 2},
 		{TEXT("はく"), TEXT("吐"), TEXT("吐"), 2},
 		{TEXT("もつ"), TEXT("含著"), TEXT("含着"), 2},
@@ -721,7 +726,7 @@ bool FOKMotionSimplifiedColumnTest::RunTest(const FString&)
 	// recomputed here: computing it from the table would make a copied row remove its own characters from the set
 	// and the check would pass on exactly the mistake it looks for (tried, 2026-12-01). Regenerate when the table
 	// grows a word whose Traditional form is not here yet.
-	static const TCHAR* TraditionalOnlyChars = TEXT("來側備傳儀內別劇劍動勢厭參單嘖噠噴圓團報場塗墊壓夾嬌學寫對導屍屜廁張強彈後恥惡惱應懶戰戲戶掃掙掛換揮撐擊時書會東柵槍樁樂橋機櫃欄殭殺殼氣涼準溫潑澆灘烏煩熱牆牽狀環畫發睪確禦種筆節籃網緊線練習翹聖聲聽腳臉與萬著藝螢衝裝親覺觀討記話認誕說調讀變豎貝販貼賣進遊過選邊釣鋼鎌長開陰陽隊雙離頭頰風飲餓騎驚體髮鬆鬥鬧魚鯨鳥鷹麗龜");
+	static const TCHAR* TraditionalOnlyChars = TEXT("來側備傳儀內別劇劍動勢厭參單嘖噠噴圓團報場塗墊壓夾嬌學寫對導屍屜廁張強彈後恥惡惱愛應懶戰戲戶掃掙掛換揮撐撫擊擲時書會東柵槍樁樂橋機櫃欄殭殺殼氣涼準溫潑澆灘烏煩熱牆牽狀環畫發睪確禦種筆節籃網緊線練習翹聖聲聽腳臉與萬著藝螢衝裝親覺觀討記話認誕說調讀變豎貝販貼賣進遊過選邊釣鋼鎌長開陰陽隊雙離頭頰風飲餓騎驚體髮鬆鬥鬧魚鯨鳥鷹麗龜");
 	TSet<TCHAR> TraditionalOnly;
 	for (const TCHAR* C = TraditionalOnlyChars; *C; ++C) TraditionalOnly.Add(*C);
 	TestTrue(TEXT("The table has Traditional-only characters to check against"), TraditionalOnly.Num() > 100);

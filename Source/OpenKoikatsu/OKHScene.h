@@ -398,6 +398,11 @@ private:
     // Her FK this frame: her trembling (Tremble) and the pose he set, together (her session holds one FK list).
     void ApplyHerFk(class AKKPreviewActor* Girl,TArray<FString>& Names,TArray<FVector>& Turns);void TickHands();
     // The three light drop-downs' rows, and the same again after a language change.
+    // Every word this panel draws, against the id it came from, so a language change can say it again
+    // (RefreshLabels; Docs/READER_I18N.md). Said() records one; the builders below all go through it.
+    TMap<FString,TWeakObjectPtr<UTextBlock>> PanelTexts;
+    class UTextBlock* Said(const TCHAR* Id,class UTextBlock* Block);
+    FString HintId;            // the say box's placeholder, written again with the rest
     void FillLightCombos();
     void FillHandCombos(int32 Count);
 public:

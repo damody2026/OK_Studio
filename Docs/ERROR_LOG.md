@@ -2,6 +2,99 @@
 
 這份紀錄供 `HANDOFF2.md` 的實作與驗證使用。每次出現錯誤、視覺退步或錯誤推論，當次增列一筆：寫明變更、可重現的症狀、已證實與仍待查的原因、回退／修正、下一次試驗前的檢查。未證實的原因不得寫成結論；保留診斷圖片與 log 路徑。正式截圖只放在 `Saved/Screenshots` 根目錄，失敗圖放 `Saved/DebugShots`。
 
+## 2026-12-01（二）　讀卡器跑的是 editor 的 DLL，不是我一直在重建的 game 執行檔
+
+H 場面板的固定標籤接上 `Said()` 之後，實機換語言只有一半跟著動：設定那一欄換了，頁首三顆
+（H 設定／隱藏面板／離開）與「位置」那排（前後左右、左轉右轉、歸位）沒動。於是在 `RefreshLabels()`
+開頭加 log 量 `PanelTexts` —— **那行從來沒印**。再往上在 `ApplyLanguage()` 的 `TObjectIterator` 前加 log
+—— 也沒印。最後把 log 放到 `ApplyLanguage()` 的第一行 —— 還是沒印，可是主控台明明回了 `ok lang=zh-CN`，
+而那行只在 `ApplyLanguage` 回 true 之後才印。
+
+看行程的命令列才看懂：
+
+```
+E:/PhysX/UE5.8/Engine/Binaries/Win64/UnrealEditor.exe E:/OpenKoikatsu/OpenKoikatsu.uproject ... -game
+```
+
+`reader_launch` 開的是 **`UnrealEditor.exe -game`**，載入的是 `UnrealEditor-OpenKoikatsu.dll`。
+我那四輪只建了 `OpenKoikatsu` 這個 game 目標，`Binaries/Win64/OpenKoikatsu.exe` 一直在更新，
+而讀卡器從頭到尾跑的是上一次 editor 建置（02:49）那份 DLL。改了程式、建了、重開、沒變化 ——
+不是程式沒作用，是那份程式根本沒被載進去。
+
+**往後**：動讀卡器或 1 對 1／H 場面板的 C++，要驗之前建的是 **`OpenKoikatsuEditor`**。
+game 目標照 AGENTS.md 還是要建（別組連結不能壞），但它不是讀卡器實機驗證會用到的那一份。
+不確定手上這個行程載的是哪一份，就去看它的命令列，不要看 `Binaries/Win64/*.exe` 的時間。
+建完 editor 再跑一次，zh-TW → zh-CN → en → zh-TW 整塊面板（頁首、位置那排、她的姿勢、光影、
+中間那排按鈕、分類那排與姿勢清單）都跟著換。
+
+## 2026-12-01（二）　讀音裡混著繁體字：守門測只看表、看不到從來沒進過表的字
+
+上一條留的那件事。`立ち愛撫` 在兩個語言下都讀成 `站立愛撫`。表裡每一列都是對的 ——
+`OKMotionLabelFromPhrases` 對不上片語的字會**原樣抄過去**，而 `愛撫` 在 `GPhrases` 裡沒有一列，
+所以 `OpenKoikatsu.Motion.SimplifiedColumn`（只檢查表的簡體欄）看不到任何問題。
+
+**守門測改成兩支**，放在 `Tools/ok-rules/tests/motion_reading.rs`（`zhconv` 在這個 crate，
+檢查才能是真的，而不是誰記得下來的字元清單）：
+
+* `simplified_column_carries_no_traditional_character`：每一列的簡體欄本身必須是簡體字。
+* `no_traditional_character_survives_into_a_simplified_reading`：把片語走查重做一遍，
+  對**真的會上畫面的名字**算讀音（`StreetSocialData/h_poses.json` 的 H 姿勢 ＋
+  `base_v1/studio_anims.json` 的 Studio 動畫目錄），讀音裡不准剩下繁體字。
+  這一支才看得到從來沒進過表的字。
+
+**一開始寫錯的前提**：第一版第一支斷言 `zhconv(繁體欄) == 簡體欄`，當場紅了 12 列 ——
+但那 12 列大多是**對的**：`桌球／乒乓球`、`烏克麗麗／尤克里里`、`自動販賣機／自动售货机`
+是不同的詞，不是不同的寫法；按那個斷言去「修」會把簡體使用者改成看 `桌球`。
+用詞是表的職責、是人的判斷；守門測只該管字體。所以改成只檢查簡體欄有沒有繁體字。
+
+**修了什麼**：第二支在加寬語料後點名 21 個名字，歸結成五個缺詞（日文寫法剛好等於繁體中文的漢字）：
+`愛撫`／`爱抚`、`側位`／`侧位`、`後背位`／`后背位`、`事後`／`事后`、`投擲`／`投掷`。
+補進 `GPhrases` 之後兩支都綠。沒有改成「C++ 側再過一次繁簡轉換」：C++ 這邊沒有轉換表，
+而守門測現在看得到任何新的缺詞，加詞這條路才站得住。
+
+**還沒修（另一層，留著）**：`Tools/ok-extract/src/motion_catalogue.rs` 的
+`group_for_cat()`（153 行）與 `GROUP_ORDER`（64 行）回的是寫死的繁體（`H・愛撫`、`自訂姿勢`、`戰鬥`），
+不看 `Reading`。它同時被當成排序的鍵，所以不能直接翻 —— 要把鍵與顯示分開。
+那是 OK Studio 動畫清單那一層，不在這一輪。
+
+## 2026-12-01（二）　那 15 支紅的 Animator／AnimationCatalog 測不是回歸：它們問的是「遊戲目錄開出來的 session」
+
+接手一條一直被當成背景雜訊往下傳的事：跑全套時有 15 支 `OpenKoikatsu.AnimationCatalog.*` 紅的，
+懷疑是 11-30 整合（`4835a3dd2` 併 F 組）弄壞的。量出來不是。
+
+**一步一步量到的**（不是推的）：
+
+1. 五張 fixture 卡、遊戲目錄 `D:/KoikatuSunshinezz`、`abdata/action/animator/00.unity3d`（116 MB）都在。
+2. 純 Rust 探針：`anim::selectable_clip(遊戲目錄, "states:action/animator/00.unity3d|base / Base Layer.Main.Locomotion_Anger")`
+   = **true**。Rust 側的 state 目錄沒事。
+3. 在 `ffi.rs` 的 `set_anim_clip` 失敗分支加一行 `eprintln`，重建 Rust 與 UE 再跑一支：**那行從來沒印**。
+   所以 `set_anim_clip` 根本沒被呼叫 —— 我原本的歸約（失敗一定在 `selectable_clip`）是錯的。
+4. 讀 C++ 包裝層 `FOkSession::SetAnimClip`（`KKRustExtract.cpp:1601`）：`bPortable` 為真時它走的是
+   `ok_select_common_animation(Handle, CommonPairRoot(), Name)`，根本不碰 `set_anim_clip`。
+   而 `bPortable` 是 `Open` 設的 `ok_session_has_game_root(Out)==0`（同檔 703 行），只看 `sess.game_root` 空不空。
+5. 測試 log 裡卡是這樣開的：`[Card] March_7th_keiyuu.png: original card from the OK base library + its zipmods`
+   —— 走 `oklib::open_original_card`，`crate::session::open(lib, …)`，session 沒有遊戲目錄。
+
+**所以**：這些測試是為「遊戲目錄開出來的 session」寫的。現在原作卡一律從 OK 基礎庫開，session 成了
+portable，`SetAnimClip` 走 portable 分支（共用配對動畫），而那條路服務不了 `states:action/animator/00.unity3d|…`，
+第一個 `TestTrue("exact source state")` 就 false。基礎庫裡**沒有** Unity animator bundle
+（`base_v1/abdata/action/animator/00.unity3d` 不存在），這是「原作資料移出版控、開卡只走基礎庫點查詢」的架構後果。
+
+**整合前後各量一次（同一支探針、同一張卡、同一個遊戲與基礎庫）**：在 `84a8e778c`（整合前）與現在的 HEAD
+各開一個 detached worktree 跑 `oklib::open_original_card` 再看 `game_root`：
+兩邊都是 `game_root=""` → `bPortable=true` → `selectable_clip("")=false`。**整合前就紅，不是回歸。**
+11-30 的整合在 `Plugins/KKUnityBundle` 只加了 MainOpaquePlus 材質程式與 22 行 `KKPreviewActor`，
+沒碰 session／animator／`SetAnimClip`。
+
+**建議**：這些測不要留著當背景雜訊。要嘛讓它們明確用遊戲目錄開 session（繞過基礎庫，`bPortable=false`），
+要嘛比照 `KKTEST_SKIP_WITHOUT_GAME()` 再加一道「需要 game-rooted session」的跳過，要嘛刪。
+我沒有自己決定刪別組的測試。`GpuCoatingProxy` 那幾支紅的是另一類
+（`Coating transaction result` 期望 1 得 2），不在這條裡。
+
+**錯在哪（我自己的）**：我先把「`SetAnimClip` 回 false」歸約成「`selectable_clip` 說不行」，因為那是
+Rust 側唯一的非空失敗路徑 —— 漏了 C++ 包裝層自己還有一條分支。純 Rust 探針綠的那一刻就該回頭讀包裝層，
+而不是繼續猜 feature flag 與快取。一個「唯一的失敗路徑」只在你讀完整條呼叫鏈之後才算唯一。
+
 ## 2026-12-01（二）　1 對 1 與 H 場景的面板也不跟著換語言；而且重寫送錯了人
 
 接上一條。把守門測擴到 `ui.*` 那兩個檔之後，去實機量這兩個面板。

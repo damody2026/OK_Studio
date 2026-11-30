@@ -514,8 +514,11 @@ TSharedRef<SWidget> UOKHScenePanel::RebuildWidget(){
      {static TWeakObjectPtr<UOKHScenePanel> DefaultsFor;if(DefaultsFor.Get()!=this){DefaultsFor=this;HSettingSet(TEXT("SkinLit"),0.f);
       if(IConsoleVariable* Enabled=IConsoleManager::Get().FindConsoleVariable(TEXT("OKPhysXSecondary.Enabled")))Enabled->Set(0,ECVF_SetByConsole);
       if(Gallery)Gallery->FillPhysicsBackendCombo();UE_LOG(LogTemp,Display,TEXT("H scene: defaults physics Verlet, skin toon"));}}SettingSliders.Reset();bCoordinateList=false;CoordButtons.Reset();CoordImages.Reset();CoordTextures.Reset();CoordLoad.Reset();
+     PanelTexts.Reset();
      auto Label=[&](const FString& Words,float Size,const FLinearColor& Color){auto* T=WidgetTree->ConstructWidget<UTextBlock>();FSlateFontInfo F=T->GetFont();F.Size=Size;T->SetFont(F);T->SetColorAndOpacity(FSlateColor(Color));T->SetText(FText::FromString(Words));return T;};
-     auto Button=[&](int32 Kind,const TCHAR* Key){auto* B=WidgetTree->ConstructWidget<UOKHSceneButton>();B->Kind=Kind;B->Owner=this;B->OnClicked.AddDynamic(B,&UOKHSceneButton::HandleClick);B->SetContent(Label(OKT(Key),10.f,FLinearColor::White));return B;};
+     // Said(): the same block, remembered against the id it was written from.
+     auto Worded=[&](const TCHAR* Id,float Size,const FLinearColor& Color){return Said(Id,Label(OKT(Id),Size,Color));};
+     auto Button=[&](int32 Kind,const TCHAR* Key){auto* B=WidgetTree->ConstructWidget<UOKHSceneButton>();B->Kind=Kind;B->Owner=this;B->OnClicked.AddDynamic(B,&UOKHSceneButton::HandleClick);B->SetContent(Worded(Key,10.f,FLinearColor::White));return B;};
      UVerticalBox* Left=WidgetTree->ConstructWidget<UVerticalBox>();
      if(auto* S=Root->AddChildToHorizontalBox(Left)){S->SetPadding(FMargin(16,72,0,16));S->SetVerticalAlignment(VAlign_Fill);}
      // 2026-11-27: the settings, putting the panel away and leaving are the scene's own header now (in the panel on the
@@ -528,15 +531,15 @@ TSharedRef<SWidget> UOKHScenePanel::RebuildWidget(){
      UBorder* Back=WidgetTree->ConstructWidget<UBorder>();Back->SetBrushColor(FLinearColor(.06f,.02f,.05f,.82f));Back->SetPadding(FMargin(10));SettingsBox->AddChild(Back);
      UScrollBox* Rows=WidgetTree->ConstructWidget<UScrollBox>();Back->AddChild(Rows);
      for(int32 I=0;I<UE_ARRAY_COUNT(HSettings);++I){const FHSetting& H=HSettings[I];
-         if(!H.Var){Rows->AddChild(Label(OKT(H.Label),11.f,FLinearColor(1.f,.75f,.85f)));continue;}
+         if(!H.Var){Rows->AddChild(Worded(H.Label,11.f,FLinearColor(1.f,.75f,.85f)));continue;}
          if(H.Var[0]!=TEXT('@')&&H.Low==0.f&&H.High==1.f&&H.Step==1.f){
              auto* Slider=WidgetTree->ConstructWidget<UOKHSettingSlider>();Slider->Row=I;Slider->Owner=this;Slider->SetMinValue(0.f);Slider->SetMaxValue(1.f);Slider->SetStepSize(1.f);Slider->SetVisibility(ESlateVisibility::Collapsed);
-             Slider->Toggle=WidgetTree->ConstructWidget<UButton>();Slider->ToggleText=Label(OKT(H.Label),9.f,FLinearColor::Black);Slider->Toggle->SetContent(Slider->ToggleText);
+             Slider->Toggle=WidgetTree->ConstructWidget<UButton>();Slider->ToggleText=Worded(H.Label,9.f,FLinearColor::Black);Slider->Toggle->SetContent(Slider->ToggleText);
              Slider->Toggle->OnClicked.AddDynamic(Slider,&UOKHSettingSlider::HandleToggle);
              if(auto* S=Rows->AddChild(Slider->Toggle))if(auto* Box=Cast<UScrollBoxSlot>(S)){Box->SetPadding(FMargin(0,2,0,2));Box->SetHorizontalAlignment(HAlign_Fill);}
              Rows->AddChild(Slider);SettingSliders.Add(Slider);continue;}
          UHorizontalBox* Top=WidgetTree->ConstructWidget<UHorizontalBox>();
-         if(auto* S=Top->AddChildToHorizontalBox(Label(OKT(H.Label),9.f,FLinearColor::White)))S->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+         if(auto* S=Top->AddChildToHorizontalBox(Worded(H.Label,9.f,FLinearColor::White)))S->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
          auto* Shown=Label(FString(),9.f,FLinearColor(1.f,.9f,.6f));Top->AddChildToHorizontalBox(Shown);Rows->AddChild(Top);
          auto* Slider=WidgetTree->ConstructWidget<UOKHSettingSlider>();Slider->Row=I;Slider->Owner=this;Slider->Shown=Shown;Slider->SetMinValue(H.Low);Slider->SetMaxValue(H.High);Slider->SetStepSize(H.Step);
          Slider->OnValueChanged.AddDynamic(Slider,&UOKHSettingSlider::HandleValue);Slider->OnMouseCaptureEnd.AddDynamic(Slider,&UOKHSettingSlider::HandleDone);Rows->AddChild(Slider);SettingSliders.Add(Slider);}
@@ -550,7 +553,7 @@ TSharedRef<SWidget> UOKHScenePanel::RebuildWidget(){
         // The panel on the right is away while they show: closing them and what they change are here.
         if(Side==0){UHorizontalBox* Top=WidgetTree->ConstructWidget<UHorizontalBox>();
             auto Bar=[&](int32 Kind,const TCHAR* Key){auto* B=WidgetTree->ConstructWidget<UOKHSceneButton>();B->Kind=Kind;B->Owner=this;B->OnClicked.AddDynamic(B,&UOKHSceneButton::HandleClick);
-                auto* T=WidgetTree->ConstructWidget<UTextBlock>();FSlateFontInfo Font=T->GetFont();Font.Size=10;T->SetFont(Font);T->SetColorAndOpacity(FSlateColor(FLinearColor::Black));T->SetText(FText::FromString(OKT(Key)));B->SetContent(T);
+                auto* T=Said(Key,WidgetTree->ConstructWidget<UTextBlock>());FSlateFontInfo Font=T->GetFont();Font.Size=10;T->SetFont(Font);T->SetColorAndOpacity(FSlateColor(FLinearColor::Black));B->SetContent(T);
                 if(auto* S=Top->AddChildToHorizontalBox(B))S->SetPadding(FMargin(0,0,6,0));return T;};
             Bar(CoordinateToggle,TEXT("ui.hscene.coordinate_close"));CoordAccessories=Bar(CoordinateAccessories,TEXT("ui.hscene.coordinate_clothes_only"));
             Column->AddChildToVerticalBox(Top)->SetPadding(FMargin(0,0,0,6));}
@@ -572,7 +575,7 @@ TSharedRef<SWidget> UOKHScenePanel::RebuildWidget(){
     // from the card reader (the street has its own leave button; shown once the tick knows which it was).
     {UHorizontalBox* Top=WidgetTree->ConstructWidget<UHorizontalBox>();
      auto Head=[&](int32 Kind,const TCHAR* Key){auto* B=WidgetTree->ConstructWidget<UOKHSceneButton>();B->Kind=Kind;B->Owner=this;B->OnClicked.AddDynamic(B,&UOKHSceneButton::HandleClick);
-      auto* T=WidgetTree->ConstructWidget<UTextBlock>();FSlateFontInfo F=T->GetFont();F.Size=18;T->SetFont(F);T->SetColorAndOpacity(FSlateColor(FLinearColor::White));T->SetText(FText::FromString(OKT(Key)));B->SetContent(T);
+      auto* T=Said(Key,WidgetTree->ConstructWidget<UTextBlock>());FSlateFontInfo F=T->GetFont();F.Size=18;T->SetFont(F);T->SetColorAndOpacity(FSlateColor(FLinearColor::White));B->SetContent(T);
       if(auto* S=Top->AddChildToHorizontalBox(B))S->SetPadding(FMargin(0,0,8,0));return B;};
      Head(SettingsToggle,TEXT("ui.hscene.settings"));
      PanelHideText=Cast<UTextBlock>(Head(PanelHideToggle,TEXT("ui.hscene.panel_hide"))->GetContent());
@@ -581,7 +584,7 @@ TSharedRef<SWidget> UOKHScenePanel::RebuildWidget(){
     auto Text=[&](float Size,const FLinearColor& Color){auto* T=WidgetTree->ConstructWidget<UTextBlock>();FSlateFontInfo F=T->GetFont();F.Size=Size;T->SetFont(F);T->SetColorAndOpacity(FSlateColor(Color));T->SetAutoWrapText(true);Box->AddChildToVerticalBox(T)->SetPadding(FMargin(0,2));return T;};
     auto Gauge=[&](const TCHAR* Label,const FLinearColor& Color){
         UHorizontalBox* Row=WidgetTree->ConstructWidget<UHorizontalBox>();
-        auto* L=WidgetTree->ConstructWidget<UTextBlock>();L->SetText(FText::FromString(OKT(Label)));L->SetColorAndOpacity(FSlateColor(FLinearColor::White));
+        auto* L=Said(Label,WidgetTree->ConstructWidget<UTextBlock>());L->SetColorAndOpacity(FSlateColor(FLinearColor::White));
         if(auto* S=Row->AddChildToHorizontalBox(L)){S->SetPadding(FMargin(0,0,8,0));S->SetVerticalAlignment(VAlign_Center);}
         auto* Bar=WidgetTree->ConstructWidget<UProgressBar>();Bar->SetFillColorAndOpacity(Color);Bar->SetPercent(0.f);
         if(auto* S=Row->AddChildToHorizontalBox(Bar)){S->SetSize(FSlateChildSize(ESlateSizeRule::Fill));S->SetVerticalAlignment(VAlign_Center);}
@@ -594,7 +597,7 @@ TSharedRef<SWidget> UOKHScenePanel::RebuildWidget(){
     DevLine=Text(11.f,FLinearColor(1.f,.75f,.85f));
     {
         UHorizontalBox* Row=WidgetTree->ConstructWidget<UHorizontalBox>();
-        auto* L=WidgetTree->ConstructWidget<UTextBlock>();L->SetText(FText::FromString(OKT(TEXT("ui.hscene.speed"))));L->SetColorAndOpacity(FSlateColor(FLinearColor::White));
+        auto* L=Said(TEXT("ui.hscene.speed"),WidgetTree->ConstructWidget<UTextBlock>());L->SetColorAndOpacity(FSlateColor(FLinearColor::White));
         if(auto* S=Row->AddChildToHorizontalBox(L)){S->SetPadding(FMargin(0,0,8,0));S->SetVerticalAlignment(VAlign_Center);}
         Speed=WidgetTree->ConstructWidget<USlider>();Speed->SetMinValue(0.f);Speed->SetMaxValue(1.f);Speed->SetValue(SpeedValue);
         // The original's cover over the bar past 70% (HAibu SetSpriteDislikesis70): touched where she never was, faster
@@ -611,19 +614,19 @@ TSharedRef<SWidget> UOKHScenePanel::RebuildWidget(){
     {   // The move axis (MoveBase, as the original's 移動): the two of them stepped and turned where they are, and put
         // back. Always there, so a pose that ends up in a wall can be walked out of it without leaving the room.
         UHorizontalBox* Row=WidgetTree->ConstructWidget<UHorizontalBox>();
-        auto* L=WidgetTree->ConstructWidget<UTextBlock>();L->SetText(FText::FromString(OKT(TEXT("ui.hscene.move_axis"))));L->SetColorAndOpacity(FSlateColor(FLinearColor::White));
+        auto* L=Said(TEXT("ui.hscene.move_axis"),WidgetTree->ConstructWidget<UTextBlock>());L->SetColorAndOpacity(FSlateColor(FLinearColor::White));
         if(auto* S=Row->AddChildToHorizontalBox(L)){S->SetPadding(FMargin(0,0,8,0));S->SetVerticalAlignment(VAlign_Center);}
         UWrapBox* Keys=WidgetTree->ConstructWidget<UWrapBox>();Keys->SetInnerSlotPadding(FVector2D(4,4));
         for(const TPair<int32,const TCHAR*>& One:TArray<TPair<int32,const TCHAR*>>{{0,TEXT("ui.hscene.move_fwd")},{1,TEXT("ui.hscene.move_back")},{2,TEXT("ui.hscene.move_left")},{3,TEXT("ui.hscene.move_right")},{4,TEXT("ui.hscene.turn_left")},{5,TEXT("ui.hscene.turn_right")},{6,TEXT("ui.hscene.move_reset")}}){
             auto* B=WidgetTree->ConstructWidget<UOKHSceneButton>();B->Kind=MoveBase+One.Key;B->Owner=this;B->OnClicked.AddDynamic(B,&UOKHSceneButton::HandleClick);
-            auto* T=WidgetTree->ConstructWidget<UTextBlock>();FSlateFontInfo F=T->GetFont();F.Size=16;T->SetFont(F);T->SetColorAndOpacity(FSlateColor(FLinearColor::White));T->SetText(FText::FromString(OKT(One.Value)));B->SetContent(T);Keys->AddChildToWrapBox(B);}
+            auto* T=Said(One.Value,WidgetTree->ConstructWidget<UTextBlock>());FSlateFontInfo F=T->GetFont();F.Size=16;T->SetFont(F);T->SetColorAndOpacity(FSlateColor(FLinearColor::White));B->SetContent(T);Keys->AddChildToWrapBox(B);}
         if(auto* S=Row->AddChildToHorizontalBox(Keys))S->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
         Box->AddChildToVerticalBox(Row)->SetPadding(FMargin(0,3));
     }
     {
         PenisBox=WidgetTree->ConstructWidget<UVerticalBox>();PenisBox->SetVisibility(bPenisPanel?ESlateVisibility::Visible:ESlateVisibility::Collapsed);
         auto Row=[&](const TCHAR* Key,float Value,USlider*& Out){UHorizontalBox* R=WidgetTree->ConstructWidget<UHorizontalBox>();
-            auto* L=WidgetTree->ConstructWidget<UTextBlock>();L->SetText(FText::FromString(OKT(Key)));L->SetColorAndOpacity(FSlateColor(FLinearColor::White));
+            auto* L=Said(Key,WidgetTree->ConstructWidget<UTextBlock>());L->SetColorAndOpacity(FSlateColor(FLinearColor::White));
             if(auto* S=R->AddChildToHorizontalBox(L)){S->SetPadding(FMargin(0,0,8,0));S->SetVerticalAlignment(VAlign_Center);}
             Out=WidgetTree->ConstructWidget<USlider>();Out->SetMinValue(.5f);Out->SetMaxValue(2.f);Out->SetStepSize(.05f);Out->SetValue(Value);
             if(auto* S=R->AddChildToHorizontalBox(Out))S->SetSize(FSlateChildSize(ESlateSizeRule::Fill));PenisBox->AddChildToVerticalBox(R)->SetPadding(FMargin(0,2));};
@@ -635,12 +638,12 @@ TSharedRef<SWidget> UOKHScenePanel::RebuildWidget(){
         Box->AddChildToVerticalBox(PenisBox)->SetPadding(FMargin(0,3));ShowPenis();
     }
     {   // Her pose (SetHerPose): ankles, each thigh, each hand.
-        auto Label=[&](UHorizontalBox* R,const TCHAR* Key){auto* L=WidgetTree->ConstructWidget<UTextBlock>();L->SetText(FText::FromString(OKT(Key)));L->SetColorAndOpacity(FSlateColor(FLinearColor(1.f,.85f,.9f)));
+        auto Label=[&](UHorizontalBox* R,const TCHAR* Key){auto* L=Said(Key,WidgetTree->ConstructWidget<UTextBlock>());L->SetColorAndOpacity(FSlateColor(FLinearColor(1.f,.85f,.9f)));
             if(auto* S=R->AddChildToHorizontalBox(L)){S->SetPadding(FMargin(0,0,8,0));S->SetVerticalAlignment(VAlign_Center);}};
         auto Row=[&](const TCHAR* Key,float Low,float High,float Value)->USlider*{UHorizontalBox* R=WidgetTree->ConstructWidget<UHorizontalBox>();Label(R,Key);
             auto* S_=WidgetTree->ConstructWidget<USlider>();S_->SetMinValue(Low);S_->SetMaxValue(High);S_->SetStepSize(1.f);S_->SetValue(Value);
             if(auto* S=R->AddChildToHorizontalBox(S_))S->SetSize(FSlateChildSize(ESlateSizeRule::Fill));Box->AddChildToVerticalBox(R)->SetPadding(FMargin(0,1));return S_;};
-        Text(11.f,FLinearColor(1.f,.75f,.85f))->SetText(FText::FromString(OKT(TEXT("ui.hscene.her_pose"))));
+        Said(TEXT("ui.hscene.her_pose"),Text(11.f,FLinearColor(1.f,.75f,.85f)));
         AnkleSlider=Row(TEXT("ui.hscene.ankle"),-60.f,60.f,AnkleTurn);AnkleSlider->OnValueChanged.AddDynamic(this,&UOKHScenePanel::OnAnkle);
         ThighSliders[0]=Row(TEXT("ui.hscene.thigh_l"),-30.f,60.f,ThighOpen[0]);ThighSliders[0]->OnValueChanged.AddDynamic(this,&UOKHScenePanel::OnThighL);
         ThighSliders[1]=Row(TEXT("ui.hscene.thigh_r"),-30.f,60.f,ThighOpen[1]);ThighSliders[1]->OnValueChanged.AddDynamic(this,&UOKHScenePanel::OnThighR);
@@ -656,9 +659,9 @@ TSharedRef<SWidget> UOKHScenePanel::RebuildWidget(){
         Box->AddChildToVerticalBox(R)->SetPadding(FMargin(0,2));
     }
     {   // Light and shadow (user 2026-11-04): their ramp, where the light comes from, its colour. HG is not here: it starts the map again.
-        Text(11.f,FLinearColor(1.f,.75f,.85f))->SetText(FText::FromString(OKT(TEXT("ui.hscene.light"))));
+        Said(TEXT("ui.hscene.light"),Text(11.f,FLinearColor(1.f,.75f,.85f)));
         auto Row=[&](int32 I,const TCHAR* Key){UHorizontalBox* R=WidgetTree->ConstructWidget<UHorizontalBox>();
-            auto* L=WidgetTree->ConstructWidget<UTextBlock>();L->SetText(FText::FromString(OKT(Key)));L->SetColorAndOpacity(FSlateColor(FLinearColor(1.f,.85f,.9f)));
+            auto* L=Said(Key,WidgetTree->ConstructWidget<UTextBlock>());L->SetColorAndOpacity(FSlateColor(FLinearColor(1.f,.85f,.9f)));
             if(auto* S=R->AddChildToHorizontalBox(L)){S->SetPadding(FMargin(0,0,8,0));S->SetVerticalAlignment(VAlign_Center);}
             LightCombos[I]=WidgetTree->ConstructWidget<UOKComboBoxString>();if(auto* S=R->AddChildToHorizontalBox(LightCombos[I]))S->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
             Box->AddChildToVerticalBox(R)->SetPadding(FMargin(0,2));return LightCombos[I].Get();};
@@ -681,12 +684,12 @@ TSharedRef<SWidget> UOKHScenePanel::RebuildWidget(){
         Box->AddChildToVerticalBox(Row)->SetPadding(FMargin(0,2));
     }
     Caption=Text(13.f,FLinearColor(1.f,1.f,1.f));
-    Input=WidgetTree->ConstructWidget<UEditableTextBox>();Input->SetHintText(FText::FromString(OKT(TEXT("ui.hscene.say_hint"))));Input->OnTextCommitted.AddDynamic(this,&UOKHScenePanel::OnInputCommitted);
+    Input=WidgetTree->ConstructWidget<UEditableTextBox>();Input->SetHintText(FText::FromString(OKT(TEXT("ui.hscene.say_hint"))));HintId=TEXT("ui.hscene.say_hint");Input->OnTextCommitted.AddDynamic(this,&UOKHScenePanel::OnInputCommitted);
     Box->AddChildToVerticalBox(Input)->SetPadding(FMargin(0,4));
     Tabs=WidgetTree->ConstructWidget<UWrapBox>();Tabs->SetInnerSlotPadding(FVector2D(4,4));Box->AddChildToVerticalBox(Tabs)->SetPadding(FMargin(0,8,0,4));
     List=WidgetTree->ConstructWidget<UScrollBox>();
     if(auto* S=Box->AddChildToVerticalBox(List))S->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-    auto Tab_=[this](int32 Kind,const TCHAR* Key){auto* B=WidgetTree->ConstructWidget<UOKHSceneButton>();B->Kind=Kind;B->Owner=this;B->OnClicked.AddDynamic(B,&UOKHSceneButton::HandleClick);auto* L=WidgetTree->ConstructWidget<UTextBlock>();L->SetText(FText::FromString(OKT(Key)));B->SetContent(L);Tabs->AddChildToWrapBox(B);};
+    auto Tab_=[this](int32 Kind,const TCHAR* Key){auto* B=WidgetTree->ConstructWidget<UOKHSceneButton>();B->Kind=Kind;B->Owner=this;B->OnClicked.AddDynamic(B,&UOKHSceneButton::HandleClick);auto* L=Said(Key,WidgetTree->ConstructWidget<UTextBlock>());B->SetContent(L);Tabs->AddChildToWrapBox(B);};
     Tab_(TabAibu,TEXT("ui.hscene.tab_aibu"));Tab_(TabSolo,TEXT("ui.hscene.tab_solo"));Tab_(TabPeep,TEXT("ui.hscene.tab_peep"));Tab_(TabGirls,TEXT("ui.hscene.tab_girls"));Tab_(Tab3P,TEXT("ui.hscene.tab_3p"));Tab_(TabHand,TEXT("ui.hscene.tab_hand"));Tab_(TabMouth,TEXT("ui.hscene.tab_mouth"));Tab_(TabBreast,TEXT("ui.hscene.tab_breast"));Tab_(TabSonyu,TEXT("ui.hscene.tab_sonyu"));Tab_(TabClothes,TEXT("ui.hscene.tab_clothes"));
     SetVisibility(ESlateVisibility::SelfHitTestInvisible);
     return Super::RebuildWidget();
@@ -3590,6 +3593,13 @@ void UOKHScenePanel::TickEyesCamera(){ TRACE_CPUPROFILER_EVENT_SCOPE(OK_HTickEye
 }
 // Her hands as he set them: given again to whichever self of hers is shown (an outfit change makes a new one).
 static TAutoConsoleVariable<int32> CVarHSuckGripHand(TEXT("ok.HScene.SuckGripHand"),6,TEXT("The hand pattern of a hand holding him at a blowjob (the fingers closed round him; -1 as the motion)."));
+// One word of this panel, written now and remembered so a language change can write it again.
+UTextBlock* UOKHScenePanel::Said(const TCHAR* Id,UTextBlock* Block)
+{
+    if(Block){PanelTexts.Add(Id,Block);Block->SetText(FText::FromString(OKT(Id)));}
+    return Block;
+}
+
 // The two hand lists' rows: 跟隨動作 and every 手勢 N under it. Words of ours, so a language change writes them
 // again (RefreshLightCombos) as well as a change in how many patterns the character has (TickHands).
 void UOKHScenePanel::FillHandCombos(int32 Count)
@@ -3659,6 +3669,10 @@ void UOKHScenePanel::FillLightCombos()
 // the pose list are made from scratch each time their state moves, so they are only told to forget what they drew.
 void UOKHScenePanel::RefreshLabels()
 {
+    // The fixed words: headings, row names, button captions, the settings column.
+    for(const TPair<FString,TWeakObjectPtr<UTextBlock>>& Each:PanelTexts)
+        if(UTextBlock* Text=Each.Value.Get())Text->SetText(FText::FromString(OKT(*Each.Key)));
+    if(Input&&!HintId.IsEmpty())Input->SetHintText(FText::FromString(OKT(*HintId)));
     int32 Rows[3]={0,0,0};
     for(int32 I=0;I<3;++I)if(LightCombos[I])Rows[I]=FMath::Max(LightCombos[I]->GetSelectedIndex(),0);
     FillLightCombos();
