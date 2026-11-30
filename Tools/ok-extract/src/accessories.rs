@@ -266,8 +266,13 @@ pub(crate) fn select_card_top_subparts(
         }
         if top_type != 1 && top_type != 2 { return None; }
         let cat = (if top_type == 1 { 200 } else { 210 }) + kind as i32;
-        vanilla.get(cat, sid).cloned()
-            .or_else(|| mod_catalog.get(cat, sid).cloned())
+        // ChaControl.ChangeClothesTopPartsAsync -> LoadCharaFbxDataNoAsync: an id the lists do not hold falls back to
+        // the part's default id (sailor {0,0,1}, jacket {0,1,1}), then to 0. C071's jacket top named sub part 122223,
+        // a mod this installation lacks: the game drew the default shirt, we dropped the part (2026-12-01).
+        let default = [[0, 0, 1], [0, 1, 1]][(top_type == 2) as usize][kind];
+        // (the fallback ids are the game's own: a mod's list entry carries its slot, not that id)
+        let find = |id: i32| vanilla.get(cat, id).cloned().or_else(|| mod_catalog.get(cat, id).cloned());
+        find(sid).or_else(|| vanilla.get(cat, default).cloned()).or_else(|| vanilla.get(cat, 0).cloned())
             .map(|entry| (cat, entry, String::new(), None))
     }).collect()
 }

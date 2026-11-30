@@ -8843,3 +8843,14 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 
 **教訓**：「刷新後缺答案」先分清楚是「沒錄」還是「問的 key 不一樣」：用 gap 的 `args=` 對 `find_records` 查庫。來源轉換錄的是來源自己問得到的 key；開卡時才組出來的 key（骨架拓撲）只有轉卡／封卡會錄。
 - 收尾（同日，協調者決定）：141 個來源按 shared-ignore 規則篩完只剩原版 `co_bra_00` 由庫作答，其餘 140 個（含 C034 的 Earthship）答案在各卡 pack，刷新庫對它們無效。只刷 `co_bra_00`（副本）會讓 101 張裡 51 張舊卡打不開，卻說不出修好了哪個看得見的毛病 → **不刷**。另外量到 `seal` 封不了這批嚴格卡（封卡那次開卡問 mods 樹的分類答案 `okLt cat`，`X:/NoGame` 答不出，對正式庫也一樣），嚴格卡目前只能 remake。C034 從原作卡重轉、`--oklib set-identity` 寫回舊 `okId`（逐位元組相同），verify 過，讀卡器拍到絲襪（`Saved/Reports/yvonne-20261130/rescan/coat/C034_sheet.png`，左原作、中舊卡、右重轉）；舊卡備份在 `Saved/Backups/C034-before-remake-20261201/`。兩個庫副本已刪，正式庫與 C／E 沒動。
+
+## 2026-12-01：外套型上衣的子部件找不到，整件上衣不畫（C071 少白襯衫、C032 少外套）；本樹的庫缺共用 mod 的模型
+
+- 現象：C071（玛修，卡內名 Alter Arthuria）原作是白襯衫加紫手套，我們只有手套；C032 原作有原版外套上衣與校徽，我們沒有上衣。
+- 原因：原作 `ChangeClothesTopPartsAsync` → `LoadCharaFbxDataNoAsync`：子部件 id 不在列表裡時，改用該部件的預設 id（水手型 {0,0,1}、外套型 {0,1,1}），再不行用 0。C071 的子部件 122223 是 zz 沒裝的 mod，原作畫預設的ワイシャツ；`select_card_top_subparts` 找不到就回 None，整件上衣不畫。光看自己的程式推不出來，要讀原作。
+- 修正：`accessories.rs` 補上同樣的回退（預設 id 與 0 只查原版列表：mod 的列表條目帶的是 slot，不是這個 id）。守門測 `missing_top_sub_part_falls_back_to_its_default`，拿掉修正會紅。`SESSION_CACHE_REVISION` 50。
+- 連帶：修正後開卡會多問預設子部件的分類答案，舊 OK 卡 C071、C032 嚴格開卡失敗，要從原作卡重轉並 `--oklib set-identity` 寫回舊 okId（逐位元組相同，舊卡備份 `Saved/Backups/C032-C071-before-remake-20261201/`）。
+- 第二個問題：C032（KK 卡）從 zz 原作卡重轉也開不了，`absent-model 6f5a11…`＝zz 的 `KK_UncensorSelector\[DeathWeasel] SoS Uncensor v1.3.zipmod` 的 `sos_dick.unity3d`。它在共用清單裡（卡不錄），F 的庫卻只轉過 KKS 版。只新增這一個來源（不設 `OKLIB_REFRESH`），新增前後 `dump_library` 比對：新增 80、修改 0、刪除 0，`models/` 只多一個新檔。補完重轉 C032。
+- 驗證：全量 101 張 verify 0 失敗（缺件統計只少了 `top_sub` 那幾項）；實機三聯照（左原作、中舊卡、右重轉）：`Saved/Reports/yvonne-20261130/rescan/coat/C071_sheet.png`、`C032_sheet.png`。C032 的牛紋襪、項圈等其餘差異不同因，另記。
+
+**教訓**：共用清單裡的來源由庫作答，某棵樹的庫沒有就整張卡開不了，而且三棵樹的庫各自轉、各自缺。判斷與只新增的做法寫在 `Docs/OK_BASE_LIBRARY_PLAN.md`「三棵樹的庫不一致」。

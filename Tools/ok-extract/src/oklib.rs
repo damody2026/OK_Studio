@@ -149,6 +149,7 @@ pub fn replaying() -> bool { mode() == Some(Mode::Replay) }
 
 pub(crate) fn hex(id: &[u8]) -> String { id.iter().map(|b| format!("{b:02x}")).collect() }
 pub fn id_hex(id: &Id) -> String { hex(id) }
+pub(crate) fn id_hex_any(bytes: &[u8]) -> String { hex(bytes) }
 pub fn id_from_hex_pub(s: &str) -> Option<Id> { id_from_hex(s) }
 /// (query, args) of every record of a model.
 pub fn model_records(dir: &Path, id: &Id) -> Result<Vec<(String, Vec<u8>)>, String> {
@@ -1613,7 +1614,8 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// 48: card MaterialEditor colours reach a clothes material switched to a Studio item shader (push.rs me_studio_item);
 /// a mesh drawn from several garment-state GameObjects shows while any of them is active (clothes_state_filter).
 /// 49: a KKUTS clothes part hands its `_ColorMask` to the renderer (SessionPart::from_mesh shader_textures).
-const SESSION_CACHE_REVISION: u32 = 49;
+/// 50: a top sub part id the lists lack falls back to the part's default id, then 0 (select_card_top_subparts).
+const SESSION_CACHE_REVISION: u32 = 50;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {
@@ -4993,5 +4995,36 @@ mod record_search {
             .map(|(_, a)| format!("FOUND {} {}", super::hex(id), super::hex(&a))).collect::<Vec<_>>()).collect();
         eprintln!("FIND models={} records={}", ids.len(), found.len());
         for f in found { println!("{f}"); }
+    }
+
+    /// Every record of a library, sorted, one line each (diagnostic, read only): `R <model> <query> <args hex>
+    /// <sha256 of the stored value>` per model record, and the observation index's records (gamefs::dump_lines).
+    /// `OK_DUMP_LIB=<library> OK_DUMP_OUT=<file> cargo test --release --lib dump_library -- --ignored --nocapture`.
+    /// Dumps taken before and after an operation, diffed, show what it added, changed or removed.
+    #[test]
+    #[ignore = "reads a whole base library"]
+    fn dump_library() {
+        use rayon::prelude::*;
+        use sha2::Digest;
+        let (Ok(lib), Ok(out)) = (std::env::var("OK_DUMP_LIB"), std::env::var("OK_DUMP_OUT")) else { return };
+        let lib = std::path::PathBuf::from(lib);
+        let ids: Vec<super::Id> = std::fs::read_dir(lib.join("models")).unwrap().flatten().filter(|d| d.path().is_dir())
+            .flat_map(|d| std::fs::read_dir(d.path()).unwrap().flatten())
+            .filter_map(|f| f.path().file_stem().and_then(|s| s.to_str()).and_then(super::id_from_hex)).collect();
+        let mut lines: Vec<String> = ids.par_iter().flat_map(|id| {
+            let path = super::model_file(&lib, id);
+            let model = super::load_model(&path, false);
+            let file = std::fs::File::open(&path).unwrap();
+            model.entries.iter().map(|((q, a), loc)| {
+                let raw = super::read_loc(&file, loc).unwrap_or_default();
+                format!("R\t{}\t{q}\t{}\t{}", super::hex(id), super::hex(a), super::hex(&sha2::Sha256::digest(&raw)))
+            }).collect::<Vec<_>>()
+        }).collect();
+        crate::gamefs::activate(crate::gamefs::Mode::Replay, &lib, &lib).unwrap();
+        lines.extend(crate::gamefs::dump_lines());
+        crate::gamefs::deactivate();
+        lines.sort();
+        eprintln!("DUMP models={} lines={}", ids.len(), lines.len());
+        std::fs::write(out, lines.join("\n") + "\n").unwrap();
     }
 }

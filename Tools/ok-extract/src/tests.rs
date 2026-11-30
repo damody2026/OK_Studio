@@ -4697,6 +4697,33 @@ fn material_editor_rim_remover_preserves_saved_hair_override() {
     assert_eq!(skin.mat.as_ref().unwrap().float("_rimV"), None);
 }
 
+/// A sub part id the lists do not hold falls back like LoadCharaFbxDataNoAsync: the part's default id (sailor {0,0,1},
+/// jacket {0,1,1}), then 0. C071's jacket named sub part 122223 of a mod this installation lacks: the game drew the
+/// default shirt (ワイシャツ), we drew no top at all (2026-12-01).
+#[test]
+fn missing_top_sub_part_falls_back_to_its_default() {
+    let mut catalog=ChaListCatalog::default();
+    for (category,id) in [(200,0),(201,0),(202,1),(210,0),(211,1),(212,1),(212,0)] {
+        catalog.by_id.insert((category,id),ListEntry {category_no:category,id,..Default::default()});
+    }
+    let (mods,index)=(ChaListCatalog::default(),std::collections::HashMap::<String,std::path::PathBuf>::new());
+    let mut card=crate::card::CardInfo::default();
+    card.sub_parts_id=vec![122223,7,99];
+    fn ids(card:&crate::card::CardInfo,top_type:i32,catalog:&ChaListCatalog,mods:&ChaListCatalog,
+        index:&std::collections::HashMap<String,std::path::PathBuf>)->Vec<Option<(i32,i32)>> {
+        select_card_top_subparts(card,0,top_type,catalog,mods,index).into_iter()
+            .map(|p| p.map(|(cat,entry,_,_)| (cat,entry.id))).collect()
+    }
+    assert_eq!(ids(&card,2,&catalog,&mods,&index),vec![Some((210,0)),Some((211,1)),Some((212,1))]);
+    assert_eq!(ids(&card,1,&catalog,&mods,&index),vec![Some((200,0)),Some((201,0)),Some((202,1))]);
+    // the default missing too: id 0
+    catalog.by_id.remove(&(212,1));
+    assert_eq!(ids(&card,2,&catalog,&mods,&index)[2],Some((212,0)));
+    // an id the lists hold is kept
+    card.sub_parts_id=vec![0,1,0];
+    assert_eq!(ids(&card,2,&catalog,&mods,&index),vec![Some((210,0)),Some((211,1)),Some((212,0))]);
+}
+
 #[test]
 #[ignore="installed card as seed for synthetic list selection matrix"]
 fn top_kind_controls_subparts_and_mask_replacement() {

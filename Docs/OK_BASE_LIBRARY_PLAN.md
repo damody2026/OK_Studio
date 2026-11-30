@@ -203,3 +203,20 @@ DynamicBoneEditor／ASS（清單項目的服裝欄位，服裝卡分別為 0／-
 3. **遊戲資料夾的 `.ok_cache.sqlite`**（`bundle_prefab` 表）存著舊程式算好的 prefab 結果，key 裡沒有程式版本。轉卡時會重放它，所以改到 prefab 的篩選／標記時，要在 `entries.rs` `entry_memo_key_for` 的 sql key 加一個版本標記（例：`statefilter=2`），只讓 prefab 列失效。不要動 `sqlcache::CACHE_VER`：它也是 mod 目錄快取的 key，加了會讓每棵樹重掃全部 zipmod。
 
 每做一次都要在 OK 卡上實際確認：重轉一張卡，用讀卡器打開拍照，不能只看 CLI。基礎庫是每棵樹各自的資料，別組的樹由協調者安排。
+
+## 三棵樹的庫不一致：共用清單裡的來源，這棵樹的庫沒有（2026-12-01）
+
+`Tools/base_library_shared_mods.txt` 列的 mod 由基礎庫作答，**轉卡時不錄進卡**。所以某棵樹的遊戲裝了清單裡的某個 zipmod、那棵樹的 `base_v1` 卻沒轉過它，用到它的卡嚴格開卡就缺件：`absent-model <id>`（`ParsedBundle::with_serialized`／`prefab_directory`），連剛轉好的新卡也開不了。第一次現形：F 的 zz 遊戲裝了 KK 版 `Sideloader Modpack - KK_UncensorSelector\[DeathWeasel] SoS Uncensor v1.3.zipmod`，F 的庫只轉過 KKS 版，KK 卡 C032（KK_388415）怎麼轉都開不了。C、E 的庫很可能也各缺各的：庫是在各自的遊戲上轉的，遊戲裝的 mod 不一樣。
+
+**判斷缺了哪些**
+- 確認：嚴格開卡（`Tools\ok_cards.lua verify`）報 `absent-model <id>`。模型 id 的前 4 個位元組是 bundle 的位元組數（小端），可以拿來在遊戲的 `abdata` 與 zipmod 條目裡找是哪個檔。
+- 候選清單：`Tools\lua\lua.exe Tools\oklib_missing_shared.lua <遊戲> [base_v1] --out <清單>` 列出共用清單裡的 zipmod、這棵樹 `converted.tsv` 沒有的 bundle（一行一個 label，正好是 `convert @清單` 的格式）。它只比 label：內容相同、label 不同的 bundle 也會列出來。F 樹 2026-12-01 列出 66 個（KK 版 UncensorSelector 20 個、MaterialEditor 46 個），當時 101 張卡實際只缺 SoS 那一個，其餘沒有卡用到，所以沒補。
+
+**只新增地補上**（不是刷新）
+1. 備份 `convert` 會改寫的根目錄檔（`sources.okidx`、`converted.tsv`、`studio_items.json`、`missing.txt` 等）與 `models/` 的檔案清單（大小）；有完整的 `base_v1` 備份更好。
+2. 新增前導出全部紀錄：`OK_DUMP_LIB=<base_v1> OK_DUMP_OUT=<檔> cargo test --release --lib dump_library -- --ignored`（`oklib.rs`，每個模型紀錄與 gamefs 索引條目一行，帶值的 sha256）。
+3. **不設 `OKLIB_REFRESH`**，`ok-extract <遊戲> --oklib convert <base_v1> 8 @<清單>` 只轉清單裡的來源。
+4. 新增後再導一次，`Tools\lua\lua.exe Tools\oklib_records_diff.lua <前> <後>` 比對：只能有 added，changed 與 removed 都要是 0；`models/` 只能多出新模型檔。F 樹那次：339168 → 339248 條，新增 80（新模型 6f5a11… 79 條、gamefs 那個 zipmod 的條目 1 條），修改 0、刪除 0；`converted.tsv` 多一行、`studio_items.json` 不變。
+5. 全量 `verify` 0 失敗，再轉需要它的卡、實機開卡拍照。
+
+清單裡有第三方 mod（不在共用清單）就不要轉：庫裡會多出一個模型，嚴格開卡改向庫要答案、不再看卡的 pack（2026-12-01 `[deathweasel] panties`）。
