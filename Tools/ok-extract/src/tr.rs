@@ -100,6 +100,27 @@ pub fn m(id: &str, args: &[(&str, &str)]) -> String {
     text
 }
 
+/// Test-only: the ids each table carries under a prefix. `flatten` above only walks toward `reader.extract.*`
+/// (the tables are ~3,600 rows each and the rest belongs to the reader's own code), so this reads the sources
+/// again. It is what lets the label ids this library hands over be checked against all three tables.
+#[cfg(test)]
+pub(crate) fn ids_under(prefix: &str) -> HashMap<&'static str, std::collections::BTreeSet<String>> {
+    fn walk(prefix: &str, v: &toml::Value, out: &mut std::collections::BTreeSet<String>) {
+        match v {
+            toml::Value::Table(t) => for (k, child) in t {
+                walk(&if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") }, child, out);
+            },
+            toml::Value::String(_) => { out.insert(prefix.to_string()); }
+            _ => {}
+        }
+    }
+    SOURCES.iter().map(|(lang, src)| {
+        let mut all = std::collections::BTreeSet::new();
+        if let Ok(root) = src.parse::<toml::Value>() { walk("", &root, &mut all); }
+        (*lang, all.into_iter().filter(|id| id.starts_with(prefix)).collect())
+    }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

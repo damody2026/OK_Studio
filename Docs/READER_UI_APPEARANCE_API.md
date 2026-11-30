@@ -22,11 +22,20 @@
 `targets` 是一张固定表（`appearance::targets()`），每一项长这样：
 
 ```json
-{"key":"eyebrow","label":"眉毛種類","category":406,"section":"face","path":"eyebrowId",
- "property":"ChaFileFace.eyebrowId","block":"Custom"}
+{"key":"eyebrow","label":"眉毛種類","label_id":"reader.appearance.eyebrow","category":406,
+ "section":"face","path":"eyebrowId","property":"ChaFileFace.eyebrowId","block":"Custom"}
+```
+
+```json
+{"key":"accessory2_121","label":"配件欄 3：髮飾","label_id":"reader.appearance.accessory",
+ "label_args":{"n":3,"category":"reader.appearance.acs_hair"},"category":121, ...}
 ```
 
 - `key`：套用时要传的 target 识别码
+- `label_id`（＋`label_args`）：名字在文字表里的 id。画面上的字由读卡器按当前语言算出来，所以**比对、存档、当键用的一律是
+  `key`，不是 `label`**。`label_args` 里的值自己是 id（`reader.…`）时先解一层，所以「配件欄 3：髮飾」每个语言只占一列
+  （2026-11-30 从 Rust 里的写死繁体搬进文字表）
+- `label`：繁体的那句，当文字表没有这个 id 时的 fallback；`reader_call` 回传时这一栏会被换成**画面上的字**（当前语言）
 - `category`：项目的 `entry.category_no`，用来筛 `items`
 - `section` + `path`：这个选择写进卡片的哪个栏位
 - `property`：sideloader 的 Property 名（mod 来源的解析列用它对应）
@@ -256,7 +265,8 @@ C++ 侧仍可直接呼叫 `OnBoneChanged`／`OnShapeChanged`（9.4）。
             "min":-1,"max":2,"default":0.611,"kind":"number","category":"shape"}, ...],   // 14 列，依序 24…37
  "targets":[{"key":"pupil0","label":"瞳孔","category":408,"items":123,"applies":true,"current":"<item key>"}, ...],
  "targets_available":true,
- "properties":[{"key":"face.pupil.0.baseColor.0","label":"臉部／瞳孔顏色／紅","value":0.57,"kind":"color", ...}, ...]}
+ "properties":[{"key":"face.pupil.0.baseColor.0","label":"臉部／瞳孔顏色／紅","value":0.57,"kind":"color",
+                "label_ids":["reader.prop.face","reader.prop.pupil","reader.prop.baseColor","reader.prop.r"], ...}, ...]}
 ```
 
 - `shapes`：原作 52 项脸部的第 24–37 项（上／下眼瞼形狀 1-3、眼睛上下、水平位置、前後、角度、寬度、長度、

@@ -4,7 +4,7 @@
 不是程式寫的，是 **`Tools/ok-extract` 回傳的資料**：詳細屬性每一格的名字、素材格的分類與項目名、
 動作目錄的名字，以及開卡失敗時那幾句話。這些目前全是寫死的繁體，換語言不會跟著換。
 
-這份是盤點與做法。**C 類（訊息）已經做完並實機驗過**（2026-11-30，見最後一節）；A、B 兩類還沒開工。
+這份是盤點與做法。**C 類（訊息）與 A 類（標籤）已經做完並實機驗過**（2026-11-30，見後面兩節）；B 類還沒開工。
 
 ## 盤點（2026-11-29）
 
@@ -38,11 +38,11 @@
 
 - **C（訊息）先做**：條數少、是現在最刺眼的（套件裡開原作卡那句就是這一類），而且不動任何資料契約。
   id 放 `reader.extract.*`。做完畫面上三種語言各看一次。
-- **A（標籤）第二**：**不要在 Rust 翻**。`parameters`／`catalog` 回的每一列已經有 `key`（身分），
+- **A（標籤）第二，已做**：**不要在 Rust 翻**。`parameters`／`catalog` 回的每一列已經有 `key`（身分），
   再加一個 `label_id`，`label` 保留當 fallback；讀卡器畫的時候用 `label_id` 走 `OKReaderT`。
   這樣符合「值不是那個字」，也讓換語言走既有的 `Refresh*Labels()` 機制。
-  **這會動到 MCP 的回傳形狀**，`Docs/CHARACTER_EDITOR_MCP_USAGE.md` 要同步改，
-  而且外部 AI 可能在用 `label`，所以 `label` 不能拿掉。
+  **這會動到 MCP 的回傳形狀**，`Docs/READER_UI_APPEARANCE_API.md` 已同步改，
+  而且外部 AI 可能在用 `label`，所以 `label` 沒有拿掉。
 - **B（動作名）最後，而且要先決定**：它同時是身分（同名 clip 要靠來源區分）。
   傾向跟 A 一樣加 `label_id`，但 29,956 列 metadata 要一次給 id 不現實；
   可能只給分類與常用動作，其餘維持原名當 fallback。**這一類先不要動，等討論**。
@@ -70,9 +70,52 @@
   `Tools/tests/test_reader_text.lua` 加了 `the_zh_tw_table_is_not_simplified` 擋這件事（只看 `reader.*`；
   街區那邊的 prompt 會故意引用簡體字）。反面測試做過：放一筆回去確實 FAIL。
 
+## A 類做完了（2026-11-30）
+
+兩種形狀，因為這兩批標籤本來就不是一樣的東西：
+
+- **素材格的 target（`appearance.rs`，136 條）**：每一列多 `label_id` 與 `label_args`。名字是組出來的
+  （「配件欄 3：髮飾」、「上衣花紋 2」、「左瞳孔種類」），所以 **`label_args` 裡的值自己是 id 時先解一層**
+  （`category: "reader.appearance.acs_hair"`）。這樣 200 個配件格在每個語言的表裡只佔一列，
+  `[reader.appearance]` 共 60 個新 id。
+- **詳細屬性（`properties.rs`，176 條）**：名字是**路徑接出來的**（`臉部／瞳孔顏色／紅`），所以回的是
+  `label_ids`：一段一個 id，讀卡器用 「／」 接起來。不是 id 的那一段就是它自己的字（陣列的編號）。
+  一段自己要參數時（`第 2 組`）那一段寫成 `{"id":…,"args":{…}}`。`[reader.prop]` 共 135 個 id，
+  4,384 格全部由這 135 個字組成。
+
+讀卡器那邊只多一支 `OKReaderLabelOf`（`OKReaderText.h`）：`label_ids` → `label_id` → `label`，三種都吃。
+`TargetLabel`、`PropertyLabel` 現在都只是呼叫它。順手修掉的：屬性頁的 `choice` 選項（袖子種類、H 時分組、
+眼睛描畫前面）本來只有 `label_id` 沒有 `label`，`PropertyLabel` 只看 `label`，所以那幾個下拉**本來是空白的**。
+
+**三處靠標籤字串剖析的邏輯拆掉了**，它們只在「每個人的讀卡器都是繁體」時成立：
+
+- `RefreshAccessorySlots` 用 `：` 切出「配件欄 1」→ 改成由欄號組出來（`accessory_slot`／`accessory_slot_extra`）。
+- `OnAccessorySlotChoice` 把分類當成 `：` 後面那串字搬到下一欄 → 改成用 `category` 的編號。
+- 目錄載完選「眉毛種類」是寫死的中文比對 → 改成比 `key == "eyebrow"`。
+- `OKCharacterMCP.cpp` 的欄位列也一樣（而且 `label` 現在回**畫面上的字**，`key` 才是身分）。
+
+換語言時 `RefreshAppearanceLabels` 會把 target 與欄位兩個下拉重建，**選中的那個用 `key` 保住**
+（它原本的名字是剛離開的那個語言的字，比字會丟掉選擇）。屬性頁本來就在 `RefreshGalleryLabels` 裡重建。
+
+守門在 Rust 這一側：`appearance::label_id_tests` 與 `appearance::properties::label_id_tests`
+（每個 id 三份表都要有；`reader.prop.*` 連反向也查——沒人畫的列也算錯）。反面測試做過：
+把 en 表的 `moleColor` 拿掉，`en has no reader.prop.moleColor` FAIL，放回去就綠。
+
+### 這一批沒做的（屬性頁還剩的字）
+
+屬性頁上還有兩個來源沒進表，它們不在上面 996 條的 A 類計數裡：
+
+- `properties/physics.rs`（17 個 id）：**這一批一起做了**。`物理／頭髮（後髮）`、`飾品 3`、解算器名與
+  `預設（…）`，選項那一列也有自己的 `label_id`／`label_ids`（產品名 PhysX 5.11、KawaiiPhysics 三個語言一樣，
+  但照樣走表，因為 `原作 DynamicBone＋碰撞` 與 `（開發版限定）` 不是）。
+- `properties/plugins.rs`（約 10 條）：**還沒做**。`飾品欄 3／綁定骨架`、`停止擺動`、`顏色層 2／紅`、
+  MaterialEditor 的 `材質`／`網格`／`屬性`。它的 `visit_with` 自己接一條 `labels` 鏈，`xml_rows` 回的也是
+  接好的字，所以要照 `properties.rs` 的做法把 `label_ids` 穿過去。屬性頁上還會看到這幾個繁體字，下一批。
+
 ## 守門
 
-`Tools/tests/test_reader_text.lua` 現在只掃 `Source/OpenKoikatsu`。要擴到這一側：
+`Tools/tests/test_reader_text.lua` 現在只掃 `Source/OpenKoikatsu`；A、C 兩類的 id 由上面那兩支 Rust
+測試擋著。還要做的是把整個 `Tools/ok-extract/src` 逐條判類：
 
 - 掃 `Tools/ok-extract/src`，把 996 條逐條判類（跟 C++ 那邊一樣的 `screen`／`log`／`api`／`data`／`def` 標記），
   已搬的要消失，沒判過的（`?`）大於 0 就 FAIL。

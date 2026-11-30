@@ -18,6 +18,23 @@ fn solver_label(s: Solver) -> &'static str {
     }
 }
 
+/// The text-table id of a solver's name. The product names (PhysX 5.11, KawaiiPhysics) are the same word in every
+/// language, but they still go through the table: 「原作 DynamicBone＋碰撞」 and 「（開發版限定）」 are not.
+fn solver_label_id(s: Solver) -> &'static str {
+    match s {
+        Solver::DynamicBone => "reader.prop.solver_dynamicbone",
+        Solver::PhysX => "reader.prop.solver_physx",
+        Solver::Kawaii => "reader.prop.solver_kawaii",
+        Solver::Chaos => "reader.prop.solver_chaos",
+        Solver::Jolt => "reader.prop.solver_jolt",
+        Solver::MuJoCo => "reader.prop.solver_mujoco",
+        Solver::Verlet => "reader.prop.solver_verlet",
+    }
+}
+
+#[cfg(test)]
+pub(super) fn solver_label_id_for_test(s: Solver) -> &'static str { solver_label_id(s) }
+
 fn component(key: &str) -> PhysicsComponent {
     if key.starts_with("hair.") { PhysicsComponent::Hair }
     else if key == BODY { PhysicsComponent::Body }
@@ -25,15 +42,20 @@ fn component(key: &str) -> PhysicsComponent {
     else { PhysicsComponent::Accessory }
 }
 
-fn row(key: &str, label: &str, physics: &CardPhysics) -> J {
+fn row(key: &str, label: &str, label_id: J, physics: &CardPhysics) -> J {
     let default = component(key).default_solver();
     // Accessory chains are classified one by one (head-worn = hair, tails, the rest), so the default depends on the chain.
-    let default_label = if component(key) == PhysicsComponent::Accessory { format!("預設（頭上的用{}，尾巴與其他用{}）", solver_label(Solver::DynamicBone), solver_label(Solver::PhysX)) }
+    let accessory = component(key) == PhysicsComponent::Accessory;
+    let default_label = if accessory { format!("預設（頭上的用{}，尾巴與其他用{}）", solver_label(Solver::DynamicBone), solver_label(Solver::PhysX)) }
         else { format!("預設（{}）", solver_label(default)) };
-    let mut options = vec![json!({"value": "", "label": default_label})];
-    options.extend(Solver::ALL.into_iter().map(|s| json!({"value": s.name(), "label": solver_label(s)})));
+    let default_id = if accessory {
+        json!({"id":"reader.prop.phys_default_accessory","args":{"head":solver_label_id(Solver::DynamicBone),"other":solver_label_id(Solver::PhysX)}})
+    } else { json!({"id":"reader.prop.phys_default","args":{"solver":solver_label_id(default)}}) };
+    let mut options = vec![json!({"value": "", "label": default_label, "label_ids": [default_id]})];
+    options.extend(Solver::ALL.into_iter().map(|s| json!({"value": s.name(), "label": solver_label(s), "label_id": solver_label_id(s)})));
     let value = physics.parts.get(key).and_then(|n| Solver::from_name(n)).map_or("", Solver::name);
-    json!({"key": format!("{PREFIX}{key}"), "label": format!("物理／{label}"), "kind": "choice", "value": value, "options": options})
+    json!({"key": format!("{PREFIX}{key}"), "label": format!("物理／{label}"), "label_ids": ["reader.prop.physics", label_id],
+        "kind": "choice", "value": value, "options": options})
 }
 
 /// Accessory slots of `outfit` that hold an item (type 120 = empty slot).
@@ -54,8 +76,10 @@ fn accessory_slots(blocks: &mut BTreeMap<String, Vec<u8>>, outfit: usize) -> Vec
 
 pub(super) fn catalog(original: &[u8], outfit: usize) -> Result<Vec<J>, String> {
     let physics = CardPhysics::read_card(original);
-    let mut rows: Vec<J> = [("hair.back", "頭髮（後髮）"), ("hair.front", "頭髮（前髮）"), ("hair.side", "頭髮（側髮）"), ("hair.other", "頭髮（延伸）"),
-        (BODY, "身體（胸部、臀部）"), (CLOTHES, "衣物（全部）")].iter().map(|(k, l)| row(k, l, &physics)).collect();
+    let mut rows: Vec<J> = [("hair.back", "頭髮（後髮）", "phys_hair_back"), ("hair.front", "頭髮（前髮）", "phys_hair_front"),
+        ("hair.side", "頭髮（側髮）", "phys_hair_side"), ("hair.other", "頭髮（延伸）", "phys_hair_other"),
+        (BODY, "身體（胸部、臀部）", "phys_body"), (CLOTHES, "衣物（全部）", "phys_clothes")]
+        .iter().map(|(k, l, id)| row(k, l, J::from(format!("reader.prop.{id}")), &physics)).collect();
     let mut blocks = blocks_from_card(original)?;
     let mut slots = accessory_slots(&mut blocks, outfit);
     // Extra accessory slots (20+, MoreAccessories XML): the ones bound to a bone hold an item.
@@ -69,7 +93,8 @@ pub(super) fn catalog(original: &[u8], outfit: usize) -> Result<Vec<J>, String> 
         }
     }
     for slot in slots {
-        rows.push(row(&format!("outfit{outfit}.accessory{slot}"), &format!("飾品 {}", slot + 1), &physics));
+        rows.push(row(&format!("outfit{outfit}.accessory{slot}"), &format!("飾品 {}", slot + 1),
+            json!({"id":"reader.prop.phys_accessory_n","args":{"n":slot + 1}}), &physics));
     }
     Ok(rows)
 }

@@ -177,3 +177,12 @@ Loss 為 `0.7 × (1 − IoU) + 0.3 × 邊界誤差／影像高度`，對三視�
 專案四模組正式建置 r8 與官方專案 WriteMetadata 完成；manifest 全部指向正常 DLL。RegistryR3 通過，startup 日誌確認載入正常 KKUnityBundle.dll。使用同一批正常模組再驗收 RustLiveR5，**20／20 通過**。相同身體對齊 loss=0.0；未知合成目標 9 次評估，loss=0.13342587168414 → 0.001855926981424242（下降 98.6090%），最佳值保存重開一致。
 
 最新證據：`Saved/Tests/CharacterMCP/RustLiveR5/report.json`、`Saved/Logs/CharacterMCP-Rust-build-r8.log`、`Saved/Logs/CharacterMCP-Rust-metadata.log`、`Saved/Logs/CharacterMCP-Rust-registry-r3.log`；總索引與執行檔雜湊：`Saved/Tests/CharacterMCP/RustValidation.json`。R1/R2/R4 失敗或中止結果保留，不當作通過證據。
+
+## 回傳的名字跟著語言走（2026-11-30）
+
+`parameters`／`catalog`／`appearance_page` 每一列的 `label` 回的是**畫面上那句話**（讀卡器當前語言），
+`query` 比對的也是這句；身分永遠是 `key`。原始的文字表 id 同樣在列裡：素材格的 target 帶 `label_id`
+（＋`label_args`），詳細屬性帶 `label_ids`（一段一個 id，畫面上用「／」接起來），想自己解的呼叫端可以用。
+從 ok-extract 出來時 `label` 是繁體，那是文字表沒有該 id 時的 fallback。細節見
+[READER_UI_APPEARANCE_API.md](READER_UI_APPEARANCE_API.md) 第 1 節與
+[RUST_SIDE_I18N_PLAN_20261129.md](RUST_SIDE_I18N_PLAN_20261129.md)。

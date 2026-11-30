@@ -24,6 +24,13 @@ FString OKReaderT(const FString& Id);
 int32 OKReaderMissingTextIds();
 // A message with ICU arguments ({name} / {count, plural, ...}); Id when the rules or the id are missing.
 FString OKReaderMsg(const FString& Id, const TSharedPtr<FJsonObject>& Args);
+// The words of a row ok-extract (or any other data source) handed over: its `label_id` from the table, with
+// `label_args` as the ICU arguments -- an argument whose own value is an id ("reader.…") is resolved first, so
+// 「配件欄 3：髮飾」 is one row per table instead of two hundred. Falls back to the row's `label` when the table has
+// not got the id, which is why the Rust side still sends one. `label_ids` instead of `label_id` is a chain of
+// segments joined with 「／」 (the property pages, whose name is a path): a segment that is not an id is its own word.
+FString OKReaderLabelOf(const TSharedPtr<FJsonObject>& Row);
+
 
 // The argument object in one expression: OKReaderMsg(TEXT("…"), OKReaderArgs(TEXT("name"), Who, TEXT("count"), N)).
 // Numbers go in as numbers, so {count, plural, …} picks the right branch; everything else as a string.

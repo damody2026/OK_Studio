@@ -14,7 +14,7 @@ pub(super) fn targets_for(blocks:&BTreeMap<String,Vec<u8>>,outfit:usize)->Result
  let mut out=targets();let Some(b)=blocks.get("KKEx")else{return Ok(out)};let mut v=decode(b)?;let Some(s)=xml(&mut v).and_then(|v|v.as_str())else{return Ok(out)};
  let doc=roxmltree::Document::parse(s).map_err(|e|e.to_string())?;let count=doc.descendants().filter(|n|n.has_tag_name("accessorySet")&&n.attribute("type").and_then(|v|v.parse::<usize>().ok())==Some(outfit)).flat_map(|n|n.children().filter(|n|n.has_tag_name("accessory"))).count();
  if count>4096{return Err("額外飾品欄位超過安全上限".into())}
- for i in 20..20+count{for template in targets().into_iter().filter(|t|t.section=="accessory"&&t.path=="parts.0.id"){let mut t=template;t.key=format!("accessory{i}_{}",t.category);t.label=t.label.replacen("配件欄 1：",&format!("額外配件欄 {}：",i+1),1);t.block="KKEx".into();t.section="accessory_extra".into();t.path=format!("parts.{i}.id");t.property=format!("accessory{i}.ChaFileAccessory.PartsInfo.id");out.push(t);}}Ok(out)
+ for i in 20..20+count{for template in targets().into_iter().filter(|t|t.section=="accessory"&&t.path=="parts.0.id"){let mut t=template;t.key=format!("accessory{i}_{}",t.category);t.label=t.label.replacen("配件欄 1：",&format!("額外配件欄 {}：",i+1),1);t.label_id="reader.appearance.accessory_extra".into();t.label_args.insert("n".into(),(i+1).into());t.block="KKEx".into();t.section="accessory_extra".into();t.path=format!("parts.{i}.id");t.property=format!("accessory{i}.ChaFileAccessory.PartsInfo.id");out.push(t);}}Ok(out)
 }
 /// What the outfit's extra slots hold: (slot, type, parentKey), the empty ones left out.
 pub(super) fn worn(blocks:&BTreeMap<String,Vec<u8>>,outfit:usize)->Result<Vec<(usize,String,String)>,String>{

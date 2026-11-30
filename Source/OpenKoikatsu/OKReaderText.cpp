@@ -94,11 +94,28 @@ void NoteMissing(const FString& Id)
 
 int32 OKReaderMissingTextIds(){return GMissingIds.Num();}
 
+namespace
+{
+// The same handful of words is asked for thousands of times in one screen build: every one of the 4,384 detail
+// property rows is a chain of three or four ids, and the page resolves them for all of them to filter and page.
+// Formatting each id once per language turns that back into a few hundred calls into the rules.
+FCriticalSection GTextCacheLock;
+TMap<FString,FString> GTextCache;
+int32 GTextCacheGeneration=-1;
+}
+
 FString OKReaderT(const FString& Id)
 {
 	if(Id.IsEmpty()||!RulesReady())return Id;
+	{
+		FScopeLock Lock(&GTextCacheLock);
+		if(GTextCacheGeneration!=GLanguageGeneration){GTextCache.Reset();GTextCacheGeneration=GLanguageGeneration;}
+		if(const FString* Had=GTextCache.Find(Id))return *Had;
+	}
 	const FString Text=FString(OKT(*Id));
 	if(Text==Id)NoteMissing(Id);
+	FScopeLock Lock(&GTextCacheLock);
+	GTextCache.Add(Id,Text);
 	return Text;
 }
 
@@ -108,4 +125,57 @@ FString OKReaderMsg(const FString& Id,const TSharedPtr<FJsonObject>& Args)
 	if(Id.IsEmpty()||!RulesReady()||!OKStreetRulesText(*Id,Args,Out)){if(!Id.IsEmpty())NoteMissing(Id);return Id;}
 	if(Out==Id)NoteMissing(Id);
 	return Out;
+}
+
+namespace {
+FString OneLabel(const FString& Id,const TSharedPtr<FJsonObject>* Args)
+{
+	if(Id.IsEmpty())return Id;
+	if(!Args||!(*Args).IsValid())return OKReaderT(Id);
+	const TSharedRef<FJsonObject> Resolved=MakeShared<FJsonObject>();
+	for(const auto& Pair:(*Args)->Values)
+	{
+		FString Text;
+		if(Pair.Value.IsValid()&&Pair.Value->TryGetString(Text)&&Text.StartsWith(TEXT("reader.")))Resolved->SetStringField(Pair.Key,OKReaderT(Text));
+		else Resolved->SetField(Pair.Key,Pair.Value);
+	}
+	return OKReaderMsg(Id,Resolved);
+}
+}
+
+FString OKReaderLabelOf(const TSharedPtr<FJsonObject>& Row)
+{
+	if(!Row.IsValid())return FString();
+	FString Fallback;Row->TryGetStringField(TEXT("label"),Fallback);
+	const TSharedPtr<FJsonObject>* Args=nullptr;
+	if(!Row->TryGetObjectField(TEXT("label_args"),Args))Args=nullptr;
+	const TArray<TSharedPtr<FJsonValue>>* Chain=nullptr;
+	if(Row->TryGetArrayField(TEXT("label_ids"),Chain)&&Chain&&Chain->Num())
+	{
+		TArray<FString> Parts;bool bAnyMissing=false;
+		for(const TSharedPtr<FJsonValue>& Value:*Chain)
+		{
+			if(!Value.IsValid())continue;
+			// A segment is its id, or {"id":…,"args":{…}} when it takes one of its own (「第 2 組」).
+			FString Segment;TSharedPtr<FJsonObject> Own;
+			if(const TSharedPtr<FJsonObject>* Object=nullptr;Value->TryGetObject(Object)&&Object&&(*Object).IsValid())
+			{
+				if(!(*Object)->TryGetStringField(TEXT("id"),Segment))continue;
+				const TSharedPtr<FJsonObject>* OwnArgs=nullptr;
+				if((*Object)->TryGetObjectField(TEXT("args"),OwnArgs)&&OwnArgs)Own=*OwnArgs;
+			}
+			else if(!Value->TryGetString(Segment))continue;
+			if(!Segment.StartsWith(TEXT("reader."))){Parts.Add(Segment);continue;}
+			const FString Said=OneLabel(Segment,Own.IsValid()?&Own:Args);
+			if(Said==Segment)bAnyMissing=true;
+			Parts.Add(Said);
+		}
+		// One missing segment would read as a bare id in the middle of a name: the whole chain falls back instead.
+		if(bAnyMissing&&!Fallback.IsEmpty())return Fallback;
+		return FString::Join(Parts,TEXT("／"));
+	}
+	FString Id;
+	if(!Row->TryGetStringField(TEXT("label_id"),Id)||Id.IsEmpty())return Fallback;
+	const FString Said=OneLabel(Id,Args);
+	return Said==Id&&!Fallback.IsEmpty()?Fallback:Said;
 }

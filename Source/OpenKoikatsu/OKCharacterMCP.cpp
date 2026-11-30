@@ -1,5 +1,6 @@
 ﻿#include "OKCharacterController.h"
 #include "OKReaderMods.h"
+#include "OKReaderText.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "OKHGShading.h"
 #include "OKCharacterMCPRegistry.h"
@@ -192,9 +193,23 @@ static void Page(UOKCharacterController* G,FOKCharacterMCPState& S,const FMCPRow
 {
  FString Query;S.Request->TryGetStringField(TEXT("query"),Query);double Offset=0,Limit=100;S.Request->TryGetNumberField(TEXT("offset"),Offset);S.Request->TryGetNumberField(TEXT("limit"),Limit);
  if(!FMath::IsFinite(Offset)||!FMath::IsFinite(Limit)||Offset<0||Offset>1000000||Limit<1||Limit>500||Offset!=FMath::FloorToDouble(Offset)||Limit!=FMath::FloorToDouble(Limit)){Finish(S,nullptr,TEXT("Invalid pagination"));return;}
- FMCPRows Rows;int32 Count=0;for(auto P:All){auto O=P->AsObject();FString Key,L;O->TryGetStringField(TEXT("key"),Key);O->TryGetStringField(TEXT("label"),L);if(!Query.IsEmpty()&&!Key.Contains(Query)&&!L.Contains(Query))continue;if(Count>=int32(Offset)&&Rows.Num()<int32(Limit))Rows.Add(P);++Count;}
+ FMCPRows Rows;int32 Count=0;
+ for(auto P:All){
+  auto O=P->AsObject();FString Key,L;O->TryGetStringField(TEXT("key"),Key);O->TryGetStringField(TEXT("label"),L);
+  // The name in the reader's language -- the same words the screen draws. ok-extract sends `label_id` (素材格) or
+  // `label_ids` (詳細屬性, one id per path segment) and keeps `label` as the fallback, so without this the caller
+  // would read Traditional Chinese while the screen says something else, and `query` would match the wrong one.
+  const bool bFromTable=O->HasField(TEXT("label_id"))||O->HasField(TEXT("label_ids"));
+  if(bFromTable)L=OKReaderLabelOf(O);
+  if(!Query.IsEmpty()&&!Key.Contains(Query)&&!L.Contains(Query))continue;
+  if(Count>=int32(Offset)&&Rows.Num()<int32(Limit)){
+   if(!bFromTable)Rows.Add(P);
+   else{auto Said=MakeShared<FJsonObject>(*O);Said->SetStringField(TEXT("label"),L);Rows.Add(MakeShared<FJsonValueObject>(Said));}
+  }
+  ++Count;
+ }
  auto R=State(G,S);R->SetArrayField(Field,Rows);R->SetNumberField(TEXT("total"),Count);R->SetNumberField(TEXT("next_offset"),int32(Offset)+Rows.Num());
- if(S.Action==TEXT("catalog")){FMCPRows Targets;for(auto T:G->AppearanceTargets)Targets.Add(MakeShared<FJsonValueObject>(T));R->SetArrayField(TEXT("targets"),Targets);}Finish(S,R);
+ if(S.Action==TEXT("catalog")){FMCPRows Targets;for(auto T:G->AppearanceTargets){auto Said=MakeShared<FJsonObject>(*T);Said->SetStringField(TEXT("label"),OKReaderLabelOf(T));Targets.Add(MakeShared<FJsonValueObject>(Said));}R->SetArrayField(TEXT("targets"),Targets);}Finish(S,R);
 }
 // The eye detail pages (眼部縮放2 / 眼睛) read as one page each: the UI draws a page from a single answer
 // instead of asking per row. Every row is the semantic parameter of the same name, so what is read here and
@@ -277,6 +292,9 @@ static FMCPObject OKEyePage(UOKCharacterController* G,const FString& Page,const 
   // showing empty grids (the shared base library is not a catalogue, see READER_UI_APPEARANCE_API.md section 0).
   int32 Count=0;for(auto Item:G->AppearanceItems)if(MCPAppearanceCategory(Item)==int32(Category))++Count;
   O->SetNumberField(TEXT("items"),Count);O->SetBoolField(TEXT("applies"),Count>0);
+  // What the screen says, in the reader's language: `label_id` (and `label_args`) come straight from
+  // ok-extract and stay in the row, so a caller can resolve the name itself; `key` is the identity either way.
+  O->SetStringField(TEXT("label"),OKReaderLabelOf(T));
   if(Count==0)
  {
   const FString Problem=G->GameRootProblem();
@@ -319,6 +337,9 @@ static FMCPObject OKAppearanceTargetRow(UOKCharacterController* G,const FMCPObje
  const FString Key=T->GetStringField(TEXT("key"));const int32 Category=T->GetIntegerField(TEXT("category"));
  int32 Count=0;for(auto Item:G->AppearanceItems)if(MCPAppearanceCategory(Item)==Category)++Count;
  O->SetNumberField(TEXT("items"),Count);O->SetBoolField(TEXT("applies"),Count>0);
+ // What the screen says, in the reader's language: `label_id` (and `label_args`) come straight from
+ // ok-extract and stay in the row, so a caller can resolve the name itself; `key` is the identity either way.
+ O->SetStringField(TEXT("label"),OKReaderLabelOf(T));
  // No source game means no catalogue for this kind: say so rather than showing an empty grid (the shared
  // base library is not a catalogue, see READER_UI_APPEARANCE_API.md section 0).
  if(Count==0)O->SetStringField(TEXT("unsupported_reason"),TEXT("No source game catalogue for this kind"));
@@ -358,9 +379,10 @@ static FMCPObject OKAppearancePage(UOKCharacterController* G,const FString& Page
    if(!Slots.Contains(Slot))
    {
     Slots.Add(Slot);Kinds.Add(Slot,FMCPRows());
-    FString Label;T->TryGetStringField(TEXT("label"),Label);int32 Colon=INDEX_NONE;
-    if(Label.FindChar(TEXT('：'),Colon))Label=Label.Left(Colon);
-    Labels.Add(Slot,Label);
+    // The slot's own name, built from its number: cutting the label at 「：」 only worked while every reader read
+    // Traditional Chinese (2026-11-30, the appearance labels moved into the text tables).
+    Labels.Add(Slot,OKReaderMsg(Slot<20?TEXT("reader.appearance.accessory_slot"):TEXT("reader.appearance.accessory_slot_extra"),
+     OKReaderArgs(TEXT("n"),Slot+1)));
    }
    Kinds[Slot].Add(MakeShared<FJsonValueObject>(OKAppearanceTargetRow(G,T)));
    if(const TSharedPtr<FJsonObject>* Card=G->AppearanceCurrent.Find(Key))if(Card->IsValid())

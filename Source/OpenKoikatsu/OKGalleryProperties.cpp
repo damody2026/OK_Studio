@@ -31,12 +31,13 @@ void UOKPropertyToggle::Changed(bool bNewChecked){if(Owner&&Generation==Owner->P
 void UOKPropertyParentChoice::Selected(FString Option,ESelectInfo::Type SelectionType){if(SelectionType==ESelectInfo::Direct)return;int32 I=FindOptionIndex(Option);if(Input&&Keys.IsValidIndex(I)){Input->SetText(FText::FromString(Keys[I]));Input->Committed(Input->GetText(),ETextCommit::OnEnter);}}
 void UOKPropertyChoice::Selected(FString Option,ESelectInfo::Type SelectionType){if(SelectionType==ESelectInfo::Direct||!Owner||Generation!=Owner->PropertyGeneration)return;const int32 I=FindOptionIndex(Option);if(Values.IsValidIndex(I))Owner->SetEditorProperty(Key,MakeShared<FJsonValueString>(Values[I]));}
 namespace {
-// Same reason as OKGalleryAppearance.cpp's TargetLabel: a property without a "label" is ordinary, but
-// GetStringField writes 「Field label was not found」 plus 「Json Value of type 'Null' used as a 'String'」
-// into the log for each one — three lines every time the 顏色與設定 page is opened (walkthrough UI-4).
-FString PropertyLabel(const TSharedPtr<FJsonObject>& Property){
- FString Value;return Property.IsValid()&&Property->TryGetStringField(TEXT("label"),Value)?Value:FString();
-}
+// The property's name in the reader's language: ok-extract sends `label_ids`, one id per path segment, and keeps the
+// composed `label` as the fallback. Same reason as OKGalleryAppearance.cpp's TargetLabel for asking the quiet way: a
+// property without a "label" is ordinary, but GetStringField writes 「Field label was not found」 plus 「Json Value of
+// type 'Null' used as a 'String'」 into the log for each one — three lines every time the 顏色與設定 page is opened
+// (walkthrough UI-4). It also draws an option that has only a `label_id` (the sleeve and H-group choices), which read
+// as blank before this.
+FString PropertyLabel(const TSharedPtr<FJsonObject>& Property){return OKReaderLabelOf(Property);}
 UButton* PropertyButton(UWidgetTree* Tree,UHorizontalBox* Row,const FString& Label){auto* B=Tree->ConstructWidget<UButton>();auto* T=Tree->ConstructWidget<UTextBlock>();T->SetText(FText::FromString(Label));T->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",16));B->SetContent(T);Row->AddChildToHorizontalBox(B)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));return B;}
 }
 void UOKCharacterController::BuildPropertyControls(UVerticalBox* Parent){

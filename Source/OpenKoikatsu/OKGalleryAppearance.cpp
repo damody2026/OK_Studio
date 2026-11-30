@@ -71,11 +71,20 @@ FString UOKCharacterController::AppearanceWorkFolder(const FString& CardPath)
 }
 
 namespace {
-// A target without a "label" is ordinary (the catalog does not name every one), but GetStringField shouts about it:
-// opening a material page wrote four 「Field label was not found」 plus 「Json Value of type 'Null' used as a
-// 'String'」 into the log every time (2026-11-28 walkthrough UI-4). Ask for it the quiet way.
-FString TargetLabel(const TSharedPtr<FJsonObject>& Target){
- FString Value;return Target.IsValid()&&Target->TryGetStringField(TEXT("label"),Value)?Value:FString();
+// The target's name in the reader's language: ok-extract sends `label_id` (plus `label_args`) and keeps `label` as
+// the fallback. A target without either is ordinary (the catalog does not name every one), but GetStringField shouts
+// about it: opening a material page wrote four 「Field label was not found」 plus 「Json Value of type 'Null' used as a
+// 'String'」 into the log every time (2026-11-28 walkthrough UI-4). OKReaderLabelOf asks the quiet way.
+FString TargetLabel(const TSharedPtr<FJsonObject>& Target){return OKReaderLabelOf(Target);}
+// An accessory slot's own name without the category after it. Splitting the label on 「：」 only worked while the
+// label was Traditional Chinese for everyone; the slot number is the identity, so the name is built from it.
+FString AccessorySlotLabel(int32 SlotIndex){
+ return OKReaderMsg(SlotIndex<20?TEXT("reader.appearance.accessory_slot"):TEXT("reader.appearance.accessory_slot_extra"),
+  OKReaderArgs(TEXT("n"),SlotIndex+1));
+}
+// Which original accessory category a target selects (121..130), or 0.
+int32 TargetCategory(const TSharedPtr<FJsonObject>& Target){
+ int32 Category=0;return Target.IsValid()&&Target->TryGetNumberField(TEXT("category"),Category)?Category:0;
 }
 void CopyPendingHeadEdits(const FKKCharacterFile& Source,FKKCharacterFile& Destination){
  Destination.LastName=Source.LastName;Destination.FirstName=Source.FirstName;Destination.Nickname=Source.Nickname;
@@ -114,6 +123,12 @@ void UOKCharacterController::RefreshAppearanceLabels()
  Say(AppearancePrevButton,OKReaderT(TEXT("reader.appearance.prev_page")));
  Say(AppearanceNextButton,OKReaderT(TEXT("reader.appearance.next_page")));
  if(AppearanceSearch)AppearanceSearch->SetHintText(FText::FromString(OKReaderT(TEXT("reader.appearance.search_hint"))));
+ // The target and slot names live in the same tables, so both lists are built again. The target chosen stays chosen
+ // by its key -- the name it had is in the language just left, so matching on the words would lose it.
+ if(AppearanceTargets.Num()){
+  FString Preferred;for(auto T:AppearanceTargets)if(T->GetStringField(TEXT("key"))==AppearanceTargetKey){Preferred=TargetLabel(T);break;}
+  RefreshAccessorySlots();FillAppearanceTargets(Preferred);
+ }
  RebuildAppearancePage();
 }
 void UOKCharacterController::RunAppearanceRequest(TSharedRef<FJsonObject> Request,TFunction<void(UOKCharacterController*,TSharedPtr<FJsonObject>,const FString&)> Complete,TSharedPtr<FOKAppearanceCardJob,ESPMode::ThreadSafe> CardJob){
@@ -192,7 +207,7 @@ void UOKCharacterController::RefreshAccessorySlots(){
   int32 Under;if(!Key.FindChar(TEXT('_'),Under))continue;const FString Number=Key.Mid(9,Under-9);if(!Number.IsNumeric())continue;
   // SlotIndex, not Slot: a local named Slot hides the widget's own member and the game target fails with C4458.
   const int32 SlotIndex=FCString::Atoi(*Number);if(AccessorySlots.Contains(SlotIndex))continue;
-  FString Label=TargetLabel(T);int32 Colon;if(Label.FindChar(TEXT('：'),Colon))Label=Label.Left(Colon);
+  FString Label=AccessorySlotLabel(SlotIndex);
   // What the slot holds now (the catalog's current), so the slot list says which slots are used.
   const FString Prefix=FString::Printf(TEXT("accessory%d_"),SlotIndex);for(const auto& C:AppearanceCurrent)if(C.Key.StartsWith(Prefix)&&C.Value.IsValid()){FString Name;C.Value->TryGetStringField(TEXT("name"),Name);FString Item;C.Value->TryGetStringField(TEXT("item"),Item);if(!Name.IsEmpty())Label+=TEXT("：")+Name.Left(24)+(Item.IsEmpty()?OKReaderT(TEXT("reader.appearance.source_missing")):FString());break;}
   AccessorySlots.Add(SlotIndex);Labels.Add(Label);
@@ -233,12 +248,13 @@ void UOKCharacterController::OnAccessorySlotChoice(FString Value,ESelectInfo::Ty
  if(bFillingAccessorySlots||!AccessorySlotChoice)return;
  const int32 At=AccessorySlotChoice->FindOptionIndex(Value);if(!AccessorySlots.IsValidIndex(At))return;
  AccessorySlot=AccessorySlots[At];OKReaderMods::SetAccessorySlot(this,AccessorySlot);
- // The category stays (髮飾 of slot 1 → 髮飾 of slot 2): the same name after the slot's own.
- FString Category=AppearanceTarget?AppearanceTarget->GetSelectedOption():FString();int32 Colon;Category=Category.FindChar(TEXT('：'),Colon)?Category.Mid(Colon):FString();
+ // The category stays (髮飾 of slot 1 → 髮飾 of slot 2). By its number: the words after 「：」 are a translation now.
+ int32 Category=0;
+ if(AppearanceTarget){const FString Shown=AppearanceTarget->GetSelectedOption();for(auto T:AppearanceTargets)if(TargetLabel(T)==Shown){Category=TargetCategory(T);break;}}
  AppearanceScope={AccessorySlotScope()};
  // The slot's own category when it holds something (current), else the category shown before.
  FString Preferred;for(const auto& C:AppearanceCurrent)if(C.Key.StartsWith(AccessorySlotScope())){for(auto T:AppearanceTargets)if(T->GetStringField(TEXT("key"))==C.Key){Preferred=TargetLabel(T);break;}break;}
- if(Preferred.IsEmpty())for(auto T:AppearanceTargets){const FString L=TargetLabel(T);if(T->GetStringField(TEXT("key")).StartsWith(AccessorySlotScope())&&!Category.IsEmpty()&&L.EndsWith(Category)){Preferred=L;break;}}
+ if(Preferred.IsEmpty()&&Category)for(auto T:AppearanceTargets)if(T->GetStringField(TEXT("key")).StartsWith(AccessorySlotScope())&&TargetCategory(T)==Category){Preferred=TargetLabel(T);break;}
  FillAppearanceTargets(Preferred);
 }
 // The target list as AppearanceScope keeps it: Preferred stays chosen when it is in the list, else the first.
@@ -310,7 +326,10 @@ void UOKCharacterController::RefreshAppearanceCatalog(bool bSelectNewestSlot){
   // What the card has now: marked in the grid; a mod not installed here is told in the status line.
   G->AppearanceCurrent.Reset();const TSharedPtr<FJsonObject>* Current=nullptr;
   if(Data->TryGetObjectField(TEXT("current"),Current))for(const auto& P:(*Current)->Values){const TSharedPtr<FJsonObject> O=P.Value.IsValid()?P.Value->AsObject():nullptr;if(!O)continue;const FString Key(P.Key);G->AppearanceCurrent.Add(Key,O);FString Item;if(O->TryGetStringField(TEXT("item"),Item)&&!Item.IsEmpty())G->AppearanceSelectedKeys.Add(Key,Item);}
-  FString Chosen=TEXT("眉毛種類");	// OK_IDENTITY: the appearance catalogue's own target labelfor(auto T:G->AppearanceTargets){if(bSelectNewestSlot&&T->GetStringField(TEXT("key")).StartsWith(TEXT("accessory"))&&T->GetIntegerField(TEXT("category"))==121)Chosen=TargetLabel(T);}
+  // The page opens on the eyebrow target (by its key: 「眉毛種類」 is only its Traditional Chinese name).
+  FString Chosen;
+  for(auto T:G->AppearanceTargets)if(T->GetStringField(TEXT("key"))==TEXT("eyebrow")){Chosen=TargetLabel(T);break;}
+  for(auto T:G->AppearanceTargets){if(bSelectNewestSlot&&T->GetStringField(TEXT("key")).StartsWith(TEXT("accessory"))&&T->GetIntegerField(TEXT("category"))==121)Chosen=TargetLabel(T);}
   G->AppearanceCatalogPath=G->Entries.IsValidIndex(G->SelectedIndex)?G->Entries[G->SelectedIndex].Path:FString();G->AppearanceCatalogOutfit=G->OutfitIndex;
   G->RefreshAccessorySlots();
   // A slot just added: the reader's 飾品 page moves to it (its scope is one slot's categories).

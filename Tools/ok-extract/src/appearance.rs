@@ -23,9 +23,20 @@ mod single_slot_tests;
 #[derive(Clone,Serialize,Deserialize)]
 struct Item {key:String,guid:String,source:String,entry:crate::list::ListEntry}
 #[derive(Clone,Serialize,Deserialize)]
-pub struct Target {pub key:String,pub label:String,pub category:i32,block:String,section:String,path:String,property:String}
-fn target(key:&str,label:&str,cat:i32,section:&str,path:&str)->Target {
- Target{key:key.into(),label:label.into(),category:cat,block:"Custom".into(),section:section.into(),path:path.into(),property:format!("{section}.{path}")}
+pub struct Target {pub key:String,pub label:String,
+ /// The text-table id of `label`, and the arguments it takes. The reader draws `label_id` (so the name follows the
+ /// chosen language) and keeps `label` as the fallback for a table that has not got the id -- the id is the word, the
+ /// `key` is the identity. An argument whose value is itself an id ("reader.…") is resolved first, so
+ /// 「配件欄 3：髮飾」 is one row in each table instead of two hundred.
+ pub label_id:String,
+ #[serde(default,skip_serializing_if="serde_json::Map::is_empty")] pub label_args:serde_json::Map<String,J>,
+ pub category:i32,block:String,section:String,path:String,property:String}
+fn target(key:&str,label:&str,id:&str,cat:i32,section:&str,path:&str)->Target {
+ Target{key:key.into(),label:label.into(),label_id:format!("reader.appearance.{id}"),label_args:serde_json::Map::new(),
+  category:cat,block:"Custom".into(),section:section.into(),path:path.into(),property:format!("{section}.{path}")}
+}
+impl Target {
+ fn with(mut self,name:&str,value:J)->Self {self.label_args.insert(name.into(),value);self}
 }
 /// The `Custom` block section and path ("face", "pupil.0.id") a Sideloader `Property` names (None: not a Custom field).
 pub fn custom_field_of_property(property:&str)->Option<(String,String)>{
@@ -35,6 +46,16 @@ pub fn custom_field_of_property(property:&str)->Option<(String,String)>{
 pub fn custom_fields_of_category(category:i32)->Vec<(String,String)>{
  targets().into_iter().filter(|t|t.block=="Custom"&&t.category==category).map(|t|(t.section,t.path)).collect()
 }
+/// The text-table id of each clothes part (0..9), used as `{part}` of the pattern and emblem rows.
+pub(crate) const CLOTHES_PART_IDS:[&str;9]=["reader.appearance.part_top","reader.appearance.part_bottom",
+ "reader.appearance.part_bra","reader.appearance.part_shorts","reader.appearance.part_gloves",
+ "reader.appearance.part_pantyhose","reader.appearance.part_socks","reader.appearance.part_shoes_inner",
+ "reader.appearance.part_shoes_outer"];
+/// The text-table id of each original accessory category (121..130), used as `{category}` of the slot rows.
+pub(crate) const ACCESSORY_CATEGORY_IDS:[(i32,&str);10]=[(121,"reader.appearance.acs_hair"),(122,"reader.appearance.acs_head"),
+ (123,"reader.appearance.acs_face"),(124,"reader.appearance.acs_neck"),(125,"reader.appearance.acs_body"),
+ (126,"reader.appearance.acs_waist"),(127,"reader.appearance.acs_leg"),(128,"reader.appearance.acs_arm"),
+ (129,"reader.appearance.acs_hand"),(130,"reader.appearance.acs_private")];
 pub fn targets()->Vec<Target>{
  let mut t=Vec::new();
  for (key,label,cat,section,path) in [
@@ -47,27 +68,33 @@ pub fn targets()->Vec<Target>{
  ("cheek","腮紅種類",402,"face","baseMakeup.cheekId"),("lip","唇彩種類",403,"face","baseMakeup.lipId"),
  ("body_detail","身體皮膚細節",420,"body","detailId"),("sunburn","曬痕種類",422,"body","sunburnId"),
  ("nipple","乳頭種類",423,"body","nipId"),("underhair","陰毛種類",424,"body","underhairId"),
- ("hair_gloss","頭髮光澤種類",433,"hair","glossId")]{t.push(target(key,label,cat,section,path));}
- for (i,label,cat) in [(0,"後髮",101),(1,"前髮",102),(2,"側髮",103),(3,"附加頭髮",104)]{
-  t.push(target(&format!("hair{i}"),label,cat,"hair",&format!("parts.{i}.id")));}
+ ("hair_gloss","頭髮光澤種類",433,"hair","glossId")]{t.push(target(key,label,key,cat,section,path));}
+ for (i,label,id,cat) in [(0,"後髮","hair_back",101),(1,"前髮","hair_front",102),(2,"側髮","hair_side",103),(3,"附加頭髮","hair_option",104)]{
+  t.push(target(&format!("hair{i}"),label,id,cat,"hair",&format!("parts.{i}.id")));}
  for i in 0..2 {
   let side=if i==0{"左"}else{"右"};
-  t.push(target(&format!("pupil{i}"),&format!("{side}瞳孔種類"),408,"face",&format!("pupil.{i}.id")));
-  t.push(target(&format!("gradation{i}"),&format!("{side}瞳孔漸層"),409,"face",&format!("pupil.{i}.gradMaskId")));
-  t.push(target(&format!("facepaint{i}"),&format!("臉部彩繪 {}",i+1),405,"face",&format!("baseMakeup.paintId.{i}")));
-  t.push(target(&format!("bodypaint{i}"),&format!("身體彩繪 {}",i+1),421,"body",&format!("paintId.{i}")));
+  let side_id=J::from(if i==0{"reader.appearance.side_left"}else{"reader.appearance.side_right"});
+  t.push(target(&format!("pupil{i}"),&format!("{side}瞳孔種類"),"pupil",408,"face",&format!("pupil.{i}.id")).with("side",side_id.clone()));
+  t.push(target(&format!("gradation{i}"),&format!("{side}瞳孔漸層"),"gradation",409,"face",&format!("pupil.{i}.gradMaskId")).with("side",side_id));
+  t.push(target(&format!("facepaint{i}"),&format!("臉部彩繪 {}",i+1),"facepaint",405,"face",&format!("baseMakeup.paintId.{i}")).with("n",J::from(i+1)));
+  t.push(target(&format!("bodypaint{i}"),&format!("身體彩繪 {}",i+1),"bodypaint",421,"body",&format!("paintId.{i}")).with("n",J::from(i+1)));
  }
  for (i,label,cat) in [(0,"上衣",105),(1,"下裝",106),(2,"胸罩",107),(3,"內褲",108),(4,"手套",109),(5,"褲襪",110),(6,"襪子",111),(7,"室內鞋",112),(8,"室外鞋",112)]{
-  let mut c=target(&format!("clothes{i}"),label,cat,"clothes",&format!("parts.{i}.id"));c.block="Coordinate".into();t.push(c);
-  for channel in 0..4 {let mut c=target(&format!("pattern{i}_{channel}"),&format!("{label}花紋 {}",channel+1),430,"clothes",&format!("parts.{i}.colorInfo.{channel}.pattern"));c.block="Coordinate".into();t.push(c);}
-  for emblem in 0..2 {let mut c=target(&format!("emblem{i}_{emblem}"),&format!("{label}徽章 {}",emblem+1),431,"clothes",&format!("parts.{i}.{}",if emblem==0{"emblemeId"}else{"emblemeId2"}));c.block="Coordinate".into();t.push(c);}
+  let part=J::from(CLOTHES_PART_IDS[i]);
+  let mut c=target(&format!("clothes{i}"),label,"",cat,"clothes",&format!("parts.{i}.id"));
+  c.label_id=CLOTHES_PART_IDS[i].into();c.block="Coordinate".into();t.push(c);
+  for channel in 0..4 {let mut c=target(&format!("pattern{i}_{channel}"),&format!("{label}花紋 {}",channel+1),"pattern",430,"clothes",&format!("parts.{i}.colorInfo.{channel}.pattern"))
+   .with("part",part.clone()).with("n",J::from(channel+1));c.block="Coordinate".into();t.push(c);}
+  for emblem in 0..2 {let mut c=target(&format!("emblem{i}_{emblem}"),&format!("{label}徽章 {}",emblem+1),"emblem",431,"clothes",&format!("parts.{i}.{}",if emblem==0{"emblemeId"}else{"emblemeId2"}))
+   .with("part",part.clone()).with("n",J::from(emblem+1));c.block="Coordinate".into();t.push(c);}
  }
  for (i,label,cat) in [(0,"水手服上衣",200),(1,"水手服領口",201),(2,"水手服裝飾",202),(0,"外套上衣",210),(1,"外套領口",211),(2,"外套裝飾",212)]{
-  let mut c=target(&format!("sub{cat}"),label,cat,"clothes",&format!("subPartsId.{i}"));c.block="Coordinate".into();t.push(c);
+  let mut c=target(&format!("sub{cat}"),label,&format!("sub{cat}"),cat,"clothes",&format!("subPartsId.{i}"));c.block="Coordinate".into();t.push(c);
  }
  // Every original accessory slot can select every original accessory category.
- for i in 0..20 {for (cat,label) in [(121,"髮飾"),(122,"頭飾"),(123,"臉部配件"),(124,"頸部配件"),(125,"身體配件"),(126,"腰部配件"),(127,"腿部配件"),(128,"手臂配件"),(129,"手部配件"),(130,"私密部位配件")]{
-  let mut c=target(&format!("accessory{i}_{cat}"),&format!("配件欄 {}：{label}",i+1),cat,"accessory",&format!("parts.{i}.id"));c.block="Coordinate".into();t.push(c);
+ for i in 0..20 {for ((cat,id),label) in ACCESSORY_CATEGORY_IDS.into_iter().zip(["髮飾","頭飾","臉部配件","頸部配件","身體配件","腰部配件","腿部配件","手臂配件","手部配件","私密部位配件"]){
+  let mut c=target(&format!("accessory{i}_{cat}"),&format!("配件欄 {}：{label}",i+1),"accessory",cat,"accessory",&format!("parts.{i}.id"))
+   .with("n",J::from(i+1)).with("category",J::from(id));c.block="Coordinate".into();t.push(c);
  }}
  for v in &mut t {
   let parts=v.path.split('.').collect::<Vec<_>>();
@@ -997,4 +1024,33 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
  }
  #[test]fn legacy_portable_restores_exact_original_mod_metadata(){let root=&crate::test_support::game_path("");let p=Path::new(crate::test_support::project_path!("Content/CharacterCards/CrowdAPNG/C000.png"));if !root.ok_exists()||!p.ok_exists(){return;}let bytes=crate::gamefs::read(p).unwrap();let cache=Path::new(crate::test_support::project_path!("Saved/AppearanceEditor/cache"));fs::create_dir_all(cache).unwrap();let metadata=original_metadata(root,cache,&bytes).unwrap().expect("legacy metadata restored");let t=targets().into_iter().find(|t|t.key=="eyebrow").unwrap();let result=patch_with_metadata(&bytes,&t,None,0,Some(metadata)).unwrap();let card=crate::card::parse_card_bytes_mode(&result,0,false).unwrap();assert!(card.resolves.len()>10,"original mod references missing");assert!(!card.me_tex.keys().any(|k|k.3.contains("mayuge")&&k.4=="maintex"),"old eyebrow texture override survived");assert!(card.me_tex.keys().any(|k|k.3.contains("body")),"unrelated body textures were removed");assert_eq!(card.eyebrow_id,0);let data=blocks_from_card(&result).unwrap();let kkex=decode(&data["KKEx"]).unwrap();assert!(kkex.as_map().unwrap().iter().any(|(k,_)|k.as_str()==Some(PROVENANCE)));}
  #[test]fn patch_preserves_other_blocks_and_values(){let path=Path::new(crate::test_support::project_path!("Content/CharacterCards/CrowdAPNG/C000.png"));if !path.ok_exists(){return;}let original=crate::gamefs::read(path).unwrap();let before=crate::card::parse_card_bytes_mode(&original,0,false).unwrap();let t=targets().into_iter().find(|t|t.key=="eyebrow").unwrap();let item=Item{key:"test".into(),guid:String::new(),source:String::new(),entry:crate::list::ListEntry{id:3,category_no:406,..Default::default()}};let patched=patch(&original,&t,Some(&item),0).unwrap();let after=crate::card::parse_card_bytes_mode(&patched,0,false).unwrap();assert_eq!(after.eyebrow_id,3);assert_eq!(after.shape_face,before.shape_face);assert_eq!(after.shape_body,before.shape_body);assert_eq!(after.clothes_ids,before.clothes_ids);assert_eq!(after.hair_ids,before.hair_ids);assert_eq!(after.pupil_ids,before.pupil_ids);}
+}
+
+#[cfg(test)]
+mod label_id_tests {
+ use super::*;
+ /// Every `label_id` (and every argument that is itself an id) a target carries, in all three tables.
+ #[test]
+ fn every_target_label_id_is_in_all_three_tables(){
+  let tables=crate::tr::ids_under("reader.appearance.");
+  let mut asked=std::collections::BTreeSet::new();
+  let mut all=targets();
+  // The MoreAccessories slots get their own id, which plain `targets()` never reaches.
+  all.push({let mut t=targets().into_iter().find(|t|t.key=="accessory0_121").unwrap();
+   t.label_id="reader.appearance.accessory_extra".into();t});
+  all.push({let mut t=targets().into_iter().find(|t|t.key=="accessory0_121").unwrap();
+   t.label_id="reader.appearance.accessory_slot".into();t});
+  all.push({let mut t=targets().into_iter().find(|t|t.key=="accessory0_121").unwrap();
+   t.label_id="reader.appearance.accessory_slot_extra".into();t});
+  for t in &all {
+   asked.insert(t.label_id.clone());
+   for (_,v) in &t.label_args {if let Some(s)=v.as_str(){if s.starts_with("reader."){asked.insert(s.to_string());}}}
+   assert!(!t.label.is_empty(),"{} has no fallback label",t.key);
+  }
+  for (lang,have) in &tables {
+   for id in &asked {assert!(have.contains(id),"{lang} has no {id}");}
+  }
+  // No check the other way round here: `[reader.appearance]` also holds the picker's own buttons and notices,
+  // which the reader asks for itself. The property words have a section of their own, so that side checks both.
+ }
 }

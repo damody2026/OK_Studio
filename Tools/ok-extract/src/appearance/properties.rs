@@ -1,15 +1,23 @@
 //! Typed, card-derived maker properties. Unknown MessagePack members survive edits.
 use super::*;
 mod plugins;
-mod physics;
+pub(super) mod physics;
 
+const MOD_LABELS:[(&str,&str);28]=[("AccessoryDynamicBoneData","飾品動態骨骼資料"),("AreolaDepth","乳暈深度"),("CenterNipples","乳頭置中"),("Damping","阻尼"),("Depth","深度"),("Elasticity","彈性"),("EnablePushup","啟用內衣塑形"),("Firmness","緊實度"),("FlattenNipples","壓平乳頭"),("HorizontalAngle","水平角度"),("HorizontalPosition","水平位置"),("Lift","托高"),("NippleDepth","乳頭深度"),("NippleWidth","乳頭寬度"),("PushTogether","向內集中"),("Pushup_BodyData","身體塑形資料"),("Pushup_BraData","胸罩塑形資料"),("Pushup_TopData","上衣塑形資料"),("Radius","半徑"),("Roundness","圓潤度"),("Size","大小"),("Softness","柔軟度"),("Squeeze","擠壓"),("Stiffness","剛性"),("UseAdvanced","使用進階設定"),("VerticalAngle","垂直角度"),("VerticalPosition","垂直位置"),("Weight","重量")];
+const EXTRA_LABELS:[(&str,&str);50]=[("sleevesType","袖子種類"),("hideCategory","H 時分組"),("areolaSize","乳暈大小"),("bustSoftness","胸部柔軟度"),("bustWeight","胸部重量"),("cheekGlossPower","臉頰光澤強度"),("detailPower","細節強度"),("doubleTooth","虎牙"),("drawAddLine","附加線條"),("eyelineUpWeight","上眼線粗細"),("foregroundEyes","眼睛描畫前面"),("foregroundEyebrow","眉毛描畫前面"),("gradBlend","漸層混合"),("gradOffsetY","漸層垂直位移"),("gradScale","漸層縮放"),("hideBraOpt","隱藏胸罩選項"),("hideOpt","隱藏選項"),("hideShortsOpt","隱藏內褲選項"),("hlDownX","下高光水平位置"),("hlDownY","下高光垂直位置"),("hlUpX","上高光水平位置"),("hlUpY","上高光垂直位置"),("lipGlossPower","嘴唇光澤強度"),("moleLayout","痣配置"),("nailGlossPower","指甲光澤強度"),("nipGlossPower","乳頭光澤強度"),("offset","位移"),("paintLayout","彩繪配置"),("pupilHeight","瞳孔高度"),("pupilWidth","瞳孔寬度"),("pupilX","瞳孔水平位置"),("pupilY","瞳孔垂直位置"),("rotate","旋轉"),("skinGlossPower","皮膚光澤強度"),("tiling","紋理重複"),("MaterialColorPropertyList","材質顏色覆寫"),("MaterialFloatPropertyList","材質數值覆寫"),("Color","顏色"),("Value","設定值"),("ColorOriginal","原始顏色"),("ValueOriginal","原始數值"),("additionalAccessories","額外飾品"),("CoordinateHairAccessories","本套服裝的髮飾"),("HairAccessories","髮飾"),("ColorMatch","跟隨髮色"),("HairGloss","頭髮光澤"),("OutlineColor","輪廓色"),("AccessoryColor","飾品顏色"),("GlossColor","光澤色"),("HairLength","頭髮長度")];
+const SECTION_LABELS:[(&str,&str);52]=[("face","臉部"),("body","身體"),("hair","頭髮"),("clothes","衣物"),("accessory","飾品"),("makeup","化妝"),("parts","部位"),("pupil","瞳孔"),("baseMakeup","基礎化妝"),("baseColor","主要顏色"),("subColor","次要顏色"),("startColor","髮根顏色"),("endColor","髮梢顏色"),("outlineColor","輪廓顏色"),("glossColor","光澤顏色"),("acsColor","髮飾顏色"),("eyebrowColor","眉毛顏色"),("eyelineColor","眼線顏色"),("whiteBaseColor","眼白主要顏色"),("whiteSubColor","眼白次要顏色"),("hlUpColor","上高光顏色"),("hlDownColor","下高光顏色"),("moleColor","痣顏色"),("lipLineColor","唇線顏色"),("skinMainColor","皮膚主要顏色"),("skinSubColor","皮膚次要顏色"),("nipColor","乳頭顏色"),("underhairColor","陰毛顏色"),("nailColor","指甲顏色"),("sunburnColor","曬痕顏色"),("cheekColor","腮紅顏色"),("eyeshadowColor","眼影顏色"),("lipColor","嘴唇顏色"),("paintColor","彩繪顏色"),("colorInfo","顏色層"),("color","顏色"),("patternColor","花紋顏色"),("pattern","花紋"),("parentKey","綁定骨架"),("addMove","變形組"),("noShake","停止擺動"),("pos","位置"),("rot","旋轉"),("scl","縮放"),("length","長度"),("x","橫軸"),("y","縱軸"),("z","深度"),("r","紅"),("g","綠"),("b","藍"),("a","透明度")];
 fn label(key: &str) -> String {
- let mod_labels=[("AccessoryDynamicBoneData","飾品動態骨骼資料"),("AreolaDepth","乳暈深度"),("CenterNipples","乳頭置中"),("Damping","阻尼"),("Depth","深度"),("Elasticity","彈性"),("EnablePushup","啟用內衣塑形"),("Firmness","緊實度"),("FlattenNipples","壓平乳頭"),("HorizontalAngle","水平角度"),("HorizontalPosition","水平位置"),("Lift","托高"),("NippleDepth","乳頭深度"),("NippleWidth","乳頭寬度"),("PushTogether","向內集中"),("Pushup_BodyData","身體塑形資料"),("Pushup_BraData","胸罩塑形資料"),("Pushup_TopData","上衣塑形資料"),("Radius","半徑"),("Roundness","圓潤度"),("Size","大小"),("Softness","柔軟度"),("Squeeze","擠壓"),("Stiffness","剛性"),("UseAdvanced","使用進階設定"),("VerticalAngle","垂直角度"),("VerticalPosition","垂直位置"),("Weight","重量")];
- if let Some((_,v))=mod_labels.iter().find(|(k,_)|*k==key){return v.to_string();}
- let extra=[("sleevesType","袖子種類"),("hideCategory","H 時分組"),("areolaSize","乳暈大小"),("bustSoftness","胸部柔軟度"),("bustWeight","胸部重量"),("cheekGlossPower","臉頰光澤強度"),("detailPower","細節強度"),("doubleTooth","虎牙"),("drawAddLine","附加線條"),("eyelineUpWeight","上眼線粗細"),("foregroundEyes","眼睛描畫前面"),("foregroundEyebrow","眉毛描畫前面"),("gradBlend","漸層混合"),("gradOffsetY","漸層垂直位移"),("gradScale","漸層縮放"),("hideBraOpt","隱藏胸罩選項"),("hideOpt","隱藏選項"),("hideShortsOpt","隱藏內褲選項"),("hlDownX","下高光水平位置"),("hlDownY","下高光垂直位置"),("hlUpX","上高光水平位置"),("hlUpY","上高光垂直位置"),("lipGlossPower","嘴唇光澤強度"),("moleLayout","痣配置"),("nailGlossPower","指甲光澤強度"),("nipGlossPower","乳頭光澤強度"),("offset","位移"),("paintLayout","彩繪配置"),("pupilHeight","瞳孔高度"),("pupilWidth","瞳孔寬度"),("pupilX","瞳孔水平位置"),("pupilY","瞳孔垂直位置"),("rotate","旋轉"),("skinGlossPower","皮膚光澤強度"),("tiling","紋理重複"),("MaterialColorPropertyList","材質顏色覆寫"),("MaterialFloatPropertyList","材質數值覆寫"),("Color","顏色"),("Value","設定值"),("ColorOriginal","原始顏色"),("ValueOriginal","原始數值"),("additionalAccessories","額外飾品"),("CoordinateHairAccessories","本套服裝的髮飾"),("HairAccessories","髮飾"),("ColorMatch","跟隨髮色"),("HairGloss","頭髮光澤"),("OutlineColor","輪廓色"),("AccessoryColor","飾品顏色"),("GlossColor","光澤色"),("HairLength","頭髮長度")];
- if let Some((_,v))=extra.iter().find(|(k,_)|*k==key){return v.to_string();}
- let pairs=[("face","臉部"),("body","身體"),("hair","頭髮"),("clothes","衣物"),("accessory","飾品"),("makeup","化妝"),("parts","部位"),("pupil","瞳孔"),("baseMakeup","基礎化妝"),("baseColor","主要顏色"),("subColor","次要顏色"),("startColor","髮根顏色"),("endColor","髮梢顏色"),("outlineColor","輪廓顏色"),("glossColor","光澤顏色"),("acsColor","髮飾顏色"),("eyebrowColor","眉毛顏色"),("eyelineColor","眼線顏色"),("whiteBaseColor","眼白主要顏色"),("whiteSubColor","眼白次要顏色"),("hlUpColor","上高光顏色"),("hlDownColor","下高光顏色"),("moleColor","痣顏色"),("lipLineColor","唇線顏色"),("skinMainColor","皮膚主要顏色"),("skinSubColor","皮膚次要顏色"),("nipColor","乳頭顏色"),("underhairColor","陰毛顏色"),("nailColor","指甲顏色"),("sunburnColor","曬痕顏色"),("cheekColor","腮紅顏色"),("eyeshadowColor","眼影顏色"),("lipColor","嘴唇顏色"),("paintColor","彩繪顏色"),("colorInfo","顏色層"),("color","顏色"),("patternColor","花紋顏色"),("pattern","花紋"),("parentKey","綁定骨架"),("addMove","變形組"),("noShake","停止擺動"),("pos","位置"),("rot","旋轉"),("scl","縮放"),("length","長度"),("x","橫軸"),("y","縱軸"),("z","深度"),("r","紅"),("g","綠"),("b","藍"),("a","透明度")];
- pairs.iter().find(|(k,_)|*k==key).map(|(_,v)|v.to_string()).unwrap_or_else(||key.parse::<usize>().map(|n|format!("{}",n+1)).unwrap_or_else(|_|format!("進階設定（{key}）")))
+ if let Some((_,v))=MOD_LABELS.iter().find(|(k,_)|*k==key){return v.to_string();}
+ if let Some((_,v))=EXTRA_LABELS.iter().find(|(k,_)|*k==key){return v.to_string();}
+ SECTION_LABELS.iter().find(|(k,_)|*k==key).map(|(_,v)|v.to_string()).unwrap_or_else(||key.parse::<usize>().map(|n|format!("{}",n+1)).unwrap_or_else(|_|format!("進階設定（{key}）")))
+}
+/// The text-table id of one path segment, for `label_ids`. An array index is its own word (「3」), so it goes down as
+/// the number itself; a field nobody has named yet goes down as `advanced` with the raw key, which is what the
+/// Traditional Chinese fallback above says too. The reader joins the chain with 「／」.
+fn label_id(key: &str) -> J {
+ if let Ok(n)=key.parse::<usize>() {return J::from(format!("{}",n+1));}
+ if label(key)==format!("進階設定（{key}）") {return json!({"id":"reader.prop.advanced","args":{"key":key}});}
+ J::from(format!("reader.prop.{key}"))
 }
 
 /// Mutate one decoded section at a time; retain section prefixes and trailing bytes.
@@ -37,7 +45,8 @@ pub(super) fn sections(blocks: &mut BTreeMap<String,Vec<u8>>, outfit: usize, mut
  }out.extend(&bin[pos..]);*bin=out;blocks.insert("Coordinate".into(),encode(&v)?);Ok(())
 }
 
-fn walk(v:&Value,path:&str,labels:&str,color:bool,out:&mut Vec<J>) {
+fn walk(v:&Value,path:&str,labels:&str,ids:&[J],color:bool,out:&mut Vec<J>) {
+ let chain=|extra:&[J]|->J{let mut v=ids.to_vec();v.extend_from_slice(extra);J::from(v)};
  let key=path.rsplit('.').next().unwrap_or("");
  if matches!(key,"shapeValueBody"|"shapeValueFace"|"version") {return;}
  // Item ids never become editable properties, whatever `integer_choice` grows to allow: writing an id here would
@@ -46,18 +55,25 @@ fn walk(v:&Value,path:&str,labels:&str,color:bool,out:&mut Vec<J>) {
  // This is a rule, not an omission: a future whitelist entry must not be able to open it by accident.
  if key=="id"||key.ends_with("Id")||key.ends_with("Ids") {return;}
  if key=="addMove" {if let Some(a)=v.as_array(){
-  if let Some(flat)=a.get(2).and_then(Value::as_array).filter(|a|a.len()==6){for(i,vector)in flat.iter().enumerate(){let base=format!("{labels}／第 {} 組／{}",i/3+1,["位置（公分）","旋轉（度）","縮放"][i%3]);if let Some(axis)=vector.as_array(){for(j,v)in axis.iter().take(3).enumerate(){walk(v,&format!("{path}.2.{i}.{j}"),&format!("{base}／{}",["橫軸","縱軸","深度"][j]),false,out)}}}return;}
+  if let Some(flat)=a.get(2).and_then(Value::as_array).filter(|a|a.len()==6){for(i,vector)in flat.iter().enumerate(){
+   let base=format!("{labels}／第 {} 組／{}",i/3+1,["位置（公分）","旋轉（度）","縮放"][i%3]);
+   let base_ids=[json!({"id":"reader.prop.group_n","args":{"n":i/3+1}}),J::from(["reader.prop.addmove_pos","reader.prop.addmove_rot","reader.prop.addmove_scl"][i%3])];
+   if let Some(axis)=vector.as_array(){for(j,v)in axis.iter().take(3).enumerate(){
+    let mut deeper=base_ids.to_vec();deeper.push(J::from(["reader.prop.x","reader.prop.y","reader.prop.z"][j]));
+    walk(v,&format!("{path}.2.{i}.{j}"),&format!("{base}／{}",["橫軸","縱軸","深度"][j]),&chain(&deeper).as_array().unwrap().clone(),false,out)}}}return;}
  }}
  let color=color||(key!="colorInfo"&&key.to_ascii_lowercase().contains("color"));
  match v {
-  Value::Map(m)=>for(k,v)in m {if let Some(k)=k.as_str(){walk(v,&format!("{path}.{k}"),&format!("{labels}／{}",label(k)),color,out)}},
-  Value::Array(a)=>for(i,v)in a.iter().enumerate(){let component=if color&&a.len()==4{["紅","綠","藍","透明度"][i].to_string()}else{label(&i.to_string())};walk(v,&format!("{path}.{i}"),&format!("{labels}／{component}"),color,out)},
-  Value::F32(n)=>out.push(with_range(json!({"key":path,"label":labels,"kind":if color{"color"}else{"number"},"value":n}),path)),
-  Value::F64(n)=>out.push(with_range(json!({"key":path,"label":labels,"kind":if color{"color"}else{"number"},"value":n}),path)),
-  Value::Boolean(n)=>out.push(json!({"key":path,"label":labels,"kind":"bool","value":n})),
-  Value::String(s) if key=="parentKey"=>out.push(json!({"key":path,"label":labels,"kind":"parent","value":s.as_str()})),
+  Value::Map(m)=>for(k,v)in m {if let Some(k)=k.as_str(){walk(v,&format!("{path}.{k}"),&format!("{labels}／{}",label(k)),chain(&[label_id(k)]).as_array().unwrap(),color,out)}},
+  Value::Array(a)=>for(i,v)in a.iter().enumerate(){
+   let (component,component_id)=if color&&a.len()==4{(["紅","綠","藍","透明度"][i].to_string(),J::from(["reader.prop.r","reader.prop.g","reader.prop.b","reader.prop.a"][i]))}else{(label(&i.to_string()),label_id(&i.to_string()))};
+   walk(v,&format!("{path}.{i}"),&format!("{labels}／{component}"),chain(&[component_id]).as_array().unwrap(),color,out)},
+  Value::F32(n)=>out.push(with_range(json!({"key":path,"label":labels,"label_ids":ids,"kind":if color{"color"}else{"number"},"value":n}),path)),
+  Value::F64(n)=>out.push(with_range(json!({"key":path,"label":labels,"label_ids":ids,"kind":if color{"color"}else{"number"},"value":n}),path)),
+  Value::Boolean(n)=>out.push(json!({"key":path,"label":labels,"label_ids":ids,"kind":"bool","value":n})),
+  Value::String(s) if key=="parentKey"=>out.push(json!({"key":path,"label":labels,"label_ids":ids,"kind":"parent","value":s.as_str()})),
   // The maker's integer choices (CvsClothes sleeve toggles, CvsAccessory H group): only the ones the game reads.
-  Value::Integer(n)=>if let Some((max,options))=integer_choice(path){out.push(json!({"key":path,"label":labels,"kind":"choice","value":n.as_i64().unwrap_or(0),
+  Value::Integer(n)=>if let Some((max,options))=integer_choice(path){out.push(json!({"key":path,"label":labels,"label_ids":ids,"kind":"choice","value":n.as_i64().unwrap_or(0),
    "integer":true,"min":0,"max":max,"step":1,"decimals":0,"options":options}))},
   _=>{}
  }
@@ -130,7 +146,7 @@ pub(super) fn catalog_properties(original:&[u8],outfit:usize)->Result<Vec<J>,Str
 }
 /// The editable properties, plus the KKEx section keys this build does not know (`plugins::catalog`).
 pub(super) fn catalog_properties_with_unknown(original:&[u8],outfit:usize)->Result<(Vec<J>,Vec<String>),String>{
- let mut blocks=blocks_from_card(original)?;let mut props=physics::catalog(original,outfit)?;sections(&mut blocks,outfit,|name,v|{walk(v,name,&label(name),false,&mut props);Ok(())})?;let unknown=plugins::catalog(&blocks,outfit,&mut props)?;refuse_unapplied(&mut props);Ok((props,unknown))
+ let mut blocks=blocks_from_card(original)?;let mut props=physics::catalog(original,outfit)?;sections(&mut blocks,outfit,|name,v|{walk(v,name,&label(name),&[label_id(name)],false,&mut props);Ok(())})?;let unknown=plugins::catalog(&blocks,outfit,&mut props)?;refuse_unapplied(&mut props);Ok((props,unknown))
 }
 /// Rows the card stores and we parse but **nobody applies**: an edit there would change the saved card and nothing
 /// else, which reads as a bug ("I moved the slider and nothing happened") and hides that the data side is fine.
@@ -458,5 +474,42 @@ pub(crate) fn list_paths(original:&[u8],outfit:usize)->Result<Vec<(String,String
   let before=blocks_from_card(&original).unwrap();let after=blocks_from_card(&changed).unwrap();for(name,bytes)in before{if !matches!(name.as_str(),"Custom"|"Coordinate"){assert_eq!(after[&name],bytes);}}
   assert!(patch_properties(&original,0,&[json!({"key":"hair.parts.0.id","value":9})]).is_err());
   assert!(patch_properties(&original,0,&[json!({"key":"hair.parts.0.baseColor.0","value":2})]).is_err());
+ }
+}
+
+#[cfg(test)]
+mod label_id_tests {
+ use super::*;
+ /// Every word `label()` names has an id in all three tables, and every `reader.prop.*` row is one of them.
+ /// Without this a new field reads as a bare id on screen, or a renamed one leaves a row nobody draws.
+ #[test]
+ fn every_property_word_is_in_all_three_tables(){
+  let tables=crate::tr::ids_under("reader.prop.");
+  let mut asked=std::collections::BTreeSet::new();
+  for (key,_) in MOD_LABELS.iter().chain(EXTRA_LABELS.iter()).chain(SECTION_LABELS.iter()){
+   let id=label_id(key);
+   let id=id.as_str().expect("a named word is a plain id");
+   assert!(id.starts_with("reader.prop."),"{key} did not get an id: {id}");
+   asked.insert(id.to_string());
+  }
+  // The words walk() composes as it goes down a path, which no list above carries.
+  for id in ["reader.prop.group_n","reader.prop.addmove_pos","reader.prop.addmove_rot","reader.prop.addmove_scl","reader.prop.advanced"]{asked.insert(id.into());}
+  // The physics rows and the solver names (properties/physics.rs), which are in the same section.
+  for id in ["reader.prop.physics","reader.prop.phys_hair_back","reader.prop.phys_hair_front","reader.prop.phys_hair_side",
+   "reader.prop.phys_hair_other","reader.prop.phys_body","reader.prop.phys_clothes","reader.prop.phys_accessory_n",
+   "reader.prop.phys_default","reader.prop.phys_default_accessory"]{asked.insert(id.into());}
+  for s in crate::px::Solver::ALL {asked.insert(super::properties::physics::solver_label_id_for_test(s).into());}
+  for (lang,have) in &tables {
+   for id in &asked {assert!(have.contains(id),"{lang} has no {id}");}
+   let spare:Vec<_>=have.iter().filter(|id|!asked.contains(*id)).collect();
+   assert!(spare.is_empty(),"{lang} carries rows nobody draws: {spare:?}");
+  }
+ }
+ /// An array index is its own word, and a field nobody has named says so with the raw key in it.
+ #[test]
+ fn an_index_is_a_number_and_an_unknown_field_keeps_its_key(){
+  assert_eq!(label_id("2"),J::from("3"));
+  assert_eq!(label_id("whatIsThis"),json!({"id":"reader.prop.advanced","args":{"key":"whatIsThis"}}));
+  assert_eq!(label_id("face"),J::from("reader.prop.face"));
  }
 }

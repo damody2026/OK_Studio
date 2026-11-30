@@ -90,6 +90,8 @@ Tools/lua/lua.exe Tools/character_mcp/build.lua --test
 {"name":"parameters_list","arguments":{"session":"<SESSION>","query":"shape.body.","offset":0,"limit":100}}
 ```
 
+每一列除了 `key`（身分）与 `label` 之外，詳細屬性還带 `label_ids`（一段一個文字表 id，讀卡器用「／」接起來），素材格的 target 带 `label_id`＋`label_args`。**`label` 回的是畫面上那句話（當前語言），比對與寫回的一律用 `key`**；詳見 [READER_UI_APPEARANCE_API.md](READER_UI_APPEARANCE_API.md) 第 1 節。
+
 查全部參數時省略 `query`。每頁最多 500 項；使用回傳的 `next_offset` 繼續，直到 `next_offset >= total`。`editor_controls` 同樣支援 `query`、`offset`、`limit`。
 
 | 類別 | key／操作 |
