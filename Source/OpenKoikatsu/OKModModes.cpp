@@ -80,7 +80,9 @@ void BeganPlay(TWeakObjectPtr<UWorld> Weak)
 	}));
 }
 
-void WorldReady(UWorld* World, const UWorld::InitializationValues)
+// Named for this file: OKGameControl.cpp has its own `WorldReady` in its own anonymous namespace, and a unity build
+// puts both in one translation unit, where the two names collide (整合 2026-11-30).
+void ModModesWorldReady(UWorld* World, const UWorld::InitializationValues)
 {
 	if (!World || !World->IsGameWorld()) return;
 	World->OnWorldBeginPlay.AddLambda([Weak = TWeakObjectPtr<UWorld>(World)] { BeganPlay(Weak); });
@@ -107,7 +109,7 @@ void OKModStart()
 	KKModMaterials::SetExtractDispatch(&FOKModHost::RustDispatch, &FOKModHost::RustFree);
 	// ok-mod-pack install refuses to change a Mods folder a running game uses (Saved/OKControl/<pid>.json).
 	OKControl::Publish(TEXT("mods_dir"), FOKModHost::ModsDir());
-	FWorldDelegates::OnPostWorldInitialization.AddStatic(&WorldReady);
+	FWorldDelegates::OnPostWorldInitialization.AddStatic(&ModModesWorldReady);
 	// A mode entered or left by other code (the street hands over to the 1-on-1 scene with EnterMode("pair") in its own
 	// world, E's OKInteraction): the enabled list is sent again whenever the host's mode changes, whoever changed it.
 	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Last = FString()](float) mutable
