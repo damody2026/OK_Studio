@@ -7,12 +7,22 @@
 #include "Misc/Paths.h"
 #include "OKStreetRules.h"
 #include "OKStreetSocialText.h"
+#include "KKRustExtract.h"
 
 namespace
 {
 FString LanguageFile(){return FPaths::ProjectSavedDir()/TEXT("CardReader/language.txt");}
 int32 GLanguageGeneration=0;
 bool GLanguageRead=false;
+
+// The native library puts a few sentences on the screen itself (an open it refuses, an appearance edit it cannot
+// do). It is linked into us and cannot know what language we are showing, so we tell it -- here at start and again
+// on every change (Tools/ok-extract/src/tr.rs, Docs/RUST_SIDE_I18N_PLAN_20261129.md).
+void TellNative(const FString& Lang)
+{
+	const bool bKnown=FOkSession::SetLanguage(Lang);
+	UE_LOG(LogTemp,Display,TEXT("Card reader text: native language <- %s (%s)"),*Lang,bKnown?TEXT("known"):TEXT("fell back to zh-TW"));
+}
 
 void ReadLanguage()
 {
@@ -21,7 +31,8 @@ void ReadLanguage()
 	FString Lang;
 	if(!FParse::Value(FCommandLine::Get(),TEXT("ReaderLang="),Lang))FFileHelper::LoadFileToString(Lang,*LanguageFile());
 	Lang.TrimStartAndEndInline();
-	for(const auto& L:OKReaderLanguages())if(L.Key==Lang){OKStreetUseCppLanguage(Lang);return;}
+	for(const auto& L:OKReaderLanguages())if(L.Key==Lang){OKStreetUseCppLanguage(Lang);TellNative(Lang);return;}
+	TellNative(OKStreetCppText().Lang);
 }
 
 // The rules the words come from: the ones already open in this process (the street, the one-on-one), else the reader's
@@ -57,6 +68,7 @@ bool OKReaderSetLanguage(const FString& Lang)
 	ReadLanguage();
 	bool bKnown=false;for(const auto& L:OKReaderLanguages())bKnown|=L.Key==Lang;
 	if(!bKnown)return false;
+	TellNative(Lang);	// even when nothing else changes: the native side may not have been told yet
 	if(OKStreetCppText().Lang==Lang)return true;
 	OKStreetUseCppLanguage(Lang);++GLanguageGeneration;
 	FFileHelper::SaveStringToFile(Lang,*LanguageFile());

@@ -3839,3 +3839,11 @@ layer_weight = "Layer weight"
 layer_start = "Layer start time"
 layer_phase = "Layer start phase"
 custom = "Custom animation parameter {n}"
+# The few sentences ok-extract hands back and the card reader draws as they are (Tools/ok-extract/src/tr.rs).
+# The caller sets the language with ok_set_language; nothing on the Rust side guesses it.
+[reader.extract]
+no_abdata_where = "Point Settings > Game folder at where the original game is installed (it should have an abdata folder inside), and mind the spelling.\n  A release package carries no original game data: only OK cards open there, and they need no game."
+no_abdata_unset = "This is an original game card, so opening it needs the game's abdata, and no game folder is set.\n  {where}"
+no_abdata_wrong_folder = "This is an original game card, so opening it needs the game's abdata, and the game folder that is set has none: {path}\n  {where}"
+needs_split_pack = "This is not an OK card. Editing its appearance needs the split shared pack (Content/IndependentResources/v1), and this package does not carry one."
+needs_split_pack_missing = "This is not an OK card. Editing its appearance needs the split shared pack, and it is not there: {path}"

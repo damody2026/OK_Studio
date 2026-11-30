@@ -1603,6 +1603,17 @@ pub extern "C" fn ok_release_source_caches() {
 #[no_mangle]
 pub extern "C" fn ok_set_thread_background(on:i32) { crate::set_thread_background(on!=0); }
 
+/// What language this library's on-screen sentences should be in ("zh-TW", "zh-CN", "en"). The caller owns this:
+/// the card reader calls it when it starts and again whenever the player changes 設定 › 介面語言. Nothing in here
+/// looks at the environment or the system locale -- it is linked into someone else's program and cannot know what
+/// that program is showing (src/tr.rs). Returns 1 when the name is one this library has a table for, 0 when it
+/// fell back to zh-TW, so a typo in the caller shows up.
+#[no_mangle]
+pub unsafe extern "C" fn ok_set_language(lang:*const c_char)->i32 {
+    let name=if lang.is_null(){String::new()}else{CStr::from_ptr(lang).to_string_lossy().into_owned()};
+    crate::tr::set_language(&name) as i32
+}
+
 /// Builds the per-process memos card opens share for this game folder / OK base library (see `prewarm`).
 /// 0 on success. Meant for a background thread at reader start.
 #[no_mangle]

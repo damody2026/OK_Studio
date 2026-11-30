@@ -4,7 +4,7 @@
 不是程式寫的，是 **`Tools/ok-extract` 回傳的資料**：詳細屬性每一格的名字、素材格的分類與項目名、
 動作目錄的名字，以及開卡失敗時那幾句話。這些目前全是寫死的繁體，換語言不會跟著換。
 
-這份是盤點與做法，**還沒開工**。
+這份是盤點與做法。**C 類（訊息）已經做完並實機驗過**（2026-11-30，見最後一節）；A、B 兩類還沒開工。
 
 ## 盤點（2026-11-29）
 
@@ -46,6 +46,29 @@
 - **B（動作名）最後，而且要先決定**：它同時是身分（同名 clip 要靠來源區分）。
   傾向跟 A 一樣加 `label_id`，但 29,956 列 metadata 要一次給 id 不現實；
   可能只給分類與常用動作，其餘維持原名當 fallback。**這一類先不要動，等討論**。
+
+## C 類做完了（2026-11-30）
+
+- **語言的路**：`ok_set_language(const char*)`（`Tools/ok-extract/include/ok_extract.h`）→ `tr::set_language`。
+  Unreal 那邊是 `FOkSession::SetLanguage`，由 `OKReaderText.cpp` 的 `TellNative` 在讀卡器起來時與
+  **每一次換語言時**各叫一次。Rust 不讀環境變數、不看系統地區、不從路徑猜。
+- **表**：`[reader.extract]`，三份 `ui_text.toml` 各 5 個 id。`tr.rs` 用 `include_str!` 把三份表編進函式庫，
+  只收 `reader.extract.*`；參數只支援 `{name}`，沒有 plural／select（這幾句用不到，真的需要再接 ICU）。
+  多了 `toml = "0.8"` 這個相依（`ok-rules` 已經在用，Cargo.lock 沒有新東西）。
+- **搬了哪幾句**：`no_abdata`（沒設遊戲目錄／設了但底下沒有 abdata，共用一段「去哪裡設」）、
+  `appearance.rs` 的兩句「這張不是 OK 卡…獨立卡共用資源包」。
+- **實機驗過**：出貨套件（沒有 `v1`、沒有遊戲）裡開原作卡，`ok.ReaderLang use` 換三種語言各開一次，
+  畫面上的紅字分別是繁體、簡體、英文。`Tools/tests/package_reader_smoke.lua` 的那一步也改成
+  **拿套件自己的表比對**，不再比一個中文詞——否則它只在讀卡器剛好是中文時才會過。
+
+### 下一批之前要知道的兩件事
+
+- **換語言之後要重建 `ok-rules`**：讀卡器畫面上的字是 `ok_rules.dll` 提供的，而那份 DLL 用
+  `include_str!` 把表編進去。只改 `.toml` 不重建，畫面不會變。（2026-11-30 在這上面繞了一圈。）
+- **zh-TW 表裡混進簡體**：這次抓到 5 筆（`reader.load.loaded`、`missing_mods_head`、
+  `loaded_missing_mods`、`load_failed`、`loading_wait`、`no_game_folder`），都是從 zh-CN 貼過來忘了改。
+  `Tools/tests/test_reader_text.lua` 加了 `the_zh_tw_table_is_not_simplified` 擋這件事（只看 `reader.*`；
+  街區那邊的 prompt 會故意引用簡體字）。反面測試做過：放一筆回去確實 FAIL。
 
 ## 守門
 

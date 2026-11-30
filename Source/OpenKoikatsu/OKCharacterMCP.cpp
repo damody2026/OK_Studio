@@ -517,9 +517,10 @@ void UOKCharacterController::TickCharacterMCP()
     Finish(S,nullptr,FString::Printf(TEXT("Card %d (%s) did not open, the selection stays on card %d: %s"),int32(Index),*FPaths::GetCleanFilename(Wanted),Was,Why?**Why:TEXT("not selected")),TEXT("load_failed"));return;}
   }
   if(!Entries.IsValidIndex(SelectedIndex)){Finish(S,nullptr,TEXT("No card is selected: give path or index, or select one first"),TEXT("bad_request"));return;}
-  // A card that already failed to open stays in the list, marked. Say why rather than start a load that repeats it.
-  if(const FString* Why=UnopenableCards.Find(Entries[SelectedIndex].Path))
-  {Finish(S,nullptr,FString::Printf(TEXT("%s did not open: %s"),*Entries[SelectedIndex].FileName,**Why),TEXT("load_failed"));return;}
+  // A card that failed before is opened again, the way pressing it again in the list does: the reason can have
+  // changed (the game folder was set, a zipmod was installed), and answering from the remembered reason would hand
+  // back a stale message -- which is exactly what it did while I was checking the language of that message
+  // (2026-11-30: three languages in a row showed the first one's text, because no open ever ran).
   OnLoad3D();S.Selection=SelectedIndex;S.Outfit=OutfitIndex;S.Source=Source(this);S.Phase=4;S.ReadyAt=0;return;
  }
  if(S.Phase==0&&S.Action==TEXT("load")&&!Interaction&&!IsValid(PreviewActor)){FString Path;if(Busy(this)){FinishBusy();return;}if(!S.Request->TryGetStringField(TEXT("path"),Path)||FPaths::IsRelative(Path)||!FPaths::GetExtension(Path).Equals(TEXT("png"),ESearchCase::IgnoreCase)||!IFileManager::Get().FileExists(*Path)){Finish(S,nullptr,TEXT("Provide an existing absolute PNG card path"),TEXT("bad_request"));return;}LoadCard(Path);return;}

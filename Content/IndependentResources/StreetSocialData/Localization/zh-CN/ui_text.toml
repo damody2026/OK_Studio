@@ -3839,3 +3839,11 @@ layer_weight = "动画层权重"
 layer_start = "动画层开始时间"
 layer_phase = "动画层起始进度"
 custom = "自订动画参数 {n}"
+# ok-extract 丢回来、读卡器直接画在屏幕上的那几句（Tools/ok-extract/src/tr.rs）。
+# 语言由呼叫端用 ok_set_language 带进去，Rust 那边不猜。
+[reader.extract]
+no_abdata_where = "在读卡器的「设定 › 游戏目录」指到原作安装的资料夹（底下应该有 abdata），注意拼字。\n  发布包不附原作资料：那里只有 OK 卡开得起来，OK 卡不需要游戏。"
+no_abdata_unset = "这张是原作卡，要开它得有原作游戏的 abdata，而现在没有设游戏目录。\n  {where}"
+no_abdata_wrong_folder = "这张是原作卡，要开它得有原作游戏的 abdata，而设定的游戏目录底下没有 abdata：{path}\n  {where}"
+needs_split_pack = "这张不是 OK 卡，编辑它的外观需要独立卡共用资源包（Content/IndependentResources/v1）；这个套件没有附"
+needs_split_pack_missing = "这张不是 OK 卡，编辑它的外观需要独立卡共用资源包，而它不在：{path}"

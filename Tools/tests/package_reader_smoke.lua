@@ -402,6 +402,19 @@ if pid then
     if notice:match("abdata[：:]%s*$") then
       return false, "names a folder that is not there (nothing after the colon): " .. notice:sub(1, 160), repro
     end
+    -- What it should say is in the package's own table, in whatever language the reader is in: the native side
+    -- formats it from reader.extract.* (Tools/ok-extract/src/tr.rs). Compare against that rather than against a
+    -- Chinese word, or this step passes only while the reader happens to be in Chinese.
+    local lang = (console("ok.ReaderLang state"):match("lang=(%S+)")) or "zh-TW"
+    local expected = caption("reader.extract.no_abdata_unset", lang)
+    if expected then
+      -- The first line of it, without the {where} the second half is filled with.
+      local head = expected:match("^(.-)\\n") or expected
+      if not notice:find(head:sub(1, 24), 1, true) then
+        return false, ("%s: the screen does not say what the %s table says (%q): %s"):format(lang, lang, head:sub(1, 40), notice:sub(1, 160)), repro
+      end
+      return true, lang .. ": " .. notice:gsub("%s+", " "):sub(1, 110)
+    end
     if not (notice:find("原作", 1, true) and notice:find("abdata", 1, true)) then
       return false, "did not say why: " .. (notice == "" and "(nothing on screen)" or notice:sub(1, 160)), repro
     end

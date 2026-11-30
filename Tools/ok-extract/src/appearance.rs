@@ -475,8 +475,8 @@ fn export_edited(root:&Path,r:&J,raw:&[u8],output:&Path)->Result<J,String>{
    // not there (measured 2026-11-28: an OK card edits and saves fine with no v1 anywhere).
    let resources=match r["resources"].as_str().filter(|p|!p.is_empty()){
        Some(p) if Path::new(p).is_dir()=>Path::new(p),
-       Some(p)=>return Err(format!("這張不是 OK 卡，編輯它的外觀需要獨立卡共用資源包，而它不在：{p}")),
-       None=>return Err("這張不是 OK 卡，編輯它的外觀需要獨立卡共用資源包（Content/IndependentResources/v1）；這個套件沒有附".into()),
+       Some(p)=>return Err(crate::tr::m("needs_split_pack_missing",&[("path",p)])),
+       None=>return Err(crate::tr::t("needs_split_pack")),
    };
    // Scope follows the data registry, not the visible target's naming prefix.
    // Patterns, emblems and sailor/jacket subparts are Coordinate edits too.

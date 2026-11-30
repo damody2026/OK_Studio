@@ -521,6 +521,9 @@ int32_t ok_common_animation_pairs(const char* root,char* out,int32_t cap);
 int32_t ok_prewarm(const char* root);
 /* 1: this thread's opens are background work that yields to foreground opens (fails at a stage boundary while one runs). */
 void ok_set_thread_background(int32_t on);
+/* The language this library's on-screen sentences come back in ("zh-TW", "zh-CN", "en"). The caller sets it; this
+   library never guesses. 1 = known, 0 = fell back to zh-TW. */
+int32_t ok_set_language(const char* lang);
 /* Whether opening this OK card (outfit, 9 clothes states or null = all worn) is in the open cache: 1 yes, 0 no, -1 not an OK library card. */
 int32_t ok_session_cache_ready(const char* card, int32_t outfit, const uint8_t* clothes);
 /* Between scene loads, with no open/prepare job in progress: drop decoded source caches on all workers.

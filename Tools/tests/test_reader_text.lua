@@ -204,6 +204,23 @@ T:case("no_id_is_written_twice", function(t)
   t:eq(twice, {})
 end)
 
+T:case("the_zh_tw_table_is_not_simplified", function(t)
+  -- A row pasted from the zh-CN table reads as Simplified on a Traditional screen and nobody notices until a
+  -- player does (2026-11-30: reader.load.loaded was 「已加载3D」, no_game_folder was 「找不到游戏目录」).
+  -- Only reader.* is checked: the street's own rows include prompts that quote a Simplified character on purpose.
+  local SIMPLIFIED = "载设这开们为会时门应长东车实现发点击线样图话语说过还进间关组织级纪约练给红绿纸经统编缩总题问选书备换辑败际处务军决况减创动劳区医华协单卖卫压历县参变听员响园国场坚岁岛币师带帮广庆张归当录态怀恋惊戏战扩扫担拟择挥损据摆数断旧显术机杀杂权条来极构标树桥档检楼欢欧残毁毕气汉汤沟测济涨渐满滚灭灯灵炉烟烦热爱状独猫献产疯盘监码础确礼积称稳穷竞笔筑简类粮罗联脑脚脸节药获营见观规觉计认议记讲许论访证评识试询详误请贝负货质费资输软转边运连选额项驱验鸡"
+  local bad = {}
+  for id, text in pairs(TABLES["zh-TW"]) do
+    if id:match("^reader%.") then
+      for ch in text:gmatch(utf8 and utf8.charpattern or "[%z\1-\127\194-\244][\128-\191]*") do
+        if SIMPLIFIED:find(ch, 1, true) then bad[#bad + 1] = id .. " [" .. ch .. "] " .. text; break end
+      end
+    end
+  end
+  table.sort(bad)
+  t:eq(bad, {})
+end)
+
 T:case("the_three_tables_hold_the_same_ids", function(t)
   local missing = {}
   for _, lang in ipairs(LANGS) do

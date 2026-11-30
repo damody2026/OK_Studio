@@ -149,6 +149,9 @@ public:
  static bool Prewarm(const FString& GameRoot);
  /** Marks the calling thread's opens as background work that yields to foreground opens (fails while one runs). */
  static void SetThreadBackground(bool bBackground);
+ /** What language the native side's on-screen sentences come back in ("zh-TW", "zh-CN", "en"); false when it does
+  *  not know that one and fell back to zh-TW. The reader sets this at start and on every language change. */
+ static bool SetLanguage(const FString& Language);
  /** Whether opening this OK card (outfit, 9 clothes states or null = all worn) is served by the open cache:
   *  1 yes, 0 no, -1 not an OK library card (no open cache). Cheap: hashes the card, opens nothing. */
  static int32 CacheReady(const FString& CardPath,int32 Outfit,const uint8* Clothes);
