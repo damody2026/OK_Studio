@@ -2875,6 +2875,24 @@ mod tests {
         assert!(!info.accessory[1].no_shake);
     }
 
+    /// Prints one card's Material Editor entries for a clothes slot (diagnostic):
+    /// `OK_ME_CARD=<card.png> OK_ME_SLOT=<clothes kind> cargo test --release --lib print_me_entries -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn print_me_entries() {
+        let Some(path) = std::env::var_os("OK_ME_CARD") else { return };
+        let slot: i32 = std::env::var("OK_ME_SLOT").ok().and_then(|s| s.parse().ok()).unwrap_or(-1);
+        let info = parse_card(Path::new(&path)).unwrap();
+        let keep = |s: i32| slot < 0 || s == slot;
+        let mut lines = Vec::new();
+        for ((t, c, s, m, p), v) in &info.me_color { if keep(*s) { lines.push(format!("COLOR t={t} c={c} s={s} {m} {p} {v:?}")); } }
+        for ((t, c, s, m, p), v) in &info.me_float { if keep(*s) { lines.push(format!("FLOAT t={t} c={c} s={s} {m} {p} {v}")); } }
+        for ((t, c, s, m, p), v) in &info.me_tex { if keep(*s) { lines.push(format!("TEX t={t} c={c} s={s} {m} {p} bytes={}", v.len())); } }
+        for ((t, c, s, m), v) in &info.me_shader { if keep(*s) { lines.push(format!("SHADER t={t} c={c} s={s} {m} {v:?}")); } }
+        lines.sort();
+        for l in lines { println!("{l}"); }
+    }
+
     #[test]
     #[ignore]
     fn diag_kk384283_material_editor() {

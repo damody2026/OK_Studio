@@ -8822,3 +8822,23 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 - 也試了刷新基礎庫：掃描出 141 個「同一 Mesh 掛在不同衣服狀態節點下」的來源，`OKLIB_REFRESH=meshes_for_maindata convert @清單`（705 秒）。刷新後 `verify` 抽樣 11 張裡 6 張失敗：新答案讓開卡多問 `skel:bone_implants`（原作 `co_bra_00` 也在清單裡），舊卡沒錄這個答案。**已從刷新前的備份還原**，抽樣恢復 0 失敗。全面刷新要搭配所有舊 OK 卡 `reseal`，範圍待協調。
 
 **教訓**：「CLI 對了」不等於「OK 卡對了」。轉卡會重放三層錄好的答案（基礎庫、卡自己的 pack、遊戲資料夾的 sqlite），每層都要確認，最後用讀卡器打開 OK 卡拍照。規則寫在 `Docs/OK_BASE_LIBRARY_PLAN.md`「程式修好了、錄好的答案還是舊的」與 AGENTS.md。
+
+## 2026-12-01：KKUTS 衣服的 ColorMask 沒交給渲染器，黑外套畫成白（C057、C063、C064、C065）
+
+- 現象：四張卡的毛領外套（mod「獅白ぼたん coat」，放在手套槽）原作是黑身灰白毛領，讀卡器整件白。
+- 以為：和旗袍同類，ME 顏色沒套上。量了才知道不是：`OK_SHARED_DUMP=coats` 顯示 KKUTS 材質的 `_Color` 已是卡片 ME 的 (0.416,0.444,0.446)，缺的是 `_ColorMask`（綁定表裡沒有，預設黑）。
+- 原因：KKUTS／KKUTSItem／KKUTSAlpha 的程式（`KKUTSProgram.inl`，Texture21）是 `1 → _Color → _Color2 → _Color3` 依 `_ColorMask` 的 R、G、B 混色，再乘 `_BaseColor` 與 MainTex。卡片 ME 換了一張白色 MainTex、給了 5 KB 的 colormask，`push.rs` 也把它放進 `color_mask_png`，但渲染器只從兩條路拿 ColorMask：item draw（`item_draw.color_mask`）和 `shader_textures`。KKUTS 衣服不是 item draw，`SessionPart::from_mesh` 的 `shader_textures` 又沒收 `_ColorMask`，遮罩是預設黑，顏色全落在 1 → 白色 MainTex 原樣畫出。
+- 修正：`SessionPart::from_mesh` 對 KKUTS 表面 shader 把 `color_mask_png` 放進 `shader_textures["_ColorMask"]`（KKUTSHair 不動）；`SESSION_CACHE_REVISION` 49。守門測 `kkuts_clothes_pass_their_color_mask`，拿掉修正會紅。修後讀卡器量到 `_ColorMask` 1024² 綁上，四張正面全身與原作同色：`Saved/Reports/yvonne-20261130/rescan/coat/sheet_coat.png`、`sheet_coat2.png`（每張卡左原作、中修前、右修後）。
+- 沒解決、不同因：C057、C063、C064 原作腿前那條長條紋裙片（Alvarna dress_2）我們只畫出腿後一小段；那是 mesh 形狀／位置的問題，不是顏色，另記。
+
+**教訓**：「`colors=(1,1,1)`」或「整件白」只是症狀；先用 `OK_SHARED_DUMP` 看材質實際拿到的每個值和貼圖，再對 shader 程式找它讀哪些輸入，缺哪個就補哪個，不要套上一次的修法。
+
+## 2026-12-01（續）：整庫刷新後舊 OK 卡缺 `skel:bone_implants`——不是沒錄，是開卡問的 key 刷新從來不問
+
+- 現象：`OKLIB_REFRESH=meshes_for_maindata convert @141 個來源`後，`ok_cards.lua verify --sample 10` 失敗（第一次 6/11，在庫副本 `Saved/Scratch/base_v1_repro` 重做一次 10/11），全是 `skel:bone_implants` 沒答案，只牽涉兩個模型。
+- 量法：`ok_cards.lua verify --lib <副本>` 只動副本；gap 訊息現在附參數 hex（`describe_args` 的 `args=`）；`oklib.rs` 的忽略測試 `find_records`（`OK_FIND_LIB`／`OK_FIND_QUERY`／`OK_FIND_HEX`／`OK_FIND_MODEL`）列出庫裡某個查詢的全部紀錄。
+- 原因一（原版胸罩包 `co_bra_00`，模型 b73fc00e…）：刷新**有錄**——這個模型的 `skel:bone_implants` 由 138 筆變 160 筆。但開卡問的是拓撲 `4267323904f5…`，新舊兩個庫都沒有。新答案讓一個以前被衣服狀態藏起來的共用 mesh 顯示出來（和 C034 絲襪同一個修正），開卡對它問的是開卡時組好的骨架拓撲；來源轉換（`oklib_convert.rs` 對每個 mesh 的 `smr_skel` 問）從來不問這個 key，它以前是靠轉卡／封卡時那張卡的開卡錄進庫或卡裡的。所以刷新來源不會補上，舊卡也沒有。
+- 原因二（`[deathweasel] panties` zipmod，模型 ea30b200…）：刷新前庫裡**沒有這個模型**（第三方 mod，答案在各卡自己的 pack），清單把它也列進去，`convert` 就在庫裡新建了它。嚴格開卡看到庫有這個模型，就向庫要答案、不再看卡的 pack，庫裡又沒有卡問的拓撲 → 缺答案。掃描清單混進了非共用來源。
+- 結論：只刷新「答案真的錯」的來源也躲不掉原因一——凡是讓更多 mesh 顯示出來的刷新，用到它的卡都會多問新問題，那些卡要 `reseal`。刷新清單只能放庫裡已有模型的來源（原因二）。正式基礎庫沒動（之前已從備份還原），C／E 也沒動。
+
+**教訓**：「刷新後缺答案」先分清楚是「沒錄」還是「問的 key 不一樣」：用 gap 的 `args=` 對 `find_records` 查庫。來源轉換錄的是來源自己問得到的 key；開卡時才組出來的 key（骨架拓撲）只有轉卡／封卡會錄。

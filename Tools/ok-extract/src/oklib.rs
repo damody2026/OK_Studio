@@ -1612,7 +1612,8 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// xukmi/MainOpaquePlus with its own `_ReflectCol` marks the material (accessories::mark_main_opaque_plus).
 /// 48: card MaterialEditor colours reach a clothes material switched to a Studio item shader (push.rs me_studio_item);
 /// a mesh drawn from several garment-state GameObjects shows while any of them is active (clothes_state_filter).
-const SESSION_CACHE_REVISION: u32 = 48;
+/// 49: a KKUTS clothes part hands its `_ColorMask` to the renderer (SessionPart::from_mesh shader_textures).
+const SESSION_CACHE_REVISION: u32 = 49;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {
@@ -3132,7 +3133,10 @@ fn describe_args(bytes: &[u8]) -> String {
     // Arguments are usually strings: show the printable part for the gap report.
     let text: String = bytes.iter().map(|&b| if (0x20..0x7f).contains(&b) { b as char } else { '.' }).collect();
     let text = text.trim_matches('.').to_owned();
-    if text.len() > 120 { text[..120].to_owned() } else { text }
+    let text = if text.len() > 120 { text[..120].to_owned() } else { text };
+    // Binary arguments (a skeleton topology: `skel:*` queries) print as dots: short ones also as hex, so a gap names
+    // the exact key (`args=` keeps the word from reading as a 32-digit model id, gap_zipmods).
+    if bytes.len() <= 64 && bytes.iter().any(|&b| !(0x20..0x7f).contains(&b)) { format!("{text} args={}", hex(bytes)) } else { text }
 }
 
 /// A replayed `memo_bytes` result read in place by `visit` (a large stored result is decompressed into a mapped
@@ -4950,5 +4954,30 @@ mod card_pack_completeness_tests {
         let pack = library.pack.read().unwrap().clone().expect("the card pack");
         assert_eq!(pack.get_own(&id, query, &args).as_deref(), Some(&value[..]),
             "the recorded card must keep the answer: its strict open may not ask the library for this model");
+    }
+}
+
+#[cfg(test)]
+mod record_search {
+    /// Which models of a library hold a record of one query whose arguments start with given bytes (diagnostic, read only):
+    /// `OK_FIND_LIB=<library> OK_FIND_QUERY=skel:bone_implants OK_FIND_HEX=<args prefix hex> cargo test --release --lib
+    /// find_records -- --ignored --nocapture`. Prints `FOUND <model id> <args hex>` per record.
+    #[test]
+    #[ignore = "reads a whole base library"]
+    fn find_records() {
+        use rayon::prelude::*;
+        let (Ok(lib), Ok(query)) = (std::env::var("OK_FIND_LIB"), std::env::var("OK_FIND_QUERY")) else { return };
+        let prefix = std::env::var("OK_FIND_HEX").unwrap_or_default();
+        let lib = std::path::PathBuf::from(lib);
+        let ids: Vec<super::Id> = std::fs::read_dir(lib.join("models")).unwrap().flatten().filter(|d| d.path().is_dir())
+            .flat_map(|d| std::fs::read_dir(d.path()).unwrap().flatten())
+            .filter_map(|f| f.path().file_stem().and_then(|s| s.to_str()).and_then(super::id_from_hex))
+            // OK_FIND_MODEL=<id hex>: only that model.
+            .filter(|id| std::env::var("OK_FIND_MODEL").map_or(true, |m| super::hex(id) == m)).collect();
+        let found: Vec<String> = ids.par_iter().flat_map(|id| super::model_records(&lib, id).unwrap_or_default().into_iter()
+            .filter(|(q, a)| q == &query && super::hex(a).starts_with(&prefix))
+            .map(|(_, a)| format!("FOUND {} {}", super::hex(id), super::hex(&a))).collect::<Vec<_>>()).collect();
+        eprintln!("FIND models={} records={}", ids.len(), found.len());
+        for f in found { println!("{f}"); }
     }
 }

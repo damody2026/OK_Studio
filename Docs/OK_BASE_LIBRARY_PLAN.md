@@ -193,6 +193,9 @@ DynamicBoneEditor／ASS（清單項目的服裝欄位，服裝卡分別為 0／-
    - 先整份備份 `base_v1`（`convert` 也會重寫 `sources.okidx`），用 `Tools\ok_cards.lua verify <卡資料夾> --sample N` 跑一次當基準。
    - `OKLIB_REFRESH=<查詢> ok-extract <遊戲> --oklib convert <base_v1> 8 @<清單>`，再跑一次同樣的 verify。
    - **重錄可能讓舊卡打不開**：新答案讓開卡問到新問題（例：保留了以前被丟掉的 mesh，開卡多問一個 `skel:bone_implants`），舊 OK 卡裡沒有這個答案。2026-12-01 重錄 141 個來源（含原作 `co_bra_00`）後，抽樣 11 張失敗 6 張，已從備份還原。這種情況要連同 `Tools\ok_cards.lua reseal` 一起規劃，交給協調者決定範圍。
+   - 為什麼補不上（2026-12-01 在副本重做查清）：開卡問的 `skel:bone_implants` key 是開卡時組好的骨架拓撲，來源轉換只問 mesh 自己的 `smr_skel`，從來不問那個 key——它只在轉卡／封卡時隨那張卡的開卡錄下。所以「只刷新答案錯的來源」也一樣：凡是讓更多 mesh 顯示出來的刷新，用到它的舊卡都要 `reseal`。
+   - **清單只放庫裡已有模型的來源**。掃描若列出第三方 mod（模型不在 `base_v1`），`convert` 會在庫裡新建那個模型，嚴格開卡就改向庫要答案、不看卡自己的 pack，那些卡跟著打不開（同日 `[deathweasel] panties`）。
+   - 先在副本上試：`robocopy base_v1 <副本> /MIR /XD work`，刷新副本，`ok_cards.lua verify <卡> --lib <副本>`；gap 訊息帶 `args=<hex>`，用 `oklib.rs` 的忽略測試 `find_records`（`OK_FIND_LIB`、`OK_FIND_QUERY`、`OK_FIND_HEX`、`OK_FIND_MODEL`）查庫裡有沒有那個 key。
 2. **非共用 mod 的模型紀錄**不在 `base_v1`，而是錄在每張 OK 卡自己的 pack：重轉那張卡（輸出到別的資料夾，不覆蓋），或 `reseal`。
 3. **遊戲資料夾的 `.ok_cache.sqlite`**（`bundle_prefab` 表）存著舊程式算好的 prefab 結果，key 裡沒有程式版本。轉卡時會重放它，所以改到 prefab 的篩選／標記時，要在 `entries.rs` `entry_memo_key_for` 的 sql key 加一個版本標記（例：`statefilter=2`），只讓 prefab 列失效。不要動 `sqlcache::CACHE_VER`：它也是 mod 目錄快取的 key，加了會讓每棵樹重掃全部 zipmod。
 

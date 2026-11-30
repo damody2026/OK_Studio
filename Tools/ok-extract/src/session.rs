@@ -1055,6 +1055,13 @@ impl SessionPart {
                         || (is_kkuss && (matches!(name.as_str(),"_NormalMapDetail"|"_AnotherRamp"|"_overtex1"|"_overtex2"|"_overtex3") || crate::KKUTS_EXTRA_TEXTURE_SLOTS.contains(&name.as_str())))
                         || (is_kkuts && (matches!(name.as_str(),"_NormalMapDetail"|"_AnotherRamp"|"_overtex1"|"_overtex2"|"_overtex3") || crate::KKUTS_EXTRA_TEXTURE_SLOTS.contains(&name.as_str())))
                         || (stage && matches!(name.as_str(),"_color"|"_mask"|"_Emission"|"_MaskFast"|"_MaskSlow"|"_MaskFull")));
+                    // KKUTS / KKUTSItem / KKUTSAlpha mix 1 -> _Color -> _Color2 -> _Color3 by _ColorMask's R, G, B before
+                    // _BaseColor and the MainTex (KKUTSProgram: Texture21). push.rs puts the card's ME mask, or the source's,
+                    // in color_mask_png, but only item draws carried it to the renderer: a KKUTS clothes part sampled the
+                    // black default and drew its MainTex white (C057/C063/C064/C065's black fur coat, 2026-12-01).
+                    if crate::is_kkuts_surface_shader(&hair_shader_name) {
+                        if let Some(png)=mesh.color_mask_png.as_ref() {textures.insert("_ColorMask".into(),png.clone());}
+                    }
                 }
                 textures
             },
@@ -5729,6 +5736,27 @@ mod tests {
             assert!(!restored.shader_textures.contains_key("_EmissionMask"));
             assert_eq!(restored.runtime_textures.get("_AnotherRamp"), Some(&[1, 1, 1, 0, 9]));
         }
+    }
+
+    /// KKUTS surface shaders mix their colours through `_ColorMask` (KKUTSProgram, Texture21): a clothes part's mask
+    /// reaches the renderer, also through the session cache. Without it the black default kept the MainTex white
+    /// (C057/C063/C064/C065's black coat, 2026-12-01). The hair variant is not part of this.
+    #[test]
+    fn kkuts_clothes_pass_their_color_mask() {
+        for shader in ["KKUTS","KKUTSItem","KKUTSalpha"] {
+            let mut mat=crate::unity::MeshMaterial {shader:shader.into(),..Default::default()};
+            mat.colors.insert("_Color".into(),[0.416,0.444,0.446,1.]);
+            let mesh=ExtractedMesh {mat:Some(mat),texture_png:Some(vec![1,2,3]),color_mask_png:Some(vec![4,5,6]),..Default::default()};
+            let (blend,unlit)=crate::blend_for_mesh("clothes_gloves",&mesh);
+            let part=SessionPart::from_mesh("clothes_gloves",&mesh,&blend,unlit);
+            assert!(part.item_draw.is_none(),"{shader}: not an item draw, so only shader_textures can carry the mask");
+            assert_eq!(part.shader_textures.get("_ColorMask"),Some(&vec![4,5,6]),"{shader}");
+            let restored=bincode::deserialize::<PartBlob>(&bincode::serialize(&PartBlob::from_part(&part)).unwrap()).unwrap().into_part();
+            assert_eq!(restored.shader_textures.get("_ColorMask"),Some(&vec![4,5,6]),"{shader} after the session cache");
+        }
+        let mesh=ExtractedMesh {mat:Some(crate::unity::MeshMaterial {shader:"Koikano/main_skin".into(),..Default::default()}),
+            color_mask_png:Some(vec![4,5,6]),..Default::default()};
+        assert!(!SessionPart::from_mesh("clothes_top",&mesh,"opaque",false).shader_textures.contains_key("_ColorMask"));
     }
 
     #[test]
