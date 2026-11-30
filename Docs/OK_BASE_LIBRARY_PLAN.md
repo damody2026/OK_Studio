@@ -182,3 +182,18 @@ DynamicBoneEditor／ASS（清單項目的服裝欄位，服裝卡分別為 0／-
 
 - 2026-10-25 掃 E 的 StreetHeroines＋CrowdAPNG 共 115 張：ok 1006、none 990、mod 38（14 個 mod，例如清單指向的貼圖名不在 bundle 裡）、ours 6。
 - ours 6 都是 C032：遮罩 bundle（`chara/nashi/ns_sweater.unity3d`）由另一個 zipmod 提供；直接讀遊戲時只找物件自己的 zipmod 與 abdata。`load_over_clothes_mask` 改成和 Sideloader 一樣也找 Sideloader png 與每個 zipmod，修後 C032 全部讀到。C032 的 OK 卡轉檔時已經讀到（轉檔經 gamefs 的 mod 對應），卡不用重轉。
+
+## 程式修好了、錄好的答案還是舊的（2026-12-01）
+
+轉 OK 卡與開 OK 卡都**重放**錄好的查詢結果，不會因為程式改了就重算。改到被錄下的查詢算出來的東西（`meshes_for_maindata`、`me-shader`、`skel:*`……）時，有三層舊答案要處理，漏一層就會出現「CLI 直接讀 zipmod 對了、OK 卡照樣錯」（2026-11 C 組 `me-shader`、2026-12-01 F 組 C034 絲襪）：
+
+1. **基礎庫 `base_v1` 的模型紀錄**（共用 mod 與原作的模型）。只重錄受影響的來源，不整庫重建：
+   - 寫一個列出受影響來源的原作測試（`oklib_convert.rs` 的 `sources_with_*`，例：`sources_with_shared_mesh_state_nodes`，輸出一行一個 label），
+     `OK_TEST_GAME_ROOT=<遊戲> OK_STATE_SCAN_OUT=<清單> cargo test --release --lib <測試名> -- --ignored`。
+   - 先整份備份 `base_v1`（`convert` 也會重寫 `sources.okidx`），用 `Tools\ok_cards.lua verify <卡資料夾> --sample N` 跑一次當基準。
+   - `OKLIB_REFRESH=<查詢> ok-extract <遊戲> --oklib convert <base_v1> 8 @<清單>`，再跑一次同樣的 verify。
+   - **重錄可能讓舊卡打不開**：新答案讓開卡問到新問題（例：保留了以前被丟掉的 mesh，開卡多問一個 `skel:bone_implants`），舊 OK 卡裡沒有這個答案。2026-12-01 重錄 141 個來源（含原作 `co_bra_00`）後，抽樣 11 張失敗 6 張，已從備份還原。這種情況要連同 `Tools\ok_cards.lua reseal` 一起規劃，交給協調者決定範圍。
+2. **非共用 mod 的模型紀錄**不在 `base_v1`，而是錄在每張 OK 卡自己的 pack：重轉那張卡（輸出到別的資料夾，不覆蓋），或 `reseal`。
+3. **遊戲資料夾的 `.ok_cache.sqlite`**（`bundle_prefab` 表）存著舊程式算好的 prefab 結果，key 裡沒有程式版本。轉卡時會重放它，所以改到 prefab 的篩選／標記時，要在 `entries.rs` `entry_memo_key_for` 的 sql key 加一個版本標記（例：`statefilter=2`），只讓 prefab 列失效。不要動 `sqlcache::CACHE_VER`：它也是 mod 目錄快取的 key，加了會讓每棵樹重掃全部 zipmod。
+
+每做一次都要在 OK 卡上實際確認：重轉一張卡，用讀卡器打開拍照，不能只看 CLI。基礎庫是每棵樹各自的資料，別組的樹由協調者安排。

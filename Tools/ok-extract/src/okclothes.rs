@@ -1225,4 +1225,22 @@ mod tests {
             }
         }
     }
+
+    /// Which outfit of each original card an OK card puts first (`shown_outfit`): the game's Maker shows outfit 0 of the
+    /// original card, which the reader lists as 「服裝 k+1」. OK_SHOWN_LIST=<file>: one `<name>\t<original card path>` a line.
+    #[test]
+    #[ignore = "local original cards (OK_SHOWN_LIST)"]
+    fn print_shown_outfits() {
+        let list = std::fs::read_to_string(std::env::var("OK_SHOWN_LIST").unwrap()).unwrap();
+        for line in list.lines() {
+            let Some((name, path)) = line.split_once('\t') else { continue };
+            let bytes = std::fs::read(path.trim()).unwrap_or_default();
+            let shown = super::shown_outfit(&bytes);
+            // ChaFileStatus.coordinateType: the outfit saved as worn
+            let saved = crate::appearance::blocks_from_card(&bytes).ok().and_then(|b| b.get("Status").and_then(|s| super::decode(s)))
+                .and_then(|s| super::map_get(&s, "coordinateType").and_then(super::int_key));
+            let count = crate::appearance::blocks_from_card(&bytes).ok().and_then(|b| super::coordinate_entries(&b).ok()).map_or(0, |e| e.len());
+            println!("SHOWN\t{name}\t{}\t{saved:?}\t{count}", shown.map_or_else(|e| format!("error {e}"), |k| k.to_string()));
+        }
+    }
 }

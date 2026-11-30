@@ -4348,7 +4348,7 @@ impl ParsedBundle {
     }
 
     /// GameObject ancestry (renderer GameObject up to the root) of each mesh.
-    fn clothes_state_chains(&self) -> Vec<(i64, Vec<String>)> {
+    pub(crate) fn clothes_state_chains(&self) -> Vec<(i64, Vec<String>)> {
         if let Some(c) = self.state_chains.borrow().as_ref() { return (**c).clone(); }
         let chains = self.clothes_state_chains_scan();
         *self.state_chains.borrow_mut() = Some(std::rc::Rc::new(chains.clone()));

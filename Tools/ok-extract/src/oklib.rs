@@ -1610,7 +1610,9 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// 46: MaterialEditor normal maps are no longer sRGB-linearised (the shader reads the stored vector).
 /// 47: a clothing slot without an archive keeps to its own category (select_card_clothes); a MaterialEditor switch to
 /// xukmi/MainOpaquePlus with its own `_ReflectCol` marks the material (accessories::mark_main_opaque_plus).
-const SESSION_CACHE_REVISION: u32 = 47;
+/// 48: card MaterialEditor colours reach a clothes material switched to a Studio item shader (push.rs me_studio_item);
+/// a mesh drawn from several garment-state GameObjects shows while any of them is active (clothes_state_filter).
+const SESSION_CACHE_REVISION: u32 = 48;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {

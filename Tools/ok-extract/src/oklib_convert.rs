@@ -434,6 +434,37 @@ mod uv_padding_scan {
         if let Ok(out) = std::env::var("OK_UV_SCAN_OUT") { std::fs::write(out, changed.join("\n") + "\n").unwrap(); }
     }
 
+    // Lists the sources that draw one Mesh from several GameObjects under different garment-state nodes (n_panst_a and
+    // n_panst_b, ...): their `meshes_for_maindata` records hold one GameObject chain per mesh (before 2026-12-01), and the
+    // state filter dropped the garment when that chain was the hidden one (C034's pantyhose). OK_STATE_SCAN_OUT=<file>:
+    // one label per line, the `OKLIB_REFRESH=meshes_for_maindata convert <lib> 8 @<file>` list that re-records them.
+    #[test]
+    #[ignore = "game oracle: reads every library source of the KKS installation (set OK_TEST_GAME_ROOT)"]
+    fn sources_with_shared_mesh_state_nodes() {
+        use rayon::prelude::*;
+        let game = crate::test_support::game();
+        let sources = super::inventory(&game);
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(8).build().unwrap();
+        let changed: Vec<String> = pool.install(|| sources.par_iter().filter_map(|source| {
+            let bytes = super::read_source(source)?;
+            if !crate::oklib::is_unity_bundle(&bytes) { return None; }
+            let chains = crate::unity::parse_bundle_ref(&bytes).clothes_state_chains();
+            crate::unity::clear_bundle_cache();
+            // per mesh: the set of state nodes over each of its GameObjects
+            let mut by_mesh: std::collections::HashMap<i64, Vec<Vec<String>>> = std::collections::HashMap::new();
+            for (mesh, chain) in &chains {
+                let nodes: Vec<String> = chain.iter().filter(|n| crate::unity::clothes_state_node_visible(n, &[0; 9], None).is_some()).map(|n| n.to_ascii_lowercase()).collect();
+                by_mesh.entry(*mesh).or_default().push(nodes);
+            }
+            let hit = by_mesh.values().any(|sets| sets.len() > 1 && sets.iter().any(|s| s != &sets[0]));
+            if !hit { return None; }
+            eprintln!("STATESHARED {}", source.label);
+            Some(source.label.clone())
+        }).collect());
+        eprintln!("STATESHARED total sources={} of {}", changed.len(), sources.len());
+        if let Ok(out) = std::env::var("OK_STATE_SCAN_OUT") { std::fs::write(out, changed.join("\n") + "\n").unwrap(); }
+    }
+
     // Lists the sources whose decoded vertices change with the channel-dimension mask of `decoded_from_object` (U143:
     // flag bits above the low four read as dimension). OK_DIM_SCAN_OUT=<file>: one label per line, the
     // `OKLIB_REFRESH=meshes_for_maindata,decode_all,base_bundle convert <lib> 8 @<file>` list that re-records them.

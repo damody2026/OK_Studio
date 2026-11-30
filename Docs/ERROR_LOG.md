@@ -8809,3 +8809,16 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 - 修正：SQL 答到的保留，文字快取只補缺的；文字快取裡不在這個 mods 資料夾下的列丟掉，且不再算完整（會重掃重建）。單元測試 `guid_cache_drops_rows_of_another_installation`（反面測試：拿掉檢查就失敗）。
 
 **教訓**：「快取完整」的旗標要連同它描述的是哪個資料夾一起驗證；一個查詢分兩層快取時，第二層不能把第一層已經答到的丟掉。
+## 2026-12-01：拿原作 Maker 的 c0 比讀卡器的「服裝 1」，對照方法本身錯了（8 張假 bug）
+
+- 以為：C001、C014、C019、C032、C059、C065、C070、C072 原作 c0 和我們「服裝 1」整套不同，是我們的 bug，或 CrowdAPNG 從別版卡轉的。
+- 實際：轉 OK 卡時 `okclothes::shown_outfit_first` 會把「有外出鞋、穿得最多」的那套換到第 0 套（卡片第 0 套沒有外出鞋時，很多卡放的是沒鞋的模板制服），原本的第 0 套換到它的位置，外掛資料跟著換。原作（`ChaFile.SetCoordinateBytes`、MoreOutfits 的 hook）CoordinateType 0 就是卡裡的第 0 套，不重排。所以讀卡器的「服裝 N」和原作的套裝號碼是兩套編號：C014 原作 c0（光腳的黑洋裝）是我們的「服裝 4」，C001、C065 是「服裝 5」。從 zz 原始卡重轉也一樣，證明不是卡片版本。
+- 修正：比對時，原作 c0 要比我們的「服裝 k+1」，k 是 `shown_outfit` 對那張原始卡的答案（k=0 時才是「服裝 1」）。這 8 張從清單移除，改成按正確套裝重比。
+
+**教訓**：對照之前先確認兩邊的編號是同一套。一個錯的對照方法會一直生出假 bug，而且看起來和真 bug 一模一樣。
+## 2026-12-01（續）：C034 絲襪在 OK 卡裡的那一半——三層舊答案
+
+- 上一條的「OK 卡仍沒有絲襪」查清楚：Earthship 絲襪是非共用 mod，紀錄不在 `base_v1`。轉卡時重放的是遊戲資料夾 `D:\KoikatuSunshinezz\.ok_cache.sqlite` 的 `bundle_prefab`：全狀態那列是舊程式存的，絲襪只標著 `n_panst_b`，穿著狀態 0 就藏起來。這個 key 裡沒有程式版本。修正：`entries.rs` 的 sql key 加 `statefilter=2`，只讓 prefab 列失效，`CACHE_VER`（也是 mod 目錄快取的 key）不動。重轉後 OK 卡 parts 28→29，讀卡器拍到帶蕾絲邊的絲襪。
+- 也試了刷新基礎庫：掃描出 141 個「同一 Mesh 掛在不同衣服狀態節點下」的來源，`OKLIB_REFRESH=meshes_for_maindata convert @清單`（705 秒）。刷新後 `verify` 抽樣 11 張裡 6 張失敗：新答案讓開卡多問 `skel:bone_implants`（原作 `co_bra_00` 也在清單裡），舊卡沒錄這個答案。**已從刷新前的備份還原**，抽樣恢復 0 失敗。全面刷新要搭配所有舊 OK 卡 `reseal`，範圍待協調。
+
+**教訓**：「CLI 對了」不等於「OK 卡對了」。轉卡會重放三層錄好的答案（基礎庫、卡自己的 pack、遊戲資料夾的 sqlite），每層都要確認，最後用讀卡器打開 OK 卡拍照。規則寫在 `Docs/OK_BASE_LIBRARY_PLAN.md`「程式修好了、錄好的答案還是舊的」與 AGENTS.md。
