@@ -227,7 +227,7 @@ anchor = "lounge2"
 
 [[activity]]
 id = "hotel_room6"
-name = "在飯店六樓景觀客房坐著聊天"
+name = "在飯店二樓客房坐著聊天"
 place = "hotel"
 kind = "pair"
 code = 1
