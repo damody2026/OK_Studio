@@ -226,8 +226,15 @@ pub(crate) fn select_card_clothes(
             None => (String::new(), cid, cid),
         };
         let zip_path = if guid.is_empty() { None } else { guid_path(index, &guid).cloned() };
-        let entry = lookup_entry(vanilla, &mut zip_lists, zip_path.as_deref(),
-            &guid, cat, slot, local).or_else(|| {
+        // Without an archive (no GUID, one a StripAll migration removed, or one not installed) the id belongs to this
+        // slot's own category, as in Sideloader: the vanilla list, then (no GUID) a mod item with that id. The vanilla
+        // `get_slot` tries the category first and, failing that, any category; an answer from another category is
+        // dropped here, never worn: C041's jacket `kks.co_top_70` id 343, StripAll-ed by KK_Backport_Compatibility,
+        // came out as the seal head accessory 122/343 at the feet instead of the jacket 105/343 (2026-11-29).
+        // Asked through `get_slot` still, so an OK card's recorded answers (okLt "cat-slot") serve the same question.
+        let entry = lookup_entry(vanilla, &mut zip_lists, zip_path.as_deref(), &guid, cat, slot, local)
+            .filter(|e| zip_path.is_some() || e.category_no == cat)
+            .or_else(|| {
                 if guid.is_empty() {
                     mod_catalog.get(cat, slot).cloned().or_else(|| vanilla.get(cat, slot).cloned())
                 } else { None }
@@ -464,6 +471,35 @@ pub(crate) fn apply_me_shader(
         }
         if let Some(queue) = queue { material.render_queue = *queue; }
     }
+}
+
+/// Material value naming a material the card reader draws with the installed xukmi/MainOpaquePlus program
+/// (KKMainOpaquePlus.cpp) instead of its Shader Forge stand-in. Everything else (shader kind 2, the shared parents, the
+/// packaged games) still treats the material as Forge main_opaque.
+pub(crate) const MAIN_OPAQUE_PLUS_MARK: &str = "__OK_MainOpaquePlus";
+
+/// Material Editor switched this material to xukmi/MainOpaquePlus and gave it its own reflection colour (`_ReflectCol`):
+/// the colour comes from that shader's reflection term, which the Forge stand-in has not got. C041's bikini and thigh
+/// strap are white and black textures tinted pink and brown that way (2026-11-29). Only then is the material marked;
+/// a card that switches the shader without a reflection colour keeps drawing exactly as before.
+pub(crate) fn mark_main_opaque_plus(
+    overrides: Option<&crate::card::MeShaderMap>,
+    colors: Option<&crate::card::MeColorMap>,
+    outfit: i32,
+    role: &str,
+    property: Option<&str>,
+    mesh: &mut ExtractedMesh,
+) {
+    let (Some(ot), Some(slot), Some(material)) = (me_object_type(role), me_slot(role, property), mesh.mat.as_mut()) else { return; };
+    let coord = if ot == 4 { 0 } else { outfit };
+    let name = crate::card::me_mat_key(&material.name);
+    let switched = overrides.and_then(|map| map.get(&(ot, coord, slot, name.clone())))
+        .is_some_and(|(shader, _)| shader.eq_ignore_ascii_case("xukmi/MainOpaquePlus"));
+    // The stand-in is in place only when MaterialEditor could load the shader (apply_me_shader).
+    if !switched || !material.shader.eq_ignore_ascii_case("Shader Forge/main_opaque") { return; }
+    let reflect = colors.is_some_and(|map| map.keys().any(|(t, c, s, m, p)|
+        *t == ot && *c == coord && *s == slot && *m == name && p.trim_start_matches('_').eq_ignore_ascii_case("ReflectCol")));
+    if reflect { material.floats.insert(MAIN_OPAQUE_PLUS_MARK.into(), 1.0); }
 }
 
 pub(crate) fn apply_me_floats(
@@ -1019,5 +1055,60 @@ pub(crate) fn acc_tint_for(color: [f32; 4]) -> Option<[f32; 4]> {
         None
     } else {
         Some(color)
+    }
+}
+
+#[cfg(test)]
+mod clothes_selection_tests {
+    use crate::list::{ChaListCatalog, ListEntry};
+
+    fn entry(category_no: i32, id: i32, name: &str) -> ListEntry {
+        ListEntry { category_no, id, name: name.into(), ..Default::default() }
+    }
+
+    /// C041 outfit 2 (2026-11-29): the top `kks.co_top_70` id 343 loses its GUID to a StripAll migration. The vanilla
+    /// list has no top 343 but has the head accessory 122/343; a mod lists top 105/343. The top slot must take the
+    /// mod's top, as Sideloader does, never the accessory from another category.
+    #[test]
+    fn clothing_slot_without_archive_stays_in_its_category() {
+        let mut vanilla = ChaListCatalog::default();
+        vanilla.insert_all(vec![entry(122, 343, "seal head accessory")]);
+        let mut mods = ChaListCatalog::default();
+        mods.insert_all(vec![entry(105, 343, "jacket")]);
+        let mut card = crate::card::CardInfo::default();
+        card.clothes_ids = vec![343, 0, 0, 0, 0, 0, 0, 0, 0];
+        let picked = super::select_card_clothes(&card, 1, &vanilla, &mods, &std::collections::HashMap::new());
+        assert_eq!(picked[0].as_ref().map(|(e, guid, _)| (e.category_no, e.name.as_str(), guid.as_str())), Some((105, "jacket", "")));
+        // Nothing in the slot's category anywhere: the slot stays empty rather than borrowing the accessory.
+        let picked = super::select_card_clothes(&card, 1, &vanilla, &ChaListCatalog::default(), &std::collections::HashMap::new());
+        assert!(picked[0].is_none());
+    }
+
+    /// C041's bikini (2026-11-29): MaterialEditor switches BT40_48 to xukmi/MainOpaquePlus and gives it a pink
+    /// `_ReflectCol`. The Forge stand-in is marked for the reader's MainOpaquePlus program; without the colour, or with
+    /// another shader, the material is left exactly as it was.
+    #[test]
+    fn main_opaque_plus_mark_needs_the_switch_and_a_reflection_colour() {
+        use crate::accessories::{apply_me_shader, mark_main_opaque_plus, MAIN_OPAQUE_PLUS_MARK};
+        use crate::material_editor::{me_object_type, me_slot};
+        let (role, property) = ("clothes_bra", Some("outfit1.clothes2"));
+        let (object, slot) = (me_object_type(role).unwrap(), me_slot(role, property).unwrap());
+        let mesh = || crate::unity::ExtractedMesh { name: "Bra_40_48".into(), positions: vec![[0.; 3]],
+            mat: Some(crate::unity::MeshMaterial { name: "BT40_48".into(), shader: "Shader Forge/main_opaque".into(), ..Default::default() }),
+            ..Default::default() };
+        let key = (object, 1, slot, crate::card::me_mat_key("BT40_48"));
+        let switch_to = |shader: &str| -> crate::card::MeShaderMap { [(key.clone(), (shader.to_string(), None))].into_iter().collect() };
+        let pink: crate::card::MeColorMap = [((object, 1, slot, key.3.clone(), "reflectcol".to_string()), [0.93, 0.61, 0.66, 1.0])].into_iter().collect();
+        let game = std::path::Path::new("X:/NoGame");
+        let marked = |shaders: &crate::card::MeShaderMap, colors: &crate::card::MeColorMap| {
+            let mut m = mesh();
+            apply_me_shader(game, Some(shaders), 1, role, property, &mut m);
+            mark_main_opaque_plus(Some(shaders), Some(colors), 1, role, property, &mut m);
+            let mat = m.mat.unwrap();
+            (mat.shader, mat.floats.get(MAIN_OPAQUE_PLUS_MARK).copied())
+        };
+        assert_eq!(marked(&switch_to("xukmi/MainOpaquePlus"), &pink), ("Shader Forge/main_opaque".to_string(), Some(1.0)));
+        assert_eq!(marked(&switch_to("xukmi/MainOpaquePlus"), &Default::default()).1, None);
+        assert_eq!(marked(&switch_to("xukmi/MainAlphaPlus"), &pink).1, None);
     }
 }

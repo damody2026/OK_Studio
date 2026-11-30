@@ -67,7 +67,7 @@ pub struct Problem {
 pub const IDS: &[&str] = &[
     "resources_too_old", "resources_too_new", "no_resources_json", "oklib_version", "mods_index_schema",
     "mods_index_missing", "mods_index_empty", "mods_index_foreign", "shared_mods_missing", "models_ignore_missing",
-    "sources_missing", "selftest_failed",
+    "sources_missing", "selftest_failed", "restore_incomplete",
 ];
 
 /// What the installation is: a shipped one (there is a `PACKAGE.json` above the library saying `program` or `full`)
@@ -121,8 +121,15 @@ fn library_version(lib: &Path) -> Option<u32> {
 }
 
 /// The rebuild command the index problems hand the user, with their own game directory when one is configured.
+/// The gate on card open knows the library but not the game (`oklib::activate`), so fall back to this machine's
+/// configured installation (`OK_GAME`, else `OK_GAME_ROOT`) and, failing that, to a placeholder. **No default path
+/// here**: a path written into this line is one machine's, and a line naming a folder the user does not have sends
+/// them to a second error ("game_root missing abdata") instead of telling them what to fill in.
 fn rebuild_index_command(lib: &Path, game: Option<&Path>) -> String {
-    let game = game.map(|g| g.display().to_string()).unwrap_or_else(|| "D:/KoikatuSunshine".into());
+    let game = game.map(|g| g.display().to_string())
+        .or_else(|| std::env::var_os("OK_GAME").or_else(|| std::env::var_os("OK_GAME_ROOT"))
+            .map(|g| PathBuf::from(g).display().to_string()))
+        .unwrap_or_else(|| "<遊戲目錄>".into());
     format!("Tools\\ok-extract\\target\\release\\ok-extract.exe {game} --oklib mods-index {}", lib.display())
 }
 
@@ -250,6 +257,31 @@ pub fn check(lib: &Path, game: Option<&Path>, want: (u32, u32), selftest: bool) 
             fixable_locally: false, command: None,
         });
     }
+    // A library this machine converted itself (`converted.tsv`) whose other restore outputs are not there: the
+    // restore stopped or a step printed FAILED and nobody re-ran it. Measured on a half-finished one
+    // (`F:\OKCleanYvonne`, 2026-11-28): the gate let it through and three of seven OK cards made from it did not
+    // reopen to the digest they recorded. A notice, not a refusal: a program-only install legitimately ships a
+    // library without the animation and Studio parts, and this check cannot tell the two apart.
+    if lib.join("converted.tsv").is_file() {
+        let missing: Vec<&str> = [
+            ("shader_states.json", lib.join("shader_states.json").is_file()),
+            ("anims/", lib.join("anims").is_dir()),
+            ("paired/", lib.join("paired").is_dir()),
+            ("h/", lib.join("h").is_dir()),
+            ("studio_items.json", lib.join("studio_items.json").is_file()),
+        ].into_iter().filter(|(_, there)| !there).map(|(name, _)| name).collect();
+        if !missing.is_empty() {
+            problems.push(Problem {
+                id: "restore_incomplete", level: Level::Warn,
+                what: format!("這個基礎庫是本機轉出來的，但少了還原會產生的 {}。還原可能沒跑完，\
+                    這種庫做出來的 OK 卡可能開出來不是當初錄的那個。", missing.join("、")),
+                fix: "看 Saved/OriginalData/restore.log 最後幾十行，把印出 FAILED 的那一步用 \
+                    original_data.lua restore --game <遊戲目錄> --only <步驟> 單獨重跑。".into(),
+                fixable_locally: true, command: None,
+            });
+        }
+    }
+
     if !lib.join("sources.okidx").is_file() || !lib.join("models").is_dir() {
         problems.push(Problem {
             id: "sources_missing", level: Level::Block,
@@ -420,6 +452,45 @@ mod tests {
                 再把這張表的期望值更新。若確定相容（舊庫照樣能用），只更新期望值，\n  \
                 並在 commit 裡寫明為什麼相容。");
         }
+    }
+
+    /// The line the user is told to paste must name the installation they have, or a placeholder -- never a path
+    /// this machine happens to use. A fabricated path reads like a working command and fails at the second step.
+    #[test]
+    fn the_rebuild_line_never_invents_a_game_directory() {
+        let lib = Path::new("Content/IndependentResources/base_v1");
+        let given = rebuild_index_command(lib, Some(Path::new("X:/TheirGame")));
+        assert!(given.contains("X:/TheirGame"), "the game the caller knows must be in the line: {given}");
+        // With no game and nothing configured: a placeholder, and no drive letter that would look pasteable.
+        let fallback = rebuild_index_command(lib, None);
+        if std::env::var_os("OK_GAME").is_none() && std::env::var_os("OK_GAME_ROOT").is_none() {
+            assert!(fallback.contains("<遊戲目錄>"), "no game anywhere: say so, do not invent one: {fallback}");
+            assert!(!fallback.contains("KoikatuSunshine"), "no machine's own game path belongs in this line: {fallback}");
+        }
+    }
+
+    /// A library the machine converted itself but whose restore stopped halfway must say so. The three cards that
+    /// did not reopen to their recorded digest (2026-11-28) came from exactly this shape of library.
+    #[test]
+    fn a_half_finished_restore_is_noticed() {
+        let dir = std::env::temp_dir().join(format!("ok-resources-restore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        for f in ["converted.tsv", "sources.okidx", "shared_mods.txt"] { std::fs::write(dir.join(f), "").unwrap(); }
+        std::fs::write(dir.join("models").join(".gitignore"), "").unwrap();
+        let half = check(&dir, None, (RESOURCES_MIN, RESOURCES_MAX), false);
+        let found = half.iter().find(|p| p.id == "restore_incomplete").expect("a half-finished restore must be noticed");
+        assert_eq!(found.level, Level::Warn, "a notice, not a refusal: a program-only install ships a slim library");
+        for name in ["shader_states.json", "anims/", "paired/", "h/", "studio_items.json"] {
+            assert!(found.what.contains(name), "say which output is missing ({name}): {}", found.what);
+        }
+        // The same library with those outputs present says nothing.
+        std::fs::write(dir.join("shader_states.json"), "{}").unwrap();
+        std::fs::write(dir.join("studio_items.json"), "{}").unwrap();
+        for d in ["anims", "paired", "h"] { std::fs::create_dir_all(dir.join(d)).unwrap(); }
+        let whole = check(&dir, None, (RESOURCES_MIN, RESOURCES_MAX), false);
+        assert!(!whole.iter().any(|p| p.id == "restore_incomplete"), "a finished restore must not be flagged");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

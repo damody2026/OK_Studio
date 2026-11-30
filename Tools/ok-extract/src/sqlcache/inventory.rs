@@ -70,7 +70,13 @@ mod tests {
     }
     #[test]
     fn aliases_keep_exact_original_signature_spelling(){
-        let root=fixture();fs::create_dir(root.join("inner")).unwrap();fs::write(root.join("a.zipmod"),b"a").unwrap();
+        // The *setup* is a change too, and the first `get` below arms a watch on this tree: a write still being
+        // recorded when that watch arms invalidates the entry, and the two `Arc::ptr_eq` at the end then compare two
+        // different loads. One `settle` per change -- it waits for one delivery, so two changes in one call would
+        // leave the second in flight (4 of 300 filtered runs, 2026-11-28; the tenth of this family).
+        let root=fixture();
+        settle(&root,||{fs::create_dir(root.join("inner")).unwrap();});
+        settle(&root,||{fs::write(root.join("a.zipmod"),b"a").unwrap();});
         let alias=root.join("inner").join("..");assert_eq!(root.canonicalize().unwrap(),alias.canonicalize().unwrap());
         let direct=get(&root);let through=get(&alias);
         assert_eq!(direct.sig,sig_of(&super::super::stamp_zips(&root)));

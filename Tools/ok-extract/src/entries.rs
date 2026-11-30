@@ -89,6 +89,28 @@ pub(crate) fn entry_sql_key(game_root: &Path, zip: Option<&Path>, entry: &ListEn
         || entry_sql_key_view(game_root, zip, entry))
 }
 
+/// The key a `pack_memo` value is kept under. **The card's own `okLt` answers belong in it as well as the pack**:
+/// two children of the same parents carry no pack of their own and open from their parents', so their pack identity
+/// is equal while what they answer is not, and what a view memoises (the mods catalogue above all) is built from
+/// those answers. Keyed on the pack alone, the second sibling opened in one process reused the first one's catalogue
+/// and then asked a question only its own card answers -- `okLt cat 412 9992`, reported as an unsealed card when the
+/// card was complete (2026-11-28, Docs/ERROR_LOG.md).
+fn shared_memo_key(pack: &str, answers: &str, generation: u64, key: &str) -> String {
+    format!("{pack}|{answers}|{generation}|{key}")
+}
+
+#[cfg(test)]
+mod shared_memo_key_tests {
+    #[test]
+    fn two_cards_that_share_a_pack_do_not_share_a_memo() {
+        let key = |answers: &str| super::shared_memo_key("samepack", answers, 1, "mods_catalog|X:/NoGame/mods");
+        assert_ne!(key("hers"), key("his"), "sisters answer differently; their memos must not be the same one");
+        assert_eq!(key("hers"), key("hers"), "the same card's own opens (its outfits) still share it");
+        // A card with no answers of its own keeps the behaviour it had before this was keyed on them.
+        assert_eq!(super::shared_memo_key("samepack", "", 1, "k"), "samepack||1|k");
+    }
+}
+
 /// `make()` once per mounted card pack's tree (its identity and the fallback's generation) and key, for every thread
 /// of its opens (the open's own, the entry prefetch helpers, pool work): a view_memo that the helpers share. Without a
 /// pack (a game folder): view_memo.
@@ -97,7 +119,8 @@ pub(crate) fn pack_memo<T: Clone + Send + Sync + 'static>(key: String, make: imp
     if pack.is_empty() || std::env::var_os("OK_NO_VIEW_MEMO").is_some() { return view_memo(key, make); }
     type Slot = std::sync::Arc<dyn std::any::Any + Send + Sync>;
     static SHARED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Slot>>> = std::sync::LazyLock::new(Default::default);
-    let shared_key = format!("{pack}|{}|{key}", crate::gamefs::fallback_generation());
+    let shared_key = shared_memo_key(&pack, &crate::oklib::mounted_answers_identity(),
+        crate::gamefs::fallback_generation(), &key);
     if let Some(hit) = SHARED.lock().unwrap_or_else(|e| e.into_inner()).get(&shared_key).and_then(|v| v.downcast_ref::<T>().cloned()) { return hit; }
     let gaps = crate::okstrict::gaps_on_thread();
     let made = make();
@@ -629,6 +652,36 @@ pub(crate) fn is_dummy_part(mesh_name: &str, display: Option<&str>) -> bool {
     let n = mesh_name.to_ascii_lowercase();
     let d = display.unwrap_or("").to_ascii_lowercase();
     n.contains("p_dummy") || d.contains("p_dummy")
+}
+
+#[cfg(test)]
+mod dummy_part_tests {
+    use super::*;
+    /// A mod may register a hair slot whose own ChaList row is `p_dummy`, and skipping it is right: that is what
+    /// `ChangeHairNoAsync` does. Measured row, from `enimaroah_Twilek_Head_v1.0.zipmod`'s
+    /// `abdata/list/characustom/Twi'lek_Head-33_bo_hair_b_33.csv` (2026-11-28):
+    ///
+    /// ```text
+    /// ID ,Kind,Possess,Name,MainManifest,MainAB             ,MainData,SetHair,ThumbAB             ,ThumbTex
+    /// 990,0   ,1      ,None,abdata      ,chara/etc.unity3d  ,p_dummy ,0      ,chara/etc.unity3d   ,thumb_none
+    /// ```
+    ///
+    /// The Twi'lek head replaces the head, so its hair slot is a placeholder and the character's visible hair is
+    /// accessories. A card wearing it logs `skip dummy hair id=990 cat=101 Twilek Head` and looks right, on the card
+    /// itself and on a bred child of it alike -- so that line is not a part gone missing, and the sideloader resolve
+    /// is found (`enimaroah.TwilekHead` / "Twilek Head" / slot 990 / cat 101). It was mistaken for a breeding bug
+    /// once (Docs/OK_BREEDING.md): do not "fix" it by matching the resolve's display name instead.
+    #[test]
+    fn a_mods_own_p_dummy_hair_row_is_skipped_but_its_display_name_is_not_what_decides() {
+        // The row above: MainData decides, and it is the one the open passes as `mesh_name`.
+        assert!(is_dummy_part("p_dummy", Some("None")));
+        // The sideloader resolve's display name alone never makes a part a dummy: a real mod hair resolves to its own
+        // row (`九泉-洛天依-公式服-后发` / `houfa`) and must be drawn.
+        assert!(!is_dummy_part("houfa", Some("Twilek Head")));
+        assert!(!is_dummy_part("", Some("Twilek Head")));
+        // Vanilla's empty slot is the same shape with a Japanese name.
+        assert!(is_dummy_part("p_dummy", Some("なし")));
+    }
 }
 
 pub(crate) const EXTRACT_CACHE_VER: &str = "v-sacbody-353-native-mirrored-lossy-scale";

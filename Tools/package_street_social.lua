@@ -523,7 +523,27 @@ local function main()
       { "commit", util.strip(proc.run({ "git", "-C", root, "rev-parse", "HEAD" }, { capture = true }).stdout) },
       { "groups", json.object(groups) }, { "parts", json.object(parts) }, { "record_only", json.object(record) } }), { indent = 1 }) .. "\n", { newline = "\n" })
     listing[#listing + 1] = RESOURCES_FILE
-    say("Resources: " .. RESOURCES_FILE .. " (" .. table.concat(names, ", ") .. ")")
+    -- Read back what was written, and against the program when it is built: a full package with no usable record is
+    -- refused at every open once it is installed (resources.rs `no_resources_json`), so it must not leave here without
+    -- one. release-e went out without it and its own ok-extract CLI could open nothing (2026-11-28, Docs/ERROR_LOG.md).
+    local written = path.join(out, RESOURCES_FILE)
+    local okj, back = pcall(json.decode, path.is_file(written) and path.read_text(written) or "")
+    if not okj or type(back) ~= "table" or back.format ~= "ok-resources" or not tonumber(back.version) then
+      error(RESOURCES_FILE .. " was not written as a readable resource record: " .. win(written), 0)
+    end
+    local exe = path.join(root, "Tools/ok-extract/target/release/ok-extract.exe")
+    if path.is_file(exe) then
+      local r = proc.run({ win(exe), "X:/NoGame", "--oklib", "resources-stamp", "--program" }, { capture = true })
+      local okp, prog = pcall(json.decode, r.stdout or "")
+      if okp and type(prog) == "table" and tonumber(prog.requires_resources_min) then
+        if back.version < prog.requires_resources_min or back.version > prog.requires_resources_max then
+          error(("%s says resource version %s, this program understands %s..%s: the version in "
+            .. "Tools/ok-extract/src/resources.rs and the one written here have come apart"):format(RESOURCES_FILE,
+            tostring(back.version), tostring(prog.requires_resources_min), tostring(prog.requires_resources_max)), 0)
+        end
+      end
+    end
+    say("Resources: " .. RESOURCES_FILE .. " (version " .. tostring(back.version) .. "; " .. table.concat(names, ", ") .. ")")
   end
   path.write_text(path.join(out, "PACKAGE.json"), json.encode(json.object({ { "schema", 1 }, { "made", os.date("!%Y-%m-%dT%H:%M:%SZ") },
     { "stage", path.name(stage) }, { "commit", util.strip(proc.run({ "git", "-C", root, "rev-parse", "HEAD" }, { capture = true }).stdout) },

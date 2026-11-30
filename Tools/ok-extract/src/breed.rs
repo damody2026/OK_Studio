@@ -26,6 +26,7 @@ use std::path::Path;
 pub const DNA_CHUNK: &[u8; 4] = b"okDn";
 const SIDELOADER: &str = "com.bepis.sideloader.universalautoresolver";
 const MATERIAL_EDITOR: &str = "com.deathweasel.bepinex.materialeditor";
+const KCOX: &str = "KCOX";
 const HAIR_OBJECT: i64 = 3;
 
 // ------------------------------------------------------------------ random
@@ -97,7 +98,48 @@ fn write_sections(parts: &[Value], form: &Form) -> Vec<u8> {
 struct Mixer { rng: Rng, picks: BTreeMap<String, bool>, sources: BTreeMap<String, Option<bool>>, forced: BTreeMap<String, bool>,
     /// Groups (`group`) whose parent is settled before the draw: the hair of a parent whose own hairstyle cannot be
     /// shown is no hair at all, so it comes from the other one (`file::breed_whole`).
-    groups: BTreeMap<String, bool> }
+    groups: BTreeMap<String, bool>,
+    /// Recessive (carried) alleles: what each parent holds unseen, per field ("face.pupil.0.id"), read from her `okDn`
+    /// (`alleles`); `.0` the mother's, `.1` the father's. A card that is not a bred child has none, and then nothing
+    /// here draws or decides anything -- the same seed makes the same child it did before this existed.
+    carried: (BTreeMap<String, Value>, BTreeMap<String, Value>),
+    /// Which allele a parent passes on, decided once per gene group per side (`group#mother`).
+    contributed: BTreeMap<String, bool>,
+    /// What the child herself carries unseen: the allele of the pair she did not express.
+    hidden: BTreeMap<String, Value>,
+    /// Fields where what she shows is a gene that skipped a generation: her parent carried it without showing it.
+    surfaced: std::collections::BTreeSet<String> }
+
+
+/// Fields whose `0` really is "nothing there". **Not every id 0 is nothing**: `face.headId` 0 is a real head, and
+/// `face.foregroundEyes` 0 is a setting turned off, so this is a named list rather than a rule about the number 0.
+/// A hair slot's 0 is the one that matters most -- it is the `p_dummy` entry, and it is why a child came out bald.
+fn absent_at_zero(key: &str) -> bool {
+    matches!(key, "face.moleId" | "face.lipLineId" | "face.baseMakeup.cheekId" | "face.baseMakeup.lipId"
+        | "face.baseMakeup.eyeshadowId" | "face.eyeshadowId" | "face.cheekId")
+        || (key.starts_with("hair.parts.") && key.ends_with(".id"))
+}
+
+/// 有壓過無 (2026-11-28, Docs/OK_BREEDING.md): where one of the two alleles is **nothing** -- no hair in that slot,
+/// no mole, no lipstick -- and the other is an actual part, the part is what shows, and the nothing is carried like
+/// any other recessive allele. `Some(true)`: the father's allele is the present one, `Some(false)`: the mother's,
+/// `None`: both are present or both are nothing, and the ordinary draw decides.
+///
+/// This is the only dominance rule with anything in the data behind it (the "none" entry of a list is a thing the
+/// card itself names: id 0 in the fields above, `なし`, or an empty name). Nothing says head 12 beats head 7, and
+/// none is invented.
+fn present_over_absent(key: &str, mother: &Value, father: &Value) -> Option<bool> {
+    let absent = |v: &Value| match v {
+        Value::String(s) => matches!(s.as_str(), Some("") | Some("なし")),
+        Value::Integer(n) => n.as_i64() == Some(0) && absent_at_zero(key),
+        _ => false,
+    };
+    match (absent(mother), absent(father)) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        _ => None,
+    }
+}
 
 /// The group a whole-number field belongs to: decided once for all of it.
 fn group(section: &str, path: &str) -> String {
@@ -111,6 +153,30 @@ fn group(section: &str, path: &str) -> String {
 }
 
 impl Mixer {
+    /// The allele one parent passes on for this field: what she shows, or what she carries unseen.
+    ///
+    /// A parent holds two alleles of a gene -- the one her card shows and the one her own parents gave her that she
+    /// did not express (`okDn`'s `alleles`) -- and passes on one of them, drawn **once per gene group** so a gene
+    /// whose parts were made together (the hair, the eyes as a pair) stays whole. A card that is not a bred child
+    /// carries nothing, and then this draws nothing and returns what she shows: **a pair with no carried alleles
+    /// consumes exactly the randomness it did before carriers existed and makes the same child.**
+    ///
+    /// A forced field (`file::breed_whole`'s retry, after a child could not be opened) uses what the parents show,
+    /// never a carried allele: that retry is the way out when a resurfaced grandparent's part has no Sideloader
+    /// entry in either parent (`sideloader_select` keeps only the parents' own).
+    fn allele(&mut self, section: &str, path: &str, key: &str, shown: &Value, from_father: bool) -> (Value, bool) {
+        if !matches!(section, "face" | "body" | "hair") { return (shown.clone(), false) }
+        if self.forced.contains_key(key) { return (shown.clone(), false) }
+        let carried = if from_father { self.carried.1.get(key) } else { self.carried.0.get(key) };
+        let Some(carried) = carried.cloned() else { return (shown.clone(), false) };
+        if carried == *shown { return (shown.clone(), false) }
+        let g = format!("{}#{}", group(section, path), if from_father { "father" } else { "mother" });
+        let take = match self.contributed.get(&g) {
+            Some(&take) => take,
+            None => { let take = self.rng.chance(0.5); self.contributed.insert(g, take); take }
+        };
+        if take { (carried, true) } else { (shown.clone(), false) }
+    }
     fn pick(&mut self, group: String) -> bool {
         if let Some(&picked) = self.picks.get(&group) { return picked; }
         let settled = self.groups.get(&group).copied();
@@ -166,11 +232,25 @@ impl Mixer {
                 }
             }
             _ => {
-                let mut father = a != b && self.pick(group(section, path));
-                // (a gene her parents' data could not show, taken from the other parent: ile::breed_whole)
-                if a != b { if let Some(f) = self.forced.get(&format!("{section}.{path}")) { father = *f; } }
-                self.sources.insert(format!("{section}.{path}"), (a != b).then_some(father));
-                if father { b.clone() } else { a.clone() }
+                let key = format!("{section}.{path}");
+                let ((ma, m_carried), (fa, f_carried)) =
+                    (self.allele(section, path, &key, a, false), self.allele(section, path, &key, b, true));
+                let mut father = ma != fa && self.pick(group(section, path));
+                // 有壓過無: the part shows, the nothing is carried (`present_over_absent`). The group's draw above
+                // still happens, so the rest of the group is decided as it always was.
+                if let Some(has) = present_over_absent(&key, &ma, &fa) { father = has; }
+                // (a gene her parents' data could not show, taken from the other parent: `file::breed_whole`)
+                if ma != fa { if let Some(f) = self.forced.get(&key) { father = *f; } }
+                self.sources.insert(key.clone(), (ma != fa).then_some(father));
+                // A gene that skipped a generation: what she shows is an allele her parent carried without showing it.
+                if if father { f_carried } else { m_carried } { self.surfaced.insert(key.clone()); }
+                let (shown, unseen) = if father { (fa, ma) } else { (ma, fa) };
+                // What she did not express she still carries, so it can show again in a grandchild. Only her body,
+                // face and hair: a personality option or a birthday resurfacing is noise, not a trait (`allele`
+                // ignores the rest on the way in too, and her name is written over further down).
+                if matches!(section, "face" | "body" | "hair") && unseen != shown { self.hidden.insert(key, unseen); }
+                else { self.hidden.remove(&key); }
+                shown
             }
         }
     }
@@ -306,12 +386,256 @@ fn material_rows(base: &mut Value, from: &Value, take: &dyn Fn(&Value) -> bool) 
 /// A piece of clothing that goes from one parent as a whole: its gene name, its `ChaFileClothes.parts` slots (the
 /// Material Editor clothing slots too), the Sideloader properties after `outfitN.ChaFileClothes.` (prefixes: a piece's
 /// pattern and emblem entries go with it), and whether the top's sub parts (sailor, jacket) go with it.
-type ClothesGene = (&'static str, &'static [usize], &'static [&'static str], bool);
+/// The last field is the KoiClothesOverlay (`KCOX`) slots the piece is painted on, which travel with it (see
+/// `clothes_overlays`). The three masks belong to the top: they are what hides the body, bra and inner under it, which
+/// is also how the clothes shop groups them (`appearance/properties.rs` `overlays_off`). Keep the two lists in step.
+type ClothesGene = (&'static str, &'static [usize], &'static [&'static str], bool, &'static [&'static str]);
 const CLOTHES_GENES: [ClothesGene; 3] = [
-    ("top", &[0], &["ClothesTop", "ClothesSailorSub", "ClothesJacketSub"], true),
-    ("bottom", &[1], &["ClothesBot"], false),
-    ("underwear", &[2, 3], &["ClothesBra", "ClothesShorts"], false),
+    ("top", &[0], &["ClothesTop", "ClothesSailorSub", "ClothesJacketSub"], true,
+        &["ct_clothesTop", "ct_top_parts_A", "ct_top_parts_B", "ct_top_parts_C", "BodyMask", "BraMask", "InnerMask"]),
+    ("bottom", &[1], &["ClothesBot"], false, &["ct_clothesBot"]),
+    ("underwear", &[2, 3], &["ClothesBra", "ClothesShorts"], false, &["ct_bra", "ct_shorts"]),
 ];
+
+/// KoiClothesOverlay (`KCOX`) keeps, per outfit, the overlay textures painted on each garment and the `BodyMask` /
+/// `BraMask` / `InnerMask`, which replace the masks the garments themselves carry (`OverBodyMask`) and so decide what
+/// of her body is drawn.
+///
+/// An overlay is painted on the **slot**, not on the piece (`appearance/properties.rs` `overlays_off`: 安可's red
+/// cheongsam was printed over the shop's floral dress). So a piece that comes from the other parent brings that slot's
+/// overlays with it, and leaves none where that parent painted none -- the same rule `BodyMask` has had since
+/// 2026-11-27, now for every slot a gene owns. What measured it (alice x megumin, outfit 0; alice paints
+/// `ct_bra`/`BodyMask`/`InnerMask`, megumin paints `ct_clothesTop`/`ct_clothesBot`/`BodyMask`, 2026-11-28):
+/// * seed 9001, outfits and top from alice, **bottom from megumin**: the child had alice's three rows exactly, so
+///   megumin's `ct_clothesBot` (42350 bytes) -- painted for the very bottom she is wearing -- was dropped.
+/// * seed 9003, outfits from megumin, **top and bottom from alice**: the child kept megumin's `ct_clothesTop` (48377)
+///   and `ct_clothesBot` (42350), printed onto alice's garments. `BodyMask` was already alice's (5623), which is what
+///   the top-only rule did right.
+///
+/// `BodyMask` keeps its old reason for travelling with the top: dropping the masks altogether put a hole back in her
+/// midriff, because the jacket's own `OverBodyMask` then applied (alice x megumin, seed 7107).
+fn clothes_overlays(base: &mut Value, other: &Value, taken: &[(usize, ClothesGene)]) {
+    let find = |v: &Value| v.as_map().and_then(|m| m.iter().find(|(k, _)| k.as_str().is_some_and(|k| k.eq_ignore_ascii_case(KCOX)))
+        .map(|(k, p)| (k.as_str().unwrap_or(KCOX).to_owned(), p.clone())));
+    let split = |p: &Value| match p { Value::Array(a) if a.len() == 2 => (a[0].clone(), a[1].clone()), rest => (Value::from(0), rest.clone()) };
+    let Some((name, plugin)) = find(base) else { return };
+    let (version, mut data) = split(&plugin);
+    let src = find(other).map(|(_, p)| split(&p).1).and_then(|d| map_get(&d, "Overlays").map(unbin)).unwrap_or(Value::Nil);
+    let Some(mut overlays) = map_get(&data, "Overlays").map(unbin).and_then(|v| v.as_map().cloned()) else { return };
+    let mut changed = false;
+    for (o, gene) in taken.iter() {
+        let slots = gene.4;
+        if slots.is_empty() { continue; }
+        let owns = |k: &Value| k.as_str().is_some_and(|n| slots.contains(&n));
+        let from: Vec<(Value, Value)> = src.as_map().and_then(|m| m.iter().find(|(k, _)| k.as_i64() == Some(*o as i64)))
+            .and_then(|(_, v)| v.as_map())
+            .map(|m| m.iter().filter(|(k, _)| owns(k)).cloned().collect())
+            .unwrap_or_default();
+        // She may have painted nothing on this outfit at all: the row is made so his paint still travels.
+        let at = match overlays.iter().position(|(k, _)| k.as_i64() == Some(*o as i64)) {
+            Some(at) => at,
+            None if from.is_empty() => continue,
+            None => { overlays.push((Value::from(*o as i64), Value::Map(Vec::new()))); overlays.len() - 1 }
+        };
+        let entry = &mut overlays[at].1;
+        let Some(rows) = entry.as_map().cloned() else { continue };
+        let mut kept: Vec<(Value, Value)> = rows.into_iter().filter(|(k, _)| !owns(k)).collect();
+        kept.extend(from);
+        changed = true;
+        *entry = Value::Map(kept);
+    }
+    if !changed { return; }
+    map_set(&mut data, "Overlays", Value::Binary(encode(&Value::Map(overlays))));
+    map_set(base, &name, Value::Array(vec![version, data]));
+}
+
+// ------------------------------------------------- the skin's own plugin data: ABMX bones and KSOX overlays
+
+const ABMX: &str = "KKABMPlugin.ABMData";
+const KSOX: &str = "KSOX";
+
+/// A field of one ABMX entry (`[name, coordinates, location]`, or the same keyed 0/1/2).
+fn abmx_field<'a>(v: &'a Value, i: i64) -> Option<&'a Value> {
+    match v {
+        Value::Array(a) => a.get(i as usize),
+        Value::Map(m) => m.iter().find(|(k, _)| k.as_i64() == Some(i)).map(|(_, v)| v),
+        _ => None,
+    }
+}
+
+/// `boneData`: ext 99 of [uncompressed length][LZ4 block] of the bone list (`okclothes::exchange_abmx`).
+fn abmx_list(kkex: &Value) -> Option<Vec<Value>> {
+    let plugin = map_get(kkex, ABMX)?;
+    let data = match plugin { Value::Array(a) if a.len() >= 2 => &a[1], rest => rest };
+    let raw = map_get(data, "boneData").and_then(|v| v.as_slice())?;
+    let Some(Value::Ext(99, payload)) = decode(raw) else { return None };
+    let mut c = Cursor::new(&payload[..]);
+    let length = rmpv::decode::read_value(&mut c).ok().and_then(|v| v.as_u64())? as usize;
+    let list = lz4_flex::block::decompress(&payload[c.position() as usize..], length).ok()?;
+    decode(&list)?.as_array().cloned()
+}
+
+fn abmx_write(kkex: &mut Value, list: &[Value]) {
+    let packed = encode(&Value::Array(list.to_vec()));
+    let mut payload = encode(&Value::from(packed.len() as u32));
+    payload.extend(lz4_flex::block::compress(&packed));
+    let (version, mut data) = match map_get(kkex, ABMX) {
+        Some(Value::Array(a)) if a.len() >= 2 => (a[0].clone(), a[1].clone()),
+        Some(rest) => (Value::from(2), rest.clone()),
+        None => (Value::from(2), Value::Map(Vec::new())),
+    };
+    map_set(&mut data, "boneData", Value::Binary(encode(&Value::Ext(99, payload))));
+    map_set(kkex, ABMX, Value::Array(vec![version, data]));
+}
+
+/// One bone modifier as numbers: scale xyz, length, position xyz, rotation xyz. Absent is the default modifier
+/// (scale 1, length 1, no move, no turn), which is what a bone the parent never touched has.
+const ABMX_DEFAULT: [f32; 10] = [1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+fn abmx_data(v: Option<&Value>) -> [f32; 10] {
+    let Some(v) = v else { return ABMX_DEFAULT };
+    let mut out = ABMX_DEFAULT;
+    for (at, n) in [(0usize, 3usize), (1, 1), (2, 3), (3, 3)] {
+        let Some(f) = abmx_field(v, at as i64) else { continue };
+        let slot = match at { 0 => 0, 1 => 3, 2 => 4, _ => 7 };
+        if n == 1 {
+            if let Some(x) = as_f64(f) { out[slot] = x as f32; }
+            continue;
+        }
+        for j in 0..n {
+            if let Some(x) = f.as_array().and_then(|a| a.get(j)).and_then(as_f64) { out[slot + j] = x as f32; }
+        }
+    }
+    out
+}
+fn abmx_data_value(d: &[f32; 10]) -> Value {
+    let a = |s: usize| Value::Array((0..3).map(|j| Value::F32(d[s + j])).collect());
+    Value::Array(vec![a(0), Value::F32(d[3]), a(4), a(7)])
+}
+
+/// ABMX (advanced body shape, `KKABMPlugin.ABMData`): per-bone scale, length, position and rotation -- continuous
+/// numbers of the same kind as the shape sliders, so they **blend** rather than come from one parent. A bone only one
+/// parent moved blends against the default, so that parent's deviation reaches the child at a fraction of its size
+/// instead of all or nothing. One weight per bone (not per component): a bone scaled 1.3 in x and 1.3 in z must not
+/// come out 1.25 in x and 1.05 in z.
+///
+/// Measured before this (alice x megumin, 2026-11-28): the child's `boneData` was byte-identical to the base parent's
+/// (alice 1823 bytes, megumin 147), whoever the base was -- the whole of ABMX came from one side.
+fn abmx_bones(base: &mut Value, other: &Value, mixer: &mut Mixer) {
+    let (la, lb) = (abmx_list(base).unwrap_or_default(), abmx_list(other).unwrap_or_default());
+    if la.is_empty() && lb.is_empty() { return }
+    let name_of = |b: &Value| abmx_field(b, 0).and_then(|v| v.as_str()).map(str::to_owned);
+    let mut names: Vec<String> = Vec::new();
+    for n in la.iter().chain(lb.iter()).filter_map(name_of) { if !names.contains(&n) { names.push(n); } }
+    let mut out: Vec<Value> = Vec::new();
+    for name in &names {
+        let w = mixer.rng.range(0.25, 0.75);
+        let find = |l: &[Value]| l.iter().find(|b| name_of(b).as_deref() == Some(name.as_str())).cloned();
+        let (a, b) = (find(&la), find(&lb));
+        // A list of one applies to every outfit; a longer one is per-outfit. The child's is as long as the longer.
+        let coords = |e: &Option<Value>| e.as_ref().and_then(|e| abmx_field(e, 1)).and_then(|c| c.as_array()).cloned().unwrap_or_default();
+        let (ca, cb) = (coords(&a), coords(&b));
+        let at = |c: &Vec<Value>, i: usize| -> Option<Value> { if c.len() == 1 { c.first().cloned() } else { c.get(i).cloned() } };
+        let coord: Vec<Value> = (0..ca.len().max(cb.len()).max(1)).map(|i| {
+            let (x, y) = (abmx_data(at(&ca, i).as_ref()), abmx_data(at(&cb, i).as_ref()));
+            let mut d = ABMX_DEFAULT;
+            for k in 0..10 { d[k] = (x[k] as f64 + (y[k] as f64 - x[k] as f64) * w) as f32; }
+            abmx_data_value(&d)
+        }).collect();
+        if coord.iter().all(|c| abmx_data(Some(c)) == ABMX_DEFAULT) { continue }
+        let location = a.as_ref().or(b.as_ref()).and_then(|e| abmx_field(e, 2)).cloned().unwrap_or(Value::from(0));
+        out.push(Value::Array(vec![name.clone().into(), Value::Array(coord), location]));
+    }
+    abmx_write(base, &out);
+}
+
+/// Skin overlays (KoiSkinOverlayX, `KSOX`): PNG layers painted on her skin -- a tattoo, makeup, body art. **The linear
+/// average of two numbers is the middle, but the average of two pictures is neither of them**: blending alice's and
+/// megumin's face layers pixel by pixel leaves a washed-out ghost of both and looks like no one. So a group of layers
+/// comes whole from one parent, the way a piece of clothing does (`clothes_overlays`): her face makeup from one, her
+/// body art from the other, and where that parent painted nothing she has nothing.
+///
+/// What one group is was measured, not guessed. **Her face and her body are one skin**: the first cut here gave the
+/// face its own gene, and alice x megumin seed 9111 (base alice, face hers, body his) came out with alice's pale face
+/// on megumin's cream body and a seam at the neck -- the overlays carry the skin's tone, so the two halves cannot come
+/// from different parents. The eyes and the brows are detail on their own meshes and do stay separate; the two eyes
+/// are one group, because one eye's overlay from each parent is not a face. `TexType` numbers as `card::parse_ksox`
+/// names them.
+///
+/// Measured before this (2026-11-28): the child's overlays were byte-identical to the base parent's -- alice
+/// `BodyUnder` 362181 + `FaceUnder` 521951, megumin `BodyUnder` 2160359 + `FaceUnder` 247861 -- whoever the base was.
+const SKIN_GENES: [(&str, &[i64]); 3] = [
+    ("skin", &[1, 2, 3, 4]),        // BodyOver, FaceOver, BodyUnder, FaceUnder: one skin
+    ("skin.eyes", &[7, 8, 9, 10]),  // EyeUnder/EyeOver, left and right
+    ("skin.brows", &[20, 30]),      // EyebrowUnder, EyelineUnder
+];
+type SkinLayer = ((i64, i64), Vec<u8>);
+fn skin_overlays(base: &mut Value, other: &Value, base_is_father: bool, mixer: &mut Mixer) {
+    let find = |v: &Value| v.as_map().and_then(|m| m.iter().find(|(k, _)| k.as_str().is_some_and(|n| n.eq_ignore_ascii_case(KSOX)))
+        .map(|(k, p)| (k.as_str().unwrap_or(KSOX).to_owned(), p.clone())));
+    let split = |p: &Value| match p { Value::Array(a) if a.len() == 2 => (a[0].clone(), a[1].clone()), rest => (Value::from(0), rest.clone()) };
+    // Versions 0 and 1 keep the PNGs flat under their `TexType` names instead of the `Lookup` table; rewriting a
+    // layout we cannot read back would lose her overlays, so leave such a pair alone.
+    let legacy = |v: &Value| find(v).is_some_and(|(_, p)| split(&p).0.as_i64().unwrap_or(0) <= 1);
+    if legacy(base) || legacy(other) { return }
+    let layers = |v: &Value| -> Vec<SkinLayer> {
+        let Some((_, p)) = find(v) else { return Vec::new() };
+        let data = split(&p).1;
+        let mut tex: HashMap<i64, Vec<u8>> = HashMap::new();
+        for (k, val) in data.as_map().into_iter().flatten() {
+            if let (Some(id), Some(b)) = (k.as_str().and_then(|n| n.strip_prefix("_TextureID_")).and_then(|n| n.parse::<i64>().ok()), val.as_slice()) {
+                tex.insert(id, b.to_vec());
+            }
+        }
+        let mut out: Vec<SkinLayer> = Vec::new();
+        let Some(lookup) = map_get(&data, "Lookup").map(unbin) else { return out };
+        for (coord, tmap) in lookup.as_map().into_iter().flatten() {
+            let Some(coord) = coord.as_i64() else { continue };
+            for (t, tid) in tmap.as_map().into_iter().flatten() {
+                let (Some(t), Some(tid)) = (t.as_i64(), tid.as_i64()) else { continue };
+                if let Some(png) = tex.get(&tid) { out.push(((coord, t), png.clone())); }
+            }
+        }
+        out
+    };
+    let (mine, theirs) = (layers(base), layers(other));
+    if mine.is_empty() && theirs.is_empty() { return }
+    let gene_of = |t: i64| SKIN_GENES.iter().find(|(_, types)| types.contains(&t)).map(|(n, _)| *n);
+    // Whose each group is. A group neither parent painted is not drawn for (no gene, nothing to decide).
+    let mut from_other: BTreeMap<&str, bool> = BTreeMap::new();
+    for (name, types) in SKIN_GENES.iter() {
+        let has = |l: &[SkinLayer]| l.iter().any(|((_, t), _)| types.contains(t));
+        if !has(&mine) && !has(&theirs) { continue }
+        from_other.insert(name, mixer.pick((*name).to_owned()) != base_is_father);
+    }
+    let takes = |t: i64| gene_of(t).and_then(|g| from_other.get(g).copied());
+    let mut kept: Vec<SkinLayer> = Vec::new();
+    // Hers unless that group is his; a type no group names (a plugin newer than this list) stays hers.
+    kept.extend(mine.iter().filter(|((_, t), _)| takes(*t) != Some(true)).cloned());
+    kept.extend(theirs.iter().filter(|((_, t), _)| takes(*t) == Some(true)).cloned());
+    let Some((name, plugin)) = find(base).or_else(|| find(other)) else { return };
+    let (version, old) = split(&plugin);
+    let mut rows: Vec<(Value, Value)> = old.as_map().cloned().unwrap_or_default().into_iter()
+        .filter(|(k, _)| !k.as_str().is_some_and(|n| n == "Lookup" || n.starts_with("_TextureID_"))).collect();
+    let (mut ids, mut lookup): (Vec<Vec<u8>>, Vec<(Value, Value)>) = (Vec::new(), Vec::new());
+    for ((coord, t), png) in kept {
+        let id = match ids.iter().position(|p| *p == png) { Some(i) => i, None => { ids.push(png); ids.len() - 1 } } as i64;
+        let at = match lookup.iter().position(|(k, _)| k.as_i64() == Some(coord)) {
+            Some(at) => at,
+            None => { lookup.push((Value::from(coord), Value::Map(Vec::new()))); lookup.len() - 1 }
+        };
+        if let Value::Map(m) = &mut lookup[at].1 {
+            if !m.iter().any(|(k, _)| k.as_i64() == Some(t)) { m.push((Value::from(t), Value::from(id))); }
+        }
+    }
+    if lookup.is_empty() {
+        // Every group went to a parent who painted none: she has no skin overlays, so the plugin section goes.
+        if let Value::Map(m) = base { m.retain(|(k, _)| !k.as_str().is_some_and(|n| n.eq_ignore_ascii_case(KSOX))); }
+        return;
+    }
+    for (i, png) in ids.iter().enumerate() { rows.push((format!("_TextureID_{i}").into(), Value::Binary(png.clone()))); }
+    rows.push(("Lookup".into(), Value::Binary(encode(&Value::Map(lookup)))));
+    map_set(base, &name, Value::Array(vec![version, Value::Map(rows)]));
+}
 
 /// A Coordinate entry's clothes (decoded) and the rest of it: [i32 length][clothes msgpack][accessories, makeup].
 fn split_coordinate(entry: &[u8]) -> Option<(Value, Vec<u8>)> {
@@ -458,7 +782,8 @@ fn unmixed_key(outfit: usize) -> String { format!("clothes.outfit{outfit}") }
 /// reed with some whole-number fields (section.path) taken from the father (	rue) or the mother whatever the draw.
 fn breed_forced(mother: &[u8], father: &[u8], seed: u64, files: (&Path, &Path), forced: &BTreeMap<String, bool>,
     groups: &BTreeMap<String, bool>) -> Result<Bred, String> {
-    let mut mixer = Mixer { rng: Rng(seed ^ 0x6F6B_4272_6565_6421), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: forced.clone(), groups: groups.clone() };
+    let mut mixer = Mixer { rng: Rng(seed ^ 0x6F6B_4272_6565_6421), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: forced.clone(), groups: groups.clone(),
+        carried: (carried_alleles(mother), carried_alleles(father)), contributed: BTreeMap::new(), hidden: BTreeMap::new(), surfaced: Default::default() };
     let (bm, bf) = (crate::appearance::blocks_from_card(mother)?, crate::appearance::blocks_from_card(father)?);
     let from_father = mixer.rng.chance(0.5);
     let (base_card, base, other) = if from_father { (father, &bf, &bm) } else { (mother, &bm, &bf) };
@@ -510,7 +835,12 @@ fn breed_forced(mother: &[u8], father: &[u8], seed: u64, files: (&Path, &Path), 
             int("ObjectType") == Some(1) && clothes_taken.iter().any(|(o, gene)| int("CoordinateIndex") == Some(*o as i64)
                 && int("Slot").is_some_and(|s| gene.1.contains(&(s as usize))))
         });
+        clothes_overlays(&mut kkex, &other_kkex, &clothes_taken);
     }
+    // Her skin's own plugin data, drawn after the clothes so a seed's earlier genes stay what they were: the bones
+    // blend, the skin's overlays go by group.
+    abmx_bones(&mut kkex, &other_kkex, &mut mixer);
+    skin_overlays(&mut kkex, &other_kkex, from_father, &mut mixer);
     blocks.insert("KKEx".into(), encode(&kkex));
 
     // Her own identity: from her parents and the seed (the same child is the same person).
@@ -545,6 +875,10 @@ fn breed_forced(mother: &[u8], father: &[u8], seed: u64, files: (&Path, &Path), 
         "clothes_not_mixed": unmixed,
         "bottom_added": skirted,
         "hairdeck": if hairdeck { serde_json::Value::from(side(hair_from_father)) } else { serde_json::Value::Null },
+        // What she carries unseen: the allele of each pair she did not express, for her own children (`allele`).
+        "alleles": alleles_record(&mixer.hidden),
+        // Genes that skipped a generation: she shows what a parent carried without showing it.
+        "carried_from_grandparent": mixer.surfaced.iter().cloned().collect::<Vec<_>>(),
     });
     let card = crate::tree_answers::with_chunk(&card, DNA_CHUNK, &serde_json::to_vec(&record).unwrap())?;
     let pick = |g: &str| side(mixer.picks.get(g).copied().unwrap_or(from_father));
@@ -590,6 +924,34 @@ fn genes_to_change(bred: &Bred, gaps: &[(i64, i64)]) -> BTreeMap<String, bool> {
     out
 }
 
+
+// --------------------------------------------------------- recessive (carried) alleles
+
+/// What a card carries unseen: her `okDn`'s `alleles`, a field ("face.pupil.0.id") to the allele she holds but does
+/// not show. An ordinary card (not a bred child) carries nothing, and then breeding behaves exactly as it did before
+/// carriers existed. Only whole numbers and names travel: a carried value has to be one a card can hold on its own,
+/// and that also keeps a resurfaced allele to the kind of field `sideloader_select` can reason about.
+fn carried_alleles(card: &[u8]) -> BTreeMap<String, Value> {
+    let Some(record) = dna(card) else { return BTreeMap::new() };
+    let Some(alleles) = record.get("alleles").and_then(|a| a.as_object()) else { return BTreeMap::new() };
+    alleles.iter().filter_map(|(k, v)| Some((k.clone(), match v {
+        serde_json::Value::Number(n) if n.is_i64() => Value::from(n.as_i64()?),
+        serde_json::Value::String(s) => Value::from(s.as_str()),
+        serde_json::Value::Bool(b) => Value::from(*b),
+        _ => return None,
+    }))).collect()
+}
+
+/// The child's own carried alleles for her `okDn`, in the same shape `carried_alleles` reads.
+fn alleles_record(hidden: &BTreeMap<String, Value>) -> serde_json::Value {
+    serde_json::Value::Object(hidden.iter().filter_map(|(k, v)| Some((k.clone(), match v {
+        Value::Integer(n) => serde_json::Value::from(n.as_i64()?),
+        Value::String(s) => serde_json::Value::from(s.as_str()?),
+        Value::Boolean(b) => serde_json::Value::from(*b),
+        _ => return None,
+    }))).collect())
+}
+
 // ------------------------------------------------------------------ depending on the parents
 
 /// The `okDn` record of a card (None: not a bred child).
@@ -631,7 +993,7 @@ fn find_parent(record: &serde_json::Value, child: &Path) -> Result<(std::path::P
     for path in candidates.into_iter().flatten() {
         if let Ok(bytes) = std::fs::read(&path) {
             if crate::oklib::card_identity(&bytes).as_deref() != Some(id) {
-                eprintln!("ok-extract: breed: {} is not the card the child was bred from (its identity changed); used anyway", path.display());
+                crate::profile::line(format!("ok-extract: breed: {} is not the card the child was bred from (its identity changed); used anyway", path.display()));
             }
             return Ok((path, bytes));
         }
@@ -641,8 +1003,102 @@ fn find_parent(record: &serde_json::Value, child: &Path) -> Result<(std::path::P
         let path = dir.join(name);
         if let Ok(bytes) = std::fs::read(&path) { if crate::oklib::card_identity(&bytes).as_deref() == Some(id) { return Ok((path, bytes)); } }
         tried.push(path.display().to_string());
+        // Every spelling the card remembers is now wrong, which is what moving the child, moving the whole family or
+        // tidying the card folders does -- and the card is usually still right there, one folder away. So look for it
+        // by name under the folders this child and those spellings point at (`search_roots`). The identity is still
+        // what decides: a file of that name whose `okId` matches is her parent, one that does not is only used if
+        // nothing matches, with the same warning as an edited parent above.
+        let mut budget = 4000usize;
+        let mut named = None;
+        for (root, depth) in search_roots(dir, record) {
+            // Each root gets a slice of the budget, so one wide folder (a card library, a user profile) cannot starve
+            // the roots after it -- which is what happened when the folder above the child was the whole of the
+            // temp directory and the family's own folder was never reached.
+            let slice = budget.min(600);
+            let mut mine = slice;
+            let found = find_named(&root, name, depth, &mut mine);
+            budget -= slice - mine;
+            let Some(found) = found else { tried.push(format!("{}\\**\\{name}", root.display())); continue };
+            let Ok(bytes) = std::fs::read(&found) else { continue };
+            if crate::oklib::card_identity(&bytes).as_deref() == Some(id) {
+                crate::profile::line(format!("ok-extract: breed: her parent {} was not where the card says; found at {}", name, found.display()));
+                return Ok((found, bytes));
+            }
+            if named.is_none() { named = Some((found, bytes)); }
+        }
+        if let Some((found, bytes)) = named {
+            crate::profile::line(format!("ok-extract: breed: {} is not the card the child was bred from (its identity changed); used anyway", found.display()));
+            return Ok((found, bytes));
+        }
     }
-    Err(format!("{}: her parent {} is missing (looked for {})", child.display(), record["name"].as_str().unwrap_or("?"), tried.join(", ")))
+    Err(format!("{}: her parent {} is missing (looked for {}). Keep the parents' cards: a child made this way carries only \
+what they do not, so she opens with theirs. Put them back, or keep them together with her, or give the folders they are \
+in through OK_BREED_PARENT_DIRS (separated by ;). A card to pass on alone is made with 匯出完整卡 / --oklib breed-export.",
+        child.display(), record["name"].as_str().unwrap_or("?"), tried.join(", ")))
+}
+
+/// Extra folders to look for a parent card in, `;`-separated: for an installation that keeps its cards somewhere this
+/// child has never seen (the reader's own folders, a shared drive).
+const PARENT_DIRS_ENV: &str = "OK_BREED_PARENT_DIRS";
+
+/// Where to look for a parent whose recorded spellings have all gone stale, nearest first: the child's own folder, the
+/// two folders above it (she may have been moved into a subfolder of the family's), the folders the record names, and
+/// `OK_BREED_PARENT_DIRS`. Each is searched a few levels deep, so "the parents are in a subfolder" is covered without
+/// ever walking a whole drive.
+fn search_roots(dir: &Path, record: &serde_json::Value) -> Vec<(std::path::PathBuf, usize)> {
+    let mut roots: Vec<(std::path::PathBuf, usize)> = Vec::new();
+    let mut add = |p: std::path::PathBuf, depth: usize, roots: &mut Vec<(std::path::PathBuf, usize)>| {
+        let p = absolute(&p);
+        if p.is_dir() && !roots.iter().any(|(r, _)| r.as_os_str().eq_ignore_ascii_case(p.as_os_str())) { roots.push((p, depth)); }
+    };
+    add(dir.to_owned(), 4, &mut roots);
+    // Upwards, only the folder itself and its immediate subfolders: that covers "she was moved into a subfolder of
+    // the familys" and "the parents are in the folder next to hers", while the folder above a card folder can be
+    // anything at all (a user profile, a whole drive) and must never be walked deeply.
+    let mut up = absolute(dir);
+    for _ in 0..2 {
+        let Some(parent) = up.parent().map(Path::to_owned) else { break };
+        add(parent.clone(), 1, &mut roots);
+        up = parent;
+    }
+    for key in ["relative", "path"] {
+        if let Some(spelling) = record[key].as_str() {
+            let named = if key == "relative" { dir.join(spelling) } else { std::path::PathBuf::from(spelling) };
+            if let Some(folder) = named.parent() { add(folder.to_owned(), 4, &mut roots); }
+        }
+    }
+    if let Some(extra) = std::env::var_os(PARENT_DIRS_ENV) {
+        for entry in extra.to_string_lossy().split(';').map(str::trim).filter(|s| !s.is_empty()) {
+            add(std::path::PathBuf::from(entry), 4, &mut roots);
+        }
+    }
+    roots
+}
+
+/// The first file named `name` under `root`, no deeper than `depth` folders below it. Breadth first, so the nearest
+/// one wins. Reparse points are not followed (a junction into a card library would turn this into a walk of it), and
+/// `budget` caps the folders looked in across every root of one lookup, so a failed lookup in a card folder of
+/// thousands stays cheap.
+fn find_named(root: &Path, name: &str, depth: usize, budget: &mut usize) -> Option<std::path::PathBuf> {
+    let mut level = vec![root.to_owned()];
+    for _ in 0..=depth {
+        let mut next = Vec::new();
+        for dir in level {
+            if *budget == 0 { return None; }
+            *budget -= 1;
+            let direct = dir.join(name);
+            if direct.is_file() { return Some(direct); }
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            for entry in entries.flatten() {
+                let Ok(kind) = entry.file_type() else { continue };
+                // `is_dir` follows a link; a reparse point is skipped whether it points at a folder or not.
+                if kind.is_dir() && !kind.is_symlink() { next.push(entry.path()); }
+            }
+        }
+        if next.is_empty() { break; }
+        level = next;
+    }
+    None
 }
 
 /// Gathers the packs and answers a card opens with, in precedence order: her own, then each parent's (the base parent
@@ -689,12 +1145,24 @@ pub fn with_parents(bytes: Vec<u8>, path: &Path) -> Result<std::sync::Arc<Vec<u8
     let mut card = without(&bytes, &[crate::oklib::PACK_CHUNK, crate::tree_answers::CHUNK])?;
     if let Some(pack) = crate::oklib::merge_pack_payloads(&packs_ref)? { card = crate::tree_answers::with_chunk(&card, crate::oklib::PACK_CHUNK, &pack)?; }
     if let Some(table) = crate::tree_answers::merge_payloads(&answers_ref)? { card = crate::tree_answers::with_chunk(&card, crate::tree_answers::CHUNK, &table)?; }
-    eprintln!("ok-extract: breed: {} opens with {} ancestor card(s) ({} packs, {} bytes) in {:.2}s", path.display(), stamps.len() - 1, packs.len(), card.len(), t.elapsed().as_secs_f64());
+    crate::profile::line(format!("ok-extract: breed: {} opens with {} ancestor card(s) ({} packs, {} bytes) in {:.2}s", path.display(), stamps.len() - 1, packs.len(), card.len(), t.elapsed().as_secs_f64()));
     let card = Arc::new(card);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     if last.len() >= 2 { last.remove(0); }
     last.push((stamps, card.clone()));
     Ok(card)
+}
+
+/// A dependent child's card as it opens -- hers merged with her ancestors' -- with the record of whom she depends on
+/// cleared. These are bytes to **open**, not to write: the opener merges by what `okDn` says, and a merged card still
+/// says it, so opening the merged bytes from somewhere else (the library's `work/` copy a strict open makes) would go
+/// looking for her parents a second time, from a folder they are not near. `export_into` writes a card like this on
+/// purpose and records `exported_from`; a save only opens one.
+pub fn merged_for_open(bytes: Vec<u8>, path: &Path) -> Result<Vec<u8>, String> {
+    let whole = with_parents(bytes, path)?;
+    let Some(mut record) = dna(&whole) else { return Ok(std::sync::Arc::unwrap_or_clone(whole)) };
+    record["depends"] = serde_json::Value::Null;
+    crate::tree_answers::with_chunk(&whole, DNA_CHUNK, &serde_json::to_vec(&record).unwrap())
 }
 
 /// File operations for the CLI (`--oklib breed`) and the reader (`ok_breed_file`).
@@ -806,6 +1274,22 @@ pub mod file {
                     // child who drew that empty hairstyle from the parent she is not built on came out with no hair at
                     // all (lan x luo_tianyi_2024, 2026-11-25). Seen on the sealed child, the hairstyle comes from the
                     // other parent instead; nothing to do when the other one leaves her bald too.
+                    // Two hairstyles at once. Her hairstyle gene carries only the game's hair slots, while hair made
+                    // of **accessories** comes with the outfits, from the base parent. When the two are different
+                    // people the child wears both: megumin × raiden seed 44 (2026-11-28) had megumin's bob on her
+                    // head and Raiden's braid hanging off the back of it, in two colours -- a wig on top of hair, and
+                    // the first thing anyone would notice. So when the base's own hair is made of accessories, the
+                    // hairstyle gene comes from the base too: the slots and the accessories are then the pair that
+                    // parent's head was built from (hers may be empty, and her accessory hair is the hair). Only the
+                    // base is asked -- the other parent's accessory hair is not inherited at all, so nothing stacks.
+                    if !groups.contains_key("hair") && bred.hair_from_father != bred.from_father
+                        && hair_is_all_accessories(&lib, game, if bred.from_father { father } else { mother }) {
+                        groups.insert("hair".to_owned(), bred.from_father);
+                        crate::profile::line(format!("ok-extract: breed: the {}'s hair is all accessories, and accessories come with her outfits: \
+taking the hairstyle gene from her too, so the child does not wear two hairstyles",
+                            if bred.from_father { "father" } else { "mother" }));
+                        continue;
+                    }
                     if !groups.contains_key("hair") && bald_card(&lib, game, out) {
                         groups.insert("hair".to_owned(), !bred.hair_from_father);
                         eprintln!("ok-extract: breed: the child had no hair (her hairstyle gene came from the {}, whose own hair is not in the hairstyle slots): taking it from the other parent",
@@ -830,6 +1314,27 @@ pub mod file {
             }
         }
         unreachable!()
+    }
+
+    /// Whether **all** of this card's hair is made of accessories: she has hair-ish accessories and nothing in the
+    /// game's hair slots. Raiden, Keqing, Hu Tao and Alice are like this (measured 2026-11-28: no `hair_*` part at
+    /// all); megumin is not (`hair_b` + 7 × `hair_f` under her ribbons). Hair-ish is `portable::hairdeck`'s telling
+    /// apart (a hair shader, "hair"/"kami" in the mesh or renderer name, or the 髪 accessory category), the same one
+    /// that decides what a HairDeck picture of her face may leave out -- so hats, bunny ears, pins and ribbons do
+    /// not count. "Some of her hair is accessories" is **not** enough to ask this question: nearly every card has a
+    /// ribbon, and tying the hairstyle gene to the base for all of them would end the gene.
+    fn hair_is_all_accessories(lib: &Path, game: &Path, card: &Path) -> bool {
+        match crate::oklib::open_original_card(game, card, 0).unwrap_or_else(|| crate::session::open(lib, Some(card), 0)) {
+            Ok(s) => {
+                let not_hair = crate::portable::hairdeck::non_hair_accessory_parts(&s);
+                let visible = |p: &crate::session::SessionPart| p.render_visible;
+                let slots = s.parts.iter().any(|p| visible(p) && p.role.starts_with("hair"));
+                let accessory_hair = s.parts.iter().enumerate()
+                    .any(|(i, p)| visible(p) && p.role == "accessory" && !not_hair.contains(&i));
+                accessory_hair && !slots
+            }
+            Err(e) => { crate::profile::line(format!("ok-extract: breed: {}: accessory hair not checked ({e})", card.display())); false }
+        }
     }
 
     /// She opens with no hair at all (`portable::hairdeck::visible_hair_parts`). A card that cannot be opened is not
@@ -868,13 +1373,471 @@ pub mod file {
 }
 
 #[cfg(test)]
+mod parent_lookup_tests {
+    use super::*;
+
+    /// A card file with an identity and nothing else: enough for `find_parent`, which decides by the `okId` chunk.
+    fn card(id: &str) -> Vec<u8> {
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        for (kind, data) in [(b"IHDR", &[0u8; 13][..]), (b"IDAT", b"x"), (b"IEND", b"")] {
+            png.extend((data.len() as u32).to_be_bytes());
+            png.extend(kind);
+            png.extend(data);
+            png.extend(crc32(kind, data).to_be_bytes());
+        }
+        crate::oklib::with_card_identity(&png, id).unwrap()
+    }
+    fn crc32(kind: &[u8], data: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffffu32;
+        for byte in kind.iter().chain(data) {
+            crc ^= *byte as u32;
+            for _ in 0..8 { crc = if crc & 1 == 1 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 }; }
+        }
+        !crc
+    }
+    fn temp(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("ok-breed-parent-{name}-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// The card remembers where her parent was; a user who moves her, or tidies the folders, makes every one of those
+    /// spellings wrong while the parent card is still right there. She has to open anyway: she carries only what her
+    /// parents do not, so "the path changed" would otherwise mean "the card is dead".
+    #[test]
+    fn a_parent_that_moved_is_found_by_name_and_identity() {
+        // An identity is 64 hex digits (`ok_card_mods::card_identity`); anything else is not read as one.
+        let (mine, hers) = ("a".repeat(64), "b".repeat(64));
+        let root = temp("moved");
+        // A folder of its own, not under `root`: "moved away entirely" has to be a tree the search cannot reach from
+        // her, because reaching the family from two folders up is the whole point of the search.
+        let elsewhere = temp("elsewhere").join("deeper");
+        let family = root.join("family");
+        std::fs::create_dir_all(&family).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(family.join("mother.png"), card(&mine)).unwrap();
+        // What the child recorded: both spellings point at where the card is not any more.
+        let record = serde_json::json!({ "name": "Mother", "file": "mother.png",
+            "relative": "../gone/mother.png", "path": root.join("gone/mother.png").display().to_string(), "id": mine });
+
+        // She sits beside her parent: found in her own folder.
+        let (found, _) = find_parent(&record, &family.join("child.png")).unwrap();
+        assert_eq!(found, family.join("mother.png"));
+        // She was moved into a subfolder of the family's: found one level up.
+        let under = family.join("children");
+        std::fs::create_dir_all(&under).unwrap();
+        let (found, _) = find_parent(&record, &under.join("child.png")).unwrap();
+        assert_eq!(found, family.join("mother.png"));
+        // She was moved away entirely and the folders are not related: nothing is found, and the message says what
+        // was looked for and what to do -- never a silent wrong parent.
+        let message = find_parent(&record, &elsewhere.join("child.png")).unwrap_err();
+        assert!(message.contains("mother.png"), "{message}");
+        assert!(message.contains(PARENT_DIRS_ENV), "the way out has to be in the message: {message}");
+        // ... unless the folder she is in is given.
+        std::env::set_var(PARENT_DIRS_ENV, format!("{}", family.display()));
+        let (found, _) = find_parent(&record, &elsewhere.join("child.png")).unwrap();
+        std::env::remove_var(PARENT_DIRS_ENV);
+        assert_eq!(found, family.join("mother.png"));
+
+        // Same name, different person: used only because nothing else matched, which is the existing warning's case.
+        let other = temp("other");
+        std::fs::write(other.join("mother.png"), card(&hers)).unwrap();
+        let (found, _) = find_parent(&record, &other.join("child.png")).unwrap();
+        assert_eq!(found, other.join("mother.png"));
+        // The real one wins over the namesake when both are in reach.
+        std::fs::create_dir_all(other.join("real")).unwrap();
+        std::fs::write(other.join("real/mother.png"), card(&mine)).unwrap();
+        let (found, _) = find_parent(&record, &other.join("real/child.png")).unwrap();
+        assert_eq!(found, other.join("real/mother.png"));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&other);
+        if let Some(p) = elsewhere.parent() { let _ = std::fs::remove_dir_all(p); }
+    }
+
+    /// The bytes a save opens must not say "I depend on my parents" any more: a strict open copies the card into the
+    /// library's `work/` folder, and from there the merge would start again, looking for parents that are nowhere near
+    /// it. Measured as exactly that: `--oklib card` on a child whose parents were only findable from her own folder
+    /// failed inside the refreshed open with "her parent ... is missing" (2026-11-28).
+    #[test]
+    fn the_merged_card_a_save_opens_no_longer_depends_on_anyone() {
+        let root = temp("merged");
+        let id = "c".repeat(64);
+        std::fs::write(root.join("mother.png"), card(&id)).unwrap();
+        let record = serde_json::json!({ "generation": 1, "depends": { "mother": true, "father": false },
+            "mother": { "name": "Mother", "file": "mother.png", "id": id, "relative": "mother.png" } });
+        let child = crate::tree_answers::with_chunk(&card(&"d".repeat(64)), DNA_CHUNK, &serde_json::to_vec(&record).unwrap()).unwrap();
+        let child_path = root.join("child.png");
+        std::fs::write(&child_path, &child).unwrap();
+        assert!(is_dependent(&child), "the fixture has to be a dependent child");
+        let merged = merged_for_open(child, &child_path).unwrap();
+        assert!(!is_dependent(&merged), "a save would open these bytes and merge all over again");
+        // Her own file is untouched: only what a save *opens* loses the record, never what it writes.
+        assert!(is_dependent(&std::fs::read(&child_path).unwrap()), "the card on disk must still be the dependent one");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The search must not become a walk of a card library, and must not follow a junction into one.
+    #[test]
+    fn the_search_is_bounded_in_depth_and_folders() {
+        let root = temp("bounded");
+        let mut deep = root.clone();
+        for level in 0..8 { deep = deep.join(format!("l{level}")); }
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("mother.png"), card(&"a".repeat(64))).unwrap();
+        let mut budget = 4000usize;
+        assert!(find_named(&root, "mother.png", 4, &mut budget).is_none(), "deeper than the depth asked for");
+        let mut spent = 0usize;
+        assert!(find_named(&root, "mother.png", 8, &mut spent).is_none(), "no folders left in the budget");
+        let mut enough = 4000usize;
+        assert_eq!(find_named(&root, "mother.png", 8, &mut enough), Some(deep.join("mother.png")));
+        assert!(enough < 4000, "the budget is spent as folders are looked in");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 有壓過無: a part beats nothing, and the nothing is carried on like any other recessive allele.
+    #[test]
+    fn a_part_shows_over_nothing_and_the_nothing_is_still_carried() {
+        let hair = |id: i64| Value::Map(vec![("parts".into(), Value::Array(vec![
+            Value::Map(vec![("id".into(), Value::from(id))])]))]);
+        const KEY: &str = "hair.parts.0.id";
+        let run = |seed: u64, carried: (BTreeMap<String, Value>, BTreeMap<String, Value>), a: i64, b: i64| {
+            let mut m = Mixer { rng: Rng(seed), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(),
+                groups: BTreeMap::new(), carried, contributed: BTreeMap::new(),
+                hidden: BTreeMap::new(), surfaced: Default::default() };
+            let child = m.mix("hair", "", &hair(a), &hair(b));
+            let id = map_get(&child, "parts").and_then(|p| p.as_array().and_then(|a| a.first().cloned()))
+                .and_then(|p| map_get(&p, "id").and_then(|i| i.as_i64())).unwrap();
+            (id, m.hidden.get(KEY).and_then(|v| v.as_i64()))
+        };
+        // She has no hair in this slot, he does: every seed gives the child his, not a coin toss -- this is the
+        // "child came out bald" case. And her nothing is carried: it is recessive, not thrown away.
+        for seed in 0..32u64 {
+            assert_eq!(run(seed, Default::default(), 0, 12), (12, Some(0)), "seed {seed}");
+            assert_eq!(run(seed, Default::default(), 12, 0), (12, Some(0)), "seed {seed}, the other way round");
+        }
+        // Both have a part: nothing is dominant here, the ordinary draw decides, so both outcomes still happen.
+        let seen: std::collections::BTreeSet<i64> = (0..32u64).map(|s| run(s, Default::default(), 7, 12).0).collect();
+        assert_eq!(seen, [7, 12].into_iter().collect(), "two real parts are still drawn: {seen:?}");
+        // Both have nothing: she has nothing, and nothing to carry either.
+        assert_eq!(run(1, Default::default(), 0, 0), (0, None));
+
+        // The nothing is not thrown away, it is recessive -- and recessive means it shows when **both** sides give
+        // it. Two parents who each show a part but carry a nothing have children with no hair in that slot now and
+        // then, which is the grandparents' trait coming back.
+        let carriers: BTreeMap<String, Value> = [(KEY.to_owned(), Value::from(0))].into_iter().collect();
+        let got: std::collections::BTreeSet<i64> =
+            (0..64u64).map(|s| run(s, (carriers.clone(), carriers.clone()), 12, 12).0).collect();
+        assert!(got.contains(&0), "a carried nothing must be able to show again: {got:?}");
+        assert!(got.contains(&12), "and the part still shows the rest of the time: {got:?}");
+        // Against a parent who has a part on both of her alleles it never shows -- that is the whole point of
+        // calling it recessive, and it is why the child is not bald half the time any more.
+        let only_her: std::collections::BTreeSet<i64> =
+            (0..64u64).map(|s| run(s, (carriers.clone(), BTreeMap::new()), 12, 12).0).collect();
+        assert_eq!(only_her, [12].into_iter().collect(), "one carrier is not enough: {only_her:?}");
+
+        // Only the named fields treat 0 as nothing: head 0 is a real head, and `foregroundEyes` 0 is a setting off.
+        assert!(present_over_absent("hair.parts.3.id", &Value::from(0), &Value::from(9)).is_some());
+        assert!(present_over_absent("face.moleId", &Value::from(0), &Value::from(9)).is_some());
+        assert!(present_over_absent("face.headId", &Value::from(0), &Value::from(9)).is_none(), "head 0 is a head");
+        assert!(present_over_absent("face.foregroundEyes", &Value::from(0), &Value::from(1)).is_none());
+        // A name says it plainly, whatever the field.
+        assert_eq!(present_over_absent("x.y", &Value::from("なし"), &Value::from("a bow")), Some(true));
+        assert_eq!(present_over_absent("x.y", &Value::from("a bow"), &Value::from("")), Some(false));
+    }
+
+    /// A gene she does not show she still carries, and it can show again in her own children. The draw happens only
+    /// where something is carried, so two ordinary cards make the child they always made.
+    #[test]
+    fn a_carried_gene_can_show_again_in_the_next_generation() {
+        const KEY: &str = "face.pupil.id";
+        let face = |id: i64| Value::Map(vec![("pupil".into(), Value::Map(vec![("id".into(), Value::from(id))]))]);
+        let id_of = |v: &Value| map_get(v, "pupil").and_then(|p| map_get(p, "id")).and_then(|i| i.as_i64()).unwrap();
+        let carrying = |pairs: &[(&str, i64)]| -> BTreeMap<String, Value> {
+            pairs.iter().map(|(k, v)| ((*k).to_owned(), Value::from(*v))).collect()
+        };
+        let run = |seed: u64, carried: (BTreeMap<String, Value>, BTreeMap<String, Value>), a: i64, b: i64| {
+            let mut m = Mixer { rng: Rng(seed), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(),
+                groups: BTreeMap::new(), carried, contributed: BTreeMap::new(), hidden: BTreeMap::new(), surfaced: Default::default() };
+            let child = m.mix("face", "", &face(a), &face(b));
+            (id_of(&child), m.hidden.get(KEY).and_then(|v| v.as_i64()), m.contributed.len())
+        };
+
+        // Two ordinary cards: she shows one parent's pupils and carries the other's, and **nothing was drawn for
+        // the carrier** (`contributed` empty) -- that is what keeps a seed making the same child as before.
+        for seed in 0..32u64 {
+            let (shown, hidden, draws) = run(seed, Default::default(), 3, 8);
+            assert!(shown == 3 || shown == 8, "{shown}");
+            assert_eq!(hidden, Some(if shown == 3 { 8 } else { 3 }), "the allele she did not show is the one she carries");
+            assert_eq!(draws, 0, "a pair that carries nothing must not draw");
+        }
+
+        // Her mother shows 3 and carries 8 (from the grandparents); the father shows 5. The child can show 8 --
+        // a gene neither of her parents shows -- and whatever happens it is one of the three alleles in play.
+        let mut seen: std::collections::BTreeSet<i64> = Default::default();
+        for seed in 0..64u64 {
+            let (shown, _, _) = run(seed, (carrying(&[(KEY, 8)]), BTreeMap::new()), 3, 5);
+            assert!([3, 5, 8].contains(&shown), "an allele out of nowhere: {shown}");
+            seen.insert(shown);
+        }
+        assert!(seen.contains(&8), "a carried allele must be able to show again: saw {seen:?}");
+        assert!(seen.contains(&5) && seen.contains(&3), "and the shown ones still do: saw {seen:?}");
+
+        // Both show the same and one carries another: the pair can still be two different alleles, so what she
+        // does not show is carried on.
+        let (shown, hidden, _) = run(7, (carrying(&[(KEY, 8)]), BTreeMap::new()), 3, 3);
+        assert!(shown == 3 || shown == 8);
+        assert_eq!(hidden, Some(if shown == 3 { 8 } else { 3 }));
+
+        // Carried alleles travel as `okDn` does: what `alleles_record` writes, `carried_alleles` reads back.
+        let hidden: BTreeMap<String, Value> = carrying(&[(KEY, 8), ("face.head.id", 2)]);
+        let record = alleles_record(&hidden);
+        assert_eq!(record["face.pupil.id"], serde_json::json!(8));
+        assert_eq!(record["face.head.id"], serde_json::json!(2));
+
+        // The retry that saves a child who cannot be opened (`file::breed_whole`) must be able to get rid of a
+        // resurfaced allele: a forced field uses what the parents show, never what they carry.
+        let mut m = Mixer { rng: Rng(1), picks: BTreeMap::new(), sources: BTreeMap::new(),
+            forced: [(KEY.to_owned(), true)].into_iter().collect(), groups: BTreeMap::new(),
+            carried: (carrying(&[(KEY, 8)]), BTreeMap::new()), contributed: BTreeMap::new(), hidden: BTreeMap::new(), surfaced: Default::default() };
+        assert_eq!(id_of(&m.mix("face", "", &face(3), &face(5))), 5, "forced takes the father's own value");
+        assert_eq!(m.contributed.len(), 0, "and does not draw a carrier at all");
+
+        // Only the body, face and hair carry: a personality option resurfacing is noise, not a trait.
+        let mut m = Mixer { rng: Rng(1), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(),
+            groups: BTreeMap::new(), carried: (carrying(&[("parameter.personality", 8)]), BTreeMap::new()),
+            contributed: BTreeMap::new(), hidden: BTreeMap::new(), surfaced: Default::default() };
+        let _ = m.mix("parameter", "", &Value::Map(vec![("personality".into(), Value::from(3))]),
+            &Value::Map(vec![("personality".into(), Value::from(5))]));
+        assert_eq!(m.contributed.len(), 0, "parameters do not carry");
+    }
+
+    fn mixer(seed: u64, picks: &[(&str, bool)]) -> Mixer {
+        Mixer { rng: Rng(seed), picks: picks.iter().map(|(k, v)| ((*k).to_owned(), *v)).collect(),
+            sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new(), carried: Default::default(), contributed: BTreeMap::new(), hidden: BTreeMap::new(), surfaced: Default::default() }
+    }
+
+    /// A `KKEx` with ABMX data for the named bones, each scaled `s` on all three axes.
+    fn abm(bones: &[(&str, f32)]) -> Value {
+        let mut kkex = Value::Map(Vec::new());
+        let list: Vec<Value> = bones.iter().map(|(name, s)| Value::Array(vec![(*name).into(),
+            Value::Array(vec![abmx_data_value(&[*s, *s, *s, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])]), Value::from(0)])).collect();
+        abmx_write(&mut kkex, &list);
+        kkex
+    }
+    /// The x scale of each bone of a `KKEx`, read back through the production decoder (`abmx::decode`), which is also
+    /// what proves the ext 99 / LZ4 blob `abmx_write` makes is the shape the game and the card reader read.
+    fn abm_scales(kkex: &Value) -> Vec<(String, f32)> {
+        let plugin = map_get(kkex, ABMX).expect("ABMX kept");
+        let data = match plugin { Value::Array(a) => a[1].clone(), rest => rest.clone() };
+        let raw = map_get(&data, "boneData").and_then(|v| v.as_slice()).expect("boneData");
+        crate::abmx::decode(raw).into_iter().map(|b| (b.name, b.coord[0].scale[0])).collect()
+    }
+
+    #[test]
+    fn the_bones_blend_and_a_bone_only_one_parent_moved_comes_partway() {
+        // Both parents moved the bone: hers 1.0, his 2.0, so the child is somewhere between, neither parent's value.
+        let (mut base, other) = (abm(&[("cf_j_bust00_L", 1.0)]), abm(&[("cf_j_bust00_L", 2.0)]));
+        abmx_bones(&mut base, &other, &mut mixer(1, &[]));
+        let x = abm_scales(&base)[0].1;
+        assert!(x > 1.0 && x < 2.0, "blended between the parents, got {x}");
+
+        // Only she moved it (his card has no ABMX at all): it blends against the default, so the child keeps part of
+        // her deviation -- not all of it, and not none of it.
+        let mut base = abm(&[("cf_j_bust00_L", 2.0)]);
+        abmx_bones(&mut base, &Value::Map(Vec::new()), &mut mixer(2, &[]));
+        let x = abm_scales(&base)[0].1;
+        assert!(x > 1.0 && x < 2.0, "blended against the default, got {x}");
+
+        // Only he moved it: the bone is in the child even though the base parent never had it.
+        let mut base = Value::Map(Vec::new());
+        abmx_bones(&mut base, &abm(&[("cf_j_bust00_L", 2.0)]), &mut mixer(3, &[]));
+        let bones = abm_scales(&base);
+        assert_eq!(bones.len(), 1, "{bones:?}");
+        assert!(bones[0].1 > 1.0 && bones[0].1 < 2.0, "{bones:?}");
+
+        // Neither has any: nothing is written, so a card with no ABMX does not grow one.
+        let mut base = Value::Map(Vec::new());
+        abmx_bones(&mut base, &Value::Map(Vec::new()), &mut mixer(4, &[]));
+        assert!(map_get(&base, ABMX).is_none(), "{base:?}");
+
+        // A bone both moved back to the default is dropped rather than kept as a row of 1s.
+        let mut base = abm(&[("a", 1.0), ("cf_j_bust00_L", 2.0)]);
+        abmx_bones(&mut base, &abm(&[("a", 1.0), ("cf_j_bust00_L", 2.0)]), &mut mixer(5, &[]));
+        assert_eq!(abm_scales(&base).iter().map(|b| b.0.as_str()).collect::<Vec<_>>(), ["cf_j_bust00_L"]);
+
+        // **Never outside the two parents**, so there is no range to clamp to and none is invented: the weight is
+        // between 0.25 and 0.75 of the way from one value to the other, with no mutation term (the shape sliders have
+        // one, `Mixer::blend(shape: true)`, and those are clamped there). Both ends are values a real card already
+        // has, so the child's is a proportion neither parent exceeds -- even for two body shapes as far apart as
+        // 0.2 and 3.0. The project's own sanity bounds (`editor_mods::valid`) are what the result is held to.
+        for seed in 0..64u64 {
+            let mut base = abm(&[("cf_j_bust00_L", 0.2)]);
+            abmx_bones(&mut base, &abm(&[("cf_j_bust00_L", 3.0)]), &mut mixer(seed, &[]));
+            let x = abm_scales(&base)[0].1;
+            assert!((0.2..=3.0).contains(&x), "seed {seed} left the parents' range: {x}");
+        }
+        let mut base = abm(&[("cf_j_bust00_L", 0.2)]);
+        abmx_bones(&mut base, &abm(&[("cf_j_bust00_L", 3.0)]), &mut mixer(7, &[]));
+        let plugin = map_get(&base, ABMX).unwrap();
+        let data = match plugin { Value::Array(a) => a[1].clone(), rest => rest.clone() };
+        let raw = map_get(&data, "boneData").and_then(|v| v.as_slice()).unwrap();
+        assert!(crate::editor_mods::valid(&crate::editor_mods::EditorMods {
+            abm: crate::abmx::decode(raw), pregnancy: Default::default() }), "the blend must pass the project's own bounds");
+    }
+
+    #[test]
+    fn the_skin_overlays_go_by_group() {
+        // A KSOX section (version 2) painting one PNG per (outfit 0, TexType).
+        let ksox = |layers: &[(i64, &str)]| {
+            let mut rows: Vec<(Value, Value)> = Vec::new();
+            let mut lookup: Vec<(Value, Value)> = Vec::new();
+            for (i, (t, png)) in layers.iter().enumerate() {
+                rows.push((format!("_TextureID_{i}").into(), Value::Binary(png.as_bytes().to_vec())));
+                lookup.push((Value::from(0), Value::Map(vec![(Value::from(*t), Value::from(i as i64))])));
+            }
+            // (one row per TexType under outfit 0: `skin_overlays` reads every pair the table holds)
+            rows.push(("Lookup".into(), Value::Binary(encode(&Value::Map(lookup)))));
+            Value::Map(vec![(KSOX.into(), Value::Array(vec![Value::from(2), Value::Map(rows)]))])
+        };
+        let painted = |v: &Value| -> Vec<(i64, String)> {
+            let Some(plugin) = map_get(v, KSOX) else { return Vec::new() };
+            let data = match plugin { Value::Array(a) => a[1].clone(), rest => rest.clone() };
+            let tex: Vec<(i64, String)> = data.as_map().unwrap().iter().filter_map(|(k, val)| {
+                let id = k.as_str()?.strip_prefix("_TextureID_")?.parse::<i64>().ok()?;
+                Some((id, String::from_utf8_lossy(val.as_slice()?).into_owned()))
+            }).collect();
+            let mut out: Vec<(i64, String)> = Vec::new();
+            for (_, tmap) in map_get(&data, "Lookup").map(unbin).unwrap().as_map().unwrap() {
+                for (t, id) in tmap.as_map().unwrap() {
+                    let png = tex.iter().find(|(i, _)| Some(*i) == id.as_i64()).map(|(_, p)| p.clone()).unwrap();
+                    out.push((t.as_i64().unwrap(), png));
+                }
+            }
+            out.sort();
+            out
+        };
+        // (base is the mother, so a pick of the father means the group comes from the other parent)
+        let skin_his = [("skin", true), ("skin.eyes", false)];
+        let skin_hers = [("skin", false), ("skin.eyes", true)];
+
+        // Both painted both halves of the skin: all of it goes to one parent, and it is that parent's own layers,
+        // not a pixel average of the two -- which would look like no one.
+        let (hers, his) = (ksox(&[(4, "her face"), (3, "her body")]), ksox(&[(4, "his face"), (3, "his body")]));
+        let mut base = hers.clone();
+        skin_overlays(&mut base, &his, false, &mut mixer(1, &skin_his));
+        assert_eq!(painted(&base), vec![(3, "his body".into()), (4, "his face".into())]);
+        let mut base = hers.clone();
+        skin_overlays(&mut base, &his, false, &mut mixer(1, &skin_hers));
+        assert_eq!(painted(&base), vec![(3, "her body".into()), (4, "her face".into())]);
+
+        // Her face and her body are one skin: whatever is drawn, she never wears one parent's face over the other
+        // parent's body (alice's pale face on megumin's cream body, with a seam at the neck -- seed 9111).
+        for picks in [&skin_his, &skin_hers] {
+            let mut base = hers.clone();
+            skin_overlays(&mut base, &his, false, &mut mixer(1, picks));
+            let rows = painted(&base);
+            let whose = |t: i64| rows.iter().find(|(k, _)| *k == t).map(|(_, p)| p.split(' ').next().unwrap().to_owned());
+            assert_eq!(whose(3), whose(4), "face and body came from different parents: {rows:?}");
+        }
+
+        // Only one parent painted anything: drawn to the parent who painted none she is bare, and drawn to the one
+        // who did she has his, even where the base parent had nothing.
+        let mut base = ksox(&[(4, "her face")]);
+        skin_overlays(&mut base, &ksox(&[(3, "his body")]), false, &mut mixer(1, &skin_hers));
+        assert_eq!(painted(&base), vec![(4, "her face".into())], "his body must not be printed under her face");
+        let mut base = ksox(&[(4, "her face")]);
+        skin_overlays(&mut base, &ksox(&[(3, "his body")]), false, &mut mixer(1, &skin_his));
+        assert_eq!(painted(&base), vec![(3, "his body".into())], "her face goes with the skin she did not get");
+
+        // Neither painted anything: a card with no KSOX does not grow one.
+        let mut base = Value::Map(Vec::new());
+        skin_overlays(&mut base, &Value::Map(Vec::new()), false, &mut mixer(1, &skin_his));
+        assert!(map_get(&base, KSOX).is_none(), "{base:?}");
+
+        // The eyes are their own group, and both eyes are one: she cannot take one eye from each parent.
+        let mut base = ksox(&[(7, "her left"), (9, "her right"), (3, "her body")]);
+        skin_overlays(&mut base, &ksox(&[(7, "his left"), (9, "his right"), (3, "his body")]), false,
+            &mut mixer(1, &[("skin.eyes", true), ("skin", false)]));
+        assert_eq!(painted(&base), vec![(3, "her body".into()), (7, "his left".into()), (9, "his right".into())]);
+    }
+
+    /// What is painted on a slot goes with the piece that slot is wearing: the top's overlays and the three masks
+    /// travel with the top, the bottom's with the bottom, and a slot the donor left unpainted ends up unpainted.
+    #[test]
+    fn the_overlays_of_a_slot_follow_the_piece() {
+        let kcox = |body: &str, bra: &str| {
+            let rows = Value::Map(vec![
+                ("BodyMask".into(), Value::from(body)),
+                ("BraMask".into(), Value::from(bra)),
+                ("ct_clothesTop".into(), Value::from(format!("{body} top"))),
+                ("ct_clothesBot".into(), Value::from(format!("{body} bottom"))),
+            ]);
+            let overlays = Value::Map(vec![(Value::from(0), rows)]);
+            Value::Map(vec![(KCOX.into(), Value::Array(vec![Value::from(1),
+                Value::Map(vec![("Overlays".into(), Value::Binary(encode(&overlays)))])]))])
+        };
+        let rows_of = |v: &Value| -> Vec<(String, String)> {
+            let plugin = map_get(v, KCOX).cloned().unwrap();
+            let data = match plugin { Value::Array(a) => a[1].clone(), rest => rest };
+            let overlays = map_get(&data, "Overlays").map(unbin).unwrap();
+            overlays.as_map().unwrap().iter().find(|(k, _)| k.as_i64() == Some(0)).unwrap().1
+                .as_map().unwrap().iter().map(|(k, v)| (k.as_str().unwrap_or("").to_owned(), v.as_str().unwrap_or("").to_owned())).collect()
+        };
+        // The real genes, so the slot lists under test are the ones breeding uses.
+        let gene = |name: &str| *CLOTHES_GENES.iter().find(|g| g.0 == name).unwrap();
+        let (top, bottom) = (gene("top"), gene("bottom"));
+        let at = |rows: &[(String, String)], k: &str| rows.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        // Her top is the other parent's: his top overlays and his three masks come with it, and what is painted on
+        // the slots she still owns stays hers.
+        let mut base = kcox("hers", "her bra");
+        clothes_overlays(&mut base, &kcox("his", "his bra"), &[(0, top)]);
+        let rows = rows_of(&base);
+        assert_eq!(at(&rows, "BodyMask").as_deref(), Some("his"), "{rows:?}");
+        assert_eq!(at(&rows, "BraMask").as_deref(), Some("his bra"), "{rows:?}");
+        // Her paint must not be left on his garment: 安可's cheongsam over the shop's dress, in breeding.
+        assert_eq!(at(&rows, "ct_clothesTop").as_deref(), Some("his top"), "{rows:?}");
+        // Her bottom is still hers, so it keeps her bottom's paint.
+        assert_eq!(at(&rows, "ct_clothesBot").as_deref(), Some("hers bottom"), "{rows:?}");
+        // Only the bottom is his (seed 9001's shape): his bottom paint travels, her top and masks do not move.
+        let mut base = kcox("hers", "her bra");
+        clothes_overlays(&mut base, &kcox("his", "his bra"), &[(0, bottom)]);
+        let rows = rows_of(&base);
+        assert_eq!(at(&rows, "ct_clothesBot").as_deref(), Some("his bottom"), "{rows:?}");
+        assert_eq!(at(&rows, "BodyMask").as_deref(), Some("hers"), "{rows:?}");
+        assert_eq!(at(&rows, "ct_clothesTop").as_deref(), Some("hers top"), "{rows:?}");
+        // He painted nothing on this outfit: every slot his pieces bring ends up unpainted. Leaving her masks there
+        // is what put a hole in her midriff (seed 7107), and leaving her top paint prints it on his garment.
+        let mut base = kcox("hers", "her bra");
+        let bare = Value::Map(vec![(KCOX.into(), Value::Array(vec![Value::from(1),
+            Value::Map(vec![("Overlays".into(), Value::Binary(encode(&Value::Map(vec![(Value::from(0), Value::Map(vec![]))]))))])]))]);
+        clothes_overlays(&mut base, &bare, &[(0, top)]);
+        let rows = rows_of(&base);
+        for slot in ["BodyMask", "BraMask", "ct_clothesTop"] { assert!(at(&rows, slot).is_none(), "{slot} in {rows:?}"); }
+        assert_eq!(at(&rows, "ct_clothesBot").as_deref(), Some("hers bottom"), "{rows:?}");
+        // She painted nothing on this outfit and he did: the row is made, so his paint still reaches his garment.
+        let mut base = Value::Map(vec![(KCOX.into(), Value::Array(vec![Value::from(1),
+            Value::Map(vec![("Overlays".into(), Value::Binary(encode(&Value::Map(vec![]))))])]))]);
+        clothes_overlays(&mut base, &kcox("his", "his bra"), &[(0, top)]);
+        let rows = rows_of(&base);
+        assert_eq!(at(&rows, "ct_clothesTop").as_deref(), Some("his top"), "{rows:?}");
+        assert_eq!(at(&rows, "BodyMask").as_deref(), Some("his"), "{rows:?}");
+        assert!(at(&rows, "ct_clothesBot").is_none(), "{rows:?}");
+        // Nothing taken from him: her overlays are untouched.
+        let mut base = kcox("hers", "her bra");
+        clothes_overlays(&mut base, &kcox("his", "his bra"), &[]);
+        assert_eq!(rows_of(&base).iter().find(|(k, _)| k == "BodyMask").map(|(_, v)| v.as_str()), Some("hers"));
+    }
 
     #[test]
     fn mixing_is_repeatable_and_between_the_parents() {
         let face = |v: f32| Value::Map(vec![("shapeValueFace".into(), Value::Array((0..52).map(|_| Value::F32(v)).collect())), ("headId".into(), Value::from(if v < 0.5 { 1 } else { 2 }))]);
-        let run = |seed| { let mut m = Mixer { rng: Rng(seed), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new() }; m.mix("face", "", &face(0.2), &face(0.8)) };
+        let run = |seed| { let mut m = Mixer { rng: Rng(seed), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new(), carried: Default::default(), contributed: BTreeMap::new(), hidden: BTreeMap::new(), surfaced: Default::default() }; m.mix("face", "", &face(0.2), &face(0.8)) };
         assert_eq!(run(7), run(7));
         let child = run(7);
         let values: Vec<f64> = map_get(&child, "shapeValueFace").unwrap().as_array().unwrap().iter().map(|v| as_f64(v).unwrap()).collect();
@@ -885,14 +1848,14 @@ mod tests {
 
     #[test]
     fn colours_blend_as_one() {
-        let mut m = Mixer { rng: Rng(3), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new() };
+        let mut m = Mixer { rng: Rng(3), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new(), carried: Default::default(), contributed: BTreeMap::new(), hidden: BTreeMap::new(), surfaced: Default::default() };
         let c = |r: f32| Value::Array(vec![Value::F32(r), Value::F32(r), Value::F32(r), Value::F32(1.0)]);
         let out = m.mix("hair", "baseColor", &c(0.0), &c(1.0));
         let v: Vec<f64> = out.as_array().unwrap().iter().map(|v| as_f64(v).unwrap()).collect();
         assert!((v[0] - v[1]).abs() < 0.2 && (v[1] - v[2]).abs() < 0.2 && v[3] == 1.0, "{v:?}");
         // Hair in HSV: red and blue meet as a bright purple, not RGB's darker half.
         for seed in 0..32 {
-            let mut m = Mixer { rng: Rng(seed), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new() };
+            let mut m = Mixer { rng: Rng(seed), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new(), carried: Default::default(), contributed: BTreeMap::new(), hidden: BTreeMap::new(), surfaced: Default::default() };
             let rgb = |r: f32, g: f32, b: f32| Value::Array(vec![Value::F32(r), Value::F32(g), Value::F32(b), Value::F32(1.0)]);
             let out = m.mix("hair", "parts.0.baseColor", &rgb(0.9, 0.1, 0.1), &rgb(0.1, 0.1, 0.9));
             let v: Vec<f64> = out.as_array().unwrap().iter().map(|v| as_f64(v).unwrap()).collect();
@@ -932,7 +1895,7 @@ mod tests {
             clothes_parts(&c).iter().take(4).map(|p| map_get(p, "id").unwrap().as_i64().unwrap()).collect::<Vec<_>>() };
         for seed in 0..64 {
             let (mut mine, theirs) = (blocks([1, 2, 3, 4]), blocks([11, 0, 13, 14]));
-            let mut m = Mixer { rng: Rng(seed), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new() };
+            let mut m = Mixer { rng: Rng(seed), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new(), carried: Default::default(), contributed: BTreeMap::new(), hidden: BTreeMap::new(), surfaced: Default::default() };
             let taken = mix_clothes(&mut mine, &theirs, false, &mut m, &[]);
             let got = ids(&mine);
             // Never undressed: the father wears no bottom, so hers stays. Bra and shorts go together.
@@ -943,7 +1906,7 @@ mod tests {
         }
         // An outfit kept whole: nothing taken.
         let (mut mine, theirs) = (blocks([1, 2, 3, 4]), blocks([11, 12, 13, 14]));
-        let mut m = Mixer { rng: Rng(3), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new() };
+        let mut m = Mixer { rng: Rng(3), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new(), carried: Default::default(), contributed: BTreeMap::new(), hidden: BTreeMap::new(), surfaced: Default::default() };
         assert!(mix_clothes(&mut mine, &theirs, false, &mut m, &[0]).is_empty());
         assert_eq!(ids(&mine), [1, 2, 3, 4]);
         assert_eq!(failing_outfits("sealing open failed: outfit 4: x | outfit 4 clothes [1] | outfit 12: y"), [4, 12]);
@@ -952,7 +1915,7 @@ mod tests {
         for seed in 0..64 {
             let (base, other) = (blocks([11, 0, 13, 14]), blocks([1, 2, 3, 4]));
             let mut mine = base.clone();
-            let mut m = Mixer { rng: Rng(seed), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new() };
+            let mut m = Mixer { rng: Rng(seed), picks: BTreeMap::new(), sources: BTreeMap::new(), forced: BTreeMap::new(), groups: BTreeMap::new(), carried: Default::default(), contributed: BTreeMap::new(), hidden: BTreeMap::new(), surfaced: Default::default() };
             let taken = mix_clothes(&mut mine, &other, true, &mut m, &[]);
             let skirted = cover_bare_outfits(&mut mine, &base, &other, &taken);
             let got = ids(&mine);

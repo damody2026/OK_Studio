@@ -3093,6 +3093,7 @@ card_loading = "卡片载入中，请稍候再换目录。"
 no_folder_chosen = "没有选择资料夹。"
 busy_ok_card = "转成 OK 卡"
 made_ok_card = "\n已转成 OK 卡（OK 共用资源 + 卡内资源）。"
+made_ok_card_depends = "\n已转成 OK 卡，并保持依赖父母（她自己只放父母没有的部分；要单独带走用「导出完整卡」）。"
 lowpoly_done = "低模已输出：{path}\n{summary}"
 
 [reader.speech]

@@ -176,7 +176,11 @@ unsafe fn okcard_make_impl(game:*const c_char,card:*const c_char,out:*const c_ch
             None=>crate::oklib::remake_ok_card(&lib,&game,std::path::Path::new(&card))?,
         };
         std::fs::write(&out,&bytes).map_err(|e|format!("{out}: {e}"))?;
-        Ok(format!("{digest} parts={parts} pack={pack}"))
+        // `depends=parents` for a bred child kept dependent on her parents (oklib::refresh_dependent_child): the
+        // reader says so on screen, because "saved" must never hide that the card either did or did not stop being
+        // the small one that needs her parents.
+        let depends=if crate::breed::is_dependent(&bytes){" depends=parents"}else{""};
+        Ok(format!("{digest} parts={parts} pack={pack}{depends}"))
     }).unwrap_or_else(|_|Err("okcard: panic".into()));
     match result{Ok(summary)=>{write_err(msg,cap,&summary);0},Err(e)=>{write_err(msg,cap,&e);-1}}
 }

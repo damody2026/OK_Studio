@@ -421,13 +421,18 @@ public:
  void SyncLightingWidgets();
  UFUNCTION() void OnLightingPreset(FString Value,ESelectInfo::Type Type);
  UFUNCTION() void OnLightingRamp(FString Value,ESelectInfo::Type Type);
+ UFUNCTION() void OnLightingStyle(FString Value,ESelectInfo::Type Type);
  UFUNCTION() void OnLightingSlider(float Value);
+ // 渲染風格: the shared render style (ok.RenderStyle, OKHGShading), 原作 or HG. HG has its own cooked parents, so a
+ // change reloads the shown card; the ramp below is the same ok.RenderRamp the street and the render studio use.
+ UPROPERTY() TObjectPtr<class UComboBoxString> LightingStyleCombo;
+ // The style came from -OKRenderStyle= on the command line: it is not saved to GameUserSettings.
+ bool bLightingStyleFromCommandLine = false;
  UPROPERTY() TObjectPtr<class UComboBoxString> LightingPresetCombo;
  UPROPERTY() TObjectPtr<class UComboBoxString> LightingRampCombo;
  UPROPERTY() TObjectPtr<class USlider> LightingYawSlider;
  UPROPERTY() TObjectPtr<class USlider> LightingPitchSlider;
  UPROPERTY() TObjectPtr<class USlider> LightingIntensitySlider;
- UPROPERTY() TObjectPtr<class USlider> LightingAmbientSlider;
  UPROPERTY() TObjectPtr<class USlider> LightingShadeSlider;
  TArray<TPair<class USlider*,class UOKValueField*>> LightingValueLabels;
  TArray<FString> LightingRampKeys;	// parallel to LightingRampCombo's options; "" = the card's own ramp

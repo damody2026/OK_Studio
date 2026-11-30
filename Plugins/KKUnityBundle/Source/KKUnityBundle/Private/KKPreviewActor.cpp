@@ -28,6 +28,7 @@
 #include "Async/Async.h"
 #include "Misc/SecureHash.h"
 #include "KKMainItemPlus.h"
+#include "KKMainOpaquePlus.h"
 #include "KKForgeItem.h"
 #include "KKForgeAlpha.h"
 #include "KKForgeOpaque.h"
@@ -1204,6 +1205,8 @@ static UMaterialInterface* MakePartMaterial(UTexture2D* Tex, const FString& Blen
 	if (GOkCardLoadProfile.bActive) ++GOkCardLoadProfile.MaterialCount;
 	if (ShaderKind == 9 && Shadow && Shadow->NativeItem) return OKMakeMainItemPlusMaterial(*Shadow->NativeItem,false);
 	if (ShaderKind == 8 && Shadow && Shadow->NativeItem) return OKMakeForgeItemMaterial(*Shadow->NativeItem);
+	// MaterialEditor's xukmi/MainOpaquePlus with its own reflection colour (KKMainOpaquePlus.h): its installed program.
+	if (ShaderKind == 2 && Shadow && Shadow->NativeItem && Shadow->NativeItem->Values.Contains(TEXT("__OK_MainOpaquePlus"))) return OKMakeMainOpaquePlusMaterial(*Shadow->NativeItem,false);
 	if (ShaderKind == 2 && Shadow && Shadow->NativeItem && Shadow->NativeItem->Textures.Contains(TEXT("_MainTex"))) return OKMakeForgeOpaqueMaterial(*Shadow->NativeItem);
 	if (ShaderKind == 11 && Shadow && Shadow->NativeItem) return OKMakeForgeAlphaMaterial(*Shadow->NativeItem);
 	if (ShaderKind == 20) return MakeVertexColorMaterial(Blend, bTwoSided, ShadowTint);
@@ -5539,6 +5542,12 @@ static void CollectTextures(FOkSession& Source,bool bPrepareSkeleton,bool bCopy,
   // fields above, not every authored extra slot (which may be unused).
   if(View.shader_kind==2 || View.shader_kind==8 || View.shader_kind==9 || View.shader_kind==11){
    for(const FString& Slot:View.shader_kind==2?OKForgeOpaqueTextureNames():View.shader_kind==8?OKForgeItemTextureNames():View.shader_kind==11?OKForgeAlphaTextureNames():OKMainItemPlusTextureNames())AddSlot(TCHAR_TO_UTF8(*Slot));
+   // A MainOpaquePlus part (KKMainOpaquePlus.h) also binds that program's slots the Forge list has not got.
+   FLinearColor Plus;
+   if(View.shader_kind==2&&Source.MaterialValue(Part,"__OK_MainOpaquePlus",Plus)&&Plus.R!=0.f){
+    const TArray<FString> Forge=OKForgeOpaqueTextureNames();
+    for(const FString& Slot:OKMainOpaquePlusTextureNames())if(!Forge.Contains(Slot))AddSlot(TCHAR_TO_UTF8(*Slot));
+   }
   }else{
    if(View.shader_kind==1 || View.shader_kind==10)AddSlot("_AnotherRamp");
    for(const char* Slot:{"_overtex1","_overtex2","_overtex3"})AddSlot(Slot);
@@ -6761,20 +6770,25 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 			NativeItem.ForgeShadowDistance=ShadowParams.CameraDistance;
 			const bool bForge=View.shader_kind == 8;
 			const bool bAlpha=View.shader_kind == 11;
-			const bool bOpaque=View.shader_kind == 2;
-			for (const FString& Property:bOpaque?OKForgeOpaqueUniformNames():bAlpha?OKForgeAlphaUniformNames():(bForge?OKForgeItemUniformNames():OKMainItemPlusUniformNames()))
+			// MaterialEditor's xukmi/MainOpaquePlus with its own reflection colour: drawn by that program (KKMainOpaquePlus.h),
+			// which takes its own uniforms and textures; every other main_opaque part keeps the Forge program.
+			FLinearColor PlusMark;
+			const bool bPlus=View.shader_kind == 2&&Source.MaterialValue(i,"__OK_MainOpaquePlus",PlusMark)&&PlusMark.R!=0.f;
+			const bool bOpaque=View.shader_kind == 2&&!bPlus;
+			for (const FString& Property:bPlus?OKMainOpaquePlusUniformNames():bOpaque?OKForgeOpaqueUniformNames():bAlpha?OKForgeAlphaUniformNames():(bForge?OKForgeItemUniformNames():OKMainItemPlusUniformNames()))
 			{
 				FLinearColor Value;
 				if (Source.MaterialValue(i,TCHAR_TO_UTF8(*Property),Value)) NativeItem.Values.Add(Property,Value);
 			}
-			for (const FString& Property:bOpaque?OKForgeOpaqueTextureNames():bAlpha?OKForgeAlphaTextureNames():(bForge?OKForgeItemTextureNames():OKMainItemPlusTextureNames()))
+			if (bPlus) NativeItem.Values.Add(TEXT("__OK_MainOpaquePlus"),PlusMark);
+			for (const FString& Property:bPlus?OKMainOpaquePlusTextureNames():bOpaque?OKForgeOpaqueTextureNames():bAlpha?OKForgeAlphaTextureNames():(bForge?OKForgeItemTextureNames():OKMainItemPlusTextureNames()))
 			{
 				const uint8* Bytes=nullptr;int32 Length=0;
 				if (bCookedTextures || !Source.ShaderTexture(i,TCHAR_TO_UTF8(*Property),Bytes,Length)) continue;
 				OkTextureSettings Settings{};const bool bRuntime=Source.TextureSettings(i,TCHAR_TO_UTF8(*Property),Settings);
 				// Native item samplers are immutable. Set fallback metadata before
                 // upload so both authored and fallback textures can be shared.
-                if(!bRuntime){const bool Color=bOpaque?OKForgeOpaqueTextureIsColor(Property):bAlpha?OKForgeAlphaTextureIsColor(Property):(bForge?OKForgeItemTextureIsColor(Property):OKMainItemPlusTextureIsColor(Property));Settings=OkTextureSettings{1,0,0,Color?1:0,0};}
+                if(!bRuntime){const bool Color=bPlus?OKMainOpaquePlusTextureIsColor(Property):bOpaque?OKForgeOpaqueTextureIsColor(Property):bAlpha?OKForgeAlphaTextureIsColor(Property):(bForge?OKForgeItemTextureIsColor(Property):OKMainItemPlusTextureIsColor(Property));Settings=OkTextureSettings{1,0,0,Color?1:0,0};}
                 UTexture2D* Texture=TextureFromPngBytes(Bytes,Length,false,&Settings,true);
 				if (Texture)
 				{

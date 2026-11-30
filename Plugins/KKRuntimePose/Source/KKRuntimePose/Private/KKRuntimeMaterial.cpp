@@ -18,6 +18,8 @@
 #include "Json.h"
 #include "Misc/ScopeLock.h"
 #include "Misc/ScopeExit.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "HAL/Event.h"
 #include "Async/ParallelFor.h"
 #include "RHIGlobals.h"
@@ -254,6 +256,14 @@ static bool CaptureRuntimeMaterials(OkSession* Session,TConstArrayView<FKKRuntim
    if(Metadata->TryGetObjectField(TEXT("material"),SourceMaterial)&&(*SourceMaterial)->TryGetObjectField(TEXT("tex_wraps"),Wraps)&&(*Wraps)->TryGetNumberField(Property,StaticWrap))S.WrapU=S.WrapV=int32(StaticWrap);
    if(ok_part_texture_settings(Session,Part.NativePart,TCHAR_TO_UTF8(*Property),&Raw)==0){S.Filter=Raw.filter;S.WrapU=Raw.wrap_u;S.WrapV=Raw.wrap_v;S.SRGB=Raw.srgb!=0;S.EncodedMips=Raw.mip_policy==1;}
    if(S.Filter<0||S.Filter>2||S.WrapU<0||S.WrapU>2||S.WrapV<0||S.WrapV>2)return Fail(TEXT("Runtime texture settings unsupported"));
+   // OK_MATERIAL_BINDING_AUDIT: each texture's sRGB flag, and the encoded bytes under Saved/MaterialAudit (2026-11-28,
+   // which normal map C039's KKUTS tops sample).
+   static const bool bAudit=!FPlatformMisc::GetEnvironmentVariable(TEXT("OK_MATERIAL_BINDING_AUDIT")).IsEmpty();
+   if(bAudit){
+    UE_LOG(LogTemp,Display,TEXT("OK material texture part=%s property=%s srgb=%d bytes=%d"),*P.Name,*Property,S.SRGB?1:0,Length);
+    FString Safe=P.Name+TEXT("__")+Property;for(TCHAR& C:Safe)if(!FChar::IsAlnum(C)&&C!=TEXT('_'))C=TEXT('_');
+    FFileHelper::SaveArrayToFile(TArrayView<const uint8>(Bytes,Length),*(FPaths::ProjectSavedDir()/TEXT("MaterialAudit")/(Safe+TEXT(".png"))));
+   }
    FString Hash;{FCapturePhase HashPhase(CaptureHashNs);CaptureHashBytes.fetch_add(uint64(Length),std::memory_order_relaxed);
     Hash=FSHA1::HashBuffer(Bytes,Length).ToString();}
    int32 Index=INDEX_NONE;

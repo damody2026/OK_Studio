@@ -386,6 +386,14 @@ bool OKPrepareRuntimeSharedMaterialBinding(const FKKRuntimeMaterialPart& P,const
    if(V.Key==TEXT("_ambientshadowG")||V.Key==TEXT("_ShadowColor")||V.Key==TEXT("_Color")||V.Key==TEXT("_LightColor0"))
     Audit+=FString::Printf(TEXT(" %s=%s"),*V.Key.ToString(),*V.Value.ToString());
   Audit+=FString::Printf(TEXT(" _KanoVerShift=%.3f"),B.Scalars.FindRef(TEXT("_KanoVerShift")));
+  // KKUTS (UTS2) decides lit / shade from these and the textures it was given (2026-11-28, C039's tops all in shade).
+  if(bKKUTSOrKKUSS){
+   for(const TCHAR* Name:{TEXT("_1st_ShadeColor_Step"),TEXT("_1st_ShadeColor_Feather"),TEXT("_2nd_ShadeColor_Step"),TEXT("_2nd_ShadeColor_Feather"),TEXT("_Set_SystemShadowsToBase"),TEXT("_Tweak_SystemShadowsLevel"),TEXT("_Tweak_ShadingGradeMapLevel"),TEXT("_ShadowExtend"),TEXT("_FaceShadowG"),TEXT("_DetailNormalMapScale"),TEXT("_Is_BLD"),TEXT("_Use_BaseAs1st"),TEXT("_Use_1stAs2nd")})
+    if(const float* S=B.Scalars.Find(Name))Audit+=FString::Printf(TEXT(" %s=%.3f"),Name,*S);
+   for(const TCHAR* Name:{TEXT("_BaseColor"),TEXT("_1st_ShadeColor"),TEXT("_2nd_ShadeColor"),TEXT("_WorldSpaceLightPos0")})
+    if(const FLinearColor* V=B.Vectors.Find(Name))Audit+=FString::Printf(TEXT(" %s=%s"),Name,*V->ToString());
+   Audit+=TEXT(" textures=");for(const auto& T:B.Textures)Audit+=T.Key.ToString()+TEXT(",");
+  }
   UE_LOG(LogTemp,Display,TEXT("OK material binding part=%s recipe=%d%s"),*P.Name,int32(Recipe),*Audit);
  }
  if(!Outline&&OKRuntimeSharedMaterialUsesVertexAmbient(Recipe))

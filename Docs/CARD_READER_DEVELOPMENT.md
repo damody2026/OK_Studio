@@ -485,22 +485,248 @@ best＋C5 下，cooked 路徑還有兩段工作和 cooked 材質已準備好的�
 
 只影響目前顯示的角色，設定存在 GameUserSettings 的 `[OpenKoikatsu.ReaderLighting]`，下次開讀卡器沿用（`OKGalleryLightingControls.cpp`）。
 
-- **光影預設**：原作預設、柔和卡通、強對比卡通、側光、逆光、無陰影（平光）；改了下面任一項就變「自訂」。
-- **陰影風格**：角色卡原本的陰影，或原作「圖形設定」的 49 種陰影 ramp（原版 13 種＋mod，`Content/KKPreview/Ramps`，中文名取自街區的 zh-TW `ui.toml`），即時換掉所有材質的 `_RampG`。
+**目前狀態（2026-11-28）**：
+
+| 項目 | 有哪些 | 驗到什麼程度 |
+|---|---|---|
+| 渲染風格 | 原作（Koikatsu，預設）、HG | 兩種都跑過全卡（101 張 CrowdAPNG，每張全部服裝）：都是 101 張全過、真失敗 0（見下方兩節） |
+| 光影預設 | 原作預設、柔和卡通、強對比卡通、側光、逆光、無陰影（平光） | 六種都跑過全卡（2026-11-28，101 張，原作風格）：每張都生效、沒有拍壞，見下方「光影控制的全卡回歸」 |
+| 陰影風格（ramp）、主光角度／亮度、衣服陰影深淺 | 見下方清單 | 每一項都在全卡上單獨改過一次（同上一節）：ramp、水平角、仰角、亮度 0.5／2 每張都生效；衣服陰影只對有 KKUTS 衣服的卡有作用（101 張裡 31 張），其餘 70 張沒作用是對的 |
+
+使用者怎麼切：讀卡器右側「動作與表情」最上方的光影區，先選「渲染風格」（原作／HG，切換會重開目前這張卡），再選「光影預設」或細調下面的滑桿；選的值下次開讀卡器沿用。只想讓這一次的讀卡器用某種風格、不改存檔設定時，用命令列 `-OKRenderStyle=hg` 或 `-OKRenderStyle=koikatsu`。
+
+- **渲染風格**（2026-11-27）：原作（Koikatsu）或 HG，就是街區與 render studio 用的同一個 `ok.RenderStyle`（`Plugins/OKHGShading`）。HG 有自己烘好的材質 parent（`StreetHG06`），材質是建角色時選 parent，所以切換會重開目前這張卡（log：`OK reader render style=hg: reloading the shown card`，接著 `High model cooked shared materials root=…StreetHG06 style=hg`）。換裝快取的資源簽名帶著 `|style=`，另一種風格建的角色不會被沿用。命令列 `-OKRenderStyle=hg|koikatsu`（2026-11-27）只給這一個讀卡器用，不寫回 GameUserSettings（log `OK reader render style=hg from the command line (not saved)`）：全跑要用 HG 時 `reader_jump_check.lua --extra "-OKRenderStyle=hg"`，同一個 checkout 別人之後開的讀卡器仍是原本的風格。
+- **光影預設**：原作預設、柔和卡通、強對比卡通、側光、逆光、無陰影（平光）；改了下面任一項就變「自訂」。不改渲染風格。
+- **陰影風格**：角色卡原本的陰影，或原作「圖形設定」的陰影 ramp（`ok-ramps` 匯出到 `Content/KKPreview/Ramps`，中文名取自街區的 zh-TW `ui.toml`），即時換掉所有材質的 `_RampG`；選的 key 同時寫進共用的 `ok.RenderRamp`。
 - **主光水平角／仰角**：跟著鏡頭的主光（`AKKPreviewActor::KeyLightYaw/KeyLightPitch`），0°／40° 是原作捏人畫面的位置。
-- **主光亮度、環境光**：材質的 `_LightColor0`，與 `_ambientshadowG` 的 rgb、`unity_AmbientSky`、`unity_SHA*` 的倍率（`ApplyLightingScales`，記住每個材質實例原本的值，1 就還原）。
+- **主光亮度**：材質的 `_LightColor0` 倍率（`ApplyLightingScales`，記住每個材質實例原本的值，1 就還原）。
+- **衣服陰影深淺（卡片 UTS shader）**：KKUTS 的 `_1st/_2nd_ShadeColor` 往 `_BaseColor` 內插。
+- **環境光滑桿已移除**（2026-11-27）：讀卡器綁 `_ambientshadowG` 時 alpha 在皮膚是 0、其他家族是 1（`KKRuntimeSharedMaterial.cpp`，捏人畫面沒有投影時），原作程式用這個 alpha 混它的 rgb（a≤0.5 時 2·a·rgb，否則 1-(1-a)(1-rgb)），兩種情況 rgb 都乘不進畫面；1c 實測環境光 0～4 兩張卡都不變（`Saved/Reports/reader-shots-2026-11-19/1c/RESULTS.md`）。舊設定檔的 `Ambient` 鍵不再讀。
 
-AI 操作：`reader_call controls` 列出 `control.LightingPresetCombo`、`control.LightingRampCombo`、`control.LightingYawSlider`、`control.LightingPitchSlider`、`control.LightingIntensitySlider`、`control.LightingAmbientSlider`，用 `control_set` 改；`ui_widgets`／`ui_set` 的鍵是 `OKGalleryWidget/LightingPresetCombo`、`OKGalleryWidget/LightingAmbient` 等。2026-11-14 以 C041 實測：預設、ramp、角度、環境光都即時生效。
+AI 操作：`reader_call controls` 列出 `control.LightingStyleCombo`、`control.LightingPresetCombo`、`control.LightingRampCombo`、`control.LightingYawSlider`、`control.LightingPitchSlider`、`control.LightingIntensitySlider`、`control.LightingShadeSlider`，用 `control_set` 改；`ui_widgets`／`ui_set` 的鍵是 `OKGalleryWidget/LightingStyleCombo` 等，要先切到「設定 › 光影」頁才列得出來。
 
-> **2026-11-19 降級（原句與 11-14 的照片保留不刪）**：上面那句的「環境光即時生效」不成立，「預設有效果」只算部分成立。
-> - 根據：原作著色的環境光只出現在 `max(_LightColor0×0.6+0.4, _ambientshadowG.rgb)` 與色相裡（`KKPreviewActor.cpp:2465-2492`）；讀卡器的 `_ambientshadowG.rgb` 是常數 0.502（`KKPreviewActor.cpp:732`），卡片只給 alpha。
->   所以環境光倍率要 `S > (0.6×主光+0.4)/0.502` 才有作用：主光 1 時要 S > 1.99。調低環境光在任何設定下都看不到變化。
-> - 預設的環境光 0.5（強對比卡通）、0.8（側光）、1.3（逆光）、1.6（柔和卡通）全在門檻以下。這些預設看得到的差異，來自主光角度與亮度、陰影 ramp、衣服陰影深淺，不是環境光。
-> - 11-19 的 1b 批次（`Saved/Reports/reader-shots-2026-11-19/1b/`）實測：環境光 1→0 在身體區域的平均亮度是 148.1→148.1，日誌 `scaled=116`（參數有寫進材質，畫面不變）。
-> - 待修：滑桿改成「提亮量」語義（0 = 不提亮，單調往上），預設值重選到有作用的區間。見 `Docs/ERROR_LOG.md` 2026-11-19「環境光滑桿與預設在讀卡器裡沒有作用」。
-> - **同日 17:00 更正**：上面「調到約 2 以上才會提亮」的推論也被實測推翻。1c 批次（`Saved/Reports/reader-shots-2026-11-19/1c/RESULTS.md`）環境光 4 對兩張卡（C041、C044）都完全不變，連頭髮也沒變，而主光變化同一區域明顯。
->   所以環境光滑桿在讀卡器裡**對畫面沒有作用**，原因不是門檻，還沒找到（候選：寫入的參數沒接到材質圖的輸出）。
+> **2026-11-14 的「預設、ramp、角度、環境光都即時生效」與 11-19 的兩次降級**（原文保留在 git 歷史 `3dbf881de` 之前的版本）：環境光那部分不成立，原因見上；11-19 寫的「門檻 S>1.99」與「材質圖沒接參數」兩個解釋也都錯，11-27 的材質綁定審計（`OK_MATERIAL_BINDING_AUDIT=1`）才看到是 alpha 0／1。
 
+### 渲染風格提交後的全卡回歸（2026-11-27，`c2a008327`）
+
+`Tools/reader_jump_check.lua` 跑全部 101 張 CrowdAPNG（C000–C099、nun_angel），每張全部服裝 ＋ 光影檢查，原作風格；結果與截圖在 `Saved/Reports/yvonne-20261127/`（`fullrun.txt`、`fullrun2.txt`、`fullrun3.txt`）。
+
+| 類別 | 張數 | 說明 |
+|---|---:|---|
+| 通過 | 101 | 其中 C013、C095 是重跑後通過 |
+| 真的失敗 | 0 | |
+| 量表誤報 | 1（C016） | Ahri 的白色狐尾占滿畫面，舊量表白像素 50% 就判「沒有角色」；量表已改成 90% 或平均亮度過 25／235（`69f33f2ee`），全部 3942＋666 張圖重判 0 張 |
+| 環境中止 | 2（C013、C095） | 讀卡器 GPU PageFault，DreamGUI 舊族（Shader Hash `E6753E1EA9F1F20775D8BC0AD963B1EF`），兩次當下都有另一個 Unreal 在跑；機器上只剩一個 Unreal 時重跑都通過。見 `Docs/ERROR_LOG.md` 2026-11-27 |
+
+### HG 風格的全卡回歸（2026-11-27～28）
+
+同一個量表、同樣 101 張，加 `--extra "-OKRenderStyle=hg"`（只給這個讀卡器用 HG，不寫回設定），`--lighting` 改量 `style=hg`（環境光滑桿已移除）；分四段跑（`hg_fullrun.txt`～`hg_fullrun4.txt`，C000／C001–C004／C005–C014／C015–nun_angel），截圖在 `Saved/Reports/yvonne-20261127/hg_images/`（4830 張）。中間兩次停下都是量表在等 slot，不是卡壞了：`--polite` 等一個超過上限、沒在跑 Unreal 的舊 claim，`--fair` 等一個排了隊卻不來拿空 slot 的人；兩處都已修（`7330caa46`、`444b2cfe6`），每段從上一張通過的下一張接著跑，沒有從頭來。
+
+| 類別 | 張數 | 說明 |
+|---|---:|---|
+| 通過 | 101 | 每張全部服裝、光影檢查都過，沒有重試 |
+| 真的失敗 | 0 | |
+| 量表誤報 | 0 | 4830 張截圖用新、舊兩種量表各重判一次（`hg_rejudge.lua` → `hg_rejudge.txt`），都是 0 張 |
+| 環境中止 | 0 | 沒有 GPUCRASH，也沒有其他中止 |
+
+量表為什麼會誤判、HG 下為什麼沒有：
+
+- 量表只看整張圖：檔案小於 150 KB（只剩灰底）、或九成像素全黑／全白、或平均亮度低於 25／高於 235，就當「角色沒畫出來」。舊版是黑或白占五成就判壞。
+- 舊版誤報的實例是原作風格的 C016（Ahri）：白色狐尾占滿畫面，白像素 53～62%，人其實畫得好好的（平均亮度 201～208，輪廓與身體都在）。只要角色本身大面積是白或黑（白毛、白衣、黑長袍），舊量表就會把正常的圖當成空白。
+- HG 的陰影較深，同樣的白色部件亮度被壓下來：C016 在 HG 下白像素只有 3～7%。HG 全部截圖中最白的是 C016 服裝 5（48%，平均 198），最黑的是 C065 服裝 5（21%），最小的檔案是 C099 的光影圖（368 KB），連舊版的五成門檻都碰不到。所以 HG 這一輪「0 失敗」不是量表放寬才得到的。
+- 量表抓得到的只有「沒畫出來」這一類；部件錯位、材質顏色不對、破圖這種角色還在畫面上的問題，量表看不出來，要看截圖。這一輪沒有逐張目視。
+
+### 光影控制的全卡回歸（2026-11-28）
+
+`reader_jump_check.lua --lighting --no-style` 跑同樣 101 張 CrowdAPNG（原作風格、服裝 1）。每張先拍「原作預設」當基準，然後一次只改一樣、拍完就回到原作預設：五個預設；陰影風格換 kk_3（帶邊界線的陰影，預設都沒用到）；主光水平角 90°；仰角 -20°；亮度 0.5 與 2；衣服陰影 0。另外在側光（水平角 90°）下，把卡片原本的 ramp 換成 kk_6（無陰影）再比一次。結果在 `Saved/Reports/yvonne-20261128/`：`light_fullrun.txt` 是每項的數值，截圖在 `light_images/`（5013 張）。
+
+| 類別 | 張數 | 說明 |
+|---|---:|---|
+| 通過 | 101 | 沒有拍壞（全黑、全白、沒有角色），也沒有斷言或載入失敗 |
+| 真的失敗（控制沒生效、方向反了） | 0 | 1313 次量測，判讀為可疑的有 5 項，人眼看過都查清楚了，見下 |
+| 環境中止 | 1 次（C009），重跑通過 | 啟動 C009 時機器上已有 2 個 Unreal（別組換段時前後兩個行程重疊）。已改成等 30 秒再試，不再中止全跑（`reader_jump_check.lua`） |
+
+判準全部是像素，由 `Saved/Reports/yvonne-20261128/light_judge.lua` 對 `light_fullrun.txt` 判：
+
+- **拍壞**：沿用上兩節的量表（檔案 < 150 KB、九成全黑／全白、平均亮度過 25／235），每一張圖都判。
+- **沒生效（NOEFFECT）**：和原作預設的正面圖用 `image_diff` 比，取 24 px 區塊裡差最多的那塊（`tile`），小於 3 就是畫面上哪裡都沒變。不看整張平均：背景占大半，C000 的「無陰影」讓手臂的陰影整塊亮了 17，整張平均卻只有 0.29。
+- **方向**（正面圖的整張平均亮度）：亮度 0.5 要比基準暗 0.5 以上，亮度 2 要亮 0.5 以上；「無陰影」與側光下換 kk_6 不能比對照暗超過 0.15。同一個設定連拍兩次整張平均最多差 0.10，這是噪聲底。
+
+各項的最差區塊差（101 張中最小值／中位數）：柔和卡通 5.9／27.5，強對比卡通 10.0／39.1，側光 14.2／43.2，逆光 16.2／47.1，無陰影 1.8／16.9，kk_3 4.5／23.0，水平角 90° 11.8／43.3，仰角 -20° 4.5／19.5，亮度 0.5 44.6／51.5，亮度 2 10.3／51.8，側光下換 kk_6 7.1／38.1，衣服陰影 0 0.0／0.5。
+
+可疑的 5 項與查到的原因（都不是控制壞了）：
+
+- **衣服陰影 0 在 70 張沒作用**：這個滑桿只改 KKUTS（UTS2）的 `_1st/_2nd_ShadeColor`，這 70 張沒有 KKUTS 衣服（log 的 `scaled=0`，沒有材質被寫）。有 KKUTS 的 31 張作用都很明顯，例如 C039 最差區塊差 128：原作預設下灰上衣、暗紅裙子，拉到 0 變成白上衣、粉紅裙子。
+- **C001、C028「無陰影」正面沒變**（最差區塊 1.8 與 2.5）：正面光下這兩張卡本來就沒有落在陰影裡的地方（C001 卡片自己的陰影色是 0.9，接近不暗），沒有東西可以提亮。側光下換 kk_6 都有變（C001 7.1、C028 12.0），ramp 確實接上了。這就是另外加側光那一項的原因：只看正面，量不出 ramp 有沒有接上。
+- **C031、C076 側光下換 kk_6 整張反而暗了一點**（-0.1、-0.4）：kk_6 整條都是 54.2，就是 kk_1 受光端的亮度。C031 的頸部陰影提亮 192.8 → 197.8，整張的 -0.1 落在噪聲裡。C076 這張卡自己的 ramp 在受光端有一段更亮的高光，「無陰影」把頸部陰影和和服上那道高光一起壓平，整張暗了 0.4。原作換這條 ramp 也一樣。
+- **C097「無陰影」正面暗了 0.2**：基準那張拍到眨眼（眼睛半閉），後面每張都睜著，深色瞳孔讓整張暗了一點。最差區塊 70.6 在眼睛上，水平角 90° 那張也一樣。兩張都睜眼的側光對照裡，kk_6 動了 16.7。
+
+這個判準還有幾個限制：
+- 眨眼會讓最差區塊至少有幾十的差，所以基準剛好拍到眨眼的那張卡，「沒生效」是抓不到的。101 張裡只看到 C097 這一張。
+- 方向檢查只看整張平均。
+- 「動了、方向對」不代表顏色對、陰影位置跟原作一樣，那要另外和原作截圖比。
+- KKUTS 的衣服在原作預設、正面受光時整件都是陰影色（C039 上衣是灰的）：原因查到了，在卡片的法線圖，不是這幾個光影控制，見下一節。
+
+### KKUTS 衣服正面受光也整件是陰影色（2026-11-28 查到原因，11-29 改了兩條預設）
+
+**現象**：C039 的上衣在原作預設下是灰色（陰影色 0.52），胸前那塊亮度 92.3。改主光方向幾乎不會變：側光 89.3，逆光 86.2，光從下方（仰角 -20°）反而亮到 110。照理正面受光的布 N·L 約 0.77，應該是受光色。
+
+**原因**：這些衣服的 MaterialEditor 法線圖覆寫是不透明的圖，alpha 全是 255，轉換之後 x 被讀成 +1。
+- KKUTS 程式是原作 DXBC 逐條翻的，法線圖照 DXT5nm 讀：x 取 alpha，y 取 G。
+- MaterialEditor 的 `normal_convert` 輸出 `(1, g, b, a)`，`push.rs` 照這樣仿，原作 Maker 的傾印對過，見 `ERROR_LOG.md` 的 E-012。
+- 覆寫圖不透明時 alpha=255，x 就變成 +1，法線整片倒向切線方向。正面光算出來的半 Lambert 落在這件衣服的 `_1st_ShadeColor_Step=0.75` 以下，整件就成了陰影色。
+- C039 的上衣覆寫圖是一張灰階圖（R=G=B=116、A=255，卡內嵌 PNG），轉換後是 `(255,116,116,255)`。對照組：身體皮膚的法線圖 alpha≈127（x≈0），是正常的。
+
+**證據**（`OK_MATERIAL_BINDING_AUDIT=1` 開讀卡器）：
+- log 的 `OK material binding` 行，KKUTS 部件多印 step／feather、系統陰影參數、光方向與綁了哪些貼圖。
+- `OK material texture` 行印每張貼圖的 sRGB 旗標，貼圖原樣寫到 `Saved/MaterialAudit/`。
+- C039 上衣：`_1st_ShadeColor_Step=0.75`、Feather 0、`_ShadowExtend=0.75`、`_RampGx` 沒綁（白，系統陰影項是 1）。
+- **對照實驗**：`OK_NORMAL_X_FROM_RED=1`（診斷開關，`clothes_texture.rs`）讓不透明來源的 x 改取 R，其他不變。開關前後，上衣那塊亮度：正面 92.3 → 117.1，側光 89.3 → 92.7，逆光 86.2 → 86.3（逆光本來就該是陰影）。褶邊與裙子的白色部分也都變亮。
+- **同樣情形的卡**：C037、C039、C040 的 KKUTS 部件法線圖 alpha 都是 255；C041 的是 128，正常。全卡回歸裡「衣服陰影 0」動很大的那幾張（C037、C039、C040）都在這一類。
+
+**決定（2026-11-29，刻意比原作亮，不要當 bug 改回去）**：預設改成按來源判斷。整張 alpha 都是 255 的覆寫圖，表示 alpha 裡沒有 x（不是 DXT5nm），這時 x 取 R；alpha 真的帶 x 的圖照舊（`clothes_texture.rs` `convert_runtime_normal_map_rows`，session 快取版本 45）。
+- 原作做的是同一個轉換，原作裡這些衣服很可能也一樣暗。
+- 使用者在 C050 那次說過：KKS 裡 KKUTS 畫得暗，是 KKS 那邊的問題，我們的顏色是對的，不要修成暗色（`CHARACTER_EDITOR_ERRORS.md`）。協調者在使用者不在時照這條拍板。
+- 「x 取 R」也不是自己發明的：它就是 Unity 讀非 DXT5nm 法線圖的 `UnpackNormalmapRGorAG`。
+- x 和 y 放在同一個空間：來源按 sRGB 處理時 G 會線性化，x 也一樣線性化。
+- 要和原作傾印逐點比對時，設 `OK_NORMAL_X_FROM_RED=0` 回到原作的轉換。
+
+**驗證**（`Saved/Reports/yvonne-20261128/normal_ab.lua` → `normal_ab.txt`，每種模式開一個讀卡器、`OK_NOCACHE=1`；每張卡拍原作預設正面、水平角 90° 側光、180° 逆光。`normal_ab_diff.lua` 比 `image_diff` 與畫面中段區域 [0.30,0.25,0.70,0.60] 的平均亮度）：
+- **噪聲底**：同一模式重拍一次，區域平均完全相同（差 ≤0.1）。區塊差偶爾有幾十，是眨眼與物理擺動。所以判準看區域平均。
+- **KKUTS 的卡**（原作轉換 → 新預設的區域平均）：
+  - C039：正面 73.5 → 77.9，側光 61.7 → 64.1，逆光 56.1 → 55.9。
+  - C040：正面 86.5 → 91.0，側光 76.7 → 78.2，逆光 69.5 → 69.3。
+  - C037：正面 136.4 → 137.0，側光 133.0 → 135.0，逆光 144.9 → 145.6。
+  - 逆光幾乎不變，這是對的：背光本來就該在陰影裡。
+- **C041 不是不變的對照組**：它的兩件 KKUTS 衣服法線圖本來就正常（alpha 128），但短褲與尾巴另有不透明的 ME 法線圖。新預設下尾巴的鱗片、短褲的布紋才看得出來，正面 118.6 → 122.3。
+- **沒有 KKUTS 衣服的 10 張對照**（C000–C009）：30 張圖（正面／側光／逆光），區域平均新舊完全相同。正面先前有 4 張是開卡後還沒穩定就拍了，構圖不同，等 `busy=false` 之後重拍。
+
+#### 法線圖不再做 sRGB 解碼（2026-11-29，這一條是**修錯**，不是刻意偏離）
+
+這一節有兩條改動，性質不同，不要混在一起：
+
+| 改動 | 性質 | 回到舊行為 |
+|---|---|---|
+| 不透明的 ME 法線圖 x 取 R（上面） | **刻意比原作亮**：原作做的是同一個轉換。理由是使用者在 C050 的決定 | `OK_NORMAL_X_FROM_RED=0` |
+| 法線圖不做 sRGB 解碼（這裡） | **修正錯誤**：法線圖存的是向量，本來就該線性取樣 | `OK_NORMAL_RAW=0` |
+
+**錯在哪**：
+- ME 覆寫的法線圖以前按 sRGB 處理：轉換時 G／B 先做 sRGB→線性，再以 sRGB 取樣它重新編碼的那份（`OK material texture … _NormalMap srgb=1`），著色器讀到的是線性化後的值。
+- 中性值 128 這樣算出來是 55，y≈−0.57，整片法線往同一個方向倒。KKUTS 衣服正面受光也落在陰影裡，這是另一半的原因。
+- 原作是線性色彩空間（`m_ActiveColorSpace=1`），ME 把 PNG 當一般 sRGB 貼圖載入，所以原作大概也有這個錯。
+- 現在轉換時不做線性化，著色器讀到的就是存進去的值（`clothes_texture.rs` `normal_raw`，session 快取版本 46）。皮膚自己的法線圖本來就是 linear 取樣，不受影響。
+- `cargo test` 原本有兩個測試斷言舊的線性化，改成斷言新行為。另外新增一個測試，鎖住「不透明來源 x 取 R」。
+
+**哪些卡會變、變多少**：
+
+- 只有帶 ME 法線覆寫的卡會變。CrowdAPNG 101 張裡有 **67 張**帶 ME 法線覆寫（任一套服裝，`Saved/Reports/yvonne-20261129/me_normals.txt`，用 `me_normals.lua` 掃；C093 第一次漏掃，補掃後確認沒有）。
+- 另外 **34 張**沒有 ME 法線覆寫，不會變：C002、C006–C009、C011–C014、C022–C024、C031–C033、C066–C071、C075、C079、C083–C085、C089–C094、C096、nun_angel。
+- 實測方法：服裝 1，原作預設的正面、側光（水平角 90°）、逆光（180°），比畫面中段區域 [0.30,0.25,0.70,0.60] 的平均亮度。同模式重拍的噪聲底 ≤0.1。舊行為用 `OK_NORMAL_RAW=0`。
+
+| 卡（類別） | 正面 | 側光 | 逆光 |
+|---|---|---|---|
+| C039（KKUTS） | 77.9 → 107.8 | 64.1 → 66.7 | 55.9 → 55.4 |
+| C040（KKUTS） | 91.0 → 121.0 | 78.2 → 81.0 | 69.3 → 68.8 |
+| C037（KKUTS） | 137.0 → 152.6 | 135.0 → 136.4 | 145.6 → 149.2 |
+| C041（KKUTS） | 122.3 → 140.0 | 118.6 → 117.7 | 110.2 → 110.7 |
+| C001（非 KKUTS，有 ME 法線） | 180.0 → 181.9 | 179.6 → 181.0 | 179.4 → 179.4 |
+| C034（非 KKUTS，有 ME 法線） | 103.7 → 105.3 | 98.1 → 99.0 | 96.5 → 97.1 |
+| C003、C010、C016、C072（非 KKUTS，有 ME 法線） | 不變 | 不變 | 不變 |
+| C002、C006–C009、C011–C013（沒有 ME 法線） | 不變 | 不變 | 不變 |
+
+- C003、C010、C016、C072 這四張不變，是因為它們的 ME 法線覆寫不在服裝 1，或落在畫面上看不出的部件。
+- 變化最大的是 KKUTS 衣服的正面：C039、C040 的上衣從灰變白、暗紅裙子變粉紅，只剩褶子裡有陰影。
+- 一般衣服只會在有法線起伏的地方亮一點、細節多一點。逆光幾乎都不變。
+
+#### 和原作 Maker 對照：兩條都開最接近原作（2026-11-29）
+
+判準是和原作比，不是亮度升降。一次只開一條，四種組合同角度各拍一張，和原作 Maker 的實拍並排：
+
+- 讀卡器：`normal_ab.lua`，原作預設、正面，`visold`（兩條都關：`OK_NORMAL_RAW=0 OK_NORMAL_X_FROM_RED=0`）、`visxr`（只 x 取 R：`OK_NORMAL_RAW=0`）、`visraw`（只不做 sRGB 解碼：`OK_NORMAL_X_FROM_RED=0`）、`visnew`（兩條都開，預設）。
+- 原作：臨時 BepInEx 外掛自動進 Maker、載卡、切服裝，關掉 UI 與相機控制後從角色正面截螢幕（含後處理），用完即移除。原始碼與截圖只留本機：`Saved/Reports/yvonne-20261129/maker/`（`MakerShot.cs`、`screen/`）；並排圖 `Saved/Reports/yvonne-20261129/four_<卡>.png`。截圖拍到原作角色，不進版控。
+
+| 卡 | 原作 Maker | 兩條都關 | 只 x 取 R | 只不做 sRGB 解碼 | 兩條都開（預設） |
+|---|---|---|---|---|---|
+| C041 抹胸／短褲 | 淺灰到白 | 中灰 | 灰、帶光澤 | 中灰 | 淺灰到白，**最像** |
+| C039、C040 裙子 | 粉橘紅，褶子裡較深 | 暗紅 | 暗紅 | 紅、略亮 | 粉橘紅，**最像** |
+| C043 連衣裙 | 白到淺灰 | 中灰 | 銀灰、皺褶光澤過強 | 中灰 | 白到淺灰，**最像** |
+
+- 單開任一條都只差一點，兩條一起開才到原作的亮度：兩個錯（x=+1、y 被線性化）各自都會把法線推離表面，修一條還剩另一條。
+- 所以兩條都維持預設開。
+- 使用者 10-17 在 Maker 拍的 C041（`mesh_dump` 裡的 SnowShot）抹胸是深灰，和今天的實拍不同；以今天同一個外掛連拍、和讀卡器同角度的這批為準。那張比較暗，原因沒查（可能是當時的光照或濾鏡設定）。
+- **這批原作截圖的限制**：
+  - 只有第一張載入的 C041 頭髮正確。
+  - 之後換卡時頭髮沒跟著重載，都還是 C041 的粉紅髮。所以只比衣服，頭髮不算。
+  - C041 是第一張，整張可信，結論以它為主。
+- **另外看到的，後來查清（2026-11-29）**：
+  - C045「少了原作的黑色馬甲與掛飾」**不是問題**：這張是批次連拍的第二張以後，和頭髮一樣留著上一張卡的東西。C045 單獨開一次原作重拍（`Saved/Reports/yvonne-20261129/maker/c045/`），服裝 0 就是白旗袍，沒有馬甲和掛飾，和讀卡器一致。所以**批次連拍裡第一張以外的卡，衣服也不能信**，只能用單獨開一次拍的。
+  - C045 白旗袍腹部的暗斑：單獨重拍的原作旗袍是半透明白，腹部沒有暗斑，讀卡器兩條都開時有，還沒修。
+    - 原作的旗袍（`clothes_a`）是 `Shader Forge/main_alpha`，看得到底下的身體。
+    - 讀卡器畫得幾乎不透明，腹部有大塊深灰，像是法線造成的。
+    - 歸在 ME 法線／Forge alpha 那一類，和這次的缺件、反射色無關。
+  - C041 頭髮亮粉**不是問題**：原作 Maker 單獨開 C041 實拍（`maker/c041all/`、`maker/mat/`）也是亮粉，和讀卡器相近；10-17 的 SnowShot 比較暗是那張的問題，撤掉待查。
+### 大腿破圖的對照開關
+
+`OK_SKIP_COPY_BODY_MATERIAL=1`（診斷用）讓開卡跳過 `KK_CopyChaBodyMat` 的移植，log 記 `copy body material skipped … targets=N`，套用時記 `copy body material -> <部件>`。同一個執行檔開、關各拍一次就是大腿修正的陽性對照：C041 服裝二關掉時兩條大腿是白色緊身褲狀的面夾著膚色方塊，開著時是連續膚色（`Saved/Reports/yvonne-20261127/`）。
+
+**和原作對照，結案（2026-11-29）**：
+- 原作的做法：用上面那個臨時 Maker 外掛，C041 單獨開一次原作，七套服裝各拍正面腿部。讀卡器的「服裝 2」對應原作的第 2 套（coordinate 1），大腿上的腿環在同一側，尾巴也相同。
+- 讀卡器的做法：用目前的版本、原作預設光，拍同一套服裝的正面。
+- 結果：兩邊的大腿都是連續膚色，深淺接得上，沒有白色緊身褲面或膚色方塊。
+- 證據只留本機：
+  - 並排圖 `Saved/Reports/yvonne-20261129/thigh_compare.png`
+  - 原作七套 `Saved/Reports/yvonne-20261129/maker/c041all/`
+  - 拍到原作角色，不進版控。
+- **同一套服裝另外對不上、跟大腿無關的地方**（2026-11-29 分成兩類查）：
+  - **部件沒載入：外套**。已修，見下方「StripAll 之後跨類別取錯衣服」。
+  - **顏色／材質取錯：比基尼（原作粉紅，讀卡器白）、腿環（原作棕色皮革，讀卡器黑）**。同一個原因，見下方「xukmi/MainOpaquePlus 沒有實作」，還沒修。
+  - 尾巴：原作深灰帶粉尖，讀卡器偏黑、同樣粉尖，只是明暗差，不算另一個問題。
+  - 鞋：**不是問題**。重轉後的卡腿部特寫是粉色涼鞋，和原作一致（2026-11-29）。舊卡腳邊的海豹就是外套那格錯拿的頭飾 `ぷよアザラシ`。
+
+#### StripAll 之後跨類別取錯衣服（2026-11-29，已修）
+
+- **症狀**：C041 服裝 2 少了外套，多出一隻海豹頭飾。
+- **原因**：
+  - 卡片的上衣是 `kks.co_top_70`（類別 105，id 343）。
+  - 遊戲的 `[KKS]KK_Backport_Compatibilty.zipmod` 對這個 GUID 做 StripAll：拿掉 GUID、保留數字 id，id 照原欄位類別解析。
+  - 我們的 `ChaListCatalog::get_slot`（`list.rs`）在本類別找不到時，會退到「任何類別、同 id、類別最小的」。結果拿到類別 122 的 343（海豹頭飾），而 mod 清單裡類別 105 的 343（`肩落としジャケット`）沒被用到。
+- **修正**：`accessories.rs` `select_card_clothes` 對沒有封存檔的衣服欄位，只收本類別的答案；跨類別的就改問 mod 目錄（`mod_catalog.get(cat, slot)`），再退原版。問題仍走 `get_slot`，所以舊 OK 卡 `okLt` 裡記的 `cat-slot` 答案照樣能用。測試 `clothes_selection_tests::clothing_slot_without_archive_stays_in_its_category`。
+- **受影響的卡**：審計全部 101 張的每套服裝（`Saved/Reports/yvonne-20261129/parts/audit.lua`、`audit.txt`）：C037、C038、C041、C042、C048、C049、C051、C052、C053、C055、C057、C063、C064、C065，共 14 張。都是同一類：上衣 `kks.co_top_70`／`kks.co_top_73` 被 StripAll。
+- **舊 OK 卡要重轉**：卡的 `okLt` 只記了錯的那個答案，新程式問到 mod 目錄時找不到，卡片打不開（`okLt cat 105 343`）。這 14 張要從原始卡重轉。
+
+#### xukmi/MainOpaquePlus 沒有實作（2026-11-29，讀卡器已接上，見下一節）
+
+- **症狀**：C041 服裝 2 的比基尼、腿環顏色不對。
+- **原作的材質**：Maker 裡傾印每個 renderer 的材質（`maker/mat/*_materials.tsv`）。
+  - 比基尼 `BT40_48`、`BBV1&2`、腿環 `O_chocker` 都被卡片的 Material Editor 換成 `xukmi/MainOpaquePlus`。
+  - 主貼圖是白的，顏色來自反射：`_ReflectCol≈(0.93,0.61,0.66)`、`_Reflective=0.75`、`_ReflectiveBlend=1`。
+- **我們的做法**：`me_shader_registration_in_tree` 只放行 `xukmi/MainItemPlus`，其他 `xukmi/` 一律當成沒註冊，材質留在 Forge `main_opaque`（kind 2）。Forge 沒有反射項，所以白貼圖就畫成白的。
+- **影響面**：原始卡找得到的 60 張裡，30 張用了 `MainOpaquePlus`（`parts/xukmi_count.lua`）。多數沒有設反射色，看不出差別。
+- **要修得照 `MainItemPlus` 的做法**：從安裝的 Vanilla Plus 轉一份 `MainOpaquePlus` 的 DXBC 程式（`Tools/shader_program_codegen.lua`），接 C++ 材質、session 的 shader kind 與屬性綁定。
+
+#### 讀卡器用原作 MainOpaquePlus 程式畫（2026-11-29）
+
+- **範圍**：只有「卡片的 Material Editor 把材質換成 `xukmi/MainOpaquePlus`，而且給了自己的 `_ReflectCol`」的材質。
+  - 沒設反射色的卡維持原樣。MainOpaquePlus 本身預設 `_ReflectiveBlend=0.05`，全換會讓 30 張卡都變。
+  - 只有讀卡器（編輯器建置）。打包的街區、工作室仍用 Forge `main_opaque` 的共用母材質，沒有變。
+- **程式**：`Tools/generate_mainopaqueplus.lua` 從 `[xukmi][KKS] Vanilla Plus v1.7.2.zipmod` 的 shader bundle 轉出 Forward（blob 6）與 Outline（blob 1）。
+  - 產物：`Plugins/KKUnityBundle/.../Shaders/MainOpaquePlus{Program.inl,Bindings.inl,Bindings.json}`；DXBC 與反組譯留在本機 `Saved/ShaderDxbcVanillaPlus/MainOpaquePlus/`。
+  - 同一支腳本換成 `xukmi/MainItemPlus` 轉出來的程式本體，和版控裡的 `MainItemPlusProgram.inl` 一字不差（只有檔頭與符號名不同），所以轉法與 MainItemPlus 一致。
+- **接線**：
+  - Rust `accessories::mark_main_opaque_plus`（`push_meshes` 呼叫）：條件成立時，在 Forge 替身材質上加值 `__OK_MainOpaquePlus=1`。shader kind 仍是 2，其他地方都不受影響。`SESSION_CACHE_REVISION` 47。
+  - UE `KKMainOpaquePlus.cpp`：照 `KKMainItemPlus.cpp` 畫。自己的命名空間與函式名，避免 unity build 合併時撞名；外框推遠量共用 `ok.OutlinePushBack`。
+  - `KKPreviewRuntimeMaterials.inl`：編輯器裡有這個值的部件不用共用母材質，改走部件自己的材質圖。
+  - `KKPreviewActor.cpp`：收它自己的 uniform／貼圖，然後用 `OKMakeMainOpaquePlusMaterial` 畫。
+- **驗證**（讀卡器，原作預設光，正面；原作 Maker 每張卡單獨開一次實拍）：
+  - C041 服裝 2 的比基尼：白 → 粉，和原作一致。
+  - C057 服裝 1 的項圈：白 → 灰，接近原作的灰銀色。
+  - C047 服裝 1 的項圈：白 → 米白，和原作差不多。
+  - 沒有被標記的 10 張（C000、C001、C003、C010、C015、C020、C021、C030、C034、C046）和改動前的同條件截圖比，差異都 ≤1。C001、C021、C034、C046 都有 MainOpaquePlus 但沒設反射色。C046 只有眼睛不同，是兩次截圖眨眼的時間點不同。
+  - 證據只留本機：`Saved/Reports/yvonne-20261129/maker/plus/`、`maker/mat/`，以及 `Saved/Reports/yvonne-20261128/normal_ab.txt` 的 `visnew`／`zerochk` 兩列。
+- **還沒對上**：
+  - C041 腿環（`O_chocker`，材質 `acs_m_schandbag`）：原作是棕色，讀卡器有走新程式但還是黑的。它和比基尼不同的地方是有 `_AnotherRamp` 貼圖（灰階 8→231），而且 `_AnotherRampFull=1`；原作的棕色看起來是 ramp 中段乘上粉色反射。待查 ramp 的取樣座標。
+  - C057 的外套原作是深灰黑，讀卡器是白色。改動前就是這樣，和這次無關，還沒查。
+  - C098 用中文檔名，經環境變數傳給原作時亂碼，沒拍到。
 ## 拖入角色卡
 
 從檔案總管把角色卡 PNG（原作 KKS 卡或 OK 卡，任何資料夾）拖進 `CardReaderDevelopment.cmd` 開的讀卡器視窗任何位置（卡片牆、3D 預覽、左右面板都可以），左鍵、右鍵拖都行，放開就和按「載入 3D」一樣載入；不在目前清單的卡會加進清單。一次拖多個檔案時只載第一張 PNG。正在載入／套用、還有未套用的修改、在 1 對 1 或工作室畫面時不載入，畫面上方會顯示原因。

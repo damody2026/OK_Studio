@@ -158,3 +158,39 @@ SD42 另外用 1024×576 窗口开一次，载入框完整没被裁掉（`big-sm
   （每趟日志 `import scene export … JSON X MB` 的 X 是 3.6／2.6 MB 对 347.7／297.3 MB）。
   要看的是**同轮差值**，不是绝对值——量测时机器上还有另一个 Unreal，绝对数字本来就偏高，这点原文已经写了。
 - 「同一执行档」目前仍是**断言**：那时还没有 `batch_header.json`。以后每趟写表头，它才变成证据。
+
+## 2026-11-27：光頭的 14 張卡重轉好了（F 組 f-yvonne）
+
+- **上面「本機沒有那些 zipmod」不對。** 2026-11-27 全盤列出 14 774 個 zipmod，`UserData/Studio/scene` 裡帶 `okAb` 的 14 張卡（63-2 四張、SD42 full 十張）缺的 14 個 zipmod 全都在 `D:\KoikatuSunshinezz\mods`（多數另有一份在 `D:\ModpackStage\KKS\mods`）。11-18 只找了 `D:\KoikatuSunshine`、`C:\portable\KoikatuSunshine`、E:、F: 四處，抽查 4 個。
+- 光頭與缺件一一對得上卡內 `okAb`：Belle（63-2 #62／#198）缺 `[makise]zzz-ling.zipmod` 2 個部件就是她的頭髮；SD42 有 3 張缺 `[V-Katsu]Clothes and Hair - Part 1` 的 `vhair02_b/f_02`、3 張缺 `[makise]nv zhu`；其餘是衣服、襪子、紋理。不是配種那條的三個原因（overlay 路徑當 key、子卡 guids 答案、HairDeck 捐贈部件）：那些是開卡時找不到卡內有的資料，這裡是卡一做出來就沒有那些資料。
+- 修法：同一個場景匯入用的指令（`--oklib card-outfit <遊戲> <基礎庫> <卡> <輸出> <服裝> <執行緒>`），遊戲根換成 `D:/KoikatuSunshinezz`，每張照場景裡的服裝重轉。腳本與紀錄：`Saved/Reports/okab-reconvert-20261127/`（`reconvert.lua`、`reconvert.txt`，原卡備份在 `backup/`）。
+  - 輸入要是**去掉 ok* 區塊但留著 `okId` 的卡**：直接給 OK 卡，封卡時會把輸入原本的 `okAb` 原樣帶進新卡（`seal` 的 `known = absent_parts(card)`），缺口照舊；全部去掉又會算出新的 `okId`（`keep_identity` 只在輸入帶 `okId` 或 `okLb` 時沿用）。這兩種都試過，結果都沒換卡、已還原。
+  - 結果：14 張 `okId` 全部不變、`okAb` 全部消失，卡變大（例如 SD42 char_1775 9.1 → 48.7 MB）。char_1273 第一次重轉仍留 2 個缺口，同一個指令重跑就沒了，原因沒查。
+  - `Tools/ok_cards.lua verify`（每張一個新行程、無快取、每套服裝嚴格開卡）：14 張 0 失敗；6 套服裝有 minor 提示（`bra`／`bottom` 指名 99999999），不算失敗。
+  - 實拍：SceneEditor 開 63-2，資源檢查「0 項缺件」（`Saved/OKStudio/mcp_ui/okab-after-63-2.png`），Belle 有頭髮與衣服（`okab-after-63-2-loaded.png`）；修前同一畫面資源檢查 4 項缺件、Belle 光頭（`okab-resources-63-2-win.png`）。
+- **同一批判斷下轉出的其他卡**（全樹掃 `okAb`：`Content/CharacterCards` 0 張，`UserData` 32 張，清單 `Saved/Reports/okab-reconvert-20261127/userdata_okab.tsv`）：
+  - `UserData/Studio/import/` 的 30 張（63-2、65、SD42 full、2026_0221_1637_17_768、Evelyn on Top 的匯入快取；重開同一張原作場景時會沿用）不知道當初用哪套服裝，改用 `--oklib card` 轉全部服裝（`reconvert_list.lua`，原卡在 `backup_list/`）：30 張全修好，`okId` 不變。缺的 zipmod 全在 `D:\KoikatuSunshinezz\mods`（中文檔名的五個要用 PowerShell 才找得到，`cmd dir` 列出來是亂碼）。
+  - `ok_cards.lua verify`（已加 ABSENT 判定）對這 30 張加上場景的 14 張：44 張 0 失敗、0 張 ABSENT。另有 21 套服裝列出沒有來源的物件，其中 severe 6 套：2026_0221 的 `char_170`、`char_363` 服裝 1／2／4 指名 `hair_accessory:200560`，沒有任何 zipmod 提供（服裝本身指名缺件，不是 `okAb`），沒處理。
+  - `UserData/okbreed/` 的 2 張配種卡沒重轉：缺的 `[jq][b2.3]lan_head_v1.0.zipmod` 全盤都沒有；另外三個九泉 zipmod 在 `D:\KoikatuSunshinezz\mods\Sideloader Modpack`。配種卡帶遺傳資料，交給配種那條線決定怎麼重做。
+  - `Saved/` 下另有 117 張帶 `okAb` 的卡，是測試與轉換的中間產物，沒動。
+- 以後碰到 `okAb`：先用 Studio 的資源檢查（U280）或 `okAb` 區塊看缺哪些 zipmod，再全盤找那些檔名（不要只抽查幾個資料夾），找得到就照上面的方法重轉。
+
+
+## 待辦（2026-11-27 留下，都是**缺來源**，不是 `okAb` 轉卡缺件）
+
+兩件都要「找到那個 mod，否則就是開不出來」，不能靠重轉或改程式補。
+
+| 卡 | 缺什麼 | 現況 | 歸屬 |
+|---|---|---|---|
+| `UserData/okbreed/` 的 2 張洛天依配種卡（`…luo_tianyi_2024_7001.png`、`…_7002.png`） | `[jq][b2.3]lan_head_v1.0.zipmod`（頭模） | 全盤找過（D:、C:\portable、E:、F:，PowerShell Unicode 搜尋）都沒有；同卡另缺的三個九泉 zipmod 在 `D:\KoikatuSunshinezz\mods\Sideloader Modpack`。配種卡帶遺傳資料，不能用一般 `--oklib card` 重做 | 配種線（f-breeding） |
+| `UserData/Studio/import/2026_0221_1637_17_768_b0af0c56_cards/char_170.png`、`char_363.png` | 服裝 1、2、4 指名 `hair_accessory:200560`，沒有任何 zipmod 提供（`ok_cards.lua verify` 的 outfit-gaps 判 severe） | 卡片本身指名的物件不存在，重轉也一樣；那幾套服裝少那個頭髮配件 | 找到提供 200560 的 mod 後重轉 |
+
+
+### 2026-11-28：配種那一列已結案，`lan_head` 其實不需要存在
+重新量過（HEAD，F 樹）：那兩張卡是 **11-27 兩個修之前** 配出來的，`okAb` 記的是那一次配種看不到的東西，不是這台機器真的少了什麼。
+- `c17bbe570`（`gamefs` 的 overlay 對同檔名、`names` 相同但在別的資料夾下的條目做別名回退）與 `939e93350`（`tree_answers::lookup_covered` 精確命中也要做聯集）之後，母卡 pack 裡的那些部件查得到了。
+- 用同一對父母、同樣的種子 7001／7002 重配：`ok_cards.lua verify UserData/okbreed` 從「44 cards, **2 failed**」變成「44 cards, **0 failed**」，兩張都沒有 `okAb`；`--oklib hair-check` 兩張都 ok（頭髮是 `hair_a_0`／`hair_b_1` 配件，29845 tris）；`strict-check` 無輸出、exit 0。
+- 父母自己都是乾淨的（`verify` 兩張 ok、沒有 `okAb`），所以資料一直都在卡裡，只是舊的那次配種透過「只用路徑當 key」的 overlay 看不到。
+- 剩下的 `OKGAPS severe`（服裝 5 的 `top:3185 bottom:3186`，7002 另有 `shorts:1234`）是**父卡 `luo_tianyi_2024` 自己就缺**的（它自己服裝 5 缺 `top:3185 bottom:3186 shorts:1234 gloves:3188 accessory:1005 accessory:3120`），按 `OKBREEDGAPS` 的規則「子女只能缺父母也缺的」，這是對的，不是配種的洞。`breed_hair_sweep.lua -Pair lan.png,luo_tianyi_2024.png` 新配的子女也是 `OKHAIRCHECK ok` ＋ `OKBREEDGAPS ok`。
+
+所以**不要再去找 `[jq][b2.3]lan_head_v1.0.zipmod`**：它沒有也開得出來。以後碰到配種卡報 `okAb`，先確認它是不是在這兩個修之前配的，重配一次再說。（`char_170`／`char_363` 的 `hair_accessory:200560` 那一列不變，那是卡片指名的物件真的沒有來源。）

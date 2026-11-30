@@ -8401,3 +8401,354 @@ OKMODS unanswered guids: 46 wanted, library has no index (library index; the tre
 - 只報告，不停任何程式、不解鎖、不刪 DLL。`go` 的 stdout 契約不變。
 
 **驗證**：`Tools/tests/test_unreal_slot.lua` 24 條全過，原 17 條加新 7 條：同樹編輯器擋、`--game-only` 放行、別棵樹的編輯器不擋、打包遊戲不擋、沒帶專案只警告、訊息點名 slot 持有者、`--tree` 選樹。真實機器上，F 樹的編輯器 pid 69524（f-yvonne-hg，slot1）開著時，從 F 問回 `wait` 並點名，從 F 加 `--game-only` 回 `go`，從 C、E 問都回 `go`。
+## 2026-11-27（f-breed-hair）混搭上衣的配種子女躯干被挖空
+
+**症狀**：alice × megumin（seed 7107）的子女，上半身腰腹整块没画出来，隐藏头发后那块直接透出背景（不是黑
+材质，是身体上的一个洞）。使用者在影片里看到的就是这个。
+
+**原因**：KoiClothesOverlay（`KCOX`）的 `BodyMask` 按「整套服装」存在卡里，它**取代**衣服自带的
+`OverBodyMask`，决定身体哪里不画。配种只搬了衣服 parts、Sideloader 与 Material Editor 的行，没有动
+`KCOX`：孩子以父方（megumin）的套装为底，上衣基因却换成母方（alice）的短夹克，于是留着 megumin 连衣裙的
+`BodyMask`——那张遮罩把整个躯干都挡掉，而短夹克只盖到肋骨，腰腹就成了洞。
+
+**修正**：`Tools/ok-extract/src/breed.rs` 新增 `clothes_overlays`：上衣基因取自另一方时，那套的 `BodyMask`
+也取自那一方（她没有就不留）。其余覆盖层与 `BraMask`／`InnerMask` 仍是底方的。
+
+**量过之后退回的两种做法**（别再走）：
+- 让所有 `ct_*` 覆盖层也跟着基因走：夹克里那层 `cf_m_top_inner04` 没了彩绘，整片变透明，胸口全露。
+- 混搭的那几套干脆把三张遮罩都删掉：洞又回来了——没有 `KCOX` 遮罩时，衣服自带的 `OverBodyMask` 会接管。
+
+**不是 bug 的那部分**：修好以后 seed 7107 的子女仍然胸口裸露，因为这套混搭本身就是「短夹克 + 裙子」，夹克
+底下没有内衬。那是衣服组合的结果，不是绘制错误；要出图就换个 seed（交付用的是 seed 7110，母方上衣没被换掉，
+整套是 megumin 的连衣裙）。
+
+**驗證**：`cargo check --release`（含 `--no-default-features`）、`cargo build --release --bin ok-extract`；
+Unreal `OpenKoikatsu` Development 与 `OpenKoikatsuEditor` 都重编连结成功。读卡器实跑：7107 隐藏衣物／头发后
+身体完整（修正前是洞），7110 三视图正常。截图在 `F:\OpenKoikatsu\Saved\BreedShots1126\`。
+
+## 2026-11-27（f-breed-hair）claim 没拿到 slot 还是照样编译，污染了别人的量测
+
+**做错了什么**：把 `unreal_slot.lua claim` 和 `cargo build` 串在同一行里跑。claim 回的是
+`queued: e-cardload holds the whole machine (60 GB)`，我没看就让后面的编译跑了，8 线程压了约一分钟，E 组那一轮
+开卡量测作废。已经去信让他们重测。
+
+**下次怎么避免**：claim 与要跑的东西分成两次命令；claim 的输出里没有 `slot1`／`slot2` 就不要继续。等 slot 用
+`until ... may-build; do sleep 60; done` 的背景等待，不要把等待和工作写在一起。
+
+## 2026-11-27（f-breed-hair）为了救秃头子女，让 breed 的重试互相翻转，一对卡跑了两小时
+
+**做错了什么**：配种自愈循环里加了「两边发型基因都给不出头发时，改从另一方起建」（`forced` 的
+`card.base`），判断写成 `forced.get(BASE_KEY) != Some(&!bred.from_father)`。`bred.from_father` 会跟着翻，
+条件因此永远成立，`Ok` 分支的 `continue` 又没有次数上限 —— cov01（lan × luo_tianyi_2024）从 01:11 一直在
+原地重开同一张卡，到 03:04 还在跑，一对占了近两小时的 slot。
+
+**怎么避免**：自愈循环里每一种「换一个选择再试」都要是一次性的（一个 `bool`，或记在 `forced` 里但判断用
+「改过没有」而不是「现在的值等不等于想要的值」），而且 `Ok` 分支的 `continue` 也要受 `attempt` 上限管。
+
+**顺带的结论**：这条修法本身也救不了秃头 —— 强制 base＝母、hair＝母 之后 cov01 仍然
+`OKHAIRCHECK fail ... she is bald`，所以整段已撤回，`breed.rs` 回到 c6c4c8db5 的状态。秃头的真因另记：
+母卡 lan 的头发是三个 mod 配件（`hair_a_0`／`hair_b_1`／`hair_c_2`，kind 1／4，各约 3 万面），子女只剩
+`o_acs_back01`；同一次开卡还报母方上衣 bundle `chara/jq/jq_tuxian/兔仙上衣/兔仙上衣.unity3d` 在库里没内容。
+另外她的发型槽是 mod 发 `id=990 "Twilek Head"`，被开卡端当 dummy 跳过（`skip dummy hair id=990`）。
+也就是说问题在配件／资源的继承，不在基因抽选，要从这两条查下去。
+
+## 2026-11-27（f-breed-hair）配種子女禿頭：繼承來的 pack 把同一個 zipmod 記在另一個資料夾下
+
+**症狀**：十對覆蓋裡 4 對子女完全沒有頭髮（`cov01-lan_x_luo2024`、`cov05-march_x_ai`、`cov07-hutao_x_mz`、
+`cov10-klara_x_jeanne`），`--oklib hair-check` 報 `no visible hair part (she is bald)`。母方自己開卡正常，頭髮是
+三個 mod 配件（`hair_a_0`／`hair_b_1`／`hair_c_2`）。
+
+**真因**：卡片把 zipmod 記在它當初讀到的路徑上，而兩張卡不必一致。母卡（當年那個 zipmod 就放在 `mods/` 底下）
+記的是 `mods/[jq][b2.3]lan_head_v1.0.zipmod`，子卡自己的答案走基礎庫的
+`mods/Sideloader Modpack/[jq][B2.3]Lan_head_V1.0.zipmod`。`gamefs` 的 overlay 只用路徑當 key，兩邊永遠碰不到：
+子卡只拿到自己錄下的 4 個條目，母方那幾個配件 bundle（第 2、3、10、11 號）取不到，於是
+`its archive is not on this machine`——而那個檔案本來就不需要存在，資料在 pack 裡。
+
+**修正**：`Tools/ok-extract/src/gamefs.rs` 新增 `overlay_zip`：overlay 取某個 archive 時，把同檔名、同條目清單
+（`names` 相同，確定是同一個 archive）但放在別的資料夾下的條目一起併進來——庫那一側早就有這種別名回退
+（`library_alias`），缺的只是卡片自己 pack 這一側。只改開卡的查找，不必重新配種：原本禿頭的三張子卡直接變
+`OKHAIRCHECK ok`。
+
+**排除過的方向**（別再走）：不是基因抽選——強制 base＝母、hair＝母（母方確實有頭髮）仍然禿；也不是混搭
+弄掉了配件——seed 8102 三件都取母方、完全沒混搭，照樣禿；母卡自交（lan × lan）反而正常，因為兩邊記的路徑一樣。
+
+**自檢補上的兩條**（同一類不會再出現第三次）：`Tools/breed_hair_sweep.lua` 與打包自檢（
+`Tools/package_studio_release.lua`）對每個子女跑 `--oklib outfit-gaps`，**子女缺的東西必須是父母也缺的**
+（`OKBREEDGAPS`）；`hair-check` 只看頭髮，這條才看得到配件與其他部件讀不到。sweep 另加 `-Pair 母.png,父.png`
+可以指名要覆蓋的案例。另補兩個單元測試：`gamefs` 的同名別名併條目、`breed` 的 `BodyMask` 跟著上衣基因走。
+
+## 2026-11-27（f-breed-hair）新加的自檢把卡片當成基礎庫傳進去，整條空轉
+
+**做錯了什麼**：`--oklib outfit-gaps` 的第一個位置參數是基礎庫（和 `strict-check` 一樣），我寫成
+`--oklib outfit-gaps <卡>`，於是卡片被當成庫、沒有卡片要掃，命令什麼都不做就回成功。打包自檢因此印出
+三行 `OKBREEDGAPS ok`，而它的 log 檔是 0 bytes——一條永遠會過的檢查比沒有檢查更糟。
+
+**怎麼發現的**：自檢通過後去看 `Saved/StudioRelease/BreedAcc1127/selfcheck-breed-gaps-child-*.log`，
+三個檔都是 0 bytes。
+
+**下次怎麼避免**：新加的檢查要先在**已知會失敗的輸入上跑一次**，看它真的 fail；通過的那次也要看它的 log
+不是空的、數字不是 0。改好之後本機實測：`lan × luo_tianyi_2024` 的子女 `OKBREEDGAPS fail`（見下一條），
+打包那三對 `ok` 且各自真的掃出 8／0／1 個 token、父母也各自掃過。
+
+**修正**：兩個呼叫端都補上庫路徑（`Tools/breed_hair_sweep.lua`、`Tools/package_studio_release.lua`），
+判定也收緊成**只有「她自己才缺」的才算失敗**——父母自己的卡缺的東西會傳下去，那是父母的卡，不是配種
+（`crowd_C011` 自己就缺 9 樣）。
+
+## 2026-11-27（f-breed-hair）待修：子女查不到另一方 mod 的清單條目
+
+新的 `OKBREEDGAPS` 一上線就抓到同一家族的第二個缺陷：`lan × luo_tianyi_2024` 的子女缺
+`bottom:3106 shorts:3114 gloves:3120 pantyhose:3133 shoes_inner/outer:3102 accessory:2268/2273`，
+全是父方 mod `jq_lty_ai` 的東西，而**父卡自己不缺**。報的是清單條目層
+（`outfit_gaps::log` 的 `item missing part=… guid=jq_lty_ai`，沒有 `source=`／`why=`），不是上一條修好的
+archive 路徑層：子女開卡時 `ChaListCatalog::get` 對 `(106, 3106)` 查不到條目。子卡確實帶著兩位祖先的
+pack 與答案（`opens with 2 ancestor card(s) (3 packs)`），她自己的 `okLt` 只有 `guids` 與 `strip-all`
+兩條，所以要查的是父方的 `cat` 答案為什麼沒生效（`list.rs` 的 `cat`／`cat-slot` 答案、`tree_answers` 的
+合併順序）。舊缺陷，不是這兩天的改動造成的。
+
+## 2026-11-27（f-breed-hair）子女自己那條 `guids` 答案遮住了父母更全的答案
+
+**症狀**（前一條「待修」的真因）：`lan × luo_tianyi_2024` 的子女缺父方 mod `jq_lty_ai` 的下衣、短褲、手套、
+褲襪、鞋與兩個配件；父卡自己不缺。`push::lookup_entry` 沒有印 `ERROR KKEx entry missing`，所以斷在更上游：
+GUID→archive 的索引裡根本沒有 `jq_lty_ai`。
+
+**真因**：`tree_answers::lookup_covered` 先用**精確鍵**（`lookup_within`→`lookup`）命中就回傳。子女封卡時會為
+她自己那串 GUID 問題錄一條 `guids` 答案，而封卡當下父母的私有 mod 不在、放不進去，於是那條答案只列了 7 個
+GUID；開卡時她問的正是同一串，精確命中，父親那條列了 `jq_lty_ai` 的答案完全沒被看。量到的：父卡開卡
+`rows` 有 `jq_lty_ai`，子卡 `rows` 沒有，而 `uncovered=[]`（每個名字都有人問過，所以不是「沒人答」）。
+
+**修正**：`lookup_covered` 改成**不管精確命中都做聯集**（`covered_rows`：凡是問過其中任一個名字的答案都併進來，
+全部名字都被問過才算答得出來，否則退回 `lookup_within`）。答案本來就是「關於所問名字的清單」，聯集是它的語義；
+`strip-all` 與 `guids` 兩個呼叫端都適用。單元測試
+`tree_answers::covered_rows_tests::a_narrower_answer_does_not_shadow_a_wider_one` 鎖住：窄答案不能遮住寬答案，
+而有名字沒人問過時仍然是缺口。
+
+**驗證**：子女的缺口從 7 樣（全是父方 mod）降到只剩父卡自己也缺的；`breed_hair_sweep -Pair lan.png,
+luo_tianyi_2024.png` 從 `OKBREEDGAPS fail` 變 `ok`；十對覆蓋 10/10 `OKHAIRCHECK ok`；`cargo check --release`
+與 `--no-default-features`、`cargo test --lib`（560 passed，1 failed 是 HEAD 本來就紅的
+`appearance::properties::plugins::tests::known_integer_and_string_fields_are_offered_with_their_type`，與本改動無關）；
+Unreal 兩個目標都重編連結成功。
+
+## 2026-11-27 讀卡器環境光：前兩次解釋都錯，真因是 _ambientshadowG 的 alpha（F 組 f-yvonne）
+- 11-19 先說「門檻 S>1.99」，再說「皮膚 HLSL 寫死、頭髮烤成常數，參數沒接到材質圖」。後者看的是 `KKPreviewActor.cpp` 的程序生成材質，但讀卡器現在走烘好的共用材質（log `High model cooked shared materials root=…StreetDisplay27`），看錯了路徑。
+- 這次開 `OK_MATERIAL_BINDING_AUDIT=1` 看綁定值：`_ambientshadowG` 的 alpha 在皮膚是 0、其他家族是 1。原作程式用 alpha 混 rgb（2·a·rgb 或 1-(1-a)(1-rgb)），兩種情況 rgb 都進不了畫面，所以縮放 rgb 的環境光滑桿按數學就是空的。
+- 處理：滑桿與預設裡的環境光拿掉，`AmbientScale` 固定 1；光影選單改接共用的 `ok.RenderStyle`（原作／HG）與 `ok.RenderRamp`。
+- 順帶抓到：切到 HG 後讀卡器沿用了原作材質建的角色，因為換裝快取的資源簽名沒帶風格。簽名加 `|style=`。
+- 教訓：追材質行為前先從 log 確認畫面走的是哪條材質路徑（程序生成或烘好的共用 parent），再看那條路徑的實際綁定值；讀錯路徑的程式碼推不出畫面。
+
+## 2026-11-27 中止全跑腳本後留下一個不在 slot 裡的讀卡器（F 組 f-yvonne）
+- 第一次 `reader_jump_check.lua` 全跑因 `--images` 目錄不存在（腳本不會自己建），每張卡都被判成缺圖，我中止了腳本，再用 `reader_stop` lane `full` 收讀卡器，回「沒有這個 lane」。實際的 lane 是 `full-C001-17248`（腳本給每張卡加卡名與亂數），那個讀卡器（PID 36872）就留在機器上、不在任何 slot 下，佔掉 Unreal 名額，C 組排不到。
+- 修正：按命令列的 `-OKLane` 找到它，只停那個 PID。
+- 下次：中止全跑腳本後，用 `unreal_slot.lua status` 確認 others 為 0，有剩就查命令列的 `-OKLane` 前綴，按 PID 停；`--images` 目錄先建好。
+
+## 2026-11-27 讀卡器全跑 C013 服裝 6 GPU PageFault：已知 DreamGUI 舊族，當下機器上有兩個 Unreal（F 組 f-yvonne）
+- 現象：`reader_jump_check.lua` 跑 CrowdAPNG，C000–C012 共 13/13 過；C013 服裝 6 `load3d ok=1` 後約 5 秒讀卡器 `DXGI_ERROR_DEVICE_HUNG`（PageFault／AddressTranslationError Read，Pixel `MainPS`，Shader Hash `E6753E1EA9F1F20775D8BC0AD963B1EF`，VRAM 2.3G/31G）。log `F:\OpenKoikatsu\Saved\Logs\CardReader\20261127-081753-79ae927a.log`，Aftermath `F:\OpenKoikatsu\Saved\Logs\D3D12.0.2026.11.27-08.21.21.nv-gpudmp`，crash 資料夾 `F:\OpenKoikatsu\Saved\Crashes\UECC-Windows-7ADF7540402C69255B6BF797E196C2B5_0000`。
+- 不是剛提交的 `c2a008327`（`ok.RenderStyle`）：當機前那一步是 `style=koikatsu ramp=card` 全預設，材質 parent 仍是 StreetDisplay27；簽章與 E 樹 11-18 起 133 份 log 同一個 shader（`Docs/CARD_READER_DREAMGUI.md`）。
+- 當下 C 組的街區遊戲也在跑（`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261127T081500\game.log`，08:15:25–08:22:54），正是 `CARD_READER_DREAMGUI.md`「迴避措施的成立條件」寫的無效格（多個 Unreal 共用 GPU）；`r.RDG.ParallelExecute=0` 與 `d3d12.VRAMTexturePoolDefrag 0` 都開著仍當，和文件一致，不是新反例。
+- 同一執行檔在 C 組遊戲結束後從 C013 重跑：C013 全部服裝通過（`F:\OpenKoikatsu\Saved\Logs\CardReader\20261127-082325-4d0fd5e2.log`）。
+- 同一趟後段 C095 又當一次（14:41:53，同一個 shader，log `F:\OpenKoikatsu\Saved\Logs\CardReader\20261127-143921-5822624f.log`，Aftermath `F:\OpenKoikatsu\Saved\Logs\D3D12.0.2026.11.27-14.41.53.nv-gpudmp`）；E 組 e-busybar 的 Unreal 在 34 秒前（14:41:19）占了 slot2。等機器上沒有其他 Unreal 再跑，C095–nun_angel 6 張全過。
+- 教訓：全跑腳本的 `--polite` 只讓出 slot，不保證機器上只有一個 Unreal；當機時先查同時段其他樹的 log 有沒有遊戲在跑，再判斷是不是自己的改動或新反例。
+
+## 2026-11-27 Yvonne（C041）服裝二大腿破圖：HEAD 已修，這次只是確認根因（F 組 f-yvonne）
+- 現象：讀卡器 `F:\OpenKoikatsu\Content\CharacterCards\CrowdAPNG\C041.png` 切到服裝二，兩條大腿上是白色緊身褲狀的面夾著不規則膚色／粉色方塊。
+- 根因：大腿那件 `nakay.kuikomi.thigh.cbs`（`o_thihisocks_thigh_L/R`）在原作由 KK_CopyChaBodyMat 換成身體材質，移植前讀卡器照它自己的材質畫。11-14 `26ffc8e81`（`extract.rs` `apply_copy_body_material`）已補上，HEAD 已修。
+- 確認方式（陽性對照）：同一個執行檔加 `OK_SKIP_COPY_BODY_MATERIAL=1` 關掉移植，破圖重現（log `copy body material skipped … targets=2`）；開著時正面、腿部近拍、右側、背面都是連續膚色（log `copy body material -> …`）。圖在 `F:\OpenKoikatsu\Saved\Reports\yvonne-20261127\`（`off_legs_front.png`、`on_full_front.png`、`on_legs_front.png`、`on_side.png`、`on_back.png`）。
+- 缺這一項：沒有和原作遊戲實機對照（無人值守時開不了原作）。
+- 全卡回歸的量表誤報：`reader_jump_check.lua` 原本白／黑像素占 50% 就判「沒有角色」，C016（Ahri）的白色狐尾占滿畫面（白 0.53–0.62、平均亮度 201–208，描邊與身體都在）被判 card_fail。改成 90% 或平均亮度超過 25／235 才算；兩輪全跑的 1299 張圖舊規則誤判 3 張、新規則 0 張，平均亮度全落在 95.9–207.7。
+
+## 2026-11-27 為了重現當機呼叫 game_launch，觸發 F 樹整套街區重建（F 組 f-yvonne）
+- 錯誤：PageFault 重現腳本用 `game_launch` 開 sandbox 街區遊戲當「另一個大行程」，沒先確認 F 樹有沒有啟動器認得的街區 build。F 樹只有 `StudioBreed*` 的 stage，啟動器回報 `No StreetSocial build under Saved/` 就從 Content＋Source 重建（host＋遊戲執行檔、cook、base、stage、patch，16:12–16:25），`game_launch` 300 秒逾時後遊戲還是自己起來了，pid 沒被腳本記到。
+- 影響：12 分鐘的建置與 cook 和別組的實跑同時吃 CPU；機器上一度三個 Unreal（我的讀卡器、我的街區、E 組街區）。產物 `Saved/StreetSocial/Build/StreetAuto202611271612.stage` 是 HEAD `3f085dcbe` 的完整建置，留著（F 樹原本沒有能認的街區 build，下一個開街區的人不必再重建）。遊戲 16792 已用 `reader_stop` 依 pid 停掉。
+- 教訓：呼叫會啟動建置的工具（`game_launch`、`StreetSocial.cmd`）前，先用 `Tools/street_stage.lua newest` 確認有現成 build；拿不到 pid 的啟動要在逾時後自己查行程收掉。
+
+## 2026-11-27 合併留下重複的 match 分支，外掛整數欄位整組消失、測試長紅好幾天（F 組 f-plugintest）
+- 現象：`appearance::properties::plugins::tests::known_integer_and_string_fields_are_offered_with_their_type` 從 11-26 起一直紅，三組每次跑 `cargo test --release --lib` 都要先記住「這條本來就紅」。
+- 根因：`65551a150`（整合：合入 F 樹）把兩邊的 `visit_with` 都留下了。C／E 那側的 `Value::Map`／`Value::Array` 分支（呼叫 `visit`，不帶 `int`）排在 F 樹帶 `int_spec` 的那兩個分支前面，於是帶整數規格的分支變成死碼，Accessory States 的 `_binding`／`_state`／`_shoetype` 與 ME 的 `RenderQueue` 一個都沒再被列出來（只剩 `_parented` 這種 bool 還在）。測試的期望沒有過時，是程式真的壞了。
+- 編譯器本來就講了：`warning: unreachable pattern … no value can reach this`（plugins.rs:103 與 105）。155 條 warning 裡沒人看到。
+- 修正：刪掉前面那兩個舊分支，`visit_with` 只留一個 Map、一個 Array 分支，並在函式上方註明「不要讓合併長出第二對」。
+- 下次：整合後至少看一遍新增的 `unreachable pattern`／`dead_code` warning，這類合併殘留不會讓建置失敗，只會讓功能安靜消失；長紅的測試要當天查，紅著就會蓋掉真正的新失敗。
+- 順手查到、沒動：`sqlcache::inventory::tests::shared_snapshot_tracks_add_rewrite_rename_remove_and_old_lifetime` 與 `unity::tests::bundle_path_cache_validates_file_and_parser_lifetime` 在機器忙的時候會偶發失敗（全跑第一次兩條都掛，單獨跑與第二次全跑都過）。兩條都是靠 (長度, mtime) 判快取失效的 temp fixture，像是 mtime 粒度問題，不是這次的改動；要修得動 `sqlcache`／`unity` 的失效條件，是共用碼，另案。
+
+## 2026-11-27 整合時兩邊改同一個 match，合併保留兩側會讓後面的分支變死碼：掃過整輪的合併（F 組 f-plugintest）
+- 由來：上一條（外掛整數欄位消失）的根因是 `65551a150` 把兩邊的 `visit_with` 都留下來，不帶 `int_spec` 的 Map／Array 分支排在前面，帶規格的那對成了死碼。同一類錯誤不會只有一處，所以把整輪的合併掃了一遍。
+- 掃的方法（不用開 Unreal，純 git）：對每一筆合併，先取 `git merge-base` 兩個 parent 得 base，再對「相對兩個 parent 都有改動」的檔案跑 `git merge-file -p <a> <base> <b>`，重建一份帶衝突標記的自動合併，然後和實際提交的版本 diff。有衝突標記的地方就是當初手工解過的地方，一個一個看「該留一邊的留了兩邊嗎」「該留兩邊的掉了一邊嗎」。再補兩個機械檢查：`cargo build` 的 `unreachable pattern` 警告，以及每個檔案裡相距 15 行內的重複長行。
+- 掃的範圍：`65551a150`（10 個程式檔，7 處衝突）、`60aa6208a`（3 個，1 處）、同輪的 `9b4ce986b`（4 個，3 處）、`32334fe08`／`deebd4a40`／`884d23fe7`／`7620382d2`（兩邊都改的程式檔 0 個）。
+- 結論：**`plugins.rs` 是唯一一處真的保留了兩側互斥的程式**。其餘衝突都是兩邊各加不同東西，解得是對的（`appearance.rs` 的 `mod ops/textures/overlays` 與 `eye_overlay` 都在、`OKCharacterMCP.cpp` 的 `thumbnails`／`appearance_page` 與 `ops`／`textures` 都在且舊的 inline 版已刪、`OKReaderScreen.cpp` 的三個眼睛分頁都在、`DreamUIRenderer.cpp` 把 A 的 `DreamUIExperimentBackdropMode()!=2` 條件和 B 的 `.GetReference()` 併成一行、`portable_hair.rs` 留了較強的 `masked` fallback 並把兩邊的註解合起來、`reader_call` 的工具說明是兩邊的超集）。
+- 唯一的殘留是裝飾性的：`OKReaderScreen.cpp` 的 `#include "Dom/JsonObject.h"` 被合併加成兩次（另有 `Engine/Texture.h`、`Framework/Application/SlateApplication.h` 也各兩次，來自別的提交）。有 include guard，行為沒差，但正是同一個「兩邊都留」簽章，順手刪掉後面那三行（保留第一次出現的，因為 B 側註解要求 `Dom/JsonObject.h` 在 controller 標頭之前）。
+- 日後整合怎麼檢：（1）合併後跑完整 `cargo test --release --lib`，不要只看建置過不過 —— 這個 bug 不會讓任何東西編不過；（2）看一遍新增的 `unreachable pattern`／`dead_code` 警告，合併殘留只會讓功能安靜消失；（3）對同一個函式裡解過衝突的地方，逐一問「兩邊是互斥的改法還是各加一塊」，互斥就只能留一邊；（4）衝突多的整合可以用上面那招重建自動合併再 diff，比憑記憶回想解過什麼可靠。
+
+## 2026-11-27 sqlcache／unity 看目錄變更的快取測試偶發紅：是程式的競態，沒順手改（F 組 f-plugintest）
+- 現象：全跑 `cargo test --release --lib` 會偶發掛一條，三條輪流中過 —— `sqlcache::inventory::tests::shared_snapshot_tracks_add_rewrite_rename_remove_and_old_lifetime`（`assert_eq!(removed.stamps.len(),1)` 得到 2）、`sqlcache::override_lookup_tracks_zip_changes_and_owned_indexes`、`unity::tests::bundle_path_cache_validates_file_and_parser_lifetime`。
+- 不是哪次改動造成的：只跑 `cargo test --release --lib sqlcache`（15 條，0.05 秒，機器上沒有別的事）連跑 5 次，第 3 次就中 1 次。和 `plugins.rs` 毫無關係，機器忙的時候更容易中。
+- 機制（推測，未釘死）：`sqlcache::inventory::cached` 靠 `appearance/catalog_watch.rs` 的 `Watch` 判快取是否還新；`changed()` 看的是「核心設好的 event」加上「看守執行緒數到的變更計數」。測試連著做 write／rename／remove，每一步都假設下一次 `get()` 立刻看到新內容；看守執行緒在 `ResetEvent` 與重新 `ReadDirectoryChangesW` 之間、或 `Watch::for_directory` 建立時那段最多 50 ms 的「等 event 變回未signalled」的迴圈裡，會讓某一步的變更晚一拍才算進去，於是回了上一份快照。
+- 影響面：這是開卡熱路徑的快取失效條件（`Docs/CARD_OPEN_PERF_20261117.md` §十三／§十四 那個 watch），真實後果是剛裝進去的 zipmod 可能有一次開卡還讀到舊 inventory。改它要動 Win32 overlapped watch 的重新佈署順序，是共用碼，值得單獨一輪帶 `OK_WATCH_TRACE` 的實測，不該順手改，所以這次只留紀錄。
+- 給接手的人：先用 `OK_WATCH_TRACE=1` 跑上面那條單測，看每一步的變更有沒有被 named 出來、是哪一步沒算進計數；判「是測試假設太強」還是「失效條件真的會漏一拍」，再決定改測試還是改 watch。
+
+## 2026-11-27 場景卡光頭被判成「本機沒有 zipmod」，其實在 D:/KoikatuSunshinezz（F 組 f-yvonne，更正 11-18 f-studio-ui）
+- 錯誤：11-18 只在四個資料夾抽查 4 個 zipmod，就寫下「本機沒有、只能拿到 zipmod 再重轉」，14 張光頭／缺衣服的場景卡一直留著。全盤列出後 14 個 zipmod 都在 `D:\KoikatuSunshinezz\mods`。
+- 修正：照場景匯入的 `card-outfit` 指令、遊戲根換成那裡重轉，14 張 `okId` 不變、`okAb` 消失、`ok_cards.lua verify` 0 失敗，Belle 有頭髮（`Docs/OK_STUDIO_BIG_SCENE_LOAD_20261118.md` 2026-11-27 那節）。
+- 重轉時又踩兩次：直接給 OK 卡會把舊 `okAb` 原樣帶進新卡；全部去掉 ok* 區塊會換掉 `okId`。輸入要去掉 ok* 但留 `okId`。兩次都由腳本的檢查（`okId` 相同、沒有 `okAb` 才換卡）擋下，第二次已替換的卡從備份還原並逐檔比對。
+- 教訓：說「本機沒有某個檔」之前要全盤找檔名，不能只找幾個常用的遊戲資料夾；這台機器上有好幾份遊戲與 mod 包（`D:\KoikatuSunshine*`、`D:\ModpackStage`）。
+- 流程規則（2026-11-27 起）：判一個 zipmod「本機沒有」一律全盤比對檔名，不靠抽查資料夾。`mods_index.db`（基礎庫旁）只記建庫那一份遊戲的 mods，不是全盤索引，不能拿它證明「別處也沒有」。中文檔名要用 Unicode 的搜尋（PowerShell `Get-ChildItem`），`cmd dir` 的輸出會變亂碼、比對不到。
+- 工具擋住：`Tools/ok_cards.lua verify` 以前只看嚴格開卡，帶 `okAb` 的卡照樣「ok」（14 張光頭卡修前都過）。現在這種卡判 ABSENT 失敗並列出缺哪些 zipmod（`Tools/ok_card_absent.lua`；`--allow-absent 1` 才放行），`ok_cards.lua selftest` 鎖住判定。
+
+### 待辦（2026-11-28 補上的證據，接手的人從這裡開始）
+- 又中了第四條：`sqlcache::inventory::tests::capacity_partial_change_during_load_missing_and_poison_fall_back`（`panicked at src\sqlcache\inventory.rs:84:115: assertion failed: partial.lock().unwrap().entries.is_empty()`，log `F:\OpenKoikatsu\Saved\Logs\WatchFlake\run18.log`）。連跑 24 次 `cargo test --release --lib sqlcache` 中 1 次。
+- **這條最有指向性**：它故意在 `load` 進行中寫 `new.zipmod`，然後斷言快取不該存下這份（樹在讀的時候變了）。它失敗就表示 `Watch` 有時看不到「建立 watch 之後、讀完之前」那段做的變更 —— 正是漏一拍的窗口，而且就在 `cached()` 這條真實路徑上。0.05 秒一輪、不碰 7000 個 archive，從這條下手最省事。
+- 不需要並行或負載：單跑、閒置機器上 5 次中 1 次、24 次中 1 次；並行的完整全跑也中過（`Saved/Logs/test-scan2.log`），機器忙時更容易中，但不是必要條件。
+- `OK_WATCH_TRACE` 在這幾條身上印不出東西，因為 `Watch::trace` 只從 `watched_tree_zips`（`mods.rs:480`）進來，那條要真實 mods 樹。**但別因此推論「不在 watch 路徑上」**：`sqlcache/inventory.rs:31` 用的 `Watch::for_directory` 和真實路徑的 `Watch::new` 都只是 `platform::Watch::for_directories` 的包裝（`catalog_watch.rs:238-239`），走的是同一套 `ReadDirectoryChangesW` 看守碼，只有 trace 那一支沒進去。
+
+### 第五條，而且重現條件和前四條不同（2026-11-28）
+- `mods::migration_tests::strip_all_inventory_cache_invalidates_on_changes_and_root`（`panicked at src\mods.rs:224:48: assertion failed: !super::strip_all_guids(&root).contains("another")`，log `F:\OpenKoikatsu\Saved\Logs\test-dummy.log`）。形狀一樣：`remove_file(&second)` 之後還回著含 `another` 的舊快照。這條走 `mods_migration_cache.rs:22` 的 `Watch::for_directory`。
+- **這條單跑 25 次是綠的（E 量過），要完整並行全跑才中**；前四條反過來，`cargo test --release --lib sqlcache` 單跑就會中。所以「單跑 N 次綠」不能用來排除這一族，要排除得是「完整全跑 N 輪都沒中」。
+
+### 結論（E 查出來的，2026-11-28）：不是漏掉變更，是通知送達延遲
+- E 用 500 次寫入做 probe：`immediate=495 late=5 lost=0 worst=2.14ms`。**`lost=0`** —— 沒有「裝了 mod、開卡還是舊的」這種正確性問題；是那幾條斷言要求零送達延遲，而 `ReadDirectoryChangesW` 的通知偶爾晚個 2 ms 才到。
+- 所以上面我寫的「漏一拍的窗口」是**推測錯了**：窗口存在，但變更不會丟，只會晚到。修法在測試側（`catalog_watch::settle` 的 barrier）加一條保留的契約測試，產品碼不動。
+- 對別組的意思：E 提交之後這族就不該再紅。**再看到就是新問題，不要再當「本來就紅」放過去。**
+
+## 2026-11-28：拿 `--appearance` 當讀卡指令，把 alice.png 與 megumin.png 蓋成 72 bytes 的錯誤訊息
+
+量 KSOX 疊圖時我打了 `ok-extract X:/NoGame --appearance overlays <卡>`，以為 `overlays` 是動作、卡是輸入。**`--appearance` 的兩個參數是 `<request JSON> <report JSON>`**（`main.rs:47`），所以 `overlays` 被當成不存在的 request，而 `Content/CharacterCards/StreetHeroines/alice.png`、`megumin.png` 被當成 report 的輸出路徑，直接覆寫成 72 bytes 的 `{"error":"系統找不到指定的檔案。..."}`。角色卡不進版控，`git checkout` 救不回來；這次是從 C 樹（`C:\portable\OpenKoikatsu\Content\CharacterCards\StreetHeroines\`）複製回來的，md5 對過一致。
+
+- **教訓一：寫出檔案的 CLI，參數順序記不清就先查 `main.rs`／`oklib.rs` 的那一行，不要靠印象試。** 這類工具不會問「這個檔已存在，要覆寫嗎」。
+- **教訓二：拿不進版控的資料（角色卡、基礎庫）當參數時，先確認那個位置是輸入還是輸出。** 輸出路徑一律指到 `Saved/` 底下。
+- 事後掃過 `Content/CharacterCards`、`Saved`、`UserData` 的 `*.png`，小於 2 KB 的只有 ramp 與貼圖，沒有別的卡被毀。
+
+**2026-11-28 補上守衛**：`--appearance` 寫 report 之前先過 `appearance::refuse_report_path`（`appearance.rs`）—— 輸出路徑若是圖片副檔名、落在 `CharacterCards` 底下，或那個位置已經放著一個 PNG，就印出「它的兩個參數是 `<request JSON> <report JSON>`，report 寫到 `Saved/` 底下」並以 exit 2 結束，不寫任何東西。當初毀掉卡的那行指令現在原封不動再打一次，卡還是 78,779,821 bytes。
+
+## 2026-11-28：同一個行程裡，姐妹卡會互相污染（memo 只按「卡包」分，沒按「卡自己的答案」分）
+
+`hair-check`／`outfits-check` 一次檢查多張卡時，`g2_9502` 報「1 unanswered question(s): okLt cat 412 9992」，單獨檢查卻完全正常，而且**只有排在 `g2_9501` 後面才會**（9503 之後不會，反過來也不會）。查出來不是卡有問題，是**行程內的 memo 跨卡洩漏**：
+
+- 一次 open 的 view memo（`entries.rs` `VIEW_MEMO`／`pack_memo`）與要不要清掉它（`extract.rs` 的 `epoch`）都只按 `mounted_pack_identity()`（卡包 `okLc` 的雜湊）分。
+- **但兩張不同的卡可以掛同一個卡包**：依賴父母的孩子自己沒有卡包，開卡時掛的是父母的，所以同一對父母的兩個孩子卡包雜湊一模一樣。
+- 而 view memo 裡存的東西（最關鍵的是 `list.rs` 的 `mods_catalog|<mods_dir>`）是**從卡自己的 `okLt` 答案建出來的**，不是從卡包建的。於是第二個孩子沿用了第一個孩子的目錄，開卡走到另一條路，問了一個只有她自己的卡答得出來的問題，被當成「這張卡沒封好」。
+- `seal` 重封沒有用（重封那次的 open 自己也不會問那個問題），`OK_NOCACHE=1` 也沒有用（不是磁碟快取）。
+
+修法：`PackScope` 多一個 `tree_identity`（`okLt` chunk 的雜湊），`oklib::mounted_answers_identity()` 取用；`extract.rs` 的 view epoch 與 `entries.rs` 的 `pack_memo` key（`shared_memo_key`）都加進去。同一張卡自己的各套服裝照舊共用，跨卡不再共用。守衛測試 `shared_memo_key_tests::two_cards_that_share_a_pack_do_not_share_a_memo`。
+
+**對別組的意思**：讀卡器與打包版在同一個行程裡開很多張卡，這個洩漏不只影響檢查工具 —— 先開姐姐再開妹妹，妹妹拿到的是姐姐的目錄。再看到「單獨開沒事、批次開有事」的卡，先想這一類，不要先懷疑卡。
+
+## 2026-11-28：出貨包少了 `RESOURCES.json`，而打包自檢在包自己的樹裡看不出來
+
+打包版讀卡器的端到端驗收（`Docs/OK_BREEDING.md`）發現：**用出貨包自己的 `ok-extract --oklib` 開卡會被擋下** ——「這份安裝（program 包）少了資源版本記錄 RESOURCES.json」。GUI 流程完全正常，被擋的只有包裡的 CLI。
+
+原因是兩件事疊起來：
+
+- `E:\OKPackage\Studio-20261124-release-e`（完整包，2026-11-24 做的）**沒有 `Content/IndependentResources/RESOURCES.json`**，連 `PACKAGE.json` 都還沒有 `kind` 欄位 —— 它比相容性閘本身還早。
+- `resources.rs` 的 `install_kind` 只認 `kind` 是 `program`／`full` 的 `PACKAGE.json`。所以**在完整包自己的樹裡**，那個基礎庫讀起來是「開發樹」，缺記錄只是 Warn；**program 包疊上去之後**，上面那層 `PACKAGE.json` 寫著 `program`，同一個基礎庫就變成 Block。
+
+所以舊的打包自檢（拿完整包原地的基礎庫強制開十張卡）必然看不到這個問題：它在 Warn 的那一側。`--program-only` 的自檢等於放過了「程式包交出去之後一條路開不了」。
+
+修法：
+
+- `Tools/resources_stamp.lua <安裝資料夾>`：替既有安裝寫／刷新 `RESOURCES.json`，數字一律問程式（`ok-extract --oklib resources-stamp <lib>`），不自己解析庫格式；寫完用 `--oklib resources-check` 確認閘真的找到它。`--check` 只報不寫。release-e 已經補上（version 3），包裡的 CLI 現在開得了那張配種出來的孩子卡（`OKSTRICT ok`）。
+- `Tools/package_studio_release.lua` 自檢加一條：對它要跑的那份資源跑 `resources-check`，**按記錄存不存在判斷，不是按開卡過不過**（原地開卡只會 Warn）；缺了就打包失敗，並直接給補檔的那行命令。新增 `--check-only`，可以只跑自檢不重打包、不壓縮。
+- `Tools/package_street_social.lua`：完整包寫完 `RESOURCES.json` 之後讀回來，格式與版本不對、或和程式的 `[min,max]` 對不上就讓打包失敗，不讓它無聲出貨。
+
+## 2026-11-28：watch 偶發紅在 F 這棵樹清掉；一次 `fs::write` 是兩筆通知，等到第一筆回來還不夠
+
+F 的完整驗證一直有兩條紅得不穩：`sqlcache::override_lookup_tracks_zip_changes_and_owned_indexes` 與 `unity::references::tests::watched_epoch_skips_walk_until_installed_sources_change`。每次都要人工判斷「這兩個是既有 flaky」—— 那正是會把真失敗放過去的狀態，所以清掉它。
+
+E 已經把機制查完並量過（投遞會遲到、從來不會丟；`catalog_watch::settle` 屏障＋八個斷言改成等投遞，E 的 `54a7f5b0d`）。這裡把那份 Rust 改動原樣撿過來（`catalog_watch.rs`、`mods.rs`、`mods_migration_cache.rs`、`sqlcache.rs`、`sqlcache/inventory.rs`；文件留在 E 的提交裡，避免整合時兩邊重複），再補兩件 E 沒遇到的：
+
+- **`unity::references` 那條**（第九條）：它的 setup 自己就是一筆變更，而 `fs::write` 回來得比核心記下那筆早，所以緊接著 arm 的 watch 會被自己的 setup 作廢（`watched_unchanged` 變 None）。改成每一筆 setup 各 `settle` 一次，再加一個「被作廢就重新 arm」的有界重試。
+- **`sqlcache::inventory::tests::aliases_keep_exact_original_signature_spelling`**（第十條，400 輪 filter 裡 6 次）：只加 `settle` 沒有用。`OK_WATCH_TRACE=1` 在紅的那一輪印出來的是**三筆**通知 —— `added inner`、`added a.zipmod`、**`modified a.zipmod`**。也就是**一次 `fs::write` 會報 added 再報 modified**，屏障等到第一筆就回來，剩下那筆正好落在呼叫端接著 arm 的 watch 上，等於屏障沒作用。改法：`settle` 等到投遞之後，再等這棵樹**靜下來 20 ms**（測到的最差投遞是 2.14 ms），5 秒上限照舊，所以失敗仍會指名「changes under ... never stopped arriving」，不是睡一下賭它好了。
+
+**教訓**：「等到變更被看到」不等於「變更都被看到了」。一個檔案操作可以是好幾筆通知，屏障要等的是**安靜**，不是第一筆。
+
+修前／修後（同樣輪數、兩種跑法）：filter 400 輪 6 → **0**；完整並行全跑 6 輪（571 passed）2 → **0**。
+
+## 2026-11-28：乾净 clone 对照跑出来的两个洞（闸编造游戏路径、还原没跑完没人报）
+
+AGENTS.md 的规则是「改动基础库或 `gamefs`／`oklib` 之后，在乾净 clone 跑 `kks-verify` 与 `okcard-check … live`，并和完整本机基础库的结果对照」。这条配种线改过 `oklib` 与 `resources`，这次真的跑了（三个环境、七张原作卡，结果与分类见 [Docs/OK_BREEDING.md](OK_BREEDING.md) 的「乾净 clone 对照」）。跑出来两件事：
+
+- **闸给的「重建索引」那行会写出这台机器没有的游戏路径**：开卡路径上的闸只知道库在哪，不知道游戏在哪（`oklib::activate` 传 `game = None`），`rebuild_index_command` 就回退到写死的 `D:/KoikatuSunshine`。乾净 clone 第一个撞到的正是这条（库没有 `mods_index.db`），而讯息给的指令贴上去只会换到第二个错误。改成 `OK_GAME`／`OK_GAME_ROOT`，两个都没有就写 `<遊戲目錄>`——**宁可让人填，不要编一个看起来能跑的路径**。测试 `the_rebuild_line_never_invents_a_game_directory`。
+- **还原跑到一半的基础库，闸放它过，做出来的 OK 卡开不回它录的 digest**：`F:\OKCleanYvonne` 少了 `shader_states.json`、`anims/`、`paired/`、`h/`、`studio_items.json`（还原中途停了），闸只检查「清单档在不在」，所以它过了；七张卡有三张 `recorded != closed`，而且 `gaps=0`、`game_reads=0`，从结果看不出来是环境的问题。加了 `restore_incomplete`（**注意级，不是挡下**：只带程式的出货包本来就不含动画与 Studio 那几块，闸分不出来），列出少哪几项并指到 `Saved/OriginalData/restore.log` 与 `--only <步骤>` 重跑。测试 `a_half_finished_restore_is_noticed`。
+
+**教训**：乾净 clone 的价值不在 digest 对不对得上（两个库的模型本来就是不同程式转的，抽样 60 个两边都有的 id，56 个档案内容不一样），而在**第一眼撞到什么**——那是真实使用者会撞到的东西。两个猜法量过是错的，别再走：缺 `shader_states.json` 不影响卡的 digest（移走再做卡，一模一样）；没有来源记录的模型（完整库 48 个）也不是差异来源（全列进 `models/.gitignore` 再做卡，digest 不变）。
+
+## 2026-11-28：光影全卡檢查的三個誤判（整張平均被背景稀釋、只看正面量不出 ramp、`--polite` 等到餓死）
+
+光影區的每個控制都要在 101 張 CrowdAPNG 上單獨量一次（`Docs/CARD_READER_DEVELOPMENT.md`「光影控制的全卡回歸」）。量表第一版就判錯，第一次全跑也跑不完：
+
+- **整張平均被背景稀釋**：`--lighting` 原本是整張平均差 < 0.3 就判 NOEFFECT。C000 的「無陰影」讓手臂陰影整塊亮了 17，整張平均卻只有 0.29，被判成沒生效。改看 24 px 區塊裡差最多的那塊，小於 3 才算沒生效。
+- **只看正面，量不出 ramp 有沒有接上**：C001 正面沒有落在陰影裡的地方（卡片陰影色 0.9），「無陰影」怎麼換都不會變，最差區塊只動 1.8。先查了 `Shader Forge/main_alpha` 有沒有吃 `_RampG`，查到一半才發現側光下它其實會變。改成另外在側光下比「卡片 ramp 對 kk_6」，C001 側光下動了 7.1。
+- **`--polite` 等到餓死，撞上限就整個停**：`--polite` 只要別組手上有 slot 就一直等。三組輪流用時它空等了 20 分鐘以上，沒在排隊，也拿不到。輪流已經由 `claim --wait` 的排隊和 `--fair` 保證，這一輪就拿掉 `--polite`。另外 reader_launch 遇到「機器已有 2 個 Unreal」（別組換段時前後兩個行程重疊）原本當成 env_abort，全跑停在 C009。現在改成等 30 秒再試，最多 20 次。
+
+**教訓**：「控制有沒有生效」要在**那個控制有東西可改的條件下**量。陰影控制要有陰影，衣服陰影要有 KKUTS 衣服。判準要拿局部差異，不拿整張平均。
+
+## 2026-11-28：KKUTS 衣服整件陰影色，看起來像光方向沒接上，其實是卡片的法線圖 alpha=255
+
+讀卡器 C039 的上衣在原作預設下整件是陰影色，換主光方向幾乎不變。照現象猜了三個方向，前兩個都錯：
+
+- **光方向沒傳進 KKUTS**：錯。`_WorldSpaceLightPos0` 有傳進去，仰角從 89° 掃到 -30°，上衣亮度跟著從 89 升到 114。
+- **系統陰影項（`_RampGx`、遮罩缺省值）把受光壓成 0**：錯。缺省值是白／黑，算下來系統陰影項是 1。
+- **對的**：這件衣服的 MaterialEditor 法線圖覆寫是不透明的灰階圖。`normal_convert (1,g,b,a)` 之後，alpha 255 被 DXT5nm 讀法當成 x=+1，法線整片倒向切線方向。
+  - 驗證：加了 `OK_NORMAL_X_FROM_RED=1` 的診斷開關，讓 x 改取 R，其他不變。上衣那塊亮度正面從 92.3 變成 117.1，逆光仍是 86。
+  - C037、C040 也是同樣的情形，C041 的法線圖正常（alpha 128）。
+
+2026-11-29 改成預設：整張 alpha 都是 255 的 ME 法線圖，x 取 R；alpha 真的帶 x 的照舊。
+- **這是刻意比原作亮**：原作做的是同一個轉換，原作裡大概也一樣暗。理由是使用者在 C050 的決定：KKS 裡 KKUTS 暗是 KKS 的問題，不要修成暗色。協調者在使用者不在時照這條拍板。**不要當成 bug 改回去**。
+- 要對原作傾印時用 `OK_NORMAL_X_FROM_RED=0`。
+- 驗證：KKUTS 的卡正面變亮（C039 73.5 → 77.9、C040 86.5 → 91.0）；沒有 KKUTS 的 10 張對照、30 張圖，區域平均新舊完全相同。
+- 同一塊還查到一個沒改的：ME 法線的 G 被當 sRGB 解碼，中性值 128 變成 y≈−0.57；`OK_NORMAL_RAW=1` 可以看不解碼的結果。
+
+詳見 `Docs/CARD_READER_DEVELOPMENT.md`「KKUTS 衣服正面受光也整件是陰影色」。
+
+**教訓**：transpile 過來的原作程式，算出怪結果時，先把它**實際拿到的輸入**印出來（`OK_MATERIAL_BINDING_AUDIT=1` 現在會印 KKUTS 的 step／feather、光方向、綁了哪些貼圖、每張貼圖的 sRGB 旗標，並把貼圖寫到 `Saved/MaterialAudit/`），再逐項對算式。只看程式碼猜，會把時間花在光方向、ramp 這些看起來最可疑、其實沒問題的地方。
+
+## 2026-11-29：ME 法線圖被當 sRGB 解碼，中性 128 變成 y≈−0.57（修錯）
+
+MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再以 sRGB 取樣它重新編碼的那份，著色器讀到的是線性化後的值。法線圖存的是向量，不是顏色：中性 128 解成 55，y≈−0.57，所有 ME 法線都往同一個方向倒。KKUTS 衣服正面受光仍落在陰影裡，這是另一半的原因（前一半是不透明來源 x=+1，見上一條）。
+
+- 修正：轉換時不做線性化，著色器讀到存的值。`OK_NORMAL_RAW=0` 回到舊行為。session 快取版本 46。兩個斷言舊線性化的測試改成斷言新行為。
+- 這一條是**修錯**；上一條（x 取 R）是**刻意比原作亮**。兩者分開記，文件裡也分開寫。
+- 影響面：CrowdAPNG 101 張裡 68 張帶 ME 法線覆寫，會變；33 張沒有，不會變。實測 C039 正面 77.9 → 107.8、C040 91.0 → 121.0、C001 180.0 → 181.9、C034 103.7 → 105.3；沒有 ME 法線的 8 張、24 張圖完全相同。表格在 `Docs/CARD_READER_DEVELOPMENT.md`「法線圖不再做 sRGB 解碼」。
+
+**教訓**：資料貼圖（法線、遮罩）沿用顏色貼圖的 sRGB 流程，算出來的不會是「顏色偏一點」，而是向量整個歪掉。看到某個 normal／mask 的 sRGB 旗標是 1，先確認那份資料有沒有預先編碼過，以及著色器最後讀到的是不是存進去的值。
+
+## 2026-11-29：拿一張舊的原作截圖就判「新預設比原作亮」，差點把對的修正退回
+
+全卡目視時，拿使用者 10-17 在 Maker 拍的 C041（`mesh_dump` 裡的 SnowShot）當原作，看到抹胸、短褲是深灰，就回報「新預設把它拍成接近白色，比原作亮很多」。協調者因此準備把「不做 sRGB 解碼」退回。
+
+- 實拍後的結果：用臨時 BepInEx 外掛在原作 Maker 同角度截螢幕（含後處理）。今天的 Maker 畫面裡，C041 抹胸、短褲是淺灰到白，C039、C040 裙子是粉橘紅，C043 連衣裙是白，都最接近「兩條都開」。兩條都維持預設。
+- 那張 SnowShot 為什麼暗，沒查。它和讀卡器的光照、濾鏡條件都不明。
+- 第一次外掛用 `camera.Render()` 畫進 RenderTexture，背景全黑、頭髮半透明發白，缺後處理，也不能當原作；改成關 UI 與相機控制後截螢幕才可用。
+- 同一批換卡時頭髮沒跟著重載（後面的卡都還是第一張的粉紅髮），只能比衣服。
+
+**教訓**：「原作」要是同一時間、同條件的實拍，不能拿來歷不明的舊截圖下結論；一張參考圖跟其他證據（卡面、其他卡）互相矛盾時，先實拍再決定。
+
+## 2026-11-29：按名稱裡的 "Koikatsu" 收原作殘留，誤殺別組的 Unreal
+
+原作 Maker 的外掛跑完後，用 `Get-Process | ? ProcessName -match 'Koikatsu'` 找殘留的原作，結果把別組正在跑的 `OpenKoikatsu.exe`（PID 57104，`E:\OKPackage\overlay-test-1124f\...\StudioNoV11129c.stage`）也算進去，沒看 Path 就 `Stop-Process -Force`。
+
+- 已立刻回報協調者。被中斷的是 E 組的套件 smoke（ui-dreamui-ui），已請它重跑。
+
+**規矩**：
+1. **只停自己啟動的 PID**：`Start-Process -PassThru`、`reader_launch`、`studio_launch` 回傳的那個 PID。
+2. 要找某個程序是否還在，一律用自己的 PID 查，或比對**完整路徑**。絕不用 exe 名、`ProcessName -match`、`taskkill /IM` 這類名稱比對：`Koikatsu` 同時命中原作和所有 `OpenKoikatsu.exe`，`OpenKoikatsu` 又同時命中三組的遊戲。
+3. 不要「順手清理」看起來像殘留的別人的實例。不是自己的 PID 就不動；真的覺得卡住了，回報協調者，由持有的人處理。
+4. 範圍不只原作 Maker：自己寫的找程序程式碼都照這條。
+   - 這次查過 `Tools/reader_jump_check.lua`：用 `tasklist /FI "PID eq <自己的 pid>"`，結束用 `reader_stop` 帶自己的 pid，符合規矩。
+   - `Saved/Reports/yvonne-*` 的腳本沒有找或殺程序的程式碼。
+   - 出事的是臨時打的一行命令，已改成存檔的 `Saved/Reports/yvonne-20261129/maker/maker_run.lua`，只等、只停它自己啟動的 PID。
+
+## 2026-11-29：批次連拍的原作截圖連衣服也是上一張卡的，差點把「C045 少了馬甲」當成缺件去修
+
+同一批 Maker 連拍時已知頭髮沒跟著換卡，當時只排除頭髮、仍拿衣服來比，於是列出「C045 服裝 0 少了黑色馬甲與掛飾」，排進「部件沒載入」那一類。
+
+- 單獨開一次原作只載 C045 重拍（`Saved/Reports/yvonne-20261129/maker/c045/`）：服裝 0 是白旗袍，沒有馬甲和掛飾，和讀卡器一致。馬甲、掛飾是前一張卡留下來的。
+- 同一批裡第一張（C041）以外的對照，衣服也不可信。法線那輪的結論以 C041 為主，不受影響；C039、C040、C043 的衣服判斷只能當參考。
+
+**教訓**：已經知道一批參考圖有一部分沒跟著換，就要當整張都可能是舊的。每張原作對照都單獨開一次拍（`maker_run.lua` 一張卡一次啟動）。
+
+## 2026-11-29：StripAll 之後 `get_slot` 跨類別找同 id，C041 外套變成海豹頭飾
+
+- 症狀：C041 服裝 2 少了外套，多一隻海豹頭飾。
+- 原因：上衣 `kks.co_top_70` 被 `[KKS]KK_Backport_Compatibilty.zipmod` StripAll，只剩 id 343。`ChaListCatalog::get_slot` 在本類別（105）的原版清單找不到，就退到任何類別同 id，拿到類別 122 的 343（`ぷよアザラシ`）。遊戲是在本類別的 mod 清單找到 `肩落としジャケット`。
+- 修正：`select_card_clothes` 對沒有封存檔的衣服欄位只收本類別的答案，跨類別的改問 mod 目錄，再退原版。
+- 第一版直接改問 `vanilla.get`，舊 OK 卡的 `okLt` 沒記過這個問題，所有原版衣服的卡都會打不開；改成過濾 `get_slot` 的結果才不動舊卡的答案。
+- 審計 101 張：14 張有同樣的欄位，要從原始卡重轉（細節在 `Docs/CARD_READER_DEVELOPMENT.md`「StripAll 之後跨類別取錯衣服」）。
+
+**教訓**：照 id 找清單項目的後備路徑，不能跨類別；StripAll 留下的 id 的意思是「本類別的這個 id」。改了 OK 卡會問的問題時，先確認舊卡的 `okLt` 答得出來。

@@ -12,7 +12,9 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "Misc/CommandLine.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Misc/Parse.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Styling/CoreStyle.h"
@@ -28,20 +30,26 @@ namespace
 	FString CardRampLabel(){return OKReaderT(TEXT("reader.light.card_shadow"));}
 
 	// Key: what the ini keeps and what every comparison here uses. Was: the drawn name, so a language change
-	// lost the saved preset. Was是 the Chinese word -- see OldName, which still reads an ini written back then.
-	struct FLightingPreset { const TCHAR* Key; const TCHAR* OldName; const TCHAR* LabelId; const TCHAR* Ramp; float Yaw, Pitch, Intensity, Ambient, Shade; };
+	// lost the saved preset. Was the Chinese word -- see OldName, which still reads an ini written back then.
+	// No ambient control (removed 2026-11-27): the reader binds _ambientshadowG with alpha 0 on skin and 1 on every other
+	// family, and the Koikatsu programs blend its rgb by that alpha (2·a·rgb, or 1-(1-a)(1-rgb)), so scaling the rgb
+	// never reached a pixel (1c: ambient 0..4 left both test cards unchanged). Docs/ERROR_LOG.md 2026-11-27.
+	struct FLightingPreset { const TCHAR* Key; const TCHAR* OldName; const TCHAR* LabelId; const TCHAR* Ramp; float Yaw, Pitch, Intensity, Shade; };
 	// Ramp keys from Content/KKPreview/Ramps/ramps.json; "" keeps each material's card ramp.
 	// OK_IDENTITY below: OldName is the value an older ini kept, never drawn (LabelId is the word).
 	const FLightingPreset LightingPresets[] = {
-		/* OK_IDENTITY */ { TEXT("default"), TEXT("原作預設"), TEXT("reader.light.p_default"), TEXT(""), 0.f, 40.f, 1.f, 1.f, 1.f },
-		/* OK_IDENTITY */ { TEXT("soft"), TEXT("柔和卡通"), TEXT("reader.light.p_soft"), TEXT("kk_0"), 0.f, 40.f, 0.95f, 1.6f, 0.6f },
-		/* OK_IDENTITY */ { TEXT("contrast"), TEXT("強對比卡通"), TEXT("reader.light.p_contrast"), TEXT("kk_1"), 35.f, 30.f, 1.15f, 0.5f, 1.f },
-		/* OK_IDENTITY */ { TEXT("side"), TEXT("側光"), TEXT("reader.light.p_side"), TEXT(""), 90.f, 20.f, 1.f, 0.8f, 1.f },
-		/* OK_IDENTITY */ { TEXT("back"), TEXT("逆光"), TEXT("reader.light.p_back"), TEXT(""), 180.f, 25.f, 1.f, 1.3f, 1.f },
-		/* OK_IDENTITY */ { TEXT("flat"), TEXT("無陰影（平光）"), TEXT("reader.light.p_flat"), TEXT("kk_6"), 0.f, 40.f, 1.f, 1.f, 0.f },
+		/* OK_IDENTITY */ { TEXT("default"), TEXT("原作預設"), TEXT("reader.light.p_default"), TEXT(""), 0.f, 40.f, 1.f, 1.f },
+		/* OK_IDENTITY */ { TEXT("soft"), TEXT("柔和卡通"), TEXT("reader.light.p_soft"), TEXT("kk_0"), 0.f, 40.f, 0.95f, 0.6f },
+		/* OK_IDENTITY */ { TEXT("contrast"), TEXT("強對比卡通"), TEXT("reader.light.p_contrast"), TEXT("kk_1"), 35.f, 30.f, 1.15f, 1.f },
+		/* OK_IDENTITY */ { TEXT("side"), TEXT("側光"), TEXT("reader.light.p_side"), TEXT(""), 90.f, 20.f, 1.f, 1.f },
+		/* OK_IDENTITY */ { TEXT("back"), TEXT("逆光"), TEXT("reader.light.p_back"), TEXT(""), 180.f, 25.f, 1.f, 1.f },
+		/* OK_IDENTITY */ { TEXT("flat"), TEXT("無陰影（平光）"), TEXT("reader.light.p_flat"), TEXT("kk_6"), 0.f, 40.f, 1.f, 0.f },
 	};
 	constexpr const TCHAR* CustomPresetKey = TEXT("custom");
 	constexpr const TCHAR* CustomPresetOldName = TEXT("自訂");	// OK_IDENTITY: the older ini's value
+	// 渲染風格 options, in ok.RenderStyle order (0 Koikatsu, 1 HG). TODO(整合 2026-11-30): these two words still
+	// come from the code, not the text table -- Docs/READER_I18N.md requires ids; follow-up after integration.
+	constexpr const TCHAR* RenderStyleNames[] = { TEXT("原作（Koikatsu）"), TEXT("HG") };
 
 	/** zh-TW names of the ramps (the street's ui.toml, [ui.settings] ramp_<key>); the game's own name otherwise. */
 	TMap<FString, FString> RampNames()
@@ -132,12 +140,30 @@ void UOKCharacterController::BuildLightingControls(UVerticalBox* Parent)
 		if (GConfig) GConfig->GetFloat(LightingSection, Key, V, GGameUserSettingsIni);
 		return FMath::IsFinite(V) ? V : Default;
 	};
-	FString Preset = LightingPresets[0].Key, Ramp;
+	FString Preset = LightingPresets[0].Key, Ramp, Style = TEXT("koikatsu");
 	if (GConfig)
 	{
 		GConfig->GetString(LightingSection, TEXT("Preset"), Preset, GGameUserSettingsIni);
 		GConfig->GetString(LightingSection, TEXT("Ramp"), Ramp, GGameUserSettingsIni);
+		GConfig->GetString(LightingSection, TEXT("Style"), Style, GGameUserSettingsIni);
 	}
+	// -OKRenderStyle=hg|koikatsu (2026-11-27): this reader only, never written back to GameUserSettings, so a run that
+	// needs HG (reader_jump_check --style hg) does not hand HG to the next reader someone else opens in this checkout.
+	FString CommandLineStyle;
+	if (FParse::Value(FCommandLine::Get(), TEXT("-OKRenderStyle="), CommandLineStyle))
+	{
+		Style = CommandLineStyle.ToLower();
+		bLightingStyleFromCommandLine = true;
+		UE_LOG(LogTemp, Display, TEXT("OK reader render style=%s from the command line (not saved)"), *Style);
+	}
+	// Set before the first card is built: the cooked-parent root is chosen when her materials are made.
+	OKSetRenderStyle(Style == TEXT("hg") ? 1 : 0);
+
+	LightingStyleCombo = WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(), TEXT("LightingStyleCombo"));
+	for (const TCHAR* Name : RenderStyleNames) LightingStyleCombo->AddOption(Name);
+	LightingStyleCombo->SetSelectedIndex(OKRenderStyle() == 1 ? 1 : 0);
+	LightingStyleCombo->OnSelectionChanged.AddDynamic(this, &UOKCharacterController::OnLightingStyle);
+	Labeled(TEXT("渲染風格"), LightingStyleCombo, nullptr);
 
 	LightingPresetCombo = WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(), TEXT("LightingPresetCombo"));
 	LightingPresetKeys.Reset();
@@ -169,7 +195,6 @@ void UOKCharacterController::BuildLightingControls(UVerticalBox* Parent)
 	LightingYawSlider = Slider(TEXT("reader.light.yaw"), TEXT("LightingYaw"), -180.f, 180.f, 1.f, Float(TEXT("Yaw"), 0.f));
 	LightingPitchSlider = Slider(TEXT("reader.light.pitch"), TEXT("LightingPitch"), -30.f, 89.f, 1.f, Float(TEXT("Pitch"), 40.f));
 	LightingIntensitySlider = Slider(TEXT("reader.light.intensity"), TEXT("LightingIntensity"), 0.f, 2.f, 0.01f, Float(TEXT("Intensity"), 1.f));
-	LightingAmbientSlider = Slider(TEXT("reader.light.ambient"), TEXT("LightingAmbient"), 0.f, 4.f, 0.01f, Float(TEXT("Ambient"), 1.f));
 	// Clothes etc. on a card shader (UTS2) shade with their own colours, which the ramp above never reaches.
 	LightingShadeSlider = Slider(TEXT("reader.light.shade"), TEXT("LightingShade"), 0.f, 1.f, 0.01f, Float(TEXT("Shade"), 1.f));
 	for (const auto& L : LightingValueLabels) L.Value->Refresh(true);
@@ -242,7 +267,8 @@ void UOKCharacterController::SyncLightingWidgets()
 	GConfig->SetFloat(LightingSection, TEXT("Yaw"), LightingYawSlider->GetValue(), GGameUserSettingsIni);
 	GConfig->SetFloat(LightingSection, TEXT("Pitch"), LightingPitchSlider->GetValue(), GGameUserSettingsIni);
 	GConfig->SetFloat(LightingSection, TEXT("Intensity"), LightingIntensitySlider->GetValue(), GGameUserSettingsIni);
-	GConfig->SetFloat(LightingSection, TEXT("Ambient"), LightingAmbientSlider->GetValue(), GGameUserSettingsIni);
+	if (!bLightingStyleFromCommandLine)
+		GConfig->SetString(LightingSection, TEXT("Style"), OKRenderStyle() == 1 ? TEXT("hg") : TEXT("koikatsu"), GGameUserSettingsIni);
 	GConfig->SetFloat(LightingSection, TEXT("Shade"), LightingShadeSlider->GetValue(), GGameUserSettingsIni);
 	GConfig->Flush(false, GGameUserSettingsIni);
 }
@@ -259,7 +285,6 @@ void UOKCharacterController::OnLightingPreset(FString Value, ESelectInfo::Type T
 		LightingYawSlider->SetValue(P.Yaw);
 		LightingPitchSlider->SetValue(P.Pitch);
 		LightingIntensitySlider->SetValue(P.Intensity);
-		LightingAmbientSlider->SetValue(P.Ambient);
 		LightingShadeSlider->SetValue(P.Shade);
 		break;
 	}
@@ -276,6 +301,17 @@ void UOKCharacterController::OnLightingRamp(FString Value, ESelectInfo::Type Typ
 	SyncLightingWidgets();
 }
 
+void UOKCharacterController::OnLightingStyle(FString Value, ESelectInfo::Type Type)
+{
+	const int32 Style = LightingStyleCombo ? FMath::Max(0, LightingStyleCombo->GetSelectedIndex()) : 0;
+	if (Style == OKRenderStyle()) return;
+	OKSetRenderStyle(Style);
+	SyncLightingWidgets();
+	UE_LOG(LogTemp, Display, TEXT("OK reader render style=%s: reloading the shown card"), Style == 1 ? TEXT("hg") : TEXT("koikatsu"));
+	// The cooked parents are picked when her materials are built (KKPreviewRuntimeMaterials.inl): build her again.
+	if (IsValid(PreviewActor)) OnLoad3D();
+}
+
 void UOKCharacterController::OnLightingSlider(float Value)
 {
 	if (bApplyingLightingPreset) return;
@@ -286,7 +322,7 @@ void UOKCharacterController::OnLightingSlider(float Value)
 		for (const FLightingPreset& P : LightingPresets)
 			if (Chosen == P.Key &&
 				(!FMath::IsNearlyEqual(LightingYawSlider->GetValue(), P.Yaw, .5f) || !FMath::IsNearlyEqual(LightingPitchSlider->GetValue(), P.Pitch, .5f) ||
-				 !FMath::IsNearlyEqual(LightingIntensitySlider->GetValue(), P.Intensity, .005f) || !FMath::IsNearlyEqual(LightingAmbientSlider->GetValue(), P.Ambient, .005f) || !FMath::IsNearlyEqual(LightingShadeSlider->GetValue(), P.Shade, .005f)))
+				 !FMath::IsNearlyEqual(LightingIntensitySlider->GetValue(), P.Intensity, .005f) || !FMath::IsNearlyEqual(LightingShadeSlider->GetValue(), P.Shade, .005f)))
 				SetLightingPresetQuietly(CustomPresetKey);
 	}
 	ApplyLighting(true);
@@ -305,10 +341,11 @@ void UOKCharacterController::ApplyLighting(bool bForce)
 	A->KeyLightYaw = LightingYawSlider->GetValue();
 	A->KeyLightPitch = LightingPitchSlider->GetValue();
 	A->KeyLightIntensity = LightingIntensitySlider->GetValue();
-	A->AmbientScale = LightingAmbientSlider->GetValue();
+	A->AmbientScale = 1.f;
 	A->CardShaderShade = LightingShadeSlider ? LightingShadeSlider->GetValue() : 1.f;
 	const int32 RampIndex = LightingRampCombo->GetSelectedIndex();
 	const FString Key = LightingRampKeys.IsValidIndex(RampIndex) ? LightingRampKeys[RampIndex] : FString();
+	OKSetRenderRampKey(Key);	// the shared ok.RenderRamp, as the street and the render studio keep it
 	UTexture2D* Ramp = nullptr;
 	if (!Key.IsEmpty())
 	{
@@ -322,7 +359,8 @@ void UOKCharacterController::ApplyLighting(bool bForce)
 	const int32 Scaled = A->ApplyLightingScales();
 	A->UpdateCameraKeyLight();
 	if (bNewActor || bForce)
-		UE_LOG(LogTemp, Display, TEXT("OK reader lighting preset=%s ramp=%s yaw=%.0f pitch=%.0f light=%.2f ambient=%.2f shade=%.2f scaled=%d"),
-			*LightingPresetCombo->GetSelectedOption(), Key.IsEmpty() ? TEXT("card") : *Key, A->KeyLightYaw, A->KeyLightPitch, A->KeyLightIntensity, A->AmbientScale, A->CardShaderShade, Scaled);
+		UE_LOG(LogTemp, Display, TEXT("OK reader lighting style=%s preset=%s ramp=%s yaw=%.0f pitch=%.0f light=%.2f shade=%.2f scaled=%d"),
+			OKRenderStyle() == 1 ? TEXT("hg") : TEXT("koikatsu"), *LightingPresetCombo->GetSelectedOption(), Key.IsEmpty() ? TEXT("card") : *Key,
+			A->KeyLightYaw, A->KeyLightPitch, A->KeyLightIntensity, A->CardShaderShade, Scaled);
 	LitActor = PreviewActor;
 }

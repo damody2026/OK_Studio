@@ -205,6 +205,8 @@ UOKStudioGame* UOKStudioGame::Start(UWorld* World, const FString& InFile, FStrin
 	if (GEngine && GEngine->GameViewport)
 	{
 		Game->Panel = SNew(SOKStudioPanel).Game(Game);
+		// U281: a scene opened at start (SceneEditor.cmd <scene>) gets the open report too, as one opened from the panel.
+		if (!InFile.IsEmpty()) Game->Panel->ReportAfterLoad();
 		Game->PanelHost = Game->Panel;
 		GEngine->GameViewport->AddViewportWidgetContent(Game->PanelHost.ToSharedRef(), 10);
 		// Studio mode shows only the studio's UI: along the path from the viewport down to the panel, every other branch

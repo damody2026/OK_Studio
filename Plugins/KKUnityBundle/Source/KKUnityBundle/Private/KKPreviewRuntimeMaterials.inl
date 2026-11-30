@@ -163,6 +163,12 @@ static int32 OKPrepareCookedRole(AKKPreviewActor* Actor,FString& Error,double Bu
             if(Actor->ItemAlpha<1.f){++Uncovered;return 1;}
 #endif
         }
+#if WITH_EDITOR
+        // MaterialEditor's xukmi/MainOpaquePlus with its own reflection colour (Rust mark_main_opaque_plus): the reader
+        // draws it with that installed program (ApplyPartMaterial, KKMainOpaquePlus.h); no shared parent has it. A
+        // cooked game keeps the Forge main_opaque parent it always had.
+        if(View.shader_kind==2){FLinearColor Plus;if(To.Source.MaterialValue(SourcePart.NativePart,"__OK_MainOpaquePlus",Plus)&&Plus.R!=0.f){++Uncovered;return 1;}}
+#endif
         const auto Recipe=OKRuntimeSharedMaterialRecipe(Part);const FString Name=OKRuntimeSharedMaterialParentName(Recipe);
         // OK_LOAD_PROFILE: the part's instances, and of that the shared parents loaded for it.
         FOkCardProfileScope Instance(GOkCardLoadProfile.bActive?&GOkCardLoadProfile.RoleInstanceSeconds:nullptr);

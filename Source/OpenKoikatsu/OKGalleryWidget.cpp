@@ -1,4 +1,5 @@
 #include "OKGalleryWidget.h"
+#include "OKHGShading.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/ScopeExit.h"
 #include "OKBusyProgress.h"
@@ -1934,7 +1935,11 @@ void UOKCharacterController::FinishOkCardSave(const FString& Output,const FStrin
   FString Summary;const double Start=FPlatformTime::Seconds();
   const bool Made=FOkSession::MakeOkCard(Output,Output,Summary);
   UE_LOG(LogTemp,Display,TEXT("OK card save made=%d seconds=%.3f output=%s summary=%s"),Made,FPlatformTime::Seconds()-Start,*Output,*Summary);
-  const FString Note=Made?OKReaderT(TEXT("reader.save.made_ok_card")):OKReaderT(TEXT("reader.save.ok_convert_failed"))+Summary;
+  // A bred child that depends on her parents stays that way, and the message says so: a save must never quietly turn
+  // the small card that needs her parents into the whole one that does not (ffi.rs `depends=parents`, 2026-11-28).
+  const bool Depends=Summary.Contains(TEXT("depends=parents"));
+  const FString Note=Made?OKReaderT(Depends?TEXT("reader.save.made_ok_card_depends"):TEXT("reader.save.made_ok_card"))
+   :OKReaderT(TEXT("reader.save.ok_convert_failed"))+Summary;
   AsyncTask(ENamedThreads::GameThread,[Weak,Output,Message,Note,Made,Busy](){
    // The mods' card data goes in last: the OK card is made again from the file above (okMx carried over).
    if(auto* Widget=Weak.Get())OKReaderMods::Saved(Widget,Output);
@@ -2318,6 +2323,9 @@ void UOKCharacterController::StartLoad3D(bool bAppearanceGeometryOnly)
     }
     if(!PendingPreviewResourceSignature.IsEmpty()){
         PendingPreviewResourceSignature+=FString::Printf(TEXT("|outfit=%d|mode=%s"),OutfitIndex,bIndependentCards?TEXT("portable"):(EffectiveGameRoot.IsEmpty()?TEXT("native"):*EffectiveGameRoot));
+        // The render style picks her cooked parents when her materials are built (ok.RenderStyle): a character or a
+        // warmed outfit made under the other style is not this one (2026-11-27: 渲染風格 → HG reused the Koikatsu one).
+        PendingPreviewResourceSignature+=OKRenderStyle()==1?TEXT("|style=hg"):TEXT("|style=koikatsu");
         if(ClothingPreviewContext!=PendingPreviewResourceSignature)ResetClothingPreviews(PendingPreviewResourceSignature);
         PendingPreviewResourceSignature+=TEXT("|clothes=")+ClothesEnv;
     }

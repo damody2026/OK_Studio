@@ -5,11 +5,15 @@
 #include "KKCardReader.h"
 #include "KKCardWorkspace.h"
 #include "KKRustExtract.h"
+#include "OKCardAbsentParts.h"
 #include "ImageUtils.h"
 #include "Misc/Base64.h"
 #include "Algo/Find.h"
 #include "Async/Async.h"
+#include "HAL/FileManager.h"
 #include "HAL/PlatformApplicationMisc.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Widgets/SToolTip.h"
 #include "Widgets/SWindow.h"
@@ -2336,17 +2340,44 @@ TSharedRef<SWidget> SOKStudioPanel::BuildReport()
 {
 	if (ReportLines.IsEmpty() && Game.IsValid()) ReportLines = Game->LoadReport();
 	const TArray<FString> Lines = ReportLines;
-	TSharedRef<STextBlock> Note = OKStudioStyle::Label(FText::FromString(FString::Printf(TEXT("%d 個物件沒有顯示；它們仍在場景裡（工作區名稱後標「（未顯示）」），補齊資源後重新開啟就會出現。點一行選取該物件。"), Lines.Num())), 10.f, TextSoft());
+	// Two kinds of line (U281): an object that did not build, and a character that shows without the parts its OK card
+	// was converted without (LoadReport's "轉卡時缺 zipmod" lines).
+	const int32 Unconverted = Lines.FilterByPredicate([](const FString& L) { return L.Contains(TEXT("轉卡時缺 zipmod")); }).Num();
+	const int32 Hidden = Lines.Num() - Unconverted;
+	TArray<FString> Says;
+	if (Hidden > 0) Says.Add(FString::Printf(TEXT("%d 個物件沒有顯示；它們仍在場景裡（工作區名稱後標「（未顯示）」），補齊資源後重新開啟就會出現。"), Hidden));
+	if (Unconverted > 0) Says.Add(FString::Printf(TEXT("%d 個角色的 OK 卡轉卡時缺 zipmod，那些部件（常是頭髮、衣服）不會顯示；先全盤找那些 zipmod，找到後重新轉卡。"), Unconverted));
+	Says.Add(TEXT("點一行選取該物件。"));
+	TSharedRef<STextBlock> Note = OKStudioStyle::Label(FText::FromString(FString::Join(Says, TEXT(""))), 10.f, TextSoft());
 	Note->SetAutoWrapText(true);
+	// U282: the zipmods to search the disk for, each once and one a line (the report lines repeat a zipmod per character
+	// and carry names and counts, which a file search cannot take as is).
+	TArray<FString> Zipmods;
+	if (Unconverted > 0 && Game.IsValid())
+	{
+		const FString Project = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir());
+		for (const FOKSceneObject& O : Game->Document->Objects)
+		{
+			if (O.Kind != EOKSceneObjectKind::Character || O.Character.Card.IsEmpty()) continue;
+			const FString Card = FPaths::IsRelative(O.Character.Card) ? Project / O.Character.Card : O.Character.Card;
+			int32 Other = 0;
+			for (const TPair<FString, int32>& Z : OKCardAbsent::Parts(Card, Other)) Zipmods.AddUnique(Z.Key);
+		}
+		Zipmods.Sort();
+	}
+	TSharedRef<SHorizontalBox> Buttons = SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0.f, 0.f, 3.f, 0.f)[Button(FText::FromString(TEXT("複製問題清單")), [Lines] { FPlatformApplicationMisc::ClipboardCopy(*FString::Join(Lines, TEXT("\n"))); }, 0.f, 20.f)];
+	if (!Zipmods.IsEmpty())
+		Buttons->AddSlot().FillWidth(1.f).Padding(0.f, 0.f, 3.f, 0.f)[Button(FText::FromString(FString::Printf(TEXT("複製缺的 zipmod（%d）"), Zipmods.Num())), [this, Zipmods]
+		{
+			FPlatformApplicationMisc::ClipboardCopy(*FString::Join(Zipmods, TEXT("\n")));
+			SetStatus(FString::Printf(TEXT("複製了 %d 個缺的 zipmod 檔名，一行一個"), Zipmods.Num()));
+		}, 0.f, 20.f)];
+	Buttons->AddSlot().FillWidth(1.f)[Button(FText::FromString(TEXT("重新整理")), [this] { ReportLines.Reset(); DeferFloat(TEXT("report")); }, 0.f, 20.f)];
 	return SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()[Note]
 		+ SVerticalBox::Slot().FillHeight(1.f).Padding(0.f, 3.f)[TextList(Lines, [this, Lines](int32 I) { const int32 Id = LineId(Lines[I]); if (Id > 0 && Game.IsValid()) Game->Select(Id); }, 220.f)]
-		+ SVerticalBox::Slot().AutoHeight()
-		[
-			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0.f, 0.f, 3.f, 0.f)[Button(FText::FromString(TEXT("複製問題清單")), [Lines] { FPlatformApplicationMisc::ClipboardCopy(*FString::Join(Lines, TEXT("\n"))); }, 0.f, 20.f)]
-			+ SHorizontalBox::Slot().FillWidth(1.f)[Button(FText::FromString(TEXT("重新整理")), [this] { ReportLines.Reset(); DeferFloat(TEXT("report")); }, 0.f, 20.f)]
-		];
+		+ SVerticalBox::Slot().AutoHeight()[Buttons];
 }
 
 TSharedRef<SWidget> SOKStudioPanel::BuildResources()
@@ -2427,6 +2458,23 @@ TSharedRef<SWidget> SOKStudioPanel::BuildResources()
 				if (!Check) ModsNote += TEXT("（檢查中…）");
 				else if (!Check->bOk) ModsNote += TEXT("（檢查失敗：") + Check->Error + TEXT("）");
 				else ModsNote += Check->Absent.IsEmpty() ? FString(TEXT("，都找得到")) : FString::Printf(TEXT("，缺 %d 個"), Check->Absent.Num());
+			}
+			// An OK card made on a machine without some of its zipmods: those parts were never in the card.
+			int32 OtherGaps = 0;
+			const TMap<FString, int32> Unconverted = Kind.StartsWith(TEXT("OK 卡")) ? OKCardAbsent::Parts(Card, OtherGaps) : TMap<FString, int32>();
+			int32 UnconvertedParts = OtherGaps;
+			for (const TPair<FString, int32>& Z : Unconverted) UnconvertedParts += Z.Value;
+			if (UnconvertedParts > 0)
+			{
+				ModsNote += FString::Printf(TEXT("，轉卡時缺 %d 個 zipmod、%d 個部件不顯示"), Unconverted.Num(), UnconvertedParts);
+				TArray<FString> Names;
+				Unconverted.GetKeys(Names);
+				Names.Sort();
+				Lines.Add(FString::Printf(TEXT("#%d %s：轉卡時缺 zipmod %s（要拿到後重新轉卡）"), O.Id, *O.Name, *FString::Join(Names, TEXT("、"))));
+				Chars.Add(FString::Printf(TEXT("#%d %s：%s，%s%s"), O.Id, *O.Name, *Kind, bShown ? TEXT("已顯示") : TEXT("未顯示"), *ModsNote));
+				for (const FString& N : Names) Chars.Add(FString::Printf(TEXT("#%d 　　轉卡時缺少　%s（%d 個部件）"), O.Id, *N, Unconverted[N]));
+				if (OtherGaps > 0) Chars.Add(FString::Printf(TEXT("#%d 　　其他缺口 %d 個"), O.Id, OtherGaps));
+				continue;
 			}
 			Chars.Add(FString::Printf(TEXT("#%d %s：%s，%s%s"), O.Id, *O.Name, *Kind, bShown ? TEXT("已顯示") : TEXT("未顯示"), *ModsNote));
 			if (Check && Check->bOk && !Check->Absent.IsEmpty()) Lines.Add(FString::Printf(TEXT("#%d %s：缺 zipmod %s"), O.Id, *O.Name, *FString::Join(Check->Absent, TEXT("、"))));

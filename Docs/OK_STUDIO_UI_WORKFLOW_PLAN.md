@@ -1608,6 +1608,26 @@ U49～U52 做完後再看 `Saved/StudioUIRef/hs2/` 的 07、12、13、14、15、
 - 順帶修正：載入框 `SOKStudioLoadOverlay`（ZOrder 30，蓋住整個視窗）本身是 `Visible`，載入結束後仍是整個畫面最上層的命中點；改成 `SelfHitTestInvisible`。
 - 驗證（2026-11-18，`Saved/Reports/bigscene/modalcheck.sh`，物件是主光，`Saved/OKStudio/mcp_ui/u279-*.png`）：G 向右 100 px 位置 X 0→13.4，Esc 回 0；G＋X 斜移只動 X（10.7），左鍵保留；R 旋轉後右鍵放回原值；S＋Z 只改 Z 縮放（1.007），Enter 保留；Ctrl+Z 撤銷縮放。點工作區的列落在列上，不再落在載入框。Editor 與 Game 兩個目標都建置成功。真人滑鼠沒有測；縮放的靈敏度沿用手柄（50 px 約 0.7%），比 Blender 的「距離比」慢。
 
+### U282　讀取報告「複製缺的 zipmod」（2026-11-27，F 組 f-yvonne）
+
+- 問題：U281 的讀取報告每個角色一行，同一個 zipmod 在不同角色重複出現，還夾著名字與部件數；拿去全盤找檔案（11-27 那 14 個 zipmod 就是在另一個安裝裡找到的）要自己整理。
+- 做法：有轉卡缺 zipmod 的角色時，讀取報告下方多一個「複製缺的 zipmod（N）」按鈕：場景所有角色卡的 `okAb` 缺的 zipmod 檔名去重、排序，一行一個複製到剪貼簿，狀態列說複製了幾個。沒有這種角色時按鈕不出現。
+- 驗證：SceneEditor 以命令列開 U281 那份 63-2 測試副本（`Saved/Reports/okab-reconvert-20261127/test/63-2-okab.okscene`），讀取報告自己打開，按鈕寫「複製缺的 zipmod（7）」（兩位 poison men 共 6 個、兩位 Belle 共 1 個，去重後 7 個）；按下後狀態列「複製了 7 個缺的 zipmod 檔名，一行一個」，剪貼簿是排序過的 7 行檔名（`Saved/OKStudio/mcp_ui/u282-copy-zipmods.png`）。Editor 與 Game 兩個目標建置成功。
+### U281　讀取報告自己跳出「轉卡時缺 zipmod」（2026-11-27，F 組 f-yvonne）
+
+- 問題：U280 只在資源檢查窗列出 `okAb`，要自己去開才看得到；開到光頭的場景時畫面什麼都沒說。
+- 做法：
+  - `UOKStudioGame::LoadReport`（`OKStudioGameView.cpp`）多列每個帶 `okAb` 的角色：「#id 名字：轉卡時缺 zipmod a、b（N 個部件不顯示；要拿到後重新轉卡）」。讀取報告在場景建好後、內容不為空時本來就會自己打開，所以開到這種場景就會跳出來。
+  - `okAb` 的讀法搬到 `OKCardAbsentParts.h`，資源檢查窗（U280）和讀取報告共用；讀到 IEND 就停（原作卡資料在 IEND 後面）。
+  - 讀取報告的說明分開數：沒建出來的物件一句，轉卡缺 zipmod 的角色一句（原本一律寫「N 個物件沒有顯示」，對這種角色是錯的）。
+  - 順帶修好：命令列開的場景（`SceneEditor.cmd <場景>`，`-OKScene=`）在面板建好之前就讀完了，`ReportPending` 從來沒被設，讀取報告不會自己打開；`UOKStudioGame::Start` 建好面板後補叫 `ReportAfterLoad()`。
+- 驗證：複製一份 63-2 的場景檔、卡片指向修前的備份卡（`Saved/Reports/okab-reconvert-20261127/test/63-2-okab.okscene`），SceneEditor 以命令列開它、不碰任何 UI：載入完成後讀取報告自己打開，說明寫「4 個角色的 OK 卡轉卡時缺 zipmod…」，列出 #31／#129 poison men 各缺 6 個 zipmod、#62／#198 Belle 缺 `[makise]zzz-ling.zipmod` 2 個部件（`Saved/OKStudio/mcp_ui/u281-report-auto-header.png`）；`studio_report` 的 `load` 也是這 4 行。Editor 與 Game 兩個目標建置成功。
+### U280　資源檢查列出 OK 卡轉卡時缺的 zipmod（2026-11-27，F 組 f-yvonne）
+
+- 問題：OK 卡轉卡時機器上沒有某些 zipmod，缺口記在卡內 `okAb`（`oklib.rs` `ABSENT_CHUNK`，一行一個 `GAMEFS zip-entry <zipmod>|<包內檔案>`），那些部件在任何機器上都不顯示（11-18 那批場景卡的角色光頭）。資源檢查窗對 OK 卡只寫「OK 卡（自帶資源），已顯示」，看不出缺了什麼。
+- 做法（`SOKStudioWindows.cpp` `OKCardAbsentParts`）：讀卡內 `okAb`，依 zipmod 檔名分組（同一張卡依檔案時間快取）。角色列寫「轉卡時缺 N 個 zipmod、M 個部件不顯示」，下面逐個列「轉卡時缺少 <zipmod>（k 個部件）」；上方缺件清單也多一行「#id 名字：轉卡時缺 zipmod …（要拿到後重新轉卡）」，點一下選取那個角色。
+- 驗證（`Saved/OKStudio/mcp_ui/okab-resources-63-2-win.png`）：開 63-2，資源檢查 4 項缺件，#62 Belle 缺 `[makise]zzz-ling.zipmod` 2 個部件（就是她光頭的頭髮），#31 poison men 缺 6 個 zipmod 各 1 個部件。Editor 與 Game 兩個目標建置成功。
+- 這幾個 zipmod 其實在本機 `D:/KoikatuSunshinezz/mods`（11-18 只找了 `D:/KoikatuSunshine` 等四處）；14 張卡的重轉見 [OK_STUDIO_BIG_SCENE_LOAD_20261118.md](OK_STUDIO_BIG_SCENE_LOAD_20261118.md) 2026-11-27 那節。
 ### U277　拖入 FBX、任意人物卡直接匯入；每個物件的材質可編輯（2026-11-16，F 組）
 
 使用者要求：可以拉 FBX、任意人物卡到程式後自動直接匯入；每個物體的材質可以任意編輯。

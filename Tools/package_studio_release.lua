@@ -5,6 +5,7 @@
 --     [--zip] [--max-cards 100] [--profile full] [--engine DIR]
 --     [--skip-build] [--skip-stage] [--skip-modkit --content-from <folder>]
 --   ... --zip-only [--zip-threads 4]   an existing --out: only the self-check, then its zip (no rebuild)
+--   ... --check-only                   an existing --out: only the self-check (no rebuild, no zip)
 --   ... --program-only [--resources-from <full package>] [--zip]   no --cards: only the program, to lay over an
 --                    installation (Docs/PROGRAM_ONLY_UPDATE_PLAN.md); its self-check has it strict-open a full package's
 --                    OK cards with that package's resources, and its zip is made after that passed
@@ -123,6 +124,8 @@ local function main()
   p:flag("--program-only")
   p:opt("--resources-from")
   p:flag("--zip-only")
+  -- Only the self-check on a package made earlier, no zip: for checking a rule added after the package was made.
+  p:flag("--check-only")
   p:opt("--zip-threads", { default = "8" })
   p:opt("--max-cards", { default = "100" })
   p:opt("--profile", { default = "full" })
@@ -144,7 +147,7 @@ local function main()
   local work = logs
   local stage = path.join(root, "Saved/StreetSocial/Build/" .. stage_tag .. ".stage")
   local out = path.abs(a.out):gsub("/+$", "")
-  if not a.cards and not a.program_only and not a.zip_only then fail("--cards <OK card folder> is required (a program-only package takes none)") end
+  if not a.cards and not a.program_only and not a.zip_only and not a.check_only then fail("--cards <OK card folder> is required (a program-only package takes none)") end
   if a.program_only and a.cards then fail("--program-only takes no --cards: cards are resources") end
   local cards = a.cards and path.abs(a.cards)
   local okmod = path.join(root, "Tools/ok-mod")
@@ -172,11 +175,12 @@ local function main()
     return best
   end
 
-  if a.zip_only then
-    say("1/8 preflight (--zip-only: the package is there, only the self-check and its zip)")
+  if a.zip_only or a.check_only then
+    say(a.check_only and "1/8 preflight (--check-only: the package is there, only the self-check)"
+      or "1/8 preflight (--zip-only: the package is there, only the self-check and its zip)")
     local missing = {}
     if not path.is_file(path.join(out, "PACKAGE.json")) then missing[#missing + 1] = "a package made earlier at " .. win(out) .. " (its PACKAGE.json)" end
-    if path.exists(out .. ".zip") then missing[#missing + 1] = "no " .. win(out .. ".zip") .. " yet (--zip-only writes it)" end
+    if a.zip_only and path.exists(out .. ".zip") then missing[#missing + 1] = "no " .. win(out .. ".zip") .. " yet (--zip-only writes it)" end
     if #missing > 0 then fail("missing:\n  - " .. table.concat(missing, "\n  - ")) end
     -- How many packages the run made, for the self-check's count (its packages/ folder is in this tag's logs).
     local made = path.join(work, "packages")
@@ -528,6 +532,40 @@ local function main()
       end
     end
   end
+  -- The resources' own record Content/IndependentResources/RESOURCES.json, and this program's compatibility gate on the
+  -- resources it will run on. Which installation that is differs by kind: a full package carries its own resources, a
+  -- program-only one is laid over somebody else's (--resources-from). The record has to be checked by its presence and
+  -- not by an open: a shipped installation with no record is refused (`no_resources_json`), but in the full package's
+  -- own tree the same library only warns, because its PACKAGE.json is the full one -- or, for a package made before the
+  -- gate existed, has no `kind` at all and reads as a development tree. That is exactly how release-e went out without
+  -- the record: the packaged reader's GUI worked and its own ok-extract CLI was refused (2026-11-28, Docs/ERROR_LOG.md).
+  do
+    local target = program and (resources_from or find_resources()) or out
+    local lib = target and path.join(target, "Content/IndependentResources/base_v1")
+    local exe = path.join(out, "Tools/ok-extract/target/release/ok-extract.exe")
+    if lib and path.is_dir(lib) and path.is_file(exe) then
+      local log = path.join(logs, "selfcheck-resources-check.log")
+      -- --quiet: the Chinese summary goes to stderr, the JSON to stdout; the log must stay parseable.
+      proc.run({ win(exe), "X:/NoGame", "--oklib", "resources-check", win(lib), "--quiet" },
+        { stdout_file = log, timeout = 300 })
+      local okj, v = pcall(json.decode, path.is_file(log) and path.read_text(log) or "")
+      if not okj or type(v) ~= "table" then problems[#problems + 1] = "resources-check gave no JSON: " .. win(log)
+      else
+        -- JSON null decodes to a sentinel, not nil: only a string is a record the gate found.
+        local stamp = v.resources and type(v.resources.stamp) == "string" and v.resources.stamp or nil
+        say(("  resources of %s: record %s, gate ok=%s"):format(path.name(target), stamp and "present" or "MISSING", tostring(v.ok)))
+        if not stamp then
+          problems[#problems + 1] = ("the resources of %s have no Content/IndependentResources/RESOURCES.json: laid under this "
+            .. "program every open is refused (no_resources_json). Write it:  Tools\\lua\\lua.exe Tools\\resources_stamp.lua %s")
+            :format(win(target), win(target))
+        elseif v.ok ~= true then
+          local first = (v.problems or {})[1]
+          problems[#problems + 1] = ("the resources of %s do not pass this program's compatibility gate: %s (%s)")
+            :format(path.name(target), first and first.what or "see the log", win(log))
+        end
+      end
+    end
+  end
   -- Breeding, end to end, with the package's own ok-extract and the resources it will run on: two of the cards ->
   -- a child (the reader runs exactly this, `FOkSession::Breed`), the HairDeck hair the step above generated put into
   -- her, and her open checked for a hair part a cooked game can draw. Both of the 2026-11-25 failures fail here: the
@@ -569,6 +607,23 @@ local function main()
       else
         -- More than one pair: whether a child comes out bald depends on the pair (her hairstyle gene carries only the
         -- game's hair slots, so a parent whose hair is accessories has an empty one -- Docs/OK_BREEDING.md). The
+        -- What a card's outfits name and nothing provides, as a set of "part:id", and whether any gap is severe
+        -- (`--oklib outfit-gaps`); each card scanned once, parents repeat across the pairs.
+        local gaps_memo = {}
+        local function outfit_gaps(card)
+          if not gaps_memo[card] then
+            local _, text = step("gaps-" .. path.stem(card), { win(exe), "X:/NoGame", "--oklib", "outfit-gaps", lib and win(lib) or "", win(card) }, 1800)
+            local set, severe = {}, false
+            for kind, rest in ((text or "")):gmatch("OKGAPS (%a[%a%-]*)\t([^\r\n]*)") do
+              if kind == "severe" then severe = true end
+              if kind == "severe" or kind == "minor" then
+                for token in (rest:match("^[^\t]*\t%d+\t%d+\t(.*)$") or ""):gmatch("%S+") do set[token] = true end
+              end
+            end
+            gaps_memo[card] = { set = set, severe = severe }
+          end
+          return gaps_memo[card].set, gaps_memo[card].severe
+        end
         -- HairDeck hair goes on the first child only; that step is about the hair's material, not about the pair.
         local pairs_to_try = { { 1, 2 } }
         if #parents >= 4 then pairs_to_try[#pairs_to_try + 1] = { 3, 4 }; pairs_to_try[#pairs_to_try + 1] = { 1, 4 }
@@ -593,6 +648,22 @@ local function main()
             local ok3, text3, log3 = step(("hair-check-%d"):format(n), { win(exe), "X:/NoGame", "--oklib", "hair-check", win(wearer) }, 1800)
             for line in text3:gmatch("OKHAIRCHECK [^\r\n]*") do say("  " .. line) end
             if not ok3 then problems[#problems + 1] = "a bred child has no hair a cooked game would draw: " .. log3 end
+            -- And she must lack nothing her parents did not lack. hair-check looks only at her hair, so it said
+            -- nothing when her mother's mod accessories read nothing in her card (Docs/ERROR_LOG.md, 2026-11-27):
+            -- a gap of her own means her card does not hold what she wears, whatever one screenshot shows.
+            local kid, severe = outfit_gaps(wearer)
+            local hers = {}
+            for token in pairs(kid) do
+              if not (outfit_gaps(mother))[token] and not (outfit_gaps(father))[token] then hers[#hers + 1] = token end
+            end
+            table.sort(hers)
+            -- Only a gap of her own: a parent whose own card lacks something passes that on, and that is the
+            -- parent's card, not breeding.
+            if #hers > 0 then
+              problems[#problems + 1] = ("a bred child lacks what her card does not hold (%s x %s): hers alone%s: %s"):format(
+                path.name(mother), path.name(father), severe and " (an outfit lacks it severely)" or "",
+                table.concat(hers, " "))
+            else say(("  OKBREEDGAPS ok\tchild-%d"):format(n)) end
           end
         end
       end
@@ -613,7 +684,7 @@ local function main()
   for _, t in ipairs({ "package_reader_smoke.lua", "package_studio_smoke.lua", "package_street_smoke.lua" }) do
     say(("  %s %s %s"):format(win(path.join(root, "Tools/lua/lua.exe")), win(path.join(root, "Tools/tests", t)), win(out)))
   end
-  if a.zip_only or (a.program_only and a.zip) then
+  if not a.check_only and (a.zip_only or (a.program_only and a.zip)) then
     -- What packaging put in the folder: the files PACKAGE.json lists, PACKAGE.json itself and the stage's stage.json
     -- (written after the list). A zip made with --zip at packaging time holds exactly these (checked on
     -- Studio-20261124-release-d: 17609 listed + 2 = the zip's 17611); anything a test run added since stays out.
@@ -641,7 +712,7 @@ local function main()
   end
   say(("done: %d mods installed, %d packages, stage %s"):format(installed, okmods, stage_tag))
   io.write(win(out), "\n")
-  if a.zip or a.zip_only then io.write(win(out .. ".zip"), "\n") end
+  if (a.zip or a.zip_only) and not a.check_only then io.write(win(out .. ".zip"), "\n") end
 end
 
 ok.main(main)

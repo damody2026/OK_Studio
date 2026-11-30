@@ -3093,6 +3093,7 @@ card_loading = "A card is loading; change the folder in a moment."
 no_folder_chosen = "No folder was chosen."
 busy_ok_card = "Making the OK card"
 made_ok_card = "\nTurned into an OK card (the shared OK assets plus the ones inside the card)."
+made_ok_card_depends = "\nTurned into an OK card that still depends on her parents (she holds only what they do not; use \"export the whole card\" to take her on her own)."
 lowpoly_done = "The low-poly model was written: {path}\n{summary}"
 
 [reader.speech]

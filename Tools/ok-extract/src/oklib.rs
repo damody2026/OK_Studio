@@ -574,7 +574,7 @@ impl Store {
         // non-shared model's is, and the caller recomputes.
         if self.mode == Mode::Replay && crate::okstrict::active().is_some()
             && (!crate::okstrict::library_model(id) || !crate::okstrict::library_answer(query)) {
-            if let Some(raw) = self.pack().and_then(|p| p.get_own(id, query, args)) { return Some((raw, true)); }
+            if let Some(raw) = self.pack().and_then(|p| p.get_own(id, query, args)) { note_pack_use(id, query, args); return Some((raw, true)); }
             let raw = self.get_own(id, query, args)?;
             if crate::okstrict::complete(|a| { a.records.insert((*id, query.to_owned(), args.to_vec()), raw.clone()); }) { return Some((raw, true)); }
             if gap_if_missing { crate::okstrict::gap(|| format!("model {} {query} {}", hex(id), describe_args(args))); }
@@ -595,7 +595,7 @@ impl Store {
             }
             return Some((raw, false));
         }
-        self.pack().and_then(|p| p.get_own(id, query, args)).map(|raw| (raw, true))
+        self.pack().and_then(|p| p.get_own(id, query, args)).map(|raw| { note_pack_use(id, query, args); (raw, true) })
     }
 
     /// `get_own` without holding a large result in memory (decompressed into a mapped temporary file).
@@ -918,6 +918,13 @@ pub const PACK_CHUNK: &[u8; 4] = b"okLc";
 /// had before (Tools/prepare_street_social_selection.lua `card_identity`, `apng-<id>`). Names, profiles and the save
 /// know a heroine by it; without it a card remade with a new pack (same character, new bytes) became a stranger.
 pub const IDENTITY_CHUNK: &[u8; 4] = b"okId";
+/// A card whose pack was trimmed to what its opens read (`pack-trim`): JSON with the base library it was trimmed
+/// against. **A trimmed pack is a card with an implicit dependency on that library.** The records it dropped were
+/// the ones the shared library answered here; another machine's library (another version, or shared resources made
+/// again) may answer differently and ask for a record this trim did not keep -- and the card would look as
+/// self-sufficient as ever until it fails to open there. So the stamp is kept, and a failed open says it
+/// (`trim_note`). Docs/OK_BREEDING.md.
+pub const TRIM_CHUNK: &[u8; 4] = b"okTm";
 
 /// A card's identity: its `okId` chunk when it has one, else the sha256 of its bytes without the `okVo` chunk (its
 /// own TTS voice) and the mods' `okMx`/`okMr` (okmods.rs `IDENTITY_EXCLUDED`), as `card_identity` in
@@ -937,6 +944,34 @@ fn keep_identity(input: &[u8], made: Vec<u8>) -> Result<Vec<u8>, String> {
     if png_chunk(input, CARD_CHUNK).is_none() && png_chunk(input, IDENTITY_CHUNK).is_none() { return Ok(made); }
     match card_identity(input) { Some(id) => with_card_identity(&made, &id), None => Ok(made) }
 }
+
+/// `OK_PACK_USED=<file>`: every pack record an open answers from, appended as it is served, one line
+/// `<id> <query> <args>` in the same spelling as `--oklib pack-keys`'s `record` lines (fields 2-4), so the two
+/// `sort -u` against each other. Duplicates are not filtered here -- the open asks for the same record many times and
+/// filtering would need a set as large as the pack.
+///
+/// What it is for: a bred child exported as a whole card carries the union of her ancestors' packs
+/// (`refresh_edited_ok_card` keeps a pack that already covers every outfit as it is, rather than recording a fresh
+/// one), so the card grows with every generation -- measured on one lineage, 2026-11-28: whole card 93.5 MB (gen 1),
+/// 105.0, 124.9, 137.6 (gen 4), pack 41.4 -> 90.0 MB, records 776 -> 1514. These lines are how to tell "one more
+/// ancestor's resources, all of them hers to wear" from "resources nobody in this lineage wears any more", which is
+/// what decides whether there is anything to trim. Diagnostic only, off unless the variable is set.
+fn note_pack_use(id: &Id, query: &str, args: &[u8]) {
+    if let Some(used) = PACK_USED.read().unwrap().as_ref() {
+        used.lock().unwrap_or_else(|e| e.into_inner()).insert((*id, query.to_owned(), args.to_vec()));
+    }
+    static OUT: std::sync::OnceLock<Option<Mutex<std::io::BufWriter<File>>>> = std::sync::OnceLock::new();
+    let Some(out) = OUT.get_or_init(|| std::env::var_os("OK_PACK_USED")
+        .and_then(|path| File::options().create(true).append(true).open(path).ok())
+        .map(|f| Mutex::new(std::io::BufWriter::new(f)))) else { return };
+    let mut out = out.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = writeln!(out, "{} {query} {}", hex(id), hex(args));
+    let _ = out.flush();
+}
+
+/// Collecting the pack records an open is served, for `trim_card_pack`. Set while a trim's opens run.
+type PackKey = (Id, String, Vec<u8>);
+static PACK_USED: RwLock<Option<Mutex<std::collections::HashSet<PackKey>>>> = RwLock::new(None);
 
 /// `okLc` payload: zstd of this. Records are kept uncompressed inside (models compress per record with
 /// LZ4; one zstd stream over all of them is several times smaller) and rebuilt into model files on mount.
@@ -1209,6 +1244,7 @@ pub fn mount_card_pack(card: &Path) -> Result<Option<PackMount>, String> {
     // original card being made into one (its pack recorded) reads its zipmods.
     let strict = (png_chunk(&bytes, CARD_CHUNK).is_some() && !recording_card_pack()).then(crate::okstrict::for_open);
     let tree = crate::tree_answers::parse(&bytes);
+    let tree_identity = png_chunk(&bytes, crate::tree_answers::CHUNK).map(|c| hex(&hash16(c))).unwrap_or_default();
     if strict.is_some() && tree.is_none() && !crate::tree_answers::recording() {
         return Err(format!("{}: the OK card has no okLt answers (made before 2026-10-28; ok-extract X:/NoGame --oklib seal \
             <base library> <card> completes it)", card.display()));
@@ -1217,7 +1253,7 @@ pub fn mount_card_pack(card: &Path) -> Result<Option<PackMount>, String> {
         if strict.is_none() { return Ok(None) }
         active().filter(|s| s.mode == Mode::Replay).ok_or("library not active")?;
         return Ok(Some(mount_scope(PackScope { overlay: crate::gamefs::replay_overlay_of(Default::default()), store: None,
-            identity: String::new(), mods_identity: String::new(), fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree, strict })));
+            identity: String::new(), mods_identity: String::new(), fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree, tree_identity, strict })));
     };
     // Each open has its own pack (PackScope), held in memory for that open only: many pack-carrying cards open at
     // once, and nothing is written to disk.
@@ -1247,7 +1283,7 @@ pub fn mount_card_pack(card: &Path) -> Result<Option<PackMount>, String> {
         else { hash16_serialized(&(files, dirs, &index.zips)).map(|id| hex(&id)).unwrap_or_else(|| identity.clone()) }
     };
     Ok(Some(mount_scope(PackScope { overlay: crate::gamefs::replay_overlay_of(index), store: Some(pack_store), identity,
-        mods_identity: mods_view, fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree, strict })))
+        mods_identity: mods_view, fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree, tree_identity, strict })))
 }
 
 fn mount_scope(scope: PackScope) -> PackMount {
@@ -1270,6 +1306,12 @@ pub struct PackScope {
     pub fallback_used: AtomicBool,
     /// What the card answers of its open's mods-tree questions (`okLt`, tree_answers.rs).
     pub tree: Option<Arc<crate::tree_answers::Table>>,
+    /// The identity of those answers (the `okLt` chunk hashed; "" when the card has none). **Two different cards can
+    /// mount the same pack**: two children of the same parents carry no pack of their own and open from their
+    /// parents', so their pack identity is equal. What a view memoises is built from these answers, not from the
+    /// pack, so keyed on the pack alone the second sibling opened in one process reused the first one's catalogue,
+    /// and then asked a question that only its own card answers (`okLt cat 412 9992`, 2026-11-28).
+    tree_identity: String,
     /// An OK card's open: its own data and the shared resources only (okstrict.rs).
     pub strict: Option<Arc<crate::okstrict::Strict>>,
     pool: std::sync::OnceLock<Option<rayon::ThreadPool>>,
@@ -1365,7 +1407,7 @@ mod pack_scope_threads {
     use super::*;
     fn scope() -> PackScope {
         PackScope { overlay: crate::gamefs::replay_overlay_of(Default::default()), store: None, identity: String::new(), mods_identity: String::new(),
-            fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree: None, strict: None }
+            fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree: None, tree_identity: String::new(), strict: None }
     }
     #[test]
     fn a_thread_of_its_own_is_not_the_open_of_another() {
@@ -1384,6 +1426,13 @@ mod pack_scope_threads {
         assert!(scan.join().unwrap(), "a scan by a thread outside the open reads for nobody");
         drop(mount);
     }
+}
+
+/// Identity of the open card's own `okLt` answers ("" when it has none, or outside an open). What a view memoises is
+/// built from these, so every memo whose value can depend on them keys on this **as well as** on the pack: two
+/// children of the same parents mount the same pack and answer differently (`PackScope::tree_identity`).
+pub fn mounted_answers_identity() -> String {
+    match pack_scope() { Some(scope) => scope.tree_identity.clone(), None => String::new() }
 }
 
 static MOUNTED_PACK: Mutex<String> = Mutex::new(String::new());
@@ -1557,7 +1606,11 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// 42: an accessory id taken by number from a mod hangs on its list Parent; BetterPenetration body DynamicBones (cf_J_Vagina/cf_J_Belly) are held outside H scenes.
 /// 43: a skinned part's bones follow its bind poses when the skeleton was another renderer's (rig::align_bones_to_bind_poses).
 /// 44: a clothes mask (OverBodyMask/OverBraMask/OverInnerMask) is the texture of that exact name or none, as the game loads it.
-const SESSION_CACHE_REVISION: u32 = 44;
+/// 45: an opaque MaterialEditor normal map keeps its red as x (clothes_texture::convert_runtime_normal_map_rows).
+/// 46: MaterialEditor normal maps are no longer sRGB-linearised (the shader reads the stored vector).
+/// 47: a clothing slot without an archive keeps to its own category (select_card_clothes); a MaterialEditor switch to
+/// xukmi/MainOpaquePlus with its own `_ReflectCol` marks the material (accessories::mark_main_opaque_plus).
+const SESSION_CACHE_REVISION: u32 = 47;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {
@@ -1774,7 +1827,8 @@ pub fn png_has_chunk(bytes: &[u8], kind: &[u8; 4]) -> bool {
     false
 }
 
-/// The card without OK chunks (`okLb`, `okLc`, `okLt`, `okId`) and a legacy `okPv` snapshot: the original KKS card data.
+/// The card without OK chunks (`okLb`, `okLc`, `okLt`, `okId`, `okTm`) and a legacy `okPv` snapshot: the original
+/// KKS card data.
 pub fn strip_ok_chunks(bytes: &[u8]) -> Result<Vec<u8>, String> {
     if bytes.len() < 8 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" { return Err("not a PNG card".into()); }
     let mut out = bytes[..8].to_vec();
@@ -1784,7 +1838,8 @@ pub fn strip_ok_chunks(bytes: &[u8]) -> Result<Vec<u8>, String> {
         let end = pos.checked_add(12 + len).filter(|e| *e <= bytes.len()).ok_or("truncated PNG chunk")?;
         let kind = &bytes[pos + 4..pos + 8];
         if kind == b"IEND" { out.extend_from_slice(&bytes[pos..]); return Ok(out); }
-        if kind != CARD_CHUNK && kind != PACK_CHUNK && kind != crate::tree_answers::CHUNK && kind != IDENTITY_CHUNK && kind != b"okPv" { out.extend_from_slice(&bytes[pos..end]); }
+        if kind != CARD_CHUNK && kind != PACK_CHUNK && kind != crate::tree_answers::CHUNK && kind != IDENTITY_CHUNK
+            && kind != TRIM_CHUNK && kind != b"okPv" { out.extend_from_slice(&bytes[pos..end]); }
         pos = end;
     }
     Err("missing PNG IEND".into())
@@ -1799,6 +1854,15 @@ pub fn remake_ok_card(lib: &Path, game: &Path, card: &Path) -> Result<(String, u
     // chunks): when they still cover every outfit it is kept as it is, with its digest and models made again. Made
     // from the zipmods only otherwise: a player without the card's third-party zipmods could not save an edited OK
     // card at all (tester's alice, 2026-11-16: 30 things lacking).
+    // A bred child that depends on her parents is kept dependent, and that is decided here rather than left to
+    // whether she happens to carry answers of her own: she opens through her parents' cards, so her own file holds
+    // only what they do not. Before this, such a card went to `refresh_edited_ok_card`, which declines a card with no
+    // `okLt` of its own (a child whose answers her parents already cover), and the card-data remake below would then
+    // seal everything it read into her -- an 11 MB child silently becoming a 36 MB card that no longer needs anyone,
+    // which the user never asked for and could not see (2026-11-28).
+    if crate::breed::is_dependent(&std::fs::read(card).map_err(|e| format!("{}: {e}", card.display()))?) {
+        return refresh_dependent_child(lib, card);
+    }
     let refreshed = match refresh_edited_ok_card(lib, card) {
         Ok(Some(made)) => return Ok(made),
         Ok(None) => None,
@@ -1808,6 +1872,52 @@ pub fn remake_ok_card(lib: &Path, game: &Path, card: &Path) -> Result<(String, u
         Some(own) => format!("{e} (with its own pack and answers: {own})"),
         None => e,
     })
+}
+
+/// `remake_ok_card` for a bred child that depends on her parents (`okDn` with `depends`): she is opened **as she
+/// opens** -- her own card merged with her parents' and theirs (`breed::with_parents`) -- and only her `okLb` (digest
+/// and models) is written again. Her own pack and answers, and the record of who her parents are, stay exactly as they
+/// were, so the saved card is still the small dependent one.
+///
+/// It never falls back to making a whole card. Carrying everything is a different card (and roughly three times the
+/// size); the user asks for that with 匯出完整卡 / `--oklib breed-export`, and a save must not quietly do it instead.
+/// So when the refreshed open cannot be done -- her parents' cards are not findable, or an edit needs something nobody
+/// has -- this fails and says so.
+fn refresh_dependent_child(lib: &Path, card: &Path) -> Result<(String, usize, Vec<u8>, usize), String> {
+    let own = std::fs::read(card).map_err(|e| format!("{}: {e}", card.display()))?;
+    let explain = |what: &str, e: String, whole: usize| {
+        // One reason, not one per outfit and clothing state: `open_outfits` joins every variant's failure with " | ",
+        // and the same "her parent is missing" then arrives forty times over in the one line the reader shows.
+        let first = e.split(" | ").next().unwrap_or(&e).to_owned();
+        let e = if first.len() < e.len() { format!("{first}（其餘服裝同一個原因）") } else { e };
+        // The whole size is only known once the merge succeeded; when it did not, saying "0.0 MB" would be a lie.
+        let sizes = if whole > 0 { format!("她自己只有父母沒有的部分：{:.1} MB，整包會是 {:.1} MB", own.len() as f64 / 1e6, whole as f64 / 1e6) }
+            else { format!("她自己只有父母沒有的部分：{:.1} MB", own.len() as f64 / 1e6) };
+        format!("{e}\n這張卡是配種出來的孩子，開卡要讀父母的卡（{sizes}）。\
+{what}另存不會自動把她變成完整卡 —— 那是另一種卡，要的話用「匯出完整卡」（--oklib breed-export）明確做一張。")
+    };
+    let whole = crate::breed::merged_for_open(own.clone(), card)
+        .map_err(|e| explain("把父母的卡放回去，或和她放在一起，就能照常另存。", e, 0))?;
+    ensure_library(lib)?;
+    let store = active().ok_or("library not active")?;
+    // Nothing an earlier open in this process kept may stand in for this card's reads (as make_ok_card).
+    crate::unity::release_bundle_caches();
+    crate::clear_entry_memo();
+    store.forget_models();
+    let t_refresh = std::time::Instant::now();
+    open_outfits(lib, &whole, "refresh").map_err(|e| explain("", e, whole.len()))?;
+    crate::profile_tick("refresh: every outfit opened", t_refresh);
+    let touched: Vec<String> = store.touched().iter().map(id_hex).collect();
+    let nocache = std::env::var_os("OK_NOCACHE");
+    std::env::set_var("OK_NOCACHE", "1");
+    let digest = session_hash_outfit(lib, card, 0);
+    if nocache.is_none() { std::env::remove_var("OK_NOCACHE"); }
+    let (digest, parts, _) = digest.map_err(|e| explain("", e, whole.len()))?;
+    let made = ok_card_with_answers(&own, &touched, &digest)?;
+    let pack = png_chunk(&made, PACK_CHUNK).map_or(0, <[u8]>::len);
+    eprintln!("ok-extract: {}: 保持依賴父母（她自己 {:.1} MB，整包會是 {:.1} MB；digest {digest}）",
+        card.display(), made.len() as f64 / 1e6, whole.len() as f64 / 1e6);
+    Ok((digest, parts, made, pack))
 }
 
 /// `remake_ok_card` for an OK card carrying its answers (`okLt`): every outfit opened strictly from its own data and
@@ -2266,7 +2376,7 @@ fn make_ok_card_for_outfit(lib: &Path, game: &Path, card: &Path, outfit: i32) ->
         };
         let scope = PackScope { overlay: crate::gamefs::process_overlay().ok_or("no recording overlay")?,
             store: store.pack.read().unwrap().clone(), identity: view.clone(), mods_identity: view,
-            fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree: None, strict: Some(strict.clone()) };
+            fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree: None, tree_identity: String::new(), strict: Some(strict.clone()) };
         let mount = mount_scope(scope);
         let mut first = None;
         let mut failed = Vec::new();
@@ -2651,6 +2761,98 @@ fn open_outfits(lib: &Path, card: &[u8], what: &str) -> Result<(), String> {
     open_outfits_reporting(lib, card, what, false).map(|_| ())
 }
 
+/// The card written again with a pack holding only what opening it actually reads, plus the models its index names.
+/// Returns (card, records before, records after).
+///
+/// Why it exists: a whole card exported from a bred child carries the union of her ancestors' packs, and that union
+/// grows with every generation while what she needs does not -- measured, four generations of one lineage: pack
+/// 41.4 -> 90.0 MB, records 776 -> 1514, while all seven outfits together read 340 -> 486 of them
+/// (Docs/OK_BREEDING.md). The payload is all in the records (318 -> 912 MB uncompressed; the index holds 1-2 MB).
+///
+/// Two things it must not get wrong:
+/// * The index is **inherited whole**. Not only because it is small: `begin_card_pack` would swap the gamefs overlay
+///   for an empty recording one, and an open reads through the mounted `PackScope`'s overlay, so a re-recorded index
+///   would come out empty. Hence the records are recorded by putting a recorder in `store.pack` directly.
+/// * An index entry naming a model (`Entry::Model`) must keep its record, or an open that goes that way finds
+///   nothing and the card stops opening. Those are kept whether or not this pass read them.
+fn trim_card_pack(lib: &Path, card: &[u8]) -> Result<(Vec<u8>, usize, usize), String> {
+    ensure_library(lib)?;
+    let store = active().ok_or("library not active")?;
+    let chunk = png_chunk(card, PACK_CHUNK).ok_or("the card carries no pack (okLc): nothing to trim")?;
+    let pack: CardPack = bincode::deserialize(&decode_card_pack_bytes(chunk)?).map_err(|e| format!("card pack: {e}"))?;
+    if pack.version != CARD_PACK_VERSION { return Err(format!("card pack version {} (expected {CARD_PACK_VERSION})", pack.version)); }
+    let before = pack.records.len();
+    // Every outfit, whatever a narrowing elsewhere says: a trim that skipped an outfit would drop what it wears.
+    let every = std::env::var_os("OK_SEAL_EVERY_OUTFIT");
+    std::env::set_var("OK_SEAL_EVERY_OUTFIT", "1");
+    // Opened as the reader opens it -- pack mounted, nothing recording -- while `note_pack_use` collects the records
+    // the pack was asked for. Measured, not recorded: a recorder would also catch everything the open *computes*
+    // from the shared library, which the card has no business carrying (that is what a recorder gave on the first
+    // try: 1514 -> 1481, no trim at all).
+    *PACK_USED.write().unwrap() = Some(Mutex::new(Default::default()));
+    let opened = open_outfits(lib, card, "trim");
+    let used = PACK_USED.write().unwrap().take().map(|u| u.into_inner().unwrap_or_else(|e| e.into_inner())).unwrap_or_default();
+    if every.is_none() { std::env::remove_var("OK_SEAL_EVERY_OUTFIT"); }
+    opened?;
+    if used.is_empty() { return Err("the opens read nothing from the card's own pack: refusing to trim it to nothing".into()); }
+    // `OK_TRIM_KEEP_NAMED_MODELS=1`: also keep **every** record of a model the index names, not just the ones the
+    // opens read. Measured on the gen-4 card: that keeps 1495 of 1514 -- no trim at all, because 118 named model ids
+    // own about a thousand records between them. So it is not the default; the default is "what the opens read", and
+    // the card is then held to the bottom lines (opens with no game and no zipmod, every outfit, no `okAb`).
+    let named: std::collections::HashSet<Id> = if std::env::var_os("OK_TRIM_KEEP_NAMED_MODELS").is_some() {
+        pack.index.files.values().chain(pack.index.zips.values().flat_map(|z| z.entries.values()))
+            .filter_map(|e| match e { crate::gamefs::Entry::Model(id, _) => Some(*id), _ => None }).collect()
+    } else { Default::default() };
+    let mut records: Vec<PackRecord> = pack.records.into_iter()
+        .filter(|PackRecord(id, query, args, _)| named.contains(id) || used.contains(&(*id, query.clone(), args.clone())))
+        .collect();
+    records.sort_by(|a, b| (a.0, &a.1, &a.2).cmp(&(b.0, &b.1, &b.2)));
+    let after = records.len();
+    let _ = store;
+    // Nothing to trim: the card is handed back untouched. Most cards are already minimal -- only a whole card
+    // exported from a bred child carries the union -- and marking an untrimmed card as trimmed would be a lie that
+    // costs it the `okTm` bytes and earns a misleading hint when it ever fails to open (measured on the 31 cards of
+    // `UserData/okbreed/` that have a pack: 29 of them had nothing to trim).
+    if after == before { return Ok((card.to_vec(), before, after)); }
+    let trimmed = CardPack { version: CARD_PACK_VERSION, index: pack.index, records };
+    let made = crate::tree_answers::with_chunk(card, PACK_CHUNK, &encode_card_pack(&trimmed)?)?;
+    // The library this trim was taken against, in the card: what it dropped is what this library answered.
+    let note = serde_json::json!({"library": library_identity(lib), "records_before": before, "records_after": after});
+    Ok((crate::tree_answers::with_chunk(&made, TRIM_CHUNK, &serde_json::to_vec(&note).map_err(|e| e.to_string())?)?, before, after))
+}
+
+/// What to say when a trimmed card does not open: which library it was trimmed against, and which one is here. A
+/// trimmed pack dropped the records the shared library answered at trim time, so a different library can ask for one
+/// that is not there -- and the gap alone looks like an ordinary missing part, with nothing pointing at the trim.
+/// None when the card was never trimmed, or when the library is the same one (then the trim is not the explanation).
+pub fn trim_note(card: &[u8], lib: &Path) -> Option<String> {
+    let note: serde_json::Value = serde_json::from_slice(png_chunk(card, TRIM_CHUNK)?).ok()?;
+    trim_mismatch(note.get("library")?.as_str()?, &library_identity(lib),
+        note.get("records_after").and_then(|v| v.as_u64()).unwrap_or(0),
+        note.get("records_before").and_then(|v| v.as_u64()).unwrap_or(0))
+}
+
+/// The sentence `trim_note` prints, apart from where the two stamps come from. None when they are the same library:
+/// then the trim is not the explanation and saying so would only mislead.
+fn trim_mismatch(was: &str, now: &str, after: u64, before: u64) -> Option<String> {
+    if was == now { return None; }
+    Some(format!("this card's pack was trimmed against base library {was} (kept {after} of {before} records); this one \
+        is {now}. A trimmed pack holds only what the opens read with that library -- convert or re-export the card \
+        here, or open it with that library."))
+}
+
+#[cfg(test)]
+mod trim_note_tests {
+    use super::*;
+    #[test]
+    fn the_hint_only_appears_when_the_library_is_another_one() {
+        assert_eq!(trim_mismatch("same", "same", 527, 1514), None, "the same library: the trim explains nothing");
+        let note = trim_mismatch("trimmed-against", "here-now", 527, 1514).expect("a different library must be said");
+        // Both stamps, and the numbers: whoever reads it has to be able to tell which library to look for.
+        assert!(note.contains("trimmed-against") && note.contains("here-now") && note.contains("527") && note.contains("1514"), "{note}");
+    }
+}
+
 /// `open_outfits`, and with `digest` the hash of **the open it already makes** of outfit 0 with every garment worn --
 /// the same open `session_hash_outfit` would make, so the digest costs nothing extra. Returns it with the models the
 /// opens read from the library, which is everything `okLb` needs; the digest is None when outfit 0 was not opened
@@ -2937,17 +3139,83 @@ fn describe_args(bytes: &[u8]) -> String {
 pub(crate) fn memo_bytes_visit<A: serde::Serialize + ?Sized, T>(bytes: &[u8], method: &str, args: &A, visit: impl FnOnce(&[u8]) -> Option<T>) -> Option<T> {
     if !ACTIVE.load(Ordering::Relaxed) { return None; }
     let store = active()?;
-    if store.mode != Mode::Replay || store.recording_pack().is_some() { return None; }
+    if store.mode != Mode::Replay { return None; }
+    let recording = store.recording_pack();
+    if !may_read_while_recording(recording.is_some(), pack_scope().is_some_and(|s| s.store.is_some())) { return None; }
     let id = content_id(bytes);
     let arg_bytes = bincode::serialize(args).ok()?;
     // (an OK card's own model: its pack only; one it lacks goes through memo_bytes, okstrict.rs)
     let own = crate::okstrict::active().is_some()
         && (!crate::okstrict::library_model(&id) || !crate::okstrict::library_answer(method));
     let library = if own { None } else { store.get_own_source(&id, method, &arg_bytes) };
-    let raw = library.or_else(|| store.pack().and_then(|p| p.get_own_source(&id, method, &arg_bytes)))?;
+    let (raw, from_pack) = match library {
+        Some(raw) => (raw, false),
+        None => (store.pack().and_then(|p| p.get_own_source(&id, method, &arg_bytes))
+            .inspect(|_| note_pack_use(&id, method, &arg_bytes))?, true),
+    };
     let value = visit(&raw)?;
+    // A pack read served here is one the caller never recomputes, so nothing else would put it in the pack being
+    // recorded: recorded while serving, with the bytes the mounted pack holds (they are already the record's value).
+    // The library's own answers are not recorded -- being everywhere is what the shared library is for.
+    if from_pack { if let Some(card_pack) = recording { card_pack.put_raw(&id, method, &arg_bytes, &raw); } }
     store.hits.fetch_add(1, Ordering::Relaxed);
     Some(value)
+}
+
+/// Whether the read path may answer a query while a card pack is being recorded.
+///
+/// While recording, the read path is off: the caller has to read the real source (the library plus the game and its
+/// zipmods) so that what it reads is what gets recorded. That is right for an original card becoming an OK card --
+/// the source is on this machine, and **no `PackScope` is mounted on that path**.
+///
+/// The one exception is a card whose only source here is its own pack: a whole card exported from a bred child, whose
+/// open mounts that pack as a `PackScope`. Then the mounted pack *is* the source, so it may answer, and
+/// `memo_bytes_visit` records what it answers (the caller sees no miss and would record nothing).
+///
+/// So: with no pack mounted this is exactly the old behaviour, and the new behaviour can only happen on the new path.
+/// That is the safety boundary of the whole change -- the sealing of original cards must not shift by one byte.
+fn may_read_while_recording(recording: bool, pack_mounted: bool) -> bool { !recording || pack_mounted }
+
+#[cfg(test)]
+mod recording_reads_tests {
+    use super::*;
+    /// The safety boundary, in both directions. The second assertion is the one that matters: with no pack mounted --
+    /// which is every original card being sealed -- recording still turns the read path off, exactly as before.
+    #[test]
+    fn a_mounted_pack_may_answer_while_recording_and_nothing_else_may() {
+        assert!(may_read_while_recording(true, true), "a mounted pack is the only source there is");
+        assert!(!may_read_while_recording(true, false), "sealing an original card must read the real source");
+        // Not recording: the read path is on either way, as it always was.
+        assert!(may_read_while_recording(false, false));
+        assert!(may_read_while_recording(false, true));
+    }
+
+    /// End to end: a record only the mounted pack can answer is answered while recording, and lands in the pack being
+    /// recorded. `OK_BASE_LIBRARY` is needed because the read path asks the library first.
+    #[test]
+    #[ignore = "needs OK_BASE_LIBRARY (the shared base library) to activate a store"]
+    fn a_pack_only_record_is_served_and_recorded() {
+        let Some(lib) = configured_library() else { return };
+        if !lib.is_dir() { return }
+        if activate(&lib, Mode::Replay).is_err() { return }
+        let store = active().expect("store");
+        let bytes = b"a model nothing else holds".to_vec();
+        let (id, args) = (content_id(&bytes), bincode::serialize(&()).unwrap());
+        let raw = bincode::serialize(&7u32).unwrap();
+        let old = Arc::new(Store::in_memory([((id, "answered_by_the_pack".to_owned(), args.clone()),
+            crate::unity::SourceBytes::from(raw.clone()))]));
+        let scope = Arc::new(PackScope { overlay: crate::gamefs::replay_overlay_of(Default::default()),
+            store: Some(old), identity: String::new(), mods_identity: String::new(),
+            fallback_used: AtomicBool::new(false), pool: std::sync::OnceLock::new(), tree: None, tree_identity: String::new(), strict: None });
+        let _guard = enter_pack_scope(Some(scope));
+        let recorder = Arc::new(Store::recording_in_memory());
+        *store.pack.write().unwrap() = Some(recorder.clone());
+        let got: Option<u32> = memo_bytes_visit(&bytes, "answered_by_the_pack", &(), |raw| bincode::deserialize(raw).ok());
+        *store.pack.write().unwrap() = None;
+        assert_eq!(got, Some(7), "the mounted pack is the only source and must answer");
+        assert_eq!(recorder.get_own(&id, "answered_by_the_pack", &args), Some(raw),
+            "what the mounted pack answered has to reach the pack being recorded, or the trimmed card loses it");
+    }
 }
 
 /// Memo for raw bundle/serialized bytes consumers (free functions).
@@ -3553,6 +3821,19 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 let _ = out.write_all(line.as_bytes());
             }
         }
+        "pack-trim" => {
+            // pack-trim <lib> <OK card> <out>: the same card with a pack holding only what opening it reads (every
+            //   outfit) plus the models its index names (trim_card_pack). For the whole cards exported from bred
+            //   children, whose pack is the union of their ancestors' -- Docs/OK_BREEDING.md.
+            let lib = lib.ok_or("library directory required")?;
+            let card = PathBuf::from(args.get(2).ok_or("card required")?);
+            let out = PathBuf::from(args.get(3).ok_or("output required")?);
+            let bytes = std::fs::read(&card).map_err(|e| format!("{}: {e}", card.display()))?;
+            let (made, before, after) = trim_card_pack(&lib, &bytes)?;
+            std::fs::write(&out, &made).map_err(|e| format!("{}: {e}", out.display()))?;
+            println!("OKPACKTRIM {} records {before} -> {after}\tcard {} -> {} bytes\t-> {}",
+                card.display(), bytes.len(), made.len(), out.display());
+        }
         "reencode-pack" => {
             // reencode-pack <OK card> <out>: the same card with its okLc written again by this build (independent
             // frames, decoded in parallel on open); records, answers and identity unchanged.
@@ -3568,12 +3849,21 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             if let Some(chunk) = png_chunk(&bytes, PACK_CHUNK) {
                 let raw = decode_card_pack_bytes(chunk)?;
                 let pack: CardPack = bincode::deserialize(&raw).map_err(|e| e.to_string())?;
-                for PackRecord(id, query, a, value) in &pack.records { lines.push(format!("record {} {query} {} {}", hex(id), hex(a), hex(&hash16(value)))); }
-                for (k, e) in &pack.index.files { lines.push(format!("file {k} {}", hex(&hash16(&bincode::serialize(e).unwrap_or_default())))); }
+                for PackRecord(id, query, a, value) in &pack.records { lines.push(format!("record {} {query} {} {} bytes={}", hex(id), hex(a), hex(&hash16(value)), value.len())); }
+                // `bytes=` and, for an index entry that names a model, `model=`: what a trim has to weigh (the records
+                // are the payload, the index is metadata plus small files) and what it must not orphan (a kept index
+                // entry whose model was dropped is a card that stops opening). Docs/OK_BREEDING.md.
+                let describe = |e: &crate::gamefs::Entry| match e {
+                    crate::gamefs::Entry::Data(d) => format!("bytes={}", d.len()),
+                    crate::gamefs::Entry::Model(id, len) => format!("model={} bytes={len}", hex(id)),
+                    crate::gamefs::Entry::Present(len) => format!("present bytes={len}"),
+                    other => format!("{other:?}"),
+                };
+                for (k, e) in &pack.index.files { lines.push(format!("file {k} {} {}", hex(&hash16(&bincode::serialize(e).unwrap_or_default())), describe(e))); }
                 for (k, d) in &pack.index.dirs { lines.push(format!("dir {k} {}", d.len())); }
                 for (k, z) in &pack.index.zips {
                     lines.push(format!("zip {k} names={}", z.names.len()));
-                    for (i, e) in &z.entries { lines.push(format!("entry {k} {i} {}", hex(&hash16(&bincode::serialize(e).unwrap_or_default())))); }
+                    for (i, e) in &z.entries { lines.push(format!("entry {k} {i} {} {}", hex(&hash16(&bincode::serialize(e).unwrap_or_default())), describe(e))); }
                 }
             }
             if let Some(table) = crate::tree_answers::parse(&bytes) {
@@ -3798,6 +4088,56 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             let summary = crate::portable::hairdeck::put_into_card(&card, (cards != "-").then(|| Path::new(cards)), &opts, &out)?;
             println!("OKHAIRPUT {summary} -> {}", out.display());
         }
+        "outfits-check" => {
+            // outfits-check <card>...: open EVERY saved outfit of each card, one after another, as the reader does
+            // when the player clicks through her coordinates. `strict-check` only asks whether the card's answers
+            // cover its outfits and `hair-check` opens outfit 0 alone, so neither says whether outfit 5 really draws
+            // -- and neither reads a model, so `OK_PACK_USED` stays empty under them. This is also how the used set
+            // of a whole card's pack is totalled over all her outfits (Docs/OK_BREEDING.md, the pack-trimming
+            // measurement): run it with `OK_PACK_USED=<file>` and `sort -u` the file.
+            let mut failed = 0;
+            for name in &args[1..] {
+                let card = PathBuf::from(name);
+                let bytes = match std::fs::read(&card) { Ok(b) => b, Err(e) => { failed += 1; println!("OKOUTFITS fail\t{}\t{e}", card.display()); continue } };
+                let count = match crate::card::parse_card_bytes_mode(&bytes, 0, false) {
+                    Ok(info) => info.coordinate_count,
+                    Err(e) => { failed += 1; println!("OKOUTFITS fail\t{}\tcard not read: {e}", card.display()); continue }
+                };
+                let mut parts = Vec::new();
+                let mut bad = Vec::new();
+                for outfit in 0..count {
+                    // An OK card opens from the library alone; an original card from the game and its zipmods (as hair-check).
+                    let opened = (|| -> Result<crate::session::OkSession, String> {
+                        match open_original_card(game, &card, outfit as i32) {
+                            Some(r) => r,
+                            None => crate::session::open(&configured_library().ok_or("OK base library not configured")?, Some(&card), outfit as i32),
+                        }
+                    })();
+                    match opened {
+                        // A visible part, not just "no error": an outfit that opens with nothing drawn is a failure
+                        // the player sees as an invisible character.
+                        Ok(s) => {
+                            let visible = s.parts.iter().filter(|p| p.render_visible).count();
+                            parts.push(visible);
+                            if visible == 0 { bad.push(format!("outfit {outfit}: opened with no visible part")); }
+                        }
+                        Err(e) => { parts.push(0); bad.push(format!("outfit {outfit}: {e}")); }
+                    }
+                }
+                if bad.is_empty() {
+                    println!("OKOUTFITS ok\t{}\toutfits={count}\tvisible parts={}", card.display(),
+                        parts.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(","));
+                } else {
+                    failed += 1;
+                    // Same hint as strict-check: a trimmed pack opened against another library looks like missing parts.
+                    let hint = configured_library().and_then(|lib| trim_note(&bytes, &lib))
+                        .map(|n| format!("\t{n}")).unwrap_or_default();
+                    println!("OKOUTFITS fail\t{}\toutfits={count}\t{}{hint}", card.display(), bad.join("; "));
+                }
+            }
+            println!("OKOUTFITSALL cards={} failed={failed}", args.len() - 1);
+            if failed > 0 { std::process::exit(1); }
+        }
         "hair-check" => {
             // hair-check <card>...: open each card as the reader does (her own HairDeck hair, `okHk`, put on) and
             // require a visible hair part a cooked game can draw. A bred child whose hair the package dropped looked
@@ -3969,7 +4309,14 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                         }
                         println!("OKSTRICT ok\t{}\t{:.1}s", card.display(), t.elapsed().as_secs_f64());
                     }
-                    Err(e) => { failed += 1; println!("OKSTRICT error\t{}\t{e}", card.display()); }
+                    Err(e) => {
+                        failed += 1;
+                        // A trimmed pack that fails here usually fails because the library is not the one it was
+                        // trimmed against; without this the gap reads as an ordinary missing part.
+                        let hint = std::fs::read(&card).ok().and_then(|b| trim_note(&b, &lib))
+                            .map(|n| format!("\t{n}")).unwrap_or_default();
+                        println!("OKSTRICT error\t{}\t{e}{hint}", card.display());
+                    }
                 }
             }
             if failed > 0 { return Err(format!("{failed} card(s) failed")); }

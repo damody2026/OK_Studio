@@ -467,8 +467,22 @@ pub(crate) fn convert_runtime_normal_map_sampled(png: Vec<u8>,source_srgb:bool) 
 pub(crate) fn convert_runtime_normal_map_rows(png: Vec<u8>,source_srgb:bool,flip_rows:bool) -> Vec<u8> {let _spot=crate::profile::spot("convert_runtime_normal_map_rows");
     if crate::texture_bake::skip_transforms_for_measurement() { return png; }   // OK_NOTRANSFORM: wrong output, an upper bound
     // Same source and switches, same output: outfit switches and shared base normals reuse it (~0.1 s per map).
-    png_transform_cache::transform("runtime_normal_v1",&png,&[source_srgb as u8,flip_rows as u8],||Some(convert_runtime_normal_map_rows_uncached(png.clone(),source_srgb,flip_rows))).unwrap_or(png)
+    png_transform_cache::transform("runtime_normal_v1",&png,&[source_srgb as u8,flip_rows as u8,normal_x_from_red() as u8,normal_raw() as u8],||Some(convert_runtime_normal_map_rows_uncached(png.clone(),source_srgb,flip_rows))).unwrap_or(png)
 }
+/// An opaque source keeps its red as the x the DXT5nm sampling reads from alpha (2026-11-28, deliberately brighter than
+/// the game). MaterialEditor's normal_convert passes alpha on, so an opaque RGB normal map there gives x = +1: every
+/// normal tips onto its tangent and KKUTS clothes fall into shade from the front (C037, C039, C040). The game does the
+/// same; the user ruled for C050 that KKS drawing KKUTS dark is KKS's fault and ours should not copy it. x from red is
+/// Unity's UnpackNormalmapRGorAG for a non-DXT5nm map. A source whose alpha carries x (any pixel below 255) is as before.
+/// OK_NORMAL_X_FROM_RED=0 restores the game's conversion (comparisons against a game dump).
+fn normal_x_from_red() -> bool { std::env::var("OK_NORMAL_X_FROM_RED").map_or(true, |v| v != "0") }
+/// A normal map's values are vectors, never sRGB-decoded (2026-11-29, a fix, unlike x from red above, which deliberately
+/// departs from the game). Before, a source taken as sRGB (every MaterialEditor override) had G/B linearised here and
+/// was then sampled through an sRGB view of its re-encoding, so the shader read the linearised value: a neutral 128
+/// became 55, y = -0.57, and every such normal tipped one way (KKUTS clothes from the front sat in shade). Now the
+/// shader reads the stored value. OK_NORMAL_RAW=0 brings the old linearisation back.
+fn normal_raw() -> bool { std::env::var("OK_NORMAL_RAW").map_or(true, |v| v != "0") }
+
 /// `convert_runtime_normal_map_rows` and then `linear_texture_to_srgb_png`, in **one** decode and encode.
 ///
 /// Every normal map the project stores went through both, and every one of the seven call sites spelled them as two
@@ -482,6 +496,8 @@ pub(crate) fn convert_runtime_normal_map_rows(png: Vec<u8>,source_srgb:bool,flip
 /// The failure paths agree too: a decode failure makes both spellings return the input unchanged.
 pub(crate) fn normal_map_stored_png(png: Vec<u8>, source_srgb: bool, flip_rows: bool) -> Vec<u8> {
     let _spot = crate::profile::spot("normal convert+srgb");
+    // The two switches of the unfused pair (2026-11-28/29, F's tree) are part of this one too, and part of its key.
+    let source_srgb = source_srgb && !normal_raw();
     if crate::texture_bake::skip_transforms_for_measurement() { return png; }   // OK_NOTRANSFORM: wrong output, an upper bound
     static SLOW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *SLOW.get_or_init(|| std::env::var_os("OK_SLOW_NORMAL_SRGB").is_some()) {
@@ -489,14 +505,17 @@ pub(crate) fn normal_map_stored_png(png: Vec<u8>, source_srgb: bool, flip_rows: 
         let converted = convert_runtime_normal_map_rows(png, source_srgb, flip_rows);
         return crate::face_texture::linear_texture_to_srgb_png(&converted).unwrap_or(converted);
     }
-    png_transform_cache::transform("runtime_normal_srgb_v1", &png, &[source_srgb as u8, flip_rows as u8], || {
+    png_transform_cache::transform("runtime_normal_srgb_v2", &png,
+        &[source_srgb as u8, flip_rows as u8, normal_x_from_red() as u8, normal_raw() as u8], || {
         let t_decode = crate::profile::spot("normal+srgb: decode");
         let img = crate::teximg::load_from_memory(&png).ok()?;
         drop(t_decode);
         let t_rows = crate::profile::spot("normal+srgb: rows");
         let mut im = img.to_rgba8();
         if flip_rows { image::imageops::flip_vertical_in_place(&mut im); }
+        let x_from_red = normal_x_from_red() && im.pixels().all(|p| p[3] == 255);
         for pixel in im.pixels_mut() {
+            if x_from_red { pixel[3] = if source_srgb { srgb_to_linear_u8(pixel[0]) } else { pixel[0] }; }
             pixel[0] = 255;
             if source_srgb { for c in 1..3 { pixel[c] = srgb_to_linear_u8(pixel[c]); } }
             for c in 0..3 { pixel[c] = linear_to_srgb_u8(pixel[c]); }
@@ -508,6 +527,7 @@ pub(crate) fn normal_map_stored_png(png: Vec<u8>, source_srgb: bool, flip_rows: 
 }
 
 pub(crate) fn convert_runtime_normal_map_rows_uncached(png: Vec<u8>,source_srgb:bool,flip_rows:bool) -> Vec<u8> {
+    let source_srgb = source_srgb && !normal_raw();
     let t_decode = crate::profile::spot("normal convert: decode");
     let decoded = crate::teximg::load_from_memory(&png).ok();
     drop(t_decode);
@@ -516,7 +536,11 @@ pub(crate) fn convert_runtime_normal_map_rows_uncached(png: Vec<u8>,source_srgb:
             let t_rows = crate::profile::spot("normal convert: rows");
             let mut im = img.to_rgba8();
             if flip_rows {image::imageops::flip_vertical_in_place(&mut im);}
+            let x_from_red = normal_x_from_red() && im.pixels().all(|p| p[3] == 255);
             for pixel in im.pixels_mut() {
+                // x goes where y goes: G is linearised for an sRGB source, and the alpha it lands in is never
+                // sRGB-decoded by the sampler, so linearise it here.
+                if x_from_red {pixel[3] = if source_srgb {srgb_to_linear_u8(pixel[0])} else {pixel[0]};}
                 pixel[0] = 255;
                 if source_srgb {
                     for c in 1..3 {pixel[c]=srgb_to_linear_u8(pixel[c]);}
