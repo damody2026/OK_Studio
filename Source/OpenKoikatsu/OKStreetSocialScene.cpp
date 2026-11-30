@@ -4624,6 +4624,46 @@ static void OKStreetCityMirrorFace(AActor* Scene,int32 Slots,const FVector& Eye,
  Set(TEXT("AxisU"),Right/(FrameWidth*Shrink));Set(TEXT("AxisV"),-Up/(FrameHeight*Shrink));
 }
 
+// How far the lens can go from the pair toward To before something seen is in the way: one small depth picture from
+// just in front of their heads, the nearest surface in its middle. Shop insides in the city map have no collision at all
+// (the department store's floor is one merged mesh with its pillars and counters; the bridal shop's dress forms; the
+// supermarket's shelves), so the camera's sweep went through them and the photos there were the back of a pillar
+// (places audit 2026-12-01). What is drawn is what blocks the view, collision or not. FLT_MAX when it cannot tell.
+// Not only what is on the line between them and the lens: the department store's giant teddy bear stood beside that
+// line, next to the lens, and filled the photo. Each point of a wide picture is a thing at some distance along the way
+// and some way off to the side; the lens may not go so far back that the thing comes into the middle of its frame. Only
+// things at body height count (the floor and the ceiling in the frame are fine), and the two of them are not pictured.
+static float OKStreetLensRoom(AActor* Owner,const FVector& From,const FVector& To,const TArray<FVector>& Bodies){
+ static TWeakObjectPtr<USceneCaptureComponent2D> Cap;static TWeakObjectPtr<UTextureRenderTarget2D> Depth;
+ if(!Owner)return FLT_MAX;constexpr int32 Size=48;
+ if(!Cap.IsValid()||Cap->GetOwner()!=Owner||!Depth.IsValid()){
+  auto* Target=NewObject<UTextureRenderTarget2D>(Owner);Target->RenderTargetFormat=RTF_RGBA16f;Target->Filter=TF_Nearest;Target->ClearColor=FLinearColor(60000.f,0,0,0);Target->InitAutoFormat(Size,Size);
+  auto* C=NewObject<USceneCaptureComponent2D>(Owner);Owner->AddInstanceComponent(C);C->CaptureSource=SCS_SceneDepth;C->TextureTarget=Target;
+  C->bCaptureEveryFrame=false;C->bCaptureOnMovement=false;C->FOVAngle=90.f;
+  C->ShowFlags.SetAtmosphere(false);C->ShowFlags.SetFog(false);C->ShowFlags.SetPostProcessing(false);C->ShowFlags.SetLighting(false);
+  C->RegisterComponent();Cap=C;Depth=Target;}
+ const FVector Dir=(To-From).GetSafeNormal();if(Dir.IsNearlyZero())return FLT_MAX;
+
+ // From between their heads: a few steps out was already inside the teddy bear they stand against, whose faces are
+ // not drawn from inside, and the picture saw nothing there.
+ constexpr float Start=5.f;const FVector Eye=From+Dir*Start;const FRotator Look=Dir.Rotation();
+ Cap->SetWorldLocationAndRotation(Eye,Look);Cap->CaptureScene();
+ FTextureRenderTargetResource* Resource=Depth->GameThread_GetRenderTargetResource();TArray<FFloat16Color> Pixels;
+ if(!Resource||!Resource->ReadFloat16Pixels(Pixels)||Pixels.Num()!=Size*Size)return FLT_MAX;
+ const FVector Fwd=Look.Vector(),Right=FRotationMatrix(Look).GetUnitAxis(EAxis::Y),Up=FRotationMatrix(Look).GetUnitAxis(EAxis::Z);
+ constexpr float Middle=.35f; // what is inside this share of the frame's half width hides them
+ float Room=FLT_MAX;
+ for(int32 Y=0;Y<Size;++Y)for(int32 X=0;X<Size;++X){const float Z=Pixels[Y*Size+X].R.GetFloat();if(Z<=1.f||Z>=50000.f)continue;
+  const float Sx=(2.f*(X+.5f)/Size-1.f),Sy=-(2.f*(Y+.5f)/Size-1.f); // tan 45 = 1
+  const FVector At=Eye+Fwd*Z+Right*(Sx*Z)+Up*(Sy*Z);
+  if(At.Z<From.Z-140.f||At.Z>From.Z+90.f)continue; // the floor and the ceiling
+  // The two of them (the scene's own props, the teddy bear among them, stay in the picture).
+  if(Bodies.ContainsByPredicate([&At](const FVector& B){return FVector::DistSquared2D(At,B)<45.f*45.f&&At.Z>B.Z-20.f&&At.Z<B.Z+200.f;}))continue;
+  const float Along=float(FVector::DotProduct(At-From,Dir)),Aside=float(FVector::Dist(At,From+Dir*Along));
+  if(Along<=0.f)continue;Room=FMath::Min(Room,Along+Aside/Middle);}
+ return Room;
+}
+
 void AOKStreetSocialScene::Tick(float Dt){
  {QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickSuper);
  Super::Tick(Dt);
@@ -5008,18 +5048,34 @@ void AOKStreetSocialScene::Tick(float Dt){
   // his back and the view was his bag (activity audit 11-09): pulled under 40% of its distance, the way round them with
   // the most room is taken instead (a quarter, half or three quarters round), kept until it is blocked too.
   if(OKStreetCityMode()&&S.Pair.Partner!=INDEX_NONE){static float Turn=0.f;static int32 For=INDEX_NONE;if(For!=S.Pair.Partner){For=S.Pair.Partner;Turn=0.f;}
+   // What is seen in each direction (OKStreetLensRoom), asked once per 10 degrees of view and kept while the pair stays
+   // within half a metre of where it was asked: one small picture, not one a frame.
+   static TMap<int32,float> Seen;static FVector SeenAt(FLT_MAX);static int32 SeenFor=INDEX_NONE;
+   if(SeenFor!=S.Pair.Partner||FVector::DistSquared(SeenAt,Pivot)>50.f*50.f){SeenFor=S.Pair.Partner;SeenAt=Pivot;Seen.Reset();}
    auto Try=[&](float T,FVector& Out){const FRotator V(S.Pitch,S.Yaw+T,0);const FVector W=Pivot-V.Vector()*S.Distance+FRotationMatrix(V).GetUnitAxis(EAxis::Y)*(S.Pair.Conversation()?-120.f:110.f);FHitResult H;
     Out=GetWorld()->SweepSingleByChannel(H,Pivot,W,FQuat::Identity,ECC_WorldStatic,FCollisionShape::MakeSphere(8),Query)?H.Location:W;
+    {const int32 Key=FMath::RoundToInt(FRotator::NormalizeAxis(S.Yaw+T)/10.f);float* Room=Seen.Find(Key);
+     if(!Room){Room=&Seen.Add(Key,OKStreetLensRoom(this,Pivot,W,{S.Male,S.Agents[S.Pair.Partner-1].Position}));UE_LOG(LogTemp,Display,TEXT("Street camera: seen room toward yaw %.0f: %.0f cm (wanted %.0f)"),S.Yaw+T,*Room==FLT_MAX?-1.f:*Room,float(FVector::Dist(Pivot,W)));}
+     const float Clear=*Room-30.f;if(Clear<FVector::Dist(Pivot,Out))Out=Pivot+(W-Pivot).GetSafeNormal()*FMath::Max(Clear,40.f);}
     // A prop without collision (the Christmas tree: the photo's view was all branches) counts as no room at all.
     if(OKStreetBlockedPoint(Out,10.f))return 0.f;return float(FVector::Dist(Pivot,Out));};
    FVector Best;float Room=Try(Turn,Best);
-   if(Room<S.Distance*.4f)for(const float T:{0.f,90.f,180.f,-90.f}){FVector C;const float R=Try(T,C);if(R>Room+50.f){Room=R;Best=C;Turn=T;}}
+   // The way round nearest the one the shot was framed for that has room enough, before the one with the most room: the
+   // most room at the optician was behind his back, and she was hidden by him (places audit 2026-12-01). Straight behind
+   // before the sides: side by side at a mirror, a view from the side puts one of them behind the other.
+   if(Room<S.Distance*.4f){float MostRoom=Room;FVector Most=Best;float MostTurn=Turn;bool Found=false;
+    for(const float T:{0.f,40.f,-40.f,180.f,150.f,-150.f,80.f,-80.f,120.f,-120.f}){FVector C;const float R=Try(T,C);
+     if(R>=S.Distance*.6f){Room=R;Best=C;Turn=T;Found=true;break;}if(R>MostRoom+50.f){MostRoom=R;Most=C;MostTurn=T;}}
+    if(!Found){Room=MostRoom;Best=Most;Turn=MostTurn;}}
    Shot=Best;}
   // The city's street is full of posts, fences and trees, and its ground has kerbs: a lens that jumps to whatever it touches shook
   // him all the way down the road. It closes in fast and backs out slowly, and his height is followed, not copied.
   if(OKStreetCityMode()&&S.Target==INDEX_NONE){static float Reach=-1.f,Height=0.f;const float Free=float(FVector::Dist(Pivot,Shot));const float RawZ=float(Pivot.Z);
    if(Reach<0.f||FMath::Abs(RawZ-Height)>150.f){Reach=Free;Height=RawZ;}Reach=FMath::FInterpTo(Reach,Free,Dt,Free<Reach?14.f:3.f);Height=FMath::FInterpTo(Height,RawZ,Dt,8.f);
-   const FVector Lift(0,0,Height-RawZ);Shot=Pivot+Lift+(Wanted-Pivot).GetSafeNormal()*Reach;Focus+=Lift;}
+   // Along the way the lens was put (Shot), not the one first wanted: a photo has no talk target, so this ran for every
+   // pair too and threw away the side with room it had turned to (the optician's photo went back behind the pillar).
+   FVector Along=(Shot-Pivot).GetSafeNormal();if(Along.IsNearlyZero())Along=(Wanted-Pivot).GetSafeNormal();
+   const FVector Lift(0,0,Height-RawZ);Shot=Pivot+Lift+Along*Reach;Focus+=Lift;}
   S.Camera->SetActorLocation(Shot);S.Camera->SetActorRotation((Focus-S.Camera->GetActorLocation()).Rotation());
    // Right in front of the lens (in the lift she stood between the camera and him, under a metre from it: her back and
    // hair filled the view): she is left out of the view until the camera has room again; her portrait still shows her.
