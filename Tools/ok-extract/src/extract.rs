@@ -975,6 +975,13 @@ pub(crate) fn extract_session_from_info(
         let (ms, _) = parsed.meshes_for_maindata("p_cf_head_00");
         crate::unity::pick_face(&ms).cloned()
     });
+    // The body's own material values, next to the face's below: the head and the body are shaded from different
+    // materials, so when a head looks warmer or paler than everything below the neck this is the first pair of
+    // lines to compare (2026-11-30).
+    if let Some(mat) = body_mesh.as_ref().and_then(|m| m.mat.as_ref()) {
+        eprintln!("ok-extract: body material={} shader={} rimV={:?} rimPower={:?} shadowColor={:?}",
+            mat.name, mat.shader, mat.float("_rimV"), mat.float("_rimpower"), mat.color("_ShadowColor"));
+    }
     if let Some(mut mesh) = face_mesh.filter(|_| std::env::var("OK_SKIP_FACE").is_err()) {
         if let Some(mat) = mesh.mat.as_ref() {
             eprintln!("ok-extract: face material={} shader={} rimV={:?} rimPower={:?} faceNormal={:?} shadowColor={:?}",
