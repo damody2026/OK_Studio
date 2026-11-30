@@ -1,5 +1,6 @@
 #include "OKHScene.h"
 #include "OKInteractionMod.h"
+#include "OKReaderText.h"
 #include "KKTextureLifetimeLog.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Camera/CameraActor.h"
@@ -506,6 +507,20 @@ TSharedRef<SWidget> UOKHScenePanel::RebuildWidget(){
          // The panel is built again many times: a line still within its time stays.
          const bool bShown=SubtitleUntil[Who]>FPlatformTime::Seconds();Subtitle[Who]->SetText(FText::FromString(bShown?SubtitleText[Who]:FString()));
          SubtitleBack[Who]->SetVisibility(bShown?ESlateVisibility::HitTestInvisible:ESlateVisibility::Collapsed);}}
+    // The rules every word on this panel comes from did not open: the buttons are text ids. Say what failed, why and how
+    // to fix it, in red, over the scene for as long as it lasts -- a wall of ids reads as an unfinished panel, not as a
+    // failed load (ERROR_LOG 2026-11-30). On the overlay, not in the panel: the panel scrolls and the hint bar is
+    // written over by every action.
+    if(const FString Problem=OKReaderRulesProblem();!Problem.IsEmpty())
+    {
+        UBorder* Back=WidgetTree->ConstructWidget<UBorder>();Back->SetBrushColor(FLinearColor(0.f,0.f,0.f,.8f));Back->SetPadding(FMargin(18,10));
+        Back->SetVisibility(ESlateVisibility::HitTestInvisible);
+        RulesProblemText=WidgetTree->ConstructWidget<UTextBlock>();{FSlateFontInfo F=RulesProblemText->GetFont();F.Size=14;RulesProblemText->SetFont(F);}
+        RulesProblemText->SetColorAndOpacity(FSlateColor(FLinearColor(1.f,.25f,.25f)));RulesProblemText->SetAutoWrapText(true);
+        RulesProblemText->SetJustification(ETextJustify::Center);RulesProblemText->SetText(FText::FromString(Problem));Back->SetContent(RulesProblemText);
+        if(UOverlaySlot* S=Layer->AddChildToOverlay(Back)){S->SetHorizontalAlignment(HAlign_Center);S->SetVerticalAlignment(VAlign_Top);S->SetPadding(FMargin(380,40,380,0));}
+        UE_LOG(LogTemp,Error,TEXT("H scene: rules not open, the panel says why"));
+    }
     {HSettingsLoad();
      // Each one-on-one starts with the original Verlet physics and the toon skin (user, 2026-11-12); switched in the
      // scene they stay for it (the panel is rebuilt many times: once per panel).

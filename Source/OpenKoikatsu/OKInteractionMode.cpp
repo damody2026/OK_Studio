@@ -161,16 +161,11 @@ AOKInteractionMode* AOKInteractionMode::EnterReader(UOKCharacterController* Sour
      const FString Her=Name(Source->Selected.LastName,Source->Selected.FirstName,Source->Selected.Nickname,Source->PreviewCardPath);
      FString Him=FPaths::GetBaseFilename(Mode->MalePath);
      for(const FKKCardListEntry& E:Source->Entries)if(E.Path==Mode->MalePath){Him=Name(E.LastName,E.FirstName,E.Nickname,E.Path);break;}
-     // The H panel's words come from the rules' text tables (OKT); only the street opens them. A copy of the DLL, so a
-     // rules build elsewhere is not blocked by this process holding it (as the street sandboxes do).
-     if(!OKStreetActiveRules()||!OKStreetActiveRules()->IsOpen()){
-         static TUniquePtr<FOKStreetRules> ReaderRules;
-         const FString Built=FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()/TEXT("Tools/ok-rules/target/release/ok_rules.dll"));
-         const FString Copy=FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/TEXT("CardReader/rules")/FString::Printf(TEXT("ok_rules_%u.dll"),FPlatformProcess::GetCurrentProcessId()));
-         if(FPaths::FileExists(Built)&&IFileManager::Get().Copy(*Copy,*Built)==COPY_OK)FPlatformMisc::SetEnvironmentVar(TEXT("OK_RULES_DLL"),*Copy);
-         ReaderRules=MakeUnique<FOKStreetRules>();FString RulesError;
-         if(ReaderRules->Open(RulesError))OKStreetSetActiveRules(ReaderRules.Get());
-         else{UE_LOG(LogTemp,Warning,TEXT("Card reader one-on-one: rules not open, the H panel shows its text ids: %s"),*RulesError);ReaderRules.Reset();}}
+     // The H panel's words come from the rules' text tables (OKT); only the street opens them. The reader's own copy of
+     // the rules (OKReaderText.cpp: a copy of the DLL, so a rules build elsewhere is not blocked by this process). When
+     // they do not open, the panel says why in red (UOKHScenePanel, OKReaderRulesProblem) instead of only showing ids.
+     if(const FString Problem=OKReaderRulesProblem();!Problem.IsEmpty())
+         UE_LOG(LogTemp,Error,TEXT("Card reader one-on-one: rules not open, the H panel says why: %s"),*Problem.Replace(TEXT("\n"),TEXT(" | ")));
      // Her talk first: the names the panel shows are the street's (her name table, his name from the settings), as she says them.
      Mode->ReaderTalk=MakeShared<FOKReaderTalk>(Source->PreviewCardPath,Her,Him,Source->Selected.Personality);
      Mode->BeginHScene(Mode->ReaderTalk->HerName(),TEXT("lover"),ReaderExperience(Source),Mode->ReaderTalk->HisName());}

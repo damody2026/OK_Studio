@@ -372,6 +372,7 @@ private:
     UPROPERTY() TObjectPtr<UTextBlock> Status;
     UPROPERTY() TObjectPtr<UTextBlock> DevLine; // her five developments now, with what this scene added
     UPROPERTY() TObjectPtr<UTextBlock> Hint;
+    UPROPERTY() TObjectPtr<UTextBlock> RulesProblemText; // red, only when the rules did not open (OKReaderRulesProblem)
     UPROPERTY() TObjectPtr<UProgressBar> HerGauge;
     UPROPERTY() TObjectPtr<UProgressBar> HisGauge;
     UPROPERTY() TObjectPtr<USlider> Speed;
