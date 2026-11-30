@@ -117,10 +117,16 @@ pub(crate) fn accessory_bundle_source_uncached(game_root:&Path,zip:Option<&Path>
     let contains = |bytes: &crate::unity::SourceBytes| entry.main_data.is_empty()
         || crate::unity::parse_bundle_ref(bytes).contains_prefab(&entry.main_data);
     zip.and_then(|z|crate::mods::zipmod_one_unity3d_source(z,&entry.main_ab)
-            .map(|(_,b)|b).filter(&contains).map(|b|(b,Some(z.to_owned()))))
+            .map(|(_,b)|b).filter(&contains)
+            .inspect(|b|crate::mods::debug_bundle_source("mesh/entry-zip",&entry.main_ab,entry,Some(&z.to_string_lossy()),b))
+            .map(|b|(b,Some(z.to_owned()))))
         .or_else(||crate::mods::override_bundle_with_source(&game_root.join("mods"),&entry.main_ab)
-            .map(|(z,b)|(crate::unity::SourceBytes::from(b),z)).filter(|(b,_)|contains(b)).map(|(b,z)|(b,Some(z))))
-        .or_else(||crate::gamefs::read_source(game_root.join("abdata").join(&entry.main_ab)).ok().map(|b|(b,None)))
+            .map(|(z,b)|(crate::unity::SourceBytes::from(b),z)).filter(|(b,_)|contains(b))
+            .inspect(|(b,z)|crate::mods::debug_bundle_source("mesh/override",&entry.main_ab,entry,Some(&z.to_string_lossy()),b))
+            .map(|(b,z)|(b,Some(z))))
+        .or_else(||crate::gamefs::read_source(game_root.join("abdata").join(&entry.main_ab)).ok()
+            .inspect(|b|crate::mods::debug_bundle_source("mesh/abdata",&entry.main_ab,entry,None,b))
+            .map(|b|(b,None)))
 }
 
 /// Authored material colour (`_Color`/`_Color2`/`_Color3`/`_Color4`).

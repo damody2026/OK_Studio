@@ -1,4 +1,7 @@
 -- Machine-wide Unreal slots shared by every agent and checkout (C:, E:, F:): at most two Unreal processes at once.
+-- ONLY C:\portable\OpenKoikatsu\Tools\unreal_slot.lua arbitrates; the E/F copies forward to it (see ARBITER). When the
+-- trees are merged, C's version of this file wins: never resolve a conflict here with an E/F side. After a merge run
+-- Tools\lua\lua.exe Tools\tests\test_unreal_slot.lua: the dead-claim cases (2026-11-28) must still pass.
 -- slotN\owner.txt names who holds a slot (first word = agent), queue\<agent>.txt says who is waiting.
 --
 --   Tools\lua\lua.exe Tools\unreal_slot.lua claim <agent> "<what for>" [--wait] [--need-gb N] [--lane <name>]
@@ -8,8 +11,13 @@
 --   Tools\lua\lua.exe Tools\unreal_slot.lua status [--quiet | --full]
 --        --quiet reads the slot and queue files only (no process scan, no PowerShell); without a flag the scan is
 --        skipped while an exclusive measurement ([need >= 60]) holds a slot; --full always scans. Glance with --quiet.
---   Tools\lua\lua.exe Tools\unreal_slot.lua may-build                             exit 0 go, exit 3 wait
+--   Tools\lua\lua.exe Tools\unreal_slot.lua may-build [--game-only] [--tree <checkout>]   exit 0 go, exit 3 wait
 --        scans the machine: ask it once, right before a build starts. A session that is waiting does not poll it.
+--        Also waits while an Unreal editor of the caller's checkout (the working folder's, or --tree) runs: it locks
+--        that checkout's module DLLs and the editor target fails LNK1104. --game-only: only the game target is built.
+--   A claim nobody uses is given back while someone waits: held 5 min and no Unreal of its own seen for 5 min in a
+--   row (see reap_dead_claims_locked; only the claim is released, no process is stopped). Launch right after claiming.
+--   Tests: Tools\lua\lua.exe Tools\tests\test_unreal_slot.lua
 --
 -- claim only succeeds when no agent of higher priority is queued, a slot is free, fewer than two Unreal processes of
 -- slot holders run (those started since the earliest current claim; an older one, e.g. the user's own game, does not
@@ -106,6 +114,24 @@ local function unreal_starts()
   local list = {}
   for start, exe in out:gmatch("(%d+) ([^\r\n]+)") do
     if not exe:lower():match("\\windows\\[^\\]+%.exe$") then list[#list + 1] = start end
+  end
+  return list
+end
+
+-- The same Unreal processes as unreal_starts with what may-build needs: { pid, start, exe, project } where project is
+-- the folder of the .uproject on the command line (nil when none is given) and editor is true for UnrealEditor(-Cmd),
+-- the ones that load this tree's own module DLLs (a packaged game runs from its stage and locks none of them).
+local function unreal_procs()
+  local out = proc.output({ "powershell", "-NoProfile", "-Command",
+    "Get-CimInstance Win32_Process | ?{$_.Name -match '^(UnrealEditor(-Cmd)?|OpenKoikatsu|StreetSocialCity(-Cmd)?)\\.exe$'} | " ..
+    "%{ '' + $_.ProcessId + '|' + $_.CreationDate.ToString('yyyyMMddHHmmss') + '|' + $_.ExecutablePath + '|' + $_.CommandLine }" }, { check = false }) or ""
+  local list = {}
+  for pid, start, exe, cmd in out:gmatch("(%d+)|(%d+)|([^|\r\n]*)|([^\r\n]*)") do
+    if not exe:lower():match("\\windows\\[^\\]+%.exe$") then
+      local uproject = cmd:match('"([^"]-%.uproject)"') or cmd:match("(%a:[^%s\"]-%.uproject)")
+      list[#list + 1] = { pid = tonumber(pid), start = start, exe = exe, editor = exe:lower():match("\\unrealeditor[^\\]*%.exe$") ~= nil,
+        project = uproject and uproject:gsub("[\\/][^\\/]*$", "") or nil }
+    end
   end
   return list
 end
@@ -234,7 +260,7 @@ end
 -- other = started before every current claim (the user's own game, or one left over from a released slot) }.
 -- Slot holders launch after they claim, so a process older than every claim cannot be theirs (2026-11-16: the
 -- user's game counted against the two slots and kept slot2 empty all evening with 70 GB free).
-local function unreal_counts()
+local function unreal_counts(starts)
   local first
   for i = 1, SLOTS do
     local who, text = owner(i)
@@ -246,10 +272,85 @@ local function unreal_counts()
     end
   end
   local held, other = 0, 0
-  for _, start in ipairs(unreal_starts()) do
+  for _, start in ipairs(starts or unreal_starts()) do
     if first and start >= first then held = held + 1 else other = other + 1 end
   end
   return held, other
+end
+
+-- A claim nobody uses is given back (2026-11-28: c-conquest's 19:36 claim --wait was granted in the background and held
+-- 237 min with no Unreal of its own while the whole queue waited, until the coordinator released it by hand). Same
+-- rule as unreal_counts: a slot's own process is an Unreal started at or after its claim time. A slot is released only
+-- when (1) it has been held DEAD_CLAIM_MIN, (2) every check for DEAD_CLAIM_MIN in a row saw no process of its own (the
+-- first sighting is kept in slotN/absent.txt, any sighting of one clears it: a holder relaunching between trips is
+-- not dead), and (3) someone is waiting (a dead claim blocks nobody otherwise, and waiters poll every 20 s, so the
+-- checks are dense). It only writes owner.txt empty: no process is ever stopped.
+-- 5 min from measured claim-to-process times (2026-11-28): an editor 4 s, the street launcher 38 s (52 s when it
+-- rebuilds ok-mind), the card reader with an up-to-date build 24 s, with an incremental editor build about 96 s more.
+local DEAD_CLAIM_MIN = 5
+local function absent_file(i) return path.join(ROOT, "slot" .. i, "absent.txt") end
+local function claim_stamp(line)
+  local y, mo, d, h, mi, se = (line or ""):match(".*(%d%d%d%d)-(%d%d)-(%d%d) (%d%d):(%d%d):(%d%d)")
+  return y and (y .. mo .. d .. h .. mi .. se) or nil
+end
+-- Call with the claim lock held. starts: unreal_starts(). waiting: someone is queued. Returns what was released, as lines.
+-- Which slot each Unreal belongs to: in start order, each goes to the latest claim made before it that has none yet
+-- (holders launch soon after claiming). Plain "started after the claim" let the later holder's game cover an earlier
+-- dead claim. A spare process (an editor and its commandlet) counts for an older claim: it errs on keeping a claim.
+-- procs: { {start = "yyyyMMddHHmmss", …}, … }; sets .slot on the ones paired and returns { [slot] = true }.
+local function pair_processes(procs)
+  local claims = {}
+  for i = 1, SLOTS do
+    local who, text = owner(i)
+    local stamp = who and claim_stamp(text:match("^[^\n]*") or "")
+    if stamp then claims[#claims + 1] = { slot = i, stamp = stamp } end
+  end
+  table.sort(claims, function(a, b) return a.stamp < b.stamp end)
+  local sorted = {}
+  for _, p in ipairs(procs) do sorted[#sorted + 1] = p end
+  table.sort(sorted, function(a, b) return a.start < b.start end)
+  local has = {}
+  for _, p in ipairs(sorted) do
+    for k = #claims, 1, -1 do
+      if claims[k].stamp <= p.start and not has[claims[k].slot] then has[claims[k].slot] = true; p.slot = claims[k].slot; break end
+    end
+  end
+  return has
+end
+
+local function reap_dead_claims_locked(starts, waiting)
+  local released = {}
+  local procs = {}
+  for _, s in ipairs(starts) do procs[#procs + 1] = { start = s } end
+  local has = pair_processes(procs)
+  for i = 1, SLOTS do
+    local who, text = owner(i)
+    local line = who and (text:match("^[^\n]*") or "")
+    local stamp = line and claim_stamp(line)
+    if stamp then -- a holder without a readable claim time is never released
+      local alive = has[i] == true
+      local f = absent_file(i)
+      if alive then
+        if path.is_file(f) then pcall(path.remove, f) end
+      else
+        local okr, prev = pcall(path.read_text, f)
+        local key, since = (okr and prev or ""):match("^(.-)\n(%d+)")
+        if key ~= line then since = os.time(); path.write_text(f, line .. "\n" .. since .. "\n") end
+        local absent = math.floor(os.difftime(os.time(), tonumber(since)) / 60)
+        local held = held_min(i) or 0
+        if waiting and held >= DEAD_CLAIM_MIN and absent >= DEAD_CLAIM_MIN then
+          local _, again = owner(i)
+          if again == text then
+            path.write_text(owner_file(i), "")
+            pcall(path.remove, f)
+            released[#released + 1] = "released dead claim: slot" .. i .. " " .. who .. " held " .. held .. " min, no Unreal of its own for "
+              .. absent .. " min while others waited (only the claim was released; no process was stopped)"
+          end
+        end
+      end
+    end
+  end
+  return released
 end
 
 -- GB a queued agent asked for ("need N" line of its queue entry; entries without one are ordinary claims).
@@ -334,7 +435,18 @@ local FAKE = os.getenv("OK_UNREAL_SLOTS") and os.getenv("OK_UNREAL_SLOTS_FAKE") 
 if FAKE then
   local free, pause = tonumber(FAKE:match("free=(%d+)")) or 200, tonumber(FAKE:match("pause=([%d.]+)")) or 0
   local busy = FAKE:match("busy=(%d+)")
-  unreal_starts = function() return {} end
+  -- starts=<yyyyMMddHHmmss>;<…>: the Unreal processes the probe would find (their start times)
+  local fake_starts = {}
+  for s in (FAKE:match("starts=([%d;]+)") or ""):gmatch("%d+") do fake_starts[#fake_starts + 1] = s end
+  -- editors=<yyyyMMddHHmmss>@<project folder, or - for none>,…: Unreal editors among them (the others are games)
+  local fake_procs = {}
+  for _, s in ipairs(fake_starts) do fake_procs[#fake_procs + 1] = { pid = 100 + #fake_procs, start = s, exe = "X:\\Fake\\OpenKoikatsu.exe", editor = false } end
+  for s, project in (FAKE:match("editors=(%S+)") or ""):gmatch("(%d+)@([^,]+)") do
+    fake_procs[#fake_procs + 1] = { pid = 100 + #fake_procs, start = s, exe = "X:\\Fake\\UnrealEditor.exe", editor = true, project = project ~= "-" and project or nil }
+    fake_starts[#fake_starts + 1] = s
+  end
+  unreal_starts = function() return fake_starts end
+  unreal_procs = function() return fake_procs end
   free_commit_gb = function() return free end
   busy_unreal = function() return busy and { busy .. " X:/Fake/UnrealEditor-Cmd.exe (+500 ms CPU in 2 s)" } or {} end
   FAKE = { pause = pause }
@@ -376,6 +488,9 @@ end
 -- One attempt: the slot index taken (or already held), or nil and why not.
 local function try_claim_locked(agent, note, need_gb)
   for i = 1, SLOTS do if owner(i) == agent then return i end end
+  -- this claimer is waiting, so dead claims are given back first (stderr: stdout is the answer scripts read)
+  local starts = unreal_starts()
+  for _, l in ipairs(reap_dead_claims_locked(starts, true)) do io.stderr:write(l, "\n") end
   -- A higher-priority waiter blocks this claim. An exclusive waiter only blocks it when lending would delay it: it
   -- starts once every held slot is back, so a free slot is lent until the latest of those returns ([until=], enforced
   -- by yield); with no slot held it gets the machine next (2026-11-18: a queued [need 60] kept slot2 empty for 14 min).
@@ -391,7 +506,7 @@ local function try_claim_locked(agent, note, need_gb)
   end
   local conflict = exclusive_conflict(agent, need_gb)
   if conflict then return nil, conflict end
-  local held, other = unreal_counts()
+  local held, other = unreal_counts(starts)
   if held >= SLOTS then return nil, held .. " Unreal processes of slot holders already run" end
   if held + other >= MAX_UNREAL then
     return nil, (held + other) .. " Unreal processes run (" .. other .. " not a slot holder's); the machine allows " .. MAX_UNREAL
@@ -461,7 +576,56 @@ end
 -- Builds take no slot, so they used to run straight through someone else's exclusive measurement (2026-11-18 20:25:
 -- three trees compiling while c-lowspec was walking a quiet route). Call this before starting ANY build or cook:
 -- exit 0 = go ahead, exit 3 = an exclusive measurement holds the machine, wait and ask again.
-local function may_build()
+-- The checkout a path is in: the folder holding OpenKoikatsu.uproject, lower case with forward slashes, or nil.
+local function tree_of(dir)
+  local d = (dir or ""):gsub("\\", "/"):gsub("/+$", "")
+  while d ~= "" do
+    if path.is_file(d .. "/OpenKoikatsu.uproject") then return d:lower() end
+    local up = d:match("^(.*)/[^/]*$")
+    if not up or up == d then break end
+    d = up
+  end
+end
+local function norm(dir) return dir and (dir:gsub("\\", "/"):gsub("/+$", ""):lower()) or nil end
+
+-- An editor of the caller's checkout locks that checkout's module DLLs, so its editor target cannot link (2026-11-28:
+-- F got "go", built the game target, and the editor target failed LNK1104 on UnrealEditor-OKHGShading.dll held by
+-- another session's card reader editor, pid 5920). Only an editor of the same checkout blocks (each has its own
+-- Binaries); a packaged game blocks nothing. When the caller's checkout or an editor's project cannot be told, it is
+-- only said on stderr and "go" stands: holding back a build that would link is worse than one link error.
+-- Returns the stdout "wait: …" line, or nil.
+local function editor_lock(tree)
+  local procs = unreal_procs()
+  pair_processes(procs)
+  for _, p in ipairs(procs) do
+    if p.editor then
+      local who = p.slot and (owner(p.slot) .. " (slot" .. p.slot .. ")") or "not a slot holder's"
+      if not tree then
+        io.stderr:write("note: an Unreal editor runs (pid ", p.pid, ", ", p.exe, ", ", who, ") and this checkout cannot be told from the",
+          " working folder; if it is this checkout's, the editor target will fail to link (give --tree <checkout>)\n")
+      elseif not p.project then
+        io.stderr:write("note: an Unreal editor runs (pid ", p.pid, ", ", p.exe, ", ", who, ") without a project on its command",
+          " line; if it is this checkout's, the editor target will fail to link\n")
+      elseif norm(p.project) == tree then
+        return "wait: an Unreal editor of this checkout runs (pid " .. p.pid .. ", " .. p.exe .. ", " .. who .. ") and locks its"
+          .. " module DLLs: the editor target would fail to link (LNK1104); build only the game target now"
+          .. " (may-build --game-only) or wait until it closes"
+      end
+    end
+  end
+end
+
+local function may_build(game_only, tree)
+  -- A dead claim (see reap_dead_claims_locked) may be what holds the machine: checked only when someone waits and a slot
+  -- has been held long enough to be one, so an ordinary may-build still starts no process scan for it.
+  local waiting = #queued() > 0
+  local long_held = false
+  for i = 1, SLOTS do if (owner(i) and (held_min(i) or 0) >= DEAD_CLAIM_MIN) then long_held = true end end
+  if waiting and long_held then
+    local starts = unreal_starts()
+    local released = with_lock(function() return reap_dead_claims_locked(starts, true) end) or {}
+    for _, l in ipairs(released) do io.stderr:write(l, "\n") end
+  end
   for i = 1, SLOTS do
     local who, text = owner(i)
     local need = who and tonumber((text or ""):match("%[need (%d+)%]"))
@@ -482,6 +646,10 @@ local function may_build()
       return 3
     end
   end
+  if not game_only then
+    local locked = editor_lock(tree)
+    if locked then io.write(locked, "\n"); return 3 end
+  end
   io.write("go\n")
   return 0
 end
@@ -497,6 +665,14 @@ local function status(scan)
     if need and need >= EXCLUSIVE_GB then exclusive = who end
   end
   if scan == nil then scan = not exclusive end
+  -- With a scan, dead claims are given back first, so the board shows what is really held.
+  local starts
+  if scan then
+    starts = unreal_starts()
+    local waiting = #queued() > 0
+    local released = with_lock(function() return reap_dead_claims_locked(starts, waiting) end) or {}
+    for _, l in ipairs(released) do print(l) end
+  end
   for i = 1, SLOTS do
     local who, text = owner(i)
     -- three states: no owner file yet, an empty one (released), a holder; claim treats the first two alike
@@ -527,7 +703,7 @@ local function status(scan)
       or "process scan skipped (--quiet); queue entries judged by age only\n")
     return 0
   end
-  local held, other = unreal_counts()
+  local held, other = unreal_counts(starts)
   io.write("unreal processes: ", held + other, " (slot holders ", held, ", others ", other, ")\n")
   local busy = busy_unreal()
   io.write("using CPU (Unreal / Insights): ", #busy > 0 and table.concat(busy, "; ") or "none", "\n")
@@ -550,7 +726,7 @@ local function main()
   local note = table.concat(rest, " ")
   -- An agent name starting with "-" is a flag written where the name belongs (`claim --agent f-sceneload --what …`
   -- queued a phantom "--agent" that nobody would ever claim for, 2026-11-19). The name is positional: say it first.
-  if agent and cmd ~= "status" and agent:sub(1, 1) == "-" then
+  if agent and cmd ~= "status" and cmd ~= "may-build" and agent:sub(1, 1) == "-" then
     error("the agent name comes first and takes no flag: claim <agent> \"<what for>\" [--wait] [--need-gb N] [--lane <name>]", 0)
   end
   if agent and not agent:match("^[%w%-_]+$") then error("agent name: letters, digits, - or _", 0) end
@@ -584,7 +760,14 @@ local function main()
       os.exit(3)
     end
     io.write("keep\n"); os.exit(0)
-  elseif cmd == "may-build" then os.exit(may_build())
+  elseif cmd == "may-build" then
+    -- --game-only: only the game target is built (an editor does not lock it); --tree <checkout>: whose editor counts
+    -- (default: the checkout of the working folder, which a forwarding E/F copy passes on)
+    local game_only, tree = false, nil
+    for k = 2, #arg do
+      if arg[k] == "--game-only" then game_only = true elseif arg[k] == "--tree" then tree = arg[k + 1] end
+    end
+    os.exit(may_build(game_only, tree and (tree_of(tree) or norm(tree)) or tree_of(require("lfs").currentdir())))
   elseif cmd == "status" or not cmd then
     local scan
     for k = 2, #arg do if arg[k] == "--quiet" then scan = false elseif arg[k] == "--full" then scan = true end end

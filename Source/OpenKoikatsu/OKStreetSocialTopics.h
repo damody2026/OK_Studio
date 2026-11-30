@@ -3,7 +3,9 @@
 
 struct FOKStreetCollectedTopic {int32 No=INDEX_NONE,Category=0,Rarity=0;FString Name,ZhName;}; // ZhName: the data's own (Traditional), Name: in the player's language
 struct FOKStreetTopicDrop {int32 No=INDEX_NONE,Probability=0;TArray<FString> States;};
-struct FOKStreetTopicPart {FString MaleText;FOKStreetNode Line;int32 Node=INDEX_NONE;};
+// MaleText: his line's own Chinese, or its Japanese when it has none; MaleJp: its Japanese. Both raw: the subtitle table
+// (keyed by both) loads after the lines, so it is looked up when the line shows (OKStreetMaleLine), not here.
+struct FOKStreetTopicPart {FString MaleText,MaleJp;FOKStreetNode Line;int32 Node=INDEX_NONE;};
 struct FOKStreetTopicListen {int32 Topic=INDEX_NONE;TArray<FOKStreetTopicPart> Intro,Success,Normal,Failure;};
 struct FOKStreetTouch {int32 Stage=0,Part=0,Repeat=0,SourceRow=0;bool See=false,Available=false;FOKStreetEffect Effect;TArray<FOKStreetTopicPart> Parts;};
 struct FOKStreetTopicProfile {int32 Personality=INDEX_NONE;TArray<FOKStreetTopicListen> Listen;TMap<int32,TArray<TArray<FOKStreetTopicPart>>> Offers;TArray<FOKStreetTouch> Touch;};
@@ -22,14 +24,18 @@ struct FOKStreetTopics {
 };
 // What answers are worth, pickups and dialogue drops are rules (Tools/ok-rules talk.rs).
 inline bool OKStreetReadTopicParts(const TArray<TSharedPtr<FJsonValue>>& Values,int32 Personality,TArray<FOKStreetTopicPart>& Out,FString& Error){
- FString Male;
+ FString Male,MaleJp;
  for(const auto& V:Values){const auto Obj=V->AsObject();if(!Obj){Error=TEXT("topic_part_invalid");return false;}FString Speaker,Text,TextZh;Obj->TryGetStringField(TEXT("speaker"),Speaker);Obj->TryGetStringField(TEXT("text_jp"),Text);Obj->TryGetStringField(TEXT("text_zh"),TextZh);
-  if(Speaker==TEXT("male")){Male=OKStreetLineLabel(TextZh,Text,TEXT(""));continue;}
-  FOKStreetTopicPart Part;Part.MaleText=MoveTemp(Male);Part.Line.TextJp=Text;Part.Line.TextZh=TextZh;Part.Line.PersonalityId=Personality;Part.Line.Category=TEXT("daily");Part.Line.Spoken=true;Obj->TryGetStringField(TEXT("face"),Part.Line.FacialExpression);
+  // Two of his lines in a row are both said: the earlier one becomes a part of its own (a male-only part plays as a
+  // short silent beat). Before, the later line overwrote it, so the confession lost 「呃，不是那个意思」 and 「反应好慢」
+  // and her yes read as coming before her surprise (R16-7); 84 topic offers lost a line the same way.
+  // 842 of his topic lines have only Japanese: kept as such here, shown in the player's language from the table (R16-8).
+  if(Speaker==TEXT("male")){if(TextZh.IsEmpty()&&Text.IsEmpty())continue;if(!Male.IsEmpty()){FOKStreetTopicPart His;His.MaleText=MoveTemp(Male);His.MaleJp=MoveTemp(MaleJp);Out.Add(MoveTemp(His));}Male=TextZh.IsEmpty()?Text:TextZh;MaleJp=Text;continue;}
+  FOKStreetTopicPart Part;Part.MaleText=MoveTemp(Male);Part.MaleJp=MoveTemp(MaleJp);Male.Reset();MaleJp.Reset();Part.Line.TextJp=Text;Part.Line.TextZh=TextZh;Part.Line.PersonalityId=Personality;Part.Line.Category=TEXT("daily");Part.Line.Spoken=true;Obj->TryGetStringField(TEXT("face"),Part.Line.FacialExpression);
   if(Speaker!=TEXT("female")){Error=TEXT("topic_speaker_invalid");return false;}
   Out.Add(MoveTemp(Part));
  }
- if(!Male.IsEmpty()){FOKStreetTopicPart Trailing;Trailing.MaleText=MoveTemp(Male);Out.Add(MoveTemp(Trailing));}
+ if(!Male.IsEmpty()){FOKStreetTopicPart Trailing;Trailing.MaleText=MoveTemp(Male);Trailing.MaleJp=MoveTemp(MaleJp);Out.Add(MoveTemp(Trailing));}
  if(Out.IsEmpty()){Error=TEXT("topic_sequence_empty");return false;}return true;
 }
 inline bool OKStreetReadTopics(const FString& Json,FOKStreetTopics& Out,FString& Error){

@@ -90,7 +90,9 @@
     "lucky_numbers": [
       7
     ],
-    "favorite_teams": []
+    "favorite_teams": [],
+    "topic_likes": [1],
+    "topic_dislikes": [4]
   },
   "traits": {
     "worship_proneness": 50,

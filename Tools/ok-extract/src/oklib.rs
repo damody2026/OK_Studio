@@ -580,7 +580,21 @@ impl Store {
             if gap_if_missing { crate::okstrict::gap(|| format!("model {} {query} {}", hex(id), describe_args(args))); }
             return None;
         }
-        if let Some(raw) = self.get_own(id, query, args) { return Some((raw, false)); }
+        if let Some(raw) = self.get_own(id, query, args) {
+            // The library answered. A card being RECORDED must still carry this answer whenever its own strict open
+            // would not be allowed to come here for it: the model is one only third-party mods use (`shared-ignore`
+            // excludes it from the shared resources), or the library may hold the model and still not be the one to
+            // answer this query (`library_answer`). Without this the card opens only on a library that happens to
+            // have the same model, and a card whose part comes from such a mod fails its strict open with
+            // "the OK card has N unanswered question(s)" -- while the conversion itself reported no gap at all
+            // (2026-11-27: two archives shipping `ztoki_04_socks_00.unity3d`, Docs/MOD_CATALOG_SUPPORT_20261126.md §4).
+            if let Some(pack) = self.recording_pack() {
+                if !crate::okstrict::library_model(id) || !crate::okstrict::library_answer(query) {
+                    pack.put_raw(id, query, args, &raw);
+                }
+            }
+            return Some((raw, false));
+        }
         self.pack().and_then(|p| p.get_own(id, query, args)).map(|raw| (raw, true))
     }
 
@@ -2858,11 +2872,24 @@ pub(crate) fn memo_known<A: serde::Serialize + ?Sized>(id: Option<&Id>, method: 
     store.mode != Mode::Replay || store.get_raw(id, method, &bincode::serialize(args).unwrap_or_default()).is_some()
 }
 
+/// `OK_DEBUG_MEMO=<model id prefix>`: every memo question about that model and what answered it. The question a
+/// card's strict open cannot answer was asked while recording too -- this says whether the library answered it, the
+/// card pack did, or it was computed, and therefore why it did or did not end up in the card
+/// (Docs/MOD_CATALOG_SUPPORT_20261126.md §4).
+fn debug_memo(id: &Id, method: &str, args: &[u8], what: &str) {
+    static WANT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let Some(want) = WANT.get_or_init(|| std::env::var("OK_DEBUG_MEMO").ok().filter(|v| !v.is_empty())) else { return };
+    let hex = hex(id);
+    if !hex.starts_with(want.as_str()) { return; }
+    eprintln!("ok-extract: MEMO {hex} {method} {} -> {what}", describe_args(args));
+}
+
 pub fn memo<A, R, F>(id: Option<&Id>, method: &str, args: &A, f: F) -> R
 where A: serde::Serialize + ?Sized, R: serde::Serialize + serde::de::DeserializeOwned, F: FnOnce() -> R {
     let (Some(store), Some(id)) = (active(), id) else { return f(); };
     let arg_bytes = bincode::serialize(args).unwrap_or_default();
     let stored = if store.mode == Mode::Record && refreshing(method) { None } else { store.get_raw(id, method, &arg_bytes) };
+    debug_memo(id, method, &arg_bytes, if stored.is_some() { "stored" } else { "miss" });
     if let Some(raw) = stored {
         if let Ok(value) = crate::unity::with_texture_plans(|| bincode::deserialize::<R>(&raw)) {
             if store.mode == Mode::Replay { store.hits.fetch_add(1, Ordering::Relaxed); }
@@ -4547,5 +4574,32 @@ mod open_dump_tests {
             let s = unsafe { Box::from_raw(out) };
             std::fs::write(dir.join(format!("{name}.bin")), s.to_preview_bytes().unwrap()).unwrap();
         }
+    }
+}
+
+#[cfg(test)]
+mod card_pack_completeness_tests {
+    use super::*;
+
+    /// A card being recorded must carry every answer its own strict open may not take from the base library.
+    ///
+    /// The library holds models that only third-party mods use; `shared-ignore` lists them in `models/.gitignore`
+    /// and a strict open refuses them (`okstrict::library_model`), because another machine's library has other mods.
+    /// While recording, those queries are answered by the library here, and before 2026-11-27 the answer was simply
+    /// returned: the card never saw it, the conversion reported no gap, and the card then failed its own strict open
+    /// with "the OK card has N unanswered question(s)". That is how a card wearing a mod whose bundle two archives
+    /// ship (`abdata/chara/ztoki/ztoki_04_socks_00.unity3d`, Docs/MOD_CATALOG_SUPPORT_20261126.md §4) lost its socks.
+    #[test]
+    fn a_library_answer_is_copied_into_the_card_being_recorded() {
+        let id = id_of(4242, 4242);
+        let (query, args, value) = ("texture_gpu_named", b"ztoki_socks_00_00_t".to_vec(), b"the decoded texture".to_vec());
+        let library = Store::in_memory([((id, query.to_owned(), args.clone()), crate::unity::SourceBytes::from(value.clone()))]);
+        *library.pack.write().unwrap() = Some(Arc::new(Store::recording_in_memory()));
+
+        assert_eq!(library.get_raw(&id, query, &args).as_deref(), Some(&value[..]), "the library answers while recording");
+
+        let pack = library.pack.read().unwrap().clone().expect("the card pack");
+        assert_eq!(pack.get_own(&id, query, &args).as_deref(), Some(&value[..]),
+            "the recorded card must keep the answer: its strict open may not ask the library for this model");
     }
 }

@@ -69,7 +69,8 @@ void AOKStreetSocialScene::HeroineApplyRecord(int32 Girl,const FJsonObject& Answ
   else{HistoryAdd(Girl,History,(*Record)->GetBoolField(TEXT("hers"))?TEXT("her"):TEXT("him"),Text,Place);MindRemember(Girl,History,Text,Place,-1.f);}
  }
  const TSharedPtr<FJsonObject>* Rumor=nullptr;
- if(Answer.TryGetObjectField(TEXT("rumor"),Rumor))MakeRumor(Girl,(*Rumor)->GetStringField(TEXT("kind")),(*Rumor)->GetStringField(TEXT("text")),float((*Rumor)->GetNumberField(TEXT("heat"))),(*Rumor)->GetBoolField(TEXT("secret")));
+ if(Answer.TryGetObjectField(TEXT("rumor"),Rumor)){double SeenFavor=0;(*Rumor)->TryGetNumberField(TEXT("seen_favor"),SeenFavor);
+  MakeRumor(Girl,(*Rumor)->GetStringField(TEXT("kind")),(*Rumor)->GetStringField(TEXT("text")),float((*Rumor)->GetNumberField(TEXT("heat"))),(*Rumor)->GetBoolField(TEXT("secret")),float(SeenFavor));}
 }
 
 // Below the gate (his idea): it goes into her memory, costs respect and trust when the rules say (once per 20 s), and
@@ -133,6 +134,14 @@ void AOKStreetSocialScene::InitStrangerCap(const FString& Id,const TSharedPtr<FJ
 // A stranger whose favor reached her cap is his friend now (whatever raised it: talk, topics, gifts, the test panel).
 void AOKStreetSocialScene::TickAutoFriendship(){
  auto& S=*State;if(S.SelfTest)return;
+ // A passing note in the talk panel (she became his friend at her cap; a favor change like "79 → 78, he keeps quiet"); left
+ // up for the rest of the talk it read as if her favor were stuck there (R16-12), or stood under four topics that had
+ // taken her to 93 (R16-15). It goes after 20 s, unless something else took its place.
+ // Every note there passes, not only the ones written with a timer: "you patted her head: she went along" stood on under
+ // the topics that followed (R16-18). A new note starts its own 20 s; "she is thinking" waits for her answer.
+ if(!S.FreeTalkNotice.IsEmpty()&&S.FreeTalkNotice!=S.TimedNotice){S.TimedNotice=S.FreeTalkNotice;S.TimedNoticeUntil=FPlatformTime::Seconds()+20;}
+ if(S.FreeTalkBusy&&S.TimedNoticeUntil>0)S.TimedNoticeUntil=FMath::Max(S.TimedNoticeUntil,FPlatformTime::Seconds()+20);
+ if(S.TimedNoticeUntil>0&&FPlatformTime::Seconds()>=S.TimedNoticeUntil){if(S.FreeTalkNotice==S.TimedNotice){S.FreeTalkNotice.Reset();RefreshUI();}S.TimedNoticeUntil=0;S.TimedNotice.Reset();}
  // Mid-conversation she says she is glad, once what she is saying now is over; his half-typed line stays his.
  for(auto It=S.HerSaysNext.CreateIterator();It;++It){
   const int32 Girl=It.Key();if(FreeTalkPartner()!=Girl){It.RemoveCurrent();continue;}
@@ -159,7 +168,7 @@ void AOKStreetSocialScene::TickAutoFriendship(){
   {FOKHeroineArgs A;A.RecordOnly=true;A.Detail=OKMsg(TEXT("ui.heroine.favor_reached"), {{TEXT("cap"), Cap}});Interact(Girl,TEXT("friendship"),A);}
   S.MindRecent.Add(Id,OKT(TEXT("ui.heroine.already_friends_thought")));
   if(FreeTalkPartner()==Girl)S.HerSaysNext.Add(Girl,OKT(TEXT("ui.heroine.friendship_prompt_note")));
-  S.Message=OKMsg(TEXT("ui.heroine.became_friends"), {{TEXT("name"), *S.Manifest.Characters[Girl].Name}, {TEXT("cap"), Cap}});S.FreeTalkNotice=S.Message;
+  S.Message=OKMsg(TEXT("ui.heroine.became_friends"), {{TEXT("name"), *S.Manifest.Characters[Girl].Name}, {TEXT("cap"), Cap}});S.FreeTalkNotice=S.Message;S.TimedNotice=S.Message;S.TimedNoticeUntil=FPlatformTime::Seconds()+20;
   UE_LOG(LogTemp,Display,TEXT("Street auto friendship: actor=%d cap=%d"),Girl,Cap);
   RefreshUI();break;
  }
@@ -233,6 +242,30 @@ FOKHeroineResult AOKStreetSocialScene::Interact(int32 Girl,const FString& ActId,
  if(!State->Manifest.Characters.IsValidIndex(Girl)||Girl<=0)return Out;auto& S=*State;
  const FString Id=OKStreetStableId(S.Manifest.Characters[Girl]);
  const FString Here=PlaceHere(S.Male);const auto* HerePlace=Here.IsEmpty()?nullptr:OKStreetFindPlace(Here);const FDateTime Now=StreetNow();
+ // A lap pillow or lying down together needs a bed close by (PlayLoverAct lies them down on the nearest within 5 m).
+ // Without one nothing of the kind happens, and that is what is said, with where there are beds: on the street the
+ // notice said "you two had a lap pillow; she went along shyly" while both stood on the pavement (R17-5).
+ if(!Args.RecordOnly&&(ActId==TEXT("lap_pillow")||ActId==TEXT("lie_down"))&&!RemoteWith(Girl)&&!OKStreetNearestBed(S.Male,500,nullptr)){
+  const FString& Name=S.Manifest.Characters[Girl].Name;
+  const FString ActName=ActId==TEXT("lap_pillow")?OKT(TEXT("ui.lover.act_lap_pillow")):OKT(TEXT("ui.lover.act_lie_down"));
+  S.FreeTalkNotice=OKMsg(TEXT("ui.lover.no_bed_here"),{{TEXT("name"),*Name},{TEXT("act"),*ActName}});
+  S.MindRecent.FindOrAdd(Id)+=OKMsg(TEXT("ui.lover.no_bed_her_note"),{{TEXT("act"),*ActName}});
+  if(S.Pair.Partner==INDEX_NONE&&S.SoloGirl!=Girl&&S.Agents.IsValidIndex(Girl-1))StartLoverReaction(Girl,FString(TEXT("lover_shy_1.okanim")),3.f);
+  UE_LOG(LogTemp,Display,TEXT("Street act: actor=%d act=%s not done: no bed within 5 m of him (place=%s)"),Girl,*ActId,*Here);
+  Out.Refused=true;Out.Why=TEXT("no_bed");ModsAction(Girl,ActId,Args,Out,Here);RefreshUI();return Out;
+ }
+ // Lying down together (a nap, R17-6): an act face to face does not happen while they lie there, and that is what is
+ // said. Lying down or a lap pillow again: they already are (pressing it said "you lie down" and nothing moved).
+ if(!Args.RecordOnly&&S.SleepPhase!=0&&!RemoteWith(Girl)){
+  const FOKHeroineAct* Act=OKHeroineFind(ActId);
+  if(Act&&Act->Cat==TEXT("act")&&Act->FaceToFace){
+   const FString& Name=S.Manifest.Characters[Girl].Name;const bool Lying=ActId==TEXT("lap_pillow")||ActId==TEXT("lie_down");
+   const FString ActName=ActId==TEXT("lap_pillow")?OKT(TEXT("ui.lover.act_lap_pillow")):ActId==TEXT("lie_down")?OKT(TEXT("ui.lover.act_lie_down")):Act->Name;
+   S.FreeTalkNotice=OKMsg(Lying?TEXT("ui.lover.already_lying"):TEXT("ui.lover.napping_act"),{{TEXT("name"),*Name},{TEXT("act"),*ActName}});
+   UE_LOG(LogTemp,Display,TEXT("Street act: actor=%d act=%s not done: they are lying down (sleep phase %d)"),Girl,*ActId,S.SleepPhase);
+   Out.Refused=true;Out.Why=TEXT("lying_down");ModsAction(Girl,ActId,Args,Out,Here);RefreshUI();return Out;
+  }
+ }
  auto Request=OKRulesHeroineRequest(S,TEXT("heroine_act"),Id);
  Request->SetStringField(TEXT("act"),ActId);Request->SetBoolField(TEXT("hers"),Args.Hers);Request->SetBoolField(TEXT("record_only"),Args.RecordOnly);
  Request->SetStringField(TEXT("detail"),Args.Detail);Request->SetStringField(TEXT("rumor_detail"),Args.RumorDetail);Request->SetNumberField(TEXT("importance"),Args.Importance);
@@ -274,7 +307,8 @@ FOKHeroineResult AOKStreetSocialScene::Interact(int32 Girl,const FString& ActId,
   bool Counted=false;if(A->TryGetBoolField(TEXT("counted"),Counted)&&Counted)S.ActDoneAt.Add(ActKey,NowMinute);
   // What he does with her answers her too: 爱丽丝 asked how late he would stay, he patted her head, and half a minute
   // on she was told "he keeps not saying anything" (R6-147).
-  if(!Args.Hers){S.FreeTalkSilenceSince=FPlatformTime::Seconds();S.FreeTalkSilencePenalties=0;}
+  // Her "you went quiet" nudge waits too, as after a topic (R16-17 same shape).
+  if(!Args.Hers){S.FreeTalkSilenceSince=FPlatformTime::Seconds();S.FreeTalkSilencePenalties=0;S.FreeTalkNudgeAt=S.FreeTalkSilenceSince+FMath::FRandRange(5.f,10.f)*S.FreeTalkSilenceScale;}
   UE_LOG(LogTemp,Display,TEXT("Street act: actor=%d act=%s place=%s awkward=%.2f reaction=%d staff=%d"),Girl,*ActId,*Here,A->GetNumberField(TEXT("awkward")),Out.Reaction,A->GetBoolField(TEXT("staff"))?1:0);
  }
  // 5. Her record (an awkward scene is a memory of hers) and 6. what others hear.

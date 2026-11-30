@@ -46,7 +46,7 @@ fn street_tools() -> Value {
         t("game_buttons", "Labels of the buttons on screen.", json!({}), &[]),
         t("game_click", "Press the on-screen button with this label (index: which of several with the same label).",
           json!({"label": {"type": "string"}, "index": {"type": "integer"}}), &["label"]),
-        t("game_goto", "Walk to a heroine (slot 1..10) or a place id with the clock running, until he arrives or someone talks to him; then pause. Ends an open talk first.",
+        t("game_goto", "Walk to a heroine (slot 1..10) or a place id with the clock running, until he arrives (a heroine: within 2 m, walking again to where she is now while she moves) or someone talks to him; then pause. A note says when she was still out of reach at the timeout. Ends an open talk first.",
           json!({"girl": {"type": "integer"}, "place": {"type": "string"}, "timeout_s": {"type": "number"}}), &[]),
         t("game_wait", "Let the clock run: for seconds, until a game time (HH:MM), or until the walk/outing with her ends; then pause. Returns the state summary.",
           json!({"seconds": {"type": "number"}, "until": {"type": "string"}, "outing": {"type": "boolean"}, "timeout_s": {"type": "number"}}), &[]),
@@ -307,18 +307,43 @@ fn dispatch(game: &Game, name: &str, a: &Value) -> Result<Value> {
                 bail!("navigation refused: {}", s(&r["error"]));
             }
             clock(game, false)?;
+            // A girl walking somewhere is not where the walk ended: the navigation stopped 8 to 20 m short of her three
+            // times in one session (R17), and each time took another goto. Arriving means she is within talking reach
+            // (the E prompt shows at about 1 to 2 m); until then walk to where she is now.
+            let girl = a["girl"].as_i64();
+            let dist_to = |st: &Value, g: i64| st["girls"].as_array().and_then(|v| v.iter().find(|x| x["slot"].as_i64() == Some(g))).and_then(|x| x["dist"].as_f64());
+            const REACH_CM: f64 = 200.0;
+            let mut again = 0;
             let start = Instant::now();
             sleep(2.0);
             while start.elapsed().as_secs_f64() < arg_f(a, "timeout_s", 300.0) {
                 let st = game.call("/state", None)?;
                 let act = &st["activity"];
-                if (act["nav_girl"] == -1 && act["nav_point"] != true) || st["target"] != -1 {
+                if st["target"] != -1 {
                     break;
+                }
+                if act["nav_girl"] == -1 && act["nav_point"] != true {
+                    match girl.and_then(|g| dist_to(&st, g)) {
+                        Some(d) if d > REACH_CM => {
+                            if game.call("/navigate", Some(&body))?["ok"] != true {
+                                break;
+                            }
+                            again += 1;
+                        }
+                        _ => break,
+                    }
                 }
                 sleep(1.0);
             }
             clock(game, true)?;
-            text(summary(&game.call("/state", None)?, 5))
+            let st = game.call("/state", None)?;
+            let mut out = summary(&st, 5);
+            if let Some(d) = girl.and_then(|g| dist_to(&st, g)).filter(|d| *d > REACH_CM && st["target"] == -1) {
+                out = format!("note: not within talking reach: she is moving, still {:.1} m away (walked again {again} times)\n{out}", d / 100.0);
+            } else if again > 0 {
+                out = format!("note: she was moving; walked again {again} times to reach her\n{out}");
+            }
+            text(out)
         }
         "game_wait" => {
             let until = a["until"].as_str().map(String::from);

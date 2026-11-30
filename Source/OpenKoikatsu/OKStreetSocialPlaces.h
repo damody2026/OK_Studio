@@ -294,9 +294,15 @@ inline FString OKStreetActivityName(const FString& Id) {
  Name.TrimStartAndEndInline(); return Name.IsEmpty() ? FString(A->Name) : Name;
 }
 // The facility activity (restaurant room, hotel room, spa) of a facility index: its Code.
-inline const FOKStreetActivity* OKStreetFacilityActivity(int32 Facility) {
- for (const auto& A : OKStreetActivities()) if (A.Kind == EOKStreetActivityKind::Facility && A.Code == Facility) return &A;
- return nullptr;
+// Several places share a facility number (rest room: hotel, minshuku, lodge; spa: hotel, lodge): the one at Place when
+// given, so a rest room at the lodge is the lodge's, not the hotel's (its menu, its activity; re-sweep 2026-11-29).
+inline const FOKStreetActivity* OKStreetFacilityActivity(int32 Facility, const FString& Place = FString()) {
+ const FOKStreetActivity* First = nullptr;
+ for (const auto& A : OKStreetActivities()) if (A.Kind == EOKStreetActivityKind::Facility && A.Code == Facility) {
+  if (Place.IsEmpty() || (A.Place && Place == A.Place)) return &A;
+  if (!First) First = &A;
+ }
+ return First;
 }
 
 // A boxy building facing `Facing` (unit, along X or Y): body, roof slab, door, sign band, awning, windows.

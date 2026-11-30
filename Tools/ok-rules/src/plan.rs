@@ -415,6 +415,18 @@ fn settle(day: &mut Vec<Block>, wake: i32) {
         }
         closed.push(b);
     }
+    // Out and straight back: a short walk between two blocks at the same place is not taken. 刻晴 and 贞德·Alter woke at
+    // 08:36 and 08:41 in the dorm, walked out onto the street for twenty minutes and were brought back for breakfast at
+    // the dorm at 09:01 (R17-1). She stays in and rests there instead.
+    for k in 1..closed.len().saturating_sub(1) {
+        let (before, after) = (closed[k - 1].place.clone(), closed[k + 1].place.clone());
+        let b = &mut closed[k];
+        if b.kind == "leisure" && b.place.is_empty() && b.end - b.start < MEAL_GAP_WALK && !before.is_empty() && before == after {
+            b.place = before;
+            b.kind = "rest".into();
+            b.activity.clear();
+        }
+    }
     *day = closed;
 }
 
@@ -1344,6 +1356,21 @@ mod tests {
         let mut day = vec![block(600, 660, "park", "leisure", "favorite", "", 0), block(760, 820, "cafeteria", "meal", "need", "", 0)];
         settle(&mut day, 420);
         assert_eq!((day[0].end, day.len()), (760, 2), "{day:?}");
+    }
+
+    #[test]
+    fn no_short_walk_out_and_back_to_the_same_place() {
+        // R17-1: up at 08:36 in the dorm, a 25-minute walk, breakfast in the dorm at 09:01: she stays in.
+        let mut day = vec![block(0, 516, "girls_dorm", "sleep", "", "", 0), block(516, 541, "", "leisure", "template", "walk", 0), block(541, 571, "girls_dorm", "meal", "need", "", 0)];
+        settle(&mut day, 420);
+        assert_eq!((day[1].kind.as_str(), day[1].place.as_str()), ("rest", "girls_dorm"), "{day:?}");
+        // To somewhere else after, or a full hour out: still a walk.
+        let mut day = vec![block(0, 516, "girls_dorm", "sleep", "", "", 0), block(516, 541, "", "leisure", "template", "walk", 0), block(541, 571, "cafeteria", "meal", "need", "", 0)];
+        settle(&mut day, 420);
+        assert_eq!((day[1].kind.as_str(), day[1].place.as_str()), ("leisure", ""), "{day:?}");
+        let mut day = vec![block(0, 480, "girls_dorm", "sleep", "", "", 0), block(480, 540, "", "leisure", "template", "walk", 0), block(540, 570, "girls_dorm", "meal", "need", "", 0)];
+        settle(&mut day, 420);
+        assert_eq!((day[1].kind.as_str(), day[1].place.as_str()), ("leisure", ""), "{day:?}");
     }
 
     fn inputs(profile: &Value, weekday: i32, seed: i32) -> Inputs<'_> {

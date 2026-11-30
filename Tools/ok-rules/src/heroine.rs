@@ -27,6 +27,8 @@ pub struct Act {
     pub rumor: String,
     pub rumor_text: String,
     pub rumor_heat: f32,
+    /// Favor a lover who sees it with her own eyes loses on the spot (social.rs rumor_make); what is only heard costs none.
+    pub seen_favor: f32,
     pub button: String,
 }
 
@@ -181,7 +183,10 @@ fn record_and_rumor(a: &Act, detail: &str, rumor_detail: &str, importance: f32, 
     }
     if !a.rumor.is_empty() && a.rumor != "none" && !a.rumor_text.is_empty() {
         let text = a.rumor_text.replace("%n", name).replace("%s", rumor_detail);
-        out.insert("rumor".into(), json!({"kind": if a.history.is_empty() { &a.id } else { &a.history }, "text": text, "heat": a.rumor_heat, "secret": a.rumor == "secret"}));
+        // "seen": only who stands there and sees it knows (heat 0, nothing goes round); a lover among them takes it badly
+        // there and then (seen_favor). Kissing a third with two lovers 3 and 7 m away did nothing at all (R16-20).
+        let heat = if a.rumor == "seen" { 0.0 } else { a.rumor_heat };
+        out.insert("rumor".into(), json!({"kind": if a.history.is_empty() { &a.id } else { &a.history }, "text": text, "heat": heat, "secret": a.rumor == "secret", "seen_favor": a.seen_favor}));
     }
 }
 
@@ -300,6 +305,14 @@ fn interact(acts: &ActsTuning, places: &PlacesTuning, request: &Value) -> Result
     // 5. Her record: what happened and how she took it; an awkward scene is a memory of hers. 6. What others hear.
     let detail = if a.name.is_empty() { detail } else { crate::tr::m("heroine.named_reaction_label", &[("name", crate::tr::a(&a.name)), ("reaction", crate::tr::a(&(how(reaction as i32))))]) };
     record_and_rumor(a, &detail, &detail, importance, hers, &name, &mut out);
+    // She refused: nothing happened that anyone could see or tell. 胡桃 pulled him away from the kiss, and four lovers at
+    // the next table still lost favor for "seeing him kiss her", with "he kissed 胡桃 in public" going round (R16-20).
+    // The same touch again within the hour is no news to those watching either: three head pats of 刻晴 in a minute
+    // cost each of seven lovers at the table 3 favor, where 刻晴 herself counted only the first (R16-22).
+    let again = request.get("since_same").and_then(Value::as_f64).is_some_and(|m| (0.0..SAME_ACT_MINUTES).contains(&m));
+    if reaction == Reaction::Refuse || again {
+        out.remove("rumor");
+    }
     if awkward >= 0.3 {
         out.insert("awkward_memory".into(), json!({"text": recent.chars().take(80).collect::<String>(), "importance": (0.3 + awkward * 0.2).clamp(0.3, 0.8)}));
     }
@@ -412,6 +425,17 @@ mod tests {
         assert_eq!(v["record"]["text"], "他和你接吻（你小聲抗議）");
         assert!(v["recent"].as_str().unwrap().contains("管理員過來提醒"));
         assert_eq!(v["play_act"], true);
+        assert_eq!((v["rumor"]["heat"].as_f64(), v["rumor"]["seen_favor"].as_f64()), (Some(25.0), Some(6.0)), "kissed in public: seen and told (R16-20)");
+        // Holding hands is the head pat's tier: a lover who sees it takes it badly too, nothing goes round (R17-12).
+        let hands = interact(&t.acts, &t.places, &req(json!({"act": "hold_hands", "relation": {"id": "a", "stage": "lover"}, "place": "park", "hours": 15.0}))).unwrap();
+        assert_eq!((hands["rumor"]["heat"].as_f64(), hands["rumor"]["seen_favor"].as_f64()), (Some(0.0), Some(2.0)), "held hands where a lover sees it (R17-12): {hands}");
+        let refused = interact(&t.acts, &t.places, &req(json!({"act": "kiss", "relation": {"id": "a", "stage": "lover"}, "place": "cafeteria", "hours": 12.5, "traits": {"shyness": 1.0, "public_boldness": 0.0}}))).unwrap();
+        assert_eq!(refused["reaction"], 3, "a shy one in the lunch crowd refuses");
+        assert!(refused.get("rumor").is_none(), "refused: nothing for anyone to see or tell");
+        let again = interact(&t.acts, &t.places, &req(json!({"act": "kiss", "relation": {"id": "a", "stage": "lover"}, "place": "library", "hours": 10.0, "since_same": 2.0}))).unwrap();
+        assert!(again.get("rumor").is_none(), "the same kiss again within the hour: no new rumour, no new witness loss (R16-22)");
+        let later = interact(&t.acts, &t.places, &req(json!({"act": "kiss", "relation": {"id": "a", "stage": "lover"}, "place": "library", "hours": 10.0, "since_same": 90.0}))).unwrap();
+        assert!(later.get("rumor").is_some(), "an hour and a half later it is news again");
         let mine = interact(&t.acts, &t.places, &req(json!({"act": "kiss", "hers": true, "relation": {"id": "a", "stage": "lover"}, "place": "library", "hours": 10.0, "traits": {"shyness": 1.0}}))).unwrap();
         assert_ne!(mine["reaction"], 3, "her own idea is not refused by her");
         assert!(v["awkward_memory"]["importance"].as_f64().unwrap() >= 0.3);

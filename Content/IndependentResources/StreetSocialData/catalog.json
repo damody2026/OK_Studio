@@ -2,6 +2,313 @@
  "version": 2,
  "currency": "CNY",
  "places": {
+  "livehouse": {
+   "open": [
+    [
+     18,
+     23
+    ]
+   ]
+  },
+  "fortune": {
+   "open": [
+    [
+     12,
+     21
+    ]
+   ]
+  },
+  "museum": {
+   "open": [
+    [
+     9,
+     17
+    ]
+   ],
+   "closed_weekdays": [
+    "mon"
+   ]
+  },
+  "craft": {
+   "open": [
+    [
+     10,
+     18
+    ]
+   ],
+   "closed_weekdays": [
+    "wed"
+   ]
+  },
+  "boat": {
+   "open": [
+    [
+     9,
+     17
+    ]
+   ]
+  },
+  "planetarium": {
+   "open": [
+    [
+     10,
+     18
+    ]
+   ],
+   "closed_weekdays": [
+    "tue"
+   ]
+  },
+  "photo_studio": {
+   "open": [
+    [
+     10,
+     19
+    ]
+   ],
+   "closed_weekdays": [
+    "thu"
+   ]
+  },
+  "pool": {
+   "open": [
+    [
+     6,
+     22
+    ]
+   ]
+  },
+  "zoo": {
+   "open": [
+    [
+     9,
+     17
+    ]
+   ],
+   "closed_weekdays": [
+    "wed"
+   ]
+  },
+  "batting": {
+   "open": [
+    [
+     10,
+     23
+    ]
+   ]
+  },
+  "skating": {
+   "open": [
+    [
+     10,
+     21
+    ]
+   ]
+  },
+  "waterpark": {
+   "open": [
+    [
+     9,
+     18
+    ]
+   ]
+  },
+  "jetski": {
+   "open": [
+    [
+     9,
+     18
+    ]
+   ]
+  },
+  "orchard": {
+   "open": [
+    [
+     8,
+     17
+    ]
+   ]
+  },
+  "gym": {
+   "open": [
+    [
+     6,
+     23
+    ]
+   ]
+  },
+  "gym_hall": {
+   "open": [
+    [
+     8,
+     22
+    ]
+   ]
+  },
+  "bike_shop": {
+   "open": [
+    [
+     9,
+     20
+    ]
+   ]
+  },
+  "realty": {
+   "open": [
+    [
+     10,
+     20
+    ]
+   ]
+  },
+  "clothing_s10": {
+   "open": [
+    [
+     11,
+     22
+    ]
+   ]
+  },
+  "clothing_s30": {
+   "open": [
+    [
+     11,
+     22
+    ]
+   ]
+  },
+  "clothing_s46": {
+   "open": [
+    [
+     11,
+     22
+    ]
+   ]
+  },
+  "clothing_s94": {
+   "open": [
+    [
+     11,
+     22
+    ]
+   ]
+  },
+  "bridal": {
+   "open": [
+    [
+     11,
+     20
+    ]
+   ]
+  },
+  "supermarket": {
+   "open": [
+    [
+     8,
+     23
+    ]
+   ]
+  },
+  "bank": {
+   "open": [
+    [
+     9,
+     15.5
+    ]
+   ],
+   "closed_weekdays": [
+    5,
+    6
+   ]
+  },
+  "post": {
+   "open": [
+    [
+     8,
+     17
+    ]
+   ],
+   "closed_weekdays": [
+    6
+   ]
+  },
+  "district_office": {
+   "open": [
+    [
+     8,
+     17
+    ]
+   ],
+   "closed_weekdays": [
+    5,
+    6
+   ]
+  },
+  "clinic_general": {
+   "open": [
+    [
+     8,
+     12
+    ],
+    [
+     14,
+     21
+    ]
+   ],
+   "closed_weekdays": [
+    6
+   ]
+  },
+  "dentist": {
+   "open": [
+    [
+     9,
+     12
+    ],
+    [
+     14,
+     21
+    ]
+   ],
+   "closed_weekdays": [
+    6
+   ]
+  },
+  "cinema": {
+   "open": [
+    [
+     10,
+     25
+    ]
+   ]
+  },
+  "karaoke": {
+   "open": [
+    [
+     11,
+     30
+    ]
+   ]
+  },
+  "cat_cafe": {
+   "open": [
+    [
+     11,
+     21
+    ]
+   ],
+   "closed_weekdays": [
+    1
+   ]
+  },
+  "bowling": {
+   "open": [
+    [
+     10,
+     26
+    ]
+   ]
+  },
   "amusement": {
    "open": [
     [
@@ -451,6 +758,22 @@
   }
  },
  "items": [
+  {
+   "id": "craft_piece",
+   "place": "craft_made",
+   "name": "手作陶杯",
+   "category": "gift",
+   "price": {
+    "": 20
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": true,
+   "consumable": false
+  },
   {
    "id": "bh_yakisoba",
    "place": "beach_house",
@@ -3530,7 +3853,7 @@
     "": 17
    },
    "season": null,
-   "tags": [],
+   "tags": ["book"],
    "prop": "none",
    "options": [],
    "effects": {},
@@ -4217,7 +4540,7 @@
   },
   {
    "id": "dept_necklace",
-   "place": "department",
+   "place": "jewelry",
    "name": "項鍊",
    "category": "gift",
    "price": {
@@ -4237,7 +4560,7 @@
   },
   {
    "id": "dept_watch",
-   "place": "department",
+   "place": "jewelry",
    "name": "手錶",
    "category": "gift",
    "price": {
@@ -4430,7 +4753,7 @@
     "": 19
    },
    "season": null,
-   "tags": [],
+   "tags": ["book"],
    "prop": "bag",
    "options": [],
    "effects": {},
@@ -4447,7 +4770,7 @@
     "": 26
    },
    "season": null,
-   "tags": [],
+   "tags": ["book"],
    "prop": "bag",
    "options": [],
    "effects": {},
@@ -4457,7 +4780,7 @@
   },
   {
    "id": "dept_iphone4",
-   "place": "department",
+   "place": "phone_shop",
    "name": "iPhone 4 16G",
    "category": "goods",
    "price": {
@@ -4476,7 +4799,7 @@
   },
   {
    "id": "dept_htc",
-   "place": "department",
+   "place": "phone_shop",
    "name": "HTC Desire",
    "category": "goods",
    "price": {
@@ -4572,7 +4895,7 @@
   },
   {
    "id": "dept_ramen",
-   "place": "department",
+   "place": "ramen",
    "name": "豚骨拉麵",
    "category": "meal",
    "price": {
@@ -4587,6 +4910,72 @@
    "effects": {
     "satiety": 45,
     "mood": 5
+   },
+   "giftable": false,
+   "consumable": true,
+   "floor": 9
+  },
+  {
+   "id": "ramen_shoyu",
+   "place": "ramen",
+   "name": "醬油拉麵",
+   "category": "meal",
+   "price": {
+    "": 32
+   },
+   "season": null,
+   "tags": [
+    "hot"
+   ],
+   "prop": "bowl",
+   "options": [],
+   "effects": {
+    "satiety": 40,
+    "mood": 5
+   },
+   "giftable": false,
+   "consumable": true,
+   "floor": 9
+  },
+  {
+   "id": "ramen_gyoza",
+   "place": "ramen",
+   "name": "煎餃（六顆）",
+   "category": "light",
+   "price": {
+    "": 18
+   },
+   "season": null,
+   "tags": [
+    "shareable"
+   ],
+   "prop": "plate",
+   "options": [],
+   "effects": {
+    "satiety": 15,
+    "mood": 4
+   },
+   "giftable": false,
+   "consumable": true,
+   "floor": 9
+  },
+  {
+   "id": "ramen_oolong",
+   "place": "ramen",
+   "name": "烏龍茶",
+   "category": "drink",
+   "price": {
+    "": 6
+   },
+   "season": null,
+   "tags": [
+    "cold"
+   ],
+   "prop": "cup",
+   "options": [],
+   "effects": {
+    "satiety": 2,
+    "mood": 2
    },
    "giftable": false,
    "consumable": true,
@@ -4682,7 +5071,7 @@
   },
   {
    "id": "dept_view_set",
-   "place": "department",
+   "place": "observation",
    "name": "雙人景觀套餐（10F）",
    "category": "meal",
    "price": {
@@ -4707,7 +5096,7 @@
   },
   {
    "id": "dept_view_steak",
-   "place": "department",
+   "place": "observation",
    "name": "單點牛排（10F）",
    "category": "meal",
    "price": {
@@ -4729,7 +5118,7 @@
   },
   {
    "id": "dept_view_wine",
-   "place": "department",
+   "place": "observation",
    "name": "杯裝紅酒（10F）",
    "category": "alcohol",
    "price": {
@@ -4753,7 +5142,7 @@
   },
   {
    "id": "dept_view_coffee",
-   "place": "department",
+   "place": "observation",
    "name": "熱咖啡（10F）",
    "category": "drink",
    "price": {
@@ -4775,7 +5164,7 @@
   },
   {
    "id": "dept_view_tea",
-   "place": "department",
+   "place": "observation",
    "name": "熱紅茶（10F）",
    "category": "drink",
    "price": {
@@ -4797,7 +5186,7 @@
   },
   {
    "id": "dept_view_dessert",
-   "place": "department",
+   "place": "observation",
    "name": "景觀甜點（10F）",
    "category": "dessert",
    "price": {
@@ -5392,7 +5781,7 @@
     "": 19
    },
    "season": null,
-   "tags": [],
+   "tags": ["book"],
    "prop": "none",
    "options": [],
    "effects": {},
@@ -5408,7 +5797,7 @@
     "": 26
    },
    "season": null,
-   "tags": [],
+   "tags": ["book"],
    "prop": "none",
    "options": [],
    "effects": {},
@@ -5442,7 +5831,7 @@
     "": 74
    },
    "season": null,
-   "tags": [],
+   "tags": ["book"],
    "prop": "none",
    "options": [],
    "effects": {},
@@ -7260,6 +7649,985 @@
    "giftable": false,
    "consumable": false,
    "clothes": {"parts": [[7,17],[8,17]], "outfit": -1, "color": ""}
+  },
+  {
+   "id": "s30_dress_floral",
+   "place": "clothing_s30",
+   "name": "\u788e\u82b1\u9023\u8eab\u88d9",
+   "category": "clothes",
+   "price": {
+    "": 459
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[0, 55], [1, 0]], "outfit": -1, "color": "#ffffff"}
+  },
+  {
+   "id": "s30_top_frill",
+   "place": "clothing_s30",
+   "name": "\u8377\u8449\u908a\u896f\u886b",
+   "category": "clothes",
+   "price": {
+    "": 229
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[0, 319]], "outfit": -1, "color": "#f4e9ea"}
+  },
+  {
+   "id": "s30_bot_flare",
+   "place": "clothing_s30",
+   "name": "\u5587\u53ed\u88d9",
+   "category": "clothes",
+   "price": {
+    "": 199
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[1, 8]], "outfit": -1, "color": "#47556e"}
+  },
+  {
+   "id": "s30_bot_mini",
+   "place": "clothing_s30",
+   "name": "\u767e\u8936\u77ed\u88d9",
+   "category": "clothes",
+   "price": {
+    "": 179
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[1, 31]], "outfit": -1, "color": "#3b3f58"}
+  },
+  {
+   "id": "s30_leg_knee",
+   "place": "clothing_s30",
+   "name": "\u904e\u819d\u896a",
+   "category": "clothes",
+   "price": {
+    "": 39
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[6, 3]], "outfit": -1, "color": "#1d1d22"}
+  },
+  {
+   "id": "s30_shoe_loafer",
+   "place": "clothing_s30",
+   "name": "\u6a02\u798f\u978b",
+   "category": "clothes",
+   "price": {
+    "": 269
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[7, 1], [8, 1]], "outfit": -1, "color": ""}
+  },
+  {
+   "id": "s94_dress_tight",
+   "place": "clothing_s94",
+   "name": "\u4fee\u8eab\u9023\u8eab\u88d9",
+   "category": "clothes",
+   "price": {
+    "": 529
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[0, 328], [1, 0]], "outfit": -1, "color": "#23252e"}
+  },
+  {
+   "id": "s94_dress_retro",
+   "place": "clothing_s94",
+   "name": "\u5fa9\u53e4\u6d0b\u88dd",
+   "category": "clothes",
+   "price": {
+    "": 559
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[0, 329], [1, 0]], "outfit": -1, "color": "#7a2f3a"}
+  },
+  {
+   "id": "s94_bot_tight",
+   "place": "clothing_s94",
+   "name": "\u7a84\u88d9",
+   "category": "clothes",
+   "price": {
+    "": 189
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[1, 20]], "outfit": -1, "color": "#2a2a2e"}
+  },
+  {
+   "id": "s94_leg_high",
+   "place": "clothing_s94",
+   "name": "\u9ad8\u7b52\u896a",
+   "category": "clothes",
+   "price": {
+    "": 29
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[6, 15]], "outfit": -1, "color": "#f0f0f0"}
+  },
+  {
+   "id": "s94_shoe_boots",
+   "place": "clothing_s94",
+   "name": "\u7d81\u5e36\u9774",
+   "category": "clothes",
+   "price": {
+    "": 599
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[7, 33], [8, 33]], "outfit": -1, "color": "#4a3426"}
+  },
+  {
+   "id": "s94_shoe_hightop",
+   "place": "clothing_s94",
+   "name": "\u9ad8\u7b52\u5e06\u5e03\u978b",
+   "category": "clothes",
+   "price": {
+    "": 329
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[7, 22], [8, 22]], "outfit": -1, "color": ""}
+  },
+  {
+   "id": "s10_top_tshirt",
+   "place": "clothing_s10",
+   "name": "\u7d20\u8272 T \u6064",
+   "category": "clothes",
+   "price": {
+    "": 79
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[0, 38]], "outfit": -1, "color": "#f2f2f2"}
+  },
+  {
+   "id": "s10_top_hoodie",
+   "place": "clothing_s10",
+   "name": "\u9023\u5e3d\u4e0a\u8863",
+   "category": "clothes",
+   "price": {
+    "": 259
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[0, 324]], "outfit": -1, "color": "#8a93a6"}
+  },
+  {
+   "id": "s10_top_denim",
+   "place": "clothing_s10",
+   "name": "\u725b\u4ed4\u5916\u5957",
+   "category": "clothes",
+   "price": {
+    "": 359
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[0, 314]], "outfit": -1, "color": ""}
+  },
+  {
+   "id": "s10_bot_pants",
+   "place": "clothing_s10",
+   "name": "\u9577\u8932",
+   "category": "clothes",
+   "price": {
+    "": 219
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[1, 3]], "outfit": -1, "color": "#2f3440"}
+  },
+  {
+   "id": "s10_bot_hotpants",
+   "place": "clothing_s10",
+   "name": "\u71b1\u8932",
+   "category": "clothes",
+   "price": {
+    "": 149
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[1, 22]], "outfit": -1, "color": "#4d6a8f"}
+  },
+  {
+   "id": "s10_shoe_sneaker",
+   "place": "clothing_s10",
+   "name": "\u904b\u52d5\u978b",
+   "category": "clothes",
+   "price": {
+    "": 259
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[7, 3], [8, 3]], "outfit": -1, "color": "#e9e9e9"}
+  },
+  {
+   "id": "s46_dress_plain",
+   "place": "clothing_s46",
+   "name": "\u7d20\u8272\u9023\u8eab\u88d9",
+   "category": "clothes",
+   "price": {
+    "": 399
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[0, 56], [1, 0]], "outfit": -1, "color": "#e8e2d6"}
+  },
+  {
+   "id": "s46_dress_aline",
+   "place": "clothing_s46",
+   "name": "A \u5b57\u6d0b\u88dd",
+   "category": "clothes",
+   "price": {
+    "": 499
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[0, 330], [1, 0]], "outfit": -1, "color": "#6d8fb5"}
+  },
+  {
+   "id": "s46_top_knit",
+   "place": "clothing_s46",
+   "name": "\u91dd\u7e54\u6bdb\u8863",
+   "category": "clothes",
+   "price": {
+    "": 299
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[0, 208]], "outfit": -1, "color": "#c9b79c"}
+  },
+  {
+   "id": "s46_bot_long",
+   "place": "clothing_s46",
+   "name": "\u9577\u88d9",
+   "category": "clothes",
+   "price": {
+    "": 259
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[1, 202]], "outfit": -1, "color": "#a58f7a"}
+  },
+  {
+   "id": "s46_leg_panst",
+   "place": "clothing_s46",
+   "name": "\u7d72\u896a",
+   "category": "clothes",
+   "price": {
+    "": 49
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[5, 5]], "outfit": -1, "color": ""}
+  },
+  {
+   "id": "s46_shoe_pumps",
+   "place": "clothing_s46",
+   "name": "\u9ad8\u8ddf\u978b",
+   "category": "clothes",
+   "price": {
+    "": 399
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[7, 11], [8, 11]], "outfit": -1, "color": "#2a2022"}
+  },
+  {
+   "id": "opt_sunglasses",
+   "place": "optician",
+   "name": "\u592a\u967d\u773c\u93e1",
+   "category": "gift",
+   "price": {
+    "": 159
+   },
+   "season": null,
+   "tags": [
+    "gift"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": true,
+   "consumable": false,
+   "floor": 4
+  },
+  {
+   "id": "opt_case",
+   "place": "optician",
+   "name": "\u773c\u93e1\u76d2",
+   "category": "gift",
+   "price": {
+    "": 39
+   },
+   "season": null,
+   "tags": [
+    "gift",
+    "cute"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": true,
+   "consumable": false,
+   "floor": 4
+  },
+  {
+   "id": "opt_cleaner",
+   "place": "optician",
+   "name": "\u773c\u93e1\u6e05\u6f54\u7d44",
+   "category": "goods",
+   "price": {
+    "": 15
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "floor": 4
+  },
+  {
+   "id": "opt_contacts",
+   "place": "optician",
+   "name": "\u96b1\u5f62\u773c\u93e1\uff08\u6708\u62cb\uff09",
+   "category": "goods",
+   "price": {
+    "": 89
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "floor": 4
+  },
+  {
+   "id": "opt_glasses",
+   "place": "optician",
+   "name": "\u96b1\u5f62\u773c\u93e1\uff08\u6708\u62cb\uff09",
+   "category": "goods",
+   "price": {
+    "": 299
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "floor": 4
+  },
+  {
+   "id": "sm_bento",
+   "place": "supermarket",
+   "name": "\u8d85\u5e02\u4fbf\u7576",
+   "category": "meal",
+   "price": {
+    "": 12
+   },
+   "season": null,
+   "tags": [
+    "filling"
+   ],
+   "prop": "bowl",
+   "options": [],
+   "effects": {
+    "mood": 4,
+    "satiety": 45
+   },
+   "giftable": false,
+   "consumable": true
+  },
+  {
+   "id": "sm_bread",
+   "place": "supermarket",
+   "name": "\u9eb5\u5305",
+   "category": "light",
+   "price": {
+    "": 6
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {
+    "mood": 4,
+    "satiety": 20
+   },
+   "giftable": false,
+   "consumable": true
+  },
+  {
+   "id": "sm_fruit",
+   "place": "supermarket",
+   "name": "\u7d9c\u5408\u6c34\u679c\u76d2",
+   "category": "fruit",
+   "price": {
+    "": 15
+   },
+   "season": null,
+   "tags": [
+    "shareable"
+   ],
+   "prop": "none",
+   "options": [],
+   "effects": {
+    "mood": 8,
+    "satiety": 12
+   },
+   "giftable": false,
+   "consumable": true
+  },
+  {
+   "id": "sm_milk",
+   "place": "supermarket",
+   "name": "\u9bae\u5976\uff08\u4e00\u516c\u5347\uff09",
+   "category": "drink",
+   "price": {
+    "": 9
+   },
+   "season": null,
+   "tags": [
+    "cold"
+   ],
+   "prop": "cup",
+   "options": [],
+   "effects": {
+    "mood": 5,
+    "satiety": 8
+   },
+   "giftable": false,
+   "consumable": true
+  },
+  {
+   "id": "sm_juice",
+   "place": "supermarket",
+   "name": "\u679c\u6c41",
+   "category": "drink",
+   "price": {
+    "": 6
+   },
+   "season": null,
+   "tags": [
+    "cold"
+   ],
+   "prop": "cup",
+   "options": [],
+   "effects": {
+    "mood": 6,
+    "satiety": 5
+   },
+   "giftable": false,
+   "consumable": true
+  },
+  {
+   "id": "sm_snacks",
+   "place": "supermarket",
+   "name": "\u96f6\u98df\u7d44\u5408",
+   "category": "dessert",
+   "price": {
+    "": 15
+   },
+   "season": null,
+   "tags": [
+    "shareable"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {
+    "mood": 12,
+    "satiety": 15
+   },
+   "giftable": false,
+   "consumable": true
+  },
+  {
+   "id": "sm_detergent",
+   "place": "supermarket",
+   "name": "\u6d17\u8863\u7cbe",
+   "category": "goods",
+   "price": {
+    "": 18
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false
+  },
+  {
+   "id": "sm_tissue",
+   "place": "supermarket",
+   "name": "\u885b\u751f\u7d19",
+   "category": "goods",
+   "price": {
+    "": 22
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false
+  },
+  {
+   "id": "br_veil",
+   "place": "bridal",
+   "name": "\u982d\u7d17",
+   "category": "gift",
+   "price": {
+    "": 320
+   },
+   "season": null,
+   "tags": [
+    "gift",
+    "romantic"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": true,
+   "consumable": false
+  },
+  {
+   "id": "br_bouquet",
+   "place": "bridal",
+   "name": "\u65b0\u5a18\u6367\u82b1",
+   "category": "gift",
+   "price": {
+    "": 188
+   },
+   "season": null,
+   "tags": [
+    "gift",
+    "romantic"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": true,
+   "consumable": false
+  },
+  {
+   "id": "br_gloves",
+   "place": "bridal",
+   "name": "\u857e\u7d72\u624b\u5957",
+   "category": "gift",
+   "price": {
+    "": 99
+   },
+   "season": null,
+   "tags": [
+    "gift",
+    "cute"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": true,
+   "consumable": false
+  },
+  {
+   "id": "post_stamp",
+   "place": "post",
+   "name": "\u90f5\u7968\uff08\u4e00\u5f35\uff09",
+   "category": "goods",
+   "price": {
+    "": 2
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false
+  },
+  {
+   "id": "post_postcard",
+   "place": "post",
+   "name": "\u98a8\u666f\u660e\u4fe1\u7247",
+   "category": "gift",
+   "price": {
+    "": 3
+   },
+   "season": null,
+   "tags": [
+    "gift"
+   ],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": true,
+   "consumable": false
+  },
+  {
+   "id": "post_envelope",
+   "place": "post",
+   "name": "\u4fe1\u5c01",
+   "category": "goods",
+   "price": {
+    "": 1
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false
+  },
+  {
+   "id": "post_box",
+   "place": "post",
+   "name": "\u5305\u88f9\u7d19\u7bb1",
+   "category": "goods",
+   "price": {
+    "": 5
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false
+  },
+  {
+   "id": "dist_household",
+   "place": "district_office",
+   "name": "\u6236\u7c4d\u8b04\u672c",
+   "category": "goods",
+   "price": {
+    "": 8
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false
+  },
+  {
+   "id": "dist_seal",
+   "place": "district_office",
+   "name": "\u5370\u9451\u8b49\u660e",
+   "category": "goods",
+   "price": {
+    "": 5
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false
+  },
+  {
+   "id": "dist_residence",
+   "place": "district_office",
+   "name": "\u5c45\u4f4f\u8b49\u660e",
+   "category": "goods",
+   "price": {
+    "": 5
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false
+  },
+  {
+   "id": "bike_buy",
+   "place": "bike_shop",
+   "name": "\u57ce\u5e02\u81ea\u884c\u8eca\uff08\u8cb7\u4e00\u8f1b\uff09",
+   "category": "goods",
+   "price": {
+    "": 299
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false
+  },
+  {
+   "id": "bike_day_pass",
+   "place": "bike_shop",
+   "name": "\u81ea\u884c\u8eca\u4e00\u65e5\u79df\u501f\u5238",
+   "category": "goods",
+   "price": {
+    "": 10
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false
+  },
+  {
+   "id": "bike_lock",
+   "place": "bike_shop",
+   "name": "\u8eca\u9396",
+   "category": "goods",
+   "price": {
+    "": 25
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false
+  },
+  {
+   "id": "cat_entry",
+   "place": "cat_cafe",
+   "name": "\u5165\u5834\uff08\u542b\u4e00\u676f\u98f2\u6599\uff09",
+   "category": "drink",
+   "price": {
+    "": 25
+   },
+   "season": null,
+   "tags": [
+    "hot"
+   ],
+   "prop": "cup",
+   "options": [],
+   "effects": {
+    "mood": 10,
+    "satiety": 5
+   },
+   "giftable": false,
+   "consumable": true
+  },
+  {
+   "id": "cat_cake",
+   "place": "cat_cafe",
+   "name": "\u8c93\u638c\u9b06\u9905",
+   "category": "dessert",
+   "price": {
+    "": 18
+   },
+   "season": null,
+   "tags": [
+    "cute"
+   ],
+   "prop": "plate",
+   "options": [],
+   "effects": {
+    "mood": 10,
+    "satiety": 15
+   },
+   "giftable": false,
+   "consumable": true
+  },
+  {
+   "id": "cat_treat",
+   "place": "cat_cafe",
+   "name": "\u8c93\u54aa\u96f6\u98df\uff08\u9935\u8c93\u7528\uff09",
+   "category": "goods",
+   "price": {
+    "": 5
+   },
+   "season": null,
+   "tags": [],
+   "prop": "none",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false
   }
  ],
  "jobs": [

@@ -876,6 +876,18 @@ fn override_lookup(mods_dir:&Path,want:&str)->Option<PathBuf> {
     }
     found
 }
+/// `OK_DEBUG_BUNDLE_SOURCE=1`: which archive a part of the open took one `abdata/...unity3d` from, and the model id
+/// of those bytes. Two archives can ship the same bundle with different bytes, and a model's id is the length and
+/// CRC of them (`oklib::id_of`), so a card whose meshes come from one copy and whose textures come from the other
+/// records textures no replay can ask for (Docs/MOD_CATALOG_SUPPORT_20261126.md §4). Record once, open once
+/// strictly, diff the two outputs: the first line where they differ is the branch that disagrees.
+pub(crate) fn debug_bundle_source(site:&str,ab:&str,entry:&crate::list::ListEntry,zip:Option<&str>,bytes:&[u8]) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var("OK_DEBUG_BUNDLE_SOURCE").is_ok_and(|v| v != "0")) { return; }
+    eprintln!("ok-extract: BUNDLESRC {site} cat={} id={} ab={ab} model={} zip={}",
+        entry.category_no, entry.id, crate::oklib::hex(&crate::oklib::content_id(bytes)), zip.unwrap_or("-"));
+}
+
 fn override_lookup_in_tree(mods_dir:&Path,want:&str)->Option<PathBuf> {
     // The library's own index (modsindex.rs), for the same reason as the GUIDs above: building the whole-tree
     // override map opened every archive's central directory and kept the result in mods/.ok_override_index.tsv.

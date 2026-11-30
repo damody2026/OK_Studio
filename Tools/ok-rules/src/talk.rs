@@ -166,6 +166,43 @@ pub struct TalkData {
     pub warnings: Vec<String>,
     pub skipped: i32,
     pub paths: Value,
+    /// talk.toml: how her traits and favor move a topic's chance (set from the tuning after loading).
+    pub odds: TalkOdds,
+    /// talk.toml [branch_topics]: the categories given to branches whose lines carry no topic.
+    pub branch_topics: BTreeMap<String, i32>,
+}
+
+pub const TALK_BUILTIN: &str = include_str!("../../../Content/IndependentResources/StreetSocialData/rules/talk.toml");
+
+/// talk.toml [odds]: the chance (percent) that a weighted topic branch lands, from her traits and favor.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct TalkOdds {
+    pub floor: f64,
+    pub ceiling: f64,
+    pub shyness_center: f64,
+    pub shyness_per_point: f64,
+    pub charm_center: f64,
+    pub charm_per_point: f64,
+    pub favor_progress: f64,
+    pub matched_bonus: f64,
+    pub dislike_penalty: f64,
+}
+
+impl Default for TalkOdds {
+    /// The values of the built-in talk.toml (a test keeps the two equal).
+    fn default() -> Self {
+        TalkOdds { floor: 35.0, ceiling: 90.0, shyness_center: 60.0, shyness_per_point: 0.5, charm_center: 55.0, charm_per_point: 0.5, favor_progress: 15.0, matched_bonus: 10.0, dislike_penalty: 10.0 }
+    }
+}
+
+/// The whole talk.toml.
+#[derive(Deserialize, Debug, Clone, Default)]
+#[serde(default)]
+pub struct TalkTuning {
+    pub odds: TalkOdds,
+    /// What a topic branch is about (topics.json category) where its own lines carry no topic: branch id -> category.
+    pub branch_topics: BTreeMap<String, i32>,
 }
 
 pub const MAX_CHOICES: usize = 8;
@@ -656,20 +693,94 @@ pub fn topic_cooling(r: &Relation, id: &str) -> bool {
     !id.is_empty() && r.cooldowns.get(id).map(|until| r.day < *until).unwrap_or(false)
 }
 
-/// Facts about who is talking: her personality (string and number), the talk budget switch.
+/// Facts about who is talking: her personality (string and number), the talk budget switch, and what moves a topic's
+/// chance (talk.toml): her traits (profile) and interest categories.
 pub struct Who {
     pub personality: String,
     pub personality_id: i32,
     pub talk_limit: bool,
     pub budget: i32,
+    pub shyness: i32,
+    pub charm_resistance: i32,
+    /// Topic categories (topics.json) she likes: her card's interest categories and her profile's tastes.topic_likes.
+    pub likes: Vec<i32>,
+    /// And dislikes: her profile's tastes.topic_dislikes.
+    pub dislikes: Vec<i32>,
+}
+
+/// Non-negative integers of a JSON array, appended to `out` without repeats.
+fn categories_into(v: Option<&Value>, out: &mut Vec<i32>) {
+    for c in v.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_i64).map(|v| v as i32).filter(|v| *v >= 0) {
+        if !out.contains(&c) {
+            out.push(c);
+        }
+    }
 }
 
 impl Who {
     fn from(r: &Value) -> Who {
         let p = r.get("personality").and_then(Value::as_str).unwrap_or("").to_string();
         let id = r.get("personality_id").and_then(Value::as_i64).map(|v| v as i32).or_else(|| canonical_int(&p)).unwrap_or(-1);
-        Who { personality: p, personality_id: id, talk_limit: r.get("talk_limit").and_then(Value::as_bool).unwrap_or(false), budget: r.get("budget").and_then(Value::as_i64).unwrap_or(5) as i32 }
+        // No profile (older callers, tests): the middle of every trait, which moves nothing.
+        let profile = r.get("profile");
+        let traits = profile.map(crate::traits::Traits::from_profile).unwrap_or_default();
+        let tastes = profile.and_then(|p| p.get("tastes"));
+        let (mut likes, mut dislikes) = (Vec::new(), Vec::new());
+        categories_into(r.get("interests"), &mut likes);
+        categories_into(tastes.and_then(|t| t.get("topic_likes")), &mut likes);
+        categories_into(tastes.and_then(|t| t.get("topic_dislikes")), &mut dislikes);
+        dislikes.retain(|c| !likes.contains(c));
+        Who { personality: p, personality_id: id, talk_limit: r.get("talk_limit").and_then(Value::as_bool).unwrap_or(false), budget: r.get("budget").and_then(Value::as_i64).unwrap_or(5) as i32, shyness: traits.shyness, charm_resistance: traits.charm_resistance, likes, dislikes }
     }
+}
+
+/// What a topic branch is about (a topics.json category): the intimacy topics are the erotic category; otherwise the
+/// topic its own lines carry (the original's), else talk.toml [branch_topics]. None: about nothing in particular (a
+/// question about him, about love), which her likes do not move.
+fn branch_topic(data: &TalkData, b: &Branch) -> Option<i32> {
+    if b.category == "intimacy" {
+        return Some(EROTIC_CATEGORY);
+    }
+    let own = b.introduction.into_iter().chain(b.indexer.iter().filter_map(|m| m.node)).map(|n| data.nodes[n].topic_id).find(|t| *t >= 0);
+    own.and_then(|t| data.topics.find(t)).map(|t| t.category).or_else(|| data.branch_topics.get(&b.id).copied())
+}
+
+/// The erotic topic category (topics.json): an interest in it makes the intimacy topics "matched".
+const EROTIC_CATEGORY: i32 = 4;
+
+/// A weighted branch's weights with her chance applied (talk.toml [odds]): the original's split (matched or not)
+/// moved by her traits and favor, kept between floor and ceiling, then spread over the success and failure answers in
+/// their own proportions. Also the chance, for the log. Unchanged when the branch has only one kind of answer.
+fn her_weights(data: &TalkData, r: &Relation, who: &Who, b: &Branch) -> (Vec<i32>, f64, &'static str) {
+    let topic = branch_topic(data, b);
+    let mood = match topic {
+        Some(c) if who.likes.contains(&c) => "liked",
+        Some(c) if who.dislikes.contains(&c) => "disliked",
+        _ => "",
+    };
+    let matched = mood == "liked";
+    let base = if matched && !b.weights_matched.is_empty() { &b.weights_matched } else { &b.weights_unmatched };
+    let good = |k: usize| b.indexer.get(k).is_some_and(|m| m.role == "success");
+    let (mut ok, mut all) = (0.0, 0.0);
+    for (k, w) in base.iter().enumerate() {
+        all += *w as f64;
+        if good(k) {
+            ok += *w as f64;
+        }
+    }
+    if all <= 0.0 || ok <= 0.0 || ok >= all || base.iter().any(|w| *w == 100) {
+        return (base.clone(), if all > 0.0 { 100.0 * ok / all } else { 0.0 }, mood);
+    }
+    let o = &data.odds;
+    let progress = data.favor_limit(r, &r.stage).filter(|l| *l > 0).map(|l| (r.favor as f64 / l as f64).clamp(0.0, 1.0)).unwrap_or(0.0);
+    let chance = (100.0 * ok / all - (who.shyness as f64 - o.shyness_center) * o.shyness_per_point - (who.charm_resistance as f64 - o.charm_center) * o.charm_per_point + progress * o.favor_progress + if matched { o.matched_bonus } else { 0.0 } - if mood == "disliked" { o.dislike_penalty } else { 0.0 })
+        // The floor last: a topic she dislikes still lands now and then, nobody is stuck at +0.
+        .clamp(o.floor.min(o.ceiling), o.ceiling);
+    // Percent weights (the roll is 0..99): no single one can be 100 (weight_index's "always this one") while floor > 0
+    // and ceiling < 100 leave both kinds of answer a share; the floor and ceiling are kept inside 1..99 for that.
+    let chance = chance.clamp(1.0, 99.0);
+    let out = base.iter().enumerate().map(|(k, w)| ((*w as f64 * if good(k) { chance / ok } else { (100.0 - chance) / (all - ok) }).round() as i32).clamp(0, 99)).collect();
+    (out, chance, mood)
 }
 
 fn line_eligible(n: &Node, r: &Relation, who: &Who) -> Result<(), String> {
@@ -758,9 +869,14 @@ pub fn commit(data: &TalkData, r: &mut Relation, transaction: &str, e: &Effect, 
         add_token(&mut r.topics, &topic_token(e.topic_id));
     }
     if e.cooldown_days > 0 {
-        let id = if e.topic_id >= 0 { topic_token(e.topic_id) } else { e.memory.clone() };
-        if !id.is_empty() {
-            r.cooldowns.insert(id, r.day + e.cooldown_days);
+        // The topic and what was said (a branch's id) both rest: an answer that drops a topic used to cool only the
+        // topic, so the branch came back the same day and paid again (R17-2: 胡桃 k17 six times in a row, +3 each).
+        let until = r.day + e.cooldown_days;
+        if e.topic_id >= 0 {
+            r.cooldowns.insert(topic_token(e.topic_id), until);
+        }
+        if !e.memory.is_empty() {
+            r.cooldowns.insert(e.memory.clone(), until);
         }
     }
     add_token(&mut r.committed, transaction);
@@ -813,6 +929,10 @@ pub struct Decision {
     pub role: String,
     pub reason: String,
     pub effect: Effect,
+    /// What the branch is about (a topics.json category, -1 none) and whether she likes it ("liked", "disliked" or
+    /// empty), for the scene to show her reaction.
+    pub topic: i32,
+    pub mood: String,
 }
 
 fn finish(data: &TalkData, r: &Relation, who: &Who, b: &Branch, chosen: i32, d: &mut Decision) {
@@ -835,7 +955,7 @@ fn finish(data: &TalkData, r: &Relation, who: &Who, b: &Branch, chosen: i32, d: 
 
 /// A branch's outcome: by her preference axes, by weights, or by talk temper.
 pub fn resolve_branch(data: &TalkData, r: &Relation, who: &Who, b: &Branch, roll: i32) -> Decision {
-    let mut d = Decision::default();
+    let mut d = Decision { topic: -1, ..Decision::default() };
     if stage_index(&r.stage) != b.stage {
         d.reason = "stage_mismatch".into();
         return d;
@@ -862,11 +982,19 @@ pub fn resolve_branch(data: &TalkData, r: &Relation, who: &Who, b: &Branch, roll
             finish(data, r, who, b, if pass { b.index_when_true } else { b.index_when_false }, &mut d);
         }
         "attribute_weights" | "random_weights" => {
-            // No attribute type is supplied on the street: the weights for "not matched".
-            let w = if b.kind == "attribute_weights" { &b.weights_unmatched } else { &b.weights };
-            match weight_index(w, roll) {
+            // The street passes no attribute type: for attribute_weights her own chance (her_weights, talk.toml).
+            let (w, note) = if b.kind == "attribute_weights" {
+                let (w, chance, mood) = her_weights(data, r, who, b);
+                d.topic = branch_topic(data, b).unwrap_or(-1);
+                d.mood = mood.into();
+                let topic = branch_topic(data, b).map(|c| format!(" topic={c}")).unwrap_or_default();
+                (w, format!(" chance={chance:.1}{topic}{}", if mood.is_empty() { String::new() } else { format!(" {mood}") }))
+            } else {
+                (b.weights.clone(), String::new())
+            };
+            match weight_index(&w, roll) {
                 Ok(k) => {
-                    d.reason = format!("{}:{}", b.kind, w.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","));
+                    d.reason = format!("{}:{}{note}", b.kind, w.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","));
                     finish(data, r, who, b, k as i32, &mut d);
                 }
                 Err(e) => d.reason = e,
@@ -927,7 +1055,7 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
             let mut e = d.effect.clone();
             e.memory = b.id.clone();
             e.cooldown_days = 1;
-            return Some(json!({"node": data.nodes[d.node.unwrap()].id, "branch": b.id, "effect": e, "role": d.role, "roll": roll, "reason": d.reason, "new_round": ignore_cooling}));
+            return Some(json!({"node": data.nodes[d.node.unwrap()].id, "branch": b.id, "effect": e, "role": d.role, "roll": roll, "reason": d.reason, "new_round": ignore_cooling, "topic_category": d.topic, "mood": d.mood}));
         }
         Some(json!({"message": crate::tr::m("talk.reply_unplayable", &[("reason", crate::tr::a(&d.reason))])}))
     };
@@ -1068,11 +1196,17 @@ pub const SHY_CROWD: f32 = 0.5;
 /// A very shy girl and a confession: with people around (another girl near, or a busy place at this hour) she cannot
 /// say yes and refuses, without holding it against him unless she would have refused anyway; alone, a yes may come
 /// out as running off and answering by phone ((shyness - 60) x 3 %, 75 % at 85).
+/// Whether she is too shy to say yes here and now (a very shy girl with people around): what `shy_confession` turns a
+/// yes into a refusal for, and what the confession button says before he asks (R17-9).
+pub fn shy_crowded(shyness: i32, others_near: i32, place: &str, hours: f64) -> bool {
+    shyness >= VERY_SHY && (others_near > 0 || crate::places::crowd_at(place, hours) >= SHY_CROWD)
+}
+
 pub fn shy_confession(res: &mut EventResult, shyness: i32, others_near: i32, place: &str, hours: f64, shy_roll: i32) {
     if !res.resolved || shyness < VERY_SHY {
         return;
     }
-    let crowded = others_near > 0 || crate::places::crowd_at(place, hours) >= SHY_CROWD;
+    let crowded = shy_crowded(shyness, others_near, place, hours);
     // A refusal anyway stays a plain refusal: 雷电将军 at favor 88 said no, lost 25, and was told "find a time when it is
     // just the two of you", which would have been no as well (round 12, 2026-11-15).
     if crowded {
@@ -1208,6 +1342,26 @@ pub fn confession(data: &TalkData, r: &Relation, who: &Who, roll: i32) -> EventR
         res.effect.favor = CONFESS_REFUSE_FAVOR;
     }
     res
+}
+
+/// What a confession would be now, for the player to see before he asks (R17-3): whether it can be asked, the favor it
+/// needs (`gate`), her chance, what a no costs and a yes gives, and where the chance becomes even (over 100) and certain
+/// (150). Nothing is rolled; the numbers are the ones `confession` uses.
+pub fn confession_outlook(data: &TalkData, r: &Relation, who: &Who) -> Value {
+    let gate = data.rules.step_up.map(|s| (s[1].min(100) as f32 * 0.7).ceil() as i32).unwrap_or(70);
+    let res = confession(data, r, who, 0);
+    let ready = !matches!(res.reason.as_str(), "already_lover" | "confession_requires_friend" | "confession_favor_below_0_7" | "stepup_limit_missing");
+    json!({
+        "ready": ready,
+        "stage": r.stage,
+        "favor": r.favor,
+        "gate": gate,
+        "chance": if ready { res.chance } else { 0 },
+        "refuse_favor": CONFESS_REFUSE_FAVOR,
+        "accept_favor": CONFESS_ACCEPT_FAVOR,
+        "even_at": 100,
+        "certain_at": 150,
+    })
 }
 
 // ------------------------------------------------------------------------------------------------ invitations, topics
@@ -1377,6 +1531,16 @@ pub fn eval(data: Option<&TalkData>, kind: &str, r: &Value) -> Option<Result<Val
                 out["message"] = json!(event_message(d, &rel, &res));
                 Ok(out)
             }
+            "confession_outlook" => {
+                // With the same people-around fields as the confession itself: a very shy girl would refuse here now
+                // whatever her chance, and the button says so (R17-9: it showed 100 % and she refused).
+                let mut out = confession_outlook(need()?, &relation(r)?, &Who::from(r));
+                let shyness = r.get("profile").map(|p| crate::traits::Traits::from_profile(p).shyness).unwrap_or(0);
+                let others = r.get("others_near").and_then(Value::as_i64).unwrap_or(0) as i32;
+                let crowded = r.get("others_near").is_some() && shy_crowded(shyness, others, r.get("place").and_then(Value::as_str).unwrap_or(""), r.get("hours").and_then(Value::as_f64).unwrap_or(12.0));
+                out["onlookers"] = json!(crowded);
+                Ok(out)
+            }
             "auto_friendship" => {
                 // A stranger whose favor reached her cap is his friend now (whatever raised it).
                 let d = need()?;
@@ -1431,8 +1595,19 @@ pub fn eval(data: Option<&TalkData>, kind: &str, r: &Value) -> Option<Result<Val
             "topic_effect" => {
                 let d = need()?;
                 let n = |k: &str| r.get(k).and_then(Value::as_i64).map(|v| v as i32);
-                let interests: Vec<i32> = r.get("interests").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_i64).map(|v| v as i32).collect();
+                // What she likes is the same set the talk branches use (talk.toml): her card's interests and her
+                // profile's tastes.topic_likes; the original's interest bonus goes to those.
+                let who = Who::from(r);
+                let interests = who.likes.clone();
                 let (answer, asked) = (n("answer"), n("asked"));
+                // The topic he tells her about (not an answer to hers): its category and whether she likes it, for the
+                // player to see (the scene's reaction line).
+                let told = if asked.is_none() { answer.and_then(|a| d.topics.find(a)).map(|t| t.category) } else { None };
+                let mood = match told {
+                    Some(c) if who.likes.contains(&c) => "liked",
+                    Some(c) if who.dislikes.contains(&c) => "disliked",
+                    _ => "",
+                };
                 let mut e = collected_effect(&d.topics, answer, asked, &interests);
                 e.topic_id = if asked.is_some() { -1 } else { answer.unwrap_or(-1) };
                 e.memory = match asked {
@@ -1443,7 +1618,7 @@ pub fn eval(data: Option<&TalkData>, kind: &str, r: &Value) -> Option<Result<Val
                 // An erotic topic stirs her as much as her own sex drive lets it (libido 50: as before; 100: half again).
                 let libido = crate::traits::Traits::from_profile(r.get("profile").unwrap_or(&Value::Null)).libido;
                 let desire = desire * (0.5 + libido as f32 / 100.0);
-                Ok(json!({"effect": e, "match": asked.map(|q| topic_match(&d.topics, answer, q)), "point": point, "sex_desire": desire}))
+                Ok(json!({"effect": e, "match": asked.map(|q| topic_match(&d.topics, answer, q)), "point": point, "sex_desire": desire, "category": told.unwrap_or(-1), "mood": mood}))
             }
             "topic_drop" => {
                 // After a dialogue line: its topic, and whether it drops into his stock.
@@ -1520,7 +1695,115 @@ mod tests {
     }
 
     fn who() -> Who {
-        Who { personality: "0".into(), personality_id: 0, talk_limit: false, budget: 5 }
+        Who { personality: "0".into(), personality_id: 0, talk_limit: false, budget: 5, shyness: 50, charm_resistance: 50, likes: vec![], dislikes: vec![] }
+    }
+
+    /// A small-talk branch like the original's stranger rows: success, success, failure with 30,40,30 matched and
+    /// 20,40,40 not matched (60 % lands).
+    fn weighted(category: &str) -> (TalkData, Branch) {
+        let mut d = fixture();
+        let yes = d.by_id["yes"];
+        let no = d.by_id["no"];
+        let m = |node, role: &str| Member { row: 0, part_index: 0, node: Some(node), role: role.into() };
+        let b = Branch { id: "w".into(), category: category.into(), group: "Talk".into(), kind: "attribute_weights".into(), personality: 0, stage: 0, weights_matched: vec![30, 40, 30], weights_unmatched: vec![20, 40, 40], indexer: vec![m(yes, "success"), m(yes, "success"), m(no, "failure")], ..Default::default() };
+        // Centered at 50 here so the arithmetic below reads plainly (the shipped centers are the cast's: talk.toml).
+        d.odds = TalkOdds { shyness_center: 50.0, charm_center: 50.0, ..TalkOdds::default() };
+        (d, b)
+    }
+
+    fn lands(d: &TalkData, r: &Relation, w: &Who, b: &Branch) -> usize {
+        (0..100).filter(|roll| resolve_branch(d, r, w, b, *roll).role == "success").count()
+    }
+
+    #[test]
+    fn the_built_in_talk_toml_is_the_default() {
+        let t = toml::from_str::<TalkTuning>(TALK_BUILTIN).unwrap();
+        assert_eq!(t.odds, TalkOdds::default());
+        assert!(t.branch_topics.len() >= 8 && t.branch_topics.values().all(|c| (0..=4).contains(c)), "{:?}", t.branch_topics);
+    }
+
+    #[test]
+    fn a_topic_lands_by_her_traits_and_favor_never_below_the_floor() {
+        let (d, b) = weighted("daily");
+        let stranger = rel(json!({}));
+        // The middle of every trait at favor 0: the original's 60 %.
+        assert_eq!(lands(&d, &stranger, &who(), &b), 60);
+        // Outgoing (shyness 30) lands more often, shy and resistant (75, 65) less; warming up (favor at the cap) helps.
+        let open = Who { shyness: 30, charm_resistance: 45, ..who() };
+        let shy = Who { shyness: 75, charm_resistance: 65, ..who() };
+        assert_eq!(lands(&d, &stranger, &open, &b), 72);
+        assert_eq!(lands(&d, &stranger, &shy, &b), 40);
+        assert_eq!(lands(&d, &rel(json!({"favor": 75})), &shy, &b), 55);
+        // However shy she is, a topic still lands at the floor (35 %): small talk never turns into +0 forever.
+        let wall = Who { shyness: 100, charm_resistance: 100, ..who() };
+        assert_eq!(lands(&d, &stranger, &wall, &b), 35);
+        // And never above the ceiling.
+        let easy = Who { shyness: 0, charm_resistance: 0, ..who() };
+        assert_eq!(lands(&d, &rel(json!({"favor": 75})), &easy, &b), 90);
+        // The weights stay percent weights the roll can use (never a lone 100, which weight_index takes as "always").
+        let (w, chance, _) = her_weights(&d, &stranger, &shy, &b);
+        assert!(w.iter().all(|x| (0..100).contains(x)) && (chance - 40.0).abs() < 1e-9, "{w:?} {chance}");
+        // The shipped centers: a girl in the cast's middle (shyness 60, charm resistance 55) lands as before.
+        let mut shipped = d.clone();
+        shipped.odds = TalkOdds::default();
+        assert_eq!(lands(&shipped, &stranger, &Who { shyness: 60, charm_resistance: 55, ..who() }, &b), 60);
+    }
+
+    #[test]
+    fn an_interest_in_the_erotic_category_matches_the_intimacy_topics() {
+        let (d, b) = weighted("intimacy");
+        let stranger = rel(json!({}));
+        // Matched: the original's 70 % plus the matched bonus.
+        assert_eq!(lands(&d, &stranger, &Who { likes: vec![4], ..who() }, &b), 80);
+        assert_eq!(lands(&d, &stranger, &who(), &b), 60);
+        // A small-talk branch about nothing in particular: her likes do not count there.
+        let (d, b) = weighted("daily");
+        assert_eq!(lands(&d, &stranger, &Who { likes: vec![4], ..who() }, &b), 60);
+    }
+
+    #[test]
+    fn a_topic_she_likes_lands_clearly_more_often_one_she_dislikes_less_but_never_below_the_floor() {
+        // The branch about the outdoors (category 0) by talk.toml [branch_topics].
+        let (mut d, b) = weighted("daily");
+        d.branch_topics.insert("w".into(), 0);
+        let stranger = rel(json!({}));
+        let likes = Who { likes: vec![0], ..who() };
+        let dislikes = Who { dislikes: vec![0], ..who() };
+        assert_eq!((lands(&d, &stranger, &likes, &b), lands(&d, &stranger, &who(), &b), lands(&d, &stranger, &dislikes, &b)), (80, 60, 50));
+        assert_eq!(her_weights(&d, &stranger, &dislikes, &b).2, "disliked");
+        // The decision tells the scene what it was about and how she took it (her reaction line).
+        let decided = resolve_branch(&d, &stranger, &likes, &b, 0);
+        assert_eq!((decided.topic, decided.mood.as_str()), (0, "liked"));
+        let plain = resolve_branch(&d, &stranger, &who(), &b, 0);
+        assert_eq!((plain.topic, plain.mood.as_str()), (0, ""));
+        // The shy girl who dislikes it: 40 - 10 would be 30, the floor keeps it at 35.
+        let shy = Who { shyness: 75, charm_resistance: 65, dislikes: vec![0], ..who() };
+        assert_eq!(lands(&d, &stranger, &shy, &b), 35);
+        // Another category: neither.
+        assert_eq!(lands(&d, &stranger, &Who { likes: vec![3], dislikes: vec![1], ..who() }, &b), 60);
+    }
+
+    #[test]
+    fn a_branch_is_about_the_topic_its_own_lines_carry_before_the_tag() {
+        let (mut d, mut b) = weighted("daily");
+        d.topics.topics.push(Topic { no: 40, category: 3, rarity: 0, name: "food".into() });
+        d.branch_topics.insert("w".into(), 0);
+        assert_eq!(branch_topic(&d, &b), Some(0));
+        let yes = d.by_id["yes"];
+        d.nodes[yes].topic_id = 40;
+        b.indexer[0].node = Some(yes);
+        assert_eq!(branch_topic(&d, &b), Some(3));
+        assert_eq!(branch_topic(&d, &Branch { category: "intimacy".into(), ..Default::default() }), Some(EROTIC_CATEGORY));
+        assert_eq!(branch_topic(&d, &Branch { id: "untagged".into(), category: "daily".into(), ..Default::default() }), None);
+    }
+
+    #[test]
+    fn her_profile_and_interests_come_with_the_request() {
+        let w = Who::from(&json!({"personality": "0", "profile": {"traits": {"shyness": 70, "charm_resistance": 60}, "tastes": {"topic_likes": [1, 4], "topic_dislikes": [0, 4]}}, "interests": [4, -1]}));
+        // Her card's interest and her profile's likes together; a category she both likes and dislikes counts as liked.
+        assert_eq!((w.shyness, w.charm_resistance, w.likes, w.dislikes), (70, 60, vec![4, 1], vec![0]));
+        let w = Who::from(&json!({"personality": "0"}));
+        assert_eq!((w.shyness, w.charm_resistance, w.likes.len(), w.dislikes.len()), (50, 50, 0, 0));
     }
 
     #[test]
@@ -1550,6 +1833,19 @@ mod tests {
         // The preference branch: aggressive 5 > 3, so the false index (success).
         let v = topic(&d, &json!({"category": "daily", "relation": {"id": "a"}, "personality": "0", "seed": 3})).unwrap();
         assert_eq!((v["node"].as_str(), v["branch"].as_str(), v["effect"]["cooldown_days"].as_i64()), (Some("yes"), Some("b1"), Some(1)));
+    }
+
+    #[test]
+    fn a_branch_whose_answer_drops_a_topic_still_rests_for_the_day() {
+        // R17-2: the answer carried a topic, so only "topic:N" cooled and the same branch came back at once.
+        let d = fixture();
+        let mut r = rel(json!({"day": 1}));
+        let e = Effect { favor: 3.0, memory: "b1".into(), topic_id: 7, cooldown_days: 1, ..Effect::new() };
+        commit(&d, &mut r, "t1", &e, false).unwrap();
+        assert!(topic_cooling(&r, "b1") && topic_cooling(&r, &topic_token(7)), "{:?}", r.cooldowns);
+        // So that day it only comes back once everything else was said (a new round), not as a fresh topic.
+        let v = topic(&d, &json!({"category": "daily", "relation": serde_json::to_value(&r).unwrap(), "personality": "0", "seed": 3})).unwrap();
+        assert_eq!(v["new_round"], true, "{v}");
     }
 
     #[test]
@@ -1602,6 +1898,8 @@ mod tests {
         let mut c = yes();
         super::shy_confession(&mut c, 85, 1, "park", 15.0, 0);
         assert!(c.refusal && c.shy == "onlookers" && c.effect.favor == 0.0 && c.effect.relation_event.is_empty());
+        // What the confession button is told before he asks (R17-9): the same test, nothing rolled.
+        assert!(super::shy_crowded(85, 1, "park", 15.0) && !super::shy_crowded(85, 0, "", 22.5) && !super::shy_crowded(60, 1, "park", 15.0));
         let mut c = yes();
         super::shy_confession(&mut c, 85, 0, "cafeteria", 12.0, 0);
         assert_eq!(c.shy, "onlookers");
@@ -1617,6 +1915,25 @@ mod tests {
         let mut c = yes();
         super::shy_confession(&mut c, 85, 0, "", 22.5, 75);
         assert!(!c.refusal && c.shy.is_empty());
+    }
+
+    #[test]
+    fn the_confession_outlook_shows_the_gate_and_the_same_chance_the_roll_uses() {
+        let d = fixture();
+        let low = super::confession_outlook(&d, &rel(json!({"stage": "friend", "favor": 69})), &who());
+        assert_eq!(low["ready"], false);
+        assert_eq!(low["gate"], 70);
+        assert_eq!(low["chance"], 0);
+        for favor in [70.0, 74.0, 101.0, 150.0] {
+            let r = rel(json!({"stage": "friend", "favor": favor}));
+            let o = super::confession_outlook(&d, &r, &who());
+            assert_eq!(o["ready"], true, "favor {favor}");
+            assert_eq!(o["chance"], confession(&d, &r, &who(), 0).chance, "favor {favor}");
+            assert_eq!(o["refuse_favor"].as_f64().unwrap() as f32, super::CONFESS_REFUSE_FAVOR);
+        }
+        assert_eq!(super::confession_outlook(&d, &rel(json!({"stage": "friend", "favor": 150})), &who())["chance"], 100);
+        assert_eq!(super::confession_outlook(&d, &rel(json!({"stage": "lover", "favor": 10})), &who())["ready"], false);
+        assert_eq!(super::confession_outlook(&d, &rel(json!({"stage": "stranger", "favor": 40})), &who())["ready"], false);
     }
 
     #[test]
@@ -1638,5 +1955,26 @@ mod tests {
         let e = collected_effect(&t, Some(2), None, &[4]);
         assert_eq!((e.favor, e.lewdness), (0.0, 15.0));
         assert!(topic_drop(&t, 0, 0, 0, 1, 69) && !topic_drop(&t, 0, 0, 0, 1, 70) && !topic_drop(&t, 99, 0, 2, 99, 0));
+    }
+
+    #[test]
+    fn a_topic_item_she_likes_by_her_profile_earns_the_interest_bonus_and_says_so() {
+        let t = parse_topics(&json!({"topics": [{"No": 0, "Category": 0, "Rarity": 0, "Name": "hike"}],
+            "talk_points": [{"favor": 8, "point": 2}, {"favor": 12, "point": 4}, {"favor": 30, "point": 5}, {"favor": 75, "point": 10}, {"favor": 100, "point": 20}],
+            "listen_points": [{"common": 20, "rare": 30, "point": 3}, {"common": 5, "rare": 10, "point": 2}, {"common": 0, "rare": 0, "point": 1}],
+            "interest": [{"favor": 2, "lewdness": 0, "point": 0}, {"favor": 2, "lewdness": 0, "point": 0}, {"favor": 2, "lewdness": 0, "point": 0}, {"favor": 2, "lewdness": 0, "point": 0}, {"favor": 0, "lewdness": 5, "point": 0}]})).unwrap();
+        let d = TalkData { topics: t, ..TalkData::default() };
+        let tell = |tastes: Value| eval(Some(&d), "topic_effect", &json!({"answer": 0, "interests": [], "profile": {"tastes": tastes}})).unwrap().unwrap();
+        // Liked through her profile alone (no card interest): the original's interest bonus, and the scene is told.
+        let liked = tell(json!({"topic_likes": [0]}));
+        assert_eq!((liked["effect"]["favor"].as_f64(), liked["mood"].as_str(), liked["category"].as_i64()), (Some(10.0), Some("liked"), Some(0)));
+        // Disliked: the plain value (no new penalty), marked for the reaction line.
+        let disliked = tell(json!({"topic_dislikes": [0]}));
+        assert_eq!((disliked["effect"]["favor"].as_f64(), disliked["mood"].as_str()), (Some(8.0), Some("disliked")));
+        let neither = tell(json!({}));
+        assert_eq!((neither["effect"]["favor"].as_f64(), neither["mood"].as_str()), (Some(8.0), Some("")));
+        // Answering a topic she asked about is not telling one: no mood.
+        let answer = eval(Some(&d), "topic_effect", &json!({"answer": 0, "asked": 0, "profile": {"tastes": {"topic_likes": [0]}}})).unwrap().unwrap();
+        assert_eq!((answer["mood"].as_str(), answer["category"].as_i64()), (Some(""), Some(-1)));
     }
 }

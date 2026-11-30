@@ -39,14 +39,25 @@ pub(crate) fn named_texture_sampling(game:&Path,entry:&ListEntry,ab:&str,names:&
 
 pub(crate) fn named_texture_gpu(game:&Path,entry:&ListEntry,ab:&str,name:&str)->Option<clothes_gpu::Texture> {
     if sideloader_png(entry.extra.get("__zip").map(String::as_str),game,ab,&[name]).is_some(){return None;}
-    let read=|bytes:crate::unity::SourceBytes| {
-        let parsed=crate::unity::parse_bundle_ref(&bytes);
+    // Parsed per (archive, entry), never from the sampled-bytes cache (`parse_bundle_ref`): `unity::content_key`
+    // keys that cache by length plus a few sampled slices, so two archives shipping the same `abdata/...unity3d`
+    // with a small difference between them share the key and the cache hands back the OTHER archive's bundle. Its
+    // model id is a different one (the id is the bytes' length and CRC), so the texture was recorded on the wrong
+    // model: the card then carried `ztoki_socks_00_00_t` of `[RSkoi]Moved Long Socks.zipmod` while its own strict
+    // open asked for `[ztokki]Long Socks.zipmod`'s, and failed with "unanswered question(s)" -- the sampling
+    // sibling above was already keyed per archive, which is why only the GPU texture went to the wrong copy
+    // (2026-11-27, Docs/MOD_CATALOG_SUPPORT_20261126.md §4).
+    let read=|parsed:std::sync::Arc<crate::unity::ParsedBundle>| {
         if !character_hi_poly() {if let Some(tex)=parsed.texture_gpu_named(&format!("{name}_low")){return Some(tex);}}
         parsed.texture_gpu_named(name)
     };
-    entry.extra.get("__zip").and_then(|z|crate::mods::zipmod_bundle_named(Path::new(z),ab)).and_then(|b|read(b.into()))
-        .or_else(||crate::mods::override_bundle_with_source(&game.join("mods"),ab).and_then(|(_,b)|read(b.into())))
-        .or_else(||crate::gamefs::read_source(game.join("abdata").join(ab)).ok().and_then(read))
+    entry.extra.get("__zip").map(|z|Path::new(z).to_path_buf())
+        .and_then(|z|crate::unity::parse_bundle_zip_cached(&z,ab))
+        .and_then(&read)
+        .or_else(||crate::mods::override_bundle_source(&game.join("mods"),ab)
+            .and_then(|z|crate::unity::parse_bundle_zip_cached(&z,ab))
+            .and_then(&read))
+        .or_else(||crate::unity::parse_bundle_path_cached(&game.join("abdata").join(ab)).and_then(&read))
 }
 
 pub(crate) fn clothes_gpu_bake(game:&Path,entry:&ListEntry,main_key:&str,mask_key:&str,colors:[[f32;4];4],patterns:&[ClothesPatternSrc])->Result<Vec<u8>,String> {

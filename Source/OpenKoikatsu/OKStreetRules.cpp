@@ -170,6 +170,18 @@ bool FOKStreetRules::Reload(FString& Out, FString& Error) {
  return true;
 }
 
+FString FOKStreetRules::Stamp() {
+ TSharedRef<FJsonObject> Request = MakeShared<FJsonObject>();
+ Request->SetStringField(TEXT("rule"), TEXT("status"));
+ FString Error;
+ const TSharedPtr<FJsonObject> Status = Eval(Request, Error);
+ if (!Status.IsValid()) return TEXT("status failed: ") + Error;
+ FString Build, Tuning;
+ if (!Status->TryGetStringField(TEXT("build"), Build)) Build = TEXT("unknown (built before the stamp)");
+ if (!Status->TryGetStringField(TEXT("tuning_hash"), Tuning)) Tuning = TEXT("unknown");
+ return FString::Printf(TEXT("build %s, tuning %s"), *Build, *Tuning);
+}
+
 static FOKStreetRules* GOKStreetActiveRules = nullptr;
 void OKStreetSetActiveRules(FOKStreetRules* Rules) { GOKStreetActiveRules = Rules; }
 FOKStreetRules* OKStreetActiveRules() { return GOKStreetActiveRules; }
@@ -177,7 +189,7 @@ FOKStreetRules* OKStreetActiveRules() { return GOKStreetActiveRules; }
 static void OKStreetRulesConsoleReload() {
  if (!GOKStreetActiveRules) { UE_LOG(LogTemp, Display, TEXT("StreetSocial rules: not open")); return; }
  FString Out, Error;
- if (GOKStreetActiveRules->Reload(Out, Error)) { UE_LOG(LogTemp, Display, TEXT("StreetSocial rules: %s"), *Out); }
+ if (GOKStreetActiveRules->Reload(Out, Error)) { UE_LOG(LogTemp, Display, TEXT("StreetSocial rules: %s (%s)"), *Out, *GOKStreetActiveRules->Stamp()); }
  else { UE_LOG(LogTemp, Warning, TEXT("StreetSocial rules reload failed, keeping the previous rules: %s"), *Error); }
 }
 

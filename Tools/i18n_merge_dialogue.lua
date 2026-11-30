@@ -13,7 +13,7 @@ local T = util.truthy
 local function key_of(jp, zh) return ok.hash.sha1(jp .. "\31" .. zh):sub(1, 16) end
 local function get(t, k, d) local v = t[k]; if v == nil then return d end; return v end
 
--- (jp, zh at run time, zh as extracted) of every catalogue node and topic line.
+-- (jp, zh at run time, zh as extracted) of every catalogue node, topic and touch line and relationship scene line.
 local function lines(data, overlay)
   local out = {}
   local function push(jp, zh)
@@ -31,8 +31,17 @@ local function lines(data, overlay)
     for _, choices in pairs(get(prof, "offer", json.object())) do
       for _, seq in ipairs(choices) do seqs[#seqs + 1] = seq end
     end
+    for _, touch in ipairs(get(prof, "touch", {})) do seqs[#seqs + 1] = get(touch, "parts", {}) end
     for _, seq in ipairs(seqs) do
       for _, part in ipairs(seq) do push(get(part, "text_jp", ""), get(part, "text_zh", "")) end
+    end
+  end
+  local rel = path.join(data, "relationships.json")
+  if path.is_file(rel) then
+    for _, prof in ipairs(json.decode(path.read_text(rel)).profiles) do
+      for _, kind in ipairs({ "accept", "refuse" }) do
+        for _, part in ipairs(get(prof, kind, {})) do push(get(part, "text_jp", ""), get(part, "text_zh", "")) end
+      end
     end
   end
   return out
@@ -44,11 +53,19 @@ local function main()
   p:opt("--overlay", { default = "Content/IndependentResources/StreetSocialData/RuntimeV2/zh_tw.json" })
   p:opt("--translations", { default = "Saved/StreetSocial/i18n/dialogue/translations.json" })
   p:opt("--out", { default = "Content/IndependentResources/StreetSocialData/Localization" })
+  p:flag("--keep")
   local a = p:parse(arg)
   local overlay = get(json.decode(path.read_text(a.overlay)), "translations", {})
   local tr = json.decode(path.read_text(a.translations))
   local langs = { "zh-TW", "zh-CN", "en" }
   local out = { ["zh-TW"] = {}, ["zh-CN"] = {}, en = {} }
+  -- --keep: add to the tables already there (translations of lines added since) instead of writing them anew.
+  if a.keep then
+    for _, lang in ipairs(langs) do
+      local file = path.join(a.out, lang, "dialogue.json")
+      if path.is_file(file) then out[lang] = json.decode(path.read_text(file)) end
+    end
+  end
   local missing = 0
   for _, line in ipairs(lines(a.data, overlay)) do
     local jp, runtime_zh, extracted_zh = line[1], line[2], line[3]

@@ -12,7 +12,7 @@
   - **原作資料不進版控**（2026-11-04 起，[Docs/ORIGINAL_DATA_OUT_OF_GIT_PLAN_20261104.md](Docs/ORIGINAL_DATA_OUT_OF_GIT_PLAN_20261104.md)）：基礎庫 `base_v1/`（含共用 mod 轉出的模型）、`RuntimeAnimations/`、`KKPreview/` 等原作／mod 衍生資料一律不提交，清單在 `Tools/original_data_manifest.json`。新 checkout 用 `Tools\lua\lua.exe Tools\original_data.lua restore --game <原作>` 從遊戲轉換，或 `restore --archive <開發資源 zip> [--h-voices <H 語音 zip>]` 還原（[Docs/SHARED_RESOURCES_SETUP.md](Docs/SHARED_RESOURCES_SETUP.md)）。歷史已改寫（2026-11-04），舊 checkout 要 reset 到新的 origin，不能 merge 舊歷史。
   - 角色卡（`Content/CharacterCards/`、`UserData/Studio/scene/*_cards/`、含角色的 Studio 樣本場景）只留本機，不要 `git add -f`。
   - commit 前的 hook 會擋下角色卡、OK 卡與含角色的 Studio 場景（`Tools/check_no_cards.lua`；新 checkout 先執行 `Tools/lua/lua.exe Tools/install_git_hooks.lua`，`--all` 可檢查全部已追蹤檔）。私有卡與測試卡只留本機。
-  - 共用 mod 清單 `Tools/base_library_shared_mods.txt`（進版控，只有路徑）決定哪些 mod 轉進基礎庫、轉 OK 卡時不錄進卡內。改了清單或轉換新 mod 後執行 `ok-extract <遊戲> --oklib shared-ignore <base_v1>`，重新產生基礎庫的非共用模型清單 `base_v1/models/.gitignore`（沿用舊檔名，不進版控）與 `shared_mods.txt`，再用 `original_data.lua manifest-add` 更新 manifest。從清單移除 mod 後，既有 OK 卡可能缺資料開不了卡（mod 覆蓋原版路徑時每張卡都受影響）：用 `Tools/ok_cards.lua verify <卡資料夾>` 檢查，失敗的卡用 `ok-extract X:/NoGame --oklib seal <base_v1> <卡> --out <資料夾>` 補進卡內（`okId` 不變）。
+  - 共用 mod 清單 `Tools/base_library_shared_mods.txt`（進版控，只有路徑）決定哪些 mod 轉進基礎庫、轉 OK 卡時不錄進卡內。改了清單或轉換新 mod 後執行 `ok-extract <遊戲> --oklib shared-ignore <base_v1>`（**先 `cargo build --release` 再重建索引，重建後要把 UE 兩個目標也建一次**：索引的 schema 由寫它的那支 ok-extract 決定，UE 裡連結的 Rust 比它舊就會整個忽略索引，開卡每個 GUID 都查不到、部件大量缺失，見 Docs/ERROR_LOG.md 2026-11-27），重新產生基礎庫的非共用模型清單 `base_v1/models/.gitignore`（沿用舊檔名，不進版控）與 `shared_mods.txt`，再用 `original_data.lua manifest-add` 更新 manifest。從清單移除 mod 後，既有 OK 卡可能缺資料開不了卡（mod 覆蓋原版路徑時每張卡都受影響）：用 `Tools/ok_cards.lua verify <卡資料夾>` 檢查，失敗的卡用 `ok-extract X:/NoGame --oklib seal <base_v1> <卡> --out <資料夾>` 補進卡內（`okId` 不變）。
   - 改動基礎庫或 `gamefs`／`oklib` 後，在乾淨 clone 跑 `kks-verify` 與 `okcard-check ... live`，並和完整本機基礎庫的結果對照。
 - **StreetSocialCity**：`StreetSocialCity/` 是使用者建模中的另一個 UE 專案，不進版控，也不要去動它。
 - **遠端**：`origin` 是 `https://github.com/damody2026/OK_Studio.git`（公開倉庫）；引擎分支 `UE5.8-physX-5.11-ok` 在 `https://github.com/damody2026/UnrealEngineOK.git`（引擎 checkout 的 remote `ok`，推送用 damody2026 帳號）；公開倉庫不能有版權物：原作與 mod 資料、角色卡、商用外掛、從網路下載的參考文件、拍到原作角色的截圖或影片都不提交。單次推送超過 2 GB 會被 GitHub 拒絕。
@@ -28,6 +28,13 @@
   item 目錄照樣是滿的，只有效果清單空了）。
 - **共用工作樹**：其他 session 可能同時改同一批檔案，只提交自己的 hunk。
 - **不能讓別組編譯失敗**：C／E／F 三組共用 `Tools/ok-extract`、`Tools/ok-rules`、`Plugins/`、`Source/`，任何一組的改動讓另一組編譯或連結失敗都是重大 bug，最優先修。改到這些共用程式碼（含 `Cargo.toml`／`Cargo.lock`、`.Build.cs`）的提交，提交前除了 `cargo check`（Rust 另跑 `--no-default-features`，那是 `build-release.cmd` 給 Unreal 的版本），還要實際建置會連結它的 Unreal 目標（遊戲 `OpenKoikatsu` Development 與編輯器）並確認連結成功。
+- **開卡不做每張卡的快取、不讀整棵 mods 樹**（使用者的硬規定，[Docs/CARD_OPEN_PERF_20261117.md](Docs/CARD_OPEN_PERF_20261117.md) 第十節）：開卡永遠是冷讀取，效能要從冷讀取本身省；卡片沒錄到的 mod 答案走基礎庫的 `mods_index.db` 點查詢，不去掃全部 zipmod。共用資源的快取可以，不行的是針對每張卡的快取。
+- **只停自己啟動的程式**：記下自己啟動時的 PID，或比對命令列裡自己的 port 再停；不要照 exe 名字、路徑或啟動時間停（同一個 exe 常同時被好幾個遊戲用，2026-10-25 這樣停掉了 C 遊戲的 ok-tts，見 Docs/ERROR_LOG.md）。
+- **Unreal 名額**：整機最多兩個 slot 持有者的 Unreal，加上使用者自己開的一個；一次握 slot 最多 20 分鐘，有人排隊就讓（`Tools/unreal_slot.lua` 的 `MAX_UNREAL`、`MAX_HOLD_MIN`，使用者的規定）。用完立刻關掉 Unreal 並 release：閒著的編輯器會鎖住這棵樹的 DLL，別人的 editor 目標連結不了。
+- **用本 checkout 的 `Tools\lua\lua.exe`**：`ok.root` 由載入的那份 `Tools/lua/ok/init.lua` 決定，拿別棵樹的 `lua.exe` 跑，腳本讀寫的就是那棵樹（在 C 的工作資料夾用 E 的 `lua.exe`，`ok.root` 是 `E:/OpenKoikatsu`）。
+- **發布包不帶 `.pdb`**（使用者 2026-11-23）：`Tools/package_studio_release.lua` 打包時排除並自檢，發現 `.pdb` 就失敗。
+- **所有建置與 ok-* 工具最多 8 條執行緒**：一台機器上常同時跑好幾個 session，不設上限機器會卡死。`cargo` 一律帶 `-j 8`；`Build.bat`／UBT 與打包、cook 用的 UAT（BuildCookRun）都帶 `-MaxParallelActions=8`；ok-extract、ok-rules、ok-game-mcp 等 ok-* 程式以 `RAYON_NUM_THREADS=8` 執行。
+- **建置前問 `may-build`、slot 領了就用**（整機只跑 `C:\portable\OpenKoikatsu\Tools\unreal_slot.lua`，E／F 的副本只轉發）：建置或 cook 前問一次 `Tools\lua\lua.exe Tools\unreal_slot.lua may-build`，回 `wait` 就先不建。除了獨占量測，同一棵樹有 Unreal 編輯器開著時它也回 `wait`（編輯器鎖著這棵樹的 DLL，editor 目標會 `LNK1104`），這時可以用 `may-build --game-only` 先建 game 目標。它每次都掃一次整機程式，**等待中不要拿它輪詢**，要等 slot 就用 `claim --wait`。`claim` 領到 slot 後要馬上把 Unreal 開起來：有人排隊時，領了 5 分鐘、又連續 5 分鐘沒有自己的 Unreal 的 claim 會被自動收回（只收 claim，不停程式）。`may-build` 與 `claim` 都用結束碼表達結果（0 放行／領到，2 排隊中，3 等待），**不要接進管線或 `&&` 鏈**：bash 的 `may-build | tail && 建置` 拿到的是 `tail` 的 0，建置照跑（2026-11-28 F 組，工具已回 `wait` 並點名持有者，建置還是開了）；PowerShell 接 `| Select-Object -First N` 會提早停掉它，`$LASTEXITCODE` 變成 -1。先單獨執行，讀它的結束碼與那行訊息，再決定建不建。
 
 ## 打包街區交流 demo（StreetSocial.cmd 執行的版本）
 
@@ -78,7 +85,7 @@
 .\Tools\ok-extract\target\release\ok-extract.exe X:/NoGame --oklib card .\Content\IndependentResources\base_v1 <卡片資料夾\原作卡.png> <輸出.png>
 ```
 
-新增或轉換 mod 後，以 `ok-extract <遊戲> --oklib shared-ignore <基礎庫>` 重新產生非共用模型清單 `base_v1/models/.gitignore`（不進版控）。共用與非共用的劃分見 [基礎庫共用資源計畫](Docs/BASE_LIBRARY_SHARED_RESOURCES_PLAN.md)（2026-10-20 的版控規劃，基礎庫後來整個移出版控）；基礎庫格式見 [OK 基礎模型庫](Docs/OK_BASE_LIBRARY_PLAN.md)。下方「共用資源、快取與打包」一節的 `v1`／`native_v1` 盤點是 2026-10-11 的歷史紀錄。
+新增或轉換 mod 後，以 `ok-extract <遊戲> --oklib shared-ignore <基礎庫>` 重新產生非共用模型清單 `base_v1/models/.gitignore`（不進版控）。**重建索引前先 `cargo build --release --manifest-path Tools/ok-extract/Cargo.toml`，重建後再建 UE 的 `OpenKoikatsuEditor` 與 `OpenKoikatsu` 兩個目標**：`mods_index.db` 的 schema 由寫它的那支 ok-extract 決定，UE 連結的 Rust 比它舊就會整個拒絕索引，開卡每個 GUID 都查不到（2026-11-27，見 [Docs/ERROR_LOG.md](Docs/ERROR_LOG.md)）。共用與非共用的劃分見 [基礎庫共用資源計畫](Docs/BASE_LIBRARY_SHARED_RESOURCES_PLAN.md)（2026-10-20 的版控規劃，基礎庫後來整個移出版控）；基礎庫格式見 [OK 基礎模型庫](Docs/OK_BASE_LIBRARY_PLAN.md)。下方「共用資源、快取與打包」一節的 `v1`／`native_v1` 盤點是 2026-10-11 的歷史紀錄。
 
 ## 目前可用的功能
 

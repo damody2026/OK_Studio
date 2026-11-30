@@ -38,6 +38,11 @@ bookstore = { privacy = 0, quiet = 0.7, formality = 0.2, food = false, staff = t
 department = { privacy = 0, quiet = 0.4, formality = 0.5, food = true, staff = true, label = "百貨公司" }
 petshop = { privacy = 0, quiet = 0.3, formality = 0.1, food = false, staff = true, label = "寵物店" }
 aquarium = { privacy = 0, quiet = 0.6, formality = 0.3, food = false, staff = true, label = "水族館，展區禁止飲食" }
+civic = { privacy = 0, quiet = 0.5, formality = 0.4, food = false, staff = true, label = "市民文化與生活中心，室內公共設施，有管理員" }
+restroom_campus = { privacy = 1, quiet = 0.4, formality = 0.1, food = false, staff = false, label = "公廁" }
+restroom_north = { privacy = 1, quiet = 0.4, formality = 0.1, food = false, staff = false, label = "公廁" }
+restroom_park = { privacy = 1, quiet = 0.4, formality = 0.1, food = false, staff = false, label = "公廁" }
+restroom_resort = { privacy = 1, quiet = 0.4, formality = 0.1, food = false, staff = false, label = "公廁" }
 hotel = { privacy = 1, quiet = 0.5, formality = 0.8, food = true, staff = true, label = "飯店" }
 lodge = { privacy = 2, quiet = 0.5, formality = 0.3, food = true, staff = true, label = "會館" }
 minshuku = { privacy = 2, quiet = 0.6, formality = 0.4, food = true, staff = true, label = "民宿" }
@@ -141,7 +146,7 @@ hold_hands = { min_privacy = 0, max_crowd = 1.0, food = false, loud = false, int
 head_pat = { min_privacy = 0, max_crowd = 0.7, food = false, loud = false, intimate = true, name = "摸頭" }
 hug = { min_privacy = 1, max_crowd = 0.4, food = false, loud = false, intimate = true, name = "擁抱" }
 kiss = { min_privacy = 1, max_crowd = 0.2, food = false, loud = false, intimate = true, name = "親吻" }
-lap_pillow = { min_privacy = 1, max_crowd = 0.4, food = false, loud = false, intimate = true, name = "膝枕" }
+lap_pillow = { min_privacy = 1, max_crowd = 0.4, food = false, loud = false, intimate = true, name = "並肩枕著同一個枕頭躺著" }
 lie_down = { min_privacy = 2, max_crowd = 0.2, food = false, loud = false, intimate = false, name = "躺下" }
 alcohol = { min_privacy = 0, max_crowd = 1.0, food = true, loud = false, intimate = false, name = "喝酒" }
 # 她唱歌給他聽（女主唱歌）：會大聲，人多會害羞；她只在自在的地方開口（heroine_place_ease）。

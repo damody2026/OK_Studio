@@ -9,6 +9,8 @@
 #   （0 = 只寫紀錄，-1 = 讓記憶系統自己判斷）
 # rumor：none / public（傳開）/ secret（只在兩人之間，被發現才會傳）；rumor_text：別人聽到的（%n = 她的名字，%s = 細節）
 # rumor_heat：傳聞熱度；button：她面板上的按鈕文字（沒有就不是面板動作）
+# rumor = "seen"：只有在場看見的人知道，不會傳開；seen_favor：在場（10 m 內、看得到他）的戀人當場看見時一次扣的好感
+#   （乘上她多在乎他與吃醋傾向；聽說的不扣，R16-20）
 
 # 舉動（陌生人做這些會被拒絕，並扣尊重與信任）
 [[act]]
@@ -23,6 +25,10 @@ awkward = true
 history = "act"
 text = "他和你%s"
 button = "牽手"
+# 和摸頭同一層（R16-20 漏了它，R17-12）：在場的戀人看見一樣會吃醋，不傳開
+rumor = "seen"
+rumor_text = "他牽著%n的手"
+seen_favor = 2
 
 [[act]]
 id = "head_pat"
@@ -36,6 +42,9 @@ awkward = true
 history = "act"
 text = "他和你%s"
 button = "摸頭"
+rumor = "seen"
+rumor_text = "他摸了%n的頭"
+seen_favor = 2
 
 [[act]]
 id = "feed"
@@ -72,6 +81,10 @@ awkward = true
 history = "act"
 text = "他和你%s"
 button = "擁抱"
+rumor = "public"
+rumor_text = "他和%n當眾擁抱"
+rumor_heat = 15
+seen_favor = 4
 
 [[act]]
 id = "kiss"
@@ -84,18 +97,25 @@ awkward = true
 history = "act"
 text = "他和你%s"
 button = "親吻"
+rumor = "public"
+rumor_text = "他和%n當眾接吻"
+rumor_heat = 25
+seen_favor = 6
 
 [[act]]
 id = "lap_pillow"
 cat = "act"
 name = "膝枕"
 stage = 2
-wanted = "躺在你腿上"
+wanted = "和你並肩枕著同一個枕頭躺著"
 face_to_face = true
 awkward = true
 history = "act"
 text = "他和你%s"
-button = "膝枕"
+button = "膝枕（要在床邊）"
+rumor = "seen"
+rumor_text = "%n和他並肩枕著同一個枕頭躺著"
+seen_favor = 5
 
 [[act]]
 id = "lie_down"
@@ -107,7 +127,10 @@ face_to_face = true
 awkward = true
 history = "act"
 text = "他和你%s"
-button = "一起躺下"
+button = "一起躺下（要在床邊）"
+rumor = "seen"
+rumor_text = "他和%n躺在一起"
+seen_favor = 6
 
 [[act]]
 id = "eat"

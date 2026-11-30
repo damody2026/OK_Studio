@@ -1,4 +1,5 @@
--- Development tool: split the original-game dialogue (catalogue nodes and topic lines) into chunks for translation.
+-- Development tool: split the original-game dialogue (catalogue nodes, topic and touch lines, friendship and confession
+-- scenes) into chunks for translation.
 --
 -- Each unique line (by its Japanese and Traditional Chinese text) is one row: {key, personality, jp, zh}. Rows are sorted by
 -- personality so a chunk keeps one speaking voice. Writes <out>/chunk_NNN.json and <out>/index.json (key -> where used).
@@ -18,13 +19,18 @@ local function main()
   p:opt("--overlay", { default = "Content/IndependentResources/StreetSocialData/RuntimeV2/zh_tw.json" })
   p:opt("--out", { required = true })
   p:opt("--size", { type = "int", default = 250 })
+  p:opt("--missing", {})
   local a = p:parse(arg)
   local data, out = a.data, a.out
   path.mkdir(out)
   local overlay = {}
   if path.is_file(a.overlay) then overlay = get(json.decode(path.read_text(a.overlay)), "translations", {}) end
+  -- --missing <Localization dir>: only the lines its zh-CN subtitle table has none for (to translate what was added).
+  local have = nil
+  if a.missing then have = json.decode(path.read_text(path.join(a.missing, "zh-CN", "dialogue.json"))) end
   local rows, order, index = {}, {}, json.object()
   local function add(jp, zh, personality, where)
+    if have and have[key_of(jp, zh)] ~= nil then return end
     if not T(zh) then zh = get(overlay, jp, "") end
     if not (T(jp) or T(zh)) then return end
     local k = key_of(jp, zh)
@@ -55,6 +61,23 @@ local function main()
       for ci, seq in ipairs(choices) do
         for si, part in ipairs(seq) do
           add(get(part, "text_jp", ""), get(part, "text_zh", ""), pers, ("offer:%d:%s:%d:%d"):format(pi - 1, kind, ci - 1, si - 1))
+        end
+      end
+    end
+    -- Her answers to a touch (most have no Chinese in the data).
+    for ti, touch in ipairs(get(prof, "touch", {})) do
+      for si, part in ipairs(get(touch, "parts", {})) do
+        add(get(part, "text_jp", ""), get(part, "text_zh", ""), pers, ("touch:%d:%d:%d"):format(pi - 1, ti - 1, si - 1))
+      end
+    end
+  end
+  -- The friendship and confession scenes (relationships.json).
+  local rel = path.join(data, "relationships.json")
+  if path.is_file(rel) then
+    for pi, prof in ipairs(json.decode(path.read_text(rel)).profiles) do
+      for _, kind in ipairs({ "accept", "refuse" }) do
+        for si, part in ipairs(get(prof, kind, {})) do
+          add(get(part, "text_jp", ""), get(part, "text_zh", ""), get(prof, "personality", -1), ("relationship:%d:%s:%d"):format(pi - 1, kind, si - 1))
         end
       end
     end

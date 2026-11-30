@@ -45,6 +45,8 @@ pub mod property;
 pub mod relation;
 pub mod rng;
 pub mod series;
+pub mod bag;
+pub mod services;
 pub mod shop;
 pub mod social;
 pub mod song;
@@ -65,6 +67,8 @@ use std::sync::RwLock;
 use tuning::Tuning;
 
 pub const ABI_VERSION: u32 = 1;
+/// `git describe` of the checkout the DLL was built from plus a hash of the crate's sources (build.rs).
+pub const BUILD: &str = env!("OK_RULES_BUILD");
 
 thread_local! {
     static LAST_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -138,7 +142,11 @@ impl Rules {
         *self.tuning.write().map_err(|_| "tuning_lock_poisoned")? = fresh;
         let paths = self.talk.read().map_err(|_| "talk_lock_poisoned")?.as_ref().map(|t| t.paths.clone());
         if let Some(paths) = paths {
-            let fresh = talk::load(&paths)?;
+            let mut fresh = talk::load(&paths)?;
+            let tuning = self.tuning.read().map_err(|_| "tuning_lock_poisoned")?;
+            fresh.odds = tuning.talk.odds.clone();
+            fresh.branch_topics = tuning.talk.branch_topics.clone();
+            drop(tuning);
             *self.talk.write().map_err(|_| "talk_lock_poisoned")? = Some(fresh);
         }
         Ok(())
@@ -175,10 +183,12 @@ impl Rules {
         }
         let tuning = self.tuning.read().map_err(|_| "tuning_lock_poisoned")?;
         let answer = match kind.as_str() {
-            "status" => json!({"abi": ABI_VERSION, "version": env!("CARGO_PKG_VERSION"), "tuning": tuning.sources()}),
+            "status" => json!({"abi": ABI_VERSION, "version": env!("CARGO_PKG_VERSION"), "build": BUILD, "tuning_hash": tuning.content_hash(), "tuning": tuning.sources()}),
             "debug_panic" => panic!("debug_panic requested"),
             "talk_load" => {
-                let data = talk::load(&request)?;
+                let mut data = talk::load(&request)?;
+                data.odds = tuning.talk.odds.clone();
+                data.branch_topics = tuning.talk.branch_topics.clone();
                 let out = json!({"nodes": data.nodes.len(), "branches": data.branches.len(), "skipped": data.skipped, "warnings": data.warnings, "step_up": data.rules.step_up, "beyond": data.rules.beyond, "topics": data.topics.topics.len()});
                 *self.talk.write().map_err(|_| "talk_lock_poisoned")? = Some(data);
                 out
@@ -219,6 +229,7 @@ impl Rules {
                     .or_else(|| series::eval(&kind, &request))
                     .or_else(|| weather::eval(&kind, &request))
                     .or_else(|| transit::eval(&kind, &request))
+                    .or_else(|| services::eval(&kind, &request))
                     .or_else(|| errand::eval(&kind, &request))
                     .or_else(|| contacts::eval(&kind, &request))
                     .or_else(|| events::eval(&kind, &request))
@@ -227,6 +238,7 @@ impl Rules {
                     .or_else(|| catalog::eval(tuning.catalog_in(locale::region(&request), locale::lang(&request)), &kind, &request))
                     .or_else(|| promise::eval(tuning.catalog_in(locale::region(&request), locale::lang(&request)), &kind, &request))
                     .or_else(|| shop::eval(tuning.catalog_in(locale::region(&request), locale::lang(&request)), &kind, &request))
+                    .or_else(|| bag::eval(tuning.catalog_in(locale::region(&request), locale::lang(&request)), &kind, &request))
                     .or_else(|| plan::eval(tuning.catalog_in(locale::region(&request), locale::lang(&request)), tuning.places_in(locale::lang(&request)), &kind, &request))
                     .or_else(|| talk::eval(self.talk.read().ok().as_ref().and_then(|t| t.as_ref()), &kind, &request));
                 match routed {

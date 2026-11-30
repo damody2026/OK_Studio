@@ -26,6 +26,10 @@ public:
  virtual void EndPlay(const EEndPlayReason::Type Reason) override;
  // Plan §16 P12: the whole simulated state as JSON (ok.Street.Inspect).
  FString InspectJson(const FString& Only);
+ // ok.Street.Test (OKStreetSocialInspector.inl): timing the tests cannot reach by hand, run now for the control channel's
+ // game_exec. "touch [region]" clicks her body with the touch ray (0 head, 1 cheek, 2 hand, 4 chest); "autosave" runs the
+ // background autosave now and says whether it saved or waited (a refused confession still being voiced, R16-5).
+ FString TestCommand(const TArray<FString>& Args);
  // Plan §15 apps: a button press that only produced a message (refused, not enough money...) must still show it.
  FString FinMessageNow() const;
  void FinClickDone(const FString& MessageBefore);
@@ -171,6 +175,13 @@ private:
  void LoadCatalog();
  FDateTime StreetNow() const;
  FString ShopPlaceHere() const;
+ // OKStreetSocialServices.inl: what he can do on his own at a counter (ok-rules services.rs), as buttons under the shop rows.
+ TSharedRef<FJsonObject> BagRequest(const TCHAR* Rule) const; void BuildBagRows(const TSharedRef<SVerticalBox>& Panel); void UseBagItem(const FString& Item,const FString& Action); float BikeScale() const; bool IndoorsNow() const; // OKStreetSocialBag.inl
+ FString PlaceHintHere() const; // OKStreetSocialServices.inl: why a place has nothing for him alone
+ FString ServicePlaceHere() const;
+ TSharedRef<class FJsonObject> ServiceRequest(const TCHAR* Rule,const FString& Place) const;
+ void BuildServiceRows(const TSharedRef<class SVerticalBox>& Panel);
+ void DoService(const FString& Place,const FString& Id);
  FString HerCounterHere(int32 Girl) const; // the shop she works in when he is at its counter (OKStreetSocialEconomy.inl)
  void RecordPayAgreed(int32 Girl,const FString& How,const FString& Going=FString()); // OKStreetSocialEconomy.inl; Going: what they set off to do now (the judge's do_now)
  FString PayAgreed(int32 Girl) const; // OKStreetSocialEconomy.inl
@@ -193,6 +204,9 @@ private:
  bool PlaceClosedNow(const FString& PlaceId,FString& Why) const;
  bool CommitStore(struct FOKStreetStore&& Candidate);
  TSharedPtr<class FJsonObject> ProfileOf(int32 Character) const;
+ // Who is around her for a confession (talk.rs shy_crowded): profile, others_near, place, hours; with Key only a cheap
+ // key of those that changes when the answer may (R17-9).
+ TSharedPtr<class FJsonObject> ConfessCrowdFields(int32 Girl,FString* Key=nullptr) const;
  float SatietyMax(int32 Character) const; // her appetite, profile satiety_max 50..1000, 100 ordinary (R3-269)
  float MoodNow(int32 Character) const; // her spirits now, -100..100 (relation.rs mood_at)
  void AddToCart(const FString& ItemId,bool ForHer);
@@ -307,7 +321,7 @@ private:
  const struct FOKStreetAppointment* AppointmentBefore(int64 UntilMinute) const;
  void TickAppointments();
  void SetAsideAbsentMeetings(); // OKStreetSocialAppointments.inl (series.rs appointments_cast)
- bool PayEntry(const FString& Place,int32 MinutesInside); // OKStreetSocialEconomy.inl (shop.rs entry_fee); false: ask again next minute
+ bool PayEntry(const FString& Place,int32 MinutesInside,bool* bRefused=nullptr); // OKStreetSocialEconomy.inl (shop.rs entry_fee); false: ask again next minute; bRefused: he could not pay
  int32 EntryCompanion(const FString& Place) const; // the girl who walks in with him (her ticket is bought with his), or INDEX_NONE
  FString TaskListText() const;
  struct FSlateColor TaskListColor() const;
@@ -336,7 +350,7 @@ private:
  void RefreshDramaCast() const;
  TSharedRef<class FJsonObject> RulesListener(int32 I) const;
  int32 FoilOf() const;
- void MakeRumor(int32 About,const FString& Kind,const FString& Text,float Heat,bool bSecret);
+ void MakeRumor(int32 About,const FString& Kind,const FString& Text,float Heat,bool bSecret,float SeenFavor=0.f);
  void ApplyJealousyNews(int32 Listener,const FString& AboutId,float Confidence);
  FString HeardText(int32 Character) const;
  void Encounter(int32 A,int32 B,bool bOverheard);
@@ -481,6 +495,7 @@ private:
  void TickThenAction(); // the judge's then: what they agreed to do once this is over (OKStreetSocialLiveTalk.inl)
  void TickEnsureFreeTalk();
  void TickPlaceClosing();
+ void TickNoticeAlone(); // OKStreetSocialServices.inl: alone, the last notice goes to the message box
  void BeginStroll(int32 Girl,FString& Error,bool bRun=false);
  void TickLiveTalkTest(double Now);
  void TickFreeTalkLive(double Now);
@@ -793,6 +808,9 @@ private:
  void RelationshipEvent(const FString& Event,bool bHerYes=false); // bHerYes: she said yes in her own words (the judge's accepts)
  void BreakUpSaid(int32 Character); // OKStreetSocialLover.inl: she ended it in her own words
  void ApplyRelationship();
+ // A refused confession whose voiced lines are still playing: its effect (favor -25) is applied now, the rest of the
+ // lines cut. EndTalk and a save call it, so closing the talk or saving mid-answer does not take the refusal back.
+ bool CommitDecidedRefusal(const TCHAR* Why);
  void EndTalk();
  void FailTalk(const FString& Reason);
  void RunRecoveryProbe();

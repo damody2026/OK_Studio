@@ -189,7 +189,13 @@ fn checkout(c: &Catalog, r: &Value) -> Result<Value, String> {
     for (girl, items) in others {
         fx.note_rumor(&girl, "treat", &crate::tr::m("shop.group_dinner_treat", &[("place_name", crate::tr::a(&place_name)), ("items", crate::tr::a(&(items.join(crate::tr::t("bank.list_separator")))))]), place, -1.0, place_name);
     }
-    let mut notice = crate::tr::m("shop.checkout_summary", &[("total", crate::tr::a(&crate::tr::money(total))), ("player_pays", crate::tr::a(&player_pays)), ("her_pays", crate::tr::a(&her_pays)), ("said", crate::tr::a(&said))]);
+    // On his own (nobody at the table): who pays is no question ("you pay 130, she pays 0" at the lodge, alone).
+    let alone = her.is_none() && cart.iter().all(|l| l.girl.is_empty() && !l.for_her);
+    let mut notice = if alone {
+        crate::tr::m("shop.checkout_summary_alone", &[("total", crate::tr::a(&crate::tr::money(total))), ("said", crate::tr::a(&said))])
+    } else {
+        crate::tr::m("shop.checkout_summary", &[("total", crate::tr::a(&crate::tr::money(total))), ("player_pays", crate::tr::a(&player_pays)), ("her_pays", crate::tr::a(&her_pays)), ("said", crate::tr::a(&said))])
+    };
     if !remembered.is_empty() {
         notice += crate::tr::t("shop.she_notices_taste");
     }
@@ -377,7 +383,12 @@ fn return_money_settle(r: &Value) -> Result<Value, String> {
 // ------------------------------------------------------------------------------------------------ activities
 
 /// Fixed prices of what is not on the menu (base yuan for both; region::price at use), how long it takes (game minutes), what it does to her.
-const COSTS: [(&str, i32, i32, &str, f32); 12] = [
+// The arcade's machines take coins for each play (not a menu: places audit, 2026-11-28): the claw machine a few tries,
+// a racing or rhythm round each, the photo booth one sheet. Their fun is activities.toml's feed, not added twice here.
+const COSTS: [(&str, i32, i32, &str, f32); 15] = [
+    ("arcade_claw", 6, 15, "fun", 0.0),
+    ("arcade_seat", 6, 30, "fun", 0.0),
+    ("arcade_photobooth", 15, 10, "fun", 0.0),
     ("onsen", 80, 60, "hygiene", 30.0),
     ("pool", 60, 45, "fun", 20.0),
     ("hotel_spa", 240, 90, "energy", 25.0),
@@ -895,7 +906,12 @@ fn entry_fee(c: &Catalog, r: &Value) -> Result<Value, String> {
     }
     ext["entries"][place] = json!(day);
     if let Some(k) = &her_key { ext["entries"][k.as_str()] = json!(day); }
-    let notice = crate::tr::m("shop.entry_paid", &[("fee", crate::tr::a(&crate::tr::money(his_fee + her_fee))), ("his_pay", crate::tr::a(&crate::tr::money(his_pay))), ("her_pay", crate::tr::a(&crate::tr::money(her_pay)))]);
+    // Alone: just his ticket ("you pay 74, she pays 0" at the onsen with nobody there, re-sweep 2026-11-29).
+    let notice = if her.is_none() {
+        crate::tr::m("shop.entry_paid_alone", &[("fee", crate::tr::a(&crate::tr::money(his_fee)))])
+    } else {
+        crate::tr::m("shop.entry_paid", &[("fee", crate::tr::a(&crate::tr::money(his_fee + her_fee))), ("his_pay", crate::tr::a(&crate::tr::money(his_pay))), ("her_pay", crate::tr::a(&crate::tr::money(her_pay)))])
+    };
     Ok(json!({"ok": true, "fee": his_fee + her_fee, "his_pay": his_pay, "her_pay": her_pay, "notice": notice, "effects": fx.into_value(), "ext": ext}))
 }
 
@@ -1133,6 +1149,9 @@ mod tests {
         // A machine drink: the fee once, nothing more when the drink was already settled at the machine (R3-240).
         let machine = activity_end(&c, &json!({"id": "vending_girls_dorm", "kind": "solo", "name": "售貨機", "player_cash": 1000, "relation": rel(json!({"cash": 50})), "profile": {}, "seed": 1})).unwrap();
         assert_eq!(machine["price"].as_i64(), Some(6));
+        // The arcade's machines take coins for each play; the fun is the activities table's, once.
+        let claw = activity_end(&c, &json!({"id": "arcade_claw", "kind": "solo", "name": "夾娃娃", "player_cash": 1000, "relation": rel(json!({"cash": 50})), "profile": {}, "seed": 1, "table_feed": {"fun": 12}})).unwrap();
+        assert_eq!((claw["price"].as_i64(), claw["feed"]["fun"].as_f64()), (Some(6), Some(12.0)));
         let settled = activity_end(&c, &json!({"id": "vending_girls_dorm", "kind": "solo", "name": "售貨機", "bought_at_counter": true, "player_cash": 1000, "relation": rel(json!({"cash": 50})), "profile": {}, "seed": 1})).unwrap();
         assert_eq!(settled["price"].as_i64(), Some(0));
         assert_eq!(settled["feed"]["satiety"], 5.0, "she still had the drink");

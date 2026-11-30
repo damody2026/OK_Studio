@@ -8313,3 +8313,91 @@ prefab 状态节点**，网格本身就不一样。
 
 修法：表格那一欄改成存 id（`const TCHAR* LabelId`），`FillPhysicsBackendCombo()` 要用的時候才
 `OKReaderT(Option.LabelId)`，順便讓它在換語言時重跑。規矩寫進 `Docs/READER_I18N.md`。
+## 2026-11-27（c-mod-catalog）用螢幕座標盲點視窗，點進了別的 session 的讀卡器
+
+**現象**：為了關掉 KKManager 更新程式的「P2P Update Transfer Settings」對話框裡兩個預設勾選的選項
+（P2P 上傳、UPnP 連接埠轉發），我用 `SetCursorPos`＋`mouse_event` 點了螢幕座標 (142,433) 與 (142,640)
+——那是 UI Automation 報的對話框內控制項位置。對話框其實被 f-breeding 的讀卡器視窗蓋住，兩下都點在
+它的左側分類欄上（「衣服」與「角色資訊／人物卡總欄」），切換了別人測試中的分頁。沒有改參數、沒有存檔。
+
+**原因**：UIA 的 `BoundingRectangle` 給的是座標，不是「這個點現在是不是這個視窗」。這台機器上隨時有
+別組的 Unreal 在前台，照座標送滑鼠事件等於對最上層的視窗動手。
+
+**修正**：放棄用滑鼠事件驅動第三方 GUI。真要看視窗內容就用 `PrintWindow` 把那個 HWND 自己畫出來看，
+要動它就用送到該 HWND 的訊息，不要用螢幕座標。這次直接停掉自己啟動的 KKManager 程序（沒下載到東西），
+並通知了 f-breeding。
+
+**下次怎麼避免**：在這台共用機器上，任何滑鼠／鍵盤事件都不准用螢幕座標；先確認前台視窗是不是自己的，
+不是就不要送。
+
+## 2026-11-27 用過期的 release 執行檔重建 mods_index.db，弄掉了 11-25／11-26 才加的兩張表
+
+裝完整包的 zipmod 後照 AGENTS.md 跑 `ok-extract <遊戲> --oklib mods-index <base_v1>` 重建索引，用的是
+`Tools/ok-extract/target/release/ok-extract.exe`。那個執行檔是 **2026-11-24 19:37** 建的，而
+`modsindex.rs` 在 11-25（`52fff7870`，UncensorSelector 宣告收進索引）與 11-26 之後才加上 `migration` 與
+`uncensor` 兩張表。用舊執行檔重建的結果是整個資料庫被原子換成**沒有這兩張表**的版本：
+
+- `modsindex::classify` 查不到 migration，legacy GUID（`MigrateAll`／`StripAll` 搬走的舊 id）會被當成真的缺 mod
+  回報，嚴格開卡會因此拒絕。
+- `uncensor_table()` 回 `None`，開卡退回自己讀 archive 的舊路徑（慢，但結果正確）。
+
+**原因**：索引是「程式寫出來的格式」，重建等於把格式降級到那支執行檔知道的版本，而重建是原子覆蓋，
+舊資料庫就沒了。我只檢查了命令跑完有沒有報錯，沒檢查寫出來的 schema 和重建前一不一樣。
+
+**修正**：先 `cargo build --release` 再重建索引，並比對 `sqlite_master` 的表清單。
+
+**下次怎麼避免**：跑任何會**重寫**基礎庫資料檔的 `ok-extract` 命令之前，先確認執行檔比 `Tools/ok-extract/src`
+新（`ls -l` 比日期就夠），不然先建。重建後比一次表清單／列數，不要只看命令有沒有錯。
+
+## 2026-11-27 重建 mods_index.db 變成 schema 2，C 的 UE 建置（schema 1）整個拒絕它
+
+上一條修好之後（用新建的 ok-extract 重建索引，兩張表回來了），讀卡器實測時看到：
+
+```
+OKMODS ...base_v1\mods_index.db is schema 2, this build needs 1: rerun `ok-extract <game> --oklib mods-index ...`
+OKMODS unanswered guids: 46 wanted, library has no index (library index; the tree is never walked on an open)
+```
+
+那張卡（`KK_298455`，outfit 6）的頭髮、襪子、鞋與一堆配件全沒出來，而那些 GUID
+（`ztokki.LongSocks`、`xne_saitoset`、`Lesbianon.shoeretailored`、`yamadamod.accprim`、
+`TedPanda.chokercolletion`、`com.DeathWeasel.AccessoryHairFront`）**在索引裡都查得到**。
+
+**原因**：`modsindex.rs` 的 `SCHEMA` 在 11-25／11-26 從 1 變成 2，但 C 這個 checkout 的 UE Binaries 是
+**11-23** 建的，裡面靜態連結的 Rust 仍要 schema 1。索引寫的是「寫它的那支程式」的版本，讀它的是「UE 裡那支」，
+兩邊各自更新就會對不上。重建前的索引是 11-24 的舊執行檔寫的 schema 1，剛好配得上舊 UE，所以沒人發現；
+我一重建就把平衡打破了，而且這影響整個 checkout，別組在 C 上開卡也會中。
+
+**修正**：重建 UE 目標（`Build.bat OpenKoikatsuEditor Win64 Development`，`MSBUILDDISABLENODEREUSE=1`，
+`may-build` 先問過），讓 UE 端的 Rust 也是 schema 2；同時通知了在 C 上跑讀卡器的 F 組與協調者。
+
+**下次怎麼避免**：重建基礎庫索引不是單純的資料更新，它綁著程式版本。重建後**一定要用 UE 端實際開一張卡**，
+看 log 有沒有 `is schema N, this build needs M`；要改到共用資料格式就連 UE 目標一起建，不要只建 Rust。
+
+## 2026-11-28：領了 slot 不用的 claim 卡住整機排隊一整天（c-street-city）
+
+**根因**：`Tools/unreal_slot.lua claim --wait` 在背景輪詢，被授予 slot 時沒有任何機制要求領到的人真的把 Unreal 開起來。c-conquest 19:36 的 claim 就這樣握了 237 分鐘，整機沒有一個屬於它的程式，排隊的人全部卡住，最後協調者手動 `release` 才解開。F 先前的修正只讓等的人不要乾等，沒有阻止死 claim 產生。
+
+**守衛**（`reap_dead_claims_locked`）：`claim`（鎖內）、`status`（有掃描時）、`may-build`（有人排隊且有 slot 持有超過 5 分鐘時才掃）都會檢查。同時滿足三件才收：
+1. 持有滿 5 分鐘；
+2. 連續 5 分鐘的檢查都沒看到屬於它的 Unreal。第一次沒看到記在 `slotN/absent.txt`，之後只要看到一次就清掉，所以兩趟之間重開遊戲的持有者不會被判死；
+3. 有人在排隊。沒人等時死 claim 不擋任何人；有人等時等待者每 20 s 輪詢，觀察夠密。
+
+只把 owner.txt 寫空，**不停任何程式**。輸出一行 `released dead claim: slotN <agent> held N min, no Unreal of its own for M min …`；`claim`／`may-build` 寫到 stderr，stdout 照舊是腳本讀的答案。
+
+**程式歸屬**：沿用 `unreal_counts` 的「claim 之後啟動的 Unreal 算持有者的」，但改成逐一配對：每個程式依啟動先後，配給在它之前、最晚、還沒配到程式的那個 claim。單純看「claim 之後有沒有 Unreal」時，後 claim 那個人的遊戲會蓋掉先 claim 的死 claim，237 分鐘那次多半就是這種形狀，沙箱測試第一版就抓到這點。多出來的程式（編輯器加它的 commandlet）會算給較早的 claim，寧可留著不收。
+
+**5 分鐘怎麼來的**（2026-11-28 實測 claim 到程式出現）：編輯器 4 s；街區啟動器 38 s，重編 ok-mind 時約 52 s；讀卡器入口在建置已是最新時 24 s；加上編輯器增量建置約多 96 s。5 分鐘比最慢的約 2 分鐘多一倍以上餘量。
+
+**驗證**：`Tools/tests/test_unreal_slot.lua` 17 條（沙箱 `OK_UNREAL_SLOTS`，FAKE 新增 `starts=` 假造程式啟動時間），包括持有中不誤收、死 claim 被收、沒人等不收、剛領的不收、後持有者的遊戲不蓋掉先前的死 claim、兩個持有者各有程式都不收、may-build 收掉死的獨占持有者後回 go，以及原本的 may-build／status 行為。真實板子上有等待者（我）時跑 `status --full`：f-yvonne-hg（編輯器）與 c-conquest（街區）都沒被收，也沒寫出 absent.txt。
+## 2026-11-28：may-build 放行過注定 LNK1104 的建置（c-street-city）
+
+**現象**：F 組那輪 `may-build` 回 `go`，game 目標編過了，editor 目標卻在連結時 `LNK1104` 打不開 `UnrealEditor-OKHGShading.dll`。原因是別人的讀卡器編輯器（pid 5920）開著，鎖住那個 DLL。仲裁器只看 slot 與獨占量測，不看會鎖住建置產物的程式，等於放行了一個注定失敗的建置，而且要編到連結那一步才知道。
+
+**修正**：`may-build` 在放行前列出整機的 Unreal（新的 `unreal_procs`：pid、執行檔、命令列上 `.uproject` 所在的資料夾），用和死 claim 守衛同一套逐一配對（`pair_processes`）認出屬於哪個 slot。
+- 只有**同一棵樹的編輯器**（`UnrealEditor.exe`／`UnrealEditor-Cmd.exe`，包括用編輯器跑 `-game` 的讀卡器）才擋：回 `wait: an Unreal editor of this checkout runs (pid …, …, <持有者> (slotN)) …`，結束碼 3（和既有的 wait 同一個碼）。三棵樹各有自己的 `Binaries/Win64`，別棵樹的編輯器不擋；打包遊戲在 stage 裡跑，不鎖產物，也不擋。
+- 呼叫者是哪棵樹：從工作資料夾往上找 `OpenKoikatsu.uproject`（E／F 的 forwarder 會把呼叫者的工作資料夾帶過來），或用 `--tree <checkout>` 指定。
+- 判不出來時（工作資料夾不在任何一棵樹裡，或編輯器的命令列沒帶專案），只在 stderr 印 `note:`，照樣回 `go`：擋錯一個能連結的建置，比放行一個連結失敗的更糟。
+- `--game-only`：只建 game 目標的人不受編輯器鎖影響。
+- 只報告，不停任何程式、不解鎖、不刪 DLL。`go` 的 stdout 契約不變。
+
+**驗證**：`Tools/tests/test_unreal_slot.lua` 24 條全過，原 17 條加新 7 條：同樹編輯器擋、`--game-only` 放行、別棵樹的編輯器不擋、打包遊戲不擋、沒帶專案只警告、訊息點名 slot 持有者、`--tree` 選樹。真實機器上，F 樹的編輯器 pid 69524（f-yvonne-hg，slot1）開著時，從 F 問回 `wait` 並點名，從 F 加 `--game-only` 回 `go`，從 C、E 問都回 `go`。

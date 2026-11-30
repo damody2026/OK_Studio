@@ -9,12 +9,9 @@
 
 namespace {
 // The UI font has no emoji: astral-plane characters (surrogate pairs) and the variation selector are left out of what is shown.
-// The record's kinds in words.
+// The record's kinds in words (ui.toml [ui.history_kind]); a kind without one shows as it is.
 FString OKHistoryKindLabel(const FString& Kind){
- static const TMap<FString,FString> Labels={{TEXT("talk"),TEXT("對話")},{TEXT("message"),TEXT("訊息")},{TEXT("call"),TEXT("通話")},{TEXT("call_missed"),TEXT("未接")},{TEXT("act"),TEXT("親密")},{TEXT("topic"),TEXT("話題")},{TEXT("touch"),TEXT("觸碰")},{TEXT("confession"),TEXT("告白")},{TEXT("act_refused"),TEXT("被拒")},
-  {TEXT("activity"),TEXT("活動")},{TEXT("encounter"),TEXT("巧遇")},{TEXT("treat"),TEXT("請客")},{TEXT("errand"),TEXT("跑腿")},{TEXT("friends"),TEXT("聚會")},{TEXT("stage"),TEXT("關係")},{TEXT("breakup"),TEXT("分手")},
-  {TEXT("promise"),TEXT("約定")},{TEXT("date"),TEXT("約會")},{TEXT("betrayal"),TEXT("爽約")},{TEXT("outing"),TEXT("出遊")},{TEXT("meal"),TEXT("用餐")},{TEXT("gift"),TEXT("禮物")},{TEXT("intimacy"),TEXT("親密")},{TEXT("sleep_together"),TEXT("過夜")},{TEXT("invite"),TEXT("邀約")}};
- const FString* L=Labels.Find(Kind);return L?FString(OKT(**L)):Kind;
+ const FString Key=TEXT("ui.history_kind.")+Kind;const TCHAR* L=OKT(*Key);return FCString::Strcmp(L,*Key)==0?Kind:FString(L);
 }
 FString OKPhoneShown(const FString& In){FString Out;Out.Reserve(In.Len());for(const TCHAR C:In){if((C>=0xD800&&C<=0xDFFF)||C==0xFE0F||C==0x200D)continue;Out.AppendChar(C);}return Out;}
 constexpr int32 OKHistoryKeep=2000,OKHistoryPromptEvents=8,OKHistoryPromptPhone=8;
@@ -266,7 +263,9 @@ void AOKStreetSocialScene::ReachOutByPhone(int32 Girl){
  auto& S=*State;FString Why=S.InitiativeReason.FindRef(Girl);S.InitiativeReason.Remove(Girl);if(Why.IsEmpty())Why=OKT(TEXT("ui.phone_inbox.miss_him_hint"));
  const FOKStreetRelation R=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[Girl]),S.Manifest.TalkBudget);
  if(!HasHerNumber(Girl,true))return;
- if(R.Stage==TEXT("lover")&&FMath::FRand()<0.5f&&S.RingGirl==INDEX_NONE&&S.RemoteMode==0&&S.Target==INDEX_NONE&&SelfTextAllowed(Girl)){
+ // A call is a live conversation: without a model to speak for her she writes instead (R17-8).
+ FOKFreeTalkSettings Ai;FString AiWhy;const bool CanCall=OKStreetFreeTalkLoadSettings(Ai,AiWhy);
+ if(R.Stage==TEXT("lover")&&CanCall&&FMath::FRand()<0.5f&&S.RingGirl==INDEX_NONE&&S.RemoteMode==0&&S.Target==INDEX_NONE&&SelfTextAllowed(Girl)){
   S.RingGirl=Girl;S.RingWhy=Why;S.RingUntil=SceneTime()+20.0;
   S.Message=OKMsg(TEXT("ui.phone_inbox.girl_calling_hint"), {{TEXT("girl_name"), *OKStreetScriptedName(S.Manifest.Characters[Girl].Name)}});RefreshUI();
   UE_LOG(LogTemp,Display,TEXT("Street phone: actor %d calls him (%s)"),Girl,*Why);return;
@@ -310,7 +309,26 @@ void AOKStreetSocialScene::ComposeHerText(int32 Girl,const FString& Why,const FS
  const FString Nudge=OKT(TEXT("ui.phone_inbox.you_text_him_because"))+Why+SuspicionNote(Girl)+OKT(TEXT("ui.phone_inbox.reply_only_message_hint"));
  FOKFreeTalkSettings Settings;FString System,User,Error;
  S.PhoneComposing=Girl;const bool Ok=PrepareFreeTalk(Girl,Nudge,Settings,System,User,Error);S.PhoneComposing=0;
- if(!Ok){UE_LOG(LogTemp,Warning,TEXT("Street phone: cannot write for actor %d: %s"),Girl,*Error);return;}
+ if(!Ok){
+  // No model to write it (no key): a message the game itself relies on still comes, in a built-in line. Her yes after
+  // running off from his confession never came, and all he saw was that she ran off without a word (R16-19). Her own
+  // reaching out (an initiative: hungry, lonely, wants to treat him...) likewise: without a key no lover ever wrote to
+  // him at all (R17-8); the line follows her reason (social.rs initiative), a plain "can we meet" otherwise.
+  // Not his lover: the friend's wording where the lover's would read as a confession ("突然有点想你" from 贞德, a friend at
+  // favor 0, R17-13).
+  const bool Lover=OKStreetViewRelation(S.Store,Id,S.Manifest.TalkBudget).Stage==TEXT("lover");
+  auto StageLine=[Lover](const FString& Key){if(!Lover){const FString Key2=Key+TEXT("_friend");const FString F=OKT(*Key2);if(!F.IsEmpty()&&F!=Key2)return F;}return FString(OKT(*Key));};
+  const FString Builtin=Kind==TEXT("confession")?FString(OKT(TEXT("ui.scene.confession_ran_away_text"))):Kind==TEXT("initiative")?[&Why,&StageLine]{
+   for(const TCHAR* K:{TEXT("invite_dinner"),TEXT("lonely_chat"),TEXT("return_treat"),TEXT("rain_share_umbrella"),TEXT("introduce_friend"),TEXT("ask_his_advice"),TEXT("ask_loan_tight")}){
+    const FString Reason=OKT(*(FString(TEXT("social."))+K));
+    if(!Reason.IsEmpty()&&!Reason.StartsWith(TEXT("social."))&&Why.StartsWith(Reason))return StageLine(FString(TEXT("ui.phone_inbox.builtin_text_"))+K);}
+   return StageLine(TEXT("ui.phone_inbox.builtin_text_generic"));}():FString();
+  if(!Builtin.IsEmpty()){
+   const FString Line=Builtin;
+   HistoryAdd(Girl,TEXT("message"),TEXT("her"),Line,S.Agents.IsValidIndex(Girl-1)?PlaceHere(S.Agents[Girl-1].Position):FString());
+   S.FreeTalkNotice=OKMsg(TEXT("ui.bank.heroine_reply_line"),{{TEXT("heroine_name"),*OKStreetScriptedName(S.Manifest.Characters[Girl].Name)},{TEXT("reply"),*OKPhoneShown(Line)}});
+   UE_LOG(LogTemp,Display,TEXT("Street phone: actor %d writes (%s, built-in line, no model): %s"),Girl,*Kind,*Line);RefreshUI();return;}
+  UE_LOG(LogTemp,Warning,TEXT("Street phone: cannot write for actor %d: %s"),Girl,*Error);return;}
  S.PhoneInFlight=true;
  TWeakPtr<FOKStreetSceneState> WeakState=State;TWeakObjectPtr<AOKStreetSocialScene> Weak(this);
  // Through the heroine mind (ok-mind): it calls the model and retries what can be retried.
@@ -366,8 +384,9 @@ void AOKStreetSocialScene::BuildPhoneRow(const TSharedRef<SVerticalBox>& Panel){
   Row->AddSlot().Padding(2)[OKFinButton(Weak,OKT(TEXT("ui.phone_inbox.answer_button")),[Weak](){Weak->PhoneAnswer(true);},true,FLinearColor(.5f,1,.5f))];
   Row->AddSlot().Padding(2)[OKFinButton(Weak,OKT(TEXT("ui.phone_inbox.decline_button")),[Weak](){Weak->PhoneAnswer(false);},true,FLinearColor(1,.5f,.5f))];
  }
- // A table booked here for later (a reservation: come, or the shop remembers).
- {const FString Here=PlaceHere(S.Male);const FString Label=Here.IsEmpty()?FString():FString(OKStreetNormsOf(Here).Label);
+ // A table booked here for later (a reservation: come, or the shop remembers). Not from a room with her: the lodge's
+ // rest room stands in the hotel's box and offered a table at the hotel.
+ if(S.Facility==INDEX_NONE){const FString Here=PlaceHere(S.Male);const FString Label=Here.IsEmpty()?FString():FString(OKStreetNormsOf(Here).Label);
   if(!Here.IsEmpty()&&(Here==TEXT("restaurant")||Here==TEXT("cafe")||Here==TEXT("hotel")||Here==TEXT("snack")||Here==TEXT("dept_food")||Label.Contains(OKT(TEXT("ui.phone_inbox.meal_suffix")))))
    Row->AddSlot().Padding(2)[OKFinButton(Weak,OKT(TEXT("ui.phone_inbox.book_here_two_hours")),[Weak,Here](){Weak->BookTable(Here);})];}
  if(S.RemoteMode==2&&S.Manifest.Characters.IsValidIndex(S.RemotePeer)){

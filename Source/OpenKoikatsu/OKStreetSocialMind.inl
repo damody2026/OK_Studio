@@ -23,7 +23,7 @@ void AOKStreetSocialScene::StartCalendarAndMind(){
  // The game rules (ok_rules.dll) are required: without them the error is shown and the game quits.
  {S.Rules=MakeUnique<FOKStreetRules>();FString Error;
   if(S.Rules->Open(Error)){OKStreetSetActiveRules(S.Rules.Get());OKRulesSyncDefaults(S);
-   UE_LOG(LogTemp,Display,TEXT("StreetSocial rules: %s (tuning %s)"),*S.Rules->DllPath(),*FOKStreetRules::TuningDir());}
+   UE_LOG(LogTemp,Display,TEXT("StreetSocial rules: %s (tuning %s; %s)"),*S.Rules->DllPath(),*FOKStreetRules::TuningDir(),*S.Rules->Stamp());}
   else{S.Rules.Reset();OKStreetRulesFatal(Error);return;}}
  LoadCatalog();
  OKStreetRepairSavedJobs(S); // jobs taken out of the catalogue since the save was written
@@ -811,8 +811,16 @@ FString AOKStreetSocialScene::MenuText(float Satiety,float Appetite,int32 Girl) 
 }
 
 // The place a point stands in (walk-in places only), or empty on the street.
+// At its entrance (within 2.5 m of the door) is that place too: the door is the spot where they arrive, outside its
+// rooms. At the church's, the station's or the amusement park's door he was "on the street", at the post office's on
+// the civic centre's 2F "in the civic centre" (places audit, 2026-11-28). The smallest place first, as with rooms; a
+// door that is another place's door too (the restrooms', the school's: the building's front door) is the building's.
 FString AOKStreetSocialScene::PlaceHere(const FVector& Where) const{
- for(const auto& Place:OKStreetPlaces())if(OKStreetInsidePlace(Place,Where))return Place.Id;
+ const auto& Places=OKStreetPlaces();
+ auto AtOwnDoor=[&](const FOKStreetPlace& Place){
+  if(Place.Rooms.IsEmpty()||FMath::Abs(Place.Door.Z-Where.Z)>=200.f||FVector::Dist2D(Place.Door,Where)>=250.f)return false;
+  return !Places.ContainsByPredicate([&](const FOKStreetPlace& Q){return &Q!=&Place&&FVector::Dist(Q.Door,Place.Door)<50.f;});};
+ for(const auto& Place:Places)if(OKStreetInsidePlace(Place,Where)||AtOwnDoor(Place))return Place.Id;
  return FString();
 }
 
@@ -823,7 +831,7 @@ FString AOKStreetSocialScene::SceneLine(int32 Character) const{
  const FDateTime Now=StreetNow();float Crowd;{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_SceneCrowd);Crowd=OKRulesCrowdAt(S,Place,Now.GetHour()+Now.GetMinute()/60.0);}
  const auto* P=Place.IsEmpty()?nullptr:OKStreetFindPlace(Place);
  int32 Floor=0;if(P)for(int32 I=0;I<P->Rooms.Num();++I)if(P->Rooms[I].IsInsideOrOn(S.Male)&&P->RoomLevels.IsValidIndex(I))Floor=P->RoomLevels[I];
- static const TCHAR* Privacy[]={TEXT("公共"),TEXT("半公共"),TEXT("可上鎖"),TEXT("私密")};
+ static const TCHAR* Privacy[]={TEXT("ui.privacy.public"),TEXT("ui.privacy.semi_public"),TEXT("ui.privacy.lockable"),TEXT("ui.privacy.private")};
  FString Line=OKMsg(TEXT("ui.mind.location_info_line"), {{TEXT("place_name_or_street"), P?P->Name:OKT(TEXT("ui.etiquette.street_location"))}, {TEXT("floor_suffix"), Floor>1?*FString::Printf(TEXT(" %dF"),Floor):TEXT("")}, {TEXT("location_label"), *N.Label}, {TEXT("privacy_label"), OKT(Privacy[FMath::Clamp(N.Privacy,0,3)])}, {TEXT("privacy_level"), N.Privacy}, {TEXT("quiet_label"), N.Quiet>=0.7f?OKT(TEXT("ui.mind.quiet_required")):N.Quiet<=0.2f?OKT(TEXT("ui.mind.busy_label")):OKT(TEXT("ui.mind.normal_volume_label"))}, {TEXT("food_label"), N.FoodAllowed?OKT(TEXT("ui.mind.food_allowed_tag")):OKT(TEXT("ui.mind.food_banned_tag"))}, {TEXT("staff_label"), N.Staff?OKT(TEXT("ui.mind.has_staff_tag")):TEXT("")}, {TEXT("crowd_label"), Crowd>=0.7f?OKT(TEXT("ui.mind.crowd_many")):Crowd>=0.35f?OKT(TEXT("ui.mind.normal_label")):OKT(TEXT("ui.mind.crowd_few"))}});
  TArray<FString> Known;
  // A name inside her own (贞德 beside 贞德·Alter) is someone else: asked "is that Jeanne over there?", Jeanne Alter

@@ -1,0 +1,47 @@
+# How likely a talk topic goes well (talk.rs, the branches whose outcome the original picks by weights:
+# "attribute_weights"). The original gives every girl the same weights on the street (no attribute is ever passed),
+# so ten girls only differed by the dice. Here the chance that the topic lands (her "success" answers, +favor) comes
+# from what she already is:
+#
+#   chance = the original's own split (its "matched" weights when she is interested in the kind of talk, else its
+#            "not matched" ones: 70 % / 60 % for small talk)
+#          - (shyness - shyness_center) x shyness_per_point            her profile's traits.shyness (0..100)
+#          - (charm_resistance - charm_center) x charm_per_point       traits.charm_resistance (0..100)
+#          + favor_progress x her favor / her stage's cap  warming up as she gets to know him
+#          + matched_bonus when she likes what it is about (then from the original's "matched" weights)
+#          - dislike_penalty when she dislikes it
+#   then kept between floor and ceiling (the floor last: a disliked topic never drops below it).
+#
+# The centers are the cast's own middle (the ten heroines: shyness 30..75 around 60, charm resistance 45..65 around
+# 55), so the cast as a whole lands as often as before and only who she is spreads it: not a penalty for everyone.
+# The floor keeps every girl moving: at the floor a topic still lands about one time in three, and the plain lines
+# between topics always give their own favor, so nobody gets stuck at +0.
+# What a topic is about: a topics.json category (0 outdoor activities, 1 land nature, animals and the sky, 2 the sea,
+# 3 local food, culture, music and souvenirs, 4 the erotic). The intimacy topics are 4; a small-talk or romance branch
+# is the category of the topic its own lines carry in the original (about a fifth of them), else [branch_topics]
+# below; the rest (questions about him, about love) are about nothing in particular and her likes do not move them.
+# What she likes / dislikes: her profile's tastes.topic_likes / topic_dislikes, and her card's interest categories
+# (liked).
+
+[odds]
+floor = 35
+ceiling = 90
+shyness_center = 60
+shyness_per_point = 0.5
+charm_center = 55
+charm_per_point = 0.5
+favor_progress = 15
+matched_bonus = 10
+dislike_penalty = 10
+
+# Branches whose lines carry no topic in the original but are plainly about one category (by what she asks).
+# Keys are branch ids (p<personality>_s<stage>_Talk_c<command>_k<container>).
+[branch_topics]
+p2_s1_Talk_c0_k152 = 3    # she seems to like opera
+p6_s2_Talk_c0_k290 = 3    # tea ceremony, flower arranging, calligraphy
+p12_s2_Talk_c0_k299 = 3   # a big pizza all to herself
+p21_s2_Talk_c0_k290 = 3   # souvenirs and keepsakes
+p26_s0_Talk_c0_k14 = 1    # if you were an animal
+p28_s2_Talk_c0_k290 = 3   # souvenirs and keepsakes
+p28_s2_Talk_c1_k316 = 3   # home cooking
+p36_s2_Talk_c1_k307 = 3   # singing like in a musical

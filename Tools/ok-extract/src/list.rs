@@ -203,6 +203,24 @@ pub(crate) fn zipmod_catalog(path: &Path) -> std::sync::Arc<ChaListCatalog> {
     crate::pack_memo(format!("catalog_from_zipmod|{}", path.display()), || std::sync::Arc::new(catalog_from_zipmod(path)))
 }
 
+/// `OK_DEBUG_CATALOG=<cat>:<id>[,<cat>:<id>...]`: says which catalogue built this open's view and whether those
+/// items are in it, with the archive each came from. A card's part vanishes when the item it wears is not in the
+/// catalogue the open built, and which of the several catalogue paths ran (recorded snapshot, layered, library view,
+/// whole tree) decides that (Docs/MOD_CATALOG_SUPPORT_20261126.md §4).
+pub(crate) fn debug_catalog(which: &str, cat: &ChaListCatalog) {
+    static WANT: std::sync::OnceLock<Vec<(i32, i32)>> = std::sync::OnceLock::new();
+    let want = WANT.get_or_init(|| std::env::var("OK_DEBUG_CATALOG").ok().iter().flat_map(|v| v.split(',').filter_map(|p| {
+        let (c, i) = p.split_once(':')?;
+        Some((c.trim().parse().ok()?, i.trim().parse().ok()?))
+    }).collect::<Vec<_>>()).collect());
+    if want.is_empty() { return; }
+    for key in want {
+        let hit = cat.by_id.get(key).or_else(|| cat.base.as_ref().and_then(|b| b.by_id.get(key)));
+        eprintln!("ok-extract: CATALOG {which} cat={} id={} -> {}", key.0, key.1,
+            match hit { Some(e) => format!("{} zip={}", e.name, e.extra.get("__zip").map(String::as_str).unwrap_or("-")), None => "ABSENT".into() });
+    }
+}
+
 pub fn catalog_from_zipmod(path: &Path) -> ChaListCatalog {
     let mut cat = ChaListCatalog::default();
     let zip = path.to_string_lossy().into_owned();
@@ -776,6 +794,15 @@ fn load_mods_catalog_view(mods_dir: &Path) -> std::sync::Arc<ChaListCatalog> {
             }
         }
         let strict = crate::okstrict::active().is_some();
+        if std::env::var_os("OK_DEBUG_CATALOG").is_some() {
+            eprintln!("ok-extract: CATALOG answers cat={} cat-slot={} (the card's own, replayed)", get.len(), slot.len());
+            for (k, v) in get.iter() {
+                if std::env::var("OK_DEBUG_CATALOG").is_ok_and(|w| w.split(',').any(|p| p.trim() == format!("{}:{}", k.0, k.1))) {
+                    eprintln!("ok-extract: CATALOG answers cat={} id={} -> {}", k.0, k.1,
+                        v.as_ref().map(|e| format!("{} zip={}", e.name, e.extra.get("__zip").map(String::as_str).unwrap_or("-"))).unwrap_or_else(|| "recorded as absent".into()));
+                }
+            }
+        }
         let tree = TreeCatalog { mods_dir: mods_dir.to_path_buf(), get, slot, record: false, strict, full: Default::default() };
         return Arc::new(ChaListCatalog { tree: Some(Arc::new(tree)), ..Default::default() });
     }
@@ -825,7 +852,9 @@ fn load_mods_catalog_tree(mods_dir: &Path) -> std::sync::Arc<ChaListCatalog> {
             .map(|(_, base_zips, base)| (Arc::clone(base_zips), Arc::clone(base)))
     } else { None };
     let layered = layered.and_then(|(base_zips, base)| layered_catalog(&zips, &base_zips, base));
+    let built = if replayed.is_some() { "replayed" } else if layered.is_some() { "layered" } else { "view-or-tree" };
     let cat = Arc::new(replayed.or(layered).unwrap_or_else(|| view_catalog(mods_dir, &zips).unwrap_or_else(|| load_mods_catalog(mods_dir))));
+    debug_catalog(built, &cat);
     record(&cat);
     let mut memo = MEMO.lock().unwrap_or_else(|e| e.into_inner());
     if memo.len() >= 8 { memo.remove(0); }
@@ -935,6 +964,7 @@ fn view_catalog(_mods_dir: &Path, zips: &[std::path::PathBuf]) -> Option<ChaList
         eprintln!("ok-extract: view catalog zips={} entries={} parts_ms={:.1} merge_ms={:.1}", zips.len(), cat.by_id.len(),
             read.as_secs_f64() * 1000.0, (t.elapsed() - read).as_secs_f64() * 1000.0);
     }
+    debug_catalog("view", &cat);
     Some(cat)
 }
 

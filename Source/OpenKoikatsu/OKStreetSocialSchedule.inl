@@ -65,12 +65,16 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
  if(!InPlace(RowSpot)){static TSet<FString> Told; // asked every 2 s: said once per heroine and place
   if(!Told.Contains(FString::Printf(TEXT("%d %s"),I,*PlaceId))){Told.Add(FString::Printf(TEXT("%d %s"),I,*PlaceId));UE_LOG(LogTemp,Display,TEXT("Street spot: actor %d at %s, row spot %s is outside the place"),I,*PlaceId,*RowSpot.ToCompactString());}}
  if(OKStreetCityMode()&&GetWorld()){
-  auto Clear=[&](const FVector& At){FCollisionQueryParams Q(SCENE_QUERY_STAT(StreetSpotClear),false,this);
+  // What keeps her off a spot, or nullptr when she can stand there. The checks and their order are Clear()'s own; each
+  // says which one failed, for the log (one "is blocked" sent the next reader to the map's furniture for a heroine that
+  // stood in another's place).
+  auto Blocker=[&](const FVector& At)->const TCHAR*{FCollisionQueryParams Q(SCENE_QUERY_STAT(StreetSpotClear),false,this);
    // Not where another heroine already stands (刻晴 and 爱丽丝 were both moved to the same free spot by the booth).
-   for(const auto& Other:State->Agents)if(Other.Slot!=I&&FVector::Dist2D(Other.Position,At)<50.f&&FMath::Abs(Other.Position.Z-At.Z)<100.f)return false;
+   for(const auto& Other:State->Agents)if(Other.Slot!=I&&FVector::Dist2D(Other.Position,At)<50.f&&FMath::Abs(Other.Position.Z-At.Z)<100.f)return TEXT("is taken by another heroine");
    // A seat or a tabletop under her feet, traced from above her head (the ground snap's 70 cm start is under a table's top).
-   {FHitResult Top;if(GetWorld()->LineTraceSingleByChannel(Top,At+FVector(0,0,150),At-FVector(0,0,30),ECC_WorldStatic,Q)&&Top.ImpactPoint.Z>At.Z+20.f)return false;}
-   return !GetWorld()->OverlapAnyTestByChannel(At+FVector(0,0,OKStreetBodyLift()),FQuat::Identity,ECC_WorldStatic,FCollisionShape::MakeCapsule(25,OKStreetBodyHalf()),Q);};
+   {FHitResult Top;if(GetWorld()->LineTraceSingleByChannel(Top,At+FVector(0,0,150),At-FVector(0,0,30),ECC_WorldStatic,Q)&&Top.ImpactPoint.Z>At.Z+20.f)return TEXT("has a seat or a tabletop under her feet");}
+   return GetWorld()->OverlapAnyTestByChannel(At+FVector(0,0,OKStreetBodyLift()),FQuat::Identity,ECC_WorldStatic,FCollisionShape::MakeCapsule(25,OKStreetBodyHalf()),Q)?TEXT("puts her body into furniture or a wall"):nullptr;};
+  auto Clear=[&](const FVector& At){return Blocker(At)==nullptr;};
   // The anchor may be the seat itself (the drink shop's booth: work fell back to a seat, the bench is under every one of
   // the three): then round it, 80 then 140 cm out, still inside the place.
   TArray<FVector> Tries;for(const FVector& Try:{Spot+Turn.RotateVector(FVector(Row,Side,0)),Spot+Turn.RotateVector(FVector(0,Side,0))})if(InPlace(Try))Tries.Add(Try);Tries.Add(Spot);
@@ -79,7 +83,11 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
   // and a stub of wall, and he walked into that wall 30 times (round 12, 2026-11-15). Chosen once per heroine, place
   // and spot (asked every 2 s); none reachable: the first clear one, as before.
   const bool Forced=CVarOKStreetSpotForceSearch.GetValueOnGameThread()!=0;
-  if(Forced||!InPlace(RowSpot)||!Clear(RowSpot)){
+  // Why the row spot was given up, said as it is: every move used to read "is in furniture", also for a row spot
+  // outside the place (c-conquest conq1127b: 安可's spot 2 cm outside the convenience store's west wall).
+  const bool Outside=!InPlace(RowSpot);const TCHAR* BlockedBy=Outside?nullptr:Blocker(RowSpot);const bool Blocked=BlockedBy!=nullptr;
+  const TCHAR* Why=Outside?TEXT("is outside the place"):Blocked?BlockedBy:TEXT("was searched again (ok.street.SpotForceSearch)");
+  if(Forced||Outside||Blocked){
    static TMap<FString,FVector> Chosen;const FString Key=FString::Printf(TEXT("%d %s %.0f %.0f"),I,*PlaceId,RowSpot.X,RowSpot.Y);
    if(const FVector* Was=Chosen.Find(Key);Was&&!Forced)return *Was;
    // None reachable: the first clear one, kept 30 s and then asked again (the world there may not have been loaded;
@@ -97,11 +105,11 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
    for(const FVector& Try:Tries)if(Clear(Try)){if(!First)First=&Try;
     if(FPlatformTime::Seconds()>SearchUntil){OutOfTime=true;break;}
     const TArray<FVector> Way=GridRoute(Inside,Try,0.f);++Routed;if(Forced||Way.Num()<2||FVector::Dist2D(Way.Last(),Try)>60.f)continue;
-    UE_LOG(LogTemp,Display,TEXT("Street spot: actor %d at %s, %s is in furniture, %s instead"),I,*PlaceId,*RowSpot.ToCompactString(),*Try.ToCompactString());
+    UE_LOG(LogTemp,Display,TEXT("Street spot: actor %d at %s, %s %s, %s instead"),I,*PlaceId,*RowSpot.ToCompactString(),Why,*Try.ToCompactString());
     Chosen.Add(Key,Try);return Try;}
    Measured();
    if(First&&OutOfTime){Retry.Add(Key,TPair<FVector,double>(*First,FPlatformTime::Seconds()+2.0));return *First;}
-   if(First){Retry.Add(Key,TPair<FVector,double>(*First,FPlatformTime::Seconds()+30.0));UE_LOG(LogTemp,Display,TEXT("Street spot: actor %d at %s, %s is in furniture, %s instead (none walkable from the door; asked again in 30 s)"),I,*PlaceId,*RowSpot.ToCompactString(),*First->ToCompactString());return *First;}}}
+   if(First){Retry.Add(Key,TPair<FVector,double>(*First,FPlatformTime::Seconds()+30.0));UE_LOG(LogTemp,Display,TEXT("Street spot: actor %d at %s, %s %s, %s instead (none walkable from the door; asked again in 30 s)"),I,*PlaceId,*RowSpot.ToCompactString(),Why,*First->ToCompactString());return *First;}}}
  return InPlace(RowSpot)?RowSpot:Spot;
 }
 
@@ -476,7 +484,7 @@ void AOKStreetSocialScene::QueueHeroineWalk(int32 I,const FVector& From,const FV
 void AOKStreetSocialScene::FinishHeroineWalk(int32 I,const FOKStreetPendingMove& Move,TArray<FVector>&& Path){
  auto& S=*State;if(!S.Agents.IsValidIndex(I-1))return;auto& A=S.Agents[I-1];
  // Taken by him (a talk, a call, an elevator) while it was being routed: the walk is dropped like a commute.
- if(BusyWithPlayer(I)||S.LiftWalks.Contains(I)||S.LiftPins.Contains(I))return;
+ if(BusyWithPlayer(I)||S.LiftWalks.Contains(I)||S.LiftPins.Contains(I)){UE_LOG(LogTemp,Display,TEXT("Street plan: actor %d is taken (with him or a lift); the walk to %s is dropped"),I,*Move.Place);return;}
  // Waiting for him (she said so, or wrote him where she is): a walk routed before she said it does not take her off.
  // 三月七 said "I'll wait here" and the route found a moment later walked her out of the library (R6-121).
  if(S.WaitsForHim.FindRef(I,0)>OKStreetMindNow(S)){int32 Ix=INDEX_NONE;

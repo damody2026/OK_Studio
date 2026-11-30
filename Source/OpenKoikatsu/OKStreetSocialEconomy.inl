@@ -65,9 +65,15 @@ FString AOKStreetSocialScene::OrderShopHere(int32 Girl) const{
 FString AOKStreetSocialScene::ShopPlaceHere() const{
  const auto& S=*State;
  // In a facility (the restaurant's private room) he is in its own room, away from the place's floor: that place's menu.
- if(const auto* F=S.Facility!=INDEX_NONE?OKStreetFacilityActivity(S.Facility):nullptr)
+ // The place he went in from (a rest room at the lodge got the hotel's menu: facility 1 is shared).
+ if(const auto* F=S.Facility!=INDEX_NONE?OKStreetFacilityActivity(S.Facility,PlaceHere(S.FacilitySavedMale)):nullptr)
   if(S.Catalog.Items.ContainsByPredicate([&](const FOKStreetCatalogItem& I){return I.Place==F->Place;}))return F->Place;
- for(const auto& Place:OKStreetPlaces())if(OKStreetInsidePlace(Place,S.Male)&&S.Catalog.Items.ContainsByPredicate([&](const FOKStreetCatalogItem& I){return I.Place==Place.Id;}))return Place.Id;
+ // Only the menu of the place he is in: the smallest one around him (OKStreetPlaces lists the smallest first). A shop
+ // with no menu of its own shows none, never the building's: the police station, the nail salon and the skating rink in
+ // the park offered its fish food, the art room the cafeteria's lunch, the ramen shop "大学城百货 看菜单" (places audit,
+ // 2026-11-28; the department store's shops now carry their own items in catalog.json).
+ // At its door too (PlaceHere): at the post office's door on the civic centre's 2F there was no menu.
+ if(const FString Here=PlaceHere(S.Male);!Here.IsEmpty()&&S.Catalog.Items.ContainsByPredicate([&](const FOKStreetCatalogItem& I){return I.Place==Here;}))return Here;
  // At an open-air stall's own tables and seats, set out in front of its counter outside its box: still the stall. At the
  // beach house's table 三月七 and he ordered two plates of fried noodles that "are not on the menu here" (R6-188d).
  for(const auto& Place:OKStreetPlaces())if(Place.Outdoor&&S.Catalog.Items.ContainsByPredicate([&](const FOKStreetCatalogItem& I){return I.Place==Place.Id;}))
@@ -514,13 +520,29 @@ void AOKStreetSocialScene::TickShopArrival(){
 // A shop that closes while they are in it: the meal or drink ends, and she is told so she can suggest somewhere else.
 void AOKStreetSocialScene::TickPlaceClosing(){
  auto& S=*State;const double Wall=FPlatformTime::Seconds();if(Wall<S.PlaceClosingAt)return;S.PlaceClosingAt=Wall+1.0;
- const FString Place=PlaceHere(S.Male);
- if(Place.IsEmpty()){S.ClosedNoticePlace.Reset();return;}
- FString Why;if(!PlaceClosedNow(Place,Why)){S.ClosedNoticePlace.Reset();return;}
+ // Inside its rooms only: at the door outside (PlaceHere counts it) nobody is shown out.
+ FString Place;for(const auto& P:OKStreetPlaces())if(OKStreetInsidePlace(P,S.Male)){Place=P.Id;break;}
+ // Out of the place that asked him to leave: its words go. The breakfast shop's "please leave" stayed on screen all
+ // the way to the department store (places audit, 2026-11-28).
+ // The words go with the notice whenever it is dropped: out of that place, or the place open again. The lodge opened
+ // while he stood in it, the notice was dropped and its "please leave" stayed up to the bank and the phone shop
+ // (re-sweep, 2026-11-29).
+ auto DropNotice=[this,&S](){
+  const FString Leave=OKT(TEXT("ui.economy.closing_time_leave"));
+  // The bottom box keeps the last line shown when the message empties (her line stays up): that line goes too. The
+  // orchard's "please leave" was still there at the bike shop (places audit batch 5).
+  if(S.DialogueText.EndsWith(Leave))S.DialogueText.Reset();
+  if(S.Message.EndsWith(Leave)){S.Message.Reset();RefreshUI();}
+  S.ClosedNoticePlace.Reset();};
+ if(!S.ClosedNoticePlace.IsEmpty()&&Place!=S.ClosedNoticePlace)DropNotice();
+ // Riding into a building: the bike stays at its door (no riding indoors; open-air places are ridden through).
+ if(S.Riding&&IndoorsNow()){S.Riding=false;S.FreeTalkNotice=OKT(TEXT("ui.bag.parked_at_door"));S.UiShopKey.Reset();RefreshUI();}
+ if(Place.IsEmpty())return;
+ FString Why;if(!PlaceClosedNow(Place,Why)){if(!S.ClosedNoticePlace.IsEmpty())DropNotice();return;}
  // Doing something that belongs to another place, open now, whose spot lies inside this one: the park's fountain photo
  // stands in the festival plaza, closed in the morning, and 三月七's photo at 9:44 ended as "the festival is closed" (R6-244).
  if(S.ActGirl!=INDEX_NONE)if(const FOKStreetActivity* A=OKStreetFindActivity(S.ActId);A&&A->Place&&*A->Place&&Place!=A->Place){
-  FString Own;if(!PlaceClosedNow(A->Place,Own)){S.ClosedNoticePlace.Reset();return;}}
+  FString Own;if(!PlaceClosedNow(A->Place,Own)){if(!S.ClosedNoticePlace.IsEmpty())DropNotice();return;}}
  // Staff early for a shift here (within the hour): he waits inside for the doors to open, not shown out as a customer.
  {const int64 NowMinute=OKStreetMindNow(S);if(S.Store.Appointments.ContainsByPredicate([&](const FOKStreetAppointment& A){return A.Kind==TEXT("shift")&&A.Place==Place&&A.Start>=NowMinute&&A.Start-NowMinute<=60;}))return;}
  // Not open yet but opening within a quarter of an hour (they came for breakfast at 6:56): they wait, nothing closes.
@@ -1004,6 +1026,10 @@ void AOKStreetSocialScene::BuildShopPanel(const TSharedRef<SVerticalBox>& Box){
  TWeakObjectPtr<AOKStreetSocialScene> Weak(this);
  auto Button=[&](const FString& Text,TFunction<void()> Do,bool Enabled=true){return SNew(SButton).ButtonStyle(OKStreetGlassButton()).IsEnabled(Enabled).Text(FText::FromString(Text)).OnClicked_Lambda([Weak,Do](){if(Weak.IsValid())Do();return FReply::Handled();});};
  Panel->AddSlot().AutoHeight().Padding(2)[SNew(STextBlock).Text(FText::FromString(OKMsg(TEXT("ui.economy.wallet_line"), {{TEXT("cash"), S.Store.PlayerCash}, {TEXT("bag_part"), S.Store.Inventory.IsEmpty()?TEXT(""):*OKMsg(TEXT("ui.economy.bag_count_suffix"), {{TEXT("item_count"), S.Store.Inventory.Num()}})}})))];
+ // A place with nothing for him alone says what it is for (PlaceHintHere).
+ if(const FString Hint=PlaceHintHere();!Hint.IsEmpty())Panel->AddSlot().AutoHeight().Padding(2)[SNew(STextBlock).AutoWrapText(true).Text(FText::FromString(Hint))];
+ // What he carries and what he can do with it here (OKStreetSocialBag.inl).
+ if(S.Facility==INDEX_NONE){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_ShopBag);BuildBagRows(Panel);}
  // His books: read one for an hour (reading.rs), alone; with her it is the reading activities.
  {TSet<FString> Seen;auto Books=SNew(SWrapBox).UseAllottedSize(true);
   for(const FString& Id:S.Store.Inventory)if(const auto* I=S.Catalog.Find(Id);I&&I->Tags.Contains(TEXT("book"))&&!Seen.Contains(Id)){Seen.Add(Id);
@@ -1021,7 +1047,12 @@ void AOKStreetSocialScene::BuildShopPanel(const TSharedRef<SVerticalBox>& Box){
   // He walked out: the card closes with the shop.
   S.ShopOpen=false;if(S.UiMenuHolder.IsValid())S.UiMenuHolder->SetContent(SNullWidget::NullWidget);
  }
- {QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_ShopJobs);BuildJobRows(Panel);}
+ // In a room with her (the lodge's rest room) no counter: the room stands inside the hotel's box, and it offered the
+ // hotel's front-desk, bar and spa jobs (re-sweep, 2026-11-29). The room's own menu is above (ShopPlaceHere).
+ if(S.Facility==INDEX_NONE){
+  {QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_ShopJobs);BuildJobRows(Panel);}
+  {QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_ShopServices);BuildServiceRows(Panel);} // a counter of his own (OKStreetSocialServices.inl)
+ }
  if(!S.Cart.IsEmpty()){
   for(int32 Index=0;Index<S.Cart.Num();++Index){const auto& L=S.Cart[Index];const auto* I=S.Catalog.Find(L.ItemId);if(!I)continue;
    auto Row=SNew(SHorizontalBox);
@@ -1077,11 +1108,14 @@ TSharedRef<SWidget> AOKStreetSocialScene::BuildMenuCard(const FString& Title,int
   if(Item->Category==TEXT("clinic")){List->AddSlot().AutoHeight().Padding(0,3)[Row];AddClinicRows(List,*Item,Her);continue;}
   // Clothes are tried on and bought for her (OKStreetSocialWardrobe.inl).
   if(Item->Category==TEXT("clothes")){List->AddSlot().AutoHeight().Padding(0,3)[Row];AddClothesRows(List,*Item,Her);continue;}
-  if(Item->Consumable||Item->UsedOnTheSpot())
+  // A room (a rest room, a night, the spa, the family bath) is the facility they go into together: alone he paid ¥130
+  // for the lodge's rest room and nothing happened, and "takeaway" offered a spa session in a bag (re-sweep 2026-11-29).
+  const bool Room=Item->Category==TEXT("stay")||Item->Category==TEXT("spa")||Item->Category==TEXT("bath");
+  if((Item->Consumable||Item->UsedOnTheSpot())&&(!Room||Her!=INDEX_NONE))
    Row->AddSlot().AutoWidth().Padding(2,0)[Button(OKT(TEXT("ui.economy.i_want_button")),[Weak,Id](){Weak->AddToCart(Id,false);})];
   if(Her!=INDEX_NONE&&Item->Consumable)Row->AddSlot().AutoWidth().Padding(2,0)[Button(OKT(TEXT("ui.economy.order_for_her_button")),[Weak,Id](){Weak->AddToCart(Id,true);})];
   if(Item->Giftable)Row->AddSlot().AutoWidth().Padding(2,0)[Button(OKT(TEXT("ui.economy.buy_as_gift_label")),[Weak,Id](){Weak->BuyForGift(Id);})];
-  else if(Item->Consumable)Row->AddSlot().AutoWidth().Padding(2,0)[Button(OKT(TEXT("ui.economy.takeaway_label")),[Weak,Id](){Weak->BuyForGift(Id);})];
+  else if(Item->Consumable&&!Room)Row->AddSlot().AutoWidth().Padding(2,0)[Button(OKT(TEXT("ui.economy.takeaway_label")),[Weak,Id](){Weak->BuyForGift(Id);})];
   // Goods for himself (an umbrella, a comic, a notebook): bought into his bag.
   else if(Item->Category==TEXT("goods"))Row->AddSlot().AutoWidth().Padding(2,0)[Button(OKT(TEXT("ui.economy.buy_for_self_button")),[Weak,Id](){Weak->BuyForGift(Id);})];
   // What she can buy herself with him there (tag she_buys: condoms, user 2026-11-03), kept on her (items_her_buy).
@@ -1110,8 +1144,8 @@ int32 AOKStreetSocialScene::EntryCompanion(const FString& Place) const{
  const FVector& At=S.Agents[S.Target-1].Position;const FOKStreetPlace* P=OKStreetFindPlace(Place);
  return PlaceHere(At)==Place||(P&&FVector::Dist2D(P->Door,At)<1000)?S.Target:INDEX_NONE;
 }
-bool AOKStreetSocialScene::PayEntry(const FString& Place,int32 MinutesInside){
- auto& S=*State;const int32 Her=EntryCompanion(Place);const bool With=S.Manifest.Characters.IsValidIndex(Her)&&Her>0;
+bool AOKStreetSocialScene::PayEntry(const FString& Place,int32 MinutesInside,bool* bRefused){
+ auto& S=*State;if(bRefused)*bRefused=false;const int32 Her=EntryCompanion(Place);const bool With=S.Manifest.Characters.IsValidIndex(Her)&&Her>0;
  // What he is saying to her may be who pays: wait for her answer. 三月七's ticket was bought by her own lean while he
  // was saying 「门票我请」, and she answered 「说好你请的，怎么变成我自己掏钱了」 (R6-111).
  if(With&&S.FreeTalkBusy&&S.Target==Her)return false;
@@ -1124,6 +1158,7 @@ bool AOKStreetSocialScene::PayEntry(const FString& Place,int32 MinutesInside){
  bool bWait=false;if(Out->TryGetBoolField(TEXT("wait"),bWait)&&bWait)return false;if(Out->GetNumberField(TEXT("fee"))<=0)return true;
  const FString Notice=Out->GetStringField(TEXT("notice"));
  if(!Out->GetBoolField(TEXT("ok"))){
+  if(bRefused)*bRefused=true;
   if(const FOKStreetPlace* P=OKStreetFindPlace(Place)){S.Male=P->Door;S.EntryPlace.Reset();}
   S.FreeTalkNotice=Notice;S.Message=Notice;UE_LOG(LogTemp,Display,TEXT("Street entry: %s refused (%s)"),*Place,*Notice);RefreshUI();return true;}
  auto Candidate=S.Store;OKRulesTakeExt(Candidate,*Out);ApplyRulesEffects(Candidate,*Out);if(!CommitStore(MoveTemp(Candidate)))return true;FlushRulesEffects();

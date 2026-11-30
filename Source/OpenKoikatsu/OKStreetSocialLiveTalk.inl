@@ -150,7 +150,13 @@ void AOKStreetSocialScene::TickFreeTalkLive(double Now){
   // Her song (its line before it, the song, its line after) is not his silence: a nudge in its opening line had her say
   // "say something!" and the song was cut off after nine seconds (R3-233).
   // Being intimate in the one-on-one scene is not an awkward silence either: no nudge, no lost favor, no leaving.
-  const bool Waiting=S.PrivateMode.IsValid()||Talking||Singing||S.FreeTalkBusy||S.RemoteMode==1||S.OutingGirl!=INDEX_NONE||!S.FreeTalkDraft.IsEmpty()||!S.FreeTalkLivePending.IsEmpty()||S.FreeTalkLiveSpeaking||S.ClockPaused||S.FreeTalkMicOpen||S.Bluff.Active||S.Studying||!S.FreeTalkReplay.IsEmpty()||S.SoloGirl!=INDEX_NONE||(S.Pair.Partner==Partner&&(S.Pair.Read||[&S]{const FOKStreetActivity* A=S.ActId.IsEmpty()?nullptr:OKStreetFindActivity(S.ActId);
+  // Her original scripted lines (a confession, a topic, a touch, an invitation) are a scene still playing: the beats where
+  // his lines show and the gaps between her lines are not his silence. A 30 s confession ended with the next -1 only
+  // 17 s later (R16-7 check). Waiting for him to pick a topic is his turn, so that counts.
+  const bool Scripted=S.RelationshipPending||(S.CollectedActive&&!S.AwaitTopicAnswer)||S.TouchActive||S.InvitationActive;
+  // Lying down together (a nap after a lap pillow or lying down, or the night): quiet side by side is not a lull in the
+  // talk. A 30 s nap cost "player stayed silent, favor -1" (R17-6).
+  const bool Waiting=Scripted||S.SleepPhase!=0||S.PrivateMode.IsValid()||Talking||Singing||S.FreeTalkBusy||S.RemoteMode==1||S.OutingGirl!=INDEX_NONE||!S.FreeTalkDraft.IsEmpty()||!S.FreeTalkLivePending.IsEmpty()||S.FreeTalkLiveSpeaking||S.ClockPaused||S.FreeTalkMicOpen||S.Bluff.Active||S.Studying||!S.FreeTalkReplay.IsEmpty()||S.SoloGirl!=INDEX_NONE||(S.Pair.Partner==Partner&&(S.Pair.Read||[&S]{const FOKStreetActivity* A=S.ActId.IsEmpty()?nullptr:OKStreetFindActivity(S.ActId);
    // reading or studying side by side: the reading or study pose, or anything done in the library; the study button
   // (S.Studying) too: she said "each reads, don't disturb me" and then asked why he went quiet
    return A&&((A->Place&&FCString::Strcmp(A->Place,TEXT("library"))==0)||(A->FemaleClip&&(FCString::Strstr(A->FemaleClip,TEXT("read"))||FCString::Strstr(A->FemaleClip,TEXT("study")))));}()))||S.Table.ContainsByPredicate([](const FOKStreetDish& D){return D.Served&&D.Percent>0.f;})||Wall<S.FreeTalkQuietUntil; // playing cards (praying side by side, reading together, eating) is not silence, nor keeping quiet when she asked for it
@@ -307,6 +313,8 @@ void AOKStreetSocialScene::FreeTalkSendNudge(bool Leaving){
 void AOKStreetSocialScene::FreeTalkLeave(const FString& Message){
  auto& S=*State;const int32 Girl=FreeTalkPartner();S.FreeTalkLeavePending=false;S.FarewellPending=false;S.FarewellAsked=false;S.FarewellFromTalk=false;S.FreeTalkLeftAt=FPlatformTime::Seconds();
  FreeTalkLiveSet(false);
+ // Lying beside him in a nap: they get up first (the nap's own end), or she walked off while still held on the bed.
+ if(Girl!=INDEX_NONE&&S.SleepGirl==Girl&&S.SleepNap&&S.SleepPhase==2){S.SleepWake=true;TickSleep();}
  if(Girl!=INDEX_NONE){
   S.PartedAt.Add(Girl,FPlatformTime::Seconds());
   // What she was carrying to a shop for them is not ordered once they part (R5-6: a tea from the afternoon, still

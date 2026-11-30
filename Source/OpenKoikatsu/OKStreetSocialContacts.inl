@@ -119,6 +119,8 @@ void AOKStreetSocialScene::NavigateGirl(int32 Character){
  if(!State||!State->Agents.IsValidIndex(Character-1)||State->OnaniGirl==Character||State->PrivateGirl!=INDEX_NONE)return;auto& S=*State;
  // Talking or in an activity he cannot walk off: say so (as the map does) instead of accepting a route he never walks.
  if(S.Target!=INDEX_NONE||S.Pair.Partner!=INDEX_NONE||S.OutingGirl!=INDEX_NONE||S.Facility!=INDEX_NONE){S.Message=OKT(TEXT("ui.contacts.end_activity_before_nav"));S.ContactsNotice=S.Message;return;}
+ // Lying down (a nap or the night): he gets up first; it said "can't get there from here" (R17-6).
+ if(S.SleepPhase!=0){S.Message=OKT(TEXT("ui.scene.napping_no_talk"));S.ContactsNotice=S.Message;return;}
  // She is on another floor: the navigation takes the elevator (PlanNavLift, in StepNavigation).
  // A new walk: the cells the last one learned blocked were for its way round. Kept, one failed walk on civic's 5F had the
  // lift landing's cell learned blocked, and every walk from that floor after it said "no way" till the game was restarted
@@ -522,7 +524,7 @@ float AOKStreetSocialScene::StepNavigation(float Dt){
   if(Clear)Next=Goal;
  }
  FVector Delta=Next-S.Male;Delta.Z=0;const float Distance=Delta.Size();if(Distance<1)return 0;
- const float Step=FMath::Min(Distance,OKStreetMaleRunSpeed*OKStreetMoveScale()*FMath::Min(Dt,.05f)); // the speed slider
+ const float Step=FMath::Min(Distance,OKStreetMaleRunSpeed*OKStreetMoveScale()*BikeScale()*FMath::Min(Dt,.05f)); // the speed slider
  const double Now=SceneTime();
  const FVector Moved=StreetStep(S.Male,Delta/Distance,Step);
  if(Moved==S.Male){
