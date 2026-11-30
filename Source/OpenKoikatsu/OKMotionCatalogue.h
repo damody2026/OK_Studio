@@ -20,4 +20,7 @@ public:
 	// The reading of an original motion name in the reader's language, or null when the name is not in the
 	// catalogue. A zh-CN reader falls back to the Traditional reading while the installed file is still version 1.
 	static const FString* Label(const FString& Name);
+	// The same, for a caller that says which reading it wants rather than taking the reader's language: the
+	// motion-catalogue dump writes both readings into one TSV, so it cannot go through the language.
+	static const FString* LabelIn(const FString& Name, bool bSimplified);
 };

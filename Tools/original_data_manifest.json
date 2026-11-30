@@ -19,10 +19,10 @@
    "sha256": "4ebdecf3c6de40592c3e996075bea55fff4d93a160121a42df17b1df1616147a"
   },
   {
-   "bytes": 2473019,
+   "bytes": 2418239,
    "group": "body-motion-data",
    "path": "Content/IndependentResources/MotionCatalogue/MotionCatalogue.json",
-   "sha256": "6a5a5ee0ab9853e9cbaad956adc8445636b3daaf719fcb6879cfa6f6252d1f69"
+   "sha256": "85b4c9a45d432cd46f32a42a6d2a2a1c57e906d8056f583f35cbc664ec75d635"
   },
   {
    "bytes": 268963,

@@ -71,6 +71,11 @@ const TArray<FOKMotionCatalogueEntry>& FOKMotionCatalogue::Entries()
 
 const FString* FOKMotionCatalogue::Label(const FString& Name)
 {
+	return LabelIn(Name, OKReaderLanguage() == TEXT("zh-CN"));
+}
+
+const FString* FOKMotionCatalogue::LabelIn(const FString& Name, bool bSimplified)
+{
 	const FCatalogue& C = Loaded();
 	const int32* Index = C.ByName.Find(Name);
 	if (!Index)
@@ -80,6 +85,5 @@ const FString* FOKMotionCatalogue::Label(const FString& Name)
 	const FOKMotionCatalogueEntry& Entry = C.Entries[*Index];
 	// zh-CN gets its own reading when the file has one; otherwise the Traditional one, which is still a reading
 	// of the same name and better than the raw animator state.
-	const bool bSimplified = OKReaderLanguage() == TEXT("zh-CN");
 	return bSimplified && !Entry.Cn.IsEmpty() ? &Entry.Cn : &Entry.Zh;
 }

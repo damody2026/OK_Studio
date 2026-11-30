@@ -164,7 +164,7 @@ void AOKInteractionPairGameMode::ReportCatalogue()
 		SoloClips += Count;
 		for (const FString& Name : C->PreviewActor->Session.ClipNamesForSource(Source.Value))
 		{
-			Dump += FString::Printf(TEXT("solo\t%s\t%s\t%s\n"), *Source.Value, *Name, *OKMotionLabelDisplay(Name));
+			Dump += FString::Printf(TEXT("solo\t%s\t%s\t%s\n"), *Source.Value, *Name, *OKMotionLabelFromPhrases(Name, false));
 		}
 		UE_LOG(LogOKInteractionPair, Display, TEXT("Solo source %s (%s): %d clips"), *Source.Key, *Source.Value, Count);
 	}
@@ -172,7 +172,10 @@ void AOKInteractionPairGameMode::ReportCatalogue()
 	{
 		FString Json;
 		FJsonSerializer::Serialize(Row.ToSharedRef(), TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Json));
-		Dump += TEXT("pair\t") + Json + TEXT("\t") + OKMotionLabelDisplay(Row->GetStringField(TEXT("name"))) + TEXT("\n");
+		// Both readings, because the catalogue this feeds carries both and the dump runs in one language only.
+		const FString PairName = Row->GetStringField(TEXT("name"));
+		Dump += TEXT("pair\t") + Json + TEXT("\t") + OKMotionLabelFromPhrases(PairName, false)
+			+ TEXT("\t") + OKMotionLabelFromPhrases(PairName, true) + TEXT("\n");
 	}
 	FFileHelper::SaveStringToFile(Dump, *(FPaths::ProjectSavedDir() / TEXT("MotionCatalogue.tsv")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 	UE_LOG(LogOKInteractionPair, Display, TEXT("Catalogue: pair motions=%d categories=%d solo sources=%d solo clips(imported)=%d"),

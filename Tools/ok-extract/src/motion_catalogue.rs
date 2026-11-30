@@ -153,7 +153,7 @@ fn group_for_cat(cat: &str) -> &'static str {
     match cat { "a" => "H・愛撫", "h" | "h3" => "H・奉仕", "s" | "s3" => "H・插入", _ => "H・其他" }
 }
 
-fn family_label(fam: &str, pair_zh: &HashMap<String, String>, r: Reading) -> (String, &'static str) {
+fn family_label(fam: &str, pair_zh: &HashMap<String, (String, String)>, r: Reading) -> (String, &'static str) {
     // kh<cat>_<sex>[_<rest>]
     if let Some(after) = fam.strip_prefix("kh") {
         if let Some(us) = after.find('_') {
@@ -167,7 +167,8 @@ fn family_label(fam: &str, pair_zh: &HashMap<String, String>, r: Reading) -> (St
                         let sx = sx.to_string();
                         let s = sex(&sx);
                         if rest.is_some() {
-                            if let Some(pair) = pair_zh.get(fam) {
+                            if let Some((tw, cn)) = pair_zh.get(fam) {
+                                let pair: &str = if r == Reading::Cn { cn } else { tw };
                                 return (format!("{pair}{}", if s.is_empty() { String::new() } else { format!("({s})") }), group_for_cat(cat));
                             }
                         }
@@ -208,7 +209,7 @@ fn family_label(fam: &str, pair_zh: &HashMap<String, String>, r: Reading) -> (St
     (fam.to_owned(), "日常")
 }
 
-fn label(name: &str, pair_zh: &HashMap<String, String>, r: Reading) -> (String, &'static str) {
+fn label(name: &str, pair_zh: &HashMap<String, (String, String)>, r: Reading) -> (String, &'static str) {
     let Some((fam, rest)) = name.split_once(" / ") else { return (name.to_owned(), "日常") };
     let Some((layer, state)) = rest.split_once('.') else { return (name.to_owned(), "日常") };
     let (famz, group) = family_label(fam, pair_zh, r);
@@ -225,12 +226,16 @@ fn label(name: &str, pair_zh: &HashMap<String, String>, r: Reading) -> (String, 
 /// Builds the catalogue JSON from the dump TSV. Returns (json, motion count, untranslated token report).
 pub fn build(tsv: &str) -> Result<(String, usize, String), String> {
     let rows: Vec<Vec<&str>> = tsv.lines().map(|l| l.split('\t').collect()).collect();
-    let mut pair_zh = HashMap::new();
+    // The pair layer's names are not built here: the dump writes them, from OKMotionLabelZh.cpp's table. It writes
+    // both readings (column 3 Traditional, column 4 Simplified); an older dump has only column 3, and then the
+    // Simplified reader sees the Traditional reading of that layer, as it did before 2026-12-01.
+    let mut pair_zh: HashMap<String, (String, String)> = HashMap::new();
     for r in rows.iter().filter(|r| r[0] == "pair" && r.len() > 2) {
         let j: serde_json::Value = serde_json::from_str(r[1]).map_err(|e| format!("pair row: {e}"))?;
+        let reading = (r[2].to_owned(), r.get(3).unwrap_or(&r[2]).to_string());
         for key in ["female_motion", "male_motion"] {
             let motion = j[key].as_str().ok_or_else(|| format!("pair row without {key}"))?;
-            pair_zh.insert(motion.to_owned(), r[2].to_owned());
+            pair_zh.insert(motion.to_owned(), reading.clone());
         }
     }
     let mut seen = HashSet::new();
@@ -289,7 +294,7 @@ mod tests {
     use super::*;
     #[test]
     fn labels_follow_the_vocabulary() {
-        let pairs = HashMap::from([("khs_f_00".to_owned(), "正常位".to_owned())]);
+        let pairs = HashMap::from([("khs_f_00".to_owned(), ("正常位".to_owned(), "正常位".to_owned()))]);
         let tw = |n: &str| label(n, &pairs, Reading::Tw);
         assert_eq!(tw("custom_pose / Base Layer.Fmannequin_00"), ("自訂姿勢｜女模特兒・00".to_owned(), "自訂姿勢"));
         assert_eq!(tw("khs_f_00 / Base Layer.M_SLoop").0, "正常位(女)｜M型・強循環");
@@ -305,7 +310,7 @@ mod tests {
     /// The same motions read in Simplified. The group is a sort key, not a word on screen, so it does not change.
     #[test]
     fn the_simplified_reading_is_the_simplified_one() {
-        let pairs = HashMap::from([("khs_f_00".to_owned(), "正常位".to_owned())]);
+        let pairs = HashMap::from([("khs_f_00".to_owned(), ("正常位".to_owned(), "正常位".to_owned()))]);
         let cn = |n: &str| label(n, &pairs, Reading::Cn);
         assert_eq!(cn("custom_pose / Base Layer.Fmannequin_00"), ("自定姿势｜女模特儿・00".to_owned(), "自訂姿勢"));
         assert_eq!(cn("khs_f_00 / Base Layer.M_SLoop").0, "正常位(女)｜M型・强循环");
