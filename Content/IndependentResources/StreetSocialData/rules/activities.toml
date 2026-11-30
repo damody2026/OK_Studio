@@ -231,7 +231,7 @@ name = "在飯店六樓景觀客房坐著聊天"
 place = "hotel"
 kind = "pair"
 code = 1
-anchor = "room6"
+anchor = "tv_sofa"
 
 [[activity]]
 id = "girls_lounge"
@@ -1593,7 +1593,7 @@ name = "在保健室陪她休息"
 place = "infirmary"
 kind = "pair"
 code = 1
-anchor = "bed|desk"
+anchor = "desk|bed"
 feed = { energy = 10 }
 
 [[activity]]
