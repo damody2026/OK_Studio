@@ -2,6 +2,47 @@
 
 這份紀錄供 `HANDOFF2.md` 的實作與驗證使用。每次出現錯誤、視覺退步或錯誤推論，當次增列一筆：寫明變更、可重現的症狀、已證實與仍待查的原因、回退／修正、下一次試驗前的檢查。未證實的原因不得寫成結論；保留診斷圖片與 log 路徑。正式截圖只放在 `Saved/Screenshots` 根目錄，失敗圖放 `Saved/DebugShots`。
 
+## 2026-11-30　配對男角頭髮全黑：先前「`_GlossColor` 沒接上」的診斷是看錯材質路徑
+
+症狀：讀卡器載入男性伴侶（`D:/KoikatuSunshinezz/UserData/chara/male/KK_224305.png`）後，他的頭髮是一塊
+**完全沒有明暗的純黑**（截圖 `Saved/OKControl/shots/56304-0001.png`，髮區 28,000 個像素裡 25,507 個
+正好是 `(0,0,0)`）；同一個畫面裡女角的頭髮正常。卡片自己的 Maker 預覽圖裡，這顆頭是**黑髮加明顯的灰藍高光**。
+
+**上一輪的診斷錯了**：那時讀的是 `KKPreviewActor.cpp` 手搭的程序生成材質（`_HairGloss` 紅通道進
+Specular、沒有套 `_GlossColor`），但讀卡器走的是**烘好的共用材質**——`Docs/ERROR_LOG.md` 11-27 那條
+（環境光）已經寫過同一個教訓，我又踩一次。開 `OK_MATERIAL_BINDING_AUDIT=1` 看實際綁定才知道：頭髮走
+`ForgeHair`／`ForgeHairFront`（recipe 5／6），這兩個家族的 uniform 表裡**根本沒有 `_GlossColor`**
+（它只在 Koikano 家族有），原作 `ChaControl.ChangeSettingHairGlossColor` 對這個 shader 也是空打。
+
+**量到的事實**（都可重跑）：
+
+- 這顆頭髮大部分是**當成配件穿的髮網格**（`accessory_*_cf_hair_*`），真正的髮位只有一個
+  `hair_b_108`。審計裡 `hair_b_108` 的 `_Color` 是 0.0196（卡片 `endColor` 0.15 的線性值，對的），
+  配件那十個是 0 或 0.032。
+- 卡片的髮色本身就很深：`hair part 0 id=108 base=[0,0,0] start=[0,0,0] end=[0.15,0.15,0.15]`
+  （`OK_DIAG=1`）。`pick_hair_color` 用 `endColor` 把 base／start 補成 0.15，所以髮位是對的。
+- 那十個配件 `role=1`（rendNormal，`OK_ACCCOLOR=1` 新增的 `ACCROLE` 那行），照 `ChangeAccessoryColor`
+  取卡片自己的配件顏色，結果是黑。原作程式（`kks_decomp/Assembly-CSharp/ChaControl.cs:2598`）也是
+  只替 rendNormal／rendAlpha／rendHair 列到的 renderer 上色，沒列到的保留 bundle 原值，和我們一致。
+- **整場 `_HairGloss` 綁定次數是 0**（男女都是）。男卡 `glossId=5`，原作清單 433 的第 5 筆
+  `main_tex="0"`、`MainTexAB="0"`，根本沒有貼圖；女卡 `glossId=1` 會載到 `cf_hair_sharp`。
+  髮的 prefab 自己也沒有 `_HairGloss` 槽（`tex_slots` 只有 `_ColorMask`、`_DetailMask`）。
+
+**這一輪改的**（都還沒能和原作實機對照，所以不算結案）：
+
+- `set_selected_hair_gloss` 原本在沒選到貼圖時把 mesh 既有的 `_HairGloss` **清掉**。原作
+  `ChangeSettingHairGlossMask` 的第一行是 `if (sex == 0 && 1 == exType) return;`——Ex 男（配對場景用的
+  那個）整個不碰，髮料自己帶的遮罩留著。照這條補上例外，並新解析 `ChaFileParameter.exType`。
+  這張卡的髮料本來就沒有 `_HairGloss`，所以這條**沒有改變這張卡的畫面**，是照原作補的正確性。
+- 診斷工具：`OK_MATERIAL_BINDING_AUDIT` 多印 `_GlossColor`、`_LineColor`、`_Color2`、`_Color3` 與
+  非 KKUTS 家族的貼圖清單；`OK_DIAG` 在髮光澤查不到時印出清單裡有哪些 id 與那筆的 `main_tex`；
+  `OK_ACCCOLOR` 多印每個配件 renderer 算出來的 role 與 use_hint 的四張清單長度。
+
+**仍未解釋**：`_Color`／`_Color2`／`_Color3` 全 0、`_HairGloss` 也沒有時，原作 Maker 預覽圖裡那層灰藍
+高光是哪一項畫出來的。純乘法的項在 `_Color=0` 下一定是 0，所以它必然來自不乘 `_Color` 的那段
+（`_SpeclarHeight`／`_rimpower`／`_rimV`）。下一步要在原作遊戲裡開同一張卡對照，或用
+`OK_SHARED_PARAM_DUMP` 逐段比 `ForgeHairProgram.inl`，**不要再從手搭材質那條路推**。
+
 ## 2026-11-30　把標籤搬進文字表時，讀卡器變成每一列都去問一次規則 DLL
 
 詳細屬性的名字從 `label`（一句寫死的繁體）改成 `label_ids`（一段一個 id）之後，開卡會卡在

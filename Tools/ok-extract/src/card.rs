@@ -69,6 +69,10 @@ pub struct CardInfo {
     pub nail_color: [f32; 4],
     /// ChaFileParameter.sex: 0 = male, 1 = female (ChaInfo/ChaControl).
     pub sex: i32,
+    /// ChaFileParameter.exType: the male variant (1 = the "Ex" male the paired scenes use; females are always 0).
+    /// ChaControl.ChangeSettingHairGlossMask leaves `_HairGloss` alone for that male, so his hair keeps the gloss
+    /// mask its own bundle ships.
+    pub ex_type: i32,
     /// Custom.body.typeBone (0 = vanilla bone layout).
     pub type_bone: i32,
     /// The Pushup setting of the garments this outfit wears, already in `shape_body` (`unpushed_body` before it). A
@@ -2316,6 +2320,7 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
         nail_color: [1.0, 1.0, 1.0, 1.0],
         // Viewer targets female cards (Character.CreateFemale -> sex 1).
         sex: 1,
+        ex_type: 0,
         type_bone: 0,
         nip_stand_rate: 0.0,
         pushup: None,
@@ -2438,6 +2443,7 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
                 info.firstname = map_get(&val, "firstname").map(as_str).unwrap_or_default();
                 info.nickname = map_get(&val, "nickname").map(as_str).unwrap_or_default();
                 info.sex = map_get(&val, "sex").map(as_i32).unwrap_or(info.sex);
+                info.ex_type = map_get(&val, "exType").map(as_i32).unwrap_or(info.ex_type);
                 info.personality = map_get(&val, "personality").map(as_i32).unwrap_or(info.personality);
                 info.birth_day = map_get(&val, "birthDay").map(as_i32).unwrap_or(info.birth_day);
                 if let Some(pitch) = map_get(&val, "voicePitch").or_else(|| map_get(&val, "voiceRate")) {

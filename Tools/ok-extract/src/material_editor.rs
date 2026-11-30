@@ -274,10 +274,27 @@ pub(crate) fn selected_hair_gloss_texture(
             return Some(result);
         }
     }
+    if std::env::var("OK_DIAG").is_ok() {
+        let ids=|c:&ChaListCatalog|{let mut v:Vec<i32>=c.entries().filter(|e|e.category_no==433).map(|e|e.id).collect();v.sort();v};
+        eprintln!("ok-extract: hair gloss id={} not found (vanilla 433 ids {:?}, mods {:?})",
+            card.hair_gloss_id, ids(vanilla), ids(mods));
+        for (what,c) in [("vanilla",vanilla),("mods",mods)] {
+            if let Some(e)=c.get(433,card.hair_gloss_id) {
+                eprintln!("ok-extract:   {what} entry main_tex={:?} MainTexAB={:?} zip={:?}",
+                    e.main_tex, e.info("MainTexAB"), e.extra.get("__zip"));
+            }
+        }
+    }
     None
 }
 
-pub(crate) fn set_selected_hair_gloss(meshes: &mut [ExtractedMesh], gloss: Option<&[u8]>) {
+/// ChaControl.ChangeSettingHairGlossMask: every hair renderer takes the gloss mask the card's `glossId` picked --
+/// `SetTexture(_HairGloss, texHairGloss)`, null included, so a card whose id names nothing ends up with no mask.
+/// The one exception is its first line, `if (sex == 0 && 1 == exType) return;`: the Ex male (the one the paired
+/// scenes use) is never touched, so his hair keeps the mask its own bundle ships. Without that exception his hair
+/// loses every highlight, and a dark-haired male reads as one flat black shape (2026-11-30).
+pub(crate) fn set_selected_hair_gloss(meshes: &mut [ExtractedMesh], gloss: Option<&[u8]>, card: Option<&CardInfo>) {
+    if card.is_some_and(|c| c.sex == 0 && c.ex_type == 1) { return; }
     for mesh in meshes {
         let hair_shader = mesh.mat.as_ref().is_some_and(|m|
             is_native_hair_shader(&m.shader)) || mesh.hair_shader_hint;

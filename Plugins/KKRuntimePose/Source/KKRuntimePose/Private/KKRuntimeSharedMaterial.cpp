@@ -383,7 +383,8 @@ bool OKPrepareRuntimeSharedMaterialBinding(const FKKRuntimeMaterialPart& P,const
  if(!Outline && !FPlatformMisc::GetEnvironmentVariable(TEXT("OK_MATERIAL_BINDING_AUDIT")).IsEmpty()){
   FString Audit;
   for(const auto& V:B.Vectors)
-   if(V.Key==TEXT("_ambientshadowG")||V.Key==TEXT("_ShadowColor")||V.Key==TEXT("_Color")||V.Key==TEXT("_LightColor0"))
+   if(V.Key==TEXT("_ambientshadowG")||V.Key==TEXT("_ShadowColor")||V.Key==TEXT("_Color")||V.Key==TEXT("_LightColor0")
+    ||V.Key==TEXT("_GlossColor")||V.Key==TEXT("_LineColor")||V.Key==TEXT("_Color2")||V.Key==TEXT("_Color3"))
     Audit+=FString::Printf(TEXT(" %s=%s"),*V.Key.ToString(),*V.Value.ToString());
   Audit+=FString::Printf(TEXT(" _KanoVerShift=%.3f"),B.Scalars.FindRef(TEXT("_KanoVerShift")));
   // KKUTS (UTS2) decides lit / shade from these and the textures it was given (2026-11-28, C039's tops all in shade).
@@ -394,6 +395,7 @@ bool OKPrepareRuntimeSharedMaterialBinding(const FKKRuntimeMaterialPart& P,const
     if(const FLinearColor* V=B.Vectors.Find(Name))Audit+=FString::Printf(TEXT(" %s=%s"),Name,*V->ToString());
    Audit+=TEXT(" textures=");for(const auto& T:B.Textures)Audit+=T.Key.ToString()+TEXT(",");
   }
+  if(!bKKUTSOrKKUSS){Audit+=TEXT(" textures=");for(const auto& T:B.Textures)Audit+=T.Key.ToString()+TEXT(",");}
   UE_LOG(LogTemp,Display,TEXT("OK material binding part=%s recipe=%d%s"),*P.Name,int32(Recipe),*Audit);
  }
  if(!Outline&&OKRuntimeSharedMaterialUsesVertexAmbient(Recipe))

@@ -1610,7 +1610,7 @@ pub(crate) fn extract_session_from_info(
                     let (mut meshes, part_skel) = meshes_for_entry_shake(
                         game_root, zip_path.map(|p| p.as_path()), &dummy, shake_enabled);
                     if role.contains("hair") && !role.contains("acc") {
-                        set_selected_hair_gloss(&mut meshes, selected_hair_gloss.as_ref().map(|g|g.0.as_slice()));
+                        set_selected_hair_gloss(&mut meshes, selected_hair_gloss.as_ref().map(|g|g.0.as_slice()), parsed_card.as_ref());
                         if (101..=104).contains(&resolve.category_no) {set_hair_part_materials(&mut meshes,&card.hair_parts[(resolve.category_no-101) as usize]);}
                     }
                     apply_me_material_copies(&mut meshes, &card.me_copies, outfit, role, Some(&resolve.property));
@@ -1679,7 +1679,7 @@ pub(crate) fn extract_session_from_info(
             let (mut meshes, part_skel) = meshes_for_entry_shake(game_root, zip_path.map(|p|p.as_path()), &entry,
                 !(101..=104).contains(&resolve.category_no)||!card.hair_parts[(resolve.category_no-101) as usize].no_shake);
             if role.contains("hair") && !role.contains("acc") {
-                set_selected_hair_gloss(&mut meshes, selected_hair_gloss.as_ref().map(|g|g.0.as_slice()));
+                set_selected_hair_gloss(&mut meshes, selected_hair_gloss.as_ref().map(|g|g.0.as_slice()), parsed_card.as_ref());
             }
             let display = if resolve.name.is_empty() {
                 entry.name.clone()
@@ -1792,7 +1792,7 @@ pub(crate) fn extract_session_from_info(
             let role = role_for_category(cat, &property);
             let (mut meshes, part_skel) = meshes_for_entry_shake(
                 game_root, zip_path.as_deref(), &entry, !card.hair_parts[i].no_shake);
-            set_selected_hair_gloss(&mut meshes, selected_hair_gloss.as_ref().map(|g|g.0.as_slice()));
+            set_selected_hair_gloss(&mut meshes, selected_hair_gloss.as_ref().map(|g|g.0.as_slice()), parsed_card.as_ref());
             set_hair_part_materials(&mut meshes,&card.hair_parts[i]);
             apply_me_material_copies(&mut meshes, &card.me_copies, outfit, role, Some(&property));
             let name = if display.is_empty() {

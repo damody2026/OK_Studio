@@ -786,6 +786,17 @@ pub(crate) fn color_accessory_meshes(
         } else {
             0
         };
+        if std::env::var("OK_ACCCOLOR").is_ok() {
+            eprintln!("ok-extract: ACCROLE {} cat={} role={role} known={known} ids={:?} hint(normal={} alpha={} hair={} custom={} rendacc={} hairC={} accC={})",
+                m.name, entry.category_no, m.renderer_ids,
+                use_hint.as_ref().map(|u|u.normal.len()).unwrap_or(0),
+                use_hint.as_ref().map(|u|u.alpha.len()).unwrap_or(0),
+                use_hint.as_ref().map(|u|u.hair.len()).unwrap_or(0),
+                use_hint.as_ref().map(|u|u.custom_hair.len()).unwrap_or(0),
+                use_hint.as_ref().map(|u|u.rend_accessory.len()).unwrap_or(0),
+                use_hint.as_ref().map(|u|u.has_hair_component).unwrap_or(false),
+                use_hint.as_ref().map(|u|u.has_accessory_component).unwrap_or(false));
+        }
         let mut cols = [
             mat_color(&m, color_key[0]),
             mat_color(&m, color_key[1]),
