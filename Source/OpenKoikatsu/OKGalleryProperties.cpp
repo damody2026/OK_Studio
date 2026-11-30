@@ -38,18 +38,28 @@ namespace {
 // (walkthrough UI-4). It also draws an option that has only a `label_id` (the sleeve and H-group choices), which read
 // as blank before this.
 FString PropertyLabel(const TSharedPtr<FJsonObject>& Property){return OKReaderLabelOf(Property);}
-UButton* PropertyButton(UWidgetTree* Tree,UHorizontalBox* Row,const FString& Label){auto* B=Tree->ConstructWidget<UButton>();auto* T=Tree->ConstructWidget<UTextBlock>();T->SetText(FText::FromString(Label));T->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",16));B->SetContent(T);Row->AddChildToHorizontalBox(B)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));return B;}
+UButton* PropertyButton(UWidgetTree* Tree,UHorizontalBox* Row,const FString& Label,UTextBlock** Said=nullptr){auto* B=Tree->ConstructWidget<UButton>();auto* T=Tree->ConstructWidget<UTextBlock>();T->SetText(FText::FromString(Label));T->SetFont(FCoreStyle::GetDefaultFontStyle("Regular",16));B->SetContent(T);Row->AddChildToHorizontalBox(B)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));if(Said)*Said=T;return B;}
 }
 void UOKCharacterController::BuildPropertyControls(UVerticalBox* Parent){
- auto* Nav=WidgetTree->ConstructWidget<UHorizontalBox>();PropertyButton(WidgetTree,Nav,OKReaderT(TEXT("reader.props.title")))->OnClicked.AddDynamic(this,&UOKCharacterController::OnOpenProperties);Parent->AddChild(Nav);
+ PropertyFixedLabels.Reset();
+ // Each of these is built once; Remember keeps its id so RefreshPropertyFixedLabels can say it again.
+ UTextBlock* Said=nullptr;
+ auto Remember=[this,&Said](const TCHAR* Id){if(Said)PropertyFixedLabels.Add(TPair<FString,TObjectPtr<UTextBlock>>(Id,Said));Said=nullptr;};
+ auto* Nav=WidgetTree->ConstructWidget<UHorizontalBox>();PropertyButton(WidgetTree,Nav,OKReaderT(TEXT("reader.props.title")),&Said)->OnClicked.AddDynamic(this,&UOKCharacterController::OnOpenProperties);Remember(TEXT("reader.props.title"));Parent->AddChild(Nav);
  PropertyPanel=WidgetTree->ConstructWidget<UVerticalBox>();PropertyPanel->SetVisibility(ESlateVisibility::Collapsed);Parent->AddChild(PropertyPanel);
- auto* Actions=WidgetTree->ConstructWidget<UHorizontalBox>();PropertyButton(WidgetTree,Actions,OKReaderT(TEXT("reader.props.apply")))->OnClicked.AddDynamic(this,&UOKCharacterController::OnApplyProperties);PropertyButton(WidgetTree,Actions,OKReaderT(TEXT("reader.props.undo_all")))->OnClicked.AddDynamic(this,&UOKCharacterController::OnResetProperties);PropertyPanel->AddChild(Actions);
+ auto* Actions=WidgetTree->ConstructWidget<UHorizontalBox>();PropertyButton(WidgetTree,Actions,OKReaderT(TEXT("reader.props.apply")),&Said)->OnClicked.AddDynamic(this,&UOKCharacterController::OnApplyProperties);Remember(TEXT("reader.props.apply"));PropertyButton(WidgetTree,Actions,OKReaderT(TEXT("reader.props.undo_all")),&Said)->OnClicked.AddDynamic(this,&UOKCharacterController::OnResetProperties);Remember(TEXT("reader.props.undo_all"));PropertyPanel->AddChild(Actions);
  PropertySearch=WidgetTree->ConstructWidget<UEditableTextBox>();PropertySearch->SetHintText(FText::FromString(OKReaderT(TEXT("reader.props.search"))));PropertySearch->OnTextChanged.AddDynamic(this,&UOKCharacterController::OnPropertySearch);PropertyPanel->AddChild(PropertySearch);
- auto* Pages=WidgetTree->ConstructWidget<UHorizontalBox>();PropertyButton(WidgetTree,Pages,OKReaderT(TEXT("reader.props.prev_page")))->OnClicked.AddDynamic(this,&UOKCharacterController::OnPropertyPrev);PropertyPageText=WidgetTree->ConstructWidget<UTextBlock>();Pages->AddChild(PropertyPageText);PropertyButton(WidgetTree,Pages,OKReaderT(TEXT("reader.props.next_page")))->OnClicked.AddDynamic(this,&UOKCharacterController::OnPropertyNext);PropertyPanel->AddChild(Pages);
+ auto* Pages=WidgetTree->ConstructWidget<UHorizontalBox>();PropertyButton(WidgetTree,Pages,OKReaderT(TEXT("reader.props.prev_page")),&Said)->OnClicked.AddDynamic(this,&UOKCharacterController::OnPropertyPrev);Remember(TEXT("reader.props.prev_page"));PropertyPageText=WidgetTree->ConstructWidget<UTextBlock>();Pages->AddChild(PropertyPageText);PropertyButton(WidgetTree,Pages,OKReaderT(TEXT("reader.props.next_page")),&Said)->OnClicked.AddDynamic(this,&UOKCharacterController::OnPropertyNext);Remember(TEXT("reader.props.next_page"));PropertyPanel->AddChild(Pages);
  PropertyStatus=WidgetTree->ConstructWidget<UTextBlock>();PropertyStatus->SetAutoWrapText(true);PropertyPanel->AddChild(PropertyStatus);
  PropertyColorTarget=WidgetTree->ConstructWidget<UOKComboBoxString>();PropertyColorTarget->OnSelectionChanged.AddDynamic(this,&UOKCharacterController::OnPropertyColorTarget);PropertyPanel->AddChild(PropertyColorTarget);
  auto* ColorRow=WidgetTree->ConstructWidget<UHorizontalBox>();PropertyColorHex=WidgetTree->ConstructWidget<UEditableTextBox>();PropertyColorHex->SetHintText(FText::FromString(OKReaderT(TEXT("reader.props.hex_hint"))));PropertyColorHex->OnTextCommitted.AddDynamic(this,&UOKCharacterController::OnPropertyColorHex);ColorRow->AddChildToHorizontalBox(PropertyColorHex)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));auto* SwatchSize=WidgetTree->ConstructWidget<USizeBox>();SwatchSize->SetWidthOverride(42);SwatchSize->SetHeightOverride(28);PropertyColorSwatch=WidgetTree->ConstructWidget<UBorder>();SwatchSize->SetContent(PropertyColorSwatch);ColorRow->AddChild(SwatchSize);PropertyPanel->AddChild(ColorRow);
  auto* Height=WidgetTree->ConstructWidget<USizeBox>();Height->SetHeightOverride(420);PropertyPanel->AddChild(Height);auto* Scroll=WidgetTree->ConstructWidget<UScrollBox>();Height->SetContent(Scroll);PropertyRows=WidgetTree->ConstructWidget<UVerticalBox>();Scroll->AddChild(PropertyRows);
+}
+// The property page's fixed words, said again after a language change (the rows go through RebuildPropertyRows).
+void UOKCharacterController::RefreshPropertyFixedLabels(){
+ for(const auto& Pair:PropertyFixedLabels)if(Pair.Value)Pair.Value->SetText(FText::FromString(OKReaderT(Pair.Key)));
+ if(PropertySearch)PropertySearch->SetHintText(FText::FromString(OKReaderT(TEXT("reader.props.search"))));
+ if(PropertyColorHex)PropertyColorHex->SetHintText(FText::FromString(OKReaderT(TEXT("reader.props.hex_hint"))));
 }
 void UOKCharacterController::OnOpenProperties(){
  if(MaterializeAppearance([](UOKCharacterController* G){G->OnOpenProperties();}))return;

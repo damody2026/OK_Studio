@@ -204,7 +204,19 @@ static void Page(UOKCharacterController* G,FOKCharacterMCPState& S,const FMCPRow
   if(!Query.IsEmpty()&&!Key.Contains(Query)&&!L.Contains(Query))continue;
   if(Count>=int32(Offset)&&Rows.Num()<int32(Limit)){
    if(!bFromTable)Rows.Add(P);
-   else{auto Said=MakeShared<FJsonObject>(*O);Said->SetStringField(TEXT("label"),L);Rows.Add(MakeShared<FJsonValueObject>(Said));}
+   else{
+    auto Said=MakeShared<FJsonObject>(*O);Said->SetStringField(TEXT("label"),L);
+    // A choice row's options have their own ids (the physics solvers, the sleeve kinds): the screen says them
+    // in the reader's language, so the answer must too -- a caller picking by `label` would otherwise be
+    // reading one language while the screen shows another.
+    const TArray<TSharedPtr<FJsonValue>>* Options=nullptr;
+    if(Said->TryGetArrayField(TEXT("options"),Options)&&Options){
+     FMCPRows Spoken;
+     for(const auto& Option:*Options){const auto Ob=Option->AsObject();if(!Ob.IsValid()){Spoken.Add(Option);continue;}
+      auto Copy=MakeShared<FJsonObject>(*Ob);Copy->SetStringField(TEXT("label"),OKReaderLabelOf(Ob));Spoken.Add(MakeShared<FJsonValueObject>(Copy));}
+     Said->SetArrayField(TEXT("options"),Spoken);
+    }
+    Rows.Add(MakeShared<FJsonValueObject>(Said));}
   }
   ++Count;
  }

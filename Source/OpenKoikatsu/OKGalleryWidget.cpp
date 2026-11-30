@@ -263,6 +263,7 @@ void UOKCharacterController::RefreshGalleryLabels()
 	// The hand combos' first row (跟隨動作) and every 手勢 N under it.
 	RefreshHandControls();
 	// The property page draws its own rows, its page counter and its status line from what is loaded.
+	RefreshPropertyFixedLabels();
 	if(PropertyRows)RebuildPropertyControls();
 	// Every animation source carries a word in front of its own name, and the labels remembered against
 	// their source paths are in the old language: each row is turned back into its source and written again.

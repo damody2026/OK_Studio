@@ -58,6 +58,34 @@ struct FStyleControl { const TCHAR* Key; const TCHAR* LabelId; float Min; float 
   `LightingPresetKey()` 認得舊的中文名並就地升級。新的設定一開始就存 key。
 - **`.dui` 裡的預設字**：`.dui` 留一個看得懂的預設，開機與換語言時由 `RefreshChromeLabels()` 覆寫。
 
+### 資料那一側送 id，不送字（ok-extract → 讀卡器 → MCP）
+
+畫面上的字不只來自程式，也來自 **`ok-extract` 回的資料**：素材格每一種 target 的名字、詳細屬性 4,384 格
+的名字、外掛列與物理列。那些名字以前是 Rust 裡寫死的繁體，換語言不會跟著換
+（[RUST_SIDE_I18N_PLAN_20261129.md](RUST_SIDE_I18N_PLAN_20261129.md)）。規矩和程式那一側一樣：
+
+- **Rust 不翻**。每一列帶 `label_id`（名字是一句）或 `label_ids`（名字是路徑接出來的，一段一個 id，
+  讀卡器用「／」接起來），`label` 留著當文字表沒有該 id 時的 fallback。
+- **名字裡的變數走 `label_args`**（`配件欄 {n}：{category}`）。參數的值**自己是 id 時先解一層**
+  （`category: "reader.appearance.acs_hair"`），所以兩百個配件格在每個語言的表裡只佔一列。
+  一段自己要參數時，那一段寫成 `{"id":…,"args":{…}}`。
+- **讀卡器只有一支 `OKReaderLabelOf`**（`OKReaderText.h`）：`label_ids` → `label_id` → `label` 都吃。
+  畫面上要名字的地方（`TargetLabel`、`PropertyLabel`）都走它。
+- **MCP 回的是身分**：`key` 才是拿來比對、寫回、當鍵用的東西，`label_id`／`label_ids` 原樣附在列裡
+  讓呼叫端自己查表；`label` 這一欄回的是**當前語言的字**，給人看與 `query` 比對用，**不要當鍵**。
+  （[READER_UI_APPEARANCE_API.md](READER_UI_APPEARANCE_API.md) 第 1 節有實際的列長什麼樣。）
+- **不要用名字反推身分**。拆掉過三處：用「：」切出「配件欄 1」、把分類當成「：」後面那串字、
+  目錄載完選「眉毛種類」是寫死的中文比對。都改成用 `key` 或 `category` 的編號。
+- **守門在 Rust 這一側**：`appearance::label_id_tests` 與 `appearance::properties::label_id_tests`
+  ——每個 id 三份表都要有，`reader.prop.*` 連反向也查（沒人畫的列也算錯）。
+
+### 一句話問好幾千次：`OKReaderT` 有快取
+
+詳細屬性一頁 2,190 列，每列的名字是三到四段 id，而且篩選與分頁會對**全部**列算一次名字——一次重建
+就是上萬次進 `ok_rules.dll`，開卡會卡好幾分鐘（2026-11-30，[ERROR_LOG.md](ERROR_LOG.md)）。
+`OKReaderT` 現在把每個 id 的結果記住，換語言時整個清掉。加新的 id 不用管這件事，但**把一句話換成一串
+id 的時候，想一下呼叫它的那個迴圈跑幾次**。
+
 ### 不要留 `OKReaderT` 回傳字串的指標
 
 `OKReaderT` 回傳的是 `FString`。`*OKReaderT(...)` 只在同一個完整運算式裡有效，當場傳給 `SetText`／`AddOption` 沒問題；寫進活過這一行的表格或成員就是**懸垂指標**（2026-11-28：物理後端下拉
@@ -190,7 +218,7 @@ if(OKReaderSetLanguage(*Value))
 
 | | |
 |---|---|
-| 文字表 `reader.*` id（三語一致） | 1191 |
+| 文字表 `reader.*` id（三語一致） | 1196 |
 | 還寫死在程式裡的中文 | 1354 條，**全部都判過不搬**，分成下面六類 |
 
 | 類別 | 幾條 | 為什麼不搬，影響是什麼 |

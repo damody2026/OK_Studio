@@ -3494,6 +3494,11 @@ solver_chaos = "Chaos PBD"
 solver_jolt = "Jolt 5.6（開發版限定）"
 solver_mujoco = "MuJoCo 3.15（開發版限定）"
 solver_verlet = "原作 DynamicBone（原始 Verlet）"
+accessory_slot_n = "飾品欄 {n}"
+color_layer_n = "顏色層 {n}"
+me_material = "材質 {name}"
+me_renderer = "網格 {name}"
+me_property = "屬性 {name}"
 
 [reader.properties]
 plugin_group_rows = "{group}（{count, plural, other {# 項}}）"

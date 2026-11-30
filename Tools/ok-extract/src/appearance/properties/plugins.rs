@@ -62,15 +62,35 @@ fn section(name:&str)->Option<&'static PluginSection>{PLUGIN_SECTIONS.iter().fin
 /// an outfit missing) still lands on the same field. Array steps stay `a<index>`: a list's entries are this card's own
 /// items (MaterialEditor's per-renderer edits), and the property list is read again for every card.
 fn map_step(k:&Value,i:usize)->String{match (k.as_str(),k.as_i64()){(Some(s),_) if !s.is_empty()&&!s.contains('.')=>format!("@{s}"),(None,Some(n))=>format!("#{n}"),_=>format!("m{i}")}}
-fn xml_rows(xml:&str,outfit:usize)->Result<Vec<(String,String,String,std::ops::Range<usize>)>,String>{
+/// One MoreAccessories row: its key, the Traditional Chinese name (the fallback), the text-table ids that name
+/// it (one per 「／」 segment, the reader joins them) and the value with its place in the XML.
+type XmlRow=(String,String,Vec<J>,String,std::ops::Range<usize>);
+fn xml_rows(xml:&str,outfit:usize)->Result<Vec<XmlRow>,String>{
  let doc=roxmltree::Document::parse(xml).map_err(|e|e.to_string())?;let mut out=Vec::new();let mut slot=20;
  for node in doc.descendants().filter(|n|n.has_tag_name("accessory")&&n.ancestors().any(|a|a.has_tag_name("accessorySet")&&a.attribute("type").and_then(|s|s.parse::<usize>().ok())==Some(outfit))){
-  for a in node.attributes(){let n=a.name();let label=if n=="parentKey"{"綁定骨架".into()}else if n=="noShake"{"停止擺動".into()}else if let Some(k)=n.strip_prefix("color"){if k.len()!=2{continue;}let c=match &k[1..]{"r"=>"紅","g"=>"綠","b"=>"藍","a"=>"透明度",_=>continue};format!("顏色層 {}／{c}",k[..1].parse::<usize>().unwrap_or(0)+1)}else if let Some(k)=n.strip_prefix("addMove"){if k.len()!=3{continue;}let group=k[..1].parse::<usize>().map_err(|_|"變形組錯誤")?;let ty=k[1..2].parse::<usize>().map_err(|_|"變形種類錯誤")?;if group>1||ty>2{continue;}let axis=match &k[2..]{"x"=>"橫軸","y"=>"縱軸","z"=>"深度",_=>continue};format!("第 {} 組／{}／{axis}",group+1,["位置（公分）","旋轉（度）","縮放"][ty])}else{continue;};
-   out.push((format!("{slot}.{n}"),format!("飾品欄 {}／{label}",slot+1),a.value().to_string(),a.range_value()));
+  for a in node.attributes(){let n=a.name();
+   let (label,mut ids)=if n=="parentKey"{("綁定骨架".to_string(),vec![J::from("reader.prop.parentKey")])}
+   else if n=="noShake"{("停止擺動".to_string(),vec![J::from("reader.prop.noShake")])}
+   else if let Some(k)=n.strip_prefix("color"){if k.len()!=2{continue;}
+    let channel=match &k[1..]{"r"=>0,"g"=>1,"b"=>2,"a"=>3,_=>continue};
+    let layer=k[..1].parse::<usize>().unwrap_or(0)+1;
+    (format!("顏色層 {}／{}",layer,["紅","綠","藍","透明度"][channel]),
+     vec![json!({"id":"reader.prop.color_layer_n","args":{"n":layer}}),J::from(["reader.prop.r","reader.prop.g","reader.prop.b","reader.prop.a"][channel])])}
+   else if let Some(k)=n.strip_prefix("addMove"){if k.len()!=3{continue;}
+    let group=k[..1].parse::<usize>().map_err(|_|"變形組錯誤")?;let ty=k[1..2].parse::<usize>().map_err(|_|"變形種類錯誤")?;
+    if group>1||ty>2{continue;}
+    let axis=match &k[2..]{"x"=>0,"y"=>1,"z"=>2,_=>continue};
+    (format!("第 {} 組／{}／{}",group+1,["位置（公分）","旋轉（度）","縮放"][ty],["橫軸","縱軸","深度"][axis]),
+     vec![json!({"id":"reader.prop.group_n","args":{"n":group+1}}),
+      J::from(["reader.prop.addmove_pos","reader.prop.addmove_rot","reader.prop.addmove_scl"][ty]),
+      J::from(["reader.prop.x","reader.prop.y","reader.prop.z"][axis])])}
+   else{continue;};
+   ids.insert(0,json!({"id":"reader.prop.accessory_slot_n","args":{"n":slot+1}}));
+   out.push((format!("{slot}.{n}"),format!("飾品欄 {}／{label}",slot+1),ids,a.value().to_string(),a.range_value()));
   }slot+=1;
  }Ok(out)
 }
-fn visit(v:&Value,path:&str,labels:&str,color:bool,outfit:usize,out:&mut Vec<J>){visit_with(v,path,labels,color,outfit,out,None)}
+fn visit(v:&Value,path:&str,labels:&str,ids:&[J],color:bool,outfit:usize,out:&mut Vec<J>){visit_with(v,path,labels,ids,color,outfit,out,None)}
 /// The largest integer anywhere under `v` (a `_state` list of `[start, stop]` pairs), 0 when there is none.
 fn max_int(v:&Value)->i64{match v{Value::Integer(_)=>v.as_i64().unwrap_or(0),Value::Array(a)=>a.iter().map(max_int).max().unwrap_or(0),_=>0}}
 /// Integer fields offered as rows, by name, with their hard bounds `(min, max)`. Only these: the other integers in
@@ -98,28 +118,40 @@ fn int_spec(name:&str,path:&str,v:&Value,binding:Option<i64>)->Option<(i64,i64)>
 /// left the old `visit()`-only Map／Array arms of this match in front of these two, which the compiler reported as
 /// unreachable patterns and which silently dropped every integer row (2026-11-27, Docs/ERROR_LOG.md). One Map arm,
 /// one Array arm — do not let a merge grow a second pair.
-fn visit_with(v:&Value,path:&str,labels:&str,color:bool,outfit:usize,out:&mut Vec<J>,int:Option<(i64,i64)>){
+fn visit_with(v:&Value,path:&str,labels:&str,ids:&[J],color:bool,outfit:usize,out:&mut Vec<J>,int:Option<(i64,i64)>){
+ let chain=|extra:&[J]|->Vec<J>{let mut v=ids.to_vec();v.extend_from_slice(extra);v};
  match v{
   // MaterialEditor keeps every outfit's clothes (ObjectType 1) and accessory (2) entries in one list: only the edited
   // outfit's can change the preview, so the others are not offered (an edit there showed no change at all).
   Value::Map(m) if {let int=|key:&str|m.iter().find(|(k,_)|k.as_str()==Some(key)).and_then(|(_,v)|v.as_i64());matches!(int("ObjectType"),Some(1|2))&&int("CoordinateIndex").is_some_and(|c|c!=outfit as i64)}=>{},
-  Value::Map(m)=>{let mut context=labels.to_string();for(key,title)in [("MaterialName","材質"),("RendererName","網格"),("Property","屬性")]{if let Some(s)=m.iter().find(|(k,_)|k.as_str()==Some(key)).and_then(|(_,v)|v.as_str()){context.push_str(&format!("／{title} {s}"));}}let binding=m.iter().find(|(k,_)|k.as_str()==Some("_binding")).and_then(|(_,v)|v.as_i64());for(i,(k,v))in m.iter().enumerate(){let name=k.as_str().map(str::to_string).unwrap_or_else(||k.to_string());if name.to_ascii_lowercase().contains("texture")||name.ends_with("Original") {continue;}visit_with(v,&format!("{path}.{}",map_step(k,i)),&format!("{context}／{}",label(&name)),color||name.to_ascii_lowercase().contains("color"),outfit,out,int_spec(&name,path,v,binding))}},
+  Value::Map(m)=>{let mut context=labels.to_string();let mut context_ids=ids.to_vec();
+   for(key,title,id)in [("MaterialName","材質","reader.prop.me_material"),("RendererName","網格","reader.prop.me_renderer"),("Property","屬性","reader.prop.me_property")]{
+    if let Some(s)=m.iter().find(|(k,_)|k.as_str()==Some(key)).and_then(|(_,v)|v.as_str()){
+     context.push_str(&format!("／{title} {s}"));
+     // The name after the word is this card's own data (a material, a renderer), so it rides in as an argument.
+     context_ids.push(json!({"id":id,"args":{"name":s}}));}}
+   let binding=m.iter().find(|(k,_)|k.as_str()==Some("_binding")).and_then(|(_,v)|v.as_i64());
+   for(i,(k,v))in m.iter().enumerate(){let name=k.as_str().map(str::to_string).unwrap_or_else(||k.to_string());if name.to_ascii_lowercase().contains("texture")||name.ends_with("Original") {continue;}
+    let mut deeper=context_ids.clone();deeper.push(label_id(&name));
+    visit_with(v,&format!("{path}.{}",map_step(k,i)),&format!("{context}／{}",label(&name)),&deeper,color||name.to_ascii_lowercase().contains("color"),outfit,out,int_spec(&name,path,v,binding))}},
   // An integer spec reaches into lists (`_state`'s pairs), never into a nested map.
-  Value::Array(a)=>for(i,v)in a.iter().enumerate(){visit_with(v,&format!("{path}.a{i}"),&format!("{labels}／{}",if color&&a.len()==4{["紅","綠","藍","透明度"][i].into()}else{format!("{}",i+1)}),color,outfit,out,int)},
-  Value::Binary(b)=>if let Some(v)=unpack(b){visit(&v,&format!("{path}.packed"),labels,color,outfit,out)},
-  Value::Integer(_)=>if let (Some((lo,hi)),Some(n))=(int,v.as_i64()){out.push(json!({"key":path,"label":labels,"kind":"number","integer":true,"decimals":0,"value":n,"min":lo,"max":hi,"limit_min":lo,"limit_max":hi}));},
+  Value::Array(a)=>for(i,v)in a.iter().enumerate(){
+   let (word,id)=if color&&a.len()==4{(["紅","綠","藍","透明度"][i].to_string(),J::from(["reader.prop.r","reader.prop.g","reader.prop.b","reader.prop.a"][i]))}else{(format!("{}",i+1),J::from(format!("{}",i+1)))};
+   visit_with(v,&format!("{path}.a{i}"),&format!("{labels}／{word}"),&chain(&[id]),color,outfit,out,int)},
+  Value::Binary(b)=>if let Some(v)=unpack(b){visit(&v,&format!("{path}.packed"),labels,ids,color,outfit,out)},
+  Value::Integer(_)=>if let (Some((lo,hi)),Some(n))=(int,v.as_i64()){out.push(json!({"key":path,"label":labels,"label_ids":ids,"kind":"number","integer":true,"decimals":0,"value":n,"min":lo,"max":hi,"limit_min":lo,"limit_max":hi}));},
   // MaterialEditor stores a float override's `Value` as a string (`MaterialFloatProperty`, MaterialEditorCharaController
   // 107–140), and a renderer switch as "True"／"False". Offered as the number／bool it holds — never as free text —
   // and written back as a string (`replace`). Other strings stay out: their type is not known here.
   Value::String(s) if path.starts_with("plugins.MaterialEditor.")&&path.ends_with(".@Value")=>{
    let Some(s)=s.as_str() else{return};
-   if let Ok(n)=s.trim().parse::<f64>(){if n.is_finite(){out.push(json!({"key":path,"label":labels,"kind":"number","value":n,"stored_as":"string"}));}}
-   else if s.eq_ignore_ascii_case("true")||s.eq_ignore_ascii_case("false"){out.push(json!({"key":path,"label":labels,"kind":"bool","value":s.eq_ignore_ascii_case("true"),"stored_as":"string"}));}
+   if let Ok(n)=s.trim().parse::<f64>(){if n.is_finite(){out.push(json!({"key":path,"label":labels,"label_ids":ids,"kind":"number","value":n,"stored_as":"string"}));}}
+   else if s.eq_ignore_ascii_case("true")||s.eq_ignore_ascii_case("false"){out.push(json!({"key":path,"label":labels,"label_ids":ids,"kind":"bool","value":s.eq_ignore_ascii_case("true"),"stored_as":"string"}));}
   },
-  Value::String(s)=>if let Some(xml)=s.as_str().filter(|s|s.trim_start().starts_with('<')){if let Ok(rows)=xml_rows(xml,outfit){for(key,label,raw,_)in rows {let (kind,value)=if key.ends_with("parentKey"){("parent",json!(raw))}else if key.ends_with("noShake"){("bool",json!(raw.eq_ignore_ascii_case("true")))}else{let Ok(n)=raw.parse::<f64>()else{continue};(if key.contains("color"){"color"}else{"number"},json!(n))};out.push(json!({"key":format!("{path}.xml.{key}"),"label":format!("{labels}／{label}"),"kind":kind,"value":value}));}}},
-  Value::F32(n)=>out.push(json!({"key":path,"label":labels,"kind":if color{"color"}else{"number"},"value":n})),
-  Value::F64(n)=>out.push(json!({"key":path,"label":labels,"kind":if color{"color"}else{"number"},"value":n})),
-  Value::Boolean(n)=>out.push(json!({"key":path,"label":labels,"kind":"bool","value":n})),
+  Value::String(s)=>if let Some(xml)=s.as_str().filter(|s|s.trim_start().starts_with('<')){if let Ok(rows)=xml_rows(xml,outfit){for(key,label,row_ids,raw,_)in rows {let (kind,value)=if key.ends_with("parentKey"){("parent",json!(raw))}else if key.ends_with("noShake"){("bool",json!(raw.eq_ignore_ascii_case("true")))}else{let Ok(n)=raw.parse::<f64>()else{continue};(if key.contains("color"){"color"}else{"number"},json!(n))};out.push(json!({"key":format!("{path}.xml.{key}"),"label":format!("{labels}／{label}"),"label_ids":chain(&row_ids),"kind":kind,"value":value}));}}},
+  Value::F32(n)=>out.push(json!({"key":path,"label":labels,"label_ids":ids,"kind":if color{"color"}else{"number"},"value":n})),
+  Value::F64(n)=>out.push(json!({"key":path,"label":labels,"label_ids":ids,"kind":if color{"color"}else{"number"},"value":n})),
+  Value::Boolean(n)=>out.push(json!({"key":path,"label":labels,"label_ids":ids,"kind":"bool","value":n})),
   _=>{}
  }
 }
@@ -135,7 +167,7 @@ pub(super)fn catalog(blocks:&BTreeMap<String,Vec<u8>>,outfit:usize,out:&mut Vec<
   // Chinese literal glued onto every row (which no translation pass would ever find).
   let first=out.len();
   // Keyed by the plugin's identity (`plugins.MaterialEditor.…`), never by where its section sits in this card's KKEx.
-  visit(v,&format!("plugins.{}",s.id),"",false,outfit,out);
+  visit(v,&format!("plugins.{}",s.id),"",&[],false,outfit,out);
   for p in out[first..].iter_mut(){
    p["group_id"]=json!(s.title_id);p["plugin"]=json!(s.plugin);
    if let Some(l)=p["label"].as_str().map(|l|l.trim_start_matches('／').to_string()){p["label"]=json!(l);}
@@ -154,7 +186,7 @@ fn replace(v:&mut Value,path:&str,value:&Value,outfit:usize)->Result<(),String>{
  };return Ok(());}
  let (head,rest)=path.split_once('.').unwrap_or((path,""));
  if head=="packed" {let b=v.as_slice().ok_or("模組二進位格式錯誤")?;let mut decoded=unpack(b).ok_or("模組資料無法解碼")?;replace(&mut decoded,rest,value,outfit)?;*v=Value::Binary(encode(&decoded)?);return Ok(());}
- if head=="xml" {let xml=v.as_str().ok_or("模組 XML 格式錯誤")?;let rows=xml_rows(xml,outfit)?;let (_,_,_,range)=rows.into_iter().find(|r|r.0==rest).ok_or("找不到額外飾品欄位")?;let raw=match value {Value::String(s)=>s.as_str().ok_or("骨架字串錯誤")?.to_string(),Value::Boolean(b)=>b.to_string(),_=>value.to_string()};let escaped=raw.replace('&',"&amp;").replace('<',"&lt;").replace('"',"&quot;").replace('\'',"&apos;");let mut xml=xml.to_string();xml.replace_range(range,&escaped);*v=xml.into();return Ok(());}
+ if head=="xml" {let xml=v.as_str().ok_or("模組 XML 格式錯誤")?;let rows=xml_rows(xml,outfit)?;let (_,_,_,_,range)=rows.into_iter().find(|r|r.0==rest).ok_or("找不到額外飾品欄位")?;let raw=match value {Value::String(s)=>s.as_str().ok_or("骨架字串錯誤")?.to_string(),Value::Boolean(b)=>b.to_string(),_=>value.to_string()};let escaped=raw.replace('&',"&amp;").replace('<',"&lt;").replace('"',"&quot;").replace('\'',"&apos;");let mut xml=xml.to_string();xml.replace_range(range,&escaped);*v=xml.into();return Ok(());}
  if let Some(name)=head.strip_prefix('@'){
   let child=match v {Value::Map(m)=>m.iter_mut().find(|(k,_)|k.as_str()==Some(name)).map(|(_,v)|v),_=>None}.ok_or_else(||format!("模組欄位不存在：{name}"))?;
   return replace(child,rest,value,outfit);
@@ -260,5 +292,35 @@ pub(super)fn patch(blocks:&mut BTreeMap<String,Vec<u8>>,changes:&BTreeMap<String
  #[test]fn extra_accessory_xml_preserves_unknown_attributes_and_other_outfits(){
   let xml="<root><accessorySet type=\"0\"><accessory parentKey=\"a_n_head\" color0r=\"0.5\" addMove01x=\"0\" unknown=\"keep\" /></accessorySet><accessorySet type=\"1\"><accessory color0r=\"0.9\" /></accessorySet></root>";
   let mut v=Value::from(xml);replace(&mut v,"xml.20.color0r",&Value::F32(0.25),0).unwrap();replace(&mut v,"xml.20.addMove01x",&Value::F32(90.),0).unwrap();let s=v.as_str().unwrap();assert!(s.contains("color0r=\"0.25\""));assert!(s.contains("unknown=\"keep\""));assert!(s.contains("color0r=\"0.9\""));assert!(s.contains("addMove01x=\"90\""));
+ }
+}
+
+#[cfg(test)]
+mod xml_label_tests {
+ use super::*;
+ /// A MoreAccessories row names itself with ids, not with the Traditional Chinese it also carries. Checked here
+ /// because the slots only exist on a card that has them: the walkthrough card has none, so nothing on screen
+ /// would have caught a wrong chain (2026-11-30).
+ #[test]
+ fn a_more_accessories_row_names_itself_with_ids(){
+  let xml="<root><accessorySet type=\"0\"><accessory parentKey=\"a_n_head\" color1g=\"0.5\" addMove01z=\"1\" /></accessorySet></root>";
+  let rows=xml_rows(xml,0).unwrap();
+  let row=|k:&str|rows.iter().find(|r|r.0.ends_with(k)).unwrap_or_else(||panic!("no {k} row in {:?}",rows.iter().map(|r|r.0.clone()).collect::<Vec<_>>())).clone();
+  let slot=json!({"id":"reader.prop.accessory_slot_n","args":{"n":21}});
+
+  let (key,label,ids,value,_)=row("parentKey");
+  assert_eq!(key,"20.parentKey");
+  assert_eq!(value,"a_n_head");
+  assert_eq!(label,"飾品欄 21／綁定骨架","the fallback keeps the words it always had");
+  assert_eq!(ids,vec![slot.clone(),J::from("reader.prop.parentKey")]);
+
+  let (_,label,ids,_,_)=row("color1g");
+  assert_eq!(label,"飾品欄 21／顏色層 2／綠");
+  assert_eq!(ids,vec![slot.clone(),json!({"id":"reader.prop.color_layer_n","args":{"n":2}}),J::from("reader.prop.g")]);
+
+  let (_,label,ids,_,_)=row("addMove01z");
+  assert_eq!(label,"飾品欄 21／第 1 組／旋轉（度）／深度");
+  assert_eq!(ids,vec![slot,json!({"id":"reader.prop.group_n","args":{"n":1}}),
+   J::from("reader.prop.addmove_rot"),J::from("reader.prop.z")]);
  }
 }

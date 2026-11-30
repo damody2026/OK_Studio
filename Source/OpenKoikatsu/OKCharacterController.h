@@ -159,6 +159,7 @@ public:
  void BuildAppearanceControls(class UVerticalBox* Parent);
  void BuildPropertyControls(class UVerticalBox* Parent);
  void RebuildPropertyControls();
+ void RefreshPropertyFixedLabels();
  void SetEditorProperty(const FString& Key,TSharedPtr<FJsonValue> Value);
  void ResetEditorProperty(const FString& Key);
  UFUNCTION() void OnOpenProperties();
@@ -197,6 +198,9 @@ public:
  int32 PropertyPage=0;
  int32 PropertyMatches=0;
  UPROPERTY() TObjectPtr<class UTextBlock> PropertyPageText;
+ // The property page's own buttons and hints, built once: said again when the language changes (they used to
+ // stay in the language just left -- RefreshGalleryLabels rebuilds the rows, not these). Id, then the widget.
+ TArray<TPair<FString, TObjectPtr<class UTextBlock>>> PropertyFixedLabels;
  UFUNCTION() void OnPropertyColorTarget(FString Option,ESelectInfo::Type SelectionType);
  UFUNCTION() void OnPropertyColorHex(const FText& Text,ETextCommit::Type CommitType);
  void RefreshPropertyColor();

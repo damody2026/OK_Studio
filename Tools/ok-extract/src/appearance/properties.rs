@@ -499,6 +499,9 @@ mod label_id_tests {
    "reader.prop.phys_hair_other","reader.prop.phys_body","reader.prop.phys_clothes","reader.prop.phys_accessory_n",
    "reader.prop.phys_default","reader.prop.phys_default_accessory"]{asked.insert(id.into());}
   for s in crate::px::Solver::ALL {asked.insert(super::properties::physics::solver_label_id_for_test(s).into());}
+  // The MoreAccessories rows and MaterialEditor's own context words (properties/plugins.rs).
+  for id in ["reader.prop.accessory_slot_n","reader.prop.color_layer_n","reader.prop.me_material",
+   "reader.prop.me_renderer","reader.prop.me_property"]{asked.insert(id.into());}
   for (lang,have) in &tables {
    for id in &asked {assert!(have.contains(id),"{lang} has no {id}");}
    let spare:Vec<_>=have.iter().filter(|id|!asked.contains(*id)).collect();

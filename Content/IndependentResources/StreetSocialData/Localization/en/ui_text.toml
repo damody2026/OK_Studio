@@ -3493,6 +3493,11 @@ solver_chaos = "Chaos PBD"
 solver_jolt = "Jolt 5.6 (development builds only)"
 solver_mujoco = "MuJoCo 3.15 (development builds only)"
 solver_verlet = "Original DynamicBone (plain Verlet)"
+accessory_slot_n = "Accessory slot {n}"
+color_layer_n = "Colour layer {n}"
+me_material = "Material {name}"
+me_renderer = "Renderer {name}"
+me_property = "Property {name}"
 
 [reader.properties]
 plugin_group_rows = "{group} ({count, plural, one {# row} other {# rows}})"
