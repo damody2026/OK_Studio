@@ -4633,7 +4633,10 @@ static void OKStreetCityMirrorFace(AActor* Scene,int32 Slots,const FVector& Eye,
 // line, next to the lens, and filled the photo. Each point of a wide picture is a thing at some distance along the way
 // and some way off to the side; the lens may not go so far back that the thing comes into the middle of its frame. Only
 // things at body height count (the floor and the ceiling in the frame are fine), and the two of them are not pictured.
-static float OKStreetLensRoom(AActor* Owner,const FVector& From,const FVector& To,const TArray<FVector>& Bodies){
+// Below: how far under From a thing still counts. Sitting at a table only their heads matter: the post office's little
+// table between them was 10 cm under the point between their heads and counted as in the way all round (62 cm of room
+// in every direction, the view stuck to her back).
+static float OKStreetLensRoom(AActor* Owner,const FVector& From,const FVector& To,const TArray<FVector>& Bodies,float Below=140.f){
  static TWeakObjectPtr<USceneCaptureComponent2D> Cap;static TWeakObjectPtr<UTextureRenderTarget2D> Depth;
  if(!Owner)return FLT_MAX;constexpr int32 Size=48;
  if(!Cap.IsValid()||Cap->GetOwner()!=Owner||!Depth.IsValid()){
@@ -4652,15 +4655,18 @@ static float OKStreetLensRoom(AActor* Owner,const FVector& From,const FVector& T
  if(!Resource||!Resource->ReadFloat16Pixels(Pixels)||Pixels.Num()!=Size*Size)return FLT_MAX;
  const FVector Fwd=Look.Vector(),Right=FRotationMatrix(Look).GetUnitAxis(EAxis::Y),Up=FRotationMatrix(Look).GetUnitAxis(EAxis::Z);
  constexpr float Middle=.35f; // what is inside this share of the frame's half width hides them
- float Room=FLT_MAX;
+ float Room=FLT_MAX;FVector Nearest=FVector::ZeroVector;
  for(int32 Y=0;Y<Size;++Y)for(int32 X=0;X<Size;++X){const float Z=Pixels[Y*Size+X].R.GetFloat();if(Z<=1.f||Z>=50000.f)continue;
   const float Sx=(2.f*(X+.5f)/Size-1.f),Sy=-(2.f*(Y+.5f)/Size-1.f); // tan 45 = 1
   const FVector At=Eye+Fwd*Z+Right*(Sx*Z)+Up*(Sy*Z);
-  if(At.Z<From.Z-140.f||At.Z>From.Z+90.f)continue; // the floor and the ceiling
+  if(At.Z<From.Z-Below||At.Z>From.Z+90.f)continue; // the floor and the ceiling
   // The two of them (the scene's own props, the teddy bear among them, stay in the picture).
-  if(Bodies.ContainsByPredicate([&At](const FVector& B){return FVector::DistSquared2D(At,B)<45.f*45.f&&At.Z>B.Z-20.f&&At.Z<B.Z+200.f;}))continue;
+  // Their feet and their heads (and the middle): sitting, the body leans away from where they stand, and at the post office
+  // her own back was the thing in the way in every direction (62 cm all round).
+  if(Bodies.ContainsByPredicate([&At](const FVector& B){return FVector::DistSquared2D(At,B)<45.f*45.f&&At.Z>B.Z-150.f&&At.Z<B.Z+200.f;}))continue;
   const float Along=float(FVector::DotProduct(At-From,Dir)),Aside=float(FVector::Dist(At,From+Dir*Along));
-  if(Along<=0.f)continue;Room=FMath::Min(Room,Along+Aside/Middle);}
+  if(Along<=0.f)continue;if(Along+Aside/Middle<Room){Room=Along+Aside/Middle;Nearest=At;}}
+ if(Room<FLT_MAX)UE_LOG(LogTemp,Display,TEXT("Street camera: nearest in the way at %s (from %s, along %.0f)"),*Nearest.ToCompactString(),*From.ToCompactString(),float(FVector::DotProduct(Nearest-From,Dir)));
  return Room;
 }
 
@@ -5047,23 +5053,40 @@ void AOKStreetSocialScene::Tick(float Dt){
   // At an activity's spot by a wall (the department store's teddy bear, the snack bar's window seat) the lens closed in to
   // his back and the view was his bag (activity audit 11-09): pulled under 40% of its distance, the way round them with
   // the most room is taken instead (a quarter, half or three quarters round), kept until it is blocked too.
-  if(OKStreetCityMode()&&S.Pair.Partner!=INDEX_NONE){static float Turn=0.f;static int32 For=INDEX_NONE;if(For!=S.Pair.Partner){For=S.Pair.Partner;Turn=0.f;}
+  // Talking with her standing still counts too: in the S10 clothes shop she was half behind the fitting room's door frame
+  // (places audit 2026-12-01). Walking and talking does not: the pair moves on before a turned view would help.
+  static FVector StillAt(FLT_MAX);static double StillSince=0;
+  if(FVector::DistSquared2D(StillAt,S.Male)>30.f*30.f){StillAt=S.Male;StillSince=FPlatformTime::Seconds();}
+  const int32 LensWith=S.Pair.Partner!=INDEX_NONE?S.Pair.Partner:(S.Target!=INDEX_NONE&&FPlatformTime::Seconds()-StillSince>.5?S.Target:INDEX_NONE);
+  if(OKStreetCityMode()&&LensWith!=INDEX_NONE&&S.Agents.IsValidIndex(LensWith-1)){static float Turn=0.f;static int32 For=INDEX_NONE;
+   // A photo and the talk after it are framed differently: the turn the photo at the S10 shop's mirror needed put the talk's
+   // view behind the fitting room's door frame.
+   const int32 ForNow=LensWith*2+(S.Pair.Partner!=INDEX_NONE);if(For!=ForNow){For=ForNow;Turn=0.f;}
    // What is seen in each direction (OKStreetLensRoom), asked once per 10 degrees of view and kept while the pair stays
    // within half a metre of where it was asked: one small picture, not one a frame.
    static TMap<int32,float> Seen;static FVector SeenAt(FLT_MAX);static int32 SeenFor=INDEX_NONE;
-   if(SeenFor!=S.Pair.Partner||FVector::DistSquared(SeenAt,Pivot)>50.f*50.f){SeenFor=S.Pair.Partner;SeenAt=Pivot;Seen.Reset();}
+   // Somewhere new starts from the view it was framed for: the turn kept from the post office's table made the photo at the
+   // teddy bear a view of their backs.
+   if(SeenFor!=ForNow||FVector::DistSquared(SeenAt,Pivot)>50.f*50.f){if(FVector::DistSquared(SeenAt,Pivot)>300.f*300.f)Turn=0.f;SeenFor=ForNow;SeenAt=Pivot;Seen.Reset();}
    auto Try=[&](float T,FVector& Out){const FRotator V(S.Pitch,S.Yaw+T,0);const FVector W=Pivot-V.Vector()*S.Distance+FRotationMatrix(V).GetUnitAxis(EAxis::Y)*(S.Pair.Conversation()?-120.f:110.f);FHitResult H;
     Out=GetWorld()->SweepSingleByChannel(H,Pivot,W,FQuat::Identity,ECC_WorldStatic,FCollisionShape::MakeSphere(8),Query)?H.Location:W;
     {const int32 Key=FMath::RoundToInt(FRotator::NormalizeAxis(S.Yaw+T)/10.f);float* Room=Seen.Find(Key);
-     if(!Room){Room=&Seen.Add(Key,OKStreetLensRoom(this,Pivot,W,{S.Male,S.Agents[S.Pair.Partner-1].Position}));UE_LOG(LogTemp,Display,TEXT("Street camera: seen room toward yaw %.0f: %.0f cm (wanted %.0f)"),S.Yaw+T,*Room==FLT_MAX?-1.f:*Room,float(FVector::Dist(Pivot,W)));}
-     const float Clear=*Room-30.f;if(Clear<FVector::Dist(Pivot,Out))Out=Pivot+(W-Pivot).GetSafeNormal()*FMath::Max(Clear,40.f);}
+     if(!Room){TArray<FVector> Bodies{S.Male,S.Agents[LensWith-1].Position};FVector Head;
+      if((OKGetCrowdRuntimeBonePosition(this,0,TEXT("cm_j_head"),Head)||OKGetCrowdRuntimeBonePosition(this,0,TEXT("cf_j_head"),Head))&&!Head.ContainsNaN()){Bodies.Add(Head);Bodies.Add((Head+S.Male)*.5f);}
+      if(OKGetCrowdRuntimeBonePosition(this,LensWith,TEXT("cf_j_head"),Head)&&!Head.ContainsNaN()){Bodies.Add(Head);Bodies.Add((Head+S.Agents[LensWith-1].Position)*.5f);}
+      // From what the lens looks at (Focus), not the point it circles (Pivot): talking, it looks at her from beside him,
+      // and measured from between them the door frame of the S10 shop's fitting room beside her line of sight was missed.
+      Room=&Seen.Add(Key,OKStreetLensRoom(this,Focus,W,Bodies,S.Pair.Partner!=INDEX_NONE&&S.Pair.Conversation()?5.f:140.f));UE_LOG(LogTemp,Display,TEXT("Street camera: seen room toward yaw %.0f: %.0f cm (wanted %.0f)"),S.Yaw+T,*Room==FLT_MAX?-1.f:*Room,float(FVector::Dist(Focus,W)));}
+     const float Clear=*Room-30.f;if(Clear<FVector::Dist(Focus,Out))Out=Focus+(W-Focus).GetSafeNormal()*FMath::Max(Clear,40.f);}
     // A prop without collision (the Christmas tree: the photo's view was all branches) counts as no room at all.
     if(OKStreetBlockedPoint(Out,10.f))return 0.f;return float(FVector::Dist(Pivot,Out));};
    FVector Best;float Room=Try(Turn,Best);
    // The way round nearest the one the shot was framed for that has room enough, before the one with the most room: the
    // most room at the optician was behind his back, and she was hidden by him (places audit 2026-12-01). Straight behind
    // before the sides: side by side at a mirror, a view from the side puts one of them behind the other.
-   if(Room<S.Distance*.4f){float MostRoom=Room;FVector Most=Best;float MostTurn=Turn;bool Found=false;
+   // Talking (no pair) looks for another way round sooner: at 43% of its distance the S10 shop's fitting room door frame,
+   // off the middle of the view but less than a metre from the lens, filled half the picture.
+   if(Room<S.Distance*(S.Pair.Partner==INDEX_NONE?.6f:.4f)){float MostRoom=Room;FVector Most=Best;float MostTurn=Turn;bool Found=false;
     for(const float T:{0.f,40.f,-40.f,180.f,150.f,-150.f,80.f,-80.f,120.f,-120.f}){FVector C;const float R=Try(T,C);
      if(R>=S.Distance*.6f){Room=R;Best=C;Turn=T;Found=true;break;}if(R>MostRoom+50.f){MostRoom=R;Most=C;MostTurn=T;}}
     if(!Found){Room=MostRoom;Best=Most;Turn=MostTurn;}}
