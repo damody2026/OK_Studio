@@ -423,7 +423,13 @@ impl<'a, 's> PushCtx<'a, 's> {
                 }
             }
             let is_kkuts = mesh.mat.as_ref().is_some_and(|m| crate::is_kkuts_shader(&m.shader));
-            if source_program || is_kkuts || allow_me_color || native_hair_color || is_glasses {
+            // A clothes material MaterialEditor switched to a Studio item shader (main_item_studio, _alpha; xukmi's
+            // Plus versions) samples _Color.._Color3 live through its ColorMask, so the card's ME colours have to reach
+            // the material: before 2026-12-01 they did not, and the prefab's own _Color (red for the china dresses)
+            // tinted the create texture — C074, C078, C079, C085, C087, C089 red where the game draws them with the
+            // card's white _Color (CrowdAPNG rescan, Saved/Reports/yvonne-20261130/rescan/FINDINGS.md).
+            let me_studio_item = mesh.mat.as_ref().is_some_and(|m| { let family = shader_family(&m.shader); family.contains("main_item_studio") && !family.contains("_add") });
+            if source_program || is_kkuts || allow_me_color || native_hair_color || is_glasses || me_studio_item {
                 if let Some(overrides)=me_color {
                     if let (Some(ot),Some(s),Some(mat))=(me_object_type(role),me_slot(role,property.as_deref()),mesh.mat.as_mut()) {
                         let material=crate::card::me_mat_key(&mat.name);

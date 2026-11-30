@@ -8786,3 +8786,12 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 - 同一天補上 1 對 1：讀卡器進 1 對 1 時讀卡器畫面整個收起來，那段紅字跟著看不到，而 H 面板（`OKInteractionMode.cpp` 自己再開一次規則、失敗也只寫 log）一樣滿是 id。現在 1 對 1 改用同一個 `OKReaderRulesProblem()`（同一份規則、同一個原因），H 面板在提示列下方另起一行紅字常駐（不用提示列：每個動作都會覆寫它）。反面測試同樣用 `OK_RULES_TUNING`，在實機的 1 對 1 場景確認。
 - 掃過 `Source/` 其他「規則打不開就退回」的地方：街區打不開規則走 `OKStreetRulesFatal`，畫面中央顯示錯誤後結束，本來就會講；galgame 的 presenter 打不開時退回舊對話框（一個能用的舊介面，不是 id），不算這一類；Plugins 不用文字表。沒有第三處。
 **以後怎麼擋**：「某個東西載不進來，就退回顯示預設值／id」的地方，退回之外一定要在畫面上講出來；只寫 log 等於沒講。尤其是退回後的樣子看起來像正常但沒做完的介面時。
+
+## 2026-12-01：ME 換成 Studio 道具 shader 的旗袍，一律畫成 prefab 的紅色
+
+- 現象：CrowdAPNG 重掃，C074、C078、C079、C085、C087、C089 的旗袍原作是粉／淡紫／紫／藍，我們全是紅。C082（ME 換成 `main_item`）、C088（沒換）是對的。
+- 以為：卡片換的貼圖或色遮罩我們沒套上。CPU 端烤出來的 create 貼圖其實是粉色，沒錯。
+- 實際：`main_item_studio_alpha` 會再拿 `_Color.._Color3` 經 ColorMask 混一次。卡片的 ME 把 `_Color` 改成白色，但 `push.rs` 只對 `source_program`（含 `main_item`、不含 `main_item_studio*`）等幾類套 ME 顏色，於是 `_Color` 留在 prefab 的紅 (sRGB 0.934, 0.494, 0.494)。原作 Maker 材質表：這 6 張 `_Color` 白，C092、C093 是 prefab 的紅——它們看起來對只是碰巧。
+- 修正：ME 顏色覆寫也套到 Studio 道具 family（`main_item_studio`、`_alpha` 與 xukmi Plus 版，不含 `_add`）的衣服材質。修後讀卡器 `OK_SHARED_DUMP` 量到 `_Color` 為白，8 張加 C082、C088 對照都和原作同色（`Saved/Reports/yvonne-20261130/rescan/qipao_fix/sheet_after.png`）。
+
+**教訓**：材質換了 shader，就要確認那個 shader 會讀的每個屬性都有照卡套上；`OK_SHARED_DUMP=<部件名>` 能直接看讀卡器餵給材質的值，比對 Maker 材質表就分得出是貼圖還是參數。
