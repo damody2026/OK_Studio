@@ -8752,3 +8752,11 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 - 審計 101 張：14 張有同樣的欄位，要從原始卡重轉（細節在 `Docs/CARD_READER_DEVELOPMENT.md`「StripAll 之後跨類別取錯衣服」）。
 
 **教訓**：照 id 找清單項目的後備路徑，不能跨類別；StripAll 留下的 id 的意思是「本類別的這個 id」。改了 OK 卡會問的問題時，先確認舊卡的 `okLt` 答得出來。
+
+## 2026-11-30：C045 旗袍「main_alpha 半透明畫成不透明」，其實是原作載不進 KKUTS
+
+- 以為：Shader Forge `main_alpha` 的半透明我們畫錯，C045 白旗袍變成幾乎不透明、腹部有暗斑，是一整類 alpha 的 bug。
+- 實際：卡片用 MaterialEditor 把旗袍換成 `KKUTS`，我們照卡畫 KKUTS（recipe 63，不透明）；原作這台換 shader 失敗，畫的還是 `main_alpha`。原作 `BepInEx\LogOutput.log` 有 `Could not load shader:KKUTS` 48 次。原因是兩份 KKUTS mod 宣告同名 shader，MaterialEditor 先銷毀第一次載入的再載入一次，拿到 null。
+- 決定：照使用者 C050 的決定不跟進（原作那種暗就是這個失敗），C045 不算 bug。細節與 33 張受影響的卡：`Docs/CARD_READER_DEVELOPMENT.md`「原作這台載不進 KKUTS，我們刻意不跟進」。
+
+**教訓**：和原作對照材質前，先看原作 log 有沒有 `Could not load shader`、Maker 傾印的材質表裡實際是哪個 shader。卡片寫的 shader 不一定是原作畫出來的那個。

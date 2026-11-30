@@ -660,10 +660,30 @@ AI 操作：`reader_call controls` 列出 `control.LightingStyleCombo`、`contro
   - C041 是第一張，整張可信，結論以它為主。
 - **另外看到的，後來查清（2026-11-29）**：
   - C045「少了原作的黑色馬甲與掛飾」**不是問題**：這張是批次連拍的第二張以後，和頭髮一樣留著上一張卡的東西。C045 單獨開一次原作重拍（`Saved/Reports/yvonne-20261129/maker/c045/`），服裝 0 就是白旗袍，沒有馬甲和掛飾，和讀卡器一致。所以**批次連拍裡第一張以外的卡，衣服也不能信**，只能用單獨開一次拍的。
-  - C045 白旗袍腹部的暗斑：單獨重拍的原作旗袍是半透明白，腹部沒有暗斑，讀卡器兩條都開時有，還沒修。
+  - C045 白旗袍腹部的暗斑：單獨重拍的原作旗袍是半透明白，腹部沒有暗斑，讀卡器兩條都開時有。
     - 原作的旗袍（`clothes_a`）是 `Shader Forge/main_alpha`，看得到底下的身體。
-    - 讀卡器畫得幾乎不透明，腹部有大塊深灰，像是法線造成的。
-    - 歸在 ME 法線／Forge alpha 那一類，和這次的缺件、反射色無關。
+    - 讀卡器畫得幾乎不透明，腹部有大塊深灰。
+    - **11-30 查清：不是 main_alpha 的錯，是原作載不進 KKUTS**。卡片用 ME 把旗袍換成 `KKUTS`，我們照卡畫 KKUTS，原作換 shader 失敗、留著 main_alpha。刻意不跟進，見下一節。腹部暗斑改在 KKUTS 路徑裡查。
+
+#### 原作這台載不進 KKUTS，我們刻意不跟進（2026-11-30）
+
+**現象**：卡片用 MaterialEditor 換成 KKUTS 系列的材質，原作畫的還是原本的 Shader Forge（C045 旗袍仍是 `main_alpha`、C039 的 `cloth_a`／`skirt` 仍是 `main_alpha`、`socks` 仍是 `main_opaque`）。讀卡器照卡畫 KKUTS（共用材質 recipe 63）。
+
+**原作為什麼換不進去**（`D:\KoikatuSunshinezz` 這台；反編譯的 Sideloader 與 MaterialEditor 逐行確認）：
+- 原作 `BepInEx\LogOutput.log`：`Could not load shader:KKUTS` 48 次、`KKUTSalpha` 4 次、`KKUTShair` 4 次。
+- mods 裡兩份 mod 宣告同名的 ME shader（`KKUTS`、`KKUTSitem`、`KKUTSalpha`、`KKUTShair`、`KKUTSeye`、`KKUTSeyew` 與 `_Tess` 版），bundle 路徑也相同（`chara/kkuts.unity3d` 等）：
+  - `Sideloader Modpack - Exclusive KKS\nHaruka\[nHaruka] KKSUTS v2.2.zipmod`（GUID `KKSUTS`，Unity 2019.4.9f1）
+  - `Sideloader Modpack - KK_MaterialEditor\[Pizdatyi] KKUTS 2.5.1B.zipmod`（GUID `KKUTS`，Unity 5.6.2f1）
+- Sideloader 依 GUID 排序載入，同路徑的 bundle 依序排進清單；`BundleManager.TryGetObjectFromName` 取第一個含該資產的 bundle，所以兩次載入拿到的都是 KKSUTS 那份的同一個 Shader 物件。
+- `MaterialEditorPlugin.LoadXML` 讀到第二個同名宣告時，先 `Object.Destroy` 第一次載入的 shader，再載入一次，拿回的是剛銷毀的同一個物件 → null → 「Could not load shader」，換 shader 失敗。
+- 只有 KKSUTS 宣告的 `KKUTSclothes`、`KKUTSalpha2`（含 `_Tess`）不受影響；101 張裡沒有卡用到。KKUSS 只有 5.6 版、只宣告一次，原作能不能載入沒實測。
+
+**決定（2026-11-30，協調者依使用者 C050 的決定拍板）**：照卡畫 KKUTS，**不模擬**這個載入失敗，也不留開關。使用者在 C050 說過 KKS 裡 KKUTS 畫得暗是 KKS 的問題、我們的顏色是對的（`CHARACTER_EDITOR_ERRORS.md`「瀏海陰影層畫成黑塊」一節末尾），那個「暗」就是這裡的換 shader 失敗。**和原作對照 KKUTS 部件時，原作畫的是 Forge，不是 KKUTS，對不上是預期的。**
+
+**受影響的卡**（CrowdAPNG 101 張裡 33 張帶 KKUTS／KKUSS 的 ME 條目，`Saved/Reports/yvonne-20261130/crowd_me_shaders.txt`，用同目錄的 `me_shaders.lua` 掃）：
+- KKUTS（28 張）：C037–C060、C063–C065、C092；其中 KKUTSalpha／KKUTShair 是 C037–C060、C063–C065（27 張）。
+- KKUTSitem：C002、C032、C035、C098。
+- KKUSS：C035、C056、C058、C094；KKUSSitem：C032。
   - C041 頭髮亮粉**不是問題**：原作 Maker 單獨開 C041 實拍（`maker/c041all/`、`maker/mat/`）也是亮粉，和讀卡器相近；10-17 的 SnowShot 比較暗是那張的問題，撤掉待查。
 ### 大腿破圖的對照開關
 
