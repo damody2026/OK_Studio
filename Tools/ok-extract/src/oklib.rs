@@ -4258,6 +4258,20 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             }
             if failed > 0 { return Err(format!("{failed} card(s) failed")); }
         }
+        "set-identity" => {
+            // set-identity <old card> <new card> <out>: <new card> with <old card>'s identity (`okId`, or the hash an
+            // unmarked card is known by). A card remade from its original keeps who she was (2026-12-01: C034 remade
+            // for the pantyhose its pack recorded wrong; `reseal` only adds missing answers and cannot seal strict
+            // cards that ask the mods tree, Docs/OK_BASE_LIBRARY_PLAN.md).
+            let old = std::fs::read(args.get(1).ok_or("old card required")?).map_err(|e| e.to_string())?;
+            let new = std::fs::read(args.get(2).ok_or("new card required")?).map_err(|e| e.to_string())?;
+            let out = PathBuf::from(args.get(3).ok_or("output required")?);
+            let id = card_identity(&old).ok_or("old card has no identity")?;
+            let made = with_card_identity(&new, &id)?;
+            if card_identity(&made).as_deref() != Some(id.as_str()) { return Err("identity did not carry over".into()); }
+            std::fs::write(&out, &made).map_err(|e| format!("{}: {e}", out.display()))?;
+            println!("OKIDENTITY {id} -> {}", out.display());
+        }
         "seal-step" => {
             // seal-step <lib> answers|complete <in> <out>: one step of seal_card, run in a process of its own.
             let lib = lib.ok_or("library directory required")?;
