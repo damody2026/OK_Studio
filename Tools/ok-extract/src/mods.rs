@@ -295,6 +295,12 @@ fn load_guid_cache(mods_dir: &Path) -> (HashMap<String, (PathBuf, String)>, bool
         return (out, false);
     };
     let mut full = false;
+    // Only archives under this mods folder: the cache file travels with a copied installation (D:\KoikatuSunshinezz's
+    // named D:/XKoikatuSunshine for every GUID, 2026-12-01). Those rows answered nothing, yet `__FULL__` stopped the
+    // scan that would have found the archives here. A dropped row makes the cache incomplete, so it is rebuilt.
+    let norm = |p: &str| p.replace('\\', "/").trim_end_matches('/').to_ascii_lowercase();
+    let root = format!("{}/", norm(&mods_dir.to_string_lossy()));
+    let mut foreign = false;
     for line in text.lines() {
         let Some((g, rest)) = line.split_once('\t') else { continue };
         if g == "__FULL__" {
@@ -305,9 +311,33 @@ fn load_guid_cache(mods_dir: &Path) -> (HashMap<String, (PathBuf, String)>, bool
             Some((p, v)) => (p, v.to_string()),
             None => (rest, String::new()),
         };
+        if !norm(p).starts_with(&root) { foreign = true; continue; }
         out.insert(g.to_string(), (PathBuf::from(p), ver));
     }
+    if foreign {
+        eprintln!("ok-extract: {} names archives outside {}: those rows dropped, the index is rebuilt", guid_cache_path(mods_dir).display(), mods_dir.display());
+        full = false;
+    }
     (out, full)
+}
+
+#[cfg(test)]
+#[test]
+fn guid_cache_drops_rows_of_another_installation() {
+    let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let mods = std::env::temp_dir().join(format!("ok_guid_cache_{unique}")).join("mods");
+    fs::create_dir_all(&mods).unwrap();
+    let here = mods.join("a.zipmod");
+    fs::write(guid_cache_path(&mods), format!("__FULL__\t1\nhere.mod\t{}\t1.0\nthere.mod\tD:/XKoikatuSunshine\\mods\\b.zipmod\t1.0\n",
+        here.to_string_lossy().replace('/', "\\"))).unwrap();
+    let (map, full) = load_guid_cache(&mods);
+    assert!(map.contains_key("here.mod"), "a row under this mods folder is kept");
+    assert!(!map.contains_key("there.mod"), "a copied installation's row is dropped");
+    assert!(!full, "with a row dropped the cache is not complete: the scan has to run");
+    // An index of this folder only stays complete.
+    fs::write(guid_cache_path(&mods), format!("__FULL__\t1\nhere.mod\t{}\t1.0\n", here.to_string_lossy())).unwrap();
+    assert!(load_guid_cache(&mods).1);
+    let _ = fs::remove_dir_all(mods.parent().unwrap());
 }
 
 fn save_guid_cache(mods_dir: &Path, map: &HashMap<String, (PathBuf, String)>, full: bool) {
@@ -658,6 +688,10 @@ fn find_guids_uncached(mods_dir: &Path, wanted: Option<&std::collections::HashSe
             return w.iter().filter_map(|g| index.get(&g.to_ascii_lowercase()).map(|p| (g.clone(), p.clone()))).collect();
         }
     }
+    // What the SQL index did resolve, kept when it falls through below: a card that also names a zipmod this machine
+    // has not got (any GUID left over) used to lose every SQL answer here, and the text cache's answers were all that
+    // came back (2026-12-01, C051: its pantyhose and bra became the vanilla items of the same id).
+    let mut sql_hits = HashMap::new();
     // Shared index: copying all of it for the few GUIDs a card asks for cost ~0.5 s per open.
     if let Some(all) = crate::sqlcache::guid_index_shared(mods_dir) {
         let Some(w) = wanted else {
@@ -680,9 +714,12 @@ fn find_guids_uncached(mods_dir: &Path, wanted: Option<&std::collections::HashSe
         }
         // SQL index is missing a wanted GUID (stale seed). Fall through and
         // scan zipmods, then the next sync will pick the new files up.
+        sql_hits = out;
     }
     let (mut cache, cache_full) = load_guid_cache(mods_dir);
     let mut out = HashMap::new();
+    // The SQL answers first; the text cache and a scan only fill in what it left open (`or_insert` below keeps them).
+    let found = |out: &mut HashMap<String, PathBuf>, sql: &HashMap<String, PathBuf>| for (g, p) in sql { out.entry(g.clone()).or_insert_with(|| p.clone()); };
     let lookup_cached = |cache: &HashMap<String, (PathBuf, String)>, g: &str| -> Option<PathBuf> {
         cache
             .get(g)
@@ -726,6 +763,7 @@ fn find_guids_uncached(mods_dir: &Path, wanted: Option<&std::collections::HashSe
                 out.insert(g.clone(), p);
             }
         }
+        found(&mut out, &sql_hits);
         if w.iter().all(|g| out.contains_key(g)) || cache_full {
             return out;
         }
@@ -743,6 +781,7 @@ fn find_guids_uncached(mods_dir: &Path, wanted: Option<&std::collections::HashSe
                 out.insert(g.clone(), p);
             }
         }
+        found(&mut out, &sql_hits);
         save_guid_cache(mods_dir, &cache, true);
         return out;
     }

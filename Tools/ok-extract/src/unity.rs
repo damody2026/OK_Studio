@@ -4318,7 +4318,13 @@ impl ParsedBundle {
         // every clothes state: what the conversion records for it (its garment-state variants skip accessories).
         if all_clothes_states() && clothes_category.is_some() {
             for mesh in meshes.iter_mut() {
-                if let Some((_, chain)) = chains.iter().find(|(id, _)| *id == mesh.path_id) { mark_state_nodes(mesh, chain, clothes_category); }
+                // A mesh drawn from several GameObjects shows while any of them is active: only the state nodes
+                // every one of its chains passes through decide it.
+                let mut own = chains.iter().filter(|(id, _)| *id == mesh.path_id).map(|(_, chain)| chain);
+                let Some(first) = own.next() else { continue };
+                let rest: Vec<&Vec<String>> = own.collect();
+                let common: Vec<String> = first.iter().filter(|name| rest.iter().all(|chain| chain.contains(name))).cloned().collect();
+                mark_state_nodes(mesh, &common, clothes_category);
             }
             return;
         }
@@ -4327,8 +4333,11 @@ impl ParsedBundle {
         note_state_nodes(chains.iter().filter(|(mesh, _)| picked.contains(mesh)).flat_map(|(_, chain)| chain.iter()), clothes_category);
         // A renderer can sit below two state nodes (for example o_bra_b inside
         // n_top_b). Every ancestor must be active, just like activeInHierarchy.
-        let drop: std::collections::HashSet<i64> = chains.iter().filter(|(_, chain)| chain.iter()
-            .any(|name| clothes_state_node_visible(name, &states, clothes_category) == Some(false)))
+        // A mesh drawn from several GameObjects is dropped only when every one of them is hidden (2026-12-01: C034's
+        // pantyhose draws one Mesh under n_panst_a and n_panst_b; the hidden _b chain dropped it, the legs were bare).
+        let hidden = |chain: &Vec<String>| chain.iter().any(|name| clothes_state_node_visible(name, &states, clothes_category) == Some(false));
+        let shown: std::collections::HashSet<i64> = chains.iter().filter(|(_, chain)| !hidden(chain)).map(|(mesh, _)| *mesh).collect();
+        let drop: std::collections::HashSet<i64> = chains.iter().filter(|(mesh, chain)| hidden(chain) && !shown.contains(mesh))
             .map(|(mesh, _)| *mesh).collect();
         if std::env::var("OK_STATEDIAG").is_ok() {
             eprintln!("ok-extract: STATE drop={} picked={}", drop.len(), meshes.len());
@@ -4353,7 +4362,9 @@ impl ParsedBundle {
                 let mut go_name: HashMap<i64, String> = HashMap::new();
                 let mut tf_go: HashMap<i64, i64> = HashMap::new();
                 let mut tf_father: HashMap<i64, i64> = HashMap::new();
-                let mut mesh_go: HashMap<i64, i64> = HashMap::new();
+                // Every GameObject drawing the mesh: a garment can draw one Mesh from two state nodes (Earthship Hand
+                // Drawn Pantyhose: o_panst under n_panst_a and n_panst_b), one chain each.
+                let mut mesh_go: HashMap<i64, Vec<i64>> = HashMap::new();
                 for info in &ser.objects {
                     // Only these types are used: skip reading (decompressing, parsing) textures and meshes.
                     if !matches!(info.type_id, 1 | 4 | 33 | 137) { continue; }
@@ -4379,7 +4390,7 @@ impl ParsedBundle {
                                 props.get("m_GameObject").and_then(uv_pptr),
                                 props.get("m_Mesh").and_then(uv_pptr),
                             ) {
-                                mesh_go.insert(m, g);
+                                mesh_go.entry(m).or_default().push(g);
                             }
                         }
                         _ => {}
@@ -4387,7 +4398,7 @@ impl ParsedBundle {
                 }
                 let go_tf: HashMap<i64, i64> =
                     tf_go.iter().map(|(tf, go)| (*go, *tf)).collect();
-                for (mesh, go) in &mesh_go {
+                for (mesh, go) in mesh_go.iter().flat_map(|(mesh, gos)| gos.iter().map(move |go| (mesh, go))) {
                     let mut cur = *go;
                     let mut guard = 0;
                     let mut chain: Vec<String> = Vec::new();

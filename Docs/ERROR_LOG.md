@@ -8795,3 +8795,17 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 - 修正：ME 顏色覆寫也套到 Studio 道具 family（`main_item_studio`、`_alpha` 與 xukmi Plus 版，不含 `_add`）的衣服材質。修後讀卡器 `OK_SHARED_DUMP` 量到 `_Color` 為白，8 張加 C082、C088 對照都和原作同色（`Saved/Reports/yvonne-20261130/rescan/qipao_fix/sheet_after.png`）。
 
 **教訓**：材質換了 shader，就要確認那個 shader 會讀的每個屬性都有照卡套上；`OK_SHARED_DUMP=<部件名>` 能直接看讀卡器餵給材質的值，比對 Maker 材質表就分得出是貼圖還是參數。
+## 2026-12-01：一個 mesh 掛在兩個衣服狀態節點下，整件被丟掉（C034 少了絲襪）
+
+- 現象：C034 原作紅洋裝下有黑絲襪（Earthship Hand Drawn Pantyhose），我們腿是光的；log 有 `zip bundle parsed but 0 meshes ... raw=0`。
+- 原因：這個 prefab 用同一個 Mesh 畫兩個 GameObject（`n_panst_a` 與 `n_panst_b` 下各一個）。`clothes_state_chains_scan` 每個 mesh 只記一條父鏈（後寫的蓋掉前面），記到的是 `_b` 那條；`clothes_state_filter` 只要父鏈有一個隱藏節點就丟，穿著狀態 0 下整件不見。
+- 修正：每個 GameObject 各記一條父鏈；任一條可見就保留，全部隱藏才丟；全狀態模式只標所有父鏈共有的狀態節點。CLI 直接讀 zipmod 時已有絲襪。
+- **還沒修好的一半**：OK 卡（轉卡與開卡）重放基礎庫裡舊程式錄的 `meshes_for_maindata`（每個 mesh 一條父鏈），所以重轉的 C034 OK 卡仍然沒有絲襪。要刷新基礎庫該紀錄，屬共用資源變更，待協調。
+
+## 2026-12-01：複製來的遊戲資料夾帶著別台機器的 GUID 索引，卡片的 mod 衣服全變成原版同 id
+
+- 現象：從 `D:\KoikatuSunshinezz` 轉 C051：胸罩變原版スクール水着、絲襪（nashi.HalfOffPantyhose 747）報 item missing、帽子變原版サンタ帽子；`OK_NOCACHE=1` 時全部正確。
+- 原因：`mods\.ok_guid_index_v2.txt` 是整個資料夾複製過來的，每個 GUID 都指向 `D:/XKoikatuSunshine\...`（舊版 `.ok_guid_index.txt` 指向 `D:/KoikatuSunshine`），都不存在。SQL 索引其實答得出來，但卡片另外還要幾個本機本來就沒有的 mod，`find_guids_uncached` 一看「沒全部答到」就丟掉 SQL 的答案、改用文字快取；文字快取標著 `__FULL__`，路徑又全被存在性檢查濾掉，於是提早回傳，連找得到的也沒了。
+- 修正：SQL 答到的保留，文字快取只補缺的；文字快取裡不在這個 mods 資料夾下的列丟掉，且不再算完整（會重掃重建）。單元測試 `guid_cache_drops_rows_of_another_installation`（反面測試：拿掉檢查就失敗）。
+
+**教訓**：「快取完整」的旗標要連同它描述的是哪個資料夾一起驗證；一個查詢分兩層快取時，第二層不能把第一層已經答到的丟掉。
