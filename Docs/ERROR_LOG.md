@@ -8747,6 +8747,8 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 - 換不乾淨的原因：拍照外掛用 `LoadCharaFile` + `Reload()`，外掛管的部件（頭髮、衣服的擴充資料）沒跟著重載。改成 Maker 自己讀卡的路徑（角色檔讀取按鈕與拖放用的那條）：`chaFile.LoadFileLimited(路徑, 性別, 全部勾選, 含擴充資料)` → `ChangeCoordinateType(true)` → `Reload(false,false,false,false)` → `CustomBase.updateCustomUI = true`。
 - 驗證：同一執行依序換 Alice → Jeanne Alter → Alice → Jeanne Alter。同一張卡第一次與第三次相差 mean 0.32/255（Jeanne 0.24），換過來的與單獨開一次拍的相差 0.14／0.22，只差在右下角的效能統計字；兩張不同卡之間是 9.45。截圖與比對在 `Saved/Reports/yvonne-20261130/rescan/swap/`。
 - `maker_run.lua` 改成常駐一個執行、依序換卡；遊戲中途結束時印 `RESTART`、最後載入的卡與下一張，只補拍沒拍到的卡。
+- 第一次跑 100 張重開了 4 次、一張都沒拍：機器忙，`CustomScene` 已經是現役場景，Maker 的角色還沒建好，外掛看到 `chaCtrl == null` 就收工。外掛改成最多等 4 分鐘等角色出現；重開時 `maker_run.lua` 另印外掛 log 的最後幾行，說明為什麼。
+- 第二次一個執行拍完 100 張（外掛 log 有 `done`），`maker_run.lua` 卻又重開一次去補 33 張：它用 Lua `io.open` 檢查截圖在不在，Lua 走 ANSI API，中文檔名一律打不開。我發現後停掉自己那個 PID，100 張其實都在。現在外掛說 `done` 就算拍完，不再看檔案。
 
 ## 2026-11-29：StripAll 之後 `get_slot` 跨類別找同 id，C041 外套變成海豹頭飾
 
