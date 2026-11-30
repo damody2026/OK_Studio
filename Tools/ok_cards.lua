@@ -15,9 +15,12 @@
 --     Checks the okAb reading verify relies on, on cards made in memory.
 --     --sample N takes every Nth card: the quick check to run after touching anything the open asks of the mods tree.
 --   Tools\lua\lua.exe Tools\ok_cards.lua reseal <card dir|list> [--jobs N] [--report FILE] [--dry-run 1]
---     Strict-opens every card and re-seals in place the ones that do not open (okLt recorded again, library data
---     copied in; okId, voice and preview kept), then opens them again. The repair for cards older than the code:
---     an open asks questions the binary that made the card never asked. --dry-run only lists them.
+--     Strict-opens every card and re-seals in place the ones that do not open (library data copied in; okId, voice
+--     and preview kept), then opens them again. It copies in the base library data the card is missing; it does NOT
+--     record okLt again. Sealing runs with X:/NoGame and carries the index and records only, so an unanswered okLt
+--     question (`the OK card has N unanswered question(s) its open needs`) survives it untouched -- that one is what
+--     `remake` below is for, and reaching for reseal first wastes a pass (Docs/ERROR_LOG.md 2026-12-01).
+--     --dry-run only lists them.
 --   Tools\lua\lua.exe Tools\ok_cards.lua remake <card dir|list> [--game DIR] [--jobs N] [--report FILE] [--dry-run 1]
 --     The repair sealing cannot do: a card made again from its own card data and the game's mods, keeping its okId.
 --     For an answer the card never recorded that the base library cannot give either (a catalog row only a machine
