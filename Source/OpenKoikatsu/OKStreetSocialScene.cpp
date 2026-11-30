@@ -5077,7 +5077,9 @@ void AOKStreetSocialScene::Tick(float Dt){
       if(OKGetCrowdRuntimeBonePosition(this,LensWith,TEXT("cf_j_head"),Head)&&!Head.ContainsNaN()){Bodies.Add(Head);Bodies.Add((Head+S.Agents[LensWith-1].Position)*.5f);}
       // From what the lens looks at (Focus), not the point it circles (Pivot): talking, it looks at her from beside him,
       // and measured from between them the door frame of the S10 shop's fitting room beside her line of sight was missed.
-      Room=&Seen.Add(Key,OKStreetLensRoom(this,Focus,W,Bodies,S.Pair.Partner!=INDEX_NONE&&S.Pair.Conversation()?5.f:140.f));UE_LOG(LogTemp,Display,TEXT("Street camera: seen room toward yaw %.0f: %.0f cm (wanted %.0f; view yaw %.0f, pair yaw %.0f)"),S.Yaw+T,*Room==FLT_MAX?-1.f:*Room,float(FVector::Dist(Focus,W)),S.Yaw,S.Pair.Yaw);}
+      // Seated only their heads count (Focus is 25 cm under them): the infirmary's own desk was 2 cm under it, the post
+      // office's table 10 cm, and both counted as in the way all round.
+      Room=&Seen.Add(Key,OKStreetLensRoom(this,Focus,W,Bodies,S.Pair.Partner!=INDEX_NONE&&S.Pair.Conversation()?-15.f:140.f));UE_LOG(LogTemp,Display,TEXT("Street camera: seen room toward yaw %.0f: %.0f cm (wanted %.0f; view yaw %.0f, pair yaw %.0f)"),S.Yaw+T,*Room==FLT_MAX?-1.f:*Room,float(FVector::Dist(Focus,W)),S.Yaw,S.Pair.Yaw);}
      const float Clear=*Room-30.f;if(Clear<FVector::Dist(Focus,Out))Out=Focus+(W-Focus).GetSafeNormal()*FMath::Max(Clear,40.f);}
     // A prop without collision (the Christmas tree: the photo's view was all branches) counts as no room at all.
     if(OKStreetBlockedPoint(Out,10.f))return 0.f;return float(FVector::Dist(Pivot,Out));};
