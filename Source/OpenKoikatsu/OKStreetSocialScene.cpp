@@ -3252,6 +3252,12 @@ void AOKStreetSocialScene::RebuildUI(uint32 Regions){
     if(Weak.IsValid()&&Weak->PrivateConsent(Partner)){if(Weak->SeatedWith(Partner))Weak->FinishPhoto(false);Weak->BeginPrivate(Partner);}return FReply::Handled();})];
    Box->AddSlot().AutoHeight().Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).Text(FText::FromString(S.ActivitiesOpen?OKT(TEXT("ui.scene.collapse_activity")):OKT(TEXT("ui.scene.expand_activity")))).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(Weak.IsValid()){Weak->State->ActivitiesOpen=!Weak->State->ActivitiesOpen;Weak->RefreshUI();}return FReply::Handled();})];
    if(S.ActivitiesOpen||S.Pair.Conversation()){
+   // This place's own activities first (activities.toml place = where he is): trying glasses on at the optician, the
+   // mirror at the bridal shop, the selfie in the supermarket were only reachable by asking her in words; the panel had
+   // the same generic list everywhere (splashing at the playground, in the optician's). Places audit, 2026-12-01.
+   if(S.Pair.Partner==INDEX_NONE&&S.Facility==INDEX_NONE)if(const FString Here=PlaceHere(S.Male);!Here.IsEmpty())
+    for(const auto& A:OKStreetActivities()){if(!A.Place||Here!=A.Place||A.Kind==EOKStreetActivityKind::Facility)continue;const FString Id=A.Id;
+     Box->AddSlot().AutoHeight().Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).IsEnabled(!Busy&&S.PrivateGirl==INDEX_NONE).Text(FText::FromString(A.Name)).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this),Partner,Id](){if(Weak.IsValid())Weak->StartActivityFromPanel(Partner,Id);return FReply::Handled();})];}
   for(int32 SplashKind:{3,4})Box->AddSlot().AutoHeight().Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).IsEnabled(!Busy&&S.PrivateGirl==INDEX_NONE&&S.Pair.Partner==INDEX_NONE&&!S.SplashMaleThrow.IsEmpty()&&!S.SplashMaleReceive.IsEmpty()&&!S.SplashFemaleThrow.IsEmpty()&&!S.SplashFemaleReceive.IsEmpty()).Text(FText::FromString(OKStreetPanelActivityLabel(SplashKind==3?TEXT("splash"):TEXT("splash_her"),SplashKind==3?OKT(TEXT("ui.scene.splash_her_button")):OKT(TEXT("ui.scene.ask_her_to_splash"))))).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this),Partner,SplashKind](){if(Weak.IsValid())Weak->StartActivityFromPanel(Partner,SplashKind==3?TEXT("splash"):TEXT("splash_her"));return FReply::Handled();})];
   Box->AddSlot().AutoHeight().Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).IsEnabled(S.Pair.PhoneUse||(!Busy&&S.PrivateGirl==INDEX_NONE&&S.Pair.Partner==INDEX_NONE)).Text(FText::FromString(S.Pair.PhoneUse?OKT(TEXT("ui.scene.end_phone_activity")):OKT(TEXT("ui.scene.use_phone_together")))).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this),Partner](){if(Weak.IsValid()){if(Weak->State->Pair.PhoneUse)Weak->FinishPhoto();else if(Weak->PanelConsent(Partner,TEXT("phone_together")))Weak->BeginPair(Partner,8);}return FReply::Handled();})];
   Box->AddSlot().AutoHeight().Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).IsEnabled(S.Pair.Drink||(!Busy&&S.PrivateGirl==INDEX_NONE&&S.Pair.Partner==INDEX_NONE&&!S.DrinkMaleClip.IsEmpty()&&!S.DrinkFemaleClip.IsEmpty())).Text(FText::FromString(S.Pair.Drink?OKT(TEXT("ui.scene.end_shared_drink")):OKT(TEXT("ui.scene.drink_together")))).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this),Partner](){if(Weak.IsValid()){if(Weak->State->Pair.Drink)Weak->FinishPhoto();else Weak->StartActivityFromPanel(Partner,TEXT("drink"));}return FReply::Handled();})];
@@ -4653,7 +4659,10 @@ void AOKStreetSocialScene::Tick(float Dt){
   if(const FString Counter=ServicePlaceHere();!Counter.IsEmpty())Key+=TEXT("|svc:")+Counter+(PlaceClosedNow(Counter,Why)?TEXT("|closed"):TEXT("|open"));
   // Walking into a place that only has its line (the hill, the church): the panel shows it.
   if(const FString Hint=PlaceHintHere();!Hint.IsEmpty())Key+=TEXT("|hint:")+PlaceHere(S.Male);
-  if(Key!=S.UiShopKey){S.UiShopKey=Key;S.UiDirty=true;S.UiDirtyRegions|=OKStreetUi::Shop;S.UiDirtyFile=__FILE__;S.UiDirtyLine=__LINE__;}
+  // Talking with her, the activities list leads with this place's own (RebuildUI): walked into the next shop still
+  // talking, the optician's try-on stayed on it at the post office (places audit 2026-12-01).
+  const bool TalkActs=S.ActivitiesOpen&&FreeTalkPartner()!=INDEX_NONE;if(TalkActs)Key+=TEXT("|act:")+PlaceHere(S.Male);
+  if(Key!=S.UiShopKey){S.UiShopKey=Key;S.UiDirty=true;S.UiDirtyRegions|=OKStreetUi::Shop|(TalkActs?OKStreetUi::Right:0u);S.UiDirtyFile=__FILE__;S.UiDirtyLine=__LINE__;}
  }
  }
  if(S.FreeTalkLogDirty&&FPlatformTime::Seconds()-S.FreeTalkLogSavedAt>1.0){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_FreeTalkSaveLog);S.FreeTalkLogDirty=false;S.FreeTalkLogSavedAt=FPlatformTime::Seconds();FreeTalkSaveLog();}
