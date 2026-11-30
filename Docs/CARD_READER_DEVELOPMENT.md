@@ -727,6 +727,27 @@ AI 操作：`reader_call controls` 列出 `control.LightingStyleCombo`、`contro
   - C041 腿環（`O_chocker`，材質 `acs_m_schandbag`）：原作是棕色，讀卡器有走新程式但還是黑的。它和比基尼不同的地方是有 `_AnotherRamp` 貼圖（灰階 8→231），而且 `_AnotherRampFull=1`；原作的棕色看起來是 ramp 中段乘上粉色反射。待查 ramp 的取樣座標。
   - C057 的外套原作是深灰黑，讀卡器是白色。改動前就是這樣，和這次無關，還沒查。
   - C098 用中文檔名，經環境變數傳給原作時亂碼，沒拍到。
+## 量材質：`ok.Mat`（2026-11-30）
+
+**材質的問題一律先用它量，不要從程式推。** 讀卡器現在走的是烘好的共用母材質，不是
+`KKPreviewActor.cpp` 裡手搭的程序生成材質；照建材質的程式推畫面，11-27（環境光）與 11-30（男角頭髮）
+各錯過一次，都寫在 [`Docs/ERROR_LOG.md`](ERROR_LOG.md)。
+
+在跑著的遊戲裡（任何模式，`ui_exec` 或主控台）：
+
+| 指令 | 做什麼 |
+|---|---|
+| `ok.Mat list [filter]` | 畫面上每個 mesh component 的材質槽與 parent（`filter` 比對 component 名字，不分大小寫） |
+| `ok.Mat show <filter> [param]` | 那些材質的全部參數：parent、向量、純量、貼圖（名字、尺寸、sRGB）；`param` 再篩參數名 |
+| `ok.Mat set <filter> <param> <v...>` | 當場改：1 個值設純量，3 或 4 個設向量（只有 dynamic instance 改得動，改不動會講） |
+
+component 叫 `Part_N`／`Skel_N`／`Mouth_N`，不是部件名；`list` 一次印出來，再從 parent 與 MID 名字
+（`MID_M_ForgeHair_10` 這種）認出要看哪一個。`set` 是**當場試**用的：改了立刻看畫面，不要每猜一次就
+重建一次（`expose-tuning-via-mcp`）。它改的是這一次執行的材質實例，重開就沒了。
+
+判定一律看截圖，不是看 log；要陽性對照就把一個參數改成鮮明的值（`ok.Mat set Part_25 _Color 1 0 0 1`），
+確認它真的到得了畫面，再回頭看原本那個值。
+
 ## 拖入角色卡
 
 從檔案總管把角色卡 PNG（原作 KKS 卡或 OK 卡，任何資料夾）拖進 `CardReaderDevelopment.cmd` 開的讀卡器視窗任何位置（卡片牆、3D 預覽、左右面板都可以），左鍵、右鍵拖都行，放開就和按「載入 3D」一樣載入；不在目前清單的卡會加進清單。一次拖多個檔案時只載第一張 PNG。正在載入／套用、還有未套用的修改、在 1 對 1 或工作室畫面時不載入，畫面上方會顯示原因。

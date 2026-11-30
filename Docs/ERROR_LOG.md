@@ -43,9 +43,13 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
 **完全沒有明暗的純黑**（截圖 `Saved/OKControl/shots/56304-0001.png`，髮區 28,000 個像素裡 25,507 個
 正好是 `(0,0,0)`）；同一個畫面裡女角的頭髮正常。卡片自己的 Maker 預覽圖裡，這顆頭是**黑髮加明顯的灰藍高光**。
 
-**上一輪的診斷錯了**：那時讀的是 `KKPreviewActor.cpp` 手搭的程序生成材質（`_HairGloss` 紅通道進
-Specular、沒有套 `_GlossColor`），但讀卡器走的是**烘好的共用材質**——`Docs/ERROR_LOG.md` 11-27 那條
-（環境光）已經寫過同一個教訓，我又踩一次。開 `OK_MATERIAL_BINDING_AUDIT=1` 看實際綁定才知道：頭髮走
+**上一輪的診斷錯了，錯在哪**：那時讀的是 `KKPreviewActor.cpp` 手搭的程序生成材質（`_HairGloss` 紅通道
+進 Specular、沒有套 `_GlossColor`），但讀卡器走的是**烘好的共用材質**——`Docs/ERROR_LOG.md` 11-27 那條
+（環境光）已經寫過同一個教訓，我又踩一次。它之所以看起來成立，是因為那段程式**真的**處理頭髮光澤，
+註解也寫得像在講畫面，只是它那條路整個沒有被執行；讀程式只能證明「某條路會這樣畫」，不能證明
+「畫面是那條路畫的」。**判斷哪條路在畫，只有量**：log 裡的材質 root、`OK_MATERIAL_BINDING_AUDIT=1`
+的綁定值，以及後來補的 `ok.Mat`（[`Docs/CARD_READER_DEVELOPMENT.md`](CARD_READER_DEVELOPMENT.md)
+「量材質」一節）。開 `OK_MATERIAL_BINDING_AUDIT=1` 看實際綁定才知道：頭髮走
 `ForgeHair`／`ForgeHairFront`（recipe 5／6），這兩個家族的 uniform 表裡**根本沒有 `_GlossColor`**
 （它只在 Koikano 家族有），原作 `ChaControl.ChangeSettingHairGlossColor` 對這個 shader 也是空打。
 
