@@ -78,6 +78,18 @@ public:
     UPROPERTY() TObjectPtr<UEditableTextBox> MotionSearch;
     UPROPERTY() TObjectPtr<UTextBlock> MotionPreparation;
     UPROPERTY() TObjectPtr<UButton> SpeakButton;
+    // Every word this panel draws, against the id it came from, so a language change can say it again
+    // (RefreshLabels; Docs/READER_I18N.md). Labels, button captions and check boxes all land here.
+    TMap<FString,TWeakObjectPtr<UTextBlock>> PanelTexts;
+    // The motion list's first row says how many there are; kept so it can be written again.
+    int32 ShownMotionCount=0;
+    const TCHAR* ShownMotionRowId=nullptr;
+    // The line under the list says the same count in its own words; remembered for the same reason.
+    const TCHAR* ShownMotionHintId=nullptr;
+    void RefreshLabels();
+    // The motion list's first row: 「選擇動作（共 N 個…）」. Written from the id and the count, never kept.
+    FString MotionRowLabel() const;
+    FString MotionHintLabel() const;
     TArray<FString> ReadyMotionKeys;
     FString MotionSource;
     int32 MotionGeneration=0,MotionSelectionGeneration=0,MotionPage=0;

@@ -1,4 +1,7 @@
 #include "OKReaderPageItems.h"
+#include "OKInteractionScene.h"
+#include "OKHScene.h"
+#include "UObject/UObjectIterator.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/HorizontalBox.h"
@@ -279,10 +282,29 @@ void UOKPageItemToggle::Changed(bool bNewChecked)
 bool OKReaderPageItems::ApplyLanguage(UOKCharacterController* G,const FString& Lang)
 {
 	if(!G||!OKReaderSetLanguage(Lang))return false;
-	OKReaderPageItems::Relabel();G->RebuildPropertyControls();
-	G->RefreshCardSourceLabels();G->RefreshAppearanceLabels();G->RefreshVoiceLabels();G->RefreshAnimationLabels();
-	G->RefreshBoneCategoryLabels();G->RefreshLightingLabels();G->RefreshDisplayLabels();G->FillPhysicsBackendCombo();
-	G->RefreshGalleryLabels();
+	OKReaderPageItems::Relabel();
+	// Every gallery alive, not just the one the command reached: in the one-on-one scene the gallery that answers
+	// is not the one hosting the scene, so writing only G left the scene's own controls in the language just left
+	// (measured 2026-12-01 -- its mouth list and physics list stayed behind, Docs/ERROR_LOG.md).
+	for(TObjectIterator<UOKCharacterController> It;It;++It)
+	{
+		UOKCharacterController* Each=*It;
+		if(!IsValid(Each)||!Each->GetWorld())continue;
+		Each->RebuildPropertyControls();
+		Each->RefreshCardSourceLabels();Each->RefreshAppearanceLabels();Each->RefreshVoiceLabels();Each->RefreshAnimationLabels();
+		Each->RefreshBoneCategoryLabels();Each->RefreshLightingLabels();Each->RefreshDisplayLabels();Each->FillPhysicsBackendCombo();
+		Each->RefreshGalleryLabels();
+	}
+	// The two scenes that draw their own panel beside the reader's: the one-on-one and the H scene. Both build
+	// their words once, so both are told (Docs/ERROR_LOG.md 2026-12-01).
+	// The two scenes that draw their own panel: the one-on-one and the H scene. They are NOT reached through G --
+	// the gallery that answers the language command is not always the one hosting the scene (measured 2026-12-01:
+	// G->InteractionWidget and G->HPanel were both null while both panels were on screen). The panels on screen are
+	// what has to be written again, so they are asked for directly.
+	for(TObjectIterator<UOKInteractionWidget> It;It;++It)
+		if(IsValid(*It)&&It->GetWorld()&&It->IsInViewport())It->RefreshLabels();
+	for(TObjectIterator<UOKHScenePanel> It;It;++It)
+		if(IsValid(*It)&&It->GetWorld()&&It->IsInViewport())It->RefreshLabels();
 	// The screen's own words (rail, titles, the pages it draws) wait for the next frame: showing the page again
 	// destroys the dropdown this can be called from, and that call is still inside its own callback.
 	AsyncTask(ENamedThreads::GameThread,[](){if(UOKReaderScreen* S=UOKReaderScreen::Shown())S->LanguageChanged();});

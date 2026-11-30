@@ -6,6 +6,7 @@
 #include "OKMotionComboBox.h"
 #include "OKMotionCatalogue.h"
 #include "OKMotionLabelZh.h"
+#include "OKStreetSocialText.h"
 #include "OKPaintSprayer.h"
 #include "KKPreviewActor.h"
 #include "KKPairedPlayback.h"
@@ -118,13 +119,20 @@ TSharedRef<SWidget> UOKInteractionWidget::RebuildWidget() {
     UScrollBox* Scroll=WidgetTree->ConstructWidget<UScrollBox>();Background->AddChild(Scroll);
     Controls=WidgetTree->ConstructWidget<UVerticalBox>();Scroll->AddChild(Controls);Root->AddChildToHorizontalBox(Width);
     USizeBox* Space=WidgetTree->ConstructWidget<USizeBox>();Space->SetVisibility(ESlateVisibility::HitTestInvisible);Root->AddChildToHorizontalBox(Space)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-    auto Label=[this](const FString& Text){auto* L=WidgetTree->ConstructWidget<UTextBlock>();L->SetText(FText::FromString(Text));L->SetColorAndOpacity(FSlateColor(FLinearColor::White));L->SetAutoWrapText(true);Controls->AddChild(L);return L;};
-    auto Button=[this](const FString& Text){auto* B=WidgetTree->ConstructWidget<UButton>();auto* L=WidgetTree->ConstructWidget<UTextBlock>();L->SetText(FText::FromString(Text));B->SetContent(L);Controls->AddChild(B);return B;};
-    auto Check=[this](const FString& Text){auto* C=WidgetTree->ConstructWidget<UCheckBox>();auto* L=WidgetTree->ConstructWidget<UTextBlock>();L->SetText(FText::FromString(Text));L->SetColorAndOpacity(FSlateColor(FLinearColor::White));C->SetContent(L);Controls->AddChild(C);return C;};
-    Label(TEXT("1對1即時互動場景"));Button(Gallery?Gallery->InteractionReturnLabel:TEXT("返回"))->OnClicked.AddDynamic(this,&UOKInteractionWidget::OnReturn);
-    BodyTouch=Check(TEXT("身體點觸反應"));BodyTouch->OnCheckStateChanged.AddDynamic(this,&UOKInteractionWidget::OnBodyTouch);
-    BodyIdle=Button(TEXT("單人點觸待機"));BodyIdle->SetIsEnabled(false);BodyIdle->OnClicked.AddDynamic(this,&UOKInteractionWidget::OnBodyIdle);
-    BodyTouchStatus=Label(BodyPreparationError.IsEmpty()?TEXT("選擇具有點觸反應的姿勢與階段後即可使用；A＋左鍵使用水槍"):BodyPreparationError);
+    // Each builder takes a text id and keeps the block it wrote, so RefreshLabels can say it again in another
+    // language (Docs/READER_I18N.md). Nothing here holds a word of its own.
+    PanelTexts.Reset();
+    auto Say=[this](const TCHAR* Id,UTextBlock* L){PanelTexts.Add(Id,L);L->SetText(FText::FromString(OKT(Id)));};
+    auto Label=[this,&Say](const TCHAR* Id){auto* L=WidgetTree->ConstructWidget<UTextBlock>();Say(Id,L);L->SetColorAndOpacity(FSlateColor(FLinearColor::White));L->SetAutoWrapText(true);Controls->AddChild(L);return L;};
+    auto Button=[this,&Say](const TCHAR* Id){auto* B=WidgetTree->ConstructWidget<UButton>();auto* L=WidgetTree->ConstructWidget<UTextBlock>();Say(Id,L);B->SetContent(L);Controls->AddChild(B);return B;};
+    auto Check=[this,&Say](const TCHAR* Id){auto* C=WidgetTree->ConstructWidget<UCheckBox>();auto* L=WidgetTree->ConstructWidget<UTextBlock>();Say(Id,L);L->SetColorAndOpacity(FSlateColor(FLinearColor::White));C->SetContent(L);Controls->AddChild(C);return C;};
+    Label(TEXT("ui.interaction.title"));Button(TEXT("ui.interaction.back"))->OnClicked.AddDynamic(this,&UOKInteractionWidget::OnReturn);
+    BodyTouch=Check(TEXT("ui.interaction.body_touch"));BodyTouch->OnCheckStateChanged.AddDynamic(this,&UOKInteractionWidget::OnBodyTouch);
+    BodyIdle=Button(TEXT("ui.interaction.body_idle"));BodyIdle->SetIsEnabled(false);BodyIdle->OnClicked.AddDynamic(this,&UOKInteractionWidget::OnBodyIdle);
+    BodyTouchStatus=Label(TEXT("ui.interaction.body_touch_hint"));
+    // A reason found while preparing stands in for the hint; it is that attempt's own words, not this panel's,
+    // so the id is dropped and a language change leaves it alone.
+    if(!BodyPreparationError.IsEmpty()){BodyTouchStatus->SetText(FText::FromString(BodyPreparationError));PanelTexts.Remove(TEXT("ui.interaction.body_touch_hint"));}
     if(Gallery&&Gallery->PreviewActor) {
         TArray<UWidget*> Borrowed={Gallery->EyeLookCameraCheck.Get(),Gallery->MouthPatternCombo.Get(),Gallery->MouthOpenSlider.Get(),Gallery->GameSourceCombo.Get(),Gallery->GameClipCombo.Get(),Gallery->StudioCategoryCombo.Get(),Gallery->StudioMotionCombo.Get(),Gallery->AnimationStatus.Get(),Gallery->PartnerMaleCombo.Get(),Gallery->PairCategoryCombo.Get(),Gallery->PairCombo.Get(),Gallery->PairStateCombo.Get(),Gallery->PairSpeedSlider.Get(),Gallery->PairStatus.Get(),Gallery->PhysicsBackendCombo.Get(),Gallery->PhysicsSoftnessSlider.Get(),Gallery->PhysicsWeightSlider.Get(),Gallery->PhysicsTailSlider.Get(),Gallery->PairPreparationStatus.Get(),Gallery->SpeechRootInput.Get(),Gallery->SpeechVoiceCombo.Get(),Gallery->SpeechCombo.Get(),Gallery->SpeechStatus.Get()};
         // Snapshot each complete parent before any removal. Restore order on return.
@@ -134,27 +142,27 @@ TSharedRef<SWidget> UOKInteractionWidget::RebuildWidget() {
         }
         auto Borrow=[this](UWidget* W){if(W){W->RemoveFromParent();Controls->AddChild(W);}};
         Borrow(Gallery->EyeLookCameraCheck);
-        HeadCamera=Check(TEXT("面向鏡頭（頭部，雙人）"));HeadCamera->SetIsChecked(Gallery->PreviewActor->bHeadLookFollowCamera);HeadCamera->OnCheckStateChanged.AddDynamic(this,&UOKInteractionWidget::OnHeadCamera);
-        Label(TEXT("嘴型與開合"));Borrow(Gallery->MouthPatternCombo);Borrow(Gallery->MouthOpenSlider);
-        AutomaticMouth=Check(TEXT("語音自動開合"));AutomaticMouth->SetIsChecked(Gallery->PreviewActor->bSpeechDrivesMouth);AutomaticMouth->OnCheckStateChanged.AddDynamic(this,&UOKInteractionWidget::OnAutomaticMouth);
-        Label(TEXT("肚子大小"));Belly=WidgetTree->ConstructWidget<USlider>();Belly->SetMinValue(-1.f);Belly->SetMaxValue(2.f);Belly->SetValue(Gallery->Selected.Body.ShapeValueBody.IsValidIndex(21)?Gallery->Selected.Body.ShapeValueBody[21]:.5f);Belly->OnValueChanged.AddDynamic(this,&UOKInteractionWidget::OnBelly);Controls->AddChild(Belly);
-        Label(TEXT("單人動作（全部，可搜尋中文）"));
+        HeadCamera=Check(TEXT("ui.interaction.head_camera"));HeadCamera->SetIsChecked(Gallery->PreviewActor->bHeadLookFollowCamera);HeadCamera->OnCheckStateChanged.AddDynamic(this,&UOKInteractionWidget::OnHeadCamera);
+        Label(TEXT("ui.interaction.mouth"));Borrow(Gallery->MouthPatternCombo);Borrow(Gallery->MouthOpenSlider);
+        AutomaticMouth=Check(TEXT("ui.interaction.auto_mouth"));AutomaticMouth->SetIsChecked(Gallery->PreviewActor->bSpeechDrivesMouth);AutomaticMouth->OnCheckStateChanged.AddDynamic(this,&UOKInteractionWidget::OnAutomaticMouth);
+        Label(TEXT("ui.interaction.belly"));Belly=WidgetTree->ConstructWidget<USlider>();Belly->SetMinValue(-1.f);Belly->SetMaxValue(2.f);Belly->SetValue(Gallery->Selected.Body.ShapeValueBody.IsValidIndex(21)?Gallery->Selected.Body.ShapeValueBody[21]:.5f);Belly->OnValueChanged.AddDynamic(this,&UOKInteractionWidget::OnBelly);Controls->AddChild(Belly);
+        Label(TEXT("ui.interaction.solo_motions"));
         ReadyMotionCombo=WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(),TEXT("AllMotionCombo"));Controls->AddChild(ReadyMotionCombo);ReadyMotionCombo->OnSelectionChanged.AddDynamic(this,&UOKInteractionWidget::OnReadyMotion);
-        MotionPreparation=Label(TEXT("動作準備中；目前動作繼續播放"));
+        MotionPreparation=Label(TEXT("ui.interaction.motion_preparing"));
 
         Borrow(Gallery->AnimationStatus);
-        Button(TEXT("暫停／繼續姿勢"))->OnClicked.AddDynamic(this,&UOKInteractionWidget::OnPause);Button(TEXT("重播姿勢"))->OnClicked.AddDynamic(this,&UOKInteractionWidget::OnReplay);
-        Label(TEXT("單人姿勢速度（0.25～4倍）"));SoloSpeed=WidgetTree->ConstructWidget<USlider>();SoloSpeed->SetMinValue(.25f);SoloSpeed->SetMaxValue(4.f);SoloSpeed->SetValue(Gallery->PreviewActor->AnimationPlaybackSpeed);SoloSpeed->OnValueChanged.AddDynamic(this,&UOKInteractionWidget::OnSoloSpeed);Controls->AddChild(SoloSpeed);
+        Button(TEXT("ui.interaction.pause_resume"))->OnClicked.AddDynamic(this,&UOKInteractionWidget::OnPause);Button(TEXT("ui.interaction.replay"))->OnClicked.AddDynamic(this,&UOKInteractionWidget::OnReplay);
+        Label(TEXT("ui.interaction.solo_speed"));SoloSpeed=WidgetTree->ConstructWidget<USlider>();SoloSpeed->SetMinValue(.25f);SoloSpeed->SetMaxValue(4.f);SoloSpeed->SetValue(Gallery->PreviewActor->AnimationPlaybackSpeed);SoloSpeed->OnValueChanged.AddDynamic(this,&UOKInteractionWidget::OnSoloSpeed);Controls->AddChild(SoloSpeed);
         // The male partner is fixed by the entry point; no selector, path box or replace button.
-        Borrow(Gallery->PairPreparationStatus);Label(TEXT("雙人動作（全部，可搜尋中文）"));Borrow(Gallery->PairCombo);Borrow(Gallery->PairStateCombo);Borrow(Gallery->PairSpeedSlider);Borrow(Gallery->PairStatus);Button(TEXT("上一個雙人姿勢"))->OnClicked.AddDynamic(Gallery,&UOKCharacterController::OnPairPosePrev);Button(TEXT("下一個雙人姿勢"))->OnClicked.AddDynamic(Gallery,&UOKCharacterController::OnPairPoseNext);Button(TEXT("停止雙人互動"))->OnClicked.AddDynamic(Gallery,&UOKCharacterController::OnStopPair);
-        if(Gallery->PhysicsBackendCombo){Label(TEXT("物理系統（即時切換）"));Gallery->FillPhysicsBackendCombo();Borrow(Gallery->PhysicsBackendCombo);}
-        if(Gallery->PhysicsSoftnessSlider){Label(TEXT("頭髮／衣物硬度（1 最軟 → 10 最硬＝原設定）"));Borrow(Gallery->PhysicsSoftnessSlider);}
-        if(Gallery->PhysicsWeightSlider){Label(TEXT("頭髮／衣物重量（1 原設定 → 10 加上完整重力）"));Borrow(Gallery->PhysicsWeightSlider);}
-        if(Gallery->PhysicsTailSlider){Label(TEXT("尾巴彈性（0 原設定 → 1 預設 → 2 最彈）"));Borrow(Gallery->PhysicsTailSlider);}
-        Label(TEXT("語音"));Borrow(Gallery->SpeechRootInput);Borrow(Gallery->SpeechVoiceCombo);Borrow(Gallery->SpeechCombo);
-        SpeakButton=Button(TEXT("播放語音"));SpeakButton->SetIsEnabled(false);SpeakButton->OnClicked.AddDynamic(this,&UOKInteractionWidget::OnSpeak);Button(TEXT("停止語音"))->OnClicked.AddDynamic(this,&UOKInteractionWidget::OnStopSpeech);Borrow(Gallery->SpeechStatus);
+        Borrow(Gallery->PairPreparationStatus);Label(TEXT("ui.interaction.pair_motions"));Borrow(Gallery->PairCombo);Borrow(Gallery->PairStateCombo);Borrow(Gallery->PairSpeedSlider);Borrow(Gallery->PairStatus);Button(TEXT("ui.interaction.pair_prev"))->OnClicked.AddDynamic(Gallery,&UOKCharacterController::OnPairPosePrev);Button(TEXT("ui.interaction.pair_next"))->OnClicked.AddDynamic(Gallery,&UOKCharacterController::OnPairPoseNext);Button(TEXT("ui.interaction.pair_stop"))->OnClicked.AddDynamic(Gallery,&UOKCharacterController::OnStopPair);
+        if(Gallery->PhysicsBackendCombo){Label(TEXT("ui.interaction.physics"));Gallery->FillPhysicsBackendCombo();Borrow(Gallery->PhysicsBackendCombo);}
+        if(Gallery->PhysicsSoftnessSlider){Label(TEXT("ui.interaction.physics_softness"));Borrow(Gallery->PhysicsSoftnessSlider);}
+        if(Gallery->PhysicsWeightSlider){Label(TEXT("ui.interaction.physics_weight"));Borrow(Gallery->PhysicsWeightSlider);}
+        if(Gallery->PhysicsTailSlider){Label(TEXT("ui.interaction.physics_tail"));Borrow(Gallery->PhysicsTailSlider);}
+        Label(TEXT("ui.interaction.speech"));Borrow(Gallery->SpeechRootInput);Borrow(Gallery->SpeechVoiceCombo);Borrow(Gallery->SpeechCombo);
+        SpeakButton=Button(TEXT("ui.interaction.speak"));SpeakButton->SetIsEnabled(false);SpeakButton->OnClicked.AddDynamic(this,&UOKInteractionWidget::OnSpeak);Button(TEXT("ui.interaction.stop_speech"))->OnClicked.AddDynamic(this,&UOKInteractionWidget::OnStopSpeech);Borrow(Gallery->SpeechStatus);
     }
-    Label(TEXT("水槍：A＋左鍵噴射，R清除。相機沿用滑鼠操作。"));Performance=Label(TEXT("效能尚未驗收"));
+    Label(TEXT("ui.interaction.spray_hint"));Performance=Label(TEXT("ui.interaction.performance_pending"));
     SetVisibility(ESlateVisibility::SelfHitTestInvisible);
     return Super::RebuildWidget();
 }
@@ -185,7 +193,7 @@ void UOKInteractionWidget::NativeTick(const FGeometry& Geometry,float Delta) {
         if(PairReady)Gallery->TryStartPreparedPair();
         const bool WasEnabled=ReadyMotionCombo&&ReadyMotionCombo->GetIsEnabled();
         if(ReadyMotionCombo)ReadyMotionCombo->SetIsEnabled(!ReadyMotionKeys.IsEmpty());
-        if(!DisplayReady&&MotionPreparation)MotionPreparation->SetText(FText::FromString(TEXT("正在背景準備顯示材質；其他操作可用")));
+        if(!DisplayReady&&MotionPreparation)MotionPreparation->SetText(FText::FromString(OKT(TEXT("ui.interaction.materials_preparing"))));
 
     }
     if(Scene&&Performance&&Now>=NextPerformanceUpdate){Performance->SetText(FText::FromString(Scene->PerformanceSummary()));NextPerformanceUpdate=Now+1.;}
@@ -237,7 +245,7 @@ void UOKInteractionWidget::PrepareBodyIdle(){
 void UOKInteractionWidget::OnBodyIdle(){
     if(!Gallery||!Gallery->PreviewActor||BodyIdleKey.IsEmpty()||!BodyIdle||!BodyIdle->GetIsEnabled())return;
     auto* Actor=Gallery->PreviewActor.Get();if(!Actor->PreparePlaybackMaterials(false))return;
-    Gallery->OnStopPair();if(!Actor->SetGameSceneMode(3,false)||!Actor->SetGameAnimation(BodyIdleKey)){Gallery->ShowAnimationStatus(TEXT("單人點觸待機播放失敗"),true);return;}
+    Gallery->OnStopPair();if(!Actor->SetGameSceneMode(3,false)||!Actor->SetGameAnimation(BodyIdleKey)){Gallery->ShowAnimationStatus(OKT(TEXT("ui.interaction.body_idle_failed")),true);return;}
     Gallery->SelectedGameSceneMode=3;Gallery->SyncGameAnimationSelection(BodyIdleKey);
     if(auto* PC=Cast<AOpenKoikatsuPlayerController>(GetOwningPlayer())){
         PC->BodyInteraction.SetContext(BodyIdlePairKey,TEXT("Idle"));const bool Available=PC->BodyInteraction.IsAvailable();
@@ -259,17 +267,57 @@ void UOKInteractionWidget::OnMotionSource(FString Item,ESelectInfo::Type){if(Gal
 void UOKInteractionWidget::OnMotionSearch(const FText&){MotionPage=0;MotionSearchAt=FPlatformTime::Seconds()+.2;ReadyMotionCombo->SetIsEnabled(false);if(MotionCancelled)*MotionCancelled=true;++MotionGeneration;}
 void UOKInteractionWidget::OnMotionPrevious(){MotionPage=FMath::Max(0,MotionPage-1);PrepareMotions();}
 void UOKInteractionWidget::OnMotionNext(){++MotionPage;PrepareMotions();}
+FString UOKInteractionWidget::MotionRowLabel() const
+{
+    if(!ShownMotionRowId)return FString();
+    // Only the searchable list counts out loud; the other row is just a word.
+    return FCString::Strcmp(ShownMotionRowId,TEXT("ui.interaction.choose_motion_searchable"))==0
+        ? OKMsg(ShownMotionRowId,{{TEXT("count"),ShownMotionCount}})
+        : FString(OKT(ShownMotionRowId));
+}
+
+FString UOKInteractionWidget::MotionHintLabel() const
+{
+    return ShownMotionHintId?OKMsg(ShownMotionHintId,{{TEXT("count"),ShownMotionCount}}):FString();
+}
+
+// Every word this panel drew, said again in the language showing now. The lists cannot have one row renamed in
+// place, so the whole list is written again and the chosen row is chosen again by its number -- the row is the
+// identity, its words are not (Docs/READER_I18N.md). Called from UOKReaderScreen::LanguageChanged.
+void UOKInteractionWidget::RefreshLabels()
+{
+    for(const TPair<FString,TWeakObjectPtr<UTextBlock>>& Each:PanelTexts)
+        if(UTextBlock* Text=Each.Value.Get())Text->SetText(FText::FromString(OKT(*Each.Key)));
+    // The line under the list counts out loud in its own words.
+    if(MotionPreparation&&ShownMotionHintId)MotionPreparation->SetText(FText::FromString(MotionHintLabel()));
+    // The motion list: only row 0 is ours (the rest are the source data's own names, which UOKMotionComboBox
+    // reads out at draw time, so they follow the language by themselves).
+    if(ReadyMotionCombo&&ShownMotionRowId&&ReadyMotionCombo->GetOptionCount()>0)
+    {
+        const int32 Row=FMath::Max(ReadyMotionCombo->GetSelectedIndex(),0);
+        TArray<FString> Options;
+        for(int32 I=0;I<ReadyMotionCombo->GetOptionCount();++I)Options.Add(ReadyMotionCombo->GetOptionAtIndex(I));
+        Options[0]=MotionRowLabel();
+        ReadyMotionCombo->ClearOptions();
+        for(const FString& Option:Options)ReadyMotionCombo->AddOption(Option);
+        ReadyMotionCombo->SetSelectedIndex(FMath::Min(Row,ReadyMotionCombo->GetOptionCount()-1));
+    }
+}
+
 void UOKInteractionWidget::PrepareMotions(){
     if(!Gallery||!Gallery->PreviewActor||!ReadyMotionCombo)return;
     if(MotionSource==TEXT("all:")){
         // One merged list (Content/IndependentResources/MotionCatalogue/MotionCatalogue.json) with Chinese labels; the combo's own search box filters it.
         const auto& Entries=FOKMotionCatalogue::Entries();
         ReadyMotionCombo->ClearOptions();ReadyMotionKeys.Reset();
-        ReadyMotionCombo->AddOption(FString::Printf(TEXT("選擇動作（共 %d 個，可搜尋）"),Entries.Num()));ReadyMotionCombo->SetSelectedIndex(0);
+        ShownMotionRowId=TEXT("ui.interaction.choose_motion_searchable");ShownMotionCount=Entries.Num();
+        ReadyMotionCombo->AddOption(MotionRowLabel());ReadyMotionCombo->SetSelectedIndex(0);
         for(const auto& Entry:Entries){ReadyMotionKeys.Add(Entry.Key);ReadyMotionCombo->AddOption(Entry.Name);}
         for(const FString& Key:FOkSession::VideoClipNames()){ReadyMotionKeys.Add(Key);ReadyMotionCombo->AddOption(Key.Mid(7));}
         ReadyMotionCombo->SetIsEnabled(!ReadyMotionKeys.IsEmpty());
-        MotionPreparation->SetText(FText::FromString(FString::Printf(TEXT("共 %d 個動作；點開後可搜尋中文，選取後載入"),ReadyMotionKeys.Num())));
+        ShownMotionHintId=TEXT("ui.interaction.motion_count_hint");ShownMotionCount=ReadyMotionKeys.Num();
+        MotionPreparation->SetText(FText::FromString(MotionHintLabel()));
+        PanelTexts.Remove(TEXT("ui.interaction.motion_preparing"));
         return;
     }
     if(MotionCancelled)*MotionCancelled=true;MotionCancelled=MakeShared<FThreadSafeBool,ESPMode::ThreadSafe>(false);
@@ -283,7 +331,7 @@ void UOKInteractionWidget::PrepareMotions(){
     if(Video)for(const FString& Key:FOkSession::VideoClipNames())PortableNames.Add(Key.Mid(7));
     else if(Imported)PortableNames=Gallery->PreviewActor->Session.ClipNamesForSource(Source);
     ReadyMotionCombo->SetIsEnabled(false);ReadyMotionCombo->ClearOptions();ReadyMotionKeys.Reset();
-    MotionPreparation->SetText(FText::FromString(TEXT("讀取動作目錄；目前播放不中斷")));
+    MotionPreparation->SetText(FText::FromString(OKT(TEXT("ui.interaction.reading_catalogue"))));
     TWeakObjectPtr<UOKInteractionWidget> Weak(this);TWeakObjectPtr<AKKPreviewActor> Actor=Gallery->PreviewActor;
     Async(EAsyncExecution::ThreadPool,[Weak,Actor,Cancelled,Generation,Root,Source,Search,Imported,PortableNames=MoveTemp(PortableNames)](){
         if(*Cancelled)return;
@@ -292,10 +340,13 @@ void UOKInteractionWidget::PrepareMotions(){
         if(*Cancelled)return;
         AsyncTask(ENamedThreads::GameThread,[Weak,Actor,Generation,Source,Names=MoveTemp(Names)](){
             auto* UI=Weak.Get();if(!UI||!UI->Gallery||UI->MotionGeneration!=Generation||UI->Gallery->PreviewActor!=Actor.Get()||!Actor.IsValid())return;
-            UI->ReadyMotionCombo->AddOption(TEXT("選擇動作（選取後載入）"));UI->ReadyMotionCombo->SetSelectedIndex(0);
+            UI->ShownMotionRowId=TEXT("ui.interaction.choose_motion");UI->ShownMotionCount=Names.Num();
+            UI->ReadyMotionCombo->AddOption(UI->MotionRowLabel());UI->ReadyMotionCombo->SetSelectedIndex(0);
             for(const auto& Name:Names){UI->ReadyMotionKeys.Add(Source+TEXT("|")+Name);UI->ReadyMotionCombo->AddOption(Name);}
             UI->ReadyMotionCombo->SetIsEnabled(!Names.IsEmpty());
-            UI->MotionPreparation->SetText(FText::FromString(FString::Printf(TEXT("共 %d 個動作；可直接選取後載入"),Names.Num())));
+            UI->ShownMotionHintId=TEXT("ui.interaction.motion_count_direct");UI->ShownMotionCount=Names.Num();
+            UI->MotionPreparation->SetText(FText::FromString(UI->MotionHintLabel()));
+            UI->PanelTexts.Remove(TEXT("ui.interaction.motion_preparing"));
         });
     });
 }
@@ -310,17 +361,17 @@ void UOKInteractionWidget::OnReadyMotion(FString Item,ESelectInfo::Type){
     const FString Root=Portable?FOkSession::CommonPairRoot():(UKKGameRoot::Get()?UKKGameRoot::Get()->Root:FString());
     TArray<uint8> Bytes;if(Imported)Bytes=FOkSession::ImportedSharedClipBytes(Key);
     auto Cancelled=MotionCancelled;TWeakObjectPtr<UOKInteractionWidget> Weak(this);TWeakObjectPtr<AKKPreviewActor> Actor=Gallery->PreviewActor;
-    MotionPreparation->SetText(FText::FromString(TEXT("正在載入：")+Item+TEXT("；目前動作繼續播放")));
+    MotionPreparation->SetText(FText::FromString(OKMsg(TEXT("ui.interaction.loading_motion"),{{TEXT("name"),Item}})));
     Async(EAsyncExecution::ThreadPool,[Weak,Actor,Cancelled,Request,Generation,AnimationRequest,Root,Key,Item,Imported,Bytes=MoveTemp(Bytes)](){
         FScopeLock Guard(&GInteractionMotionPreparationMutex);if(Cancelled&&*Cancelled)return;
         FOkSession::BeginAnimationPreparation();ON_SCOPE_EXIT{FOkSession::EndAnimationPreparation();};
         const bool Ready=Imported?FOkSession::PrepareSharedClipBytes(Bytes):FOkSession::PrepareAnimationClip(Root,Key);
         AsyncTask(ENamedThreads::GameThread,[Weak,Actor,Request,Generation,AnimationRequest,Key,Item,Ready](){
             auto* UI=Weak.Get();if(!UI||!UI->Gallery||!Actor.IsValid()||UI->Gallery->PreviewActor!=Actor.Get()||UI->MotionGeneration!=Generation||UI->MotionSelectionGeneration!=Request||UI->Gallery->AnimationPrepareGeneration!=AnimationRequest)return;
-            if(!Ready){UI->MotionPreparation->SetText(FText::FromString(TEXT("載入失敗：")+Item+TEXT("；請選其他動作")));return;}
+            if(!Ready){UI->MotionPreparation->SetText(FText::FromString(OKMsg(TEXT("ui.interaction.load_failed"),{{TEXT("name"),Item}})));return;}
             UI->Gallery->OnStopPair();
-            if(Actor->SetGameAnimation(Key)){UI->Gallery->SyncGameAnimationSelection(Key);UI->MotionPreparation->SetText(FText::FromString(TEXT("正在播放：")+Item));}
-            else UI->MotionPreparation->SetText(FText::FromString(TEXT("此動作無法套用至目前角色：")+Item));
+            if(Actor->SetGameAnimation(Key)){UI->Gallery->SyncGameAnimationSelection(Key);UI->MotionPreparation->SetText(FText::FromString(OKMsg(TEXT("ui.interaction.playing_motion"),{{TEXT("name"),Item}})));}
+            else UI->MotionPreparation->SetText(FText::FromString(OKMsg(TEXT("ui.interaction.motion_not_applicable"),{{TEXT("name"),Item}})));
         });
     });
 }
@@ -331,9 +382,9 @@ void UOKInteractionWidget::OnSpeak(){
     if(!Gallery->PreviewActor->SpeechLines.IsValidIndex(Index))return;
     const FString Path=Gallery->PreviewActor->SpeechLines[Index].AudioPath;
     const float Pitch=Gallery->PreviewActor->SpeechPitch;++SpeechGeneration;
-    if(const auto* Pcm=SpeechCache.Find(Path)){SpeechCacheOrder.Remove(Path);SpeechCacheOrder.Add(Path);FString Error;Gallery->PreviewActor->StopHBreath();Gallery->bSpeechWasPlaying=Gallery->PreviewActor->PlaySpeechPcm(*Pcm,Pitch,Error);if(Gallery->SpeechStatus)Gallery->SpeechStatus->SetText(FText::FromString(Error.IsEmpty()?TEXT("說話中"):Error));return;}
+    if(const auto* Pcm=SpeechCache.Find(Path)){SpeechCacheOrder.Remove(Path);SpeechCacheOrder.Add(Path);FString Error;Gallery->PreviewActor->StopHBreath();Gallery->bSpeechWasPlaying=Gallery->PreviewActor->PlaySpeechPcm(*Pcm,Pitch,Error);if(Gallery->SpeechStatus)Gallery->SpeechStatus->SetText(FText::FromString(Error.IsEmpty()?OKT(TEXT("ui.interaction.speaking")):*Error));return;}
     PreloadSpeech();
-    if(Gallery->SpeechStatus)Gallery->SpeechStatus->SetText(FText::FromString(TEXT("語音準備中，完成後可立即播放")));
+    if(Gallery->SpeechStatus)Gallery->SpeechStatus->SetText(FText::FromString(OKT(TEXT("ui.interaction.speech_preparing"))));
 }
 void UOKInteractionWidget::CacheSpeech(const FString& Path,TSharedPtr<const FKKSpeechPcm,ESPMode::ThreadSafe> Pcm){
     if(!Pcm||SpeechCache.Contains(Path))return;
@@ -350,8 +401,8 @@ void UOKInteractionWidget::PrepareSpeechCatalog(const FString& Root,int32 Person
     if(SpeechCatalogCancelled)*SpeechCatalogCancelled=true;SpeechCatalogCancelled=MakeShared<FThreadSafeBool,ESPMode::ThreadSafe>(false);const auto Cancelled=SpeechCatalogCancelled;
     const int32 Generation=++SpeechCatalogGeneration;TWeakObjectPtr<UOKInteractionWidget> Weak(this);TWeakObjectPtr<AKKPreviewActor> Actor=Gallery->PreviewActor;
     if(SpeakButton)SpeakButton->SetIsEnabled(false);
-    if(!FMath::IsFinite(Pitch)||Pitch<=0.f){*Cancelled=true;if(Gallery->SpeechStatus)Gallery->SpeechStatus->SetText(FText::FromString(TEXT("語音音高無效")));return;}
-    if(Gallery->SpeechStatus)Gallery->SpeechStatus->SetText(FText::FromString(TEXT("正在準備語音目錄")));
+    if(!FMath::IsFinite(Pitch)||Pitch<=0.f){*Cancelled=true;if(Gallery->SpeechStatus)Gallery->SpeechStatus->SetText(FText::FromString(OKT(TEXT("ui.interaction.pitch_invalid"))));return;}
+    if(Gallery->SpeechStatus)Gallery->SpeechStatus->SetText(FText::FromString(OKT(TEXT("ui.interaction.speech_catalogue"))));
     Async(EAsyncExecution::ThreadPool,[Weak,Actor,Generation,Root,Personality,Pitch,Cancelled](){
         FScopeLock Lock(&GInteractionSpeechCatalogMutex);if(*Cancelled)return;
         TArray<FKKSpeechLine> Lines;FString Error;const bool Loaded=KKSpeech::LoadLines(Root,Personality,Lines,Error);
@@ -362,7 +413,7 @@ void UOKInteractionWidget::PrepareSpeechCatalog(const FString& Root,int32 Person
             G->SpeechIds.Reset();if(G->SpeechCombo)G->SpeechCombo->ClearOptions();
             if(!Loaded){if(G->SpeechStatus)G->SpeechStatus->SetText(FText::FromString(Error));return;}
             for(const auto& Line:Actor->SpeechLines){G->SpeechIds.Add(Line.Id);if(G->SpeechCombo)G->SpeechCombo->AddOption(Line.Text.IsEmpty()?Line.Id:Line.Text);}
-            if(G->SpeechStatus)G->SpeechStatus->SetText(FText::FromString(FString::Printf(TEXT("%s · %d 句一般對話"),*G->HeroineVoiceLabel(Personality),G->SpeechIds.Num())));
+            if(G->SpeechStatus)G->SpeechStatus->SetText(FText::FromString(OKMsg(TEXT("ui.interaction.voice_lines"),{{TEXT("name"),G->HeroineVoiceLabel(Personality)},{TEXT("count"),G->SpeechIds.Num()}})));
             if(G->SpeechCombo&&!G->SpeechIds.IsEmpty())G->SpeechCombo->SetSelectedIndex(0);else UI->PreloadSpeech();
         });
     });
@@ -373,14 +424,14 @@ void UOKInteractionWidget::PreloadSpeech(){
     const auto Cancelled=SpeechCancelled;const int32 Generation=++SpeechPreparationGeneration;
     TArray<FKKSpeechLine> Lines=Gallery->PreviewActor->SpeechLines;const int32 Selected=Gallery->SpeechCombo?Gallery->SpeechCombo->GetSelectedIndex():INDEX_NONE;
     const FString SelectedPath=Lines.IsValidIndex(Selected)?Lines[Selected].AudioPath:FString();
-    if(Gallery->SpeechStatus&&!SelectedPath.IsEmpty()&&!SpeechCache.Contains(SelectedPath))Gallery->SpeechStatus->SetText(FText::FromString(TEXT("正在準備所選語音")));
+    if(Gallery->SpeechStatus&&!SelectedPath.IsEmpty()&&!SpeechCache.Contains(SelectedPath))Gallery->SpeechStatus->SetText(FText::FromString(OKT(TEXT("ui.interaction.preparing_selected"))));
     if(Lines.IsValidIndex(Selected))Lines.Swap(0,Selected);
     Lines.RemoveAll([this](const FKKSpeechLine& Line){return SpeechCache.Contains(Line.AudioPath);});
     TWeakObjectPtr<UOKInteractionWidget> Weak(this);TWeakObjectPtr<AKKPreviewActor> Actor=Gallery->PreviewActor;
     Async(EAsyncExecution::ThreadPool,[Weak,Actor,Lines,Cancelled,Generation,SelectedPath](){
         int64 Bytes=0;
-        for(const auto& Line:Lines){if(*Cancelled)return;TSharedPtr<const FKKSpeechPcm,ESPMode::ThreadSafe> Pcm;FString Error;if(!KKSpeech::DecodeOgg(Line.AudioPath,Pcm,Error)){if(Line.AudioPath==SelectedPath)AsyncTask(ENamedThreads::GameThread,[Weak,Generation,Error](){auto* UI=Weak.Get();if(UI&&UI->Gallery&&UI->SpeechPreparationGeneration==Generation&&UI->Gallery->SpeechStatus)UI->Gallery->SpeechStatus->SetText(FText::FromString(Error));});continue;}const int64 Size=int64(Pcm->Samples.Num())*sizeof(int16);if(Size>128*1024*1024){if(Line.AudioPath==SelectedPath)AsyncTask(ENamedThreads::GameThread,[Weak,Actor,Generation](){auto* UI=Weak.Get();if(UI&&UI->Gallery&&UI->SpeechPreparationGeneration==Generation&&UI->Gallery->PreviewActor==Actor.Get()&&Actor.IsValid()&&UI->Gallery->SpeechStatus)UI->Gallery->SpeechStatus->SetText(FText::FromString(TEXT("所選語音超過128MiB容量限制，請選其他句子")));});continue;}if(Bytes+Size>128*1024*1024)break;Bytes+=Size;
-            AsyncTask(ENamedThreads::GameThread,[Weak,Actor,Generation,SelectedPath,Path=Line.AudioPath,Pcm](){auto* UI=Weak.Get();if(UI&&UI->Gallery&&UI->SpeechPreparationGeneration==Generation&&UI->Gallery->PreviewActor==Actor.Get()&&Actor.IsValid()){UI->CacheSpeech(Path,Pcm);if(Path==SelectedPath&&UI->SpeechCache.Contains(Path)){if(UI->SpeakButton)UI->SpeakButton->SetIsEnabled(true);if(UI->Gallery->SpeechStatus&&!Actor->IsSpeaking())UI->Gallery->SpeechStatus->SetText(FText::FromString(TEXT("語音已準備，可立即播放")));}}});
+        for(const auto& Line:Lines){if(*Cancelled)return;TSharedPtr<const FKKSpeechPcm,ESPMode::ThreadSafe> Pcm;FString Error;if(!KKSpeech::DecodeOgg(Line.AudioPath,Pcm,Error)){if(Line.AudioPath==SelectedPath)AsyncTask(ENamedThreads::GameThread,[Weak,Generation,Error](){auto* UI=Weak.Get();if(UI&&UI->Gallery&&UI->SpeechPreparationGeneration==Generation&&UI->Gallery->SpeechStatus)UI->Gallery->SpeechStatus->SetText(FText::FromString(Error));});continue;}const int64 Size=int64(Pcm->Samples.Num())*sizeof(int16);if(Size>128*1024*1024){if(Line.AudioPath==SelectedPath)AsyncTask(ENamedThreads::GameThread,[Weak,Actor,Generation](){auto* UI=Weak.Get();if(UI&&UI->Gallery&&UI->SpeechPreparationGeneration==Generation&&UI->Gallery->PreviewActor==Actor.Get()&&Actor.IsValid()&&UI->Gallery->SpeechStatus)UI->Gallery->SpeechStatus->SetText(FText::FromString(OKT(TEXT("ui.interaction.speech_too_large"))));});continue;}if(Bytes+Size>128*1024*1024)break;Bytes+=Size;
+            AsyncTask(ENamedThreads::GameThread,[Weak,Actor,Generation,SelectedPath,Path=Line.AudioPath,Pcm](){auto* UI=Weak.Get();if(UI&&UI->Gallery&&UI->SpeechPreparationGeneration==Generation&&UI->Gallery->PreviewActor==Actor.Get()&&Actor.IsValid()){UI->CacheSpeech(Path,Pcm);if(Path==SelectedPath&&UI->SpeechCache.Contains(Path)){if(UI->SpeakButton)UI->SpeakButton->SetIsEnabled(true);if(UI->Gallery->SpeechStatus&&!Actor->IsSpeaking())UI->Gallery->SpeechStatus->SetText(FText::FromString(OKT(TEXT("ui.interaction.speech_ready"))));}}});
         }
     });
 }
@@ -390,13 +441,13 @@ void UOKCharacterController::ActivateInteraction() {
     if(bAppearanceBusy||bPropertyBusy)return;
     {TRACE_CPUPROFILER_EVENT_SCOPE(OK_Act_Materialize);if(MaterializeAppearance([](UOKCharacterController* G){G->ActivateInteraction();}))return;}
     if(InteractionWidget||bLoadInFlight)return;
-    if(Selected.Sex!=1||!Entries.IsValidIndex(SelectedIndex)){ShowAnimationStatus(TEXT("請先選擇女角"),true);return;}
+    if(Selected.Sex!=1||!Entries.IsValidIndex(SelectedIndex)){ShowAnimationStatus(OKT(TEXT("ui.interaction.pick_female_first")),true);return;}
     if(!IsValid(PreviewActor)||!FPaths::IsSamePath(PreviewCardPath,Entries[SelectedIndex].Path)||PreviewOutfitIndex!=OutfitIndex||!bModelLayout) {
         bEnterInteractionAfterLoad=true;OnLoad3D();return;
     }
-    if(!PreviewActor->Session.IsOpen()){ShowAnimationStatus(TEXT("角色沒有可互動的原生骨架"),true);return;}
+    if(!PreviewActor->Session.IsOpen()){ShowAnimationStatus(OKT(TEXT("ui.interaction.no_native_rig")),true);return;}
     {TRACE_CPUPROFILER_EVENT_SCOPE(OK_Act_EditorMods);ApplyPendingEditorMods();}
-    if(bEditorModsDirty){ShowAnimationStatus(TEXT("角色參數套用失敗，請檢查模組資料。"),true);return;}
+    if(bEditorModsDirty){ShowAnimationStatus(OKT(TEXT("ui.interaction.apply_failed")),true);return;}
     {TRACE_CPUPROFILER_EVENT_SCOPE(OK_Act_BodyPhysics);PreviewActor->Session.ApplyBodyPhysics(Selected.Body.BustSoftness,Selected.Body.BustWeight);}
     {TRACE_CPUPROFILER_EVENT_SCOPE(OK_Act_Shapes);
     if(PreviewActor->bShapeDirty||PreviewActor->Session.ShapeBody()!=Selected.Body.ShapeValueBody||PreviewActor->Session.ShapeFace()!=Selected.Face.ShapeValueFace)
@@ -408,7 +459,7 @@ void UOKCharacterController::ActivateInteraction() {
     {TRACE_CPUPROFILER_EVENT_SCOPE(OK_Act_PoseMode);if(PreviewActor->PoseMode==0&&!PreviewActor->Session.IsPortable())PreviewActor->SetPoseMode(1);}
     if(PreviewActor->PoseMode==0&&PreviewActor->Session.IsPortable()){
         TRACE_CPUPROFILER_EVENT_SCOPE(OK_Act_StaticFrame);const double PrepareStart=FPlatformTime::Seconds();
-        if(!PreviewActor->Session.StaticInteractionFrame(0.f)){ShowAnimationStatus(TEXT("角色互動物理準備失敗"),true);return;}
+        if(!PreviewActor->Session.StaticInteractionFrame(0.f)){ShowAnimationStatus(OKT(TEXT("ui.interaction.physics_prepare_failed")),true);return;}
         PreviewActor->RefreshSkinnedDisplay();
         UE_LOG(LogTemp,Display,TEXT("OK interaction runtime physics preparation_ms=%.3f"),(FPlatformTime::Seconds()-PrepareStart)*1000.);
     }

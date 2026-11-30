@@ -354,8 +354,15 @@ local function combo_relist(texts)
       local refresh = fn:match("^Refresh") or fn:match("^Fill") or fn:match("^Relabel")
       for who in line:gmatch("Relist%s*%(%s*([%w_]+)") do relisted[who] = true end
       for who in line:gmatch("Relabel[%w_]*%s*%(%s*([%w_]+)") do relisted[who] = true end
-      for who, args in line:gmatch("([%w_]+)%s*%->%s*AddOption%s*(%b())") do
-        if (args:find("OKReaderT", 1, true) or args:find("OKReaderMsg", 1, true)) and not COMBO_LOCALS[who] then
+      for who in line:gmatch("([%w_]+)%s*%[?[%w_]*%]?%s*%->%s*ClearOptions") do
+        if fn:match("^Fill") or fn:match("^Refresh") or fn:match("^Relabel") then relisted[who] = true end
+      end
+      -- `Combos[Side]->AddOption(…)` 也要認得出是 Combos 那一排，不是 "Side"。
+      for who, args in line:gmatch("([%w_]+)%s*%[?[%w_]*%]?%s*%->%s*AddOption%s*(%b())") do
+        -- 讀卡器問 OKReaderT／OKReaderMsg，1 對 1 與 H 場景問 ui.* 那張表的 OKT／OKMsg：都是表裡的字。
+        local worded = args:find("OKReaderT", 1, true) or args:find("OKReaderMsg", 1, true)
+          or args:find("OKT(", 1, true) or args:find("OKMsg(", 1, true)
+        if worded and not COMBO_LOCALS[who] then
           if refresh then relisted[who] = true
           else built[who] = built[who] or (path .. " 的 " .. fn) end
         end
@@ -371,6 +378,10 @@ local function combo_relist(texts)
   table.sort(missing)
   return missing
 end
+
+-- 這一項的範圍比上面那幾項大：`OKHScene.cpp` 與 `OKInteractionScene.cpp` 走 `ui.*` 那張表、不在 id 檢查
+-- 的範圍內，但它們的下拉一樣會留在舊語言（2026-12-01），所以這裡要看。
+local DROPDOWN_EXTRA = { "Source/OpenKoikatsu/OKHScene.cpp", "Source/OpenKoikatsu/OKInteractionScene.cpp" }
 
 local function reader_sources()
   local texts = {}
@@ -389,6 +400,7 @@ local function reader_sources()
     end
   end
   walk("Source/OpenKoikatsu")
+  for _, path in ipairs(DROPDOWN_EXTRA) do texts[path] = read(path) or "" end
   return texts
 end
 

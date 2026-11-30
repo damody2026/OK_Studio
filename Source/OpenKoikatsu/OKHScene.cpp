@@ -363,7 +363,9 @@ void UOKHScenePanel::LoadAibuPoses(){
     for(const auto& V:Rows){const auto Row=V->AsObject();if(!Row||Row->GetIntegerField(TEXT("participants"))!=1||Row->GetStringField(TEXT("category"))!=TEXT("AnimationInfo_00"))continue;
         if(!HFitsRoom(TEXT("AnimationInfo_00"),Row->GetIntegerField(TEXT("id"))))continue;
         FAibuPose& Pose=AibuPoses.AddDefaulted_GetRef();Pose.Source=Row->GetStringField(TEXT("female_source"));Pose.Layer=Row->GetIntegerField(TEXT("female_layer"));Pose.Id=Row->GetIntegerField(TEXT("id"));Pose.Prop=FMath::Max(0,HPropKind(TEXT("AnimationInfo_00"),Pose.Id));
-        const FString Raw=Row->GetStringField(TEXT("name"));Pose.Name=Raw.IsEmpty()?FString::Printf(TEXT("#%d"),Row->GetIntegerField(TEXT("id"))):OKMotionLabelDisplay(Raw);
+        const FString Raw=Row->GetStringField(TEXT("name"));
+        Pose.Raw=Raw.IsEmpty()?FString::Printf(TEXT("#%d"),Row->GetIntegerField(TEXT("id"))):Raw;
+        Pose.Name=Raw.IsEmpty()?Pose.Raw:OKMotionLabelDisplay(Raw);
         // The original keeps a caress pose from a girl who has not been through enough (本棚愛撫 needs 慣れ): its
         // stateRestriction is in the authored table, not in the pair list this loop reads.
         if(const TSharedPtr<FJsonObject>* M=HPoseMeta().Find(FString::Printf(TEXT("AnimationInfo_00:%d"),Pose.Id)))Pose.StateRestriction=int32((*M)->GetNumberField(TEXT("state_restriction")));}
@@ -372,7 +374,7 @@ void UOKHScenePanel::LoadAibuPoses(){
         const TSharedPtr<FJsonObject>* Female=nullptr;if(Info<3||Info>5||!O->TryGetObjectField(TEXT("female"),Female))continue;
         FAibuPose& Pose=AibuPoses.AddDefaulted_GetRef();Pose.Info=Info;Pose.Ctrl=int32(O->GetNumberField(TEXT("num_ctrl")));Pose.Id=int32(O->GetNumberField(TEXT("id")));Pose.Prop=FMath::Max(0,HPropKind(FString::Printf(TEXT("AnimationInfo_%02d"),Info),Pose.Id));
         Pose.UpperCloth=int32(O->GetNumberField(TEXT("upper_cloth")));Pose.LowerCloth=int32(O->GetNumberField(TEXT("lower_cloth")));Pose.SecondUpper=int32(O->GetNumberField(TEXT("second_upper_cloth")));Pose.SecondLower=int32(O->GetNumberField(TEXT("second_lower_cloth")));
-        Pose.Source=(*Female)->GetStringField(TEXT("source"));Pose.Layer=int32((*Female)->GetNumberField(TEXT("layer")));Pose.Name=OKMotionLabelDisplay(O->GetStringField(TEXT("name")));
+        Pose.Source=(*Female)->GetStringField(TEXT("source"));Pose.Layer=int32((*Female)->GetNumberField(TEXT("layer")));Pose.Raw=O->GetStringField(TEXT("name"));Pose.Name=OKMotionLabelDisplay(Pose.Raw);
         Pose.StateRestriction=int32(O->GetNumberField(TEXT("state_restriction")));	// all seven masturbation poses need 不慣れ in the original
         const TSharedPtr<FJsonObject>* Other=nullptr;if(O->TryGetObjectField(TEXT("second"),Other)){Pose.SecondSource=(*Other)->GetStringField(TEXT("source"));Pose.SecondLayer=int32((*Other)->GetNumberField(TEXT("layer")));}}
     AibuPoses.StableSort([](const FAibuPose& A,const FAibuPose& B){return A.Info!=B.Info?A.Info<B.Info:A.Id<B.Id;});
@@ -645,9 +647,12 @@ TSharedRef<SWidget> UOKHScenePanel::RebuildWidget(){
         TongueSlider=Row(TEXT("ui.hscene.tongue_length"),0.f,4.f,CVarHTongueLength.GetValueOnGameThread());TongueSlider->SetStepSize(.05f);TongueSlider->OnValueChanged.AddDynamic(this,&UOKHScenePanel::OnTongueLength);
         UHorizontalBox* R=WidgetTree->ConstructWidget<UHorizontalBox>();HandOptions=-1;
         for(int32 Side=0;Side<2;++Side){Label(R,Side?TEXT("ui.hscene.hand_r"):TEXT("ui.hscene.hand_l"));
-            HandCombos[Side]=WidgetTree->ConstructWidget<UOKComboBoxString>();HandCombos[Side]->AddOption(OKT(TEXT("ui.hscene.hand_follow")));HandCombos[Side]->SetSelectedIndex(0);
+            HandCombos[Side]=WidgetTree->ConstructWidget<UOKComboBoxString>();
             if(Side)HandCombos[Side]->OnSelectionChanged.AddDynamic(this,&UOKHScenePanel::OnHandR);else HandCombos[Side]->OnSelectionChanged.AddDynamic(this,&UOKHScenePanel::OnHandL);
             if(auto* S=R->AddChildToHorizontalBox(HandCombos[Side])){S->SetSize(FSlateChildSize(ESlateSizeRule::Fill));S->SetPadding(FMargin(0,0,6,0));}}
+        // Their rows come from FillHandCombos, the one place that writes them (TickHands fills in the patterns
+        // once the character is known; a language change writes them again).
+        FillHandCombos(0);
         Box->AddChildToVerticalBox(R)->SetPadding(FMargin(0,2));
     }
     {   // Light and shadow (user 2026-11-04): their ramp, where the light comes from, its colour. HG is not here: it starts the map again.
@@ -657,10 +662,11 @@ TSharedRef<SWidget> UOKHScenePanel::RebuildWidget(){
             if(auto* S=R->AddChildToHorizontalBox(L)){S->SetPadding(FMargin(0,0,8,0));S->SetVerticalAlignment(VAlign_Center);}
             LightCombos[I]=WidgetTree->ConstructWidget<UOKComboBoxString>();if(auto* S=R->AddChildToHorizontalBox(LightCombos[I]))S->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
             Box->AddChildToVerticalBox(R)->SetPadding(FMargin(0,2));return LightCombos[I].Get();};
-        UComboBoxString* Style=Row(0,TEXT("ui.hscene.light_style"));Style->AddOption(OKT(TEXT("ui.hscene.light_style_card")));LightRampKeys.Reset();
-        for(const FOKRenderRamp& Ramp:OKRenderRamps()){const FString Id=TEXT("ui.settings.ramp_")+Ramp.Key;const FString Name=OKT(*Id);Style->AddOption(Name==Id?Ramp.Name:Name);LightRampKeys.Add(Ramp.Key);}
-        UComboBoxString* From=Row(1,TEXT("ui.hscene.light_from"));for(const TCHAR* Key:{TEXT("ui.hscene.light_from_camera"),TEXT("ui.hscene.light_from_left"),TEXT("ui.hscene.light_from_right"),TEXT("ui.hscene.light_from_above"),TEXT("ui.hscene.light_from_below"),TEXT("ui.hscene.light_from_behind"),TEXT("ui.hscene.light_from_street")})From->AddOption(OKT(Key));
-        UComboBoxString* Tint=Row(2,TEXT("ui.hscene.light_tint"));for(const TCHAR* Key:{TEXT("ui.hscene.light_tint_white"),TEXT("ui.hscene.light_tint_warm"),TEXT("ui.hscene.light_tint_cold"),TEXT("ui.hscene.light_tint_dusk"),TEXT("ui.hscene.light_tint_night")})Tint->AddOption(OKT(Key));
+        UComboBoxString* Style=Row(0,TEXT("ui.hscene.light_style"));
+        UComboBoxString* From=Row(1,TEXT("ui.hscene.light_from"));
+        UComboBoxString* Tint=Row(2,TEXT("ui.hscene.light_tint"));
+        // The words of all three lists in one place, so a language change can write them again (RefreshLightCombos).
+        FillLightCombos();
         Style->SetSelectedIndex(0);From->SetSelectedIndex(0);Tint->SetSelectedIndex(0);
         Style->OnSelectionChanged.AddDynamic(this,&UOKHScenePanel::OnLightStyle);From->OnSelectionChanged.AddDynamic(this,&UOKHScenePanel::OnLightFrom);Tint->OnSelectionChanged.AddDynamic(this,&UOKHScenePanel::OnLightTint);
     }
@@ -3584,13 +3590,25 @@ void UOKHScenePanel::TickEyesCamera(){ TRACE_CPUPROFILER_EVENT_SCOPE(OK_HTickEye
 }
 // Her hands as he set them: given again to whichever self of hers is shown (an outfit change makes a new one).
 static TAutoConsoleVariable<int32> CVarHSuckGripHand(TEXT("ok.HScene.SuckGripHand"),6,TEXT("The hand pattern of a hand holding him at a blowjob (the fingers closed round him; -1 as the motion)."));
+// The two hand lists' rows: 跟隨動作 and every 手勢 N under it. Words of ours, so a language change writes them
+// again (RefreshLightCombos) as well as a change in how many patterns the character has (TickHands).
+void UOKHScenePanel::FillHandCombos(int32 Count)
+{
+    for(int32 Side=0;Side<2;++Side)if(UComboBoxString* C=HandCombos[Side])
+    {
+        C->ClearOptions();
+        C->AddOption(OKT(TEXT("ui.hscene.hand_follow")));
+        for(int32 P=0;P<Count;++P)C->AddOption(OKMsg(TEXT("ui.hscene.hand_pattern"),{{TEXT("n"),P}}));
+        HandPattern[Side]=FMath::Clamp(HandPattern[Side],-1,Count-1);
+        C->SetSelectedIndex(HandPattern[Side]+1);
+    }
+    HandOptions=Count;
+}
+
 void UOKHScenePanel::TickHands(){ TRACE_CPUPROFILER_EVENT_SCOPE(OK_HTickHands);
     AKKPreviewActor* Girl=Gallery?Gallery->PreviewActor.Get():nullptr;if(!IsValid(Girl))return;
     const int32 Count=Girl->GetHandShapeCount();
-    if(Count!=HandOptions)for(int32 Side=0;Side<2;++Side)if(UComboBoxString* C=HandCombos[Side]){
-        C->ClearOptions();C->AddOption(OKT(TEXT("ui.hscene.hand_follow")));for(int32 P=0;P<Count;++P)C->AddOption(OKMsg(TEXT("ui.hscene.hand_pattern"),{{TEXT("n"),P}}));
-        HandPattern[Side]=FMath::Clamp(HandPattern[Side],-1,Count-1);C->SetSelectedIndex(HandPattern[Side]+1);}
-    HandOptions=Count;
+    if(Count!=HandOptions)FillHandCombos(Count);
     const bool bNew=HandGirl.Get()!=Girl;HandGirl=Girl;
     {const double Since=FPlatformTime::Seconds()-AheTongueUntil;
      const float Back=AheMouthSet!=INDEX_NONE&&Since>0.&&Since<HTongueFade&&!CVarHAhegaoTest.GetValueOnGameThread()&&!(Mode==2&&HBase(Current()).Contains(TEXT("Loop")))?float(1.-Since/HTongueFade):1.f;
@@ -3608,6 +3626,55 @@ void UOKHScenePanel::SetHerPose(const float* Ankle,const float* ThighL,const flo
     for(int32 Side=0;Side<2;++Side)if(Hands[Side]){HandPattern[Side]=FMath::Max(-1,*Hands[Side]);if(HandOptions>=0)HandPattern[Side]=FMath::Min(HandPattern[Side],HandOptions-1);
         if(HandCombos[Side])HandCombos[Side]->SetSelectedIndex(HandPattern[Side]+1);}
 }
+// The three light drop-downs' rows: their ramp, where the light comes from, its colour. The ramp rows carry the
+// ramp's own name when the table has no word for it -- that name is the ramp's identity, kept in LightRampKeys.
+void UOKHScenePanel::FillLightCombos()
+{
+    if(LightCombos[0])
+    {
+        LightCombos[0]->ClearOptions();LightRampKeys.Reset();
+        LightCombos[0]->AddOption(OKT(TEXT("ui.hscene.light_style_card")));
+        for(const FOKRenderRamp& Ramp:OKRenderRamps())
+        {
+            const FString Id=TEXT("ui.settings.ramp_")+Ramp.Key;const FString Name=OKT(*Id);
+            LightCombos[0]->AddOption(Name==Id?Ramp.Name:Name);LightRampKeys.Add(Ramp.Key);
+        }
+    }
+    if(LightCombos[1])
+    {
+        LightCombos[1]->ClearOptions();
+        for(const TCHAR* Key:{TEXT("ui.hscene.light_from_camera"),TEXT("ui.hscene.light_from_left"),TEXT("ui.hscene.light_from_right"),TEXT("ui.hscene.light_from_above"),TEXT("ui.hscene.light_from_below"),TEXT("ui.hscene.light_from_behind"),TEXT("ui.hscene.light_from_street")})
+            LightCombos[1]->AddOption(OKT(Key));
+    }
+    if(LightCombos[2])
+    {
+        LightCombos[2]->ClearOptions();
+        for(const TCHAR* Key:{TEXT("ui.hscene.light_tint_white"),TEXT("ui.hscene.light_tint_warm"),TEXT("ui.hscene.light_tint_cold"),TEXT("ui.hscene.light_tint_dusk"),TEXT("ui.hscene.light_tint_night")})
+            LightCombos[2]->AddOption(OKT(Key));
+    }
+}
+
+// A language change: everything this panel says is written again. The drop-downs' chosen rows are chosen again by
+// their numbers -- the row is what the setting is, its words are not (Docs/READER_I18N.md). The action buttons and
+// the pose list are made from scratch each time their state moves, so they are only told to forget what they drew.
+void UOKHScenePanel::RefreshLabels()
+{
+    int32 Rows[3]={0,0,0};
+    for(int32 I=0;I<3;++I)if(LightCombos[I])Rows[I]=FMath::Max(LightCombos[I]->GetSelectedIndex(),0);
+    FillLightCombos();
+    for(int32 I=0;I<3;++I)if(LightCombos[I]&&LightCombos[I]->GetOptionCount()>0)
+        LightCombos[I]->SetSelectedIndex(FMath::Min(Rows[I],LightCombos[I]->GetOptionCount()-1));
+    // The hand lists are words of ours too.
+    if(HandOptions>=0)FillHandCombos(HandOptions);
+    // The buttons across the middle and the list under them: both are built from their state, so forgetting the
+    // state they were built for is enough to have them written again.
+    // The pose names are the source data's; what is shown is a reading of them, so the reading is taken again.
+    for(FAibuPose& Pose:AibuPoses)if(!Pose.Raw.IsEmpty())Pose.Name=OKMotionLabelDisplay(Pose.Raw);
+    for(FOKHPose& Pose:Poses)if(!Pose.Raw.IsEmpty())Pose.Name=OKMotionLabelDisplay(Pose.Raw);
+    ActionsKey.Reset();BuildActions();BuildList();
+    ShowPenis();ShowCoordinates();ShowAccessories();
+}
+
 void UOKHScenePanel::OnTongueLength(float Value){HSettingSet(TEXT("TongueLength"),Value);HSettingsSave();for(UOKHSettingSlider* Slider:SettingSliders)if(Slider)Slider->Show();}
 void UOKHScenePanel::OnAnkle(float Value){AnkleTurn=Value;}
 void UOKHScenePanel::OnThighL(float Value){ThighOpen[0]=Value;}

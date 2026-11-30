@@ -204,6 +204,7 @@ public:
 private:
     // Caress (AnimationInfo_00): her own animation, him hidden (HAibu); each state is prepared up front.
     struct FAibuPose {FString Name,Source;int32 Layer=0,Id=-1,Prop=0,Info=0,Ctrl=0,SecondLayer=0,UpperCloth=0,LowerCloth=0,SecondUpper=0,SecondLower=0;int32 StateRestriction=0; // the original's stateRestriction: her experience level must be at least this (HSceneProc.cs:2064)
+    FString Raw;               // authored; Name is its reading (OKMotionLabelDisplay), rewritten on a language change
     FString SecondSource;}; // Info: HFlag.EMode, 0 caress, 3 masturbation, 4 peeping, 5 lesbian
     TArray<FAibuPose> AibuPoses;
     TMap<FString,FString> SoloKeys;      // state -> clip key of the active caress pose
@@ -396,6 +397,13 @@ private:
     UPROPERTY() TObjectPtr<class UMaterialInstanceDynamic> OccluderGlass;
     // Her FK this frame: her trembling (Tremble) and the pose he set, together (her session holds one FK list).
     void ApplyHerFk(class AKKPreviewActor* Girl,TArray<FString>& Names,TArray<FVector>& Turns);void TickHands();
+    // The three light drop-downs' rows, and the same again after a language change.
+    void FillLightCombos();
+    void FillHandCombos(int32 Count);
+public:
+    // Called when the reader's language changes (OKReaderPageItems::ApplyLanguage).
+    void RefreshLabels();
+private:
     double PaizuriMilkAt=0;
     UPROPERTY() TObjectPtr<USlider> ScaleSlider;
     UPROPERTY() TObjectPtr<UTextBlock> PenisLabel;
