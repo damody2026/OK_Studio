@@ -167,6 +167,23 @@ fn zipmod_strip_all(path:&Path,kk:bool)->(Vec<String>,bool) {
 }
 
 #[cfg(test)]
+mod manifest_text_tests {
+    /// `[N3x7xp] Bikini Bottoms & Panties Projects G-02` declares `<guid>n3x7xp.bottom&amp;pantiesg02</guid>`; the
+    /// cards (C065) name `n3x7xp.bottom&pantiesg02`, and Sideloader matches them. Reverse: `OK_MANIFEST_UNESCAPE=0`
+    /// reads the raw text and this fails.
+    #[test]
+    fn manifest_guid_is_xml_unescaped_like_sideloader() {
+        let xml = "<manifest schema-ver='1'><guid> n3x7xp.bottom&amp;pantiesg02 </guid><name>A &lt;B&gt; &#x41;&#66; &bogus; & x</name></manifest>";
+        assert_eq!(super::extract_tag(xml, "guid").as_deref(), Some("n3x7xp.bottom&pantiesg02"));
+        assert_eq!(super::extract_tag(xml, "name").as_deref(), Some("A <B> AB &bogus; & x"));
+        // What an index or cache built before this stored, so that it is still asked.
+        assert_eq!(super::xml_escaped_form("n3x7xp.bottom&pantiesg02").as_deref(), Some("n3x7xp.bottom&amp;pantiesg02"));
+        assert_eq!(super::xml_escaped_form("plain.guid"), None);
+        assert_eq!(super::xml_unescape(&super::xml_escaped_form("a&<b>\"c'").unwrap()), "a&<b>\"c'");
+    }
+}
+
+#[cfg(test)]
 mod migration_tests {
     use crate::gamefs::GamePath;
     #[test]fn manifest_bom_decoding_preserves_xml_rules() {
@@ -2044,7 +2061,50 @@ fn extract_tag(xml: &str, tag: &str) -> Option<String> {
     let o = lower.find(&open.to_ascii_lowercase())?;
     let start = o + open.len();
     let c = lower[start..].find(&close.to_ascii_lowercase())?;
-    Some(xml[start..start + c].trim().to_string())
+    Some(xml_unescape(xml[start..start + c].trim()))
+}
+
+/// Text of an XML element as Sideloader reads it (`XDocument`): `&amp;` `&lt;` `&gt;` `&quot;` `&apos;` and numeric
+/// references decoded. A manifest's `<guid>n3x7xp.bottom&amp;pantiesg02</guid>` is the GUID cards name as
+/// `n3x7xp.bottom&pantiesg02`; read raw it matched nothing and the part fell back to the vanilla item of the same id
+/// (C065's skirt, 2026-12-02). `OK_MANIFEST_UNESCAPE=0` reads the raw text, as before.
+pub(crate) fn manifest_unescape_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("OK_MANIFEST_UNESCAPE").as_deref() != Ok("0"))
+}
+pub(crate) fn xml_unescape(text: &str) -> String {
+    if !text.contains('&') || !manifest_unescape_on() {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let decoded = rest.find(';').filter(|&end| end <= 12).and_then(|end| {
+            let name = &rest[1..end];
+            let ch = match name {
+                "amp" => Some('&'), "lt" => Some('<'), "gt" => Some('>'), "quot" => Some('"'), "apos" => Some('\''),
+                _ => name.strip_prefix("#x").or_else(|| name.strip_prefix("#X")).map(|h| u32::from_str_radix(h, 16))
+                    .or_else(|| name.strip_prefix('#').map(|d| d.parse::<u32>()))
+                    .and_then(|n| n.ok()).and_then(char::from_u32),
+            }?;
+            Some((ch, end + 1))
+        });
+        match decoded {
+            Some((ch, len)) => { out.push(ch); rest = &rest[len..]; }
+            None => { out.push('&'); rest = &rest[1..]; }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// How a manifest text was stored before `xml_unescape` (indexes and caches built then still hold it), when that
+/// differs from `text`: the five named entities escaped.
+pub(crate) fn xml_escaped_form(text: &str) -> Option<String> {
+    if !manifest_unescape_on() || !text.contains(['&', '<', '>', '"', '\'']) { return None; }
+    Some(text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;"))
 }
 
 pub fn zipmod_unity3d_bytes(path: &Path) -> Vec<(String, Vec<u8>)> {

@@ -2,6 +2,34 @@
 
 這份紀錄供 `HANDOFF2.md` 的實作與驗證使用。每次出現錯誤、視覺退步或錯誤推論，當次增列一筆：寫明變更、可重現的症狀、已證實與仍待查的原因、回退／修正、下一次試驗前的檢查。未證實的原因不得寫成結論；保留診斷圖片與 log 路徑。正式截圖只放在 `Saved/Screenshots` 根目錄，失敗圖放 `Saved/DebugShots`。
 
+## 2026-12-02　zipmod manifest 的 GUID 沒做 XML 反轉義（C065 迷你裙變成原版百褶裙）
+
+**症狀**：C065 原作 Studio 是 `Micro Skirt -(LP)`（迷你裙加腰帶），我們畫成原版的百褶裙 A。兩邊都是服裝 0、全部穿著，是同一個狀態。而且 `missing` 是空的，沒有任何提示。
+
+**已證實**：
+- 卡片的 ClothesBot 是 `n3x7xp.bottom&pantiesg02` slot 5。zipmod 的 manifest 寫的是 `<guid>n3x7xp.bottom&amp;pantiesg02</guid>`。
+- `mods.rs` 的 `extract_tag` 直接取原文，沒有反轉義，所以 GUID 對不上，部件退回原版同 id 的物件。
+- 原作的 Sideloader 用 XDocument 讀 manifest，會反轉義。
+- 基礎庫的 `mods_index.db` 裡錄的也是轉義後的字串，共 4 個 GUID：
+  - `n3x7xp.bottom&amp;pantiesg01`
+  - `n3x7xp.bottom&amp;pantiesg02`
+  - `&lt;pokeb.tdi`
+  - `thatdude.eva&amp;tesla`
+- 原作 female 卡裡用到這些 GUID 的只有 3 張（C065、`persona/KK_354239`、`school/KK_393626`）。
+
+**修正**：
+- `extract_tag` 改成反轉義（`mods::xml_unescape`）。
+- 不重建索引也能用：舊的 `mods_index.db` 與 `.ok_cache.sqlite` 的 `zip_guid` 照舊能查到。
+  - `modsindex` 的 GUID 與 migration 查詢同時查轉義前後兩種寫法（`mods::xml_escaped_form`）。
+  - 讀出的 GUID 一律反轉義。
+- 開關：`OK_MANIFEST_UNESCAPE=0`。
+- 守門測：`mods::manifest_text_tests::manifest_guid_is_xml_unescaped_like_sideloader`。通過；開關關掉會 FAIL。
+- 並排圖：`Saved/Reports/yvonne-20261130/rescan/me_shader/gamma/C065_skirt_vs_studio.png`（原作 Studio｜修前｜修後）。
+
+**仍待處理**：
+- 這是第三方 mod，答案錄在各卡自己的 pack，已經轉好的 OK 卡要重轉。C065 在 CrowdAPNG，會跟著那次重轉。
+- C++ 的 `KKZipManifest.cpp`（讀卡器的 mod 診斷）用 `FXmlFile::GetContent` 取 GUID，同樣沒有反轉義，還沒改。
+
 ## 2026-12-02　Material Editor 貼圖的 PNG gamma 沒照 Unity 的 LoadImage 換算（C037 外套偏咖啡）
 
 **症狀**：C037 外套（`coat1`，ME 換的 MainTex）在原作 Studio 是米色，我們畫成咖啡色。同一件外套的 `coat2`（遊戲 bundle 貼圖）顏色對。

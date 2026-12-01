@@ -301,12 +301,15 @@ impl Db {
         Some(Db { conn: Mutex::new(conn), rows, built_from })
     }
 
+    // A database built before manifests were XML-unescaped stores `a&amp;b` for the GUID cards name `a&b`
+    // (`mods::xml_unescape`): the stored form is asked too, so such a database keeps answering without a rebuild.
     fn guid_rows(&self, guid: &str) -> Vec<(String, String)> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(mut st) = conn.prepare_cached(
-            "SELECT a.path, g.version FROM guid g JOIN archive a ON a.id = g.archive WHERE g.guid = ?1 ORDER BY a.id")
+            "SELECT a.path, g.version FROM guid g JOIN archive a ON a.id = g.archive WHERE g.guid IN (?1, ?2) ORDER BY a.id")
         else { return Vec::new() };
-        st.query_map([guid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        let stored = crate::mods::xml_escaped_form(guid).unwrap_or_else(|| guid.to_string());
+        st.query_map([guid, stored.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
             .map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
     }
 
@@ -324,9 +327,10 @@ impl Db {
     fn migration_rows(&self, guid: &str) -> Vec<(String, String)> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(mut st) = conn.prepare_cached(
-            "SELECT m.kind, a.path FROM migration m JOIN archive a ON a.id = m.archive WHERE m.guid_old = ? ORDER BY a.id")
+            "SELECT m.kind, a.path FROM migration m JOIN archive a ON a.id = m.archive WHERE m.guid_old IN (?1, ?2) ORDER BY a.id")
         else { return Vec::new() };
-        st.query_map([guid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        let stored = crate::mods::xml_escaped_form(guid).unwrap_or_else(|| guid.to_string());
+        st.query_map([guid, stored.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
             .map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
     }
 
@@ -334,8 +338,9 @@ impl Db {
     fn migration(&self, guid: &str) -> Option<(String, String)> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut st = conn.prepare_cached(
-            "SELECT m.kind, a.path FROM migration m JOIN archive a ON a.id = m.archive WHERE m.guid_old = ? ORDER BY a.id LIMIT 1").ok()?;
-        st.query_row([guid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).ok()
+            "SELECT m.kind, a.path FROM migration m JOIN archive a ON a.id = m.archive WHERE m.guid_old IN (?1, ?2) ORDER BY a.id LIMIT 1").ok()?;
+        let stored = crate::mods::xml_escaped_form(guid).unwrap_or_else(|| guid.to_string());
+        st.query_row([guid, stored.as_str()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).ok()
     }
 
     /// Every archive that declares an UncensorSelector body/penis/balls, with its manifests: archive path (relative
@@ -370,7 +375,8 @@ impl Db {
     pub fn all_guids(&self) -> Vec<String> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(mut st) = conn.prepare("SELECT DISTINCT guid FROM guid ORDER BY guid") else { return Vec::new() };
-        st.query_map([], |r| r.get::<_, String>(0)).map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
+        st.query_map([], |r| r.get::<_, String>(0))
+            .map(|rows| rows.filter_map(Result::ok).map(|g| crate::mods::xml_unescape(&g)).collect()).unwrap_or_default()
     }
 
     /// `guid<TAB>version<TAB>path relative to mods/`, best archive first per GUID (walk order), for the reader's own
@@ -380,7 +386,7 @@ impl Db {
         let Ok(mut st) = conn.prepare(
             "SELECT g.guid, g.version, a.path FROM guid g JOIN archive a ON a.id = g.archive ORDER BY g.guid, a.id")
         else { return Vec::new() };
-        st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
+        st.query_map([], |r| Ok((crate::mods::xml_unescape(&r.get::<_, String>(0)?), r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
             .map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
     }
 }
