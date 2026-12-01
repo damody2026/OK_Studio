@@ -4228,6 +4228,38 @@ FString UOKHScenePanel::DebugFk(const TArray<FString>& Args){
     else{DebugFkHerNames=Names;DebugFkHerTurns=Turns;}
     return FString::Printf(TEXT("%s fk: %d bone(s)"),bHim?TEXT("his"):TEXT("her"),Names.Num());
 }
+// Which of the states BuildActions keys off a pose actually has. Collected the way OnPairSelected does (the shared
+// Animator states of her source and his), so this is what Has() would answer, without playing anything.
+FString UOKHScenePanel::DebugPoseStates(const TArray<FString>& Args){
+    if(!Gallery)return TEXT("no gallery");
+    AKKPreviewActor* Girl=Gallery->Selected.Sex==1?Gallery->PreviewActor.Get():Gallery->PartnerActor.Get();
+    AKKPreviewActor* Boy=Gallery->Selected.Sex==0?Gallery->PreviewActor.Get():Gallery->PartnerActor.Get();
+    if(!IsValid(Girl)||!IsValid(Boy))return TEXT("both characters are needed (open the one-on-one first)");
+    const FString Only=Args.Num()>0?Args[0]:FString();
+    auto Collect=[](FOkSession& Session,const FString& Source,TSet<FString>& Out){
+        const FString Prefix=TEXT(" / [Controller layer 0] Base Layer.");
+        for(const FString& Label:Session.ClipNamesForSource(Source)){int32 At=Label.Find(Prefix);if(At==INDEX_NONE)continue;
+            FString State=Label.Mid(At+Prefix.Len());if(State.Contains(TEXT(".")))continue;Out.Add(State);}};
+    FString Out;int32 Stranded=0,Looked=0;
+    for(const FOKHPose& Pose:Poses){
+        if(Pose.Mode!=2)continue; // the insertion poses: the finish chain BuildActions has no fallback for
+        if(!Only.IsEmpty()&&!Pose.Name.Contains(Only)&&!Pose.Raw.Contains(Only))continue;
+        if(!Gallery->NativePairs.IsValidIndex(Pose.Pair))continue;
+        const TSharedPtr<FJsonObject> P=Gallery->NativePairs[Pose.Pair];if(!P.IsValid())continue;
+        TSet<FString> HerStates,HisStates;
+        Collect(Girl->Session,P->GetStringField(TEXT("female_source")),HerStates);
+        Collect(Boy->Session,P->GetStringField(TEXT("male_source")),HisStates);
+        TSet<FString> Shared=HerStates.Intersect(HisStates);
+        ++Looked;
+        // The last state of each finish chain Finish() builds for mode 2. Without it the chain ends on a *_Loop,
+        // which BuildActions matches no branch for: no continue, no pull out, no insert.
+        static const TCHAR* Ends[]={TEXT("OUT_A"),TEXT("IN_A"),TEXT("WS_IN_A"),TEXT("SS_IN_A")};
+        FString Missing;for(const TCHAR* E:Ends)if(!Shared.Contains(E))Missing+=(Missing.IsEmpty()?TEXT(""):TEXT(" "))+FString(E);
+        if(!Missing.IsEmpty()){++Stranded;
+            Out+=FString::Printf(TEXT("%s (%s): missing %s\n"),*Pose.Name,*Pose.Raw,*Missing);}
+    }
+    return FString::Printf(TEXT("%d insertion pose(s) looked at, %d missing a finish state\n%s"),Looked,Stranded,*Out);
+}
 static UOKHScenePanel* HPanelOf(UWorld* World){for(TObjectIterator<UOKHScenePanel> It;It;++It)if(!It->HasAnyFlags(RF_ClassDefaultObject)&&It->GetWorld()==World&&It->Gallery)return *It;return nullptr;}
 static FAutoConsoleCommandWithWorldArgsAndOutputDevice GHSceneBonesCommand(TEXT("ok.HScene.Bones"),TEXT("ok.HScene.Bones sweet | [her.|him.]bone ... : bone positions and distances (live probe)"),
     FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args,UWorld* World,FOutputDevice& Ar){
@@ -4235,6 +4267,9 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GHSceneBonesCommand(TEXT(
 static FAutoConsoleCommandWithWorldArgsAndOutputDevice GHSceneFkCommand(TEXT("ok.HScene.Fk"),TEXT("ok.HScene.Fk her|him +bone=x,y,z;... | clear : FK on top of the clip (live probe)"),
     FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args,UWorld* World,FOutputDevice& Ar){
         UOKHScenePanel* P=HPanelOf(World);Ar.Log(P?P->DebugFk(Args):TEXT("no H scene"));}));
+static FAutoConsoleCommandWithWorldArgsAndOutputDevice GHScenePoseStatesCommand(TEXT("ok.HScene.PoseStates"),TEXT("ok.HScene.PoseStates [name] : insertion poses whose finish chain has no *_A state (the panel loses every control after a climax)"),
+    FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args,UWorld* World,FOutputDevice& Ar){
+        UOKHScenePanel* P=HPanelOf(World);Ar.Log(P?P->DebugPoseStates(Args):TEXT("no H scene"));}));
 void UOKHScenePanel::DropPendingIk(AKKPreviewActor* A){PendingIk.RemoveAll([A](const FPendingIk& P){return !P.Who.IsValid()||P.Who.Get()==A;});}
 void UOKHScenePanel::SendPendingIk(bool bWait){
     if(PendingIk.IsEmpty())return;

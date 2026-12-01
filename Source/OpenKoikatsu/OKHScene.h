@@ -119,6 +119,9 @@ public:
     void PoseFailed(const FString& Why); // the pair player would not start it
     // Live probes for the console / ok-game game_exec (ok.HScene.Bones, ok.HScene.Fk): read bone positions, set FK.
     FString DebugBones(const TArray<FString>& Args);FString DebugFk(const TArray<FString>& Args);
+    // ok.HScene.PoseStates: which of the states BuildActions keys off each pose actually has. A pose missing its
+    // finish state (*_A) leaves the panel with no state control after a climax, so this says which poses can.
+    FString DebugPoseStates(const TArray<FString>& Args);
     TArray<FString> DebugFkHerNames;TArray<FVector> DebugFkHerTurns; // held with her FK every frame (ApplyHerFk)
     UPROPERTY() TObjectPtr<UOKCharacterController> Gallery;
     virtual TSharedRef<SWidget> RebuildWidget() override;
