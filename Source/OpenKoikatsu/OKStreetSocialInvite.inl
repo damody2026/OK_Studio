@@ -49,7 +49,7 @@ bool AOKStreetSocialScene::InviteAllowed(int32 Character,const FString& Action,F
  const FString Key=Id+FString::Printf(TEXT("|%d"),C);const bool Again=S.InviteRefusedAt.Contains(Key)&&SceneTime()-S.InviteRefusedAt[Key]<600;
  S.InviteRefusedAt.Add(Key,SceneTime());
  // Her reason, and what asking again and again after a no costs (invite.rs invite_refused).
- auto Request=OKRulesHeroineRequest(S,TEXT("invite_refused"),Id);Request->SetStringField(TEXT("action"),Action);Request->SetNumberField(TEXT("shift_until"),ShiftUntil(Character));Request->SetBoolField(TEXT("again"),Again);Request->SetNumberField(TEXT("refusals"),S.InviteRefusals.FindRef(Id));
+ auto Request=OKRulesHeroineRequest(S,TEXT("invite_refused"),Id);Request->SetStringField(TEXT("action"),Action);Request->SetNumberField(TEXT("shift_until"),ShiftUntil(Character));Request->SetBoolField(TEXT("again"),Again);Request->SetNumberField(TEXT("refusals"),S.InviteRefusals.FindRef(Id));Request->SetNumberField(TEXT("seed"),FMath::Rand());
  const TSharedPtr<FJsonObject> Out=OKRulesEval(S,Request);if(!Out.IsValid()){Why=OKT(TEXT("ui.invite.not_in_mood"));return false;}
  Why=Out->GetStringField(TEXT("why"));S.InviteRefusals.Add(Id,int32(Out->GetNumberField(TEXT("refusals"))));
  ModsHeroineEvent(TEXT("street.invite"),Character,[&](FJsonObject& P){P.SetStringField(TEXT("action"),Action);P.SetBoolField(TEXT("accepted"),false);});
@@ -57,6 +57,13 @@ bool AOKStreetSocialScene::InviteAllowed(int32 Character,const FString& Action,F
  for(const auto& V:Out->GetArrayField(TEXT("notes"))){const TSharedPtr<FJsonObject> N=V->AsObject();HeroineNote(Character,*N->GetStringField(TEXT("act")),N->GetStringField(TEXT("text")),PlaceHere(S.Male),float(N->GetNumberField(TEXT("importance"))));}
  // She shows it (troubled, apologetic, sulking when pestered): a refusal was a notice alone and she stood still (bug list 6).
  PlayRulesReaction(Character,*Out);
+ // And says it, when no model speaks for her (no AI talk: -NoCloud, no key): the box kept her last line and she said
+ // nothing (bug list 6). Her own words by how close they are (invite.rs refusal_line); with AI talk the model does it.
+ {FOKFreeTalkSettings Ai;FString NoAi;FString Line;
+  if(Out->TryGetStringField(TEXT("line"),Line)&&!Line.IsEmpty()&&FreeTalkPartner()==Character&&!S.FreeTalkBusy&&!OKStreetFreeTalkLoadSettings(Ai,NoAi)){
+   S.FreeTalkCaptionHer=OKStreetScriptedName(S.Manifest.Characters[Character].Name)+OKT(TEXT("ui.economy.colon_mark"))+Line;
+   if(!S.TtsCacheDir.IsEmpty())SpeakFreeTalk(Character,{Line},++S.FreeTalkSerial);
+   UE_LOG(LogTemp,Display,TEXT("Street invite refused: actor=%d says \"%s\" (no AI talk)"),Character,*Line);RefreshUI();}}
  return false;
 }
 
