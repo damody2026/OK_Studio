@@ -39,6 +39,10 @@
   才發現 55° 的結論整個反了——原作只掉 7%，我們掉 41%）。同理，**「資產裡寫著什麼」不等於「執行時用什麼」**，
   **「量不出來」也不等於「排除」**（同日：貼圖的 `m_Aniso` 全是 1 就把各向性過濾排除，但 Unity 的
   `QualitySettings` 設 `ForceEnable` 時會覆寫它）。
+  **毒化或開關量出「畫面沒變」時，先證明開關真的在被跑的那條路徑上，再把它當成排除的證據**：做一次正控
+  （把開關改成必定看得出來的效果，例如整件塗紅或直接不畫），畫面有變才代表開關到得了（2026-12-02：
+  開關加在 `KKForgeAlpha.cpp`，但讀卡器的部件走共用執行期材質 `M_ForgeAlphaTranslucent`，開關碰不到，
+  `changed_px=0` 被當成「深度與混合順序已排除」，搬到 recipe 選擇處才發現那正是成因）。
 - **共用工作樹**：其他 session 可能同時改同一批檔案，只提交自己的 hunk。
 - **不能讓別組編譯失敗**：C／E／F 三組共用 `Tools/ok-extract`、`Tools/ok-rules`、`Plugins/`、`Source/`，任何一組的改動讓另一組編譯或連結失敗都是重大 bug，最優先修。改到這些共用程式碼（含 `Cargo.toml`／`Cargo.lock`、`.Build.cs`）的提交，提交前除了 `cargo check`（Rust 另跑 `--no-default-features`，那是 `build-release.cmd` 給 Unreal 的版本），還要實際建置會連結它的 Unreal 目標（遊戲 `OpenKoikatsu` Development 與編輯器）並確認連結成功。
 - **開卡不做每張卡的快取、不讀整棵 mods 樹**（使用者的硬規定，[Docs/CARD_OPEN_PERF_20261117.md](Docs/CARD_OPEN_PERF_20261117.md) 第十節）：開卡永遠是冷讀取，效能要從冷讀取本身省；卡片沒錄到的 mod 答案走基礎庫的 `mods_index.db` 點查詢，不去掃全部 zipmod。共用資源的快取可以，不行的是針對每張卡的快取。
