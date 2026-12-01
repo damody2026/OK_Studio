@@ -818,7 +818,8 @@ impl TalkData {
             "stranger" if r.stranger_cap > 0 => r.stranger_cap.clamp(10, 100),
             "stranger" => s[0],
             "friend" => s[1].max(FRIEND_FAVOR_CAP),
-            "lover" => s[2],
+            // never under the friend cap: a confession keeps her favor (confession), so a lover's cap must hold a friend's
+            "lover" => s[2].max(FRIEND_FAVOR_CAP),
             _ => return None,
         })
     }
@@ -1331,8 +1332,10 @@ pub fn confession(data: &TalkData, r: &Relation, who: &Who, roll: i32) -> EventR
     if !res.refusal {
         res.reason = "confession_success".into();
         res.effect.relation_event = "lover".into();
-        res.effect.reset_favor = true;
-        res.effect.favor = CONFESS_ACCEPT_FAVOR;
+        // Her favor carries over, never below CONFESS_ACCEPT_FAVOR: she said yes, so the number he sees must not fall.
+        // It used to start again at 50 (刻晴 134 → 50, 早濑优香 161 → 50, 2026-12-01 playthrough), which read as a
+        // penalty for doing the right thing. The lover cap is at least the friend cap (favor_limit), so nothing is cut.
+        res.effect.favor = (CONFESS_ACCEPT_FAVOR - r.favor).max(0.0);
         if guaranteed && r.stage == "stranger" {
             res.effect.set_flags.push("talk_event:0".into());
         }
@@ -1875,7 +1878,7 @@ mod tests {
         let c = confession(&d, &rel(json!({"stage": "friend", "favor": 60})), &who(), 0);
         assert_eq!(c.reason, "confession_favor_below_0_7");
         let c = confession(&d, &rel(json!({"stage": "friend", "favor": 80})), &who(), 0);
-        assert!(c.resolved && !c.refusal && c.chance == 30 && c.effect.favor == 50.0);
+        assert!(c.resolved && !c.refusal && c.chance == 30 && c.effect.favor == 0.0 && !c.effect.reset_favor, "her 80 carries over");
         assert_eq!(confession(&d, &rel(json!({"stage": "friend", "favor": 101})), &who(), 0).chance, 51);
         assert_eq!(confession(&d, &rel(json!({"stage": "friend", "favor": 125})), &who(), 0).chance, 75);
         assert_eq!(confession(&d, &rel(json!({"stage": "friend", "favor": 150})), &who(), 0).chance, 100);
@@ -1884,6 +1887,21 @@ mod tests {
             assert!(c.resolved && !c.refusal && c.chance == 100, "200 favor is certain");
         }
         assert_eq!(confession(&d, &rel(json!({"stage": "lover"})), &who(), 0).reason, "already_lover");
+    }
+
+    /// A yes never shows as a loss: her favor after the confession is at least what it was (2026-12-01 playthrough:
+    /// 刻晴 134 → 50 and 早濑优香 161 → 50 read as a penalty). Friends up to the friend cap, and a stranger over 100.
+    #[test]
+    fn a_yes_keeps_her_favor() {
+        let d = fixture();
+        for (stage, favor) in [("friend", 70.0), ("friend", 80.0), ("friend", 134.0), ("friend", 161.0), ("friend", 200.0), ("stranger", 101.0)] {
+            let mut r = rel(json!({"stage": stage, "favor": favor}));
+            let c = confession(&d, &r, &who(), 0);
+            assert!(c.resolved && !c.refusal, "{stage} {favor}: {}", c.reason);
+            commit(&d, &mut r, "yes", &c.effect, false).unwrap();
+            assert_eq!(r.stage, "lover");
+            assert!(r.favor >= favor && r.favor >= CONFESS_ACCEPT_FAVOR, "{stage} {favor} -> {}", r.favor);
+        }
     }
 
     #[test]

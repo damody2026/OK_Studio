@@ -121,10 +121,11 @@ impl Default for Relation {
 /// The axes by name, in the save's order.
 pub const AXES: [&str; 10] = ["trust", "admiration", "attraction", "dependency", "mystique", "jealousy", "greed", "lifestyle_desire", "respect", "resentment"];
 
-/// Favor caps by stage when her own is not known (rules.json stepup limits: stranger 75, friend 200 at least, lover 150).
+/// Favor caps by stage when her own is not known (rules.json stepup limits: stranger 75, friend 200 at least, lover 150
+/// raised to the friend cap: a confession keeps her favor, talk.rs favor_limit).
 pub const STRANGER_FAVOR_CAP: f32 = 75.0;
 pub const FRIEND_FAVOR_CAP: f32 = 200.0;
-pub const LOVER_FAVOR_CAP: f32 = 150.0;
+pub const LOVER_FAVOR_CAP: f32 = 200.0;
 
 /// How much of a favor gain counts while he already has `lovers` other lovers and she is not one of them: winning one
 /// more is 1/lovers as easy, never below 1/5. Losses are not scaled; lovers themselves are not.
