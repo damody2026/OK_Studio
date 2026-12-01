@@ -8698,7 +8698,14 @@ void AKKPreviewActor::PublishFlexScene()
 		Map.M[0][0] = -100.; Map.M[1][1] = 0.; Map.M[1][2] = 100.; Map.M[2][2] = 0.; Map.M[2][1] = 100.;
 		const FMatrix WorldToSkel = (Map * World.ToMatrixWithScale()).Inverse();
 		TSet<const UPrimitiveComponent*> Seen;
-		int32 NoSimple = 0;
+		int32 NoSimple = 0, Holding = 0;
+		// Her joints in skeleton space: a box holding most of them is a floor or a building she stands in, not furniture.
+		// The city's merged blocks have one convex hull each, a box of 100 x 150 m round the shop she stood in; her cloth
+		// was pushed out to its faces and the one-on-one's whole picture was her skirt stretched over 100 m (ramen shop,
+		// 2026-12-01).
+		TArray<FVector> SkelPoints;
+		SkelPoints.Reserve(Points.Num());
+		for (const FVector& P : Points) SkelPoints.Add(WorldToSkel.TransformPosition(P));
 		constexpr int32 MaxShapes = 64;
 		for (const FOverlapResult& Hit : Hits)
 		{
@@ -8725,6 +8732,15 @@ void AKKPreviewActor::PublishFlexScene()
 				if (FVector::DotProduct(FVector::CrossProduct(Axis[0], Axis[1]), Axis[2]) < 0.) Axis[2] = -Axis[2];
 				S.Rotation = FQuat4f(FQuat(FMatrix(Axis[0], Axis[1], Axis[2], FVector::ZeroVector)));
 				S.HalfExtents = FVector3f(Len);
+				int32 Inside = 0;
+				for (const FVector& P : SkelPoints)
+				{
+					const FVector L = FQuat(S.Rotation).UnrotateVector(P - FVector(S.Center));
+					if (FMath::Abs(L.X) <= Len.X && FMath::Abs(L.Y) <= Len.Y && FMath::Abs(L.Z) <= Len.Z) ++Inside;
+				}
+				// Or one over 4 m that holds any of them: a man taller than the block's top had most of himself above it, the box
+				// stayed in and his cloth went over the block's top.
+				if (SkelPoints.Num() && (Inside * 2 > SkelPoints.Num() || (Inside > 0 && Len.GetMax() > 2.))) { ++Holding; return; }
 				Shapes.Add(S);
 			};
 			const FKAggregateGeom& Geom = Setup->AggGeom;
@@ -8761,7 +8777,7 @@ void AKKPreviewActor::PublishFlexScene()
 			for (const auto& S : Shapes)
 				List += FString::Printf(TEXT(" [%s c(%.2f %.2f %.2f) e(%.2f %.2f %.2f) r%.2f]"), S.Kind == S.Box ? TEXT("box") : S.Kind == S.Sphere ? TEXT("sphere") : TEXT("capsule"),
 					S.Center.X, S.Center.Y, S.Center.Z, S.HalfExtents.X, S.HalfExtents.Y, S.HalfExtents.Z, S.Radius);
-			UE_LOG(LogTemp, Display, TEXT("OK cloth scene %s: %d shapes from %d components (%d with no simple collision)%s"), *GetName(), Shapes.Num(), Seen.Num(), NoSimple, *List);
+			UE_LOG(LogTemp, Display, TEXT("OK cloth scene %s: %d shapes from %d components (%d with no simple collision, %d boxes round her left out)%s"), *GetName(), Shapes.Num(), Seen.Num(), NoSimple, Holding, *List);
 		}
 		FlexSceneNoSimple = NoSimple;
 	}
