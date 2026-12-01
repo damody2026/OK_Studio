@@ -4361,15 +4361,23 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 }
                 args.drain(i..=i + 1);
             }
+            // A game folder instead of a library: original cards are scanned against its mods.
+            let library_root = crate::oklib::ensure_library(&lib)?;
             for card in args[2..].iter().map(PathBuf::from) {
                 // `scan` only looks at a library card; an original card in a library root comes back with an empty
                 // list, which used to print as `ok` — "nothing is missing" and "I did not look" said the same thing
                 // (2026-11-18: kks_Saria printed ok here while the reader's own open reported four missing items).
-                if !crate::oklib::is_library_card(&card) {
+                if library_root && !crate::oklib::is_library_card(&card) {
                     println!("OKGAPS not-scanned\t{}\toriginal card: its gaps come from the open, not from this scan", card.display());
                     continue;
                 }
+                crate::outfit_gaps::clear_empty_slots();
                 let outfits = crate::outfit_gaps::scan(&lib, &card)?;
+                // Items worn as the vanilla item of the same id because their GUID is not installed (outfit_gaps.rs
+                // `report_vanilla_stand_in`): they look like clothes, so they are listed on their own.
+                for row in crate::outfit_gaps::empty_slots().into_iter().filter(|r| r.starts_with("part=stand-in")) {
+                    println!("OKSTANDIN\t{}\t{row}", card.display());
+                }
                 let lacking: Vec<_> = outfits.iter().filter(|o| !o.gaps.is_empty()).collect();
                 if lacking.is_empty() { println!("OKGAPS ok\t{}", card.display()); }
                 for o in lacking {

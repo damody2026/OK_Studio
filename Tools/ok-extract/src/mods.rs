@@ -329,7 +329,8 @@ fn load_guid_cache(mods_dir: &Path) -> (HashMap<String, (PathBuf, String)>, bool
             None => (rest, String::new()),
         };
         if !norm(p).starts_with(&root) { foreign = true; continue; }
-        out.insert(g.to_string(), (PathBuf::from(p), ver));
+        // Written before manifests were XML-unescaped: `a&amp;b` is the GUID `a&b` (xml_unescape).
+        out.insert(xml_unescape(g), (PathBuf::from(p), ver));
     }
     if foreign {
         eprintln!("ok-extract: {} names archives outside {}: those rows dropped, the index is rebuilt", guid_cache_path(mods_dir).display(), mods_dir.display());
@@ -683,7 +684,10 @@ type SavedGuids = Vec<(PathBuf, u64, u64, Vec<(String, String)>)>;
 fn load_tree_guid_index(mods_dir: &Path) -> HashMap<PathBuf, (u64, u64, Vec<(String, String)>)> {
     let Ok(bytes) = fs::read(tree_guid_index_path(mods_dir)) else { return HashMap::new() };
     match bincode::deserialize::<(u32, SavedGuids)>(&bytes) {
-        Ok((TREE_GUID_INDEX_VERSION, rows)) => rows.into_iter().map(|(p, l, t, g)| (p, (l, t, g))).collect(),
+        // Rows saved before manifests were XML-unescaped hold `a&amp;b` for the GUID `a&b` (xml_unescape).
+        Ok((TREE_GUID_INDEX_VERSION, rows)) => rows.into_iter().map(|(p, l, t, g)| {
+            (p, (l, t, g.into_iter().map(|(guid, ver)| (xml_unescape(&guid), ver)).collect()))
+        }).collect(),
         _ => HashMap::new(),
     }
 }

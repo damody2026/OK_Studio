@@ -28,6 +28,36 @@
 - 這個 LUT 是刻意的全域外觀（註解說來自 KKS BetterColorPicker 的反濾鏡），拿掉會改變所有卡的顏色，交協調者決定。
 - 不套 LUT 時背景會偏綠灰，要一併看。
 
+## 2026-12-02　GUID 查不到時靜默換成原版同 id 部件；反轉義修正漏了兩層 GUID 快取
+
+**症狀**：
+- `push.rs` `lookup_entry` 在 GUID 查不到時，回傳原版同 id 的部件。
+- 卡片照樣能開，部件卻換成別的東西。`missing`／`absent=` 都是空的，沒人知道（C065 就是這樣被發現晚了）。
+
+**修正**：
+- 改成會報出來。回傳不變，另外記一列 `part=stand-in cat= id= guid= source=vanilla:<名稱>`（`outfit_gaps::report_vanilla_stand_in`），並寫進 log。
+- 只記同類別的答案；別的類別的答案呼叫端本來就會丟掉，不會穿上。
+- 開關：`OK_SILENT_STAND_IN=1` 不記。
+- 守門測：`outfit_gaps` 的 `vanilla_stand_in_for_an_uninstalled_guid_is_reported`。通過；開關打開會 FAIL。
+- `--oklib outfit-gaps` 每張卡輸出 `OKSTANDIN\t<卡>\t<列>`。不給基礎庫時也掃原作卡。
+
+**做錯的事**：
+- 上一條的反轉義只修了 `extract_tag`、`mods_index.db`、`zip_guid`。
+- 文字快取 `.ok_guid_index_v2.txt` 與 `.ok_tree_guid_index.bin` 還留著轉義後的鍵。
+- 用新程式掃原作 C065，`n3x7xp.bottom&pantiesg02` 照樣被報為替身。
+- 兩層讀入時都改成反轉義（`load_guid_cache`、`tree_guid_index`）。重掃後 C065 不再出現；`OK_MANIFEST_UNESCAPE=0` 會讓它回來。
+- **教訓**：GUID 存在好幾層，改 GUID 的寫法要把每一層都找出來，而且要用新程式實際掃一遍。
+
+**掃描結果（2026-12-02）**：
+- 原作卡（`D:/KoikatuSunshinezz`）：
+  - C046、C047、C048、C049：`kks.trial.clothes` 105/307，被換成シースルーオーバーウェア。
+  - C092：`gloves.AccClothes` 129/1，被換成ポンポン左用。
+- CrowdAPNG（OK 卡）：
+  - C016、C097：`co_bra_00` 107/302，被換成フリルビキニ。
+  - C046、C047：`kks.trial.clothes`。
+  - C065：舊錄答案，重轉會好。
+  - C092：`gloves.AccClothes`。
+
 ## 2026-12-02　zipmod manifest 的 GUID 沒做 XML 反轉義（C065 迷你裙變成原版百褶裙）
 
 **症狀**：C065 原作 Studio 是 `Micro Skirt -(LP)`（迷你裙加腰帶），我們畫成原版的百褶裙 A。兩邊都是服裝 0、全部穿著，是同一個狀態。而且 `missing` 是空的，沒有任何提示。

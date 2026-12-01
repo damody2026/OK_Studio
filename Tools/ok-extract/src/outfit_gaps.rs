@@ -137,6 +137,20 @@ pub(crate) fn report_empty_slot(outfit: i32, part: &str, category: i32, id: i32,
     crate::ffi::ffi_log(0, &line);
 }
 
+/// A card names a mod item whose GUID no installed archive declares, and the open wears the vanilla item that has the
+/// same id instead (`lookup_entry`, as Sideloader does with an unresolved id). It looks like a normal outfit and is
+/// someone else's clothes: C065's micro skirt came out as the vanilla pleated skirt A, and nothing said so (2026-12-02).
+/// Said once per (category, id, guid), next to the empty slots: `OK_SILENT_STAND_IN=1` keeps it quiet (reverse test).
+pub(crate) fn report_vanilla_stand_in(category: i32, id: i32, guid: &str, vanilla: &str) {
+    static QUIET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *QUIET.get_or_init(|| std::env::var("OK_SILENT_STAND_IN").as_deref() == Ok("1")) { return; }
+    let row = format!("part=stand-in cat={category} id={id} guid={guid} source=vanilla:{vanilla} why=mod not installed, the vanilla item of the same id is worn instead");
+    if !remember(format!("stand-in|{category}|{id}|{guid}"), row.clone()) { return; }
+    let line = format!("ok-extract: vanilla stand-in {row}");
+    eprintln!("{line}");
+    crate::ffi::ffi_log(0, &line);
+}
+
 /// Every slot reported, by either pass (the conversion prints them; they do not fail it).
 pub fn empty_slots() -> Vec<String> { EMPTY_SLOTS.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(_, r)| r.clone()).collect() }
 /// Clears them (one conversion's rows must not be another card's).
@@ -212,6 +226,26 @@ pub fn hairstyle_gaps(game: &Path, card: &Path) -> Result<Vec<Gap>, String> {
 mod tests {
     use super::*;
     fn gaps(parts: &[&str]) -> Vec<Gap> { parts.iter().map(|p| gap(p, 0, 1, "")).collect() }
+    /// C065: a skirt GUID that no archive declares fell back to vanilla skirt 5 and nothing said so. The stand-in is
+    /// reported (once, of the asked category only); a plain id without a GUID is not. Reverse: `OK_SILENT_STAND_IN=1`.
+    #[test]
+    fn vanilla_stand_in_for_an_uninstalled_guid_is_reported() {
+        let mut vanilla = ChaListCatalog::default();
+        for (cat, name) in [(106, "pleated skirt A"), (122, "seal")] {
+            vanilla.by_id.insert((cat, 5), crate::list::ListEntry { category_no: cat, id: 5, name: name.into(), ..Default::default() });
+        }
+        let mut lists = HashMap::new();
+        begin_card(0x5eed_c065);
+        let worn = crate::lookup_entry(&vanilla, &mut lists, None, "n3x7xp.bottom&pantiesg02", 106, 5, 0);
+        assert_eq!(worn.map(|e| e.name), Some("pleated skirt A".to_string()), "the vanilla item is still worn");
+        crate::lookup_entry(&vanilla, &mut lists, None, "n3x7xp.bottom&pantiesg02", 106, 5, 0);
+        crate::lookup_entry(&vanilla, &mut lists, None, "", 106, 5, 0);
+        let rows: Vec<String> = empty_slots().into_iter().filter(|r| r.contains("part=stand-in")).collect();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(rows[0].contains("cat=106 id=5 guid=n3x7xp.bottom&pantiesg02 source=vanilla:pleated skirt A"), "{}", rows[0]);
+        clear_empty_slots();
+    }
+
     #[test]
     fn severe_is_her_body_bare_or_her_hair_gone() {
         assert!(is_severe(&gaps(&["top", "bottom"]), true));

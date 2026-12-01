@@ -818,7 +818,13 @@ pub(crate) fn lookup_entry(
         );
         return None;
     }
-    vanilla.get_slot(category_no, slot, local_slot).cloned()
+    let hit = vanilla.get_slot(category_no, slot, local_slot).cloned();
+    // A GUID named and not installed: the vanilla item of that id stands in. Said, not silent (outfit_gaps.rs).
+    // (Only an answer of the asked category: one from another category is dropped by the callers, never worn.)
+    if let Some(e) = hit.as_ref().filter(|e| !guid.trim().is_empty() && e.category_no == category_no) {
+        crate::outfit_gaps::report_vanilla_stand_in(e.category_no, e.id, guid, &e.name);
+    }
+    hit
 }
 
 pub(crate) fn outfit_prefix(outfit: i32) -> String {
