@@ -2725,6 +2725,10 @@ inline void OKStreetCheckTalkCandidateCamera(TArray<FString>& Failures) {
 
 inline void OKStreetCheckHintAndSun(TArray<FString>& Failures) {
  FString Body, Hint;
+ // One name for lewdness on every side (bug list 11: the talk result said 亲密 0 → 5, the status line 兴奋 5).
+ {const FString Label = OKT(TEXT("ui.table.intimacy_label"));
+  const FString Status = OKMsg(TEXT("ui.scene.stats_line"), {{TEXT("favor"), 50}, {TEXT("intimacy"), 5}, {TEXT("mood"), TEXT("ok")}, {TEXT("stage"), TEXT("x")}});
+  OKStreetExpect(Failures, Status.Contains(Label) && OKStreetFormatSavedTopicResult(0.f, 0.f, 0.f, 5.f).Contains(Label) && !Status.Contains(OKT(TEXT("ui.table.excitement_level"))), TEXT("the status line and the talk result name her intimacy the same way"));}
  OKStreetSplitMessageHint(OKStreetFormatSavedTopicResult(74.f, 75.f, 1.5f, 1.5f), Body, Hint);
  OKStreetExpect(Failures, Body == OKT(TEXT("ui.rules.saved_social_example")) && Hint == OKT(TEXT("ui.rules.topic_choice_menu")), TEXT("saved feedback stays in the box, the topic menu moves to the hint"));
  OKStreetSplitMessageHint(OKT(TEXT("ui.rules.topic_choice_menu_semi")), Body, Hint);

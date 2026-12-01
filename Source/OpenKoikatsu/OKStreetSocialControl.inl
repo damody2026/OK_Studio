@@ -506,7 +506,10 @@ void AOKStreetSocialScene::StartControlServer(){
   if(!Known){OKControlReply(Done,OKControlResult(false,TEXT("op must be list|open|start|close|new, or save|load with a slot")));return;}
   if(Op==TEXT("open"))OpenSaveMenu(TEXT("game"));else if(Op==TEXT("start"))OpenSaveMenu(TEXT("start"));else if(Op==TEXT("close"))CloseSaveMenu();
   else if(Op==TEXT("save")&&!Slot.IsEmpty()){bool Background=false;Body->TryGetBoolField(TEXT("background"),Background);SaveToSlot(Slot,Background);}
-  auto O=OKControlResult(true);O->SetStringField(TEXT("menu"),S.SaveMenu);O->SetStringField(TEXT("notice"),S.SaveNotice);
+  // A load or a new game happens after this reply (the map starts again): the notice says that, not the last save's
+  // "saved to slot 60" still standing (bug list 7, 12-01).
+  const FString Notice=Op==TEXT("load")?OKMsg(TEXT("ui.saves.loading"),{{TEXT("slot"),SaveSlotName(Slot)}}):Op==TEXT("new")?FString(OKT(TEXT("ui.saves.new_starting"))):S.SaveNotice;
+  auto O=OKControlResult(true);O->SetStringField(TEXT("menu"),S.SaveMenu);O->SetStringField(TEXT("notice"),Notice);
   auto Slots=MakeShared<FJsonObject>();Slots->SetStringField(TEXT("auto"),SaveSlotSummary(TEXT("auto")));for(int32 I=1;I<=OKStreetSaveSlotCount;++I)Slots->SetStringField(FString::FromInt(I),SaveSlotSummary(FString::FromInt(I)));
   // The channel saves to any slot ({"slot":22}), the menu shows 1-8 only: the ones past the menu are listed too, or a save
   // there looked lost (9 and 22 went missing from the list in round 7, 2026-11-14).
