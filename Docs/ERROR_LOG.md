@@ -2,7 +2,36 @@
 
 這份紀錄供 `HANDOFF2.md` 的實作與驗證使用。每次出現錯誤、視覺退步或錯誤推論，當次增列一筆：寫明變更、可重現的症狀、已證實與仍待查的原因、回退／修正、下一次試驗前的檢查。未證實的原因不得寫成結論；保留診斷圖片與 log 路徑。正式截圖只放在 `Saved/Screenshots` 根目錄，失敗圖放 `Saved/DebugShots`。
 
-## 2026-12-02　讀卡器固定套的飽和度 LUT 把暗色壓黑（C002 絲襪、C037 髮色、C065 外套）
+## 2026-12-02（更正）　讀卡器的 LUT 是對的；錯的是「原作 Studio 參考圖」沒有經過 Studio 的調色
+
+**下面那條「LUT 把暗色壓黑」的結論是錯的，保留原文只為留下錯誤的前提。**
+
+**已證實**：
+- `AmplifyColorBase.OnRenderImage`（decomp）：`BlendAmount` 是 `LutTexture` 和 `LutBlendTexture` 之間的混合，不是「不套」和「套」之間的混合。
+  - blend 0 等於 `LutTexture` 全量套用。
+  - Studio 預設的 `LutTexture`、`LutBlendTexture` 都是 `Lut_Amount`。
+  - 「blend 0 等於沒有套」是我讀錯。
+- `run_card_sweep.lua --shot` 的參考圖用自建相機拍。`Camera.CopyFrom` 不複製元件，那台相機沒有 AmplifyColorEffect。
+  - 所以參考圖是調色前的畫面，不是 Studio 螢幕上看到的。
+  - 參考圖背景是中性灰 128；Studio 螢幕上同一個灰是偏紫的 (93,77,96)。
+- probe 現在多輸出兩種東西：
+  - `.shot-*.graded.png`：同一幀交給主相機自己的 `OnRenderImage`。
+  - `.grade-linear-*.rgba32f`：用同一支 shader 跑 16³ 個已知顏色。
+- 數值對照：Studio 調色後的顏色對 `KKSDefaultSaturationLUT16.png`，12288 個通道平均差 0.87，p95 為 3，最大 15（`Saved/Tests/Grade-C037-1202c`）。讀卡器的 LUT 就是 Studio 的 `Lut_Amount`。
+- 調色後的參考圖：C002 絲襪近黑深藍，C037 頭髮棕色，C065 外套深藍。三張都和讀卡器現行（套 LUT）一致。
+  - `Saved/Tests/Grade-C002-1202`、`Grade-C037-1202c`、`Grade-C065-1202`。
+
+**教訓**：
+- 參考圖要拍到螢幕上真正顯示的東西。自建相機要把顯示端的後製一起跑，不然拿調色前的畫面去比調色後的畫面，錯的結論看起來都很像證據。
+- 「blend=0」這種旗標要讀到 shader 怎麼用它，不能看名字猜。
+
+**連帶要重看**：
+- 今天以前用 `--shot` 拍的原作參考圖都沒有調色：32 張 ME 復拍與 C037、C065 的並排圖。
+- 顏色類的「對上原作」或「偏色」判斷要用 `.graded.png` 重比。
+- 形狀類（例如 C065 裙子換錯）不受影響。
+- C037 外套的 PNG gamma 修正是從遊戲載入後的貼圖數值量出來的，不靠畫面比對，結論不變；並排圖要用調色後的重拍。
+
+## 2026-12-02　讀卡器固定套的飽和度 LUT 把暗色壓黑（C002 絲襪、C037 髮色、C065 外套）——**已更正，見上一條**
 
 **症狀**：
 - C002 絲襪：原作 Studio 是貼圖本色 (77,54,89)，我們畫成 (10~15,0,23~41)。

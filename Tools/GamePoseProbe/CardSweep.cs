@@ -224,13 +224,37 @@ public sealed partial class GamePoseProbe {
         var target = new RenderTexture(900, 1080, 24); camera.targetTexture = target;
         var capture = new Texture2D(900, 1080, TextureFormat.RGB24, false);
         var previous = RenderTexture.active;
+        string output = Environment.GetEnvironmentVariable("OK_GAME_POSE_OUTPUT");
+        // Camera.CopyFrom does not copy components: this camera has no AmplifyColorEffect, so .shot-*.png is the
+        // scene before Studio's display grade. .shot-*.graded.png runs the main camera's own grade (OnRenderImage)
+        // over the same frame: what the Studio screen shows. Its LUT and the numeric oracle go to .grade.tsv and
+        // .grade-linear-*.rgba32f (StudioVisualAudit.cs WriteStudioGradeSamples).
+        AmplifyColorBase grade = Camera.main == null ? null : Camera.main.GetComponent<AmplifyColorBase>();
+        if (grade != null) {
+            using (var w = new StreamWriter(output + ".grade.tsv")) {
+                w.WriteLine("enabled\t" + grade.enabled); w.WriteLine("blend\t" + grade.BlendAmount.ToString("R"));
+                w.WriteLine("exposure\t" + grade.Exposure.ToString("R")); w.WriteLine("tonemapper\t" + grade.Tonemapper);
+                w.WriteLine("lut\t" + (grade.LutTexture == null ? "null" : grade.LutTexture.name));
+                w.WriteLine("lut_blend\t" + (grade.LutBlendTexture == null ? "null" : grade.LutBlendTexture.name));
+            }
+            if (grade.enabled) WriteStudioGradeSamples(grade, output);
+        }
+        var render = typeof(AmplifyColorBase).GetMethod("OnRenderImage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         foreach (var v in views) {
             camera.orthographicSize = v.size;
             float pitch = v.pitch * Mathf.Deg2Rad;
             camera.transform.position = v.center + new Vector3(0f, 3f * Mathf.Sin(pitch), 3f * Mathf.Cos(pitch)); camera.transform.LookAt(v.center);
             camera.Render(); RenderTexture.active = target;
             capture.ReadPixels(new Rect(0, 0, 900, 1080), 0, 0); capture.Apply();
-            File.WriteAllBytes(Environment.GetEnvironmentVariable("OK_GAME_POSE_OUTPUT") + ".shot-" + v.name + ".png", capture.EncodeToPNG());
+            File.WriteAllBytes(output + ".shot-" + v.name + ".png", capture.EncodeToPNG());
+            if (grade != null && grade.enabled) {
+                var graded = RenderTexture.GetTemporary(900, 1080, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+                render.Invoke(grade, new object[] { target, graded });
+                RenderTexture.active = graded;
+                capture.ReadPixels(new Rect(0, 0, 900, 1080), 0, 0); capture.Apply();
+                File.WriteAllBytes(output + ".shot-" + v.name + ".graded.png", capture.EncodeToPNG());
+                RenderTexture.active = target; RenderTexture.ReleaseTemporary(graded);
+            }
         }
         RenderTexture.active = previous; camera.targetTexture = null;
         UnityEngine.Object.Destroy(capture); UnityEngine.Object.Destroy(target); UnityEngine.Object.Destroy(cameraObject);
