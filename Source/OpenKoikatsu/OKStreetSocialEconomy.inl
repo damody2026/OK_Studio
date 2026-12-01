@@ -1094,7 +1094,9 @@ TSharedRef<SWidget> AOKStreetSocialScene::BuildMenuCard(const FString& Title,int
  TArray<const FOKStreetCatalogItem*> Items=ItemsHere(S.ShopPlace);
  Items.StableSort([&Rank](const FOKStreetCatalogItem& A,const FOKStreetCatalogItem& B){return Rank(A.Category)<Rank(B.Category);});
  auto List=SNew(SVerticalBox);FString Section;
- if(Items.ContainsByPredicate([](const FOKStreetCatalogItem* I){return I->Category==TEXT("clothes");}))AddWardrobeRows(List,Her);
+ if(Items.ContainsByPredicate([](const FOKStreetCatalogItem* I){return I->Category==TEXT("clothes")&&I->ClothesFor!=TEXT("him");}))AddWardrobeRows(List,Her);
+ // His own clothes (OKStreetSocialWardrobe.inl BuyForMe): what he has, wherever his kind of piece is sold.
+ if(Items.ContainsByPredicate([](const FOKStreetCatalogItem* I){return I->Category==TEXT("clothes")&&I->ClothesFor!=TEXT("her");}))AddWardrobeRows(List,0);
  for(const auto* Item:Items){
   if(Item->Category!=Section||List->NumSlots()==0){Section=Item->Category;
    const FString Key=TEXT("ui.economy.menu_section_")+Section;const FString Name=OKT(*Key);

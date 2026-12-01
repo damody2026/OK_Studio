@@ -75,7 +75,8 @@ void AOKStreetSocialScene::FinishClinic(int32 Her,const FString& ItemId,const FS
 // Saved/StreetSocial/Appearance. Empty (with Error) when it could not be made.
 FString AOKStreetSocialScene::RestyledCard(int32 Her,FString& Error,const FOKStreetCatalogItem* Trying){
  auto& S=*State;if(!S.BaseCards.IsValidIndex(Her)||!S.Manifest.Characters.IsValidIndex(Her)){Error=TEXT("no card");return FString();}
- const FString Own=S.BaseCards[Her],Girl=OKStreetStableId(S.Manifest.Characters[Her]);
+ // Her 0 is him: only his clothes (ext.wardrobe.player); no clinic or salon look is kept for him.
+ const FString Own=S.BaseCards[Her],Girl=WardrobeKey(Her);
  auto Request=OKRulesRequest(TEXT("appearance_of"));OKRulesPutExt(S,Request);Request->SetStringField(TEXT("girl"),Girl);
  const TSharedPtr<FJsonObject> Look=OKRulesEval(S,Request);if(!Look){Error=TEXT("appearance_of failed");return FString();}
  const FString FaceFrom=Look->GetStringField(TEXT("face_from")),Hair=Look->GetStringField(TEXT("hair_rgb"));
@@ -122,7 +123,8 @@ FString AOKStreetSocialScene::ApplyAppearanceToSelection(const FString& Manifest
  TSharedPtr<FJsonObject> Root;if(!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json),Root)||!Root)return ManifestPath;
  const TArray<TSharedPtr<FJsonValue>>* Cards=nullptr;if(!Root->TryGetArrayField(TEXT("cards"),Cards))return ManifestPath;
  TArray<TSharedPtr<FJsonValue>> Now=*Cards;bool Changed=false;
- for(int32 I=1;I<Now.Num()&&I<S.HighCards.Num();++I){FString Error;const FString Card=RestyledCard(I,Error);
+ // From 0: his own clothes too (the selection's first card is his, the crowd's slot 0 and the one-on-one's man).
+ for(int32 I=0;I<Now.Num()&&I<S.HighCards.Num();++I){FString Error;const FString Card=RestyledCard(I,Error);
   if(Card.IsEmpty()){UE_LOG(LogTemp,Warning,TEXT("Street clinic: actor %d keeps her own card: %s"),I,*Error);continue;}
   if(Card==S.BaseCards[I])continue;
   Now[I]=MakeShared<FJsonValueString>(Card);S.HighCards[I]=Card;Changed=true;}

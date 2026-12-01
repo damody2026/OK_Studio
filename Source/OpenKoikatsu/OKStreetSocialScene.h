@@ -279,6 +279,8 @@ private:
  void FinishClothes(int32 Her,const FString& ItemId,const FString& Option);
  void TryClothes(int32 Her,const FString& ItemId);
  void ChangeClothes(int32 Her,const FString& ItemId,bool On);
+ void BuyForMe(const FString& ItemId); // his own clothes (catalog clothes.for him/both): ext.wardrobe.player
+ FString WardrobeKey(int32 Who) const; // whose wardrobe in ext.wardrobe: 0 his ("player"), a heroine by her stable id
  FString DressedCard(int32 Her);
  void AddClothesRows(const TSharedRef<class SVerticalBox>& List,const struct FOKStreetCatalogItem& Item,int32 Her);
  void AddWardrobeRows(const TSharedRef<class SVerticalBox>& List,int32 Her);
