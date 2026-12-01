@@ -8902,3 +8902,9 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 - 影响：**任何碰开卡路径的改动，在 F 这棵树都没有标准基准可比**（工具要求六张齐全，少一张就不跑）。
   2026-12-01 那次「一个部件问一次 shader 名」就因此只能用「Rust 侧一行没动」当替代证据。
 - 没有修：卡与库那条线在别的 session 手上，这里只记下缺口与修法。
+- 後续（同日 19:40，f-yvonne）：`reseal` 失败（严格卡封不了，同 C034），改从 zz 的 Lacrimosa 原作卡 remake，
+  `--oklib set-identity` 写回旧 okId（逐位元组相同），装回 `Content/CharacterCards/Demo/C050.png` 与本机
+  `Saved/Reports/baseline-cards/demo_C050.png`（旧卡备份 `Saved/Backups/demo_C050-before-fix-20261201/`）。
+  六张 verify 0 失败，基准跑得起来：F 第一笔 4.96 s（`work from scratch` 513），`-Compare latest` 再跑 +0.4%。
+  **注意**：新卡 89 MB（旧 109 MB），demo_C050 冷开 0.59 s；CARD_OPEN_PERF 里「只有 demo_C050 有 4096² 底图」
+  那句是旧卡的事，F 的这笔与其他树的旧数字不能直接比。
