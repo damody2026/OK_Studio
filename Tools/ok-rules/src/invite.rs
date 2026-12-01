@@ -110,6 +110,20 @@ pub fn chance(score: f32) -> f32 {
     1.0 / (1.0 + (-score / 10.0).exp())
 }
 
+/// What she says aloud when she turns him down, for when no model speaks for her (no AI talk: -NoCloud, no key): the
+/// refusal was a notice alone and the box kept her last line (bug list 6, 12-01). By how close they are, a fond no to
+/// a lover, a polite one to a stranger, a curt one when he keeps asking; two of each so it is not one stock line.
+pub fn refusal_line(stage: &str, pestered: bool, seed: u64) -> &'static str {
+    const LINES: [[&str; 2]; 4] = [
+        ["invite.refusal_line_stranger_1", "invite.refusal_line_stranger_2"],
+        ["invite.refusal_line_friend_1", "invite.refusal_line_friend_2"],
+        ["invite.refusal_line_lover_1", "invite.refusal_line_lover_2"],
+        ["invite.refusal_line_pestered_1", "invite.refusal_line_pestered_2"],
+    ];
+    let tier = if pestered { 3 } else { match stage { "lover" => 2, "friend" => 1, _ => 0 } };
+    LINES[tier][(seed % 2) as usize]
+}
+
 /// The reason she gives when she refuses (rules choose; the model says it).
 pub fn refusal_reason(kind: usize, r: &Relation) -> &'static str {
     if r.resentment > 50.0 {
@@ -266,7 +280,8 @@ fn handle(places: &crate::places::PlacesTuning, kind: &str, request: &Value) -> 
                 notes.push(json!({"act": "pestered", "text": crate::tr::t("invite.he_keeps_pestering"), "importance": 0.6}));
             }
             let reaction = crate::motions::event_reaction("invite_refused", &c.rel.stage, 0.0, pestered);
-            json!({"kind": k, "why": why, "refusals": if pestered { 0 } else { count }, "notes": notes, "relation": rel.patch(&c.rel), "reaction": reaction})
+            let line = crate::tr::t(refusal_line(&c.rel.stage, pestered, request.get("seed").and_then(Value::as_u64).unwrap_or(0)));
+            json!({"kind": k, "why": why, "refusals": if pestered { 0 } else { count }, "notes": notes, "relation": rel.patch(&c.rel), "reaction": reaction, "line": line})
         }
         _ => {
             // approach_score
@@ -341,6 +356,24 @@ mod tests {
         let v = eval(&crate::tuning::Tuning::builtin().places, "invite_refused", &req).unwrap().unwrap();
         assert_eq!((v["refusals"].as_i64(), v["notes"].as_array().unwrap().len()), (Some(0), 1));
         assert!(v["reaction"]["gesture"].is_string(), "a refusal is not only a notice (bug list 6): {v}");
+    }
+
+    /// Bug list 6 (12-01): with no AI she turned him down in a notice alone. The rules give her own words, by stage.
+    #[test]
+    fn a_refusal_has_her_words_by_stage() {
+        let places = crate::tuning::Tuning::builtin().places;
+        let mut seen = std::collections::HashSet::new();
+        for (stage, refusals, again) in [("stranger", 0, false), ("friend", 0, false), ("lover", 0, false), ("friend", 2, true)] {
+            for seed in 0..2u64 {
+                let req = serde_json::json!({"relation": {"id": "a", "stage": stage}, "profile": {}, "action": "meal", "again": again, "refusals": refusals, "seed": seed});
+                let v = eval(&places, "invite_refused", &req).unwrap().unwrap();
+                let line = v["line"].as_str().unwrap().to_string();
+                assert!(!line.is_empty() && !line.starts_with("invite."), "{stage} seed {seed}: no text for {line}");
+                seen.insert(line);
+            }
+        }
+        assert_eq!(seen.len(), 8, "four tiers, two lines each, none shared: {seen:?}");
+        assert_eq!(refusal_line("", false, 0), refusal_line("stranger", false, 0), "no stage known is a stranger");
     }
 
     #[test]
