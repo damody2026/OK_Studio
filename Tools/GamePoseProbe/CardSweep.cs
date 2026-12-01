@@ -49,6 +49,7 @@ public sealed partial class GamePoseProbe {
                 WriteAllMaterialProperties(cha, ".material-props.tsv");
                 WriteCollidersAndBones(cha, ".colliders.tsv");
                 WriteWorldTransforms(cha, ".world.tsv");
+                if (Environment.GetEnvironmentVariable("OK_PROBE_SHOT") == "1") ShootFront(cha);
             } catch (Exception ex) { error = ex.ToString(); }
             if (tpose && error == null) {
                 if (prefab == null) error = "p_cf_body_bone prefab missing";
@@ -122,6 +123,9 @@ public sealed partial class GamePoseProbe {
                 "\tsky\t" + RenderSettings.ambientSkyColor.ToString("R") + "\tequator\t" + RenderSettings.ambientEquatorColor.ToString("R") + "\tground\t" + RenderSettings.ambientGroundColor.ToString("R") +
                 "\tcolorSpace\t" + QualitySettings.activeColorSpace);
             w.WriteLine("ambientProbe\t" + SH(RenderSettings.ambientProbe));
+            // OK_PROBE_DUMP_TEX=<regex on material name>: also write those materials' textures as PNG (alpha kept as stored).
+            string pattern = Environment.GetEnvironmentVariable("OK_PROBE_DUMP_TEX");
+            var dump = string.IsNullOrEmpty(pattern) ? null : new System.Text.RegularExpressions.Regex(pattern);
             foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) {
                 var skin = r as SkinnedMeshRenderer; var filter = r.GetComponent<MeshFilter>();
                 var mesh = skin != null ? skin.sharedMesh : filter != null ? filter.sharedMesh : null;
@@ -146,6 +150,7 @@ public sealed partial class GamePoseProbe {
                             case ShaderPropertyType.Texture:
                                 var tex = mat.GetTexture(name);
                                 value = (tex == null ? "null" : tex.name + ":" + tex.width + "x" + tex.height) + "\t" + mat.GetTextureScale(name).ToString("R") + "\t" + mat.GetTextureOffset(name).ToString("R");
+                                if (tex != null && dump != null && dump.IsMatch(mat.name)) value += "\t" + DumpTexture(tex, suffix + "." + r.name + "." + m + name + ".png");
                                 break;
                             default: value = "?"; break;
                         }
@@ -182,6 +187,45 @@ public sealed partial class GamePoseProbe {
                 w.WriteLine(e.Key + "\t" + loaded + "\t" + (loaded ? shader.name : "") + "\t" + (loaded ? shader.isSupported.ToString() : "") + "\t" + (queue ?? ""));
             }
         }
+    }
+
+    // OK_PROBE_SHOT=1: orthographic front views on gray with the scene's lights, .shot-full.png and .shot-torso.png (900x1080).
+    private static void ShootFront(ChaControl cha) {
+        Bounds bounds = new Bounds(cha.transform.position, Vector3.zero);
+        foreach (Renderer r in cha.transform.GetComponentsInChildren<Renderer>())
+            if (r.enabled && r.gameObject.activeInHierarchy) bounds.Encapsulate(r.bounds);
+        var views = new[] { new { name = "full", center = bounds.center, size = bounds.size.y * 0.55f },
+                            new { name = "torso", center = new Vector3(bounds.center.x, bounds.min.y + bounds.size.y * 0.62f, bounds.center.z), size = bounds.size.y * 0.2f } };
+        var cameraObject = new GameObject("OpenKoikatsu sweep camera");
+        var camera = cameraObject.AddComponent<Camera>();
+        if (Camera.main != null) camera.CopyFrom(Camera.main);
+        camera.orthographic = true; camera.clearFlags = CameraClearFlags.SolidColor; camera.backgroundColor = Color.gray;
+        camera.nearClipPlane = 0.01f; camera.farClipPlane = 100f;
+        var target = new RenderTexture(900, 1080, 24); camera.targetTexture = target;
+        var capture = new Texture2D(900, 1080, TextureFormat.RGB24, false);
+        var previous = RenderTexture.active;
+        foreach (var v in views) {
+            camera.orthographicSize = v.size;
+            camera.transform.position = v.center + new Vector3(0f, 0f, 3f); camera.transform.LookAt(v.center);
+            camera.Render(); RenderTexture.active = target;
+            capture.ReadPixels(new Rect(0, 0, 900, 1080), 0, 0); capture.Apply();
+            File.WriteAllBytes(Environment.GetEnvironmentVariable("OK_GAME_POSE_OUTPUT") + ".shot-" + v.name + ".png", capture.EncodeToPNG());
+        }
+        RenderTexture.active = previous; camera.targetTexture = null;
+        UnityEngine.Object.Destroy(capture); UnityEngine.Object.Destroy(target); UnityEngine.Object.Destroy(cameraObject);
+    }
+
+    // Linear blit: RGB of an sRGB texture comes out linear, alpha is the stored value either way.
+    private static string DumpTexture(Texture tex, string suffix) {
+        string file = Environment.GetEnvironmentVariable("OK_GAME_POSE_OUTPUT") + suffix;
+        var rt = RenderTexture.GetTemporary(tex.width, tex.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
+        var prev = RenderTexture.active;
+        Graphics.Blit(tex, rt); RenderTexture.active = rt;
+        var png = new Texture2D(tex.width, tex.height, TextureFormat.RGBA32, false, true);
+        png.ReadPixels(new Rect(0, 0, tex.width, tex.height), 0, 0); png.Apply();
+        File.WriteAllBytes(file, png.EncodeToPNG());
+        RenderTexture.active = prev; UnityEngine.Object.Destroy(png); RenderTexture.ReleaseTemporary(rt);
+        return Path.GetFileName(file);
     }
 
     private static string SH(SphericalHarmonicsL2 sh) {

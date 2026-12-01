@@ -1,7 +1,7 @@
 -- Several original cards in ONE CharaStudio instance (GamePoseProbe OK_PROBE_CARD_LIST, CardSweep.cs): installs
 -- OpenKoikatsu.GamePoseProbe.dll into the game's BepInEx/plugins for the run only (moved back afterwards as
 -- OpenKoikatsu.GamePoseProbe.<tag>.last-run.dll), starts Studio once, and waits until every card is written.
---   Tools\lua\lua.exe Tools\GamePoseProbe\run_card_sweep.lua --tag CardSweep1201 --card-names a.png b.png [--tpose-names b.png]
+--   Tools\lua\lua.exe Tools\GamePoseProbe\run_card_sweep.lua --tag CardSweep1201 --card-names a.png b.png [--tpose-names b.png] [--dump-tex <material regex>] [--shot]
 -- Per card i in Saved/Tests/<tag>/: Card<i>.json (+ .lights.tsv .shader-globals.tsv .material-props.tsv .colliders.tsv
 -- .world.tsv; with --tpose-names also .tpose-world.tsv .tpose-colliders.tsv). Build first: Tools\GamePoseProbe\build.lua
 local ok = require "ok"
@@ -23,6 +23,8 @@ local function main()
   p:opt("--tpose-names", { nargs = "*", default = {} })
   p:opt("--tag", { required = true })
   p:opt("--minutes", { type = "int", default = 15 })
+  p:flag("--shot", { help = "front views .shot-full.png/.shot-torso.png (OK_PROBE_SHOT)" })
+  p:opt("--dump-tex", { help = "regex on material names whose textures are written as PNG (OK_PROBE_DUMP_TEX)" })
   local a = p:parse(arg)
   if not a.tag:match("^[A-Za-z0-9_%-]+$") then p:fail("--tag: expected ^[A-Za-z0-9_-]+$") end
   local here = win(ok.script_dir)
@@ -50,6 +52,8 @@ local function main()
     if name and name:sub(1, 3):upper() == "OK_" then fs.setenv(name, nil) end
   end
   fs.setenv("OK_PROBE_CARD_LIST", list)
+  if a.shot then fs.setenv("OK_PROBE_SHOT", "1") end
+  if a.dump_tex then fs.setenv("OK_PROBE_DUMP_TEX", a.dump_tex) end
   local owned
   path.copy(here .. "\\OpenKoikatsu.GamePoseProbe.dll", installed)
   local okv, err = xpcall(function()

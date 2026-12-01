@@ -7719,9 +7719,9 @@ fn part_shaders_dump() {
         if !text.contains(&wanted) { continue; }
         println!("PART {} mat={} shader={} queue={} keywords={:?}", p.name, mat.map_or("-", |m| m.name.as_str()),
             mat.map_or("-", |m| m.shader.as_str()), mat.map_or(0, |m| m.render_queue), mat.map(|m| &m.keywords));
-        if let Some(m) = mat { let mut c: Vec<_> = m.colors.iter().collect(); c.sort_by(|a, b| a.0.cmp(b.0)); println!("  COLORS {c:?}"); println!("  SLOTS {:?}", m.tex_slots); }
+        if let Some(m) = mat { let mut c: Vec<_> = m.colors.iter().collect(); c.sort_by(|a, b| a.0.cmp(b.0)); println!("  COLORS {c:?}"); println!("  SLOTS {:?} detail_bytes={:?} png_bytes={:?} runtime={:?} shader_tex={:?}", m.tex_slots, p.detail_mask.as_ref().map(|x| x.len()), p.png.as_ref().map(|x| x.len()), p.runtime_textures, p.shader_textures.iter().map(|(k, v)| (k, v.len())).collect::<Vec<_>>()); let mut fl: Vec<_> = m.floats.iter().collect(); fl.sort_by(|a, b| a.0.cmp(b.0)); println!("  FLOATS {fl:?} shader_kind={} verts={} tris={} first_idx={:?}", p.shader_kind, p.positions.len(), p.indices.len() / 3, p.indices.iter().take(3).collect::<Vec<_>>()); }
         if let Ok(dir) = std::env::var("OK_PARTS_PNG_DIR") {
-            if let Some(png) = p.png.as_ref() { let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{}_main.png", p.name)), png); }
+            if let Some(png) = p.png.as_ref() { let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{}_main.png", mat.map_or("none", |m| m.name.as_str()))), png); }
         }
     }
     unsafe { crate::ffi::session_free(out) };
