@@ -113,7 +113,10 @@ UMaterial* OKMakeForgeAlphaMaterial(const FOKNativeItemDraw& Draw)
 
     const bool bShadow=Draw.ForgeShadowDepth!=nullptr;
     const auto* AlphaOpaque=Draw.Values.Find(TEXT("_OKNativeAlphaOpaque"));
-    const bool bOpaque=AlphaOpaque && AlphaOpaque->R==1.f;
+    // Diagnostic OK_FORGE_ALPHA_MASKED=1: every MainAlpha part on the masked, depth-writing path (clip 0.5), to measure
+    // what UE translucency's missing depth write changes against Unity's blended ZWrite On pass (C056's skirt).
+    static const bool bForceMasked=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_FORGE_ALPHA_MASKED"))==TEXT("1");
+    const bool bOpaque=bForceMasked || (AlphaOpaque && AlphaOpaque->R==1.f);
     UMaterial* Mat=NewObject<UMaterial>(GetTransientPackage(),NAME_None,RF_Transient);
     // Fresh transient preview materials have no existing users to recreate.
     Mat->bIsPreviewMaterial=true;
