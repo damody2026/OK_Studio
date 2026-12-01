@@ -262,6 +262,10 @@ pub(crate) fn dress(card:&[u8],pieces:&[(usize,usize,i32,Option<[f32;3]>)],acces
   // Her gloves and tights go with her top (爱丽丝's strapped pink sleeves and her pink body suit stayed on under the shop's dress).
   for part in [4,5] {if given(0).is_some_and(|id|id!=0)&&given(part).is_none(){out=put_on(&out,outfit,part,0,None)?;out=overlays_off(&out,outfit,part)?;}}
   if given(0).is_some_and(|id|id!=0)||given(1).is_some_and(|id|id!=0){out=off_the_body(&out,outfit)?;}
+  // A man has no bra or panties in the original game (its maker offers him top, bottom, gloves and shoes): the street's
+  // male card keeps a bra id (1) its own shirt hid (NotBra), and the tuxedo, the happi and the baseball shirt showed it.
+  if crate::card::parse_card_bytes(&out,outfit as i32).is_ok_and(|c|c.sex==0){
+   let paths=list_paths(&out,outfit)?;for part in [2,3]{if paths.iter().any(|(p,v)|*p==format!("clothes.parts.{part}.id")&&v!="0"){out=put_on(&out,outfit,part,0,None)?;}}}
  }
  // After the clothes: what a new top takes off her body (off_the_body) must not take what he just gave her to wear.
  for a in accessories {out=wear(&out,a)?;}
@@ -515,6 +519,26 @@ pub(crate) fn list_paths(original:&[u8],outfit:usize)->Result<Vec<(String,String
    let names:Vec<_>=s.parts.iter().filter(|p|p.role.starts_with("acc")).map(|p|p.name.clone()).collect();
    eprintln!("{path:?} accessories {names:?}");
    assert!(names.iter().any(|n|n=="o_glasses_typeD_00"),"{path:?}: the glasses (123/1 ウェリントン, mesh o_glasses_typeD_00) show");assert!(names.iter().any(|n|n.contains("weddingveil")),"{path:?}: the veil shows");}
+ }
+ /// His own clothes (catalog.json `clothes.for` him or both, the state plan's fourth cut) on the street's male card: each
+ /// piece opens and its top or bottom shows. The original game's men's pieces are in the same lists as hers.
+ #[test]fn his_clothes_open_on_the_male_card(){
+  let male=crate::repo_root().join("output/StreetSocialAPNG/Male01.png");if !male.exists(){return;}
+  if std::env::var_os("OK_BASE_LIBRARY").is_none(){std::env::set_var("OK_BASE_LIBRARY",Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/IndependentResources/base_v1"));}
+  let catalog:J=serde_json::from_slice(&fs::read(crate::repo_root().join("Content/IndependentResources/StreetSocialData/catalog.json")).unwrap()).unwrap();
+  let bytes=crate::gamefs::read(male.to_str().unwrap()).unwrap();let roles=["top","bot"];let mut failed=Vec::new();let mut count=0;
+  for item in catalog["items"].as_array().unwrap(){
+   let wear=&item["clothes"];if !matches!(wear["for"].as_str(),Some("him"|"both")){continue;}
+   let pieces:Vec<_>=wear["parts"].as_array().unwrap().iter().map(|p|(0usize,p[0].as_u64().unwrap() as usize,p[1].as_i64().unwrap() as i32,None)).collect();
+   let accessories:Vec<_>=wear["accessories"].as_array().into_iter().flatten().map(|a|Accessory{outfit:0,category:a["category"].as_i64().unwrap() as i32,id:a["id"].as_i64().unwrap() as i32,parent:a["parent"].as_str().unwrap().into(),colors:Vec::new()}).collect();
+   let tmp=std::env::temp_dir().join(format!("ok-his-{}.png",std::process::id()));fs::write(&tmp,dress(&bytes,&pieces,&accessories).unwrap()).unwrap();count+=1;
+   let s=crate::oklib::open_test_card(&tmp,0);let _=fs::remove_file(&tmp);
+   match s {Ok(s)=>{let on:Vec<_>=s.parts.iter().filter(|p|p.role.starts_with("clothes")||p.role.starts_with("acc")).map(|p|format!("{}:{}",p.role,p.name)).collect();eprintln!("his {} {on:?}",item["id"]);
+     for &(_,part,_,_) in &pieces {if part<2&&!on.iter().any(|r|r.starts_with(&format!("clothes_{}:",roles[part]))){failed.push(format!("{}: part {part} not shown",item["id"]));}}
+     if !pieces.is_empty()&&on.iter().any(|r|r.starts_with("clothes_bra:")||r.starts_with("clothes_shorts:")){failed.push(format!("{}: a bra or panties on him",item["id"]));}
+     if !accessories.is_empty()&&!on.iter().any(|r|r.contains("glasses")){failed.push(format!("{}: glasses not shown",item["id"]));}}
+    Err(e)=>failed.push(format!("{}: {e}",item["id"]))}}
+  eprintln!("his pieces opened {count}");assert!(count>0);assert!(failed.is_empty(),"{failed:#?}");
  }
  /// Every piece the street sells opens and shows on every heroine (the base library has it). Run by hand after changing the stock.
  #[test]#[ignore="opens one card for each piece of catalog.json's clothes on each heroine, ten minutes"]fn every_clothes_item_opens(){
