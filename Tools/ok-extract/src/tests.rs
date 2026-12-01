@@ -7722,6 +7722,9 @@ fn part_shaders_dump() {
         if let Some(m) = mat { let mut c: Vec<_> = m.colors.iter().collect(); c.sort_by(|a, b| a.0.cmp(b.0)); println!("  COLORS {c:?}"); println!("  SLOTS {:?} detail_bytes={:?} png_bytes={:?} runtime={:?} shader_tex={:?}", m.tex_slots, p.detail_mask.as_ref().map(|x| x.len()), p.png.as_ref().map(|x| x.len()), p.runtime_textures, p.shader_textures.iter().map(|(k, v)| (k, v.len())).collect::<Vec<_>>()); let mut fl: Vec<_> = m.floats.iter().collect(); fl.sort_by(|a, b| a.0.cmp(b.0)); { let (mut agree, mut total) = (0usize, 0usize); for t in p.indices.chunks(3) { if t.len() < 3 || p.normals.len() < p.positions.len() { break; } let [a, b, c] = [t[0] as usize, t[1] as usize, t[2] as usize]; let (pa, pb, pc) = (p.positions[a], p.positions[b], p.positions[c]); let e1 = [pb[0]-pa[0], pb[1]-pa[1], pb[2]-pa[2]]; let e2 = [pc[0]-pa[0], pc[1]-pa[1], pc[2]-pa[2]]; let g = [e1[1]*e2[2]-e1[2]*e2[1], e1[2]*e2[0]-e1[0]*e2[2], e1[0]*e2[1]-e1[1]*e2[0]]; let n = [p.normals[a][0]+p.normals[b][0]+p.normals[c][0], p.normals[a][1]+p.normals[b][1]+p.normals[c][1], p.normals[a][2]+p.normals[b][2]+p.normals[c][2]]; total += 1; if g[0]*n[0]+g[1]*n[1]+g[2]*n[2] > 0.0 { agree += 1; } } println!("  WINDING agree={agree}/{total}"); } println!("  FLOATS {fl:?} shader_kind={} verts={} tris={} first_idx={:?}", p.shader_kind, p.positions.len(), p.indices.len() / 3, p.indices.iter().take(3).collect::<Vec<_>>()); }
         if let Ok(dir) = std::env::var("OK_PARTS_PNG_DIR") {
             if let Some(png) = p.png.as_ref() { let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{}_main.png", mat.map_or("none", |m| m.name.as_str()))), png); }
+            for (slot, bytes) in &p.shader_textures {
+                let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{}{}.png", mat.map_or("none", |m| m.name.as_str()), slot)), crate::teximg::as_png(bytes));
+            }
         }
     }
     unsafe { crate::ffi::session_free(out) };
