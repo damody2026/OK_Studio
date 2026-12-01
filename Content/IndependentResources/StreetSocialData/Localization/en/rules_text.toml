@@ -426,6 +426,7 @@ she_paid_his_only_note = "This bill was only his order, and you paid it; what yo
 she_treated_him_note = "This time you treated him (you paid for his too): don't call it his treat; if he thanks you, just take it naturally"
 she_accepted = "She accepted it."
 she_declined = "She didn't accept it."
+not_a_gift = "{item_name} isn't something you can give as a gift."
 she_notices_taste = " She realized you remembered her tastes"
 she_short_you_covered = " (She was short on cash, so you covered {amount, number, ::currency} first; she'll pay you back later)"
 she_short_you_covered_her = " (She was short on cash, so you covered her {amount, number, ::currency} first; she'll pay you back later)"

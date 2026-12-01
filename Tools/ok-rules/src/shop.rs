@@ -270,9 +270,14 @@ fn fortune_words(slips: &[(u8, &'static str)], for_him: bool) -> Vec<String> {
 fn gift_offer(c: &Catalog, r: &Value) -> Result<Value, String> {
     let rel = rel_of(r.get("relation"))?.ok_or("missing_field: relation")?;
     let item = c.find(s(r, "item")).ok_or("unknown item")?;
+    // Not a gift (catalog giftable:false: his shirt, a textbook, a fortune slip): no offer at all, and the reason said.
+    // The bag offered "送她男装衬衫" and she took it, +25 favor (12-01 playthrough, bug list 12).
+    if !item.giftable {
+        return Ok(json!({"giftable": false, "why": crate::tr::m("shop.not_a_gift", &[("item_name", crate::tr::a(&item.name))])}));
+    }
     // A gift on her birthday counts for more.
     let score = gift_score(&profile(r.get("profile")), item, item.price_of(&item.default_size()), &rel.stage, rel.greed) + if b(r, "birthday") { 0.5 } else { 0.0 };
-    Ok(json!({"score": score, "lean": if score >= 0.0 { "accept" } else { "decline" }, "insist": score.abs().clamp(0.0, 1.0)}))
+    Ok(json!({"giftable": true, "score": score, "lean": if score >= 0.0 { "accept" } else { "decline" }, "insist": score.abs().clamp(0.0, 1.0)}))
 }
 
 const GIFTS_FLAG: &str = "gifts:";
@@ -1018,6 +1023,23 @@ mod tests {
         assert_eq!(order_second_dish(&json!({"has_like": true, "for_her": true, "satiety": 20.0}))["order"], true);
         assert_eq!(order_second_dish(&json!({"has_like": true, "same_dish": true, "for_her": true, "satiety": 20.0}))["order"], false);
         assert_eq!(order_second_dish(&json!({"has_like": true, "same_dish": true, "nearly_gone": true}))["order"], true);
+    }
+
+    /// 12-01 playthrough: his shirt (catalog giftable:false) went to her through the bag's "送她" and gave +25.
+    #[test]
+    fn what_is_not_a_gift_cannot_be_given() {
+        let c = Tuning::builtin().catalog;
+        let rel = json!({"id": "a", "stage": "lover", "favor": 50});
+        for id in ["dept_men_shirt", "men_cloth_shirt", "bk_textbook", "shrine_fortune"] {
+            assert!(!c.find(id).unwrap().giftable, "{id} is giftable:false in the catalogue");
+            let v = gift_offer(&c, &json!({"item": id, "relation": rel, "profile": {}})).unwrap();
+            assert_eq!(v["giftable"], false, "{id} offered as a gift: {v}");
+            assert!(v.get("score").is_none() && v.get("lean").is_none(), "{id}: no lean to answer: {v}");
+            let why = v["why"].as_str().unwrap();
+            assert!(!why.is_empty() && !why.starts_with("shop."), "{id}: the reason has its text: {why}");
+        }
+        let v = gift_offer(&c, &json!({"item": "bk_popsci_stars", "relation": rel, "profile": {}})).unwrap();
+        assert_eq!((v["giftable"].as_bool(), v["lean"].is_string()), (Some(true), true), "a real gift still has her lean: {v}");
     }
 
     #[test]

@@ -426,6 +426,7 @@ she_paid_his_only_note = "這一單只有他點的那份，是你付的；你自
 she_treated_him_note = "這次是你請他（連他的那份一起付了）：不要說成他請客；他道謝時自然接受就好"
 she_accepted = "她收下了。"
 she_declined = "她沒有收下。"
+not_a_gift = "{item_name}不是能當禮物送的東西。"
 she_notices_taste = "　她發現你記得她的口味"
 she_short_you_covered = "（她錢不夠，你先墊了 {amount, number, ::currency}，她之後會還你）"
 she_short_you_covered_her = "（她錢不夠，你先墊了她的 {amount, number, ::currency}，她之後會還你）"
