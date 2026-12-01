@@ -38,7 +38,10 @@
   全部重量一次（2026-12-02：襪子的亮度門檻在 65°／75° 把緊身衣吃進來，當下只丟掉那兩筆，換成彩度分割重量
   才發現 55° 的結論整個反了——原作只掉 7%，我們掉 41%）。同理，**「資產裡寫著什麼」不等於「執行時用什麼」**，
   **「量不出來」也不等於「排除」**（同日：貼圖的 `m_Aniso` 全是 1 就把各向性過濾排除，但 Unity 的
-  `QualitySettings` 設 `ForceEnable` 時會覆寫它）。
+  `QualitySettings` 設 `ForceEnable` 時會覆寫它）。**讀數裡的名字也是資產**，底層還會再翻譯一次
+  （同日：sampler 讀出 `AnisotropicPoint`，看起來 mip 還是 point，但 `D3D12State.cpp:262` 把
+  `AnisotropicPoint` 與 `AnisotropicLinear` 放在同一個 case，開了各向性就都是 `FILTER_ANISOTROPIC`，
+  那一欄根本不生效——差點為此去改一個沒有作用的設定）。
   **毒化或開關量出「畫面沒變」時，先證明開關真的在被跑的那條路徑上，再把它當成排除的證據**：做一次正控
   （把開關改成必定看得出來的效果，例如整件塗紅或直接不畫），畫面有變才代表開關到得了（2026-12-02：
   開關加在 `KKForgeAlpha.cpp`，但讀卡器的部件走共用執行期材質 `M_ForgeAlphaTranslucent`，開關碰不到，
