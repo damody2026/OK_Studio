@@ -313,6 +313,21 @@ fn dispatch(game: &Game, name: &str, a: &Value) -> Result<Value> {
             let girl = a["girl"].as_i64();
             let dist_to = |st: &Value, g: i64| st["girls"].as_array().and_then(|v| v.iter().find(|x| x["slot"].as_i64() == Some(g))).and_then(|x| x["dist"].as_f64());
             const REACH_CM: f64 = 200.0;
+            // A walk that ends where it began was refused or has no way through: she is upstairs in the girls' dorm
+            // (the game stops the walk and says so) or no route exists. Walking again only repeats it: on 2026-12-01 a
+            // goto to 刻晴 in her dorm room re-walked 28 times, the clock ran an hour and he never moved 10 cm, and
+            // the tool still said "she is moving". Two such ends in a row: stop and pass on the game's own message.
+            const NO_PROGRESS_CM: f64 = 50.0;
+            let at = |st: &Value| (st["player"]["x"].as_f64().unwrap_or(0.0), st["player"]["y"].as_f64().unwrap_or(0.0));
+            // The game keeps why the last walk was stopped (activity.nav_stop, counted by nav_stops): the message line is
+            // no source, the "E 与 X 交谈" prompt of whoever stands near overwrites it at once.
+            let stops = |st: &Value| st["activity"]["nav_stops"].as_i64().unwrap_or(0);
+            let first = game.call("/state", None)?;
+            let mut walk_from = at(&first);
+            let mut seen_stops = stops(&first);
+            let mut last_notice = String::new();
+            let mut stalled = 0;
+            let mut unreachable: Option<String> = None;
             let mut again = 0;
             let start = Instant::now();
             sleep(2.0);
@@ -323,11 +338,32 @@ fn dispatch(game: &Game, name: &str, a: &Value) -> Result<Value> {
                     break;
                 }
                 if act["nav_girl"] == -1 && act["nav_point"] != true {
+                    let here = at(&st);
+                    let moved = ((here.0 - walk_from.0).powi(2) + (here.1 - walk_from.1).powi(2)).sqrt();
+                    stalled = if moved < NO_PROGRESS_CM { stalled + 1 } else { 0 };
+                    // The same stop reason twice in a row is the game refusing the walk, not her moving away.
+                    let notice = if stops(&st) > seen_stops { s(&st["activity"]["nav_stop"]).to_string() } else { String::new() };
+                    seen_stops = stops(&st);
+                    let far = girl.and_then(|g| dist_to(&st, g)).is_some_and(|d| d > REACH_CM);
+                    if far && !notice.is_empty() && notice == last_notice {
+                        unreachable = Some(notice);
+                        break;
+                    }
+                    if !notice.is_empty() {
+                        last_notice = notice;
+                    }
+                    if stalled >= 2 {
+                        unreachable = Some(if last_notice.is_empty() { s(&st["message"]).to_string() } else { last_notice.clone() });
+                        break;
+                    }
                     match girl.and_then(|g| dist_to(&st, g)) {
                         Some(d) if d > REACH_CM => {
-                            if game.call("/navigate", Some(&body))?["ok"] != true {
+                            let r = game.call("/navigate", Some(&body))?;
+                            if r["ok"] != true {
+                                unreachable = Some(s(&r["error"]).to_string());
                                 break;
                             }
+                            walk_from = here;
                             again += 1;
                         }
                         _ => break,
@@ -338,7 +374,10 @@ fn dispatch(game: &Game, name: &str, a: &Value) -> Result<Value> {
             clock(game, true)?;
             let st = game.call("/state", None)?;
             let mut out = summary(&st, 5);
-            if let Some(d) = girl.and_then(|g| dist_to(&st, g)).filter(|d| *d > REACH_CM && st["target"] == -1) {
+            if let Some(why) = unreachable {
+                let why = if why.trim().is_empty() { "the walk ended where it began twice (no route)".to_string() } else { why };
+                out = format!("note: unreachable, stopped walking: {why}\n{out}");
+            } else if let Some(d) = girl.and_then(|g| dist_to(&st, g)).filter(|d| *d > REACH_CM && st["target"] == -1) {
                 out = format!("note: not within talking reach: she is moving, still {:.1} m away (walked again {again} times)\n{out}", d / 100.0);
             } else if again > 0 {
                 out = format!("note: she was moving; walked again {again} times to reach her\n{out}");
