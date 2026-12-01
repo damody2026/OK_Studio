@@ -4138,7 +4138,7 @@ optician = "Optician: alone you can buy glasses, contact lenses and a cleaning k
 phone_shop = "Phone shop: alone you can buy a phone (into your bag); you cannot switch phones or get a number yet. With her you can take a selfie with the new phone."
 post = "Post office: alone you can buy stamps, envelopes, boxes and picture postcards (a postcard can be a gift for her); nothing can be sent yet. With her you can sit and talk in the waiting area."
 supermarket = "Supermarket: alone you can buy bento, bread, fruit, drinks and snacks and eat them from your bag; detergent and tissues have no use yet, and the dorm has no kitchen. With her you can take a selfie in the fresh-food aisle."
-bridal = "Bridal shop: the veil, bouquet and lace gloves can be bought as gifts for her; nothing can be tried on or worn yet. With her you can take a photo at the mirror."
+bridal = "Bridal shop: with her beside you, she can try on the wedding dress and lace gloves, and you can buy them for her to wear; the veil and bouquet can be bought as gifts (she cannot wear the veil yet). With her you can take a photo at the mirror."
 
 [ui.bag]
 open_button = "Bag ({count}) · show"

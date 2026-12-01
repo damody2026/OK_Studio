@@ -8394,20 +8394,39 @@
    "id": "br_gloves",
    "place": "bridal",
    "name": "\u857e\u7d72\u624b\u5957",
-   "category": "gift",
+   "category": "clothes",
    "price": {
     "": 99
    },
    "season": null,
    "tags": [
-    "gift",
-    "cute"
+    "clothes"
    ],
    "prop": "bag",
    "options": [],
    "effects": {},
-   "giftable": true,
-   "consumable": false
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[4,18]], "outfit": -1, "color": "#ffffff"}
+  },
+  {
+   "id": "br_dress",
+   "place": "bridal",
+   "name": "\u5a5a\u7d17",
+   "category": "clothes",
+   "price": {
+    "": 2980
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[0,61],[1,0]], "outfit": -1, "color": "#ffffff"}
   },
   {
    "id": "post_stamp",
