@@ -9287,3 +9287,27 @@ OK 卡量不出這些值（oklib replay 掉整條 Unity 解析，`m_TextureSetti
    分割本身要有反面測試（把那個條件拿掉，看壞數字會不會回來）。
 2. **一個量測在某些輸入上明顯壞掉，就要懷疑它在其他輸入上也壞**，不能只把壞掉的那幾筆丟了、
    留下看起來合理的繼續用。看起來合理只是因為錯得沒那麼明顯。
+
+## 2026-12-02 更正：`r.MaxAnisotropy` 量不出來不等於各向性被排除
+
+先前兩條關於各向性的紀錄都要更正：
+
+1. 「`r.MaxAnisotropy 16` 只動 1 px，無結論」——現在量清楚了，它**不可能**有作用：
+   卡片貼圖建出來是 `TF_Bilinear`，那是非各向性的 sampler，這個 cvar 不作用在它身上。
+2. 「來源 `m_Aniso` 全卡沒有一張 >1，所以各向性這條線斷了」——**這個推論是錯的**。
+   原作執行時不照貼圖裡那個值走：它裝了 GraphicsSettings mod，
+   `BepInEx/config/keelhauled.graphicssettings.cfg` 裡 `Anisotropic filtering = ForceEnable`，
+   `QualitySettings.anisotropicFiltering = ForceEnable` 會把每張貼圖覆寫成 aniso 9。
+   **資產裡寫 1 和執行時用 1 是兩件事，沒量過執行時的值不算排除。**
+   旁證：`Tools/ok-extract/src/clothes_gpu.cpp:58` 的合成路徑早就寫著 `max(9u,...)`，
+   那正是 ForceEnable 的語義。
+
+接著加了 `ok.Texture.ForceAniso`（默認關）把貼圖建成 `TF_Default` 想打開各向性，
+量出來 dip 沒變（37.4 → 37.3）。**但這一樣不是否證**：同一個組態下把
+`r.MaxAnisotropy` 從 16 調到 1，畫面與 dip 完全一樣（37.3 vs 37.3），代表實際在用的
+sampler 根本不是各向性的、也不是這張貼圖自己的——有別的地方（材質的 sampler source，
+或自訂 shader 裡寫死的 sampler state）蓋掉了它。所以是「沒打開」，不是「打開了沒用」。
+
+教訓（和同日另一條同源）：**一個開關「調了沒反應」，先證明它真的接上了，再拿它當證據。**
+這裡的證明方式就是找一個「若真的接上就一定會動」的旋鈕（MaxAnisotropy 1 vs 16）去對拉；
+兩邊一樣，就知道是沒接上。
