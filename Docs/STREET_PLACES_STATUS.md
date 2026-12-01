@@ -500,7 +500,7 @@
 |---|---|---|
 | 買給她（不需要 AI） | 她三秒內答應、扣 ¥99，菜單「她的衣服」出現蕾絲手套 | `Saved/StreetSocial/Play-20261201T074829/control_shots/shot.0001.png`；log `Street clothes: actor 6 got br_gloves, paid 99` |
 | 她戴上 | 街區重載後載入她的穿著卡 `9d7f222f63268f9c-c411d685f8a1.png`；牽手時看得到白色短手套（原本是黑色） | `Play-20261201T074829/control_shots/shot.0003.png` |
-| 只改了手套 | 穿著卡與原卡逐欄比對（`ok-appearance catalog` 的 current）：只有 clothes4 從 17 變 18，上衣、下身、內衣、鞋、配件全部一樣 | 比對輸出：`clothes4 | #17 ウェディングリボンポイント | #18 ウェディングショート`，其餘 clothes0–8 與配件相同 |
+| 只改了手套 | 穿著卡與原卡逐欄比對（`ok-appearance catalog` 的 current）：只有 clothes4 從 17 變 18，上衣、下身、內衣、鞋、配件全部一樣 | 比對輸出：clothes4 由「#17 ウェディングリボンポイント」變成「#18 ウェディングショート」，其餘 clothes0–8 與配件相同 |
 | 存檔、讀檔後還在 | 存 45 號、讀 45 號，讀檔後她用的還是穿著卡 `c411d685f8a1` | log `loaded slot 45 (ok)` 之後的 `Appearance/9d7f222f63268f9c-c411d685f8a1.png` |
 | 讀檔後再脫 | 讀檔後在店裡按「脫下」，按鈕變回「穿上」 | `Play-20261201T074829/control_shots/shot.0006.png` |
 | 換回自己的衣服 | 「穿上」再「換回原本的衣服」，街區重載後她載入的就是原卡檔 `Content/CharacterCards/StreetHeroines/hayase_yuuka.png`（不是副本），所以和進婚紗店前逐項一樣 | log `APNG …hayase_yuuka.png: outfit 0`（23:59:54） |
