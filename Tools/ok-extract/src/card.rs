@@ -2887,10 +2887,18 @@ mod tests {
         let mut lines = Vec::new();
         for ((t, c, s, m, p), v) in &info.me_color { if keep(*s) { lines.push(format!("COLOR t={t} c={c} s={s} {m} {p} {v:?}")); } }
         for ((t, c, s, m, p), v) in &info.me_float { if keep(*s) { lines.push(format!("FLOAT t={t} c={c} s={s} {m} {p} {v}")); } }
-        for ((t, c, s, m, p), v) in &info.me_tex { if keep(*s) { lines.push(format!("TEX t={t} c={c} s={s} {m} {p} bytes={}", v.len())); } }
+        for ((t, c, s, m, p), v) in &info.me_tex { if keep(*s) {
+            lines.push(format!("TEX t={t} c={c} s={s} {m} {p} bytes={}", v.len()));
+            // OK_ME_SAVE=<dir>: each texture as <dir>/<t>_<c>_<s>_<material>_<property>.png.
+            if let Some(dir) = std::env::var_os("OK_ME_SAVE") { let _ = std::fs::write(Path::new(&dir).join(format!("{t}_{c}_{s}_{m}_{p}.png")), v.as_slice()); }
+        } }
         for ((t, c, s, m), v) in &info.me_shader { if keep(*s) { lines.push(format!("SHADER t={t} c={c} s={s} {m} {v:?}")); } }
+        for (k, p) in info.clothes_patterns.iter().enumerate() { if keep(k as i32) { for (c, q) in p.iter().enumerate() {
+            lines.push(format!("PATTERN s={k} ch={c} id={} color={:?} tiling={:?}", q.pattern, q.pattern_color, q.tiling)); } } }
         lines.sort();
         for l in lines { println!("{l}"); }
+        println!("CLOTHES ids={:?} colors={:?}", info.clothes_ids, info.clothes_colors);
+        for (i, a) in info.accessory.iter().enumerate() { println!("ACC {i} {a:?}"); }
     }
 
     #[test]

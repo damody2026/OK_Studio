@@ -7488,3 +7488,26 @@ fn head_detail_material_editor_glasses_preserves_unbaked_textures_and_color4() {
     assert_eq!(mesh.shader_extra_textures.get("_GlassRamp"), Some(&expected_main));
 }
 
+
+/// Diagnostic: every Material in the bundles under OK_MATDUMP_DIR (recursive *.unity3d) whose name contains
+/// OK_MATDUMP_NAME, with all its properties: `cargo test --release --lib dump_bundle_materials -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn dump_bundle_materials() {
+    let (Some(dir), Some(want)) = (std::env::var_os("OK_MATDUMP_DIR"), std::env::var("OK_MATDUMP_NAME").ok()) else { return };
+    let mut stack = vec![std::path::PathBuf::from(dir)];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() { stack.push(p); continue; }
+            if !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("unity3d")) { continue; }
+            let Some(b) = crate::unity::parse_bundle_path_cached(&p) else { continue };
+            let names: Vec<String> = b.with_serialized(|sers| sers.iter().flat_map(|s| s.objects_of_type(21).into_iter().filter_map(|i| s.scene_object(i).ok()?.name()).collect::<Vec<_>>()).collect());
+            if let Ok(tex) = std::env::var("OK_MATDUMP_TEX") { if let Some(png) = b.texture_png_named(&tex) { let out = std::env::temp_dir().join(format!("{tex}.png")); std::fs::write(&out, png).unwrap(); println!("TEX {}", out.display()); } }
+            for n in names.iter().filter(|n| n.contains(&want)) {
+                println!("BUNDLE {} MATERIAL {n}\n{:#?}", p.display(), b.material_named(n));
+            }
+        }
+    }
+}
