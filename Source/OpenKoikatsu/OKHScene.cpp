@@ -2667,6 +2667,18 @@ static void OKTakePuddleFloor(UWorld* World,AActor* Puddles,AKKPreviewActor* Gir
     if(!Capture){Capture=NewObject<USceneCaptureComponent2D>(Puddles,TEXT("PuddleFloor"));Capture->SetupAttachment(Puddles->GetRootComponent());Capture->SetUsingAbsoluteRotation(true);
         Capture->ProjectionType=ECameraProjectionMode::Orthographic;Capture->bCaptureEveryFrame=false;Capture->bCaptureOnMovement=false;
         Capture->CaptureSource=SCS_SceneColorHDR;Capture->ShowFlags.SetScreenSpaceReflections(false);Capture->ShowFlags.SetMotionBlur(false);Capture->ShowFlags.SetTemporalAA(false);
+        // Its own scene renderer, kept between captures: without this the photo came back black and every puddle with it,
+        // a flat black blob on the floor (2026-12-01). The mirrors beside it already needed the same (user 2026-11-09,
+        // "the scene must show in it").
+        Capture->bAlwaysPersistRenderingState=true;
+        // Exposure locked at 1, so the photo is the floor own radiance and nothing else. Left to itself a capture adapts
+        // its exposure to this very dark room and the main view adapts again over the glow, so the puddle would be lit by
+        // how dark the room is twice over, and would change every time the camera moved.
+        FPostProcessSettings& Post=Capture->PostProcessSettings;
+        Post.bOverride_AutoExposureMethod=true;Post.AutoExposureMethod=AEM_Histogram;
+        Post.bOverride_AutoExposureBias=true;Post.AutoExposureBias=0.f;
+        Post.bOverride_AutoExposureMinBrightness=true;Post.AutoExposureMinBrightness=1.f;
+        Post.bOverride_AutoExposureMaxBrightness=true;Post.AutoExposureMaxBrightness=1.f;
         Capture->TextureTarget=Target;Capture->RegisterComponent();}
     Capture->SetRelativeLocation(FVector(0.,0.,300.));Capture->SetWorldRotation(FRotator(-90.f,0.f,0.f));Capture->OrthoWidth=Width;
     Capture->ShowOnlyActors.Reset();Capture->ShowOnlyComponents.Reset();Capture->HiddenActors.Reset();
@@ -2677,7 +2689,14 @@ static void OKTakePuddleFloor(UWorld* World,AActor* Puddles,AKKPreviewActor* Gir
     Capture->CaptureScene();
     const FVector At=Capture->GetComponentLocation();
     for(UMaterialInstanceDynamic* M:Shown)if(M){M->SetTextureParameterValue(TEXT("PuddleFloor"),Target);M->SetVectorParameterValue(TEXT("PuddleFloorRect"),FLinearColor(float(At.X),float(At.Y),1.f/Width,0.f));}
-    static bool bSaid=false;if(!bSaid){bSaid=true;UE_LOG(LogTemp,Display,TEXT("H scene: puddle floor photo %.0f cm, %s"),Width,Capture->ShowOnlyComponents.Num()?*GetNameSafe(Hit.GetActor()):TEXT("scene without them"));}
+    // Once, how bright the photo came out: a puddle glows with it, so a black photo is a black puddle, and this number
+    // says which of the two is wrong without anyone having to look at the picture (2026-12-01).
+    static bool bSaid=false;if(!bSaid){bSaid=true;
+        float Mean=-1.f;
+        if(FTextureRenderTargetResource* Res=Target->GameThread_GetRenderTargetResource()){
+            TArray<FLinearColor> Pixels;FlushRenderingCommands();
+            if(Res->ReadLinearColorPixels(Pixels)&&!Pixels.IsEmpty()){double Sum=0.;for(const FLinearColor& C:Pixels)Sum+=double(C.R+C.G+C.B)/3.;Mean=float(Sum/Pixels.Num());}}
+        UE_LOG(LogTemp,Display,TEXT("H scene: puddle floor photo %.0f cm, %s, mean %.4f"),Width,Capture->ShowOnlyComponents.Num()?*GetNameSafe(Hit.GetActor()):TEXT("scene without them"),Mean);}
 }
 void UOKHScenePanel::TickPuddles(){ TRACE_CPUPROFILER_EVENT_SCOPE(OK_H_TickPuddles);
     AKKPreviewActor* Girl=Gallery?Gallery->PreviewActor.Get():nullptr;
@@ -2706,11 +2725,15 @@ void UOKHScenePanel::TickPuddles(){ TRACE_CPUPROFILER_EVENT_SCOPE(OK_H_TickPuddl
         UseSsr(true);
         UE_LOG(LogTemp,Display,TEXT("H scene: %d puddles down, %.0f cm (reflections: method %d, ssr %d)"),Count,Size,PreviousReflectionMethod,PreviousSsrQuality);}
     // How much they reflect: 0 wet floor with water's own faint glint, 1 a mirror (metallic, reflectance .95) over the floor's
-    // glow; the floor's photo darker the more it reflects, so the floor does not wash the reflection out.
+    // glow; the floor's photo a little darker the more it reflects, so a bright floor does not wash the reflection out.
+    // Not half the floor as before: where there is nothing to reflect -- this room is nearly black, and the reflection then
+    // adds nothing -- half of an already dark floor is a black hole in it, which is what every puddle looked like
+    // (2026-12-01, and the same complaint on 2026-11-12). The darkening may cost a fifth at most, so the water reads as
+    // wet floor however dark the room is.
     if(const float Shine=FMath::Clamp(CVarHPuddleShine.GetValueOnGameThread(),0.f,1.f);Shine!=PuddleShineShown){PuddleShineShown=Shine;
         const FLinearColor Color=FLinearColor(.95f,.95f,.97f)*Shine;
         for(UMaterialInstanceDynamic* Shown:PuddleShown)if(Shown){Shown->SetVectorParameterValue(TEXT("PuddleColor"),Color);Shown->SetScalarParameterValue(TEXT("PuddleMetallic"),Shine);
-            Shown->SetScalarParameterValue(TEXT("PuddleDarken"),FMath::Lerp(.75f,.5f,Shine));Shown->SetScalarParameterValue(TEXT("PuddleSpecular"),FMath::Lerp(.5f,1.f,Shine));}}
+            Shown->SetScalarParameterValue(TEXT("PuddleDarken"),FMath::Lerp(1.f,.8f,Shine));Shown->SetScalarParameterValue(TEXT("PuddleSpecular"),FMath::Lerp(.5f,1.f,Shine));}}
     // On her floor round the pair's origin, a few millimetres up (no fighting with the floor's depth).
     const FTransform Frame=Girl->PairFrame();
     Puddles->SetActorLocationAndRotation(FVector(Frame.GetLocation().X,Frame.GetLocation().Y,Girl->GetActorLocation().Z+.4f),FRotator(0.f,Frame.Rotator().Yaw,0.f));
@@ -2734,7 +2757,7 @@ void UOKHScenePanel::DressStain(UMaterialInstanceDynamic* M,const FLinearColor& 
     // Nearly the puddles' mirror with a little milk in it: a dielectric (11-12) or half metal (11-13) lit its white body so
     // brightly that only the light's glint showed and none of what stands by it.
     M->SetVectorParameterValue(TEXT("PuddleColor"),Color);M->SetScalarParameterValue(TEXT("PuddleMetallic"),.9f);
-    M->SetScalarParameterValue(TEXT("PuddleSpecular"),1.f);M->SetScalarParameterValue(TEXT("PuddleRoughness"),.03f);M->SetScalarParameterValue(TEXT("PuddleDarken"),.5f);
+    M->SetScalarParameterValue(TEXT("PuddleSpecular"),1.f);M->SetScalarParameterValue(TEXT("PuddleRoughness"),.03f);M->SetScalarParameterValue(TEXT("PuddleDarken"),.8f);
     DressStainFloor(M);StainShown.Add(M);UseSsr(true);
 }
 // A sprayer's floor stains drawn as the puddles' water from now on: her fluids', and the player's water gun's while the
