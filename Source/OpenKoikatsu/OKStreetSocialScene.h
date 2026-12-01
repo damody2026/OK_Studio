@@ -264,6 +264,7 @@ private:
  void BuyForGift(const FString& ItemId);void HerBuys(int32 Her,const FString& ItemId);
  void StartGift(const FString& ItemId);
  void FinishGift(int32 Her,const FString& ItemId,const FString& Option,float Score);
+ void BuildMailRows(const TSharedRef<class SVerticalBox>& Panel); void SendMail(int32 Girl,const FString& Item); void DeliverMail(); // OKStreetSocialMail.inl
  // The clinics and the salon (OKStreetSocialClinic.inl): offered to her, done when she says yes; her restyled card.
  TSharedPtr<class FJsonObject> ClinicRequest(int32 Her,const FString& ItemId,const FString& From,const FString& Color);
  void OfferClinic(int32 Her,const FString& ItemId,const FString& From,const FString& Color);

@@ -3482,6 +3482,7 @@ static int64 OKStreetMindNow(const FOKStreetSceneState& S);
 #include "OKStreetSocialTransit.inl"
 #include "OKStreetSocialServices.inl"
 #include "OKStreetSocialBag.inl"
+#include "OKStreetSocialMail.inl"
 #include "OKStreetSocialElevator.inl"
 #include "OKStreetSocialHeroine.inl"
 #include "OKStreetSocialLover.inl"

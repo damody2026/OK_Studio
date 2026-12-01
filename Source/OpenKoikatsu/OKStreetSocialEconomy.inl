@@ -1030,6 +1030,8 @@ void AOKStreetSocialScene::BuildShopPanel(const TSharedRef<SVerticalBox>& Box){
  if(const FString Hint=PlaceHintHere();!Hint.IsEmpty())Panel->AddSlot().AutoHeight().Padding(2)[SNew(STextBlock).AutoWrapText(true).Text(FText::FromString(Hint))];
  // What he carries and what he can do with it here (OKStreetSocialBag.inl).
  if(S.Facility==INDEX_NONE){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_ShopBag);BuildBagRows(Panel);}
+ // What he posted and when it arrives; at the post office, what he can post and to whom (OKStreetSocialMail.inl).
+ if(S.Facility==INDEX_NONE)BuildMailRows(Panel);
  // His books: read one for an hour (reading.rs), alone; with her it is the reading activities.
  {TSet<FString> Seen;auto Books=SNew(SWrapBox).UseAllottedSize(true);
   for(const FString& Id:S.Store.Inventory)if(const auto* I=S.Catalog.Find(Id);I&&I->Tags.Contains(TEXT("book"))&&!Seen.Contains(Id)){Seen.Add(Id);
