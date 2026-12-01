@@ -105,6 +105,20 @@ public:
 		 *  the thread, the map) and, inside it, only the AsyncThread call. With the count of opens started. */
 		double SyncGateOpenMs = 0., SyncGateSpawnMs = 0.;
 		int32 GateCalls = 0, GateCapped = 0, GateKeys = 0, GateOpens = 0;
+		/** How many kinds the item spawns actually were, counted at the spawn itself (one count per item that
+		 *  SpawnPreview returned an actor for, so these are the spawns ItemSpawnMs measured, not what the
+		 *  document holds). Three ways of saying "the same item", from crudest to strictest:
+		 *  SpawnModels by source model and prefab (what a shared mesh would have to be keyed on), SpawnSessions
+		 *  by that plus the build options that change the meshes (ItemPrepareKey: FK, Material Editor shader and
+		 *  renderer edits, bone overrides), and SpawnVisuals by that plus the colours and material parameters
+		 *  applied at the spawn (what sharing a material instance as well would have to be keyed on). Kept only
+		 *  while ok.Studio.SyncDetailTimers is on. */
+		TMap<FString, int32> SpawnModels, SpawnSessions, SpawnVisuals;
+		int32 Spawns = 0;
+		/** ItemSpawnMs split in two: asking Unreal for the actor and its setup, and LoadSession -- the meshes,
+		 *  materials and textures built from the opened item. Only the second part is what identical items could
+		 *  share; the first is one actor per item whatever is shared. */
+		double ItemSpawnActorMs = 0., ItemSpawnLoadMs = 0.;
 		int32 Characters = 0, Items = 0, Others = 0;
 		/** Syncs in all, and those that built nothing because every character was still opening. */
 		int32 Syncs = 0, StarvedSyncs = 0;

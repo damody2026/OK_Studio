@@ -228,6 +228,32 @@ namespace
 				Row->SetNumberField(TEXT("sync_gate_open_ms"), S.SyncGateOpenMs);
 				Row->SetNumberField(TEXT("sync_gate_spawn_ms"), S.SyncGateSpawnMs);
 				Row->SetNumberField(TEXT("gate_opens"), S.GateOpens);
+				// How many kinds the item spawns were, and the biggest repeats of each kind of key.
+				Row->SetNumberField(TEXT("spawns"), S.Spawns);
+				Row->SetNumberField(TEXT("distinct_models"), S.SpawnModels.Num());
+				Row->SetNumberField(TEXT("distinct_sessions"), S.SpawnSessions.Num());
+				Row->SetNumberField(TEXT("distinct_visuals"), S.SpawnVisuals.Num());
+				Row->SetNumberField(TEXT("item_spawn_actor_ms"), S.ItemSpawnActorMs);
+				Row->SetNumberField(TEXT("item_spawn_load_ms"), S.ItemSpawnLoadMs);
+				auto TopOf = [](const TMap<FString, int32>& Tally, int32 Count)
+				{
+					TArray<TPair<FString, int32>> Sorted;
+					for (const TPair<FString, int32>& Pair : Tally) Sorted.Add(Pair);
+					Sorted.Sort([](const TPair<FString, int32>& A, const TPair<FString, int32>& B) { return A.Value > B.Value; });
+					TArray<TSharedPtr<FJsonValue>> Out;
+					for (int32 I = 0; I < Sorted.Num() && I < Count; ++I)
+					{
+						const TSharedRef<FJsonObject> Entry = MakeShared<FJsonObject>();
+						// The key itself can be a whole build JSON; the head of it is enough to tell the kinds apart.
+						Entry->SetStringField(TEXT("key"), Sorted[I].Key.Left(160));
+						Entry->SetNumberField(TEXT("count"), Sorted[I].Value);
+						Out.Add(MakeShared<FJsonValueObject>(Entry));
+					}
+					return Out;
+				};
+				Row->SetArrayField(TEXT("top_models"), TopOf(S.SpawnModels, 15));
+				Row->SetArrayField(TEXT("top_sessions"), TopOf(S.SpawnSessions, 10));
+				Row->SetArrayField(TEXT("top_visuals"), TopOf(S.SpawnVisuals, 10));
 				// One per Sync is what the scope costs; many more would mean the saving moved into rebuilding the index.
 				Row->SetNumberField(TEXT("find_index_builds"), Game.Document ? Game.Document->FindIndexBuilds() : 0);
 				Rows.Add(MakeShared<FJsonValueObject>(Row));

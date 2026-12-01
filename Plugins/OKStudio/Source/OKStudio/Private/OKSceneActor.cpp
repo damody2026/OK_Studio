@@ -420,9 +420,12 @@ namespace
 		return Json;
 	}
 
+	// OutActorMs / OutLoadMs: where this call went, for the caller that reports it (the item spawns). Each is added to.
 	AKKPreviewActor* SpawnPreview(UWorld* World, FOkSession&& Session, FString& OutError, const TArray<FLinearColor>& ItemColors = {}, const TArray<FOKMaterialOverride>& Overrides = {},
-		const FOKSceneItem* Item = nullptr, bool bMap = false, const TMap<FName, FLinearColor>& ShaderGlobals = {}, int32 Ramp = -1, bool bProgressive = false)
+		const FOKSceneItem* Item = nullptr, bool bMap = false, const TMap<FName, FLinearColor>& ShaderGlobals = {}, int32 Ramp = -1, bool bProgressive = false,
+		double* OutActorMs = nullptr, double* OutLoadMs = nullptr)
 	{
+		const double ActorStart = FPlatformTime::Seconds();
 		FActorSpawnParameters Params;
 		Params.ObjectFlags = RF_Transient;
 		AKKPreviewActor* Actor = World->SpawnActor<AKKPreviewActor>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
@@ -473,7 +476,11 @@ namespace
 		}
 		// Before the session loads: the materials are made with these parameters (AKKPreviewActor::MaterialOverrides).
 		Actor->MaterialOverrides = Overrides;
-		if (!(bProgressive ? Actor->BeginSessionLoad(OutError) : Actor->LoadSession(OutError))) { Actor->Destroy(); return nullptr; }
+		if (OutActorMs) *OutActorMs += (FPlatformTime::Seconds() - ActorStart) * 1000.;
+		const double LoadStart = FPlatformTime::Seconds();
+		const bool bLoaded = bProgressive ? Actor->BeginSessionLoad(OutError) : Actor->LoadSession(OutError);
+		if (OutLoadMs) *OutLoadMs += (FPlatformTime::Seconds() - LoadStart) * 1000.;
+		if (!bLoaded) { Actor->Destroy(); return nullptr; }
 		// The preview actor's own studio camera is not part of the scene.
 		TArray<UCameraComponent*> Cameras;
 		Actor->GetComponents(Cameras);
@@ -1055,11 +1062,29 @@ bool AOKSceneActor::Build(const FOKSceneObject& Object, FShown& Out, FString& Ou
 		bool bStandardItem = Session.PartCount() > 0;
 		for (int32 Part = 0; Part < Session.PartCount() && bStandardItem; ++Part)
 			bStandardItem = Session.MaterialShaderName(Part).StartsWith(TEXT("Standard"), ESearchCase::IgnoreCase);
+		const TArray<FOKMaterialOverride> Overrides = PatternOverrides(Object.Item);
 		const double SpawnStart = FPlatformTime::Seconds();
-		AKKPreviewActor* Actor = SpawnPreview(World, MoveTemp(Session), OutError, Object.Item.Colors, PatternOverrides(Object.Item), &Object.Item, bStandardItem,
-			Document ? Document->Post.ShaderGlobals() : TMap<FName, FLinearColor>(), Document ? Document->Post.RampG : -1);
+		AKKPreviewActor* Actor = SpawnPreview(World, MoveTemp(Session), OutError, Object.Item.Colors, Overrides, &Object.Item, bStandardItem,
+			Document ? Document->Post.ShaderGlobals() : TMap<FName, FLinearColor>(), Document ? Document->Post.RampG : -1, false,
+			&LoadStats.ItemSpawnActorMs, &LoadStats.ItemSpawnLoadMs);
 		LoadStats.ItemSpawnMs += (FPlatformTime::Seconds() - SpawnStart) * 1000.;
 		if (!Actor) return false;
+		// What kind of item this was, for the question of how much two spawns could share. Outside the timer above,
+		// and only while the detail timers are on.
+		if (bSyncDetailTimers)
+		{
+			++LoadStats.Spawns;
+			const FString ModelKey = Model + TEXT("|") + Prefab;
+			++LoadStats.SpawnModels.FindOrAdd(ModelKey);
+			const FString SessionKey = ItemPrepareKey(Object.Item, Model, Prefab);
+			++LoadStats.SpawnSessions.FindOrAdd(SessionKey);
+			FString Visual = SessionKey;
+			for (const FLinearColor& C : Object.Item.Colors) Visual += TEXT("|") + C.ToString();
+			for (const FOKMaterialOverride& O : Overrides)
+				Visual += FString::Printf(TEXT("|%s/%s/%d/%g/%s/%s"), *O.Material, *O.Parameter.ToString(), int32(O.Kind),
+					O.Scalar, *O.Vector.ToString(), O.Texture ? *O.Texture->GetName() : TEXT("-"));
+			++LoadStats.SpawnVisuals.FindOrAdd(Visual);
+		}
 		Out.Preview = Actor;
 		FVector RootPosition, RootScale;
 		FQuat RootRotation;
