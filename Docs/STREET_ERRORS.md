@@ -2309,3 +2309,10 @@
 
 - **守門**：`one_gift_is_not_a_leap`：戀人階段 score=1、當天第一件 ≤ 9，且對味要多於不對味的兩倍；反面把係數改回 2／4 → FAILED（+34.3）。
 - **待決（不改）**：目錄裡非消耗品又 `giftable:false` 的有 164 件，其中衣服 110 件，所以現在衣服一律送不出去。清單上本來就有一條「送衣服也沒穿上」——衣服該不該能送是設計問題，等決定，別直接動目錄旗標。
+
+## 2026-12-02：「遊戲裡星空給優香 score 只有 0.25」是我反推錯了，score 本來就是 0.70（攻略清單第 12 條後續）
+
+- **量了什麼**：Content 的 profile 檔、沙盒 `mind/heroines/` 與存檔 60／61／90／auto 裡優香的 profile 逐欄對照：`tastes.gift_likes`（novel, popsci）、`gift_style`（practical）、`likes` 都一致，遊戲送進規則的 profile 也就是這份（ok-mind `Profiles::load` → `MindProfiles` → `OKRulesHeroineRequest`）。沒讀到、沒傳、對不上三種都不是。
+- **真正的原因**：存檔 61 裡優香當天已有 `gifts:38:1`——送星空之前那天已經送過一件，星空是當天第二件，好感減半。(0.25 + 1.25×0.70) ÷ 2 × 5.71 = +3.21，正是遊戲裡看到的 +3.2。我把 +3.2 當成「當天第一件」去反推，才得出 score 0.25。錯在反推時沒看她當天的禮物計數，而遊戲 log 只印 lean、不印 score，只能反推。
+- **改法**：`StartGift` 把規則給的 score 印進 log（`Street gift: <item> to actor N score=… lean=…`），以後直接讀，不再反推；規則拿不到她的禮物口味時（沒有 tastes，或 gift_likes／gift_dislikes／gift_style 全空）`gift_offer` 回 `warn`，`OKRulesEval` 對任何規則的 `warn` 都印一行 Warning，不再靜默當成「什麼都不喜歡」。
+- **守門**：ok-mind `the_game_gets_her_tastes_as_her_profile_file_says`：每一份 Content profile 都做成「舊存檔（缺禮物口味）」，照遊戲的方式載入後，送出的 tastes 要與 profile 檔逐欄一致；反面把 `Profiles::load` 的禮物口味覆蓋關掉 → FAILED（`gift_likes the game gets [], her profile file says ["filling","sweet"]`）。ok-rules `a_gift_scored_without_her_tastes_says_so`：缺口味要有 `warn`；反面把 warn 關掉 → FAILED。上界守門 `one_gift_is_not_a_leap` 照舊通過。
