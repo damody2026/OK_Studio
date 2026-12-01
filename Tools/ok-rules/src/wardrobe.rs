@@ -1,6 +1,8 @@
 //! Her clothes (user 2026-11-04): what he bought her at the clothes and shoe shops and what of it she has on. Kept in
 //! ext.wardrobe.<id> = {owned: [piece], worn: [item ids]}, a piece being what catalog.json says of the item: {item, name,
-//! parts: [[card part, list id], ...], outfit (-1: the one she goes out in, 3 her swimsuit, 6 her pyjamas), color}.
+//! parts: [[card part, list id], ...], accessories: [{category, id, parent, colors}], outfit (-1: the one she goes out in,
+//! 3 her swimsuit, 6 her pyjamas), color}. An accessory (glasses, the wedding veil; the state plan's third cut) has no card
+//! part: it hangs on a bone, and two pieces on the same bone do not go on together.
 //! Unreal sells them (category "clothes") and writes `dress` into a copy of her card (ok-extract restyle).
 use crate::effects::Effects;
 use serde_json::{json, Value};
@@ -34,8 +36,10 @@ fn find<'a>(w: &'a Value, item: &str) -> Option<&'a Value> {
     list(&w["owned"]).iter().find(|p| s(p, "item") == item)
 }
 
-fn parts_of(p: &Value) -> Vec<i64> {
-    list(&p["parts"]).iter().filter_map(|x| x.get(0).and_then(Value::as_i64)).collect()
+/// Where a piece goes on her: its card parts ("part 4") and the bones its accessories hang on ("bone a_n_megane").
+fn parts_of(p: &Value) -> Vec<String> {
+    let parts = list(&p["parts"]).iter().filter_map(|x| x.get(0).and_then(Value::as_i64)).map(|n| format!("part {n}"));
+    parts.chain(list(&p["accessories"]).iter().map(|a| format!("bone {}", s(a, "parent")))).collect()
 }
 
 fn outfit_of(p: &Value) -> i64 {
@@ -65,6 +69,9 @@ fn dress(w: &Value, trying: Option<&Value>) -> Value {
     for piece in worn.chain(trying) {
         for part in list(&piece["parts"]) {
             out.push(json!({"outfit": outfit_of(piece), "part": part[0], "id": part[1], "color": s(piece, "color")}));
+        }
+        for a in list(&piece["accessories"]) {
+            out.push(json!({"outfit": outfit_of(piece), "accessory": a["category"], "id": a["id"], "parent": s(a, "parent"), "colors": a.get("colors").cloned().unwrap_or_else(|| json!([]))}));
         }
     }
     Value::Array(out)
@@ -180,6 +187,28 @@ mod tests {
         let on = change(&json!({"girl": "g", "ext": off["ext"], "item": "dress", "on": true})).unwrap();
         assert_eq!(wardrobe_of(&json!({"girl": "g", "ext": on["ext"]}))["dress"].as_array().unwrap().len(), 1);
         assert_eq!(change(&json!({"girl": "g", "ext": {}, "item": "dress"})).unwrap()["reason"], "not_owned");
+    }
+
+    #[test]
+    fn glasses_go_on_her_face_and_new_glasses_replace_them() {
+        let glasses = |item: &str, id: i64| json!({"item": item, "name": item, "parts": [], "accessories": [{"category": 123, "id": id, "parent": "a_n_megane", "colors": [[0.1, 0.1, 0.1, 1.0]]}], "outfit": -1, "color": ""});
+        let veil = json!({"item": "veil", "name": "veil", "parts": [], "accessories": [{"category": 122, "id": 79, "parent": "a_n_headtop"}], "outfit": -1, "color": ""});
+        let ext = buy_ok(json!({}), piece("dress", json!([[0, 61], [1, 0]]), -1));
+        let ext = buy_ok(ext, glasses("round", 4));
+        let ext = buy_ok(ext, veil);
+        let v = wardrobe_of(&json!({"girl": "g", "ext": ext}));
+        assert_eq!(v["owned"].as_array().unwrap().iter().filter(|p| p["worn"] == true).count(), 3, "glasses and veil take no clothes part");
+        let dress = v["dress"].as_array().unwrap();
+        let acc: Vec<_> = dress.iter().filter(|d| d.get("accessory").is_some()).collect();
+        assert_eq!(acc.len(), 2);
+        assert_eq!((acc[0]["accessory"].as_i64(), acc[0]["id"].as_i64(), acc[0]["parent"].as_str()), (Some(123), Some(4), Some("a_n_megane")));
+        assert_eq!(acc[0]["colors"][0][0], 0.1);
+        let ext = buy_ok(ext, glasses("square", 0));
+        let v = wardrobe_of(&json!({"girl": "g", "ext": ext}));
+        let on: Vec<_> = v["owned"].as_array().unwrap().iter().filter(|p| p["worn"] == true).map(|p| p["item"].as_str().unwrap()).collect();
+        assert_eq!(on, ["dress", "veil", "square"], "the new glasses take the round ones' place, the veil stays");
+        let back = change(&json!({"girl": "g", "ext": ext, "item": ""})).unwrap();
+        assert_eq!(wardrobe_of(&json!({"girl": "g", "ext": back["ext"]}))["dress"], json!([]), "back to her own: no accessory of his left on her");
     }
 
     #[test]
