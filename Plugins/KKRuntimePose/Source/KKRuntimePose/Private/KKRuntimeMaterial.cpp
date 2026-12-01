@@ -31,6 +31,7 @@
 #include "DeviceProfiles/DeviceProfile.h"
 #include "DeviceProfiles/DeviceProfileManager.h"
 #include "Engine/TextureLODSettings.h"
+#include "ok_texture_filter.h"
 #include <atomic>
 
 namespace {
@@ -618,11 +619,8 @@ static int32 OKRuntimeTextureCVar(const TCHAR* Name)
 }
 static TextureFilter OKRuntimeSourceFilter(int32 SourceFilter)
 {
-    if(SourceFilter==0)return TF_Nearest;
-    // TF_Default resolves through the LOD group, which is where an anisotropic sampler can come from at all;
-    // TF_Bilinear/TF_Trilinear are isotropic and `r.MaxAnisotropy` cannot reach them.
-    if(OKRuntimeTextureCVar(TEXT("ok.Texture.ForceAniso"))!=0)return TF_Default;
-    return SourceFilter==2?TF_Trilinear:TF_Bilinear;
+    return TOKTextureFilterTable<TextureFilter>::Resolve(SourceFilter,
+        OKRuntimeTextureCVar(TEXT("ok.Texture.ForceAniso"))!=0,TF_Nearest,TF_Bilinear,TF_Trilinear,TF_Default);
 }
 // `ok.Texture.LogSampler`: what this texture is actually sampled with. A readout, so that "the cvar did nothing" is
 // never the evidence on its own: it names the texture size, its filter, the sampler filter the engine resolves that

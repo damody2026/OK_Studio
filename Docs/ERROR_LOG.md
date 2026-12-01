@@ -9339,3 +9339,16 @@ sampler 根本不是各向性的、也不是這張貼圖自己的——有別的
 `ForceAniso=1` 之後 `filter=3 resolved=AnisotropicPoint`。原作是
 `QualitySettings.anisotropicFiltering = ForceEnable`（aniso 9，等價 AnisotropicLinear），
 所以這條線還沒收尾。
+
+## 2026-12-02 連引擎自己的列舉名都不能照字面信
+
+看到 `resolved=AnisotropicPoint` 就假設「mip 之間是 point、還在丟細節」，準備去改 mip
+filter。去讀引擎才知道這一步不存在：`Engine/Source/Runtime/D3D12RHI/Private/D3D12State.cpp`
+把 `SF_AnisotropicPoint` 與 `SF_AnisotropicLinear` 寫在同一個 `case` 裡，MaxAnisotropy>1
+時兩者都變 `D3D12_FILTER_ANISOTROPIC`，註解明說「D3D12 doesn't allow using point filtering
+for mip filter when using anisotropic filtering」。UE 預設的每一個 aniso texture group
+都寫 `MipFilter=point`，那個欄位在開了各向性之後根本不生效。
+
+**規矩**：前面那條「資產裡寫著什麼不等於執行時用什麼」要再推一層——**讀數裡的名字也是資產**。
+一個欄位／列舉名讀出來是什麼，和驅動層最後拿到什麼，中間還有一次翻譯；要改它之前，先把
+那次翻譯讀出來（RHI 的 `Create*State`），不要照名字推行為。

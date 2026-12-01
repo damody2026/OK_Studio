@@ -1,7 +1,8 @@
-#include "KKTextureRuntime.h"
+﻿#include "KKTextureRuntime.h"
 #include "DeviceProfiles/DeviceProfile.h"
 #include "DeviceProfiles/DeviceProfileManager.h"
 #include "Engine/TextureLODSettings.h"
+#include "ok_texture_filter.h"
 #include "UObject/StrongObjectPtr.h"
 #include "ok_extract.h"
 #include "Engine/Texture2D.h"
@@ -57,9 +58,9 @@ static TAutoConsoleVariable<int32> CVarOKTextureForceAniso(
 // The filter a source sampler state becomes here. `filter` is Unity's FilterMode: 0 Point, 1 Bilinear, 2 Trilinear.
 static TextureFilter OKRuntimeTextureFilter(const OkTextureSettings* Settings)
 {
-    if (Settings && Settings->filter == 0) return TF_Nearest;
-    if (CVarOKTextureForceAniso.GetValueOnAnyThread() != 0) return TF_Default;
-    return Settings && Settings->filter == 2 ? TF_Trilinear : TF_Bilinear;
+    // One table, shared with KKRuntimePose (ok_texture_filter.h). Do not write a second copy here.
+    return TOKTextureFilterTable<TextureFilter>::Resolve(Settings ? Settings->filter : 1,
+        CVarOKTextureForceAniso.GetValueOnAnyThread() != 0, TF_Nearest, TF_Bilinear, TF_Trilinear, TF_Default);
 }
 // `ok.Texture.LogSampler` prints what a card texture will actually be sampled with: the filter it was given,
 // the sampler filter the engine resolves that to, its LOD group and that group's anisotropy override. Written
