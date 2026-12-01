@@ -1,4 +1,4 @@
-#include "KKRuntimeMaterial.h"
+﻿#include "KKRuntimeMaterial.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/UObjectIterator.h"
@@ -28,6 +28,9 @@
 #include "Misc/CoreDelegates.h"
 #include "RenderingThread.h"
 #include "TextureResource.h"
+#include "DeviceProfiles/DeviceProfile.h"
+#include "DeviceProfiles/DeviceProfileManager.h"
+#include "Engine/TextureLODSettings.h"
 #include <atomic>
 
 namespace {
@@ -597,6 +600,48 @@ bool OKRestoreRuntimeTexturePixels(UTexture2D* Texture){
  UE_LOG(LogTemp,Display,TEXT("Low-memory mode: %s's pixels read back from the GPU for a settings change (%dx%d, %d mips)"),*Texture->GetName(),Sizes[0].X,Sizes[0].Y,Sizes.Num());
  OKDropRuntimeTexturePixelsAfterFrame(Texture);return true;
 }
+
+// The reader's character textures are created here, not in KKUnityBundle's OKCreateRuntimeTexture* path. Both map the
+// source filter the same way, so a switch wired to only one of them measures "no change" while never reaching the parts
+// on screen (2026-12-02: `ok.Texture.ForceAniso` looked excluded for exactly that reason). Keep them in step.
+static int32 OKRuntimeTextureCVar(const TCHAR* Name)
+{
+    const IConsoleVariable* Var=IConsoleManager::Get().FindConsoleVariable(Name);
+    if(Var&&Var->GetInt()!=0)return Var->GetInt();
+    // The textures are cached by pixel identity, which does not carry the filter, so a cvar flipped after the first
+    // load reaches nothing. An environment variable of the same name is read too, so the switch and the readout can be
+    // on from process start: OK_TEXTURE_FORCEANISO / OK_TEXTURE_LOGSAMPLER.
+    FString Env=FString(Name).Replace(TEXT("."),TEXT("_")).ToUpper();
+    if(!Env.StartsWith(TEXT("OK_")))Env=TEXT("OK_")+Env;
+    const FString Value=FPlatformMisc::GetEnvironmentVariable(*Env);
+    return Value.IsEmpty()?(Var?Var->GetInt():0):FCString::Atoi(*Value);
+}
+static TextureFilter OKRuntimeSourceFilter(int32 SourceFilter)
+{
+    if(SourceFilter==0)return TF_Nearest;
+    // TF_Default resolves through the LOD group, which is where an anisotropic sampler can come from at all;
+    // TF_Bilinear/TF_Trilinear are isotropic and `r.MaxAnisotropy` cannot reach them.
+    if(OKRuntimeTextureCVar(TEXT("ok.Texture.ForceAniso"))!=0)return TF_Default;
+    return SourceFilter==2?TF_Trilinear:TF_Bilinear;
+}
+// `ok.Texture.LogSampler`: what this texture is actually sampled with. A readout, so that "the cvar did nothing" is
+// never the evidence on its own: it names the texture size, its filter, the sampler filter the engine resolves that
+// to, its LOD group and that group's anisotropy override.
+static void OKLogRuntimeMaterialSampler(const UTexture2D* Tex,const FString& Identity)
+{
+    if(Tex==nullptr||OKRuntimeTextureCVar(TEXT("ok.Texture.LogSampler"))==0)return;
+    UDeviceProfile* Profile=UDeviceProfileManager::Get().GetActiveProfile();
+    if(Profile==nullptr)return;
+    const UTextureLODSettings& Lod=Profile->GetTextureLODSettings()?*Profile->GetTextureLODSettings():*Profile;
+    const ETextureSamplerFilter Resolved=Lod.GetSamplerFilter(Tex);
+    const TCHAR* Names[]={TEXT("Point"),TEXT("Bilinear"),TEXT("Trilinear"),TEXT("AnisotropicPoint"),TEXT("AnisotropicLinear")};
+    const int32 GroupAniso=Lod.GetTextureLODGroup(Tex->LODGroup).MaxAniso;
+    UE_LOG(LogTemp,Display,TEXT("OK runtime material sampler: %dx%d filter=%d resolved=%s group=%d groupMaxAniso=%d r.MaxAnisotropy=%d id=%s"),
+        Tex->GetSizeX(),Tex->GetSizeY(),int32(Tex->Filter),
+        Names[FMath::Clamp(int32(Resolved),0,4)],int32(Tex->LODGroup),GroupAniso,
+        OKRuntimeTextureCVar(TEXT("r.MaxAnisotropy")),*Identity.Left(24));
+}
+
 UTexture2D* OKCreateRuntimePreparedTexture(const FKKRuntimePreparedTexture& T,FString& Error){
  check(IsInGameThread());if(T.Settings.Filter<0||T.Settings.Filter>2||T.Settings.WrapU<0||T.Settings.WrapU>2||T.Settings.WrapV<0||T.Settings.WrapV>2){Error=TEXT("Runtime texture sampler invalid");return nullptr;}if(T.Mips.IsEmpty()){Error=TEXT("Runtime texture mips absent");return nullptr;}
  int32 Width=T.Mips[0].Width,Height=T.Mips[0].Height;
@@ -616,7 +661,7 @@ UTexture2D* OKCreateRuntimePreparedTexture(const FKKRuntimePreparedTexture& T,FS
  OKLogKeptTextureLife(TEXT("created"),Tex,0);
  for(int32 I=First;I<T.Mips.Num();++I){auto* M=I>First?new FTexture2DMipMap():&Tex->GetPlatformData()->Mips[0];if(I>First)Tex->GetPlatformData()->Mips.Add(M);M->SizeX=T.Mips[I].Width;M->SizeY=T.Mips[I].Height;M->SizeZ=1;M->BulkData.Lock(LOCK_READ_WRITE);void* Bytes=M->BulkData.Realloc(T.Mips[I].BGRA.Num());FMemory::Memcpy(Bytes,T.Mips[I].BGRA.GetData(),T.Mips[I].BGRA.Num());M->BulkData.Unlock();
  }
- auto Wrap=[](int32 V){return V==1?TA_Clamp:V==2?TA_Mirror:TA_Wrap;};Tex->SRGB=T.Settings.SRGB;Tex->Filter=T.Settings.Filter==0?TF_Nearest:T.Settings.Filter==2?TF_Trilinear:TF_Bilinear;Tex->AddressX=Wrap(T.Settings.WrapU);Tex->AddressY=Wrap(T.Settings.WrapV);
+ auto Wrap=[](int32 V){return V==1?TA_Clamp:V==2?TA_Mirror:TA_Wrap;};Tex->SRGB=T.Settings.SRGB;Tex->Filter=OKRuntimeSourceFilter(T.Settings.Filter);Tex->AddressX=Wrap(T.Settings.WrapU);Tex->AddressY=Wrap(T.Settings.WrapV);
  // Transient textures own their complete small mip chain; this is not cooked streaming.
- Tex->NeverStream=true;Tex->UpdateResource();if(Low)OKDropRuntimeTexturePixelsAfterFrame(Tex);RuntimeTextureCache.Add(Identity,Tex);KeepRecentRuntimeTexture(Tex);++RuntimeTextureStats.Created;Error.Reset();return Tex;
+ Tex->NeverStream=true;Tex->UpdateResource();OKLogRuntimeMaterialSampler(Tex,Identity);if(Low)OKDropRuntimeTexturePixelsAfterFrame(Tex);RuntimeTextureCache.Add(Identity,Tex);KeepRecentRuntimeTexture(Tex);++RuntimeTextureStats.Created;Error.Reset();return Tex;
 }

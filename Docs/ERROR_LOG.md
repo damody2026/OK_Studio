@@ -9311,3 +9311,31 @@ sampler 根本不是各向性的、也不是這張貼圖自己的——有別的
 教訓（和同日另一條同源）：**一個開關「調了沒反應」，先證明它真的接上了，再拿它當證據。**
 這裡的證明方式就是找一個「若真的接上就一定會動」的旋鈕（MaxAnisotropy 1 vs 16）去對拉；
 兩邊一樣，就知道是沒接上。
+
+## 2026-12-02 同一個行為有兩份實作，改一份量另一份
+
+襪子在俯視角失去織紋，主嫌是各向性過濾。加了 `ok.Texture.ForceAniso` 之後量到「畫面沒變」，
+前一條紀錄已經修正成「開關沒接上」，但沒講清楚**為什麼沒接上**：
+
+讀卡器的部件貼圖 filter 映射**在這棵樹裡有兩份**，寫法一模一樣：
+
+- `Plugins/KKUnityBundle/.../KKTextureRuntime.cpp` 的 `OKCreateRuntimeTexture*`
+- `Plugins/KKRuntimePose/.../KKRuntimeMaterial.cpp` 的 `OKCreateRuntimePreparedTexture`
+
+開關加在第一份，讀卡器（game 目標）走的是第二份。同時 `KKForgeAlpha/Opaque/Item`、
+`KKMainItemPlus`、`KKMainOpaquePlus` 的材質組裝整段在 `#if WITH_EDITOR` 裡
+（`#else return nullptr; // Runtime characters bind the cooked shared parent family.`），
+所以把讀數掛在那裡，game 目標下一行都不會印。四次啟動只印出一行（一張 256×4 的 ramp），
+那一行就是在說「你插樁的地方沒人走」，我卻當成雜訊。
+
+**規矩**：量一個開關之前，先確認**被量的那個東西是由這段程式產生的**，不是只確認開關的值
+變了。最省事的證明是正控（把開關改成必定看得見的效果），其次是讀數——印出**實際生效的值**
+（這裡是 `UTexture2D::Filter` 與引擎解析出來的 sampler filter），不是印出你設了什麼。
+看到「只印了一行」「只命中一次」這種異常稀少的插樁輸出，先當成插樁位置錯了。
+
+**順帶**：行為相同的程式碼在兩個模組各一份時，改一份就是埋下這個坑。兩份都要改，或合成一份。
+
+接上之後的讀數（Alice 服裝 1，123 張貼圖全部）：預設 `filter=1 resolved=Bilinear`，
+`ForceAniso=1` 之後 `filter=3 resolved=AnisotropicPoint`。原作是
+`QualitySettings.anisotropicFiltering = ForceEnable`（aniso 9，等價 AnisotropicLinear），
+所以這條線還沒收尾。

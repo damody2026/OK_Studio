@@ -1,4 +1,5 @@
 ﻿#include "KKMainItemPlus.h"
+#include "KKTextureRuntime.h"
 #include "KKSkeletalBuilder.h"
 #include "KKMaterialDedupe.h"
 #include "KKMaterialExposure.h"
@@ -185,6 +186,8 @@ UMaterial* OKMakeMainItemPlusMaterial(const FOKNativeItemDraw& Draw,bool bOutlin
         if(!Texture) {const auto* P=Property(T.Name);Texture=DefaultTexture(P?P->DefaultTexture:TEXT("white"),T.Dim==4);}
         UMaterialExpressionTextureBase* Object=OKNewTextureObject(Mat,Draw.Exposed,T.Name);
         Object->Texture=Texture;Object->SamplerType=Texture && Texture->SRGB?SAMPLERTYPE_Color:SAMPLERTYPE_LinearColor;
+        // What this part is really sampled with, read where the material binds it (ok.Texture.LogSampler).
+        OKLogRuntimeTextureSampler(Cast<UTexture2D>(Texture),T.Name);
         Add(*FString::Printf(TEXT("Texture%d"),T.Index),Object);
         if(T.Sampler>=0) Program.ReplaceInline(*FString::Printf(TEXT("Sampler%d,"),T.Sampler),*FString::Printf(TEXT("Texture%dSampler,"),T.Index));
     };

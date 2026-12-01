@@ -47,4 +47,8 @@ void OKMarkRecentRuntimeTexturesStale();
 int32 OKReleaseStaleRecentRuntimeTextures(int64* OutBytes=nullptr);
 /** Releases every kept texture. */
 void OKReleaseRecentRuntimeTextures();
+/** `ok.Texture.LogSampler`: what this texture will actually be sampled with (its filter, the sampler filter the
+    engine resolves that to, its LOD group and that group's anisotropy override). A readout, so that "the cvar
+    did nothing" is never the evidence on its own. `Where` names the call site. */
+void OKLogRuntimeTextureSampler(const UTexture2D* Tex,const TCHAR* Where);
 #include "KKTextureLifetimeLog.h"

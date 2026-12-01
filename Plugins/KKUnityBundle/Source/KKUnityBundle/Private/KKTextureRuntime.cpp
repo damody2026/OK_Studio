@@ -1,4 +1,7 @@
 #include "KKTextureRuntime.h"
+#include "DeviceProfiles/DeviceProfile.h"
+#include "DeviceProfiles/DeviceProfileManager.h"
+#include "Engine/TextureLODSettings.h"
 #include "UObject/StrongObjectPtr.h"
 #include "ok_extract.h"
 #include "Engine/Texture2D.h"
@@ -57,6 +60,30 @@ static TextureFilter OKRuntimeTextureFilter(const OkTextureSettings* Settings)
     if (Settings && Settings->filter == 0) return TF_Nearest;
     if (CVarOKTextureForceAniso.GetValueOnAnyThread() != 0) return TF_Default;
     return Settings && Settings->filter == 2 ? TF_Trilinear : TF_Bilinear;
+}
+// `ok.Texture.LogSampler` prints what a card texture will actually be sampled with: the filter it was given,
+// the sampler filter the engine resolves that to, its LOD group and that group's anisotropy override. Written
+// because "r.MaxAnisotropy did nothing" is not evidence on its own -- a sampler state is built once with the
+// texture, so a cvar changed afterwards cannot move it, and the texture's filter may not even be the one bound.
+static TAutoConsoleVariable<int32> CVarOKTextureLogSampler(
+    TEXT("ok.Texture.LogSampler"), 0,
+    TEXT("1: log each card texture's filter, resolved sampler filter, LOD group and that group's MaxAniso as it is created (diagnostic, off by default)."),
+    ECVF_Default);
+void OKLogRuntimeTextureSampler(const UTexture2D* Tex,const TCHAR* Where)
+{
+    if (CVarOKTextureLogSampler.GetValueOnAnyThread() == 0 || Tex == nullptr) return;
+    const UTextureLODSettings& Lod = UDeviceProfileManager::Get().GetActiveProfile()->GetTextureLODSettings()
+        ? *UDeviceProfileManager::Get().GetActiveProfile()->GetTextureLODSettings()
+        : *UDeviceProfileManager::Get().GetActiveProfile();
+    const ETextureSamplerFilter Resolved = Lod.GetSamplerFilter(Tex);
+    const FTextureLODGroup& Group = Lod.GetTextureLODGroup(Tex->LODGroup);
+    static const TCHAR* Names[] = {TEXT("Point"), TEXT("Bilinear"), TEXT("Trilinear"), TEXT("AnisotropicPoint"), TEXT("AnisotropicLinear")};
+    const int32 R = int32(Resolved);
+    UE_LOG(LogTemp, Display, TEXT("OK texture sampler [%s]: %dx%d filter=%d resolved=%s group=%d groupMaxAniso=%d r.MaxAnisotropy=%d"),
+        Where, Tex->GetSizeX(), Tex->GetSizeY(), int32(Tex->Filter),
+        (R >= 0 && R < UE_ARRAY_COUNT(Names)) ? Names[R] : TEXT("?"),
+        int32(Tex->LODGroup), Group.MaxAniso,
+        IConsoleManager::Get().FindConsoleVariable(TEXT("r.MaxAnisotropy")) ? IConsoleManager::Get().FindConsoleVariable(TEXT("r.MaxAnisotropy"))->GetInt() : -1);
 }
 KKUNITYBUNDLE_API void OKLogRuntimeTextureLife(const TCHAR* Event, const UTexture2D* Tex, int64 Bytes)
 {
@@ -122,6 +149,7 @@ static void OKApplyRuntimeTextureSettings(UTexture2D* Tex,const OkTextureSetting
     Tex->AddressY=Settings?Wrap(Settings->wrap_v):(bFallbackClamp?TA_Clamp:TA_Wrap);
     Tex->NeverStream=true;
     const double UploadStart=FPlatformTime::Seconds();Tex->UpdateResource();OKTextureCreateStats().UploadSeconds+=FPlatformTime::Seconds()-UploadStart;
+    OKLogRuntimeTextureSampler(Tex,TEXT("create"));
 }
 
 // Low-memory PC (OKRuntimeLowMemory, KKRuntimeMaterial.h): the first mip within kk.RuntimeTextureLowMemoryMaxSize, and
