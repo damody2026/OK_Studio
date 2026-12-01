@@ -571,7 +571,9 @@ bool AOKStreetSocialScene::SongCameraShot(double Now,float Dt,FVector& Location,
  const float Side=FVector::CrossProduct(Facing,ToHim).Z>0?-1.f:1.f;
  const FString Part=G.Phase==EOKSongPhase::Singing&&G.CuePart.IsValidIndex(G.Cue)?G.CuePart[G.Cue]:FString();
  const bool Whole=Part==TEXT("prelude")||Part==TEXT("chorus")||Part==TEXT("finale");
- const float WantDistance=Whole?480.f:Part==TEXT("verse")?260.f:200.f,WantDrop=Whole?55.f:Part==TEXT("verse")?20.f:12.f;
+ // Her words and a verse line were 200 and 260 cm on the 40 degree lens: with the dialog box over the lower third only her
+ // head and chest showed, close against the lens (bug list 13, 12-01 早瀨優香). Waist up for her words, more for a verse.
+ const float WantDistance=Whole?480.f:Part==TEXT("verse")?340.f:300.f,WantDrop=Whole?55.f:Part==TEXT("verse")?30.f:22.f;
  if(Fresh||G.CamDistance<0){G.CamDistance=WantDistance;G.CamDrop=WantDrop;}
  const float Ease=1.f-FMath::Exp(-1.2f*FMath::Max(Dt,0.f));G.CamDistance=FMath::Lerp(G.CamDistance,WantDistance,Ease);G.CamDrop=FMath::Lerp(G.CamDrop,WantDrop,Ease);
  Focus=Head-FVector(0,0,G.CamDrop);
