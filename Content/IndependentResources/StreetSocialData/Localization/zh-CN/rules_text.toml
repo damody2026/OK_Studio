@@ -767,6 +767,9 @@ bought_note = "他买了{item}给我，我穿上了"
 bought_fact = "他刚买了{item}给你，你已经换上了。"
 refused_already_owned = "她已经有这件了。"
 refused_not_owned = "她没有这件。"
+bought_self_fact = "你买了{item}，已经换上了。"
+refused_already_owned_self = "你已经有这件了。"
+refused_not_owned_self = "你没有这件。"
 
 [services]
 cash_in_button = "存入 {amount}"

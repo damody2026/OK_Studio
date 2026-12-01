@@ -77,8 +77,11 @@ fn dress(w: &Value, trying: Option<&Value>) -> Value {
     Value::Array(out)
 }
 
-fn refused(reason: &str, ext: &Value) -> Value {
-    let key = format!("wardrobe.refused_{reason}");
+/// His own wardrobe (the state plan's fourth cut): ext.wardrobe.player, the same pieces as hers; the words say "you".
+const PLAYER: &str = "player";
+
+fn refused(reason: &str, ext: &Value, girl: &str) -> Value {
+    let key = format!("wardrobe.refused_{reason}{}", if girl == PLAYER { "_self" } else { "" });
     json!({"ok": false, "reason": reason, "fact": crate::tr::lookup(&key, ""), "ext": ext})
 }
 
@@ -89,7 +92,7 @@ fn buy(r: &Value) -> Result<Value, String> {
     let ext = r.get("ext").cloned().filter(Value::is_object).unwrap_or_else(|| json!({}));
     let mut w = wardrobe(&ext, girl);
     if find(&w, s(piece, "item")).is_some() {
-        return Ok(refused("already_owned", &ext));
+        return Ok(refused("already_owned", &ext, girl));
     }
     let mut owned = piece.clone();
     owned["day"] = r.get("day").cloned().unwrap_or(json!(-1));
@@ -97,6 +100,9 @@ fn buy(r: &Value) -> Result<Value, String> {
     put_on(&mut w, s(piece, "item"));
     let args = [("item", crate::tr::a(s(piece, "name")))];
     let mut fx = Effects::default();
+    if girl == PLAYER {
+        return Ok(json!({"ok": true, "ext": with_wardrobe(&ext, girl, w), "effects": fx.into_value(), "fact": crate::tr::m("wardrobe.bought_self_fact", &args)}));
+    }
     fx.note_at(girl, "new_clothes", &crate::tr::m("wardrobe.bought_note", &args), s(r, "place"), 0.7);
     Ok(json!({"ok": true, "ext": with_wardrobe(&ext, girl, w), "effects": fx.into_value(), "fact": crate::tr::m("wardrobe.bought_fact", &args)}))
 }
@@ -110,7 +116,7 @@ fn change(r: &Value) -> Result<Value, String> {
     if item.is_empty() {
         w["worn"] = json!([]);
     } else if find(&w, item).is_none() {
-        return Ok(refused("not_owned", &ext));
+        return Ok(refused("not_owned", &ext, girl));
     } else if r.get("on").and_then(Value::as_bool).unwrap_or(true) {
         put_on(&mut w, item);
     } else {
@@ -209,6 +215,21 @@ mod tests {
         assert_eq!(on, ["dress", "veil", "square"], "the new glasses take the round ones' place, the veil stays");
         let back = change(&json!({"girl": "g", "ext": ext, "item": ""})).unwrap();
         assert_eq!(wardrobe_of(&json!({"girl": "g", "ext": back["ext"]}))["dress"], json!([]), "back to her own: no accessory of his left on her");
+    }
+
+    #[test]
+    fn his_own_wardrobe_is_kept_apart_from_hers_and_gives_her_no_note() {
+        let shirt = piece("shirt", json!([[0, 17]]), -1);
+        let v = buy(&json!({"girl": "player", "ext": {}, "day": 3, "place": "clothing", "piece": shirt})).unwrap();
+        assert_eq!(v["ok"], true);
+        assert!(v["effects"].as_object().is_none_or(|e| e.values().all(|x| x.as_array().is_none_or(|a| a.is_empty()))), "no note for a heroine: {}", v["effects"]);
+        let ext = v["ext"].clone();
+        assert_eq!(wardrobe_of(&json!({"girl": "player", "ext": ext}))["dress"].as_array().unwrap().len(), 1);
+        assert_eq!(wardrobe_of(&json!({"girl": "g", "ext": ext}))["dress"], json!([]), "hers stays empty");
+        let again = buy(&json!({"girl": "player", "ext": ext, "piece": piece("shirt", json!([[0, 17]]), -1)})).unwrap();
+        assert_eq!(again["reason"], "already_owned");
+        let back = change(&json!({"girl": "player", "ext": ext, "item": ""})).unwrap();
+        assert_eq!(wardrobe_of(&json!({"girl": "player", "ext": back["ext"]}))["dress"], json!([]));
     }
 
     #[test]

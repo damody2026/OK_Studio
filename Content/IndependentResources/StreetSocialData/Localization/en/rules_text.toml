@@ -767,6 +767,9 @@ bought_note = "He bought me {item} and I put it on"
 bought_fact = "He just bought you {item}, and you have put it on."
 refused_already_owned = "She already has this one."
 refused_not_owned = "She does not have this one."
+bought_self_fact = "You bought {item} and changed into it."
+refused_already_owned_self = "You already have this."
+refused_not_owned_self = "You do not have this."
 
 [services]
 cash_in_button = "Deposit {amount}"
