@@ -4659,6 +4659,22 @@ static void OKStreetCityMirrorFace(AActor* Scene,int32 Slots,const FVector& Eye,
 // Below: how far under From a thing still counts. Sitting at a table only their heads matter: the post office's little
 // table between them was 10 cm under the point between their heads and counted as in the way all round (62 cm of room
 // in every direction, the view stuck to her back).
+// 1: the camera sweep stops at a shape it starts inside again (before 12-02), to see the shirt close-up come back.
+static TAutoConsoleVariable<int32> CVarOKStreetCameraStopsInside(TEXT("ok.Street.CameraStopsInside"),0,TEXT("1: the street camera's sweep stops at a shape it starts inside (before 12-02)"));
+// The street camera's sweep from the point it circles out to where the lens wants to be. A shape that point is already
+// inside cannot be what is between him and the lens: in the cafe the point at his head height started inside one, every
+// way round swept 0 cm and the lens sat on his shirt (bug list 8, 12-02, after d09a1f38b). Such a shape is passed
+// through (up to four of them) and named once in the log.
+static FVector OKStreetCameraSweep(UWorld* World,const FVector& From,const FVector& To,FCollisionQueryParams Query){
+ if(!World)return To;FHitResult Hit;
+ for(int32 Pass=0;Pass<5;++Pass){
+  if(!World->SweepSingleByChannel(Hit,From,To,FQuat::Identity,ECC_WorldStatic,FCollisionShape::MakeSphere(8),Query))return To;
+  if(!Hit.bStartPenetrating||CVarOKStreetCameraStopsInside.GetValueOnGameThread()!=0||!Hit.GetComponent()||Pass==4)return Hit.Location;
+  static TSet<FString> Named;const FString Name=GetPathNameSafe(Hit.GetComponent());
+  if(!Named.Contains(Name)){Named.Add(Name);UE_LOG(LogTemp,Display,TEXT("Street camera: starts inside %s at %s; passed through"),*Name,*From.ToCompactString());}
+  Query.AddIgnoredComponent(Hit.GetComponent());}
+ return Hit.Location;
+}
 static float OKStreetLensRoom(AActor* Owner,const FVector& From,const FVector& To,const TArray<FVector>& Bodies,float Below=140.f){
  static TWeakObjectPtr<USceneCaptureComponent2D> Cap;static TWeakObjectPtr<UTextureRenderTarget2D> Depth;
  if(!Owner)return FLT_MAX;constexpr int32 Size=48;
@@ -5071,9 +5087,8 @@ void AOKStreetSocialScene::Tick(float Dt){
    // One sweep took 99 ms while walking in the city (walkQ-1118i, frame 16159): logged with how long since a level streamed
    // in or out, to see whether the slow ones come right after streaming (c-lowspec's guess) before anything is changed.
    OKStreetWatchLevelStreams();static uint32 CameraStreams=0;static uint64 CameraStreamFrame=0;if(CameraStreams!=GOKStreetLevelStreams){CameraStreams=GOKStreetLevelStreams;CameraStreamFrame=GFrameCounter;}
-   const double SweepAt=FPlatformTime::Seconds();bool Blocked=false;{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_CameraSweep);Blocked=GetWorld()->SweepSingleByChannel(Hit,Pivot,Wanted,FQuat::Identity,ECC_WorldStatic,FCollisionShape::MakeSphere(8),Query);}
+   const double SweepAt=FPlatformTime::Seconds();FVector Shot=Wanted;{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_CameraSweep);Shot=OKStreetCameraSweep(GetWorld(),Pivot,Wanted,Query);}
    if(const double SweepMs=(FPlatformTime::Seconds()-SweepAt)*1000.0;SweepMs>20.0)UE_LOG(LogTemp,Display,TEXT("Street camera sweep: %.1f ms, %llu frames after a level streamed in or out (%u so far), %.0f cm"),SweepMs,GFrameCounter-CameraStreamFrame,GOKStreetLevelStreams,FVector::Dist(Pivot,Wanted));
-   FVector Shot=Blocked?Hit.Location:Wanted;
   // At an activity's spot by a wall (the department store's teddy bear, the snack bar's window seat) the lens closed in to
   // his back and the view was his bag (activity audit 11-09): pulled under 40% of its distance, the way round them with
   // the most room is taken instead (a quarter, half or three quarters round), kept until it is blocked too.
@@ -5095,8 +5110,12 @@ void AOKStreetSocialScene::Tick(float Dt){
    // Somewhere new starts from the view it was framed for: the turn kept from the post office's table made the photo at the
    // teddy bear a view of their backs.
    if(SeenFor!=ForNow||FVector::DistSquared(SeenAt,Pivot)>50.f*50.f){if(FVector::DistSquared(SeenAt,Pivot)>300.f*300.f)Turn=0.f;SeenFor=ForNow;SeenAt=Pivot;Seen.Reset();}
+   // Each way round tried, what cut it short (the collision sweep, the room seen, a prop without collision): logged every
+   // two seconds at most while it keeps looking, so a view stuck close can be told apart from one that found nothing.
+   FString Tried;
    auto Try=[&](float T,FVector& Out){const FRotator V(S.Pitch,S.Yaw+T,0);const FVector W=Pivot-V.Vector()*S.Distance+FRotationMatrix(V).GetUnitAxis(EAxis::Y)*(LensAlone?0.f:S.Pair.Conversation()?-120.f:110.f);FHitResult H;
-    Out=GetWorld()->SweepSingleByChannel(H,Pivot,W,FQuat::Identity,ECC_WorldStatic,FCollisionShape::MakeSphere(8),Query)?H.Location:W;
+    Out=OKStreetCameraSweep(GetWorld(),Pivot,W,Query);
+    Tried+=FString::Printf(TEXT(" %.0f:sweep %.0f"),T,float(FVector::Dist(Pivot,Out)));
     {const int32 Key=FMath::RoundToInt(FRotator::NormalizeAxis(S.Yaw+T)/10.f);float* Room=Seen.Find(Key);
      if(!Room){TArray<FVector> Bodies{S.Male};if(!LensAlone)Bodies.Add(S.Agents[LensWith-1].Position);FVector Head;
       if((OKGetCrowdRuntimeBonePosition(this,0,TEXT("cm_j_head"),Head)||OKGetCrowdRuntimeBonePosition(this,0,TEXT("cf_j_head"),Head))&&!Head.ContainsNaN()){Bodies.Add(Head);Bodies.Add((Head+S.Male)*.5f);}
@@ -5108,7 +5127,7 @@ void AOKStreetSocialScene::Tick(float Dt){
       Room=&Seen.Add(Key,OKStreetLensRoom(this,Focus,W,Bodies,S.Pair.Partner!=INDEX_NONE&&S.Pair.Conversation()?-15.f:140.f));UE_LOG(LogTemp,Display,TEXT("Street camera: seen room toward yaw %.0f: %.0f cm (wanted %.0f; view yaw %.0f, pair yaw %.0f)"),S.Yaw+T,*Room==FLT_MAX?-1.f:*Room,float(FVector::Dist(Focus,W)),S.Yaw,S.Pair.Yaw);}
      const float Clear=*Room-30.f;if(Clear<FVector::Dist(Focus,Out))Out=Focus+(W-Focus).GetSafeNormal()*FMath::Max(Clear,40.f);}
     // A prop without collision (the Christmas tree: the photo's view was all branches) counts as no room at all.
-    if(OKStreetBlockedPoint(Out,10.f))return 0.f;return float(FVector::Dist(Pivot,Out));};
+    if(OKStreetBlockedPoint(Out,10.f)){Tried+=TEXT(" blocked");return 0.f;}Tried+=FString::Printf(TEXT(" -> %.0f;"),float(FVector::Dist(Pivot,Out)));return float(FVector::Dist(Pivot,Out));};
    FVector Best;float Room=Try(Turn,Best);
    // The way round nearest the one the shot was framed for that has room enough, before the one with the most room: the
    // most room at the optician was behind his back, and she was hidden by him (places audit 2026-12-01). Straight behind
@@ -5118,7 +5137,8 @@ void AOKStreetSocialScene::Tick(float Dt){
    if(Room<S.Distance*(S.Pair.Partner==INDEX_NONE?.6f:.4f)){float MostRoom=Room;FVector Most=Best;float MostTurn=Turn;bool Found=false;
     for(const float T:{0.f,40.f,-40.f,180.f,150.f,-150.f,80.f,-80.f,120.f,-120.f}){FVector C;const float R=Try(T,C);
      if(R>=S.Distance*.6f){Room=R;Best=C;Turn=T;Found=true;break;}if(R>MostRoom+50.f){MostRoom=R;Most=C;MostTurn=T;}}
-    if(!Found){Room=MostRoom;Best=Most;Turn=MostTurn;}}
+    if(!Found){Room=MostRoom;Best=Most;Turn=MostTurn;}
+    {static double Logged=0;if(FPlatformTime::Seconds()-Logged>2){Logged=FPlatformTime::Seconds();UE_LOG(LogTemp,Display,TEXT("Street camera: looking round (alone %d, wanted %.0f): took turn %.0f, %.0f cm;%s"),LensAlone,S.Distance,Turn,Room,*Tried);}}}
    Shot=Best;}
   // The city's street is full of posts, fences and trees, and its ground has kerbs: a lens that jumps to whatever it touches shook
   // him all the way down the road. It closes in fast and backs out slowly, and his height is followed, not copied.
@@ -5127,7 +5147,8 @@ void AOKStreetSocialScene::Tick(float Dt){
    // Along the way the lens was put (Shot), not the one first wanted: a photo has no talk target, so this ran for every
    // pair too and threw away the side with room it had turned to (the optician's photo went back behind the pillar).
    FVector Along=(Shot-Pivot).GetSafeNormal();if(Along.IsNearlyZero())Along=(Wanted-Pivot).GetSafeNormal();
-   const FVector Lift(0,0,Height-RawZ);Shot=Pivot+Lift+Along*Reach;Focus+=Lift;}
+   const FVector Lift(0,0,Height-RawZ);Shot=Pivot+Lift+Along*Reach;Focus+=Lift;
+   {static double Logged=0;if(Reach<120.f&&FPlatformTime::Seconds()-Logged>2){Logged=FPlatformTime::Seconds();UE_LOG(LogTemp,Display,TEXT("Street camera: close to him: %.0f cm (room found %.0f, lift %.0f)"),Reach,Free,Height-RawZ);}}}
   S.Camera->SetActorLocation(Shot);S.Camera->SetActorRotation((Focus-S.Camera->GetActorLocation()).Rotation());
    // Right in front of the lens (in the lift she stood between the camera and him, under a metre from it: her back and
    // hair filled the view): she is left out of the view until the camera has room again; her portrait still shows her.
