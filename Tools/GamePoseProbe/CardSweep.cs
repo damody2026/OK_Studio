@@ -30,17 +30,24 @@ public sealed partial class GamePoseProbe {
             string card = cols[0];
             Environment.SetEnvironmentVariable("OK_GAME_POSE_OUTPUT", cols[1]);
             bool tpose = cols.Length > 2 && cols[2] == "tpose";
-            ChaControl cha = null; string error = null;
+            ChaControl cha = null; Studio.OCIChar oci = null; string error = null;
             try {
                 studio.InitScene(false);
                 var file = new ChaFileControl();
                 if (!file.LoadCharaFile(card, byte.MaxValue, noLoadPng: true)) throw new Exception("Cannot read source character card: " + card);
-                cha = file.parameter.sex == 0 ? Studio.AddObjectMale.Add(card).charInfo : Studio.AddObjectFemale.Add(card).charInfo;
+                oci = file.parameter.sex == 0 ? (Studio.OCIChar)Studio.AddObjectMale.Add(card) : Studio.AddObjectFemale.Add(card);
+                cha = oci.charInfo;
                 if (cha.expression != null) cha.expression.enabled = false;
                 if (cha.fileStatus.coordinateType != 0 && !cha.ChangeCoordinateTypeAndReload((ChaFileDefine.CoordinateType)0)) throw new Exception("Outfit 0 reload rejected");
             } catch (Exception ex) { error = ex.ToString(); }
             if (error != null) { Save(new Dump { error = error }); continue; }
             yield return new WaitForSecondsRealtime(8f);
+            // OK_PROBE_COORD=<n>: switch to outfit n the way Studio's outfit buttons do, then let plugins reapply.
+            int coord;
+            if (int.TryParse(Environment.GetEnvironmentVariable("OK_PROBE_COORD"), out coord) && coord != 0) {
+                oci.SetCoordinateInfo((ChaFileDefine.CoordinateType)coord);
+                yield return new WaitForSecondsRealtime(8f);
+            }
             float deadline = Time.realtimeSinceStartup + 60f;
             while (!cha.loadEnd && Time.realtimeSinceStartup < deadline) yield return null;
             yield return new WaitForEndOfFrame();

@@ -2,6 +2,28 @@
 
 這份紀錄供 `HANDOFF2.md` 的實作與驗證使用。每次出現錯誤、視覺退步或錯誤推論，當次增列一筆：寫明變更、可重現的症狀、已證實與仍待查的原因、回退／修正、下一次試驗前的檢查。未證實的原因不得寫成結論；保留診斷圖片與 log 路徑。正式截圖只放在 `Saved/Screenshots` 根目錄，失敗圖放 `Saved/DebugShots`。
 
+## 2026-12-02　Material Editor 貼圖的 PNG gamma 沒照 Unity 的 LoadImage 換算（C037 外套偏咖啡）
+
+**症狀**：C037 外套（`coat1`，ME 換的 MainTex）在原作 Studio 是米色，我們畫成咖啡色。同一件外套的 `coat2`（遊戲 bundle 貼圖）顏色對。
+
+**已證實**：
+- 那張 ME PNG 帶 `gAMA=100000`（gamma 1.0，DirectXTex 存的）。我們解碼時不理 gamma chunk，直接當 sRGB 讀。
+- ME 一律用 Unity 的 `ImageConversion.LoadImage` 建貼圖（`TextureContainer.TextureFromBytes`）。Unity 的 PNG 讀取是 libpng 加上 `png_set_gamma(screen 2.0, 檔案 gamma)`：RGB 變成 `v^(1/(g*2.0))`，alpha 不動；沒有 gamma chunk 就不換。
+- 原作 Studio 的貼圖 dump（`run_card_sweep.lua --dump-tex`，dump 是線性值）逐級對照，誤差都在一級以內：
+  - gAMA 1.0 的外套：指數 0.5。
+  - 換裝 1 的 `metal1`：帶 sRGB 和 gAMA 0.45455，指數 1.1。122 個灰階合計誤差 16；不換算是 934。
+  - 沒有 gamma chunk 的 C059 內褲：原樣。
+- 測試圖：`Saved/Tests/CoatTex1202`、`GammaTex1202c`。為了換裝 1，`run_card_sweep.lua` 加了 `--coord`，用 Studio 自己的 `OCIChar.SetCoordinateInfo` 換裝。
+
+**修正**：`card.rs` 的 `unity_load_image_png`。讀 ME 貼圖字典時，帶 gamma chunk 的 PNG 先套同樣的換算，再交給後面的流程。
+- 開關：`OK_ME_PNG_GAMMA=0`。
+- 守門測：`card::tests::material_editor_png_gets_unity_load_image_gamma`。通過；開關關掉會 FAIL。
+- 並排圖：`Saved/Reports/yvonne-20261130/rescan/me_shader/gamma/C037_coat_gamma_vs_studio.png`（左原作 Studio｜修前｜修後）。
+
+**影響面**：原作 female 卡內嵌的 PNG 裡，帶 `sRGB`+`gAMA 0.45455` 的很常見（掃到 1500 多個，不全是 ME）。這些修後會稍暗（指數 1.1），gamma 1.0 的會變亮。
+- 只有 `sRGB`、沒有 `gAMA` 的，依 libpng 當作 0.45455。這一類沒在原作量過。
+- OK 卡開卡時才換算，不用重錄基礎庫。已經轉好的 portable／APNG 裡錄的是舊位元組，要重轉才會變。
+
 ## 2026-12-02　CrowdAPNG C042 開不了：三棵樹各有一份不同的卡
 
 **症狀**：E 組讀卡器開 C042，log 寫 `the OK card has 2 unanswered question(s)`（`okLt override abdata/chara/[makise]yvonne.unity3d` 等）。開卡失敗後前一位角色退場，畫面不在編輯模式，所以才回 `wrong_screen`。`wrong_screen` 是後果，不是原因。
