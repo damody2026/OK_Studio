@@ -8854,3 +8854,16 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 - 驗證：全量 101 張 verify 0 失敗（缺件統計只少了 `top_sub` 那幾項）；實機三聯照（左原作、中舊卡、右重轉）：`Saved/Reports/yvonne-20261130/rescan/coat/C071_sheet.png`、`C032_sheet.png`。C032 的牛紋襪、項圈等其餘差異不同因，另記。
 
 **教訓**：共用清單裡的來源由庫作答，某棵樹的庫沒有就整張卡開不了，而且三棵樹的庫各自轉、各自缺。判斷與只新增的做法寫在 `Docs/OK_BASE_LIBRARY_PLAN.md`「三棵樹的庫不一致」。
+
+## 2026-12-01 18:10 RAII 计时器没有自己的区块：量到的是「那一行之後的全部工作」（F 组 f-sceneload）
+- 做错的事：在 `KKPreviewActor.cpp` 的部件回圈里插了一个 `FOkCardProfileScope IdentityScope(...)`，
+  想量那条会对四张来源图各做整张 CRC32 的 identity log。但它是 RAII，**析构在所在区块结束时才跑**，
+  而所在区块是整个 iteration 的 body，所以它量到的是「那一行之後、这个部件的全部工作」。
+- 后果：报了 `identity_log_ms` 9 472 ms（1.6 ms／部件），我据此告诉协调者「一半成本是一条 log」。
+  关掉之後只少约 3 s；再用 `-LogCmds="LogTemp off"` 同建置交错量（UE 的 `UE_LOG` 先查抑制再求值参数，
+  连 CRC 都不算；确认 85k 行 → 2k 行）才看出**所有 LogTemp 加起来只值 0.7–1.3 s**。那个 9.5 s 作废。
+- 教训：**RAII 计时器一定要自己的 `{}`**；要在某一行结束的，用可以 `Stop()` 的计时器
+  （`FOkCardProfilePhase`，析构时仍会记，所以 `continue` 不会漏）。
+  另一个一眼看出错的方法：让各段相加去跟上一层的总数对账——对不上就是分段写错了，
+  这次补上头尾两段後 11 544 对 11 605 才收口。
+- 相关：[Docs/OK_STUDIO_ITEM_SPAWN_KINDS_20261201.md](OK_STUDIO_ITEM_SPAWN_KINDS_20261201.md)。
