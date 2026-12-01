@@ -9220,3 +9220,43 @@ C005 貼在臉上不到 2 公分的那片穿透，比 C014 離眼睛超過 2 公
 
 裡面有 `socks:620115`，但那是別的卡、別的套，和 Alice 那條襪子不見無關（Alice 嚴格開卡 0 缺件）。
 **先只記錄，不要追**。
+
+## 2026-12-02 「cvar 沒反應」推不出貼圖的屬性：先去讀來源，不要從現象反推資料
+
+查襪子在俯視角失去織紋時，我做了兩次錯的推論，兩次都是拿「某個 cvar 調了沒反應」去斷定來源資料
+長什麼樣：
+
+1. `r.MipMapLODBias ±4` 畫面沒變 → 我斷定「這張貼圖沒有 mip 鏈」。
+   實際上 `KKTextureRuntime.cpp` 的 `ExtendEncodedMipChain` 本來就會補出完整 mip 鏈（刻意用 2×2
+   box average 對齊原生 D3D11 RenderTexture 的做法，含 alpha=127 的下限）。
+2. `r.MaxAnisotropy 16` 只動 1 px → 我一度想把它記成「各向異性不是原因」的反面證據。
+   這是無效的：這張貼圖被明確設成 `TF_Bilinear`，根本不會走 UE 的各向異性取樣器，所以這個 cvar
+   對它不可能有作用。只能記成**無結論**，不能記成否證。
+
+正確的做法是去讀來源。這次給 `Tools/ok-extract` 加了 `OK_LOG_TEX_SAMPLING=1`（默認關、不改行為），
+把每張 Texture2D 的 `m_TextureSettings` 印出來。拿 Alice 的原作卡
+`D:\KoikatuSunshinezz\UserData\chara\female\Alice_keiyuu.png`（穿 680103 襪子的是 `OK_OUTFIT=3`，
+outfit0 沒有襪子）量到：
+
+```
+cf_socks_high02_t    aniso=1 mip_bias=0 filter=1 srgb=true  mip_count=11
+cf_socks_high02_md   aniso=1 mip_bias=0 filter=1 srgb=false mip_count=11
+cf_socks_high02_n    aniso=1 mip_bias=0 filter=1 srgb=false mip_count=11
+cf_socks_high02_mc   aniso=1 mip_bias=0 filter=1 srgb=false mip_count=8
+```
+
+整張卡 10115 行、4511 個不同貼圖名，`m_Aniso` 只有 `0`（1685）和 `1`（8430），**沒有一張超過 1**。
+
+三個結論：
+
+- 來源 `mip_count=11`，第 1 點的推論是錯的，撤回。
+- 來源 `filter=1` 就是 Unity 的 Bilinear，UE 的 `TF_Bilinear` **和來源一致**，
+  「UE 把它降級成 bilinear」這個說法也要撤回。
+- 「來源有 aniso，跨 FFI 時被 `TextureSampling` 丟掉」這條線斷了：來源本來就沒有 aniso 可丟，
+  把 `m_Aniso` 補進 `TextureSampling` 對這個 bug 不會有作用。
+
+教訓：資料的屬性要去資料裡讀，不要從「調了某個開關沒反應」反推。一個對這張貼圖不可能生效的
+cvar，調了沒反應是**無結論**，不是否證；把它當否證會同時關掉一條線和一個本來還能查的方向。
+
+OK 卡量不出這些值（oklib replay 掉整條 Unity 解析，`m_TextureSettings` 不會被讀），
+必須用原作卡＋遊戲目錄。遊戲現在在 `D:\KoikatuSunshinezz`（被改名了，我沒動它，只讀）。

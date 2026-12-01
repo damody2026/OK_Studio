@@ -2343,6 +2343,21 @@ impl Default for TextureSampling {
     fn default()->Self {Self{filter:1,wrap_u:0,wrap_v:0,srgb:true,mip_count:1}}
 }
 
+/// `OK_LOG_TEX_SAMPLING` prints the source sampler state of each texture whose
+/// `m_TextureSettings` is read. `m_Aniso` and `m_MipBias` are parsed for the
+/// D3D11 compositing path but are not fields of `TextureSampling`, so they
+/// never reach the display texture; this is the only place their source value
+/// can be seen. Diagnostic only: silent unless the variable is set, and it
+/// changes nothing either way.
+pub(crate) fn log_tex_sampling(name:&str,settings:&unity_asset_core::UnityValue,s:&TextureSampling) {
+    if std::env::var_os("OK_LOG_TEX_SAMPLING").is_none() {return;}
+    let shown=|v:Option<String>|v.unwrap_or_else(||"absent".to_string());
+    eprintln!("TEX_SAMPLING name={name} aniso={} mip_bias={} filter={} wrap=({},{}) srgb={} mip_count={}",
+        shown(uv_obj(settings,"m_Aniso").and_then(|v|v.as_i64()).map(|v|v.to_string())),
+        shown(uv_obj(settings,"m_MipBias").and_then(|v|v.as_f64()).map(|v|v.to_string())),
+        s.filter,s.wrap_u,s.wrap_v,s.srgb,s.mip_count);
+}
+
 /// OK base library surface: every Unity query of a bundle is recorded or
 /// replayed here (see oklib.rs). Bodies live in the `*_unity` methods.
 thread_local! { static PREFAB_ABSENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
@@ -3929,6 +3944,7 @@ impl ParsedBundle {
                 let settings=object.class.properties().get("m_TextureSettings")?;
                 let aniso=uv_obj(settings,"m_Aniso").and_then(|v|v.as_i64()).unwrap_or(1).clamp(0,16) as u32;
                 let bias=uv_obj(settings,"m_MipBias").and_then(|v|v.as_f64()).unwrap_or(0.0) as f32;
+                log_tex_sampling(name,settings,&sampling);
                 return Some(crate::clothes_gpu::Texture{data,width:tex.width as u32,height:tex.height as u32,format,mips:tex.mip_count.max(1) as u32,sampling,aniso,bias});
             }}None
         })
@@ -4979,9 +4995,10 @@ impl ParsedBundle {
             let sampling=props.get("m_TextureSettings").map(|settings|{
                 let value=|key:&str|uv_obj(settings,key).and_then(|v|v.as_i64()).map(|v|v as i32);
                 let wrap=value("m_WrapMode").unwrap_or(0);
-                TextureSampling{filter:value("m_FilterMode").unwrap_or(1),wrap_u:value("m_WrapU").unwrap_or(wrap),
+                let s=TextureSampling{filter:value("m_FilterMode").unwrap_or(1),wrap_u:value("m_WrapU").unwrap_or(wrap),
                     wrap_v:value("m_WrapV").unwrap_or(wrap),srgb:props.get("m_ColorSpace").and_then(|v|v.as_i64()).unwrap_or(1)!=0,
-                    mip_count:props.get("m_MipCount").and_then(|v|v.as_i64()).unwrap_or(1) as i32}
+                    mip_count:props.get("m_MipCount").and_then(|v|v.as_i64()).unwrap_or(1) as i32};
+                log_tex_sampling(&object.name().unwrap_or_default(),settings,&s);s
             });
             Some(TextureObjectLocation{file:index,path_id:path,color_space,sampling})
         }));
@@ -5011,10 +5028,11 @@ impl ParsedBundle {
                     let sampling=props.get("m_TextureSettings").map(|settings| {
                         let value=|key:&str|uv_obj(settings,key).and_then(|v|v.as_i64()).map(|v|v as i32);
                         let wrap=value("m_WrapMode").unwrap_or(0);
-                        TextureSampling{filter:value("m_FilterMode").unwrap_or(1),
+                        let s=TextureSampling{filter:value("m_FilterMode").unwrap_or(1),
                             wrap_u:value("m_WrapU").unwrap_or(wrap),wrap_v:value("m_WrapV").unwrap_or(wrap),
                             srgb:props.get("m_ColorSpace").and_then(|v|v.as_i64()).unwrap_or(1)!=0,
-                            mip_count:props.get("m_MipCount").and_then(|v|v.as_i64()).unwrap_or(1) as i32}
+                            mip_count:props.get("m_MipCount").and_then(|v|v.as_i64()).unwrap_or(1) as i32};
+                        log_tex_sampling(&n,settings,&s);s
                     });
                     objects.entry(n.to_ascii_lowercase()).or_insert(TextureObjectLocation{
                         file:*file_index,path_id:info.path_id,color_space,sampling});
