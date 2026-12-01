@@ -54,3 +54,48 @@ Material Editor 改过几何的——5867 个开启里，每一种模型的建�
   11-20 当时是 62 735 ms，中间 11 天别组的改动没有重新归因。
 - `ok.Studio.ItemOpensAhead` 调高这条已经否掉：11-17 量到 8 个同时开启峰值 16.5 GB，
   低配 16 GB 的目标不容许拿记忆体换 1 秒。
+
+## 那 16 s 在哪：量完之後，共享这一刀不值得做
+
+重复率支持共享（50 种 mesh 对 5867 次 spawn），但**成本不在共享能拿掉的地方**。在 `LoadSession`
+里逐段加计时（`KKPreviewLoadProfile.h`，默认关、关着时一次时钟都不读），同一趟 `item_spawn_load_ms`
+17 300 ms 的组成：
+
+| 段 | ms | 每部件（5908 个） | 是什么 |
+|---|---:|---:|---|
+| `load_part_range_ms` | 11 605 | — | 建部件的回圈，下面六段相加 11 544，收口 |
+| ├ `part_tail_ms` | **5 716** | 0.97 ms | ApplyPartMaterial 之後：tagging、skel／GPU 路径、mouth slots |
+| ├ `part_head_ms` | 2 663 | 0.45 ms | 从 session 取出部件、名字／角色／各种 flag |
+| ├ `part_setup_ms` | 2 728 | 0.46 ms | 贴图与材质输入（含 `component_ms` 474：建元件、attach、register） |
+| ├ `part_material_apply_ms` | 245 | 0.04 ms | `ApplyPartMaterial` |
+| ├ `mesh_section_ms` | **147** | 0.02 ms | `CreateMeshSection`——**共享几何能省的就只有这个** |
+| └ `part_geometry_ms` | 45 | 0.008 ms | session 的顶点转成 UE 的阵列 |
+| `load_cooked_role_ms` | 4 049 | 0.69 ms／道具 | `OKPrepareCookedRole`（共用 parent 那条路） |
+| `load_finalize_ms` | 994 | — | |
+| `load_setup_ms` | 934 | — | toon shadow 目标、capture、骨架等 |
+
+材质与贴图**本来就已经共用**：5908 个部件只建了 **181** 份材质、**8** 张贴图
+（`OKFindEqualMaterialGraph`：只差参数的 graph 共用一份 material，各自给 MID）。
+
+所以：
+- **共享 mesh 的上限是 147 ms**（ready_ms 的 0.2%），而代价是一个会静默画错的快取键。不做。
+- **共享材质／贴图已经做掉了**，没有第二次可以做。
+- 成本是**分散的每部件工作**（头 0.45＋尾 0.97＋setup 0.46 ≈ 1.9 ms／部件），没有单一热点。
+
+### 顺手证伪的两件事
+
+1. **「每部件的除错日志」不是主因。** 一趟场景载入写 85 000 行 LogTemp／11 MB（每部件约 14 行），
+   但同一个建置交错跑 `-LogCmds="LogTemp off"`（UE 的 `UE_LOG` 先查抑制再求值参数，所以连 CRC 都不算；
+   确认：85k 行 → 2k 行、`OK part png` 0 行）只省 `load_part_range_ms` 687 ms、`ready_ms` 1.3 s。
+   那条会对四张来源图各做一次整张 CRC32 的 identity log 仍然关到了 `OK_PART_IDENTITY_LOG=1` 後面
+   （它是最贵的一行，留着也没好处；要查 batch-order 回归时设环境变数就回来）。
+2. **我自己量错过一次，写在这里免得下次再信那个数。** 第一版把
+   `FOkCardProfileScope IdentityScope(...)` 直接放在回圈 body 里、没有自己的区块，析构要到**整个
+   iteration 结束**才跑，於是它报了 9 472 ms——那其实是「identity log 之後的全部工作」。
+   RAII 计时器一定要自己的 `{}`，或者用 `FOkCardProfilePhase` 在该结束的那一行 `Stop()`。
+
+### 下一个人要动的话
+
+剩下的是 `part_tail_ms` 5.7 s 与 `part_head_ms` 2.7 s，各约 1300 行、没有单一热点；以及
+`load_cooked_role_ms` 4.0 s（`OKPrepareCookedRole`，道具走的是共用 parent 那条路）。
+这三块都在读卡器也走的同一条路上，动之前要先在**那一段里面**再做一轮归因，不要凭这份表就下刀。

@@ -1,4 +1,5 @@
 #include "KKPreviewActor.h"
+#include "KKPreviewLoadProfile.h"
 #include "KKModMaterials.h"
 #include "KKToonShadowBias.h"
 #include "KKOkAnimation.h"
@@ -269,8 +270,70 @@ struct FOkCardLoadProfile
 	double CookedRoleSeconds = 0.0;
 	int32 TextureCount = 0;
 	int32 MaterialCount = 0;
+	// Building a part: its component, the mesh section (its vertex buffers) and the per-part identity log line,
+	// which CRCs each of the part's source images. Counted for a scene of thousands of items, not one card.
+	double MeshSectionSeconds = 0.0;
+	double ComponentSeconds = 0.0;
+	double IdentityLogSeconds = 0.0;
+	int32 PartCount = 0;
+	int32 MeshSections = 0;
+	// The three blocks a full load is made of: the setup stages, the part range, and finalize.
+	double SetupSeconds = 0.0;
+	double PartRangeSeconds = 0.0;
+	double FinalizeSeconds = 0.0;
+	// Inside the part loop, in the order they run: turning the session's mesh into UE arrays, then working out
+	// the part's textures and material inputs, then ApplyPartMaterial.
+	double PartGeometrySeconds = 0.0;
+	double PartSetupSeconds = 0.0;
+	double PartMaterialApplySeconds = 0.0;
+	double PartHeadSeconds = 0.0;
+	double PartTailSeconds = 0.0;
+	// Keep the totals across loads (a scene), instead of starting again at each one (a card).
+	bool bAccumulate = false;
 };
 static FOkCardLoadProfile GOkCardLoadProfile;
+
+void OKSetPreviewLoadProfiling(bool bOn)
+{
+	GOkCardLoadProfile.bAccumulate = bOn;
+	GOkCardLoadProfile.bActive = bOn;
+}
+
+void OKResetPreviewLoadTotals()
+{
+	const bool bOn = GOkCardLoadProfile.bAccumulate;
+	GOkCardLoadProfile = FOkCardLoadProfile{};
+	GOkCardLoadProfile.bAccumulate = bOn;
+	GOkCardLoadProfile.bActive = bOn;
+}
+
+FKKPreviewLoadTotals OKPreviewLoadTotals()
+{
+	FKKPreviewLoadTotals Out;
+	Out.Parts = GOkCardLoadProfile.PartCount;
+	Out.MeshSections = GOkCardLoadProfile.MeshSections;
+	Out.MeshSectionSeconds = GOkCardLoadProfile.MeshSectionSeconds;
+	Out.SetupSeconds = GOkCardLoadProfile.SetupSeconds;
+	Out.PartRangeSeconds = GOkCardLoadProfile.PartRangeSeconds;
+	Out.FinalizeSeconds = GOkCardLoadProfile.FinalizeSeconds;
+	Out.PartGeometrySeconds = GOkCardLoadProfile.PartGeometrySeconds;
+	Out.PartSetupSeconds = GOkCardLoadProfile.PartSetupSeconds;
+	Out.PartMaterialApplySeconds = GOkCardLoadProfile.PartMaterialApplySeconds;
+	Out.PartHeadSeconds = GOkCardLoadProfile.PartHeadSeconds;
+	Out.PartTailSeconds = GOkCardLoadProfile.PartTailSeconds;
+	Out.RampSeconds = GOkCardLoadProfile.RampSeconds;
+	Out.CookedRoleSeconds = GOkCardLoadProfile.CookedRoleSeconds;
+	Out.SkeletonSeconds = GOkCardLoadProfile.SkeletonSeconds;
+	Out.ComponentSeconds = GOkCardLoadProfile.ComponentSeconds;
+	Out.IdentityLogSeconds = GOkCardLoadProfile.IdentityLogSeconds;
+	Out.TextureSeconds = GOkCardLoadProfile.TextureSeconds;
+	Out.TextureDecodeSeconds = GOkCardLoadProfile.TextureDecodeSeconds;
+	Out.MaterialSeconds = GOkCardLoadProfile.MaterialSeconds;
+	Out.MaterialFinalizeSeconds = GOkCardLoadProfile.MaterialFinalizeSeconds;
+	Out.TextureCount = GOkCardLoadProfile.TextureCount;
+	Out.MaterialCount = GOkCardLoadProfile.MaterialCount;
+	return Out;
+}
 
 struct FOkCardProfileScope
 {
@@ -279,6 +342,14 @@ struct FOkCardProfileScope
 	explicit FOkCardProfileScope(double* InTotal)
 		: Total(InTotal), Start(InTotal ? FPlatformTime::Seconds() : 0.0) {}
 	~FOkCardProfileScope() { if (Total) *Total += FPlatformTime::Seconds() - Start; }
+};
+
+/** The same, for a phase that ends part way through a block: Stop() where it ends, and the destructor still
+ *  records it if the block was left early (a `continue` in the part loop). */
+struct FOkCardProfilePhase : FOkCardProfileScope
+{
+	using FOkCardProfileScope::FOkCardProfileScope;
+	void Stop() { if (Total) { *Total += FPlatformTime::Seconds() - Start; Total = nullptr; } }
 };
 
 static FVector OkToUe(float X, float Y, float Z)
@@ -5770,6 +5841,7 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
     };
 	for (int32 i = Begin; i < End; ++i)
 	{
+		FOkCardProfilePhase HeadPhase(GOkCardLoadProfile.bActive ? &GOkCardLoadProfile.PartHeadSeconds : nullptr);
 		const int32 Published = i + Output.SessionOffset;
 		Output.NextPart = i + 1;
 		OkMeshView View;
@@ -5991,6 +6063,8 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 		}
 		Part.SessionIndex = Published;
 		Part.bRuntimeAccessory = View.skel_kind == 4;
+		HeadPhase.Stop();
+		FOkCardProfilePhase GeometryPhase(GOkCardLoadProfile.bActive ? &GOkCardLoadProfile.PartGeometrySeconds : nullptr);
 		Part.BaseVertices.Reserve(View.n_verts);
 		for (int32 v = 0; v < View.n_verts; ++v)
 		{
@@ -6221,6 +6295,8 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 				Part.BaseVertices.Add(OkToUe(P[0], P[1], P[2]));
 			}
 		}
+		GeometryPhase.Stop();
+		FOkCardProfilePhase SetupPhase(GOkCardLoadProfile.bActive ? &GOkCardLoadProfile.PartSetupSeconds : nullptr);
 		UProceduralMeshComponent* Comp = nullptr;
 		if (bBody && Output.Extra == 0 && !Output.bStage)
 		{
@@ -6235,6 +6311,7 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 		}
 		else
 		{
+			FOkCardProfileScope ComponentScope(GOkCardLoadProfile.bActive ? &GOkCardLoadProfile.ComponentSeconds : nullptr);
 			const FName CompName = ComponentName(UKKAffineProceduralMeshComponent::StaticClass(),FString::Printf(TEXT("Part_%d"), Output.Extra));
 			Comp = NewObject<UKKAffineProceduralMeshComponent>(this, CompName);
             CastChecked<UKKAffineProceduralMeshComponent>(Comp)->bUseAnimatedStreams = true;
@@ -6242,15 +6319,25 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 			Install(Comp);
 			++Output.Extra;
 		}
+		if (GOkCardLoadProfile.bActive) ++GOkCardLoadProfile.PartCount;
 		UTexture2D* Tex = nullptr;
 		// Bind input identity to each part/load so batch-order regressions can
 		// be separated from render-state failures without changing the assets.
+		// OK_PART_IDENTITY_LOG=1 prints it. It CRCs every source image of every part, which is affordable for one
+		// card and was 9.5 of the 20 s the item loads of a 5867-item OK Studio scene cost (1.6 ms a part,
+		// Docs/OK_STUDIO_ITEM_SPAWN_KINDS_20261201.md). Still here for telling a batch-order regression from a
+		// render-state one, which is what it was added for.
+		static const bool bIdentityLog = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_PART_IDENTITY_LOG")) == TEXT("1");
+		if (bIdentityLog)
+		{
+		FOkCardProfileScope IdentityScope(GOkCardLoadProfile.bActive ? &GOkCardLoadProfile.IdentityLogSeconds : nullptr);
 		UE_LOG(LogTemp, Display, TEXT("OK material input identity part=%d role=%s name=%s png_crc=%08x detail_crc=%08x normal_crc=%08x ramp_crc=%08x"),
 			i, *Part.Role, *Name,
 			View.png && View.png_len > 0 ? FCrc::MemCrc32(View.png, View.png_len) : 0,
 			View.detail_mask && View.detail_mask_len > 0 ? FCrc::MemCrc32(View.detail_mask, View.detail_mask_len) : 0,
 			View.normal_map && View.normal_map_len > 0 ? FCrc::MemCrc32(View.normal_map, View.normal_map_len) : 0,
 			View.ramp_png && View.ramp_png_len > 0 ? FCrc::MemCrc32(View.ramp_png, View.ramp_png_len) : 0);
+		}
 		const bool bEyeSolid = Part.EyeSort != 0 &&
 			FPlatformMisc::GetEnvironmentVariable(TEXT("OK_EYE_SOLID")) == TEXT("1");
 		if (bCookedTextures)
@@ -7077,8 +7164,16 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 			const float* T=View.rest_tangents+Vertex*4;
 			SourceTangents.Add(FProcMeshTangent(OkToUeDir(T[0],T[1],T[2]),T[3]<0.f));
 		}
-		FillSection(Comp, Part.BaseVertices, Part.Triangles, Part.UVs, Part.Colors, Part.BaseNormals, Part.UV4, Part.UV2,SourceTangents,Part.UV3);
+		SetupPhase.Stop();
+		{
+			FOkCardProfileScope SectionScope(GOkCardLoadProfile.bActive ? &GOkCardLoadProfile.MeshSectionSeconds : nullptr);
+			if (GOkCardLoadProfile.bActive) ++GOkCardLoadProfile.MeshSections;
+			FillSection(Comp, Part.BaseVertices, Part.Triangles, Part.UVs, Part.Colors, Part.BaseNormals, Part.UV4, Part.UV2,SourceTangents,Part.UV3);
+		}
+		FOkCardProfilePhase MaterialApplyPhase(GOkCardLoadProfile.bActive ? &GOkCardLoadProfile.PartMaterialApplySeconds : nullptr);
 		ApplyPartMaterial(Comp, Tex, Blend, Part.bUnlit, bTwoSided, Part.EyeSort != 0, GlossTex, (bBody || bFaceDraw) ? Part.Overtex.Get() : nullptr, Part.OverColor, bOverlayNoZ, false, false, Output.Ramp, Part.ShadowColor, DetailTex, LineTex, NormalTex, NormalMaskTex, Part.ShadowExtend, Part.ShaderKind, &ShadowParams, &Output.ShadowMaterials, AlphaMaskTex, Part.Overtex2.Get(), bBody || bFaceDraw);
+		MaterialApplyPhase.Stop();
+		FOkCardProfileScope TailScope(GOkCardLoadProfile.bActive ? &GOkCardLoadProfile.PartTailSeconds : nullptr);
 		if (Comp)
 		{
 			Part.SurfaceMat = Comp->GetMaterial(0);
@@ -7863,9 +7958,10 @@ bool AKKPreviewActor::LoadSessionBatch(FString& OutError, int32 PartLimit, bool 
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(KK_PreviewSessionBatch);
 	const bool bProfile = PartLimit == MAX_int32 && FPlatformMisc::GetEnvironmentVariable(TEXT("OK_LOAD_PROFILE")) == TEXT("1");
-	if (bProfile) { GOkCardLoadProfile = FOkCardLoadProfile{}; GOkCardLoadProfile.bActive = true; }
+	// While a scene is being profiled the totals are the scene's, so a card's load does not start them again.
+	if (bProfile && !GOkCardLoadProfile.bAccumulate) { GOkCardLoadProfile = FOkCardLoadProfile{}; GOkCardLoadProfile.bActive = true; }
 	// Progressive loads (the gallery) profile from their first batch to completion.
-	if (!bContinue && PartLimit != MAX_int32 && FPlatformMisc::GetEnvironmentVariable(TEXT("OK_LOAD_PROFILE")) == TEXT("1")) { GOkCardLoadProfile = FOkCardLoadProfile{}; GOkCardLoadProfile.bActive = true; OKResetMaterialDedupeStats(); OKTextureCreateStats() = {}; }
+	if (!bContinue && PartLimit != MAX_int32 && !GOkCardLoadProfile.bAccumulate && FPlatformMisc::GetEnvironmentVariable(TEXT("OK_LOAD_PROFILE")) == TEXT("1")) { GOkCardLoadProfile = FOkCardLoadProfile{}; GOkCardLoadProfile.bActive = true; OKResetMaterialDedupeStats(); OKTextureCreateStats() = {}; }
 	const double ProfileStart = FPlatformTime::Seconds();
 	double ProfileAfterDestroy = ProfileStart;
 	if (!bContinue) {
@@ -8031,6 +8127,7 @@ bool AKKPreviewActor::LoadSessionBatch(FString& OutError, int32 PartLimit, bool 
 		}
 		if(FPlatformMisc::GetEnvironmentVariable(TEXT("OK_LOAD_PROFILE"))==TEXT("1"))
 			UE_LOG(LogTemp,Display,TEXT("OK preview setup stage=%d ms=%.3f"),SessionLoadState->SetupStep,(FPlatformTime::Seconds()-SetupStageStart)*1000.);
+		if (GOkCardLoadProfile.bActive) GOkCardLoadProfile.SetupSeconds += FPlatformTime::Seconds() - SetupStageStart;
 		++SessionLoadState->SetupStep;
 		if (PartLimit != MAX_int32) return true;
 	}
@@ -8070,7 +8167,8 @@ bool AKKPreviewActor::LoadSessionBatch(FString& OutError, int32 PartLimit, bool 
         ToonShadowMaterials,CookedRoleMaterials,CookedRoleOutlines,ToonRampTex,
         SeenHead,TranslucentStackDepth,Extra,SessionLoadNextPart,WhiteHairAnotherRamp,ShadowParams};
     const int32 BatchBegin=SessionLoadNextPart;const double BatchStart=FPlatformTime::Seconds();
-    if(!BuildSessionPartRange(Session,Output,SessionLoadNextPart,BatchEnd,OutError))return false;
+    {FOkCardProfileScope RangeScope(GOkCardLoadProfile.bActive?&GOkCardLoadProfile.PartRangeSeconds:nullptr);
+    if(!BuildSessionPartRange(Session,Output,SessionLoadNextPart,BatchEnd,OutError))return false;}
     if(PartLimit!=MAX_int32&&FPlatformMisc::GetEnvironmentVariable(TEXT("OK_LOAD_PROFILE"))==TEXT("1")){
         OkMeshView View;FMemory::Memzero(View);const bool bNamed=Session.PartAt(BatchBegin,View)&&View.name;
         UE_LOG(LogTemp,Display,TEXT("OK progressive part %d-%d/%d %s verts=%d ms=%.2f"),BatchBegin,BatchEnd,N,bNamed?UTF8_TO_TCHAR(View.name):TEXT(""),bNamed?View.n_verts:0,(FPlatformTime::Seconds()-BatchStart)*1000.);
@@ -8078,6 +8176,7 @@ bool AKKPreviewActor::LoadSessionBatch(FString& OutError, int32 PartLimit, bool 
 	if (SessionLoadNextPart < N) return true;
 	const double ProfileAfterParts = FPlatformTime::Seconds();
 	TRACE_CPUPROFILER_EVENT_SCOPE(KK_PreviewFinalize);
+	FOkCardProfileScope FinalizeScope(GOkCardLoadProfile.bActive?&GOkCardLoadProfile.FinalizeSeconds:nullptr);
 	if (BodySkel && BodySkel->GetSkinnedAsset())
 	{
 		BodySkel->SetCastShadow(false);
