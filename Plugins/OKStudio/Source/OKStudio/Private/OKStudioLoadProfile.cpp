@@ -262,6 +262,7 @@ namespace
 				// on every call, so its call count is as much the point as its milliseconds.
 				const FKKSessionQueryStats& Queries = OKSessionQueryStats();
 				Row->SetNumberField(TEXT("shader_name_calls"), double(Queries.ShaderNameCalls));
+				Row->SetNumberField(TEXT("shader_name_mismatches"), double(Queries.ShaderNameMismatches));
 				Row->SetNumberField(TEXT("shader_name_ms"), Queries.ShaderNameSeconds * 1000.);
 				Row->SetNumberField(TEXT("material_value_calls"), double(Queries.MaterialValueCalls));
 				Row->SetNumberField(TEXT("material_value_ms"), Queries.MaterialValueSeconds * 1000.);

@@ -139,3 +139,59 @@ UTF8 转换）＋ **`FJsonSerializer::Deserialize` 整份 metadata**，然後读
 （例如 `ApplyPartMaterial` 之後有东西写回 session）。会的话局部变数就不能跨越那个点，
 得分成「改之前」与「改之後」两个值。这要读码确认，并且用毒化测守住：
 刻意让两处读到不同的 shader 名字时，守门测必须 FAIL。
+
+## 第四轮：问一次就好（已改，`ok.PartShaderNameOnce`）
+
+`FKKPartShaderName`：一个部件开头 `Read()` 一次，23 个呼叫点改成 `Get()`。
+**生命周期就是那一个迭代**——不是跨部件、跨场景、跨卡的快取（开卡仍然永远是冷读取）。
+
+### 凭什么断定迭代之内不会变
+
+1. `ok_part_material_metadata`（`Tools/ok-extract/src/ffi.rs:2474`）每次呼叫都从
+   `parts[i].source_material` **现场 serialize** 一份 JSON：纯读，没有副作用。
+2. Rust 里对 `source_material` 的写只发生在**建 session 的阶段**（`extract.rs:3333`、
+   `hair_dye.rs:73`、`okchara.rs:947/964`）；FFI 没有任何入口能改它。
+3. 部件迭代里对 session 的呼叫全是 `const` 存取器：`MaterialShaderName`、`MaterialValue`、
+   `MaterialKeyword`、`PartAt`、`MorphCount/MorphAt`、`ShaderTexture`、`TextureSettings`、
+   `OutlineEnabled`、`EyeMaterialSetting`、`EyeExpressionUVs`、`FacePatternCount`、
+   `MouthPatternCount`、`DescribeRuntimeMaterialPart`、`MaterialMetadataJson`，
+   `ApplyPartMaterial` 前後都没有写回。
+
+所以是**一个值**，不必分「改前／改後」两个。
+
+### A/B（同一个建置翻 `ok.PartShaderNameOnce`，交错两轮，先丢暖机趟）
+
+| 字段 | 0（每个问题各问一次） | 1（一个部件问一次） |
+|---|---:|---:|
+| `item_spawn_load_ms` | 20 338 / 20 133 | **12 628 / 12 848**（−36~38%） |
+| `load_part_range_ms` | 13 628 / 13 475 | 6 000 / 6 155 |
+| `part_tail_ms` | 6 148 / 6 125 | **388 / 441**（−93%） |
+| `part_head_ms` | 3 760 | 2 151 |
+| `shader_name_calls` | 73 585 | 17 668 |
+| `shader_name_ms` | 10 752 / 10 673 | 3 161 / 3 162 |
+| `ready_ms` | 82 185 / 80 504 | 79 449 / 80 425 |
+
+`ready_ms` 只少约 2 s：这张场景不是 game thread 绑住的（见上一节），省下的游戏执行绪时间
+变成帧跑得更勤。剩下的 17 668 次 ≈ 每部件 3 次＝`Read()` 一次、守门 `Verify()` 重查一次、
+OKStudio `OKSceneActor.cpp` 判 `bStandardItem` 那一次。**守门的重查只在量测或毒化时才跑**
+（它本身就值 147 µs×部件数），所以使用者开卡不付那约 0.9 s。
+
+### 闸
+
+- **等价性（画面）**：`once=1` 与 `once=0` 的全幅截图 `image_diff` 是 **mean 0.0、changed_px 0**，
+  pixel-identical（`shot-once1`／`shot-once0`，场景含 1 个角色，角色那边同一张图一起验）。
+- **守门计数**：正常两侧 `shader_name_mismatches` 都是 **0**；
+  `OK_POISON_PART_SHADER_NAME=1` 那趟是 **5 891**（等於有 shader 名的部件数）——守门会 FAIL。
+- **反面测试查出来的一件事：截图守不住这个错误。** 毒化趟的截图跟正常的一样
+  （mean 0.0、changed_px 0）。原因是这张场景的 shader 名几乎全是 `Shader Forge/*`，
+  而尾段那串判断问的都是别的家族（XRay、Glitch、StylizedWater、MirrorReflection、
+  Particles/Additive…），名字错了答案照样是「否」；真正会因名字错而改走法的只有 12 个
+  `Standard*` 部件，不在镜头里。**所以这件事的守门是那个计数，不是图**；
+  日後要用图守，得挑一张用到那些 shader 家族、而且它们在镜头里的场景。
+- **开卡冷开基准：这棵树跑不起来，不是我的改动。** 固定六张卡里的 `demo_C050.png` 在 F 的
+  基础库下开不了：`okLt me-shader xukmi/eyewplustess` 没有答案（AGENTS.md 说的「卡在这个查询
+  存在之前封的」那一类，要 `ok_cards.lua reseal` 或 `--oklib seal`）。工具要求六张齐全，
+  所以 `card_open_baseline.lua` 在这里无法建立基准。替代证据：**Rust 侧一行没动**
+  （`git diff -- Tools/ok-extract` 为空），而那支基准量的正是 Rust 开卡路径
+  （`ok-card-open-bench`）；读卡器的 C++ 侧省的是每部件 10.5 次 metadata parse
+  （147 µs 一次），没有直接量，**不要当成已量过的数**。

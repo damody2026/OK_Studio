@@ -43,6 +43,9 @@ struct FKKSessionQueryStats
 {
 	bool bOn = false;
 	int64 ShaderNameCalls = 0, MaterialValueCalls = 0, MetadataJsonCalls = 0, MetadataBytes = 0;
+	/** Parts whose shader name was not the session's answer any more when the part finished. Always 0,
+	 *  unless OK_POISON_PART_SHADER_NAME proves the check works. */
+	int64 ShaderNameMismatches = 0;
 	double ShaderNameSeconds = 0., MaterialValueSeconds = 0., MetadataJsonSeconds = 0.;
 };
 KKUNITYBUNDLE_API FKKSessionQueryStats& OKSessionQueryStats();
