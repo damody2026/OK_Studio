@@ -3462,6 +3462,7 @@ void AOKSceneActor::PlaceBackground(const FTransform& View, float Fov, float Asp
 				for (UPrimitiveComponent* P : Primitives) if (P->ComponentHasTag(TEXT("OKSkyDome"))) SkyDomeParts.Add(P);
 				DepthTexturePresentParts.Append(Preview->DepthTexturePresentParts);
 				bDepthTextureReaders |= Preview->bReadsUnityDepthTexture;
+				Preview->bBlendedPartsRankedByHost = true;
 				for (const AKKPreviewActor::FBlendedPart& Blended : Preview->BlendedParts)
 					if (Blended.Component.IsValid())
 					{

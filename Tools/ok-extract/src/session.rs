@@ -1002,6 +1002,9 @@ impl SessionPart {
                     });
                     mat.floats.insert("_OKNativeAlphaOpaque".into(),if opaque {1.}else{0.});
                 }
+                // Material Editor gave it another shader after its state was recorded: that shader's state
+                // (its depth write above all, which the renderer's draw-order test needs).
+                if let Some(mat)=material.as_mut() { crate::shader_states::complete_swapped(mat); }
                 material
             },
             shader_textures: {
@@ -6107,6 +6110,37 @@ mod tests {
         mesh.mat.as_mut().unwrap().shader = "Shader Forge/main_item_studio_alpha".into();
         assert_eq!(SessionPart::from_mesh("accessory", &mesh, "translucent", true).line_color,
             [0.0, 0.0, 0.0, 1.0]);
+    }
+
+    /// C087 (2026-12-01): Material Editor gave the qipao main_item_studio_alpha (ZWrite On, queue 3000) over a record of
+    /// its old shader; the renderer saw no depth write and her garter stockings (queue 3060) drew over the dress. The
+    /// swapped material takes the new shader's state from the library's shader_states.json; its own shader's record and
+    /// a material of another shader keep theirs.
+    #[test]
+    fn swapped_shader_takes_its_state_from_the_library() {
+        let lib = crate::test_support::library();
+        if !lib.join("shader_states.json").is_file() { eprintln!("skip: no shader_states.json in {}", lib.display()); return; }
+        let studio_alpha = "Shader Forge/main_item_studio_alpha";
+        let old_key = crate::unity::shader_state_key("Koikano/main_clothes_opaque") as f32;
+        let mut material = crate::unity::MeshMaterial { shader: studio_alpha.into(), ..Default::default() };
+        material.floats.insert("_OKShaderState".into(), old_key);
+        material.floats.insert("_OKShaderCull".into(), 0.0);
+        let mesh = ExtractedMesh { mat: Some(material.clone()), ..Default::default() };
+        let part = SessionPart::from_mesh("clothes_top", &mesh, "translucent", true);
+        let mat = part.source_material.as_ref().unwrap();
+        assert_eq!(mat.float("_OKShaderState"), Some(crate::unity::shader_state_key(studio_alpha) as f32));
+        assert_eq!(mat.float("_OKShaderZWrite"), Some(1.0));
+        assert_eq!(mat.float("_OKShaderCull"), Some(2.0));
+        // No record at all (C087's OK card): the same.
+        material.floats.clear();
+        let mesh = ExtractedMesh { mat: Some(material.clone()), ..Default::default() };
+        let part = SessionPart::from_mesh("clothes_top", &mesh, "translucent", true);
+        assert_eq!(part.source_material.as_ref().unwrap().float("_OKShaderZWrite"), Some(1.0));
+        // Another shader keeps what it has: its outline and cull are not this fix's to change.
+        material.shader = "Koikano/main_clothes_alpha".into();
+        let mesh = ExtractedMesh { mat: Some(material), ..Default::default() };
+        let part = SessionPart::from_mesh("clothes_top", &mesh, "translucent", true);
+        assert_eq!(part.source_material.as_ref().unwrap().float("_OKShaderZWrite"), None);
     }
 
     #[test]

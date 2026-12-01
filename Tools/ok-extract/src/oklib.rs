@@ -1615,7 +1615,8 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// a mesh drawn from several garment-state GameObjects shows while any of them is active (clothes_state_filter).
 /// 49: a KKUTS clothes part hands its `_ColorMask` to the renderer (SessionPart::from_mesh shader_textures).
 /// 50: a top sub part id the lists lack falls back to the part's default id, then 0 (select_card_top_subparts).
-const SESSION_CACHE_REVISION: u32 = 50;
+/// 51: a material whose shader Material Editor swapped takes the new shader's state (shader_states::complete_swapped).
+const SESSION_CACHE_REVISION: u32 = 51;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {

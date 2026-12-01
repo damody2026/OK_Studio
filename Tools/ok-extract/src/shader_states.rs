@@ -123,25 +123,41 @@ pub fn ensure_in_background(game: PathBuf, lib: PathBuf) {
 pub fn complete(lib: &Path, meshes: &mut [crate::unity::ExtractedMesh]) {
     let catalog = load(lib);
     if catalog.shaders.is_empty() { return; }
-    for mat in meshes.iter_mut().filter_map(|m| m.mat.as_mut()) {
-        let key = crate::unity::shader_state_key(&mat.shader) as f32;
-        let Some(state) = catalog.shaders.get(&mat.shader) else { continue };
-        let zwrite = state.zwrite.as_ref().map(|z| crate::unity::resolve_zwrite(&match z {
-            ZWrite::Fixed(v) => Ok(*v), ZWrite::Property(name) => Err(name.clone()) }, &mat.floats));
-        if mat.floats.get("_OKShaderState") == Some(&key) {
-            if let Some(z) = zwrite { mat.floats.entry("_OKShaderZWrite".into()).or_insert(z); }
-            // Records made before AlphaToMask was kept: the catalog's (a shader shipped twice keeps the same state).
-            if state.alpha_to_mask { mat.floats.entry("_OKShaderAlphaToMask".into()).or_insert(1.0); }
-            if let Some(q) = state.queue { mat.floats.entry("_OKShaderQueue".into()).or_insert(q as f32); }
-            continue;
-        }
-        match zwrite { Some(z) => { mat.floats.insert("_OKShaderZWrite".into(), z); } None => { mat.floats.remove("_OKShaderZWrite"); } }
-        mat.floats.insert("_OKShaderCull".into(), state.cull as f32);
-        mat.floats.insert("_OKShaderOutline".into(), if state.outline { 1.0 } else { 0.0 });
-        if state.alpha_to_mask { mat.floats.insert("_OKShaderAlphaToMask".into(), 1.0); } else { mat.floats.remove("_OKShaderAlphaToMask"); }
-        match state.queue { Some(q) => { mat.floats.insert("_OKShaderQueue".into(), q as f32); } None => { mat.floats.remove("_OKShaderQueue"); } }
-        mat.floats.insert("_OKShaderState".into(), key);
+    for mat in meshes.iter_mut().filter_map(|m| m.mat.as_mut()) { complete_material(&catalog, mat); }
+}
+
+/// A main_item_studio_alpha material without its shader's own record (Material Editor gave a garment that shader: the
+/// material carries no record, or its old shader's): that shader's state from the configured library's catalog. Without
+/// it nothing said the shader writes depth: C087's qipao, at queue 3000, let her garter stockings (Koikano/
+/// main_clothes_alpha, queue 3060) draw over it, where the game's depth test hides them under the dress (2026-12-01).
+/// Only this family (Cull Back, as the renderer already drew it without a record; no outline pass, so the outline shell
+/// drawn without one goes): other shaders' states would change their outline and cull on many cards, unverified.
+pub fn complete_swapped(mat: &mut crate::unity::MeshMaterial) {
+    let key = crate::unity::shader_state_key(&mat.shader) as f32;
+    if !crate::shader_family(&mat.shader).contains("main_item_studio_alpha") || mat.floats.get("_OKShaderState") == Some(&key) { return; }
+    let Some(lib) = crate::oklib::configured_library() else { return };
+    let catalog = load(&lib);
+    complete_material(&catalog, mat);
+}
+
+fn complete_material(catalog: &Catalog, mat: &mut crate::unity::MeshMaterial) {
+    let key = crate::unity::shader_state_key(&mat.shader) as f32;
+    let Some(state) = catalog.shaders.get(&mat.shader) else { return };
+    let zwrite = state.zwrite.as_ref().map(|z| crate::unity::resolve_zwrite(&match z {
+        ZWrite::Fixed(v) => Ok(*v), ZWrite::Property(name) => Err(name.clone()) }, &mat.floats));
+    if mat.floats.get("_OKShaderState") == Some(&key) {
+        if let Some(z) = zwrite { mat.floats.entry("_OKShaderZWrite".into()).or_insert(z); }
+        // Records made before AlphaToMask was kept: the catalog's (a shader shipped twice keeps the same state).
+        if state.alpha_to_mask { mat.floats.entry("_OKShaderAlphaToMask".into()).or_insert(1.0); }
+        if let Some(q) = state.queue { mat.floats.entry("_OKShaderQueue".into()).or_insert(q as f32); }
+        return;
     }
+    match zwrite { Some(z) => { mat.floats.insert("_OKShaderZWrite".into(), z); } None => { mat.floats.remove("_OKShaderZWrite"); } }
+    mat.floats.insert("_OKShaderCull".into(), state.cull as f32);
+    mat.floats.insert("_OKShaderOutline".into(), if state.outline { 1.0 } else { 0.0 });
+    if state.alpha_to_mask { mat.floats.insert("_OKShaderAlphaToMask".into(), 1.0); } else { mat.floats.remove("_OKShaderAlphaToMask"); }
+    match state.queue { Some(q) => { mat.floats.insert("_OKShaderQueue".into(), q as f32); } None => { mat.floats.remove("_OKShaderQueue"); } }
+    mat.floats.insert("_OKShaderState".into(), key);
 }
 
 /// Every shader of one bundle: (name, state). A cull bound to a material property counts as Back (Unity's default).

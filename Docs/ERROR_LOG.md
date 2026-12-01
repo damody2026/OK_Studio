@@ -8855,6 +8855,16 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 
 **教訓**：共用清單裡的來源由庫作答，某棵樹的庫沒有就整張卡開不了，而且三棵樹的庫各自轉、各自缺。判斷與只新增的做法寫在 `Docs/OK_BASE_LIBRARY_PLAN.md`「三棵樹的庫不一致」。
 
+## 2026-12-01：ME 换成 main_item_studio_alpha 的旗袍不写深度，吊带袜画在旗袍上面（C087）
+
+- 现象：C087（丽塔）原作是不透明蓝旗袍，我们旗袍下半段被一层半透明白蕾丝盖住，花纹又浮在蕾丝上。
+- 原因：卡片用 ME 把旗袍底布换成 `Shader Forge/main_item_studio_alpha`（队列 3000）。原作这个 shader **写深度**（`shader_states.json`：ZWrite 1），所以之後画的吊带袜（`Koikano/main_clothes_alpha`，3060）在旗袍後面的部分被深度测试挡掉，花纹层（3150）再画在旗袍上。我们这边：OK 卡里那个材质**没有任何 `_OKShader*` 纪录**（ME 换掉 shader，旧纪录不算数），渲染器当它不写深度；而且「半透明但写深度」的排名（`AOKSceneActor::RankBlendedParts` + `OKAddUnityTranslucentDepthTest`）只有 OK Studio 场景在做，读卡器没有人排。
+- 修正（两半）：
+  1. Rust `shader_states::complete_swapped`（`SessionPart::from_mesh` 呼叫）：`main_item_studio_alpha` 家族的材质没有本 shader 的纪录时，照基础库 `shader_states.json` 补上它的状态（写深度、Cull Back、没有 outline pass）。只限这个家族：其他 shader 补了会改到很多卡的 outline／cull，没验证。守门测 `swapped_shader_takes_its_state_from_the_library`，拿掉呼叫会红。`SESSION_CACHE_REVISION` 51。
+  2. UE `AKKPreviewActor::RankOwnBlendedParts`：没有宿主替它排（OK Studio 场景收集时设 `bBlendedPartsRankedByHost`）、又有写深度的混合部件时，自己照 Unity 顺序（队列、再由远到近）给混合部件排名，写深度的部件画 custom depth／stencil。没有这种部件的角色不动。
+- 验证：实机三联（原作／`OK_UNITY_DEPTH_TEST=0` 关掉排名＝修正前／修正後）`Saved/Reports/yvonne-20261130/rescan/coat/C087_sheet.png`；关掉排名就回到白蕾丝，这是 UE 那半的反面测试。同家族的 C074、C079 修正前後一致。人群（`KKCrowdGpuPacking`）的材质也带这个测试，但没人给排名，人群里 C087 仍是旧样子，未修。
+- 教训：ME 换 shader 後，旧纪录与「新 shader 的状态」都要想到；「OK Studio 有这套机制」不等于读卡器也有。
+
 ## 2026-12-01 18:10 RAII 计时器没有自己的区块：量到的是「那一行之後的全部工作」（F 组 f-sceneload）
 - 做错的事：在 `KKPreviewActor.cpp` 的部件回圈里插了一个 `FOkCardProfileScope IdentityScope(...)`，
   想量那条会对四张来源图各做整张 CRC32 的 identity log。但它是 RAII，**析构在所在区块结束时才跑**，

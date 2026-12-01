@@ -998,6 +998,13 @@ public:
 		int32 Submesh = 0;
 	};
 	TArray<FBlendedPart> BlendedParts;
+	/** A host ranks these parts with everything else it shows (OK Studio's scene sets it each time it gathers them). */
+	bool bBlendedPartsRankedByHost = false;
+	/** Without a host, an actor with a depth-writing blended part ranks its own (the card reader: C087's qipao, given
+	 *  main_item_studio_alpha by Material Editor, hides the garter stockings drawn after it). The ranks last given. */
+	TMap<TWeakObjectPtr<UPrimitiveComponent>, int32> OwnBlendedRanks;
+	FVector OwnBlendedRankEye = FVector(TNumericLimits<double>::Max());
+	void RankOwnBlendedParts();
 	/** The parts Unity's camera depth texture holds (opaque up to queue 2500, and StylizedWater, which writes it at 2500):
 	 *  the scene draws them into custom depth, which then stands in for that texture (what lies behind an absent part). */
 	TArray<TWeakObjectPtr<UPrimitiveComponent>> DepthTexturePresentParts;
