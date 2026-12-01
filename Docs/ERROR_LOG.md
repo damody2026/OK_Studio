@@ -70,7 +70,13 @@ E 組試 seal 時看到「`kks.co_top_70.zipmod` 裡找不到 `p_cf_top_norinori
 - C059 內褲恢復深藍。
 - 其餘卡變化都在 0.4% 以內（`_outline=1` 的描邊細線消失），ME 修正改善的 12 張沒有退回。
 
-**仍待查**：共用描邊父材質的 `v3` 接錯，其他吃 SV_IsFrontFace 的描邊程式可能也受影響，要重做 RuntimeMaterials 根才能根治。
+**影響面（已量）**：`OutlinePrograms.inl` 的 10 支描邊 fragment 裡，只有 `GForgeAlphaMaskedOutlineProgram`（main_alpha，recipe 2／3）讀正反面旗標（`asuint(v3.x)!=0u`）。其餘九支（ForgeOpaque、ForgeItem、ForgeHair／HairFront、ForgeSkin、KoikanoSkin、KoikanoClothesOpaque／ClothesItem、KoikanoHairSun0）都不讀，`v3` 接錯不影響它們。
+
+對 kind 11，這次的修法與「把 `v3` 接成正反面」逐值等價：
+- `_outline > .5`：背面整片 clip，等於不畫描邊；
+- `_outline ≤ .5`：背面取 `1-_outline ≥ .5`，clip 結果與當成正面相同。
+
+所以不重做 RuntimeMaterials 根。限制：若日後新增會讀 SV_IsFrontFace 的描邊程式，共用父材質的 `v3` 仍是法線，要另外處理。
 
 ## 2026-12-01　原作載不進的 Material Editor shader，我們照換（KKUTS 兩個 mod 同名）
 
