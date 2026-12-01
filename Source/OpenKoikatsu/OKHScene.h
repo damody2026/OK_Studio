@@ -668,6 +668,9 @@ private:
     int32 Tab=TabSonyu,ActivePose=INDEX_NONE,PendingPose=INDEX_NONE;
     int32 Mode=-1;              // of the active pose: 0 caress, 1 service, 2 intercourse
     FString Wanted,LastState,ActionsKey;
+    // The state's own buttons as the panel last offered them (kind, text id). While a transition plays BuildActions
+    // puts them back greyed out instead of leaving the row without them (the scan's item 7: "the controls vanish").
+    TArray<TPair<int32,FString>> StateButtons;bool bRecordStateButtons=false;
     TArray<FString> Queue;      // states still to play, in order (a finish, the insertion)
     double StateSeen=0.,LastRequest=0.,OralIdleSince=0.;
     float Her=0.f,His=0.f,SpeedValue=.35f;

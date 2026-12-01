@@ -1701,8 +1701,8 @@ void UOKHScenePanel::BuildActions(){ TRACE_CPUPROFILER_EVENT_SCOPE(OK_HBuildActi
     const FString Cur=Current(),Base=Mode==0?Cur:HBase(Cur);
     const bool Busy=!Queue.IsEmpty()&&!(Queue.Num()==1&&Cur==Queue[0]);
     const FString Key=FString::Printf(TEXT("%d|%s|%d|%d|%d|%d|%d|%d|%d"),Mode,*Cur,Busy,TouchArea,ActiveAibu+100*PendingAibu,His>=70.f,int32(bCondom)+2*int32(bAnalRefused)+4*int32(bLockHer)+8*int32(bLockHis)+16*int32(bServiceRefused)+32*int32(HadEnough())+64*int32(bPenisXRay),ActivePose,PendingPose);
-    if(Key==ActionsKey)return;ActionsKey=Key;Actions->ClearChildren();Offered.Reset();
-    auto Add=[this](int32 Kind,const TCHAR* Label){Offered.Add(Kind);auto* B=WidgetTree->ConstructWidget<UOKHSceneButton>();B->Kind=Kind;B->Owner=this;B->OnClicked.AddDynamic(B,&UOKHSceneButton::HandleClick);auto* L=WidgetTree->ConstructWidget<UTextBlock>();L->SetText(FText::FromString(OKT(Label)));B->SetContent(L);Actions->AddChildToWrapBox(B);};
+    if(Key==ActionsKey)return;ActionsKey=Key;Actions->ClearChildren();Offered.Reset();bRecordStateButtons=false;
+    auto Add=[this](int32 Kind,const TCHAR* Label){Offered.Add(Kind);if(bRecordStateButtons)StateButtons.Emplace(Kind,Label);auto* B=WidgetTree->ConstructWidget<UOKHSceneButton>();B->Kind=Kind;B->Owner=this;B->OnClicked.AddDynamic(B,&UOKHSceneButton::HandleClick);auto* L=WidgetTree->ConstructWidget<UTextBlock>();L->SetText(FText::FromString(OKT(Label)));B->SetContent(L);Actions->AddChildToWrapBox(B);};
     // The physics solver (user, 2026-11-01: choosable here): the controller's own menu, one click to the next solver.
     auto AddPhysics=[this](){if(!Gallery||!Gallery->PhysicsBackendCombo||Gallery->PhysicsBackendCombo->GetOptionCount()==0)return;Offered.Add(PhysicsNext);
         auto* B=WidgetTree->ConstructWidget<UOKHSceneButton>();B->Kind=PhysicsNext;B->Owner=this;B->OnClicked.AddDynamic(B,&UOKHSceneButton::HandleClick);
@@ -1738,8 +1738,17 @@ void UOKHScenePanel::BuildActions(){ TRACE_CPUPROFILER_EVENT_SCOPE(OK_HBuildActi
     if(bPlayed&&CondomMouthFrom==INDEX_NONE)Add(Afterglow,TEXT("ui.hscene.act_afterglow"));
     Add(PenisPanelToggle,bPenisPanel?TEXT("ui.hscene.penis_panel_on"):TEXT("ui.hscene.penis_panel_off"));
     if(bPenisPanel)Add(PenisReset,TEXT("ui.hscene.penis_reset"));
-    // What only fits the state he is in waits until the pose has settled.
-    if(PendingPose!=INDEX_NONE||Busy||Cur.IsEmpty()||CondomMouthFrom!=INDEX_NONE)return;
+    // What only fits the state he is in waits until the pose has settled. Taking those buttons off the panel while it
+    // settles (the finish chain after a climax is the long one, several seconds) reads as "the controls are gone", so
+    // the last set stays where it was, greyed out: not pressable, but plainly still there. They are not in Offered, so
+    // the control channel cannot press them either, exactly as when they were absent.
+    if(PendingPose!=INDEX_NONE||Busy||Cur.IsEmpty()||CondomMouthFrom!=INDEX_NONE){
+        for(const TPair<int32,FString>& Kept:StateButtons){
+            auto* B=WidgetTree->ConstructWidget<UOKHSceneButton>();B->Kind=Kept.Key;B->Owner=this;B->SetIsEnabled(false);
+            auto* L=WidgetTree->ConstructWidget<UTextBlock>();L->SetText(FText::FromString(OKT(*Kept.Value)));B->SetContent(L);Actions->AddChildToWrapBox(B);}
+        return;}
+    // Settled: from here on every button added is the state's own, and is the set to hold while the next one plays.
+    StateButtons.Reset();bRecordStateButtons=true;
     if(Mode==1){
         if((Base==TEXT("Idle")||Base==TEXT("Stop_Idle"))&&!bServiceRefused)Add(Faster,TEXT("ui.hscene.act_start"));
         else if(HIsLoop(Base)){Add(Faster,TEXT("ui.hscene.act_faster"));Add(Slower,TEXT("ui.hscene.act_slower"));Add(Toggle,TEXT("ui.hscene.act_toggle"));Add(Stop,TEXT("ui.hscene.act_stop"));}
