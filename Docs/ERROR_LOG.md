@@ -2,6 +2,34 @@
 
 這份紀錄供 `HANDOFF2.md` 的實作與驗證使用。每次出現錯誤、視覺退步或錯誤推論，當次增列一筆：寫明變更、可重現的症狀、已證實與仍待查的原因、回退／修正、下一次試驗前的檢查。未證實的原因不得寫成結論；保留診斷圖片與 log 路徑。正式截圖只放在 `Saved/Screenshots` 根目錄，失敗圖放 `Saved/DebugShots`。
 
+## 2026-12-02　兩個量測工具沒量到要量的東西：HideParts「沒作用」、masked 開關「沒變化」（C056）
+
+**一、`ok.Debug.HideParts` 從腳本下沒作用**
+- 現象：DumpParts 一直是 `debug_hidden=0`，畫面不變。
+- 成因不在遊戲：
+  - Windows PowerShell 5.1 不會替已經含 `"` 的參數加引號。
+  - `{\"command\":\"ok.Debug.HideParts Part_3\"}` 在空白處被切成兩個參數。
+  - `ok-game-mcp call` 只讀第一個，JSON 解析失敗（`EOF while parsing a string at line 1 column 30`），指令根本沒送出。
+  - 腳本把輸出丟給 `Out-Null`，錯誤沒人看到。
+  - 不含空白的 `DumpParts` 照常可用，所以看起來像是 HideParts 壞了。
+- 修正：`ok-game-mcp call` 把 TOOL 之後的參數用一個空白接回去（`call_json_arg`）。
+  - 守門測：`call_arg_tests::json_split_at_a_space_by_powershell_is_joined_back`。通過；改回只讀 `argv[3]` 會 FAIL，錯誤和腳本遇到的那行相同。
+  - 實機：同一支腳本，舊 exe 隱藏前後 changed_px=0；新 exe changed_px=57586，`debug_hidden=1`，整件洋裝消失。
+  - 圖：`Saved/Reports/yvonne-20261130/rescan/me_shader/c002/C056_e2e_fixed_hide0.png`、`_hide1.png`。
+- HideParts 的說明寫「source renderer names」不對，實際比對的是 DumpParts 列的部件名稱（`Liino_top_a_0`）或元件名稱（`Part_13`），已改。
+
+**二、`OK_FORGE_ALPHA_MASKED` 量到「沒變化」是假的**
+- 我把開關加在 `KKForgeAlpha.cpp`，量到 changed_px=0，於是說「深度順序已排除」。
+- 實際上讀卡器的部件用的是共用執行期材質 `M_ForgeAlphaTranslucent`（`KKRuntimeSharedMaterial.cpp` 選 recipe），開關根本沒碰到這條路。
+- 開關搬到 recipe 選擇處後：changed_px=8512。masked 的裙子和調色後的原作 Studio 一致：
+  - 前片的扣子與裝飾都出來了，上裙變亮藍，心形包不再透。
+  - 圖：`.../c002/C056_skirt_TM2.png`（原作｜現行半透明｜masked）。
+- 成因：Unity 的 main_alpha 是混合加 ZWrite On，UE 的 translucent 不寫深度，同一個網格的內層會畫到外層上面。
+
+**教訓**：
+- 開關量到「沒變化」，先證明開關真的碰到了那條路（DumpParts 看材質的 base），再拿「沒變化」當結論。
+- 腳本裡的工具呼叫不要 `Out-Null`：錯誤被吞掉，就分不出「工具失敗」和「結果為零」。
+
 ## 2026-12-02　遊戲根目錄模式不照 MigrateAll 找 GUID（同一張卡，兩條解析路徑給相反答案）
 
 **症狀**：

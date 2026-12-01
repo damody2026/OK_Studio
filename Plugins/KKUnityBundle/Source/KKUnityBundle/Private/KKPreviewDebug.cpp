@@ -18,7 +18,7 @@ const FName DebugHiddenTag(TEXT("OKDebugHidden"));
 void ApplyAll(IConsoleVariable*);
 
 TAutoConsoleVariable<FString> CVarHideParts(TEXT("ok.Debug.HideParts"), TEXT(""),
-	TEXT("Comma-separated source renderer names, or component names as ok.Debug.DumpParts lists them (Part_15: one layer of a renderer drawn twice), whose drawn parts are hidden (exact match; empty shows them all)."),
+	TEXT("Comma-separated part names (`OK part <name>` in ok.Debug.DumpParts, e.g. Liino_top_a_0 -- not the source renderer's name) or component names (Part_15: one layer of a part drawn twice), whose drawn parts are hidden (exact match; empty shows them all)."),
 	FConsoleVariableDelegate::CreateStatic(&ApplyAll), ECVF_Default);
 TAutoConsoleVariable<int32> CVarOutline(TEXT("ok.Debug.Outline"), 1,
 	TEXT("0 hides every character outline shell (component shells and procedural outline sections); 1 shows them."),

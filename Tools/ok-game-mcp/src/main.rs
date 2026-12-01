@@ -603,7 +603,7 @@ async fn main() -> Result<()> {
             }
             return Ok(());
         }
-        let args: Value = argv.get(3).map(|j| serde_json::from_str(j)).transpose()?.unwrap_or(json!({}));
+        let args: Value = call_json_arg(&argv)?;
         let r = tokio::task::spawn_blocking(move || run(&game, &name, &args)).await??;
         for c in r["content"].as_array().into_iter().flatten() {
             if c["type"] == "text" { println!("{}", s(&c["text"])); } else { println!("[{} {} bytes]", s(&c["type"]), c["data"].as_str().map(str::len).unwrap_or(0)); }
@@ -613,6 +613,35 @@ async fn main() -> Result<()> {
     let service = App(game).serve(rmcp::transport::stdio()).await?;
     service.waiting().await?;
     Ok(())
+}
+
+/// The JSON of `call TOOL JSON`: every argument after TOOL, joined by one space. Windows PowerShell 5.1 does not quote
+/// an argument that already contains `"`, so `{\"command\":\"ok.Debug.HideParts Part_3\"}` arrived as two arguments,
+/// split at the space; only the first was read and it failed to parse ("EOF while parsing a string"), and a script
+/// that discarded the output never knew the command did not run (2026-12-02, C056: three rounds of "HideParts does
+/// nothing"). A JSON value never has two spaces in a row outside a string, and inside one PowerShell only ever splits
+/// at the one space it found, so joining with one space puts it back.
+fn call_json_arg(argv: &[String]) -> Result<Value> {
+    let parts: Vec<&str> = argv.iter().skip(3).map(String::as_str).filter(|a| *a != "--describe" && *a != "--schema").collect();
+    if parts.is_empty() { return Ok(json!({})); }
+    Ok(serde_json::from_str(&parts.join(" "))?)
+}
+
+#[cfg(test)]
+mod call_arg_tests {
+    use super::*;
+    /// A value with a space, as Windows PowerShell 5.1 passes it (split in two), still reaches the tool whole.
+    /// Reverse: read only `argv[3]` again and this fails with the parse error the scripts hit.
+    #[test]
+    fn json_split_at_a_space_by_powershell_is_joined_back() {
+        let argv: Vec<String> = ["ok-game-mcp", "call", "ui_exec", "{\"command\":\"ok.Debug.HideParts", "Part_3,Part_4\"}"]
+            .iter().map(|s| s.to_string()).collect();
+        assert_eq!(call_json_arg(&argv).unwrap()["command"], "ok.Debug.HideParts Part_3,Part_4");
+        let whole: Vec<String> = ["ok-game-mcp", "call", "ui_exec", "{\"command\":\"ok.Debug.DumpParts\"}"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(call_json_arg(&whole).unwrap()["command"], "ok.Debug.DumpParts");
+        let none: Vec<String> = ["ok-game-mcp", "call", "state"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(call_json_arg(&none).unwrap(), json!({}));
+    }
 }
 
 #[cfg(test)]

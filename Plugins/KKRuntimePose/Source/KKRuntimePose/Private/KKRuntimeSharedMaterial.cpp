@@ -295,6 +295,11 @@ EKKRuntimeMaterialRecipe OKRuntimeSharedMaterialRecipe(const FKKRuntimeMaterialP
  TSharedPtr<FJsonObject> Root;const TSharedPtr<FJsonObject>* Mat=nullptr,*Floats=nullptr;double Opaque=0;
  if(!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(P.SourceMetadataJson),Root)||!Root||!Root->TryGetObjectField(TEXT("material"),Mat))return EKKRuntimeMaterialRecipe::None;
  if((*Mat)->TryGetObjectField(TEXT("floats"),Floats)&&(*Floats)->TryGetNumberField(TEXT("_OKNativeAlphaOpaque"),Opaque)&&Opaque==1)return EKKRuntimeMaterialRecipe::ForgeAlphaMasked;
+ // Diagnostic OK_FORGE_ALPHA_MASKED=1: every MainAlpha part on the masked, depth-writing recipe. This is the recipe the
+ // reader's parts actually use (M_ForgeAlpha*); the switch of the same name in KKForgeAlpha.cpp alone reached nothing
+ // here and measured "no change" for C056 (2026-12-02, ERROR_LOG).
+ static const bool bForceMasked=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_FORGE_ALPHA_MASKED"))==TEXT("1");
+ if(bForceMasked)return EKKRuntimeMaterialRecipe::ForgeAlphaMasked;
  return EKKRuntimeMaterialRecipe::ForgeAlphaTranslucent;
 }
 FString OKRuntimeForgeOpaqueProgram(){return GForgeOpaqueForwardProgram;}
