@@ -261,10 +261,13 @@ pub(crate) fn dress(card:&[u8],pieces:&[(usize,usize,i32,Option<[f32;3]>)],acces
   if given(0).is_some_and(|id|id!=0)&&given(1).is_none()&&bare{out=put_on(&out,outfit,1,PLAIN_BOTTOM.0,Some(PLAIN_BOTTOM.1))?;}
   // Her gloves and tights go with her top (爱丽丝's strapped pink sleeves and her pink body suit stayed on under the shop's dress).
   for part in [4,5] {if given(0).is_some_and(|id|id!=0)&&given(part).is_none(){out=put_on(&out,outfit,part,0,None)?;out=overlays_off(&out,outfit,part)?;}}
-  if given(0).is_some_and(|id|id!=0)||given(1).is_some_and(|id|id!=0){out=off_the_body(&out,outfit)?;}
+  let male=crate::card::parse_card_bytes(&out,outfit as i32).is_ok_and(|c|c.sex==0);
+  // Hers only: what hangs on his body is his own (the street's male card wears a shoulder bag, and it went with his shirt
+  // when he bought a T-shirt, the state plan's fourth cut, 2026-12-01). Her outfits are built of accessories, his are not.
+  if !male&&(given(0).is_some_and(|id|id!=0)||given(1).is_some_and(|id|id!=0)){out=off_the_body(&out,outfit)?;}
   // A man has no bra or panties in the original game (its maker offers him top, bottom, gloves and shoes): the street's
   // male card keeps a bra id (1) its own shirt hid (NotBra), and the tuxedo, the happi and the baseball shirt showed it.
-  if crate::card::parse_card_bytes(&out,outfit as i32).is_ok_and(|c|c.sex==0){
+  if male{
    let paths=list_paths(&out,outfit)?;for part in [2,3]{if paths.iter().any(|(p,v)|*p==format!("clothes.parts.{part}.id")&&v!="0"){out=put_on(&out,outfit,part,0,None)?;}}}
  }
  // After the clothes: what a new top takes off her body (off_the_body) must not take what he just gave her to wear.
@@ -527,6 +530,9 @@ pub(crate) fn list_paths(original:&[u8],outfit:usize)->Result<Vec<(String,String
   if std::env::var_os("OK_BASE_LIBRARY").is_none(){std::env::set_var("OK_BASE_LIBRARY",Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/IndependentResources/base_v1"));}
   let catalog:J=serde_json::from_slice(&fs::read(crate::repo_root().join("Content/IndependentResources/StreetSocialData/catalog.json")).unwrap()).unwrap();
   let bytes=crate::gamefs::read(male.to_str().unwrap()).unwrap();let roles=["top","bot"];let mut failed=Vec::new();let mut count=0;
+  // What he wears on his body of his own (his shoulder bag) stays on with every piece.
+  let own:Vec<String>=crate::oklib::open_test_card(&male,0).unwrap().parts.iter().filter(|p|p.role.starts_with("acc")).map(|p|p.name.clone()).collect();
+  eprintln!("his own accessories {own:?}");assert!(!own.is_empty(),"the street's male card wears a shoulder bag");
   for item in catalog["items"].as_array().unwrap(){
    let wear=&item["clothes"];if !matches!(wear["for"].as_str(),Some("him"|"both")){continue;}
    let pieces:Vec<_>=wear["parts"].as_array().unwrap().iter().map(|p|(0usize,p[0].as_u64().unwrap() as usize,p[1].as_i64().unwrap() as i32,None)).collect();
@@ -536,7 +542,8 @@ pub(crate) fn list_paths(original:&[u8],outfit:usize)->Result<Vec<(String,String
    match s {Ok(s)=>{let on:Vec<_>=s.parts.iter().filter(|p|p.role.starts_with("clothes")||p.role.starts_with("acc")).map(|p|format!("{}:{}",p.role,p.name)).collect();eprintln!("his {} {on:?}",item["id"]);
      for &(_,part,_,_) in &pieces {if part<2&&!on.iter().any(|r|r.starts_with(&format!("clothes_{}:",roles[part]))){failed.push(format!("{}: part {part} not shown",item["id"]));}}
      if !pieces.is_empty()&&on.iter().any(|r|r.starts_with("clothes_bra:")||r.starts_with("clothes_shorts:")){failed.push(format!("{}: a bra or panties on him",item["id"]));}
-     if !accessories.is_empty()&&!on.iter().any(|r|r.contains("glasses")){failed.push(format!("{}: glasses not shown",item["id"]));}}
+     if !accessories.is_empty()&&!on.iter().any(|r|r.contains("glasses")){failed.push(format!("{}: glasses not shown",item["id"]));}
+     for name in &own {if !on.iter().any(|r|r.ends_with(&format!(":{name}"))){failed.push(format!("{}: his own {name} came off",item["id"]));}}}
     Err(e)=>failed.push(format!("{}: {e}",item["id"]))}}
   eprintln!("his pieces opened {count}");assert!(count>0);assert!(failed.is_empty(),"{failed:#?}");
  }
