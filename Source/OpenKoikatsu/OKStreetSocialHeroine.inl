@@ -206,7 +206,8 @@ void AOKStreetSocialScene::BuildHeroinePanel(const TSharedRef<SVerticalBox>& Pan
  TSet<FString> Seen;
  for(const FString& ItemId:S.Store.Inventory){if(Seen.Contains(ItemId)||!Here)continue;Seen.Add(ItemId);const auto* I=S.Catalog.Find(ItemId);if(!I)continue;
   if(I->Consumable&&!I->Giftable){Row->AddSlot().Padding(1)[Button(OKT(I->IsDrink()?TEXT("ui.heroine.drink_together_item"):TEXT("ui.heroine.eat_together"))+I->Name,[Weak,ItemId](){if(Weak.IsValid())Weak->EatFromBag(ItemId,false);})];Row->AddSlot().Padding(1)[Button(OKT(TEXT("ui.heroine.feed_her"))+I->Name,[Weak,ItemId](){if(Weak.IsValid())Weak->EatFromBag(ItemId,true);})];}
-  else Row->AddSlot().Padding(1)[Button(OKT(TEXT("ui.heroine.gift_her"))+I->Name,[Weak,ItemId](){if(Weak.IsValid())Weak->StartGift(ItemId);})];}
+  // Only what the catalogue calls a gift (his shirt and his textbook are not: shop.rs gift_offer).
+  else if(I->Giftable)Row->AddSlot().Padding(1)[Button(OKT(TEXT("ui.heroine.gift_her"))+I->Name,[Weak,ItemId](){if(Weak.IsValid())Weak->StartGift(ItemId);})];}
  // What he borrowed from her: give it back (items.rs items_view).
  if(Here){auto Request=OKRulesRequest(TEXT("items_view"));OKRulesPutExt(S,Request);
   if(const TSharedPtr<FJsonObject> Bag=OKRulesEval(S,Request)){const FString HerId=OKStreetStableId(S.Manifest.Characters[Her]);

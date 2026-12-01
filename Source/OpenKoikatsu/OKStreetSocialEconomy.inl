@@ -946,6 +946,10 @@ void AOKStreetSocialScene::StartGift(const FString& ItemId){
  // How she leans is a rule (shop.rs gift_offer; her birthday counts for more).
  auto Request=OKRulesHeroineRequest(S,TEXT("gift_offer"),OKStreetStableId(S.Manifest.Characters[Her]));Request->SetStringField(TEXT("item"),ItemId);Request->SetBoolField(TEXT("birthday"),BirthdayOf(Her,S.Store.CalendarDay));
  const TSharedPtr<FJsonObject> Answer=OKRulesEval(S,Request);if(!Answer)return;
+ // Not a gift (catalog giftable:false: his shirt, a textbook): not offered, and said why rather than nothing happening.
+ // Her free talk can name it too (HandleWorldAct), not only the bag (bug list 12: the shirt went to her for +25).
+ {bool Giftable=true;if(Answer->TryGetBoolField(TEXT("giftable"),Giftable)&&!Giftable){S.FreeTalkNotice=Answer->GetStringField(TEXT("why"));
+   UE_LOG(LogTemp,Display,TEXT("Street gift: %s is not a gift (giftable false); not offered"),*ItemId);RefreshUI();return;}}
  const float Score=float(Answer->GetNumberField(TEXT("score")));
  TWeakObjectPtr<AOKStreetSocialScene> Weak(this);
  // The same gift already held out to her (he said "this is for you" and her answer opened it, then he pressed the button
