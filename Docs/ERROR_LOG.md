@@ -8925,3 +8925,16 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
   六张 verify 0 失败，基准跑得起来：F 第一笔 4.96 s（`work from scratch` 513），`-Compare latest` 再跑 +0.4%。
   **注意**：新卡 89 MB（旧 109 MB），demo_C050 冷开 0.59 s；CARD_OPEN_PERF 里「只有 demo_C050 有 4096² 底图」
   那句是旧卡的事，F 的这笔与其他树的旧数字不能直接比。
+
+## 2026-12-01 19:40 共用工作树里 `git add <整档>`：把别人未提交的实作一起签走，那一笔单独编不过（F 组 f-sceneload）
+- 做错的事：提交读卡器侧量测（`e8930a092`）时，对 `KKPreviewActor.cpp` 下了 `git add <整个档案>`。
+  那时 f-yvonne 的 `AKKPreviewActor::RankOwnBlendedParts()` 还在工作树里没提交，於是被我一起签进那一笔；
+  它的宣告要到 f-yvonne 自己的 `4023ebdda` 才进 `KKPreviewActor.h`。
+- 後果：**`e8930a092` 单独是编不过的**（函式有定义没宣告），bisect 走到那一笔会假性失败。
+  HEAD 没问题，所以没有去改历史——共用工作树上别的 session 还在提交，rebase 会砸到别人。
+- 两条要照办的（AGENTS.md「共用工作树：只提交自己的 hunk」本来就有，这是我没做到）：
+  1. **逐 hunk 挑**：`git add -p`，或先 `git diff -- <档>` 看清每一块是谁的，再只签自己的；
+     不要因为「这个档我也在改」就整档 add。提交前用 `git diff --cached` 逐行核对，而不是只看 `--stat`。
+  2. **提交後单独验那一笔编不编得过**，不要只验 HEAD：
+     `git stash -u`（或另开一个乾净 clone）checkout 那一笔再建置。只验 HEAD 会漏掉这种「两笔合起来才对」的提交。
+- 相关：[Docs/OK_STUDIO_ITEM_SPAWN_KINDS_20261201.md](OK_STUDIO_ITEM_SPAWN_KINDS_20261201.md)。
