@@ -142,18 +142,40 @@ MCP client 有权把 schema 没点名的栏位丢掉 —— 而真的有 client 
 - 端到端那支 `tests/protocol.rs::an_actions_own_fields_reach_the_game`：走真正的 MCP stdio，
   `reader_call {action: open, path, index}` 要走到「没有读卡器」，不能被参数检查挡在门口。
 
-## 重建 ok-game-mcp 时 exe 被自己的 MCP server 锁住（`os error 5`）
+## 换 ok-game-mcp 的版本：别人正在用也换得到（2026-12-02）
 
-`.mcp.json` 跑的是 `cargo run --release --manifest-path Tools/ok-game-mcp/Cargo.toml`，**相对于各 session 自己的
-工作目录**，所以每棵树跑的是自己那棵树的 `target/release/ok-game-mcp.exe` —— 整机没有一支共用的 exe
-（2026-12-02 实测：机器上五个 server，C 一个、E 两个、F 两个，各自从自己那棵树的路径启动）。
-于是「重建被锁住」永远是**自己这棵树的 MCP server 锁住自己这棵树的 exe**，不必去停别人的程序。
+`.mcp.json` 启动 MCP server 的是 [`Tools/run_ok_game_mcp.lua`](../Tools/run_ok_game_mcp.lua)，
+不是 `cargo run`。差别只有一句话：**它执行副本，不执行 cargo 要写的那个档**。
 
-要在 server 开着的时候重建或跑测试，换一个 target 目录就好，一个档都不抢：
-
-```powershell
-$env:CARGO_TARGET_DIR = "F:\OpenKoikatsu\Saved\Reports\f-mcp-schema\target"; cargo test --release -j 8 --manifest-path Tools/ok-game-mcp/Cargo.toml
+```
+cargo build --release  →  Tools/ok-game-mcp/target/release/ok-game-mcp.exe   （只有 cargo 会写它）
+                          ↓ 复制
+                          Saved/OKControl/mcp/ok-game-mcp-<槽号>.exe          （执行的是这一份）
 ```
 
-要让这棵树的 MCP server 换到新版，重开自己这个 session 的 MCP server（它下次 `cargo run` 会自己建）；
-**不要照 exe 名字或路径去停程序**，同一支 exe 同时被好几个 session 用。
+原本写 `cargo run --release`，于是每个 session 的 server 执行的就是 `target/release` 里那个档本人。
+同一棵树开着两个 session，那个档被两个 process 占住，谁想重建都是 `存取被拒 (os error 5)`：
+E 组、c-conquest、F 组自己都撞过，而且撞上的时候别人刚提交的修正谁也拿不到。现在那个档没有人在执行，
+**别人的 server 正在跑的时候一样建得动**，不必停任何人的程序（使用者的硬规矩：只停自己启动的 PID）。
+
+- 槽号是「第一个能成功覆盖的号码」（1..16）：正被执行的副本覆盖不了，跳过换下一个，
+  所以并行几个 server 就只有几份副本，不会越积越多，也不必猜哪一份还有人在用。副本在 server 结束时删掉。
+- 协定走 stdout，所以启动器一个字都不写 stdout：它自己的话与 cargo 的进度都走 stderr。
+- 建不起来但已经有一支建好的：照旧版开起来，并在 stderr 讲明「它可能是旧版」 —— 坏掉的树不该连 server 都没有。
+- 守门测 [`Tools/tests/test_ok_game_mcp_launcher.lua`](../Tools/tests/test_ok_game_mcp_launcher.lua)：
+  执行那个档本人它就锁住（反面）、执行副本原档照样写得动（正面）、占住的槽会被跳过，
+  以及 `.mcp.json` 走的是启动器而不是 `cargo run`。
+
+**要让自己这个 session 换到新版，重开自己的 MCP server**（下次启动会自己 `cargo build` 再复制）。
+**不要照 exe 名字或路径去停程序**：同一支 exe 同时被好几个 session 用。
+
+还留着旧 server（`cargo run` 起来的那种）的树，在它们重启之前 `target/release` 还是锁着的；
+那段时间要建或跑测试就换一个 target 目录，一个档都不抢：
+
+```powershell
+$env:CARGO_TARGET_DIR = "F:\OpenKoikatsu\Saved\Reports\mcp\target"; cargo test --release -j 8 --manifest-path Tools/ok-game-mcp/Cargo.toml
+```
+
+顺带一件事实：整机**没有**一支共用的 `ok-game-mcp.exe`。启动命令是相对各 session 自己的工作目录的，
+每棵树跑自己那棵树的（2026-12-02 实测五个 server：C 1、E 2、F 2）。所以某棵树缺某个工具选项，
+是那棵树的源码没有那段（要等整合），不是「exe 旧」。

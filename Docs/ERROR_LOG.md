@@ -9065,3 +9065,17 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
   - `image_diff` 的 `circles`／`clip`／`mark` 只在 E 那棵树（E 的提交 `5e9a67757`，和它的 UE 改动同一笔），
     F 与 C 的源码里根本没有这几个选项 —— 不是 exe 旧，是没合并。要三组都有得等整合，不是单支工具能修的。
 - 相关：[Docs/STREET_SOCIAL_GAME_MCP.md](STREET_SOCIAL_GAME_MCP.md)「新增工具的 schema」。
+
+## 2026-12-02 `cargo run` 当 MCP server 的启动命令，等于让所有人都重建不了（F 组 f-sceneload）
+- 做错的事：`.mcp.json` 的 `ok-game` 写 `cargo run --release`，于是每个 session 的 server 执行的是
+  `Tools/ok-game-mcp/target/release/ok-game-mcp.exe` **本人**。同一棵树两个 session，那个档就被两个
+  process 占住，谁要重建都是 `存取被拒 (os error 5)`。E 组、c-conquest、F 组自己都撞上，而且撞上的时候
+  别人刚提交的修正（c-conquest 的 `game_goto` 走不到就立刻回报）谁也拿不到 —— 这不是运气，是机制。
+- 当时只是各自绕过去（建到暂存 target 目录测试），**绕过去不等于修好**：真正的修正还是卡在那里。
+- 修法：`.mcp.json` 改成跑 `Tools/run_ok_game_mcp.lua` —— 建好之后把 exe 复制到
+  `Saved/OKControl/mcp/ok-game-mcp-<槽号>.exe` 再执行那一份。`target/release` 那个档从此只有 cargo 会写、
+  没有人在执行它，别人的 server 跑着也建得动，**不必停任何人的程序**。槽号取「第一个能成功覆盖的号码」，
+  被执行中的副本覆盖不了就跳过，所以并行几个 server 就只有几份副本。
+  守门测 `Tools/tests/test_ok_game_mcp_launcher.lua`（两面都测，`.mcp.json` 改回 `cargo run` 会 FAIL）。
+- 旧 server 要重启才换得到新版；在它们重启之前那棵树的 `target/release` 还是锁着的。
+- 相关：[Docs/STREET_SOCIAL_GAME_MCP.md](STREET_SOCIAL_GAME_MCP.md)「换 ok-game-mcp 的版本」。
