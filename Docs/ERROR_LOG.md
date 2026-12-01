@@ -9219,3 +9219,22 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
   守门测 `Tools/tests/test_ok_game_mcp_launcher.lua`（两面都测，`.mcp.json` 改回 `cargo run` 会 FAIL）。
 - 旧 server 要重启才换得到新版；在它们重启之前那棵树的 `target/release` 还是锁着的。
 - 相关：[Docs/STREET_SOCIAL_GAME_MCP.md](STREET_SOCIAL_GAME_MCP.md)「换 ok-game-mcp 的版本」。
+
+## 2026-12-02 整合时用一行 TODO 把守门测的红留下来，等于把它交给没人（F 组 f-sceneload）
+- 症状：`Tools/tests/test_reader_text.lua` 失败，`OKGalleryLightingControls.cpp` 里两个写死的中文
+  「渲染風格」「原作（Koikatsu）」。c-conquest 在别的工作里撞到并回报。
+- 红了多久、从哪一笔开始（查出来了，这是这条纪录的重点）：
+  - `c2a008327`（11-27 06:53）接上 render style 选单，那两个字进来 —— **那时守门测还不存在**。
+  - `c47b7a158`（11-28）立了守门员，同一笔把它们搬进文字表：那个档里这两串是 **0**，测是绿的。
+  - `316306dda`（11-30）还是 0，还是绿的。
+  - **`4835a3dd2`（11-30 21:26「整合：合并 F 组…到 E」）把它们带回来了**：冲突解成了「守门测之前」那一侧，
+    并加一行 `TODO(整合 2026-11-30): these two words still come from the code … follow-up after integration`。
+- 所以不是「作者没跑测」，是**知道它红、用 TODO 把它押後**。差别很重要：没跑测是疏忽，下次跑就好；
+  押後是把一个红的守门测交给「之後的某个人」，而那个人不存在 —— 它就红了两天，跨过整合，直到别组撞上。
+  **守门测红了不能用 TODO 过关**：要嘛当场修，要嘛把它从守门名单拿掉并说出为什么（那会被看见），
+  留着红的测等人捡，等于把这支测关掉而且没人知道它关了。
+- 修法：三个 id 入三份文字表（`reader.light.style`／`style_koikatsu`／`style_hg`），程式只留 id，
+  选取照 `ok.RenderStyle` 的 index（不比字），`RefreshLightingLabels()` 换语言时重建这个下拉的选项。
+  反面测试：把其中一处改回写死，守门测 FAIL 并点名行号；改回来 9/9 绿。
+  `Tools/list_reader_screen_text.lua` 扫完「還要搬 0 條、還沒判 0 條」—— 这两处是最後的漏网。
+- 相关：[Docs/READER_I18N.md](READER_I18N.md)。
