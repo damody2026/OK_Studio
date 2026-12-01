@@ -21,7 +21,10 @@
 - 並排圖：`Saved/Reports/yvonne-20261130/rescan/me_shader/gamma/C037_coat_gamma_vs_studio.png`（左原作 Studio｜修前｜修後）。
 
 **影響面**：原作 female 卡內嵌的 PNG 裡，帶 `sRGB`+`gAMA 0.45455` 的很常見（掃到 1500 多個，不全是 ME）。這些修後會稍暗（指數 1.1），gamma 1.0 的會變亮。
-- 只有 `sRGB`、沒有 `gAMA` 的，依 libpng 當作 0.45455。這一類沒在原作量過。
+- 只有 `sRGB`、沒有 `gAMA` 的，依 libpng 當作 0.45455。
+  - **待驗**：這一支沒在原作量過，量過的只有帶 `gAMA` 的兩種。
+  - 原作卡裡帶 `sRGB`+`gAMA` 的有 1500 多個，只帶 `sRGB` 的少（掃到約 64 個），但真的判錯時也會讓一批卡偏暗。
+  - 驗法：找一張衣服 ME 貼圖只帶 `sRGB` 的卡，用 `run_card_sweep.lua --dump-tex` 量原作，對照 `OK_ME_PNG_GAMMA=0`。
 - OK 卡開卡時才換算，不用重錄基礎庫。已經轉好的 portable／APNG 裡錄的是舊位元組，要重轉才會變。
 
 ## 2026-12-02　CrowdAPNG C042 開不了：三棵樹各有一份不同的卡

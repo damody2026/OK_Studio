@@ -881,7 +881,8 @@ fn read_png_dictionary(bytes:&[u8])->Option<PngDictionary>{
 /// Exponent Unity's `ImageConversion.LoadImage` raises a PNG's colour channels to, or `None` when it leaves them.
 /// Material Editor builds every texture with `LoadImage` (`TextureContainer.TextureFromBytes`), and Unity's PNG
 /// reader is libpng with `png_set_gamma(screen 2.0, file gamma)`: a `gAMA` chunk g gives `v^(1/(g*2.0))` on RGB,
-/// alpha untouched; no gamma chunk, no change. `sRGB` alone counts as g = 0.45455 (libpng's reading of that chunk).
+/// alpha untouched; no gamma chunk, no change. `sRGB` without `gAMA` counts as g = 0.45455 (libpng's reading of
+/// that chunk) -- NOT measured in the original game yet (ERROR_LOG 2026-12-02, pending); only gAMA PNGs were.
 /// Measured in the original Studio (2026-12-02, C037): gAMA 1.0 coat (exponent 0.5) and gAMA 0.45455 metal
 /// (exponent 1.1) match within one level; the panties without a gamma chunk come through unchanged.
 /// `OK_ME_PNG_GAMMA=0` keeps the stored bytes.
@@ -898,6 +899,7 @@ pub(crate) fn unity_load_image_gamma(png:&[u8])->Option<f64>{
         if kind==b"sRGB"{srgb=true}
         at=at.checked_add(12+len)?;
     }
+    // (None,true): sRGB chunk alone -> libpng's 0.45455. Unverified against the game (see the doc comment).
     let file=match(gama,srgb){(Some(g),_) if g>0=>g as f64/100000.,(None,true)=>0.45455,_=>return None};
     let exponent=1./(file*2.0);
     // libpng skips a correction within PNG_GAMMA_THRESHOLD (0.05) of 1.
