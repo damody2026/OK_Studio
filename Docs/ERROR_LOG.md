@@ -2,6 +2,33 @@
 
 這份紀錄供 `HANDOFF2.md` 的實作與驗證使用。每次出現錯誤、視覺退步或錯誤推論，當次增列一筆：寫明變更、可重現的症狀、已證實與仍待查的原因、回退／修正、下一次試驗前的檢查。未證實的原因不得寫成結論；保留診斷圖片與 log 路徑。正式截圖只放在 `Saved/Screenshots` 根目錄，失敗圖放 `Saved/DebugShots`。
 
+## 2026-12-02　main_alpha 的描邊殼蓋在雙層衣物前面（C059 內褲畫成黑色）
+
+**症狀**：C059 內褲在原作 Studio 是深藍灰 (107,117,140)，我們畫成純黑 (0,0,0)。ME shader 修正（2026-12-01）把它換回原作的 `Shader Forge/main_alpha` 之後才出現；之前套 KKUTS，畫成淺藍。
+
+**不是成因的兩項**：C037 睡裙「變不透明」、C039／C040 裙子「變淡」。原本對照的 Maker 截圖是另一套狀態（兔耳髮帶、藍胸罩）。原作 Studio 同一套（服裝 0、T-pose，`run_card_sweep.lua --shot`）的睡裙就是近乎不透明的白色，裙色也和修後一致；原作睡裙貼圖的 alpha 與我們逐點相同。教訓：對照圖要和讀卡器同一個狀態，用原作 Studio 拍，不要拿 Maker 的截圖。
+
+**已證實**：
+- Rust 資料正確：ME 的 MainTex／DetailMask／NormalMap 都套上了，貼圖數值與原作逐點相同（`--dump-tex`）。
+- 讀卡器的共用透明父材質 `M_ForgeAlphaTranslucent` 畫黑；`OK_SHARED_PARENTS=0`（零件自建材質圖）時顏色正確。
+- 用 `OK_SHARED_DBG` 逐項排除：主色材質的液體貼圖、`_alpha_a/b`、MainTex、DetailMask、NormalMap 都不是原因。描邊材質換成預設 MainTex 後，黑塊擴到整個髖部；描邊往內推（`_linewidthG=-5`）後內褲恢復深藍。黑的是描邊殼。
+- 內褲網格是雙層：3484 個三角形中正好一半的繞序與頂點法線相反，每個面都有一份反向複本，共用朝外的法線。綁帶、上衣都是單層。
+- 原作 main_alpha 的 Outline pass 是 Cull Front（只畫背面），fragment 開頭是 `r0.x = front ? 1 : 1-_outline`，再 `clip(min(r0.x, alpha*10) - .5)`。所以 `_outline=1` 的材質，描邊整片被丟掉，原作畫面上沒有這層殼。
+- 我們的共用描邊父材質給這段程式的 `v3` 是法線，不是正反面旗標，這條規則失效。反向複本被當成背面畫出，沿朝外法線擠到表面前面，把半透明的主色蓋住。
+
+**修正**：`OKForgeAlphaOutlineClipped`：kind 11（main_alpha）材質 `_outline > .5` 時不建描邊。
+- 位置：共用路徑在 `DescribePart`，自建圖路徑在 `bOutlinable`。
+- 結果與原作 fragment 等價，不必重做 cooked 父材質。
+- 對照開關：`OK_ALPHA_OUTLINE_CLIP=0`；守門測：`OpenKoikatsu.RuntimeMaterial.ForgeAlphaOutlineClip`。
+- 修後 C059 內褲 (81,83,132)；開關關掉又變回 (0,0,0)。
+
+**32 張複拍**（ME shader 修正那批，修後對修前，正面全身與腳）：
+- C051、C052 的緊身褲同一個毛病：修前純黑，修後看得到條紋與標誌，和原作 Studio 一致（`Saved/Reports/yvonne-20261130/rescan/me_shader/outline_C051_C052_vs_studio.png`）。
+- C059 內褲恢復深藍。
+- 其餘卡變化都在 0.4% 以內（`_outline=1` 的描邊細線消失），ME 修正改善的 12 張沒有退回。
+
+**仍待查**：共用描邊父材質的 `v3` 接錯，其他吃 SV_IsFrontFace 的描邊程式可能也受影響，要重做 RuntimeMaterials 根才能根治。
+
 ## 2026-12-01　原作載不進的 Material Editor shader，我們照換（KKUTS 兩個 mod 同名）
 
 **症狀**：C054 鞋子在原作是灰色運動鞋，我們畫成墨綠加橘（colormask 的顏色）；C037 外套、C040 頭髮偏咖啡。三張卡的 ME 都把材質換成 KKUTS 系列。

@@ -7027,6 +7027,8 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 			// Its transparent FORWARD must not suppress this separate geometry;
 			// the native outline vertex program still applies _outline width.
 			(Part.ShaderKind == 11 || !Part.Blend.Equals(TEXT("translucent"), ESearchCase::IgnoreCase)) &&
+			// ...whose fragment drops every back face of a material with _outline 1 (OKForgeAlphaOutlineClipped).
+			!(Part.ShaderKind == 11 && [&] { FLinearColor V(0.f, 0.f, 0.f, 0.f); return Source.MaterialValue(i, "_outline", V) && OKForgeAlphaOutlineClipped(V.R); }()) &&
 			!Lower.Contains(TEXT("eyeline")) &&
 			!Lower.Contains(TEXT("mayuge")) &&
 			!Lower.Contains(TEXT("noseline")) &&

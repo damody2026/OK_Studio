@@ -402,6 +402,16 @@ bool OKPrepareRuntimeSharedMaterialBinding(const FKKRuntimeMaterialPart& P,const
    // overrides require these parameters; new parents keep zero defaults otherwise.
    if(const FLinearColor* V=Scene.Uniforms.Find(Name)){B.Vectors.Add(Name,*V);B.Scalars.Add(FName(FString(Name)+TEXT("__A")),V->A);}
   }
+ // OK_SHARED_DBG=<part name part>;<texture or scalar=value>;... (diagnostic): for that part, a texture named is left to
+ // the parent's default and a scalar named takes the value given. A part name starting with @ acts on its outline
+ // instead. Off unless set.
+ {static const FString Dbg=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_SHARED_DBG"));
+  TArray<FString> Items;if(!Dbg.IsEmpty())Dbg.ParseIntoArray(Items,TEXT(";"));
+  const bool bDbgOutline=Items.Num()>0&&Items[0].StartsWith(TEXT("@"));const FString DbgPart=bDbgOutline?Items[0].Mid(1):Items.Num()>0?Items[0]:FString();
+  if(Items.Num()>1&&Outline==bDbgOutline&&P.Name.Contains(DbgPart))for(int32 I=1;I<Items.Num();++I){FString K,V;
+   if(Items[I].Split(TEXT("="),&K,&V)){const float X=FCString::Atof(*V);if(float* S=B.Scalars.Find(*K))*S=X;else if(FLinearColor* C=B.Vectors.Find(*K))*C=FLinearColor(X,X,X,X);}
+   else B.Textures.Remove(*Items[I]);
+   UE_LOG(LogTemp,Display,TEXT("OK shared dbg part=%s %s"),*P.Name,*Items[I]);}}
  Out=MoveTemp(B);Error.Reset();return true;
 }
 UMaterialInstanceDynamic* OKCreateRuntimeSharedMaterial(const FKKRuntimeMaterialPart& P,TConstArrayView<UTexture2D*> Textures,UMaterialInterface* Parent,const FKKRuntimeMaterialScene& Scene,FString& Error,bool Outline){

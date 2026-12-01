@@ -86,6 +86,11 @@ KKRUNTIMEPOSE_API UMaterialExpression* OKMakeRuntimeProbeAmbient(UMaterial*);
 constexpr int32 OKUnityDrawRankIndex=0;
 KKRUNTIMEPOSE_API void OKAddUnityTranslucentDepthTest(UMaterial*);
 
+// Shader Forge/main_alpha's Outline pass is Cull Front, and its fragment keeps a back face only where 1-_outline >= .5:
+// a material with _outline 1 draws no outline at all (its shell would otherwise stand in front of a double-layer
+// garment's surface, C059's panties drawn black, 2026-12-02). OK_ALPHA_OUTLINE_CLIP=0 keeps the outline.
+KKRUNTIMEPOSE_API bool OKForgeAlphaOutlineClipped(float Outline);
+
 KKRUNTIMEPOSE_API EBlendMode OKRuntimeSharedMaterialBlendMode(EKKRuntimeMaterialRecipe);
 
 KKRUNTIMEPOSE_API const FKKRuntimeShaderLayout* OKRuntimeOutlineLayout(EKKRuntimeMaterialRecipe);

@@ -8,6 +8,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "MaterialTypes.h"
 #include "KKRuntimeNativeSession.h"
+#include "KKRuntimeSharedMaterial.h"
 #include "KKRuntimePoseBankTypes.h"
 #include "Engine/Texture2D.h"
 #include "IImageWrapper.h"
@@ -197,6 +198,16 @@ bool PrepareSharedRuntimeTexture(const FString& Key,const FString& Hash,const ui
 }
 }
 
+bool OKForgeAlphaOutlineClipped(float Outline){
+ static const bool bOn=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_ALPHA_OUTLINE_CLIP"))!=TEXT("0");
+ return bOn&&Outline>.5f;
+}
+static bool OKForgeAlphaOutlineClipped(const TSharedPtr<FJsonObject>& Metadata){
+ const TSharedPtr<FJsonObject>* Mat=nullptr;const TSharedPtr<FJsonObject>* Floats=nullptr;double Outline=0;
+ return Metadata&&Metadata->TryGetObjectField(TEXT("material"),Mat)&&(*Mat)->TryGetObjectField(TEXT("floats"),Floats)
+  &&(*Floats)->TryGetNumberField(TEXT("_outline"),Outline)&&OKForgeAlphaOutlineClipped(float(Outline));
+}
+
 // A part's runtime material description (source metadata and the card-resolved values), without its textures.
 static bool DescribePart(OkSession* Session,const OkMeshView& V,int32 NativePart,FKKRuntimeMaterialPart& P,TSharedPtr<FJsonObject>& Metadata,FString& Error){
  auto Fail=[&](const FString& Why){Error=Why;return false;};
@@ -226,6 +237,7 @@ static bool DescribePart(OkSession* Session,const OkMeshView& V,int32 NativePart
  Vec(TEXT("_OverColor1"),V.overcolor);Vec(TEXT("_OverColor2"),V.overcolor2);Vec(TEXT("_ShadowColor"),V.shadow_color);Vec(TEXT("_LineColor"),V.line_color);Vec(TEXT("_SpecularColor"),V.specular_color);Vec(TEXT("_EyeColor"),V.eye_color);
  Vec(TEXT("_MainTex_ST"),V.main_tex_st);Vec(TEXT("_AlphaMask_ST"),V.alpha_mask_st);Vec(TEXT("_NormalMap_ST"),V.normal_map_st);Vec(TEXT("_NormalMask_ST"),V.normal_mask_st);Vec(TEXT("_DetailMask_ST"),V.detail_mask_st);Vec(TEXT("_LineMask_ST"),V.line_mask_st);Vec(TEXT("_HairGloss_ST"),V.hair_gloss_st);Vec(TEXT("_NormalDetail_ST"),V.normal_detail_st);Vec(TEXT("_ColorMask_ST"),V.color_mask_st);Vec(TEXT("_Texcoord2_ST"),V.texcoord2_st);Vec(TEXT("_Texcoord3_ST"),V.texcoord3_st);
  for(int32 I=0;I<4;++I)Vec(*FString::Printf(TEXT("_ItemColor%d"),I),V.item_colors[I]);for(int32 I=0;I<2;++I)Vec(*FString::Printf(TEXT("_EyeLayerColor%d"),I),V.eye_colors[I]);P.Values.Add(TEXT("_EyeRotations"),FVector4f(V.eye_rotations[0],V.eye_rotations[1],V.eye_rotations[2],0));
+ if(P.ShaderKind==11&&OKForgeAlphaOutlineClipped(Metadata))P.Outline=false;
  Error.Reset();return true;
 }
 bool OKDescribeRuntimeMaterialPart(OkSession* Session,int32 NativePart,FKKRuntimeMaterialPart& Out,FString& Error){
