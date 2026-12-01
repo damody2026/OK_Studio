@@ -247,3 +247,24 @@ C065 10478→10478、C045 4377→4380、C021 4985→4984、nun_angel 9733→9584
 
 `Tools/foreground_eye_sweep.lua` 已補上守門：`outside` 超過 20000 就在該列印 `STALE_VIEW`
 並註明不可採用（101 張裡最大的合法讀數是 4957，差一個數量級）。
+
+#### 第 101 張（C042）的結論：它誰都開不了，不是這一刀的事
+
+掃描裡 C042 一直回 `wrong_screen`，「100／101」不算全過，所以查到底：
+
+- **必定重現**，只載 C041、C042 兩張也一樣，不是偶發。
+- `wrong_screen` 是**後果**：開卡失敗 → 前一位角色退場 → 畫面不在編輯模式。
+  真正的原因在讀卡器 log 裡：
+  `the OK card has 2 unanswered question(s) its open needs:
+  okLt override abdata/chara/[makise]yvonne.unity3d; okLt override abdata/chara/yvonne_ae_bra.unity3d`。
+- **`seal` 補不起來**：只給基礎庫缺 2 項；帶上原作遊戲 `D:/KoikatuSunshinezz` 那 2 項解決了，
+  又露出另外 5 項（`kks.co_top_70.zipmod` 裡找不到 `p_cf_top_norinori00.unity3d`，
+  以及 `okLt cat 411 1911`／`420 7428`／`423 700`）。這張卡目前無法完整封裝。
+- **和眼睛這條線無關**：它在遮擋改動之前（`Saved/fg_sweep4.txt`）就已經是同樣的失敗，
+  開卡在拿到任何畫面之前就掛了。
+
+所以「全部 CrowdAPNG 卡要過」這一關，在能開的 100 張上是全過；C042 是一張壞卡，
+要修屬於卡片資料／oklib 那條線（留給別人，不在這一刀裡）。
+
+掃描已補 `LOADWHY`：`LOAD` 失敗時去讀讀卡器 log 印出真正的原因，
+反面測試過（載得好的卡、讀不到的 log 都不印）。

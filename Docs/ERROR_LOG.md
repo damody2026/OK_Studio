@@ -9103,7 +9103,7 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 這也是「找不到就說出來」的用處：量法修對了，才知道該停手去改架構，而不是再掃一輪更細的格子。
 
 另外 C042 這一輪載入時回 `wrong_screen: Open character edit mode and load a 3D character first`，
-101 張掉 1 張。讀卡器在同一個實例裡連續換 100 次卡會偶發這個狀態，待修。
+101 張掉 1 張。讀卡器在同一個實例裡連續換 100 次卡會偶發這個狀態，待修。 **（2026-12-02 更正：不是偶發，也不是讀卡器狀態問題，是那張卡本身開不了；上面那句「`SAMEASPREV` 誤報了 C042」也是錯的，它當初響得沒錯。見本檔 2026-12-02 那條。）**
 
 
 ## 2026-12-01 眼睛穿過她自己的身體：不是距離的問題，一個距離門檻永遠修不了
@@ -9143,3 +9143,30 @@ C005 貼在臉上不到 2 公分的那片穿透，比 C014 離眼睛超過 2 公
 （101 張裡最大的合法讀數 4957，差一個數量級）。
 **教訓：量法的每個前提都要有東西在看著它**——「鏡頭已經轉到那個角度」是一個前提，
 噪聲底只證明「兩張一樣的圖是一樣的」，證明不了拍的是對的東西。
+
+## 2026-12-02 C042 的 `wrong_screen` 不是讀卡器偶發，是那張卡開不了；而且 `SAMEASPREV` 當初是對的
+
+掃描裡 C042 永遠回 `wrong_screen: Open character edit mode and load a 3D character first`，
+我昨天寫成「讀卡器連續換 100 次卡會偶發這個狀態，待修」。**兩個都說錯了。**
+
+- **不是偶發**：只載 C041、C042 兩張也必定重現，每次都在 C042 掛掉。
+- **不是讀卡器狀態問題**：讀卡器自己的 log 裡寫得清清楚楚——
+  `OK load3d result ok=0 C042.png: the OK card has 2 unanswered question(s) its open needs:
+  okLt override abdata/chara/[makise]yvonne.unity3d; okLt override abdata/chara/yvonne_ae_bra.unity3d`。
+  開卡失敗 → 前一位角色退場 → 畫面不在編輯模式 → **下一句問話才回 `wrong_screen`**。
+  `wrong_screen` 是後果，真正的原因一直在 log 裡，我沒去看。
+
+**而且更早那兩輪的 `SAMEASPREV`（「讀卡器沒換角色」）是真的，不是誤報。**
+當初看到 C041／C042 是同一個角色 `[Makise]Yvonne` 的兩張卡，就把它解釋成巧合寫進紀錄；
+實際上畫面確實還停在 C041，因為 C042 從來沒載進去。
+**守門響了就要查到底，不要先找一個聽得通的理由把它關掉**——這次那個理由剛好也成立，所以更難發現。
+
+修不修得好：`ok-extract --oklib seal` 兩種都試過，**都補不起來**。
+只給基礎庫時缺 2 項；帶上原作遊戲 `D:/KoikatuSunshinezz` 之後那 2 項解決了，
+但露出另外 5 項（`GAMEFS zip-entry .../kks.co_top_70.zipmod|.../p_cf_top_norinori00.unity3d`
+在該 zipmod 裡找不到，以及 `okLt cat 411 1911`／`420 7428`／`423 700`）。
+**這張卡目前無法完整封裝**，屬於卡片資料／oklib 的問題，和眼睛這條線無關——
+它在遮擋改動之前（`Saved/fg_sweep4.txt`）就已經是同樣的失敗。
+
+量具已補：掃描在 `LOAD` 失敗時會去讀讀卡器 log，多印一行 `LOADWHY` 寫出真正的原因
+（反面測試過：載得好的卡與讀不到的 log 都回 nil，不會亂印）。

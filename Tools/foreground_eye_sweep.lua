@@ -105,6 +105,7 @@ local function json_arg(s)
 end
 
 local pid, retries = nil, 0
+local reader_log = ""
 local function call_once(tool, json)
   local p = io.popen(("set OK_GAME_PID=%s&& %s call %s %s 2>&1"):format(pid or "", q(mcp), tool, json_arg(json)))
   local text = p:read("a"); p:close()
@@ -160,7 +161,8 @@ local function launch()
   end
   pid = launched:match('"pid"%s*:%s*(%d+)')
   if not pid then error({ EnvAbort, "reader " .. tag .. " never came up: " .. launched:gsub("%s+", " "):sub(1, 200) }) end
-  emit(("READER pid=%s lane=%s log=%s"):format(pid, tag, (launched:match('"log"%s*:%s*"([^"]+)"') or "?"):gsub("\\\\", "/")))
+  reader_log = (launched:match('"log"%s*:%s*"([^"]+)"') or ""):gsub("\\\\", "/")
+  emit(("READER pid=%s lane=%s log=%s"):format(pid, tag, reader_log ~= "" and reader_log or "?"))
   sleep(10)
   -- Temporal anti-aliasing jitters every edge sub-pixel by sub-pixel, so two shots of a still view differ along every
   -- hair strand and every contour: 142 to 513 changed pixels on her face with nothing changed at all (2026-12-01),
@@ -348,6 +350,21 @@ local function diff(a, b, mask, mark, clip)
   }
 end
 
+-- Why a card would not open. `reader_call action=load` answers with the reader's SCREEN state, so a card whose open
+-- fails comes back as "wrong_screen" -- the open failed, the previous character was retired, and the reader is no
+-- longer on an edit screen. That reads like a flaky reader; the real reason is in the reader's own log.
+local function why_the_open_failed(c)
+  if reader_log == "" then return nil end
+  local f = io.open(reader_log, "rb"); if not f then return nil end
+  local size = f:seek("end"); f:seek("set", math.max(0, size - 400000))
+  local tail = f:read("a") or ""; f:close()
+  local last
+  for line in tail:gmatch("[^\r\n]+") do
+    if line:find(c .. ".png", 1, true) and (line:find("load3d result ok=0", 1, true) or line:find("LogOkExtract: Error", 1, true)) then last = line end
+  end
+  return last and last:gsub("%s+", " "):sub(1, 400) or nil
+end
+
 local previous_off -- the last card's Through-0 front view, to catch a card switch that changed nothing
 local function check_card(c)
   retries = 0
@@ -355,6 +372,8 @@ local function check_card(c)
   local text, code = call("reader_call", ('{"action":"load","path":"%s/%s.png","timeout_s":240}'):format(dir, c))
   if code or not text:find(c .. ".png", 1, true) then
     emit(("%s LOAD %s"):format(c, (text:gsub("%s+", " "):sub(1, 150))))
+    local why = why_the_open_failed(c)
+    if why then emit(("%s LOADWHY %s"):format(c, why)) end
     return "card_fail"
   end
   idle()
