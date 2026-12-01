@@ -952,11 +952,13 @@ void AOKStreetSocialScene::StartGift(const FString& ItemId){
  // too): one offer, not a second one that gave her the same hand cream twice.
  {const FString Label=OKMsg(TEXT("ui.economy.gift_her_button"),{{TEXT("item_name"),*Item->Name}});
   if(S.Choices.ContainsByPredicate([&](const FOKStreetPendingChoice& C){return C.Kind==TEXT("gift")&&C.Heroine==Her&&C.Label==Label;})){UE_LOG(LogTemp,Display,TEXT("Street gift: %s already offered to actor %d"),*ItemId,Her);return;}}
- const FString ChoiceId=OpenChoice(Her,TEXT("gift"),OKMsg(TEXT("ui.economy.gift_her_button"), {{TEXT("item_name"), *Item->Name}}),{TEXT("accept"),TEXT("decline")},Answer->GetStringField(TEXT("lean")),float(Answer->GetNumberField(TEXT("insist"))),15,
-  [Weak,Her,ItemId,Score](const FString& Option){if(Weak.IsValid())Weak->FinishGift(Her,ItemId,Option,Score);});
  // She is told he holds it out to her, and answers it in her next turn: as one open choice among the prompt's lines she
- // talked on about dango, the gift was taken on its deadline, and she asked whose cake that was.
- S.TellHer.Add(OKMsg(TEXT("ui.economy.gift_held_out_note"),{{TEXT("item_name"),*Item->Name},{TEXT("choice_id"),*ChoiceId}}));
+ // talked on about dango, the gift was taken on its deadline, and she asked whose cake that was. Settled before she
+ // heard it (no AI, or his button), the note is taken back as the loan's is: it told her later of a gift long given.
+ const FString Held=OKMsg(TEXT("ui.economy.gift_held_out_note"),{{TEXT("item_name"),*Item->Name},{TEXT("choice_id"),FString::Printf(TEXT("c%d"),S.NextChoice)}});
+ OpenChoice(Her,TEXT("gift"),OKMsg(TEXT("ui.economy.gift_her_button"), {{TEXT("item_name"), *Item->Name}}),{TEXT("accept"),TEXT("decline")},Answer->GetStringField(TEXT("lean")),float(Answer->GetNumberField(TEXT("insist"))),15,
+  [Weak,Her,ItemId,Score,Held](const FString& Option){if(Weak.IsValid()){Weak->State->TellHer.Remove(Held);Weak->FinishGift(Her,ItemId,Option,Score);}});
+ S.TellHer.Add(Held);
  S.FreeTalkNotice=OKMsg(TEXT("ui.economy.you_pulled_out_item"), {{TEXT("item_name"), *Item->Name}});RefreshUI();
 }
 
@@ -971,7 +973,13 @@ void AOKStreetSocialScene::FinishGift(int32 Her,const FString& ItemId,const FStr
   auto Got=OKRulesRequest(TEXT("items_received"));OKRulesPutExt(S,Got);Got->SetStringField(TEXT("girl"),OKStreetStableId(S.Manifest.Characters[Her]));Got->SetStringField(TEXT("item"),ItemId);
   if(const TSharedPtr<FJsonObject> Out=OKRulesEval(S,Got))OKRulesTakeExt(Candidate,*Out);}
  ApplyRulesEffects(Candidate,*Answer);
- if(CommitStore(MoveTemp(Candidate))){FlushRulesEffects();S.FreeTalkNotice=Answer->GetStringField(TEXT("notice"));}
+ const FString HerId=OKStreetStableId(S.Manifest.Characters[Her]);const auto Before=OKStreetViewRelation(S.Store,HerId,S.Manifest.TalkBudget);
+ if(CommitStore(MoveTemp(Candidate))){FlushRulesEffects();S.FreeTalkNotice=Answer->GetStringField(TEXT("notice"));
+  // What it did, in the box as a topic does: the box kept the last topic's "好感 50 → 55" while the gift had raised her
+  // to 74 (bug list 12). And she shows it (motions.rs event_reaction), not only the notice.
+  const auto After=OKStreetViewRelation(S.Store,HerId,S.Manifest.TalkBudget);
+  S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness);
+  PlayRulesReaction(Her,*Answer);}
  ModsHeroineEvent(TEXT("street.gift"),Her,[&](FJsonObject& P){P.SetStringField(TEXT("item"),ItemId);P.SetBoolField(TEXT("accepted"),Answer->GetBoolField(TEXT("accepted")));P.SetBoolField(TEXT("birthday"),BirthdayOf(Her,S.Store.CalendarDay));});
  RefreshUI();
 }

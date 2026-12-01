@@ -55,6 +55,8 @@ bool AOKStreetSocialScene::InviteAllowed(int32 Character,const FString& Action,F
  ModsHeroineEvent(TEXT("street.invite"),Character,[&](FJsonObject& P){P.SetStringField(TEXT("action"),Action);P.SetBoolField(TEXT("accepted"),false);});
  ApplyRulesRelation(Id,*Out);
  for(const auto& V:Out->GetArrayField(TEXT("notes"))){const TSharedPtr<FJsonObject> N=V->AsObject();HeroineNote(Character,*N->GetStringField(TEXT("act")),N->GetStringField(TEXT("text")),PlaceHere(S.Male),float(N->GetNumberField(TEXT("importance"))));}
+ // She shows it (troubled, apologetic, sulking when pestered): a refusal was a notice alone and she stood still (bug list 6).
+ PlayRulesReaction(Character,*Out);
  return false;
 }
 

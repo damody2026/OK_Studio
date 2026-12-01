@@ -2628,9 +2628,9 @@ void AOKStreetSocialScene::ApplyRelationship(){
  const auto ViewBefore=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget);const FString StageBefore=ViewBefore.Stage;
  const auto Result=OKRulesTalkCommit(S,Candidate,OKStreetStableId(S.Manifest.Characters[S.Target]),Transaction,S.PendingEffect);
  if(!Result.Applied||!OKStreetAtomicSave(S.Manifest.SavePath,OKStreetWriteSave(Candidate),Error)){S.Errors.Add(TEXT("Relationship save failed: ")+Result.Reason+Error);S.Message=OKT(TEXT("ui.scene.relation_not_saved"))+Result.Reason+Error;RefreshUI();return;}
- S.Store=MoveTemp(Candidate);
+ S.Store=MoveTemp(Candidate);bool BecameLovers=false;
  {const FString StageAfter=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget).Stage;FOKHeroineArgs A;A.RecordOnly=true;
-  if(S.RelationshipEventName==TEXT("confession")){A.Detail=StageAfter==TEXT("lover")?OKT(TEXT("ui.scene.you_accepted_lovers_suffix")):OKT(TEXT("ui.scene.you_refused_suffix"));Interact(S.Target,TEXT("confession"),A);
+  if(S.RelationshipEventName==TEXT("confession")){BecameLovers=StageAfter==TEXT("lover");A.Detail=StageAfter==TEXT("lover")?OKT(TEXT("ui.scene.you_accepted_lovers_suffix")):OKT(TEXT("ui.scene.you_refused_suffix"));Interact(S.Target,TEXT("confession"),A);
    // The confession was the original voiced lines, not her conversation: she is told what just happened, so what she
    // says next follows from it (and her talk remembers it).
    // A no is shown with what it cost, as every topic is ("好感 104 → 79"); before, the -25 appeared nowhere until the next
@@ -2648,6 +2648,10 @@ void AOKStreetSocialScene::ApplyRelationship(){
    else if(S.RelationshipShy!=TEXT("runs_away"))S.TellHer.Add(OKT(StageAfter==TEXT("lover")?TEXT("ui.scene.confession_accepted_note"):TEXT("ui.scene.confession_refused_note")));}
   else if(StageAfter!=StageBefore){Interact(S.Target,TEXT("friendship"),A);}}
  S.Transactions.Add(Transaction);S.RelationshipSequence.Reset();S.RelationshipSilentUntil=0;S.RelationshipPending=false;S.RelationshipVoiceRequired=false;S.RelationshipVoiceCompleted=false;RefreshUI();
+ // A yes: she shows her joy once the words are said (the lovers' happy reaction, lover_shy_2). Both confessions on 12-01
+ // ended with her standing, arms crossed (bug list 16): the voiced lines only carry the generic talk gestures.
+ // A shy one who said yes and ran off red-faced (RelationshipShy runs_away) is not here to show it.
+ if(BecameLovers&&S.RelationshipShy!=TEXT("runs_away")&&S.Target!=INDEX_NONE){UE_LOG(LogTemp,Display,TEXT("Street confession: actor=%d happy reaction"),S.Target);StartLoverReaction(S.Target,TEXT("lover_shy_2.okanim"),5.f);}
 }
 
 
@@ -2785,6 +2789,9 @@ void AOKStreetSocialScene::CompleteTouch(){
    ModsHeroineEvent(TEXT("street.touch"),S.Target,[&](FJsonObject& P){P.SetStringField(TEXT("part"),Keys[Region]);P.SetBoolField(TEXT("look"),bSee);P.SetNumberField(TEXT("repeat"),Repeat);});}
   const TCHAR* Part=OKT(Parts[FMath::Clamp(S.TouchRegion,0,5)]);A.Detail=S.TouchSee?OKMsg(TEXT("ui.scene.staring_at_part"), {{TEXT("part"), Part}}):OKMsg(TEXT("ui.scene.touched_your_part"), {{TEXT("part"), Part}});Interact(S.Target,TEXT("touch"),A);}S.TouchActive=false;S.Node=INDEX_NONE;S.VoiceIds.Reset();S.ClipStarted=false;S.ActiveCategory.Reset();S.PlayerLine.Reset();
  ResumeConversationPose(S.Target,Error);ResumeConversationPose(0,Error);S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness);RefreshUI();
+ // His hand on her head (the head pat's solved contact, PlayLoverAct) and her reaction: touch mode had only her line and a
+ // short regional clip, no hand of his, and she stood as before (bug list 10). Lovers take it happily, others shyly.
+ if(S.TouchRegion==0&&!S.TouchSee){UE_LOG(LogTemp,Display,TEXT("Street touch: actor=%d head pat"),S.Target);PlayLoverAct(S.Target,TEXT("head_pat"),After.Stage==TEXT("lover")?4:1);}
 }
 
 // Her refusal was decided when he confessed (talk.rs: favor -25); the voiced lines only tell it. Before, closing the

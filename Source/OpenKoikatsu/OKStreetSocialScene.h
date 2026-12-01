@@ -537,6 +537,9 @@ private:
  void PlayLoverAct(int32 Girl,const FString& Act,int32 Reaction);
  // OKStreetSocialLover.inl: a gesture of motions.toml with her words; her next two-shot pose (empty: the next one).
  void PlayGesture(int32 Girl,const FString& Gesture,const FString& Emotion=FString(),float SpeechSeconds=0.f);
+ // A rules answer's "reaction" {gesture, emotion} (motions.rs event_reaction): her face and gesture for an event that is
+ // not a line of hers, shown whether or not the AI or the voice runs (bug list 6/12).
+ void PlayRulesReaction(int32 Girl,const FJsonObject& Answer);
  bool SwitchPhotoPose(const FString& Pose);
  // OKStreetSocialLife.inl: the loop her schedule block shows (motions.toml, life), the same for the whole block.
  FString LifeClip(int32 Actor,const struct FOKStreetPlanBlock& Block);

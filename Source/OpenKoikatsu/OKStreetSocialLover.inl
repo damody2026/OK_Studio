@@ -116,6 +116,15 @@ void AOKStreetSocialScene::PlayGesture(int32 Girl,const FString& Gesture,const F
  StartLoverReaction(Girl,Clip,float(Out->GetNumberField(TEXT("seconds"))));
 }
 
+void AOKStreetSocialScene::PlayRulesReaction(int32 Girl,const FJsonObject& Answer){
+ const TSharedPtr<FJsonObject>* Reaction=nullptr;
+ if(!S_ValidGirl(Girl)||!Answer.TryGetObjectField(TEXT("reaction"),Reaction)||!Reaction||!Reaction->IsValid())return;
+ const FString Gesture=(*Reaction)->GetStringField(TEXT("gesture")),Emotion=(*Reaction)->GetStringField(TEXT("emotion"));
+ UE_LOG(LogTemp,Display,TEXT("Street reaction: actor=%d gesture=%s emotion=%s"),Girl,*Gesture,*Emotion);
+ if(!Emotion.IsEmpty())ApplyMindExpression(Girl,Emotion);
+ if(!Gesture.IsEmpty())PlayGesture(Girl,Gesture,Emotion);
+}
+
 // Her next two-shot pose while they pose for a photo: she lets the pose go, the new one is prepared, and both start it
 // again from the shared anchor (TickPhoto's preparation phase).
 bool AOKStreetSocialScene::SwitchPhotoPose(const FString& Pose){
