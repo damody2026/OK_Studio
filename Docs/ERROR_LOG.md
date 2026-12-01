@@ -8972,3 +8972,16 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 - `claim` 与 `reader_launch` 写在同一个 PowerShell 呼叫里，`claim` 印了 `queued`、`exit=2`，下一行照样开了读卡器。
 - 发现後马上停掉自己开的那个 PID、release，改用 `claim --wait` 在背景排队，拿到 slot 才开。
 - 规则：`claim`／`may-build` 单独一个呼叫，读完结束码再决定下一步；不要跟启动写在同一串。
+
+## 2026-12-01 21:20 机器上还有别人的 Unreal 时，跨 process 的效能 A/B 不可比（F 组 f-sceneload）
+- 做错的事：人群房间「加了 Unity 绘制顺序那一份 custom depth copy」的效能 A/B，用三趟各自重开的
+  `run_crowd_room100.lua --benchmark 60` 来比。同一时间另一个 session 的 Unreal 也在跑。
+- 拿到的数字自相矛盾：改前 8.08 ms／123.7 FPS，加了 copy 12.36 ms／80.9 FPS，
+  **加了 copy 又加距离限制之后反而变成 6.49 ms／154.0 FPS —— 比「改前」还快**。
+  一个只会增加工作的改动不可能比基线快；差别在机器忙不忙（`game_ms` 3.46 / 3.49 / 2.48 就看得出来）。
+- 正确做法：**A/B 要在同一个 process 里交错**。`run_crowd_room100.lua --cases <json>` 就是为这个做的
+  （一次载入，依序套用各 case 的 console 命令各量一段）；所以把开关做成 cvar（`ok.Crowd.DrawOrder`、
+  `ok.Crowd.DrawOrderRange`）而不是只有开场读一次的环境变数，否则根本量不了。
+  启动脚本注解里本来就写着「Measure with only this Unreal game running」—— 这台机器上常常做不到，
+  那就不要用跨 process 的趟数去比，不是「尽量」而是不可比。
+- 相关：[Docs/CROWD_UNITY_DRAW_ORDER.md](CROWD_UNITY_DRAW_ORDER.md)。
