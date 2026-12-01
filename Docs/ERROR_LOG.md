@@ -2,6 +2,31 @@
 
 這份紀錄供 `HANDOFF2.md` 的實作與驗證使用。每次出現錯誤、視覺退步或錯誤推論，當次增列一筆：寫明變更、可重現的症狀、已證實與仍待查的原因、回退／修正、下一次試驗前的檢查。未證實的原因不得寫成結論；保留診斷圖片與 log 路徑。正式截圖只放在 `Saved/Screenshots` 根目錄，失敗圖放 `Saved/DebugShots`。
 
+## 2026-12-02　CrowdAPNG C042 開不了：三棵樹各有一份不同的卡
+
+**症狀**：E 組讀卡器開 C042，log 寫 `the OK card has 2 unanswered question(s)`（`okLt override abdata/chara/[makise]yvonne.unity3d` 等）。開卡失敗後前一位角色退場，畫面不在編輯模式，所以才回 `wrong_screen`。`wrong_screen` 是後果，不是原因。
+
+**已證實**：三棵樹的 `CrowdAPNG/C042.png` 是三份不同的檔案。
+
+| 樹 | 日期 | okId | 嚴格開卡（F 的程式） |
+|---|---|---|---|
+| E | 11-15 | `babe7759…` | 失敗，缺答案 |
+| F | 11-29 | `631398ee…` | 通過，但身分是錯的 |
+| C | 12-01 | `babe7759…` | 通過，0 缺項 |
+
+- E 那份是比程式舊的卡（同 demo_C050）。
+- F 那份是某次重做時沒寫回 okId 的版本。
+- C 那份已用正本身分重封好。
+
+E 組試 seal 時看到「`kks.co_top_70.zipmod` 裡找不到 `p_cf_top_norinori00.unity3d`」，但這個 bundle 其實在 zipmod 裡（`abdata/chara/sunshine/co_top_70/`），不是來源缺檔；C 那份新版也不缺這項。
+
+**修正**：
+- F 樹換成 C 那份；原檔備份在 `Saved/Backups/C042-20261202/`。
+- 讀卡器實機開過，全套部件都在。
+- E 樹由 E 組自己換，或照 `ok_cards.lua reseal`。
+
+**下次檢查**：卡不進版控，三棵樹可能各有一份不同的卡。「某張卡開不了」要先比對各樹的檔案與 okId（`--oklib set-identity <卡> <任一卡> <暫存>` 會印出 `OKIDENTITY`），不要直接重封。
+
 ## 2026-12-02　拿不同狀態的參考圖當對照，判出兩處假回歸（差點回退一刀變好的改動）
 
 **經過**：ME shader 修正（2026-12-01）之後，拿 `pairs/C###_orig.png` 對照，判了三處變差：C037 睡裙變不透明、C039／C040 裙子變淡、C059 內褲變黑。協調者差一點為此回退整刀，那會連帶丟掉 12 張明顯變好的卡。
