@@ -9047,3 +9047,21 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
   启动脚本注解里本来就写着「Measure with only this Unreal game running」—— 这台机器上常常做不到，
   那就不要用跨 process 的趟数去比，不是「尽量」而是不可比。
 - 相关：[Docs/CROWD_UNITY_DRAW_ORDER.md](CROWD_UNITY_DRAW_ORDER.md)。
+
+## 2026-12-02 MCP 工具的 schema 不讲 `additionalProperties`，action 的参数就可能到不了游戏（F 组 f-sceneload）
+- 症状：`reader_call` 带参数的 action（`open`、`control_set`）回 `Unknown action`（E 组 2026-12-02）。
+  看起来像游戏不认这个动作，其实是 `action` 到了、它自己那包参数没到：`reader_call` 的 `inputSchema` 只宣告
+  `action` 与 `timeout_s`，MCP client 有权把 schema 没点名的栏位丢掉。绕法是直接跑
+  `ok-game-mcp.exe call reader_call '<json>'`（CLI 不经过 client），但那是绕路。
+- 不是服务端挡的：`guard::check_args` 早就为这类工具开了门（2026-11-19 那条），服务端收到就会原封转给信箱。
+  洞在 schema 这一句话上。`reader_launch` 的 `env` 一直写着 `additionalProperties`，一直是好的。
+- 修法：`guard::passthrough` 给 `reader_call`、`mod_call`、`studio_vnge` 宣告 `additionalProperties: true`；
+  `game_call.body`、`studio_patch.fields`、`studio_scene.post` 这些自由格式物件也补上。守门测在
+  `src/main.rs` 的 `schema_tests` 与 `tests/protocol.rs`，反面测试（把 `reader_call` 改回去）两支都点名失败。
+- **顺手查出来的两件事**：
+  - 整机没有「共用那支 `ok-game-mcp.exe`」。`.mcp.json` 用 `cargo run`，每棵树跑自己那棵树的 exe
+    （实测五个 server：C 1、E 2、F 2）。所以重建时的 `os error 5` 是**自己这棵树的 server 锁住自己的 exe**，
+    换 `CARGO_TARGET_DIR` 就能建，不必停任何人的程序。
+  - `image_diff` 的 `circles`／`clip`／`mark` 只在 E 那棵树（E 的提交 `5e9a67757`，和它的 UE 改动同一笔），
+    F 与 C 的源码里根本没有这几个选项 —— 不是 exe 旧，是没合并。要三组都有得等整合，不是单支工具能修的。
+- 相关：[Docs/STREET_SOCIAL_GAME_MCP.md](STREET_SOCIAL_GAME_MCP.md)「新增工具的 schema」。

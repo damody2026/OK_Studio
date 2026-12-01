@@ -120,3 +120,40 @@ E:\OpenKoikatsu\Tools\lua\lua.exe E:\OpenKoikatsu\Tools\tests\package_street_smo
 - 存讀檔：`game_call {path: "/saves", body: {op: "save", slot: "79"}}`、`op: "load"`、`op: "new"`。
 - 規則熱重載：`cargo build --release`（Tools/ok-rules）後 `game_call {path: "/rules", body: {action: "reload"}}`。
 - 效能分析：`game_trace_start {name: "load-hitch"}` → 重現（例如讀檔讓女主背景載入）→ `game_trace_stop`，用 Unreal Insights 開 `.utrace`；或 `game_exec "t.HitchFrameTimeThreshold 50"` + `game_exec "stat dumphitches"` 讓每個卡頓幀的耗時寫進 `game_log`。啟動時就錄：`game_launch {options: ["-Trace", "default,cpu,gpu,frame"]}`。
+
+## 新增工具的 schema：action 的参数属于 action，要在 schema 里讲明（2026-12-02）
+
+`reader_call`、`mod_call`、`studio_vnge` 这一类工具是「一个 action 字串 ＋ 那个 action 自己的一包参数」。
+schema 列不出那包参数（`select` 要 `index`、`get` 要 `keys`、`ops` 要 `ops`、`shape_ramp` 要 `ramps` 与 `lead`……，
+而且每加一个 action 就变），**所以 schema 必须用 `additionalProperties` 说「我还收别的栏位」**。不说的话，
+MCP client 有权把 schema 没点名的栏位丢掉 —— 而真的有 client 这样做：`reader_call` 的 `open`／`control_set`
+参数到不了游戏，游戏回 `Unknown action`，看起来像游戏不认这个动作，其实是动作到了、参数没到（E 组 2026-12-02）。
+`reader_launch` 的 `env` 一直写着 `additionalProperties`，一直是好的；这次是把同一句话套到整包参数上。
+
+写法在 [`Tools/ok-game-mcp/src/guard.rs`](../Tools/ok-game-mcp/src/guard.rs)：
+
+- `guard::passthrough(t(...))` 把那支工具的 `inputSchema.additionalProperties` 设成 `true`；
+  自由格式的物件栏位（`game_call.body`、`studio_patch.fields`、`studio_scene.post`）直接在 json 里写上。
+- 守门测 `schema_tests::every_bag_of_fields_is_declared_open`（`src/main.rs`）走一遍真正的工具清单：
+  凡是 `action`／`op` **没有 `enum`**（schema 连动作有哪些都说不出，自然说不出它们的参数），
+  或有一个没列 `properties` 的物件栏位，就必须宣告 `additionalProperties`，否则点名失败。
+  `action` 有 `enum` 又把每个动作的栏位都列齐的（`studio_keys`、`ui_mouse`、`studio_timeline_interp`）不算，
+  **但哪天给它加一个带新栏位的动作，就得同时宣告**。
+- 端到端那支 `tests/protocol.rs::an_actions_own_fields_reach_the_game`：走真正的 MCP stdio，
+  `reader_call {action: open, path, index}` 要走到「没有读卡器」，不能被参数检查挡在门口。
+
+## 重建 ok-game-mcp 时 exe 被自己的 MCP server 锁住（`os error 5`）
+
+`.mcp.json` 跑的是 `cargo run --release --manifest-path Tools/ok-game-mcp/Cargo.toml`，**相对于各 session 自己的
+工作目录**，所以每棵树跑的是自己那棵树的 `target/release/ok-game-mcp.exe` —— 整机没有一支共用的 exe
+（2026-12-02 实测：机器上五个 server，C 一个、E 两个、F 两个，各自从自己那棵树的路径启动）。
+于是「重建被锁住」永远是**自己这棵树的 MCP server 锁住自己这棵树的 exe**，不必去停别人的程序。
+
+要在 server 开着的时候重建或跑测试，换一个 target 目录就好，一个档都不抢：
+
+```powershell
+$env:CARGO_TARGET_DIR = "F:\OpenKoikatsu\Saved\Reports\f-mcp-schema\target"; cargo test --release -j 8 --manifest-path Tools/ok-game-mcp/Cargo.toml
+```
+
+要让这棵树的 MCP server 换到新版，重开自己这个 session 的 MCP server（它下次 `cargo run` 会自己建）；
+**不要照 exe 名字或路径去停程序**，同一支 exe 同时被好几个 session 用。

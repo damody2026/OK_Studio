@@ -74,7 +74,7 @@ fn street_tools() -> Value {
         t("game_call", "Any other control endpoint, POST with a JSON body (GET when body is omitted): /saves {op: open|save|load|new, slot}, /rules {action: status|reload|eval, request}, /mind {action}, /song {action, girl}, /money {amount}, /cursor {on}, /summon {slots}, /locale {lang, region}, /menu, /camera {actor, bone, yaw, pitch, distance}, /mic {ignore}, /navigate {stop: true}, /bluff {do, cards}, \
 /fps (frame times), /private {girl | off} and /hscene {kind, pose, speed, orbit, ...} (use the hscene tool), /inspect, /stat, /pregnancy, /render {style}, \
 /roster, /activity, /activity_try, /places_check, /text {girl, why, kind}, /ring {girl, why} (she calls him now), /wish, /play, /face, /mouse, /type, /hresult_close, /galgame, /clock {paused}, /key, /look, /warp.",
-          json!({"path": {"type": "string"}, "body": {"type": "object"}}), &["path"]),
+          json!({"path": {"type": "string"}, "body": {"type": "object", "additionalProperties": true}}), &["path"]),
     ])
 }
 
@@ -613,4 +613,29 @@ async fn main() -> Result<()> {
     let service = App(game).serve(rmcp::transport::stdio()).await?;
     service.waiting().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod schema_tests {
+    /// **The gate**: every tool whose fields belong to its action, and every free-form object property, says so
+    /// in its schema. A client may drop what the schema does not name, and one does: the fields of
+    /// `reader_call open` / `control_set` never reached the game and it answered `Unknown action`
+    /// (E, 2026-12-02). Reverse test: take `dispatch(` off `reader_call` in control.rs, or
+    /// `additionalProperties` off `game_call`'s `body`, and this names the one that went closed.
+    #[test]
+    fn every_bag_of_fields_is_declared_open() {
+        let tools = super::tools();
+        let mut checked = 0;
+        for tool in tools.as_array().expect("tool list") {
+            for bag in crate::guard::open_bags(tool) {
+                checked += 1;
+                assert!(crate::guard::is_open(tool, &bag),
+                    "{} {} takes fields its schema does not name, and does not declare additionalProperties",
+                    tool["name"], if bag.is_empty() { "itself".into() } else { format!("'s {bag}") });
+            }
+        }
+        // The tools that have such a bag today: reader_call, mod_call, game_call.body, studio_patch.fields,
+        // studio_scene.post. If this drops to 0 the loop above stopped checking anything.
+        assert!(checked >= 5, "only {checked} bags found: the check stopped finding them");
+    }
 }

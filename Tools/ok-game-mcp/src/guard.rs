@@ -9,7 +9,7 @@
 //! * a field we do not know is an error that names the fields we do know, never a silent no-op;
 //! * a call that starts an engine reads the slot board and the machine first, and refuses rather than barge in.
 use anyhow::{Result, bail};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -45,6 +45,49 @@ pub fn check_args(tools: &Value, name: &str, a: &Value) -> Result<()> {
     let takes = if known.is_empty() { "no arguments".to_string() } else { known.join(", ") };
     bail!("{name} does not take {}: it takes {takes}. `ok-game-mcp call {name} --describe` prints the schema \
         without running anything.", unknown.join(", "));
+}
+
+/// A tool whose fields belong to its action, not to the tool: say so in the schema with `additionalProperties`.
+/// Without it a client is entitled to drop every field the schema does not name -- and some do: the fields of
+/// `reader_call open`/`control_set` never arrived and the game answered `Unknown action` (E, 2026-12-02), which
+/// reads like the game refusing the call rather than the call reaching it empty. `reader_launch`'s `env` has
+/// always said `additionalProperties` and has always worked; this is the same sentence for the whole bag.
+///
+/// Naming the fields instead is not an option: they are the actions' and they change with them (`select` takes
+/// `index`, `get` takes `keys`, `ops` takes `ops`, `shape_ramp` takes `ramps` and `lead`...). A list would be
+/// wrong on the next action added, and wrong silently. `check_args` already lets these tools through for the
+/// same reason.
+pub fn passthrough(mut tool: Value) -> Value {
+    tool["inputSchema"]["additionalProperties"] = json!(true);
+    tool
+}
+
+/// Every schema that carries a bag of fields it cannot name, and must therefore declare `additionalProperties`:
+/// the tool itself when it dispatches on an `action` / `op` with no `enum` (the schema cannot even say what the
+/// actions are, so it certainly cannot say what their fields are), or one free-form object property. A tool whose
+/// `action` has an `enum` and names every field those actions take (`studio_keys`, `ui_mouse`) is closed and
+/// complete, so nothing is demanded of it -- the action added later with a field of its own is what would have to.
+#[cfg(test)]
+pub fn open_bags(tool: &Value) -> Vec<String> {
+    let schema = &tool["inputSchema"];
+    let props = schema["properties"].as_object();
+    let mut out = Vec::new();
+    if props.is_some_and(|p| ["action", "op"].iter().any(|k| p.get(*k).is_some_and(|v| v["enum"].is_null()))) {
+        out.push(String::new());
+    }
+    for (name, p) in props.into_iter().flatten() {
+        if p["type"] == "object" && p["properties"].is_null() {
+            out.push(name.clone());
+        }
+    }
+    out
+}
+
+/// Whether that bag is declared open (`additionalProperties` present and not `false`).
+#[cfg(test)]
+pub fn is_open(tool: &Value, bag: &str) -> bool {
+    let at = if bag.is_empty() { &tool["inputSchema"] } else { &tool["inputSchema"]["properties"][bag] };
+    !at["additionalProperties"].is_null() && at["additionalProperties"] != false
 }
 
 fn slots_root() -> PathBuf {
@@ -150,6 +193,35 @@ mod tests {
         check_args(&tools, "reader_launch", &json!({"card": "x.png"})).unwrap();
         let err = check_args(&tools, "reader_launch", &json!({"help": true})).unwrap_err().to_string();
         assert!(err.contains("help") && err.contains("card") && err.contains("--describe"), "{err}");
+    }
+
+    /// The gate for the fields of an action: a schema that cannot name its fields has to say it takes them anyway.
+    /// Reverse test: drop `additionalProperties` from `reader_call` in control.rs and this fails on it by name.
+    #[test]
+    fn a_bag_of_fields_is_declared_open() {
+        let tools = json!([
+            { "name": "reader_call", "inputSchema": {"properties": {"action": {"type": "string"}}, "additionalProperties": true} },
+            { "name": "game_call", "inputSchema": {"properties": {"path": {"type": "string"},
+                "body": {"type": "object", "additionalProperties": true}}} },
+            { "name": "ui_exec", "inputSchema": {"properties": {"command": {"type": "string"}}} },
+        ]);
+        for tool in tools.as_array().unwrap() {
+            for bag in open_bags(tool) {
+                assert!(is_open(tool, &bag), "{} {bag:?} takes fields it does not name", tool["name"]);
+            }
+        }
+        // ...and the check can tell: the same tools with the declaration taken away.
+        let stripped = json!([
+            { "name": "reader_call", "inputSchema": {"properties": {"action": {"type": "string"}}} },
+            { "name": "game_call", "inputSchema": {"properties": {"body": {"type": "object"}}} },
+        ]);
+        for tool in stripped.as_array().unwrap() {
+            let bags = open_bags(tool);
+            assert!(!bags.is_empty(), "{} has a bag", tool["name"]);
+            assert!(bags.iter().all(|b| !is_open(tool, b)), "{} must read as closed", tool["name"]);
+        }
+        // A tool that names all its fields has no bag, so nothing is demanded of it.
+        assert!(open_bags(&tools[2]).is_empty());
     }
 }
 
