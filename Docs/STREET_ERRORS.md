@@ -2281,5 +2281,5 @@
 **現象**：12-01／12-02 三次走到她旁邊按第一次 E 沒開對話，畫面只換回通用操作提示；之後再按一次才開。起初記成「第一次按 E 沒反應」，又一度懷疑是 `game_warp` 讓他背對她。
 **量測**：既有 log `Street E refused` 三次都是 `ready=1 visible=1 actions=0`。E 事件當幀就進來了，被 `OKStreetTalkCandidateEligible` 擋掉，唯一不成立的是 `ActionsReady`。資格判定不看朝向（角度只用來在多人時排序），背對她不是原因。`ActionsReady` 等於 `OKCrowdRuntimeScene` 全場的 `State->Installed`：11 個角色全部載完、合成總 GPU bank（約 746 MB）、每幀上傳 4 MB 傳完之後才一次成立。她自己的 private bank 早就把她畫出來了，但沒有 `BankActor`，動作、語音、表情 API 都回「Runtime character not ready」。12-02 那兩次是在合成 log 之後 2.4 秒按的，還在上傳。所以不是「第一次」的問題，是全場還沒裝好之前按的那一次。
 **修正**：條件本身有道理（交談要放她的動作與語音），沒有放寬，也沒加延遲或重試；修的是「條件不成立時沉默」。E 被拒時，如果範圍內有女角只差動作沒裝好（`OKStreetTalkWaitingOnActions`，近的優先；太遠、隔牆、還在載入、還在淡入都不算），訊息改成「{name}就在旁邊，但所有角色的動作要全部準備好才能交談（已出現 n/11）。出現「E 與 {name} 交談」時再按 E。」並壓住載入進度訊息 4 秒。守門測在 `OKStreetCheckTalkCandidateEligibility`（反面：讓函式恆回 INDEX_NONE，測試會失敗）。
-**未做**：讓動作在進總 bank 前就能用（渲染層 A 案）與加大每幀上傳量（B 案），已交協調者決定。
+**後續（同日）**：B 案——總 bank 每幀上傳量改 cvar `ok.Crowd.BankUploadMB`，量測後預設 16 MB（4 MB 2983 ms → 16 MB 750／767 ms，上傳期間沒有卡頓；32 MB 649 ms 但有一次 53.7 ms 卡頓）；被拒訊息改由載入進度那行顯示並每 2 秒更新數字，走開或她能交談就收回。A 案（裝好前就能交談）只寫計畫：[Docs/STREET_TALK_BEFORE_INSTALL_PLAN_20261202.md](STREET_TALK_BEFORE_INSTALL_PLAN_20261202.md)。
 **教訓**：先看已有的拒絕 log 再猜。我一度把 warp 後的背對當成線索，其實三筆 log 都寫著 `actions=0`，跟朝向無關。
