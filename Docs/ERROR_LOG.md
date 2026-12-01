@@ -8867,3 +8867,28 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
   另一个一眼看出错的方法：让各段相加去跟上一层的总数对账——对不上就是分段写错了，
   这次补上头尾两段後 11 544 对 11 605 才收口。
 - 相关：[Docs/OK_STUDIO_ITEM_SPAWN_KINDS_20261201.md](OK_STUDIO_ITEM_SPAWN_KINDS_20261201.md)。
+
+## 2026-12-01 19:00 反面测试过了不等于守门选对了：图守不住 shader 名字错掉（F 组 f-sceneload）
+- 情形：把「一个部件问一次 shader 名」做掉之後，照规矩做反面测试——`OK_POISON_PART_SHADER_NAME=1`
+  故意让部件带着错的 shader 名去建。守门计数 `shader_name_mismatches` 从 0 跳到 **5 891**，这条守得住。
+  **但改前改後的全幅截图 `image_diff` 是 mean 0.0、changed_px 0——毒化趟的画面和正常趟一模一样。**
+- 为什麼：那张场景（`koikatu_cs0003420_2`，5867 个道具）的 shader 名几乎全是 `Shader Forge/*`，而部件回圈尾段
+  问的是别的家族（HarvexARC/XRay、Unlit/Glitch3DProjection、StylizedWater、FX/MirrorReflection、
+  Particles/Additive…）；名字错了，那些判断的答案照样是「否」，走法不变。真正会因名字错而改走法的只有
+  12 个 `Standard*` 部件，而它们不在镜头里。
+- 教训（AGENTS.md「每一支 smoke 测都要有反面测试」那条要补的）：**反面测试不只是确认「测得出来」，
+  还要确认守门方式本身选对了**。图守不住的东西要改用计数或别的证据，不要因为两张图一样就以为过了；
+  要用图守，就得挑一张「会因这个错而改走法的东西在镜头里」的场景。
+  （这一句该进 AGENTS.md，但那是使用者的指示档，我不代改——文字留在这里备用。）
+
+## 2026-12-01 19:05 固定六张开卡基准在 F 这棵树跑不起来：demo_C050 缺 me-shader 的答案（F 组 f-sceneload 记录，未修）
+- `Tools\card_open_baseline.lua` 的固定六张（`crowd_C001`／`C006`／`C049`／`demo_C050`／`heroine_klara`／
+  `heroine_megumin`）在 F 这棵树无法完成：第一轮跑到 `demo_C050.png` 就停，错误是
+  **`okLt me-shader xukmi/eyewplustess` 这个查询没有答案**（「卡与基础库的共用资源都没有」）。
+- 性质：这张 OK 卡是在 `me-shader` 这个查询存在**之前**封的，所以卡内 `okLc`／`okLt` 没有录到它的答案，
+  而 F 的基础库也不是由那张卡的来源 mod 作答的那一份（AGENTS.md「程式修好了、基础库还录着旧答案」那一节）。
+  要嘛 `Tools\ok_cards.lua reseal`／`ok-extract X:/NoGame --oklib seal <base_v1> <卡>` 把答案补进卡内，
+  要嘛从原作卡 remake 再 `--oklib set-identity` 写回 `okId`（严格卡只能走後者）。
+- 影响：**任何碰开卡路径的改动，在 F 这棵树都没有标准基准可比**（工具要求六张齐全，少一张就不跑）。
+  2026-12-01 那次「一个部件问一次 shader 名」就因此只能用「Rust 侧一行没动」当替代证据。
+- 没有修：卡与库那条线在别的 session 手上，这里只记下缺口与修法。
