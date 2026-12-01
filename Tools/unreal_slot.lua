@@ -226,7 +226,10 @@ local function queued(all, noscan)
       -- for age alone. status and may-build both call this outside with_lock (enqueue takes no lock either), so the
       -- file is read again just before: an entry the same agent rewrote meanwhile (a new claim --wait) is kept. Two
       -- callers removing the same dead entry is harmless (pcall).
-      if dead and dead:match("^process") then
+      -- An entry nobody refreshed for twice the stale time is a zombie (its waiter hung or forgot it: 2026-12-01
+      -- fg-eye-occsweep sat 31 min on the board). A waiter still alive rewrites it on its next poll, so removing it is safe.
+      local zombie = not noscan and (age_min(text) or math.huge) >= 2 * QUEUE_STALE_MIN
+      if dead and (dead:match("^process") or zombie) then
         local again_ok, again = pcall(path.read_text, queue_file(agent))
         if again_ok and again == text then pcall(path.remove, queue_file(agent)) end
       end
@@ -416,7 +419,9 @@ local MIN_LEND_MIN = 5
 -- Writes (or refreshes) the agent's queue entry. With `me` ("pid start", claim --wait) the entry lives as long as
 -- that process; without it (a one-shot claim that the agent repeats) it lives QUEUE_STALE_MIN minutes per call.
 -- An exclusive claim records its need ("need N"): while it waits, a free slot can still be lent (see try_claim_locked).
-local function enqueue(agent, note, me, need_gb)
+-- `why`: what the last attempt answered ("why <reason>" line), so status can say why the head of the queue still waits
+-- (2026-12-01: two free slots and a queue for 10 min, because free commit was under 35 + 25 GB; nothing said so).
+local function enqueue(agent, note, me, need_gb, why)
   path.mkdir(path.join(ROOT, "queue"), true)
   -- "since <epoch>" survives every refresh: the first line's stamp is rewritten on each poll, so only this can say
   -- how long an agent has really been queued. starved() uses it to lift an agent that others keep preempting
@@ -425,7 +430,14 @@ local function enqueue(agent, note, me, need_gb)
   local since = okr and (old or ""):match("\nsince (%d+)") or nil
   path.write_text(queue_file(agent), agent .. " " .. note .. " " .. now() .. "\n" .. (me and ("pid " .. me .. "\n") or "")
     .. ((need_gb or 0) >= EXCLUSIVE_GB and ("need " .. need_gb .. "\n") or "")
-    .. ("since " .. (since or os.time()) .. "\n"))
+    .. ("since " .. (since or os.time()) .. "\n")
+    .. (why and ("why " .. why:gsub("\n", " ") .. "\n") or ""))
+end
+
+-- The reason a queued agent's last attempt gave, or nil.
+local function queued_why(agent)
+  local okr, text = pcall(path.read_text, queue_file(agent))
+  return okr and (text or ""):match("\nwhy ([^\n]+)") or nil
 end
 
 -- Test hook, honoured only with OK_UNREAL_SLOTS set (a scratch slot folder): OK_UNREAL_SLOTS_FAKE="free=<GB> pause=<s>"
@@ -547,8 +559,9 @@ end
 
 local function claim(agent, note, wait, need_gb)
   local me = wait and self_process() or nil
+  local last_why
   while true do
-    enqueue(agent, note, me, need_gb)
+    enqueue(agent, note, me, need_gb, last_why)
     local i, why = try_claim(agent, note, need_gb)
     if i then
       -- the queue entry may already be gone (another session cleaned the queue); the slot is ours either way
@@ -558,7 +571,12 @@ local function claim(agent, note, wait, need_gb)
       io.write("slot", i, lent and (" (lent: an exclusive claim waits; give it back by " .. os.date("%H:%M", lent) .. ", yield says when)") or "", "\n")
       return 0
     end
-    if not wait then io.write("queued: ", why, "\n"); return 2 end
+    why = why or "no reason given"
+    if not wait then enqueue(agent, note, me, need_gb, why); io.write("queued: ", why, "\n"); return 2 end
+    -- Say why it waits, each time the reason changes (stderr: stdout is the "slotN" answer scripts read), and keep it in
+    -- the queue entry for status.
+    if why ~= last_why then io.stderr:write("waiting: ", why, "\n"); io.stderr:flush(); enqueue(agent, note, me, need_gb, why) end
+    last_why = why
     proc.run({ "cmd", "/c", "ping", "-n", "21", "127.0.0.1" }, { capture = true })
   end
 end
@@ -696,6 +714,9 @@ local function status(scan)
       local since = queued_since(entry)
       waiting[k] = entry .. " (exclusive measurement, need " .. need .. " GB" .. (since and (", since " .. os.date("%H:%M:%S", since)) or "") .. "; builds wait)"
     end
+    -- why a live waiter is still waiting: its last attempt's answer
+    local why = not entry:find(" (", 1, true) and queued_why(entry)
+    if why then waiting[k] = waiting[k] .. " [waiting: " .. why .. "]" end
   end
   io.write("queue: ", table.concat(waiting, ", "), "\n")
   if not scan then
@@ -707,7 +728,9 @@ local function status(scan)
   io.write("unreal processes: ", held + other, " (slot holders ", held, ", others ", other, ")\n")
   local busy = busy_unreal()
   io.write("using CPU (Unreal / Insights): ", #busy > 0 and table.concat(busy, "; ") or "none", "\n")
-  io.write("free commit: ", free_commit_gb(), " GB\n")
+  local free = free_commit_gb()
+  io.write("free commit: ", free, " GB", free < DEFAULT_NEED_GB + RESERVE_GB
+    and (" (an ordinary claim needs " .. DEFAULT_NEED_GB .. " + " .. RESERVE_GB .. " GB: no claim is granted now)") or "", "\n")
   return 0
 end
 

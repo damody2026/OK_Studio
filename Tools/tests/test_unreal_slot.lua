@@ -16,7 +16,7 @@ local function exists(f) return get(f) ~= nil end
 -- Runs the arbiter: stdout and stderr together unless split; nopath empties PATH so no PowerShell can start.
 local function run(cmd, o)
   o = o or {}
-  local env = 'set "OK_UNREAL_SLOTS=' .. ROOT .. '" && set "OK_UNREAL_SLOTS_FAKE=free=200 starts=' .. (o.starts or "") .. ' ' .. (o.fake or "") .. '" && '
+  local env = 'set "OK_UNREAL_SLOTS=' .. ROOT .. '" && set "OK_UNREAL_SLOTS_FAKE=free=' .. (o.free or 200) .. ' starts=' .. (o.starts or "") .. ' ' .. (o.fake or "") .. '" && '
     .. (o.nopath and 'set "PATH=" && ' or "")
   local out, code = sh(env .. '"' .. LUA .. '" "' .. SLOT .. '" ' .. cmd .. (o.split and (' 2>"' .. ROOT .. '\\err.txt"') or " 2>&1"))
   return out, code, o.split and (get("err.txt") or "") or nil
@@ -139,6 +139,36 @@ T:case("may_build_releases_a_dead_exclusive_holder_and_goes", function(t)
   put("slot1\\owner.txt", LINE .. " [need 60]\n"); waiter("f-w"); absent_since(6, LINE .. " [need 60]")
   local out, code = run("may-build", { starts = OLDER })
   t:eq(code, 0); t:contains(out, "released dead claim"); t:contains(out, "go\n"); t:eq(get("slot1\\owner.txt"), "")
+end)
+
+-- why a claim waits (2026-12-01) -----------------------------------------------------------------------------------
+-- Two free slots and the head of the queue waiting 10 min: free commit was under 35 + 25 GB, and neither claim --wait
+-- nor status said so.
+
+T:case("a_free_slot_goes_to_the_queue_head_at_once", function(t)
+  local w0 = os.time()
+  local out, code = run('claim c-a "x" --wait', { split = true })
+  t:eq(code, 0); t:eq(out, "slot1\n"); t:truthy(os.time() - w0 <= 10, "granted on the first attempt, not after a poll")
+  t:falsy(exists("queue\\c-a.txt"))
+end)
+T:case("a_claim_held_back_by_commit_says_why", function(t)
+  local out, code = run('claim c-a "x"', { free = 48 })
+  t:eq(code, 2); t:contains(out, "queued: only 48 GB commit free, need 35 + 25 left over")
+  t:contains(get("queue\\c-a.txt") or "", "\nwhy only 48 GB commit free")
+  local board = run("status --full", { free = 48 })
+  t:contains(board, "c-a [waiting: only 48 GB commit free"); t:contains(board, "no claim is granted now")
+end)
+T:case("a_waiter_behind_a_higher_rank_says_who", function(t)
+  waiter("f-yvonne")
+  local out, code = run('claim c-conquest "x"')
+  t:eq(code, 2); t:contains(out, "f-yvonne has higher priority")
+  t:contains(run("status --full"), "c-conquest [waiting: f-yvonne has higher priority")
+end)
+T:case("a_zombie_entry_expires", function(t)
+  waiter("fg-old", nil, 31); waiter("fg-recent", nil, 20)
+  local board = run("status --full")
+  t:falsy(board:find("fg-old", 1, true), "gone from the board"); t:falsy(exists("queue\\fg-old.txt"), "31 min without a refresh: removed")
+  t:truthy(exists("queue\\fg-recent.txt"), "20 min: shown stale, kept")
 end)
 
 -- editor locks (may-build) -----------------------------------------------------------------------------------------
