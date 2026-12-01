@@ -27,6 +27,7 @@ pub mod games;
 pub mod heroine;
 pub mod clinic;
 pub mod wardrobe;
+pub mod mail;
 pub mod hexp;
 pub mod hstate;
 pub mod hlook;
@@ -239,6 +240,7 @@ impl Rules {
                     .or_else(|| promise::eval(tuning.catalog_in(locale::region(&request), locale::lang(&request)), &kind, &request))
                     .or_else(|| shop::eval(tuning.catalog_in(locale::region(&request), locale::lang(&request)), &kind, &request))
                     .or_else(|| bag::eval(tuning.catalog_in(locale::region(&request), locale::lang(&request)), &kind, &request))
+                    .or_else(|| mail::eval(tuning.catalog_in(locale::region(&request), locale::lang(&request)), &kind, &request))
                     .or_else(|| plan::eval(tuning.catalog_in(locale::region(&request), locale::lang(&request)), tuning.places_in(locale::lang(&request)), &kind, &request))
                     .or_else(|| talk::eval(self.talk.read().ok().as_ref().and_then(|t| t.as_ref()), &kind, &request));
                 match routed {
