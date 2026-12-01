@@ -989,14 +989,21 @@ impl SessionPart {
                     // A pure function of the two textures and the two switches, decoded for every open of every
                     // outfit before (~0.2–0.3 s a card conversion): kept by content (png_transform_cache).
                     let (use_a,use_b)=(mat.float("_alpha_a").unwrap_or(1.)!=0.,mat.float("_alpha_b").unwrap_or(1.)!=0.);
+                    // Only the texels this mesh's UVs sample count: an atlas shared with other parts
+                    // may be transparent elsewhere (2026-12-02, C056).
                     let opaque=mesh.texture_png.as_ref().is_some_and(|main_png|{
                         let mut parameters=vec![use_a as u8,use_b as u8,mesh.alpha_mask_png.is_some() as u8];
+                        parameters.extend_from_slice(&(mesh.alpha_mask_png.as_ref().map_or(0,|p|p.len()) as u64).to_le_bytes());
                         parameters.extend_from_slice(mesh.alpha_mask_png.as_deref().unwrap_or_default());
-                        crate::png_transform_cache::transform("native_alpha_opaque_v1",main_png,&parameters,||{
+                        parameters.extend_from_slice(&(mesh.indices.len() as u64).to_le_bytes());
+                        parameters.extend(mesh.indices.iter().flat_map(|i|i.to_le_bytes()));
+                        parameters.extend(mesh.uvs.iter().flat_map(|uv|uv.iter().flat_map(|c|c.to_le_bytes())));
+                        crate::png_transform_cache::transform("native_alpha_opaque_v2",main_png,&parameters,||{
                             let main=crate::teximg::load_from_memory(main_png).ok();
                             let mask=mesh.alpha_mask_png.as_ref().and_then(|p|crate::teximg::load_from_memory(p).ok());
-                            let opaque=(mesh.alpha_mask_png.is_none() || mask.is_some()) && main.is_some_and(|p|p.to_rgba8().pixels().all(|v|v[3]==255)) &&
-                                mask.is_none_or(|p|p.to_rgba8().pixels().all(|v|(!use_a || v[0]==255) && (!use_b || v[1]==255)));
+                            let opaque=(mesh.alpha_mask_png.is_none() || mask.is_some()) &&
+                                main.is_some_and(|p|{let p=p.to_rgba8();native_alpha_sampled_all(p.width(),p.height(),&mesh.uvs,&mesh.indices,|x,y|p.get_pixel(x,y)[3]==255)}) &&
+                                mask.is_none_or(|p|{let p=p.to_rgba8();native_alpha_sampled_all(p.width(),p.height(),&mesh.uvs,&mesh.indices,|x,y|{let v=p.get_pixel(x,y);(!use_a || v[0]==255) && (!use_b || v[1]==255)})});
                             Some(vec![opaque as u8])
                         }).is_some_and(|v|v==[1])
                     });
@@ -5013,6 +5020,109 @@ fn log_shader_inputs(sess: &OkSession) {
                 if let Some(png) = png { let _ = std::fs::write(dir.join(format!("{stem}_{suffix}.png")), png); }
             }
         }
+    }
+}
+
+/// Whether `ok` holds for every texel a triangle of `uvs`/`indices` can sample: texel centres inside a triangle,
+/// texels its edges and corners touch, and their eight neighbours (bilinear footprint). Unity UV, so row
+/// `(1-v)*h` of a PNG. A UV outside [0,1] (tiling, wrap), a bad index or no triangle: every texel, as before.
+pub(crate) fn native_alpha_sampled_all(w:u32,h:u32,uvs:&[[f32;2]],indices:&[u32],ok:impl Fn(u32,u32)->bool)->bool {
+    if w==0 || h==0 { return false; }
+    let whole=||(0..h).all(|y|(0..w).all(|x|ok(x,y)));
+    let in_range=|uv:&[f32;2]|uv.iter().all(|c|c.is_finite() && (-1e-4..=1.0+1e-4).contains(c));
+    let mut tris=Vec::with_capacity(indices.len()/3);
+    for t in indices.chunks_exact(3) {
+        let Some(c)=t.iter().map(|&i|uvs.get(i as usize).copied()).collect::<Option<Vec<_>>>() else { return whole(); };
+        if !c.iter().all(in_range) { return whole(); }
+        tris.push(c.iter().map(|uv|[uv[0]*w as f32,(1.0-uv[1])*h as f32]).collect::<Vec<_>>());
+    }
+    if tris.is_empty() { return whole(); }
+    let (wi,hi)=(w as i64,h as i64);
+    let mut hit=vec![false;(w*h) as usize];
+    let mut mark=|x:f32,y:f32|{
+        let (x,y)=((x.floor() as i64).clamp(0,wi-1),(y.floor() as i64).clamp(0,hi-1));
+        hit[(y*wi+x) as usize]=true;
+    };
+    for p in &tris {
+        for k in 0..3 {
+            let (a,b)=(p[k],p[(k+1)%3]);
+            let steps=((b[0]-a[0]).abs().max((b[1]-a[1]).abs())*2.0).ceil().max(1.0) as usize;
+            for s in 0..=steps { let f=s as f32/steps as f32; mark(a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f); }
+        }
+        let edge=|a:[f32;2],b:[f32;2],x:f32,y:f32|(b[0]-a[0])*(y-a[1])-(b[1]-a[1])*(x-a[0]);
+        let (x0,x1)=(p.iter().map(|q|q[0]).fold(f32::MAX,f32::min).floor().max(0.) as i64,p.iter().map(|q|q[0]).fold(f32::MIN,f32::max).ceil().min(w as f32) as i64);
+        let (y0,y1)=(p.iter().map(|q|q[1]).fold(f32::MAX,f32::min).floor().max(0.) as i64,p.iter().map(|q|q[1]).fold(f32::MIN,f32::max).ceil().min(h as f32) as i64);
+        for y in y0..y1 { for x in x0..x1 {
+            let (cx,cy)=(x as f32+0.5,y as f32+0.5);
+            let e=[edge(p[0],p[1],cx,cy),edge(p[1],p[2],cx,cy),edge(p[2],p[0],cx,cy)];
+            if e.iter().all(|v|*v>=0.0) || e.iter().all(|v|*v<=0.0) { mark(cx,cy); }
+        }}
+    }
+    let mut seen=vec![false;(w*h) as usize];
+    for y in 0..hi { for x in 0..wi {
+        if !hit[(y*wi+x) as usize] { continue; }
+        for ny in (y-1).max(0)..=(y+1).min(hi-1) { for nx in (x-1).max(0)..=(x+1).min(wi-1) {
+            let i=(ny*wi+nx) as usize;
+            if seen[i] { continue; }
+            seen[i]=true;
+            if !ok(nx as u32,ny as u32) { return false; }
+        }}
+    }}
+    true
+}
+
+#[cfg(test)]
+mod native_alpha_sampled_tests {
+    use super::native_alpha_sampled_all;
+    // 8x8 atlas: the left half (u<0.5) opaque, the right half transparent.
+    fn left_opaque(x:u32,_y:u32)->bool { x<4 }
+    #[test]
+    fn only_the_sampled_texels_count() {
+        // A quad in the left quarter, away from the transparent half (and its one-texel bilinear border).
+        let uvs=[[0.0,0.0],[0.25,0.0],[0.25,1.0],[0.0,1.0]];
+        assert!(native_alpha_sampled_all(8,8,&uvs,&[0,1,2,0,2,3],left_opaque));
+        // Reverse: the same quad reaching into the transparent half is not opaque.
+        let wide=[[0.0,0.0],[0.75,0.0],[0.75,1.0],[0.0,1.0]];
+        assert!(!native_alpha_sampled_all(8,8,&wide,&[0,1,2,0,2,3],left_opaque));
+        // Bilinear border: a quad ending on the last opaque texel's centre still samples its transparent neighbour.
+        let edge=[[0.0,0.0],[0.4375,0.0],[0.4375,1.0],[0.0,1.0]];
+        assert!(!native_alpha_sampled_all(8,8,&edge,&[0,1,2,0,2,3],left_opaque));
+    }
+    #[test]
+    fn a_thin_triangle_across_the_transparent_half_is_seen() {
+        // No texel centre inside, only its edge crosses the transparent half.
+        let uvs=[[0.05,0.5],[0.95,0.5],[0.95,0.5001]];
+        assert!(!native_alpha_sampled_all(8,8,&uvs,&[0,1,2],left_opaque));
+    }
+    /// OK_ALPHA_CARD=<card> [OK_ALPHA_GAME=<game>]: one line per main_alpha part, its opaque verdict.
+    #[test]
+    #[ignore="a card and installed assets"]
+    fn print_main_alpha_verdicts() {
+        let card=std::path::PathBuf::from(std::env::var("OK_ALPHA_CARD").unwrap());
+        let game=std::path::PathBuf::from(std::env::var("OK_ALPHA_GAME").unwrap_or("X:/NoGame".into()));
+        let s=crate::extract_session(&game,Some(&card),0,None).unwrap();
+        for p in &s.parts {
+            let Some(m)=p.source_material.as_ref().filter(|m|m.shader.eq_ignore_ascii_case("Shader Forge/main_alpha")) else { continue };
+            // Sampled texels / those below 255 (main alpha, mask R, mask G); whole texture the same.
+            let count=|png:&Option<Vec<u8>>,ch:usize|->String{
+                let Some(img)=png.as_ref().and_then(|b|crate::teximg::load_from_memory(b).ok()).map(|i|i.to_rgba8()) else { return "-".into() };
+                let (n,bad)=(std::cell::Cell::new(0u64),std::cell::Cell::new(0u64));
+                native_alpha_sampled_all(img.width(),img.height(),&p.uvs,&p.indices,|x,y|{n.set(n.get()+1);if img.get_pixel(x,y)[ch]<255{bad.set(bad.get()+1);}true});
+                let whole=img.pixels().filter(|v|v[ch]<255).count();
+                format!("{}x{} sampled={} below255={} whole_below255={}",img.width(),img.height(),n.get(),bad.get(),whole)
+            };
+            println!("OKALPHA\t{}\t{}\topaque={}\tmain[{}]\tmaskR[{}]\tmaskG[{}]\talpha_a={:?} alpha_b={:?}",p.name,p.role,m.float("_OKNativeAlphaOpaque").unwrap_or(-1.),
+                count(&p.png,3),count(&p.alpha_mask,0),count(&p.alpha_mask,1),m.float("_alpha_a"),m.float("_alpha_b"));
+        }
+    }
+    #[test]
+    fn tiling_or_no_triangles_check_the_whole_texture() {
+        let tiled=[[0.0,0.0],[2.0,0.0],[0.0,0.1]];
+        assert!(!native_alpha_sampled_all(8,8,&tiled,&[0,1,2],|x,_|x!=7));
+        assert!(!native_alpha_sampled_all(8,8,&[],&[],left_opaque));
+        assert!(native_alpha_sampled_all(8,8,&[],&[],|_,_|true));
+        // A bad index: whole texture.
+        assert!(!native_alpha_sampled_all(8,8,&[[0.0,0.0]],&[0,1,2],left_opaque));
     }
 }
 
