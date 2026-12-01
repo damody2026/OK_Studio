@@ -708,6 +708,7 @@ FString VoicePickDescription,VoicePickNotice,TtsVoiceInstruct;int32 VoicePickTar
  int32 PositiveFavorCommits=0;
  bool FavorSaveVerified=false;
  int32 Candidate=INDEX_NONE,CandidateCount=0,CandidateProbePhase=0;
+ int32 TalkWaitGirl=INDEX_NONE; // E refused beside her only for the actions not installed yet: the loading line names her (bug list 17)
  bool CandidateExplicit=false,CandidateSelectionChecked=false;
  // The down triangle over the head of the girl E would talk to, while several are in reach (overlay units).
  bool TalkMarkerShown=false;FVector2D TalkMarkerAt=FVector2D::ZeroVector;
@@ -5179,6 +5180,7 @@ void AOKStreetSocialScene::Tick(float Dt){
   const bool Interact=!S.UserPaused&&S.SleepPhase==0&&GameInput&&OKKeyPressed(PC,EKeys::E);
   const FOKStreetTalkSelectionResult Result=OKStreetResolveTalkSelection(Current,Samples,View.Horizontal,Tab,Interact);
   S.Candidate=Result.Selection.Selected;S.CandidateCount=Result.Selection.Count;S.CandidateExplicit=Result.Selection.Explicit;
+  if(S.TalkWaitGirl!=INDEX_NONE&&OKStreetTalkWaitingOnActions(Samples)!=S.TalkWaitGirl){S.TalkWaitGirl=INDEX_NONE;S.NextUI=0;} // walked off from her, or she can talk now
   if(Interact&&Result.AdmitSlot==INDEX_NONE&&FreeTalkPartner()!=INDEX_NONE&&!S.FreeTalkLive){S.FreeTalkOpen=true;FreeTalkLiveSet(true);} // E again: back to the live conversation
   if(Result.AdmitSlot!=INDEX_NONE){if(BeginTalk(Result.AdmitSlot)){S.FreeTalkOpen=true;FreeTalkLiveSet(true);}} // E opens the conversation and the microphone together
   else if(S.UserPaused||S.SleepPhase!=0){} // the paused or lying-down line stays
@@ -5190,10 +5192,10 @@ void AOKStreetSocialScene::Tick(float Dt){
    // E pressed and nobody was taken: say why for each girl in reach (distance, line of sight, readiness, angle off the view).
    FString Why;for(const auto& Sm:Samples)if(Sm.DistanceCm<OKStreetTalkRangeCm*2.f){const FVector2D Dir=FVector2D(Sm.Offset.X,Sm.Offset.Y).GetSafeNormal();const float Ang=FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(float(FVector2D::DotProduct(Dir,FVector2D(View.Horizontal.X,View.Horizontal.Y))),-1.f,1.f)));Why+=FString::Printf(TEXT(" [slot %d dist=%.0f los=%d ready=%d visible=%d actions=%d queried=%d stale=%d angle=%.0f]"),Sm.Slot,Sm.DistanceCm,Sm.LineOfSightClear?1:0,Sm.Ready?1:0,Sm.Visible?1:0,Sm.ActionsReady?1:0,Sm.Queried?1:0,Sm.Stale?1:0,Ang);}
    UE_LOG(LogTemp,Display,TEXT("Street E refused:%s"),Why.IsEmpty()?TEXT(" nobody within reach"):*Why);
-   // Beside her and only her actions missing (the whole cast loads and uploads before any girl can talk): say so, and
-   // keep it up over the loading count a few seconds; the controls line told him nothing (bug list 17).
+   // Beside her and only her actions missing (the whole cast loads and uploads before any girl can talk): the loading
+   // line says so, its count still running, until she can talk; the controls line told him nothing (bug list 17).
    const int32 Waiting=OKStreetTalkWaitingOnActions(Samples);
-   if(S.Manifest.Characters.IsValidIndex(Waiting)){S.Message=OKMsg(TEXT("ui.scene.talk_waits_on_actions"),{{TEXT("name"),S.Manifest.Characters[Waiting].Name},{TEXT("visible_count"),Visible},{TEXT("total_count"),S.Manifest.Characters.Num()}});S.NextUI=FMath::Max(S.NextUI,Now+4);RefreshUI();}
+   if(S.Manifest.Characters.IsValidIndex(Waiting)){S.TalkWaitGirl=Waiting;S.NextUI=0;}
    else{const FString Idle=OKT(TEXT("ui.scene.controls_short_hint"));if(S.Message!=Idle)S.Message=Idle;} // bound to the message: no rebuild
   }
   else if(Current.Selected!=INDEX_NONE||Result.RejectedInteract||Tab){const FString Idle=OKT(TEXT("ui.scene.controls_short_hint"));if(S.Message!=Idle)S.Message=Idle;}
@@ -5364,7 +5366,8 @@ void AOKStreetSocialScene::Tick(float Dt){
   else if(S.TestStep==6&&Now-S.TestDoneAt>2)WriteReport(S.PhoneUseChecked&&S.MelonChecked&&S.MealChecked&&S.SplashChecked&&S.ReadingChecked&&S.DrinkChecked&&S.SeatedChecked&&S.PhotoChecked&&S.CompanionChecked&&S.Errors.IsEmpty()&&S.CompletedLines==15&&S.DualActionSeconds>0&&S.CancelChecked&&S.RelationshipChecked&&S.FaceValidationChecked&&S.ExpressionsApplied>=25&&S.ExpressionsMissing==0&&S.CandidateSelectionChecked&&S.ActivityStateChecked&&S.RecoveryChecked&&S.VoicedPreviewChecked&&S.FacilitiesVerified==3);
 
  }
- if(!S.AllReady&&Now>S.NextUI){S.NextUI=Now+2;S.Message=OKMsg(TEXT("ui.scene.apng_ready"), {{TEXT("visible_count"), Visible}, {TEXT("total_count"), S.Manifest.Characters.Num()}});RefreshUI();}
+ if(!S.AllReady&&Now>S.NextUI){S.NextUI=Now+2;S.Message=S.Manifest.Characters.IsValidIndex(S.TalkWaitGirl)?OKMsg(TEXT("ui.scene.talk_waits_on_actions"),{{TEXT("name"),S.Manifest.Characters[S.TalkWaitGirl].Name},{TEXT("visible_count"),Visible},{TEXT("total_count"),S.Manifest.Characters.Num()}}):OKMsg(TEXT("ui.scene.apng_ready"), {{TEXT("visible_count"), Visible}, {TEXT("total_count"), S.Manifest.Characters.Num()}});RefreshUI();}
+ if(S.AllReady)S.TalkWaitGirl=INDEX_NONE;
 }
 
 
