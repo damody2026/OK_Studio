@@ -4,8 +4,13 @@
 #include "../OKStreetSocialPresentation.h"
 #include "../OKStreetSocialTopics.h"
 #include "../OKStreetSocialDialogueContext.h"
+#include "../OKReaderText.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+// The words come from the text tables through the rules DLL (OKT/OKMsg). With no scene open nothing opened them, so each
+// comparison of two texts compared two different ids and "saved feedback uses the actual favor delta" had failed since
+// the tables (found 12-02, bug list 4). Open them as the card reader does, in one language.
+static void OKStreetTestOpenText(){OKReaderT(TEXT("ui.saves.load"));OKStreetUseCppLanguage(TEXT("zh-CN"));}
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetExpressionCatalogueTest,
  "OpenKoikatsu.StreetSocial.SourceExpressions",
  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -32,7 +37,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetSocialRulesTest,
  "OpenKoikatsu.StreetSocial.RulesAndRealCatalogue",
  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FOKStreetSocialRulesTest::RunTest(const FString& Parameters){
- TArray<FString> Failures;
+ TArray<FString> Failures;OKStreetTestOpenText();
  OKStreetRunScenarios(Failures);
  // The rules on the real catalogues (lines, branches, farewells, events) are cargo tests: Tools/ok-rules tests/talk_data.rs.
  for(const FString& Failure:Failures)AddError(Failure);
@@ -51,7 +56,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetTalkCandidateEligibilityTest,
  "OpenKoikatsu.StreetSocial.TalkCandidateEligibility",
  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FOKStreetTalkCandidateEligibilityTest::RunTest(const FString& Parameters){
- TArray<FString> Failures;
+ TArray<FString> Failures;OKStreetTestOpenText();
  OKStreetCheckTalkCandidateEligibility(Failures);
  for(const FString& Failure:Failures)AddError(Failure);
  return Failures.IsEmpty();
