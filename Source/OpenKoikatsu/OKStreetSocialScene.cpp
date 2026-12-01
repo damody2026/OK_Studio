@@ -5190,7 +5190,11 @@ void AOKStreetSocialScene::Tick(float Dt){
    // E pressed and nobody was taken: say why for each girl in reach (distance, line of sight, readiness, angle off the view).
    FString Why;for(const auto& Sm:Samples)if(Sm.DistanceCm<OKStreetTalkRangeCm*2.f){const FVector2D Dir=FVector2D(Sm.Offset.X,Sm.Offset.Y).GetSafeNormal();const float Ang=FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(float(FVector2D::DotProduct(Dir,FVector2D(View.Horizontal.X,View.Horizontal.Y))),-1.f,1.f)));Why+=FString::Printf(TEXT(" [slot %d dist=%.0f los=%d ready=%d visible=%d actions=%d queried=%d stale=%d angle=%.0f]"),Sm.Slot,Sm.DistanceCm,Sm.LineOfSightClear?1:0,Sm.Ready?1:0,Sm.Visible?1:0,Sm.ActionsReady?1:0,Sm.Queried?1:0,Sm.Stale?1:0,Ang);}
    UE_LOG(LogTemp,Display,TEXT("Street E refused:%s"),Why.IsEmpty()?TEXT(" nobody within reach"):*Why);
-   const FString Idle=OKT(TEXT("ui.scene.controls_short_hint"));if(S.Message!=Idle)S.Message=Idle; // bound to the message: no rebuild
+   // Beside her and only her actions missing (the whole cast loads and uploads before any girl can talk): say so, and
+   // keep it up over the loading count a few seconds; the controls line told him nothing (bug list 17).
+   const int32 Waiting=OKStreetTalkWaitingOnActions(Samples);
+   if(S.Manifest.Characters.IsValidIndex(Waiting)){S.Message=OKMsg(TEXT("ui.scene.talk_waits_on_actions"),{{TEXT("name"),S.Manifest.Characters[Waiting].Name},{TEXT("visible_count"),Visible},{TEXT("total_count"),S.Manifest.Characters.Num()}});S.NextUI=FMath::Max(S.NextUI,Now+4);RefreshUI();}
+   else{const FString Idle=OKT(TEXT("ui.scene.controls_short_hint"));if(S.Message!=Idle)S.Message=Idle;} // bound to the message: no rebuild
   }
   else if(Current.Selected!=INDEX_NONE||Result.RejectedInteract||Tab){const FString Idle=OKT(TEXT("ui.scene.controls_short_hint"));if(S.Message!=Idle)S.Message=Idle;}
  }

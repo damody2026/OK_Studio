@@ -774,6 +774,23 @@ inline int32 OKStreetSelectTalkCandidateByView(const TArray<FOKStreetTalkCandida
  return Ordered.IsEmpty() ? INDEX_NONE : Ordered[0];
 }
 
+// E refused: the girl in reach who lacks only her actions (OKCrowdRuntimeScene installs every girl's actions at once,
+// after the whole cast is loaded and its GPU bank uploaded), nearest first; INDEX_NONE when none. The street then says
+// so instead of the controls line: E was pressed beside her and nothing told him why (bug list 17, 12-02).
+inline int32 OKStreetTalkWaitingOnActions(const TArray<FOKStreetTalkCandidateSample>& Samples) {
+ int32 Best = INDEX_NONE;
+ float BestDistance = OKStreetTalkRangeCm;
+ for (const FOKStreetTalkCandidateSample& Sample : Samples) {
+  if (Sample.ActionsReady || Sample.DistanceCm >= BestDistance) continue;
+  FOKStreetTalkCandidateSample Ready = Sample;
+  Ready.ActionsReady = true;
+  if (!OKStreetTalkCandidateEligible(Ready)) continue;
+  BestDistance = Sample.DistanceCm;
+  Best = Sample.Slot;
+ }
+ return Best;
+}
+
 inline FString OKStreetTalkCandidateHint(const FString& Name, int32 EligibleCount) {
  if (EligibleCount <= 0 || Name.IsEmpty()) return FString();
  return OKMsg(TEXT("ui.rules.talk_hint"), {{TEXT("name"), Name}, {TEXT("many"), EligibleCount > 1 ? TEXT("yes") : TEXT("no")}});
@@ -2572,6 +2589,17 @@ inline void OKStreetCheckTalkCandidateEligibility(TArray<FString>& Failures) {
  Waiting.Add(Unready);
  Waiting.Add(Sample(2, 200.f, true));
  OKStreetExpect(Failures, !OKStreetTalkCandidateEligible(Unready) && OKStreetSelectTalkCandidate(Waiting) == 2, TEXT("an actions-unready NPC is not the E target"));
+ OKStreetExpect(Failures, OKStreetTalkWaitingOnActions(Waiting) == 1, TEXT("E refused beside a girl whose actions are not installed names her"));
+ TArray<FOKStreetTalkCandidateSample> AllReady;
+ AllReady.Add(Sample(2, 200.f, true));
+ OKStreetExpect(Failures, OKStreetTalkWaitingOnActions(AllReady) == INDEX_NONE, TEXT("nobody waits on actions when every girl in reach is ready"));
+ FOKStreetTalkCandidateSample UnreadyFar = Unready;
+ UnreadyFar.DistanceCm = OKStreetTalkRangeCm + 10.f;
+ FOKStreetTalkCandidateSample UnreadyBlocked = Unready;
+ UnreadyBlocked.LineOfSightClear = false;
+ FOKStreetTalkCandidateSample UnreadyLoading = Unready;
+ UnreadyLoading.Ready = false;
+ OKStreetExpect(Failures, OKStreetTalkWaitingOnActions({UnreadyFar}) == INDEX_NONE && OKStreetTalkWaitingOnActions({UnreadyBlocked}) == INDEX_NONE && OKStreetTalkWaitingOnActions({UnreadyLoading}) == INDEX_NONE, TEXT("only the actions are missing: out of reach, behind a wall or still loading is another reason"));
  FOKStreetTalkCandidateSample Loading = Sample(1, 40.f, true);
  Loading.Ready = false;
  OKStreetExpect(Failures, !OKStreetTalkCandidateEligible(Loading), TEXT("a loading actor is not eligible"));
