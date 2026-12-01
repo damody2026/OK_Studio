@@ -134,7 +134,7 @@
 | observation 展望台 | BUG | OK | 景觀餐廳自己的六項菜單 |
 | ramen 拉麵店 | PARTIAL＋BUG | OK | 自己的菜單（第①批） |
 | jewelry 珠寶飾品 | PARTIAL＋BUG | OK | 自己的菜單，項鍊、手錶可送人 |
-| optician 眼鏡行 | PARTIAL | 部分 | 眼鏡可以讓她試戴、買給她戴（2026-12-01 第三刀，見文末）；太陽眼鏡原作沒有、戴不上，只能送 |
+| optician 眼鏡行 | PARTIAL | 部分 | 眼鏡可以讓她試戴、買給她戴（2026-12-01 第三刀），也能買給自己戴（第四刀，見文末）；太陽眼鏡原作沒有、戴不上，只能送 |
 | phone_shop 手機行 | PARTIAL＋BUG | 部分 | 買得到手機，不能辦門號 |
 | police 派出所 | PARTIAL＋BUG | 部分 | 菜單拿掉、能查遺失物；沒有遺失物系統 |
 | skating 溜冰場 | PARTIAL＋BUG | OK | 租鞋溜一小時 ¥12 |
@@ -157,7 +157,7 @@
 | realty 租屋仲介 | PARTIAL | 部分 | 打開公司 app 的不動產；要先開公司 |
 | supermarket 超市 | PARTIAL | 部分 | 買得到；沒有做飯、日用品沒有用途 |
 | bridal 婚紗禮服店 | PARTIAL | 部分 | 蕾絲手套、婚紗、頭紗可以讓她試穿、買給她穿戴（2026-12-01，見文末）；捧花可送人 |
-| clothing_s10／s30／s46／s94 四間服飾店 | PARTIAL | 部分 | 有菜單與營業時間；衣服要和她說話時幫她挑（用到 AI），他一個人買不了衣服 |
+| clothing_s10／s30／s46／s94 四間服飾店 | PARTIAL | 部分 | 有菜單與營業時間；衣服要和她說話時幫她挑（用到 AI）；每間有一件男裝，他一個人也能「買下穿上」（2026-12-01 第四刀，見文末） |
 
 合計：44 個裡 OK 29、部分 15（服飾店四間算四個）。
 
@@ -213,7 +213,7 @@
 | OK：自己的菜單，一個人買得到（吃掉、進背包或送人） | 31 | aquarium 水族館（禮品）、bbq、beach_house、bookstore、boys_dorm、breakfast、cafe、cafeteria、conveni、crepe、department、drinkshop、fastfood、festival、fruitshop、girls_dorm、hotel（飲料小點；房型要她一起）、izakaya、minshuku（抹茶；房型要她一起）、park（魚飼料）、petshop、restaurant、shrine、snack、sushi、yakiniku、ramen、jewelry、observation、cat_cafe、district_office |
 | OK：打工、讀書、櫃台或公司 | 16 | campus_ad、campus_e1、campus_ee、campus_gate、campus_ib、campus_ma、campus_rb、campus_sports、campus_t1、campus_t2、campus_t4、lecture、library、school（讀書、打工）、lottery（彩券櫃台）、lodge（打工、公司；房型要她一起） |
 | 只能看，或只有和她一起才有意義 | 20 | 景觀點：hill 小山、rooftop 屋頂、xmas_tree 聖誕樹、flower_field 花海、church 教堂、auditorium 禮堂；和她一起的：playground 遊樂場（玩水、打西瓜）、gym_storage 體育倉庫、infirmary 保健室（陪她休息；他沒有生病狀態）、nursery 親子館、nail 美甲、art_room 美術教室、club_room 社團教室、clinic_beauty 醫美、clinic_gyn 婦科（都是給她做的）；通道與設施：四個廁所、civic 市民中心（郵局在 2F，樓裡另有銀行、診所、電影院等；區公所在另一棟 S13） |
-| 部分：做得到一部分，缺的要等狀態系統 | 16 | clothing、clothing_s10、s30、s46、s94、lingerie、swimwear、yukata（衣服是幫她挑的；他沒有自己的衣櫃）、optician 眼鏡（不能戴）、phone_shop 手機（不能辦門號）、police 派出所（沒有遺失物）、post 郵局（不能寄）、bike_shop 單車（不能騎）、realty 仲介（要先開公司）、supermarket 超市（不能做飯）、bridal 婚紗（不能穿戴，禮品可送） |
+| 部分：做得到一部分，缺的要等狀態系統 | 16 | clothing、clothing_s10、s30、s46、s94、lingerie、swimwear、yukata（衣服是幫她挑的；他的衣櫃 2026-12-01 第四刀做了：服飾店、浴衣有男裝，泳裝、內衣原作查不到男款）、optician 眼鏡（不能戴）、phone_shop 手機（不能辦門號）、police 派出所（沒有遺失物）、post 郵局（不能寄）、bike_shop 單車（不能騎）、realty 仲介（要先開公司）、supermarket 超市（不能做飯）、bridal 婚紗（不能穿戴，禮品可送） |
 | **合計** | **113** | |
 
 「部分」那 16 個缺的都在上面「等有狀態系統才能補的」那張表裡；這輪不為它們開新系統。
@@ -583,3 +583,41 @@
 | 讀檔後再進一對一 | 開的仍是原卡 `hayase_yuuka.png` | log；畫面 `shot.0015.png` |
 
 **一對一畫面看不到她，判定靠 log**：城市裡進一對一，鏡頭一開就在大片幾何裡（`shot.0003`–`0009`、`0012`、`0013`、`0015`），換成「背景：灰色」、滾輪拉遠、拖曳轉向都看不到人。**戴原卡時也一樣**（`shot.0012`、`0015`），所以不是頭紗或眼鏡造成的（一開始我懷疑是頭紗畫成巨大，換回原卡比對後排除）。配件有沒有留在身上，這一段是用一對一實際開的卡判定：戴著時開穿戴卡，換回後與讀檔後都開原卡；原卡本身沒有這副眼鏡和頭紗。一對一鏡頭擋住是既有的另一個問題（第一刀也記過），另列，這一刀沒改。
+
+
+## 他的衣櫃：服飾店八間、他戴眼鏡（2026-12-01，狀態計畫第四刀）
+
+**先量清楚男角換卡重載的路徑**（沒照她那條路假設）：
+- 街區的選角 json 第一張 `cards[0]` 就是他（`C:\portable\OpenKoikatsu\output\StreetSocialAPNG\Male01.png`），在人群裡是 slot 0；一對一的男方是 `HighCards[0]`（`AOKInteractionMode::EnterCards`），也從同一份選角清單來。
+- 她換衣服是「改寫選角清單的卡 → 存自動檔 → 重載街區」（`RestartWithSave`）；`ApplyAppearanceToSelection` 原本從第 1 張起改，改成從第 0 張起，他也走同一條路，不另立一份。
+- 衣櫃存在同一個 `ext.wardrobe`，他的鍵是 `player`（她的是穩定 id）；規則、存讀檔、「換回原本的衣服」都共用。
+
+**男裝是查出來的**：原作服裝清單男女共用，上衣以 `Sex` 欄區分（0 男、3 共用），下身沒有 `Sex` 欄。他原卡穿的是七分丈シャツ(男) 等。上架八件（都只給他、不能送）：M1 服飾店白襯衫、西裝褲、燕尾服（上下兩件）；S10 素色 T 恤（0/13）、S30 刺繡外套（0/323）、S46 棒球衫（0/203）、S94 夏威夷衫（0/301）；浴衣租借法被（0/331）。眼鏡行的眼鏡改成兩人都能戴。**查不到的**：泳裝、內衣——原作基礎清單沒有男款，這兩間沒加。
+
+**規則**：男角沒有胸罩與內褲。燕尾服、法被、棒球衫第一次試穿時他身上露出胸罩（他原卡的 clothes2＝1，女用上衣底下是空的才看得到）；`ok-extract` 的 `dress` 對男卡（`sex==0`）把第 2、3 欄清成 0。
+
+**改了什麼**：`ok-extract` restyle 的 `dress` 對男卡清胸罩與內褲（C／E／F 共用）；`ok-rules` 衣櫃認得 `player`，買給自己不給她好感、不寫她的紀錄；目錄加 `for`（her／him／both）；UE 菜單分「買給她」與「買下穿上」，「我的衣服」列他的衣櫃。
+
+**驗證**：`cargo check --release` 與 `--no-default-features` 通過；`cargo test --release --lib` 596 過 0 失敗，新測試把目錄裡給他（him／both）的每一件逐件穿到 Male01 再開卡：上衣／下身都開得出來、沒有胸罩與內褲、眼鏡開得出來；`ok-rules` 367 過；UE 編輯器目標與遊戲 Development 目標（stage conq1201him）建置連結成功。
+
+**實機（-NoCloud，sandbox play1）**，截圖在 `C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261201T102913\control_shots\`（第一輪）與 `C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261201T103656\control_shots\`（第二輪）：
+
+| 驗收 | 結果 | 截圖／證據 |
+|---|---|---|
+| 買之前 | 讀 34 號檔，他穿格子襯衫、背斜背包 | 第一輪 `shot.0001.png` |
+| 一個人在 S10 買 T 恤、穿上 | 扣 ¥79，街區重載，他穿白 T 恤（log `he got men_s10_tee for himself`；重載後開的是 `player-3a7ac5819aea.png`） | 第一輪 `shot.0004.png` |
+| 眼鏡行買眼鏡給自己 | 扣 ¥299，重載後開 `player-ed53533e0ed0.png` | log |
+| 出店、到別的景點 | 到中央公園，T 恤與眼鏡都在 | 第一輪 `shot.0005.png` |
+| 存讀檔 | 存 52、讀 52，仍穿 T 恤、戴眼鏡 | 第一輪 `shot.0006.png` |
+| 穿著進一對一 | 和早瀨優香進一對一：`male_parts=26`（原卡一直是 25：多了眼鏡框與鏡片兩件、少了背包一件） | 第二輪 log `Shared interaction ready … male_parts=26` |
+| 「我的衣服」 | S10 菜單列出 T 恤與眼鏡，按「換回原本的衣服」 | 第二輪 `shot.0003.png` |
+| 換回後到別的景點 | 公園：格子襯衫、斜背包回來，沒有眼鏡；街區重新開的是原卡 `Male01.png` | 第二輪 `shot.0004.png`；log `APNG …Male01.png` |
+| 換回後存讀檔 | 存 53、讀 53，仍是原本的樣子，開的仍是原卡 `Male01.png` | 第二輪 `shot.0005.png`；log |
+| 換回後進一對一 | 讀 54 號檔（換回後存的），和早瀨優香一起喝酒後進一對一：男方開的是原卡 `Male01.png`，`male_parts=25`，和買之前一樣 | `C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261201T105547\` 的 log `Shared interaction ready … male_parts=25`；畫面 `control_shots\shot.0001.png` 看不到人（城市一對一的既有問題） |
+
+**她那邊不受影響**：他買衣服時規則不給她好感、不寫進她的衣櫃；第二輪一對一她開的是她自己的原卡 `hayase_yuuka.png`（log `Wardrobe opened`）。
+
+**看到、沒修的**：
+- **他穿 T 恤時背包不見了**（第一輪 `shot.0004.png`，一對一部件數也少一件）。量到的：背包是配件第 0 欄（掛點 `a_n_back`、`hideCategory` 1），restyle 前後卡上配件欄位沒變、okLc 資源包也在，但開卡時沒有 accessory 部件。原因還沒查到，換回後背包就回來。
+- T 恤下襬底下露出卡其褲腰（第一輪 `shot.0004.png`），是兩件原作服裝疊在一起的樣子，沒改。
+- 一對一畫面在城市裡看不到人（功能清單已記），他的部分照樣用 log 的部件數判定。
