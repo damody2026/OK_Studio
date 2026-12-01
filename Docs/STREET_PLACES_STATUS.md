@@ -618,6 +618,6 @@
 **她那邊不受影響**：他買衣服時規則不給她好感、不寫進她的衣櫃；第二輪一對一她開的是她自己的原卡 `hayase_yuuka.png`（log `Wardrobe opened`）。
 
 **看到、沒修的**：
-- **他穿 T 恤時背包不見了**（第一輪 `shot.0004.png`，一對一部件數也少一件）。量到的：背包是配件第 0 欄（掛點 `a_n_back`、`hideCategory` 1），restyle 前後卡上配件欄位沒變、okLc 資源包也在，但開卡時沒有 accessory 部件。原因還沒查到，換回後背包就回來。
+- ~~**他穿 T 恤時背包不見了**~~（第一輪 `shot.0004.png`，一對一部件數也少一件）。**已修（74162f7d9）**：原因是 `dress` 給新上衣或下裝時呼叫 `off_the_body`，把掛在頭臉以外的配件（她們用配件做外套的規則）一起拿掉，他的斜背包 `acs_body_bag_R`（掛點 `a_n_back`）也在內；先前寫「restyle 前後配件欄位沒變」是量錯了。男卡不走這一步；測試 `his_clothes_open_on_the_male_card` 檢查他原本的配件每件都在。實機 `C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261201T210357\control_shots\shot.0001.png`（穿前）、`shot.0002.png`（S10 穿上 T 恤，背包還在）。
 - T 恤下襬底下露出卡其褲腰（第一輪 `shot.0004.png`），是兩件原作服裝疊在一起的樣子，沒改。
 - 一對一畫面在城市裡看不到人（功能清單已記），他的部分照樣用 log 的部件數判定。
