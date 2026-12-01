@@ -189,7 +189,33 @@ T:case("too_little_commit_still_says_so", function(t)
   t:eq(code, 2); t:contains(out, "only 44 GB commit free, need 37 + 8 left over")
 end)
 
--- editor locks (may-build) ------------------------------------------------------------------------------------------- Run from the project root, so the caller's checkout is this one.
+-- A waiter reads the settings every round (2026-12-02: one started before the threshold changed kept the old value and
+-- blocked everyone behind it until it was restarted). The script is copied so the test can change a setting while a
+-- claim --wait runs from it.
+T:case("a_running_waiter_uses_a_changed_threshold_on_its_next_round", function(t)
+  local copy = ROOT .. "\\slot_copy.lua"
+  local src = assert(io.open(SLOT, "rb")); local text = src:read("a"); src:close()
+  local function write(s) local h = assert(io.open(copy, "wb")); h:write(s); h:close() end
+  write(text)
+  local env = 'set "OK_UNREAL_SLOTS=' .. ROOT .. '" && set "OK_UNREAL_SLOTS_FAKE=free=40 starts=" && set "OK_UNREAL_SLOTS_POLL_S=1" && '
+  -- os.execute, not popen: a popen would wait for the background waiter to close the pipe
+  os.execute('start "" /b cmd /c "' .. env .. '"' .. LUA .. '" "' .. copy .. '" claim c-w "x" --wait >"' .. ROOT .. '\\w.out" 2>"' .. ROOT .. '\\w.err""')
+  local function wait_for(f, s, secs)
+    local d = os.time() + secs
+    repeat local v = get(f) or ""; if v:find(s, 1, true) then return v end; sh("ping -n 2 127.0.0.1 >nul") until os.time() > d
+    return get(f) or ""
+  end
+  t:contains(wait_for("w.err", "need 37 + 8", 30), "waiting: only 40 GB commit free, need 37 + 8")
+  t:falsy((get("w.out") or ""):find("slot", 1, true), "40 < 45: not granted yet")
+  write((text:gsub("local RESERVE_GB = 8", "local RESERVE_GB = 2", 1)))
+  local got = wait_for("w.out", "slot1", 30)
+  -- whatever happened, end the waiter: its next round answers "slot9" and it leaves
+  if not got:find("slot1", 1, true) then write('io.write("slot9\\n") os.exit(0)\n'); wait_for("w.out", "slot9", 10) end
+  t:contains(got, "slot1", "granted once the reserve changed under the running waiter")
+end)
+
+-- editor locks (may-build) -----------------------------------------------------------------------------------------
+-- Run from the project root, so the caller's checkout is this one.
 local HERE = ok.path.abs("."):gsub("\\", "/")
 local function editor(min_ago, project) return pstamp(NOW - min_ago * 60) .. "@" .. project end
 

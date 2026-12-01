@@ -567,28 +567,52 @@ local function try_claim(agent, note, need_gb)
   return with_lock(function() return try_claim_locked(agent, note, need_gb) end)
 end
 
-local function claim(agent, note, wait, need_gb)
-  local me = wait and self_process() or nil
+-- One attempt: the slot taken (exit 0, "slotN") or why not (exit 2, "queued: …"). `me` ("pid start") is the waiter
+-- whose queue entry this is (claim --wait), nil for a one-shot claim; `last_why` is kept in the entry until replaced.
+local function claim_once(agent, note, me, need_gb, last_why)
+  enqueue(agent, note, me, need_gb, last_why)
+  local i, why = try_claim(agent, note, need_gb)
+  if i then
+    -- the queue entry may already be gone (another session cleaned the queue); the slot is ours either way
+    pcall(path.remove, queue_file(agent))
+    local _, text = owner(i)
+    local lent = tonumber((text or ""):match("%[until=(%d+)%]"))
+    io.write("slot", i, lent and (" (lent: an exclusive claim waits; give it back by " .. os.date("%H:%M", lent) .. ", yield says when)") or "", "\n")
+    return 0
+  end
+  why = why or "no reason given"
+  enqueue(agent, note, me, need_gb, why)
+  io.write("queued: ", why, "\n")
+  return 2
+end
+
+-- claim --wait runs each attempt in a fresh process of this script (claim-once), so every poll reads the thresholds,
+-- MAX_UNREAL, MAX_HOLD_MIN, the ranks and the code as they are now. A waiter used to keep what it read at start for its
+-- whole life (2026-12-02: after the commit threshold changed, every waiter had to be restarted, and one still on the old
+-- value blocked everyone queued behind it). need_arg: --need-gb as given (nil: the default each round reads).
+local function claim_wait(agent, note, need_arg)
+  local me = self_process()
+  local lua = arg[-1] or ARBITER_LUA
   local last_why
   while true do
-    enqueue(agent, note, me, need_gb, last_why)
-    local i, why = try_claim(agent, note, need_gb)
-    if i then
-      -- the queue entry may already be gone (another session cleaned the queue); the slot is ours either way
-      pcall(path.remove, queue_file(agent))
-      local _, text = owner(i)
-      local lent = tonumber((text or ""):match("%[until=(%d+)%]"))
-      io.write("slot", i, lent and (" (lent: an exclusive claim waits; give it back by " .. os.date("%H:%M", lent) .. ", yield says when)") or "", "\n")
-      return 0
-    end
-    why = why or "no reason given"
-    if not wait then enqueue(agent, note, me, need_gb, why); io.write("queued: ", why, "\n"); return 2 end
-    -- Say why it waits, each time the reason changes (stderr: stdout is the "slotN" answer scripts read), and keep it in
-    -- the queue entry for status.
-    if why ~= last_why then io.stderr:write("waiting: ", why, "\n"); io.stderr:flush(); enqueue(agent, note, me, need_gb, why) end
+    local argv = { lua, SELF, "claim-once", agent, note, "--me", me or "-", "--last-why", last_why or "-" }
+    if need_arg then argv[#argv + 1] = "--need-gb"; argv[#argv + 1] = tostring(need_arg) end
+    if LANE then argv[#argv + 1] = "--lane"; argv[#argv + 1] = LANE end
+    local r = proc.run(argv, { capture = true })
+    local out = r.stdout or ""
+    if r.code == 0 and out:match("^slot%d") then io.write(out); return 0 end
+    local why = out:match("queued: ([^\n]+)") or ((r.stderr or ""):gsub("%s+$", ""):match("[^\n]+$")) or ("claim-once exit " .. tostring(r.code))
+    -- Say why it waits, each time the reason changes (stderr: stdout is the "slotN" answer scripts read).
+    if why ~= last_why then io.stderr:write("waiting: ", why, "\n"); io.stderr:flush() end
     last_why = why
-    proc.run({ "cmd", "/c", "ping", "-n", "21", "127.0.0.1" }, { capture = true })
+    local pause = tonumber(os.getenv("OK_UNREAL_SLOTS") and os.getenv("OK_UNREAL_SLOTS_POLL_S") or "") or 20
+    proc.run({ "cmd", "/c", "ping", "-n", tostring(pause + 1), "127.0.0.1" }, { capture = true })
   end
+end
+
+local function claim(agent, note, wait, need_gb, need_arg)
+  if wait then return claim_wait(agent, note, need_arg) end
+  return claim_once(agent, note, nil, need_gb, nil)
 end
 
 local function release(agent)
@@ -746,11 +770,15 @@ end
 
 local function main()
   local cmd, agent = arg[1], arg[2]
-  local rest, wait, need_gb = {}, false, DEFAULT_NEED_GB
+  local rest, wait, need_gb, need_arg = {}, false, DEFAULT_NEED_GB, nil
+  local me, last_why
   local i = 3
   while i <= #arg do
     if arg[i] == "--wait" then wait = true
-    elseif arg[i] == "--need-gb" then i = i + 1; need_gb = tonumber(arg[i]) or error("--need-gb <GB>", 0)
+    elseif arg[i] == "--need-gb" then i = i + 1; need_gb = tonumber(arg[i]) or error("--need-gb <GB>", 0); need_arg = need_gb
+    -- claim-once only (what claim --wait passes each round): the waiter's "pid start" and its last reason, "-" for none
+    elseif arg[i] == "--me" and cmd == "claim-once" then i = i + 1; me = arg[i] ~= "-" and arg[i] or nil
+    elseif arg[i] == "--last-why" and cmd == "claim-once" then i = i + 1; last_why = arg[i] ~= "-" and arg[i] or nil
     elseif arg[i] == "--lane" then i = i + 1
       LANE = (arg[i] or ""):match("^[%w%-_]+$") or error("--lane <name>: letters, digits, - or _", 0)
     else rest[#rest + 1] = arg[i] end
@@ -763,7 +791,8 @@ local function main()
     error("the agent name comes first and takes no flag: claim <agent> \"<what for>\" [--wait] [--need-gb N] [--lane <name>]", 0)
   end
   if agent and not agent:match("^[%w%-_]+$") then error("agent name: letters, digits, - or _", 0) end
-  if cmd == "claim" and agent then os.exit(claim(agent, note, wait, need_gb))
+  if cmd == "claim" and agent then os.exit(claim(agent, note, wait, need_gb, need_arg))
+  elseif cmd == "claim-once" and agent then os.exit(claim_once(agent, note, me, need_gb, last_why))
   elseif cmd == "release" and agent then os.exit(release(agent))
   elseif cmd == "yield" and agent then
     -- A lent slot goes back at its [until=] even if the exclusive waiter is not yet first in line.
