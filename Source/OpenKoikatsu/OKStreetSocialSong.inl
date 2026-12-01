@@ -581,8 +581,11 @@ bool AOKStreetSocialScene::SongCameraShot(double Now,float Dt,FVector& Location,
  // The angle: 35 degrees off her front on the side away from him; when a wall or a shelf there would push the camera
  // in on her (in a room it came down to her waist), the nearest other angle around her that has the room, else the one
  // with the most. Checked twice a second, and only a clearly better angle is taken (no hunting back and forth).
+ // People are in the way too, him among them (OKStreetPersonAlong): only she is framed.
+ const TArray<int32> Framed{G.Girl};
  auto Room=[&](float Yaw){const FVector To=Focus+Facing.RotateAngleAxis(Yaw,FVector::UpVector)*WantDistance+FVector(0,0,8);FHitResult H;
-  return GetWorld()->SweepSingleByChannel(H,Focus,To,FQuat::Identity,ECC_WorldStatic,FCollisionShape::MakeSphere(8),Query)?float(FVector::Dist(Focus,H.Location)):WantDistance;};
+  const float Wall=GetWorld()->SweepSingleByChannel(H,Focus,To,FQuat::Identity,ECC_WorldStatic,FCollisionShape::MakeSphere(8),Query)?float(FVector::Dist(Focus,H.Location)):WantDistance;
+  return FMath::Min(Wall,OKStreetPersonAlong(this,S,Focus,To,Framed));};
  if(Fresh){G.CamYaw=Side*35.f;G.CamCheckAt=0;}
  if(Now>=G.CamCheckAt){G.CamCheckAt=Now+.5;float Have=Room(G.CamYaw);
   if(Have<WantDistance*.8f)for(const float Off:{0.f,20.f,-20.f,45.f,-45.f,70.f,-70.f,100.f,-100.f,140.f,-140.f,180.f}){const float Yaw=Side*35.f+Side*Off;const float R=Room(Yaw);
@@ -592,6 +595,7 @@ bool AOKStreetSocialScene::SongCameraShot(double Now,float Dt,FVector& Location,
  const FVector Clear=GetWorld()->SweepSingleByChannel(Hit,Focus,Wanted,FQuat::Identity,ECC_WorldStatic,FCollisionShape::MakeSphere(8),Query)?Hit.Location:Wanted;
  if(Fresh&&S.Camera.IsValid())G.CameraAt=S.Camera->GetActorLocation();
  G.CameraAt=FMath::Lerp(G.CameraAt,Clear,1.f-FMath::Exp(-2.5f*FMath::Max(Dt,0.f)));
+ OKStreetLogSubjectSeen(TEXT("song"),G.Girl,OKStreetSubjectSeen(this,S,G.CameraAt,G.Girl,Framed));
  Location=G.CameraAt;return true;
 }
 

@@ -3499,6 +3499,43 @@ static FTransform OKStreetPhonePartTransform(const FTransform& Hand,int32 Part){
 #include "OKStreetSocialLiveTalk.inl"
 // Defined in OKStreetSocialMind.inl; the earlier .inl files use it too.
 static int64 OKStreetMindNow(const FOKStreetSceneState& S);
+
+// People in the way of a shot: the cameras' room checks swept walls and furniture only, and people were nothing to them.
+// While 惠惠 sang in the dorm lounge the angle turned to for room put him between the lens and her; standing alone by the
+// cafe counter, 雷电将军 stood between the lens and him (12-02). Everyone not framed counts (him as character 0, the
+// heroines shown): 40 cm round where they stand, up to 175 cm. 1: people count for nothing again (before 12-02).
+static TAutoConsoleVariable<int32> CVarOKStreetCameraIgnoresPeople(TEXT("ok.Street.CameraIgnoresPeople"),0,TEXT("1: the street and song cameras do not count people as in the way (before 12-02)"));
+static FVector OKStreetPersonFeet(const FOKStreetSceneState& S,int32 C){return C==0?S.Male:S.Agents[C-1].Position;}
+static bool OKStreetPersonShown(AActor* Owner,const FOKStreetSceneState& S,int32 C){
+ if(C==0)return true;if(!S.Agents.IsValidIndex(C-1))return false;FOKRuntimeCharacterStatus St;return OKGetCrowdRuntimeCharacterStatus(Owner,C,St)&&St.Visible;}
+// How far from From toward To the first person not framed stands in the way (FLT_MAX: nobody).
+static float OKStreetPersonAlong(AActor* Owner,const FOKStreetSceneState& S,const FVector& From,const FVector& To,const TArray<int32>& Framed){
+ if(CVarOKStreetCameraIgnoresPeople.GetValueOnGameThread()!=0)return FLT_MAX;
+ const FVector D=To-From;const float Len2=float(D.SizeSquared2D());if(Len2<1.f)return FLT_MAX;float Best=FLT_MAX;
+ for(int32 C=0;C<=S.Agents.Num();++C){if(Framed.Contains(C)||!OKStreetPersonShown(Owner,S,C))continue;const FVector Feet=OKStreetPersonFeet(S,C);
+  const float U=FMath::Clamp(float(((Feet-From)|FVector(D.X,D.Y,0))/Len2),0.f,1.f);const FVector P=From+D*U;
+  if(FVector::DistSquared2D(P,Feet)>40.f*40.f||P.Z<Feet.Z||P.Z>Feet.Z+175.f)continue;
+  Best=FMath::Min(Best,FMath::Max(float(FVector::Dist(From,P))-40.f,0.f));}
+ return Best;
+}
+// Of the one framed (Subject), how many of three points (60, 100, 140 cm up) the lens sees past the people not framed:
+// the count the playthrough checks read from the log (OKStreetLogSubjectSeen), not a look at the picture.
+static int32 OKStreetSubjectSeen(AActor* Owner,const FOKStreetSceneState& S,const FVector& Lens,int32 Subject,const TArray<int32>& Framed){
+ if(Subject<0||Subject>S.Agents.Num())return 3;int32 Seen=0;const FVector Feet=OKStreetPersonFeet(S,Subject);
+ for(const float Z:{60.f,100.f,140.f}){const FVector At=Feet+FVector(0,0,Z);bool Hidden=false;
+  const FVector D=At-Lens;const float Len2=float(D.SizeSquared2D());
+  for(int32 C=0;C<=S.Agents.Num()&&!Hidden&&Len2>=1.f;++C){if(Framed.Contains(C)||!OKStreetPersonShown(Owner,S,C))continue;const FVector P2=OKStreetPersonFeet(S,C);
+   const float U=float(((P2-Lens)|FVector(D.X,D.Y,0))/Len2);if(U<=0.f||U>=1.f)continue;const FVector P=Lens+D*U;
+   Hidden=FVector::DistSquared2D(P,P2)<=30.f*30.f&&P.Z>=P2.Z&&P.Z<=P2.Z+175.f;}
+  Seen+=!Hidden;}
+ return Seen;
+}
+static void OKStreetLogSubjectSeen(const TCHAR* Shot,int32 Subject,int32 Seen){
+ // Each shot remembers its own last count: the street and song shots both run every frame, one shared last value
+ // changed every frame and the line was logged 60 times a second.
+ static TMap<FString,int32> Last;const int32 Now=Subject*10+Seen;if(const int32* Was=Last.Find(Shot);Was&&*Was==Now)return;Last.Add(Shot,Now);
+ UE_LOG(LogTemp,Display,TEXT("Street camera: %s shot sees %d/3 of character %d past the people in front"),Shot,Seen,Subject);
+}
 #include "OKStreetSocialBooks.inl"
 #include "OKStreetSocialOuting.inl"
 #include "OKStreetSocialTransit.inl"
@@ -5100,6 +5137,8 @@ void AOKStreetSocialScene::Tick(float Dt){
   // He alone, standing still, counts too: loaded into the classroom the lens stopped at the desks behind him and the view
   // was his shirt (bug list 8, 12-01). Walking it is not asked (the view follows where he goes).
   const bool LensAlone=LensWith==INDEX_NONE&&S.Target==INDEX_NONE&&S.Pair.Partner==INDEX_NONE&&FPlatformTime::Seconds()-StillSince>.5;
+  // Who the shot is of: him, and her when it is for the two of them; anyone else in the way is in the way.
+  TArray<int32> LensFramed{0};if(LensWith!=INDEX_NONE)LensFramed.Add(LensWith);
   if(OKStreetCityMode()&&(LensAlone||LensWith!=INDEX_NONE&&S.Agents.IsValidIndex(LensWith-1))){static float Turn=0.f;static int32 For=INDEX_NONE;
    // A photo and the talk after it are framed differently: the turn the photo at the S10 shop's mirror needed put the talk's
    // view behind the fitting room's door frame.
@@ -5126,6 +5165,8 @@ void AOKStreetSocialScene::Tick(float Dt){
       // office's table 10 cm, and both counted as in the way all round.
       Room=&Seen.Add(Key,OKStreetLensRoom(this,Focus,W,Bodies,S.Pair.Partner!=INDEX_NONE&&S.Pair.Conversation()?-15.f:140.f));UE_LOG(LogTemp,Display,TEXT("Street camera: seen room toward yaw %.0f: %.0f cm (wanted %.0f; view yaw %.0f, pair yaw %.0f)"),S.Yaw+T,*Room==FLT_MAX?-1.f:*Room,float(FVector::Dist(Focus,W)),S.Yaw,S.Pair.Yaw);}
      const float Clear=*Room-30.f;if(Clear<FVector::Dist(Focus,Out))Out=Focus+(W-Focus).GetSafeNormal()*FMath::Max(Clear,40.f);}
+    // Someone not in the shot standing on the way (雷电将军 between the lens and him at the cafe counter, 12-02).
+    {const float Person=OKStreetPersonAlong(this,S,Pivot,Out,LensFramed);if(Person<FVector::Dist(Pivot,Out)){Out=Pivot+(Out-Pivot).GetSafeNormal()*FMath::Max(Person,40.f);Tried+=TEXT(" person");}}
     // A prop without collision (the Christmas tree: the photo's view was all branches) counts as no room at all.
     if(OKStreetBlockedPoint(Out,10.f)){Tried+=TEXT(" blocked");return 0.f;}Tried+=FString::Printf(TEXT(" -> %.0f;"),float(FVector::Dist(Pivot,Out)));return float(FVector::Dist(Pivot,Out));};
    FVector Best;float Room=Try(Turn,Best);
@@ -5150,6 +5191,7 @@ void AOKStreetSocialScene::Tick(float Dt){
    const FVector Lift(0,0,Height-RawZ);Shot=Pivot+Lift+Along*Reach;Focus+=Lift;
    {static double Logged=0;if(Reach<120.f&&FPlatformTime::Seconds()-Logged>2){Logged=FPlatformTime::Seconds();UE_LOG(LogTemp,Display,TEXT("Street camera: close to him: %.0f cm (room found %.0f, lift %.0f)"),Reach,Free,Height-RawZ);}}}
   S.Camera->SetActorLocation(Shot);S.Camera->SetActorRotation((Focus-S.Camera->GetActorLocation()).Rotation());
+  if(OKStreetCityMode()&&(LensAlone||LensWith!=INDEX_NONE))OKStreetLogSubjectSeen(TEXT("street"),0,OKStreetSubjectSeen(this,S,Shot,0,LensFramed));
    // Right in front of the lens (in the lift she stood between the camera and him, under a metre from it: her back and
    // hair filled the view): she is left out of the view until the camera has room again; her portrait still shows her.
    // Not him (he is who is walked). Only for the street's own follow camera: the scene's shots hide what is in their way
