@@ -8699,7 +8699,7 @@ void AKKPreviewActor::PublishFlexScene()
 		const FMatrix WorldToSkel = (Map * World.ToMatrixWithScale()).Inverse();
 		TSet<const UPrimitiveComponent*> Seen;
 		int32 NoSimple = 0, Holding = 0;
-		// Her joints in skeleton space: a box holding most of them is a floor or a building she stands in, not furniture.
+		// Her joints in skeleton space: a box holding any of them is a floor or a building she stands in, or a thing through her, not furniture.
 		// The city's merged blocks have one convex hull each, a box of 100 x 150 m round the shop she stood in; her cloth
 		// was pushed out to its faces and the one-on-one's whole picture was her skirt stretched over 100 m (ramen shop,
 		// 2026-12-01).
@@ -8738,9 +8738,11 @@ void AKKPreviewActor::PublishFlexScene()
 					const FVector L = FQuat(S.Rotation).UnrotateVector(P - FVector(S.Center));
 					if (FMath::Abs(L.X) <= Len.X && FMath::Abs(L.Y) <= Len.Y && FMath::Abs(L.Z) <= Len.Z) ++Inside;
 				}
-				// Or one over 4 m that holds any of them: a man taller than the block's top had most of himself above it, the box
-				// stayed in and his cloth went over the block's top.
-				if (SkelPoints.Num() && (Inside * 2 > SkelPoints.Num() || (Inside > 0 && Len.GetMax() > 2.))) { ++Holding; return; }
+				// Any box one of their joints is in: the cloth cannot be kept out of a thing that goes through them. A man taller
+				// than the block's top had most of himself above it and his cloth went over its top; at the optician a panel
+				// 2 cm thick stood through her middle and her hair and veil were pushed out to its faces, a dark sheet over her
+				// face (2026-12-01). What she sits or leans on has her joints outside it.
+				if (Inside > 0) { ++Holding; return; }
 				Shapes.Add(S);
 			};
 			const FKAggregateGeom& Geom = Setup->AggGeom;
