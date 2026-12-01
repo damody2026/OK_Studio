@@ -555,7 +555,8 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
  let r:J=serde_json::from_slice(&crate::gamefs::read(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
  // The street's clinics and salon: a copy of her card with someone else's face shape and/or dyed hair (properties::restyle).
  // No game root or cache: the card alone. Request: card, output, donor (a card path, optional), hair_rgb ("#rrggbb", optional),
- // dress ([{outfit, part, id, color}], the shops' clothes, properties::dress; outfit -1 is `outfit`, the one she goes out in).
+ // dress ([{outfit, part, id, color}], the shops' clothes, or [{outfit, accessory, id, parent, colors}], their accessories,
+ // properties::dress; outfit -1 is `outfit`, the one she goes out in).
  // Whether the salon can dye this card's hair (hair_dye.rs). Request: card.
  if text(&r,"action")?=="hair_dyeable"{
   let card=Path::new(text(&r,"card")?);let session=crate::session::open(&crate::oklib::root_for_card(root,Some(card)),Some(card),0)?;
@@ -568,10 +569,16 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
    let c=|i:usize|u8::from_str_radix(&h[i..i+2],16).map(|v|v as f32/255.0).map_err(|_|"顏色格式錯誤".to_string());Ok([c(0)?,c(2)?,c(4)?])};
   let rgb=match r["hair_rgb"].as_str().filter(|h|!h.is_empty()){Some(h)=>Some(hex(h)?),None=>None};
   let mut out=properties::restyle(&card,donor.as_deref(),rgb)?;
-  if let Some(list)=r["dress"].as_array(){let worn=r["outfit"].as_u64().unwrap_or(0) as usize;let mut pieces=Vec::new();
-   for p in list {let outfit=p["outfit"].as_i64().filter(|o|*o>=0).map_or(worn,|o|o as usize);let color=match p["color"].as_str().filter(|c|!c.is_empty()){Some(c)=>Some(hex(c)?),None=>None};
+  if let Some(list)=r["dress"].as_array(){let worn=r["outfit"].as_u64().unwrap_or(0) as usize;let (mut pieces,mut accessories)=(Vec::new(),Vec::new());
+   for p in list {let outfit=p["outfit"].as_i64().filter(|o|*o>=0).map_or(worn,|o|o as usize);
+    // An accessory: {outfit, accessory (its category 121..130), id, parent, colors ([[r,g,b,a]...], optional)}.
+    if let Some(category)=p["accessory"].as_i64(){
+     let colors=p["colors"].as_array().map(|l|l.iter().map(|c|{let v:Vec<f32>=c.as_array().map(|a|a.iter().filter_map(|x|x.as_f64()).map(|x|x as f32).collect()).unwrap_or_default();
+      if v.len()!=4{Err("配件顏色要四個數".to_string())}else{Ok([v[0],v[1],v[2],v[3]])}}).collect::<Result<Vec<_>,_>>()).transpose()?.unwrap_or_default();
+     accessories.push(properties::Accessory{outfit,category:category as i32,id:p["id"].as_i64().ok_or("缺少配件編號")? as i32,parent:p["parent"].as_str().ok_or("缺少配件掛點")?.to_string(),colors});continue;}
+    let color=match p["color"].as_str().filter(|c|!c.is_empty()){Some(c)=>Some(hex(c)?),None=>None};
     pieces.push((outfit,p["part"].as_u64().ok_or("缺少服裝部位")? as usize,p["id"].as_i64().ok_or("缺少服裝編號")? as i32,color));}
-   out=properties::dress(&out,&pieces)?;}
+   out=properties::dress(&out,&pieces,&accessories)?;}
   let output=Path::new(text(&r,"output")?);if let Some(dir)=output.parent(){std::fs::create_dir_all(dir).map_err(|e|e.to_string())?;}
   std::fs::write(output,&out).map_err(|e|e.to_string())?;
   return Ok(json!({"valid":true,"output":output.to_string_lossy(),"bytes":out.len()}));
