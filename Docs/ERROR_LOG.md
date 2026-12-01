@@ -8857,3 +8857,11 @@ C037 實測：`okId` 前後一致（`6efd50c6…0075`），嚴格開卡 ok。
 `found=false`）。24 張沒印出 `FACECREATE` 的是**用不到 create 那條路**（開卡都是過的），不是沒量到。
 **掃描腳本做了反面測試**：把 `OK_DEBUG_FACE_CREATE` 關掉重跑要報 `NOLINE`——第一版漏了 `proc.run` 的
 `capture`，129 張會全部假報「沒問題」，就是這道 guard 擋下來的。
+
+## 2026-12-01：slot 兩個都空、隊首等了十分鐘，被我誤判成「同名重複 claim」
+
+**現象**：23:10–23:20 slot1、slot2 都空，c-conquest 排隊首，`claim --wait` 一直沒領到，後面的 f-yvonne 也在等。
+**我做錯的**：看到自己同名掛著兩個 `claim --wait` 進程，就推成「重複 claim 互卡」，還跟協調者說「殺掉重複的之後馬上領到」——其實那兩個進程是 23:20 自己領到才結束的，因果是我編的，後來自己收回。
+**真正的成因**：claim 預設要 35 GB commit 再留 25 GB（共 60 GB）。那段時間可用 commit 只有 51–58 GB，誰都領不到；23:20 升到 63 GB 才授予。一次性 `claim`（不帶 `--wait`）一問就回 `queued: only 48 GB commit free, need 35 + 25 left over`。
+**修正**：e26ca4037——沒領到的原因寫進佇列檔、`status` 印 `[waiting: 原因]`，commit 不夠時直接寫 no claim is granted now；佇列檔 30 分鐘沒刷新就刪掉（僵屍項）。
+**教訓**：slot 等不到，先跑一次不帶 `--wait` 的 `claim` 讀它的理由，再下結論；不要從「我有兩個進程」這種同時出現的事推因果。
