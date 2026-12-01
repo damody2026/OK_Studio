@@ -26,6 +26,10 @@
 - **每一支 smoke 測都要有反面測試**：把它依賴的某個散檔搬走、確認那一步真的 FAIL，再放回去。
   沒做過反面測試的檢查，不知道它測不測得出來（2026-11-28：少了 `effects.json`，OK Studio 照樣起得來、
   item 目錄照樣是滿的，只有效果清單空了）。
+  反面測試不只是確認「測得出來」，還要確認**守門方式本身選對了**：圖守不住的東西要改用計數或別的證據，
+  不要因為兩張圖一樣就以為過了（2026-12-01：毒化 shader 名字後畫面仍 pixel-identical，
+  因為錯掉的名字問的是鏡頭外的 shader 家族，守門只能靠計數）。判顏色、判細部件在不在，
+  一律看原尺寸圖，縮圖只用來挑哪幾張要看原圖（同日：縮圖裡白膝襪和淺色腿分不出來，誤報成缺件）。
 - **共用工作樹**：其他 session 可能同時改同一批檔案，只提交自己的 hunk。
 - **不能讓別組編譯失敗**：C／E／F 三組共用 `Tools/ok-extract`、`Tools/ok-rules`、`Plugins/`、`Source/`，任何一組的改動讓另一組編譯或連結失敗都是重大 bug，最優先修。改到這些共用程式碼（含 `Cargo.toml`／`Cargo.lock`、`.Build.cs`）的提交，提交前除了 `cargo check`（Rust 另跑 `--no-default-features`，那是 `build-release.cmd` 給 Unreal 的版本），還要實際建置會連結它的 Unreal 目標（遊戲 `OpenKoikatsu` Development 與編輯器）並確認連結成功。
 - **開卡不做每張卡的快取、不讀整棵 mods 樹**（使用者的硬規定，[Docs/CARD_OPEN_PERF_20261117.md](Docs/CARD_OPEN_PERF_20261117.md) 第十節）：開卡永遠是冷讀取，效能要從冷讀取本身省；卡片沒錄到的 mod 答案走基礎庫的 `mods_index.db` 點查詢，不去掃全部 zipmod。共用資源的快取可以，不行的是針對每張卡的快取。
