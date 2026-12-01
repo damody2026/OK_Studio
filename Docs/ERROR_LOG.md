@@ -2,6 +2,27 @@
 
 這份紀錄供 `HANDOFF2.md` 的實作與驗證使用。每次出現錯誤、視覺退步或錯誤推論，當次增列一筆：寫明變更、可重現的症狀、已證實與仍待查的原因、回退／修正、下一次試驗前的檢查。未證實的原因不得寫成結論；保留診斷圖片與 log 路徑。正式截圖只放在 `Saved/Screenshots` 根目錄，失敗圖放 `Saved/DebugShots`。
 
+## 2026-12-02　遊戲根目錄模式不照 MigrateAll 找 GUID（同一張卡，兩條解析路徑給相反答案）
+
+**症狀**：
+- 原作卡 C046～C049 的 `kks.trial.clothes`（105/307）：
+  - 給遊戲根目錄掃：報「沒裝」，穿原版同 id 的物件（替身）。
+  - 只給 mods 資料夾（走基礎庫索引）：查得到。
+
+**成因**：
+- 遊戲的 `kks.backport.clothes.zipmod` 在 manifest 裡宣告 `<info migrationType="MigrateAll" guidOld="kks.trial.clothes"/>`。Sideloader 會把舊 GUID 交給宣告它的這個封包。
+- 基礎庫索引有照做：`modsindex::guid_archive` 查不到時改走 `migrated_archive`。
+- 樹掃描沒有照做：沒有索引時走 `find_guids_wanted`，只比對每個封包自己的 `<guid>`，不看 MigrateAll。舊 id 於是「沒有封包宣告」，落到原版同 id 的物件，也就是靜默替身。
+- 這張卡畫出來剛好是同一件（那個 id 在 backport 裡就是同名物件），但別的 MigrateAll id 不保證。
+
+**修正**：`mods.rs`。
+- 新增 `tree_migrated_archive`：樹裡第一個宣告 MigrateAll 的封包；任一封包 StripAll 同一個 id 就不放（同 native MigrateData）。
+- 樹掃描找不到的 GUID 改問它。
+- 每個 zip 的 manifest 只讀一次：StripAll 與 MigrateAll 一起記在 `zip_memo("migrations")`。
+- 開關：`OK_TREE_MIGRATE_ALL=0`。
+- 守門測：`mods::migration_tests::tree_scan_places_a_migrate_all_legacy_guid`（最小重現：兩個封包，一個 MigrateAll，一個 StripAll）。通過；開關關掉會 FAIL。
+- 實卡：遊戲根目錄模式掃 32 張原作卡，替身從 C046～C049 加 C092 變成只剩 C092，與基礎庫模式一致。關掉開關又回來。
+
 ## 2026-12-02（更正）　讀卡器的 LUT 是對的；錯的是「原作 Studio 參考圖」沒有經過 Studio 的調色
 
 **下面那條「LUT 把暗色壓黑」的結論是錯的，保留原文只為留下錯誤的前提。**

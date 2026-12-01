@@ -802,8 +802,8 @@ pub(crate) fn lookup_entry(
         let hit = cat.get_slot(category_no, slot, local_slot).cloned();
         if std::env::var("OK_DIAG").is_ok() {
             eprintln!(
-                "ok-extract: lookup guid={guid} cat={category_no} slot={slot} local={local_slot} zip_hit={:?}",
-                hit.as_ref().map(|e| (&e.name, &e.main_data, &e.main_ab))
+                "ok-extract: lookup guid={guid} cat={category_no} slot={slot} local={local_slot} zip_hit={:?} zip={}",
+                hit.as_ref().map(|e| (&e.name, &e.main_data, &e.main_ab)), zp.display()
             );
         }
         if let Some(e) = hit {
