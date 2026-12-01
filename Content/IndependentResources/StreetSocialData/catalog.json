@@ -8182,8 +8182,8 @@
   {
    "id": "opt_glasses",
    "place": "optician",
-   "name": "\u96b1\u5f62\u773c\u93e1\uff08\u6708\u62cb\uff09",
-   "category": "goods",
+   "name": "\u773c\u93e1\uff08\u914d\u4e00\u526f\uff0c\u542b\u9a57\u5149\uff09",
+   "category": "clothes",
    "price": {
     "": 299
    },
@@ -8194,7 +8194,8 @@
    "effects": {},
    "giftable": false,
    "consumable": false,
-   "floor": 4
+   "floor": 4,
+   "clothes": {"parts": [], "accessories": [{"category": 123, "id": 1, "parent": "a_n_megane", "colors": [[0.12, 0.1, 0.1, 1.0], [0.765, 0.765, 0.765, 1.0], [0.5, 0.5, 0.5, 1.0], [0.0, 0.164, 0.196, 0.197]]}], "outfit": -1, "color": ""}
   },
   {
    "id": "sm_bento",
@@ -8356,7 +8357,7 @@
    "id": "br_veil",
    "place": "bridal",
    "name": "\u982d\u7d17",
-   "category": "gift",
+   "category": "clothes",
    "price": {
     "": 320
    },
@@ -8368,8 +8369,9 @@
    "prop": "bag",
    "options": [],
    "effects": {},
-   "giftable": true,
-   "consumable": false
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [], "accessories": [{"category": 122, "id": 79, "parent": "a_n_headtop", "colors": [[0.98, 0.98, 0.98, 1.0], [0.956, 0.956, 0.956, 1.0], [1.0, 0.994, 0.971, 1.0], [1.0, 1.0, 1.0, 1.0]]}], "outfit": -1, "color": "#ffffff"}
   },
   {
    "id": "br_bouquet",

@@ -4134,11 +4134,11 @@ restroom_north = "Restroom: with her, she can use it while you wait outside."
 restroom_park = "Restroom: with her, she can use it while you wait outside."
 restroom_resort = "Restroom: with her, she can use it while you wait outside."
 civic = "Civic centre: the post office is on 2F, with the bank, clinics, cinema, museum and planetarium in the building; this hall only has seats."
-optician = "Optician: alone you can buy glasses, contact lenses and a cleaning kit (into your bag), and sunglasses or a case as a gift for her; they cannot be worn yet (the character models cannot change accessories). With her you can try glasses on and take a photo at the mirror."
+optician = "Optician: with her beside you, she can try on glasses and you can buy her a pair to wear; alone you can buy contact lenses and a cleaning kit (into your bag), and sunglasses or a case as a gift for her (sunglasses cannot be worn: the original game has no sunglasses). With her you can take a photo at the mirror."
 phone_shop = "Phone shop: alone you can buy a phone (into your bag); you cannot switch phones or get a number yet. With her you can take a selfie with the new phone."
 post = "Post office: buy stamps, envelopes, boxes and picture postcards, and post her a postcard (a stamp) or a gift from your bag (a box and a stamp); it arrives the next day. With her you can sit and talk in the waiting area."
 supermarket = "Supermarket: alone you can buy bento, bread, fruit, drinks and snacks and eat them from your bag; detergent and tissues have no use yet, and the dorm has no kitchen. With her you can take a selfie in the fresh-food aisle."
-bridal = "Bridal shop: with her beside you, she can try on the wedding dress and lace gloves, and you can buy them for her to wear; the veil and bouquet can be bought as gifts (she cannot wear the veil yet). With her you can take a photo at the mirror."
+bridal = "Bridal shop: with her beside you, she can try on the wedding dress, lace gloves and veil, and you can buy them for her to wear; the bouquet can be bought as a gift. With her you can take a photo at the mirror."
 
 [ui.bag]
 open_button = "Bag ({count}) · show"

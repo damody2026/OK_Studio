@@ -11,7 +11,7 @@ inline TSharedRef<FJsonObject> Piece(const FOKStreetCatalogItem& Item){
  auto P=MakeShared<FJsonObject>();P->SetStringField(TEXT("item"),Item.Id);P->SetStringField(TEXT("name"),Item.Name);
  TArray<TSharedPtr<FJsonValue>> Parts;
  for(int32 I=0;I+1<Item.ClothesParts.Num();I+=2)Parts.Add(MakeShared<FJsonValueArray>(TArray<TSharedPtr<FJsonValue>>{MakeShared<FJsonValueNumber>(Item.ClothesParts[I]),MakeShared<FJsonValueNumber>(Item.ClothesParts[I+1])}));
- P->SetArrayField(TEXT("parts"),Parts);P->SetNumberField(TEXT("outfit"),Item.ClothesOutfit);P->SetStringField(TEXT("color"),Item.ClothesColor);
+ P->SetArrayField(TEXT("parts"),Parts);P->SetNumberField(TEXT("outfit"),Item.ClothesOutfit);P->SetStringField(TEXT("color"),Item.ClothesColor);P->SetArrayField(TEXT("accessories"),Item.ClothesAccessories);
  return P;
 }
 }
