@@ -107,21 +107,37 @@ static UTexture* ForgeAlphaDefaultTexture(const FString& Name,bool bCube=false)
     return Texture;
 }
 
+#if WITH_EDITOR
+// bDepth: the depth pass of a translucent one (OKCreateForgeAlphaDepthPass's own-graph form): masked on the program's alpha,
+// keeping only texels at 1 (Unity's alpha bytes: 255), drawn as the component's overlay material.
+static UMaterial* MakeForgeAlpha(const FOKNativeItemDraw& Draw,bool bDepth);
+#endif
 UMaterial* OKMakeForgeAlphaMaterial(const FOKNativeItemDraw& Draw)
 {
 #if WITH_EDITOR
+    UMaterial* Mat=MakeForgeAlpha(Draw,false);
+    if(Mat&&IsTranslucentBlendMode(Mat->BlendMode)&&OKForgeAlphaDepthEnabled())
+        if(UMaterial* Depth=MakeForgeAlpha(Draw,true))OKRegisterForgeAlphaDepthPass(Mat,Depth);
+    return Mat;
+#else
+    return nullptr; // Runtime characters bind the cooked shared parent family.
+#endif
+}
 
+#if WITH_EDITOR
+static UMaterial* MakeForgeAlpha(const FOKNativeItemDraw& Draw,bool bDepth)
+{
     const bool bShadow=Draw.ForgeShadowDepth!=nullptr;
     const auto* AlphaOpaque=Draw.Values.Find(TEXT("_OKNativeAlphaOpaque"));
     // Diagnostic OK_FORGE_ALPHA_MASKED=1: every MainAlpha part on the masked, depth-writing path (clip 0.5), to measure
     // what UE translucency's missing depth write changes against Unity's blended ZWrite On pass (C056's skirt).
     static const bool bForceMasked=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_FORGE_ALPHA_MASKED"))==TEXT("1");
-    const bool bOpaque=bForceMasked || (AlphaOpaque && AlphaOpaque->R==1.f);
+    const bool bOpaque=!bDepth && (bForceMasked || (AlphaOpaque && AlphaOpaque->R==1.f));
     UMaterial* Mat=NewObject<UMaterial>(GetTransientPackage(),NAME_None,RF_Transient);
     // Fresh transient preview materials have no existing users to recreate.
     Mat->bIsPreviewMaterial=true;
-    Mat->MaterialDomain=MD_Surface;Mat->BlendMode=bOpaque?BLEND_Masked:BLEND_Translucent;Mat->SetShadingModel(MSM_Unlit);
-    Mat->TwoSided=true;Mat->OpacityMaskClipValue=0.5f;
+    Mat->MaterialDomain=MD_Surface;Mat->BlendMode=bOpaque||bDepth?BLEND_Masked:BLEND_Translucent;Mat->SetShadingModel(MSM_Unlit);
+    Mat->TwoSided=true;Mat->OpacityMaskClipValue=bDepth?254.5f/255.f:0.5f;
     Mat->SetUsageByFlag(MATUSAGE_SkeletalMesh,true);Mat->SetUsageByFlag(MATUSAGE_StaticMesh,true);Mat->SetUsageByFlag(MATUSAGE_MorphTargets,true);
     UMaterialExpressionCustom* PS=NewObject<UMaterialExpressionCustom>(Mat);
     PS->Material=Mat;PS->OutputType=CMOT_Float4;PS->Description=TEXT("Installed Forge MainAlpha D3D11 program");
@@ -221,7 +237,8 @@ UMaterial* OKMakeForgeAlphaMaterial(const FOKNativeItemDraw& Draw)
     if(auto* Ed=Mat->GetEditorOnlyData())
     {
         Ed->EmissiveColor.Expression=PS;Ed->EmissiveColor.Mask=1;Ed->EmissiveColor.MaskR=Ed->EmissiveColor.MaskG=Ed->EmissiveColor.MaskB=1;
-        if(bOpaque) {
+        if(bDepth) {Ed->OpacityMask.Expression=PS;Ed->OpacityMask.Mask=1;Ed->OpacityMask.MaskA=1;}
+        else if(bOpaque) {
             auto* Opaque=NewObject<UMaterialExpressionConstant>(Mat);Opaque->Material=Mat;Opaque->R=1.f;
             Mat->GetExpressionCollection().AddExpression(Opaque);Ed->OpacityMask.Expression=Opaque;
         } else {Ed->Opacity.Expression=PS;Ed->Opacity.Mask=1;Ed->Opacity.MaskA=1;}
@@ -229,10 +246,7 @@ UMaterial* OKMakeForgeAlphaMaterial(const FOKNativeItemDraw& Draw)
     // An equal graph finalized before (OK_MATERIAL_DEDUPE=1) is used as is.
     OKAddUnityTranslucentDepthTest(Mat);FString DedupeKey;if(UMaterial* Same=OKFindEqualMaterial(Mat,TEXT("KKForgeAlpha"),DedupeKey))return Same;
     Mat->UpdateCachedExpressionData();Mat->PreEditChange(nullptr);OKEnsureSkeletalMaterialUsage(Mat);Mat->PostEditChange();OKRememberMaterial(DedupeKey,Mat);
-    UE_LOG(LogTemp,Display,TEXT("OK native Forge MainAlpha shadow=%d uniforms=%d textures=%d"),bShadow,Draw.Values.Num(),Draw.Textures.Num());
+    UE_LOG(LogTemp,Display,TEXT("OK native Forge MainAlpha shadow=%d depth=%d uniforms=%d textures=%d"),bShadow,bDepth,Draw.Values.Num(),Draw.Textures.Num());
     return Mat;
-
-#else
-return nullptr; // Runtime characters bind the cooked shared parent family.
-#endif
 }
+#endif

@@ -154,6 +154,7 @@ public:
 		: FPrimitiveSceneProxy(Component)
 		, BodySetup(Component->GetBodySetup())
 		, MaterialRelevance(Component->GetMaterialRelevance(GetScene().GetShaderPlatform()))
+		, Overlay(Component->GetOverlayMaterial())
 	{
 		// Copy each section
 		const int32 NumSections = Component->GetNumSections();
@@ -493,7 +494,21 @@ public:
 						Mesh.Type = PT_TriangleList;
 						Mesh.DepthPriorityGroup = SDPG_World;
 						Mesh.bCanApplyViewModeOverrides = false;
-						Collector.AddMesh(ViewIndex, Mesh);
+						// OK_FORGE_ALPHA_DEPTH_ONLY=1 (diagnosis): a part with an overlay draws only the overlay.
+						static const bool bOverlayOnly = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_FORGE_ALPHA_DEPTH_ONLY")) == TEXT("1");
+						if (!(bOverlayOnly && Overlay)) Collector.AddMesh(ViewIndex, Mesh);
+						if (Overlay && !bWireframe)
+						{
+							FMeshBatch& OverlayMesh = Collector.AllocateMesh();
+							OverlayMesh = Mesh;
+							OverlayMesh.MaterialRenderProxy = Overlay->GetRenderProxy();
+							// Its own id after every section's, as the engine's skeletal proxy gives its overlay batches.
+							OverlayMesh.MeshIdInPrimitive = Mesh.MeshIdInPrimitive + Sections.Num();
+							// bOverlayMaterial stays unset: it only feeds the engine's overlay distance culling, which this proxy has none of.
+							OverlayMesh.CastShadow = false;
+							OverlayMesh.bSelectable = false;
+							Collector.AddMesh(ViewIndex, OverlayMesh);
+						}
 					}
 				}
 			}
@@ -695,6 +710,9 @@ private:
 	UBodySetup* BodySetup;
 
 	FMaterialRelevance MaterialRelevance;
+	// The component's overlay material, drawn once more over every section (main_alpha's depth pass,
+	// OKApplyForgeAlphaDepthPass). The engine's own mesh proxies do this; this one drew only its sections (2026-12-02).
+	UMaterialInterface* Overlay = nullptr;
 };
 
 

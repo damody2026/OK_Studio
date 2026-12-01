@@ -30,6 +30,20 @@ KKRUNTIMEPOSE_API FString OKRuntimeSharedMaterialProgram(EKKRuntimeMaterialRecip
 KKRUNTIMEPOSE_API bool OKPrepareRuntimeSharedMaterialBinding(const FKKRuntimeMaterialPart&,const FKKRuntimeMaterialScene&,FKKRuntimeMaterialBinding&,FString& Error,bool Outline=false);
 KKRUNTIMEPOSE_API UMaterialInstanceDynamic* OKCreateRuntimeSharedMaterial(const FKKRuntimeMaterialPart&,TConstArrayView<UTexture2D*>,UMaterialInterface*,const FKKRuntimeMaterialScene&,FString& Error,bool Outline=false);
 
+// Shader Forge/main_alpha is ZWrite On in Unity: a garment's outer layer hides its own inner layer. UE's translucency writes
+// no depth, so a part that is not wholly opaque draws its inner layer over the outer one (C056's drape, 2026-12-02). Its
+// depth pass: the same program masked on its own alpha, keeping texels at 1 (Unity's 255), drawn as the component's
+// overlay material: depth (and colour) for the opaque texels, then the translucent pass draws every texel at that depth.
+// So far only the editor's own graph has one (KKForgeAlpha.cpp): no shared parent cuts on the program's alpha
+// (M_ForgeAlphaMasked returns alpha 1, and every parent clips on its own __OK_RuntimeMaterialFamily), so the shared
+// parents (reader, crowd, street) need a parent of their own first. OK_FORGE_ALPHA_DEPTH=0 / ok.ForgeAlphaDepth 0: off.
+// The pass is kept alive, and found again by OKForgeAlphaDepthPassFor, as long as `Translucent` lives.
+KKRUNTIMEPOSE_API UMaterialInterface* OKForgeAlphaDepthPassFor(const UMaterialInterface* Translucent);
+KKRUNTIMEPOSE_API void OKRegisterForgeAlphaDepthPass(const UMaterialInterface* Translucent,UMaterialInterface* Depth);
+// A component drawing `Material` (slot 0) gets its depth pass as overlay material, when it has one.
+KKRUNTIMEPOSE_API void OKApplyForgeAlphaDepthPass(class UMeshComponent*,const UMaterialInterface* Material);
+KKRUNTIMEPOSE_API bool OKForgeAlphaDepthEnabled();
+
 KKRUNTIMEPOSE_API TConstArrayView<EKKRuntimeMaterialRecipe> OKRuntimeSharedMaterialRecipes();
 KKRUNTIMEPOSE_API FString OKRuntimeSharedMaterialParentName(EKKRuntimeMaterialRecipe);
 // The recipe whose parent stands in when a material root was baked before this recipe existed (ForgeStudioOpaque →

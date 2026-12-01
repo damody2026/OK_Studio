@@ -3838,14 +3838,14 @@ static void AddOutlineSection(
 static void ApplyPartMaterial(UMeshComponent* Comp, UTexture2D* Tex, const FString& Blend, bool bUnlit, bool bTwoSided, bool bEye = false, UTexture2D* GlossTex = nullptr, UTexture2D* OverTex = nullptr, FLinearColor OverColor = FLinearColor::White, bool bNoZ = false, bool bPdo = false, bool bVcOverlay = false, UTexture2D* RampTex = nullptr, FLinearColor ShadowTint = FLinearColor(0.628f, 0.628f, 0.628f, 1.f), UTexture2D* DetailTex = nullptr, UTexture2D* LineTex = nullptr, UTexture2D* NormalTex = nullptr, UTexture2D* NormalMaskTex = nullptr, float ShadowExtend = 1.f, int32 ShaderKind = 0, const FOKToonShadowParameters* Shadow = nullptr, TArray<TObjectPtr<UMaterialInstanceDynamic>>* ShadowMaterials = nullptr, UTexture2D* AlphaMaskTex = nullptr, UTexture2D* OverTex2 = nullptr, bool bBodyOverlay = false)
 {
 #if !WITH_EDITOR
-    if(Comp&&Shadow&&Shadow->CookedMaterial){Comp->SetMaterial(0,Shadow->CookedMaterial);Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);Comp->SetCastShadow(true);}
+    if(Comp&&Shadow&&Shadow->CookedMaterial){Comp->SetMaterial(0,Shadow->CookedMaterial);OKApplyForgeAlphaDepthPass(Comp,Shadow->CookedMaterial);Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);Comp->SetCastShadow(true);}
     // A part OKPrepareCookedRole left out (no shared parent for its shader): not drawn at all, rather than in the
     // engine's default material. Visibility toggles (clothes states) do not bring it back: they leave these passes alone.
     else if(Comp&&Shadow){Comp->SetRenderInMainPass(false);Comp->SetRenderInDepthPass(false);Comp->SetCastShadow(false);}
     return;
 #else
 	// A part on a shared parent (OKPrepareCookedRole) needs no graph of its own.
-	if(Comp&&Shadow&&Shadow->CookedMaterial&&OKSharedParents()){Comp->SetMaterial(0,Shadow->CookedMaterial);Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);Comp->SetCastShadow(true);return;}
+	if(Comp&&Shadow&&Shadow->CookedMaterial&&OKSharedParents()){Comp->SetMaterial(0,Shadow->CookedMaterial);OKApplyForgeAlphaDepthPass(Comp,Shadow->CookedMaterial);Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);Comp->SetCastShadow(true);return;}
 	if (!Comp)
 	{
 		return;
@@ -3864,6 +3864,8 @@ static void ApplyPartMaterial(UMeshComponent* Comp, UTexture2D* Tex, const FStri
 		return;
 	}
 	OKEnsureSkeletalMaterialUsage(Mat);
+	// A translucent own-graph main_alpha's depth pass (KKForgeAlpha.cpp), registered for the graph itself, not the instance below.
+	OKApplyForgeAlphaDepthPass(Comp, Mat);
 	if (bEye || (Shadow && ((Shadow->Depth && ShadowMaterials) || Shadow->EyeDrawKind)))
 	{
 		UMaterialInstanceDynamic* Dynamic = UMaterialInstanceDynamic::Create(Mat, Comp);

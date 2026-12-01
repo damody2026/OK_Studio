@@ -5109,7 +5109,10 @@ mod native_alpha_sampled_tests {
                 let (n,bad)=(std::cell::Cell::new(0u64),std::cell::Cell::new(0u64));
                 native_alpha_sampled_all(img.width(),img.height(),&p.uvs,&p.indices,|x,y|{n.set(n.get()+1);if img.get_pixel(x,y)[ch]<255{bad.set(bad.get()+1);}true});
                 let whole=img.pixels().filter(|v|v[ch]<255).count();
-                format!("{}x{} sampled={} below255={} whole_below255={}",img.width(),img.height(),n.get(),bad.get(),whole)
+                // Sampled texels per alpha band: 0, 1-127, 128-239, 240-254, 255.
+                let bands=std::cell::RefCell::new([0u64;5]);
+                native_alpha_sampled_all(img.width(),img.height(),&p.uvs,&p.indices,|x,y|{let a=img.get_pixel(x,y)[ch];bands.borrow_mut()[match a{0=>0,1..=127=>1,128..=239=>2,240..=254=>3,_=>4}]+=1;true});
+                format!("{}x{} sampled={} below255={} whole_below255={} bands(0|<128|<240|<255|255)={:?}",img.width(),img.height(),n.get(),bad.get(),whole,bands.borrow())
             };
             println!("OKALPHA\t{}\t{}\topaque={}\tmain[{}]\tmaskR[{}]\tmaskG[{}]\talpha_a={:?} alpha_b={:?}",p.name,p.role,m.float("_OKNativeAlphaOpaque").unwrap_or(-1.),
                 count(&p.png,3),count(&p.alpha_mask,0),count(&p.alpha_mask,1),m.float("_alpha_a"),m.float("_alpha_b"));

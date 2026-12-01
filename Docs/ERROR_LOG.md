@@ -2,6 +2,26 @@
 
 這份紀錄供 `HANDOFF2.md` 的實作與驗證使用。每次出現錯誤、視覺退步或錯誤推論，當次增列一筆：寫明變更、可重現的症狀、已證實與仍待查的原因、回退／修正、下一次試驗前的檢查。未證實的原因不得寫成結論；保留診斷圖片與 log 路徑。正式截圖只放在 `Saved/Screenshots` 根目錄，失敗圖放 `Saved/DebugShots`。
 
+## 2026-12-02　main_alpha 深度 pass：共用 parent 那條做了兩輪都「沒變化」（C056）
+
+做法 (a)：main_alpha 不全不透明的部件，再用 masked 畫一次不透明像素，寫深度（Unity 的 ZWrite On），以 overlay material 掛在同一個元件上。共用 parent 那條路量了兩輪，計數都沒動（帘片區 28,703 → 28,702）。照協調者的正向對照規則一層一層查，查出兩個原因：
+- **讀卡器的部件畫不出 overlay。** 部件是 `UKKAffineProceduralMeshComponent`，它的 `FKKStreamSceneProxy` 只畫各 section 自己的材質，元件的 `OverlayMaterial` 根本沒讀。log 證實 overlay 確實掛上了，畫面卻沒變。
+  - 已修：proxy 建立時讀取 overlay，每個 section 多送一個 batch（`MeshIdInPrimitive` 往後排，和引擎的 skeletal proxy 相同做法）。
+  - 引擎自己的 `FProceduralMeshSceneProxy`（`UsesAnimatedStreams()` 為假時用的那個）也不畫 overlay，目前沒有處理。
+- **共用 parent 根本做不出「只留不透明像素」的 masked pass。**
+  - 用 `OK_FORGE_ALPHA_DEPTH_ONLY=1`（只畫 overlay）證實：連原始貼圖（`_RAW`）都一個像素也沒畫出來。
+  - 對照 `Tools/GpuPoseAudit/.../PrepareRuntimeSharedMaterial.cpp` 才找到原因：
+    - 每個 parent 都會 `clip(.25-abs(Family-<recipe>))`。從 translucent MID `CopyParameterOverrides` 抄過來的 Family=3，masked parent 要的是 2，所以全部被丟掉。
+    - 非 translucent 的 parent 一律 `return float4(o0.rgb,1.0)`（第 285 行），完全不看貼圖 alpha。所以「把貼圖二值化」這條路本身就行不通。
+  - 結論：共用 parent（讀卡、群眾、街區）要另做一個依程式 alpha 剪裁的 parent，等協調者決定，因為 parent 放在 git 裡各樣式根目錄，C/E 共用。這輪已把共用路徑的 hook 與二值化程式撤掉。
+- **概念用 editor 自建 graph 證實（`OK_SHARED_PARENTS=0`）：**
+  - `KKForgeAlpha.cpp` 的深度 pass 是 masked，OpacityMask = 程式 alpha，clip 254.5/255。
+  - 帘片區（腿部 1600×1000 的 x 940–1150、y 20–420；與強制 masked 參考圖的通道差總和 >90 算一個像素）：關掉 28,359、打開 1,520。
+  - 圖：`Saved/Reports/yvonne-20261130/rescan/me_shader/c002/C056_own_sheet.png`。
+- 教訓：
+  - 掛上了不等於畫出來。overlay、section 這類「多畫一次」的機制，要先用「只畫多出來的那份」確認它真的出現在畫面上，再拿來比較。
+  - 借用別的 parent 時，先讀它的 graph，看有沒有不認得的 clip 與固定輸出。
+
 ## 2026-12-02　兩個量測工具沒量到要量的東西：HideParts「沒作用」、masked 開關「沒變化」（C056）
 
 **一、`ok.Debug.HideParts` 從腳本下沒作用**

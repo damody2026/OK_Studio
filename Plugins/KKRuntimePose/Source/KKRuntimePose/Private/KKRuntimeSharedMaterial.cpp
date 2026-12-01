@@ -14,6 +14,8 @@
 #endif
 #include "HAL/IConsoleManager.h"
 #include "UObject/WeakObjectPtrTemplates.h"
+#include "UObject/Package.h"
+#include "Components/MeshComponent.h"
 struct FOKForgeOpaqueUniform {const TCHAR* Name;int32 CB,Offset,Dim,Type,Rows;};
 struct FOKForgeOpaqueTexture {const TCHAR* Name;int32 Index,Sampler,Dim;};
 struct FOKForgeOpaqueProperty {const TCHAR* Name;int32 Type;bool Gamma;FLinearColor Default;const TCHAR* ForgeOpaqueDefaultTexture;};
@@ -629,4 +631,34 @@ static TAutoConsoleVariable<int32> CVarOKOutlineApprox(TEXT("ok.OutlineApprox"),
 float OKRuntimeOutlineApprox(){
  static const int32 Env=[]{const FString V=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_OUTLINE_APPROX"));return V.IsEmpty()?-1:FCString::Atoi(*V);}();
  return (Env>=0?Env:CVarOKOutlineApprox.GetValueOnAnyThread())!=0?1.f:0.f;
+}
+
+// Shader Forge/main_alpha's depth pass (OKRegisterForgeAlphaDepthPass). Read when a part's materials are made: reopen the
+// card after changing it.
+static TAutoConsoleVariable<int32> CVarOKForgeAlphaDepth(TEXT("ok.ForgeAlphaDepth"),1,
+ TEXT("1: a main_alpha part that is not wholly opaque also draws its opaque texels in a depth-writing masked pass, as Unity's ZWrite On (default; the editor's own graphs so far). 0: translucent only, as before 2026-12-02. OK_FORGE_ALPHA_DEPTH=0 sets 0."));
+bool OKForgeAlphaDepthEnabled(){
+ static const int32 Env=[]{const FString V=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_FORGE_ALPHA_DEPTH"));return V.IsEmpty()?-1:FCString::Atoi(*V);}();
+ return (Env>=0?Env:CVarOKForgeAlphaDepth.GetValueOnAnyThread())!=0;
+}
+namespace {
+ // Translucent material -> its depth pass, rooted while the translucent one lives (nothing else holds the pass until a
+ // component takes it); unrooted when an entry is pruned. Raw pointers: nothing to destroy after the UObject system.
+ TMap<TWeakObjectPtr<const UMaterialInterface>,UMaterialInterface*>& ForgeAlphaDepthPasses(){static TMap<TWeakObjectPtr<const UMaterialInterface>,UMaterialInterface*> M;return M;}
+}
+void OKRegisterForgeAlphaDepthPass(const UMaterialInterface* Translucent,UMaterialInterface* Depth){
+ check(IsInGameThread());if(!Translucent||!Depth)return;
+ auto& Passes=ForgeAlphaDepthPasses();
+ for(auto It=Passes.CreateIterator();It;++It)if(!It.Key().IsValid()){if(It.Value())It.Value()->RemoveFromRoot();It.RemoveCurrent();}
+ if(UMaterialInterface** Old=Passes.Find(Translucent);Old&&*Old&&*Old!=Depth)(*Old)->RemoveFromRoot();
+ // A deduplicated own graph (KKMaterialDedupe) can stand for two translucent keys: when one is pruned it is unrooted,
+ // and the components that took it as overlay (OverlayMaterial is a UPROPERTY) still hold it.
+ Depth->AddToRoot();Passes.Add(Translucent,Depth);
+}
+UMaterialInterface* OKForgeAlphaDepthPassFor(const UMaterialInterface* Translucent){
+ if(!Translucent)return nullptr;UMaterialInterface* const* Hit=ForgeAlphaDepthPasses().Find(Translucent);return Hit?*Hit:nullptr;
+}
+void OKApplyForgeAlphaDepthPass(UMeshComponent* Comp,const UMaterialInterface* Material){
+ if(!Comp)return;if(UMaterialInterface* Depth=OKForgeAlphaDepthPassFor(Material)){Comp->SetOverlayMaterial(Depth);
+  UE_LOG(LogTemp,Verbose,TEXT("OK main_alpha depth pass on %s (%s) material=%s"),*Comp->GetName(),*Comp->GetClass()->GetName(),*Material->GetName());}
 }
