@@ -2464,6 +2464,17 @@ public sealed partial class GamePoseProbe : BaseUnityPlugin
             catch (Exception ex) { Save(new Dump { error = ex.ToString() }); }
             finished = true; Application.Quit(); yield break;
         }
+        if (!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("OK_PROBE_CARD_LIST"))) {
+            IEnumerator sweep = RunCardSweep();
+            while (true) {
+                bool more;
+                try { more = sweep.MoveNext(); }
+                catch (Exception ex) { Save(new Dump { error = ex.ToString() }); more = false; }
+                if (!more) break;
+                yield return sweep.Current;
+            }
+            finished = true; Application.Quit(); yield break;
+        }
         string card = Environment.GetEnvironmentVariable("OK_PROBE_CARD");
         if (String.IsNullOrEmpty(card)) card = @"C:\portable\KoikatuSunshine\UserData\chara\female\KK_091207.png";
         ChaControl cha;

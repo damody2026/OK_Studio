@@ -8550,6 +8550,97 @@ mod jump_probe_tests {
         }
         unsafe{crate::ffi::session_free(out);}
     }
+    /// OK_SCAN_DIR=<folder of OK cards> OK_SCAN_OUT=<file> (OK_BASE_LIBRARY set): open each card as the reader does and
+    /// keep where every part with dynamics (hair, accessories, tails) is after the open. Run once per setting (e.g.
+    /// OK_OPEN_COLLIDERS=0 and 1, separate processes), then OK_SCAN_A/OK_SCAN_B=<files> in `dynamics_open_compare`.
+    #[test]
+    #[ignore="local OK cards via OK_SCAN_DIR"]
+    fn dynamics_open_scan() {
+        let dir=std::path::PathBuf::from(std::env::var("OK_SCAN_DIR").unwrap());
+        let mut cards:Vec<_>=std::fs::read_dir(&dir).unwrap().filter_map(|e|e.ok().map(|e|e.path())).filter(|p|p.extension().is_some_and(|x|x.eq_ignore_ascii_case("png"))).collect();
+        cards.sort();
+        // OK_SCAN_ONLY=C010,C027: those cards; OK_SCAN_FRAMES=N: then N frames of her accessory dynamics (1/60 s).
+        if let Ok(only)=std::env::var("OK_SCAN_ONLY") {cards.retain(|p|only.split(',').any(|o|p.file_stem().is_some_and(|s|s.to_string_lossy()==o)));}
+        let frames:usize=std::env::var("OK_SCAN_FRAMES").ok().and_then(|v|v.parse().ok()).unwrap_or(0);
+        let mut all:Vec<(String,Vec<(usize,String,Vec<[f32;3]>)>)>=Vec::new();
+        for card in cards {
+            let game=std::ffi::CString::new("").unwrap();let c=std::ffi::CString::new(card.to_string_lossy().as_bytes()).unwrap();
+            let mut out=std::ptr::null_mut();let mut err=[0i8;512];
+            let r=unsafe{crate::ffi::session_open(game.as_ptr(),c.as_ptr(),0,&mut out,err.as_mut_ptr(),512)};
+            let name=card.file_name().unwrap().to_string_lossy().into_owned();
+            if r!=0 {eprintln!("SCAN {name} open failed: {}",unsafe{std::ffi::CStr::from_ptr(err.as_ptr())}.to_string_lossy());continue;}
+            let s=unsafe{&mut *out};
+            let rt:Vec<usize>=(0..s.parts.len()).filter(|i|s.parts[*i].runtime_accessory.is_some()).collect();
+            for _ in 0..frames {s.update_dynamic_accessories(1.0/60.0);}
+            s.skin_all();let _=s.query_private_geometries(&rt);
+            let parts=rt.iter().map(|i|(*i,s.parts[*i].name.clone(),s.parts[*i].positions.clone())).collect();
+            all.push((name,parts));
+            unsafe{crate::ffi::session_free(out);}
+        }
+        std::fs::write(std::env::var("OK_SCAN_OUT").unwrap(),bincode::serialize(&all).unwrap()).unwrap();
+        eprintln!("SCAN cards={}",all.len());
+    }
+    /// OK_BONES_CARD=<OK card> OK_BONES_NAMES=joint,_yure (OK_BASE_LIBRARY set): after the open (OK_BONES_FRAMES more frames of
+    /// accessory dynamics), the world position of every simulated-set bone whose name contains one of the names, per part:
+    /// to compare with the original's Studio dump (GamePoseProbe CardSweep .world.tsv).
+    #[test]
+    #[ignore="local OK card via OK_BONES_CARD"]
+    fn dynamics_bone_dump() {
+        let card=std::env::var("OK_BONES_CARD").unwrap();
+        let names=std::env::var("OK_BONES_NAMES").unwrap_or("joint".into());
+        let frames:usize=std::env::var("OK_BONES_FRAMES").ok().and_then(|v|v.parse().ok()).unwrap_or(0);
+        let game=std::ffi::CString::new("").unwrap();let c=std::ffi::CString::new(card).unwrap();
+        let mut out=std::ptr::null_mut();let mut err=[0i8;512];
+        let r=unsafe{crate::ffi::session_open(game.as_ptr(),c.as_ptr(),0,&mut out,err.as_mut_ptr(),512)};
+        assert_eq!(r,0,"{}",unsafe{std::ffi::CStr::from_ptr(err.as_ptr())}.to_string_lossy());
+        let s=unsafe{&mut *out};
+        for _ in 0..frames {s.update_dynamic_accessories(1.0/60.0);}
+        if let Some(b)=s.body_skel.as_ref() {
+            for n in ["cf_hit_bust02_L","cf_hit_bust02_R","cf_hit_bust00","cf_hit_shoulder_L","cf_hit_spine03","cf_hit_neck","cf_j_arm00_L","cf_j_head",
+                "cf_d_bust00","cf_j_bust01_L","cf_j_bust02_L","cf_j_bust03_L","cf_s_bust01_L","cf_s_bust02_L","cf_s_bust03_L","cf_d_hit_bust_L"] {
+                for t in b.tfs.values().filter(|t|t.name==n) {
+                    let parent=t.parent.and_then(|p|b.tfs.get(&p)).map(|p|p.name.as_str()).unwrap_or("-");
+                    eprintln!("LOCAL {n} parent={parent} pos={:?} rot={:?} scale={:?}",t.pos,t.rot,t.scale);
+                }
+                if let Some(m)=b.world_tf(n) {
+                    let col=|k:usize|(m[0][k]*m[0][k]+m[1][k]*m[1][k]+m[2][k]*m[2][k]).sqrt();
+                    eprintln!("COLLIDERBONE {n} pos=({:.4}, {:.4}, {:.4}) scale=({:.4}, {:.4}, {:.4}) z_axis=({:.3}, {:.3}, {:.3})",m[0][3],m[1][3],m[2][3],col(0),col(1),col(2),m[0][2]/col(2),m[1][2]/col(2),m[2][2]/col(2));
+                }
+            }
+        }
+        for (i,p) in s.parts.iter().enumerate() {
+            let Some(st)=p.runtime_accessory.as_ref().and_then(|r|r.dynamic_state()) else {continue};
+            let mut rows:Vec<(String,[f32;3])>=st.skel.tfs.values().filter(|t|names.split(',').any(|n|t.name.contains(n))).map(|t|t.name.clone()).collect::<std::collections::BTreeSet<_>>()
+                .into_iter().filter_map(|n|st.skel.world_tf(&n).map(|m|(n,[m[0][3],m[1][3],m[2][3]]))).collect();
+            rows.sort_by(|a,b|a.0.cmp(&b.0));
+            for (n,w) in rows {eprintln!("BONE part={i} {} {n} ({:.4}, {:.4}, {:.4})",p.name,w[0],w[1],w[2]);}
+        }
+        unsafe{crate::ffi::session_free(out);}
+    }
+    #[test]
+    #[ignore="files from dynamics_open_scan via OK_SCAN_A/OK_SCAN_B"]
+    fn dynamics_open_compare() {
+        type Scan=Vec<(String,Vec<(usize,String,Vec<[f32;3]>)>)>;
+        let read=|k:&str|->Scan{bincode::deserialize(&std::fs::read(std::env::var(k).unwrap()).unwrap()).unwrap()};
+        let (a,b)=(read("OK_SCAN_A"),read("OK_SCAN_B"));
+        let mut rows=Vec::new();
+        for (card,parts) in &a {
+            let Some((_,other))=b.iter().find(|(c,_)|c==card) else {eprintln!("CMP {card} missing in B");continue;};
+            for (index,name,pa) in parts {
+                let Some((_,_,pb))=other.iter().find(|(i,n,_)|i==index&&n==name) else {eprintln!("CMP {card} part {index} {name} missing in B");continue;};
+                if pa.len()!=pb.len() {eprintln!("CMP {card} {name} vertex count {} vs {}",pa.len(),pb.len());continue;}
+                let d:Vec<f32>=pa.iter().zip(pb).map(|(p,q)|((p[0]-q[0]).powi(2)+(p[1]-q[1]).powi(2)+(p[2]-q[2]).powi(2)).sqrt()).collect();
+                let max=d.iter().copied().fold(0f32,f32::max);let moved=d.iter().filter(|v|**v>0.01).count();
+                let finite=pb.iter().all(|v|v.iter().all(|x|x.is_finite()));
+                rows.push((max,card.clone(),*index,name.clone(),moved,pa.len(),finite));
+            }
+        }
+        rows.sort_by(|x,y|y.0.total_cmp(&x.0));
+        for (max,card,index,name,moved,n,finite) in &rows {
+            if *max>0.005||!finite {eprintln!("CMP max={max:.3} card={card} part={index} {name} moved>1cm={moved}/{n} finite={finite}");}
+        }
+        eprintln!("CMP parts={} changed>5mm={}",rows.len(),rows.iter().filter(|r|r.0>0.005).count());
+    }
     /// OK_JUMP_CARD=<OK card> OK_JUMP_OUTFIT=<n> (OK_BASE_LIBRARY set): open as the reader does (no game root), play the
     /// jump demo ("Demo：蹦跳"; OK_JUMP_CLIP another) for OK_JUMP_FRAMES frames with the built-in solver, and report each
     /// part's farthest vertex from the hips. OK_JUMP_DESCRIBE=1 prints the clothes chains and skirt bone frames.

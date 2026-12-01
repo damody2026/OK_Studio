@@ -1463,6 +1463,8 @@ fn probe_kf_bones() {
             "a_n_bust",
             "a_n_bust_f",
             "a_n_nip_R",
+            "cf_d_hit_bust_L",
+            "cf_hit_bust02_L",
         ] {
             let id = sk.tfs.iter().find(|(_, t)| t.name == n).map(|(id, _)| *id);
             match id {

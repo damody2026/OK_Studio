@@ -1,0 +1,81 @@
+-- Several original cards in ONE CharaStudio instance (GamePoseProbe OK_PROBE_CARD_LIST, CardSweep.cs): installs
+-- OpenKoikatsu.GamePoseProbe.dll into the game's BepInEx/plugins for the run only (moved back afterwards as
+-- OpenKoikatsu.GamePoseProbe.<tag>.last-run.dll), starts Studio once, and waits until every card is written.
+--   Tools\lua\lua.exe Tools\GamePoseProbe\run_card_sweep.lua --tag CardSweep1201 --card-names a.png b.png [--tpose-names b.png]
+-- Per card i in Saved/Tests/<tag>/: Card<i>.json (+ .lights.tsv .shader-globals.tsv .material-props.tsv .colliders.tsv
+-- .world.tsv; with --tpose-names also .tpose-world.tsv .tpose-colliders.tsv). Build first: Tools\GamePoseProbe\build.lua
+local ok = require "ok"
+local path, fs = ok.path, ok.fs
+local resolve_kk_card_path = require("resolve_card_path").resolve_kk_card_path
+
+local function win(p) return (tostring(p):gsub("/", "\\")) end
+
+local function running(exe)
+  for _, p in ipairs(ok.kit.call({ "proc-list", path.name(exe) }) or {}) do
+    if type(p.path) == "string" and p.path:gsub("/", "\\"):lower() == exe:gsub("/", "\\"):lower() then return true end
+  end
+  return false
+end
+
+local function main()
+  local p = ok.args.parser("Several original cards in one CharaStudio instance")
+  p:opt("--card-names", { nargs = "+", required = true })
+  p:opt("--tpose-names", { nargs = "*", default = {} })
+  p:opt("--tag", { required = true })
+  p:opt("--minutes", { type = "int", default = 15 })
+  local a = p:parse(arg)
+  if not a.tag:match("^[A-Za-z0-9_%-]+$") then p:fail("--tag: expected ^[A-Za-z0-9_-]+$") end
+  local here = win(ok.script_dir)
+  local game = ok.game_root()
+  local exe = win(path.abs(game .. "/CharaStudio.exe"))
+  local installed = win(game .. "/BepInEx/plugins/OpenKoikatsu.GamePoseProbe.dll")
+  if path.exists(installed) then error("Probe already installed; account for its owner", 0) end
+  if running(exe) then error("Existing Studio process must retain its original plugins", 0) end
+  local output = win(ok.root) .. "\\Saved\\Tests\\" .. a.tag
+  if path.exists(output) then error("Use a new tag to retain prior fixtures: " .. output, 0) end
+  path.mkdir(output)
+  local tpose = {}
+  for _, n in ipairs(a.tpose_names) do tpose[n] = true end
+  local lines = {}
+  for i, name in ipairs(a.card_names) do
+    local card = resolve_kk_card_path(game, name)
+    lines[#lines + 1] = card .. "\t" .. output .. "\\Card" .. (i - 1) .. ".json" .. (tpose[name] and "\ttpose" or "")
+  end
+  local list = output .. "\\cards.tsv"
+  path.write_text(list, table.concat(lines, "\n") .. "\n")
+  -- Only this run's switches reach the probe.
+  local res = ok.proc.run({ "cmd.exe", "/D", "/C", "set", "OK_" }, { capture = true })
+  for line in (res.stdout or ""):gmatch("[^\n]+") do
+    local name = line:match("^([^=]+)=")
+    if name and name:sub(1, 3):upper() == "OK_" then fs.setenv(name, nil) end
+  end
+  fs.setenv("OK_PROBE_CARD_LIST", list)
+  local owned
+  path.copy(here .. "\\OpenKoikatsu.GamePoseProbe.dll", installed)
+  local okv, err = xpcall(function()
+    owned = ok.proc.popen('"' .. exe .. '"', { shell = false, cwd = game, hide = true, stdout = "NUL", stderr = "NUL" })
+    print(("CharaStudio PID=%d cards=%d"):format(owned:pid(), #lines))
+    local deadline = ok.time.time() + a.minutes * 60
+    while not path.exists(list .. ".done") do
+      if owned:poll() then error("Studio exited before the sweep finished", 0) end
+      if ok.time.time() > deadline then error("Card sweep timeout", 0) end
+      ok.time.sleep(2)
+    end
+    local code = owned:wait(30)
+    if not code then owned:kill(); owned:wait(); print("Owned Studio delayed quit stopped") end
+    owned = nil
+    for i = 0, #lines - 1 do
+      local done = ok.read_json(output .. "\\Card" .. i .. ".json")
+      print(("Card%d %s error=%s"):format(i, a.card_names[i + 1], tostring(done.error)))
+    end
+  end, debug.traceback)
+  if owned and not owned:poll() then owned:kill(); owned:wait() end
+  if path.exists(installed) then
+    local last = here .. "\\OpenKoikatsu.GamePoseProbe." .. a.tag .. ".last-run.dll"
+    if path.exists(last) then last = here .. "\\OpenKoikatsu.GamePoseProbe." .. a.tag .. ".last-run." .. os.date("%Y%m%d%H%M%S") .. ".dll" end
+    path.rename(installed, last)
+  end
+  if not okv then error(err, 0) end
+end
+
+ok.main(main)

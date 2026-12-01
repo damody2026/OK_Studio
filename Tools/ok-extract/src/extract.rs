@@ -121,7 +121,9 @@ pub(crate) fn extract_session_from_info(
     let collider_settings = crate::dbone::game_colliders::Settings::load(game_root);
     let collider_overrides = parsed_card.as_ref().map_or(crate::dbone::game_colliders::CardOverrides::default(), |c| c.collider_overrides);
     // Every part loaded below warms its DynamicBones against her colliders, as LoadCharaFbxData assigns them (push.rs).
-    let _open_colliders = crate::push::open_colliders(body_colliders.clone(), collider_settings.resolve(false, collider_overrides));
+    // OK_OPEN_COLLIDERS=0: the old warm-up without them, for before/after comparisons.
+    let _open_colliders = (std::env::var("OK_OPEN_COLLIDERS").ok().as_deref() != Some("0"))
+        .then(|| crate::push::open_colliders(body_colliders.clone(), collider_settings.resolve(false, collider_overrides)));
     eprintln!(
         "ok-extract: body texs={} names={:?} head meshes={}",
         body_texs.len(),
