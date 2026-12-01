@@ -991,23 +991,33 @@ impl SessionPart {
                     let (use_a,use_b)=(mat.float("_alpha_a").unwrap_or(1.)!=0.,mat.float("_alpha_b").unwrap_or(1.)!=0.);
                     // Only the texels this mesh's UVs sample count: an atlas shared with other parts
                     // may be transparent elsewhere (2026-12-02, C056).
-                    let opaque=mesh.texture_png.as_ref().is_some_and(|main_png|{
+                    // [opaque, mixed]: mixed = not wholly opaque, yet some sampled texel is (main alpha 255, and the
+                    // switched-on mask channels somewhere 255): only those parts get the depth pass
+                    // (_OKNativeAlphaDepth, OKForgeAlphaWantsDepthPass); a wholly see-through part stays translucent only.
+                    let verdict=mesh.texture_png.as_ref().and_then(|main_png|{
                         let mut parameters=vec![use_a as u8,use_b as u8,mesh.alpha_mask_png.is_some() as u8];
                         parameters.extend_from_slice(&(mesh.alpha_mask_png.as_ref().map_or(0,|p|p.len()) as u64).to_le_bytes());
                         parameters.extend_from_slice(mesh.alpha_mask_png.as_deref().unwrap_or_default());
                         parameters.extend_from_slice(&(mesh.indices.len() as u64).to_le_bytes());
                         parameters.extend(mesh.indices.iter().flat_map(|i|i.to_le_bytes()));
                         parameters.extend(mesh.uvs.iter().flat_map(|uv|uv.iter().flat_map(|c|c.to_le_bytes())));
-                        crate::png_transform_cache::transform("native_alpha_opaque_v2",main_png,&parameters,||{
-                            let main=crate::teximg::load_from_memory(main_png).ok();
-                            let mask=mesh.alpha_mask_png.as_ref().and_then(|p|crate::teximg::load_from_memory(p).ok());
+                        crate::png_transform_cache::transform("native_alpha_opaque_v3",main_png,&parameters,||{
+                            let main=crate::teximg::load_from_memory(main_png).ok().map(|p|p.to_rgba8());
+                            let mask=mesh.alpha_mask_png.as_ref().and_then(|p|crate::teximg::load_from_memory(p).ok()).map(|p|p.to_rgba8());
+                            let mask_ok=|v:&image::Rgba<u8>|(!use_a || v[0]==255) && (!use_b || v[1]==255);
                             let opaque=(mesh.alpha_mask_png.is_none() || mask.is_some()) &&
-                                main.is_some_and(|p|{let p=p.to_rgba8();native_alpha_sampled_all(p.width(),p.height(),&mesh.uvs,&mesh.indices,|x,y|p.get_pixel(x,y)[3]==255)}) &&
-                                mask.is_none_or(|p|{let p=p.to_rgba8();native_alpha_sampled_all(p.width(),p.height(),&mesh.uvs,&mesh.indices,|x,y|{let v=p.get_pixel(x,y);(!use_a || v[0]==255) && (!use_b || v[1]==255)})});
-                            Some(vec![opaque as u8])
-                        }).is_some_and(|v|v==[1])
+                                main.as_ref().is_some_and(|p|native_alpha_sampled_all(p.width(),p.height(),&mesh.uvs,&mesh.indices,|x,y|p.get_pixel(x,y)[3]==255)) &&
+                                mask.as_ref().is_none_or(|p|native_alpha_sampled_all(p.width(),p.height(),&mesh.uvs,&mesh.indices,|x,y|mask_ok(p.get_pixel(x,y))));
+                            // Some sampled texel passes: the check stopping at the first that does (`ok` false ends it).
+                            let some=|w:u32,h:u32,pass:&dyn Fn(u32,u32)->bool|!native_alpha_sampled_all(w,h,&mesh.uvs,&mesh.indices,|x,y|!pass(x,y));
+                            let mixed=!opaque && main.as_ref().is_some_and(|p|some(p.width(),p.height(),&|x,y|p.get_pixel(x,y)[3]==255)) &&
+                                mask.as_ref().is_none_or(|p|some(p.width(),p.height(),&|x,y|mask_ok(p.get_pixel(x,y))));
+                            Some(vec![opaque as u8,mixed as u8])
+                        })
                     });
+                    let (opaque,mixed)=(verdict.as_deref()==Some(&[1,0][..]),verdict.as_deref()==Some(&[0,1][..]));
                     mat.floats.insert("_OKNativeAlphaOpaque".into(),if opaque {1.}else{0.});
+                    if mixed { mat.floats.insert("_OKNativeAlphaDepth".into(),1.); }
                 }
                 // Material Editor gave it another shader after its state was recorded: that shader's state
                 // (its depth write above all, which the renderer's draw-order test needs).
@@ -5114,7 +5124,7 @@ mod native_alpha_sampled_tests {
                 native_alpha_sampled_all(img.width(),img.height(),&p.uvs,&p.indices,|x,y|{let a=img.get_pixel(x,y)[ch];bands.borrow_mut()[match a{0=>0,1..=127=>1,128..=239=>2,240..=254=>3,_=>4}]+=1;true});
                 format!("{}x{} sampled={} below255={} whole_below255={} bands(0|<128|<240|<255|255)={:?}",img.width(),img.height(),n.get(),bad.get(),whole,bands.borrow())
             };
-            println!("OKALPHA\t{}\t{}\topaque={}\tmain[{}]\tmaskR[{}]\tmaskG[{}]\talpha_a={:?} alpha_b={:?}",p.name,p.role,m.float("_OKNativeAlphaOpaque").unwrap_or(-1.),
+            println!("OKALPHA\t{}\t{}\topaque={}\tdepth={:?}\tmain[{}]\tmaskR[{}]\tmaskG[{}]\talpha_a={:?} alpha_b={:?}",p.name,p.role,m.float("_OKNativeAlphaOpaque").unwrap_or(-1.),m.float("_OKNativeAlphaDepth"),
                 count(&p.png,3),count(&p.alpha_mask,0),count(&p.alpha_mask,1),m.float("_alpha_a"),m.float("_alpha_b"));
         }
     }
@@ -5951,10 +5961,32 @@ mod tests {
             let restored=bincode::deserialize::<PartBlob>(&bincode::serialize(&PartBlob::from_part(&p)).unwrap()).unwrap().into_part();
             assert_eq!(restored.shader_kind,11);
             assert_eq!(restored.source_material.as_ref().unwrap().float("_OKNativeAlphaOpaque"),Some(expected));
+            // Uniform textures are never mixed: wholly opaque, or no texel that passes.
+            assert_eq!(restored.source_material.as_ref().unwrap().float("_OKNativeAlphaDepth"),None);
             assert_eq!(restored.shader_textures.get("_Texture3"),Some(&vec![7,8,9]));
             assert_eq!(restored.shader_textures.get("_liquidmask"),Some(&vec![4,5,6]));
             assert_eq!(restored.shader_textures.get("_AlphaMask"),mesh.alpha_mask_png.as_ref());
         }
+    }
+
+    #[test]
+    fn forge_alpha_depth_pass_only_for_mixed_parts() {
+        // 8x8: left half alpha 255, right half 128.
+        let mut img=image::RgbaImage::new(8,8);
+        for (x,_,p) in img.enumerate_pixels_mut() { *p=image::Rgba([200,200,200,if x<4 {255}else{128}]); }
+        let mut png=Vec::new();img.write_to(&mut std::io::Cursor::new(&mut png),image::ImageFormat::Png).unwrap();
+        let part=|uvs:Vec<[f32;2]>|{
+            let mat=crate::unity::MeshMaterial {shader:"Shader Forge/main_alpha".into(),..Default::default()};
+            let mesh=ExtractedMesh {mat:Some(mat),texture_png:Some(png.clone()),uvs,indices:vec![0,1,2,0,2,3],..Default::default()};
+            let m=SessionPart::from_mesh("clothes_top",&mesh,"translucent",true).source_material.unwrap();
+            (m.float("_OKNativeAlphaOpaque"),m.float("_OKNativeAlphaDepth"))
+        };
+        // Both halves sampled: mixed, the depth pass.
+        assert_eq!(part(vec![[0.,0.],[1.,0.],[1.,1.],[0.,1.]]),(Some(0.),Some(1.)));
+        // Reverse: only the opaque quarter sampled: opaque, no depth pass.
+        assert_eq!(part(vec![[0.,0.],[0.25,0.],[0.25,1.],[0.,1.]]),(Some(1.),None));
+        // Only the see-through quarter sampled: translucent, no depth pass.
+        assert_eq!(part(vec![[0.75,0.],[1.,0.],[1.,1.],[0.75,1.]]),(Some(0.),None));
     }
 
     #[test]

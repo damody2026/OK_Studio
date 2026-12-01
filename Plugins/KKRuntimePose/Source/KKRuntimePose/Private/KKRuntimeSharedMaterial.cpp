@@ -641,6 +641,24 @@ bool OKForgeAlphaDepthEnabled(){
  static const int32 Env=[]{const FString V=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_FORGE_ALPHA_DEPTH"));return V.IsEmpty()?-1:FCString::Atoi(*V);}();
  return (Env>=0?Env:CVarOKForgeAlphaDepth.GetValueOnAnyThread())!=0;
 }
+bool OKForgeAlphaWantsDepthPass(const FKKRuntimeMaterialPart& P){
+ if(!OKForgeAlphaDepthEnabled()||P.ShaderKind!=11)return false;
+ TSharedPtr<FJsonObject> Root;const TSharedPtr<FJsonObject>* Mat=nullptr,*Floats=nullptr;double Depth=0;
+ return FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(P.SourceMetadataJson),Root)&&Root&&Root->TryGetObjectField(TEXT("material"),Mat)&&
+  (*Mat)->TryGetObjectField(TEXT("floats"),Floats)&&(*Floats)->TryGetNumberField(TEXT("_OKNativeAlphaDepth"),Depth)&&Depth==1;
+}
+UMaterialInstanceDynamic* OKCreateForgeAlphaDepthPass(UMaterialInstanceDynamic* Translucent,UMaterialInterface* DepthParent){
+ check(IsInGameThread());if(!Translucent||!DepthParent)return nullptr;
+ // The same values (the family check included: the depth parent is a copy of the translucent one); its colour is drawn
+ // over by the translucent pass at the same depth, so later light / ramp changes there need no copy here.
+ auto* M=UMaterialInstanceDynamic::Create(DepthParent,GetTransientPackage());M->CopyParameterOverrides(Translucent);
+ OKRegisterForgeAlphaDepthPass(Translucent,M);return M;
+}
+FString OKForgeAlphaDepthParentName(){return OKRuntimeSharedMaterialParentName(EKKRuntimeMaterialRecipe::ForgeAlphaTranslucent)+TEXT("_Depth");}
+UMaterialInterface* OKLoadForgeAlphaDepthParent(const FString& Root){
+ if(Root.IsEmpty())return nullptr;const FString Name=OKForgeAlphaDepthParentName();
+ return Cast<UMaterialInterface>(StaticLoadObject(UMaterialInterface::StaticClass(),nullptr,*(Root/Name+TEXT(".")+Name),nullptr,LOAD_NoWarn|LOAD_Quiet));
+}
 namespace {
  // Translucent material -> its depth pass, rooted while the translucent one lives (nothing else holds the pass until a
  // component takes it); unrooted when an entry is pruned. Raw pointers: nothing to destroy after the UObject system.

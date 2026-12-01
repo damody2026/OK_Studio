@@ -18,6 +18,7 @@ bool PrepareTearMaterial(const FString& AssetRoot,const FString& MaterialPath,co
 bool PreparePuddleMaterial(const FString& AssetRoot,const FString& MaterialPath,const FString& Output);
 bool PrepareForegroundMaterials(const FString& AssetRoot,const FString& Root,const FString& Output);
 bool PrepareFlatFaceMaterials(const FString& AssetRoot,const FString& Root,const FString& Output);
+bool PrepareForgeAlphaDepthMaterial(const FString& AssetRoot,const FString& Root,const FString& Output);
 #endif
 bool PrepareInstancedMaterials(const FString& Input,const FString& AssetRoot,const FString& Root,const FString& Output);
 UGpuPoseAuditCommandlet::UGpuPoseAuditCommandlet(){IsClient=false;IsServer=false;IsEditor=true;LogToConsole=true;}
@@ -26,6 +27,7 @@ int32 UGpuPoseAuditCommandlet::Main(const FString& Params){FString Output;if(!FP
 if(FParse::Param(*Params,TEXT("PreparePuddleMaterial"))){FString Path;if(!FParse::Value(*Params,TEXT("AssetRoot="),AssetRoot)||!FParse::Value(*Params,TEXT("MaterialPath="),Path))return 1;return PreparePuddleMaterial(AssetRoot,Path,Output)?0:1;}
 if(FParse::Param(*Params,TEXT("PrepareTearMaterial"))){FString Path;if(!FParse::Value(*Params,TEXT("AssetRoot="),AssetRoot)||!FParse::Value(*Params,TEXT("MaterialPath="),Path))return 1;return PrepareTearMaterial(AssetRoot,Path,Output)?0:1;}
 if(FParse::Param(*Params,TEXT("PrepareFlatFaceMaterials"))){FString Root;if(!FParse::Value(*Params,TEXT("AssetRoot="),AssetRoot)||!FParse::Value(*Params,TEXT("MaterialRoot="),Root))return 1;return PrepareFlatFaceMaterials(AssetRoot,Root,Output)?0:1;}
+if(FParse::Param(*Params,TEXT("PrepareForgeAlphaDepthMaterial"))){FString Root;if(!FParse::Value(*Params,TEXT("AssetRoot="),AssetRoot)||!FParse::Value(*Params,TEXT("MaterialRoot="),Root))return 1;return PrepareForgeAlphaDepthMaterial(AssetRoot,Root,Output)?0:1;}
 if(FParse::Param(*Params,TEXT("PrepareForegroundMaterials"))){FString Root;if(!FParse::Value(*Params,TEXT("AssetRoot="),AssetRoot)||!FParse::Value(*Params,TEXT("MaterialRoot="),Root))return 1;return PrepareForegroundMaterials(AssetRoot,Root,Output)?0:1;}
 if(FParse::Param(*Params,TEXT("PrepareRuntimeSharedMaterial"))){FString Root;if(!FParse::Value(*Params,TEXT("AssetRoot="),AssetRoot)||!FParse::Value(*Params,TEXT("MaterialRoot="),Root))return 1;return PrepareRuntimeSharedMaterial(AssetRoot,Root,Output,FParse::Param(*Params,TEXT("HGShading")),FParse::Param(*Params,TEXT("WrapOnly")),FParse::Param(*Params,TEXT("LitOnly")),FParse::Param(*Params,TEXT("BiasOnly")))?0:1;}
 #endif

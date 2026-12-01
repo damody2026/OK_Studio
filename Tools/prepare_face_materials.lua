@@ -7,6 +7,8 @@
 --                                               setting, as Koikatsu's stencil does)
 --   <Parent>_Flat (PrepareFlatFaceMaterial.cpp) the head parts with the face pressed flat along the view
 --                                               (ok.FaceFlatten), as Wuthering Waves draws its toon faces
+--   M_ForgeAlphaTranslucent_Depth (PrepareAlphaDepthMaterial.cpp) main_alpha's depth pass: the opaque texels of a
+--                                               part that also has see-through ones, masked, writing depth (ZWrite On)
 --
 --   Tools\lua\lua.exe Tools\prepare_face_materials.lua
 --
@@ -105,5 +107,13 @@ for k, r in ipairs(roots) do
   commandlet({ "-PrepareFlatFaceMaterials", "-MaterialRoot=" .. r }, out, "Flat face material generation")
   local report = json.decode(path.read_text(out .. ".json"))
   say(("made %d, kept %d"):format(#(report.made or {}), #(report.skipped or {})))
+end
+-- main_alpha's depth pass beside each root's parents (kept when already there).
+for k, r in ipairs(roots) do
+  say("alpha depth parent " .. r)
+  local out = log .. "-alphadepth" .. k
+  commandlet({ "-PrepareForgeAlphaDepthMaterial", "-MaterialRoot=" .. r }, out, "Alpha depth material generation")
+  local report = json.decode(path.read_text(out .. ".json"))
+  say(report.made and ("made " .. report.material) or ("kept " .. report.material))
 end
 say("next: Tools\\lua\\lua.exe Tools\\rebuild_street_social_patch.lua")
