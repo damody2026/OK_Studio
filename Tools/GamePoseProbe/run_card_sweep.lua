@@ -25,6 +25,8 @@ local function main()
   p:opt("--minutes", { type = "int", default = 15 })
   p:flag("--shot", { help = "front views .shot-full.png/.shot-torso.png (OK_PROBE_SHOT)" })
   p:flag("--shin", { help = "with the front views, the shins level and from 55 degrees above: .shot-shin-front/-oblique.png (OK_PROBE_SHIN)" })
+  p:flag("--legs", { help = "perspective 1600x1000, whole figure, level and 55 degrees above: .shot-legs-*.graded.png (OK_PROBE_LEGS)" })
+  p:opt("--legs-span", { help = "visible height at the figure / figure height for --legs (default 0.92)" })
   p:opt("--dump-tex", { help = "regex on material names whose textures are written as PNG (OK_PROBE_DUMP_TEX)" })
   p:opt("--coord", { type = "int", help = "outfit index instead of 0 (OK_PROBE_COORD)" })
   local a = p:parse(arg)
@@ -56,6 +58,8 @@ local function main()
   fs.setenv("OK_PROBE_CARD_LIST", list)
   if a.shot then fs.setenv("OK_PROBE_SHOT", "1") end
   if a.shin then fs.setenv("OK_PROBE_SHOT", "1"); fs.setenv("OK_PROBE_SHIN", "1") end
+  if a.legs then fs.setenv("OK_PROBE_SHOT", "1"); fs.setenv("OK_PROBE_LEGS", "1") end
+  if a.legs_span then fs.setenv("OK_PROBE_LEGS_SPAN", a.legs_span) end
   if a.dump_tex then fs.setenv("OK_PROBE_DUMP_TEX", a.dump_tex) end
   if a.coord then fs.setenv("OK_PROBE_COORD", tostring(a.coord)) end
   local owned

@@ -196,6 +196,46 @@ public sealed partial class GamePoseProbe {
         }
     }
 
+    private static void ShootLegsPerspective(ChaControl cha, Bounds bounds) {
+        string output = Environment.GetEnvironmentVariable("OK_GAME_POSE_OUTPUT");
+        float span;
+        if (!float.TryParse(Environment.GetEnvironmentVariable("OK_PROBE_LEGS_SPAN"), System.Globalization.NumberStyles.Float, CultureInfo.InvariantCulture, out span)) span = 0.92f;
+        const int W = 1600, H = 1000; const float fov = 30f;
+        float dist = span * bounds.size.y * 0.5f / Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad);
+        var target = bounds.center;
+        AmplifyColorBase grade = Camera.main == null ? null : Camera.main.GetComponent<AmplifyColorBase>();
+        var render = typeof(AmplifyColorBase).GetMethod("OnRenderImage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        var cameraObject = new GameObject("OpenKoikatsu legs camera");
+        var camera = cameraObject.AddComponent<Camera>();
+        if (Camera.main != null) camera.CopyFrom(Camera.main);
+        camera.orthographic = false; camera.fieldOfView = fov; camera.clearFlags = CameraClearFlags.SolidColor; camera.backgroundColor = Color.gray;
+        camera.nearClipPlane = 0.05f; camera.farClipPlane = 100f;
+        var rt = new RenderTexture(W, H, 24); camera.targetTexture = rt;
+        var capture = new Texture2D(W, H, TextureFormat.RGB24, false);
+        var previous = RenderTexture.active;
+        using (var w = new StreamWriter(output + ".legs.tsv")) {
+            w.WriteLine("fov\t" + fov); w.WriteLine("span\t" + span.ToString("R")); w.WriteLine("distance\t" + dist.ToString("R"));
+            w.WriteLine("figure_height\t" + bounds.size.y.ToString("R")); w.WriteLine("graded\t" + (grade != null && grade.enabled));
+        }
+        foreach (float pitchDeg in new[] { 0f, 55f }) {
+            float pitch = pitchDeg * Mathf.Deg2Rad;
+            camera.transform.position = target + new Vector3(0f, dist * Mathf.Sin(pitch), dist * Mathf.Cos(pitch)); camera.transform.LookAt(target);
+            camera.Render();
+            string name = output + ".shot-legs-" + (pitchDeg == 0f ? "front" : "oblique");
+            RenderTexture src = rt;
+            RenderTexture graded = null;
+            if (grade != null && grade.enabled) {
+                graded = RenderTexture.GetTemporary(W, H, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+                render.Invoke(grade, new object[] { rt, graded }); src = graded; name += ".graded";
+            }
+            RenderTexture.active = src; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
+            File.WriteAllBytes(name + ".png", capture.EncodeToPNG());
+            if (graded != null) RenderTexture.ReleaseTemporary(graded);
+        }
+        RenderTexture.active = previous; camera.targetTexture = null;
+        UnityEngine.Object.Destroy(capture); UnityEngine.Object.Destroy(rt); UnityEngine.Object.Destroy(cameraObject);
+    }
+
     private sealed class ShotView {
         public readonly string name; public readonly Vector3 center; public readonly float size, pitch;
         public ShotView(string name, Vector3 center, float size, float pitch) { this.name = name; this.center = center; this.size = size; this.pitch = pitch; }
@@ -216,6 +256,10 @@ public sealed partial class GamePoseProbe {
             views.Add(new ShotView("shin-front", shin, bounds.size.y * 0.12f, 0f));
             views.Add(new ShotView("shin-oblique", shin, bounds.size.y * 0.12f, 55f));
         }
+        // OK_PROBE_LEGS=1: perspective 1600x1000 (vertical FOV 30), the whole figure in frame, level and from 55 degrees
+        // above. OK_PROBE_LEGS_SPAN = visible height at the figure as a fraction of its height (default 0.92: a sock
+        // about 32 px wide, what a 1-on-1 scene gives the same sock). Matches how the reader's own camera sees a leg.
+        if (Environment.GetEnvironmentVariable("OK_PROBE_LEGS") == "1") ShootLegsPerspective(cha, bounds);
         var cameraObject = new GameObject("OpenKoikatsu sweep camera");
         var camera = cameraObject.AddComponent<Camera>();
         if (Camera.main != null) camera.CopyFrom(Camera.main);
