@@ -8514,6 +8514,42 @@ mod jump_probe_tests {
         eprintln!("SCAN chains={chains}");
         unsafe{crate::ffi::session_free(out);}
     }
+    /// OK_TIE_CARD=<OK card> (OK_BASE_LIBRARY set): open as the reader does, step OK_TIE_FRAMES frames, then print each
+    /// accessory chain (colliders it really has) and, for the parts named in OK_TIE_PARTS (comma, substring), the
+    /// front-most vertex near the midline per 2 cm height band: is an accessory in front of the clothes over it?
+    #[test]
+    #[ignore="local OK card via OK_TIE_CARD"]
+    fn tie_probe() {
+        let card=std::env::var("OK_TIE_CARD").unwrap();
+        let game=std::ffi::CString::new("").unwrap();let c=std::ffi::CString::new(card).unwrap();
+        let mut out=std::ptr::null_mut();let mut err=[0i8;512];
+        let r=unsafe{crate::ffi::session_open(game.as_ptr(),c.as_ptr(),0,&mut out,err.as_mut_ptr(),512)};
+        assert_eq!(r,0,"{}",unsafe{std::ffi::CStr::from_ptr(err.as_ptr())}.to_string_lossy());
+        let s=unsafe{&mut *out};
+        let frames:usize=std::env::var("OK_TIE_FRAMES").ok().and_then(|v|v.parse().ok()).unwrap_or(120);
+        let dt=1.0/60.0;let mut t=0.0f32;
+        let rt:Vec<usize>=(0..s.parts.len()).filter(|i|s.parts[*i].runtime_accessory.is_some()).collect();
+        for _ in 0..frames { t+=dt;s.update_dynamic_accessories(dt); }
+        let _=t;s.skin_all();let _=s.query_private_geometries(&rt);
+        let flags=s.collider_settings.resolve(false,s.collider_overrides);
+        eprintln!("BODY colliders={} flags={:?} body_skel={}",s.body_colliders.count(),flags,s.body_skel.is_some());
+        if let Some(b)=s.body_skel.as_ref() {
+            let has=|n:&str|b.tfs.values().any(|t|t.name==n);
+            eprintln!("BODY tfs={} cf_j_root={} cf_hit_bust02_L={} cf_hit_spine03={} frame_bones={}",b.tfs.len(),has("cf_j_root"),has("cf_hit_bust02_L"),has("cf_hit_spine03"),
+                crate::dbone::CharacterColliderFrame::new(b,&s.body_colliders,flags).bone_ids().len());
+        }
+        for p in &s.parts { if let Some(st)=p.runtime_accessory.as_ref().and_then(|r|r.state.as_ref()) {
+            if p.name.contains(&std::env::var("OK_TIE_CHAIN").unwrap_or("necktie".into())) { eprintln!("CHAINS {}\n{}",p.name,st.describe_chains()); }
+        } }
+        let wanted=std::env::var("OK_TIE_PARTS").unwrap_or("necktie,inner,jacket".into());
+        for p in &s.parts {
+            if !wanted.split(',').any(|w|p.name.contains(w)) { continue; }
+            let mut bands:std::collections::BTreeMap<i32,f32>=Default::default();
+            for v in &p.positions { if v[0].abs()<0.02 { let b=(v[1]/0.02).floor() as i32; let e=bands.entry(b).or_insert(f32::MIN); *e=e.max(v[2]); } }
+            eprintln!("FRONT {} {}",p.name,bands.iter().map(|(b,z)|format!("{:.2}:{z:.3}",*b as f32*0.02)).collect::<Vec<_>>().join(" "));
+        }
+        unsafe{crate::ffi::session_free(out);}
+    }
     /// OK_JUMP_CARD=<OK card> OK_JUMP_OUTFIT=<n> (OK_BASE_LIBRARY set): open as the reader does (no game root), play the
     /// jump demo ("Demo：蹦跳"; OK_JUMP_CLIP another) for OK_JUMP_FRAMES frames with the built-in solver, and report each
     /// part's farthest vertex from the hips. OK_JUMP_DESCRIBE=1 prints the clothes chains and skirt bone frames.

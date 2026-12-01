@@ -8954,3 +8954,21 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
   - `OK_SHARED_PARENTS=0` 的旧路径**根本不走 KKUTS 程式**（log `shader=0`），不能拿它当「原样贴图」对照——我先拿它当了。
 - 规则：看到「刚好是 2.2 次方」先分段输出量程式内部，再下「多一次转换」的结论；色相对上不等於原因对上。
 - 待续：要原作端读外套 KKUTS 材质的实际光照输入（`_LightColor0`、SH、`_GI_Intensity`、`_ambientshadowG`）才能往下，交协调者排。
+
+## 2026-12-01 21:05 C006 长领带藏在衬衫里：开卡预热配件 DynamicBone 时没给身体碰撞体（F 组 f-yvonne）
+- 现象：原作 C006 胸前是红色蝴蝶结加长领带；读卡器只看到蝴蝶结，隐藏衣服才看到领带贴在胸口中线，在衬衫後方 5～8 cm。
+- 成因：长领带（ao_neck_00 `p_acs_necktielong01`，j_acs_01～07 链，挂 `a_n_bust_f`，在 `cf_s_spine03` 下、不跟胸型走）开卡时在 `push.rs` 建 `AccessoryRuntime` 并预热 240 步，传的是空的 `BodyColliderSet` 与预设 flags（连地板都没有）。原作 `ChaControl.LoadCharaFbxData`（ChaControl.cs:7199-7206）在第一次模拟前就把 `objBodyBone` 的 24 个 DynamicBoneCollider 全交给每个 DynamicBone，领带被 `cf_hit_bust02_L/R` 推到胸前。读卡器闲置的 T-pose 不再跑配件物理，开卡那次预热的结果就是画面。
+- 修正：开卡在 base stage 之後用 `push::open_colliders` 交出身体碰撞体与 KKS_Colliders flags，`PushCtx` 建立时取走（也进 push memo 的指纹），预热就带碰撞体。头发、尾巴等配件链同样改变：开卡後都带 25 个碰撞体，跟原作一样。
+- 二分时走错的一步：拿 `OK_NODB=1` 当「关物理」，但 runtime 配件路径（`update_render_impl`）不看它，两张图一样不代表跟物理无关；`OK_PX_CHAINS` 倒出的是建立那一刻的碰撞体数，也要分清建立与每帧。最後用只读探针（`session.rs` 的 `tie_probe`，`OK_TIE_CARD`）量开卡後与跑帧後的领带前缘才定案。
+- 守门：`tests::accessory_warmup_takes_her_body_colliders`（原版长领带经 `push_meshes`，有／没有 `open_colliders`：末端前缘 0.065→0.122 m）；把 `push.rs` 改回空集合，测试失败（反面测试做过）。`extract.rs` 那一行作用域只有 `tie_probe`（本机卡）守。
+- 证据（原尺寸）：`F:\OpenKoikatsu\Saved\Reports\yvonne-20261130\rescan\c006\C006_chest_before.png`、`C006_chest_after.png`、`C006_full_after.png`。
+
+## 2026-12-01 21:07 ME 换成 KKUTS 时没套那个 shader 的 XML 预设值（未修，F 组 f-yvonne 记录）
+- ME `SetShader` 换 shader 後会套用该 shader 在 ME XML 里的属性预设（`XMLShaderProperties`）。KKUTS zipmod（`[Pizdatyi] KKUTS 2.5.1B`）的预设：`Use_BaseAs1st=1`、`Use_1stAs2nd=1`、`DetailMaskScale=0`、`rimV=0`、`rimpower=0`、`ShadowExtend=0.5`、`notusetexspecular=0`、`SpecularColor=1,1,1,0`、`SpecularPower=0`、`SpecularPowerNail=0`。
+- 我们的 `apply_me_shader`（accessories.rs）只换 shader 名字，这些值仍是 prefab 原材质的（或没有）。C054 鞋、C037 外套都在受影响的范围里。
+- 原作 renderer 上的实际值还没量；等原作探针一次量完再决定怎么补，不边量边改。
+
+## 2026-12-01 20:55 `claim` 回排队（结束码 2）还是把读卡器开了（F 组 f-yvonne）
+- `claim` 与 `reader_launch` 写在同一个 PowerShell 呼叫里，`claim` 印了 `queued`、`exit=2`，下一行照样开了读卡器。
+- 发现後马上停掉自己开的那个 PID、release，改用 `claim --wait` 在背景排队，拿到 slot 才开。
+- 规则：`claim`／`may-build` 单独一个呼叫，读完结束码再决定下一步；不要跟启动写在同一串。

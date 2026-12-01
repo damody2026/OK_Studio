@@ -2898,6 +2898,8 @@ mod tests {
         lines.sort();
         for l in lines { println!("{l}"); }
         println!("CLOTHES ids={:?} colors={:?}", info.clothes_ids, info.clothes_colors);
+        println!("SUBPARTS ids={:?}", info.sub_parts_id);
+        for r in info.resolves.iter().filter(|r| r.property.contains("Sub")) { println!("RESOLVE {} guid={} slot={} cat={}", r.property, r.mod_id, r.slot, r.category_no); }
         for (i, a) in info.accessory.iter().enumerate() { println!("ACC {i} {a:?}"); }
     }
 

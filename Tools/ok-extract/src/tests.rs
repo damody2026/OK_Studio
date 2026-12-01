@@ -7387,6 +7387,47 @@ fn non_accessory_part_material_editor_glasses_preserves_color4_and_glass_ramp() 
     assert_eq!(part.shader_textures.get("_GlassRamp"), Some(&expected_ramp));
 }
 
+/// ChaControl.LoadCharaFbxData gives a loaded part's DynamicBones all of her body colliders before it simulates
+/// (ChaControl.cs:7199-7206). The open-time warm-up in push_meshes ran with none, so the vanilla long necktie
+/// (ao_neck_00 p_acs_necktielong01, j_acs chain under a_n_bust_f) settled through her breasts, 5-8 cm behind her
+/// shirt: C006 showed only her bow (2026-12-01). With open_colliders the same push hangs it over the bust colliders.
+#[test]
+fn accessory_warmup_takes_her_body_colliders() {
+    let game = crate::test_support::game_path("");
+    let base = game.join("abdata/chara/oo_base.unity3d");
+    let (.., Some(mut body), _) = crate::unity::load_base_bundle(&base) else { return };
+    let parsed = crate::unity::parse_bundle_cached(crate::gamefs::read(&base).unwrap());
+    let bone = parsed.skeleton_for_prefab_name("p_cf_body_bone").expect("body bone prefab");
+    body.merge_missing_tree_transforms(&bone);
+    crate::pose::apply_low_poly_body_references(&mut body);
+    let colliders = parsed.body_colliders_for_skeleton(&bone);
+    assert_eq!(colliders.count(), 24);
+    let neck = crate::gamefs::read_source(game.join("abdata/chara/ao_neck_00.unity3d")).expect("ao_neck_00");
+    let (mut meshes, mut part_skel) = crate::unity::meshes_skel_for_maindata_ref_with_category(&neck, "p_acs_necktielong01", 124);
+    crate::entries::hang_part_dynamic_bones(&game, None, &neck, &mut meshes, part_skel.as_mut(), true, true);
+    assert!(meshes.iter().any(|m| m.deferred_dbones.as_ref().is_some_and(|d| !d.is_empty())), "the tie's j_acs chain");
+    let push = |scope: bool| {
+        let _scope = scope.then(|| crate::push::open_colliders(colliders.clone(), crate::dbone::game_colliders::Flags::default()));
+        let (mut parts, mut session_parts, mut seen) = (Vec::new(), Vec::new(), std::collections::HashSet::new());
+        crate::push::push_meshes(&mut parts, &mut session_parts, None, &game, "accessory", meshes.clone(), Some(1), Some(124),
+            None, Some("outfit0.accessory12".into()), None, Some(&body), None, Some("a_n_bust_f"), None, &mut seen,
+            part_skel.as_ref(), Some(&crate::pose::ident()), None, None, None, None, None, 0, None, None, None, None).unwrap();
+        let part = session_parts.into_iter().find(|p| p.name.contains("necktie")).expect("necktie part");
+        let chains = part.runtime_accessory.as_ref().and_then(|r| r.dynamic_state()).map(|s| s.describe_chains()).unwrap_or_default();
+        // Its lowest tenth: how far in front of her the tie's end hangs.
+        let low = part.positions.iter().map(|v| v[1]).fold(f32::MAX, f32::min);
+        let high = part.positions.iter().map(|v| v[1]).fold(f32::MIN, f32::max);
+        let front = part.positions.iter().filter(|v| v[1] < low + (high - low) * 0.1).map(|v| v[2]).fold(f32::MIN, f32::max);
+        (front, chains)
+    };
+    let (bare, bare_chains) = push(false);
+    let (worn, worn_chains) = push(true);
+    eprintln!("tie end front: without colliders {bare:.3} with {worn:.3}\n{worn_chains}");
+    assert!(bare_chains.contains("colliders=0"), "{bare_chains}");
+    assert!(!worn_chains.contains("colliders=0"), "every chain warms against her colliders: {worn_chains}");
+    assert!(worn > bare + 0.02, "her bust colliders push the tie's end forward: {bare:.3} -> {worn:.3}");
+}
+
 #[test]
 fn skin_material_editor_replays_supported_forge_skin_and_gates_unsupported_skinplus() {
     let mut card = crate::card::CardInfo::default();
@@ -7510,4 +7551,16 @@ fn dump_bundle_materials() {
             }
         }
     }
+}
+
+/// Diagnostic: the list rows of one category (OK_LISTDUMP_CAT) under OK_LISTDUMP_ROOT's abdata/list/characustom:
+/// `cargo test --release --lib dump_list_category -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn dump_list_category() {
+    let (Some(root), Some(cat)) = (std::env::var_os("OK_LISTDUMP_ROOT"), std::env::var("OK_LISTDUMP_CAT").ok().and_then(|c| c.parse::<i32>().ok())) else { return };
+    let list = crate::list::load_characustom_dir_shared(&std::path::Path::new(&root).join("abdata/list/characustom"));
+    let mut rows: Vec<_> = list.entries().filter(|e| e.category_no == cat).collect();
+    rows.sort_by_key(|e| e.id);
+    for e in rows { println!("ROW cat={} id={} name={} ab={} data={}", e.category_no, e.id, e.name, e.main_ab, e.main_data); }
 }

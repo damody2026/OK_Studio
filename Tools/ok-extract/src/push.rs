@@ -32,6 +32,25 @@ pub(crate) struct PushCtx<'a, 's> {
     overrides: Vec<(&'static str, Option<&'static str>)>,
     // The hair gloss texture's sampling for the emitted parts that carry one (accessory_extract).
     hair_gloss_sampling: Option<[i32; 5]>,
+    // Her body's DynamicBoneColliders and KKS_Colliders flags for this open (open_colliders), taken when the call was made.
+    colliders: Option<std::sync::Arc<OpenColliders>>,
+}
+
+/// The character colliders a part's DynamicBones get when it is loaded: ChaControl.LoadCharaFbxData replaces every
+/// DynamicBone's m_Colliders with all of objBodyBone's DynamicBoneColliders before the prefab simulates once
+/// (ChaControl.cs:7199-7206). The open-time warm-up ran with none, so C006's long necktie (j_acs chain under
+/// a_n_bust_f) settled straight through her breasts, 5-8 cm behind her shirt, and the idle reader showed only the bow.
+pub(crate) type OpenColliders = (crate::dbone::BodyColliderSet, crate::dbone::game_colliders::Flags);
+thread_local! {
+    static OPEN_COLLIDERS: std::cell::RefCell<Option<std::sync::Arc<OpenColliders>>> = const { std::cell::RefCell::new(None) };
+}
+/// Until dropped, push calls made on this thread warm their DynamicBones against these colliders.
+pub(crate) struct OpenCollidersScope(Option<std::sync::Arc<OpenColliders>>);
+pub(crate) fn open_colliders(set: crate::dbone::BodyColliderSet, flags: crate::dbone::game_colliders::Flags) -> OpenCollidersScope {
+    OpenCollidersScope(OPEN_COLLIDERS.with(|c| c.replace(Some(std::sync::Arc::new((set, flags))))))
+}
+impl Drop for OpenCollidersScope {
+    fn drop(&mut self) { let previous = self.0.take(); OPEN_COLLIDERS.with(|c| *c.borrow_mut() = previous); }
 }
 pub(crate) type PushWork = (usize, ExtractedMesh, bool, bool);
 pub(crate) type PushDone = (usize, ExtractedMesh, Option<crate::session::AccessoryRuntime>);
@@ -188,7 +207,8 @@ impl<'a, 's> PushCtx<'a, 's> {
         bincode::serialize_into(&mut w, &((self.game_root.to_string_lossy(), &self.role, self.category_no, &self.guid, ot, slot,
             self.me_tex.is_some(), self.me_color.is_some(), tex, color, self.body_skel.as_deref(), self.head_skel.as_deref()),
             (&self.parent_key, self.hair_color, &self.part_skel, self.part_local,
-            &self.accessory_assignment, self.convert_normals, &self.acc_place, &self.overrides, self.hair_gloss_sampling))).ok()?;
+            &self.accessory_assignment, self.convert_normals, &self.acc_place, &self.overrides, self.hair_gloss_sampling,
+            self.colliders.as_deref()))).ok()?;
         std::io::Write::flush(&mut w).ok()?;
         drop(w);
         Some(h.finish())
@@ -240,8 +260,9 @@ impl<'a, 's> PushCtx<'a, 's> {
             } else { None };
             if role.starts_with("clothes") {if let Some(runtime)=&mut runtime_accessory {runtime.coordinate_clothes();}}
             if let Some(runtime) = &mut runtime_accessory {
-                let flags = crate::dbone::game_colliders::Flags::default();
-                if let Some((positions, normals,tangents)) = runtime.update_render(body_skel, head_skel, &crate::dbone::BodyColliderSet::default(), flags, 0.0) {
+                let none = crate::dbone::BodyColliderSet::default();
+                let (native, flags) = self.colliders.as_deref().map_or((&none, crate::dbone::game_colliders::Flags::default()), |(set, flags)| (set, *flags));
+                if let Some((positions, normals,tangents)) = runtime.update_render(body_skel, head_skel, native, flags, 0.0) {
                     mesh.positions = positions; mesh.normals = normals;mesh.tangents=tangents;
                 }
             } else {
@@ -749,7 +770,8 @@ pub(crate) fn push_meshes<'a>(
         me_tex, me_color, outfit, alpha_mask: alpha_mask.map(|(mask, scale, offset)| (mask.to_vec(), scale, offset)),
         accessory_assignment: accessory_assignment.cloned(), convert_normals,
         acc_place: ACC_PLACE.with(|c| c.borrow().clone()), clothes_active: crate::unity::active_clothes_states(),
-        clothes_requested: crate::unity::explicit_requested_clothes_states(), overrides: crate::profile::snapshot(), hair_gloss_sampling }}}
+        clothes_requested: crate::unity::explicit_requested_clothes_states(), overrides: crate::profile::snapshot(), hair_gloss_sampling,
+        colliders: OPEN_COLLIDERS.with(|c| c.borrow().clone()) }}}
     if first_load_option("A2") {
         if let Some(batch) = batch {
             use std::borrow::Cow;
