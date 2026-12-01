@@ -99,3 +99,43 @@ Material Editor 改过几何的——5867 个开启里，每一种模型的建�
 剩下的是 `part_tail_ms` 5.7 s 与 `part_head_ms` 2.7 s，各约 1300 行、没有单一热点；以及
 `load_cooked_role_ms` 4.0 s（`OKPrepareCookedRole`，道具走的是共用 parent 那条路）。
 这三块都在读卡器也走的同一条路上，动之前要先在**那一段里面**再做一轮归因，不要凭这份表就下刀。
+
+## 第三轮：「道具要不要做这些工作」——答案是「这些工作有一半是同一个问题问了 11.5 次」
+
+协调者要的分类是「角色才需要／道具也需要」。读完 `part_head`、`part_setup`、`part_tail` 三段，
+实际情形不是「道具在替角色做事」：`part_tail` 整段是一长串 `if (Comp && !bBody && !bFaceDraw && ...)`，
+那是**道具自己的** shader 家族分派（mod 材质、HarvexARC/XRay、Unlit/Glitch3DProjection、
+StylizedWater、FX/MirrorReflection、Particles/Additive、sun visible、stage effect、skybox、modulate、
+outline、draw order）。角色才需要的段落（嘴型 slot、眼／脸、skel、头发、body alpha mask、native skin）
+都有自己的条件，方块进不去。
+
+真正的成本是**问法**：
+
+| 量到的 | 数 |
+|---|---:|
+| `shader_name_calls` | **67 677**（5908 个部件，平均 **11.5 次／部件**） |
+| `shader_name_ms` | **9 975**（147 µs 一次） |
+| `metadata_json_calls` / `_ms` | 85 343 / 4 773 |
+| `metadata_bytes` | **246 509 947**（为了读一个字串，取并 parse 了 **246 MB** JSON） |
+| `material_value_calls` / `_ms` | 110 882 / **74**（直接 FFI，便宜） |
+
+`FOkSession::MaterialShaderName(i)` 的实作是：`MaterialMetadataJson(i)`（两次 FFI 取大小与字节、
+UTF8 转换）＋ **`FJsonSerializer::Deserialize` 整份 metadata**，然後读 `material.shader` 一个字串。
+而一个部件的路径上有 **21 个呼叫点**（head 3、setup 7、tail 11），每个判断都重新 parse 一次。
+
+同一趟的三段是 head 2 924＋setup 3 058＋tail 6 196 = 12 178 ms，
+**其中 9 975 ms（82%）就是这一个查询**；整个 `item_spawn_load_ms` 19 298 ms 的 **52%**。
+
+`load_cooked_role_ms` 4 581 的组成：`role_instance_ms` 3 201（每部件 0.54 ms 的 MID）、
+`role_parent_ms` 240、`role_texture_ms` 116。那是每个部件真的需要的材质实例，不是重复提问。
+
+### 所以下一刀不是「跳过道具不需要的工作」
+
+跳过要承担「跳过条件写错就静默画错」；而这里**什么都不用跳过**：
+把 `MaterialShaderName(i)` 在一个部件的迭代里问一次、存成局部变数再用，答案一字不差，
+画面零风险，而且**读卡器走同一条路，会一起变快**（不是拿场景的秒数换开卡变慢）。
+
+要确认的只有一件事：一个部件的迭代**之内**，session 的 material metadata 会不会被改掉
+（例如 `ApplyPartMaterial` 之後有东西写回 session）。会的话局部变数就不能跨越那个点，
+得分成「改之前」与「改之後」两个值。这要读码确认，并且用毒化测守住：
+刻意让两处读到不同的 shader 名字时，守门测必须 FAIL。

@@ -31,8 +31,21 @@ struct FKKPreviewLoadTotals
 	 *  after ApplyPartMaterial (tagging, the skeletal and GPU paths, the mouth slots). */
 	double PartHeadSeconds = 0., PartTailSeconds = 0.;
 	double RampSeconds = 0., CookedRoleSeconds = 0., SkeletonSeconds = 0.;
+	/** CookedRoleSeconds in three: its textures, the shared parents it opens, and the per-part instances. */
+	double RoleTextureSeconds = 0., RoleParentSeconds = 0., RoleInstanceSeconds = 0.;
 	int32 TextureCount = 0, MaterialCount = 0;
 };
+
+/** What the part loop asks the open session for, counted the same way. MaterialShaderName parses the part's
+ *  whole material metadata JSON on every call, and the loop asks for it many times per part, so the calls
+ *  matter as much as the seconds (F-sceneload 2026-12-01). */
+struct FKKSessionQueryStats
+{
+	bool bOn = false;
+	int64 ShaderNameCalls = 0, MaterialValueCalls = 0, MetadataJsonCalls = 0, MetadataBytes = 0;
+	double ShaderNameSeconds = 0., MaterialValueSeconds = 0., MetadataJsonSeconds = 0.;
+};
+KKUNITYBUNDLE_API FKKSessionQueryStats& OKSessionQueryStats();
 
 /** Start or stop accumulating. Starting also stops the per-load reset that OK_LOAD_PROFILE does. */
 KKUNITYBUNDLE_API void OKSetPreviewLoadProfiling(bool bOn);

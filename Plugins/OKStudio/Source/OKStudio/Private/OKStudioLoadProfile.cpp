@@ -258,9 +258,22 @@ namespace
 				Row->SetNumberField(TEXT("part_material_apply_ms"), Totals.PartMaterialApplySeconds * 1000.);
 				Row->SetNumberField(TEXT("part_head_ms"), Totals.PartHeadSeconds * 1000.);
 				Row->SetNumberField(TEXT("part_tail_ms"), Totals.PartTailSeconds * 1000.);
+				// What those parts asked the session for. The shader name parses the part's material metadata JSON
+				// on every call, so its call count is as much the point as its milliseconds.
+				const FKKSessionQueryStats& Queries = OKSessionQueryStats();
+				Row->SetNumberField(TEXT("shader_name_calls"), double(Queries.ShaderNameCalls));
+				Row->SetNumberField(TEXT("shader_name_ms"), Queries.ShaderNameSeconds * 1000.);
+				Row->SetNumberField(TEXT("material_value_calls"), double(Queries.MaterialValueCalls));
+				Row->SetNumberField(TEXT("material_value_ms"), Queries.MaterialValueSeconds * 1000.);
+				Row->SetNumberField(TEXT("metadata_json_calls"), double(Queries.MetadataJsonCalls));
+				Row->SetNumberField(TEXT("metadata_json_ms"), Queries.MetadataJsonSeconds * 1000.);
+				Row->SetNumberField(TEXT("metadata_bytes"), double(Queries.MetadataBytes));
 				Row->SetNumberField(TEXT("load_finalize_ms"), Totals.FinalizeSeconds * 1000.);
 				Row->SetNumberField(TEXT("load_ramp_ms"), Totals.RampSeconds * 1000.);
 				Row->SetNumberField(TEXT("load_cooked_role_ms"), Totals.CookedRoleSeconds * 1000.);
+				Row->SetNumberField(TEXT("role_texture_ms"), Totals.RoleTextureSeconds * 1000.);
+				Row->SetNumberField(TEXT("role_parent_ms"), Totals.RoleParentSeconds * 1000.);
+				Row->SetNumberField(TEXT("role_instance_ms"), Totals.RoleInstanceSeconds * 1000.);
 				Row->SetNumberField(TEXT("load_skeleton_ms"), Totals.SkeletonSeconds * 1000.);
 				auto TopOf = [](const TMap<FString, int32>& Tally, int32 Count)
 				{

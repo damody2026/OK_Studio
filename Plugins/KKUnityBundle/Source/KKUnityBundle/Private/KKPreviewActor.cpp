@@ -295,6 +295,7 @@ static FOkCardLoadProfile GOkCardLoadProfile;
 
 void OKSetPreviewLoadProfiling(bool bOn)
 {
+	OKSessionQueryStats().bOn = bOn;
 	GOkCardLoadProfile.bAccumulate = bOn;
 	GOkCardLoadProfile.bActive = bOn;
 }
@@ -302,6 +303,8 @@ void OKSetPreviewLoadProfiling(bool bOn)
 void OKResetPreviewLoadTotals()
 {
 	const bool bOn = GOkCardLoadProfile.bAccumulate;
+	OKSessionQueryStats() = FKKSessionQueryStats{};
+	OKSessionQueryStats().bOn = bOn;
 	GOkCardLoadProfile = FOkCardLoadProfile{};
 	GOkCardLoadProfile.bAccumulate = bOn;
 	GOkCardLoadProfile.bActive = bOn;
@@ -323,6 +326,9 @@ FKKPreviewLoadTotals OKPreviewLoadTotals()
 	Out.PartTailSeconds = GOkCardLoadProfile.PartTailSeconds;
 	Out.RampSeconds = GOkCardLoadProfile.RampSeconds;
 	Out.CookedRoleSeconds = GOkCardLoadProfile.CookedRoleSeconds;
+	Out.RoleTextureSeconds = GOkCardLoadProfile.RoleTextureSeconds;
+	Out.RoleParentSeconds = GOkCardLoadProfile.RoleParentSeconds;
+	Out.RoleInstanceSeconds = GOkCardLoadProfile.RoleInstanceSeconds;
 	Out.SkeletonSeconds = GOkCardLoadProfile.SkeletonSeconds;
 	Out.ComponentSeconds = GOkCardLoadProfile.ComponentSeconds;
 	Out.IdentityLogSeconds = GOkCardLoadProfile.IdentityLogSeconds;
