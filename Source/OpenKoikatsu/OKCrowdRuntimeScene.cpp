@@ -117,6 +117,13 @@ static TAutoConsoleVariable<float> CVarOKCrowdOutlineRange(TEXT("ok.Crowd.Outlin
 // position, yaw) and writes walk.tsv beside the report (gpu_rig::foot_slip::gpu_rig_foot_slip_trace reads it).
 static TAutoConsoleVariable<int32> CVarOKCrowdWalkTrace(TEXT("ok.Crowd.WalkTrace"),0,TEXT("1: record each girl's motion and clip times every frame into walk.tsv beside the report"));
 static TAutoConsoleVariable<int32> CVarOKCrowdGpuRigFullBones(TEXT("ok.Crowd.GpuRigFullBones"),0,TEXT("1: GPU rig native bones as full matrices, not the bank's composition (read at install)"));
+// MB of the composed cast GPU bank (~746 MB for 11 girls) uploaded per frame. Until the last chunk is up no girl's
+// actions, speech or face run, so nobody can be talked to (bug list 17, 12-02). Measured 2026-12-02, street, 11 girls,
+// t.MaxFPS 60, stat dumphitches at 40 ms ("GPU bank upload done" log): 4 MB 2983 ms / 179 chunks, no hitch while
+// uploading; 16 MB 750 and 767 ms / 45 chunks, no hitch while uploading; 32 MB 649 ms / 23 chunks, one 53.7 ms hitch
+// while uploading. 16: a quarter of the wait and no hitch seen; 32 saves only 0.1 s more. (Install() itself hitches
+// 100-125 ms at every size.)
+static TAutoConsoleVariable<int32> CVarOKCrowdBankUploadMB(TEXT("ok.Crowd.BankUploadMB"),16,TEXT("MB of the composed GPU bank uploaded per frame (more: talk opens sooner after loading; too much hitches)"));
 static TAutoConsoleVariable<int32> CVarOKCrowdLogSlowEntries(TEXT("ok.Crowd.LogSlowEntries"),0,TEXT("1: log a character's frame update taking over 1 ms, split into speech/behaviour, face look, face upload and components."));
 template<typename... THeld> static void OKCrowdFreeOnWorker(THeld&&... Held){
  Async(EAsyncExecution::ThreadPool,[...Held=MoveTemp(Held)]()mutable{(Held.Reset(),...);});
@@ -601,7 +608,7 @@ struct FScene : TSharedFromThis<FScene> {
  TFuture<TSharedPtr<const FOKValidatedGpuBank,ESPMode::ThreadSafe>> Composition;TSharedPtr<const FOKValidatedGpuBank,ESPMode::ThreadSafe> PendingComposition;
  double Started=FPlatformTime::Seconds(),SceneTime=0,LoadDiagnosticDeadline=60;bool SourceCachesReleased=false;int32 Next=0,Active=0,Complete=0,Concurrency=FMath::Clamp(FTaskGraphInterface::Get().GetNumWorkerThreads(),1,16);
  bool Suspended=false;
- bool Installed=false,GpuMode=false,RequestedGpu=true,ReportWritten=false,Stopped=false,Cleaned=false,ExitAfterReport=false;
+ double BankUploadStart=0;bool Installed=false,GpuMode=false,RequestedGpu=true,ReportWritten=false,Stopped=false,Cleaned=false,ExitAfterReport=false;
  float CameraYaw=0,CameraPitch=-8;
  FVector PlayerPosition=FVector::ZeroVector;bool PlayerPositionInitialized=false;double NextStatusTime=0;
  bool DepthPrepassEnabled=true,PreserveSourceGeometry=false,EditorCommonMaterials=false,ExternalControl=false,CaptureFacePatterns=false;
@@ -1195,7 +1202,7 @@ auto& T=Timings[GpuWindow?1:0];T.Frame.Add((Now-LastWall)*1000);T.Game.Add(FPlat
    if(Failed)UE_LOG(LogTemp,Warning,TEXT("APNG installing %d of %d characters; %d failed to load"),Banks->Num(),Entries.Num(),Failed);Composition=Async(EAsyncExecution::ThreadPool,[Banks]{auto Result=MakeUnique<FOKGpuAnimationBundle>();TArray<const FOKGpuAnimationCacheData*> Data;TArray<const FOKGpuAnimationManifest*> Metadata;FString Error;for(const auto& B:*Banks){UE_LOG(LogTemp,Display,TEXT("APNG packed private bank %d: key bytes=%llu bones=%d"),Data.Num(),uint64(B->Get().Data.Pose.Keys.Num())*16,B->Get().Data.Pose.Tasks.Num());Data.Add(&B->Get().Data);Metadata.Add(&B->Get().Manifest);}if(!OKComposeGpuAnimationCaches(Data,Metadata,Result->Data,Result->Manifest,Error)){UE_LOG(LogTemp,Error,TEXT("APNG composition: %s"),*Error);return TSharedPtr<const FOKValidatedGpuBank,ESPMode::ThreadSafe>{};}auto Verified=FOKValidatedGpuBank::Create(MoveTemp(Result),Error);if(!Verified)UE_LOG(LogTemp,Error,TEXT("APNG immutable GPU admission: %s"),*Error);return Verified;});
   }
   if(!Installed&&Composition.IsValid()&&Composition.IsReady()){
-   PendingComposition=Composition.Consume();if(!PendingComposition){VisualError=TEXT("Immutable GPU bank validation failed");Stopped=true;WriteReport();return false;}
+   PendingComposition=Composition.Consume();BankUploadStart=FPlatformTime::Seconds();if(!PendingComposition){VisualError=TEXT("Immutable GPU bank validation failed");Stopped=true;WriteReport();return false;}
    if(!MakeRoomForAggregate()){Stopped=true;WriteReport();return false;}
   }
   // Once the aggregate is composed no private bank is admitted any more (each would go back at Install): its upload
@@ -1204,10 +1211,10 @@ auto& T=Timings[GpuWindow?1:0];T.Frame.Add((Now-LastWall)*1000);T.Game.Add(FPlat
   if(!Installed&&PendingComposition.IsValid()&&!PrivateUploadsPending){
    const int32 Status=Render->UploadStatus.Load();
    if(Status<0){VisualError=TEXT("Incremental GPU bank upload failed");Stopped=true;WriteReport();return false;}
-   if(Status==2)Install();
-   else if(Status==0){Render->UploadStatus.Store(1);ENQUEUE_RENDER_COMMAND(UploadApngBankChunk)([R=Render,Bank=PendingComposition](FRHICommandListImmediate& Cmd){
+   if(Status==2){UE_LOG(LogTemp,Display,TEXT("GPU bank upload done: chunks=%d chunk_mb=%d elapsed_ms=%.0f (talk possible from now)"),int32(Render->UploadChunks.Load()),CVarOKCrowdBankUploadMB.GetValueOnGameThread(),(FPlatformTime::Seconds()-BankUploadStart)*1000.0);Install();}
+   else if(Status==0){Render->UploadStatus.Store(1);const uint64 ChunkBytes=uint64(FMath::Clamp(CVarOKCrowdBankUploadMB.GetValueOnGameThread(),1,1024))*1024*1024;ENQUEUE_RENDER_COMMAND(UploadApngBankChunk)([R=Render,Bank=PendingComposition,ChunkBytes](FRHICommandListImmediate& Cmd){
     FRDGBuilder G(Cmd);FString Error;bool Done=false;R->Budget->Collect();
-    const bool Passed=R->Pose.UploadManagedChunk(G,Bank.ToSharedRef(),R->Budget,4ull*1024*1024,Done,Error);G.Execute();++R->UploadChunks;
+    const bool Passed=R->Pose.UploadManagedChunk(G,Bank.ToSharedRef(),R->Budget,ChunkBytes,Done,Error);G.Execute();++R->UploadChunks;
     // Private banks handed back for it free their bytes only once the GPU is past them: ask again next tick.
     if(!Passed&&Error.Contains(TEXT("capacity unavailable"))){R->UploadStatus.Store(0);return;}
     if(!Passed){R->Fail(Error);R->UploadStatus.Store(-1);}else R->UploadStatus.Store(Done?2:0);
