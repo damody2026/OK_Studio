@@ -21,7 +21,7 @@
 --
 -- claim only succeeds when no agent of higher priority is queued, a slot is free, fewer than two Unreal processes of
 -- slot holders run (those started since the earliest current claim; an older one, e.g. the user's own game, does not
--- count here), fewer than three run in all, and enough commit is free (default 35 GB, --need-gb N, plus 25 GB left
+-- count here), fewer than three run in all, and enough commit is free (default 37 GB, --need-gb N, plus 8 GB left
 -- over); --need-gb 60 or more also needs every other slot free and keeps the others closed while held. Checks and the
 -- write run under a machine-wide lock (ROOT\claim.lock) so two claims never both pass. It re-reads owner.txt after writing (another agent may have written the same slot) and leaves the queue in the
 -- same step, so a stale queue file never makes a lower-priority agent wait for someone who already runs.
@@ -65,15 +65,25 @@ if not os.getenv("OK_UNREAL_SLOTS") and SELF:lower() ~= ARBITER:lower() then
 end
 local SLOTS = 2
 -- claim also waits until this much commit is free; pass --need-gb 105 before opening the editor on UniversityCityWP.
-local DEFAULT_NEED_GB = 35
+-- Measured, not guessed (2026-12-02; the old 35 had no recorded source): the street game's own private-commit peak over
+-- 67 runs of 2026-11-30..12-01 (OKMem lines in Saved/StreetSocial/Play-*/game.log) was 29.1 GB at most (p95 27.0,
+-- mean 22.8), and its ok-tts adds 4.5 GB (measured 12-02). 33.6 GB x 1.1 = 37. A card reader is smaller (UnrealEditor
+-- -game reader peak 13.1 GB + ok-tts 4.5, measured 12-02) and may pass --need-gb 20; OK Studio's 8806-object scene is
+-- 9-11 GB (Docs/OK_STUDIO_SCENE_LOAD_PERF_20261117.md).
+local DEFAULT_NEED_GB = 37
 -- A claim needing this much or more (the WP editor) takes the whole machine: it waits until no other slot is held, and
 -- while it holds its slot nobody else gets one (2026-11-10: a game claimed beside the 56 GB editor, free commit fell to 7 GB).
 local EXCLUSIVE_GB = 60
 -- Unreal processes on the whole machine: the two slots plus one game the user runs themselves (the user's rule).
 local MAX_UNREAL = SLOTS + 1
--- A new slot also leaves this much commit free beyond its --need-gb (2026-11-16: free commit fell to 11 GB);
--- exclusive claims (>= EXCLUSIVE_GB) run alone and check --need-gb only.
-local RESERVE_GB = 25
+-- A new slot also leaves this much commit free beyond its --need-gb; exclusive claims (>= EXCLUSIVE_GB) run alone and
+-- check --need-gb only. 25 until 2026-12-02: with one Unreal running this machine has 48-50 GB free, so 35 + 25 let no
+-- second claim through while MAX_UNREAL allows two (the arbiter ran single-handed). The floor, measured: free commit fell
+-- to 0.5 GB on 12-01 21:12 (two Unreal + ok-tts, Play-20261201T211209) and the page file grew (limit 133.6 -> 160 GB)
+-- with no crash; the failures on record came at the limit itself (10-26: a 716 MB allocation failed with the page file
+-- capped; 11-08: two 97 GB WP editors left 2 GB). The need above already carries a 10% margin over the peak, so the
+-- reserve only has to keep the machine off that floor: 8 GB.
+local RESERVE_GB = 8
 -- f-sceneload ranks first since 2026-11-18: the user named 開場景卡片優化 the top-priority line, and at rank 9 it sat behind four agents.
 -- Lower runs first; agents not listed rank after these.
 local PRIORITY = { ["f-sceneload"] = -20, ["e-cardload"] = -25, ["f-yvonne"] = -11, ["c-lowspec"] = -9, ["e-120fps"] = -5, ["e-120fps-quiet"] = -5, ["f-cover"] = -3, ["c-street-city"] = -1, ["c-conquest"] = 0, FStyle = 1, ["e-galgame"] = 2, ["e-fork"] = 2, ["e-fork-2"] = -24, F = 3, ["e-okcard"] = 4 }
