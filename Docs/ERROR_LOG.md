@@ -84,7 +84,10 @@
 
 **仍待處理**：
 - 這是第三方 mod，答案錄在各卡自己的 pack，已經轉好的 OK 卡要重轉。C065 在 CrowdAPNG，會跟著那次重轉。
-- C++ 的 `KKZipManifest.cpp`（讀卡器的 mod 診斷）用 `FXmlFile::GetContent` 取 GUID，同樣沒有反轉義，還沒改。
+- C++ 的 `KKZipManifest.cpp`（讀卡器的 mod 診斷）用 `FXmlFile::GetContent` 取 GUID，同樣沒有反轉義。
+  - FXmlFile 只反轉義屬性，不處理元素文字。
+  - 已改（2026-12-02）：guid／name／version 都經過 `KKZip::XmlUnescape`，同樣受 `OK_MANIFEST_UNESCAPE` 控制。
+  - 守門測：`OpenKoikatsu.KKSideloader.ZipManifest.GuidIsXmlUnescaped`。通過；`OK_MANIFEST_UNESCAPE=0` 會 FAIL。
 
 ## 2026-12-02　Material Editor 貼圖的 PNG gamma 沒照 Unity 的 LoadImage 換算（C037 外套偏咖啡）
 

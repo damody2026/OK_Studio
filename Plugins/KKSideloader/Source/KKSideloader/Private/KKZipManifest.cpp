@@ -30,6 +30,48 @@ namespace
 
 namespace KKZip
 {
+	FString XmlUnescape(const FString& Text)
+	{
+		static const bool bOn = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_MANIFEST_UNESCAPE")) != TEXT("0");
+		int32 Amp;
+		if (!bOn || !Text.FindChar(TEXT('&'), Amp)) return Text;
+		FString Out; Out.Reserve(Text.Len());
+		for (int32 I = 0; I < Text.Len();)
+		{
+			int32 Semi = INDEX_NONE;
+			if (Text[I] == TEXT('&')) Semi = Text.Find(TEXT(";"), ESearchCase::CaseSensitive, ESearchDir::FromStart, I + 1);
+			if (Semi != INDEX_NONE && Semi - I <= 10)
+			{
+				const FString Ref = Text.Mid(I + 1, Semi - I - 1);
+				uint32 Code = 0; bool bKnown = true;
+				if (Ref == TEXT("amp")) Code = '&';
+				else if (Ref == TEXT("lt")) Code = '<';
+				else if (Ref == TEXT("gt")) Code = '>';
+				else if (Ref == TEXT("quot")) Code = '"';
+				else if (Ref == TEXT("apos")) Code = '\'';
+				else if (Ref.StartsWith(TEXT("#x"), ESearchCase::IgnoreCase) && Ref.Len() > 2)
+				{
+					for (TCHAR C : Ref.Mid(2)) { if (!FChar::IsHexDigit(C)) { bKnown = false; break; } Code = Code * 16 + FParse::HexDigit(C); }
+				}
+				else if (Ref.StartsWith(TEXT("#")) && Ref.Len() > 1)
+				{
+					for (TCHAR C : Ref.Mid(1)) { if (!FChar::IsDigit(C)) { bKnown = false; break; } Code = Code * 10 + (C - '0'); }
+				}
+				else bKnown = false;
+				if (bKnown && Code > 0 && Code <= 0x10FFFF)
+				{
+					if (Code < 0x10000) Out.AppendChar(TCHAR(Code));
+					else { Code -= 0x10000; Out.AppendChar(TCHAR(0xD800 + (Code >> 10))); Out.AppendChar(TCHAR(0xDC00 + (Code & 0x3FF))); }
+					I = Semi + 1;
+					continue;
+				}
+			}
+			Out.AppendChar(Text[I]);
+			++I;
+		}
+		return Out;
+	}
+
 	int32 CompareVersions(const FString& A,const FString& B){
 		const auto L=VersionTokens(A),R=VersionTokens(B);const FVersionToken Zero;
 		for(int32 I=0;I<FMath::Max(L.Num(),R.Num());++I){const auto& X=L.IsValidIndex(I)?L[I]:Zero;const auto& Y=R.IsValidIndex(I)?R[I]:Zero;
@@ -111,9 +153,9 @@ namespace KKZip
 			FKKLocalMod Mod; Mod.Path = Path;
 			for (const FXmlNode* Child : Root->GetChildrenNodes())
 			{
-				if (Child->GetTag() == TEXT("guid")) Mod.Guid = Child->GetContent().TrimStartAndEnd();
-				if (Child->GetTag() == TEXT("name")) Mod.Name = Child->GetContent().TrimStartAndEnd();
-				if (Child->GetTag() == TEXT("version")) Mod.Version = Child->GetContent().TrimStartAndEnd();
+				if (Child->GetTag() == TEXT("guid")) Mod.Guid = XmlUnescape(Child->GetContent().TrimStartAndEnd());
+				if (Child->GetTag() == TEXT("name")) Mod.Name = XmlUnescape(Child->GetContent().TrimStartAndEnd());
+				if (Child->GetTag() == TEXT("version")) Mod.Version = XmlUnescape(Child->GetContent().TrimStartAndEnd());
 			}
 			if (Mod.Guid.IsEmpty()) { Error = TEXT("manifest 缺少 GUID"); return false; }
 			Mods.Add(MoveTemp(Mod));

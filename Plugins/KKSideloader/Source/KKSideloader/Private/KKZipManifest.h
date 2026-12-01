@@ -17,6 +17,12 @@ namespace KKZip
 	// not a usable zipmod; the error text is shown to the user.
 	bool ReadManifests(const FString& Path, TArray<FKKLocalMod>& Mods, FString& Error);
 
+	// Element text as Sideloader's XDocument reads it: `&amp; &lt; &gt; &quot; &apos;` and `&#N;`/`&#xH;` decoded
+	// (FXmlFile decodes attributes only). A manifest's `<guid>a&amp;b</guid>` is the GUID `a&b` that cards name
+	// (2026-12-02, C065's skirt). `OK_MANIFEST_UNESCAPE=0` returns the text unchanged; mods.rs `xml_unescape` is the
+	// Rust side of the same reading.
+	FString XmlUnescape(const FString& Text);
+
 	// Byte-for-byte, in 64 KiB blocks. Two packages with the same GUID are the same mod only if their bytes match.
 	bool SameContents(const FString& A, const FString& B);
 
