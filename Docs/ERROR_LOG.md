@@ -8938,3 +8938,19 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
   2. **提交後单独验那一笔编不编得过**，不要只验 HEAD：
      `git stash -u`（或另开一个乾净 clone）checkout 那一笔再建置。只验 HEAD 会漏掉这种「两笔合起来才对」的提交。
 - 相关：[Docs/OK_STUDIO_ITEM_SPAWN_KINDS_20261201.md](OK_STUDIO_ITEM_SPAWN_KINDS_20261201.md)。
+
+## 2026-12-01 20:30 C037 KKUTS 外套偏咖啡：把「G/R 正好是 2.2 次方」当成多解码一次，追了一轮才发现不是（F 组 f-yvonne）
+- 误判：外套原作米色、我们偏咖啡，通道比恰是贴图比例的约 2.2 次方；强制 `_MainTex` 不解码後色相也对上，就推定「多解码一次」。
+- 实际查证：
+  1. 原作 ME 贴图是 sRGB：`TextureContainer` Blit 到 `new RenderTexture(w,h,0)`，反编译 UnityEngine.CoreModule
+     `GraphicsFormatUtility.GetGraphicsFormat` 确认线性专案下 `RenderTextureReadWrite.Default` 就是 sRGB；
+     本档 2026-10 那几条原生 GPU 对照（64 组、67,168 取样，线性反例全不过）早就证过。**贴图标记没错。**
+  2. 烘一份诊断母材质（KKUTS 程式分段 `return`），段 1（`_MainTex` 原样取样）在袖子是 (166,123,88)，最终 (149,106,74)，
+     每通道约 ×0.75～0.79：**程式输出 ≈ 贴图×光照，里面没有多余的转换。**
+  3. 「强制线性色相对上」是巧合：不解码整体变亮变淡，碰巧接近原作那层偏蓝的提亮。差距在原作的光照／环境项，不是色彩空间。
+- 两个踩到的坑：
+  - **读卡器的 KKUTS 用预烘母材质**（`Content/IndependentResources/RuntimeMaterials/<tag>`，`Tools/prepare_runtime_shared_material.lua`），
+    改 `SharedShaders/*Program.inl` 後重编编辑器**不会**生效；要另烘 tag，再用 `-RuntimeMaterialRoot=/Game/IndependentResources/RuntimeMaterials/<tag>` 开读卡器。
+  - `OK_SHARED_PARENTS=0` 的旧路径**根本不走 KKUTS 程式**（log `shader=0`），不能拿它当「原样贴图」对照——我先拿它当了。
+- 规则：看到「刚好是 2.2 次方」先分段输出量程式内部，再下「多一次转换」的结论；色相对上不等於原因对上。
+- 待续：要原作端读外套 KKUTS 材质的实际光照输入（`_LightColor0`、SH、`_GI_Intensity`、`_ambientshadowG`）才能往下，交协调者排。
