@@ -102,7 +102,7 @@ E:\OpenKoikatsu\Tools\lua\lua.exe E:\OpenKoikatsu\Tools\tests\package_street_smo
 | `game_say` | 只送出不等回覆。 |
 | `game_key` | 按鍵（E 交談、F、Escape、Tab 切換對象、N 跳到隔天、One..Four、W/A/S/D 按住秒數）。按鍵只在時鐘走、游標關閉時生效，預設會自動處理並在之後暫停。 |
 | `game_buttons` / `game_click` | 列出畫面按鈕／照文字按下（會自動開關游標、捲動後重按）。 |
-| `game_goto` | 先結束對話，再自動導航到女主（編號 1–10）或地點 id，時鐘走到抵達或有人搭話為止。 |
+| `game_goto` | 先結束對話，再自動導航到女主（編號 1–10）或地點 id，時鐘走到抵達或有人搭話為止。走不到（例如她在女生宿舍樓上寢室）時立刻停下，回報 `unreachable, stopped walking: <遊戲原句>`，原因取自 `/state` 的 `activity.nav_stop`（8d54d666c；`nav_stop`／`nav_stops` 要 2026-12-02 之後打包的 stage 才有，舊 stage 改用「連續兩次原地停下」判定，一樣會停）。 |
 | `game_wait` | 讓時鐘走：幾秒、到某個遊戲時間（`until: "15:00"`）、或到同行結束（`outing: true`）。 |
 | `game_ovulate` | 讀女角的懷孕狀態（`girl` 1～10）。`on: true` 強制排卵：不管週期，下一次裡面射精（沒戴套）必定受孕，受孕後自動解除；`on: false` 回到她的週期。走控制通道 `/pregnancy {girl, ovulate?}`。 |
 | `game_warp` | 立刻把他放到某座標（公分，測試用）。不檢查該點，放在牆另一側就在牆另一側。 |
