@@ -183,8 +183,28 @@ fn on_shift(request: &Value) -> Option<String> {
     Some(crate::tr::m("invite.on_shift_until", &[("until", crate::tr::a(&format!("{}:{:02}", until / 60, until % 60)))]))
 }
 
+/// The lodge's rooms a couple goes to alone (activities.toml kind "facility" at the lodge): the oil room is a leisure
+/// invitation by kind_of (its "spa"), but it is the same closed room as the rest room.
+const LODGE_ROOMS: [&str; 2] = ["rest", "spa"];
+
+/// Whether the talk panel offers this activity to her at all, and why not: a stranger is not offered a private room
+/// (rest, the restaurant's room) or the lodge's rooms. They were listed for a girl met that day and then refused
+/// ("跟他还不熟", 12-01 playthrough 三月七 at favor 41); asking is still possible in words, the panel just does not suggest it.
+pub fn offered(action: &str, stage: &str) -> (bool, &'static str) {
+    let closed_room = kind_of(action) >= PRIVATE || LODGE_ROOMS.contains(&action);
+    if closed_room && (stage.is_empty() || stage == "stranger") {
+        return (false, crate::tr::t("invite.just_met_too_soon"));
+    }
+    (true, "")
+}
+
 pub fn eval(places: &crate::places::PlacesTuning, kind: &str, request: &Value) -> Option<Result<Value, String>> {
     match kind {
+        "panel_offered" => {
+            let s = |k: &str| request.get(k).and_then(Value::as_str).unwrap_or("");
+            let (offered, why) = offered(s("action"), s("stage"));
+            Some(Ok(json!({"offered": offered, "why": why})))
+        }
         "invite_kind" | "appeal" | "invite_stance" | "invite_refused" | "approach_score" => Some(handle(places, kind, request)),
         _ => None,
     }
@@ -259,6 +279,19 @@ fn handle(places: &crate::places::PlacesTuning, kind: &str, request: &Value) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 12-01 playthrough: 三月七, met that day (stranger, favor 41), was offered the rest room and the oil room.
+    #[test]
+    fn a_stranger_is_not_offered_a_closed_room() {
+        for action in ["rest", "spa", "restaurant_room", "sleep_hotel"] {
+            assert!(!offered(action, "stranger").0, "{action} offered to a stranger");
+            assert!(offered(action, "friend").0 && offered(action, "lover").0, "{action} hidden from a friend");
+        }
+        for action in ["drink", "meal", "splash", "watermelon", "pool"] {
+            assert!(offered(action, "stranger").0, "{action} hidden from a stranger");
+        }
+        assert!(!offered("rest", "").0, "no stage known counts as a stranger");
+    }
 
     #[test]
     fn kinds_of_actions() {
