@@ -5082,7 +5082,10 @@ void AOKStreetSocialScene::Tick(float Dt){
   static FVector StillAt(FLT_MAX);static double StillSince=0;
   if(FVector::DistSquared2D(StillAt,S.Male)>30.f*30.f){StillAt=S.Male;StillSince=FPlatformTime::Seconds();}
   const int32 LensWith=S.Pair.Partner!=INDEX_NONE?S.Pair.Partner:(S.Target!=INDEX_NONE&&FPlatformTime::Seconds()-StillSince>.5?S.Target:INDEX_NONE);
-  if(OKStreetCityMode()&&LensWith!=INDEX_NONE&&S.Agents.IsValidIndex(LensWith-1)){static float Turn=0.f;static int32 For=INDEX_NONE;
+  // He alone, standing still, counts too: loaded into the classroom the lens stopped at the desks behind him and the view
+  // was his shirt (bug list 8, 12-01). Walking it is not asked (the view follows where he goes).
+  const bool LensAlone=LensWith==INDEX_NONE&&S.Target==INDEX_NONE&&S.Pair.Partner==INDEX_NONE&&FPlatformTime::Seconds()-StillSince>.5;
+  if(OKStreetCityMode()&&(LensAlone||LensWith!=INDEX_NONE&&S.Agents.IsValidIndex(LensWith-1))){static float Turn=0.f;static int32 For=INDEX_NONE;
    // A photo and the talk after it are framed differently: the turn the photo at the S10 shop's mirror needed put the talk's
    // view behind the fitting room's door frame.
    const int32 ForNow=LensWith*2+(S.Pair.Partner!=INDEX_NONE);if(For!=ForNow){For=ForNow;Turn=0.f;}
@@ -5092,12 +5095,12 @@ void AOKStreetSocialScene::Tick(float Dt){
    // Somewhere new starts from the view it was framed for: the turn kept from the post office's table made the photo at the
    // teddy bear a view of their backs.
    if(SeenFor!=ForNow||FVector::DistSquared(SeenAt,Pivot)>50.f*50.f){if(FVector::DistSquared(SeenAt,Pivot)>300.f*300.f)Turn=0.f;SeenFor=ForNow;SeenAt=Pivot;Seen.Reset();}
-   auto Try=[&](float T,FVector& Out){const FRotator V(S.Pitch,S.Yaw+T,0);const FVector W=Pivot-V.Vector()*S.Distance+FRotationMatrix(V).GetUnitAxis(EAxis::Y)*(S.Pair.Conversation()?-120.f:110.f);FHitResult H;
+   auto Try=[&](float T,FVector& Out){const FRotator V(S.Pitch,S.Yaw+T,0);const FVector W=Pivot-V.Vector()*S.Distance+FRotationMatrix(V).GetUnitAxis(EAxis::Y)*(LensAlone?0.f:S.Pair.Conversation()?-120.f:110.f);FHitResult H;
     Out=GetWorld()->SweepSingleByChannel(H,Pivot,W,FQuat::Identity,ECC_WorldStatic,FCollisionShape::MakeSphere(8),Query)?H.Location:W;
     {const int32 Key=FMath::RoundToInt(FRotator::NormalizeAxis(S.Yaw+T)/10.f);float* Room=Seen.Find(Key);
-     if(!Room){TArray<FVector> Bodies{S.Male,S.Agents[LensWith-1].Position};FVector Head;
+     if(!Room){TArray<FVector> Bodies{S.Male};if(!LensAlone)Bodies.Add(S.Agents[LensWith-1].Position);FVector Head;
       if((OKGetCrowdRuntimeBonePosition(this,0,TEXT("cm_j_head"),Head)||OKGetCrowdRuntimeBonePosition(this,0,TEXT("cf_j_head"),Head))&&!Head.ContainsNaN()){Bodies.Add(Head);Bodies.Add((Head+S.Male)*.5f);}
-      if(OKGetCrowdRuntimeBonePosition(this,LensWith,TEXT("cf_j_head"),Head)&&!Head.ContainsNaN()){Bodies.Add(Head);Bodies.Add((Head+S.Agents[LensWith-1].Position)*.5f);}
+      if(!LensAlone&&OKGetCrowdRuntimeBonePosition(this,LensWith,TEXT("cf_j_head"),Head)&&!Head.ContainsNaN()){Bodies.Add(Head);Bodies.Add((Head+S.Agents[LensWith-1].Position)*.5f);}
       // From what the lens looks at (Focus), not the point it circles (Pivot): talking, it looks at her from beside him,
       // and measured from between them the door frame of the S10 shop's fitting room beside her line of sight was missed.
       // Seated only their heads count (Focus is 25 cm under them): the infirmary's own desk was 2 cm under it, the post
