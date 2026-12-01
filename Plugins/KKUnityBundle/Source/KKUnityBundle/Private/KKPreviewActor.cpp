@@ -12006,6 +12006,7 @@ void AKKPreviewActor::Tick(float DeltaSeconds)
 		}
 	}
 	UpdateForegroundHair();
+	UpdateForegroundCapture();
     bool BatchFace=CVarOkFaceFrameBatch.GetValueOnGameThread()!=0;
     if(BatchFace)BeginFaceDisplayUpdate();
     ON_SCOPE_EXIT{if(BatchFace)EndFaceDisplayUpdate();};

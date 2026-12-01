@@ -946,6 +946,14 @@ public:
     TArray<TWeakObjectPtr<class UMaterialInstanceDynamic>> ForegroundFaceMaterials;TSet<int32> ForegroundHairParts;
     uint8 ForegroundStencil=0;int32 ForegroundSeenComponents=-1;float ForegroundSeenThrough=-1.f,ForegroundSeenNear=-1.f;
     void UpdateForegroundHair();
+    // The occlusion depth the _Fg parents ask "is the thing in front of this eye really hair?" with
+    // (__OK_ForegroundOcclusion): her own body from the player camera with her hair left out, so an eye shows through
+    // hair but not through a thigh. Distance alone cannot tell those apart (Docs/FOREGROUND_EYES_NEAR.md).
+    TArray<TWeakObjectPtr<class UPrimitiveComponent>> ForegroundOccluders;
+    TWeakObjectPtr<class UTextureRenderTarget2D> ForegroundDepth;
+    TWeakObjectPtr<class USceneCaptureComponent2D> ForegroundCapture;
+    int32 ForegroundOccluderEpoch=0,ForegroundSeenOccluderEpoch=-1,ForegroundSeenOcclusionOn=-1;
+    void UpdateForegroundCapture();
     /** Sets a vector parameter (a Unity uniform such as _WorldSpaceLightPos0) on every shared parent instance of this
      *  actor, outlines included; instances without it are left alone. */
     void SetSharedVectorParameter(FName Name, const FLinearColor& Value);

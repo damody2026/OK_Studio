@@ -97,7 +97,7 @@ bool AKKPairedPlayback::Advance(float Delta,FString& Error)
 	if(!bActive||!IsValid(FemaleActor)||!IsValid(MaleActor))return true; // a listener stopped the pair
     const bool Reactions[2]={FemaleActor->Session.IsBodyReactionPlaying(),MaleActor->Session.IsBodyReactionPlaying()};
     const bool BodyUpdate=Reactions[0]||Reactions[1]||FemaleActor->bBodyReactionPoseDirty||MaleActor->bBodyReactionPoseDirty;
-	if(bPaused&&!BodyUpdate&&!FemaleActor->bShapeDirty&&!MaleActor->bShapeDirty&&!FemaleActor->bHeadLookFollowCamera&&!FemaleActor->bHeadLookPoseDirty&&!MaleActor->bHeadLookFollowCamera&&!MaleActor->bHeadLookPoseDirty){for(auto* PreviewRole:{FemaleActor.Get(),MaleActor.Get()}){PreviewRole->BeginFaceDisplayUpdate();PreviewRole->AdvanceEyeLook(Delta);PreviewRole->AdvanceFaceAnimation(Delta);PreviewRole->AdvanceSpeech();PreviewRole->EndFaceDisplayUpdate();}return true;}
+	if(bPaused&&!BodyUpdate&&!FemaleActor->bShapeDirty&&!MaleActor->bShapeDirty&&!FemaleActor->bHeadLookFollowCamera&&!FemaleActor->bHeadLookPoseDirty&&!MaleActor->bHeadLookFollowCamera&&!MaleActor->bHeadLookPoseDirty){for(auto* PreviewRole:{FemaleActor.Get(),MaleActor.Get()}){PreviewRole->BeginFaceDisplayUpdate();PreviewRole->AdvanceEyeLook(Delta);PreviewRole->AdvanceFaceAnimation(Delta);PreviewRole->AdvanceSpeech();PreviewRole->EndFaceDisplayUpdate();PreviewRole->UpdateForegroundCapture();}return true;}
 	const float PoseDelta=bPaused?0.f:Delta;
 	const double Next=FMath::Min(Elapsed+double(PoseDelta)*double(Speed),double(MAX_flt));
 	FemaleActor->UpdateHeadLookTarget();MaleActor->UpdateHeadLookTarget();
@@ -178,6 +178,11 @@ bool AKKPairedPlayback::ShowFrame(float Delta,const bool Reactions[2],FString& E
 		if(PreviewRole->IsSpeaking()) PreviewRole->AdvanceSpeech();
 		PreviewRole->EndFaceDisplayUpdate();}
   {TRACE_CPUPROFILER_EVENT_SCOPE(KK_PairShadow);PreviewRole->RefreshShotShadow(true);}
+  // Paired playback takes the actors' own Tick away (Start), and with it the foreground eyes' occlusion photo, which is
+  // taken from the player camera every frame. Without this the capture stays wherever the camera stood when the pose
+  // began, and her eyes read a photo of somewhere else -- and this is the very place the eyes were seen drawn on her
+  // own thigh (2026-12-01). Both calls return at once when nothing changed.
+  PreviewRole->UpdateForegroundHair();PreviewRole->UpdateForegroundCapture();
 	}
  {TRACE_CPUPROFILER_EVENT_SCOPE(KK_PairContactMorph);FemaleActor->DriveVaginaOpening(*MaleActor,VaginaRangeMin,VaginaRangeMax,bVaginaRange);}
 	return true;

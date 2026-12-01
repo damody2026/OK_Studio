@@ -171,3 +171,79 @@ procedural／skeletal component，不是 `UInstancedSkinnedMeshComponent` + tran
 
 **所以：** 有人嫌某張卡「頭髮離臉遠，眼睛透不出來」時，先看這一節——那不是 bug 冒出來，
 是收緊 `Near` 換來的，要根治就是把上面這段做掉，不是再把 `Near` 放大回去。
+
+### 做掉了（2026-12-01）：`ok.ForegroundOcclusion`
+
+讀卡器現在也有那張遮擋截圖，預設開著。做法比上面估的便宜，因為**不需要第 1 步**：
+
+讀卡器的每個部件本來就是各自的 component，所以截圖只要用
+`PRM_UseShowOnlyList` **列出她身上不是頭髮的那些部件**就好——不必再複製一份身體，也不必多一次蒙皮。
+人群那邊要複製，是因為一個女角整個身體是一個 `UInstancedSkinnedMeshComponent`，沒辦法只列其中幾個 slot。
+
+- [`KKPreviewRuntimeMaterials.inl`](../Plugins/KKUnityBundle/Source/KKUnityBundle/Private/KKPreviewRuntimeMaterials.inl)
+  的 `AKKPreviewActor::UpdateForegroundCapture()`：`SCS_SceneDepth`、`RTF_R32f`、`TF_Nearest`、
+  每幀抓、`bRenderInMainRenderer`（和人群一樣，不另開一個 scene renderer），
+  render target 跟著 viewport 改大小、相機跟著玩家相機走，寫進每個臉部材質的
+  `__OK_ForegroundOcclusion` 與 `__OK_ForegroundOcclusionOn`。
+- 遮擋名單在 `UpdateForegroundHair()` 分類頭髮時順便收集：**不是頭髮、而且不是外框殼**的 mesh
+  component。外框殼要排除，它是她自己的放大複製，會把她自己的眼睛關起來；眼睛、眼線、眉毛是半透明的，
+  本來就不寫深度，不會遮到自己。
+- `ok.ForegroundOcclusion 0` 回到只靠距離猜的舊行為（反面測試用）。
+- **配對播放要另外叫一次**：`AKKPairedPlayback::Start` 會把兩位角色自己的 Tick 關掉
+  （[`KKPairedPlayback.cpp`](../Plugins/KKUnityBundle/Source/KKUnityBundle/Private/KKPairedPlayback.cpp)），
+  所以它的 `Advance` 裡也要叫 `UpdateForegroundCapture()`，否則截圖會停在擺姿勢那一刻的鏡頭位置——
+  而 1 對 1 正是當初看到「眼睛畫在大腿上」的地方。
+
+#### 101 張全掃的結果（2026-12-01，`occ0` = 關、`occ1` = 開）
+
+量法和 `Near` 那三輪同一套（`Tools/foreground_eye_sweep.lua`，正面＋側面各一張，
+圈內 `in` 是眼睛該透出來的量、圈外 `out` 是漏到眼眶外的穿透，含兩張同樣的圖當噪聲底）。
+C042 是 `wrong_screen`（它開卡後停在別的頁），其餘 100 張：
+
+| | 關 → 開 | |
+|---|---|---|
+| 正面圈外（穿透） | 4601 → 4564 | −0.8% |
+| **側面圈外（穿透）** | **32825 → 25006** | **−24%** |
+| 正面圈內（該透的） | 82688 → 81806 | −1.1% |
+| 側面圈內 | 122827 → 112712 | −8.2% |
+
+- **穿透變多的只有 3 張**，各 +2～+5 px（C003、C013 側面，C071 正面），是她自己身體邊緣一兩個像素，不是新破洞。
+- **43 張的側面穿透下降**，其中 C067 219→7、C006 114→5、C011 179→41、C016 179→37 是整片消失。
+
+圈內掉下 0.8（可能是改壞）的，正面只有 1 張、側面 14 張，逐張看原尺寸圖：
+
+| 卡 | 掉的是什麼 | 判定 |
+|---|---|---|
+| C093 正面 543→**0** | 她右半張臉被一個白色大配件擋住，舊行為把整隻眼睛畫在**那個配件上面** | 正是要修的 bug |
+| C027 側面 254→33 | 眼線弧本來畫在壓過眼睛的髮絲**上方**，現在停在髮絲後 | 對 |
+| C016 側面 4100→3247 | 遠端那隻眼本來連臉頰輪廓**外面**都畫，現在只留在頭上 | 對 |
+| C089 51→1、C072 67→25、C098 73→54 等 | 絕對量都在百位以下，側面本來就只露一點點 | 不具代表性 |
+
+**另一邊（離臉遠的正面頭髮該透的照樣要透）**：遮擋名單裡**沒有任何頭髮**，
+所以頭髮離臉多遠都擋不住眼睛，這是結構上的保證，不是調出來的。
+證據是正面總量只掉 1.1%，而且透出來最多的那幾張一個像素都沒少：
+C065 10478→10478、C045 4377→4380、C021 4985→4984、nun_angel 9733→9584（0.985）。
+
+**反面測試**：`ok.ForegroundOcclusion 0` 就是舊行為，1 對 1 那個角度
+（C001、脫衣、插入·正常位、`yaw 80 pitch -5 distance 70 focus [18,-55,18]`）
+關掉時拍得到眉毛／眼線畫在她自己大腿上，開著時沒有，差 2888 px 全集中在大腿那一格
+（`Saved/Reports/occ-before-thigh-20261201.png`、`occ-after-thigh-20261201.png`、`occ_hscene_mark.png`）。
+守門確實會因為接掉遮擋輸入而 FAIL。
+
+
+
+#### 換成最終版 binary 之後的抽查，以及抓到的量法漏洞
+
+101 張是在 `TStrongObjectPtr` 那版 editor binary 上量的；改成 `TWeakObjectPtr`、兩個目標都重建之後，
+抽 C001／C016／C065／C093 四張重量，**開啟後的讀數逐位對得上**
+（C001 2203 vs 2199、C016 3240 vs 3247、C065 10477 vs 10478、C093 0 vs 0），改法等價。
+
+但其中一張曝露了量法的一個漏洞：**C016 的 `occ0` 側面讀到 `side_out=158055`**，同一張卡上一輪是 179、
+開啟後兩輪都是 37。看原尺寸圖才知道那一張拍到的是**還沒轉過去的鏡頭**（畫面上方還停在「正面」），
+拿兩個不同構圖去 diff，整個畫面都算成差異。GEOM 與噪聲底都正常，所以噪聲底擋不住這種錯。
+
+回頭查 101 張那一輪有沒有被污染：拿 `occ0`／`occ1` 兩張側面圖的檔案大小當代理
+（構圖一樣時只有眼睛那幾百個像素會變），**101 張全部在 2‰ 以內，而那張壞的是 58‰**——那一輪乾淨。
+
+`Tools/foreground_eye_sweep.lua` 已補上守門：`outside` 超過 20000 就在該列印 `STALE_VIEW`
+並註明不可採用（101 張裡最大的合法讀數是 4957，差一個數量級）。

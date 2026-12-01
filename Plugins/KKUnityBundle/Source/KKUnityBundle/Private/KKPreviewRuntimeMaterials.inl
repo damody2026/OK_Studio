@@ -16,6 +16,14 @@ static TAutoConsoleVariable<float> CVarOkForegroundThrough(TEXT("ok.ForegroundTh
     TEXT("Card reader: how much of the eyes, eyelines and eyebrows shows through her hair (0 hidden by it .. 1 drawn over it). Live."));
 static TAutoConsoleVariable<float> CVarOkForegroundNear(TEXT("ok.ForegroundNear"),12.f,
     TEXT("Card reader: only hair less than this far (cm) in front of the eyes / eyebrows lets them through. Live."));
+// The real answer to "is the thing in front of her eye hair?": her own body photographed from the player camera with
+// her hair left out (UpdateForegroundCapture), which the _Fg parents' "own" term tests against. Without it that term
+// is forced to 1 and only ok.ForegroundNear is left to guess by, and distance cannot tell a lock of hair on her nose
+// from a thigh held in front of her face: measured over all 101 cards, no value of Near satisfies both at once
+// (Docs/FOREGROUND_EYES_NEAR.md). 0 goes back to that guess -- for the negative test, and if the capture ever costs
+// more than it is worth.
+static TAutoConsoleVariable<int32> CVarOkForegroundOcclusion(TEXT("ok.ForegroundOcclusion"),1,
+    TEXT("Card reader: 1 (default) the eyes show through hair only where nothing else of her own body is in front of them; 0 distance only (ok.ForegroundNear). Live."));
 // Koikatsu's foreground parts (ChaForegroundComponent): the eyebrows and the eyes (eyelines, eyeballs, gag eyes).
 static bool OKPreviewForegroundFacePart(const FString& Name){
     static const TCHAR* Parts[]={TEXT("cf_O_mayuge"),TEXT("cf_O_eyeline"),TEXT("cf_O_eyeline_low"),TEXT("cf_Ohitomi_L"),TEXT("cf_Ohitomi_R"),TEXT("cf_Ohitomi_L02"),TEXT("cf_Ohitomi_R02"),TEXT("cf_O_gag_eye_00"),TEXT("cf_O_gag_eye_01"),TEXT("cf_O_gag_eye_02")};
@@ -54,7 +62,7 @@ void AKKPreviewActor::UpdateForegroundHair(){
     // outline shells are left out (they would let the eyes through a rim around the hair).
     TSet<int32> HairParts(ForegroundHairParts);for(const FKKLoadedPart& Part:Parts)if(Part.SessionIndex!=INDEX_NONE&&Part.Role.Contains(TEXT("hair"))&&!Part.Role.Contains(TEXT("acc")))HairParts.Add(Part.SessionIndex);
     static const FString Prefixes[]={TEXT("KKSessionPart_"),TEXT("KKMorphPart_")};
-    int32 Drawn=0;
+    int32 Drawn=0;TArray<TWeakObjectPtr<UPrimitiveComponent>> Occluders;
     for(UActorComponent* C:GetComponents()){
         auto* Mesh=Cast<UMeshComponent>(C);if(!Mesh)continue;int32 Index=INDEX_NONE;
         for(FName Tag:Mesh->ComponentTags){const FString Text=Tag.ToString();for(const FString& Prefix:Prefixes)if(Text.StartsWith(Prefix)){Index=FCString::Atoi(*Text.Mid(Prefix.Len()));break;}if(Index!=INDEX_NONE)break;}
@@ -64,10 +72,65 @@ void AKKPreviewActor::UpdateForegroundHair(){
         if(FPlatformMisc::GetEnvironmentVariable(TEXT("OK_FOREGROUND_DUMP"))==TEXT("1"))UE_LOG(LogTemp,Display,TEXT("OK foreground mesh %s part=%d hair=%d"),*Mesh->GetName(),Index,bHair?1:0);
         if(Mesh->bRenderCustomDepth!=bHair)Mesh->SetRenderCustomDepth(bHair);
         if(bHair&&Mesh->CustomDepthStencilValue!=ForegroundStencil)Mesh->SetCustomDepthStencilValue(ForegroundStencil);
+        // Everything of hers that is not hair stands in the occlusion photo. Her outline shells do not: they are an
+        // inflated copy of her, so her own rim would shut her eyes. Her eyes, brows and eyelines are translucent and
+        // write no depth, so they cannot occlude themselves.
+        if(!bHair&&!Mesh->GetName().Contains(TEXT("Outline")))Occluders.Add(Mesh);
     }
+    if(Occluders!=ForegroundOccluders){ForegroundOccluders=MoveTemp(Occluders);++ForegroundOccluderEpoch;}
     // The stencil half of custom depth (r.CustomDepth 3) is off by default.
     if(auto* V=IConsoleManager::Get().FindConsoleVariable(TEXT("r.CustomDepth")))if(V->GetInt()!=3)V->Set(3,ECVF_SetByCode);
-    UE_LOG(LogTemp,Display,TEXT("OK foreground eyes: %d parts through %d hair meshes, stencil=%d through=%.2f near=%.1f"),ForegroundFaceMaterials.Num(),Drawn,ForegroundStencil,Through,Near);
+    UE_LOG(LogTemp,Display,TEXT("OK foreground eyes: %d parts through %d hair meshes, %d occluders, stencil=%d through=%.2f near=%.1f"),ForegroundFaceMaterials.Num(),Drawn,ForegroundOccluders.Num(),ForegroundStencil,Through,Near);
+}
+// Her body without her hair, from the player camera, into a depth render target the _Fg parents sample at the pixel they
+// are drawing (__OK_ForegroundOcclusion, screen space, so it must be the camera's own view at the viewport's size). The
+// crowd and the street already do this (OKCrowdRuntimeScene EnsureForegroundCapture / UpdateForegroundCapture); the card
+// reader is the one place that had no capture, which is why its eyes drew on whatever stood in front of them. There it
+// needs a second copy of each girl because the shown mesh is one instanced component; here each part is its own
+// component, so the capture simply shows the parts that are not hair -- no duplicate mesh, no extra skinning.
+void AKKPreviewActor::UpdateForegroundCapture(){
+    const bool bWant=CVarOkForegroundOcclusion.GetValueOnGameThread()!=0&&!ForegroundFaceMaterials.IsEmpty()&&!ForegroundOccluders.IsEmpty();
+    if(!bWant){
+        if(auto* Old=ForegroundCapture.Get())Old->DestroyComponent();
+        ForegroundCapture.Reset();ForegroundDepth.Reset();ForegroundSeenOccluderEpoch=-1;
+        if(ForegroundSeenOcclusionOn!=0){ForegroundSeenOcclusionOn=0;
+            for(const auto& M:ForegroundFaceMaterials)if(auto* I=M.Get())I->SetScalarParameterValue(TEXT("__OK_ForegroundOcclusionOn"),0.f);
+            UE_LOG(LogTemp,Display,TEXT("OK foreground occlusion: off (the eyes go back to guessing by distance alone)"));}
+        return;}
+    const APlayerController* PC=GetWorld()?GetWorld()->GetFirstPlayerController():nullptr;
+    if(!PC||!PC->PlayerCameraManager)return;
+    auto* Cap=ForegroundCapture.Get();
+    if(!Cap){
+        Cap=NewObject<USceneCaptureComponent2D>(this);AddInstanceComponent(Cap);
+        Cap->CaptureSource=SCS_SceneDepth;
+        Cap->PrimitiveRenderMode=ESceneCapturePrimitiveRenderMode::PRM_UseShowOnlyList;
+        Cap->bCaptureEveryFrame=true;Cap->bCaptureOnMovement=false;Cap->bAlwaysPersistRenderingState=true;
+        Cap->ShowFlags.SetAtmosphere(false);Cap->ShowFlags.SetFog(false);Cap->ShowFlags.SetPostProcessing(false);Cap->ShowFlags.SetLighting(false);
+        // A depth pass inside the main renderer, not a second scene renderer every frame (the crowd measured ~2.4 ms of
+        // render thread for the second renderer, Docs/STREET_ERRORS.md 2026-10-24).
+        Cap->bRenderInMainRenderer=true;
+        Cap->RegisterComponent();ForegroundCapture=Cap;ForegroundSeenOccluderEpoch=-1;
+        UE_LOG(LogTemp,Display,TEXT("OK foreground occlusion: capture up"));}
+    if(!ForegroundDepth.IsValid()){
+        // In the transient package: a render target held by the actor would drag the world into whatever saves it.
+        // Nothing else keeps it alive, so the capture takes it as its target in the same breath.
+        auto* Target=NewObject<UTextureRenderTarget2D>(GetTransientPackage());
+        Target->RenderTargetFormat=RTF_R32f;Target->Filter=TF_Nearest;Target->ClearColor=FLinearColor(1e9f,0,0,0);
+        Target->InitAutoFormat(64,64);ForegroundDepth=Target;ForegroundSeenOcclusionOn=-1;}
+    if(Cap->TextureTarget!=ForegroundDepth.Get())Cap->TextureTarget=ForegroundDepth.Get();
+    FVector2D Size(1280,720);if(GEngine&&GEngine->GameViewport)GEngine->GameViewport->GetViewportSize(Size);
+    const int32 W=FMath::Max(16,int32(Size.X)),H=FMath::Max(16,int32(Size.Y));
+    if(ForegroundDepth->SizeX!=W||ForegroundDepth->SizeY!=H)ForegroundDepth->ResizeTarget(W,H);
+    Cap->SetWorldLocationAndRotation(PC->PlayerCameraManager->GetCameraLocation(),PC->PlayerCameraManager->GetCameraRotation());
+    Cap->FOVAngle=PC->PlayerCameraManager->GetFOVAngle();
+    if(ForegroundSeenOccluderEpoch!=ForegroundOccluderEpoch){ForegroundSeenOccluderEpoch=ForegroundOccluderEpoch;
+        Cap->ShowOnlyComponents.Reset();
+        for(const auto& C:ForegroundOccluders)if(C.IsValid())Cap->ShowOnlyComponents.Add(C.Get());}
+    if(ForegroundSeenOcclusionOn!=1){ForegroundSeenOcclusionOn=1;
+        for(const auto& M:ForegroundFaceMaterials)if(auto* I=M.Get()){
+            I->SetTextureParameterValue(TEXT("__OK_ForegroundOcclusion"),ForegroundDepth.Get());
+            I->SetScalarParameterValue(TEXT("__OK_ForegroundOcclusionOn"),1.f);}
+        UE_LOG(LogTemp,Display,TEXT("OK foreground occlusion: on, %d parts of her in the photo, %dx%d"),Cap->ShowOnlyComponents.Num(),W,H);}
 }
 // OKPrepareCookedRole's progress across load batches: the textures and the part instances (a character's ~160 MIDs took
 // ~40 ms, and with its textures up to ~200 ms, in one frame) are made a few milliseconds at a time.

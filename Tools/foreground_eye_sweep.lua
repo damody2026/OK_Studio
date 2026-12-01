@@ -41,6 +41,7 @@
 --
 -- Lines, one per card per Near:
 --   <card> FG near=<v> front_in=<n> front_out=<n> side_in=<n> side_out=<n> front_tile=<n> side_tile=<n>
+--     ... STALE_VIEW  when "outside" is far bigger than any eye can account for: the shot caught the old framing
 -- and per card:
 --   <card> GEOM yaw=<deg> px_per_cm=<n> fit_err=<px> circles=<n>
 --   <card> RESULT <pass|card_fail> retries=N
@@ -133,8 +134,8 @@ local function kill(p) if p then call_once("reader_stop", ('{"pid":%s}'):format(
 
 local SLOT = "C:/portable/OpenKoikatsu/Tools/lua/lua.exe C:/portable/OpenKoikatsu/Tools/unreal_slot.lua"
 local owner = "fg-eye-" .. lane
-local function slot(cmd, reason)
-  local p = io.popen(("%s %s %s %s 2>&1"):format(SLOT, cmd, owner, reason and q(reason) or ""))
+local function slot(cmd, reason, extra)
+  local p = io.popen(("%s %s %s %s %s 2>&1"):format(SLOT, cmd, owner, reason and q(reason) or "", extra or ""))
   local t = p:read("a"); p:close(); return t
 end
 -- Other groups queued for a slot right now (ours is not one of them).
@@ -152,10 +153,10 @@ local function launch()
   local tag = ("%s-%d"):format(lane, math.random(10000, 99999))
   pid = nil
   local launched
-  for _ = 1, 20 do
+  for Try = 1, 80 do
     launched = call_once("reader_launch", ('{"lane":"%s","no_build":true,"extra":["-NoCloud","-LiveCoding=false"],"timeout_s":450}'):format(tag))
     if not launched:find("Unreal processes already run", 1, true) then break end
-    emit("WAIT the machine already runs 2 Unreal processes; trying again in 30 s"); sleep(30)
+    emit(("WAIT the machine already runs 2 Unreal processes (%d min so far); trying again in 30 s"):format(Try // 2)); sleep(30)
   end
   pid = launched:match('"pid"%s*:%s*(%d+)')
   if not pid then error({ EnvAbort, "reader " .. tag .. " never came up: " .. launched:gsub("%s+", " "):sub(1, 200) }) end
@@ -402,7 +403,12 @@ local function check_card(c)
 
   call("ui_exec", '{"command":"ok.ForegroundThrough 0.5"}')
   for _, n in ipairs(nears) do
-    call("ui_exec", ('{"command":"ok.ForegroundNear %s"}'):format(n)); sleep(1)
+    -- A step is either a value for ok.ForegroundNear, or "occ0" / "occ1" for ok.ForegroundOcclusion with Near left at
+    -- its shipped 12: the occlusion photo is the other way of answering "is the thing in front of her eye hair?", and
+    -- it is measured on the same two views, with the same circles and the same noise floor (2026-12-01).
+    if n:sub(1, 3) == "occ" then call("ui_exec", ('{"command":"ok.ForegroundOcclusion %s"}'):format(n:sub(4)))
+    else call("ui_exec", ('{"command":"ok.ForegroundNear %s"}'):format(n)) end
+    sleep(1)
     local tag = ("%s_on%s"):format(c, (n:gsub("%.", "p")))
     local on, bad = {}, false
     for i, view_yaw in ipairs({ yaw, yaw + 90 }) do
@@ -415,19 +421,23 @@ local function check_card(c)
       local marks = args.mark and { ("%s/%s_front_mark.png"):format(args.images, tag), ("%s/%s_side_mark.png"):format(args.images, tag) } or {}
       local f = diff(off[1], on[1], mask[1], marks[1], clip[1])
       local s = diff(off[2], on[2], mask[2], marks[2], clip[2])
-      emit(("%s FG near=%s front_in=%s front_out=%s side_in=%s side_out=%s front_tile=%s side_tile=%s")
-        :format(c, n, f.inside, f.outside, s.inside, s.outside, f.tile, s.tile))
+      local STALE = 20000
+      local stale = (tonumber(f.outside) or 0) > STALE or (tonumber(s.outside) or 0) > STALE
+      emit(("%s FG near=%s front_in=%s front_out=%s side_in=%s side_out=%s front_tile=%s side_tile=%s%s")
+        :format(c, n, f.inside, f.outside, s.inside, s.outside, f.tile, s.tile,
+          stale and " STALE_VIEW (shot before the view finished turning; do not use this row)" or ""))
     end
   end
   -- Back to the shipped values so the next card is measured from the same place.
   call("ui_exec", '{"command":"ok.ForegroundNear 12"}')
+  call("ui_exec", '{"command":"ok.ForegroundOcclusion 1"}')
   call("ui_exec", '{"command":"slomo 1"}')
   emit(("%s RESULT pass retries=%d"):format(c, retries))
   return "pass"
 end
 
 os.execute(('if not exist "%s" mkdir "%s"'):format(args.images:gsub("/", "\\"), args.images:gsub("/", "\\")))
-slot("claim", "foreground eye sweep, one reader for " .. #cards .. " cards")
+slot("claim", "foreground eye sweep, one reader for " .. #cards .. " cards", "--wait")
 local status = 0
 local ok, err = pcall(function()
   launch()
@@ -443,13 +453,7 @@ local ok, err = pcall(function()
       if #waiting > 0 then
         emit(("YIELD %s queued; stopping the reader and waiting for them (restart after: that is why)"):format(table.concat(waiting, " ")))
         kill(pid); pid = nil; previous_off = nil
-        for _ = 1, 120 do
-          local now = others_queued(); local left = false
-          for _, w in ipairs(waiting) do for _, n in ipairs(now) do if n == w then left = true end end end
-          if not left then break end
-          sleep(30)
-        end
-        slot("claim", "foreground eye sweep, carrying on at " .. cards[i + 1])
+        slot("claim", "foreground eye sweep, carrying on at " .. cards[i + 1], "--wait")
         launch()
       else
         slot("claim", "foreground eye sweep, carrying on at " .. cards[i + 1])
