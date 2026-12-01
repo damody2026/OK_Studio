@@ -195,3 +195,44 @@ OKStudio `OKSceneActor.cpp` 判 `bStandardItem` 那一次。**守门的重查只
   （`git diff -- Tools/ok-extract` 为空），而那支基准量的正是 Rust 开卡路径
   （`ok-card-open-bench`）；读卡器的 C++ 侧省的是每部件 10.5 次 metadata parse
   （147 µs 一次），没有直接量，**不要当成已量过的数**。
+
+## 读卡器那一侧也量了：一次开卡省 0.13–0.24 s
+
+碰共用码的理由之一是「读卡器一起变快」。那句话原本是推论，现在量过了。
+
+量法：`ok.PreviewLoadTotals 1`（新 cvar，默认 0）让每一次完成的开卡印一行 `OKCARD_TOTALS`
+（部件数、session 问了几次、各段毫秒）。一个 process 里开同一张卡，同一建置翻
+`ok.PartShaderNameOnce` 交错两轮、第一次当暖机丢掉；一次「开卡」其实是三笔 session 载入
+（C001 是 83／82／77 个部件，megumin 是 41／41／37）。
+
+| 卡 | 侧 | 载入 | 部件 | 问几次／部件 | `shader_name_ms` | `part_range_ms` | parse 的 JSON |
+|---|---|---:|---:|---:|---:|---:|---:|
+| C001 | `once=0` | 6 | 484 | 12.3 | 667.1 | 1 105.8 | 14.3 MB |
+| C001 | `once=1` | 6 | 484 | **1.8** | **136.0** | **626.0** | **3.0 MB** |
+| megumin | `once=0` | 6 | 238 | 10.8 | 355.7 | 748.7 | 7.3 MB |
+| megumin | `once=1` | 2 | 82 | **1.6** | **24.3** | **166.2** | **0.5 MB** |
+
+换成每个部件（两张卡的部件数不同，要除）：
+
+| | C001 | megumin |
+|---|---:|---:|
+| `part_range_ms`／部件 `once=0` | 2.285 | 3.146 |
+| `part_range_ms`／部件 `once=1` | **1.293**（−43%） | **2.027**（−36%） |
+
+**所以一次开卡（三笔载入）省：C001 约 553 → 313 ms，megumin 约 374 → 241 ms**，
+也就是 **0.13–0.24 s**，而且省在 game thread——使用者等的正是这一段。不是秒级，但是真的。
+
+剩下的 1.8 次／部件：`Read()` 占 1 次，其余约 0.8 次来自部件回圈**之外**（cooked role 的
+`DescribeRuntimeMaterialPart` 那一类）。要再往下，就是「让 Rust 直接给 shader 名字」那件事，
+这一轮没做。
+
+### 默认值（三个开关）
+
+| cvar／环境变数 | 默认 | 作用 |
+|---|---|---|
+| `ok.PartShaderNameOnce` | **1**（优化默认开） | 0 回到每个问题各问一次，只为 A/B 留的逃生口 |
+| `ok.PreviewLoadTotals` | **0** | 1 才印 `OKCARD_TOTALS`；关着时一次时钟都不读 |
+| `OK_POISON_PART_SHADER_NAME` | **未设** | =1 故意存错名字，守门计数必须跳（反面测试） |
+
+守门的重查（`FKKPartShaderName::Verify`）**默认不跑**：只在场景量测开着或毒化开关打开时才问
+第二次，所以使用者开卡不付那 147 µs×部件数。

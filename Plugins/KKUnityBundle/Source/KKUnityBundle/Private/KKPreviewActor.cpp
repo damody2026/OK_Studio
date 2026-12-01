@@ -379,6 +379,13 @@ struct FKKPartShaderName
 
 /** 0 asks the session for a part's shader name at every question again, the way the part loop did before
  *  2026-12-01. Only for measuring the difference on one build; the answers are the same either way. */
+/** 1 prints what one card's load asked the session for, and what building its parts cost, as one line per
+ *  finished load (OKCARD_TOTALS). For measuring the card reader's own side of a change to the part loop:
+ *  OK Studio's scene profile keeps the same totals for a whole scene, a card has nobody to keep them for it.
+ *  Off by default; while it is off not a single clock is read. */
+static TAutoConsoleVariable<int32> CVarOkPreviewLoadTotals(TEXT("ok.PreviewLoadTotals"), 0,
+	TEXT("Print one line per finished card load: the session questions it asked and what its parts cost."));
+
 static TAutoConsoleVariable<int32> CVarOkPartShaderNameOnce(TEXT("ok.PartShaderNameOnce"), 1,
 	TEXT("Ask the open session for a part's shader program name once per part (0: once per question, as before)."));
 
@@ -8033,6 +8040,10 @@ bool AKKPreviewActor::LoadSessionBatch(FString& OutError, int32 PartLimit, bool 
 	if (!bContinue && PartLimit != MAX_int32 && !GOkCardLoadProfile.bAccumulate && FPlatformMisc::GetEnvironmentVariable(TEXT("OK_LOAD_PROFILE")) == TEXT("1")) { GOkCardLoadProfile = FOkCardLoadProfile{}; GOkCardLoadProfile.bActive = true; OKResetMaterialDedupeStats(); OKTextureCreateStats() = {}; }
 	const double ProfileStart = FPlatformTime::Seconds();
 	double ProfileAfterDestroy = ProfileStart;
+	// One card's own totals (ok.PreviewLoadTotals), unless a scene is already keeping them for every item.
+	const bool bCardTotals = !bContinue && !GOkCardLoadProfile.bAccumulate
+		&& CVarOkPreviewLoadTotals.GetValueOnGameThread() != 0;
+	if (bCardTotals) { OKResetPreviewLoadTotals(); OKSetPreviewLoadProfiling(true); }
 	if (!bContinue) {
 	TRACE_CPUPROFILER_EVENT_SCOPE(KK_PreviewSessionSetup);
 	SessionLoadNextPart = 0; SessionLoadExtra = 0; bSessionLoadComplete = false;
@@ -8332,6 +8343,17 @@ bool AKKPreviewActor::LoadSessionBatch(FString& OutError, int32 PartLimit, bool 
 			GOkCardLoadProfile.RoleTextureSeconds * 1000.0, GOkCardLoadProfile.RoleParentSeconds * 1000.0, GOkCardLoadProfile.RoleInstanceSeconds * 1000.0);
 		OKResetMaterialDedupeStats();
 		GOkCardLoadProfile.bActive = false;
+	}
+	if (CVarOkPreviewLoadTotals.GetValueOnGameThread() != 0 && GOkCardLoadProfile.bActive)
+	{
+		const FKKPreviewLoadTotals Totals = OKPreviewLoadTotals();
+		const FKKSessionQueryStats& Queries = OKSessionQueryStats();
+		UE_LOG(LogTemp, Display, TEXT("OKCARD_TOTALS parts=%d shader_name_calls=%lld shader_name_ms=%.1f metadata_calls=%lld metadata_ms=%.1f metadata_bytes=%lld material_value_calls=%lld part_head_ms=%.1f part_setup_ms=%.1f part_tail_ms=%.1f part_range_ms=%.1f mismatches=%lld"),
+			Totals.Parts, Queries.ShaderNameCalls, Queries.ShaderNameSeconds * 1000., Queries.MetadataJsonCalls,
+			Queries.MetadataJsonSeconds * 1000., Queries.MetadataBytes, Queries.MaterialValueCalls,
+			Totals.PartHeadSeconds * 1000., Totals.PartSetupSeconds * 1000., Totals.PartTailSeconds * 1000.,
+			Totals.PartRangeSeconds * 1000., Queries.ShaderNameMismatches);
+		OKSetPreviewLoadProfiling(false);
 	}
 	bSessionLoadComplete = true;
 	{
@@ -12134,6 +12156,53 @@ void AKKPreviewActor::TickActor(float DeltaSeconds,ELevelTick TickType,FActorTic
     Super::TickActor(DeltaSeconds,TickType,ThisTickFunction);
 }
 
+void AKKPreviewActor::RankOwnBlendedParts()
+{
+	// AOKSceneActor::RankBlendedParts for one actor with no host: Unity draws the blended queues in order, within a queue
+	// back to front, and a depth-writing one (ZWrite On) hides what lies behind it from every part drawn after it. Each
+	// part gets its rank in that order; the depth-writing ones draw it into custom depth and stencil, which the parts'
+	// materials test (OKAddUnityTranslucentDepthTest). Only while she has such a part: the others need no test.
+	static const bool bOff = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_UNITY_DEPTH_TEST")) == TEXT("0");
+	if (bOff || bBlendedPartsRankedByHost || !BlendedParts.ContainsByPredicate([](const FBlendedPart& B) { return B.bZWrite && B.Component.IsValid(); })) return;
+	const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	if (!PC || !PC->PlayerCameraManager) return;
+	const FVector Eye = PC->PlayerCameraManager->GetCameraLocation();
+	struct FKey { int32 Index; int32 Queue; double Order; int32 Submesh; };
+	TArray<FKey, TInlineAllocator<64>> Keys;
+	for (int32 I = 0; I < BlendedParts.Num(); ++I)
+		if (const UPrimitiveComponent* P = BlendedParts[I].Component.Get())
+			if (P->IsVisible())
+			{
+				const double Distance = FVector::Dist(Eye, P->Bounds.Origin);
+				Keys.Add({I, BlendedParts[I].Queue, BlendedParts[I].Queue <= 2500 ? Distance : -Distance, BlendedParts[I].Submesh});
+			}
+	if (!Keys.Num()) return;
+	Keys.Sort([](const FKey& A, const FKey& B)
+	{
+		return A.Queue != B.Queue ? A.Queue < B.Queue : A.Order != B.Order ? A.Order < B.Order : A.Submesh < B.Submesh;
+	});
+	if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(TEXT("r.CustomDepth"))) if (V->GetInt() != 3) V->Set(3, ECVF_SetByCode);
+	const bool bEyeMoved = !OwnBlendedRankEye.Equals(Eye, 0.25);
+	if (bEyeMoved) OwnBlendedRankEye = Eye;
+	for (int32 K = 0; K < Keys.Num(); ++K)
+	{
+		const int32 Index = Keys[K].Index;
+		const int32 Rank = Keys.Num() <= 255 ? K + 1 : 1 + int32(int64(K) * 254 / (Keys.Num() - 1));
+		UPrimitiveComponent* P = BlendedParts[Index].Component.Get();
+		// The view the ranks are for: the materials test only there (not in scene captures).
+		int32& Given = OwnBlendedRanks.FindOrAdd(P, -1);
+		if (bEyeMoved || Given != Rank) P->SetCustomPrimitiveDataVector3(OKUnityDrawRankIndex + 1, Eye);
+		if (Given == Rank) continue;
+		Given = Rank;
+		P->SetCustomPrimitiveDataFloat(OKUnityDrawRankIndex, float(Rank));
+		if (BlendedParts[Index].bZWrite)
+		{
+			P->SetRenderCustomDepth(true);
+			P->SetCustomDepthStencilValue(Rank);
+		}
+	}
+}
+
 void AKKPreviewActor::Tick(float DeltaSeconds)
 {
  TRACE_CPUPROFILER_EVENT_SCOPE(KK_PreviewTick);
@@ -12142,6 +12211,7 @@ void AKKPreviewActor::Tick(float DeltaSeconds)
 	if (bSceneDrivenPose && bStudioItemShading && PoseMode == 0 && !bShapeDirty) { SetActorTickEnabled(false); return; }
  const bool Profile=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_ANIM_PROFILE"))==TEXT("1");const double Begin=FPlatformTime::Seconds();
 	Super::Tick(DeltaSeconds);
+	RankOwnBlendedParts();
 	OKClothPxMode();
 	PublishPhysicsFrame();
 	PublishFlexScene();
