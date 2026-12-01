@@ -196,13 +196,26 @@ public sealed partial class GamePoseProbe {
         }
     }
 
+    private sealed class ShotView {
+        public readonly string name; public readonly Vector3 center; public readonly float size, pitch;
+        public ShotView(string name, Vector3 center, float size, float pitch) { this.name = name; this.center = center; this.size = size; this.pitch = pitch; }
+    }
+
     // OK_PROBE_SHOT=1: orthographic front views on gray with the scene's lights, .shot-full.png and .shot-torso.png (900x1080).
     private static void ShootFront(ChaControl cha) {
         Bounds bounds = new Bounds(cha.transform.position, Vector3.zero);
         foreach (Renderer r in cha.transform.GetComponentsInChildren<Renderer>())
             if (r.enabled && r.gameObject.activeInHierarchy) bounds.Encapsulate(r.bounds);
-        var views = new[] { new { name = "full", center = bounds.center, size = bounds.size.y * 0.55f },
-                            new { name = "torso", center = new Vector3(bounds.center.x, bounds.min.y + bounds.size.y * 0.62f, bounds.center.z), size = bounds.size.y * 0.2f } };
+        var views = new List<ShotView> {
+            new ShotView("full", bounds.center, bounds.size.y * 0.55f, 0f),
+            new ShotView("torso", new Vector3(bounds.center.x, bounds.min.y + bounds.size.y * 0.62f, bounds.center.z), bounds.size.y * 0.2f, 0f) };
+        // OK_PROBE_SHIN=1: the shins alone, level and from 55 degrees above (the socks' weave seen at a grazing angle).
+        // Same render, lights and frame size; only the camera's pitch differs.
+        if (Environment.GetEnvironmentVariable("OK_PROBE_SHIN") == "1") {
+            var shin = new Vector3(bounds.center.x, bounds.min.y + bounds.size.y * 0.16f, bounds.center.z);
+            views.Add(new ShotView("shin-front", shin, bounds.size.y * 0.12f, 0f));
+            views.Add(new ShotView("shin-oblique", shin, bounds.size.y * 0.12f, 55f));
+        }
         var cameraObject = new GameObject("OpenKoikatsu sweep camera");
         var camera = cameraObject.AddComponent<Camera>();
         if (Camera.main != null) camera.CopyFrom(Camera.main);
@@ -213,7 +226,8 @@ public sealed partial class GamePoseProbe {
         var previous = RenderTexture.active;
         foreach (var v in views) {
             camera.orthographicSize = v.size;
-            camera.transform.position = v.center + new Vector3(0f, 0f, 3f); camera.transform.LookAt(v.center);
+            float pitch = v.pitch * Mathf.Deg2Rad;
+            camera.transform.position = v.center + new Vector3(0f, 3f * Mathf.Sin(pitch), 3f * Mathf.Cos(pitch)); camera.transform.LookAt(v.center);
             camera.Render(); RenderTexture.active = target;
             capture.ReadPixels(new Rect(0, 0, 900, 1080), 0, 0); capture.Apply();
             File.WriteAllBytes(Environment.GetEnvironmentVariable("OK_GAME_POSE_OUTPUT") + ".shot-" + v.name + ".png", capture.EncodeToPNG());
