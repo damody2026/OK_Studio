@@ -24,6 +24,7 @@
 #include "Camera/CameraComponent.h"
 #include "Components/PoseableMeshComponent.h"
 #include "Components/TextBlock.h"
+#include "Components/CheckBox.h"
 #include "Engine/Texture2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/StrongObjectPtr.h"
@@ -372,6 +373,21 @@ static void SetEyeMode(const TArray<FString>& Args)
     if(Args.Num()>=1)G->SetEyeMode(FMath::Clamp(FCString::Atoi(*Args[0]),0,2));else G->OnEyeModeNext();
     UE_LOG(LogTemp,Display,TEXT("ok.Reader.EyeMode %d (0 ahead, 1 cursor, 2 camera)"),G->EyeMode);
 }
+// Her blinking runs on its own face clock: `slomo 0` stops the body and the hair but not this, so two shots of the
+// same view seconds apart can catch one with the eyes open and one with them shut. The ok.ForegroundNear sweep read
+// that as the feature collapsing (C010 "240->105", 2026-12-01: the 12 cm shot was simply taken mid-blink). The 自動眨眼
+// checkbox is the only switch and no console command reached it, so anything measuring her eyes in pixels had no way
+// to hold them open: ok.Reader.AutoBlink [0|1], no argument toggles.
+static void SetAutoBlink(const TArray<FString>& Args)
+{
+    UOKCharacterController* G=Gallery();
+    if(!G||!G->PreviewActor){UE_LOG(LogTemp,Warning,TEXT("ok.Reader.AutoBlink: no card reader"));return;}
+    const bool bOn=Args.Num()>=1?FCString::Atoi(*Args[0])!=0:!G->PreviewActor->bAutomaticBlink;
+    G->OnAutomaticBlink(bOn);
+    if(G->AutomaticBlinkCheck)G->AutomaticBlinkCheck->SetIsChecked(bOn);
+    UE_LOG(LogTemp,Display,TEXT("ok.Reader.AutoBlink %d (eyes %s)"),bOn?1:0,bOn?TEXT("blinking"):TEXT("held open"));
+}
+static FAutoConsoleCommand AutoBlinkCommand(TEXT("ok.Reader.AutoBlink"),TEXT("The card reader's 自動眨眼: 0 holds her eyes open for pixel measurements, 1 blinks again (no argument toggles)"),FConsoleCommandWithArgsDelegate::CreateStatic(&SetAutoBlink));
 static FAutoConsoleCommand EyeModeCommand(TEXT("ok.Reader.EyeMode"),TEXT("The card reader's 眼睛 choice: 0 面向前方, 1 看鼠標, 2 看 Camera (no argument cycles)"),FConsoleCommandWithArgsDelegate::CreateStatic(&SetEyeMode));
 static FAutoConsoleCommand Command(TEXT("ok.VerifyEyeCamera"),TEXT("Each outfit of each reader card: eyes follow the camera from left, front, right, above and below (args: first count)"),FConsoleCommandWithArgsDelegate::CreateStatic(&Start));
 }

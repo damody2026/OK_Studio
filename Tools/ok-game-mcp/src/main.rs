@@ -69,8 +69,8 @@ fn street_tools() -> Value {
         t("game_trace_stop", "Stop the trace being recorded (Trace.Stop); returns the file.", json!({}), &[]),
         t("image_stats", "How bright a screenshot is (a lighting check: blown-out white, crushed black): mean luma 0..255 and the shares of pixels at 250+ and at 10 or under, over region [x0, y0, x1, y1] in fractions of the image (default [0.19, 0, 0.77, 0.72]: the 3D view between the minimap, the side panel and the dialogue box).",
           json!({"file": {"type": "string"}, "region": {"type": "array", "items": {"type": "number"}}}), &["file"]),
-        t("image_diff", "Where two screenshots of the same view differ most (\"something that should be there is gone\": a pupil, an eye, a part — a small area changing a lot while the whole picture barely moves, which whole-image brightness checks miss): the luma difference in block x block tiles (default 24), the worst tile's mean |diff| and its corner, the pixels that changed by more than 80, and the whole image's mean |diff|. crop: also write a side-by-side PNG (a | b, 240x240 around the worst tile, scaled 2x, tile outlined) there.",
-          json!({"a": {"type": "string"}, "b": {"type": "string"}, "block": {"type": "integer"}, "crop": {"type": "string"}}), &["a", "b"]),
+        t("image_diff", "Where two screenshots of the same view differ most (\"something that should be there is gone\": a pupil, an eye, a part — a small area changing a lot while the whole picture barely moves, which whole-image brightness checks miss): the luma difference in block x block tiles (default 24), the worst tile's mean |diff| and its corner, the pixels that changed by more than 80, and the whole image's mean |diff|. region (x0 y0 x1 y1 as fractions of the size, like image_stats) or circles ([[cx, cy, r], ..], cx / cy fractions of the width and height, r of the width, united): also the changed pixels inside and outside it (changed_in / changed_out), to tell a change in the right place from one next to it. mark: write b there with the circles outlined green, changed pixels outside them red and inside them blue, to check a mask by eye. clip (x0 y0 x1 y1 as fractions): pixels outside it are not looked at at all, for a view whose panels or read-outs change on their own. crop: also write a side-by-side PNG (a | b, 240x240 around the worst tile, scaled 2x, tile outlined) there.",
+          json!({"a": {"type": "string"}, "b": {"type": "string"}, "block": {"type": "integer"}, "crop": {"type": "string"}, "region": {"type": "array"}, "circles": {"type": "array"}, "mark": {"type": "string"}, "clip": {"type": "array"}}), &["a", "b"]),
         t("game_call", "Any other control endpoint, POST with a JSON body (GET when body is omitted): /saves {op: open|save|load|new, slot}, /rules {action: status|reload|eval, request}, /mind {action}, /song {action, girl}, /money {amount}, /cursor {on}, /summon {slots}, /locale {lang, region}, /menu, /camera {actor, bone, yaw, pitch, distance}, /mic {ignore}, /navigate {stop: true}, /bluff {do, cards}, \
 /fps (frame times), /private {girl | off} and /hscene {kind, pose, speed, orbit, ...} (use the hscene tool), /inspect, /stat, /pregnancy, /render {style}, \
 /roster, /activity, /activity_try, /places_check, /text {girl, why, kind}, /ring {girl, why} (she calls him now), /wish, /play, /face, /mouse, /type, /hresult_close, /galgame, /clock {paused}, /key, /look, /warp.",
@@ -404,7 +404,7 @@ fn dispatch(game: &Game, name: &str, a: &Value) -> Result<Value> {
         "game_screenshot" => screenshot(game, arg_f(a, "scale", 1.0))?,
         "image_stats" => json_text(image_stats(a["file"].as_str().context("file is required")?, &a["region"])?),
         "image_diff" => json_text(image_diff(a["a"].as_str().context("a is required")?, a["b"].as_str().context("b is required")?,
-            a["block"].as_u64().unwrap_or(24).clamp(4, 256) as u32, a["crop"].as_str())?),
+            a["block"].as_u64().unwrap_or(24).clamp(4, 256) as u32, a["crop"].as_str(), &a["region"], &a["circles"], a["mark"].as_str(), &a["clip"])?),
         "game_inspect" => {
             if a["off"] == true {
                 return Ok(json_text(game.call("/inspect", Some(&json!({"off": true})))?));
@@ -483,7 +483,7 @@ fn image_stats(file: &str, region: &Value) -> Result<Value> {
 
 /// Two shots of one view, tile by tile (see the image_diff tool): the worst block's mean luma difference and corner,
 /// pixels changed by more than 80, the whole image's mean difference; optionally a side-by-side crop around that block.
-fn image_diff(a: &str, b: &str, block: u32, crop: Option<&str>) -> Result<Value> {
+fn image_diff(a: &str, b: &str, block: u32, crop: Option<&str>, region: &Value, circles: &Value, mark: Option<&str>, clip: &Value) -> Result<Value> {
     let (ia, ib) = (image::open(a)?.to_rgb8(), image::open(b)?.to_rgb8());
     if ia.dimensions() != ib.dimensions() {
         bail!("sizes differ: {:?} and {:?}", ia.dimensions(), ib.dimensions());
@@ -493,15 +493,87 @@ fn image_diff(a: &str, b: &str, block: u32, crop: Option<&str>) -> Result<Value>
     let (bw, bh) = (w.div_ceil(block), h.div_ceil(block));
     let (mut sum, mut cnt) = (vec![0u64; (bw * bh) as usize], vec![0u32; (bw * bh) as usize]);
     let (mut big, mut all) = (0u64, 0u64);
+    // An optional region, as image_stats takes it (fractions of the width / height: x0 y0 x1 y1): the changed pixels
+    // are then also counted inside and outside it. A total says how much changed, never whether it changed in the
+    // right place; the foreground eye sweep needs "the feature painted on her eyes" apart from "the same feature
+    // painted on her nose" (2026-12-01).
+    let rect: Option<(u32, u32, u32, u32)> = region
+        .as_array()
+        .map(|v| v.iter().filter_map(|x| x.as_f64()).collect::<Vec<f64>>())
+        .filter(|v| v.len() == 4)
+        .map(|r| {
+            let (fw, fh) = (w as f64, h as f64);
+            ((r[0] * fw).max(0.0) as u32, (r[1] * fh).max(0.0) as u32, ((r[2] * fw) as u32).min(w), ((r[3] * fh) as u32).min(h))
+        });
+    // Circles instead of a rectangle, united, as [cx, cy, r] (cx / cy fractions of the width and height, r of the
+    // width). A rectangle cannot answer the question the eye sweep asks: her nose bridge sits BETWEEN her eyes, so any
+    // box holding both eyes holds the bleed as well. One circle per eye and eyebrow does separate them.
+    let discs: Vec<(f64, f64, f64)> = circles
+        .as_array()
+        .map(|v| v.iter().filter_map(|c| {
+            let c = c.as_array()?;
+            if c.len() < 3 { return None; }
+            Some((c[0].as_f64()? * w as f64, c[1].as_f64()? * h as f64, c[2].as_f64()? * w as f64))
+        }).collect())
+        .unwrap_or_default();
+    // clip (x0 y0 x1 y1, fractions): pixels outside are not looked at at all. Two shots of the same still view differ
+    // in the reader's own panels -- its FPS read-out alone was 500 changed pixels, more than this feature paints
+    // (2026-12-01) -- so a measurement of the character has to be told where the character is.
+    let keep: Option<(u32, u32, u32, u32)> = clip
+        .as_array()
+        .map(|v| v.iter().filter_map(|x| x.as_f64()).collect::<Vec<f64>>())
+        .filter(|v| v.len() == 4)
+        .map(|r| {
+            let (fw, fh) = (w as f64, h as f64);
+            ((r[0] * fw).max(0.0) as u32, (r[1] * fh).max(0.0) as u32, ((r[2] * fw) as u32).min(w), ((r[3] * fh) as u32).min(h))
+        });
+    let looked = |x: u32, y: u32| keep.map_or(true, |(x0, y0, x1, y1)| x >= x0 && x < x1 && y >= y0 && y < y1);
+    let (mut in_big, mut out_big, mut in_sum, mut out_sum, mut in_n, mut out_n) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
     for y in 0..h {
         for x in 0..w {
+            if !looked(x, y) { continue; }
             let d = (luma(ia.get_pixel(x, y)) - luma(ib.get_pixel(x, y))).unsigned_abs() as u64;
             let t = ((y / block) * bw + x / block) as usize;
             sum[t] += d;
             cnt[t] += 1;
             all += d;
             if d > 80 { big += 1; }
+            if rect.is_some() || !discs.is_empty() {
+                let inside = rect.map_or(false, |(x0, y0, x1, y1)| x >= x0 && x < x1 && y >= y0 && y < y1)
+                    || discs.iter().any(|&(cx, cy, r)| {
+                        let (dx, dy) = (x as f64 + 0.5 - cx, y as f64 + 0.5 - cy);
+                        dx * dx + dy * dy <= r * r
+                    });
+                if inside { in_sum += d; in_n += 1; if d > 80 { in_big += 1; } }
+                else { out_sum += d; out_n += 1; if d > 80 { out_big += 1; } }
+            }
         }
+    }
+    // mark: picture b with the circles outlined in green and every changed pixel outside them in red, so a mask can be
+    // checked by eye instead of trusted (2026-12-01: the sweep before this one measured the back of her head for a day).
+    if let Some(out) = mark {
+        let mut sheet = ib.clone();
+        for y in 0..h {
+            for x in 0..w {
+                let d = (luma(ia.get_pixel(x, y)) - luma(ib.get_pixel(x, y))).unsigned_abs();
+                let (fx, fy) = (x as f64 + 0.5, y as f64 + 0.5);
+                if !looked(x, y) {
+                    let p = sheet.get_pixel(x, y).0;
+                    sheet.put_pixel(x, y, image::Rgb([p[0] / 3 + 60, p[1] / 3, p[2] / 3]));
+                    continue;
+                }
+                let near_edge = discs.iter().any(|&(cx, cy, r)| {
+                    let dist = ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt();
+                    (dist - r).abs() <= 1.0
+                });
+                let inside = rect.map_or(false, |(x0, y0, x1, y1)| x >= x0 && x < x1 && y >= y0 && y < y1)
+                    || discs.iter().any(|&(cx, cy, r)| (fx - cx).powi(2) + (fy - cy).powi(2) <= r * r);
+                if near_edge { sheet.put_pixel(x, y, image::Rgb([0, 255, 0])); }
+                else if d > 80 && !inside { sheet.put_pixel(x, y, image::Rgb([255, 0, 0])); }
+                else if d > 80 { sheet.put_pixel(x, y, image::Rgb([0, 128, 255])); }
+            }
+        }
+        sheet.save(out)?;
     }
     let (mut worst, mut wi) = (0.0f64, 0usize);
     for t in 0..sum.len() {
@@ -527,8 +599,19 @@ fn image_diff(a: &str, b: &str, block: u32, crop: Option<&str>) -> Result<Value>
         }
         sheet.save(out)?;
     }
-    Ok(json!({"tile": (worst * 10.0).round() / 10.0, "x": tx, "y": ty, "block": block, "changed_px": big,
-        "mean": ((all as f64 / (w as f64 * h as f64)) * 100.0).round() / 100.0, "crop": crop}))
+    let mut out = json!({"tile": (worst * 10.0).round() / 10.0, "x": tx, "y": ty, "block": block, "changed_px": big,
+        "mean": ((all as f64 / (w as f64 * h as f64)) * 100.0).round() / 100.0, "crop": crop});
+    if let Some((x0, y0, x1, y1)) = keep { out["clip_px"] = json!([x0, y0, x1, y1]); }
+    if rect.is_some() || !discs.is_empty() {
+        if let Some((x0, y0, x1, y1)) = rect { out["region_px"] = json!([x0, y0, x1, y1]); }
+        if !discs.is_empty() { out["circles"] = json!(discs.len()); }
+        out["in_px_total"] = json!(in_n);
+        out["changed_in"] = json!(in_big);
+        out["changed_out"] = json!(out_big);
+        out["mean_in"] = json!((in_sum as f64 / in_n.max(1) as f64 * 100.0).round() / 100.0);
+        out["mean_out"] = json!((out_sum as f64 / out_n.max(1) as f64 * 100.0).round() / 100.0);
+    }
+    Ok(out)
 }
 
 /// An image file as MCP image content (JPEG, at most 1600 wide). It is written a frame or two after the request: waits

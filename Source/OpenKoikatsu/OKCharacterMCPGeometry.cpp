@@ -3,6 +3,11 @@
 #include "KKPreviewActor.h"
 #include "Components/PoseableMeshComponent.h"
 #include "ProceduralMeshComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/World.h"
+#include "UnrealClient.h"
 
 namespace {
 using FRows=TArray<TSharedPtr<FJsonValue>>;
@@ -42,6 +47,54 @@ TSharedPtr<FJsonObject> OKCharacterMCPGeometry(AKKPreviewActor* Actor,FString& E
   if(!Error.IsEmpty())return nullptr;
  }
  if(!Bounds.IsValid||Meshes.IsEmpty()){Error=TEXT("No body/head anatomical geometry available");return nullptr;}
- if(Actor->BodySkel){auto* Skeleton=Actor->BodySkel.Get();for(int32 I=0;I<Skeleton->GetNumBones();++I){const auto Name=Skeleton->GetBoneName(I);const FVector Position=Skeleton->GetBoneLocation(Name,EBoneSpaces::WorldSpace);if(Position.ContainsNaN())continue;auto Item=MakeShared<FJsonObject>();Item->SetStringField(TEXT("bone"),Name.ToString());Item->SetArrayField(TEXT("position"),Vector(Position));Landmarks.Add(MakeShared<FJsonValueObject>(Item));}}
- auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("unit"),TEXT("centimeters"));R->SetStringField(TEXT("bounds_method"),TEXT("current_posed_triangle_vertices"));R->SetStringField(TEXT("coordinate_system"),TEXT("Unreal world XYZ, Z up; front looks along -Y, side along +X"));R->SetArrayField(TEXT("min"),Vector(Bounds.Min));R->SetArrayField(TEXT("max"),Vector(Bounds.Max));R->SetArrayField(TEXT("extent"),Vector(Bounds.GetSize()));R->SetNumberField(TEXT("vertex_count"),Count);R->SetNumberField(TEXT("triangle_count"),Triangles);R->SetArrayField(TEXT("meshes"),Meshes);R->SetArrayField(TEXT("landmarks"),Landmarks);return R;
+ // Each landmark also as viewport pixels under the camera as it stands right now ("screen"), so a caller measuring
+ // pixels can say where on the picture a bone is (the foreground eye sweep needs the eye / eyebrow region to tell
+ // the feature painting on her eyes from the same feature painting on her nose; 2026-12-01). Off-screen or behind the
+ // camera leaves "screen" out, it never guesses. "viewport" is that picture's size, so a screenshot of another size
+ // can be scaled.
+ TSharedPtr<FJsonObject> FaceOut;
+ APlayerController* PC=Actor->GetWorld()?Actor->GetWorld()->GetFirstPlayerController():nullptr;
+ if(Actor->BodySkel){auto* Skeleton=Actor->BodySkel.Get();for(int32 I=0;I<Skeleton->GetNumBones();++I){const auto Name=Skeleton->GetBoneName(I);const FVector Position=Skeleton->GetBoneLocation(Name,EBoneSpaces::WorldSpace);if(Position.ContainsNaN())continue;auto Item=MakeShared<FJsonObject>();Item->SetStringField(TEXT("bone"),Name.ToString());Item->SetArrayField(TEXT("position"),Vector(Position));
+  FVector2D Screen;if(PC&&PC->ProjectWorldLocationToScreen(Position,Screen,false)&&FMath::IsFinite(Screen.X)&&FMath::IsFinite(Screen.Y))Item->SetArrayField(TEXT("screen"),FRows{MakeShared<FJsonValueNumber>(Screen.X),MakeShared<FJsonValueNumber>(Screen.Y)});
+  Landmarks.Add(MakeShared<FJsonValueObject>(Item));}}
+ // "face": where her eyes and eyebrows are and which way she looks, so a caller does not have to guess any of it
+ // from bone names. Most cards' body skeleton has NO eye bones (the eye camera audit carries the same fallback), and
+ // her facing cannot be read off bone positions at all -- the ok.ForegroundNear sweep spent a round photographing the
+ // back of her head because it used an absolute camera angle (2026-12-01). Positions in cm, plus "screen" in viewport
+ // pixels under the camera as it stands; "eyes_from" says whether the eye bones were there or the head bone stood in.
+ if(Actor->BodySkel){
+  auto* Skel=Actor->BodySkel.Get();
+  const FTransform Actors=Actor->GetActorTransform();
+  const FVector Fwd=Actors.TransformVectorNoScale(FVector(0,1,0)),Side=Actors.TransformVectorNoScale(FVector(1,0,0)),Up=Actors.TransformVectorNoScale(FVector(0,0,1));
+  auto Bone=[&](const TCHAR* Name,FVector& Out){const FName N(Name);if(Skel->GetBoneIndex(N)==INDEX_NONE)return false;Out=Skel->GetSocketLocation(N);return !Out.ContainsNaN();};
+  FVector EyeL,EyeR;FString From=TEXT("bones");
+  // cf_J_Eye_t_L is what the eye camera audit looks for, and most cards do not have it; they do have the pupil bone
+  // cf_J_hitomi_tx_L and the eyelid ring cf_J_Eye01_s_L (2026-12-01, C010). Falling straight through to "somewhere
+  // above the head bone" put the eye circles of the foreground sweep about 2 cm too high, on her eyebrows.
+  auto Eye=[&](const TCHAR* A,const TCHAR* B,const TCHAR* C,FVector& Out){return Bone(A,Out)||Bone(B,Out)||Bone(C,Out);};
+  if(!(Eye(TEXT("cf_J_Eye_t_L"),TEXT("cf_J_hitomi_tx_L"),TEXT("cf_J_Eye_tx_L"),EyeL)
+     &&Eye(TEXT("cf_J_Eye_t_R"),TEXT("cf_J_hitomi_tx_R"),TEXT("cf_J_Eye_tx_R"),EyeR))){
+   FVector Head;
+   if(Bone(TEXT("cf_j_head"),Head)||Bone(TEXT("cf_s_head"),Head)){
+    const FVector Centre=Head+FVector(0,0,8)+Fwd*7;EyeL=Centre+Side*3.2;EyeR=Centre-Side*3.2;From=TEXT("head");
+   } else From.Empty();
+  }
+  if(!From.IsEmpty()){
+   FVector BrowL,BrowR;
+   if(!(Bone(TEXT("cf_J_Mayu_L"),BrowL)&&Bone(TEXT("cf_J_Mayu_R"),BrowR))){BrowL=EyeL+Up*2.2+Fwd*0.3;BrowR=EyeR+Up*2.2+Fwd*0.3;}
+   auto Face=MakeShared<FJsonObject>();
+   Face->SetStringField(TEXT("eyes_from"),From);
+   Face->SetArrayField(TEXT("forward"),Vector(Fwd));
+   auto Put=[&](const TCHAR* Key,const FVector& P){
+    auto Item=MakeShared<FJsonObject>();Item->SetArrayField(TEXT("position"),Vector(P));
+    FVector2D Screen;if(PC&&PC->ProjectWorldLocationToScreen(P,Screen,false)&&FMath::IsFinite(Screen.X)&&FMath::IsFinite(Screen.Y))Item->SetArrayField(TEXT("screen"),FRows{MakeShared<FJsonValueNumber>(Screen.X),MakeShared<FJsonValueNumber>(Screen.Y)});
+    Face->SetObjectField(Key,Item);};
+   Put(TEXT("eye_left"),EyeL);Put(TEXT("eye_right"),EyeR);Put(TEXT("brow_left"),BrowL);Put(TEXT("brow_right"),BrowR);
+   FaceOut=Face;
+  }
+ }
+ auto R=MakeShared<FJsonObject>();R->SetStringField(TEXT("unit"),TEXT("centimeters"));R->SetStringField(TEXT("bounds_method"),TEXT("current_posed_triangle_vertices"));R->SetStringField(TEXT("coordinate_system"),TEXT("Unreal world XYZ, Z up; front looks along -Y, side along +X"));R->SetArrayField(TEXT("min"),Vector(Bounds.Min));R->SetArrayField(TEXT("max"),Vector(Bounds.Max));R->SetArrayField(TEXT("extent"),Vector(Bounds.GetSize()));R->SetNumberField(TEXT("vertex_count"),Count);R->SetNumberField(TEXT("triangle_count"),Triangles);R->SetArrayField(TEXT("meshes"),Meshes);R->SetArrayField(TEXT("landmarks"),Landmarks);
+ if(FaceOut.IsValid())R->SetObjectField(TEXT("face"),FaceOut);
+ if(GEngine&&GEngine->GameViewport&&GEngine->GameViewport->Viewport){const FIntPoint Size=GEngine->GameViewport->Viewport->GetSizeXY();R->SetArrayField(TEXT("viewport"),FRows{MakeShared<FJsonValueNumber>(Size.X),MakeShared<FJsonValueNumber>(Size.Y)});}
+ return R;
 }
