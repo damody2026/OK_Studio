@@ -1477,6 +1477,11 @@ void AOKStreetSocialScene::SendFreeTalk(){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_
  if(!His&&S.PrivateGirl==Character&&S.PrivateMode.IsValid()&&S.PrivateTalkContext.IsEmpty()){UE_LOG(LogTemp,Display,TEXT("Street free talk: street note dropped in the private room: %s"),*Text.Left(60));S.FreeTalkDraft.Reset();return;}
  // In the H scene his words not from its panel (the microphone) go the same way: held while she cannot answer.
  if(His&&S.PrivateGirl==Character&&S.PrivateMode.IsValid()&&S.PrivateTalkContext.IsEmpty()){FString Context;if(!S.PrivateMode->HSceneHear(Text,Context)){S.FreeTalkDraft.Reset();return;}S.PrivateTalkContext=Context;}
+ // No AI free talk (-NoCloud, no key): his words would go out and come back as nothing, leaving only the generic notice
+ // (2026-12-01 playthrough: "你在拍什么？" vanished). Said back at once, with what to use instead; the box is cleared.
+ if(His){FOKFreeTalkSettings Ai;FString Why;if(!OKStreetFreeTalkLoadSettings(Ai,Why)){
+  S.FreeTalkNotice=OKMsg(TEXT("ui.free_talk.said_not_sent"),{{TEXT("text"),Text.Left(40)}});S.FreeTalkDraft.Reset();
+  UE_LOG(LogTemp,Display,TEXT("Street free talk: no AI free talk (%s), his line not sent: %s"),*Why,*Text.Left(60));RefreshUI();return;}}
  ++S.FreeTalkTurns;S.ServedNoteTurns.Remove(Text); // a turn going out (one held or dropped above is not)
  if(His){S.LastPlayerSaid=Text;S.PlayerAskedText=Text;SongCountLines(Character,1);} // his line counts toward her next song
  // His line aloud in his tone (the dropdown's x-vector voice), face to face, when the voice is TTS: her answer waits

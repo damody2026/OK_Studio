@@ -72,7 +72,9 @@ void AOKStreetSocialScene::FreeTalkLiveConnect(){
   if(Ok){
    UE_LOG(LogTemp,Display,TEXT("Free talk live: microphone open"));
    L->FreeTalkLiveReady=true;L->FreeTalkLivePollFails=0;L->FreeTalkLiveNextPoll=0;L->FreeTalkLiveMuted=false;
-   L->FreeTalkNotice=OKT(TEXT("ui.live_talk.live_talk_enabled"));
+   // "Live talk is on: just speak" only when there is someone to answer: with no AI free talk (-NoCloud, no key) it said
+   // so and then his words went nowhere (2026-12-01 playthrough).
+   {FOKFreeTalkSettings Ai;FString Why;L->FreeTalkNotice=OKStreetFreeTalkLoadSettings(Ai,Why)?OKT(TEXT("ui.live_talk.live_talk_enabled")):OKT(TEXT("ui.live_talk.live_talk_no_ai"));}
    OKStreetFreeTalkAsrPost(TEXT("listen/mute"),TEXT("{\"mute\":false}"),nullptr);
   }else{
    UE_LOG(LogTemp,Warning,TEXT("Free talk live: microphone not open (%s); retrying"),*Error);
@@ -519,6 +521,8 @@ FString AOKStreetSocialScene::FreeTalkLiveStatus() const{
  if(S.FreeTalkLiveMuted)return OKT(TEXT("ui.live_talk.she_speaking_status"));
  if(S.FreeTalkLiveSpeaking)return OKT(TEXT("ui.live_talk.you_speaking_status"));
  if(!S.FreeTalkLivePending.IsEmpty())return OKT(TEXT("ui.live_talk.wait_her_reply_send"))+S.FreeTalkLivePending;
+ // "Listening, just speak" with nobody to answer was the same lie as the notice (2026-12-01): said as it is.
+ {FOKFreeTalkSettings Ai;FString Why;if(!OKStreetFreeTalkLoadSettings(Ai,Why))return OKT(TEXT("ui.live_talk.listening_no_ai"));}
  return OKT(TEXT("ui.live_talk.listening_speak_now"));
 }
 
