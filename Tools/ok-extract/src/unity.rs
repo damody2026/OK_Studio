@@ -2187,6 +2187,54 @@ struct TextureObjectLocation {
     sampling: Option<TextureSampling>,
 }
 
+/// The Unity version of the serialized file holding the named Shader (e.g. "5.6.2f1", "2019.4.9f1"); None when the
+/// bundle has no Shader of that name. Asked only while the tree's MaterialEditor registrations are scanned (its answer
+/// is part of the recorded `me-shader` one), so it is not a library query of its own.
+pub(crate) fn shader_bundle_unity_version(bytes: &[u8], shader_name: &str) -> Option<String> {
+    let bundle = load_bundle_unbounded(bytes.to_vec()).ok()?;
+    let _ = bundle.data_checked();
+    for file in &bundle.files {
+        let Ok(fb) = bundle.extract_file_data(file) else { continue; };
+        let Ok(serialized) = parse_serialized_file(fb) else { continue; };
+        for info in serialized.objects_of_type(48) {
+            let Ok(shader) = serialized.scene_object(info) else { continue; };
+            if shader_runtime_name(&shader) == shader_name { return Some(serialized.unity_version.clone()); }
+        }
+    }
+    None
+}
+
+/// Every Shader the bundle's AssetBundle container names: (container asset path, the Shader's runtime name). Unity's
+/// AssetBundle.Contains/LoadAsset(name) look a name up among these paths, never among the shaders' own names.
+pub(crate) fn shader_bundle_container_shaders(bytes: &[u8]) -> Vec<(String, String)> {
+    use unity_asset_core::UnityValue;
+    let mut out = Vec::new();
+    let Ok(bundle) = load_bundle_unbounded(bytes.to_vec()) else { return out; };
+    let _ = bundle.data_checked();
+    for file in &bundle.files {
+        let Ok(fb) = bundle.extract_file_data(file) else { continue; };
+        let Ok(serialized) = parse_serialized_file(fb) else { continue; };
+        let mut shaders = HashMap::new();
+        for info in serialized.objects_of_type(48) {
+            let Ok(shader) = serialized.scene_object(info) else { continue; };
+            shaders.insert(info.path_id, shader_runtime_name(&shader).to_string());
+        }
+        for info in serialized.objects_of_type(142) {
+            let Ok(object) = serialized.scene_object(info) else { continue; };
+            let Some(container) = object.class.properties().get("m_Container") else { continue; };
+            for row in uv_arr(container) {
+                let pair = match row { UnityValue::Array(a) if a.len() == 2 => Some((&a[0], &a[1])), UnityValue::Object(m) => m.get("first").zip(m.get("second")), _ => None };
+                let Some((asset_name, value)) = pair else { continue; };
+                let (Some(asset_name), Some(asset)) = (asset_name.as_str(), uv_obj(value, "asset")) else { continue; };
+                if uv_obj(asset, "m_FileID").and_then(|v| v.as_i64()).unwrap_or(0) != 0 { continue; }
+                let Some(path) = uv_pptr(asset) else { continue; };
+                if let Some(name) = shaders.get(&path) { out.push((asset_name.to_string(), name.clone())); }
+            }
+        }
+    }
+    out
+}
+
 /// The declaration used by Material.HasProperty for a shader loaded from a
 /// MaterialEditor mod bundle. None means the named Shader was not readable.
 pub fn shader_bundle_declares_property(bytes: &[u8], shader_name: &str, property: &str) -> Option<bool> {

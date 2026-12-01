@@ -323,7 +323,19 @@ fn me_shader_registration_now(game_root: &Path, shader: &str) -> (bool, Option<b
         return (true, Some(shader.eq_ignore_ascii_case("kkuss")));
     }
     if crate::is_kkuts_shader(shader) {
-        return (true, Some(crate::is_kkuts_hair_shader(shader)));
+        // KKUTS is drawn by our own program, but only where the game's MaterialEditor really loaded it
+        // (me_shader_game_loads: in a tree carrying both KKSUTS and the KK-era KKUTS it does not, and the materials keep
+        // their prefab shaders; C054's shoes, C037's coat, C040's hair, 2026-12-01).
+        let drawn = (true, Some(crate::is_kkuts_hair_shader(shader)));
+        let question = shader.to_ascii_lowercase();
+        if let Some(found) = crate::tree_answers::lookup::<(bool, Option<bool>)>("me-shader", question.as_bytes()) { return found; }
+        // An OK card made before this answer was recorded opens as it always did (no gap, no tree read).
+        if crate::okstrict::active().is_some() && !crate::tree_answers::recording() { return drawn; }
+        let found = if std::env::var("OK_ME_SHADER_LOADS").ok().as_deref() == Some("0") { drawn } else {
+            match crate::okstrict::scanning(|| me_shader_game_loads(game_root, shader)) { Some(false) => (false, None), _ => drawn }
+        };
+        crate::tree_answers::record("me-shader", question.as_bytes(), &found);
+        return found;
     }
     if shader.to_ascii_lowercase().starts_with("xukmi/") && (shader_family(shader).contains("main_item_studio") || xukmi_forge_stand_in(shader).is_some()) {
         return (true, None);
@@ -345,6 +357,11 @@ pub(crate) fn me_shader_registration_in_tree(game_root: &Path, shader: &str,
     // the ones the card uses unnamed and retries): a result found for one view is not an answer for another.
     let key = format!("{}\n{}\n{}", crate::gamefs::normalize(game_root), crate::gamefs::fallback_identity(), shader.to_ascii_lowercase());
     if let Some(&found) = results.lock().unwrap().get(&key) { return found; }
+    // A registration the game's MaterialEditor cannot load leaves the prefab shader (me_shader_game_loads).
+    if std::env::var("OK_ME_SHADER_LOADS").ok().as_deref() != Some("0") && me_shader_game_loads(game_root, shader) == Some(false) {
+        results.lock().unwrap().insert(key, (false, None));
+        return (false, None);
+    }
     // MaterialEditorPlugin.LoadXML reads only MaterialEditor and
     // KKS_MaterialEditor manifest children. A KK_MaterialEditor section may
     // contain a perfectly valid D3D shader but is ignored by the KKS plugin.
@@ -372,6 +389,97 @@ pub(crate) fn me_shader_registration_in_tree(game_root: &Path, shader: &str,
     }
     results.lock().unwrap().insert(key, (false, None));
     (false, None)
+}
+
+/// Whether the game's MaterialEditor ends up with a usable Shader for `shader` from the mods tree's registrations:
+/// Some(false) only where its loading provably yields null (MaterialAPI.SetShader then logs "Could not load shader:"
+/// and the material keeps its prefab shader), None where this cannot be told (then the caller's answer stands).
+///
+/// MaterialEditorPlugin.LoadXML walks Sideloader.Manifests (one archive per GUID, archives meant for another game
+/// skipped, in GUID order) and, for every `<Shader Name=...>`, Object.Destroy()s the Shader an earlier registration of
+/// that name loaded before loading its own. Without an `Asset` attribute LoadShader asks Sideloader for the name in the
+/// registration's AssetBundle path: the first archive shipping that path whose bundle container holds the name
+/// (BundleManager.TryGetObjectFromName, AssetBundle.Contains: the asset's path or file name, not the Shader's own name).
+/// So the last registration decides, and it is null when
+///   - no bundle at its path holds the name (`[GF] Liquid Shader`: its container has `.../liquid.shader`, never
+///     "Unlit/SpecialFX/Liquid"), or
+///   - an earlier registration resolved to that same asset: it was destroyed and LoadAsset hands the destroyed object
+///     back (`[nHaruka] KKSUTS` and `[Pizdatyi] KKUTS` both register KKUTS at `chara/kkuts.unity3d`; GUID KKUTS sorts
+///     after KKSUTS, its lookup finds KKSUTS's bundle first, the one just destroyed, 2026-12-01).
+/// Checked against the game's own LoadedShaders (GamePoseProbe CardSweep `me-shaders.tsv`, test
+/// `me_shader_table_vs_game`). Not modelled (None): registrations with an `Asset` prefab, a bundle whose container
+/// cannot be read, and archives that ship the same bundle path without registering the name.
+pub(crate) fn me_shader_game_loads(game_root: &Path, shader: &str) -> Option<bool> {
+    struct Registration { guid: String, version: crate::mods::ParsedModVersion, zip: PathBuf, bundle: String, asset: bool }
+    let kk = crate::is_kk_installation(game_root);
+    let wanted = format!("Name=\"{shader}\"");
+    let mut regs = Vec::new();
+    for (zip, section) in me_manifest_sections(game_root).iter() {
+        let mut rest = section.as_str();
+        while let Some(at) = rest.find(&wanted) {
+            let tag_start = rest[..at].rfind("<Shader ");
+            let tag_end = rest[at..].find('>').map(|e| at + e);
+            let (Some(s), Some(e)) = (tag_start, tag_end) else { break; };
+            let tag = &rest[s..e];
+            let attr = |name: &str| tag.split_once(&format!(" {name}=\"")).and_then(|(_, t)| t.split_once('"')).map(|(v, _)| v.to_string());
+            let manifest = crate::mods::zipmod_file_suffix(zip, "manifest.xml").map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+            let tag_text = |t: &str| manifest.split(&format!("<{t}>")).skip(1).filter_map(|r| r.split_once(&format!("</{t}>")).map(|(v, _)| v.trim().to_string())).collect::<Vec<_>>();
+            // Sideloader skips an archive whose <game> list names none of its games (PlatformNotSupportedException).
+            let games = tag_text("game");
+            let ours = ["koikatsu sunshine", "koikatu sunshine", "コイカツ sunshine"];
+            let skipped = !kk && !games.is_empty() && !games.iter().any(|g| ours.contains(&g.to_lowercase().as_str()));
+            if let (false, Some(guid)) = (skipped, tag_text("guid").into_iter().next()) {
+                let version = crate::mods::parse_manifest_version(&tag_text("version").into_iter().next().unwrap_or_default());
+                regs.push(Registration { guid, version, zip: zip.clone(), bundle: attr("AssetBundle").unwrap_or_default(),
+                    asset: attr("Asset").is_some_and(|a| !a.is_empty()) });
+            }
+            rest = &rest[e..];
+        }
+    }
+    if std::env::var_os("OK_ME_LOADS_TRACE").is_some() {
+        eprintln!("ok-extract: me_shader_game_loads {shader}: sections={} registrations={:?}", me_manifest_sections(game_root).len(),
+            regs.iter().map(|r| (&r.guid, r.zip.display().to_string())).collect::<Vec<_>>());
+    }
+    if regs.is_empty() { return None; }
+    // One archive per GUID: the highest version, then the longer file name (Sideloader's tie-break).
+    regs.sort_by(|a, b| a.guid.to_lowercase().cmp(&b.guid.to_lowercase()).then_with(|| a.guid.cmp(&b.guid))
+        .then_with(|| b.version.cmp(&a.version))
+        .then_with(|| b.zip.file_name().map_or(0, |n| n.len()).cmp(&a.zip.file_name().map_or(0, |n| n.len()))));
+    regs.dedup_by(|later, first| later.guid.eq_ignore_ascii_case(&first.guid));
+    // The asset a registration resolves to: (archive, bundle path, container path); None = null; Err = cannot tell.
+    let resolve = |r: &Registration| -> Result<Option<(PathBuf, String, String)>, ()> {
+        if r.asset || r.bundle.is_empty() || r.bundle.starts_with("Resources.") { return Err(()); }
+        let path = r.bundle.replace('\\', "/").to_ascii_lowercase();
+        let mut read = false;
+        for other in regs.iter() {
+            let Some(bytes) = crate::mods::zipmod_bundle_named(&other.zip, &r.bundle) else { continue; };
+            read = true;
+            let shaders = crate::unity::shader_bundle_container_shaders(&bytes);
+            if shaders.is_empty() { return Err(()); }
+            let name = shader.to_ascii_lowercase();
+            let hit = shaders.iter().map(|(p, _)| p).find(|p| {
+                let p = p.replace('\\', "/").to_ascii_lowercase();
+                let leaf = p.rsplit('/').next().unwrap_or(&p).to_string();
+                let stem = leaf.rsplit_once('.').map_or(leaf.clone(), |(s, _)| s.to_string());
+                p == name || leaf == name || stem == name
+            });
+            if let Some(hit) = hit { return Ok(Some((other.zip.clone(), path, hit.to_ascii_lowercase()))); }
+        }
+        // No bundle at that path could be read: cannot tell, not null.
+        if read { Ok(None) } else { Err(()) }
+    };
+    let last = regs.last()?;
+    // Bundles not readable here (an original card opened from the OK base library, whose shared mods carry only their
+    // manifests): an earlier archive registering this name at the same bundle path ships it there, so the lookup for
+    // the last registration finds that one first, the shader just destroyed.
+    let earlier_same_path = || regs[..regs.len() - 1].iter().any(|e| !e.asset && e.zip != last.zip
+        && e.bundle.replace('\\', "/").eq_ignore_ascii_case(&last.bundle.replace('\\', "/")));
+    let Ok(found) = resolve(last) else { return (!last.asset && earlier_same_path()).then_some(false); };
+    let Some(found) = found else { return Some(false); };
+    for earlier in &regs[..regs.len() - 1] {
+        if resolve(earlier) == Ok(Some(found.clone())) { return Some(false); }
+    }
+    Some(true)
 }
 
 /// The MaterialEditor / KKS_MaterialEditor (and KK_MaterialEditor when backed by a KK installation) manifest sections

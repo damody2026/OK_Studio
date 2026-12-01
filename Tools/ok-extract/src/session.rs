@@ -8596,8 +8596,10 @@ mod jump_probe_tests {
         let s=unsafe{&mut *out};
         for _ in 0..frames {s.update_dynamic_accessories(1.0/60.0);}
         if let Some(b)=s.body_skel.as_ref() {
-            for n in ["cf_hit_bust02_L","cf_hit_bust02_R","cf_hit_bust00","cf_hit_shoulder_L","cf_hit_spine03","cf_hit_neck","cf_j_arm00_L","cf_j_head",
-                "cf_d_bust00","cf_j_bust01_L","cf_j_bust02_L","cf_j_bust03_L","cf_s_bust01_L","cf_s_bust02_L","cf_s_bust03_L","cf_d_hit_bust_L"] {
+            let listed=std::env::var("OK_BONES_BODY").ok();
+            let body_names:Vec<&str>=match listed.as_deref() {Some(l)=>l.split(',').collect(),None=>vec!["cf_hit_bust02_L","cf_hit_bust02_R","cf_hit_bust00","cf_hit_shoulder_L","cf_hit_spine03","cf_hit_neck","cf_j_arm00_L","cf_j_head",
+                "cf_d_bust00","cf_j_bust01_L","cf_j_bust02_L","cf_j_bust03_L","cf_s_bust01_L","cf_s_bust02_L","cf_s_bust03_L","cf_d_hit_bust_L"]};
+            for n in body_names {
                 for t in b.tfs.values().filter(|t|t.name==n) {
                     let parent=t.parent.and_then(|p|b.tfs.get(&p)).map(|p|p.name.as_str()).unwrap_or("-");
                     eprintln!("LOCAL {n} parent={parent} pos={:?} rot={:?} scale={:?}",t.pos,t.rot,t.scale);

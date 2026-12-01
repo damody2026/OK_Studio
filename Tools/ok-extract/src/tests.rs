@@ -7566,3 +7566,175 @@ fn dump_list_category() {
     rows.sort_by_key(|e| e.id);
     for e in rows { println!("ROW cat={} id={} name={} ab={} data={}", e.category_no, e.id, e.name, e.main_ab, e.main_data); }
 }
+
+/// Diagnostic: every MaterialEditor shader name the game registered (OK_ME_TRUTH, GamePoseProbe CardSweep's
+/// `<list>.me-shaders.tsv`) against `me_shader_registration` for OK_ME_GAME, with every manifest section naming it:
+/// `cargo test --release --lib me_shader_table_vs_game -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn me_shader_table_vs_game() {
+    let (Some(truth), Some(game)) = (std::env::var_os("OK_ME_TRUTH"), std::env::var_os("OK_ME_GAME")) else { return };
+    let game = std::path::PathBuf::from(game);
+    let text = std::fs::read_to_string(truth).unwrap();
+    let (mut same, mut differ) = (0, 0);
+    for line in text.lines().skip(1) {
+        let cols: Vec<&str> = line.split('\t').collect();
+        if cols.len() < 2 { continue; }
+        let (name, loaded) = (cols[0], cols[1] == "True");
+        let ours = crate::accessories::me_shader_registration(&game, name).0;
+        if ours == loaded { same += 1; } else { differ += 1; }
+        println!("SHADER {} game={} ours={}{}", name, loaded, ours, if ours == loaded { "" } else { "  <-- DIFFERS" });
+        if ours == loaded && std::env::var_os("OK_ME_ALL").is_none() { continue; }
+        let wanted = format!("Name=\"{name}\"");
+        for (zip, section) in crate::accessories::me_manifest_sections(&game).iter() {
+            let Some(at) = section.find(&wanted) else { continue; };
+            let tag_start = section[..at].rfind("<Shader ").unwrap_or(at);
+            let tag = &section[tag_start..at + section[at..].find('>').unwrap_or(0)];
+            let bundle_name = tag.split_once("AssetBundle=\"").and_then(|(_, t)| t.split_once('"')).map(|(b, _)| b).unwrap_or("");
+            let bundle = crate::mods::zipmod_bundle_named(zip, bundle_name);
+            let (version, legacy, dxbc) = bundle.as_ref().map_or((None, false, false), |b| (
+                crate::unity::shader_bundle_unity_version(b, name), crate::unity::shader_bundle_has_legacy_dxbc(b, name), crate::unity::shader_bundle_has_dxbc(b, name)));
+            let manifest = crate::mods::zipmod_file_suffix(zip, "manifest.xml").map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+            let field = |t: &str| manifest.split_once(&format!("<{t}>")).and_then(|(_, r)| r.split_once(&format!("</{t}>"))).map_or(String::new(), |(v, _)| v.trim().to_string());
+            println!("  SECTION guid={} version={} game={} bundle={} found={} unity={:?} legacy_dxbc={} dxbc={} zip={}",
+                field("guid"), field("version"), field("game"), bundle_name, bundle.is_some(), version, legacy, dxbc, zip.display());
+            for (asset, shader) in bundle.as_ref().map(|b| crate::unity::shader_bundle_container_shaders(b)).unwrap_or_default() {
+                if shader == name { println!("    CONTAINER {asset} -> {shader}"); }
+            }
+        }
+    }
+    println!("TOTAL same={same} differ={differ}");
+}
+
+/// Guard: a MaterialEditor shader the game cannot load leaves the prefab shader (accessories::me_shader_game_loads).
+/// The game's own LoadedShaders (GamePoseProbe CardSweep me-shaders.tsv, 2026-12-01) has KKUTS, KKUTSalpha, KKUTShair
+/// and Unlit/SpecialFX/Liquid null in a tree with both [nHaruka] KKSUTS and [Pizdatyi] KKUTS 2.5.1B, and KKUTSclothes
+/// (only KKSUTS registers it) loaded. Before this C054's shoes were switched to KKUTS and drew their colour mask
+/// (green and orange); the game draws them with the prefab Koikano/main_clothes_opaque.
+#[test]
+fn me_shader_the_game_cannot_load_is_not_switched() {
+    let game = crate::test_support::game_path("");
+    let both = ["Sideloader Modpack - Exclusive KKS/nHaruka/[nHaruka] KKSUTS v2.2.zipmod",
+        "Sideloader Modpack - KK_MaterialEditor/[Pizdatyi] KKUTS 2.5.1B.zipmod"];
+    if !both.iter().all(|z| game.join("mods").join(z).is_file()) { return; }
+    for name in ["KKUTS", "KKUTSalpha", "KKUTShair", "Unlit/SpecialFX/Liquid"] {
+        assert_eq!(crate::accessories::me_shader_registration(&game, name).0, false, "{name}: the game logs Could not load shader");
+    }
+    assert_eq!(crate::accessories::me_shader_game_loads(&game, "KKUTSclothes"), Some(true), "registered once, loaded");
+}
+
+/// Diagnostic: which cards in OK_ME_SCAN_DIR ask MaterialEditor for a shader named in OK_ME_SCAN_NAMES (comma list,
+/// case-insensitive): `cargo test --release --lib me_shader_card_users -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn me_shader_card_users() {
+    let (Some(dir), Ok(names)) = (std::env::var_os("OK_ME_SCAN_DIR"), std::env::var("OK_ME_SCAN_NAMES")) else { return };
+    let names: Vec<String> = names.split(',').map(|s| s.trim().to_ascii_lowercase()).collect();
+    let mut cards: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"))).collect();
+    cards.sort();
+    for card in cards {
+        let Ok(info) = crate::card::parse_card(&card) else { println!("CARD {} unreadable", card.display()); continue; };
+        let mut hits: Vec<String> = info.me_shader.iter().filter(|(_, (s, _))| names.contains(&s.to_ascii_lowercase()))
+            .map(|((t, c, s, m), (shader, _))| format!("type={t} coord={c} slot={s} mat={m} -> {shader}")).collect();
+        hits.sort();
+        if !hits.is_empty() { println!("CARD {} {}", card.file_name().unwrap().to_string_lossy(), hits.join(" | ")); }
+    }
+}
+
+/// Diagnostic: cf_hit_bust02_L's local rotation at each step of building the body skeleton (the game keeps the prefab's
+/// 30 degrees about X): `cargo test --release --lib hit_bust_rotation_steps -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn hit_bust_rotation_steps() {
+    let game = crate::test_support::game_path("");
+    let base = game.join("abdata/chara/oo_base.unity3d");
+    let show = |step: &str, s: &crate::pose::Skeleton| for t in s.tfs.values().filter(|t| t.name == "cf_hit_bust02_L" || t.name == "cf_d_hit_bust_L") {
+        let parent = t.parent.and_then(|p| s.tfs.get(&p)).map_or("-", |p| p.name.as_str());
+        println!("STEP {step} {} parent={parent} pos={:?} rot={:?}", t.name, t.pos, t.rot);
+    };
+    let parsed = crate::unity::parse_bundle_cached(crate::gamefs::read(&base).unwrap());
+    let bone = parsed.skeleton_for_prefab_name("p_cf_body_bone").expect("body bone prefab");
+    show("bone prefab", &bone);
+    let (.., Some(mut body), _) = crate::unity::load_base_bundle(&base) else { return };
+    show("base body", &body);
+    body.merge_missing_tree_transforms(&bone);
+    show("merged", &body);
+    // Every transform both have, whose local differs (position 0.1 mm, rotation 1e-4).
+    let mut n = 0;
+    for t in body.tfs.values() {
+        let Some(b) = bone.tfs.values().find(|b| b.name == t.name) else { continue };
+        n += 1;
+        let dp = (0..3).map(|i| (t.pos[i] - b.pos[i]).abs()).fold(0f32, f32::max);
+        let dot = (0..4).map(|i| t.rot[i] * b.rot[i]).sum::<f32>().abs();
+        let ds = (0..3).map(|i| (t.scale[i] - b.scale[i]).abs()).fold(0f32, f32::max);
+        if dp > 1e-4 || 1.0 - dot > 1e-4 || ds > 1e-4 {
+            println!("DIFF {} pos {:?} vs {:?} rot {:?} vs {:?} scale {:?} vs {:?}", t.name, t.pos, b.pos, t.rot, b.rot, t.scale, b.scale);
+        }
+    }
+    println!("COMMON {n}");
+}
+
+/// Guard: the female body's bones carry p_cf_body_bone's locals, not those of the armature copy inside the body mesh
+/// prefab (Skeleton::overwrite_shared_locals). cf_hit_bust02_L keeps the prefab's 30 degrees about X: without it her
+/// chest collider capsule pointed straight ahead, and C027's side hair settled on her chest midline instead of outside
+/// it as in the game (2026-12-01, GamePoseProbe CardSweep T-pose). Needs the local CrowdAPNG card and base library.
+#[test]
+fn body_bones_take_the_bone_prefab_locals() {
+    let card = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/CharacterCards/CrowdAPNG/C027.png");
+    let library = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/IndependentResources/base_v1");
+    if !card.is_file() || !library.is_dir() || std::env::var_os("OK_BASE_LIBRARY").is_none() { return; }
+    let game = std::ffi::CString::new("").unwrap();
+    let c = std::ffi::CString::new(card.to_string_lossy().as_bytes()).unwrap();
+    let mut out = std::ptr::null_mut();
+    let mut err = [0i8; 512];
+    let r = unsafe { crate::ffi::session_open(game.as_ptr(), c.as_ptr(), 0, &mut out, err.as_mut_ptr(), 512) };
+    assert_eq!(r, 0, "{}", unsafe { std::ffi::CStr::from_ptr(err.as_ptr()) }.to_string_lossy());
+    let s = unsafe { &mut *out };
+    let body = s.body_skel.as_ref().expect("body skeleton");
+    for name in ["cf_hit_bust02_L", "cf_hit_bust02_R"] {
+        let tf = body.tfs.values().find(|t| t.name == name).expect(name);
+        let dot = (0..4).map(|i| tf.rot[i] * [0.258819, 0.0, 0.0, 0.965926][i]).sum::<f32>().abs();
+        assert!(dot > 0.9999, "{name} local rotation {:?}: p_cf_body_bone has 30 degrees about X", tf.rot);
+    }
+    unsafe { crate::ffi::session_free(out) };
+}
+
+/// Diagnostic: every part of OK_PARTS_CARD opened with OK_PARTS_GAME whose name or material contains OK_PARTS_MATCH:
+/// its material, shader and keywords: `cargo test --release --lib part_shaders_dump -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn part_shaders_dump() {
+    let (Ok(card), Ok(game)) = (std::env::var("OK_PARTS_CARD"), std::env::var("OK_PARTS_GAME")) else { return };
+    let wanted = std::env::var("OK_PARTS_MATCH").unwrap_or_default().to_ascii_lowercase();
+    let g = std::ffi::CString::new(game).unwrap();
+    let c = std::ffi::CString::new(card).unwrap();
+    let mut out = std::ptr::null_mut();
+    let mut err = [0i8; 512];
+    let r = unsafe { crate::ffi::session_open(g.as_ptr(), c.as_ptr(), 0, &mut out, err.as_mut_ptr(), 512) };
+    assert_eq!(r, 0, "{}", unsafe { std::ffi::CStr::from_ptr(err.as_ptr()) }.to_string_lossy());
+    let s = unsafe { &mut *out };
+    for p in &s.parts {
+        let mat = p.source_material.as_ref();
+        let text = format!("{} {}", p.name, mat.map_or("", |m| m.name.as_str())).to_ascii_lowercase();
+        if !text.contains(&wanted) { continue; }
+        println!("PART {} mat={} shader={} queue={} keywords={:?}", p.name, mat.map_or("-", |m| m.name.as_str()),
+            mat.map_or("-", |m| m.shader.as_str()), mat.map_or(0, |m| m.render_queue), mat.map(|m| &m.keywords));
+        if let Some(m) = mat { let mut c: Vec<_> = m.colors.iter().collect(); c.sort_by(|a, b| a.0.cmp(b.0)); println!("  COLORS {c:?}"); println!("  SLOTS {:?}", m.tex_slots); }
+        if let Ok(dir) = std::env::var("OK_PARTS_PNG_DIR") {
+            if let Some(png) = p.png.as_ref() { let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{}_main.png", p.name)), png); }
+        }
+    }
+    unsafe { crate::ffi::session_free(out) };
+}
+
+/// Diagnostic: one card's clothes ids and colours in one outfit (OK_CC_CARD, OK_CC_OUTFIT):
+/// `cargo test --release --lib card_clothes_colors -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn card_clothes_colors() {
+    let (Some(card), Ok(outfit)) = (std::env::var_os("OK_CC_CARD"), std::env::var("OK_CC_OUTFIT").map(|o| o.parse::<i32>().unwrap_or(0))) else { return };
+    let info = crate::card::parse_card_outfit(std::path::Path::new(&card), outfit).unwrap();
+    for (kind, (id, cols)) in info.clothes_ids.iter().zip(info.clothes_colors.iter()).enumerate() {
+        println!("CLOTHES kind={kind} id={id} colors={cols:?}");
+    }
+}

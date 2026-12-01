@@ -22,6 +22,8 @@ public sealed partial class GamePoseProbe {
         GameObject prefab = CommonLib.LoadAsset<GameObject>("chara/oo_base.unity3d", "p_cf_body_bone", false);
         var rest = new Dictionary<string, Transform>();
         if (prefab != null) foreach (Transform t in prefab.GetComponentsInChildren<Transform>(true)) if (!rest.ContainsKey(t.name)) rest[t.name] = t;
+        try { WriteMaterialEditorShaders(list + ".me-shaders.tsv"); }
+        catch (Exception ex) { File.WriteAllText(list + ".me-shaders.tsv", "error\t" + ex); }
         foreach (string line in File.ReadAllLines(list)) {
             if (line.Trim().Length == 0) continue;
             string[] cols = line.Split('\t');
@@ -150,6 +152,34 @@ public sealed partial class GamePoseProbe {
                         w.WriteLine("prop\t" + path + "\t" + m + "\t" + name + "\t" + type + "\t" + value);
                     }
                 }
+            }
+        }
+    }
+
+    // MaterialEditor's LoadedShaders after its LoadXML: every registered name and whether MaterialAPI.SetShader can use it
+    // (a null Shader is "Could not load shader:"). The ground truth for which ME shader switches the game applies.
+    private static void WriteMaterialEditorShaders(string file) {
+        System.Type baseType = null;
+        foreach (var asm in AppDomain.CurrentDomain.GetAssemblies()) {
+            baseType = asm.GetType("MaterialEditorAPI.MaterialEditorPluginBase", false);
+            if (baseType != null) break;
+        }
+        if (baseType == null) throw new Exception("MaterialEditorPluginBase not found");
+        var field = baseType.GetField("LoadedShaders", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+        var dict = (IDictionary)field.GetValue(null);
+        using (var w = new StreamWriter(file)) {
+            w.WriteLine("name\tloaded\tshaderName\tisSupported\trenderQueue");
+            foreach (DictionaryEntry e in dict) {
+                object data = e.Value; Shader shader = null; object queue = null;
+                if (data != null) {
+                    var t = data.GetType();
+                    var sp = t.GetProperty("Shader"); var sf = t.GetField("Shader");
+                    shader = (sp != null ? sp.GetValue(data, null) : sf != null ? sf.GetValue(data) : null) as Shader;
+                    var qp = t.GetProperty("RenderQueue"); var qf = t.GetField("RenderQueue");
+                    queue = qp != null ? qp.GetValue(data, null) : qf != null ? qf.GetValue(data) : null;
+                }
+                bool loaded = shader != null;
+                w.WriteLine(e.Key + "\t" + loaded + "\t" + (loaded ? shader.name : "") + "\t" + (loaded ? shader.isSupported.ToString() : "") + "\t" + (queue ?? ""));
             }
         }
     }

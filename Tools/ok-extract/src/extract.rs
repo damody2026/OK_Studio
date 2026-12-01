@@ -2750,6 +2750,11 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
     if let (Some(body), Some(bone_prefab)) = (
         body_skel.as_mut(), parsed_body.skeleton_for_prefab_name("p_cf_body_bone"),
     ) {
+        // The female body's renderer is bound to p_cf_body_bone (Skeleton::overwrite_shared_locals); OK_BODY_BONE_LOCALS=0
+        // keeps the body prefab's own copy, for before/after comparisons.
+        if !parsed_card.as_ref().is_some_and(|card| card.sex == 0) && std::env::var("OK_BODY_BONE_LOCALS").ok().as_deref() != Some("0") {
+            body.overwrite_shared_locals(&bone_prefab);
+        }
         let added = body.merge_missing_tree_transforms(&bone_prefab);
         if added > 0 {
             eprintln!("ok-extract: body collider tree merged {added} transforms");

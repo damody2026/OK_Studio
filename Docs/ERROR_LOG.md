@@ -2,6 +2,68 @@
 
 這份紀錄供 `HANDOFF2.md` 的實作與驗證使用。每次出現錯誤、視覺退步或錯誤推論，當次增列一筆：寫明變更、可重現的症狀、已證實與仍待查的原因、回退／修正、下一次試驗前的檢查。未證實的原因不得寫成結論；保留診斷圖片與 log 路徑。正式截圖只放在 `Saved/Screenshots` 根目錄，失敗圖放 `Saved/DebugShots`。
 
+## 2026-12-01　原作載不進的 Material Editor shader，我們照換（KKUTS 兩個 mod 同名）
+
+**症狀**：C054 鞋子在原作是灰色運動鞋，我們畫成墨綠加橘（colormask 的顏色）；C037 外套、C040 頭髮偏咖啡。三張卡的 ME 都把材質換成 KKUTS 系列。
+
+**已證實**（原作探針 GamePoseProbe CardSweep，`Saved/Tests/MeShaders1201/cards.tsv.me-shaders.tsv`：把原作 ME 的 `LoadedShaders` 整份寫出）：
+- 原作 209 個註冊名字裡有 13 個是 null，`MaterialAPI.SetShader` 印 `Could not load shader:` 後材質保留 prefab 的 shader。C054 鞋原作是 `Koikano/main_clothes_opaque`，C037／C040 是 `Shader Forge/main_alpha`。
+- KKUTS 系列 10 個載不進的原因：`[nHaruka] KKSUTS v2.2`（GUID `KKSUTS`）和 `[Pizdatyi] KKUTS 2.5.1B`（GUID `KKUTS`）都註冊同名 shader，AssetBundle 路徑也相同（`chara/kkuts.unity3d`）。ME 依 GUID 順序走 manifest，第二次註冊先 `Object.Destroy` 前一個 shader 再載入；Sideloader 在同一路徑下照 GUID 順序找第一個含這個名字的 bundle，找到的是 KKSUTS 那份，也就是剛被 destroy 的同一個物件，拿回來是 null。
+- `Unlit/SpecialFX/Liquid`：bundle 容器裡的資產路徑是 `.../liquid.shader`，ME 用 shader 名字去 `Contains`，對不上，null。
+- **不是 Unity 版本問題**：一開始的推論「5.x 打的 bundle 在 KKS 一律載不進」是錯的。原作有 58 個名字只來自 5.6.2f1 的 bundle，照樣載得進來。
+
+**修正**：`accessories::me_shader_game_loads` 照原作邏輯模擬載入，只在能證明 null 時回答載不進，這時保留 prefab shader；判斷不了的維持原答案。模擬的步驟：
+1. 照 Sideloader 選出實際載入的 zipmod：同 GUID 只留一個，排除標給其他遊戲的。
+2. 依 GUID 順序排出同名註冊，最後一個勝出。
+3. 依 bundle 容器的資產路徑查名字（`Contains`）。
+4. 勝出那條若與先前的註冊解析到同一個資產物件（被 destroy），判為 null。
+
+KKUTS 原本的捷徑「永遠視為已註冊」改走這個判斷。對照開關：`OK_ME_SHADER_LOADS=0`。守門測：`me_shader_the_game_cannot_load_is_not_switched`，關掉開關會 FAIL。
+
+**讀卡器開原作卡走基礎庫模式，第一版在那裡沒生效**：CLI 直接給遊戲目錄時判對了，讀卡器修後照片卻和修前一樣（C054 鞋照樣墨綠橘）。原因是讀卡器開原作卡是「OK 基礎庫 + 卡片指名的 zipmod」，共用 mod 在庫裡只有 manifest，讀不到 bundle 內容，判斷回答「說不準」。補一條：讀不到容器時，若有另一個 archive 更早在同一個 bundle 路徑註冊同名 shader，就判為 null（前提是註冊了這個名字的 mod 自己出貨那個 shader）。讀得到容器時仍以容器為準。教訓：照片要用使用者實際的路徑拍，CLI 對了不等於讀卡器對了。
+
+**目視**：讀卡器開原作卡，`Saved/Reports/yvonne-20261130/rescan/me_shader/sheet_a.png`、`sheet_b.png`、`sheet_feet_a.png`；每列依序是原作、修前、修後。
+- 更接近原作：C054 鞋（灰色運動鞋）、C040 頭髮（銀白）、C002 連身衣與獸爪（紫）、C037 外套（淺色）。
+- 比修前離原作遠：
+  - C037 睡裙變不透明，原作半透明、看得到裡面的胸罩。
+  - C040 裙子變淡，原作的紅色陰影較深。
+- 這兩張都是換回原作的 `Shader Forge/main_alpha` 之後，我們畫 `main_alpha` 的方式和原作不同，另案查。
+
+**仍待查**：
+- 帶 `Asset` 屬性的註冊（走 prefab 材質找 shader）與 ME 內嵌資源沒有模擬：`AIT/Item studio`、`Shader Forge/main_texture_studio` 在原作是 null，我們仍視為可用。
+- 只出貨同一 bundle 路徑、但沒註冊這個名字的 zipmod 也沒有算進去。
+
+**舊 OK 卡**：KKUTS 的答案以前沒錄進卡（捷徑在錄之前就 return），嚴格開卡讀不到答案時維持舊行為，不報缺。所以 CrowdAPNG 等既有 OK 卡要重轉才會改；原作卡與重轉的 OK 卡立刻生效。
+
+**下次檢查**：別人的 mod 同名覆蓋時，不要猜版本相容性，先拿原作的 `LoadedShaders` 對照（`me_shader_table_vs_game`）。
+
+## 2026-12-01　身體骨架用了身體網格 prefab 自帶的那份舊骨架（胸部碰撞體少了 30°）
+
+**症狀**：C027、C010 的側髮在原作垂在胸部外側，我們的側髮收到胸前正中。修 C006 領帶（開卡預熱帶碰撞體）之前，側髮還會插進胸部裡。
+
+**已證實**：
+- 身體骨架取自 `p_cf_body_00` 身體 renderer 的 SMR 骨架，再用 `merge_missing_tree_transforms` 從 `p_cf_body_bone` 補缺少的骨頭，共有的骨頭不覆寫。
+- 原作的 ChaControl 把身體 renderer 綁到 `objBodyBone`（`p_cf_body_bone`），網格 prefab 自帶的那份骨架不用。
+- 兩份骨架共有 580 個骨頭，其中 34 個的 local 不同：
+  - `cf_hit_bust02_L/R` 少了繞 X 30°。
+  - `cf_hit_waist02` 往後 13 mm。
+  - `cf_n_pee`、`a_n_ankle`、`a_n_wrist`、手指掛點。
+  - `cf_j_backsk_*_02`、`cf_hit_leg01/02` 的角度。
+- 原作 T-pose dump（`Saved/Tests/CardSweep1201/Card4.json.tpose-world.tsv`）的這些世界位置與方向，都等於 `p_cf_body_bone` 的值。
+
+**修正**：女性身體在補骨之前，`Skeleton::overwrite_shared_locals` 把共有骨頭（兩邊各只有一個、父骨頭同名）的 local 換成 `p_cf_body_bone` 的值。
+- 修後 C027 六條頭髮的 joint7 與原作差幾 mm（左側髮 (-0.1485, 1.2602, 0.0914)，原作 (-0.1481, 1.2604, 0.0926)）。
+- 對照開關：`OK_BODY_BONE_LOCALS=0`。
+- 守門測：`body_bones_take_the_bone_prefab_locals`。
+
+**範圍**：男性身體（`p_cm_body_00`）沒動。
+
+**101 張掃描**（CrowdAPNG 開卡後動態部件位移，`OK_BODY_BONE_LOCALS` 0 對 1）：
+- 位移最大的是 C027、C010 側髮（17、16.7 cm）、C053 袖口 14 cm、C055 手環 13.7 cm、C016 側髮 4 cm，其餘都在 3 cm 以內。
+- 手腕上的東西會動，是因為 `a_n_wrist` 換成原作的位置。
+- 這 8 張拍了修前修後（正面全身、上半身、背面），沒有破面或歪斜：`Saved/Reports/yvonne-20261130/rescan/body_bone/sheet_upper_a.png`、`sheet_upper_b.png`、`sheet_back.png`。
+- C027 側髮從胸前正中移到肩外，與原作一致。
+
 ## 2026-11-30　把標籤搬進文字表時，讀卡器變成每一列都去問一次規則 DLL
 
 詳細屬性的名字從 `label`（一句寫死的繁體）改成 `label_ids`（一段一個 id）之後，開卡會卡在
