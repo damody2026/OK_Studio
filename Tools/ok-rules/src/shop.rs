@@ -309,7 +309,8 @@ fn gift_settle(c: &Catalog, r: &Value) -> Result<Value, String> {
     } else {
         fx.note_at(&rel.id, "gift_declined", &crate::tr::m("shop.he_offered_gift_declined", &[("item_name", crate::tr::a(&item.name))]), "", 0.5);
     }
-    Ok(json!({"accepted": accepted, "effects": fx.into_value(), "notice": if accepted { crate::tr::t("shop.she_accepted") } else { crate::tr::t("shop.she_declined") }}))
+    let reaction = crate::motions::event_reaction(if accepted { "gift_accepted" } else { "gift_declined" }, &before.stage, score, false);
+    Ok(json!({"accepted": accepted, "effects": fx.into_value(), "notice": if accepted { crate::tr::t("shop.she_accepted") } else { crate::tr::t("shop.she_declined") }, "reaction": reaction}))
 }
 
 /// Offering to lend her money: she accepts when she needs it, pride may refuse. Request: amount, relation, profile.
@@ -1026,6 +1027,7 @@ mod tests {
         let give = |rel: Value| gift_settle(&c, &json!({"item": "choc", "option": "accept", "score": 0.3, "relation": rel})).unwrap();
         let set = |v: &Value| v["effects"].as_array().unwrap().iter().find(|e| e["op"] == "relation").unwrap()["set"].clone();
         let base = json!({"id": "a", "stage": "lover", "favor": 58.6, "day": 7});
+        assert_eq!(give(base.clone())["reaction"]["gesture"], "happy", "a gift taken is not only a notice (bug list 12)");
         let first = set(&give(base.clone()));
         let once = first["favor"].as_f64().unwrap() - 58.6;
         let mut after = base.clone();

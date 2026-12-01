@@ -265,7 +265,8 @@ fn handle(places: &crate::places::PlacesTuning, kind: &str, request: &Value) -> 
                 rel.resentment = (rel.resentment + 5.0).min(100.0);
                 notes.push(json!({"act": "pestered", "text": crate::tr::t("invite.he_keeps_pestering"), "importance": 0.6}));
             }
-            json!({"kind": k, "why": why, "refusals": if pestered { 0 } else { count }, "notes": notes, "relation": rel.patch(&c.rel)})
+            let reaction = crate::motions::event_reaction("invite_refused", &c.rel.stage, 0.0, pestered);
+            json!({"kind": k, "why": why, "refusals": if pestered { 0 } else { count }, "notes": notes, "relation": rel.patch(&c.rel), "reaction": reaction})
         }
         _ => {
             // approach_score
@@ -335,9 +336,11 @@ mod tests {
         assert_eq!(v["refusals"], 0);
         assert_eq!(v["notes"].as_array().unwrap().len(), 2);
         assert_eq!(v["relation"]["respect"], 15.0);
+        assert_eq!(v["reaction"]["gesture"], "sulk", "pestered: she shows it");
         let req = serde_json::json!({"relation": {"id": "a"}, "profile": {}, "action": "meal", "again": false, "refusals": 0});
         let v = eval(&crate::tuning::Tuning::builtin().places, "invite_refused", &req).unwrap().unwrap();
         assert_eq!((v["refusals"].as_i64(), v["notes"].as_array().unwrap().len()), (Some(0), 1));
+        assert!(v["reaction"]["gesture"].is_string(), "a refusal is not only a notice (bug list 6): {v}");
     }
 
     #[test]
