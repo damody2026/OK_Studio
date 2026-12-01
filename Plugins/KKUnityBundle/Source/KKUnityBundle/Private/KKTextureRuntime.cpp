@@ -41,6 +41,23 @@ static TAutoConsoleVariable<int32> CVarOKRuntimeTextureRelease(
     TEXT("ok.RuntimeTextureRelease"), 1,
     TEXT("1 (default) releases a card's unused runtime textures at a card switch and over budget; 0 keeps every one (diagnostic leak)."),
     ECVF_Default);
+// The source's own `m_Aniso` is 1 on every texture of a card, but the original does not sample with it: its
+// GraphicsSettings mod sets QualitySettings.anisotropicFiltering = ForceEnable (keelhauled.graphicssettings.cfg,
+// "Improves distant textures when they are being viewed from indirect angles"), which overrides every texture to
+// aniso 9. Unity Bilinear therefore becomes TF_Bilinear here -- an isotropic sampler, which picks its mip from the
+// LONGER screen axis and so blurs a surface seen at a slant. 1 creates those textures as TF_Default instead, which
+// takes the group's anisotropic sampler (`r.MaxAnisotropy` caps it). Off by default until the measurement decides.
+static TAutoConsoleVariable<int32> CVarOKTextureForceAniso(
+    TEXT("ok.Texture.ForceAniso"), 0,
+    TEXT("1: card textures whose source filter is Bilinear/Trilinear are created as TF_Default so the sampler can be anisotropic (what the original's QualitySettings ForceEnable does); 0 (default): TF_Bilinear/TF_Trilinear as before."),
+    ECVF_Default);
+// The filter a source sampler state becomes here. `filter` is Unity's FilterMode: 0 Point, 1 Bilinear, 2 Trilinear.
+static TextureFilter OKRuntimeTextureFilter(const OkTextureSettings* Settings)
+{
+    if (Settings && Settings->filter == 0) return TF_Nearest;
+    if (CVarOKTextureForceAniso.GetValueOnAnyThread() != 0) return TF_Default;
+    return Settings && Settings->filter == 2 ? TF_Trilinear : TF_Bilinear;
+}
 KKUNITYBUNDLE_API void OKLogRuntimeTextureLife(const TCHAR* Event, const UTexture2D* Tex, int64 Bytes)
 {
     if (CVarOKLogTextureLifetime.GetValueOnAnyThread() == 0 || Tex == nullptr) return;
@@ -100,7 +117,7 @@ static void OKApplyRuntimeTextureSettings(UTexture2D* Tex,const OkTextureSetting
 {
     auto Wrap=[](int32 Mode){return Mode==1?TA_Clamp:Mode==2?TA_Mirror:TA_Wrap;};
     Tex->SRGB=Settings?Settings->srgb!=0:true;
-    Tex->Filter=Settings&&Settings->filter==0?TF_Nearest:Settings&&Settings->filter==2?TF_Trilinear:TF_Bilinear;
+    Tex->Filter=OKRuntimeTextureFilter(Settings);
     Tex->AddressX=Settings?Wrap(Settings->wrap_u):(bFallbackClamp?TA_Clamp:TA_Wrap);
     Tex->AddressY=Settings?Wrap(Settings->wrap_v):(bFallbackClamp?TA_Clamp:TA_Wrap);
     Tex->NeverStream=true;
@@ -498,7 +515,7 @@ UTexture2D* OKAcquireReadonlyRuntimeTextureFromPng(const TArray<uint8>& Png,
     check(IsInGameThread());Hit=false;Decode=0.;if(Png.Num()<16)return nullptr;
     const auto Wrap=[](int32 Mode){return Mode==1?TA_Clamp:Mode==2?TA_Mirror:TA_Wrap;};
     const bool SRGB=Settings?Settings->srgb!=0:true;
-    const TextureFilter Filter=Settings&&Settings->filter==0?TF_Nearest:Settings&&Settings->filter==2?TF_Trilinear:TF_Bilinear;
+    const TextureFilter Filter=OKRuntimeTextureFilter(Settings);
     const TextureAddress U=Settings?Wrap(Settings->wrap_u):(Clamp?TA_Clamp:TA_Wrap);
     const TextureAddress V=Settings?Wrap(Settings->wrap_v):(Clamp?TA_Clamp:TA_Wrap);
     const bool Mipmapped=Settings&&Settings->mip_policy==1;
