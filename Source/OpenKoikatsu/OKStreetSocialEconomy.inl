@@ -951,6 +951,9 @@ void AOKStreetSocialScene::StartGift(const FString& ItemId){
  {bool Giftable=true;if(Answer->TryGetBoolField(TEXT("giftable"),Giftable)&&!Giftable){S.FreeTalkNotice=Answer->GetStringField(TEXT("why"));
    UE_LOG(LogTemp,Display,TEXT("Street gift: %s is not a gift (giftable false); not offered"),*ItemId);RefreshUI();return;}}
  const float Score=float(Answer->GetNumberField(TEXT("score")));
+ // The score as the rules gave it (a favor change is also halved by a second gift of the day: 12-02 a +3.2 was read back
+ // as score 0.25 when it was 0.70 halved).
+ UE_LOG(LogTemp,Display,TEXT("Street gift: %s to actor %d score=%.2f lean=%s"),*ItemId,Her,Score,*Answer->GetStringField(TEXT("lean")));
  TWeakObjectPtr<AOKStreetSocialScene> Weak(this);
  // The same gift already held out to her (he said "this is for you" and her answer opened it, then he pressed the button
  // too): one offer, not a second one that gave her the same hand cream twice.

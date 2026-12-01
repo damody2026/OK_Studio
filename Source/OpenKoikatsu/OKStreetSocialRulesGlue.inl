@@ -16,7 +16,9 @@ TSharedPtr<FJsonObject> OKRulesEval(const FOKStreetSceneState& S,const TSharedRe
  // "<mod id>.<rule>": a mod's own rule (OKStreetSocialMods.inl), never ok-rules'.
  if(Game&&Request->GetStringField(TEXT("rule")).Contains(TEXT("."))){TSharedPtr<FJsonObject> OKStreetModRule(const TSharedRef<FJsonObject>&);if(const TSharedPtr<FJsonObject> Mod=OKStreetModRule(Request))return Mod;}
  TSharedPtr<FJsonObject> Out=S.Rules->Eval(Request,Error);
- if(!Out.IsValid())UE_LOG(LogTemp,Warning,TEXT("Street rules: %s failed: %s"),*Request->GetStringField(TEXT("rule")),*Error);
+ if(!Out.IsValid()){UE_LOG(LogTemp,Warning,TEXT("Street rules: %s failed: %s"),*Request->GetStringField(TEXT("rule")),*Error);}
+ // A rule that answered with less than it needed (shop.rs gift_offer: her gift tastes missing) says so, not in silence.
+ else{FString Warn;if(Out->TryGetStringField(TEXT("warn"),Warn)&&!Warn.IsEmpty())UE_LOG(LogTemp,Warning,TEXT("Street rules: %s"),*Warn);}
  // A rule that held the game thread over 2 ms (a candidate for OKRulesEvalAsync).
  if(Game){const double Ms=(FPlatformTime::Seconds()-T0)*1000.0;if(Ms>2.0)UE_LOG(LogTemp,Display,TEXT("Street rules slow: %s %.1f ms"),*Request->GetStringField(TEXT("rule")),Ms);}
  return Out;

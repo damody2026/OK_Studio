@@ -276,8 +276,22 @@ fn gift_offer(c: &Catalog, r: &Value) -> Result<Value, String> {
         return Ok(json!({"giftable": false, "why": crate::tr::m("shop.not_a_gift", &[("item_name", crate::tr::a(&item.name))])}));
     }
     // A gift on her birthday counts for more.
-    let score = gift_score(&profile(r.get("profile")), item, item.price_of(&item.default_size()), &rel.stage, rel.greed) + if b(r, "birthday") { 0.5 } else { 0.0 };
-    Ok(json!({"giftable": true, "score": score, "lean": if score >= 0.0 { "accept" } else { "decline" }, "insist": score.abs().clamp(0.0, 1.0)}))
+    let p = profile(r.get("profile"));
+    let score = gift_score(&p, item, item.price_of(&item.default_size()), &rel.stage, rel.greed) + if b(r, "birthday") { 0.5 } else { 0.0 };
+    let mut answer = json!({"giftable": true, "score": score, "lean": if score >= 0.0 { "accept" } else { "decline" }, "insist": score.abs().clamp(0.0, 1.0)});
+    // Her gift tastes missing is said, not scored as "nothing she likes" in silence: a profile without them scores every
+    // gift the same, and that was what a wrong score was first suspected of (12-02). Unreal logs "warn" (OKRulesEval).
+    if let Some(missing) = gift_tastes_missing(&p) {
+        answer["warn"] = json!(format!("gift_offer {}: her profile has no {missing}; scored without her gift tastes", s(r, "item")));
+    }
+    Ok(answer)
+}
+
+/// Which of her gift tastes the profile lacks (no tastes at all, or none of gift_likes / gift_dislikes / gift_style).
+fn gift_tastes_missing(p: &Value) -> Option<&'static str> {
+    let Some(t) = p.get("tastes").filter(|t| t.is_object()) else { return Some("tastes") };
+    let set = |k: &str| t.get(k).is_some_and(|v| v.as_array().is_some_and(|a| !a.is_empty()) || v.as_str().is_some_and(|s| !s.is_empty()));
+    (!set("gift_likes") && !set("gift_dislikes") && !set("gift_style")).then_some("gift_likes / gift_dislikes / gift_style")
 }
 
 const GIFTS_FLAG: &str = "gifts:";
@@ -1048,6 +1062,19 @@ mod tests {
         }
         let v = gift_offer(&c, &json!({"item": "bk_popsci_stars", "relation": rel, "profile": {}})).unwrap();
         assert_eq!((v["giftable"].as_bool(), v["lean"].is_string()), (Some(true), true), "a real gift still has her lean: {v}");
+    }
+
+    /// Her gift tastes missing from the request is said ("warn", logged by Unreal), not scored as liking nothing in silence.
+    #[test]
+    fn a_gift_scored_without_her_tastes_says_so() {
+        let c = Tuning::builtin().catalog;
+        let rel = json!({"id": "a", "stage": "lover", "favor": 50});
+        for profile in [json!({}), json!({"tastes": {"likes": ["dk_pearl_milk"]}})] {
+            let v = gift_offer(&c, &json!({"item": "bk_popsci_stars", "relation": rel, "profile": profile})).unwrap();
+            assert!(v["warn"].as_str().is_some_and(|w| w.contains("gift")), "{profile}: no word of the missing tastes: {v}");
+        }
+        let v = gift_offer(&c, &json!({"item": "bk_popsci_stars", "relation": rel, "profile": {"tastes": {"gift_likes": ["popsci"]}}})).unwrap();
+        assert!(v.get("warn").is_none(), "her tastes are there: {v}");
     }
 
     /// Favor builds slowly: one gift that suits her exactly (score 1, the first of the day) is at most +9 to a lover. The
