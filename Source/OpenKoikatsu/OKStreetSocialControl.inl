@@ -319,9 +319,15 @@ void AOKStreetSocialScene::StartControlServer(){
  // needs several of them together (a group talk, the card table) without walking them in from across town.
  Bind(TEXT("/summon"),EHttpServerRequestVerbs::VERB_POST,[this](const FHttpServerRequest& Req,const FHttpResultCallback& Done){
   auto& S=*State;TArray<int32> Slots;const auto Body=OKControlBody(Req);const TArray<TSharedPtr<FJsonValue>>* A=nullptr;if(Body->TryGetArrayField(TEXT("slots"),A)) /* the body kept alive: A points into it */for(const auto& V:*A)Slots.Add(int32(V->AsNumber()));
+  // in_front_of_lens: between the camera and who it frames (the singer while she sings, else him), 120 cm from them or
+  // halfway: the shot with someone in the way, made on purpose (camera tests, 12-02).
+  bool InFront=false;Body->TryGetBoolField(TEXT("in_front_of_lens"),InFront);
   int32 K=0;for(const int32 G:Slots){if(!S.Agents.IsValidIndex(G-1))continue;
    const float Angle=FMath::DegreesToRadians(S.Rotations[0].Yaw+60.f+35.f*K++);
-   S.Agents[G-1].Position=S.Male+FVector(FMath::Cos(Angle),FMath::Sin(Angle),0)*170.f;S.Commutes.Remove(G);S.LiftWalks.Remove(G);S.Agents[G-1].Held=true;S.ScheduleHeld.Add(G);
+   S.Agents[G-1].Position=S.Male+FVector(FMath::Cos(Angle),FMath::Sin(Angle),0)*170.f;
+   if(InFront&&S.Camera.IsValid()){const bool Song=S.Song.Girl>0&&S.Song.Girl!=G&&S.Agents.IsValidIndex(S.Song.Girl-1)&&S.Song.CameraSince>=0;
+    const FVector Subject=Song?S.Agents[S.Song.Girl-1].Position:S.Male;const FVector ToLens=S.Camera->GetActorLocation()-Subject;
+    S.Agents[G-1].Position=Subject+ToLens.GetSafeNormal2D()*FMath::Min(120.f,float(ToLens.Size2D())*.5f);S.Agents[G-1].Position.Z=Subject.Z;}S.Commutes.Remove(G);S.LiftWalks.Remove(G);S.Agents[G-1].Held=true;S.ScheduleHeld.Add(G);
    UE_LOG(LogTemp,Display,TEXT("Street control: summoned actor %d next to him"),G);}
   RefreshUI();OKControlReply(Done,OKControlResult(true));
  });
