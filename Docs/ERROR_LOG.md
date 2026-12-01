@@ -8865,6 +8865,23 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 - 验证：实机三联（原作／`OK_UNITY_DEPTH_TEST=0` 关掉排名＝修正前／修正後）`Saved/Reports/yvonne-20261130/rescan/coat/C087_sheet.png`；关掉排名就回到白蕾丝，这是 UE 那半的反面测试。同家族的 C074、C079 修正前後一致。人群（`KKCrowdGpuPacking`）的材质也带这个测试，但没人给排名，人群里 C087 仍是旧样子，未修。
 - 教训：ME 换 shader 後，旧纪录与「新 shader 的状态」都要想到；「OK Studio 有这套机制」不等于读卡器也有。
 
+## 2026-12-01：人群房间不给半透明部件排名，C087 在读卡器对、在人群里错（未修）
+
+- 现象：上一条修好後，C087 在读卡器里是不透明蓝旗袍；同一张卡在百人房间仍是吊带袜盖在旗袍上。
+- 原因：人群的材质（`KKCrowdGpuPacking` 的 `OKSourceMaterialMesh`、共用 parent）也带 `OKAddUnityTranslucentDepthTest`，
+  但没有人给它们 custom primitive data 的排名（rank 0＝不测），写深度的部件也不画 custom depth。读卡器靠
+  `AKKPreviewActor::RankOwnBlendedParts`，OK Studio 靠 `AOKSceneActor::RankBlendedParts`，人群两者都没有。
+- 要修时：每个人群角色要在自己那几个半透明部件之间排名（同一个 stencil 范围 1..255，几十个角色共用，需要分段或
+  只排有写深度部件的角色），并注意 GPU 群组动画的部件是否就是独立的 primitive。排在颜色卡（C009、C068、C037、
+  C054）与 C006 领带之後。
+
+## 2026-12-01：用缩图判「部件在不在」，把有的东西判成没有（C050 白膝袜假问题）
+
+- 做错的事：全身对照的三联缩图（`full/sheet_035_02.png`，每格约 300 px 宽）里，C050 的白色及膝袜和浅色的腿几乎
+  没有对比，我记成「原作白色及膝袜，我们光腿」，排进修正队列。原尺寸的读卡器截图（`full/C050_o1.png`）一眼就看得到膝袜。
+- 和今天另一条（f-sceneload「图守不住 shader 名字错掉」）同一类：**证据的形式不对，结论就不对**。
+- 规矩：**判颜色、判细部件在不在，一律看原尺寸图**；三联图与缩图只用来挑哪几张要去看原图，不拿来下结论。
+
 ## 2026-12-01 18:10 RAII 计时器没有自己的区块：量到的是「那一行之後的全部工作」（F 组 f-sceneload）
 - 做错的事：在 `KKPreviewActor.cpp` 的部件回圈里插了一个 `FOkCardProfileScope IdentityScope(...)`，
   想量那条会对四张来源图各做整张 CRC32 的 identity log。但它是 RAII，**析构在所在区块结束时才跑**，
