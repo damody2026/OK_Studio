@@ -225,7 +225,7 @@ C042 是 `wrong_screen`（它開卡後停在別的頁），其餘 100 張：
 C065 10478→10478、C045 4377→4380、C021 4985→4984、nun_angel 9733→9584（0.985）。
 
 **反面測試**：`ok.ForegroundOcclusion 0` 就是舊行為，1 對 1 那個角度
-（C001、脫衣、插入·正常位、`yaw 80 pitch -5 distance 70 focus [18,-55,18]`）
+（1 對 1 場景裡的女角、脫衣、插入·正常位、`yaw 80 pitch -5 distance 70 focus [18,-55,18]`；**不是 C001**：1 對 1 不吃讀卡器載入的卡，見 ERROR_LOG 2026-12-02）
 關掉時拍得到眉毛／眼線畫在她自己大腿上，開著時沒有，差 2888 px 全集中在大腿那一格
 （`Saved/Reports/occ-before-thigh-20261201.png`、`occ-after-thigh-20261201.png`、`occ_hscene_mark.png`）。
 守門確實會因為接掉遮擋輸入而 FAIL。
