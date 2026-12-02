@@ -9702,3 +9702,57 @@ F 組的深度 pass（`OK_FORGE_ALPHA_DEPTH`／`ok.ForgeAlphaDepth`）已在 F �
 
 教訓：**跨走法比兩個計數等於沒比**。要證明一刀有效，A/B 必須是同一條走法上的兩個建置；
 這次做了，而且做出來的結果是「這條走法重現不了」，那就只能這樣寫。
+
+## 2026-12-02 襪子在 E 這棵樹上整段小腿都重現了，而且蓋住它的不只是緊身衣
+
+使用者報的症狀（讀卡器、Alice、服裝 0「大腿印 SUPER」那套：緊身衣加白襪）在 E 的樹上
+**完整重現，而且是整段小腿**，不是腳趾那一小塊。同一張卡、同一套、同一個姿勢，只轉鏡頭：
+
+| 鏡頭 | 小腿那條帶子裡 粉紅︰白 | 看到什麼 |
+|---|---|---|
+| 仰視 −30° | 0% 粉紅（white 5792） | 白襪完整 |
+| 平視 0° | 0% 粉紅（white 47014） | 白襪完整，到膝下 |
+| 俯視 40° | 49.6%（31280／31783） | 襪口往下退，上半截變粉紅 |
+| 俯視 60° | 71.1%（44307／18035） | 只剩鞋口上方一小段白 |
+| 俯視 65° | 75.9%（47538／15112） | 幾乎整條腿粉紅 |
+
+量的是同一個矩形（視窗 600,600 起 460×300）裡「明顯偏紅」與「接近純白」的像素數；
+原尺寸圖在 `E:\OpenKoikatsu\Saved\Reports\sock-repro-20261202\`
+（`alice-pitch-30.png`、`alice-pitch0.png`、`alice-pitch40.png`、`alice-pitch60.png`、`alice-pitch65.png`）。
+
+log 讀回來的兩件事和 F 組查到的一致
+（`E:\OpenKoikatsu\Saved\Logs\CardReader\20261202-182940-25f5f00c.log`，
+`OK_MATERIAL_BINDING_AUDIT=1`）：
+
+```
+OK blended part=o_panst_00_a shader=Shader Forge/main_alpha queue=3000 zwrite=0
+OK material binding part=o_panst_00_a      recipe=3   (ForgeAlphaTranslucent)
+OK material binding part=o_socks_threequater01 recipe=1   (ForgeOpaque)
+```
+
+`o_socks_threequater01` **不在** `OK blended part=` 清單裡 —— 它是不透明的；緊身衣是半透明、
+佇列 3000、不寫深度。
+
+**但正控的結果和預期不同，這是這一輪的新東西：**
+
+- `ok.Debug.HideParts o_panst_00_a`（讀回 `= "o_panst_00_a"`）：粉紅**沒有消失**，只是從緊身衣的
+  桃紅變成皮膚的淡粉，白襪還是只剩鞋口那一小段（`alice-nopanst-pitch65.png`）。
+- 再把身體也藏掉 `ok.Debug.HideParts o_panst_00_a,o_body_a`：**整隻三分襪完整出現**，長度正常、
+  蓋到膝下（`alice-nobody-pitch65.png`）。
+
+所以**蓋住襪子的不只是半透明的緊身衣，不透明的身體也蓋得過它**。襪子的幾何是完整的、
+長度是對的，它只是在俯視時輸掉深度測試——這和「原作用 xukmi `*PlusTess` 的 `_DisplaceFull`
+把襪子沿法線外推 0.0003、我們沒做」是同一個根因，但症狀比「半透明不寫深度」那條更廣：
+把緊身衣整個拿掉，皮膚照樣穿出來。**任何只處理 `main_alpha` 深度的修法都不會修好這一半。**
+
+**兩邊的差別**（F 只重現到腳趾那麼大一塊，E 是整段小腿）：
+- E 這棵樹上**沒有 F 的任何改動**：`ForgeAlphaDepth` / `OK_FORGE_ALPHA_DEPTH` / `DisplaceFull`
+  全樹只在 `Docs/ERROR_LOG.md`、`AGENTS.md` 的文字與 `KKRuntimeMaterial.cpp` 的一行註解裡出現，
+  沒有程式。F 的樹若已經帶著他們的修法（哪怕只修了半透明那一半），症狀本來就會小很多。
+- 身形沒有被動過：卡照原樣開，我沒有碰任何滑桿。
+- 建置是今天的 HEAD（含各向性預設開 `6e1fba532`，那隻 cvar 不碰深度）。
+- 同一張卡（`Content/CharacterCards/StreetHeroines/alice.png`）、服裝 0、同一個閒置姿勢，
+  只有鏡頭俯角在變。
+
+**規矩**：`ok.Debug.HideParts` 不帶參數只會讀值、不會清掉，要用 `none_` 才清（F 今天踩過，
+我照做並讀回 `= "none_"` 確認）。
