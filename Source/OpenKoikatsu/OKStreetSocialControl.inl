@@ -322,7 +322,18 @@ void AOKStreetSocialScene::StartControlServer(){
   // in_front_of_lens: between the camera and who it frames (the singer while she sings, else him), 120 cm from them or
   // halfway: the shot with someone in the way, made on purpose (camera tests, 12-02).
   bool InFront=false;Body->TryGetBoolField(TEXT("in_front_of_lens"),InFront);
+  // front_arc: spread over her front instead (the singer, else him), 130 cm out, from 100 degrees left of her front to
+  // 100 right: every angle in front taken, as the classroom with him, 三月七 and the desks was (12-02 song back view).
+  bool Arc=false;Body->TryGetBoolField(TEXT("front_arc"),Arc);
+  const int32 ArcCount=Slots.Num();int32 ArcK=0;
   int32 K=0;for(const int32 G:Slots){if(!S.Agents.IsValidIndex(G-1))continue;
+   if(Arc){const bool Song=S.Song.Girl>0&&S.Song.Girl!=G&&S.Agents.IsValidIndex(S.Song.Girl-1);FOKRuntimeCharacterStatus St;
+    const int32 Who=Song?S.Song.Girl:0;const FVector Subject=Song?S.Agents[Who-1].Position:S.Male;
+    const FVector Front=Song&&OKGetCrowdRuntimeCharacterStatus(this,Who,St)?St.Transform.GetRotation().RotateVector(FVector::YAxisVector).GetSafeNormal2D():S.Rotations[0].Vector().GetSafeNormal2D();
+    const float Off=ArcCount>1?-100.f+200.f*ArcK++/(ArcCount-1):0.f;
+    S.Agents[G-1].Position=Subject+Front.RotateAngleAxis(Off,FVector::UpVector)*130.f;S.Agents[G-1].Position.Z=Subject.Z;
+    S.Commutes.Remove(G);S.LiftWalks.Remove(G);S.Agents[G-1].Held=true;S.ScheduleHeld.Add(G);
+    UE_LOG(LogTemp,Display,TEXT("Street control: summoned actor %d to %.0f degrees off the front of character %d"),G,Off,Who);continue;}
    const float Angle=FMath::DegreesToRadians(S.Rotations[0].Yaw+60.f+35.f*K++);
    S.Agents[G-1].Position=S.Male+FVector(FMath::Cos(Angle),FMath::Sin(Angle),0)*170.f;
    if(InFront&&S.Camera.IsValid()){const bool Song=S.Song.Girl>0&&S.Song.Girl!=G&&S.Agents.IsValidIndex(S.Song.Girl-1)&&S.Song.CameraSince>=0;
