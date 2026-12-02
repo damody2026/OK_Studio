@@ -446,6 +446,8 @@ struct FEntry {
  FKKRuntimeMaterialData Material;TArray<FKKRuntimePoseBone> Bones;
  TArray<TStrongObjectPtr<UTexture2D>> Textures;
  TArray<TStrongObjectPtr<UMaterialInstanceDynamic>> Materials,OutlineMaterials;
+ // main_alpha depth passes (FScene::AlphaDepthParent): their own sections; they follow the reveal like the rest.
+ TArray<TStrongObjectPtr<UMaterialInstanceDynamic>> AlphaDepthMaterials;
  FBox AnimationBounds=FBox(ForceInit);
  TStrongObjectPtr<USkeletalMesh> Mesh;
  TStrongObjectPtr<USkeletalMesh> DepthMesh;
@@ -579,6 +581,12 @@ struct FScene : TSharedFromThis<FScene> {
  TStrongObjectPtr<UMaterialInterface> TearParent;
  // The foreground variants (<Parent>_Fg, Tools/prepare_face_materials.lua) by recipe, empty where the root lacks one.
  TArray<TStrongObjectPtr<UMaterialInterface>> ForegroundParents;
+ // OK_CROWD_ALPHA_DEPTH=1 (off by default until its cost is measured): the root's M_ForgeAlphaTranslucent_Depth. A
+ // main_alpha part with opaque and see-through texels (OKForgeAlphaPartIsMixed) gets a second section on it, the
+ // reader's depth overlay: its opaque texels write depth, so its inner layer no longer shows through (C016's skirt), and
+ // the translucent section still draws the see-through ones. Drawing the part on the masked parent alone instead was
+ // tried and dropped: a veil or fishnet's see-through texels vanished with it (Docs/ERROR_LOG.md 2026-12-02).
+ TStrongObjectPtr<UMaterialInterface> AlphaDepthParent;
  // The depth of every foreground heroine's OccluderGpu seen from the player camera, sampled by the _Fg parents
  // (__OK_ForegroundOcclusion): an eye / brow shows through her front hair only where nothing else of hers is in front.
  TWeakObjectPtr<USceneCaptureComponent2D> ForegroundCapture;TStrongObjectPtr<UTextureRenderTarget2D> ForegroundDepth;
@@ -698,10 +706,10 @@ struct FScene : TSharedFromThis<FScene> {
  double LoadingPoseEvalMs=0,LoadingPoseRefreshMs=0;uint64 LoadingPoseJobs=0,LoadingBoneSamples=0;
  double FirstVisibleMs=0;TArray<int32> LaunchOrder;
  bool LoadingCaptured=false;FTransform LoadingCaptureTransform;
- void RevealOverride(FEntry& E,float Value){TSet<UMaterialInstanceDynamic*> Seen;auto Apply=[&](UMaterialInstanceDynamic* M){if(M&&!Seen.Contains(M)&&!E.Tears.Contains(M)){Seen.Add(M);M->SetScalarParameterValue(TEXT("__OK_RuntimeRevealOverride"),Value);}};for(const auto& M:E.Materials)Apply(M.Get());for(const auto& M:E.OutlineMaterials)Apply(M.Get());for(const auto& M:E.ShadowProxyMaterials)Apply(M.Get());}
+ void RevealOverride(FEntry& E,float Value){TSet<UMaterialInstanceDynamic*> Seen;auto Apply=[&](UMaterialInstanceDynamic* M){if(M&&!Seen.Contains(M)&&!E.Tears.Contains(M)){Seen.Add(M);M->SetScalarParameterValue(TEXT("__OK_RuntimeRevealOverride"),Value);}};for(const auto& M:E.Materials)Apply(M.Get());for(const auto& M:E.OutlineMaterials)Apply(M.Get());for(const auto& M:E.AlphaDepthMaterials)Apply(M.Get());for(const auto& M:E.ShadowProxyMaterials)Apply(M.Get());}
  void BeginReveal(FEntry& E){
   if(E.RevealStarted)return;E.RevealStarted=true;E.RevealWorldStart=Owner->GetWorld()->GetTimeSeconds();E.RevealStartMs=(FPlatformTime::Seconds()-Started)*1000;
-  TSet<UMaterialInstanceDynamic*> Seen;auto Apply=[&](UMaterialInstanceDynamic* M){if(M&&!Seen.Contains(M)){Seen.Add(M);M->SetScalarParameterValue(TEXT("__OK_RuntimeRevealStart"),E.RevealWorldStart);M->SetScalarParameterValue(TEXT("__OK_RuntimeRevealDuration"),3);}};for(const auto& M:E.Materials)Apply(M.Get());for(const auto& M:E.OutlineMaterials)Apply(M.Get());for(const auto& M:E.ShadowProxyMaterials)Apply(M.Get());
+  TSet<UMaterialInstanceDynamic*> Seen;auto Apply=[&](UMaterialInstanceDynamic* M){if(M&&!Seen.Contains(M)){Seen.Add(M);M->SetScalarParameterValue(TEXT("__OK_RuntimeRevealStart"),E.RevealWorldStart);M->SetScalarParameterValue(TEXT("__OK_RuntimeRevealDuration"),3);}};for(const auto& M:E.Materials)Apply(M.Get());for(const auto& M:E.OutlineMaterials)Apply(M.Get());for(const auto& M:E.AlphaDepthMaterials)Apply(M.Get());for(const auto& M:E.ShadowProxyMaterials)Apply(M.Get());
   // Runtime meshes are skipped by the engine's PSO precache (KKPrecacheRuntimePSOs): compile her shaders off the
   // frame now, not in the frame that first draws her.
   for(USkinnedMeshComponent* C:{static_cast<USkinnedMeshComponent*>(E.Cpu.Get()),static_cast<USkinnedMeshComponent*>(E.Gpu.Get()),static_cast<USkinnedMeshComponent*>(E.DepthGpu.Get()),static_cast<USkinnedMeshComponent*>(E.ShadowGpu.Get()),static_cast<USkinnedMeshComponent*>(E.FrontGpu.Get()),static_cast<USkinnedMeshComponent*>(E.OccluderGpu.Get()),static_cast<USkinnedMeshComponent*>(E.DepthOrderGpu.Get())})KKPrecacheRuntimePSOs(C);
@@ -852,6 +860,21 @@ struct FScene : TSharedFromThis<FScene> {
    for(uint32 I=0;I<Base.Triangles*3;I+=3){const uint32 A=MainData.Indices[Base.BaseIndex+I],B=MainData.Indices[Base.BaseIndex+I+1],C=MainData.Indices[Base.BaseIndex+I+2];VisualData.Indices.Append({A,B,C});}
    VisualData.Sections.Add(MoveTemp(Shell));
   }
+  // main_alpha depth passes (OK_CROWD_ALPHA_DEPTH): a mixed part's section again, on the depth parent with its values.
+  // Only over the plain translucent parent: a foreground (_Fg) or flat face variant has its own inputs.
+  TMap<int32,int32> AlphaDepthSlots;
+  if(AlphaDepthParent.IsValid()){UMaterialInterface* Plain=Parents[int32(EKKRuntimeMaterialRecipe::ForgeAlphaTranslucent)-1].Get();
+   for(const auto& Base:MainData.Sections){const auto& P=E.Material.Parts[Base.Material];auto* Source=E.Materials.IsValidIndex(Base.Material)?E.Materials[Base.Material].Get():nullptr;
+    if(!Source||Source->Parent!=Plain||OKRuntimeSharedMaterialRecipe(P)!=EKKRuntimeMaterialRecipe::ForgeAlphaTranslucent||!OKForgeAlphaPartIsMixed(P))continue;
+    int32 Slot=INDEX_NONE;if(const auto* Existing=AlphaDepthSlots.Find(Base.Material))Slot=*Existing;else{// Not OKCreateForgeAlphaDepthPass: its registry is the reader's overlays, and ok.ForgeAlphaDepth's live switch
+     // would lay this pass over a whole crowd mesh whose material(0) is the part's.
+     auto* Depth=UMaterialInstanceDynamic::Create(AlphaDepthParent.Get(),GetTransientPackage());Depth->CopyParameterOverrides(Source);
+     E.AlphaDepthMaterials.Emplace(Depth);Slot=VisualMaterials.Add(Depth);AlphaDepthSlots.Add(Base.Material,Slot);}
+    auto Shell=Base;Shell.Material=Slot;Shell.BaseIndex=VisualData.Indices.Num();
+    for(uint32 I=0;I<Base.Triangles*3;++I)VisualData.Indices.Add(MainData.Indices[Base.BaseIndex+I]);
+    VisualData.Sections.Add(MoveTemp(Shell));}
+   int32 Sections=0;for(const auto& Section:VisualData.Sections)if(AlphaDepthSlots.FindKey(Section.Material))++Sections;
+   UE_LOG(LogTemp,Display,TEXT("Runtime main_alpha depth pass %s: materials=%d sections=%d"),*E.Id,AlphaDepthSlots.Num(),Sections);}
   VisualData.Materials=VisualMaterials.Num();
   E.FrontHairSlots.Reset();for(int32 I=0;I<E.FaceClasses.Num()&&I<Canonical.Num();++I)if(E.FaceClasses[I]==1)E.FrontHairSlots.AddUnique(Canonical[I]);
   // Her blended parts that write depth (Unity ZWrite On): the draw-order copy renders these into custom depth.
@@ -864,7 +887,7 @@ struct FScene : TSharedFromThis<FScene> {
    if(!(*Floats)->TryGetNumberField(TEXT("_ZWrite"),ZWrite)||ZWrite<.5)continue;
    E.DepthOrderSlots.AddUnique(Canonical[I]);E.DepthOrderQueues.AddUnique(Queues[I]);
   }
-  for(const auto& Shell:OutlineSlots)if(E.FaceClasses.IsValidIndex(Shell.Key)&&E.FaceClasses[Shell.Key]==1)E.FrontHairSlots.AddUnique(Shell.Value);
+  for(const auto* Shells:{&OutlineSlots,&AlphaDepthSlots})for(const auto& Shell:*Shells)if(E.FaceClasses.IsValidIndex(Shell.Key)&&E.FaceClasses[Shell.Key]==1)E.FrontHairSlots.AddUnique(Shell.Value);
   E.OutlineSlotIds.Reset();for(const auto& Shell:OutlineSlots)E.OutlineSlotIds.AddUnique(Shell.Value);
   UE_LOG(LogTemp,Display,TEXT("Runtime source outlines %s: materials=%d sections=%d"),*E.Id,E.OutlineMaterials.Num(),VisualData.Sections.Num()-MainData.Sections.Num());
   E.CommitMain=MakeUnique<FKKRuntimeRenderMeshData>(MoveTemp(MainData));E.CommitVisual=MakeUnique<FKKRuntimeRenderMeshData>(MoveTemp(VisualData));E.CommitVisualMaterials=MoveTemp(VisualMaterials);
@@ -1464,6 +1487,8 @@ bool OKStartCrowdRuntimeScene(AActor* Owner,const FString& Manifest,FString& Err
  {TArray<FString> Missing;for(auto R:OKRuntimeSharedMaterialRecipes()){const FString Name=OKRuntimeSharedMaterialParentName(R);if(!StaticLoadObject(UMaterialInterface::StaticClass(),nullptr,*(Root/Name+TEXT(".")+Name),nullptr,LOAD_NoWarn|LOAD_Quiet))Missing.Add(Name);}
   if(!Missing.IsEmpty()){Error=FString::Printf(TEXT("Common runtime material root %s lacks %d of %d recipe parents: %s (bake a fresh root with Tools/prepare_runtime_shared_material.lua and Tools/prepare_face_materials.lua, then point Launch/materials.json at it)"),*Root,Missing.Num(),OKRuntimeSharedMaterialRecipes().Num(),*FString::Join(Missing,TEXT(", ")));return false;}}
  for(auto R:OKRuntimeSharedMaterialRecipes()){const FString Name=OKRuntimeSharedMaterialParentName(R);auto* Parent=LoadObject<UMaterialInterface>(nullptr,*(Root/Name+TEXT(".")+Name));if(!Parent){Error=TEXT("Common runtime material parent missing: ")+Name;return false;}float RevealStart=0;if(!Parent->GetScalarParameterValue(FMaterialParameterInfo(TEXT("__OK_RuntimeRevealStart")),RevealStart)){Error=TEXT("Common runtime material lacks reveal support: ")+Name;return false;}State->Parents.Emplace(Parent);UMaterialInterface* Outline=nullptr;if(OKRuntimeOutlineLayout(R)){const FString OutlineName=Name+TEXT("_Outline");Outline=LoadObject<UMaterialInterface>(nullptr,*(Root/OutlineName+TEXT(".")+OutlineName));}State->OutlineParents.Emplace(Outline);}
+ if(FPlatformMisc::GetEnvironmentVariable(TEXT("OK_CROWD_ALPHA_DEPTH"))==TEXT("1")){State->AlphaDepthParent.Reset(OKLoadForgeAlphaDepthParent(Root));
+  UE_LOG(LogTemp,Display,TEXT("Runtime main_alpha depth pass: %s"),State->AlphaDepthParent.IsValid()?*State->AlphaDepthParent->GetPathName():TEXT("no depth parent under the root, off"));}
  {UMaterialInterface* Tear=Cast<UMaterialInterface>(StaticLoadObject(UMaterialInterface::StaticClass(),nullptr,*(Root/TEXT("M_OKTearLit.M_OKTearLit")),nullptr,LOAD_NoWarn|LOAD_Quiet));
   State->TearParent.Reset(Tear);UE_LOG(LogTemp,Display,TEXT("Runtime tear parent: %s"),Tear?TEXT("lit (M_OKTearLit)"):TEXT("source glasses program"));}
  {int32 Found=0;for(auto R:OKRuntimeSharedMaterialRecipes()){const FString Name=OKRuntimeSharedMaterialParentName(R)+TEXT("_Fg");if(State->ForegroundParents.Num()<int32(R))State->ForegroundParents.SetNum(int32(R));

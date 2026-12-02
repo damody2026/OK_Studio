@@ -103,7 +103,8 @@
     - OK Studio：`d8cad351c` 之後才在範圍內。目視判為修好；72 個 pass 的代價在這個場景量不出來（不等於沒有）。
     - 1 對 1／H：抓到並修好換材質後留下舊 pass 的黑塊（`35f87227c`）。換成 `_Bias` 的部件照 H 場景自己的疊層，沒有深度 pass。
     - 第二個好處：畫面變成確定的。沒有深度 pass 時，同一張卡每次開出來的半透明結果都會變（C056「關」圖兩次差 180 px）；有了深度 pass 就不再取決於繪製順序（「開」圖兩次逐像素相同）。
-    - 群眾：缺陷在真實百人配置下成立，見下面；要不要接，等協調者決定。
+    - 群眾：缺陷在真實百人配置下成立，見下面。
+    - **這一刀目前的狀態：讀卡器、Studio、1 對 1／H 已修並驗過；群眾待第二趟（已寫、預設關），手段已定（不能用單一 masked 取代）、代價未量。**
   - **1 對 1／H 場景：深度 pass 被換掉材質後留下來，畫成黑塊（已修）。**
     - 用 Development（`StreetSocial` 的 `-Editor -Heroine C056`，不 cook）開 H 場景：深度 pass 掛上 8 個（root StreetDisplay27），但 `ok.ForgeAlphaDepth 0` 只切到 1 個。開著時，她腿後出現一整塊黑色長方形（`Saved/Reports/yvonne-20261130/hscene/legs_pair.png`）。
     - 成因：H 場景在載入後換掉部件的 material(0)。overlay 卻還是原本那個深度 pass，於是原本該是半透明或換了樣子的部件，被舊的不透明 texel 實心畫出來。
@@ -119,7 +120,7 @@
     - **剩下的限制**：H 場景裡被換成 `_Bias` 的那 7 個部件不畫深度 pass，照 H 場景自己的 bias 疊層，和 2026-12-02 前一樣。
       - 深度 parent 沒有那個 offset，直接借給 `_Bias` 變體會和它錯位。要涵蓋就得另做帶 bias 的深度 parent，這次不做。
     - 街區的互動、接觸走的也是 `OKInteractionMode`／`OKHScene`，同一條路，沒有另外驗。
-  - **群眾（百人房間）：缺陷在群眾裡確實存在，而且看得出來。還沒接，等協調者決定。**
+  - **群眾（百人房間）：缺陷在群眾裡確實存在，而且看得出來。第二趟已寫（`OK_CROWD_ALPHA_DEPTH=1`，預設關），代價未量；見最後一條 2026-12-02 群眾 masked 實驗。**
     - 群眾走自己的渲染器（`OKCrowdRuntimeScene`／`KKRuntimeMaterial`，按材質合批），接不上 `SetOverlayMaterial`。
     - 用讀卡器冻结的開／關圖縮到群眾的螢幕尺寸（角色高約 110 px 與 70 px，以 12-01 那張百人房間截圖量）：差異沒被平均掉。
       - 例：C016 566／218 px，最大單像素差 556。
@@ -136,6 +137,7 @@
       - 群眾房間用它時，log 有 `Failed to enter /Game/Scenes/StreetSocial/StreetSocial`，但啟動腳本不報錯，只是一直空等（第一次佔 slot 19 分鐘沒起來就是這個）。
       - 要用 `--editor`。
   - **2026-12-02 這一串的靜默失敗**：每一次都是工具回了「沒事」或什麼都沒回，結論卻建立在上面。
+    - `OKCreateRuntimeSharedMaterial` 檢查 parent 的 blend mode 要等於 recipe 的：深度 parent 是 masked、recipe 是 translucent，於是在它上面做共用材質的每個角色都開不了卡（群眾 100 隻裡 64 隻，報「parent schema/render state differs」）。已加例外：recipe 是 `ForgeAlphaTranslucent`、parent 是深度 parent 時期望 masked。
     - MCP release exe 把含空白的指令在空白處切開，HideParts、`ok.ReaderScreen resources`、`ok.ForgeAlphaDepth 1` 都沒送出（下一條）。
     - overlay 掛上了，`FKKStreamSceneProxy` 卻不畫（上面）。
     - 共用 parent 的 Family clip 與固定 alpha 1 把整個 overlay 剪光（上面）。
@@ -9556,4 +9558,16 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 - 偏差：clip 用的是深度 parent 写死的 254.5/255，**不是原作 `_Cutoff`**。
   main_alpha 原作是混合不是 alphatest，`_Cutoff`（预设 0.5）只决定半透明 texel 是消失还是变实心；
   头纱这种大面积半透明，两种结果在群众尺寸都看得出来，所以不改变这个结论，但没实测。
-- 程式（判定拆出 `OKForgeAlphaPartIsMixed`、render state 的例外、群众的 `AlphaCutoutParent`）留在 F 树没提交，等协调者决定。
+- 判定拆出的 `OKForgeAlphaPartIsMixed` 与 render state 的例外留下来用（第二趟用前者）。
+- **改做第二趟（协调者同日决定）**：群众的 `AlphaCutoutParent` 已删掉。`OK_CROWD_ALPHA_DEPTH=1`（默认关）时，
+  混合部件的每个 section 在 `VisualData` 里再复制一份（同描边壳的做法），材质是深度 parent 上、复制了原材质数值的 MID，
+  不走 `OKCreateForgeAlphaDepthPass`（那个 registry 是读卡器 overlay 的，`ok.ForgeAlphaDepth` 的即时开关会把它盖到整个群众 mesh 上）。
+  只挂在普通 translucent parent 上的部件（`_Fg`、平面脸的变体不挂）；跟着 reveal；前发的壳也进 `FrontHairSlots`。
+  - 挂上的数目：64 个角色、109 个材质、115 个 section。协调者给的预期是 110 上下，符合。
+  - 批次数：固定镜头关 5389、开 5619，**+230，正好是 115 个 section 各 2 个 draw**（`Room100-20261202T132421`／`132130`）。
+    关的这次和上一轮关的（`125209`）都是 5389，固定镜头的批次数是确定的。
+    每个 masked section 两个 draw、多出来的那一个是什么（推测 velocity），**未证实**，没跑 ProfileGPU。
+    同样的账也解释了单一 masked 那次的 +115：每个部件少一个 translucent、多两个 opaque。
+  - C016：同一帧，开是整片紫，关回近黑（`132632`／`132839`）。反面测试成立。
+  - C083 的头纱：开着时还在、仍然半透明（`133045`，对照单一 masked 那次的 `130220`）。
+  - GPU：**未量**。这几次同时有别组的 Unreal 在跑，数字不用；等机器只剩一个 Unreal 时再量，量完才决定要不要默认开。
