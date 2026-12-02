@@ -2446,4 +2446,5 @@
   - 改後，stage conq1202topicA，沙盒 conqc7probe 新遊戲、初識的安可：k17 三次都是 `reason=attribute_weights:0,35,65 chance=35.0 topic=0 disliked`，散步那句（index 0）比重 0。三次都抽到 `p8_r20_daily`「……換個話題比較好吧」配「興致不高」。
 - **重現時發現的事（要記住）**：沙盒啟動時會把 `Tools/ok-rules/target/release/ok_rules.dll` 複製到 `Saved/StreetSocial/Sandbox/<名稱>/ok-rules/`，用的不是 stage 裡那份。我用舊 stage（conq1202dormA）跑「改前」，載入的卻是剛 cargo 建好的新規則（19:00:36），比重已是 `0,35,65`。所以那兩次不算改前，改前只採用第二輪的 log。**規則（Rust）改動的改前證據，要在 cargo build 之前跑。**
 - **另一個錯**：重現時先用了沙盒名 `cut7`。那個名字已經有存檔（11-16 的資料，今天 02:56 也有寫入），開了約一分鐘，自動存檔覆寫了它的 `Saves/auto` 與 `relationships.json`（遊戲留有 `.bak`）。之後改用確定不存在的 `conqc7probe`。開沙盒前要先 `Test-Path` 確認名字沒人用過。
+  - **更正（查過後）**：`cut7` 不是別人的。它的建立時間是 12-02 19:01:33，就是我那次啟動。裡面 11-16 與 02:56 的時間戳是新沙盒從主存檔複製來、保留原時間的種子檔：同時新開的 `conqc7probe` 帶著一模一樣的時間與大小。被「覆寫」的只是我自己那一分鐘的狀態，沒有要還原的東西。教訓改為：沙盒裡檔案的修改時間不能拿來判斷誰用過，要看資料夾的建立時間與 log 裡的 `-Sandbox` 參數。
 - **第 16 條守門**：沉默的四件事（計時、扣分、催話、離開）抽成 `OKStreetSilenceStep`，行為與 `7bc925fe4` 相同；另外已經要離開時，沒有 AI 也不再離開。Spec `OpenKoikatsu.StreetSocial.SilenceWithoutAi` 通過。反面讓沒有 AI 時照常計時 → FAIL，分別列出計時、扣分、催話、離開，以及散步 90 秒，共五條。改後遊戲 log 沒有 `Free talk live: silent`。
