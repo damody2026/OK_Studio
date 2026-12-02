@@ -418,7 +418,7 @@ void UOKHScenePanel::SelectAibu(int32 Index){
             // The caress pose changed, as above: not the one the scene opens with.
             if(WasPlaying)UI->React(OKMsg(TEXT("ui.hscene.event_pose"),{{TEXT("pose"),*UI->AibuPoses[UI->ActiveAibu].Name}}));
             UI->SoloInfo=Info;UI->SecondKeys=MoveTemp(Others);UI->SecondState.Reset();if(Info>=3)UI->PoseClothes(UI->AibuPoses[UI->ActiveAibu].UpperCloth,UI->AibuPoses[UI->ActiveAibu].LowerCloth);UI->PlaySolo(First);UI->BuildList();if(UI->Hint)UI->Hint->SetText(FText::FromString(UI->AibuPoses[UI->ActiveAibu].Name)); // loaded: the hint no longer says loading
-            if(UI->bAfterglow){UI->Note(OKT(TEXT("ui.hscene.event_afterglow")));if(UI->Hint)UI->Hint->SetText(FText::FromString(OKT(TEXT("ui.hscene.afterglow_hint"))));}
+            if(UI->bAfterglow){UI->Note(OKT(TEXT("ui.hscene.event_afterglow")));if(UI->Hint)UI->Hint->SetText(FText::FromString(OKT(UI->AfterglowHintKey())));}
         });
     });
 }
@@ -1194,7 +1194,7 @@ void UOKHScenePanel::Click(int32 Kind){
     // caress) and they talk; any other action is the scene going on again.
     if(Kind==Afterglow){const int32 Lying=AibuPoses.IndexOfByPredicate([](const FAibuPose& P){return P.Id==1;});
         if(!bAibuLoaded)LoadAibuPoses();const int32 At=Lying!=INDEX_NONE?Lying:AibuPoses.IndexOfByPredicate([](const FAibuPose& P){return P.Id==1;});
-        bAfterglow=true;if(At!=INDEX_NONE)SelectAibu(At);else{Note(OKT(TEXT("ui.hscene.event_afterglow")));if(Hint)Hint->SetText(FText::FromString(OKT(TEXT("ui.hscene.afterglow_hint"))));}
+        bAfterglow=true;if(At!=INDEX_NONE)SelectAibu(At);else{Note(OKT(TEXT("ui.hscene.event_afterglow")));if(Hint)Hint->SetText(FText::FromString(OKT(AfterglowHintKey())));}
         return;}
     // Wipe her (user, 2026-11-08): every stain of the water gun off the characters at once; the floor keeps its own.
     if(Kind==FluidClear){if(IsValid(Fluid))Fluid->ClearPaintOnBodies();Note(OKT(TEXT("ui.hscene.event_fluid_clear")),false);return;}
@@ -5204,6 +5204,14 @@ AOKInteractionMode* UOKHScenePanel::Interaction() const{
     if(!Gallery||!GetWorld())return nullptr;
     for(TActorIterator<AOKInteractionMode> It(GetWorld());It;++It)if(It->Controller==Gallery&&!It->IsFinished())return *It;
     return nullptr;
+}
+const TCHAR* UOKHScenePanel::AfterglowHintKey() const{
+    // The same test the leave button's visibility uses (NativeTick): the street's one-on-one goes back to the street,
+    // the card reader's goes back to the cards. Only say "the reader's" when we can see that it is; with no interaction
+    // actor to ask, keep the street wording rather than guess.
+    const AOKInteractionMode* M=Interaction();
+    const bool bReader=M&&M->ReturnLabel!=TEXT("返回多人街區");
+    return bReader?TEXT("ui.hscene.afterglow_hint_reader"):TEXT("ui.hscene.afterglow_hint");
 }
 void UOKHScenePanel::FindCoordinateCards(){
     CoordinateCards.Reset();const UKKGameRoot* Root=UKKGameRoot::Get();if(!Root||Root->Root.IsEmpty())return;

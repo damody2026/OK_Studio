@@ -569,6 +569,11 @@ public:
     bool bCoordinateAccessories=false;
 private:
     class AOKInteractionMode* Interaction() const;
+    // The id of the afterglow hint for THIS way in. The hint names the button that gets you out, and the two ways in do
+    // not have the same one: from the card reader the panel's own 「離開（回到讀卡）」 takes you back to the cards and
+    // there is no street to return to, while from the street the bookmarks bar has 「離開房間」. One unconditional hint
+    // therefore told reader players to press a button that was not on screen (2026-12-01 scan, item 5).
+    const TCHAR* AfterglowHintKey() const;
     // The girl whose shoes were taken off on coming into her room (NativeTick): once each, she may put them back on.
     TWeakObjectPtr<class AKKPreviewActor> ShoesOffFor;
     // His glans from his penis root, from his session (the end of his penis mesh; J_dan109 draws in as he goes in): kept

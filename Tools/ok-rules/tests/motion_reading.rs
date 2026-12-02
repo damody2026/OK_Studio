@@ -73,6 +73,51 @@ fn screen_names() -> Vec<String> {
     all
 }
 
+/// The Japanese kana a reading must not keep: hiragana, katakana (including the prolonged sound mark ー) and the
+/// halfwidth katakana. Kanji are deliberately NOT in here -- a Chinese reading is written in Han characters, so the
+/// script check above is what catches a wrong one; kana is the thing that can only be untranslated Japanese left on
+/// screen.
+///
+/// U+30FB KATAKANA MIDDLE DOT is excluded on purpose: it is a separator, and the Chinese readings keep it
+/// (「椅子・桌子」, 「走路・跑步」). Leaving it in made the check name 6 rows that were perfectly translated.
+fn kana(c: char) -> bool {
+    matches!(c, '\u{3041}'..='\u{309F}' | '\u{30A0}'..='\u{30FA}' | '\u{30FC}'..='\u{30FF}' | '\u{FF66}'..='\u{FF9D}')
+}
+
+#[test]
+fn no_kana_survives_into_a_reading() {
+    // 2026-12-01 scan, item 6: the 3P pose names reached the screen as 「W口交入れ替え」, 「足交＆手交入れ替え」 --
+    // the front half translated and 入れ替え copied straight through. The Traditional/Simplified guards above cannot
+    // see it: kana is in neither script, and `zhconv` leaves it alone, so a name half in Japanese reads as "correct".
+    let names = screen_names();
+    if names.is_empty() { return; } // no original data on this machine
+    let table = phrases();
+    let mut left: Vec<String> = names.iter()
+        .map(|name| (name, reading(&table, name)))
+        .filter(|(_, said)| said.chars().any(kana))
+        .map(|(name, said)| {
+            let kept: String = said.chars().filter(|c| kana(*c)).collect();
+            format!("{name} reads as {said} (kana left: {kept})")
+        })
+        .collect();
+    left.sort();
+    left.dedup();
+    assert!(left.is_empty(), "{} names whose reading still carries Japanese kana \
+        (the phrase table has no row for that word, so it was copied as it stands):\n{}",
+        left.len(), left.join("\n"));
+}
+
+/// The negative test for the one above: a reading that does carry kana has to be seen. Without this, a check that
+/// never fires and a check that cannot fire look the same (AGENTS.md).
+#[test]
+fn the_kana_check_sees_kana() {
+    let table = vec![("W口交".to_owned(), "W口交".to_owned(), "W口交".to_owned())];
+    // 入れ替え has no row, so the walk copies it -- exactly how the real names came out.
+    let said = reading(&table, "W口交入れ替え");
+    assert!(said.chars().any(kana), "{said} should still have kana in it");
+    assert!(!reading(&table, "W口交").chars().any(kana), "a fully translated name must not trip the check");
+}
+
 #[test]
 fn simplified_column_carries_no_traditional_character() {
     let table = phrases();
