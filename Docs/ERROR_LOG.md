@@ -66,6 +66,16 @@
     5. OK Studio 的 `OKSceneActor`。
     - **沒有涵蓋**：群眾（`OKCrowdRuntimeScene`，走 `KKRuntimeMaterial`，有自己按材質合批的渲染器）與走 crowd runtime 的街區路人。
     - 協調者裁定維持這個範圍、不加擋。條件是新涵蓋的路徑各做一次目視抽查與代價量測，OK Studio 要用角色最多的樣本場景。
+    - **OK Studio 其實一直沒有涵蓋到（又一次靜默失敗）。**
+      - OK Studio 寫死 `SharedMaterialRootOverride = StudioDisplay31`（`OKSceneActor.cpp`），深度 parent 卻只產生在 StreetDisplay27、StreetHG06。
+      - `OKLoadForgeAlphaDepthParent` 回 null，就照舊行為，沒有任何 log。
+      - 量 21 人場景 `koikatu_cs0001521` 時，log 的深度 pass 是 0 行、切換也是 0，才發現。
+      - 已修：`Tools/prepare_face_materials.lua` 的深度 parent 這一步多加 StudioDisplay31。
+    - OK Studio 代價（`Tools/run_ok_studio_perf.lua`，`OK_STUDIO_PERF_AB=ok.ForgeAlphaDepth`：每 20 幀切換一次，同一負載下分開平均）：
+      - 原場景的 21 個角色沒有混合部件，深度 pass 0 個。GPU 仍量到關 6.67、開 8.84 ms：兩邊畫面完全一樣，還差 2.2 ms，這就是這個場景的雜訊（2 fps，game thread 每幀 440 ms）。
+      - 把 21 張卡換成有混合部件的 CrowdAPNG 卡（`Saved/Reports/yvonne-20261130/studio_perf_mixed/mixed21.okscene`）：深度 pass 72 個，切換 73 個。GPU 關 8.99、開 10.01 ms，差 1.0 ms，在上面 2.2 ms 的雜訊內。
+      - 兩次獨立的整場平均，一次開著 9.58 ms、一次關著 11.95 ms：兩次執行之間的差比開關的差還大。
+      - 目視：這個場景的鏡頭是逆光剪影，只拍到一個角色的一部分，看不出差異，還要另外對準角色拍。
   - **2026-12-02 這一串的靜默失敗**：每一次都是工具回了「沒事」或什麼都沒回，結論卻建立在上面。
     - MCP release exe 把含空白的指令在空白處切開，HideParts、`ok.ReaderScreen resources`、`ok.ForgeAlphaDepth 1` 都沒送出（下一條）。
     - overlay 掛上了，`FKKStreamSceneProxy` 卻不畫（上面）。

@@ -108,8 +108,11 @@ for k, r in ipairs(roots) do
   local report = json.decode(path.read_text(out .. ".json"))
   say(("made %d, kept %d"):format(#(report.made or {}), #(report.skipped or {})))
 end
--- main_alpha's depth pass beside each root's parents (kept when already there).
-for k, r in ipairs(roots) do
+-- main_alpha's depth pass beside each root's parents (kept when already there). OK Studio draws with its own root
+-- (OKSceneActor.cpp SharedMaterialRootOverride): without the parent there its scenes silently got no depth pass.
+local depth_roots = { table.unpack(roots) }
+table.insert(depth_roots, "/Game/IndependentResources/RuntimeMaterials/StudioDisplay31")
+for k, r in ipairs(depth_roots) do
   say("alpha depth parent " .. r)
   local out = log .. "-alphadepth" .. k
   commandlet({ "-PrepareForgeAlphaDepthMaterial", "-MaterialRoot=" .. r }, out, "Alpha depth material generation")
