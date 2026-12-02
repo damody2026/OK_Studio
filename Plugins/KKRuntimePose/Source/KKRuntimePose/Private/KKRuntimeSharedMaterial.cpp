@@ -637,8 +637,10 @@ float OKRuntimeOutlineApprox(){
 // Shader Forge/main_alpha's depth pass (OKRegisterForgeAlphaDepthPass). Read when a part's materials are made: reopen the
 // card after changing it.
 static void OKForgeAlphaDepthLiveSwitch(IConsoleVariable*);
-static TAutoConsoleVariable<int32> CVarOKForgeAlphaDepth(TEXT("ok.ForgeAlphaDepth"),1,
- TEXT("1: a main_alpha part with opaque and see-through texels also draws its opaque ones in a depth-writing masked pass, as Unity's ZWrite On (default). 0: translucent only, as before 2026-12-02. Live for the parts made while it was 1 (their overlay goes and comes back); parts made while it was 0 get none until reopened. OK_FORGE_ALPHA_DEPTH=0 sets 0."),
+// Default 0 until E's anisotropic filtering lands (coordinator 2026-12-02): two reader-rendering changes at once would
+// pollute both regressions. Turn on with ok.ForgeAlphaDepth 1 or OK_FORGE_ALPHA_DEPTH=1.
+static TAutoConsoleVariable<int32> CVarOKForgeAlphaDepth(TEXT("ok.ForgeAlphaDepth"),0,
+ TEXT("1: a main_alpha part with opaque and see-through texels also draws its opaque ones in a depth-writing masked pass, as Unity's ZWrite On. 0: translucent only, as before 2026-12-02 (default for now). Live for the parts made while it was 1 (their overlay goes and comes back); parts made while it was 0 get none until reopened. OK_FORGE_ALPHA_DEPTH=0 sets 0."),
  FConsoleVariableDelegate::CreateStatic(&OKForgeAlphaDepthLiveSwitch));
 bool OKForgeAlphaDepthEnabled(){
  static const int32 Env=[]{const FString V=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_FORGE_ALPHA_DEPTH"));return V.IsEmpty()?-1:FCString::Atoi(*V);}();
