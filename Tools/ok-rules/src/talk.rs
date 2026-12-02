@@ -784,8 +784,19 @@ fn topic_mood(who: &Who, topic: Option<i32>) -> &'static str {
 fn her_weights(data: &TalkData, r: &Relation, who: &Who, b: &Branch) -> (Vec<i32>, f64, &'static str) {
     let mood = topic_mood(who, branch_topic(data, b));
     let matched = mood == "liked";
-    let base = if matched && !b.weights_matched.is_empty() { &b.weights_matched } else { &b.weights_unmatched };
     let good = |k: usize| b.indexer.get(k).is_some_and(|m| m.role == "success");
+    let mut base = if matched && !b.weights_matched.is_empty() { b.weights_matched.clone() } else { b.weights_unmatched.clone() };
+    // A happy answer about a topic she dislikes is not hers: the lines are shared by everyone of her personality, and the
+    // narration reads her profile for the line she says (said_topic), so 安可, who dislikes the outdoors, said "walking
+    // round this island" with relish while the narration said the outdoors left her cold (攻略 R2 #9). The topic is the
+    // narration's own (said_topic: the line's, else the question's, else talk.toml [branch_topics]), so the two cannot
+    // disagree; a branch all about what she dislikes then lands as her uninterested answer, with the narration saying so.
+    for (k, w) in base.iter_mut().enumerate() {
+        if good(k) && said_topic(data, b, b.indexer[k].node).is_some_and(|c| who.dislikes.contains(&c)) {
+            *w = 0;
+        }
+    }
+    let base = &base;
     let (mut ok, mut all) = (0.0, 0.0);
     for (k, w) in base.iter().enumerate() {
         all += *w as f64;
@@ -1862,23 +1873,27 @@ mod tests {
     }
 
     #[test]
-    fn a_topic_she_likes_lands_clearly_more_often_one_she_dislikes_less_but_never_below_the_floor() {
+    fn a_topic_she_likes_lands_clearly_more_often_one_she_dislikes_never_happily() {
         // The branch about the outdoors (category 0) by talk.toml [branch_topics].
         let (mut d, b) = weighted("daily");
         d.branch_topics.insert("w".into(), 0);
         let stranger = rel(json!({}));
         let likes = Who { likes: vec![0], ..who() };
         let dislikes = Who { dislikes: vec![0], ..who() };
-        assert_eq!((lands(&d, &stranger, &likes, &b), lands(&d, &stranger, &who(), &b), lands(&d, &stranger, &dislikes, &b)), (80, 60, 50));
+        // A topic she dislikes: her uninterested answer, as the narration says (攻略 R2 #9). It used to land at the floor
+        // too (50 here), a happy answer under "the outdoors left her cold".
+        assert_eq!((lands(&d, &stranger, &likes, &b), lands(&d, &stranger, &who(), &b), lands(&d, &stranger, &dislikes, &b)), (80, 60, 0));
         assert_eq!(her_weights(&d, &stranger, &dislikes, &b).2, "disliked");
         // The decision tells the scene what it was about and how she took it (her reaction line).
         let decided = resolve_branch(&d, &stranger, &likes, &b, 0);
         assert_eq!((decided.topic, decided.mood.as_str()), (0, "liked"));
         let plain = resolve_branch(&d, &stranger, &who(), &b, 0);
         assert_eq!((plain.topic, plain.mood.as_str()), (0, ""));
-        // The shy girl who dislikes it: 40 - 10 would be 30, the floor keeps it at 35.
+        // The floor is for how shy she is, not for what she dislikes: shy and disliking it, still never happily.
         let shy = Who { shyness: 75, charm_resistance: 65, dislikes: vec![0], ..who() };
-        assert_eq!(lands(&d, &stranger, &shy, &b), 35);
+        assert_eq!(lands(&d, &stranger, &shy, &b), 0);
+        let shy_neutral = Who { shyness: 75, charm_resistance: 65, ..who() };
+        assert_eq!(lands(&d, &stranger, &shy_neutral, &b), 40);
         // Another category: neither.
         assert_eq!(lands(&d, &stranger, &Who { likes: vec![3], dislikes: vec![1], ..who() }, &b), 60);
     }
