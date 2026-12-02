@@ -30,10 +30,15 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
   {TEXT("errand"),{TEXT("counter"),TEXT("shelf"),TEXT("food"),TEXT("stand")}},{TEXT("social"),{TEXT("seat"),TEXT("table"),TEXT("bench"),TEXT("counter")}},
   {TEXT("bath"),{TEXT("bath"),TEXT("lounge"),TEXT("seat")}},{TEXT("promise"),{TEXT("seat"),TEXT("table"),TEXT("bench"),TEXT("fountain"),TEXT("counter")}}};
  const FOKStreetModelAnchor* Found=nullptr;
- // Asleep: in a bed of the place (the dorms have rooms upstairs), each heroine in her own, the lower floors first. No bed: the lounge.
+ // Asleep: in a bed of the place, each heroine in her own, the lower floors first; in the girls' dorm in the girls' rooms
+ // upstairs, not the two by the 1F lounge (OKStreetSleepBeds, 攻略 R2 #23). No bed: the lounge.
  if(Kind==TEXT("sleep")){
-  TArray<const FOKStreetModelAnchor*> Beds;for(const auto& A:P->Anchors)if(A.Name.StartsWith(TEXT("bed")))Beds.Add(&A);
-  if(!Beds.IsEmpty()){Beds.Sort([](const FOKStreetModelAnchor& X,const FOKStreetModelAnchor& Y){return X.Name<Y.Name;});const auto* Bed=Beds[(I-1)%Beds.Num()];Yaw=Bed->Yaw;return Bed->Position;}
+  const TArray<const FOKStreetModelAnchor*> Beds=OKStreetSleepBeds(*P,[P](const FVector& At){return OKStreetGirlsDormRoom(*P,At);});
+  if(!Beds.IsEmpty()){const auto* Bed=Beds[(I-1)%Beds.Num()];Yaw=Bed->Yaw;
+   // Which bed, once each time it changes (her room or not: where he may or may not go).
+   static TMap<int32,FString> Told;if(Told.FindRef(I)!=Bed->Name){Told.Add(I,Bed->Name);
+    UE_LOG(LogTemp,Display,TEXT("Street sleep: actor %d sleeps in %s %s (floor %d, girls' room %d)"),I,P->Id,*Bed->Name,OKStreetPlaceFloor(*P,Bed->Position),int32(OKStreetGirlsDormRoom(*P,Bed->Position)));}
+   return Bed->Position;}
  }
  // Campus classes name their room exactly ("class3_2": floor 3, room 2).
  if(Kind.StartsWith(TEXT("class"))&&Kind.Contains(TEXT("_")))Found=P->Anchors.FindByPredicate([&](const FOKStreetModelAnchor& A){return A.Name==Kind;});

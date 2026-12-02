@@ -855,6 +855,24 @@ inline bool OKStreetUpstairs(const FVector& At) {
  return false;
 }
 
+// The girls' rooms: upstairs in the girls' dorm, where he may not go (the lift and the navigation stop him there; its 1F
+// is the lounge, open to visitors). Her own room in the rules too (places.rs self_touch_place: girls_dorm upstairs).
+inline bool OKStreetGirlsDormRoom(const FOKStreetPlace& Place, const FVector& At) {
+ return FCString::Strcmp(Place.Id, TEXT("girls_dorm")) == 0 && OKStreetUpstairs(At) && OKStreetInsidePlace(Place, At);
+}
+
+// The beds a heroine sleeps in at a place, by name (the lower floors first), one each by slot. In the girls' dorm only
+// those in the girls' rooms: its 1F has two beds too (bed1_00, bed1_01, by the lounge), and slots 1 and 2 slept there,
+// where he walked up to 雷電's bed and was offered it while 優香 upstairs was "where men cannot go" (攻略 R2 #23).
+// HerRoom: whether a spot is in the girls' rooms (OKStreetGirlsDormRoom in the game; a test gives its layout's).
+inline TArray<const FOKStreetModelAnchor*> OKStreetSleepBeds(const FOKStreetPlace& Place, TFunctionRef<bool(const FVector&)> HerRoom) {
+ TArray<const FOKStreetModelAnchor*> Beds, Rooms;
+ for (const auto& A : Place.Anchors) if (A.Name.StartsWith(TEXT("bed"))) { Beds.Add(&A); if (HerRoom(A.Position)) Rooms.Add(&A); }
+ TArray<const FOKStreetModelAnchor*>& Use = Rooms.IsEmpty() ? Beds : Rooms;
+ Use.Sort([](const FOKStreetModelAnchor& X, const FOKStreetModelAnchor& Y) { return X.Name < Y.Name; });
+ return Use;
+}
+
 inline FString OKStreetPlaceCatalogueBuild();
 // Made once per place set (city or street): every free-talk turn asked for it again, places times activities (2026-11-12).
 inline FString OKStreetPlaceCatalogue() {

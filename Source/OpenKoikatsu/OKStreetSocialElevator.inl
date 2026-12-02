@@ -371,7 +371,7 @@ bool AOKStreetSocialScene::PlanNavLift(const FVector& Goal){
  // Upstairs in the girls' dorm is their rooms: said before any ride.
  // Going to her and she is up there: said by name, that he cannot see her now (R17-11: only "men cannot go up" was said,
  // and the lovers were up there all morning).
- if(OKStreetUpstairs(Goal))if(const FOKStreetPlace* Dorm=OKStreetFindPlace(TEXT("girls_dorm")))if(OKStreetInsidePlace(*Dorm,Goal)){
+ if(const FOKStreetPlace* Dorm=OKStreetFindPlace(TEXT("girls_dorm")))if(OKStreetGirlsDormRoom(*Dorm,Goal)){
   const bool Her=!S.NavPointActive&&S.Manifest.Characters.IsValidIndex(S.NavGirl)&&S.NavGirl>0;
   StopNavigation(Her?OKMsg(TEXT("ui.elevator.dorm_upstairs_her"),{{TEXT("name"),*S.Manifest.Characters[S.NavGirl].Name}}):OKT(TEXT("ui.elevator.dorm_upstairs_restricted")));return true;}
  // Upstairs: down (or across floors in the same building).
