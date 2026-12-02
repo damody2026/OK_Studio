@@ -2,7 +2,25 @@
 
 這份紀錄供 `HANDOFF2.md` 的實作與驗證使用。每次出現錯誤、視覺退步或錯誤推論，當次增列一筆：寫明變更、可重現的症狀、已證實與仍待查的原因、回退／修正、下一次試驗前的檢查。未證實的原因不得寫成結論；保留診斷圖片與 log 路徑。正式截圖只放在 `Saved/Screenshots` 根目錄，失敗圖放 `Saved/DebugShots`。
 
-## 2026-12-02　main_alpha 深度 pass：共用 parent 那條做了兩輪都「沒變化」（C056）
+## 2026-12-02　xukmi `_DisplaceTex` 貼圖項逐頂點補上後，C063／C064 耳根毛球比只有常數項更不像原作：未提交
+
+**變更（已撤回，patch 留在 `Saved/Reports/yvonne-20261202/texmap_ab/displacetex_term.patch`）**：照 KKShadersPlus `KKPDisplace.cginc`，在常數項同一條路（`push_meshes` → `me_tess_displacement` → `displace_along_normals`）把位移改成逐頂點 `((pow(r,0.4545)-0.5)·2·a + _DisplaceFull)·_Clock.w·_DisplaceMultiplier·0.01`；`tex` 取 MaterialEditor 卡內 `_DisplaceTex` PNG，UV0 × `_DisplaceTex_ST`（卡裡的 ME Scale/Offset，`card.rs` 本來就解析進 `me_float` 的 `displacetex_st_*`）＋`_Clock.xy`，mip 0、雙線性、wrap；原作是線性色彩空間、ME 當 sRGB 載入，所以 r 先 sRGB→線性再 pow。單元測試與反面測試（拿掉 sRGB 解碼即失敗）都過，兩個 UE 目標都連結成功。
+
+**取得到嗎（已證實）**：取得到，兩張卡各兩個部件。
+- 毛球 `Hsin_hair2_3.001`（C063）／`Hsin_hair_3.001`（C064）：材質 `Fur`，512² 貼圖，ST (200,100)，`_Clock` (1,1,1,1)；逐頂點位移 −6 mm～+22 mm（只有常數項時固定 +7.5 mm）。
+- 眼線 `cf_O_eyeline`：原作是 `xukmi/EyeWPlusTess`，1024² `_DisplaceTex`，`_DisplaceMultiplier` 1.1、`_DisplaceFull` 0（`Saved/Tests/HsinTess1202/Card0.json.material-props.tsv`）。之前只有常數項，它是 0 所以一直沒動；補上後最多 1 cm。正面看三種模式的眼睛沒有看得出的差別（`texmap_ab/C06x_eyes.png`）。
+
+**驗收（同一版建置、`OK_TESS_DISPLACE` 未設／`const`／`0` 三個讀卡器）**：原作探針 `Saved/Tests/HsinHead1202`（新拍的頭部特寫，正交，`run_card_sweep.lua --legs --legs-ortho --legs-span 0.3 --legs-target 0.86 --legs-pitches 0`）。原尺寸裁圖依序是原作／關／只有常數項／常數加貼圖：`texmap_ab/C063_orig_off_const_tex.png`、`C064_orig_off_const_tex.png`、`C063_leftball.png`。
+- 原作的毛球是一團蓬鬆、邊緣細碎的白毛。關掉時是小而光滑的鼓包，只有常數項時鼓成圓球（大小最接近原作，但邊緣是光滑的）。
+- 加上貼圖項後，毛球**變小、變成有稜角的碎片**：大小和輪廓都比只有常數項時離原作更遠。C063、C064 都一樣。
+- 照判準「有卡變壞就停下來回報」：停在這裡，101 張回歸沒跑，也沒提交。
+
+**原因（推論，未證實）**：原作先細分（`_TessMax`）再在細分後的點上取樣，200×100 的重複圖樣在每一束毛上才取得到細節。我們只有網格原本的頂點，一個頂點落在某個 tile 的哪裡近乎隨機，等於把貼圖欠取樣成雜訊；貼圖項在這些頂點上平均約 −0.25（毛球平均位移 3.7 mm，只有常數項時是 7.5 mm），所以球變小，相鄰頂點一進一出就成了稜角。法線也沒有照原作用四個取樣重建。要像原作，要在 GPU 上細分或另做毛髮，不是 CPU 逐頂點能補的。
+
+**量測方法備註**：讀卡器 `camera` 的 `ortho_width` 在 `ui_screenshot {"ui":false}` 裡沒有作用（44 和 120 拍出同一張），這次改用透視、距離 179、焦點 Z 145.9 對準原作正交特寫（頭部前後深度只有幾公分，透視差可忽略）。Read 工具顯示 1600 寬的圖會縮小，量像素座標要用原尺寸裁圖，不要看整張圖估。
+
+**下一次試驗前**：要做貼圖項，先拿出在原網格頂點上取樣能接近原作的證據（例如在 CLI 輸出的 OBJ 上量毛球半徑分布，跟原作探針的 world/mesh 比對），否則維持只有常數項。
+
 
 做法 (a)：main_alpha 不全不透明的部件，再用 masked 畫一次不透明像素，寫深度（Unity 的 ZWrite On），以 overlay material 掛在同一個元件上。共用 parent 那條路量了兩輪，計數都沒動（帘片區 28,703 → 28,702）。照協調者的正向對照規則一層一層查，查出兩個原因：
 - **讀卡器的部件畫不出 overlay。** 部件是 `UKKAffineProceduralMeshComponent`，它的 `FKKStreamSceneProxy` 只畫各 section 自己的材質，元件的 `OverlayMaterial` 根本沒讀。log 證實 overlay 確實掛上了，畫面卻沒變。
