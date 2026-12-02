@@ -2393,3 +2393,31 @@
   - 第 15 條，stage conq1202callB：`Street call: he called actor 1 (339 cm away, walking), she stops for him`。她停在 339 cm 處，提示一直在，走過去按 E 開始交談。
   - 第 40 條，stage conq1202callA：-NoCloud 下和安可散步到公園，超過 90 秒沒有 silent、好感維持 123。按 E 出現 `stopped to talk with actor 10`，Esc 後出現 `talk over, actor 10 walks with him again`。
 - **教訓**：公園那次「隔牆看不見」其實是夜裡她算睡著，因為 log 把沒打線的情況也標成牆。原因標籤要按真正的分支寫，並附擋住的物件名，否則會把錯的原因當成證據。
+## 2026-12-02：她什麼都不說：被拒更親密、收禮、升為朋友（攻略清單第 5、12、22 條）
+
+- **先分清是哪一種「不說」**（-NoCloud，沒有 AI 對話）：
+  - **第 5 條，被拒更親密：沒有候選台詞。** `AloneConsent`（OKStreetSocialHeroine.inl）被拒時只寫 `S.Message`／`FreeTalkNotice` 與記憶。規則 `heroine_private` 沒有 `line`，也沒有 `reaction`。所以她不說話、不動，對話框停在上一句。邀約被拒在第一輪補過 `refusal_line`，這條沒補。
+  - **第 12 條，收禮：選中了，但沒送出去。** 她的話原本交給模型：`StartGift` 把「他遞禮物給你」的說明放進 `TellHer`，由 till notice 走 `SendFreeTalk`。沒有 AI 時，`PrepareFreeTalk` 拒掉這則說明，log 只有 `till notice sent`，沒有任何「被拒」的紀錄。`gift_settle` 有 `reaction`（她會做 happy 動作），但沒有台詞。
+  - **第 22 條，升為朋友：選中了，但沒送出去，log 還說她說了。** `TickAutoFriendship` 把 `friendship_prompt_note` 放進 `HerSaysNext`，再 `SendFreeTalk`，同樣被 `PrepareFreeTalk` 拒掉。log 卻記著 `auto friendship: actor=3 says she is glad`。也沒有動作。
+- **被拒時的副作用**（照 E 組 `h_voice_moment` 的方向查的）：遊戲寫給她的說明在 `SendFreeTalk` 裡先 `++FreeTalkTurns`、`GalgameCheckpoint`，到 `PrepareFreeTalk` 才失敗。所以一則沒送出的說明也算一個回合（上菜與帳單說明靠這個數判斷「她看過了」），並為一句沒說的話設了回滾點。
+- **改法**：
+  - 規則：`motions.rs event_line` 依關係分檔，每檔兩句。`heroine_private` 被拒、`gift_settle`（收／不收）、`auto_friendship` 的答案帶 `line`，前兩者也帶 `reaction`。三語文字表新增 `[event_line]`。
+  - 街區：共用 `SayRulesLine`（邀約被拒也改用它），放進對話框並播語音。判斷在 `OKStreetSaysRulesLine`：有台詞、正和他交談、沒有 AI、沒有回覆正在生成。有 AI 時仍交給模型。
+  - `SendFreeTalk`：沒有 AI 時，遊戲寫的說明在計回合、設回滾點之前就拒掉，提示照留，log 記 `game note not sent`。
+- **守門**：
+  - `cargo test --test her_words`：經實際規則與文字表，三語 × 兩個 seed，被拒更親密（初識、朋友）、送禮收／不收（初識、朋友、戀人）、升為朋友，每個情境都要有台詞與反應。反面讓 `event_line` 不給台詞 → FAILED，列出 54 個情境。
+  - Spec `OpenKoikatsu.StreetSocial.HerWordsWithoutAi`：在這些情境裡街區要說出來；有 AI、不在交談、回覆正在生成時不說。反面改成「街區不說」→ FAIL，列出三個情境。
+- **遊戲內**（-NoCloud，沙盒 conq2 欄位 1，初識的三月七）：
+  - 改前，stage conq1202callC：
+    - `Street alone consent: actor=8 intimacy stage=stranger … -> 0` 之後沒有任何反應或台詞（愛麗絲）。
+    - 送禮：`Street gift: snk_gift_box to actor 3 score=0.30 lean=accept`、`till notice sent: （系統說明…）`、`reaction: actor=3 gesture=happy`，之後沒有台詞。
+    - 升朋友：`auto friendship: actor=3 cap=54`、`… says she is glad`，實際沒有說。
+  - 改後，stage conq1202wordsA：
+    - `Street alone refused: actor=3 says "抱歉，我还没熟到可以那样……" (no AI talk)`（另有 `reaction: gesture=troubled`）。
+    - `Street gift accepted: actor=3 says "这么突然……不过，我就收下了，谢谢。"`。
+    - `Street gift declined: actor=3 says "谢谢你的好意，不过还是不用了。"`。
+    - `Street auto friendship: actor=3 says "不知不觉就熟起来了呢。以后也请多指教！"`（另有 `gesture=happy`）。
+    - 成為朋友後再被拒：`"对不起，我还没准备好。"`（朋友那一檔）。
+    - 每句之後都有 `Runtime mouth: actor=3 line ended (loudest rms ≈0.2)`，確實有出聲。
+    - 送禮的說明改記 `game note not sent`。
+- **教訓**：log 寫「她說了」，不代表她說了。`says she is glad` 是在交出請求時記的，請求被拒卻沒有紀錄。被拒的地方要有自己的 log，「說了」的 log 要放在真的說出口之後。
