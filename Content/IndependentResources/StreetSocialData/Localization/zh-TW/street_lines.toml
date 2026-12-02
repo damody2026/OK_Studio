@@ -1,0 +1,15 @@
+# zh-TW: the words of our own lines (rules/street_lines.toml, by id; the node's text_key "line.<id>").
+
+[line]
+# Personality 8 (三月七, 早瀨優香, 安可): goodbyes to a stranger, polite and distant.
+street_p8_r9101_farewell = "「那……我先走了喔。再見」"
+street_p8_r9102_farewell = "「我還要去書店一趟……那就先這樣，失陪了」"
+# Personality 8: a goodbye to a friend.
+street_p8_r9201_farewell = "「下次在咖啡廳遇到的話，再跟我說說喔。掰掰」"
+# Personality 9 (胡桃, 愛麗絲): a goodbye to a stranger, brisk.
+street_p9_r9101_farewell = "「嗯，就這樣吧。我還有事，先走了」"
+# Personality 8, a stranger's everyday topic: his question, two answers that go well, one that does not.
+street_p8_r9001_daily = "「這附近有沒有推薦的咖啡廳或飲料店？」"
+street_p8_r9002_daily = "「嗯……珍珠奶茶的話，半糖最剛好喔」"
+street_p8_r9003_daily = "「書店旁邊那間咖啡廳，拿鐵還不錯喔」"
+street_p8_r9004_daily = "「……嗯，這個我也不太清楚耶」"

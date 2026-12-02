@@ -1,0 +1,129 @@
+# Lines of our own, added to the original dialogue catalogue (talk.rs talk_load, read in the catalogue's own shape).
+# Heroines of one personality share all of its lines (三月七, 早濑优香 and 安可: personality 8; 胡桃 and 爱丽丝: 9), and
+# each says her own share first (talk.rs prefer_share). Where the original has fewer lines than heroines sharing them,
+# these fill the gap (攻略 R2 #10): no two say the same, the original lines first.
+#
+# Only ids here: the words are in Localization/<lang>/street_lines.toml ([line] <id>), the node's text_key. TTS speaks
+# them like every other line of hers (`spoken`); the original voice files are not used in the street.
+#
+# any_farewell: a goodbye fit for any way a talk ends that is not in anger or sadness (talks left or not, favor or
+# lewdness high): it joins the original goodbyes the moment picks (talk.rs farewell_lines), whichever they are.
+# A stranger's goodbye is said to strangers only (a friend may borrow it, never the other way).
+
+# ---------------------------------------------------------------------------------------------- goodbyes
+
+# Personality 8, strangers: polite and distant (she does not know him; no "let's talk again").
+[[nodes]]
+id = "street_p8_r9101_farewell"
+personality = 8
+category = "farewell"
+spoken = true
+any_farewell = true
+text_key = "line.street_p8_r9101_farewell"
+favor = 0
+lewdness = 0
+conditions = { id = -1, street_support = "supported", speak_filter = "always" }
+source = { stage = 0, priority = 0, roles = ["generic"], group = "EndConversation", effects_defined = true, row = 9101, containers = [9101], facial_expression = "微笑み（目閉じ）" }
+
+[[nodes]]
+id = "street_p8_r9102_farewell"
+personality = 8
+category = "farewell"
+spoken = true
+any_farewell = true
+text_key = "line.street_p8_r9102_farewell"
+favor = 0
+lewdness = 0
+conditions = { id = -1, street_support = "supported", speak_filter = "always" }
+source = { stage = 0, priority = 0, roles = ["generic"], group = "EndConversation", effects_defined = true, row = 9102, containers = [9102], facial_expression = "笑顔" }
+
+# Personality 8, friends.
+[[nodes]]
+id = "street_p8_r9201_farewell"
+personality = 8
+category = "farewell"
+spoken = true
+any_farewell = true
+text_key = "line.street_p8_r9201_farewell"
+favor = 0
+lewdness = 0
+conditions = { id = -1, street_support = "supported", speak_filter = "always" }
+source = { stage = 1, priority = 0, roles = ["generic"], group = "EndConversation", effects_defined = true, row = 9201, containers = [9201], facial_expression = "笑顔（目閉じ）" }
+
+# Personality 9, strangers: brisk, a little aloof.
+[[nodes]]
+id = "street_p9_r9101_farewell"
+personality = 9
+category = "farewell"
+spoken = true
+any_farewell = true
+text_key = "line.street_p9_r9101_farewell"
+favor = 0
+lewdness = 0
+conditions = { id = -1, street_support = "supported", speak_filter = "always" }
+source = { stage = 0, priority = 0, roles = ["generic"], group = "EndConversation", effects_defined = true, row = 9101, containers = [9101], facial_expression = "微笑み" }
+
+# ---------------------------------------------------------------------------------------------- a topic
+
+# Personality 8, strangers, everyday: his question and her answers (as the original k14: two that go well, one that
+# does not; the same weights). About drinks and cafés: food and culture (topics.json category 3, talk.toml [branch_topics];
+# a line's own `topic` would be a topic number, not a category), which the three like.
+[[nodes]]
+id = "street_p8_r9001_daily"
+personality = 8
+category = "daily"
+spoken = false
+text_key = "line.street_p8_r9001_daily"
+favor = 0
+lewdness = 0
+branch_ids = ["street_p8_s0_Talk_c0_k9001"]
+conditions = { id = -1, street_support = "supported", speak_filter = "always" }
+source = { stage = 0, priority = 0, roles = ["introduction"], group = "Talk", command = 0, effects_defined = true, row = 9001, part_index = 0, containers = [9001] }
+
+[[nodes]]
+id = "street_p8_r9002_daily"
+personality = 8
+category = "daily"
+spoken = true
+text_key = "line.street_p8_r9002_daily"
+favor = 3
+lewdness = 0
+branch_ids = ["street_p8_s0_Talk_c0_k9001"]
+conditions = { id = -1, street_support = "supported", speak_filter = "always" }
+source = { stage = 0, priority = 0, roles = ["success"], group = "Talk", command = 0, effects_defined = true, row = 9002, part_index = 0, containers = [9001], facial_expression = "笑顔" }
+
+[[nodes]]
+id = "street_p8_r9003_daily"
+personality = 8
+category = "daily"
+spoken = true
+text_key = "line.street_p8_r9003_daily"
+favor = 3
+lewdness = 0
+branch_ids = ["street_p8_s0_Talk_c0_k9001"]
+conditions = { id = -1, street_support = "supported", speak_filter = "always" }
+source = { stage = 0, priority = 0, roles = ["success"], group = "Talk", command = 0, effects_defined = true, row = 9003, part_index = 1, containers = [9001], facial_expression = "微笑み" }
+
+[[nodes]]
+id = "street_p8_r9004_daily"
+personality = 8
+category = "daily"
+spoken = true
+text_key = "line.street_p8_r9004_daily"
+favor = 0
+lewdness = 0
+branch_ids = ["street_p8_s0_Talk_c0_k9001"]
+conditions = { id = -1, street_support = "supported", speak_filter = "always" }
+source = { stage = 0, priority = 0, roles = ["failure"], group = "Talk", command = 0, effects_defined = true, row = 9004, part_index = 0, containers = [9001], facial_expression = "苦笑" }
+
+[[branches]]
+id = "street_p8_s0_Talk_c0_k9001"
+personality = 8
+stage = 0
+container = 9001
+command = 0
+category = "daily"
+group = "Talk"
+controlling_row = 9001
+indexer = [{ role = "success", row = 9002, part_index = 0 }, { role = "success", row = 9003, part_index = 1 }, { role = "failure", row = 9004, part_index = 0 }]
+selection = { kind = "attribute_weights", matched_attribute_type = 0, weights_when_matched = [30, 40, 30], weights_when_not_matched = [20, 40, 40] }
