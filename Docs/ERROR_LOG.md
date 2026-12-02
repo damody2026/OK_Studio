@@ -10221,3 +10221,67 @@ Top_4 / o_shorts_b / o_panst_00_a / shoes_1 / 212_skin4_a / 212_skin4_a.001 / hh
 
 `--oklib outliers C000.png 3` 与 `4` 印出来的部件、顶点数、量测值一字不差。暂时不知道是卡片两套座标
 一样，还是服装索引的对应有问题；记下来，别把它当成「测了两套」。
+
+## 2026-12-02 C-5 长刺找到了：是身体自己的手指被拉长，不是任何一件衣服或配件
+
+接上一条。拿到 slot 后进读卡器，先照上一条写的「从读卡器把部件清单读回来」做，结果一次纠正了两件事，
+并且把长刺指认出来。
+
+### 一、上一条「那些名字不存在」说错了：画面上有两个 preview actor
+
+`ok.Debug.DumpParts` 一共列出 96 行，分属 **`KKPreviewActor_3` 与 `KKPreviewActor_4` 两个角色**：
+
+```
+actor_3: ... Acc  TOP.002  o_shorts_a  cf_o_glove_short  o_panst_00_a  shoes_1 ...
+actor_4: ... Top_4  o_shorts_b          cf_o_glove_short  o_panst_00_a  shoes_1 ...
+```
+
+所以 `Top_4`、`o_shorts_b` 不是不存在的名字，是**另一个 actor 的部件**；`HideParts` 照名字比对，
+会跨 actor 命中。上一条写「这张卡任何一套服装里都不存在」是只看了 CLI 那张 OK 卡，说法要改成这句。
+结论不变：那几次藏的不是画面上这个角色的东西，所以仍然不能当排除。
+
+哪一个在画面上，用正控定下来：藏 `TOP.002,Acc,o_shorts_a` → **女仆裙整件消失**（`31996-0003.png`）；
+藏 `Top_4,o_shorts_b` → 画面没有任何变化（档案大小 248560 vs 基准 248604）。**画面上的是 actor_3。**
+为什么同时存在两个 actor（旧的 stale preview？配对槽？）还不知道，记下来。
+
+### 二、而且读卡器开的根本不是我用 CLI 量的那张卡
+
+`reader_call open` 给的是 `Content/CharacterCards/CrowdAPNG/C000.png`，但 log 里写的是
+
+```
+OK load3d card=D:/KoikatuSunshinezz/UserData/chara/female/19重绘爱莉希雅女仆v1.1.png root=D:/KoikatuSunshinezz outfit=0
+```
+
+**要开的和开起来的不是同一个档案**（同一个角色，但一个是 OK 卡、一个是游戏目录的原作卡）。
+是 open 被忽略还是按名字解析成别的，还没查。所以上一条那三个 CLI 量法量的是另一份输入，
+两边的部件清单对不上也有这一层原因。送出指令要读回输出——这次是读了 log 才发现的。
+
+### 三、长刺是身体自己的手指
+
+在 actor_3 上逐步藏，每一步都拍原尺寸裁图（`E-*.png`、`F-bare-hand.png`）：
+
+| 藏掉 | 长刺 |
+|---|---|
+| `TOP.002,Acc,o_shorts_a`（裙子真的消失＝正控成立） | 还在 |
+| `o_body_a` 单独 | 还在（白色，是跟着同样姿势的长手套） |
+| `cf_o_glove_short` 单独 | 还在（变成肤色） |
+| `o_body_a,cf_o_glove_short` 一起 | **不见了** |
+| 除了 `o_body_a` 以外全部藏掉 | **还在，而且是光着的小手臂末端一条扁平的尖片** |
+
+最后一格是决定性的：**长刺就是身体 `o_body_a` 的手指被拉长**，手套只是跟着同一组手指骨头一起被拉。
+前面每一次「藏掉后长刺还在」都成立，但它们证明的是「不是那一件」，不是「找不到」。
+
+### 四、和 CLI 的三个量法接得起来
+
+CLI 在静止姿势下量不出任何离群（上一条），而画面上手指被拉长——**两件事不矛盾，而是同一个结论**：
+网格、蒙皮权重与 morph 都是好的，拉长发生在**摆姿势**这一步（手型／手指骨头的变换）。
+下一步往这里查：`Tools/ok-extract/src/shape/hand.rs` 的手型，以及这张卡的手指骨头在摆姿势后的位置。
+不要再去动网格资料那一侧。
+
+### 五、这一轮踩到的工具细节
+
+- `ui_screenshot` **不收 path**，只有 `ui`，图片写到 `Saved/OKControl/shots/<pid>-NNNN.png`；
+  `--describe` 会印出 schema 而不执行。
+- `reader_stop` 要 `{"pid":N}`，不收空物件。
+- `ui_exec` 的指令含空白时，在 PowerShell 里把空白写成 `\u0020`（见上一条），中文部件名可以直接写进 JSON。
+- `ok.Debug.HideParts` 不带参数会印出目前值与 HISTORY，可以用来确认指令真的送到了。
