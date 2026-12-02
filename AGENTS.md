@@ -58,6 +58,9 @@
   不畫、共用 parent 的 Family clip 與固定 alpha 1 把 overlay 剪光、`OK_FORGE_ALPHA_DEPTH` 永久蓋過 cvar
   使開關對照變成開對開（連正面對照都是假的）、`ui_exec pause` 不是指令而腳本丟掉錯誤（整輪 101 張回歸
   從來沒冻结過）、`io.popen` 引號錯使每次 `image_diff` 都失敗而解析退回 0。
+  **比的區域裡不能有與被測對象無關的東西**：選區域本身就是守門設計的一部分（2026-12-02：改用整窗截圖後，
+  101 張的差異前 9 名全在 y=72 的「已載入3D」提示、其餘 90 張全在右下角的 FPS 讀數，兩輪都不是在量人物；
+  改成只比 3D 視窗的 `Tools/image_region_diff.lua` 才救回那一輪）。
 - **共用工作樹**：其他 session 可能同時改同一批檔案，只提交自己的 hunk。
 - **不能讓別組編譯失敗**：C／E／F 三組共用 `Tools/ok-extract`、`Tools/ok-rules`、`Plugins/`、`Source/`，任何一組的改動讓另一組編譯或連結失敗都是重大 bug，最優先修。改到這些共用程式碼（含 `Cargo.toml`／`Cargo.lock`、`.Build.cs`）的提交，提交前除了 `cargo check`（Rust 另跑 `--no-default-features`，那是 `build-release.cmd` 給 Unreal 的版本），還要實際建置會連結它的 Unreal 目標（遊戲 `OpenKoikatsu` Development 與編輯器）並確認連結成功。
 - **開卡不做每張卡的快取、不讀整棵 mods 樹**（使用者的硬規定，[Docs/CARD_OPEN_PERF_20261117.md](Docs/CARD_OPEN_PERF_20261117.md) 第十節）：開卡永遠是冷讀取，效能要從冷讀取本身省；卡片沒錄到的 mod 答案走基礎庫的 `mods_index.db` 點查詢，不去掃全部 zipmod。共用資源的快取可以，不行的是針對每張卡的快取。
