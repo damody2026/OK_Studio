@@ -117,6 +117,9 @@ struct FOKStreetChoice {
 
 struct FOKStreetNode {
  FString Id, Personality, Category, TextJp, TextZh, Source,FacialExpression;
+ // A line of ours (rules/street_lines.toml): its words are the text table's (Localization/<lang>/street_lines.toml),
+ // put in TextZh in the player's language (OKStreetFillOwnLines).
+ FString TextKey;
  TArray<FString> Conditions;
  float Priority = 0.f;
  bool Once = false;
@@ -1191,12 +1194,11 @@ inline void OKStreetAttachBranches(const TSharedPtr<FJsonObject>& Root, FOKStree
  }
 }
 
-inline FOKStreetCatalogue OKStreetParseCatalogue(const FString& Json, const FString& CatalogueFile) {
- FOKStreetCatalogue Catalogue;
- TSharedPtr<FJsonObject> Root;
- if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Root) || !Root) { Catalogue.Error = TEXT("catalogue_json_invalid"); return Catalogue; }
+// The nodes and branches of a catalogue's JSON, added to Catalogue (its own, or more lines into one already read: a
+// branch's members are found among all of them).
+inline void OKStreetParseCatalogueInto(const TSharedPtr<FJsonObject>& Root, FOKStreetCatalogue& Catalogue) {
  const TArray<TSharedPtr<FJsonValue>>* Nodes = nullptr;
- if (!Root->TryGetArrayField(TEXT("nodes"), Nodes) || !Nodes) { Catalogue.Error = TEXT("catalogue_nodes_missing"); return Catalogue; }
+ if (!Root.IsValid() || !Root->TryGetArrayField(TEXT("nodes"), Nodes) || !Nodes) { Catalogue.Error = TEXT("catalogue_nodes_missing"); return; }
  for (int32 Index = 0; Index < Nodes->Num(); ++Index) {
   const TSharedPtr<FJsonObject> Object = (*Nodes)[Index].IsValid() ? (*Nodes)[Index]->AsObject() : nullptr;
   if (!Object) { OKStreetWarn(Catalogue, FString::Printf(TEXT("node_%d_not_object"), Index)); continue; }
@@ -1229,6 +1231,7 @@ inline FOKStreetCatalogue OKStreetParseCatalogue(const FString& Json, const FStr
   if (Object->TryGetArrayField(TEXT("branch_ids"), BranchIds) && BranchIds) for (const TSharedPtr<FJsonValue>& BranchId : *BranchIds) { FString Text; if (BranchId.IsValid() && BranchId->TryGetString(Text) && !Text.IsEmpty()) Node.BranchIds.Add(Text); }
   Object->TryGetStringField(TEXT("text_jp"), Node.TextJp);
   Object->TryGetStringField(TEXT("text_zh"), Node.TextZh);
+  Object->TryGetStringField(TEXT("text_key"), Node.TextKey);
   const TSharedPtr<FJsonObject>* Condition = nullptr;
   if (!Object->TryGetObjectField(TEXT("conditions"), Condition) || !OKStreetAppendConditionObject(Condition && Condition->IsValid() ? *Condition : nullptr, Node.Conditions, Node.ConditionId, Node.GameSpeakFilter, Node.StreetSupport, Error)) { OKStreetWarn(Catalogue, Error + TEXT(":") + Node.Id); continue; }
   const FString StageName = OKStreetStageName(Node.StageIndex);
@@ -1262,6 +1265,13 @@ inline FOKStreetCatalogue OKStreetParseCatalogue(const FString& Json, const FStr
   Catalogue.ByPersonality.FindOrAdd(Catalogue.Nodes[Stored].Personality).Add(Stored);
  }
  OKStreetAttachBranches(Root, Catalogue);
+}
+
+inline FOKStreetCatalogue OKStreetParseCatalogue(const FString& Json, const FString& CatalogueFile) {
+ FOKStreetCatalogue Catalogue;
+ TSharedPtr<FJsonObject> Root;
+ if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Root) || !Root) { Catalogue.Error = TEXT("catalogue_json_invalid"); return Catalogue; }
+ OKStreetParseCatalogueInto(Root, Catalogue);
  return Catalogue;
 }
 

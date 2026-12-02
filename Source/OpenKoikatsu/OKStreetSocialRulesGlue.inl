@@ -301,6 +301,25 @@ void OKRulesTakeExt(FOKStreetStore& Store,const FJsonObject& Answer){
  if(Answer.TryGetArrayField(TEXT("his_remove"),Items))for(const auto& V:*Items)Store.Inventory.RemoveSingle(V->AsString());
 }
 
+// Our own lines' words in the player's language (their text_key in Localization/<lang>/street_lines.toml): again when
+// the language changes.
+void OKStreetFillOwnLines(FOKStreetCatalogue& C){
+ for(FOKStreetNode& N:C.Nodes)if(!N.TextKey.IsEmpty()){FString Text;if(OKStreetRulesText(*N.TextKey,TSharedPtr<FJsonObject>(),Text)&&!Text.IsEmpty())N.TextZh=Text;}
+}
+// Our own lines (talk.rs talk_street_lines, rules/street_lines.toml: where the original has too few for the heroines
+// sharing a personality, 攻略 R2 #10) into the scene's catalogues, once: the rules pick them, the scene shows and
+// speaks them by id like the original lines.
+void OKRulesMergeOwnLines(FOKStreetSceneState& S){
+ const TSharedPtr<FJsonObject> Out=OKRulesEval(S,OKRulesRequest(TEXT("talk_street_lines")));if(!Out.IsValid())return;
+ const TArray<TSharedPtr<FJsonValue>>* Nodes=nullptr;FString First;
+ if(!Out->TryGetArrayField(TEXT("nodes"),Nodes)||Nodes->IsEmpty()||!(*Nodes)[0]->AsObject()->TryGetStringField(TEXT("id"),First))return;
+ for(FOKStreetCatalogue* C:{&S.Catalogue,&S.OtherLanguage}){
+  if(C->Nodes.IsEmpty())continue;
+  if(!C->ById.Contains(First)){const int32 Before=C->Nodes.Num();OKStreetParseCatalogueInto(Out,*C);UE_LOG(LogTemp,Display,TEXT("Street catalogue: %d lines of our own added"),C->Nodes.Num()-Before);}
+  OKStreetFillOwnLines(*C);
+ }
+}
+
 void OKRulesSyncDefaults(FOKStreetSceneState& S){
  if(!S.Rules||S.RulesDefaultsGeneration==S.Rules->Generation())return;
  S.RulesDefaultsGeneration=S.Rules->Generation();
@@ -319,6 +338,7 @@ void OKRulesSyncDefaults(FOKStreetSceneState& S){
    auto Clamp=OKRulesRequest(TEXT("favor_clamp"));TArray<TSharedPtr<FJsonValue>> Rows;for(const auto& R:S.Store.Relations)Rows.Add(MakeShared<FJsonValueObject>(OKRulesRelationJson(R)));Clamp->SetArrayField(TEXT("relations"),Rows);
    if(const TSharedPtr<FJsonObject> C=OKRulesEval(S,Clamp))for(const auto& V:C->GetArrayField(TEXT("changes"))){const auto O=V->AsObject();for(auto& R:S.Store.Relations)if(R.Id==O->GetStringField(TEXT("id"))){const float Was=R.Favor;R.Favor=float(O->GetNumberField(TEXT("favor")));UE_LOG(LogTemp,Display,TEXT("Street favor clamp: %s %.1f -> %.1f (stage %s)"),*R.Id,Was,R.Favor,*R.Stage);}}
    UE_LOG(LogTemp,Display,TEXT("Street rules: dialogue catalogue %d lines, %d branches, %d topics"),int32(Out->GetNumberField(TEXT("nodes"))),int32(Out->GetNumberField(TEXT("branches"))),int32(Out->GetNumberField(TEXT("topics"))));
+   OKRulesMergeOwnLines(S);
   }else{S.Errors.Add(TEXT("Dialogue rules rejected (ok_rules talk_load)"));}
  }
  OKRulesReadTables(S);

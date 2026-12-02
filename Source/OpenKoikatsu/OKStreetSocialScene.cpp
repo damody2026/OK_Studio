@@ -996,6 +996,8 @@ void AOKStreetSocialScene::BeginPlay(){
    if(!S.Catalogue.Nodes.IsEmpty()&&FPaths::IsSamePath(JapanesePath,S.Manifest.DialogueCatalogue))S.OtherLanguage=S.Catalogue;
    else if(FFileHelper::LoadFileToString(JapaneseBody,*JapanesePath))S.OtherLanguage=OKStreetParseCatalogue(JapaneseBody,JapanesePath);}
   UE_LOG(LogTemp,Display,TEXT("Street catalogues: dialogue and its Japanese side read in %.0f ms"),(FPlatformTime::Seconds()-CatalogueStart)*1000.0);
+  // Our own lines, if the rules are already open (else when they open: OKRulesSyncDefaults).
+  OKRulesMergeOwnLines(S);
   LoadVoiceSettings(ManifestObject);
   LoadPlayerSettings();
   LoadPlayerName();
