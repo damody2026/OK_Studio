@@ -508,9 +508,11 @@ void AOKStreetSocialScene::TickGalgame(float Dt)
 				G.PlayerSentAt = FPlatformTime::Seconds();
 			}
 		}
-		if (G.bHerPending && FPlatformTime::Seconds() - G.PlayerSentAt >= 1.2 && (S.ClipStarted || S.VoiceIds.IsEmpty() || S.PlayerLine.IsEmpty() || S.MalePhase == 3))
+		// His unvoiced line is read first (HisLineReadUntil, QueueNode): her answer does not replace it at 1.2 s (bug list 14).
+		if (G.bHerPending && FPlatformTime::Seconds() - G.PlayerSentAt >= 1.2 && (S.ClipStarted || SceneTime() >= S.HisLineReadUntil) && (S.ClipStarted || S.VoiceIds.IsEmpty() || S.PlayerLine.IsEmpty() || S.MalePhase == 3))
 		{
 			G.bHerPending = false;
+			if (!S.PlayerLine.IsEmpty()) UE_LOG(LogTemp, Display, TEXT("Street galgame: his line read %.1f s before her answer"), FPlatformTime::Seconds() - G.PlayerSentAt);
 			SendLine(S.Target != INDEX_NONE ? S.Target : Partner, G.LastScripted, !S.VoiceIds.IsEmpty());
 		}
 		if (S.Node == INDEX_NONE) G.LastNode = INDEX_NONE;

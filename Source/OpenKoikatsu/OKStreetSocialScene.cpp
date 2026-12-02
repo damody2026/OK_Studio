@@ -619,6 +619,8 @@ int64 BankruptCheckHour=-1,BankruptLogTick=-1;double BankruptShowAt=0;TArray<FSt
  bool TtsEnabled=false,TtsPending=false,CloudVoicesPrepared=false;FString TtsEndpoint=TEXT("http://127.0.0.1:47860"),TtsCacheDir,TtsSettingsPath,TtsNotice;int32 TtsAge=18,TtsLines=0,TtsFallbacks=0;uint32 TtsSerial=0;double TtsRequestedAt=0,TtsTimeout=15;bool TtsSmoke=false,TtsSmokeStarted=false;
  // Player (male) TTS line before her reply: MalePhase 0 none, 1 waiting for the clip, 2 speaking, 3 done/skipped.
  FString PlayerCardName,PlayerNameDraft,MaleTone=TEXT("m0"),MaleVoiceId,MaleLineOverride,LastBranchId,TtsVoiceInfo;bool MaleTtsPending=false,MaleAddressed=false;int32 MalePhase=0,TtsSmokeTopics=0;double MaleRequestedAt=0;uint32 MaleSerial=0;TArray<TSharedPtr<FString>> MaleToneOptions;
+ // His scripted line said without a voice stays up for a reading time before her answer (scene time; QueueNode).
+ double HisLineReadUntil=0;
  // Her own voice (OKStreetSocialVoicePick.inl): candidates from ok-tts, whether her card holds a voice.
  FOKSongState Song; // her song event (OKStreetSocialSong.inl)
  // The inspection room (OKStreetSocialInspect.inl): who is in it, where he stood before, its floor, the view round her,
@@ -1255,6 +1257,9 @@ static bool OKStreetNameMatches(const FString& Said,const FString& Name){
  return false;
 }
 
+// His scripted line without a voice stays up for a reading time before her answer (QueueNode). 0: her answer comes
+// 1.2 s after it as before 12-02 (刻晴's 「别道歉」 then answered an apology nobody had time to read).
+static TAutoConsoleVariable<int32> CVarOKStreetHoldHisLine(TEXT("ok.Street.HoldHisLine"),1,TEXT("1: his unvoiced scripted line is held a reading time before her answer; 0: 1.2 s (before 12-02)"));
 void AOKStreetSocialScene::SetSourcePlayerLine(const FString& Text){
  auto& S=*State;S.PlayerLine=S.Manifest.Characters.IsValidIndex(S.Target)?OKStreetFillNames(Text,S.Manifest.Characters[S.Target].Name,S.Manifest.Characters[0].Name):Text;
  if(!S.PlayerLine.IsEmpty())++S.PlayerPromptsShown;
@@ -1289,6 +1294,9 @@ bool AOKStreetSocialScene::QueueNode(int32 Chosen,const FString& Category,const 
  S.ActivePromptBranch=BranchId;SetSourcePlayerLine(OKStreetSourcePlayerPrompt(S.Catalogue,Chosen,BranchId));
  // A collected topic supplies the player's own line; it must be in place before the TTS requests below.
  if(!S.MaleLineOverride.IsEmpty()){SetSourcePlayerLine(S.MaleLineOverride);S.MaleLineOverride.Reset();}
+ // His line is read before hers starts (with his voice it is said in about that time anyway): it was up 1.2 s, so 刻晴's 「别道歉」 answered an apology
+ // (「抱歉，我没想让你为难……」) nobody had time to read (12-01 playthrough, bug list 14). 0.8 s + 0.12 s a character.
+ S.HisLineReadUntil=S.PlayerLine.IsEmpty()||CVarOKStreetHoldHisLine.GetValueOnGameThread()==0?0:SceneTime()+FMath::Clamp(0.8+0.12*S.PlayerLine.Len(),1.2,5.0);
  // Street presentation defaults, not a claim that these are each row's KKS pose.
  S.ActiveGesture=Category==TEXT("romance")?TEXT("talk_gesture_03.okanim"):Category==TEXT("intimacy")?TEXT("talk_gesture_07.okanim"):Category==TEXT("farewell")?TEXT("talk_gesture_12.okanim"):TEXT("talk_gesture_00.okanim");S.ListenerStarted=false;
  S.Message=OKStreetFillNames(OKStreetLineLabel(S.Catalogue.Nodes[Chosen].TextZh,S.Catalogue.Nodes[Chosen].TextJp,S.Catalogue.Nodes[Chosen].Id),S.Manifest.Characters[S.Target].Name,S.Manifest.Characters[0].Name);
@@ -5303,6 +5311,8 @@ void AOKStreetSocialScene::Tick(float Dt){
    else if(!S.MaleTtsPending||Now-S.MaleRequestedAt>S.TtsTimeout+1){if(S.MaleTtsPending)OKStreetTtsCancel(S.TtsEndpoint,OKStreetMaleTtsChannel(this),S.MaleSerial+1);S.MaleTtsPending=false;S.MalePhase=3;}
   }else if(S.MalePhase==2&&!OKCrowdRuntimeSpeechActive(this,0)){S.MalePhase=3;if(S.TtsSmoke)UE_LOG(LogTemp,Display,TEXT("Street male voice completed: tone=%s"),*S.MaleTone);}
   if(S.MalePhase==1||S.MalePhase==2){}
+  // His unvoiced line still being read: her voice (and her subtitle's reading time) wait for it.
+  else if(!S.ClipStarted&&Now<S.HisLineReadUntil){}
   else if(!S.ClipStarted&&S.TtsPending){if(Now-S.TtsRequestedAt>S.TtsTimeout+1){S.TtsPending=false;++S.TtsFallbacks;S.TtsNotice=OKT(TEXT("ui.scene.tts_timeout_builtin"));RefreshUI();}}
   else if(!S.ClipStarted&&S.VoiceIds.IsEmpty()){
    // No voice (TTS off, failed or timed out): the subtitle stays for a reading time, then the line counts as said.
