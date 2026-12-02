@@ -59,7 +59,7 @@ TArray<FString> OKForgeAlphaUniformNames()
     for(const auto& U:GForgeAlphaForwardUniforms) Names.AddUnique(U.Name);
     for(const auto& U:GForgeAlphaShadowUniforms) Names.AddUnique(U.Name);
     Names.AddUnique(TEXT("_CullOption"));Names.AddUnique(TEXT("_LineWidthS"));
-    Names.AddUnique(TEXT("_OKNativeAlphaOpaque"));
+    Names.AddUnique(TEXT("_OKNativeAlphaOpaque"));Names.AddUnique(TEXT("_OKNativeAlphaDepth"));
     return Names;
 }
 TArray<FString> OKForgeAlphaTextureNames()
@@ -116,7 +116,9 @@ UMaterial* OKMakeForgeAlphaMaterial(const FOKNativeItemDraw& Draw)
 {
 #if WITH_EDITOR
     UMaterial* Mat=MakeForgeAlpha(Draw,false);
-    if(Mat&&IsTranslucentBlendMode(Mat->BlendMode)&&OKForgeAlphaDepthEnabled())
+    // Only a part with both opaque and see-through texels (the extractor's _OKNativeAlphaDepth, OKForgeAlphaWantsDepthPass).
+    const auto* Mixed=Draw.Values.Find(TEXT("_OKNativeAlphaDepth"));
+    if(Mat&&IsTranslucentBlendMode(Mat->BlendMode)&&OKForgeAlphaDepthEnabled()&&Mixed&&Mixed->R==1.f)
         if(UMaterial* Depth=MakeForgeAlpha(Draw,true))OKRegisterForgeAlphaDepthPass(Mat,Depth);
     return Mat;
 #else

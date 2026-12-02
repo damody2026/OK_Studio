@@ -21,6 +21,21 @@
 - 教訓：
   - 掛上了不等於畫出來。overlay、section 這類「多畫一次」的機制，要先用「只畫多出來的那份」確認它真的出現在畫面上，再拿來比較。
   - 借用別的 parent 時，先讀它的 graph，看有沒有不認得的 clip 與固定輸出。
+- 後續（協調者批准新增 parent）：
+  - 新增 `M_ForgeAlphaTranslucent_Depth`：複製 translucent parent，Family 不變，改成 masked，OpacityMask = 程式 alpha，clip 254.5/255。
+    - 由 `PrepareAlphaDepthMaterial.cpp` 產生，經 `Tools/prepare_face_materials.lua` 加進 materials.json 的 root 與 hg_root（StreetDisplay27、StreetHG06）。
+    - 根目錄裡沒有這個資產就照舊，切回舊行為用 `ok.ForgeAlphaDepth 0`。
+  - 只給「混合」部件：取樣到的像素同時有 255 與 <255，即 Rust 的 `_OKNativeAlphaDepth`。
+  - 讀卡共用路徑的帘片區計數：開 244，反面關 28,702。
+  - 101 張回歸第一版：每張卡開兩次（開／關各一次）再比對。C000 差了 32,118 px，差異框包住整個身體，是兩次開卡之間的動作與物理差，不是深度 pass 的效果，所以作廢。
+    - 改法：`ok.ForgeAlphaDepth` 改成即時開關，切換時把已登記的 overlay 拿掉或掛回。只開一次卡、`pause`，同一幀拍 d1、d1b、d0。
+    - d1 對 d1b 是雜訊底線，C056 量到 0；d1 對 d0 才是深度 pass 的差。
+    - 結果（C000–C099，C100 不存在）：68 張沒變；22 張有變且雜訊 0；16 張有雜訊，其中只有 C055 的差遠大於雜訊。
+    - 逐張看前六大：C016、C037、C056 是內層不再透出外層（修好）。C055、C061 臉上的差是眨眼，因為 `pause` 停不了臉部時鐘，這也是那 16 張雜訊的來源。
+    - C045 的尾巴由白轉灰，還沒對照原作判定。
+  - 代價（讀卡器，C056，各 30 幀交替兩輪）：GPU 開 3.81／3.54 ms、關 3.36／3.97 ms，平均 3.67 對 3.66，落在雜訊內。transient 貼圖兩邊都是 86 張／153.7 MiB，沒有新貼圖。
+  - 這一輪另一個坑：MCP 的 release exe 還是舊版，`ok.ReaderScreen resources`、`ok.ForgeAlphaDepth 1` 這種含空白的指令在空白處被切開，根本沒送出（2026-12-02 前面那條）。量測腳本先改用修好的 exe。
+  - `UsesAnimatedStreams()` 為假時用引擎的 `FProceduralMeshSceneProxy`，它不畫 overlay。部件不會走到這裡：`Part_N` 一律 `bUseAnimatedStreams`，所有 section 都不開 collision；poseable／skeletal 部件用引擎的 skinned proxy，會畫 overlay。
 
 ## 2026-12-02　兩個量測工具沒量到要量的東西：HideParts「沒作用」、masked 開關「沒變化」（C056）
 

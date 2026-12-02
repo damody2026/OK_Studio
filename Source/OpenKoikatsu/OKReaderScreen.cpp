@@ -2233,6 +2233,8 @@ void UOKReaderScreen::ListResources(FOutputDevice& Out) const
 	for(const auto& Pair:ByKind)Line+=FString::Printf(TEXT(" %s=%d/%.1fMiB"),*Pair.Key,Pair.Value.Key,MiB(Pair.Value.Value));
 	FTextureMemoryStats Stats;RHIGetTextureMemoryStats(Stats);
 	Line+=FString::Printf(TEXT(" | rhi streaming=%.1fMiB nonStreaming=%.1fMiB dedicated=%.0fMiB"),MiB(Stats.StreamingMemorySize),MiB(Stats.NonStreamingMemorySize),MiB(Stats.DedicatedVideoMemory));
+	// The last frame's times (sample several calls for a mean): what a change to the parts' passes costs.
+	Line+=FString::Printf(TEXT(" | frame gpu=%.2fms game=%.2fms render=%.2fms"),FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()),FPlatformTime::ToMilliseconds(GGameThreadTime),FPlatformTime::ToMilliseconds(GRenderThreadTime));
 	Out.Log(Line);
 	UE_LOG(LogTemp,Display,TEXT("OK reader resources %s"),*Line);
 }

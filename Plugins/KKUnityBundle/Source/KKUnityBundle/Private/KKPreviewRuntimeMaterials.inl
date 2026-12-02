@@ -203,6 +203,10 @@ static int32 OKPrepareCookedRole(AKKPreviewActor* Actor,FString& Error,double Bu
         // OK_SHARED_PARAM_DUMP=1 (debugging): an item instance's colour, shadow and light parameters.
         if(Part.ItemDraw&&FPlatformMisc::GetEnvironmentVariable(TEXT("OK_SHARED_PARAM_DUMP"))==TEXT("1")){FString Line;for(const TCHAR* N:{TEXT("_Color"),TEXT("_ShadowColor"),TEXT("_LightColor0"),TEXT("_WorldSpaceLightPos0"),TEXT("_ambientshadowG"),TEXT("_LineColorG")}){FLinearColor V;if(Material->GetVectorParameterValue(FMaterialParameterInfo(N),V))Line+=FString::Printf(TEXT(" %s=(%.3f,%.3f,%.3f,%.3f)"),N,V.R,V.G,V.B,V.A);}UE_LOG(LogTemp,Display,TEXT("OK shared item params part=%s parent=%s%s"),*Part.Name,*Name,*Line);}
         To.Materials[Part.NativePart]=Material;
+        // main_alpha with opaque and see-through texels: its opaque ones also in the depth-writing pass (ZWrite On),
+        // the component's overlay material (ApplyPartMaterial). Roots made before the depth parent have none: as before.
+        if(Recipe==EKKRuntimeMaterialRecipe::ForgeAlphaTranslucent&&!Flat&&!Fore&&OKForgeAlphaWantsDepthPass(Part))
+            if(UMaterialInterface* DepthParent=OKLoadForgeAlphaDepthParent(Root)){OKCreateForgeAlphaDepthPass(Material,DepthParent);UE_LOG(LogTemp,Display,TEXT("OK main_alpha depth pass part=%d %s"),Part.NativePart,*Part.Name);}
         if(Part.Outline&&OKRuntimeOutlineLayout(Recipe)){
             const FString OutlineName=Name+TEXT("_Outline");
             auto* OutlineParent=LoadParent(true);

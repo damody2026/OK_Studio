@@ -16,6 +16,7 @@
 #include "UObject/WeakObjectPtrTemplates.h"
 #include "UObject/Package.h"
 #include "Components/MeshComponent.h"
+#include "UObject/UObjectIterator.h"
 struct FOKForgeOpaqueUniform {const TCHAR* Name;int32 CB,Offset,Dim,Type,Rows;};
 struct FOKForgeOpaqueTexture {const TCHAR* Name;int32 Index,Sampler,Dim;};
 struct FOKForgeOpaqueProperty {const TCHAR* Name;int32 Type;bool Gamma;FLinearColor Default;const TCHAR* ForgeOpaqueDefaultTexture;};
@@ -635,8 +636,10 @@ float OKRuntimeOutlineApprox(){
 
 // Shader Forge/main_alpha's depth pass (OKRegisterForgeAlphaDepthPass). Read when a part's materials are made: reopen the
 // card after changing it.
+static void OKForgeAlphaDepthLiveSwitch(IConsoleVariable*);
 static TAutoConsoleVariable<int32> CVarOKForgeAlphaDepth(TEXT("ok.ForgeAlphaDepth"),1,
- TEXT("1: a main_alpha part that is not wholly opaque also draws its opaque texels in a depth-writing masked pass, as Unity's ZWrite On (default; the editor's own graphs so far). 0: translucent only, as before 2026-12-02. OK_FORGE_ALPHA_DEPTH=0 sets 0."));
+ TEXT("1: a main_alpha part with opaque and see-through texels also draws its opaque ones in a depth-writing masked pass, as Unity's ZWrite On (default). 0: translucent only, as before 2026-12-02. Live for the parts made while it was 1 (their overlay goes and comes back); parts made while it was 0 get none until reopened. OK_FORGE_ALPHA_DEPTH=0 sets 0."),
+ FConsoleVariableDelegate::CreateStatic(&OKForgeAlphaDepthLiveSwitch));
 bool OKForgeAlphaDepthEnabled(){
  static const int32 Env=[]{const FString V=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_FORGE_ALPHA_DEPTH"));return V.IsEmpty()?-1:FCString::Atoi(*V);}();
  return (Env>=0?Env:CVarOKForgeAlphaDepth.GetValueOnAnyThread())!=0;
@@ -676,7 +679,17 @@ void OKRegisterForgeAlphaDepthPass(const UMaterialInterface* Translucent,UMateri
 UMaterialInterface* OKForgeAlphaDepthPassFor(const UMaterialInterface* Translucent){
  if(!Translucent)return nullptr;UMaterialInterface* const* Hit=ForgeAlphaDepthPasses().Find(Translucent);return Hit?*Hit:nullptr;
 }
+// Every live component drawing a translucent material that has a depth pass: overlay off (0) or back on (1). Same frame,
+// same pose: the switch the regression compares across (ok.ForgeAlphaDepth 1 / 0 between two shots).
+static void OKForgeAlphaDepthLiveSwitch(IConsoleVariable*){
+ if(!IsInGameThread())return;const bool On=OKForgeAlphaDepthEnabled();int32 Count=0;
+ for(TObjectIterator<UMeshComponent> It;It;++It){UMeshComponent* Comp=*It;if(!IsValid(Comp)||Comp->GetNumMaterials()==0)continue;
+  UMaterialInterface* Depth=OKForgeAlphaDepthPassFor(Comp->GetMaterial(0));if(!Depth)continue;
+  if(On&&Comp->GetOverlayMaterial()!=Depth){Comp->SetOverlayMaterial(Depth);++Count;}
+  else if(!On&&Comp->GetOverlayMaterial()==Depth){Comp->SetOverlayMaterial(nullptr);++Count;}}
+ UE_LOG(LogTemp,Display,TEXT("ok.ForgeAlphaDepth %d: %d part overlays switched"),On?1:0,Count);
+}
 void OKApplyForgeAlphaDepthPass(UMeshComponent* Comp,const UMaterialInterface* Material){
- if(!Comp)return;if(UMaterialInterface* Depth=OKForgeAlphaDepthPassFor(Material)){Comp->SetOverlayMaterial(Depth);
+ if(!Comp||!OKForgeAlphaDepthEnabled())return;if(UMaterialInterface* Depth=OKForgeAlphaDepthPassFor(Material)){Comp->SetOverlayMaterial(Depth);
   UE_LOG(LogTemp,Verbose,TEXT("OK main_alpha depth pass on %s (%s) material=%s"),*Comp->GetName(),*Comp->GetClass()->GetName(),*Material->GetName());}
 }

@@ -712,6 +712,9 @@ private:
 	FMaterialRelevance MaterialRelevance;
 	// The component's overlay material, drawn once more over every section (main_alpha's depth pass,
 	// OKApplyForgeAlphaDepthPass). The engine's own mesh proxies do this; this one drew only its sections (2026-12-02).
+	// The engine's FProceduralMeshSceneProxy (UsesAnimatedStreams() false) draws no overlay either; no part reaches it:
+	// every part component is made with bUseAnimatedStreams (KKPreviewActor.cpp Part_N) and no section with collision,
+	// and the poseable / skeletal part components are the engine's skinned proxies, which draw the overlay themselves.
 	UMaterialInterface* Overlay = nullptr;
 };
 
