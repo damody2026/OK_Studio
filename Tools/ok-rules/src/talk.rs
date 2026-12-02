@@ -751,13 +751,38 @@ const EROTIC_CATEGORY: i32 = 4;
 /// A weighted branch's weights with her chance applied (talk.toml [odds]): the original's split (matched or not)
 /// moved by her traits and favor, kept between floor and ceiling, then spread over the success and failure answers in
 /// their own proportions. Also the chance, for the log. Unchanged when the branch has only one kind of answer.
-fn her_weights(data: &TalkData, r: &Relation, who: &Who, b: &Branch) -> (Vec<i32>, f64, &'static str) {
-    let topic = branch_topic(data, b);
-    let mood = match topic {
+/// What the line she said is about: its own topic, else the question's (the introduction), else talk.toml
+/// [branch_topics]; None when the branch's topic is carried by another of its answers. 三月七 asked what he is into;
+/// one answer is about walking round the island (outdoor), the other about chatting with people, and with the branch's
+/// topic the narration said "说到户外活动，她的眼睛亮了起来" over "跟谁聊天吧" (12-01 playthrough, bug list 3).
+fn said_topic(data: &TalkData, b: &Branch, said: Option<usize>) -> Option<i32> {
+    if b.category == "intimacy" {
+        return Some(EROTIC_CATEGORY);
+    }
+    let category = |n: usize| Some(data.nodes[n].topic_id).filter(|t| *t >= 0).and_then(|t| data.topics.find(t)).map(|t| t.category);
+    if let Some(c) = said.and_then(category) {
+        return Some(c);
+    }
+    if let Some(c) = b.introduction.and_then(category) {
+        return Some(c);
+    }
+    if b.indexer.iter().filter_map(|m| m.node).any(|n| category(n).is_some()) {
+        return None;
+    }
+    data.branch_topics.get(&b.id).copied()
+}
+
+/// "liked" / "disliked" by her topic likes, "" for a topic she has no feeling about or no topic.
+fn topic_mood(who: &Who, topic: Option<i32>) -> &'static str {
+    match topic {
         Some(c) if who.likes.contains(&c) => "liked",
         Some(c) if who.dislikes.contains(&c) => "disliked",
         _ => "",
-    };
+    }
+}
+
+fn her_weights(data: &TalkData, r: &Relation, who: &Who, b: &Branch) -> (Vec<i32>, f64, &'static str) {
+    let mood = topic_mood(who, branch_topic(data, b));
     let matched = mood == "liked";
     let base = if matched && !b.weights_matched.is_empty() { &b.weights_matched } else { &b.weights_unmatched };
     let good = |k: usize| b.indexer.get(k).is_some_and(|m| m.role == "success");
@@ -986,8 +1011,6 @@ pub fn resolve_branch(data: &TalkData, r: &Relation, who: &Who, b: &Branch, roll
             // The street passes no attribute type: for attribute_weights her own chance (her_weights, talk.toml).
             let (w, note) = if b.kind == "attribute_weights" {
                 let (w, chance, mood) = her_weights(data, r, who, b);
-                d.topic = branch_topic(data, b).unwrap_or(-1);
-                d.mood = mood.into();
                 let topic = branch_topic(data, b).map(|c| format!(" topic={c}")).unwrap_or_default();
                 (w, format!(" chance={chance:.1}{topic}{}", if mood.is_empty() { String::new() } else { format!(" {mood}") }))
             } else {
@@ -997,6 +1020,12 @@ pub fn resolve_branch(data: &TalkData, r: &Relation, who: &Who, b: &Branch, roll
                 Ok(k) => {
                     d.reason = format!("{}:{}{note}", b.kind, w.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","));
                     finish(data, r, who, b, k as i32, &mut d);
+                    // What the narration says she lit up about is what the line she said is about, not the branch's
+                    // (bug list 3).
+                    if b.kind == "attribute_weights" {
+                        d.topic = said_topic(data, b, d.node).unwrap_or(-1);
+                        d.mood = topic_mood(who, (d.topic >= 0).then_some(d.topic)).into();
+                    }
                 }
                 Err(e) => d.reason = e,
             }
@@ -1798,6 +1827,40 @@ mod tests {
         assert_eq!(branch_topic(&d, &b), Some(3));
         assert_eq!(branch_topic(&d, &Branch { category: "intimacy".into(), ..Default::default() }), Some(EROTIC_CATEGORY));
         assert_eq!(branch_topic(&d, &Branch { id: "untagged".into(), category: "daily".into(), ..Default::default() }), None);
+    }
+
+    /// The narration says what she lit up about from the line she said: an answer about the outdoors is "liked", the other
+    /// answer of the same question (about nothing in particular) says nothing, though the branch's topic is the outdoors
+    /// (三月七's "what are you into?": "walking round the island" / "chatting with people", bug list 3).
+    #[test]
+    fn what_she_lit_up_about_is_what_her_answer_was_about() {
+        let (mut d, mut b) = weighted("daily");
+        d.topics.topics.push(Topic { no: 40, category: 3, rarity: 0, name: "food".into() });
+        let yes = d.by_id["yes"];
+        let mut plain = d.nodes[yes].clone();
+        plain.id = "chat_with_people".into();
+        d.nodes.push(plain);
+        let chat = d.nodes.len() - 1;
+        d.nodes[yes].topic_id = 40;
+        b.indexer[1].node = Some(chat);
+        assert_eq!(branch_topic(&d, &b), Some(3), "the branch is about it (the odds)");
+        let likes = Who { likes: vec![3], ..who() };
+        let (mut topical, mut other) = (0, 0);
+        for roll in 0..100 {
+            let r = resolve_branch(&d, &rel(json!({})), &likes, &b, roll);
+            match r.node {
+                Some(n) if n == yes => {
+                    topical += 1;
+                    assert_eq!((r.topic, r.mood.as_str()), (3, "liked"), "roll {roll}: her answer about it");
+                }
+                Some(n) if n == chat => {
+                    other += 1;
+                    assert_eq!((r.topic, r.mood.as_str()), (-1, ""), "roll {roll}: her other answer is not about it");
+                }
+                _ => {}
+            }
+        }
+        assert!(topical > 0 && other > 0, "both answers came up: {topical} / {other}");
     }
 
     #[test]
