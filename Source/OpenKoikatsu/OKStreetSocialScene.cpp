@@ -620,7 +620,7 @@ int64 BankruptCheckHour=-1,BankruptLogTick=-1;double BankruptShowAt=0;TArray<FSt
  FString TtsBaseSize=TEXT("1.7B");
  bool TtsEnabled=false,TtsPending=false,CloudVoicesPrepared=false;FString TtsEndpoint=TEXT("http://127.0.0.1:47860"),TtsCacheDir,TtsSettingsPath,TtsNotice;int32 TtsAge=18,TtsLines=0,TtsFallbacks=0;uint32 TtsSerial=0;double TtsRequestedAt=0,TtsTimeout=15;bool TtsSmoke=false,TtsSmokeStarted=false;
  // Player (male) TTS line before her reply: MalePhase 0 none, 1 waiting for the clip, 2 speaking, 3 done/skipped.
- FString PlayerCardName,PlayerNameDraft,MaleTone=TEXT("m0"),MaleVoiceId,MaleLineOverride,LastBranchId,TtsVoiceInfo;bool MaleTtsPending=false,MaleAddressed=false;int32 MalePhase=0,TtsSmokeTopics=0;double MaleRequestedAt=0;uint32 MaleSerial=0;TArray<TSharedPtr<FString>> MaleToneOptions;
+ FString PlayerCardName,PlayerNameDraft,MaleTone=TEXT("m0"),MaleVoiceId,MaleLineOverride,TtsVoiceInfo;bool MaleTtsPending=false,MaleAddressed=false;int32 MalePhase=0,TtsSmokeTopics=0;double MaleRequestedAt=0;uint32 MaleSerial=0;TArray<TSharedPtr<FString>> MaleToneOptions;
  // His scripted line said without a voice stays up for a reading time before her answer (scene time; QueueNode).
  double HisLineReadUntil=0;
  double MalePlayStart=0; // scene time his voice started (log: generation wait vs playback length)
@@ -686,7 +686,8 @@ FString VoicePickDescription,VoicePickNotice,TtsVoiceInstruct;int32 VoicePickTar
  TSharedPtr<FOKStreetMouseModeInput> MouseInput;
  FString PlayerLine;
  int32 PlayerPromptsShown=0;
- FString Message=OKT(TEXT("ui.scene.loading_controls_hint")),PreviousNode;
+ FString Message=OKT(TEXT("ui.scene.loading_controls_hint"));
+ FOKStreetSaidLastMap SaidLast; // what each heroine said last, by her stable id (OKStreetSocialRules.h)
  int32 Target=INDEX_NONE,Node=INDEX_NONE,Voice=0,TestStep=0,CompletedLines=0,Greetings=0,Farewells=0,TestNpc=1;
  FString ActiveCategory;
  FString ActiveGesture=TEXT("talk_gesture_00.okanim");
@@ -1159,7 +1160,10 @@ void AOKStreetSocialScene::Topic(const FString& Category){
  S.FreeTalkSilenceSince=FPlatformTime::Seconds();S.FreeTalkSilencePenalties=0;S.FreeTalkLeavePending=false;S.FreeTalkNudgeAt=S.FreeTalkSilenceSince+FMath::FRandRange(5.f,10.f)*S.FreeTalkSilenceScale;
  const auto& Meta=S.Manifest.Characters[S.Target];
  auto Request=OKRulesTalkRequest(S,TEXT("talk_topic"),OKStreetViewRelation(S.Store,OKStreetStableId(Meta),S.Manifest.TalkBudget),&Meta);
- Request->SetStringField(TEXT("category"),Category);Request->SetStringField(TEXT("previous_node"),S.PreviousNode);Request->SetStringField(TEXT("last_branch"),S.LastBranchId);Request->SetNumberField(TEXT("seed"),S.Random.RandRange(0,MAX_int32-1));
+ const FString Her=OKStreetStableId(Meta);
+ // Her own last line and question only: another girl's are none of her choice (攻略 R2 #10, cut 11).
+ Request->SetStringField(TEXT("category"),Category);OKStreetPutSaidLast(*Request,S.SaidLast,Her);Request->SetNumberField(TEXT("seed"),S.Random.RandRange(0,MAX_int32-1));
+ {const FOKStreetSaidLast Hers=OKStreetSaidLastOf(S.SaidLast,Her);UE_LOG(LogTemp,Display,TEXT("Street topic request: actor=%d category=%s her previous_node=%s last_branch=%s"),S.Target,*Category,Hers.Node.IsEmpty()?TEXT("-"):*Hers.Node,Hers.Branch.IsEmpty()?TEXT("-"):*Hers.Branch);}
  // How likely the topic lands is hers (talk.toml): her traits and interest categories go with it.
  if(const auto P=ProfileOf(S.Target))Request->SetObjectField(TEXT("profile"),P.ToSharedRef());
  {TArray<TSharedPtr<FJsonValue>> Interests;for(const int32 C:Meta.InterestCategories)Interests.Add(MakeShared<FJsonValueNumber>(C));Request->SetArrayField(TEXT("interests"),Interests);}
@@ -1169,7 +1173,7 @@ void AOKStreetSocialScene::Topic(const FString& Category){
  const int32* Node=S.Catalogue.ById.Find(NodeId);if(!Node){S.Message=OKT(TEXT("ui.scene.line_not_found"))+NodeId;RefreshUI();return;}
  FString Branch;
  if(Answer->TryGetStringField(TEXT("branch"),Branch)){
-  S.PendingEffect=OKRulesReadEffect(*Answer->GetObjectField(TEXT("effect")));S.BranchLine=true;S.LastBranchId=Branch;Answer->TryGetStringField(TEXT("mood"),S.TopicMood);{double C=-1;Answer->TryGetNumberField(TEXT("topic_category"),C);S.TopicMoodCategory=int32(C);}
+  S.PendingEffect=OKRulesReadEffect(*Answer->GetObjectField(TEXT("effect")));S.BranchLine=true;OKStreetSaidBy(S.SaidLast,Her).Branch=Branch;Answer->TryGetStringField(TEXT("mood"),S.TopicMood);{double C=-1;Answer->TryGetNumberField(TEXT("topic_category"),C);S.TopicMoodCategory=int32(C);}
   UE_LOG(LogTemp,Display,TEXT("Street branch decision: branch=%s node=%s role=%s roll=%d reason=%s new_round=%d"),*Branch,*NodeId,*Answer->GetStringField(TEXT("role")),int32(Answer->GetNumberField(TEXT("roll"))),*Answer->GetStringField(TEXT("reason")),Answer->GetBoolField(TEXT("new_round"))?1:0);
   QueueNode(*Node,Category,Branch);return;
  }
@@ -1396,7 +1400,7 @@ void AOKStreetSocialScene::FinishLine(){
   if(OKStreetTopicCommitsFavor(S.ActiveCategory)&&!S.RelationshipPending){FOKHeroineArgs A;A.RecordOnly=true;
    A.Detail=S.ActiveCategory==TEXT("romance")?OKT(TEXT("ui.scene.love_topic_label")):S.ActiveCategory==TEXT("intimacy")?OKT(TEXT("ui.scene.private_topics_label")):OKT(TEXT("ui.scene.daily_topics_label"));Interact(S.Target,TEXT("topic"),A);}
   const FOKStreetRelation After=OKStreetViewRelation(S.Store,Stable,S.Manifest.TalkBudget);
-  S.Transactions.Add(Transaction);if(!S.RelationshipPending)++S.CompletedLines;if(S.BranchLine){++S.BranchesCompleted;S.RefusalsCompleted+=Line.Roles.Contains(TEXT("failure"))||Line.Roles.Contains(TEXT("no_interested"));}S.PreviousNode=Line.Id;
+  S.Transactions.Add(Transaction);if(!S.RelationshipPending)++S.CompletedLines;if(S.BranchLine){++S.BranchesCompleted;S.RefusalsCompleted+=Line.Roles.Contains(TEXT("failure"))||Line.Roles.Contains(TEXT("no_interested"));}OKStreetSaidBy(S.SaidLast,Stable).Node=Line.Id;
   if(OKStreetTopicCommitsFavor(S.ActiveCategory)){
    if(S.VoicedEffects.Num()<OKStreetMaxVoicedTopicEffects){
     FOKStreetVoicedTopicRecord Record;Record.Slot=S.Target;Record.Id=Stable;Record.Node=Line.Id;Record.Category=S.ActiveCategory;Record.Transaction=Transaction;Record.VoiceIds=S.VoiceIds;

@@ -1275,6 +1275,25 @@ inline FOKStreetCatalogue OKStreetParseCatalogue(const FString& Json, const FStr
  return Catalogue;
 }
 
+// What one heroine said last: her line (previous_node) and her topic question (last_branch), which the rules do not
+// pick for her again at once (talk.rs topic). One pair per heroine, by her stable id: one pair for the whole scene took
+// what one girl had just said away from the next girl's choice (攻略 R2 #10, cut 11: 三月七 asked k17, and 安可, who
+// had never asked it, was left with k14 alone).
+struct FOKStreetSaidLast { FString Node, Branch; };
+using FOKStreetSaidLastMap = TMap<FString, FOKStreetSaidLast>;
+inline const FString& OKStreetSaidKey(const FString& Who) { return Who; }
+inline FOKStreetSaidLast OKStreetSaidLastOf(const FOKStreetSaidLastMap& Said, const FString& Who) {
+ const FOKStreetSaidLast* Hers = Said.Find(OKStreetSaidKey(Who));
+ return Hers ? *Hers : FOKStreetSaidLast();
+}
+// Hers to write: the question when it is chosen, the line when it is finished.
+inline FOKStreetSaidLast& OKStreetSaidBy(FOKStreetSaidLastMap& Said, const FString& Who) { return Said.FindOrAdd(OKStreetSaidKey(Who)); }
+inline void OKStreetPutSaidLast(FJsonObject& Request, const FOKStreetSaidLastMap& Said, const FString& Who) {
+ const FOKStreetSaidLast Hers = OKStreetSaidLastOf(Said, Who);
+ Request.SetStringField(TEXT("previous_node"), Hers.Node);
+ Request.SetStringField(TEXT("last_branch"), Hers.Branch);
+}
+
 inline FOKStreetRelation OKStreetViewRelation(const FOKStreetStore& Store, const FString& StableId, int32 Budget) {
  for (const FOKStreetRelation& Relation : Store.Relations) if (Relation.Id == StableId) return Relation;
  FOKStreetRelation Created;
