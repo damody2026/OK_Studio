@@ -2726,7 +2726,8 @@
    ],
    "tags": [
     "gift",
-    "shareable"
+    "shareable",
+    "filling"
    ],
    "prop": "bag",
    "options": [],
@@ -3617,7 +3618,8 @@
    ],
    "tags": [
     "sweet",
-    "shareable"
+    "shareable",
+    "filling"
    ],
    "prop": "none",
    "options": [],
@@ -4279,7 +4281,8 @@
    },
    "season": null,
    "tags": [
-    "gift"
+    "gift",
+    "healthy"
    ],
    "prop": "bag",
    "options": [],
@@ -4648,6 +4651,27 @@
    "season": null,
    "tags": [
     "gift"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": true,
+   "consumable": false,
+   "floor": 5
+  },
+  {
+   "id": "dept_wine_gift",
+   "place": "department",
+   "name": "紅酒禮盒",
+   "category": "gift",
+   "price": {
+    "": 180
+   },
+   "season": null,
+   "tags": [
+    "gift",
+    "alcohol",
+    "luxury"
    ],
    "prop": "bag",
    "options": [],
@@ -5674,7 +5698,8 @@
    },
    "season": null,
    "tags": [
-    "gift"
+    "gift",
+    "fortune"
    ],
    "prop": "none",
    "options": [],
@@ -5814,7 +5839,9 @@
    },
    "season": null,
    "tags": [
-    "gift"
+    "gift",
+    "book",
+    "novel"
    ],
    "prop": "none",
    "options": [],
