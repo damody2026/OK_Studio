@@ -95,6 +95,36 @@ bool FOKStreetHerWordsWithoutAiTest::RunTest(const FString& Parameters){
  return true;
 }
 
+// His silence in a talk with no AI talk (攻略 R2 #16, #40): nothing he says reaches her, so the silence clock does not run,
+// costs no favor, she does not nudge and does not leave. With AI talk all four still work.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetSilenceNoAiTest,
+ "OpenKoikatsu.StreetSocial.SilenceWithoutAi",
+ EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStreetSilenceNoAiTest::RunTest(const FString& Parameters){
+ // 惠惠 after three topics and a refused photo, -NoCloud: 95 s silent (three 30 s steps), her nudge due.
+ const FOKStreetSilenceStep NoAi=OKStreetSilenceStep(false,false,95.0,1.0,0,false,true);
+ TestFalse(TEXT("No AI: his silence clock does not run"),NoAi.Counts);
+ TestFalse(TEXT("No AI: no favor lost for keeping silent"),NoAi.Penalty);
+ TestFalse(TEXT("No AI: she does not nudge him to speak"),NoAi.Nudge);
+ // Her leaving after the third lost favor: even had it been pending (AI talk switched off mid-talk), she stays.
+ TestFalse(TEXT("No AI: she does not leave over his silence"),OKStreetSilenceStep(false,false,200.0,1.0,3,true,true).Leave);
+ // A walk together with no AI (攻略 R2 #40): 90 s of it, still nothing.
+ const FOKStreetSilenceStep Walk=OKStreetSilenceStep(false,false,90.0,1.0,2,false,false);
+ TestFalse(TEXT("No AI, a walk together: no favor lost after 90 s"),Walk.Penalty||Walk.Counts);
+ // With AI talk the rule itself is kept.
+ const FOKStreetSilenceStep Ai=OKStreetSilenceStep(false,true,95.0,1.0,0,false,true);
+ TestTrue(TEXT("AI talk: his silence clock runs"),Ai.Counts);
+ TestTrue(TEXT("AI talk: 30 s of silence costs 1 favor"),Ai.Penalty);
+ TestTrue(TEXT("AI talk: she nudges him"),Ai.Nudge);
+ TestTrue(TEXT("AI talk: after the third she leaves"),OKStreetSilenceStep(false,true,95.0,1.0,3,true,false).Leave);
+ TestFalse(TEXT("AI talk: under 30 s costs nothing yet"),OKStreetSilenceStep(false,true,29.0,1.0,0,false,false).Penalty);
+ TestFalse(TEXT("AI talk, the second penalty waits for 60 s"),OKStreetSilenceStep(false,true,45.0,1.0,1,false,false).Penalty);
+ // Waiting (she is speaking, a scene playing, a walk on its way): nothing, as before.
+ const FOKStreetSilenceStep Busy=OKStreetSilenceStep(true,true,95.0,1.0,0,true,true);
+ TestFalse(TEXT("Waiting: nothing counts, nobody leaves"),Busy.Counts||Busy.Penalty||Busy.Nudge||Busy.Leave);
+ return true;
+}
+
 // The girls' dorm (攻略 R2 #23): every heroine asleep there sleeps in the girls' rooms upstairs, where he may not go; none
 // by the 1F lounge, where he walked up to 雷電's bed while 優香 upstairs was "where men cannot go". The layout is the
 // dorm's in city_places.json: six floors of rooms, the lounge and two beds on 1F, the rest upstairs.

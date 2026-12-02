@@ -752,6 +752,22 @@ inline bool OKStreetSaysRulesLine(bool HasLine, bool TalkingWithHim, bool AiTalk
  return HasLine && TalkingWithHim && !AiTalk && !ReplyPending;
 }
 
+// What his silence in a talk does this tick (TickFreeTalkLive): the silence clock runs (Counts), every 30 s of it costs
+// 1 favor (Penalty), she speaks up herself (Nudge), and after the third penalty she says goodbye and leaves (Leave). All
+// four hold while she is busy or the scene is not a lull (Waiting), and with no AI talk (-NoCloud, no key): nothing he
+// says reaches her, so the silence is not his doing (攻略 R2 #16: -1 "he kept silent" after three topics and a refused
+// photo; #40: the walk ended by it). Silent: seconds since he last spoke, Scale: the test's time scale.
+struct FOKStreetSilenceStep { bool Counts = false; bool Penalty = false; bool Nudge = false; bool Leave = false; };
+inline FOKStreetSilenceStep OKStreetSilenceStep(bool Waiting, bool AiTalk, double Silent, double Scale, int32 Penalties, bool LeavePending, bool NudgeDue) {
+ FOKStreetSilenceStep Step;
+ if (Waiting || !AiTalk) return Step;
+ Step.Counts = true;
+ if (LeavePending) { Step.Leave = true; return Step; }
+ Step.Penalty = Silent >= 30.0 * Scale * (Penalties + 1);
+ Step.Nudge = NudgeDue;
+ return Step;
+}
+
 // Distance-only compatibility helper. Equal distance keeps the earlier sample.
 // Tick, Tab, and E use OKStreetResolveTalkSelection instead.
 inline int32 OKStreetSelectTalkCandidate(const TArray<FOKStreetTalkCandidateSample>& Samples) {
