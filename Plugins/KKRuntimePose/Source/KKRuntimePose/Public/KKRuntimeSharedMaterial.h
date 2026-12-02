@@ -54,6 +54,8 @@ KKRUNTIMEPOSE_API bool OKForgeAlphaDepthEnabled();
 // extractor's _OKNativeAlphaDepth, session.rs). A wholly opaque part is masked already, a wholly see-through one stays
 // translucent only; both are left as they were. False also when the pass is off (OKForgeAlphaDepthEnabled).
 KKRUNTIMEPOSE_API bool OKForgeAlphaWantsDepthPass(const FKKRuntimeMaterialPart&);
+// The same mixed verdict without the reader's switch (main_alpha whose sampled texels are both 255 and < 255).
+KKRUNTIMEPOSE_API bool OKForgeAlphaPartIsMixed(const FKKRuntimeMaterialPart&);
 // The depth pass instance for a translucent shared instance (the depth parent with its values), registered for it.
 KKRUNTIMEPOSE_API UMaterialInstanceDynamic* OKCreateForgeAlphaDepthPass(UMaterialInstanceDynamic* Translucent,UMaterialInterface* DepthParent);
 KKRUNTIMEPOSE_API FString OKForgeAlphaDepthParentName();

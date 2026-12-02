@@ -433,7 +433,11 @@ UMaterialInstanceDynamic* OKCreateRuntimeSharedMaterial(const FKKRuntimeMaterial
   if(Family==float(Fallback)+(Outline?128:0)){Recipe=Fallback;B.Scalars.Add(TEXT("__OK_RuntimeMaterialFamily"),Family);}
  if(Family!=float(Recipe)+(Outline?128:0))return Fail(TEXT("Shared material parent family differs"));
  const auto* Layout=Outline?OKRuntimeOutlineLayout(Recipe):OKRuntimeSharedMaterialLayout(Recipe);
- float Schema=0;if(!Parent->GetScalarParameterValue(FMaterialParameterInfo(TEXT("__OK_RuntimeMaterialSchema")),Schema)||Schema!=1||Parent->GetBlendMode()!=(Outline?BLEND_Masked:OKRuntimeSharedMaterialBlendMode(Recipe))||Parent->IsTwoSided()!=(Outline?true:OKRuntimeSharedMaterialTwoSided(Recipe)))return Fail(TEXT("Shared material parent schema/render state differs"));
+ // main_alpha's depth parent (a masked copy of the translucent one, Family unchanged) is a valid parent for its recipe
+ // too: checked against the recipe's translucent blend, a shared material made on it failed every heroine with a mixed
+ // part (2026-12-02, 64 of the crowd's 100, "parent schema/render state differs").
+ const bool AlphaDepthParent=!Outline&&Recipe==EKKRuntimeMaterialRecipe::ForgeAlphaTranslucent&&Parent->GetName()==OKForgeAlphaDepthParentName();
+ float Schema=0;if(!Parent->GetScalarParameterValue(FMaterialParameterInfo(TEXT("__OK_RuntimeMaterialSchema")),Schema)||Schema!=1||Parent->GetBlendMode()!=(Outline||AlphaDepthParent?BLEND_Masked:OKRuntimeSharedMaterialBlendMode(Recipe))||Parent->IsTwoSided()!=(Outline?true:OKRuntimeSharedMaterialTwoSided(Recipe)))return Fail(TEXT("Shared material parent schema/render state differs"));
  // Outline parents authored before the installed outline vertex program (StreetDisplay23 and older) have neither its
  // inputs nor __OK_OutlineApprox; they extrude by the approximate width and never read them, so those are skipped.
  const auto VertexOnly=[&](const FString& N){if(!Outline)return false;if(N==TEXT("__OK_OutlineApprox"))return true;const auto* V=OKRuntimeOutlineVertexLayout(Recipe);const auto* S=OutlineLayout(Recipe);
@@ -644,8 +648,9 @@ static TAutoConsoleVariable<int32> CVarOKForgeAlphaDepth(TEXT("ok.ForgeAlphaDept
  TEXT("1: a main_alpha part with opaque and see-through texels also draws its opaque ones in a depth-writing masked pass, as Unity's ZWrite On (default). 0: translucent only, as before 2026-12-02. Live for the parts made while it was 1 (their overlay goes and comes back); parts made while it was 0 get none until reopened. OK_FORGE_ALPHA_DEPTH sets the starting value."),
  FConsoleVariableDelegate::CreateStatic(&OKForgeAlphaDepthLiveSwitch));
 bool OKForgeAlphaDepthEnabled(){return CVarOKForgeAlphaDepth.GetValueOnAnyThread()!=0;}
-bool OKForgeAlphaWantsDepthPass(const FKKRuntimeMaterialPart& P){
- if(!OKForgeAlphaDepthEnabled()||P.ShaderKind!=11)return false;
+bool OKForgeAlphaWantsDepthPass(const FKKRuntimeMaterialPart& P){return OKForgeAlphaDepthEnabled()&&OKForgeAlphaPartIsMixed(P);}
+bool OKForgeAlphaPartIsMixed(const FKKRuntimeMaterialPart& P){
+ if(P.ShaderKind!=11)return false;
  TSharedPtr<FJsonObject> Root;const TSharedPtr<FJsonObject>* Mat=nullptr,*Floats=nullptr;double Depth=0;
  return FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(P.SourceMetadataJson),Root)&&Root&&Root->TryGetObjectField(TEXT("material"),Mat)&&
   (*Mat)->TryGetObjectField(TEXT("floats"),Floats)&&(*Floats)->TryGetNumberField(TEXT("_OKNativeAlphaDepth"),Depth)&&Depth==1;
