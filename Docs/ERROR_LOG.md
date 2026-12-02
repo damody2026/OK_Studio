@@ -97,6 +97,7 @@
         - 改用自建的最小場景（`Saved/Reports/yvonne-20261130/studio_min/min2.okscene`：只有 C056、C037 兩個角色與燈光，沒有地圖；景深用 `r.DepthOfFieldQuality 0` 關掉），以 `studio_capture` 拍開與關，並排圖 `studio_min/pair.png`。
         - C056：關掉時裙子是暗的、垂布露出內側；開著時裙子藍、垂布白面朝外，和原作一致。C037：外套的暗紋消失。
         - Studio 的角色沒有凍結方法（物理與眨眼一直在動）：同設定兩張的雜訊是 37k～70k px，所以這一條只用目視判，不用計數。
+        - **待決（現在不做）**：`studio_*` 缺一個和讀卡器 `reader_call {"action":"action","command":"pause"}` 同語義的凍結，關掉角色 tick 與臉部時鐘。之後在 Studio 做任何前後對照的人都會需要它；沒有的話，計數只會量到雜訊。
   - **2026-12-02 這一串的靜默失敗**：每一次都是工具回了「沒事」或什麼都沒回，結論卻建立在上面。
     - MCP release exe 把含空白的指令在空白處切開，HideParts、`ok.ReaderScreen resources`、`ok.ForgeAlphaDepth 1` 都沒送出（下一條）。
     - overlay 掛上了，`FKKStreamSceneProxy` 卻不畫（上面）。
