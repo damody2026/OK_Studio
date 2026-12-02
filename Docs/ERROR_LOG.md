@@ -121,7 +121,14 @@
     - 在群眾房間本身確認（`run_crowd_room100.lua --editor --cards <只有 C016、C056> --follow C016`）：C016 的裙子從背後看是近黑、只剩紫邊，原作是整片紫，和讀卡器「關」的樣子一致（`Saved/Crowd/Room100-20261202T122518/report.png`）。
       - 這次用的是完整部件：2 個角色 332 個 mesh draw command，log 沒有低模。
     - 收緊的估算：100 張卡在讀卡器實際掛上的深度 pass 是 283 個（46 張卡有，最多 16，平均 2.83）。取代先前的 100～250 與 340。
-    - 坑：F 最新的 stage `StudioBreedReg1128g` 是 Studio 回歸用的，沒有 StreetSocial 地圖。群眾房間用它會 `Failed to enter /Game/Scenes/StreetSocial/StreetSocial`，然後一直空等（第一次佔 slot 19 分鐘沒起來就是這個）。要用 `--editor`。
+    - 真實的 100 隻配置再跑一次（`--editor --follow C016`，100 張卡，`Saved/Crowd/Room100-20261202T123058/report.png`）：C016 在人群裡的裙子一樣是近黑。缺陷在真實配置下成立。
+    - LOD／低模：
+      - 群眾的網格沒有隨距離切換的 LOD。`OKCrowdRuntimeScene.cpp` 裡隨距離的只有描邊（第 111 行，超過距離不畫描邊殼）。
+      - 網格縮減 `OKReduceRuntimeMeshesAsync` 每個角色都做，不看角色數與距離：衣服 15000、頭髮 30000；`-CrowdLowPolyRules` 時是 30000／30000。
+      - 所以 2 隻與 100 隻用的是同一份縮減後的幾何，而縮減後內外兩層仍在（暗裙就是證據）。
+    - 坑（「工具沒出聲、結論建立在上面」那一族，今晚第七次）：F 最新的 stage `StudioBreedReg1128g` 是 Studio 回歸用的，沒有 StreetSocial 地圖。
+      - 群眾房間用它時，log 有 `Failed to enter /Game/Scenes/StreetSocial/StreetSocial`，但啟動腳本不報錯，只是一直空等（第一次佔 slot 19 分鐘沒起來就是這個）。
+      - 要用 `--editor`。
   - **2026-12-02 這一串的靜默失敗**：每一次都是工具回了「沒事」或什麼都沒回，結論卻建立在上面。
     - MCP release exe 把含空白的指令在空白處切開，HideParts、`ok.ReaderScreen resources`、`ok.ForgeAlphaDepth 1` 都沒送出（下一條）。
     - overlay 掛上了，`FKKStreamSceneProxy` 卻不畫（上面）。
