@@ -11,7 +11,7 @@ mod reader;
 mod studio;
 mod watchdog;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine;
 use game::Game;
 use rmcp::{ServerHandler, ServiceExt, model::*, service::{RequestContext, RoleServer}};
@@ -69,7 +69,7 @@ fn street_tools() -> Value {
         t("game_trace_stop", "Stop the trace being recorded (Trace.Stop); returns the file.", json!({}), &[]),
         t("image_stats", "How bright a screenshot is (a lighting check: blown-out white, crushed black): mean luma 0..255 and the shares of pixels at 250+ and at 10 or under, over region [x0, y0, x1, y1] in fractions of the image (default [0.19, 0, 0.77, 0.72]: the 3D view between the minimap, the side panel and the dialogue box).",
           json!({"file": {"type": "string"}, "region": {"type": "array", "items": {"type": "number"}}}), &["file"]),
-        t("image_diff", "Where two screenshots of the same view differ most (\"something that should be there is gone\": a pupil, an eye, a part — a small area changing a lot while the whole picture barely moves, which whole-image brightness checks miss): the luma difference in block x block tiles (default 24), the worst tile's mean |diff| and its corner, the pixels that changed by more than 80, and the whole image's mean |diff|. crop: also write a side-by-side PNG (a | b, 240x240 around the worst tile, scaled 2x, tile outlined) there.",
+        t("image_diff", "Where two screenshots of the same view differ most (\"something that should be there is gone\": a pupil, an eye, a part ??a small area changing a lot while the whole picture barely moves, which whole-image brightness checks miss): the luma difference in block x block tiles (default 24), the worst tile's mean |diff| and its corner, the pixels that changed by more than 80, and the whole image's mean |diff|. crop: also write a side-by-side PNG (a | b, 240x240 around the worst tile, scaled 2x, tile outlined) there.",
           json!({"a": {"type": "string"}, "b": {"type": "string"}, "block": {"type": "integer"}, "crop": {"type": "string"}}), &["a", "b"]),
         t("game_call", "Any other control endpoint, POST with a JSON body (GET when body is omitted): /saves {op: open|save|load|new, slot}, /rules {action: status|reload|eval, request}, /mind {action}, /song {action, girl}, /money {amount}, /cursor {on}, /summon {slots}, /locale {lang, region}, /menu, /camera {actor, bone, yaw, pitch, distance}, /mic {ignore}, /navigate {stop: true}, /bluff {do, cards}, \
 /fps (frame times), /private {girl | off} and /hscene {kind, pose, speed, orbit, ...} (use the hscene tool), /inspect, /stat, /pregnancy, /render {style}, \
@@ -105,7 +105,7 @@ fn summary(st: &Value, girls: usize) -> String {
         s(&a["outing_place"]), s(&a["nav_girl"]), s(&a["nav_name"])));
     out.push(format!("talk open={} busy={} her: {}", s(&f["open"]), s(&f["busy"]), s(&f["caption_her"])));
     let list = |key: &str| -> String {
-        st[key].as_array().map(|v| v.iter().map(|d| format!("{}{} {}", if d["for_her"] == true { "她:" } else { "他:" }, s(&d["name"]),
+        st[key].as_array().map(|v| v.iter().map(|d| format!("{}{} {}", if d["for_her"] == true { "憟?" } else { "隞?" }, s(&d["name"]),
             d["percent"].as_f64().map(|x| format!("{x:.0}%")).unwrap_or_default())).collect::<Vec<_>>().join(", ")).unwrap_or_default()
     };
     let (cart, table) = (list("cart"), list("table"));
@@ -591,7 +591,7 @@ async fn main() -> Result<()> {
         // ok-game-mcp call TOOL [JSON]: the same tools from a shell (scripts, or a session without the MCP loaded).
         let name = argv.get(2).context("call TOOL [JSON] | call TOOL --describe | call --list")?.clone();
         // Asking what a tool takes must never run it. Without this, the only way to ask was to call it with a made-up
-        // field and read the error — and a tool that ignores unknown fields answers that by doing its job (2026-11-19:
+        // field and read the error ??and a tool that ignores unknown fields answers that by doing its job (2026-11-19:
         // `reader_launch {"help":true}` started a card reader inside someone else's exclusive measurement).
         let describe = argv.iter().any(|x| x == "--describe" || x == "--schema");
         if name == "--list" || describe || name == "--describe" || name == "--schema" {
@@ -604,9 +604,17 @@ async fn main() -> Result<()> {
             return Ok(());
         }
         let args: Value = call_json_arg(&argv)?;
-        let r = tokio::task::spawn_blocking(move || run(&game, &name, &args)).await??;
+        let tool = name.clone();
+        let r = tokio::task::spawn_blocking(move || run(&game, &tool, &args)).await??;
         for c in r["content"].as_array().into_iter().flatten() {
             if c["type"] == "text" { println!("{}", s(&c["text"])); } else { println!("[{} {} bytes]", s(&c["type"]), c["data"].as_str().map(str::len).unwrap_or(0)); }
+        }
+        // A reply the tool marked as an error is a failed call: exit 1, not 0. Without this a refused command
+        // (`studio_cmd` with an id the studio does not know: {"ok": false}) printed its error and exited 0, and a
+        // script that only looked at the exit code took it for done (2026-12-02).
+        if call_failed(&r) {
+            eprintln!("Error: {name} answered with an error (above)");
+            std::process::exit(1);
         }
         return Ok(());
     }
@@ -621,10 +629,33 @@ async fn main() -> Result<()> {
 /// that discarded the output never knew the command did not run (2026-12-02, C056: three rounds of "HideParts does
 /// nothing"). A JSON value never has two spaces in a row outside a string, and inside one PowerShell only ever splits
 /// at the one space it found, so joining with one space puts it back.
+/// Whether `call` must exit non-zero: the tool marked its reply `isError`.
+fn call_failed(r: &Value) -> bool {
+    r["isError"] == true
+}
+
 fn call_json_arg(argv: &[String]) -> Result<Value> {
     let parts: Vec<&str> = argv.iter().skip(3).map(String::as_str).filter(|a| *a != "--describe" && *a != "--schema").collect();
     if parts.is_empty() { return Ok(json!({})); }
-    Ok(serde_json::from_str(&parts.join(" "))?)
+    // `@file`: the JSON from a file, which no shell rewrites (the one way that works the same from every shell).
+    let joined = parts.join(" ");
+    let text = match joined.strip_prefix('@') {
+        Some(path) => std::fs::read_to_string(path.trim()).with_context(|| format!("call: cannot read the JSON file {}", path.trim()))?,
+        None => joined,
+    };
+    let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| {
+        // Windows PowerShell 5.1 drops the inner quotes of '{"id":"x"}' on the way to an exe: the tool got {id:x}.
+        // Said so plainly, instead of serde's "key must be a string" that reads like a bug of ours (2026-12-02).
+        let stripped = text.trim_start().starts_with('{') && !text.contains('"') && text.contains(':');
+        if stripped {
+            anyhow!("call: the JSON arrived without its quotes ({text}): Windows PowerShell 5.1 drops the inner \" of \
+                     '{{\"k\":\"v\"}}'. Write '{{\\\"k\\\":\\\"v\\\"}}', or put the JSON in a file and pass @file. ({e})")
+        } else {
+            anyhow!("call: the JSON does not parse ({e}): {text}")
+        }
+    })?;
+    if !v.is_object() { bail!("call: the arguments must be a JSON object, got {text}"); }
+    Ok(v)
 }
 
 #[cfg(test)]
@@ -641,6 +672,32 @@ mod call_arg_tests {
         assert_eq!(call_json_arg(&whole).unwrap()["command"], "ok.Debug.DumpParts");
         let none: Vec<String> = ["ok-game-mcp", "call", "state"].iter().map(|s| s.to_string()).collect();
         assert_eq!(call_json_arg(&none).unwrap(), json!({}));
+    }
+
+    /// Arguments that cannot reach the tool are an error, never an empty call: the quotes PowerShell 5.1 strips,
+    /// a cut-off JSON, a non-object. `@file` reads the JSON from a file. Reverse: make call_json_arg return
+    /// `Ok(json!({}))` on a parse error and every assert_err here fails.
+    #[test]
+    fn arguments_that_cannot_be_delivered_are_errors() {
+        let argv = |a: &str| -> Vec<String> { vec!["ok-game-mcp".into(), "call".into(), "studio_cmd".into(), a.into()] };
+        let e = call_json_arg(&argv("{id:chara.pause,arg:true}")).unwrap_err().to_string();
+        assert!(e.contains("PowerShell 5.1") && e.contains("@file"), "{e}");
+        assert!(call_json_arg(&argv("{\"id\":\"chara.pause\",\"arg\":")).is_err());
+        assert!(call_json_arg(&argv("[1,2]")).is_err());
+        let file = std::env::temp_dir().join(format!("ok-game-mcp-call-{}.json", std::process::id()));
+        std::fs::write(&file, "\u{feff}{\"id\":\"chara.pause\",\"arg\":\"a b\"}").unwrap();
+        let v = call_json_arg(&argv(&format!("@{}", file.display()))).unwrap();
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(v["arg"], "a b");
+        assert!(call_json_arg(&argv("@Z:/no/such/file.json")).is_err());
+    }
+
+    /// A refused command exits non-zero: the reply studio.rs builds for {"ok": false} is a failed call.
+    /// Reverse: make call_failed return false and this fails.
+    #[test]
+    fn a_refused_command_is_a_failed_call() {
+        assert!(call_failed(&crate::studio::reply_for_test("cmd", json!({"ok": false, "error": "command failed or unknown: x"}))));
+        assert!(!call_failed(&crate::studio::reply_for_test("cmd", json!({"ok": true}))));
     }
 }
 

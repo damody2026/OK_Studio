@@ -400,6 +400,11 @@ fn check(name: &str, a: &Value) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+pub(crate) fn reply_for_test(op: &str, r: Value) -> Value {
+    reply(op, r)
+}
+
 fn reply(op: &str, r: Value) -> Value {
     let text = serde_json::to_string_pretty(&r).unwrap_or_default();
     if r["ok"] == true {

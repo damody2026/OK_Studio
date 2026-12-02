@@ -102,7 +102,7 @@
           - 驗收（`studio_min/min2.okscene`，`r.DepthOfFieldQuality 0`，同設定隔 5 秒連拍）：凍結時天空以下 **0 px 不同**（連 1 階的差都沒有）；恢復後同樣連拍 18,980 px（>30）。圖在 `Saved/Reports/yvonne-20261130/studio_freeze/`（v4_frozen_a／b、v4_resumed_a／b）。
           - 剩下會動的只有天空的雲（整張 840 px、最大差 59），那是場景的天空，不是角色；比對時裁掉天空或用沒有雲的天空。
           - 凍結中做的編輯要恢復後才顯示；凍結中載入或換動作而重開 tick 的角色不會被再關一次。
-          - 坑：用 `ok-game-mcp.exe call studio_cmd '<JSON>'` 從 PowerShell 送參數時 arg 沒送到（狀態沒變），`call studio_capture` 也沒寫出檔案；直接走 MCP 工具才對。這台的 release exe 可能還沒含 `a8abcffcd` 的修正，待重建後再驗。
+          - 坑：用 `ok-game-mcp.exe call studio_cmd '<JSON>'` 從 PowerShell 送參數時 arg 沒送到（狀態沒變），`call studio_capture` 也沒寫出檔案；直接走 MCP 工具才對。這台的 release exe 可能還沒含 `a8abcffcd` 的修正，待重建後再驗。（2026-12-02 已重建並實測，原因與修正見本檔末「`ok-game-mcp call` 參數送不到卻結束碼 0」。）
   - **收尾小結（讀卡器、OK Studio、1 對 1／H）**：
     - 讀卡器：100 張凍結回歸，14 張有明顯變化，差 1,000 以上的 9 張逐張對照原作 `.graded`，全部是修好，沒有一張變壞。代價在雜訊內（GPU 3.67 對 3.66 ms，沒有新貼圖）。
     - OK Studio：`d8cad351c` 之後才在範圍內。目視判為修好；72 個 pass 的代價在這個場景量不出來（不等於沒有）。
@@ -9623,13 +9623,35 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 - 结论：两条路答案一致，都是「没装」。这台的原作没有提供这个 GUID 的 mod，替身是对的行为。
   已写进卡片资料夹旁的 `STAND_INS.README.md`（本机，卡片资料夹不进版控），从「不明替身」改成「已知缺件」。
 - 冷开基准（同日，`card_open_baseline.lua -Compare latest`，对 `142426dc4`）：work from scratch 512 → 514（+2）。
-  时间 9.01 → 6.51 s 不可比：两次的机器负载不同（32% 对 19%，当时 C 组的 Unreal 在跑）。要比时间得两个版本交替跑。- **改成默认开（协调者同日决定）**：`OK_CROWD_ALPHA_DEPTH` 不设就开，`=0` 才关。理由：这是看得见的正确性修复（C016 的裙子回到整片紫、C083 的纱保住、画面不再取决于绘制顺序），代价帧平均 +2.9%，5.7 ms 离 120 FPS 的 8.33 ms 还很远。
+  时间 9.01 → 6.51 s 不可比：两次的机器负载不同（32% 对 19%，当时 C 组的 Unreal 在跑）。要比时间得两个版本交替跑。
+- **改成默认开（协调者同日决定）**：`OK_CROWD_ALPHA_DEPTH` 不设就开，`=0` 才关。理由：这是看得见的正确性修复（C016 的裙子回到整片紫、C083 的纱保住、画面不再取决于绘制顺序），代价帧平均 +2.9%，5.7 ms 离 120 FPS 的 8.33 ms 还很远。
   - **这些数字只在这台开发机量过**。使用者的目标机是 16 GB RAM／8 GB VRAM，**低规机未量**，别把 2.9% 当成哪里都成立。
   - **退路**：低规机吃不消时设 `OK_CROWD_ALPHA_DEPTH=0` 关掉（目前只有这个环境变数，没有 cvar）。
-  - 验证：不设环境变数，100 个角色都挂上、draw 5619（`Room100-20261202T145914`）；设 `=0`，0 个、draw 5389（`150110`）。- **更正（同日）**：我（f-yvonne）在回报里说 `c6c9937de`（树扫描的 `MigrateAll`）「不是这个 session 做的」，这是错的。那一刀就是这个 session 早先做的，也由我回报过（验证行以 `a8abcffcd` 补记），C092 这次调查的起点正是它的结果。
+  - 验证：不设环境变数，100 个角色都挂上、draw 5619（`Room100-20261202T145914`）；设 `=0`，0 个、draw 5389（`150110`）。
+- **更正（同日）**：我（f-yvonne）在回报里说 `c6c9937de`（树扫描的 `MigrateAll`）「不是这个 session 做的」，这是错的。那一刀就是这个 session 早先做的，也由我回报过（验证行以 `a8abcffcd` 补记），C092 这次调查的起点正是它的结果。
   原因：session 很长，上下文被摘要过，早先做过的事没有留在摘要里，我凭记忆回答了。
-  **提交归属以 `git log` 与 session 的完整记录为准，不要凭记忆。**- **即时开关 `ok.Crowd.AlphaDepth`（同日，协调者要求「MCP 读得到也改得到」）**：只有环境变量时，要切就得重开游戏，低规机上没法当场关，A／B 每组也得重开。
+  **提交归属以 `git log` 与 session 的完整记录为准，不要凭记忆。**
+- **即时开关 `ok.Crowd.AlphaDepth`（同日，协调者要求「MCP 读得到也改得到」）**：只有环境变量时，要切就得重开游戏，低规机上没法当场关，A／B 每组也得重开。
   - 做法：深度段永远建出来，cvar 每帧决定显示或隐藏（`ShowMaterialSection`，和描边壳按距离切换同一个机制，一帧最多切 16 个角色）。
   - `OK_CROWD_ALPHA_DEPTH` 只决定起始值（`=0` 起步为关），之后不再盖过 cvar（读卡器的环境变量曾永久盖过 cvar，开关对拍成了开对开）。
   - MCP：`game_exec "ok.Crowd.AlphaDepth 0"`／`1` 改，`game_exec "ok.Crowd.AlphaDepth"` 读。
   - 验证（同一次执行，`--cases`）：`1 → 0 → 1`，draw 5619 → 5389 → 5619（`Room100-20261202T152352`）；`OK_CROWD_ALPHA_DEPTH=0` 起步 5389，当场设 `1` 后 5619（`152648`）。这两次 GPU 数字有别的负载，不采用。
+
+## 2026-12-02 `ok-game-mcp call` 參數送不到卻結束碼 0（F 組，f-yvonne）
+
+- **症狀**：從 PowerShell 跑 `ok-game-mcp.exe call studio_cmd '<JSON>'`，arg 沒送到、狀態沒變；`call studio_capture` 也沒寫出檔案；腳本只看結束碼，以為做完了。
+- **原因有三個**：
+  1. F 的 release exe 是 11-30 21:44 建的，比 `a8abcffcd`（把 PowerShell 5.1 在空白處拆開的 JSON 接回去）舊。它被執行中的 MCP server 鎖住，`cargo build` 刪不掉，沒有人重建。
+  2. PowerShell 5.1 呼叫原生程式時會吃掉 `'{"k":"v"}'` 裡的雙引號，工具收到的是 `{k:v}`，只回一句看不懂的 serde 錯誤 `key must be a string`。
+  3. 工具自己回 `isError: true` 時（例如 Studio 不認得的 `studio_cmd` id：`{"ok": false}`），`call` 只把錯誤印出來，結束碼照樣是 0。
+- **修正**：
+  - 執行中的 exe 先改名（`ok-game-mcp.exe.old-20261130`，Windows 允許改名執行中的檔案），再建；不停任何程式。執行中的 MCP server 下次重開才換新版。
+  - `call_json_arg`：引號被吃掉時明講「PowerShell 5.1 吃掉了內層的 `"`」，並給出兩種寫法：`\"`，或把 JSON 放進檔案、傳 `@檔案`（任何 shell 都一樣，也接受 BOM）。截斷的 JSON、不是物件的 JSON 也會報錯。
+  - `call` 遇到 `isError` 時印到 stderr，並以結束碼 1 結束。
+- **反面測試**：`call_arg_tests::arguments_that_cannot_be_delivered_are_errors`（把解析失敗改成回 `{}` 就失敗）、`a_refused_command_is_a_failed_call`（把 `call_failed` 改成恆回 false 就失敗），兩個都實際改壞跑過。
+- **實測**（新 exe，Studio pid 72312、讀卡器 pid 39996）：
+  - `studio_cmd chara.pause` 的 arg `"true"`／`"false"` 都送到了：`preview_ticking` 依序是 true → false → true，結束碼 0。
+  - 不認得的 id `chara.no_such_cmd`：結束碼 1，並印出 `command failed or unknown`。
+  - `studio_capture` 的路徑帶空白（`F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\call path\cap one.png`）：`@檔案` 與 `\"` 兩種寫法都寫出了檔案，回報路徑與實際檔案一致。對同一路徑再拍一次：結束碼 1，並回 `file exists (never overwritten)`。
+  - `reader_call cards` 的 query 帶空白：`C00` 回 3 張，`C00 zz` 與 `zz C00` 回 0 張。只送到空白前的 `C00` 的話會是 3 張，所以整串都送到了。
+  - 不認得的 reader 動作、壞 JSON、不認得的欄位、目標沒在跑：結束碼都是 1。
