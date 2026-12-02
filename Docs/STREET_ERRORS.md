@@ -2431,3 +2431,19 @@
   - 改前，stage conq1202wordsA：`game_goto 6` → `早濑优香在女生宿舍楼上的寝室，男生不能上去，现在见不到她；等她下楼再来。`；`game_goto 2` 一路 `Street navigation: into girls_dorm …`，停在 (92717,40025)，就是 `bed1_01`（92725,39846,1200）旁邊。雷電 `clip=facility_sleep`，右欄有「在这张床睡觉（睡到隔天早上）」。
   - 改後，stage conq1202dormA：`Street sleep: actor 1 sleeps in girls_dorm bed2_02 (floor 2, girls' room 1)` … `actor 10 … bed2_11 (floor 2, girls' room 1)`，十人都在寢室。`game_goto 6` 與 `game_goto 2` 都回 `…在女生宿舍楼上的寝室，男生不能上去，现在见不到她；等她下楼再来。`
 - **教訓**：規則對、程式也有讀，資料一放錯就會在同一棟樓裡自相矛盾。規則要寫成一個函數，讓分配位置的地方也用它，不能只放在擋人的地方。
+## 2026-12-02：旁白說安可對戶外「興致不高」，她卻開心地說「在這座島散步吧」（攻略清單第 9 條）；第 16 條補守門
+
+- **哪一種不符：兩邊讀的是同一份檔案，卻用在不同的東西上。** 旁白由規則答案的 `mood` 決定（`resolve_branch`，talk.rs：`d.topic = said_topic(...)`、`d.mood = topic_mood(...)`），讀的是她說出口那句的話題，所以是「戶外 → 她不喜歡」。但選哪一句的 `her_weights` 只按分支的話題（`branch_topic`）調整成敗機率，從沒看成功那句本身講什麼。性格 8 的台詞是安可、優香、三月七共用的：k17 問「有什麼熱衷的事情嗎？」，成功回答有兩句，r18「嗯～，在這座島散步吧」（戶外）和 r19「跟誰聊天吧」。原作比重 20,40,40。第二輪 log：`branch=p8_s0_Talk_c0_k17 node=p8_r18_daily role=success roll=9 reason=attribute_weights:15,31,54 chance=46.2 topic=0 disliked`。
+- **改法（讀同一個來源）**：成功台詞的 `said_topic`（就是旁白用的那個）是她討厭的類別時，比重歸 0，兩邊不可能再對不上。整個分支都在講她討厭的話題時，就會落到她不感興趣的回答，旁白也照實說。
+  - 取捨：原本「討厭的話題也保底 35% 會成功」（`talk.toml [odds] floor`，測試 `…never_below_the_floor`）正是造成「成功卻興致不高」的原因，所以改為不給開心的回答。保底仍適用於害羞等其他原因。話題之間的一般台詞照樣加好感，不會卡在 +0。
+- **守門**：`cargo test --test topic_mood`
+  - 以 RuntimeV5 實際目錄、十份女角檔案 × 40 個性格 × 三階段 × 日常／戀愛：成功回答不會配上「興致不高」。
+  - 安可（性格 8、討厭戶外）2000 個 seed 不再說散步。
+  - 反面拿掉遮罩 → FAILED：342 個情境（第一筆 `Raiden（性格 8，stranger，daily）"p8_s0_Talk_c0_k17" → "p8_r18_daily"：成功回答卻「興致不高」（話題 0）`），安可 999 次裡 210 次說散步。
+  - 先只看「台詞自己的話題」時，還剩 13 例，都是 `talk.toml [branch_topics]` 的分支（台詞沒有話題，靠分支決定）。所以改用 `said_topic`，跟旁白同一個來源。
+- **遊戲內**：
+  - 改前，第二輪 Play-20261202T101700：`p8_r18_daily role=success … 15,31,54 … topic=0 disliked`，旁白「说到户外活动，安可显得兴致不高」。
+  - 改後，stage conq1202topicA，沙盒 conqc7probe 新遊戲、初識的安可：k17 三次都是 `reason=attribute_weights:0,35,65 chance=35.0 topic=0 disliked`，散步那句（index 0）比重 0。三次都抽到 `p8_r20_daily`「……換個話題比較好吧」配「興致不高」。
+- **重現時發現的事（要記住）**：沙盒啟動時會把 `Tools/ok-rules/target/release/ok_rules.dll` 複製到 `Saved/StreetSocial/Sandbox/<名稱>/ok-rules/`，用的不是 stage 裡那份。我用舊 stage（conq1202dormA）跑「改前」，載入的卻是剛 cargo 建好的新規則（19:00:36），比重已是 `0,35,65`。所以那兩次不算改前，改前只採用第二輪的 log。**規則（Rust）改動的改前證據，要在 cargo build 之前跑。**
+- **另一個錯**：重現時先用了沙盒名 `cut7`。那個名字已經有存檔（11-16 的資料，今天 02:56 也有寫入），開了約一分鐘，自動存檔覆寫了它的 `Saves/auto` 與 `relationships.json`（遊戲留有 `.bak`）。之後改用確定不存在的 `conqc7probe`。開沙盒前要先 `Test-Path` 確認名字沒人用過。
+- **第 16 條守門**：沉默的四件事（計時、扣分、催話、離開）抽成 `OKStreetSilenceStep`，行為與 `7bc925fe4` 相同；另外已經要離開時，沒有 AI 也不再離開。Spec `OpenKoikatsu.StreetSocial.SilenceWithoutAi` 通過。反面讓沒有 AI 時照常計時 → FAIL，分別列出計時、扣分、催話、離開，以及散步 90 秒，共五條。改後遊戲 log 沒有 `Free talk live: silent`。
