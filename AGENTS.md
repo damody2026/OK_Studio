@@ -74,6 +74,10 @@
   scene time 的東西，跨過暫停的長句就會多出那段暫停（2026-12-02：街區「沒語音的句子有一半比公式多等
   約 2 秒」整個是這樣來的，公式本身沒有第二條分支；log 改成印 scene 秒才看到真正的缺陷——公式到了就
   換她的句子，他的語音其實還在播）。
+  **「改前」的證據要在重建之前取**：街區沙盒啟動時會把 `Tools/ok-rules/target/release/ok_rules.dll` 複製
+  進沙盒，用的不是 stage 裡那一份，所以 `cargo build` 之後再拿舊 stage 跑出來的「改前」其實已經是改後
+  （2026-12-02：比重早就是 `0,35,65`，那兩次全部作廢，只剩上一輪留下的 log 可用）。另外沙盒名要挑確定
+  不存在的：沿用別人用過的名字，自動存檔一分鐘內就會覆寫它的 `Saves/auto` 與 `relationships.json`。
 - **共用工作樹**：其他 session 可能同時改同一批檔案，只提交自己的 hunk。
 - **不能讓別組編譯失敗**：C／E／F 三組共用 `Tools/ok-extract`、`Tools/ok-rules`、`Plugins/`、`Source/`，任何一組的改動讓另一組編譯或連結失敗都是重大 bug，最優先修。改到這些共用程式碼（含 `Cargo.toml`／`Cargo.lock`、`.Build.cs`）的提交，提交前除了 `cargo check`（Rust 另跑 `--no-default-features`，那是 `build-release.cmd` 給 Unreal 的版本），還要實際建置會連結它的 Unreal 目標（遊戲 `OpenKoikatsu` Development 與編輯器）並確認連結成功。
 - **開卡不做每張卡的快取、不讀整棵 mods 樹**（使用者的硬規定，[Docs/CARD_OPEN_PERF_20261117.md](Docs/CARD_OPEN_PERF_20261117.md) 第十節）：開卡永遠是冷讀取，效能要從冷讀取本身省；卡片沒錄到的 mod 答案走基礎庫的 `mods_index.db` 點查詢，不去掃全部 zipmod。共用資源的快取可以，不行的是針對每張卡的快取。
