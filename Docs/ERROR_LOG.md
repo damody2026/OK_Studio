@@ -109,6 +109,15 @@
     - **剩下的限制**：H 場景裡被換成 `_Bias` 的那 7 個部件不畫深度 pass，照 H 場景自己的 bias 疊層，和 2026-12-02 前一樣。
       - 深度 parent 沒有那個 offset，直接借給 `_Bias` 變體會和它錯位。要涵蓋就得另做帶 bias 的深度 parent，這次不做。
     - 街區的互動、接觸走的也是 `OKInteractionMode`／`OKHScene`，同一條路，沒有另外驗。
+  - **群眾（百人房間）：缺陷在群眾裡確實存在，而且看得出來。還沒接，等協調者決定。**
+    - 群眾走自己的渲染器（`OKCrowdRuntimeScene`／`KKRuntimeMaterial`，按材質合批），接不上 `SetOverlayMaterial`。
+    - 用讀卡器冻结的開／關圖縮到群眾的螢幕尺寸（角色高約 110 px 與 70 px，以 12-01 那張百人房間截圖量）：差異沒被平均掉。
+      - 例：C016 566／218 px，最大單像素差 556。
+      - C016 的黑裙／紫裙一眼看得出來（`alpha_depth_reg/frozen_all/crowd_size_C016_C056.png`）。
+    - 在群眾房間本身確認（`run_crowd_room100.lua --editor --cards <只有 C016、C056> --follow C016`）：C016 的裙子從背後看是近黑、只剩紫邊，原作是整片紫，和讀卡器「關」的樣子一致（`Saved/Crowd/Room100-20261202T122518/report.png`）。
+      - 這次用的是完整部件：2 個角色 332 個 mesh draw command，log 沒有低模。
+    - 收緊的估算：100 張卡在讀卡器實際掛上的深度 pass 是 283 個（46 張卡有，最多 16，平均 2.83）。取代先前的 100～250 與 340。
+    - 坑：F 最新的 stage `StudioBreedReg1128g` 是 Studio 回歸用的，沒有 StreetSocial 地圖。群眾房間用它會 `Failed to enter /Game/Scenes/StreetSocial/StreetSocial`，然後一直空等（第一次佔 slot 19 分鐘沒起來就是這個）。要用 `--editor`。
   - **2026-12-02 這一串的靜默失敗**：每一次都是工具回了「沒事」或什麼都沒回，結論卻建立在上面。
     - MCP release exe 把含空白的指令在空白處切開，HideParts、`ok.ReaderScreen resources`、`ok.ForgeAlphaDepth 1` 都沒送出（下一條）。
     - overlay 掛上了，`FKKStreamSceneProxy` 卻不畫（上面）。
