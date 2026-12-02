@@ -9628,4 +9628,8 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
   - **退路**：低规机吃不消时设 `OK_CROWD_ALPHA_DEPTH=0` 关掉（目前只有这个环境变数，没有 cvar）。
   - 验证：不设环境变数，100 个角色都挂上、draw 5619（`Room100-20261202T145914`）；设 `=0`，0 个、draw 5389（`150110`）。- **更正（同日）**：我（f-yvonne）在回报里说 `c6c9937de`（树扫描的 `MigrateAll`）「不是这个 session 做的」，这是错的。那一刀就是这个 session 早先做的，也由我回报过（验证行以 `a8abcffcd` 补记），C092 这次调查的起点正是它的结果。
   原因：session 很长，上下文被摘要过，早先做过的事没有留在摘要里，我凭记忆回答了。
-  **提交归属以 `git log` 与 session 的完整记录为准，不要凭记忆。**
+  **提交归属以 `git log` 与 session 的完整记录为准，不要凭记忆。**- **即时开关 `ok.Crowd.AlphaDepth`（同日，协调者要求「MCP 读得到也改得到」）**：只有环境变量时，要切就得重开游戏，低规机上没法当场关，A／B 每组也得重开。
+  - 做法：深度段永远建出来，cvar 每帧决定显示或隐藏（`ShowMaterialSection`，和描边壳按距离切换同一个机制，一帧最多切 16 个角色）。
+  - `OK_CROWD_ALPHA_DEPTH` 只决定起始值（`=0` 起步为关），之后不再盖过 cvar（读卡器的环境变量曾永久盖过 cvar，开关对拍成了开对开）。
+  - MCP：`game_exec "ok.Crowd.AlphaDepth 0"`／`1` 改，`game_exec "ok.Crowd.AlphaDepth"` 读。
+  - 验证（同一次执行，`--cases`）：`1 → 0 → 1`，draw 5619 → 5389 → 5619（`Room100-20261202T152352`）；`OK_CROWD_ALPHA_DEPTH=0` 起步 5389，当场设 `1` 后 5619（`152648`）。这两次 GPU 数字有别的负载，不采用。
