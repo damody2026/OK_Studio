@@ -9918,3 +9918,33 @@ CLI    : zipbranch ab=chara/nashi/ns_Babydoll.unity3d data=p_o_top_Babydoll_op b
 **每次查詢當下的 `mounted_pack_identity()`** 與它是不是快取命中，看那三次 None 的來源是不是
 「某次在別的 pack（或無 pack）底下查出來並存進快取」。在證實之前**不要**去改快取鍵——
 這條路上已經有五個被反面測試否掉的假設了。
+
+## 2026-12-02 C-4：跨卡的快取污染否掉了（兩次開卡的判定實驗）
+
+上一條把嫌疑指向 `ZIP_AB_CACHE` 的鍵沒帶卡片 pack，並推測是「讀卡器一個行程挂過好幾張卡，
+前一張的答案被後一張拿去用」。**這個版本的假設被實驗否掉了。**
+
+判準（實驗前就定好）：只有實驗 2 會問，才算坐實跨卡污染；兩次都問，假設否掉。
+
+| 實驗 | 走法 | log | 結果 |
+|---|---|---|---|
+| 1 | 全新行程，**第一張也是唯一一張**開 C000 → 直接進 1 對 1 | `20261202-200202-0f6e9298.log:3549` | **問了**（1 次 unanswered，3 個 strict gap backtrace） |
+| 2 | 全新行程，先開 `StreetHeroines/alice.png`，再開 C000 → 進 1 對 1 | `20261202-200405-729a0d3e.log:4339` | **問了**（1 次 unanswered，2 個 strict gap backtrace） |
+
+兩次都問，所以**不是跨卡**：一個行程裡只開過 C000 一張卡，它照樣問。
+（兩次的 backtrace 都一樣：`accessory_bundle_shared` → `override_bundle_with_source` →
+`tree_answers::unanswered`，`own pack scope: true`。實驗 1 的第三個 backtrace 是從
+`meshes_for_accessory_entry` 進來的，前兩個從 `prefetch_entries`。）
+
+**還活著的版本（還沒證實）：不是跨卡，是同一張卡裡跨「有沒有挂 pack」。**
+上一輪的 `OK_ENTRY_TRACE` 量測顯示，讀卡器裡**第一次**查 Babydoll 那個 zipmod
+（`20261202-195214-47e8e24f.log:3600`，11:53:02.015）發生在 1 對 1 的**服裝規則那一趟**還在跑的時候，
+而那一趟走的是 `ok_clothing_transition` → `clothing_rules::load` → `native()`，
+**沒有 `mount_card_pack`**。那條路徑是卡自己 `okLc` overlay 供的虛擬路徑，沒挂 pack 時當然讀不到，
+於是 `None` 被存進 `ZIP_AB_CACHE`（鍵只有 `(zipmod 路徑, 想要的 ab)`）；
+之後衣櫃開 outfit 2 挂著 pack 來查同一個鍵，拿到的是那個 `None`。
+CLI 沒有服裝規則那一趟，所以快取乾淨。
+
+要證實這一版，下一步是讓 trace 印出**每次查詢當下的 `mounted_pack_identity()` 與是否快取命中**，
+看那幾次 `None` 是不是「在沒有 pack 的情況下算出來並存起來的」。還沒證實之前不要動快取鍵。
+另外還沒解釋：為什麼偏偏是 Babydoll，而同一趟裡的 `ns_mizugi`／`panties_pack` 都正常。
