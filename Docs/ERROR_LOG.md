@@ -9574,7 +9574,7 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
   - C016：同一帧，开是整片紫，关回近黑（`132632`／`132839`）。反面测试成立。
   - C083 的头纱：开着时还在、仍然半透明（`133045`，对照单一 masked 那次的 `130220`）。
   - GPU：**未量**。这几次同时有别组的 Unreal 在跑，数字不用；等机器只剩一个 Unreal 时再量，量完才决定要不要默认开。
-- **按「半透明 texel 占比」分流（协调者同日的方案），资料分不出两群。**
+- **按「半透明 texel 占比」分流（协调者同日的方案）：连续分布，无法用占比分流。定案是第二趟（`a31193346`）。**
   - 计数：`session.rs` 的 `print_main_alpha_verdicts`（原作卡，`OK_ALPHA_GAME=D:\KoikatuSunshinezz`），100 张群众卡的第 0 套，
     每个混合部件（`_OKNativeAlphaDepth`=1）取「采到的 texel 里 0<a<255 的比例」，main alpha 与开着的 mask 通道取最大。
     完全透明（a=0）不算软：masked clip 丢掉它和混合的结果一样。原始输出与 CSV 在 `Saved/Reports/yvonne-20261130/alpha_soft_100/`。
@@ -9584,10 +9584,14 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
     **C027 网袜 39.5%**、`cf_O_eyeline_kage` 22 个分布在 3.1%～20%。
     - C016 的裙子和眼线阴影落在同一段：任何能收到裙子的门槛（≥3.2%）都会把几个 `eyeline_kage` 一起改成 masked。
     - 先前「整片消失」的是长纱（41%），短纱本来就不到 1%。
-  - 网袜一类大多是 0／255 二值（C056 的丝袜 0.16%），按这个定义算 masked 是对的；C027 那件是真的半透明（39.5%）。
+  - 丝袜／网袜多半是 0／255 二值（C056 的丝袜 0.16%），这一类走 masked 本来就不吃亏；C027 那件是真半透明（39.5%），是例外。
+    这解释了先前「单一 masked」为什么让 C027 整件消失，却没动到别人的丝袜。
 - **clip 用 254.5、不为 `_Cutoff` 另建 parent**（协调者决定）：main_alpha 在原作是混合不是 alphatest，`_Cutoff` 只决定半透明 texel 消失还是变实心，
   没有一个「正确的」cutoff；masked 只是近似，只在看不见的地方可接受，所以只该用在几乎全实心的部件上、用高 clip 只留实心。
-- 分流的程式（`_OKNativeAlphaSoft`、`OKForgeAlphaPartSoftShare`、`OK_CROWD_ALPHA_CUTOUT_MAX_SOFT`）写好、两个目标建过，因为门槛订不出来，没有提交，等协调者决定。- **第二趟每個 section 多出的那個 draw 是 velocity（ProfileGPU 證實，同日）**：固定鏡頭、`--cases` 跑 `ProfileGPU`，開／關逐列對照（`Room100-20261202T141104`／`141350`）。
+- 分流的程式（ok-extract 的 `_OKNativeAlphaSoft` 与升到 `native_alpha_opaque_v4` 的快取键、`OKForgeAlphaPartSoftShare`、群众的 `OK_CROWD_ALPHA_CUTOUT`／`_MAX_SOFT`）整段丢掉，没有提交：
+  快取键一升，三棵树所有人的基础库都要重新抽，换到的只是一个用不上的统计栏位。
+  第二趟虽然每个 section 多 2 个 draw，但对每一个部件都对、不必分类，以后加卡也不必重订门槛。
+  下一个想到「按占比分流」的人：看这段，不必重跑（资料在 `Saved/Reports/yvonne-20261130/alpha_soft_100/`，那是本机产物）。- **第二趟每個 section 多出的那個 draw 是 velocity（ProfileGPU 證實，同日）**：固定鏡頭、`--cases` 跑 `ProfileGPU`，開／關逐列對照（`Room100-20261202T141104`／`141350`）。
   - 全部差 230 只出在兩個地方：`RenderVelocities(Opaque)` +115、`BasePass` +115；其他每一列 draw 數都相同。
   - velocity 是 primitive（元件）層級的：群眾一個角色一個 mesh 元件，同一個元件裡的 section 不能單獨不輸出 velocity。
     要砍掉這一半，只能把深度殼搬到另一個不寫 velocity 的元件（每個角色多一個元件與一份蒙皮），或改全域的 `r.VelocityOutputPass`（velocity 改在 BasePass 裡寫，整個場景約 2000 個 velocity draw 都會不見，影響範圍超出這一刀）。兩條都還沒做，等協調者決定。
