@@ -3505,6 +3505,9 @@ static int64 OKStreetMindNow(const FOKStreetSceneState& S);
 // cafe counter, 雷电将军 stood between the lens and him (12-02). Everyone not framed counts (him as character 0, the
 // heroines shown): 40 cm round where they stand, up to 175 cm. 1: people count for nothing again (before 12-02).
 static TAutoConsoleVariable<int32> CVarOKStreetCameraIgnoresPeople(TEXT("ok.Street.CameraIgnoresPeople"),0,TEXT("1: the street and song cameras do not count people as in the way (before 12-02)"));
+// The song camera looking for room: 1 searches round to her back as before 12-02 (a classroom with him, 三月七 and the
+// desks in front of her filmed her back); 0 stays in front of her and rises over what is there (SongCameraShot).
+static TAutoConsoleVariable<int32> CVarOKStreetSongCameraBehind(TEXT("ok.Street.SongCameraBehind"),0,TEXT("1: the song camera may turn to her back for room (before 12-02)"));
 static FVector OKStreetPersonFeet(const FOKStreetSceneState& S,int32 C){return C==0?S.Male:S.Agents[C-1].Position;}
 static bool OKStreetPersonShown(AActor* Owner,const FOKStreetSceneState& S,int32 C){
  if(C==0)return true;if(!S.Agents.IsValidIndex(C-1))return false;FOKRuntimeCharacterStatus St;return OKGetCrowdRuntimeCharacterStatus(Owner,C,St)&&St.Visible;}

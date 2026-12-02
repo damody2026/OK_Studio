@@ -62,6 +62,9 @@ struct FOKSongState {
  float CamDistance=-1,CamDrop=10;
  // Its angle off her front (degrees; SongCameraShot picks one with room) and when that is next checked.
  float CamYaw=35;double CamCheckAt=0;
+ // How high above her eye line the camera stands (cm): raised over the desks and people in front before it would turn
+ // to her back (SongCameraShot).
+ float CamLift=8;
  // The sheet as the song model sang it (Simplified): the caption in zh-CN.
  FString LyricsModel;
  // The caption while she sings: each line from when it starts (rules song_choreo lines), Line the one shown.
