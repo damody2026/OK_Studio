@@ -9764,3 +9764,22 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
   - E 樹上同兩行 log 的對照（協調者安排）。
   - 光腳的原作對照（探針要加脫鞋）。
   - xukmi `MainAlphaPlusTess` 的細分曲面／位移對緊身衣腿位置的影響。
+
+## 2026-12-02 承上：原作光腳對照做出來了：**原作光腳的腳趾沒有粉紅，我們有**，差別在我們這邊（F 組，f-yvonne）
+
+- **原作探針新增兩個選項**（`Tools/GamePoseProbe/CardSweep.cs`、`run_card_sweep.lua`）：
+  - `--barefoot`：`OK_PROBE_BAREFOOT=1`，`SetClothesState(7,3)` 與 `(8,3)`，和讀卡器的脫鞋相同。
+  - `--feet`：`OK_PROBE_FEET=1`，腳部透視特寫，平視與從上 40／55／65°，產生 `.shot-feet-<角度>.graded.png`。
+  - 原本的 `--legs` 改成共用同一個透視拍攝函式，輸出不變。
+- **同一個狀態**：Alice（原作卡 `D:\KoikatuSunshinezz\UserData\chara\female\Alice_keiyuu.png` 的 coord 4＝我們 OK 卡的服裝 0）、光腳、T-pose（原作探針與讀卡器開卡的預設姿勢）。
+- **原作**：`F:\OpenKoikatsu\Saved\Tests\AliceBare1202c4\Card0.json.shot-feet-0.graded.png`、`-40`、`-55`、`-65`：白襪整雙乾淨，**腳趾沒有任何粉紅**。
+- **我們**：`F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_alice_feet_tpose\feet_sheet.png`（腳趾平視；`alice_feet_level_d1.png`、`alice_feet_level_hide.png`）：
+  - 腳趾上有粉紅碎塊。
+  - 藏起緊身衣的腿 `o_panst_00_a` 就消失（平視差 4,564 px）。
+  - 深度 pass 開關差 0、雜訊 0。
+  - 站姿也一樣（上一條的 `socks_alice_feet\`）。
+- **結論**：緊身衣的腳穿出白襪是**我們的問題**，原作同樣狀態下不會。深度 pass 和它無關。
+- **下一個嫌疑**（上一條寫的「還沒驗證」）：原作的緊身衣是 `xukmi/MainAlphaPlusTess`（細分曲面，queue 3040），我們用的是 `main_alpha`（queue 3000），沒有細分曲面。
+  - 下一步只驗一件事：位移會不會改變緊身衣腳與襪子哪一面在前。不要整套移植 shader。
+  - 使用者那種整段小腿變粉紅，在 F 上仍然重現不出來，等 E 樹的對照。
+- **原作圖的限制**：探針的 `--feet` 與讀卡器的鏡頭不是同一台（探針 FOV 30、拍腳部、瞄準點在身高 5% 處；讀卡器是它自己的 orbit 相機），所以這裡比的是「腳趾有沒有粉紅」，不是逐像素對照。

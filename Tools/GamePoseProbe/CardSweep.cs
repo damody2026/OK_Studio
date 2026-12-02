@@ -48,6 +48,12 @@ public sealed partial class GamePoseProbe {
                 oci.SetCoordinateInfo((ChaFileDefine.CoordinateType)coord);
                 yield return new WaitForSecondsRealtime(8f);
             }
+            // OK_PROBE_BAREFOOT=1: both shoe slots (7 inner, 8 outer) to state 3 (off), as the reader's clothing
+            // buttons do, so a barefoot reader shot has an original to compare with.
+            if (Environment.GetEnvironmentVariable("OK_PROBE_BAREFOOT") == "1") {
+                cha.SetClothesState(7, 3); cha.SetClothesState(8, 3);
+                yield return new WaitForSecondsRealtime(2f);
+            }
             float deadline = Time.realtimeSinceStartup + 60f;
             while (!cha.loadEnd && Time.realtimeSinceStartup < deadline) yield return null;
             yield return new WaitForEndOfFrame();
@@ -197,12 +203,22 @@ public sealed partial class GamePoseProbe {
     }
 
     private static void ShootLegsPerspective(ChaControl cha, Bounds bounds) {
-        string output = Environment.GetEnvironmentVariable("OK_GAME_POSE_OUTPUT");
         float span;
         if (!float.TryParse(Environment.GetEnvironmentVariable("OK_PROBE_LEGS_SPAN"), System.Globalization.NumberStyles.Float, CultureInfo.InvariantCulture, out span)) span = 0.92f;
+        ShootPerspective(bounds, bounds.center, span, new[] { 0f, 55f }, ".shot-legs-", ".legs.tsv");
+    }
+
+    // OK_PROBE_FEET=1: the feet alone (visible height 0.22 of the figure, aimed 5% of its height above the soles),
+    // level and from 40 / 55 / 65 degrees above: .shot-feet-<pitch>.png.
+    private static void ShootFeetPerspective(ChaControl cha, Bounds bounds) {
+        var feet = new Vector3(bounds.center.x, bounds.min.y + bounds.size.y * 0.05f, bounds.center.z);
+        ShootPerspective(bounds, feet, 0.22f, new[] { 0f, 40f, 55f, 65f }, ".shot-feet-", ".feet.tsv");
+    }
+
+    private static void ShootPerspective(Bounds bounds, Vector3 target, float span, float[] pitches, string prefix, string table) {
+        string output = Environment.GetEnvironmentVariable("OK_GAME_POSE_OUTPUT");
         const int W = 1600, H = 1000; const float fov = 30f;
         float dist = span * bounds.size.y * 0.5f / Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad);
-        var target = bounds.center;
         AmplifyColorBase grade = Camera.main == null ? null : Camera.main.GetComponent<AmplifyColorBase>();
         var render = typeof(AmplifyColorBase).GetMethod("OnRenderImage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         var cameraObject = new GameObject("OpenKoikatsu legs camera");
@@ -213,15 +229,15 @@ public sealed partial class GamePoseProbe {
         var rt = new RenderTexture(W, H, 24); camera.targetTexture = rt;
         var capture = new Texture2D(W, H, TextureFormat.RGB24, false);
         var previous = RenderTexture.active;
-        using (var w = new StreamWriter(output + ".legs.tsv")) {
+        using (var w = new StreamWriter(output + table)) {
             w.WriteLine("fov\t" + fov); w.WriteLine("span\t" + span.ToString("R")); w.WriteLine("distance\t" + dist.ToString("R"));
             w.WriteLine("figure_height\t" + bounds.size.y.ToString("R")); w.WriteLine("graded\t" + (grade != null && grade.enabled));
         }
-        foreach (float pitchDeg in new[] { 0f, 55f }) {
+        foreach (float pitchDeg in pitches) {
             float pitch = pitchDeg * Mathf.Deg2Rad;
             camera.transform.position = target + new Vector3(0f, dist * Mathf.Sin(pitch), dist * Mathf.Cos(pitch)); camera.transform.LookAt(target);
             camera.Render();
-            string name = output + ".shot-legs-" + (pitchDeg == 0f ? "front" : "oblique");
+            string name = output + prefix + (prefix == ".shot-legs-" ? (pitchDeg == 0f ? "front" : "oblique") : ((int)pitchDeg).ToString());
             RenderTexture src = rt;
             RenderTexture graded = null;
             if (grade != null && grade.enabled) {
@@ -260,6 +276,7 @@ public sealed partial class GamePoseProbe {
         // above. OK_PROBE_LEGS_SPAN = visible height at the figure as a fraction of its height (default 0.92: a sock
         // about 32 px wide, what a 1-on-1 scene gives the same sock). Matches how the reader's own camera sees a leg.
         if (Environment.GetEnvironmentVariable("OK_PROBE_LEGS") == "1") ShootLegsPerspective(cha, bounds);
+        if (Environment.GetEnvironmentVariable("OK_PROBE_FEET") == "1") ShootFeetPerspective(cha, bounds);
         var cameraObject = new GameObject("OpenKoikatsu sweep camera");
         var camera = cameraObject.AddComponent<Camera>();
         if (Camera.main != null) camera.CopyFrom(Camera.main);
