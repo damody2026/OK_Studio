@@ -12,6 +12,7 @@
 #include "OKControl.h"
 #include "OKStudioGame.h"
 #include "KKPreviewActor.h"
+#include "OKReaderViewLens.h"
 #include "KKCardWorkspace.h"
 #include "Blueprint/SlateBlueprintLibrary.h"
 #include "Containers/Queue.h"
@@ -187,7 +188,7 @@ static FMCPObject State(UOKCharacterController* G,FOKCharacterMCPState& S,bool b
  if(UOKReaderScreen* Screen=G->ReaderScreen){auto O=MakeShared<FJsonObject>();O->SetStringField(TEXT("tab"),Screen->CurrentTab());O->SetStringField(TEXT("category"),Screen->CurrentCategory());O->SetNumberField(TEXT("left_width"),Screen->GetLeftWidth());O->SetStringField(TEXT("ui"),OKReaderUi::ActiveName());R->SetObjectField(TEXT("screen"),O);}
  // Which interface is up even when it is the legacy UMG one, which has no screen object to report (OKReaderUi.h).
  else R->SetStringField(TEXT("reader_ui"),OKReaderUi::ActiveName());
- auto* A=G->PreviewActor.Get();if(!A)return R;R->SetNumberField(TEXT("pose_mode"),A->PoseMode);R->SetBoolField(TEXT("preview_ticking"),A->IsActorTickEnabled());auto Waiting=MakeShared<FJsonObject>();Waiting->SetBoolField(TEXT("mods_dirty"),G->bEditorModsDirty);Waiting->SetBoolField(TEXT("shape_dirty"),A->bShapeDirty);Waiting->SetBoolField(TEXT("materials_ready"),A->bPlaybackMaterialsReady);Waiting->SetBoolField(TEXT("shaders_compiling"),GShaderCompilingManager&&GShaderCompilingManager->IsCompiling());R->SetObjectField(TEXT("settling"),Waiting);auto C=MakeShared<FJsonObject>();C->SetNumberField(TEXT("yaw"),A->OrbitYaw);C->SetNumberField(TEXT("pitch"),A->OrbitPitch);C->SetNumberField(TEXT("distance"),A->OrbitDistance);C->SetArrayField(TEXT("focus"),{MakeShared<FJsonValueNumber>(A->OrbitFocus.X),MakeShared<FJsonValueNumber>(A->OrbitFocus.Y),MakeShared<FJsonValueNumber>(A->OrbitFocus.Z)});if(A->StudioLens){C->SetStringField(TEXT("projection"),A->StudioLens->ProjectionMode==ECameraProjectionMode::Orthographic?TEXT("orthographic"):TEXT("perspective"));C->SetNumberField(TEXT("ortho_width"),A->StudioLens->OrthoWidth);}R->SetObjectField(TEXT("camera"),C);R->SetBoolField(TEXT("sweep_active"),A->bProductSweep);R->SetBoolField(TEXT("sweep_latched"),A->bProductLightLatched);R->SetStringField(TEXT("sweep_ramp"),A->ProductRampLabel);R->SetNumberField(TEXT("sweep_slots"),A->ProductRampSlots);return R;
+ auto* A=G->PreviewActor.Get();if(!A)return R;R->SetNumberField(TEXT("pose_mode"),A->PoseMode);R->SetBoolField(TEXT("preview_ticking"),A->IsActorTickEnabled());auto Waiting=MakeShared<FJsonObject>();Waiting->SetBoolField(TEXT("mods_dirty"),G->bEditorModsDirty);Waiting->SetBoolField(TEXT("shape_dirty"),A->bShapeDirty);Waiting->SetBoolField(TEXT("materials_ready"),A->bPlaybackMaterialsReady);Waiting->SetBoolField(TEXT("shaders_compiling"),GShaderCompilingManager&&GShaderCompilingManager->IsCompiling());R->SetObjectField(TEXT("settling"),Waiting);auto C=MakeShared<FJsonObject>();C->SetNumberField(TEXT("yaw"),A->OrbitYaw);C->SetNumberField(TEXT("pitch"),A->OrbitPitch);C->SetNumberField(TEXT("distance"),A->OrbitDistance);C->SetArrayField(TEXT("focus"),{MakeShared<FJsonValueNumber>(A->OrbitFocus.X),MakeShared<FJsonValueNumber>(A->OrbitFocus.Y),MakeShared<FJsonValueNumber>(A->OrbitFocus.Z)});if(const UCameraComponent* Lens=OKReaderViewLens(A)){C->SetStringField(TEXT("projection"),Lens->ProjectionMode==ECameraProjectionMode::Orthographic?TEXT("orthographic"):TEXT("perspective"));C->SetNumberField(TEXT("ortho_width"),Lens->OrthoWidth);}R->SetObjectField(TEXT("camera"),C);R->SetBoolField(TEXT("sweep_active"),A->bProductSweep);R->SetBoolField(TEXT("sweep_latched"),A->bProductLightLatched);R->SetStringField(TEXT("sweep_ramp"),A->ProductRampLabel);R->SetNumberField(TEXT("sweep_slots"),A->ProductRampSlots);return R;
 }
 static void Page(UOKCharacterController* G,FOKCharacterMCPState& S,const FMCPRows& All,const TCHAR* Field=TEXT("parameters"))
 {
@@ -463,14 +464,33 @@ static void Capture(UOKCharacterController* G,FOKCharacterMCPState& S)
 }
 static void Camera(UOKCharacterController* G,FOKCharacterMCPState& S)
 {
- auto* A=G->PreviewActor.Get();double Y=A->OrbitYaw,P=A->OrbitPitch,D=A->OrbitDistance,W=A->StudioLens?A->StudioLens->OrthoWidth:200;FVector Focus=A->OrbitFocus;S.Request->TryGetNumberField(TEXT("yaw"),Y);S.Request->TryGetNumberField(TEXT("pitch"),P);S.Request->TryGetNumberField(TEXT("distance"),D);S.Request->TryGetNumberField(TEXT("ortho_width"),W);
+ auto* A=G->PreviewActor.Get();
+ // Every field this action reads, plus the mailbox envelope: a field it does not read is an error, not silently
+ // ignored (projection/ortho_width once went to a lens nothing rendered through, 2026-12-02).
+ static const TSet<FString> Known={TEXT("action"),TEXT("session"),TEXT("revision"),TEXT("timeout_s"),TEXT("deadline"),TEXT("from"),
+  TEXT("yaw"),TEXT("pitch"),TEXT("distance"),TEXT("focus"),TEXT("projection"),TEXT("ortho_width"),TEXT("tpose"),TEXT("hide_hair"),TEXT("hide_clothes"),TEXT("hide_accessories")};
+ for(const auto& Field:S.Request->Values){const FString Key(*Field.Key);if(!Known.Contains(Key)){Finish(S,nullptr,FString::Printf(TEXT("Unknown camera field: %s"),*Key));return;}}
+ const UCameraComponent* ViewLens=OKReaderViewLens(A);
+ if(!ViewLens&&(S.Request->HasField(TEXT("projection"))||S.Request->HasField(TEXT("ortho_width")))){Finish(S,nullptr,TEXT("No view camera to set projection/ortho_width on"));return;}
+ double Y=A->OrbitYaw,P=A->OrbitPitch,D=A->OrbitDistance,W=ViewLens?ViewLens->OrthoWidth:200;FVector Focus=A->OrbitFocus;S.Request->TryGetNumberField(TEXT("yaw"),Y);S.Request->TryGetNumberField(TEXT("pitch"),P);S.Request->TryGetNumberField(TEXT("distance"),D);S.Request->TryGetNumberField(TEXT("ortho_width"),W);
  const FMCPRows* F=nullptr;if(S.Request->TryGetArrayField(TEXT("focus"),F)){if(F->Num()!=3){Finish(S,nullptr,TEXT("focus requires three numbers"));return;}for(int32 I=0;I<3;++I){double N;if(!(*F)[I]->TryGetNumber(N)||!FMath::IsFinite(N)||FMath::Abs(N)>100000){Finish(S,nullptr,TEXT("Invalid focus"));return;}Focus[I]=N;}}
  FString Projection;S.Request->TryGetStringField(TEXT("projection"),Projection);if(!FMath::IsFinite(Y)||!FMath::IsFinite(P)||!FMath::IsFinite(D)||!FMath::IsFinite(W)||Y< -360||Y>360||P< -80||P>80||D<10||D>5000||W<1||W>10000||(!Projection.IsEmpty()&&Projection!=TEXT("orthographic")&&Projection!=TEXT("perspective"))){Finish(S,nullptr,TEXT("Camera values outside range"));return;}
- bool T=false;S.Request->TryGetBoolField(TEXT("tpose"),T);if(T)G->OnPoseTpose();A->OrbitYaw=Y;A->OrbitPitch=P;A->OrbitDistance=D;A->OrbitFocus=Focus;if(A->StudioLens){if(!Projection.IsEmpty())A->StudioLens->SetProjectionMode(Projection==TEXT("orthographic")?ECameraProjectionMode::Orthographic:ECameraProjectionMode::Perspective);A->StudioLens->SetOrthoWidth(W);}
- for(const auto Pair:{TPair<const TCHAR*,const TCHAR*>(TEXT("hide_hair"),TEXT("hair")),{TEXT("hide_clothes"),TEXT("clothes")},{TEXT("hide_accessories"),TEXT("acc")}}){bool Hide;if(S.Request->TryGetBoolField(Pair.Key,Hide))for(auto& Part:A->Parts)if(Part.Role.StartsWith(Pair.Value)){
-  TArray<USceneComponent*> Components;if(Part.Comp)Components.Add(Part.Comp);const FName Tag=*FString::Printf(TEXT("KKSessionPart_%d"),Part.SessionIndex);for(auto Follow:A->SkelFollowers)if(Follow&&Follow->ComponentTags.Contains(Tag))Components.Add(Follow);
+ bool T=false;S.Request->TryGetBoolField(TEXT("tpose"),T);if(T)G->OnPoseTpose();A->OrbitYaw=Y;A->OrbitPitch=P;A->OrbitDistance=D;A->OrbitFocus=Focus;if(ViewLens){const FString LensError=OKApplyReaderLens(A,Projection,W);if(!LensError.IsEmpty()){Finish(S,nullptr,LensError);return;}}
+ // A part is drawn by its own component, its skeletal follower (KKSessionPart_N) or, when it has one, a morph
+ // component (KKMorphPart_N, the follower under it stays hidden): ApplyTears' lookup. Followers alone missed parts
+ // drawn by the morph component (hide_hair hid nothing, 2026-12-02).
+ for(const auto Pair:{TPair<const TCHAR*,const TCHAR*>(TEXT("hide_hair"),TEXT("hair")),{TEXT("hide_clothes"),TEXT("clothes")},{TEXT("hide_accessories"),TEXT("acc")}}){bool Hide;if(!S.Request->TryGetBoolField(Pair.Key,Hide))continue;
+  TSet<int32> Indices;TArray<USceneComponent*> Components;
+  for(auto& Part:A->Parts)if(Part.Role.StartsWith(Pair.Value)){Indices.Add(Part.SessionIndex);if(Part.Comp)Components.AddUnique(Part.Comp);}
+  TInlineComponentArray<UPrimitiveComponent*> Drawn(A);
+  for(UPrimitiveComponent* C:Drawn)for(const FName& Tag:C->ComponentTags){const FString Text=Tag.ToString();int32 Index=-1;
+   if(Text.StartsWith(TEXT("KKSessionPart_")))Index=FCString::Atoi(*Text.Mid(14));else if(Text.StartsWith(TEXT("KKMorphPart_")))Index=FCString::Atoi(*Text.Mid(12));
+   if(Index>=0&&Indices.Contains(Index)){Components.AddUnique(C);break;}}
+  for(auto Follow:A->SkelFollowers)if(Follow)for(int32 Index:Indices)if(Follow->ComponentHasTag(*FString::Printf(TEXT("KKSessionPart_%d"),Index))){Components.AddUnique(Follow);break;}
+  UE_LOG(LogTemp,Display,TEXT("OKCharacterMCP camera %s=%d parts=%d components=%d"),Pair.Key,Hide?1:0,Indices.Num(),Components.Num());
+  if(Indices.Num()>0&&Components.Num()==0){Finish(S,nullptr,FString::Printf(TEXT("%s: %d parts but no component draws them"),Pair.Key,Indices.Num()));return;}
   for(auto* C:Components){if(Hide){if(!S.HiddenVisibility.Contains(C))S.HiddenVisibility.Add(C,C->IsVisible());C->SetVisibility(false,true);}else if(auto* Original=S.HiddenVisibility.Find(C)){C->SetVisibility(*Original,true);S.HiddenVisibility.Remove(C);}}
- }}
+ }
  A->ApplyOrbitCamera();++S.Revision;S.Phase=4;S.ReadyAt=0;
 }
 }

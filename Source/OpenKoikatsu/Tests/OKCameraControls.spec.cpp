@@ -11,6 +11,7 @@
 #include "Components/PoseableMeshComponent.h"
 #include "ProceduralMeshComponent.h"
 #include "KKPreviewActor.h"
+#include "../OKReaderViewLens.h"
 #include "KKPairedPlayback.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonSerializer.h"
@@ -134,6 +135,30 @@ bool FOKCameraControlsTest::RunTest(const FString&){
  Cancel->OnReplayPlayback();TestEqual(TEXT("Replay invalidates preparation"),Cancel->PairPrepareGeneration,Request+3);
  Cancel->RefreshPairs();TestEqual(TEXT("Catalogue refresh invalidates preparation"),Cancel->PairPrepareGeneration,Request+4);Cancel->MarkAsGarbage();
  UE_LOG(LogTemp,Display,TEXT("KKS camera mouse valid=%d masks=7 unity_oracle=1 wheel=1 pole=1 playback_preserved=1 ui_gesture=1 focus=1"),HasAnyErrors()?0:1);
+ World->DestroyWorld(false);GEngine->DestroyWorldContext(World);return !HasAnyErrors();
+}
+// The reader MCP camera's projection/ortho_width reach the lens the viewport renders through (StudioCam's POV), not
+// a component nothing renders with (2026-12-02: they went to StudioLens; 44 and 120 gave the same screenshot).
+// Reverse: point OKReaderViewLens at Actor->StudioLens and the POV checks fail.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKReaderViewLensTest,"OpenKoikatsu.Camera.ReaderViewLens",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FOKReaderViewLensTest::RunTest(const FString&){
+ const auto Values=UWorld::InitializationValues().AllowAudioPlayback(false).CreateNavigation(false).CreateAISystem(false);
+ auto* World=UWorld::CreateWorld(EWorldType::Game,false,NAME_None,nullptr,true,ERHIFeatureLevel::Num,&Values);GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+ auto* Actor=World->SpawnActor<AKKPreviewActor>();
+ TestFalse(TEXT("No view camera is an error, not a silent success"),OKApplyReaderLens(Actor,TEXT("orthographic"),44.).IsEmpty());
+ Actor->StudioCam=World->SpawnActor<ACameraActor>();
+ // What the view target renders (ACameraActor::CalcCamera hands the active camera component's GetCameraView over;
+ // the component is not activated in a bare test world, so ask it directly).
+ auto View=[&](){FMinimalViewInfo POV;Actor->StudioCam->GetCameraComponent()->GetCameraView(0.f,POV);return POV;};
+ TestTrue(TEXT("Lens set"),OKApplyReaderLens(Actor,TEXT("orthographic"),44.).IsEmpty());
+ TestEqual(TEXT("Rendered view is orthographic"),View().ProjectionMode,ECameraProjectionMode::Orthographic);
+ TestEqual(TEXT("Rendered ortho width 44"),View().OrthoWidth,44.f);
+ OKApplyReaderLens(Actor,FString(),120.);
+ TestEqual(TEXT("Empty projection keeps orthographic"),View().ProjectionMode,ECameraProjectionMode::Orthographic);
+ TestEqual(TEXT("Rendered ortho width follows to 120"),View().OrthoWidth,120.f);
+ OKApplyReaderLens(Actor,TEXT("perspective"),120.);
+ TestEqual(TEXT("Back to perspective"),View().ProjectionMode,ECameraProjectionMode::Perspective);
+ TestTrue(TEXT("State readback lens is the rendered one"),OKReaderViewLens(Actor)==Actor->StudioCam->GetCameraComponent());
  World->DestroyWorld(false);GEngine->DestroyWorldContext(World);return !HasAnyErrors();
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKCameraNativeTest,"OpenKoikatsu.Camera.NativePlayback",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)

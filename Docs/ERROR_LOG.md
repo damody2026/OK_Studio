@@ -2,6 +2,15 @@
 
 這份紀錄供 `HANDOFF2.md` 的實作與驗證使用。每次出現錯誤、視覺退步或錯誤推論，當次增列一筆：寫明變更、可重現的症狀、已證實與仍待查的原因、回退／修正、下一次試驗前的檢查。未證實的原因不得寫成結論；保留診斷圖片與 log 路徑。正式截圖只放在 `Saved/Screenshots` 根目錄，失敗圖放 `Saved/DebugShots`。
 
+## 2026-12-02　讀卡器 MCP `camera` 的 `projection`／`ortho_width` 設了沒作用（量測尺本身靜默失敗）
+
+**症狀**：`ortho_width` 44 和 120 拍出同一張圖，`state` 卻回報 orthographic／44。
+**原因（已證實，到行）**：`OKCharacterMCP.cpp` `Camera()` 把兩個值寫到 `PreviewActor->StudioLens`，狀態讀回也讀它；但畫面的 view target 是 `StudioCam`（`KKPreviewActor.cpp` 另外 spawn 的 `ACameraActor`，`ApplyOrbitCamera` 只移動它）。寫和讀都是同一個沒在畫的元件，所以工具一直回「沒事」。人物編輯 MCP 的「正交三視圖」也一樣一直是透視。
+**修正**：`OKReaderViewLens.h`（`StudioCam` 的鏡頭）供設定與讀回共用；沒有鏡頭時報錯；`camera` 不認識的欄位（`fov`、拼錯的欄位）改為報錯，不再默默忽略。
+**正控（讀卡器實拍，`Saved/Reports/yvonne-20261202/ortho_ctrl/`）**：44／120／44 三張：人物寬 1598／1064／1598 px，44 與 44b 逐像素相同。其他欄位逐一單獨改：distance、yaw、pitch、focus、perspective 切換、hide_clothes、hide_accessories、tpose 都有變化；`fov` 與拼錯欄位回錯誤。
+**守門**：`OpenKoikatsu.Camera.ReaderViewLens`（`OKCameraControls.spec.cpp`）查 `StudioCam` 鏡頭算出的 view 的投影與寬度；反面測試把 `OKReaderViewLens` 指回 `StudioLens`，6 項 FAIL。
+**還沒驗完**：`hide_hair` 在 C063、C001 都沒作用（與基準圖逐像素相同）。已改成照 `ApplyTears` 用 `KKSessionPart_N`／`KKMorphPart_N` 找畫這個部件的元件，部件存在卻找不到元件時報錯，並在 log 寫 `OKCharacterMCP camera hide_hair=… parts=… components=…`；兩個目標編譯過，**讀卡器實拍未驗**（整合暫停）。成因是否就是 morph 元件也未證實。用正交重拍 C063 毛球（原作｜關｜常數項）也還沒做。
+
 ## 2026-12-02　xukmi `_DisplaceTex` 貼圖項逐頂點補上後，C063／C064 耳根毛球比只有常數項更不像原作：未提交
 
 **變更（已撤回，patch 留在 `Saved/Reports/yvonne-20261202/texmap_ab/displacetex_term.patch`）**：照 KKShadersPlus `KKPDisplace.cginc`，在常數項同一條路（`push_meshes` → `me_tess_displacement` → `displace_along_normals`）把位移改成逐頂點 `((pow(r,0.4545)-0.5)·2·a + _DisplaceFull)·_Clock.w·_DisplaceMultiplier·0.01`；`tex` 取 MaterialEditor 卡內 `_DisplaceTex` PNG，UV0 × `_DisplaceTex_ST`（卡裡的 ME Scale/Offset，`card.rs` 本來就解析進 `me_float` 的 `displacetex_st_*`）＋`_Clock.xy`，mip 0、雙線性、wrap；原作是線性色彩空間、ME 當 sRGB 載入，所以 r 先 sRGB→線性再 pow。單元測試與反面測試（拿掉 sRGB 解碼即失敗）都過，兩個 UE 目標都連結成功。
@@ -18,6 +27,8 @@
 **原因（推論，未證實）**：原作先細分（`_TessMax`）再在細分後的點上取樣，200×100 的重複圖樣在每一束毛上才取得到細節。我們只有網格原本的頂點，一個頂點落在某個 tile 的哪裡近乎隨機，等於把貼圖欠取樣成雜訊；貼圖項在這些頂點上平均約 −0.25（毛球平均位移 3.7 mm，只有常數項時是 7.5 mm），所以球變小，相鄰頂點一進一出就成了稜角。法線也沒有照原作用四個取樣重建。要像原作，要在 GPU 上細分或另做毛髮，不是 CPU 逐頂點能補的。
 
 **量測方法備註**：讀卡器 `camera` 的 `ortho_width` 在 `ui_screenshot {"ui":false}` 裡沒有作用（44 和 120 拍出同一張），這次改用透視、距離 179、焦點 Z 145.9 對準原作正交特寫（頭部前後深度只有幾公分，透視差可忽略）。Read 工具顯示 1600 寬的圖會縮小，量像素座標要用原尺寸裁圖，不要看整張圖估。
+
+**已知限制（協調者 2026-12-02 判定）**：維持只有常數項，不做貼圖項，也不開 GPU 細分。理由：GPU 細分是一整套工程，換到的只是 101 張裡兩張卡耳根毛邊更蓬鬆一點；眼線三種模式正面看沒有可見差別。CPU 逐頂點補不出來（見上面的原因）；將來真要做，走 GPU 細分（細分後再取樣 `_DisplaceTex`，並照原作用四個取樣重建法線），patch `Saved/Reports/yvonne-20261202/texmap_ab/displacetex_term.patch` 裡的取樣（sRGB→線性、ST、`_Clock`）可以沿用。
 
 **下一次試驗前**：要做貼圖項，先拿出在原網格頂點上取樣能接近原作的證據（例如在 CLI 輸出的 OBJ 上量毛球半徑分布，跟原作探針的 world/mesh 比對），否則維持只有常數項。
 
