@@ -1502,7 +1502,12 @@ void AOKStreetSocialScene::SendFreeTalk(){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_
  if(His&&S.PrivateGirl==Character&&S.PrivateMode.IsValid()&&S.PrivateTalkContext.IsEmpty()){FString Context;if(!S.PrivateMode->HSceneHear(Text,Context)){S.FreeTalkDraft.Reset();return;}S.PrivateTalkContext=Context;}
  // No AI free talk (-NoCloud, no key): his words would go out and come back as nothing, leaving only the generic notice
  // (2026-12-01 playthrough: "你在拍什么？" vanished). Said back at once, with what to use instead; the box is cleared.
- if(His){FOKFreeTalkSettings Ai;FString Why;if(!OKStreetFreeTalkLoadSettings(Ai,Why)){
+ // A note the game wrote for her (a gift held out, "you are friends now") goes nowhere either: refused here, before it
+ // counted as a turn sent (FreeTalkTurns: the served-dish and till notes go by it) and set a point to roll back to for a
+ // line never said; the notice it came with stays (攻略 R2 #12/#22: PrepareFreeTalk refused it only after both).
+ {FOKFreeTalkSettings Ai;FString Why;if(!OKStreetFreeTalkLoadSettings(Ai,Why)){
+  if(!His){if(S.FreeTalkDraft.TrimStartAndEnd()==Text)S.FreeTalkDraft.Reset();
+   UE_LOG(LogTemp,Display,TEXT("Street free talk: no AI free talk (%s), game note not sent: %s"),*Why,*Text.Left(60));RefreshUI();return;}
   S.FreeTalkNotice=OKMsg(TEXT("ui.free_talk.said_not_sent"),{{TEXT("text"),Text.Left(40)}});S.FreeTalkDraft.Reset();
   UE_LOG(LogTemp,Display,TEXT("Street free talk: no AI free talk (%s), his line not sent: %s"),*Why,*Text.Left(60));RefreshUI();return;}}
  ++S.FreeTalkTurns;S.ServedNoteTurns.Remove(Text); // a turn going out (one held or dropped above is not)
