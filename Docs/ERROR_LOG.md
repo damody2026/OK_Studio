@@ -117,8 +117,11 @@
       - 兩次執行的「開」圖逐像素相同（>30 的像素都是 0）。
       - C056 的「關」圖兩次之間有 180 px 不同，而修之前的兩次（`frozen` 對 `frozen_all`）就已經是 180 px、計數 36,129 對 36,245。成因：沒有深度 pass 時，半透明層的結果取決於繪製順序，每次開卡不固定。和這次的改動無關。
       - C016 兩邊在 >30 的門檻都是 0，差的 15 px 是門檻以下（≤30）的微小差異，讓 d1 對 d0 有幾個像素剛好跨過 30。
-    - **剩下的限制**：H 場景裡被換成 `_Bias` 的那 7 個部件不畫深度 pass，照 H 場景自己的 bias 疊層，和 2026-12-02 前一樣。
-      - 深度 parent 沒有那個 offset，直接借給 `_Bias` 變體會和它錯位。要涵蓋就得另做帶 bias 的深度 parent，這次不做。
+    - ~~剩下的限制：H 場景裡被換成 `_Bias` 的那 7 個部件不畫深度 pass~~（同日補上）：
+      - bias root（`StreetBias03`）多了 `M_ForgeAlphaTranslucent_Bias_Depth`，是 `M_ForgeAlphaTranslucent_Bias` 整個圖複製後改 masked（`PrepareAlphaDepthMaterial.cpp` 的 `-SourceName`，`prepare_face_materials.lua` 會做）。world position offset 是同一張圖、同一組值，所以深度和 `_Bias` 那一趟完全重合，沒有另外重寫 offset。
+      - `SetClothViewBias` 換上 `_Bias` 時，原部件有深度 pass 就給 `_Bias` 實例也做一個並掛成 overlay；`_Bias` 實例的值變了（她衣服的 alpha、view bias）就整份複製過去；換回原材質時 overlay 也換回原本的 pass。
+      - 驗收（`StreetSocial -Editor -Heroine C056`，H 場景，動作暫停）：7 個 `_Bias` 部件都掛上；`ok.ForgeAlphaDepth 0`／`1` 各切 8 個（修之前 1 個）。開著時裙子、上衣、心形包整片實心，關掉時內層透出；兩張圖沒有錯位的雙邊；她腿後的黑色長方形沒有回來。圖在 `Saved/Reports/yvonne-20261130/hscene_bias/`（front_on／front_off／back_on／back_off）。
+      - 場景四周那幾大片藍色平面開關都在，不是這次的東西。
     - 街區的互動、接觸走的也是 `OKInteractionMode`／`OKHScene`，同一條路，沒有另外驗。
   - **群眾（百人房間）：缺陷在群眾裡確實存在，而且看得出來。第二趟已寫（`OK_CROWD_ALPHA_DEPTH=1`，預設關），代價未量；見最後一條 2026-12-02 群眾 masked 實驗。**
     - 群眾走自己的渲染器（`OKCrowdRuntimeScene`／`KKRuntimeMaterial`，按材質合批），接不上 `SetOverlayMaterial`。
@@ -9584,4 +9587,7 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
   - 网袜一类大多是 0／255 二值（C056 的丝袜 0.16%），按这个定义算 masked 是对的；C027 那件是真的半透明（39.5%）。
 - **clip 用 254.5、不为 `_Cutoff` 另建 parent**（协调者决定）：main_alpha 在原作是混合不是 alphatest，`_Cutoff` 只决定半透明 texel 消失还是变实心，
   没有一个「正确的」cutoff；masked 只是近似，只在看不见的地方可接受，所以只该用在几乎全实心的部件上、用高 clip 只留实心。
-- 分流的程式（`_OKNativeAlphaSoft`、`OKForgeAlphaPartSoftShare`、`OK_CROWD_ALPHA_CUTOUT_MAX_SOFT`）写好、两个目标建过，因为门槛订不出来，没有提交，等协调者决定。
+- 分流的程式（`_OKNativeAlphaSoft`、`OKForgeAlphaPartSoftShare`、`OK_CROWD_ALPHA_CUTOUT_MAX_SOFT`）写好、两个目标建过，因为门槛订不出来，没有提交，等协调者决定。- **第二趟每個 section 多出的那個 draw 是 velocity（ProfileGPU 證實，同日）**：固定鏡頭、`--cases` 跑 `ProfileGPU`，開／關逐列對照（`Room100-20261202T141104`／`141350`）。
+  - 全部差 230 只出在兩個地方：`RenderVelocities(Opaque)` +115、`BasePass` +115；其他每一列 draw 數都相同。
+  - velocity 是 primitive（元件）層級的：群眾一個角色一個 mesh 元件，同一個元件裡的 section 不能單獨不輸出 velocity。
+    要砍掉這一半，只能把深度殼搬到另一個不寫 velocity 的元件（每個角色多一個元件與一份蒙皮），或改全域的 `r.VelocityOutputPass`（velocity 改在 BasePass 裡寫，整個場景約 2000 個 velocity draw 都會不見，影響範圍超出這一刀）。兩條都還沒做，等協調者決定。

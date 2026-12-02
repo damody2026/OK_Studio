@@ -23,13 +23,16 @@
 #include "Json.h"
 #include "MaterialShared.h"
 
-bool PrepareForgeAlphaDepthMaterial(const FString& AssetRoot,const FString& Root,const FString& Output){
+// -SourceName=<parent>: another copy of it, <parent>_Depth (the 1-on-1 scene's M_ForgeAlphaTranslucent_Bias under the bias
+// root: its world position offset toward the camera comes along with the graph, so the pass lies exactly on the part).
+bool PrepareForgeAlphaDepthMaterial(const FString& AssetRoot,const FString& Root,const FString& Output,const FString& SourceName){
  if(!Root.StartsWith(TEXT("/Game/IndependentResources/RuntimeMaterials/"))||!FPackageName::IsValidLongPackageName(Root))return false;
  FPackageName::RegisterMountPoint(TEXT("/Game/"),FPaths::ConvertRelativePathToFull(AssetRoot)/TEXT(""));
  auto Report=MakeShared<FJsonObject>();Report->SetStringField(TEXT("root"),Root);
  auto Finish=[&](bool Made){Report->SetBoolField(TEXT("passed"),true);Report->SetBoolField(TEXT("made"),Made);
   FString Text;FJsonSerializer::Serialize(Report,TJsonWriterFactory<>::Create(&Text));return FFileHelper::SaveStringToFile(Text,*Output);};
- const FString Source=OKRuntimeSharedMaterialParentName(EKKRuntimeMaterialRecipe::ForgeAlphaTranslucent),Name=OKForgeAlphaDepthParentName(),Path=Root/Name;
+ const FString Source=SourceName.IsEmpty()?OKRuntimeSharedMaterialParentName(EKKRuntimeMaterialRecipe::ForgeAlphaTranslucent):SourceName;
+ const FString Name=SourceName.IsEmpty()?OKForgeAlphaDepthParentName():SourceName+TEXT("_Depth"),Path=Root/Name;
  const FString File=FPackageName::LongPackageNameToFilename(Path,FPackageName::GetAssetPackageExtension());
  Report->SetStringField(TEXT("material"),Path);
  if(IFileManager::Get().FileExists(*File)){UE_LOG(LogTemp,Display,TEXT("%s exists, kept"),*File);return Finish(false);}

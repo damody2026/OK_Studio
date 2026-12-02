@@ -812,6 +812,9 @@ public:
 	UPROPERTY(Transient) TMap<TObjectPtr<class UMaterialInstanceDynamic>, TObjectPtr<class UMaterialInstanceDynamic>> BiasOriginalOf;
 	TSet<FString> BiasParentMissing;
 	TMap<TWeakObjectPtr<class UMaterialInstanceDynamic>,FKKLitSnapshot> BiasSnapshots; // KKLitSync.h
+	// A _Bias instance's main_alpha depth pass (on <bias root>/M_ForgeAlphaTranslucent_Bias_Depth): the bias instance's
+	// values when last copied over, so a moved value (her clothes' alpha, the view bias) reaches the pass too.
+	TMap<TWeakObjectPtr<class UMaterialInstanceDynamic>,FKKLitSnapshot> BiasDepthSnapshots;
 	// Insertion depth within the current pose. Authored vagina.open only; bone
 	// spread is used when that morph is absent. Range is owned by paired playback.
 	void DriveVaginaOpening(const AKKPreviewActor& Male, float& RangeMin, float& RangeMax, bool& bRange);

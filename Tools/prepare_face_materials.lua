@@ -119,4 +119,13 @@ for k, r in ipairs(depth_roots) do
   local report = json.decode(path.read_text(out .. ".json"))
   say(report.made and ("made " .. report.material) or ("kept " .. report.material))
 end
+-- The 1-on-1 scene draws clothes on the bias root's <Parent>_Bias (AKKPreviewActor::SetClothViewBias); a main_alpha part
+-- swapped to it needs its own depth pass, a copy of M_ForgeAlphaTranslucent_Bias: same view offset, so the same depth.
+if materials.bias_root then
+  say("alpha depth parent " .. materials.bias_root .. " (bias)")
+  local out = log .. "-alphadepth-bias"
+  commandlet({ "-PrepareForgeAlphaDepthMaterial", "-MaterialRoot=" .. materials.bias_root, "-SourceName=M_ForgeAlphaTranslucent_Bias" }, out, "Bias alpha depth material generation")
+  local report = json.decode(path.read_text(out .. ".json"))
+  say(report.made and ("made " .. report.material) or ("kept " .. report.material))
+end
 say("next: Tools\\lua\\lua.exe Tools\\rebuild_street_social_patch.lua")

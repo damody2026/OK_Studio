@@ -11078,8 +11078,8 @@ bool AKKPreviewActor::SetClothViewBias(float BiasCm,float StepCm,const FString& 
     if(BiasCm<=0.f)
     {
         for(UMeshComponent* Mesh:Meshes)for(int32 Slot=0;Slot<Mesh->GetNumMaterials();++Slot)
-            if(auto* M=Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(Slot)))if(const auto* Original=BiasOriginalOf.Find(M))Mesh->SetMaterial(Slot,*Original);
-        BiasInstanceOf.Reset();BiasOriginalOf.Reset();BiasSnapshots.Reset();
+            if(auto* M=Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(Slot)))if(const auto* Original=BiasOriginalOf.Find(M)){Mesh->SetMaterial(Slot,*Original);if(Slot==0)OKApplyForgeAlphaDepthPass(Mesh,*Original);}
+        BiasInstanceOf.Reset();BiasOriginalOf.Reset();BiasSnapshots.Reset();BiasDepthSnapshots.Reset();
         return true;
     }
     // Inner layers first: a garment laid over another sits one step further toward the camera.
@@ -11135,6 +11135,28 @@ bool AKKPreviewActor::SetClothViewBias(float BiasCm,float StepCm,const FString& 
                 if(!Shown->GetScalarParameterValue(FHashedMaterialParameterInfo(Name),Was)||Was!=Value)Shown->SetScalarParameterValue(Name,Value);};
             SetIfMoved(TEXT("__OK_ViewBias"),Bias);
             SetIfMoved(TEXT("__OK_ViewInflate"),InflateCm+StepCm*float(*Found));
+            // main_alpha's depth pass for the bias instance: the original's pass has no view offset and, left as overlay,
+            // was dropped by OKOverlayToDraw (another material(0)), so these parts drew without one. A copy of the _Bias
+            // parent made masked (prepare_face_materials.lua): same offset graph, same values, so the same depth.
+            if(Slot==0)if(const auto* Original=BiasOriginalOf.Find(Shown);Original&&OKForgeAlphaDepthPassFor(*Original))
+            {
+                UMaterialInterface* Depth=OKForgeAlphaDepthPassFor(Shown);
+                if(!Depth)
+                {
+                    const FString DepthName=Shown->Parent?Shown->Parent->GetName()+TEXT("_Depth"):FString();
+                    UMaterialInterface* DepthParent=!DepthName.IsEmpty()&&!BiasParentMissing.Contains(BiasRoot/DepthName)&&FPackageName::DoesPackageExist(BiasRoot/DepthName)?LoadObject<UMaterialInterface>(nullptr,*(BiasRoot/DepthName+TEXT(".")+DepthName)):nullptr;
+                    if(!DepthParent&&!DepthName.IsEmpty()&&!BiasParentMissing.Contains(BiasRoot/DepthName)){BiasParentMissing.Add(BiasRoot/DepthName);UE_LOG(LogTemp,Warning,TEXT("Cloth view bias: no %s under %s, its main_alpha parts draw without a depth pass (Tools/prepare_face_materials.lua)"),*DepthName,*BiasRoot);}
+                    if(DepthParent){Depth=OKCreateForgeAlphaDepthPass(Shown,DepthParent);BiasDepthSnapshots.Add(Shown,FKKLitSnapshot{Shown->ScalarParameterValues,Shown->VectorParameterValues,Shown->TextureParameterValues});
+                        UE_LOG(LogTemp,Display,TEXT("Cloth view bias: part %d %s main_alpha depth pass -> %s"),Index,*Mesh->GetName(),*DepthName);}
+                }
+                else if(auto* DepthInstance=Cast<UMaterialInstanceDynamic>(Depth))
+                {
+                    FKKLitSnapshot& Last=BiasDepthSnapshots.FindOrAdd(Shown);
+                    if(!KKLitSame(Shown->ScalarParameterValues,Last.Scalars)||!KKLitSame(Shown->VectorParameterValues,Last.Vectors)||!KKLitSame(Shown->TextureParameterValues,Last.Textures))
+                    {DepthInstance->CopyParameterOverrides(Shown);Last.Scalars=Shown->ScalarParameterValues;Last.Vectors=Shown->VectorParameterValues;Last.Textures=Shown->TextureParameterValues;}
+                }
+                if(Depth&&Mesh->GetOverlayMaterial()!=Depth)OKApplyForgeAlphaDepthPass(Mesh,Shown);
+            }
             bAny=true;
         }
     }
