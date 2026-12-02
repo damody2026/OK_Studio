@@ -581,7 +581,9 @@ struct FScene : TSharedFromThis<FScene> {
  TStrongObjectPtr<UMaterialInterface> TearParent;
  // The foreground variants (<Parent>_Fg, Tools/prepare_face_materials.lua) by recipe, empty where the root lacks one.
  TArray<TStrongObjectPtr<UMaterialInterface>> ForegroundParents;
- // OK_CROWD_ALPHA_DEPTH=1 (off by default until its cost is measured): the root's M_ForgeAlphaTranslucent_Depth. A
+ // On by default since 2026-12-02 (OK_CROWD_ALPHA_DEPTH=0 turns it off: the way back for a low-spec machine; measured
+ // only on the development machine, 100 girls: GPU +0.055 ms, frame +0.16 ms, Docs/ERROR_LOG.md). The root's
+ // M_ForgeAlphaTranslucent_Depth. A
  // main_alpha part with opaque and see-through texels (OKForgeAlphaPartIsMixed) gets a second section on it, the
  // reader's depth overlay: its opaque texels write depth, so its inner layer no longer shows through (C016's skirt), and
  // the translucent section still draws the see-through ones. Drawing the part on the masked parent alone instead was
@@ -1487,7 +1489,7 @@ bool OKStartCrowdRuntimeScene(AActor* Owner,const FString& Manifest,FString& Err
  {TArray<FString> Missing;for(auto R:OKRuntimeSharedMaterialRecipes()){const FString Name=OKRuntimeSharedMaterialParentName(R);if(!StaticLoadObject(UMaterialInterface::StaticClass(),nullptr,*(Root/Name+TEXT(".")+Name),nullptr,LOAD_NoWarn|LOAD_Quiet))Missing.Add(Name);}
   if(!Missing.IsEmpty()){Error=FString::Printf(TEXT("Common runtime material root %s lacks %d of %d recipe parents: %s (bake a fresh root with Tools/prepare_runtime_shared_material.lua and Tools/prepare_face_materials.lua, then point Launch/materials.json at it)"),*Root,Missing.Num(),OKRuntimeSharedMaterialRecipes().Num(),*FString::Join(Missing,TEXT(", ")));return false;}}
  for(auto R:OKRuntimeSharedMaterialRecipes()){const FString Name=OKRuntimeSharedMaterialParentName(R);auto* Parent=LoadObject<UMaterialInterface>(nullptr,*(Root/Name+TEXT(".")+Name));if(!Parent){Error=TEXT("Common runtime material parent missing: ")+Name;return false;}float RevealStart=0;if(!Parent->GetScalarParameterValue(FMaterialParameterInfo(TEXT("__OK_RuntimeRevealStart")),RevealStart)){Error=TEXT("Common runtime material lacks reveal support: ")+Name;return false;}State->Parents.Emplace(Parent);UMaterialInterface* Outline=nullptr;if(OKRuntimeOutlineLayout(R)){const FString OutlineName=Name+TEXT("_Outline");Outline=LoadObject<UMaterialInterface>(nullptr,*(Root/OutlineName+TEXT(".")+OutlineName));}State->OutlineParents.Emplace(Outline);}
- if(FPlatformMisc::GetEnvironmentVariable(TEXT("OK_CROWD_ALPHA_DEPTH"))==TEXT("1")){State->AlphaDepthParent.Reset(OKLoadForgeAlphaDepthParent(Root));
+ if(FPlatformMisc::GetEnvironmentVariable(TEXT("OK_CROWD_ALPHA_DEPTH"))!=TEXT("0")){State->AlphaDepthParent.Reset(OKLoadForgeAlphaDepthParent(Root));
   UE_LOG(LogTemp,Display,TEXT("Runtime main_alpha depth pass: %s"),State->AlphaDepthParent.IsValid()?*State->AlphaDepthParent->GetPathName():TEXT("no depth parent under the root, off"));}
  {UMaterialInterface* Tear=Cast<UMaterialInterface>(StaticLoadObject(UMaterialInterface::StaticClass(),nullptr,*(Root/TEXT("M_OKTearLit.M_OKTearLit")),nullptr,LOAD_NoWarn|LOAD_Quiet));
   State->TearParent.Reset(Tear);UE_LOG(LogTemp,Display,TEXT("Runtime tear parent: %s"),Tear?TEXT("lit (M_OKTearLit)"):TEXT("source glasses program"));}
