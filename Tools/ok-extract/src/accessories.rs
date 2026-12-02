@@ -615,6 +615,82 @@ pub(crate) fn mark_main_opaque_plus(
     if reflect { material.floats.insert(MAIN_OPAQUE_PLUS_MARK.into(), 1.0); }
 }
 
+/// How far xukmi's tessellation shaders (Material Editor `xukmi/*PlusTess`) push every vertex out along its normal,
+/// the constant part only (a `_DisplaceTex` map's per-vertex term is not applied: C063/C064's fur hair): KKShadersPlus `KKPDisplace.cginc` offsets
+/// `vertex.xyz += displace * v.normal * _DisplaceMultiplier * 0.01` (object space), where `displace` is the centred
+/// `_DisplaceTex` sample (0 for the default gray in linear space) plus `_DisplaceFull`. Nothing else of the shader
+/// (tessellation, Phong smoothing) is done here.
+/// Why it matters: Alice's suit legs (`_DisplaceMultiplier` 0.02) and her socks (0.05) are nearly the same surface at
+/// the toes; this constant 0.0003 decides which one is in front. Without it the suit showed through the socks; the
+/// original showed the same pink once `_DisplaceFull` was set to 0 there (2026-12-02, Docs/ERROR_LOG.md).
+pub(crate) fn me_tess_displacement(
+    game_root: &Path,
+    overrides: Option<&crate::card::MeShaderMap>,
+    me_tex: Option<&crate::card::MeTexMap>,
+    outfit: i32,
+    role: &str,
+    property: Option<&str>,
+    mesh: &ExtractedMesh,
+) -> Option<f32> {
+    let (Some(ot), Some(slot), Some(material)) = (me_object_type(role), me_slot(role, property), mesh.mat.as_ref()) else { return None; };
+    let coord = if ot == 4 { 0 } else { outfit };
+    let name = crate::card::me_mat_key(&material.name);
+    let (shader, _) = overrides?.get(&(ot, coord, slot, name.clone()))?;
+    let amount = xukmi_tess_constant(shader, &material.floats)?;
+    if !me_shader_game_switches(game_root, shader) { return None; }
+    if me_tex.is_some_and(|map| map.keys().any(|(t, c, s, m, p)| *t == ot && *c == coord && *s == slot && *m == name && p.trim_start_matches('_').eq_ignore_ascii_case("DisplaceTex"))) {
+        // A displacement map varies the offset per vertex; only the constant part is applied.
+        eprintln!("ok-extract: xukmi tess displacement map on {} is not applied (constant part {amount} only)", mesh.name);
+    }
+    Some(amount)
+}
+
+/// Whether the game's MaterialEditor switches the material to `shader`, not whether we draw it: me_shader_registration
+/// turns every xukmi shader but MainItemPlus down and keeps the prefab's Shader Forge one, whose vertices the game still
+/// moves. A manifest registers the name and the game is not known to fail loading it (me_shader_registration_in_tree's
+/// rule). An OK card answers it itself ("me-shader-loads", recorded when it is converted); one converted before that
+/// was recorded takes yes: the shaders asked here are xukmi Vanilla+, a shared mod every base library carries, and
+/// reading the tree for it is a gap (GAMEFS read_dir mods, alice.png would not open, 2026-12-02).
+fn me_shader_game_switches(game_root: &Path, shader: &str) -> bool {
+    let question = shader.to_ascii_lowercase();
+    if let Some(found) = crate::tree_answers::lookup::<bool>("me-shader-loads", question.as_bytes()) { return found; }
+    if crate::okstrict::active().is_some() && !crate::tree_answers::recording() { return true; }
+    let found = crate::okstrict::scanning(|| {
+        let wanted = format!("Name=\"{shader}\"");
+        me_manifest_sections(game_root).iter().any(|(_, section)| section.contains(&wanted))
+            && me_shader_game_loads(game_root, shader) != Some(false)
+    });
+    crate::tree_answers::record("me-shader-loads", question.as_bytes(), &found);
+    found
+}
+
+/// The constant part of that offset for a shader name and the material's floats: `_DisplaceFull * _DisplaceMultiplier
+/// * 0.01` (both default 0 in the shader), only for `xukmi/*PlusTess`; None when it is not one or the offset is 0.
+pub(crate) fn xukmi_tess_constant<S: std::hash::BuildHasher>(shader: &str, floats: &std::collections::HashMap<String, f32, S>) -> Option<f32> {
+    // OK_TESS_DISPLACE=0: without it, for a same-build comparison (the 2026-12-02 regression).
+    if std::env::var("OK_TESS_DISPLACE").ok().as_deref() == Some("0") { return None; }
+    let lower = shader.to_ascii_lowercase();
+    if !lower.starts_with("xukmi/") || !lower.ends_with("plustess") { return None; }
+    let float = |key: &str| floats.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| *v);
+    let amount = float("_DisplaceFull").unwrap_or(0.) * float("_DisplaceMultiplier").unwrap_or(0.) * 0.01;
+    (amount.is_finite() && amount != 0.).then_some(amount)
+}
+
+/// Every vertex moved `amount` along its (file-space) normal; before the first skin pass (`rest_positions` is copied
+/// from `positions` then), so the skinned and rest geometry both carry it.
+pub(crate) fn displace_along_normals(mesh: &mut ExtractedMesh, amount: f32) {
+    if mesh.normals.len() != mesh.positions.len() { return; }
+    let offset = |p: &mut [f32; 3], n: &[f32; 3]| {
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        if len > 1e-8 { for k in 0..3 { p[k] += n[k] / len * amount; } }
+    };
+    for (p, n) in mesh.positions.iter_mut().zip(&mesh.normals) { offset(p, n); }
+    if mesh.rest_positions.len() == mesh.normals.len() {
+        let normals = if mesh.rest_normals.len() == mesh.normals.len() { &mesh.rest_normals } else { &mesh.normals };
+        for (p, n) in mesh.rest_positions.iter_mut().zip(normals) { offset(p, n); }
+    }
+}
+
 pub(crate) fn apply_me_floats(
     overrides: &crate::card::MeFloatMap,
     outfit: i32,
@@ -1168,6 +1244,31 @@ pub(crate) fn acc_tint_for(color: [f32; 4]) -> Option<[f32; 4]> {
         None
     } else {
         Some(color)
+    }
+}
+
+#[cfg(test)]
+mod tess_displacement_tests {
+    use super::{displace_along_normals, xukmi_tess_constant};
+    use std::collections::HashMap;
+
+    /// Alice's suit legs and socks (2026-12-02): xukmi/MainAlphaPlusTess `_DisplaceFull` 1 `_DisplaceMultiplier` 0.02,
+    /// MainOpaquePlusTess 1 / 0.05: 0.0002 and 0.0005 out along the normal, the socks 0.0003 in front. Reverse: make
+    /// xukmi_tess_constant return None (or drop the move in displace_along_normals) and these fail.
+    #[test]
+    fn plus_tess_moves_vertices_out_by_the_constant_displacement() {
+        let floats = |full: f32, mult: f32| HashMap::from([("_DisplaceFull".to_string(), full), ("_displacemultiplier".to_string(), mult)]);
+        let suit = xukmi_tess_constant("xukmi/MainAlphaPlusTess", &floats(1., 0.02)).unwrap();
+        let socks = xukmi_tess_constant("xukmi/MainOpaquePlusTess", &floats(1., 0.05)).unwrap();
+        assert!((suit - 0.0002).abs() < 1e-9 && (socks - 0.0005).abs() < 1e-9, "{suit} {socks}");
+        // Not a tessellation shader, or nothing to displace: no change.
+        assert_eq!(xukmi_tess_constant("xukmi/MainAlphaPlus", &floats(1., 0.02)), None);
+        assert_eq!(xukmi_tess_constant("Shader Forge/main_alpha", &floats(1., 0.02)), None);
+        assert_eq!(xukmi_tess_constant("xukmi/MainAlphaPlusTess", &floats(0., 0.02)), None);
+        assert_eq!(xukmi_tess_constant("xukmi/MainAlphaPlusTess", &HashMap::new()), None);
+        let mut mesh = crate::unity::ExtractedMesh { positions: vec![[1., 2., 3.], [0., 0., 0.]], normals: vec![[0., 0., 2.], [3., 0., 0.]], ..Default::default() };
+        displace_along_normals(&mut mesh, socks);
+        assert_eq!(mesh.positions, vec![[1., 2., 3. + socks], [socks, 0., 0.]]);
     }
 }
 

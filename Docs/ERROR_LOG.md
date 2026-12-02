@@ -9824,3 +9824,53 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
   - 修完要用同一套對照驗收：Alice 服裝 0、光腳、T-pose，讀卡器的腳趾 vs `AliceBare1202c4`。
 - **不要做的**：原作沒有「穿了襪子就藏緊身衣小腿段」的邏輯（`ChaControl.cs` 裡 panst 只看 `clothesState[5]`、socks 只看 `[6]`），靠的是 queue、深度，加上這個位移。**不要加「穿襪就藏 panst」的補丁**：原作不是這樣做的，而且會在別的組合上弄壞東西。
 - **還沒解釋的**：使用者截圖 19 那種**整段小腿**變粉紅，F 上仍然重現不出來，只重現到腳趾。位移只有 0.0003 單位，能不能解釋整段小腿，要等 E 樹的對照（協調者安排）或使用者的姿勢與鏡頭。**別以為腳趾就是全部。**
+
+## 2026-12-02 承上：修了 xukmi `*PlusTess` 的常數位移；**腳趾這一類已修，整段小腿的那一例仍未重現**（F 組，f-yvonne）
+
+- **修法**：`push_meshes` 套完 ME shader 與 float 之後，對換成 xukmi `*PlusTess` 的材質，整個網格沿法線外推 `_DisplaceFull × _DisplaceMultiplier × 0.01`（`accessories.rs` 的 `me_tess_displacement`、`displace_along_normals`）。
+  - 沒有移植細分曲面。
+  - 有 `_DisplaceTex` 貼圖時，只套常數那一項，並印一行說貼圖項沒套。
+- **做錯一次（判斷「遊戲有沒有換 shader」用錯了函式）**：
+  - 第一版用 `me_shader_registered`。它回答的是「**我們**畫不畫得出這個 shader」，xukmi 除了 MainItemPlus 一律回 false，所以位移一次都沒套上。讀卡器四個機位都和改前一樣。
+  - 第二版直接讀 mods 樹的 ME manifest。**OK 卡打不開**：`the OK card has 1 unanswered question(s) ... GAMEFS read_dir mods`。OK 卡開卡不讀 mods 樹，新問題卡裡沒有答案。
+  - 定版照 KKUTS 的做法，問題叫 `me-shader-loads`：
+    - 轉卡時用 `okstrict::scanning` 問樹，並錄進卡內；
+    - 卡裡有答案就用卡的；
+    - **這之前轉的 OK 卡沒有這個答案，一律當作「遊戲有換」**。這類 shader 是 xukmi Vanilla+，在共用 mod 清單裡（`mods/sideloader modpack - exclusive kks/xukmi/`），每個基礎庫都有。
+- **沒有 log 可看**：`push_meshes` 的 `eprintln` 不會轉進讀卡器的 UE log。CLI 看得到（`ok-extract <遊戲> <輸出> <卡>`，stderr 有 `xukmi tess displacement` 行），讀卡器只能看圖。
+- **驗收（同一套對照）**：Alice 服裝 0、光腳、T-pose、pause，四個機位。腳本是 scratchpad 的 `socks_feet.ps1 -Clip ''`。
+  - 改前：`F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_alice_feet_tpose\`
+  - 改後：`F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_alice_feet_tpose_fixed\`
+  - 腳趾粉紅像素：
+
+    | 機位 | 改前 | 改後 |
+    |---|---|---|
+    | 平視 | 3,843 | **0** |
+    | 由下往上 15° | 231 | **0** |
+
+  - 正控（藏 `o_panst_00_a`）：
+    - 改前，藏與不藏差 4,565／548 px；
+    - 改後差 **0**，也就是不藏也和藏起來一樣乾淨。
+  - 由上往下 40°／65° 兩張的取景只到膝蓋，看不到腳趾，改前改後相同。
+- **101 張卡回歸**（CrowdAPNG `C000`～`C099` 與 `nun_angel`，只比 3D 視窗）：
+  - 開卡、原作燈光、全身機位、pause，拍 d1／d1b。
+  - 同一版建置用 `OK_TESS_DISPLACE=0` 關掉位移，再拍一次對照。跨 session 比會混進眨眼與其他提交的變化，所以**只有同版開／關的差才算這次的改動**。
+  - 圖在 `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\tess_reg\`（`on\`、`off\`、`crops\`）。
+  - **變好**：
+    - C063、C064：`Hsin_hair` 毛球髮飾（`Fur`，`_DisplaceFull` 0.5 × `_DisplaceMultiplier` 1.5，外推 0.0075，帶 `_DisplaceTex` 貼圖）。
+      - 關：耳根的白毛球幾乎被頭髮蓋住。
+      - 開：毛球外推，露出在頭髮外。
+      - 原作（探針 `Saved\Tests\HsinTess1202\Card0.json.shot-full.graded.png`）耳根是一大團露在外面的白毛。開比關接近原作，但還不一樣：原作是蓬鬆的毛邊，那是貼圖項，沒套。
+      - 對照圖：`crops\C063_original_off_on.png`。
+  - **無關的小變化**：
+    - C001（和 Alice 同一套紅緊身衣＋白襪）：緊身衣、外套袖、襪子的外框外移約 1 px。全身機位看不到腳趾（穿著鞋）。
+    - C070：鞋子緞帶與手上小物件的外框差 1 px。
+    - 都沒有新的破洞、穿插或閃爍。
+  - **沒有可見變化**：C032、C034、C098。卡裡有 `_DisplaceFull`，但服裝 0 全身機位看不出差別（0 px）。
+  - **不是這次的改動**：
+    - C012、C018、C039、C046、C047、C049、C060、C097：開／關差在眼睛那一小框，是兩次開卡時眨眼停在不同位置（C097 一張睜眼、一張半閉）。這幾張卡沒有 PlusTess 的常數位移，程式碼根本不會碰它們。
+    - C022、C051、C083、C091、C095：和 11-30 的舊圖不同，但開／關完全相同，是這段期間別的提交造成的。
+  - **沒有變壞的卡。**
+- **還沒做的**：
+  - `_DisplaceTex` 的貼圖項（C063／C064 的毛邊）。
+  - **整段小腿變粉紅那一例仍未重現**。這次只修了腳趾這一類。

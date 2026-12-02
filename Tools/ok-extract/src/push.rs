@@ -725,6 +725,10 @@ pub(crate) fn push_meshes<'a>(
         crate::rig::align_bones_to_bind_poses(&mut mesh);
         apply_me_shader(game_root, me_shader, outfit, role, property.as_deref(), &mut mesh);
         if let Some(overrides)=me_float { apply_me_floats(overrides,outfit,role,property.as_deref(),&mut mesh); }
+        if let Some(amount)=crate::accessories::me_tess_displacement(game_root,me_shader,me_tex,outfit,role,property.as_deref(),&mesh) {
+            crate::accessories::displace_along_normals(&mut mesh,amount);
+            eprintln!("ok-extract: xukmi tess displacement role={role} name={} amount={amount}",mesh.name);
+        }
         crate::accessories::mark_main_opaque_plus(me_shader, me_color, outfit, role, property.as_deref(), &mut mesh);
         apply_material_editor_remove_rim(remove_rim, me_float, outfit, role, property.as_deref(), &mut mesh);
         let source_program=mesh.mat.as_ref().is_some_and(|m|crate::is_kkuts_surface_shader(&m.shader)||crate::is_kkuts_hair_shader(&m.shader)||crate::is_kkuss_item_shader(&m.shader)||crate::is_kkuss_hair_shader(&m.shader)||matches!(m.shader.to_ascii_lowercase().as_str(),"xukmi/mainitemplus"|"shader forge/main_item"|"shader forge/main_alpha"|"shader forge/main_opaque"));
