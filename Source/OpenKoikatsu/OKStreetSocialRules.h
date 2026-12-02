@@ -658,6 +658,8 @@ struct FOKStreetTalkCandidateSample {
  bool Stale = false;
  bool Female = false;
  bool LineOfSightClear = false;
+ // On her way somewhere (a commute, not standing, held or talking): she can be called to stop (OKStreetCallTarget).
+ bool Walking = false;
  FVector Offset = FVector::ZeroVector;
 };
 
@@ -689,6 +691,27 @@ inline bool OKStreetTalkCandidateEligible(const FOKStreetTalkCandidateSample& Sa
   && Sample.ActionsReady
   && Sample.DistanceCm < OKStreetTalkRangeCm
   && Sample.LineOfSightClear;
+}
+
+// Calling out to a girl walking past, beyond talk range: within this she hears him and stops (攻略 R2 #15: walking girls
+// could not be stopped at all, E said only the controls line while she walked on to 20 m). The line of sight to her is
+// traced this far too (OKStreetMakeTalkSample).
+inline constexpr float OKStreetCallRangeCm = 800.f;
+
+// E found nobody to talk to: the walking girl he can call to stop (nearest first), else INDEX_NONE. She must be one he
+// sees (on his floor, nothing between them), on her way somewhere, and drawn and ready like a talk candidate.
+inline int32 OKStreetCallTarget(const TArray<FOKStreetTalkCandidateSample>& Samples) {
+ int32 Best = INDEX_NONE;
+ float BestDistance = OKStreetCallRangeCm;
+ for (const FOKStreetTalkCandidateSample& Sample : Samples) {
+  if (!Sample.Walking || Sample.DistanceCm >= BestDistance) continue;
+  FOKStreetTalkCandidateSample Near = Sample;
+  Near.DistanceCm = 0.f; // all but the distance as for talking: the same girl, drawn, ready, nothing in between
+  if (!OKStreetTalkCandidateEligible(Near)) continue;
+  BestDistance = Sample.DistanceCm;
+  Best = Sample.Slot;
+ }
+ return Best;
 }
 
 // Whether one person sees another (a heroine sees him; a girl sees the one he confesses to): within range on the

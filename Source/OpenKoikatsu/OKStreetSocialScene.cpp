@@ -480,6 +480,7 @@ int64 BankruptCheckHour=-1,BankruptLogTick=-1;double BankruptShowAt=0;TArray<FSt
  int32 AfterGirl=INDEX_NONE,BookmarkOpen=INDEX_NONE;TSharedPtr<FJsonObject> AfterAnswer;TSharedPtr<SWidget> AfterBar;
  TArray<TPair<int32,TSharedPtr<FJsonObject>>> HResultNext; /* the other heroines' results, after the first's */TArray<FString> HighCards;TArray<FString> BaseCards; /* her own card (HighCards may be her clinic/salon copy, OKStreetSocialClinic.inl) */TArray<int32> HighOutfits;TWeakObjectPtr<AOKInteractionMode> PrivateMode;TSharedPtr<SWidget> PrivateLeave;TSharedPtr<SWidget> PrivateLoading; /* "正在載入高模一對一互動" while her high model opens: the street overlay is hidden then and the H panel is not there yet (OKStreetSocialContacts.inl) */TSharedPtr<SWidget> HResultPanel; /* what the last one-on-one left on her (h_session_end result), until closed */ /* the one-on-one scene's own leave button (R3-228) */FString HighPrivateReport;double HighPrivateAt=0,PrivatePausedSeconds=0;bool PrivateClockFrozen=false; /* the street clock stood still for the private scene (it runs again on leaving, by the real minutes spent) */bool HighPrivateSeenReady=false;TSharedPtr<FJsonObject> HighPrivateResult;TArray<FOKStreetAgentSim> HighPrivateAgents;TArray<FRotator> HighPrivateRotations;FVector HighPrivateMale;
  TMap<int32,double> CommutePausedUntil; // a girl he walked up to stops her walk for a moment (StepNavigation)
+ TMap<int32,double> CalledHeld; // a girl on her own walking route he called out to: held until then (TickCommutes lets go)
  // PrivateInPlace: the one-on-one is where she stands on the street (user, 2026-11-01: no change of scene); the street
  // goes on around them and every street figure is kept out of sight under it (OKStreetOffstage, in TickPrivate; user, 2026-11-06: nobody else shows in a one-on-one).
  double PrivateOffstageAt=-1.; /* when the street figures were last sent off stage in the one-on-one (TickPrivate) */
@@ -767,7 +768,7 @@ static FOKStreetTalkCandidateSample OKStreetMakeTalkSample(UWorld* World,const A
  if(Sample.Queried){
   Sample.Ready=Status->Ready;Sample.Visible=Status->Visible;Sample.ActionsReady=Status->ActionsReady;Sample.HasError=!Status->Error.IsEmpty();Sample.Stale=false;
  }
- if(World&&Sample.DistanceCm<OKStreetTalkRangeCm){
+ if(World&&Sample.DistanceCm<OKStreetCallRangeCm){ // as far as he can call out to her (OKStreetCallTarget)
   FHitResult Hit;FCollisionQueryParams Query(SCENE_QUERY_STAT(StreetCandidate),false,Owner);
   // A hit right at her own position (her collision, a prop she holds, the chair she stands by) is not something between them.
   // Chest and head height: a counter or a shelf in a shop hides one of them, not both; a wall hides both.
@@ -4854,7 +4855,7 @@ void AOKStreetSocialScene::Tick(float Dt){
  if(S.ClockPaused&&!S.UserPaused&&S.PrivateGirl==INDEX_NONE)for(auto& P:S.Serves)P.At+=Dt;
  // And a girl he walked up to keeps waiting for him: her moment counted on in wall time, and paused beside 贞德·Alter for
  // a few seconds he found her gone when the clock ran again, E said "nobody within reach" four times (R6-187).
- if(S.ClockPaused)for(auto& P:S.CommutePausedUntil)P.Value+=Dt;
+ if(S.ClockPaused){for(auto& P:S.CommutePausedUntil)P.Value+=Dt;for(auto& P:S.CalledHeld)P.Value+=Dt;}
  {QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickServes);TickServes();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickShopArrival);TickShopArrival();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickMeal);TickMeal(S.ClockPaused?0.f:Dt);}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickRetryAction);TickRetryAction();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickThenAction);TickThenAction();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickEnsureFreeTalk);TickEnsureFreeTalk();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickFaceTalkPartner);TickFaceTalkPartner();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickParty);TickParty(Dt);}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickBluff);TickBluff();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickFarewell);TickFarewell();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickPlaceClosing);TickPlaceClosing();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickNoticeAlone);TickNoticeAlone();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickPlaceTour);TickPlaceTour(Now);}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickLiveTalkTest);TickLiveTalkTest(Now);}
  {QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickRestroom);TickRestroom();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickSleep);TickSleep();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickSolo);TickSolo();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickCalendarAndMind);TickCalendarAndMind();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickSaves);TickSaves();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_ModsTick);ModsTick();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickRouteJobs);if(!S.UserPaused)TickRouteJobs();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickNavSearch);TickNavSearch();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickDestroyQueue);TickDestroyQueue();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickCommutes);if(!S.UserPaused)TickCommutes(Dt);}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickUiProbe);TickUiProbe();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickCounterProximity);TickCounterProximity();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickAcademics);TickAcademics();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickCampusProximity);TickCampusProximity();}
  // Reading together ends when the player walks away from her.
@@ -5283,6 +5284,8 @@ void AOKStreetSocialScene::Tick(float Dt){
   TArray<FOKStreetTalkCandidateSample> Samples;OKStreetBuildTalkSamples(GetWorld(),this,S.Male,S.Agents,S.Manifest.Characters,Statuses,Queried,Samples);
   const FOKStreetTalkViewForward View=OKStreetSceneTalkView(S.Camera.Get(),S.Yaw);
   FOKStreetTalkSelection Current;Current.Selected=S.Candidate;Current.Count=S.CandidateCount;Current.Explicit=S.CandidateExplicit;
+  // On her way somewhere: a commute not paused for him, or her own walking route (OKStreetCallTarget).
+  for(auto& Sm:Samples)if(S.Agents.IsValidIndex(Sm.Slot-1)){const auto& Ag=S.Agents[Sm.Slot-1];Sm.Walking=(S.Commutes.Contains(Sm.Slot)&&!S.CommutePausedUntil.Contains(Sm.Slot))||(Ag.Mode==EOKStreetMove::Walking&&!Ag.Held);}
   const bool Tab=GameInput&&OKKeyPressed(PC,EKeys::Tab);
   // Paused by him: E starts nothing (she does not talk while the street stands still); it says why.
   const bool PausedE=S.UserPaused&&GameInput&&OKKeyPressed(PC,EKeys::E);if(PausedE){const FString Why=OKT(TEXT("ui.scene.paused_no_talk"));if(S.Message!=Why)S.Message=Why;}
@@ -5306,11 +5309,22 @@ void AOKStreetSocialScene::Tick(float Dt){
    UE_LOG(LogTemp,Display,TEXT("Street E refused:%s"),Why.IsEmpty()?TEXT(" nobody within reach"):*Why);
    // Beside her and only her actions missing (the whole cast loads and uploads before any girl can talk): the loading
    // line says so, its count still running, until she can talk; the controls line told him nothing (bug list 17).
-   const int32 Waiting=OKStreetTalkWaitingOnActions(Samples);
+   // A girl walking past he can see, out of talk range: he calls out, she stops and turns to him for a while (the pause
+    // a girl he walks up to gets), so he can go to her (攻略 R2 #15).
+    const int32 Called=OKStreetCallTarget(Samples);
+    if(S.Manifest.Characters.IsValidIndex(Called)&&S.Agents.IsValidIndex(Called-1)){
+     S.CommutePausedUntil.Add(Called,SceneTime()+12.0);S.Rotations[Called]=FRotator(0,(S.Male-S.Agents[Called-1].Position).Rotation().Yaw,0);
+     // Held for the whole wait, whatever held her a moment ago: a goodbye wave ended and let her own route walk her off
+     // 2.5 s after he called (12-02 check of this fix); TickCommutes keeps her held until then.
+     S.Agents[Called-1].Held=true;S.CalledHeld.Add(Called,SceneTime()+12.0);
+     S.Candidate=Called;S.CandidateExplicit=true;
+     S.Message=OKMsg(TEXT("ui.scene.called_her"),{{TEXT("name"),OKStreetScriptedName(S.Manifest.Characters[Called].Name)}});
+     UE_LOG(LogTemp,Display,TEXT("Street call: he called actor %d (%.0f cm away, walking), she stops for him"),Called,FVector::Dist2D(S.Male,S.Agents[Called-1].Position));RefreshUI();}
+    const int32 Waiting=Called!=INDEX_NONE?INDEX_NONE:OKStreetTalkWaitingOnActions(Samples);
    if(S.Manifest.Characters.IsValidIndex(Waiting)){S.TalkWaitGirl=Waiting;S.NextUI=0;}
-   else{const FString Idle=OKT(TEXT("ui.scene.controls_short_hint"));if(S.Message!=Idle)S.Message=Idle;} // bound to the message: no rebuild
+   else if(Called==INDEX_NONE){const FString Idle=OKT(TEXT("ui.scene.controls_short_hint"));if(S.Message!=Idle)S.Message=Idle;} // bound to the message: no rebuild
   }
-  else if(Current.Selected!=INDEX_NONE||Result.RejectedInteract||Tab){const FString Idle=OKT(TEXT("ui.scene.controls_short_hint"));if(S.Message!=Idle)S.Message=Idle;}
+  else if((Current.Selected!=INDEX_NONE||Result.RejectedInteract||Tab)&&S.CalledHeld.IsEmpty()){const FString Idle=OKT(TEXT("ui.scene.controls_short_hint"));if(S.Message!=Idle)S.Message=Idle;} // a girl he called waits: her line stays
  }
  }
  // Several girls in reach: a down triangle and "press E" over the head of the one E would talk to (the one most in

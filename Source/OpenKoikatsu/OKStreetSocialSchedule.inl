@@ -522,6 +522,10 @@ void AOKStreetSocialScene::TickRouteJobs(){
 
 void AOKStreetSocialScene::TickCommutes(float Dt){
  auto& S=*State;Dt=FMath::Min(Dt,.05f);
+ // Called out to on her own route and he did not come to talk: she walks on (a talk or a walk with him holds her itself).
+ for(auto It=S.CalledHeld.CreateIterator();It;++It){const int32 G=It.Key();
+  if(SceneTime()<It.Value()){if(S.Agents.IsValidIndex(G-1)&&S.Target!=G&&S.Companion!=G)S.Agents[G-1].Held=true;continue;} // still waiting for him
+  if(S.Target!=G&&S.Companion!=G&&S.Agents.IsValidIndex(G-1)){S.Agents[G-1].Held=false;UE_LOG(LogTemp,Display,TEXT("Street call: actor %d waited for him and walks on"),G);}It.RemoveCurrent();}
  TArray<int32> Done;
  for(auto& Pair:S.Commutes){
   const int32 I=Pair.Key;TArray<FVector>& Path=Pair.Value;if(!S.Agents.IsValidIndex(I-1)){Done.Add(I);continue;}
