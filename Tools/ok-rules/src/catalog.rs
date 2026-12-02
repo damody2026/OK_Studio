@@ -386,11 +386,13 @@ mod tests {
     /// Every word of every heroine's gift_likes and gift_dislikes names at least one thing that can be given, by the
     /// same rule gift_score uses. filling, fortune, healthy and alcohol matched nothing giftable, and the bookstore's
     /// 小說 carried only "gift", so a novel to 安可 (novel, book) scored 0.30 instead of 0.70 (2026-12-02 playthrough,
-    /// bug list 8). The giftable:false things (clothes, meals, drinks) are left out: they are never given.
+    /// bug list 8). The giftable:false things (clothes, meals, drinks) are left out: they are never given. And it must be
+    /// on sale all year: "filling" first matched only the September mooncakes, so for eleven months 惠惠's taste was
+    /// still unreachable (coordinator 2026-12-02: add a year-round one).
     #[test]
     fn every_gift_taste_names_something_she_can_be_given() {
         let c = Tuning::builtin().catalog;
-        let giftable: Vec<&Item> = c.items.iter().filter(|i| i.giftable).collect();
+        let giftable: Vec<&Item> = c.items.iter().filter(|i| i.giftable && i.season.is_empty()).collect();
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/IndependentResources/StreetSocialData/Profiles");
         let mut checked = 0;
         let mut missing = Vec::new();
