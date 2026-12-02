@@ -225,7 +225,17 @@ public sealed partial class GamePoseProbe {
     private static void ShootLegsPerspective(ChaControl cha, Bounds bounds) {
         float span;
         if (!float.TryParse(Environment.GetEnvironmentVariable("OK_PROBE_LEGS_SPAN"), System.Globalization.NumberStyles.Float, CultureInfo.InvariantCulture, out span)) span = 0.92f;
-        ShootPerspective(bounds, bounds.center, span, new[] { 0f, 55f }, ".shot-legs-", ".legs.tsv");
+        // OK_PROBE_LEGS_PITCHES="0,55,65": the pitches (default 0 and 55, named front / oblique; others by number).
+        // OK_PROBE_LEGS_TARGET_Y=f: aim at f of the figure's height above its soles instead of the bounds centre, to put
+        // the camera where the card reader's orbit camera was (focus height, distance from span).
+        var pitches = new List<float>();
+        foreach (string p in (Environment.GetEnvironmentVariable("OK_PROBE_LEGS_PITCHES") ?? "0,55").Split(',')) {
+            float v; if (float.TryParse(p.Trim(), System.Globalization.NumberStyles.Float, CultureInfo.InvariantCulture, out v)) pitches.Add(v);
+        }
+        Vector3 target = bounds.center; float ty;
+        if (float.TryParse(Environment.GetEnvironmentVariable("OK_PROBE_LEGS_TARGET_Y"), System.Globalization.NumberStyles.Float, CultureInfo.InvariantCulture, out ty))
+            target = new Vector3(bounds.center.x, bounds.min.y + bounds.size.y * ty, bounds.center.z);
+        ShootPerspective(bounds, target, span, pitches.ToArray(), ".shot-legs-", ".legs.tsv");
     }
 
     // OK_PROBE_FEET=1: the feet alone (visible height 0.22 of the figure, aimed 5% of its height above the soles),
@@ -257,7 +267,7 @@ public sealed partial class GamePoseProbe {
             float pitch = pitchDeg * Mathf.Deg2Rad;
             camera.transform.position = target + new Vector3(0f, dist * Mathf.Sin(pitch), dist * Mathf.Cos(pitch)); camera.transform.LookAt(target);
             camera.Render();
-            string name = output + prefix + (prefix == ".shot-legs-" ? (pitchDeg == 0f ? "front" : "oblique") : ((int)pitchDeg).ToString());
+            string name = output + prefix + (prefix == ".shot-legs-" && pitchDeg == 0f ? "front" : prefix == ".shot-legs-" && pitchDeg == 55f ? "oblique" : ((int)pitchDeg).ToString());
             RenderTexture src = rt;
             RenderTexture graded = null;
             if (grade != null && grade.enabled) {

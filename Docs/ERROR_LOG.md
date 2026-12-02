@@ -9912,4 +9912,35 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
     - **開的那一側沒有掉下來**，每個角度和關相差不到 0.5 個百分點。
     - 兩個正控都有效：藏緊身衣後剩皮膚的淡粉；再藏身體就沒有粉紅。
     - **使用者這一條沒有被 `819916ee7` 修好**，那一刀只修了腳趾。
+- **重現配方**（讓後面的人一次擺對）：讀卡器 Alice 服裝 0，原作燈光，`reader_call camera` 設 `focus (0,-37.18,25)`、`distance 230`、`pitch 65`、`yaw 0`。腳本是 scratchpad 的 `socks_pitch.ps1 -FocusZ 25 -Dist 230`。focus 放在腳（z=8）、distance 120 的那種擺法看不到。
+- （以下「還沒查的」那段之後又查了，見下一條。）
 - **還沒查的**：誰讓不透明的皮膚在這種鏡頭下贏過襪子的深度測試（幾 cm 的量級，不是 0.0003）。候選是材質上隨視角或距離變化的深度偏移：例如 `KKPreviewActor.cpp` `MakePartMaterial` 的 `bPdo` 會加 `PixelDepthOffset` 1.0，讀卡器實際走的是 `KKRuntimeMaterial`，有沒有類似的還沒看。**這是猜測，沒驗。**
+## 2026-12-02 承上：PDO 假說不成立；「整段小腿」大半是陡鏡頭下膝蓋本來就擋住，和原作同機位對照後只剩較小的差（F 組，f-yvonne）
+
+- **PDO 不在讀卡器的路徑上**：
+  - 讀卡器用的共用材質是 `KKRuntimeSharedMaterial`。父材質在 `Content/IndependentResources/RuntimeMaterials/StreetDisplay27/`，280 個 `.uasset` **都沒有 `PixelDepthOffset`**。
+    - `MaterialExpressionPixelDepth` 只是讀深度，不是偏移。
+    - 只有 `_Outline`（描邊殼）與 `_Flat`（臉部壓平）有 WorldPositionOffset。
+  - `KKPreviewActor.cpp` 的 `bPdo` 只在舊的 `MakePartMaterial` 預覽路徑。
+- **描邊殼排除，開關有正控**：同一鏡頭 `ok.Debug.Outline 0`。
+  - 黑色像素 5,126 → 1,509：開關確實在跑的路徑上。
+  - 小腿框的粉紅 79.2% → 76.7%：幾乎沒變。
+  - 切回 1 後，數字回到 79.2%／5,124。
+- **距離排除**：同一個 65°，distance 230／320／400 都一樣蓋住。`socks_probe\distance_sheet.png`
+- **靜態幾何沒問題**：CLI 輸出的網格（`ok-extract <遊戲> <輸出> alice.png`）在小腿段：
+  - 襪子頂點在身體外約 1 mm（+0.0009～0.0011），在緊身衣外約 0.5 mm。
+  - 在襪子三角形上密集取樣：5～8% 的點在身體內，最深 1.8 mm。
+  - 腳本是 scratchpad 的 `sock_gap.lua`、`sock_sag.lua`。這種量級解釋不了整段小腿被蓋住。
+- **關鍵：正控「再藏 `o_body_a`」分不出原因**：
+  - 從那個陡角度往下看，膝蓋和大腿本來就擋住一大段小腿。`o_body_a` 是身體，這張卡的鞋子 renderer 也叫這個名字。藏掉它就連膝蓋和大腿一起拿掉了，襪子當然整隻露出來。
+  - 「藏了就出現」證明不了是錯誤的深度遮擋。
+- **原作同機位對照**：
+  - 探針新增 `--legs-pitches` 與 `--legs-target`（`OK_PROBE_LEGS_PITCHES`、`OK_PROBE_LEGS_TARGET_Y`）。原作鏡頭放到讀卡器那個位置：瞄準 0.146 身高（約 25 cm），距離 2.30 m（span 0.72），俯角 −30/0/40/60/65。
+  - 原作：`F:\OpenKoikatsu\Saved\Tests\AliceFar1202c4\Card0.json.shot-legs-*.graded.png`
+  - 讀卡器：`F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_tpose_matched\`
+  - 兩邊並排：`socks_tpose_matched\original_vs_ours_sheet.png`
+  - **原作在 60°／65° 也只剩鞋口上方一段白襪**。「俯視整條腿粉紅」大半是鏡頭本身的遮擋，不是 bug。
+- **剩下的差**（還沒坐實）：
+  - 40°～60° 時，膝下到鞋口那段露出的白襪，讀卡器看起來比原作短，粗估約一半。分界線像緊身衣下擺的弧線，原作是襪口的直線。
+  - 但兩邊鏡頭沒對準：讀卡器畫面裡頭很大，像是比原作離得近，focus 的 Y −37.18 不一定是角色中心。所以這個量還不能當結論。
+- **下一步**：先把讀卡器的鏡頭和原作對準（取角色實際位置，或兩邊都用同一個世界座標的相機），再在對準的畫面上用藏件正控分出蓋住襪口的是緊身衣還是身體。`819916ee7` 不受影響。
