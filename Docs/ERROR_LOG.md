@@ -9594,4 +9594,8 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
   下一个想到「按占比分流」的人：看这段，不必重跑（资料在 `Saved/Reports/yvonne-20261130/alpha_soft_100/`，那是本机产物）。- **第二趟每個 section 多出的那個 draw 是 velocity（ProfileGPU 證實，同日）**：固定鏡頭、`--cases` 跑 `ProfileGPU`，開／關逐列對照（`Room100-20261202T141104`／`141350`）。
   - 全部差 230 只出在兩個地方：`RenderVelocities(Opaque)` +115、`BasePass` +115；其他每一列 draw 數都相同。
   - velocity 是 primitive（元件）層級的：群眾一個角色一個 mesh 元件，同一個元件裡的 section 不能單獨不輸出 velocity。
-    要砍掉這一半，只能把深度殼搬到另一個不寫 velocity 的元件（每個角色多一個元件與一份蒙皮），或改全域的 `r.VelocityOutputPass`（velocity 改在 BasePass 裡寫，整個場景約 2000 個 velocity draw 都會不見，影響範圍超出這一刀）。兩條都還沒做，等協調者決定。
+    **坑：velocity 是元件（primitive）層級的，同一個元件裡的 section 不能單獨不寫 velocity。**下一個想「這幾段純寫深度、不要 velocity」的人會再踩一次。
+  - **待決（協調者：先量 GPU，量得出來再談，現在兩條都不走）**：
+    - (a) 深度殼搬到另一個不寫 velocity 的元件：每個角色多一個元件加一份蒙皮，為省 115 個 draw 多 100 份蒙皮，很可能是負的。
+    - (b) 改全域 `r.VelocityOutputPass`（velocity 在 BasePass 裡寫）：動到整個場景約 2000 個 velocity draw，範圍遠超這一刀；動態模糊與 TSR 都吃 velocity，要另外驗，是另一件工作。
+    - +230 是 5389 的 4.3%，可能根本量不出來。GPU 等機器只剩一個 Unreal 時量，連同「要不要預設開」一起定。
