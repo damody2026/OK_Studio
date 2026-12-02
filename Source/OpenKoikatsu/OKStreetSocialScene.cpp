@@ -621,6 +621,7 @@ int64 BankruptCheckHour=-1,BankruptLogTick=-1;double BankruptShowAt=0;TArray<FSt
  FString PlayerCardName,PlayerNameDraft,MaleTone=TEXT("m0"),MaleVoiceId,MaleLineOverride,LastBranchId,TtsVoiceInfo;bool MaleTtsPending=false,MaleAddressed=false;int32 MalePhase=0,TtsSmokeTopics=0;double MaleRequestedAt=0;uint32 MaleSerial=0;TArray<TSharedPtr<FString>> MaleToneOptions;
  // His scripted line said without a voice stays up for a reading time before her answer (scene time; QueueNode).
  double HisLineReadUntil=0;
+ double MalePlayStart=0; // scene time his voice started (log: generation wait vs playback length)
  // Her own voice (OKStreetSocialVoicePick.inl): candidates from ok-tts, whether her card holds a voice.
  FOKSongState Song; // her song event (OKStreetSocialSong.inl)
  // The inspection room (OKStreetSocialInspect.inl): who is in it, where he stood before, its floor, the view round her,
@@ -1260,6 +1261,14 @@ static bool OKStreetNameMatches(const FString& Said,const FString& Name){
 // His scripted line without a voice stays up for a reading time before her answer (QueueNode). 0: her answer comes
 // 1.2 s after it as before 12-02 (刻晴's 「别道歉」 then answered an apology nobody had time to read).
 static TAutoConsoleVariable<int32> CVarOKStreetHoldHisLine(TEXT("ok.Street.HoldHisLine"),1,TEXT("1: his unvoiced scripted line is held a reading time before her answer; 0: 1.2 s (before 12-02)"));
+// How long his unvoiced scripted line stays before her answer replaces it: 0.8 s + 0.12 s a character, 1.2-5 s; the
+// cvar at 0 gives the old 1.2 s. Every path that shows his scripted line before hers takes it from here (QueueNode, the
+// confession script's his-only parts).
+static double OKStreetHisLineHold(const FString& Line){
+ if(Line.IsEmpty())return 0;
+ return CVarOKStreetHoldHisLine.GetValueOnGameThread()==0?1.2:FMath::Clamp(0.8+0.12*Line.Len(),1.2,5.0);
+}
+
 void AOKStreetSocialScene::SetSourcePlayerLine(const FString& Text){
  auto& S=*State;S.PlayerLine=S.Manifest.Characters.IsValidIndex(S.Target)?OKStreetFillNames(Text,S.Manifest.Characters[S.Target].Name,S.Manifest.Characters[0].Name):Text;
  if(!S.PlayerLine.IsEmpty())++S.PlayerPromptsShown;
@@ -1296,7 +1305,7 @@ bool AOKStreetSocialScene::QueueNode(int32 Chosen,const FString& Category,const 
  if(!S.MaleLineOverride.IsEmpty()){SetSourcePlayerLine(S.MaleLineOverride);S.MaleLineOverride.Reset();}
  // His line is read before hers starts (with his voice it is said in about that time anyway): it was up 1.2 s, so 刻晴's 「别道歉」 answered an apology
  // (「抱歉，我没想让你为难……」) nobody had time to read (12-01 playthrough, bug list 14). 0.8 s + 0.12 s a character.
- S.HisLineReadUntil=S.PlayerLine.IsEmpty()||CVarOKStreetHoldHisLine.GetValueOnGameThread()==0?0:SceneTime()+FMath::Clamp(0.8+0.12*S.PlayerLine.Len(),1.2,5.0);
+ S.HisLineReadUntil=S.PlayerLine.IsEmpty()?0:SceneTime()+OKStreetHisLineHold(S.PlayerLine);
  // Street presentation defaults, not a claim that these are each row's KKS pose.
  S.ActiveGesture=Category==TEXT("romance")?TEXT("talk_gesture_03.okanim"):Category==TEXT("intimacy")?TEXT("talk_gesture_07.okanim"):Category==TEXT("farewell")?TEXT("talk_gesture_12.okanim"):TEXT("talk_gesture_00.okanim");S.ListenerStarted=false;
  S.Message=OKStreetFillNames(OKStreetLineLabel(S.Catalogue.Nodes[Chosen].TextZh,S.Catalogue.Nodes[Chosen].TextJp,S.Catalogue.Nodes[Chosen].Id),S.Manifest.Characters[S.Target].Name,S.Manifest.Characters[0].Name);
@@ -1320,6 +1329,8 @@ bool AOKStreetSocialScene::QueueNode(int32 Chosen,const FString& Category,const 
   RefreshUI();
   Spoken.TrimStartAndEndInline();if(!Spoken.IsEmpty())RequestTtsLine(Spoken,FString::FromInt(S.Manifest.Characters[S.Target].PersonalityId),false);
  }
+ // Again from the line as shown: calling her by name above makes it longer than the one the hold was first taken from.
+ S.HisLineReadUntil=S.PlayerLine.IsEmpty()?0:S.LineStart+OKStreetHisLineHold(S.PlayerLine);
  UE_LOG(LogTemp,Display,TEXT("Street dialogue selected: actor=%d node=%s category=%s clips=%d"),S.Target,*S.Catalogue.Nodes[Chosen].Id,*Category,S.VoiceIds.Num());
  return true;
 }
@@ -2622,8 +2633,14 @@ void AOKStreetSocialScene::AdvanceRelationshipDialogue(){
  if(S.RelationshipSequence.IsValidIndex(S.RelationshipPart)){
   const auto Part=S.RelationshipSequence[S.RelationshipPart++];
   UE_LOG(LogTemp,Display,TEXT("Street relationship part %d/%d: him=\"%s\" shown=\"%s\" her=\"%s\""),S.RelationshipPart,S.RelationshipSequence.Num(),*Part.MaleText,*OKStreetMaleLine(Part.MaleText,Part.MaleJp),Part.Node==INDEX_NONE?TEXT(""):*Part.Line.TextZh);
-  if(Part.Node==INDEX_NONE){SetSourcePlayerLine(OKStreetMaleLine(Part.MaleText,Part.MaleJp));S.Message.Reset();S.RelationshipSilentUntil=SceneTime()+2;RefreshUI();return;}
-  if(!QueueNode(Part.Node,TEXT("relationship")))return;SetSourcePlayerLine(OKStreetMaleLine(Part.MaleText,Part.MaleJp));RefreshUI();return;
+  // His line goes in before QueueNode, as a collected topic's does (MaleLineOverride): QueueNode reads it for his TTS
+  // request and his reading time. Set after it (until 12-02), the confession script's lines had neither: every one of
+  // them 1.2 s and silent whatever its length (攻略 R2 #29, 刻晴's 26-character line).
+  if(Part.Node==INDEX_NONE){SetSourcePlayerLine(OKStreetMaleLine(Part.MaleText,Part.MaleJp));S.Message.Reset();const double Hold=FMath::Max(2.0,OKStreetHisLineHold(S.PlayerLine));S.RelationshipSilentUntil=SceneTime()+Hold;
+   UE_LOG(LogTemp,Display,TEXT("Street relationship hold: part %d/%d his line only chars=%d hold=%.1f s"),S.RelationshipPart,S.RelationshipSequence.Num(),S.PlayerLine.Len(),Hold);RefreshUI();return;}
+  S.MaleLineOverride=OKStreetMaleLine(Part.MaleText,Part.MaleJp);
+  if(!QueueNode(Part.Node,TEXT("relationship")))return;
+  UE_LOG(LogTemp,Display,TEXT("Street relationship hold: part %d/%d chars=%d hold=%.1f s"),S.RelationshipPart,S.RelationshipSequence.Num(),S.PlayerLine.Len(),S.HisLineReadUntil>0?S.HisLineReadUntil-SceneTime():0.0);RefreshUI();return;
  }
  S.RelationshipVoiceCompleted=true;S.ActiveCategory.Reset();FString Error;ResumeConversationPose(S.Target,Error);ResumeConversationPose(0,Error);ApplyRelationship();
 }
@@ -5311,9 +5328,14 @@ void AOKStreetSocialScene::Tick(float Dt){
   if(!S.Pair.Conversation()&&!S.ListenerStarted&&OKCrowdRuntimeSpeechMouth(this,S.Target)>0){S.ListenerStarted=OKPlayCrowdRuntimeAction(this,0,TEXT("talk_gesture_03.okanim"),Error);}
   {FOKRuntimeActionStreamStatus MaleAction,NpcAction;if(OKGetCrowdRuntimeActionStatus(this,0,MaleAction)&&OKGetCrowdRuntimeActionStatus(this,S.Target,NpcAction)&&MaleAction.Playing&&NpcAction.Playing)S.DualActionSeconds+=Dt;}
   if(S.MalePhase==1&&!S.ClipStarted&&S.Voice==0){
-   if(!S.MaleVoiceId.IsEmpty()){FString MaleError;S.MalePhase=OKSpeakCrowdRuntimeLine(this,0,S.MaleVoiceId,MaleError)?2:3;if(S.MalePhase==3)UE_LOG(LogTemp,Warning,TEXT("Street TTS male speech failed: %s"),*MaleError);}
+   if(!S.MaleVoiceId.IsEmpty()){FString MaleError;S.MalePhase=OKSpeakCrowdRuntimeLine(this,0,S.MaleVoiceId,MaleError)?2:3;if(S.MalePhase==3){UE_LOG(LogTemp,Warning,TEXT("Street TTS male speech failed: %s"),*MaleError);}
+     else{S.MalePlayStart=Now;UE_LOG(LogTemp,Display,TEXT("Street male voice starts %.1f s after his line (generation)"),Now-S.LineStart);}}
+    // Still being generated when his reading time is over: the line goes on unvoiced. Waiting for the generation is
+    // waiting on a computer, not on him (攻略 R2 #24: a 7-character line waited longest because its voice was slow).
+    else if(S.MaleTtsPending&&S.HisLineReadUntil>0&&Now>=S.HisLineReadUntil){OKStreetTtsCancel(S.TtsEndpoint,OKStreetMaleTtsChannel(this),S.MaleSerial+1);S.MaleTtsPending=false;S.MalePhase=3;
+     UE_LOG(LogTemp,Display,TEXT("Street male voice not ready after his reading time %.1f s: his line stays unvoiced"),Now-S.LineStart);}
    else if(!S.MaleTtsPending||Now-S.MaleRequestedAt>S.TtsTimeout+1){if(S.MaleTtsPending)OKStreetTtsCancel(S.TtsEndpoint,OKStreetMaleTtsChannel(this),S.MaleSerial+1);S.MaleTtsPending=false;S.MalePhase=3;}
-  }else if(S.MalePhase==2&&!OKCrowdRuntimeSpeechActive(this,0)){S.MalePhase=3;if(S.TtsSmoke)UE_LOG(LogTemp,Display,TEXT("Street male voice completed: tone=%s"),*S.MaleTone);}
+  }else if(S.MalePhase==2&&!OKCrowdRuntimeSpeechActive(this,0)){S.MalePhase=3;UE_LOG(LogTemp,Display,TEXT("Street male voice played %.1f s (formula for its text %.1f s)"),Now-S.MalePlayStart,OKStreetHisLineHold(S.PlayerLine));if(S.TtsSmoke)UE_LOG(LogTemp,Display,TEXT("Street male voice completed: tone=%s"),*S.MaleTone);}
   if(S.MalePhase==1||S.MalePhase==2){}
   // His unvoiced line still being read: her voice (and her subtitle's reading time) wait for it.
   else if(!S.ClipStarted&&Now<S.HisLineReadUntil){}
