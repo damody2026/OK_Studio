@@ -9608,3 +9608,14 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
   - GPU +0.055 ms（约 +1.4%），两对之间只差 0.01 ms，量得出来而且稳定。帧平均 +0.16 ms（约 +2.9%，多出来的提交在 render thread），P95 +0.10～0.17 ms。四次都远低于 8.33 ms（120 FPS）。
   - 之前有别组 Unreal 时量到的 5.40→3.06、5.37→6.46 是污染的数字，作废。
   - 要不要默认开、velocity 那两条要不要做，交协调者。
+## 2026-12-02 C092 的替身 `gloves.AccClothes` 是真缺件，不是树扫描的 bug（F 组 f-yvonne）
+
+- 现象：`Content/CharacterCards/CrowdAPNG/STAND_INS.tsv` 里 C092 的 cat=129 id=1 `gloves.AccClothes` 被换成原版「ポンポン左用」。
+- 疑点：`c6c9937de`（树扫描少了 `MigrateAll`，旧 GUID 被当成没装，默默穿上原版同 id）是同一种外观，可能是同一家族。
+- 查法（不用开游戏）：
+  - 读 `D:\KoikatuSunshinezz\mods` 下 7351 个封包的 `manifest.xml`：没有 `<guid>`、`MigrateAll`、`MigrateData`、`StripAll` 提到它，含 glove 又含 AccClothes 的字样也没有。
+  - 查 `base_v1/mods_index.db`（同样 7351 个封包）：`guid`、`migration` 两表都没有。
+- 结论：两条路答案一致，都是「没装」。这台的原作没有提供这个 GUID 的 mod，替身是对的行为。
+  已写进卡片资料夹旁的 `STAND_INS.README.md`（本机，卡片资料夹不进版控），从「不明替身」改成「已知缺件」。
+- 冷开基准（同日，`card_open_baseline.lua -Compare latest`，对 `142426dc4`）：work from scratch 512 → 514（+2）。
+  时间 9.01 → 6.51 s 不可比：两次的机器负载不同（32% 对 19%，当时 C 组的 Unreal 在跑）。要比时间得两个版本交替跑。
