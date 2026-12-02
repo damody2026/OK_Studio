@@ -2316,3 +2316,9 @@
 - **真正的原因**：存檔 61 裡優香當天已有 `gifts:38:1`——送星空之前那天已經送過一件，星空是當天第二件，好感減半。(0.25 + 1.25×0.70) ÷ 2 × 5.71 = +3.21，正是遊戲裡看到的 +3.2。我把 +3.2 當成「當天第一件」去反推，才得出 score 0.25。錯在反推時沒看她當天的禮物計數，而遊戲 log 只印 lean、不印 score，只能反推。
 - **改法**：`StartGift` 把規則給的 score 印進 log（`Street gift: <item> to actor N score=… lean=…`），以後直接讀，不再反推；規則拿不到她的禮物口味時（沒有 tastes，或 gift_likes／gift_dislikes／gift_style 全空）`gift_offer` 回 `warn`，`OKRulesEval` 對任何規則的 `warn` 都印一行 Warning，不再靜默當成「什麼都不喜歡」。
 - **守門**：ok-mind `the_game_gets_her_tastes_as_her_profile_file_says`：每一份 Content profile 都做成「舊存檔（缺禮物口味）」，照遊戲的方式載入後，送出的 tastes 要與 profile 檔逐欄一致；反面把 `Profiles::load` 的禮物口味覆蓋關掉 → FAILED（`gift_likes the game gets [], her profile file says ["filling","sweet"]`）。ok-rules `a_gift_scored_without_her_tastes_says_so`：缺口味要有 `warn`；反面把 warn 關掉 → FAILED。上界守門 `one_gift_is_not_a_leap` 照舊通過。
+## 2026-12-02：前方被人與桌子占滿時，唱歌鏡頭繞到她背後拍背影（攻略清單第 13 條後續）
+
+- **成因**：`SongCameraShot` 找空間時依序試她前方 35° 起往兩側轉，最後一路試到 100°、140°、180°；前方被他、三月七與課桌占滿時，唯一有空間的就是她背後，於是拍背影。「看得到主體」的計數守門（`OKStreetSubjectSeen`）照樣 3/3——它守的是看得到她，不是看到哪一面。另外兩個問題在重現時一起量到：空間只沿中心角檢查，鏡頭的左右 10° 擺動會掃過站在線旁的人；人的遮擋從取景點（全身鏡頭是她腰部）往外量，鏡頭抬高後從她頭部看過去其實越得過前排人頭，卻被判成擋住。
+- **改法**：只在她前方找（離正面至多 105°），先抬高鏡頭（眼高 +70／130／190 cm 往下拍）再往側面轉；前方都沒空間時取前方空間最多的角度（較近的鏡頭），不再繞到背後。空間檢查涵蓋左右 10° 擺動；人的遮擋改量她頭部到鏡頭的線。目前角度在她背後時即使有空間也重找。`ok.Street.SongCameraBehind 1` 回到舊的找法。
+- **重現**：`/summon` 新增 `front_arc`，把指定女角排在被取景者（唱歌時是她）正面 ±100° 弧上、130 cm 外。早瀨優香在咖啡廳唱歌，六人排滿她前方。
+- **守門**：log `Street camera: song shot sees character N from X degrees off her front (face|back), lift L cm`（臉朝鏡頭：與她正面夾角 ≤105°）。cvar=1：121–165°（back）；改回 0：30–44°（face）、抬高 190 cm，她的臉從前排人頭上方入鏡。拉遠沒有幫助（擋住的是近處的人），所以沒加。
