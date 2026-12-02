@@ -9756,3 +9756,60 @@ OK material binding part=o_socks_threequater01 recipe=1   (ForgeOpaque)
 
 **規矩**：`ok.Debug.HideParts` 不帶參數只會讀值、不會清掉，要用 `none_` 才清（F 今天踩過，
 我照做並讀回 `= "none_"` 確認）。
+
+## 2026-12-02 C000 的「少一個答案」不是卡壞了，是 1 對 1 問了轉卡沒問過的問題（掃描 C-4）
+
+掃描那條寫的是「C000 開卡報錯，缺 okLt override `abdata/chara/nashi/ns_babydoll.unity3d`，
+用 `--oklib seal` 補進卡裡」。**查完兩件事都不對：不該 seal，卡也沒有壞。**
+
+**一、卡是好的。** `Tools/ok_cards.lua verify`（每個服裝、全新行程、空的暫存、不讀快取、
+只用 okLc/okLt 與共用資源）：
+
+```
+ok      C000.png
+verify: 1 cards, 0 failed, 0 outfits lack items (0 severe)
+```
+
+`reseal --dry-run` 也說 `0 of 1 card(s) do not open`。帶原作遊戲開一次（`ok-extract
+D:/KoikatuSunshinezz <out> C000.png`）結束碼 0、沒有任何 babydoll 字樣；
+`--oklib outfit-gaps` 回 `OKGAPS ok`。
+
+**二、那個錯是 1 對 1 開的時候才出現的。** 同一支讀卡器、同一張卡，分兩段看
+（`Saved/Logs/CardReader/20261202-185302-2425b7e1.log`，`root=` 是空的，走的是嚴格開法）：
+
+```
+載入 3D、沒有進 1 對 1   → unanswered question 次數 0
+按下「進入1對1互動場景」 → 立刻 1 次（10:55:07）
+```
+
+所以問題不在卡片本身的開啟，而在 **1 對 1 會把她脫到「什麼都沒穿」的狀態
+（`PoseClothes`），那一步要問 `nashi`（空位）那一格的 override，而轉卡與
+`ok_cards.lua verify` 都只問「每一套服裝」，從來沒問過脫光的那幾個狀態**。
+卡裡沒有那個答案，不是因為轉卡漏抄，是因為沒有人問過它。
+
+**三、如果要補，補進卡裡是對的（不是補基礎庫）。** 那個 bundle 的來源查過：
+
+```
+sqlite3 base_v1/mods_index.db
+  abdata/chara/nashi/ns_babydoll.unity3d | Sideloader Modpack/nashi/[nashi]Babydoll.zipmod
+  （原作 abdata 底下沒有這個檔：D:\KoikatuSunshinezz\abdata\chara\nashi\ns_babydoll.unity3d 不存在）
+```
+
+`[nashi]Babydoll.zipmod` **不在** `Tools/base_library_shared_mods.txt` 裡（26 條，只有
+`mods/sideloader modpack - kks_fixes/` 那類），所以它是第三方非共用 mod ——
+依規矩這種資料進卡、不進基礎庫。
+
+**四、`ok-extract --oklib seal` 在這裡救不了，而且會誤導。** 直接對 C000 跑 seal 會失敗，
+而且它報的是**另外五個**問題（`okLt cat 410 1919`、`411 1919`、`423 40`、`424 13`、
+`okLt override abdata/chara/mt_underhair_00.unity3d`），和讀卡器報的那一個無關 ——
+seal 會把中間檔重開一次，那一次問的問題集又不一樣。其中 `mt_underhair_00` 是**原作**
+bundle 被**共用** mod（KKS_Fixes，在共用清單裡）覆蓋，真要處理也屬於基礎庫那一邊，
+**不能 seal 進卡**。所以這一輪**沒有改任何卡**。
+
+真正要修的是**轉卡與 verify 的問題覆蓋率**：讓它們也問 1 對 1 會走到的脫衣狀態，
+否則同樣的錯在每一張這樣的卡上都會出現，而 verify 永遠是綠的。這是工具／程式的事，
+比 C-4 當初寫的範圍大，也會動到 C／F 共用的 `ok-extract` 與 `ok_cards.lua`，所以我停在這裡報告，
+沒有自己開工。
+
+沒量到的：那個 override 缺了之後，1 對 1 脫光時畫面上到底差什麼（原作是 babydoll 取代空位），
+這一輪沒有拍圖比對。
