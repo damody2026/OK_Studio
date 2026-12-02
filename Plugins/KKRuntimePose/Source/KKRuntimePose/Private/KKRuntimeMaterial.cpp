@@ -605,22 +605,30 @@ bool OKRestoreRuntimeTexturePixels(UTexture2D* Texture){
 // The reader's character textures are created here, not in KKUnityBundle's OKCreateRuntimeTexture* path. Both map the
 // source filter the same way, so a switch wired to only one of them measures "no change" while never reaching the parts
 // on screen (2026-12-02: `ok.Texture.ForceAniso` looked excluded for exactly that reason). Keep them in step.
-static int32 OKRuntimeTextureCVar(const TCHAR* Name)
+// `Fallback` is the value when the cvar is not registered -- this module does not own it (KKUnityBundle does), and a
+// texture built before that module is up would otherwise silently take 0, which for ForceAniso is "off" and looks
+// exactly like the feature not working (2026-12-02). It must be kept equal to the cvar's own default.
+static int32 OKRuntimeTextureCVar(const TCHAR* Name,int32 Fallback=0)
 {
-    const IConsoleVariable* Var=IConsoleManager::Get().FindConsoleVariable(Name);
-    if(Var&&Var->GetInt()!=0)return Var->GetInt();
     // The textures are cached by pixel identity, which does not carry the filter, so a cvar flipped after the first
     // load reaches nothing. An environment variable of the same name is read too, so the switch and the readout can be
     // on from process start: OK_TEXTURE_FORCEANISO / OK_TEXTURE_LOGSAMPLER.
+    // The environment wins over the cvar when it is set, including when it says 0. It used to be the other way round
+    // ("a non-zero cvar first"), which worked only while the cvar's default was 0: once the default became 1 that
+    // branch would have swallowed OK_TEXTURE_FORCEANISO=0 and the two legs of an A/B would both have been "on"
+    // (2026-12-02 -- the same shape as the OK_FORGE_ALPHA_DEPTH mistake, where an override made the comparison
+    // on-against-on).
     FString Env=FString(Name).Replace(TEXT("."),TEXT("_")).ToUpper();
     if(!Env.StartsWith(TEXT("OK_")))Env=TEXT("OK_")+Env;
     const FString Value=FPlatformMisc::GetEnvironmentVariable(*Env);
-    return Value.IsEmpty()?(Var?Var->GetInt():0):FCString::Atoi(*Value);
+    if(!Value.IsEmpty())return FCString::Atoi(*Value);
+    const IConsoleVariable* Var=IConsoleManager::Get().FindConsoleVariable(Name);
+    return Var?Var->GetInt():Fallback;
 }
 static TextureFilter OKRuntimeSourceFilter(int32 SourceFilter)
 {
     return TOKTextureFilterTable<TextureFilter>::Resolve(SourceFilter,
-        OKRuntimeTextureCVar(TEXT("ok.Texture.ForceAniso"))!=0,TF_Nearest,TF_Bilinear,TF_Trilinear,TF_Default);
+        OKRuntimeTextureCVar(TEXT("ok.Texture.ForceAniso"),1)!=0,TF_Nearest,TF_Bilinear,TF_Trilinear,TF_Default);
 }
 // `ok.Texture.LogSampler`: what this texture is actually sampled with. A readout, so that "the cvar did nothing" is
 // never the evidence on its own: it names the texture size, its filter, the sampler filter the engine resolves that

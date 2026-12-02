@@ -50,10 +50,17 @@ static TAutoConsoleVariable<int32> CVarOKRuntimeTextureRelease(
 // "Improves distant textures when they are being viewed from indirect angles"), which overrides every texture to
 // aniso 9. Unity Bilinear therefore becomes TF_Bilinear here -- an isotropic sampler, which picks its mip from the
 // LONGER screen axis and so blurs a surface seen at a slant. 1 creates those textures as TF_Default instead, which
-// takes the group's anisotropic sampler (`r.MaxAnisotropy` caps it). Off by default until the measurement decides.
+// takes the group's anisotropic sampler (`r.MaxAnisotropy` caps it).
+// On by default since 2026-12-02. All 101 CrowdAPNG cards were rendered with it off and on and compared inside the
+// 3D view only (Tools/image_region_diff.lua -- the whole window is decided by the loading toast and the FPS
+// read-out, not by the character). Two runs of the SAME configuration differ by at most 0.39 in the worst 24x24
+// tile with no pixel past 80, so anything over 0.78 is a real change; 100 of 101 cards changed and none for the
+// worse. What comes back is fine texture seen at a slant: fishnet (C027, the grazing patch keeps 24.9% -> 35.2%
+// of the frontal patch's gradient), cuff stripes (C019), a ribbon's stripes that had been averaged into flat
+// colour (C095), lace (C089). Skin seams, outlines, irises and hair are unchanged.
 static TAutoConsoleVariable<int32> CVarOKTextureForceAniso(
-    TEXT("ok.Texture.ForceAniso"), 0,
-    TEXT("1: card textures whose source filter is Bilinear/Trilinear are created as TF_Default so the sampler can be anisotropic (what the original's QualitySettings ForceEnable does); 0 (default): TF_Bilinear/TF_Trilinear as before."),
+    TEXT("ok.Texture.ForceAniso"), 1,
+    TEXT("1 (default): card textures whose source filter is Bilinear/Trilinear are created as TF_Default so the sampler can be anisotropic (what the original's QualitySettings ForceEnable does); 0: TF_Bilinear/TF_Trilinear, an isotropic sampler."),
     ECVF_Default);
 // The filter a source sampler state becomes here. `filter` is Unity's FilterMode: 0 Point, 1 Bilinear, 2 Trilinear.
 static TextureFilter OKRuntimeTextureFilter(const OkTextureSettings* Settings)
