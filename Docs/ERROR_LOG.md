@@ -9827,6 +9827,8 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 
 ## 2026-12-02 承上：修了 xukmi `*PlusTess` 的常數位移；**腳趾這一類已修，整段小腿的那一例仍未重現**（F 組，f-yvonne）
 
+> **影響所有既有 OK 卡的預設**：這次之前轉的 OK 卡，卡裡沒有 `me-shader-loads` 的答案，一律當作「遊戲有把材質換成 xukmi `*PlusTess`」，所以會套位移。理由是 xukmi Vanilla+ 在共用 mod 清單裡，每個基礎庫都有。如果哪棵樹的遊戲其實載不起 Vanilla+，舊卡在那裡會多推一次位移；重轉卡就會錄進正確答案。要關掉：`OK_TESS_DISPLACE=0`。
+
 - **修法**：`push_meshes` 套完 ME shader 與 float 之後，對換成 xukmi `*PlusTess` 的材質，整個網格沿法線外推 `_DisplaceFull × _DisplaceMultiplier × 0.01`（`accessories.rs` 的 `me_tess_displacement`、`displace_along_normals`）。
   - 沒有移植細分曲面。
   - 有 `_DisplaceTex` 貼圖時，只套常數那一項，並印一行說貼圖項沒套。
@@ -9891,4 +9893,23 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
   - focus 放在腳（z=8）、distance 120 的俯視 40°：襪子到膝下都是完整的（`socks_alice_feet_tpose_fixed\alice_feet_top40_d1.png`）。前幾輪 F「重現不出整段小腿」就是因為鏡頭這樣擺。
   - focus z=45、distance 230：40°／60°／65° 小腿都被蓋掉。
   - 平視 0° 兩種擺法襪子都完整。
+- **對準小腿的 pitch 掃描**：同一版建置、同一個鏡頭（focus z=25、distance 230、站姿穿鞋、pause），`OK_TESS_DISPLACE=0`（關）與預設（開）各跑一次。
+  - 每個俯角各框一個膝下到鞋口的矩形。框裡包含膝下到襪口那段，原作也看得到緊身衣，所以平視不會是 0%。
+  - 數「明顯偏紅」對「接近純白」的像素。圖在 `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_calf_scan\`。
+
+    | 俯角 | 關 | 開 |
+    |---|---|---|
+    | 仰視 −30° | 22.1% | 21.6% |
+    | 平視 0° | 53.1% | 52.9% |
+    | 俯視 40° | 64.9% | 65.1% |
+    | 俯視 60° | 76.7% | 77.2% |
+    | 俯視 65° | 79.2% | 79.7% |
+    | 65°，藏 `o_panst_00_a` | 25.5% | 25.7% |
+    | 65°，再藏 `o_body_a` | 0.0% | 0.0% |
+
+  - 結論：
+    - 關的那一側重現了 E 的曲線，俯視越陡越粉紅。
+    - **開的那一側沒有掉下來**，每個角度和關相差不到 0.5 個百分點。
+    - 兩個正控都有效：藏緊身衣後剩皮膚的淡粉；再藏身體就沒有粉紅。
+    - **使用者這一條沒有被 `819916ee7` 修好**，那一刀只修了腳趾。
 - **還沒查的**：誰讓不透明的皮膚在這種鏡頭下贏過襪子的深度測試（幾 cm 的量級，不是 0.0003）。候選是材質上隨視角或距離變化的深度偏移：例如 `KKPreviewActor.cpp` `MakePartMaterial` 的 `bPdo` 會加 `PixelDepthOffset` 1.0，讀卡器實際走的是 `KKRuntimeMaterial`，有沒有類似的還沒看。**這是猜測，沒驗。**
