@@ -51,6 +51,13 @@
   `image_diff` 都失敗，解析退回 0，全 101 張印出 `mean 0.000 / worstTile 0.00`，守門自己在說謊）。
   同理，**取圖方式要先確認跨輪穩定**：`reader_call screenshot` 會裁到角色外框、那個矩形每輪都不同，
   適合單卡固定機位的局部量測，不適合跨卡／跨輪的整圖比對（同日：裁到共同大小也救不了，錨點不同）。
+  **送出的指令要讀回它的輸出**：腳本不准把輸出丟掉，要比對預期的回應（`switched=N`、`preview_ticking:false`
+  之類），拍不到圖就輸出 `noshot`，不要產生一個看起來通過的數字。2026-12-02 一天內踩了六次，每次都是
+  工具回了「沒事」或什麼都沒回，結論卻建立在上面：MCP 的 `call` 把含空白的指令切開（`HideParts`、
+  `ok.ReaderScreen resources`、`ok.ForgeAlphaDepth 1` 都沒送出）、overlay 掛上了但 `FKKStreamSceneProxy`
+  不畫、共用 parent 的 Family clip 與固定 alpha 1 把 overlay 剪光、`OK_FORGE_ALPHA_DEPTH` 永久蓋過 cvar
+  使開關對照變成開對開（連正面對照都是假的）、`ui_exec pause` 不是指令而腳本丟掉錯誤（整輪 101 張回歸
+  從來沒冻结過）、`io.popen` 引號錯使每次 `image_diff` 都失敗而解析退回 0。
 - **共用工作樹**：其他 session 可能同時改同一批檔案，只提交自己的 hunk。
 - **不能讓別組編譯失敗**：C／E／F 三組共用 `Tools/ok-extract`、`Tools/ok-rules`、`Plugins/`、`Source/`，任何一組的改動讓另一組編譯或連結失敗都是重大 bug，最優先修。改到這些共用程式碼（含 `Cargo.toml`／`Cargo.lock`、`.Build.cs`）的提交，提交前除了 `cargo check`（Rust 另跑 `--no-default-features`，那是 `build-release.cmd` 給 Unreal 的版本），還要實際建置會連結它的 Unreal 目標（遊戲 `OpenKoikatsu` Development 與編輯器）並確認連結成功。
 - **開卡不做每張卡的快取、不讀整棵 mods 樹**（使用者的硬規定，[Docs/CARD_OPEN_PERF_20261117.md](Docs/CARD_OPEN_PERF_20261117.md) 第十節）：開卡永遠是冷讀取，效能要從冷讀取本身省；卡片沒錄到的 mod 答案走基礎庫的 `mods_index.db` 點查詢，不去掃全部 zipmod。共用資源的快取可以，不行的是針對每張卡的快取。
