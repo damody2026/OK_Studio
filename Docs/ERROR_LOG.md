@@ -9694,8 +9694,8 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 - **結果：四張卡都沒有「從上往下看襪子消失」**。
   - **C005**：深紫過膝襪。從上 40°、60° 都完整（`socks_view2\C005_top40_d1.png`、`socks_view\C005_below_d1.png`）。深度 pass 開關在所有機位都差 0：它的襪子不是混合部件，深度 pass 沒碰到它。
   - **C027**：白底黑網褲襪。從上完整（`socks_view2\C027_top40_d1.png`），開關差 0。
-  - **C045**：灰色短襪從上完整。藏 `o_panst_00_a`，正面與從下都差 0，只有從上差 2,986 px：這個部件主要是**尾巴**（之前已記），灰襪不是它。
-  - **C055**：`o_thihisocks` 只是大腿上的那條束帶，藏起來只有一小塊變化，不是包住腿的襪子。另有 `o_thihisocks_thigh_L`，log 寫 `copy body material`：是複製身體材質的皮膚層，藏起來正面、從下都差 0。
+  - **C045**：灰色短襪從上完整。藏 `o_panst_00_a` 從上差 2,986 px。（**更正（同日）**：原本還寫了「正面與從下都差 0」，那兩個數字作廢。`ok.Debug.HideParts` 不帶參數只會讀出值，不會清掉，所以那兩張「基準圖」拍的時候部件已經藏著了，見下一條。「這個部件是尾巴」只剩之前那條紀錄可依據。）
+  - **C055**：`o_thihisocks` 只是大腿上的那條束帶，藏起來只有一小塊變化，不是包住腿的襪子。另有 `o_thihisocks_thigh_L`，log 寫 `copy body material`：是複製身體材質的皮膚層。（**更正（同日）**：原本寫「藏起來正面、從下都差 0」，作廢，原因同 C045，基準圖拍的時候它已經藏著了。「束帶」的判斷依據是第一次藏 `o_thihisocks`、從上差 744 px 那張，那張有效。）
     - 從上 60°、距離 230～350 時，大腿與膝蓋上有粉紅的斑駁顆粒。深度 pass 開關一樣（`socks_view\C055_top60_thighs_on_off.png`，左開右關）。
     - 距離 150 拍到上臂同樣的顆粒，那裡沒有襪子，所以這是**皮膚自己的明暗顆粒，不是襪子消失**，不能當成重現。
 - **結論**：在 F 樹上，這幾張卡複現不出使用者的症狀，**不能說「已經修好了」**。
@@ -9708,3 +9708,28 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
   - `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_view2\`（近拍）
   - `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_view3\`（距離）
   - `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_view4\`（藏部件正控）
+
+## 2026-12-02 承上：照使用者的原圖用 Alice（粉紅緊身衣＋白色中筒襪）重現，F 樹上**仍然沒有重現**；襪子不是透明部件，深度 pass 碰不到它（F 組，f-yvonne）
+
+- **使用者的原圖**（協調者轉來）：
+  - `C:\Users\Damody\AppData\Local\Temp\claude\57e1b8d39d9ee9b0\262decb8-65df-4201-878f-32b8780aa4ad\images\20.png`：從下往上，襪子正常。
+  - `...\images\19.webp`：全身、稍微從上，小腿整片變回粉紅。
+  - 角色就是街區女主角 Alice，卡在 `F:\OpenKoikatsu\Content\CharacterCards\StreetHeroines\alice.png`（本機，不進版控）。
+- **先確認前提（最要緊）**：Alice 開卡時 log 的相關行（`F:\OpenKoikatsu\Saved\Logs\CardReader\20261202-170441-1b571abd.log`）：
+  - `OK main_alpha depth pass part=79 o_body_allbodytights_top_a`：深度 pass 只掛在**緊身衣上半身**。
+  - `OK blended part=o_panst_00_a shader=Shader Forge/main_alpha queue=3000 zwrite=0`：`o_panst_00_a` 是**緊身衣的腿**（正控：藏它，腿上的粉紅整片不見，白襪還在）。它是透明部件，但不是混合部件，**沒有深度 pass**。
+  - 白襪是 `o_socks_threequater01`，`shader=2`，**不在透明部件清單裡**（不透明，寫深度）。
+  - **所以這個組合不是 F 修的那一類。** E 組寫的「`o_panst_00_a` recipe=3 走 ForgeAlphaTranslucent，類別吻合」前提要更正：`o_panst_00_a` 確實是 ForgeAlphaTranslucent，但它是**畫到襪子上的那一層（緊身衣的腿）**，不是襪子；而且它不是混合部件，深度 pass 本來就不會掛上。
+  - 深度 pass 開關在 Alice 所有機位都差 0（雜訊 0；log 寫 `ok.ForgeAlphaDepth 0: 2 part overlays switched`，開關有切到）。
+- **重現嘗試**（讀卡器、原作燈光、pause 凍結；腳本是 scratchpad 的 `socks_alice.ps1`、`socks_pose.ps1`）：
+  1. 服裝 0、穿鞋、T-pose：正面、小腿從上 40°／60°、平視、從下 20°，襪子都在。
+  2. 鞋子脫掉（`reader_call action clothing`，`clothing_states` 第 7、8 欄為 3），T-pose：同樣都在。
+  3. 光腳，加上站姿（`control.GameClipCombo` = `Demo：站立 01`，雙手放下，接近使用者的姿勢），正面、正面稍上 15°、小腿從上 40°／60°、平視、從下 20°：襪子都在。藏 `o_panst_00_a` 各機位差 49,640～420,389 px，正控有效。
+  - 圖：`F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_alice\`、`socks_alice_bare\`、`socks_alice_pose2\`。
+    - `socks_alice_pose\` 作廢：腳本存成沒有 BOM 的 UTF-8，PowerShell 5.1 讀成亂碼，燈光與動作的中文選項都送錯了（工具回 `Value absent from choices`、結束碼非 0，所以有被擋下來）。
+    - `socks_alice_bare\` 第一個機位之後的「藏」對照也作廢，原因見下一點。
+- **結論**：在 F 樹上，Alice 從任何角度都沒有「襪子被緊身衣蓋掉」。可能的機制是：透明、不寫深度的緊身衣腿畫在不透明的襪子之後，凡是緊身衣表面在襪子前面的地方，粉紅就會蓋上去。這取決於網格貼得多近、姿勢與體型。F 的深度 pass（掛在混合部件上）對這件事**不會有作用**，所以不能把這個 bug 算成 F 修好的。
+- **請 E 組在自己的樹上查**（使用者用的應該是 E 的讀卡器）：開 Alice，看 log 裡 `o_socks_threequater01` 有沒有出現在 `OK blended part=`（E 樹上襪子是不是被當成透明的），以及 `o_panst_00_a` 的 queue、zwrite。只要兩邊有一點不同，就是 E 的差異造成的。
+- **另一個坑（量測工具）**：`ok.Debug.HideParts` 不帶參數只會印出目前的值，**不會清掉**。要清就給一個不存在的名字，例如 `ok.Debug.HideParts none_`。
+  - 這次第一輪「藏部件」之後的「基準圖」其實都還藏著部件，上一條 C045 正面／從下的 0 px 因此作廢（已在上一條更正）。
+  - 下次用 HideParts 做正控，先確認基準圖裡那個部件確實看得到。
