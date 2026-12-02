@@ -9636,3 +9636,42 @@ F 組的深度 pass（`OK_FORGE_ALPHA_DEPTH`／`ok.ForgeAlphaDepth`）已在 F �
 腳本已改：拿掉 `slomo 0`，`ui_exec` 一律走會讀回答的 `exec()`，碰到
 `not a known command` 或 `Error` 就印 `EXECFAIL`，註解改寫成上面這個理由。
 
+
+## 2026-12-02 掃描「手勢下拉設了看不到手」：下拉是好的，當初是機位看不到手
+
+掃描那輪第二條「沒能判定」。原文寫的就是症狀：**數值有記住，但那個機位看不到她的手**。
+這次把機位擺到看得見手的地方再量。
+
+程式路徑先讀過：`OKHScenePanel::OnHandL/OnHandR` 只寫 `HandPattern[Side]`，
+`TickHands` 每幀比 `HandShown[Side]`，變了才 `AKKPreviewActor::SetHandShape`，
+進 Rust `OkSession::set_hand_shape`；套用在 `session.rs` 的兩個地方——
+一般姿態路徑（2881）與 `finish_animator_transforms`（3230，單人與配對幀都走這裡）。
+所以配對幀也會套用，程式上沒有「H 場景裡被跳過」這回事。
+
+實機（讀卡器 → 載入 3D → 進入 1 對 1 → 站立愛撫，整窗截圖，只比她垂在身側的手
+`--rect 830,170,950,300`）：
+
+```
+同一組態連拍兩張（對照）  mean 0.224  worstTile 1.70  changed>80 1
+跟隨動作 對 手勢 5        mean 12.718 worstTile 145.60 changed>80 1107
+跟隨動作 對 手勢 12       mean 14.003 worstTile 143.15 changed>80 1211
+跟隨動作 對 手勢 20       mean 11.320 worstTile 139.58 changed>80 953
+手勢 5 對 手勢 20         mean 11.057 worstTile 119.76 changed>80 949
+```
+
+差異是對照的五十倍以上，原尺寸圖也直接看得出來：跟隨動作是張開的手，手勢 5 是握拳
+（`Saved/Screenshots/hand-gesture-follow-vs-g5-20261202.png`）。**這條不是 bug。**
+
+另外在手被動作佔用的姿勢（奉仕·手 → 站立單手交）也走了一次，結論一樣，但
+**那裡的數字判不了，判的是圖**：
+
+- 這個場景有每幀隨機的顆粒（film grain），畫面即使完全靜止，同組態兩張也有
+  mean 10～17、worstTile 36～62。把 `ok.HScene.HerRate 0`／`HisRate 0` 設到 0
+  （有讀回 `= "0"`）也壓不下去——凍的是動作，顆粒照樣每幀重擲。
+- 所以在暗場景的小矩形上，`image_region_diff` 的對照底可以和訊號一樣大，
+  **這時不要硬用數字下結論，去看原尺寸裁圖**：對照兩張的手一模一樣（五指攤在大腿上），
+  手勢 5／12 兩張都是握起來的（`hand-gesture-control-pair-20261202.png`、
+  `hand-gesture-g5-g12-handjob-20261202.png`）。
+
+教訓一句：**噪聲底不是場景的固有屬性，是「這個矩形、這個亮度、這個後處理」的屬性**。
+亮處的 0.22 和暗處加顆粒的 17 是同一支工具量出來的，換一個矩形就得重量一次對照。
