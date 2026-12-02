@@ -41,7 +41,8 @@ fn shipped_lines_and_events() {
     }
     let rules = Rules::open("{}").unwrap();
     let loaded = ask(&rules, json!({"kind": "talk_load", "catalogue": dir.join("catalogue.json").to_string_lossy()}));
-    assert_eq!((loaded["nodes"].as_u64(), loaded["skipped"].as_u64()), (Some(1230), Some(0)), "shipped catalogue parses every node");
+    // 1230 original lines and 8 of ours (rules/street_lines.toml).
+    assert_eq!((loaded["nodes"].as_u64(), loaded["skipped"].as_u64()), (Some(1238), Some(0)), "shipped catalogue parses every node");
     assert_eq!(loaded["step_up"], json!([75, 100, 150]));
     assert_eq!(loaded["beyond"], 150);
     let stranger = json!({"id": "heroine", "talks_remaining": 5});
@@ -96,7 +97,8 @@ fn portable_catalogue_branches_and_farewells() {
         return;
     }
     let data = load(&json!({"catalogue": dir.join("dialogue.runtime.json").to_string_lossy()})).unwrap();
-    assert_eq!((data.nodes.len(), data.branches.len()), (1230, 705));
+    // The original 1230 lines and 705 branches, and ours (rules/street_lines.toml): 8 lines, 1 topic.
+    assert_eq!((data.nodes.len(), data.branches.len()), (1238, 706));
     assert!(!data.rules.preference.is_empty(), "source preferences load");
     let (mut playable, mut refusals) = (0, 0);
     for b in data.branches.iter().filter(|b| b.group == "Talk" && b.stage == 0 && !b.indexer.is_empty()) {
