@@ -60,6 +60,17 @@ protected:
     bool bChosen=false;
 };
 
+// While a transition plays -- a pose is still loading, the finish chain after a climax is running, there is no state
+// yet -- the state's own buttons cannot be rebuilt: what fits "he is moving" does not fit "he is stopping".
+// They are NOT taken off the panel, though. The last settled set goes back in place, disabled (scan item 7,
+// 2026-12-02): a row that vanishes for several seconds reads as "the controls are gone", a greyed one reads as
+// "not now". Both halves live out here so the gate can hold them without a paired playback actor to give
+// BuildActions a state (Tests/OKHSceneHeldButtons.spec.cpp).
+OPENKOIKATSU_API bool OKHSceneHoldsStateButtons(int32 PendingPose,bool bBusy,bool bNoState,bool bCondomMouth);
+// Rebuilds `Kept` into `Into` as disabled buttons. They are deliberately NOT added to the panel's Offered set, so the
+// control channel cannot press them either -- exactly as when they were absent.
+OPENKOIKATSU_API void OKHSceneAddHeldStateButtons(class UWidgetTree* Tree,class UWrapBox* Into,UOKHScenePanel* Owner,const TArray<TPair<int32,FString>>& Kept);
+
 // A row of the settings panel on the left: a console variable (UOKHScenePanel, HSettings).
 UCLASS()
 class OPENKOIKATSU_API UOKHSettingSlider : public USlider {

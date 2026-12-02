@@ -1696,6 +1696,16 @@ void UOKHScenePanel::PoseFailed(const FString& Why){
     if(Mode==0&&Gallery&&Gallery->PartnerActor)Gallery->PartnerActor->SetActorHiddenInGame(true);
     Note(OKT(TEXT("ui.hscene.pose_missing")),false);ActionsKey.Reset();BuildList();
 }
+bool OKHSceneHoldsStateButtons(int32 PendingPose,bool bBusy,bool bNoState,bool bCondomMouth){
+    return PendingPose!=INDEX_NONE||bBusy||bNoState||bCondomMouth;
+}
+void OKHSceneAddHeldStateButtons(UWidgetTree* Tree,UWrapBox* Into,UOKHScenePanel* Owner,const TArray<TPair<int32,FString>>& Kept){
+    if(!Tree||!Into)return;
+    for(const TPair<int32,FString>& One:Kept){
+        auto* B=Tree->ConstructWidget<UOKHSceneButton>();B->Kind=One.Key;B->Owner=Owner;B->SetIsEnabled(false);
+        auto* L=Tree->ConstructWidget<UTextBlock>();L->SetText(FText::FromString(OKT(*One.Value)));B->SetContent(L);Into->AddChildToWrapBox(B);}
+}
+
 void UOKHScenePanel::BuildActions(){ TRACE_CPUPROFILER_EVENT_SCOPE(OK_HBuildActions);
     if(!Actions||!WidgetTree)return;
     const FString Cur=Current(),Base=Mode==0?Cur:HBase(Cur);
@@ -1740,12 +1750,10 @@ void UOKHScenePanel::BuildActions(){ TRACE_CPUPROFILER_EVENT_SCOPE(OK_HBuildActi
     if(bPenisPanel)Add(PenisReset,TEXT("ui.hscene.penis_reset"));
     // What only fits the state he is in waits until the pose has settled. Taking those buttons off the panel while it
     // settles (the finish chain after a climax is the long one, several seconds) reads as "the controls are gone", so
-    // the last set stays where it was, greyed out: not pressable, but plainly still there. They are not in Offered, so
-    // the control channel cannot press them either, exactly as when they were absent.
-    if(PendingPose!=INDEX_NONE||Busy||Cur.IsEmpty()||CondomMouthFrom!=INDEX_NONE){
-        for(const TPair<int32,FString>& Kept:StateButtons){
-            auto* B=WidgetTree->ConstructWidget<UOKHSceneButton>();B->Kind=Kept.Key;B->Owner=this;B->SetIsEnabled(false);
-            auto* L=WidgetTree->ConstructWidget<UTextBlock>();L->SetText(FText::FromString(OKT(*Kept.Value)));B->SetContent(L);Actions->AddChildToWrapBox(B);}
+    // the last set stays where it was, greyed out: not pressable, but plainly still there. Both halves are out at file
+    // scope and held by a gate (OKHSceneHoldsStateButtons / OKHSceneAddHeldStateButtons).
+    if(OKHSceneHoldsStateButtons(PendingPose,Busy,Cur.IsEmpty(),CondomMouthFrom!=INDEX_NONE)){
+        OKHSceneAddHeldStateButtons(WidgetTree,Actions,this,StateButtons);
         return;}
     // Settled: from here on every button added is the state's own, and is the set to hold while the next one plays.
     StateButtons.Reset();bRecordStateButtons=true;
