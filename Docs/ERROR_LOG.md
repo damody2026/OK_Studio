@@ -9524,3 +9524,28 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
   反面测试：把其中一处改回写死，守门测 FAIL 并点名行号；改回来 9/9 绿。
   `Tools/list_reader_screen_text.lua` 扫完「還要搬 0 條、還沒判 0 條」—— 这两处是最後的漏网。
 - 相关：[Docs/READER_I18N.md](READER_I18N.md)。
+
+## 2026-12-02 群众里把「混合」部件整个改成 masked：裙子回来了，头纱和网袜没了（F 组 f-yvonne）
+
+- 背景：深度 pass 在群众（`OKCrowdRuntimeScene`）里没接上，C016 的紫裙在 100 人实际配置下是近黑。
+  协调者要先试一个更便宜的做法：**群众里判成混合的部件**（和深度 pass 用同一个判定 `OKForgeAlphaPartIsMixed`）
+  的 parent 从 `ForgeAlphaTranslucent` 换成根目录的 `M_ForgeAlphaTranslucent_Depth`（masked，clip 254.5/255），
+  不加第二个 pass；读卡器、Studio、1 对 1 不动。开关 `OK_CROWD_ALPHA_CUTOUT=1`，默认关。
+- 第一次开：64 个角色开不了卡，报「Shared material parent schema/render state differs」。
+  原因是 `OKCreateRuntimeSharedMaterial` 检查 parent 的 blend mode 要等于 recipe 的（translucent），深度 parent 是 masked。
+  修法：recipe 是 `ForgeAlphaTranslucent`、parent 名是深度 parent 时，期望 masked。修完 100 个全画出来，换了 110 个部件、64 个角色。
+- 结果（同一棵树、同一个 Development 编辑器建置、`run_crowd_room100.lua --editor`，开关只差环境变量）：
+  - **C016 的裙子**：跟随她时，关是近黑（`Saved/Crowd/Room100-20261202T124413`），开是实心紫（`…T124747`），反面测试成立。
+  - **批次数**：固定镜头下关 5389、开 5504，多了 115，约等于每个换掉的部件多一个 draw（110 个）。
+    部件只有一个材质，没有接成两个；多出来的是 opaque 路径比 translucent 多的那一趟（推测是 velocity，没拿 ProfileGPU 证实）。
+  - **GPU**：跟随那一对是 5.40 → 3.06 ms，固定镜头那一对是 5.37 → 6.46 ms，方向相反。两次都有 C 组的街区 Unreal 同时在跑，**量不出来**。
+  - **软 alpha 检查（决定性的一项）**：跟随 C083（头纱）、C027（网袜），两次画面镜头逐帧相同。
+    - C083 的大片红色头纱开了之後**整片消失**，只剩一条红线（`…T130220` 开／`…T130431` 关）。
+    - C027 的网袜也**整件消失**，臀部的开口变成白色皮肤（`…T130637` 开／`…T130844` 关）。
+- **为什么行不通**：「混合」的意思就是同一个部件里有完全不透明的 texel，也有半透明的 texel。
+  - masked 只有「画／不画」两种：clip 在 254.5 时，半透明的 texel 全部丢掉（头纱、网袜、睫毛阴影 `cf_O_eyeline_kage` 22 个、绒毛发梢）；
+  - clip 降到 0.5 左右，它们会变成实心（头纱变成一整片不透明的红布，挡住後面的头发）。
+  - 裙子能修好，是因为 C016 那件裙子的颜色几乎都在不透明的 texel 上；但同一个判定也抓到了真正靠半透明表现的部件。
+  - 深度 pass 在读卡器里行得通，是因为它**加**一个只写不透明 texel 深度的 pass，translucent 那一趟照画半透明的部分。
+    「混合」本身就要两趟，一个 masked 材质替代不了 —— 所以只能回到那个约 283 个批次的 overlay hook。
+- 程式（判定拆出 `OKForgeAlphaPartIsMixed`、render state 的例外、群众的 `AlphaCutoutParent`）留在 F 树没提交，等决定 hook 怎么做再说。
