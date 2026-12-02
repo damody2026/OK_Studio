@@ -71,7 +71,7 @@
     - 開關型的量測要先看開關真的切了，例如 log 裡的 switched 數。不然開對開、凍結失敗，看起來都像「沒變化」或「雜訊」。
   - 代價（讀卡器，C056，各 30 幀交替兩輪）：GPU 開 3.81／3.54 ms、關 3.36／3.97 ms，平均 3.67 對 3.66，落在雜訊內。transient 貼圖兩邊都是 86 張／153.7 MiB，沒有新貼圖。
   - 這一輪另一個坑：MCP 的 release exe 還是舊版，`ok.ReaderScreen resources`、`ok.ForgeAlphaDepth 1` 這種含空白的指令在空白處被切開，根本沒送出（2026-12-02 前面那條）。量測腳本先改用修好的 exe。
-  - **涵蓋範圍（更正「只接讀卡器」的說法）**：接線在 `OKPrepareCookedRole`（`KKPreviewRuntimeMaterials.inl`），所有走共用 parent 的 `AKKPreviewActor` 都會帶上深度 pass：
+  - **涵蓋範圍（更正「只接讀卡器」的說法）**：接線在 `OKPrepareCookedRole`（`KKPreviewRuntimeMaterials.inl`），所有走共用 parent、且材質根目錄裡有深度 parent 的 `AKKPreviewActor` 都會帶上深度 pass。第 5 條 OK Studio 要到 `d8cad351c` 之後才算在內，之前它的根目錄缺 parent，靜默照舊：
     1. 讀卡器與配對角色；
     2. 1 對 1（`OKInteractionMode`）；
     3. H 場景（`OKHScene`）；
@@ -83,11 +83,16 @@
       - OK Studio 寫死 `SharedMaterialRootOverride = StudioDisplay31`（`OKSceneActor.cpp`），深度 parent 卻只產生在 StreetDisplay27、StreetHG06。
       - `OKLoadForgeAlphaDepthParent` 回 null，就照舊行為，沒有任何 log。
       - 量 21 人場景 `koikatu_cs0001521` 時，log 的深度 pass 是 0 行、切換也是 0，才發現。
-      - 已修：`Tools/prepare_face_materials.lua` 的深度 parent 這一步多加 StudioDisplay31。
+      - 已修：`Tools/prepare_face_materials.lua` 的深度 parent 這一步多加 StudioDisplay31（`d8cad351c`）。在那之前 OK Studio 不在涵蓋範圍內。
+      - 結構上的那一半：`OKLoadForgeAlphaDepthParent` 拿到 null 時，每個根目錄記一次 Warning，寫明缺哪個 parent。下一個新增根目錄的人就不會再靜默踩到。
+        - 反面測試：把 StudioDisplay31 的深度 parent 暫時搬走，跑混合 21 人場景，深度 pass 0 個，那行 Warning 出現一次。
+        - 搬回去：72 個，Warning 0 次。
     - OK Studio 代價（`Tools/run_ok_studio_perf.lua`，`OK_STUDIO_PERF_AB=ok.ForgeAlphaDepth`：每 20 幀切換一次，同一負載下分開平均）：
       - 原場景的 21 個角色沒有混合部件，深度 pass 0 個。GPU 仍量到關 6.67、開 8.84 ms：兩邊畫面完全一樣，還差 2.2 ms，這就是這個場景的雜訊（2 fps，game thread 每幀 440 ms）。
       - 把 21 張卡換成有混合部件的 CrowdAPNG 卡（`Saved/Reports/yvonne-20261130/studio_perf_mixed/mixed21.okscene`）：深度 pass 72 個，切換 73 個。GPU 關 8.99、開 10.01 ms，差 1.0 ms，在上面 2.2 ms 的雜訊內。
       - 兩次獨立的整場平均，一次開著 9.58 ms、一次關著 11.95 ms：兩次執行之間的差比開關的差還大。
+      - **結論：在這個場景裡量不出來，不是「沒有代價」。** 量不出來不等於沒有。要分辨就得降低雜訊（固定負載、更多幀、鏡頭不動）；以 72 個 pass 的規模，協調者判斷不值得再花一輪。
+      - 用 72 個反推群眾：每個角色約 3.4 個，100 個角色約 340 個批次。
       - 目視：這個場景的鏡頭是逆光剪影，只拍到一個角色的一部分，看不出差異，還要另外對準角色拍。
   - **2026-12-02 這一串的靜默失敗**：每一次都是工具回了「沒事」或什麼都沒回，結論卻建立在上面。
     - MCP release exe 把含空白的指令在空白處切開，HideParts、`ok.ReaderScreen resources`、`ok.ForgeAlphaDepth 1` 都沒送出（下一條）。

@@ -660,7 +660,12 @@ UMaterialInstanceDynamic* OKCreateForgeAlphaDepthPass(UMaterialInstanceDynamic* 
 FString OKForgeAlphaDepthParentName(){return OKRuntimeSharedMaterialParentName(EKKRuntimeMaterialRecipe::ForgeAlphaTranslucent)+TEXT("_Depth");}
 UMaterialInterface* OKLoadForgeAlphaDepthParent(const FString& Root){
  if(Root.IsEmpty())return nullptr;const FString Name=OKForgeAlphaDepthParentName();
- return Cast<UMaterialInterface>(StaticLoadObject(UMaterialInterface::StaticClass(),nullptr,*(Root/Name+TEXT(".")+Name),nullptr,LOAD_NoWarn|LOAD_Quiet));
+ UMaterialInterface* Parent=Cast<UMaterialInterface>(StaticLoadObject(UMaterialInterface::StaticClass(),nullptr,*(Root/Name+TEXT(".")+Name),nullptr,LOAD_NoWarn|LOAD_Quiet));
+ // A root without it draws main_alpha as before 2026-12-02 (inner layers through outer ones). Said once per root: OK
+ // Studio's StudioDisplay31 silently had none until 2026-12-02 (Tools/prepare_face_materials.lua makes it per root).
+ if(!Parent){static FCriticalSection Lock;static TSet<FString> Warned;FScopeLock Scope(&Lock);bool Seen=false;Warned.Add(Root,&Seen);
+  if(!Seen)UE_LOG(LogTemp,Warning,TEXT("OK main_alpha depth pass: material root %s has no %s, its parts draw without it (Tools/prepare_face_materials.lua)"),*Root,*Name);}
+ return Parent;
 }
 namespace {
  // Translucent material -> its depth pass, rooted while the translucent one lives (nothing else holds the pass until a
