@@ -2736,6 +2736,27 @@
    "consumable": false
   },
   {
+   "id": "snk_daifuku_box",
+   "place": "snack",
+   "name": "豆大福禮盒",
+   "category": "gift",
+   "price": {
+    "": 48
+   },
+   "season": null,
+   "tags": [
+    "gift",
+    "sweet",
+    "shareable",
+    "filling"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": true,
+   "consumable": false
+  },
+  {
    "id": "snk_dango_tricolor",
    "place": "snack",
    "name": "三色糰子",
