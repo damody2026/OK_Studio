@@ -9867,3 +9867,54 @@ strict gap okLt override abdata/chara/nashi/ns_babydoll.unity3d on thread None (
 - PowerShell 把 `'{"a":"b"}'` 這種參數傳給原生執行檔時會把引號吃掉（`Error: key must be a string`）。
   JSON 寫進檔案、用 `Tools/lua/lua.exe` 讀檔再送，才不會被殼層動到。
 - `unreal_slot.lua claim` 的參數是 `claim <agent> "<做什麼>" [--wait]`，agent 名字在最前面。
+
+## 2026-12-02 C-4 第一個差異找到了：同樣的參數，CLI 讀得到那個 zipmod，讀卡器讀不到
+
+上一條停在「讀卡器行程裡有某個東西讓那條路多問一題」。這一輪在 `entries::prefetch_entries` 與
+`accessories::accessory_bundle_source_uncached` 兩層加了 `OK_ENTRY_TRACE=1` 的暫時量測（量完已還原，
+patch 留在本機），兩邊跑 **C000 outfit 2** 逐項對照。
+
+**一、那一格是什麼。** 不是配件，是 outfit 2 的**上衣**：
+`cat=105 ab=chara/nashi/ns_Babydoll.unity3d data=p_o_top_Babydoll_op`，來自
+`[nashi]Babydoll.zipmod`。整份清單裡沒有配件項（只有 hair 122）；
+`accessory_bundle_source` 只是取 bundle 的通用路徑，名字會誤導。
+
+**二、item 清單兩邊一樣。** outfit 2 的 prefetch 都是 10 項，`ab`／`data`／`zip` 逐行相同，
+連 `zip` 字串都一樣：`…/base_v1\mods\Sideloader Modpack\nashi\[nashi]Babydoll.zipmod`
+（**這個檔在磁碟上不存在**；`base_v1\mods` 整個資料夾都不存在，所有 zipmod 都是卡自己的 `okLc`
+overlay 供的虛擬路徑）。`root`、`pack`、`allstates=true` 也相同。
+
+**三、第一個差異在 `mods::zipmod_one_unity3d_source`。** 同樣的 `(zip, main_ab)`：
+
+```
+CLI    : zipbranch ab=chara/nashi/ns_Babydoll.unity3d data=p_o_top_Babydoll_op bytes=Some(24) contains=Some(true)
+讀卡器 : zipbranch ab=chara/nashi/ns_Babydoll.unity3d data=p_o_top_Babydoll_op bytes=None      contains=None
+```
+
+讀不到 → `.or_else(override_bundle_with_source)` → `tree_answers::unanswered` → gap。
+**同一個開卡裡其他每一項兩邊都是 `Some`**，包括同一個作者資料夾的
+`chara/nashi/ns_mizugi.unity3d`、下一行的 `chara/deathweasel/panties_pack.unity3d`。
+只有 Babydoll 這一格，只在讀卡器裡，讀不到。
+
+**四、讀卡器裡第一次查它就已經是 None。** 三次查詢（log 行 3600／3799／3810）全是 `bytes=None`，
+而**第一次**（11:53:02.015）發生在 1 對 1 的**服裝規則那一趟**還在跑的時候
+（`H scene outfit change` 在前、`H scene clothing rules prepared for 7 outfits` 在後），
+不是衣櫃開卡本身。衣櫃開 outfit 2 時（11:53:03.772）拿到的是同一個答案。
+
+**五、點名的嫌疑（還沒證實，沒有動它）。** `zipmod_one_unity3d_arc` 的 `ZIP_AB_CACHE`
+鍵是 **`(zipmod 路徑, 想要的 ab)`，沒有帶當時掛載的卡片 pack**。而那個路徑是虛擬的——
+它存不存在、讀不讀得到，取決於「查的時候掛的是哪一張卡的 pack」。該函式自己的註解
+（`zip_ab_cache_put`，mods.rs:2047）記的就是這個症狀：
+
+> an edited OK card's failed remake (its pack stripped, the zipmod absent) left "no such bundle" for the
+> card's own next open, which then lacked `okLt override abdata/chara/hibari/hibari.unity3d`（2026-11-16）
+
+它只擋「這條執行緒遇到 gap 時算出來的值」，不擋「別的 pack（或沒有 pack）底下算出來的值」。
+`pack_memo` 的 `shared_memo_key` 早就為同一類問題加上了 pack 與 answers 的身分（2026-11-28 那條），
+`ZIP_AB_CACHE` 沒有。
+
+**六、還沒證實的地方（不要當成已知）。** 為什麼偏偏是 Babydoll 而不是同一趟裡的
+`ns_mizugi`／`panties_pack`，還沒有解釋；要證實第五點，下一步是讓 trace 印出
+**每次查詢當下的 `mounted_pack_identity()`** 與它是不是快取命中，看那三次 None 的來源是不是
+「某次在別的 pack（或無 pack）底下查出來並存進快取」。在證實之前**不要**去改快取鍵——
+這條路上已經有五個被反面測試否掉的假設了。
