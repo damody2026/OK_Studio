@@ -9813,3 +9813,57 @@ bundle 被**共用** mod（KKS_Fixes，在共用清單裡）覆蓋，真要處�
 
 沒量到的：那個 override 缺了之後，1 對 1 脫光時畫面上到底差什麼（原作是 babydoll 取代空位），
 這一輪沒有拍圖比對。
+
+## 2026-12-02 C-4 續：那一問來自 1 對 1 的衣櫃開卡，而同一個開法在 CLI 裡重現不出來
+
+前一條查到「C000 是好的，是 1 對 1 問了轉卡沒問過的問題」。這一輪要補上轉卡與 `verify` 的問題覆蓋率，
+**走了五個假設，每一個都被它自己的反面測試否掉，所以這一輪沒有留下任何程式改動**。記在這裡是為了別人不要重走。
+
+**一、唯一確定下來的事（用 `OK_STRICT_TRACE` 讀回來的，不是推的）。** 讀卡器帶
+`OK_STRICT_TRACE=ns_babydoll` 重跑一次，開 C000 → 按「進入1對1互動場景」，log 裡印出 backtrace
+（`Saved/Logs/CardReader/20261202-192058-0d799f06.log:3439`）：
+
+```
+strict gap okLt override abdata/chara/nashi/ns_babydoll.unity3d on thread None (own pack scope: true)
+  tree_answers::unanswered <- mods::override_bundle_source <- accessories::accessory_bundle_shared
+  <- entries::entry_sql_key_view <- entries::pack_memo <- entries::prefetch_entries
+  <- extract::extract_session_from_info <- session::open <- ffi <- FOkSession::Open
+  <- OKOpenWardrobeItem (Source/OpenKoikatsu/OKInteractionMode.cpp:277)
+  <- AOKInteractionMode::PumpWardrobe (OKInteractionMode.cpp:319)
+```
+
+所以：**不是誤記在別人的開卡上**（`own pack scope: true`），是 1 對 1 的衣櫃預開
+（`PlanWardrobe` 把她每一套服裝各開一次）。對照同一份 log 的 `Wardrobe opened ...|0|N`：
+0、1、3、4、5、6 都開成功，**只有 outfit 2 沒有那一行** —— 失敗的就是 C000 的 outfit 2。
+衣櫃用的開法是 `FOkSession::AllClothesStates`（`[9;9]`），在 Rust 那邊是
+`OK_CLOTHES_ALL_STATES=1` 的 scope，entry memo key 變成 `allstates`（`entries.rs:307`）。
+
+**二、五個假設與它們的反面測試。** 判準都一樣：對現在這張 C000 跑，必須變紅並點名
+`abdata/chara/nashi/ns_babydoll.unity3d`。
+
+| # | 假設 | 做法 | 結果 |
+|---|---|---|---|
+| 1 | 1 對 1 的脫衣狀態沒被問到 | `CLOTHES_STATE_VARIANTS` 加四組混合值 | 綠 |
+| 2 | 服裝規則那一趟要在卡的嚴格開法底下問 | `open_outfits_reporting` 裡掛 `mount_card_pack` + `clothing_rules::load_uncached` | **紅，但紅錯了**：點名 `GAMEFS read_dir mods`，每張卡都會紅 |
+| 3 | 真正的脫衣狀態（照 `PoseClothes` 的 `Undo` 推出來，每套 8 組混合態） | 每個服裝多開 8 次（17.7 s，+75%） | 綠 |
+| 4 | 衣櫃那個 all-states 開法沒被問到 | 每個服裝多開一次 `ALL_STATES_SWITCH=1`；又整支程序 `OK_CLOTHES_ALL_STATES=1` 再跑一次；又只跑 outfit 2 | 三次都綠 |
+| 5 | `verify` 自己把快取關掉（`OK_NOCACHE=1`），而那一問是算快取鍵時才會問的 | 暫時讓 `open_outfits_reporting` 不設 `OK_NOCACHE` | 綠 |
+
+另外，專案自己已經有一個和 1 對 1 走法最接近的測試 ——
+`Tools/ok-extract/src/wardrobe.rs` 的 `every_outfit_opens_with_all_states`（ignored）：同一個行程裡
+依序把每套服裝用 all-states 開起來，再 `wardrobe_prepare`／`wardrobe_strip`／`wardrobe_swap`。
+把 `OK_WARDROBE_CARDS` 指到只有 C000 的資料夾跑，`opened 7, failed 0`。
+
+**三、結論與下一步。** 同一支 Rust、同一個基礎庫、同一張卡、同一個服裝、同一種開法，
+**在讀卡器行程裡會問那一題，在 CLI 裡不會**。所以這不是「`verify` 少問了一種服裝狀態」，
+而是**讀卡器行程裡有某個東西讓那條路多問一題**，在找到它之前，任何加在 `verify` 上的開法都只是加成本
+（假設 3 那一刀是每張卡每套 +8 次開卡，抓不到東西，已撤）。下一步應該是在讀卡器裡繼續縮
+——例如在 `entry_sql_key_view`／`accessory_bundle_source` 那兩層印出它當時拿到的 entry 與 zip，
+比對 CLI 同一個 outfit 的同一層。
+
+**四、順帶記下的規矩。**
+- 守門變紅不等於守門對了：假設 2 那一刀是紅的，但紅的理由是「服裝規則本來就要讀 mods 樹」，
+  對每張卡都成立，而且不是要抓的那一題。**反面測試要連「紅在哪個名字上」一起看**。
+- PowerShell 把 `'{"a":"b"}'` 這種參數傳給原生執行檔時會把引號吃掉（`Error: key must be a string`）。
+  JSON 寫進檔案、用 `Tools/lua/lua.exe` 讀檔再送，才不會被殼層動到。
+- `unreal_slot.lua claim` 的參數是 `claim <agent> "<做什麼>" [--wait]`，agent 名字在最前面。
