@@ -91,6 +91,14 @@ struct FOKHSoloActions {
 };
 OPENKOIKATSU_API FOKHSoloActions OKHSceneSoloActions(int32 SoloInfo,bool bPlayed,bool bGirlsPlayed,bool bAlreadyAfterglow);
 
+// The words at the top of the panel for what she is in the middle of while she is the only one moving (Mode 0). They
+// come from the state that mode is really running, read from SoloState: 自慰 (Info 3) and 女女 (Info 5) walk
+// WLoop -> MLoop -> SLoop -> OLoop -> Orgasm -> Orgasm_A -> Orgasm_B, and 偷窺 (Info 4) walks In -> Loop -> Out
+// (both chains are in TickSolo). Before this they all fell through to "還沒開始動", which stayed on the screen while
+// two women were plainly at it (scan item C-2, 2026-12-02). His hands on her (Info 0) is unchanged.
+// Returns a text-table id, never a word.
+OPENKOIKATSU_API const TCHAR* OKHSceneSoloStateWords(int32 SoloInfo,const FString& State,bool bTouching);
+
 // A row of the settings panel on the left: a console variable (UOKHScenePanel, HSettings).
 UCLASS()
 class OPENKOIKATSU_API UOKHSettingSlider : public USlider {

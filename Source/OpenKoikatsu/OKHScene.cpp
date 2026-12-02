@@ -5038,8 +5038,26 @@ FString UOKHScenePanel::History() const{
     return OKMsg(TEXT("ui.hscene.talk_history"),{{TEXT("sex"),Int(TEXT("sex_count"))+int32(bCrotch||bAnal)},{TEXT("orgasms"),Int(TEXT("orgasms"))+HerOrgasms},
         {TEXT("where"),Where.IsEmpty()?FString():OKMsg(TEXT("ui.hscene.history_where"),{{TEXT("list"),FString::Join(Where,OKT(TEXT("ui.memory.list_separator")))}})}});
 }
+const TCHAR* OKHSceneSoloStateWords(int32 SoloInfo,const FString& State,bool bTouching){
+    // He is only watching (偷窺): In, Loop, Out, and nothing of hers changes in between -- there is no gauge here.
+    if(SoloInfo==4)return State.IsEmpty()?TEXT("ui.hscene.state_idle"):TEXT("ui.hscene.state_alone");
+    // By herself (自慰) and the two women (女女): the same chain of loops the pair walks, so the same words.
+    if(SoloInfo!=0){
+        if(State==TEXT("WLoop"))return TEXT("ui.hscene.state_slow");
+        if(State==TEXT("MLoop"))return TEXT("ui.hscene.state_faster");
+        if(State==TEXT("SLoop"))return TEXT("ui.hscene.state_fast");
+        if(State==TEXT("OLoop"))return TEXT("ui.hscene.state_near");
+        if(State==TEXT("Orgasm"))return TEXT("ui.hscene.state_finishing");
+        if(State.StartsWith(TEXT("Orgasm")))return TEXT("ui.hscene.state_after"); // Orgasm_A, Orgasm_B
+        return TEXT("ui.hscene.state_idle");
+    }
+    // His hands on her: exactly what it said before, untouched.
+    if(State==TEXT("K_Loop")||State==TEXT("K_Touch"))return TEXT("ui.hscene.state_kiss");
+    if(State.StartsWith(TEXT("Orgasm")))return TEXT("ui.hscene.state_after");
+    return bTouching?TEXT("ui.hscene.state_caress"):TEXT("ui.hscene.state_idle");
+}
 FString UOKHScenePanel::StateWords(const FString& Base) const{
-    if(Mode==0)return OKT(Base==TEXT("K_Loop")||Base==TEXT("K_Touch")?TEXT("ui.hscene.state_kiss"):Base.StartsWith(TEXT("Orgasm"))?TEXT("ui.hscene.state_after"):TouchArea!=INDEX_NONE?TEXT("ui.hscene.state_caress"):TEXT("ui.hscene.state_idle"));
+    if(Mode==0)return OKT(OKHSceneSoloStateWords(SoloInfo,Base,TouchArea!=INDEX_NONE));
     if(Base==TEXT("Idle")||Base==TEXT("Stop_Idle"))return OKT(TEXT("ui.hscene.state_idle"));
     if(Base==TEXT("Insert")||Base==TEXT("InsertIdle"))return OKT(TEXT("ui.hscene.state_inserted"));
     // His finish or her climax plays out of the loop it started in for a few seconds (OLoop, M_OUT_Start, M_OUT_Loop,
