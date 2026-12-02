@@ -706,6 +706,26 @@ pub struct Who {
     pub likes: Vec<i32>,
     /// And dislikes: her profile's tastes.topic_dislikes.
     pub dislikes: Vec<i32>,
+    /// Her place among the heroines of her personality (request `share` {index, of}, by slot): of > 1 when others share
+    /// her lines, and she says her own share of them first (prefer_share).
+    pub share_index: usize,
+    pub share_of: usize,
+}
+
+/// The heroines of one personality say the same lines (三月七, 早瀬ユウカ and 安可 share personality 8: every one of its
+/// 246 lines and 58 topic branches, 攻略 R2 #10): each says her own share of a choice first. The choice in a fixed order
+/// (key), every `of`-th one from her index; none of hers here (fewer than her place): the whole choice, so she always
+/// has something to say. Where there are at least as many as the heroines sharing, no two say the same.
+fn prefer_share<T: Copy, K: Ord>(list: &mut Vec<T>, who: &Who, key: impl Fn(&T) -> K) {
+    if who.share_of <= 1 || list.len() <= 1 {
+        return;
+    }
+    let mut sorted = list.clone();
+    sorted.sort_by_key(|x| key(x));
+    let mine: Vec<T> = sorted.into_iter().enumerate().filter(|(i, _)| i % who.share_of == who.share_index).map(|(_, x)| x).collect();
+    if !mine.is_empty() {
+        *list = mine;
+    }
 }
 
 /// Non-negative integers of a JSON array, appended to `out` without repeats.
@@ -730,7 +750,10 @@ impl Who {
         categories_into(tastes.and_then(|t| t.get("topic_likes")), &mut likes);
         categories_into(tastes.and_then(|t| t.get("topic_dislikes")), &mut dislikes);
         dislikes.retain(|c| !likes.contains(c));
-        Who { personality: p, personality_id: id, talk_limit: r.get("talk_limit").and_then(Value::as_bool).unwrap_or(false), budget: r.get("budget").and_then(Value::as_i64).unwrap_or(5) as i32, shyness: traits.shyness, charm_resistance: traits.charm_resistance, likes, dislikes }
+        let share = r.get("share");
+        let share_of = share.and_then(|s| s.get("of")).and_then(Value::as_u64).unwrap_or(1).max(1) as usize;
+        let share_index = (share.and_then(|s| s.get("index")).and_then(Value::as_u64).unwrap_or(0) as usize).min(share_of - 1);
+        Who { personality: p, personality_id: id, talk_limit: r.get("talk_limit").and_then(Value::as_bool).unwrap_or(false), budget: r.get("budget").and_then(Value::as_i64).unwrap_or(5) as i32, shyness: traits.shyness, charm_resistance: traits.charm_resistance, likes, dislikes, share_index, share_of }
     }
 }
 
@@ -1093,11 +1116,13 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
     let mut rng = RandomStream::new(r.get("seed").and_then(Value::as_i64).unwrap_or(0) as i32);
     let pick = |rng: &mut RandomStream, list: &[usize]| list[rng.rand_range(0, list.len() as i32 - 1) as usize];
     if category == "farewell" {
-        let list = farewell_lines(data, &rel, &who);
+        let mut list = farewell_lines(data, &rel, &who);
         if list.is_empty() {
             return Ok(json!({"message": crate::tr::t("talk.no_farewell_line")}));
         }
-        return Ok(json!({"node": data.nodes[pick(&mut rng, &list)].id}));
+        let candidates = list.len();
+        prefer_share(&mut list, &who, |k| data.nodes[*k].id.clone());
+        return Ok(json!({"node": data.nodes[pick(&mut rng, &list)].id, "candidates": candidates, "mine": list.len()}));
     }
     let talk = matches!(category, "daily" | "romance" | "intimacy");
     let branch = |rng: &mut RandomStream, ignore_cooling: bool| -> Option<Value> {
@@ -1121,6 +1146,10 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
         if pool.len() > 1 {
             pool.retain(|k| data.branches[*k].id != last_branch);
         }
+        // The same question goes to another of her personality first; none taken away (prefer_share).
+        let candidates = pool.len();
+        prefer_share(&mut pool, &who, |k| data.branches[*k].id.clone());
+        let mine = pool.len();
         let b = &data.branches[pick(rng, &pool)];
         let roll = rng.rand_range(0, 99);
         let d = resolve_branch(data, &rel, &who, b, roll);
@@ -1128,7 +1157,7 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
             let mut e = d.effect.clone();
             e.memory = b.id.clone();
             e.cooldown_days = 1;
-            return Some(json!({"node": data.nodes[d.node.unwrap()].id, "branch": b.id, "effect": e, "role": d.role, "roll": roll, "reason": d.reason, "new_round": ignore_cooling, "topic_category": d.topic, "mood": d.mood}));
+            return Some(json!({"node": data.nodes[d.node.unwrap()].id, "branch": b.id, "effect": e, "role": d.role, "roll": roll, "reason": d.reason, "new_round": ignore_cooling, "topic_category": d.topic, "mood": d.mood, "candidates": candidates, "mine": mine}));
         }
         Some(json!({"message": crate::tr::m("talk.reply_unplayable", &[("reason", crate::tr::a(&d.reason))])}))
     };
@@ -1159,6 +1188,8 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
     if eligible.len() > 1 {
         eligible.retain(|n| data.nodes[*n].id != previous);
     }
+    let mut candidates = eligible.len();
+    prefer_share(&mut eligible, &who, |n| data.nodes[*n].id.clone());
     if eligible.is_empty() && talk {
         if let Some(v) = branch(&mut rng, true) {
             return Ok(v);
@@ -1171,12 +1202,14 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
         if eligible.len() > 1 {
             eligible.retain(|n| data.nodes[*n].id != previous);
         }
+        candidates = eligible.len();
+        prefer_share(&mut eligible, &who, |n| data.nodes[*n].id.clone());
         new_round = !eligible.is_empty();
     }
     if eligible.is_empty() {
         return Ok(json!({"message": crate::tr::m("talk.no_playable_reply", &[("empty", crate::tr::a(&empty))])}));
     }
-    Ok(json!({"node": data.nodes[pick(&mut rng, &eligible)].id, "new_round": new_round}))
+    Ok(json!({"node": data.nodes[pick(&mut rng, &eligible)].id, "new_round": new_round, "candidates": candidates, "mine": eligible.len()}))
 }
 
 /// EndConversation rows of her personality and stage whose own predicate holds; the highest priority ones.
@@ -1589,8 +1622,15 @@ pub fn eval(data: Option<&TalkData>, kind: &str, r: &Value) -> Option<Result<Val
             "talk_topic" => topic(need()?, r),
             "talk_lines" => {
                 let d = need()?;
-                let (items, empty) = list_lines(d, &relation(r)?, &Who::from(r), r.get("category").and_then(Value::as_str).unwrap_or(""));
-                Ok(json!({"items": items.iter().map(|(n, ok, why)| json!({"node": d.nodes[*n].id, "eligible": ok, "reason": why})).collect::<Vec<_>>(), "empty": empty}))
+                let who = Who::from(r);
+                let (items, empty) = list_lines(d, &relation(r)?, &who, r.get("category").and_then(Value::as_str).unwrap_or(""));
+                // The one she says first (her first greeting to someone new): the first of her share of the eligible,
+                // in the catalogue's order; the street took the first eligible, the same line for all of her personality.
+                let mut first: Vec<usize> = items.iter().filter(|(_, ok, _)| *ok).map(|(n, _, _)| *n).collect();
+                let candidates = first.len();
+                prefer_share(&mut first, &who, |n| *n);
+                let pick = first.first().map(|n| d.nodes[*n].id.clone()).unwrap_or_default();
+                Ok(json!({"items": items.iter().map(|(n, ok, why)| json!({"node": d.nodes[*n].id, "eligible": ok, "reason": why})).collect::<Vec<_>>(), "empty": empty, "pick": pick, "candidates": candidates}))
             }
             "talk_commit" => {
                 let d = need()?;
@@ -1806,7 +1846,7 @@ mod tests {
     }
 
     fn who() -> Who {
-        Who { personality: "0".into(), personality_id: 0, talk_limit: false, budget: 5, shyness: 50, charm_resistance: 50, likes: vec![], dislikes: vec![] }
+        Who { personality: "0".into(), personality_id: 0, talk_limit: false, budget: 5, shyness: 50, charm_resistance: 50, likes: vec![], dislikes: vec![], share_index: 0, share_of: 1 }
     }
 
     /// A small-talk branch like the original's stranger rows: success, success, failure with 30,40,30 matched and
