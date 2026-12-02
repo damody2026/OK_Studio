@@ -51,7 +51,7 @@ fn heroines_of_one_personality_say_different_things_and_none_says_nothing() {
             groups.push((p, (0..m).map(|k| (format!("p{p}#{k}"), json!({}))).collect()));
         }
     }
-    let (mut same, mut nothing, mut checked, mut few, mut short, mut cast_few) = (Vec::new(), Vec::new(), 0, 0, 0, Vec::new());
+    let (mut same, mut nothing, mut checked, mut few, mut short, mut cast_few, mut upward) = (Vec::new(), Vec::new(), 0, 0, 0, Vec::new(), Vec::new());
     for (p, members) in &groups {
         let m = members.len();
         for stage in ["stranger", "friend", "lover"] {
@@ -69,15 +69,29 @@ fn heroines_of_one_personality_say_different_things_and_none_says_nothing() {
                     let alone = said(&ask_for(json!({"index": 0, "of": 1}), &members[0].1));
                     let Some((_, candidates)) = alone else { continue };
                     let mut lines: BTreeMap<String, Vec<String>> = BTreeMap::new();
+                    let mut shared = 0u64;
                     for (k, (name, prof)) in members.iter().enumerate() {
                         // A crash (an empty choice picked from) is nothing to say, too.
                         let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ask_for(json!({"index": k, "of": m}), prof)));
-                        match answer.ok().as_ref().and_then(said) {
-                            Some((what, _)) => lines.entry(what).or_default().push(name.clone()),
+                        let answer = answer.ok();
+                        // A farewell borrowed from another stage: only from a lower one (a lover may say a friend's goodbye).
+                        if let Some(from) = answer.as_ref().and_then(|a| a["from_stage"].as_str()) {
+                            let rank = |s: &str| ["stranger", "friend", "lover"].iter().position(|x| *x == s).unwrap_or(9);
+                            if rank(from) > rank(stage) {
+                                upward.push(format!("{name}（性格 {p}，{stage}，{category}）借到 {from} 的 {}", answer.as_ref().unwrap()["node"].as_str().unwrap_or("")));
+                            }
+                        }
+                        match answer.as_ref().and_then(said) {
+                            Some((what, c)) => {
+                                // What the group had to choose from (a farewell may borrow a lower stage's when shared).
+                                shared = shared.max(c);
+                                lines.entry(what).or_default().push(name.clone());
+                            }
                             None => nothing.push(format!("{name}（性格 {p}，{stage}，{category}）无话可说，独自一人时有 {candidates} 句")),
                         }
                     }
                     checked += 1;
+                    let candidates = shared.max(candidates);
                     if (candidates as usize) < m {
                         if !members[0].0.starts_with('p') {
                             let names: Vec<&str> = members.iter().map(|(n, _)| n.as_str()).collect();
@@ -102,6 +116,9 @@ fn heroines_of_one_personality_say_different_things_and_none_says_nothing() {
     eprintln!("the cast may still say the same in {} moment(s):\n{}", cast_few.len(), cast_few.join("\n"));
     // Moments with fewer lines than heroines, some of them with two or more: the later heroines have no share of their own.
     assert!(checked > 1000 && few > 0 && short > 0, "moments checked {checked}, with fewer lines than heroines {few}, of them with two or more {short}");
+    upward.sort();
+    upward.dedup();
+    assert!(upward.is_empty(), "{} farewell(s) borrowed from a higher stage:\n{}", upward.len(), upward.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
     assert!(nothing.is_empty(), "{} heroine(s) left with nothing to say:\n{}", nothing.len(), nothing.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
     same.sort();
     same.dedup();
