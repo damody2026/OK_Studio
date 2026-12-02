@@ -80,6 +80,17 @@ OPENKOIKATSU_API void OKHSceneAddHeldStateButtons(class UWidgetTree* Tree,class 
 // (Tests/OKHSceneChatter.spec.cpp) holds that.
 OPENKOIKATSU_API bool OKHSceneMayAskWhenSheTalks(const FString& State,double& QuietSince);
 
+// What the actions panel offers while she is doing it herself: by herself (自慰, Info 3), with him only watching
+// (偷窺, Info 4), or the two women (女女, Info 5). His hands are not on her in any of them, so none of the touching
+// belongs here -- Click refuses those kinds in these modes anyway ("his hands are not on her"). Ending the scene is
+// not one of his hands, though: it used to be taken away together with the touching, which left all three with no way
+// to finish from here, and peeping -- no gauge, so no 鎖住她 either -- with an empty row (scan item C-3, 2026-12-02).
+struct FOKHSoloActions {
+    bool bLockHer=false;   // her gauge can be held; peeping has no gauge to hold
+    bool bAfterglow=false; // this scene has something to end, and is not already in its afterglow
+};
+OPENKOIKATSU_API FOKHSoloActions OKHSceneSoloActions(int32 SoloInfo,bool bPlayed,bool bGirlsPlayed,bool bAlreadyAfterglow);
+
 // A row of the settings panel on the left: a console variable (UOKHScenePanel, HSettings).
 UCLASS()
 class OPENKOIKATSU_API UOKHSettingSlider : public USlider {

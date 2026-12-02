@@ -1696,6 +1696,14 @@ void UOKHScenePanel::PoseFailed(const FString& Why){
     if(Mode==0&&Gallery&&Gallery->PartnerActor)Gallery->PartnerActor->SetActorHiddenInGame(true);
     Note(OKT(TEXT("ui.hscene.pose_missing")),false);ActionsKey.Reset();BuildList();
 }
+FOKHSoloActions OKHSceneSoloActions(int32 SoloInfo,bool bPlayed,bool bGirlsPlayed,bool bAlreadyAfterglow){
+    FOKHSoloActions Out;
+    Out.bLockHer=SoloInfo!=4;
+    // Hers counts as much as his: the experience's own "played" is this same or (Describe's counts.played), and the
+    // two women set bGirlsPlayed instead of bPlayed -- reading bPlayed alone left 女女 without the button.
+    Out.bAfterglow=(bPlayed||bGirlsPlayed)&&!bAlreadyAfterglow;
+    return Out;
+}
 bool OKHSceneHoldsStateButtons(int32 PendingPose,bool bBusy,bool bNoState,bool bCondomMouth){
     return PendingPose!=INDEX_NONE||bBusy||bNoState||bCondomMouth;
 }
@@ -1721,7 +1729,12 @@ void UOKHScenePanel::BuildActions(){ TRACE_CPUPROFILER_EVENT_SCOPE(OK_HBuildActi
     Add(HeadCameraToggle,bHeadCamera?TEXT("ui.hscene.head_camera_on"):TEXT("ui.hscene.head_camera_off"));Add(EyesCameraToggle,HEyesOnCamera()?TEXT("ui.hscene.eyes_camera_on"):TEXT("ui.hscene.eyes_camera_off"));
     AddPhysics();Add(GrayRoomToggle,bGrayRoom?TEXT("ui.hscene.gray_room_on"):TEXT("ui.hscene.gray_room_off"));Add(FluidClear,TEXT("ui.hscene.fluid_clear"));Add(FeetPinToggle,bPinFeet?TEXT("ui.hscene.feet_pin_on"):TEXT("ui.hscene.feet_pin_off"));Add(HandsPinToggle,bPinHands?TEXT("ui.hscene.hands_pin_on"):TEXT("ui.hscene.hands_pin_off"));Add(SkinLitToggle,CVarHSkinLit.GetValueOnGameThread()?TEXT("ui.hscene.skin_lit_on"):TEXT("ui.hscene.skin_lit_off"));Add(VoiceToggle,CVarHVoice.GetValueOnGameThread()?TEXT("ui.hscene.voice_on"):TEXT("ui.hscene.voice_off"));
     // By herself, or the two women: only her gauge to hold. Peeping has none.
-    if(Mode==0&&SoloInfo&&ActiveAibu!=INDEX_NONE&&PendingAibu==INDEX_NONE){if(SoloInfo!=4)Add(LockHer,bLockHer?TEXT("ui.hscene.act_unlock_her"):TEXT("ui.hscene.act_lock_her"));return;}
+    // She is doing it herself: the touching below is his hands and does not belong here, but ending the scene does.
+    if(Mode==0&&SoloInfo&&ActiveAibu!=INDEX_NONE&&PendingAibu==INDEX_NONE){
+        const FOKHSoloActions Solo=OKHSceneSoloActions(SoloInfo,bPlayed,bGirlsPlayed,bAfterglow);
+        if(Solo.bLockHer)Add(LockHer,bLockHer?TEXT("ui.hscene.act_unlock_her"):TEXT("ui.hscene.act_lock_her"));
+        if(Solo.bAfterglow)Add(Afterglow,TEXT("ui.hscene.act_afterglow"));
+        return;}
     if(Mode==0&&ActiveAibu!=INDEX_NONE&&PendingAibu==INDEX_NONE){
         if(!Busy&&!Base.StartsWith(TEXT("Orgasm"))&&!Base.EndsWith(TEXT("Dislikes"))){
             // Touch or kiss (H_SCENE_ADDITIONS_PLAN 3): her mouth (her lips / a kiss), chest, nipples, head, butt, crotch,
