@@ -2329,3 +2329,10 @@
 - **第 3 條未修**：-NoCloud 沒有 AI 時，他用麥克風說的話（「你在拍什麼？」）不會得到回應，那是沒有 AI 的限制，另見第 2 條。
 - **第 14 條成因**：不是台詞選錯。刻晴（性格 16）的原作告白劇本是他「抱歉，沒想讓你為難……」→ 她「別道歉。……我也察覺到自己的心情了」，遊戲也照順序播了（log `Street relationship part 3/4: him=「抱歉，沒想讓你為難……」 her=「別道歉…」`）。但他這句沒有語音，對話框只顯示 1.2 秒（`Street galgame line c0` 15:27:47.875 → 她那句 c4 15:27:49.088）就被她的回答蓋掉，看起來像她回應一句他沒說的道歉。
 - **第 14 條改法**：他的劇本台詞先留一段閱讀時間（0.8 秒＋每字 0.12 秒，1.2–5 秒）才換她開口：她的語音、無語音時字幕的閱讀計時、對話框換成她那句，三處都等。`ok.Street.HoldHisLine 0` 回到 1.2 秒。log `Street galgame: his line read N s before her answer`。適用所有有他台詞的劇本行（話題、告白、收集話題）。
+## 2026-12-02：她 profile 喜歡「小說」、「御守」，送她小說、御守卻跟送路邊的東西一樣（攻略清單第 8 條）
+
+- **成因（錯在目錄，不是 profile）**：`gift_score` 只認 id、tag 或名稱含那個詞。安可喜歡 `novel`，但 `bk_novel`（小說）的 tags 只有 `gift`、`book`，score 0.30（沒加喜好的 0.4）；同樣 `shrine_charm` 缺 `fortune`、`fr_gift_box` 缺 `healthy`、月餅缺 `filling`。另外所有酒類都是 `giftable:false`，安可、雷電、小珍討厭 `alcohol` 這條永遠不會發生。profile 用的詞都是對的，是目錄沒標。
+- **改法**：`catalog.json` 補 tag：`bk_novel` +`novel`、`shrine_charm` +`fortune`、`fr_gift_box` +`healthy`、`snk_mooncake_box`／`cv_mooncake` +`filling`；新增可送的 `dept_wine_gift`（紅酒禮盒，百貨 5 樓 180 元，tags `gift`、`alcohol`、`luxury`），三語 names.toml 加名稱。`catalog.rs` 把比對抽成 `gift_word_fits`，`gift_score` 與守門共用同一條規則。
+- **限制**：可送又帶 `filling` 的只有月餅，季節只有 9 月，惠惠喜歡 `filling` 這條其他月份仍對不上。
+- **守門**：`every_gift_taste_names_something_she_can_be_given` 讀全部 `Profiles/*.json`，每個 `gift_likes`／`gift_dislikes` 的詞至少要對上一件 `giftable:true` 的東西（164 件 `giftable:false` 不算），失敗時列出檔名、欄位、詞；另驗安可收小說 score ≥ 0.69。反面：拿掉 `shrine_charm` 的 `fortune` → FAILED 並列出那份 profile 與詞，放回後通過。ok-rules 全部 376 passed。
+- **遊戲內**：conq2 存檔，買小說送安可，log `Street gift: bk_novel to actor 10 score=0.70 lean=accept`，好感 123 → 129（第二輪是 0.30）。
