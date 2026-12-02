@@ -2521,11 +2521,18 @@ void AOKStreetSocialScene::ToggleLanguage(){
 
 TSharedPtr<FJsonObject> AOKStreetSocialScene::ConfessCrowdFields(int32 Girl,FString* Key) const{
  if(!State||!State->Agents.IsValidIndex(Girl-1))return nullptr;const auto& S=*State;
- // A very shy girl answers differently with people around (another girl within 10 m of her, or a busy place now).
+ // A very shy girl answers differently with people around (another girl within 10 m of her who can see her, or a busy
+ // place now). Seeing her is the street's one sight rule (OKStreetCanSee): a wall between them, another floor, or asleep
+ // is nobody around. It was distance alone: 貞德·Alter in the cafe next door, through the wall, counted (攻略 R2 #39).
  const FVector Her=S.Agents[Girl-1].Position;int32 Others=0;
- for(int32 G=1;G<S.Manifest.Characters.Num();++G)if(G!=Girl&&S.Agents.IsValidIndex(G-1)&&FVector::Dist(S.Agents[G-1].Position,Her)<1000.f)++Others;
+ for(int32 G=1;G<S.Manifest.Characters.Num();++G)if(G!=Girl&&S.Agents.IsValidIndex(G-1)&&OKStreetCanSee(SightFacts(S.Agents[G-1].Position,Her,G,OKStreetOnlookerRangeCm),OKStreetOnlookerRangeCm))++Others;
  const FDateTime Now=StreetNow();const FString Place=PlaceHere(Her);
  if(Key){*Key=FString::Printf(TEXT("%d|%s|%d"),Others>0?1:0,*Place,Now.GetHour());return nullptr;}
+ {FString Who;for(int32 G=1;G<S.Manifest.Characters.Num();++G)if(G!=Girl&&S.Agents.IsValidIndex(G-1)&&FVector::Dist(S.Agents[G-1].Position,Her)<2000.f){
+   FString Blocker;const FOKStreetSightFacts Fa=SightFacts(S.Agents[G-1].Position,Her,G,OKStreetOnlookerRangeCm,&Blocker);
+   const TCHAR* Why=Fa.Distance2D>=OKStreetOnlookerRangeCm?TEXT(" too far"):Fa.HeightGap>=150.f?TEXT(" other floor"):Fa.Asleep?TEXT(" asleep"):!Fa.SamePlace?TEXT(" other place"):!Fa.PlaceHasRooms?TEXT(" same place"):Fa.TraceClear?TEXT(" same room"):TEXT(" blocked");
+   Who+=FString::Printf(TEXT(" %d(%.0fcm %s%s%s%s)"),G,Fa.Distance2D,OKStreetCanSee(Fa,OKStreetOnlookerRangeCm)?TEXT("sees"):TEXT("unseen"),Why,Blocker.IsEmpty()?TEXT(""):TEXT(" by "),*Blocker);}
+  UE_LOG(LogTemp,Display,TEXT("Street confession onlookers for actor %d: %d of%s"),Girl,Others,Who.IsEmpty()?TEXT(" nobody within 20 m"):*Who);}
  auto F=MakeShared<FJsonObject>();if(const auto P=ProfileOf(Girl))F->SetObjectField(TEXT("profile"),P.ToSharedRef());
  F->SetNumberField(TEXT("others_near"),Others);F->SetStringField(TEXT("place"),Place);F->SetNumberField(TEXT("hours"),Now.GetHour()+Now.GetMinute()/60.0);
  return F;

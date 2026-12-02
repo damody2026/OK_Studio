@@ -190,6 +190,8 @@ private:
  bool MindProfilesReady() const; // OKStreetSocialSchedule.inl
  int32 ShiftUntil(int32 Character) const; // OKStreetSocialInvite.inl
  bool SeesHim(int32 I) const; // OKStreetSocialEncounter.inl
+ // What decides whether Viewer (a heroine slot, 0 none) at From sees To: distance, floor, sleep, walls (OKStreetCanSee).
+ struct FOKStreetSightFacts SightFacts(const FVector& From,const FVector& To,int32 Viewer,float RangeCm,FString* Blocker=nullptr) const;
  void MovePromiseWith(int32 AppointmentId); // OKStreetSocialAppointments.inl
  void ToldAboutRival(int32 Character,const FString& Name); // OKStreetSocialMind.inl
  bool PlaceClosedAt(const FString& PlaceId,const FDateTime& When,FString& Why) const; // OKStreetSocialEconomy.inl

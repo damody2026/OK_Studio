@@ -691,6 +691,29 @@ inline bool OKStreetTalkCandidateEligible(const FOKStreetTalkCandidateSample& Sa
   && Sample.LineOfSightClear;
 }
 
+// Whether one person sees another (a heroine sees him; a girl sees the one he confesses to): within range on the
+// ground, on the same floor, not asleep, and on the same side of the walls: in the same place, when the place has rooms
+// nothing stands between them at chest or head height (the trace); in different places, both out in the open.
+// Taken from SeesHim (R16-21, the restaurant walls) so the confession's "people around her" sees walls too (攻略 R2 #39:
+// 貞德·Alter in the cafe next door, 11 m away through the wall, kept 雷電 from answering in the drink shop).
+struct FOKStreetSightFacts {
+ float Distance2D = 0.f;
+ float HeightGap = 0.f;
+ bool Asleep = false;
+ bool SamePlace = false;
+ bool PlaceHasRooms = false; // the place they share has inside walls (one building is not one room)
+ bool TraceClear = false;    // nothing between them at chest or head height (only looked at when it matters)
+ bool AIndoors = false;
+ bool BIndoors = false;
+};
+inline bool OKStreetCanSee(const FOKStreetSightFacts& F, float RangeCm) {
+ if (F.Distance2D >= RangeCm || F.HeightGap >= 150.f || F.Asleep) return false;
+ if (F.SamePlace) return !F.PlaceHasRooms || F.TraceClear;
+ return !F.AIndoors && !F.BIndoors;
+}
+// Within this of her someone she can see makes it "people around" for a shy confession (the old 10 m, now with walls).
+inline constexpr float OKStreetOnlookerRangeCm = 1000.f;
+
 // Distance-only compatibility helper. Equal distance keeps the earlier sample.
 // Tick, Tab, and E use OKStreetResolveTalkSelection instead.
 inline int32 OKStreetSelectTalkCandidate(const TArray<FOKStreetTalkCandidateSample>& Samples) {
