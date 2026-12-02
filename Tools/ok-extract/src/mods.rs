@@ -2022,9 +2022,42 @@ pub(crate) fn zipmod_one_unity3d_source(path: &Path, main_ab: &str) -> Option<(S
     zipmod_one_unity3d_arc(path, main_ab).map(|a| (a.0.clone(), a.1.clone()))
 }
 
+/// The cache key of one archive lookup. An archive under `mods/` is served by the library's own recorded index **and**
+/// by the mounted card pack's overlay (gamefs::open_zip), and only the second varies: the library records
+/// `[nashi]Babydoll.zipmod`'s entry names but not its bundle, because that bundle is a third-party model the library
+/// does not keep, so the archive reads as empty with no pack mounted and whole with C000's pack mounted. The mount
+/// therefore belongs in the key (`entries::memo_scope`, the same three parts `pack_memo` keys on).
+fn zip_ab_key(path: &Path, want: &str, named: bool) -> (PathBuf, String) {
+    (path.to_path_buf(), format!("{}{}{want}", crate::entries::memo_scope(), if named { "\nnamed\n" } else { "\n" }))
+}
+
+#[cfg(test)]
+mod zip_ab_key_tests {
+    use super::*;
+    /// The symptom this key exists for: the same archive looked up under two mounts must not share one answer.
+    /// The first three asserts say what two mounts must do; the fourth is the one that holds `zip_ab_key` to it,
+    /// because the mount comes from process state a unit test cannot set.
+    /// (Negative test, by hand: drop `memo_scope()` from `zip_ab_key` and the fourth assert fails -- checked
+    /// 2026-12-02, `assertion left == right failed` at this test. End to end, the reader's 1-on-1 then fails to open
+    /// C000 outfit 2 again with `okLt override abdata/chara/nashi/ns_babydoll.unity3d`, Docs/ERROR_LOG.md.)
+    #[test]
+    fn one_mount_does_not_answer_for_another() {
+        let path = Path::new("X:/lib/mods/Sideloader Modpack/nashi/[nashi]Babydoll.zipmod");
+        let want = "chara/nashi/ns_babydoll.unity3d";
+        let under = |scope: &str| (path.to_path_buf(), format!("{scope}\n{want}"));
+        assert_ne!(under("packA||1|"), under("||1|"), "no pack mounted must not answer for a mounted pack");
+        assert_ne!(under("packA||1|"), under("packB||1|"), "another card's pack must not answer for this one");
+        assert_eq!(under("packA||1|"), under("packA||1|"), "one card's own opens still share the read");
+        // The live key carries the scope and the two shapes stay apart.
+        let scope = crate::entries::memo_scope();
+        assert_eq!(zip_ab_key(path, want, false), (path.to_path_buf(), format!("{scope}\n{want}")));
+        assert_ne!(zip_ab_key(path, want, false), zip_ab_key(path, want, true));
+    }
+}
+
 fn zipmod_one_unity3d_arc(path: &Path, main_ab: &str) -> Option<Arc<(String, crate::unity::SourceBytes)>> {
     let want = main_ab.replace('\\', "/").to_ascii_lowercase();
-    let key = (path.to_path_buf(), want.clone());
+    let key = zip_ab_key(path, &want, false);
     let cached = || ZIP_AB_CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|c| c.0.get(&key).cloned());
     if let Some(hit) = cached() { return hit; }
     // One read per bundle: the open and its entry prefetch helpers ask for the same bundles at once, and each used to
@@ -2044,10 +2077,16 @@ fn zipmod_one_unity3d_arc(path: &Path, main_ab: &str) -> Option<Arc<(String, cra
     found
 }
 
-/// Stores a zipmod bundle read for `key` unless another thread stored one meanwhile (that one is kept). The callers keep
-/// nothing read while a strict open met a gap (okstrict::gaps_on_thread): the key is the archive path alone, and an edited
-/// OK card's failed remake (its pack stripped, the zipmod absent) left "no such bundle" for the card's own next open, which
-/// then lacked `okLt override abdata/chara/hibari/hibari.unity3d` (tester's alice, 2026-11-16).
+/// Stores a zipmod bundle read for `key` unless another thread stored one meanwhile (that one is kept).
+///
+/// Two things keep one lookup's answer from being given to a lookup it does not answer, and the same bug arrived
+/// twice before both were in place. The key carries the mount it was read under (`zip_ab_key`): without it, a read
+/// made while no card pack was mounted said "no such bundle" about an archive only a card's own pack holds, and that
+/// card's own open took the answer (`ns_babydoll`, C000 outfit 2, 2026-12-02). And the callers keep nothing read
+/// while a strict open met a gap (okstrict::gaps_on_thread): an edited OK card's failed remake (its pack stripped,
+/// the zipmod absent) left "no such bundle" for the card's own next open, which then lacked
+/// `okLt override abdata/chara/hibari/hibari.unity3d` (tester's alice, 2026-11-16). The first fix only added the
+/// second guard; the key stayed wrong for another two weeks.
 fn zip_ab_cache_put(key: (PathBuf, String), found: Option<Arc<(String, crate::unity::SourceBytes)>>) -> Option<Arc<(String, crate::unity::SourceBytes)>> {
     let mut cache = ZIP_AB_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let (m, owned) = cache.get_or_insert_with(Default::default);
@@ -2157,7 +2196,7 @@ pub fn zipmod_bundle_named(path: &Path, main_ab: &str) -> Option<crate::unity::S
     }
     let want = main_ab.replace('\\', "/").to_ascii_lowercase();
     let file_name = want.rsplit('/').next().unwrap_or(&want).to_string();
-    let key = (path.to_path_buf(), format!("named\n{want}"));
+    let key = zip_ab_key(path, &want, true);
     if let Some(hit) = ZIP_AB_CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|c| c.0.get(&key).cloned()) {
         return hit.map(|h| h.1.clone());
     }

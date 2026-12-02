@@ -99,6 +99,20 @@ fn shared_memo_key(pack: &str, answers: &str, generation: u64, key: &str) -> Str
     format!("{pack}|{answers}|{generation}|{key}")
 }
 
+/// What any per-process memo of **what the library serves** depends on besides its own key: which card pack is
+/// mounted (its own zipmods and the entries only it holds), that card's own `okLt` answers, and the fallback's
+/// generation. `pack_memo` composes exactly these three around its key; anything else keyed on the library's answers
+/// composes them with this, so the two cannot drift apart.
+///
+/// The archive cache in mods.rs learned this the hard way: keyed without it, a lookup made while no pack was mounted
+/// (the 1-on-1 works her clothing rules out through `clothing_rules::native`, which mounts none) answered "no such
+/// bundle" for an archive only the card's own pack holds, and the card's own open then reused that answer
+/// (`okLt override abdata/chara/nashi/ns_babydoll.unity3d`, C000 outfit 2, 2026-12-02).
+pub(crate) fn memo_scope() -> String {
+    shared_memo_key(&crate::oklib::mounted_pack_identity(), &crate::oklib::mounted_answers_identity(),
+        crate::gamefs::fallback_generation(), "")
+}
+
 #[cfg(test)]
 mod shared_memo_key_tests {
     #[test]

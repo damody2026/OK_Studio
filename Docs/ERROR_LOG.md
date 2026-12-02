@@ -10016,3 +10016,73 @@ CLI 沒有服裝規則那一趟，每次查都挂著 pack（`pack=296df479…`�
 把**挂載狀態納進快取鍵**，或沒挂 pack 時根本不寫快取。不是給每張卡做快取——
 `AGENTS.md` 禁的是每張卡的快取，共用資源的快取可以，鍵錯了是 bug：一次查詢的答案
 取決於當時挂的是哪一張卡的 pack，鍵就必須帶著它。
+
+## 2026-12-02 C-4 修好：`ZIP_AB_CACHE` 的鍵帶上挂載狀態（同一類 bug 修過兩次都沒修在鍵上）
+
+### 一、先答掉「沒挂 pack 時那些 bytes 從哪來」
+
+這一題要先答，因為如果還有第二條會變的供應路徑，只把 pack 身分納進鍵就只是半套。
+在 `gamefs::open_zip` 的 Replay 分支加了一次性的 `ZIPOPEN` trace（印 key、library、overlay、strict、pack），
+讀卡器跑一輪：
+
+```
+7786  key=mods/sideloader modpack/nashi/[nashi]babydoll.zipmod                      library=true overlay=false strict=false pack=-
+11550 key=mods/sideloader modpack/nashi/[nashi]babydoll.zipmod                      library=true overlay=true  strict=true  pack=296df479…
+4817  key=mods/sideloader modpack/deathweasel aka anon11/[deathweasel] panties v1.3.2.zipmod  library=true overlay=false strict=false pack=-
+```
+
+供應路徑**只有兩條**：圖書館自己記的 zip 索引（整個行程固定），與 overlay（＝挂載的卡片 pack）。
+圖書館記得 `[nashi]Babydoll.zipmod` 的**entry 名字**但沒有它的 bundle（那是非共用的第三方模型，
+不進基礎庫），所以沒挂 pack 讀出來是空的、挂著 C000 的 pack 才是完整的；`panties v1.3.2` 的 bundle
+圖書館有，所以兩種情況都讀得到。**會變的只有 overlay，而 overlay 完全由挂載的 pack 決定**——沒有第三條。
+
+另記一條量測教訓：先用 `findstr` 和自寫的位元組掃描去問「`sources.okidx` 有沒有記這個 archive」，
+得到的答案和行為**相反**（babydoll 有、panties 沒有）。packed index 裡出現字串不等於它記錄了那個 archive，
+**那種掃描不是有效量測**，結論只能來自 trace。
+
+### 二、修法
+
+- `entries::memo_scope()`：把 `pack_memo` 鍵的那三樣（挂載的 pack 身分、卡自己的 `okLt` answers 身分、
+  fallback generation）包成一個字串，**用 `shared_memo_key` 本身組出來**，兩邊不會走樣。
+- `mods::zip_ab_key(path, want, named)`：`ZIP_AB_CACHE` 的兩處鍵
+  （`zipmod_one_unity3d_arc`、`zipmod_bundle_named`）都走它，把 scope 放進鍵裡。
+- `zip_ab_cache_put` 的註解改寫：**同一類 bug 修過兩次**——2026-11-16 的 alice/hibari 只加了
+  「遇到 gap 時算出來的值不存」那道閘，鍵錯了這件事又拖了兩週；`pack_memo` 的 `shared_memo_key`
+  2026-11-28 已經把 pack 與 answers 納進身分，這個快取沒有。
+
+### 三、守門與反面測試
+
+`mods::zip_ab_key_tests::one_mount_does_not_answer_for_another`。前三個 assert 用手寫的 scope 字串
+陳述規則（沒挂 pack 的答案不能給挂著 pack 的用、別張卡的 pack 不能給這張用、同一張卡自己的開卡照樣共用），
+**第四個才把 `zip_ab_key` 本身釘住**——挂載狀態來自行程狀態，單元測試設不了。
+
+```
+正面：test mods::zip_ab_key_tests::one_mount_does_not_answer_for_another ... ok
+反面：把 memo_scope() 從 zip_ab_key 拿掉
+      test ... FAILED
+      panicked at src\mods.rs:2051: assertion `left == right` failed
+```
+
+端到端的反面是改前那幾份 log（`unanswered` 1、衣櫃缺 outfit 2，
+`20261202-200202-0f6e9298.log`／`20261202-201908-104688dd.log`）。
+
+### 四、效能與驗收
+
+開卡基準（`Tools/card_open_baseline.lua -Compare latest`，對上 `latest.json` = commit `e15452442`）：
+**`work from scratch 476 → 473（-3）`**，確定性的那個數沒有上升。時間欄這一輪外部負載 47%，
+工具自己印出「THE TWO TOTALS ABOVE ARE NOT COMPARABLE」，所以不拿時間下結論。
+這把刀只會減少快取命中、不會減少工作量，所以「次數沒上升」是有意義的證據。
+
+（基準的六張固定卡在這棵樹上不是那六個檔名：用 hard link 在
+`Saved/Tests/CardOpenBaseline` 組了一份，`-Cards` 指過去。卡只留本機。）
+
+驗收（全新行程 → 開 C000 → 按「進入1對1互動場景」，`Saved/Logs/CardReader/20261202-204629-54be59da.log`）：
+
+```
+unanswered question      0
+strict gap okLt          0
+LogOkExtract: Error      0
+Wardrobe opened          C000.png||0|0 (asked for) / |1 / |2 / |3 / |4 / |5 / |6   ← 七套齊全
+```
+
+`ok_cards.lua verify` 對 C000 仍是 `0 failed, 0 outfits lack items`。
