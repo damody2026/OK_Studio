@@ -31,6 +31,7 @@ local function main()
   p:flag("--barefoot", { help = "both shoe slots off (clothes state 3) before anything is written (OK_PROBE_BAREFOOT)" })
   p:opt("--legs-span", { help = "visible height at the figure / figure height for --legs (default 0.92)" })
   p:opt("--legs-pitches", { help = "comma-separated pitches for --legs (default 0,55; OK_PROBE_LEGS_PITCHES)" })
+  p:flag("--legs-ortho", { help = "--legs with an orthographic camera (OK_PROBE_LEGS_ORTHO): only the pitch matters" })
   p:opt("--legs-target", { help = "aim --legs at this fraction of the figure's height above its soles (OK_PROBE_LEGS_TARGET_Y)" })
   p:opt("--dump-tex", { help = "regex on material names whose textures are written as PNG (OK_PROBE_DUMP_TEX)" })
   p:opt("--coord", { type = "int", help = "outfit index instead of 0 (OK_PROBE_COORD)" })
@@ -70,6 +71,7 @@ local function main()
   if a.legs_span then fs.setenv("OK_PROBE_LEGS_SPAN", a.legs_span) end
   if a.legs_pitches then fs.setenv("OK_PROBE_LEGS_PITCHES", a.legs_pitches) end
   if a.legs_target then fs.setenv("OK_PROBE_LEGS_TARGET_Y", a.legs_target) end
+  if a.legs_ortho then fs.setenv("OK_PROBE_LEGS_ORTHO", "1") end
   if a.dump_tex then fs.setenv("OK_PROBE_DUMP_TEX", a.dump_tex) end
   if a.coord then fs.setenv("OK_PROBE_COORD", tostring(a.coord)) end
   local owned

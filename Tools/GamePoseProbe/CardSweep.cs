@@ -255,6 +255,9 @@ public sealed partial class GamePoseProbe {
         var camera = cameraObject.AddComponent<Camera>();
         if (Camera.main != null) camera.CopyFrom(Camera.main);
         camera.orthographic = false; camera.fieldOfView = fov; camera.clearFlags = CameraClearFlags.SolidColor; camera.backgroundColor = Color.gray;
+        // OK_PROBE_LEGS_ORTHO=1: orthographic (visible height span x figure height), so only the pitch decides what is
+        // in front: compares with the card reader's orthographic camera without matching positions or lenses.
+        if (Environment.GetEnvironmentVariable("OK_PROBE_LEGS_ORTHO") == "1") { camera.orthographic = true; camera.orthographicSize = span * bounds.size.y * 0.5f; }
         camera.nearClipPlane = 0.05f; camera.farClipPlane = 100f;
         var rt = new RenderTexture(W, H, 24); camera.targetTexture = rt;
         var capture = new Texture2D(W, H, TextureFormat.RGB24, false);
