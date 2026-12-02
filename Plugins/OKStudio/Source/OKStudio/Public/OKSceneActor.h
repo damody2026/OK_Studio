@@ -138,6 +138,15 @@ public:
     void AdvanceCharacterFrames(float DeltaSeconds, bool bAdvancePhase);
     /** Evidence capture holds the saved animation phase while rendering settles. */
     bool bPauseAnimations = false;
+    /** The characters stand still (the chara.pause command, SetFrozen): no look, pose, physics or face clock step at all,
+     *  as the card reader's pause turns its actor's tick off. Two shots of the same setting then match pixel for pixel; edits
+     *  made meanwhile show when it is resumed. bPauseAnimations only holds the clip phase and lets cloth settle. */
+    bool bFrozen = false;
+    /** Freezes or resumes the characters: bFrozen, and their own actor tick (the face clock that blinks them and their
+     *  shadow capture run there), turned back on for those that had it. */
+    void SetFrozen(bool bFreeze);
+    /** The characters whose actor tick SetFrozen turned off. */
+    TArray<TWeakObjectPtr<AKKPreviewActor>> FrozenTicking;
     /** True when UOKStudioGame drives character animation time from TimelineTime / AudioMasterClock (even without keyframe tracks). */
     bool bTimelineDriven = false;
 	/** Poses a character's animation at `Time` seconds of the scene timeline (its own start time and speed applied). */

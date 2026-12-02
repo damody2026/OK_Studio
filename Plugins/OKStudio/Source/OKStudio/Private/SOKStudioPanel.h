@@ -616,6 +616,17 @@ public:
 		});
 		Simple(TEXT("scene.browser"), TEXT("開啟場景"), [this] { bSceneSaveMode = false; OpenFloat(TEXT("scenes"), true); });
 		AddCommand(TEXT("scene.load"), TEXT("讀取"), [this](const FString& Arg) { return !Arg.IsEmpty() && LoadFile(Arg); });
+		// The card reader's pause, the same meaning: every character stands still (pose, physics, blink and look), so two
+		// shots of one setting match pixel for pixel (before/after comparisons). Argument: 1/true freezes, 0/false resumes,
+		// empty toggles. studio_state's preview_ticking says which (false while frozen), as the reader's does.
+		AddCommand(TEXT("chara.pause"), TEXT("凍結角色（動作、物理、表情）"), [this](const FString& Arg)
+		{
+			if (!Game->SceneActor) return false;
+			const FString A = Arg.TrimStartAndEnd().TrimQuotes().ToLower();
+			Game->SceneActor->SetFrozen(A.IsEmpty() ? !Game->SceneActor->bFrozen : (A == TEXT("1") || A == TEXT("true")));
+			SetStatus(Game->SceneActor->bFrozen ? TEXT("角色已凍結") : TEXT("角色恢復"));
+			return true;
+		});
 		// What dropping that file or folder on the window does (the drag itself comes from the system).
 		AddCommand(TEXT("scene.drop"), TEXT("拖入"), [this](const FString& Arg) { return !Arg.IsEmpty() && OpenDropped({ Arg }); });
 		// HairDeck hair on the selected character: generate from a reference picture (argument: its path; empty: the

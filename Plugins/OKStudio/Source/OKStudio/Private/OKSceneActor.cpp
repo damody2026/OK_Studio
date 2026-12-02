@@ -2663,6 +2663,27 @@ void AOKSceneActor::SetLoadThrottle(bool bOn)
 	}
 }
 
+void AOKSceneActor::SetFrozen(bool bFreeze)
+{
+	if (bFreeze == bFrozen) return;
+	bFrozen = bFreeze;
+	if (bFreeze)
+	{
+		// Their own tick advances the face clock (blinks) even though the scene poses them: off too, as the reader's pause.
+		for (auto& Pair : Shown)
+		{
+			AKKPreviewActor* Actor = Pair.Value.Preview.Get();
+			const FOKSceneObject* Object = Document ? Document->Find(Pair.Key) : nullptr;
+			if (Actor && Object && Object->Kind == EOKSceneObjectKind::Character && Actor->IsActorTickEnabled()) { Actor->SetActorTickEnabled(false); FrozenTicking.Add(Actor); }
+		}
+	}
+	else
+	{
+		for (const TWeakObjectPtr<AKKPreviewActor>& Actor : FrozenTicking) if (Actor.IsValid()) Actor->SetActorTickEnabled(true);
+		FrozenTicking.Reset();
+	}
+}
+
 void AOKSceneActor::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -2677,8 +2698,12 @@ void AOKSceneActor::Tick(float DeltaSeconds)
     const UOKSceneDocument::FFindScope FindScope(Document);
     // Prepare targets before the single pose/physics frame; UpdateLooks' direct
     // callers retain its standalone behavior without double-stepping static cloth.
+    // Frozen (chara.pause): the characters take no step at all; the passes after this still place and light them.
+    if (!bFrozen)
+    {
     {QUICK_SCOPE_CYCLE_COUNTER(STAT_OKScene_UpdateLooks);UpdateLooks(DeltaSeconds, false);}
     {QUICK_SCOPE_CYCLE_COUNTER(STAT_OKScene_CharacterFrames);AdvanceCharacterFrames(DeltaSeconds, SceneJson.IsEmpty() && !bPauseAnimations);}
+    }
 	{QUICK_SCOPE_CYCLE_COUNTER(STAT_OKScene_PlaceAttached);PlaceAttached();}
 	{QUICK_SCOPE_CYCLE_COUNTER(STAT_OKScene_ItemLighting);UpdateItemLighting();}
 	{QUICK_SCOPE_CYCLE_COUNTER(STAT_OKScene_Mirrors);UpdateMirrors();}

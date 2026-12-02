@@ -97,7 +97,12 @@
         - 改用自建的最小場景（`Saved/Reports/yvonne-20261130/studio_min/min2.okscene`：只有 C056、C037 兩個角色與燈光，沒有地圖；景深用 `r.DepthOfFieldQuality 0` 關掉），以 `studio_capture` 拍開與關，並排圖 `studio_min/pair.png`。
         - C056：關掉時裙子是暗的、垂布露出內側；開著時裙子藍、垂布白面朝外，和原作一致。C037：外套的暗紋消失。
         - Studio 的角色沒有凍結方法（物理與眨眼一直在動）：同設定兩張的雜訊是 37k～70k px，所以這一條只用目視判，不用計數。
-        - **待決（現在不做）**：`studio_*` 缺一個和讀卡器 `reader_call {"action":"action","command":"pause"}` 同語義的凍結，關掉角色 tick 與臉部時鐘。之後在 Studio 做任何前後對照的人都會需要它；沒有的話，計數只會量到雜訊。
+        - ~~待決：`studio_*` 缺一個和讀卡器 pause 同語義的凍結~~（同日補上）：`studio_cmd {"id":"chara.pause","arg":true}` 凍結、`false` 恢復、不給參數切換；`studio_state` 的 `preview_ticking` 在凍結時是 false（和讀卡器同名）。
+          - 做法：`AOKSceneActor::SetFrozen` 跳過 `UpdateLooks` 與 `AdvanceCharacterFrames`（姿勢、物理、道具動畫時鐘），並把角色 actor 自己的 tick 也關掉（Studio 角色的臉部時鐘、眨眼與陰影擷取在那裡跑；只跳過前兩個時眨眼還在，worst tile 就是眼睛），恢復時只把原本開著的打開。
+          - 驗收（`studio_min/min2.okscene`，`r.DepthOfFieldQuality 0`，同設定隔 5 秒連拍）：凍結時天空以下 **0 px 不同**（連 1 階的差都沒有）；恢復後同樣連拍 18,980 px（>30）。圖在 `Saved/Reports/yvonne-20261130/studio_freeze/`（v4_frozen_a／b、v4_resumed_a／b）。
+          - 剩下會動的只有天空的雲（整張 840 px、最大差 59），那是場景的天空，不是角色；比對時裁掉天空或用沒有雲的天空。
+          - 凍結中做的編輯要恢復後才顯示；凍結中載入或換動作而重開 tick 的角色不會被再關一次。
+          - 坑：用 `ok-game-mcp.exe call studio_cmd '<JSON>'` 從 PowerShell 送參數時 arg 沒送到（狀態沒變），`call studio_capture` 也沒寫出檔案；直接走 MCP 工具才對。這台的 release exe 可能還沒含 `a8abcffcd` 的修正，待重建後再驗。
   - **收尾小結（讀卡器、OK Studio、1 對 1／H）**：
     - 讀卡器：100 張凍結回歸，14 張有明顯變化，差 1,000 以上的 9 張逐張對照原作 `.graded`，全部是修好，沒有一張變壞。代價在雜訊內（GPU 3.67 對 3.66 ms，沒有新貼圖）。
     - OK Studio：`d8cad351c` 之後才在範圍內。目視判為修好；72 個 pass 的代價在這個場景量不出來（不等於沒有）。
