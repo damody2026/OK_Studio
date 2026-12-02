@@ -2371,3 +2371,25 @@
 - **成因**：第 8 條補了月餅的 `filling`，但兩種月餅都只在 9 月賣，其他 11 個月她這個口味仍然送不到。
 - **改法**：零食店新增全年都賣的 `snk_daifuku_box`（豆大福禮盒，48 元，gift／sweet／shareable／filling），三語名稱已加。守門 `every_gift_taste_names_something_she_can_be_given` 改為只算全年可買的可送物。
 - **驗證**：守門通過。反面把豆大福的 `filling` 拿掉 → FAILED，列出惠惠 profile 的 `gift_likes filling`。
+
+## 2026-12-02：告白時隔牆的人也算「身邊有人」；走路中的她叫不住；一起散步時什麼都不能做（攻略清單第 39、15、40 條）
+
+- **第 39 條成因**：告白的「身邊有人」（`ConfessCrowdFields`）只看三維距離 10 m 內有沒有別的女角，完全沒看視線。隔壁咖啡店的貞德·Alter 隔著牆，雷電在飲料店也被算成有人在旁邊。場景其實早有視線規則：`SeesHim` 依距離、樓層、睡著、同場所有隔間時打線、不同場所兩邊都要在戶外來判斷，告白這裡沒用到。
+- **第 39 條改法**：把 `SeesHim` 的判斷抽成 `OKStreetCanSee`（規則，純函式）與 `SightFacts`（場景取事實、需要時打線）。`SeesHim` 和告白旁觀者共用這一套，沒有另設距離門檻，旁觀範圍仍是 10 m（`OKStreetOnlookerRangeCm`）。`Street confession onlookers` log 列出 20 m 內每個人的距離、看不看得見與原因（too far／other floor／asleep／other place／same place／same room／blocked＋擋住的物件）。
+- **第 15 條成因**：交談範圍是 2.5 m，對走路中的女角沒有任何「叫住」的機制。按 E 只顯示操作說明，她照樣走到 20 m 外。
+- **第 15 條改法**：E 找不到可交談的人時，8 m 內（`OKStreetCallRangeCm`）他看得見、正在走路的女角就會被叫住（`OKStreetCallTarget`，挑最近的）。她停下、轉向他，等 12 秒（`CalledHeld`），畫面提示「你叫住了某某……」。視線打線的距離同步放到 8 m。
+- **第 15 條測試中發現的錯**：她剛好被道別揮手 hold 住時，叫住沒有記錄 `CalledHeld`，揮手結束後 2.5 秒她就走掉了。改成一律記錄，等待期間每幀重新設 `Held`；控制通道暫停時鐘時等待時間跟著順延。另外，提示被每幀的操作說明蓋掉，改成有人在等他時不換。
+- **第 40 條更正**：第二輪的紀錄寫「按 E 結束了散步」，看 log 其實是 -NoCloud 下的自由對話沉默規則：90 秒、每 30 秒 −1，最後把她送走。散步面板只有「結束散步」，交談全靠 AI，沒有 AI 時他一句話也說不出。
+- **第 40 條改法**：
+  - 散步中按 E 停下來交談（`OKStreetCompanionTalkSlot`）：走話題面板，不靠 AI；談完（Esc）恢復散步（`WalkAfterTalk` → `ResumeFollow`）。
+  - 沒有 AI 對話（-NoCloud、無金鑰）時，沉默不扣好感、不趕人；self-test 仍檢查原規則。這也涵蓋第 6 刀第 16 條的一部分。
+- **守門**：`OpenKoikatsu.StreetSocial.OnlookersCallingAndWalkTalk`，輸入是牆兩側的佈置。
+  - 視線案例：隔壁咖啡店、街上對店內、同棟隔牆、不同樓層、睡著、同房間、無隔間的同場所、兩邊都在戶外、超出範圍。
+  - 叫住案例：5 m 的走路者、兩人取較近、隔牆、站著不動、太遠。
+  - 散步中按 E 的各種狀態。
+  - 反面測試：視線退回只看距離、叫住與散步對話停用 → FAIL，列出隔牆案例、叫住（預期 4／9，得到 −1）與散步（預期 2，得到 −1）。
+- **遊戲內驗證**：
+  - 第 39 條，stage conq1202callA，飲料店 21:15：`Street confession onlookers for actor 1: 2 of 2(213cm sees same room) 6(445cm sees same room) 10(825cm unseen other place)`，隔壁咖啡店的安可不算。同距離看得見的對照，stage conq1202callC，公園 12:41：`1 of 7(875cm sees same room)`。
+  - 第 15 條，stage conq1202callB：`Street call: he called actor 1 (339 cm away, walking), she stops for him`。她停在 339 cm 處，提示一直在，走過去按 E 開始交談。
+  - 第 40 條，stage conq1202callA：-NoCloud 下和安可散步到公園，超過 90 秒沒有 silent、好感維持 123。按 E 出現 `stopped to talk with actor 10`，Esc 後出現 `talk over, actor 10 walks with him again`。
+- **教訓**：公園那次「隔牆看不見」其實是夜裡她算睡著，因為 log 把沒打線的情況也標成牆。原因標籤要按真正的分支寫，並附擋住的物件名，否則會把錯的原因當成證據。
