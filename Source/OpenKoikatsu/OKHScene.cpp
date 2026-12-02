@@ -2067,9 +2067,21 @@ static TAutoConsoleVariable<float> CVarHChatEvery(TEXT("ok.HScene.ChatEvery"),0.
 // conditions and timers), this only keeps the timer and hands the moment to her as an event. Quiet means nothing of
 // hers is on its way (asked, waiting for its answer, or playing) and nothing of his is waiting to be sent; her mouth
 // on him and him in her at x2 or faster are CannotAnswer, which the rules refuse every moment for.
+bool OKHSceneMayAskWhenSheTalks(const FString& State,double& QuietSince){
+    if(!State.IsEmpty())return true;
+    (void)QuietSince; // a transition leaves the clock alone: pushing it was the bug, not the refusal
+    return false;
+}
 void UOKHScenePanel::TickChatter(){ TRACE_CPUPROFILER_EVENT_SCOPE(OK_H_TickChatter);
     const double Now=FPlatformTime::Seconds();const float Every=CVarHChatEvery.GetValueOnGameThread();
     if(Every<0.f){QuietSince=Now;return;} // -1: only her answers and reactions
+    const FString ChatState=Mode==0?SoloState:HBase(Current());
+    if(!OKHSceneMayAskWhenSheTalks(ChatState,QuietSince)){
+        // Once per transition, with the clock's reading. The refusal this replaces was logged every frame, and the
+        // pair of readings is how anyone can see the clock kept running across the transition instead of restarting.
+        if(!bChatterHeld){bChatterHeld=true;UE_LOG(LogTemp,Display,TEXT("H scene: no animator state yet, her idle clock held at %.1f s"),QuietSince>0.?Now-QuietSince:0.);}
+        return;}
+    if(bChatterHeld){bChatterHeld=false;UE_LOG(LogTemp,Display,TEXT("H scene: state %s, her idle clock goes on at %.1f s"),*ChatState,QuietSince>0.?Now-QuietSince:0.);}
     auto* Girl=Gallery?Gallery->PreviewActor.Get():nullptr;
     const bool bBusy=!Outbox.IsEmpty()||bReplyPending||(IsValid(Girl)&&Girl->IsSpeaking()&&!Girl->bHBreath);
     if(QuietSince==0.){QuietSince=Now;return;}
@@ -2082,7 +2094,7 @@ void UOKHScenePanel::TickChatter(){ TRACE_CPUPROFILER_EVENT_SCOPE(OK_H_TickChatt
         if(Now-QuietSince<5.)return;
         QuietSince=Now;React(OKT(TEXT("ui.hscene.chat_event")),OKT(TEXT("ui.hscene.chat_note")));return;}
     auto Ask=MakeShared<FJsonObject>();Ask->SetStringField(TEXT("rule"),TEXT("h_voice_moment"));
-    Ask->SetStringField(TEXT("state"),Mode==0?SoloState:HBase(Current()));
+    Ask->SetStringField(TEXT("state"),ChatState);
     Ask->SetNumberField(TEXT("gauge"),Her);Ask->SetBoolField(TEXT("fast"),Gallery&&Gallery->HBreath.bFast);
     Ask->SetBoolField(TEXT("busy"),bBusy);Ask->SetBoolField(TEXT("cannot_answer"),CannotAnswer());
     Ask->SetBoolField(TEXT("hand"),TouchArea!=INDEX_NONE);Ask->SetBoolField(TEXT("said_70"),bSaidClose);

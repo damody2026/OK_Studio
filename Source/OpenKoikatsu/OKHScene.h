@@ -71,6 +71,15 @@ OPENKOIKATSU_API bool OKHSceneHoldsStateButtons(int32 PendingPose,bool bBusy,boo
 // control channel cannot press them either -- exactly as when they were absent.
 OPENKOIKATSU_API void OKHSceneAddHeldStateButtons(class UWidgetTree* Tree,class UWrapBox* Into,UOKHScenePanel* Owner,const TArray<TPair<int32,FString>>& Kept);
 
+// Whether this frame may ask the rules when she next says something of her own. Her line needs the animator state and
+// a transition has none (a pose loading, a finish chain playing), so the rules refuse every such moment. Asking anyway
+// logged a refusal every frame AND pushed her idle clock forward each time, so the window she waits out started over
+// for the whole transition and she went quiet well past it (scan item C-1, 2026-12-02). The same door BuildActions
+// already had (OKHSceneHoldsStateButtons's bNoState). QuietSince is passed in so that ONE function owns both halves:
+// no question, and the clock left exactly where it was -- it is deliberately never written here, and the gate
+// (Tests/OKHSceneChatter.spec.cpp) holds that.
+OPENKOIKATSU_API bool OKHSceneMayAskWhenSheTalks(const FString& State,double& QuietSince);
+
 // A row of the settings panel on the left: a console variable (UOKHScenePanel, HSettings).
 UCLASS()
 class OPENKOIKATSU_API UOKHSettingSlider : public USlider {
@@ -294,6 +303,9 @@ private:
     // once-a-scene line about being close has been said, FinishMoment what he last did that she has not spoken about
     // yet, SpeedUpAt when he last pressed faster.
     void TickChatter();double QuietSince=0.,SpeedUpAt=0.;float IdleTarget=0.f,IdleWindow=-1.f;bool bSaidClose=false;FString FinishMoment;
+    // Whether a transition is holding her lines now, so the log says it ONCE with the clock's reading instead of
+    // every frame (scan item C-1): the two readings bracket a transition and show the clock was not pushed.
+    bool bChatterHeld=false;
     TMap<TWeakObjectPtr<class USceneComponent>,FTransform> TongueRest;TWeakObjectPtr<class AKKPreviewActor> TongueGirl;int32 TongueOutPattern=-2,TongueOutChecked=-1;bool bTongueRaised=false;
     void TickCameraLight(bool bEnd);bool bCameraLit=false; // their key light from the camera
     TMap<TWeakObjectPtr<class UMaterialInstanceDynamic>,FLinearColor> CameraLightWas;FVector CameraLightShown=FVector::ZeroVector;
