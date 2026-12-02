@@ -65,6 +65,9 @@ pub struct Node {
     pub once: bool,
     /// A line of hers calls him by his name (a KKS [P...] token, filled with his name): not before she knows it.
     pub names_him: bool,
+    /// A goodbye of ours fit for any way a talk ends that is not in anger or sadness (street_lines.toml any_farewell):
+    /// it joins the original goodbyes farewell_lines picks, whichever they are.
+    pub any_farewell: bool,
 }
 
 impl Node {
@@ -305,7 +308,8 @@ fn condition_object(c: Option<&Value>, out: &mut Vec<String>) -> Result<i32, Str
 /// `source.voice_sequence`; an unvoiced row is the player's prompt or a silent row) and it has text. TTS speaks it.
 fn spoken(node: &Value, source: &Value) -> bool {
     let voiced = node.get("spoken").and_then(Value::as_bool).unwrap_or_else(|| source.get("voice_sequence").and_then(Value::as_array).is_some_and(|v| !v.is_empty()));
-    voiced && ["text_jp", "text_zh"].iter().any(|k| node.get(*k).and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty()))
+    // Our own lines (street_lines.toml) carry their words by key, in the text tables.
+    voiced && ["text_jp", "text_zh", "text_key"].iter().any(|k| node.get(*k).and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty()))
 }
 
 fn parse_catalogue(root: &Value, data: &mut TalkData) -> Result<(), String> {
@@ -391,6 +395,7 @@ fn parse_catalogue(root: &Value, data: &mut TalkData) -> Result<(), String> {
             n.effect.cooldown_days = d;
         }
         n.voiced = spoken(o, src);
+        n.any_farewell = o.get("any_farewell").and_then(Value::as_bool).unwrap_or(false);
         if let Some(cs) = o.get("choices") {
             let Some(cs) = cs.as_array() else { warn(data, format!("bad_choices:{id}")); continue };
             let mut ok = true;
@@ -580,6 +585,14 @@ fn parse_topics(root: &Value) -> Result<Topics, String> {
     Ok(t)
 }
 
+/// Our own lines (rules/street_lines.toml), in the catalogue's shape: nodes and branches, the words by text_key.
+pub const STREET_LINES: &str = include_str!("../../../Content/IndependentResources/StreetSocialData/rules/street_lines.toml");
+
+pub fn street_lines() -> Result<Value, String> {
+    let v: Value = toml::from_str(STREET_LINES).map_err(|e| e.to_string())?;
+    Ok(json!({"nodes": v.get("nodes").cloned().unwrap_or(json!([])), "branches": v.get("branches").cloned().unwrap_or(json!([]))}))
+}
+
 fn read_json(path: &str) -> Result<Value, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("{path}: {e}"))
@@ -590,6 +603,8 @@ pub fn load(r: &Value) -> Result<TalkData, String> {
     let mut data = TalkData { paths: r.clone(), ..Default::default() };
     let cat = r.get("catalogue").and_then(Value::as_str).ok_or("missing_field: catalogue")?;
     parse_catalogue(&read_json(cat)?, &mut data)?;
+    // Lines of our own where the original has too few for the heroines sharing a personality (攻略 R2 #10).
+    parse_catalogue(&street_lines()?, &mut data).map_err(|e| format!("street_lines.toml: {e}"))?;
     let dir = std::path::Path::new(cat).parent().map(|p| p.to_path_buf()).unwrap_or_default();
     data.rules = parse_rules(&read_json(&dir.join("rules.json").to_string_lossy())?).map_err(|e| format!("rules.json: {e}"))?;
     if let Some(t) = r.get("topics").and_then(Value::as_str).filter(|t| !t.is_empty()) {
@@ -710,6 +725,26 @@ pub struct Who {
     /// her lines, and she says her own share of them first (prefer_share).
     pub share_index: usize,
     pub share_of: usize,
+}
+
+/// Her share (prefer_share), without the one just said (`last`: the scene's last line or question, whoever said it).
+/// Shared out first, then that one taken away: taken away first, it shifted every heroine's share by one, and the one
+/// after the first asked the third's question (三月七 k14, then 优香 the café question instead of k17, 安可 k14 again).
+/// Her share being just that one: the others' instead; nothing else at all: it again.
+fn share_not_again<T: Copy, K: Ord>(list: &mut Vec<T>, who: &Who, key: impl Fn(&T) -> K, last: &str)
+where
+    K: AsRef<str>,
+{
+    let all = list.clone();
+    prefer_share(list, who, &key);
+    let mine = list.clone();
+    list.retain(|x| key(x).as_ref() != last);
+    if list.is_empty() {
+        *list = all.into_iter().filter(|x| key(x).as_ref() != last).collect();
+    }
+    if list.is_empty() {
+        *list = mine;
+    }
 }
 
 /// The heroines of one personality say the same lines (三月七, 早瀬ユウカ and 安可 share personality 8: every one of its
@@ -1144,12 +1179,9 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
         if pool.is_empty() {
             return None;
         }
-        if pool.len() > 1 {
-            pool.retain(|k| data.branches[*k].id != last_branch);
-        }
         // The same question goes to another of her personality first; none taken away (prefer_share).
         let candidates = pool.len();
-        prefer_share(&mut pool, &who, |k| data.branches[*k].id.clone());
+        share_not_again(&mut pool, &who, |k| data.branches[*k].id.clone(), last_branch);
         let mine = pool.len();
         let b = &data.branches[pick(rng, &pool)];
         let roll = rng.rand_range(0, 99);
@@ -1186,11 +1218,8 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
             eligible.push(*n);
         }
     }
-    if eligible.len() > 1 {
-        eligible.retain(|n| data.nodes[*n].id != previous);
-    }
     let mut candidates = eligible.len();
-    prefer_share(&mut eligible, &who, |n| data.nodes[*n].id.clone());
+    share_not_again(&mut eligible, &who, |n| data.nodes[*n].id.clone(), previous);
     if eligible.is_empty() && talk {
         if let Some(v) = branch(&mut rng, true) {
             return Ok(v);
@@ -1200,11 +1229,8 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
     if eligible.is_empty() {
         // Every line of this category was already said: a new round (budget and conditions still apply).
         eligible = data.by_personality(who.personality_id).iter().copied().filter(|n| data.nodes[*n].category == category && line_eligible_new_round(&data.nodes[*n], &rel, &who)).collect();
-        if eligible.len() > 1 {
-            eligible.retain(|n| data.nodes[*n].id != previous);
-        }
         candidates = eligible.len();
-        prefer_share(&mut eligible, &who, |n| data.nodes[*n].id.clone());
+        share_not_again(&mut eligible, &who, |n| data.nodes[*n].id.clone(), previous);
         new_round = !eligible.is_empty();
     }
     if eligible.is_empty() {
@@ -1220,9 +1246,14 @@ pub fn farewell_lines(data: &TalkData, r: &Relation, who: &Who) -> Vec<usize> {
     // Shared with others of her personality (prefer_share) and too few here for each her own (one per stage, 攻略 R2
     // #10): a lover may also say a friend's or a stranger's goodbye, a friend a stranger's; never the other way (a
     // lover's goodbye said to a stranger is wrong). They are the original voiced lines, no new text.
+    // Only as many as are missing, the original lines first (ours sort after them): a friend borrowing all three of a
+    // stranger's goodbyes said "if you'll excuse me" to him twice out of three, and her own friend's goodbye not at all.
     let mut lower = own - 1;
     while who.share_of > out.len() && lower >= 0 {
-        out.extend(farewell_lines_at(data, r, who, lower));
+        let mut theirs = farewell_lines_at(data, r, who, lower);
+        theirs.sort_by_key(|k| data.nodes[*k].id.clone());
+        let need = who.share_of - out.len();
+        out.extend(theirs.into_iter().take(need));
         lower -= 1;
     }
     out
@@ -1232,9 +1263,16 @@ pub fn farewell_lines(data: &TalkData, r: &Relation, who: &Who) -> Vec<usize> {
 fn farewell_lines_at(data: &TalkData, r: &Relation, who: &Who, stage: i32) -> Vec<usize> {
     let limit = data.favor_limit(r, &r.stage).unwrap_or(-1);
     let mut best = f32::MIN;
-    let mut out = Vec::new();
+    let (mut out, mut any) = (Vec::new(), Vec::new());
     for (k, n) in data.nodes.iter().enumerate() {
         if n.category != "farewell" || n.group != "EndConversation" || n.personality != who.personality_id || n.stage != stage || !n.generic() {
+            continue;
+        }
+        // Ours, fit for any end of a talk: joins whichever goodbyes the moment picks (after them).
+        if n.any_farewell {
+            if n.voiced {
+                any.push(k);
+            }
             continue;
         }
         let budget = who.budget as f32;
@@ -1257,6 +1295,7 @@ fn farewell_lines_at(data: &TalkData, r: &Relation, who: &Who, stage: i32) -> Ve
             out.push(k);
         }
     }
+    out.extend(any);
     out
 }
 
@@ -1636,6 +1675,8 @@ pub fn eval(data: Option<&TalkData>, kind: &str, r: &Value) -> Option<Result<Val
                 Ok(json!({"limit": need()?.favor_limit(&rel, &stage).unwrap_or(-1)}))
             }
             "talk_topic" => topic(need()?, r),
+            // Our own lines for the scene's copy of the catalogue (it shows their words and finds them by id).
+            "talk_street_lines" => street_lines(),
             "talk_lines" => {
                 let d = need()?;
                 let who = Who::from(r);
