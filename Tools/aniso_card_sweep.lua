@@ -1,4 +1,4 @@
-﻿-- One leg of the anisotropic-filtering comparison over every CrowdAPNG card.
+-- One leg of the anisotropic-filtering comparison over every CrowdAPNG card.
 --
 --   Tools\lua\lua.exe Tools\aniso_card_sweep.lua --images DIR [--aniso 1] [--lane NAME] [--dir CARD_DIR]
 --       [--cards C001,C002] [--minutes N] [--mcp EXE]
@@ -9,10 +9,14 @@
 -- carry the filter, so a cvar flipped after the first load reaches nothing (2026-12-02, Docs/ERROR_LOG.md).
 --
 -- **One reader for the whole leg**, cards changed inside it (the user, 2026-11-30: do not keep starting and stopping
--- programs; a reader per card also hides a dirty card switch instead of showing it). Two things are held still so the
--- two legs are comparable at all, and neither is optional:
---   * `ok.Reader.AutoBlink 0` -- the face clock is its own, `slomo 0` does not stop a blink.
---   * `slomo 0` -- the idle animation and the hair would otherwise be at a different phase in each leg.
+-- programs; a reader per card also hides a dirty card switch instead of showing it). `ok.Reader.AutoBlink 0` is sent
+-- after every load so the face clock does not blink into a shot.
+--
+-- This used to send `slomo 0` too and say the idle animation was held still by it. **It never was**: `slomo` is not a
+-- command in this build (`ui_exec` answers `Error: not a known command`) and the script threw the answer away
+-- (2026-12-02). What the two legs' comparability actually rests on is the measured A-vs-A noise floor -- two runs of
+-- the SAME configuration, 31 cards, worst 24x24 tile 0.39 and not one pixel past 80. Every `ui_exec` here now reads
+-- its answer back and says so when the command is not known, so the next such claim cannot be silent.
 -- A card whose picture is (almost) identical to the previous card's is reported `SAMEASPREV`: that is the reader not
 -- changing character, a bug of its own, never something to explain away (2026-12-01, Docs/ERROR_LOG.md).
 --
@@ -54,6 +58,16 @@ local function call(tool, json)
   local p = io.popen(("set OK_GAME_PID=%s&& %s call %s %s 2>&1"):format(pid or "", q(mcp), tool, q(json)))
   local t = p:read("a"); p:close(); return t
 end
+-- A console command whose answer nobody reads is a command that may never have run: `slomo 0` sat here for a whole
+-- 101-card comparison answering `Error: not a known command` (2026-12-02). Say it out loud instead.
+local function exec(command)
+  local answer = call("ui_exec", ('{"command":"%s"}'):format(command))
+  if answer:find("not a known command", 1, true) or answer:match("^Error") then
+    print(("EXECFAIL %s -> %s"):format(command, answer:gsub("%s+", " "):sub(1, 120)))
+    return false
+  end
+  return true
+end
 local function field(text, key)
   return text:match('"' .. key .. '"%s*:%s*"([^"]*)"') or text:match('"' .. key .. '"%s*:%s*([%d%.%-]+)')
 end
@@ -82,8 +96,7 @@ local function start_reader(why)
   print(("reader pid=%s aniso=%s (%s)"):format(pid, aniso, why))
   -- `open` is the way into character edit mode, which every other action (screenshot included) needs to be in.
   call("reader_call", '{"action":"open"}')
-  call("ui_exec", '{"command":"ok.Reader.AutoBlink 0"}')
-  call("ui_exec", '{"command":"slomo 0"}')
+  exec("ok.Reader.AutoBlink 0")
 end
 start_reader("start")
 
@@ -126,9 +139,8 @@ for index, card in ipairs(cards) do
     if not ready then print(card .. " NOTREADY"); goto continue end
   end
   sleep(1)
-  -- The clocks are re-armed per load, so they are set again after every card, not once at the start.
-  call("ui_exec", '{"command":"ok.Reader.AutoBlink 0"}')
-  call("ui_exec", '{"command":"slomo 0"}')
+  -- The blink clock is re-armed per load, so it is set again after every card, not once at the start.
+  exec("ok.Reader.AutoBlink 0")
   -- The whole window, NOT `reader_call screenshot`. The reader's own capture crops to the character's bounds, and
   -- that rectangle is not stable between runs: a first pass had 58 of 101 cards come back at a different size in the
   -- second leg (673x929 vs 673x881), so they could not be compared at all, and cropping both to the common size does
