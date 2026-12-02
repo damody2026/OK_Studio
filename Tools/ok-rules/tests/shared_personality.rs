@@ -54,6 +54,8 @@ fn heroines_of_one_personality_say_different_things_and_none_says_nothing() {
     let (mut same, mut nothing, mut checked, mut few, mut short, mut cast_few, mut upward) = (Vec::new(), Vec::new(), 0, 0, 0, Vec::new(), Vec::new());
     // What the shipped cast says (nodes and topic questions): every line of ours must be among them.
     let mut cast_said = BTreeSet::new();
+    // She said the very thing she said last time (her own memory of it, one per heroine).
+    let mut again: Vec<String> = Vec::new();
     // A topic of ours the cast dislikes (she would always turn it down): written for what the three like.
     let mut sour = Vec::new();
     for (p, members) in &groups {
@@ -72,17 +74,24 @@ fn heroines_of_one_personality_say_different_things_and_none_says_nothing() {
                     // Alone (no one shares): whether there is anything to say here at all.
                     let alone = said(&ask_for(json!({"index": 0, "of": 1}), &members[0].1, &(String::new(), String::new())));
                     let Some((_, candidates)) = alone else { continue };
-                    let mut lines: BTreeMap<String, Vec<String>> = BTreeMap::new();
                     let mut shared = 0u64;
-                    // As in the street: one after another, each told what the one before said (the scene keeps the last
-                    // line and question, whoever said them: previous_node, last_branch).
-                    let mut last = (String::new(), String::new());
+                    // As in the street: one after another, two rounds, each told what she herself said last (the scene
+                    // keeps one pair per heroine: OKStreetSaidLast, cut 11), never what the one before her said.
+                    let mut own_last = vec![(String::new(), String::new()); m];
+                    let mut rounds: Vec<BTreeMap<String, Vec<String>>> = vec![BTreeMap::new(), BTreeMap::new()];
+                    for round in 0..2 {
+                    let lines = &mut rounds[round];
                     for (k, (name, prof)) in members.iter().enumerate() {
                         // A crash (an empty choice picked from) is nothing to say, too.
-                        let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ask_for(json!({"index": k, "of": m}), prof, &last)));
+                        let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ask_for(json!({"index": k, "of": m}), prof, &own_last[k])));
                         let answer = answer.ok();
                         if let Some(a) = answer.as_ref() {
-                            last = (a["node"].as_str().unwrap_or("").to_string(), a["branch"].as_str().unwrap_or("").to_string());
+                            let now = (a["node"].as_str().unwrap_or("").to_string(), a["branch"].as_str().unwrap_or("").to_string());
+                            // Not what she herself said last, where there is anything else (a farewell keeps no memory).
+                            if round == 1 && category != "farewell" && category != "first_greeting" && candidates > 1 && now == own_last[k] {
+                                again.push(format!("{name}（性格 {p}，{stage}，{category}，seed {seed}）第 2 轮又说 {}", if now.1.is_empty() { &now.0 } else { &now.1 }));
+                            }
+                            own_last[k] = now;
                         }
                         if !name.starts_with('p') {
                             for k in ["node", "branch"] {
@@ -107,8 +116,9 @@ fn heroines_of_one_personality_say_different_things_and_none_says_nothing() {
                                 shared = shared.max(c);
                                 lines.entry(what).or_default().push(name.clone());
                             }
-                            None => nothing.push(format!("{name}（性格 {p}，{stage}，{category}）无话可说，独自一人时有 {candidates} 句")),
+                            None => nothing.push(format!("{name}（性格 {p}，{stage}，{category}，第 {} 轮）无话可说，独自一人时有 {candidates} 句", round + 1)),
                         }
+                    }
                     }
                     checked += 1;
                     let candidates = shared.max(candidates);
@@ -121,9 +131,11 @@ fn heroines_of_one_personality_say_different_things_and_none_says_nothing() {
                         short += usize::from(candidates >= 2);
                         continue;
                     }
-                    for (what, who) in lines {
-                        if who.len() > 1 {
-                            same.push(format!("{}（性格 {p}，{stage}，{category}，seed {seed}，候选 {candidates}）都说 {what}", who.join("、")));
+                    for (round, lines) in rounds.iter().enumerate() {
+                        for (what, who) in lines {
+                            if who.len() > 1 {
+                                same.push(format!("{}（性格 {p}，{stage}，{category}，seed {seed}，第 {} 轮，候选 {candidates}）都说 {what}", who.join("、"), round + 1));
+                            }
                         }
                     }
                 }
@@ -173,6 +185,9 @@ fn heroines_of_one_personality_say_different_things_and_none_says_nothing() {
     upward.dedup();
     assert!(upward.is_empty(), "{} farewell(s) borrowed from a higher stage:\n{}", upward.len(), upward.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
     assert!(nothing.is_empty(), "{} heroine(s) left with nothing to say:\n{}", nothing.len(), nothing.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+    again.sort();
+    again.dedup();
+    assert!(again.is_empty(), "{} heroine(s) said again what they said last:\n{}", again.len(), again.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
     same.sort();
     same.dedup();
     assert!(same.is_empty(), "{} moment(s) where two of one personality say the same:\n{}", same.len(), same.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));

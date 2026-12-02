@@ -270,4 +270,33 @@ bool FOKStreetTouchAndDropTest::RunTest(const FString& Parameters){
  // Dialogue drops and the topic a line carries are rules (Tools/ok-rules talk.rs, cargo test invitations_and_topics).
  return true;
 }
+// What one heroine said last goes into her own topic requests only (攻略 R2 #10, cut 11): with one pair for the whole
+// scene, 三月七's question k17 went into 安可's request and took it from her choice. Played as in the street: two of one
+// personality, one after the other, two rounds each; the scene records her question when it is chosen and her line when
+// it is finished (OKStreetSocialScene.cpp Topic, the line commit).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetSaidLastPerHeroineTest,
+ "OpenKoikatsu.StreetSocial.SaidLastPerHeroine",
+ EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStreetSaidLastPerHeroineTest::RunTest(const FString& Parameters){
+ struct FTurn{const TCHAR* Who;const TCHAR* Name;const TCHAR* Branch;const TCHAR* Node;};
+ const FTurn Turns[]={
+  {TEXT("march7"),TEXT("三月七"),TEXT("p8_s0_Talk_c0_k14"),TEXT("p8_r20_daily")},
+  {TEXT("ankou"),TEXT("安可"),TEXT("street_p8_s0_Talk_c0_k9001"),TEXT("street_p8_r9004_daily")},
+  {TEXT("march7"),TEXT("三月七"),TEXT("p8_s0_Talk_c0_k17"),TEXT("p8_r19_daily")},
+  {TEXT("ankou"),TEXT("安可"),TEXT("p8_s0_Talk_c0_k14"),TEXT("p8_r16_daily")}};
+ FOKStreetSaidLastMap Said;TMap<FString,FOKStreetSaidLast> Own;const TCHAR* LastName=nullptr;FOKStreetSaidLast LastSaid;
+ for(const FTurn& T:Turns){
+  // Her request: what she said herself, nothing of the one who spoke just before her.
+  FJsonObject Request;OKStreetPutSaidLast(Request,Said,T.Who);
+  const FOKStreetSaidLast Expected=Own.FindRef(T.Who);
+  const FString Node=Request.GetStringField(TEXT("previous_node")),Branch=Request.GetStringField(TEXT("last_branch"));
+  if(LastName&&FCString::Strcmp(LastName,T.Name)!=0&&((!LastSaid.Branch.IsEmpty()&&Branch==LastSaid.Branch&&Branch!=Expected.Branch)||(!LastSaid.Node.IsEmpty()&&Node==LastSaid.Node&&Node!=Expected.Node)))
+   AddError(FString::Printf(TEXT("%s 的请求带着 %s 刚说的 %s"),T.Name,LastName,Branch==LastSaid.Branch?*LastSaid.Branch:*LastSaid.Node));
+  else if(Node!=Expected.Node||Branch!=Expected.Branch)
+   AddError(FString::Printf(TEXT("%s 的请求是 %s／%s，她自己上次说的是 %s／%s"),T.Name,*Node,*Branch,*Expected.Node,*Expected.Branch));
+  OKStreetSaidBy(Said,T.Who).Branch=T.Branch;OKStreetSaidBy(Said,T.Who).Node=T.Node;
+  Own.FindOrAdd(T.Who)={T.Node,T.Branch};LastName=T.Name;LastSaid={T.Node,T.Branch};
+ }
+ return true;
+}
 #endif
