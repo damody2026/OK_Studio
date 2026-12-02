@@ -9522,3 +9522,36 @@ yaw 55°、距離 820    dip 54.6 → 55.8   +2.2%
 用 JSON 的 `服裝 N` 送就正常，而且**要把回應裡的 `outfit` 讀回來核對**，
 不然「設了沒生效」和「設了有生效」長得一模一樣。
 
+
+## 2026-12-02 襪子消失：腿部衣物走的就是 `main_alpha` 的半透明 recipe，症狀類別吻合 F 組那一刀
+
+接續上一條（使用者的截圖是「襪子沒被畫出來」而不是模糊）。兩件事查完：
+
+**一、那兩張截圖不只是角度不同，服裝與擷取路徑也不同。**
+19（襪子不見）身上有紅／粉色外套（徽章上有 `SUPER`、`FERRB` 字樣）、背景是 3D 房間；
+20（襪子正常）只有粉色緊身衣、純黑背景、整身構圖，看起來是另一種擷取（四視圖／APNG 預覽之類）。
+所以「從上往下看消失、往上看正常」這句話裡**變動的不只是鏡頭**。結論不能只從這兩張圖推角度。
+
+**二、腿部衣物的 recipe 查出來了，用的就是會出這種事的那一支。**
+讀卡器以 `OK_MATERIAL_BINDING_AUDIT=1` 啟動會逐件印出 `OK material binding part=… recipe=…`
+（`KKRuntimeSharedMaterial.cpp`）。C001 全部 7 套服裝走一遍：
+
+```
+o_panst_00_a      recipe=3   ← ForgeAlphaTranslucent（Shader Forge/main_alpha，BLEND_Translucent）
+o_panst_00_a      recipe=22  ← KoikanoClothesAlpha
+o_socks_foot01    recipe=17  ← KoikanoClothesOpaque
+o_shoes_*         recipe=1 / 4 / 17
+```
+
+`ForgeAlphaTranslucent` 是 `OKRuntimeSharedMaterialBlendMode` 回 `BLEND_Translucent` 的那一支，
+**不寫深度**；原作的 `Shader Forge/main_alpha` 是混合加 `ZWrite On`。沒有深度寫入時，同一具身體的
+內層（腿）會依繪製順序畫到外層（襪／褲襪）上面——**這正是「襪子該在的地方畫的是腿」的形狀**，
+也解釋了為什麼它會隨鏡頭甚至隨「這次開卡」變化，而取樣設定（mip bias、串流、TAA）解釋不了。
+F 組這一晚查到的是同一件事（C016 內褲透過裙、C021 內褲透過圍裙、C061 耳朵內側），
+修法在 F 的樹（`OK_FORGE_ALPHA_DEPTH`／`ok.ForgeAlphaDepth`）。**E 的樹不自己搬**，等整合時一起進來。
+
+**還沒重現**：同一張卡（C001）、同一個機位（俯角 35°、距離 280）切過全部 7 套服裝，
+腿部衣物每一套都畫得出來，沒有一套不見。使用者那張卡（粉色緊身衣＋貓耳＋白粉雙馬尾＋
+外套上有 `SUPER` 印花）不在 `Content/CharacterCards/` 底下，`CrowdAPNG/C001` 與
+`StreetHeroines/alice.png` 都不是。所以目前是**症狀類別吻合、個案未重現**，兩件都要照實寫。
+
