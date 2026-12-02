@@ -1122,7 +1122,8 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
         }
         let candidates = list.len();
         prefer_share(&mut list, &who, |k| data.nodes[*k].id.clone());
-        return Ok(json!({"node": data.nodes[pick(&mut rng, &list)].id, "candidates": candidates, "mine": list.len()}));
+        let n = &data.nodes[pick(&mut rng, &list)];
+        return Ok(json!({"node": n.id, "candidates": candidates, "mine": list.len(), "from_stage": stage_name(n.stage)}));
     }
     let talk = matches!(category, "daily" | "romance" | "intimacy");
     let branch = |rng: &mut RandomStream, ignore_cooling: bool| -> Option<Value> {
@@ -1214,11 +1215,26 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
 
 /// EndConversation rows of her personality and stage whose own predicate holds; the highest priority ones.
 pub fn farewell_lines(data: &TalkData, r: &Relation, who: &Who) -> Vec<usize> {
+    let own = stage_index(&r.stage);
+    let mut out = farewell_lines_at(data, r, who, own);
+    // Shared with others of her personality (prefer_share) and too few here for each her own (one per stage, 攻略 R2
+    // #10): a lover may also say a friend's or a stranger's goodbye, a friend a stranger's; never the other way (a
+    // lover's goodbye said to a stranger is wrong). They are the original voiced lines, no new text.
+    let mut lower = own - 1;
+    while who.share_of > out.len() && lower >= 0 {
+        out.extend(farewell_lines_at(data, r, who, lower));
+        lower -= 1;
+    }
+    out
+}
+
+/// Her best farewells of one stage (talk.rs farewell_lines; the conditions read her relation now).
+fn farewell_lines_at(data: &TalkData, r: &Relation, who: &Who, stage: i32) -> Vec<usize> {
     let limit = data.favor_limit(r, &r.stage).unwrap_or(-1);
     let mut best = f32::MIN;
     let mut out = Vec::new();
     for (k, n) in data.nodes.iter().enumerate() {
-        if n.category != "farewell" || n.group != "EndConversation" || n.personality != who.personality_id || n.stage != stage_index(&r.stage) || !n.generic() {
+        if n.category != "farewell" || n.group != "EndConversation" || n.personality != who.personality_id || n.stage != stage || !n.generic() {
             continue;
         }
         let budget = who.budget as f32;
