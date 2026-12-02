@@ -1,4 +1,5 @@
 #include "../OKStreetSocialRules.h"
+#include "../OKStreetSocialPlaces.h"
 #include "Misc/AutomationTest.h"
 #include "../OKStreetSocialExpression.h"
 #include "../OKStreetSocialPresentation.h"
@@ -91,6 +92,32 @@ bool FOKStreetHerWordsWithoutAiTest::RunTest(const FString& Parameters){
   {TEXT("No line for the event: nothing to say"),false,true,false,false,false},
  };
  for(const FCase& C:Cases)TestEqual(C.Situation,OKStreetSaysRulesLine(C.Line,C.Talking,C.Ai,C.Pending),C.Says);
+ return true;
+}
+
+// The girls' dorm (攻略 R2 #23): every heroine asleep there sleeps in the girls' rooms upstairs, where he may not go; none
+// by the 1F lounge, where he walked up to 雷電's bed while 優香 upstairs was "where men cannot go". The layout is the
+// dorm's in city_places.json: six floors of rooms, the lounge and two beds on 1F, the rest upstairs.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetDormBedsTest,
+ "OpenKoikatsu.StreetSocial.GirlsDormBeds",
+ EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStreetDormBedsTest::RunTest(const FString& Parameters){
+ FOKStreetPlace Dorm;Dorm.Id=TEXT("girls_dorm");
+ for(int32 F=0;F<6;++F){const float Z0=F==0?1170.f:1590.f+360.f*(F-1);Dorm.Rooms.Add(FBox(FVector(90700,31968.4,Z0),FVector(95700,42031.6,F==0?1590.f:Z0+360.f)));Dorm.RoomLevels.Add(F+1);}
+ auto Anchor=[&Dorm](const TCHAR* Name,float X,float Y,float Z){FOKStreetModelAnchor A;A.Name=Name;A.Position=FVector(X,Y,Z);Dorm.Anchors.Add(A);};
+ Anchor(TEXT("lounge"),93721.92f,35275.51f,1200);Anchor(TEXT("bed1_00"),92725,38962,1200);Anchor(TEXT("bed1_01"),92725,39846,1200);
+ const float Y2[]={33110,35234,36358,37982,39606};for(int32 K=0;K<5;++K)Anchor(*FString::Printf(TEXT("bed2_%02d"),2+K),93675,Y2[K],1620);
+ const float Y2b[]={33610,34734,36358,37982,40106};for(int32 K=0;K<5;++K)Anchor(*FString::Printf(TEXT("bed2_%02d"),7+K),92725,Y2b[K],1620);
+ const float Y3[]={33610,35234,36358,37982};for(int32 K=0;K<4;++K)Anchor(*FString::Printf(TEXT("bed3_%02d"),12+K),93675,Y3[K],1980);
+ // Upstairs in this dorm, as the city has it (OKStreetUpstairs: a place floor above 1).
+ auto HerRoom=[&Dorm](const FVector& At){return OKStreetPlaceFloor(Dorm,At)>1;};
+ TestFalse(TEXT("The 1F lounge is open to visitors: not the girls' rooms"),HerRoom(FVector(93721.92,35275.51,1200)));
+ const TArray<const FOKStreetModelAnchor*> Beds=OKStreetSleepBeds(Dorm,HerRoom);
+ if(!TestTrue(TEXT("The dorm has beds for its heroines"),Beds.Num()>=10))return false;
+ for(int32 Slot=1;Slot<=10;++Slot){const FOKStreetModelAnchor& Bed=*Beds[(Slot-1)%Beds.Num()];
+  TestTrue(*FString::Printf(TEXT("Heroine %d asleep in the girls' dorm sleeps in the girls' rooms upstairs, where he may not go (%s, floor %d)"),Slot,*Bed.Name,OKStreetPlaceFloor(Dorm,Bed.Position)),HerRoom(Bed.Position));}
+ // A place without such rooms (a hotel, the boys' dorm) keeps every bed.
+ TestEqual(TEXT("No girls' rooms: every bed is slept in"),OKStreetSleepBeds(Dorm,[](const FVector&){return false;}).Num(),16);
  return true;
 }
 
