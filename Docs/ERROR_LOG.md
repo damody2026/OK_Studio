@@ -9733,3 +9733,34 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 - **另一個坑（量測工具）**：`ok.Debug.HideParts` 不帶參數只會印出目前的值，**不會清掉**。要清就給一個不存在的名字，例如 `ok.Debug.HideParts none_`。
   - 這次第一輪「藏部件」之後的「基準圖」其實都還藏著部件，上一條 C045 正面／從下的 0 px 因此作廢（已在上一條更正）。
   - 下次用 HideParts 做正控，先確認基準圖裡那個部件確實看得到。
+
+## 2026-12-02 承上：Alice 每套服裝逐套轉鏡頭；只有「緊身衣＋白襪」那套，在 F 讀卡器**只重現到腳趾**；原作沒有「襪子蓋住就藏 panst」的邏輯（F 組，f-yvonne）
+
+- **① 兩張原圖是不是同一套**：讀卡器逐套載入 Alice 的 7 套服裝。每套都光腳、站姿 `Demo：站立 01`、pause，只轉鏡頭：全身正面、小腿平視、從上 40／60／65。腳本是 scratchpad 的 `socks_outfits.ps1`。
+  - 總表：`F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_alice_outfits\sheet.png`（一列一套）。
+  - 有襪子的：
+    - 服裝 0：粉紅緊身衣 `o_panst_00_a`＋白色中筒襪 `o_socks_threequater01`；
+    - 服裝 2：`o_socks_lowcrew01`；服裝 3：`o_socks_high01`；服裝 6：`o_socks_ankle`（後三套都是直接穿在光腿上）。
+  - **使用者的兩張圖大腿上都印著 SUPER，都是服裝 0**。上半身不同（19 穿著紅外套、20 只看得到紅袖）比較像同一套裡上衣的穿著狀態不同，不是換了服裝。不過兩張的姿勢與鏡頭也不同，仍然不是嚴格的同條件對照。
+  - **同一套（服裝 0）只轉鏡頭**：
+    - 小腿從平視到從上 65° 一直都是白襪，沒有出現使用者 19 那種整段小腿變粉紅。
+    - **腳趾上有粉紅碎塊**，平視、從上 40、從上 60、從上 65 都有（`socks_alice_outfits\o0_feet.png`）。
+  - 腳趾的正控（`socks_alice_feet\feet_sheet.png`）：
+    - 平視時藏起緊身衣的腿 `o_panst_00_a`，腳趾上的粉紅就**不見了**。所以那些粉紅就是緊身衣的腳從襪子裡穿出來。
+    - 各機位深度 pass 開關都差 0，雜訊 0。
+  - **結論**：這套服裝在 F 讀卡器裡，症狀只出現在腳趾，而且是緊身衣的腿蓋到襪子上，和深度 pass 無關。使用者看到的是整段小腿，在 F 上重現不出這麼大的範圍。差異可能來自 E 的樹（那邊緊身衣腿或襪子的材質決定不同），或使用者的姿勢、鏡頭。
+- **② 原作怎麼處理「襪子穿在 panst 外面」**（`D:\KoikatuSunshinezz\kks_decomp\Assembly-CSharp\ChaControl.cs`）：
+  - **原作沒有「穿了襪子就藏 panst 小腿段」的邏輯**：
+    - `UpdateVisible`（約 1516～1544 行）裡，panst 只看 `clothesState[5]`（0 顯示、1 半脫的 `S_PANST_NUGE`、2／3 隱藏），socks 只看 `clothesState[6]`，兩者互不影響。
+    - `DrawOption`（1610 行）只切各件自己的 `objOpt01/02`（服裝自己的隱藏選項）。
+    - `ChangeClothesPanstNoAsync`（6682 行）只有 panst id 11 會把 queue 固定成 3040。
+  - 所以原作靠的是 **render queue＋深度**。原作探針（`Tools/GamePoseProbe/run_card_sweep.lua`；卡 `D:\KoikatuSunshinezz\UserData\chara\female\Alice_keiyuu.png`；**這套是原作的 coord 4**，我們 OK 卡的服裝 0）量到的材質（`F:\OpenKoikatsu\Saved\Tests\AliceSocks1202c4\Card0.json.material-props.tsv`）：
+    - 緊身衣 `bodytights_bot_a`／`bodytights_top_a`：`cf_m_bodytights_04`，shader **`xukmi/MainAlphaPlusTess`、queue 3040**（Material Editor 換成 xukmi 的細分曲面 shader）。
+    - 白襪 `o_socks_threequater01`：**`xukmi/MainOpaquePlusTess`、queue 2450**（不透明）。
+    - 所以原作也是不透明的襪子先畫、透明的緊身衣後畫，順序和我們一樣。
+  - **和我們不同的地方**：我們把緊身衣腿畫成 `o_panst_00_a`、`Shader Forge/main_alpha`、queue 3000，**沒有用 xukmi 的細分曲面 shader**。細分曲面 shader 會讓表面變平滑並位移，緊身衣腿和襪子哪一面在前面可能因此不同，這是下一個要查的方向，尚未驗證。
+  - 原作探針的鏡頭（`AliceSocks1202c4\Card0.json.shot-legs-front.graded.png`、`shot-legs-oblique.graded.png`，平視與從上 55°）**穿著鞋**，襪子正常，腳被鞋蓋住，沒辦法和我們光腳的腳趾對照。要對照得讓探針能脫鞋（還沒有這個選項）。
+- **還沒做**：
+  - E 樹上同兩行 log 的對照（協調者安排）。
+  - 光腳的原作對照（探針要加脫鞋）。
+  - xukmi `MainAlphaPlusTess` 的細分曲面／位移對緊身衣腿位置的影響。
