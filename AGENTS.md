@@ -46,6 +46,11 @@
   （把開關改成必定看得出來的效果，例如整件塗紅或直接不畫），畫面有變才代表開關到得了（2026-12-02：
   開關加在 `KKForgeAlpha.cpp`，但讀卡器的部件走共用執行期材質 `M_ForgeAlphaTranslucent`，開關碰不到，
   `changed_px=0` 被當成「深度與混合順序已排除」，搬到 recipe 選擇處才發現那正是成因）。
+  **量測的解析失敗絕對不能產生一個「通過」的值**：讀不到欄位就印出原文並記為失敗，不要 `or 0`／預設零
+  ——否則工具壞掉會長得跟「完全相同」一模一樣（2026-12-02：比對腳本的 `io.popen` 引號錯，每次
+  `image_diff` 都失敗，解析退回 0，全 101 張印出 `mean 0.000 / worstTile 0.00`，守門自己在說謊）。
+  同理，**取圖方式要先確認跨輪穩定**：`reader_call screenshot` 會裁到角色外框、那個矩形每輪都不同，
+  適合單卡固定機位的局部量測，不適合跨卡／跨輪的整圖比對（同日：裁到共同大小也救不了，錨點不同）。
 - **共用工作樹**：其他 session 可能同時改同一批檔案，只提交自己的 hunk。
 - **不能讓別組編譯失敗**：C／E／F 三組共用 `Tools/ok-extract`、`Tools/ok-rules`、`Plugins/`、`Source/`，任何一組的改動讓另一組編譯或連結失敗都是重大 bug，最優先修。改到這些共用程式碼（含 `Cargo.toml`／`Cargo.lock`、`.Build.cs`）的提交，提交前除了 `cargo check`（Rust 另跑 `--no-default-features`，那是 `build-release.cmd` 給 Unreal 的版本），還要實際建置會連結它的 Unreal 目標（遊戲 `OpenKoikatsu` Development 與編輯器）並確認連結成功。
 - **開卡不做每張卡的快取、不讀整棵 mods 樹**（使用者的硬規定，[Docs/CARD_OPEN_PERF_20261117.md](Docs/CARD_OPEN_PERF_20261117.md) 第十節）：開卡永遠是冷讀取，效能要從冷讀取本身省；卡片沒錄到的 mod 答案走基礎庫的 `mods_index.db` 點查詢，不去掃全部 zipmod。共用資源的快取可以，不行的是針對每張卡的快取。
