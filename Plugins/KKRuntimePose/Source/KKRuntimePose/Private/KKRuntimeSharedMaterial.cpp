@@ -684,14 +684,27 @@ void OKRegisterForgeAlphaDepthPass(const UMaterialInterface* Translucent,UMateri
 UMaterialInterface* OKForgeAlphaDepthPassFor(const UMaterialInterface* Translucent){
  if(!Translucent)return nullptr;UMaterialInterface* const* Hit=ForgeAlphaDepthPasses().Find(Translucent);return Hit?*Hit:nullptr;
 }
+bool OKIsForgeAlphaDepthPass(const UMaterialInterface* Material){
+ if(!Material)return false;for(const auto& Pair:ForgeAlphaDepthPasses())if(Pair.Value==Material)return true;return false;
+}
+UMaterialInterface* OKOverlayToDraw(const UMeshComponent* Comp){
+ // A depth pass is drawn only over the translucent material it was made for: the H scene swaps a part's material(0) to
+ // its see-through ghost, its occluder glass or a lighting variant (SetMaterial), and the old pass left as overlay drew
+ // the part's opaque texels solid where it should have been see-through (2026-12-02, C056 one-on-one: a black block
+ // behind her legs). The swap recreates the proxy, so the pass returns with the material. Other overlays are drawn.
+ if(!Comp)return nullptr;UMaterialInterface* Overlay=Comp->GetOverlayMaterial();
+ if(!Overlay||!OKIsForgeAlphaDepthPass(Overlay))return Overlay;
+ return Comp->GetNumMaterials()>0&&OKForgeAlphaDepthPassFor(Comp->GetMaterial(0))==Overlay?Overlay:nullptr;
+}
 // Every live component drawing a translucent material that has a depth pass: overlay off (0) or back on (1). Same frame,
 // same pose: the switch the regression compares across (ok.ForgeAlphaDepth 1 / 0 between two shots).
 static void OKForgeAlphaDepthLiveSwitch(IConsoleVariable*){
  if(!IsInGameThread())return;const bool On=OKForgeAlphaDepthEnabled();int32 Count=0;
  for(TObjectIterator<UMeshComponent> It;It;++It){UMeshComponent* Comp=*It;if(!IsValid(Comp)||Comp->GetNumMaterials()==0)continue;
-  UMaterialInterface* Depth=OKForgeAlphaDepthPassFor(Comp->GetMaterial(0));if(!Depth)continue;
-  if(On&&Comp->GetOverlayMaterial()!=Depth){Comp->SetOverlayMaterial(Depth);++Count;}
-  else if(!On&&Comp->GetOverlayMaterial()==Depth){Comp->SetOverlayMaterial(nullptr);++Count;}}
+  // Off: every depth pass goes, also one left on a part whose material was swapped since (H scene ghost / glass).
+  if(!On){if(OKIsForgeAlphaDepthPass(Comp->GetOverlayMaterial())){Comp->SetOverlayMaterial(nullptr);++Count;}continue;}
+  UMaterialInterface* Depth=OKForgeAlphaDepthPassFor(Comp->GetMaterial(0));
+  if(Depth&&Comp->GetOverlayMaterial()!=Depth){Comp->SetOverlayMaterial(Depth);++Count;}}
  UE_LOG(LogTemp,Display,TEXT("ok.ForgeAlphaDepth %d: %d part overlays switched"),On?1:0,Count);
 }
 void OKApplyForgeAlphaDepthPass(UMeshComponent* Comp,const UMaterialInterface* Material){

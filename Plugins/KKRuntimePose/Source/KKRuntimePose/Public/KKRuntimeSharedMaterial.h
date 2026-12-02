@@ -39,6 +39,11 @@ KKRUNTIMEPOSE_API UMaterialInstanceDynamic* OKCreateRuntimeSharedMaterial(const 
 // parents (reader, crowd, street) need a parent of their own first. OK_FORGE_ALPHA_DEPTH=0 / ok.ForgeAlphaDepth 0: off.
 // The pass is kept alive, and found again by OKForgeAlphaDepthPassFor, as long as `Translucent` lives.
 KKRUNTIMEPOSE_API UMaterialInterface* OKForgeAlphaDepthPassFor(const UMaterialInterface* Translucent);
+// Whether `Material` is a registered depth pass (any translucent's).
+KKRUNTIMEPOSE_API bool OKIsForgeAlphaDepthPass(const UMaterialInterface* Material);
+// The overlay a part's proxy draws: the component's overlay, except a depth pass that is not its material(0)'s (the
+// material was swapped since: H scene ghost / occluder glass / lighting variant), which is then left out. Game thread.
+KKRUNTIMEPOSE_API UMaterialInterface* OKOverlayToDraw(const class UMeshComponent* Comp);
 KKRUNTIMEPOSE_API void OKRegisterForgeAlphaDepthPass(const UMaterialInterface* Translucent,UMaterialInterface* Depth);
 // A component drawing `Material` (slot 0) gets its depth pass as overlay material, when it has one.
 KKRUNTIMEPOSE_API void OKApplyForgeAlphaDepthPass(class UMeshComponent*,const UMaterialInterface* Material);

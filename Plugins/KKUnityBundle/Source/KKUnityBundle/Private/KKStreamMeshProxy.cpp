@@ -23,6 +23,7 @@
 #include "RenderingThread.h"
 #include "Async/ParallelFor.h"
 #include "OKResidentGpuDeform.h"
+#include "KKRuntimeSharedMaterial.h"
 #include "RenderGraphBuilder.h"
 #include "RenderGraphUtils.h"
 #include "PSOPrecache.h"
@@ -154,7 +155,7 @@ public:
 		: FPrimitiveSceneProxy(Component)
 		, BodySetup(Component->GetBodySetup())
 		, MaterialRelevance(Component->GetMaterialRelevance(GetScene().GetShaderPlatform()))
-		, Overlay(Component->GetOverlayMaterial())
+		, Overlay(OKOverlayToDraw(Component))
 	{
 		// Copy each section
 		const int32 NumSections = Component->GetNumSections();

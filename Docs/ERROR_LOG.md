@@ -98,6 +98,17 @@
         - C056：關掉時裙子是暗的、垂布露出內側；開著時裙子藍、垂布白面朝外，和原作一致。C037：外套的暗紋消失。
         - Studio 的角色沒有凍結方法（物理與眨眼一直在動）：同設定兩張的雜訊是 37k～70k px，所以這一條只用目視判，不用計數。
         - **待決（現在不做）**：`studio_*` 缺一個和讀卡器 `reader_call {"action":"action","command":"pause"}` 同語義的凍結，關掉角色 tick 與臉部時鐘。之後在 Studio 做任何前後對照的人都會需要它；沒有的話，計數只會量到雜訊。
+  - **1 對 1／H 場景：深度 pass 被換掉材質後留下來，畫成黑塊（已修）。**
+    - 用 Development（`StreetSocial` 的 `-Editor -Heroine C056`，不 cook）開 H 場景：深度 pass 掛上 8 個（root StreetDisplay27），但 `ok.ForgeAlphaDepth 0` 只切到 1 個。開著時，她腿後出現一整塊黑色長方形（`Saved/Reports/yvonne-20261130/hscene/legs_pair.png`）。
+    - 成因：H 場景在載入後換掉部件的 material(0)。overlay 卻還是原本那個深度 pass，於是原本該是半透明或換了樣子的部件，被舊的不透明 texel 實心畫出來。
+      - 衣服換成 `<parent>_Bias` 變體（`SetClothViewBias`：world position offset 依層次把外層往鏡頭推，是 H 場景自己的疊層修正）。
+      - 男角換成 ghost、擋鏡頭的換成玻璃、皮膚換成 Lit 變體也是同一類。
+    - 修法：`OKOverlayToDraw`。stream proxy 只畫「屬於目前 material(0)」的深度 pass；其他 overlay（例如 H 場景的 X-ray）照畫。`SetMaterial` 會重建 proxy，所以材質換回來時 pass 也跟著回來。
+      - 即時開關的「關」改成拿掉所有深度 pass，包括已經不匹配的。
+    - 修後：關掉切到 8 個；開著時只有 1 個掛回，黑塊不見了（`hscene2/pair.png`）。
+    - **剩下的限制**：H 場景裡被換成 `_Bias` 的那 7 個部件不畫深度 pass，照 H 場景自己的 bias 疊層，和 2026-12-02 前一樣。
+      - 深度 parent 沒有那個 offset，直接借給 `_Bias` 變體會和它錯位。要涵蓋就得另做帶 bias 的深度 parent，這次不做。
+    - 街區的互動、接觸走的也是 `OKInteractionMode`／`OKHScene`，同一條路，沒有另外驗。
   - **2026-12-02 這一串的靜默失敗**：每一次都是工具回了「沒事」或什麼都沒回，結論卻建立在上面。
     - MCP release exe 把含空白的指令在空白處切開，HideParts、`ok.ReaderScreen resources`、`ok.ForgeAlphaDepth 1` 都沒送出（下一條）。
     - overlay 掛上了，`FKKStreamSceneProxy` 卻不畫（上面）。
