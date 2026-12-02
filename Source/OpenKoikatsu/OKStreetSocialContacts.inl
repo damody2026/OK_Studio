@@ -187,7 +187,7 @@ void AOKStreetSocialScene::StopNavigation(const FString& Notice){
  // The cells learned blocked were for this walk's way round: kept, the girls' dorm door he was wedged in stayed shut to
  // every later walk there ("the way is blocked" 9 m from her, R6-207).
  S.NavLearned.Reset();S.NavPrevPlan.Reset();S.NavSamePlan=0;
- if(!Notice.IsEmpty())S.Message=Notice;
+ if(!Notice.IsEmpty())S.Message=Notice;S.NavStopNotice=Notice;++S.NavStopCount;
 }
 void AOKStreetSocialScene::ToggleBigMap(){
  if(!State)return;auto& S=*State;

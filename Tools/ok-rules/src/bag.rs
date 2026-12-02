@@ -296,6 +296,24 @@ mod tests {
         assert!(row["label"].as_str().unwrap().len() > "太陽眼鏡".len());
     }
 
+    /// Every real item that can sit in his bag with no button says what it is for, not the bare "only kept".
+    #[test]
+    fn every_real_item_in_the_bag_says_what_it_is_for() {
+        let c = crate::Tuning::builtin().catalog;
+        let spot = ["stay", "leisure", "spa", "bath", "game", "service", "clinic", "clothes"];
+        let r = json!({"bag": []});
+        assert!(c.find("cv_magazine").is_some() && c.find("post_stamp").is_some(), "the real catalogue");
+        let bare: Vec<String> = c
+            .items
+            .iter()
+            .filter(|i| !spot.contains(&i.category.as_str()))
+            .filter(|i| uses(&c, &json!({"bag": [i.id]}))["rows"][0]["actions"].as_array().is_some_and(Vec::is_empty))
+            .filter(|i| idle_note(i, &r, &[]) == "bag.note_none")
+            .map(|i| format!("{} ({}, {})", i.id, i.place, i.category))
+            .collect();
+        assert!(bare.is_empty(), "no reason given: {bare:?}");
+    }
+
     #[test]
     fn what_only_sits_in_the_bag_says_why() {
         let c = Catalog::parse(&json!({"items": [

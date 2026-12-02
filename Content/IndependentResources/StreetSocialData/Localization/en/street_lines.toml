@@ -1,0 +1,15 @@
+# en: the words of our own lines (rules/street_lines.toml, by id; the node's text_key "line.<id>").
+
+[line]
+# Personality 8 (March 7th, Yuuka Hayase, Anke): goodbyes to a stranger, polite and distant.
+street_p8_r9101_farewell = "\"Well... I'll be going, then. Goodbye.\""
+street_p8_r9102_farewell = "\"I still need to stop by the bookstore... so, if you'll excuse me.\""
+# Personality 8: a goodbye to a friend.
+street_p8_r9201_farewell = "\"If we run into each other at the café, tell me more then, okay? Bye-bye.\""
+# Personality 9 (Hu Tao, Alice): a goodbye to a stranger, brisk.
+street_p9_r9101_farewell = "\"Mm, that's that. I've got things to do, so I'm off.\""
+# Personality 8, a stranger's everyday topic: his question, two answers that go well, one that does not.
+street_p8_r9001_daily = "\"Is there a café or a drink stand around here you'd recommend?\""
+street_p8_r9002_daily = "\"Hmm... for bubble tea, half sugar is just right.\""
+street_p8_r9003_daily = "\"The café next to the bookstore makes a nice latte.\""
+street_p8_r9004_daily = "\"...Hmm, I'm not really sure about that.\""

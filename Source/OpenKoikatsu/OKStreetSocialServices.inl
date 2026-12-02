@@ -5,8 +5,9 @@
 // money through the books, his record in ext, what he gets into his bag, and for the bus, where he is and the clock.
 
 // What a place is for when there is nothing he can do there alone (a view, a room for her, the restroom): one line
-// (ui.place_hint.<place>) so arriving says why, not a blank panel (merged walkthrough, 2026-11-29). Alone only, and
-// not in a room with her; empty where there is no line.
+// (ui.place_hint.<place>) so arriving says why, not a blank panel (merged walkthrough, 2026-11-29). A shop where part of
+// what it sells cannot be used yet (glasses not worn, nothing posted) says what works and what not (2026-12-01). Alone
+// only, and not in a room with her; empty where there is no line.
 FString AOKStreetSocialScene::PlaceHintHere() const{
  const auto& S=*State;if(S.Facility!=INDEX_NONE||FreeTalkPartner()!=INDEX_NONE)return FString();
  const FString Place=PlaceHere(S.Male);if(Place.IsEmpty())return FString();
@@ -19,9 +20,20 @@ FString AOKStreetSocialScene::PlaceHintHere() const{
 // (merged walkthrough, 2026-11-29). With her it stays in the free-talk box as before. Every new notice counts, the same
 // words too: a second "not enough money" was not shown, its text had not changed (screen check, 2026-11-29).
 void AOKStreetSocialScene::TickNoticeAlone(){
- auto& S=*State;if(S.FreeTalkNotice.Serial==S.NoticeShown)return;S.NoticeShown=S.FreeTalkNotice.Serial;
+ auto& S=*State;
+ // Somewhere else alone: the last place's result goes ("bought a magazine" stayed up on the hill), and a place with
+ // nothing to do alone says what it is for in the message box too, not only in the small panel line (screen check,
+ // 2026-11-30). Checked once a second.
+ if(const double Wall=FPlatformTime::Seconds();Wall>=S.NoticePlaceAt){S.NoticePlaceAt=Wall+1.0;
+  const FString Here=PlaceHere(S.Male);
+  if(Here!=S.NoticePlace){S.NoticePlace=Here;
+   if(FreeTalkPartner()==INDEX_NONE){bool Changed=false;
+    if(!S.NoticeMirrored.IsEmpty()){if(S.Message==S.NoticeMirrored){S.Message.Reset();Changed=true;}if(S.DialogueText==S.NoticeMirrored){S.DialogueText.Reset();Changed=true;}S.NoticeMirrored.Reset();}
+    if(const FString Hint=PlaceHintHere();!Hint.IsEmpty()){S.Message=Hint;S.NoticeMirrored=Hint;Changed=true;}
+    if(Changed)RefreshUI();}}}
+ if(S.FreeTalkNotice.Serial==S.NoticeShown)return;S.NoticeShown=S.FreeTalkNotice.Serial;
  if(S.FreeTalkNotice.IsEmpty()||FreeTalkPartner()!=INDEX_NONE)return;
- S.Message=S.FreeTalkNotice;RefreshUI();
+ S.Message=S.FreeTalkNotice;S.NoticeMirrored=S.FreeTalkNotice;RefreshUI();
 }
 // The places that have services (the rules' list, asked once).
 static const TSet<FString>& OKStreetServicePlaces(const FOKStreetSceneState& S){

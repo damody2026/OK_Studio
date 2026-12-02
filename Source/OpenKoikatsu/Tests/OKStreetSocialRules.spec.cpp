@@ -1,11 +1,17 @@
 #include "../OKStreetSocialRules.h"
+#include "../OKStreetSocialPlaces.h"
 #include "Misc/AutomationTest.h"
 #include "../OKStreetSocialExpression.h"
 #include "../OKStreetSocialPresentation.h"
 #include "../OKStreetSocialTopics.h"
 #include "../OKStreetSocialDialogueContext.h"
+#include "../OKReaderText.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+// The words come from the text tables through the rules DLL (OKT/OKMsg). With no scene open nothing opened them, so each
+// comparison of two texts compared two different ids and "saved feedback uses the actual favor delta" had failed since
+// the tables (found 12-02, bug list 4). Open them as the card reader does, in one language.
+static void OKStreetTestOpenText(){OKReaderT(TEXT("ui.saves.load"));OKStreetUseCppLanguage(TEXT("zh-CN"));}
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetExpressionCatalogueTest,
  "OpenKoikatsu.StreetSocial.SourceExpressions",
  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -32,7 +38,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetSocialRulesTest,
  "OpenKoikatsu.StreetSocial.RulesAndRealCatalogue",
  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FOKStreetSocialRulesTest::RunTest(const FString& Parameters){
- TArray<FString> Failures;
+ TArray<FString> Failures;OKStreetTestOpenText();
  OKStreetRunScenarios(Failures);
  // The rules on the real catalogues (lines, branches, farewells, events) are cargo tests: Tools/ok-rules tests/talk_data.rs.
  for(const FString& Failure:Failures)AddError(Failure);
@@ -51,7 +57,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetTalkCandidateEligibilityTest,
  "OpenKoikatsu.StreetSocial.TalkCandidateEligibility",
  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FOKStreetTalkCandidateEligibilityTest::RunTest(const FString& Parameters){
- TArray<FString> Failures;
+ TArray<FString> Failures;OKStreetTestOpenText();
  OKStreetCheckTalkCandidateEligibility(Failures);
  for(const FString& Failure:Failures)AddError(Failure);
  return Failures.IsEmpty();
@@ -64,6 +70,119 @@ bool FOKStreetTalkCandidateCameraTest::RunTest(const FString& Parameters){
  OKStreetCheckTalkCandidateCamera(Failures);
  for(const FString& Failure:Failures)AddError(Failure);
  return Failures.IsEmpty();
+}
+// 攻略 R2 #39, #15, #40: who counts as people around her for a confession (walls, floors, sleep), calling to a girl
+// walking past, and E while she walks with him. The layouts are the facts the scene measures (SightFacts).
+// Her words at an event when no model speaks for her (攻略 R2 #5 refused to be closer, #12 a gift taken, #22 his friend
+// now): the rules give the line (cargo test --test her_words), the street says it in these situations and leaves it to the
+// model with AI talk.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetHerWordsWithoutAiTest,
+ "OpenKoikatsu.StreetSocial.HerWordsWithoutAi",
+ EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStreetHerWordsWithoutAiTest::RunTest(const FString& Parameters){
+ // (has line, talking with him, AI talk, reply pending) -> said by the street
+ struct FCase{const TCHAR* Situation;bool Line,Talking,Ai,Pending,Says;};
+ const FCase Cases[]={
+  {TEXT("No AI, she refuses to be closer while talking with him: she says why"),true,true,false,false,true},
+  {TEXT("No AI, she takes his gift while talking with him: she thanks him"),true,true,false,false,true},
+  {TEXT("No AI, she becomes his friend while talking with him: she says she is glad"),true,true,false,false,true},
+  {TEXT("AI talk: the model says it in her next turn, not the street"),true,true,true,false,false},
+  {TEXT("Not talking with him (her favor reached her cap elsewhere): nothing said to nobody"),true,false,false,false,false},
+  {TEXT("A reply of hers still being written: not talked over"),true,true,false,true,false},
+  {TEXT("No line for the event: nothing to say"),false,true,false,false,false},
+ };
+ for(const FCase& C:Cases)TestEqual(C.Situation,OKStreetSaysRulesLine(C.Line,C.Talking,C.Ai,C.Pending),C.Says);
+ return true;
+}
+
+// His silence in a talk with no AI talk (攻略 R2 #16, #40): nothing he says reaches her, so the silence clock does not run,
+// costs no favor, she does not nudge and does not leave. With AI talk all four still work.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetSilenceNoAiTest,
+ "OpenKoikatsu.StreetSocial.SilenceWithoutAi",
+ EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStreetSilenceNoAiTest::RunTest(const FString& Parameters){
+ // 惠惠 after three topics and a refused photo, -NoCloud: 95 s silent (three 30 s steps), her nudge due.
+ const FOKStreetSilenceStep NoAi=OKStreetSilenceStep(false,false,95.0,1.0,0,false,true);
+ TestFalse(TEXT("No AI: his silence clock does not run"),NoAi.Counts);
+ TestFalse(TEXT("No AI: no favor lost for keeping silent"),NoAi.Penalty);
+ TestFalse(TEXT("No AI: she does not nudge him to speak"),NoAi.Nudge);
+ // Her leaving after the third lost favor: even had it been pending (AI talk switched off mid-talk), she stays.
+ TestFalse(TEXT("No AI: she does not leave over his silence"),OKStreetSilenceStep(false,false,200.0,1.0,3,true,true).Leave);
+ // A walk together with no AI (攻略 R2 #40): 90 s of it, still nothing.
+ const FOKStreetSilenceStep Walk=OKStreetSilenceStep(false,false,90.0,1.0,2,false,false);
+ TestFalse(TEXT("No AI, a walk together: no favor lost after 90 s"),Walk.Penalty||Walk.Counts);
+ // With AI talk the rule itself is kept.
+ const FOKStreetSilenceStep Ai=OKStreetSilenceStep(false,true,95.0,1.0,0,false,true);
+ TestTrue(TEXT("AI talk: his silence clock runs"),Ai.Counts);
+ TestTrue(TEXT("AI talk: 30 s of silence costs 1 favor"),Ai.Penalty);
+ TestTrue(TEXT("AI talk: she nudges him"),Ai.Nudge);
+ TestTrue(TEXT("AI talk: after the third she leaves"),OKStreetSilenceStep(false,true,95.0,1.0,3,true,false).Leave);
+ TestFalse(TEXT("AI talk: under 30 s costs nothing yet"),OKStreetSilenceStep(false,true,29.0,1.0,0,false,false).Penalty);
+ TestFalse(TEXT("AI talk, the second penalty waits for 60 s"),OKStreetSilenceStep(false,true,45.0,1.0,1,false,false).Penalty);
+ // Waiting (she is speaking, a scene playing, a walk on its way): nothing, as before.
+ const FOKStreetSilenceStep Busy=OKStreetSilenceStep(true,true,95.0,1.0,0,true,true);
+ TestFalse(TEXT("Waiting: nothing counts, nobody leaves"),Busy.Counts||Busy.Penalty||Busy.Nudge||Busy.Leave);
+ return true;
+}
+
+// The girls' dorm (攻略 R2 #23): every heroine asleep there sleeps in the girls' rooms upstairs, where he may not go; none
+// by the 1F lounge, where he walked up to 雷電's bed while 優香 upstairs was "where men cannot go". The layout is the
+// dorm's in city_places.json: six floors of rooms, the lounge and two beds on 1F, the rest upstairs.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetDormBedsTest,
+ "OpenKoikatsu.StreetSocial.GirlsDormBeds",
+ EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStreetDormBedsTest::RunTest(const FString& Parameters){
+ FOKStreetPlace Dorm;Dorm.Id=TEXT("girls_dorm");
+ for(int32 F=0;F<6;++F){const float Z0=F==0?1170.f:1590.f+360.f*(F-1);Dorm.Rooms.Add(FBox(FVector(90700,31968.4,Z0),FVector(95700,42031.6,F==0?1590.f:Z0+360.f)));Dorm.RoomLevels.Add(F+1);}
+ auto Anchor=[&Dorm](const TCHAR* Name,float X,float Y,float Z){FOKStreetModelAnchor A;A.Name=Name;A.Position=FVector(X,Y,Z);Dorm.Anchors.Add(A);};
+ Anchor(TEXT("lounge"),93721.92f,35275.51f,1200);Anchor(TEXT("bed1_00"),92725,38962,1200);Anchor(TEXT("bed1_01"),92725,39846,1200);
+ const float Y2[]={33110,35234,36358,37982,39606};for(int32 K=0;K<5;++K)Anchor(*FString::Printf(TEXT("bed2_%02d"),2+K),93675,Y2[K],1620);
+ const float Y2b[]={33610,34734,36358,37982,40106};for(int32 K=0;K<5;++K)Anchor(*FString::Printf(TEXT("bed2_%02d"),7+K),92725,Y2b[K],1620);
+ const float Y3[]={33610,35234,36358,37982};for(int32 K=0;K<4;++K)Anchor(*FString::Printf(TEXT("bed3_%02d"),12+K),93675,Y3[K],1980);
+ // Upstairs in this dorm, as the city has it (OKStreetUpstairs: a place floor above 1).
+ auto HerRoom=[&Dorm](const FVector& At){return OKStreetPlaceFloor(Dorm,At)>1;};
+ TestFalse(TEXT("The 1F lounge is open to visitors: not the girls' rooms"),HerRoom(FVector(93721.92,35275.51,1200)));
+ const TArray<const FOKStreetModelAnchor*> Beds=OKStreetSleepBeds(Dorm,HerRoom);
+ if(!TestTrue(TEXT("The dorm has beds for its heroines"),Beds.Num()>=10))return false;
+ for(int32 Slot=1;Slot<=10;++Slot){const FOKStreetModelAnchor& Bed=*Beds[(Slot-1)%Beds.Num()];
+  TestTrue(*FString::Printf(TEXT("Heroine %d asleep in the girls' dorm sleeps in the girls' rooms upstairs, where he may not go (%s, floor %d)"),Slot,*Bed.Name,OKStreetPlaceFloor(Dorm,Bed.Position)),HerRoom(Bed.Position));}
+ // A place without such rooms (a hotel, the boys' dorm) keeps every bed.
+ TestEqual(TEXT("No girls' rooms: every bed is slept in"),OKStreetSleepBeds(Dorm,[](const FVector&){return false;}).Num(),16);
+ return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetOnlookersCallWalkTest,
+ "OpenKoikatsu.StreetSocial.OnlookersCallingAndWalkTalk",
+ EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStreetOnlookersCallWalkTest::RunTest(const FString& Parameters){
+ const float R=OKStreetOnlookerRangeCm;
+ auto Facts=[](float D,float Dz,bool Same,bool Rooms,bool Clear,bool AIn,bool BIn,bool Asleep=false){FOKStreetSightFacts F;F.Distance2D=D;F.HeightGap=Dz;F.SamePlace=Same;F.PlaceHasRooms=Rooms;F.TraceClear=Clear;F.AIndoors=AIn;F.BIndoors=BIn;F.Asleep=Asleep;return F;};
+ // The case seen in play: 雷電 in the drink shop; 貞德·Alter in the cafe next door 8 m away (another building, both indoors)
+ // and 刻晴 out on the street 9 m away (she is indoors, the street is not): nobody sees her.
+ const FOKStreetSightFacts Cafe=Facts(800,0,false,false,false,true,true),Street=Facts(900,0,false,false,false,false,true);
+ TestFalse(TEXT("A girl in the next shop, through the wall, is not around her"),OKStreetCanSee(Cafe,R));
+ TestFalse(TEXT("A girl out on the street is not around her inside a shop"),OKStreetCanSee(Street,R));
+ TestFalse(TEXT("Same building, a wall between (the trace hits it): not around her"),OKStreetCanSee(Facts(400,0,true,true,false,true,true),R));
+ TestFalse(TEXT("Right above her on another floor: not around her"),OKStreetCanSee(Facts(200,320,true,true,true,true,true),R));
+ TestFalse(TEXT("Asleep in the same room: sees nothing"),OKStreetCanSee(Facts(300,0,true,true,true,true,true,true),R));
+ TestTrue(TEXT("Same room, nothing between: she is seen"),OKStreetCanSee(Facts(500,0,true,true,true,true,true),R));
+ TestTrue(TEXT("Same place without inner walls: she is seen"),OKStreetCanSee(Facts(500,0,true,false,false,false,false),R));
+ TestTrue(TEXT("Both out in the open: she is seen"),OKStreetCanSee(Facts(900,0,false,false,false,false,false),R));
+ TestFalse(TEXT("Beyond the range: not around her"),OKStreetCanSee(Facts(1050,0,true,false,false,false,false),R));
+ // Calling: a girl walking past he sees, beyond talk range and within call range, stops; the nearest of two.
+ auto Walker=[](int32 Slot,float D,bool Clear,bool Walking){FOKStreetTalkCandidateSample Sm;Sm.Slot=Slot;Sm.DistanceCm=D;Sm.Queried=Sm.Ready=Sm.Visible=Sm.ActionsReady=Sm.Female=true;Sm.LineOfSightClear=Clear;Sm.Walking=Walking;return Sm;};
+ TestEqual(TEXT("A walking girl 5 m away in sight is called"),OKStreetCallTarget({Walker(4,500,true,true)}),4);
+ TestEqual(TEXT("Of two, the nearer is called"),OKStreetCallTarget({Walker(4,600,true,true),Walker(9,400,true,true)}),9);
+ TestEqual(TEXT("Behind a wall she does not hear him"),OKStreetCallTarget({Walker(4,500,false,true)}),INDEX_NONE);
+ TestEqual(TEXT("Standing (not walking) is not called"),OKStreetCallTarget({Walker(4,500,true,false)}),INDEX_NONE);
+ TestEqual(TEXT("Too far to call"),OKStreetCallTarget({Walker(4,OKStreetCallRangeCm+50,true,true)}),INDEX_NONE);
+ // E while she walks with him: they stop and talk, unless something else is on.
+ TestEqual(TEXT("E on a walk talks with her"),OKStreetCompanionTalkSlot(2,INDEX_NONE,false,false,false),2);
+ TestEqual(TEXT("Already talking"),OKStreetCompanionTalkSlot(2,2,false,false,false),INDEX_NONE);
+ TestEqual(TEXT("Paused by him"),OKStreetCompanionTalkSlot(2,INDEX_NONE,true,false,false),INDEX_NONE);
+ TestEqual(TEXT("A line playing"),OKStreetCompanionTalkSlot(2,INDEX_NONE,false,false,true),INDEX_NONE);
+ TestEqual(TEXT("No walk"),OKStreetCompanionTalkSlot(INDEX_NONE,INDEX_NONE,false,false,false),INDEX_NONE);
+ return true;
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetActivityStopsTest,
  "OpenKoikatsu.StreetSocial.ActivityStops",
@@ -149,6 +268,35 @@ bool FOKStreetTouchAndDropTest::RunTest(const FString& Parameters){
  TestEqual(TEXT("Long sessions saturate at repeated reaction without overflow"),OKStreetNextTouchCount(MAX_int32),3);TestEqual(TEXT("New session starts at first reaction"),OKStreetNextTouchCount(0),1);
  for(const auto& Profile:Data.Profiles){TestEqual(TEXT("All 54 source reactions retained including explicit unavailable row"),Profile.Touch.Num(),54);for(int32 Stage=0;Stage<3;++Stage)for(int32 Part=0;Part<4;++Part)for(int32 Repeat=0;Repeat<3;++Repeat){const auto* Reaction=OKStreetFindTouch(Profile,Stage,Part,false,Repeat);if(!TestNotNull(TEXT("Source touch metadata retained"),Reaction))continue;if(Stage==2&&Part==3&&Repeat==2){TestFalse(TEXT("Missing source second cheek must not use another voice"),Reaction->Available);TestTrue(TEXT("Unavailable source never carries replacement audio"),Reaction->Parts.IsEmpty());const auto* Next=OKStreetFindTouch(Profile,Stage,Part,false,OKStreetTouchRepeat(OKStreetNextTouchCount(2)));TestTrue(TEXT("Next repeat has exact available source after gap"),Next&&Next->Available);}else TestTrue(TEXT("Available touch relation/part/repeat has exact voiced reaction"),Reaction->Available);}}
  // Dialogue drops and the topic a line carries are rules (Tools/ok-rules talk.rs, cargo test invitations_and_topics).
+ return true;
+}
+// What one heroine said last goes into her own topic requests only (攻略 R2 #10, cut 11): with one pair for the whole
+// scene, 三月七's question k17 went into 安可's request and took it from her choice. Played as in the street: two of one
+// personality, one after the other, two rounds each; the scene records her question when it is chosen and her line when
+// it is finished (OKStreetSocialScene.cpp Topic, the line commit).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetSaidLastPerHeroineTest,
+ "OpenKoikatsu.StreetSocial.SaidLastPerHeroine",
+ EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStreetSaidLastPerHeroineTest::RunTest(const FString& Parameters){
+ struct FTurn{const TCHAR* Who;const TCHAR* Name;const TCHAR* Branch;const TCHAR* Node;};
+ const FTurn Turns[]={
+  {TEXT("march7"),TEXT("三月七"),TEXT("p8_s0_Talk_c0_k14"),TEXT("p8_r20_daily")},
+  {TEXT("ankou"),TEXT("安可"),TEXT("street_p8_s0_Talk_c0_k9001"),TEXT("street_p8_r9004_daily")},
+  {TEXT("march7"),TEXT("三月七"),TEXT("p8_s0_Talk_c0_k17"),TEXT("p8_r19_daily")},
+  {TEXT("ankou"),TEXT("安可"),TEXT("p8_s0_Talk_c0_k14"),TEXT("p8_r16_daily")}};
+ FOKStreetSaidLastMap Said;TMap<FString,FOKStreetSaidLast> Own;const TCHAR* LastName=nullptr;FOKStreetSaidLast LastSaid;
+ for(const FTurn& T:Turns){
+  // Her request: what she said herself, nothing of the one who spoke just before her.
+  FJsonObject Request;OKStreetPutSaidLast(Request,Said,T.Who);
+  const FOKStreetSaidLast Expected=Own.FindRef(T.Who);
+  const FString Node=Request.GetStringField(TEXT("previous_node")),Branch=Request.GetStringField(TEXT("last_branch"));
+  if(LastName&&FCString::Strcmp(LastName,T.Name)!=0&&((!LastSaid.Branch.IsEmpty()&&Branch==LastSaid.Branch&&Branch!=Expected.Branch)||(!LastSaid.Node.IsEmpty()&&Node==LastSaid.Node&&Node!=Expected.Node)))
+   AddError(FString::Printf(TEXT("%s 的请求带着 %s 刚说的 %s"),T.Name,LastName,Branch==LastSaid.Branch?*LastSaid.Branch:*LastSaid.Node));
+  else if(Node!=Expected.Node||Branch!=Expected.Branch)
+   AddError(FString::Printf(TEXT("%s 的请求是 %s／%s，她自己上次说的是 %s／%s"),T.Name,*Node,*Branch,*Expected.Node,*Expected.Branch));
+  OKStreetSaidBy(Said,T.Who).Branch=T.Branch;OKStreetSaidBy(Said,T.Who).Node=T.Node;
+  Own.FindOrAdd(T.Who)={T.Node,T.Branch};LastName=T.Name;LastSaid={T.Node,T.Branch};
+ }
  return true;
 }
 #endif

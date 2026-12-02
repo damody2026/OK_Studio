@@ -341,8 +341,8 @@ pub fn milestone(p: &SongProgress) -> Option<(&'static str, bool)> {
     }
 }
 
-/// Her favor at its height as a lover (the cap, 150; a hair under it counts).
-const LOVER_TOP_FAVOR: f32 = crate::relation::LOVER_FAVOR_CAP - 0.5;
+/// The favor150 milestone (a hair under 150 counts). It was the lover cap minus 0.5 until the cap became 200.
+const LOVER_TOP_FAVOR: f32 = 149.5;
 
 /// Over all heroines: the milestone song due now (the earliest kind first, then the one who likes him most), else the
 /// one to make ahead.

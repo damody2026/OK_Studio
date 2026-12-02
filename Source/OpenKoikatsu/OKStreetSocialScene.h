@@ -190,6 +190,8 @@ private:
  bool MindProfilesReady() const; // OKStreetSocialSchedule.inl
  int32 ShiftUntil(int32 Character) const; // OKStreetSocialInvite.inl
  bool SeesHim(int32 I) const; // OKStreetSocialEncounter.inl
+ // What decides whether Viewer (a heroine slot, 0 none) at From sees To: distance, floor, sleep, walls (OKStreetCanSee).
+ struct FOKStreetSightFacts SightFacts(const FVector& From,const FVector& To,int32 Viewer,float RangeCm,FString* Blocker=nullptr) const;
  void MovePromiseWith(int32 AppointmentId); // OKStreetSocialAppointments.inl
  void ToldAboutRival(int32 Character,const FString& Name); // OKStreetSocialMind.inl
  bool PlaceClosedAt(const FString& PlaceId,const FDateTime& When,FString& Why) const; // OKStreetSocialEconomy.inl
@@ -264,6 +266,7 @@ private:
  void BuyForGift(const FString& ItemId);void HerBuys(int32 Her,const FString& ItemId);
  void StartGift(const FString& ItemId);
  void FinishGift(int32 Her,const FString& ItemId,const FString& Option,float Score);
+ void BuildMailRows(const TSharedRef<class SVerticalBox>& Panel); void SendMail(int32 Girl,const FString& Item); void DeliverMail(); // OKStreetSocialMail.inl
  // The clinics and the salon (OKStreetSocialClinic.inl): offered to her, done when she says yes; her restyled card.
  TSharedPtr<class FJsonObject> ClinicRequest(int32 Her,const FString& ItemId,const FString& From,const FString& Color);
  void OfferClinic(int32 Her,const FString& ItemId,const FString& From,const FString& Color);
@@ -278,6 +281,8 @@ private:
  void FinishClothes(int32 Her,const FString& ItemId,const FString& Option);
  void TryClothes(int32 Her,const FString& ItemId);
  void ChangeClothes(int32 Her,const FString& ItemId,bool On);
+ void BuyForMe(const FString& ItemId); // his own clothes (catalog clothes.for him/both): ext.wardrobe.player
+ FString WardrobeKey(int32 Who) const; // whose wardrobe in ext.wardrobe: 0 his ("player"), a heroine by her stable id
  FString DressedCard(int32 Her);
  void AddClothesRows(const TSharedRef<class SVerticalBox>& List,const struct FOKStreetCatalogItem& Item,int32 Her);
  void AddWardrobeRows(const TSharedRef<class SVerticalBox>& List,int32 Her);
@@ -534,6 +539,12 @@ private:
  void PlayLoverAct(int32 Girl,const FString& Act,int32 Reaction);
  // OKStreetSocialLover.inl: a gesture of motions.toml with her words; her next two-shot pose (empty: the next one).
  void PlayGesture(int32 Girl,const FString& Gesture,const FString& Emotion=FString(),float SpeechSeconds=0.f);
+ // A rules answer's "reaction" {gesture, emotion} (motions.rs event_reaction): her face and gesture for an event that is
+ // not a line of hers, shown whether or not the AI or the voice runs (bug list 6/12).
+ void PlayRulesReaction(int32 Girl,const FJsonObject& Answer);
+ // A rules answer's "line" (motions.rs event_line, invite.rs refusal_line): her words for that event, said when no model
+ // speaks for her (OKStreetSaysRulesLine). What names the event in the log. True when she said it.
+ bool SayRulesLine(int32 Girl,const FJsonObject& Answer,const TCHAR* What);
  bool SwitchPhotoPose(const FString& Pose);
  // OKStreetSocialLife.inl: the loop her schedule block shows (motions.toml, life), the same for the whole block.
  FString LifeClip(int32 Actor,const struct FOKStreetPlanBlock& Block);

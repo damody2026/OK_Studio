@@ -16,7 +16,7 @@ local function exists(f) return get(f) ~= nil end
 -- Runs the arbiter: stdout and stderr together unless split; nopath empties PATH so no PowerShell can start.
 local function run(cmd, o)
   o = o or {}
-  local env = 'set "OK_UNREAL_SLOTS=' .. ROOT .. '" && set "OK_UNREAL_SLOTS_FAKE=free=200 starts=' .. (o.starts or "") .. ' ' .. (o.fake or "") .. '" && '
+  local env = 'set "OK_UNREAL_SLOTS=' .. ROOT .. '" && set "OK_UNREAL_SLOTS_FAKE=free=' .. (o.free or 200) .. ' starts=' .. (o.starts or "") .. ' ' .. (o.fake or "") .. '" && '
     .. (o.nopath and 'set "PATH=" && ' or "")
   local out, code = sh(env .. '"' .. LUA .. '" "' .. SLOT .. '" ' .. cmd .. (o.split and (' 2>"' .. ROOT .. '\\err.txt"') or " 2>&1"))
   return out, code, o.split and (get("err.txt") or "") or nil
@@ -139,6 +139,79 @@ T:case("may_build_releases_a_dead_exclusive_holder_and_goes", function(t)
   put("slot1\\owner.txt", LINE .. " [need 60]\n"); waiter("f-w"); absent_since(6, LINE .. " [need 60]")
   local out, code = run("may-build", { starts = OLDER })
   t:eq(code, 0); t:contains(out, "released dead claim"); t:contains(out, "go\n"); t:eq(get("slot1\\owner.txt"), "")
+end)
+
+-- why a claim waits (2026-12-01) -----------------------------------------------------------------------------------
+-- Two free slots and the head of the queue waiting 10 min: free commit was under 35 + 25 GB, and neither claim --wait
+-- nor status said so.
+
+T:case("a_free_slot_goes_to_the_queue_head_at_once", function(t)
+  local w0 = os.time()
+  local out, code = run('claim c-a "x" --wait', { split = true })
+  t:eq(code, 0); t:eq(out, "slot1\n"); t:truthy(os.time() - w0 <= 10, "granted on the first attempt, not after a poll")
+  t:falsy(exists("queue\\c-a.txt"))
+end)
+T:case("a_claim_held_back_by_commit_says_why", function(t)
+  local out, code = run('claim c-a "x"', { free = 40 })
+  t:eq(code, 2); t:contains(out, "queued: only 40 GB commit free, need 37 + 8 left over")
+  t:contains(get("queue\\c-a.txt") or "", "\nwhy only 40 GB commit free")
+  local board = run("status --full", { free = 40 })
+  t:contains(board, "c-a [waiting: only 40 GB commit free"); t:contains(board, "no claim is granted now")
+end)
+T:case("a_waiter_behind_a_higher_rank_says_who", function(t)
+  waiter("f-yvonne")
+  local out, code = run('claim c-conquest "x"')
+  t:eq(code, 2); t:contains(out, "f-yvonne has higher priority")
+  t:contains(run("status --full"), "c-conquest [waiting: f-yvonne has higher priority")
+end)
+T:case("a_zombie_entry_expires", function(t)
+  waiter("fg-old", nil, 31); waiter("fg-recent", nil, 20)
+  local board = run("status --full")
+  t:falsy(board:find("fg-old", 1, true), "gone from the board"); t:falsy(exists("queue\\fg-old.txt"), "31 min without a refresh: removed")
+  t:truthy(exists("queue\\fg-recent.txt"), "20 min: shown stale, kept")
+end)
+
+-- the commit gate, measured (2026-12-02): one Unreal running leaves this machine 48-50 GB free, and MAX_UNREAL allows a
+-- second, so a second claim at that level must be granted (35 + 25 = 60 never let it through)
+T:case("with_one_unreal_running_a_second_claim_is_granted", function(t)
+  put("slot1\\owner.txt", LINE .. "\n")
+  local out, code = run('claim c-b "x"', { starts = OWN, free = 48 })
+  t:eq(code, 0); t:eq(out, "slot2\n")
+end)
+T:case("with_both_slots_held_a_third_claim_waits", function(t)
+  put("slot1\\owner.txt", LINE .. "\n"); put("slot2\\owner.txt", "f-y two " .. stamp(CLAIMED) .. "\n")
+  local out, code = run('claim c-b "x"', { starts = OWN .. ";" .. OWN, free = 100 })
+  t:eq(code, 2); t:contains(out, "queued: ")
+end)
+T:case("too_little_commit_still_says_so", function(t)
+  put("slot1\\owner.txt", LINE .. "\n")
+  local out, code = run('claim c-b "x"', { starts = OWN, free = 44 })
+  t:eq(code, 2); t:contains(out, "only 44 GB commit free, need 37 + 8 left over")
+end)
+
+-- A waiter reads the settings every round (2026-12-02: one started before the threshold changed kept the old value and
+-- blocked everyone behind it until it was restarted). The script is copied so the test can change a setting while a
+-- claim --wait runs from it.
+T:case("a_running_waiter_uses_a_changed_threshold_on_its_next_round", function(t)
+  local copy = ROOT .. "\\slot_copy.lua"
+  local src = assert(io.open(SLOT, "rb")); local text = src:read("a"); src:close()
+  local function write(s) local h = assert(io.open(copy, "wb")); h:write(s); h:close() end
+  write(text)
+  local env = 'set "OK_UNREAL_SLOTS=' .. ROOT .. '" && set "OK_UNREAL_SLOTS_FAKE=free=40 starts=" && set "OK_UNREAL_SLOTS_POLL_S=1" && '
+  -- os.execute, not popen: a popen would wait for the background waiter to close the pipe
+  os.execute('start "" /b cmd /c "' .. env .. '"' .. LUA .. '" "' .. copy .. '" claim c-w "x" --wait >"' .. ROOT .. '\\w.out" 2>"' .. ROOT .. '\\w.err""')
+  local function wait_for(f, s, secs)
+    local d = os.time() + secs
+    repeat local v = get(f) or ""; if v:find(s, 1, true) then return v end; sh("ping -n 2 127.0.0.1 >nul") until os.time() > d
+    return get(f) or ""
+  end
+  t:contains(wait_for("w.err", "need 37 + 8", 30), "waiting: only 40 GB commit free, need 37 + 8")
+  t:falsy((get("w.out") or ""):find("slot", 1, true), "40 < 45: not granted yet")
+  write((text:gsub("local RESERVE_GB = 8", "local RESERVE_GB = 2", 1)))
+  local got = wait_for("w.out", "slot1", 30)
+  -- whatever happened, end the waiter: its next round answers "slot9" and it leaves
+  if not got:find("slot1", 1, true) then write('io.write("slot9\\n") os.exit(0)\n'); wait_for("w.out", "slot9", 10) end
+  t:contains(got, "slot1", "granted once the reserve changed under the running waiter")
 end)
 
 -- editor locks (may-build) -----------------------------------------------------------------------------------------

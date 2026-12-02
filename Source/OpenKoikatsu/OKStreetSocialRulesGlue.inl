@@ -16,7 +16,9 @@ TSharedPtr<FJsonObject> OKRulesEval(const FOKStreetSceneState& S,const TSharedRe
  // "<mod id>.<rule>": a mod's own rule (OKStreetSocialMods.inl), never ok-rules'.
  if(Game&&Request->GetStringField(TEXT("rule")).Contains(TEXT("."))){TSharedPtr<FJsonObject> OKStreetModRule(const TSharedRef<FJsonObject>&);if(const TSharedPtr<FJsonObject> Mod=OKStreetModRule(Request))return Mod;}
  TSharedPtr<FJsonObject> Out=S.Rules->Eval(Request,Error);
- if(!Out.IsValid())UE_LOG(LogTemp,Warning,TEXT("Street rules: %s failed: %s"),*Request->GetStringField(TEXT("rule")),*Error);
+ if(!Out.IsValid()){UE_LOG(LogTemp,Warning,TEXT("Street rules: %s failed: %s"),*Request->GetStringField(TEXT("rule")),*Error);}
+ // A rule that answered with less than it needed (shop.rs gift_offer: her gift tastes missing) says so, not in silence.
+ else{FString Warn;if(Out->TryGetStringField(TEXT("warn"),Warn)&&!Warn.IsEmpty())UE_LOG(LogTemp,Warning,TEXT("Street rules: %s"),*Warn);}
  // A rule that held the game thread over 2 ms (a candidate for OKRulesEvalAsync).
  if(Game){const double Ms=(FPlatformTime::Seconds()-T0)*1000.0;if(Ms>2.0)UE_LOG(LogTemp,Display,TEXT("Street rules slow: %s %.1f ms"),*Request->GetStringField(TEXT("rule")),Ms);}
  return Out;
@@ -107,7 +109,12 @@ FOKStreetEffect OKRulesReadEffect(const FJsonObject& O){
 // A request to the talk rules about her: her talk record, personality, the budget and its switch.
 TSharedRef<FJsonObject> OKRulesTalkRequest(const FOKStreetSceneState& S,const TCHAR* Kind,const FOKStreetRelation& R,const FOKStreetCharacterMeta* Meta){
  auto Request=OKRulesRequest(Kind);Request->SetObjectField(TEXT("relation"),OKRulesRelationJson(R,true));
- if(Meta){Request->SetStringField(TEXT("personality"),Meta->Personality);Request->SetNumberField(TEXT("personality_id"),Meta->PersonalityId);}
+ if(Meta){Request->SetStringField(TEXT("personality"),Meta->Personality);Request->SetNumberField(TEXT("personality_id"),Meta->PersonalityId);
+  // Her place among the cast of her personality, by slot: they share every line, and each says her own share first
+  // (talk.rs prefer_share; 三月七, 早瀬ユウカ and 安可 said the same opener, 攻略 R2 #10).
+  int32 Index=0,Of=0;
+  for(const FOKStreetCharacterMeta& Other:S.Manifest.Characters){if(Other.PersonalityId!=Meta->PersonalityId||Other.SexKind!=Meta->SexKind)continue;if(&Other==Meta||Other.Id==Meta->Id)Index=Of;++Of;}
+  if(Of>1){auto Share=MakeShared<FJsonObject>();Share->SetNumberField(TEXT("index"),Index);Share->SetNumberField(TEXT("of"),Of);Request->SetObjectField(TEXT("share"),Share);}}
  Request->SetNumberField(TEXT("budget"),S.Manifest.TalkBudget);Request->SetBoolField(TEXT("talk_limit"),GOKStreetTalkLimit);return Request;
 }
 // Her favor cap at a stage (talk.rs favor_limit); INDEX_NONE without step-up rules. The displays ask every frame, so the
@@ -141,11 +148,14 @@ FOKStreetCommitResult OKRulesCommitInvitation(const FOKStreetSceneState& S,FOKSt
  return OKRulesTalkCommit(S,Store,Id,Transaction,Effect);
 }
 
-// The first greeting she may say to someone new (talk.rs talk_lines), as a catalogue index.
+// The first greeting she may say to someone new (talk.rs talk_lines: its pick, her share of the eligible), as a catalogue
+// index; the first eligible item where the rules give no pick.
 int32 OKRulesFreshGreeting(const FOKStreetSceneState& S,int32 Character){
  const auto& Meta=S.Manifest.Characters[Character];FOKStreetRelation Fresh;Fresh.Id=OKStreetStableId(Meta);Fresh.TalksRemaining=S.Manifest.TalkBudget;
  auto Request=OKRulesTalkRequest(S,TEXT("talk_lines"),Fresh,&Meta);Request->SetStringField(TEXT("category"),TEXT("greeting"));
- if(const TSharedPtr<FJsonObject> Out=OKRulesEval(S,Request))for(const auto& V:Out->GetArrayField(TEXT("items"))){const auto O=V->AsObject();if(!O->GetBoolField(TEXT("eligible")))continue;if(const int32* Node=S.Catalogue.ById.Find(O->GetStringField(TEXT("node"))))return *Node;}
+ const TSharedPtr<FJsonObject> Out=OKRulesEval(S,Request);FString Pick;
+ if(Out.IsValid()&&Out->TryGetStringField(TEXT("pick"),Pick)&&!Pick.IsEmpty())if(const int32* Node=S.Catalogue.ById.Find(Pick))return *Node;
+ if(Out.IsValid())for(const auto& V:Out->GetArrayField(TEXT("items"))){const auto O=V->AsObject();if(!O->GetBoolField(TEXT("eligible")))continue;if(const int32* Node=S.Catalogue.ById.Find(O->GetStringField(TEXT("node"))))return *Node;}
  return INDEX_NONE;
 }
 
@@ -291,6 +301,25 @@ void OKRulesTakeExt(FOKStreetStore& Store,const FJsonObject& Answer){
  if(Answer.TryGetArrayField(TEXT("his_remove"),Items))for(const auto& V:*Items)Store.Inventory.RemoveSingle(V->AsString());
 }
 
+// Our own lines' words in the player's language (their text_key in Localization/<lang>/street_lines.toml): again when
+// the language changes.
+void OKStreetFillOwnLines(FOKStreetCatalogue& C){
+ for(FOKStreetNode& N:C.Nodes)if(!N.TextKey.IsEmpty()){FString Text;if(OKStreetRulesText(*N.TextKey,TSharedPtr<FJsonObject>(),Text)&&!Text.IsEmpty())N.TextZh=Text;}
+}
+// Our own lines (talk.rs talk_street_lines, rules/street_lines.toml: where the original has too few for the heroines
+// sharing a personality, 攻略 R2 #10) into the scene's catalogues, once: the rules pick them, the scene shows and
+// speaks them by id like the original lines.
+void OKRulesMergeOwnLines(FOKStreetSceneState& S){
+ const TSharedPtr<FJsonObject> Out=OKRulesEval(S,OKRulesRequest(TEXT("talk_street_lines")));if(!Out.IsValid())return;
+ const TArray<TSharedPtr<FJsonValue>>* Nodes=nullptr;FString First;
+ if(!Out->TryGetArrayField(TEXT("nodes"),Nodes)||Nodes->IsEmpty()||!(*Nodes)[0]->AsObject()->TryGetStringField(TEXT("id"),First))return;
+ for(FOKStreetCatalogue* C:{&S.Catalogue,&S.OtherLanguage}){
+  if(C->Nodes.IsEmpty())continue;
+  if(!C->ById.Contains(First)){const int32 Before=C->Nodes.Num();OKStreetParseCatalogueInto(Out,*C);UE_LOG(LogTemp,Display,TEXT("Street catalogue: %d lines of our own added"),C->Nodes.Num()-Before);}
+  OKStreetFillOwnLines(*C);
+ }
+}
+
 void OKRulesSyncDefaults(FOKStreetSceneState& S){
  if(!S.Rules||S.RulesDefaultsGeneration==S.Rules->Generation())return;
  S.RulesDefaultsGeneration=S.Rules->Generation();
@@ -309,6 +338,7 @@ void OKRulesSyncDefaults(FOKStreetSceneState& S){
    auto Clamp=OKRulesRequest(TEXT("favor_clamp"));TArray<TSharedPtr<FJsonValue>> Rows;for(const auto& R:S.Store.Relations)Rows.Add(MakeShared<FJsonValueObject>(OKRulesRelationJson(R)));Clamp->SetArrayField(TEXT("relations"),Rows);
    if(const TSharedPtr<FJsonObject> C=OKRulesEval(S,Clamp))for(const auto& V:C->GetArrayField(TEXT("changes"))){const auto O=V->AsObject();for(auto& R:S.Store.Relations)if(R.Id==O->GetStringField(TEXT("id"))){const float Was=R.Favor;R.Favor=float(O->GetNumberField(TEXT("favor")));UE_LOG(LogTemp,Display,TEXT("Street favor clamp: %s %.1f -> %.1f (stage %s)"),*R.Id,Was,R.Favor,*R.Stage);}}
    UE_LOG(LogTemp,Display,TEXT("Street rules: dialogue catalogue %d lines, %d branches, %d topics"),int32(Out->GetNumberField(TEXT("nodes"))),int32(Out->GetNumberField(TEXT("branches"))),int32(Out->GetNumberField(TEXT("topics"))));
+   OKRulesMergeOwnLines(S);
   }else{S.Errors.Add(TEXT("Dialogue rules rejected (ok_rules talk_load)"));}
  }
  OKRulesReadTables(S);

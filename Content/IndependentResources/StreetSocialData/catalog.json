@@ -2726,7 +2726,29 @@
    ],
    "tags": [
     "gift",
-    "shareable"
+    "shareable",
+    "filling"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": true,
+   "consumable": false
+  },
+  {
+   "id": "snk_daifuku_box",
+   "place": "snack",
+   "name": "豆大福禮盒",
+   "category": "gift",
+   "price": {
+    "": 48
+   },
+   "season": null,
+   "tags": [
+    "gift",
+    "sweet",
+    "shareable",
+    "filling"
    ],
    "prop": "bag",
    "options": [],
@@ -3617,7 +3639,8 @@
    ],
    "tags": [
     "sweet",
-    "shareable"
+    "shareable",
+    "filling"
    ],
    "prop": "none",
    "options": [],
@@ -4279,7 +4302,8 @@
    },
    "season": null,
    "tags": [
-    "gift"
+    "gift",
+    "healthy"
    ],
    "prop": "bag",
    "options": [],
@@ -4648,6 +4672,27 @@
    "season": null,
    "tags": [
     "gift"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": true,
+   "consumable": false,
+   "floor": 5
+  },
+  {
+   "id": "dept_wine_gift",
+   "place": "department",
+   "name": "紅酒禮盒",
+   "category": "gift",
+   "price": {
+    "": 180
+   },
+   "season": null,
+   "tags": [
+    "gift",
+    "alcohol",
+    "luxury"
    ],
    "prop": "bag",
    "options": [],
@@ -5674,7 +5719,8 @@
    },
    "season": null,
    "tags": [
-    "gift"
+    "gift",
+    "fortune"
    ],
    "prop": "none",
    "options": [],
@@ -5814,7 +5860,9 @@
    },
    "season": null,
    "tags": [
-    "gift"
+    "gift",
+    "book",
+    "novel"
    ],
    "prop": "none",
    "options": [],
@@ -7385,6 +7433,57 @@
    "clothes": {"parts": [[7,33],[8,33]], "outfit": -1, "color": "#4a3426"}
   },
   {
+   "id": "men_cloth_shirt",
+   "place": "clothing",
+   "name": "\u7537\u88dd\u896f\u886b\uff08\u767d\uff09",
+   "category": "clothes",
+   "price": {
+    "": 199
+   },
+   "season": null,
+   "tags": [],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[0, 17]], "outfit": -1, "color": "#f2f2f2", "for": "him"}
+  },
+  {
+   "id": "men_cloth_slacks",
+   "place": "clothing",
+   "name": "\u7537\u88dd\u897f\u8932",
+   "category": "clothes",
+   "price": {
+    "": 259
+   },
+   "season": null,
+   "tags": [],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[1, 41]], "outfit": -1, "color": "#2a2a30", "for": "him"}
+  },
+  {
+   "id": "men_cloth_tuxedo",
+   "place": "clothing",
+   "name": "\u7537\u58eb\u79ae\u670d",
+   "category": "clothes",
+   "price": {
+    "": 1280
+   },
+   "season": null,
+   "tags": [],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[0, 63], [1, 41]], "outfit": -1, "color": "#1c1c22", "for": "him"}
+  },
+  {
    "id": "linger_under_lace",
    "place": "lingerie",
    "name": "蕾絲內衣組",
@@ -7651,6 +7750,23 @@
    "clothes": {"parts": [[7,17],[8,17]], "outfit": -1, "color": ""}
   },
   {
+   "id": "men_yukata_happi",
+   "place": "yukata",
+   "name": "\u7537\u58eb\u6cd5\u88ab",
+   "category": "clothes",
+   "price": {
+    "": 159
+   },
+   "season": null,
+   "tags": [],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[0, 331]], "outfit": -1, "color": "#3a5fa0", "for": "him"}
+  },
+  {
    "id": "s30_dress_floral",
    "place": "clothing_s30",
    "name": "\u788e\u82b1\u9023\u8eab\u88d9",
@@ -7763,6 +7879,23 @@
    "giftable": false,
    "consumable": false,
    "clothes": {"parts": [[7, 1], [8, 1]], "outfit": -1, "color": ""}
+  },
+  {
+   "id": "men_s30_sukajan",
+   "place": "clothing_s30",
+   "name": "\u7537\u88dd\u6a6b\u9808\u8cc0\u5916\u5957",
+   "category": "clothes",
+   "price": {
+    "": 399
+   },
+   "season": null,
+   "tags": [],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[0, 323]], "outfit": -1, "color": "#2b3a5c", "for": "him"}
   },
   {
    "id": "s94_dress_tight",
@@ -7879,6 +8012,23 @@
    "clothes": {"parts": [[7, 22], [8, 22]], "outfit": -1, "color": ""}
   },
   {
+   "id": "men_s94_aloha",
+   "place": "clothing_s94",
+   "name": "\u7537\u88dd\u590f\u5a01\u5937\u886b",
+   "category": "clothes",
+   "price": {
+    "": 129
+   },
+   "season": null,
+   "tags": [],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[0, 301]], "outfit": -1, "color": "#2f7fa8", "for": "him"}
+  },
+  {
    "id": "s10_top_tshirt",
    "place": "clothing_s10",
    "name": "\u7d20\u8272 T \u6064",
@@ -7991,6 +8141,23 @@
    "giftable": false,
    "consumable": false,
    "clothes": {"parts": [[7, 3], [8, 3]], "outfit": -1, "color": "#e9e9e9"}
+  },
+  {
+   "id": "men_s10_tee",
+   "place": "clothing_s10",
+   "name": "\u7537\u88dd\u7d20\u8272 T \u6064",
+   "category": "clothes",
+   "price": {
+    "": 79
+   },
+   "season": null,
+   "tags": [],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[0, 13]], "outfit": -1, "color": "#e9e9e9", "for": "him"}
   },
   {
    "id": "s46_dress_plain",
@@ -8107,6 +8274,23 @@
    "clothes": {"parts": [[7, 11], [8, 11]], "outfit": -1, "color": "#2a2022"}
   },
   {
+   "id": "men_s46_baseball",
+   "place": "clothing_s46",
+   "name": "\u7537\u88dd\u68d2\u7403\u886b",
+   "category": "clothes",
+   "price": {
+    "": 159
+   },
+   "season": null,
+   "tags": [],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[0, 203]], "outfit": -1, "color": "#f0f0f0", "for": "him"}
+  },
+  {
    "id": "opt_sunglasses",
    "place": "optician",
    "name": "\u592a\u967d\u773c\u93e1",
@@ -8182,8 +8366,8 @@
   {
    "id": "opt_glasses",
    "place": "optician",
-   "name": "\u96b1\u5f62\u773c\u93e1\uff08\u6708\u62cb\uff09",
-   "category": "goods",
+   "name": "\u773c\u93e1\uff08\u914d\u4e00\u526f\uff0c\u542b\u9a57\u5149\uff09",
+   "category": "clothes",
    "price": {
     "": 299
    },
@@ -8194,7 +8378,8 @@
    "effects": {},
    "giftable": false,
    "consumable": false,
-   "floor": 4
+   "floor": 4,
+   "clothes": {"parts": [], "accessories": [{"category": 123, "id": 1, "parent": "a_n_megane", "colors": [[0.12, 0.1, 0.1, 1.0], [0.765, 0.765, 0.765, 1.0], [0.5, 0.5, 0.5, 1.0], [0.0, 0.164, 0.196, 0.197]]}], "outfit": -1, "color": "", "for": "both"}
   },
   {
    "id": "sm_bento",
@@ -8356,7 +8541,7 @@
    "id": "br_veil",
    "place": "bridal",
    "name": "\u982d\u7d17",
-   "category": "gift",
+   "category": "clothes",
    "price": {
     "": 320
    },
@@ -8368,8 +8553,9 @@
    "prop": "bag",
    "options": [],
    "effects": {},
-   "giftable": true,
-   "consumable": false
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [], "accessories": [{"category": 122, "id": 79, "parent": "a_n_headtop", "colors": [[0.98, 0.98, 0.98, 1.0], [0.956, 0.956, 0.956, 1.0], [1.0, 0.994, 0.971, 1.0], [1.0, 1.0, 1.0, 1.0]]}], "outfit": -1, "color": "#ffffff"}
   },
   {
    "id": "br_bouquet",
@@ -8394,20 +8580,39 @@
    "id": "br_gloves",
    "place": "bridal",
    "name": "\u857e\u7d72\u624b\u5957",
-   "category": "gift",
+   "category": "clothes",
    "price": {
     "": 99
    },
    "season": null,
    "tags": [
-    "gift",
-    "cute"
+    "clothes"
    ],
    "prop": "bag",
    "options": [],
    "effects": {},
-   "giftable": true,
-   "consumable": false
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[4,18]], "outfit": -1, "color": "#ffffff"}
+  },
+  {
+   "id": "br_dress",
+   "place": "bridal",
+   "name": "\u5a5a\u7d17",
+   "category": "clothes",
+   "price": {
+    "": 2980
+   },
+   "season": null,
+   "tags": [
+    "clothes"
+   ],
+   "prop": "bag",
+   "options": [],
+   "effects": {},
+   "giftable": false,
+   "consumable": false,
+   "clothes": {"parts": [[0,61],[1,0]], "outfit": -1, "color": "#ffffff"}
   },
   {
    "id": "post_stamp",

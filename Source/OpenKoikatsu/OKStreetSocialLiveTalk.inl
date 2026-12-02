@@ -72,7 +72,9 @@ void AOKStreetSocialScene::FreeTalkLiveConnect(){
   if(Ok){
    UE_LOG(LogTemp,Display,TEXT("Free talk live: microphone open"));
    L->FreeTalkLiveReady=true;L->FreeTalkLivePollFails=0;L->FreeTalkLiveNextPoll=0;L->FreeTalkLiveMuted=false;
-   L->FreeTalkNotice=OKT(TEXT("ui.live_talk.live_talk_enabled"));
+   // "Live talk is on: just speak" only when there is someone to answer: with no AI free talk (-NoCloud, no key) it said
+   // so and then his words went nowhere (2026-12-01 playthrough).
+   {FOKFreeTalkSettings Ai;FString Why;L->FreeTalkNotice=OKStreetFreeTalkLoadSettings(Ai,Why)?OKT(TEXT("ui.live_talk.live_talk_enabled")):OKT(TEXT("ui.live_talk.live_talk_no_ai"));}
    OKStreetFreeTalkAsrPost(TEXT("listen/mute"),TEXT("{\"mute\":false}"),nullptr);
   }else{
    UE_LOG(LogTemp,Warning,TEXT("Free talk live: microphone not open (%s); retrying"),*Error);
@@ -160,19 +162,24 @@ void AOKStreetSocialScene::TickFreeTalkLive(double Now){
    // reading or studying side by side: the reading or study pose, or anything done in the library; the study button
   // (S.Studying) too: she said "each reads, don't disturb me" and then asked why he went quiet
    return A&&((A->Place&&FCString::Strcmp(A->Place,TEXT("library"))==0)||(A->FemaleClip&&(FCString::Strstr(A->FemaleClip,TEXT("read"))||FCString::Strstr(A->FemaleClip,TEXT("study")))));}()))||S.Table.ContainsByPredicate([](const FOKStreetDish& D){return D.Served&&D.Percent>0.f;})||Wall<S.FreeTalkQuietUntil; // playing cards (praying side by side, reading together, eating) is not silence, nor keeping quiet when she asked for it
+  // No AI talk (-NoCloud, no key): nothing he says reaches her, so his silence is not his doing and costs nothing. It
+  // cost -1 each 30 s and sent her away, on a walk too (攻略 R2 #16/#40). The self-tests still check the rule itself.
+  FOKFreeTalkSettings SilenceAi;FString SilenceWhy;const bool NoAi=!S.SelfTest&&!OKStreetFreeTalkLoadSettings(SilenceAi,SilenceWhy);
+  // The clock, the lost favor, her nudge and her leaving: one rule (OKStreetSilenceStep).
+  const FOKStreetSilenceStep Step=OKStreetSilenceStep(Waiting,!NoAi,Wall-S.FreeTalkSilenceSince,S.FreeTalkSilenceScale,S.FreeTalkSilencePenalties,S.FreeTalkLeavePending,Wall>=S.FreeTalkNudgeAt);
   // Only time he could have answered counts: the clock stands still while she thinks or speaks.
-  if(Waiting)S.FreeTalkSilenceSince+=FMath::Clamp(Wall-S.FreeTalkLiveTickAt,0.0,1.0);
+  if(!Step.Counts)S.FreeTalkSilenceSince+=FMath::Clamp(Wall-S.FreeTalkLiveTickAt,0.0,1.0);
   S.FreeTalkLiveTickAt=Wall;
-  if(S.FreeTalkLeavePending){if(!Waiting)FreeTalkSilentLeave();}
-  else if(Waiting)S.FreeTalkNudgeAt=FMath::Max(S.FreeTalkNudgeAt,Wall+FMath::FRandRange(5.f,10.f)*S.FreeTalkSilenceScale);
+  if(S.FreeTalkLeavePending){if(Step.Leave)FreeTalkSilentLeave();}
+  else if(!Step.Counts)S.FreeTalkNudgeAt=FMath::Max(S.FreeTalkNudgeAt,Wall+FMath::FRandRange(5.f,10.f)*S.FreeTalkSilenceScale);
   else{
-   if(Wall-S.FreeTalkSilenceSince>=30.0*S.FreeTalkSilenceScale*(S.FreeTalkSilencePenalties+1)){
+   if(Step.Penalty){
     ++S.FreeTalkSilencePenalties;S.LiveTestPenalties=FMath::Max(S.LiveTestPenalties,S.FreeTalkSilencePenalties);
     ApplyFreeTalkFavor(Partner,-1,OKT(TEXT("ui.live_talk.player_silent")));
     UE_LOG(LogTemp,Display,TEXT("Free talk live: silent %.0f s, favor -1 (%d/3)"),Wall-S.FreeTalkSilenceSince,S.FreeTalkSilencePenalties);
     if(S.FreeTalkSilencePenalties>=3){S.FreeTalkLeavePending=true;FreeTalkSendNudge(true);return;}
    }
-   if(Wall>=S.FreeTalkNudgeAt){S.FreeTalkNudgeAt=Wall+FMath::FRandRange(5.f,10.f)*S.FreeTalkSilenceScale;FreeTalkSendNudge(false);}
+   if(Step.Nudge){S.FreeTalkNudgeAt=Wall+FMath::FRandRange(5.f,10.f)*S.FreeTalkSilenceScale;FreeTalkSendNudge(false);}
   }
  }
  }
@@ -519,6 +526,8 @@ FString AOKStreetSocialScene::FreeTalkLiveStatus() const{
  if(S.FreeTalkLiveMuted)return OKT(TEXT("ui.live_talk.she_speaking_status"));
  if(S.FreeTalkLiveSpeaking)return OKT(TEXT("ui.live_talk.you_speaking_status"));
  if(!S.FreeTalkLivePending.IsEmpty())return OKT(TEXT("ui.live_talk.wait_her_reply_send"))+S.FreeTalkLivePending;
+ // "Listening, just speak" with nobody to answer was the same lie as the notice (2026-12-01): said as it is.
+ {FOKFreeTalkSettings Ai;FString Why;if(!OKStreetFreeTalkLoadSettings(Ai,Why))return OKT(TEXT("ui.live_talk.listening_no_ai"));}
  return OKT(TEXT("ui.live_talk.listening_speak_now"));
 }
 

@@ -11613,3 +11613,115 @@ cf_j_index01_R  |x|=1.0205 |y|=0.9824 |z|=0.9895  xy=+0.0142 xz=+0.0165 yz=-0.00
   6. 那張卡的檔案（是不是 `Content/CharacterCards/StreetHeroines/alice.png`，或別的檔案）。
   7. 有沒有動過身形滑桿、衣服設定（穿脫狀態、Material Editor），或物理（FleX／PhysX／DynamicBone）？
 - 拿到回答之前，這一條暫停，不再用猜的條件重現。
+## 2026-11-30：頭比脖子以下白——沒有 create 貼圖的頭部行被烘成白臉
+
+**現象**（使用者指出）：角色的頭與脖子以下有色差，頭偏白、身體帶著卡片的膚色。
+
+**根因**：`face_create_source::compose` 走原作的 `Koikano/create_skinface` DXBC 烘臉。那支 shader 的膚色是**靠顏色遮罩**生效的：
+`source * ((1 + mask.r * (skin - 1)) * (1 + mask.g * (sub - 1))).max(mask.b)`。
+部分頭部清單行（`OK_DEBUG_FACE_CREATE=1` 會印出 `main=0@0 mask=@`，`cf_m_face_create` 材質本身也沒有這兩個槽的預設）
+根本沒有 create 貼圖，舊程式仍然照烘：主貼圖代成 1×1 白、遮罩缺席（取樣讀白），`.max(mask.b)` 又把整個係數夾回 1，
+於是膚色一點都沒進臉，臉是純白 (255,255,255)，而身體走 `create_skinbody` 照常套上膚色（Gilberta 這張是 242,227,216）。
+195 張測試卡抽樣（每 5 張取 1）**26 張裡有 6 張**走到這條路。
+
+**修法**：`compose` 在 `MainTex`／`MainTexAB` 為 `0` 時直接回 `None`，交給既有的 legacy 合成器（它對沒有遮罩的情況是
+整張 `tint_png(base, skin)`，結果與身體一致）。單元測試
+`face_create::no_mask_tests::without_a_colour_mask_the_create_shader_cannot_tint_the_face` 鎖住「沒有遮罩就沒有膚色」
+這個事實與有遮罩時的正確值。
+
+**教訓**：拿原作 shader 重放不等於結果一定對——**輸入缺席時原作根本不會呼叫它**。烘之前要先問「這張卡有沒有東西可烘」。
+診斷用 `OK_DEBUG_FACE_CREATE=1`（預設關閉）印出頭部行、主貼圖／遮罩的來源與平均值。
+
+## 2026-11-30：從安裝目錄拿到的 MaterialEditor shader 答案沒有寫進卡裡
+
+**現象**：`demo_C050.png` 轉卡成功，但嚴格開卡失敗：`okLt me-shader xukmi/eyewplustess`（`ok_cards.lua verify` 擋下來，
+`--oklib seal` 也補不回去）。
+
+**根因**：`accessories::me_shader_registration_now` 的前兩個分支是從**安裝目錄**讀 MaterialEditor 的 shader 資源
+（`kks_decomp\plugins\KKS_Plugins\KKS_MaterialEditor` 的 `default.xml` 與 shader bundle）來回答的，而它們直接 `return`，
+沒有把答案記進正在錄製的卡；只有最後走 mods 樹那條路才記。於是對著安裝目錄轉出來的卡沒有這筆答案，而它自己的嚴格開卡
+看到的那份資源不一樣（或根本沒有），就問出一個沒人寫過的問題。重播時重新推導不是解法：答案必須是**轉卡當下用的那個**。
+
+**修法**：把卡片答案的查詢與記錄移到 `me_shader_registration_now` 的最外層，所有分支的結果都經過它
+（推導本身移到 `me_shader_registration_derive`）。測試
+`accessories::me_shader_recording_tests::an_early_answer_is_still_recorded_for_the_card` 鎖住「早回傳的答案也要記下來」。
+實測同一張卡（Gilberta）的 `me-shader` 答案由 3 筆變 10 筆，嚴格開卡 ok。
+
+**同一類的教訓**（和 11-27 的 `oklib::Store::lookup` 一樣）：**凡是靠「這台機器現在有什麼」回答的查詢，答案都要寫進卡裡**；
+提早回傳的捷徑最容易漏掉這件事。
+
+**順帶查清楚的邊界**：`demo_C050` 剩下的 `okLt cat 411 1911 / 420 7428 / 423 700` 是**舊版 ok-extract 轉出來的卡**
+留下的缺口，今天的轉卡路徑重轉同一批卡不會產生（195 張全過）；而 `--oklib seal` 補不了 `okLt` 這類答案，
+因為 `seal_card_mode` 的子步驟一律以 `X:/NoGame` 執行（只看基礎庫，不看安裝目錄），`Additions` 也只帶 index 與
+model record、沒有 answers。要救這種舊卡只能從原作卡重轉。
+### 同一天的後續：改成「卡片答案優先」會打壞所有舊卡
+
+第一版修法是把 `me-shader` 的卡片答案查詢搬到最外層（先問卡，再推導）。單元測試當場紅了 8 條
+（`pregnancy`、`appearance`、`editor_mods`、`hit_reaction` 那幾條開 `CrowdAPNG/C000.png` 的），訊息是
+`okLt me-shader shader forge/main_alpha`：**基礎庫本身就把那份 MaterialEditor 資源當共用資源供著**，
+所以在這之前轉出來的每一張卡對原作 Shader Forge 那幾支 shader 都沒有記答案，一直是從那份資源推導出來的；
+先問卡就把它們全變成缺口。最後的修法是**順序不動**（推導裡原本的查詢留在原處），只是在最外層把結果記下來：
+新卡帶著答案，舊卡照舊從共用資源推導。驗證：593 passed、0 failed。
+
+### 另一個還開著的（本輪沒修，先讓它出聲）
+
+`CrowdAPNG` 的 C042／C049／C063 與 `demo_C050` 嚴格開卡缺 `okLt cat 105 343`。**今天兩個修正都還原後照樣失敗**，
+是舊版轉出來的卡就有的缺口；今天重轉 195 張全過，所以現在的轉卡路徑看不出會再產生它。機制查到
+`list.rs` 的 `TreeCatalog::log`：答案所屬的 archive 如果不在這次錄製的 mods 資料夾底下
+（`tree_answers::relative` 回 None），**整筆答案就不記了，連「沒有」都不記**，卡片寫出來照樣成功，
+等到自己嚴格開卡才炸。這一輪在那裡加了一行警告（`OKCARD unrecorded answer: …`），把靜悄悄的壞掉變成轉卡當下看得見；
+真正要救那幾張舊卡只能從原作卡重轉。
+
+## 2026-12-01 舊卡的 `okLt` 缺口：重轉不是「從原作卡轉一次」，是「從 OK 卡自己再做一次」
+
+接著上面那條。`CrowdAPNG` 一百張嚴格開卡，**14 張不過**（C037 C038 C041 C042 C048 C049 C051 C052 C055 C057
+C063 C064 得 `okLt cat 105 343`，C053 C065 得 `cat 105 346`），全是同一類：目錄行的答案當初沒錄進卡，
+基礎庫也答不出來（那是只有裝著那個 zipmod 的機器才知道的事）。
+
+**做錯的第一件事**：想用 `ok_cards.lua reseal` 修。`reseal` 走 `--oklib seal`，子步驟一律 `X:/NoGame`、
+`Additions` 只帶 index 與 model record、不帶 answers —— **`seal` 結構上就補不了 `okLt`**（上面那條已經寫過，
+我還是先跑了一輪才想起來）。14 張會全部 FAIL，白花時間。
+
+**做錯的第二件事**：改成重轉，但拿 `sources.tsv` 裡的**原作卡**當輸入。原作卡沒有身分可以繼承
+（`keep_identity` 看的是輸入有沒有 `okLb`／`okId`），**100 張的 `okId` 全部換掉** —— 名字、存檔、語音都掛在那個 id 上，
+等於換了一批人。幸好在裝進去之前先比對了 `okId`，一張都沒覆蓋。
+
+**對的做法**：把**既有的 OK 卡自己**當輸入
+（`ok-extract <遊戲> --oklib card <基礎庫> <既有 OK 卡> <輸出>`）。`remake_ok_card` 在答案蓋不滿全部服裝時會丟掉
+OK chunks、拿卡內的原作資料配遊戲的 mods 重轉（所以答得出 `cat 105 343`），`keep_identity()` 再把舊卡的 `okId` 搬過來。
+C037 實測：`okId` 前後一致（`6efd50c6…0075`），嚴格開卡 ok。
+
+**收尾**：這條做成 `ok_cards.lua remake`（只重做嚴格開卡不過的卡；新卡要嚴格開得過、`okId` 要一樣，兩個條件都成立
+才寫回去，否則保留舊卡）。**能用的舊卡絕不被開不了的新卡換掉**，`okId` 比對寫進工具裡，不再靠人記得比。
+
+### 同一天的收尾：卡庫全量與「為什麼不是全批重轉」
+
+四個卡庫 129 張全量嚴格開卡：`CrowdAPNG` 100（修前 86 過／14 不過）、`StreetHeroines` 19 全過、
+`RefCards20261109` 8 全過、`Demo` 2 裡 `C050` 不過（缺 `okLt cat 105 343` 與 `me-shader xukmi/eyewplustess`）。
+15 張用 `ok_cards.lua remake` 做好，`okId` 全部不變，現在 129 張全過。
+
+**為什麼不是全批重轉**：全新轉換（輸入原作卡）的 `okId` 就是新卡自身的雜湊，沒有舊卡可以 `keep_identity` 接回去，
+名字、存檔、語音全部對不上（11-30 實測：193 張裡 175 張變了）。能動既有卡的只有兩條路：
+`reseal`（卡比程式舊、缺的是 model record 或共用資源答得出來的東西）與 `remake`（缺的是只有安裝目錄才知道的答案）。
+`Docs/CARD_AND_SAVE_VERSION_PLAN.md` 驗收第 3 條原本寫「要用原作卡重轉」，已改掉；
+`Docs/OK_BASE_LIBRARY_PLAN.md` 本來就寫對了（「輸入可以是 OK 卡本身」）。
+
+**重做會不會弄丟卡裡才有的東西**：不會，實測不是讀程式。`strip_ok_chunks` 只丟
+`okLb/okLc/okLt/okId/okTm/okPv`，其餘區塊與 IEND 之後的原作卡資料原樣留下，`keep_identity` 另外把
+`okHk`／`okMx`／`okMr`／`okId` 搬回去。C037：區塊組成、IDAT、IEND 之後的原作卡資料 sha256 全部相同
+（所以暱稱與捏人參數不會動）。`qiu_wuji`（`okVo` 58,503 bytes，輸出到別的資料夾沒碰原卡）：
+`okVo` 整塊 sha256 與 `okId` 都一樣 —— **轉卡程式本身就留著語音**，`ok_card_voice.keep` 是第二道保險。
+
+**白臉的全量清單**：322 張（四個卡庫 129 ＋ 轉卡測試集 193）裡只有 3 張走到「著色器上不了色」那條路，
+全是同一個人（`klara`／`克拉拉`，`head=111735`，點名的遮罩 `[B2.2]Klara_face_color@chara/thumb.unity3d`
+`found=false`）。24 張沒印出 `FACECREATE` 的是**用不到 create 那條路**（開卡都是過的），不是沒量到。
+**掃描腳本做了反面測試**：把 `OK_DEBUG_FACE_CREATE` 關掉重跑要報 `NOLINE`——第一版漏了 `proc.run` 的
+`capture`，129 張會全部假報「沒問題」，就是這道 guard 擋下來的。
+
+## 2026-12-01：slot 兩個都空、隊首等了十分鐘，被我誤判成「同名重複 claim」
+
+**現象**：23:10–23:20 slot1、slot2 都空，c-conquest 排隊首，`claim --wait` 一直沒領到，後面的 f-yvonne 也在等。
+**我做錯的**：看到自己同名掛著兩個 `claim --wait` 進程，就推成「重複 claim 互卡」，還跟協調者說「殺掉重複的之後馬上領到」——其實那兩個進程是 23:20 自己領到才結束的，因果是我編的，後來自己收回。
+**真正的成因**：claim 預設要 35 GB commit 再留 25 GB（共 60 GB）。那段時間可用 commit 只有 51–58 GB，誰都領不到；23:20 升到 63 GB 才授予。一次性 `claim`（不帶 `--wait`）一問就回 `queued: only 48 GB commit free, need 35 + 25 left over`。
+**修正**：e26ca4037——沒領到的原因寫進佇列檔、`status` 印 `[waiting: 原因]`，commit 不夠時直接寫 no claim is granted now；佇列檔 30 分鐘沒刷新就刪掉（僵屍項）。
+**教訓**：slot 等不到，先跑一次不帶 `--wait` 的 `claim` 讀它的理由，再下結論；不要從「我有兩個進程」這種同時出現的事推因果。

@@ -460,6 +460,39 @@ fn profile_comes_from_content_when_the_save_has_none() {
     assert_eq!(json["tastes"]["topic_likes"], serde_json::json!([0, 3]));
 }
 
+/// The profile the game hands the rules (ok-mind "profile" -> MindProfiles -> every rule request) has her tastes as her
+/// shipped profile file says, field by field, also for a save seeded before her gift tastes were written. Each shipped
+/// profile is loaded the way the game loads it, from a save copy that lacks gift_likes / gift_dislikes / gift_style.
+/// (12-02: a gift's score was suspected to miss her gift tastes in the game; this pins that they arrive.)
+#[test]
+fn the_game_gets_her_tastes_as_her_profile_file_says() {
+    let shipped = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Content/IndependentResources/StreetSocialData/Profiles");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(&shipped).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let file: serde_json::Value = serde_json::from_str(std::fs::read_to_string(&path).unwrap().trim_start_matches('\u{feff}')).unwrap();
+        let id = file["id"].as_str().unwrap().to_string();
+        let mut stale = file.clone();
+        for k in ["gift_likes", "gift_dislikes", "gift_style"] {
+            stale["tastes"].as_object_mut().unwrap().remove(k);
+        }
+        let save = temp_dir();
+        std::fs::create_dir_all(save.join("heroines")).unwrap();
+        std::fs::write(save.join("heroines").join(path.file_name().unwrap()), serde_json::to_string(&stale).unwrap()).unwrap();
+        let sent = serde_json::to_value(crate::profile::Profiles::new(&save, Some(shipped.clone())).load(&id).unwrap().expect("loaded")).unwrap();
+        for (k, want) in file["tastes"].as_object().unwrap() {
+            let got = sent["tastes"].get(k).cloned().unwrap_or(serde_json::Value::Null);
+            let empty = |v: &serde_json::Value| v.is_null() || v.as_array().is_some_and(|a| a.is_empty());
+            assert!(got == *want || (empty(want) && empty(&got)), "{id}: tastes.{k} the game gets {got}, her profile file says {want}");
+        }
+        checked += 1;
+    }
+    assert!(checked >= 10, "the shipped profiles: {checked}");
+}
+
 #[test]
 fn replies_are_taiwan_traditional_whatever_the_model_drifts_into() {
     let reply = |text: &str| crate::deepseek::localize(&crate::deepseek::parse_reply(&serde_json::json!({"choices": [{"message": {"content": text}, "finish_reason": "stop"}]})).unwrap().content, "zh-TW");

@@ -83,7 +83,7 @@ void AOKStreetSocialScene::StartControlServer(){
     O->SetObjectField(TEXT("elevator"),L);break;}}
   {auto A=MakeShared<FJsonObject>();A->SetNumberField(TEXT("partner"),S.Pair.Partner);A->SetNumberField(TEXT("phase"),S.Pair.Phase);A->SetBoolField(TEXT("meal"),S.Pair.Meal);A->SetBoolField(TEXT("seated"),S.Pair.Seated);A->SetBoolField(TEXT("drink"),S.Pair.Drink);O->SetObjectField(TEXT("pair"),A);}
   {auto A=MakeShared<FJsonObject>();A->SetNumberField(TEXT("companion"),S.Companion);A->SetNumberField(TEXT("outing_girl"),S.OutingGirl);A->SetStringField(TEXT("outing_activity"),S.OutingActivity);A->SetStringField(TEXT("outing_place"),S.OutingPlace);
-   A->SetNumberField(TEXT("outing_step"),S.OutingStep);A->SetNumberField(TEXT("outing_points"),S.OutingRoute.Num());A->SetNumberField(TEXT("nav_girl"),S.NavGirl);A->SetBoolField(TEXT("nav_point"),S.NavPointActive);A->SetStringField(TEXT("nav_name"),S.NavPointName);
+   A->SetNumberField(TEXT("outing_step"),S.OutingStep);A->SetNumberField(TEXT("outing_points"),S.OutingRoute.Num());A->SetNumberField(TEXT("nav_girl"),S.NavGirl);A->SetBoolField(TEXT("nav_point"),S.NavPointActive);A->SetStringField(TEXT("nav_name"),S.NavPointName);A->SetStringField(TEXT("nav_stop"),S.NavStopNotice);A->SetNumberField(TEXT("nav_stops"),S.NavStopCount);
    A->SetNumberField(TEXT("facility"),S.Facility);A->SetNumberField(TEXT("private_girl"),S.PrivateGirl);O->SetObjectField(TEXT("activity"),A);}
   {auto F=MakeShared<FJsonObject>();F->SetBoolField(TEXT("open"),S.FreeTalkOpen);F->SetBoolField(TEXT("live"),S.FreeTalkLive);F->SetBoolField(TEXT("live_ready"),S.FreeTalkLiveReady);F->SetBoolField(TEXT("busy"),S.FreeTalkBusy);
    F->SetStringField(TEXT("heard"),S.FreeTalkHeard);F->SetNumberField(TEXT("mic_level"),S.FreeTalkMicLevel);F->SetBoolField(TEXT("mic_speaking"),S.FreeTalkLiveSpeaking);F->SetStringField(TEXT("draft"),S.FreeTalkDraft);
@@ -319,9 +319,26 @@ void AOKStreetSocialScene::StartControlServer(){
  // needs several of them together (a group talk, the card table) without walking them in from across town.
  Bind(TEXT("/summon"),EHttpServerRequestVerbs::VERB_POST,[this](const FHttpServerRequest& Req,const FHttpResultCallback& Done){
   auto& S=*State;TArray<int32> Slots;const auto Body=OKControlBody(Req);const TArray<TSharedPtr<FJsonValue>>* A=nullptr;if(Body->TryGetArrayField(TEXT("slots"),A)) /* the body kept alive: A points into it */for(const auto& V:*A)Slots.Add(int32(V->AsNumber()));
+  // in_front_of_lens: between the camera and who it frames (the singer while she sings, else him), 120 cm from them or
+  // halfway: the shot with someone in the way, made on purpose (camera tests, 12-02).
+  bool InFront=false;Body->TryGetBoolField(TEXT("in_front_of_lens"),InFront);
+  // front_arc: spread over her front instead (the singer, else him), 130 cm out, from 100 degrees left of her front to
+  // 100 right: every angle in front taken, as the classroom with him, 三月七 and the desks was (12-02 song back view).
+  bool Arc=false;Body->TryGetBoolField(TEXT("front_arc"),Arc);
+  const int32 ArcCount=Slots.Num();int32 ArcK=0;
   int32 K=0;for(const int32 G:Slots){if(!S.Agents.IsValidIndex(G-1))continue;
+   if(Arc){const bool Song=S.Song.Girl>0&&S.Song.Girl!=G&&S.Agents.IsValidIndex(S.Song.Girl-1);FOKRuntimeCharacterStatus St;
+    const int32 Who=Song?S.Song.Girl:0;const FVector Subject=Song?S.Agents[Who-1].Position:S.Male;
+    const FVector Front=Song&&OKGetCrowdRuntimeCharacterStatus(this,Who,St)?St.Transform.GetRotation().RotateVector(FVector::YAxisVector).GetSafeNormal2D():S.Rotations[0].Vector().GetSafeNormal2D();
+    const float Off=ArcCount>1?-100.f+200.f*ArcK++/(ArcCount-1):0.f;
+    S.Agents[G-1].Position=Subject+Front.RotateAngleAxis(Off,FVector::UpVector)*130.f;S.Agents[G-1].Position.Z=Subject.Z;
+    S.Commutes.Remove(G);S.LiftWalks.Remove(G);S.Agents[G-1].Held=true;S.ScheduleHeld.Add(G);
+    UE_LOG(LogTemp,Display,TEXT("Street control: summoned actor %d to %.0f degrees off the front of character %d"),G,Off,Who);continue;}
    const float Angle=FMath::DegreesToRadians(S.Rotations[0].Yaw+60.f+35.f*K++);
-   S.Agents[G-1].Position=S.Male+FVector(FMath::Cos(Angle),FMath::Sin(Angle),0)*170.f;S.Commutes.Remove(G);S.LiftWalks.Remove(G);S.Agents[G-1].Held=true;S.ScheduleHeld.Add(G);
+   S.Agents[G-1].Position=S.Male+FVector(FMath::Cos(Angle),FMath::Sin(Angle),0)*170.f;
+   if(InFront&&S.Camera.IsValid()){const bool Song=S.Song.Girl>0&&S.Song.Girl!=G&&S.Agents.IsValidIndex(S.Song.Girl-1)&&S.Song.CameraSince>=0;
+    const FVector Subject=Song?S.Agents[S.Song.Girl-1].Position:S.Male;const FVector ToLens=S.Camera->GetActorLocation()-Subject;
+    S.Agents[G-1].Position=Subject+ToLens.GetSafeNormal2D()*FMath::Min(120.f,float(ToLens.Size2D())*.5f);S.Agents[G-1].Position.Z=Subject.Z;}S.Commutes.Remove(G);S.LiftWalks.Remove(G);S.Agents[G-1].Held=true;S.ScheduleHeld.Add(G);
    UE_LOG(LogTemp,Display,TEXT("Street control: summoned actor %d next to him"),G);}
   RefreshUI();OKControlReply(Done,OKControlResult(true));
  });
@@ -506,7 +523,10 @@ void AOKStreetSocialScene::StartControlServer(){
   if(!Known){OKControlReply(Done,OKControlResult(false,TEXT("op must be list|open|start|close|new, or save|load with a slot")));return;}
   if(Op==TEXT("open"))OpenSaveMenu(TEXT("game"));else if(Op==TEXT("start"))OpenSaveMenu(TEXT("start"));else if(Op==TEXT("close"))CloseSaveMenu();
   else if(Op==TEXT("save")&&!Slot.IsEmpty()){bool Background=false;Body->TryGetBoolField(TEXT("background"),Background);SaveToSlot(Slot,Background);}
-  auto O=OKControlResult(true);O->SetStringField(TEXT("menu"),S.SaveMenu);O->SetStringField(TEXT("notice"),S.SaveNotice);
+  // A load or a new game happens after this reply (the map starts again): the notice says that, not the last save's
+  // "saved to slot 60" still standing (bug list 7, 12-01).
+  const FString Notice=Op==TEXT("load")?OKMsg(TEXT("ui.saves.loading"),{{TEXT("slot"),SaveSlotName(Slot)}}):Op==TEXT("new")?FString(OKT(TEXT("ui.saves.new_starting"))):S.SaveNotice;
+  auto O=OKControlResult(true);O->SetStringField(TEXT("menu"),S.SaveMenu);O->SetStringField(TEXT("notice"),Notice);
   auto Slots=MakeShared<FJsonObject>();Slots->SetStringField(TEXT("auto"),SaveSlotSummary(TEXT("auto")));for(int32 I=1;I<=OKStreetSaveSlotCount;++I)Slots->SetStringField(FString::FromInt(I),SaveSlotSummary(FString::FromInt(I)));
   // The channel saves to any slot ({"slot":22}), the menu shows 1-8 only: the ones past the menu are listed too, or a save
   // there looked lost (9 and 22 went missing from the list in round 7, 2026-11-14).

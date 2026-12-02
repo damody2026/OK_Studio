@@ -21,7 +21,7 @@
 --
 -- claim only succeeds when no agent of higher priority is queued, a slot is free, fewer than two Unreal processes of
 -- slot holders run (those started since the earliest current claim; an older one, e.g. the user's own game, does not
--- count here), fewer than three run in all, and enough commit is free (default 35 GB, --need-gb N, plus 25 GB left
+-- count here), fewer than three run in all, and enough commit is free (default 37 GB, --need-gb N, plus 8 GB left
 -- over); --need-gb 60 or more also needs every other slot free and keeps the others closed while held. Checks and the
 -- write run under a machine-wide lock (ROOT\claim.lock) so two claims never both pass. It re-reads owner.txt after writing (another agent may have written the same slot) and leaves the queue in the
 -- same step, so a stale queue file never makes a lower-priority agent wait for someone who already runs.
@@ -65,15 +65,25 @@ if not os.getenv("OK_UNREAL_SLOTS") and SELF:lower() ~= ARBITER:lower() then
 end
 local SLOTS = 2
 -- claim also waits until this much commit is free; pass --need-gb 105 before opening the editor on UniversityCityWP.
-local DEFAULT_NEED_GB = 35
+-- Measured, not guessed (2026-12-02; the old 35 had no recorded source): the street game's own private-commit peak over
+-- 67 runs of 2026-11-30..12-01 (OKMem lines in Saved/StreetSocial/Play-*/game.log) was 29.1 GB at most (p95 27.0,
+-- mean 22.8), and its ok-tts adds 4.5 GB (measured 12-02). 33.6 GB x 1.1 = 37. A card reader is smaller (UnrealEditor
+-- -game reader peak 13.1 GB + ok-tts 4.5, measured 12-02) and may pass --need-gb 20; OK Studio's 8806-object scene is
+-- 9-11 GB (Docs/OK_STUDIO_SCENE_LOAD_PERF_20261117.md).
+local DEFAULT_NEED_GB = 37
 -- A claim needing this much or more (the WP editor) takes the whole machine: it waits until no other slot is held, and
 -- while it holds its slot nobody else gets one (2026-11-10: a game claimed beside the 56 GB editor, free commit fell to 7 GB).
 local EXCLUSIVE_GB = 60
 -- Unreal processes on the whole machine: the two slots plus one game the user runs themselves (the user's rule).
 local MAX_UNREAL = SLOTS + 1
--- A new slot also leaves this much commit free beyond its --need-gb (2026-11-16: free commit fell to 11 GB);
--- exclusive claims (>= EXCLUSIVE_GB) run alone and check --need-gb only.
-local RESERVE_GB = 25
+-- A new slot also leaves this much commit free beyond its --need-gb; exclusive claims (>= EXCLUSIVE_GB) run alone and
+-- check --need-gb only. 25 until 2026-12-02: with one Unreal running this machine has 48-50 GB free, so 35 + 25 let no
+-- second claim through while MAX_UNREAL allows two (the arbiter ran single-handed). The floor, measured: free commit fell
+-- to 0.5 GB on 12-01 21:12 (two Unreal + ok-tts, Play-20261201T211209) and the page file grew (limit 133.6 -> 160 GB)
+-- with no crash; the failures on record came at the limit itself (10-26: a 716 MB allocation failed with the page file
+-- capped; 11-08: two 97 GB WP editors left 2 GB). The need above already carries a 10% margin over the peak, so the
+-- reserve only has to keep the machine off that floor: 8 GB.
+local RESERVE_GB = 8
 -- f-sceneload ranks first since 2026-11-18: the user named 開場景卡片優化 the top-priority line, and at rank 9 it sat behind four agents.
 -- Lower runs first; agents not listed rank after these.
 local PRIORITY = { ["f-sceneload"] = -20, ["e-cardload"] = -25, ["f-yvonne"] = -11, ["c-lowspec"] = -9, ["e-120fps"] = -5, ["e-120fps-quiet"] = -5, ["f-cover"] = -3, ["c-street-city"] = -1, ["c-conquest"] = 0, FStyle = 1, ["e-galgame"] = 2, ["e-fork"] = 2, ["e-fork-2"] = -24, F = 3, ["e-okcard"] = 4 }
@@ -226,7 +236,10 @@ local function queued(all, noscan)
       -- for age alone. status and may-build both call this outside with_lock (enqueue takes no lock either), so the
       -- file is read again just before: an entry the same agent rewrote meanwhile (a new claim --wait) is kept. Two
       -- callers removing the same dead entry is harmless (pcall).
-      if dead and dead:match("^process") then
+      -- An entry nobody refreshed for twice the stale time is a zombie (its waiter hung or forgot it: 2026-12-01
+      -- fg-eye-occsweep sat 31 min on the board). A waiter still alive rewrites it on its next poll, so removing it is safe.
+      local zombie = not noscan and (age_min(text) or math.huge) >= 2 * QUEUE_STALE_MIN
+      if dead and (dead:match("^process") or zombie) then
         local again_ok, again = pcall(path.read_text, queue_file(agent))
         if again_ok and again == text then pcall(path.remove, queue_file(agent)) end
       end
@@ -416,7 +429,9 @@ local MIN_LEND_MIN = 5
 -- Writes (or refreshes) the agent's queue entry. With `me` ("pid start", claim --wait) the entry lives as long as
 -- that process; without it (a one-shot claim that the agent repeats) it lives QUEUE_STALE_MIN minutes per call.
 -- An exclusive claim records its need ("need N"): while it waits, a free slot can still be lent (see try_claim_locked).
-local function enqueue(agent, note, me, need_gb)
+-- `why`: what the last attempt answered ("why <reason>" line), so status can say why the head of the queue still waits
+-- (2026-12-01: two free slots and a queue for 10 min, because free commit was under 35 + 25 GB; nothing said so).
+local function enqueue(agent, note, me, need_gb, why)
   path.mkdir(path.join(ROOT, "queue"), true)
   -- "since <epoch>" survives every refresh: the first line's stamp is rewritten on each poll, so only this can say
   -- how long an agent has really been queued. starved() uses it to lift an agent that others keep preempting
@@ -425,7 +440,14 @@ local function enqueue(agent, note, me, need_gb)
   local since = okr and (old or ""):match("\nsince (%d+)") or nil
   path.write_text(queue_file(agent), agent .. " " .. note .. " " .. now() .. "\n" .. (me and ("pid " .. me .. "\n") or "")
     .. ((need_gb or 0) >= EXCLUSIVE_GB and ("need " .. need_gb .. "\n") or "")
-    .. ("since " .. (since or os.time()) .. "\n"))
+    .. ("since " .. (since or os.time()) .. "\n")
+    .. (why and ("why " .. why:gsub("\n", " ") .. "\n") or ""))
+end
+
+-- The reason a queued agent's last attempt gave, or nil.
+local function queued_why(agent)
+  local okr, text = pcall(path.read_text, queue_file(agent))
+  return okr and (text or ""):match("\nwhy ([^\n]+)") or nil
 end
 
 -- Test hook, honoured only with OK_UNREAL_SLOTS set (a scratch slot folder): OK_UNREAL_SLOTS_FAKE="free=<GB> pause=<s>"
@@ -545,22 +567,52 @@ local function try_claim(agent, note, need_gb)
   return with_lock(function() return try_claim_locked(agent, note, need_gb) end)
 end
 
-local function claim(agent, note, wait, need_gb)
-  local me = wait and self_process() or nil
-  while true do
-    enqueue(agent, note, me, need_gb)
-    local i, why = try_claim(agent, note, need_gb)
-    if i then
-      -- the queue entry may already be gone (another session cleaned the queue); the slot is ours either way
-      pcall(path.remove, queue_file(agent))
-      local _, text = owner(i)
-      local lent = tonumber((text or ""):match("%[until=(%d+)%]"))
-      io.write("slot", i, lent and (" (lent: an exclusive claim waits; give it back by " .. os.date("%H:%M", lent) .. ", yield says when)") or "", "\n")
-      return 0
-    end
-    if not wait then io.write("queued: ", why, "\n"); return 2 end
-    proc.run({ "cmd", "/c", "ping", "-n", "21", "127.0.0.1" }, { capture = true })
+-- One attempt: the slot taken (exit 0, "slotN") or why not (exit 2, "queued: …"). `me` ("pid start") is the waiter
+-- whose queue entry this is (claim --wait), nil for a one-shot claim; `last_why` is kept in the entry until replaced.
+local function claim_once(agent, note, me, need_gb, last_why)
+  enqueue(agent, note, me, need_gb, last_why)
+  local i, why = try_claim(agent, note, need_gb)
+  if i then
+    -- the queue entry may already be gone (another session cleaned the queue); the slot is ours either way
+    pcall(path.remove, queue_file(agent))
+    local _, text = owner(i)
+    local lent = tonumber((text or ""):match("%[until=(%d+)%]"))
+    io.write("slot", i, lent and (" (lent: an exclusive claim waits; give it back by " .. os.date("%H:%M", lent) .. ", yield says when)") or "", "\n")
+    return 0
   end
+  why = why or "no reason given"
+  enqueue(agent, note, me, need_gb, why)
+  io.write("queued: ", why, "\n")
+  return 2
+end
+
+-- claim --wait runs each attempt in a fresh process of this script (claim-once), so every poll reads the thresholds,
+-- MAX_UNREAL, MAX_HOLD_MIN, the ranks and the code as they are now. A waiter used to keep what it read at start for its
+-- whole life (2026-12-02: after the commit threshold changed, every waiter had to be restarted, and one still on the old
+-- value blocked everyone queued behind it). need_arg: --need-gb as given (nil: the default each round reads).
+local function claim_wait(agent, note, need_arg)
+  local me = self_process()
+  local lua = arg[-1] or ARBITER_LUA
+  local last_why
+  while true do
+    local argv = { lua, SELF, "claim-once", agent, note, "--me", me or "-", "--last-why", last_why or "-" }
+    if need_arg then argv[#argv + 1] = "--need-gb"; argv[#argv + 1] = tostring(need_arg) end
+    if LANE then argv[#argv + 1] = "--lane"; argv[#argv + 1] = LANE end
+    local r = proc.run(argv, { capture = true })
+    local out = r.stdout or ""
+    if r.code == 0 and out:match("^slot%d") then io.write(out); return 0 end
+    local why = out:match("queued: ([^\n]+)") or ((r.stderr or ""):gsub("%s+$", ""):match("[^\n]+$")) or ("claim-once exit " .. tostring(r.code))
+    -- Say why it waits, each time the reason changes (stderr: stdout is the "slotN" answer scripts read).
+    if why ~= last_why then io.stderr:write("waiting: ", why, "\n"); io.stderr:flush() end
+    last_why = why
+    local pause = tonumber(os.getenv("OK_UNREAL_SLOTS") and os.getenv("OK_UNREAL_SLOTS_POLL_S") or "") or 20
+    proc.run({ "cmd", "/c", "ping", "-n", tostring(pause + 1), "127.0.0.1" }, { capture = true })
+  end
+end
+
+local function claim(agent, note, wait, need_gb, need_arg)
+  if wait then return claim_wait(agent, note, need_arg) end
+  return claim_once(agent, note, nil, need_gb, nil)
 end
 
 local function release(agent)
@@ -696,6 +748,9 @@ local function status(scan)
       local since = queued_since(entry)
       waiting[k] = entry .. " (exclusive measurement, need " .. need .. " GB" .. (since and (", since " .. os.date("%H:%M:%S", since)) or "") .. "; builds wait)"
     end
+    -- why a live waiter is still waiting: its last attempt's answer
+    local why = not entry:find(" (", 1, true) and queued_why(entry)
+    if why then waiting[k] = waiting[k] .. " [waiting: " .. why .. "]" end
   end
   io.write("queue: ", table.concat(waiting, ", "), "\n")
   if not scan then
@@ -707,17 +762,23 @@ local function status(scan)
   io.write("unreal processes: ", held + other, " (slot holders ", held, ", others ", other, ")\n")
   local busy = busy_unreal()
   io.write("using CPU (Unreal / Insights): ", #busy > 0 and table.concat(busy, "; ") or "none", "\n")
-  io.write("free commit: ", free_commit_gb(), " GB\n")
+  local free = free_commit_gb()
+  io.write("free commit: ", free, " GB", free < DEFAULT_NEED_GB + RESERVE_GB
+    and (" (an ordinary claim needs " .. DEFAULT_NEED_GB .. " + " .. RESERVE_GB .. " GB: no claim is granted now)") or "", "\n")
   return 0
 end
 
 local function main()
   local cmd, agent = arg[1], arg[2]
-  local rest, wait, need_gb = {}, false, DEFAULT_NEED_GB
+  local rest, wait, need_gb, need_arg = {}, false, DEFAULT_NEED_GB, nil
+  local me, last_why
   local i = 3
   while i <= #arg do
     if arg[i] == "--wait" then wait = true
-    elseif arg[i] == "--need-gb" then i = i + 1; need_gb = tonumber(arg[i]) or error("--need-gb <GB>", 0)
+    elseif arg[i] == "--need-gb" then i = i + 1; need_gb = tonumber(arg[i]) or error("--need-gb <GB>", 0); need_arg = need_gb
+    -- claim-once only (what claim --wait passes each round): the waiter's "pid start" and its last reason, "-" for none
+    elseif arg[i] == "--me" and cmd == "claim-once" then i = i + 1; me = arg[i] ~= "-" and arg[i] or nil
+    elseif arg[i] == "--last-why" and cmd == "claim-once" then i = i + 1; last_why = arg[i] ~= "-" and arg[i] or nil
     elseif arg[i] == "--lane" then i = i + 1
       LANE = (arg[i] or ""):match("^[%w%-_]+$") or error("--lane <name>: letters, digits, - or _", 0)
     else rest[#rest + 1] = arg[i] end
@@ -730,7 +791,8 @@ local function main()
     error("the agent name comes first and takes no flag: claim <agent> \"<what for>\" [--wait] [--need-gb N] [--lane <name>]", 0)
   end
   if agent and not agent:match("^[%w%-_]+$") then error("agent name: letters, digits, - or _", 0) end
-  if cmd == "claim" and agent then os.exit(claim(agent, note, wait, need_gb))
+  if cmd == "claim" and agent then os.exit(claim(agent, note, wait, need_gb, need_arg))
+  elseif cmd == "claim-once" and agent then os.exit(claim_once(agent, note, me, need_gb, last_why))
   elseif cmd == "release" and agent then os.exit(release(agent))
   elseif cmd == "yield" and agent then
     -- A lent slot goes back at its [until=] even if the exclusive waiter is not yet first in line.

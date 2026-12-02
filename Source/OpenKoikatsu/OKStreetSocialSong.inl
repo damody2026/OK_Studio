@@ -571,7 +571,9 @@ bool AOKStreetSocialScene::SongCameraShot(double Now,float Dt,FVector& Location,
  const float Side=FVector::CrossProduct(Facing,ToHim).Z>0?-1.f:1.f;
  const FString Part=G.Phase==EOKSongPhase::Singing&&G.CuePart.IsValidIndex(G.Cue)?G.CuePart[G.Cue]:FString();
  const bool Whole=Part==TEXT("prelude")||Part==TEXT("chorus")||Part==TEXT("finale");
- const float WantDistance=Whole?480.f:Part==TEXT("verse")?260.f:200.f,WantDrop=Whole?55.f:Part==TEXT("verse")?20.f:12.f;
+ // Her words and a verse line were 200 and 260 cm on the 40 degree lens: with the dialog box over the lower third only her
+ // head and chest showed, close against the lens (bug list 13, 12-01 早瀨優香). Waist up for her words, more for a verse.
+ const float WantDistance=Whole?480.f:Part==TEXT("verse")?340.f:300.f,WantDrop=Whole?55.f:Part==TEXT("verse")?30.f:22.f;
  if(Fresh||G.CamDistance<0){G.CamDistance=WantDistance;G.CamDrop=WantDrop;}
  const float Ease=1.f-FMath::Exp(-1.2f*FMath::Max(Dt,0.f));G.CamDistance=FMath::Lerp(G.CamDistance,WantDistance,Ease);G.CamDrop=FMath::Lerp(G.CamDrop,WantDrop,Ease);
  Focus=Head-FVector(0,0,G.CamDrop);
@@ -579,17 +581,43 @@ bool AOKStreetSocialScene::SongCameraShot(double Now,float Dt,FVector& Location,
  // The angle: 35 degrees off her front on the side away from him; when a wall or a shelf there would push the camera
  // in on her (in a room it came down to her waist), the nearest other angle around her that has the room, else the one
  // with the most. Checked twice a second, and only a clearly better angle is taken (no hunting back and forth).
- auto Room=[&](float Yaw){const FVector To=Focus+Facing.RotateAngleAxis(Yaw,FVector::UpVector)*WantDistance+FVector(0,0,8);FHitResult H;
-  return GetWorld()->SweepSingleByChannel(H,Focus,To,FQuat::Identity,ECC_WorldStatic,FCollisionShape::MakeSphere(8),Query)?float(FVector::Dist(Focus,H.Location)):WantDistance;};
- if(Fresh){G.CamYaw=Side*35.f;G.CamCheckAt=0;}
- if(Now>=G.CamCheckAt){G.CamCheckAt=Now+.5;float Have=Room(G.CamYaw);
-  if(Have<WantDistance*.8f)for(const float Off:{0.f,20.f,-20.f,45.f,-45.f,70.f,-70.f,100.f,-100.f,140.f,-140.f,180.f}){const float Yaw=Side*35.f+Side*Off;const float R=Room(Yaw);
-   if(R>=WantDistance*.95f){G.CamYaw=Yaw;break;}if(R>Have*1.25f){G.CamYaw=Yaw;Have=R;}}}
+ // People are in the way too, him among them (OKStreetPersonAlong): only she is framed.
+ const TArray<int32> Framed{G.Girl};
+ // The room along an angle, over the whole 10 degree drift each side (checked on the middle only, the drift took the
+ // lens across him standing just beside that line, 12-02).
+ auto Room=[&](float Yaw,float Lift){float Least=WantDistance;for(const float Drift:{-10.f,0.f,10.f}){const FVector To=Focus+Facing.RotateAngleAxis(Yaw+Drift,FVector::UpVector)*WantDistance+FVector(0,0,Lift);FHitResult H;
+  const float Wall=GetWorld()->SweepSingleByChannel(H,Focus,To,FQuat::Identity,ECC_WorldStatic,FCollisionShape::MakeSphere(8),Query)?float(FVector::Dist(Focus,H.Location)):WantDistance;
+  // People are checked on the line from her head: the lens raised over the people in front sees her face over their
+  // heads, while the line from the framing point (her waist in a full-figure shot) still ran through them (12-02).
+  Least=FMath::Min(Least,FMath::Min(Wall,OKStreetPersonAlong(this,S,Head,To,Framed)));}return Least;};
+ if(Fresh){G.CamYaw=Side*35.f;G.CamLift=8.f;G.CamCheckAt=0;}
+ const bool Behind=CVarOKStreetSongCameraBehind.GetValueOnGameThread()!=0;
+ if(Now>=G.CamCheckAt){G.CamCheckAt=Now+.5;
+  // An angle behind her is looked again even with room there (it was taken with the old search on).
+  float Have=!Behind&&FMath::Abs(G.CamYaw)>105.f?0.f:Room(G.CamYaw,G.CamLift);
+  if(Have<WantDistance*.8f){
+   // In front of her only: with him, 三月七 and the desks before her in the classroom the only room was behind her and
+   // she was filmed from the back (12-02). The camera first rises over what is in front (70 to 190 cm above her eyes,
+   // looking down) and turns at most 105 degrees off her front; with no room anywhere there it takes the front angle
+   // with the most, a closer shot rather than her back. ok.Street.SongCameraBehind 1: the old search round to her back.
+   struct FTry{float Off,Lift;};TArray<FTry> Tries;
+   for(const float Lift:{8.f,70.f,130.f,190.f})for(const float Off:{0.f,20.f,-20.f,45.f,-45.f,70.f,-70.f})Tries.Add({Off,Lift});
+   Tries.Sort([](const FTry& A,const FTry& B){return FMath::Abs(A.Off)/45.f+A.Lift/70.f<FMath::Abs(B.Off)/45.f+B.Lift/70.f;});
+   if(Behind){Tries.Reset();for(const float Off:{0.f,20.f,-20.f,45.f,-45.f,70.f,-70.f,100.f,-100.f,140.f,-140.f,180.f})Tries.Add({Off,8.f});}
+   for(const FTry& Try:Tries){const float Yaw=Side*35.f+Side*Try.Off;const float R=Room(Yaw,Try.Lift);
+    if(R>=WantDistance*.95f){G.CamYaw=Yaw;G.CamLift=Try.Lift;Have=R;break;}if(R>Have*1.25f){G.CamYaw=Yaw;G.CamLift=Try.Lift;Have=R;}}
+   UE_LOG(LogTemp,Display,TEXT("Street camera: song shot looked for room: %.0f degrees off her front, lift %.0f cm, %.0f of %.0f cm clear"),FMath::Abs(G.CamYaw),G.CamLift,Have,WantDistance);}}
  const FVector Toward=Facing.RotateAngleAxis(G.CamYaw+10.f*FMath::Sin(T*.18f),FVector::UpVector);
- const FVector Wanted=Focus+Toward*G.CamDistance+FVector(0,0,8);
+ const FVector Wanted=Focus+Toward*G.CamDistance+FVector(0,0,G.CamLift);
  const FVector Clear=GetWorld()->SweepSingleByChannel(Hit,Focus,Wanted,FQuat::Identity,ECC_WorldStatic,FCollisionShape::MakeSphere(8),Query)?Hit.Location:Wanted;
  if(Fresh&&S.Camera.IsValid())G.CameraAt=S.Camera->GetActorLocation();
  G.CameraAt=FMath::Lerp(G.CameraAt,Clear,1.f-FMath::Exp(-2.5f*FMath::Max(Dt,0.f)));
+ OKStreetLogSubjectSeen(TEXT("song"),G.Girl,OKStreetSubjectSeen(this,S,G.CameraAt,G.Girl,Framed));
+ // Which side of her the lens sees: the angle between her front and the lens, 0 her face, 180 her back. The count above
+ // says she is seen, not that her face is (12-02 the back view passed it); the playthrough checks read this line.
+ {const float Face=FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(float(Facing|(G.CameraAt-Focus).GetSafeNormal2D()),-1.f,1.f)));
+  static int32 LastBucket=-1;const int32 Bucket=G.Girl*100+int32(Face/15.f);
+  if(Bucket!=LastBucket){LastBucket=Bucket;UE_LOG(LogTemp,Display,TEXT("Street camera: song shot sees character %d from %.0f degrees off her front (%s), lift %.0f cm"),G.Girl,Face,Face<=105.f?TEXT("face"):TEXT("back"),G.CamLift);}}
  Location=G.CameraAt;return true;
 }
 

@@ -190,6 +190,60 @@ impl MotionsTuning {
     }
 }
 
+/// How she shows an event that is not a line of hers (bug list 6/12, 12-01): a refused invitation, a gift taken or turned
+/// down. The answer carries it as `reaction` {gesture, emotion}; the street plays the gesture whether or not the AI or the
+/// voice runs (before, a refusal and a gift were a notice alone and she stood still). stage: stranger|friend|lover.
+pub fn event_reaction(event: &str, stage: &str, score: f32, pestered: bool) -> Value {
+    let (gesture, emotion) = match event {
+        // The emotion is one of her mood words (the street's face table, ApplyMindExpression; the gesture's mood rows).
+        "invite_refused" if pestered => ("sulk", "生氣"),
+        "invite_refused" if stage == "stranger" || stage.is_empty() => ("troubled", "疲倦"),
+        "invite_refused" => ("apologize", "低落"),
+        "gift_accepted" if score >= 0.3 => ("happy", "曖昧"),
+        "gift_accepted" => ("shy", "害羞"),
+        "gift_declined" => ("troubled", "疲倦"),
+        // Asked to be closer (更親密) and she said no: as a refused invitation, a stranger troubled, a friend sorry.
+        "alone_refused" if stage == "stranger" || stage.is_empty() => ("troubled", "疲倦"),
+        "alone_refused" => ("apologize", "低落"),
+        // Her favor reached her cap: she is his friend now, and glad of it.
+        "became_friends" => ("happy", "曖昧"),
+        _ => return Value::Null,
+    };
+    json!({"gesture": gesture, "emotion": emotion})
+}
+
+/// Every event she answers with words of her own (the four the street plays without a model): rules_text [event_line].
+pub const SPOKEN_EVENTS: [&str; 4] = ["alone_refused", "gift_accepted", "gift_declined", "became_friends"];
+
+/// What she says aloud at an event, for when no model speaks for her (no AI talk: -NoCloud, no key). Each of these was a
+/// notice alone while the box kept her last line (攻略 R2 #5 asked to be closer and refused, #12 a gift taken, #22 his
+/// friend at her cap); the invitation's refusal already had its line (invite.rs refusal_line). By how close they are, two
+/// of each so it is not one stock line. None: an event she has no words for.
+pub fn event_line(event: &str, stage: &str, seed: u64) -> Option<&'static str> {
+    let tier = match stage { "lover" => 2, "friend" => 1, _ => 0 };
+    let lines: [[&'static str; 2]; 3] = match event {
+        "alone_refused" => [
+            ["event_line.alone_refused_stranger_1", "event_line.alone_refused_stranger_2"],
+            ["event_line.alone_refused_friend_1", "event_line.alone_refused_friend_2"],
+            ["event_line.alone_refused_friend_1", "event_line.alone_refused_friend_2"],
+        ],
+        "gift_accepted" => [
+            ["event_line.gift_accepted_stranger_1", "event_line.gift_accepted_stranger_2"],
+            ["event_line.gift_accepted_friend_1", "event_line.gift_accepted_friend_2"],
+            ["event_line.gift_accepted_lover_1", "event_line.gift_accepted_lover_2"],
+        ],
+        "gift_declined" => [
+            ["event_line.gift_declined_stranger_1", "event_line.gift_declined_stranger_2"],
+            ["event_line.gift_declined_friend_1", "event_line.gift_declined_friend_2"],
+            ["event_line.gift_declined_lover_1", "event_line.gift_declined_lover_2"],
+        ],
+        // Said as she becomes his friend (the stage before is a stranger's).
+        "became_friends" => [["event_line.became_friends_1", "event_line.became_friends_2"]; 3],
+        _ => return None,
+    };
+    Some(lines[tier][(seed % 2) as usize])
+}
+
 pub fn eval(t: &MotionsTuning, kind: &str, r: &Value) -> Option<Result<Value, String>> {
     Some(Ok(match kind {
         "motion_gesture" => t.gesture(r),
@@ -205,6 +259,23 @@ pub fn eval(t: &MotionsTuning, kind: &str, r: &Value) -> Option<Result<Value, St
 mod tests {
     use super::*;
     use crate::tuning::Tuning;
+
+    #[test]
+    fn events_she_shows_have_a_gesture_of_the_table() {
+        let t = Tuning::builtin();
+        let keys: Vec<String> = t.motions.gesture.iter().map(|g| g.key.clone()).collect();
+        for (event, stage, score, pestered) in [("invite_refused", "stranger", 0.0, false), ("invite_refused", "lover", 0.0, false), ("invite_refused", "friend", 0.0, true), ("gift_accepted", "friend", 0.8, false), ("gift_accepted", "stranger", 0.0, false), ("gift_declined", "friend", 0.0, false)] {
+            let r = event_reaction(event, stage, score, pestered);
+            let g = r["gesture"].as_str().unwrap_or_default();
+            assert!(keys.iter().any(|k| k == g), "{event}/{stage}: gesture {g:?} is not in motions.toml");
+            let clip = t.motions.gesture(&json!({"gesture": g, "posture": "stand", "seed": 1}));
+            assert!(clip["clip"].as_str().unwrap_or_default().ends_with(".okanim"), "{event}: {clip}");
+            // The faces the street knows (OKStreetSocialMind.inl ApplyMindExpression): anything else shows her plain smile.
+            let faces = ["驚訝", "崇拜", "曖昧", "害羞", "生氣", "吃醋", "感動", "興奮", "低落", "疲倦", "嘲諷", "平常"];
+            assert!(faces.contains(&r["emotion"].as_str().unwrap_or_default()), "{event}: emotion {r}");
+        }
+        assert!(event_reaction("walk", "friend", 0.0, false).is_null(), "an event with no reaction says so");
+    }
 
     #[test]
     fn gestures_life_and_photo_poses_come_from_the_table() {

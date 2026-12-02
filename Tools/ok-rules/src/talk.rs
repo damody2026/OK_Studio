@@ -65,6 +65,9 @@ pub struct Node {
     pub once: bool,
     /// A line of hers calls him by his name (a KKS [P...] token, filled with his name): not before she knows it.
     pub names_him: bool,
+    /// A goodbye of ours fit for any way a talk ends that is not in anger or sadness (street_lines.toml any_farewell):
+    /// it joins the original goodbyes farewell_lines picks, whichever they are.
+    pub any_farewell: bool,
 }
 
 impl Node {
@@ -305,7 +308,8 @@ fn condition_object(c: Option<&Value>, out: &mut Vec<String>) -> Result<i32, Str
 /// `source.voice_sequence`; an unvoiced row is the player's prompt or a silent row) and it has text. TTS speaks it.
 fn spoken(node: &Value, source: &Value) -> bool {
     let voiced = node.get("spoken").and_then(Value::as_bool).unwrap_or_else(|| source.get("voice_sequence").and_then(Value::as_array).is_some_and(|v| !v.is_empty()));
-    voiced && ["text_jp", "text_zh"].iter().any(|k| node.get(*k).and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty()))
+    // Our own lines (street_lines.toml) carry their words by key, in the text tables.
+    voiced && ["text_jp", "text_zh", "text_key"].iter().any(|k| node.get(*k).and_then(Value::as_str).is_some_and(|s| !s.trim().is_empty()))
 }
 
 fn parse_catalogue(root: &Value, data: &mut TalkData) -> Result<(), String> {
@@ -391,6 +395,7 @@ fn parse_catalogue(root: &Value, data: &mut TalkData) -> Result<(), String> {
             n.effect.cooldown_days = d;
         }
         n.voiced = spoken(o, src);
+        n.any_farewell = o.get("any_farewell").and_then(Value::as_bool).unwrap_or(false);
         if let Some(cs) = o.get("choices") {
             let Some(cs) = cs.as_array() else { warn(data, format!("bad_choices:{id}")); continue };
             let mut ok = true;
@@ -580,6 +585,14 @@ fn parse_topics(root: &Value) -> Result<Topics, String> {
     Ok(t)
 }
 
+/// Our own lines (rules/street_lines.toml), in the catalogue's shape: nodes and branches, the words by text_key.
+pub const STREET_LINES: &str = include_str!("../../../Content/IndependentResources/StreetSocialData/rules/street_lines.toml");
+
+pub fn street_lines() -> Result<Value, String> {
+    let v: Value = toml::from_str(STREET_LINES).map_err(|e| e.to_string())?;
+    Ok(json!({"nodes": v.get("nodes").cloned().unwrap_or(json!([])), "branches": v.get("branches").cloned().unwrap_or(json!([]))}))
+}
+
 fn read_json(path: &str) -> Result<Value, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("{path}: {e}"))
@@ -590,6 +603,8 @@ pub fn load(r: &Value) -> Result<TalkData, String> {
     let mut data = TalkData { paths: r.clone(), ..Default::default() };
     let cat = r.get("catalogue").and_then(Value::as_str).ok_or("missing_field: catalogue")?;
     parse_catalogue(&read_json(cat)?, &mut data)?;
+    // Lines of our own where the original has too few for the heroines sharing a personality (攻略 R2 #10).
+    parse_catalogue(&street_lines()?, &mut data).map_err(|e| format!("street_lines.toml: {e}"))?;
     let dir = std::path::Path::new(cat).parent().map(|p| p.to_path_buf()).unwrap_or_default();
     data.rules = parse_rules(&read_json(&dir.join("rules.json").to_string_lossy())?).map_err(|e| format!("rules.json: {e}"))?;
     if let Some(t) = r.get("topics").and_then(Value::as_str).filter(|t| !t.is_empty()) {
@@ -706,6 +721,55 @@ pub struct Who {
     pub likes: Vec<i32>,
     /// And dislikes: her profile's tastes.topic_dislikes.
     pub dislikes: Vec<i32>,
+    /// Her place among the heroines of her personality (request `share` {index, of}, by slot): of > 1 when others share
+    /// her lines, and she says her own share of them first (prefer_share).
+    pub share_index: usize,
+    pub share_of: usize,
+}
+
+/// Her share (prefer_share), not what she herself said last (`last`: her own line or question; the scene keeps one pair
+/// per heroine, OKStreetSaidLast). Alone: anything but that one. Shared, and that one among the choice: the one `step`
+/// places after it in the fixed order (step = the heroines sharing, so within her own share while it lasts; 1 when that
+/// would land on it again). The same step for every heroine moves each place to a different one, so heroines who said
+/// different things say different things again; taking it away and choosing again did not: her share being just that
+/// one, she fell back to the whole choice and met another (990 moments in tests/shared_personality.rs, 2nd round).
+fn share_not_again<T: Copy, K: Ord>(list: &mut Vec<T>, who: &Who, key: impl Fn(&T) -> K, last: &str)
+where
+    K: AsRef<str>,
+{
+    if !last.is_empty() && list.len() > 1 {
+        if who.share_of <= 1 {
+            list.retain(|x| key(x).as_ref() != last);
+            return;
+        }
+        let mut sorted = list.clone();
+        sorted.sort_by_key(|x| key(x));
+        if let Some(at) = sorted.iter().position(|x| key(x).as_ref() == last) {
+            let step = match who.share_of % sorted.len() {
+                0 => 1,
+                s => s,
+            };
+            *list = vec![sorted[(at + step) % sorted.len()]];
+            return;
+        }
+    }
+    prefer_share(list, who, &key);
+}
+
+/// The heroines of one personality say the same lines (三月七, 早瀬ユウカ and 安可 share personality 8: every one of its
+/// 246 lines and 58 topic branches, 攻略 R2 #10): each says her own share of a choice first. The choice in a fixed order
+/// (key), every `of`-th one from her index; none of hers here (fewer than her place): the whole choice, so she always
+/// has something to say. Where there are at least as many as the heroines sharing, no two say the same.
+fn prefer_share<T: Copy, K: Ord>(list: &mut Vec<T>, who: &Who, key: impl Fn(&T) -> K) {
+    if who.share_of <= 1 || list.len() <= 1 {
+        return;
+    }
+    let mut sorted = list.clone();
+    sorted.sort_by_key(|x| key(x));
+    let mine: Vec<T> = sorted.into_iter().enumerate().filter(|(i, _)| i % who.share_of == who.share_index).map(|(_, x)| x).collect();
+    if !mine.is_empty() {
+        *list = mine;
+    }
 }
 
 /// Non-negative integers of a JSON array, appended to `out` without repeats.
@@ -730,7 +794,10 @@ impl Who {
         categories_into(tastes.and_then(|t| t.get("topic_likes")), &mut likes);
         categories_into(tastes.and_then(|t| t.get("topic_dislikes")), &mut dislikes);
         dislikes.retain(|c| !likes.contains(c));
-        Who { personality: p, personality_id: id, talk_limit: r.get("talk_limit").and_then(Value::as_bool).unwrap_or(false), budget: r.get("budget").and_then(Value::as_i64).unwrap_or(5) as i32, shyness: traits.shyness, charm_resistance: traits.charm_resistance, likes, dislikes }
+        let share = r.get("share");
+        let share_of = share.and_then(|s| s.get("of")).and_then(Value::as_u64).unwrap_or(1).max(1) as usize;
+        let share_index = (share.and_then(|s| s.get("index")).and_then(Value::as_u64).unwrap_or(0) as usize).min(share_of - 1);
+        Who { personality: p, personality_id: id, talk_limit: r.get("talk_limit").and_then(Value::as_bool).unwrap_or(false), budget: r.get("budget").and_then(Value::as_i64).unwrap_or(5) as i32, shyness: traits.shyness, charm_resistance: traits.charm_resistance, likes, dislikes, share_index, share_of }
     }
 }
 
@@ -751,16 +818,52 @@ const EROTIC_CATEGORY: i32 = 4;
 /// A weighted branch's weights with her chance applied (talk.toml [odds]): the original's split (matched or not)
 /// moved by her traits and favor, kept between floor and ceiling, then spread over the success and failure answers in
 /// their own proportions. Also the chance, for the log. Unchanged when the branch has only one kind of answer.
-fn her_weights(data: &TalkData, r: &Relation, who: &Who, b: &Branch) -> (Vec<i32>, f64, &'static str) {
-    let topic = branch_topic(data, b);
-    let mood = match topic {
+/// What the line she said is about: its own topic, else the question's (the introduction), else talk.toml
+/// [branch_topics]; None when the branch's topic is carried by another of its answers. 三月七 asked what he is into;
+/// one answer is about walking round the island (outdoor), the other about chatting with people, and with the branch's
+/// topic the narration said "说到户外活动，她的眼睛亮了起来" over "跟谁聊天吧" (12-01 playthrough, bug list 3).
+fn said_topic(data: &TalkData, b: &Branch, said: Option<usize>) -> Option<i32> {
+    if b.category == "intimacy" {
+        return Some(EROTIC_CATEGORY);
+    }
+    let category = |n: usize| Some(data.nodes[n].topic_id).filter(|t| *t >= 0).and_then(|t| data.topics.find(t)).map(|t| t.category);
+    if let Some(c) = said.and_then(category) {
+        return Some(c);
+    }
+    if let Some(c) = b.introduction.and_then(category) {
+        return Some(c);
+    }
+    if b.indexer.iter().filter_map(|m| m.node).any(|n| category(n).is_some()) {
+        return None;
+    }
+    data.branch_topics.get(&b.id).copied()
+}
+
+/// "liked" / "disliked" by her topic likes, "" for a topic she has no feeling about or no topic.
+fn topic_mood(who: &Who, topic: Option<i32>) -> &'static str {
+    match topic {
         Some(c) if who.likes.contains(&c) => "liked",
         Some(c) if who.dislikes.contains(&c) => "disliked",
         _ => "",
-    };
+    }
+}
+
+fn her_weights(data: &TalkData, r: &Relation, who: &Who, b: &Branch) -> (Vec<i32>, f64, &'static str) {
+    let mood = topic_mood(who, branch_topic(data, b));
     let matched = mood == "liked";
-    let base = if matched && !b.weights_matched.is_empty() { &b.weights_matched } else { &b.weights_unmatched };
     let good = |k: usize| b.indexer.get(k).is_some_and(|m| m.role == "success");
+    let mut base = if matched && !b.weights_matched.is_empty() { b.weights_matched.clone() } else { b.weights_unmatched.clone() };
+    // A happy answer about a topic she dislikes is not hers: the lines are shared by everyone of her personality, and the
+    // narration reads her profile for the line she says (said_topic), so 安可, who dislikes the outdoors, said "walking
+    // round this island" with relish while the narration said the outdoors left her cold (攻略 R2 #9). The topic is the
+    // narration's own (said_topic: the line's, else the question's, else talk.toml [branch_topics]), so the two cannot
+    // disagree; a branch all about what she dislikes then lands as her uninterested answer, with the narration saying so.
+    for (k, w) in base.iter_mut().enumerate() {
+        if good(k) && said_topic(data, b, b.indexer[k].node).is_some_and(|c| who.dislikes.contains(&c)) {
+            *w = 0;
+        }
+    }
+    let base = &base;
     let (mut ok, mut all) = (0.0, 0.0);
     for (k, w) in base.iter().enumerate() {
         all += *w as f64;
@@ -818,7 +921,8 @@ impl TalkData {
             "stranger" if r.stranger_cap > 0 => r.stranger_cap.clamp(10, 100),
             "stranger" => s[0],
             "friend" => s[1].max(FRIEND_FAVOR_CAP),
-            "lover" => s[2],
+            // never under the friend cap: a confession keeps her favor (confession), so a lover's cap must hold a friend's
+            "lover" => s[2].max(FRIEND_FAVOR_CAP),
             _ => return None,
         })
     }
@@ -854,8 +958,11 @@ pub fn commit(data: &TalkData, r: &mut Relation, transaction: &str, e: &Effect, 
     if e.reset_favor {
         r.favor = 0.0;
     }
+    // Every caller of a talk commit is talking with her (a line, a branch answer, a topic item, a touch); a step to a
+    // new stage (relation_event / reset_favor) is not a talk gain.
+    let favor = if e.favor > 0.0 && e.relation_event.is_empty() && !e.reset_favor { talk_gain_today(r, e.favor) } else { e.favor };
     if let Some(l) = limit {
-        r.favor = (r.favor + e.favor).clamp(0.0, l as f32);
+        r.favor = (r.favor + favor).clamp(0.0, l as f32);
     }
     r.lewdness = (r.lewdness + e.lewdness).clamp(0.0, LEWDNESS_CAP);
     if talk_limit {
@@ -881,6 +988,35 @@ pub fn commit(data: &TalkData, r: &mut Relation, transaction: &str, e: &Effect, 
     }
     add_token(&mut r.committed, transaction);
     Ok(())
+}
+
+/// Favor talking with her earns in one day: the first TALK_FULL_PER_DAY counts in full, what comes after less and less,
+/// never past TALK_FULL_PER_DAY + TALK_EXTRA_PER_DAY in all (攻略 R2 #21: twenty topics in one evening took 惠惠 from
+/// stranger 19 to 50, +2/+3 each without end; the user's tone is favor that grows slowly, 2026-10). Talking itself is never
+/// refused; only what it is worth fades. Gifts, events and stage changes are not talk and are not counted.
+pub const TALK_FULL_PER_DAY: f32 = 20.0;
+pub const TALK_EXTRA_PER_DAY: f32 = 10.0;
+const TALK_GAIN_KEY: &str = "talk_gain:";
+
+fn talk_gain_curve(raw: f32) -> f32 {
+    if raw <= TALK_FULL_PER_DAY {
+        raw
+    } else {
+        TALK_FULL_PER_DAY + TALK_EXTRA_PER_DAY * (1.0 - (-(raw - TALK_FULL_PER_DAY) / TALK_EXTRA_PER_DAY).exp())
+    }
+}
+
+/// The part of a talk's favor `gain` she takes today, and today's running total kept in her talk record (cooldowns
+/// "talk_gain:<day>" = tenths of the raw sum; other days' entries dropped).
+fn talk_gain_today(r: &mut Relation, gain: f32) -> f32 {
+    let key = format!("{TALK_GAIN_KEY}{}", r.day);
+    let before = r.cooldowns.get(&key).copied().unwrap_or(0).max(0) as f32 / 10.0;
+    let after = before + gain;
+    r.cooldowns.retain(|k, _| !k.starts_with(TALK_GAIN_KEY));
+    r.cooldowns.insert(key, (after * 10.0).round() as i32);
+    let taken = talk_gain_curve(after) - talk_gain_curve(before);
+    // Whole points as before while the day is young; a fraction once it fades.
+    if after <= TALK_FULL_PER_DAY { gain } else { (taken * 10.0).round() / 10.0 }
 }
 
 fn add_token(list: &mut Vec<String>, token: &str) {
@@ -985,8 +1121,6 @@ pub fn resolve_branch(data: &TalkData, r: &Relation, who: &Who, b: &Branch, roll
             // The street passes no attribute type: for attribute_weights her own chance (her_weights, talk.toml).
             let (w, note) = if b.kind == "attribute_weights" {
                 let (w, chance, mood) = her_weights(data, r, who, b);
-                d.topic = branch_topic(data, b).unwrap_or(-1);
-                d.mood = mood.into();
                 let topic = branch_topic(data, b).map(|c| format!(" topic={c}")).unwrap_or_default();
                 (w, format!(" chance={chance:.1}{topic}{}", if mood.is_empty() { String::new() } else { format!(" {mood}") }))
             } else {
@@ -996,6 +1130,12 @@ pub fn resolve_branch(data: &TalkData, r: &Relation, who: &Who, b: &Branch, roll
                 Ok(k) => {
                     d.reason = format!("{}:{}{note}", b.kind, w.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","));
                     finish(data, r, who, b, k as i32, &mut d);
+                    // What the narration says she lit up about is what the line she said is about, not the branch's
+                    // (bug list 3).
+                    if b.kind == "attribute_weights" {
+                        d.topic = said_topic(data, b, d.node).unwrap_or(-1);
+                        d.mood = topic_mood(who, (d.topic >= 0).then_some(d.topic)).into();
+                    }
                 }
                 Err(e) => d.reason = e,
             }
@@ -1020,11 +1160,14 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
     let mut rng = RandomStream::new(r.get("seed").and_then(Value::as_i64).unwrap_or(0) as i32);
     let pick = |rng: &mut RandomStream, list: &[usize]| list[rng.rand_range(0, list.len() as i32 - 1) as usize];
     if category == "farewell" {
-        let list = farewell_lines(data, &rel, &who);
+        let mut list = farewell_lines(data, &rel, &who);
         if list.is_empty() {
             return Ok(json!({"message": crate::tr::t("talk.no_farewell_line")}));
         }
-        return Ok(json!({"node": data.nodes[pick(&mut rng, &list)].id}));
+        let candidates = list.len();
+        prefer_share(&mut list, &who, |k| data.nodes[*k].id.clone());
+        let n = &data.nodes[pick(&mut rng, &list)];
+        return Ok(json!({"node": n.id, "candidates": candidates, "mine": list.len(), "from_stage": stage_name(n.stage)}));
     }
     let talk = matches!(category, "daily" | "romance" | "intimacy");
     let branch = |rng: &mut RandomStream, ignore_cooling: bool| -> Option<Value> {
@@ -1045,9 +1188,10 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
         if pool.is_empty() {
             return None;
         }
-        if pool.len() > 1 {
-            pool.retain(|k| data.branches[*k].id != last_branch);
-        }
+        // The same question goes to another of her personality first; none taken away (prefer_share).
+        let candidates = pool.len();
+        share_not_again(&mut pool, &who, |k| data.branches[*k].id.clone(), last_branch);
+        let mine = pool.len();
         let b = &data.branches[pick(rng, &pool)];
         let roll = rng.rand_range(0, 99);
         let d = resolve_branch(data, &rel, &who, b, roll);
@@ -1055,7 +1199,7 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
             let mut e = d.effect.clone();
             e.memory = b.id.clone();
             e.cooldown_days = 1;
-            return Some(json!({"node": data.nodes[d.node.unwrap()].id, "branch": b.id, "effect": e, "role": d.role, "roll": roll, "reason": d.reason, "new_round": ignore_cooling, "topic_category": d.topic, "mood": d.mood}));
+            return Some(json!({"node": data.nodes[d.node.unwrap()].id, "branch": b.id, "effect": e, "role": d.role, "roll": roll, "reason": d.reason, "new_round": ignore_cooling, "topic_category": d.topic, "mood": d.mood, "candidates": candidates, "mine": mine}));
         }
         Some(json!({"message": crate::tr::m("talk.reply_unplayable", &[("reason", crate::tr::a(&d.reason))])}))
     };
@@ -1083,9 +1227,8 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
             eligible.push(*n);
         }
     }
-    if eligible.len() > 1 {
-        eligible.retain(|n| data.nodes[*n].id != previous);
-    }
+    let mut candidates = eligible.len();
+    share_not_again(&mut eligible, &who, |n| data.nodes[*n].id.clone(), previous);
     if eligible.is_empty() && talk {
         if let Some(v) = branch(&mut rng, true) {
             return Ok(v);
@@ -1095,24 +1238,50 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
     if eligible.is_empty() {
         // Every line of this category was already said: a new round (budget and conditions still apply).
         eligible = data.by_personality(who.personality_id).iter().copied().filter(|n| data.nodes[*n].category == category && line_eligible_new_round(&data.nodes[*n], &rel, &who)).collect();
-        if eligible.len() > 1 {
-            eligible.retain(|n| data.nodes[*n].id != previous);
-        }
+        candidates = eligible.len();
+        share_not_again(&mut eligible, &who, |n| data.nodes[*n].id.clone(), previous);
         new_round = !eligible.is_empty();
     }
     if eligible.is_empty() {
         return Ok(json!({"message": crate::tr::m("talk.no_playable_reply", &[("empty", crate::tr::a(&empty))])}));
     }
-    Ok(json!({"node": data.nodes[pick(&mut rng, &eligible)].id, "new_round": new_round}))
+    Ok(json!({"node": data.nodes[pick(&mut rng, &eligible)].id, "new_round": new_round, "candidates": candidates, "mine": eligible.len()}))
 }
 
 /// EndConversation rows of her personality and stage whose own predicate holds; the highest priority ones.
 pub fn farewell_lines(data: &TalkData, r: &Relation, who: &Who) -> Vec<usize> {
+    let own = stage_index(&r.stage);
+    let mut out = farewell_lines_at(data, r, who, own);
+    // Shared with others of her personality (prefer_share) and too few here for each her own (one per stage, 攻略 R2
+    // #10): a lover may also say a friend's or a stranger's goodbye, a friend a stranger's; never the other way (a
+    // lover's goodbye said to a stranger is wrong). They are the original voiced lines, no new text.
+    // Only as many as are missing, the original lines first (ours sort after them): a friend borrowing all three of a
+    // stranger's goodbyes said "if you'll excuse me" to him twice out of three, and her own friend's goodbye not at all.
+    let mut lower = own - 1;
+    while who.share_of > out.len() && lower >= 0 {
+        let mut theirs = farewell_lines_at(data, r, who, lower);
+        theirs.sort_by_key(|k| data.nodes[*k].id.clone());
+        let need = who.share_of - out.len();
+        out.extend(theirs.into_iter().take(need));
+        lower -= 1;
+    }
+    out
+}
+
+/// Her best farewells of one stage (talk.rs farewell_lines; the conditions read her relation now).
+fn farewell_lines_at(data: &TalkData, r: &Relation, who: &Who, stage: i32) -> Vec<usize> {
     let limit = data.favor_limit(r, &r.stage).unwrap_or(-1);
     let mut best = f32::MIN;
-    let mut out = Vec::new();
+    let (mut out, mut any) = (Vec::new(), Vec::new());
     for (k, n) in data.nodes.iter().enumerate() {
-        if n.category != "farewell" || n.group != "EndConversation" || n.personality != who.personality_id || n.stage != stage_index(&r.stage) || !n.generic() {
+        if n.category != "farewell" || n.group != "EndConversation" || n.personality != who.personality_id || n.stage != stage || !n.generic() {
+            continue;
+        }
+        // Ours, fit for any end of a talk: joins whichever goodbyes the moment picks (after them).
+        if n.any_farewell {
+            if n.voiced {
+                any.push(k);
+            }
             continue;
         }
         let budget = who.budget as f32;
@@ -1135,6 +1304,7 @@ pub fn farewell_lines(data: &TalkData, r: &Relation, who: &Who) -> Vec<usize> {
             out.push(k);
         }
     }
+    out.extend(any);
     out
 }
 
@@ -1331,8 +1501,10 @@ pub fn confession(data: &TalkData, r: &Relation, who: &Who, roll: i32) -> EventR
     if !res.refusal {
         res.reason = "confession_success".into();
         res.effect.relation_event = "lover".into();
-        res.effect.reset_favor = true;
-        res.effect.favor = CONFESS_ACCEPT_FAVOR;
+        // Her favor carries over, never below CONFESS_ACCEPT_FAVOR: she said yes, so the number he sees must not fall.
+        // It used to start again at 50 (刻晴 134 → 50, 早濑优香 161 → 50, 2026-12-01 playthrough), which read as a
+        // penalty for doing the right thing. The lover cap is at least the friend cap (favor_limit), so nothing is cut.
+        res.effect.favor = (CONFESS_ACCEPT_FAVOR - r.favor).max(0.0);
         if guaranteed && r.stage == "stranger" {
             res.effect.set_flags.push("talk_event:0".into());
         }
@@ -1384,9 +1556,16 @@ pub fn can_invite(r: &Relation, command: i32, talk_limit: bool) -> Result<(), St
     Ok(())
 }
 
+/// How much of a told topic's rarity value she takes by her taste for its category: all of it when she likes it, half
+/// when she has no feeling about it, a little when she dislikes it. The rarity sets how much a topic can be worth, her
+/// taste how much of that it is (攻略 R2 #28/#33: 星砂 gave a stranger +30 in a category she was bored by, the same as one
+/// she loved, so a rare item bought the relationship whatever she cared about).
+pub const TOLD_TOPIC_NEUTRAL: f32 = 0.5;
+pub const TOLD_TOPIC_DISLIKED: f32 = 0.15;
+
 /// What an answer about a collected topic is worth: asked about one, the same topic or category (common or rare);
-/// telling one, its rarity and her interests.
-fn collected_effect(t: &Topics, answer: Option<i32>, asked: Option<i32>, interests: &[i32]) -> Effect {
+/// telling one, its rarity scaled by her taste for its category (TOLD_TOPIC_*), plus the interest bonus when she likes it.
+fn collected_effect(t: &Topics, answer: Option<i32>, asked: Option<i32>, interests: &[i32], dislikes: &[i32]) -> Effect {
     let mut e = Effect { talk_cost: 1, ..Effect::new() };
     let answer = answer.and_then(|a| t.find(a));
     if let Some(asked) = asked.and_then(|a| t.find(a)) {
@@ -1401,8 +1580,16 @@ fn collected_effect(t: &Topics, answer: Option<i32>, asked: Option<i32>, interes
     }
     let Some(a) = answer else { return e };
     let Some(base) = t.talk_favor.get(a.rarity as usize).copied() else { return e };
-    e.favor = if a.category == 4 { 0.0 } else { base as f32 };
-    e.lewdness = if a.category == 4 { base as f32 } else { 0.0 };
+    let taste = if interests.contains(&a.category) {
+        1.0
+    } else if dislikes.contains(&a.category) {
+        TOLD_TOPIC_DISLIKED
+    } else {
+        TOLD_TOPIC_NEUTRAL
+    };
+    let base = (base as f32 * taste).round();
+    e.favor = if a.category == 4 { 0.0 } else { base };
+    e.lewdness = if a.category == 4 { base } else { 0.0 };
     if interests.contains(&a.category) {
         if let (Some(f), Some(l)) = (t.interest_favor.get(a.category as usize), t.interest_lewd.get(a.category as usize)) {
             e.favor += *f as f32;
@@ -1410,6 +1597,15 @@ fn collected_effect(t: &Topics, answer: Option<i32>, asked: Option<i32>, interes
         }
     }
     e
+}
+
+/// A rare topic (rarity 2+) is told to each girl once: told means he used that item on her (the memory "offer:<no>" its
+/// commit writes), not that some dialogue line happened to be about the same topic (攻略 R2 #34: the check read her
+/// "topic:<no>" token, which every ordinary line carrying that topic also writes, so 刻晴 refused 祈愿之钟 she had never
+/// been given). Request: relation (optional; none means never told).
+fn rare_offer_used(d: &TalkData, r: &Value, no: i32) -> bool {
+    let rare = d.topics.find(no).map(|t| t.rarity >= 2).unwrap_or(false);
+    rare && relation(r).map(|rel| rel.talked.iter().any(|t| *t == format!("offer:{no}"))).unwrap_or(false)
 }
 
 /// How an answer matches what she asked: 0 the same topic, 1 the same category, 2 anything else (or nothing).
@@ -1488,10 +1684,19 @@ pub fn eval(data: Option<&TalkData>, kind: &str, r: &Value) -> Option<Result<Val
                 Ok(json!({"limit": need()?.favor_limit(&rel, &stage).unwrap_or(-1)}))
             }
             "talk_topic" => topic(need()?, r),
+            // Our own lines for the scene's copy of the catalogue (it shows their words and finds them by id).
+            "talk_street_lines" => street_lines(),
             "talk_lines" => {
                 let d = need()?;
-                let (items, empty) = list_lines(d, &relation(r)?, &Who::from(r), r.get("category").and_then(Value::as_str).unwrap_or(""));
-                Ok(json!({"items": items.iter().map(|(n, ok, why)| json!({"node": d.nodes[*n].id, "eligible": ok, "reason": why})).collect::<Vec<_>>(), "empty": empty}))
+                let who = Who::from(r);
+                let (items, empty) = list_lines(d, &relation(r)?, &who, r.get("category").and_then(Value::as_str).unwrap_or(""));
+                // The one she says first (her first greeting to someone new): the first of her share of the eligible,
+                // in the catalogue's order; the street took the first eligible, the same line for all of her personality.
+                let mut first: Vec<usize> = items.iter().filter(|(_, ok, _)| *ok).map(|(n, _, _)| *n).collect();
+                let candidates = first.len();
+                prefer_share(&mut first, &who, |n| *n);
+                let pick = first.first().map(|n| d.nodes[*n].id.clone()).unwrap_or_default();
+                Ok(json!({"items": items.iter().map(|(n, ok, why)| json!({"node": d.nodes[*n].id, "eligible": ok, "reason": why})).collect::<Vec<_>>(), "empty": empty, "pick": pick, "candidates": candidates}))
             }
             "talk_commit" => {
                 let d = need()?;
@@ -1554,7 +1759,12 @@ pub fn eval(data: Option<&TalkData>, kind: &str, r: &Value) -> Option<Result<Val
                 crate::day::enter_stage(&mut rel);
                 rel.favor = 0.0;
                 rel.add_flag("talk_event:0");
-                Ok(json!({"friend": true, "cap": cap, "relation": rel.patch(&before)}))
+                // She shows it and, when no model speaks for her, says it (攻略 R2 #22: a notice alone, the box kept her
+                // last line; the note asking the model to say it was refused with no AI talk).
+                let seed = r.get("seed").and_then(Value::as_u64).unwrap_or(0);
+                let line = crate::motions::event_line("became_friends", &before.stage, seed).map(crate::tr::t).unwrap_or_default();
+                let reaction = crate::motions::event_reaction("became_friends", &before.stage, 0.0, false);
+                Ok(json!({"friend": true, "cap": cap, "relation": rel.patch(&before), "line": line, "reaction": reaction}))
             }
             "free_talk_favor" => {
                 // The model's favor change in a free talk, kept under her stage's cap.
@@ -1608,17 +1818,24 @@ pub fn eval(data: Option<&TalkData>, kind: &str, r: &Value) -> Option<Result<Val
                     Some(c) if who.dislikes.contains(&c) => "disliked",
                     _ => "",
                 };
-                let mut e = collected_effect(&d.topics, answer, asked, &interests);
+                let mut e = collected_effect(&d.topics, answer, asked, &interests, &who.dislikes);
                 e.topic_id = if asked.is_some() { -1 } else { answer.unwrap_or(-1) };
                 e.memory = match asked {
                     Some(q) => format!("listen:{q}"),
                     None => format!("offer:{}", answer.unwrap_or(-1)),
                 };
+                let used = asked.is_none() && answer.map(|a| rare_offer_used(d, r, a)).unwrap_or(false);
                 let (point, desire) = topic_points(&d.topics, answer, asked, &interests);
                 // An erotic topic stirs her as much as her own sex drive lets it (libido 50: as before; 100: half again).
                 let libido = crate::traits::Traits::from_profile(r.get("profile").unwrap_or(&Value::Null)).libido;
                 let desire = desire * (0.5 + libido as f32 / 100.0);
-                Ok(json!({"effect": e, "match": asked.map(|q| topic_match(&d.topics, answer, q)), "point": point, "sex_desire": desire, "category": told.unwrap_or(-1), "mood": mood}))
+                Ok(json!({"effect": e, "match": asked.map(|q| topic_match(&d.topics, answer, q)), "point": point, "sex_desire": desire, "category": told.unwrap_or(-1), "mood": mood, "used": used}))
+            }
+            "rare_topics_used" => {
+                // The bag: which of his rare topics (rarity 2+) he has already told her, to grey them out.
+                let d = need()?;
+                let used: Vec<i32> = d.topics.topics.iter().filter(|t| rare_offer_used(d, r, t.no)).map(|t| t.no).collect();
+                Ok(json!({"used": used}))
             }
             "topic_drop" => {
                 // After a dialogue line: its topic, and whether it drops into his stock.
@@ -1695,7 +1912,7 @@ mod tests {
     }
 
     fn who() -> Who {
-        Who { personality: "0".into(), personality_id: 0, talk_limit: false, budget: 5, shyness: 50, charm_resistance: 50, likes: vec![], dislikes: vec![] }
+        Who { personality: "0".into(), personality_id: 0, talk_limit: false, budget: 5, shyness: 50, charm_resistance: 50, likes: vec![], dislikes: vec![], share_index: 0, share_of: 1 }
     }
 
     /// A small-talk branch like the original's stranger rows: success, success, failure with 30,40,30 matched and
@@ -1762,23 +1979,27 @@ mod tests {
     }
 
     #[test]
-    fn a_topic_she_likes_lands_clearly_more_often_one_she_dislikes_less_but_never_below_the_floor() {
+    fn a_topic_she_likes_lands_clearly_more_often_one_she_dislikes_never_happily() {
         // The branch about the outdoors (category 0) by talk.toml [branch_topics].
         let (mut d, b) = weighted("daily");
         d.branch_topics.insert("w".into(), 0);
         let stranger = rel(json!({}));
         let likes = Who { likes: vec![0], ..who() };
         let dislikes = Who { dislikes: vec![0], ..who() };
-        assert_eq!((lands(&d, &stranger, &likes, &b), lands(&d, &stranger, &who(), &b), lands(&d, &stranger, &dislikes, &b)), (80, 60, 50));
+        // A topic she dislikes: her uninterested answer, as the narration says (攻略 R2 #9). It used to land at the floor
+        // too (50 here), a happy answer under "the outdoors left her cold".
+        assert_eq!((lands(&d, &stranger, &likes, &b), lands(&d, &stranger, &who(), &b), lands(&d, &stranger, &dislikes, &b)), (80, 60, 0));
         assert_eq!(her_weights(&d, &stranger, &dislikes, &b).2, "disliked");
         // The decision tells the scene what it was about and how she took it (her reaction line).
         let decided = resolve_branch(&d, &stranger, &likes, &b, 0);
         assert_eq!((decided.topic, decided.mood.as_str()), (0, "liked"));
         let plain = resolve_branch(&d, &stranger, &who(), &b, 0);
         assert_eq!((plain.topic, plain.mood.as_str()), (0, ""));
-        // The shy girl who dislikes it: 40 - 10 would be 30, the floor keeps it at 35.
+        // The floor is for how shy she is, not for what she dislikes: shy and disliking it, still never happily.
         let shy = Who { shyness: 75, charm_resistance: 65, dislikes: vec![0], ..who() };
-        assert_eq!(lands(&d, &stranger, &shy, &b), 35);
+        assert_eq!(lands(&d, &stranger, &shy, &b), 0);
+        let shy_neutral = Who { shyness: 75, charm_resistance: 65, ..who() };
+        assert_eq!(lands(&d, &stranger, &shy_neutral, &b), 40);
         // Another category: neither.
         assert_eq!(lands(&d, &stranger, &Who { likes: vec![3], dislikes: vec![1], ..who() }, &b), 60);
     }
@@ -1795,6 +2016,40 @@ mod tests {
         assert_eq!(branch_topic(&d, &b), Some(3));
         assert_eq!(branch_topic(&d, &Branch { category: "intimacy".into(), ..Default::default() }), Some(EROTIC_CATEGORY));
         assert_eq!(branch_topic(&d, &Branch { id: "untagged".into(), category: "daily".into(), ..Default::default() }), None);
+    }
+
+    /// The narration says what she lit up about from the line she said: an answer about the outdoors is "liked", the other
+    /// answer of the same question (about nothing in particular) says nothing, though the branch's topic is the outdoors
+    /// (三月七's "what are you into?": "walking round the island" / "chatting with people", bug list 3).
+    #[test]
+    fn what_she_lit_up_about_is_what_her_answer_was_about() {
+        let (mut d, mut b) = weighted("daily");
+        d.topics.topics.push(Topic { no: 40, category: 3, rarity: 0, name: "food".into() });
+        let yes = d.by_id["yes"];
+        let mut plain = d.nodes[yes].clone();
+        plain.id = "chat_with_people".into();
+        d.nodes.push(plain);
+        let chat = d.nodes.len() - 1;
+        d.nodes[yes].topic_id = 40;
+        b.indexer[1].node = Some(chat);
+        assert_eq!(branch_topic(&d, &b), Some(3), "the branch is about it (the odds)");
+        let likes = Who { likes: vec![3], ..who() };
+        let (mut topical, mut other) = (0, 0);
+        for roll in 0..100 {
+            let r = resolve_branch(&d, &rel(json!({})), &likes, &b, roll);
+            match r.node {
+                Some(n) if n == yes => {
+                    topical += 1;
+                    assert_eq!((r.topic, r.mood.as_str()), (3, "liked"), "roll {roll}: her answer about it");
+                }
+                Some(n) if n == chat => {
+                    other += 1;
+                    assert_eq!((r.topic, r.mood.as_str()), (-1, ""), "roll {roll}: her other answer is not about it");
+                }
+                _ => {}
+            }
+        }
+        assert!(topical > 0 && other > 0, "both answers came up: {topical} / {other}");
     }
 
     #[test]
@@ -1875,7 +2130,7 @@ mod tests {
         let c = confession(&d, &rel(json!({"stage": "friend", "favor": 60})), &who(), 0);
         assert_eq!(c.reason, "confession_favor_below_0_7");
         let c = confession(&d, &rel(json!({"stage": "friend", "favor": 80})), &who(), 0);
-        assert!(c.resolved && !c.refusal && c.chance == 30 && c.effect.favor == 50.0);
+        assert!(c.resolved && !c.refusal && c.chance == 30 && c.effect.favor == 0.0 && !c.effect.reset_favor, "her 80 carries over");
         assert_eq!(confession(&d, &rel(json!({"stage": "friend", "favor": 101})), &who(), 0).chance, 51);
         assert_eq!(confession(&d, &rel(json!({"stage": "friend", "favor": 125})), &who(), 0).chance, 75);
         assert_eq!(confession(&d, &rel(json!({"stage": "friend", "favor": 150})), &who(), 0).chance, 100);
@@ -1884,6 +2139,21 @@ mod tests {
             assert!(c.resolved && !c.refusal && c.chance == 100, "200 favor is certain");
         }
         assert_eq!(confession(&d, &rel(json!({"stage": "lover"})), &who(), 0).reason, "already_lover");
+    }
+
+    /// A yes never shows as a loss: her favor after the confession is at least what it was (2026-12-01 playthrough:
+    /// 刻晴 134 → 50 and 早濑优香 161 → 50 read as a penalty). Friends up to the friend cap, and a stranger over 100.
+    #[test]
+    fn a_yes_keeps_her_favor() {
+        let d = fixture();
+        for (stage, favor) in [("friend", 70.0), ("friend", 80.0), ("friend", 134.0), ("friend", 161.0), ("friend", 200.0), ("stranger", 101.0)] {
+            let mut r = rel(json!({"stage": stage, "favor": favor}));
+            let c = confession(&d, &r, &who(), 0);
+            assert!(c.resolved && !c.refusal, "{stage} {favor}: {}", c.reason);
+            commit(&d, &mut r, "yes", &c.effect, false).unwrap();
+            assert_eq!(r.stage, "lover");
+            assert!(r.favor >= favor && r.favor >= CONFESS_ACCEPT_FAVOR, "{stage} {favor} -> {}", r.favor);
+        }
     }
 
     #[test]
@@ -1949,10 +2219,10 @@ mod tests {
             "talk_points": [{"favor": 10, "point": 1}, {"favor": 20, "point": 1}, {"favor": 30, "point": 1}, {"favor": 40, "point": 1}, {"favor": 50, "point": 1}],
             "listen_points": [{"common": 20, "rare": 30, "point": 1}, {"common": 5, "rare": 10, "point": 1}, {"common": 0, "rare": 0, "point": 1}],
             "interest": [{"favor": 1, "lewdness": 0, "point": 1}, {"favor": 1, "lewdness": 0, "point": 1}, {"favor": 1, "lewdness": 0, "point": 1}, {"favor": 1, "lewdness": 0, "point": 1}, {"favor": 0, "lewdness": 5, "point": 1}]})).unwrap();
-        assert_eq!(collected_effect(&t, Some(0), Some(0), &[]).favor, 20.0);
-        assert_eq!(collected_effect(&t, Some(1), Some(0), &[]).favor, 0.0, "a rare same-category answer uses rare[2]");
-        assert_eq!(collected_effect(&t, None, Some(0), &[]).favor, 0.0);
-        let e = collected_effect(&t, Some(2), None, &[4]);
+        assert_eq!(collected_effect(&t, Some(0), Some(0), &[], &[]).favor, 20.0);
+        assert_eq!(collected_effect(&t, Some(1), Some(0), &[], &[]).favor, 0.0, "a rare same-category answer uses rare[2]");
+        assert_eq!(collected_effect(&t, None, Some(0), &[], &[]).favor, 0.0);
+        let e = collected_effect(&t, Some(2), None, &[4], &[]);
         assert_eq!((e.favor, e.lewdness), (0.0, 15.0));
         assert!(topic_drop(&t, 0, 0, 0, 1, 69) && !topic_drop(&t, 0, 0, 0, 1, 70) && !topic_drop(&t, 99, 0, 2, 99, 0));
     }
@@ -1968,13 +2238,89 @@ mod tests {
         // Liked through her profile alone (no card interest): the original's interest bonus, and the scene is told.
         let liked = tell(json!({"topic_likes": [0]}));
         assert_eq!((liked["effect"]["favor"].as_f64(), liked["mood"].as_str(), liked["category"].as_i64()), (Some(10.0), Some("liked"), Some(0)));
-        // Disliked: the plain value (no new penalty), marked for the reaction line.
+        // Disliked: a little of the rarity value (TOLD_TOPIC_DISLIKED), marked for the reaction line; neither: half.
         let disliked = tell(json!({"topic_dislikes": [0]}));
-        assert_eq!((disliked["effect"]["favor"].as_f64(), disliked["mood"].as_str()), (Some(8.0), Some("disliked")));
+        assert_eq!((disliked["effect"]["favor"].as_f64(), disliked["mood"].as_str()), (Some(1.0), Some("disliked")));
         let neither = tell(json!({}));
-        assert_eq!((neither["effect"]["favor"].as_f64(), neither["mood"].as_str()), (Some(8.0), Some("")));
+        assert_eq!((neither["effect"]["favor"].as_f64(), neither["mood"].as_str()), (Some(4.0), Some("")));
         // Answering a topic she asked about is not telling one: no mood.
         let answer = eval(Some(&d), "topic_effect", &json!({"answer": 0, "asked": 0, "profile": {"tastes": {"topic_likes": [0]}}})).unwrap().unwrap();
         assert_eq!((answer["mood"].as_str(), answer["category"].as_i64()), (Some(""), Some(-1)));
+    }
+
+    /// The source point tables (topics.json talk_points: rarity 0..4 favor 8/12/30/75/100, interest +2), one topic per
+    /// rarity in category 0.
+    fn rarity_topics() -> TalkData {
+        let topics: Vec<Value> = (0..5).map(|r| json!({"No": r, "Category": 0, "Rarity": r, "Name": format!("r{r}")})).collect();
+        let t = parse_topics(&json!({"topics": topics,
+            "talk_points": [{"favor": 8, "point": 2}, {"favor": 12, "point": 4}, {"favor": 30, "point": 5}, {"favor": 75, "point": 10}, {"favor": 100, "point": 20}],
+            "listen_points": [{"common": 20, "rare": 30, "point": 3}, {"common": 5, "rare": 10, "point": 2}, {"common": 0, "rare": 0, "point": 1}],
+            "interest": [{"favor": 2, "lewdness": 0, "point": 0}, {"favor": 2, "lewdness": 0, "point": 0}, {"favor": 2, "lewdness": 0, "point": 0}, {"favor": 2, "lewdness": 0, "point": 0}, {"favor": 0, "lewdness": 5, "point": 0}]})).unwrap();
+        TalkData { topics: t, ..fixture() }
+    }
+
+    #[test]
+    fn a_topic_item_not_to_her_taste_is_worth_clearly_less_than_one_she_likes() {
+        // 攻略 R2 #28/#33: 星砂 (rarity 2) gave +30 in a category she was bored by and 独木舟 (rarity 1) +14 in one she
+        // loved: the item's rarity decided, her taste did not. Now the rarity is the ceiling and her taste the share.
+        let d = rarity_topics();
+        let favor = |rarity: i32, tastes: Value| eval(Some(&d), "topic_effect", &json!({"answer": rarity, "profile": {"tastes": tastes}})).unwrap().unwrap()["effect"]["favor"].as_f64().unwrap();
+        for rarity in 0..5 {
+            let (liked, neither, disliked) = (favor(rarity, json!({"topic_likes": [0]})), favor(rarity, json!({})), favor(rarity, json!({"topic_dislikes": [0]})));
+            assert!(liked > neither && neither > disliked, "rarity {rarity}: liked {liked} neither {neither} disliked {disliked}");
+            assert!(disliked <= liked * 0.25, "rarity {rarity}: a disliked category keeps {disliked} of {liked}");
+        }
+        // The case seen in play: a rare item she is bored by no longer beats a common one she loves.
+        assert!(favor(2, json!({"topic_dislikes": [0]})) < favor(1, json!({"topic_likes": [0]})));
+    }
+
+    #[test]
+    fn talking_all_evening_earns_a_bounded_amount_and_the_next_day_starts_fresh() {
+        // 攻略 R2 #21: twenty topics in one evening took 惠惠 from 19 to 50, +2/+3 each without end.
+        let d = fixture();
+        let mut r = rel(json!({"day": 3, "favor": 0, "stranger_cap": 100}));
+        for k in 0..60 {
+            let e = Effect { favor: 3.0, talk_cost: 1, memory: format!("line{k}"), ..Effect::new() };
+            commit(&d, &mut r, &format!("t{k}"), &e, false).unwrap();
+        }
+        let ceiling = TALK_FULL_PER_DAY + TALK_EXTRA_PER_DAY;
+        assert!(r.favor <= ceiling + 0.01 && r.favor >= TALK_FULL_PER_DAY, "60 talks in a day gave {}", r.favor);
+        // The first part of the day counts in full (whole points, as the lines say).
+        let mut fresh = rel(json!({"day": 3, "favor": 0, "stranger_cap": 100}));
+        for k in 0..6 {
+            commit(&d, &mut fresh, &format!("f{k}"), &Effect { favor: 3.0, talk_cost: 1, memory: format!("f{k}"), ..Effect::new() }, false).unwrap();
+        }
+        assert_eq!(fresh.favor, 18.0);
+        // One rare item cannot jump past the day's ceiling either (R2: +75 took 雷电 116 -> 191).
+        let mut rare = rel(json!({"day": 3, "favor": 0, "stranger_cap": 100}));
+        commit(&d, &mut rare, "r", &Effect { favor: 75.0, talk_cost: 1, ..Effect::new() }, false).unwrap();
+        assert!(rare.favor <= ceiling + 0.01, "{}", rare.favor);
+        // A new day: in full again, and the old day's tally is gone from her record.
+        let before = r.favor;
+        r.day = 4;
+        commit(&d, &mut r, "next", &Effect { favor: 3.0, talk_cost: 1, memory: "next".into(), ..Effect::new() }, false).unwrap();
+        assert_eq!(r.favor, before + 3.0);
+        assert_eq!(r.cooldowns.keys().filter(|k| k.starts_with(TALK_GAIN_KEY)).count(), 1, "{:?}", r.cooldowns);
+        // Losses and stage steps are not talk gains: not counted, not scaled.
+        let mut lost = rel(json!({"day": 3, "favor": 60, "stranger_cap": 100}));
+        commit(&d, &mut lost, "x", &Effect { favor: -25.0, talk_cost: 1, ..Effect::new() }, false).unwrap();
+        assert_eq!(lost.favor, 35.0);
+    }
+
+    #[test]
+    fn a_rare_topic_counts_as_told_only_when_he_used_that_item_on_her() {
+        // 攻略 R2 #34: 刻晴 refused 祈愿之钟 she had never been given, because an ordinary line about the same topic had
+        // written "topic:<no>" and the check read that token.
+        let d = rarity_topics();
+        let ask = |relation: Value| eval(Some(&d), "topic_effect", &json!({"answer": 2, "relation": relation})).unwrap().unwrap()["used"].as_bool();
+        assert_eq!(ask(json!({"id": "a", "topics": ["topic:2"]})), Some(false), "talked about the topic is not told the item");
+        assert_eq!(ask(json!({"id": "a", "talked": ["offer:2"]})), Some(true));
+        assert_eq!(ask(json!({"id": "a", "talked": ["offer:1"]})), Some(false));
+        // A common topic may be told again.
+        let common = eval(Some(&d), "topic_effect", &json!({"answer": 1, "relation": {"id": "a", "talked": ["offer:1"]}})).unwrap().unwrap();
+        assert_eq!(common["used"].as_bool(), Some(false));
+        // The bag greys out the same set.
+        let bag = eval(Some(&d), "rare_topics_used", &json!({"relation": {"id": "a", "talked": ["offer:1", "offer:2", "offer:4"], "topics": ["topic:3"]}})).unwrap().unwrap();
+        assert_eq!(bag["used"], json!([2, 4]));
     }
 }

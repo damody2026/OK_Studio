@@ -75,10 +75,14 @@ pub fn record<T: serde::Serialize>(kind: &str, key: &[u8], value: &T) {
 
 /// The answers carried by a card's bytes.
 pub fn parse(card: &[u8]) -> Option<Arc<Table>> {
-    let chunk = crate::oklib::png_chunk(card, CHUNK)?;
+    parse_payload(crate::oklib::png_chunk(card, CHUNK)?).map(Arc::new)
+}
+
+/// The answers in an `okLt` payload (what `end` returns, and what the chunk holds).
+pub(crate) fn parse_payload(chunk: &[u8]) -> Option<Table> {
     let raw = zstd::stream::decode_all(chunk).ok()?;
     let saved: Saved = bincode::deserialize(&raw).ok()?;
-    (saved.version == VERSION).then(|| Arc::new(saved.rows.into_iter().map(|(k, key, v)| ((k, key), v)).collect()))
+    (saved.version == VERSION).then(|| saved.rows.into_iter().map(|(k, key, v)| ((k, key), v)).collect())
 }
 
 /// The open's card answers (None: the card has none, or answers are being recorded).

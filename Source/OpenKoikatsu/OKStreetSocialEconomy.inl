@@ -946,24 +946,33 @@ void AOKStreetSocialScene::StartGift(const FString& ItemId){
  // How she leans is a rule (shop.rs gift_offer; her birthday counts for more).
  auto Request=OKRulesHeroineRequest(S,TEXT("gift_offer"),OKStreetStableId(S.Manifest.Characters[Her]));Request->SetStringField(TEXT("item"),ItemId);Request->SetBoolField(TEXT("birthday"),BirthdayOf(Her,S.Store.CalendarDay));
  const TSharedPtr<FJsonObject> Answer=OKRulesEval(S,Request);if(!Answer)return;
+ // Not a gift (catalog giftable:false: his shirt, a textbook): not offered, and said why rather than nothing happening.
+ // Her free talk can name it too (HandleWorldAct), not only the bag (bug list 12: the shirt went to her for +25).
+ {bool Giftable=true;if(Answer->TryGetBoolField(TEXT("giftable"),Giftable)&&!Giftable){S.FreeTalkNotice=Answer->GetStringField(TEXT("why"));
+   UE_LOG(LogTemp,Display,TEXT("Street gift: %s is not a gift (giftable false); not offered"),*ItemId);RefreshUI();return;}}
  const float Score=float(Answer->GetNumberField(TEXT("score")));
+ // The score as the rules gave it (a favor change is also halved by a second gift of the day: 12-02 a +3.2 was read back
+ // as score 0.25 when it was 0.70 halved).
+ UE_LOG(LogTemp,Display,TEXT("Street gift: %s to actor %d score=%.2f lean=%s"),*ItemId,Her,Score,*Answer->GetStringField(TEXT("lean")));
  TWeakObjectPtr<AOKStreetSocialScene> Weak(this);
  // The same gift already held out to her (he said "this is for you" and her answer opened it, then he pressed the button
  // too): one offer, not a second one that gave her the same hand cream twice.
  {const FString Label=OKMsg(TEXT("ui.economy.gift_her_button"),{{TEXT("item_name"),*Item->Name}});
   if(S.Choices.ContainsByPredicate([&](const FOKStreetPendingChoice& C){return C.Kind==TEXT("gift")&&C.Heroine==Her&&C.Label==Label;})){UE_LOG(LogTemp,Display,TEXT("Street gift: %s already offered to actor %d"),*ItemId,Her);return;}}
- const FString ChoiceId=OpenChoice(Her,TEXT("gift"),OKMsg(TEXT("ui.economy.gift_her_button"), {{TEXT("item_name"), *Item->Name}}),{TEXT("accept"),TEXT("decline")},Answer->GetStringField(TEXT("lean")),float(Answer->GetNumberField(TEXT("insist"))),15,
-  [Weak,Her,ItemId,Score](const FString& Option){if(Weak.IsValid())Weak->FinishGift(Her,ItemId,Option,Score);});
  // She is told he holds it out to her, and answers it in her next turn: as one open choice among the prompt's lines she
- // talked on about dango, the gift was taken on its deadline, and she asked whose cake that was.
- S.TellHer.Add(OKMsg(TEXT("ui.economy.gift_held_out_note"),{{TEXT("item_name"),*Item->Name},{TEXT("choice_id"),*ChoiceId}}));
+ // talked on about dango, the gift was taken on its deadline, and she asked whose cake that was. Settled before she
+ // heard it (no AI, or his button), the note is taken back as the loan's is: it told her later of a gift long given.
+ const FString Held=OKMsg(TEXT("ui.economy.gift_held_out_note"),{{TEXT("item_name"),*Item->Name},{TEXT("choice_id"),FString::Printf(TEXT("c%d"),S.NextChoice)}});
+ OpenChoice(Her,TEXT("gift"),OKMsg(TEXT("ui.economy.gift_her_button"), {{TEXT("item_name"), *Item->Name}}),{TEXT("accept"),TEXT("decline")},Answer->GetStringField(TEXT("lean")),float(Answer->GetNumberField(TEXT("insist"))),15,
+  [Weak,Her,ItemId,Score,Held](const FString& Option){if(Weak.IsValid()){Weak->State->TellHer.Remove(Held);Weak->FinishGift(Her,ItemId,Option,Score);}});
+ S.TellHer.Add(Held);
  S.FreeTalkNotice=OKMsg(TEXT("ui.economy.you_pulled_out_item"), {{TEXT("item_name"), *Item->Name}});RefreshUI();
 }
 
 void AOKStreetSocialScene::FinishGift(int32 Her,const FString& ItemId,const FString& Option,float Score){
  auto& S=*State;if(!S.Catalog.Find(ItemId))return;
  if(!S.Store.Inventory.Contains(ItemId)){UE_LOG(LogTemp,Display,TEXT("Street gift: %s is no longer in his bag; nothing to give"),*ItemId);return;}
- auto Request=OKRulesHeroineRequest(S,TEXT("gift_settle"),OKStreetStableId(S.Manifest.Characters[Her]));Request->SetStringField(TEXT("item"),ItemId);Request->SetStringField(TEXT("option"),Option);Request->SetNumberField(TEXT("score"),Score);
+ auto Request=OKRulesHeroineRequest(S,TEXT("gift_settle"),OKStreetStableId(S.Manifest.Characters[Her]));Request->SetStringField(TEXT("item"),ItemId);Request->SetStringField(TEXT("option"),Option);Request->SetNumberField(TEXT("score"),Score);Request->SetNumberField(TEXT("seed"),FMath::Rand());
  const TSharedPtr<FJsonObject> Answer=OKRulesEval(S,Request);if(!Answer)return;
  auto Candidate=S.Store;
  // Taken: it is hers now (items.rs), she can keep, lend or give it.
@@ -971,7 +980,16 @@ void AOKStreetSocialScene::FinishGift(int32 Her,const FString& ItemId,const FStr
   auto Got=OKRulesRequest(TEXT("items_received"));OKRulesPutExt(S,Got);Got->SetStringField(TEXT("girl"),OKStreetStableId(S.Manifest.Characters[Her]));Got->SetStringField(TEXT("item"),ItemId);
   if(const TSharedPtr<FJsonObject> Out=OKRulesEval(S,Got))OKRulesTakeExt(Candidate,*Out);}
  ApplyRulesEffects(Candidate,*Answer);
- if(CommitStore(MoveTemp(Candidate))){FlushRulesEffects();S.FreeTalkNotice=Answer->GetStringField(TEXT("notice"));}
+ const FString HerId=OKStreetStableId(S.Manifest.Characters[Her]);const auto Before=OKStreetViewRelation(S.Store,HerId,S.Manifest.TalkBudget);
+ if(CommitStore(MoveTemp(Candidate))){FlushRulesEffects();S.FreeTalkNotice=Answer->GetStringField(TEXT("notice"));
+  // What it did, in the box as a topic does: the box kept the last topic's "好感 50 → 55" while the gift had raised her
+  // to 74 (bug list 12). And she shows it (motions.rs event_reaction), not only the notice.
+  const auto After=OKStreetViewRelation(S.Store,HerId,S.Manifest.TalkBudget);
+  S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness);
+  PlayRulesReaction(Her,*Answer);
+  // And her words for it when no model speaks for her: the note asking the model to answer the gift was refused with no AI
+  // talk, so a gift taken was a gesture and "she accepted" without a word (攻略 R2 #12).
+  SayRulesLine(Her,*Answer,Answer->GetBoolField(TEXT("accepted"))?TEXT("gift accepted"):TEXT("gift declined"));}
  ModsHeroineEvent(TEXT("street.gift"),Her,[&](FJsonObject& P){P.SetStringField(TEXT("item"),ItemId);P.SetBoolField(TEXT("accepted"),Answer->GetBoolField(TEXT("accepted")));P.SetBoolField(TEXT("birthday"),BirthdayOf(Her,S.Store.CalendarDay));});
  RefreshUI();
 }
@@ -1030,6 +1048,8 @@ void AOKStreetSocialScene::BuildShopPanel(const TSharedRef<SVerticalBox>& Box){
  if(const FString Hint=PlaceHintHere();!Hint.IsEmpty())Panel->AddSlot().AutoHeight().Padding(2)[SNew(STextBlock).AutoWrapText(true).Text(FText::FromString(Hint))];
  // What he carries and what he can do with it here (OKStreetSocialBag.inl).
  if(S.Facility==INDEX_NONE){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_ShopBag);BuildBagRows(Panel);}
+ // What he posted and when it arrives; at the post office, what he can post and to whom (OKStreetSocialMail.inl).
+ if(S.Facility==INDEX_NONE)BuildMailRows(Panel);
  // His books: read one for an hour (reading.rs), alone; with her it is the reading activities.
  {TSet<FString> Seen;auto Books=SNew(SWrapBox).UseAllottedSize(true);
   for(const FString& Id:S.Store.Inventory)if(const auto* I=S.Catalog.Find(Id);I&&I->Tags.Contains(TEXT("book"))&&!Seen.Contains(Id)){Seen.Add(Id);
@@ -1092,7 +1112,9 @@ TSharedRef<SWidget> AOKStreetSocialScene::BuildMenuCard(const FString& Title,int
  TArray<const FOKStreetCatalogItem*> Items=ItemsHere(S.ShopPlace);
  Items.StableSort([&Rank](const FOKStreetCatalogItem& A,const FOKStreetCatalogItem& B){return Rank(A.Category)<Rank(B.Category);});
  auto List=SNew(SVerticalBox);FString Section;
- if(Items.ContainsByPredicate([](const FOKStreetCatalogItem* I){return I->Category==TEXT("clothes");}))AddWardrobeRows(List,Her);
+ if(Items.ContainsByPredicate([](const FOKStreetCatalogItem* I){return I->Category==TEXT("clothes")&&I->ClothesFor!=TEXT("him");}))AddWardrobeRows(List,Her);
+ // His own clothes (OKStreetSocialWardrobe.inl BuyForMe): what he has, wherever his kind of piece is sold.
+ if(Items.ContainsByPredicate([](const FOKStreetCatalogItem* I){return I->Category==TEXT("clothes")&&I->ClothesFor!=TEXT("her");}))AddWardrobeRows(List,0);
  for(const auto* Item:Items){
   if(Item->Category!=Section||List->NumSlots()==0){Section=Item->Category;
    const FString Key=TEXT("ui.economy.menu_section_")+Section;const FString Name=OKT(*Key);

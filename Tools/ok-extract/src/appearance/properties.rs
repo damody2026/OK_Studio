@@ -249,7 +249,7 @@ pub(crate) fn restyle(card:&[u8],donor:Option<&[u8]>,rgb:Option<[f32;3]>)->Resul
 /// stay what that part had. An outfit without bottoms is a one-piece (a mod's top the library cannot answer for included):
 /// bottoms given to her would not show over it (the game's rule), so that top becomes a plain T-shirt, and a top given to
 /// her alone comes with plain trousers. No game: the base library has the models, the card stays an OK card.
-pub(crate) fn dress(card:&[u8],pieces:&[(usize,usize,i32,Option<[f32;3]>)])->Result<Vec<u8>,String>{
+pub(crate) fn dress(card:&[u8],pieces:&[(usize,usize,i32,Option<[f32;3]>)],accessories:&[Accessory])->Result<Vec<u8>,String>{
  const PLAIN_TOP:(i32,[f32;3])=(38,[0.95,0.95,0.95]);const PLAIN_BOTTOM:(i32,[f32;3])=(3,[0.18,0.2,0.25]);
  let mut out=card.to_vec();
  for &(outfit,part,id,rgb) in pieces {out=put_on(&out,outfit,part,id,rgb)?;out=overlays_off(&out,outfit,part)?;}
@@ -261,11 +261,66 @@ pub(crate) fn dress(card:&[u8],pieces:&[(usize,usize,i32,Option<[f32;3]>)])->Res
   if given(0).is_some_and(|id|id!=0)&&given(1).is_none()&&bare{out=put_on(&out,outfit,1,PLAIN_BOTTOM.0,Some(PLAIN_BOTTOM.1))?;}
   // Her gloves and tights go with her top (爱丽丝's strapped pink sleeves and her pink body suit stayed on under the shop's dress).
   for part in [4,5] {if given(0).is_some_and(|id|id!=0)&&given(part).is_none(){out=put_on(&out,outfit,part,0,None)?;out=overlays_off(&out,outfit,part)?;}}
-  if given(0).is_some_and(|id|id!=0)||given(1).is_some_and(|id|id!=0){out=off_the_body(&out,outfit)?;}
+  let male=crate::card::parse_card_bytes(&out,outfit as i32).is_ok_and(|c|c.sex==0);
+  // Hers only: what hangs on his body is his own (the street's male card wears a shoulder bag, and it went with his shirt
+  // when he bought a T-shirt, the state plan's fourth cut, 2026-12-01). Her outfits are built of accessories, his are not.
+  if !male&&(given(0).is_some_and(|id|id!=0)||given(1).is_some_and(|id|id!=0)){out=off_the_body(&out,outfit)?;}
+  // A man has no bra or panties in the original game (its maker offers him top, bottom, gloves and shoes): the street's
+  // male card keeps a bra id (1) its own shirt hid (NotBra), and the tuxedo, the happi and the baseball shirt showed it.
+  if male{
+   let paths=list_paths(&out,outfit)?;for part in [2,3]{if paths.iter().any(|(p,v)|*p==format!("clothes.parts.{part}.id")&&v!="0"){out=put_on(&out,outfit,part,0,None)?;}}}
  }
+ // After the clothes: what a new top takes off her body (off_the_body) must not take what he just gave her to wear.
+ for a in accessories {out=wear(&out,a)?;}
  crate::tree_answers::with_plain_bundles(&out)
 }
-fn put_on(card:&[u8],outfit:usize,part:usize,id:i32,rgb:Option<[f32;3]>)->Result<Vec<u8>,String>{
+/// An accessory the street sells (ok-rules wardrobe.rs, the state plan's third cut 2026-12-01): an original-game list
+/// entry of the accessory categories (121..130), the bone it hangs on (`parent`: the list's own `Parent`, a_n_megane for
+/// glasses, a_n_headtop for the wedding veil) and its four colours (the model's `defColor01..04`, measured, or none: the
+/// slot's colours stay). Not the clothes' path: an accessory has no fixed part, it takes a slot of the twenty.
+#[derive(Clone)]pub(crate) struct Accessory{pub outfit:usize,pub category:i32,pub id:i32,pub parent:String,pub colors:Vec<[f32;4]>}
+/// Put `a` on her: what she wears on the same bone comes off (her own glasses under his glasses; her hat under the veil,
+/// in the twenty slots and in the MoreAccessories ones), and it takes the first of those slots or else the first empty one
+/// (type 120). Its position, rotation and scale start at the list's (zero, zero, one), as the maker does for a new item.
+fn wear(card:&[u8],a:&Accessory)->Result<Vec<u8>,String>{
+ const NONE:&str="120";
+ if !(121..=130).contains(&a.category){return Err(format!("{} 不是原作配件分類",a.category));}
+ let paths=list_paths(card,a.outfit)?;let at=|k:String|paths.iter().find(|(p,_)|*p==k).map(|(_,v)|v.trim_matches('"').to_string());
+ let (mut free,mut same)=(None,Vec::new());
+ for i in 0.. {let Some(kind)=at(format!("accessory.parts.{i}.type"))else{break};
+  if kind==NONE{if i<20{free.get_or_insert(i);}}else if at(format!("accessory.parts.{i}.parentKey")).unwrap_or_default()==a.parent{same.push((i,kind));}}
+ let mut out=card.to_vec();let mut edits:Vec<(String,J)>=Vec::new();
+ for(i,kind)in &same {if let Some(t)=super::targets().into_iter().find(|t|t.key==format!("accessory{i}_{kind}")){out=super::patch(&out,&t,None,a.outfit)?;}
+  edits.push((format!("accessory.parts.{i}.type"),json!(120)));}
+ let mut extra_same=Vec::new();
+ for(i,kind,parent)in super::extra::worn(&blocks_from_card(&out)?,a.outfit)? {
+  if parent!=a.parent{continue;}
+  let targets=super::extra::targets_for(&blocks_from_card(&out)?,a.outfit)?;let path=format!("parts.{i}.id");
+  if let Some(t)=targets.iter().find(|t|t.key==format!("accessory{i}_{kind}")).or_else(||targets.iter().find(|t|t.section=="accessory_extra"&&t.path==path)){out=super::patch(&out,t,None,a.outfit)?;extra_same.push(i);}}
+ if !edits.is_empty(){out=patch_paths(&out,a.outfit,&edits)?;}
+ let item=super::Item{key:String::new(),guid:String::new(),source:String::new(),entry:crate::list::ListEntry{category_no:a.category,id:a.id,parent:a.parent.clone(),..Default::default()}};
+ // Only the twenty have targets() (a card may carry more parts than that); with all twenty taken it goes in a
+ // MoreAccessories slot: the one her own piece on that bone left, or a new one at the end.
+ if let Some(slot)=same.iter().map(|s|s.0).find(|i|*i<20).or(free){
+  let t=super::targets().into_iter().find(|t|t.key==format!("accessory{slot}_{}",a.category)).ok_or("沒有這個配件欄")?;
+  out=super::patch(&out,&t,Some(&item),a.outfit)?;
+  // A slot holds type, id, parentKey, addMove, four colours, hideCategory and noShake; the rest of the old occupant's goes.
+  let mut edits:Vec<(String,J)>=vec![(format!("accessory.parts.{slot}.parentKey"),json!(a.parent)),
+   (format!("accessory.parts.{slot}.hideCategory"),json!(0)),(format!("accessory.parts.{slot}.noShake"),json!(false))];
+  for k in 0..6 {edits.push((format!("accessory.parts.{slot}.addMove.2.{k}"),if k%3==2{json!([1.0,1.0,1.0])}else{json!([0.0,0.0,0.0])}));}
+  for(c,rgba)in a.colors.iter().enumerate().take(4){edits.push((format!("accessory.parts.{slot}.color.{c}"),json!(rgba)));}
+  return patch_paths(&out,a.outfit,&edits);
+ }
+ let slot=match extra_same.first(){Some(i)=>*i,None=>{let mut blocks=blocks_from_card(&out)?;let n=super::extra::count(&blocks,a.outfit)?;super::extra::append(&mut blocks,a.outfit)?;out=super::write_blocks(&out,blocks)?;20+n}};
+ let targets=super::extra::targets_for(&blocks_from_card(&out)?,a.outfit)?;
+ let t=targets.iter().find(|t|t.key==format!("accessory{slot}_{}",a.category)).ok_or("沒有這個額外配件欄")?;
+ out=super::patch(&out,t,Some(&item),a.outfit)?;
+ let mut values:Vec<(String,String)>=vec![("parentKey".into(),a.parent.clone()),("hideCategory".into(),"0".into()),("noShake".into(),"false".into())];
+ for g in 0..2{for k in 0..3{for axis in ["x","y","z"]{values.push((format!("addMove{g}{k}{axis}"),if k==2{"1"}else{"0"}.into()));}}}
+ for(c,rgba)in a.colors.iter().enumerate().take(4){for(channel,v)in ["r","g","b","a"].iter().zip(rgba){values.push((format!("color{c}{channel}"),v.to_string()));}}
+ let mut blocks=blocks_from_card(&out)?;let kkex=blocks.get("KKEx").ok_or("缺少額外飾品資料")?.clone();
+ blocks.insert("KKEx".into(),super::extra::set(&kkex,slot,a.outfit,&values)?);super::write_blocks(&out,blocks)
+}fn put_on(card:&[u8],outfit:usize,part:usize,id:i32,rgb:Option<[f32;3]>)->Result<Vec<u8>,String>{
  let key=format!("clothes{part}");let t=super::targets().into_iter().find(|t|t.key==key).ok_or("沒有這個服裝部位")?;
  let item=(id!=0).then(||super::Item{key:String::new(),guid:String::new(),source:String::new(),entry:crate::list::ListEntry{category_no:t.category,id,..Default::default()}});
  let out=super::patch(card,&t,item.as_ref(),outfit)?;
@@ -402,7 +457,7 @@ pub(crate) fn list_paths(original:&[u8],outfit:usize)->Result<Vec<(String,String
  #[test]fn dress_puts_the_shops_clothes_on_her_without_the_game(){
   let path=crate::repo_root().join("Content/CharacterCards/StreetHeroines/alice.png").to_string_lossy().into_owned();if !Path::new(&path).exists(){return;}
   let card=crate::gamefs::read(path).unwrap();
-  let out=dress(&card,&[(0,0,56,Some([0.2,0.4,0.8])),(0,1,0,None),(0,7,11,None),(0,8,11,None),(3,2,8,None)]).unwrap();
+  let out=dress(&card,&[(0,0,56,Some([0.2,0.4,0.8])),(0,1,0,None),(0,7,11,None),(0,8,11,None),(3,2,8,None)],&[]).unwrap();
   let (got,mine)=(list_paths(&out,0).unwrap(),list_paths(&card,0).unwrap());
   let at=|l:&[(String,String)],k:&str|l.iter().find(|(p,_)|p==k).map(|(_,v)|v.clone());
   assert_eq!(at(&got,"clothes.parts.0.id").as_deref(),Some("56"));assert_eq!(at(&got,"clothes.parts.1.id").as_deref(),Some("0"));assert_eq!(at(&got,"clothes.parts.8.id").as_deref(),Some("11"));
@@ -427,11 +482,11 @@ pub(crate) fn list_paths(original:&[u8],outfit:usize)->Result<Vec<(String,String
  #[test]fn dress_takes_off_what_she_wears_as_accessories(){
   let dir=crate::repo_root().join("Content/CharacterCards/StreetHeroines").to_string_lossy().into_owned();if !Path::new(&dir).exists(){return;}
   let stays=|parent:&str|super::KEEPS.iter().any(|k|parent.starts_with(k));
-  for path in fs::read_dir(dir).unwrap().flatten().map(|e|e.path()).filter(|p|p.extension().is_some_and(|e|e=="png")){let card=crate::gamefs::read(path.to_str().unwrap()).unwrap();let mine=list_paths(&card,0).unwrap();let got=list_paths(&dress(&card,&[(0,0,55,None),(0,1,0,None)]).unwrap(),0).unwrap();
+  for path in fs::read_dir(dir).unwrap().flatten().map(|e|e.path()).filter(|p|p.extension().is_some_and(|e|e=="png")){let card=crate::gamefs::read(path.to_str().unwrap()).unwrap();let mine=list_paths(&card,0).unwrap();let got=list_paths(&dress(&card,&[(0,0,55,None),(0,1,0,None)],&[]).unwrap(),0).unwrap();
    let at=|l:&[(String,String)],k:&str|l.iter().find(|(p,_)|p==k).map(|(_,v)|v.trim_matches('"').to_string()).unwrap_or_default();
    for i in 0..20 {let k=format!("accessory.parts.{i}.type");let parent=at(&mine,&format!("accessory.parts.{i}.parentKey"));if at(&mine,&k)=="120"||at(&mine,&k).is_empty(){continue;}
     assert_eq!(at(&got,&k)=="120",!stays(&parent),"{k} {parent}");}
-   let dressed=dress(&card,&[(0,0,55,None),(0,1,0,None)]).unwrap();
+   let dressed=dress(&card,&[(0,0,55,None),(0,1,0,None)],&[]).unwrap();
    // The extra (MoreAccessories) slots follow the same rule as the twenty: both are asked of super::KEEPS, so
    // this cannot drift from what dress() does. Spelling a narrower list here once said a mouth accessory had
    // "stayed on" when keeping it is correct — a change of clothes does not take the things off her face.
@@ -439,6 +494,58 @@ pub(crate) fn list_paths(original:&[u8],outfit:usize)->Result<Vec<(String,String
    let parsed=crate::card::parse_card_bytes(&dressed,0).unwrap();assert!(!parsed.clothes_masks.keys().any(|k|k.0==0),"the masks painted for her old top go with it");
    assert_eq!(at(&got,"clothes.parts.4.id"),"0","her gloves go with her top");assert_eq!(at(&got,"clothes.parts.5.id"),"0","her tights too");
    for c in 1..3 {assert_eq!(at(&got,&format!("clothes.parts.0.colorInfo.{c}.baseColor.1")).parse::<f32>().unwrap(),1.,"the dress's own colour area {c}");}}
+ }
+ #[test]fn dress_puts_glasses_and_the_veil_on_her_and_takes_hers_off_that_bone(){
+  let dir=crate::repo_root().join("Content/CharacterCards/StreetHeroines").to_string_lossy().into_owned();if !Path::new(&dir).exists(){return;}
+  if std::env::var_os("OK_BASE_LIBRARY").is_none(){std::env::set_var("OK_BASE_LIBRARY",Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/IndependentResources/base_v1"));}
+  let glasses=Accessory{outfit:0,category:123,id:1,parent:"a_n_megane".into(),colors:vec![[0.1,0.1,0.1,1.0]]};
+  let veil=Accessory{outfit:0,category:122,id:79,parent:"a_n_headtop".into(),colors:Vec::new()};
+  let at=|l:&[(String,String)],k:&str|l.iter().find(|(p,_)|p==k).map(|(_,v)|v.trim_matches('"').to_string()).unwrap_or_default();
+  for path in fs::read_dir(dir).unwrap().flatten().map(|e|e.path()).filter(|p|p.extension().is_some_and(|e|e=="png")){
+   let card=crate::gamefs::read(path.to_str().unwrap()).unwrap();let mine=list_paths(&card,0).unwrap();
+   let out=dress(&card,&[],&[glasses.clone(),veil.clone()]).unwrap();let got=list_paths(&out,0).unwrap();
+   for(a,name)in [(&glasses,"glasses"),(&veil,"veil")]{
+    // Exactly one slot on that bone holds it, in the twenty or (all twenty taken) a MoreAccessories one; nothing else of
+    // hers stays on that bone.
+    let twenty:Vec<usize>=(0..20).filter(|i|at(&got,&format!("accessory.parts.{i}.type"))!="120"&&at(&got,&format!("accessory.parts.{i}.parentKey"))==a.parent).collect();
+    let extra:Vec<_>=super::super::extra::worn(&blocks_from_card(&out).unwrap(),0).unwrap().into_iter().filter(|(_,_,p)|*p==a.parent).collect();
+    assert_eq!(twenty.len()+extra.len(),1,"{path:?}: one thing on {name}'s bone ({twenty:?} {extra:?})");
+    if let Some(&s)=twenty.first(){
+     assert_eq!((at(&got,&format!("accessory.parts.{s}.type")),at(&got,&format!("accessory.parts.{s}.id"))),(a.category.to_string(),a.id.to_string()),"{path:?}: it is the {name}");
+     assert_eq!(at(&got,&format!("accessory.parts.{s}.addMove.2.2.0")).parse::<f32>().unwrap(),1.0,"{path:?}: {name} at its own size");
+     if let Some(c)=a.colors.first(){assert!((at(&got,&format!("accessory.parts.{s}.color.0.0")).parse::<f32>().unwrap()-c[0]).abs()<1e-4);}}
+    else{eprintln!("{path:?}: {name} in extra slot {}",extra[0].0);assert_eq!(extra[0].1,a.category.to_string());}}
+   // What hangs elsewhere is hers as it was: her body, face, hair and clothes untouched.
+   for(k,v)in &mine {if !k.starts_with("accessory."){assert_eq!(at(&got,k),v.trim_matches('"'),"{path:?} {k}");}}
+   let tmp=std::env::temp_dir().join(format!("ok-acc-{}.png",std::process::id()));fs::write(&tmp,&out).unwrap();
+   let opened=crate::oklib::open_test_card(&tmp,0);let _=fs::remove_file(&tmp);let s=opened.unwrap();
+   let names:Vec<_>=s.parts.iter().filter(|p|p.role.starts_with("acc")).map(|p|p.name.clone()).collect();
+   eprintln!("{path:?} accessories {names:?}");
+   assert!(names.iter().any(|n|n=="o_glasses_typeD_00"),"{path:?}: the glasses (123/1 ウェリントン, mesh o_glasses_typeD_00) show");assert!(names.iter().any(|n|n.contains("weddingveil")),"{path:?}: the veil shows");}
+ }
+ /// His own clothes (catalog.json `clothes.for` him or both, the state plan's fourth cut) on the street's male card: each
+ /// piece opens and its top or bottom shows. The original game's men's pieces are in the same lists as hers.
+ #[test]fn his_clothes_open_on_the_male_card(){
+  let male=crate::repo_root().join("output/StreetSocialAPNG/Male01.png");if !male.exists(){return;}
+  if std::env::var_os("OK_BASE_LIBRARY").is_none(){std::env::set_var("OK_BASE_LIBRARY",Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/IndependentResources/base_v1"));}
+  let catalog:J=serde_json::from_slice(&fs::read(crate::repo_root().join("Content/IndependentResources/StreetSocialData/catalog.json")).unwrap()).unwrap();
+  let bytes=crate::gamefs::read(male.to_str().unwrap()).unwrap();let roles=["top","bot"];let mut failed=Vec::new();let mut count=0;
+  // What he wears on his body of his own (his shoulder bag) stays on with every piece.
+  let own:Vec<String>=crate::oklib::open_test_card(&male,0).unwrap().parts.iter().filter(|p|p.role.starts_with("acc")).map(|p|p.name.clone()).collect();
+  eprintln!("his own accessories {own:?}");assert!(!own.is_empty(),"the street's male card wears a shoulder bag");
+  for item in catalog["items"].as_array().unwrap(){
+   let wear=&item["clothes"];if !matches!(wear["for"].as_str(),Some("him"|"both")){continue;}
+   let pieces:Vec<_>=wear["parts"].as_array().unwrap().iter().map(|p|(0usize,p[0].as_u64().unwrap() as usize,p[1].as_i64().unwrap() as i32,None)).collect();
+   let accessories:Vec<_>=wear["accessories"].as_array().into_iter().flatten().map(|a|Accessory{outfit:0,category:a["category"].as_i64().unwrap() as i32,id:a["id"].as_i64().unwrap() as i32,parent:a["parent"].as_str().unwrap().into(),colors:Vec::new()}).collect();
+   let tmp=std::env::temp_dir().join(format!("ok-his-{}.png",std::process::id()));fs::write(&tmp,dress(&bytes,&pieces,&accessories).unwrap()).unwrap();count+=1;
+   let s=crate::oklib::open_test_card(&tmp,0);let _=fs::remove_file(&tmp);
+   match s {Ok(s)=>{let on:Vec<_>=s.parts.iter().filter(|p|p.role.starts_with("clothes")||p.role.starts_with("acc")).map(|p|format!("{}:{}",p.role,p.name)).collect();eprintln!("his {} {on:?}",item["id"]);
+     for &(_,part,_,_) in &pieces {if part<2&&!on.iter().any(|r|r.starts_with(&format!("clothes_{}:",roles[part]))){failed.push(format!("{}: part {part} not shown",item["id"]));}}
+     if !pieces.is_empty()&&on.iter().any(|r|r.starts_with("clothes_bra:")||r.starts_with("clothes_shorts:")){failed.push(format!("{}: a bra or panties on him",item["id"]));}
+     if !accessories.is_empty()&&!on.iter().any(|r|r.contains("glasses")){failed.push(format!("{}: glasses not shown",item["id"]));}
+     for name in &own {if !on.iter().any(|r|r.ends_with(&format!(":{name}"))){failed.push(format!("{}: his own {name} came off",item["id"]));}}}
+    Err(e)=>failed.push(format!("{}: {e}",item["id"]))}}
+  eprintln!("his pieces opened {count}");assert!(count>0);assert!(failed.is_empty(),"{failed:#?}");
  }
  /// Every piece the street sells opens and shows on every heroine (the base library has it). Run by hand after changing the stock.
  #[test]#[ignore="opens one card for each piece of catalog.json's clothes on each heroine, ten minutes"]fn every_clothes_item_opens(){
@@ -450,13 +557,17 @@ pub(crate) fn list_paths(original:&[u8],outfit:usize)->Result<Vec<(String,String
    let bytes=crate::gamefs::read(card.to_str().unwrap()).unwrap();let mut seen=std::collections::BTreeSet::new();
    for item in catalog["items"].as_array().unwrap() {
     if item["category"]!="clothes"{continue;}
-    let wear=&item["clothes"];let outfit=wear["outfit"].as_i64().unwrap_or(-1).max(0) as usize;if !seen.insert(wear["parts"].to_string()){continue;}
+    let wear=&item["clothes"];let outfit=wear["outfit"].as_i64().unwrap_or(-1).max(0) as usize;if !seen.insert(format!("{}{}",wear["parts"],wear["accessories"])){continue;}
     let pieces:Vec<_>=wear["parts"].as_array().unwrap().iter().map(|p|(outfit,p[0].as_u64().unwrap() as usize,p[1].as_i64().unwrap() as i32,None)).collect();
-    let tmp=std::env::temp_dir().join(format!("ok-stock-{}.png",std::process::id()));fs::write(&tmp,dress(&bytes,&pieces).unwrap()).unwrap();count+=1;
+    let accessories:Vec<_>=wear["accessories"].as_array().into_iter().flatten().map(|a|Accessory{outfit,category:a["category"].as_i64().unwrap() as i32,id:a["id"].as_i64().unwrap() as i32,parent:a["parent"].as_str().unwrap().into(),
+     colors:a["colors"].as_array().into_iter().flatten().map(|c|{let v:Vec<f32>=c.as_array().unwrap().iter().map(|x|x.as_f64().unwrap() as f32).collect();[v[0],v[1],v[2],v[3]]}).collect()}).collect();
+    let tmp=std::env::temp_dir().join(format!("ok-stock-{}.png",std::process::id()));fs::write(&tmp,dress(&bytes,&pieces,&accessories).unwrap()).unwrap();count+=1;
     let at=format!("{} on {}",item["id"],card.display());
     match crate::oklib::open_test_card(&tmp,outfit as i32){
      Ok(s)=>{let on:std::collections::BTreeSet<_>=s.parts.iter().filter(|p|p.role.starts_with("clothes")).map(|p|format!("{}:{}",p.role,p.name)).collect();eprintln!("stock {at} {on:?}");
-      for &(_,part,id,_) in &pieces {if id!=0&&part!=3&&!on.iter().any(|r|r.starts_with(&format!("clothes_{}:",roles[part]))){failed.push(format!("{at}: part {part} not shown"));}}}
+      for &(_,part,id,_) in &pieces {if id!=0&&part!=3&&!on.iter().any(|r|r.starts_with(&format!("clothes_{}:",roles[part]))){failed.push(format!("{at}: part {part} not shown"));}}
+      // An accessory's showing is checked by name in dress_puts_glasses_and_the_veil_on_her...; here it only has to open.
+      if !accessories.is_empty(){eprintln!("stock {at} accessories {:?}",s.parts.iter().filter(|p|p.role.starts_with("acc")).map(|p|&p.name).collect::<Vec<_>>());}}
      Err(e)=>failed.push(format!("{at}: {e}"))}
     let _=fs::remove_file(&tmp);
    }

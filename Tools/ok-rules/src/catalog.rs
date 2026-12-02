@@ -300,6 +300,11 @@ pub fn checkout_lean(profile: &Value, cash: i64, total: i32, treat_balance: i32,
     ("split", 0.4)
 }
 
+/// A word of her gift_likes / gift_dislikes names this item: its id, one of its tags, or a word of its name.
+pub fn gift_word_fits(word: &str, item: &Item) -> bool {
+    word == item.id || item.tags.iter().any(|t| t == word) || (!word.is_empty() && item.name.contains(word))
+}
+
 /// A gift: taste match x price for the relationship. Above 0.5 she gladly accepts; below 0 she declines.
 pub fn gift_score(profile: &Value, item: &Item, price: i32, stage: &str, greed: f32) -> f32 {
     let taste = taste_of(profile, item, "", "");
@@ -309,7 +314,7 @@ pub fn gift_score(profile: &Value, item: &Item, price: i32, stage: &str, greed: 
     // dessert for dinner). Ids, tags or words of the name. Every profile liked the same pearl milk and latte and nothing
     // else matched, so a chocolate and a novel moved all ten the same (round 14).
     if let Some(t) = profile.get("tastes") {
-        let has = |field: &str| strings(t, field).iter().any(|s| *s == item.id || item.tags.contains(s) || (!s.is_empty() && item.name.contains(s.as_str())));
+        let has = |field: &str| strings(t, field).iter().any(|s| gift_word_fits(s, item));
         if has("gift_dislikes") {
             score -= 0.6;
         } else if has("gift_likes") {
@@ -376,6 +381,45 @@ mod tests {
         let (a, b, c) = (gift_score(&plain, &choc, 5, "friend", 0.0), gift_score(&sweet_tooth, &choc, 5, "friend", 0.0), gift_score(&no_sweets, &choc, 5, "friend", 0.0));
         assert!(b > a && a > c, "liked {b} > plain {a} > disliked {c}");
         assert!(c < 0.0, "a chocolate to one who does not want sweets leans to decline: {c}");
+    }
+
+    /// Every word of every heroine's gift_likes and gift_dislikes names at least one thing that can be given, by the
+    /// same rule gift_score uses. filling, fortune, healthy and alcohol matched nothing giftable, and the bookstore's
+    /// 小說 carried only "gift", so a novel to 安可 (novel, book) scored 0.30 instead of 0.70 (2026-12-02 playthrough,
+    /// bug list 8). The giftable:false things (clothes, meals, drinks) are left out: they are never given. And it must be
+    /// on sale all year: "filling" first matched only the September mooncakes, so for eleven months 惠惠's taste was
+    /// still unreachable (coordinator 2026-12-02: add a year-round one).
+    #[test]
+    fn every_gift_taste_names_something_she_can_be_given() {
+        let c = Tuning::builtin().catalog;
+        let giftable: Vec<&Item> = c.items.iter().filter(|i| i.giftable && i.season.is_empty()).collect();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/IndependentResources/StreetSocialData/Profiles");
+        let mut checked = 0;
+        let mut missing = Vec::new();
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let p: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let Some(t) = p.get("tastes") else { continue };
+            for field in ["gift_likes", "gift_dislikes"] {
+                for word in strings(t, field) {
+                    checked += 1;
+                    if !giftable.iter().any(|i| gift_word_fits(&word, i)) {
+                        missing.push(format!("{} {field} {word}", path.file_name().unwrap().to_string_lossy()));
+                    }
+                }
+            }
+        }
+        assert!(checked >= 20, "the profiles were read: {checked} words");
+        assert!(missing.is_empty(), "taste words no giftable thing answers to (tag the catalogue or change the word):\n{}", missing.join("\n"));
+        let novel = c.items.iter().find(|i| i.id == "bk_novel").unwrap();
+        assert!(gift_word_fits("novel", novel) && gift_word_fits("book", novel), "the bookstore's plain 小說 is a novel and a book");
+        // The case played: 安可 (gift_likes novel, book) given the plain 小說 as a stranger, ¥60.
+        let anke: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("apng-7b700a6420cf8c9ae5d80eed6e9a7b4e0d6db1cb2cf7daa3fb64716b4e880575.json")).unwrap()).unwrap();
+        let s = gift_score(&anke, novel, 60, "stranger", 0.0);
+        assert!(s >= 0.69, "a novel to 安可 scores as one she likes: {s:.2} (0.30 before)");
     }
 
     #[test]

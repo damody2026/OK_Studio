@@ -230,6 +230,11 @@ C:\portable\OpenKoikatsu\Tools\lua\lua.exe C:\portable\OpenKoikatsu\Tools\ok_car
 ### 嚴格 verify：193 張裡 3 張開不了，是既有的錄製面缺口（不是這次 mod 造成的）
 
 `verify: 193 cards, 3 failed, 208 outfits lack items (44 severe)`。空槽那 208 筆與上面同源（mod 沒裝）。
+
+> **2026-11-30 更正**：上面那句「與上面同源」原本是推論。實際逐張查過的只有 **44 條 severe 裡的 2 條**：
+> `鳴潮 泱泱` 的原作卡自己寫著 `99999999`（Sideloader 存檔時解析不到的佔位 id），`KK_103523` 的
+> `hair cat=101 id=500` 在卡的 UAR 表裡根本沒有條目（那張卡只有 3 條 ClothesBot）。**這 2 條確定不是我們的 bug；
+> 另外 42 條沒有逐條查過**，不能當成都已經解釋。
 3 張失敗的是真 bug，而且**三張都踩同一件事**：
 
 | 卡 | 開不了的服裝 | 問的問題 | 那個 bundle 由幾個 archive 提供 |

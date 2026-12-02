@@ -23,10 +23,11 @@ macro_rules! tables {
             include_str!(concat!("../../../Content/IndependentResources/StreetSocialData/Localization/", $lang, "/ui_text.toml")),
             include_str!(concat!("../../../Content/IndependentResources/StreetSocialData/Localization/", $lang, "/mind_text.toml")),
             include_str!(concat!("../../../Content/IndependentResources/StreetSocialData/Localization/", $lang, "/names.toml")),
+            include_str!(concat!("../../../Content/IndependentResources/StreetSocialData/Localization/", $lang, "/street_lines.toml")),
         ])
     };
 }
-const BUILTIN: [(&str, [&str; 6]); 3] = [tables!("zh-TW"), tables!("zh-CN"), tables!("en")];
+const BUILTIN: [(&str, [&str; 7]); 3] = [tables!("zh-TW"), tables!("zh-CN"), tables!("en")];
 
 /// The language a request asks for (an unknown or missing one is zh-TW).
 pub fn lang(r: &Value) -> &str {

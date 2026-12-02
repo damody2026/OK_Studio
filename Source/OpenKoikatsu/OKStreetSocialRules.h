@@ -117,6 +117,9 @@ struct FOKStreetChoice {
 
 struct FOKStreetNode {
  FString Id, Personality, Category, TextJp, TextZh, Source,FacialExpression;
+ // A line of ours (rules/street_lines.toml): its words are the text table's (Localization/<lang>/street_lines.toml),
+ // put in TextZh in the player's language (OKStreetFillOwnLines).
+ FString TextKey;
  TArray<FString> Conditions;
  float Priority = 0.f;
  bool Once = false;
@@ -658,6 +661,8 @@ struct FOKStreetTalkCandidateSample {
  bool Stale = false;
  bool Female = false;
  bool LineOfSightClear = false;
+ // On her way somewhere (a commute, not standing, held or talking): she can be called to stop (OKStreetCallTarget).
+ bool Walking = false;
  FVector Offset = FVector::ZeroVector;
 };
 
@@ -689,6 +694,81 @@ inline bool OKStreetTalkCandidateEligible(const FOKStreetTalkCandidateSample& Sa
   && Sample.ActionsReady
   && Sample.DistanceCm < OKStreetTalkRangeCm
   && Sample.LineOfSightClear;
+}
+
+// Calling out to a girl walking past, beyond talk range: within this she hears him and stops (攻略 R2 #15: walking girls
+// could not be stopped at all, E said only the controls line while she walked on to 20 m). The line of sight to her is
+// traced this far too (OKStreetMakeTalkSample).
+inline constexpr float OKStreetCallRangeCm = 800.f;
+
+// E found nobody to talk to: the walking girl he can call to stop (nearest first), else INDEX_NONE. She must be one he
+// sees (on his floor, nothing between them), on her way somewhere, and drawn and ready like a talk candidate.
+inline int32 OKStreetCallTarget(const TArray<FOKStreetTalkCandidateSample>& Samples) {
+ int32 Best = INDEX_NONE;
+ float BestDistance = OKStreetCallRangeCm;
+ for (const FOKStreetTalkCandidateSample& Sample : Samples) {
+  if (!Sample.Walking || Sample.DistanceCm >= BestDistance) continue;
+  FOKStreetTalkCandidateSample Near = Sample;
+  Near.DistanceCm = 0.f; // all but the distance as for talking: the same girl, drawn, ready, nothing in between
+  if (!OKStreetTalkCandidateEligible(Near)) continue;
+  BestDistance = Sample.DistanceCm;
+  Best = Sample.Slot;
+ }
+ return Best;
+}
+
+// What E does while she walks with him (a companion walk): they stop and talk (the topic panel; it works without the AI
+// talk), and the walk goes on when the talk ends. It did nothing: with no AI talk he could not say a word to her, the
+// silence rule sent her away at the place they walked to (攻略 R2 #40). INDEX_NONE: E means nothing now.
+inline int32 OKStreetCompanionTalkSlot(int32 Companion, int32 Target, bool Paused, bool Napping, bool Busy) {
+ if (Companion == INDEX_NONE || Target != INDEX_NONE || Paused || Napping || Busy) return INDEX_NONE;
+ return Companion;
+}
+
+// Whether one person sees another (a heroine sees him; a girl sees the one he confesses to): within range on the
+// ground, on the same floor, not asleep, and on the same side of the walls: in the same place, when the place has rooms
+// nothing stands between them at chest or head height (the trace); in different places, both out in the open.
+// Taken from SeesHim (R16-21, the restaurant walls) so the confession's "people around her" sees walls too (攻略 R2 #39:
+// 貞德·Alter in the cafe next door, 11 m away through the wall, kept 雷電 from answering in the drink shop).
+struct FOKStreetSightFacts {
+ float Distance2D = 0.f;
+ float HeightGap = 0.f;
+ bool Asleep = false;
+ bool SamePlace = false;
+ bool PlaceHasRooms = false; // the place they share has inside walls (one building is not one room)
+ bool TraceClear = false;    // nothing between them at chest or head height (only looked at when it matters)
+ bool AIndoors = false;
+ bool BIndoors = false;
+};
+inline bool OKStreetCanSee(const FOKStreetSightFacts& F, float RangeCm) {
+ if (F.Distance2D >= RangeCm || F.HeightGap >= 150.f || F.Asleep) return false;
+ if (F.SamePlace) return !F.PlaceHasRooms || F.TraceClear;
+ return !F.AIndoors && !F.BIndoors;
+}
+// Within this of her someone she can see makes it "people around" for a shy confession (the old 10 m, now with walls).
+inline constexpr float OKStreetOnlookerRangeCm = 1000.f;
+
+// Whether the street says her words for an event itself (a rules answer's "line": refused to be closer, a gift taken or
+// turned down, his friend now, an invitation refused): when no model speaks for her (no AI talk), to him face to face, and
+// not over a reply still being written. With AI talk the model says it in her next turn (攻略 R2 #5, #12, #22).
+inline bool OKStreetSaysRulesLine(bool HasLine, bool TalkingWithHim, bool AiTalk, bool ReplyPending) {
+ return HasLine && TalkingWithHim && !AiTalk && !ReplyPending;
+}
+
+// What his silence in a talk does this tick (TickFreeTalkLive): the silence clock runs (Counts), every 30 s of it costs
+// 1 favor (Penalty), she speaks up herself (Nudge), and after the third penalty she says goodbye and leaves (Leave). All
+// four hold while she is busy or the scene is not a lull (Waiting), and with no AI talk (-NoCloud, no key): nothing he
+// says reaches her, so the silence is not his doing (攻略 R2 #16: -1 "he kept silent" after three topics and a refused
+// photo; #40: the walk ended by it). Silent: seconds since he last spoke, Scale: the test's time scale.
+struct FOKStreetSilenceStep { bool Counts = false; bool Penalty = false; bool Nudge = false; bool Leave = false; };
+inline FOKStreetSilenceStep OKStreetSilenceStep(bool Waiting, bool AiTalk, double Silent, double Scale, int32 Penalties, bool LeavePending, bool NudgeDue) {
+ FOKStreetSilenceStep Step;
+ if (Waiting || !AiTalk) return Step;
+ Step.Counts = true;
+ if (LeavePending) { Step.Leave = true; return Step; }
+ Step.Penalty = Silent >= 30.0 * Scale * (Penalties + 1);
+ Step.Nudge = NudgeDue;
+ return Step;
 }
 
 // Distance-only compatibility helper. Equal distance keeps the earlier sample.
@@ -772,6 +852,23 @@ inline int32 OKStreetSelectTalkCandidateByView(const TArray<FOKStreetTalkCandida
  TArray<int32> Ordered;
  OKStreetOrderTalkCandidateSlots(Samples, ViewHorizontalUnit, Ordered);
  return Ordered.IsEmpty() ? INDEX_NONE : Ordered[0];
+}
+
+// E refused: the girl in reach who lacks only her actions (OKCrowdRuntimeScene installs every girl's actions at once,
+// after the whole cast is loaded and its GPU bank uploaded), nearest first; INDEX_NONE when none. The street then says
+// so instead of the controls line: E was pressed beside her and nothing told him why (bug list 17, 12-02).
+inline int32 OKStreetTalkWaitingOnActions(const TArray<FOKStreetTalkCandidateSample>& Samples) {
+ int32 Best = INDEX_NONE;
+ float BestDistance = OKStreetTalkRangeCm;
+ for (const FOKStreetTalkCandidateSample& Sample : Samples) {
+  if (Sample.ActionsReady || Sample.DistanceCm >= BestDistance) continue;
+  FOKStreetTalkCandidateSample Ready = Sample;
+  Ready.ActionsReady = true;
+  if (!OKStreetTalkCandidateEligible(Ready)) continue;
+  BestDistance = Sample.DistanceCm;
+  Best = Sample.Slot;
+ }
+ return Best;
 }
 
 inline FString OKStreetTalkCandidateHint(const FString& Name, int32 EligibleCount) {
@@ -1097,12 +1194,11 @@ inline void OKStreetAttachBranches(const TSharedPtr<FJsonObject>& Root, FOKStree
  }
 }
 
-inline FOKStreetCatalogue OKStreetParseCatalogue(const FString& Json, const FString& CatalogueFile) {
- FOKStreetCatalogue Catalogue;
- TSharedPtr<FJsonObject> Root;
- if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Root) || !Root) { Catalogue.Error = TEXT("catalogue_json_invalid"); return Catalogue; }
+// The nodes and branches of a catalogue's JSON, added to Catalogue (its own, or more lines into one already read: a
+// branch's members are found among all of them).
+inline void OKStreetParseCatalogueInto(const TSharedPtr<FJsonObject>& Root, FOKStreetCatalogue& Catalogue) {
  const TArray<TSharedPtr<FJsonValue>>* Nodes = nullptr;
- if (!Root->TryGetArrayField(TEXT("nodes"), Nodes) || !Nodes) { Catalogue.Error = TEXT("catalogue_nodes_missing"); return Catalogue; }
+ if (!Root.IsValid() || !Root->TryGetArrayField(TEXT("nodes"), Nodes) || !Nodes) { Catalogue.Error = TEXT("catalogue_nodes_missing"); return; }
  for (int32 Index = 0; Index < Nodes->Num(); ++Index) {
   const TSharedPtr<FJsonObject> Object = (*Nodes)[Index].IsValid() ? (*Nodes)[Index]->AsObject() : nullptr;
   if (!Object) { OKStreetWarn(Catalogue, FString::Printf(TEXT("node_%d_not_object"), Index)); continue; }
@@ -1135,6 +1231,7 @@ inline FOKStreetCatalogue OKStreetParseCatalogue(const FString& Json, const FStr
   if (Object->TryGetArrayField(TEXT("branch_ids"), BranchIds) && BranchIds) for (const TSharedPtr<FJsonValue>& BranchId : *BranchIds) { FString Text; if (BranchId.IsValid() && BranchId->TryGetString(Text) && !Text.IsEmpty()) Node.BranchIds.Add(Text); }
   Object->TryGetStringField(TEXT("text_jp"), Node.TextJp);
   Object->TryGetStringField(TEXT("text_zh"), Node.TextZh);
+  Object->TryGetStringField(TEXT("text_key"), Node.TextKey);
   const TSharedPtr<FJsonObject>* Condition = nullptr;
   if (!Object->TryGetObjectField(TEXT("conditions"), Condition) || !OKStreetAppendConditionObject(Condition && Condition->IsValid() ? *Condition : nullptr, Node.Conditions, Node.ConditionId, Node.GameSpeakFilter, Node.StreetSupport, Error)) { OKStreetWarn(Catalogue, Error + TEXT(":") + Node.Id); continue; }
   const FString StageName = OKStreetStageName(Node.StageIndex);
@@ -1168,7 +1265,33 @@ inline FOKStreetCatalogue OKStreetParseCatalogue(const FString& Json, const FStr
   Catalogue.ByPersonality.FindOrAdd(Catalogue.Nodes[Stored].Personality).Add(Stored);
  }
  OKStreetAttachBranches(Root, Catalogue);
+}
+
+inline FOKStreetCatalogue OKStreetParseCatalogue(const FString& Json, const FString& CatalogueFile) {
+ FOKStreetCatalogue Catalogue;
+ TSharedPtr<FJsonObject> Root;
+ if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Root) || !Root) { Catalogue.Error = TEXT("catalogue_json_invalid"); return Catalogue; }
+ OKStreetParseCatalogueInto(Root, Catalogue);
  return Catalogue;
+}
+
+// What one heroine said last: her line (previous_node) and her topic question (last_branch), which the rules do not
+// pick for her again at once (talk.rs topic). One pair per heroine, by her stable id: one pair for the whole scene took
+// what one girl had just said away from the next girl's choice (攻略 R2 #10, cut 11: 三月七 asked k17, and 安可, who
+// had never asked it, was left with k14 alone).
+struct FOKStreetSaidLast { FString Node, Branch; };
+using FOKStreetSaidLastMap = TMap<FString, FOKStreetSaidLast>;
+inline const FString& OKStreetSaidKey(const FString& Who) { return Who; }
+inline FOKStreetSaidLast OKStreetSaidLastOf(const FOKStreetSaidLastMap& Said, const FString& Who) {
+ const FOKStreetSaidLast* Hers = Said.Find(OKStreetSaidKey(Who));
+ return Hers ? *Hers : FOKStreetSaidLast();
+}
+// Hers to write: the question when it is chosen, the line when it is finished.
+inline FOKStreetSaidLast& OKStreetSaidBy(FOKStreetSaidLastMap& Said, const FString& Who) { return Said.FindOrAdd(OKStreetSaidKey(Who)); }
+inline void OKStreetPutSaidLast(FJsonObject& Request, const FOKStreetSaidLastMap& Said, const FString& Who) {
+ const FOKStreetSaidLast Hers = OKStreetSaidLastOf(Said, Who);
+ Request.SetStringField(TEXT("previous_node"), Hers.Node);
+ Request.SetStringField(TEXT("last_branch"), Hers.Branch);
 }
 
 inline FOKStreetRelation OKStreetViewRelation(const FOKStreetStore& Store, const FString& StableId, int32 Budget) {
@@ -2572,6 +2695,17 @@ inline void OKStreetCheckTalkCandidateEligibility(TArray<FString>& Failures) {
  Waiting.Add(Unready);
  Waiting.Add(Sample(2, 200.f, true));
  OKStreetExpect(Failures, !OKStreetTalkCandidateEligible(Unready) && OKStreetSelectTalkCandidate(Waiting) == 2, TEXT("an actions-unready NPC is not the E target"));
+ OKStreetExpect(Failures, OKStreetTalkWaitingOnActions(Waiting) == 1, TEXT("E refused beside a girl whose actions are not installed names her"));
+ TArray<FOKStreetTalkCandidateSample> AllReady;
+ AllReady.Add(Sample(2, 200.f, true));
+ OKStreetExpect(Failures, OKStreetTalkWaitingOnActions(AllReady) == INDEX_NONE, TEXT("nobody waits on actions when every girl in reach is ready"));
+ FOKStreetTalkCandidateSample UnreadyFar = Unready;
+ UnreadyFar.DistanceCm = OKStreetTalkRangeCm + 10.f;
+ FOKStreetTalkCandidateSample UnreadyBlocked = Unready;
+ UnreadyBlocked.LineOfSightClear = false;
+ FOKStreetTalkCandidateSample UnreadyLoading = Unready;
+ UnreadyLoading.Ready = false;
+ OKStreetExpect(Failures, OKStreetTalkWaitingOnActions({UnreadyFar}) == INDEX_NONE && OKStreetTalkWaitingOnActions({UnreadyBlocked}) == INDEX_NONE && OKStreetTalkWaitingOnActions({UnreadyLoading}) == INDEX_NONE, TEXT("only the actions are missing: out of reach, behind a wall or still loading is another reason"));
  FOKStreetTalkCandidateSample Loading = Sample(1, 40.f, true);
  Loading.Ready = false;
  OKStreetExpect(Failures, !OKStreetTalkCandidateEligible(Loading), TEXT("a loading actor is not eligible"));
@@ -2697,6 +2831,10 @@ inline void OKStreetCheckTalkCandidateCamera(TArray<FString>& Failures) {
 
 inline void OKStreetCheckHintAndSun(TArray<FString>& Failures) {
  FString Body, Hint;
+ // One name for lewdness on every side (bug list 11: the talk result said 亲密 0 → 5, the status line 兴奋 5).
+ {const FString Label = OKT(TEXT("ui.table.intimacy_label"));
+  const FString Status = OKMsg(TEXT("ui.scene.stats_line"), {{TEXT("favor"), 50}, {TEXT("intimacy"), 5}, {TEXT("mood"), TEXT("ok")}, {TEXT("stage"), TEXT("x")}});
+  OKStreetExpect(Failures, Status.Contains(Label) && OKStreetFormatSavedTopicResult(0.f, 0.f, 0.f, 5.f).Contains(Label) && !Status.Contains(OKT(TEXT("ui.table.excitement_level"))), TEXT("the status line and the talk result name her intimacy the same way"));}
  OKStreetSplitMessageHint(OKStreetFormatSavedTopicResult(74.f, 75.f, 1.5f, 1.5f), Body, Hint);
  OKStreetExpect(Failures, Body == OKT(TEXT("ui.rules.saved_social_example")) && Hint == OKT(TEXT("ui.rules.topic_choice_menu")), TEXT("saved feedback stays in the box, the topic menu moves to the hint"));
  OKStreetSplitMessageHint(OKT(TEXT("ui.rules.topic_choice_menu_semi")), Body, Hint);

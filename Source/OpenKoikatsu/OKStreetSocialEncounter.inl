@@ -37,23 +37,27 @@ TSharedRef<FJsonObject> AOKStreetSocialScene::RulesListener(int32 I) const{
 // Heroine I can see him: within 25 m, on the same side of the walls (both in the restaurant, or both in the street)
 // and on the same floor. Walking past the restaurant was "saw it with my own eyes" of him inside with Jeanne.
 bool AOKStreetSocialScene::SeesHim(int32 I) const{
- const auto& S=*State;if(!S.Agents.IsValidIndex(I-1))return false;const FVector& P=S.Agents[I-1].Position;
- if(FVector::Dist2D(P,S.Male)>=2500.f||FMath::Abs(P.Z-S.Male.Z)>=150.f)return false;
- // Asleep she sees nothing: 胡桃 asleep in her room "saw him kiss 安可" in the lounge next door (R16-21).
- if(const FOKStreetPlanBlock* B=LifeBlock(I,int32(OKStreetMindNow(S)%1440));B&&B->Kind==TEXT("sleep"))return false;
- // Out in the open (the street, the park) both can see across; a wall stands between only when one is indoors.
- const FString Hers=PlaceHere(P),His=PlaceHere(S.Male);
- if(Hers==His){
-  // One building is not one room: her bedroom and the lounge share the place but not the view. Seen only when nothing
-  // stands between at chest or head height (as for walking up to talk); a hit right at her is her, not a wall.
-  const FOKStreetPlace* Pl=Hers.IsEmpty()?nullptr:OKStreetFindPlace(Hers);
-  if(!Pl||Pl->Rooms.IsEmpty()||!GetWorld())return true;
-  FCollisionQueryParams Query(SCENE_QUERY_STAT(StreetSeesHim),false,this);
-  for(const float Height:{120.f,165.f}){FHitResult Hit;const FVector To=P+FVector(0,0,Height);
-   if(!GetWorld()->LineTraceSingleByChannel(Hit,S.Male+FVector(0,0,Height),To,ECC_Visibility,Query)||FVector::Dist(Hit.ImpactPoint,To)<80.f)return true;}
-  return false;}
+ const auto& S=*State;if(!S.Agents.IsValidIndex(I-1))return false;
+ return OKStreetCanSee(SightFacts(S.Male,S.Agents[I-1].Position,I,2500.f),2500.f); // traced from him to her, as before
+}
+
+// The facts OKStreetCanSee decides on. Asleep she sees nothing: 胡桃 asleep in her room "saw him kiss 安可" in the lounge
+// next door (R16-21). Out in the open (the street, the park) both can see across; a wall stands between only when one is
+// indoors. One building is not one room: her bedroom and the lounge share the place but not the view, so there it is
+// seen only when nothing stands between at chest or head height (as for walking up to talk); a hit right at the one seen
+// is them, not a wall. The trace is made only when it decides (same place with rooms, in range, same floor).
+FOKStreetSightFacts AOKStreetSocialScene::SightFacts(const FVector& From,const FVector& To,int32 Viewer,float RangeCm,FString* Blocker) const{
+ const auto& S=*State;FOKStreetSightFacts F;F.Distance2D=FVector::Dist2D(From,To);F.HeightGap=FMath::Abs(From.Z-To.Z);
+ if(Viewer>0)if(const FOKStreetPlanBlock* B=LifeBlock(Viewer,int32(OKStreetMindNow(S)%1440)))F.Asleep=B->Kind==TEXT("sleep");
+ const FString A=PlaceHere(From),B=PlaceHere(To);F.SamePlace=A==B;
  auto Indoors=[](const FString& Id){const FOKStreetPlace* Pl=Id.IsEmpty()?nullptr:OKStreetFindPlace(Id);return Pl&&!Pl->Rooms.IsEmpty();};
- return !Indoors(Hers)&&!Indoors(His);
+ F.AIndoors=Indoors(A);F.BIndoors=Indoors(B);
+ if(F.SamePlace){F.PlaceHasRooms=F.AIndoors&&GetWorld();
+  if(F.PlaceHasRooms&&F.Distance2D<RangeCm&&F.HeightGap<150.f&&!F.Asleep){FCollisionQueryParams Query(SCENE_QUERY_STAT(StreetSees),false,this);
+   for(const float Height:{120.f,165.f}){FHitResult Hit;const FVector End=To+FVector(0,0,Height);
+    if(!GetWorld()->LineTraceSingleByChannel(Hit,From+FVector(0,0,Height),End,ECC_Visibility,Query)||FVector::Dist(Hit.ImpactPoint,End)<80.f){F.TraceClear=true;break;}
+    if(Blocker)*Blocker+=FString::Printf(TEXT("%s%.0f:%s/%s@%.0fcm"),Blocker->IsEmpty()?TEXT(""):TEXT(","),Height,Hit.GetActor()?*Hit.GetActor()->GetName():TEXT("?"),Hit.GetComponent()?*Hit.GetComponent()->GetName():TEXT("?"),FVector::Dist2D(From,Hit.ImpactPoint));}}}
+ return F;
 }
 
 // A rumour about him (and maybe a heroine): who knows it, who saw it and grew jealous, which old ones fall away are rules

@@ -270,9 +270,28 @@ fn fortune_words(slips: &[(u8, &'static str)], for_him: bool) -> Vec<String> {
 fn gift_offer(c: &Catalog, r: &Value) -> Result<Value, String> {
     let rel = rel_of(r.get("relation"))?.ok_or("missing_field: relation")?;
     let item = c.find(s(r, "item")).ok_or("unknown item")?;
+    // Not a gift (catalog giftable:false: his shirt, a textbook, a fortune slip): no offer at all, and the reason said.
+    // The bag offered "送她男装衬衫" and she took it, +25 favor (12-01 playthrough, bug list 12).
+    if !item.giftable {
+        return Ok(json!({"giftable": false, "why": crate::tr::m("shop.not_a_gift", &[("item_name", crate::tr::a(&item.name))])}));
+    }
     // A gift on her birthday counts for more.
-    let score = gift_score(&profile(r.get("profile")), item, item.price_of(&item.default_size()), &rel.stage, rel.greed) + if b(r, "birthday") { 0.5 } else { 0.0 };
-    Ok(json!({"score": score, "lean": if score >= 0.0 { "accept" } else { "decline" }, "insist": score.abs().clamp(0.0, 1.0)}))
+    let p = profile(r.get("profile"));
+    let score = gift_score(&p, item, item.price_of(&item.default_size()), &rel.stage, rel.greed) + if b(r, "birthday") { 0.5 } else { 0.0 };
+    let mut answer = json!({"giftable": true, "score": score, "lean": if score >= 0.0 { "accept" } else { "decline" }, "insist": score.abs().clamp(0.0, 1.0)});
+    // Her gift tastes missing is said, not scored as "nothing she likes" in silence: a profile without them scores every
+    // gift the same, and that was what a wrong score was first suspected of (12-02). Unreal logs "warn" (OKRulesEval).
+    if let Some(missing) = gift_tastes_missing(&p) {
+        answer["warn"] = json!(format!("gift_offer {}: her profile has no {missing}; scored without her gift tastes", s(r, "item")));
+    }
+    Ok(answer)
+}
+
+/// Which of her gift tastes the profile lacks (no tastes at all, or none of gift_likes / gift_dislikes / gift_style).
+fn gift_tastes_missing(p: &Value) -> Option<&'static str> {
+    let Some(t) = p.get("tastes").filter(|t| t.is_object()) else { return Some("tastes") };
+    let set = |k: &str| t.get(k).is_some_and(|v| v.as_array().is_some_and(|a| !a.is_empty()) || v.as_str().is_some_and(|s| !s.is_empty()));
+    (!set("gift_likes") && !set("gift_dislikes") && !set("gift_style")).then_some("gift_likes / gift_dislikes / gift_style")
 }
 
 const GIFTS_FLAG: &str = "gifts:";
@@ -281,6 +300,14 @@ const GIFTS_FLAG: &str = "gifts:";
 fn gifts_today(rel: &crate::relation::Relation) -> i32 {
     rel.flags.iter().filter_map(|f| f.strip_prefix(GIFTS_FLAG)).filter_map(|f| f.split_once(':')).find(|(d, _)| d.parse::<i32>().ok() == Some(rel.day)).and_then(|(_, n)| n.parse().ok()).unwrap_or(0).max(0)
 }
+
+/// The liking a gift she takes gives: GIFT_FIXED_LIKING + GIFT_SCORE_LIKING x score (gift_offer's, how well it suits her),
+/// halved by the second of the day. Was 2 + 4 x score: whatever he gave, the fixed 2 alone was +11 favor to a lover
+/// (his shirt to 早瀨優香: +25, 12-01), against favor that is meant to build slowly. Now how well it is chosen decides
+/// (the fixed share at score 1 is 17%, was 33%): a well chosen book about +6 to a lover, +7.5 to a friend, a gift
+/// that suits her exactly under +9 (coordinator 12-02, the table in Docs/STREET_ERRORS.md).
+const GIFT_FIXED_LIKING: f32 = 0.25;
+const GIFT_SCORE_LIKING: f32 = 1.25;
 
 /// Her answer to a gift. Request: item, option, score, relation. Answer: accepted, effects.
 fn gift_settle(c: &Catalog, r: &Value) -> Result<Value, String> {
@@ -298,7 +325,7 @@ fn gift_settle(c: &Catalog, r: &Value) -> Result<Value, String> {
         let given = gifts_today(&rel);
         rel.flags.retain(|f| !f.starts_with(GIFTS_FLAG));
         rel.flags.push(format!("{GIFTS_FLAG}{}:{}", rel.day, given + 1));
-        rel.add_liking((2.0 + score.max(0.0) * 4.0) / (1 + given) as f32);
+        rel.add_liking((GIFT_FIXED_LIKING + score.max(0.0) * GIFT_SCORE_LIKING) / (1 + given) as f32);
         rel.attraction = (rel.attraction + 1.0).clamp(0.0, 100.0);
         rel.perceived_wealth = (rel.perceived_wealth + (price as f32 / crate::region::amount("goods", 85) as f32).min(15.0)).clamp(0.0, 100.0);
         if item.tags.iter().any(|t| t == "luxury") {
@@ -309,7 +336,11 @@ fn gift_settle(c: &Catalog, r: &Value) -> Result<Value, String> {
     } else {
         fx.note_at(&rel.id, "gift_declined", &crate::tr::m("shop.he_offered_gift_declined", &[("item_name", crate::tr::a(&item.name))]), "", 0.5);
     }
-    Ok(json!({"accepted": accepted, "effects": fx.into_value(), "notice": if accepted { crate::tr::t("shop.she_accepted") } else { crate::tr::t("shop.she_declined") }}))
+    let event = if accepted { "gift_accepted" } else { "gift_declined" };
+    let reaction = crate::motions::event_reaction(event, &before.stage, score, false);
+    // Her words for it when no model speaks for her (攻略 R2 #12: a gift taken was a notice and a gesture, not a word).
+    let line = crate::motions::event_line(event, &before.stage, r.get("seed").and_then(Value::as_u64).unwrap_or(0)).map(crate::tr::t).unwrap_or_default();
+    Ok(json!({"accepted": accepted, "effects": fx.into_value(), "notice": if accepted { crate::tr::t("shop.she_accepted") } else { crate::tr::t("shop.she_declined") }, "reaction": reaction, "line": line}))
 }
 
 /// Offering to lend her money: she accepts when she needs it, pride may refuse. Request: amount, relation, profile.
@@ -1019,6 +1050,71 @@ mod tests {
         assert_eq!(order_second_dish(&json!({"has_like": true, "same_dish": true, "nearly_gone": true}))["order"], true);
     }
 
+    /// 12-01 playthrough: his shirt (catalog giftable:false) went to her through the bag's "送她" and gave +25.
+    #[test]
+    fn what_is_not_a_gift_cannot_be_given() {
+        let c = Tuning::builtin().catalog;
+        let rel = json!({"id": "a", "stage": "lover", "favor": 50});
+        for id in ["dept_men_shirt", "men_cloth_shirt", "bk_textbook", "shrine_fortune"] {
+            assert!(!c.find(id).unwrap().giftable, "{id} is giftable:false in the catalogue");
+            let v = gift_offer(&c, &json!({"item": id, "relation": rel, "profile": {}})).unwrap();
+            assert_eq!(v["giftable"], false, "{id} offered as a gift: {v}");
+            assert!(v.get("score").is_none() && v.get("lean").is_none(), "{id}: no lean to answer: {v}");
+            let why = v["why"].as_str().unwrap();
+            assert!(!why.is_empty() && !why.starts_with("shop."), "{id}: the reason has its text: {why}");
+        }
+        let v = gift_offer(&c, &json!({"item": "bk_popsci_stars", "relation": rel, "profile": {}})).unwrap();
+        assert_eq!((v["giftable"].as_bool(), v["lean"].is_string()), (Some(true), true), "a real gift still has her lean: {v}");
+    }
+
+    /// Her gift tastes missing from the request is said ("warn", logged by Unreal), not scored as liking nothing in silence.
+    #[test]
+    fn a_gift_scored_without_her_tastes_says_so() {
+        let c = Tuning::builtin().catalog;
+        let rel = json!({"id": "a", "stage": "lover", "favor": 50});
+        for profile in [json!({}), json!({"tastes": {"likes": ["dk_pearl_milk"]}})] {
+            let v = gift_offer(&c, &json!({"item": "bk_popsci_stars", "relation": rel, "profile": profile})).unwrap();
+            assert!(v["warn"].as_str().is_some_and(|w| w.contains("gift")), "{profile}: no word of the missing tastes: {v}");
+        }
+        let v = gift_offer(&c, &json!({"item": "bk_popsci_stars", "relation": rel, "profile": {"tastes": {"gift_likes": ["popsci"]}}})).unwrap();
+        assert!(v.get("warn").is_none(), "her tastes are there: {v}");
+    }
+
+    /// Favor builds slowly: one gift that suits her exactly (score 1, the first of the day) is at most +9 to a lover. The
+    /// fixed 2 liking of before (+11 alone) gave his shirt +25 (12-01 playthrough).
+    #[test]
+    fn one_gift_is_not_a_leap() {
+        let c = Tuning::builtin().catalog;
+        let gain = |stage: &str, score: f64| {
+            let rel = json!({"id": "a", "stage": stage, "favor": 100, "day": 1});
+            let v = gift_settle(&c, &json!({"item": "bk_popsci_stars", "option": "accept", "score": score, "relation": rel})).unwrap();
+            v["effects"].as_array().unwrap().iter().find(|e| e["op"] == "relation").unwrap()["set"]["favor"].as_f64().unwrap() - 100.0
+        };
+        let (best, plain) = (gain("lover", 1.0), gain("lover", 0.3));
+        assert!(best <= 9.0, "a lover's best gift is +{best:.1}, over 9");
+        assert!(best > 2.0 * plain, "how well it suits her decides: {best:.1} against {plain:.1}");
+        assert!(gain("friend", 0.7) < 10.0, "a well chosen gift to a friend is single digits: {:.1}", gain("friend", 0.7));
+        // The table in Docs/STREET_ERRORS.md (2026-12-02), from her real profile and the real catalogue.
+        let prof = |id: &str| -> Value { serde_json::from_str(&std::fs::read_to_string(format!("../../Content/IndependentResources/StreetSocialData/Profiles/apng-{id}.json")).unwrap()).unwrap() };
+        let yuuka = "a282c751ee7ca974c1624c4aa559fbf825e00102bc4c86e39d7f222f63268f9c";
+        for (who, item) in [(yuuka, "cv_choco"), (yuuka, "bk_popsci_stars"), ("5ffa1374a7341d07a427c45d0d6f8e0f14e24c94982f94690db8e327597bffd4", "dept_small_bear"),
+            (yuuka, "dept_skirt"), ("91e6c5c55f77add610edd982472f7a857d0b61fe97eb93d41039fb21d0b969ba", "dept_perfume")] {
+            let mut line = format!("{} {item:16}", &who[..4]);
+            for stage in ["stranger", "friend", "lover"] {
+                let rel = json!({"id": "a", "stage": stage, "favor": if stage == "stranger" { 30 } else { 100 }, "day": 1});
+                let o = gift_offer(&c, &json!({"item": item, "relation": rel, "profile": prof(who)})).unwrap();
+                let s = o["score"].as_f64().unwrap();
+                let v = gift_settle(&c, &json!({"item": item, "option": o["lean"], "score": s, "relation": rel})).unwrap();
+                let d = v["effects"].as_array().unwrap().iter().find(|e| e["op"] == "relation").map(|e| e["set"]["favor"].as_f64().unwrap() - rel["favor"].as_f64().unwrap()).unwrap_or(0.0);
+                if stage == "lover" {
+                    assert!(d <= 9.0, "{item} to a lover +{d:.1}");
+                }
+                line += &format!(" | {stage} s={s:.2} +{d:.1}");
+            }
+            println!("{line}");
+        }
+    }
+
     #[test]
     fn a_second_gift_the_same_day_counts_for_less() {
         let mut c = Catalog::default();
@@ -1026,6 +1122,7 @@ mod tests {
         let give = |rel: Value| gift_settle(&c, &json!({"item": "choc", "option": "accept", "score": 0.3, "relation": rel})).unwrap();
         let set = |v: &Value| v["effects"].as_array().unwrap().iter().find(|e| e["op"] == "relation").unwrap()["set"].clone();
         let base = json!({"id": "a", "stage": "lover", "favor": 58.6, "day": 7});
+        assert_eq!(give(base.clone())["reaction"]["gesture"], "happy", "a gift taken is not only a notice (bug list 12)");
         let first = set(&give(base.clone()));
         let once = first["favor"].as_f64().unwrap() - 58.6;
         let mut after = base.clone();

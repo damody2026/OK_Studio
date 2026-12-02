@@ -27,6 +27,8 @@ void AOKStreetSocialScene::LoadUiTexts(){
  auto& S=*State;GOKStreetLang=S.Lang;GOKStreetRegion=S.Store.Region;
  // The code's own messages (OKT / OKMsg, OKStreetSocialText.h) are asked from the rules in this language and region.
  OKStreetUseCppLanguage(S.Lang,S.Store.Region);
+ // Our own lines' words, in this language.
+ OKStreetFillOwnLines(S.Catalogue);OKStreetFillOwnLines(S.OtherLanguage);
  // The catalog's prices and wages in this region (the rules convert them: shelf prices snapped to its usual prices).
  S.LocalAmounts.Reset();
  if(const TSharedPtr<FJsonObject> Info=OKRulesEval(S,OKRulesRequest(TEXT("region_info")))){

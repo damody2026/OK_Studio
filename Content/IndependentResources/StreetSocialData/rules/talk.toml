@@ -45,3 +45,4 @@ p26_s0_Talk_c0_k14 = 1    # if you were an animal
 p28_s2_Talk_c0_k290 = 3   # souvenirs and keepsakes
 p28_s2_Talk_c1_k316 = 3   # home cooking
 p36_s2_Talk_c1_k307 = 3   # singing like in a musical
+street_p8_s0_Talk_c0_k9001 = 3   # a café or a drink stand to recommend (rules/street_lines.toml)

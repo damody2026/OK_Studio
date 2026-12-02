@@ -30,6 +30,8 @@ struct FOKStreetGalgame
 	bool bHerPending = false;
 	// When his scripted line went up: hers waits a moment so his can be read (his voice may be skipped).
 	double PlayerSentAt = -1.0;
+	// The same moment on the scene clock, which stops while the game is paused: the reading time is counted on it.
+	double PlayerSentScene = -1.0;
 	// A replayed line (history replay or one line from the history window) last sent, and whether the scene was opened
 	// only to show the replay (no conversation going on).
 	int64 ReplayShown = 0;
@@ -506,11 +508,18 @@ void AOKStreetSocialScene::TickGalgame(float Dt)
 				G.LastPlayerLine = S.PlayerLine;
 				SendLine(0, S.PlayerLine, S.MalePhase == 1 || S.MalePhase == 2);
 				G.PlayerSentAt = FPlatformTime::Seconds();
+				G.PlayerSentScene = SceneTime();
 			}
 		}
-		if (G.bHerPending && FPlatformTime::Seconds() - G.PlayerSentAt >= 1.2 && (S.ClipStarted || S.VoiceIds.IsEmpty() || S.PlayerLine.IsEmpty() || S.MalePhase == 3))
+		// His unvoiced line is read first (HisLineReadUntil, QueueNode): her answer does not replace it at 1.2 s (bug list 14).
+		// While his voice is being made or said his line stays (her voice waits for it too, Tick); generating stops at his
+		// reading time (Tick drops the voice), so only his actual speaking can make it longer.
+		if (G.bHerPending && FPlatformTime::Seconds() - G.PlayerSentAt >= 1.2 && S.MalePhase != 1 && S.MalePhase != 2 && (S.ClipStarted || SceneTime() >= S.HisLineReadUntil) && (S.ClipStarted || S.VoiceIds.IsEmpty() || S.PlayerLine.IsEmpty() || S.MalePhase == 3))
 		{
 			G.bHerPending = false;
+			// Scene seconds (a pause is not reading time: 攻略 R2 #24's "+2 s" was the control channel pausing the clock),
+			// with the wall-clock seconds and whether his voice played, for the record.
+			if (!S.PlayerLine.IsEmpty()) UE_LOG(LogTemp, Display, TEXT("Street galgame: his line read %.1f s before her answer (wall %.1f s, chars=%d, his voice=%s, her voice=%s)"), SceneTime() - G.PlayerSentScene, FPlatformTime::Seconds() - G.PlayerSentAt, S.PlayerLine.Len(), S.MalePhase == 0 ? TEXT("none") : S.MaleVoiceId.IsEmpty() ? TEXT("dropped") : TEXT("played"), S.VoiceIds.IsEmpty() ? TEXT("none") : TEXT("yes"));
 			SendLine(S.Target != INDEX_NONE ? S.Target : Partner, G.LastScripted, !S.VoiceIds.IsEmpty());
 		}
 		if (S.Node == INDEX_NONE) G.LastNode = INDEX_NONE;

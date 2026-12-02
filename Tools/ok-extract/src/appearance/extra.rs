@@ -34,6 +34,18 @@ pub(super) fn patch(bytes:&[u8],t:&Target,item:Option<&Item>,outfit:usize)->Resu
  for c in 0..4{for channel in ["r","g","b","a"]{attrs.entry(format!("color{c}{channel}")).or_insert("1".into());}}
  let mut replacement="<accessory".to_string();for(k,v)in attrs{replacement.push_str(&format!(" {k}=\"{}\"",v.replace('&',"&amp;").replace('"',"&quot;").replace('<',"&lt;")));}replacement.push_str(" />");let range=node.range();let mut s=s.to_string();s.replace_range(range,&replacement);*value=s.into();encode(&v)
 }
+/// Overwrite attributes of extra slot `slot` (20 and up) of `outfit` in the KKEx block: where `patch` keeps what the slot
+/// had (`parentKey`, `addMove..`, `color..`), the street's accessories (properties.rs `wear`) start from their own.
+pub(super) fn set(bytes:&[u8],slot:usize,outfit:usize,values:&[(String,String)])->Result<Vec<u8>,String>{
+ let mut v=decode(bytes)?;let value=xml(&mut v).ok_or("缺少額外飾品資料")?;let s=value.as_str().ok_or("額外飾品 XML 格式錯誤")?;let doc=roxmltree::Document::parse(s).map_err(|e|e.to_string())?;
+ let index=slot.checked_sub(20).ok_or("額外飾品欄位錯誤")?;
+ let node=doc.descendants().find(|n|n.has_tag_name("accessorySet")&&n.attribute("type").and_then(|v|v.parse::<usize>().ok())==Some(outfit)).ok_or("缺少本套服裝額外飾品")?.children().filter(|n|n.has_tag_name("accessory")).nth(index).ok_or("額外飾品欄位不存在")?;
+ let mut attrs:BTreeMap<String,String>=node.attributes().map(|a|(a.name().into(),a.value().into())).collect();
+ for(k,val)in values{attrs.insert(k.clone(),val.clone());}
+ let mut replacement="<accessory".to_string();for(k,v)in attrs{replacement.push_str(&format!(" {k}=\"{}\"",v.replace('&',"&amp;").replace('"',"&quot;").replace('<',"&lt;")));}replacement.push_str(" />");let range=node.range();let mut s=s.to_string();s.replace_range(range,&replacement);*value=s.into();encode(&v)
+}
+/// How many extra slots `outfit` has (empty ones included): the next appended one is slot 20 + this.
+pub(super) fn count(blocks:&BTreeMap<String,Vec<u8>>,outfit:usize)->Result<usize,String>{Ok(targets_for(blocks,outfit)?.iter().filter(|t|t.section=="accessory_extra").count()/10)}
 #[cfg(test)]mod tests{use super::*;
  #[test]fn new_extra_slots_preserve_order_and_other_outfits(){let mut b=BTreeMap::new();append(&mut b,0).unwrap();append(&mut b,1).unwrap();append(&mut b,0).unwrap();assert_eq!(targets_for(&b,0).unwrap().len(),targets().len()+20);assert_eq!(targets_for(&b,1).unwrap().len(),targets().len()+10);assert_eq!(targets_for(&b,2).unwrap().len(),targets().len());}
  #[test]fn extra_slot_selection_keeps_outfits_unknown_fields_and_stable_indices(){
