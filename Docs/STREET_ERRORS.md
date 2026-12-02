@@ -2421,3 +2421,13 @@
     - 每句之後都有 `Runtime mouth: actor=3 line ended (loudest rms ≈0.2)`，確實有出聲。
     - 送禮的說明改記 `game note not sent`。
 - **教訓**：log 寫「她說了」，不代表她說了。`says she is glad` 是在交出請求時記的，請求被拒卻沒有紀錄。被拒的地方要有自己的 log，「說了」的 log 要放在真的說出口之後。
+## 2026-12-02：女生宿舍規矩矛盾：雷電的床走得到，優香的到不了（攻略清單第 23 條）
+
+- **成因：規則寫了，也有被讀到，但資料違反了規則的前提。** 「樓上是女生寢室，男生不能上去」原本寫在三處：電梯（`OKStreetSocialElevator.inl:139`）、導航（同檔 360、374：`OKStreetUpstairs(Goal)` 且在 `girls_dorm` 內就停下並說 `dorm_upstairs_her`）、規則（`places.rs self_touch_place`：girls_dorm 樓上是她的房間）。前提是「一樓是交誼廳，寢室都在樓上」。可是宿舍模型在一樓也有兩張床（`bed1_00`、`bed1_01`，z 1200，交誼廳那層）。`SpotFor` 的睡覺位置按床名排序、依編號分配（`OKStreetSocialSchedule.inl` 原 33–37 行），所以第 1、2 號（貞德·Alter、雷電）睡在一樓。他導航到雷電時目標不在樓上，規則不擋，一路走到床邊，右欄還出現「在這張床睡覺」；優香的床在樓上，就被擋下。
+- **改法（沿用現有規則，沒有另做判斷）**：把導航那條判斷抽成 `OKStreetGirlsDormRoom`（`OKStreetSocialPlaces.h`），導航改呼叫它。`OKStreetSleepBeds` 在女生宿舍只取寢室裡的床；沒有寢室的地方（旅館、男生宿舍）照舊用全部的床。換床時記 `Street sleep: actor N sleeps in … (floor F, girls' room 0/1)`。
+- **沒改的**：一樓那兩張床他仍可以用「在這張床睡覺」。交誼廳開放給訪客，戀人在宿舍過夜可能用到，要不要關掉由協調者決定。
+- **守門**：spec `OpenKoikatsu.StreetSocial.GirlsDormBeds` 以宿舍實際的房間（六層）與床位錨點為輸入，第 1–10 號睡在女生宿舍時都要在寢室裡；一樓交誼廳不算寢室；沒有寢室的地方 16 張床全用。反面拿掉篩選 → FAIL，列出第 1、2 號（`bed1_00`、`bed1_01`，floor 1）。
+- **遊戲內**（-NoCloud，沙盒 conq2 欄位 1，按「早上」再 −1 小時到 07:05）：
+  - 改前，stage conq1202wordsA：`game_goto 6` → `早濑优香在女生宿舍楼上的寝室，男生不能上去，现在见不到她；等她下楼再来。`；`game_goto 2` 一路 `Street navigation: into girls_dorm …`，停在 (92717,40025)，就是 `bed1_01`（92725,39846,1200）旁邊。雷電 `clip=facility_sleep`，右欄有「在这张床睡觉（睡到隔天早上）」。
+  - 改後，stage conq1202dormA：`Street sleep: actor 1 sleeps in girls_dorm bed2_02 (floor 2, girls' room 1)` … `actor 10 … bed2_11 (floor 2, girls' room 1)`，十人都在寢室。`game_goto 6` 與 `game_goto 2` 都回 `…在女生宿舍楼上的寝室，男生不能上去，现在见不到她；等她下楼再来。`
+- **教訓**：規則對、程式也有讀，資料一放錯就會在同一棟樓裡自相矛盾。規則要寫成一個函數，讓分配位置的地方也用它，不能只放在擋人的地方。
