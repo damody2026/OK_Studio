@@ -2336,3 +2336,38 @@
 - **限制**：可送又帶 `filling` 的只有月餅，季節只有 9 月，惠惠喜歡 `filling` 這條其他月份仍對不上。
 - **守門**：`every_gift_taste_names_something_she_can_be_given` 讀全部 `Profiles/*.json`，每個 `gift_likes`／`gift_dislikes` 的詞至少要對上一件 `giftable:true` 的東西（164 件 `giftable:false` 不算），失敗時列出檔名、欄位、詞；另驗安可收小說 score ≥ 0.69。反面：拿掉 `shrine_charm` 的 `fortune` → FAILED 並列出那份 profile 與詞，放回後通過。ok-rules 全部 376 passed。
 - **遊戲內**：conq2 存檔，買小說送安可，log `Street gift: bk_novel to actor 10 score=0.70 lean=accept`，好感 123 → 129（第二輪是 0.30）。
+
+## 2026-12-02：話題能無限刷、話題道具只看稀有度、沒用過的稀有話題說「已經聊過」（攻略清單第 21、28、33、34 條）
+
+- **第 21 條成因**：正常遊玩沒有每日交談次數（`GOKStreetTalkLimit` 只在自測開），`talk.rs` `commit` 每句照加好感，沒有任何遞減。一個晚上連聊約 20 題，惠惠 19 → 50，初識直接聊到朋友門檻。
+- **第 21 條改法**：交談不擋，只讓收益遞減。同一天對同一人，交談（台詞、分支回答、話題道具、觸碰）得到的正好感前 20 點照算，之後依 `20 + 10×(1−e^(−(x−20)/10))` 遞減，一天最多 30（`TALK_FULL_PER_DAY`、`TALK_EXTRA_PER_DAY`）。當天累計記在她的談話紀錄 cooldowns `talk_gain:<day>`（十分之一點），換日只留當天那筆；扣分、告白／升階段不算。存檔格式不變。
+- **第 28／33 條成因**：`collected_effect` 對他「說給她聽」的話題，好感只看稀有度（原作 talk_points：8／12／30／75／100），喜歡的類別多 +2，不喜歡的照拿滿額。星砂（稀有度 2）對沒興趣的刻晴 +30，比她喜歡的獨木舟（稀有度 1）+14 還多；稀有度 3 一顆 +75，雷電 116 → 191。
+- **第 28／33 條改法**：稀有度只決定上限，她的口味決定拿多少：喜歡 1.0（再加原作 interest 加成），沒感覺 0.5（`TOLD_TOPIC_NEUTRAL`），不喜歡 0.15（`TOLD_TOPIC_DISLIKED`）。口味沿用分支話題那套（卡片 interest＋profile `tastes.topic_likes／topic_dislikes`）。回答她問的話題（listen）不變。
+- **第 34 條成因**：稀有話題「每人只能用一次」的判斷讀的是她的 `topic:<no>`。但任何一句帶那個話題的普通台詞 commit 時也會寫這個 token（`commit` 的 `e.topic_id`）。所以只要跟刻晴聊過美食與文化的台詞，祈願之鐘就被當成用過。另外背包裡照樣列出來，按了才拒絕。
+- **第 34 條改法**：改看用過道具才會寫的記憶 `offer:<no>`（`talk.rs` `rare_offer_used`，`topic_effect` 回 `used`）。背包用 `rare_topics_used` 把已經對她用過的稀有話題變灰。
+- **守門**：
+  - `talking_all_evening_earns_a_bounded_amount_and_the_next_day_starts_fresh`：一天 60 句 ≤ 30；前 6 句照算 18；一顆 +75 也不過上限；換日重算，舊紀錄清掉；扣分不受影響。
+  - `a_topic_item_not_to_her_taste_is_worth_clearly_less_than_one_she_likes`：每個稀有度都是喜歡 > 沒感覺 > 不喜歡，不喜歡 ≤ 喜歡的 1/4；不喜歡的稀有度 2 < 喜歡的稀有度 1。
+  - `a_rare_topic_counts_as_told_only_when_he_used_that_item_on_her`：只有 `topic:2` 不算用過，`offer:2` 才算；背包清單一致。
+  - 反面測試：把口味係數改回 1、拿掉每日遞減、改回讀 `topic:<no>`，對應三支測試各自 FAILED。
+- **遊戲內**：stage conq1202holdA，conq2 存檔。初識的愛麗絲同一晚：答對她的話題 +20，接著日常 +3、+2、+0；祈願之鐘（稀有度 2，不是她喜歡的類別）+4（原本 +30）。stage conq1202holdB：雷電將軍（第二輪用過祈願之鐘）背包裡那顆是灰的；刻晴（從沒用過、第二輪卻被拒）能按，對話照常播放。
+
+## 2026-12-02：告白劇本他的每一句都只亮 1.2 秒、沒有語音；「無語音的一半多等 2 秒」（攻略清單第 29、24 條）
+
+- **第 29 條成因**：第 14 條的修法只放在 `QueueNode`：進去時讀 `S.PlayerLine`，算他的閱讀時間（`HisLineReadUntil`）、送他的 TTS。話題道具的台詞是先放 `MaleLineOverride` 再呼叫 `QueueNode`，所以吃得到。告白劇本 `AdvanceRelationshipDialogue` 卻是 `QueueNode` **之後**才 `SetSourcePlayerLine`。所以 `QueueNode` 看到的他的台詞是空的：沒有閱讀時間（galgame 用 1.2 秒下限），也沒有送他的 TTS。上一輪第 14 條回報「驗過了」，驗的是優香的話題對白，沒有走到告白劇本（協調者已把「驗收要走報告裡指名的那條路」寫進 AGENTS.md）。
+- **第 29 條改法**：
+  - 告白劇本先放 `MaleLineOverride` 再 `QueueNode`。只有他的那段（沒有她的回答）原本固定 2 秒，改成同一個閱讀時間，至少 2 秒。
+  - 閱讀時間統一由 `OKStreetHisLineHold` 算。另外在 `QueueNode` 最後依「已經加上她名字」的那句再算一次：原本用的是加名字之前較短的那句，刻晴 9 字的一句只給 1.5 秒。
+- **第 24 條成因**：閱讀時間走 scene time，log 卻是牆鐘。我用控制通道操作時，每次呼叫之間時鐘是暫停的（`Street paused by him: 1`）。所以短句在暫停前就換掉、看起來照公式；長句跨過暫停，牆鐘多出約 2 秒。遊戲本身沒有多等。log 改成 scene 秒，並附牆鐘、字數、他／她有沒有語音。
+- **順帶修的兩處**：
+  - 他的語音在播時，對話框不再先換成她那句（刻晴 16 字那句：公式 2.7 秒就換，他的語音其實播到 4.8 秒）。
+  - 他的語音生成超過閱讀時間就放棄這句的語音，等待裡不含生成時間。
+  - 三段時間有 log：`Street male voice starts N s after his line (generation)`、`played N s (formula ...)`、`not ready after his reading time`。
+- **守門**：`Tools/tests/street_confession_hold.lua` 用 `ok.Street.Test confess` 跑接受與拒絕，走的是真的告白播放（`AdvanceRelationshipDialogue`）。每一句他的台詞，`Street relationship hold` 都要等於依字數的閱讀時間，實際停留（`his line read`）不能更短；至少要檢查到一句 10 字以上。
+- **驗證**：stage conq1202holdB，雷電將軍的告白劇本 PASS（5 句，最長 24 字）。26 字那句有他的語音，停留 6.5 秒（第二輪同類句子 1.2 秒、無語音）。反面 `ok.Street.HoldHisLine 0` → FAIL，15／20／21／24 字各只停 1.2 秒。刻晴第 2 句（16 字）：生成 1.5 s、播放 3.3 s、公式 2.7 s。
+
+## 2026-12-02：惠惠喜歡的 filling 只有 9 月的月餅對得上（攻略清單第 8 條後續）
+
+- **成因**：第 8 條補了月餅的 `filling`，但兩種月餅都只在 9 月賣，其他 11 個月她這個口味仍然送不到。
+- **改法**：零食店新增全年都賣的 `snk_daifuku_box`（豆大福禮盒，48 元，gift／sweet／shareable／filling），三語名稱已加。守門 `every_gift_taste_names_something_she_can_be_given` 改為只算全年可買的可送物。
+- **驗證**：守門通過。反面把豆大福的 `filling` 拿掉 → FAILED，列出惠惠 profile 的 `gift_likes filling`。
