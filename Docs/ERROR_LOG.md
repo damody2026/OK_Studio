@@ -9673,3 +9673,38 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
   - `ShowFlag.VisualizeMotionVectors 1`：畫面是灰階，看不出向量（`mvview_*.png`）。
   - `ShowFlag.VisualizeBuffer 1` 加 `r.BufferVisualizationTarget Velocity`：開關兩張都是整片單色（`velbuf_*.png`），連明顯在動的角色也沒顯示出來。動態模糊裡 C016 的身體是清楚的，代表她有寫 velocity，所以是這個檢視在這裡不能用，不能用它判斷「沒寫 velocity」。
 - **沒驗的**：TSR（專案沒用）；低規機。各 case 是不同時刻的畫面，比的是邊緣與拖影，不是逐像素差。
+
+## 2026-12-02 使用者回報「腿上的襪子從上往下看會消失，從下往上看正常」：F 樹上用 CrowdAPNG 的卡**沒有重現**（F 組，f-yvonne）
+
+- **來由**：使用者在讀卡器裡看到這個症狀，附了兩張截圖。E 組查到的成因類別是 `o_panst_00_a`、recipe=3，走 `ForgeAlphaTranslucent`，和 F 的 main_alpha 深度 pass 修的是同一類。E 的樹上沒有這個修正，所以 E 只能寫「類別吻合，沒有驗證修好」。使用者手上那張卡我們沒有。
+- **量法**：在讀卡器裡開卡，切原作預設燈光，用讀卡器自己的 pause 停住動作（`preview_ticking=false`），然後每個機位依序拍：
+  - 深度 pass 開，拍一次；
+  - 再拍一次當雜訊底線；
+  - `ok.ForgeAlphaDepth 0` 關掉後拍原尺寸圖。
+  - 腳本是 scratchpad 的 `socks_view.ps1` 與 `socks_dist.ps1`，用重建後的 `ok-game-mcp call`。
+  - **讀卡器 `camera` 的 pitch 正值是從上往下看，負值是從下往上看**。第一輪的檔名標反了：`socks_view\*_above_*` 實際是從下往上（看得到鞋底），`*_below_*` 才是從上往下。
+- **挑的卡**：`alpha100_soft.csv` 裡腿部衣物有深度 pass 的部件：
+  - C055 `o_thihisocks`、C005 `socks`；
+  - C045、C051、C052、C034、C027、C056 的 `o_panst_00_a`；
+  - 吊帶 C021、C018、C075；連身褲襪 C001。
+  - 實拍了 C055、C005、C045、C027，C056 做正控。
+- **正控**（都過）：
+  - **C056**：正面、從上（pitch 40）、從下，深度 pass 開關各差 36,142、480,317、67,201 px，雜訊都是 0。關掉時裙子層層透出底下，開著時正確。證明開關碰到的是深度 pass，而且截圖拍得到它。圖：`F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_view2\C056_top40_d0.png`、`C056_top40_d1.png`。
+  - **藏部件**：`ok.Debug.HideParts <部件名>`，部件名從 log 的 `OK blended part=` 查。藏 C055 的 `o_thihisocks`：正面 1,982 px、從上 744 px、從下 6,948 px，證明藏部件確實作用。
+- **結果：四張卡都沒有「從上往下看襪子消失」**。
+  - **C005**：深紫過膝襪。從上 40°、60° 都完整（`socks_view2\C005_top40_d1.png`、`socks_view\C005_below_d1.png`）。深度 pass 開關在所有機位都差 0：它的襪子不是混合部件，深度 pass 沒碰到它。
+  - **C027**：白底黑網褲襪。從上完整（`socks_view2\C027_top40_d1.png`），開關差 0。
+  - **C045**：灰色短襪從上完整。藏 `o_panst_00_a`，正面與從下都差 0，只有從上差 2,986 px：這個部件主要是**尾巴**（之前已記），灰襪不是它。
+  - **C055**：`o_thihisocks` 只是大腿上的那條束帶，藏起來只有一小塊變化，不是包住腿的襪子。另有 `o_thihisocks_thigh_L`，log 寫 `copy body material`：是複製身體材質的皮膚層，藏起來正面、從下都差 0。
+    - 從上 60°、距離 230～350 時，大腿與膝蓋上有粉紅的斑駁顆粒。深度 pass 開關一樣（`socks_view\C055_top60_thighs_on_off.png`，左開右關）。
+    - 距離 150 拍到上臂同樣的顆粒，那裡沒有襪子，所以這是**皮膚自己的明暗顆粒，不是襪子消失**，不能當成重現。
+- **結論**：在 F 樹上，這幾張卡複現不出使用者的症狀，**不能說「已經修好了」**。
+- **還缺什麼才能重現**：
+  - **卡**：淺色（白、膚色）、包住整條腿的襪子或褲襪（`o_panst*` 或 `o_socks*`），畫在裸腿上，材質走 `ForgeAlphaTranslucent`。101 張 CrowdAPNG 裡，有深度 pass 的腿部衣物不是深色就是網襪，或者根本不是襪子（束帶、尾巴）。最好的辦法是向使用者要那張卡，或者至少要卡名、服裝號與部件名。
+  - **角度**：使用者的截圖是從上往下。我們用的是讀卡器 `camera` pitch 40、60、65；使用者的鏡頭距離與 FOV 未知。
+  - **另一個要先確認的條件**：深度 pass 只給「混合」部件，也就是同一個部件同時有 alpha 255 與 <255 的像素（`_OKNativeAlphaDepth`）。使用者那雙襪子如果整件都是 <255，或整件 255，深度 pass 就不會掛上；那樣即使在 F 樹上也不會被這個修正修到。拿到卡之後，先看 log 有沒有 `OK main_alpha depth pass part=<n> <襪子部件名>` 那一行。
+- **所有圖**：
+  - `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_view\`（第一輪，標籤反了，見上）
+  - `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_view2\`（近拍）
+  - `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_view3\`（距離）
+  - `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_view4\`（藏部件正控）
