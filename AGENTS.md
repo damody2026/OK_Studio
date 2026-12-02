@@ -52,12 +52,14 @@
   同理，**取圖方式要先確認跨輪穩定**：`reader_call screenshot` 會裁到角色外框、那個矩形每輪都不同，
   適合單卡固定機位的局部量測，不適合跨卡／跨輪的整圖比對（同日：裁到共同大小也救不了，錨點不同）。
   **送出的指令要讀回它的輸出**：腳本不准把輸出丟掉，要比對預期的回應（`switched=N`、`preview_ticking:false`
-  之類），拍不到圖就輸出 `noshot`，不要產生一個看起來通過的數字。2026-12-02 一天內踩了六次，每次都是
+  之類），拍不到圖就輸出 `noshot`，不要產生一個看起來通過的數字。2026-12-02 一天內踩了七次，每次都是
   工具回了「沒事」或什麼都沒回，結論卻建立在上面：MCP 的 `call` 把含空白的指令切開（`HideParts`、
   `ok.ReaderScreen resources`、`ok.ForgeAlphaDepth 1` 都沒送出）、overlay 掛上了但 `FKKStreamSceneProxy`
   不畫、共用 parent 的 Family clip 與固定 alpha 1 把 overlay 剪光、`OK_FORGE_ALPHA_DEPTH` 永久蓋過 cvar
   使開關對照變成開對開（連正面對照都是假的）、`ui_exec pause` 不是指令而腳本丟掉錯誤（整輪 101 張回歸
-  從來沒冻结過）、`io.popen` 引號錯使每次 `image_diff` 都失敗而解析退回 0。
+  從來沒冻结過）、`io.popen` 引號錯使每次 `image_diff` 都失敗而解析退回 0、`slomo` 不是這個建置的指令
+  （`Error: not a known command`）而 `Tools/aniso_card_sweep.lua` 照送了兩輪 101 張卡，註解還寫著「不然
+  閒置動畫與頭髮在兩輪會停在不同相位」——那一輪可比靠的是量到的 A-vs-A 噪聲底，不是冻结。
   **比的區域裡不能有與被測對象無關的東西**：選區域本身就是守門設計的一部分（2026-12-02：改用整窗截圖後，
   101 張的差異前 9 名全在 y=72 的「已載入3D」提示、其餘 90 張全在右下角的 FPS 讀數，兩輪都不是在量人物；
   改成只比 3D 視窗的 `Tools/image_region_diff.lua` 才救回那一輪）。
