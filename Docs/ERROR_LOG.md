@@ -9948,3 +9948,71 @@ CLI 沒有服裝規則那一趟，所以快取乾淨。
 要證實這一版，下一步是讓 trace 印出**每次查詢當下的 `mounted_pack_identity()` 與是否快取命中**，
 看那幾次 `None` 是不是「在沒有 pack 的情況下算出來並存起來的」。還沒證實之前不要動快取鍵。
 另外還沒解釋：為什麼偏偏是 Babydoll，而同一趟裡的 `ns_mizugi`／`panties_pack` 都正常。
+
+## 2026-12-02 C-4 坐實：`ZIP_AB_CACHE` 的鍵沒帶挂載的卡片 pack，沒挂 pack 時查出來的「沒有這個 bundle」被挂著 pack 的開卡拿去用
+
+前兩條：卡是好的、`verify` 沒錯、跨卡污染已否掉。這一條把機制坐實，用的是正控加 trace，不是推論。
+**這一輪沒有留下任何程式改動**（量測與正控都是一次性 patch，量完已還原、重建回 HEAD）。
+
+### 一、正控：那一問消失，而且少掉的那一套服裝回來了
+
+一次性 patch 做兩件事：`OK_ZIP_TRACE=1` 印出每次 archive 查詢（想要的 bundle、當下
+`mounted_pack_identity()`、是讀的還是快取命中、結果），`OK_ZIP_NOCACHE_NOPACK=1` 讓
+**沒挂 pack 時查出來的結果不進快取**。同一個走法（全新行程 → 開 C000 → 進 1 對 1）跑兩輪：
+
+| | log | unanswered | 衣櫃開起來的服裝 |
+|---|---|---:|---|
+| 控制關 | `20261202-201908-104688dd.log` | **1** | 0、1、**（沒有 2）**、3、4、5、6 |
+| 控制開 | `20261202-202113-65ece567.log` | **0** | 0、1、**2**、3、4、5、6 |
+
+不只是 log 少一行：**outfit 2 原本整套開不起來，開了控制就開起來了**。
+
+### 二、機制（trace 的原文）
+
+```
+控制關：
+  3376 read-nopack want=chara/nashi/ns_babydoll.unity3d found=none pack=-
+  3557 cachehit    want=chara/nashi/ns_babydoll.unity3d found=none pack=296df479ee4267014904817a6e1d3d9e
+  3616 cachehit    want=chara/nashi/ns_babydoll.unity3d found=none pack=296df479ee4267014904817a6e1d3d9e
+控制開：
+  3380 read-nopack want=chara/nashi/ns_babydoll.unity3d found=none pack=-
+  3557 read        want=chara/nashi/ns_babydoll.unity3d found=some pack=296df479ee4267014904817a6e1d3d9e
+  3562 cachehit    want=chara/nashi/ns_babydoll.unity3d found=some pack=296df479ee4267014904817a6e1d3d9e
+```
+
+第一次查發生在 1 對 1 的服裝規則那一趟（`ok_clothing_transition` → `clothing_rules::load` →
+`native()`，**沒有 `mount_card_pack`**）。那個 zipmod 路徑
+（`base_v1\mods\Sideloader Modpack\nashi\[nashi]Babydoll.zipmod`，磁碟上不存在，
+`base_v1\mods` 整個資料夾都不存在）只有卡自己的 `okLc` overlay 供得出來，沒挂 pack 自然 `none`。
+`zipmod_one_unity3d_arc` 把它存進 `ZIP_AB_CACHE`，而那個快取的鍵是
+**`(zipmod 路徑, 想要的 ab)`，沒有 pack**；之後衣櫃挂著 pack 開 outfit 2，查同一個鍵拿到 `none`，
+於是掉進 `override_bundle_with_source` → `tree_answers::unanswered` → gap。
+CLI 沒有服裝規則那一趟，每次查都挂著 pack（`pack=296df479…`、全部 `found=some`），所以永遠是綠的。
+
+該函式自己的註解（`zip_ab_cache_put`，mods.rs:2047）記的是同一類事故的另一個版本
+（2026-11-16 的 hibari）；當時只加了「遇到 gap 時算出來的值不存」，沒有把挂載狀態納進鍵。
+`pack_memo` 的 `shared_memo_key` 2026-11-28 已經為同一類問題加上 pack 與 answers 的身分。
+
+### 三、為什麼偏偏是 Babydoll（用 trace 的實際記錄，不是推的）
+
+控制關那一輪，整個行程裡**沒挂 pack 的查詢只有三筆**：
+
+```
+3376 read-nopack want=chara/nashi/ns_babydoll.unity3d        found=none
+3382 read-nopack want=chara/deathweasel/panties_pack.unity3d found=some
+3544 read-nopack want=chara/elysia.unity3d                   found=some
+```
+
+- `panties_pack` 與 `elysia`：**沒挂 pack 也讀得到**，存進去的是對的答案，所以沒事。
+- `ns_mizugi`：**在那一趟裡根本沒被查**（不在這三筆裡），所以沒被存壞答案。
+- `ns_babydoll`：既被那一趟查到、又只有 `okLc` 供得出來——**兩個條件同時成立的只有它**。
+
+沒量到的：`panties_pack` 與 `elysia` 沒挂 pack 時的 bytes 究竟從哪裡來
+（`base_v1/mods` 不存在，而 `mods_index.db` 的 `archive` 表這四個檔都查得到，所以索引不是分水嶺）。
+這一題不影響上面的結論，但要改快取鍵之前值得順手弄清楚。
+
+### 四、修法方向（還沒做）
+
+把**挂載狀態納進快取鍵**，或沒挂 pack 時根本不寫快取。不是給每張卡做快取——
+`AGENTS.md` 禁的是每張卡的快取，共用資源的快取可以，鍵錯了是 bug：一次查詢的答案
+取決於當時挂的是哪一張卡的 pack，鍵就必須帶著它。
