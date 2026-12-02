@@ -637,15 +637,13 @@ float OKRuntimeOutlineApprox(){
 // Shader Forge/main_alpha's depth pass (OKRegisterForgeAlphaDepthPass). Read when a part's materials are made: reopen the
 // card after changing it.
 static void OKForgeAlphaDepthLiveSwitch(IConsoleVariable*);
-// Default 0 until E's anisotropic filtering lands (coordinator 2026-12-02): two reader-rendering changes at once would
-// pollute both regressions. Turn on with ok.ForgeAlphaDepth 1 or OK_FORGE_ALPHA_DEPTH=1.
-static TAutoConsoleVariable<int32> CVarOKForgeAlphaDepth(TEXT("ok.ForgeAlphaDepth"),0,
- TEXT("1: a main_alpha part with opaque and see-through texels also draws its opaque ones in a depth-writing masked pass, as Unity's ZWrite On. 0: translucent only, as before 2026-12-02 (default for now). Live for the parts made while it was 1 (their overlay goes and comes back); parts made while it was 0 get none until reopened. OK_FORGE_ALPHA_DEPTH=0 sets 0."),
+// OK_FORGE_ALPHA_DEPTH only sets the starting value: it used to override the cvar for good, so in a reader started with
+// it `ok.ForgeAlphaDepth 0` switched nothing and an on/off comparison measured on against on (2026-12-02, C045/C056).
+static int32 OKForgeAlphaDepthStart(){const FString V=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_FORGE_ALPHA_DEPTH"));return V.IsEmpty()?1:FCString::Atoi(*V);}
+static TAutoConsoleVariable<int32> CVarOKForgeAlphaDepth(TEXT("ok.ForgeAlphaDepth"),OKForgeAlphaDepthStart(),
+ TEXT("1: a main_alpha part with opaque and see-through texels also draws its opaque ones in a depth-writing masked pass, as Unity's ZWrite On (default). 0: translucent only, as before 2026-12-02. Live for the parts made while it was 1 (their overlay goes and comes back); parts made while it was 0 get none until reopened. OK_FORGE_ALPHA_DEPTH sets the starting value."),
  FConsoleVariableDelegate::CreateStatic(&OKForgeAlphaDepthLiveSwitch));
-bool OKForgeAlphaDepthEnabled(){
- static const int32 Env=[]{const FString V=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_FORGE_ALPHA_DEPTH"));return V.IsEmpty()?-1:FCString::Atoi(*V);}();
- return (Env>=0?Env:CVarOKForgeAlphaDepth.GetValueOnAnyThread())!=0;
-}
+bool OKForgeAlphaDepthEnabled(){return CVarOKForgeAlphaDepth.GetValueOnAnyThread()!=0;}
 bool OKForgeAlphaWantsDepthPass(const FKKRuntimeMaterialPart& P){
  if(!OKForgeAlphaDepthEnabled()||P.ShaderKind!=11)return false;
  TSharedPtr<FJsonObject> Root;const TSharedPtr<FJsonObject>* Mat=nullptr,*Floats=nullptr;double Depth=0;

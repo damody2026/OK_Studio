@@ -31,8 +31,23 @@
     - 改法：`ok.ForgeAlphaDepth` 改成即時開關，切換時把已登記的 overlay 拿掉或掛回。只開一次卡、`pause`，同一幀拍 d1、d1b、d0。
     - d1 對 d1b 是雜訊底線，C056 量到 0；d1 對 d0 才是深度 pass 的差。
     - 結果（C000–C099，C100 不存在）：68 張沒變；22 張有變且雜訊 0；16 張有雜訊，其中只有 C055 的差遠大於雜訊。
-    - 逐張看前六大：C016、C037、C056 是內層不再透出外層（修好）。C055、C061 臉上的差是眨眼，因為 `pause` 停不了臉部時鐘，這也是那 16 張雜訊的來源。
-    - C045 的尾巴由白轉灰，還沒對照原作判定。
+    - 逐張看前六大：C016、C037、C056 是內層不再透出外層（修好）。
+  - **更正（同日）：上面那輪的「凍結」根本沒凍結。**
+    - `ui_exec pause` 在這個建置不是指令（回 `not a known command`），腳本把輸出丟掉了，所以一直沒發現。動作、物理、臉部時鐘都在跑，雜訊就是這樣來的。
+    - 讀卡器自己的凍結是 `reader_call {"action":"action","command":"pause"}`：它把 actor 的 tick 關掉，`preview_ticking` 變成 false。`slomo 0`、`ok.Reader.AutoBlink 0` 在 F 的建置也都不存在。
+    - 第二個坑：`OK_FORGE_ALPHA_DEPTH` 原本會永久蓋過 cvar。用它啟動的讀卡器，`ok.ForgeAlphaDepth 0` 什麼都不切（log 寫「0 part overlays switched」），開關對照量的其實是開對開。
+      - C056 的正面對照因此是 0，我差點把它當成「凍結讓開關失效」。現在環境變數只決定起始值。
+    - 凍結後重跑 16 張有雜訊的卡，加上 C045、C055，以 C056 當正面對照：
+      - C056 差 36,129，雜訊 0。
+      - 16 張的雜訊全部歸零，差也是 0，只有 C051 341、C088 1。
+      - C045 差 3,762，C055 差 8,424，雜訊 0，都是真的變化。
+    - C045「尾巴由白轉灰」是兩次開卡之間尾巴的物理擺動，不是深度 pass。差異圖上的像素都在黃色領口與鞋面。
+      - 對照原作 `.graded`（`Saved/Tests/Grade-C045-1202`）：關掉時，內層的白透過黃領口、襪子的灰透過鞋面；開著和原作一致，是修好。
+      - 尾巴是襪子部件 `o_panst_00_a` 的一部分。
+    - C055 對照原作（`Saved/Tests/Grade-C055-1202`）：關掉時內層在腰部透成一塊暗色；開著時胸前的 X 紋、腰部、腰帶都和原作一致，是修好。
+  - 教訓：
+    - 「凍結」也要正面對照：先確認 `preview_ticking` 真的變成 false。
+    - 開關型的量測要先看開關真的切了，例如 log 裡的 switched 數。不然開對開、凍結失敗，看起來都像「沒變化」或「雜訊」。
   - 代價（讀卡器，C056，各 30 幀交替兩輪）：GPU 開 3.81／3.54 ms、關 3.36／3.97 ms，平均 3.67 對 3.66，落在雜訊內。transient 貼圖兩邊都是 86 張／153.7 MiB，沒有新貼圖。
   - 這一輪另一個坑：MCP 的 release exe 還是舊版，`ok.ReaderScreen resources`、`ok.ForgeAlphaDepth 1` 這種含空白的指令在空白處被切開，根本沒送出（2026-12-02 前面那條）。量測腳本先改用修好的 exe。
   - `UsesAnimatedStreams()` 為假時用引擎的 `FProceduralMeshSceneProxy`，它不畫 overlay。部件不會走到這裡：`Part_N` 一律 `bUseAnimatedStreams`，所有 section 都不開 collision；poseable／skeletal 部件用引擎的 skinned proxy，會畫 overlay。
