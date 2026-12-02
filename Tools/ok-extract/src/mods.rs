@@ -144,25 +144,83 @@ pub(crate) fn strip_all_guids(mods:&Path)->Arc<HashSet<String>> {
 
 fn read_strip_all_guids(mods:&Path)->(HashSet<String>,bool) {let _spot=crate::profile::spot("read_strip_all_guids");
     let kk=mods.parent().is_some_and(crate::is_kk_installation);
-    let memo_kind=if kk{"strip_all_kk"}else{"strip_all"};
     let mut stripped=HashSet::new();let mut complete=true;
     let paths=match collect_zipmods_checked(mods){Ok((paths,trackable))=>{complete&=trackable;paths},Err(_)=>{complete=false;Vec::new()}};
     for path in paths {
-        let (guids,ok)=crate::gamefs::zip_memo(memo_kind,&path,||zipmod_strip_all(&path,kk));
-        stripped.extend(guids);complete&=ok;
+        let (m,ok)=zipmod_migrations_memo(&path,kk);
+        stripped.extend(m.strip_all.iter().cloned());complete&=ok;
     }
     (stripped,complete)
 }
 
-/// One zipmod's StripAll GUIDs, and whether it could be read.
-fn zipmod_strip_all(path:&Path,kk:bool)->(Vec<String>,bool) {
-    let Some(mut zip) = crate::gamefs::open_zip(path) else{return (Vec::new(),false)};
+/// One root manifest's migrations for this game: StripAll and MigrateAll `guidOld`s.
+#[derive(Clone,Default)]
+struct ZipMigrations {strip_all:Vec<String>,migrate_all:Vec<String>}
+
+/// Read once per zip and process (both lists come from the same manifest read).
+fn zipmod_migrations_memo(path:&Path,kk:bool)->(Arc<ZipMigrations>,bool) {
+    let memo_kind=if kk{"migrations_kk"}else{"migrations"};
+    crate::gamefs::zip_memo(memo_kind,path,||{let (m,ok)=zipmod_migrations(path,kk);(Arc::new(m),ok)})
+}
+
+/// One zipmod's migrations, and whether it could be read.
+fn zipmod_migrations(path:&Path,kk:bool)->(ZipMigrations,bool) {
+    let Some(mut zip) = crate::gamefs::open_zip(path) else{return (ZipMigrations::default(),false)};
     // Sideloader reads the root manifest, not arbitrary embedded manifests.
-    let mut entry=match zip.by_name("manifest.xml") {Ok(entry)=>entry,Err(zip::result::ZipError::FileNotFound)=>return (Vec::new(),true),Err(_)=>return (Vec::new(),false)};
+    let mut entry=match zip.by_name("manifest.xml") {Ok(entry)=>entry,Err(zip::result::ZipError::FileNotFound)=>return (ZipMigrations::default(),true),Err(_)=>return (ZipMigrations::default(),false)};
     match read_manifest(&mut entry) {
-        Ok(xml)=>(strip_all_manifest_for_game(&xml,kk),true),
-        Err(error) if error.kind()==std::io::ErrorKind::InvalidData=>(Vec::new(),true),
-        Err(_)=>(Vec::new(),false),
+        Ok(xml)=>(ZipMigrations{strip_all:strip_all_manifest_for_game(&xml,kk),migrate_all:migrate_all_manifest_for_game(&xml,kk)},true),
+        Err(error) if error.kind()==std::io::ErrorKind::InvalidData=>(ZipMigrations::default(),true),
+        Err(_)=>(ZipMigrations::default(),false),
+    }
+}
+
+/// The `MigrateAll` `guidOld`s of a manifest this game loads (same game filter as StripAll).
+fn migrate_all_manifest_for_game(xml:&str,kk:bool)->Vec<String> {
+    let Ok(doc)=roxmltree::Document::parse(xml) else{return vec![]};
+    let root=doc.root_element();
+    if root.tag_name().name()!="manifest"||root.attribute("schema-ver")!=Some("1"){return vec![];}
+    let games:Vec<_>=root.children().filter(|n|n.has_tag_name("game"))
+        .filter_map(|n|n.text()).map(str::trim).filter(|s|!s.is_empty()).collect();
+    let allowed:&[&str]=if kk {&["koikatsu","koikatu","コイカツ","koikatsu party","koikatu party"]} else {&["koikatsu sunshine","koikatu sunshine","コイカツ sunshine"]};
+    if !games.is_empty()&&!games.iter().any(|s|allowed.iter().any(|g|s.eq_ignore_ascii_case(g))){return vec![];}
+    root.children().filter(|n|n.has_tag_name("migrationInfo")).flat_map(|n|n.children())
+        .filter(|n|n.has_tag_name("info")&&n.attribute("migrationType")==Some("MigrateAll"))
+        .filter_map(|n|n.attribute("guidOld")).map(str::trim).filter(|s|!s.is_empty()).map(str::to_owned).collect()
+}
+
+/// Where the tree scan places a legacy id no archive declares itself: the first archive, in walk order, declaring
+/// `MigrateAll` for it -- unless any archive `StripAll`s it (that wins, as in native MigrateData). The library's index
+/// did this (`modsindex::migrated_archive`); the tree scan did not, so with a game root the same card wore the vanilla
+/// item of that id instead (2026-12-02: `kks.trial.clothes`, MigrateAll-ed by `kks.backport.clothes.zipmod`, C046/C047).
+/// `OK_TREE_MIGRATE_ALL=0` turns it off (the reverse test).
+pub(crate) fn tree_migrated_archive(mods:&Path,guid:&str)->Option<PathBuf> {
+    if std::env::var("OK_TREE_MIGRATE_ALL").ok().as_deref()==Some("0") {return None;}
+    let kk=mods.parent().is_some_and(crate::is_kk_installation);
+    let paths=collect_zipmods_checked(mods).map(|(p,_)|p).unwrap_or_default();
+    let mut first=None;
+    for path in paths {
+        let (m,_)=zipmod_migrations_memo(&path,kk);
+        if m.strip_all.iter().any(|g|g.eq_ignore_ascii_case(guid)) {return None;}
+        if first.is_none()&&m.migrate_all.iter().any(|g|g.eq_ignore_ascii_case(guid)) {first=Some(path);}
+    }
+    first
+}
+
+#[cfg(test)]
+mod manifest_text_tests {
+    /// `[N3x7xp] Bikini Bottoms & Panties Projects G-02` declares `<guid>n3x7xp.bottom&amp;pantiesg02</guid>`; the
+    /// cards (C065) name `n3x7xp.bottom&pantiesg02`, and Sideloader matches them. Reverse: `OK_MANIFEST_UNESCAPE=0`
+    /// reads the raw text and this fails.
+    #[test]
+    fn manifest_guid_is_xml_unescaped_like_sideloader() {
+        let xml = "<manifest schema-ver='1'><guid> n3x7xp.bottom&amp;pantiesg02 </guid><name>A &lt;B&gt; &#x41;&#66; &bogus; & x</name></manifest>";
+        assert_eq!(super::extract_tag(xml, "guid").as_deref(), Some("n3x7xp.bottom&pantiesg02"));
+        assert_eq!(super::extract_tag(xml, "name").as_deref(), Some("A <B> AB &bogus; & x"));
+        // What an index or cache built before this stored, so that it is still asked.
+        assert_eq!(super::xml_escaped_form("n3x7xp.bottom&pantiesg02").as_deref(), Some("n3x7xp.bottom&amp;pantiesg02"));
+        assert_eq!(super::xml_escaped_form("plain.guid"), None);
+        assert_eq!(super::xml_unescape(&super::xml_escaped_form("a&<b>\"c'").unwrap()), "a&<b>\"c'");
     }
 }
 
@@ -194,6 +252,34 @@ mod migration_tests {
         let start=std::time::Instant::now();
         for _ in 0..runs {let next=super::strip_all_guids(root);assert_eq!(*first,*next);if cfg!(windows)&&trackable{assert!(std::sync::Arc::ptr_eq(&first,&next));}}
         eprintln!("StripAll installed guids={} cacheable={trackable} first_ms={:.3} watch_validated_mean_ms={:.3}",first.len(),cold.as_secs_f64()*1000.,start.elapsed().as_secs_f64()*1000./runs as f64);
+    }
+    /// A card names a legacy GUID that no archive declares, and an installed archive `MigrateAll`-s it
+    /// (`kks.trial.clothes` in `kks.backport.clothes.zipmod`, 2026-12-02). The tree scan must place it on that archive,
+    /// as Sideloader and the library's index do -- not leave it unplaced, which wears the vanilla item of the same id.
+    /// A `StripAll` of the same id elsewhere wins. Reverse: `OK_TREE_MIGRATE_ALL=0` leaves it unplaced (checked last).
+    #[test]fn tree_scan_places_a_migrate_all_legacy_guid() {
+        use std::io::Write;
+        let unique=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root=std::env::temp_dir().join(format!("ok-migrate-all-{unique}"));std::fs::create_dir_all(&root).unwrap();
+        let package=|path:&std::path::Path,guid:&str,migrations:&str| {
+            let mut zip=zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+            zip.start_file("manifest.xml",zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).unwrap();
+            write!(zip,"<manifest schema-ver='1'><guid>{guid}</guid><game>Koikatsu Sunshine</game><migrationInfo>{migrations}</migrationInfo></manifest>").unwrap();zip.finish().unwrap();
+        };
+        let backport=root.join("backport.zipmod");
+        package(&backport,"test.backport","<info migrationType='MigrateAll' guidOld='test.trial'/><info migrationType='MigrateAll' guidOld='test.stripped'/>");
+        package(&root.join("compat.zipmod"),"test.compat","<info migrationType='StripAll' guidOld='test.stripped'/>");
+        let wanted:std::collections::HashSet<String>=["test.trial","test.stripped","test.backport"].iter().map(|s|s.to_string()).collect();
+        let found=super::find_guids(&root,Some(&wanted));
+        assert_eq!(found.get("test.backport"),Some(&backport),"the archive's own GUID");
+        assert_eq!(found.get("test.trial"),Some(&backport),"a MigrateAll-ed legacy id goes to the archive that migrates it");
+        assert!(!found.contains_key("test.stripped"),"StripAll wins over MigrateAll");
+        assert_eq!(super::tree_migrated_archive(&root,"TEST.TRIAL"),Some(backport.clone()),"matched case-insensitively");
+        std::env::set_var("OK_TREE_MIGRATE_ALL","0");
+        let off=super::tree_migrated_archive(&root,"test.trial");
+        std::env::remove_var("OK_TREE_MIGRATE_ALL");
+        assert_eq!(off,None,"switched off, the legacy id is unplaced again");
+        let _=std::fs::remove_dir_all(&root);
     }
     #[test]fn strip_all_inventory_cache_invalidates_on_changes_and_root() {
         use std::io::Write;
@@ -295,6 +381,12 @@ fn load_guid_cache(mods_dir: &Path) -> (HashMap<String, (PathBuf, String)>, bool
         return (out, false);
     };
     let mut full = false;
+    // Only archives under this mods folder: the cache file travels with a copied installation (D:\KoikatuSunshinezz's
+    // named D:/XKoikatuSunshine for every GUID, 2026-12-01). Those rows answered nothing, yet `__FULL__` stopped the
+    // scan that would have found the archives here. A dropped row makes the cache incomplete, so it is rebuilt.
+    let norm = |p: &str| p.replace('\\', "/").trim_end_matches('/').to_ascii_lowercase();
+    let root = format!("{}/", norm(&mods_dir.to_string_lossy()));
+    let mut foreign = false;
     for line in text.lines() {
         let Some((g, rest)) = line.split_once('\t') else { continue };
         if g == "__FULL__" {
@@ -305,9 +397,34 @@ fn load_guid_cache(mods_dir: &Path) -> (HashMap<String, (PathBuf, String)>, bool
             Some((p, v)) => (p, v.to_string()),
             None => (rest, String::new()),
         };
-        out.insert(g.to_string(), (PathBuf::from(p), ver));
+        if !norm(p).starts_with(&root) { foreign = true; continue; }
+        // Written before manifests were XML-unescaped: `a&amp;b` is the GUID `a&b` (xml_unescape).
+        out.insert(xml_unescape(g), (PathBuf::from(p), ver));
+    }
+    if foreign {
+        eprintln!("ok-extract: {} names archives outside {}: those rows dropped, the index is rebuilt", guid_cache_path(mods_dir).display(), mods_dir.display());
+        full = false;
     }
     (out, full)
+}
+
+#[cfg(test)]
+#[test]
+fn guid_cache_drops_rows_of_another_installation() {
+    let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let mods = std::env::temp_dir().join(format!("ok_guid_cache_{unique}")).join("mods");
+    fs::create_dir_all(&mods).unwrap();
+    let here = mods.join("a.zipmod");
+    fs::write(guid_cache_path(&mods), format!("__FULL__\t1\nhere.mod\t{}\t1.0\nthere.mod\tD:/XKoikatuSunshine\\mods\\b.zipmod\t1.0\n",
+        here.to_string_lossy().replace('/', "\\"))).unwrap();
+    let (map, full) = load_guid_cache(&mods);
+    assert!(map.contains_key("here.mod"), "a row under this mods folder is kept");
+    assert!(!map.contains_key("there.mod"), "a copied installation's row is dropped");
+    assert!(!full, "with a row dropped the cache is not complete: the scan has to run");
+    // An index of this folder only stays complete.
+    fs::write(guid_cache_path(&mods), format!("__FULL__\t1\nhere.mod\t{}\t1.0\n", here.to_string_lossy())).unwrap();
+    assert!(load_guid_cache(&mods).1);
+    let _ = fs::remove_dir_all(mods.parent().unwrap());
 }
 
 fn save_guid_cache(mods_dir: &Path, map: &HashMap<String, (PathBuf, String)>, full: bool) {
@@ -433,7 +550,15 @@ fn find_guids_inner(mods_dir: &Path, wanted: Option<&std::collections::HashSet<S
         crate::modsindex::refuse("guids", &format!("{} wanted, library has no index", names.len()));
         return HashMap::new();
     }
-    let found = crate::okstrict::scanning(|| find_guids_wanted(mods_dir, w, &names));
+    let mut found = crate::okstrict::scanning(|| find_guids_wanted(mods_dir, w, &names));
+    // A legacy id no archive declares: the archive that MigrateAll-s it serves it, as the library's index does.
+    let unplaced: Vec<&String> = names.iter().copied().filter(|g| !found.contains_key(g.as_str())).collect();
+    for g in unplaced {
+        if let Some(p) = crate::okstrict::scanning(|| tree_migrated_archive(mods_dir, g)) {
+            eprintln!("ok-extract: MigrateAll guid={g} -> {}", p.display());
+            found.insert(g.clone(), p);
+        }
+    }
     record_guids(&found, &question);
     found
 }
@@ -636,7 +761,10 @@ type SavedGuids = Vec<(PathBuf, u64, u64, Vec<(String, String)>)>;
 fn load_tree_guid_index(mods_dir: &Path) -> HashMap<PathBuf, (u64, u64, Vec<(String, String)>)> {
     let Ok(bytes) = fs::read(tree_guid_index_path(mods_dir)) else { return HashMap::new() };
     match bincode::deserialize::<(u32, SavedGuids)>(&bytes) {
-        Ok((TREE_GUID_INDEX_VERSION, rows)) => rows.into_iter().map(|(p, l, t, g)| (p, (l, t, g))).collect(),
+        // Rows saved before manifests were XML-unescaped hold `a&amp;b` for the GUID `a&b` (xml_unescape).
+        Ok((TREE_GUID_INDEX_VERSION, rows)) => rows.into_iter().map(|(p, l, t, g)| {
+            (p, (l, t, g.into_iter().map(|(guid, ver)| (xml_unescape(&guid), ver)).collect()))
+        }).collect(),
         _ => HashMap::new(),
     }
 }
@@ -658,6 +786,10 @@ fn find_guids_uncached(mods_dir: &Path, wanted: Option<&std::collections::HashSe
             return w.iter().filter_map(|g| index.get(&g.to_ascii_lowercase()).map(|p| (g.clone(), p.clone()))).collect();
         }
     }
+    // What the SQL index did resolve, kept when it falls through below: a card that also names a zipmod this machine
+    // has not got (any GUID left over) used to lose every SQL answer here, and the text cache's answers were all that
+    // came back (2026-12-01, C051: its pantyhose and bra became the vanilla items of the same id).
+    let mut sql_hits = HashMap::new();
     // Shared index: copying all of it for the few GUIDs a card asks for cost ~0.5 s per open.
     if let Some(all) = crate::sqlcache::guid_index_shared(mods_dir) {
         let Some(w) = wanted else {
@@ -680,9 +812,12 @@ fn find_guids_uncached(mods_dir: &Path, wanted: Option<&std::collections::HashSe
         }
         // SQL index is missing a wanted GUID (stale seed). Fall through and
         // scan zipmods, then the next sync will pick the new files up.
+        sql_hits = out;
     }
     let (mut cache, cache_full) = load_guid_cache(mods_dir);
     let mut out = HashMap::new();
+    // The SQL answers first; the text cache and a scan only fill in what it left open (`or_insert` below keeps them).
+    let found = |out: &mut HashMap<String, PathBuf>, sql: &HashMap<String, PathBuf>| for (g, p) in sql { out.entry(g.clone()).or_insert_with(|| p.clone()); };
     let lookup_cached = |cache: &HashMap<String, (PathBuf, String)>, g: &str| -> Option<PathBuf> {
         cache
             .get(g)
@@ -726,6 +861,7 @@ fn find_guids_uncached(mods_dir: &Path, wanted: Option<&std::collections::HashSe
                 out.insert(g.clone(), p);
             }
         }
+        found(&mut out, &sql_hits);
         if w.iter().all(|g| out.contains_key(g)) || cache_full {
             return out;
         }
@@ -743,6 +879,7 @@ fn find_guids_uncached(mods_dir: &Path, wanted: Option<&std::collections::HashSe
                 out.insert(g.clone(), p);
             }
         }
+        found(&mut out, &sql_hits);
         save_guid_cache(mods_dir, &cache, true);
         return out;
     }
@@ -2005,7 +2142,50 @@ fn extract_tag(xml: &str, tag: &str) -> Option<String> {
     let o = lower.find(&open.to_ascii_lowercase())?;
     let start = o + open.len();
     let c = lower[start..].find(&close.to_ascii_lowercase())?;
-    Some(xml[start..start + c].trim().to_string())
+    Some(xml_unescape(xml[start..start + c].trim()))
+}
+
+/// Text of an XML element as Sideloader reads it (`XDocument`): `&amp;` `&lt;` `&gt;` `&quot;` `&apos;` and numeric
+/// references decoded. A manifest's `<guid>n3x7xp.bottom&amp;pantiesg02</guid>` is the GUID cards name as
+/// `n3x7xp.bottom&pantiesg02`; read raw it matched nothing and the part fell back to the vanilla item of the same id
+/// (C065's skirt, 2026-12-02). `OK_MANIFEST_UNESCAPE=0` reads the raw text, as before.
+pub(crate) fn manifest_unescape_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("OK_MANIFEST_UNESCAPE").as_deref() != Ok("0"))
+}
+pub(crate) fn xml_unescape(text: &str) -> String {
+    if !text.contains('&') || !manifest_unescape_on() {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let decoded = rest.find(';').filter(|&end| end <= 12).and_then(|end| {
+            let name = &rest[1..end];
+            let ch = match name {
+                "amp" => Some('&'), "lt" => Some('<'), "gt" => Some('>'), "quot" => Some('"'), "apos" => Some('\''),
+                _ => name.strip_prefix("#x").or_else(|| name.strip_prefix("#X")).map(|h| u32::from_str_radix(h, 16))
+                    .or_else(|| name.strip_prefix('#').map(|d| d.parse::<u32>()))
+                    .and_then(|n| n.ok()).and_then(char::from_u32),
+            }?;
+            Some((ch, end + 1))
+        });
+        match decoded {
+            Some((ch, len)) => { out.push(ch); rest = &rest[len..]; }
+            None => { out.push('&'); rest = &rest[1..]; }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// How a manifest text was stored before `xml_unescape` (indexes and caches built then still hold it), when that
+/// differs from `text`: the five named entities escaped.
+pub(crate) fn xml_escaped_form(text: &str) -> Option<String> {
+    if !manifest_unescape_on() || !text.contains(['&', '<', '>', '"', '\'']) { return None; }
+    Some(text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;"))
 }
 
 pub fn zipmod_unity3d_bytes(path: &Path) -> Vec<(String, Vec<u8>)> {

@@ -299,7 +299,12 @@ pub(crate) fn entry_memo_key_for(game_root: &Path, zip: Option<&Path>, entry: &L
     let base_sql_key = entry_sql_key(game_root, zip, entry);
     let (base, states) = entry_state_base(game_root, zip, entry, shake_enabled, &base_sql_key);
     let states = entry_state_sig(&base, entry.category_no, states);
-    let sql_key = if base_sql_key.is_empty() { String::new() } else { format!("{base_sql_key}|shake={shake_enabled}|{states}|dynamicfix={}|references={}",
+    // statefilter=2: a mesh drawn from several garment-state GameObjects is kept while any of them shows, and in the
+    // all-states form carries only the state nodes common to them (2026-12-01). A stored prefab of the earlier rule
+    // marked such a mesh with one GameObject's nodes and hid it (C034's pantyhose kept disappearing from its OK card:
+    // the conversion replayed D:\KoikatuSunshinezz's stored all-states prefab). Only these prefab rows go stale; the
+    // zipmod catalogue (CACHE_VER) stays warm.
+    let sql_key = if base_sql_key.is_empty() { String::new() } else { format!("{base_sql_key}|statefilter=2|shake={shake_enabled}|{states}|dynamicfix={}|references={}",
         crate::dbone::dynamic_bones_fix_enabled(game_root), crate::unity::references::current_signature(game_root)) };
     (format!("{base}|{states}"), sql_key)
 }

@@ -1,4 +1,5 @@
 #include "KKPreviewActor.h"
+#include "KKPreviewLoadProfile.h"
 #include "KKModMaterials.h"
 #include "KKToonShadowBias.h"
 #include "KKOkAnimation.h"
@@ -269,8 +270,77 @@ struct FOkCardLoadProfile
 	double CookedRoleSeconds = 0.0;
 	int32 TextureCount = 0;
 	int32 MaterialCount = 0;
+	// Building a part: its component, the mesh section (its vertex buffers) and the per-part identity log line,
+	// which CRCs each of the part's source images. Counted for a scene of thousands of items, not one card.
+	double MeshSectionSeconds = 0.0;
+	double ComponentSeconds = 0.0;
+	double IdentityLogSeconds = 0.0;
+	int32 PartCount = 0;
+	int32 MeshSections = 0;
+	// The three blocks a full load is made of: the setup stages, the part range, and finalize.
+	double SetupSeconds = 0.0;
+	double PartRangeSeconds = 0.0;
+	double FinalizeSeconds = 0.0;
+	// Inside the part loop, in the order they run: turning the session's mesh into UE arrays, then working out
+	// the part's textures and material inputs, then ApplyPartMaterial.
+	double PartGeometrySeconds = 0.0;
+	double PartSetupSeconds = 0.0;
+	double PartMaterialApplySeconds = 0.0;
+	double PartHeadSeconds = 0.0;
+	double PartTailSeconds = 0.0;
+	// Keep the totals across loads (a scene), instead of starting again at each one (a card).
+	bool bAccumulate = false;
 };
 static FOkCardLoadProfile GOkCardLoadProfile;
+
+
+void OKSetPreviewLoadProfiling(bool bOn)
+{
+	OKSessionQueryStats().bOn = bOn;
+	GOkCardLoadProfile.bAccumulate = bOn;
+	GOkCardLoadProfile.bActive = bOn;
+}
+
+void OKResetPreviewLoadTotals()
+{
+	const bool bOn = GOkCardLoadProfile.bAccumulate;
+	OKSessionQueryStats() = FKKSessionQueryStats{};
+	OKSessionQueryStats().bOn = bOn;
+	GOkCardLoadProfile = FOkCardLoadProfile{};
+	GOkCardLoadProfile.bAccumulate = bOn;
+	GOkCardLoadProfile.bActive = bOn;
+}
+
+FKKPreviewLoadTotals OKPreviewLoadTotals()
+{
+	FKKPreviewLoadTotals Out;
+	Out.Parts = GOkCardLoadProfile.PartCount;
+	Out.MeshSections = GOkCardLoadProfile.MeshSections;
+	Out.MeshSectionSeconds = GOkCardLoadProfile.MeshSectionSeconds;
+	Out.SetupSeconds = GOkCardLoadProfile.SetupSeconds;
+	Out.PartRangeSeconds = GOkCardLoadProfile.PartRangeSeconds;
+	Out.FinalizeSeconds = GOkCardLoadProfile.FinalizeSeconds;
+	Out.PartGeometrySeconds = GOkCardLoadProfile.PartGeometrySeconds;
+	Out.PartSetupSeconds = GOkCardLoadProfile.PartSetupSeconds;
+	Out.PartMaterialApplySeconds = GOkCardLoadProfile.PartMaterialApplySeconds;
+	Out.PartHeadSeconds = GOkCardLoadProfile.PartHeadSeconds;
+	Out.PartTailSeconds = GOkCardLoadProfile.PartTailSeconds;
+	Out.RampSeconds = GOkCardLoadProfile.RampSeconds;
+	Out.CookedRoleSeconds = GOkCardLoadProfile.CookedRoleSeconds;
+	Out.RoleTextureSeconds = GOkCardLoadProfile.RoleTextureSeconds;
+	Out.RoleParentSeconds = GOkCardLoadProfile.RoleParentSeconds;
+	Out.RoleInstanceSeconds = GOkCardLoadProfile.RoleInstanceSeconds;
+	Out.SkeletonSeconds = GOkCardLoadProfile.SkeletonSeconds;
+	Out.ComponentSeconds = GOkCardLoadProfile.ComponentSeconds;
+	Out.IdentityLogSeconds = GOkCardLoadProfile.IdentityLogSeconds;
+	Out.TextureSeconds = GOkCardLoadProfile.TextureSeconds;
+	Out.TextureDecodeSeconds = GOkCardLoadProfile.TextureDecodeSeconds;
+	Out.MaterialSeconds = GOkCardLoadProfile.MaterialSeconds;
+	Out.MaterialFinalizeSeconds = GOkCardLoadProfile.MaterialFinalizeSeconds;
+	Out.TextureCount = GOkCardLoadProfile.TextureCount;
+	Out.MaterialCount = GOkCardLoadProfile.MaterialCount;
+	return Out;
+}
 
 struct FOkCardProfileScope
 {
@@ -279,6 +349,78 @@ struct FOkCardProfileScope
 	explicit FOkCardProfileScope(double* InTotal)
 		: Total(InTotal), Start(InTotal ? FPlatformTime::Seconds() : 0.0) {}
 	~FOkCardProfileScope() { if (Total) *Total += FPlatformTime::Seconds() - Start; }
+};
+
+/** One part's shader program name, asked once for the part instead of once per question.
+ *
+ *  FOkSession::MaterialShaderName serializes the part's whole material metadata to JSON and parses it to read
+ *  one string, and the part loop asks 11.5 times per part on an OK Studio scene: 67 677 calls, 9 975 ms, 246 MB
+ *  of JSON for 5908 parts, which was 52% of what building those parts cost (F-sceneload 2026-12-01,
+ *  Docs/OK_STUDIO_ITEM_SPAWN_KINDS_20261201.md).
+ *
+ *  The answer cannot change while one part is being built: ok_part_material_metadata serializes
+ *  parts[i].source_material on each call (a read), nothing in the FFI mutates source_material (only the session
+ *  build does: extract.rs, hair_dye.rs, okchara.rs), and every session call in the loop is a const accessor.
+ *  So the name is read once, at the top of the part, and lives exactly as long as that one iteration -- it is
+ *  not a cache across parts, scenes or cards (opening a card stays a cold read).
+ *
+ *  ok.PartShaderNameOnce 0 asks every time, as this did before, for measuring the difference on one build.
+ *  OK_POISON_PART_SHADER_NAME=1 (non-shipping) stores a wrong name on purpose: the check below must report it,
+ *  and the picture of the scene must change. That is how the check is known to check anything. */
+struct FKKPartShaderName
+{
+	FString Name;
+	bool bOnce = true;
+	void Read(const FOkSession& Source, int32 Index);
+	FString Get(const FOkSession& Source, int32 Index) const { return bOnce ? Name : Source.MaterialShaderName(Index); }
+	/** Asks again and counts a mismatch: the name the part was built with against the session's answer now. */
+	void Verify(const FOkSession& Source, int32 Index) const;
+};
+
+/** 0 asks the session for a part's shader name at every question again, the way the part loop did before
+ *  2026-12-01. Only for measuring the difference on one build; the answers are the same either way. */
+/** 1 prints what one card's load asked the session for, and what building its parts cost, as one line per
+ *  finished load (OKCARD_TOTALS). For measuring the card reader's own side of a change to the part loop:
+ *  OK Studio's scene profile keeps the same totals for a whole scene, a card has nobody to keep them for it.
+ *  Off by default; while it is off not a single clock is read. */
+static TAutoConsoleVariable<int32> CVarOkPreviewLoadTotals(TEXT("ok.PreviewLoadTotals"), 0,
+	TEXT("Print one line per finished card load: the session questions it asked and what its parts cost."));
+
+static TAutoConsoleVariable<int32> CVarOkPartShaderNameOnce(TEXT("ok.PartShaderNameOnce"), 1,
+	TEXT("Ask the open session for a part's shader program name once per part (0: once per question, as before)."));
+
+void FKKPartShaderName::Read(const FOkSession& Source, int32 Index)
+{
+	bOnce = CVarOkPartShaderNameOnce.GetValueOnGameThread() != 0;
+	Name = Source.MaterialShaderName(Index);
+#if !UE_BUILD_SHIPPING
+	static const bool bPoison = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_POISON_PART_SHADER_NAME")) == TEXT("1");
+	if (bPoison && bOnce && !Name.IsEmpty()) Name = TEXT("OK/PoisonedShaderName");
+#endif
+}
+
+void FKKPartShaderName::Verify(const FOkSession& Source, int32 Index) const
+{
+#if !UE_BUILD_SHIPPING
+	if (!bOnce) return;
+	// Asking again costs what asking once saved (147 us a part), so the check runs in the runs that are looking:
+	// while the load is being profiled, or when the poison switch is on. A card the user opens pays nothing.
+	static const bool bPoisoned = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_POISON_PART_SHADER_NAME")) == TEXT("1");
+	if (!bPoisoned && !GOkCardLoadProfile.bActive) return;
+	const FString Now = Source.MaterialShaderName(Index);
+	if (Now == Name) return;
+	++OKSessionQueryStats().ShaderNameMismatches;
+	UE_LOG(LogTemp, Error, TEXT("OK part shader name changed while the part was built: part=%d built_with=%s now=%s"),
+		Index, *Name, *Now);
+#endif
+}
+
+/** The same, for a phase that ends part way through a block: Stop() where it ends, and the destructor still
+ *  records it if the block was left early (a `continue` in the part loop). */
+struct FOkCardProfilePhase : FOkCardProfileScope
+{
+	using FOkCardProfileScope::FOkCardProfileScope;
+	void Stop() { if (Total) { *Total += FPlatformTime::Seconds() - Start; Total = nullptr; } }
 };
 
 static FVector OkToUe(float X, float Y, float Z)
@@ -3696,14 +3838,14 @@ static void AddOutlineSection(
 static void ApplyPartMaterial(UMeshComponent* Comp, UTexture2D* Tex, const FString& Blend, bool bUnlit, bool bTwoSided, bool bEye = false, UTexture2D* GlossTex = nullptr, UTexture2D* OverTex = nullptr, FLinearColor OverColor = FLinearColor::White, bool bNoZ = false, bool bPdo = false, bool bVcOverlay = false, UTexture2D* RampTex = nullptr, FLinearColor ShadowTint = FLinearColor(0.628f, 0.628f, 0.628f, 1.f), UTexture2D* DetailTex = nullptr, UTexture2D* LineTex = nullptr, UTexture2D* NormalTex = nullptr, UTexture2D* NormalMaskTex = nullptr, float ShadowExtend = 1.f, int32 ShaderKind = 0, const FOKToonShadowParameters* Shadow = nullptr, TArray<TObjectPtr<UMaterialInstanceDynamic>>* ShadowMaterials = nullptr, UTexture2D* AlphaMaskTex = nullptr, UTexture2D* OverTex2 = nullptr, bool bBodyOverlay = false)
 {
 #if !WITH_EDITOR
-    if(Comp&&Shadow&&Shadow->CookedMaterial){Comp->SetMaterial(0,Shadow->CookedMaterial);Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);Comp->SetCastShadow(true);}
+    if(Comp&&Shadow&&Shadow->CookedMaterial){Comp->SetMaterial(0,Shadow->CookedMaterial);OKApplyForgeAlphaDepthPass(Comp,Shadow->CookedMaterial);Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);Comp->SetCastShadow(true);}
     // A part OKPrepareCookedRole left out (no shared parent for its shader): not drawn at all, rather than in the
     // engine's default material. Visibility toggles (clothes states) do not bring it back: they leave these passes alone.
     else if(Comp&&Shadow){Comp->SetRenderInMainPass(false);Comp->SetRenderInDepthPass(false);Comp->SetCastShadow(false);}
     return;
 #else
 	// A part on a shared parent (OKPrepareCookedRole) needs no graph of its own.
-	if(Comp&&Shadow&&Shadow->CookedMaterial&&OKSharedParents()){Comp->SetMaterial(0,Shadow->CookedMaterial);Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);Comp->SetCastShadow(true);return;}
+	if(Comp&&Shadow&&Shadow->CookedMaterial&&OKSharedParents()){Comp->SetMaterial(0,Shadow->CookedMaterial);OKApplyForgeAlphaDepthPass(Comp,Shadow->CookedMaterial);Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);Comp->SetCastShadow(true);return;}
 	if (!Comp)
 	{
 		return;
@@ -3722,6 +3864,8 @@ static void ApplyPartMaterial(UMeshComponent* Comp, UTexture2D* Tex, const FStri
 		return;
 	}
 	OKEnsureSkeletalMaterialUsage(Mat);
+	// A translucent own-graph main_alpha's depth pass (KKForgeAlpha.cpp), registered for the graph itself, not the instance below.
+	OKApplyForgeAlphaDepthPass(Comp, Mat);
 	if (bEye || (Shadow && ((Shadow->Depth && ShadowMaterials) || Shadow->EyeDrawKind)))
 	{
 		UMaterialInstanceDynamic* Dynamic = UMaterialInstanceDynamic::Create(Mat, Comp);
@@ -5770,6 +5914,7 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
     };
 	for (int32 i = Begin; i < End; ++i)
 	{
+		FOkCardProfilePhase HeadPhase(GOkCardLoadProfile.bActive ? &GOkCardLoadProfile.PartHeadSeconds : nullptr);
 		const int32 Published = i + Output.SessionOffset;
 		Output.NextPart = i + 1;
 		OkMeshView View;
@@ -5855,8 +6000,11 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 		ShadowParams.HairGlossST = FLinearColor(View.hair_gloss_st[0], View.hair_gloss_st[1], View.hair_gloss_st[2], View.hair_gloss_st[3]);
 		// Render queue / alpha mode does not identify a shader program. Material
 		// Editor can retain main_hair_front while changing its render state.
-		ShadowParams.bHairFrontProgram = Source.MaterialShaderName(i).EndsWith(TEXT("_front"), ESearchCase::IgnoreCase);
-		ShadowParams.bStudioAddProgram = Source.MaterialShaderName(i).Equals(TEXT("Shader Forge/main_item_studio_add"), ESearchCase::IgnoreCase);
+		// Asked once for this part; see FKKPartShaderName for why it cannot change while the part is built.
+		FKKPartShaderName ShaderName;
+		ShaderName.Read(Source, i);
+		ShadowParams.bHairFrontProgram = ShaderName.Get(Source, i).EndsWith(TEXT("_front"), ESearchCase::IgnoreCase);
+		ShadowParams.bStudioAddProgram = ShaderName.Get(Source, i).Equals(TEXT("Shader Forge/main_item_studio_add"), ESearchCase::IgnoreCase);
 		ShadowParams.AnotherRampTex = Output.WhiteRamp;
 		ShadowParams.AnotherRampST = FLinearColor(1.f, 1.f, 0.f, 0.f);
 		ShadowParams.RampGST = FLinearColor(1.f, 1.f, 0.f, 0.f);
@@ -5904,7 +6052,7 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 		// window cube at 0.48 shows the sky through at 0.24 (83283571_p1), not a nearly white pane.
 		FLinearColor AlphaToMask;
 		if (ShadowParams.ItemAlpha < 1.f && Source.MaterialValue(i, "_OKShaderAlphaToMask", AlphaToMask) && AlphaToMask.R > 0.5f
-			&& Source.MaterialShaderName(i).Contains(TEXT("main_item_studio_alpha"), ESearchCase::IgnoreCase))
+			&& ShaderName.Get(Source, i).Contains(TEXT("main_item_studio_alpha"), ESearchCase::IgnoreCase))
 			ShadowParams.ItemAlpha *= FMath::RoundToFloat(ShadowParams.ItemAlpha * 8.f) / 8.f;
 		ShadowParams.ColorMaskTex = nullptr;
 		ShadowParams.ColorMaskST = FLinearColor(View.color_mask_st[0], View.color_mask_st[1], View.color_mask_st[2], View.color_mask_st[3]);
@@ -5991,6 +6139,8 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 		}
 		Part.SessionIndex = Published;
 		Part.bRuntimeAccessory = View.skel_kind == 4;
+		HeadPhase.Stop();
+		FOkCardProfilePhase GeometryPhase(GOkCardLoadProfile.bActive ? &GOkCardLoadProfile.PartGeometrySeconds : nullptr);
 		Part.BaseVertices.Reserve(View.n_verts);
 		for (int32 v = 0; v < View.n_verts; ++v)
 		{
@@ -6221,6 +6371,8 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 				Part.BaseVertices.Add(OkToUe(P[0], P[1], P[2]));
 			}
 		}
+		GeometryPhase.Stop();
+		FOkCardProfilePhase SetupPhase(GOkCardLoadProfile.bActive ? &GOkCardLoadProfile.PartSetupSeconds : nullptr);
 		UProceduralMeshComponent* Comp = nullptr;
 		if (bBody && Output.Extra == 0 && !Output.bStage)
 		{
@@ -6235,6 +6387,7 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 		}
 		else
 		{
+			FOkCardProfileScope ComponentScope(GOkCardLoadProfile.bActive ? &GOkCardLoadProfile.ComponentSeconds : nullptr);
 			const FName CompName = ComponentName(UKKAffineProceduralMeshComponent::StaticClass(),FString::Printf(TEXT("Part_%d"), Output.Extra));
 			Comp = NewObject<UKKAffineProceduralMeshComponent>(this, CompName);
             CastChecked<UKKAffineProceduralMeshComponent>(Comp)->bUseAnimatedStreams = true;
@@ -6242,15 +6395,25 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 			Install(Comp);
 			++Output.Extra;
 		}
+		if (GOkCardLoadProfile.bActive) ++GOkCardLoadProfile.PartCount;
 		UTexture2D* Tex = nullptr;
 		// Bind input identity to each part/load so batch-order regressions can
 		// be separated from render-state failures without changing the assets.
+		// OK_PART_IDENTITY_LOG=1 prints it. It CRCs every source image of every part, which is affordable for one
+		// card and was 9.5 of the 20 s the item loads of a 5867-item OK Studio scene cost (1.6 ms a part,
+		// Docs/OK_STUDIO_ITEM_SPAWN_KINDS_20261201.md). Still here for telling a batch-order regression from a
+		// render-state one, which is what it was added for.
+		static const bool bIdentityLog = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_PART_IDENTITY_LOG")) == TEXT("1");
+		if (bIdentityLog)
+		{
+		FOkCardProfileScope IdentityScope(GOkCardLoadProfile.bActive ? &GOkCardLoadProfile.IdentityLogSeconds : nullptr);
 		UE_LOG(LogTemp, Display, TEXT("OK material input identity part=%d role=%s name=%s png_crc=%08x detail_crc=%08x normal_crc=%08x ramp_crc=%08x"),
 			i, *Part.Role, *Name,
 			View.png && View.png_len > 0 ? FCrc::MemCrc32(View.png, View.png_len) : 0,
 			View.detail_mask && View.detail_mask_len > 0 ? FCrc::MemCrc32(View.detail_mask, View.detail_mask_len) : 0,
 			View.normal_map && View.normal_map_len > 0 ? FCrc::MemCrc32(View.normal_map, View.normal_map_len) : 0,
 			View.ramp_png && View.ramp_png_len > 0 ? FCrc::MemCrc32(View.ramp_png, View.ramp_png_len) : 0);
+		}
 		const bool bEyeSolid = Part.EyeSort != 0 &&
 			FPlatformMisc::GetEnvironmentVariable(TEXT("OK_EYE_SOLID")) == TEXT("1");
 		if (bCookedTextures)
@@ -6328,7 +6491,7 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 		if (bSourceMapShading && FPlatformMisc::GetEnvironmentVariable(TEXT("OK_STUDIO_LIGHTING_AUDIT")) == TEXT("1"))
 		{
 			UE_LOG(LogTemp, Display, TEXT("OK map lighting part=%d mesh=%s shader=%s uv4=%d lightmap=%g color=%d direction=%d cached=%d"),
-				i, UTF8_TO_TCHAR(View.name), *Source.MaterialShaderName(i), View.uv4 != nullptr, LightmapIndex.R,
+				i, UTF8_TO_TCHAR(View.name), *ShaderName.Get(Source, i), View.uv4 != nullptr, LightmapIndex.R,
 				ShadowParams.LightmapTex != nullptr, ShadowParams.LightmapDirectionTex != nullptr, ShadowParams.Lightmaps.Num());
 		}
 		// Unity Standard (linear space): indirect diffuse = lightmap x albedo x oneMinusReflectivity
@@ -6347,7 +6510,7 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
         ShadowParams.bNativeReflection=bSourceMapShading;
 		if (ShadowParams.LightmapTex || bReflected || (bSourceMapShading))
 		{
-			const FString Shader = Source.MaterialShaderName(i);
+			const FString Shader = ShaderName.Get(Source, i);
 			// Nature/SpeedTree is a linear-space Lambert: Standard's path with no specular (the gamma path overexposed the trees).
 			const bool bSpeedTree = Shader.StartsWith(TEXT("Nature/SpeedTree"), ESearchCase::IgnoreCase);
 			if (bSpeedTree) { ShadowParams.bStandardLinear = true; ShadowParams.StandardSmoothness = 0.f; }
@@ -6421,8 +6584,8 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 			}
 		}
 		ShadowParams.StandardAlbedoTint = FLinearColor::White;
-		if (!ShadowParams.bItemDraw && (Source.MaterialShaderName(i).StartsWith(TEXT("Standard"), ESearchCase::IgnoreCase)
-			|| Source.MaterialShaderName(i).StartsWith(TEXT("Nature/SpeedTree"), ESearchCase::IgnoreCase)))
+		if (!ShadowParams.bItemDraw && (ShaderName.Get(Source, i).StartsWith(TEXT("Standard"), ESearchCase::IgnoreCase)
+			|| ShaderName.Get(Source, i).StartsWith(TEXT("Nature/SpeedTree"), ESearchCase::IgnoreCase)))
 		{
 			FLinearColor Tint;
 			if (Source.MaterialValue(i, "_Color", Tint))
@@ -6591,7 +6754,7 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 				i, UTF8_TO_TCHAR(View.name), *MaterialName, Source.MaterialKeyword(i, "_NORMALMAP"), bCookedTextures, NormalTex != nullptr, ShadowParams.StandardNormalScale,
 				ShadowParams.NormalMapST.R, ShadowParams.NormalMapST.G, ShadowParams.NormalMapST.B, ShadowParams.NormalMapST.A);
 		}
-		if (Source.MaterialShaderName(i) == TEXT("OpenKoikatsu/TripoPBR"))
+		if (ShaderName.Get(Source, i) == TEXT("OpenKoikatsu/TripoPBR"))
 		{
 			auto PBRTexture=[&](const char* Slot){const uint8* Bytes=nullptr;int32 Length=0;
 				if(!Source.ShaderTexture(i,Slot,Bytes,Length))return static_cast<UTexture2D*>(nullptr);
@@ -6859,13 +7022,15 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 			Blend = TEXT("translucent");
 		}
 		const bool bOutlinable =
-			OutlineEnabled() && bItemOutline && (PassState.bKnown ? PassState.bOutline : !OKShaderHasNoOutlinePass(Source.MaterialShaderName(i))) &&
+			OutlineEnabled() && bItemOutline && (PassState.bKnown ? PassState.bOutline : !OKShaderHasNoOutlinePass(ShaderName.Get(Source, i))) &&
 			((Part.ShaderKind != 2 && Part.ShaderKind != 3 && Part.ShaderKind != 9) || Source.OutlineEnabled(i)) &&
 			Part.EyeSort == 0 &&
 			// Forge MainAlpha has an independent One/Zero OUTLINE pass.
 			// Its transparent FORWARD must not suppress this separate geometry;
 			// the native outline vertex program still applies _outline width.
 			(Part.ShaderKind == 11 || !Part.Blend.Equals(TEXT("translucent"), ESearchCase::IgnoreCase)) &&
+			// ...whose fragment drops every back face of a material with _outline 1 (OKForgeAlphaOutlineClipped).
+			!(Part.ShaderKind == 11 && [&] { FLinearColor V(0.f, 0.f, 0.f, 0.f); return Source.MaterialValue(i, "_outline", V) && OKForgeAlphaOutlineClipped(V.R); }()) &&
 			!Lower.Contains(TEXT("eyeline")) &&
 			!Lower.Contains(TEXT("mayuge")) &&
 			!Lower.Contains(TEXT("noseline")) &&
@@ -6906,7 +7071,7 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 				ApplyPartMaterial(Follow, Tex, Blend, Part.bUnlit, bTwoSided, Part.EyeSort != 0, GlossTex, (bBody || bFaceDraw) ? Part.Overtex.Get() : nullptr, Part.OverColor, bOverlayNoZ, bBody, false, Output.Ramp, Part.ShadowColor, DetailTex, LineTex, NormalTex, NormalMaskTex, Part.ShadowExtend, Part.ShaderKind, &ShadowParams, &Output.ShadowMaterials, AlphaMaskTex, Part.Overtex2.Get(), bBody || bFaceDraw);
 				Part.SurfaceMat = Follow->GetMaterial(0);
 				// Mod shader families on the GPU-skinned part (the procedural one below is hidden there).
-				if (!bBody && !bFaceDraw) if (const TSharedPtr<FKKModMaterial> ModMat = KKModMaterials::Resolve(Source.MaterialShaderName(i), Name)) if (UMaterialInstanceDynamic* Dynamic = KKModMaterials::MakeInstance(*ModMat, Follow, Tex, [&](const FString& P, FLinearColor& V) { return Source.MaterialValue(i, TCHAR_TO_UTF8(*P), V); })) { Follow->SetMaterial(0, Dynamic); Part.SurfaceMat = Dynamic; UE_LOG(LogTemp, Display, TEXT("OK mod material follower part=%s shader=%s material=%s"), *Part.Role, *Source.MaterialShaderName(i), *ModMat->Id); }
+				if (!bBody && !bFaceDraw) if (const TSharedPtr<FKKModMaterial> ModMat = KKModMaterials::Resolve(ShaderName.Get(Source, i), Name)) if (UMaterialInstanceDynamic* Dynamic = KKModMaterials::MakeInstance(*ModMat, Follow, Tex, [&](const FString& P, FLinearColor& V) { return Source.MaterialValue(i, TCHAR_TO_UTF8(*P), V); })) { Follow->SetMaterial(0, Dynamic); Part.SurfaceMat = Dynamic; UE_LOG(LogTemp, Display, TEXT("OK mod material follower part=%s shader=%s material=%s"), *Part.Role, *ShaderName.Get(Source, i), *ModMat->Id); }
 				if (Part.EyeSort != 0)
 				{
 					Follow->TranslucencySortPriority = 100 + Part.EyeSort;
@@ -7077,8 +7242,18 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 			const float* T=View.rest_tangents+Vertex*4;
 			SourceTangents.Add(FProcMeshTangent(OkToUeDir(T[0],T[1],T[2]),T[3]<0.f));
 		}
-		FillSection(Comp, Part.BaseVertices, Part.Triangles, Part.UVs, Part.Colors, Part.BaseNormals, Part.UV4, Part.UV2,SourceTangents,Part.UV3);
+		SetupPhase.Stop();
+		{
+			FOkCardProfileScope SectionScope(GOkCardLoadProfile.bActive ? &GOkCardLoadProfile.MeshSectionSeconds : nullptr);
+			if (GOkCardLoadProfile.bActive) ++GOkCardLoadProfile.MeshSections;
+			FillSection(Comp, Part.BaseVertices, Part.Triangles, Part.UVs, Part.Colors, Part.BaseNormals, Part.UV4, Part.UV2,SourceTangents,Part.UV3);
+		}
+		FOkCardProfilePhase MaterialApplyPhase(GOkCardLoadProfile.bActive ? &GOkCardLoadProfile.PartMaterialApplySeconds : nullptr);
 		ApplyPartMaterial(Comp, Tex, Blend, Part.bUnlit, bTwoSided, Part.EyeSort != 0, GlossTex, (bBody || bFaceDraw) ? Part.Overtex.Get() : nullptr, Part.OverColor, bOverlayNoZ, false, false, Output.Ramp, Part.ShadowColor, DetailTex, LineTex, NormalTex, NormalMaskTex, Part.ShadowExtend, Part.ShaderKind, &ShadowParams, &Output.ShadowMaterials, AlphaMaskTex, Part.Overtex2.Get(), bBody || bFaceDraw);
+		MaterialApplyPhase.Stop();
+		// The name the part was built with is still the session's answer (the poison switch makes this fail).
+		ShaderName.Verify(Source, i);
+		FOkCardProfileScope TailScope(GOkCardLoadProfile.bActive ? &GOkCardLoadProfile.PartTailSeconds : nullptr);
 		if (Comp)
 		{
 			Part.SurfaceMat = Comp->GetMaterial(0);
@@ -7087,7 +7262,7 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 			static const TArray<FString> HiddenShaders = [] { TArray<FString> Out; FPlatformMisc::GetEnvironmentVariable(TEXT("OK_HIDE_SHADER")).ParseIntoArray(Out, TEXT(",")); return Out; }();
 			if (HiddenShaders.Num())
 			{
-				const FString Shader = Source.MaterialShaderName(i);
+				const FString Shader = ShaderName.Get(Source, i);
 				for (const FString& H : HiddenShaders) if (Shader.StartsWith(H)) Comp->SetVisibility(false);
 			}
 		}
@@ -7118,10 +7293,10 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 					UE_LOG(LogTemp, Display, TEXT("OK render texture shared screen part=%s key=%d"), *Name, FMath::RoundToInt(SharedTarget.R));
 				}
 		// Mod shader families (Plugins/OKModding fills KKModMaterials.h): a mod's material draws this Unity shader.
-		if (Comp && !bBody && !bFaceDraw) if (const TSharedPtr<FKKModMaterial> ModMat = KKModMaterials::Resolve(Source.MaterialShaderName(i), Name)) if (UMaterialInstanceDynamic* Dynamic = KKModMaterials::MakeInstance(*ModMat, Comp, Tex, [&](const FString& P, FLinearColor& V) { return Source.MaterialValue(i, TCHAR_TO_UTF8(*P), V); })) { Comp->SetMaterial(0, Dynamic); Part.SurfaceMat = Dynamic; UE_LOG(LogTemp, Display, TEXT("OK mod material part=%s shader=%s material=%s"), *Name, *Source.MaterialShaderName(i), *ModMat->Id); }
+		if (Comp && !bBody && !bFaceDraw) if (const TSharedPtr<FKKModMaterial> ModMat = KKModMaterials::Resolve(ShaderName.Get(Source, i), Name)) if (UMaterialInstanceDynamic* Dynamic = KKModMaterials::MakeInstance(*ModMat, Comp, Tex, [&](const FString& P, FLinearColor& V) { return Source.MaterialValue(i, TCHAR_TO_UTF8(*P), V); })) { Comp->SetMaterial(0, Dynamic); Part.SurfaceMat = Dynamic; UE_LOG(LogTemp, Display, TEXT("OK mod material part=%s shader=%s material=%s"), *Name, *ShaderName.Get(Source, i), *ModMat->Id); }
 		// HarvexARC XRay (a Material Editor shader): its rim glow over what is behind; the material's own values where it
 		// has them (a swapped material keeps its old properties), else the shader's defaults.
-		if (Comp && !bBody && !bFaceDraw && (Source.MaterialShaderName(i).Equals(TEXT("HarvexARC/XRay"), ESearchCase::IgnoreCase) || Source.MaterialShaderName(i).Equals(TEXT("HarvexARC-XRay"), ESearchCase::IgnoreCase)))
+		if (Comp && !bBody && !bFaceDraw && (ShaderName.Get(Source, i).Equals(TEXT("HarvexARC/XRay"), ESearchCase::IgnoreCase) || ShaderName.Get(Source, i).Equals(TEXT("HarvexARC-XRay"), ESearchCase::IgnoreCase)))
 			if (UMaterialInterface* XRayMat = OKXRayMaterial())
 				if (UMaterialInstanceDynamic* Dynamic = UMaterialInstanceDynamic::Create(XRayMat, Comp))
 				{
@@ -7142,7 +7317,7 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 				}
 		// Unlit/Glitch3DProjection (a Material Editor shader): the hologram look, from the material's values where it has
 		// them, else the shader's defaults.
-		if (Comp && !bBody && !bFaceDraw && Source.MaterialShaderName(i).Equals(TEXT("Unlit/Glitch3DProjection"), ESearchCase::IgnoreCase))
+		if (Comp && !bBody && !bFaceDraw && ShaderName.Get(Source, i).Equals(TEXT("Unlit/Glitch3DProjection"), ESearchCase::IgnoreCase))
 			if (UMaterialInterface* GlitchMat = OKGlitchMaterial())
 				if (UMaterialInstanceDynamic* Dynamic = UMaterialInstanceDynamic::Create(GlitchMat, Comp))
 				{
@@ -7160,8 +7335,8 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 		// Lux Water/WaterSurface (the KKS lighthouse sea, U150) has no graph of its own: it takes the same water with its
 		// translucency colour as the water, its underwater reflection as the fresnel tint, its foam as the rim and its
 		// _BumpMap as the normals (two scrolling samples, tiled per metre like its _BumpTiling).
-		const bool bLuxWater = Source.MaterialShaderName(i).StartsWith(TEXT("Lux Water/"), ESearchCase::IgnoreCase);
-		if (Comp && !bBody && !bFaceDraw && (bLuxWater || Source.MaterialShaderName(i).Equals(TEXT("StylizedWater/Desktop"), ESearchCase::IgnoreCase)))
+		const bool bLuxWater = ShaderName.Get(Source, i).StartsWith(TEXT("Lux Water/"), ESearchCase::IgnoreCase);
+		if (Comp && !bBody && !bFaceDraw && (bLuxWater || ShaderName.Get(Source, i).Equals(TEXT("StylizedWater/Desktop"), ESearchCase::IgnoreCase)))
 			if (UMaterialInterface* WaterMat = OKStylizedWaterMaterial())
 				if (UMaterialInstanceDynamic* Dynamic = UMaterialInstanceDynamic::Create(WaterMat, Comp))
 				{
@@ -7238,8 +7413,8 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 					UE_LOG(LogTemp, Display, TEXT("OK stylized water part=%s lux=%d shown=%d color=(%.2f,%.2f,%.2f) bump=%d"), *Name, bLuxWater ? 1 : 0, int32(Sun.R), Tint.R, Tint.G, Tint.B, Source.ShaderTexture(i, "_BumpMap", Bump, BumpLength) ? BumpLength : 0);
 				}
 		// A mirror (FX/MirrorReflection): the scene gives "_ReflectionTex" a capture mirrored in the part's plane.
-		if (Comp && !bBody && !bFaceDraw && Source.MaterialShaderName(i).StartsWith(TEXT("FX/MirrorReflection")))
-			if (UMaterialInterface* MirrorMat = OKMirrorMaterial(Source.MaterialShaderName(i).Contains(TEXT("Transparent"))))
+		if (Comp && !bBody && !bFaceDraw && ShaderName.Get(Source, i).StartsWith(TEXT("FX/MirrorReflection")))
+			if (UMaterialInterface* MirrorMat = OKMirrorMaterial(ShaderName.Get(Source, i).Contains(TEXT("Transparent"))))
 				if (UMaterialInstanceDynamic* Dynamic = UMaterialInstanceDynamic::Create(MirrorMat, Comp))
 				{
 					if (Tex) Dynamic->SetTextureParameterValue(TEXT("_MainTex"), Tex);
@@ -7259,7 +7434,7 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 					if (Part.BaseVertices.Num()) Mirror.LocalPoint = Sum / Part.BaseVertices.Num();
 					if (!Normal.IsNearlyZero()) Mirror.LocalNormal = Normal.GetSafeNormal();
 					MirrorParts.Add(Mirror);
-					UE_LOG(LogTemp, Display, TEXT("OK mirror part=%s shader=%s normal=%s"), *Name, *Source.MaterialShaderName(i), *Mirror.LocalNormal.ToString());
+					UE_LOG(LogTemp, Display, TEXT("OK mirror part=%s shader=%s normal=%s"), *Name, *ShaderName.Get(Source, i), *Mirror.LocalNormal.ToString());
 				}
 		// A blended part: the scene ranks it in Unity's draw order (queue, then distance) for the depth test of its material.
 		const bool bBlendedPart = Comp && !bBody && !bFaceDraw && (Blend.Equals(TEXT("translucent"), ESearchCase::IgnoreCase) || bModulate
@@ -7285,11 +7460,11 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 			if (Source.MaterialValue(i, "_OKRendererGroup", Renderer)) Blended.Renderer = FMath::RoundToInt(Renderer.R);
 			if (Source.MaterialValue(i, "_OKSubmesh", Submesh)) Blended.Submesh = FMath::RoundToInt(Submesh.R);
 			Blended.bZWrite = PassState.bZWrite && Blend.Equals(TEXT("translucent"), ESearchCase::IgnoreCase);
-			UE_LOG(LogTemp, Display, TEXT("OK blended part=%s shader=%s queue=%d zwrite=%d renderer=%d submesh=%d"), *Name, *Source.MaterialShaderName(i), Blended.Queue, int32(Blended.bZWrite), Blended.Renderer, Blended.Submesh);
+			UE_LOG(LogTemp, Display, TEXT("OK blended part=%s shader=%s queue=%d zwrite=%d renderer=%d submesh=%d"), *Name, *ShaderName.Get(Source, i), Blended.Queue, int32(Blended.bZWrite), Blended.Renderer, Blended.Submesh);
 		}
 		// Unity's additive particle shaders (Studio's 2D lens flares): texture x 2 _TintColor, with source alpha, not the Studio light
 		// effect's three-colour mix the additive part graph draws.
-		if (Comp && Tex && Blend.Equals(TEXT("additive"), ESearchCase::IgnoreCase) && Source.MaterialShaderName(i).Contains(TEXT("Particles/Additive")))
+		if (Comp && Tex && Blend.Equals(TEXT("additive"), ESearchCase::IgnoreCase) && ShaderName.Get(Source, i).Contains(TEXT("Particles/Additive")))
 			if (UMaterialInterface* ParticleMat = OKParticleAdditiveMaterial())
 				if (UMaterialInstanceDynamic* Dynamic = UMaterialInstanceDynamic::Create(ParticleMat, Comp))
 				{
@@ -7863,11 +8038,16 @@ bool AKKPreviewActor::LoadSessionBatch(FString& OutError, int32 PartLimit, bool 
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(KK_PreviewSessionBatch);
 	const bool bProfile = PartLimit == MAX_int32 && FPlatformMisc::GetEnvironmentVariable(TEXT("OK_LOAD_PROFILE")) == TEXT("1");
-	if (bProfile) { GOkCardLoadProfile = FOkCardLoadProfile{}; GOkCardLoadProfile.bActive = true; }
+	// While a scene is being profiled the totals are the scene's, so a card's load does not start them again.
+	if (bProfile && !GOkCardLoadProfile.bAccumulate) { GOkCardLoadProfile = FOkCardLoadProfile{}; GOkCardLoadProfile.bActive = true; }
 	// Progressive loads (the gallery) profile from their first batch to completion.
-	if (!bContinue && PartLimit != MAX_int32 && FPlatformMisc::GetEnvironmentVariable(TEXT("OK_LOAD_PROFILE")) == TEXT("1")) { GOkCardLoadProfile = FOkCardLoadProfile{}; GOkCardLoadProfile.bActive = true; OKResetMaterialDedupeStats(); OKTextureCreateStats() = {}; }
+	if (!bContinue && PartLimit != MAX_int32 && !GOkCardLoadProfile.bAccumulate && FPlatformMisc::GetEnvironmentVariable(TEXT("OK_LOAD_PROFILE")) == TEXT("1")) { GOkCardLoadProfile = FOkCardLoadProfile{}; GOkCardLoadProfile.bActive = true; OKResetMaterialDedupeStats(); OKTextureCreateStats() = {}; }
 	const double ProfileStart = FPlatformTime::Seconds();
 	double ProfileAfterDestroy = ProfileStart;
+	// One card's own totals (ok.PreviewLoadTotals), unless a scene is already keeping them for every item.
+	const bool bCardTotals = !bContinue && !GOkCardLoadProfile.bAccumulate
+		&& CVarOkPreviewLoadTotals.GetValueOnGameThread() != 0;
+	if (bCardTotals) { OKResetPreviewLoadTotals(); OKSetPreviewLoadProfiling(true); }
 	if (!bContinue) {
 	TRACE_CPUPROFILER_EVENT_SCOPE(KK_PreviewSessionSetup);
 	SessionLoadNextPart = 0; SessionLoadExtra = 0; bSessionLoadComplete = false;
@@ -8031,6 +8211,7 @@ bool AKKPreviewActor::LoadSessionBatch(FString& OutError, int32 PartLimit, bool 
 		}
 		if(FPlatformMisc::GetEnvironmentVariable(TEXT("OK_LOAD_PROFILE"))==TEXT("1"))
 			UE_LOG(LogTemp,Display,TEXT("OK preview setup stage=%d ms=%.3f"),SessionLoadState->SetupStep,(FPlatformTime::Seconds()-SetupStageStart)*1000.);
+		if (GOkCardLoadProfile.bActive) GOkCardLoadProfile.SetupSeconds += FPlatformTime::Seconds() - SetupStageStart;
 		++SessionLoadState->SetupStep;
 		if (PartLimit != MAX_int32) return true;
 	}
@@ -8070,7 +8251,8 @@ bool AKKPreviewActor::LoadSessionBatch(FString& OutError, int32 PartLimit, bool 
         ToonShadowMaterials,CookedRoleMaterials,CookedRoleOutlines,ToonRampTex,
         SeenHead,TranslucentStackDepth,Extra,SessionLoadNextPart,WhiteHairAnotherRamp,ShadowParams};
     const int32 BatchBegin=SessionLoadNextPart;const double BatchStart=FPlatformTime::Seconds();
-    if(!BuildSessionPartRange(Session,Output,SessionLoadNextPart,BatchEnd,OutError))return false;
+    {FOkCardProfileScope RangeScope(GOkCardLoadProfile.bActive?&GOkCardLoadProfile.PartRangeSeconds:nullptr);
+    if(!BuildSessionPartRange(Session,Output,SessionLoadNextPart,BatchEnd,OutError))return false;}
     if(PartLimit!=MAX_int32&&FPlatformMisc::GetEnvironmentVariable(TEXT("OK_LOAD_PROFILE"))==TEXT("1")){
         OkMeshView View;FMemory::Memzero(View);const bool bNamed=Session.PartAt(BatchBegin,View)&&View.name;
         UE_LOG(LogTemp,Display,TEXT("OK progressive part %d-%d/%d %s verts=%d ms=%.2f"),BatchBegin,BatchEnd,N,bNamed?UTF8_TO_TCHAR(View.name):TEXT(""),bNamed?View.n_verts:0,(FPlatformTime::Seconds()-BatchStart)*1000.);
@@ -8078,6 +8260,7 @@ bool AKKPreviewActor::LoadSessionBatch(FString& OutError, int32 PartLimit, bool 
 	if (SessionLoadNextPart < N) return true;
 	const double ProfileAfterParts = FPlatformTime::Seconds();
 	TRACE_CPUPROFILER_EVENT_SCOPE(KK_PreviewFinalize);
+	FOkCardProfileScope FinalizeScope(GOkCardLoadProfile.bActive?&GOkCardLoadProfile.FinalizeSeconds:nullptr);
 	if (BodySkel && BodySkel->GetSkinnedAsset())
 	{
 		BodySkel->SetCastShadow(false);
@@ -8164,6 +8347,17 @@ bool AKKPreviewActor::LoadSessionBatch(FString& OutError, int32 PartLimit, bool 
 			GOkCardLoadProfile.RoleTextureSeconds * 1000.0, GOkCardLoadProfile.RoleParentSeconds * 1000.0, GOkCardLoadProfile.RoleInstanceSeconds * 1000.0);
 		OKResetMaterialDedupeStats();
 		GOkCardLoadProfile.bActive = false;
+	}
+	if (CVarOkPreviewLoadTotals.GetValueOnGameThread() != 0 && GOkCardLoadProfile.bActive)
+	{
+		const FKKPreviewLoadTotals Totals = OKPreviewLoadTotals();
+		const FKKSessionQueryStats& Queries = OKSessionQueryStats();
+		UE_LOG(LogTemp, Display, TEXT("OKCARD_TOTALS parts=%d shader_name_calls=%lld shader_name_ms=%.1f metadata_calls=%lld metadata_ms=%.1f metadata_bytes=%lld material_value_calls=%lld part_head_ms=%.1f part_setup_ms=%.1f part_tail_ms=%.1f part_range_ms=%.1f mismatches=%lld"),
+			Totals.Parts, Queries.ShaderNameCalls, Queries.ShaderNameSeconds * 1000., Queries.MetadataJsonCalls,
+			Queries.MetadataJsonSeconds * 1000., Queries.MetadataBytes, Queries.MaterialValueCalls,
+			Totals.PartHeadSeconds * 1000., Totals.PartSetupSeconds * 1000., Totals.PartTailSeconds * 1000.,
+			Totals.PartRangeSeconds * 1000., Queries.ShaderNameMismatches);
+		OKSetPreviewLoadProfiling(false);
 	}
 	bSessionLoadComplete = true;
 	{
@@ -10901,8 +11095,8 @@ bool AKKPreviewActor::SetClothViewBias(float BiasCm,float StepCm,const FString& 
     if(BiasCm<=0.f)
     {
         for(UMeshComponent* Mesh:Meshes)for(int32 Slot=0;Slot<Mesh->GetNumMaterials();++Slot)
-            if(auto* M=Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(Slot)))if(const auto* Original=BiasOriginalOf.Find(M))Mesh->SetMaterial(Slot,*Original);
-        BiasInstanceOf.Reset();BiasOriginalOf.Reset();BiasSnapshots.Reset();
+            if(auto* M=Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(Slot)))if(const auto* Original=BiasOriginalOf.Find(M)){Mesh->SetMaterial(Slot,*Original);if(Slot==0)OKApplyForgeAlphaDepthPass(Mesh,*Original);}
+        BiasInstanceOf.Reset();BiasOriginalOf.Reset();BiasSnapshots.Reset();BiasDepthSnapshots.Reset();
         return true;
     }
     // Inner layers first: a garment laid over another sits one step further toward the camera.
@@ -10958,6 +11152,28 @@ bool AKKPreviewActor::SetClothViewBias(float BiasCm,float StepCm,const FString& 
                 if(!Shown->GetScalarParameterValue(FHashedMaterialParameterInfo(Name),Was)||Was!=Value)Shown->SetScalarParameterValue(Name,Value);};
             SetIfMoved(TEXT("__OK_ViewBias"),Bias);
             SetIfMoved(TEXT("__OK_ViewInflate"),InflateCm+StepCm*float(*Found));
+            // main_alpha's depth pass for the bias instance: the original's pass has no view offset and, left as overlay,
+            // was dropped by OKOverlayToDraw (another material(0)), so these parts drew without one. A copy of the _Bias
+            // parent made masked (prepare_face_materials.lua): same offset graph, same values, so the same depth.
+            if(Slot==0)if(const auto* Original=BiasOriginalOf.Find(Shown);Original&&OKForgeAlphaDepthPassFor(*Original))
+            {
+                UMaterialInterface* Depth=OKForgeAlphaDepthPassFor(Shown);
+                if(!Depth)
+                {
+                    const FString DepthName=Shown->Parent?Shown->Parent->GetName()+TEXT("_Depth"):FString();
+                    UMaterialInterface* DepthParent=!DepthName.IsEmpty()&&!BiasParentMissing.Contains(BiasRoot/DepthName)&&FPackageName::DoesPackageExist(BiasRoot/DepthName)?LoadObject<UMaterialInterface>(nullptr,*(BiasRoot/DepthName+TEXT(".")+DepthName)):nullptr;
+                    if(!DepthParent&&!DepthName.IsEmpty()&&!BiasParentMissing.Contains(BiasRoot/DepthName)){BiasParentMissing.Add(BiasRoot/DepthName);UE_LOG(LogTemp,Warning,TEXT("Cloth view bias: no %s under %s, its main_alpha parts draw without a depth pass (Tools/prepare_face_materials.lua)"),*DepthName,*BiasRoot);}
+                    if(DepthParent){Depth=OKCreateForgeAlphaDepthPass(Shown,DepthParent);BiasDepthSnapshots.Add(Shown,FKKLitSnapshot{Shown->ScalarParameterValues,Shown->VectorParameterValues,Shown->TextureParameterValues});
+                        UE_LOG(LogTemp,Display,TEXT("Cloth view bias: part %d %s main_alpha depth pass -> %s"),Index,*Mesh->GetName(),*DepthName);}
+                }
+                else if(auto* DepthInstance=Cast<UMaterialInstanceDynamic>(Depth))
+                {
+                    FKKLitSnapshot& Last=BiasDepthSnapshots.FindOrAdd(Shown);
+                    if(!KKLitSame(Shown->ScalarParameterValues,Last.Scalars)||!KKLitSame(Shown->VectorParameterValues,Last.Vectors)||!KKLitSame(Shown->TextureParameterValues,Last.Textures))
+                    {DepthInstance->CopyParameterOverrides(Shown);Last.Scalars=Shown->ScalarParameterValues;Last.Vectors=Shown->VectorParameterValues;Last.Textures=Shown->TextureParameterValues;}
+                }
+                if(Depth&&Mesh->GetOverlayMaterial()!=Depth)OKApplyForgeAlphaDepthPass(Mesh,Shown);
+            }
             bAny=true;
         }
     }
@@ -11983,6 +12199,53 @@ void AKKPreviewActor::TickActor(float DeltaSeconds,ELevelTick TickType,FActorTic
     Super::TickActor(DeltaSeconds,TickType,ThisTickFunction);
 }
 
+void AKKPreviewActor::RankOwnBlendedParts()
+{
+	// AOKSceneActor::RankBlendedParts for one actor with no host: Unity draws the blended queues in order, within a queue
+	// back to front, and a depth-writing one (ZWrite On) hides what lies behind it from every part drawn after it. Each
+	// part gets its rank in that order; the depth-writing ones draw it into custom depth and stencil, which the parts'
+	// materials test (OKAddUnityTranslucentDepthTest). Only while she has such a part: the others need no test.
+	static const bool bOff = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_UNITY_DEPTH_TEST")) == TEXT("0");
+	if (bOff || bBlendedPartsRankedByHost || !BlendedParts.ContainsByPredicate([](const FBlendedPart& B) { return B.bZWrite && B.Component.IsValid(); })) return;
+	const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+	if (!PC || !PC->PlayerCameraManager) return;
+	const FVector Eye = PC->PlayerCameraManager->GetCameraLocation();
+	struct FKey { int32 Index; int32 Queue; double Order; int32 Submesh; };
+	TArray<FKey, TInlineAllocator<64>> Keys;
+	for (int32 I = 0; I < BlendedParts.Num(); ++I)
+		if (const UPrimitiveComponent* P = BlendedParts[I].Component.Get())
+			if (P->IsVisible())
+			{
+				const double Distance = FVector::Dist(Eye, P->Bounds.Origin);
+				Keys.Add({I, BlendedParts[I].Queue, BlendedParts[I].Queue <= 2500 ? Distance : -Distance, BlendedParts[I].Submesh});
+			}
+	if (!Keys.Num()) return;
+	Keys.Sort([](const FKey& A, const FKey& B)
+	{
+		return A.Queue != B.Queue ? A.Queue < B.Queue : A.Order != B.Order ? A.Order < B.Order : A.Submesh < B.Submesh;
+	});
+	if (IConsoleVariable* V = IConsoleManager::Get().FindConsoleVariable(TEXT("r.CustomDepth"))) if (V->GetInt() != 3) V->Set(3, ECVF_SetByCode);
+	const bool bEyeMoved = !OwnBlendedRankEye.Equals(Eye, 0.25);
+	if (bEyeMoved) OwnBlendedRankEye = Eye;
+	for (int32 K = 0; K < Keys.Num(); ++K)
+	{
+		const int32 Index = Keys[K].Index;
+		const int32 Rank = Keys.Num() <= 255 ? K + 1 : 1 + int32(int64(K) * 254 / (Keys.Num() - 1));
+		UPrimitiveComponent* P = BlendedParts[Index].Component.Get();
+		// The view the ranks are for: the materials test only there (not in scene captures).
+		int32& Given = OwnBlendedRanks.FindOrAdd(P, -1);
+		if (bEyeMoved || Given != Rank) P->SetCustomPrimitiveDataVector3(OKUnityDrawRankIndex + 1, Eye);
+		if (Given == Rank) continue;
+		Given = Rank;
+		P->SetCustomPrimitiveDataFloat(OKUnityDrawRankIndex, float(Rank));
+		if (BlendedParts[Index].bZWrite)
+		{
+			P->SetRenderCustomDepth(true);
+			P->SetCustomDepthStencilValue(Rank);
+		}
+	}
+}
+
 void AKKPreviewActor::Tick(float DeltaSeconds)
 {
  TRACE_CPUPROFILER_EVENT_SCOPE(KK_PreviewTick);
@@ -11991,6 +12254,7 @@ void AKKPreviewActor::Tick(float DeltaSeconds)
 	if (bSceneDrivenPose && bStudioItemShading && PoseMode == 0 && !bShapeDirty) { SetActorTickEnabled(false); return; }
  const bool Profile=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_ANIM_PROFILE"))==TEXT("1");const double Begin=FPlatformTime::Seconds();
 	Super::Tick(DeltaSeconds);
+	RankOwnBlendedParts();
 	OKClothPxMode();
 	PublishPhysicsFrame();
 	PublishFlexScene();

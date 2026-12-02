@@ -182,3 +182,41 @@ DynamicBoneEditor／ASS（清單項目的服裝欄位，服裝卡分別為 0／-
 
 - 2026-10-25 掃 E 的 StreetHeroines＋CrowdAPNG 共 115 張：ok 1006、none 990、mod 38（14 個 mod，例如清單指向的貼圖名不在 bundle 裡）、ours 6。
 - ours 6 都是 C032：遮罩 bundle（`chara/nashi/ns_sweater.unity3d`）由另一個 zipmod 提供；直接讀遊戲時只找物件自己的 zipmod 與 abdata。`load_over_clothes_mask` 改成和 Sideloader 一樣也找 Sideloader png 與每個 zipmod，修後 C032 全部讀到。C032 的 OK 卡轉檔時已經讀到（轉檔經 gamefs 的 mod 對應），卡不用重轉。
+
+## 程式修好了、錄好的答案還是舊的（2026-12-01）
+
+轉 OK 卡與開 OK 卡都**重放**錄好的查詢結果，不會因為程式改了就重算。改到被錄下的查詢算出來的東西（`meshes_for_maindata`、`me-shader`、`skel:*`……）時，有三層舊答案要處理，漏一層就會出現「CLI 直接讀 zipmod 對了、OK 卡照樣錯」（2026-11 C 組 `me-shader`、2026-12-01 F 組 C034 絲襪）：
+
+0. **先分清是哪一類舊答案**：只有「由基礎庫作答」的來源（不在 `mods/` 下，或列在 `Tools/base_library_shared_mods.txt` 的共用 mod，同 `--oklib shared-ignore` 的規則）刷新庫才有用；第三方 mod 的答案在每張卡自己的 pack，刷新庫對它們無效，那些卡要從原作卡重轉。2026-12-01 掃出 141 個受影響來源，其中**只有 1 個**（原版 `co_bra_00`）由庫作答，其餘 140 個（含 C034 的 Earthship 絲襪）都在各卡 pack。
+   **由庫作答的來源要刷新，先說出不刷畫面上會錯在哪；說不出就不刷。** 同日只刷 `co_bra_00` 會讓 101 張裡 51 張舊卡缺 `skel:bone_implants`，卻說不出它修好了哪個看得見的毛病（正式庫 101 張 verify 全過、全身補比沒有胸罩的問題），所以沒刷。
+1. **基礎庫 `base_v1` 的模型紀錄**（共用 mod 與原作的模型）。只重錄受影響的來源，不整庫重建：
+   - 寫一個列出受影響來源的原作測試（`oklib_convert.rs` 的 `sources_with_*`，例：`sources_with_shared_mesh_state_nodes`，輸出一行一個 label），
+     `OK_TEST_GAME_ROOT=<遊戲> OK_STATE_SCAN_OUT=<清單> cargo test --release --lib <測試名> -- --ignored`。
+   - 先整份備份 `base_v1`（`convert` 也會重寫 `sources.okidx`），用 `Tools\ok_cards.lua verify <卡資料夾> --sample N` 跑一次當基準。
+   - `OKLIB_REFRESH=<查詢> ok-extract <遊戲> --oklib convert <base_v1> 8 @<清單>`，再跑一次同樣的 verify。
+   - **重錄可能讓舊卡打不開**：新答案讓開卡問到新問題（例：保留了以前被丟掉的 mesh，開卡多問一個 `skel:bone_implants`），舊 OK 卡裡沒有這個答案。2026-12-01 重錄 141 個來源（含原作 `co_bra_00`）後，抽樣 11 張失敗 6 張，已從備份還原。這種情況要連同 `Tools\ok_cards.lua reseal` 一起規劃，交給協調者決定範圍。
+   - 為什麼補不上（2026-12-01 在副本重做查清）：開卡問的 `skel:bone_implants` key 是開卡時組好的骨架拓撲，來源轉換只問 mesh 自己的 `smr_skel`，從來不問那個 key——它只在轉卡／封卡時隨那張卡的開卡錄下。所以「只刷新答案錯的來源」也一樣：凡是讓更多 mesh 顯示出來的刷新，用到它的舊卡都要 `reseal`。
+   - **清單只放庫裡已有模型的來源**。掃描若列出第三方 mod（模型不在 `base_v1`），`convert` 會在庫裡新建那個模型，嚴格開卡就改向庫要答案、不看卡自己的 pack，那些卡跟著打不開（同日 `[deathweasel] panties`）。
+   - 先在副本上試：`robocopy base_v1 <副本> /MIR /XD work`，刷新副本，`ok_cards.lua verify <卡> --lib <副本>`；gap 訊息帶 `args=<hex>`，用 `oklib.rs` 的忽略測試 `find_records`（`OK_FIND_LIB`、`OK_FIND_QUERY`、`OK_FIND_HEX`、`OK_FIND_MODEL`）查庫裡有沒有那個 key。
+2. **非共用 mod 的模型紀錄**不在 `base_v1`，而是錄在每張 OK 卡自己的 pack：從原作卡重轉那張卡（輸出到別的資料夾，不覆蓋），再用 `ok-extract X:/NoGame --oklib set-identity <舊 OK 卡> <新卡> <輸出>` 把舊卡的 `okId` 寫回去（身分不變）。`reseal` 只補缺的答案、不換錯的，修不好這一類。
+   - **已知限制：嚴格卡目前只能 remake，不能 reseal**（2026-12-01）。`seal` 封卡那次開卡會問 mods 樹的分類答案（`okLt cat <類別> <id>`，例：C003 的 `cat 420 501`），`seal` 用 `X:/NoGame` 答不出，連本來就開得了的 CrowdAPNG 卡對正式庫封卡都失敗。目前沒有任務非它不可，先不修；真的擋到時再決定要不要讓封卡那次開卡讀遊戲的 mods 樹。
+3. **遊戲資料夾的 `.ok_cache.sqlite`**（`bundle_prefab` 表）存著舊程式算好的 prefab 結果，key 裡沒有程式版本。轉卡時會重放它，所以改到 prefab 的篩選／標記時，要在 `entries.rs` `entry_memo_key_for` 的 sql key 加一個版本標記（例：`statefilter=2`），只讓 prefab 列失效。不要動 `sqlcache::CACHE_VER`：它也是 mod 目錄快取的 key，加了會讓每棵樹重掃全部 zipmod。
+
+每做一次都要在 OK 卡上實際確認：重轉一張卡，用讀卡器打開拍照，不能只看 CLI。基礎庫是每棵樹各自的資料，別組的樹由協調者安排。
+
+## 三棵樹的庫不一致：共用清單裡的來源，這棵樹的庫沒有（2026-12-01）
+
+`Tools/base_library_shared_mods.txt` 列的 mod 由基礎庫作答，**轉卡時不錄進卡**。所以某棵樹的遊戲裝了清單裡的某個 zipmod、那棵樹的 `base_v1` 卻沒轉過它，用到它的卡嚴格開卡就缺件：`absent-model <id>`（`ParsedBundle::with_serialized`／`prefab_directory`），連剛轉好的新卡也開不了。第一次現形：F 的 zz 遊戲裝了 KK 版 `Sideloader Modpack - KK_UncensorSelector\[DeathWeasel] SoS Uncensor v1.3.zipmod`，F 的庫只轉過 KKS 版，KK 卡 C032（KK_388415）怎麼轉都開不了。C、E 的庫很可能也各缺各的：庫是在各自的遊戲上轉的，遊戲裝的 mod 不一樣。
+
+**判斷缺了哪些**
+- 確認：嚴格開卡（`Tools\ok_cards.lua verify`）報 `absent-model <id>`。模型 id 的前 4 個位元組是 bundle 的位元組數（小端），可以拿來在遊戲的 `abdata` 與 zipmod 條目裡找是哪個檔。
+- 候選清單：`Tools\lua\lua.exe Tools\oklib_missing_shared.lua <遊戲> [base_v1] --out <清單>` 列出共用清單裡的 zipmod、這棵樹 `converted.tsv` 沒有的 bundle（一行一個 label，正好是 `convert @清單` 的格式）。它只比 label：內容相同、label 不同的 bundle 也會列出來。F 樹 2026-12-01 列出 66 個（KK 版 UncensorSelector 20 個、MaterialEditor 46 個），當時 101 張卡實際只缺 SoS 那一個，其餘沒有卡用到，所以沒補。
+
+**只新增地補上**（不是刷新）
+1. 備份 `convert` 會改寫的根目錄檔（`sources.okidx`、`converted.tsv`、`studio_items.json`、`missing.txt` 等）與 `models/` 的檔案清單（大小）；有完整的 `base_v1` 備份更好。
+2. 新增前導出全部紀錄：`OK_DUMP_LIB=<base_v1> OK_DUMP_OUT=<檔> cargo test --release --lib dump_library -- --ignored`（`oklib.rs`，每個模型紀錄與 gamefs 索引條目一行，帶值的 sha256）。
+3. **不設 `OKLIB_REFRESH`**，`ok-extract <遊戲> --oklib convert <base_v1> 8 @<清單>` 只轉清單裡的來源。
+4. 新增後再導一次，`Tools\lua\lua.exe Tools\oklib_records_diff.lua <前> <後>` 比對：只能有 added，changed 與 removed 都要是 0；`models/` 只能多出新模型檔。F 樹那次：339168 → 339248 條，新增 80（新模型 6f5a11… 79 條、gamefs 那個 zipmod 的條目 1 條），修改 0、刪除 0；`converted.tsv` 多一行、`studio_items.json` 不變。
+5. 全量 `verify` 0 失敗，再轉需要它的卡、實機開卡拍照。
+
+清單裡有第三方 mod（不在共用清單）就不要轉：庫裡會多出一個模型，嚴格開卡改向庫要答案、不再看卡的 pack（2026-12-01 `[deathweasel] panties`）。

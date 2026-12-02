@@ -32,6 +32,25 @@ pub(crate) struct PushCtx<'a, 's> {
     overrides: Vec<(&'static str, Option<&'static str>)>,
     // The hair gloss texture's sampling for the emitted parts that carry one (accessory_extract).
     hair_gloss_sampling: Option<[i32; 5]>,
+    // Her body's DynamicBoneColliders and KKS_Colliders flags for this open (open_colliders), taken when the call was made.
+    colliders: Option<std::sync::Arc<OpenColliders>>,
+}
+
+/// The character colliders a part's DynamicBones get when it is loaded: ChaControl.LoadCharaFbxData replaces every
+/// DynamicBone's m_Colliders with all of objBodyBone's DynamicBoneColliders before the prefab simulates once
+/// (ChaControl.cs:7199-7206). The open-time warm-up ran with none, so C006's long necktie (j_acs chain under
+/// a_n_bust_f) settled straight through her breasts, 5-8 cm behind her shirt, and the idle reader showed only the bow.
+pub(crate) type OpenColliders = (crate::dbone::BodyColliderSet, crate::dbone::game_colliders::Flags);
+thread_local! {
+    static OPEN_COLLIDERS: std::cell::RefCell<Option<std::sync::Arc<OpenColliders>>> = const { std::cell::RefCell::new(None) };
+}
+/// Until dropped, push calls made on this thread warm their DynamicBones against these colliders.
+pub(crate) struct OpenCollidersScope(Option<std::sync::Arc<OpenColliders>>);
+pub(crate) fn open_colliders(set: crate::dbone::BodyColliderSet, flags: crate::dbone::game_colliders::Flags) -> OpenCollidersScope {
+    OpenCollidersScope(OPEN_COLLIDERS.with(|c| c.replace(Some(std::sync::Arc::new((set, flags))))))
+}
+impl Drop for OpenCollidersScope {
+    fn drop(&mut self) { let previous = self.0.take(); OPEN_COLLIDERS.with(|c| *c.borrow_mut() = previous); }
 }
 pub(crate) type PushWork = (usize, ExtractedMesh, bool, bool);
 pub(crate) type PushDone = (usize, ExtractedMesh, Option<crate::session::AccessoryRuntime>);
@@ -188,7 +207,8 @@ impl<'a, 's> PushCtx<'a, 's> {
         bincode::serialize_into(&mut w, &((self.game_root.to_string_lossy(), &self.role, self.category_no, &self.guid, ot, slot,
             self.me_tex.is_some(), self.me_color.is_some(), tex, color, self.body_skel.as_deref(), self.head_skel.as_deref()),
             (&self.parent_key, self.hair_color, &self.part_skel, self.part_local,
-            &self.accessory_assignment, self.convert_normals, &self.acc_place, &self.overrides, self.hair_gloss_sampling))).ok()?;
+            &self.accessory_assignment, self.convert_normals, &self.acc_place, &self.overrides, self.hair_gloss_sampling,
+            self.colliders.as_deref()))).ok()?;
         std::io::Write::flush(&mut w).ok()?;
         drop(w);
         Some(h.finish())
@@ -240,8 +260,9 @@ impl<'a, 's> PushCtx<'a, 's> {
             } else { None };
             if role.starts_with("clothes") {if let Some(runtime)=&mut runtime_accessory {runtime.coordinate_clothes();}}
             if let Some(runtime) = &mut runtime_accessory {
-                let flags = crate::dbone::game_colliders::Flags::default();
-                if let Some((positions, normals,tangents)) = runtime.update_render(body_skel, head_skel, &crate::dbone::BodyColliderSet::default(), flags, 0.0) {
+                let none = crate::dbone::BodyColliderSet::default();
+                let (native, flags) = self.colliders.as_deref().map_or((&none, crate::dbone::game_colliders::Flags::default()), |(set, flags)| (set, *flags));
+                if let Some((positions, normals,tangents)) = runtime.update_render(body_skel, head_skel, native, flags, 0.0) {
                     mesh.positions = positions; mesh.normals = normals;mesh.tangents=tangents;
                 }
             } else {
@@ -423,7 +444,13 @@ impl<'a, 's> PushCtx<'a, 's> {
                 }
             }
             let is_kkuts = mesh.mat.as_ref().is_some_and(|m| crate::is_kkuts_shader(&m.shader));
-            if source_program || is_kkuts || allow_me_color || native_hair_color || is_glasses {
+            // A clothes material MaterialEditor switched to a Studio item shader (main_item_studio, _alpha; xukmi's
+            // Plus versions) samples _Color.._Color3 live through its ColorMask, so the card's ME colours have to reach
+            // the material: before 2026-12-01 they did not, and the prefab's own _Color (red for the china dresses)
+            // tinted the create texture — C074, C078, C079, C085, C087, C089 red where the game draws them with the
+            // card's white _Color (CrowdAPNG rescan, Saved/Reports/yvonne-20261130/rescan/FINDINGS.md).
+            let me_studio_item = mesh.mat.as_ref().is_some_and(|m| { let family = shader_family(&m.shader); family.contains("main_item_studio") && !family.contains("_add") });
+            if source_program || is_kkuts || allow_me_color || native_hair_color || is_glasses || me_studio_item {
                 if let Some(overrides)=me_color {
                     if let (Some(ot),Some(s),Some(mat))=(me_object_type(role),me_slot(role,property.as_deref()),mesh.mat.as_mut()) {
                         let material=crate::card::me_mat_key(&mat.name);
@@ -698,6 +725,10 @@ pub(crate) fn push_meshes<'a>(
         crate::rig::align_bones_to_bind_poses(&mut mesh);
         apply_me_shader(game_root, me_shader, outfit, role, property.as_deref(), &mut mesh);
         if let Some(overrides)=me_float { apply_me_floats(overrides,outfit,role,property.as_deref(),&mut mesh); }
+        if let Some(amount)=crate::accessories::me_tess_displacement(game_root,me_shader,me_tex,outfit,role,property.as_deref(),&mesh) {
+            crate::accessories::displace_along_normals(&mut mesh,amount);
+            eprintln!("ok-extract: xukmi tess displacement role={role} name={} amount={amount}",mesh.name);
+        }
         crate::accessories::mark_main_opaque_plus(me_shader, me_color, outfit, role, property.as_deref(), &mut mesh);
         apply_material_editor_remove_rim(remove_rim, me_float, outfit, role, property.as_deref(), &mut mesh);
         let source_program=mesh.mat.as_ref().is_some_and(|m|crate::is_kkuts_surface_shader(&m.shader)||crate::is_kkuts_hair_shader(&m.shader)||crate::is_kkuss_item_shader(&m.shader)||crate::is_kkuss_hair_shader(&m.shader)||matches!(m.shader.to_ascii_lowercase().as_str(),"xukmi/mainitemplus"|"shader forge/main_item"|"shader forge/main_alpha"|"shader forge/main_opaque"));
@@ -743,7 +774,8 @@ pub(crate) fn push_meshes<'a>(
         me_tex, me_color, outfit, alpha_mask: alpha_mask.map(|(mask, scale, offset)| (mask.to_vec(), scale, offset)),
         accessory_assignment: accessory_assignment.cloned(), convert_normals,
         acc_place: ACC_PLACE.with(|c| c.borrow().clone()), clothes_active: crate::unity::active_clothes_states(),
-        clothes_requested: crate::unity::explicit_requested_clothes_states(), overrides: crate::profile::snapshot(), hair_gloss_sampling }}}
+        clothes_requested: crate::unity::explicit_requested_clothes_states(), overrides: crate::profile::snapshot(), hair_gloss_sampling,
+        colliders: OPEN_COLLIDERS.with(|c| c.borrow().clone()) }}}
     if first_load_option("A2") {
         if let Some(batch) = batch {
             use std::borrow::Cow;
@@ -774,8 +806,8 @@ pub(crate) fn lookup_entry(
         let hit = cat.get_slot(category_no, slot, local_slot).cloned();
         if std::env::var("OK_DIAG").is_ok() {
             eprintln!(
-                "ok-extract: lookup guid={guid} cat={category_no} slot={slot} local={local_slot} zip_hit={:?}",
-                hit.as_ref().map(|e| (&e.name, &e.main_data, &e.main_ab))
+                "ok-extract: lookup guid={guid} cat={category_no} slot={slot} local={local_slot} zip_hit={:?} zip={}",
+                hit.as_ref().map(|e| (&e.name, &e.main_data, &e.main_ab)), zp.display()
             );
         }
         if let Some(e) = hit {
@@ -790,7 +822,13 @@ pub(crate) fn lookup_entry(
         );
         return None;
     }
-    vanilla.get_slot(category_no, slot, local_slot).cloned()
+    let hit = vanilla.get_slot(category_no, slot, local_slot).cloned();
+    // A GUID named and not installed: the vanilla item of that id stands in. Said, not silent (outfit_gaps.rs).
+    // (Only an answer of the asked category: one from another category is dropped by the callers, never worn.)
+    if let Some(e) = hit.as_ref().filter(|e| !guid.trim().is_empty() && e.category_no == category_no) {
+        crate::outfit_gaps::report_vanilla_stand_in(e.category_no, e.id, guid, &e.name);
+    }
+    hit
 }
 
 pub(crate) fn outfit_prefix(outfit: i32) -> String {

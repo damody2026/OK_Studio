@@ -9,6 +9,7 @@
 #include "OKStudioGame.h"
 
 #include "OKSceneActor.h"
+#include "KKPreviewLoadProfile.h"
 #include "OKSceneDocument.h"
 #include "KKPreviewActor.h"
 #include "Components/SkinnedMeshComponent.h"
@@ -116,6 +117,8 @@ namespace
 
 		void Finish()
 		{
+			// The per-part timers were only for this run.
+			OKSetPreviewLoadProfiling(false);
 			FString Json;
 			FJsonSerializer::Serialize(Rows, TJsonWriterFactory<>::Create(&Json));
 			IFileManager::Get().MakeDirectory(*FPaths::GetPath(Out), true);
@@ -228,6 +231,70 @@ namespace
 				Row->SetNumberField(TEXT("sync_gate_open_ms"), S.SyncGateOpenMs);
 				Row->SetNumberField(TEXT("sync_gate_spawn_ms"), S.SyncGateSpawnMs);
 				Row->SetNumberField(TEXT("gate_opens"), S.GateOpens);
+				// How many kinds the item spawns were, and the biggest repeats of each kind of key.
+				Row->SetNumberField(TEXT("spawns"), S.Spawns);
+				Row->SetNumberField(TEXT("distinct_models"), S.SpawnModels.Num());
+				Row->SetNumberField(TEXT("distinct_sessions"), S.SpawnSessions.Num());
+				Row->SetNumberField(TEXT("distinct_visuals"), S.SpawnVisuals.Num());
+				Row->SetNumberField(TEXT("item_spawn_actor_ms"), S.ItemSpawnActorMs);
+				Row->SetNumberField(TEXT("item_spawn_load_ms"), S.ItemSpawnLoadMs);
+				// Inside that load: what building a part costs, added up over every part of every item.
+				const FKKPreviewLoadTotals Totals = OKPreviewLoadTotals();
+				Row->SetNumberField(TEXT("parts"), Totals.Parts);
+				Row->SetNumberField(TEXT("mesh_sections"), Totals.MeshSections);
+				Row->SetNumberField(TEXT("mesh_section_ms"), Totals.MeshSectionSeconds * 1000.);
+				Row->SetNumberField(TEXT("component_ms"), Totals.ComponentSeconds * 1000.);
+				Row->SetNumberField(TEXT("identity_log_ms"), Totals.IdentityLogSeconds * 1000.);
+				Row->SetNumberField(TEXT("part_texture_ms"), Totals.TextureSeconds * 1000.);
+				Row->SetNumberField(TEXT("part_texture_decode_ms"), Totals.TextureDecodeSeconds * 1000.);
+				Row->SetNumberField(TEXT("part_material_ms"), Totals.MaterialSeconds * 1000.);
+				Row->SetNumberField(TEXT("part_material_finalize_ms"), Totals.MaterialFinalizeSeconds * 1000.);
+				Row->SetNumberField(TEXT("part_textures"), Totals.TextureCount);
+				Row->SetNumberField(TEXT("part_materials"), Totals.MaterialCount);
+				Row->SetNumberField(TEXT("load_setup_ms"), Totals.SetupSeconds * 1000.);
+				Row->SetNumberField(TEXT("load_part_range_ms"), Totals.PartRangeSeconds * 1000.);
+				Row->SetNumberField(TEXT("part_geometry_ms"), Totals.PartGeometrySeconds * 1000.);
+				Row->SetNumberField(TEXT("part_setup_ms"), Totals.PartSetupSeconds * 1000.);
+				Row->SetNumberField(TEXT("part_material_apply_ms"), Totals.PartMaterialApplySeconds * 1000.);
+				Row->SetNumberField(TEXT("part_head_ms"), Totals.PartHeadSeconds * 1000.);
+				Row->SetNumberField(TEXT("part_tail_ms"), Totals.PartTailSeconds * 1000.);
+				// What those parts asked the session for. The shader name parses the part's material metadata JSON
+				// on every call, so its call count is as much the point as its milliseconds.
+				const FKKSessionQueryStats& Queries = OKSessionQueryStats();
+				Row->SetNumberField(TEXT("shader_name_calls"), double(Queries.ShaderNameCalls));
+				Row->SetNumberField(TEXT("shader_name_mismatches"), double(Queries.ShaderNameMismatches));
+				Row->SetNumberField(TEXT("shader_name_ms"), Queries.ShaderNameSeconds * 1000.);
+				Row->SetNumberField(TEXT("material_value_calls"), double(Queries.MaterialValueCalls));
+				Row->SetNumberField(TEXT("material_value_ms"), Queries.MaterialValueSeconds * 1000.);
+				Row->SetNumberField(TEXT("metadata_json_calls"), double(Queries.MetadataJsonCalls));
+				Row->SetNumberField(TEXT("metadata_json_ms"), Queries.MetadataJsonSeconds * 1000.);
+				Row->SetNumberField(TEXT("metadata_bytes"), double(Queries.MetadataBytes));
+				Row->SetNumberField(TEXT("load_finalize_ms"), Totals.FinalizeSeconds * 1000.);
+				Row->SetNumberField(TEXT("load_ramp_ms"), Totals.RampSeconds * 1000.);
+				Row->SetNumberField(TEXT("load_cooked_role_ms"), Totals.CookedRoleSeconds * 1000.);
+				Row->SetNumberField(TEXT("role_texture_ms"), Totals.RoleTextureSeconds * 1000.);
+				Row->SetNumberField(TEXT("role_parent_ms"), Totals.RoleParentSeconds * 1000.);
+				Row->SetNumberField(TEXT("role_instance_ms"), Totals.RoleInstanceSeconds * 1000.);
+				Row->SetNumberField(TEXT("load_skeleton_ms"), Totals.SkeletonSeconds * 1000.);
+				auto TopOf = [](const TMap<FString, int32>& Tally, int32 Count)
+				{
+					TArray<TPair<FString, int32>> Sorted;
+					for (const TPair<FString, int32>& Pair : Tally) Sorted.Add(Pair);
+					Sorted.Sort([](const TPair<FString, int32>& A, const TPair<FString, int32>& B) { return A.Value > B.Value; });
+					TArray<TSharedPtr<FJsonValue>> Out;
+					for (int32 I = 0; I < Sorted.Num() && I < Count; ++I)
+					{
+						const TSharedRef<FJsonObject> Entry = MakeShared<FJsonObject>();
+						// The key itself can be a whole build JSON; the head of it is enough to tell the kinds apart.
+						Entry->SetStringField(TEXT("key"), Sorted[I].Key.Left(160));
+						Entry->SetNumberField(TEXT("count"), Sorted[I].Value);
+						Out.Add(MakeShared<FJsonValueObject>(Entry));
+					}
+					return Out;
+				};
+				Row->SetArrayField(TEXT("top_models"), TopOf(S.SpawnModels, 15));
+				Row->SetArrayField(TEXT("top_sessions"), TopOf(S.SpawnSessions, 10));
+				Row->SetArrayField(TEXT("top_visuals"), TopOf(S.SpawnVisuals, 10));
 				// One per Sync is what the scope costs; many more would mean the saving moved into rebuilding the index.
 				Row->SetNumberField(TEXT("find_index_builds"), Game.Document ? Game.Document->FindIndexBuilds() : 0);
 				Rows.Add(MakeShared<FJsonValueObject>(Row));
@@ -265,6 +332,10 @@ namespace
 			if (Scene >= Scenes.Num()) { Finish(); return false; }
 			// The stats belong to this load alone; the clock starts with the blocking call a click makes.
 			if (Game.SceneActor) Game.SceneActor->LoadStats = AOKSceneActor::FLoadStats();
+			// The preview totals belong to this load as well. On while a scene is profiled, so the per-part timers
+			// record; the whole run turns them off again in Finish().
+			OKSetPreviewLoadProfiling(true);
+			OKResetPreviewLoadTotals();
 			FString Error;
 			Frames = 0;
 			PeakUsedGb = PeakCommitGb = PeakVramGb = VramBudgetGb = 0.;

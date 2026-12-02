@@ -92,7 +92,7 @@ void ServiceStream(){QUICK_SCOPE_CYCLE_COUNTER(STAT_OKCrowd_ServiceStream);
    const FVector PreviousShadowExtent=E.AnimationBounds.IsValid?E.AnimationBounds.GetExtent():FVector::ZeroVector;
    E.AnimationBounds+=Slot.Prepared->Bounds;
    UE_LOG(LogTemp,Display,TEXT("APNG shadow stream bounds: character=%s sections=%d before_cm=%s stream_cm=%s union_cm=%s"),*E.Id,E.MergedSections,*PreviousShadowExtent.ToString(),*Slot.Prepared->Bounds.GetExtent().ToString(),*E.AnimationBounds.GetExtent().ToString());
-   for(auto* Component:{E.Gpu.Get(),E.DepthGpu.Get(),E.ShadowGpu.Get(),E.FrontGpu.Get(),E.OccluderGpu.Get()})if(Component){
+   for(auto* Component:{E.Gpu.Get(),E.DepthGpu.Get(),E.ShadowGpu.Get(),E.FrontGpu.Get(),E.OccluderGpu.Get(),E.DepthOrderGpu.Get()})if(Component){
     if(auto* Provider=Cast<UOKIndependentTransformProvider>(Component->GetTransformProvider()))Provider->SetDiagnosticBounds(E.AnimationBounds);
     Component->MarkRenderStateDirty();
    }

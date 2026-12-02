@@ -118,6 +118,12 @@ pub(crate) fn extract_session_from_info(
     profile_tick("load_base_bundles", t);
     check_preempted()?;
     t = Instant::now();
+    let collider_settings = crate::dbone::game_colliders::Settings::load(game_root);
+    let collider_overrides = parsed_card.as_ref().map_or(crate::dbone::game_colliders::CardOverrides::default(), |c| c.collider_overrides);
+    // Every part loaded below warms its DynamicBones against her colliders, as LoadCharaFbxData assigns them (push.rs).
+    // OK_OPEN_COLLIDERS=0: the old warm-up without them, for before/after comparisons.
+    let _open_colliders = (std::env::var("OK_OPEN_COLLIDERS").ok().as_deref() != Some("0"))
+        .then(|| crate::push::open_colliders(body_colliders.clone(), collider_settings.resolve(false, collider_overrides)));
     eprintln!(
         "ok-extract: body texs={} names={:?} head meshes={}",
         body_texs.len(),
@@ -2566,9 +2572,8 @@ pub(crate) fn extract_session_from_info(
         clothes_dynamic_runtime: None,
         bust_softness: parsed_card.as_ref().map_or(0.5, |c| c.bust_softness),
         bust_weight: parsed_card.as_ref().map_or(0.5, |c| c.bust_weight),
-        collider_settings: { let settings=crate::dbone::game_colliders::Settings::load(game_root);
-            crate::ffi::ffi_log(0,&format!("ok-extract: KKS_Colliders {settings:?}")); settings },
-        collider_overrides: parsed_card.as_ref().map_or(crate::dbone::game_colliders::CardOverrides::default(), |c| c.collider_overrides),
+        collider_settings: { crate::ffi::ffi_log(0,&format!("ok-extract: KKS_Colliders {collider_settings:?}")); collider_settings },
+        collider_overrides,
         head_rest,
         body_skel,
         head_skel,
@@ -2745,6 +2750,11 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
     if let (Some(body), Some(bone_prefab)) = (
         body_skel.as_mut(), parsed_body.skeleton_for_prefab_name("p_cf_body_bone"),
     ) {
+        // The female body's renderer is bound to p_cf_body_bone (Skeleton::overwrite_shared_locals); OK_BODY_BONE_LOCALS=0
+        // keeps the body prefab's own copy, for before/after comparisons.
+        if !parsed_card.as_ref().is_some_and(|card| card.sex == 0) && std::env::var("OK_BODY_BONE_LOCALS").ok().as_deref() != Some("0") {
+            body.overwrite_shared_locals(&bone_prefab);
+        }
         let added = body.merge_missing_tree_transforms(&bone_prefab);
         if added > 0 {
             eprintln!("ok-extract: body collider tree merged {added} transforms");

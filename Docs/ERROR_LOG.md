@@ -292,6 +292,532 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
 所以 `_Color` 給 0.0196、`_MainTex` 是 8×8 全白替代圖、`_ShadowColor` 是 1 的情況下，畫面還是 0——
 中間一定還有一項把它乘成零（`_ColorMask` 的解讀、或這幾個 renderer 根本沒走到我以為的那個 program）。
 下一步：`OK_SHARED_PARAM_DUMP` 逐段比 `ForgeHairProgram.inl`，或在原作實機開同一張卡對照。
+## 2026-12-02　讀卡器 MCP `camera` 的 `projection`／`ortho_width` 設了沒作用（量測尺本身靜默失敗）
+
+**症狀**：`ortho_width` 44 和 120 拍出同一張圖，`state` 卻回報 orthographic／44。
+**原因（已證實，到行）**：`OKCharacterMCP.cpp` `Camera()` 把兩個值寫到 `PreviewActor->StudioLens`，狀態讀回也讀它；但畫面的 view target 是 `StudioCam`（`KKPreviewActor.cpp` 另外 spawn 的 `ACameraActor`，`ApplyOrbitCamera` 只移動它）。寫和讀都是同一個沒在畫的元件，所以工具一直回「沒事」。人物編輯 MCP 的「正交三視圖」也一樣一直是透視。
+**修正**：`OKReaderViewLens.h`（`StudioCam` 的鏡頭）供設定與讀回共用；沒有鏡頭時報錯；`camera` 不認識的欄位（`fov`、拼錯的欄位）改為報錯，不再默默忽略。
+**正控（讀卡器實拍，`Saved/Reports/yvonne-20261202/ortho_ctrl/`）**：44／120／44 三張：人物寬 1598／1064／1598 px，44 與 44b 逐像素相同。其他欄位逐一單獨改：distance、yaw、pitch、focus、perspective 切換、hide_clothes、hide_accessories、tpose 都有變化；`fov` 與拼錯欄位回錯誤。
+**守門**：`OpenKoikatsu.Camera.ReaderViewLens`（`OKCameraControls.spec.cpp`）查 `StudioCam` 鏡頭算出的 view 的投影與寬度；反面測試把 `OKReaderViewLens` 指回 `StudioLens`，6 項 FAIL。
+**還沒驗完**：`hide_hair` 在 C063、C001 都沒作用（與基準圖逐像素相同）。已改成照 `ApplyTears` 用 `KKSessionPart_N`／`KKMorphPart_N` 找畫這個部件的元件，部件存在卻找不到元件時報錯，並在 log 寫 `OKCharacterMCP camera hide_hair=… parts=… components=…`；兩個目標編譯過，**讀卡器實拍未驗**（整合暫停）。成因是否就是 morph 元件也未證實。用正交重拍 C063 毛球（原作｜關｜常數項）也還沒做。
+
+## 2026-12-02　xukmi `_DisplaceTex` 貼圖項逐頂點補上後，C063／C064 耳根毛球比只有常數項更不像原作：未提交
+
+**變更（已撤回，patch 留在 `Saved/Reports/yvonne-20261202/texmap_ab/displacetex_term.patch`）**：照 KKShadersPlus `KKPDisplace.cginc`，在常數項同一條路（`push_meshes` → `me_tess_displacement` → `displace_along_normals`）把位移改成逐頂點 `((pow(r,0.4545)-0.5)·2·a + _DisplaceFull)·_Clock.w·_DisplaceMultiplier·0.01`；`tex` 取 MaterialEditor 卡內 `_DisplaceTex` PNG，UV0 × `_DisplaceTex_ST`（卡裡的 ME Scale/Offset，`card.rs` 本來就解析進 `me_float` 的 `displacetex_st_*`）＋`_Clock.xy`，mip 0、雙線性、wrap；原作是線性色彩空間、ME 當 sRGB 載入，所以 r 先 sRGB→線性再 pow。單元測試與反面測試（拿掉 sRGB 解碼即失敗）都過，兩個 UE 目標都連結成功。
+
+**取得到嗎（已證實）**：取得到，兩張卡各兩個部件。
+- 毛球 `Hsin_hair2_3.001`（C063）／`Hsin_hair_3.001`（C064）：材質 `Fur`，512² 貼圖，ST (200,100)，`_Clock` (1,1,1,1)；逐頂點位移 −6 mm～+22 mm（只有常數項時固定 +7.5 mm）。
+- 眼線 `cf_O_eyeline`：原作是 `xukmi/EyeWPlusTess`，1024² `_DisplaceTex`，`_DisplaceMultiplier` 1.1、`_DisplaceFull` 0（`Saved/Tests/HsinTess1202/Card0.json.material-props.tsv`）。之前只有常數項，它是 0 所以一直沒動；補上後最多 1 cm。正面看三種模式的眼睛沒有看得出的差別（`texmap_ab/C06x_eyes.png`）。
+
+**驗收（同一版建置、`OK_TESS_DISPLACE` 未設／`const`／`0` 三個讀卡器）**：原作探針 `Saved/Tests/HsinHead1202`（新拍的頭部特寫，正交，`run_card_sweep.lua --legs --legs-ortho --legs-span 0.3 --legs-target 0.86 --legs-pitches 0`）。原尺寸裁圖依序是原作／關／只有常數項／常數加貼圖：`texmap_ab/C063_orig_off_const_tex.png`、`C064_orig_off_const_tex.png`、`C063_leftball.png`。
+- 原作的毛球是一團蓬鬆、邊緣細碎的白毛。關掉時是小而光滑的鼓包，只有常數項時鼓成圓球（大小最接近原作，但邊緣是光滑的）。
+- 加上貼圖項後，毛球**變小、變成有稜角的碎片**：大小和輪廓都比只有常數項時離原作更遠。C063、C064 都一樣。
+- 照判準「有卡變壞就停下來回報」：停在這裡，101 張回歸沒跑，也沒提交。
+
+**原因（推論，未證實）**：原作先細分（`_TessMax`）再在細分後的點上取樣，200×100 的重複圖樣在每一束毛上才取得到細節。我們只有網格原本的頂點，一個頂點落在某個 tile 的哪裡近乎隨機，等於把貼圖欠取樣成雜訊；貼圖項在這些頂點上平均約 −0.25（毛球平均位移 3.7 mm，只有常數項時是 7.5 mm），所以球變小，相鄰頂點一進一出就成了稜角。法線也沒有照原作用四個取樣重建。要像原作，要在 GPU 上細分或另做毛髮，不是 CPU 逐頂點能補的。
+
+**量測方法備註**：讀卡器 `camera` 的 `ortho_width` 在 `ui_screenshot {"ui":false}` 裡沒有作用（44 和 120 拍出同一張），這次改用透視、距離 179、焦點 Z 145.9 對準原作正交特寫（頭部前後深度只有幾公分，透視差可忽略）。Read 工具顯示 1600 寬的圖會縮小，量像素座標要用原尺寸裁圖，不要看整張圖估。
+
+**已知限制（協調者 2026-12-02 判定）**：維持只有常數項，不做貼圖項，也不開 GPU 細分。理由：GPU 細分是一整套工程，換到的只是 101 張裡兩張卡耳根毛邊更蓬鬆一點；眼線三種模式正面看沒有可見差別。CPU 逐頂點補不出來（見上面的原因）；將來真要做，走 GPU 細分（細分後再取樣 `_DisplaceTex`，並照原作用四個取樣重建法線），patch `Saved/Reports/yvonne-20261202/texmap_ab/displacetex_term.patch` 裡的取樣（sRGB→線性、ST、`_Clock`）可以沿用。
+
+**下一次試驗前**：要做貼圖項，先拿出在原網格頂點上取樣能接近原作的證據（例如在 CLI 輸出的 OBJ 上量毛球半徑分布，跟原作探針的 world/mesh 比對），否則維持只有常數項。
+
+
+做法 (a)：main_alpha 不全不透明的部件，再用 masked 畫一次不透明像素，寫深度（Unity 的 ZWrite On），以 overlay material 掛在同一個元件上。共用 parent 那條路量了兩輪，計數都沒動（帘片區 28,703 → 28,702）。照協調者的正向對照規則一層一層查，查出兩個原因：
+- **讀卡器的部件畫不出 overlay。** 部件是 `UKKAffineProceduralMeshComponent`，它的 `FKKStreamSceneProxy` 只畫各 section 自己的材質，元件的 `OverlayMaterial` 根本沒讀。log 證實 overlay 確實掛上了，畫面卻沒變。
+  - 已修：proxy 建立時讀取 overlay，每個 section 多送一個 batch（`MeshIdInPrimitive` 往後排，和引擎的 skeletal proxy 相同做法）。
+  - 引擎自己的 `FProceduralMeshSceneProxy`（`UsesAnimatedStreams()` 為假時用的那個）也不畫 overlay，目前沒有處理。
+- **共用 parent 根本做不出「只留不透明像素」的 masked pass。**
+  - 用 `OK_FORGE_ALPHA_DEPTH_ONLY=1`（只畫 overlay）證實：連原始貼圖（`_RAW`）都一個像素也沒畫出來。
+  - 對照 `Tools/GpuPoseAudit/.../PrepareRuntimeSharedMaterial.cpp` 才找到原因：
+    - 每個 parent 都會 `clip(.25-abs(Family-<recipe>))`。從 translucent MID `CopyParameterOverrides` 抄過來的 Family=3，masked parent 要的是 2，所以全部被丟掉。
+    - 非 translucent 的 parent 一律 `return float4(o0.rgb,1.0)`（第 285 行），完全不看貼圖 alpha。所以「把貼圖二值化」這條路本身就行不通。
+  - 結論：共用 parent（讀卡、群眾、街區）要另做一個依程式 alpha 剪裁的 parent，等協調者決定，因為 parent 放在 git 裡各樣式根目錄，C/E 共用。這輪已把共用路徑的 hook 與二值化程式撤掉。
+- **概念用 editor 自建 graph 證實（`OK_SHARED_PARENTS=0`）：**
+  - `KKForgeAlpha.cpp` 的深度 pass 是 masked，OpacityMask = 程式 alpha，clip 254.5/255。
+  - 帘片區（腿部 1600×1000 的 x 940–1150、y 20–420；與強制 masked 參考圖的通道差總和 >90 算一個像素）：關掉 28,359、打開 1,520。
+  - 圖：`Saved/Reports/yvonne-20261130/rescan/me_shader/c002/C056_own_sheet.png`。
+- 教訓：
+  - 掛上了不等於畫出來。overlay、section 這類「多畫一次」的機制，要先用「只畫多出來的那份」確認它真的出現在畫面上，再拿來比較。
+  - 借用別的 parent 時，先讀它的 graph，看有沒有不認得的 clip 與固定輸出。
+- 後續（協調者批准新增 parent）：
+  - 新增 `M_ForgeAlphaTranslucent_Depth`：複製 translucent parent，Family 不變，改成 masked，OpacityMask = 程式 alpha，clip 254.5/255。
+    - 由 `PrepareAlphaDepthMaterial.cpp` 產生，經 `Tools/prepare_face_materials.lua` 加進 materials.json 的 root 與 hg_root（StreetDisplay27、StreetHG06）。
+    - 根目錄裡沒有這個資產就照舊，切回舊行為用 `ok.ForgeAlphaDepth 0`。
+  - 只給「混合」部件：取樣到的像素同時有 255 與 <255，即 Rust 的 `_OKNativeAlphaDepth`。
+  - 讀卡共用路徑的帘片區計數：開 244，反面關 28,702。
+  - 101 張回歸第一版：每張卡開兩次（開／關各一次）再比對。C000 差了 32,118 px，差異框包住整個身體，是兩次開卡之間的動作與物理差，不是深度 pass 的效果，所以作廢。
+    - 改法：`ok.ForgeAlphaDepth` 改成即時開關，切換時把已登記的 overlay 拿掉或掛回。只開一次卡、`pause`，同一幀拍 d1、d1b、d0。
+    - d1 對 d1b 是雜訊底線，C056 量到 0；d1 對 d0 才是深度 pass 的差。
+    - 結果（C000–C099，C100 不存在）：68 張沒變；22 張有變且雜訊 0；16 張有雜訊，其中只有 C055 的差遠大於雜訊。**這輪作廢，見下面的更正與凍結重跑。**
+  - **更正（同日）：上面那輪的「凍結」根本沒凍結。**
+    - `ui_exec pause` 在這個建置不是指令（回 `not a known command`），腳本把輸出丟掉了，所以一直沒發現。動作、物理、臉部時鐘都在跑，雜訊就是這樣來的。
+    - 讀卡器自己的凍結是 `reader_call {"action":"action","command":"pause"}`：它把 actor 的 tick 關掉，`preview_ticking` 變成 false。`slomo 0`、`ok.Reader.AutoBlink 0` 在 F 的建置也都不存在。
+    - 第二個坑：`OK_FORGE_ALPHA_DEPTH` 原本會永久蓋過 cvar。用它啟動的讀卡器，`ok.ForgeAlphaDepth 0` 什麼都不切（log 寫「0 part overlays switched」），開關對照量的其實是開對開。
+      - C056 的正面對照因此是 0，我差點把它當成「凍結讓開關失效」。現在環境變數只決定起始值。
+    - 凍結後重跑 16 張有雜訊的卡，加上 C045、C055，以 C056 當正面對照：
+      - C056 差 36,129，雜訊 0。
+      - 16 張的雜訊全部歸零，差也是 0，只有 C051 341、C088 1。
+      - C045 差 3,762，C055 差 8,424，雜訊 0，都是真的變化。
+    - C045「尾巴由白轉灰」是兩次開卡之間尾巴的物理擺動，不是深度 pass。差異圖上的像素都在黃色領口與鞋面。
+      - 對照原作 `.graded`（`Saved/Tests/Grade-C045-1202`）：關掉時，內層的白透過黃領口、襪子的灰透過鞋面；開著和原作一致，是修好。
+      - 尾巴是襪子部件 `o_panst_00_a` 的一部分。
+    - C055 對照原作（`Saved/Tests/Grade-C055-1202`）：關掉時內層在腰部透成一塊暗色；開著時胸前的 X 紋、腰部、腰帶都和原作一致，是修好。
+  - **100 張全部用凍結法重跑**（`reader_call action pause`，每段 25 張各自 claim，結果在 `Saved/Reports/yvonne-20261130/alpha_depth_reg/frozen_all.txt`）：每張都是 `ticking=false`、雜訊 0。
+    - 差異超過 100 px 的 14 張：C016 40,559、C056 36,245、C037 27,322、C055 8,425、C045 3,759、C061 2,625、C040 1,577、C039 1,555、C021 1,358、C062 998、C083 410、C051 341、C052 340、C035 111。
+    - 另外 9 張不到 60 px，其餘 77 張是 0。
+    - 和第一輪比：C006、C022 在第一輪算「有變化」，凍結後是 0，是第一輪的動畫差。C051、C055 第一輪被當成雜訊，凍結後是真的變化。
+    - 開原尺寸圖看，全部是同一種：關掉時內層透出外層，開著時外層蓋住。
+      - C021：內褲透過圍裙。C062：頭髮與緞帶透過帽簷。C051：白色部件透過緊身褲。C039：領口飾物。
+      - 沒有一張是變壞。C083、C035 的差很小，看不出明顯的變化。
+    - 差 1,000 以上的 9 張逐張對照原作 `.graded`（`Saved/Tests/Grade-Alpha7-1202`、`Grade-C045-1202`、`Grade-C055-1202`；並排圖 `frozen_all/<卡>_orig3.png`），全部是開著和原作一致：
+      - C016：裙子一整片紫。
+      - C056：右側垂布白面朝外。
+      - C037：外套沒有暗塊。
+      - C055：胸前 X 紋、腰帶。
+      - C045：黃領口、鞋面。
+      - C061：耳朵內側粉紅。
+      - C040、C039：choker 上的愛心。
+      - C021：圍裙蓋住內褲。
+      - 關掉時都是內層透出外層。
+    - 第一輪與凍結重跑的差集，是「沒凍結」造成的：
+      - 只在第一輪出現：C006、C022（動畫差）。
+      - 只在凍結後出現：C051、C055（第一輪被雜訊蓋掉）、C088（1 px）。
+  - `c91ee8f86` 把預設改成 0，commit 訊息寫的理由是「等 E 組各向性」，那個理由不成立：兩邊是不同的樹，commit 都留本機，互不汙染。
+    - 該留在 0 的真正理由是 C045 還沒判定。判定完是修好，`6c22a6fb1` 改回 1。
+  - 教訓：
+    - 「凍結」也要正面對照：先確認 `preview_ticking` 真的變成 false。
+    - 開關型的量測要先看開關真的切了，例如 log 裡的 switched 數。不然開對開、凍結失敗，看起來都像「沒變化」或「雜訊」。
+  - 代價（讀卡器，C056，各 30 幀交替兩輪）：GPU 開 3.81／3.54 ms、關 3.36／3.97 ms，平均 3.67 對 3.66，落在雜訊內。transient 貼圖兩邊都是 86 張／153.7 MiB，沒有新貼圖。
+  - 這一輪另一個坑：MCP 的 release exe 還是舊版，`ok.ReaderScreen resources`、`ok.ForgeAlphaDepth 1` 這種含空白的指令在空白處被切開，根本沒送出（2026-12-02 前面那條）。量測腳本先改用修好的 exe。
+  - **涵蓋範圍（更正「只接讀卡器」的說法）**：接線在 `OKPrepareCookedRole`（`KKPreviewRuntimeMaterials.inl`），所有走共用 parent、且材質根目錄裡有深度 parent 的 `AKKPreviewActor` 都會帶上深度 pass。第 5 條 OK Studio 要到 `d8cad351c` 之後才算在內，之前它的根目錄缺 parent，靜默照舊：
+    1. 讀卡器與配對角色；
+    2. 1 對 1（`OKInteractionMode`）；
+    3. H 場景（`OKHScene`）；
+    4. 街區的接觸與互動（`OKStreetSocial*` 經由前兩者）；
+    5. OK Studio 的 `OKSceneActor`。
+    - **沒有涵蓋**：群眾（`OKCrowdRuntimeScene`，走 `KKRuntimeMaterial`，有自己按材質合批的渲染器）與走 crowd runtime 的街區路人。
+    - 協調者裁定維持這個範圍、不加擋。條件是新涵蓋的路徑各做一次目視抽查與代價量測，OK Studio 要用角色最多的樣本場景。
+    - **OK Studio 其實一直沒有涵蓋到（又一次靜默失敗）。**
+      - OK Studio 寫死 `SharedMaterialRootOverride = StudioDisplay31`（`OKSceneActor.cpp`），深度 parent 卻只產生在 StreetDisplay27、StreetHG06。
+      - `OKLoadForgeAlphaDepthParent` 回 null，就照舊行為，沒有任何 log。
+      - 量 21 人場景 `koikatu_cs0001521` 時，log 的深度 pass 是 0 行、切換也是 0，才發現。
+      - 已修：`Tools/prepare_face_materials.lua` 的深度 parent 這一步多加 StudioDisplay31（`d8cad351c`）。在那之前 OK Studio 不在涵蓋範圍內。
+      - 結構上的那一半：`OKLoadForgeAlphaDepthParent` 拿到 null 時，每個根目錄記一次 Warning，寫明缺哪個 parent。下一個新增根目錄的人就不會再靜默踩到。
+        - 反面測試：把 StudioDisplay31 的深度 parent 暫時搬走，跑混合 21 人場景，深度 pass 0 個，那行 Warning 出現一次。
+        - 搬回去：72 個，Warning 0 次。
+    - OK Studio 代價（`Tools/run_ok_studio_perf.lua`，`OK_STUDIO_PERF_AB=ok.ForgeAlphaDepth`：每 20 幀切換一次，同一負載下分開平均）：
+      - 原場景的 21 個角色沒有混合部件，深度 pass 0 個。GPU 仍量到關 6.67、開 8.84 ms：兩邊畫面完全一樣，還差 2.2 ms，這就是這個場景的雜訊（2 fps，game thread 每幀 440 ms）。
+      - 把 21 張卡換成有混合部件的 CrowdAPNG 卡（`Saved/Reports/yvonne-20261130/studio_perf_mixed/mixed21.okscene`）：深度 pass 72 個，切換 73 個。GPU 關 8.99、開 10.01 ms，差 1.0 ms，在上面 2.2 ms 的雜訊內。
+      - 兩次獨立的整場平均，一次開著 9.58 ms、一次關著 11.95 ms：兩次執行之間的差比開關的差還大。
+      - **結論：在這個場景裡量不出來，不是「沒有代價」。** 量不出來不等於沒有。要分辨就得降低雜訊（固定負載、更多幀、鏡頭不動）；以 72 個 pass 的規模，協調者判斷不值得再花一輪。
+      - 用 72 個反推群眾：每個角色約 3.4 個，100 個角色約 340 個批次。
+      - 目視：這個場景的鏡頭是逆光剪影，只拍到一個角色的一部分，看不出差異。
+        - 改用自建的最小場景（`Saved/Reports/yvonne-20261130/studio_min/min2.okscene`：只有 C056、C037 兩個角色與燈光，沒有地圖；景深用 `r.DepthOfFieldQuality 0` 關掉），以 `studio_capture` 拍開與關，並排圖 `studio_min/pair.png`。
+        - C056：關掉時裙子是暗的、垂布露出內側；開著時裙子藍、垂布白面朝外，和原作一致。C037：外套的暗紋消失。
+        - Studio 的角色沒有凍結方法（物理與眨眼一直在動）：同設定兩張的雜訊是 37k～70k px，所以這一條只用目視判，不用計數。
+        - ~~待決：`studio_*` 缺一個和讀卡器 pause 同語義的凍結~~（同日補上）：`studio_cmd {"id":"chara.pause","arg":true}` 凍結、`false` 恢復、不給參數切換；`studio_state` 的 `preview_ticking` 在凍結時是 false（和讀卡器同名）。
+          - 做法：`AOKSceneActor::SetFrozen` 跳過 `UpdateLooks` 與 `AdvanceCharacterFrames`（姿勢、物理、道具動畫時鐘），並把角色 actor 自己的 tick 也關掉（Studio 角色的臉部時鐘、眨眼與陰影擷取在那裡跑；只跳過前兩個時眨眼還在，worst tile 就是眼睛），恢復時只把原本開著的打開。
+          - 驗收（`studio_min/min2.okscene`，`r.DepthOfFieldQuality 0`，同設定隔 5 秒連拍）：凍結時天空以下 **0 px 不同**（連 1 階的差都沒有）；恢復後同樣連拍 18,980 px（>30）。圖在 `Saved/Reports/yvonne-20261130/studio_freeze/`（v4_frozen_a／b、v4_resumed_a／b）。
+          - 剩下會動的只有天空的雲（整張 840 px、最大差 59），那是場景的天空，不是角色；比對時裁掉天空或用沒有雲的天空。
+          - 凍結中做的編輯要恢復後才顯示；凍結中載入或換動作而重開 tick 的角色不會被再關一次。
+          - 坑：用 `ok-game-mcp.exe call studio_cmd '<JSON>'` 從 PowerShell 送參數時 arg 沒送到（狀態沒變），`call studio_capture` 也沒寫出檔案；直接走 MCP 工具才對。這台的 release exe 可能還沒含 `a8abcffcd` 的修正，待重建後再驗。（2026-12-02 已重建並實測，原因與修正見本檔末「`ok-game-mcp call` 參數送不到卻結束碼 0」。）
+  - **收尾小結（讀卡器、OK Studio、1 對 1／H）**：
+    - 讀卡器：100 張凍結回歸，14 張有明顯變化，差 1,000 以上的 9 張逐張對照原作 `.graded`，全部是修好，沒有一張變壞。代價在雜訊內（GPU 3.67 對 3.66 ms，沒有新貼圖）。
+    - OK Studio：`d8cad351c` 之後才在範圍內。目視判為修好；72 個 pass 的代價在這個場景量不出來（不等於沒有）。
+    - 1 對 1／H：抓到並修好換材質後留下舊 pass 的黑塊（`35f87227c`）。換成 `_Bias` 的部件照 H 場景自己的疊層，沒有深度 pass。
+    - 第二個好處：畫面變成確定的。沒有深度 pass 時，同一張卡每次開出來的半透明結果都會變（C056「關」圖兩次差 180 px）；有了深度 pass 就不再取決於繪製順序（「開」圖兩次逐像素相同）。
+    - 群眾：缺陷在真實百人配置下成立，見下面。
+    - **這一刀目前的狀態：讀卡器、Studio、1 對 1／H 已修並驗過；群眾待第二趟（已寫、預設關），手段已定（不能用單一 masked 取代）、代價未量。**
+  - **1 對 1／H 場景：深度 pass 被換掉材質後留下來，畫成黑塊（已修）。**
+    - 用 Development（`StreetSocial` 的 `-Editor -Heroine C056`，不 cook）開 H 場景：深度 pass 掛上 8 個（root StreetDisplay27），但 `ok.ForgeAlphaDepth 0` 只切到 1 個。開著時，她腿後出現一整塊黑色長方形（`Saved/Reports/yvonne-20261130/hscene/legs_pair.png`）。
+    - 成因：H 場景在載入後換掉部件的 material(0)。overlay 卻還是原本那個深度 pass，於是原本該是半透明或換了樣子的部件，被舊的不透明 texel 實心畫出來。
+      - 衣服換成 `<parent>_Bias` 變體（`SetClothViewBias`：world position offset 依層次把外層往鏡頭推，是 H 場景自己的疊層修正）。
+      - 男角換成 ghost、擋鏡頭的換成玻璃、皮膚換成 Lit 變體也是同一類。
+    - 修法：`OKOverlayToDraw`。stream proxy 只畫「屬於目前 material(0)」的深度 pass；其他 overlay（例如 H 場景的 X-ray）照畫。`SetMaterial` 會重建 proxy，所以材質換回來時 pass 也跟著回來。
+      - 即時開關的「關」改成拿掉所有深度 pass，包括已經不匹配的。
+    - 修後：關掉切到 8 個；開著時只有 1 個掛回，黑塊不見了（`hscene2/pair.png`）。
+    - 讀卡器正面對照的數字有動，但不是部件畫面變了：C056 36,245→36,128（差 117），C016 40,559→40,544（差 15）。
+      - 兩次執行的「開」圖逐像素相同（>30 的像素都是 0）。
+      - C056 的「關」圖兩次之間有 180 px 不同，而修之前的兩次（`frozen` 對 `frozen_all`）就已經是 180 px、計數 36,129 對 36,245。成因：沒有深度 pass 時，半透明層的結果取決於繪製順序，每次開卡不固定。和這次的改動無關。
+      - C016 兩邊在 >30 的門檻都是 0，差的 15 px 是門檻以下（≤30）的微小差異，讓 d1 對 d0 有幾個像素剛好跨過 30。
+    - ~~剩下的限制：H 場景裡被換成 `_Bias` 的那 7 個部件不畫深度 pass~~（同日補上）：
+      - bias root（`StreetBias03`）多了 `M_ForgeAlphaTranslucent_Bias_Depth`，是 `M_ForgeAlphaTranslucent_Bias` 整個圖複製後改 masked（`PrepareAlphaDepthMaterial.cpp` 的 `-SourceName`，`prepare_face_materials.lua` 會做）。world position offset 是同一張圖、同一組值，所以深度和 `_Bias` 那一趟完全重合，沒有另外重寫 offset。
+      - `SetClothViewBias` 換上 `_Bias` 時，原部件有深度 pass 就給 `_Bias` 實例也做一個並掛成 overlay；`_Bias` 實例的值變了（她衣服的 alpha、view bias）就整份複製過去；換回原材質時 overlay 也換回原本的 pass。
+      - 驗收（`StreetSocial -Editor -Heroine C056`，H 場景，動作暫停）：7 個 `_Bias` 部件都掛上；`ok.ForgeAlphaDepth 0`／`1` 各切 8 個（修之前 1 個）。開著時裙子、上衣、心形包整片實心，關掉時內層透出；兩張圖沒有錯位的雙邊；她腿後的黑色長方形沒有回來。圖在 `Saved/Reports/yvonne-20261130/hscene_bias/`（front_on／front_off／back_on／back_off）。
+      - 場景四周那幾大片藍色平面開關都在，不是這次的東西。
+    - 街區的互動、接觸走的也是 `OKInteractionMode`／`OKHScene`，同一條路，沒有另外驗。
+  - **群眾（百人房間）：缺陷在群眾裡確實存在，而且看得出來。第二趟已寫（`OK_CROWD_ALPHA_DEPTH=1`，預設關），代價未量；見最後一條 2026-12-02 群眾 masked 實驗。**
+    - 群眾走自己的渲染器（`OKCrowdRuntimeScene`／`KKRuntimeMaterial`，按材質合批），接不上 `SetOverlayMaterial`。
+    - 用讀卡器冻结的開／關圖縮到群眾的螢幕尺寸（角色高約 110 px 與 70 px，以 12-01 那張百人房間截圖量）：差異沒被平均掉。
+      - 例：C016 566／218 px，最大單像素差 556。
+      - C016 的黑裙／紫裙一眼看得出來（`alpha_depth_reg/frozen_all/crowd_size_C016_C056.png`）。
+    - 在群眾房間本身確認（`run_crowd_room100.lua --editor --cards <只有 C016、C056> --follow C016`）：C016 的裙子從背後看是近黑、只剩紫邊，原作是整片紫，和讀卡器「關」的樣子一致（`Saved/Crowd/Room100-20261202T122518/report.png`）。
+      - 這次用的是完整部件：2 個角色 332 個 mesh draw command，log 沒有低模。
+    - 收緊的估算：100 張卡在讀卡器實際掛上的深度 pass 是 283 個（46 張卡有，最多 16，平均 2.83）。取代先前的 100～250 與 340。
+    - 真實的 100 隻配置再跑一次（`--editor --follow C016`，100 張卡，`Saved/Crowd/Room100-20261202T123058/report.png`）：C016 在人群裡的裙子一樣是近黑。缺陷在真實配置下成立。
+    - LOD／低模：
+      - 群眾的網格沒有隨距離切換的 LOD。`OKCrowdRuntimeScene.cpp` 裡隨距離的只有描邊（第 111 行，超過距離不畫描邊殼）。
+      - 網格縮減 `OKReduceRuntimeMeshesAsync` 每個角色都做，不看角色數與距離：衣服 15000、頭髮 30000；`-CrowdLowPolyRules` 時是 30000／30000。
+      - 所以 2 隻與 100 隻用的是同一份縮減後的幾何，而縮減後內外兩層仍在（暗裙就是證據）。
+    - 坑（「工具沒出聲、結論建立在上面」那一族，今晚第七次）：F 最新的 stage `StudioBreedReg1128g` 是 Studio 回歸用的，沒有 StreetSocial 地圖。
+      - 群眾房間用它時，log 有 `Failed to enter /Game/Scenes/StreetSocial/StreetSocial`，但啟動腳本不報錯，只是一直空等（第一次佔 slot 19 分鐘沒起來就是這個）。
+      - 要用 `--editor`。
+  - **2026-12-02 這一串的靜默失敗**：每一次都是工具回了「沒事」或什麼都沒回，結論卻建立在上面。
+    - `OKCreateRuntimeSharedMaterial` 檢查 parent 的 blend mode 要等於 recipe 的：深度 parent 是 masked、recipe 是 translucent，於是在它上面做共用材質的每個角色都開不了卡（群眾 100 隻裡 64 隻，報「parent schema/render state differs」）。已加例外：recipe 是 `ForgeAlphaTranslucent`、parent 是深度 parent 時期望 masked。
+    - MCP release exe 把含空白的指令在空白處切開，HideParts、`ok.ReaderScreen resources`、`ok.ForgeAlphaDepth 1` 都沒送出（下一條）。
+    - overlay 掛上了，`FKKStreamSceneProxy` 卻不畫（上面）。
+    - 共用 parent 的 Family clip 與固定 alpha 1 把整個 overlay 剪光（上面）。
+    - `OK_FORGE_ALPHA_DEPTH` 永久蓋過 cvar，開關對照成了開對開，連 C056 的正面對照都是假的（上面）。
+    - `ui_exec pause` 不是指令，腳本把錯誤輸出丟掉，第一輪 101 張回歸從來沒凍結（上面）。
+    - 共同的規則：**送出的指令要讀回它的輸出**；腳本不准把輸出丟掉，要比對預期的回應（例如 `switched=N`、`preview_ticking:false`）。
+  - `UsesAnimatedStreams()` 為假時用引擎的 `FProceduralMeshSceneProxy`，它不畫 overlay。部件不會走到這裡：`Part_N` 一律 `bUseAnimatedStreams`，所有 section 都不開 collision；poseable／skeletal 部件用引擎的 skinned proxy，會畫 overlay。
+
+## 2026-12-02　兩個量測工具沒量到要量的東西：HideParts「沒作用」、masked 開關「沒變化」（C056）
+
+**一、`ok.Debug.HideParts` 從腳本下沒作用**
+- 現象：DumpParts 一直是 `debug_hidden=0`，畫面不變。
+- 成因不在遊戲：
+  - Windows PowerShell 5.1 不會替已經含 `"` 的參數加引號。
+  - `{\"command\":\"ok.Debug.HideParts Part_3\"}` 在空白處被切成兩個參數。
+  - `ok-game-mcp call` 只讀第一個，JSON 解析失敗（`EOF while parsing a string at line 1 column 30`），指令根本沒送出。
+  - 腳本把輸出丟給 `Out-Null`，錯誤沒人看到。
+  - 不含空白的 `DumpParts` 照常可用，所以看起來像是 HideParts 壞了。
+- 修正：`ok-game-mcp call` 把 TOOL 之後的參數用一個空白接回去（`call_json_arg`）。
+  - 守門測：`call_arg_tests::json_split_at_a_space_by_powershell_is_joined_back`。通過；改回只讀 `argv[3]` 會 FAIL，錯誤和腳本遇到的那行相同。
+  - 實機：同一支腳本，舊 exe 隱藏前後 changed_px=0；新 exe changed_px=57586，`debug_hidden=1`，整件洋裝消失。
+  - 圖：`Saved/Reports/yvonne-20261130/rescan/me_shader/c002/C056_e2e_fixed_hide0.png`、`_hide1.png`。
+- HideParts 的說明寫「source renderer names」不對，實際比對的是 DumpParts 列的部件名稱（`Liino_top_a_0`）或元件名稱（`Part_13`），已改。
+
+**二、`OK_FORGE_ALPHA_MASKED` 量到「沒變化」是假的**
+- 我把開關加在 `KKForgeAlpha.cpp`，量到 changed_px=0，於是說「深度順序已排除」。
+- 實際上讀卡器的部件用的是共用執行期材質 `M_ForgeAlphaTranslucent`（`KKRuntimeSharedMaterial.cpp` 選 recipe），開關根本沒碰到這條路。
+- 開關搬到 recipe 選擇處後：changed_px=8512。masked 的裙子和調色後的原作 Studio 一致：
+  - 前片的扣子與裝飾都出來了，上裙變亮藍，心形包不再透。
+  - 圖：`.../c002/C056_skirt_TM2.png`（原作｜現行半透明｜masked）。
+- 成因：Unity 的 main_alpha 是混合加 ZWrite On，UE 的 translucent 不寫深度，同一個網格的內層會畫到外層上面。
+
+**教訓**：
+- 開關量到「沒變化」，先證明開關真的碰到了那條路（DumpParts 看材質的 base），再拿「沒變化」當結論。
+- 腳本裡的工具呼叫不要 `Out-Null`：錯誤被吞掉，就分不出「工具失敗」和「結果為零」。
+
+## 2026-12-02　遊戲根目錄模式不照 MigrateAll 找 GUID（同一張卡，兩條解析路徑給相反答案）
+
+**症狀**：
+- 原作卡 C046～C049 的 `kks.trial.clothes`（105/307）：
+  - 給遊戲根目錄掃：報「沒裝」，穿原版同 id 的物件（替身）。
+  - 只給 mods 資料夾（走基礎庫索引）：查得到。
+
+**成因**：
+- 遊戲的 `kks.backport.clothes.zipmod` 在 manifest 裡宣告 `<info migrationType="MigrateAll" guidOld="kks.trial.clothes"/>`。Sideloader 會把舊 GUID 交給宣告它的這個封包。
+- 基礎庫索引有照做：`modsindex::guid_archive` 查不到時改走 `migrated_archive`。
+- 樹掃描沒有照做：沒有索引時走 `find_guids_wanted`，只比對每個封包自己的 `<guid>`，不看 MigrateAll。舊 id 於是「沒有封包宣告」，落到原版同 id 的物件，也就是靜默替身。
+- 這張卡畫出來剛好是同一件（那個 id 在 backport 裡就是同名物件），但別的 MigrateAll id 不保證。
+
+**修正**：`mods.rs`。
+- 新增 `tree_migrated_archive`：樹裡第一個宣告 MigrateAll 的封包；任一封包 StripAll 同一個 id 就不放（同 native MigrateData）。
+- 樹掃描找不到的 GUID 改問它。
+- 每個 zip 的 manifest 只讀一次：StripAll 與 MigrateAll 一起記在 `zip_memo("migrations")`。
+- 開關：`OK_TREE_MIGRATE_ALL=0`。
+- 守門測：`mods::migration_tests::tree_scan_places_a_migrate_all_legacy_guid`（最小重現：兩個封包，一個 MigrateAll，一個 StripAll）。通過；開關關掉會 FAIL。
+- 實卡：遊戲根目錄模式掃 32 張原作卡，替身從 C046～C049 加 C092 變成只剩 C092，與基礎庫模式一致。關掉開關又回來。
+
+## 2026-12-02（更正）　讀卡器的 LUT 是對的；錯的是「原作 Studio 參考圖」沒有經過 Studio 的調色
+
+**下面那條「LUT 把暗色壓黑」的結論是錯的，保留原文只為留下錯誤的前提。**
+
+**已證實**：
+- `AmplifyColorBase.OnRenderImage`（decomp）：`BlendAmount` 是 `LutTexture` 和 `LutBlendTexture` 之間的混合，不是「不套」和「套」之間的混合。
+  - blend 0 等於 `LutTexture` 全量套用。
+  - Studio 預設的 `LutTexture`、`LutBlendTexture` 都是 `Lut_Amount`。
+  - 「blend 0 等於沒有套」是我讀錯。
+- `run_card_sweep.lua --shot` 的參考圖用自建相機拍。`Camera.CopyFrom` 不複製元件，那台相機沒有 AmplifyColorEffect。
+  - 所以參考圖是調色前的畫面，不是 Studio 螢幕上看到的。
+  - 參考圖背景是中性灰 128；Studio 螢幕上同一個灰是偏紫的 (93,77,96)。
+- probe 現在多輸出兩種東西：
+  - `.shot-*.graded.png`：同一幀交給主相機自己的 `OnRenderImage`。
+  - `.grade-linear-*.rgba32f`：用同一支 shader 跑 16³ 個已知顏色。
+- 數值對照：Studio 調色後的顏色對 `KKSDefaultSaturationLUT16.png`，12288 個通道平均差 0.87，p95 為 3，最大 15（`Saved/Tests/Grade-C037-1202c`）。讀卡器的 LUT 就是 Studio 的 `Lut_Amount`。
+- 調色後的參考圖：C002 絲襪近黑深藍，C037 頭髮棕色，C065 外套深藍。三張都和讀卡器現行（套 LUT）一致。
+  - `Saved/Tests/Grade-C002-1202`、`Grade-C037-1202c`、`Grade-C065-1202`。
+
+**教訓（通則，不只這一次）**：
+- **量測工具自己會改變被量的東西。** 拿量測結果當真值之前，先問：工具量到的，和使用者在螢幕上看到的，中間少了哪一段？
+  - 這次是自建相機。`Camera.CopyFrom` 不複製元件，於是少了整段顯示後製。
+  - 同類的還有：
+    - 批次開卡時，第一張之後的卡被前一張的狀態汙染。
+    - 拿不同狀態（服裝、穿著、光照）的參考圖當對照。
+  - 這是 2026-12-02 第三種「證據底下的東西不是你以為的那個」。
+- 驗證方法：讓量測走原作自己的那一段程式。這次是直接呼叫主相機的 `OnRenderImage`，再用一組已知輸入的數值對照，確認量到的就是原作那一段的輸出。
+- 參考圖要拍到螢幕上真正顯示的東西。自建相機要把顯示端的後製一起跑，不然拿調色前的畫面去比調色後的畫面，錯的結論看起來都很像證據。
+- 「blend=0」這種旗標要讀到 shader 怎麼用它，不能看名字猜。
+
+**連帶要重看**：
+- 今天以前用 `--shot` 拍的原作參考圖都沒有調色：32 張 ME 復拍與 C037、C065 的並排圖。
+- 顏色類的「對上原作」或「偏色」判斷要用 `.graded.png` 重比。
+- 形狀類（例如 C065 裙子換錯）不受影響。
+- C037 外套的 PNG gamma 修正是從遊戲載入後的貼圖數值量出來的，不靠畫面比對，結論不變；並排圖要用調色後的重拍。
+
+## 2026-12-02　讀卡器固定套的飽和度 LUT 把暗色壓黑（C002 絲襪、C037 髮色、C065 外套）——**已更正，見上一條**
+
+**症狀**：
+- C002 絲襪：原作 Studio 是貼圖本色 (77,54,89)，我們畫成 (10~15,0,23~41)。
+- C037 頭髮在我們這邊偏棕。
+- C065 外套偏深藍，原作是灰色。
+
+**已證實**：
+- 絲襪的 MainTex、DetailMask 與原作 dump 逐像素相同。
+- 用 `OK_FORGE_OPAQUE_PROBE`（零件自建圖路徑，往程式裡插探針）逐段量：光照權重 1、高光權重 0、陰影色 1，也就是走「受光」分支。
+- MainTex 在固定 UV 取樣也已經是暗的；再寫一個純灰值 (a,a,a) 出去，畫面上變成 (222,215,219)，不是灰色。所以是顯示端的顏色轉換，不是材質。
+- 讀卡器的後製一律套 `Content/KKPreview/KKSDefaultSaturationLUT16.png`（`KKPreviewActor.cpp` StudioPP）。原作 CharaStudio 的 display LUT 是 blend 0，等於沒有套。
+- `OK_NO_LUT=1`：
+  - 絲襪變 (79,66,86)，與原作一致。
+  - 灰值回到中性。
+  - C037 髮色、C065 外套也都接近原作。
+- 並排圖：`Saved/Reports/yvonne-20261130/rescan/me_shader/c002/LUT_vs_studio_C002_C037_C065.png`（原作 Studio｜現行｜不套 LUT）。
+
+**先前的誤判**：
+- 一度以為「gamma 修正前 C002 接近原作」。其實修前、修後都被這個 LUT 壓暗，只是程度不同。
+- 一度以為 `_LightColor0=0` 變全黑和程式對不上。其實程式本來就會把亮度壓到 0.4 倍（線性），暗色在畫面上看起來就接近黑。
+
+**未處理**：
+- 這個 LUT 是刻意的全域外觀（註解說來自 KKS BetterColorPicker 的反濾鏡），拿掉會改變所有卡的顏色，交協調者決定。
+- 不套 LUT 時背景會偏綠灰，要一併看。
+
+## 2026-12-02　GUID 查不到時靜默換成原版同 id 部件；反轉義修正漏了兩層 GUID 快取
+
+**症狀**：
+- `push.rs` `lookup_entry` 在 GUID 查不到時，回傳原版同 id 的部件。
+- 卡片照樣能開，部件卻換成別的東西。`missing`／`absent=` 都是空的，沒人知道（C065 就是這樣被發現晚了）。
+
+**修正**：
+- 改成會報出來。回傳不變，另外記一列 `part=stand-in cat= id= guid= source=vanilla:<名稱>`（`outfit_gaps::report_vanilla_stand_in`），並寫進 log。
+- 只記同類別的答案；別的類別的答案呼叫端本來就會丟掉，不會穿上。
+- 開關：`OK_SILENT_STAND_IN=1` 不記。
+- 守門測：`outfit_gaps` 的 `vanilla_stand_in_for_an_uninstalled_guid_is_reported`。通過；開關打開會 FAIL。
+- `--oklib outfit-gaps` 每張卡輸出 `OKSTANDIN\t<卡>\t<列>`。不給基礎庫時也掃原作卡。
+
+**做錯的事**：
+- 上一條的反轉義只修了 `extract_tag`、`mods_index.db`、`zip_guid`。
+- 文字快取 `.ok_guid_index_v2.txt` 與 `.ok_tree_guid_index.bin` 還留著轉義後的鍵。
+- 用新程式掃原作 C065，`n3x7xp.bottom&pantiesg02` 照樣被報為替身。
+- 兩層讀入時都改成反轉義（`load_guid_cache`、`tree_guid_index`）。重掃後 C065 不再出現；`OK_MANIFEST_UNESCAPE=0` 會讓它回來。
+- **教訓**：GUID 存在好幾層，改 GUID 的寫法要把每一層都找出來，而且要用新程式實際掃一遍。
+
+**掃描結果（2026-12-02）**：
+- 原作卡（`D:/KoikatuSunshinezz`）：
+  - C046、C047、C048、C049：`kks.trial.clothes` 105/307，被換成シースルーオーバーウェア。
+  - C092：`gloves.AccClothes` 129/1，被換成ポンポン左用。
+- CrowdAPNG（OK 卡）：
+  - C016、C097：`co_bra_00` 107/302，被換成フリルビキニ。
+  - C046、C047：`kks.trial.clothes`。
+  - C065：舊錄答案，重轉會好。
+  - C092：`gloves.AccClothes`。
+
+## 2026-12-02　zipmod manifest 的 GUID 沒做 XML 反轉義（C065 迷你裙變成原版百褶裙）
+
+**症狀**：C065 原作 Studio 是 `Micro Skirt -(LP)`（迷你裙加腰帶），我們畫成原版的百褶裙 A。兩邊都是服裝 0、全部穿著，是同一個狀態。而且 `missing` 是空的，沒有任何提示。
+
+**已證實**：
+- 卡片的 ClothesBot 是 `n3x7xp.bottom&pantiesg02` slot 5。zipmod 的 manifest 寫的是 `<guid>n3x7xp.bottom&amp;pantiesg02</guid>`。
+- `mods.rs` 的 `extract_tag` 直接取原文，沒有反轉義，所以 GUID 對不上，部件退回原版同 id 的物件。
+- 原作的 Sideloader 用 XDocument 讀 manifest，會反轉義。
+- 基礎庫的 `mods_index.db` 裡錄的也是轉義後的字串，共 4 個 GUID：
+  - `n3x7xp.bottom&amp;pantiesg01`
+  - `n3x7xp.bottom&amp;pantiesg02`
+  - `&lt;pokeb.tdi`
+  - `thatdude.eva&amp;tesla`
+- 原作 female 卡裡用到這些 GUID 的只有 3 張（C065、`persona/KK_354239`、`school/KK_393626`）。
+
+**修正**：
+- `extract_tag` 改成反轉義（`mods::xml_unescape`）。
+- 不重建索引也能用：舊的 `mods_index.db` 與 `.ok_cache.sqlite` 的 `zip_guid` 照舊能查到。
+  - `modsindex` 的 GUID 與 migration 查詢同時查轉義前後兩種寫法（`mods::xml_escaped_form`）。
+  - 讀出的 GUID 一律反轉義。
+- 開關：`OK_MANIFEST_UNESCAPE=0`。
+- 守門測：`mods::manifest_text_tests::manifest_guid_is_xml_unescaped_like_sideloader`。通過；開關關掉會 FAIL。
+- 並排圖：`Saved/Reports/yvonne-20261130/rescan/me_shader/gamma/C065_skirt_vs_studio.png`（原作 Studio｜修前｜修後）。
+
+**仍待處理**：
+- 這是第三方 mod，答案錄在各卡自己的 pack，已經轉好的 OK 卡要重轉。C065 在 CrowdAPNG，會跟著那次重轉。
+- C++ 的 `KKZipManifest.cpp`（讀卡器的 mod 診斷）用 `FXmlFile::GetContent` 取 GUID，同樣沒有反轉義。
+  - FXmlFile 只反轉義屬性，不處理元素文字。
+  - 已改（2026-12-02）：guid／name／version 都經過 `KKZip::XmlUnescape`，同樣受 `OK_MANIFEST_UNESCAPE` 控制。
+  - 守門測：`OpenKoikatsu.KKSideloader.ZipManifest.GuidIsXmlUnescaped`。通過；`OK_MANIFEST_UNESCAPE=0` 會 FAIL。
+
+## 2026-12-02　Material Editor 貼圖的 PNG gamma 沒照 Unity 的 LoadImage 換算（C037 外套偏咖啡）
+
+**症狀**：C037 外套（`coat1`，ME 換的 MainTex）在原作 Studio 是米色，我們畫成咖啡色。同一件外套的 `coat2`（遊戲 bundle 貼圖）顏色對。
+
+**已證實**：
+- 那張 ME PNG 帶 `gAMA=100000`（gamma 1.0，DirectXTex 存的）。我們解碼時不理 gamma chunk，直接當 sRGB 讀。
+- ME 一律用 Unity 的 `ImageConversion.LoadImage` 建貼圖（`TextureContainer.TextureFromBytes`）。Unity 的 PNG 讀取是 libpng 加上 `png_set_gamma(screen 2.0, 檔案 gamma)`：RGB 變成 `v^(1/(g*2.0))`，alpha 不動；沒有 gamma chunk 就不換。
+- 原作 Studio 的貼圖 dump（`run_card_sweep.lua --dump-tex`，dump 是線性值）逐級對照，誤差都在一級以內：
+  - gAMA 1.0 的外套：指數 0.5。
+  - 換裝 1 的 `metal1`：帶 sRGB 和 gAMA 0.45455，指數 1.1。122 個灰階合計誤差 16；不換算是 934。
+  - 沒有 gamma chunk 的 C059 內褲：原樣。
+- 測試圖：`Saved/Tests/CoatTex1202`、`GammaTex1202c`。為了換裝 1，`run_card_sweep.lua` 加了 `--coord`，用 Studio 自己的 `OCIChar.SetCoordinateInfo` 換裝。
+
+**修正**：`card.rs` 的 `unity_load_image_png`。讀 ME 貼圖字典時，帶 gamma chunk 的 PNG 先套同樣的換算，再交給後面的流程。
+- 開關：`OK_ME_PNG_GAMMA=0`。
+- 守門測：`card::tests::material_editor_png_gets_unity_load_image_gamma`。通過；開關關掉會 FAIL。
+- 並排圖：`Saved/Reports/yvonne-20261130/rescan/me_shader/gamma/C037_coat_gamma_vs_studio.png`（左原作 Studio｜修前｜修後）。
+
+**影響面**：原作 female 卡內嵌的 PNG 裡，帶 `sRGB`+`gAMA 0.45455` 的很常見（掃到 1500 多個，不全是 ME）。這些修後會稍暗（指數 1.1），gamma 1.0 的會變亮。
+- 只有 `sRGB`、沒有 `gAMA` 的，依 libpng 當作 0.45455。
+  - **待驗**：這一支沒在原作量過，量過的只有帶 `gAMA` 的兩種。
+  - 原作卡裡帶 `sRGB`+`gAMA` 的有 1500 多個，只帶 `sRGB` 的少（掃到約 64 個），但真的判錯時也會讓一批卡偏暗。
+  - 驗法：找一張衣服 ME 貼圖只帶 `sRGB` 的卡，用 `run_card_sweep.lua --dump-tex` 量原作，對照 `OK_ME_PNG_GAMMA=0`。
+- 32 張複拍（`_m3_` 對 `_m2_`，差異門檻 6 級）：
+  - 只有三張有明顯變化：C037 變亮 4.5%、C065 變亮 0.5%、C002 變暗 2.5%，其餘 ≤0.13%。
+  - C065 頭髮從黑變藍綠，和原作 Studio 一致（gAMA 1.0）。
+  - C002 絲襪變暗，比原作暗。但原作 dump 那張 ME 貼圖（sRGB+gAMA 0.45455）的取樣值和換算後逐級相同，不換算差 5～8 級（`Saved/Tests/GammaTex1202d`）。
+  - 所以貼圖層對了；修前看起來接近原作，是另一個成因剛好抵銷，另案查。
+  - 並排圖：`gamma/C002_C065_gamma_vs_studio.png`（原作 Studio｜修前｜修後）。
+- OK 卡開卡時才換算，不用重錄基礎庫。已經轉好的 portable／APNG 裡錄的是舊位元組，要重轉才會變。
+
+## 2026-12-02　CrowdAPNG C042 開不了：三棵樹各有一份不同的卡
+
+**症狀**：E 組讀卡器開 C042，log 寫 `the OK card has 2 unanswered question(s)`（`okLt override abdata/chara/[makise]yvonne.unity3d` 等）。開卡失敗後前一位角色退場，畫面不在編輯模式，所以才回 `wrong_screen`。`wrong_screen` 是後果，不是原因。
+
+**已證實**：三棵樹的 `CrowdAPNG/C042.png` 是三份不同的檔案。
+
+| 樹 | 日期 | okId | 嚴格開卡（F 的程式） |
+|---|---|---|---|
+| E | 11-15 | `babe7759…` | 失敗，缺答案 |
+| F | 11-29 | `631398ee…` | 通過，但身分是錯的 |
+| C | 12-01 | `babe7759…` | 通過，0 缺項 |
+
+- E 那份是比程式舊的卡（同 demo_C050）。
+- F 那份是某次重做時沒寫回 okId 的版本。
+- C 那份已用正本身分重封好。
+
+E 組試 seal 時看到「`kks.co_top_70.zipmod` 裡找不到 `p_cf_top_norinori00.unity3d`」，但這個 bundle 其實在 zipmod 裡（`abdata/chara/sunshine/co_top_70/`），不是來源缺檔；C 那份新版也不缺這項。
+
+**修正**：
+- F 樹換成 C 那份；原檔備份在 `Saved/Backups/C042-20261202/`。
+- 讀卡器實機開過，全套部件都在。
+- E 樹由 E 組自己換，或照 `ok_cards.lua reseal`。
+
+**教訓**：
+- 重做一張卡（從原作卡 remake）一定要用 `--oklib set-identity <舊卡> <新卡> <輸出>` 寫回原來的 okId。否則它會變成另一張卡，開得起來、看起來也正常，沒有任何症狀，不會有人發現。F 那份 C042 就是這樣。
+- 三棵樹的卡會各自漂移。哪一份是正本，要看 okId 對不對、嚴格開卡過不過，不能看日期新舊：F 那份（11-29）比 E 那份（11-15）新，身分卻是錯的。
+- 「zipmod 裡找不到某個 bundle」要先打開 zipmod 確認。這次 bundle 就在裡面，是封裝時沒找到，不是來源缺檔。
+
+**下次檢查**：卡不進版控，三棵樹可能各有一份不同的卡。「某張卡開不了」要先比對各樹的檔案與 okId（`--oklib set-identity <卡> <任一卡> <暫存>` 會印出 `OKIDENTITY`），不要直接重封。
+
+## 2026-12-02　拿不同狀態的參考圖當對照，判出兩處假回歸（差點回退一刀變好的改動）
+
+**經過**：ME shader 修正（2026-12-01）之後，拿 `pairs/C###_orig.png` 對照，判了三處變差：C037 睡裙變不透明、C039／C040 裙子變淡、C059 內褲變黑。協調者差一點為此回退整刀，那會連帶丟掉 12 張明顯變好的卡。
+
+**實情**：
+- 那些參考圖是在 Maker 截的另一套狀態：別的服裝狀態（兔耳髮帶、藍胸罩）、Maker 的姿勢與燈光。
+- 原作 Studio 同一套（服裝 0、T-pose）用 `run_card_sweep.lua --shot` 重拍：C037 睡裙本來就近乎不透明，C040 裙色與我們修後一致，原作睡裙貼圖的 alpha 也與我們逐點相同。
+- 三處裡只有 C059 是真的（見上一條描邊）。
+
+**規則**：參考圖必須與我們的截圖同狀態，才能拿來判回歸：
+- 同一套服裝與穿著狀態；
+- 同姿勢；
+- 同場景與光照。
+
+用原作 Studio 拍（`Tools/GamePoseProbe/run_card_sweep.lua --shot`，服裝 0、T-pose），不要拿 Maker 截圖或舊報告裡來源不明的圖。狀態不同的圖只能看大方向，不能用來判「變好／變差」。
+
+**下次檢查**：判回歸之前，先在參考圖與我們的圖上各找一個與這次改動無關的部件（髮飾、鞋、配件），確認兩邊是同一套。對不上就先重拍參考圖。
+
+## 2026-12-02　main_alpha 的描邊殼蓋在雙層衣物前面（C059 內褲畫成黑色）
+
+**症狀**：C059 內褲在原作 Studio 是深藍灰 (107,117,140)，我們畫成純黑 (0,0,0)。ME shader 修正（2026-12-01）把它換回原作的 `Shader Forge/main_alpha` 之後才出現；之前套 KKUTS，畫成淺藍。
+
+**不是成因的兩項**：C037 睡裙「變不透明」、C039／C040 裙子「變淡」。原本對照的 Maker 截圖是另一套狀態（兔耳髮帶、藍胸罩）。原作 Studio 同一套（服裝 0、T-pose，`run_card_sweep.lua --shot`）的睡裙就是近乎不透明的白色，裙色也和修後一致；原作睡裙貼圖的 alpha 與我們逐點相同。教訓：對照圖要和讀卡器同一個狀態，用原作 Studio 拍，不要拿 Maker 的截圖。
+
+**已證實**：
+- Rust 資料正確：ME 的 MainTex／DetailMask／NormalMap 都套上了，貼圖數值與原作逐點相同（`--dump-tex`）。
+- 讀卡器的共用透明父材質 `M_ForgeAlphaTranslucent` 畫黑；`OK_SHARED_PARENTS=0`（零件自建材質圖）時顏色正確。
+- 用 `OK_SHARED_DBG` 逐項排除：主色材質的液體貼圖、`_alpha_a/b`、MainTex、DetailMask、NormalMap 都不是原因。描邊材質換成預設 MainTex 後，黑塊擴到整個髖部；描邊往內推（`_linewidthG=-5`）後內褲恢復深藍。黑的是描邊殼。
+- 內褲網格是雙層：3484 個三角形中正好一半的繞序與頂點法線相反，每個面都有一份反向複本，共用朝外的法線。綁帶、上衣都是單層。
+- 原作 main_alpha 的 Outline pass 是 Cull Front（只畫背面），fragment 開頭是 `r0.x = front ? 1 : 1-_outline`，再 `clip(min(r0.x, alpha*10) - .5)`。所以 `_outline=1` 的材質，描邊整片被丟掉，原作畫面上沒有這層殼。
+- 我們的共用描邊父材質給這段程式的 `v3` 是法線，不是正反面旗標，這條規則失效。反向複本被當成背面畫出，沿朝外法線擠到表面前面，把半透明的主色蓋住。
+
+**修正**：`OKForgeAlphaOutlineClipped`：kind 11（main_alpha）材質 `_outline > .5` 時不建描邊。
+- 位置：共用路徑在 `DescribePart`，自建圖路徑在 `bOutlinable`。
+- 結果與原作 fragment 等價，不必重做 cooked 父材質。
+- 對照開關：`OK_ALPHA_OUTLINE_CLIP=0`；守門測：`OpenKoikatsu.RuntimeMaterial.ForgeAlphaOutlineClip`。
+- 修後 C059 內褲 (81,83,132)；開關關掉又變回 (0,0,0)。
+
+**32 張複拍**（ME shader 修正那批，修後對修前，正面全身與腳）：
+- C051、C052 的緊身褲同一個毛病：修前純黑，修後看得到條紋與標誌，和原作 Studio 一致（`Saved/Reports/yvonne-20261130/rescan/me_shader/outline_C051_C052_vs_studio.png`）。
+- C059 內褲恢復深藍。
+- 其餘卡變化都在 0.4% 以內（`_outline=1` 的描邊細線消失），ME 修正改善的 12 張沒有退回。
+
+**影響面（已量）**：`OutlinePrograms.inl` 的 10 支描邊 fragment 裡，只有 `GForgeAlphaMaskedOutlineProgram`（main_alpha，recipe 2／3）讀正反面旗標（`asuint(v3.x)!=0u`）。其餘九支（ForgeOpaque、ForgeItem、ForgeHair／HairFront、ForgeSkin、KoikanoSkin、KoikanoClothesOpaque／ClothesItem、KoikanoHairSun0）都不讀，`v3` 接錯不影響它們。
+
+對 kind 11，這次的修法與「把 `v3` 接成正反面」逐值等價：
+- `_outline > .5`：背面整片 clip，等於不畫描邊；
+- `_outline ≤ .5`：背面取 `1-_outline ≥ .5`，clip 結果與當成正面相同。
+
+所以不重做 RuntimeMaterials 根。限制：若日後新增會讀 SV_IsFrontFace 的描邊程式，共用父材質的 `v3` 仍是法線，要另外處理。
+
+## 2026-12-01　原作載不進的 Material Editor shader，我們照換（KKUTS 兩個 mod 同名）
+
+**症狀**：C054 鞋子在原作是灰色運動鞋，我們畫成墨綠加橘（colormask 的顏色）；C037 外套、C040 頭髮偏咖啡。三張卡的 ME 都把材質換成 KKUTS 系列。
+
+**已證實**（原作探針 GamePoseProbe CardSweep，`Saved/Tests/MeShaders1201/cards.tsv.me-shaders.tsv`：把原作 ME 的 `LoadedShaders` 整份寫出）：
+- 原作 209 個註冊名字裡有 13 個是 null，`MaterialAPI.SetShader` 印 `Could not load shader:` 後材質保留 prefab 的 shader。C054 鞋原作是 `Koikano/main_clothes_opaque`，C037／C040 是 `Shader Forge/main_alpha`。
+- KKUTS 系列 10 個載不進的原因：`[nHaruka] KKSUTS v2.2`（GUID `KKSUTS`）和 `[Pizdatyi] KKUTS 2.5.1B`（GUID `KKUTS`）都註冊同名 shader，AssetBundle 路徑也相同（`chara/kkuts.unity3d`）。ME 依 GUID 順序走 manifest，第二次註冊先 `Object.Destroy` 前一個 shader 再載入；Sideloader 在同一路徑下照 GUID 順序找第一個含這個名字的 bundle，找到的是 KKSUTS 那份，也就是剛被 destroy 的同一個物件，拿回來是 null。
+- `Unlit/SpecialFX/Liquid`：bundle 容器裡的資產路徑是 `.../liquid.shader`，ME 用 shader 名字去 `Contains`，對不上，null。
+- **不是 Unity 版本問題**：一開始的推論「5.x 打的 bundle 在 KKS 一律載不進」是錯的。原作有 58 個名字只來自 5.6.2f1 的 bundle，照樣載得進來。
+
+**修正**：`accessories::me_shader_game_loads` 照原作邏輯模擬載入，只在能證明 null 時回答載不進，這時保留 prefab shader；判斷不了的維持原答案。模擬的步驟：
+1. 照 Sideloader 選出實際載入的 zipmod：同 GUID 只留一個，排除標給其他遊戲的。
+2. 依 GUID 順序排出同名註冊，最後一個勝出。
+3. 依 bundle 容器的資產路徑查名字（`Contains`）。
+4. 勝出那條若與先前的註冊解析到同一個資產物件（被 destroy），判為 null。
+
+KKUTS 原本的捷徑「永遠視為已註冊」改走這個判斷。對照開關：`OK_ME_SHADER_LOADS=0`。守門測：`me_shader_the_game_cannot_load_is_not_switched`，關掉開關會 FAIL。
+
+**讀卡器開原作卡走基礎庫模式，第一版在那裡沒生效**：CLI 直接給遊戲目錄時判對了，讀卡器修後照片卻和修前一樣（C054 鞋照樣墨綠橘）。原因是讀卡器開原作卡是「OK 基礎庫 + 卡片指名的 zipmod」，共用 mod 在庫裡只有 manifest，讀不到 bundle 內容，判斷回答「說不準」。補一條：讀不到容器時，若有另一個 archive 更早在同一個 bundle 路徑註冊同名 shader，就判為 null（前提是註冊了這個名字的 mod 自己出貨那個 shader）。讀得到容器時仍以容器為準。教訓：照片要用使用者實際的路徑拍，CLI 對了不等於讀卡器對了。
+
+**目視**：讀卡器開原作卡，`Saved/Reports/yvonne-20261130/rescan/me_shader/sheet_a.png`、`sheet_b.png`、`sheet_feet_a.png`；每列依序是原作、修前、修後。
+- 更接近原作：C054 鞋（灰色運動鞋）、C040 頭髮（銀白）、C002 連身衣與獸爪（紫）、C037 外套（淺色）。
+- 比修前離原作遠：
+  - C037 睡裙變不透明，原作半透明、看得到裡面的胸罩。
+  - C040 裙子變淡，原作的紅色陰影較深。
+- 這兩張都是換回原作的 `Shader Forge/main_alpha` 之後，我們畫 `main_alpha` 的方式和原作不同，另案查。
+
+**仍待查**：
+- 帶 `Asset` 屬性的註冊（走 prefab 材質找 shader）與 ME 內嵌資源沒有模擬：`AIT/Item studio`、`Shader Forge/main_texture_studio` 在原作是 null，我們仍視為可用。
+- 只出貨同一 bundle 路徑、但沒註冊這個名字的 zipmod 也沒有算進去。
+
+**舊 OK 卡**：KKUTS 的答案以前沒錄進卡（捷徑在錄之前就 return），嚴格開卡讀不到答案時維持舊行為，不報缺。所以 CrowdAPNG 等既有 OK 卡要重轉才會改；原作卡與重轉的 OK 卡立刻生效。
+
+**下次檢查**：別人的 mod 同名覆蓋時，不要猜版本相容性，先拿原作的 `LoadedShaders` 對照（`me_shader_table_vs_game`）。
+
+## 2026-12-01　身體骨架用了身體網格 prefab 自帶的那份舊骨架（胸部碰撞體少了 30°）
+
+**症狀**：C027、C010 的側髮在原作垂在胸部外側，我們的側髮收到胸前正中。修 C006 領帶（開卡預熱帶碰撞體）之前，側髮還會插進胸部裡。
+
+**已證實**：
+- 身體骨架取自 `p_cf_body_00` 身體 renderer 的 SMR 骨架，再用 `merge_missing_tree_transforms` 從 `p_cf_body_bone` 補缺少的骨頭，共有的骨頭不覆寫。
+- 原作的 ChaControl 把身體 renderer 綁到 `objBodyBone`（`p_cf_body_bone`），網格 prefab 自帶的那份骨架不用。
+- 兩份骨架共有 580 個骨頭，其中 34 個的 local 不同：
+  - `cf_hit_bust02_L/R` 少了繞 X 30°。
+  - `cf_hit_waist02` 往後 13 mm。
+  - `cf_n_pee`、`a_n_ankle`、`a_n_wrist`、手指掛點。
+  - `cf_j_backsk_*_02`、`cf_hit_leg01/02` 的角度。
+- 原作 T-pose dump（`Saved/Tests/CardSweep1201/Card4.json.tpose-world.tsv`）的這些世界位置與方向，都等於 `p_cf_body_bone` 的值。
+
+**修正**：女性身體在補骨之前，`Skeleton::overwrite_shared_locals` 把共有骨頭（兩邊各只有一個、父骨頭同名）的 local 換成 `p_cf_body_bone` 的值。
+- 修後 C027 六條頭髮的 joint7 與原作差幾 mm（左側髮 (-0.1485, 1.2602, 0.0914)，原作 (-0.1481, 1.2604, 0.0926)）。
+- 對照開關：`OK_BODY_BONE_LOCALS=0`。
+- 守門測：`body_bones_take_the_bone_prefab_locals`。
+
+**範圍**：男性身體（`p_cm_body_00`）沒動。
+
+**101 張掃描**（CrowdAPNG 開卡後動態部件位移，`OK_BODY_BONE_LOCALS` 0 對 1）：
+- 位移最大的是 C027、C010 側髮（17、16.7 cm）、C053 袖口 14 cm、C055 手環 13.7 cm、C016 側髮 4 cm，其餘都在 3 cm 以內。
+- 手腕上的東西會動，是因為 `a_n_wrist` 換成原作的位置。
+- 這 8 張拍了修前修後（正面全身、上半身、背面），沒有破面或歪斜：`Saved/Reports/yvonne-20261130/rescan/body_bone/sheet_upper_a.png`、`sheet_upper_b.png`、`sheet_back.png`。
+- C027 側髮從胸前正中移到肩外，與原作一致。
 
 ## 2026-11-30　把標籤搬進文字表時，讀卡器變成每一列都去問一次規則 DLL
 
@@ -9038,7 +9564,14 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 - 單獨開一次原作只載 C045 重拍（`Saved/Reports/yvonne-20261129/maker/c045/`）：服裝 0 是白旗袍，沒有馬甲和掛飾，和讀卡器一致。馬甲、掛飾是前一張卡留下來的。
 - 同一批裡第一張（C041）以外的對照，衣服也不可信。法線那輪的結論以 C041 為主，不受影響；C039、C040、C043 的衣服判斷只能當參考。
 
-**教訓**：已經知道一批參考圖有一部分沒跟著換，就要當整張都可能是舊的。每張原作對照都單獨開一次拍（`maker_run.lua` 一張卡一次啟動）。
+**教訓**：已經知道一批參考圖有一部分沒跟著換，就要當整張都可能是舊的。
+
+**結論（使用者 2026-11-30 的決定）：換卡要換乾淨，不靠重啟。** 原作開一次就一直用，在同一個執行裡換卡；不要每張卡重開一次 Maker。真的必須重開時要說是哪一張、為什麼，不能默默重開。
+- 換不乾淨的原因：拍照外掛用 `LoadCharaFile` + `Reload()`，外掛管的部件（頭髮、衣服的擴充資料）沒跟著重載。改成 Maker 自己讀卡的路徑（角色檔讀取按鈕與拖放用的那條）：`chaFile.LoadFileLimited(路徑, 性別, 全部勾選, 含擴充資料)` → `ChangeCoordinateType(true)` → `Reload(false,false,false,false)` → `CustomBase.updateCustomUI = true`。
+- 驗證：同一執行依序換 Alice → Jeanne Alter → Alice → Jeanne Alter。同一張卡第一次與第三次相差 mean 0.32/255（Jeanne 0.24），換過來的與單獨開一次拍的相差 0.14／0.22，只差在右下角的效能統計字；兩張不同卡之間是 9.45。截圖與比對在 `Saved/Reports/yvonne-20261130/rescan/swap/`。
+- `maker_run.lua` 改成常駐一個執行、依序換卡；遊戲中途結束時印 `RESTART`、最後載入的卡與下一張，只補拍沒拍到的卡。
+- 第一次跑 100 張重開了 4 次、一張都沒拍：機器忙，`CustomScene` 已經是現役場景，Maker 的角色還沒建好，外掛看到 `chaCtrl == null` 就收工。外掛改成最多等 4 分鐘等角色出現；重開時 `maker_run.lua` 另印外掛 log 的最後幾行，說明為什麼。
+- 第二次一個執行拍完 100 張（外掛 log 有 `done`），`maker_run.lua` 卻又重開一次去補 33 張：它用 Lua `io.open` 檢查截圖在不在，Lua 走 ANSI API，中文檔名一律打不開。我發現後停掉自己那個 PID，100 張其實都在。現在外掛說 `done` 就算拍完，不再看檔案。
 
 ## 2026-11-29：StripAll 之後 `get_slot` 跨類別找同 id，C041 外套變成海豹頭飾
 
@@ -10330,3 +10863,753 @@ cf_j_index01_R  |x|=1.0205 |y|=0.9824 |z|=0.9895  xy=+0.0142 xz=+0.0165 yz=-0.00
 
 另外仍然没解释、别忘了：读卡器里**同时存在两个 preview actor**（`KKPreviewActor_3` 在画面上，
 `_4` 不画但吃资源，而且两边服装不同），那本身可能是另一个缺陷。
+## 2026-11-30：C045 旗袍「main_alpha 半透明畫成不透明」，其實是原作載不進 KKUTS
+
+- 以為：Shader Forge `main_alpha` 的半透明我們畫錯，C045 白旗袍變成幾乎不透明、腹部有暗斑，是一整類 alpha 的 bug。
+- 實際：卡片用 MaterialEditor 把旗袍換成 `KKUTS`，我們照卡畫 KKUTS（recipe 63，不透明）；原作這台換 shader 失敗，畫的還是 `main_alpha`。原作 `BepInEx\LogOutput.log` 有 `Could not load shader:KKUTS` 48 次。原因是兩份 KKUTS mod 宣告同名 shader，MaterialEditor 先銷毀第一次載入的再載入一次，拿到 null。
+- 決定：照使用者 C050 的決定不跟進（原作那種暗就是這個失敗），C045 不算 bug。細節與 33 張受影響的卡：`Docs/CARD_READER_DEVELOPMENT.md`「原作這台載不進 KKUTS，我們刻意不跟進」。
+
+**教訓**：和原作對照材質前，先看原作 log 有沒有 `Could not load shader`、Maker 傾印的材質表裡實際是哪個 shader。卡片寫的 shader 不一定是原作畫出來的那個。
+
+## 2026-11-30：C041 腿環發黑，追錯了部件（以為是 `O_chocker` 的 `_AnotherRamp`）
+
+- 以為：腿環是 `O_chocker`（xukmi/MainOpaquePlus），黑色來自 `_AnotherRamp` 的取樣座標或黑色反射 cubemap。
+- 實際：腿環是 `o_thihisocks`，ME 換成 `KKUTSalpha`，和 C045 旗袍同一類（原作載不進 KKUTS），照使用者 C050 的決定不跟進。C057 外套也是同一類（KKUTS）。
+- 怎麼證明的：在 MainOpaquePlus 程式加臨時強制值（只在本機，沒提交），把反射色、光色、自發光改成極端值，腿環完全不變；改 `_Cutoff=2` 時消失的是比基尼下身。
+
+**教訓**：先確認畫面上那一塊是哪個部件、用哪個 shader（讀卡器 log 的 `OK part png name=… shader=`、`OK blended part=… shader=`），再去讀 shader 程式。部件名（`chocker`）和卡片作者放的位置不一定對得上。讓一個部件「整個消失」是最快的對照法。
+
+## 2026-11-30：規則載不進來時，讀卡器滿畫面文字 id，一句話都不說
+
+- 現象：F 的 `Tools/ok-rules/target/release/ok_rules.dll` 停在 11-25，讀不懂 11-28 在 `rules/acts.toml` 新增的 `seen_favor`，`ok_rules` 整套打不開。讀卡器每個字都退回顯示文字 id（按鈕寫著 `reader.load.outfit_next`、服裝下拉寫著 `reader.load.outfit_n`），連服裝都切不了（每個選項的字一樣）。
+- 為什麼沒人發現：它看起來像「介面還沒做完」，不像「載入失敗」。原因只寫在 log 的一行 Warning（`Card reader text: rules not open, the reader shows text ids`），畫面上什麼都沒有。換的是別人的 DLL 時，看到的人更不會往載入去想。
+- 修正：`OKReaderRulesProblem()`（`OKReaderText.cpp`）在規則打不開時組出一段話：載不進來的是什麼、為什麼（DLL 找不到／規則檔有 DLL 讀不懂的欄位，附規則停在哪個檔哪一行）、怎麼辦（重建的那道 cargo 指令）。讀卡器畫面（`UOKReaderScreen`）整段執行期間用紅字常駐顯示。這段話寫在 C++ 裡、三種語言各一份，因為文字表正是失敗的那一個。log 那行改成 Error。
+- 反面測試：`OK_RULES_TUNING` 指到一份複製的規則目錄，在 `acts.toml` 第一個 `[[act]]` 加一個 DLL 不認得的欄位，確認畫面真的講出來；不設時沒有這則通知。
+
+- 同一天補上 1 對 1：讀卡器進 1 對 1 時讀卡器畫面整個收起來，那段紅字跟著看不到，而 H 面板（`OKInteractionMode.cpp` 自己再開一次規則、失敗也只寫 log）一樣滿是 id。現在 1 對 1 改用同一個 `OKReaderRulesProblem()`（同一份規則、同一個原因），H 面板在提示列下方另起一行紅字常駐（不用提示列：每個動作都會覆寫它）。反面測試同樣用 `OK_RULES_TUNING`，在實機的 1 對 1 場景確認。
+- 掃過 `Source/` 其他「規則打不開就退回」的地方：街區打不開規則走 `OKStreetRulesFatal`，畫面中央顯示錯誤後結束，本來就會講；galgame 的 presenter 打不開時退回舊對話框（一個能用的舊介面，不是 id），不算這一類；Plugins 不用文字表。沒有第三處。
+**以後怎麼擋**：「某個東西載不進來，就退回顯示預設值／id」的地方，退回之外一定要在畫面上講出來；只寫 log 等於沒講。尤其是退回後的樣子看起來像正常但沒做完的介面時。
+
+## 2026-12-01：ME 換成 Studio 道具 shader 的旗袍，一律畫成 prefab 的紅色
+
+- 現象：CrowdAPNG 重掃，C074、C078、C079、C085、C087、C089 的旗袍原作是粉／淡紫／紫／藍，我們全是紅。C082（ME 換成 `main_item`）、C088（沒換）是對的。
+- 以為：卡片換的貼圖或色遮罩我們沒套上。CPU 端烤出來的 create 貼圖其實是粉色，沒錯。
+- 實際：`main_item_studio_alpha` 會再拿 `_Color.._Color3` 經 ColorMask 混一次。卡片的 ME 把 `_Color` 改成白色，但 `push.rs` 只對 `source_program`（含 `main_item`、不含 `main_item_studio*`）等幾類套 ME 顏色，於是 `_Color` 留在 prefab 的紅 (sRGB 0.934, 0.494, 0.494)。原作 Maker 材質表：這 6 張 `_Color` 白，C092、C093 是 prefab 的紅——它們看起來對只是碰巧。
+- 修正：ME 顏色覆寫也套到 Studio 道具 family（`main_item_studio`、`_alpha` 與 xukmi Plus 版，不含 `_add`）的衣服材質。修後讀卡器 `OK_SHARED_DUMP` 量到 `_Color` 為白，8 張加 C082、C088 對照都和原作同色（`Saved/Reports/yvonne-20261130/rescan/qipao_fix/sheet_after.png`）。
+
+**教訓**：材質換了 shader，就要確認那個 shader 會讀的每個屬性都有照卡套上；`OK_SHARED_DUMP=<部件名>` 能直接看讀卡器餵給材質的值，比對 Maker 材質表就分得出是貼圖還是參數。
+## 2026-12-01：一個 mesh 掛在兩個衣服狀態節點下，整件被丟掉（C034 少了絲襪）
+
+- 現象：C034 原作紅洋裝下有黑絲襪（Earthship Hand Drawn Pantyhose），我們腿是光的；log 有 `zip bundle parsed but 0 meshes ... raw=0`。
+- 原因：這個 prefab 用同一個 Mesh 畫兩個 GameObject（`n_panst_a` 與 `n_panst_b` 下各一個）。`clothes_state_chains_scan` 每個 mesh 只記一條父鏈（後寫的蓋掉前面），記到的是 `_b` 那條；`clothes_state_filter` 只要父鏈有一個隱藏節點就丟，穿著狀態 0 下整件不見。
+- 修正：每個 GameObject 各記一條父鏈；任一條可見就保留，全部隱藏才丟；全狀態模式只標所有父鏈共有的狀態節點。CLI 直接讀 zipmod 時已有絲襪。
+- **還沒修好的一半**：OK 卡（轉卡與開卡）重放基礎庫裡舊程式錄的 `meshes_for_maindata`（每個 mesh 一條父鏈），所以重轉的 C034 OK 卡仍然沒有絲襪。要刷新基礎庫該紀錄，屬共用資源變更，待協調。
+
+## 2026-12-01：複製來的遊戲資料夾帶著別台機器的 GUID 索引，卡片的 mod 衣服全變成原版同 id
+
+- 現象：從 `D:\KoikatuSunshinezz` 轉 C051：胸罩變原版スクール水着、絲襪（nashi.HalfOffPantyhose 747）報 item missing、帽子變原版サンタ帽子；`OK_NOCACHE=1` 時全部正確。
+- 原因：`mods\.ok_guid_index_v2.txt` 是整個資料夾複製過來的，每個 GUID 都指向 `D:/XKoikatuSunshine\...`（舊版 `.ok_guid_index.txt` 指向 `D:/KoikatuSunshine`），都不存在。SQL 索引其實答得出來，但卡片另外還要幾個本機本來就沒有的 mod，`find_guids_uncached` 一看「沒全部答到」就丟掉 SQL 的答案、改用文字快取；文字快取標著 `__FULL__`，路徑又全被存在性檢查濾掉，於是提早回傳，連找得到的也沒了。
+- 修正：SQL 答到的保留，文字快取只補缺的；文字快取裡不在這個 mods 資料夾下的列丟掉，且不再算完整（會重掃重建）。單元測試 `guid_cache_drops_rows_of_another_installation`（反面測試：拿掉檢查就失敗）。
+
+**教訓**：「快取完整」的旗標要連同它描述的是哪個資料夾一起驗證；一個查詢分兩層快取時，第二層不能把第一層已經答到的丟掉。
+## 2026-12-01：拿原作 Maker 的 c0 比讀卡器的「服裝 1」，對照方法本身錯了（8 張假 bug）
+
+- 以為：C001、C014、C019、C032、C059、C065、C070、C072 原作 c0 和我們「服裝 1」整套不同，是我們的 bug，或 CrowdAPNG 從別版卡轉的。
+- 實際：轉 OK 卡時 `okclothes::shown_outfit_first` 會把「有外出鞋、穿得最多」的那套換到第 0 套（卡片第 0 套沒有外出鞋時，很多卡放的是沒鞋的模板制服），原本的第 0 套換到它的位置，外掛資料跟著換。原作（`ChaFile.SetCoordinateBytes`、MoreOutfits 的 hook）CoordinateType 0 就是卡裡的第 0 套，不重排。所以讀卡器的「服裝 N」和原作的套裝號碼是兩套編號：C014 原作 c0（光腳的黑洋裝）是我們的「服裝 4」，C001、C065 是「服裝 5」。從 zz 原始卡重轉也一樣，證明不是卡片版本。
+- 修正：比對時，原作 c0 要比我們的「服裝 k+1」，k 是 `shown_outfit` 對那張原始卡的答案（k=0 時才是「服裝 1」）。這 8 張從清單移除，改成按正確套裝重比。
+
+**教訓**：對照之前先確認兩邊的編號是同一套。一個錯的對照方法會一直生出假 bug，而且看起來和真 bug 一模一樣。
+## 2026-12-01（續）：C034 絲襪在 OK 卡裡的那一半——三層舊答案
+
+- 上一條的「OK 卡仍沒有絲襪」查清楚：Earthship 絲襪是非共用 mod，紀錄不在 `base_v1`。轉卡時重放的是遊戲資料夾 `D:\KoikatuSunshinezz\.ok_cache.sqlite` 的 `bundle_prefab`：全狀態那列是舊程式存的，絲襪只標著 `n_panst_b`，穿著狀態 0 就藏起來。這個 key 裡沒有程式版本。修正：`entries.rs` 的 sql key 加 `statefilter=2`，只讓 prefab 列失效，`CACHE_VER`（也是 mod 目錄快取的 key）不動。重轉後 OK 卡 parts 28→29，讀卡器拍到帶蕾絲邊的絲襪。
+- 也試了刷新基礎庫：掃描出 141 個「同一 Mesh 掛在不同衣服狀態節點下」的來源，`OKLIB_REFRESH=meshes_for_maindata convert @清單`（705 秒）。刷新後 `verify` 抽樣 11 張裡 6 張失敗：新答案讓開卡多問 `skel:bone_implants`（原作 `co_bra_00` 也在清單裡），舊卡沒錄這個答案。**已從刷新前的備份還原**，抽樣恢復 0 失敗。全面刷新要搭配所有舊 OK 卡 `reseal`，範圍待協調。
+
+**教訓**：「CLI 對了」不等於「OK 卡對了」。轉卡會重放三層錄好的答案（基礎庫、卡自己的 pack、遊戲資料夾的 sqlite），每層都要確認，最後用讀卡器打開 OK 卡拍照。規則寫在 `Docs/OK_BASE_LIBRARY_PLAN.md`「程式修好了、錄好的答案還是舊的」與 AGENTS.md。
+
+## 2026-12-01：KKUTS 衣服的 ColorMask 沒交給渲染器，黑外套畫成白（C057、C063、C064、C065）
+
+- 現象：四張卡的毛領外套（mod「獅白ぼたん coat」，放在手套槽）原作是黑身灰白毛領，讀卡器整件白。
+- 以為：和旗袍同類，ME 顏色沒套上。量了才知道不是：`OK_SHARED_DUMP=coats` 顯示 KKUTS 材質的 `_Color` 已是卡片 ME 的 (0.416,0.444,0.446)，缺的是 `_ColorMask`（綁定表裡沒有，預設黑）。
+- 原因：KKUTS／KKUTSItem／KKUTSAlpha 的程式（`KKUTSProgram.inl`，Texture21）是 `1 → _Color → _Color2 → _Color3` 依 `_ColorMask` 的 R、G、B 混色，再乘 `_BaseColor` 與 MainTex。卡片 ME 換了一張白色 MainTex、給了 5 KB 的 colormask，`push.rs` 也把它放進 `color_mask_png`，但渲染器只從兩條路拿 ColorMask：item draw（`item_draw.color_mask`）和 `shader_textures`。KKUTS 衣服不是 item draw，`SessionPart::from_mesh` 的 `shader_textures` 又沒收 `_ColorMask`，遮罩是預設黑，顏色全落在 1 → 白色 MainTex 原樣畫出。
+- 修正：`SessionPart::from_mesh` 對 KKUTS 表面 shader 把 `color_mask_png` 放進 `shader_textures["_ColorMask"]`（KKUTSHair 不動）；`SESSION_CACHE_REVISION` 49。守門測 `kkuts_clothes_pass_their_color_mask`，拿掉修正會紅。修後讀卡器量到 `_ColorMask` 1024² 綁上，四張正面全身與原作同色：`Saved/Reports/yvonne-20261130/rescan/coat/sheet_coat.png`、`sheet_coat2.png`（每張卡左原作、中修前、右修後）。
+- 沒解決、不同因：C057、C063、C064 原作腿前那條長條紋裙片（Alvarna dress_2）我們只畫出腿後一小段；那是 mesh 形狀／位置的問題，不是顏色，另記。
+
+**教訓**：「`colors=(1,1,1)`」或「整件白」只是症狀；先用 `OK_SHARED_DUMP` 看材質實際拿到的每個值和貼圖，再對 shader 程式找它讀哪些輸入，缺哪個就補哪個，不要套上一次的修法。
+
+## 2026-12-01（續）：整庫刷新後舊 OK 卡缺 `skel:bone_implants`——不是沒錄，是開卡問的 key 刷新從來不問
+
+- 現象：`OKLIB_REFRESH=meshes_for_maindata convert @141 個來源`後，`ok_cards.lua verify --sample 10` 失敗（第一次 6/11，在庫副本 `Saved/Scratch/base_v1_repro` 重做一次 10/11），全是 `skel:bone_implants` 沒答案，只牽涉兩個模型。
+- 量法：`ok_cards.lua verify --lib <副本>` 只動副本；gap 訊息現在附參數 hex（`describe_args` 的 `args=`）；`oklib.rs` 的忽略測試 `find_records`（`OK_FIND_LIB`／`OK_FIND_QUERY`／`OK_FIND_HEX`／`OK_FIND_MODEL`）列出庫裡某個查詢的全部紀錄。
+- 原因一（原版胸罩包 `co_bra_00`，模型 b73fc00e…）：刷新**有錄**——這個模型的 `skel:bone_implants` 由 138 筆變 160 筆。但開卡問的是拓撲 `4267323904f5…`，新舊兩個庫都沒有。新答案讓一個以前被衣服狀態藏起來的共用 mesh 顯示出來（和 C034 絲襪同一個修正），開卡對它問的是開卡時組好的骨架拓撲；來源轉換（`oklib_convert.rs` 對每個 mesh 的 `smr_skel` 問）從來不問這個 key，它以前是靠轉卡／封卡時那張卡的開卡錄進庫或卡裡的。所以刷新來源不會補上，舊卡也沒有。
+- 原因二（`[deathweasel] panties` zipmod，模型 ea30b200…）：刷新前庫裡**沒有這個模型**（第三方 mod，答案在各卡自己的 pack），清單把它也列進去，`convert` 就在庫裡新建了它。嚴格開卡看到庫有這個模型，就向庫要答案、不再看卡的 pack，庫裡又沒有卡問的拓撲 → 缺答案。掃描清單混進了非共用來源。
+- 結論：只刷新「答案真的錯」的來源也躲不掉原因一——凡是讓更多 mesh 顯示出來的刷新，用到它的卡都會多問新問題，那些卡要 `reseal`。刷新清單只能放庫裡已有模型的來源（原因二）。正式基礎庫沒動（之前已從備份還原），C／E 也沒動。
+
+**教訓**：「刷新後缺答案」先分清楚是「沒錄」還是「問的 key 不一樣」：用 gap 的 `args=` 對 `find_records` 查庫。來源轉換錄的是來源自己問得到的 key；開卡時才組出來的 key（骨架拓撲）只有轉卡／封卡會錄。
+- 收尾（同日，協調者決定）：141 個來源按 shared-ignore 規則篩完只剩原版 `co_bra_00` 由庫作答，其餘 140 個（含 C034 的 Earthship）答案在各卡 pack，刷新庫對它們無效。只刷 `co_bra_00`（副本）會讓 101 張裡 51 張舊卡打不開，卻說不出修好了哪個看得見的毛病 → **不刷**。另外量到 `seal` 封不了這批嚴格卡（封卡那次開卡問 mods 樹的分類答案 `okLt cat`，`X:/NoGame` 答不出，對正式庫也一樣），嚴格卡目前只能 remake。C034 從原作卡重轉、`--oklib set-identity` 寫回舊 `okId`（逐位元組相同），verify 過，讀卡器拍到絲襪（`Saved/Reports/yvonne-20261130/rescan/coat/C034_sheet.png`，左原作、中舊卡、右重轉）；舊卡備份在 `Saved/Backups/C034-before-remake-20261201/`。兩個庫副本已刪，正式庫與 C／E 沒動。
+
+## 2026-12-01：外套型上衣的子部件找不到，整件上衣不畫（C071 少白襯衫、C032 少外套）；本樹的庫缺共用 mod 的模型
+
+- 現象：C071（玛修，卡內名 Alter Arthuria）原作是白襯衫加紫手套，我們只有手套；C032 原作有原版外套上衣與校徽，我們沒有上衣。
+- 原因：原作 `ChangeClothesTopPartsAsync` → `LoadCharaFbxDataNoAsync`：子部件 id 不在列表裡時，改用該部件的預設 id（水手型 {0,0,1}、外套型 {0,1,1}），再不行用 0。C071 的子部件 122223 是 zz 沒裝的 mod，原作畫預設的ワイシャツ；`select_card_top_subparts` 找不到就回 None，整件上衣不畫。光看自己的程式推不出來，要讀原作。
+- 修正：`accessories.rs` 補上同樣的回退（預設 id 與 0 只查原版列表：mod 的列表條目帶的是 slot，不是這個 id）。守門測 `missing_top_sub_part_falls_back_to_its_default`，拿掉修正會紅。`SESSION_CACHE_REVISION` 50。
+- 連帶：修正後開卡會多問預設子部件的分類答案，舊 OK 卡 C071、C032 嚴格開卡失敗，要從原作卡重轉並 `--oklib set-identity` 寫回舊 okId（逐位元組相同，舊卡備份 `Saved/Backups/C032-C071-before-remake-20261201/`）。
+- 第二個問題：C032（KK 卡）從 zz 原作卡重轉也開不了，`absent-model 6f5a11…`＝zz 的 `KK_UncensorSelector\[DeathWeasel] SoS Uncensor v1.3.zipmod` 的 `sos_dick.unity3d`。它在共用清單裡（卡不錄），F 的庫卻只轉過 KKS 版。只新增這一個來源（不設 `OKLIB_REFRESH`），新增前後 `dump_library` 比對：新增 80、修改 0、刪除 0，`models/` 只多一個新檔。補完重轉 C032。
+- 驗證：全量 101 張 verify 0 失敗（缺件統計只少了 `top_sub` 那幾項）；實機三聯照（左原作、中舊卡、右重轉）：`Saved/Reports/yvonne-20261130/rescan/coat/C071_sheet.png`、`C032_sheet.png`。C032 的牛紋襪、項圈等其餘差異不同因，另記。
+
+**教訓**：共用清單裡的來源由庫作答，某棵樹的庫沒有就整張卡開不了，而且三棵樹的庫各自轉、各自缺。判斷與只新增的做法寫在 `Docs/OK_BASE_LIBRARY_PLAN.md`「三棵樹的庫不一致」。
+
+## 2026-12-01：ME 换成 main_item_studio_alpha 的旗袍不写深度，吊带袜画在旗袍上面（C087）
+
+- 现象：C087（丽塔）原作是不透明蓝旗袍，我们旗袍下半段被一层半透明白蕾丝盖住，花纹又浮在蕾丝上。
+- 原因：卡片用 ME 把旗袍底布换成 `Shader Forge/main_item_studio_alpha`（队列 3000）。原作这个 shader **写深度**（`shader_states.json`：ZWrite 1），所以之後画的吊带袜（`Koikano/main_clothes_alpha`，3060）在旗袍後面的部分被深度测试挡掉，花纹层（3150）再画在旗袍上。我们这边：OK 卡里那个材质**没有任何 `_OKShader*` 纪录**（ME 换掉 shader，旧纪录不算数），渲染器当它不写深度；而且「半透明但写深度」的排名（`AOKSceneActor::RankBlendedParts` + `OKAddUnityTranslucentDepthTest`）只有 OK Studio 场景在做，读卡器没有人排。
+- 修正（两半）：
+  1. Rust `shader_states::complete_swapped`（`SessionPart::from_mesh` 呼叫）：`main_item_studio_alpha` 家族的材质没有本 shader 的纪录时，照基础库 `shader_states.json` 补上它的状态（写深度、Cull Back、没有 outline pass）。只限这个家族：其他 shader 补了会改到很多卡的 outline／cull，没验证。守门测 `swapped_shader_takes_its_state_from_the_library`，拿掉呼叫会红。`SESSION_CACHE_REVISION` 51。
+  2. UE `AKKPreviewActor::RankOwnBlendedParts`：没有宿主替它排（OK Studio 场景收集时设 `bBlendedPartsRankedByHost`）、又有写深度的混合部件时，自己照 Unity 顺序（队列、再由远到近）给混合部件排名，写深度的部件画 custom depth／stencil。没有这种部件的角色不动。
+- 验证：实机三联（原作／`OK_UNITY_DEPTH_TEST=0` 关掉排名＝修正前／修正後）`Saved/Reports/yvonne-20261130/rescan/coat/C087_sheet.png`；关掉排名就回到白蕾丝，这是 UE 那半的反面测试。同家族的 C074、C079 修正前後一致。人群（`KKCrowdGpuPacking`）的材质也带这个测试，但没人给排名，人群里 C087 仍是旧样子，未修。
+- 教训：ME 换 shader 後，旧纪录与「新 shader 的状态」都要想到；「OK Studio 有这套机制」不等于读卡器也有。
+
+## 2026-12-01：人群房间不给半透明部件排名，C087 在读卡器对、在人群里错（未修）
+
+- 现象：上一条修好後，C087 在读卡器里是不透明蓝旗袍；同一张卡在百人房间仍是吊带袜盖在旗袍上。
+- 原因：人群的材质（`KKCrowdGpuPacking` 的 `OKSourceMaterialMesh`、共用 parent）也带 `OKAddUnityTranslucentDepthTest`，
+  但没有人给它们 custom primitive data 的排名（rank 0＝不测），写深度的部件也不画 custom depth。读卡器靠
+  `AKKPreviewActor::RankOwnBlendedParts`，OK Studio 靠 `AOKSceneActor::RankBlendedParts`，人群两者都没有。
+- 要修时：每个人群角色要在自己那几个半透明部件之间排名（同一个 stencil 范围 1..255，几十个角色共用，需要分段或
+  只排有写深度部件的角色），并注意 GPU 群组动画的部件是否就是独立的 primitive。排在颜色卡（C009、C068、C037、
+  C054）与 C006 领带之後。
+
+## 2026-12-01：用缩图判「部件在不在」，把有的东西判成没有（C050 白膝袜假问题）
+
+- 做错的事：全身对照的三联缩图（`full/sheet_035_02.png`，每格约 300 px 宽）里，C050 的白色及膝袜和浅色的腿几乎
+  没有对比，我记成「原作白色及膝袜，我们光腿」，排进修正队列。原尺寸的读卡器截图（`full/C050_o1.png`）一眼就看得到膝袜。
+- 和今天另一条（f-sceneload「图守不住 shader 名字错掉」）同一类：**证据的形式不对，结论就不对**。
+- 规矩：**判颜色、判细部件在不在，一律看原尺寸图**；三联图与缩图只用来挑哪几张要去看原图，不拿来下结论。
+
+## 2026-12-01 18:10 RAII 计时器没有自己的区块：量到的是「那一行之後的全部工作」（F 组 f-sceneload）
+- 做错的事：在 `KKPreviewActor.cpp` 的部件回圈里插了一个 `FOkCardProfileScope IdentityScope(...)`，
+  想量那条会对四张来源图各做整张 CRC32 的 identity log。但它是 RAII，**析构在所在区块结束时才跑**，
+  而所在区块是整个 iteration 的 body，所以它量到的是「那一行之後、这个部件的全部工作」。
+- 后果：报了 `identity_log_ms` 9 472 ms（1.6 ms／部件），我据此告诉协调者「一半成本是一条 log」。
+  关掉之後只少约 3 s；再用 `-LogCmds="LogTemp off"` 同建置交错量（UE 的 `UE_LOG` 先查抑制再求值参数，
+  连 CRC 都不算；确认 85k 行 → 2k 行）才看出**所有 LogTemp 加起来只值 0.7–1.3 s**。那个 9.5 s 作废。
+- 教训：**RAII 计时器一定要自己的 `{}`**；要在某一行结束的，用可以 `Stop()` 的计时器
+  （`FOkCardProfilePhase`，析构时仍会记，所以 `continue` 不会漏）。
+  另一个一眼看出错的方法：让各段相加去跟上一层的总数对账——对不上就是分段写错了，
+  这次补上头尾两段後 11 544 对 11 605 才收口。
+- 相关：[Docs/OK_STUDIO_ITEM_SPAWN_KINDS_20261201.md](OK_STUDIO_ITEM_SPAWN_KINDS_20261201.md)。
+
+## 2026-12-01 19:00 反面测试过了不等于守门选对了：图守不住 shader 名字错掉（F 组 f-sceneload）
+- 情形：把「一个部件问一次 shader 名」做掉之後，照规矩做反面测试——`OK_POISON_PART_SHADER_NAME=1`
+  故意让部件带着错的 shader 名去建。守门计数 `shader_name_mismatches` 从 0 跳到 **5 891**，这条守得住。
+  **但改前改後的全幅截图 `image_diff` 是 mean 0.0、changed_px 0——毒化趟的画面和正常趟一模一样。**
+- 为什麼：那张场景（`koikatu_cs0003420_2`，5867 个道具）的 shader 名几乎全是 `Shader Forge/*`，而部件回圈尾段
+  问的是别的家族（HarvexARC/XRay、Unlit/Glitch3DProjection、StylizedWater、FX/MirrorReflection、
+  Particles/Additive…）；名字错了，那些判断的答案照样是「否」，走法不变。真正会因名字错而改走法的只有
+  12 个 `Standard*` 部件，而它们不在镜头里。
+- 教训（AGENTS.md「每一支 smoke 测都要有反面测试」那条要补的）：**反面测试不只是确认「测得出来」，
+  还要确认守门方式本身选对了**。图守不住的东西要改用计数或别的证据，不要因为两张图一样就以为过了；
+  要用图守，就得挑一张「会因这个错而改走法的东西在镜头里」的场景。
+  （这一句该进 AGENTS.md，但那是使用者的指示档，我不代改——文字留在这里备用。）
+
+## 2026-12-01 19:05 固定六张开卡基准在 F 这棵树跑不起来：demo_C050 缺 me-shader 的答案（F 组 f-sceneload 记录，未修）
+- `Tools\card_open_baseline.lua` 的固定六张（`crowd_C001`／`C006`／`C049`／`demo_C050`／`heroine_klara`／
+  `heroine_megumin`）在 F 这棵树无法完成：第一轮跑到 `demo_C050.png` 就停，错误是
+  **`okLt me-shader xukmi/eyewplustess` 这个查询没有答案**（「卡与基础库的共用资源都没有」）。
+- 性质：这张 OK 卡是在 `me-shader` 这个查询存在**之前**封的，所以卡内 `okLc`／`okLt` 没有录到它的答案，
+  而 F 的基础库也不是由那张卡的来源 mod 作答的那一份（AGENTS.md「程式修好了、基础库还录着旧答案」那一节）。
+  要嘛 `Tools\ok_cards.lua reseal`／`ok-extract X:/NoGame --oklib seal <base_v1> <卡>` 把答案补进卡内，
+  要嘛从原作卡 remake 再 `--oklib set-identity` 写回 `okId`（严格卡只能走後者）。
+- 影响：**任何碰开卡路径的改动，在 F 这棵树都没有标准基准可比**（工具要求六张齐全，少一张就不跑）。
+  2026-12-01 那次「一个部件问一次 shader 名」就因此只能用「Rust 侧一行没动」当替代证据。
+- 没有修：卡与库那条线在别的 session 手上，这里只记下缺口与修法。
+- 後续（同日 19:40，f-yvonne）：`reseal` 失败（严格卡封不了，同 C034），改从 zz 的 Lacrimosa 原作卡 remake，
+  `--oklib set-identity` 写回旧 okId（逐位元组相同），装回 `Content/CharacterCards/Demo/C050.png` 与本机
+  `Saved/Reports/baseline-cards/demo_C050.png`（旧卡备份 `Saved/Backups/demo_C050-before-fix-20261201/`）。
+  六张 verify 0 失败，基准跑得起来：F 第一笔 4.96 s（`work from scratch` 513），`-Compare latest` 再跑 +0.4%。
+  **注意**：新卡 89 MB（旧 109 MB），demo_C050 冷开 0.59 s；CARD_OPEN_PERF 里「只有 demo_C050 有 4096² 底图」
+  那句是旧卡的事，F 的这笔与其他树的旧数字不能直接比。
+
+## 2026-12-01 19:40 共用工作树里 `git add <整档>`：把别人未提交的实作一起签走，那一笔单独编不过（F 组 f-sceneload）
+- 做错的事：提交读卡器侧量测（`e8930a092`）时，对 `KKPreviewActor.cpp` 下了 `git add <整个档案>`。
+  那时 f-yvonne 的 `AKKPreviewActor::RankOwnBlendedParts()` 还在工作树里没提交，於是被我一起签进那一笔；
+  它的宣告要到 f-yvonne 自己的 `4023ebdda` 才进 `KKPreviewActor.h`。
+- 後果：**`e8930a092` 单独是编不过的**（函式有定义没宣告），bisect 走到那一笔会假性失败。
+  HEAD 没问题，所以没有去改历史——共用工作树上别的 session 还在提交，rebase 会砸到别人。
+- 两条要照办的（AGENTS.md「共用工作树：只提交自己的 hunk」本来就有，这是我没做到）：
+  1. **逐 hunk 挑**：`git add -p`，或先 `git diff -- <档>` 看清每一块是谁的，再只签自己的；
+     不要因为「这个档我也在改」就整档 add。提交前用 `git diff --cached` 逐行核对，而不是只看 `--stat`。
+  2. **提交後单独验那一笔编不编得过**，不要只验 HEAD：
+     `git stash -u`（或另开一个乾净 clone）checkout 那一笔再建置。只验 HEAD 会漏掉这种「两笔合起来才对」的提交。
+- 相关：[Docs/OK_STUDIO_ITEM_SPAWN_KINDS_20261201.md](OK_STUDIO_ITEM_SPAWN_KINDS_20261201.md)。
+
+## 2026-12-01 20:30 C037 KKUTS 外套偏咖啡：把「G/R 正好是 2.2 次方」当成多解码一次，追了一轮才发现不是（F 组 f-yvonne）
+- 误判：外套原作米色、我们偏咖啡，通道比恰是贴图比例的约 2.2 次方；强制 `_MainTex` 不解码後色相也对上，就推定「多解码一次」。
+- 实际查证：
+  1. 原作 ME 贴图是 sRGB：`TextureContainer` Blit 到 `new RenderTexture(w,h,0)`，反编译 UnityEngine.CoreModule
+     `GraphicsFormatUtility.GetGraphicsFormat` 确认线性专案下 `RenderTextureReadWrite.Default` 就是 sRGB；
+     本档 2026-10 那几条原生 GPU 对照（64 组、67,168 取样，线性反例全不过）早就证过。**贴图标记没错。**
+  2. 烘一份诊断母材质（KKUTS 程式分段 `return`），段 1（`_MainTex` 原样取样）在袖子是 (166,123,88)，最终 (149,106,74)，
+     每通道约 ×0.75～0.79：**程式输出 ≈ 贴图×光照，里面没有多余的转换。**
+  3. 「强制线性色相对上」是巧合：不解码整体变亮变淡，碰巧接近原作那层偏蓝的提亮。差距在原作的光照／环境项，不是色彩空间。
+- 两个踩到的坑：
+  - **读卡器的 KKUTS 用预烘母材质**（`Content/IndependentResources/RuntimeMaterials/<tag>`，`Tools/prepare_runtime_shared_material.lua`），
+    改 `SharedShaders/*Program.inl` 後重编编辑器**不会**生效；要另烘 tag，再用 `-RuntimeMaterialRoot=/Game/IndependentResources/RuntimeMaterials/<tag>` 开读卡器。
+  - `OK_SHARED_PARENTS=0` 的旧路径**根本不走 KKUTS 程式**（log `shader=0`），不能拿它当「原样贴图」对照——我先拿它当了。
+- 规则：看到「刚好是 2.2 次方」先分段输出量程式内部，再下「多一次转换」的结论；色相对上不等於原因对上。
+- 待续：要原作端读外套 KKUTS 材质的实际光照输入（`_LightColor0`、SH、`_GI_Intensity`、`_ambientshadowG`）才能往下，交协调者排。
+
+## 2026-12-01 21:05 C006 长领带藏在衬衫里：开卡预热配件 DynamicBone 时没给身体碰撞体（F 组 f-yvonne）
+- 现象：原作 C006 胸前是红色蝴蝶结加长领带；读卡器只看到蝴蝶结，隐藏衣服才看到领带贴在胸口中线，在衬衫後方 5～8 cm。
+- 成因：长领带（ao_neck_00 `p_acs_necktielong01`，j_acs_01～07 链，挂 `a_n_bust_f`，在 `cf_s_spine03` 下、不跟胸型走）开卡时在 `push.rs` 建 `AccessoryRuntime` 并预热 240 步，传的是空的 `BodyColliderSet` 与预设 flags（连地板都没有）。原作 `ChaControl.LoadCharaFbxData`（ChaControl.cs:7199-7206）在第一次模拟前就把 `objBodyBone` 的 24 个 DynamicBoneCollider 全交给每个 DynamicBone，领带被 `cf_hit_bust02_L/R` 推到胸前。读卡器闲置的 T-pose 不再跑配件物理，开卡那次预热的结果就是画面。
+- 修正：开卡在 base stage 之後用 `push::open_colliders` 交出身体碰撞体与 KKS_Colliders flags，`PushCtx` 建立时取走（也进 push memo 的指纹），预热就带碰撞体。头发、尾巴等配件链同样改变：开卡後都带 25 个碰撞体，跟原作一样。
+- 二分时走错的一步：拿 `OK_NODB=1` 当「关物理」，但 runtime 配件路径（`update_render_impl`）不看它，两张图一样不代表跟物理无关；`OK_PX_CHAINS` 倒出的是建立那一刻的碰撞体数，也要分清建立与每帧。最後用只读探针（`session.rs` 的 `tie_probe`，`OK_TIE_CARD`）量开卡後与跑帧後的领带前缘才定案。
+- 守门：`tests::accessory_warmup_takes_her_body_colliders`（原版长领带经 `push_meshes`，有／没有 `open_colliders`：末端前缘 0.065→0.122 m）；把 `push.rs` 改回空集合，测试失败（反面测试做过）。`extract.rs` 那一行作用域只有 `tie_probe`（本机卡）守。
+- 证据（原尺寸）：`F:\OpenKoikatsu\Saved\Reports\yvonne-20261130\rescan\c006\C006_chest_before.png`、`C006_chest_after.png`、`C006_full_after.png`。
+
+## 2026-12-01 21:07 ME 换成 KKUTS 时没套那个 shader 的 XML 预设值（未修，F 组 f-yvonne 记录）
+- ME `SetShader` 换 shader 後会套用该 shader 在 ME XML 里的属性预设（`XMLShaderProperties`）。KKUTS zipmod（`[Pizdatyi] KKUTS 2.5.1B`）的预设：`Use_BaseAs1st=1`、`Use_1stAs2nd=1`、`DetailMaskScale=0`、`rimV=0`、`rimpower=0`、`ShadowExtend=0.5`、`notusetexspecular=0`、`SpecularColor=1,1,1,0`、`SpecularPower=0`、`SpecularPowerNail=0`。
+- 我们的 `apply_me_shader`（accessories.rs）只换 shader 名字，这些值仍是 prefab 原材质的（或没有）。C054 鞋、C037 外套都在受影响的范围里。
+- 原作 renderer 上的实际值还没量；等原作探针一次量完再决定怎么补，不边量边改。
+
+## 2026-12-01 20:55 `claim` 回排队（结束码 2）还是把读卡器开了（F 组 f-yvonne）
+- `claim` 与 `reader_launch` 写在同一个 PowerShell 呼叫里，`claim` 印了 `queued`、`exit=2`，下一行照样开了读卡器。
+- 发现後马上停掉自己开的那个 PID、release，改用 `claim --wait` 在背景排队，拿到 slot 才开。
+- 规则：`claim`／`may-build` 单独一个呼叫，读完结束码再决定下一步；不要跟启动写在同一串。
+
+## 2026-12-01 21:20 机器上还有别人的 Unreal 时，跨 process 的效能 A/B 不可比（F 组 f-sceneload）
+- 做错的事：人群房间「加了 Unity 绘制顺序那一份 custom depth copy」的效能 A/B，用三趟各自重开的
+  `run_crowd_room100.lua --benchmark 60` 来比。同一时间另一个 session 的 Unreal 也在跑。
+- 拿到的数字自相矛盾：改前 8.08 ms／123.7 FPS，加了 copy 12.36 ms／80.9 FPS，
+  **加了 copy 又加距离限制之后反而变成 6.49 ms／154.0 FPS —— 比「改前」还快**。
+  一个只会增加工作的改动不可能比基线快；差别在机器忙不忙（`game_ms` 3.46 / 3.49 / 2.48 就看得出来）。
+- 正确做法：**A/B 要在同一个 process 里交错**。`run_crowd_room100.lua --cases <json>` 就是为这个做的
+  （一次载入，依序套用各 case 的 console 命令各量一段）；所以把开关做成 cvar（`ok.Crowd.DrawOrder`、
+  `ok.Crowd.DrawOrderRange`）而不是只有开场读一次的环境变数，否则根本量不了。
+  启动脚本注解里本来就写着「Measure with only this Unreal game running」—— 这台机器上常常做不到，
+  那就不要用跨 process 的趟数去比，不是「尽量」而是不可比。
+- 相关：[Docs/CROWD_UNITY_DRAW_ORDER.md](CROWD_UNITY_DRAW_ORDER.md)。
+
+## 2026-12-02 MCP 工具的 schema 不讲 `additionalProperties`，action 的参数就可能到不了游戏（F 组 f-sceneload）
+- 症状：`reader_call` 带参数的 action（`open`、`control_set`）回 `Unknown action`（E 组 2026-12-02）。
+  看起来像游戏不认这个动作，其实是 `action` 到了、它自己那包参数没到：`reader_call` 的 `inputSchema` 只宣告
+  `action` 与 `timeout_s`，MCP client 有权把 schema 没点名的栏位丢掉。绕法是直接跑
+  `ok-game-mcp.exe call reader_call '<json>'`（CLI 不经过 client），但那是绕路。
+- 不是服务端挡的：`guard::check_args` 早就为这类工具开了门（2026-11-19 那条），服务端收到就会原封转给信箱。
+  洞在 schema 这一句话上。`reader_launch` 的 `env` 一直写着 `additionalProperties`，一直是好的。
+- 修法：`guard::passthrough` 给 `reader_call`、`mod_call`、`studio_vnge` 宣告 `additionalProperties: true`；
+  `game_call.body`、`studio_patch.fields`、`studio_scene.post` 这些自由格式物件也补上。守门测在
+  `src/main.rs` 的 `schema_tests` 与 `tests/protocol.rs`，反面测试（把 `reader_call` 改回去）两支都点名失败。
+- **顺手查出来的两件事**：
+  - 整机没有「共用那支 `ok-game-mcp.exe`」。`.mcp.json` 用 `cargo run`，每棵树跑自己那棵树的 exe
+    （实测五个 server：C 1、E 2、F 2）。所以重建时的 `os error 5` 是**自己这棵树的 server 锁住自己的 exe**，
+    换 `CARGO_TARGET_DIR` 就能建，不必停任何人的程序。
+  - `image_diff` 的 `circles`／`clip`／`mark` 只在 E 那棵树（E 的提交 `5e9a67757`，和它的 UE 改动同一笔），
+    F 与 C 的源码里根本没有这几个选项 —— 不是 exe 旧，是没合并。要三组都有得等整合，不是单支工具能修的。
+- 相关：[Docs/STREET_SOCIAL_GAME_MCP.md](STREET_SOCIAL_GAME_MCP.md)「新增工具的 schema」。
+
+## 2026-12-02 `cargo run` 当 MCP server 的启动命令，等于让所有人都重建不了（F 组 f-sceneload）
+- 做错的事：`.mcp.json` 的 `ok-game` 写 `cargo run --release`，于是每个 session 的 server 执行的是
+  `Tools/ok-game-mcp/target/release/ok-game-mcp.exe` **本人**。同一棵树两个 session，那个档就被两个
+  process 占住，谁要重建都是 `存取被拒 (os error 5)`。E 组、c-conquest、F 组自己都撞上，而且撞上的时候
+  别人刚提交的修正（c-conquest 的 `game_goto` 走不到就立刻回报）谁也拿不到 —— 这不是运气，是机制。
+- 当时只是各自绕过去（建到暂存 target 目录测试），**绕过去不等于修好**：真正的修正还是卡在那里。
+- 修法：`.mcp.json` 改成跑 `Tools/run_ok_game_mcp.lua` —— 建好之后把 exe 复制到
+  `Saved/OKControl/mcp/ok-game-mcp-<槽号>.exe` 再执行那一份。`target/release` 那个档从此只有 cargo 会写、
+  没有人在执行它，别人的 server 跑着也建得动，**不必停任何人的程序**。槽号取「第一个能成功覆盖的号码」，
+  被执行中的副本覆盖不了就跳过，所以并行几个 server 就只有几份副本。
+  守门测 `Tools/tests/test_ok_game_mcp_launcher.lua`（两面都测，`.mcp.json` 改回 `cargo run` 会 FAIL）。
+- 旧 server 要重启才换得到新版；在它们重启之前那棵树的 `target/release` 还是锁着的。
+- 相关：[Docs/STREET_SOCIAL_GAME_MCP.md](STREET_SOCIAL_GAME_MCP.md)「换 ok-game-mcp 的版本」。
+
+## 2026-12-02 整合时用一行 TODO 把守门测的红留下来，等于把它交给没人（F 组 f-sceneload）
+- 症状：`Tools/tests/test_reader_text.lua` 失败，`OKGalleryLightingControls.cpp` 里两个写死的中文
+  「渲染風格」「原作（Koikatsu）」。c-conquest 在别的工作里撞到并回报。
+- 红了多久、从哪一笔开始（查出来了，这是这条纪录的重点）：
+  - `c2a008327`（11-27 06:53）接上 render style 选单，那两个字进来 —— **那时守门测还不存在**。
+  - `c47b7a158`（11-28）立了守门员，同一笔把它们搬进文字表：那个档里这两串是 **0**，测是绿的。
+  - `316306dda`（11-30）还是 0，还是绿的。
+  - **`4835a3dd2`（11-30 21:26「整合：合并 F 组…到 E」）把它们带回来了**：冲突解成了「守门测之前」那一侧，
+    并加一行 `TODO(整合 2026-11-30): these two words still come from the code … follow-up after integration`。
+- 所以不是「作者没跑测」，是**知道它红、用 TODO 把它押後**。差别很重要：没跑测是疏忽，下次跑就好；
+  押後是把一个红的守门测交给「之後的某个人」，而那个人不存在 —— 它就红了两天，跨过整合，直到别组撞上。
+  **守门测红了不能用 TODO 过关**：要嘛当场修，要嘛把它从守门名单拿掉并说出为什么（那会被看见），
+  留着红的测等人捡，等于把这支测关掉而且没人知道它关了。
+- 修法：三个 id 入三份文字表（`reader.light.style`／`style_koikatsu`／`style_hg`），程式只留 id，
+  选取照 `ok.RenderStyle` 的 index（不比字），`RefreshLightingLabels()` 换语言时重建这个下拉的选项。
+  反面测试：把其中一处改回写死，守门测 FAIL 并点名行号；改回来 9/9 绿。
+  `Tools/list_reader_screen_text.lua` 扫完「還要搬 0 條、還沒判 0 條」—— 这两处是最後的漏网。
+- 相关：[Docs/READER_I18N.md](READER_I18N.md)。
+
+## 2026-12-02 群众里把「混合」部件整个改成 masked：裙子回来了，头纱和网袜没了（F 组 f-yvonne）
+
+- 背景：深度 pass 在群众（`OKCrowdRuntimeScene`）里没接上，C016 的紫裙在 100 人实际配置下是近黑。
+  协调者要先试一个更便宜的做法：**群众里判成混合的部件**（和深度 pass 用同一个判定 `OKForgeAlphaPartIsMixed`）
+  的 parent 从 `ForgeAlphaTranslucent` 换成根目录的 `M_ForgeAlphaTranslucent_Depth`（masked，clip 254.5/255），
+  不加第二个 pass；读卡器、Studio、1 对 1 不动。开关 `OK_CROWD_ALPHA_CUTOUT=1`，默认关。
+- 第一次开：64 个角色开不了卡，报「Shared material parent schema/render state differs」。
+  原因是 `OKCreateRuntimeSharedMaterial` 检查 parent 的 blend mode 要等于 recipe 的（translucent），深度 parent 是 masked。
+  修法：recipe 是 `ForgeAlphaTranslucent`、parent 名是深度 parent 时，期望 masked。修完 100 个全画出来，换了 110 个部件、64 个角色。
+- 结果（同一棵树、同一个 Development 编辑器建置、`run_crowd_room100.lua --editor`，开关只差环境变量）：
+  - **C016 的裙子**：跟随她时，关是近黑（`Saved/Crowd/Room100-20261202T124413`），开是实心紫（`…T124747`），反面测试成立。
+  - **批次数**：固定镜头下关 5389、开 5504，多了 115，约等于每个换掉的部件多一个 draw（110 个）。
+    部件只有一个材质，没有接成两个；多出来的是 opaque 路径比 translucent 多的那一趟（推测是 velocity，没拿 ProfileGPU 证实）。
+  - **GPU**：跟随那一对是 5.40 → 3.06 ms，固定镜头那一对是 5.37 → 6.46 ms，方向相反。两次都有 C 组的街区 Unreal 同时在跑，**量不出来**。
+  - **软 alpha 检查（决定性的一项）**：跟随 C083（头纱）、C027（网袜），两次画面镜头逐帧相同。
+    - C083 的大片红色头纱开了之後**整片消失**，只剩一条红线（`…T130220` 开／`…T130431` 关）。
+    - C027 的网袜也**整件消失**，臀部的开口变成白色皮肤（`…T130637` 开／`…T130844` 关）。
+- **为什么头纱行不通**：「混合」的意思就是同一个部件里有完全不透明的 texel，也有半透明的 texel。
+  - masked 只有「画／不画」两种：clip 在 254.5 时，半透明的 texel 全部丢掉（头纱、网袜、睫毛阴影 `cf_O_eyeline_kage` 22 个、绒毛发梢）；
+  - clip 降到 0.5 左右，它们会变成实心（头纱变成一整片不透明的红布，挡住後面的头发）。
+  - 裙子能修好，是因为 C016 那件裙子的颜色几乎都在不透明的 texel 上；但同一个判定也抓到了真正靠半透明表现的部件。
+  - 深度 pass 在读卡器里行得通，是因为它**加**一个只写不透明 texel 深度的 pass，translucent 那一趟照画半透明的部分。
+    「混合」本身就要两趟，一个 masked 材质替代不了。群众尺寸下只有大面积半透明那一类看得出来（见下），要不要只为那一类做 overlay，交协调者。
+- **缩到群众尺寸再看**（同一对截图缩成 1/10，人物约 55 px 高，在协调者说的 40–110 px 之内；
+  `run_crowd_room100` 没有「跟随但站远」的镜头，所以是缩图，不是实际站位重拍）：
+  - C027 的网袜：开关的差别只剩臀部开口一点灰／白，**几乎看不出来** —— 薄袜、网袜这类在群众尺寸确实分不出来。
+  - C083 的头纱：**整片红色从脚边拖到头上的面积，开了就没有**，群众尺寸一样一眼看得出来。
+    它不是「硬边 alpha」的问题，是整个半透明的面没了；面积大的半透明部件（头纱、披肩纱）属于这一类。
+- 偏差：clip 用的是深度 parent 写死的 254.5/255，**不是原作 `_Cutoff`**。
+  main_alpha 原作是混合不是 alphatest，`_Cutoff`（预设 0.5）只决定半透明 texel 是消失还是变实心；
+  头纱这种大面积半透明，两种结果在群众尺寸都看得出来，所以不改变这个结论，但没实测。
+- 判定拆出的 `OKForgeAlphaPartIsMixed` 与 render state 的例外留下来用（第二趟用前者）。
+- **改做第二趟（协调者同日决定）**：群众的 `AlphaCutoutParent` 已删掉。`OK_CROWD_ALPHA_DEPTH=1`（默认关）时，
+  混合部件的每个 section 在 `VisualData` 里再复制一份（同描边壳的做法），材质是深度 parent 上、复制了原材质数值的 MID，
+  不走 `OKCreateForgeAlphaDepthPass`（那个 registry 是读卡器 overlay 的，`ok.ForgeAlphaDepth` 的即时开关会把它盖到整个群众 mesh 上）。
+  只挂在普通 translucent parent 上的部件（`_Fg`、平面脸的变体不挂）；跟着 reveal；前发的壳也进 `FrontHairSlots`。
+  - 挂上的数目：64 个角色、109 个材质、115 个 section。协调者给的预期是 110 上下，符合。
+  - 批次数：固定镜头关 5389、开 5619，**+230，正好是 115 个 section 各 2 个 draw**（`Room100-20261202T132421`／`132130`）。
+    关的这次和上一轮关的（`125209`）都是 5389，固定镜头的批次数是确定的。
+    每个 masked section 两个 draw、多出来的那一个是什么（推测 velocity），**未证实**，没跑 ProfileGPU。
+    同样的账也解释了单一 masked 那次的 +115：每个部件少一个 translucent、多两个 opaque。
+  - C016：同一帧，开是整片紫，关回近黑（`132632`／`132839`）。反面测试成立。
+  - C083 的头纱：开着时还在、仍然半透明（`133045`，对照单一 masked 那次的 `130220`）。
+  - GPU：**未量**。这几次同时有别组的 Unreal 在跑，数字不用；等机器只剩一个 Unreal 时再量，量完才决定要不要默认开。
+- **按「半透明 texel 占比」分流（协调者同日的方案）：连续分布，无法用占比分流。定案是第二趟（`a31193346`）。**
+  - 计数：`session.rs` 的 `print_main_alpha_verdicts`（原作卡，`OK_ALPHA_GAME=D:\KoikatuSunshinezz`），100 张群众卡的第 0 套，
+    每个混合部件（`_OKNativeAlphaDepth`=1）取「采到的 texel 里 0<a<255 的比例」，main alpha 与开着的 mask 通道取最大。
+    完全透明（a=0）不算软：masked clip 丢掉它和混合的结果一样。原始输出与 CSV 在 `Saved/Reports/yvonne-20261130/alpha_soft_100/`。
+  - 131 个部件、65 张卡。分布从 0% 连续铺到 98%：0–1% 33 个、1–5% 24、5–12% 28、12–30% 19、30–100% 27。
+    相邻两值的最大落差只有 1.7 倍（0.17%→0.28%），**没有两群之间的空档**，所以门槛不能「订在两群分开的地方」。
+  - 关键部件落点：C056 上衣 1.66%（另一块 8.9%）、**C016 裙子 3.18%**、C083 短头纱 0.64%／0.91%、**C083 拖地长纱 41.1%**、
+    **C027 网袜 39.5%**、`cf_O_eyeline_kage` 22 个分布在 3.1%～20%。
+    - C016 的裙子和眼线阴影落在同一段：任何能收到裙子的门槛（≥3.2%）都会把几个 `eyeline_kage` 一起改成 masked。
+    - 先前「整片消失」的是长纱（41%），短纱本来就不到 1%。
+  - 丝袜／网袜多半是 0／255 二值（C056 的丝袜 0.16%），这一类走 masked 本来就不吃亏；C027 那件是真半透明（39.5%），是例外。
+    这解释了先前「单一 masked」为什么让 C027 整件消失，却没动到别人的丝袜。
+- **clip 用 254.5、不为 `_Cutoff` 另建 parent**（协调者决定）：main_alpha 在原作是混合不是 alphatest，`_Cutoff` 只决定半透明 texel 消失还是变实心，
+  没有一个「正确的」cutoff；masked 只是近似，只在看不见的地方可接受，所以只该用在几乎全实心的部件上、用高 clip 只留实心。
+- 分流的程式（ok-extract 的 `_OKNativeAlphaSoft` 与升到 `native_alpha_opaque_v4` 的快取键、`OKForgeAlphaPartSoftShare`、群众的 `OK_CROWD_ALPHA_CUTOUT`／`_MAX_SOFT`）整段丢掉，没有提交：
+  快取键一升，三棵树所有人的基础库都要重新抽，换到的只是一个用不上的统计栏位。
+  第二趟虽然每个 section 多 2 个 draw，但对每一个部件都对、不必分类，以后加卡也不必重订门槛。
+  下一个想到「按占比分流」的人：看这段，不必重跑（资料在 `Saved/Reports/yvonne-20261130/alpha_soft_100/`，那是本机产物）。- **第二趟每個 section 多出的那個 draw 是 velocity（ProfileGPU 證實，同日）**：固定鏡頭、`--cases` 跑 `ProfileGPU`，開／關逐列對照（`Room100-20261202T141104`／`141350`）。
+  - 全部差 230 只出在兩個地方：`RenderVelocities(Opaque)` +115、`BasePass` +115；其他每一列 draw 數都相同。
+  - velocity 是 primitive（元件）層級的：群眾一個角色一個 mesh 元件，同一個元件裡的 section 不能單獨不輸出 velocity。
+    **坑：velocity 是元件（primitive）層級的，同一個元件裡的 section 不能單獨不寫 velocity。**下一個想「這幾段純寫深度、不要 velocity」的人會再踩一次。
+  - **待決（協調者：先量 GPU，量得出來再談，現在兩條都不走）**（2026-12-02 已結案為不修，見本檔末「深度 pass 的 velocity：量不出症狀，不修」）：
+    - (a) 深度殼搬到另一個不寫 velocity 的元件：每個角色多一個元件加一份蒙皮，為省 115 個 draw 多 100 份蒙皮，很可能是負的。
+    - (b) 改全域 `r.VelocityOutputPass`（velocity 在 BasePass 裡寫）：動到整個場景約 2000 個 velocity draw，範圍遠超這一刀；動態模糊與 TSR 都吃 velocity，要另外驗，是另一件工作。
+    - +230 是 5389 的 4.3%，可能根本量不出來。GPU 等機器只剩一個 Unreal 時量，連同「要不要預設開」一起定。- **GPU 代价（同日 14:38–14:47，独占量测：`claim --need-gb 60`，机器上只有这一个 Unreal）**：固定镜头 100 隻、每次量 15 秒，关／开／关／开交替。
+  | | 关 `143836` | 开 `144123` | 关 `144334` | 开 `144545` |
+  |---|---|---|---|---|
+  | GPU ms | 3.996 | 4.049 | 3.985 | 4.042 |
+  | 帧平均 ms | 5.552 | 5.705 | 5.568 | 5.735 |
+  | 帧 P95 ms | 5.986 | 6.082 | 5.984 | 6.155 |
+  | draw | 5389 | 5619 | 5389 | 5619 |
+  - GPU +0.055 ms（约 +1.4%），两对之间只差 0.01 ms，量得出来而且稳定。帧平均 +0.16 ms（约 +2.9%，多出来的提交在 render thread），P95 +0.10～0.17 ms。四次都远低于 8.33 ms（120 FPS）。
+  - 之前有别组 Unreal 时量到的 5.40→3.06、5.37→6.46 是污染的数字，作废。
+  - 要不要默认开、velocity 那两条要不要做，交协调者。
+## 2026-12-02 C092 的替身 `gloves.AccClothes` 是真缺件，不是树扫描的 bug（F 组 f-yvonne）
+
+- 现象：`Content/CharacterCards/CrowdAPNG/STAND_INS.tsv` 里 C092 的 cat=129 id=1 `gloves.AccClothes` 被换成原版「ポンポン左用」。
+- 疑点：`c6c9937de`（树扫描少了 `MigrateAll`，旧 GUID 被当成没装，默默穿上原版同 id）是同一种外观，可能是同一家族。
+- 查法（不用开游戏）：
+  - 读 `D:\KoikatuSunshinezz\mods` 下 7351 个封包的 `manifest.xml`：没有 `<guid>`、`MigrateAll`、`MigrateData`、`StripAll` 提到它，含 glove 又含 AccClothes 的字样也没有。
+  - 查 `base_v1/mods_index.db`（同样 7351 个封包）：`guid`、`migration` 两表都没有。
+- 结论：两条路答案一致，都是「没装」。这台的原作没有提供这个 GUID 的 mod，替身是对的行为。
+  已写进卡片资料夹旁的 `STAND_INS.README.md`（本机，卡片资料夹不进版控），从「不明替身」改成「已知缺件」。
+- 冷开基准（同日，`card_open_baseline.lua -Compare latest`，对 `142426dc4`）：work from scratch 512 → 514（+2）。
+  时间 9.01 → 6.51 s 不可比：两次的机器负载不同（32% 对 19%，当时 C 组的 Unreal 在跑）。要比时间得两个版本交替跑。
+- **改成默认开（协调者同日决定）**：`OK_CROWD_ALPHA_DEPTH` 不设就开，`=0` 才关。理由：这是看得见的正确性修复（C016 的裙子回到整片紫、C083 的纱保住、画面不再取决于绘制顺序），代价帧平均 +2.9%，5.7 ms 离 120 FPS 的 8.33 ms 还很远。
+  - **这些数字只在这台开发机量过**。使用者的目标机是 16 GB RAM／8 GB VRAM，**低规机未量**，别把 2.9% 当成哪里都成立。
+  - **退路**：低规机吃不消时设 `OK_CROWD_ALPHA_DEPTH=0` 关掉（目前只有这个环境变数，没有 cvar）。
+  - 验证：不设环境变数，100 个角色都挂上、draw 5619（`Room100-20261202T145914`）；设 `=0`，0 个、draw 5389（`150110`）。
+- **更正（同日）**：我（f-yvonne）在回报里说 `c6c9937de`（树扫描的 `MigrateAll`）「不是这个 session 做的」，这是错的。那一刀就是这个 session 早先做的，也由我回报过（验证行以 `a8abcffcd` 补记），C092 这次调查的起点正是它的结果。
+  原因：session 很长，上下文被摘要过，早先做过的事没有留在摘要里，我凭记忆回答了。
+  **提交归属以 `git log` 与 session 的完整记录为准，不要凭记忆。**
+- **即时开关 `ok.Crowd.AlphaDepth`（同日，协调者要求「MCP 读得到也改得到」）**：只有环境变量时，要切就得重开游戏，低规机上没法当场关，A／B 每组也得重开。
+  - 做法：深度段永远建出来，cvar 每帧决定显示或隐藏（`ShowMaterialSection`，和描边壳按距离切换同一个机制，一帧最多切 16 个角色）。
+  - `OK_CROWD_ALPHA_DEPTH` 只决定起始值（`=0` 起步为关），之后不再盖过 cvar（读卡器的环境变量曾永久盖过 cvar，开关对拍成了开对开）。
+  - MCP：`game_exec "ok.Crowd.AlphaDepth 0"`／`1` 改，`game_exec "ok.Crowd.AlphaDepth"` 读。
+  - 验证（同一次执行，`--cases`）：`1 → 0 → 1`，draw 5619 → 5389 → 5619（`Room100-20261202T152352`）；`OK_CROWD_ALPHA_DEPTH=0` 起步 5389，当场设 `1` 后 5619（`152648`）。这两次 GPU 数字有别的负载，不采用。
+
+## 2026-12-02 `ok-game-mcp call` 參數送不到卻結束碼 0（F 組，f-yvonne）
+
+- **症狀**：從 PowerShell 跑 `ok-game-mcp.exe call studio_cmd '<JSON>'`，arg 沒送到、狀態沒變；`call studio_capture` 也沒寫出檔案；腳本只看結束碼，以為做完了。
+- **原因有三個**：
+  1. F 的 release exe 是 11-30 21:44 建的，比 `a8abcffcd`（把 PowerShell 5.1 在空白處拆開的 JSON 接回去）舊。它被執行中的 MCP server 鎖住，`cargo build` 刪不掉，沒有人重建。
+  2. PowerShell 5.1 呼叫原生程式時會吃掉 `'{"k":"v"}'` 裡的雙引號，工具收到的是 `{k:v}`，只回一句看不懂的 serde 錯誤 `key must be a string`。
+  3. 工具自己回 `isError: true` 時（例如 Studio 不認得的 `studio_cmd` id：`{"ok": false}`），`call` 只把錯誤印出來，結束碼照樣是 0。
+- **修正**：
+  - 執行中的 exe 先改名（`ok-game-mcp.exe.old-20261130`，Windows 允許改名執行中的檔案），再建；不停任何程式。執行中的 MCP server 下次重開才換新版。
+  - `call_json_arg`：引號被吃掉時明講「PowerShell 5.1 吃掉了內層的 `"`」，並給出兩種寫法：`\"`，或把 JSON 放進檔案、傳 `@檔案`（任何 shell 都一樣，也接受 BOM）。截斷的 JSON、不是物件的 JSON 也會報錯。
+  - `call` 遇到 `isError` 時印到 stderr，並以結束碼 1 結束。
+- **反面測試**：`call_arg_tests::arguments_that_cannot_be_delivered_are_errors`（把解析失敗改成回 `{}` 就失敗）、`a_refused_command_is_a_failed_call`（把 `call_failed` 改成恆回 false 就失敗），兩個都實際改壞跑過。
+- **實測**（新 exe，Studio pid 72312、讀卡器 pid 39996）：
+  - `studio_cmd chara.pause` 的 arg `"true"`／`"false"` 都送到了：`preview_ticking` 依序是 true → false → true，結束碼 0。
+  - 不認得的 id `chara.no_such_cmd`：結束碼 1，並印出 `command failed or unknown`。
+  - `studio_capture` 的路徑帶空白（`F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\call path\cap one.png`）：`@檔案` 與 `\"` 兩種寫法都寫出了檔案，回報路徑與實際檔案一致。對同一路徑再拍一次：結束碼 1，並回 `file exists (never overwritten)`。
+  - `reader_call cards` 的 query 帶空白：`C00` 回 3 張，`C00 zz` 與 `zz C00` 回 0 張。只送到空白前的 `C00` 的話會是 3 張，所以整串都送到了。
+  - 不認得的 reader 動作、壞 JSON、不認得的欄位、目標沒在跑：結束碼都是 1。
+
+## 2026-12-02 深度 pass 的 velocity：量不出症狀，不修（F 組，f-yvonne）
+
+- **問題**：群眾的 main_alpha 第二趟深度 pass（`M_ForgeAlphaTranslucent_Depth`）是遮罩材質，會連 velocity 一起寫；velocity 又是元件層級的，關不掉單一 section（見上方待決）。擔心在 TAA／動態模糊下，群眾角色會拖影或邊緣發糊。
+- **先查有沒有症狀，不先做機制**。量法：用群眾房 `--editor --follow C016 --cases`，鏡頭跟在走路的 C016 身後（會轉向、會平移，背景與其他角色在畫面上移動），同一次執行裡用 `ok.Crowd.AlphaDepth` 開／關交替，每個 case 量 3 秒後拍原尺寸圖。圖在 `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\velocity\`。
+- **正控**（確認量的那條路真的在跑）：
+  - 第二趟本身：關掉它，畫面一定會變。`taa005_off.png` 的裙子透出底下的短褲，`taa005_on.png` 是整片紫，證明截圖拍得到第二趟。
+  - 放大鏡本身：`r.MotionBlurQuality 4`、`r.MotionBlur.Amount 4`、`r.MotionBlur.Max 100`。地板與其他角色明顯被拖糊（`blur_on.png`、`blur_on2.png`），證明動態模糊真的吃 velocity。
+  - 放大鏡抓得到「角色像素拿錯 velocity」：`blur_off.png` 關了深度 pass，純半透明的尾巴沒有自己的 velocity，拿到底下地板的拖糊。
+- **結果**：
+  - 動態模糊放大到 4 倍、鏡頭快速轉向時（`blur_on2.png`），深度 pass 開著，背景整片拖糊，C016 的裙子（有深度 pass 的 mixed 部件）卻和身體一樣清楚，邊緣沒有多出拖影。第二趟寫的是角色自己的運動，和身體一致，是對的 velocity。
+  - TAA 本幀權重壓到 `r.TemporalAACurrentFrameWeight 0.005`（預設 0.04，拖影會放大很多倍）：開關兩張都沒有拖影（`taa005_on/off.png`）。
+  - 反而是**關掉**深度 pass 時，半透明像素拿到背景的 velocity，才是錯的那邊。開著不會更糟。
+- **結論：不修。** (a) 另開元件、(b) 全域 `r.VelocityOutputPass` 兩條都不做。另外，遊戲設定裡動態模糊預設是關的（`r.DefaultFeature.MotionBlur 0`），街區與群眾用 TAA（`r.AntiAliasingMethod 2`），所以實際畫面連放大鏡下的那點差別都沒有。
+- **沒用上的兩種看法**（別再拿來當證據）：
+  - `ShowFlag.VisualizeMotionVectors 1`：畫面是灰階，看不出向量（`mvview_*.png`）。
+  - `ShowFlag.VisualizeBuffer 1` 加 `r.BufferVisualizationTarget Velocity`：開關兩張都是整片單色（`velbuf_*.png`），連明顯在動的角色也沒顯示出來。動態模糊裡 C016 的身體是清楚的，代表她有寫 velocity，所以是這個檢視在這裡不能用，不能用它判斷「沒寫 velocity」。
+- **沒驗的**：TSR（專案沒用）；低規機。各 case 是不同時刻的畫面，比的是邊緣與拖影，不是逐像素差。
+
+## 2026-12-02 使用者回報「腿上的襪子從上往下看會消失，從下往上看正常」：F 樹上用 CrowdAPNG 的卡**沒有重現**（F 組，f-yvonne）
+
+- **來由**：使用者在讀卡器裡看到這個症狀，附了兩張截圖。E 組查到的成因類別是 `o_panst_00_a`、recipe=3，走 `ForgeAlphaTranslucent`，和 F 的 main_alpha 深度 pass 修的是同一類。E 的樹上沒有這個修正，所以 E 只能寫「類別吻合，沒有驗證修好」。使用者手上那張卡我們沒有。
+- **量法**：在讀卡器裡開卡，切原作預設燈光，用讀卡器自己的 pause 停住動作（`preview_ticking=false`），然後每個機位依序拍：
+  - 深度 pass 開，拍一次；
+  - 再拍一次當雜訊底線；
+  - `ok.ForgeAlphaDepth 0` 關掉後拍原尺寸圖。
+  - 腳本是 scratchpad 的 `socks_view.ps1` 與 `socks_dist.ps1`，用重建後的 `ok-game-mcp call`。
+  - **讀卡器 `camera` 的 pitch 正值是從上往下看，負值是從下往上看**。第一輪的檔名標反了：`socks_view\*_above_*` 實際是從下往上（看得到鞋底），`*_below_*` 才是從上往下。
+- **挑的卡**：`alpha100_soft.csv` 裡腿部衣物有深度 pass 的部件：
+  - C055 `o_thihisocks`、C005 `socks`；
+  - C045、C051、C052、C034、C027、C056 的 `o_panst_00_a`；
+  - 吊帶 C021、C018、C075；連身褲襪 C001。
+  - 實拍了 C055、C005、C045、C027，C056 做正控。
+- **正控**（都過）：
+  - **C056**：正面、從上（pitch 40）、從下，深度 pass 開關各差 36,142、480,317、67,201 px，雜訊都是 0。關掉時裙子層層透出底下，開著時正確。證明開關碰到的是深度 pass，而且截圖拍得到它。圖：`F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_view2\C056_top40_d0.png`、`C056_top40_d1.png`。
+  - **藏部件**：`ok.Debug.HideParts <部件名>`，部件名從 log 的 `OK blended part=` 查。藏 C055 的 `o_thihisocks`：正面 1,982 px、從上 744 px、從下 6,948 px，證明藏部件確實作用。
+- **結果：四張卡都沒有「從上往下看襪子消失」**。
+  - **C005**：深紫過膝襪。從上 40°、60° 都完整（`socks_view2\C005_top40_d1.png`、`socks_view\C005_below_d1.png`）。深度 pass 開關在所有機位都差 0：它的襪子不是混合部件，深度 pass 沒碰到它。
+  - **C027**：白底黑網褲襪。從上完整（`socks_view2\C027_top40_d1.png`），開關差 0。
+  - **C045**：灰色短襪從上完整。藏 `o_panst_00_a` 從上差 2,986 px。（**更正（同日）**：原本還寫了「正面與從下都差 0」，那兩個數字作廢。`ok.Debug.HideParts` 不帶參數只會讀出值，不會清掉，所以那兩張「基準圖」拍的時候部件已經藏著了，見下一條。「這個部件是尾巴」只剩之前那條紀錄可依據。）
+  - **C055**：`o_thihisocks` 只是大腿上的那條束帶，藏起來只有一小塊變化，不是包住腿的襪子。另有 `o_thihisocks_thigh_L`，log 寫 `copy body material`：是複製身體材質的皮膚層。（**更正（同日）**：原本寫「藏起來正面、從下都差 0」，作廢，原因同 C045，基準圖拍的時候它已經藏著了。「束帶」的判斷依據是第一次藏 `o_thihisocks`、從上差 744 px 那張，那張有效。）
+    - 從上 60°、距離 230～350 時，大腿與膝蓋上有粉紅的斑駁顆粒。深度 pass 開關一樣（`socks_view\C055_top60_thighs_on_off.png`，左開右關）。
+    - 距離 150 拍到上臂同樣的顆粒，那裡沒有襪子，所以這是**皮膚自己的明暗顆粒，不是襪子消失**，不能當成重現。
+- **結論**：在 F 樹上，這幾張卡複現不出使用者的症狀，**不能說「已經修好了」**。
+- **還缺什麼才能重現**：
+  - **卡**：淺色（白、膚色）、包住整條腿的襪子或褲襪（`o_panst*` 或 `o_socks*`），畫在裸腿上，材質走 `ForgeAlphaTranslucent`。101 張 CrowdAPNG 裡，有深度 pass 的腿部衣物不是深色就是網襪，或者根本不是襪子（束帶、尾巴）。最好的辦法是向使用者要那張卡，或者至少要卡名、服裝號與部件名。
+  - **角度**：使用者的截圖是從上往下。我們用的是讀卡器 `camera` pitch 40、60、65；使用者的鏡頭距離與 FOV 未知。
+  - **另一個要先確認的條件**：深度 pass 只給「混合」部件，也就是同一個部件同時有 alpha 255 與 <255 的像素（`_OKNativeAlphaDepth`）。使用者那雙襪子如果整件都是 <255，或整件 255，深度 pass 就不會掛上；那樣即使在 F 樹上也不會被這個修正修到。拿到卡之後，先看 log 有沒有 `OK main_alpha depth pass part=<n> <襪子部件名>` 那一行。
+- **所有圖**：
+  - `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_view\`（第一輪，標籤反了，見上）
+  - `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_view2\`（近拍）
+  - `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_view3\`（距離）
+  - `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_view4\`（藏部件正控）
+
+## 2026-12-02 承上：照使用者的原圖用 Alice（粉紅緊身衣＋白色中筒襪）重現，F 樹上**仍然沒有重現**；襪子不是透明部件，深度 pass 碰不到它（F 組，f-yvonne）
+
+- **使用者的原圖**（協調者轉來）：
+  - `C:\Users\Damody\AppData\Local\Temp\claude\57e1b8d39d9ee9b0\262decb8-65df-4201-878f-32b8780aa4ad\images\20.png`：從下往上，襪子正常。
+  - `...\images\19.webp`：全身、稍微從上，小腿整片變回粉紅。
+  - 角色就是街區女主角 Alice，卡在 `F:\OpenKoikatsu\Content\CharacterCards\StreetHeroines\alice.png`（本機，不進版控）。
+- **先確認前提（最要緊）**：Alice 開卡時 log 的相關行（`F:\OpenKoikatsu\Saved\Logs\CardReader\20261202-170441-1b571abd.log`）：
+  - `OK main_alpha depth pass part=79 o_body_allbodytights_top_a`：深度 pass 只掛在**緊身衣上半身**。
+  - `OK blended part=o_panst_00_a shader=Shader Forge/main_alpha queue=3000 zwrite=0`：`o_panst_00_a` 是**緊身衣的腿**（正控：藏它，腿上的粉紅整片不見，白襪還在）。它是透明部件，但不是混合部件，**沒有深度 pass**。
+  - 白襪是 `o_socks_threequater01`，`shader=2`，**不在透明部件清單裡**（不透明，寫深度）。
+  - **所以這個組合不是 F 修的那一類。** E 組寫的「`o_panst_00_a` recipe=3 走 ForgeAlphaTranslucent，類別吻合」前提要更正：`o_panst_00_a` 確實是 ForgeAlphaTranslucent，但它是**畫到襪子上的那一層（緊身衣的腿）**，不是襪子；而且它不是混合部件，深度 pass 本來就不會掛上。
+  - 深度 pass 開關在 Alice 所有機位都差 0（雜訊 0；log 寫 `ok.ForgeAlphaDepth 0: 2 part overlays switched`，開關有切到）。
+- **重現嘗試**（讀卡器、原作燈光、pause 凍結；腳本是 scratchpad 的 `socks_alice.ps1`、`socks_pose.ps1`）：
+  1. 服裝 0、穿鞋、T-pose：正面、小腿從上 40°／60°、平視、從下 20°，襪子都在。
+  2. 鞋子脫掉（`reader_call action clothing`，`clothing_states` 第 7、8 欄為 3），T-pose：同樣都在。
+  3. 光腳，加上站姿（`control.GameClipCombo` = `Demo：站立 01`，雙手放下，接近使用者的姿勢），正面、正面稍上 15°、小腿從上 40°／60°、平視、從下 20°：襪子都在。藏 `o_panst_00_a` 各機位差 49,640～420,389 px，正控有效。
+  - 圖：`F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_alice\`、`socks_alice_bare\`、`socks_alice_pose2\`。
+    - `socks_alice_pose\` 作廢：腳本存成沒有 BOM 的 UTF-8，PowerShell 5.1 讀成亂碼，燈光與動作的中文選項都送錯了（工具回 `Value absent from choices`、結束碼非 0，所以有被擋下來）。
+    - `socks_alice_bare\` 第一個機位之後的「藏」對照也作廢，原因見下一點。
+- **結論**：在 F 樹上，Alice 從任何角度都沒有「襪子被緊身衣蓋掉」。可能的機制是：透明、不寫深度的緊身衣腿畫在不透明的襪子之後，凡是緊身衣表面在襪子前面的地方，粉紅就會蓋上去。這取決於網格貼得多近、姿勢與體型。F 的深度 pass（掛在混合部件上）對這件事**不會有作用**，所以不能把這個 bug 算成 F 修好的。
+- **請 E 組在自己的樹上查**（使用者用的應該是 E 的讀卡器）：開 Alice，看 log 裡 `o_socks_threequater01` 有沒有出現在 `OK blended part=`（E 樹上襪子是不是被當成透明的），以及 `o_panst_00_a` 的 queue、zwrite。只要兩邊有一點不同，就是 E 的差異造成的。
+- **另一個坑（量測工具）**：`ok.Debug.HideParts` 不帶參數只會印出目前的值，**不會清掉**。要清就給一個不存在的名字，例如 `ok.Debug.HideParts none_`。
+  - 這次第一輪「藏部件」之後的「基準圖」其實都還藏著部件，上一條 C045 正面／從下的 0 px 因此作廢（已在上一條更正）。
+  - 下次用 HideParts 做正控，先確認基準圖裡那個部件確實看得到。
+
+## 2026-12-02 承上：Alice 每套服裝逐套轉鏡頭；只有「緊身衣＋白襪」那套，在 F 讀卡器**只重現到腳趾**；原作沒有「襪子蓋住就藏 panst」的邏輯（F 組，f-yvonne）
+
+- **① 兩張原圖是不是同一套**：讀卡器逐套載入 Alice 的 7 套服裝。每套都光腳、站姿 `Demo：站立 01`、pause，只轉鏡頭：全身正面、小腿平視、從上 40／60／65。腳本是 scratchpad 的 `socks_outfits.ps1`。
+  - 總表：`F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_alice_outfits\sheet.png`（一列一套）。
+  - 有襪子的：
+    - 服裝 0：粉紅緊身衣 `o_panst_00_a`＋白色中筒襪 `o_socks_threequater01`；
+    - 服裝 2：`o_socks_lowcrew01`；服裝 3：`o_socks_high01`；服裝 6：`o_socks_ankle`（後三套都是直接穿在光腿上）。
+  - **使用者的兩張圖大腿上都印著 SUPER，都是服裝 0**。上半身不同（19 穿著紅外套、20 只看得到紅袖）比較像同一套裡上衣的穿著狀態不同，不是換了服裝。不過兩張的姿勢與鏡頭也不同，仍然不是嚴格的同條件對照。
+  - **同一套（服裝 0）只轉鏡頭**：
+    - 小腿從平視到從上 65° 一直都是白襪，沒有出現使用者 19 那種整段小腿變粉紅。
+    - **腳趾上有粉紅碎塊**，平視、從上 40、從上 60、從上 65 都有（`socks_alice_outfits\o0_feet.png`）。
+  - 腳趾的正控（`socks_alice_feet\feet_sheet.png`）：
+    - 平視時藏起緊身衣的腿 `o_panst_00_a`，腳趾上的粉紅就**不見了**。所以那些粉紅就是緊身衣的腳從襪子裡穿出來。
+    - 各機位深度 pass 開關都差 0，雜訊 0。
+  - **結論**：這套服裝在 F 讀卡器裡，症狀只出現在腳趾，而且是緊身衣的腿蓋到襪子上，和深度 pass 無關。使用者看到的是整段小腿，在 F 上重現不出這麼大的範圍。差異可能來自 E 的樹（那邊緊身衣腿或襪子的材質決定不同），或使用者的姿勢、鏡頭。
+- **② 原作怎麼處理「襪子穿在 panst 外面」**（`D:\KoikatuSunshinezz\kks_decomp\Assembly-CSharp\ChaControl.cs`）：
+  - **原作沒有「穿了襪子就藏 panst 小腿段」的邏輯**：
+    - `UpdateVisible`（約 1516～1544 行）裡，panst 只看 `clothesState[5]`（0 顯示、1 半脫的 `S_PANST_NUGE`、2／3 隱藏），socks 只看 `clothesState[6]`，兩者互不影響。
+    - `DrawOption`（1610 行）只切各件自己的 `objOpt01/02`（服裝自己的隱藏選項）。
+    - `ChangeClothesPanstNoAsync`（6682 行）只有 panst id 11 會把 queue 固定成 3040。
+  - 所以原作靠的是 **render queue＋深度**。原作探針（`Tools/GamePoseProbe/run_card_sweep.lua`；卡 `D:\KoikatuSunshinezz\UserData\chara\female\Alice_keiyuu.png`；**這套是原作的 coord 4**，我們 OK 卡的服裝 0）量到的材質（`F:\OpenKoikatsu\Saved\Tests\AliceSocks1202c4\Card0.json.material-props.tsv`）：
+    - 緊身衣 `bodytights_bot_a`／`bodytights_top_a`：`cf_m_bodytights_04`，shader **`xukmi/MainAlphaPlusTess`、queue 3040**（Material Editor 換成 xukmi 的細分曲面 shader）。
+    - 白襪 `o_socks_threequater01`：**`xukmi/MainOpaquePlusTess`、queue 2450**（不透明）。
+    - 所以原作也是不透明的襪子先畫、透明的緊身衣後畫，順序和我們一樣。
+  - **和我們不同的地方**：我們把緊身衣腿畫成 `o_panst_00_a`、`Shader Forge/main_alpha`、queue 3000，**沒有用 xukmi 的細分曲面 shader**。細分曲面 shader 會讓表面變平滑並位移，緊身衣腿和襪子哪一面在前面可能因此不同，這是下一個要查的方向，尚未驗證。
+  - 原作探針的鏡頭（`AliceSocks1202c4\Card0.json.shot-legs-front.graded.png`、`shot-legs-oblique.graded.png`，平視與從上 55°）**穿著鞋**，襪子正常，腳被鞋蓋住，沒辦法和我們光腳的腳趾對照。要對照得讓探針能脫鞋（還沒有這個選項）。
+- **還沒做**：
+  - E 樹上同兩行 log 的對照（協調者安排）。
+  - 光腳的原作對照（探針要加脫鞋）。
+  - xukmi `MainAlphaPlusTess` 的細分曲面／位移對緊身衣腿位置的影響。
+
+## 2026-12-02 承上：原作光腳對照做出來了：**原作光腳的腳趾沒有粉紅，我們有**，差別在我們這邊（F 組，f-yvonne）
+
+- **原作探針新增兩個選項**（`Tools/GamePoseProbe/CardSweep.cs`、`run_card_sweep.lua`）：
+  - `--barefoot`：`OK_PROBE_BAREFOOT=1`，`SetClothesState(7,3)` 與 `(8,3)`，和讀卡器的脫鞋相同。
+  - `--feet`：`OK_PROBE_FEET=1`，腳部透視特寫，平視與從上 40／55／65°，產生 `.shot-feet-<角度>.graded.png`。
+  - 原本的 `--legs` 改成共用同一個透視拍攝函式，輸出不變。
+- **同一個狀態**：Alice（原作卡 `D:\KoikatuSunshinezz\UserData\chara\female\Alice_keiyuu.png` 的 coord 4＝我們 OK 卡的服裝 0）、光腳、T-pose（原作探針與讀卡器開卡的預設姿勢）。
+- **原作**：`F:\OpenKoikatsu\Saved\Tests\AliceBare1202c4\Card0.json.shot-feet-0.graded.png`、`-40`、`-55`、`-65`：白襪整雙乾淨，**腳趾沒有任何粉紅**。
+- **我們**：`F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_alice_feet_tpose\feet_sheet.png`（腳趾平視；`alice_feet_level_d1.png`、`alice_feet_level_hide.png`）：
+  - 腳趾上有粉紅碎塊。
+  - 藏起緊身衣的腿 `o_panst_00_a` 就消失（平視差 4,564 px）。
+  - 深度 pass 開關差 0、雜訊 0。
+  - 站姿也一樣（上一條的 `socks_alice_feet\`）。
+- **結論**：緊身衣的腳穿出白襪是**我們的問題**，原作同樣狀態下不會。深度 pass 和它無關。
+- **下一個嫌疑**（上一條寫的「還沒驗證」）：原作的緊身衣是 `xukmi/MainAlphaPlusTess`（細分曲面，queue 3040），我們用的是 `main_alpha`（queue 3000），沒有細分曲面。
+  - 下一步只驗一件事：位移會不會改變緊身衣腳與襪子哪一面在前。不要整套移植 shader。
+  - 使用者那種整段小腿變粉紅，在 F 上仍然重現不出來，等 E 樹的對照。
+- **原作圖的限制**：探針的 `--feet` 與讀卡器的鏡頭不是同一台（探針 FOV 30、拍腳部、瞄準點在身高 5% 處；讀卡器是它自己的 orbit 相機），所以這裡比的是「腳趾有沒有粉紅」，不是逐像素對照。
+
+## 2026-12-02 承上：腳趾的粉紅是**我們沒套 xukmi 細分曲面 shader 的常數位移**；形變已排除，原作把位移關掉就出現一樣的粉紅（F 組，f-yvonne）
+
+- **第 1 步：先排除我們自己加的形變**。腳本 scratchpad 的 `socks_deform.ps1`；圖在 `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_alice_deform2\stages.png`。
+  - 條件：Alice 服裝 0、光腳、T-pose、pause。以讀卡器的 `reset` 把全部 1928 個 `bone.*`（ABMX）與 44 個 `shape.body.*`（身形滑桿）重設為預設值，再 `apply`。
+  - 腳趾平視的粉紅像素（在一個固定框內數）：
+
+    | 階段 | 粉紅像素 |
+    |---|---|
+    | 開卡原樣 | 3,845 |
+    | 只重設 ABMX | 3,867 |
+    | ABMX 加身形都重設 | 4,173 |
+    | 重開卡、只重設身形 | 4,173 |
+
+  - 每個階段藏起 `o_panst_00_a`，粉紅都歸零（正控有效）。重設確實生效：腳和腿的形狀都變了。
+  - **結論：形變（ABMX、身形滑桿）排除。** shape keys 與蒙皮沒有單獨的開關，這次沒分開驗。
+  - 第一次跑作廢（`socks_alice_deform\`）：開卡超過 120 s，讀卡器還在載入時腳本就拿鍵與重設，鍵數是 0，等於什麼都沒重設。等待已改成最多 400 s，鍵數為 0 時直接報錯中止。
+- **第 2 步：只驗「位移會不會改變哪一面在前」**。
+  - xukmi 原始碼（https://github.com/xukmi/KKShadersPlus：`Shaders/KKPDisplace.cginc`、`Shaders/Item/KKPItemTess.cginc`、`MainAlphaPlusTess.shader`／`MainOpaquePlusTess.shader`）：
+    - `_DisplaceTex` 預設是 `"gray"`。
+    - 位移值的算法：
+      - 取樣值先做 `pow(r, 0.4545)`；
+      - 減 0.5，乘 2，再乘 alpha；
+      - 加上 `_DisplaceFull`；
+      - 最後 `vertex.xyz += displace * v.normal * _DisplaceMultiplier * 0.01`（物件空間，沿法線）。
+    - `_TessSmooth` 為 0 時不做 Phong 平滑。
+  - 原作材質（`F:\OpenKoikatsu\Saved\Tests\AliceSocks1202c4\Card0.json.material-props.tsv`）：
+    - 兩件的 `_DisplaceTex` 都是 null（灰）、`_TessSmooth` 0、`_DisplaceFull` 1。
+    - `_DisplaceMultiplier`：白襪 0.05，緊身衣腿 0.02。
+    - 灰色取樣在線性色彩空間約 0.214，`pow` 後是 0.5，置中後為 0。所以位移只剩 `_DisplaceFull` 那一項：**白襪沿法線外推 0.0005 單位，緊身衣腿 0.0002**，白襪比緊身衣多推出 0.0003。兩層幾何幾乎重合的地方（腳趾），就靠這點差決定誰在前面。
+  - **原作驗證**：探針新增 `--set-float '<renderer 正則>|<屬性>|<值>;...'`（`OK_PROBE_SET_FLOAT`），在寫出任何東西之前改材質的 float，並把改了什麼記到 `.set-float.tsv`。
+    - 只把白襪與緊身衣腿的 `_DisplaceFull` 從 1 改成 0，其餘和乾淨的那次（`AliceBare1202c4`）完全相同。
+    - 結果：`F:\OpenKoikatsu\Saved\Tests\AliceBareDisp0c4\Card0.json.shot-feet-0.graded.png`，**原作的腳趾出現和我們一樣的粉紅碎塊**。
+    - 對照組：同條件、預設值，`F:\OpenKoikatsu\Saved\Tests\AliceBare1202c4\Card0.json.shot-feet-0.graded.png`，乾淨。
+  - **結論**：腳趾的粉紅是我們沒有做 xukmi Tess shader 的常數位移（`_DisplaceFull × _DisplaceMultiplier × 0.01`，沿法線）造成的。不是深度 pass、不是排序、也不是形變。
+- **修法方向（還沒做）**：對換成 xukmi `*PlusTess` 的材質，在網格上沿法線加上 `(_DisplaceFull + 貼圖項) × _DisplaceMultiplier × 0.01`（物件空間）。
+  - 只要這一項，不必移植細分曲面。
+  - `_DisplaceTex` 有貼圖時才需要貼圖項。
+  - 修完要用同一套對照驗收：Alice 服裝 0、光腳、T-pose，讀卡器的腳趾 vs `AliceBare1202c4`。
+- **不要做的**：原作沒有「穿了襪子就藏緊身衣小腿段」的邏輯（`ChaControl.cs` 裡 panst 只看 `clothesState[5]`、socks 只看 `[6]`），靠的是 queue、深度，加上這個位移。**不要加「穿襪就藏 panst」的補丁**：原作不是這樣做的，而且會在別的組合上弄壞東西。
+- **還沒解釋的**：使用者截圖 19 那種**整段小腿**變粉紅，F 上仍然重現不出來，只重現到腳趾。位移只有 0.0003 單位，能不能解釋整段小腿，要等 E 樹的對照（協調者安排）或使用者的姿勢與鏡頭。**別以為腳趾就是全部。**
+
+## 2026-12-02 承上：修了 xukmi `*PlusTess` 的常數位移；**腳趾這一類已修，整段小腿的那一例仍未重現**（F 組，f-yvonne）
+
+> **影響所有既有 OK 卡的預設**：這次之前轉的 OK 卡，卡裡沒有 `me-shader-loads` 的答案，一律當作「遊戲有把材質換成 xukmi `*PlusTess`」，所以會套位移。理由是 xukmi Vanilla+ 在共用 mod 清單裡，每個基礎庫都有。如果哪棵樹的遊戲其實載不起 Vanilla+，舊卡在那裡會多推一次位移；重轉卡就會錄進正確答案。要關掉：`OK_TESS_DISPLACE=0`。
+
+- **修法**：`push_meshes` 套完 ME shader 與 float 之後，對換成 xukmi `*PlusTess` 的材質，整個網格沿法線外推 `_DisplaceFull × _DisplaceMultiplier × 0.01`（`accessories.rs` 的 `me_tess_displacement`、`displace_along_normals`）。
+  - 沒有移植細分曲面。
+  - 有 `_DisplaceTex` 貼圖時，只套常數那一項，並印一行說貼圖項沒套。
+- **做錯一次（判斷「遊戲有沒有換 shader」用錯了函式）**：
+  - 第一版用 `me_shader_registered`。它回答的是「**我們**畫不畫得出這個 shader」，xukmi 除了 MainItemPlus 一律回 false，所以位移一次都沒套上。讀卡器四個機位都和改前一樣。
+  - 第二版直接讀 mods 樹的 ME manifest。**OK 卡打不開**：`the OK card has 1 unanswered question(s) ... GAMEFS read_dir mods`。OK 卡開卡不讀 mods 樹，新問題卡裡沒有答案。
+  - 定版照 KKUTS 的做法，問題叫 `me-shader-loads`：
+    - 轉卡時用 `okstrict::scanning` 問樹，並錄進卡內；
+    - 卡裡有答案就用卡的；
+    - **這之前轉的 OK 卡沒有這個答案，一律當作「遊戲有換」**。這類 shader 是 xukmi Vanilla+，在共用 mod 清單裡（`mods/sideloader modpack - exclusive kks/xukmi/`），每個基礎庫都有。
+- **沒有 log 可看**：`push_meshes` 的 `eprintln` 不會轉進讀卡器的 UE log。CLI 看得到（`ok-extract <遊戲> <輸出> <卡>`，stderr 有 `xukmi tess displacement` 行），讀卡器只能看圖。
+- **驗收（同一套對照）**：Alice 服裝 0、光腳、T-pose、pause，四個機位。腳本是 scratchpad 的 `socks_feet.ps1 -Clip ''`。
+  - 改前：`F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_alice_feet_tpose\`
+  - 改後：`F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_alice_feet_tpose_fixed\`
+  - 腳趾粉紅像素：
+
+    | 機位 | 改前 | 改後 |
+    |---|---|---|
+    | 平視 | 3,843 | **0** |
+    | 由下往上 15° | 231 | **0** |
+
+  - 正控（藏 `o_panst_00_a`）：
+    - 改前，藏與不藏差 4,565／548 px；
+    - 改後差 **0**，也就是不藏也和藏起來一樣乾淨。
+  - 由上往下 40°／65° 兩張的取景只到膝蓋，看不到腳趾，改前改後相同。
+- **101 張卡回歸**（CrowdAPNG `C000`～`C099` 與 `nun_angel`，只比 3D 視窗）：
+  - 開卡、原作燈光、全身機位、pause，拍 d1／d1b。
+  - 同一版建置用 `OK_TESS_DISPLACE=0` 關掉位移，再拍一次對照。跨 session 比會混進眨眼與其他提交的變化，所以**只有同版開／關的差才算這次的改動**。
+  - 圖在 `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\tess_reg\`（`on\`、`off\`、`crops\`）。
+  - **變好**：
+    - C063、C064：`Hsin_hair` 毛球髮飾（`Fur`，`_DisplaceFull` 0.5 × `_DisplaceMultiplier` 1.5，外推 0.0075，帶 `_DisplaceTex` 貼圖）。
+      - 關：耳根的白毛球幾乎被頭髮蓋住。
+      - 開：毛球外推，露出在頭髮外。
+      - 原作（探針 `Saved\Tests\HsinTess1202\Card0.json.shot-full.graded.png`）耳根是一大團露在外面的白毛。開比關接近原作，但還不一樣：原作是蓬鬆的毛邊，那是貼圖項，沒套。
+      - 對照圖：`crops\C063_original_off_on.png`。
+  - **無關的小變化**：
+    - C001（和 Alice 同一套紅緊身衣＋白襪）：緊身衣、外套袖、襪子的外框外移約 1 px。全身機位看不到腳趾（穿著鞋）。
+    - C070：鞋子緞帶與手上小物件的外框差 1 px。
+    - 都沒有新的破洞、穿插或閃爍。
+  - **沒有可見變化**：C032、C034、C098。卡裡有 `_DisplaceFull`，但服裝 0 全身機位看不出差別（0 px）。
+  - **不是這次的改動**：
+    - C012、C018、C039、C046、C047、C049、C060、C097：開／關差在眼睛那一小框，是兩次開卡時眨眼停在不同位置（C097 一張睜眼、一張半閉）。這幾張卡沒有 PlusTess 的常數位移，程式碼根本不會碰它們。
+    - C022、C051、C083、C091、C095：和 11-30 的舊圖不同，但開／關完全相同，是這段期間別的提交造成的。
+  - **沒有變壞的卡。**
+- **還沒做的**：
+  - `_DisplaceTex` 的貼圖項（C063／C064 的毛邊）。
+  - **整段小腿變粉紅那一例仍未重現**。這次只修了腳趾這一類。
+
+## 2026-12-02 承上：整段小腿的那一例 F 也重現了；**常數位移修不到它**，跟姿勢、鞋、LOD 都無關，跟鏡頭擺在哪有關（F 組，f-yvonne）
+
+- **起因**：E 組在 E 樹完整重現（`f401dae3c`），俯視 65° 小腿約 76% 粉紅。正控顯示：藏掉緊身衣後露出的是皮膚，再藏 `o_body_a` 襪子才完整出現。
+- **F 重現了**：Alice 服裝 0、原作燈光、pause，鏡頭 focus `(0,-37.18,45)`、distance 230。腳本是 scratchpad 的 `socks_pitch.ps1`，圖在 `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_pitch*\`。
+  - 俯視 65° 時，小腿從膝下到鞋口全是粉紅，白襪只剩鞋口一點。
+  - 正控和 E 一樣：
+    - 藏 `o_panst_00_a`：變成皮膚的淡粉；
+    - 再藏 `o_body_a`：整隻襪子出現（只露出中空的襪口），鞋也一起不見了。這張卡的鞋子 renderer 也叫 `o_body_a`，`HideParts` 照名字藏，所以兩件一起被藏。
+- **常數位移沒有作用**：同一版建置 `OK_TESS_DISPLACE=0` 和預設比，65° 的小腿裁切看不出差別（`socks_pitch\calves_off_on_nopanst_nobody.png`）。外推 0.0003～0.0005 單位，遠不夠讓襪子贏過整段小腿的皮膚。
+- **排除的**：
+  - 姿勢與鞋：T-pose 穿鞋、站姿光腳都一樣（`socks_pitch_tpose_shoes\calves.png`、`socks_pitch_idle_barefoot\calves.png`）。
+  - LOD：`r.ForceLOD 0` 與 `r.SkeletalMeshLODBias -10` 都和預設相同（`socks_lod\lod_compare.png`）。
+- **跟鏡頭擺在哪有關**：
+  - focus 放在腳（z=8）、distance 120 的俯視 40°：襪子到膝下都是完整的（`socks_alice_feet_tpose_fixed\alice_feet_top40_d1.png`）。前幾輪 F「重現不出整段小腿」就是因為鏡頭這樣擺。
+  - focus z=45、distance 230：40°／60°／65° 小腿都被蓋掉。
+  - 平視 0° 兩種擺法襪子都完整。
+- **對準小腿的 pitch 掃描**：同一版建置、同一個鏡頭（focus z=25、distance 230、站姿穿鞋、pause），`OK_TESS_DISPLACE=0`（關）與預設（開）各跑一次。
+  - 每個俯角各框一個膝下到鞋口的矩形。框裡包含膝下到襪口那段，原作也看得到緊身衣，所以平視不會是 0%。
+  - 數「明顯偏紅」對「接近純白」的像素。圖在 `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_calf_scan\`。
+
+    | 俯角 | 關 | 開 |
+    |---|---|---|
+    | 仰視 −30° | 22.1% | 21.6% |
+    | 平視 0° | 53.1% | 52.9% |
+    | 俯視 40° | 64.9% | 65.1% |
+    | 俯視 60° | 76.7% | 77.2% |
+    | 俯視 65° | 79.2% | 79.7% |
+    | 65°，藏 `o_panst_00_a` | 25.5% | 25.7% |
+    | 65°，再藏 `o_body_a` | 0.0% | 0.0% |
+
+  - 結論：
+    - 關的那一側重現了 E 的曲線，俯視越陡越粉紅。
+    - **開的那一側沒有掉下來**，每個角度和關相差不到 0.5 個百分點。
+    - 兩個正控都有效：藏緊身衣後剩皮膚的淡粉；再藏身體就沒有粉紅。
+    - **使用者這一條沒有被 `819916ee7` 修好**，那一刀只修了腳趾。
+- **重現配方**（讓後面的人一次擺對）：讀卡器 Alice 服裝 0，原作燈光，`reader_call camera` 設 `focus (0,-37.18,25)`、`distance 230`、`pitch 65`、`yaw 0`。腳本是 scratchpad 的 `socks_pitch.ps1 -FocusZ 25 -Dist 230`。focus 放在腳（z=8）、distance 120 的那種擺法看不到。
+- （以下「還沒查的」那段之後又查了，見下一條。）
+- **還沒查的**：誰讓不透明的皮膚在這種鏡頭下贏過襪子的深度測試（幾 cm 的量級，不是 0.0003）。候選是材質上隨視角或距離變化的深度偏移：例如 `KKPreviewActor.cpp` `MakePartMaterial` 的 `bPdo` 會加 `PixelDepthOffset` 1.0，讀卡器實際走的是 `KKRuntimeMaterial`，有沒有類似的還沒看。**這是猜測，沒驗。**
+## 2026-12-02 承上：PDO 假說不成立；「整段小腿」大半是陡鏡頭下膝蓋本來就擋住，和原作同機位對照後只剩較小的差（F 組，f-yvonne）
+
+- **PDO 不在讀卡器的路徑上**：
+  - 讀卡器用的共用材質是 `KKRuntimeSharedMaterial`。父材質在 `Content/IndependentResources/RuntimeMaterials/StreetDisplay27/`，280 個 `.uasset` **都沒有 `PixelDepthOffset`**。
+    - `MaterialExpressionPixelDepth` 只是讀深度，不是偏移。
+    - 只有 `_Outline`（描邊殼）與 `_Flat`（臉部壓平）有 WorldPositionOffset。
+  - `KKPreviewActor.cpp` 的 `bPdo` 只在舊的 `MakePartMaterial` 預覽路徑。
+- **描邊殼排除，開關有正控**：同一鏡頭 `ok.Debug.Outline 0`。
+  - 黑色像素 5,126 → 1,509：開關確實在跑的路徑上。
+  - 小腿框的粉紅 79.2% → 76.7%：幾乎沒變。
+  - 切回 1 後，數字回到 79.2%／5,124。
+- **距離排除**：同一個 65°，distance 230／320／400 都一樣蓋住。`socks_probe\distance_sheet.png`
+- **靜態幾何沒問題**：CLI 輸出的網格（`ok-extract <遊戲> <輸出> alice.png`）在小腿段：
+  - 襪子頂點在身體外約 1 mm（+0.0009～0.0011），在緊身衣外約 0.5 mm。
+  - 在襪子三角形上密集取樣：5～8% 的點在身體內，最深 1.8 mm。
+  - 腳本是 scratchpad 的 `sock_gap.lua`、`sock_sag.lua`。這種量級解釋不了整段小腿被蓋住。
+- **關鍵：正控「再藏 `o_body_a`」分不出原因**：
+  - 從那個陡角度往下看，膝蓋和大腿本來就擋住一大段小腿。`o_body_a` 是身體，這張卡的鞋子 renderer 也叫這個名字。藏掉它就連膝蓋和大腿一起拿掉了，襪子當然整隻露出來。
+  - 「藏了就出現」證明不了是錯誤的深度遮擋。
+- **原作同機位對照**：
+  - 探針新增 `--legs-pitches` 與 `--legs-target`（`OK_PROBE_LEGS_PITCHES`、`OK_PROBE_LEGS_TARGET_Y`）。原作鏡頭放到讀卡器那個位置：瞄準 0.146 身高（約 25 cm），距離 2.30 m（span 0.72），俯角 −30/0/40/60/65。
+  - 原作：`F:\OpenKoikatsu\Saved\Tests\AliceFar1202c4\Card0.json.shot-legs-*.graded.png`
+  - 讀卡器：`F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_tpose_matched\`
+  - 兩邊並排：`socks_tpose_matched\original_vs_ours_sheet.png`
+  - **原作在 60°／65° 也只剩鞋口上方一段白襪**。「俯視整條腿粉紅」大半是鏡頭本身的遮擋，不是 bug。
+- **剩下的差**（還沒坐實）：
+  - 40°～60° 時，膝下到鞋口那段露出的白襪，讀卡器看起來比原作短，粗估約一半。分界線像緊身衣下擺的弧線，原作是襪口的直線。
+  - 但兩邊鏡頭沒對準：讀卡器畫面裡頭很大，像是比原作離得近，focus 的 Y −37.18 不一定是角色中心。所以這個量還不能當結論。
+- **下一步**：先把讀卡器的鏡頭和原作對準（取角色實際位置，或兩邊都用同一個世界座標的相機），再在對準的畫面上用藏件正控分出蓋住襪口的是緊身衣還是身體。`819916ee7` 不受影響。
+
+## 2026-12-02 承上：照使用者那張（光腳、全身入鏡、略俯視）在 F 讀卡器**重現不出來**；FleX 布料也排除（F 組，f-yvonne）
+
+- **使用者的兩張圖**（協調者轉來）：
+  - 19：光腳、站姿、手垂下、全身入鏡、略俯視、深色背景。小腿整段粉紅一路接到裸足，腳踝一帶露出零星米色碎塊，看起來是襪子從緊身衣裡穿出來。
+  - 20：同一雙腿從下往上拍，米色襪子完整。
+  - 19 看得到腳，所以**不是膝蓋擋住**。這一點和陡俯視那條不同。
+- **F 讀卡器照 19 的構圖**：Alice 服裝 0、光腳、站姿（`Demo：站立 01`）、focus z=85、distance 420，俯角 15／25／35。燈光用「原作預設」與讀卡器預設各拍一次。
+  - 結果：**白襪都完整可見**，沒有重現。
+  - 圖在 `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_user19\`。
+- **E 組 40° 那張原圖也一樣**：`E:\OpenKoikatsu\Saved\Reports\sock-repro-20261202\alice-pitch40.png` 襪子清楚，只有膝下那一小段是粉紅。E 量到的 49.6% 大半是膝蓋和緊身衣下擺。
+- **FleX 布料排除**：E 與 F 的讀卡器介面都選著「FleX 布料」（`ok.ClothPx 1`、`ok.ClothSolver 1`）。在會重現陡俯視的鏡頭上，`ok.ClothPx 0`（DynamicBone）與 1 比較，65° 小腿框粉紅 78.6% 對 79.0%，沒有差別。圖在 `socks_cloth\`。
+- **和使用者那張的差別**，都還沒對上：
+  - 深色背景與燈光；
+  - 手垂下的姿勢（我們的站姿片段是手扶臉）；
+  - 使用者用的是哪一版建置或發布包，是不是同一張 `alice.png`；
+  - 有沒有動過身形或衣服的設定。
+- **要使用者提供的**：19 是用哪個程式、哪一版拍的（讀卡器／OK Studio／街區，checkout 還是發布包，日期）；當時的燈光與背景設定；那張卡的檔案。
+  - 有了這些才能在對的環境重現。
+  - 在那之前，不能說使用者那條修好或排除了。
+
+## 2026-12-02 承上：兩邊都改用正交鏡頭對準後，「袜口露出比原作短」大半消失；只剩 55° 一點、在目測誤差邊緣（F 組，f-yvonne）
+
+- **為什麼改正交**：讀卡器的預設 focus 是包圍盒中心（`OkFitCaptureRig` 的 BodyCenter），會被往後飄的馬尾帶偏；FOV 的定義也不同（UE 35° 是水平，原作 30° 是垂直）。透視鏡頭的位置很難精確對上。**正交投影只有俯角會影響誰在前面**，兩邊不必對位置和鏡頭。
+- **做法**：
+  - 探針新增 `--legs-ortho`（`OK_PROBE_LEGS_ORTHO`）。原作 T-pose 穿鞋，正交，可見高度 0.6 個身高，俯角 0/15/25/40/55/65。圖在 `F:\OpenKoikatsu\Saved\Tests\AliceOrtho1202c4\`。
+  - 讀卡器用 `reader_call camera` 的 `projection: orthographic`、`ortho_width 164`，同樣的俯角與姿勢。圖在 `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_ortho\`。
+  - 並排：`socks_ortho\original_vs_ours_ortho.png`、`zoom_0_40.png`、`zoom_40_55_65.png`。
+- **量法**：用同一個鞋模型當比例尺，算「露出的白襪長度 ÷ 鞋子正面高度」。目測像素，誤差不小。
+
+  | 俯角 | 原作 | 讀卡器 |
+  |---|---|---|
+  | 0° | 0.97 | 0.90 |
+  | 40° | 0.47 | 0.45 |
+  | 55° | 0.31 | 0.19 |
+  | 65° | 0.21 | 約 0.21～0.25 |
+
+- **結論**：
+  - 上一輪「40～60° 讀卡器露出的襪口比原作短約一半」大半是透視鏡頭沒對準造成的。對準後 0°／40°／65° 兩邊相近。
+  - 只有 55° 讀卡器較短，但量級在目測誤差附近，還不能當成缺陷。
+  - 襪口分界線兩邊都是同樣的弧線（緊身衣下擺蓋在襪口上），原作也一樣。
+- **使用者那張 19 仍未重現**。要在對的環境重現，還是需要使用者提供拍那張的程式、版本、燈光背景設定與卡檔。
+
+## 2026-12-02 使用者回報的「襪子從上往下看會消失」：**待資訊，暫停**（狀態：既不能算修好，也不能算排除）（F 組，f-yvonne）
+
+- **已做完、不靠使用者的部分**：
+  - 腳趾那一類已修（`819916ee7`）。
+  - 陡俯視時小腿看不到襪子，是膝蓋和大腿本來就擋住，原作同機位也一樣（`7d4d4b63b`）。
+  - 正交鏡頭對準原作後，袜口露出的長度兩邊相近，「比原作短約一半」是鏡頭沒對準（`7acad09d7`）。
+  - 照使用者 19 的構圖（光腳、全身、略俯視），F 與 E 都重現不出（`63ba9dd2b`）。
+- **兩張圖本身的疑點**（協調者觀察）：
+  - 19 左邊的高度尺有「150 cm／100 cm／50 cm」文字標註，背景是帶淡色面板的深灰。
+  - 20 的高度尺只有刻度沒有文字，背景是純黑。
+  - **兩張很可能不是同一個畫面拍的**（不同 UI set、不同程式，或其中一張是 1 對 1）。
+  - 19 上半身穿紅外套，20 是粉紅緊身衣配紅袖子。如果服裝 0 的上衣就是那件外套，20 可能是脫衣狀態，不是另一套服裝。
+- **要問使用者的**（可以直接貼給他）：
+  1. 19 和 20 是不是在同一個程式、同一個畫面、同一套衣服下，只轉了鏡頭拍的？如果不是，各是在哪裡拍的？
+  2. 用的是哪個程式：讀卡器、OK Studio、街區，還是 1 對 1？
+  3. 是 checkout（C／E／F 哪一棵）還是發布包？哪一版或哪一天建置的？
+  4. 拍的日期。
+  5. 當時的燈光與背景設定：19 的深灰面板背景是哪個設定？
+  6. 那張卡的檔案（是不是 `Content/CharacterCards/StreetHeroines/alice.png`，或別的檔案）。
+  7. 有沒有動過身形滑桿、衣服設定（穿脫狀態、Material Editor），或物理（FleX／PhysX／DynamicBone）？
+- 拿到回答之前，這一條暫停，不再用猜的條件重現。

@@ -23,7 +23,7 @@ bool MakeRoomForAggregate(){
  Held.Sort([&](int32 X,int32 Y){return FVector::DistSquared(Entries[X]->Transform.GetTranslation(),PlayerPosition)>FVector::DistSquared(Entries[Y]->Transform.GetTranslation(),PlayerPosition);});
  int32 Returned=0;
  for(int32 A:Held){if(Charged+Need<=Limit)break;auto& E=*Entries[A];Charged-=ResidentBankBytes(E.Bank->Get());++Returned;
-  if(auto* G=E.Gpu.Get())G->DestroyComponent();if(auto* G=E.DepthGpu.Get())G->DestroyComponent();if(auto* G=E.ShadowGpu.Get())G->DestroyComponent();if(auto* G=E.FrontGpu.Get())G->SetVisibility(false);
+  if(auto* G=E.Gpu.Get())G->DestroyComponent();if(auto* G=E.DepthGpu.Get())G->DestroyComponent();if(auto* G=E.ShadowGpu.Get())G->DestroyComponent();if(auto* G=E.FrontGpu.Get())G->SetVisibility(false);if(auto* G=E.DepthOrderGpu.Get())G->SetVisibility(false);
   E.Gpu.Reset();E.DepthGpu.Reset();E.ShadowGpu.Reset();RetireProgressiveGpu(E);}
  UE_LOG(LogTemp,Display,TEXT("APNG aggregate bank %llu MB: %d private banks hold %llu MB of %llu MB; %d handed back"),Need>>20,Held.Num()-Returned,Charged>>20,Limit>>20,Returned);
  return true;
@@ -46,7 +46,7 @@ bool InstallProgressiveGpu(FEntry& E){
   // Registration assigns the actual scene primitive identity.
   if(Pass&&DepthPrepassEnabled)DepthIds.Last()=G->GetPrimitiveSceneId();
  }
- {QUICK_SCOPE_CYCLE_COUNTER(STAT_OKCrowd_InstallFrontHair);AttachFrontHair(E,R->ProviderId);}
+ {QUICK_SCOPE_CYCLE_COUNTER(STAT_OKCrowd_InstallFrontHair);AttachFrontHair(E,R->ProviderId);AttachDepthOrder(E,R->ProviderId);}
  TArray<const FMaterialRenderProxy*> SourceMaterials;
  for(const auto& M:E.Materials)if(M->GetMaterial()->GetName()==TEXT("M_IBLAlpha"))SourceMaterials.Add(M->GetRenderProxy());
  ENQUEUE_RENDER_COMMAND(RegisterPrivateLoadingProvider)([R,Scene,Verified=E.Bank,Global=Render,Actors=MoveTemp(Actors),References=MoveTemp(References),Palettes=MoveTemp(Palettes),DepthIds=MoveTemp(DepthIds),SourceMaterials=MoveTemp(SourceMaterials)](FRHICommandListImmediate&)mutable{

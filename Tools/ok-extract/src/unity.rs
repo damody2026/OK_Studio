@@ -2187,6 +2187,54 @@ struct TextureObjectLocation {
     sampling: Option<TextureSampling>,
 }
 
+/// The Unity version of the serialized file holding the named Shader (e.g. "5.6.2f1", "2019.4.9f1"); None when the
+/// bundle has no Shader of that name. Asked only while the tree's MaterialEditor registrations are scanned (its answer
+/// is part of the recorded `me-shader` one), so it is not a library query of its own.
+pub(crate) fn shader_bundle_unity_version(bytes: &[u8], shader_name: &str) -> Option<String> {
+    let bundle = load_bundle_unbounded(bytes.to_vec()).ok()?;
+    let _ = bundle.data_checked();
+    for file in &bundle.files {
+        let Ok(fb) = bundle.extract_file_data(file) else { continue; };
+        let Ok(serialized) = parse_serialized_file(fb) else { continue; };
+        for info in serialized.objects_of_type(48) {
+            let Ok(shader) = serialized.scene_object(info) else { continue; };
+            if shader_runtime_name(&shader) == shader_name { return Some(serialized.unity_version.clone()); }
+        }
+    }
+    None
+}
+
+/// Every Shader the bundle's AssetBundle container names: (container asset path, the Shader's runtime name). Unity's
+/// AssetBundle.Contains/LoadAsset(name) look a name up among these paths, never among the shaders' own names.
+pub(crate) fn shader_bundle_container_shaders(bytes: &[u8]) -> Vec<(String, String)> {
+    use unity_asset_core::UnityValue;
+    let mut out = Vec::new();
+    let Ok(bundle) = load_bundle_unbounded(bytes.to_vec()) else { return out; };
+    let _ = bundle.data_checked();
+    for file in &bundle.files {
+        let Ok(fb) = bundle.extract_file_data(file) else { continue; };
+        let Ok(serialized) = parse_serialized_file(fb) else { continue; };
+        let mut shaders = HashMap::new();
+        for info in serialized.objects_of_type(48) {
+            let Ok(shader) = serialized.scene_object(info) else { continue; };
+            shaders.insert(info.path_id, shader_runtime_name(&shader).to_string());
+        }
+        for info in serialized.objects_of_type(142) {
+            let Ok(object) = serialized.scene_object(info) else { continue; };
+            let Some(container) = object.class.properties().get("m_Container") else { continue; };
+            for row in uv_arr(container) {
+                let pair = match row { UnityValue::Array(a) if a.len() == 2 => Some((&a[0], &a[1])), UnityValue::Object(m) => m.get("first").zip(m.get("second")), _ => None };
+                let Some((asset_name, value)) = pair else { continue; };
+                let (Some(asset_name), Some(asset)) = (asset_name.as_str(), uv_obj(value, "asset")) else { continue; };
+                if uv_obj(asset, "m_FileID").and_then(|v| v.as_i64()).unwrap_or(0) != 0 { continue; }
+                let Some(path) = uv_pptr(asset) else { continue; };
+                if let Some(name) = shaders.get(&path) { out.push((asset_name.to_string(), name.clone())); }
+            }
+        }
+    }
+    out
+}
+
 /// The declaration used by Material.HasProperty for a shader loaded from a
 /// MaterialEditor mod bundle. None means the named Shader was not readable.
 pub fn shader_bundle_declares_property(bytes: &[u8], shader_name: &str, property: &str) -> Option<bool> {
@@ -4334,7 +4382,13 @@ impl ParsedBundle {
         // every clothes state: what the conversion records for it (its garment-state variants skip accessories).
         if all_clothes_states() && clothes_category.is_some() {
             for mesh in meshes.iter_mut() {
-                if let Some((_, chain)) = chains.iter().find(|(id, _)| *id == mesh.path_id) { mark_state_nodes(mesh, chain, clothes_category); }
+                // A mesh drawn from several GameObjects shows while any of them is active: only the state nodes
+                // every one of its chains passes through decide it.
+                let mut own = chains.iter().filter(|(id, _)| *id == mesh.path_id).map(|(_, chain)| chain);
+                let Some(first) = own.next() else { continue };
+                let rest: Vec<&Vec<String>> = own.collect();
+                let common: Vec<String> = first.iter().filter(|name| rest.iter().all(|chain| chain.contains(name))).cloned().collect();
+                mark_state_nodes(mesh, &common, clothes_category);
             }
             return;
         }
@@ -4343,8 +4397,11 @@ impl ParsedBundle {
         note_state_nodes(chains.iter().filter(|(mesh, _)| picked.contains(mesh)).flat_map(|(_, chain)| chain.iter()), clothes_category);
         // A renderer can sit below two state nodes (for example o_bra_b inside
         // n_top_b). Every ancestor must be active, just like activeInHierarchy.
-        let drop: std::collections::HashSet<i64> = chains.iter().filter(|(_, chain)| chain.iter()
-            .any(|name| clothes_state_node_visible(name, &states, clothes_category) == Some(false)))
+        // A mesh drawn from several GameObjects is dropped only when every one of them is hidden (2026-12-01: C034's
+        // pantyhose draws one Mesh under n_panst_a and n_panst_b; the hidden _b chain dropped it, the legs were bare).
+        let hidden = |chain: &Vec<String>| chain.iter().any(|name| clothes_state_node_visible(name, &states, clothes_category) == Some(false));
+        let shown: std::collections::HashSet<i64> = chains.iter().filter(|(_, chain)| !hidden(chain)).map(|(mesh, _)| *mesh).collect();
+        let drop: std::collections::HashSet<i64> = chains.iter().filter(|(mesh, chain)| hidden(chain) && !shown.contains(mesh))
             .map(|(mesh, _)| *mesh).collect();
         if std::env::var("OK_STATEDIAG").is_ok() {
             eprintln!("ok-extract: STATE drop={} picked={}", drop.len(), meshes.len());
@@ -4355,7 +4412,7 @@ impl ParsedBundle {
     }
 
     /// GameObject ancestry (renderer GameObject up to the root) of each mesh.
-    fn clothes_state_chains(&self) -> Vec<(i64, Vec<String>)> {
+    pub(crate) fn clothes_state_chains(&self) -> Vec<(i64, Vec<String>)> {
         if let Some(c) = self.state_chains.borrow().as_ref() { return (**c).clone(); }
         let chains = self.clothes_state_chains_scan();
         *self.state_chains.borrow_mut() = Some(std::rc::Rc::new(chains.clone()));
@@ -4369,7 +4426,9 @@ impl ParsedBundle {
                 let mut go_name: HashMap<i64, String> = HashMap::new();
                 let mut tf_go: HashMap<i64, i64> = HashMap::new();
                 let mut tf_father: HashMap<i64, i64> = HashMap::new();
-                let mut mesh_go: HashMap<i64, i64> = HashMap::new();
+                // Every GameObject drawing the mesh: a garment can draw one Mesh from two state nodes (Earthship Hand
+                // Drawn Pantyhose: o_panst under n_panst_a and n_panst_b), one chain each.
+                let mut mesh_go: HashMap<i64, Vec<i64>> = HashMap::new();
                 for info in &ser.objects {
                     // Only these types are used: skip reading (decompressing, parsing) textures and meshes.
                     if !matches!(info.type_id, 1 | 4 | 33 | 137) { continue; }
@@ -4395,7 +4454,7 @@ impl ParsedBundle {
                                 props.get("m_GameObject").and_then(uv_pptr),
                                 props.get("m_Mesh").and_then(uv_pptr),
                             ) {
-                                mesh_go.insert(m, g);
+                                mesh_go.entry(m).or_default().push(g);
                             }
                         }
                         _ => {}
@@ -4403,7 +4462,7 @@ impl ParsedBundle {
                 }
                 let go_tf: HashMap<i64, i64> =
                     tf_go.iter().map(|(tf, go)| (*go, *tf)).collect();
-                for (mesh, go) in &mesh_go {
+                for (mesh, go) in mesh_go.iter().flat_map(|(mesh, gos)| gos.iter().map(move |go| (mesh, go))) {
                     let mut cur = *go;
                     let mut guard = 0;
                     let mut chain: Vec<String> = Vec::new();

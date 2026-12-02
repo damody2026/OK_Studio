@@ -37,6 +37,8 @@ void ReadLanguage()
 
 // The rules the words come from: the ones already open in this process (the street, the one-on-one), else the reader's
 // own copy of the DLL, so a rules build elsewhere is not blocked by this process holding it.
+FString GRulesError;	// why the rules did not open (empty: they did, or nothing has asked yet)
+FString GRulesDll;	// the DLL that was tried
 bool RulesReady()
 {
 	ReadLanguage();
@@ -44,15 +46,58 @@ bool RulesReady()
 	static TUniquePtr<FOKStreetRules> ReaderRules;static bool bTried=false;
 	if(bTried)return false;
 	bTried=true;
+	GRulesDll=FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()/TEXT("Tools/ok-rules/target/release/ok_rules.dll"));
+	if(!FPlatformMisc::GetEnvironmentVariable(TEXT("OK_RULES_DLL")).IsEmpty())GRulesDll=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_RULES_DLL"));
 	const FString Built=FPaths::ConvertRelativePathToFull(FPaths::ProjectDir()/TEXT("Tools/ok-rules/target/release/ok_rules.dll"));
 	const FString Copy=FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/TEXT("CardReader/rules")/FString::Printf(TEXT("ok_rules_%u.dll"),FPlatformProcess::GetCurrentProcessId()));
 	if(FPlatformMisc::GetEnvironmentVariable(TEXT("OK_RULES_DLL")).IsEmpty()&&FPaths::FileExists(Built)&&IFileManager::Get().Copy(*Copy,*Built)==COPY_OK)
 		FPlatformMisc::SetEnvironmentVar(TEXT("OK_RULES_DLL"),*Copy);
 	ReaderRules=MakeUnique<FOKStreetRules>();FString Error;
-	if(!ReaderRules->Open(Error)){UE_LOG(LogTemp,Warning,TEXT("Card reader text: rules not open, the reader shows text ids: %s"),*Error);ReaderRules.Reset();return false;}
+	if(!ReaderRules->Open(Error))
+	{
+		UE_LOG(LogTemp,Error,TEXT("Card reader text: rules not open, the reader shows text ids: %s"),*Error);
+		GRulesError=Error.IsEmpty()?FString(TEXT("(no reason given)")):Error;
+		ReaderRules.Reset();return false;
+	}
 	OKStreetSetActiveRules(ReaderRules.Get());
 	return true;
 }
+}
+
+// The rules are where every word on the screen comes from, so when they do not open the screen is a wall of ids that
+// looks like an unfinished interface rather than a failed load (2026-11-30: an ok_rules.dll older than a field added
+// to rules/acts.toml). This sentence cannot come from the tables -- they are what failed -- so it is written here, in
+// the three languages the reader has. The screen keeps it in red for as long as the run lasts (UOKReaderScreen).
+FString OKReaderRulesProblem()
+{
+	if(RulesReady()||GRulesError.IsEmpty())return FString();
+	const FString Lang=OKStreetCppText().Lang;
+	const bool bParse=GRulesError.Contains(TEXT("parse error"))||GRulesError.Contains(TEXT("unknown field"))||GRulesError.Contains(TEXT("missing field"))||GRulesError.Contains(TEXT("unknown variant"));
+	const bool bNoDll=!FPaths::FileExists(GRulesDll)||GRulesError.Contains(TEXT("LoadLibrary"))||GRulesError.Contains(TEXT("ok_rules not open"));
+	const TCHAR* Fix=TEXT("cargo build --release -j 8 --manifest-path Tools\\ok-rules\\Cargo.toml");
+	// The reason itself, a few lines of it: the file and line the rules stopped at, and what they could not read.
+	TArray<FString> Lines;GRulesError.ParseIntoArrayLines(Lines);
+	FString Reason;for(int32 I=0;I<Lines.Num()&&I<6;++I)if(!Lines[I].TrimStartAndEnd().IsEmpty())Reason+=TEXT("\n  ")+Lines[I].TrimEnd();
+	FString Head,Why,Do;
+	if(Lang==TEXT("en"))
+	{
+		Head=TEXT("The rules did not load: every word on this screen comes from them, so what you see are text ids, not the interface.");
+		Why=bNoDll?FString::Printf(TEXT("The rules library could not be opened: %s"),*GRulesDll):bParse?TEXT("A rules file has something this ok_rules.dll cannot read -- usually the DLL is older than the rules files."):TEXT("Reason:");
+		Do=FString::Printf(TEXT("Rebuild it from the project folder, then restart the reader:\n  %s"),Fix);
+	}
+	else if(Lang==TEXT("zh-CN"))
+	{
+		Head=TEXT("规则没有载入：画面上的字都从规则来，所以现在看到的是文字 id，不是界面本来的样子。");
+		Why=bNoDll?FString::Printf(TEXT("打不开规则库：%s"),*GRulesDll):bParse?TEXT("有一个规则档里有这份 ok_rules.dll 读不懂的东西，多半是 DLL 比规则档旧。"):TEXT("原因：");
+		Do=FString::Printf(TEXT("在专案资料夹重建后重开读卡器：\n  %s"),Fix);
+	}
+	else
+	{
+		Head=TEXT("規則沒有載入：畫面上的字都從規則來，所以現在看到的是文字 id，不是介面本來的樣子。");
+		Why=bNoDll?FString::Printf(TEXT("打不開規則庫：%s"),*GRulesDll):bParse?TEXT("有一個規則檔裡有這份 ok_rules.dll 讀不懂的東西，多半是 DLL 比規則檔舊。"):TEXT("原因：");
+		Do=FString::Printf(TEXT("在專案資料夾重建後重開讀卡器：\n  %s"),Fix);
+	}
+	return Head+TEXT("\n")+Why+Reason+TEXT("\n")+Do;
 }
 
 const TArray<TPair<FString,FString>>& OKReaderLanguages()

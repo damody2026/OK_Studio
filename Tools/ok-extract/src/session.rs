@@ -989,19 +989,39 @@ impl SessionPart {
                     // A pure function of the two textures and the two switches, decoded for every open of every
                     // outfit before (~0.2–0.3 s a card conversion): kept by content (png_transform_cache).
                     let (use_a,use_b)=(mat.float("_alpha_a").unwrap_or(1.)!=0.,mat.float("_alpha_b").unwrap_or(1.)!=0.);
-                    let opaque=mesh.texture_png.as_ref().is_some_and(|main_png|{
+                    // Only the texels this mesh's UVs sample count: an atlas shared with other parts
+                    // may be transparent elsewhere (2026-12-02, C056).
+                    // [opaque, mixed]: mixed = not wholly opaque, yet some sampled texel is (main alpha 255, and the
+                    // switched-on mask channels somewhere 255): only those parts get the depth pass
+                    // (_OKNativeAlphaDepth, OKForgeAlphaWantsDepthPass); a wholly see-through part stays translucent only.
+                    let verdict=mesh.texture_png.as_ref().and_then(|main_png|{
                         let mut parameters=vec![use_a as u8,use_b as u8,mesh.alpha_mask_png.is_some() as u8];
+                        parameters.extend_from_slice(&(mesh.alpha_mask_png.as_ref().map_or(0,|p|p.len()) as u64).to_le_bytes());
                         parameters.extend_from_slice(mesh.alpha_mask_png.as_deref().unwrap_or_default());
-                        crate::png_transform_cache::transform("native_alpha_opaque_v1",main_png,&parameters,||{
-                            let main=crate::teximg::load_from_memory(main_png).ok();
-                            let mask=mesh.alpha_mask_png.as_ref().and_then(|p|crate::teximg::load_from_memory(p).ok());
-                            let opaque=(mesh.alpha_mask_png.is_none() || mask.is_some()) && main.is_some_and(|p|p.to_rgba8().pixels().all(|v|v[3]==255)) &&
-                                mask.is_none_or(|p|p.to_rgba8().pixels().all(|v|(!use_a || v[0]==255) && (!use_b || v[1]==255)));
-                            Some(vec![opaque as u8])
-                        }).is_some_and(|v|v==[1])
+                        parameters.extend_from_slice(&(mesh.indices.len() as u64).to_le_bytes());
+                        parameters.extend(mesh.indices.iter().flat_map(|i|i.to_le_bytes()));
+                        parameters.extend(mesh.uvs.iter().flat_map(|uv|uv.iter().flat_map(|c|c.to_le_bytes())));
+                        crate::png_transform_cache::transform("native_alpha_opaque_v3",main_png,&parameters,||{
+                            let main=crate::teximg::load_from_memory(main_png).ok().map(|p|p.to_rgba8());
+                            let mask=mesh.alpha_mask_png.as_ref().and_then(|p|crate::teximg::load_from_memory(p).ok()).map(|p|p.to_rgba8());
+                            let mask_ok=|v:&image::Rgba<u8>|(!use_a || v[0]==255) && (!use_b || v[1]==255);
+                            let opaque=(mesh.alpha_mask_png.is_none() || mask.is_some()) &&
+                                main.as_ref().is_some_and(|p|native_alpha_sampled_all(p.width(),p.height(),&mesh.uvs,&mesh.indices,|x,y|p.get_pixel(x,y)[3]==255)) &&
+                                mask.as_ref().is_none_or(|p|native_alpha_sampled_all(p.width(),p.height(),&mesh.uvs,&mesh.indices,|x,y|mask_ok(p.get_pixel(x,y))));
+                            // Some sampled texel passes: the check stopping at the first that does (`ok` false ends it).
+                            let some=|w:u32,h:u32,pass:&dyn Fn(u32,u32)->bool|!native_alpha_sampled_all(w,h,&mesh.uvs,&mesh.indices,|x,y|!pass(x,y));
+                            let mixed=!opaque && main.as_ref().is_some_and(|p|some(p.width(),p.height(),&|x,y|p.get_pixel(x,y)[3]==255)) &&
+                                mask.as_ref().is_none_or(|p|some(p.width(),p.height(),&|x,y|mask_ok(p.get_pixel(x,y))));
+                            Some(vec![opaque as u8,mixed as u8])
+                        })
                     });
+                    let (opaque,mixed)=(verdict.as_deref()==Some(&[1,0][..]),verdict.as_deref()==Some(&[0,1][..]));
                     mat.floats.insert("_OKNativeAlphaOpaque".into(),if opaque {1.}else{0.});
+                    if mixed { mat.floats.insert("_OKNativeAlphaDepth".into(),1.); }
                 }
+                // Material Editor gave it another shader after its state was recorded: that shader's state
+                // (its depth write above all, which the renderer's draw-order test needs).
+                if let Some(mat)=material.as_mut() { crate::shader_states::complete_swapped(mat); }
                 material
             },
             shader_textures: {
@@ -1055,6 +1075,13 @@ impl SessionPart {
                         || (is_kkuss && (matches!(name.as_str(),"_NormalMapDetail"|"_AnotherRamp"|"_overtex1"|"_overtex2"|"_overtex3") || crate::KKUTS_EXTRA_TEXTURE_SLOTS.contains(&name.as_str())))
                         || (is_kkuts && (matches!(name.as_str(),"_NormalMapDetail"|"_AnotherRamp"|"_overtex1"|"_overtex2"|"_overtex3") || crate::KKUTS_EXTRA_TEXTURE_SLOTS.contains(&name.as_str())))
                         || (stage && matches!(name.as_str(),"_color"|"_mask"|"_Emission"|"_MaskFast"|"_MaskSlow"|"_MaskFull")));
+                    // KKUTS / KKUTSItem / KKUTSAlpha mix 1 -> _Color -> _Color2 -> _Color3 by _ColorMask's R, G, B before
+                    // _BaseColor and the MainTex (KKUTSProgram: Texture21). push.rs puts the card's ME mask, or the source's,
+                    // in color_mask_png, but only item draws carried it to the renderer: a KKUTS clothes part sampled the
+                    // black default and drew its MainTex white (C057/C063/C064/C065's black fur coat, 2026-12-01).
+                    if crate::is_kkuts_surface_shader(&hair_shader_name) {
+                        if let Some(png)=mesh.color_mask_png.as_ref() {textures.insert("_ColorMask".into(),png.clone());}
+                    }
                 }
                 textures
             },
@@ -5006,6 +5033,112 @@ fn log_shader_inputs(sess: &OkSession) {
     }
 }
 
+/// Whether `ok` holds for every texel a triangle of `uvs`/`indices` can sample: texel centres inside a triangle,
+/// texels its edges and corners touch, and their eight neighbours (bilinear footprint). Unity UV, so row
+/// `(1-v)*h` of a PNG. A UV outside [0,1] (tiling, wrap), a bad index or no triangle: every texel, as before.
+pub(crate) fn native_alpha_sampled_all(w:u32,h:u32,uvs:&[[f32;2]],indices:&[u32],ok:impl Fn(u32,u32)->bool)->bool {
+    if w==0 || h==0 { return false; }
+    let whole=||(0..h).all(|y|(0..w).all(|x|ok(x,y)));
+    let in_range=|uv:&[f32;2]|uv.iter().all(|c|c.is_finite() && (-1e-4..=1.0+1e-4).contains(c));
+    let mut tris=Vec::with_capacity(indices.len()/3);
+    for t in indices.chunks_exact(3) {
+        let Some(c)=t.iter().map(|&i|uvs.get(i as usize).copied()).collect::<Option<Vec<_>>>() else { return whole(); };
+        if !c.iter().all(in_range) { return whole(); }
+        tris.push(c.iter().map(|uv|[uv[0]*w as f32,(1.0-uv[1])*h as f32]).collect::<Vec<_>>());
+    }
+    if tris.is_empty() { return whole(); }
+    let (wi,hi)=(w as i64,h as i64);
+    let mut hit=vec![false;(w*h) as usize];
+    let mut mark=|x:f32,y:f32|{
+        let (x,y)=((x.floor() as i64).clamp(0,wi-1),(y.floor() as i64).clamp(0,hi-1));
+        hit[(y*wi+x) as usize]=true;
+    };
+    for p in &tris {
+        for k in 0..3 {
+            let (a,b)=(p[k],p[(k+1)%3]);
+            let steps=((b[0]-a[0]).abs().max((b[1]-a[1]).abs())*2.0).ceil().max(1.0) as usize;
+            for s in 0..=steps { let f=s as f32/steps as f32; mark(a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f); }
+        }
+        let edge=|a:[f32;2],b:[f32;2],x:f32,y:f32|(b[0]-a[0])*(y-a[1])-(b[1]-a[1])*(x-a[0]);
+        let (x0,x1)=(p.iter().map(|q|q[0]).fold(f32::MAX,f32::min).floor().max(0.) as i64,p.iter().map(|q|q[0]).fold(f32::MIN,f32::max).ceil().min(w as f32) as i64);
+        let (y0,y1)=(p.iter().map(|q|q[1]).fold(f32::MAX,f32::min).floor().max(0.) as i64,p.iter().map(|q|q[1]).fold(f32::MIN,f32::max).ceil().min(h as f32) as i64);
+        for y in y0..y1 { for x in x0..x1 {
+            let (cx,cy)=(x as f32+0.5,y as f32+0.5);
+            let e=[edge(p[0],p[1],cx,cy),edge(p[1],p[2],cx,cy),edge(p[2],p[0],cx,cy)];
+            if e.iter().all(|v|*v>=0.0) || e.iter().all(|v|*v<=0.0) { mark(cx,cy); }
+        }}
+    }
+    let mut seen=vec![false;(w*h) as usize];
+    for y in 0..hi { for x in 0..wi {
+        if !hit[(y*wi+x) as usize] { continue; }
+        for ny in (y-1).max(0)..=(y+1).min(hi-1) { for nx in (x-1).max(0)..=(x+1).min(wi-1) {
+            let i=(ny*wi+nx) as usize;
+            if seen[i] { continue; }
+            seen[i]=true;
+            if !ok(nx as u32,ny as u32) { return false; }
+        }}
+    }}
+    true
+}
+
+#[cfg(test)]
+mod native_alpha_sampled_tests {
+    use super::native_alpha_sampled_all;
+    // 8x8 atlas: the left half (u<0.5) opaque, the right half transparent.
+    fn left_opaque(x:u32,_y:u32)->bool { x<4 }
+    #[test]
+    fn only_the_sampled_texels_count() {
+        // A quad in the left quarter, away from the transparent half (and its one-texel bilinear border).
+        let uvs=[[0.0,0.0],[0.25,0.0],[0.25,1.0],[0.0,1.0]];
+        assert!(native_alpha_sampled_all(8,8,&uvs,&[0,1,2,0,2,3],left_opaque));
+        // Reverse: the same quad reaching into the transparent half is not opaque.
+        let wide=[[0.0,0.0],[0.75,0.0],[0.75,1.0],[0.0,1.0]];
+        assert!(!native_alpha_sampled_all(8,8,&wide,&[0,1,2,0,2,3],left_opaque));
+        // Bilinear border: a quad ending on the last opaque texel's centre still samples its transparent neighbour.
+        let edge=[[0.0,0.0],[0.4375,0.0],[0.4375,1.0],[0.0,1.0]];
+        assert!(!native_alpha_sampled_all(8,8,&edge,&[0,1,2,0,2,3],left_opaque));
+    }
+    #[test]
+    fn a_thin_triangle_across_the_transparent_half_is_seen() {
+        // No texel centre inside, only its edge crosses the transparent half.
+        let uvs=[[0.05,0.5],[0.95,0.5],[0.95,0.5001]];
+        assert!(!native_alpha_sampled_all(8,8,&uvs,&[0,1,2],left_opaque));
+    }
+    /// OK_ALPHA_CARD=<card> [OK_ALPHA_GAME=<game>]: one line per main_alpha part, its opaque verdict.
+    #[test]
+    #[ignore="a card and installed assets"]
+    fn print_main_alpha_verdicts() {
+        let card=std::path::PathBuf::from(std::env::var("OK_ALPHA_CARD").unwrap());
+        let game=std::path::PathBuf::from(std::env::var("OK_ALPHA_GAME").unwrap_or("X:/NoGame".into()));
+        let s=crate::extract_session(&game,Some(&card),0,None).unwrap();
+        for p in &s.parts {
+            let Some(m)=p.source_material.as_ref().filter(|m|m.shader.eq_ignore_ascii_case("Shader Forge/main_alpha")) else { continue };
+            // Sampled texels / those below 255 (main alpha, mask R, mask G); whole texture the same.
+            let count=|png:&Option<Vec<u8>>,ch:usize|->String{
+                let Some(img)=png.as_ref().and_then(|b|crate::teximg::load_from_memory(b).ok()).map(|i|i.to_rgba8()) else { return "-".into() };
+                let (n,bad)=(std::cell::Cell::new(0u64),std::cell::Cell::new(0u64));
+                native_alpha_sampled_all(img.width(),img.height(),&p.uvs,&p.indices,|x,y|{n.set(n.get()+1);if img.get_pixel(x,y)[ch]<255{bad.set(bad.get()+1);}true});
+                let whole=img.pixels().filter(|v|v[ch]<255).count();
+                // Sampled texels per alpha band: 0, 1-127, 128-239, 240-254, 255.
+                let bands=std::cell::RefCell::new([0u64;5]);
+                native_alpha_sampled_all(img.width(),img.height(),&p.uvs,&p.indices,|x,y|{let a=img.get_pixel(x,y)[ch];bands.borrow_mut()[match a{0=>0,1..=127=>1,128..=239=>2,240..=254=>3,_=>4}]+=1;true});
+                format!("{}x{} sampled={} below255={} whole_below255={} bands(0|<128|<240|<255|255)={:?}",img.width(),img.height(),n.get(),bad.get(),whole,bands.borrow())
+            };
+            println!("OKALPHA\t{}\t{}\topaque={}\tdepth={:?}\tmain[{}]\tmaskR[{}]\tmaskG[{}]\talpha_a={:?} alpha_b={:?}",p.name,p.role,m.float("_OKNativeAlphaOpaque").unwrap_or(-1.),m.float("_OKNativeAlphaDepth"),
+                count(&p.png,3),count(&p.alpha_mask,0),count(&p.alpha_mask,1),m.float("_alpha_a"),m.float("_alpha_b"));
+        }
+    }
+    #[test]
+    fn tiling_or_no_triangles_check_the_whole_texture() {
+        let tiled=[[0.0,0.0],[2.0,0.0],[0.0,0.1]];
+        assert!(!native_alpha_sampled_all(8,8,&tiled,&[0,1,2],|x,_|x!=7));
+        assert!(!native_alpha_sampled_all(8,8,&[],&[],left_opaque));
+        assert!(native_alpha_sampled_all(8,8,&[],&[],|_,_|true));
+        // A bad index: whole texture.
+        assert!(!native_alpha_sampled_all(8,8,&[[0.0,0.0]],&[0,1,2],left_opaque));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -5731,6 +5864,27 @@ mod tests {
         }
     }
 
+    /// KKUTS surface shaders mix their colours through `_ColorMask` (KKUTSProgram, Texture21): a clothes part's mask
+    /// reaches the renderer, also through the session cache. Without it the black default kept the MainTex white
+    /// (C057/C063/C064/C065's black coat, 2026-12-01). The hair variant is not part of this.
+    #[test]
+    fn kkuts_clothes_pass_their_color_mask() {
+        for shader in ["KKUTS","KKUTSItem","KKUTSalpha"] {
+            let mut mat=crate::unity::MeshMaterial {shader:shader.into(),..Default::default()};
+            mat.colors.insert("_Color".into(),[0.416,0.444,0.446,1.]);
+            let mesh=ExtractedMesh {mat:Some(mat),texture_png:Some(vec![1,2,3]),color_mask_png:Some(vec![4,5,6]),..Default::default()};
+            let (blend,unlit)=crate::blend_for_mesh("clothes_gloves",&mesh);
+            let part=SessionPart::from_mesh("clothes_gloves",&mesh,&blend,unlit);
+            assert!(part.item_draw.is_none(),"{shader}: not an item draw, so only shader_textures can carry the mask");
+            assert_eq!(part.shader_textures.get("_ColorMask"),Some(&vec![4,5,6]),"{shader}");
+            let restored=bincode::deserialize::<PartBlob>(&bincode::serialize(&PartBlob::from_part(&part)).unwrap()).unwrap().into_part();
+            assert_eq!(restored.shader_textures.get("_ColorMask"),Some(&vec![4,5,6]),"{shader} after the session cache");
+        }
+        let mesh=ExtractedMesh {mat:Some(crate::unity::MeshMaterial {shader:"Koikano/main_skin".into(),..Default::default()}),
+            color_mask_png:Some(vec![4,5,6]),..Default::default()};
+        assert!(!SessionPart::from_mesh("clothes_top",&mesh,"opaque",false).shader_textures.contains_key("_ColorMask"));
+    }
+
     #[test]
     fn forge_item_keeps_unbaked_inputs_across_session_cache() {
         for role in ["accessory","head","clothes_top"] {
@@ -5807,10 +5961,32 @@ mod tests {
             let restored=bincode::deserialize::<PartBlob>(&bincode::serialize(&PartBlob::from_part(&p)).unwrap()).unwrap().into_part();
             assert_eq!(restored.shader_kind,11);
             assert_eq!(restored.source_material.as_ref().unwrap().float("_OKNativeAlphaOpaque"),Some(expected));
+            // Uniform textures are never mixed: wholly opaque, or no texel that passes.
+            assert_eq!(restored.source_material.as_ref().unwrap().float("_OKNativeAlphaDepth"),None);
             assert_eq!(restored.shader_textures.get("_Texture3"),Some(&vec![7,8,9]));
             assert_eq!(restored.shader_textures.get("_liquidmask"),Some(&vec![4,5,6]));
             assert_eq!(restored.shader_textures.get("_AlphaMask"),mesh.alpha_mask_png.as_ref());
         }
+    }
+
+    #[test]
+    fn forge_alpha_depth_pass_only_for_mixed_parts() {
+        // 8x8: left half alpha 255, right half 128.
+        let mut img=image::RgbaImage::new(8,8);
+        for (x,_,p) in img.enumerate_pixels_mut() { *p=image::Rgba([200,200,200,if x<4 {255}else{128}]); }
+        let mut png=Vec::new();img.write_to(&mut std::io::Cursor::new(&mut png),image::ImageFormat::Png).unwrap();
+        let part=|uvs:Vec<[f32;2]>|{
+            let mat=crate::unity::MeshMaterial {shader:"Shader Forge/main_alpha".into(),..Default::default()};
+            let mesh=ExtractedMesh {mat:Some(mat),texture_png:Some(png.clone()),uvs,indices:vec![0,1,2,0,2,3],..Default::default()};
+            let m=SessionPart::from_mesh("clothes_top",&mesh,"translucent",true).source_material.unwrap();
+            (m.float("_OKNativeAlphaOpaque"),m.float("_OKNativeAlphaDepth"))
+        };
+        // Both halves sampled: mixed, the depth pass.
+        assert_eq!(part(vec![[0.,0.],[1.,0.],[1.,1.],[0.,1.]]),(Some(0.),Some(1.)));
+        // Reverse: only the opaque quarter sampled: opaque, no depth pass.
+        assert_eq!(part(vec![[0.,0.],[0.25,0.],[0.25,1.],[0.,1.]]),(Some(1.),None));
+        // Only the see-through quarter sampled: translucent, no depth pass.
+        assert_eq!(part(vec![[0.75,0.],[1.,0.],[1.,1.],[0.75,1.]]),(Some(0.),None));
     }
 
     #[test]
@@ -6079,6 +6255,37 @@ mod tests {
         mesh.mat.as_mut().unwrap().shader = "Shader Forge/main_item_studio_alpha".into();
         assert_eq!(SessionPart::from_mesh("accessory", &mesh, "translucent", true).line_color,
             [0.0, 0.0, 0.0, 1.0]);
+    }
+
+    /// C087 (2026-12-01): Material Editor gave the qipao main_item_studio_alpha (ZWrite On, queue 3000) over a record of
+    /// its old shader; the renderer saw no depth write and her garter stockings (queue 3060) drew over the dress. The
+    /// swapped material takes the new shader's state from the library's shader_states.json; its own shader's record and
+    /// a material of another shader keep theirs.
+    #[test]
+    fn swapped_shader_takes_its_state_from_the_library() {
+        let lib = crate::test_support::library();
+        if !lib.join("shader_states.json").is_file() { eprintln!("skip: no shader_states.json in {}", lib.display()); return; }
+        let studio_alpha = "Shader Forge/main_item_studio_alpha";
+        let old_key = crate::unity::shader_state_key("Koikano/main_clothes_opaque") as f32;
+        let mut material = crate::unity::MeshMaterial { shader: studio_alpha.into(), ..Default::default() };
+        material.floats.insert("_OKShaderState".into(), old_key);
+        material.floats.insert("_OKShaderCull".into(), 0.0);
+        let mesh = ExtractedMesh { mat: Some(material.clone()), ..Default::default() };
+        let part = SessionPart::from_mesh("clothes_top", &mesh, "translucent", true);
+        let mat = part.source_material.as_ref().unwrap();
+        assert_eq!(mat.float("_OKShaderState"), Some(crate::unity::shader_state_key(studio_alpha) as f32));
+        assert_eq!(mat.float("_OKShaderZWrite"), Some(1.0));
+        assert_eq!(mat.float("_OKShaderCull"), Some(2.0));
+        // No record at all (C087's OK card): the same.
+        material.floats.clear();
+        let mesh = ExtractedMesh { mat: Some(material.clone()), ..Default::default() };
+        let part = SessionPart::from_mesh("clothes_top", &mesh, "translucent", true);
+        assert_eq!(part.source_material.as_ref().unwrap().float("_OKShaderZWrite"), Some(1.0));
+        // Another shader keeps what it has: its outline and cull are not this fix's to change.
+        material.shader = "Koikano/main_clothes_alpha".into();
+        let mesh = ExtractedMesh { mat: Some(material), ..Default::default() };
+        let part = SessionPart::from_mesh("clothes_top", &mesh, "translucent", true);
+        assert_eq!(part.source_material.as_ref().unwrap().float("_OKShaderZWrite"), None);
     }
 
     #[test]
@@ -8451,6 +8658,135 @@ mod jump_probe_tests {
         for (part,st) in sets { for (name,flat,shortest) in st.chain_flatness() { chains+=1; if flat<report { eprintln!("SCAN chain part={part} root={name} flat={flat:.4} shortest={shortest:.4} collapsed={}",flat<crate::dbone::COLLAPSED_FLATNESS); } } }
         eprintln!("SCAN chains={chains}");
         unsafe{crate::ffi::session_free(out);}
+    }
+    /// OK_TIE_CARD=<OK card> (OK_BASE_LIBRARY set): open as the reader does, step OK_TIE_FRAMES frames, then print each
+    /// accessory chain (colliders it really has) and, for the parts named in OK_TIE_PARTS (comma, substring), the
+    /// front-most vertex near the midline per 2 cm height band: is an accessory in front of the clothes over it?
+    #[test]
+    #[ignore="local OK card via OK_TIE_CARD"]
+    fn tie_probe() {
+        let card=std::env::var("OK_TIE_CARD").unwrap();
+        let game=std::ffi::CString::new("").unwrap();let c=std::ffi::CString::new(card).unwrap();
+        let mut out=std::ptr::null_mut();let mut err=[0i8;512];
+        let r=unsafe{crate::ffi::session_open(game.as_ptr(),c.as_ptr(),0,&mut out,err.as_mut_ptr(),512)};
+        assert_eq!(r,0,"{}",unsafe{std::ffi::CStr::from_ptr(err.as_ptr())}.to_string_lossy());
+        let s=unsafe{&mut *out};
+        let frames:usize=std::env::var("OK_TIE_FRAMES").ok().and_then(|v|v.parse().ok()).unwrap_or(120);
+        let dt=1.0/60.0;let mut t=0.0f32;
+        let rt:Vec<usize>=(0..s.parts.len()).filter(|i|s.parts[*i].runtime_accessory.is_some()).collect();
+        for _ in 0..frames { t+=dt;s.update_dynamic_accessories(dt); }
+        let _=t;s.skin_all();let _=s.query_private_geometries(&rt);
+        let flags=s.collider_settings.resolve(false,s.collider_overrides);
+        eprintln!("BODY colliders={} flags={:?} body_skel={}",s.body_colliders.count(),flags,s.body_skel.is_some());
+        if let Some(b)=s.body_skel.as_ref() {
+            let has=|n:&str|b.tfs.values().any(|t|t.name==n);
+            eprintln!("BODY tfs={} cf_j_root={} cf_hit_bust02_L={} cf_hit_spine03={} frame_bones={}",b.tfs.len(),has("cf_j_root"),has("cf_hit_bust02_L"),has("cf_hit_spine03"),
+                crate::dbone::CharacterColliderFrame::new(b,&s.body_colliders,flags).bone_ids().len());
+        }
+        for p in &s.parts { if let Some(st)=p.runtime_accessory.as_ref().and_then(|r|r.state.as_ref()) {
+            if p.name.contains(&std::env::var("OK_TIE_CHAIN").unwrap_or("necktie".into())) { eprintln!("CHAINS {}\n{}",p.name,st.describe_chains()); }
+        } }
+        let wanted=std::env::var("OK_TIE_PARTS").unwrap_or("necktie,inner,jacket".into());
+        for p in &s.parts {
+            if !wanted.split(',').any(|w|p.name.contains(w)) { continue; }
+            let mut bands:std::collections::BTreeMap<i32,f32>=Default::default();
+            for v in &p.positions { if v[0].abs()<0.02 { let b=(v[1]/0.02).floor() as i32; let e=bands.entry(b).or_insert(f32::MIN); *e=e.max(v[2]); } }
+            eprintln!("FRONT {} {}",p.name,bands.iter().map(|(b,z)|format!("{:.2}:{z:.3}",*b as f32*0.02)).collect::<Vec<_>>().join(" "));
+        }
+        unsafe{crate::ffi::session_free(out);}
+    }
+    /// OK_SCAN_DIR=<folder of OK cards> OK_SCAN_OUT=<file> (OK_BASE_LIBRARY set): open each card as the reader does and
+    /// keep where every part with dynamics (hair, accessories, tails) is after the open. Run once per setting (e.g.
+    /// OK_OPEN_COLLIDERS=0 and 1, separate processes), then OK_SCAN_A/OK_SCAN_B=<files> in `dynamics_open_compare`.
+    #[test]
+    #[ignore="local OK cards via OK_SCAN_DIR"]
+    fn dynamics_open_scan() {
+        let dir=std::path::PathBuf::from(std::env::var("OK_SCAN_DIR").unwrap());
+        let mut cards:Vec<_>=std::fs::read_dir(&dir).unwrap().filter_map(|e|e.ok().map(|e|e.path())).filter(|p|p.extension().is_some_and(|x|x.eq_ignore_ascii_case("png"))).collect();
+        cards.sort();
+        // OK_SCAN_ONLY=C010,C027: those cards; OK_SCAN_FRAMES=N: then N frames of her accessory dynamics (1/60 s).
+        if let Ok(only)=std::env::var("OK_SCAN_ONLY") {cards.retain(|p|only.split(',').any(|o|p.file_stem().is_some_and(|s|s.to_string_lossy()==o)));}
+        let frames:usize=std::env::var("OK_SCAN_FRAMES").ok().and_then(|v|v.parse().ok()).unwrap_or(0);
+        let mut all:Vec<(String,Vec<(usize,String,Vec<[f32;3]>)>)>=Vec::new();
+        for card in cards {
+            let game=std::ffi::CString::new("").unwrap();let c=std::ffi::CString::new(card.to_string_lossy().as_bytes()).unwrap();
+            let mut out=std::ptr::null_mut();let mut err=[0i8;512];
+            let r=unsafe{crate::ffi::session_open(game.as_ptr(),c.as_ptr(),0,&mut out,err.as_mut_ptr(),512)};
+            let name=card.file_name().unwrap().to_string_lossy().into_owned();
+            if r!=0 {eprintln!("SCAN {name} open failed: {}",unsafe{std::ffi::CStr::from_ptr(err.as_ptr())}.to_string_lossy());continue;}
+            let s=unsafe{&mut *out};
+            let rt:Vec<usize>=(0..s.parts.len()).filter(|i|s.parts[*i].runtime_accessory.is_some()).collect();
+            for _ in 0..frames {s.update_dynamic_accessories(1.0/60.0);}
+            s.skin_all();let _=s.query_private_geometries(&rt);
+            let parts=rt.iter().map(|i|(*i,s.parts[*i].name.clone(),s.parts[*i].positions.clone())).collect();
+            all.push((name,parts));
+            unsafe{crate::ffi::session_free(out);}
+        }
+        std::fs::write(std::env::var("OK_SCAN_OUT").unwrap(),bincode::serialize(&all).unwrap()).unwrap();
+        eprintln!("SCAN cards={}",all.len());
+    }
+    /// OK_BONES_CARD=<OK card> OK_BONES_NAMES=joint,_yure (OK_BASE_LIBRARY set): after the open (OK_BONES_FRAMES more frames of
+    /// accessory dynamics), the world position of every simulated-set bone whose name contains one of the names, per part:
+    /// to compare with the original's Studio dump (GamePoseProbe CardSweep .world.tsv).
+    #[test]
+    #[ignore="local OK card via OK_BONES_CARD"]
+    fn dynamics_bone_dump() {
+        let card=std::env::var("OK_BONES_CARD").unwrap();
+        let names=std::env::var("OK_BONES_NAMES").unwrap_or("joint".into());
+        let frames:usize=std::env::var("OK_BONES_FRAMES").ok().and_then(|v|v.parse().ok()).unwrap_or(0);
+        let game=std::ffi::CString::new("").unwrap();let c=std::ffi::CString::new(card).unwrap();
+        let mut out=std::ptr::null_mut();let mut err=[0i8;512];
+        let r=unsafe{crate::ffi::session_open(game.as_ptr(),c.as_ptr(),0,&mut out,err.as_mut_ptr(),512)};
+        assert_eq!(r,0,"{}",unsafe{std::ffi::CStr::from_ptr(err.as_ptr())}.to_string_lossy());
+        let s=unsafe{&mut *out};
+        for _ in 0..frames {s.update_dynamic_accessories(1.0/60.0);}
+        if let Some(b)=s.body_skel.as_ref() {
+            let listed=std::env::var("OK_BONES_BODY").ok();
+            let body_names:Vec<&str>=match listed.as_deref() {Some(l)=>l.split(',').collect(),None=>vec!["cf_hit_bust02_L","cf_hit_bust02_R","cf_hit_bust00","cf_hit_shoulder_L","cf_hit_spine03","cf_hit_neck","cf_j_arm00_L","cf_j_head",
+                "cf_d_bust00","cf_j_bust01_L","cf_j_bust02_L","cf_j_bust03_L","cf_s_bust01_L","cf_s_bust02_L","cf_s_bust03_L","cf_d_hit_bust_L"]};
+            for n in body_names {
+                for t in b.tfs.values().filter(|t|t.name==n) {
+                    let parent=t.parent.and_then(|p|b.tfs.get(&p)).map(|p|p.name.as_str()).unwrap_or("-");
+                    eprintln!("LOCAL {n} parent={parent} pos={:?} rot={:?} scale={:?}",t.pos,t.rot,t.scale);
+                }
+                if let Some(m)=b.world_tf(n) {
+                    let col=|k:usize|(m[0][k]*m[0][k]+m[1][k]*m[1][k]+m[2][k]*m[2][k]).sqrt();
+                    eprintln!("COLLIDERBONE {n} pos=({:.4}, {:.4}, {:.4}) scale=({:.4}, {:.4}, {:.4}) z_axis=({:.3}, {:.3}, {:.3})",m[0][3],m[1][3],m[2][3],col(0),col(1),col(2),m[0][2]/col(2),m[1][2]/col(2),m[2][2]/col(2));
+                }
+            }
+        }
+        for (i,p) in s.parts.iter().enumerate() {
+            let Some(st)=p.runtime_accessory.as_ref().and_then(|r|r.dynamic_state()) else {continue};
+            let mut rows:Vec<(String,[f32;3])>=st.skel.tfs.values().filter(|t|names.split(',').any(|n|t.name.contains(n))).map(|t|t.name.clone()).collect::<std::collections::BTreeSet<_>>()
+                .into_iter().filter_map(|n|st.skel.world_tf(&n).map(|m|(n,[m[0][3],m[1][3],m[2][3]]))).collect();
+            rows.sort_by(|a,b|a.0.cmp(&b.0));
+            for (n,w) in rows {eprintln!("BONE part={i} {} {n} ({:.4}, {:.4}, {:.4})",p.name,w[0],w[1],w[2]);}
+        }
+        unsafe{crate::ffi::session_free(out);}
+    }
+    #[test]
+    #[ignore="files from dynamics_open_scan via OK_SCAN_A/OK_SCAN_B"]
+    fn dynamics_open_compare() {
+        type Scan=Vec<(String,Vec<(usize,String,Vec<[f32;3]>)>)>;
+        let read=|k:&str|->Scan{bincode::deserialize(&std::fs::read(std::env::var(k).unwrap()).unwrap()).unwrap()};
+        let (a,b)=(read("OK_SCAN_A"),read("OK_SCAN_B"));
+        let mut rows=Vec::new();
+        for (card,parts) in &a {
+            let Some((_,other))=b.iter().find(|(c,_)|c==card) else {eprintln!("CMP {card} missing in B");continue;};
+            for (index,name,pa) in parts {
+                let Some((_,_,pb))=other.iter().find(|(i,n,_)|i==index&&n==name) else {eprintln!("CMP {card} part {index} {name} missing in B");continue;};
+                if pa.len()!=pb.len() {eprintln!("CMP {card} {name} vertex count {} vs {}",pa.len(),pb.len());continue;}
+                let d:Vec<f32>=pa.iter().zip(pb).map(|(p,q)|((p[0]-q[0]).powi(2)+(p[1]-q[1]).powi(2)+(p[2]-q[2]).powi(2)).sqrt()).collect();
+                let max=d.iter().copied().fold(0f32,f32::max);let moved=d.iter().filter(|v|**v>0.01).count();
+                let finite=pb.iter().all(|v|v.iter().all(|x|x.is_finite()));
+                rows.push((max,card.clone(),*index,name.clone(),moved,pa.len(),finite));
+            }
+        }
+        rows.sort_by(|x,y|y.0.total_cmp(&x.0));
+        for (max,card,index,name,moved,n,finite) in &rows {
+            if *max>0.005||!finite {eprintln!("CMP max={max:.3} card={card} part={index} {name} moved>1cm={moved}/{n} finite={finite}");}
+        }
+        eprintln!("CMP parts={} changed>5mm={}",rows.len(),rows.iter().filter(|r|r.0>0.005).count());
     }
     /// OK_JUMP_CARD=<OK card> OK_JUMP_OUTFIT=<n> (OK_BASE_LIBRARY set): open as the reader does (no game root), play the
     /// jump demo ("Demo：蹦跳"; OK_JUMP_CLIP another) for OK_JUMP_FRAMES frames with the built-in solver, and report each

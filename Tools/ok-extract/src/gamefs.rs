@@ -1913,6 +1913,28 @@ pub fn model_labels() -> std::collections::HashMap<crate::oklib::Id, Vec<String>
 }
 
 /// (kind, extension, count, bytes) over files and zip entries.
+/// Every record of the mounted index, one line each with the sha256 of its serialized value: `F name`, `D dir`,
+/// `ZN zip` (its name table), `ZE zip index`. Two dumps diffed show which records an operation added, changed or
+/// removed (oklib.rs `dump_library`, 2026-12-01: proving a library addition left every earlier record as it was).
+pub fn dump_lines() -> Vec<String> {
+    use sha2::Digest;
+    let Some(st) = state() else { return Vec::new(); };
+    let index = st.index.lock().unwrap();
+    let digest = |v: &dyn erased::Ser| { let mut h = sha2::Sha256::new(); h.update(v.bytes()); crate::oklib::id_hex_any(&h.finalize()) };
+    let mut out = Vec::new();
+    for (k, e) in &index.files { out.push(format!("F\t{k}\t{}", digest(e))); }
+    for (k, d) in &index.dirs { out.push(format!("D\t{k}\t{}", digest(d))); }
+    for (k, z) in &index.zips {
+        out.push(format!("ZN\t{k}\t{}", digest(&z.names)));
+        for (i, e) in &z.entries { out.push(format!("ZE\t{k}\t{i}\t{}", digest(e))); }
+    }
+    out
+}
+mod erased {
+    pub trait Ser { fn bytes(&self) -> Vec<u8>; }
+    impl<T: serde::Serialize> Ser for T { fn bytes(&self) -> Vec<u8> { bincode::serialize(self).unwrap_or_default() } }
+}
+
 pub fn summary() -> Vec<(String, String, usize, usize)> {
     let Some(st) = state() else { return Vec::new(); };
     let index = st.index.lock().unwrap();

@@ -30,6 +30,7 @@
 --   Both installs keep the voice (okVo) of the card they replace when the new card has none.
 --
 -- --exe picks ok-extract.exe (default the release build); the bench (ok-card-open-bench.exe) is taken beside it.
+-- --lib picks the base library (default this tree's Content/IndependentResources/base_v1).
 local ok = require "ok"
 local fs = require "okfs"
 local path, proc = ok.path, ok.proc
@@ -45,6 +46,8 @@ while i <= #arg do
   local a = arg[i]
   if a:sub(1, 2) == "--" then opts[a:sub(3)] = arg[i + 1]; i = i + 2 else pos[#pos + 1] = a; i = i + 1 end
 end
+-- --lib <base library>: another copy than this tree's base_v1 (a refresh tried on a scratch copy first).
+if opts.lib then lib = path.abs(opts.lib) end
 local bench = path.join(path.parent(opts.exe), "ok-card-open-bench.exe")
 
 local function cards_of(input)

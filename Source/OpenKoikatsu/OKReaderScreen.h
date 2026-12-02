@@ -366,6 +366,7 @@ private:
 	struct FNote{FString Text;FColor Color;double Until=0;uint64 Order=0;};
 	TMap<int32,FNote> Notes;
 	uint64 NoteOrder=0;
+	bool bRulesProblemSaid=false;	// the rules-did-not-load notice is up (OKReaderRulesProblem)
 	// The text the notice shows, and whether it is shown (as laid out until the first frame hides it).
 	FString ShownNotice;bool bNoticeShown=true;
 	void TickNotice();

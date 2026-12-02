@@ -11,7 +11,7 @@ mod reader;
 mod studio;
 mod watchdog;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine;
 use game::Game;
 use rmcp::{ServerHandler, ServiceExt, model::*, service::{RequestContext, RoleServer}};
@@ -74,7 +74,7 @@ fn street_tools() -> Value {
         t("game_call", "Any other control endpoint, POST with a JSON body (GET when body is omitted): /saves {op: open|save|load|new, slot}, /rules {action: status|reload|eval, request}, /mind {action}, /song {action, girl}, /money {amount}, /cursor {on}, /summon {slots}, /locale {lang, region}, /menu, /camera {actor, bone, yaw, pitch, distance}, /mic {ignore}, /navigate {stop: true}, /bluff {do, cards}, \
 /fps (frame times), /private {girl | off} and /hscene {kind, pose, speed, orbit, ...} (use the hscene tool), /inspect, /stat, /pregnancy, /render {style}, \
 /roster, /activity, /activity_try, /places_check, /text {girl, why, kind}, /ring {girl, why} (she calls him now), /wish, /play, /face, /mouse, /type, /hresult_close, /galgame, /clock {paused}, /key, /look, /warp.",
-          json!({"path": {"type": "string"}, "body": {"type": "object"}}), &["path"]),
+          json!({"path": {"type": "string"}, "body": {"type": "object", "additionalProperties": true}}), &["path"]),
     ])
 }
 
@@ -105,7 +105,7 @@ fn summary(st: &Value, girls: usize) -> String {
         s(&a["outing_place"]), s(&a["nav_girl"]), s(&a["nav_name"])));
     out.push(format!("talk open={} busy={} her: {}", s(&f["open"]), s(&f["busy"]), s(&f["caption_her"])));
     let list = |key: &str| -> String {
-        st[key].as_array().map(|v| v.iter().map(|d| format!("{}{} {}", if d["for_her"] == true { "她:" } else { "他:" }, s(&d["name"]),
+        st[key].as_array().map(|v| v.iter().map(|d| format!("{}{} {}", if d["for_her"] == true { "憟?" } else { "隞?" }, s(&d["name"]),
             d["percent"].as_f64().map(|x| format!("{x:.0}%")).unwrap_or_default())).collect::<Vec<_>>().join(", ")).unwrap_or_default()
     };
     let (cart, table) = (list("cart"), list("table"));
@@ -674,7 +674,7 @@ async fn main() -> Result<()> {
         // ok-game-mcp call TOOL [JSON]: the same tools from a shell (scripts, or a session without the MCP loaded).
         let name = argv.get(2).context("call TOOL [JSON] | call TOOL --describe | call --list")?.clone();
         // Asking what a tool takes must never run it. Without this, the only way to ask was to call it with a made-up
-        // field and read the error — and a tool that ignores unknown fields answers that by doing its job (2026-11-19:
+        // field and read the error ??and a tool that ignores unknown fields answers that by doing its job (2026-11-19:
         // `reader_launch {"help":true}` started a card reader inside someone else's exclusive measurement).
         let describe = argv.iter().any(|x| x == "--describe" || x == "--schema");
         if name == "--list" || describe || name == "--describe" || name == "--schema" {
@@ -686,14 +686,125 @@ async fn main() -> Result<()> {
             }
             return Ok(());
         }
-        let args: Value = argv.get(3).map(|j| serde_json::from_str(j)).transpose()?.unwrap_or(json!({}));
-        let r = tokio::task::spawn_blocking(move || run(&game, &name, &args)).await??;
+        let args: Value = call_json_arg(&argv)?;
+        let tool = name.clone();
+        let r = tokio::task::spawn_blocking(move || run(&game, &tool, &args)).await??;
         for c in r["content"].as_array().into_iter().flatten() {
             if c["type"] == "text" { println!("{}", s(&c["text"])); } else { println!("[{} {} bytes]", s(&c["type"]), c["data"].as_str().map(str::len).unwrap_or(0)); }
+        }
+        // A reply the tool marked as an error is a failed call: exit 1, not 0. Without this a refused command
+        // (`studio_cmd` with an id the studio does not know: {"ok": false}) printed its error and exited 0, and a
+        // script that only looked at the exit code took it for done (2026-12-02).
+        if call_failed(&r) {
+            eprintln!("Error: {name} answered with an error (above)");
+            std::process::exit(1);
         }
         return Ok(());
     }
     let service = App(game).serve(rmcp::transport::stdio()).await?;
     service.waiting().await?;
     Ok(())
+}
+
+/// The JSON of `call TOOL JSON`: every argument after TOOL, joined by one space. Windows PowerShell 5.1 does not quote
+/// an argument that already contains `"`, so `{\"command\":\"ok.Debug.HideParts Part_3\"}` arrived as two arguments,
+/// split at the space; only the first was read and it failed to parse ("EOF while parsing a string"), and a script
+/// that discarded the output never knew the command did not run (2026-12-02, C056: three rounds of "HideParts does
+/// nothing"). A JSON value never has two spaces in a row outside a string, and inside one PowerShell only ever splits
+/// at the one space it found, so joining with one space puts it back.
+/// Whether `call` must exit non-zero: the tool marked its reply `isError`.
+fn call_failed(r: &Value) -> bool {
+    r["isError"] == true
+}
+
+fn call_json_arg(argv: &[String]) -> Result<Value> {
+    let parts: Vec<&str> = argv.iter().skip(3).map(String::as_str).filter(|a| *a != "--describe" && *a != "--schema").collect();
+    if parts.is_empty() { return Ok(json!({})); }
+    // `@file`: the JSON from a file, which no shell rewrites (the one way that works the same from every shell).
+    let joined = parts.join(" ");
+    let text = match joined.strip_prefix('@') {
+        Some(path) => std::fs::read_to_string(path.trim()).with_context(|| format!("call: cannot read the JSON file {}", path.trim()))?,
+        None => joined,
+    };
+    let v: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| {
+        // Windows PowerShell 5.1 drops the inner quotes of '{"id":"x"}' on the way to an exe: the tool got {id:x}.
+        // Said so plainly, instead of serde's "key must be a string" that reads like a bug of ours (2026-12-02).
+        let stripped = text.trim_start().starts_with('{') && !text.contains('"') && text.contains(':');
+        if stripped {
+            anyhow!("call: the JSON arrived without its quotes ({text}): Windows PowerShell 5.1 drops the inner \" of \
+                     '{{\"k\":\"v\"}}'. Write '{{\\\"k\\\":\\\"v\\\"}}', or put the JSON in a file and pass @file. ({e})")
+        } else {
+            anyhow!("call: the JSON does not parse ({e}): {text}")
+        }
+    })?;
+    if !v.is_object() { bail!("call: the arguments must be a JSON object, got {text}"); }
+    Ok(v)
+}
+
+#[cfg(test)]
+mod call_arg_tests {
+    use super::*;
+    /// A value with a space, as Windows PowerShell 5.1 passes it (split in two), still reaches the tool whole.
+    /// Reverse: read only `argv[3]` again and this fails with the parse error the scripts hit.
+    #[test]
+    fn json_split_at_a_space_by_powershell_is_joined_back() {
+        let argv: Vec<String> = ["ok-game-mcp", "call", "ui_exec", "{\"command\":\"ok.Debug.HideParts", "Part_3,Part_4\"}"]
+            .iter().map(|s| s.to_string()).collect();
+        assert_eq!(call_json_arg(&argv).unwrap()["command"], "ok.Debug.HideParts Part_3,Part_4");
+        let whole: Vec<String> = ["ok-game-mcp", "call", "ui_exec", "{\"command\":\"ok.Debug.DumpParts\"}"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(call_json_arg(&whole).unwrap()["command"], "ok.Debug.DumpParts");
+        let none: Vec<String> = ["ok-game-mcp", "call", "state"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(call_json_arg(&none).unwrap(), json!({}));
+    }
+
+    /// Arguments that cannot reach the tool are an error, never an empty call: the quotes PowerShell 5.1 strips,
+    /// a cut-off JSON, a non-object. `@file` reads the JSON from a file. Reverse: make call_json_arg return
+    /// `Ok(json!({}))` on a parse error and every assert_err here fails.
+    #[test]
+    fn arguments_that_cannot_be_delivered_are_errors() {
+        let argv = |a: &str| -> Vec<String> { vec!["ok-game-mcp".into(), "call".into(), "studio_cmd".into(), a.into()] };
+        let e = call_json_arg(&argv("{id:chara.pause,arg:true}")).unwrap_err().to_string();
+        assert!(e.contains("PowerShell 5.1") && e.contains("@file"), "{e}");
+        assert!(call_json_arg(&argv("{\"id\":\"chara.pause\",\"arg\":")).is_err());
+        assert!(call_json_arg(&argv("[1,2]")).is_err());
+        let file = std::env::temp_dir().join(format!("ok-game-mcp-call-{}.json", std::process::id()));
+        std::fs::write(&file, "\u{feff}{\"id\":\"chara.pause\",\"arg\":\"a b\"}").unwrap();
+        let v = call_json_arg(&argv(&format!("@{}", file.display()))).unwrap();
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(v["arg"], "a b");
+        assert!(call_json_arg(&argv("@Z:/no/such/file.json")).is_err());
+    }
+
+    /// A refused command exits non-zero: the reply studio.rs builds for {"ok": false} is a failed call.
+    /// Reverse: make call_failed return false and this fails.
+    #[test]
+    fn a_refused_command_is_a_failed_call() {
+        assert!(call_failed(&crate::studio::reply_for_test("cmd", json!({"ok": false, "error": "command failed or unknown: x"}))));
+        assert!(!call_failed(&crate::studio::reply_for_test("cmd", json!({"ok": true}))));
+    }
+}
+
+#[cfg(test)]
+mod schema_tests {
+    /// **The gate**: every tool whose fields belong to its action, and every free-form object property, says so
+    /// in its schema. A client may drop what the schema does not name, and one does: the fields of
+    /// `reader_call open` / `control_set` never reached the game and it answered `Unknown action`
+    /// (E, 2026-12-02). Reverse test: take `dispatch(` off `reader_call` in control.rs, or
+    /// `additionalProperties` off `game_call`'s `body`, and this names the one that went closed.
+    #[test]
+    fn every_bag_of_fields_is_declared_open() {
+        let tools = super::tools();
+        let mut checked = 0;
+        for tool in tools.as_array().expect("tool list") {
+            for bag in crate::guard::open_bags(tool) {
+                checked += 1;
+                assert!(crate::guard::is_open(tool, &bag),
+                    "{} {} takes fields its schema does not name, and does not declare additionalProperties",
+                    tool["name"], if bag.is_empty() { "itself".into() } else { format!("'s {bag}") });
+            }
+        }
+        // The tools that have such a bag today: reader_call, mod_call, game_call.body, studio_patch.fields,
+        // studio_scene.post. If this drops to 0 the loop above stopped checking anything.
+        assert!(checked >= 5, "only {checked} bags found: the check stopped finding them");
+    }
 }

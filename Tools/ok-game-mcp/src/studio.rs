@@ -297,11 +297,11 @@ pub fn tools() -> Vec<Value> {
         t("studio_timeline", "The timeline: seek (time s), play/stop, add keys for objects. Returns {time, duration, playing}.",
           json!({"time": {"type": "number"}, "play": {"type": "boolean"}, "loop": {"type": "boolean"}, "speed": {"type": "number"}, "divisions": {"type": "integer"}, "key": {"type": "object", "properties": {"ids": ids("object ids")}, "required": ["ids"]}}), &[]),
         t("studio_patch", "Change any setting of one object by deep-merging `fields` into its JSON (the same JSON studio_inspect returns under `object`: objects merge key by key, arrays and plain values replace). For everything studio_transform / studio_pose do not cover (colours, light intensity, item patterns, character clothes state, visibility...); studio_inspect first to see the keys. id, kind and parent cannot change (use studio_reparent). Undoable, in the same undo history as the person's edits in the SceneEditor. Returns {object} after the change.",
-          json!({"id": id("object id"), "fields": {"type": "object", "description": "partial object JSON to merge, e.g. {\"visible\": false}"}}), &["id", "fields"]),
+          json!({"id": id("object id"), "fields": {"type": "object", "additionalProperties": true, "description": "partial object JSON to merge, e.g. {\"visible\": false}"}}), &["id", "fields"]),
         t("studio_style_tuning", "The numbers of the character style slider's realistic end, live: shown characters take them at once, no rebuild. Widths are against the card's (1 = the card's): hips, shoulders, upper, waist, upper_arm, forearm, thigh, calf, bust, hem; head_size likewise; leg_length = the legs against what the growth gives them; heads = how many heads tall; breast = the breast size slider it pulls to; arm_growth = how much of the character's growth the arms keep; real_jaw = how far the jaw sliders go towards the realistic end, on a middling jaw; real_face = how far the eye shape, nose and mouth go towards it; real_eye = how far the eyes go up; real_chin, chibi_chin = how far each end rounds the tip of the chin; chibi_head = the chibi end's head against what its head slider gives; chibi_jaw = the most the chibi end widens the jaw sliders. Only what is passed changes; returns them all. Kept until the studio closes.",
           json!({"heads": {"type": "number"}, "head_size": {"type": "number"}, "hips": {"type": "number"}, "shoulders": {"type": "number"}, "upper": {"type": "number"}, "waist": {"type": "number"}, "leg_length": {"type": "number"}, "upper_arm": {"type": "number"}, "forearm": {"type": "number"}, "thigh": {"type": "number"}, "calf": {"type": "number"}, "bust": {"type": "number"}, "hem": {"type": "number"}, "breast_scale": {"type": "number"}, "bust_height": {"type": "number"}, "arm_growth": {"type": "number"}, "real_jaw": {"type": "number"}, "real_face": {"type": "number"}, "real_eye": {"type": "number"}, "real_chin": {"type": "number"}, "chibi_chin": {"type": "number"}, "chibi_head": {"type": "number"}, "chibi_jaw": {"type": "number"}}), &[]),
         t("studio_scene", "The scene's look and global settings, for the first version's mood: post (bloom, depth of field, fog, sky, filter, background..., deep-merged like studio_patch; the keys are what this tool returns under post), the map (-1 none) and its transform, the timeline duration and the active camera (-1 free view). With no arguments it only reads. Returns {post, map, map_transform, duration, active_camera, bookmarks}.",
-          json!({"post": {"type": "object", "description": "partial post settings to merge (keys as returned under post)"},
+          json!({"post": {"type": "object", "additionalProperties": true, "description": "partial post settings to merge (keys as returned under post)"},
                  "map": {"type": "integer", "description": "map number (studio_catalog kind map), -1 none"},
                  "map_transform": {"type": "object", "properties": {"location": loc(), "rotation": rot(), "scale": scl()}},
                  "duration": {"type": "number", "description": "timeline length in seconds"},
@@ -355,7 +355,7 @@ pub fn tools() -> Vec<Value> {
                  "all_keys": {"type": "boolean"}, "path": {"type": "string"}, "single_file": {"type": "boolean"},
                  "target_path": {"type": "string"}, "target_bone": {"type": "string"}, "ik_effector": {"type": "integer"},
                  "param_int": {"type": "integer"}, "param_str": {"type": "string"}, "alias": {"type": "string"}, "group_path": {"type": "string"}}), &[]),
-        t("studio_vnge", "VNGE Studio panels and runtime: state, poselib_list/apply/save, apply_state/capture_state, apply_camera/capture_camera, clip_play/pause/stop/bake, text_add, sound_play/stop, physics_trigger, status_copy/paste, script_step/jump/reset.",
+        crate::guard::passthrough(t("studio_vnge", "VNGE Studio panels and runtime: state, poselib_list/apply/save, apply_state/capture_state, apply_camera/capture_camera, clip_play/pause/stop/bake, text_add, sound_play/stop, physics_trigger, status_copy/paste, script_step/jump/reset.",
           json!({"action": {"type": "string"},
                  "index": {"type": "integer"}, "id": id("object id"), "ids": ids("object ids"),
                  "category": {"type": "string"}, "search": {"type": "string"}, "path": {"type": "string"},
@@ -364,7 +364,7 @@ pub fn tools() -> Vec<Value> {
                  "duration": {"type": "number"}, "reset": {"type": "boolean"}, "replace": {"type": "boolean"},
                  "text": {"type": "string"}, "is_3d": {"type": "boolean"}, "block": {"type": "string"},
                  "face": {"type": "boolean"}, "pose": {"type": "boolean"}, "hands": {"type": "boolean"},
-                 "look": {"type": "boolean"}, "clothes": {"type": "boolean"}, "state": {"type": ["boolean", "object"]}}), &[]),
+                 "look": {"type": "boolean"}, "clothes": {"type": "boolean"}, "state": {"type": ["boolean", "object"]}}), &[])),
     ]
 }
 
@@ -398,6 +398,11 @@ fn check(name: &str, a: &Value) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn reply_for_test(op: &str, r: Value) -> Value {
+    reply(op, r)
 }
 
 fn reply(op: &str, r: Value) -> Value {

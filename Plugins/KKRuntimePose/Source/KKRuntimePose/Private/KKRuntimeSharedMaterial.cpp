@@ -14,6 +14,9 @@
 #endif
 #include "HAL/IConsoleManager.h"
 #include "UObject/WeakObjectPtrTemplates.h"
+#include "UObject/Package.h"
+#include "Components/MeshComponent.h"
+#include "UObject/UObjectIterator.h"
 struct FOKForgeOpaqueUniform {const TCHAR* Name;int32 CB,Offset,Dim,Type,Rows;};
 struct FOKForgeOpaqueTexture {const TCHAR* Name;int32 Index,Sampler,Dim;};
 struct FOKForgeOpaqueProperty {const TCHAR* Name;int32 Type;bool Gamma;FLinearColor Default;const TCHAR* ForgeOpaqueDefaultTexture;};
@@ -295,6 +298,11 @@ EKKRuntimeMaterialRecipe OKRuntimeSharedMaterialRecipe(const FKKRuntimeMaterialP
  TSharedPtr<FJsonObject> Root;const TSharedPtr<FJsonObject>* Mat=nullptr,*Floats=nullptr;double Opaque=0;
  if(!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(P.SourceMetadataJson),Root)||!Root||!Root->TryGetObjectField(TEXT("material"),Mat))return EKKRuntimeMaterialRecipe::None;
  if((*Mat)->TryGetObjectField(TEXT("floats"),Floats)&&(*Floats)->TryGetNumberField(TEXT("_OKNativeAlphaOpaque"),Opaque)&&Opaque==1)return EKKRuntimeMaterialRecipe::ForgeAlphaMasked;
+ // Diagnostic OK_FORGE_ALPHA_MASKED=1: every MainAlpha part on the masked, depth-writing recipe. This is the recipe the
+ // reader's parts actually use (M_ForgeAlpha*); the switch of the same name in KKForgeAlpha.cpp alone reached nothing
+ // here and measured "no change" for C056 (2026-12-02, ERROR_LOG).
+ static const bool bForceMasked=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_FORGE_ALPHA_MASKED"))==TEXT("1");
+ if(bForceMasked)return EKKRuntimeMaterialRecipe::ForgeAlphaMasked;
  return EKKRuntimeMaterialRecipe::ForgeAlphaTranslucent;
 }
 FString OKRuntimeForgeOpaqueProgram(){return GForgeOpaqueForwardProgram;}
@@ -404,6 +412,16 @@ bool OKPrepareRuntimeSharedMaterialBinding(const FKKRuntimeMaterialPart& P,const
    // overrides require these parameters; new parents keep zero defaults otherwise.
    if(const FLinearColor* V=Scene.Uniforms.Find(Name)){B.Vectors.Add(Name,*V);B.Scalars.Add(FName(FString(Name)+TEXT("__A")),V->A);}
   }
+ // OK_SHARED_DBG=<part name part>;<texture or scalar=value>;... (diagnostic): for that part, a texture named is left to
+ // the parent's default and a scalar named takes the value given. A part name starting with @ acts on its outline
+ // instead. Off unless set.
+ {static const FString Dbg=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_SHARED_DBG"));
+  TArray<FString> Items;if(!Dbg.IsEmpty())Dbg.ParseIntoArray(Items,TEXT(";"));
+  const bool bDbgOutline=Items.Num()>0&&Items[0].StartsWith(TEXT("@"));const FString DbgPart=bDbgOutline?Items[0].Mid(1):Items.Num()>0?Items[0]:FString();
+  if(Items.Num()>1&&Outline==bDbgOutline&&P.Name.Contains(DbgPart))for(int32 I=1;I<Items.Num();++I){FString K,V;
+   if(Items[I].Split(TEXT("="),&K,&V)){const float X=FCString::Atof(*V);if(float* S=B.Scalars.Find(*K))*S=X;else if(FLinearColor* C=B.Vectors.Find(*K))*C=FLinearColor(X,X,X,X);}
+   else B.Textures.Remove(*Items[I]);
+   UE_LOG(LogTemp,Display,TEXT("OK shared dbg part=%s %s"),*P.Name,*Items[I]);}}
  Out=MoveTemp(B);Error.Reset();return true;
 }
 UMaterialInstanceDynamic* OKCreateRuntimeSharedMaterial(const FKKRuntimeMaterialPart& P,TConstArrayView<UTexture2D*> Textures,UMaterialInterface* Parent,const FKKRuntimeMaterialScene& Scene,FString& Error,bool Outline){
@@ -417,7 +435,11 @@ UMaterialInstanceDynamic* OKCreateRuntimeSharedMaterial(const FKKRuntimeMaterial
   if(Family==float(Fallback)+(Outline?128:0)){Recipe=Fallback;B.Scalars.Add(TEXT("__OK_RuntimeMaterialFamily"),Family);}
  if(Family!=float(Recipe)+(Outline?128:0))return Fail(TEXT("Shared material parent family differs"));
  const auto* Layout=Outline?OKRuntimeOutlineLayout(Recipe):OKRuntimeSharedMaterialLayout(Recipe);
- float Schema=0;if(!Parent->GetScalarParameterValue(FMaterialParameterInfo(TEXT("__OK_RuntimeMaterialSchema")),Schema)||Schema!=1||Parent->GetBlendMode()!=(Outline?BLEND_Masked:OKRuntimeSharedMaterialBlendMode(Recipe))||Parent->IsTwoSided()!=(Outline?true:OKRuntimeSharedMaterialTwoSided(Recipe)))return Fail(TEXT("Shared material parent schema/render state differs"));
+ // main_alpha's depth parent (a masked copy of the translucent one, Family unchanged) is a valid parent for its recipe
+ // too: checked against the recipe's translucent blend, a shared material made on it failed every heroine with a mixed
+ // part (2026-12-02, 64 of the crowd's 100, "parent schema/render state differs").
+ const bool AlphaDepthParent=!Outline&&Recipe==EKKRuntimeMaterialRecipe::ForgeAlphaTranslucent&&Parent->GetName()==OKForgeAlphaDepthParentName();
+ float Schema=0;if(!Parent->GetScalarParameterValue(FMaterialParameterInfo(TEXT("__OK_RuntimeMaterialSchema")),Schema)||Schema!=1||Parent->GetBlendMode()!=(Outline||AlphaDepthParent?BLEND_Masked:OKRuntimeSharedMaterialBlendMode(Recipe))||Parent->IsTwoSided()!=(Outline?true:OKRuntimeSharedMaterialTwoSided(Recipe)))return Fail(TEXT("Shared material parent schema/render state differs"));
  // Outline parents authored before the installed outline vertex program (StreetDisplay23 and older) have neither its
  // inputs nor __OK_OutlineApprox; they extrude by the approximate width and never read them, so those are skipped.
  const auto VertexOnly=[&](const FString& N){if(!Outline)return false;if(N==TEXT("__OK_OutlineApprox"))return true;const auto* V=OKRuntimeOutlineVertexLayout(Recipe);const auto* S=OutlineLayout(Recipe);
@@ -616,4 +638,83 @@ static TAutoConsoleVariable<int32> CVarOKOutlineApprox(TEXT("ok.OutlineApprox"),
 float OKRuntimeOutlineApprox(){
  static const int32 Env=[]{const FString V=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_OUTLINE_APPROX"));return V.IsEmpty()?-1:FCString::Atoi(*V);}();
  return (Env>=0?Env:CVarOKOutlineApprox.GetValueOnAnyThread())!=0?1.f:0.f;
+}
+
+// Shader Forge/main_alpha's depth pass (OKRegisterForgeAlphaDepthPass). Read when a part's materials are made: reopen the
+// card after changing it.
+static void OKForgeAlphaDepthLiveSwitch(IConsoleVariable*);
+// OK_FORGE_ALPHA_DEPTH only sets the starting value: it used to override the cvar for good, so in a reader started with
+// it `ok.ForgeAlphaDepth 0` switched nothing and an on/off comparison measured on against on (2026-12-02, C045/C056).
+static int32 OKForgeAlphaDepthStart(){const FString V=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_FORGE_ALPHA_DEPTH"));return V.IsEmpty()?1:FCString::Atoi(*V);}
+static TAutoConsoleVariable<int32> CVarOKForgeAlphaDepth(TEXT("ok.ForgeAlphaDepth"),OKForgeAlphaDepthStart(),
+ TEXT("1: a main_alpha part with opaque and see-through texels also draws its opaque ones in a depth-writing masked pass, as Unity's ZWrite On (default). 0: translucent only, as before 2026-12-02. Live for the parts made while it was 1 (their overlay goes and comes back); parts made while it was 0 get none until reopened. OK_FORGE_ALPHA_DEPTH sets the starting value."),
+ FConsoleVariableDelegate::CreateStatic(&OKForgeAlphaDepthLiveSwitch));
+bool OKForgeAlphaDepthEnabled(){return CVarOKForgeAlphaDepth.GetValueOnAnyThread()!=0;}
+bool OKForgeAlphaWantsDepthPass(const FKKRuntimeMaterialPart& P){return OKForgeAlphaDepthEnabled()&&OKForgeAlphaPartIsMixed(P);}
+bool OKForgeAlphaPartIsMixed(const FKKRuntimeMaterialPart& P){
+ if(P.ShaderKind!=11)return false;
+ TSharedPtr<FJsonObject> Root;const TSharedPtr<FJsonObject>* Mat=nullptr,*Floats=nullptr;double Depth=0;
+ return FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(P.SourceMetadataJson),Root)&&Root&&Root->TryGetObjectField(TEXT("material"),Mat)&&
+  (*Mat)->TryGetObjectField(TEXT("floats"),Floats)&&(*Floats)->TryGetNumberField(TEXT("_OKNativeAlphaDepth"),Depth)&&Depth==1;
+}
+UMaterialInstanceDynamic* OKCreateForgeAlphaDepthPass(UMaterialInstanceDynamic* Translucent,UMaterialInterface* DepthParent){
+ check(IsInGameThread());if(!Translucent||!DepthParent)return nullptr;
+ // The same values (the family check included: the depth parent is a copy of the translucent one); its colour is drawn
+ // over by the translucent pass at the same depth, so later light / ramp changes there need no copy here.
+ auto* M=UMaterialInstanceDynamic::Create(DepthParent,GetTransientPackage());M->CopyParameterOverrides(Translucent);
+ OKRegisterForgeAlphaDepthPass(Translucent,M);return M;
+}
+FString OKForgeAlphaDepthParentName(){return OKRuntimeSharedMaterialParentName(EKKRuntimeMaterialRecipe::ForgeAlphaTranslucent)+TEXT("_Depth");}
+UMaterialInterface* OKLoadForgeAlphaDepthParent(const FString& Root){
+ if(Root.IsEmpty())return nullptr;const FString Name=OKForgeAlphaDepthParentName();
+ UMaterialInterface* Parent=Cast<UMaterialInterface>(StaticLoadObject(UMaterialInterface::StaticClass(),nullptr,*(Root/Name+TEXT(".")+Name),nullptr,LOAD_NoWarn|LOAD_Quiet));
+ // A root without it draws main_alpha as before 2026-12-02 (inner layers through outer ones). Said once per root: OK
+ // Studio's StudioDisplay31 silently had none until 2026-12-02 (Tools/prepare_face_materials.lua makes it per root).
+ if(!Parent){static FCriticalSection Lock;static TSet<FString> Warned;FScopeLock Scope(&Lock);bool Seen=false;Warned.Add(Root,&Seen);
+  if(!Seen)UE_LOG(LogTemp,Warning,TEXT("OK main_alpha depth pass: material root %s has no %s, its parts draw without it (Tools/prepare_face_materials.lua)"),*Root,*Name);}
+ return Parent;
+}
+namespace {
+ // Translucent material -> its depth pass, rooted while the translucent one lives (nothing else holds the pass until a
+ // component takes it); unrooted when an entry is pruned. Raw pointers: nothing to destroy after the UObject system.
+ TMap<TWeakObjectPtr<const UMaterialInterface>,UMaterialInterface*>& ForgeAlphaDepthPasses(){static TMap<TWeakObjectPtr<const UMaterialInterface>,UMaterialInterface*> M;return M;}
+}
+void OKRegisterForgeAlphaDepthPass(const UMaterialInterface* Translucent,UMaterialInterface* Depth){
+ check(IsInGameThread());if(!Translucent||!Depth)return;
+ auto& Passes=ForgeAlphaDepthPasses();
+ for(auto It=Passes.CreateIterator();It;++It)if(!It.Key().IsValid()){if(It.Value())It.Value()->RemoveFromRoot();It.RemoveCurrent();}
+ if(UMaterialInterface** Old=Passes.Find(Translucent);Old&&*Old&&*Old!=Depth)(*Old)->RemoveFromRoot();
+ // A deduplicated own graph (KKMaterialDedupe) can stand for two translucent keys: when one is pruned it is unrooted,
+ // and the components that took it as overlay (OverlayMaterial is a UPROPERTY) still hold it.
+ Depth->AddToRoot();Passes.Add(Translucent,Depth);
+}
+UMaterialInterface* OKForgeAlphaDepthPassFor(const UMaterialInterface* Translucent){
+ if(!Translucent)return nullptr;UMaterialInterface* const* Hit=ForgeAlphaDepthPasses().Find(Translucent);return Hit?*Hit:nullptr;
+}
+bool OKIsForgeAlphaDepthPass(const UMaterialInterface* Material){
+ if(!Material)return false;for(const auto& Pair:ForgeAlphaDepthPasses())if(Pair.Value==Material)return true;return false;
+}
+UMaterialInterface* OKOverlayToDraw(const UMeshComponent* Comp){
+ // A depth pass is drawn only over the translucent material it was made for: the H scene swaps a part's material(0) to
+ // its see-through ghost, its occluder glass or a lighting variant (SetMaterial), and the old pass left as overlay drew
+ // the part's opaque texels solid where it should have been see-through (2026-12-02, C056 one-on-one: a black block
+ // behind her legs). The swap recreates the proxy, so the pass returns with the material. Other overlays are drawn.
+ if(!Comp)return nullptr;UMaterialInterface* Overlay=Comp->GetOverlayMaterial();
+ if(!Overlay||!OKIsForgeAlphaDepthPass(Overlay))return Overlay;
+ return Comp->GetNumMaterials()>0&&OKForgeAlphaDepthPassFor(Comp->GetMaterial(0))==Overlay?Overlay:nullptr;
+}
+// Every live component drawing a translucent material that has a depth pass: overlay off (0) or back on (1). Same frame,
+// same pose: the switch the regression compares across (ok.ForgeAlphaDepth 1 / 0 between two shots).
+static void OKForgeAlphaDepthLiveSwitch(IConsoleVariable*){
+ if(!IsInGameThread())return;const bool On=OKForgeAlphaDepthEnabled();int32 Count=0;
+ for(TObjectIterator<UMeshComponent> It;It;++It){UMeshComponent* Comp=*It;if(!IsValid(Comp)||Comp->GetNumMaterials()==0)continue;
+  // Off: every depth pass goes, also one left on a part whose material was swapped since (H scene ghost / glass).
+  if(!On){if(OKIsForgeAlphaDepthPass(Comp->GetOverlayMaterial())){Comp->SetOverlayMaterial(nullptr);++Count;}continue;}
+  UMaterialInterface* Depth=OKForgeAlphaDepthPassFor(Comp->GetMaterial(0));
+  if(Depth&&Comp->GetOverlayMaterial()!=Depth){Comp->SetOverlayMaterial(Depth);++Count;}}
+ UE_LOG(LogTemp,Display,TEXT("ok.ForgeAlphaDepth %d: %d part overlays switched"),On?1:0,Count);
+}
+void OKApplyForgeAlphaDepthPass(UMeshComponent* Comp,const UMaterialInterface* Material){
+ if(!Comp||!OKForgeAlphaDepthEnabled())return;if(UMaterialInterface* Depth=OKForgeAlphaDepthPassFor(Material)){Comp->SetOverlayMaterial(Depth);
+  UE_LOG(LogTemp,Verbose,TEXT("OK main_alpha depth pass on %s (%s) material=%s"),*Comp->GetName(),*Comp->GetClass()->GetName(),*Material->GetName());}
 }

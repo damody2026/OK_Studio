@@ -266,8 +266,13 @@ pub(crate) fn select_card_top_subparts(
         }
         if top_type != 1 && top_type != 2 { return None; }
         let cat = (if top_type == 1 { 200 } else { 210 }) + kind as i32;
-        vanilla.get(cat, sid).cloned()
-            .or_else(|| mod_catalog.get(cat, sid).cloned())
+        // ChaControl.ChangeClothesTopPartsAsync -> LoadCharaFbxDataNoAsync: an id the lists do not hold falls back to
+        // the part's default id (sailor {0,0,1}, jacket {0,1,1}), then to 0. C071's jacket top named sub part 122223,
+        // a mod this installation lacks: the game drew the default shirt, we dropped the part (2026-12-01).
+        let default = [[0, 0, 1], [0, 1, 1]][(top_type == 2) as usize][kind];
+        // (the fallback ids are the game's own: a mod's list entry carries its slot, not that id)
+        let find = |id: i32| vanilla.get(cat, id).cloned().or_else(|| mod_catalog.get(cat, id).cloned());
+        find(sid).or_else(|| vanilla.get(cat, default).cloned()).or_else(|| vanilla.get(cat, 0).cloned())
             .map(|entry| (cat, entry, String::new(), None))
     }).collect()
 }
@@ -318,7 +323,19 @@ fn me_shader_registration_now(game_root: &Path, shader: &str) -> (bool, Option<b
         return (true, Some(shader.eq_ignore_ascii_case("kkuss")));
     }
     if crate::is_kkuts_shader(shader) {
-        return (true, Some(crate::is_kkuts_hair_shader(shader)));
+        // KKUTS is drawn by our own program, but only where the game's MaterialEditor really loaded it
+        // (me_shader_game_loads: in a tree carrying both KKSUTS and the KK-era KKUTS it does not, and the materials keep
+        // their prefab shaders; C054's shoes, C037's coat, C040's hair, 2026-12-01).
+        let drawn = (true, Some(crate::is_kkuts_hair_shader(shader)));
+        let question = shader.to_ascii_lowercase();
+        if let Some(found) = crate::tree_answers::lookup::<(bool, Option<bool>)>("me-shader", question.as_bytes()) { return found; }
+        // An OK card made before this answer was recorded opens as it always did (no gap, no tree read).
+        if crate::okstrict::active().is_some() && !crate::tree_answers::recording() { return drawn; }
+        let found = if std::env::var("OK_ME_SHADER_LOADS").ok().as_deref() == Some("0") { drawn } else {
+            match crate::okstrict::scanning(|| me_shader_game_loads(game_root, shader)) { Some(false) => (false, None), _ => drawn }
+        };
+        crate::tree_answers::record("me-shader", question.as_bytes(), &found);
+        return found;
     }
     if shader.to_ascii_lowercase().starts_with("xukmi/") && (shader_family(shader).contains("main_item_studio") || xukmi_forge_stand_in(shader).is_some()) {
         return (true, None);
@@ -340,6 +357,11 @@ pub(crate) fn me_shader_registration_in_tree(game_root: &Path, shader: &str,
     // the ones the card uses unnamed and retries): a result found for one view is not an answer for another.
     let key = format!("{}\n{}\n{}", crate::gamefs::normalize(game_root), crate::gamefs::fallback_identity(), shader.to_ascii_lowercase());
     if let Some(&found) = results.lock().unwrap().get(&key) { return found; }
+    // A registration the game's MaterialEditor cannot load leaves the prefab shader (me_shader_game_loads).
+    if std::env::var("OK_ME_SHADER_LOADS").ok().as_deref() != Some("0") && me_shader_game_loads(game_root, shader) == Some(false) {
+        results.lock().unwrap().insert(key, (false, None));
+        return (false, None);
+    }
     // MaterialEditorPlugin.LoadXML reads only MaterialEditor and
     // KKS_MaterialEditor manifest children. A KK_MaterialEditor section may
     // contain a perfectly valid D3D shader but is ignored by the KKS plugin.
@@ -367,6 +389,97 @@ pub(crate) fn me_shader_registration_in_tree(game_root: &Path, shader: &str,
     }
     results.lock().unwrap().insert(key, (false, None));
     (false, None)
+}
+
+/// Whether the game's MaterialEditor ends up with a usable Shader for `shader` from the mods tree's registrations:
+/// Some(false) only where its loading provably yields null (MaterialAPI.SetShader then logs "Could not load shader:"
+/// and the material keeps its prefab shader), None where this cannot be told (then the caller's answer stands).
+///
+/// MaterialEditorPlugin.LoadXML walks Sideloader.Manifests (one archive per GUID, archives meant for another game
+/// skipped, in GUID order) and, for every `<Shader Name=...>`, Object.Destroy()s the Shader an earlier registration of
+/// that name loaded before loading its own. Without an `Asset` attribute LoadShader asks Sideloader for the name in the
+/// registration's AssetBundle path: the first archive shipping that path whose bundle container holds the name
+/// (BundleManager.TryGetObjectFromName, AssetBundle.Contains: the asset's path or file name, not the Shader's own name).
+/// So the last registration decides, and it is null when
+///   - no bundle at its path holds the name (`[GF] Liquid Shader`: its container has `.../liquid.shader`, never
+///     "Unlit/SpecialFX/Liquid"), or
+///   - an earlier registration resolved to that same asset: it was destroyed and LoadAsset hands the destroyed object
+///     back (`[nHaruka] KKSUTS` and `[Pizdatyi] KKUTS` both register KKUTS at `chara/kkuts.unity3d`; GUID KKUTS sorts
+///     after KKSUTS, its lookup finds KKSUTS's bundle first, the one just destroyed, 2026-12-01).
+/// Checked against the game's own LoadedShaders (GamePoseProbe CardSweep `me-shaders.tsv`, test
+/// `me_shader_table_vs_game`). Not modelled (None): registrations with an `Asset` prefab, a bundle whose container
+/// cannot be read, and archives that ship the same bundle path without registering the name.
+pub(crate) fn me_shader_game_loads(game_root: &Path, shader: &str) -> Option<bool> {
+    struct Registration { guid: String, version: crate::mods::ParsedModVersion, zip: PathBuf, bundle: String, asset: bool }
+    let kk = crate::is_kk_installation(game_root);
+    let wanted = format!("Name=\"{shader}\"");
+    let mut regs = Vec::new();
+    for (zip, section) in me_manifest_sections(game_root).iter() {
+        let mut rest = section.as_str();
+        while let Some(at) = rest.find(&wanted) {
+            let tag_start = rest[..at].rfind("<Shader ");
+            let tag_end = rest[at..].find('>').map(|e| at + e);
+            let (Some(s), Some(e)) = (tag_start, tag_end) else { break; };
+            let tag = &rest[s..e];
+            let attr = |name: &str| tag.split_once(&format!(" {name}=\"")).and_then(|(_, t)| t.split_once('"')).map(|(v, _)| v.to_string());
+            let manifest = crate::mods::zipmod_file_suffix(zip, "manifest.xml").map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+            let tag_text = |t: &str| manifest.split(&format!("<{t}>")).skip(1).filter_map(|r| r.split_once(&format!("</{t}>")).map(|(v, _)| v.trim().to_string())).collect::<Vec<_>>();
+            // Sideloader skips an archive whose <game> list names none of its games (PlatformNotSupportedException).
+            let games = tag_text("game");
+            let ours = ["koikatsu sunshine", "koikatu sunshine", "コイカツ sunshine"];
+            let skipped = !kk && !games.is_empty() && !games.iter().any(|g| ours.contains(&g.to_lowercase().as_str()));
+            if let (false, Some(guid)) = (skipped, tag_text("guid").into_iter().next()) {
+                let version = crate::mods::parse_manifest_version(&tag_text("version").into_iter().next().unwrap_or_default());
+                regs.push(Registration { guid, version, zip: zip.clone(), bundle: attr("AssetBundle").unwrap_or_default(),
+                    asset: attr("Asset").is_some_and(|a| !a.is_empty()) });
+            }
+            rest = &rest[e..];
+        }
+    }
+    if std::env::var_os("OK_ME_LOADS_TRACE").is_some() {
+        eprintln!("ok-extract: me_shader_game_loads {shader}: sections={} registrations={:?}", me_manifest_sections(game_root).len(),
+            regs.iter().map(|r| (&r.guid, r.zip.display().to_string())).collect::<Vec<_>>());
+    }
+    if regs.is_empty() { return None; }
+    // One archive per GUID: the highest version, then the longer file name (Sideloader's tie-break).
+    regs.sort_by(|a, b| a.guid.to_lowercase().cmp(&b.guid.to_lowercase()).then_with(|| a.guid.cmp(&b.guid))
+        .then_with(|| b.version.cmp(&a.version))
+        .then_with(|| b.zip.file_name().map_or(0, |n| n.len()).cmp(&a.zip.file_name().map_or(0, |n| n.len()))));
+    regs.dedup_by(|later, first| later.guid.eq_ignore_ascii_case(&first.guid));
+    // The asset a registration resolves to: (archive, bundle path, container path); None = null; Err = cannot tell.
+    let resolve = |r: &Registration| -> Result<Option<(PathBuf, String, String)>, ()> {
+        if r.asset || r.bundle.is_empty() || r.bundle.starts_with("Resources.") { return Err(()); }
+        let path = r.bundle.replace('\\', "/").to_ascii_lowercase();
+        let mut read = false;
+        for other in regs.iter() {
+            let Some(bytes) = crate::mods::zipmod_bundle_named(&other.zip, &r.bundle) else { continue; };
+            read = true;
+            let shaders = crate::unity::shader_bundle_container_shaders(&bytes);
+            if shaders.is_empty() { return Err(()); }
+            let name = shader.to_ascii_lowercase();
+            let hit = shaders.iter().map(|(p, _)| p).find(|p| {
+                let p = p.replace('\\', "/").to_ascii_lowercase();
+                let leaf = p.rsplit('/').next().unwrap_or(&p).to_string();
+                let stem = leaf.rsplit_once('.').map_or(leaf.clone(), |(s, _)| s.to_string());
+                p == name || leaf == name || stem == name
+            });
+            if let Some(hit) = hit { return Ok(Some((other.zip.clone(), path, hit.to_ascii_lowercase()))); }
+        }
+        // No bundle at that path could be read: cannot tell, not null.
+        if read { Ok(None) } else { Err(()) }
+    };
+    let last = regs.last()?;
+    // Bundles not readable here (an original card opened from the OK base library, whose shared mods carry only their
+    // manifests): an earlier archive registering this name at the same bundle path ships it there, so the lookup for
+    // the last registration finds that one first, the shader just destroyed.
+    let earlier_same_path = || regs[..regs.len() - 1].iter().any(|e| !e.asset && e.zip != last.zip
+        && e.bundle.replace('\\', "/").eq_ignore_ascii_case(&last.bundle.replace('\\', "/")));
+    let Ok(found) = resolve(last) else { return (!last.asset && earlier_same_path()).then_some(false); };
+    let Some(found) = found else { return Some(false); };
+    for earlier in &regs[..regs.len() - 1] {
+        if resolve(earlier) == Ok(Some(found.clone())) { return Some(false); }
+    }
+    Some(true)
 }
 
 /// The MaterialEditor / KKS_MaterialEditor (and KK_MaterialEditor when backed by a KK installation) manifest sections
@@ -500,6 +613,82 @@ pub(crate) fn mark_main_opaque_plus(
     let reflect = colors.is_some_and(|map| map.keys().any(|(t, c, s, m, p)|
         *t == ot && *c == coord && *s == slot && *m == name && p.trim_start_matches('_').eq_ignore_ascii_case("ReflectCol")));
     if reflect { material.floats.insert(MAIN_OPAQUE_PLUS_MARK.into(), 1.0); }
+}
+
+/// How far xukmi's tessellation shaders (Material Editor `xukmi/*PlusTess`) push every vertex out along its normal,
+/// the constant part only (a `_DisplaceTex` map's per-vertex term is not applied: C063/C064's fur hair): KKShadersPlus `KKPDisplace.cginc` offsets
+/// `vertex.xyz += displace * v.normal * _DisplaceMultiplier * 0.01` (object space), where `displace` is the centred
+/// `_DisplaceTex` sample (0 for the default gray in linear space) plus `_DisplaceFull`. Nothing else of the shader
+/// (tessellation, Phong smoothing) is done here.
+/// Why it matters: Alice's suit legs (`_DisplaceMultiplier` 0.02) and her socks (0.05) are nearly the same surface at
+/// the toes; this constant 0.0003 decides which one is in front. Without it the suit showed through the socks; the
+/// original showed the same pink once `_DisplaceFull` was set to 0 there (2026-12-02, Docs/ERROR_LOG.md).
+pub(crate) fn me_tess_displacement(
+    game_root: &Path,
+    overrides: Option<&crate::card::MeShaderMap>,
+    me_tex: Option<&crate::card::MeTexMap>,
+    outfit: i32,
+    role: &str,
+    property: Option<&str>,
+    mesh: &ExtractedMesh,
+) -> Option<f32> {
+    let (Some(ot), Some(slot), Some(material)) = (me_object_type(role), me_slot(role, property), mesh.mat.as_ref()) else { return None; };
+    let coord = if ot == 4 { 0 } else { outfit };
+    let name = crate::card::me_mat_key(&material.name);
+    let (shader, _) = overrides?.get(&(ot, coord, slot, name.clone()))?;
+    let amount = xukmi_tess_constant(shader, &material.floats)?;
+    if !me_shader_game_switches(game_root, shader) { return None; }
+    if me_tex.is_some_and(|map| map.keys().any(|(t, c, s, m, p)| *t == ot && *c == coord && *s == slot && *m == name && p.trim_start_matches('_').eq_ignore_ascii_case("DisplaceTex"))) {
+        // A displacement map varies the offset per vertex; only the constant part is applied.
+        eprintln!("ok-extract: xukmi tess displacement map on {} is not applied (constant part {amount} only)", mesh.name);
+    }
+    Some(amount)
+}
+
+/// Whether the game's MaterialEditor switches the material to `shader`, not whether we draw it: me_shader_registration
+/// turns every xukmi shader but MainItemPlus down and keeps the prefab's Shader Forge one, whose vertices the game still
+/// moves. A manifest registers the name and the game is not known to fail loading it (me_shader_registration_in_tree's
+/// rule). An OK card answers it itself ("me-shader-loads", recorded when it is converted); one converted before that
+/// was recorded takes yes: the shaders asked here are xukmi Vanilla+, a shared mod every base library carries, and
+/// reading the tree for it is a gap (GAMEFS read_dir mods, alice.png would not open, 2026-12-02).
+fn me_shader_game_switches(game_root: &Path, shader: &str) -> bool {
+    let question = shader.to_ascii_lowercase();
+    if let Some(found) = crate::tree_answers::lookup::<bool>("me-shader-loads", question.as_bytes()) { return found; }
+    if crate::okstrict::active().is_some() && !crate::tree_answers::recording() { return true; }
+    let found = crate::okstrict::scanning(|| {
+        let wanted = format!("Name=\"{shader}\"");
+        me_manifest_sections(game_root).iter().any(|(_, section)| section.contains(&wanted))
+            && me_shader_game_loads(game_root, shader) != Some(false)
+    });
+    crate::tree_answers::record("me-shader-loads", question.as_bytes(), &found);
+    found
+}
+
+/// The constant part of that offset for a shader name and the material's floats: `_DisplaceFull * _DisplaceMultiplier
+/// * 0.01` (both default 0 in the shader), only for `xukmi/*PlusTess`; None when it is not one or the offset is 0.
+pub(crate) fn xukmi_tess_constant<S: std::hash::BuildHasher>(shader: &str, floats: &std::collections::HashMap<String, f32, S>) -> Option<f32> {
+    // OK_TESS_DISPLACE=0: without it, for a same-build comparison (the 2026-12-02 regression).
+    if std::env::var("OK_TESS_DISPLACE").ok().as_deref() == Some("0") { return None; }
+    let lower = shader.to_ascii_lowercase();
+    if !lower.starts_with("xukmi/") || !lower.ends_with("plustess") { return None; }
+    let float = |key: &str| floats.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| *v);
+    let amount = float("_DisplaceFull").unwrap_or(0.) * float("_DisplaceMultiplier").unwrap_or(0.) * 0.01;
+    (amount.is_finite() && amount != 0.).then_some(amount)
+}
+
+/// Every vertex moved `amount` along its (file-space) normal; before the first skin pass (`rest_positions` is copied
+/// from `positions` then), so the skinned and rest geometry both carry it.
+pub(crate) fn displace_along_normals(mesh: &mut ExtractedMesh, amount: f32) {
+    if mesh.normals.len() != mesh.positions.len() { return; }
+    let offset = |p: &mut [f32; 3], n: &[f32; 3]| {
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        if len > 1e-8 { for k in 0..3 { p[k] += n[k] / len * amount; } }
+    };
+    for (p, n) in mesh.positions.iter_mut().zip(&mesh.normals) { offset(p, n); }
+    if mesh.rest_positions.len() == mesh.normals.len() {
+        let normals = if mesh.rest_normals.len() == mesh.normals.len() { &mesh.rest_normals } else { &mesh.normals };
+        for (p, n) in mesh.rest_positions.iter_mut().zip(normals) { offset(p, n); }
+    }
 }
 
 pub(crate) fn apply_me_floats(
@@ -1066,6 +1255,31 @@ pub(crate) fn acc_tint_for(color: [f32; 4]) -> Option<[f32; 4]> {
         None
     } else {
         Some(color)
+    }
+}
+
+#[cfg(test)]
+mod tess_displacement_tests {
+    use super::{displace_along_normals, xukmi_tess_constant};
+    use std::collections::HashMap;
+
+    /// Alice's suit legs and socks (2026-12-02): xukmi/MainAlphaPlusTess `_DisplaceFull` 1 `_DisplaceMultiplier` 0.02,
+    /// MainOpaquePlusTess 1 / 0.05: 0.0002 and 0.0005 out along the normal, the socks 0.0003 in front. Reverse: make
+    /// xukmi_tess_constant return None (or drop the move in displace_along_normals) and these fail.
+    #[test]
+    fn plus_tess_moves_vertices_out_by_the_constant_displacement() {
+        let floats = |full: f32, mult: f32| HashMap::from([("_DisplaceFull".to_string(), full), ("_displacemultiplier".to_string(), mult)]);
+        let suit = xukmi_tess_constant("xukmi/MainAlphaPlusTess", &floats(1., 0.02)).unwrap();
+        let socks = xukmi_tess_constant("xukmi/MainOpaquePlusTess", &floats(1., 0.05)).unwrap();
+        assert!((suit - 0.0002).abs() < 1e-9 && (socks - 0.0005).abs() < 1e-9, "{suit} {socks}");
+        // Not a tessellation shader, or nothing to displace: no change.
+        assert_eq!(xukmi_tess_constant("xukmi/MainAlphaPlus", &floats(1., 0.02)), None);
+        assert_eq!(xukmi_tess_constant("Shader Forge/main_alpha", &floats(1., 0.02)), None);
+        assert_eq!(xukmi_tess_constant("xukmi/MainAlphaPlusTess", &floats(0., 0.02)), None);
+        assert_eq!(xukmi_tess_constant("xukmi/MainAlphaPlusTess", &HashMap::new()), None);
+        let mut mesh = crate::unity::ExtractedMesh { positions: vec![[1., 2., 3.], [0., 0., 0.]], normals: vec![[0., 0., 2.], [3., 0., 0.]], ..Default::default() };
+        displace_along_normals(&mut mesh, socks);
+        assert_eq!(mesh.positions, vec![[1., 2., 3. + socks], [socks, 0., 0.]]);
     }
 }
 

@@ -20,6 +20,22 @@ bool FOKStudioMdkCoverage::RunTest(const FString&)
     }
     return true;
 }
+// main_alpha's Outline pass is Cull Front; its fragment keeps a back face only where 1-_outline >= .5 (cb0[8].x is
+// _outline, v3.x SV_IsFrontFace). A material with _outline 1 therefore draws no outline (C059's double-layer panties,
+// 2026-12-02). Fails with OK_ALPHA_OUTLINE_CLIP=0.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKForgeAlphaOutlineClip,
+    "OpenKoikatsu.RuntimeMaterial.ForgeAlphaOutlineClip",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKForgeAlphaOutlineClip::RunTest(const FString&)
+{
+    const FString Program = OKRuntimeOutlineProgram(EKKRuntimeMaterialRecipe::ForgeAlphaTranslucent);
+    TestTrue(TEXT("installed outline fragment: back faces take 1-_outline"),
+        Program.Contains(TEXT("r0.x=(-cb0[8].x+asfloat(0x3f800000u));")) &&
+        Program.Contains(TEXT("r0.x=(asuint(v3.x)!=0u?asfloat(0x3f800000u):r0.x);")));
+    TestTrue(TEXT("_outline 1: no outline pass"), OKForgeAlphaOutlineClipped(1.f));
+    TestFalse(TEXT("_outline 0: outline drawn"), OKForgeAlphaOutlineClipped(0.f));
+    return true;
+}
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStudioGlassesBlend,
     "OpenKoikatsu.RuntimeMaterial.GlassesBlend",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

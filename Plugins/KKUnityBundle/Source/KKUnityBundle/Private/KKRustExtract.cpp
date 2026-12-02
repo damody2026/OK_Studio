@@ -1,4 +1,6 @@
 #include "KKRustExtract.h"
+#include "KKPreviewLoadProfile.h"
+#include "Misc/ScopeExit.h"
 #include "Misc/ConfigCacheIni.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
@@ -1179,18 +1181,31 @@ bool FOkSession::MaterialKeyword(int32 Index,const char* Keyword) const
 {
     return Handle && ok_part_material_keyword(Handle,Index,Keyword)==1;
 }
+FKKSessionQueryStats& OKSessionQueryStats()
+{
+	static FKKSessionQueryStats Stats;
+	return Stats;
+}
+
 FString FOkSession::MaterialMetadataJson(int32 Index) const
 {
+    FKKSessionQueryStats& QueryStats = OKSessionQueryStats();
+    const double QueryStart = QueryStats.bOn ? FPlatformTime::Seconds() : 0.;
+    ON_SCOPE_EXIT{ if (QueryStats.bOn) { ++QueryStats.MetadataJsonCalls; QueryStats.MetadataJsonSeconds += FPlatformTime::Seconds() - QueryStart; } };
     if (!Handle) return {};
     const int32 Size=ok_part_material_metadata(Handle,Index,nullptr,0);
     if (Size<=0) return {};
     TArray<uint8> Bytes; Bytes.SetNumZeroed(Size+1);
     if (ok_part_material_metadata(Handle,Index,Bytes.GetData(),Size)!=Size) return {};
+    if (QueryStats.bOn) QueryStats.MetadataBytes += Size;
     return UTF8_TO_TCHAR(reinterpret_cast<const char*>(Bytes.GetData()));
 }
 
 FString FOkSession::MaterialShaderName(int32 Index) const
 {
+    FKKSessionQueryStats& QueryStats = OKSessionQueryStats();
+    const double QueryStart = QueryStats.bOn ? FPlatformTime::Seconds() : 0.;
+    ON_SCOPE_EXIT{ if (QueryStats.bOn) { ++QueryStats.ShaderNameCalls; QueryStats.ShaderNameSeconds += FPlatformTime::Seconds() - QueryStart; } };
     TSharedPtr<FJsonObject> Root;
     if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(MaterialMetadataJson(Index)),Root) || !Root) return {};
     const TSharedPtr<FJsonObject>* Material=nullptr;
@@ -1202,6 +1217,9 @@ FString FOkSession::MaterialShaderName(int32 Index) const
 
 bool FOkSession::MaterialValue(int32 Index,const char* Property,FLinearColor& Out) const
 {
+	FKKSessionQueryStats& QueryStats = OKSessionQueryStats();
+	const double QueryStart = QueryStats.bOn ? FPlatformTime::Seconds() : 0.;
+	ON_SCOPE_EXIT{ if (QueryStats.bOn) { ++QueryStats.MaterialValueCalls; QueryStats.MaterialValueSeconds += FPlatformTime::Seconds() - QueryStart; } };
 	float Value[4];if (!Handle || ok_part_material_value(Handle,Index,Property,Value)!=0) return false;
 	Out=FLinearColor(Value[0],Value[1],Value[2],Value[3]);return true;
 }

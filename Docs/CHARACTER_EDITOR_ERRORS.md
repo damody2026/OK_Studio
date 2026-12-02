@@ -922,7 +922,7 @@ C050（Yvonne_shibal）的頭髮是飾品 mod，裡面有一個 `shadow` 網格�
 
 驗收：互動場景 2560×1400 近拍，同一姿勢，額頭瀏海縫隙的黑塊消失；log 中部件 `Yvonne_hair` 由 `shader=8` 變 `shader=4`。單元測試 `xukmi_plus_shaders_map_to_their_shader_forge_family` 通過。
 
-另：同一張卡在 KKS 截圖裡頭髮是暗酒紅、上衣是黑；那是 KKS 那邊 KKUTS 著色器的問題（使用者確認），貼圖本身就是粉紅與白，我們的顏色是對的，不要去「修」成暗色。
+另：同一張卡在 KKS 截圖裡頭髮是暗酒紅、上衣是黑；那是 KKS 那邊 KKUTS 著色器的問題（使用者確認），貼圖本身就是粉紅與白，我們的顏色是對的，不要去「修」成暗色。（2026-11-30 查清原作那邊的原因：兩份 KKUTS mod 宣告同名 shader，MaterialEditor 先銷毀再載入拿到 null，換 shader 失敗、畫回 Shader Forge。照這條決定刻意不跟進，見 `CARD_READER_DEVELOPMENT.md`「原作這台載不進 KKUTS，我們刻意不跟進」。）
 
 預防：
 - 看到材質名稱比對時，先查 xukmi／其他 mod 的同家族名稱。

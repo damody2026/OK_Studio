@@ -47,9 +47,11 @@ namespace
 	};
 	constexpr const TCHAR* CustomPresetKey = TEXT("custom");
 	constexpr const TCHAR* CustomPresetOldName = TEXT("自訂");	// OK_IDENTITY: the older ini's value
-	// The render style options, in ok.RenderStyle order (0 Koikatsu, 1 HG). Ids, not words: the row the player
-	// picked is its index (OnLightingStyle reads GetSelectedIndex), so the words are free to follow the language.
-	constexpr const TCHAR* RenderStyleIds[] = { TEXT("reader.light.style_koikatsu"), TEXT("reader.light.style_hg") };
+	// The render style options, in ok.RenderStyle order (0 Koikatsu, 1 HG). Ids, not words: the combo is built
+	// once, so RefreshLightingLabels() writes them again on a language change (Docs/READER_I18N.md). The row the
+	// player picked is its index (OnLightingStyle reads GetSelectedIndex), never the word, so translating them
+	// changes nothing but what is drawn.
+	constexpr const TCHAR* RenderStyleLabelIds[] = { TEXT("reader.light.style_koikatsu"), TEXT("reader.light.style_hg") };
 
 	/** zh-TW names of the ramps (the street's ui.toml, [ui.settings] ramp_<key>); the game's own name otherwise. */
 	TMap<FString, FString> RampNames()
@@ -160,7 +162,7 @@ void UOKCharacterController::BuildLightingControls(UVerticalBox* Parent)
 	OKSetRenderStyle(Style == TEXT("hg") ? 1 : 0);
 
 	LightingStyleCombo = WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(), TEXT("LightingStyleCombo"));
-	for (const TCHAR* Id : RenderStyleIds) LightingStyleCombo->AddOption(OKReaderT(Id));
+	for (const TCHAR* Id : RenderStyleLabelIds) LightingStyleCombo->AddOption(OKReaderT(Id));
 	LightingStyleCombo->SetSelectedIndex(OKRenderStyle() == 1 ? 1 : 0);
 	LightingStyleCombo->OnSelectionChanged.AddDynamic(this, &UOKCharacterController::OnLightingStyle);
 	Labeled(OKReaderT(TEXT("reader.light.style")), LightingStyleCombo, nullptr, TEXT("reader.light.style"));
@@ -240,7 +242,7 @@ void UOKCharacterController::RefreshLightingLabels()
 		auto StyleChanged = LightingStyleCombo->OnSelectionChanged;
 		LightingStyleCombo->OnSelectionChanged.Clear();
 		LightingStyleCombo->ClearOptions();
-		for (const TCHAR* Id : RenderStyleIds) LightingStyleCombo->AddOption(OKReaderT(Id));
+		for (const TCHAR* Id : RenderStyleLabelIds) LightingStyleCombo->AddOption(OKReaderT(Id));
 		LightingStyleCombo->SetSelectedIndex(Style);
 		LightingStyleCombo->OnSelectionChanged = StyleChanged;
 	}

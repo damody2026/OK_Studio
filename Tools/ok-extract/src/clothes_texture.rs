@@ -1187,3 +1187,61 @@ pub(crate) fn composite_overlay_rgba(dst:&mut image::RgbaImage,over:&image::Rgba
     });
     Some(())
 }
+
+#[cfg(test)]
+mod normal_entry_tests {
+    // The fused normal convert+sRGB (normal_map_stored_png, cache key runtime_normal_srgb_v2) against the two-round-trip
+    // spelling OK_SLOW_NORMAL_SRGB selects (convert_runtime_normal_map_rows then linear_texture_to_srgb_png): the same
+    // pixels for every source layout, both sRGB flags and both row directions. Run once per switch setting too:
+    // OK_NORMAL_RAW=0 / OK_NORMAL_X_FROM_RED=0 (the switches the integration put on both entries, 2026-11-30).
+    fn png_of(img: image::DynamicImage) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+    fn sources() -> Vec<(&'static str, Vec<u8>)> {
+        let (w, h) = (17u32, 9u32);
+        let v = |x: u32, y: u32, k: u32| ((x * 37 + y * 91 + k * 53 + x * y * 7) % 256) as u8;
+        let rgba_opaque = image::RgbaImage::from_fn(w, h, |x, y| image::Rgba([v(x, y, 0), v(x, y, 1), v(x, y, 2), 255]));
+        let rgba_alpha = image::RgbaImage::from_fn(w, h, |x, y| image::Rgba([v(x, y, 0), v(x, y, 1), v(x, y, 2), v(x, y, 3)]));
+        let rgb = image::RgbImage::from_fn(w, h, |x, y| image::Rgb([v(x, y, 4), v(x, y, 5), v(x, y, 6)]));
+        let gray = image::GrayImage::from_fn(w, h, |x, y| image::Luma([v(x, y, 7)]));
+        let rgba16 = image::ImageBuffer::<image::Rgba<u16>, Vec<u16>>::from_fn(w, h, |x, y|
+            image::Rgba([v(x, y, 8) as u16 * 257 + 3, v(x, y, 9) as u16 * 257, v(x, y, 10) as u16 * 255, if x % 3 == 0 { 65535 } else { 40000 }]));
+        // every value 0..255 in each channel at least once (the sRGB tables are per value)
+        let ramp = image::RgbaImage::from_fn(256, 4, |x, y| image::Rgba([x as u8, (x as u8).wrapping_add(y as u8 * 64), 255 - x as u8, if y == 3 { x as u8 } else { 255 }]));
+        let ramp_opaque = image::RgbaImage::from_fn(256, 3, |x, y| image::Rgba([x as u8, (x as u8).wrapping_add(y as u8 * 80), 255 - x as u8, 255]));
+        vec![
+            ("rgba opaque", png_of(image::DynamicImage::ImageRgba8(rgba_opaque))),
+            ("rgba alpha", png_of(image::DynamicImage::ImageRgba8(rgba_alpha))),
+            ("rgb", png_of(image::DynamicImage::ImageRgb8(rgb))),
+            ("gray", png_of(image::DynamicImage::ImageLuma8(gray))),
+            ("rgba16", png_of(image::DynamicImage::ImageRgba16(rgba16))),
+            ("ramp", png_of(image::DynamicImage::ImageRgba8(ramp))),
+            ("ramp opaque", png_of(image::DynamicImage::ImageRgba8(ramp_opaque))),
+        ]
+    }
+    #[test]
+    fn fused_normal_convert_matches_two_round_trips() {
+        let mut checked = 0;
+        for (name, png) in sources() {
+            for source_srgb in [false, true] {
+                for flip in [false, true] {
+                    let fused = super::normal_map_stored_png(png.clone(), source_srgb, flip);
+                    // what normal_map_stored_png's OK_SLOW_NORMAL_SRGB branch does, uncached
+                    let source = source_srgb && !super::normal_raw();
+                    let converted = super::convert_runtime_normal_map_rows_uncached(png.clone(), source, flip);
+                    let slow = crate::face_texture::linear_texture_to_srgb_png_uncached(&converted).unwrap_or(converted);
+                    let a = image::load_from_memory(&fused).unwrap().to_rgba8();
+                    let b = image::load_from_memory(&slow).unwrap().to_rgba8();
+                    assert_eq!(a.dimensions(), b.dimensions(), "{name} srgb={source_srgb} flip={flip}");
+                    let differ = a.pixels().zip(b.pixels()).filter(|(p, q)| p != q).count();
+                    assert_eq!(differ, 0, "{name} srgb={source_srgb} flip={flip}: {differ} pixels differ (raw={} x_from_red={})",
+                        super::normal_raw(), super::normal_x_from_red());
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 28);
+    }
+}

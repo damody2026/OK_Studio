@@ -879,7 +879,46 @@ fn read_png_dictionary(bytes:&[u8])->Option<PngDictionary>{
     }
     // Last valid PNG for a duplicate ID wins, as before. Only final values
     // acquire ownership; bindings to one ID share the same immutable PNG.
-    Some(pngs.into_iter().map(|(id,bytes)|(id,std::sync::Arc::new(bytes.to_vec()))).collect())
+    Some(pngs.into_iter().map(|(id,bytes)|(id,std::sync::Arc::new(unity_load_image_png(bytes)))).collect())
+}
+
+/// Exponent Unity's `ImageConversion.LoadImage` raises a PNG's colour channels to, or `None` when it leaves them.
+/// Material Editor builds every texture with `LoadImage` (`TextureContainer.TextureFromBytes`), and Unity's PNG
+/// reader is libpng with `png_set_gamma(screen 2.0, file gamma)`: a `gAMA` chunk g gives `v^(1/(g*2.0))` on RGB,
+/// alpha untouched; no gamma chunk, no change. `sRGB` without `gAMA` counts as g = 0.45455 (libpng's reading of
+/// that chunk) -- NOT measured in the original game yet (ERROR_LOG 2026-12-02, pending); only gAMA PNGs were.
+/// Measured in the original Studio (2026-12-02, C037): gAMA 1.0 coat (exponent 0.5) and gAMA 0.45455 metal
+/// (exponent 1.1) match within one level; the panties without a gamma chunk come through unchanged.
+/// `OK_ME_PNG_GAMMA=0` keeps the stored bytes.
+pub(crate) fn unity_load_image_gamma(png:&[u8])->Option<f64>{
+    static ON:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
+    if !*ON.get_or_init(||std::env::var("OK_ME_PNG_GAMMA").as_deref()!=Ok("0")){return None}
+    if !png.starts_with(b"\x89PNG\r\n\x1a\n"){return None}
+    let(mut at,mut gama,mut srgb)=(8usize,None,false);
+    while at+8<=png.len(){
+        let len=u32::from_be_bytes(png[at..at+4].try_into().ok()?) as usize;
+        let kind=&png[at+4..at+8];
+        if kind==b"IDAT"||kind==b"IEND"{break}
+        if kind==b"gAMA"&&len==4&&at+12<=png.len(){gama=Some(u32::from_be_bytes(png[at+8..at+12].try_into().ok()?))}
+        if kind==b"sRGB"{srgb=true}
+        at=at.checked_add(12+len)?;
+    }
+    // (None,true): sRGB chunk alone -> libpng's 0.45455. Unverified against the game (see the doc comment).
+    let file=match(gama,srgb){(Some(g),_) if g>0=>g as f64/100000.,(None,true)=>0.45455,_=>return None};
+    let exponent=1./(file*2.0);
+    // libpng skips a correction within PNG_GAMMA_THRESHOLD (0.05) of 1.
+    ((exponent-1.).abs()>=0.05).then_some(exponent)
+}
+
+/// The texture `LoadImage` hands Material Editor: `unity_load_image_gamma` applied, as PNG. Unchanged when no
+/// correction applies or the PNG does not decode.
+fn unity_load_image_png(png:&[u8])->Vec<u8>{
+    let Some(exponent)=unity_load_image_gamma(png) else{return png.to_vec()};
+    let Ok(image)=crate::teximg::load_from_memory(png) else{return png.to_vec()};
+    let mut rgba=image.into_rgba8();
+    let lut:[u8;256]=std::array::from_fn(|v|((v as f64/255.).powf(exponent)*255.+0.5).floor().min(255.) as u8);
+    for pixel in rgba.pixels_mut(){for c in 0..3{pixel.0[c]=lut[pixel.0[c] as usize]}}
+    crate::teximg::png_fast_bytes(&rgba).unwrap_or_else(||png.to_vec())
 }
 
 fn parse_material_editor_textures_borrowed(plugin: &Value, dictionary: Option<&[u8]>, out: &mut MeTexMap) {
@@ -2668,6 +2707,43 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
 
 #[cfg(test)]
 mod tests {
+    /// Material Editor PNGs go through Unity's LoadImage gamma: the levels the original Studio sampled (2026-12-02,
+    /// `run_card_sweep.lua --dump-tex`, C037; the dump is linear, so sRGB-decoded here) from stored levels.
+    /// Reverse: `OK_ME_PNG_GAMMA=0` keeps the stored bytes and this fails.
+    #[test]
+    fn material_editor_png_gets_unity_load_image_gamma() {
+        fn png_with(chunk:Option<(&[u8;4],Vec<u8>)>,levels:&[u8])->Vec<u8>{
+            let img=image::RgbaImage::from_fn(levels.len() as u32,1,|x,_|image::Rgba([levels[x as usize];4]));
+            let png=crate::teximg::png_bytes(&img).unwrap();
+            let Some((kind,data))=chunk else{return png};
+            let mut out=png[..33].to_vec(); // signature + IHDR
+            out.extend((data.len() as u32).to_be_bytes());out.extend(kind);out.extend(&data);
+            let mut crc=crc32fast::Hasher::new();crc.update(kind);crc.update(&data);out.extend(crc.finalize().to_be_bytes());
+            out.extend(&png[33..]);out
+        }
+        let dec=|v:u8|{let c=v as f64/255.;let l=if c<=0.04045{c/12.92}else{((c+0.055)/1.055).powf(2.4)};(l*255.).round() as i32};
+        // (gAMA chunk, stored level, level the game sampled)
+        let coat=[(51,43),(96,85),(124,114),(150,140),(186,178)]; // C037 coat1, gAMA 1.0
+        let metal=[(93,23),(128,47),(164,86),(208,154)]; // C037 outfit 1 metal1, sRGB + gAMA 0.45455
+        for(gama,pairs)in[(100000u32,&coat[..]),(45455,&metal[..])]{
+            let levels:Vec<u8>=pairs.iter().map(|p|p.0).collect();
+            let png=png_with(Some((b"gAMA",gama.to_be_bytes().to_vec())),&levels);
+            let got=super::unity_load_image_png(&png);
+            let rgba=crate::teximg::load_from_memory(&got).unwrap().into_rgba8();
+            for(x,(stored,game))in pairs.iter().enumerate(){
+                let p=rgba.get_pixel(x as u32,0).0;
+                assert!((dec(p[0])-game).abs()<=1,"gAMA {gama}: stored {stored} -> {} sampled {}, game {game}",p[0],dec(p[0]));
+                assert_eq!(p[3],*stored,"alpha is left alone");
+            }
+        }
+        // No gamma chunk (C059 panties): the bytes stay as stored.
+        let plain=png_with(None,&[51,128,208]);
+        assert_eq!(super::unity_load_image_png(&plain),plain);
+        // iCCP alone: libpng takes no gamma from it.
+        let icc=png_with(Some((b"iCCP",b"x\0\0".to_vec())),&[51,128,208]);
+        assert_eq!(super::unity_load_image_png(&icc),icc);
+    }
+
     #[test]
     fn borrowed_material_texture_dictionary_keeps_bindings_and_duplicate_ids() {
         let first=vec![0;1024*1024];let mut png=b"\x89PNG".to_vec();png.extend(vec![37;1024*1024]);
@@ -2879,6 +2955,34 @@ mod tests {
             Value::Array(vec![part(3, true), part(4, false)]))]), &mut info);
         assert!(info.accessory[0].no_shake);
         assert!(!info.accessory[1].no_shake);
+    }
+
+    /// Prints one card's Material Editor entries for a clothes slot (diagnostic):
+    /// `OK_ME_CARD=<card.png> OK_ME_SLOT=<clothes kind> cargo test --release --lib print_me_entries -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn print_me_entries() {
+        let Some(path) = std::env::var_os("OK_ME_CARD") else { return };
+        let slot: i32 = std::env::var("OK_ME_SLOT").ok().and_then(|s| s.parse().ok()).unwrap_or(-1);
+        let info = parse_card(Path::new(&path)).unwrap();
+        let keep = |s: i32| slot < 0 || s == slot;
+        let mut lines = Vec::new();
+        for ((t, c, s, m, p), v) in &info.me_color { if keep(*s) { lines.push(format!("COLOR t={t} c={c} s={s} {m} {p} {v:?}")); } }
+        for ((t, c, s, m, p), v) in &info.me_float { if keep(*s) { lines.push(format!("FLOAT t={t} c={c} s={s} {m} {p} {v}")); } }
+        for ((t, c, s, m, p), v) in &info.me_tex { if keep(*s) {
+            lines.push(format!("TEX t={t} c={c} s={s} {m} {p} bytes={}", v.len()));
+            // OK_ME_SAVE=<dir>: each texture as <dir>/<t>_<c>_<s>_<material>_<property>.png.
+            if let Some(dir) = std::env::var_os("OK_ME_SAVE") { let _ = std::fs::write(Path::new(&dir).join(format!("{t}_{c}_{s}_{m}_{p}.png")), v.as_slice()); }
+        } }
+        for ((t, c, s, m), v) in &info.me_shader { if keep(*s) { lines.push(format!("SHADER t={t} c={c} s={s} {m} {v:?}")); } }
+        for (k, p) in info.clothes_patterns.iter().enumerate() { if keep(k as i32) { for (c, q) in p.iter().enumerate() {
+            lines.push(format!("PATTERN s={k} ch={c} id={} color={:?} tiling={:?}", q.pattern, q.pattern_color, q.tiling)); } } }
+        lines.sort();
+        for l in lines { println!("{l}"); }
+        println!("CLOTHES ids={:?} colors={:?}", info.clothes_ids, info.clothes_colors);
+        println!("SUBPARTS ids={:?}", info.sub_parts_id);
+        for r in info.resolves.iter().filter(|r| r.property.contains("Sub")) { println!("RESOLVE {} guid={} slot={} cat={}", r.property, r.mod_id, r.slot, r.category_no); }
+        for (i, a) in info.accessory.iter().enumerate() { println!("ACC {i} {a:?}"); }
     }
 
     #[test]

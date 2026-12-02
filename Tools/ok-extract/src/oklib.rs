@@ -149,6 +149,7 @@ pub fn replaying() -> bool { mode() == Some(Mode::Replay) }
 
 pub(crate) fn hex(id: &[u8]) -> String { id.iter().map(|b| format!("{b:02x}")).collect() }
 pub fn id_hex(id: &Id) -> String { hex(id) }
+pub(crate) fn id_hex_any(bytes: &[u8]) -> String { hex(bytes) }
 pub fn id_from_hex_pub(s: &str) -> Option<Id> { id_from_hex(s) }
 /// (query, args) of every record of a model.
 pub fn model_records(dir: &Path, id: &Id) -> Result<Vec<(String, Vec<u8>)>, String> {
@@ -1610,7 +1611,12 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// 46: MaterialEditor normal maps are no longer sRGB-linearised (the shader reads the stored vector).
 /// 47: a clothing slot without an archive keeps to its own category (select_card_clothes); a MaterialEditor switch to
 /// xukmi/MainOpaquePlus with its own `_ReflectCol` marks the material (accessories::mark_main_opaque_plus).
-const SESSION_CACHE_REVISION: u32 = 47;
+/// 48: card MaterialEditor colours reach a clothes material switched to a Studio item shader (push.rs me_studio_item);
+/// a mesh drawn from several garment-state GameObjects shows while any of them is active (clothes_state_filter).
+/// 49: a KKUTS clothes part hands its `_ColorMask` to the renderer (SessionPart::from_mesh shader_textures).
+/// 50: a top sub part id the lists lack falls back to the part's default id, then 0 (select_card_top_subparts).
+/// 51: a material whose shader Material Editor swapped takes the new shader's state (shader_states::complete_swapped).
+const SESSION_CACHE_REVISION: u32 = 51;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {
@@ -3130,7 +3136,10 @@ fn describe_args(bytes: &[u8]) -> String {
     // Arguments are usually strings: show the printable part for the gap report.
     let text: String = bytes.iter().map(|&b| if (0x20..0x7f).contains(&b) { b as char } else { '.' }).collect();
     let text = text.trim_matches('.').to_owned();
-    if text.len() > 120 { text[..120].to_owned() } else { text }
+    let text = if text.len() > 120 { text[..120].to_owned() } else { text };
+    // Binary arguments (a skeleton topology: `skel:*` queries) print as dots: short ones also as hex, so a gap names
+    // the exact key (`args=` keeps the word from reading as a 32-digit model id, gap_zipmods).
+    if bytes.len() <= 64 && bytes.iter().any(|&b| !(0x20..0x7f).contains(&b)) { format!("{text} args={}", hex(bytes)) } else { text }
 }
 
 /// A replayed `memo_bytes` result read in place by `visit` (a large stored result is decompressed into a mapped
@@ -4252,6 +4261,20 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             }
             if failed > 0 { return Err(format!("{failed} card(s) failed")); }
         }
+        "set-identity" => {
+            // set-identity <old card> <new card> <out>: <new card> with <old card>'s identity (`okId`, or the hash an
+            // unmarked card is known by). A card remade from its original keeps who she was (2026-12-01: C034 remade
+            // for the pantyhose its pack recorded wrong; `reseal` only adds missing answers and cannot seal strict
+            // cards that ask the mods tree, Docs/OK_BASE_LIBRARY_PLAN.md).
+            let old = std::fs::read(args.get(1).ok_or("old card required")?).map_err(|e| e.to_string())?;
+            let new = std::fs::read(args.get(2).ok_or("new card required")?).map_err(|e| e.to_string())?;
+            let out = PathBuf::from(args.get(3).ok_or("output required")?);
+            let id = card_identity(&old).ok_or("old card has no identity")?;
+            let made = with_card_identity(&new, &id)?;
+            if card_identity(&made).as_deref() != Some(id.as_str()) { return Err("identity did not carry over".into()); }
+            std::fs::write(&out, &made).map_err(|e| format!("{}: {e}", out.display()))?;
+            println!("OKIDENTITY {id} -> {}", out.display());
+        }
         "seal-step" => {
             // seal-step <lib> answers|complete <in> <out>: one step of seal_card, run in a process of its own.
             let lib = lib.ok_or("library directory required")?;
@@ -4338,15 +4361,23 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 }
                 args.drain(i..=i + 1);
             }
+            // A game folder instead of a library: original cards are scanned against its mods.
+            let library_root = crate::oklib::ensure_library(&lib)?;
             for card in args[2..].iter().map(PathBuf::from) {
                 // `scan` only looks at a library card; an original card in a library root comes back with an empty
                 // list, which used to print as `ok` — "nothing is missing" and "I did not look" said the same thing
                 // (2026-11-18: kks_Saria printed ok here while the reader's own open reported four missing items).
-                if !crate::oklib::is_library_card(&card) {
+                if library_root && !crate::oklib::is_library_card(&card) {
                     println!("OKGAPS not-scanned\t{}\toriginal card: its gaps come from the open, not from this scan", card.display());
                     continue;
                 }
+                crate::outfit_gaps::clear_empty_slots();
                 let outfits = crate::outfit_gaps::scan(&lib, &card)?;
+                // Items worn as the vanilla item of the same id because their GUID is not installed (outfit_gaps.rs
+                // `report_vanilla_stand_in`): they look like clothes, so they are listed on their own.
+                for row in crate::outfit_gaps::empty_slots().into_iter().filter(|r| r.starts_with("part=stand-in")) {
+                    println!("OKSTANDIN\t{}\t{row}", card.display());
+                }
                 let lacking: Vec<_> = outfits.iter().filter(|o| !o.gaps.is_empty()).collect();
                 if lacking.is_empty() { println!("OKGAPS ok\t{}", card.display()); }
                 for o in lacking {
@@ -4948,5 +4979,61 @@ mod card_pack_completeness_tests {
         let pack = library.pack.read().unwrap().clone().expect("the card pack");
         assert_eq!(pack.get_own(&id, query, &args).as_deref(), Some(&value[..]),
             "the recorded card must keep the answer: its strict open may not ask the library for this model");
+    }
+}
+
+#[cfg(test)]
+mod record_search {
+    /// Which models of a library hold a record of one query whose arguments start with given bytes (diagnostic, read only):
+    /// `OK_FIND_LIB=<library> OK_FIND_QUERY=skel:bone_implants OK_FIND_HEX=<args prefix hex> cargo test --release --lib
+    /// find_records -- --ignored --nocapture`. Prints `FOUND <model id> <args hex>` per record.
+    #[test]
+    #[ignore = "reads a whole base library"]
+    fn find_records() {
+        use rayon::prelude::*;
+        let (Ok(lib), Ok(query)) = (std::env::var("OK_FIND_LIB"), std::env::var("OK_FIND_QUERY")) else { return };
+        let prefix = std::env::var("OK_FIND_HEX").unwrap_or_default();
+        let lib = std::path::PathBuf::from(lib);
+        let ids: Vec<super::Id> = std::fs::read_dir(lib.join("models")).unwrap().flatten().filter(|d| d.path().is_dir())
+            .flat_map(|d| std::fs::read_dir(d.path()).unwrap().flatten())
+            .filter_map(|f| f.path().file_stem().and_then(|s| s.to_str()).and_then(super::id_from_hex))
+            // OK_FIND_MODEL=<id hex>: only that model.
+            .filter(|id| std::env::var("OK_FIND_MODEL").map_or(true, |m| super::hex(id) == m)).collect();
+        let found: Vec<String> = ids.par_iter().flat_map(|id| super::model_records(&lib, id).unwrap_or_default().into_iter()
+            .filter(|(q, a)| q == &query && super::hex(a).starts_with(&prefix))
+            .map(|(_, a)| format!("FOUND {} {}", super::hex(id), super::hex(&a))).collect::<Vec<_>>()).collect();
+        eprintln!("FIND models={} records={}", ids.len(), found.len());
+        for f in found { println!("{f}"); }
+    }
+
+    /// Every record of a library, sorted, one line each (diagnostic, read only): `R <model> <query> <args hex>
+    /// <sha256 of the stored value>` per model record, and the observation index's records (gamefs::dump_lines).
+    /// `OK_DUMP_LIB=<library> OK_DUMP_OUT=<file> cargo test --release --lib dump_library -- --ignored --nocapture`.
+    /// Dumps taken before and after an operation, diffed, show what it added, changed or removed.
+    #[test]
+    #[ignore = "reads a whole base library"]
+    fn dump_library() {
+        use rayon::prelude::*;
+        use sha2::Digest;
+        let (Ok(lib), Ok(out)) = (std::env::var("OK_DUMP_LIB"), std::env::var("OK_DUMP_OUT")) else { return };
+        let lib = std::path::PathBuf::from(lib);
+        let ids: Vec<super::Id> = std::fs::read_dir(lib.join("models")).unwrap().flatten().filter(|d| d.path().is_dir())
+            .flat_map(|d| std::fs::read_dir(d.path()).unwrap().flatten())
+            .filter_map(|f| f.path().file_stem().and_then(|s| s.to_str()).and_then(super::id_from_hex)).collect();
+        let mut lines: Vec<String> = ids.par_iter().flat_map(|id| {
+            let path = super::model_file(&lib, id);
+            let model = super::load_model(&path, false);
+            let file = std::fs::File::open(&path).unwrap();
+            model.entries.iter().map(|((q, a), loc)| {
+                let raw = super::read_loc(&file, loc).unwrap_or_default();
+                format!("R\t{}\t{q}\t{}\t{}", super::hex(id), super::hex(a), super::hex(&sha2::Sha256::digest(&raw)))
+            }).collect::<Vec<_>>()
+        }).collect();
+        crate::gamefs::activate(crate::gamefs::Mode::Replay, &lib, &lib).unwrap();
+        lines.extend(crate::gamefs::dump_lines());
+        crate::gamefs::deactivate();
+        lines.sort();
+        eprintln!("DUMP models={} lines={}", ids.len(), lines.len());
+        std::fs::write(out, lines.join("\n") + "\n").unwrap();
     }
 }

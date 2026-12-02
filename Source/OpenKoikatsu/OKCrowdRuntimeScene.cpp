@@ -111,6 +111,22 @@ static TAutoConsoleVariable<int32> CVarOKMouthAlwaysDriven(TEXT("ok.Mouth.Always
 // Outline LOD: a character farther from the camera than this (cm) draws without her outline shells (their sections
 // hidden on her main component: no draw calls, not just transparent). 0 (default): always drawn.
 static TAutoConsoleVariable<float> CVarOKCrowdOutlineRange(TEXT("ok.Crowd.OutlineRange"),0.f,TEXT("cm: farther characters draw no outline shells (0: always)"));
+// main_alpha's depth pass in the crowd (FScene::AlphaDepthParent): the sections are always built, this shows or hides
+// them live (the reader's ok.ForgeAlphaDepth, the same meaning). OK_CROWD_ALPHA_DEPTH only sets the starting value (=0:
+// off) and never overrides the cvar afterwards: the reader's env var once did, and its on/off compared on with on.
+static int32 OKCrowdAlphaDepthStart(){return FPlatformMisc::GetEnvironmentVariable(TEXT("OK_CROWD_ALPHA_DEPTH"))==TEXT("0")?0:1;}
+static TAutoConsoleVariable<int32> CVarOKCrowdAlphaDepth(TEXT("ok.Crowd.AlphaDepth"),OKCrowdAlphaDepthStart(),
+ TEXT("1: a crowd heroine's main_alpha part with opaque and see-through texels also draws its opaque ones in a depth-writing pass (default; dev machine, 100 girls: GPU +0.055 ms, frame +0.16 ms). 0: translucent only, for a machine that cannot afford it. Live. OK_CROWD_ALPHA_DEPTH sets the starting value."));
+// The Unity draw-order copy (OKCrowdRuntimeDepthOrder.inl) is one more character in the custom depth pass each
+// frame: a hundred of them cost about 4.5 ms of the render thread. Farther off, what it corrects is a few pixels
+// (clothes drawn over each other inside one character), so only the near ones carry it; everyone keeps the rank,
+// so a near character's depth-writing clothes still hide what is behind them, whoever it belongs to.
+// 0 takes the whole thing off while the room runs (an A/B of it in one process, and the switch a measurement
+// turns): no copy is drawn and every rank goes back to 0, which tests nothing.
+static TAutoConsoleVariable<int32> CVarOKCrowdDrawOrder(TEXT("ok.Crowd.DrawOrder"),1,
+	TEXT("0: no Unity draw-order depth test in the crowd (clothes drawn over each other as before)"));
+static TAutoConsoleVariable<float> CVarOKCrowdDrawOrderRange(TEXT("ok.Crowd.DrawOrderRange"),1500.f,
+	TEXT("cm: farther characters are left out of the Unity draw-order custom depth pass (0: every character)"));
 // GPU rig: 1 poses the render bones that are her own rig bones with the full matrices (Unity's shear) instead of the
 // pose bank's per-axis scale composition (a before/after check of GpuRig.usf NativeWorld). Read when the rig installs.
 // Foot-slide check (Docs/CROWD_ROOM100.md): 1 keeps every drawn girl's frame (time, clip A/B, rendered clip times, blend,
@@ -332,6 +348,11 @@ static bool OKFrontHairPart(const FKKRuntimeMaterialPart& P){
  if(!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(P.SourceMetadataJson),Root)||!Root||!Root->TryGetObjectField(TEXT("material"),Mat)||!(*Mat)->TryGetStringField(TEXT("shader"),Shader))return false;
  return Shader.Contains(TEXT("hair"),ESearchCase::IgnoreCase)&&Shader.EndsWith(TEXT("_front"),ESearchCase::IgnoreCase);
 }
+// Custom depth stencil 1 is the Unity draw-order writers' (FEntry::DepthOrderGpu); a heroine's foreground
+// stencil starts at 2, so her front hair copy is never taken for a draw-order writer (the test wants a stencil
+// below the part's own rank, and every ranked part carries OKCrowdUnityDepthRank).
+static constexpr uint8 OKCrowdUnityDepthStencil=1;
+static constexpr float OKCrowdUnityDepthRank=2.f;
 struct FEntry {
  TArray<bool> ViewLitMaterials,ViewLitOutlines;
  FVector DisplayLight=FVector(999,999,999);int32 DisplayMaterialCount=-1;
@@ -360,6 +381,9 @@ struct FEntry {
  TArray<int32> IdleVariantSlots;int32 IdleVariant=INDEX_NONE;
  // Her outline shells' material slots on the main mesh, hidden when she is past ok.Crowd.OutlineRange.
  TArray<int32> OutlineSlotIds;bool OutlinesHidden=false;TWeakObjectPtr<UPrimitiveComponent> OutlineComponent;
+ // Her main_alpha depth pass sections' material slots, shown while ok.Crowd.AlphaDepth is 1 (on the component it was
+ // last applied to: a new component starts with them shown).
+ TArray<int32> AlphaDepthSlotIds;bool AlphaDepthHidden=false;TWeakObjectPtr<UPrimitiveComponent> AlphaDepthComponent;
  double BudgetRetryAt=0;bool BudgetWaitLogged=false;
  // Her private bank holds (or is about to hold) a lease in the crowd GPU budget: set when its first chunk is sent.
  bool PrivateCharged=false;
@@ -415,12 +439,24 @@ struct FEntry {
  // instances to give the head and the camera every frame (UpdateFaceFlatten).
  TArray<bool> FlatParts;TArray<TWeakObjectPtr<UMaterialInstanceDynamic>> FlatMaterials;FKKFaceFlattenState FlatState;
  TWeakObjectPtr<UInstancedSkinnedMeshComponent> FrontGpu;
+ // Unity draws the blended queues in order and a ZWrite-On translucent shader writes depth, so what lies behind
+ // such a part is hidden from every part drawn after it (C087: Material Editor gives her qipao
+ // main_item_studio_alpha, queue 3000, which writes depth, and her garter stockings at 3060 belong behind it).
+ // UE translucency writes no depth, so those parts are drawn once more into custom depth / stencil only
+ // (DepthOrderGpu, stencil OKCrowdUnityDepthStencil) and her drawn copy carries a draw rank above that stencil,
+ // which her translucent materials test (OKAddUnityTranslucentDepthTest). Only heroines who have such a part.
+ // DepthOrderSlots: her mesh material slots that write depth; DepthOrderQueues: their queues, for the log.
+ TArray<int32> DepthOrderSlots,DepthOrderQueues;
+ TWeakObjectPtr<UInstancedSkinnedMeshComponent> DepthOrderGpu;
+ FVector DepthOrderEye=FVector(TNumericLimits<double>::Max());bool DepthOrderNear=false,DepthOrderRanked=true;
  // Her body without the front hair, drawn only into the foreground occlusion capture (ForegroundCapture): her face,
  // head and other hair hide her eyes / brows as in Koikatsu, where they depth-test before marking the stencil.
  TWeakObjectPtr<UInstancedSkinnedMeshComponent> OccluderGpu;
  FKKRuntimeMaterialData Material;TArray<FKKRuntimePoseBone> Bones;
  TArray<TStrongObjectPtr<UTexture2D>> Textures;
  TArray<TStrongObjectPtr<UMaterialInstanceDynamic>> Materials,OutlineMaterials;
+ // main_alpha depth passes (FScene::AlphaDepthParent): their own sections; they follow the reveal like the rest.
+ TArray<TStrongObjectPtr<UMaterialInstanceDynamic>> AlphaDepthMaterials;
  FBox AnimationBounds=FBox(ForceInit);
  TStrongObjectPtr<USkeletalMesh> Mesh;
  TStrongObjectPtr<USkeletalMesh> DepthMesh;
@@ -554,6 +590,14 @@ struct FScene : TSharedFromThis<FScene> {
  TStrongObjectPtr<UMaterialInterface> TearParent;
  // The foreground variants (<Parent>_Fg, Tools/prepare_face_materials.lua) by recipe, empty where the root lacks one.
  TArray<TStrongObjectPtr<UMaterialInterface>> ForegroundParents;
+ // Shown by default since 2026-12-02; ok.Crowd.AlphaDepth 0 hides it live (the way back for a low-spec machine; measured
+ // only on the development machine, 100 girls: GPU +0.055 ms, frame +0.16 ms, Docs/ERROR_LOG.md). The root's
+ // M_ForgeAlphaTranslucent_Depth. A
+ // main_alpha part with opaque and see-through texels (OKForgeAlphaPartIsMixed) gets a second section on it, the
+ // reader's depth overlay: its opaque texels write depth, so its inner layer no longer shows through (C016's skirt), and
+ // the translucent section still draws the see-through ones. Drawing the part on the masked parent alone instead was
+ // tried and dropped: a veil or fishnet's see-through texels vanished with it (Docs/ERROR_LOG.md 2026-12-02).
+ TStrongObjectPtr<UMaterialInterface> AlphaDepthParent;
  // The depth of every foreground heroine's OccluderGpu seen from the player camera, sampled by the _Fg parents
  // (__OK_ForegroundOcclusion): an eye / brow shows through her front hair only where nothing else of hers is in front.
  TWeakObjectPtr<USceneCaptureComponent2D> ForegroundCapture;TStrongObjectPtr<UTextureRenderTarget2D> ForegroundDepth;
@@ -673,13 +717,13 @@ struct FScene : TSharedFromThis<FScene> {
  double LoadingPoseEvalMs=0,LoadingPoseRefreshMs=0;uint64 LoadingPoseJobs=0,LoadingBoneSamples=0;
  double FirstVisibleMs=0;TArray<int32> LaunchOrder;
  bool LoadingCaptured=false;FTransform LoadingCaptureTransform;
- void RevealOverride(FEntry& E,float Value){TSet<UMaterialInstanceDynamic*> Seen;auto Apply=[&](UMaterialInstanceDynamic* M){if(M&&!Seen.Contains(M)&&!E.Tears.Contains(M)){Seen.Add(M);M->SetScalarParameterValue(TEXT("__OK_RuntimeRevealOverride"),Value);}};for(const auto& M:E.Materials)Apply(M.Get());for(const auto& M:E.OutlineMaterials)Apply(M.Get());for(const auto& M:E.ShadowProxyMaterials)Apply(M.Get());}
+ void RevealOverride(FEntry& E,float Value){TSet<UMaterialInstanceDynamic*> Seen;auto Apply=[&](UMaterialInstanceDynamic* M){if(M&&!Seen.Contains(M)&&!E.Tears.Contains(M)){Seen.Add(M);M->SetScalarParameterValue(TEXT("__OK_RuntimeRevealOverride"),Value);}};for(const auto& M:E.Materials)Apply(M.Get());for(const auto& M:E.OutlineMaterials)Apply(M.Get());for(const auto& M:E.AlphaDepthMaterials)Apply(M.Get());for(const auto& M:E.ShadowProxyMaterials)Apply(M.Get());}
  void BeginReveal(FEntry& E){
   if(E.RevealStarted)return;E.RevealStarted=true;E.RevealWorldStart=Owner->GetWorld()->GetTimeSeconds();E.RevealStartMs=(FPlatformTime::Seconds()-Started)*1000;
-  TSet<UMaterialInstanceDynamic*> Seen;auto Apply=[&](UMaterialInstanceDynamic* M){if(M&&!Seen.Contains(M)){Seen.Add(M);M->SetScalarParameterValue(TEXT("__OK_RuntimeRevealStart"),E.RevealWorldStart);M->SetScalarParameterValue(TEXT("__OK_RuntimeRevealDuration"),3);}};for(const auto& M:E.Materials)Apply(M.Get());for(const auto& M:E.OutlineMaterials)Apply(M.Get());for(const auto& M:E.ShadowProxyMaterials)Apply(M.Get());
+  TSet<UMaterialInstanceDynamic*> Seen;auto Apply=[&](UMaterialInstanceDynamic* M){if(M&&!Seen.Contains(M)){Seen.Add(M);M->SetScalarParameterValue(TEXT("__OK_RuntimeRevealStart"),E.RevealWorldStart);M->SetScalarParameterValue(TEXT("__OK_RuntimeRevealDuration"),3);}};for(const auto& M:E.Materials)Apply(M.Get());for(const auto& M:E.OutlineMaterials)Apply(M.Get());for(const auto& M:E.AlphaDepthMaterials)Apply(M.Get());for(const auto& M:E.ShadowProxyMaterials)Apply(M.Get());
   // Runtime meshes are skipped by the engine's PSO precache (KKPrecacheRuntimePSOs): compile her shaders off the
   // frame now, not in the frame that first draws her.
-  for(USkinnedMeshComponent* C:{static_cast<USkinnedMeshComponent*>(E.Cpu.Get()),static_cast<USkinnedMeshComponent*>(E.Gpu.Get()),static_cast<USkinnedMeshComponent*>(E.DepthGpu.Get()),static_cast<USkinnedMeshComponent*>(E.ShadowGpu.Get()),static_cast<USkinnedMeshComponent*>(E.FrontGpu.Get()),static_cast<USkinnedMeshComponent*>(E.OccluderGpu.Get())})KKPrecacheRuntimePSOs(C);
+  for(USkinnedMeshComponent* C:{static_cast<USkinnedMeshComponent*>(E.Cpu.Get()),static_cast<USkinnedMeshComponent*>(E.Gpu.Get()),static_cast<USkinnedMeshComponent*>(E.DepthGpu.Get()),static_cast<USkinnedMeshComponent*>(E.ShadowGpu.Get()),static_cast<USkinnedMeshComponent*>(E.FrontGpu.Get()),static_cast<USkinnedMeshComponent*>(E.OccluderGpu.Get()),static_cast<USkinnedMeshComponent*>(E.DepthOrderGpu.Get())})KKPrecacheRuntimePSOs(C);
  }
  void CaptureLoading(){
   if(LoadingCaptured||VisualPrefix.IsEmpty()||Installed||Entries[0]->Stage!=5)return;
@@ -827,10 +871,36 @@ struct FScene : TSharedFromThis<FScene> {
    for(uint32 I=0;I<Base.Triangles*3;I+=3){const uint32 A=MainData.Indices[Base.BaseIndex+I],B=MainData.Indices[Base.BaseIndex+I+1],C=MainData.Indices[Base.BaseIndex+I+2];VisualData.Indices.Append({A,B,C});}
    VisualData.Sections.Add(MoveTemp(Shell));
   }
+  // main_alpha depth passes (shown while ok.Crowd.AlphaDepth is 1): a mixed part's section again, on the depth parent with its values.
+  // Only over the plain translucent parent: a foreground (_Fg) or flat face variant has its own inputs.
+  TMap<int32,int32> AlphaDepthSlots;
+  if(AlphaDepthParent.IsValid()){UMaterialInterface* Plain=Parents[int32(EKKRuntimeMaterialRecipe::ForgeAlphaTranslucent)-1].Get();
+   for(const auto& Base:MainData.Sections){const auto& P=E.Material.Parts[Base.Material];auto* Source=E.Materials.IsValidIndex(Base.Material)?E.Materials[Base.Material].Get():nullptr;
+    if(!Source||Source->Parent!=Plain||OKRuntimeSharedMaterialRecipe(P)!=EKKRuntimeMaterialRecipe::ForgeAlphaTranslucent||!OKForgeAlphaPartIsMixed(P))continue;
+    int32 Slot=INDEX_NONE;if(const auto* Existing=AlphaDepthSlots.Find(Base.Material))Slot=*Existing;else{// Not OKCreateForgeAlphaDepthPass: its registry is the reader's overlays, and ok.ForgeAlphaDepth's live switch
+     // would lay this pass over a whole crowd mesh whose material(0) is the part's.
+     auto* Depth=UMaterialInstanceDynamic::Create(AlphaDepthParent.Get(),GetTransientPackage());Depth->CopyParameterOverrides(Source);
+     E.AlphaDepthMaterials.Emplace(Depth);Slot=VisualMaterials.Add(Depth);AlphaDepthSlots.Add(Base.Material,Slot);}
+    auto Shell=Base;Shell.Material=Slot;Shell.BaseIndex=VisualData.Indices.Num();
+    for(uint32 I=0;I<Base.Triangles*3;++I)VisualData.Indices.Add(MainData.Indices[Base.BaseIndex+I]);
+    VisualData.Sections.Add(MoveTemp(Shell));}
+   int32 Sections=0;for(const auto& Section:VisualData.Sections)if(AlphaDepthSlots.FindKey(Section.Material))++Sections;
+   UE_LOG(LogTemp,Display,TEXT("Runtime main_alpha depth pass %s: materials=%d sections=%d"),*E.Id,AlphaDepthSlots.Num(),Sections);}
   VisualData.Materials=VisualMaterials.Num();
   E.FrontHairSlots.Reset();for(int32 I=0;I<E.FaceClasses.Num()&&I<Canonical.Num();++I)if(E.FaceClasses[I]==1)E.FrontHairSlots.AddUnique(Canonical[I]);
-  for(const auto& Shell:OutlineSlots)if(E.FaceClasses.IsValidIndex(Shell.Key)&&E.FaceClasses[Shell.Key]==1)E.FrontHairSlots.AddUnique(Shell.Value);
+  // Her blended parts that write depth (Unity ZWrite On): the draw-order copy renders these into custom depth.
+  E.DepthOrderSlots.Reset();E.DepthOrderQueues.Reset();
+  for(int32 I=0;I<E.Material.Parts.Num()&&I<Canonical.Num()&&I<Queues.Num();++I){
+   const auto& Part=E.Material.Parts[I];if(!Part.Blend.Equals(TEXT("translucent"),ESearchCase::IgnoreCase))continue;
+   TSharedPtr<FJsonObject> Root;const TSharedPtr<FJsonObject>* Mat=nullptr;const TSharedPtr<FJsonObject>* Floats=nullptr;double ZWrite=0;
+   if(!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Part.SourceMetadataJson),Root)||!Root)continue;
+   if(!Root->TryGetObjectField(TEXT("material"),Mat)||!(*Mat)->TryGetObjectField(TEXT("floats"),Floats))continue;
+   if(!(*Floats)->TryGetNumberField(TEXT("_ZWrite"),ZWrite)||ZWrite<.5)continue;
+   E.DepthOrderSlots.AddUnique(Canonical[I]);E.DepthOrderQueues.AddUnique(Queues[I]);
+  }
+  for(const auto* Shells:{&OutlineSlots,&AlphaDepthSlots})for(const auto& Shell:*Shells)if(E.FaceClasses.IsValidIndex(Shell.Key)&&E.FaceClasses[Shell.Key]==1)E.FrontHairSlots.AddUnique(Shell.Value);
   E.OutlineSlotIds.Reset();for(const auto& Shell:OutlineSlots)E.OutlineSlotIds.AddUnique(Shell.Value);
+  E.AlphaDepthSlotIds.Reset();for(const auto& Shell:AlphaDepthSlots)E.AlphaDepthSlotIds.AddUnique(Shell.Value);
   UE_LOG(LogTemp,Display,TEXT("Runtime source outlines %s: materials=%d sections=%d"),*E.Id,E.OutlineMaterials.Num(),VisualData.Sections.Num()-MainData.Sections.Num());
   E.CommitMain=MakeUnique<FKKRuntimeRenderMeshData>(MoveTemp(MainData));E.CommitVisual=MakeUnique<FKKRuntimeRenderMeshData>(MoveTemp(VisualData));E.CommitVisualMaterials=MoveTemp(VisualMaterials);
   E.CommitStep=11;return true;}
@@ -954,6 +1024,7 @@ struct FScene : TSharedFromThis<FScene> {
  TArray<double> LoadingFrames;double LoadingLastWall=0;
  #include "OKCrowdRuntimeProgressiveGpu.inl"
  #include "OKCrowdRuntimeShadow.inl"
+ #include "OKCrowdRuntimeDepthOrder.inl"
  // The GPU rig's tables for every installed actor, in the aggregate bank's actor and task order (FOKGpuRigBatch).
  TArray<FString> RowNames;TArray<uint32> RowActors;TArray<FString> WalkTrace,RigActorLines;
  TSharedPtr<const FOKGpuRigBatch,ESPMode::ThreadSafe> BuildRigBatch(const FOKGpuAnimationBundle& Bank,FString& Error){
@@ -1041,7 +1112,7 @@ struct FScene : TSharedFromThis<FScene> {
   for(auto& E:Entries){if(E->LoadingGpuInstalled||E->LoadingRender){if(auto* G=E->Gpu.Get())G->DestroyComponent();if(auto* G=E->DepthGpu.Get())G->DestroyComponent();if(auto* G=E->ShadowGpu.Get())G->DestroyComponent();E->Gpu.Reset();E->DepthGpu.Reset();E->ShadowGpu.Reset();RetireProgressiveGpu(*E);}}
   auto* O=Owner.Get();auto* Renderer=static_cast<::FScene*>(O->GetWorld()->Scene->GetRenderScene());TMap<const USkinnedAsset*,int32> MeshActors;TMap<const USkinnedAsset*,FPrimitiveComponentId> References;TArray<FOKGpuSkinPaletteData> Palettes;TArray<FPrimitiveComponentId> DepthProxies;TSet<FPrimitiveComponentId> CpuSourceProxies;TSet<const FMaterialRenderProxy*> SourceIblMaterials;for(const auto& Entry:Entries)for(const auto& Material:Entry->Materials)if(Material.IsValid()&&Material->GetMaterial()->GetName()==TEXT("M_IBLAlpha"))SourceIblMaterials.Add(Material->GetRenderProxy());
   for(int32 A=0;A<Entries.Num();++A){auto& E=*Entries[A];if(E.BankActor==INDEX_NONE)continue;BeginReveal(E);FString Error;FOKGpuSkinPaletteData P;if(!OKBuildGpuMeshPalette(Bank->Manifest.Actors[E.BankActor],E.Mesh->GetRefSkeleton(),E.Mesh->GetRefBasesInvMatrix(),Bank->Data.Pose.Tasks.Num(),P,Error)){UE_LOG(LogTemp,Error,TEXT("APNG aggregate palette: %s"),*Error);Stopped=true;return;}MeshActors.Add(E.Mesh.Get(),Palettes.Num());Palettes.Add(MoveTemp(P));References.Add(E.Mesh.Get(),E.Cpu->GetPrimitiveSceneId());
-   auto* Gpu=NewObject<UInstancedSkinnedMeshComponent>(O);O->AddInstanceComponent(Gpu);Gpu->SetSkinnedAssetAndUpdate(E.Mesh.Get());auto* Provider=NewObject<UOKIndependentTransformProvider>(Gpu);Provider->SetRuntimeProviderId(Render->ProviderId);Provider->SetDiagnosticBounds(E.AnimationBounds);Gpu->SetTransformProvider(Provider);Gpu->SetAnimationMinScreenSize(-1);Gpu->SetCollisionEnabled(ECollisionEnabled::NoCollision);Gpu->SetCastShadow(false);Gpu->SetLightingChannels(true,false,true); /* channel 2: the street catch light, read by the lit tears */Gpu->SetVisibility(false);Gpu->AddInstance(FTransform::Identity,0);Gpu->RegisterComponent();Gpu->SetComponentTickEnabled(false);E.Gpu=Gpu;AttachFrontHair(E,Render->ProviderId);
+   auto* Gpu=NewObject<UInstancedSkinnedMeshComponent>(O);O->AddInstanceComponent(Gpu);Gpu->SetSkinnedAssetAndUpdate(E.Mesh.Get());auto* Provider=NewObject<UOKIndependentTransformProvider>(Gpu);Provider->SetRuntimeProviderId(Render->ProviderId);Provider->SetDiagnosticBounds(E.AnimationBounds);Gpu->SetTransformProvider(Provider);Gpu->SetAnimationMinScreenSize(-1);Gpu->SetCollisionEnabled(ECollisionEnabled::NoCollision);Gpu->SetCastShadow(false);Gpu->SetLightingChannels(true,false,true); /* channel 2: the street catch light, read by the lit tears */Gpu->SetVisibility(false);Gpu->AddInstance(FTransform::Identity,0);Gpu->RegisterComponent();Gpu->SetComponentTickEnabled(false);E.Gpu=Gpu;AttachFrontHair(E,Render->ProviderId);AttachDepthOrder(E,Render->ProviderId);
   }
   for(int32 A=0;A<Entries.Num();++A){auto& E=*Entries[A];if(!E.DepthMesh.IsValid()||E.BankActor==INDEX_NONE)continue;FString Error;FOKGpuSkinPaletteData P;if(!OKBuildGpuMeshPalette(Bank->Manifest.Actors[E.BankActor],E.DepthMesh->GetRefSkeleton(),E.DepthMesh->GetRefBasesInvMatrix(),Bank->Data.Pose.Tasks.Num(),P,Error)){UE_LOG(LogTemp,Error,TEXT("APNG depth palette: %s"),*Error);Stopped=true;return;}MeshActors.Add(E.DepthMesh.Get(),Palettes.Num());References.Add(E.DepthMesh.Get(),E.Cpu->GetPrimitiveSceneId());Palettes.Add(MoveTemp(P));auto* Gpu=NewObject<UInstancedSkinnedMeshComponent>(O);O->AddInstanceComponent(Gpu);Gpu->SetSkinnedAssetAndUpdate(E.DepthMesh.Get());auto* Provider=NewObject<UOKIndependentTransformProvider>(Gpu);Provider->SetRuntimeProviderId(Render->ProviderId);Provider->SetDiagnosticBounds(E.AnimationBounds);Gpu->SetTransformProvider(Provider);Gpu->SetAnimationMinScreenSize(-1);Gpu->SetCollisionEnabled(ECollisionEnabled::NoCollision);Gpu->SetRenderInMainPass(false);Gpu->SetRenderInDepthPass(false);Gpu->SetCastShadow(false);Gpu->SetVisibility(false);Gpu->AddInstance(FTransform::Identity,0);Gpu->RegisterComponent();Gpu->SetComponentTickEnabled(false);E.DepthGpu=Gpu;if(DepthPrepassEnabled){DepthProxies.Add(Gpu->GetPrimitiveSceneId());}}
   TSharedPtr<const FOKGpuRigBatch,ESPMode::ThreadSafe> RigBatch;
@@ -1238,6 +1309,9 @@ auto& T=Timings[GpuWindow?1:0];T.Frame.Add((Now-LastWall)*1000);T.Game.Add(FPlat
   const bool Warm=Installed&&!Render->Ready.Load()&&Render->Failures.Load()==0;
   GpuMode=Installed&&RequestedGpu&&Render->Ready.Load()&&Render->Failures.Load()==0;
   TArray<FOKGpuPosePlayback> Play;int32 OutlineToggles=0;const float OutlineRange=CVarOKCrowdOutlineRange.GetValueOnGameThread();
+  int32 AlphaDepthToggles=0;const bool AlphaDepthOff=CVarOKCrowdAlphaDepth.GetValueOnGameThread()==0;
+  const float DrawOrderRange=CVarOKCrowdDrawOrderRange.GetValueOnGameThread();
+  const bool DrawOrderOn=CVarOKCrowdDrawOrder.GetValueOnGameThread()!=0;
   struct FLoadingPoseJob {FEntry* Entry;FOKGpuPosePlayback Playback;int64 Bucket;TArray<FTransform> Poses;};
   TArray<FLoadingPoseJob> LoadingJobs;
   for(int32 A=0;A<Entries.Num();++A){QUICK_SCOPE_CYCLE_COUNTER(STAT_OKCrowd_EntryFrame);const double EntryT0=FPlatformTime::Seconds();double EntryT1=EntryT0,EntryT2=EntryT0,EntryT3=EntryT0;auto& E=*Entries[A];if(E.Stage!=5||(!Installed&&!ProgressiveLoading))continue;if(CaptureStage>=1&&CaptureStage<=2){const int32 Slot=FMath::Min(VisualClip,E.Clips.Num()-1);FOKGpuPosePlayback Frozen;Frozen.ClipA=0;Frozen.ClipB=Slot;Frozen.Times=FVector4f(VisualPhase*E.Clips[0].Duration,VisualPhase*E.Clips[Slot].Duration,VisualBlend,0);Play.Add(Frozen);continue;}FString Error;
@@ -1329,7 +1403,22 @@ auto& T=Timings[GpuWindow?1:0];T.Frame.Add((Now-LastWall)*1000);T.Game.Add(FPlat
    if(auto* G=E.Gpu.Get();G&&!E.OutlineSlotIds.IsEmpty()){if(E.OutlineComponent.Get()!=G){E.OutlineComponent=G;E.OutlinesHidden=false;}
     const double D2=FVector::DistSquared(ShadowCamera,E.Transform.GetTranslation());const bool Hide=OutlineRange>0&&D2>FMath::Square(E.OutlinesHidden?OutlineRange*.9:OutlineRange);
     if(Hide!=E.OutlinesHidden&&OutlineToggles<4){++OutlineToggles;E.OutlinesHidden=Hide;for(const int32 Slot:E.OutlineSlotIds)G->ShowMaterialSection(Slot,0,!Hide,0);}}
+   // ok.Crowd.AlphaDepth, live: a whole switch of the room spread over a few frames, as the outlines above.
+   if(auto* G=E.Gpu.Get();G&&!E.AlphaDepthSlotIds.IsEmpty()){if(E.AlphaDepthComponent.Get()!=G){E.AlphaDepthComponent=G;E.AlphaDepthHidden=false;}
+    const bool Hide=AlphaDepthOff;
+    if(Hide!=E.AlphaDepthHidden&&AlphaDepthToggles<16){++AlphaDepthToggles;E.AlphaDepthHidden=Hide;for(const int32 Slot:E.AlphaDepthSlotIds)G->ShowMaterialSection(Slot,0,!Hide,0);}}
    if(auto* G=E.Gpu.Get()){OKCrowdSetTransform(G,E.Transform);G->SetVisibility(true);if((Render->Ready.Load()||(!Installed&&E.LoadingRender&&E.LoadingRender->Ready.Load()))&&E.VisibleMs<=0)E.VisibleMs=(FPlatformTime::Seconds()-Started)*1000;}
+   if(auto* G=E.DepthOrderGpu.Get()){OKCrowdSetTransform(G,E.Transform);
+    // Only the near ones are drawn into custom depth (ok.Crowd.DrawOrderRange), with a little hysteresis: each
+    // change rebuilds her render proxy. Her rank stays on either way, so a near writer still hides her.
+    const double D2=FVector::DistSquared(ShadowCamera,E.Transform.GetTranslation());
+    const bool Near=DrawOrderOn&&(DrawOrderRange<=0.f||D2<FMath::Square(E.DepthOrderNear?DrawOrderRange*1.1f:DrawOrderRange));
+    if(Near!=E.DepthOrderNear){E.DepthOrderNear=Near;G->SetVisibility(Near);}
+    if(DrawOrderOn!=E.DepthOrderRanked)if(auto* Main=E.Gpu.Get()){E.DepthOrderRanked=DrawOrderOn;
+     Main->SetCustomPrimitiveDataFloat(OKUnityDrawRankIndex,DrawOrderOn?OKCrowdUnityDepthRank:0.f);}
+    // The rank holds for the view it was made for: a capture from elsewhere (the foreground occlusion) tests nothing.
+    if(auto* Main=E.Gpu.Get();Main&&!E.DepthOrderEye.Equals(ShadowCamera,.25)){E.DepthOrderEye=ShadowCamera;
+     Main->SetCustomPrimitiveDataVector3(OKUnityDrawRankIndex+1,ShadowCamera);}}
    if(auto* S=E.ShadowGpu.Get()){OKCrowdSetTransform(S,E.Transform);S->SetVisibility(true);}
    if(!Installed&&E.LoadingGpuInstalled){ENQUEUE_RENDER_COMMAND(PrivateLoadingPlayback)([R=E.LoadingRender,P,CpuSource=!RequestedGpu](FRHICommandListImmediate&){if(R->UseCpu!=CpuSource)R->Reset=true;R->UseCpu=CpuSource;R->Playback={P};R->Enabled=true;});if(E.LoadingRender->Ready.Load()&&!E.PrivateGpuVisibleMs){E.PrivateGpuVisibleMs=(FPlatformTime::Seconds()-Started)*1000;E.PrivateGpuVisibleComplete=Complete;if(!FirstVisibleMs)FirstVisibleMs=E.PrivateGpuVisibleMs;UE_LOG(LogTemp,Display,TEXT("APNG private GPU visible: selection=%d elapsed_ms=%.3f complete=%d/%d"),A,E.PrivateGpuVisibleMs,Complete,Entries.Num());}}
    if(auto* C=E.DepthCpu.Get()){C->SetVisibility(true);OKCrowdSetTransform(C,E.Transform);if(!GpuMode){C->BoneSpaceTransforms=E.Cpu->BoneSpaceTransforms;C->MarkRefreshTransformDirty();C->RefreshBoneTransforms();}}
@@ -1415,6 +1504,9 @@ bool OKStartCrowdRuntimeScene(AActor* Owner,const FString& Manifest,FString& Err
  {TArray<FString> Missing;for(auto R:OKRuntimeSharedMaterialRecipes()){const FString Name=OKRuntimeSharedMaterialParentName(R);if(!StaticLoadObject(UMaterialInterface::StaticClass(),nullptr,*(Root/Name+TEXT(".")+Name),nullptr,LOAD_NoWarn|LOAD_Quiet))Missing.Add(Name);}
   if(!Missing.IsEmpty()){Error=FString::Printf(TEXT("Common runtime material root %s lacks %d of %d recipe parents: %s (bake a fresh root with Tools/prepare_runtime_shared_material.lua and Tools/prepare_face_materials.lua, then point Launch/materials.json at it)"),*Root,Missing.Num(),OKRuntimeSharedMaterialRecipes().Num(),*FString::Join(Missing,TEXT(", ")));return false;}}
  for(auto R:OKRuntimeSharedMaterialRecipes()){const FString Name=OKRuntimeSharedMaterialParentName(R);auto* Parent=LoadObject<UMaterialInterface>(nullptr,*(Root/Name+TEXT(".")+Name));if(!Parent){Error=TEXT("Common runtime material parent missing: ")+Name;return false;}float RevealStart=0;if(!Parent->GetScalarParameterValue(FMaterialParameterInfo(TEXT("__OK_RuntimeRevealStart")),RevealStart)){Error=TEXT("Common runtime material lacks reveal support: ")+Name;return false;}State->Parents.Emplace(Parent);UMaterialInterface* Outline=nullptr;if(OKRuntimeOutlineLayout(R)){const FString OutlineName=Name+TEXT("_Outline");Outline=LoadObject<UMaterialInterface>(nullptr,*(Root/OutlineName+TEXT(".")+OutlineName));}State->OutlineParents.Emplace(Outline);}
+ // Always built when the root has the parent: ok.Crowd.AlphaDepth shows or hides the sections live.
+ {State->AlphaDepthParent.Reset(OKLoadForgeAlphaDepthParent(Root));
+  UE_LOG(LogTemp,Display,TEXT("Runtime main_alpha depth pass: %s"),State->AlphaDepthParent.IsValid()?*State->AlphaDepthParent->GetPathName():TEXT("no depth parent under the root, off"));}
  {UMaterialInterface* Tear=Cast<UMaterialInterface>(StaticLoadObject(UMaterialInterface::StaticClass(),nullptr,*(Root/TEXT("M_OKTearLit.M_OKTearLit")),nullptr,LOAD_NoWarn|LOAD_Quiet));
   State->TearParent.Reset(Tear);UE_LOG(LogTemp,Display,TEXT("Runtime tear parent: %s"),Tear?TEXT("lit (M_OKTearLit)"):TEXT("source glasses program"));}
  {int32 Found=0;for(auto R:OKRuntimeSharedMaterialRecipes()){const FString Name=OKRuntimeSharedMaterialParentName(R)+TEXT("_Fg");if(State->ForegroundParents.Num()<int32(R))State->ForegroundParents.SetNum(int32(R));
@@ -1428,7 +1520,7 @@ bool OKStartCrowdRuntimeScene(AActor* Owner,const FString& Manifest,FString& Err
   {FKKCharacterFile Card;FString CardError;constexpr bool GameSetting=false;
    if(UKKCardReader::LoadFromFile(E->Path,Card,CardError)){E->ForegroundEyes=Card.Face.ForegroundEyes==2||(Card.Face.ForegroundEyes!=1&&GameSetting);E->ForegroundEyebrow=Card.Face.ForegroundEyebrow==2||(Card.Face.ForegroundEyebrow!=1&&GameSetting);}
    else UE_LOG(LogTemp,Warning,TEXT("Runtime foreground: card unread (%s): %s"),*E->Path,*CardError);
-   E->ForegroundStencil=uint8(1+I%254);
+   E->ForegroundStencil=uint8(2+I%254); // 1 is the Unity draw-order writers' stencil (OKCrowdUnityDepthStencil)
    UE_LOG(LogTemp,Display,TEXT("Runtime foreground %s: eyes=%d eyebrow=%d (card %d/%d)"),*FPaths::GetBaseFilename(E->Path),E->ForegroundEyes,E->ForegroundEyebrow,Card.Face.ForegroundEyes,Card.Face.ForegroundEyebrow);}
   State->Entries.Add(MoveTemp(E));}
  const TArray<TSharedPtr<FJsonValue>>* Metadata=nullptr;
@@ -1615,7 +1707,7 @@ bool OKSetCrowdRuntimeCharacterMotion(AActor* Owner,int32 Character,const FTrans
  auto& E=*State->Entries[Character];E.ExternalTransform=Transform;E.ExternalSpeed=Speed;E.Transform=Transform;
  // The scene's own tick runs after this frame is drawn (the core ticker comes after GEngine->Tick), and the camera moves in the
  // game's tick: left to it, everyone is drawn a frame behind the lens, by as much as that frame took: a walker shakes.
- if(!(Character==0&&State->LoadingCaptured)){OKRuntimeScene::OKCrowdSetTransform(E.Gpu.Get(),Transform);OKRuntimeScene::OKCrowdSetTransform(E.ShadowGpu.Get(),Transform);OKRuntimeScene::OKCrowdSetTransform(E.DepthGpu.Get(),Transform);OKRuntimeScene::OKCrowdSetTransform(E.FrontGpu.Get(),Transform);OKRuntimeScene::OKCrowdSetTransform(E.OccluderGpu.Get(),Transform);if(auto* C=E.Cpu.Get();C&&C->IsVisible())OKRuntimeScene::OKCrowdSetTransform(C,Transform);}
+ if(!(Character==0&&State->LoadingCaptured)){OKRuntimeScene::OKCrowdSetTransform(E.Gpu.Get(),Transform);OKRuntimeScene::OKCrowdSetTransform(E.ShadowGpu.Get(),Transform);OKRuntimeScene::OKCrowdSetTransform(E.DepthGpu.Get(),Transform);OKRuntimeScene::OKCrowdSetTransform(E.FrontGpu.Get(),Transform);OKRuntimeScene::OKCrowdSetTransform(E.OccluderGpu.Get(),Transform);OKRuntimeScene::OKCrowdSetTransform(E.DepthOrderGpu.Get(),Transform);if(auto* C=E.Cpu.Get();C&&C->IsVisible())OKRuntimeScene::OKCrowdSetTransform(C,Transform);}
  if(Character==0){State->PlayerPosition=Transform.GetTranslation();State->PlayerPositionInitialized=true;}Error.Reset();return true;
 }
 float OKGetCrowdRuntimeWalkSpeedNow(AActor* Owner,int32 Character,FVector2f* Pivot){

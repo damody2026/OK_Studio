@@ -179,6 +179,20 @@ UMaterial* OKMakeForgeOpaqueMaterial(const FOKNativeItemDraw& Draw)
     };
     if(bShadow) for(const auto& U:GForgeOpaqueShadowUniforms) Bind(U);else for(const auto& U:GForgeOpaqueForwardUniforms) Bind(U);
     FString Program=bShadow?GForgeOpaqueShadowProgram:GForgeOpaqueForwardProgram;
+    // OK_FORGE_OPAQUE_PROBE=<anchor>@@<statements>[##...] (diagnostic, own-graph path): statements inserted after the
+    // program line <anchor> (or before `return o0;` when the anchor is "return"); `okp` is a float4 they may keep.
+    {
+        static const FString Probe=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_FORGE_OPAQUE_PROBE"));
+        if(!Probe.IsEmpty())
+        {
+            Program=TEXT("precise float4 okp=0.0;\n")+Program;
+            TArray<FString> Items;Probe.ParseIntoArray(Items,TEXT("##"));
+            for(const FString& Item:Items){FString Anchor,Insert;if(!Item.Split(TEXT("@@"),&Anchor,&Insert))continue;
+                if(Anchor==TEXT("return"))Program.ReplaceInline(TEXT("return o0;"),*(Insert+TEXT("\nreturn o0;")));
+                else Program.ReplaceInline(*Anchor,*(Anchor+TEXT("\n")+Insert));
+                UE_LOG(LogTemp,Display,TEXT("OK forge opaque probe shadow=%d %s"),bShadow?1:0,*Item);}
+        }
+    }
     if(bShadow)
     {
         UMaterialExpressionTextureObjectParameter* Depth=NewObject<UMaterialExpressionTextureObjectParameter>(Mat);

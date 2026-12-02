@@ -176,6 +176,8 @@ namespace
 		FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(G.UiStateJson()), Ui);
 		if (Ui) O->SetObjectField(TEXT("ui"), Ui);
 		O->SetStringField(TEXT("busy"), G.BusyReason());
+		// chara.pause (studio_cmd): false while the characters are frozen, as the card reader's preview_ticking.
+		O->SetBoolField(TEXT("preview_ticking"), !(G.SceneActor && G.SceneActor->bFrozen));
 		O->SetNumberField(TEXT("undo_steps"), G.UndoSteps());
 		TSharedRef<FJsonObject> T = MakeShared<FJsonObject>();
 		T->SetNumberField(TEXT("time"), G.TimelineTime);

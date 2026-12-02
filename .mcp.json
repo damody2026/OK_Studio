@@ -1,8 +1,10 @@
 {
   "mcpServers": {
     "ok-game": {
-      "command": "cargo",
-      "args": ["run", "--release", "--quiet", "--manifest-path", "Tools/ok-game-mcp/Cargo.toml"],
+      "command": "Tools/lua/lua.exe",
+      "args": [
+        "Tools/run_ok_game_mcp.lua"
+      ],
       "env": {}
     }
   }

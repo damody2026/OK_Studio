@@ -651,6 +651,8 @@ fn load_mem(conn: &Connection, mods_dir: &Path, sig: String) -> ModsMem {
         let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)));
         if let Ok(rows) = rows {
             for (g, p) in rows.flatten() {
+                // Rows written before manifests were XML-unescaped hold `a&amp;b` (`mods::xml_unescape`).
+                let g = crate::mods::xml_unescape(&g);
                 let lc = g.to_ascii_lowercase();
                 let candidate = PathBuf::from(&p);
                 if let Some(existing_key) = guid_key_by_lc.get(&lc).cloned() {

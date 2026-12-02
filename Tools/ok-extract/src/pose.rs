@@ -304,6 +304,31 @@ impl Skeleton {
         added
     }
 
+    /// ChaControl.LoadCharaFbxData binds the body renderer's bones to `objBodyBone` (the `p_cf_body_bone` instance): the
+    /// armature copy inside the body mesh prefab is not used. Where that copy carries a transform with different
+    /// locals (34 of 580 in KKS: cf_hit_bust02_L/R without their 30 degrees about X, cf_hit_waist02 13 mm back,
+    /// cf_n_pee, a_n_ankle/wrist/finger points, skirt cf_j_backsk_*_02), take `source`'s. Only a transform named once
+    /// in both, under a parent of the same name. Returns how many changed.
+    pub fn overwrite_shared_locals(&mut self, source: &Skeleton) -> usize {
+        let mut count: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        for tf in source.tfs.values() { *count.entry(tf.name.as_str()).or_default() += 1; }
+        let ours: std::collections::HashMap<String, usize> = self.tfs.values().fold(std::collections::HashMap::new(), |mut m, tf| { *m.entry(tf.name.clone()).or_default() += 1; m });
+        let source_parent = |tf: &Tf| tf.parent.and_then(|p| source.tfs.get(&p)).map(|p| p.name.clone());
+        let wanted: std::collections::HashMap<String, (Option<String>, Tf)> = source.tfs.values()
+            .filter(|tf| count.get(tf.name.as_str()) == Some(&1) && ours.get(&tf.name) == Some(&1))
+            .map(|tf| (tf.name.clone(), (source_parent(tf), tf.clone()))).collect();
+        let parents: std::collections::HashMap<i64, String> = self.tfs.iter().map(|(id, tf)| (*id, tf.name.clone())).collect();
+        let mut changed = 0;
+        for tf in self.tfs.values_mut() {
+            let Some((parent, src)) = wanted.get(&tf.name) else { continue };
+            if tf.parent.and_then(|p| parents.get(&p).cloned()) != *parent { continue; }
+            if tf.pos == src.pos && tf.rot == src.rot && tf.scale == src.scale { continue; }
+            tf.pos = src.pos; tf.rot = src.rot; tf.scale = src.scale;
+            changed += 1;
+        }
+        changed
+    }
+
     pub fn rebuild_worlds(&mut self) {
         // ExpressionBone rebuilds several times per frame. Keep the existing
         // name allocations; topology/order/name changes still replace values.
