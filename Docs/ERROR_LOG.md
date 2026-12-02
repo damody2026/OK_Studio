@@ -9600,7 +9600,7 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
   - 全部差 230 只出在兩個地方：`RenderVelocities(Opaque)` +115、`BasePass` +115；其他每一列 draw 數都相同。
   - velocity 是 primitive（元件）層級的：群眾一個角色一個 mesh 元件，同一個元件裡的 section 不能單獨不輸出 velocity。
     **坑：velocity 是元件（primitive）層級的，同一個元件裡的 section 不能單獨不寫 velocity。**下一個想「這幾段純寫深度、不要 velocity」的人會再踩一次。
-  - **待決（協調者：先量 GPU，量得出來再談，現在兩條都不走）**：
+  - **待決（協調者：先量 GPU，量得出來再談，現在兩條都不走）**（2026-12-02 已結案為不修，見本檔末「深度 pass 的 velocity：量不出症狀，不修」）：
     - (a) 深度殼搬到另一個不寫 velocity 的元件：每個角色多一個元件加一份蒙皮，為省 115 個 draw 多 100 份蒙皮，很可能是負的。
     - (b) 改全域 `r.VelocityOutputPass`（velocity 在 BasePass 裡寫）：動到整個場景約 2000 個 velocity draw，範圍遠超這一刀；動態模糊與 TSR 都吃 velocity，要另外驗，是另一件工作。
     - +230 是 5389 的 4.3%，可能根本量不出來。GPU 等機器只剩一個 Unreal 時量，連同「要不要預設開」一起定。- **GPU 代价（同日 14:38–14:47，独占量测：`claim --need-gb 60`，机器上只有这一个 Unreal）**：固定镜头 100 隻、每次量 15 秒，关／开／关／开交替。
@@ -9655,3 +9655,21 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
   - `studio_capture` 的路徑帶空白（`F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\call path\cap one.png`）：`@檔案` 與 `\"` 兩種寫法都寫出了檔案，回報路徑與實際檔案一致。對同一路徑再拍一次：結束碼 1，並回 `file exists (never overwritten)`。
   - `reader_call cards` 的 query 帶空白：`C00` 回 3 張，`C00 zz` 與 `zz C00` 回 0 張。只送到空白前的 `C00` 的話會是 3 張，所以整串都送到了。
   - 不認得的 reader 動作、壞 JSON、不認得的欄位、目標沒在跑：結束碼都是 1。
+
+## 2026-12-02 深度 pass 的 velocity：量不出症狀，不修（F 組，f-yvonne）
+
+- **問題**：群眾的 main_alpha 第二趟深度 pass（`M_ForgeAlphaTranslucent_Depth`）是遮罩材質，會連 velocity 一起寫；velocity 又是元件層級的，關不掉單一 section（見上方待決）。擔心在 TAA／動態模糊下，群眾角色會拖影或邊緣發糊。
+- **先查有沒有症狀，不先做機制**。量法：用群眾房 `--editor --follow C016 --cases`，鏡頭跟在走路的 C016 身後（會轉向、會平移，背景與其他角色在畫面上移動），同一次執行裡用 `ok.Crowd.AlphaDepth` 開／關交替，每個 case 量 3 秒後拍原尺寸圖。圖在 `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\velocity\`。
+- **正控**（確認量的那條路真的在跑）：
+  - 第二趟本身：關掉它，畫面一定會變。`taa005_off.png` 的裙子透出底下的短褲，`taa005_on.png` 是整片紫，證明截圖拍得到第二趟。
+  - 放大鏡本身：`r.MotionBlurQuality 4`、`r.MotionBlur.Amount 4`、`r.MotionBlur.Max 100`。地板與其他角色明顯被拖糊（`blur_on.png`、`blur_on2.png`），證明動態模糊真的吃 velocity。
+  - 放大鏡抓得到「角色像素拿錯 velocity」：`blur_off.png` 關了深度 pass，純半透明的尾巴沒有自己的 velocity，拿到底下地板的拖糊。
+- **結果**：
+  - 動態模糊放大到 4 倍、鏡頭快速轉向時（`blur_on2.png`），深度 pass 開著，背景整片拖糊，C016 的裙子（有深度 pass 的 mixed 部件）卻和身體一樣清楚，邊緣沒有多出拖影。第二趟寫的是角色自己的運動，和身體一致，是對的 velocity。
+  - TAA 本幀權重壓到 `r.TemporalAACurrentFrameWeight 0.005`（預設 0.04，拖影會放大很多倍）：開關兩張都沒有拖影（`taa005_on/off.png`）。
+  - 反而是**關掉**深度 pass 時，半透明像素拿到背景的 velocity，才是錯的那邊。開著不會更糟。
+- **結論：不修。** (a) 另開元件、(b) 全域 `r.VelocityOutputPass` 兩條都不做。另外，遊戲設定裡動態模糊預設是關的（`r.DefaultFeature.MotionBlur 0`），街區與群眾用 TAA（`r.AntiAliasingMethod 2`），所以實際畫面連放大鏡下的那點差別都沒有。
+- **沒用上的兩種看法**（別再拿來當證據）：
+  - `ShowFlag.VisualizeMotionVectors 1`：畫面是灰階，看不出向量（`mvview_*.png`）。
+  - `ShowFlag.VisualizeBuffer 1` 加 `r.BufferVisualizationTarget Velocity`：開關兩張都是整片單色（`velbuf_*.png`），連明顯在動的角色也沒顯示出來。動態模糊裡 C016 的身體是清楚的，代表她有寫 velocity，所以是這個檢視在這裡不能用，不能用它判斷「沒寫 velocity」。
+- **沒驗的**：TSR（專案沒用）；低規機。各 case 是不同時刻的畫面，比的是邊緣與拖影，不是逐像素差。
