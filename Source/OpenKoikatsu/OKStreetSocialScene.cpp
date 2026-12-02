@@ -481,6 +481,7 @@ int64 BankruptCheckHour=-1,BankruptLogTick=-1;double BankruptShowAt=0;TArray<FSt
  TArray<TPair<int32,TSharedPtr<FJsonObject>>> HResultNext; /* the other heroines' results, after the first's */TArray<FString> HighCards;TArray<FString> BaseCards; /* her own card (HighCards may be her clinic/salon copy, OKStreetSocialClinic.inl) */TArray<int32> HighOutfits;TWeakObjectPtr<AOKInteractionMode> PrivateMode;TSharedPtr<SWidget> PrivateLeave;TSharedPtr<SWidget> PrivateLoading; /* "正在載入高模一對一互動" while her high model opens: the street overlay is hidden then and the H panel is not there yet (OKStreetSocialContacts.inl) */TSharedPtr<SWidget> HResultPanel; /* what the last one-on-one left on her (h_session_end result), until closed */ /* the one-on-one scene's own leave button (R3-228) */FString HighPrivateReport;double HighPrivateAt=0,PrivatePausedSeconds=0;bool PrivateClockFrozen=false; /* the street clock stood still for the private scene (it runs again on leaving, by the real minutes spent) */bool HighPrivateSeenReady=false;TSharedPtr<FJsonObject> HighPrivateResult;TArray<FOKStreetAgentSim> HighPrivateAgents;TArray<FRotator> HighPrivateRotations;FVector HighPrivateMale;
  TMap<int32,double> CommutePausedUntil; // a girl he walked up to stops her walk for a moment (StepNavigation)
  TMap<int32,double> CalledHeld; // a girl on her own walking route he called out to: held until then (TickCommutes lets go)
+ int32 WalkAfterTalk=INDEX_NONE; // she walked with him and they stopped to talk: the walk goes on when the talk ends
  // PrivateInPlace: the one-on-one is where she stands on the street (user, 2026-11-01: no change of scene); the street
  // goes on around them and every street figure is kept out of sight under it (OKStreetOffstage, in TickPrivate; user, 2026-11-06: nobody else shows in a one-on-one).
  double PrivateOffstageAt=-1.; /* when the street figures were last sent off stage in the one-on-one (TickPrivate) */
@@ -1411,6 +1412,7 @@ void AOKStreetSocialScene::FinishLine(){
 
 void AOKStreetSocialScene::Farewell(){
  if(!State||State->Target==INDEX_NONE)return;
+ State->WalkAfterTalk=INDEX_NONE; // saying goodbye ends the walk they had stopped to talk on
  if(OKStreetConversationBusy(State->Node!=INDEX_NONE,State->CollectedActive,State->RelationshipPending,State->TouchActive)){if(State->PrivateGirl!=INDEX_NONE)FinishPrivate();else EndTalk();return;}
  Topic(TEXT("farewell"));if(State->Node==INDEX_NONE){if(State->PrivateGirl!=INDEX_NONE)FinishPrivate();else EndTalk();}
 }
@@ -2850,6 +2852,9 @@ void AOKStreetSocialScene::EndTalk(){
  if(S.Pair.Conversation()&&S.Pair.Partner!=INDEX_NONE){FinishPhoto(false);return;} // ending the talk ends the meal too, not the other way round
  S.InvitationActive=false;S.InvitationSequence.Reset();S.InvitationQueued=INDEX_NONE;S.InvitationGirl=INDEX_NONE;S.InvitationCommand=INDEX_NONE;
  const bool Ending=S.Target!=INDEX_NONE;
+ // They had stopped on a walk to talk: she walks with him again (the walk resumes as after a load, ResumeFollow).
+ if(Ending&&S.WalkAfterTalk==S.Target){S.ResumeFollow=S.Target;S.ResumeFollowUntil=FPlatformTime::Seconds()+30;UE_LOG(LogTemp,Display,TEXT("Street walk: talk over, actor %d walks with him again"),S.Target);}
+ if(Ending)S.WalkAfterTalk=INDEX_NONE;
  if(Ending)ModsHeroineEvent(TEXT("street.talk_end"),S.Target);
  // She spoke to him and he went off without one word back (any talk: she came over at their date, or he pressed E and
  // walked away from her answer): hers to remember. A talk of under a minute left no memory at all, and 三月七, met at
@@ -5280,6 +5285,12 @@ void AOKStreetSocialScene::Tick(float Dt){
   const int32 R=OKStreetRelationIndex(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget,true);if(S.Store.Relations.IsValidIndex(R))S.Store.Relations[R].TalksRemaining=99;
   ++S.TtsSmokeTopics;Topic(TEXT("daily"));UE_LOG(LogTemp,Display,TEXT("Street TTS smoke: daily topic %d node=%d player_line=%s message=%s"),S.TtsSmokeTopics,S.Node,*S.PlayerLine,*S.Message);}
  {QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickTalkCandidates);
+ // Walking with him, E: they stop and talk, and the walk goes on after (OKStreetCompanionTalkSlot, 攻略 R2 #40).
+ if(S.Companion!=INDEX_NONE&&GameInput&&OKKeyPressed(PC,EKeys::E)){
+  const int32 G=OKStreetCompanionTalkSlot(S.Companion,S.Target,S.UserPaused,S.SleepPhase!=0,OKStreetConversationBusy(S.Node!=INDEX_NONE,S.CollectedActive,S.RelationshipPending,S.TouchActive));
+  if(G!=INDEX_NONE){FinishCompanion();S.WalkAfterTalk=G;
+   if(BeginTalk(G)){UE_LOG(LogTemp,Display,TEXT("Street walk: stopped to talk with actor %d; the walk goes on when the talk ends"),G);}
+   else{S.WalkAfterTalk=INDEX_NONE;BeginCompanion(G);UE_LOG(LogTemp,Display,TEXT("Street walk: could not talk with actor %d here; walking on"),G);}}}
  if(S.Target==INDEX_NONE&&S.Pair.Partner==INDEX_NONE&&S.Facility==INDEX_NONE&&S.Companion==INDEX_NONE){
   TArray<FOKStreetTalkCandidateSample> Samples;OKStreetBuildTalkSamples(GetWorld(),this,S.Male,S.Agents,S.Manifest.Characters,Statuses,Queried,Samples);
   const FOKStreetTalkViewForward View=OKStreetSceneTalkView(S.Camera.Get(),S.Yaw);

@@ -714,6 +714,14 @@ inline int32 OKStreetCallTarget(const TArray<FOKStreetTalkCandidateSample>& Samp
  return Best;
 }
 
+// What E does while she walks with him (a companion walk): they stop and talk (the topic panel; it works without the AI
+// talk), and the walk goes on when the talk ends. It did nothing: with no AI talk he could not say a word to her, the
+// silence rule sent her away at the place they walked to (攻略 R2 #40). INDEX_NONE: E means nothing now.
+inline int32 OKStreetCompanionTalkSlot(int32 Companion, int32 Target, bool Paused, bool Napping, bool Busy) {
+ if (Companion == INDEX_NONE || Target != INDEX_NONE || Paused || Napping || Busy) return INDEX_NONE;
+ return Companion;
+}
+
 // Whether one person sees another (a heroine sees him; a girl sees the one he confesses to): within range on the
 // ground, on the same floor, not asleep, and on the same side of the walls: in the same place, when the place has rooms
 // nothing stands between them at chest or head height (the trace); in different places, both out in the open.
