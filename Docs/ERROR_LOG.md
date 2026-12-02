@@ -9783,3 +9783,44 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
   - 下一步只驗一件事：位移會不會改變緊身衣腳與襪子哪一面在前。不要整套移植 shader。
   - 使用者那種整段小腿變粉紅，在 F 上仍然重現不出來，等 E 樹的對照。
 - **原作圖的限制**：探針的 `--feet` 與讀卡器的鏡頭不是同一台（探針 FOV 30、拍腳部、瞄準點在身高 5% 處；讀卡器是它自己的 orbit 相機），所以這裡比的是「腳趾有沒有粉紅」，不是逐像素對照。
+
+## 2026-12-02 承上：腳趾的粉紅是**我們沒套 xukmi 細分曲面 shader 的常數位移**；形變已排除，原作把位移關掉就出現一樣的粉紅（F 組，f-yvonne）
+
+- **第 1 步：先排除我們自己加的形變**。腳本 scratchpad 的 `socks_deform.ps1`；圖在 `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_alice_deform2\stages.png`。
+  - 條件：Alice 服裝 0、光腳、T-pose、pause。以讀卡器的 `reset` 把全部 1928 個 `bone.*`（ABMX）與 44 個 `shape.body.*`（身形滑桿）重設為預設值，再 `apply`。
+  - 腳趾平視的粉紅像素（在一個固定框內數）：
+
+    | 階段 | 粉紅像素 |
+    |---|---|
+    | 開卡原樣 | 3,845 |
+    | 只重設 ABMX | 3,867 |
+    | ABMX 加身形都重設 | 4,173 |
+    | 重開卡、只重設身形 | 4,173 |
+
+  - 每個階段藏起 `o_panst_00_a`，粉紅都歸零（正控有效）。重設確實生效：腳和腿的形狀都變了。
+  - **結論：形變（ABMX、身形滑桿）排除。** shape keys 與蒙皮沒有單獨的開關，這次沒分開驗。
+  - 第一次跑作廢（`socks_alice_deform\`）：開卡超過 120 s，讀卡器還在載入時腳本就拿鍵與重設，鍵數是 0，等於什麼都沒重設。等待已改成最多 400 s，鍵數為 0 時直接報錯中止。
+- **第 2 步：只驗「位移會不會改變哪一面在前」**。
+  - xukmi 原始碼（https://github.com/xukmi/KKShadersPlus：`Shaders/KKPDisplace.cginc`、`Shaders/Item/KKPItemTess.cginc`、`MainAlphaPlusTess.shader`／`MainOpaquePlusTess.shader`）：
+    - `_DisplaceTex` 預設是 `"gray"`。
+    - 位移值的算法：
+      - 取樣值先做 `pow(r, 0.4545)`；
+      - 減 0.5，乘 2，再乘 alpha；
+      - 加上 `_DisplaceFull`；
+      - 最後 `vertex.xyz += displace * v.normal * _DisplaceMultiplier * 0.01`（物件空間，沿法線）。
+    - `_TessSmooth` 為 0 時不做 Phong 平滑。
+  - 原作材質（`F:\OpenKoikatsu\Saved\Tests\AliceSocks1202c4\Card0.json.material-props.tsv`）：
+    - 兩件的 `_DisplaceTex` 都是 null（灰）、`_TessSmooth` 0、`_DisplaceFull` 1。
+    - `_DisplaceMultiplier`：白襪 0.05，緊身衣腿 0.02。
+    - 灰色取樣在線性色彩空間約 0.214，`pow` 後是 0.5，置中後為 0。所以位移只剩 `_DisplaceFull` 那一項：**白襪沿法線外推 0.0005 單位，緊身衣腿 0.0002**，白襪比緊身衣多推出 0.0003。兩層幾何幾乎重合的地方（腳趾），就靠這點差決定誰在前面。
+  - **原作驗證**：探針新增 `--set-float '<renderer 正則>|<屬性>|<值>;...'`（`OK_PROBE_SET_FLOAT`），在寫出任何東西之前改材質的 float，並把改了什麼記到 `.set-float.tsv`。
+    - 只把白襪與緊身衣腿的 `_DisplaceFull` 從 1 改成 0，其餘和乾淨的那次（`AliceBare1202c4`）完全相同。
+    - 結果：`F:\OpenKoikatsu\Saved\Tests\AliceBareDisp0c4\Card0.json.shot-feet-0.graded.png`，**原作的腳趾出現和我們一樣的粉紅碎塊**。
+    - 對照組：同條件、預設值，`F:\OpenKoikatsu\Saved\Tests\AliceBare1202c4\Card0.json.shot-feet-0.graded.png`，乾淨。
+  - **結論**：腳趾的粉紅是我們沒有做 xukmi Tess shader 的常數位移（`_DisplaceFull × _DisplaceMultiplier × 0.01`，沿法線）造成的。不是深度 pass、不是排序、也不是形變。
+- **修法方向（還沒做）**：對換成 xukmi `*PlusTess` 的材質，在網格上沿法線加上 `(_DisplaceFull + 貼圖項) × _DisplaceMultiplier × 0.01`（物件空間）。
+  - 只要這一項，不必移植細分曲面。
+  - `_DisplaceTex` 有貼圖時才需要貼圖項。
+  - 修完要用同一套對照驗收：Alice 服裝 0、光腳、T-pose，讀卡器的腳趾 vs `AliceBare1202c4`。
+- **不要做的**：原作沒有「穿了襪子就藏緊身衣小腿段」的邏輯（`ChaControl.cs` 裡 panst 只看 `clothesState[5]`、socks 只看 `[6]`），靠的是 queue、深度，加上這個位移。**不要加「穿襪就藏 panst」的補丁**：原作不是這樣做的，而且會在別的組合上弄壞東西。
+- **還沒解釋的**：使用者截圖 19 那種**整段小腿**變粉紅，F 上仍然重現不出來，只重現到腳趾。位移只有 0.0003 單位，能不能解釋整段小腿，要等 E 樹的對照（協調者安排）或使用者的姿勢與鏡頭。**別以為腳趾就是全部。**

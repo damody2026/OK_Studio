@@ -54,6 +54,26 @@ public sealed partial class GamePoseProbe {
                 cha.SetClothesState(7, 3); cha.SetClothesState(8, 3);
                 yield return new WaitForSecondsRealtime(2f);
             }
+            // OK_PROBE_SET_FLOAT="<renderer name regex>|<property>|<value>;...": set a float on every material of the
+            // matching renderers before anything is written (one material property changed against the original).
+            string setFloats = Environment.GetEnvironmentVariable("OK_PROBE_SET_FLOAT");
+            if (!string.IsNullOrEmpty(setFloats)) {
+                using (var w = new StreamWriter(Environment.GetEnvironmentVariable("OK_GAME_POSE_OUTPUT") + ".set-float.tsv"))
+                    foreach (string entry in setFloats.Split(';')) {
+                        string[] f = entry.Split('|'); float value;
+                        if (f.Length != 3 || !float.TryParse(f[2], System.Globalization.NumberStyles.Float, CultureInfo.InvariantCulture, out value)) { w.WriteLine("bad\t" + entry); continue; }
+                        var re = new System.Text.RegularExpressions.Regex(f[0]);
+                        foreach (Renderer r in cha.transform.GetComponentsInChildren<Renderer>(true)) {
+                            if (!re.IsMatch(r.name)) continue;
+                            foreach (Material m in r.materials) {
+                                if (!m.HasProperty(f[1])) { w.WriteLine("missing\t" + r.name + "\t" + m.name + "\t" + f[1]); continue; }
+                                w.WriteLine("set\t" + r.name + "\t" + m.name + "\t" + f[1] + "\t" + m.GetFloat(f[1]).ToString("R") + "\t" + value.ToString("R"));
+                                m.SetFloat(f[1], value);
+                            }
+                        }
+                    }
+                yield return new WaitForSecondsRealtime(1f);
+            }
             float deadline = Time.realtimeSinceStartup + 60f;
             while (!cha.loadEnd && Time.realtimeSinceStartup < deadline) yield return null;
             yield return new WaitForEndOfFrame();
