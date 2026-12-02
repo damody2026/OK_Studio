@@ -880,8 +880,11 @@ pub fn commit(data: &TalkData, r: &mut Relation, transaction: &str, e: &Effect, 
     if e.reset_favor {
         r.favor = 0.0;
     }
+    // Every caller of a talk commit is talking with her (a line, a branch answer, a topic item, a touch); a step to a
+    // new stage (relation_event / reset_favor) is not a talk gain.
+    let favor = if e.favor > 0.0 && e.relation_event.is_empty() && !e.reset_favor { talk_gain_today(r, e.favor) } else { e.favor };
     if let Some(l) = limit {
-        r.favor = (r.favor + e.favor).clamp(0.0, l as f32);
+        r.favor = (r.favor + favor).clamp(0.0, l as f32);
     }
     r.lewdness = (r.lewdness + e.lewdness).clamp(0.0, LEWDNESS_CAP);
     if talk_limit {
@@ -907,6 +910,35 @@ pub fn commit(data: &TalkData, r: &mut Relation, transaction: &str, e: &Effect, 
     }
     add_token(&mut r.committed, transaction);
     Ok(())
+}
+
+/// Favor talking with her earns in one day: the first TALK_FULL_PER_DAY counts in full, what comes after less and less,
+/// never past TALK_FULL_PER_DAY + TALK_EXTRA_PER_DAY in all (攻略 R2 #21: twenty topics in one evening took 惠惠 from
+/// stranger 19 to 50, +2/+3 each without end; the user's tone is favor that grows slowly, 2026-10). Talking itself is never
+/// refused; only what it is worth fades. Gifts, events and stage changes are not talk and are not counted.
+pub const TALK_FULL_PER_DAY: f32 = 20.0;
+pub const TALK_EXTRA_PER_DAY: f32 = 10.0;
+const TALK_GAIN_KEY: &str = "talk_gain:";
+
+fn talk_gain_curve(raw: f32) -> f32 {
+    if raw <= TALK_FULL_PER_DAY {
+        raw
+    } else {
+        TALK_FULL_PER_DAY + TALK_EXTRA_PER_DAY * (1.0 - (-(raw - TALK_FULL_PER_DAY) / TALK_EXTRA_PER_DAY).exp())
+    }
+}
+
+/// The part of a talk's favor `gain` she takes today, and today's running total kept in her talk record (cooldowns
+/// "talk_gain:<day>" = tenths of the raw sum; other days' entries dropped).
+fn talk_gain_today(r: &mut Relation, gain: f32) -> f32 {
+    let key = format!("{TALK_GAIN_KEY}{}", r.day);
+    let before = r.cooldowns.get(&key).copied().unwrap_or(0).max(0) as f32 / 10.0;
+    let after = before + gain;
+    r.cooldowns.retain(|k, _| !k.starts_with(TALK_GAIN_KEY));
+    r.cooldowns.insert(key, (after * 10.0).round() as i32);
+    let taken = talk_gain_curve(after) - talk_gain_curve(before);
+    // Whole points as before while the day is young; a fraction once it fades.
+    if after <= TALK_FULL_PER_DAY { gain } else { (taken * 10.0).round() / 10.0 }
 }
 
 fn add_token(list: &mut Vec<String>, token: &str) {
@@ -1416,9 +1448,16 @@ pub fn can_invite(r: &Relation, command: i32, talk_limit: bool) -> Result<(), St
     Ok(())
 }
 
+/// How much of a told topic's rarity value she takes by her taste for its category: all of it when she likes it, half
+/// when she has no feeling about it, a little when she dislikes it. The rarity sets how much a topic can be worth, her
+/// taste how much of that it is (攻略 R2 #28/#33: 星砂 gave a stranger +30 in a category she was bored by, the same as one
+/// she loved, so a rare item bought the relationship whatever she cared about).
+pub const TOLD_TOPIC_NEUTRAL: f32 = 0.5;
+pub const TOLD_TOPIC_DISLIKED: f32 = 0.15;
+
 /// What an answer about a collected topic is worth: asked about one, the same topic or category (common or rare);
-/// telling one, its rarity and her interests.
-fn collected_effect(t: &Topics, answer: Option<i32>, asked: Option<i32>, interests: &[i32]) -> Effect {
+/// telling one, its rarity scaled by her taste for its category (TOLD_TOPIC_*), plus the interest bonus when she likes it.
+fn collected_effect(t: &Topics, answer: Option<i32>, asked: Option<i32>, interests: &[i32], dislikes: &[i32]) -> Effect {
     let mut e = Effect { talk_cost: 1, ..Effect::new() };
     let answer = answer.and_then(|a| t.find(a));
     if let Some(asked) = asked.and_then(|a| t.find(a)) {
@@ -1433,8 +1472,16 @@ fn collected_effect(t: &Topics, answer: Option<i32>, asked: Option<i32>, interes
     }
     let Some(a) = answer else { return e };
     let Some(base) = t.talk_favor.get(a.rarity as usize).copied() else { return e };
-    e.favor = if a.category == 4 { 0.0 } else { base as f32 };
-    e.lewdness = if a.category == 4 { base as f32 } else { 0.0 };
+    let taste = if interests.contains(&a.category) {
+        1.0
+    } else if dislikes.contains(&a.category) {
+        TOLD_TOPIC_DISLIKED
+    } else {
+        TOLD_TOPIC_NEUTRAL
+    };
+    let base = (base as f32 * taste).round();
+    e.favor = if a.category == 4 { 0.0 } else { base };
+    e.lewdness = if a.category == 4 { base } else { 0.0 };
     if interests.contains(&a.category) {
         if let (Some(f), Some(l)) = (t.interest_favor.get(a.category as usize), t.interest_lewd.get(a.category as usize)) {
             e.favor += *f as f32;
@@ -1442,6 +1489,15 @@ fn collected_effect(t: &Topics, answer: Option<i32>, asked: Option<i32>, interes
         }
     }
     e
+}
+
+/// A rare topic (rarity 2+) is told to each girl once: told means he used that item on her (the memory "offer:<no>" its
+/// commit writes), not that some dialogue line happened to be about the same topic (攻略 R2 #34: the check read her
+/// "topic:<no>" token, which every ordinary line carrying that topic also writes, so 刻晴 refused 祈愿之钟 she had never
+/// been given). Request: relation (optional; none means never told).
+fn rare_offer_used(d: &TalkData, r: &Value, no: i32) -> bool {
+    let rare = d.topics.find(no).map(|t| t.rarity >= 2).unwrap_or(false);
+    rare && relation(r).map(|rel| rel.talked.iter().any(|t| *t == format!("offer:{no}"))).unwrap_or(false)
 }
 
 /// How an answer matches what she asked: 0 the same topic, 1 the same category, 2 anything else (or nothing).
@@ -1640,17 +1696,24 @@ pub fn eval(data: Option<&TalkData>, kind: &str, r: &Value) -> Option<Result<Val
                     Some(c) if who.dislikes.contains(&c) => "disliked",
                     _ => "",
                 };
-                let mut e = collected_effect(&d.topics, answer, asked, &interests);
+                let mut e = collected_effect(&d.topics, answer, asked, &interests, &who.dislikes);
                 e.topic_id = if asked.is_some() { -1 } else { answer.unwrap_or(-1) };
                 e.memory = match asked {
                     Some(q) => format!("listen:{q}"),
                     None => format!("offer:{}", answer.unwrap_or(-1)),
                 };
+                let used = asked.is_none() && answer.map(|a| rare_offer_used(d, r, a)).unwrap_or(false);
                 let (point, desire) = topic_points(&d.topics, answer, asked, &interests);
                 // An erotic topic stirs her as much as her own sex drive lets it (libido 50: as before; 100: half again).
                 let libido = crate::traits::Traits::from_profile(r.get("profile").unwrap_or(&Value::Null)).libido;
                 let desire = desire * (0.5 + libido as f32 / 100.0);
-                Ok(json!({"effect": e, "match": asked.map(|q| topic_match(&d.topics, answer, q)), "point": point, "sex_desire": desire, "category": told.unwrap_or(-1), "mood": mood}))
+                Ok(json!({"effect": e, "match": asked.map(|q| topic_match(&d.topics, answer, q)), "point": point, "sex_desire": desire, "category": told.unwrap_or(-1), "mood": mood, "used": used}))
+            }
+            "rare_topics_used" => {
+                // The bag: which of his rare topics (rarity 2+) he has already told her, to grey them out.
+                let d = need()?;
+                let used: Vec<i32> = d.topics.topics.iter().filter(|t| rare_offer_used(d, r, t.no)).map(|t| t.no).collect();
+                Ok(json!({"used": used}))
             }
             "topic_drop" => {
                 // After a dialogue line: its topic, and whether it drops into his stock.
@@ -2030,10 +2093,10 @@ mod tests {
             "talk_points": [{"favor": 10, "point": 1}, {"favor": 20, "point": 1}, {"favor": 30, "point": 1}, {"favor": 40, "point": 1}, {"favor": 50, "point": 1}],
             "listen_points": [{"common": 20, "rare": 30, "point": 1}, {"common": 5, "rare": 10, "point": 1}, {"common": 0, "rare": 0, "point": 1}],
             "interest": [{"favor": 1, "lewdness": 0, "point": 1}, {"favor": 1, "lewdness": 0, "point": 1}, {"favor": 1, "lewdness": 0, "point": 1}, {"favor": 1, "lewdness": 0, "point": 1}, {"favor": 0, "lewdness": 5, "point": 1}]})).unwrap();
-        assert_eq!(collected_effect(&t, Some(0), Some(0), &[]).favor, 20.0);
-        assert_eq!(collected_effect(&t, Some(1), Some(0), &[]).favor, 0.0, "a rare same-category answer uses rare[2]");
-        assert_eq!(collected_effect(&t, None, Some(0), &[]).favor, 0.0);
-        let e = collected_effect(&t, Some(2), None, &[4]);
+        assert_eq!(collected_effect(&t, Some(0), Some(0), &[], &[]).favor, 20.0);
+        assert_eq!(collected_effect(&t, Some(1), Some(0), &[], &[]).favor, 0.0, "a rare same-category answer uses rare[2]");
+        assert_eq!(collected_effect(&t, None, Some(0), &[], &[]).favor, 0.0);
+        let e = collected_effect(&t, Some(2), None, &[4], &[]);
         assert_eq!((e.favor, e.lewdness), (0.0, 15.0));
         assert!(topic_drop(&t, 0, 0, 0, 1, 69) && !topic_drop(&t, 0, 0, 0, 1, 70) && !topic_drop(&t, 99, 0, 2, 99, 0));
     }
@@ -2049,13 +2112,89 @@ mod tests {
         // Liked through her profile alone (no card interest): the original's interest bonus, and the scene is told.
         let liked = tell(json!({"topic_likes": [0]}));
         assert_eq!((liked["effect"]["favor"].as_f64(), liked["mood"].as_str(), liked["category"].as_i64()), (Some(10.0), Some("liked"), Some(0)));
-        // Disliked: the plain value (no new penalty), marked for the reaction line.
+        // Disliked: a little of the rarity value (TOLD_TOPIC_DISLIKED), marked for the reaction line; neither: half.
         let disliked = tell(json!({"topic_dislikes": [0]}));
-        assert_eq!((disliked["effect"]["favor"].as_f64(), disliked["mood"].as_str()), (Some(8.0), Some("disliked")));
+        assert_eq!((disliked["effect"]["favor"].as_f64(), disliked["mood"].as_str()), (Some(1.0), Some("disliked")));
         let neither = tell(json!({}));
-        assert_eq!((neither["effect"]["favor"].as_f64(), neither["mood"].as_str()), (Some(8.0), Some("")));
+        assert_eq!((neither["effect"]["favor"].as_f64(), neither["mood"].as_str()), (Some(4.0), Some("")));
         // Answering a topic she asked about is not telling one: no mood.
         let answer = eval(Some(&d), "topic_effect", &json!({"answer": 0, "asked": 0, "profile": {"tastes": {"topic_likes": [0]}}})).unwrap().unwrap();
         assert_eq!((answer["mood"].as_str(), answer["category"].as_i64()), (Some(""), Some(-1)));
+    }
+
+    /// The source point tables (topics.json talk_points: rarity 0..4 favor 8/12/30/75/100, interest +2), one topic per
+    /// rarity in category 0.
+    fn rarity_topics() -> TalkData {
+        let topics: Vec<Value> = (0..5).map(|r| json!({"No": r, "Category": 0, "Rarity": r, "Name": format!("r{r}")})).collect();
+        let t = parse_topics(&json!({"topics": topics,
+            "talk_points": [{"favor": 8, "point": 2}, {"favor": 12, "point": 4}, {"favor": 30, "point": 5}, {"favor": 75, "point": 10}, {"favor": 100, "point": 20}],
+            "listen_points": [{"common": 20, "rare": 30, "point": 3}, {"common": 5, "rare": 10, "point": 2}, {"common": 0, "rare": 0, "point": 1}],
+            "interest": [{"favor": 2, "lewdness": 0, "point": 0}, {"favor": 2, "lewdness": 0, "point": 0}, {"favor": 2, "lewdness": 0, "point": 0}, {"favor": 2, "lewdness": 0, "point": 0}, {"favor": 0, "lewdness": 5, "point": 0}]})).unwrap();
+        TalkData { topics: t, ..fixture() }
+    }
+
+    #[test]
+    fn a_topic_item_not_to_her_taste_is_worth_clearly_less_than_one_she_likes() {
+        // 攻略 R2 #28/#33: 星砂 (rarity 2) gave +30 in a category she was bored by and 独木舟 (rarity 1) +14 in one she
+        // loved: the item's rarity decided, her taste did not. Now the rarity is the ceiling and her taste the share.
+        let d = rarity_topics();
+        let favor = |rarity: i32, tastes: Value| eval(Some(&d), "topic_effect", &json!({"answer": rarity, "profile": {"tastes": tastes}})).unwrap().unwrap()["effect"]["favor"].as_f64().unwrap();
+        for rarity in 0..5 {
+            let (liked, neither, disliked) = (favor(rarity, json!({"topic_likes": [0]})), favor(rarity, json!({})), favor(rarity, json!({"topic_dislikes": [0]})));
+            assert!(liked > neither && neither > disliked, "rarity {rarity}: liked {liked} neither {neither} disliked {disliked}");
+            assert!(disliked <= liked * 0.25, "rarity {rarity}: a disliked category keeps {disliked} of {liked}");
+        }
+        // The case seen in play: a rare item she is bored by no longer beats a common one she loves.
+        assert!(favor(2, json!({"topic_dislikes": [0]})) < favor(1, json!({"topic_likes": [0]})));
+    }
+
+    #[test]
+    fn talking_all_evening_earns_a_bounded_amount_and_the_next_day_starts_fresh() {
+        // 攻略 R2 #21: twenty topics in one evening took 惠惠 from 19 to 50, +2/+3 each without end.
+        let d = fixture();
+        let mut r = rel(json!({"day": 3, "favor": 0, "stranger_cap": 100}));
+        for k in 0..60 {
+            let e = Effect { favor: 3.0, talk_cost: 1, memory: format!("line{k}"), ..Effect::new() };
+            commit(&d, &mut r, &format!("t{k}"), &e, false).unwrap();
+        }
+        let ceiling = TALK_FULL_PER_DAY + TALK_EXTRA_PER_DAY;
+        assert!(r.favor <= ceiling + 0.01 && r.favor >= TALK_FULL_PER_DAY, "60 talks in a day gave {}", r.favor);
+        // The first part of the day counts in full (whole points, as the lines say).
+        let mut fresh = rel(json!({"day": 3, "favor": 0, "stranger_cap": 100}));
+        for k in 0..6 {
+            commit(&d, &mut fresh, &format!("f{k}"), &Effect { favor: 3.0, talk_cost: 1, memory: format!("f{k}"), ..Effect::new() }, false).unwrap();
+        }
+        assert_eq!(fresh.favor, 18.0);
+        // One rare item cannot jump past the day's ceiling either (R2: +75 took 雷电 116 -> 191).
+        let mut rare = rel(json!({"day": 3, "favor": 0, "stranger_cap": 100}));
+        commit(&d, &mut rare, "r", &Effect { favor: 75.0, talk_cost: 1, ..Effect::new() }, false).unwrap();
+        assert!(rare.favor <= ceiling + 0.01, "{}", rare.favor);
+        // A new day: in full again, and the old day's tally is gone from her record.
+        let before = r.favor;
+        r.day = 4;
+        commit(&d, &mut r, "next", &Effect { favor: 3.0, talk_cost: 1, memory: "next".into(), ..Effect::new() }, false).unwrap();
+        assert_eq!(r.favor, before + 3.0);
+        assert_eq!(r.cooldowns.keys().filter(|k| k.starts_with(TALK_GAIN_KEY)).count(), 1, "{:?}", r.cooldowns);
+        // Losses and stage steps are not talk gains: not counted, not scaled.
+        let mut lost = rel(json!({"day": 3, "favor": 60, "stranger_cap": 100}));
+        commit(&d, &mut lost, "x", &Effect { favor: -25.0, talk_cost: 1, ..Effect::new() }, false).unwrap();
+        assert_eq!(lost.favor, 35.0);
+    }
+
+    #[test]
+    fn a_rare_topic_counts_as_told_only_when_he_used_that_item_on_her() {
+        // 攻略 R2 #34: 刻晴 refused 祈愿之钟 she had never been given, because an ordinary line about the same topic had
+        // written "topic:<no>" and the check read that token.
+        let d = rarity_topics();
+        let ask = |relation: Value| eval(Some(&d), "topic_effect", &json!({"answer": 2, "relation": relation})).unwrap().unwrap()["used"].as_bool();
+        assert_eq!(ask(json!({"id": "a", "topics": ["topic:2"]})), Some(false), "talked about the topic is not told the item");
+        assert_eq!(ask(json!({"id": "a", "talked": ["offer:2"]})), Some(true));
+        assert_eq!(ask(json!({"id": "a", "talked": ["offer:1"]})), Some(false));
+        // A common topic may be told again.
+        let common = eval(Some(&d), "topic_effect", &json!({"answer": 1, "relation": {"id": "a", "talked": ["offer:1"]}})).unwrap().unwrap();
+        assert_eq!(common["used"].as_bool(), Some(false));
+        // The bag greys out the same set.
+        let bag = eval(Some(&d), "rare_topics_used", &json!({"relation": {"id": "a", "talked": ["offer:1", "offer:2", "offer:4"], "topics": ["topic:3"]}})).unwrap().unwrap();
+        assert_eq!(bag["used"], json!([2, 4]));
     }
 }
