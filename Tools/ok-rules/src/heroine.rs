@@ -354,7 +354,16 @@ pub fn eval(acts: &ActsTuning, places: &PlacesTuning, kind: &str, request: &Valu
             let charm = request.get("charm").and_then(Value::as_f64).unwrap_or(0.0) as f32;
             let (chance, resistance, why) = private_chance(&c.rel, &c.traits, charm);
             let roll = request.get("roll").and_then(Value::as_f64).map(|r| r as f32);
-            json!({"chance": chance, "resistance": resistance, "why": why, "chastity": chastity(&c.rel, &c.traits), "charm_resistance": c.traits.charm_resistance, "yes": roll.map(|r| chance > 0.0 && r < chance)})
+            let yes = roll.map(|r| chance > 0.0 && r < chance);
+            let mut out = json!({"chance": chance, "resistance": resistance, "why": why, "chastity": chastity(&c.rel, &c.traits), "charm_resistance": c.traits.charm_resistance, "yes": yes});
+            // Rolled and refused: how she shows it and what she says when no model speaks for her (攻略 R2 #5: the refusal
+            // was a notice alone, she stood still and the box kept her last line).
+            if yes == Some(false) {
+                let seed = request.get("seed").and_then(Value::as_u64).unwrap_or(0);
+                out["reaction"] = crate::motions::event_reaction("alone_refused", &c.rel.stage, 0.0, false);
+                out["line"] = json!(crate::motions::event_line("alone_refused", &c.rel.stage, seed).map(crate::tr::t).unwrap_or_default());
+            }
+            out
         }),
         _ => return None,
     })

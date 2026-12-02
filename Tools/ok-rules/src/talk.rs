@@ -1642,7 +1642,12 @@ pub fn eval(data: Option<&TalkData>, kind: &str, r: &Value) -> Option<Result<Val
                 crate::day::enter_stage(&mut rel);
                 rel.favor = 0.0;
                 rel.add_flag("talk_event:0");
-                Ok(json!({"friend": true, "cap": cap, "relation": rel.patch(&before)}))
+                // She shows it and, when no model speaks for her, says it (攻略 R2 #22: a notice alone, the box kept her
+                // last line; the note asking the model to say it was refused with no AI talk).
+                let seed = r.get("seed").and_then(Value::as_u64).unwrap_or(0);
+                let line = crate::motions::event_line("became_friends", &before.stage, seed).map(crate::tr::t).unwrap_or_default();
+                let reaction = crate::motions::event_reaction("became_friends", &before.stage, 0.0, false);
+                Ok(json!({"friend": true, "cap": cap, "relation": rel.patch(&before), "line": line, "reaction": reaction}))
             }
             "free_talk_favor" => {
                 // The model's favor change in a free talk, kept under her stage's cap.

@@ -336,8 +336,11 @@ fn gift_settle(c: &Catalog, r: &Value) -> Result<Value, String> {
     } else {
         fx.note_at(&rel.id, "gift_declined", &crate::tr::m("shop.he_offered_gift_declined", &[("item_name", crate::tr::a(&item.name))]), "", 0.5);
     }
-    let reaction = crate::motions::event_reaction(if accepted { "gift_accepted" } else { "gift_declined" }, &before.stage, score, false);
-    Ok(json!({"accepted": accepted, "effects": fx.into_value(), "notice": if accepted { crate::tr::t("shop.she_accepted") } else { crate::tr::t("shop.she_declined") }, "reaction": reaction}))
+    let event = if accepted { "gift_accepted" } else { "gift_declined" };
+    let reaction = crate::motions::event_reaction(event, &before.stage, score, false);
+    // Her words for it when no model speaks for her (攻略 R2 #12: a gift taken was a notice and a gesture, not a word).
+    let line = crate::motions::event_line(event, &before.stage, r.get("seed").and_then(Value::as_u64).unwrap_or(0)).map(crate::tr::t).unwrap_or_default();
+    Ok(json!({"accepted": accepted, "effects": fx.into_value(), "notice": if accepted { crate::tr::t("shop.she_accepted") } else { crate::tr::t("shop.she_declined") }, "reaction": reaction, "line": line}))
 }
 
 /// Offering to lend her money: she accepts when she needs it, pride may refuse. Request: amount, relation, profile.
