@@ -727,24 +727,33 @@ pub struct Who {
     pub share_of: usize,
 }
 
-/// Her share (prefer_share), without the one just said (`last`: the scene's last line or question, whoever said it).
-/// Shared out first, then that one taken away: taken away first, it shifted every heroine's share by one, and the one
-/// after the first asked the third's question (三月七 k14, then 优香 the café question instead of k17, 安可 k14 again).
-/// Her share being just that one: the others' instead; nothing else at all: it again.
+/// Her share (prefer_share), not what she herself said last (`last`: her own line or question; the scene keeps one pair
+/// per heroine, OKStreetSaidLast). Alone: anything but that one. Shared, and that one among the choice: the one `step`
+/// places after it in the fixed order (step = the heroines sharing, so within her own share while it lasts; 1 when that
+/// would land on it again). The same step for every heroine moves each place to a different one, so heroines who said
+/// different things say different things again; taking it away and choosing again did not: her share being just that
+/// one, she fell back to the whole choice and met another (990 moments in tests/shared_personality.rs, 2nd round).
 fn share_not_again<T: Copy, K: Ord>(list: &mut Vec<T>, who: &Who, key: impl Fn(&T) -> K, last: &str)
 where
     K: AsRef<str>,
 {
-    let all = list.clone();
+    if !last.is_empty() && list.len() > 1 {
+        if who.share_of <= 1 {
+            list.retain(|x| key(x).as_ref() != last);
+            return;
+        }
+        let mut sorted = list.clone();
+        sorted.sort_by_key(|x| key(x));
+        if let Some(at) = sorted.iter().position(|x| key(x).as_ref() == last) {
+            let step = match who.share_of % sorted.len() {
+                0 => 1,
+                s => s,
+            };
+            *list = vec![sorted[(at + step) % sorted.len()]];
+            return;
+        }
+    }
     prefer_share(list, who, &key);
-    let mine = list.clone();
-    list.retain(|x| key(x).as_ref() != last);
-    if list.is_empty() {
-        *list = all.into_iter().filter(|x| key(x).as_ref() != last).collect();
-    }
-    if list.is_empty() {
-        *list = mine;
-    }
 }
 
 /// The heroines of one personality say the same lines (三月七, 早瀬ユウカ and 安可 share personality 8: every one of its
