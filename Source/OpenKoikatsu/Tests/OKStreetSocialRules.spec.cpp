@@ -70,6 +70,41 @@ bool FOKStreetTalkCandidateCameraTest::RunTest(const FString& Parameters){
  for(const FString& Failure:Failures)AddError(Failure);
  return Failures.IsEmpty();
 }
+// 攻略 R2 #39, #15, #40: who counts as people around her for a confession (walls, floors, sleep), calling to a girl
+// walking past, and E while she walks with him. The layouts are the facts the scene measures (SightFacts).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetOnlookersCallWalkTest,
+ "OpenKoikatsu.StreetSocial.OnlookersCallingAndWalkTalk",
+ EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStreetOnlookersCallWalkTest::RunTest(const FString& Parameters){
+ const float R=OKStreetOnlookerRangeCm;
+ auto Facts=[](float D,float Dz,bool Same,bool Rooms,bool Clear,bool AIn,bool BIn,bool Asleep=false){FOKStreetSightFacts F;F.Distance2D=D;F.HeightGap=Dz;F.SamePlace=Same;F.PlaceHasRooms=Rooms;F.TraceClear=Clear;F.AIndoors=AIn;F.BIndoors=BIn;F.Asleep=Asleep;return F;};
+ // The case seen in play: 雷電 in the drink shop; 貞德·Alter in the cafe next door 8 m away (another building, both indoors)
+ // and 刻晴 out on the street 9 m away (she is indoors, the street is not): nobody sees her.
+ const FOKStreetSightFacts Cafe=Facts(800,0,false,false,false,true,true),Street=Facts(900,0,false,false,false,false,true);
+ TestFalse(TEXT("A girl in the next shop, through the wall, is not around her"),OKStreetCanSee(Cafe,R));
+ TestFalse(TEXT("A girl out on the street is not around her inside a shop"),OKStreetCanSee(Street,R));
+ TestFalse(TEXT("Same building, a wall between (the trace hits it): not around her"),OKStreetCanSee(Facts(400,0,true,true,false,true,true),R));
+ TestFalse(TEXT("Right above her on another floor: not around her"),OKStreetCanSee(Facts(200,320,true,true,true,true,true),R));
+ TestFalse(TEXT("Asleep in the same room: sees nothing"),OKStreetCanSee(Facts(300,0,true,true,true,true,true,true),R));
+ TestTrue(TEXT("Same room, nothing between: she is seen"),OKStreetCanSee(Facts(500,0,true,true,true,true,true),R));
+ TestTrue(TEXT("Same place without inner walls: she is seen"),OKStreetCanSee(Facts(500,0,true,false,false,false,false),R));
+ TestTrue(TEXT("Both out in the open: she is seen"),OKStreetCanSee(Facts(900,0,false,false,false,false,false),R));
+ TestFalse(TEXT("Beyond the range: not around her"),OKStreetCanSee(Facts(1050,0,true,false,false,false,false),R));
+ // Calling: a girl walking past he sees, beyond talk range and within call range, stops; the nearest of two.
+ auto Walker=[](int32 Slot,float D,bool Clear,bool Walking){FOKStreetTalkCandidateSample Sm;Sm.Slot=Slot;Sm.DistanceCm=D;Sm.Queried=Sm.Ready=Sm.Visible=Sm.ActionsReady=Sm.Female=true;Sm.LineOfSightClear=Clear;Sm.Walking=Walking;return Sm;};
+ TestEqual(TEXT("A walking girl 5 m away in sight is called"),OKStreetCallTarget({Walker(4,500,true,true)}),4);
+ TestEqual(TEXT("Of two, the nearer is called"),OKStreetCallTarget({Walker(4,600,true,true),Walker(9,400,true,true)}),9);
+ TestEqual(TEXT("Behind a wall she does not hear him"),OKStreetCallTarget({Walker(4,500,false,true)}),INDEX_NONE);
+ TestEqual(TEXT("Standing (not walking) is not called"),OKStreetCallTarget({Walker(4,500,true,false)}),INDEX_NONE);
+ TestEqual(TEXT("Too far to call"),OKStreetCallTarget({Walker(4,OKStreetCallRangeCm+50,true,true)}),INDEX_NONE);
+ // E while she walks with him: they stop and talk, unless something else is on.
+ TestEqual(TEXT("E on a walk talks with her"),OKStreetCompanionTalkSlot(2,INDEX_NONE,false,false,false),2);
+ TestEqual(TEXT("Already talking"),OKStreetCompanionTalkSlot(2,2,false,false,false),INDEX_NONE);
+ TestEqual(TEXT("Paused by him"),OKStreetCompanionTalkSlot(2,INDEX_NONE,true,false,false),INDEX_NONE);
+ TestEqual(TEXT("A line playing"),OKStreetCompanionTalkSlot(2,INDEX_NONE,false,false,true),INDEX_NONE);
+ TestEqual(TEXT("No walk"),OKStreetCompanionTalkSlot(INDEX_NONE,INDEX_NONE,false,false,false),INDEX_NONE);
+ return true;
+}
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetActivityStopsTest,
  "OpenKoikatsu.StreetSocial.ActivityStops",
  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
