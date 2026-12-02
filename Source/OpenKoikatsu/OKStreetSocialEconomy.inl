@@ -972,7 +972,7 @@ void AOKStreetSocialScene::StartGift(const FString& ItemId){
 void AOKStreetSocialScene::FinishGift(int32 Her,const FString& ItemId,const FString& Option,float Score){
  auto& S=*State;if(!S.Catalog.Find(ItemId))return;
  if(!S.Store.Inventory.Contains(ItemId)){UE_LOG(LogTemp,Display,TEXT("Street gift: %s is no longer in his bag; nothing to give"),*ItemId);return;}
- auto Request=OKRulesHeroineRequest(S,TEXT("gift_settle"),OKStreetStableId(S.Manifest.Characters[Her]));Request->SetStringField(TEXT("item"),ItemId);Request->SetStringField(TEXT("option"),Option);Request->SetNumberField(TEXT("score"),Score);
+ auto Request=OKRulesHeroineRequest(S,TEXT("gift_settle"),OKStreetStableId(S.Manifest.Characters[Her]));Request->SetStringField(TEXT("item"),ItemId);Request->SetStringField(TEXT("option"),Option);Request->SetNumberField(TEXT("score"),Score);Request->SetNumberField(TEXT("seed"),FMath::Rand());
  const TSharedPtr<FJsonObject> Answer=OKRulesEval(S,Request);if(!Answer)return;
  auto Candidate=S.Store;
  // Taken: it is hers now (items.rs), she can keep, lend or give it.
@@ -986,7 +986,10 @@ void AOKStreetSocialScene::FinishGift(int32 Her,const FString& ItemId,const FStr
   // to 74 (bug list 12). And she shows it (motions.rs event_reaction), not only the notice.
   const auto After=OKStreetViewRelation(S.Store,HerId,S.Manifest.TalkBudget);
   S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness);
-  PlayRulesReaction(Her,*Answer);}
+  PlayRulesReaction(Her,*Answer);
+  // And her words for it when no model speaks for her: the note asking the model to answer the gift was refused with no AI
+  // talk, so a gift taken was a gesture and "she accepted" without a word (攻略 R2 #12).
+  SayRulesLine(Her,*Answer,Answer->GetBoolField(TEXT("accepted"))?TEXT("gift accepted"):TEXT("gift declined"));}
  ModsHeroineEvent(TEXT("street.gift"),Her,[&](FJsonObject& P){P.SetStringField(TEXT("item"),ItemId);P.SetBoolField(TEXT("accepted"),Answer->GetBoolField(TEXT("accepted")));P.SetBoolField(TEXT("birthday"),BirthdayOf(Her,S.Store.CalendarDay));});
  RefreshUI();
 }

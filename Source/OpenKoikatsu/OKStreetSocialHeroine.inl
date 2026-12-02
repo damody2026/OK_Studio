@@ -160,14 +160,17 @@ void AOKStreetSocialScene::TickAutoFriendship(){
   const FString Id=OKStreetStableId(S.Manifest.Characters[Girl]);const int32 Index=OKStreetFindRelation(S.Store,Id);if(Index==INDEX_NONE)continue;
   const FOKStreetRelation& R=S.Store.Relations[Index];if(R.Stage!=TEXT("stranger")||R.StrangerCap<=0)continue;
   // Reaching her cap makes them friends (talk.rs auto_friendship).
-  auto Request=OKRulesRequest(TEXT("auto_friendship"));Request->SetObjectField(TEXT("relation"),OKRulesRelationJson(R));
+  auto Request=OKRulesRequest(TEXT("auto_friendship"));Request->SetObjectField(TEXT("relation"),OKRulesRelationJson(R));Request->SetNumberField(TEXT("seed"),FMath::Rand());
   const TSharedPtr<FJsonObject> Out=OKRulesEval(S,Request);if(!Out||!Out->GetBoolField(TEXT("friend")))break; // asked: her turn is over
   const int32 Cap=int32(Out->GetNumberField(TEXT("cap")));
   auto Candidate=S.Store;OKRulesPatchRelation(Candidate.Relations[Index],*Out->GetObjectField(TEXT("relation")));
   if(!CommitStore(MoveTemp(Candidate)))continue;
   {FOKHeroineArgs A;A.RecordOnly=true;A.Detail=OKMsg(TEXT("ui.heroine.favor_reached"), {{TEXT("cap"), Cap}});Interact(Girl,TEXT("friendship"),A);}
   S.MindRecent.Add(Id,OKT(TEXT("ui.heroine.already_friends_thought")));
-  if(FreeTalkPartner()==Girl)S.HerSaysNext.Add(Girl,OKT(TEXT("ui.heroine.friendship_prompt_note")));
+  // She shows it, and says it: her own words when no model speaks for her, else the model's in her next turn. With no AI
+  // talk that note was refused and she said nothing (攻略 R2 #22).
+  PlayRulesReaction(Girl,*Out);
+  if(!SayRulesLine(Girl,*Out,TEXT("auto friendship"))&&FreeTalkPartner()==Girl)S.HerSaysNext.Add(Girl,OKT(TEXT("ui.heroine.friendship_prompt_note")));
   S.Message=OKMsg(TEXT("ui.heroine.became_friends"), {{TEXT("name"), *S.Manifest.Characters[Girl].Name}, {TEXT("cap"), Cap}});S.FreeTalkNotice=S.Message;S.TimedNotice=S.Message;S.TimedNoticeUntil=FPlatformTime::Seconds()+20;
   UE_LOG(LogTemp,Display,TEXT("Street auto friendship: actor=%d cap=%d"),Girl,Cap);
   RefreshUI();break;
@@ -179,7 +182,7 @@ void AOKStreetSocialScene::TickAutoFriendship(){
 bool AOKStreetSocialScene::AloneConsent(int32 Girl,const TCHAR* What){
  auto& S=*State;if(Girl<=0||!S.Manifest.Characters.IsValidIndex(Girl))return false;
  const FString Id=OKStreetStableId(S.Manifest.Characters[Girl]);const FOKStreetRelation R=OKStreetViewRelation(S.Store,Id,S.Manifest.TalkBudget);
- auto Request=OKRulesHeroineRequest(S,TEXT("heroine_private"),Id);Request->SetNumberField(TEXT("charm"),PlayerLook());Request->SetNumberField(TEXT("roll"),FMath::FRand());
+ auto Request=OKRulesHeroineRequest(S,TEXT("heroine_private"),Id);Request->SetNumberField(TEXT("charm"),PlayerLook());Request->SetNumberField(TEXT("roll"),FMath::FRand());Request->SetNumberField(TEXT("seed"),FMath::Rand());
  const TSharedPtr<FJsonObject> P=OKRulesEval(S,Request);if(!P.IsValid())return false;
  const float Chance=float(P->GetNumberField(TEXT("chance")));
  if(Chance<0.f)return PanelConsent(Girl,FCString::Strcmp(What,TEXT("intimacy"))==0?TEXT("intimacy"):TEXT("rest"));
@@ -190,6 +193,8 @@ bool AOKStreetSocialScene::AloneConsent(int32 Girl,const TCHAR* What){
  HeroineNote(Girl,TEXT("invite_refused"),OKT(TEXT("ui.heroine.he_wants_alone_i_declined"))+Why+OKT(TEXT("ui.finance_apps.close_paren")),PlaceHere(S.Male),0.4f);
  S.MindRecent.Add(Id,OKT(TEXT("ui.heroine.he_wants_alone_declined"))+Why+OKT(TEXT("ui.finance_apps.close_paren")));
  S.Message=OKMsg(TEXT("ui.heroine.refused_reason"), {{TEXT("name"), *S.Manifest.Characters[Girl].Name}, {TEXT("reason"), *Why}});S.FreeTalkNotice=S.Message;RefreshUI();
+ // She shows it and says it (攻略 R2 #5: the notice alone, she stood still and the box kept her last line).
+ PlayRulesReaction(Girl,*P);SayRulesLine(Girl,*P,TEXT("alone refused"));
  return false;
 }
 

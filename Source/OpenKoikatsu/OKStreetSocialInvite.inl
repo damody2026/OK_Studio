@@ -59,11 +59,7 @@ bool AOKStreetSocialScene::InviteAllowed(int32 Character,const FString& Action,F
  PlayRulesReaction(Character,*Out);
  // And says it, when no model speaks for her (no AI talk: -NoCloud, no key): the box kept her last line and she said
  // nothing (bug list 6). Her own words by how close they are (invite.rs refusal_line); with AI talk the model does it.
- {FOKFreeTalkSettings Ai;FString NoAi;FString Line;
-  if(Out->TryGetStringField(TEXT("line"),Line)&&!Line.IsEmpty()&&FreeTalkPartner()==Character&&!S.FreeTalkBusy&&!OKStreetFreeTalkLoadSettings(Ai,NoAi)){
-   S.FreeTalkCaptionHer=OKStreetScriptedName(S.Manifest.Characters[Character].Name)+OKT(TEXT("ui.economy.colon_mark"))+Line;
-   if(!S.TtsCacheDir.IsEmpty())SpeakFreeTalk(Character,{Line},++S.FreeTalkSerial);
-   UE_LOG(LogTemp,Display,TEXT("Street invite refused: actor=%d says \"%s\" (no AI talk)"),Character,*Line);RefreshUI();}}
+ SayRulesLine(Character,*Out,TEXT("invite refused"));
  return false;
 }
 

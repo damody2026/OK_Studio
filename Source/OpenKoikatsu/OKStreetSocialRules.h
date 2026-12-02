@@ -745,6 +745,13 @@ inline bool OKStreetCanSee(const FOKStreetSightFacts& F, float RangeCm) {
 // Within this of her someone she can see makes it "people around" for a shy confession (the old 10 m, now with walls).
 inline constexpr float OKStreetOnlookerRangeCm = 1000.f;
 
+// Whether the street says her words for an event itself (a rules answer's "line": refused to be closer, a gift taken or
+// turned down, his friend now, an invitation refused): when no model speaks for her (no AI talk), to him face to face, and
+// not over a reply still being written. With AI talk the model says it in her next turn (攻略 R2 #5, #12, #22).
+inline bool OKStreetSaysRulesLine(bool HasLine, bool TalkingWithHim, bool AiTalk, bool ReplyPending) {
+ return HasLine && TalkingWithHim && !AiTalk && !ReplyPending;
+}
+
 // Distance-only compatibility helper. Equal distance keeps the earlier sample.
 // Tick, Tab, and E use OKStreetResolveTalkSelection instead.
 inline int32 OKStreetSelectTalkCandidate(const TArray<FOKStreetTalkCandidateSample>& Samples) {

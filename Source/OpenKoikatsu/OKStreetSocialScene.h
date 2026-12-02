@@ -542,6 +542,9 @@ private:
  // A rules answer's "reaction" {gesture, emotion} (motions.rs event_reaction): her face and gesture for an event that is
  // not a line of hers, shown whether or not the AI or the voice runs (bug list 6/12).
  void PlayRulesReaction(int32 Girl,const FJsonObject& Answer);
+ // A rules answer's "line" (motions.rs event_line, invite.rs refusal_line): her words for that event, said when no model
+ // speaks for her (OKStreetSaysRulesLine). What names the event in the log. True when she said it.
+ bool SayRulesLine(int32 Girl,const FJsonObject& Answer,const TCHAR* What);
  bool SwitchPhotoPose(const FString& Pose);
  // OKStreetSocialLife.inl: the loop her schedule block shows (motions.toml, life), the same for the whole block.
  FString LifeClip(int32 Actor,const struct FOKStreetPlanBlock& Block);

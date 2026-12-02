@@ -72,6 +72,28 @@ bool FOKStreetTalkCandidateCameraTest::RunTest(const FString& Parameters){
 }
 // 攻略 R2 #39, #15, #40: who counts as people around her for a confession (walls, floors, sleep), calling to a girl
 // walking past, and E while she walks with him. The layouts are the facts the scene measures (SightFacts).
+// Her words at an event when no model speaks for her (攻略 R2 #5 refused to be closer, #12 a gift taken, #22 his friend
+// now): the rules give the line (cargo test --test her_words), the street says it in these situations and leaves it to the
+// model with AI talk.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetHerWordsWithoutAiTest,
+ "OpenKoikatsu.StreetSocial.HerWordsWithoutAi",
+ EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStreetHerWordsWithoutAiTest::RunTest(const FString& Parameters){
+ // (has line, talking with him, AI talk, reply pending) -> said by the street
+ struct FCase{const TCHAR* Situation;bool Line,Talking,Ai,Pending,Says;};
+ const FCase Cases[]={
+  {TEXT("No AI, she refuses to be closer while talking with him: she says why"),true,true,false,false,true},
+  {TEXT("No AI, she takes his gift while talking with him: she thanks him"),true,true,false,false,true},
+  {TEXT("No AI, she becomes his friend while talking with him: she says she is glad"),true,true,false,false,true},
+  {TEXT("AI talk: the model says it in her next turn, not the street"),true,true,true,false,false},
+  {TEXT("Not talking with him (her favor reached her cap elsewhere): nothing said to nobody"),true,false,false,false,false},
+  {TEXT("A reply of hers still being written: not talked over"),true,true,false,true,false},
+  {TEXT("No line for the event: nothing to say"),false,true,false,false,false},
+ };
+ for(const FCase& C:Cases)TestEqual(C.Situation,OKStreetSaysRulesLine(C.Line,C.Talking,C.Ai,C.Pending),C.Says);
+ return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetOnlookersCallWalkTest,
  "OpenKoikatsu.StreetSocial.OnlookersCallingAndWalkTalk",
  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

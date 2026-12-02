@@ -125,6 +125,20 @@ void AOKStreetSocialScene::PlayRulesReaction(int32 Girl,const FJsonObject& Answe
  if(!Gesture.IsEmpty())PlayGesture(Girl,Gesture,Emotion);
 }
 
+// Her words for an event in the galgame box and her voice, when no model speaks for her (no AI talk: -NoCloud, no key):
+// a refused invitation had them (bug list 6); asked to be closer and refused, a gift taken or turned down and becoming his
+// friend were a notice alone, the box kept her last line (攻略 R2 #5, #12, #22). With AI talk the model says it.
+bool AOKStreetSocialScene::SayRulesLine(int32 Girl,const FJsonObject& Answer,const TCHAR* What){
+ auto& S=*State;FString Line;Answer.TryGetStringField(TEXT("line"),Line);
+ FOKFreeTalkSettings Ai;FString NoAi;const bool AiTalk=OKStreetFreeTalkLoadSettings(Ai,NoAi);
+ const bool Says=OKStreetSaysRulesLine(!Line.TrimStartAndEnd().IsEmpty(),S_ValidGirl(Girl)&&FreeTalkPartner()==Girl,AiTalk,S.FreeTalkBusy);
+ if(!Says){if(!Line.IsEmpty()&&!AiTalk)UE_LOG(LogTemp,Display,TEXT("Street %s: actor=%d not said (partner %d, busy %d)"),What,Girl,FreeTalkPartner(),int32(S.FreeTalkBusy));return false;}
+ S.FreeTalkCaptionHer=OKStreetScriptedName(S.Manifest.Characters[Girl].Name)+OKT(TEXT("ui.economy.colon_mark"))+Line;
+ if(!S.TtsCacheDir.IsEmpty())SpeakFreeTalk(Girl,{Line},++S.FreeTalkSerial);
+ UE_LOG(LogTemp,Display,TEXT("Street %s: actor=%d says \"%s\" (no AI talk)"),What,Girl,*Line);RefreshUI();
+ return true;
+}
+
 // Her next two-shot pose while they pose for a photo: she lets the pose go, the new one is prepared, and both start it
 // again from the shared anchor (TickPhoto's preparation phase).
 bool AOKStreetSocialScene::SwitchPhotoPose(const FString& Pose){
