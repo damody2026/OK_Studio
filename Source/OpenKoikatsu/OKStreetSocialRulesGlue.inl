@@ -109,7 +109,12 @@ FOKStreetEffect OKRulesReadEffect(const FJsonObject& O){
 // A request to the talk rules about her: her talk record, personality, the budget and its switch.
 TSharedRef<FJsonObject> OKRulesTalkRequest(const FOKStreetSceneState& S,const TCHAR* Kind,const FOKStreetRelation& R,const FOKStreetCharacterMeta* Meta){
  auto Request=OKRulesRequest(Kind);Request->SetObjectField(TEXT("relation"),OKRulesRelationJson(R,true));
- if(Meta){Request->SetStringField(TEXT("personality"),Meta->Personality);Request->SetNumberField(TEXT("personality_id"),Meta->PersonalityId);}
+ if(Meta){Request->SetStringField(TEXT("personality"),Meta->Personality);Request->SetNumberField(TEXT("personality_id"),Meta->PersonalityId);
+  // Her place among the cast of her personality, by slot: they share every line, and each says her own share first
+  // (talk.rs prefer_share; 三月七, 早瀬ユウカ and 安可 said the same opener, 攻略 R2 #10).
+  int32 Index=0,Of=0;
+  for(const FOKStreetCharacterMeta& Other:S.Manifest.Characters){if(Other.PersonalityId!=Meta->PersonalityId||Other.SexKind!=Meta->SexKind)continue;if(&Other==Meta||Other.Id==Meta->Id)Index=Of;++Of;}
+  if(Of>1){auto Share=MakeShared<FJsonObject>();Share->SetNumberField(TEXT("index"),Index);Share->SetNumberField(TEXT("of"),Of);Request->SetObjectField(TEXT("share"),Share);}}
  Request->SetNumberField(TEXT("budget"),S.Manifest.TalkBudget);Request->SetBoolField(TEXT("talk_limit"),GOKStreetTalkLimit);return Request;
 }
 // Her favor cap at a stage (talk.rs favor_limit); INDEX_NONE without step-up rules. The displays ask every frame, so the
@@ -143,11 +148,14 @@ FOKStreetCommitResult OKRulesCommitInvitation(const FOKStreetSceneState& S,FOKSt
  return OKRulesTalkCommit(S,Store,Id,Transaction,Effect);
 }
 
-// The first greeting she may say to someone new (talk.rs talk_lines), as a catalogue index.
+// The first greeting she may say to someone new (talk.rs talk_lines: its pick, her share of the eligible), as a catalogue
+// index; the first eligible item where the rules give no pick.
 int32 OKRulesFreshGreeting(const FOKStreetSceneState& S,int32 Character){
  const auto& Meta=S.Manifest.Characters[Character];FOKStreetRelation Fresh;Fresh.Id=OKStreetStableId(Meta);Fresh.TalksRemaining=S.Manifest.TalkBudget;
  auto Request=OKRulesTalkRequest(S,TEXT("talk_lines"),Fresh,&Meta);Request->SetStringField(TEXT("category"),TEXT("greeting"));
- if(const TSharedPtr<FJsonObject> Out=OKRulesEval(S,Request))for(const auto& V:Out->GetArrayField(TEXT("items"))){const auto O=V->AsObject();if(!O->GetBoolField(TEXT("eligible")))continue;if(const int32* Node=S.Catalogue.ById.Find(O->GetStringField(TEXT("node"))))return *Node;}
+ const TSharedPtr<FJsonObject> Out=OKRulesEval(S,Request);FString Pick;
+ if(Out.IsValid()&&Out->TryGetStringField(TEXT("pick"),Pick)&&!Pick.IsEmpty())if(const int32* Node=S.Catalogue.ById.Find(Pick))return *Node;
+ if(Out.IsValid())for(const auto& V:Out->GetArrayField(TEXT("items"))){const auto O=V->AsObject();if(!O->GetBoolField(TEXT("eligible")))continue;if(const int32* Node=S.Catalogue.ById.Find(O->GetStringField(TEXT("node"))))return *Node;}
  return INDEX_NONE;
 }
 
