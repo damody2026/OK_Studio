@@ -9874,3 +9874,21 @@ MaterialEditor 覆寫的法線圖，轉換時 G／B 先做 sRGB→線性，再�
 - **還沒做的**：
   - `_DisplaceTex` 的貼圖項（C063／C064 的毛邊）。
   - **整段小腿變粉紅那一例仍未重現**。這次只修了腳趾這一類。
+
+## 2026-12-02 承上：整段小腿的那一例 F 也重現了；**常數位移修不到它**，跟姿勢、鞋、LOD 都無關，跟鏡頭擺在哪有關（F 組，f-yvonne）
+
+- **起因**：E 組在 E 樹完整重現（`f401dae3c`），俯視 65° 小腿約 76% 粉紅。正控顯示：藏掉緊身衣後露出的是皮膚，再藏 `o_body_a` 襪子才完整出現。
+- **F 重現了**：Alice 服裝 0、原作燈光、pause，鏡頭 focus `(0,-37.18,45)`、distance 230。腳本是 scratchpad 的 `socks_pitch.ps1`，圖在 `F:\OpenKoikatsu\Saved\Reports\yvonne-20261202\socks_pitch*\`。
+  - 俯視 65° 時，小腿從膝下到鞋口全是粉紅，白襪只剩鞋口一點。
+  - 正控和 E 一樣：
+    - 藏 `o_panst_00_a`：變成皮膚的淡粉；
+    - 再藏 `o_body_a`：整隻襪子出現（只露出中空的襪口），鞋也一起不見了。這張卡的鞋子 renderer 也叫 `o_body_a`，`HideParts` 照名字藏，所以兩件一起被藏。
+- **常數位移沒有作用**：同一版建置 `OK_TESS_DISPLACE=0` 和預設比，65° 的小腿裁切看不出差別（`socks_pitch\calves_off_on_nopanst_nobody.png`）。外推 0.0003～0.0005 單位，遠不夠讓襪子贏過整段小腿的皮膚。
+- **排除的**：
+  - 姿勢與鞋：T-pose 穿鞋、站姿光腳都一樣（`socks_pitch_tpose_shoes\calves.png`、`socks_pitch_idle_barefoot\calves.png`）。
+  - LOD：`r.ForceLOD 0` 與 `r.SkeletalMeshLODBias -10` 都和預設相同（`socks_lod\lod_compare.png`）。
+- **跟鏡頭擺在哪有關**：
+  - focus 放在腳（z=8）、distance 120 的俯視 40°：襪子到膝下都是完整的（`socks_alice_feet_tpose_fixed\alice_feet_top40_d1.png`）。前幾輪 F「重現不出整段小腿」就是因為鏡頭這樣擺。
+  - focus z=45、distance 230：40°／60°／65° 小腿都被蓋掉。
+  - 平視 0° 兩種擺法襪子都完整。
+- **還沒查的**：誰讓不透明的皮膚在這種鏡頭下贏過襪子的深度測試（幾 cm 的量級，不是 0.0003）。候選是材質上隨視角或距離變化的深度偏移：例如 `KKPreviewActor.cpp` `MakePartMaterial` 的 `bPdo` 會加 `PixelDepthOffset` 1.0，讀卡器實際走的是 `KKRuntimeMaterial`，有沒有類似的還沒看。**這是猜測，沒驗。**
