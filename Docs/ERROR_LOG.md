@@ -30,8 +30,7 @@
   - 101 張回歸第一版：每張卡開兩次（開／關各一次）再比對。C000 差了 32,118 px，差異框包住整個身體，是兩次開卡之間的動作與物理差，不是深度 pass 的效果，所以作廢。
     - 改法：`ok.ForgeAlphaDepth` 改成即時開關，切換時把已登記的 overlay 拿掉或掛回。只開一次卡、`pause`，同一幀拍 d1、d1b、d0。
     - d1 對 d1b 是雜訊底線，C056 量到 0；d1 對 d0 才是深度 pass 的差。
-    - 結果（C000–C099，C100 不存在）：68 張沒變；22 張有變且雜訊 0；16 張有雜訊，其中只有 C055 的差遠大於雜訊。
-    - 逐張看前六大：C016、C037、C056 是內層不再透出外層（修好）。
+    - 結果（C000–C099，C100 不存在）：68 張沒變；22 張有變且雜訊 0；16 張有雜訊，其中只有 C055 的差遠大於雜訊。**這輪作廢，見下面的更正與凍結重跑。**
   - **更正（同日）：上面那輪的「凍結」根本沒凍結。**
     - `ui_exec pause` 在這個建置不是指令（回 `not a known command`），腳本把輸出丟掉了，所以一直沒發現。動作、物理、臉部時鐘都在跑，雜訊就是這樣來的。
     - 讀卡器自己的凍結是 `reader_call {"action":"action","command":"pause"}`：它把 actor 的 tick 關掉，`preview_ticking` 變成 false。`slomo 0`、`ok.Reader.AutoBlink 0` 在 F 的建置也都不存在。
@@ -45,6 +44,13 @@
       - 對照原作 `.graded`（`Saved/Tests/Grade-C045-1202`）：關掉時，內層的白透過黃領口、襪子的灰透過鞋面；開著和原作一致，是修好。
       - 尾巴是襪子部件 `o_panst_00_a` 的一部分。
     - C055 對照原作（`Saved/Tests/Grade-C055-1202`）：關掉時內層在腰部透成一塊暗色；開著時胸前的 X 紋、腰部、腰帶都和原作一致，是修好。
+  - **100 張全部用凍結法重跑**（`reader_call action pause`，每段 25 張各自 claim，結果在 `Saved/Reports/yvonne-20261130/alpha_depth_reg/frozen_all.txt`）：每張都是 `ticking=false`、雜訊 0。
+    - 差異超過 100 px 的 14 張：C016 40,559、C056 36,245、C037 27,322、C055 8,425、C045 3,759、C061 2,625、C040 1,577、C039 1,555、C021 1,358、C062 998、C083 410、C051 341、C052 340、C035 111。
+    - 另外 9 張不到 60 px，其餘 77 張是 0。
+    - 和第一輪比：C006、C022 在第一輪算「有變化」，凍結後是 0，是第一輪的動畫差。C051、C055 第一輪被當成雜訊，凍結後是真的變化。
+    - 開原尺寸圖看，全部是同一種：關掉時內層透出外層，開著時外層蓋住。
+      - C021：內褲透過圍裙。C062：頭髮與緞帶透過帽簷。C051：白色部件透過緊身褲。C039：領口飾物。
+      - 沒有一張是變壞。C083、C035 的差很小，看不出明顯的變化。
   - `c91ee8f86` 把預設改成 0，commit 訊息寫的理由是「等 E 組各向性」，那個理由不成立：兩邊是不同的樹，commit 都留本機，互不汙染。
     - 該留在 0 的真正理由是 C045 還沒判定。判定完是修好，`6c22a6fb1` 改回 1。
   - 教訓：
@@ -52,6 +58,21 @@
     - 開關型的量測要先看開關真的切了，例如 log 裡的 switched 數。不然開對開、凍結失敗，看起來都像「沒變化」或「雜訊」。
   - 代價（讀卡器，C056，各 30 幀交替兩輪）：GPU 開 3.81／3.54 ms、關 3.36／3.97 ms，平均 3.67 對 3.66，落在雜訊內。transient 貼圖兩邊都是 86 張／153.7 MiB，沒有新貼圖。
   - 這一輪另一個坑：MCP 的 release exe 還是舊版，`ok.ReaderScreen resources`、`ok.ForgeAlphaDepth 1` 這種含空白的指令在空白處被切開，根本沒送出（2026-12-02 前面那條）。量測腳本先改用修好的 exe。
+  - **涵蓋範圍（更正「只接讀卡器」的說法）**：接線在 `OKPrepareCookedRole`（`KKPreviewRuntimeMaterials.inl`），所有走共用 parent 的 `AKKPreviewActor` 都會帶上深度 pass：
+    1. 讀卡器與配對角色；
+    2. 1 對 1（`OKInteractionMode`）；
+    3. H 場景（`OKHScene`）；
+    4. 街區的接觸與互動（`OKStreetSocial*` 經由前兩者）；
+    5. OK Studio 的 `OKSceneActor`。
+    - **沒有涵蓋**：群眾（`OKCrowdRuntimeScene`，走 `KKRuntimeMaterial`，有自己按材質合批的渲染器）與走 crowd runtime 的街區路人。
+    - 協調者裁定維持這個範圍、不加擋。條件是新涵蓋的路徑各做一次目視抽查與代價量測，OK Studio 要用角色最多的樣本場景。
+  - **2026-12-02 這一串的靜默失敗**：每一次都是工具回了「沒事」或什麼都沒回，結論卻建立在上面。
+    - MCP release exe 把含空白的指令在空白處切開，HideParts、`ok.ReaderScreen resources`、`ok.ForgeAlphaDepth 1` 都沒送出（下一條）。
+    - overlay 掛上了，`FKKStreamSceneProxy` 卻不畫（上面）。
+    - 共用 parent 的 Family clip 與固定 alpha 1 把整個 overlay 剪光（上面）。
+    - `OK_FORGE_ALPHA_DEPTH` 永久蓋過 cvar，開關對照成了開對開，連 C056 的正面對照都是假的（上面）。
+    - `ui_exec pause` 不是指令，腳本把錯誤輸出丟掉，第一輪 101 張回歸從來沒凍結（上面）。
+    - 共同的規則：**送出的指令要讀回它的輸出**；腳本不准把輸出丟掉，要比對預期的回應（例如 `switched=N`、`preview_ticking:false`）。
   - `UsesAnimatedStreams()` 為假時用引擎的 `FProceduralMeshSceneProxy`，它不畫 overlay。部件不會走到這裡：`Part_N` 一律 `bUseAnimatedStreams`，所有 section 都不開 collision；poseable／skeletal 部件用引擎的 skinned proxy，會畫 overlay。
 
 ## 2026-12-02　兩個量測工具沒量到要量的東西：HideParts「沒作用」、masked 開關「沒變化」（C056）
