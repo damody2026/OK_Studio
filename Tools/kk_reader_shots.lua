@@ -35,7 +35,7 @@ local function main()
   p:flag("--calibrate")
   p:flag("--no-warmup", { help = "do not open the first card once before shooting (the reverse test of the warm-up rule)" })
   p:opt("--check", { nargs = "+", help = "only test these PNGs with the bare-view guard and exit" })
-  p:opt("--launch-env", { help = "NAME=VALUE set for the reader only (e.g. OK_BASE_LIBRARY=X:/none: no base library, so an original card opens from the game folder as the CLI does)" })
+  p:opt("--launch-env", { help = "NAME=VALUE[;NAME=VALUE...] set for the reader only (e.g. OK_BASE_LIBRARY=X:/none: no base library, so an original card opens from the game folder as the CLI does)" })
   local a = p:parse(arg)
   local scale, offset, offx, K, fy = tonumber(a.scale), tonumber(a.offset), tonumber(a.offset_x), tonumber(a.k), tonumber(a.focus_y)
   local out = path.abs(a.out)
@@ -62,8 +62,11 @@ local function main()
     local text = json.encode(body)
     local env = ""
     if tool == "reader_launch" and a.launch_env then
-      if not a.launch_env:match("^[%w_]+=[^&|\"]*$") then error("--launch-env: expected NAME=VALUE", 0) end
-      env = "set " .. a.launch_env .. "&& "
+      -- NAME=VALUE[;NAME=VALUE...]: OK_GAME_ROOT and an experiment's switch together (2026-12-04, the five arms).
+      for pair in a.launch_env:gmatch("[^;]+") do
+        if not pair:match("^[%w_]+=[^&|\"]*$") then error("--launch-env: expected NAME=VALUE[;NAME=VALUE...], got " .. pair, 0) end
+        env = env .. "set " .. pair .. "&& "
+      end
     end
     local h = io.popen(('%sset OK_GAME_PID=%s&& "%s" call %s %s 2>&1'):format(env, pid or "", mcp, tool, json_arg(text)))
     local answer = h:read("a"); local good = h:close()
