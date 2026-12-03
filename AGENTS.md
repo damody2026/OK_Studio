@@ -68,11 +68,16 @@
   `_NormalMapForMatCap` 走另一層，於是「log 裡沒有它」被讀成「沒有這樣的貼圖」，進而判成開關是 no-op。
   **一個名字的切法本身就是一個未經量測的假設**：切錯了而症狀剛好對得上，是最難發現的一種
   （2026-12-04：卡片的鍵 `is_normalmapformatcap` 被讀成「NormalMap **Format** Cap（matcap 法線的格式）」，
-  宣告其實是 `_Is_NormalMapForMatCap`＝「**is** NormalMap **For MatCap**」。誤讀剛好和當時量到的
-  「斑塊跟著 matcap 法線走」吻合，於是連著兩輪拿它當成因候選，還據此設計了一條分流的臂）。鍵名全小寫時
-  更要先去讀宣告，並找一個旁證確認切法（同族的 `_Rotate_NormalMapForMatCapUV` 是 Range −1…1，而卡片存的
-  `rotate_matcapuv=-0.7654271` 正在範圍內）。同理，**綁進 cbuffer 不等於著色器讀它**，和「`active` 不等於
-  畫得出東西」「索引裡有不等於執行時用它回答」是同一族。
+  宣告其實是 `_Is_NormalMapForMatCap`＝「**is** NormalMap **For MatCap**」，而程式裡它是
+  `mad(cb0[32].xxx, r7, r3)` 的乘數——一個強度，不是格式選項。誤讀剛好和當時量到的「斑塊跟著 matcap
+  法線走」吻合，於是連著兩輪拿它當成因候選，還據此設計了一條分流的臂）。鍵名全小寫時更要先去讀宣告。
+  **這個誤讀影響的是解讀，不是搜尋**——同日那次 grep 找不到讀取點，原因是
+  **`-Include *.cpp,*.h,*.usf,*.ush` 漏了 `*.inl`**（綁定表住在 `.inl` 裡），而 `Select-String` 本來就
+  不分大小寫。所以另記一條：**一個把副檔名列白的 grep，找不到時長得跟「不存在」一模一樣。**
+  同族還有：**問錯名字的「缺」和真的缺分不開**（問 `_Rotate_NormalMapForMatCapUV` 得到六張卡全
+  `(absent)`，看起來像「卡片的值沒送到」，實際上卡片存的 `rotate_matcapuv` 對應的是**另一個** property
+  `_Rotate_MatCapUV`），以及 **綁進 cbuffer 不等於著色器讀它**，和「`active` 不等於畫得出東西」
+  「索引裡有不等於執行時用它回答」是同一族。
   **送出的指令要讀回它的輸出**：腳本不准把輸出丟掉，要比對預期的回應（`switched=N`、`preview_ticking:false`
   之類），拍不到圖就輸出 `noshot`，不要產生一個看起來通過的數字。2026-12-02 一天內踩了七次，每次都是
   工具回了「沒事」或什麼都沒回，結論卻建立在上面：MCP 的 `call` 把含空白的指令切開（`HideParts`、
