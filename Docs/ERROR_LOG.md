@@ -292,6 +292,34 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
 所以 `_Color` 給 0.0196、`_MainTex` 是 8×8 全白替代圖、`_ShadowColor` 是 1 的情況下，畫面還是 0——
 中間一定還有一項把它乘成零（`_ColorMask` 的解讀、或這幾個 renderer 根本沒走到我以為的那個 program）。
 下一步：`OK_SHARED_PARAM_DUMP` 逐段比 `ForgeHairProgram.inl`，或在原作實機開同一張卡對照。
+## 2026-12-04　更正：读卡器开 KK 卡**有**报缺 mod；KKS mods 树开卡时没被读到，但 KKS 的资料从基础库进来（F 組，f-yvonne）
+
+上一条 B 线报告说「我们一个缺 mod 都没报」只对 CLI 成立。读卡器（基础库路线）第一次开卡时有印
+`OKMODS unanswered guid: … (library index; the tree is never walked on an open)`：c01 印了 17 个，就是原作 Sideloader
+报缺的 18 个减掉 `kks.backport.clothes`。**但读卡器每个进程只在第一次开卡时印**，同一个进程后面开的卡（c02～c06、c09～c12）
+没有记录，不能当成「全部查到」。
+
+协调者问的「读卡器有没有读 `D:\KoikatuSunshinezz\mods`」：
+- 基础库 `base_v1/mods_index.db` 就是从那棵树建的（`meta.mods_dir = d:/koikatusunshinezz/mods`，7351 个 archive）。
+  c01 的 17 个 unanswered 里有 16 个在这份索引里有对应的档案（TwilekHead、acchairP、com3d2.hair、HeadMod……）。
+- 开卡时 `guid_archive`（`modsindex.rs:454`）只在**这次开卡的视图**里挑候选，再接到这次的 mods 目录上；KK 路线的视图是
+  KK 安装的 mods（86 个）加卡片目录（`oklib.rs:2184` `with_zipmods_view`），所以 KKS 树的档案挑不到，才会是 unanswered。
+  执行时证据：c08 是那个进程第一张卡，`enimaroah.TwilekHead` 在索引里有、照样印 unanswered。
+- 唯一「查到」的 `kks.backport.clothes` 在 `Tools/base_library_shared_mods.txt` 里，是建库时转进基础库的资料，不是开卡时读树。
+- 所以 KKS 的东西是经**基础库**进来的（KKS 的 list 与 abdata、共用 mod、UncensorSelector 身体），不是经那棵树：
+  スパッツ（cat 110 id 2）就是 KKS list 的原版条目，KK 没有这个 id。
+- 档案存取时间这条路没有用：整棵树 7351 个档的存取时间都落在 00:46～00:49（目录列举读到的；`Get-Item` 读到的是另两个时间），
+  有程序扫过整棵树、分不出是谁，而且 NTFS 系统管理模式下一小时内不会再更新。没有管理员权限，ETW 档案 I/O 也录不了。
+- 另外：这台机器读卡器的使用者设定游戏目录是 `D:/KoikatuSunshinezz`（`zipmods=7351`）。量测时脚本把它改成 KK 再改回去；
+  **使用者平常用预设开 KK 卡，走的就是 KKS 安装**，那时 KKS 树会被当成安装的 mods 用。
+
+## 2026-12-04　`kk_reader_shots.lua` 给了相对路径，读卡器拒开卻照拍上一张角色（守门拦下了）（F 組，f-yvonne）
+
+`--cards Saved/KKCompatCards` 是相对路径，`reader_call open` 回 `bad_request: Provide an existing absolute PNG card path`，
+读卡器停在 C000。相机设定接着失败（`wrong_screen`），所以印的是 `FAIL camera`、没有图；但脚本没有检查「载入的是不是这张卡」，
+如果画面刚好在 3D 模式，就会把别人拍成 Card07。改成：卡片路径一律转绝对路径；`state` 读回的 `card` 和要开的不同就印
+`FAIL open` 并附 `open` 的回应、跳过这张（已实测：相对路径时印 `FAIL open … bad_request`）。
+
 ## 2026-12-04　`hide_hair` 实拍还是没作用：头发戴成配件，MCP 只认 role 以 `hair` 开头（F 組，f-yvonne）
 
 a48081a0e 修了 `camera` 的 `hide_*` 找元件的方式，但只编译过。实拍（`Saved/Reports/yvonne-20261204/hide_hair/`）：
@@ -342,6 +370,13 @@ KK（Koikatsu 1，Unity 5.6）的 Mono 跑的是 .NET 3.5 profile。`Tools/GameP
   我们的 log 里这些一个也没报缺，等于用了别的东西顶上（KKS 基础库或原版同号部件）。
 - 08 号：原作外鞋 id 22 是深棕皮鞋，读卡器是灰色球鞋；胸前多一块白色布（bra id 3 在原作被上衣盖掉）。
 - 12 号（男）：原作有黑长发、白球鞋（inner id 201），读卡器没头发、没鞋，且多一个 `o_dankon`。
+- 鞋子：KK 有内鞋（cat 112）和外鞋（cat 113）两个槽，**原作 Studio 画的是内鞋、外鞋物件 inactive**（07 号上履き、12 号 id 201）；
+  KKS 只有一个鞋槽（cat 112）。读卡器把 KK 的外鞋 id 拿去查 KKS 的 cat 112（08 号 id 22 变成ハイカットスニーカー），内鞋不画。
+- 07 号（Q 版）：取景规则没错（两边比例一致），是**原作这张卡离地约 8.5 cm**（同规则下读卡器的脚低 95 px＝8.5 cm）；
+  原作脸上的黑框是 4 颗 `O_nosetama`（配件 type 123 id 26）摆成的，读卡器没画；原作后发是 id 0 的默认长发，读卡器只有前发。
+  图：`Saved/Tests/KKReader07Feet/triples/Card07.*.png`（原作｜同规则｜脚底对齐）。
+- 12 张的原作基准（服装／头发 id、报缺 GUID、读卡器错在哪）：`Saved/Tests/KKCompatBaseline/kk_baseline.tsv`，
+  重跑用旁边的 `kk_baseline.ps1`（只留本机，内容是原作资料）。
 
 图（原作 | 读卡器经 OK 基础库 | 读卡器 `OK_BASE_LIBRARY` 指到不存在＝走 KK abdata）：
 `Saved/Tests/KKReaderKK1204/triples/CardNN.<full|head|torso|back>.png`，两边同为正交、同机位。

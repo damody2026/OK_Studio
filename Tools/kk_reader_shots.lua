@@ -136,7 +136,7 @@ local function main()
             views[#views + 1] = { name = n, x = tonumber(x), y = tonumber(y), size = tonumber(size), pitch = tonumber(pitch) }
           end
         end
-        local card = path.join(a.cards, name):gsub("\\", "/")
+        local card = path.abs(path.join(a.cards, name)):gsub("\\", "/") -- the reader takes absolute paths only
         local o = call("reader_call", { action = "open", path = card, timeout_s = 500 })
         local s = wait_idle()
         if not s then print(tag .. "\tFAIL open: still busy " .. o:sub(1, 200)) goto continue end
@@ -149,6 +149,11 @@ local function main()
         local st = state()
         local loaded = st and (st.card or st.card_path or st.path) or "?"
         print(("%s\t%s\tloaded=%s\tticking=%s"):format(tag, name, tostring(loaded), tostring(st and st.preview_ticking)))
+        -- The reader can stay on the previous card (2026-12-04: c07 asked, C000 shown): never shoot someone else.
+        if tostring(loaded):gsub("\\", "/"):lower() ~= card:lower() then
+          print(("%s\tFAIL open: reader shows %s, open answered %s"):format(tag, tostring(loaded), o:gsub("%s+", " "):sub(1, 300)))
+          goto continue
+        end
         for _, v in ipairs(views) do
           if wanted[v.name] then
             local runs = { { suffix = "", dz = 0, wk = 1 } }
