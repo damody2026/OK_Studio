@@ -837,7 +837,7 @@ pub(crate) fn apply_native_skin_draw_settings(
                 let data = if matches!(slot, "_NormalMapForMatCap" | "_NormalMapa") && convert_normals {
                     let srgb = is_override || mesh.runtime_textures.get(&format!("_OKSource{}", slot.trim_start_matches('_'))).is_some_and(|s| s[3] == 1);
                     mark_native_runtime_normal_texture(mesh, slot);
-                    let data = normal_map_stored_png_from(data, srgb, !is_override, is_override);
+                    let data = normal_map_stored_png_from(data, srgb, !is_override, is_override, slot);
                     // **This one was invisible, and its silence was read as a ruled-out cause.** The body's matcap
                     // normal takes the *same* MaterialEditor payload as `_NormalMap` on the five mottled cards
                     // (crc f7252ce2), but here `srgb` is true for an override, so unlike `_NormalMap` it **does** go

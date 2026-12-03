@@ -576,12 +576,39 @@ pub(crate) fn note_normal_map(role: &str, name: &str, png: &[u8], source_srgb: b
 /// a normal map carries `m_ColorSpace` 0 and so arrives here with `source_srgb` false anyway, which is why this
 /// switch is narrowed to overrides instead of being `OK_NORMAL_RAW=0`: that one also re-linearises a *bundle*
 /// texture whose own colour space says sRGB, which is what 2026-11-29 turned off.
-fn me_normal_srgb() -> bool { std::env::var("OK_ME_NORMAL_SRGB").is_ok_and(|v| v == "1") }
+/// How far the MaterialEditor-override arm reaches. `matcap` exists because the installed KKUTS pixel program
+/// **weights** the matcap normal's perturbation by `_Is_NormalMapForMatCap` and does nothing else with it
+/// (`KKUTSProgram.inl`, whose header records the installed DXBC's SHA-256: `cb0[32]`, the binding's offset 512,
+/// occurs exactly once, at `r3.xyz=mad(cb0[32].xxx,r7.xyz,r3.xyz)` — `normal += value * perturbation`, after the map
+/// is unpacked from alpha and green and scaled by `_BumpScaleMatcap`). So on a card that carries no such float the
+/// value is 0 and the matcap normal **cannot reach the picture at all**, whatever we store for it; anything that
+/// changes on such a card came from the body's `_NormalMap` landing instead.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum MeNormalSrgb { Off, MatCapOnly, All }
 
-/// Whether a call linearises its source, given both switches. Separated so the truth table can be tested without
+fn me_normal_srgb() -> MeNormalSrgb {
+    match std::env::var("OK_ME_NORMAL_SRGB").as_deref() {
+        Ok("1" | "all") => MeNormalSrgb::All,
+        Ok("matcap") => MeNormalSrgb::MatCapOnly,
+        _ => MeNormalSrgb::Off,
+    }
+}
+
+/// The matcap normal family: the slots `accessories.rs` and `push.rs` run through the matcap conversion together.
+pub(crate) fn is_matcap_normal_slot(slot: &str) -> bool {
+    slot.eq_ignore_ascii_case("_NormalMapForMatCap") || slot.eq_ignore_ascii_case("_NormalMapa")
+}
+
+/// Whether a call linearises its source, given the switches. Separated so the truth table can be tested without
 /// setting process-wide environment variables under a parallel test runner.
-pub(crate) fn normal_source_srgb(source_srgb: bool, me_override: bool, raw: bool, me_srgb: bool) -> bool {
-    source_srgb && (!raw || (me_override && me_srgb))
+pub(crate) fn normal_source_srgb(source_srgb: bool, me_override: bool, matcap_slot: bool, raw: bool,
+    mode: MeNormalSrgb) -> bool {
+    let arm = me_override && match mode {
+        MeNormalSrgb::Off => false,
+        MeNormalSrgb::All => true,
+        MeNormalSrgb::MatCapOnly => matcap_slot,
+    };
+    source_srgb && (!raw || arm)
 }
 
 /// The body's `_NormalMap` landing of a MaterialEditor override (`extract.rs`'s normal job, which converts rows only
@@ -590,7 +617,8 @@ pub(crate) fn normal_source_srgb(source_srgb: bool, me_override: bool, raw: bool
 /// would show half a hypothesis. With the switch off this is byte-identical to `convert_runtime_normal_map`: the same
 /// call with `source_srgb` false.
 pub(crate) fn convert_runtime_normal_map_me_override(png: Vec<u8>) -> Vec<u8> {
-    if !me_normal_srgb() { return convert_runtime_normal_map(png); }
+    // The body `_NormalMap` landing is not the matcap one, so only the `all` reach includes it.
+    if me_normal_srgb() != MeNormalSrgb::All { return convert_runtime_normal_map(png); }
     if crate::texture_bake::skip_transforms_for_measurement() { return png; }
     // `normal_raw()` is bypassed on purpose: this switch exists to restore exactly the linearisation it turns off,
     // and only for a picture the original holds as an sRGB texture. Its own cache key, so neither arm reads the
@@ -600,14 +628,16 @@ pub(crate) fn convert_runtime_normal_map_me_override(png: Vec<u8>) -> Vec<u8> {
 }
 
 pub(crate) fn normal_map_stored_png(png: Vec<u8>, source_srgb: bool, flip_rows: bool) -> Vec<u8> {
-    normal_map_stored_png_from(png, source_srgb, flip_rows, false)
+    normal_map_stored_png_from(png, source_srgb, flip_rows, false, "")
 }
 
 /// `me_override`: the picture is a MaterialEditor override of this property, not the bundle's own texture.
-pub(crate) fn normal_map_stored_png_from(png: Vec<u8>, source_srgb: bool, flip_rows: bool, me_override: bool) -> Vec<u8> {
+pub(crate) fn normal_map_stored_png_from(png: Vec<u8>, source_srgb: bool, flip_rows: bool, me_override: bool,
+    slot: &str) -> Vec<u8> {
     let _spot = crate::profile::spot("normal convert+srgb");
     // The two switches of the unfused pair (2026-11-28/29, F's tree) are part of this one too, and part of its key.
-    let source_srgb = normal_source_srgb(source_srgb, me_override, normal_raw(), me_normal_srgb());
+    let source_srgb = normal_source_srgb(source_srgb, me_override, is_matcap_normal_slot(slot), normal_raw(),
+        me_normal_srgb());
     if crate::texture_bake::skip_transforms_for_measurement() { return png; }   // OK_NOTRANSFORM: wrong output, an upper bound
     static SLOW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *SLOW.get_or_init(|| std::env::var_os("OK_SLOW_NORMAL_SRGB").is_some()) {
@@ -1375,23 +1405,34 @@ mod normal_entry_tests {
     /// B line then photographs cannot tell the two causes apart.
     #[test]
     fn the_me_override_srgb_arm_reaches_overrides_only() {
+        use super::MeNormalSrgb::{All, MatCapOnly, Off};
         use super::normal_source_srgb as f;
         // raw off (the pre-2026-11-29 world): the switch changes nothing, `source_srgb` already decides.
-        for me_override in [false, true] { for me_srgb in [false, true] {
-            assert!(f(true, me_override, false, me_srgb), "raw off must honour source_srgb");
-            assert!(!f(false, me_override, false, me_srgb), "a linear source is never linearised");
-        }}
-        // raw on (today's default): only an override with the switch on linearises.
-        assert!(!f(true, false, true, false), "default: nothing linearises");
-        assert!(!f(true, true, true, false), "an override without the switch must stay at the default");
-        assert!(!f(true, false, true, true), "the switch must not reach a bundle texture");
-        assert!(f(true, true, true, true), "the arm: an override with the switch on linearises");
-        assert!(!f(false, true, true, true), "an override the original holds as linear is still not linearised");
+        for me_override in [false, true] { for matcap in [false, true] { for mode in [Off, MatCapOnly, All] {
+            assert!(f(true, me_override, matcap, false, mode), "raw off must honour source_srgb");
+            assert!(!f(false, me_override, matcap, false, mode), "a linear source is never linearised");
+        }}}
+        // raw on (today's default): only an override the mode reaches linearises.
+        assert!(!f(true, false, true, true, Off), "default: nothing linearises");
+        assert!(!f(true, true, true, true, Off), "an override without the switch must stay at the default");
+        assert!(!f(true, false, true, true, All), "the switch must not reach a bundle texture");
+        assert!(f(true, true, false, true, All), "all: an override linearises whatever the slot");
+        assert!(!f(false, true, true, true, All), "an override the original holds as linear is still not linearised");
+        // `matcap`: the reach the shader justifies -- the matcap slot only, because `_Is_NormalMapForMatCap`
+        // weights that perturbation and nothing else. The body's `_NormalMap` must come out at the default.
+        assert!(f(true, true, true, true, MatCapOnly), "matcap: the matcap slot linearises");
+        assert!(!f(true, true, false, true, MatCapOnly), "matcap must not reach a non-matcap slot");
+        assert!(super::is_matcap_normal_slot("_NormalMapForMatCap") && super::is_matcap_normal_slot("_normalmapa"),
+            "the matcap family is matched case-insensitively");
+        assert!(!super::is_matcap_normal_slot("_NormalMap") && !super::is_matcap_normal_slot("_NormalMapDetail"),
+            "the body and detail normals are not the matcap slot");
         // And at the picture level, with the switch off in this process, asking for the arm changes no bytes.
         for (name, png) in sources() {
             let default = super::normal_map_stored_png(png.clone(), true, true);
-            assert_eq!(super::normal_map_stored_png_from(png.clone(), true, true, true), default,
-                "{name}: the arm must be off until OK_ME_NORMAL_SRGB=1");
+            for slot in ["_NormalMapForMatCap", "_NormalMap"] {
+                assert_eq!(super::normal_map_stored_png_from(png.clone(), true, true, true, slot), default,
+                    "{name} {slot}: the arm must be off until OK_ME_NORMAL_SRGB is set");
+            }
             // The body's `_NormalMap` landing: the same, for the path that converts rows only.
             assert_eq!(super::convert_runtime_normal_map_me_override(png.clone()),
                 super::convert_runtime_normal_map(png), "{name}: the body landing's arm must be off too");
