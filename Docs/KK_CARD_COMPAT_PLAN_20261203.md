@@ -498,9 +498,9 @@ Sideloader 是**逐個 resolve 列**顯示缺 mod 錯誤的，三個分支裡有
 
 兩邊各自查到同一件事：
 
-- **A 線（資料側）**：`default` 與 `OK_NORMAL_RAW=0` 的身體法線**逐位元相同**
-  （`bytes=4130457 fnv=f7b9f3e35e21b933`）。`normal_raw()` 只閘 `source_srgb`，身體那條路傳 `false`；
-  Rust 裡只有兩處、**C++ 裡一次都沒有**。對這幾張卡它是 **no-op**。
+- **A 線（資料側）**：`default` 與 `OK_NORMAL_RAW=0` 的身體 `_NormalMap` **逐位元相同**
+  （`bytes=4130457 fnv=f7b9f3e35e21b933`）。
+  **⚠ 這一條在同日被 A 線自己推翻了一半，見下面「更正之更正」。**
 - **B 線（畫面側）**：那張「硬邊變柔和」是**讀卡器還在忙的時候拍到的中間狀態**。E 樹 log 的
   `Tracing Screenshot` 次數顯示，那一趟 c02／c04 各拍了 3 張，前兩張被角落守門判成有介面丟掉、
   **留下第三張**；預設那趟每個機位 1 張就過。那一趟還沒有忙碌守門（之後才加）。環境變數原文是
@@ -514,18 +514,54 @@ Sideloader 是**逐個 resolve 列**顯示缺 mod 錯誤的，三個分支裡有
    「拍了多張只留下後面某一張」的都是嫌疑圖，要列出來並說出它們支撐過哪些結論（AGENTS.md：
    量測在某些輸入上壞掉就要回頭把同一個量法量過的全部重量一次）。
 
-### 斑塊：不在那張法線裡
+### 更正之更正：那個開關不是 no-op，它碰的是 matcap 法線（A 線 `368c685b9`）
 
-現況是三個正控都**改到了**身體法線（`OK_NO_ME_BODY_NORMAL=1` mean 5.74、`_NOFLIP` mean 4.78，
-fnv 都不同；`OK_NORMAL_RAW` 是 no-op）而**斑塊都還在**。所以斑塊至少有一部分不住在那張法線裡，
-**繼續在法線上加臂是在已經排除的地方加臂**。下一步是把身體其他貼圖印成同一格式
-（`role= name= property= bytes= fnv=`，涵蓋 albedo／`_MainTex`、overlay／`body display overtex`、
-以及 ME 在身體上**所有** property 覆寫），再用既有分組找共有項：
+上面「對這幾張卡是 no-op」錯在**儀器只裝了一半**：那行 `normal map role= srgb=` 只裝在 `push.rs` 的
+衣服／配件轉換處，而身體的 `_NormalMapForMatCap` 走 `accessories.rs:837-849`（`apply_native_skin_draw_settings`
+的 KKUTS 額外貼圖槽，`srgb = is_override || …`，卡片的 ME 覆寫一律 true），**那一層從來沒進過 log**。
+補上一行之後量到：
 
-- `01/02/04/05/11` 共用身體法線 payload 4130457
-- `03/10` 共用 15153302，而且正好是腹肌錯掉、都缺 `8_pack_skin` 的那兩張
+```
+c01／c04  o_body_a_NormalMapForMatCap srgb=true
+  default          3587593 / 671567538c2eaa41
+  OK_NORMAL_RAW=0  4132742 / 62679825be76d8b3   <-- 不同
+c07（無斑塊）      根本沒有這一行，全部 srgb=false
+```
 
-斑塊跨兩組都出現 → 只有**兩組共有**的那幾項才是候選；只在一組出現的解釋不了跨組的症狀。
+**開關方向要釘住**：`normal_raw()` 是 `map_or(true, |v| v != "0")`，預設 true，所以 `=0` 是把
+2026-11-29 修掉的舊線性化**裝回去**，不是把新行為關掉。也就是說舊行為對 KK 的 ME 覆寫法線可能才是對的。
+
+**但那個結論只恢復一半。** 它有兩條腿，被兩個互不相干的錯誤各打斷一條：
+
+| 腿 | 狀態 |
+|---|---|
+| A「這個開關到得了身體」 | **成立**（上面的 fnv，A 線自己更正） |
+| B「那張圖顯示斑塊不見了」 | **仍然斷的**（忙碌中拍到的中間狀態，與腿 A 無關） |
+
+**一個說法被兩個獨立的錯誤打斷時，修好一個不會把它還回來。** 結論要等 B 線用帶忙碌守門的版本重拍
+c04 torso（同 `z=111.65`／`w=73.960`）才算回來，而且預期已改：不再預期與預設逐像素相同（那是基於
+no-op 的舊預期）。
+
+### 斑塊的候選：ME 身體貼圖覆寫，而且同一張圖落地兩次
+
+`--oklib me-tex`（身體 `cf_m_body` 的 ME 貼圖覆寫）量到：**有斑塊的 5 張（c01/02/04/05/11）是同一組
+8 筆**（detailmask、matcap_sampler、normalmap、normalmapdetail、normalmapformatcap、set_highcolormask、
+set_matcapmask、texture2），**c07／c08 零筆**。`03/10` 是腹肌那一族（缺 `8_pack_skin`），不在斑塊組裡——
+先前按法線 payload 分成 `01/02/04/05/11` 對 `03/10` 再找共有項的那個指示**作廢**，照這份清單走。
+
+其中 **`normalmap` 與 `normalmapformatcap` 是同一張圖**（2048²、`crc=f7252ce2404e3272`、`a00=0`）落地在
+兩個位置，所以 `OK_NO_ME_BODY_NORMAL=1` 只拿掉兩個位置裡的一個 →「斑塊還在，只是形狀變了」就是這麼來的。
+
+**原作那側量到的**（先量不改）：`a00=0` 不是 1 ⇒ KK 的 `IsUncompressedNormalMap` 為 false ⇒
+`ConvertNormalMap` 走 `normal_convert` 而非 `normal_convert_opengl`（`MaterialEditorPlugin.cs:533`、
+`MaterialEditorPluginBase.cs:330`）；覆寫貼圖由 `ImageHelper.cs:83` 的四參數 `new Texture2D(2,2,format,mipmaps)`
+載入，`linear` 預設 false ⇒ 在原作那側它也是 sRGB 貼圖。**還沒量到的一格：KK 工程是 Gamma 還是 Linear
+color space**——它決定原作那次 blit 有沒有去 gamma，也就決定我們該不該對 ME 覆寫的法線單獨線性化。
+這一格量到之前不動畫面。
+
+**下一條臂的三個條件**：① 量到 color space 才動；② **必須同時落在兩個位置**（`normalmap` 與
+`normalmapformatcap`），正控要證明兩個位置都到得了，不要重複「只裝一半」；③ **c07 是天然的反面測試**，
+那條臂在 c07 上必須什麼都不改（fnv 逐位元相同）。
 
 **log diff 與圖的分工（寫死）**：log diff（逐部件 fnv）判的是「這一臂有沒有真的改到資料」，
 是正控該做的事；**斑塊在不在只有原尺寸圖判得出來**。先用 log diff 確認開關生效（生效才值得拍），
