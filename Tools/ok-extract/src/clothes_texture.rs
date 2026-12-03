@@ -531,6 +531,31 @@ pub(crate) fn note_part_textures(part: &crate::session::SessionPart) {
     }
     // The shader slots too (the MaterialEditor overrides of other properties land here), in a fixed order.
     for (property, png) in &part.shader_textures { say(property, png); }
+    note_part_matcap_floats(part);
+}
+
+/// **The two matcap-normal floats as this part hands them over**, with `(absent)` spelled out when the material does
+/// not carry one: a property that is missing leaves the shader at its own default (0 for `_Is_NormalMapForMatCap`,
+/// `KKUTSBindings.inl:245`), and "no line" could not be told from "zero" otherwise.
+///
+/// This exists to close one specific gap: whether a card's MaterialEditor float actually reaches the floats we hand
+/// to UE. `apply_me_floats` matches the material's property names case-insensitively, and the card's key is
+/// lowercased (`is_normalmapformatcap`), so the path only works if that match really lands — measured here rather
+/// than read off the code. (2026-12-04: two rounds were spent calling this value "never read" because a `grep` over
+/// `Plugins/` left `*.inl` out of its `-Include` list, where the bindings live.)
+pub(crate) fn note_part_matcap_floats(part: &crate::session::SessionPart) {
+    let Some(mat) = part.source_material.as_ref() else { return };
+    // `_Rotate_MatCapUV` and `_Rotate_NormalMapForMatCapUV` are **two different KKUTS properties** (both Range
+    // -1..1, default 0; `--oklib shader-prop matcap KKUTS` lists all seventeen matcap ones). The cards' stored key
+    // is `rotate_matcapuv`, i.e. the first; asking only for the second printed `(absent)` on every card and would
+    // have read as "the card's value does not arrive".
+    for property in ["_Is_NormalMapForMatCap", "_MatCap", "_Rotate_MatCapUV", "_Rotate_NormalMapForMatCapUV"] {
+        let found = mat.floats.iter().find(|(k, _)| k.eq_ignore_ascii_case(property));
+        crate::profile::line(format!("ok-extract: part float role={} name={} property={property} value={} key={}",
+            part.role, part.name,
+            found.map_or_else(|| "(absent)".to_owned(), |(_, v)| format!("{v}")),
+            found.map_or("-", |(k, _)| k.as_str())));
+    }
 }
 
 pub(crate) fn note_normal_map(role: &str, name: &str, png: &[u8], source_srgb: bool) {
