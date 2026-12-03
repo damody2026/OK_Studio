@@ -1089,6 +1089,16 @@ fn finish(data: &TalkData, r: &Relation, who: &Who, b: &Branch, chosen: i32, d: 
     d.playable = eval_conditions(&n.conditions, r, &who.personality, &n.category).is_ok();
 }
 
+/// A romance answer that turns him down (role failure / no_interested) gains no favor (攻略 R2 #2, cut 15): the original
+/// rows give it +2 (stranger) or +5, so 胡桃's 「嗯嗯，讨厌。优柔寡断的男人靠不住嘛」 took her 17 → 19 and the player learns
+/// that any answer moves her. Not taken below zero either: which answer she gives is her preference and a roll, not
+/// something he chose badly.
+pub(crate) fn refusal_gains_nothing(category: &str, refusal: bool, e: &mut Effect) {
+    if refusal && category == "romance" && e.favor > 0.0 {
+        e.favor = 0.0;
+    }
+}
+
 /// A branch's outcome: by her preference axes, by weights, or by talk temper.
 pub fn resolve_branch(data: &TalkData, r: &Relation, who: &Who, b: &Branch, roll: i32) -> Decision {
     let mut d = Decision { topic: -1, ..Decision::default() };
@@ -1208,6 +1218,7 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
         let d = resolve_branch(data, &rel, &who, b, roll);
         if d.decided && d.playable {
             let mut e = d.effect.clone();
+            refusal_gains_nothing(category, d.refusal, &mut e);
             e.memory = b.id.clone();
             e.cooldown_days = 1;
             return Some(json!({"node": data.nodes[d.node.unwrap()].id, "branch": b.id, "effect": e, "role": d.role, "roll": roll, "reason": d.reason, "new_round": ignore_cooling, "topic_category": d.topic, "mood": d.mood, "candidates": candidates, "mine": mine}));
