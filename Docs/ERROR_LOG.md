@@ -292,6 +292,31 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
 所以 `_Color` 給 0.0196、`_MainTex` 是 8×8 全白替代圖、`_ShadowColor` 是 1 的情況下，畫面還是 0——
 中間一定還有一項把它乘成零（`_ColorMask` 的解讀、或這幾個 renderer 根本沒走到我以為的那個 program）。
 下一步：`OK_SHARED_PARAM_DUMP` 逐段比 `ForgeHairProgram.inl`，或在原作實機開同一張卡對照。
+## 2026-12-04　噪声底不是 0：眨眼；冻住之后重量，并列出忙碌守门加入前的嫌疑图（F 組，f-yvonne）
+
+- **眨眼**：读卡器的眨眼有自己的时钟，所以同一张卡跨两趟会在眼睑那一格不同（c01、c02 各差 156、178 个像素）。
+  这个建置有 `ok.Reader.AutoBlink 0`（`OKEyeCameraAudit.cpp:390`，「為像素量測保持睜眼」），而且 E 树 05:15 的 DLL 里有这个字串。
+  它只作用于当下的角色，所以 `kk_reader_shots.lua` 改成每次开卡后都下一次；`--no-freeze-blink` 关掉这一步，留给反面测试用。
+  两趟 log 各有 12 行 `ok.Reader.AutoBlink 0 (eyes held open)`，这就是指令真的执行过的证据。
+- **冻住之后的 A-vs-A**（E 树 05:15 建，12 张卡，full 与 torso 两个机位，跑两趟）：24 组的 changed_px 全是 0，
+  mean ≤ 0.07，最差格 ≤ 0.5。所以**噪声底是「这 12 张、这两个机位：changed_px 0、mean ≤ 0.07」**，不是 0.0。
+  反面：不冻的 c02 和冻住的比，full 差 297 px（最差格 52.7，在眼睛），torso 差 2319 px（最差格 117.5，在画面顶端的眼睛）。
+- **先前靠「0 / 0.0」下的结论**：c12 两臂相同、c03–c12 回归守门都是 changed_px 0，没有被眨眼影响。
+  RAW 对 NOFLIP 那个 mean 0.05 落在现在的噪声底之内，所以「还有一点真实差别」这句收回。
+- **忙碌守门加入前的嫌疑图**：用 E 树 log 的 camera 呼叫与 `Tracing Screenshot` 把每张存下的图对回它那个机位拍了几张。
+  181 张里 147 张是第一张就过，34 张是丢掉前面几张后留下的。清单在 `Saved/Tests/KKCompatBaseline/shot_retries.tsv`，对卡全部相符。
+  会受影响的结论：
+  - `normal_raw0` c02／c04：已作废。
+  - `no_me` c01／c02／c04 的 torso 都是嫌疑图，所以「NO_ME mean 5.74」这个数要重量。
+    「拿掉 ME 法线斑块还在」这句仍有 c05／c11 两张第一张就过的图撑着，A 线的 fnv 也证实那组真的改了资料。
+  - `me_raw` c02 torso：嫌疑图，那个 4.25 不算；c04 是第一张就过。
+  - 我拿来给协调者看斑块的 `KKReaderEnvB1204\Card02.shot-torso.png` 也是嫌疑图。
+    斑块还在由第一张就过的图撑着：KKArms 预设的 c04／c05／c11 torso，以及这次冻住的 A、B 两趟。
+  - 第一轮三联（AfterFinal、Cuts、EnvB）的嫌疑图支撑的是头发、旗袍、白流苏这些判读，这些都另有 log 的部件清单撑着。
+  - 忙碌守门加入后仍有 3 张是重拍才留下的（KKDankon Card05 full、KKFloor frozenA Card09 full、card01_nowarmup），
+    当时读卡器不忙、角落守门照样挡掉过一次。这件还没查。
+- **matching-ID（5548861b6）通过**：E 树 05:15 那版的两趟里，c12 缺件都是 48，12 张都和 KK Sideloader 逐项相同。
+
 ## 2026-12-04　更正：「只有 `OK_NORMAL_RAW=0` 让斑块消失」作废——那张图是读卡器还在忙时补拍到的（F 組，f-yvonne）
 
 - A 线逐位元量了身体最终拿到的法线（`body normal map stored … fnv=`）：`OK_NORMAL_RAW=0` 和预设完全相同

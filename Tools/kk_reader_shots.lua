@@ -33,6 +33,7 @@ local function main()
   p:opt("--lane", { default = "f-yvonne" })
   p:opt("--mcp", { default = "Tools/ok-game-mcp/target/release/ok-game-mcp.exe" })
   p:flag("--calibrate")
+  p:flag("--no-freeze-blink", { help = "leave the reader's automatic blink on (the reverse test of the blink freeze)" })
   p:flag("--no-warmup", { help = "do not open the first card once before shooting (the reverse test of the warm-up rule)" })
   p:opt("--check", { nargs = "+", help = "only test these PNGs with the bare-view guard and exit" })
   p:opt("--launch-env", { help = "NAME=VALUE[;NAME=VALUE...] set for the reader only (e.g. OK_BASE_LIBRARY=X:/none: no base library, so an original card opens from the game folder as the CLI does)" })
@@ -209,6 +210,14 @@ local function main()
         for _ = 1, 3 do
           local st = state()
           if st and st.preview_ticking then call("reader_call", { action = "action", command = "pause" }); ok.time.sleep(0.5) end
+        end
+        -- Eyes held open: the reader blinks on its own clock, so two runs of the same card differed only in the eyelid
+        -- tile (2026-12-04 c01/c02: 156/178 px). ok.Reader.AutoBlink acts on the character on screen, so it is set
+        -- again after every open; its log line ("ok.Reader.AutoBlink 0 (eyes held open)") is the proof it ran.
+        if not a.no_freeze_blink then
+          local fb = call("ui_exec", { command = "ok.Reader.AutoBlink 0" })
+          print(("%s\tblink held open: %s"):format(tag, fb:gsub("%s+", " "):sub(1, 120)))
+          ok.time.sleep(0.5)
         end
         local st = state()
         local loaded = st and (st.card or st.card_path or st.path) or "?"
