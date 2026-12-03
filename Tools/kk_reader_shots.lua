@@ -116,13 +116,18 @@ local function main()
     while busy and ok.time.time() < t0 + 180 do ok.time.sleep(2); busy = screen_busy() end
     if first then print(("  waited %.0f s for: %s"):format(ok.time.time() - t0, first)) end
     if busy then return false, "still busy after 180 s: " .. busy end
-    for _ = 1, 3 do
+    for try = 1, 3 do
       local t = call("ui_screenshot", { ui = false })
       local png = t:match("([A-Za-z]:/[^\"%s]+%.png)")
       if png then
         local ok_, corner = bare_view(png)
         if ok_ then path.copy(png, file); return true end
         why = "ui-visible corner " .. corner .. " busy=" .. (screen_busy() or "-")
+        -- Kept, not thrown away: a frame the guard rejected while the reader was idle (2026-12-04, 3 of them) is either
+        -- a real short-lived overlay or a misjudging guard, and only the picture tells which.
+        local rejected = file:gsub("%.png$", ("." .. "rejected-%d.png"):format(try))
+        path.copy(png, rejected)
+        print(("  rejected %d: %s -> %s"):format(try, why, rejected))
       end
       ok.time.sleep(1)
     end
