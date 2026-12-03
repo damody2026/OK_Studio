@@ -258,7 +258,14 @@ local function main()
         end
         if a.exec then
           local ex, exgood = call("ui_exec", { command = a.exec })
-          print(("%s\texec %s -> %s%s"):format(tag, a.exec, exgood and "" or "FAILED ", ex:gsub("\\r\\n", " | "):gsub("%s+", " "):sub(1, 8000)))
+          -- Whole answer to a file, never cut: printing it cut at 8000 chars dropped the end of every `ok.Mat show`
+          -- answer (2026-12-04, all six at 8048 chars, no closing "ok N material slot(s)"), and the body could be in
+          -- the part that was cut. The printed line says whether the command's own last line came back.
+          local exfile = path.join(out, tag .. ".exec.txt")
+          path.write_text(exfile, (ex:gsub("\\r\\n", "\n")))
+          local last = ex:match("(ok %d+ [%w%s()]+)") or ex:match("(failed[^\\\"]*)")
+          print(("%s\texec %s -> %s%d chars, end: %s -> %s"):format(tag, a.exec, exgood and "" or "FAILED ", #ex,
+            last or "NO closing line (cut or failed)", exfile))
         end
         local st = state()
         local loaded = st and (st.card or st.card_path or st.path) or "?"
