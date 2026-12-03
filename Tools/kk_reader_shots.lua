@@ -125,6 +125,11 @@ local function main()
         why = "ui-visible corner " .. corner .. " busy=" .. (screen_busy() or "-")
         -- Kept, not thrown away: a frame the guard rejected while the reader was idle (2026-12-04, 3 of them) is either
         -- a real short-lived overlay or a misjudging guard, and only the picture tells which.
+        -- Answered 2026-12-04 06:0x: all 4 rejected frames held the whole reader UI (both side panels, the missing-mod
+        -- notice) although `ui = false` was asked and busy was "-" -- so a ui=false screenshot taken right away can still
+        -- carry the UI, and any single shot without this corner guard may hide it silently. Keep the guard.
+        -- In `why`, "busy=-" means OKBusy's job list was EMPTY (OKReaderScreen.cpp BusyState returns "-" for no jobs);
+        -- a state that could not be read prints "busy=unreadable: ..." instead (screen_busy never reads that as idle).
         local rejected = file:gsub("%.png$", ("." .. "rejected-%d.png"):format(try))
         path.copy(png, rejected)
         print(("  rejected %d: %s -> %s"):format(try, why, rejected))
