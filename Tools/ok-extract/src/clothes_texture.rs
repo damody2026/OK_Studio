@@ -558,6 +558,21 @@ pub(crate) fn normal_source_srgb(source_srgb: bool, me_override: bool, raw: bool
     source_srgb && (!raw || (me_override && me_srgb))
 }
 
+/// The body's `_NormalMap` landing of a MaterialEditor override (`extract.rs`'s normal job, which converts rows only
+/// and never had an sRGB decision at all). The same payload also lands as `_NormalMapForMatCap`, where
+/// `accessories.rs` does take one, so without this the arm would treat one run of bytes two ways and a photograph of it
+/// would show half a hypothesis. With the switch off this is byte-identical to `convert_runtime_normal_map`: the same
+/// call with `source_srgb` false.
+pub(crate) fn convert_runtime_normal_map_me_override(png: Vec<u8>) -> Vec<u8> {
+    if !me_normal_srgb() { return convert_runtime_normal_map(png); }
+    if crate::texture_bake::skip_transforms_for_measurement() { return png; }
+    // `normal_raw()` is bypassed on purpose: this switch exists to restore exactly the linearisation it turns off,
+    // and only for a picture the original holds as an sRGB texture. Its own cache key, so neither arm reads the
+    // other's entry.
+    png_transform_cache::transform("runtime_normal_me_srgb_v1", &png, &[normal_x_from_red() as u8],
+        || Some(convert_runtime_normal_map_rows_effective(png.clone(), true, true))).unwrap_or(png)
+}
+
 pub(crate) fn normal_map_stored_png(png: Vec<u8>, source_srgb: bool, flip_rows: bool) -> Vec<u8> {
     normal_map_stored_png_from(png, source_srgb, flip_rows, false)
 }
@@ -596,7 +611,12 @@ pub(crate) fn normal_map_stored_png_from(png: Vec<u8>, source_srgb: bool, flip_r
 }
 
 pub(crate) fn convert_runtime_normal_map_rows_uncached(png: Vec<u8>,source_srgb:bool,flip_rows:bool) -> Vec<u8> {
-    let source_srgb = source_srgb && !normal_raw();
+    convert_runtime_normal_map_rows_effective(png, source_srgb && !normal_raw(), flip_rows)
+}
+
+/// The rows convert with the sRGB decision already made, so a caller that must bypass `normal_raw()` (the
+/// MaterialEditor-override arm) does not have to copy the loop.
+pub(crate) fn convert_runtime_normal_map_rows_effective(png: Vec<u8>,source_srgb:bool,flip_rows:bool) -> Vec<u8> {
     let t_decode = crate::profile::spot("normal convert: decode");
     let decoded = crate::teximg::load_from_memory(&png).ok();
     drop(t_decode);
@@ -1344,8 +1364,11 @@ mod normal_entry_tests {
         // And at the picture level, with the switch off in this process, asking for the arm changes no bytes.
         for (name, png) in sources() {
             let default = super::normal_map_stored_png(png.clone(), true, true);
-            assert_eq!(super::normal_map_stored_png_from(png, true, true, true), default,
+            assert_eq!(super::normal_map_stored_png_from(png.clone(), true, true, true), default,
                 "{name}: the arm must be off until OK_ME_NORMAL_SRGB=1");
+            // The body's `_NormalMap` landing: the same, for the path that converts rows only.
+            assert_eq!(super::convert_runtime_normal_map_me_override(png.clone()),
+                super::convert_runtime_normal_map(png), "{name}: the body landing's arm must be off too");
         }
     }
 

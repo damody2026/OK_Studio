@@ -724,6 +724,11 @@ pub(crate) fn extract_session_from_info(
                     let _pack = crate::oklib::enter_pack_scope(pack);
                     if me_override && raw { png }
                     else if me_override && noflip { crate::clothes_texture::convert_runtime_normal_map_rows(png, false, false) }
+                    // `OK_ME_NORMAL_SRGB=1` reaches this landing too (2026-12-04): the same override also lands as
+                    // `_NormalMapForMatCap`, which takes an sRGB decision in `accessories.rs`, so leaving this one
+                    // out would give one run of bytes two treatments. With the switch off it is the same call as
+                    // before, `source_srgb` false.
+                    else if me_override { crate::clothes_texture::convert_runtime_normal_map_me_override(png) }
                     else { convert_runtime_normal_map(png) }
                 })
             });
