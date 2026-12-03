@@ -292,6 +292,29 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
 所以 `_Color` 給 0.0196、`_MainTex` 是 8×8 全白替代圖、`_ShadowColor` 是 1 的情況下，畫面還是 0——
 中間一定還有一項把它乘成零（`_ColorMask` 的解讀、或這幾個 renderer 根本沒走到我以為的那個 program）。
 下一步：`OK_SHARED_PARAM_DUMP` 逐段比 `ForgeHairProgram.inl`，或在原作實機開同一張卡對照。
+## 2026-12-04　毒化 `_Is_NormalMapForMatCap`：斑块的有无跟着这一格的值变；KKS 的 `all` 臂身体没动（F 組，f-yvonne）
+
+E 树 DLL 07:08:48，07:34–07:48。c01、c10 的 torso，每张开卡后依序跑 `ok.Debug.DumpParts`、`ok.Mat show Mouth_0 MatCap`、`ok.Mat show Mouth_1 MatCap`，回应整份写档，结尾都有 `ok N material slot(s)`／`OK parts listed=105`。
+图与回应在 `Saved/Tests/KKArms1204/poison/`。
+- **身分**：DumpParts 记 `OK part o_body_a … component=Mouth_0 … [0 MID_M_KKUTS_N base=M_KKUTS]`，`cf_O_face … component=Mouth_1 … M_KKUTS_Flat`。
+  所以 `M_KKUTS_Flat` 是脸，不是身体的变体。世界里同时有三个 `KKPreviewActor`（_0／_1／_2），各有一份身体，`ok.Mat set` 每次都改到 3 个 slot。
+- **读数（这次完整）**：c01 身体 `_Is_NormalMapForMatCap` 2、`_MatCap` 1、`_Rotate_MatCapUV` -0.765427、`_NormalMapForMatCap` 是 1024² 实图。
+  c10 身体是 2／**0.4**／-0.765427。0.4 不可能是着色器预设，证明卡片的值走到了身体材质。
+- **毒化（只改身体那份，依序 20→0→1→2；之后改脸 20→0）**：
+  - c01：原样（2）是硬边斑块；改成 0 或 1，斑块消失、乳头出现，两张几乎一样（mean 0.35）；改成 20，斑块碎成大理石纹布满全身。
+    改回 2 后对原样 mean 0.06，在底内（往回的检查过了）。图 `row_Card01_base2_0_1_20.png`。
+  - c10（`_MatCap` 0.4）：同方向，但幅度小得多（对原样 mean 0.73～0.82）。
+  - 胸前竖条在 c01 四格里都在，和这一格无关。
+  - 改脸那两格在 torso 机位上和前一格相同（≤ 0.07），但这个机位几乎拍不到脸，所以这一格**不算正控**，不能用来下结论。
+  - 结论：斑块经由 `KKUTSProgram.inl:600` 的 `值 × r7` 那一项出现，强度跟这一格的值走。改一个输入、画面跟着变，是因果证据（c01、c10 两张，这一个机位）。
+    原作同样是 2 却没有斑块，所以差在 r7（由 matcap 法线贴图解出来的那一份）。这和「窄臂换掉 matcap 法线的解码后斑块消失」一致。
+- **KKS `all` 臂**（`OK_ME_NORMAL_SRGB=1`，auto 机位 full=304／mid=150）：
+  - log 对照（默认 07:18 对 `all` 07:37）：k06 一个配件 `o_bot_tskmini_a_0` 的法线换了；k07 的 `shoes`、`top2`、`top2.002` 换了；k02、k03、k04、k08 的 `normal map` 行全部相同；身体那几行全部相同。
+    A 线说 k02、k03、k08 也会被改到，和这份 log 不一致，等它的落点表对照（可能那几笔覆写不走这一行 log）。
+  - 有成对图的：k02、k04 的 full／mid 都在底内（≤ 0.05）。k07 full／mid mean 0.01／0.03，差只在靴子，靴筒那道纵向高光在 `all` 下消失，腿没变（`KKSArms1204/cmp_k07_mid_default_vs_all.png`）。
+  - 判法是「衣服／配件会变、身体不该变」：身体没变，没有出界。少了一道高光是「细节少了」，KKS 没有原作可比，记观察。
+  - 没有成对图的：k03、k06、k08，被角落守门挡成 noshot（同一个已知成因：介面画进了 `ui:false` 截图），下一趟补。
+
 ## 2026-12-04　`_Is_NormalMapForMatCap` 在执行期到得了：c01 读回 2、贴图有绑；c07／c08 的「超底」是量测侧（F 組，f-yvonne）
 
 同一份 E 树 DLL（06:23:03），07:08–07:27。KK c01／c03／c07／c08／c09／c10 的 torso 拍预设与窄臂；KKS 只拍了预设，窄臂那次超过 20 分钟、让出 slot，排下一趟。
