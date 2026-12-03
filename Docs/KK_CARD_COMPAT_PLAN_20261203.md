@@ -54,8 +54,14 @@ uncensor Penis random guid=animal42069.BPCartoonUncensor display=BP Cartoon Unce
 Penis o_dankon guid=animal42069.BPCartoonUncensor ... verts=282
 ```
 這是我們共用庫（KKS 來源）的 BetterPenetration 身體，不是這張 KK 卡自己選的。
-**女卡被掛上 `o_dankon`、身體頂點數從 6821 換成 9048**，`random` 兩個字本身就不該出現在開卡路徑上。
+**女卡被掛上 `o_dankon`**，而且 `random` 兩個字本身就不該出現在開卡路徑上。
 KK 的 UncensorSelector 設定與 mod 在 KK 安裝裡，卡自己的選擇在 `KKEx`。
+
+**更正（B 線 2026-12-04，拿原作探針的 renderer 清單核過）：`6821 → 9048` 不是症狀，別拿它當證據。**
+原作 KK 的 `o_body_a` 頂點數**每張卡都不同**：c01／c03／c05／c07／c08／c09／c11 都是 **9048**，
+c02 8681、c04 8954、c06 8954、c10 9007、c12（男）8302。所以 9048 在 c01 上**和原作一樣**。
+這條分歧真正的證據只有兩樣：身體來源是 KKS 庫的 `bp.sac_innie`（不是這張 KK 卡自己選的），
+以及**女卡身上有 `o_dankon`**（原作 12 張都沒有，男卡 c12 也沒有）。
 
 ### 6. 確定的分歧 C：材質是 KK 的 Shader Forge，不是 KKS 的 xukmi
 `face material=cf_m_face_00 shader=Shader Forge/main_skin rimV=… faceNormal=None`。
@@ -285,6 +291,49 @@ id 在 work 里，但 category 是 105／107 且性别不合 → 同样退 defau
 
 → 下一步（第 2、3、4 条）：`push.rs` 的 vanilla stand-in 改成照上面第一段判栏位 30，
 `skip dummy hair id=0` 改成照第二段退回并画出来，并且把缺的 GUID 列给使用者看。
+
+
+## 一之五、降級三條已改（A 線 2026-12-04）
+
+照「一之四」讀出來的語意改，三條都附反面測試。
+
+**1. 缺 mod 撞上同號原版件 → 拿掉部件，不是穿那件原版的。**
+`list::id_is_a_vanilla_coincidence` 照 UAR 的欄位 30 判法；`push.rs::lookup_entry` 不再穿上同號原版件，
+改報 `missing mod part`（走 `outfit_gaps::empty_slots()` 同一個通道，讀卡器拿得到）。
+`vanilla stand-in` 只剩真正該保留 id 的情形（欄位 30 不是原版形狀那一類）。
+
+**2. 頭髮查不到 → 退該槽的 default 並畫出來**（前髮 cat 102 是 1、其餘 0），缺的 GUID 照樣報。
+c01 的 back hair 990（`enimaroah.TwilekHead` 沒安裝）現在畫 `cf_hair_idol_b_*`，和原作同一頭髮。
+
+**3. 鞋子：`shoesType` 照卡自己的，預設值取該遊戲的。**
+`unity::requested_shoes_type()` 不看卡、一律回 1，所以 KK 卡拿**外鞋**的 id 去查那份兩槽共用的
+112 列表。改成 `card::worn_shoes_type`：KKS 卡一律外槽（它的載入結尾強制 1），KK 卡用卡自己存的值、
+沒存就是 KK `Init()` 的 0。開卡現在每次印一行
+`shoes slot N (KK/KKS: saved shoesType …, inner id …, outer id …)`——「穿的是哪一隻」從畫出來的部件
+看不出來（同一個 category），沒有這行就只能猜。
+
+### 量過之後回退的：「id 0 不是空槽」那一刀
+
+`select_card_clothes` 的 `resolve.is_none() && cid == 0 → return None` 看起來該拿掉（原作是載入
+id 0 那一列、畫出它是什麼，「なし」是那一列自己 `p_dummy`）。實際改掉之後**12 張 KK ＋ 11 張 KKS
+卡一個部件都沒有多出來**：兩個遊戲服裝類的 id 0 那一列都是なし／`p_dummy`，既有的 `is_dummy_part`
+本來就會跳過，所以那個捷徑和原作等價，而每個空槽多一次查詢是開卡路徑上的成本。已回退。
+**要是哪天出現 id 0 真的是一件東西的分類（或哪個 mod 註冊了 id 0），要改的就是這一行。**
+
+### 還要 B 線確認的一條（08 號的鞋）
+
+改完之後 08 號**兩腳都沒有鞋**，而計畫第 5 條寫原作是深棕皮鞋。我這邊量到的是：
+`shoes slot 0 (KK: saved shoesType 0, inner id 0, outer id 22)`——卡自己存的 `shoesType` 是 0，
+所以原作畫的是**內槽**，而內槽的 id 0 在 KK 的 112 列表裡是なし。按原作的規則 08 號就是沒有鞋。
+那雙深棕皮鞋是不是你把我們畫錯的灰球鞋對過去才記成原作有鞋的？請拿 `Card08.coord.tsv` 看
+`shoes_inner`／`shoes_outer` 兩個 id 與原作實際畫出來的物件（`ct_shoes_inner` 是不是 active）
+再回一句；要是原作真的畫了鞋，那是 `shoesType` 以外還有一條我沒對上。
+
+12 張 KK 卡：12/12 exit 0、12/12 走安裝、0 張走庫；每張報出的缺 GUID 從 0 變成 1～38 個。
+11 張 KKS 原作卡（第 12 張檔名含 `[`／`]`，`Copy-Item` 當通用字元沒複製到）：全部 exit 0，
+`missing mod part` 只在 2 張各觸發 1～2 次，頭髮退 default 一次都沒觸發，Alice 的可見部件
+逐項仍是 52,48,50,53,79,50,51，而且有正面證據走的是庫
+（`original card sees 56 archive(s) of mods/ besides the shared mods`）。
 
 ## 二、怎麼切成兩條線
 
