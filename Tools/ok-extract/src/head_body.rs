@@ -392,8 +392,18 @@ pub(crate) fn resolve_head_detail_texture(
     // ChaListDefine.CategoryNo values from ChaListDefine.cs.
     let Some((cat,id,keys,tint))=head_detail_source_spec(card,&ln) else {return;};
     let pupil_property=if ln.contains("_r") {"ChaFileFace.Pupil2"}else{"ChaFileFace.Pupil1"};
-    let Some(entry) = face_detail_entry_for_property(vanilla, mod_catalog, card, guid_index, cat, id,
-        (cat==408).then_some(pupil_property)) else {
+    let property = (cat==408).then_some(pupil_property);
+    // **Said, not acted on yet.** The id field itself is settled: the original puts 99999999 there and
+    // `ChaControl.GetTexture` returns null for it (`face_texture::texture_id_taken_off` quotes the lines), while we
+    // keep the prefab's own texture here. What a *null* sampler then draws is a different question -- Unity
+    // substitutes its own default for a null texture property, which is not the same as a transparent one -- and
+    // making it transparent here changed the part count on 8 of the 12 cards in a way no picture explains yet. So
+    // this prints what the original takes off and leaves the drawing alone until B 線 shoots it.
+    if crate::face_texture::texture_id_taken_off(vanilla, mod_catalog, card, guid_index, cat, id, property) {
+        eprintln!("ok-extract: head detail {ln} cat={cat} id={id}: the mod is not installed, so the original has \
+            99999999 here and its texture is null; we keep the prefab's own (not yet changed)");
+    }
+    let Some(entry) = face_detail_entry_for_property(vanilla, mod_catalog, card, guid_index, cat, id, property) else {
         return;
     };
     // The list row stores texture *keys* (EyebrowTex...) whose values are the

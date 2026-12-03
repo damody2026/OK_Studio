@@ -62,6 +62,24 @@ pub(crate) fn category_key(category_no: i32) -> Option<&'static str> {
     })
 }
 
+/// `category_key` plus the texture categories, for the question "has the original taken this texture id off"
+/// (`face_texture::texture_id_taken_off`). Kept apart from `category_key` **on purpose**: that one decides whether a
+/// part comes off, and extending it would silently change what `lookup_entry` answers for every face and body texture
+/// row as well -- a different question, with its own pictures to shoot first.
+pub(crate) fn category_key_with_textures(category_no: i32) -> Option<&'static str> {
+    if let Some(key) = category_key(category_no) { return Some(key) }
+    Some(match category_no {
+        400 => "mt_face_detail", 401 => "mt_eyeshadow", 402 => "mt_cheek", 403 => "mt_lip", 404 => "mt_lipline",
+        405 => "mt_face_paint", 406 => "mt_eyebrow", 407 => "mt_eye_white", 408 => "mt_eye", 409 => "mt_eye_gradation",
+        410 => "mt_eye_hi_up", 411 => "mt_eye_hi_down", 412 => "mt_eyeline_up", 413 => "mt_eyeline_down",
+        414 => "mt_nose", 415 => "mt_mole", 416 => "face_preset",
+        420 => "mt_body_detail", 421 => "mt_body_paint", 422 => "mt_sunburn", 423 => "mt_nip", 424 => "mt_underhair",
+        430 => "mt_pattern", 431 => "mt_emblem", 432 => "mt_ramp", 433 => "mt_hairgloss",
+        500 => "ex_bo_body", 501 => "ex_bo_head", 502 => "ex_bo_hair", 503 => "ex_co_clothes", 504 => "ex_co_shoes",
+        _ => return None,
+    })
+}
+
 /// The card names a mod this installation does not have, and the id it stored happens to exist in the list: is that
 /// list row the thing the card asked for, or an unrelated vanilla item that merely shares the id?
 ///
@@ -79,7 +97,12 @@ pub(crate) fn category_key(category_no: i32) -> Option<&'static str> {
 /// (cat 110 id 2 for `[Frostation] Skin Tight Suit Pack`, B 線 2026-12-04) and how C065's micro skirt came out as
 /// the vanilla pleated skirt A (2026-12-02).
 pub(crate) fn id_is_a_vanilla_coincidence(entry: &ListEntry, category_no: i32) -> bool {
-    let Some(key) = category_key(category_no) else { return false };
+    id_is_a_vanilla_coincidence_keyed(entry, category_no, category_key(category_no))
+}
+/// The same rule with the category's key supplied, so the texture categories can ask it
+/// (`category_key_with_textures`) without `lookup_entry`'s answer changing with them.
+pub(crate) fn id_is_a_vanilla_coincidence_keyed(entry: &ListEntry, _category_no: i32, key: Option<&str>) -> bool {
+    let Some(key) = key else { return false };
     let mut rest = entry.main_ab.replace("chara/", "").replace(".unity3d", "");
     rest = rest.replace(&format!("{key}_"), "").replace('/', "");
     !rest.trim().is_empty() && rest.trim().parse::<i64>().is_ok()

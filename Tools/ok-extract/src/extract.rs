@@ -850,6 +850,14 @@ pub(crate) fn extract_session_from_info(
             // ChaControl.ChangeSettingNip / ChangeSettingUnderhair assign these
             // to the draw material after CreateBodyTexture. They use separate
             // authored UV channels and must not be baked into its MainTex.
+            // `load_catalog_display_texture` asks the catalogue by id and never looks at the card's KKEx resolves, so
+            // a nipple texture from a mod this installation lacks comes out as the same-numbered vanilla one, while
+            // the original has 99999999 here and a null texture. **Said, not acted on yet** -- see the same note in
+            // `head_body.rs`: what a null sampler draws has not been shot.
+            if crate::face_texture::texture_id_taken_off(&vanilla, &mod_catalog, card, &guid_index, 423, card.nip_id, None) {
+                eprintln!("ok-extract: body nip id={}: the mod is not installed, so the original has 99999999 here \
+                    and its texture is null; we use the same-numbered catalogue row (not yet changed)", card.nip_id);
+            }
             if let Some((png, settings)) = load_catalog_display_texture(
                 game_root, &vanilla, &mod_catalog, 423, card.nip_id, "NipTex",
             ) {
