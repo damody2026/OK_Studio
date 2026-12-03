@@ -101,6 +101,14 @@ public sealed partial class GamePoseProbe {
                         WriteWorldTransforms(cha, ".tpose-world.tsv");
                         WriteCollidersAndBones(cha, ".tpose-colliders.tsv");
                         if (held == 0) error = "no cf_j_ joint was held";
+                        // OK_PROBE_TPOSE_SHOT=1: the same views again on the held T-pose, as <prefix>.tpose.shot-*.png, so a
+                        // reader shot in T-pose has an original in the same pose (the views above are of Studio's loaded
+                        // pose; HsinHead1202's fur-ball reference was, and the reader's idle frame is not that pose).
+                        else if (Environment.GetEnvironmentVariable("OK_PROBE_SHOT") == "1" && Environment.GetEnvironmentVariable("OK_PROBE_TPOSE_SHOT") == "1") {
+                            string prefix = Environment.GetEnvironmentVariable("OK_GAME_POSE_OUTPUT");
+                            Environment.SetEnvironmentVariable("OK_GAME_POSE_OUTPUT", prefix + ".tpose");
+                            try { ShootFront(cha); } finally { Environment.SetEnvironmentVariable("OK_GAME_POSE_OUTPUT", prefix); }
+                        }
                     } catch (Exception ex) { error = ex.ToString(); }
                 }
             }

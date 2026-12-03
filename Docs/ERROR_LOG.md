@@ -292,6 +292,18 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
 所以 `_Color` 給 0.0196、`_MainTex` 是 8×8 全白替代圖、`_ShadowColor` 是 1 的情況下，畫面還是 0——
 中間一定還有一項把它乘成零（`_ColorMask` 的解讀、或這幾個 renderer 根本沒走到我以為的那個 program）。
 下一步：`OK_SHARED_PARAM_DUMP` 逐段比 `ForgeHairProgram.inl`，或在原作實機開同一張卡對照。
+## 2026-12-04　更正：毛球原作图本来就是 T-pose，「姿势不同状态」不同的是读卡器那边（F 組，f-yvonne）
+
+我先前说 `HsinHead1202` 的原作图是「CharaStudio 载入后的预设姿势」、和读卡器姿势不一致，打算两边都改 T-pose 重拍原作。
+这次真的重拍了（`Saved/Tests/HsinHeadTpose1204/`），结果如下：
+- 让探针在 T-pose 稳定 6 秒后再拍一次：新开关 `OK_PROBE_TPOSE_SHOT`／`run_card_sweep.lua --tpose-shot`，输出 `<prefix>.tpose.shot-*.png`。
+  拍出来与 T-pose 之前那组**逐像素相同**（changed_px 0、mean 0.0）：card sweep 载入的人物本来就停在 T-pose。
+- 和 12-02 的 `HsinHead1202` 比，mean 0.74／0.78。变的只有头发线条边缘的零星像素（动态骨的次像素位移），毛球本身没变
+  （`cmp_1202_vs_1204_card0_mark.png`，红点全在发丝轮廓上）。
+- 所以原作那格一直是 T-pose。真正不同状态的是读卡器：它是待机动作停在某一帧。修法是读卡器那两格改用 `camera tpose:true`，原作不用重拍。
+  我当时只读了 `clip "card sweep"` 和「没有 tpose 旗标」就推出原作「不是 T-pose」，那是从参数推画面，没有看图。
+- 程序照做：启动前确认没人在用 `D:\KoikatuSunshinezz`、通知了 A 线；`BepInEx/plugins` 290 个档前后逐项相同。
+
 ## 2026-12-04　斑块跟着 matcap 法线走：`OK_NORMAL_RAW=0` 重拍（有忙碌守门）斑块大多消失，NO_ME 不消失（F 組，f-yvonne）
 
 E 树游戏建置（含 A 线 `accessories.rs` 的 matcap 法线 log），06:02–06:12 四趟，全部有忙碌守门与眨眼冻结，torso 机位：

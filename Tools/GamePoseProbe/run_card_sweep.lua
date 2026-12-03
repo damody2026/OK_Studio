@@ -35,6 +35,7 @@ local function main()
   p:opt("--legs-target", { help = "aim --legs at this fraction of the figure's height above its soles (OK_PROBE_LEGS_TARGET_Y)" })
   p:opt("--dump-tex", { help = "regex on material names whose textures are written as PNG (OK_PROBE_DUMP_TEX)" })
   p:opt("--coord", { type = "int", help = "outfit index instead of 0 (OK_PROBE_COORD)" })
+  p:flag("--tpose-shot", { help = "with --tpose-names and a shot flag: shoot the same views again on the held T-pose, <prefix>.tpose.shot-*.png (OK_PROBE_TPOSE_SHOT)" })
   local a = p:parse(arg)
   if not a.tag:match("^[A-Za-z0-9_%-]+$") then p:fail("--tag: expected ^[A-Za-z0-9_-]+$") end
   local here = win(ok.script_dir)
@@ -74,6 +75,7 @@ local function main()
   if a.legs_ortho then fs.setenv("OK_PROBE_LEGS_ORTHO", "1") end
   if a.dump_tex then fs.setenv("OK_PROBE_DUMP_TEX", a.dump_tex) end
   if a.coord then fs.setenv("OK_PROBE_COORD", tostring(a.coord)) end
+  if a.tpose_shot then fs.setenv("OK_PROBE_TPOSE_SHOT", "1") end
   local owned
   path.copy(here .. "\\OpenKoikatsu.GamePoseProbe.dll", installed)
   local okv, err = xpcall(function()
