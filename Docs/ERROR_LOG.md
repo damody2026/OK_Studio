@@ -11767,11 +11767,22 @@ genital 网格一起移除，不只是不新增。
 （B 线 2026-12-04 的原尺寸三联图）。同一张卡用 CLI 直接开（没有库）是对的，所以 A 线在 CLI 上验过的
 每一项在画面上都验不到。
 
-**成因不只「没判游戏」，还有三个留着的全局状态**：store 与 gamefs 在两次开卡之间不关
-（`ensure_library`），gamefs 的 Replay 会用库录好的索引回答档案读取，`modsindex::serves` 会拿库的
-GUID 索引回答另一棵树的 GUID。实测库的 `mods_index.db` 里**就有**这些 KK 卡要的第三方 GUID
-（`enimaroah.TwilekHead`、`aahair001`、`yamadamod.acchairP`），所以「顶替」是拿 KKS 树的 archive
-回答 KK 卡的 GUID —— 只把入口判对、不关这三个，卡还是会从后门吃到库的资料。
+**成因是走库时拿了 KKS 的 list**：库是从 `d:/koikatusunshinezz/mods`（7351 个 archive）建的，
+`cat 110 id 2`「スパッツ」来自 **KKS 的 list，KK 根本没有这个 id**，`kks.backport.clothes` 也在
+`Tools/base_library_shared_mods.txt` 里、建库时就转进库了。所以 KKS 的东西是**建库时**进来的。
+
+**这里我自己讲过头了一次，留着当教训**：我实测库的 `mods_index.db` 里**有**这些 KK 卡要的第三方
+GUID（`enimaroah.TwilekHead`、`aahair001`、`yamadamod.acchairP`），就写成「顶替是拿 KKS 树的
+archive 回答 KK 卡的 GUID」。**那是我加的因果，不是我量到的东西**：我只用 `Select-String` 查了索引
+档的内容，没有跑任何会取档的路径。B 线拿改前的读卡器 log 反过来量，这三个 GUID 开卡时都印成
+`OKMODS unanswered`（`guid_archive` 只在这次开卡的视图里挑候选，KK 路线的视图是 KK 安装的 mods 加
+卡片目录，挑不到那棵 KKS 树），两件都真而且不矛盾（计划「一之二之二」，B 线 `6497864e5`）。
+**查档案内容不等于量执行时用了什么。**
+
+不过那三个留着的全局状态仍然要关，而且是独立的理由：store 与 gamefs 在两次开卡之间不关
+（`ensure_library`），gamefs 的 Replay 会用库录好的索引回答档案读取，`modsindex::serves` 可能拿库的
+GUID 索引去回答另一棵树的 GUID。只把入口判对、不关这三个，就得靠「视图里挑不到」这个间接性质保证
+安全，而那不是设计出来的保证。
 
 **改成怎么做**：卡的游戏看 PNG 后面的 marker（`card::card_is_kk`，`【KoiKatuChara】` 精确相等；
 `CharaSun`／`CharaSP` 都含有 `KoiKatuChara`，子串会把 Sunshine 也判成 KK），库的游戏看

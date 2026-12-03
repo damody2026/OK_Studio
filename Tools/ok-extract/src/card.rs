@@ -102,7 +102,9 @@ pub struct CardInfo {
     pub status_eyes_look_ptn: i32,
     pub status_neck_look_ptn: i32,
     pub status_coordinate: i32,
-    /// ChaFileStatus.shoesType: 0 indoor (slot 7), 1 outdoor (slot 8, default in ChaFileStatus).
+    /// ChaFileStatus.shoesType: 0 indoor (slot 7), 1 outdoor (slot 8). Both slots are category 112 and only one
+    /// is ever drawn (`ChaControl:1575`), so this decides which. The default is **the card's game's**: 0 for
+    /// Koikatsu 1, 1 for Sunshine (see `parse_card_bytes_mode_cached`).
     pub status_shoes_type: u8,
     /// ChaFileStatus.clothesState: per clothes part, 0 on, 1 half, 2/3 off (empty: not saved).
     pub status_clothes: Vec<u8>,
@@ -2299,6 +2301,52 @@ pub fn card_is_kk(data: &[u8]) -> bool {
     card_marker(data).is_some_and(|m| m.trim() == "【KoiKatuChara】")
 }
 
+/// `ChaFileStatus.shoesType` when the card's Status block does not carry it: **the card's own game's** default.
+/// Koikatsu 1's `Init()` sets 0, the indoor slot (kk_decomp `Assembly-CSharp/ChaFileStatus.cs:112`); Sunshine's
+/// sets 1 and forces 1 again at the end of its load (kks_decomp `ChaFileStatus.cs:112`, `:231`). Both shoe slots
+/// are category 112 and only the selected one is drawn (`ChaControl:1575`), so this decides which shoe is worn.
+pub(crate) fn shoes_type_default(marker: &str) -> u8 {
+    if marker.trim() == "【KoiKatuChara】" { 0 } else { 1 }
+}
+
+/// Which shoe slot an open draws (`ChaControl:1575`: slot 7 while `shoesType == 0`, slot 8 while it is 1).
+/// Sunshine **forces** `shoesType = 1` at the end of its load (kks_decomp `ChaFileStatus.cs:231`), so a Sunshine
+/// card is always the outer slot whatever it stored; a Koikatsu 1 card keeps its own `shoesType`, which defaults
+/// to 0 (`shoes_type_default`). The open used to ask neither and take 1 flat (`unity::requested_shoes_type`),
+/// which drew KK cards' outer-slot id out of the one list both slots share -- card 08's 上履き came out as
+/// ハイカットスニーカー and card 12 had no shoe (B 線 2026-12-04). `OK_SHOES_TYPE` still overrides both.
+pub fn worn_shoes_type(card: &CardInfo) -> u8 {
+    if let Some(forced) = std::env::var("OK_SHOES_TYPE").ok().and_then(|v| v.parse().ok()) { return forced; }
+    if card.marker.trim() == "【KoiKatuChara】" { card.status_shoes_type.min(1) } else { 1 }
+}
+
+#[test]
+fn a_kk_card_wears_the_shoe_slot_it_saved_and_a_sunshine_card_always_the_outer_one() {
+    let card = |marker: &str, saved: u8| CardInfo { marker: marker.to_string(), status_shoes_type: saved, ..CardInfo::default() };
+    // KK keeps what the card saved, and an unsaved one is `shoes_type_default` = 0 (the indoor slot).
+    assert_eq!(worn_shoes_type(&card("【KoiKatuChara】", 0)), 0);
+    assert_eq!(worn_shoes_type(&card("【KoiKatuChara】", 1)), 1, "a KK card that really saved 1 wears the outer slot");
+    // Sunshine's load forces 1, so every Sunshine card must stay on the outer slot whatever it stored. This is the
+    // counter-test for the KK fix: getting it wrong moves the shoe of every KKS card.
+    for saved in [0u8, 1] {
+        assert_eq!(worn_shoes_type(&card("【KoiKatuCharaSun】", saved)), 1);
+        assert_eq!(worn_shoes_type(&card("【KoiKatuCharaSP】", saved)), 1);
+        assert_eq!(worn_shoes_type(&card("", saved)), 1, "an unknown marker keeps the Sunshine behaviour");
+    }
+}
+
+#[test]
+fn the_default_shoe_slot_is_the_cards_own_games() {
+    // A KK card with no saved shoesType wears the indoor shoe: card 08's 上履き, not the ハイカットスニーカー of
+    // the same id in the outer slot (B 線 2026-12-04).
+    assert_eq!(shoes_type_default("【KoiKatuChara】"), 0);
+    // The counter-cases, which must keep Sunshine's outer slot: every Sunshine and Special Patch card, and
+    // anything whose marker we do not recognise (changing those would move every KKS card's shoe).
+    for other in ["【KoiKatuCharaSun】", "【KoiKatuCharaSP】", "", "something else"] {
+        assert_eq!(shoes_type_default(other), 1, "{other} must keep Sunshine's default shoe slot");
+    }
+}
+
 #[test]
 fn the_marker_tells_koikatsu_1_from_sunshine() {
     // A card is the PNG, then a product id, then the marker as a .NET length-prefixed string.
@@ -2361,6 +2409,13 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
         (extra, apply_shape_plugins).hash(&mut hash);
         hash.finish()
     };
+    // Which shoe slot is worn when the card's Status block does not say (`status_shoes_type`), and the two games
+    // do not agree: Koikatsu 1's `ChaFileStatus.Init()` sets `shoesType = 0`, the indoor slot (kk_decomp
+    // `Assembly-CSharp/ChaFileStatus.cs:112`), while Sunshine's sets 1 and its load forces 1 again at the end
+    // (kks_decomp `ChaFileStatus.cs:112` and `:231`). Taking Sunshine's default for a KK card drew its **outer**
+    // shoe id out of the one list both slots share: card 08's 上履き id 2 came out as ハイカットスニーカー
+    // id 22, and card 12 got no shoe at all (B 線 2026-12-04).
+    let shoes_type_default = shoes_type_default(&marker);
     let mut info = CardInfo {
         source_digest,
         marker,
@@ -2453,7 +2508,7 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
         status_eyes_look_ptn: -1,
         status_neck_look_ptn: -1,
         status_coordinate: -1,
-        status_shoes_type: 1,
+        status_shoes_type: shoes_type_default,
         status_clothes: Vec::new(),
         show_accessory: vec![true; 20],
         siru_lv: [0; 5],

@@ -74,7 +74,15 @@ pub(crate) fn extract_session_from_info(
     let mut active_shoe_meta: Option<(String, String, String)> = None;
     let mut manifest = Manifest::default();
     manifest.clothes_states = crate::unity::clothes_states();
-    manifest.shoes_type = crate::unity::requested_shoes_type();
+    // The card's own `ChaFileStatus.shoesType` (per game), not a flat 1: `card::worn_shoes_type` quotes the rule.
+    manifest.shoes_type = parsed_card.as_ref().map_or_else(crate::unity::requested_shoes_type, |c| crate::card::worn_shoes_type(c));
+    if let Some(c) = parsed_card.as_ref() {
+        // Which shoe is worn is not visible from the drawn part alone (both slots are category 112), and reading it
+        // off the wrong slot is how card 08's 上履き came out as another game's sneaker. One line, every open.
+        eprintln!("ok-extract: shoes slot {} ({}: saved shoesType {}, inner id {}, outer id {})",
+            manifest.shoes_type, if c.marker.trim() == "【KoiKatuChara】" { "KK" } else { "KKS" },
+            c.status_shoes_type, c.clothes_ids.get(7).copied().unwrap_or(-1), c.clothes_ids.get(8).copied().unwrap_or(-1));
+    }
     let mut parts: Vec<ManifestPart> = Vec::new();
     let mut skin_tint = [0.78, 0.56, 0.46, 1.0];
     let mut skin_sub = skin_tint;
@@ -1796,13 +1804,35 @@ pub(crate) fn extract_session_from_info(
                     entry.as_ref().map(|e| (&e.name, &e.main_data, e.category_no))
                 );
             }
-            let Some(entry) = entry else {
+            // A hairstyle the list cannot answer is not a bald head in the game: `ChaControl.LoadCharaFbxDataAsync`
+            // (kk_decomp `Assembly-CSharp/ChaControl.cs:8649`) falls back to the slot's default id, then to 0, and
+            // **draws** it -- `ChangeHairAsync:7000` passes `defId = {0, 1, 0, 0, 0}`, so the front hair's default is
+            // 1 and every other slot's is 0. A card whose hair mod is not installed wears the game's default hair
+            // (`cf_hair_idol_b_*`), which is what B 線 photographed; we left it bald (2026-12-04).
+            let fallback = entry.is_none().then(|| {
+                let default_id = if cat == 102 { 1 } else { 0 };
+                let hit = vanilla.get_slot(cat, default_id, default_id).cloned()
+                    .filter(|e| e.category_no == cat)
+                    .or_else(|| vanilla.get_slot(cat, 0, 0).cloned().filter(|e| e.category_no == cat));
+                if hit.is_some() {
+                    eprintln!("ok-extract: hair slot {hid} cat {cat} not in catalog: the game's default id \
+                        {default_id} is drawn instead (ChaControl defId)");
+                }
+                hit
+            }).flatten();
+            let had_entry = entry.is_some();
+            let Some(entry) = entry.or(fallback) else {
                 // Reported, not only printed: stderr does not reach the game's log, and a hairstyle that is simply not
                 // there has to say so (outfit_gaps.rs `report_empty_slot`).
                 crate::outfit_gaps::report_empty_slot(outfit, "hair", cat, hid, &guid, "", "no catalogue entry for it");
                 eprintln!("ok-extract: hair slot {hid} cat {cat} not in catalog");
                 continue;
             };
+            if !had_entry {
+                // The mod is still missing even though something is drawn: the player has to be told which one.
+                crate::outfit_gaps::report_empty_slot(outfit, "hair", cat, hid, &guid, "",
+                    &format!("no catalogue entry for it; the game's default hair ({}) is drawn instead", entry.id));
+            }
             if is_dummy_part(&entry.main_data, Some(&entry.name))
                 || is_dummy_part("", Some(&display))
             {

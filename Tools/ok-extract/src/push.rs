@@ -823,9 +823,16 @@ pub(crate) fn lookup_entry(
         return None;
     }
     let hit = vanilla.get_slot(category_no, slot, local_slot).cloned();
-    // A GUID named and not installed: the vanilla item of that id stands in. Said, not silent (outfit_gaps.rs).
+    // A GUID named and not installed: what the original does with the id it stored depends on the list row it
+    // lands on (`list::id_is_a_vanilla_coincidence`, which quotes the rule). A plain vanilla item of that id is
+    // **not** what the card asked for: the original takes the part off (99999999) and the slot falls back to its
+    // default. Only a row that is not a plain vanilla bundle is really worn, and that one is said, not silent.
     // (Only an answer of the asked category: one from another category is dropped by the callers, never worn.)
     if let Some(e) = hit.as_ref().filter(|e| !guid.trim().is_empty() && e.category_no == category_no) {
+        if crate::list::id_is_a_vanilla_coincidence(e, category_no) {
+            crate::outfit_gaps::report_missing_mod_part(category_no, e.id, guid, &e.name);
+            return None;
+        }
         crate::outfit_gaps::report_vanilla_stand_in(e.category_no, e.id, guid, &e.name);
     }
     hit

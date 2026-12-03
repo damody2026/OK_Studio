@@ -151,6 +151,22 @@ pub(crate) fn report_vanilla_stand_in(category: i32, id: i32, guid: &str, vanill
     crate::ffi::ffi_log(0, &line);
 }
 
+/// A card names a mod item whose GUID no installed archive declares, and the id it stored is a plain vanilla item
+/// of that category -- so the original takes the part off (`SetMethod(structure, 99999999)`) and the slot falls
+/// back to its default id: nothing for a clothing slot, the hairstyle 0 for hair, nothing for an accessory. Said
+/// through the same channel as the empty slots, because for the player this **is** a missing mod: it is the one
+/// row that tells them why the garment is not there. `OK_SILENT_STAND_IN=1` keeps it quiet (reverse test).
+pub(crate) fn report_missing_mod_part(category: i32, id: i32, guid: &str, vanilla: &str) {
+    static QUIET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *QUIET.get_or_init(|| std::env::var("OK_SILENT_STAND_IN").as_deref() == Ok("1")) { return; }
+    let row = format!("part=missing-mod cat={category} id={id} guid={guid} source=vanilla:{vanilla} \
+        why=mod not installed and the id is a plain vanilla item, so the part comes off (as the game does)");
+    if !remember(format!("missing-mod|{category}|{id}|{guid}"), row.clone()) { return; }
+    let line = format!("ok-extract: missing mod part {row}");
+    eprintln!("{line}");
+    crate::ffi::ffi_log(0, &line);
+}
+
 /// Every slot reported, by either pass (the conversion prints them; they do not fail it).
 pub fn empty_slots() -> Vec<String> { EMPTY_SLOTS.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(_, r)| r.clone()).collect() }
 /// Clears them (one conversion's rows must not be another card's).
