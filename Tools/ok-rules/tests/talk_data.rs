@@ -60,11 +60,13 @@ fn shipped_lines_and_events() {
     if let Some(i) = find(&d, "p0_r15_daily") {
         assert_eq!(i["reason"], "branch_role_unsupported:success");
     }
-    // Each talk category has something to say.
-    for c in ["daily", "romance", "intimacy"] {
-        let v = ask(&rules, json!({"kind": "talk_topic", "category": c, "relation": stranger, "personality": "0", "personality_id": 0, "budget": 5, "seed": 7}));
+    // Each talk category has something to say: daily and romance to a stranger, sex talk to a lover only (cut 16).
+    for (c, rel) in [("daily", stranger.clone()), ("romance", stranger.clone()), ("intimacy", json!({"id": "heroine", "stage": "lover", "talks_remaining": 5}))] {
+        let v = ask(&rules, json!({"kind": "talk_topic", "category": c, "relation": rel, "personality": "0", "personality_id": 0, "budget": 5, "seed": 7}));
         assert!(v["node"].is_string(), "{c}: {v}");
     }
+    let v = ask(&rules, json!({"kind": "talk_topic", "category": "intimacy", "relation": stranger, "personality": "0", "personality_id": 0, "budget": 5, "seed": 7}));
+    assert!(v["node"].is_null() && v["stage_gate"] == "stranger", "a stranger is offered sex talk: {v}");
     // Real favor delta clamps inside stage 0 and does not rank up (p0_r21 favor 3: 70 -> 73).
     let v = ask(&rules, json!({"kind": "talk_commit", "relation": {"id": "heroine", "favor": 70, "talks_remaining": 5}, "transaction": "heroine|p0_r21_daily", "effect": {"favor": 3, "talk_cost": 1, "memory": "p0_r21_daily"}}));
     assert_eq!((v["applied"].as_bool(), v["relation"]["favor"].as_f64()), (Some(true), Some(73.0)));

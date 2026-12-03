@@ -214,6 +214,10 @@ fn a_question_he_has_answered_is_not_asked_again_that_day() {
         let profiles: Vec<Value> = names.iter().map(|n| profile(n)).collect();
         for stage in ["stranger", "friend", "lover"] {
             for category in ["daily", "romance", "intimacy"] {
+                // Sex talk is a lover's only (cut 16, tests/intimacy_lover_only.rs): no such talk before to ask again.
+                if category == "intimacy" && stage != "lover" {
+                    continue;
+                }
                 for seed in [1, 7, 42] {
                     // Hers: her cooling and what she said last. His: what he has answered today, with any of them.
                     let mut cooling: Vec<BTreeMap<String, i32>> = vec![BTreeMap::new(); m];

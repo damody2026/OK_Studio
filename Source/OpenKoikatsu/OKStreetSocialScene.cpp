@@ -3957,7 +3957,7 @@ void AOKStreetSocialScene::RunDialogueContextProbe(double Now){
 
   EndTalk();S.Target=S.ContextGirl;S.Agents[S.Target-1].Held=true;S.Male=S.Agents[S.Target-1].Position+FVector(0,-180,0);S.Yaw=90;S.Pitch=-8;S.Distance=350;
   S.Rotations[0]=OKStreetFacingMovement(S.Agents[S.Target-1].Position-S.Male,S.Rotations[0]);S.Rotations[S.Target]=OKStreetFacingMovement(S.Male-S.Agents[S.Target-1].Position,S.Rotations[S.Target]);
-  const FString Id=OKStreetStableId(S.Manifest.Characters[S.Target]);const int32 I=OKStreetRelationIndex(S.Store,Id,S.Manifest.TalkBudget,true);S.Store.Relations[I].Stage=TEXT("stranger");S.Store.Relations[I].Favor=70;S.Store.Relations[I].TalksRemaining=5;
+  const FString Id=OKStreetStableId(S.Manifest.Characters[S.Target]);const int32 I=OKStreetRelationIndex(S.Store,Id,S.Manifest.TalkBudget,true);S.Store.Relations[I].Stage=S.ContextCategory==2?TEXT("lover"):TEXT("stranger");S.Store.Relations[I].Favor=70;S.Store.Relations[I].TalksRemaining=5; // sex talk: a lover's only (cut 16)
   const TCHAR* Categories[]={TEXT("daily"),TEXT("romance"),TEXT("intimacy")};
   if(S.ContextCategory<3)Topic(Categories[S.ContextCategory]);
   else {int32 Generic=INDEX_NONE;for(int32 N=0;N<S.Catalogue.Nodes.Num();++N){const auto& L=S.Catalogue.Nodes[N];if(L.PersonalityId==S.Manifest.Characters[S.Target].PersonalityId&&L.StageIndex==0&&L.Category==TEXT("daily")&&L.Spoken&&!OKStreetSourcePlayerPrompt(S.Catalogue,N).IsEmpty()){Generic=N;break;}}if(!Require(Generic!=INDEX_NONE,TEXT("Source generic pair unavailable")))return;QueueNode(Generic,TEXT("daily"));}
@@ -5510,7 +5510,10 @@ void AOKStreetSocialScene::Tick(float Dt){
   if(S.InterruptPhase==0&&S.TestStep>=1&&S.TestStep<=4&&S.Node==INDEX_NONE){
    if(S.TestStep>1&&S.CompletedLines<(S.TestNpc-1)*3+S.TestStep-1){S.Errors.Add(TEXT("No playable supported topic"));WriteReport(false);return;}
    if(S.TestStep==1){if(S.Greetings!=S.TestNpc)S.Errors.Add(TEXT("Greeting did not play"));Topic(TEXT("daily"));}
-   else if(S.TestStep==2)Topic(TEXT("romance"));else if(S.TestStep==3)Topic(TEXT("intimacy"));else Farewell();++S.TestStep;
+   else if(S.TestStep==2)Topic(TEXT("romance"));
+   else if(S.TestStep==3){ // sex talk is a lover's only (cut 16): she is his lover for this step
+    const int32 R=OKStreetRelationIndex(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget,true);S.Store.Relations[R].Stage=TEXT("lover");Topic(TEXT("intimacy"));}
+   else Farewell();++S.TestStep;
   }
   else if(S.TestStep==5&&S.Node==INDEX_NONE&&S.Target==INDEX_NONE){
    FOKStreetStore Reloaded;const bool Saved=OKStreetLoadSaveFile(S.Manifest.SavePath,Reloaded,Error)==EOKStreetLoad::Ok&&OKStreetWriteSave(Reloaded)==OKStreetWriteSave(S.Store);
