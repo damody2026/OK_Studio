@@ -292,6 +292,22 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
 所以 `_Color` 給 0.0196、`_MainTex` 是 8×8 全白替代圖、`_ShadowColor` 是 1 的情況下，畫面還是 0——
 中間一定還有一項把它乘成零（`_ColorMask` 的解讀、或這幾個 renderer 根本沒走到我以為的那個 program）。
 下一步：`OK_SHARED_PARAM_DUMP` 逐段比 `ForgeHairProgram.inl`，或在原作實機開同一張卡對照。
+## 2026-12-04　A 线几刀落地后重拍（E 树 03:49 建，含 a3abc6c7a、69d6bb886，不含 144ee0508）（F 組，f-yvonne）
+
+- 判读只看已落地的刀，没落地的格子记「未落地」，回归守门的格子不该变。
+- 照 `expected_after` 标的刀逐格判（`Saved/Tests/KKCompatBaseline/kk_baseline.tsv` 的 `measured_0403`）：
+  - **旗袍＋白贴图：通过。** 12 张都不再载入 `cf_o_*_china*`，没有 148 bytes 贴图，头顶上方没有白块。
+    08 号不再载入 `cf_hair_f_26_00`，胸前白流苏也不见了，所以藏件的反证不用做。
+  - **斑块：未落地。** 五张照旧，`o_body_a` 法线仍是 4130457；a3abc6c7a 只把贴图名印出来。
+  - **`o_dankon`：c12 仍载入、仍画出来。**
+  - **matching-ID：c12 仍是 50 对 48。**
+  - **回归守门：通过。** 其余 11 张缺件清单仍和 KK 逐项相同，c12 的鞋仍是 `cf_shoes_o_baseball`。
+- 拍不到的格子：
+  - 上一轮的 c02 全身、Card01 头部／背面这次都拍到了。
+  - Card01 全身三次都没拍到：每一趟它都是第一张卡，上方角落是 104,106,111，也就是面板色。
+  - c02 背面、c12 头部在第一趟拍不到，第二趟拍到了。
+  - 图在 `Saved/Tests/KKReaderCuts1204/`、`KKReaderCuts1204retry/`。
+
 ## 2026-12-04　设定页的游戏目录进不了 `OK_GAME_ROOT`：缺件检查一直在问空安装；外加「07 号大三成」是我看错（F 組，f-yvonne）
 
 - **根因**：`OKPrepareCardEnvironment`（`KKRustExtract.cpp`）只在第一次、只读 `DefaultGame.ini` 设 `OK_GAME_ROOT`。F 树那行是 `Root=` 空的，
