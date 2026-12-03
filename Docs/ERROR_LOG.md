@@ -292,6 +292,39 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
 所以 `_Color` 給 0.0196、`_MainTex` 是 8×8 全白替代圖、`_ShadowColor` 是 1 的情況下，畫面還是 0——
 中間一定還有一項把它乘成零（`_ColorMask` 的解讀、或這幾個 renderer 根本沒走到我以為的那個 program）。
 下一步：`OK_SHARED_PARAM_DUMP` 逐段比 `ForgeHairProgram.inl`，或在原作實機開同一張卡對照。
+## 2026-12-04　KK 原作探针：照 .NET 4 编译的 BepInEx 插件让 KK CharaStudio 在 mono.dll 崩溃（F 組，f-yvonne）
+
+KK（Koikatsu 1，Unity 5.6）的 Mono 跑的是 .NET 3.5 profile。`Tools/GamePoseProbe/KKCardShot.cs` 第一次照
+`build.lua` 的写法（csc 默认引用 .NET 4 的 mscorlib）编译，插件载得进去，CharaStudio 启动约 10 秒后在
+`mono.dll` 存取违规（0xc0000005）退出；不装插件、同样隐藏启动则撑过 60 秒。改成 `/nostdlib+ /noconfig`，
+只引用 KK 自己 `CharaStudio_Data/Managed` 的 `mscorlib.dll`、`System.dll`、`System.Core.dll` 后，12 张卡一次跑完
+（`Tools/GamePoseProbe/build_kk.lua`）。**给 KK 写插件一律对着游戏自己的 corlib 编，不要用框架默认的。**
+
+## 2026-12-04　`kk_reader_shots.lua` 收尾的 `reader_stop {}` 什么都没停（F 組，f-yvonne）
+
+`reader_stop` 不带 `pid`／`lane` 时不停任何程序却回成功，第一轮跑完读卡器还开着（手动按自己记下的 PID 89640 停掉）。
+脚本改成带 `reader_launch` 回来的 `pid`，并把 `reader_stop` 的回应印出来读。
+
+## 2026-12-04　KK 卡：原作在缺 mod 时退回「无」或默认部件，读卡器却画出别的部件（B 线证据，交 A 线）（F 組，f-yvonne）
+
+12 张 KK 卡（`Docs/KK_CARD_COMPAT_PLAN_20261203.md`）在 KK CharaStudio 里载入后，用探针倒出游戏自己看到的
+服装／头发 id（`Saved/Tests/KKShotCoord12/CardNN.coord.tsv`）与 Sideloader 每张卡的缺 mod 清单
+（`kk_missing_per_card.tsv`，取自同一轮的 `output_log.txt`）：
+
+- 01～06、09～11 在原作里**全裸**：9 个服装槽 `nowCoordinate` 全是 0，panst 在卡的 coordinate 里被写成 `99999999`
+  （卡的原始 bytes 里没有这个值，是载入时改的）、`nowCoordinate` 退回 0。读卡器（两条路由都一样）画出 cat 110 id 2「スパッツ」。
+- 头发：原作 4 个头发槽都是 id 0，画的是 KK 默认的 `cf_hair_idol_b_*`（橘色长发）；读卡器 `skip dummy hair id=0`，
+  而且 back hair 990（`enimaroah.TwilekHead`，缺）整个不画——**原作缺 mod 时头发退回 id 0 并画出来，我们什么都不画。**
+- 原作 Sideloader 报缺的 GUID 比计划第 8 条的清单多得多（例如 01 号：`HeadMod`、`[Frostation] Skin Tight Suit Pack`、
+  `8246asdf.GS_UpperEye`、`moderchan.CharamakerSupportMOD`、`kks.backport.clothes`、`A-fan.Nipples`……），
+  我们的 log 里这些一个也没报缺，等于用了别的东西顶上（KKS 基础库或原版同号部件）。
+- 08 号：原作外鞋 id 22 是深棕皮鞋，读卡器是灰色球鞋；胸前多一块白色布（bra id 3 在原作被上衣盖掉）。
+- 12 号（男）：原作有黑长发、白球鞋（inner id 201），读卡器没头发、没鞋，且多一个 `o_dankon`。
+
+图（原作 | 读卡器经 OK 基础库 | 读卡器 `OK_BASE_LIBRARY` 指到不存在＝走 KK abdata）：
+`Saved/Tests/KKReaderKK1204/triples/CardNN.<full|head|torso|back>.png`，两边同为正交、同机位。
+B 线不改 `ok-extract`，以上交给 A 线（`oklib::open_original_card` 对任何原作卡都走 KKS 基础库，`oklib.rs:2093`）。
+
 ## 2026-12-02　讀卡器 MCP `camera` 的 `projection`／`ortho_width` 設了沒作用（量測尺本身靜默失敗）
 
 **症狀**：`ortho_width` 44 和 120 拍出同一張圖，`state` 卻回報 orthographic／44。

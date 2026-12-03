@@ -1,0 +1,163 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using BepInEx;
+using UnityEngine;
+
+// KK (Koikatsu 1, Unity 5.6) CharaStudio: several cards in one instance, each shot the same way as the card reader
+// will be shot. Built against the KK install by build_kk.lua (Probe.cs needs KKS / Unity 2019 APIs and does not build
+// there). OK_KK_SHOT_LIST=<file>, each line <card path> TAB <output prefix>. Per card, in outfit 0, eyes open and not
+// blinking, after the card has loaded:
+//   <prefix>.parts.tsv   every renderer: path, mesh, vertex count, enabled/active, each material's name and shader
+//   <prefix>.shots.tsv   the figure's bounds and each view's centre, orthographic size, pitch
+//   <prefix>.shot-<view>.png / .graded.png   orthographic 1600x1000 on gray, before / after Studio's display grade
+// Views: full (whole figure), head (0.3 of the height at 0.86 of it), torso (0.4 at 0.62), back (full from behind).
+// Only reads: no card, scene or configuration is saved. <list>.done is written when every card is finished.
+[BepInPlugin("openkoikatsu.kk-card-shot", "OpenKoikatsu KK Card Shot", "1.0.0")]
+public sealed class KKCardShot : BaseUnityPlugin {
+    private const int W = 1600, H = 1000;
+
+    private void Start() {
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OK_KK_SHOT_LIST"))) StartCoroutine(Run());
+    }
+
+    private IEnumerator Run() {
+        string list = Environment.GetEnvironmentVariable("OK_KK_SHOT_LIST");
+        // Studio builds its scene after the plugins start.
+        float ready = Time.realtimeSinceStartup + 120f;
+        while (!Singleton<Studio.Studio>.IsInstance() && Time.realtimeSinceStartup < ready) yield return null;
+        yield return new WaitForSecondsRealtime(10f);
+        var studio = Singleton<Studio.Studio>.Instance;
+        foreach (string line in File.ReadAllLines(list)) {
+            if (line.Trim().Length == 0) continue;
+            string[] cols = line.Split('\t');
+            string card = cols[0], output = cols[1];
+            ChaControl cha = null; string error = null;
+            try {
+                studio.InitScene(false);
+                var file = new ChaFileControl();
+                if (!file.LoadCharaFile(card, byte.MaxValue, true, true)) throw new Exception("Cannot read character card: " + card);
+                Studio.OCIChar oci = file.parameter.sex == 0 ? (Studio.OCIChar)Studio.AddObjectMale.Add(card) : Studio.AddObjectFemale.Add(card);
+                cha = oci.charInfo;
+                if (cha.fileStatus.coordinateType != 0 && !cha.ChangeCoordinateTypeAndReload((ChaFileDefine.CoordinateType)0)) throw new Exception("Outfit 0 reload rejected");
+            } catch (Exception ex) { error = ex.ToString(); }
+            if (error != null) { File.WriteAllText(output + ".error.txt", error); continue; }
+            yield return new WaitForSecondsRealtime(8f);
+            float deadline = Time.realtimeSinceStartup + 60f;
+            while (!cha.loadEnd && Time.realtimeSinceStartup < deadline) yield return null;
+            if (!cha.loadEnd) { File.WriteAllText(output + ".error.txt", "load timeout"); continue; }
+            cha.ChangeEyesBlinkFlag(false); cha.ChangeEyesOpenMax(1f);
+            yield return new WaitForSecondsRealtime(1f);
+            yield return new WaitForEndOfFrame();
+            try { WriteParts(cha, output); WriteCoord(cha, output); Shoot(cha, output); }
+            catch (Exception ex) { File.WriteAllText(output + ".error.txt", ex.ToString()); }
+        }
+        try { studio.InitScene(false); } catch (Exception) { }
+        File.WriteAllText(list + ".done", "done");
+        Application.Quit();
+    }
+
+    private static string R(float v) { return v.ToString("R", CultureInfo.InvariantCulture); }
+    private static string V(Vector3 v) { return R(v.x) + "," + R(v.y) + "," + R(v.z); }
+
+    private static string PathOf(Transform t) {
+        var names = new List<string>();
+        for (; t != null; t = t.parent) names.Add(t.name);
+        names.Reverse();
+        return string.Join("/", names.ToArray());
+    }
+
+    private static void WriteParts(ChaControl cha, string output) {
+        using (var w = new StreamWriter(output + ".parts.tsv")) {
+            w.WriteLine("path\tmesh\tvertices\tenabled\tactive\tmaterials");
+            foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) {
+                var skin = r as SkinnedMeshRenderer; var filter = r.GetComponent<MeshFilter>();
+                var mesh = skin != null ? skin.sharedMesh : filter != null ? filter.sharedMesh : null;
+                var mats = new List<string>();
+                foreach (Material m in r.sharedMaterials) mats.Add(m == null ? "null" : m.name + "|" + (m.shader == null ? "" : m.shader.name));
+                w.WriteLine(PathOf(r.transform) + "\t" + (mesh == null ? "" : mesh.name) + "\t" + (mesh == null ? 0 : mesh.vertexCount) + "\t" +
+                    r.enabled + "\t" + r.gameObject.activeInHierarchy + "\t" + string.Join(";", mats.ToArray()));
+            }
+        }
+    }
+
+    // What the loaded character is wearing, as the game sees it: per clothes slot the part id in the current outfit
+    // (nowCoordinate) and in the card's own outfit 0, clothesState, and whether objClothes holds an object; hair ids;
+    // accessory type/id and showAccessory. Tells "the card has no clothes" from "the game did not build them".
+    private static void WriteCoord(ChaControl cha, string output) {
+        using (var w = new StreamWriter(output + ".coord.tsv")) {
+            var st = cha.fileStatus;
+            w.WriteLine("coordinateType\t" + st.coordinateType + "\tcoordinates\t" + cha.chaFile.coordinate.Length);
+            var now = cha.nowCoordinate; var card0 = cha.chaFile.coordinate[0];
+            for (int i = 0; i < now.clothes.parts.Length; i++) {
+                GameObject o = i < cha.objClothes.Length ? cha.objClothes[i] : null;
+                w.WriteLine("clothes\t" + i + "\tnow=" + now.clothes.parts[i].id + "\tcard0=" + card0.clothes.parts[i].id +
+                    "\tstate=" + (i < st.clothesState.Length ? st.clothesState[i].ToString() : "-") +
+                    "\tobj=" + (o == null ? "null" : o.name + (o.activeInHierarchy ? ":active" : ":inactive")));
+            }
+            var hair = cha.fileHair.parts;
+            for (int i = 0; i < hair.Length; i++) {
+                GameObject o = i < cha.objHair.Length ? cha.objHair[i] : null;
+                w.WriteLine("hair\t" + i + "\tid=" + hair[i].id + "\tobj=" + (o == null ? "null" : o.name));
+            }
+            for (int i = 0; i < now.accessory.parts.Length; i++) {
+                var a = now.accessory.parts[i];
+                if (a.type == 120 && a.id == 0) continue;
+                GameObject o = i < cha.objAccessory.Length ? cha.objAccessory[i] : null;
+                w.WriteLine("accessory\t" + i + "\ttype=" + a.type + "\tid=" + a.id + "\tshow=" + (i < st.showAccessory.Length && st.showAccessory[i]) +
+                    "\tobj=" + (o == null ? "null" : o.name));
+            }
+        }
+    }
+
+    private static void Shoot(ChaControl cha, string output) {
+        Bounds b = new Bounds(cha.transform.position, Vector3.zero);
+        foreach (Renderer r in cha.transform.GetComponentsInChildren<Renderer>())
+            if (r.enabled && r.gameObject.activeInHierarchy) b.Encapsulate(r.bounds);
+        float h = b.size.y;
+        var views = new List<object[]> {
+            new object[] { "full", b.center, h * 0.55f, 0f },
+            new object[] { "head", new Vector3(b.center.x, b.min.y + h * 0.86f, b.center.z), h * 0.15f, 0f },
+            new object[] { "torso", new Vector3(b.center.x, b.min.y + h * 0.62f, b.center.z), h * 0.2f, 0f },
+            new object[] { "back", b.center, h * 0.55f, 180f } };
+        Component grade = null;
+        if (Camera.main != null) foreach (Component c in Camera.main.GetComponents<Component>())
+            if (c != null && c.GetType().Name == "AmplifyColorEffect" || c != null && c.GetType().BaseType != null && c.GetType().BaseType.Name == "AmplifyColorBase") { grade = c; break; }
+        var render = grade == null ? null : grade.GetType().GetMethod("OnRenderImage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+        bool graded = grade != null && render != null && ((Behaviour)grade).enabled;
+        var cameraObject = new GameObject("OpenKoikatsu KK shot camera");
+        var camera = cameraObject.AddComponent<Camera>();
+        if (Camera.main != null) camera.CopyFrom(Camera.main);
+        camera.orthographic = true; camera.clearFlags = CameraClearFlags.SolidColor; camera.backgroundColor = Color.gray;
+        camera.nearClipPlane = 0.01f; camera.farClipPlane = 100f;
+        var rt = new RenderTexture(W, H, 24); camera.targetTexture = rt;
+        var capture = new Texture2D(W, H, TextureFormat.RGB24, false);
+        var previous = RenderTexture.active;
+        using (var w = new StreamWriter(output + ".shots.tsv")) {
+            w.WriteLine("bounds_min\t" + V(b.min)); w.WriteLine("bounds_max\t" + V(b.max)); w.WriteLine("height\t" + R(h));
+            w.WriteLine("graded\t" + graded + "\t" + (grade == null ? "none" : grade.GetType().Name));
+            w.WriteLine("colorSpace\t" + QualitySettings.activeColorSpace);
+            foreach (var v in views) {
+                string name = (string)v[0]; Vector3 c = (Vector3)v[1]; float size = (float)v[2], pitch = (float)v[3] * Mathf.Deg2Rad;
+                camera.orthographicSize = size;
+                camera.transform.position = c + new Vector3(0f, 0f, 3f * Mathf.Cos(pitch)) + new Vector3(3f * Mathf.Sin(pitch), 0f, 0f);
+                camera.transform.LookAt(c);
+                camera.Render();
+                RenderTexture.active = rt; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
+                File.WriteAllBytes(output + ".shot-" + name + ".png", capture.EncodeToPNG());
+                if (graded) {
+                    var g = RenderTexture.GetTemporary(W, H, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+                    render.Invoke(grade, new object[] { rt, g });
+                    RenderTexture.active = g; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
+                    File.WriteAllBytes(output + ".shot-" + name + ".graded.png", capture.EncodeToPNG());
+                    RenderTexture.ReleaseTemporary(g);
+                }
+                w.WriteLine("view\t" + name + "\t" + V(c) + "\t" + R(size) + "\t" + R((float)v[3]));
+            }
+        }
+        RenderTexture.active = previous; camera.targetTexture = null;
+        UnityEngine.Object.Destroy(capture); UnityEngine.Object.Destroy(rt); UnityEngine.Object.Destroy(cameraObject);
+    }
+}
