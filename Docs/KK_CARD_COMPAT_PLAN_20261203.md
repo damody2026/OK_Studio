@@ -133,10 +133,38 @@ KKS 的東西是**建庫時**進來的，不是開卡時讀樹：基礎庫的 `m
 
 另一條更正：「讀卡器一個缺 mod 都沒報」只對 CLI 成立。讀卡器開卡時有印
 `OKMODS unanswered guid: … (library index; the tree is never walked on an open)`，c01 印了 17 個
-（＝原作報缺的 18 個減掉 `kks.backport.clothes`）。**但每個行程只在第一張卡印**，同一行程後面
-開的卡沒有記錄 —— 這是讀卡器側的缺陷，結案條件要求讀卡器把缺的 GUID 列出來。
+（＝原作報缺的 18 個減掉 `kks.backport.clothes`）。
 
-**使用者會踩到的風險**：這台機器讀卡器的使用者設定遊戲目錄是 `D:/KoikatuSunshinezz`（7351 個 zipmod）。
+**再更正（B 線 2026-12-04，commit `13d4c4277`）：上面那句「每個行程只在第一張卡印」也是錯的，
+而且「索引有沒有被用來回答」A 線和 B 線兩邊都對 —— 是兩條路徑。**
+
+- `OKMODS unanswered` 不是每行程第一張卡，是**每行程總共 20 行的上限**
+  （`modsindex.rs:594` 的 `SAID < 20`，在 `ok-extract`）。c01 一張就把額度用光；同一個 GUID
+  每次開卡都會再印一次。那只是 log。
+- 真正逐張卡、給使用者看的是 UE 的 `CheckAbsentMods`（`OKGalleryWidget.cpp:2753`）：結果進
+  Inspector 與畫面通知，字走文字表、掛了 `OKBusy`。實測同一行程連開 c01／c02／c08，
+  三張都印 `OK absent mods: 1`，畫面顯示「已載入3D，但缺少 1 個 mod」。
+  **所以「每張都要報、要進 UI」本來就成立，不用另做。**
+- 問題在**內容**：遊戲目錄指 KK 時 c01 只列 `pandaman_snekers` 1 個（原作報缺 18 個），
+  c08 只列 `Kipfel_headmod` 1 個（原作 4 個）。這份清單走
+  `oklib::card_absent_mods`（`oklib.rs:2130`），**是被 KKS 樹建的庫索引回答了**；
+  可是同一次開卡「畫圖」那條路徑上，`TwilekHead` 等照樣 unanswered。
+  → A 線量到的「索引回答了 GUID」對的是**缺件清單**那條路，B 線量到的「開卡沒用到 KKS 樹」
+  對的是**畫圖**那條路。兩條都真。
+- **待確認**：`c80da88dc` 的 `without_library` 有沒有連 `card_absent_mods` 一起關掉。
+  判法：改後讀卡器開 c01，`OK absent mods` 應該是 13 而不是 1。
+
+B 線順手加的診斷：`CheckAbsentMods` 原本在世代或卡片不符時靜默 return，現在會印
+`OK absent mods: dropped for <卡> (<原因>)`。12-04 00:04 那輪四張 KK 卡一行結果都沒有、
+這次重現不出來，所以留這行給下次查。**它的反面測試沒做成**（MCP 的 open 要等載入完成才回，
+檢查 1～2 秒就先回來，連開三張觸發不到丟棄），所以這行只是診斷，不是守門。
+
+**使用者會踩到的風險（B 線 2026-12-04 已用使用者自己的預設設定實測改前行為）**：
+遊戲目錄指 `D:/KoikatuSunshinezz` 時開 c01、c02 都照樣「已載入3D」，缺件只列 `pandaman_snekers`，
+**16 個 GUID 真的被 KKS 樹的 mod 回答，畫的是錯的東西而且不報錯**。
+`c80da88dc` 之後應該明確失敗，要等 F 樹拿到那個修正才能實測改後。
+
+這台機器讀卡器的使用者設定遊戲目錄是 `D:/KoikatuSunshinezz`（7351 個 zipmod）。
 使用者用預設開 KK 卡時走的就是 KKS 安裝。`c80da88dc` 之後這種組合應該明確失敗而不是畫錯的東西，
 **要用使用者自己的預設設定實測確認一次**。
 
@@ -188,10 +216,13 @@ KK 卡不走。重跑一次 `convert` 就两边都精确了。
 把两个方向都钉住（本家卡仍要被回答，否则守门就只是「全部拒绝」），并且钉住
 「`game` 栏位写坏（`koikatsu` 这种）＝没有答案」与「stamp 不能把 marker 原有栏位弄掉」。
 
-**第 4 条「我们一个缺 mod 都没报」的成因确认**：库的 `mods_index.db` 里**有**这些 KK 卡要的
-第三方 GUID（实测 `enimaroah.TwilekHead`、`aahair001`、`yamadamod.acchairP` 都在里面，
-`pandaman_snekers` 不在），所以经库开卡时这些 GUID 是拿 **KKS 树**的 archive 回答的 —— 这就是
-「读卡器到底有没有读到 `D:\KoikatuSunshinezz\mods`」的证据：经由库的索引，有。
+**第 4 条「我们一个缺 mod 都没报」**：库的 `mods_index.db` 里**有**这些 KK 卡要的第三方 GUID
+（实测 `enimaroah.TwilekHead`、`aahair001`、`yamadamod.acchairP` 都在里面，`pandaman_snekers`
+不在）。**这只是索引档的内容**：这笔是直接 `Select-String` 查档案，没有跑任何会取档的路径，所以它
+不能当成「开卡时用它回答了」——我先前那句「经由库的索引，有」是加上去的因果，已撤回（B 线用改前的
+读卡器 log 反过来量，这三个 GUID 开卡时都印 `OKMODS unanswered`，见「一之二之二」）。
+缺 mod 没被报出来的实际原因是走库时拿了 KKS 的 list（スパッツ 那个 id KK 根本没有），加上
+`push.rs` 的 vanilla stand-in 把同号的原版件穿上去，所以槽位看起来是满的。
 改完之后同一张 c01 报出 13 个 GUID 缺（`enimaroah.TwilekHead`、`pandaman_snekers`、
 `aahair001`、`com.DeathWeasel.AccessoryHair*`、`[Frostation]`、`yamadamod.*`…），
 12 张分别报 1～22 个。
