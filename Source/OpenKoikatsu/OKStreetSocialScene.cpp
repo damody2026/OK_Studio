@@ -469,6 +469,8 @@ int64 BankruptCheckHour=-1,BankruptLogTick=-1;double BankruptShowAt=0;TArray<FSt
  TArray<FString> FreeTalkSpeechLines,FreeTalkSpeechPaths,FreeTalkReplayParts;TArray<uint8> FreeTalkSpeechReady,FreeTalkSpeechStreamed;TArray<TSharedPtr<FKKRuntimeSpeechStream,ESPMode::ThreadSafe>> FreeTalkSpeechStreams;int32 FreeTalkSpeechGeneration=0,FreeTalkSpeechCharacter=INDEX_NONE,FreeTalkSpeechPlayed=0,FreeTalkSpeechFiles=0;int64 FreeTalkSpeechSerial=0;double FreeTalkSpeechNext=0,FreeTalkSpeechRepliedAt=0;FString FreeTalkSpeechChannel;TArray<double> FreeTalkSpeechSentAt;
  FString FreeTalkCaptionPlayer,FreeTalkCaptionHer;
  FString OverheardCaption; // two girls' chat he overheard: who said it to whom, apart from the lines said to him (R2 #24)
+ TSet<int32> TopicMoodShown; // the topic categories whose "she likes / does not care for it" line this talk has shown (R2 #27)
+ double HerLineReadUntil=0;bool MealEndWaitLogged=false; // her last line said stays readable till then (scene s): the meal's end waits (R2 #23)
  TArray<int64> FreeTalkReplay;int32 FreeTalkReplayTotal=0,FreeTalkReplaySpeaker=INDEX_NONE;double FreeTalkReplayNext=0;
  // The replayed line now playing, for the galgame scene (its box and portrait): bumped per line.
  // Who says it (0: him), whose conversation it belongs to, whether her voice plays it, and until when a line without a
@@ -1122,7 +1124,7 @@ bool AOKStreetSocialScene::BeginTalk(int32 Character){
   UE_LOG(LogTemp,Display,TEXT("Street talk: actor %d is asleep, not woken"),Character);return false;
  }
  const auto& Agent=S.Agents[Character-1];
- EndTalk();S.TalkFailureNotice.Reset();S.OverheardCaption.Reset();S.MaleAddressed=false;S.Target=Character;S.TalkStartMinute=OKStreetMindNow(S);ProbeVoiceInfo();S.TopicsOpen=false;S.Agents[Character-1].Held=true;
+ EndTalk();S.TalkFailureNotice.Reset();S.OverheardCaption.Reset();S.TopicMoodShown.Reset();S.MaleAddressed=false;S.Target=Character;S.TalkStartMinute=OKStreetMindNow(S);ProbeVoiceInfo();S.TopicsOpen=false;S.Agents[Character-1].Held=true;
  S.Yaw=(Agent.Position-S.Male).Rotation().Yaw;S.Pitch=-8;
  S.Rotations[Character]=OKStreetFacingMovement(S.Male-Agent.Position,S.Rotations[Character]);
  S.Rotations[0]=OKStreetFacingMovement(Agent.Position-S.Male,S.Rotations[0]);
@@ -1198,6 +1200,10 @@ void AOKStreetSocialScene::Topic(const FString& Category){
 static FString OKStreetScriptedName(const FString& Name);
 static FString OKStreetTopicMoodLine(FOKStreetSceneState& S){
  if(S.Target==INDEX_NONE||S.TopicMoodCategory<0||(S.TopicMood!=TEXT("liked")&&S.TopicMood!=TEXT("disliked")))return FString();
+ // Once a talk for each category: several of her lines carry the same one (胡桃's gift question and her daily one are both
+ // "food and culture" in the original), and the same "her eyes lit up" after each read as a line left over (攻略 R2 #27).
+ if(S.TopicMoodShown.Contains(S.TopicMoodCategory))return FString();
+ S.TopicMoodShown.Add(S.TopicMoodCategory);
  const FString Cat=OKT(*FString::Printf(TEXT("ui.scene.topic_category_%d"),S.TopicMoodCategory));
  const FString Line=OKMsg(S.TopicMood==TEXT("liked")?TEXT("ui.scene.topic_mood_liked"):TEXT("ui.scene.topic_mood_disliked"),{{TEXT("name"),*OKStreetScriptedName(S.Manifest.Characters[S.Target].Name)},{TEXT("category"),*Cat}});
  return Line;
@@ -1389,6 +1395,9 @@ void AOKStreetSocialScene::FinishLine(){
  // Said: into the history log (cut 14), whatever kind of line it was.
  {FreeTalkEnsureLog();const int32 Added=OKStreetHistoryCommitLine(S.FreeTalkLog,S.FreeTalkSerial,S.LineLog,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.Characters[0].Name,S.Manifest.Characters[S.Target].Name,FDateTime::Now().ToString(TEXT("%m-%d %H:%M")));
   if(Added){S.FreeTalkLogDirty=true;UE_LOG(LogTemp,Display,TEXT("Street history: +%d for node=%s (history %d)"),Added,*Line.Id,OKStreetHistoryCount(S.FreeTalkLog));}}
+ // Her line stays readable a moment after it is said (the silent lines' reading time): what comes next waits (R2 #23).
+ {const double Now=SceneTime();S.HerLineReadUntil=Now+FMath::Clamp(1.5+0.12*S.Message.Len(),2.0,8.0);
+  UE_LOG(LogTemp,Display,TEXT("Street line said: node=%s at scene %.1f s, readable until %.1f s"),*Line.Id,Now,S.HerLineReadUntil);}
  FString FaceError;OKResetCrowdRuntimeFaceExpression(this,S.Target,FaceError);
  if(S.InvitationActive){CompleteInvitation();return;}
  if(S.TouchActive){CompleteTouch();return;}
@@ -2780,7 +2789,7 @@ void AOKStreetSocialScene::AdvanceCollectedTopic(){
  auto& S=*State;if(!S.CollectedActive||S.Target==INDEX_NONE)return;
  if(S.TopicSequence.IsValidIndex(S.TopicPart)){
   const auto Part=S.TopicSequence[S.TopicPart++];
-  UE_LOG(LogTemp,Display,TEXT("Street topic part %d/%d: him=\"%s\" shown=\"%s\" her=\"%s\""),S.TopicPart,S.TopicSequence.Num(),*Part.MaleText,*OKStreetMaleLine(Part.MaleText,Part.MaleJp),Part.Node==INDEX_NONE?TEXT(""):*Part.Line.TextZh);
+  UE_LOG(LogTemp,Display,TEXT("Street topic part %d/%d at scene %.1f s: him=\"%s\" shown=\"%s\" her=\"%s\""),S.TopicPart,S.TopicSequence.Num(),SceneTime(),*Part.MaleText,*OKStreetMaleLine(Part.MaleText,Part.MaleJp),Part.Node==INDEX_NONE?TEXT(""):*Part.Line.TextZh);
   if(Part.Node==INDEX_NONE){S.PlayerLine=OKStreetMaleLine(Part.MaleText,Part.MaleJp);S.SilentTopicUntil=SceneTime()+1.5;RefreshUI();return;}
   S.MaleLineOverride=OKStreetMaleLine(Part.MaleText,Part.MaleJp);
   if(!QueueNode(Part.Node,TEXT("collected"))){S.MaleLineOverride.Reset();return;}

@@ -746,7 +746,14 @@ void AOKStreetSocialScene::TickMeal(float Dt){
  }
  // She said she cannot eat any more (stop_eating) at 99: her dish is not waiting for her either. Counted as waiting,
  // the meal never ended and "walk me home after" never came (R3-247).
+ // Her line still being said, or said only a moment ago (its reading time, FinishLine): the meal's end waits for it. It
+ // came the same second and "菜都吃完了" with her "time to go" took the box from her answer to his topic before it could
+ // be read (攻略 R2 #23: 「很有趣，去找找」).
+ const double SceneNow=SceneTime();
+ const bool HerLineOn=S.Node!=INDEX_NONE||S.CollectedActive||S.RelationshipPending||OKCrowdRuntimeSpeechActive(this,Her)||SceneNow<S.HerLineReadUntil;
  {bool Waiting=false;for(const auto& D:S.Table)if(D.Percent>0.f&&(!D.ForHer||!D.Served||(CanEat(DishOwner(D),D)&&!S.StopEating)))Waiting=true;
+  if(!Waiting&&HerLineOn){if(!S.MealEndWaitLogged){S.MealEndWaitLogged=true;UE_LOG(LogTemp,Display,TEXT("Street meal: the table is done at scene %.1f s; it waits for her line (readable until %.1f s)"),SceneNow,S.HerLineReadUntil);}return;}
+  S.MealEndWaitLogged=false;
   // Nobody at the table can eat any more (she alone, full with her soup half left): the eating is over for what they
   // do next (TickThenAction), the dishes stay.
   if(!Waiting&&AnyLeft)S.TableClearedAt=SceneTime();
@@ -757,7 +764,7 @@ void AOKStreetSocialScene::TickMeal(float Dt){
   // Eaten clean and still hungry (below mind.rs hungry_mood's 25): said next to it, not only in her status far above.
   // 惠惠 at 10 after the explosion's pancake and cocoa said "all eaten, my strength is back to full" (R6-167).
   if(Satiety<25.f)S.TellHer.Add(OKMsg(TEXT("ui.scene.game_fact_note"),{{TEXT("fact"),OKT(TEXT("ui.economy.eaten_still_hungry_fact"))}}));
-  UE_LOG(LogTemp,Display,TEXT("Street meal: everything eaten (her satiety %.0f)"),Satiety);RefreshUI();
+  UE_LOG(LogTemp,Display,TEXT("Street meal: everything eaten at scene %.1f s (her satiety %.0f)"),SceneNow,Satiety);RefreshUI();
  }
 }
 
