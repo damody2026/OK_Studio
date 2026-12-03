@@ -1104,9 +1104,21 @@ pub(crate) fn refusal_gains_nothing(category: &str, stage: &str, refusal: bool, 
     }
 }
 
+/// Sex talk is a lover's only: one test for the talk category (cut 16) and for the erotic topic items (cut 17).
+fn erotic_open(stage: &str) -> bool {
+    stage == "lover"
+}
+
 /// Whether this talk category may be offered at her stage: sex talk (intimacy) only to a lover (cut 16).
 pub(crate) fn intimacy_allowed(category: &str, stage: &str) -> bool {
-    category != "intimacy" || stage == "lover"
+    category != "intimacy" || erotic_open(stage)
+}
+
+/// Whether a topic item of this category may be told her at her stage (cut 17): the erotic ones (胸の話, 好きな体位 …)
+/// only to a lover. They lie on the street like any other topic, so with the talk category closed (cut 16) a stranger
+/// could still be told one and her lewdness and desire rose: the gate would have been for show.
+pub(crate) fn topic_category_allowed(category: i32, stage: &str) -> bool {
+    category != EROTIC_CATEGORY || erotic_open(stage)
 }
 
 /// A branch's outcome: by her preference axes, by weights, or by talk temper.
@@ -1848,6 +1860,11 @@ pub fn eval(data: Option<&TalkData>, kind: &str, r: &Value) -> Option<Result<Val
                 let who = Who::from(r);
                 let interests = who.likes.clone();
                 let (answer, asked) = (n("answer"), n("asked"));
+                // An erotic topic item to someone not his lover: not told (cut 17), the same words as the talk category.
+                let stage = r.get("relation").and_then(|v| v.get("stage")).and_then(Value::as_str).unwrap_or("stranger").to_string();
+                if let Some(a) = answer.and_then(|a| d.topics.find(a)).filter(|a| !topic_category_allowed(a.category, &stage)) {
+                    return Ok(json!({"message": crate::tr::t("talk.intimacy_not_lover"), "stage_gate": stage, "category": a.category}));
+                }
                 // The topic he tells her about (not an answer to hers): its category and whether she likes it, for the
                 // player to see (the scene's reaction line).
                 let told = if asked.is_none() { answer.and_then(|a| d.topics.find(a)).map(|t| t.category) } else { None };
@@ -1868,6 +1885,16 @@ pub fn eval(data: Option<&TalkData>, kind: &str, r: &Value) -> Option<Result<Val
                 let libido = crate::traits::Traits::from_profile(r.get("profile").unwrap_or(&Value::Null)).libido;
                 let desire = desire * (0.5 + libido as f32 / 100.0);
                 Ok(json!({"effect": e, "match": asked.map(|q| topic_match(&d.topics, answer, q)), "point": point, "sex_desire": desire, "category": told.unwrap_or(-1), "mood": mood, "used": used}))
+            }
+            "topic_open" => {
+                // The topic item categories that may be shown in the bag for her stage (cut 17): the erotic ones only to a
+                // lover, so a stranger does not see them at all. Request: relation (stage).
+                let d = need()?;
+                let stage = r.get("relation").and_then(|v| v.get("stage")).and_then(Value::as_str).unwrap_or("stranger");
+                let mut open: Vec<i32> = d.topics.topics.iter().map(|t| t.category).filter(|c| topic_category_allowed(*c, stage)).collect();
+                open.sort();
+                open.dedup();
+                Ok(json!({"open": open}))
             }
             "rare_topics_used" => {
                 // The bag: which of his rare topics (rarity 2+) he has already told her, to grey them out.
