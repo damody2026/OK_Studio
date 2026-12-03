@@ -286,7 +286,7 @@ struct FOKStreetSceneState {
  bool PhoneUseOnlyTest=false,PhoneUseChecked=false,PhoneUseCancelChecked=false;int32 PhoneUseActorsVerified=0,PhoneUseProbePhase=0,PhoneUseSamples=0,PhoneUseVoices=0,PhoneUseProbeVoices=0;double PhoneUseProbeAt=0;FString PhoneUseProbeSave;FVector PhoneUseFirstHand[2];
  bool PresentationOnlyTest=false;int32 PresentationPhase=0,PresentationGirl=1,PresentationStandChecks=0,PresentationStatPhase=0,PresentationTopicButtons=0,DebugSliders=0;double PresentationAt=0;TSet<int32> PresentationRunActors;FOKStreetStore PresentationStore;
  TArray<FOKStreetRelationshipDialogue> RelationshipDialogues;TArray<FOKStreetTopicPart> RelationshipSequence;int32 RelationshipPart=0,RelationshipVoices=0;double RelationshipSilentUntil=0;
- bool ContextOnlyTest=false;int32 ContextPhase=0,ContextGirl=1,ContextCategory=0,ContextChecks=0,ContextConfessions=0,ContextRefusals=0;double ContextAt=0;FString ContextSave,ActivePromptBranch;TArray<TSharedPtr<FJsonValue>> ContextEvidence;
+ bool ContextOnlyTest=false;int32 ContextPhase=0,ContextGirl=1,ContextCategory=0,ContextChecks=0,ContextConfessions=0,ContextRefusals=0;int64 ContextSerial=0;double ContextAt=0;FString ContextSave,ActivePromptBranch;TArray<TSharedPtr<FJsonValue>> ContextEvidence;
  bool FreeTalkOpen=false,FreeTalkBusy=false,FreeTalkListening=false,FreeTalkAsrBusy=false;FString FreeTalkDraft;FOKStreetNotice FreeTalkNotice;
  // Alone, a counter's or a purchase's notice also goes to the message box (TickNoticeAlone): the serial last shown there.
  uint32 NoticeShown=0;
@@ -3962,7 +3962,11 @@ static FString OKStreetContextCoverage(int32 Checks,int32 Confessions,int32 Refu
 }
 
 void AOKStreetSocialScene::RunDialogueContextProbe(double Now){
- auto& S=*State;auto Require=[&](bool Pass,const TCHAR* Why){if(Pass)return true;S.Errors.Add(Why);WriteReport(false);return false;};
+ auto& S=*State;
+ // Every stop says how far it got and where (girl, category, phase), not only the check that failed.
+ auto Require=[&](bool Pass,const TCHAR* Why){if(Pass)return true;
+  const FString Line=OKStreetContextCoverage(S.ContextChecks,S.ContextConfessions,S.ContextRefusals,FString::Printf(TEXT("stopped at girl %d category %d phase %d: %s"),S.ContextGirl,S.ContextCategory,S.ContextPhase,Why));
+  UE_LOG(LogTemp,Warning,TEXT("%s"),*Line);S.Errors.Add(Line);WriteReport(false);return false;};
  if(!Require(Now-S.StartedAt<360,TEXT("Dialogue context probe timed out"))||!S.AllReady)return;
  if(S.ContextPhase==0){
   if(S.ContextGirl>5){S.ContextPhase=4;UE_LOG(LogTemp,Display,TEXT("%s"),*OKStreetContextCoverage(S.ContextChecks,S.ContextConfessions,S.ContextRefusals,TEXT("finished")));WriteReport(S.Errors.IsEmpty());return;}
@@ -3976,29 +3980,36 @@ void AOKStreetSocialScene::RunDialogueContextProbe(double Now){
   if(S.Node==INDEX_NONE||S.PlayerLine.IsEmpty())UE_LOG(LogTemp,Warning,TEXT("Dialogue context miss: girl=%d category=%d node=%d player=%s message=%s"),S.ContextGirl,S.ContextCategory,S.Node,*S.PlayerLine,*S.Message);
   if(!Require(S.Node!=INDEX_NONE&&!S.PlayerLine.IsEmpty(),TEXT("Female reply lost its exact source question")))return;
   auto J=MakeShared<FJsonObject>();J->SetNumberField(TEXT("slot"),S.Target);J->SetStringField(TEXT("node"),S.Catalogue.Nodes[S.Node].Id);J->SetStringField(TEXT("branch"),S.ActivePromptBranch);J->SetStringField(TEXT("player"),S.PlayerLine);J->SetStringField(TEXT("female"),S.Message);S.ContextEvidence.Add(MakeShared<FJsonValueObject>(J));
-  S.ContextAt=Now;S.ContextPhase=1;return;
+  FreeTalkEnsureLog();S.ContextSerial=S.FreeTalkSerial;S.ContextAt=Now;S.ContextPhase=1;return;
  }
  if(S.ContextPhase==1){
-  // Short source replies can complete between mouth samples. Confirm the real
-  // audio state instead of requiring a nonzero phoneme on this exact frame.
+  // The line came out: her voice is playing or done, or the line was said and went into the history (FinishLine
+  // commits it after its voice, or after a subtitle's reading time when it has no voice). A subtitle-only line used
+  // to wait here for ever for a voice it never had.
   EOKRuntimeSpeechState Speech=EOKRuntimeSpeechState::Idle;FString Error;const bool Known=OKGetCrowdRuntimeSpeechState(this,S.Target,Speech,Error);
-  // A line that never plays (no voice: a subtitle only) used to wait here for ever, saying nothing; the run looked
-  // like it had simply not finished. Now it says how far it got and why it stopped.
-  if(Now-S.ContextAt>30&&(!Known||(Speech!=EOKRuntimeSpeechState::Playing&&Speech!=EOKRuntimeSpeechState::Completed))){
-   const FString Why=FString::Printf(TEXT("stalled at girl %d category %d (node %s): her voice never played (speech state %d%s%s)"),S.ContextGirl,S.ContextCategory,S.Node!=INDEX_NONE?*S.Catalogue.Nodes[S.Node].Id:TEXT("-"),int32(Speech),Error.IsEmpty()?TEXT(""):TEXT(", "),*Error);
+  const bool Voiced=Known&&(Speech==EOKRuntimeSpeechState::Playing||Speech==EOKRuntimeSpeechState::Completed);
+  const bool Said=S.FreeTalkSerial>S.ContextSerial;
+  // Neither in 30 s: say how far it got and why it stopped, never wait for ever.
+  if(Now-S.ContextAt>30&&!Voiced&&!Said){
+   const FString Why=FString::Printf(TEXT("stalled at girl %d category %d (node %s): the line never came out (no voice: speech state %d%s%s; not said: history serial %lld)"),S.ContextGirl,S.ContextCategory,S.Node!=INDEX_NONE?*S.Catalogue.Nodes[S.Node].Id:TEXT("-"),int32(Speech),Error.IsEmpty()?TEXT(""):TEXT(", "),*Error,S.FreeTalkSerial);
    const FString Line=OKStreetContextCoverage(S.ContextChecks,S.ContextConfessions,S.ContextRefusals,Why);UE_LOG(LogTemp,Warning,TEXT("%s"),*Line);S.Errors.Add(Line);WriteReport(false);return;}
-  if(Now-S.ContextAt<.25||!Known||(Speech!=EOKRuntimeSpeechState::Playing&&Speech!=EOKRuntimeSpeechState::Completed))return;
+  if(Now-S.ContextAt<.25||(!Voiced&&!Said))return;
+  UE_LOG(LogTemp,Display,TEXT("Dialogue context line out: girl %d category %d by %s"),S.ContextGirl,S.ContextCategory,Voiced?TEXT("voice"):TEXT("subtitle"));
   ++S.ContextChecks;
   FScreenshotRequest::RequestScreenshot(FPaths::GetPath(S.Manifest.SocialReport)/FString::Printf(TEXT("context.%d.%d.png"),S.ContextGirl,S.ContextCategory),true,false);
   S.ContextPhase=5;return;
  }
  if(S.ContextPhase==5){
   EndTalk();if(++S.ContextCategory<4){S.ContextPhase=0;return;}
-  S.Target=S.ContextGirl;S.Agents[S.Target-1].Held=true;const int32 I=OKStreetRelationIndex(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget,true);S.Store.Relations[I].Stage=TEXT("stranger");S.Store.Relations[I].Favor=100;S.Store.Relations[I].TalksRemaining=5;S.ContextSave=OKStreetWriteSave(S.Store);
-  RelationshipEvent(TEXT("confession"));if(!Require(S.RelationshipPending&&S.RelationshipVoiceRequired&&!S.RelationshipVoiceCompleted&&S.PendingEffect.RelationEvent==TEXT("lover"),TEXT("Stranger at favor 100 did not start source acceptance")))return;
+  S.Target=S.ContextGirl;S.Agents[S.Target-1].Held=true;const int32 I=OKStreetRelationIndex(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget,true);S.Store.Relations[I].Stage=TEXT("stranger");S.Store.Relations[I].Favor=150;S.Store.Relations[I].TalksRemaining=5;S.ContextSave=OKStreetWriteSave(S.Store);
+  // A stranger confesses only over 100 favor, and is sure of a yes only from 150 (talk.rs confession, R17-3).
+  // A very shy one may say yes by running off and phoning (shy_confession, up to 100 % at shyness 94): the seed puts her
+  // shy roll (the second draw) at 99, so the yes is the voiced scene this test is about for anyone up to shyness 93.
+  int32 Seed=0;for(;Seed<100000;++Seed){FRandomStream R(Seed);R.RandRange(0,99);if(R.RandRange(0,99)==99)break;}
+  S.Random.Initialize(Seed);RelationshipEvent(TEXT("confession"));if(!Require(S.RelationshipPending&&S.RelationshipVoiceRequired&&!S.RelationshipVoiceCompleted&&S.PendingEffect.RelationEvent==TEXT("lover"),TEXT("Stranger at favor 150 did not start source acceptance")))return;
   ApplyRelationship();if(!Require(OKStreetWriteSave(S.Store)==S.ContextSave,TEXT("Confession committed before ordered dialogue completed")))return;
   EndTalk();if(!Require(OKStreetWriteSave(S.Store)==S.ContextSave,TEXT("Cancelled confession changed relation")))return;
-  S.Target=S.ContextGirl;S.Agents[S.Target-1].Held=true;RelationshipEvent(TEXT("confession"));S.ContextPhase=2;return;
+  S.Target=S.ContextGirl;S.Agents[S.Target-1].Held=true;S.Random.Initialize(Seed);RelationshipEvent(TEXT("confession"));S.ContextPhase=2;return;
  }
  if(S.ContextPhase==2){
   if(S.RelationshipPending){Require(OKStreetWriteSave(S.Store)==S.ContextSave,TEXT("Confession committed before final source line"));return;}
@@ -4007,7 +4018,8 @@ void AOKStreetSocialScene::RunDialogueContextProbe(double Now){
  }
  if(S.ContextPhase==6){
   const auto R=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget);
-  if(!Require(R.Stage==TEXT("lover")&&R.Favor==0&&R.TalksRemaining==4,TEXT("Completed source confession did not save lover relation exactly once")))return;
+  // Her favor carries over on a yes (never below 50), so 150 stays 150.
+  if(!Require(R.Stage==TEXT("lover")&&R.Favor==150&&R.TalksRemaining==4,TEXT("Completed source confession did not save lover relation exactly once")))return;
   FOKStreetStore Reload;FString Error;if(!Require(OKStreetLoadSaveFile(S.Manifest.SavePath,Reload,Error)==EOKStreetLoad::Ok&&OKStreetWriteSave(Reload)==OKStreetWriteSave(S.Store),TEXT("Confession saved relation did not reload")))return;
   const FString Saved=OKStreetWriteSave(S.Store);ApplyRelationship();if(!Require(Saved==OKStreetWriteSave(S.Store),TEXT("Confession double confirm changed save")))return;
   ++S.ContextConfessions;EndTalk();S.ContextPhase=7;
@@ -4016,7 +4028,12 @@ void AOKStreetSocialScene::RunDialogueContextProbe(double Now){
   S.Target=S.ContextGirl;S.Agents[S.Target-1].Held=true;const int32 I=OKStreetRelationIndex(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget,true);S.Store.Relations[I].Stage=TEXT("friend");S.Store.Relations[I].Favor=70;S.Store.Relations[I].TalksRemaining=5;S.ContextSave=OKStreetWriteSave(S.Store);
   int32 Seed=0;for(;Seed<1000;++Seed){FRandomStream R(Seed);if(R.RandRange(0,99)>=55)break;}
   S.Random.Initialize(Seed);RelationshipEvent(TEXT("confession"));if(!Require(S.RelationshipPending&&S.RelationshipVoiceRequired&&S.Node!=INDEX_NONE&&S.PendingEffect.RelationEvent.IsEmpty()&&!S.PlayerLine.IsEmpty(),TEXT("Source confession refusal did not queue both speakers")))return;
-  ApplyRelationship();if(!Require(OKStreetWriteSave(S.Store)==S.ContextSave,TEXT("Refusal committed before source audio")))return;EndTalk();if(!Require(OKStreetWriteSave(S.Store)==S.ContextSave,TEXT("Refusal cancellation changed relation")))return;
+  ApplyRelationship();if(!Require(OKStreetWriteSave(S.Store)==S.ContextSave,TEXT("Refusal committed before source audio")))return;
+  // Walking off from a no keeps the no (CommitDecidedRefusal, 11-27: he could otherwise ask again at once until she
+  // said yes): -25 and one talk spent. Then she is put back as she was, to hear the whole voiced refusal.
+  EndTalk();{const auto Cut=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.ContextGirl]),S.Manifest.TalkBudget);
+   if(!Require(Cut.Stage==TEXT("friend")&&Cut.Favor==45&&Cut.TalksRemaining==4,TEXT("Refusal cut short was not kept as a refusal")))return;}
+  {const int32 Back=OKStreetRelationIndex(S.Store,OKStreetStableId(S.Manifest.Characters[S.ContextGirl]),S.Manifest.TalkBudget,true);S.Store.Relations[Back].Stage=TEXT("friend");S.Store.Relations[Back].Favor=70;S.Store.Relations[Back].TalksRemaining=5;S.ContextSave=OKStreetWriteSave(S.Store);}
   S.Target=S.ContextGirl;S.Agents[S.Target-1].Held=true;S.Random.Initialize(Seed);RelationshipEvent(TEXT("confession"));S.ContextPhase=8;return;
  }
  if(S.ContextPhase==8){
@@ -4026,7 +4043,8 @@ void AOKStreetSocialScene::RunDialogueContextProbe(double Now){
  }
  if(S.ContextPhase==9){
   const auto R=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget);
-  if(!Require(R.Stage==TEXT("friend")&&R.Favor==70&&R.TalksRemaining==4,TEXT("Completed source refusal changed relationship or budget incorrectly")))return;
+  // A refusal costs 25 favor (CONFESS_REFUSE_FAVOR): 70 → 45, still a friend.
+  if(!Require(R.Stage==TEXT("friend")&&R.Favor==45&&R.TalksRemaining==4,TEXT("Completed source refusal changed relationship or budget incorrectly")))return;
   FOKStreetStore Reload;FString Error;if(!Require(OKStreetLoadSaveFile(S.Manifest.SavePath,Reload,Error)==EOKStreetLoad::Ok&&OKStreetWriteSave(Reload)==OKStreetWriteSave(S.Store),TEXT("Refusal save failed reload")))return;
   const FString Saved=OKStreetWriteSave(S.Store);ApplyRelationship();if(!Require(Saved==OKStreetWriteSave(S.Store),TEXT("Refusal double confirmation changed save")))return;
   ++S.ContextRefusals;EndTalk();++S.ContextGirl;S.ContextCategory=0;S.ContextPhase=0;
