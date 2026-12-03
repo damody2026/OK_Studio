@@ -673,6 +673,26 @@ RAW=0   只換 matcap 法線 → 4132742 / 62679825be76d8b3 ；_NormalMap 不變
 09 號（eyeline／nip）       → 144ee0508（只印 log；缺「原作的 null 畫出來長什麼樣」那張圖）
 ```
 
+## 一之十一、讀卡器跑的是編輯器目標的 DLL（所以拍圖與建置會互鎖，B 線 2026-12-04）
+
+`CardReaderDevelopment.cmd` 跑的是 **`UnrealEditor.exe -game`**（`run_card_reader_development.lua`），載入的是
+**編輯器目標**的 DLL，**不是 game 目標的 exe**。後果有三個，這幾輪都踩到了：
+
+1. **拍圖本身就會鎖住這棵樹的編輯器 DLL**，所以 A 線那次 `OpenKoikatsuEditor` 的 `LNK1104`
+   （`UnrealEditor-OKHGShading.dll` 被鎖）是 B 線的讀卡器造成的，不是誰違規。
+2. **建了 game 目標不等於讀卡器拿到新程式**。`2b1299007`（06:05:17）之後，讀卡器用的
+   `UnrealEditor-KKUnityBundle.dll` 還是 06:02:59 那份，game 目標的 `OpenKoikatsu.exe`（06:04:30）讀卡器
+   根本不用——**那時去拍只會量到舊行為**。協調者（我）先前說「拍圖走 game 目標不需要編輯器」是錯的。
+3. 所以順序固定：**A 線建編輯器 → 回報 `UnrealEditor-KKUnityBundle.dll` 時間戳 → B 線 claim slot 拍 →
+   拍完 `reader_stop` 並 release**。每趟都要這樣收尾，否則兩邊互鎖。
+
+**換了建置就是新的仪器**：三格對照要全部用同一份新 DLL 重拍，不沿用舊建置拍的格子（那個差可能來自建置
+本身）。順便可做一次驗證：**同一個預設，新舊兩個建置拍出來應逐像素相同**（新 DLL 只多了一個預設關閉的
+開關）——這同時檢查「預設關閉真的零行為變化」與「建置本身沒帶進別的變化」，不同就停下來查。
+
+**`busy=-` 是「忙碌清單是空的」**（`OKReaderScreen.cpp:2054`，`OKBusy::Running()` 為空時回 `-`）；讀不到
+時 `screen_busy` 回 `unreadable: …`，守門把它當成忙。所以那四張 rejected 帧當時**真的不忙**，守門沒有漏洞。
+
 ## 二、怎麼切成兩條線
 
 兩條都會動共用程式碼，所以**檔案所有權分清**：
