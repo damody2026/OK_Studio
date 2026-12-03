@@ -593,7 +593,25 @@ pub(crate) fn extract_session_from_info(
             (crate::mods::UncensorGenitalKind::Penis, is_penis_mesh as fn(&str) -> bool, card.display_penis),
             (crate::mods::UncensorGenitalKind::Balls, is_balls_mesh as fn(&str) -> bool, card.display_balls),
         ] {
-            if !crate::mods::uncensor_genital_displayed(&game_root, kind, card.sex, shown) {
+            // **Says its three inputs, not just its answer.** Whether a card ends up with `o_dankon` depends on the
+            // card's own `DisplayPenis`/`DisplayBalls` (absent on most cards), the character's sex, and the
+            // installation's `Genderbender Allowed`; with none of them in the log, "it is drawn and the original
+            // does not draw it" could not be narrowed to which of the three disagrees (B 線 2026-12-04, c12).
+            // Two gates, not one. `DisplayPenis` is the plugin's; `fileStatus.visibleSonAlways` is the game's, and
+            // Studio sets it false for a freshly added card (`card::son_is_drawn` quotes the whole chain). Card 12
+            // says `DisplayPenis = true` and the original still draws no son, which neither `5bfc170b1` nor
+            // `ff1679445` could explain: this is the third path.
+            // Both kinds: `RefObjKey.S_Son` is the object named **`n_dankon`** (kk_decomp `ChaReference.cs:310`),
+            // the node `o_dankon` and `o_dan_f` both hang under, so the one gate covers the scrotum too.
+            let displayed = crate::mods::uncensor_genital_displayed(&game_root, kind, card.sex, shown)
+                && crate::card::son_is_drawn();
+            crate::profile::line(format!("ok-extract: uncensor {kind:?} displayed={displayed} sex={} card={} \
+                genderbender={:?} visibleSonAlways={} candidates={}", card.sex,
+                shown.map_or("-".to_owned(), |v| v.to_string()),
+                crate::mods::uncensor_config_flag_of(&game_root, "Genderbender Allowed"),
+                crate::card::son_is_drawn(),
+                genital_sources.iter().filter(|m| is_kind(&m.name)).count()));
+            if !displayed {
                 genital_sources.retain(|mesh| !is_kind(&mesh.name));
                 continue;
             }

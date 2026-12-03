@@ -1959,6 +1959,12 @@ fn genital_exclude_key(kind: UncensorGenitalKind, sex: i32) -> &'static str {
     }
 }
 
+/// One `UncensorSelector` configuration flag of an installation, for saying in the log which input decided
+/// something (`extract.rs`'s `uncensor … displayed=` line). None when the file or the key is not there.
+pub(crate) fn uncensor_config_flag_of(game_root: &Path, key: &str) -> Option<bool> {
+    uncensor_config_text(game_root).as_deref().and_then(|text| uncensor_config_flag(text, key))
+}
+
 pub(crate) fn uncensor_config_flag(text: &str, key: &str) -> Option<bool> {
     uncensor_config_value(text, key).map(|value| {
         let value = value.to_ascii_lowercase();

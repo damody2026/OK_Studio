@@ -2321,6 +2321,44 @@ pub fn worn_shoes_type(card: &CardInfo) -> u8 {
     if card.marker.trim() == "【KoiKatuChara】" { card.status_shoes_type.min(1) } else { 1 }
 }
 
+/// `fileStatus.visibleSonAlways`: **whether the son object is drawn at all**, which is a different question from
+/// UncensorSelector's `DisplayPenis` (that one is the plugin's own "which one, and does the maker show it").
+///
+/// Measured from both games' decompiled sources, and the two answers agree:
+/// * `ChaFileStatus.MemberInit()` leaves it **true** (kk_decomp `ChaFileStatus.cs:148`, kks_decomp the same line),
+///   and the Status block is never read from a card at all (`parse_card_bytes_mode_cached`), so that is the value a
+///   card arrives with.
+/// * CharaStudio's own `ChaControl.Initialize` then sets it true again (kk_decomp
+///   `Managed/CharaStudio_Data/Assembly-CSharp/ChaControl.cs:241`) -- **but adding a card overwrites it**:
+///   `AddObjectMale.cs:133` / `AddObjectFemale.cs:169` assign `_info.visibleSon`, and `OICharInfo.visibleSon` is a
+///   plain field with no initializer, i.e. **false** (`Studio/OICharInfo.cs:89`). `AddObjectAssist.UpdateState`
+///   applies it, and the Studio build's `ChaControl.cs:1241` gates the `S_Son` object's active state on it.
+/// * UncensorSelector deliberately does **not** overwrite it in Studio:
+///   `fileStatus.visibleSonAlways = (StudioAPI.InsideStudio ? visibleSonAlways : DisplayPenis)`
+///   (kk_decomp `KK_Plugins/KK_UncensorSelector/KK_Plugins/UncensorSelector.cs:468`).
+///
+/// So a card freshly added in CharaStudio -- the only original we can compare a card reader against, the same
+/// reference the Status decision uses -- draws **no son, whatever `DisplayPenis` the card carries**: card 12 says
+/// `DisplayPenis = true` and the original still draws none (B 線 2026-12-04). Its mesh is still loaded and attached,
+/// exactly as the plugin loads it; this is only the active gate.
+///
+/// `OK_VISIBLE_SON=1` turns it on, which is what the H scene and the one-on-one need (`visibleSon` is set there:
+/// `HSceneProc.cs:2518`), and is the positive control for this gate.
+pub fn son_is_drawn() -> bool { son_is_drawn_with(std::env::var("OK_VISIBLE_SON").ok().as_deref()) }
+
+/// The decision itself, so both answers are pinned without touching the environment.
+fn son_is_drawn_with(requested: Option<&str>) -> bool {
+    requested.and_then(|v| v.trim().parse::<i32>().ok()).is_some_and(|v| v != 0)
+}
+
+#[test]
+fn the_son_is_drawn_only_when_something_asks_for_it() {
+    // Nothing asked: the Studio value, false. That is a card opened on its own.
+    for quiet in [None, Some(""), Some("0"), Some("no")] { assert!(!son_is_drawn_with(quiet), "{quiet:?}"); }
+    // Asked: on. The H scene and the one-on-one set this; it is also the positive control for the gate.
+    for asked in ["1", "2", " 1 "] { assert!(son_is_drawn_with(Some(asked)), "{asked}"); }
+}
+
 #[test]
 fn a_kk_card_wears_the_shoe_slot_it_saved_and_a_sunshine_card_always_the_outer_one() {
     let card = |marker: &str, saved: u8| CardInfo { marker: marker.to_string(), status_shoes_type: saved, ..CardInfo::default() };
