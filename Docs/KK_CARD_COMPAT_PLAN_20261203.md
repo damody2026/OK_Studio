@@ -580,6 +580,50 @@ color space**——它決定原作那次 blit 有沒有去 gamma，也就決定�
 `normalmapformatcap`），正控要證明兩個位置都到得了，不要重複「只裝一半」；③ **c07 是天然的反面測試**，
 那條臂在 c07 上必須什麼都不改（fnv 逐位元相同）。
 
+### color space 量到了：KK 也是 linear 工程（A 線 `2b1299007`）
+
+新診斷 `ok-extract <遊戲> --oklib shader-space <名稱片段> [bundle 片段] [執行緒]`，印每支程式裡的
+`unity_ColorSpaceDouble`（linear 4.594794）。**bundle 片段是必要的**，不給會讀完整棵 abdata；只讀遊戲
+bundle 不讀 mod（mod 帶自己那份拷貝，保留它被編譯時的空間）。
+
+```
+KK  studio/*  Skybox/Cubemap     double=4.594794   <-- linear
+KKS studio/*  Skybox/Cubemap     double=4.594794
+兩邊同一個 bundle 裡 Skybox/Procedural  double=2
+chara/oo_base.unity3d 的角色著色器  KK 與 KKS 都是 2
+```
+
+**`2` 的意思是「沒找到 4.5948 這個字面值」，不是 gamma 工程**——同一個 bundle 裡兩支給兩個值就證明了
+（AGENTS.md：「量不出來也不等於排除」）。A 線中途據此寫下「KK 是 gamma」，靠同一支 `Skybox/Cubemap`
+兩邊對照才翻過來。**拿角色著色器問色彩空間問不出東西**，這個負面結果留在這裡，不要再走一次。
+讀不到程式時印 `double=none`，不印數字。
+
+### 那條臂：`OK_ME_NORMAL_SRGB=1`（預設關閉，零行為變化）
+
+只對 MaterialEditor **覆寫**的法線恢復線性化。兩半都量到：覆寫貼圖由 `ImageHelper.cs:83` 的四參數
+`new Texture2D(2,2,format,mipmaps)` 載入（`linear` 預設 false ⇒ sRGB），而 KK 是 linear ⇒ 取樣器會去
+gamma；遊戲自己匯入成法線的 bundle 貼圖 `m_ColorSpace=0`，本來就以 `source_srgb=false` 進來。所以窄到
+只收覆寫，**不是**整個 `OK_NORMAL_RAW=0`（後者還會重新線性化「自己說是 sRGB 的 bundle 貼圖」，正是
+11-29 關掉的東西）。反面測試 `the_me_override_srgb_arm_reaches_overrides_only`：開關開著而圖來自 bundle
+時決策必須停在預設位置。
+
+**落點（比對每次開卡產生的全部法線哈希）——這一臂不是 KK 專屬的：**
+
+```
+KK   c01 c02 c03 c04 c05 c09 c10 c11 → 只有 o_body_a_NormalMapForMatCap 換了
+     c06 c07 c08 c12                 → 逐位元相同（天然反面測試）
+KKS  k02 k03 k06 k07 k08             → 衣服／配件的覆寫法線換了
+     k04 k05 k09 k10 k11 k12         → 逐位元相同
+```
+
+拍圖要兩組一起看（KK 八張＋KKS 五張），**只拍 KK 會漏掉 KKS 那五張的回歸**。
+
+**還沒量、不要據此推論**：`body normal map stored` 兩臂完全相同 ⇒ 身體 `_NormalMap` 那個落點沒走這條路
+（它的 `source_srgb` 不是從 overridden 來的）。於是同一張圖（`crc=f7252ce2404e3272`、`a00=0`）在兩個落點
+拿到兩種處理，而原作那側兩個落點是**同一次** `ConvertNormalMap`——很可能是缺陷，但要先量到那條路上
+`source_srgb` 的來源才動。**判圖時的陷阱：「形狀變了但還在」是只改到兩個落點之一的簽名，不是成因判錯**
+（先前 `OK_NO_ME_BODY_NORMAL=1` 就是同一個形狀）。
+
 **log diff 與圖的分工（寫死）**：log diff（逐部件 fnv）判的是「這一臂有沒有真的改到資料」，
 是正控該做的事；**斑塊在不在只有原尺寸圖判得出來**。先用 log diff 確認開關生效（生效才值得拍），
 再拿原尺寸圖判斑塊。兩樣都要，順序固定。log diff 當成守門的話，就變成一個量不到斑塊卻會印出
