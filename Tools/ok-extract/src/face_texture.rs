@@ -940,6 +940,27 @@ pub(crate) fn texture_id_taken_off(vanilla:&ChaListCatalog,mods:&ChaListCatalog,
     }
 }
 
+/// **The two registered properties 09号 hangs on, printed on every open whether or not anything is wrong.**
+/// The line above (`body nip id=...`) only speaks when a texture is taken off, and a line that appears only then
+/// cannot tell "the mod is installed" from "the card never named a mod" from "nobody asked" — the same shape as the
+/// instrument whose silence was read as a ruled-out cause (2026-12-04, `Docs/ERROR_LOG.md`). So: the id the card
+/// carries, the GUID it names for that category, whether that GUID is installed here, and what the original's field
+/// holds after `ResolveStructure` (`99999999` when it was taken off). `ours=` is what we draw with today.
+pub(crate) fn note_registered_texture_ids(vanilla: &ChaListCatalog, mods: &ChaListCatalog, card: &CardInfo,
+    guid_index: &std::collections::HashMap<String, PathBuf>) {
+    for (property, cat, id) in [("eyelineUpId", 412, card.eyeline_up_id), ("nipId", 423, card.nip_id)] {
+        let row = card.resolves.iter().find(|r| r.category_no == cat);
+        let taken_off = texture_id_taken_off(vanilla, mods, card, guid_index, cat, id, None);
+        crate::profile::line(format!("ok-extract: registered id property={property} cat={cat} card_id={id} \
+            guid={} local={} rows={} installed={} original={} ours={id}",
+            row.map_or("-", |r| if r.mod_id.trim().is_empty() { "(empty)" } else { r.mod_id.as_str() }),
+            row.map_or(-1, |r| r.local_slot),
+            card.resolves.iter().filter(|r| r.category_no == cat).count(),
+            row.map_or("no-row".to_owned(), |r| guid_path(guid_index, &r.mod_id).is_some().to_string()),
+            if taken_off { "99999999".to_owned() } else { id.to_string() }));
+    }
+}
+
 #[cfg(test)]
 mod taken_off_tests {
     use super::*;

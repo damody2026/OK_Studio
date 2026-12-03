@@ -894,6 +894,7 @@ pub(crate) fn extract_session_from_info(
             // a nipple texture from a mod this installation lacks comes out as the same-numbered vanilla one, while
             // the original has 99999999 here and a null texture. **Said, not acted on yet** -- see the same note in
             // `head_body.rs`: what a null sampler draws has not been shot.
+            crate::face_texture::note_registered_texture_ids(&vanilla, &mod_catalog, card, &guid_index);
             if crate::face_texture::texture_id_taken_off(&vanilla, &mod_catalog, card, &guid_index, 423, card.nip_id, None) {
                 eprintln!("ok-extract: body nip id={}: the mod is not installed, so the original has 99999999 here \
                     and its texture is null; we use the same-numbered catalogue row (not yet changed)", card.nip_id);
