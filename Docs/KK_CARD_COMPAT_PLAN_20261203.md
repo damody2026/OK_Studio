@@ -673,6 +673,45 @@ RAW=0   只換 matcap 法線 → 4132742 / 62679825be76d8b3 ；_NormalMap 不變
 09 號（eyeline／nip）       → 144ee0508（只印 log；缺「原作的 null 畫出來長什麼樣」那張圖）
 ```
 
+### 最熱的候選：`is_normalmapformatcap`，一個我們一個讀取點都沒有的 ME float（A 線 `104846022`）
+
+身體 `cf_m_body` 上的 ME float 覆寫：
+
+```
+c01 c02 c04 c05 c11   is_normalmapformatcap=2    <-- 回報有斑塊的那五張，全部是 2
+c10                   is_normalmapformatcap=2    （但它 matcap=0.4，別人是 1）
+c03                   is_normalmapformatcap=1
+c09                   is_normalmapformatcap=1.2
+c06 c07 c08 c12       沒有這一筆
+```
+
+**它在整個專案裡 grep 不到任何讀取點**（`Tools/ok-extract` 全部 `.rs`、`Plugins/`／`Source/` 的
+`.cpp`／`.h`／`.usf`／`.ush`）；值會經 `apply_me_floats` 進到材質 floats，但沒有人拿它做任何事。名字講的
+是「matcap 法線的格式」，而斑塊剛被拍到跟著 matcap 法線走——**但目前只有兩件是量到的：卡片設了它、
+我們不讀它。`2` 在 KKUTS 裡實際做什麼還沒量到，所以不寫機制、不據此改畫面。** c10 也是 2 卻沒被回報
+斑塊，「所以比較不明顯」是推論、沒測過。
+
+**缺的兩格，兩側各一：**
+1. **A 線**：`2` 在 KKUTS 裡做什麼——宣告的型別、預設值、它閘住的分支（`--oklib shader-space` 那條路，
+   或 `kk_decomp` 的 `KK_MaterialEditor` property 登記表）。`1`／`1.2`／`2` 三種值同時存在，所以連
+   「它是開關還是係數」都還沒定。
+2. **B 線**：UE 的身體材質裡**有沒有任何一隻腳接 `is_NormalMapFormatCap`**——A 線 grep 不到的是編譯進去
+   的 material graph 資產，那在 B 線那側。**有接 ⇒「我們算錯了」；一隻都沒接 ⇒「我們從沒問過」**，
+   兩種的修法完全不同。而「grep 不到」要分清是「資產裡沒接」還是「只搜了原始碼」。
+
+**⚠「那五張共用這一組覆寫」本身不是成因的證據。** 它們是同一個作者預設出來的，共用的東西會有一大串：
+`1st_shadecolor_feather=0.38`／`_step=0.85`、`highcolor_power=0.42`、`detailnormalmapscale=1.5`、
+`is_speculartohighcolor=1`、`matcap=1`、`matcapcolor=0.63,0.53928,0.4788,1`、`notusetexspecular=0.1284728`、
+`outlineadjust=1.5`、`rotate_matcapuv=-0.7654271`、`shadowextend=0.1469436`、`specularpower=0.1276468`——
+c01／c02／c05／c11 四張逐值相同。**要一項一項問「我們讀不讀它」才有用**，不要再拿「共用」當證據。
+
+量級感（`--oklib me-tex`）：c01 `textures=495 floats=1017 colors=610 shaders=164 renderers=749`；
+c07 `textures=1 floats=26 colors=2 shaders=1 renderers=0`；c08 `textures=59 floats=0 colors=36 shaders=23
+renderers=5`。`note_part_textures` 另補上原本漏掉的 `_NormalMask` 與 `_HairGloss` 兩層。
+
+**規矩：B 線在拍圖時不建 E 樹的編輯器目標。** 那一趟要停在同一份 DLL 上，拍圖中途換掉它底下的 DLL 就是
+另一種「取圖時機」的錯（和那張忙碌中拍到的中間狀態同一族）。等 B 線回報收工再補建。
+
 ### 三方對照的預先登記預測（A 線量測，2026-12-04）
 
 量到的（c02／c04 各一組，**量測不是讀程式碼推的**）：
