@@ -4314,6 +4314,20 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             println!("OKOUTFITSALL cards={} failed={failed}", args.len() - 1);
             if failed > 0 { std::process::exit(1); }
         }
+        "absent-mods" => {
+            // absent-mods <card>...: the list the reader shows under 「已載入3D，但缺少 N 個 mod」, exactly as the
+            // reader asks for it (`ok_card_absent_mods` -> `card_absent_mods`). The open's own `item missing` lines
+            // are a different question (what a part could not be drawn from) and were being read as if they were
+            // this one: the reader listed 1 mod for card 01 while the open reported 13 (B 線 2026-12-04). One line
+            // per card so both can be compared side by side.
+            for name in &args[1..] {
+                let card = PathBuf::from(name);
+                match card_absent_mods(game, &card) {
+                    Ok(absent) => println!("OKABSENT ok\t{}\tcount={}\t{}", card.display(), absent.len(), absent.join(" ")),
+                    Err(e) => println!("OKABSENT fail\t{}\t{e}", card.display()),
+                }
+            }
+        }
         "hair-check" => {
             // hair-check <card>...: open each card as the reader does (her own HairDeck hair, `okHk`, put on) and
             // require a visible hair part a cooked game can draw. A bred child whose hair the package dropped looked

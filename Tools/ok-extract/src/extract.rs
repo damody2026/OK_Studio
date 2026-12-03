@@ -21,6 +21,8 @@ pub(crate) fn extract_session_from_info(
     // together, reported once each); another card starts a fresh list, or a reader would go quiet about the second
     // card's slots because the first card had the same ids.
     if let Some(digest) = card_digest { crate::outfit_gaps::begin_card(digest); }
+    // The GUID-index refusal lines are a per-card budget, not a per-process one (`modsindex::begin_card_refusals`).
+    crate::modsindex::begin_card_refusals();
     let rig_key = |what: &str, mesh: &ExtractedMesh| card_digest.map(|d| format!("{d:016x}|{outfit}|{what}|{}|{}", mesh.name, mesh.path_id));
     if game_root.join("require_complete_mods").ok_is_file() {
         if let Some(card)=parsed_card.as_ref() {

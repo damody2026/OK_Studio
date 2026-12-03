@@ -341,6 +341,37 @@ id 0 那一列、畫出它是什麼，「なし」是那一列自己 `p_dummy`�
 逐項仍是 52,48,50,53,79,50,51，而且有正面證據走的是庫
 （`original card sees 56 archive(s) of mods/ besides the shared mods`）。
 
+
+## 一之六、缺件清單的口徑，與 18 對 13 的差（A 線 2026-12-04）
+
+**兩個數字回答的是兩個問題，兩邊都不是錯的：**
+
+| 來源 | 問的是什麼 | 範圍 | c01 | c08 |
+|---|---|---|---|---|
+| `oklib::card_absent_mods`（讀卡器畫面上那條，`ok_card_absent_mods` → `CheckAbsentMods`） | 這張卡**點名的 mod**，哪些這台機器一個 zipmod 都沒有 | **整張卡**的 sideloader resolve 清單（所有服裝、所有槽，與現在穿哪一套無關），扣掉遷移過的舊 id 與 UncensorSelector 部件（`modsindex::classify`） | **18** | **4** |
+| 開卡的 `item missing` 行（`outfit_gaps::report_empty_slot`） | **這一套服裝畫不出來的部件**，各自缺在哪 | 只有這次開的那套、而且只有真的要載入的槽 | 13 | 3 |
+
+原作 Sideloader 對 c01 報 18、c08 報 4，和 `card_absent_mods` **逐項相同**（實測
+`--oklib absent-mods`，新增的子命令，2026-12-04）。所以：
+
+- **給使用者看的就是 `card_absent_mods` 這條**，它的口徑本來就和原作一樣（整張卡、點名的 mod），
+  不用改。結案條件「缺件與原作在同樣缺 mod 時一致」用這條判。
+- 開卡那 13 行是**另一個問題**的答案（哪個槽畫不出來），本來就會比 18 少：非當前服裝的槽不會載入，
+  同一個 mod 被多個槽點名也只算一次槽。拿它和原作的 18 比是比錯對象。
+- **這條在修路由之前是壞的**：讀卡器開 c01 只列 1 個（`pandaman_snekers`）、c08 只列 1 個，因為
+  `card_absent_mods` 走的是庫的 GUID 索引，而那份索引是從 KKS 樹建的，於是 16 個 GUID 被「回答」掉了
+  （B 線 `13d4c4277`）。`c80da88dc` 的 `without_library` 連這條路一起關掉，所以現在是 18／4。
+  **這是「索引回答了 GUID」那個量測真正命中的路徑**：它對的是缺件清單，不是畫圖。
+
+### 順手修掉的：`OKMODS unanswered` 的 20 行上限是每個行程一次
+
+`modsindex::refuse` 的 `SAID < 20` 是**行程級**額度，c01 一張就用光，同一個行程後面的卡一行都不印
+——看起來就跟「這張卡沒有別的要報」一樣，B 線被它誤導過一次。改成每張卡重設
+（`begin_card_refusals`，由 `extract` 在 `outfit_gaps::begin_card` 旁呼叫），而且額度用完時印一行
+「這張卡只列 20 行，其餘只計數」、下一張卡開始時印「上一張還有 N 個沒列」。
+單元測試 `modsindex::the_refusal_budget_is_per_card_and_says_how_many_it_swallowed`
+（含反例：沒超過額度的卡不准印那行）。**額度用完要說出來，不能安靜地變成「沒有了」。**
+
 ## 二、怎麼切成兩條線
 
 兩條都會動共用程式碼，所以**檔案所有權分清**：
