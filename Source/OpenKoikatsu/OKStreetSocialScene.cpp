@@ -223,7 +223,7 @@ struct FOKLifePose {int32 Actor=INDEX_NONE,Phase=0;FString Clip;double Requested
 // Onward: down to the building's door first, then this walk on (her next block elsewhere, seen by him upstairs).
 struct FOKNpcLift {int32 Elevator=INDEX_NONE,From=0,To=0,Stage=0;double At=0;FVector Spot=FVector::ZeroVector;
  bool Onward=false,OnHasFinal=false;FVector OnTo=FVector::ZeroVector,OnFinal=FVector::ZeroVector,OnFallback=FVector::ZeroVector;float OnYaw=0;FString OnPlace;};
-struct FOKStreetLoverReact {int32 Girl=INDEX_NONE;FString Clip,MaleClip;int32 Phase=0;double At=0;float Seconds=0;bool WasHeld=false;};
+struct FOKStreetLoverReact {int32 Girl=INDEX_NONE;FString Clip,MaleClip;int32 Phase=0;double At=0;float Seconds=0;bool WasHeld=false,WaitLogged=false;};
 // One grid route search (AOKStreetSocialScene::GridSearchStep): GridRoute runs it to the end; a heroine's walk runs it a
 // slice a frame (TickRouteJobs), since a search through cells not yet tested (each a physics overlap) took 20-37 ms.
 struct FOKStreetGridSearch {
@@ -1272,6 +1272,19 @@ static bool OKStreetNameMatches(const FString& Said,const FString& Name){
 
 // His scripted line without a voice stays up for a reading time before her answer (QueueNode). 0: her answer comes
 // 1.2 s after it as before 12-02 (刻晴's 「别道歉」 then answered an apology nobody had time to read).
+// 攻略 R2 #25, its control: 1 (the fix) her lover reaction ends before a line of hers with a gesture begins and, run out
+// while she speaks, waits for her line (up to OKLoverReactWaitCap); 0 the old way, the reaction's end cancels her voice and
+// the talk fails ("Dialogue did not complete audio"). For proving the fix is what holds, not for players.
+static TAutoConsoleVariable<int32> CVarOKStreetLoverReactSparesLine(TEXT("ok.Street.LoverReactSparesLine"),1,TEXT("1: her lover reaction never cuts her line (ends before a gestured line, waits for any other); 0: the old way (its end cancels her voice: R2 #25)"));
+// How long a run-out reaction waits for her line, scene seconds (R2 #25): well over a long line (the longest street lines
+// run ~15 s). A cvar so the cap's own path can be tried on an ordinary line (0.1).
+static TAutoConsoleVariable<float> CVarOKStreetLoverReactWaitCap(TEXT("ok.Street.LoverReactWaitCap"),30.f,TEXT("Scene seconds a run-out lover reaction waits for her line before it ends keeping her voice (R2 #25)."));
+// Tests only (R2 #25, path 2's control on a scripted line): set to 1 and the lover reaction now playing on her runs out on
+// the next tick (then it goes back to 0), so it runs out at the moment the test picks, mid-line, not when timing allows.
+static TAutoConsoleVariable<int32> CVarOKStreetDebugLoverReactRunOut(TEXT("ok.Street.DebugLoverReactRunOut"),0,TEXT("Tests: 1 = the lover reaction playing now runs out on the next tick (R2 #25 path 2). Resets to 0."));
+// Tests only (R2 #25, path 2): every lover reaction runs this many SCENE seconds instead of its own, so it runs out while
+// her line is still being said (a free-talk reply's gesture is about as long as her line, so it rarely does by itself).
+static TAutoConsoleVariable<float> CVarOKStreetDebugLoverReactSeconds(TEXT("ok.Street.DebugLoverReactSeconds"),0.f,TEXT("Tests: scene seconds every lover reaction runs, overriding its own (R2 #25 path 2: it runs out mid-line). 0: off."));
 static TAutoConsoleVariable<int32> CVarOKStreetHoldHisLine(TEXT("ok.Street.HoldHisLine"),1,TEXT("1: his unvoiced scripted line is held a reading time before her answer; 0: 1.2 s (before 12-02)"));
 // How long his unvoiced scripted line stays before her answer replaces it: 0.8 s + 0.12 s a character, 1.2-5 s; the
 // cvar at 0 gives the old 1.2 s. Every path that shows his scripted line before hers takes it from here (QueueNode, the
@@ -5440,7 +5453,12 @@ void AOKStreetSocialScene::Tick(float Dt){
   // to finish. Started over it, it cut that line off, the speech state read back was not "completed", and the
   // confession she had accepted (chance 100) ended as "he left without a word", twice (R6-239).
   else if(!S.ClipStarted&&OKCrowdRuntimeSpeechActive(this,S.Target)){}
-  else if(!S.ClipStarted){const bool WithGesture=S.Voice==0&&(!S.Pair.Conversation()||S.TouchActive);bool Played=WithGesture?OKSpeakCrowdRuntimeActionLine(this,S.Target,S.VoiceIds[S.Voice],S.ActiveGesture,Error):OKSpeakCrowdRuntimeLine(this,S.Target,S.VoiceIds[S.Voice],Error);
+  else if(!S.ClipStarted){const bool WithGesture=S.Voice==0&&(!S.Pair.Conversation()||S.TouchActive);
+   // Her lover reaction still on: it ends before the line, not under it. Ending it gives her behaviour back, which
+   // cancels a voice already queued (the talk ended: "Dialogue did not complete audio", 攻略 R2 #25), and the gesture
+   // this voice waits for could not take her over while the reaction held her.
+   if(WithGesture&&S.LoverReact.Girl==S.Target&&CVarOKStreetLoverReactSparesLine.GetValueOnGameThread()!=0)EndLoverReaction(TEXT("her line begins"));
+   bool Played=WithGesture?OKSpeakCrowdRuntimeActionLine(this,S.Target,S.VoiceIds[S.Voice],S.ActiveGesture,Error):OKSpeakCrowdRuntimeLine(this,S.Target,S.VoiceIds[S.Voice],Error);
    // Her gesture could not be queued (her shy gesture from the line before still waiting to play): she says it without
    // it. The confession scene 惠惠 was to answer ended the whole talk, and her shift took her off unanswered (R4-19).
    if(!Played&&WithGesture){UE_LOG(LogTemp,Display,TEXT("Street dialogue: gesture not queued (%s); the line plays without it"),*Error);Played=OKSpeakCrowdRuntimeLine(this,S.Target,S.VoiceIds[S.Voice],Error);}

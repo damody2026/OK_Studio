@@ -202,13 +202,40 @@ void AOKStreetSocialScene::TickLover(){
   else if(Now-R.At>15){if(S.SoloGirl!=R.Girl&&S.Pair.Partner!=R.Girl)S.Agents[R.Girl-1].Held=R.WasHeld||BusyWithPlayer(R.Girl);R=FOKStreetLoverReact();}
   return;
  }
- if(Now-R.At>R.Seconds){
-  // Taken over meanwhile by an activity of hers (Raiden's shrine prayer was being made ready when her reaction ran out):
-  // her clips and his are the activity's now; resuming her behaviour cancelled the prayer it was preparing.
-  if(S.SoloGirl==R.Girl||S.Pair.Partner==R.Girl){UE_LOG(LogTemp,Display,TEXT("Street lover reaction: actor=%d ends inside an activity; its clips are left to it"),R.Girl);R=FOKStreetLoverReact();return;}
-  // Held as it was before the reaction, unless he is with her now: a talk opened during her wave holds her too (R6-35: it
-  // let her go, she walked off to her bench alone and the bench she then agreed to was refused, "not beside you").
-  FString Error;ResumeBehavior(R.Girl,Error);if(!R.MaleClip.IsEmpty())ResumeBehavior(0,Error);S.Agents[R.Girl-1].Held=R.WasHeld||BusyWithPlayer(R.Girl);R=FOKStreetLoverReact();}
+ const float DebugSeconds=CVarOKStreetDebugLoverReactSeconds.GetValueOnGameThread();
+ const double Runs=DebugSeconds>0.f?double(DebugSeconds):double(R.Seconds);
+ if(CVarOKStreetDebugLoverReactRunOut.GetValueOnGameThread()!=0){CVarOKStreetDebugLoverReactRunOut->Set(0,ECVF_SetByConsole);R.At=Now-Runs-0.001;
+  UE_LOG(LogTemp,Display,TEXT("Street lover reaction: actor=%d run out by the test switch at scene %.1f s"),R.Girl,Now);}
+ if(Now-R.At>Runs){
+  // Her line still being said (or its voice still being made ready): the reaction ends after it. Giving her behaviour
+  // back cancels her speech, and a cancelled line ends the whole talk ("Dialogue did not complete audio", 攻略 R2 #25:
+  // a pause put her reply's start on the very tick her reaction ran out; 刻晴 and 胡桃 both walked off mid-talk).
+  // (A line with a gesture ends the reaction before it begins instead, EndLoverReaction from the talk: its voice waits for
+  // the gesture, and the gesture for the reaction, so waiting here held both for ever.)
+  // Not for ever: a voice that never ends (its generation failed, the stream stuck) would keep her in the reaction. After
+  // OKLoverReactWaitCap scene seconds it ends anyway and keeps her voice (KeepSpeech): whatever she is saying goes on, the
+  // talk does not fail. Said in the log either way.
+  const bool Spare=CVarOKStreetLoverReactSparesLine.GetValueOnGameThread()!=0;
+  if(Spare&&OKCrowdRuntimeSpeechActive(this,R.Girl)&&!SongOwnsVoice(R.Girl)){
+   const double Cap=double(CVarOKStreetLoverReactWaitCap.GetValueOnGameThread());
+   if(Now-R.At-Runs<Cap){if(!R.WaitLogged){R.WaitLogged=true;UE_LOG(LogTemp,Display,TEXT("Street lover reaction: actor=%d waits for her line to end (scene %.1f s)"),R.Girl,Now);}return;}
+   UE_LOG(LogTemp,Warning,TEXT("Street lover reaction: actor=%d waited %.1f s for her line, the cap; it ends keeping her voice"),R.Girl,Cap);
+   EndLoverReaction(TEXT("wait cap"),true);return;}
+  EndLoverReaction(TEXT("ran out"));}
+}
+
+// Her lover reaction ends now: her own behaviour back (his too, when he had a clip in it). From TickLover when it runs
+// out, and from the talk just before a line of hers with a gesture begins (攻略 R2 #25).
+void AOKStreetSocialScene::EndLoverReaction(const TCHAR* Why,bool KeepSpeech){
+ if(!State)return;auto& S=*State;auto& R=S.LoverReact;
+ if(R.Girl==INDEX_NONE||!S.Agents.IsValidIndex(R.Girl-1)){R=FOKStreetLoverReact();return;}
+ // Taken over meanwhile by an activity of hers (Raiden's shrine prayer was being made ready when her reaction ran out):
+ // her clips and his are the activity's now; resuming her behaviour cancelled the prayer it was preparing.
+ if(S.SoloGirl==R.Girl||S.Pair.Partner==R.Girl){UE_LOG(LogTemp,Display,TEXT("Street lover reaction: actor=%d ends inside an activity; its clips are left to it"),R.Girl);R=FOKStreetLoverReact();return;}
+ // Held as it was before the reaction, unless he is with her now: a talk opened during her wave holds her too (R6-35: it
+ // let her go, she walked off to her bench alone and the bench she then agreed to was refused, "not beside you").
+ UE_LOG(LogTemp,Display,TEXT("Street lover reaction: actor=%d ends (%s, %s) at scene %.1f s"),R.Girl,*R.Clip,Why,SceneTime());
+ FString Error;if(KeepSpeech)OKResumeCrowdRuntimeBehavior(this,R.Girl,Error,true);else ResumeBehavior(R.Girl,Error);if(!R.MaleClip.IsEmpty())ResumeBehavior(0,Error);S.Agents[R.Girl-1].Held=R.WasHeld||BusyWithPlayer(R.Girl);R=FOKStreetLoverReact();
 }
 
 // What free talk can do that otherwise only a panel button does: give or lend, take the photo, sleep here, ride.
