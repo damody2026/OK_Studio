@@ -320,6 +320,14 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
   只有头顶高了 38 px，那是这刀才画出来的后长发。比 KK 低约 8.5 cm 是改前就有的。
 - **身上斑块与部件对得上**：01/02/04/05/11 五张斑驳的，`o_body_a` 的法线贴图都是同一份（payload 4130457 bytes），其他卡都不是。
   c03、c10 共用 15153302（腹肌和 KK 不同的那两张，缺件里都有 `8_pack_skin`）。交 A 线。
+- **头顶的白方块是一组旗袍**：读卡器开卡（`load3d result` 之前的主载入）会载入 8 个 `cf_o_top_china_*`／`cf_o_bot_china_*`，
+  贴图都只有 148 bytes。KK 那边上衣是 id 0 的卡（`coord.tsv`），`parts.tsv` 里一件衣服也没有。
+  12 张里正好是上衣 id 0 的 9 张有这组旗袍；上衣 id 2 的 07／08／12 没有，也没有白方块。
+  先前「08 号 bra 在外套外」也是我看错：两边都画了 `o_bra_a` 与 `o_top_jacket01_a`。胸前那排白色流苏不是 bra。
+  读卡器比 KK 多出来的非脸部 mesh 只有 `cf_hair_f_26_00`（前发）：底色 (1,1,1)、贴图 148 bytes、没有 parent。
+  KK 的 `ct_hairF` 没画东西。它是候选，藏掉它的反证还没做。
+- **09 号眼周与乳头**：两边的 mesh 一样，不是少了部件。两边缺件清单相同，都含 `8246asdf.GS_UpperEye`、`Augh.Nipples`，
+  差在两边怎么补这两张贴图。
 - **12 号（E 当前版）**：
   - 鞋：画出 `cf_shoes_o_baseball`，和 KK 探针画的是同一个 mesh。这版 log 没有 `shoes slot` 那行，所以是按 mesh 名判的。
   - `o_dankon`：仍载入、仍画出来。
