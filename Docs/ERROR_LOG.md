@@ -292,6 +292,24 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
 所以 `_Color` 給 0.0196、`_MainTex` 是 8×8 全白替代圖、`_ShadowColor` 是 1 的情況下，畫面還是 0——
 中間一定還有一項把它乘成零（`_ColorMask` 的解讀、或這幾個 renderer 根本沒走到我以為的那個 program）。
 下一步：`OK_SHARED_PARAM_DUMP` 逐段比 `ForgeHairProgram.inl`，或在原作實機開同一張卡對照。
+## 2026-12-04　再更正：不是「只印第一张」；读卡器逐张卡的缺 mod 清单把 KKS 索引里有的都算成「有」（F 組，f-yvonne）
+
+下一条说「读卡器每个进程只在第一次开卡时印」不对：`OKMODS unanswered` 是**每个进程总共 20 行**的上限
+（`modsindex.rs:594` `refuse` 的 `SAID < 20`），c01 一张就把额度用掉（同一 GUID 每次开卡都再印，c01 自己就印满 20 行）。
+真正逐张卡、给使用者看的是 UE 的 `CheckAbsentMods`（`OKGalleryWidget.cpp:2753`，结果放进 Inspector 与画面通知，
+字走文字表、挂 OKBusy）：c01、c02、c08 同一个进程连开，**三张都印 `OK absent mods: N`**，画面显示「已載入3D，但缺少 1 個 mod」。
+问题在**内容**（F 树、A 线修正之前的版本）：
+- 游戏目录指 KK（`F:/Koikatsu/Koikatsu1/Koikatu`）时，c01 列 1 个（`pandaman_snekers`），原作报缺 18 个；c08 列 1 个，原作 4 个。
+  清单走 `FOkSession::AbsentCardMods` → `oklib::card_absent_mods`（`oklib.rs:2130`），被基础库的 `mods_index.db` 回答——
+  那份索引是 KKS 树建的，所以 TwilekHead、acchairP 等都算「有」；可是同一次开卡画图时这些 GUID 照样 `OKMODS unanswered`
+  （开卡的视图里没有 KKS 树的档）。**A 线说「库的索引回答了 KK 卡的 GUID」与我说「开卡没用到 KKS 树」两个都成立，是两条路径**：
+  清单被回答了，画图没有。
+- 使用者自己的预设（游戏目录 `D:/KoikatuSunshinezz`，不改设定）开 KK 卡：照样「已載入3D」、缺件清单同样只列 `pandaman_snekers`，
+  这时开卡的视图就是 KKS 安装，16 个 GUID 真的被 KKS 树的 mod 回答。
+- 2026-12-04 00:04 那一轮（基础库路线、拍图脚本）log 里**一行 `OK absent mods` 都没有**，重现不出来；回呼在世代或卡片不符时原本
+  静默 return，现在改成印 `OK absent mods: dropped for <卡> (<原因>)`。这一行的反面测试没做成：MCP 的 `open` 等载入完成才回，
+  检查 1～2 秒内就先回来了，连开三张都没触发丢弃。
+
 ## 2026-12-04　更正：读卡器开 KK 卡**有**报缺 mod；KKS mods 树开卡时没被读到，但 KKS 的资料从基础库进来（F 組，f-yvonne）
 
 上一条 B 线报告说「我们一个缺 mod 都没报」只对 CLI 成立。读卡器（基础库路线）第一次开卡时有印

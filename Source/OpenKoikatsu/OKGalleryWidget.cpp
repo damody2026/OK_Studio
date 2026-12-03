@@ -2764,7 +2764,12 @@ void UOKCharacterController::CheckAbsentMods(const FString& Card,int32 Generatio
 		{
 			UOKCharacterController* G=Weak.Get();
 			// Another card (or a reload of this one) since: its own check answers for it.
-			if(!G||G->LoadGeneration!=Generation||G->PreviewCardPath!=Card||!IsValid(G->PreviewActor))return;
+			// Said, not dropped silently: a check that never answers looked exactly like "no absent mods" (2026-12-04,
+			// four KK cards opened and not one `OK absent mods` line in the log).
+			if(!G||G->LoadGeneration!=Generation||G->PreviewCardPath!=Card||!IsValid(G->PreviewActor)){
+				UE_LOG(LogTemp,Display,TEXT("OK absent mods: dropped for %s (%s)"),*Card,!G?TEXT("reader gone"):G->LoadGeneration!=Generation?*FString::Printf(TEXT("load generation %d -> %d"),Generation,G->LoadGeneration)
+					:G->PreviewCardPath!=Card?*FString::Printf(TEXT("card now %s"),*G->PreviewCardPath):TEXT("no character"));
+				return;}
 			if(!bRead){UE_LOG(LogTemp,Warning,TEXT("OK absent mods: not checked for %s: %s"),*Card,*Error);return;}
 			UE_LOG(LogTemp,Display,TEXT("OK absent mods: %d for %s%s%s"),Absent.Num(),*Card,Absent.IsEmpty()?TEXT(""):TEXT(": "),*FString::Join(Absent,TEXT(", ")));
 			G->PreviewActor->MissingMods=Absent;
