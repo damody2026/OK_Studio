@@ -1239,6 +1239,10 @@ mod normal_entry_tests {
     /// a picture shot under one of them says nothing. A control that silently does what the default does is worth
     /// less than no control: it looks like a ruled-out cause (AGENTS.md 2026-12-02, the `KKForgeAlpha` switch the
     /// reader's parts never reached).
+    ///
+    /// There is no fourth "treat the source as sRGB" arm on purpose: `normal_raw()` already forces `source_srgb`
+    /// false everywhere, so such an arm would be byte-identical to the default and read as a ruled-out cause. The
+    /// colour-space candidate is shot with the switch that exists, `OK_NORMAL_RAW=0`.
     #[test]
     fn the_body_normal_map_arms_are_three_different_pictures() {
         let mut checked = 0;
@@ -1248,6 +1252,12 @@ mod normal_entry_tests {
             let pixels = |p: &[u8]| image::load_from_memory(p).unwrap().to_rgba8().into_raw();
             // `raw` is the source itself: it must not already equal what converting produces.
             assert_ne!(pixels(&png), pixels(&default), "{name}: RAW and the default arm are the same picture");
+            // The sRGB arm that is deliberately absent: with `normal_raw()` on (the default) asking for it changes
+            // nothing, which is why it is not an arm.
+            if super::normal_raw() {
+                assert_eq!(pixels(&super::convert_runtime_normal_map_rows_uncached(png.clone(), true, true)), pixels(&default),
+                    "{name}: OK_NORMAL_RAW makes source_srgb a no-op, so an sRGB arm would be a silent control");
+            }
             // A source one row tall, or one symmetric in y, would legitimately be flip-invariant; these are not.
             if image::load_from_memory(&png).unwrap().height() > 1 {
                 assert_ne!(pixels(&noflip), pixels(&default), "{name}: NOFLIP and the default arm are the same picture");

@@ -678,6 +678,14 @@ pub(crate) fn extract_session_from_info(
             // a default run.
             let (skip_me, raw, noflip) = (std::env::var_os("OK_NO_ME_BODY_NORMAL").is_some(),
                 std::env::var_os("OK_ME_BODY_NORMAL_RAW").is_some(), std::env::var_os("OK_ME_BODY_NORMAL_NOFLIP").is_some());
+            // What the original does to this override is settled down to the shader it blits with (kk_decomp
+            // `MaterialEditorPlugin.cs:533`: `normal_convert` when alpha(0,0) is not ~1, which is these five cards)
+            // and that shader is the `(1, g, b, a)` these functions already do. What is **not** readable from the
+            // plugin is what its `Graphics.Blit` does to the values -- the destination is a plain `new RenderTexture`
+            // whose sRGB read/write follows the project's colour space, and a gamma shift on a normal map's G/B looks
+            // exactly like "wrong shading in patches". That candidate is shot with `OK_NORMAL_RAW=0`, the switch that
+            // already exists; it is deliberately not a fourth arm here, because with `normal_raw()` on such an arm
+            // would be byte-identical to the default (the arms test pins that down).
             let from_card = (!skip_me).then(|| parsed_card.as_ref()
                 .and_then(|card| me_texture(Some(&card.me_tex), outfit, "body", None, mesh, "normalmap").map(|png| png.to_vec()))).flatten();
             // **Which normal map the body ends up with, and where it came from.** It had no line at all, so a wrong
