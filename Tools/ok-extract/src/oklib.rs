@@ -2382,8 +2382,10 @@ pub fn card_absent_mods(game: &Path, card: &Path) -> Result<Vec<String>, String>
         }
         let mut absent = without_library(&lib, || {
             let found = crate::mods::find_guids(&game.join("mods"), Some(&wanted));
+            let vanilla = crate::list::load_characustom_dir_shared(&game.join("abdata/list/characustom"));
             wanted.iter().filter(|g| !found.contains_key(*g))
                 .filter(|g| matches!(crate::modsindex::classify(game, g), crate::modsindex::Unplaced::Missing))
+                .filter(|g| !every_row_found_a_matching_id(&info, &vanilla, g))
                 .cloned().collect::<Vec<String>>()
         });
         absent.sort();
@@ -2403,12 +2405,75 @@ pub fn card_absent_mods(game: &Path, card: &Path) -> Result<Vec<String>, String>
     // or in the MCP answer would bury the one that matters (`modsindex::classify`, 2026-11-24).
     let mut absent = with_zipmods(&lib, game, card, || {
         let found = crate::mods::find_guids(&lib.join("mods"), Some(&wanted));
+        let vanilla = crate::list::load_characustom_dir_shared(&lib.join("abdata/list/characustom"));
         Ok(wanted.iter().filter(|g| !found.contains_key(*g))
             .filter(|g| matches!(crate::modsindex::classify(game, g), crate::modsindex::Unplaced::Missing))
+            .filter(|g| !every_row_found_a_matching_id(&info, &vanilla, g))
             .cloned().collect::<Vec<String>>())
     })?;
     absent.sort();
     Ok(absent)
+}
+
+/// **A GUID the installation lacks that the original still does not report as missing.**
+///
+/// Sideloader shows the missing-mod error per resolve row, and one of its three branches does not show it at all:
+/// when the id the card stored exists in that category's list and the row's `MainAB` is **not** a plain vanilla one,
+/// it only logs "Missing mod detected [guid] but matching ID found" and keeps the id
+/// (kk_decomp `Sideloader.AutoResolver/UniversalAutoResolver.cs:1045`, against `ShowGUIDError` at `:1033` and
+/// `:1050`). So that GUID never reaches the player's list. We counted it, which is the whole of card 12's 50 against
+/// the original's 48 (B 線 2026-12-04).
+///
+/// **Every** row of that GUID must find a matching id: Sideloader shows the error as soon as one row does not, and
+/// a GUID named by several rows is one entry in the list.
+/// `OK_NO_MATCHING_ID=1` turns the rule off, which is this list's reverse test: the two entries it drops must come
+/// back and the count must rise by exactly two.
+fn every_row_found_a_matching_id(info: &crate::card::CardInfo, vanilla: &crate::list::ChaListCatalog, guid: &str) -> bool {
+    if std::env::var("OK_NO_MATCHING_ID").as_deref() == Ok("1") { return false }
+    let mut rows = info.resolves.iter().filter(|r| r.mod_id == guid).peekable();
+    if rows.peek().is_none() { return false }
+    rows.all(|r| {
+        // No key for the category means we cannot run the original's `MainAB` test on it, and a test we cannot run
+        // is not a pass: the GUID stays in the list.
+        let Some(key) = crate::list::category_key_with_textures(r.category_no) else { return false };
+        vanilla.get(r.category_no, r.slot)
+            .is_some_and(|e| !crate::list::id_is_a_vanilla_coincidence_keyed(e, r.category_no, Some(key)))
+    })
+}
+
+#[cfg(test)]
+mod matching_id_tests {
+    use super::*;
+
+    /// Sideloader's three branches for an unresolvable GUID, as the **missing-mod list** sees them: only
+    /// "matching ID found" keeps it out of the list, and a GUID named by several rows needs every one of them.
+    #[test]
+    fn only_a_matching_id_on_every_row_keeps_a_guid_out_of_the_list() {
+        let row = |cat, id, main_ab: &str| crate::list::ListEntry { category_no: cat, id, name: "x".into(),
+            main_ab: main_ab.into(), ..Default::default() };
+        let mut vanilla = crate::list::ChaListCatalog::default();
+        vanilla.by_id.insert((105, 40), row(105, 40, "some/pack/jubei_top.unity3d")); // a mod's own row
+        vanilla.by_id.insert((106, 7), row(106, 7, "chara/co_bot_00.unity3d"));       // a plain vanilla row
+        let card = |rows: &[(i32, i32)], guid: &str| crate::card::CardInfo {
+            resolves: rows.iter().map(|(cat, slot)| crate::card::ResolveInfo { mod_id: guid.to_owned(),
+                slot: *slot, local_slot: *slot, property: String::new(), category_no: *cat, name: "x".into() }).collect(),
+            ..Default::default() };
+
+        // 1. the id is there and the row is not a plain vanilla one -> "Missing mod detected but matching ID found"
+        assert!(every_row_found_a_matching_id(&card(&[(105, 40)], "Alvarna.YagyuJubei"), &vanilla, "Alvarna.YagyuJubei"));
+        // 2. the id is there and the row IS a plain vanilla one -> ShowGUIDError, so it is listed
+        assert!(!every_row_found_a_matching_id(&card(&[(106, 7)], "g"), &vanilla, "g"));
+        // 3. no row of that category has the id -> ShowGUIDError, so it is listed
+        assert!(!every_row_found_a_matching_id(&card(&[(105, 999)], "g"), &vanilla, "g"));
+        // 4. several rows, one of which shows the error -> listed (the error is shown as soon as one does)
+        assert!(!every_row_found_a_matching_id(&card(&[(105, 40), (106, 7)], "g"), &vanilla, "g"));
+        // 5. the GUID names no row at all: nothing to find a matching id with
+        assert!(!every_row_found_a_matching_id(&card(&[(105, 40)], "other"), &vanilla, "g"));
+        // 6. a category whose key we do not know: the original's MainAB test cannot be run, and a test that cannot
+        //    be run is not a pass.
+        vanilla.by_id.insert((7777, 1), row(7777, 1, "some/pack/x.unity3d"));
+        assert!(!every_row_found_a_matching_id(&card(&[(7777, 1)], "g"), &vanilla, "g"));
+    }
 }
 
 /// Runs `f` with the library active and the card's zipmods as fallback (card directory, the game's mods/).

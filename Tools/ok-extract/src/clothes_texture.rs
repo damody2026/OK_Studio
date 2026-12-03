@@ -507,6 +507,18 @@ fn normal_raw() -> bool { std::env::var("OK_NORMAL_RAW").map_or(true, |v| v != "
 /// flip, which only moves rows), and the PNG between them is lossless RGBA8, so composing them in one pass produces
 /// the same pixels and the same encoder settings produce the same bytes. The `--fresh-dump` gate proves it.
 /// The failure paths agree too: a decode failure makes both spellings return the input unchanged.
+/// **The normal map a part ends up with**, one line each, so two runs' logs can be diffed to name *which* normal map
+/// a switch moved. `OK_NORMAL_RAW=0` changed a torso picture while the body's own normal map stayed byte-identical
+/// (B 線 2026-12-04): "the picture changed" and "this texture changed" are different facts, and only a per-part hash
+/// separates them. `srgb` is the parameter the switch gates, so a line also says whether the switch can reach it.
+pub(crate) fn note_normal_map(role: &str, name: &str, png: &[u8], source_srgb: bool) {
+    // `srgb` doubles as "can OK_NORMAL_RAW reach this one": that switch only ever gates `source_srgb`, so a line
+    // with `srgb=false` is a normal map the switch cannot change, whatever the picture does.
+    crate::profile::line(format!("ok-extract: normal map role={role} name={name} srgb={source_srgb} \
+        bytes={} fnv={:016x}", png.len(),
+        png.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x1000_0000_01b3))));
+}
+
 pub(crate) fn normal_map_stored_png(png: Vec<u8>, source_srgb: bool, flip_rows: bool) -> Vec<u8> {
     let _spot = crate::profile::spot("normal convert+srgb");
     // The two switches of the unfused pair (2026-11-28/29, F's tree) are part of this one too, and part of its key.

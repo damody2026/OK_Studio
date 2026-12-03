@@ -411,6 +411,9 @@ impl<'a, 's> PushCtx<'a, 's> {
                         mark_native_runtime_normal_texture(&mut mesh,"_NormalMap");
                         normal_map_stored_png(png,srgb,!overridden)
                     } else {convert_runtime_normal_map_rows(png,srgb,!overridden)});
+                    if let Some(p)=mesh.normal_map_png.as_ref() {
+                        crate::clothes_texture::note_normal_map(role,&mesh.name,p,srgb);
+                    }
                 }
             }
             if role.contains("acc") {

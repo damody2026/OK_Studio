@@ -854,6 +854,15 @@ pub(crate) fn extract_session_from_info(
         };
         mesh.normal_map_png = converted.or_else(|| normal_now.map(convert_runtime_normal_map));
         profile_tick("body normal convert", t_mark); t_mark = Instant::now();
+        // **The bytes the body actually ends up with**, so "this switch changed the picture" can be told from "this
+        // switch changed the body". `OK_NORMAL_RAW` only ever gates `source_srgb`, and the body's conversion passes
+        // `source_srgb = false`, so it cannot change this hash -- but that is a claim about code, and a hash is a
+        // measurement (B 線 2026-12-04 saw the torso change under `OK_NORMAL_RAW=0` and could not tell which
+        // texture moved).
+        crate::profile::line(format!("ok-extract: body normal map stored bytes={} fnv={:016x}",
+            mesh.normal_map_png.as_ref().map_or(0, Vec::len),
+            mesh.normal_map_png.as_ref().map_or(0, |p| p.iter().fold(0xcbf2_9ce4_8422_2325u64,
+                |h, b| (h ^ u64::from(*b)).wrapping_mul(0x1000_0000_01b3)))));
         if let Some(card)=parsed_card.as_ref() {apply_native_skin_draw_settings(game_root,mesh,card,outfit,true);}
         if let Some(s) = mesh.mat.as_ref().map(|m| m.shader.to_ascii_lowercase()) {
             if matches!(s.as_str(), "kkutsalpha" | "kkutsalpha_tess" | "kkussalpha") { body_blend = "translucent"; }
