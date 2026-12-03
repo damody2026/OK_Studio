@@ -2513,3 +2513,25 @@
   - 有聲：每句新句都有 `Street TTS voice admitted` 與 `Runtime mouth … line ended`：優香 9101 rms 0.337、安可 9102 rms 0.100、安可 9002 rms 0.130、安可 9201 rms 0.125、愛麗絲 p9 9101 rms 0.155；他的提問（男聲 TTS）rms 0.221。字幕是真的字，沒有出現 `line.street…` 的 key。
 - **仍未涵蓋**：同性格的 TTS 聲線仍相同，句子不同但聽起來是同一個人；朋友、戀人階段仍會有人說借來的低階段句；沒有共用的 p8／p9 女角也會拿到新的通用告別；場景的 previous_node／last_branch 在 C++ 仍是全場景共用（只改了規則裡的順序）；新話題只有 p8 生人日常一題。
 - **教訓**：別人給的前提要先查證再動手（57 句是他的提問）。節點欄位名與類別名相同時要查它真正指什麼（`topic` 是編號）。守門要模擬遊戲實際的呼叫順序（同組依序、帶上一個人的答案），只算單獨一人的候選數會漏掉位移。
+
+## 2026-12-04：「她剛說過什麼」改成每個女角一份（攻略清單第 10 條，第 11 刀）
+
+- **成因（行號為改前）**：`OKStreetSocialScene.cpp` 場景狀態裡的 `PreviousNode`（689 行）與 `LastBranchId`（623 行）是整個場景一份。`Topic()`（1162 行）把它們當 `previous_node`／`last_branch` 送進任何女角的 `talk_topic` 請求；選中話題分支時寫 `LastBranchId`（1172 行），台詞說完時寫 `PreviousNode`（1399 行），兩處都不看是誰說的。所以甲剛說過的，會從乙的候選裡被拿掉。
+- **改前證據**（cargo build 之前，stage conq1202ownA，沙盒 conqc7probe，Play-20261202T215510，三月七與安可輪流各聊兩次日常）：
+  - 第 1 輪：三月七 `p8_s0_Talk_c0_k14`；安可 `street_p8_s0_Talk_c0_k9001`。
+  - 第 2 輪：三月七 `p8_s0_Talk_c0_k17`（k14 當天問過、在冷卻）；安可的請求帶著場景共用的 `last_branch=k17`（三月七剛問的），她的候選 [k14, k17] 被扣掉 k17，只剩 k14。
+- **第 10 刀的「先分份再去掉」為什麼在每人一份之後會去拿別人的**：第 10 刀那段是為了繞開場景共用的輸入而加的，當時 `last` 是前一個人說的，本來就不在她那份裡，去掉它是空操作。改成每人一份之後，`last` 是她自己上次說的，正好在她那份裡。她那份只有那一句時，去掉就空了，於是退回「全部候選扣掉那一句」，從別人那份裡拿，和別人撞句。守門改成同組每人帶自己的上一句、連說兩輪，第 2 輪有 990 個同句時刻（例如 `p0#0、p0#1（性格 0，stranger，greeting，seed 7，第 2 輪，候選 3）都說 p0_r13_greeting`）。所以這段順序邏輯不能留，留著就是繞路和正路同時在、而且繞路在正路上會出錯。
+- **新做法**：`share_not_again`（`talk.rs`）在共用、而且她上次那句在候選裡時，把候選照固定順序排好，取她上次那句往後 `step` 個（`step` = 共用人數；對候選數取餘為 0 時取 1）。對同組每個人用同一個 `step`，「往後跳 step 個」是位置上的一對一對應：第 1 輪各人的位置不同，第 2 輪跳過去的位置也一定不同，所以不會撞句；`step` 等於共用人數時，還沒繞回來之前都留在她自己那份裡。獨自一人：只去掉那一句。她上次那句不在候選裡（例如已在冷卻）：照常分份。
+- **場景改法**：`FOKStreetSaidLastMap`（`OKStreetSocialRules.h`），鍵是她的 stable id；讀用 `OKStreetSaidLastOf`／`OKStreetPutSaidLast`，寫用 `OKStreetSaidBy`。新增 log `Street topic request: actor=N category=… her previous_node=… last_branch=…`。
+- **同一個結構裡其他全場景共用的狀態**：`Node`、`BranchLine`、`PendingEffect`、`TopicMood`、`TopicCommandCounts`、`TouchCounts` 是「這一段對話」的，每段對話結束就重設，同時只有一段對話，共用無妨；`PartedAt` 與存檔裡的關係本來就按女角分；`CompletedLines` 等是自測計數，`Random` 是種子來源，本來就該共用。
+- **守門**：
+  - C++ 自動化 `OpenKoikatsu.StreetSocial.SaidLastPerHeroine`：三月七、安可輪流各兩輪（照改前 log 的四句），每個請求只能帶她自己上次說的。反面把鍵改成全場景一個 → FAIL，點名 `安可 的请求带着 三月七 刚说的 p8_s0_Talk_c0_k14`、`三月七 的请求带着 安可 刚说的 street_p8_s0_Talk_c0_k9001`、`安可 的请求带着 三月七 刚说的 p8_s0_Talk_c0_k17`。
+  - `tests/shared_personality.rs`：同組每人帶自己的上一句、連說兩輪；兩輪都不同句（`same`），第 2 輪不重複自己（`again`）。反面：無視上次 → FAIL 8541 條「第 2 輪又說」（例如 `Alice（性格 9，friend，daily，seed 1）第 2 轮又说 p9_s1_Talk_c0_k146`）；換回第 10 刀的「先分份再去掉」→ FAIL 990 個同句時刻。
+  - 反面測試做完都已還原。
+- **遊戲內改後**（整合後 `1908246ca`；`OpenKoikatsuEditor` 與遊戲目標都建置成功，stage conq1204saidA，`staged_at` 已往前改；新沙盒 conq11said1204；Play-20261204T004438；同樣三月七、安可輪流各聊兩次日常）：
+  - 第 1 輪：三月七的請求 `her previous_node=- last_branch=-`，問 `p8_s0_Talk_c0_k14`；安可的請求也是 `-／-`（不再帶三月七剛問的 k14），問 `street_p8_s0_Talk_c0_k9001`。
+  - 第 2 輪：三月七的請求 `her previous_node=p8_r20_daily last_branch=p8_s0_Talk_c0_k14`（她自己的），問 `p8_s0_Talk_c0_k17`；安可的請求 `her previous_node=street_p8_r9003_daily last_branch=street_p8_s0_Talk_c0_k9001`（她自己的，不是三月七剛問的 k17），問 `p8_s0_Talk_c0_k14`。
+  - 安可第 2 輪的出口和改前一樣是 k14，但原因不同：改前是三月七的 k17 被從她的候選 [k14, k17] 扣掉；改後她的候選沒被扣，k14 是同性格分份給她的那一題（她自己的 k9001 在冷卻、不在候選裡，所以照常分份）。兩人同一輪的問題各不相同。
+  - 原尺寸截圖（1280×720）：`Saved/StreetSocial/Play-20261204T004438/control_shots/shot.0001.png`（安可第 1 輪「书店旁边那家咖啡厅，拿铁还不错哦」）、`shot.0002.png`（三月七第 2 輪「嗯～，在这座岛上散散步吧」）、`shot.0003.png`（安可第 2 輪「……换个话题比较好吧」）。
+- **仍未涵蓋**：冷卻讓每個人的候選池各自縮小時，分份是在各自不同的池上算的，所以不同輪之間仍可能有人問到別人上一輪問過的題（例如這次安可第 2 輪問了三月七第 1 輪的 k14）；同一輪不會撞。
+- **教訓**：繞路（為了場景共用的輸入而調順序）一旦正路修好就要拆掉，而且要用正路的輸入重跑守門才看得出繞路在正路上是錯的：守門原本模擬「帶前一個人的」，換成「帶自己的」才出現 990 個同句時刻。
