@@ -83,7 +83,20 @@ pub(crate) fn clothes_gpu_bake_with_quality_rows(game:&Path,entry:&ListEntry,mai
     let ab="chara/mm_base.unity3d";
     let read=|bytes:crate::unity::SourceBytes|crate::unity::parse_bundle_ref(&bytes).shader_pixel_dxbc_named("Koikano/create_topN");
     let shader=crate::mods::override_bundle_with_source(&game.join("mods"),ab).and_then(|(_,b)|read(b.into()))
-        .or_else(||crate::gamefs::read_source(game.join("abdata").join(ab)).ok().and_then(read)).ok_or("native clothes create PS unresolved")?;profile_tick("gpu bake: shader",t0);let t0=Instant::now();
+        .or_else(||crate::gamefs::read_source(game.join("abdata").join(ab)).ok().and_then(read))
+        // Naming the reason, because "unresolved" otherwise reads as "the file is missing". On a Koikatsu 1
+        // installation the create shader exists but is **another ABI**: `Shader Forge/create_topN`, 240-byte
+        // constant buffer (KKS: 256), two fragment subprograms behind a keyword, `_ColorMask_ST` at 96 (112),
+        // no `_PatternRotator*`/`_PatternOffset*` (six `_PatternScale{1,2,3}{u,v}` scalars instead) and the five
+        // textures in a different slot and sampler order (`_MainTex` at index 0, not 4). Read off the installed
+        // game 2026-12-03 with `unity::dump_create_shader_layout`. `clothes_create_shader_layout` rejects it, so
+        // KK garments composite on the CPU instead of being baked with the wrong constants; supporting it means
+        // a second packer, and that needs picture evidence (Docs/KK_CARD_COMPAT_PLAN_20261203.md, B 線).
+        .ok_or_else(||if crate::is_kk_installation(game) {
+            "native clothes create PS: Koikatsu 1's Shader Forge/create_topN is a different constant layout, not the verified Koikano/create_topN ABI".to_string()
+        } else {
+            "native clothes create PS unresolved".to_string()
+        })?;profile_tick("gpu bake: shader",t0);let t0=Instant::now();
     let mut cb=[[0.0;4];16];cb[2]=[1.0,1.0,0.0,0.0];cb[7]=cb[2];
     for (i,start) in [3,8,12].into_iter().enumerate() {
         let p=patterns.get(i);let tiling=p.map(|p|p.tiling).unwrap_or([0.0;2]);let offset=p.map(|p|p.offset).unwrap_or([0.5;2]);
