@@ -4571,6 +4571,38 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                             println!("  OKMETEX1 object={ot} coord={coord} slot={slot} material={mat} property={prop} \
                                 bytes={} {w}x{h} a00={a00} allOpaque={opaque} crc={sha}", png.len());
                         }
+                        // **The non-texture overrides too, with their values.** A card's MaterialEditor edits are not
+                        // only pictures: a float, a colour, a swapped shader or a switched-off renderer changes the
+                        // draw just as much, and a list of textures alone cannot say "these five cards share exactly
+                        // this set" -- which is the only question this arm exists to answer. Same key shape as the
+                        // textures above, so one sort lines the two up.
+                        let mut floats: Vec<_> = info.me_float.iter().collect();
+                        floats.sort_by_key(|((ot, c, s, m, p), _)| (*ot, *c, *s, m.clone(), p.clone()));
+                        for ((ot, c, s, m, p), v) in floats {
+                            println!("  OKMEVAL object={ot} coord={c} slot={s} material={m} property={p} float={v}");
+                        }
+                        let mut colors: Vec<_> = info.me_color.iter().collect();
+                        colors.sort_by_key(|((ot, c, s, m, p), _)| (*ot, *c, *s, m.clone(), p.clone()));
+                        for ((ot, c, s, m, p), v) in colors {
+                            println!("  OKMEVAL object={ot} coord={c} slot={s} material={m} property={p} \
+                                color={},{},{},{}", v[0], v[1], v[2], v[3]);
+                        }
+                        let mut shaders: Vec<_> = info.me_shader.iter().collect();
+                        shaders.sort_by_key(|((ot, c, s, m), _)| (*ot, *c, *s, m.clone()));
+                        for ((ot, c, s, m), (shader, queue)) in shaders {
+                            println!("  OKMESHADER object={ot} coord={c} slot={s} material={m} shader={shader} \
+                                queue={}", queue.map_or_else(|| "-".to_owned(), |q| q.to_string()));
+                        }
+                        for (state, set) in [("off", &info.me_renderer_off), ("on", &info.me_renderer_on)] {
+                            let mut rows: Vec<_> = set.iter().collect();
+                            rows.sort();
+                            for (ot, c, s, renderer) in rows {
+                                println!("  OKMEREND object={ot} coord={c} slot={s} renderer={renderer} state={state}");
+                            }
+                        }
+                        println!("  OKMETEX2 textures={} floats={} colors={} shaders={} renderers={}",
+                            info.me_tex.len(), info.me_float.len(), info.me_color.len(), info.me_shader.len(),
+                            info.me_renderer_off.len() + info.me_renderer_on.len());
                     }
                 }
             }

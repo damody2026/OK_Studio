@@ -525,6 +525,7 @@ pub(crate) fn note_part_textures(part: &crate::session::SessionPart) {
         part.role, part.name, png.len(), fnv(png)));
     for (property, png) in [("_MainTex", &part.png), ("_AlphaMask", &part.alpha_mask), ("_DetailMask", &part.detail_mask),
         ("_LineMask", &part.line_mask), ("_NormalMap", &part.normal_map), ("_NormalMapDetail", &part.normal_detail),
+        ("_NormalMask", &part.normal_mask), ("_HairGloss", &part.hair_gloss),
         ("_overtex1", &part.overtex_png), ("_overtex2", &part.overtex2_png)] {
         if let Some(png) = png.as_ref() { say(property, png); }
     }
