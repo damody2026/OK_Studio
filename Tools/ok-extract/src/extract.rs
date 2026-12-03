@@ -668,12 +668,38 @@ pub(crate) fn extract_session_from_info(
         // masks stage it was hiding behind, and the masks stage shrinks with more threads while it does not).
         // `OK_LATE_BODY_NORMAL=1` starts it at the old place instead, so one binary can run both arms.
         let start_normal_job = |mesh: &ExtractedMesh| {
-            let source = parsed_card.as_ref()
-                .and_then(|card| me_texture(Some(&card.me_tex), outfit, "body", None, mesh, "normalmap").map(|png| png.to_vec()))
-                .or_else(|| mesh.normal_map_png.clone());
+            // The three arms below are **positive controls for one picture question**, not settings: on five of the
+            // twelve KK cards a MaterialEditor `cf_m_body` `normalmap` override is the only thing those five share
+            // (crc f7252ce2…, 2048x2048, pixel(0,0) alpha 0; `--oklib me-tex` lists them), and brown patches appear on
+            // exactly those five. Whether the fault is applying the override at all, converting it, or the row flip
+            // cannot be told from a byte count, so each half can be taken away on its own and shot.
+            // `none`: ignore the override (the body's own map, as before the routing fix). `raw`: apply it with no
+            // conversion. `noflip`: convert without the row flip. Each says so, so a shot can never be mistaken for
+            // a default run.
+            let (skip_me, raw, noflip) = (std::env::var_os("OK_NO_ME_BODY_NORMAL").is_some(),
+                std::env::var_os("OK_ME_BODY_NORMAL_RAW").is_some(), std::env::var_os("OK_ME_BODY_NORMAL_NOFLIP").is_some());
+            let from_card = (!skip_me).then(|| parsed_card.as_ref()
+                .and_then(|card| me_texture(Some(&card.me_tex), outfit, "body", None, mesh, "normalmap").map(|png| png.to_vec()))).flatten();
+            // **Which normal map the body ends up with, and where it came from.** It had no line at all, so a wrong
+            // one could only be described by its byte count (B 線 2026-12-04: "the same 4130457 bytes on five cards").
+            // The draw material's slot name is what the original asked for; `MaterialEditor` means the card overrode it.
+            let slot = mesh.mat.as_ref().and_then(|m| ["_NormalMap", "_NormalMask", "_BumpMap"].into_iter()
+                .find_map(|p| m.slot(p).filter(|n| !n.is_empty()).map(|n| format!("{p}={n}")))).unwrap_or_else(|| "-".into());
+            let arm = if skip_me { " arm=OK_NO_ME_BODY_NORMAL" } else if raw { " arm=OK_ME_BODY_NORMAL_RAW" }
+                else if noflip { " arm=OK_ME_BODY_NORMAL_NOFLIP" } else { "" };
+            crate::profile::line(format!("ok-extract: body normal map from={} slot={slot} bytes={}{arm}",
+                if from_card.is_some() { "MaterialEditor" } else { "the body's own material" },
+                from_card.as_ref().or(mesh.normal_map_png.as_ref()).map_or(0, Vec::len)));
+            let me_override = from_card.is_some();
+            let source = from_card.or_else(|| mesh.normal_map_png.clone());
             let job = source.clone().map(|png| {
                 let pack = crate::oklib::current_pack_scope();
-                std::thread::spawn(move || { let _pack = crate::oklib::enter_pack_scope(pack); convert_runtime_normal_map(png) })
+                std::thread::spawn(move || {
+                    let _pack = crate::oklib::enter_pack_scope(pack);
+                    if me_override && raw { png }
+                    else if me_override && noflip { crate::clothes_texture::convert_runtime_normal_map_rows(png, false, false) }
+                    else { convert_runtime_normal_map(png) }
+                })
             });
             (source, job)
         };
@@ -780,7 +806,10 @@ pub(crate) fn extract_session_from_info(
                             mesh.runtime_textures.remove("_DetailMask");
                         },
                         1 => mesh.line_mask_png = Some(png.to_vec()),
-                        2 => mesh.normal_map_png = Some(png.to_vec()),
+                        // `OK_NO_ME_BODY_NORMAL` takes the override away here too, or the body would get it back
+                        // after `start_normal_job` left it out and the conversion arm would be shot by mistake.
+                        2 if std::env::var_os("OK_NO_ME_BODY_NORMAL").is_none() => mesh.normal_map_png = Some(png.to_vec()),
+                        2 => {},
                         _ => mesh.alpha_mask_png = Some(png.to_vec()),
                     }
                 }

@@ -673,10 +673,25 @@ pub(crate) fn load_catalog_png_ab(
             head_texs,
             body_texs,
         ) {
+            note_catalog_texture(cat, id, tex_key, e, &refs, png.len());
             return Some(png);
         }
     }
     None
+}
+
+/// **Which list row answered a catalogue texture, and out of which archive.** One line per answered texture.
+///
+/// Until now the open said only how many bytes a skin texture was (`body normal detail id=5 bytes=…`), so a wrong
+/// skin could be seen on screen and still not be named: B 線 2026-12-04 could report only "the normal map of
+/// `o_body_a`, payload 4130457 bytes, the same on five cards" -- true, and not enough to say which asset out of which
+/// tree it was. 「外觀是觀察，部件是結論」 (AGENTS.md): naming the part needs this line to exist.
+///
+/// `zip=` is the archive, `zip=-` the original game's own `abdata` (through the library or the installation).
+pub(crate) fn note_catalog_texture(cat: i32, id: i32, key: &str, e: &ListEntry, assets: &[&str], bytes: usize) {
+    crate::profile::line(format!("ok-extract: catalog texture cat={cat} id={id} key={key} -> row id={} name={} \
+        ab={} asset={} zip={} bytes={bytes}", e.id, e.name, e.main_ab, assets.join(","),
+        e.extra.get("__zip").map_or("-", |s| s.as_str())));
 }
 
 /// Like `load_catalog_png`, but allows list id 0. Several categories use id 0
@@ -717,6 +732,7 @@ pub(crate) fn load_catalog_png_allow0(
             head_texs,
             body_texs,
         ) {
+            note_catalog_texture(cat, id, tex_key, e, &refs, png.len());
             return Some(png);
         }
     }
@@ -737,6 +753,7 @@ pub(crate) fn load_catalog_display_texture(
     if name.is_empty() || name=="0" {return None;}
     let asset=if character_hi_poly() {name} else {format!("{name}_low")};
     let png=png_in_runtime_row_order(game,entry,&entry.main_ab,&[&asset])?;
+    note_catalog_texture(category,id,key,entry,&[&asset],png.len());
     let sampling=named_texture_sampling(game,entry,&entry.main_ab,&[&asset])
         .map(|s|[s.filter,s.wrap_u,s.wrap_v,i32::from(s.srgb),s.mip_count]);
     Some((png,sampling))

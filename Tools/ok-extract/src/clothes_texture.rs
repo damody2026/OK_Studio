@@ -1234,6 +1234,29 @@ mod normal_entry_tests {
             ("ramp opaque", png_of(image::DynamicImage::ImageRgba8(ramp_opaque))),
         ]
     }
+    /// The three arms of the body's MaterialEditor normal map (`extract.rs`'s `start_normal_job`:
+    /// `OK_ME_BODY_NORMAL_RAW`, `OK_ME_BODY_NORMAL_NOFLIP`, and the default) must be **three different outputs**, or
+    /// a picture shot under one of them says nothing. A control that silently does what the default does is worth
+    /// less than no control: it looks like a ruled-out cause (AGENTS.md 2026-12-02, the `KKForgeAlpha` switch the
+    /// reader's parts never reached).
+    #[test]
+    fn the_body_normal_map_arms_are_three_different_pictures() {
+        let mut checked = 0;
+        for (name, png) in sources() {
+            let default = super::convert_runtime_normal_map_rows_uncached(png.clone(), false, true);
+            let noflip = super::convert_runtime_normal_map_rows_uncached(png.clone(), false, false);
+            let pixels = |p: &[u8]| image::load_from_memory(p).unwrap().to_rgba8().into_raw();
+            // `raw` is the source itself: it must not already equal what converting produces.
+            assert_ne!(pixels(&png), pixels(&default), "{name}: RAW and the default arm are the same picture");
+            // A source one row tall, or one symmetric in y, would legitimately be flip-invariant; these are not.
+            if image::load_from_memory(&png).unwrap().height() > 1 {
+                assert_ne!(pixels(&noflip), pixels(&default), "{name}: NOFLIP and the default arm are the same picture");
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 7, "every source layout must be covered");
+    }
+
     #[test]
     fn fused_normal_convert_matches_two_round_trips() {
         let mut checked = 0;

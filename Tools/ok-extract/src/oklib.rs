@@ -4475,6 +4475,41 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 }
             }
         }
+        "me-tex" => {
+            // me-tex <card>...: every MaterialEditor texture override a card carries, with **the pixel the game
+            // branches on**. KK's MaterialEditor converts a normal-map override with one of two shaders, chosen by
+            // `IsUncompressedNormalMap(tex)`, which is `Approximately(GetPixel(0,0).a, 1)` -- pixel (0,0) alone
+            // (kk_decomp `MaterialEditorPluginBase.cs:330`, `MaterialEditorPlugin.cs:533`). So "is this map opaque"
+            // is not a property of the image but of one pixel, and a card's patches can only be attributed with that
+            // number in hand. `a00` is that alpha, `opaque` whether every pixel is opaque (what our own conversion
+            // looks at), and `sha` the first 8 hex of the payload so the same override is recognised across cards.
+            for name in &args[1..] {
+                let card = PathBuf::from(name);
+                match crate::card::parse_card(&card) {
+                    Err(e) => println!("OKMETEX fail\t{}\t{e}", card.display()),
+                    Ok(info) => {
+                        let mut keys: Vec<_> = info.me_tex.iter().collect();
+                        keys.sort_by_key(|((ot, coord, slot, mat, prop), _)| (*ot, *coord, *slot, mat.clone(), prop.clone()));
+                        println!("OKMETEX ok\t{}\tcount={}", card.display(), keys.len());
+                        for ((ot, coord, slot, mat, prop), png) in keys {
+                            let image = crate::teximg::load_from_memory(png).ok().map(|i| i.to_rgba8());
+                            let (w, h, a00, opaque) = match image.as_ref() {
+                                // A decode failure prints as a failure, never as a number: a parse that cannot read
+                                // the pixel must not come out looking like "alpha 0" (AGENTS.md).
+                                None => (0, 0, -1i32, "undecodable".to_owned()),
+                                Some(im) => (im.width(), im.height(), i32::from(im.get_pixel(0, 0)[3]),
+                                    im.pixels().all(|p| p[3] == 255).to_string()),
+                            };
+                            // FNV-1a over the payload: only to recognise the same override on another card.
+                            let sha = format!("{:016x}", png.iter().fold(0xcbf2_9ce4_8422_2325u64,
+                                |h, b| (h ^ u64::from(*b)).wrapping_mul(0x1000_0000_01b3)));
+                            println!("  OKMETEX1 object={ot} coord={coord} slot={slot} material={mat} property={prop} \
+                                bytes={} {w}x{h} a00={a00} allOpaque={opaque} crc={sha}", png.len());
+                        }
+                    }
+                }
+            }
+        }
         "hair-check" => {
             // hair-check <card>...: open each card as the reader does (her own HairDeck hair, `okHk`, put on) and
             // require a visible hair part a cooked game can draw. A bred child whose hair the package dropped looked
