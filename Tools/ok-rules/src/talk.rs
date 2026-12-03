@@ -1089,12 +1089,17 @@ fn finish(data: &TalkData, r: &Relation, who: &Who, b: &Branch, chosen: i32, d: 
     d.playable = eval_conditions(&n.conditions, r, &who.personality, &n.category).is_ok();
 }
 
-/// A romance answer that turns him down (role failure / no_interested) gains no favor (攻略 R2 #2, cut 15): the original
-/// rows give it +2 (stranger) or +5, so 胡桃's 「嗯嗯，讨厌。优柔寡断的男人靠不住嘛」 took her 17 → 19 and the player learns
-/// that any answer moves her. Not taken below zero either: which answer she gives is her preference and a roll, not
-/// something he chose badly.
-pub(crate) fn refusal_gains_nothing(category: &str, refusal: bool, e: &mut Effect) {
-    if refusal && category == "romance" && e.favor > 0.0 {
+/// A stranger's romance answer that turns him down (role failure / no_interested) gains no favor (攻略 R2 #2, cut 15):
+/// each original row carries its own favor (not a base every line gets), +2 on a stranger's failure rows, so 胡桃's
+/// 「嗯嗯，讨厌。优柔寡断的男人靠不住嘛」 took her 17 → 19 and the player learns that any answer moves her. Not taken
+/// below zero either: which answer she gives is her preference and a roll, not something he chose badly.
+/// Only a stranger's: `failure` means "not what she prefers", not "cold". Across all 40 personalities it holds cold
+/// lines and fond ones at every stage (a friend's 「我也在被盯上嗎♡」, a lover's 「光想像对象是你，心跳就加速」 beside
+/// 「你该不会没照过镜子？」), and the data has no column for the tone. A friend's or a lover's keeps the original +5; a
+/// stranger's are mostly the cold ones. A stopgap until the lines say their tone (Docs/STREET_ERRORS.md, cut 15).
+/// `no_interested` (changing the subject) is 0 in the data at every stage already.
+pub(crate) fn refusal_gains_nothing(category: &str, stage: &str, refusal: bool, e: &mut Effect) {
+    if refusal && category == "romance" && stage_index(stage) == 0 && e.favor > 0.0 {
         e.favor = 0.0;
     }
 }
@@ -1218,7 +1223,7 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
         let d = resolve_branch(data, &rel, &who, b, roll);
         if d.decided && d.playable {
             let mut e = d.effect.clone();
-            refusal_gains_nothing(category, d.refusal, &mut e);
+            refusal_gains_nothing(category, &rel.stage, d.refusal, &mut e);
             e.memory = b.id.clone();
             e.cooldown_days = 1;
             return Some(json!({"node": data.nodes[d.node.unwrap()].id, "branch": b.id, "effect": e, "role": d.role, "roll": roll, "reason": d.reason, "new_round": ignore_cooling, "topic_category": d.topic, "mood": d.mood, "candidates": candidates, "mine": mine}));
