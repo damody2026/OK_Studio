@@ -673,6 +673,49 @@ RAW=0   只換 matcap 法線 → 4132742 / 62679825be76d8b3 ；_NormalMap 不變
 09 號（eyeline／nip）       → 144ee0508（只印 log；缺「原作的 null 畫出來長什麼樣」那張圖）
 ```
 
+### 三方對照的預先登記預測（A 線量測，2026-12-04）
+
+量到的（c02／c04 各一組，**量測不是讀程式碼推的**）：
+
+```
+槽 o_body_a_NormalMapForMatCap
+  預設                  3587593 / 671567538c2eaa41
+  OK_ME_NORMAL_SRGB=1   4132742 / 62679825be76d8b3
+  OK_NORMAL_RAW=0       4132742 / 62679825be76d8b3   <-- 與窄臂完全相同
+槽 body _NormalMap
+  預設                  4130457 / f7b9f3e35e21b933
+  OK_ME_NORMAL_SRGB=1   4495105 / 16aca4affd353e9b   <-- 只有窄臂動它
+  OK_NORMAL_RAW=0       4130457 / f7b9f3e35e21b933   <-- 與預設相同
+c07（零筆 ME 覆寫）：三臂全部逐位元相同（兩條臂共同的天然反面測試，都過）
+```
+
+**答案是「同一個，但只在 matcap 那個槽」**，所以預測是**有位置的**：
+
+> 窄臂 vs `OK_NORMAL_RAW=0`：**斑塊應該一樣**（matcap 槽逐位元相同），**亮度應該不一樣**（窄臂還換掉
+> `_NormalMap`，而換 `_NormalMap` 不影響斑塊、影響胸前亮度）。
+> **兩張圖逐像素完全相同才是出問題**（表示 `_NormalMap` 那個落點沒進到畫面），差跑到斑塊上去也是
+> 停下來查的訊號。
+
+這取代先前「fnv 相同 ⇒ 必須逐像素相同」那個閘（那是在臂只改一個落點時寫的）。另外給 B 線的
+**行為判別式比時間戳硬**：開臂後 `body normal map stored` 與 `o_body_a_NormalMapForMatCap`
+**兩行都要變**，只有 matcap 那行變就是載入了舊一代 DLL，停下不拍。
+
+`source_srgb` 那件的答案：**那條路上根本沒有這個參數**——`convert_runtime_normal_map(png)` 只收一個參數、
+內部固定 `source_srgb=false`（`clothes_texture.rs:472`）。所以「為什麼對覆寫來的圖也給 false」的答案是
+**沒有人問過**。
+
+### KKS 那 11 張卡（A 線 MD5 逐檔確認；**沒有 k01**、沒有原作參考圖）
+
+都在 `D:\KoikatuSunshinezz\UserData\chara\female\`：k02 `19重绘爱莉希雅女仆v1.1.png`、k03 `Alice_keiyuu.png`、
+k04 `Fatestay night 伊莉雅斯菲尔·冯·爱因兹贝伦.png`、k05 `fgo 玛修·基列莱特.png`、
+k06 `Hayase_yuuka_keiyuu_V1_02 For KKS.png`、k07 `Jeanne Alter V1.2.png`、k08 `Jeanne V1.11.png`、
+k09 `KK_007604.png`、k10 `KK_019440.png`、k11 `KK_091207.png`、k12 `KK_095755.png`。
+
+**沒有 k01**：當初 `Copy-Item` 把檔名裡的 `[` `]` 當成通配符，所以是 11 張不是 12 張（`-Path` 會把它們
+當通配符而**靜靜跳過**，要用 `-LiteralPath`——又一個「會安靜少做事的工具，長得跟做完了一模一樣」）。
+**KKS 原作參考圖一張都沒有**，所以 KKS 那五張的目的是「預設對開臂之間變了什麼、該不變的有沒有變」，
+不是「像不像原作」；k04 當反面（應逐位元相同）。
+
 ## 一之十一、讀卡器跑的是編輯器目標的 DLL（所以拍圖與建置會互鎖，B 線 2026-12-04）
 
 `CardReaderDevelopment.cmd` 跑的是 **`UnrealEditor.exe -game`**（`run_card_reader_development.lua`），載入的是
