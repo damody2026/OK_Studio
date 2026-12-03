@@ -3955,11 +3955,17 @@ void AOKStreetSocialScene::RunWatermelonProbe(double Now){
   Fail(TEXT("Watermelon action did not physically contact target"));return;}
  UE_LOG(LogTemp,Display,TEXT("Watermelon geometry: case=%d min_cm=%.2f hand_min_z=%.2f axes=%.2f,%.2f,%.2f,%.2f,%.2f,%.2f"),S.MelonCasesVerified,S.Pair.MelonClosest,S.Pair.MelonHandHeight,S.Pair.MelonAxes[0],S.Pair.MelonAxes[1],S.Pair.MelonAxes[2],S.Pair.MelonAxes[3],S.Pair.MelonAxes[4],S.Pair.MelonAxes[5]);S.MelonDistances.Add(S.Pair.MelonClosest);const auto Before=S.MelonProbeSession;FinishPhoto();if(S.Pair.Partner!=INDEX_NONE||!S.PairProps.IsEmpty()||S.Agents[Character-1].Held!=Before.SavedAgent.Held||S.Yaw!=Before.SavedYaw||S.Pitch!=Before.SavedPitch||S.Distance!=Before.SavedDistance||S.MouseUI!=Before.SavedMouseUI||OKStreetWriteSave(S.Store)!=S.MelonProbeSave){Fail(TEXT("Watermelon cancel failed to restore actors/camera/save"));return;}++S.MelonCasesVerified;S.MelonProbePhase=0;
 }
+// How much of the dialogue-context self-test ran: 5 heroines × 4 lines (daily, romance, intimacy, a generic pair), and
+// one accepted and one refused confession each. Printed when it ends, finished or stopped, so a pass says what it covered.
+static FString OKStreetContextCoverage(int32 Checks,int32 Confessions,int32 Refusals,const FString& How){
+ return FString::Printf(TEXT("Dialogue context self-test: ran %d/20 lines, %d/5 accepted and %d/5 refused confessions; %s"),Checks,Confessions,Refusals,*How);
+}
+
 void AOKStreetSocialScene::RunDialogueContextProbe(double Now){
  auto& S=*State;auto Require=[&](bool Pass,const TCHAR* Why){if(Pass)return true;S.Errors.Add(Why);WriteReport(false);return false;};
  if(!Require(Now-S.StartedAt<360,TEXT("Dialogue context probe timed out"))||!S.AllReady)return;
  if(S.ContextPhase==0){
-  if(S.ContextGirl>5){S.ContextPhase=4;WriteReport(S.Errors.IsEmpty());return;}
+  if(S.ContextGirl>5){S.ContextPhase=4;UE_LOG(LogTemp,Display,TEXT("%s"),*OKStreetContextCoverage(S.ContextChecks,S.ContextConfessions,S.ContextRefusals,TEXT("finished")));WriteReport(S.Errors.IsEmpty());return;}
 
   EndTalk();S.Target=S.ContextGirl;S.Agents[S.Target-1].Held=true;S.Male=S.Agents[S.Target-1].Position+FVector(0,-180,0);S.Yaw=90;S.Pitch=-8;S.Distance=350;
   S.Rotations[0]=OKStreetFacingMovement(S.Agents[S.Target-1].Position-S.Male,S.Rotations[0]);S.Rotations[S.Target]=OKStreetFacingMovement(S.Male-S.Agents[S.Target-1].Position,S.Rotations[S.Target]);
@@ -3975,7 +3981,13 @@ void AOKStreetSocialScene::RunDialogueContextProbe(double Now){
  if(S.ContextPhase==1){
   // Short source replies can complete between mouth samples. Confirm the real
   // audio state instead of requiring a nonzero phoneme on this exact frame.
-  EOKRuntimeSpeechState Speech;FString Error;if(Now-S.ContextAt<.25||!OKGetCrowdRuntimeSpeechState(this,S.Target,Speech,Error)||(Speech!=EOKRuntimeSpeechState::Playing&&Speech!=EOKRuntimeSpeechState::Completed))return;
+  EOKRuntimeSpeechState Speech=EOKRuntimeSpeechState::Idle;FString Error;const bool Known=OKGetCrowdRuntimeSpeechState(this,S.Target,Speech,Error);
+  // A line that never plays (no voice: a subtitle only) used to wait here for ever, saying nothing; the run looked
+  // like it had simply not finished. Now it says how far it got and why it stopped.
+  if(Now-S.ContextAt>30&&(!Known||(Speech!=EOKRuntimeSpeechState::Playing&&Speech!=EOKRuntimeSpeechState::Completed))){
+   const FString Why=FString::Printf(TEXT("stalled at girl %d category %d (node %s): her voice never played (speech state %d%s%s)"),S.ContextGirl,S.ContextCategory,S.Node!=INDEX_NONE?*S.Catalogue.Nodes[S.Node].Id:TEXT("-"),int32(Speech),Error.IsEmpty()?TEXT(""):TEXT(", "),*Error);
+   const FString Line=OKStreetContextCoverage(S.ContextChecks,S.ContextConfessions,S.ContextRefusals,Why);UE_LOG(LogTemp,Warning,TEXT("%s"),*Line);S.Errors.Add(Line);WriteReport(false);return;}
+  if(Now-S.ContextAt<.25||!Known||(Speech!=EOKRuntimeSpeechState::Playing&&Speech!=EOKRuntimeSpeechState::Completed))return;
   ++S.ContextChecks;
   FScreenshotRequest::RequestScreenshot(FPaths::GetPath(S.Manifest.SocialReport)/FString::Printf(TEXT("context.%d.%d.png"),S.ContextGirl,S.ContextCategory),true,false);
   S.ContextPhase=5;return;
