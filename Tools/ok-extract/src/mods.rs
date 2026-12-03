@@ -1881,6 +1881,66 @@ fn select_uncensor_genital<'a>(
     pool.get(index as usize).copied()
 }
 
+/// Whether the part is shown at all, as `UncensorSelector` decides it (KK_UncensorSelector `OnReload`, read from
+/// the decompiled plugin 2026-12-04):
+///
+/// ```text
+/// DisplayPenis = sex == 0;                                        // the default, before the card is read
+/// DisplayBalls = sex == 0 || DefaultFemaleDisplayBalls.Value;
+/// … the card's own "DisplayPenis" / "DisplayBalls" then override them …
+/// if (!GenderBender && !InsideStudio) { DisplayPenis = DisplayBalls = sex == 0; }  // the config switch wins
+/// ```
+///
+/// So a **female card that says nothing shows no penis**: the configured `Default Female Penis` answers "which
+/// one", never "whether". Until 2026-12-04 the open attached one to every card, which put `o_dankon` on every
+/// female KK card (the config's `Default Female Penis = Random` then picked one by guid order).
+pub(crate) fn uncensor_genital_displayed(game_root: &Path, kind: UncensorGenitalKind, sex: i32, card: Option<bool>) -> bool {
+    genital_displayed_with(uncensor_config_text(game_root).as_deref(), kind, sex, card)
+}
+
+/// The decision itself, so it can be tested without an installation.
+fn genital_displayed_with(config: Option<&str>, kind: UncensorGenitalKind, sex: i32, card: Option<bool>) -> bool {
+    // "Genderbender Allowed = false" means girls never have a penis and boys always do, whatever the card says.
+    if config.and_then(|text| uncensor_config_flag(text, "Genderbender Allowed")) == Some(false) {
+        return sex == 0;
+    }
+    let default = match kind {
+        UncensorGenitalKind::Penis => sex == 0,
+        UncensorGenitalKind::Balls => sex == 0
+            || config.and_then(|text| uncensor_config_flag(text, "Default Female Balls Display")).unwrap_or(false),
+    };
+    card.unwrap_or(default)
+}
+
+#[test]
+fn genital_display_follows_the_card_then_the_sex_never_the_configured_default() {
+    use UncensorGenitalKind::{Balls, Penis};
+    let on = "[Config]\nGenderbender Allowed = true\nDefault Female Penis = Random\nDefault Female Balls Display = false\n";
+    let balls_on = "[Config]\nGenderbender Allowed = true\nDefault Female Balls Display = true\n";
+    let off = "[Config]\nGenderbender Allowed = false\nDefault Female Balls Display = true\n";
+    // A female card that says nothing shows neither, however the defaults name one ("which", not "whether").
+    assert!(!genital_displayed_with(Some(on), Penis, 1, None));
+    assert!(!genital_displayed_with(Some(on), Balls, 1, None));
+    // A male card shows both by default.
+    assert!(genital_displayed_with(Some(on), Penis, 0, None));
+    assert!(genital_displayed_with(Some(on), Balls, 0, None));
+    // The card's own value wins either way (a genderbender female, or a male who hides them).
+    assert!(genital_displayed_with(Some(on), Penis, 1, Some(true)));
+    assert!(!genital_displayed_with(Some(on), Penis, 0, Some(false)));
+    // Female balls follow `Default Female Balls Display`, and only when the card says nothing.
+    assert!(genital_displayed_with(Some(balls_on), Balls, 1, None));
+    assert!(!genital_displayed_with(Some(balls_on), Balls, 1, Some(false)));
+    // Genderbender off: the sex decides, whatever the card or the other keys say.
+    for (kind, sex, card, want) in [(Penis, 1, Some(true), false), (Balls, 1, Some(true), false),
+        (Penis, 0, Some(false), true), (Balls, 0, Some(false), true)] {
+        assert_eq!(genital_displayed_with(Some(off), kind, sex, card), want, "{kind:?} sex={sex} card={card:?}");
+    }
+    // No configuration at all: the sex decides, and female balls stay off (the plugin's own default is false).
+    assert!(!genital_displayed_with(None, Penis, 1, None));
+    assert!(!genital_displayed_with(None, Balls, 1, None));
+    assert!(genital_displayed_with(None, Penis, 0, None));
+}
+
 fn genital_config_key(kind: UncensorGenitalKind, sex: i32) -> &'static str {
     match (kind, sex) {
         (UncensorGenitalKind::Penis, 0) => "Default Male Penis",

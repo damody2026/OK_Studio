@@ -178,6 +178,11 @@ pub struct CardInfo {
     /// UncensorSelector PenisGUID / BallsGUID. Empty means the config default.
     pub penis_guid: Option<String>,
     pub balls_guid: Option<String>,
+    /// UncensorSelector `DisplayPenis` / `DisplayBalls`: **whether the part is shown at all**, which is not the
+    /// same question as which one. The card carries them only when it was saved with a value; `None` means the
+    /// plugin's default for the character's sex (`mods::uncensor_genital_displayed`).
+    pub display_penis: Option<bool>,
+    pub display_balls: Option<bool>,
     /// ChaFileParameter values UncensorSelector folds into its stable random seed.
     pub personality: i32,
     pub birth_day: i32,
@@ -2433,6 +2438,8 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
         body_guid: None,
         penis_guid: None,
         balls_guid: None,
+        display_penis: None,
+        display_balls: None,
         personality: 0,
         birth_day: 0,
         voice_pitch: 0.5,
@@ -2575,6 +2582,19 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
                                 if let Some(g) = map_get(inner, "BallsGUID").and_then(|x| x.as_str()) {
                                     let g = g.trim();
                                     if !g.is_empty() { info.balls_guid = Some(g.to_string()); }
+                                }
+                                // Whether the parts show. `UncensorSelector.OnReload` starts from the sex
+                                // (`DisplayPenis = sex == 0`) and only then lets the card's own values override,
+                                // so an absent key is **not** "show it": it is the default for that sex
+                                // (`mods::uncensor_genital_displayed`). A version-1 card carries `DisplayBalls`
+                                // and no `DisplayPenis`; there the plugin turns the penis on only when migrating
+                                // its `UncensorGUID` yields a penis, which needs the plugin's migration table
+                                // (not here), so such a card keeps the default for its sex.
+                                if let Some(v) = map_get(inner, "DisplayPenis").and_then(|x| x.as_bool()) {
+                                    info.display_penis = Some(v);
+                                }
+                                if let Some(v) = map_get(inner, "DisplayBalls").and_then(|x| x.as_bool()) {
+                                    info.display_balls = Some(v);
                                 }
                             }
                         }

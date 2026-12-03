@@ -11725,3 +11725,36 @@ C037 實測：`okId` 前後一致（`6efd50c6…0075`），嚴格開卡 ok。
 **真正的成因**：claim 預設要 35 GB commit 再留 25 GB（共 60 GB）。那段時間可用 commit 只有 51–58 GB，誰都領不到；23:20 升到 63 GB 才授予。一次性 `claim`（不帶 `--wait`）一問就回 `queued: only 48 GB commit free, need 35 + 25 left over`。
 **修正**：e26ca4037——沒領到的原因寫進佇列檔、`status` 印 `[waiting: 原因]`，commit 不夠時直接寫 no claim is granted now；佇列檔 30 分鐘沒刷新就刪掉（僵屍項）。
 **教訓**：slot 等不到，先跑一次不帶 `--wait` 的 `claim` 讀它的理由，再下結論；不要從「我有兩個進程」這種同時出現的事推因果。
+
+### 2026-12-04（e-cardload）每张女卡都挂上 `o_dankon`：把「用哪一个」当成了「要不要有」
+
+开卡对每张卡都呼叫 `adopt_uncensor_genitals`，里面只问「选哪一个」——卡自己的 `PenisGUID`，没有就用
+UncensorSelector 设定的 `Default Female Penis`。KK 安装那份设定写的是 `Random`，于是每张**女卡**都被
+挂上 `o_dankon`（log 里那句 `uncensor Penis random guid=animal42069.BPCartoonUncensor`），身体顶点数也
+一起被换。
+
+**原因**：少读了另一个栏位。照 UncensorSelector 自己的 `OnReload`（decomp
+`kk_decomp/plugins/KK_Plugins/KK_UncensorSelector/KK_Plugins/UncensorSelector.cs`）：
+
+    DisplayPenis = sex == 0;                                   // 先按性别给默认
+    DisplayBalls = sex == 0 || DefaultFemaleDisplayBalls;
+    …卡的 "DisplayPenis" / "DisplayBalls" 才覆写它…
+    if (!GenderBender && !InsideStudio) { 两个都强制回 sex == 0; }
+
+也就是说**女卡没写就是不显示**；`Default Female Penis` 回答的是「哪一个」，从来不是「要不要」。
+我们的 `CardInfo` 只解析了 `PenisGUID`／`BallsGUID`，没解析 `DisplayPenis`／`DisplayBalls`。
+
+**改成怎么做**：卡解析补上那两个布林（`None` 表示卡没写），判断集中在
+`mods::uncensor_genital_displayed`，默认与 genderbender 关掉时的强制都照原作。不显示时连既有的
+genital 网格一起移除，不只是不新增。
+
+**顺带更正一条我自己先前的推论**：计划里写「身体被换成 KKS 的 uncensor」——不是。KK 安装自己的
+设定就是 `Default Female Body = [Female] BP Innie Game`，而 KK 的 `mods` 里就有
+`[KK_UncensorSelector][Pussy] BP SAC Innie.zipmod`；比对是精确的 `[Female] <display>`，所以选到
+`bp.sac_innie` 是使用者自己的设定，6823 → 9048 个顶点是对的。专案的 `IndependentResources` 里根本
+没有 Innie 那颗。**在说「我们的资源外泄进去了」之前，先看那个游戏自己的设定档与 mods 目录。**
+
+**下一次的检查**：移植外挂行为时，**先在 decomp 里找到那个外挂的原始码**（`kk_decomp/plugins/` 下面
+有 `KK_Plugins`，UncensorSelector、BetterPenetration 都在），照它的 `OnReload`／默认值抄，不要从设定档
+的键名反推语义——`Default Female Penis` 存在不代表女卡要有阴茎。反面测试要用男卡：守门太宽时男卡会
+掉件（这次男卡的 `o_dankon`／`o_dan_f` 与基线逐项相同）。

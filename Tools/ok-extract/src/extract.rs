@@ -577,14 +577,21 @@ pub(crate) fn extract_session_from_info(
         let seed = card.birth_day.wrapping_add(card.personality)
             .wrapping_add((card.voice_pitch * 100.0) as i32);
         let nail = card.nail_color;
-        adopt_uncensor_genitals(
-            &mut genital_sources, &game_root, card, crate::mods::UncensorGenitalKind::Penis,
-            is_penis_mesh, seed, skin_tint, skin_sub, nail, replaced_body, outfit,
-        );
-        adopt_uncensor_genitals(
-            &mut genital_sources, &game_root, card, crate::mods::UncensorGenitalKind::Balls,
-            is_balls_mesh, seed, skin_tint, skin_sub, nail, replaced_body, outfit,
-        );
+        // Whether each part shows is the card's and the configuration's answer, not something the presence of a
+        // configured default decides (`mods::uncensor_genital_displayed`, from the plugin's own `OnReload`).
+        for (kind, is_kind, shown) in [
+            (crate::mods::UncensorGenitalKind::Penis, is_penis_mesh as fn(&str) -> bool, card.display_penis),
+            (crate::mods::UncensorGenitalKind::Balls, is_balls_mesh as fn(&str) -> bool, card.display_balls),
+        ] {
+            if !crate::mods::uncensor_genital_displayed(&game_root, kind, card.sex, shown) {
+                genital_sources.retain(|mesh| !is_kind(&mesh.name));
+                continue;
+            }
+            adopt_uncensor_genitals(
+                &mut genital_sources, &game_root, card, kind,
+                is_kind, seed, skin_tint, skin_sub, nail, replaced_body, outfit,
+            );
+        }
     }
     profile_tick("uncensor genitals", t_mark); t_mark = Instant::now();
     genital_sources.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
