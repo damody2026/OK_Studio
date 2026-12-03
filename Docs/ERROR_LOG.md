@@ -292,6 +292,28 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
 所以 `_Color` 給 0.0196、`_MainTex` 是 8×8 全白替代圖、`_ShadowColor` 是 1 的情況下，畫面還是 0——
 中間一定還有一項把它乘成零（`_ColorMask` 的解讀、或這幾個 renderer 根本沒走到我以為的那個 program）。
 下一步：`OK_SHARED_PARAM_DUMP` 逐段比 `ForgeHairProgram.inl`，或在原作實機開同一張卡對照。
+## 2026-12-04　斑块跟着 matcap 法线走：`OK_NORMAL_RAW=0` 重拍（有忙碌守门）斑块大多消失，NO_ME 不消失（F 組，f-yvonne）
+
+E 树游戏建置（含 A 线 `accessories.rs` 的 matcap 法线 log），06:02–06:12 四趟，全部有忙碌守门与眨眼冻结，torso 机位：
+`Saved/Tests/KKArms1204/{default,no_me,normal_raw0,card01_nowarmup}_0620/`。
+- **先确认开关生效（log diff）**：
+  - 预设：`o_body_a_NormalMapForMatCap` 是 3587593 bytes、fnv `671567538c2eaa41`；`_NormalMap` 来自 MaterialEditor，3539051 bytes。
+  - `OK_NO_ME_BODY_NORMAL=1`：`_NormalMap` 换成身体自己的 `cf_body_00_base_n`（575685 bytes），matcap 法线**不变**（同 fnv）。
+  - `OK_NORMAL_RAW=0`：matcap 法线换成 4132742 bytes、fnv `62679825be76d8b3`，`_NormalMap` **不变**。
+  - 所以两个开关各只动一个槽，c01／c02／c04 每张卡都一样。上一条写的「应该和预设逐像素相同」作废：A 线之后已量到这个开关会动 matcap 法线。
+- **再看图（原尺寸裁图，与预设并排）**：
+  - `OK_NORMAL_RAW=0`：c02、c04 腹部与胸下的硬边粉／灰斑块大多消失，乳头出现。
+    对预设 mean 4.13／4.83，远超这个机位的噪声底（≤ 0.07）。
+    图：`row0620_c04_default_raw0_nome.png`、`row0620_c02_default_raw0_nome.png`、`row0620_c04_kk_default_raw0.png`（KK｜预设｜RAW0）。
+  - NO_ME：c01／c02／c04 的斑块都还在，形状几乎不变（mean 7.89／4.87／5.66，变的是胸前的亮度）。这次三张都是有守门的重量，取代之前那三张嫌疑图。
+  - 观察（外观，不是结论）：预设胸前那两道硬边竖条在 NO_ME 那格消失、在 RAW0 那格还在。
+- **结论**：斑块经由 `_NormalMapForMatCap` 那条路进来，现在的解码方式（RAW=1）画得出斑块，RAW=0 大多画不出。这是改一个输入、看画面跟着变，是因果证据；
+  但只有这两张卡、这一个机位。RAW=0 也不等于对：和 KK 比，整体偏暗偏灰，竖条与少量块状纹理还在。
+- **rejected 帧**：这趟有 4 次被角落守门挡掉（预设 c02 两次、c04 一次，NO_ME c04 一次），存成 `*.rejected-N.png`。
+  每张都是整套读卡器介面（两侧面板、缺 mod 提示）画进了 `ui:false` 截图，当时 `busy=-`。
+  所以守门挡的是「这一帧介面还没藏起来」，不是读卡器在忙；下一张就过了。
+  card01_nowarmup 这次第一张就过；KKDankon c05 full 与 frozenA c09 full 这趟没有重跑，那两张当时是不是同一回事没有直接证据。
+
 ## 2026-12-04　噪声底不是 0：眨眼；冻住之后重量，并列出忙碌守门加入前的嫌疑图（F 組，f-yvonne）
 
 - **眨眼**：读卡器的眨眼有自己的时钟，所以同一张卡跨两趟会在眼睑那一格不同（c01、c02 各差 156、178 个像素）。
