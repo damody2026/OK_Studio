@@ -326,8 +326,24 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
   先前「08 号 bra 在外套外」也是我看错：两边都画了 `o_bra_a` 与 `o_top_jacket01_a`。胸前那排白色流苏不是 bra。
   读卡器比 KK 多出来的非脸部 mesh 只有 `cf_hair_f_26_00`（前发）：底色 (1,1,1)、贴图 148 bytes、没有 parent。
   KK 的 `ct_hairF` 没画东西。它是候选，藏掉它的反证还没做。
-- **09 号眼周与乳头**：两边的 mesh 一样，不是少了部件。两边缺件清单相同，都含 `8246asdf.GS_UpperEye`、`Augh.Nipples`，
-  差在两边怎么补这两张贴图。
+- **更正上一条的「上衣 id 0」**：那只是相关，不是成因。A 线在 E 树 `push.rs:826-833`（未提交的工作树）的注解写明了成因：
+  卡上缺 mod 的头部配件是 `cat 123 id 216`，`get_slot` 跨分类回答成了旗袍 `top id 216`。
+  9 张有、3 张没有，对上的是「卡上有没有那个配件」，不是上衣 id。KK 的 `coord.tsv` 只记 Sideloader 之后真的戴着的东西，
+  所以我这边无法独立看到那个 216，这条成因以 A 线为准。
+- **09 号眼周与乳头**：两边的 mesh 一样，不是少了部件。两边缺件清单相同，都含 `8246asdf.GS_UpperEye`（Sideloader 写的是
+  「8246asdf : Eyelines」）、`Augh.Nipples`。补法量到的部分：
+  - 原作：`ChangeSettingEyelineUp`（kk_decomp `ChaControl.cs:4098-4120`）与 `ChangeSettingNip`（`:4791-4796`）都走
+    `ChangeTexture` → `mat.SetTexture(prop, GetTexture(...))`（`:3447-3453`）。`GetTexture` 在 `GetListInfo` 查不到那个 id 时回 null
+    （`:3456-3459`、`:3489`），所以查不到就是贴 null。
+    Sideloader 对缺件 GUID 把栏位改成什么，不在 kk_decomp 里（它是插件）：探针只量到衣服槽被改成 99999999，
+    脸的 `eyelineUpId` 与身体的 `nipId` 没量到，所以「原作在这两张卡上贴了 null」还是推论。
+  - 我们（E 树）：
+    - 上眼线：`head_body.rs:393-397` 找不到列（`face_detail_entry_for_property` 回 None）就直接 `return`，
+      mesh 留着 prefab 自己的贴图，不是 null。只有鼻子（cat 414）照原作的 null 处理（`:412-418`）。
+      若 `lookup_entry` 回的是原版顶替列，用的就是那张原版贴图（`push.rs:839-845`）。
+    - 乳头：`extract.rs:852-857` → `load_catalog_display_texture`（`catalog_textures.rs:745-760`）直接用卡上的 `nip_id`
+      查 mod 目录再查原版目录，不看 KKEx resolve。c09 的 CLI log 有 `body display overtex nip=36659`，表示真的贴了一张。
+  - 这和斑块（缺的皮肤 mod 被同号贴图顶上）是同一族：缺了的贴图类栏位，我们不是贴 null。交 A 线。
 - **12 号（E 当前版）**：
   - 鞋：画出 `cf_shoes_o_baseball`，和 KK 探针画的是同一个 mesh。这版 log 没有 `shoes slot` 那行，所以是按 mesh 名判的。
   - `o_dankon`：仍载入、仍画出来。
