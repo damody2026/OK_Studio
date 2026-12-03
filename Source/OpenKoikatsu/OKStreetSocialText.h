@@ -75,11 +75,35 @@ inline bool OKStreetRulesText(const TCHAR* Key, const TSharedPtr<FJsonObject>& A
  return Answer.IsValid() && Answer->TryGetStringField(TEXT("text"), Out);
 }
 
+// Automation tests read the words from the tables as the game does. Whatever asks first opens them, once, for the whole
+// run (the reader's copy of the rules, OKReaderT; zh-CN, the language the tests are written in), so no test depends on
+// another having opened them before it. If they still are not open, asking is an Error, which fails the test, instead of
+// the id handed back quietly as if it were the text (2026-12-04: Mind.Calendar passed or failed with the test order).
+// False outside automation tests: the game keeps its visible fallback (the id on screen).
+FString OKReaderT(const FString& Id);
+inline bool OKStreetTextUnderTest() {
+#if WITH_DEV_AUTOMATION_TESTS
+ if (!GIsAutomationTesting) return false;
+ // OK_TEST_TEXT_NO_OPEN=1: nothing is opened here, so a test that reads words with no tables open shows this guard's Error
+ // (its negative test; OK_RULES_DLL cannot do it, the rules fall back to the built DLL).
+ static bool bTried = !FPlatformMisc::GetEnvironmentVariable(TEXT("OK_TEST_TEXT_NO_OPEN")).IsEmpty();
+ FOKStreetRules* Rules = OKStreetActiveRules();
+ if (!bTried && (!Rules || !Rules->IsOpen())) { bTried = true; OKReaderT(TEXT("ui.saves.load")); OKStreetUseCppLanguage(TEXT("zh-CN")); }
+ return true;
+#else
+ return false;
+#endif
+}
+inline void OKStreetTextNotOpen(const TCHAR* Key) {
+ UE_LOG(LogTemp, Error, TEXT("Street text: the text tables are not open under test; \"%s\" would be shown as its id"), Key);
+}
+
 // A message without arguments, or a zh-TW text that is one, in the current language; anything else as it is.
 inline const TCHAR* OKT(const TCHAR* Key) {
  if (!Key || !*Key) return Key;
+ const bool UnderTest = OKStreetTextUnderTest();
  FOKStreetCppText& Text = OKStreetCppText(); FOKStreetRules* Rules = OKStreetActiveRules();
- if (!Rules || !Rules->IsOpen()) return Key;
+ if (!Rules || !Rules->IsOpen()) { if (UnderTest) OKStreetTextNotOpen(Key); return Key; }
  if (Text.Generation != Rules->Generation()) { Text.Generation = Rules->Generation(); Text.Plain.Reset(); } // old maps stay (pointers handed out)
  TMap<FString, FString>*& Map = Text.Plain.FindOrAdd(Text.Lang + TEXT("|") + Text.Region);
  if (!Map) Map = new TMap<FString, FString>(); // leaked on purpose (see above)
@@ -89,7 +113,9 @@ inline const TCHAR* OKT(const TCHAR* Key) {
 }
 
 inline FString OKMsg(const TCHAR* Key, std::initializer_list<FOKNamedArg> Args) {
+ const bool UnderTest = OKStreetTextUnderTest();
  FString Out; if (OKStreetRulesText(Key, OKStreetTextArgs(Args), Out)) return Out;
+ if (UnderTest) { FOKStreetRules* Rules = OKStreetActiveRules(); if (!Rules || !Rules->IsOpen()) OKStreetTextNotOpen(Key); }
  return Key;
 }
 
