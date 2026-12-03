@@ -10,7 +10,7 @@
 //! would have read a Unity bundle.
 //!
 //! Layout of a library directory:
-//!   oklib.json                 marker + version
+//!   oklib.json                 marker + version + `game` (which game's vanilla data: "kk" / "kks")
 //!   models/<xx>/<id>.okmodel   one OK model per Unity source (see `Model`)
 //!   sources.okidx              game observations: paths -> models, configs, lists (gamefs)
 //!   missing.txt                replay queries that were not recorded (coverage gaps)
@@ -2087,9 +2087,70 @@ pub fn configured_library() -> Option<PathBuf> {
     std::env::var_os("OK_BASE_LIBRARY").map(PathBuf::from).filter(|l| l.join("oklib.json").is_file())
 }
 
+/// Which game a library's vanilla data was converted from: `"kk"` (Koikatsu 1) or `"kks"` (Sunshine), as
+/// `oklib.json`'s `game`. `convert` writes it; a library built before it existed has no field, so the answer is
+/// None -- **undeterminable, never a guess**. A library's own version number does not say which game it holds.
+pub fn library_game(lib: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(lib.join("oklib.json")).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let game = value.get("game")?.as_str()?.trim().to_ascii_lowercase();
+    (game == "kk" || game == "kks").then_some(game)
+}
+
+/// Record which game this library was converted from, so an open can tell a foreign card from one of its own
+/// (`library_game`). Called by `convert`, which is the one place that knows the game.
+pub fn note_library_game(lib: &Path, game: &Path) -> Result<(), String> {
+    let marker = lib.join("oklib.json");
+    let text = std::fs::read_to_string(&marker).map_err(|e| format!("{}: {e}", marker.display()))?;
+    let mut value: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", marker.display()))?;
+    let name = if crate::is_kk_installation(game) { "kk" } else { "kks" };
+    value.as_object_mut().ok_or_else(|| format!("{} is not a JSON object", marker.display()))?
+        .insert("game".to_owned(), serde_json::Value::String(name.to_owned()));
+    std::fs::write(&marker, serde_json::to_vec_pretty(&value).map_err(|e| e.to_string())?)
+        .map_err(|e| format!("{}: {e}", marker.display()))
+}
+
+/// A card whose game is not the library's game: the library holds one game's vanilla data, and the two games'
+/// id lists are different lists, so answering a KK card from a Sunshine library is answering the wrong question.
+///
+/// A library built before `game` was written does not say which game it holds, and the check is deliberately
+/// **asymmetric** there rather than refusing both ways: every library in use was converted from Sunshine, and
+/// treating an unmarked one as foreign to Sunshine cards would send every ordinary open to the installation.
+/// So an unmarked library answers Sunshine cards (status quo) and not Koikatsu 1 cards (the mismatch B 線
+/// photographed). Re-running `convert` stamps the field and makes it exact in both directions.
+fn card_is_foreign_to_library(bytes: &[u8], lib: &Path) -> bool {
+    let card = if crate::card::card_is_kk(bytes) { "kk" } else { "kks" };
+    match library_game(lib) {
+        Some(game) => game != card,
+        None => card == "kk",
+    }
+}
+
+/// Runs `f` with the base library out of the way, then puts it back: the store **and** the file gateway stay
+/// active between opens (`ensure_library`), gamefs in Replay mode answers file reads from the library's recorded
+/// index, and `modsindex::serves` can claim another tree's GUIDs from the library's index. A card the library must
+/// not answer (`card_is_foreign_to_library`) would otherwise be served the library's data through the back door --
+/// the substitution this exists to stop. The same process opens cards of the library's own game before and after.
+fn without_library<R>(lib: &Path, f: impl FnOnce() -> R) -> R {
+    let _one = ORIGINAL_OPEN.lock().unwrap_or_else(|e| e.into_inner());
+    struct Restore(PathBuf);
+    impl Drop for Restore { fn drop(&mut self) { let _ = ensure_library(&self.0); } }
+    let _restore = Restore(lib.to_path_buf());
+    deactivate();
+    crate::gamefs::deactivate();
+    crate::gamefs::set_fallback(Vec::new());
+    crate::gamefs::set_narrow_mods(None);
+    f()
+}
+
 /// An original KKS card (no `okLb`, no portable pack) opened from the base library plus its own zipmods:
 /// the card's directory (loose `.zipmod`s) and the game's `mods/` (when `game` is a directory). Vanilla
 /// data comes only from the library. None when no library is configured or the card is not original.
+///
+/// A card from the **other game** (a Koikatsu 1 card under a Sunshine library) is opened from its own
+/// installation instead, never from the library: see `card_is_foreign_to_library`. Still `Some`, because every
+/// caller reads None as "this is an OK/portable card" and falls back to the library itself -- returning None
+/// here would hand the card to the library with its zipmods taken away, which is worse than today.
 pub fn open_original_card(game: &Path, card: &Path, outfit: i32) -> Option<Result<crate::session::OkSession, String>> {
     let lib = configured_library()?;
     let bytes = std::fs::read(card).ok()?;
@@ -2098,6 +2159,30 @@ pub fn open_original_card(game: &Path, card: &Path, outfit: i32) -> Option<Resul
     // the installation named by OK_GAME_ROOT still provides the card's zipmods.
     let configured = std::env::var_os("OK_GAME_ROOT").map(PathBuf::from).filter(|g| g.is_dir());
     let game = if game.join("mods").is_dir() { game } else { configured.as_deref().unwrap_or(game) };
+    // A Koikatsu 1 card is not this library's game. The library holds one game's vanilla data, and KK's and
+    // Sunshine's id lists are different lists: opened from a Sunshine library, a KK card silently wears
+    // whatever happens to carry its ids -- the reader drew `cat 110 id 2` スパッツ on cards the game shows nude,
+    // left four hair slots bald, and reported not one missing mod (B 線 2026-12-04,
+    // Docs/KK_CARD_COMPAT_PLAN_20261203.md 一之二). Its own installation is the only place its vanilla data is.
+    if card_is_foreign_to_library(&bytes, &lib) {
+        let (card_game, other) = if crate::card::card_is_kk(&bytes) { ("Koikatsu 1", "Sunshine") } else { ("Sunshine", "Koikatsu 1") };
+        let held = library_game(&lib).map_or_else(|| format!("does not say which game it holds (so not {card_game}'s)"),
+            |g| format!("holds {}'s", if g == "kk" { "Koikatsu 1" } else { "Sunshine" }));
+        // No silent third way out: without that game's own installation this card is **undeterminable**, and
+        // answering it from the other game's data is what produced the wrong clothes in the first place.
+        // Not merely "an installation": **that game's** installation. Both games have an `abdata`, so a game
+        // directory still set to the other one would read the same wrong id lists the library would.
+        if !game.join("abdata").is_dir() || crate::is_kk_installation(game) != crate::card::card_is_kk(&bytes) {
+            return Some(Err(format!("{} is a {card_game} card, but the OK base library at {} {held}, and no {card_game} \
+                installation is set (遊戲目錄 / OK_GAME_ROOT points at {}). The two games' id lists are different lists, so \
+                opening it from {other} data would draw the wrong parts. Point 設定 › 遊戲目錄 at the {card_game} installation.",
+                card.display(), lib.display(), game.display())));
+        }
+        LAST_OPEN.lock().unwrap().clone_from(&format!("{card_game} card from the installation at {} (not the OK base \
+            library at {}, which {held}: the two games' ids are different lists)", game.display(), lib.display()));
+        eprintln!("ok-extract: {}: {}", card.display(), LAST_OPEN.lock().unwrap());
+        return Some(without_library(&lib, || crate::session::open(game, Some(card), outfit)));
+    }
     Some(open_with_zipmods(&lib, game, card, outfit))
 }
 
@@ -2138,13 +2223,34 @@ pub fn card_absent_mods(game: &Path, card: &Path) -> Result<Vec<String>, String>
     // anyway is what told the user on 2026-11-24 that Illya lacked 42 mods they all had (a schema 1 index under a
     // build needing schema 2 reads as zero GUIDs). The caller shows the resource-pack notice instead; the prefix is
     // how it tells this apart from a real failure.
+    let configured = std::env::var_os("OK_GAME_ROOT").map(PathBuf::from).filter(|g| g.is_dir());
+    let game = if game.join("mods").is_dir() { game } else { configured.as_deref().unwrap_or(game) };
+    // A card from the other game does not open from the library (`open_original_card`), so neither can this
+    // question be answered from it: the library's recorded mods are the other game's. Ask the installation that
+    // opens it, which is the only tree that answers for this card.
+    if card_is_foreign_to_library(&bytes, &lib) {
+        if !game.join("mods").is_dir() {
+            return Err(format!("OKMODS_UNDETERMINABLE: 無法判定缺哪些 mod：{} 是另一個遊戲的卡，基礎庫答不了它，\
+                而 {} 沒有 mods/。先把遊戲目錄指到這張卡自己的安裝。", card.display(), game.display()));
+        }
+        let mut absent = without_library(&lib, || {
+            let found = crate::mods::find_guids(&game.join("mods"), Some(&wanted));
+            wanted.iter().filter(|g| !found.contains_key(*g))
+                .filter(|g| matches!(crate::modsindex::classify(game, g), crate::modsindex::Unplaced::Missing))
+                .cloned().collect::<Vec<String>>()
+        });
+        absent.sort();
+        return Ok(absent);
+    }
+    // An index that is not usable makes this question **undeterminable**, not "everything is missing". Answering it
+    // anyway is what told the user on 2026-11-24 that Illya lacked 42 mods they all had (a schema 1 index under a
+    // build needing schema 2 reads as zero GUIDs). The caller shows the resource-pack notice instead; the prefix is
+    // how it tells this apart from a real failure.
     let health = crate::modsindex::health_of(&lib);
     if !health.is_ok() {
         return Err(format!("OKMODS_UNDETERMINABLE: 無法判定缺哪些 mod，基礎庫的 mod 索引不可用（{health:?}）。\
             先照資源包版本的提示修好索引，這份清單才有意義。"));
     }
-    let configured = std::env::var_os("OK_GAME_ROOT").map(PathBuf::from).filter(|g| g.is_dir());
-    let game = if game.join("mods").is_dir() { game } else { configured.as_deref().unwrap_or(game) };
     // Only ids that are really missing: a legacy id the installation migrates away (`kks.co_bra_00`) and an
     // UncensorSelector part id (`SAC.innie`) are not mods to go looking for, and listing them on the reader's screen
     // or in the MCP answer would bury the one that matters (`modsindex::classify`, 2026-11-24).
@@ -2845,6 +2951,67 @@ fn trim_mismatch(was: &str, now: &str, after: u64, before: u64) -> Option<String
     Some(format!("this card's pack was trimmed against base library {was} (kept {after} of {before} records); this one \
         is {now}. A trimmed pack holds only what the opens read with that library -- convert or re-export the card \
         here, or open it with that library."))
+}
+
+#[cfg(test)]
+mod library_game_tests {
+    use super::*;
+    fn card_bytes(marker: &str) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        bytes.extend_from_slice(&0u32.to_be_bytes());
+        bytes.extend_from_slice(b"IEND");
+        bytes.extend_from_slice(&0u32.to_be_bytes());
+        bytes.extend_from_slice(&100i32.to_le_bytes());
+        bytes.push(marker.len() as u8);
+        bytes.extend_from_slice(marker.as_bytes());
+        bytes
+    }
+    fn library(dir: &Path, game: Option<&str>) {
+        std::fs::create_dir_all(dir).unwrap();
+        let mut marker = serde_json::json!({"format": "oklib", "version": LIBRARY_VERSION});
+        if let Some(g) = game { marker.as_object_mut().unwrap().insert("game".to_owned(), serde_json::json!(g)); }
+        std::fs::write(dir.join("oklib.json"), serde_json::to_vec_pretty(&marker).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_library_answers_its_own_game_and_refuses_the_other() {
+        let root = std::env::temp_dir().join(format!("oklib_game_{}_{}", std::process::id(), line!()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (kk, kks, unmarked) = (root.join("kk"), root.join("kks"), root.join("unmarked"));
+        library(&kk, Some("kk"));
+        library(&kks, Some("kks"));
+        library(&unmarked, None);
+        assert_eq!(library_game(&kk).as_deref(), Some("kk"));
+        assert_eq!(library_game(&kks).as_deref(), Some("kks"));
+        // Undeterminable is None, never a guess dressed up as an answer.
+        assert_eq!(library_game(&unmarked), None);
+        assert_eq!(library_game(&root.join("nothing-here")), None);
+
+        let kk_card = card_bytes("【KoiKatuChara】");
+        let kks_card = card_bytes("【KoiKatuCharaSun】");
+        // The mismatch B 線 photographed: a KK card must not be answered from a Sunshine library.
+        assert!(card_is_foreign_to_library(&kk_card, &kks), "a KK card is foreign to a Sunshine library");
+        // The counter-check, so the gate is not simply "refuse everything": each game's own library still answers.
+        assert!(!card_is_foreign_to_library(&kk_card, &kk), "a KK library must still answer its own KK card");
+        assert!(!card_is_foreign_to_library(&kks_card, &kks), "a Sunshine library must still answer its own card");
+        assert!(card_is_foreign_to_library(&kks_card, &kk), "a Sunshine card is foreign to a KK library");
+        // Unmarked: asymmetric on purpose (see the function's comment). Sunshine keeps the library, KK does not.
+        assert!(!card_is_foreign_to_library(&kks_card, &unmarked), "an unmarked library must keep answering Sunshine cards");
+        assert!(card_is_foreign_to_library(&kk_card, &unmarked), "an unmarked library must not answer a KK card");
+
+        // The stamp is an added field: it must not drop what the marker already holds.
+        note_library_game(&unmarked, &root.join("no-exe-here")).unwrap();
+        assert_eq!(library_game(&unmarked).as_deref(), Some("kks"), "no Koikatu.exe means the Sunshine side");
+        let text = std::fs::read_to_string(unmarked.join("oklib.json")).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value.get("format").and_then(|v| v.as_str()), Some("oklib"));
+        assert_eq!(value.get("version").and_then(|v| v.as_u64()), Some(LIBRARY_VERSION as u64));
+        // A field that is not one of the two names is no answer either (a typo must not read as Sunshine).
+        library(&unmarked, Some("koikatsu"));
+        assert_eq!(library_game(&unmarked), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 #[cfg(test)]

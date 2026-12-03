@@ -115,6 +115,51 @@ KK 的 UncensorSelector 設定與 mod 在 KK 安裝裡，卡自己的選擇在 `
 尚未做：分區量測與 A-vs-A 噪聲底等 A 線改完再做（現在差的是整件部件有沒有，數字沒意義）；
 07 號（Q 版）取景還偏。
 
+
+## 一之三、路由已修（A 線 2026-12-04）
+
+**现在的行为**：`oklib::open_original_card` 先问「这张卡是哪个游戏的」（卡 PNG 后面的 marker，
+`card::card_is_kk`，`【KoiKatuChara】` 精确相等；`CharaSun`／`CharaSP` 都含有 `KoiKatuChara`，
+所以不能用子串），再问「这个基础库是哪个游戏的」（`oklib.json` 新增的 `game` 栏位，
+`convert` 写入）。不是同一个游戏时**不走基础库**，改从这张卡自己的安装开卡。
+
+**一并关掉库的后门**：store 与 gamefs 在两次开卡之间是留着的（`ensure_library`），
+gamefs 的 Replay 还会用库录好的索引回答档案读取，`modsindex::serves` 也可能拿库的 GUID 索引
+去回答另一棵树的 GUID。所以外来卡那条路径用 `without_library` 把 store、gamefs、fallback 与
+narrow view 一起关掉，开完再 `ensure_library` 装回去（同一个处理程序前后都还要开本家的卡）。
+`card_absent_mods` 同样处理：外来卡的缺 mod 清单改问安装，不问库。
+
+**没有第三条路**：卡是 KK、但游戏目录指着 KKS（或根本没有 `abdata`）时，不是「将就用 KKS 的资料」，
+而是明确失败并讲清要把 `设定 › 游戏目录` 指到哪个安装——拿另一个游戏的 id 列表作答正是画错衣服的成因。
+未标记 `game` 的旧库是**不对称**处理：本家（KKS）卡照旧走库（否则每一次普通开卡都掉到安装去），
+KK 卡不走。重跑一次 `convert` 就两边都精确了。
+
+**守门（三个案例，都实跑）**：`--oklib outfits-check`，`OK_BASE_LIBRARY` 指着 `base_v1`：
+
+| 案例 | 结果 |
+|---|---|
+| KK 卡 + KK 安装 | exit 0，log 写明 `Koikatsu 1 card from the installation at F:/…/Koikatu`，7 套服装都有可见部件 |
+| KKS 卡 + KKS 安装（反面测试） | exit 0，照旧 `original card from the OK base library`，可见部件 52,48,50,53,79,50,51 与改前相同 |
+| KK 卡 + KKS 安装（反面测试） | exit 1，明确报错指名要改游戏目录，**不画**任何东西 |
+
+12 张全跑：12/12 exit 0、12/12 走安装、0 张走库，每套服装都有可见部件。
+单元测试 `oklib::library_game_tests::a_library_answers_its_own_game_and_refuses_the_other`
+把两个方向都钉住（本家卡仍要被回答，否则守门就只是「全部拒绝」），并且钉住
+「`game` 栏位写坏（`koikatsu` 这种）＝没有答案」与「stamp 不能把 marker 原有栏位弄掉」。
+
+**第 4 条「我们一个缺 mod 都没报」的成因确认**：库的 `mods_index.db` 里**有**这些 KK 卡要的
+第三方 GUID（实测 `enimaroah.TwilekHead`、`aahair001`、`yamadamod.acchairP` 都在里面，
+`pandaman_snekers` 不在），所以经库开卡时这些 GUID 是拿 **KKS 树**的 archive 回答的 —— 这就是
+「读卡器到底有没有读到 `D:\KoikatuSunshinezz\mods`」的证据：经由库的索引，有。
+改完之后同一张 c01 报出 13 个 GUID 缺（`enimaroah.TwilekHead`、`pandaman_snekers`、
+`aahair001`、`com.DeathWeasel.AccessoryHair*`、`[Frostation]`、`yamadamod.*`…），
+12 张分别报 1～22 个。
+
+注意：`F:\Koikatsu\Koikatsu1\Koikatu\mods` 只有 **86 个** zipmod，而这些卡要的
+`acchair`／`Twilek` 之类在 `D:\KoikatuSunshinezz\mods`（7386 个）里 —— 这些 KK 卡是在另一棵
+装满 mod 的 KK 树上做的，现在这台机器上没有那棵树。所以第 2、3、5 条的「缺了要怎么降级」
+就是接下来要照原作做的事（退回 id 0 **并画出来**），不是去找 mod。
+
 ## 二、怎麼切成兩條線
 
 兩條都會動共用程式碼，所以**檔案所有權分清**：

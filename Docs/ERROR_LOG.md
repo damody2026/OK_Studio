@@ -11758,3 +11758,32 @@ genital 网格一起移除，不只是不新增。
 有 `KK_Plugins`，UncensorSelector、BetterPenetration 都在），照它的 `OnReload`／默认值抄，不要从设定档
 的键名反推语义——`Default Female Penis` 存在不代表女卡要有阴茎。反面测试要用男卡：守门太宽时男卡会
 掉件（这次男卡的 `o_dankon`／`o_dan_f` 与基线逐项相同）。
+
+### 2026-12-04（e-cardload）KK 卡经 KKS 基础库开卡：CLI 修好的东西读卡器看不到，而且被默默顶替
+
+读卡器设了 `OK_BASE_LIBRARY`，`oklib::open_original_card` 只问「有没有库」，不问
+「这张卡是哪个游戏的、这个库是哪个游戏的」。于是 **KK 卡也走 KKS 基础库**：两个游戏的 id 列表是
+两份不同的列表，全裸的卡被画上 `cat 110 id 2`「スパッツ」，4 个头发槽变光头，而且**一个缺 mod 都没报**
+（B 线 2026-12-04 的原尺寸三联图）。同一张卡用 CLI 直接开（没有库）是对的，所以 A 线在 CLI 上验过的
+每一项在画面上都验不到。
+
+**成因不只「没判游戏」，还有三个留着的全局状态**：store 与 gamefs 在两次开卡之间不关
+（`ensure_library`），gamefs 的 Replay 会用库录好的索引回答档案读取，`modsindex::serves` 会拿库的
+GUID 索引回答另一棵树的 GUID。实测库的 `mods_index.db` 里**就有**这些 KK 卡要的第三方 GUID
+（`enimaroah.TwilekHead`、`aahair001`、`yamadamod.acchairP`），所以「顶替」是拿 KKS 树的 archive
+回答 KK 卡的 GUID —— 只把入口判对、不关这三个，卡还是会从后门吃到库的资料。
+
+**改成怎么做**：卡的游戏看 PNG 后面的 marker（`card::card_is_kk`，`【KoiKatuChara】` 精确相等；
+`CharaSun`／`CharaSP` 都含有 `KoiKatuChara`，子串会把 Sunshine 也判成 KK），库的游戏看
+`oklib.json` 新增的 `game`（`convert` 写入）。不同游戏就 `without_library`：store、gamefs、
+fallback、narrow view 一起关掉，从卡自己的安装开，开完再装回去。`card_absent_mods` 同样改问安装。
+卡是 KK 而游戏目录指着 KKS 时不将就，明确失败并讲要改哪个设定。
+
+**下一次的检查**：
+- **「修好了」要分清是修在哪条路径上**。CLI 与读卡器开同一张卡走的不是同一条路（CLI 没有
+  `OK_BASE_LIBRARY`），所以 CLI 的 12/12 exit 0 从来不代表读卡器的画面对。要在**读卡器真正走的那条
+  组合**（有库 + 有游戏目录）下跑一次守门。这次的守门就是这样设计的：三个案例里有两个是反面测试。
+- **「关掉入口」不等于「关掉资料来源」**。库这种带全局状态的东西，判断加在入口只挡住一次呼叫；
+  要先把它留着的状态列出来（store、gamefs、fallback、narrow view、它的 GUID 索引），一个一个关。
+- 守门里一定要有**本家卡的反面测试**：只拒绝不回答的守门会让每一次普通开卡都掉到安装去，
+  而那会慢、也会绕过库。这次 KKS 卡的可见部件数（52,48,50,53,79,50,51）与改前逐项相同。
