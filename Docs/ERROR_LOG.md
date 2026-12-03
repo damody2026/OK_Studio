@@ -292,6 +292,24 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
 所以 `_Color` 給 0.0196、`_MainTex` 是 8×8 全白替代圖、`_ShadowColor` 是 1 的情況下，畫面還是 0——
 中間一定還有一項把它乘成零（`_ColorMask` 的解讀、或這幾個 renderer 根本沒走到我以為的那個 program）。
 下一步：`OK_SHARED_PARAM_DUMP` 逐段比 `ForgeHairProgram.inl`，或在原作實機開同一張卡對照。
+## 2026-12-04　改后三联（E 树读卡器）：静态备援绕过 marker 判断；`ui:false` 截图有四成带着介面（F 組，f-yvonne）
+
+- **KK 卡＋KKS 游戏目录没有明确失败**：E 树读卡器（01:40 建，含 c80da88dc）开 c01／c12，Rust 报「这是 KK 卡……没有 KK 安装」，
+  读卡器接着走 `FinishPreparedPreview` 的静态备援（E 树 `OKGalleryWidget.cpp:2569`：`OKExtractCard(Root->Root, …)` →
+  `LoadDirectory`），用 KKS 安装画出一个错的角色并报「已載入3D」（`Saved/Tests/KKUserDefault1204/E-kks-c01.ui.png`）。
+  缺件提示的句子里游戏路径是空的（「而  沒有 mods/」）。已交协调者／A 线。
+- **`ui_screenshot {"ui":false}` 不可靠**：E 树读卡器 48 张里 18 张拍进了介面（面板、进度条，Card01 甚至是街头女主角清单），
+  原本的守门只核对「载入的是这张卡」和相机宽度，都过了。`kk_reader_shots.lua` 加了画面守门：上方两角必须是 3D 视窗的灰底，
+  否则隔 1 秒重拍、三次不过印 `noshot ui-visible`。反面测试：`--check` 对第一轮 12 张全身图，正好标出有介面的 5 张、放过 7 张；
+  只看上方两角是因为特写的下方两角可能就是手臂。重拍后 46/48 张可用，Card01 的头部与背面两轮都拍不到干净画面。
+- **原作基准是「KK Studio 版」**：KK Studio 加角色走 `AddObjectFemale/Male.Add` → `LoadCharaFile(path, 255, noLoadPng: true)`，
+  `noLoadStatus` 预设 true（kk_decomp `ChaFileControl.cs:472`），所以**不读卡存的 Status**，一律是 `ChaFileStatus` 初始值。
+  探针没有另开 Status，是游戏自己就这样。12 号在 Studio 画内鞋 id 201 是真的；读卡器照卡存的 shoesType 1 就会不同，
+  该照哪一个是规格问题（交协调者）。
+- 改后的实测逐张写在 `Saved/Tests/KKCompatBaseline/kk_baseline.tsv` 的 `measured_after`。头发、全裸、脸上的白面具都改对了；
+  新出现或仍错的：01/02/04/05/11 身上棕色斑块、头顶漂一块白方块、07 号整个大三成、12 号仍有 `o_dankon`、
+  游戏目录指 KK 时 12 张的缺件清单都是 `OKMODS_UNDETERMINABLE`（画面不列缺的 GUID）。
+
 ## 2026-12-04　再更正：不是「只印第一张」；读卡器逐张卡的缺 mod 清单把 KKS 索引里有的都算成「有」（F 組，f-yvonne）
 
 下一条说「读卡器每个进程只在第一次开卡时印」不对：`OKMODS unanswered` 是**每个进程总共 20 行**的上限

@@ -33,6 +33,7 @@ local function main()
   p:opt("--lane", { default = "f-yvonne" })
   p:opt("--mcp", { default = "Tools/ok-game-mcp/target/release/ok-game-mcp.exe" })
   p:flag("--calibrate")
+  p:opt("--check", { nargs = "+", help = "only test these PNGs with the bare-view guard and exit" })
   p:opt("--launch-env", { help = "NAME=VALUE set for the reader only (e.g. OK_BASE_LIBRARY=X:/none: no base library, so an original card opens from the game folder as the CLI does)" })
   local a = p:parse(arg)
   local scale, offset, offx, K, fy = tonumber(a.scale), tonumber(a.offset), tonumber(a.offset_x), tonumber(a.k), tonumber(a.focus_y)
@@ -80,11 +81,36 @@ local function main()
     end
     return nil
   end
+  -- The 3D view's background is the flat gray the camera clears to; a corner that is not means a panel, a progress
+  -- bar or another screen is in the picture (2026-12-04, E's reader: 5 of 12 `ui:false` shots had the UI or the
+  -- street-heroine list in them).
+  local function bare_view(file)
+    local img = image.load(file, "RGB")
+    -- Only the top corners: the panels reach them in every layout, and a close-up's bottom corners can be her arms.
+    for _, c in ipairs({ { 2, 2 }, { img.width - 3, 2 } }) do
+      local r, g, b = img:get(c[1], c[2])
+      if r < 120 or r > 155 or g < 120 or g > 155 or b < 120 or b > 155 or math.abs(r - b) > 12 then return false, ("%d,%d,%d"):format(r, g, b) end
+    end
+    return true
+  end
   local function shot(file)
-    local t = call("ui_screenshot", { ui = false })
-    local png = t:match("([A-Za-z]:/[^\"%s]+%.png)")
-    if not png then return false end
-    path.copy(png, file); return true
+    local why = "no screenshot"
+    for _ = 1, 3 do
+      local t = call("ui_screenshot", { ui = false })
+      local png = t:match("([A-Za-z]:/[^\"%s]+%.png)")
+      if png then
+        local ok_, corner = bare_view(png)
+        if ok_ then path.copy(png, file); return true end
+        why = "ui-visible corner " .. corner
+      end
+      ok.time.sleep(1)
+    end
+    return false, why
+  end
+  if a.check then
+    -- --check <png>...: run only the bare-view guard on existing shots (its reverse test).
+    for _, f in ipairs(a.check) do local good, corner = bare_view(f); print((good and "bare\t" or ("UI\t" .. corner .. "\t")) .. f) end
+    return
   end
   -- The figure's pixel box: pixels that differ from the corner (the background) by more than 40 in R+G+B, every 2nd.
   local function box(file)
@@ -170,8 +196,8 @@ local function main()
               local file = path.join(out, tag .. ".shot-" .. v.name .. run.suffix .. ".png")
               if not good or not cw or math.abs(cw - w) > 0.01 or after.camera.projection ~= "orthographic" then
                 print(("%s\t%s%s\tFAIL camera (asked w=%.3f, state %s) %s"):format(tag, v.name, run.suffix, w, tostring(cw), c:gsub("%s+", " "):sub(1, 160)))
-              elseif not shot(file) then
-                print(("%s\t%s%s\tnoshot"):format(tag, v.name, run.suffix))
+              elseif not (function() local good, why = shot(file); if not good then print(("%s\t%s%s\tnoshot %s"):format(tag, v.name, run.suffix, tostring(why))) end; return good end)() then
+                -- printed above
               else
                 local line = ("%s\t%s%s\tz=%.2f\tw=%.3f\t%s"):format(tag, v.name, run.suffix, z, w, file)
                 if a.calibrate and v.name == "full" then
