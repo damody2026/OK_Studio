@@ -6,6 +6,7 @@
 #include "../OKStreetSocialTopics.h"
 #include "../OKStreetSocialDialogueContext.h"
 #include "../OKReaderText.h"
+#include "../OKStreetSocialFreeTalk.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 // The words come from the text tables through the rules DLL (OKT/OKMsg). With no scene open nothing opened them, so each
@@ -364,6 +365,42 @@ bool FOKStreetHeAnsweredSavedTest::RunTest(const FString& Parameters){
    else{FJsonObject Request;OKStreetPutHeAnswered(Request,Loaded.HeAnswered,TEXT("ankou"),Loaded.CalendarDay);
     const int32 N=Request.GetArrayField(TEXT("answered")).Num();
     if(N!=0)AddError(FString::Printf(TEXT("没有 he_answered 的旧存档读出 %d 题答过（应为 0：当天还没答过任何题）"),N));}}}
+ return true;
+}
+
+// Cut 14: the history lists every line said, topic buttons included, and the button counts what the window lists.
+// The R2 run talked ~30 lines with the topic buttons and the button stayed at 「历史记录（0）」 the whole time.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetHistoryEveryLineTest,
+ "OpenKoikatsu.StreetSocial.HistoryEveryLine",
+ EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStreetHistoryEveryLineTest::RunTest(const FString& Parameters){
+ TArray<FOKFreeTalkLine> Log;int64 Serial=0;FOKStreetPendingLineLog Pending;
+ TArray<FString> Expected; // what a player saw said, in order ("him:"/"her:" + text)
+ auto Said=[&](const TCHAR* Him,const TCHAR* Her){ // queued (QueueNode), then said (FinishLine)
+  Pending.Him=Him;Pending.Her=Her;
+  OKStreetHistoryCommitLine(Log,Serial,Pending,TEXT("hutao"),TEXT("金城武"),TEXT("胡桃"),TEXT("12-04 02:20"));
+  if(FCString::Strlen(Him))Expected.Add(FString(TEXT("him:"))+Him);Expected.Add(FString(TEXT("her:"))+Her);};
+ Said(TEXT(""),TEXT("哟，是你啊。"));                                  // greeting: hers only
+ Said(TEXT("你知道这样的事情吗？"),TEXT("当、当然了！那是常识吧"));          // daily
+ // Queued, then the voice failed (FailTalk clears it): never said, no entry.
+ Pending.Him=TEXT("失败那句");Pending.Her=TEXT("没说出口");Pending={};
+ // Queued, then replaced by another line before it was said: only the second one.
+ Pending.Him=TEXT("被换掉那句");Pending.Her=TEXT("被换掉的回答");
+ // His source line comes quoted; the window quotes it again, so it is kept without the outer 「」.
+ Pending.Him=TEXT("「主动的男生怎么样？」");Pending.Her=TEXT("嗯嗯，讨厌。优柔寡断的男人靠不住嘛");
+ OKStreetHistoryCommitLine(Log,Serial,Pending,TEXT("hutao"),TEXT("金城武"),TEXT("胡桃"),TEXT("12-04 02:21"));
+ Expected.Add(TEXT("him:主动的男生怎么样？"));Expected.Add(TEXT("her:嗯嗯，讨厌。优柔寡断的男人靠不住嘛")); // romance
+ Said(TEXT(""),TEXT("那下次见。"));                                       // farewell
+ // Recording side: every said line is there, in order, nothing else.
+ TArray<FString> Got;for(const auto& L:Log)Got.Add((L.Player?TEXT("him:"):TEXT("her:"))+L.Text);
+ for(int32 I=0;I<Expected.Num();++I)if(!Got.Contains(Expected[I]))AddError(FString::Printf(TEXT("历史少了第 %d 笔：%s"),I+1,*Expected[I]));
+ for(const FString& G:Got)if(!Expected.Contains(G))AddError(TEXT("历史多了没说出口的一笔：")+G);
+ if(Got.Num()==Expected.Num())for(int32 I=0;I<Got.Num();++I)if(Got[I]!=Expected[I]){AddError(FString::Printf(TEXT("历史顺序错：第 %d 笔是「%s」，应为「%s」"),I+1,*Got[I],*Expected[I]));break;}
+ for(const auto& L:Log)if(L.Speaker!=(L.Player?TEXT("金城武"):TEXT("胡桃"))||L.CharacterId!=TEXT("hutao"))AddError(TEXT("历史这一笔的说话人／女角不对：")+L.Text);
+ // Reading side: the button shows what the window lists.
+ const int32 Shown=OKStreetHistoryCount(Log);
+ if(Shown!=Log.Num())AddError(FString::Printf(TEXT("记录里有 %d 笔，按钮却读到 %d（读的一侧断了，不是记录的一侧）"),Log.Num(),Shown));
+ if(Shown!=Expected.Num())AddError(FString::Printf(TEXT("说了 %d 句，「历史记录」显示 %d"),Expected.Num(),Shown));
  return true;
 }
 #endif
