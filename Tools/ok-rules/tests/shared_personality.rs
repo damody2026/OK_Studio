@@ -192,3 +192,67 @@ fn heroines_of_one_personality_say_different_things_and_none_says_nothing() {
     same.dedup();
     assert!(same.is_empty(), "{} moment(s) where two of one personality say the same:\n{}", same.len(), same.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
 }
+
+/// What he has been through today is his, for the whole day and every heroine (攻略 R2 #10, cut 12): 三月七 asked k14
+/// and the next round 安可, whose own cooling (her relation) knew nothing of it, asked him k14 again. Played as in the
+/// street for one day: the shipped cast of one personality takes turns, three rounds each; what each asks cools in her
+/// own relation (as her commit writes it), what she says last is hers (previous_node, last_branch), and the questions
+/// he has been through are one list for all of them (`answered`). No topic question comes back the same day, unless
+/// everything is cooling and it is a new round; nobody is left with nothing to say.
+#[test]
+fn a_question_he_has_answered_is_not_asked_again_that_day() {
+    let runtime = data_dir().join("RuntimeV5");
+    if !runtime.join("catalogue.json").exists() {
+        return;
+    }
+    let rules = Rules::open("{}").unwrap();
+    ask(&rules, &json!({"kind": "talk_load", "catalogue": runtime.join("catalogue.json").to_string_lossy(), "topics": runtime.join("topics.json").to_string_lossy()}));
+    let cast: [(i32, &[&str]); 2] = [(8, &["小七", "早濑优香", "安可"]), (9, &["胡桃", "Alice"])];
+    let (mut again, mut silent, mut asked_total) = (Vec::new(), Vec::new(), 0);
+    for (p, names) in cast {
+        let m = names.len();
+        let profiles: Vec<Value> = names.iter().map(|n| profile(n)).collect();
+        for stage in ["stranger", "friend", "lover"] {
+            for category in ["daily", "romance", "intimacy"] {
+                for seed in [1, 7, 42] {
+                    // Hers: her cooling and what she said last. His: what he has answered today, with any of them.
+                    let mut cooling: Vec<BTreeMap<String, i32>> = vec![BTreeMap::new(); m];
+                    let mut own_last = vec![(String::new(), String::new()); m];
+                    let mut answered: Vec<String> = Vec::new();
+                    let mut asked_by: BTreeMap<String, String> = BTreeMap::new();
+                    for round in 0..3 {
+                        for k in 0..m {
+                            let relation = json!({"id": names[k], "stage": stage, "favor": 30, "talks_remaining": 5, "day": 0, "cooldowns": cooling[k]});
+                            let a = ask(&rules, &json!({"kind": "talk_topic", "category": category, "personality": p.to_string(), "personality_id": p, "relation": relation, "budget": 5, "profile": profiles[k], "seed": seed + round * 13 + k as i64, "share": {"index": k, "of": m}, "previous_node": own_last[k].0, "last_branch": own_last[k].1, "answered": answered}));
+                            let Some(node) = a["node"].as_str() else {
+                                silent.push(format!("{}（性格 {p}，{stage}，{category}，第 {} 轮）无话可说：{}", names[k], round + 1, a["message"]));
+                                continue;
+                            };
+                            let branch = a["branch"].as_str().unwrap_or("").to_string();
+                            if !branch.is_empty() {
+                                asked_total += 1;
+                                if let Some(before) = asked_by.get(&branch) {
+                                    if a["new_round"] != true {
+                                        again.push(format!("{}（性格 {p}，{stage}，{category}，seed {seed}）第 {} 轮重问 {branch}（{before} 已问过）", names[k], round + 1));
+                                    }
+                                }
+                                asked_by.entry(branch.clone()).or_insert_with(|| format!("{} 第 {} 轮", names[k], round + 1));
+                                // Her commit cools what she asked, in her relation (talk.rs commit: memory = the branch, one day).
+                                cooling[k].insert(branch.clone(), 1);
+                                answered.push(branch.clone());
+                            } else {
+                                cooling[k].insert(node.to_string(), 1);
+                            }
+                            own_last[k] = (node.to_string(), branch);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(asked_total > 100, "topic questions asked {asked_total}");
+    assert!(silent.is_empty(), "{} heroine(s) with nothing to say:\n{}", silent.len(), silent.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+    again.sort();
+    again.dedup();
+    assert!(again.is_empty(), "{} question(s) he had already answered that day asked again:\n{}", again.len(), again.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+}

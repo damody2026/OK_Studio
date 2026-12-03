@@ -299,4 +299,32 @@ bool FOKStreetSaidLastPerHeroineTest::RunTest(const FString& Parameters){
  }
  return true;
 }
+// The questions he has been through today are his: one list for the whole scene, every round and every heroine
+// (攻略 R2 #10, cut 12: 三月七 asked k14, and the next round 安可 asked him k14 again). Played as the scene records it
+// (OKStreetSocialScene.cpp Topic: the question when it is chosen): two of one personality, one after the other, two
+// rounds each, then the next day. Each request must carry every question asked before it that day, by anyone.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetHeAnsweredSharedTest,
+ "OpenKoikatsu.StreetSocial.HeAnsweredShared",
+ EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStreetHeAnsweredSharedTest::RunTest(const FString& Parameters){
+ struct FTurn{const TCHAR* Who;const TCHAR* Name;int32 Day;const TCHAR* Branch;};
+ const FTurn Turns[]={
+  {TEXT("march7"),TEXT("三月七"),3,TEXT("p8_s0_Talk_c0_k14")},
+  {TEXT("ankou"),TEXT("安可"),3,TEXT("street_p8_s0_Talk_c0_k9001")},
+  {TEXT("march7"),TEXT("三月七"),3,TEXT("p8_s0_Talk_c0_k17")},
+  {TEXT("ankou"),TEXT("安可"),3,TEXT("p8_s0_Talk_c0_k14")},
+  {TEXT("march7"),TEXT("三月七"),4,TEXT("p8_s0_Talk_c0_k14")}};
+ FOKStreetHeAnsweredMap He;TArray<TPair<FString,FString>> Before;int32 BeforeDay=INDEX_NONE;int32 Round=0;
+ for(const FTurn& T:Turns){
+  ++Round;
+  if(T.Day!=BeforeDay){Before.Reset();BeforeDay=T.Day;}
+  FJsonObject Request;OKStreetPutHeAnswered(Request,He,T.Who,T.Day);
+  TSet<FString> Carried;for(const auto& V:Request.GetArrayField(TEXT("answered")))Carried.Add(V->AsString());
+  for(const auto& B:Before)
+   if(!Carried.Contains(B.Value))AddError(FString::Printf(TEXT("第 %d 次（%s）的请求没带上 %s 已问过他的 %s"),Round,T.Name,*B.Key,*B.Value));
+  if(Carried.Num()!=Before.Num())AddError(FString::Printf(TEXT("第 %d 次（%s）的请求带了 %d 题，当天之前问过 %d 题（换日要清空）"),Round,T.Name,Carried.Num(),Before.Num()));
+  OKStreetHeAnsweredRecord(He,T.Who,T.Day,T.Branch);Before.Add({T.Name,T.Branch});
+ }
+ return true;
+}
 #endif
