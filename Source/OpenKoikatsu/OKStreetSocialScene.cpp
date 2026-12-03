@@ -1125,7 +1125,7 @@ bool AOKStreetSocialScene::BeginTalk(int32 Character){
  S.Rotations[Character]=OKStreetFacingMovement(S.Male-Agent.Position,S.Rotations[Character]);
  S.Rotations[0]=OKStreetFacingMovement(Agent.Position-S.Male,S.Rotations[0]);
  // Without the original dialogue catalogue there are no topic lines: he just talks to her (free talk).
- S.Message=OKT(S.Catalogue.Nodes.IsEmpty()?TEXT("ui.scene.free_talk_prompt"):TEXT("ui.scene.topic_choice_prompt"));RefreshUI();
+ S.Message=OKT(S.Catalogue.Nodes.IsEmpty()?TEXT("ui.scene.free_talk_prompt"):IntimacyOffered(S.Target)?TEXT("ui.scene.topic_choice_prompt"):TEXT("ui.scene.topic_choice_prompt_no_intimacy"));RefreshUI();
  const bool Quiet=S.QuietTalk;
  // They meet as agreed (a date with her kept in the last two hours, or due within the hour): not a stranger's "oh, you
  // want to talk to me?" line; she greets him as the meeting it is, in her own words.
@@ -1394,7 +1394,7 @@ void AOKStreetSocialScene::FinishLine(){
  if(S.ActiveCategory==TEXT("greeting")||S.ActiveCategory==TEXT("farewell")){
   const bool Leaving=S.ActiveCategory==TEXT("farewell");if(S.Pair.PhoneUse)++S.PhoneUseVoices;else if(S.Pair.Meal)++S.MealVoices;else if(S.Pair.Seated)++S.SeatedVoices;else if(S.Pair.Drink)++S.DrinkVoices;else if(Leaving)++S.Farewells;else ++S.Greetings;
   S.Node=INDEX_NONE;S.VoiceIds.Reset();S.ClipStarted=false;S.ActiveCategory.Reset();FString Error;ResumeConversationPose(S.Target,Error);
-  ResumeConversationPose(0,Error);if(Leaving){if(S.PrivateGirl!=INDEX_NONE)FinishPrivate();else EndTalk();}else if(S.InvitationQueued!=INDEX_NONE){const int32 Command=S.InvitationQueued;S.InvitationQueued=INDEX_NONE;RequestInvitation(S.Target,Command);}else{S.Message=OKT(TEXT("ui.rules.topic_choice_menu_semi"));RefreshUI();}return;
+  ResumeConversationPose(0,Error);if(Leaving){if(S.PrivateGirl!=INDEX_NONE)FinishPrivate();else EndTalk();}else if(S.InvitationQueued!=INDEX_NONE){const int32 Command=S.InvitationQueued;S.InvitationQueued=INDEX_NONE;RequestInvitation(S.Target,Command);}else{S.Message=OKT(IntimacyOffered(S.Target)?TEXT("ui.rules.topic_choice_menu_semi"):TEXT("ui.rules.topic_choice_menu_semi_no_intimacy"));RefreshUI();}return;
  }
  if(S.ActiveCategory==TEXT("relationship")){
   if(!S.RelationshipPending||!S.RelationshipVoiceRequired){FailTalk(TEXT("Voiced relationship lost its completion context"));return;}
@@ -1436,7 +1436,7 @@ void AOKStreetSocialScene::FinishLine(){
     Record.FavorBefore=Before.Favor;Record.FavorAfter=After.Favor;Record.LewdBefore=Before.Lewdness;Record.LewdAfter=After.Lewdness;Record.AudioCompletion=OKStreetAudioCompletionName(Completion);
     S.VoicedEffects.Add(MoveTemp(Record));if(OKStreetFavorIncreased(Before.Favor,After.Favor))++S.PositiveFavorCommits;
    }
-   S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness);
+   S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness,IntimacyOffered(S.Target));
    if(S.BranchLine)S.Message+=OKStreetTopicMoodLine(S); // she shows whether she likes what it was about
   }
  }
@@ -2715,7 +2715,7 @@ void AOKStreetSocialScene::ApplyRelationship(){
    if(StageAfter==TEXT("lover")){const auto ViewAfter=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget);
     S.Message=OKMsg(TEXT("ui.scene.confess_accepted_result"),{{TEXT("name"),*S.Manifest.Characters[S.Target].Name},{TEXT("favor"),FMath::RoundToInt(ViewAfter.Favor)}})+TEXT("\n")+OKT(TEXT("ui.scene.confess_accepted_next"));}
    if(StageAfter!=TEXT("lover")){const auto ViewAfter=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget);
-    S.Message=OKStreetFormatSavedTopicResult(ViewBefore.Favor,ViewAfter.Favor,ViewBefore.Lewdness,ViewAfter.Lewdness);
+    S.Message=OKStreetFormatSavedTopicResult(ViewBefore.Favor,ViewAfter.Favor,ViewBefore.Lewdness,ViewAfter.Lewdness,IntimacyOffered(S.Target));
     // A no on the roll says so: her chance this time, and that more favor makes it likelier (R17-3).
     if(S.RelationshipShy!=TEXT("onlookers")&&S.RelationshipChance>=0){const auto O=OKStreetConfessOutlook(S,S.Target);
      S.Message=OKMsg(TEXT("ui.scene.confess_refused_chance"),{{TEXT("chance"),S.RelationshipChance}})+TEXT("\n")+S.Message+TEXT("\n")+OKMsg(TEXT("ui.scene.confess_refused_how"),{{TEXT("even_at"),O.EvenAt},{TEXT("certain_at"),O.CertainAt}});}}
@@ -2803,7 +2803,7 @@ void AOKStreetSocialScene::CompleteCollectedTopic(){
  {FOKHeroineArgs A;A.RecordOnly=true;const int32 No=S.AskedTopic!=INDEX_NONE?S.AskedTopic:S.UsedTopic;const auto* T=S.CollectedTopics.Find(No);A.Detail=T?T->Name:FString(OKT(TEXT("ui.scene.one_topic")));
   S.Store=MoveTemp(Candidate);Interact(S.Target,TEXT("topic_collected"),A);}
  ++S.CollectedCommits;S.CollectedActive=false;S.AwaitTopicAnswer=false;S.TopicSequence.Reset();S.Node=INDEX_NONE;S.VoiceIds.Reset();S.ActiveCategory.Reset();S.ClipStarted=false;
- S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness)+OKMsg(TEXT("ui.scene.topic_stock_updated"), {{TEXT("desire"), After.SexDesire}})+OKStreetTopicMoodLine(S);
+ S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness,IntimacyOffered(S.Target))+OKMsg(TEXT("ui.scene.topic_stock_updated"), {{TEXT("desire"), After.SexDesire}})+OKStreetTopicMoodLine(S);
  ResumeConversationPose(S.Target,Error);ResumeConversationPose(0,Error);RefreshUI();
 }
 
@@ -2867,7 +2867,7 @@ void AOKStreetSocialScene::CompleteTouch(){
   {static const TCHAR* Keys[]={TEXT("head"),TEXT("cheek"),TEXT("hand_l"),TEXT("hand_r"),TEXT("chest_l"),TEXT("chest_r")};const bool bSee=S.TouchSee;const int32 Region=FMath::Clamp(S.TouchRegion,0,5),Repeat=S.TouchRepeat;
    ModsHeroineEvent(TEXT("street.touch"),S.Target,[&](FJsonObject& P){P.SetStringField(TEXT("part"),Keys[Region]);P.SetBoolField(TEXT("look"),bSee);P.SetNumberField(TEXT("repeat"),Repeat);});}
   const TCHAR* Part=OKT(Parts[FMath::Clamp(S.TouchRegion,0,5)]);A.Detail=S.TouchSee?OKMsg(TEXT("ui.scene.staring_at_part"), {{TEXT("part"), Part}}):OKMsg(TEXT("ui.scene.touched_your_part"), {{TEXT("part"), Part}});Interact(S.Target,TEXT("touch"),A);}S.TouchActive=false;S.Node=INDEX_NONE;S.VoiceIds.Reset();S.ClipStarted=false;S.ActiveCategory.Reset();S.PlayerLine.Reset();
- ResumeConversationPose(S.Target,Error);ResumeConversationPose(0,Error);S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness);RefreshUI();
+ ResumeConversationPose(S.Target,Error);ResumeConversationPose(0,Error);S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness,IntimacyOffered(S.Target));RefreshUI();
  // His hand on her head (the head pat's solved contact, PlayLoverAct) and her reaction: touch mode had only her line and a
  // short regional clip, no hand of his, and she stood as before (bug list 10). Lovers take it happily, others shyly.
  if(S.TouchRegion==0&&!S.TouchSee){UE_LOG(LogTemp,Display,TEXT("Street touch: actor=%d head pat"),S.Target);PlayLoverAct(S.Target,TEXT("head_pat"),After.Stage==TEXT("lover")?4:1);}
@@ -2884,6 +2884,16 @@ bool AOKStreetSocialScene::CommitDecidedRefusal(const TCHAR* Why){
  S.Node=INDEX_NONE;S.VoiceIds.Reset();S.ClipStarted=false;S.RelationshipSequence.Reset();S.RelationshipSilentUntil=0;
  S.RelationshipVoiceCompleted=true;S.ActiveCategory.Reset();ResumeConversationPose(S.Target,Error);ResumeConversationPose(0,Error);
  ApplyRelationship();return !S.RelationshipPending;
+}
+
+// Whether "3 sex talk" is offered to her (the topic buttons, the topic menu line): the rules say, from her stage (cut 16).
+// The gate itself held, but the buttons and the menu line still offered it to a stranger, who was then told "lovers
+// only" (攻略 R2 #22). Unknown (no rules, no such girl): not offered.
+bool AOKStreetSocialScene::IntimacyOffered(int32 Girl){
+ if(!State||!State->Manifest.Characters.IsValidIndex(Girl)||Girl<=0)return false;auto& S=*State;
+ auto Ask=OKRulesRequest(TEXT("topic_open"));Ask->SetObjectField(TEXT("relation"),OKRulesRelationJson(OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[Girl]),S.Manifest.TalkBudget),true));
+ bool Offered=false;if(const TSharedPtr<FJsonObject> Out=OKRulesEval(S,Ask))Out->TryGetBoolField(TEXT("intimacy"),Offered);
+ return Offered;
 }
 
 void AOKStreetSocialScene::EndTalk(){
@@ -3337,7 +3347,9 @@ void AOKStreetSocialScene::RebuildUI(uint32 Regions){
   const int32 Partner=S.Target;
   Box->AddSlot().AutoHeight().Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).Text(FText::FromString(S.TopicsOpen?OKT(TEXT("ui.scene.collapse_topics")):OKT(TEXT("ui.scene.throw_topic")))).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(Weak.IsValid()){Weak->State->TopicsOpen=!Weak->State->TopicsOpen;Weak->RefreshUI();}return FReply::Handled();})];
    auto Row=SNew(SVerticalBox);const TCHAR* Labels[]={OKT(TEXT("ui.scene.topic_daily")),OKT(TEXT("ui.scene.topic_romance")),OKT(TEXT("ui.scene.topic_sexual"))};const TCHAR* Categories[]={TEXT("daily"),TEXT("romance"),TEXT("intimacy")};
-   if(S.TopicsOpen)for(int32 I=0;I<3;++I){++S.PresentationTopicButtons;const FString Category=Categories[I];Row->AddSlot().AutoHeight().Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).IsEnabled(!Busy).Text(FText::FromString(Labels[I])).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this),Category](){if(Weak.IsValid()){Weak->State->TopicsOpen=false;Weak->Topic(Category);}return FReply::Handled();})];}
+   // Sex talk: a button only where it is offered (her stage, R2 #22); a stranger was shown it and then told "lovers only".
+   const bool Intimacy=S.TopicsOpen&&IntimacyOffered(Partner);
+   if(S.TopicsOpen)for(int32 I=0;I<3;++I){if(I==2&&!Intimacy)continue;++S.PresentationTopicButtons;const FString Category=Categories[I];Row->AddSlot().AutoHeight().Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).IsEnabled(!Busy).Text(FText::FromString(Labels[I])).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this),Category](){if(Weak.IsValid()){Weak->State->TopicsOpen=false;Weak->Topic(Category);}return FReply::Handled();})];}
    Row->AddSlot().AutoHeight().Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).Text(FText::FromString(!Busy?OKT(TEXT("ui.scene.farewell_label")):OKT(TEXT("ui.scene.cancel_button")))).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(Weak.IsValid())Weak->Farewell();return FReply::Handled();})];
   Box->AddSlot().AutoHeight()[Row];
   if(S.PrivateGirl==INDEX_NONE){
@@ -4086,7 +4098,7 @@ void AOKStreetSocialScene::RunPresentationProbe(double Now){
   if(S.PresentationRunActors.Num()!=6)return;if(OKStreetFemaleRunSpeed>=OKStreetMaleRunSpeed){Fail(TEXT("Female run must be slower than male"));return;}
   FScreenshotRequest::RequestScreenshot(FPaths::GetPath(S.Manifest.SocialReport)/TEXT("running.png"),true,false);S.Target=1;S.Agents[0].Held=true;S.PresentationAt=Now;S.PresentationPhase=3;S.TopicsOpen=true;RefreshUI();return;
  }
- if(S.PresentationPhase==3){if(Now-S.PresentationAt<2)return;if(S.PresentationTopicButtons!=3){Fail(TEXT("Topic menu did not expand"));return;}
+ if(S.PresentationPhase==3){if(Now-S.PresentationAt<2)return;if(S.PresentationTopicButtons!=(IntimacyOffered(S.Target)?3:2)){Fail(TEXT("Topic menu did not expand"));return;} // sex talk only at a lover's stage (R2 #22)
   FScreenshotRequest::RequestScreenshot(FPaths::GetPath(S.Manifest.SocialReport)/TEXT("topics.expanded.png"),true,false);
   const float Values[]={42,23,34,56,7},Limits[]={200,100,100,100,20};
   if(S.PresentationStatPhase==0){for(int32 Field=0;Field<5;++Field)SetCharacterStat(1,Field,Values[Field]);S.PresentationStatPhase=1;S.PresentationAt=Now;return;}

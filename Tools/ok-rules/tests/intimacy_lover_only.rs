@@ -72,6 +72,19 @@ fn erotic_topic_items_are_for_a_lover_only() {
         if stage == "lover" && !shows {
             leaked.insert("lover：背包里看不到色情类话题道具（改过头）".to_string());
         }
+        // The topic buttons and the menu line read "intimacy" (R2 #22): offered to a lover only, and said either way.
+        match (stage, open["intimacy"].as_bool()) {
+            (_, None) => {
+                leaked.insert(format!("{stage}：topic_open 没有说性爱话题开不开（{open}）"));
+            }
+            ("lover", Some(false)) => {
+                leaked.insert("lover：话题选单不给性爱话题（改过头）".to_string());
+            }
+            (s, Some(true)) if s != "lover" => {
+                leaked.insert(format!("{s}：话题选单列出性爱话题"));
+            }
+            _ => {}
+        }
         for favor in [0, 9, 30, 90, 150] {
             for (no, name) in &erotic {
                 for asked in [None, Some(0)] {

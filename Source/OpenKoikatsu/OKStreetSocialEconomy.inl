@@ -985,7 +985,7 @@ void AOKStreetSocialScene::FinishGift(int32 Her,const FString& ItemId,const FStr
   // What it did, in the box as a topic does: the box kept the last topic's "好感 50 → 55" while the gift had raised her
   // to 74 (bug list 12). And she shows it (motions.rs event_reaction), not only the notice.
   const auto After=OKStreetViewRelation(S.Store,HerId,S.Manifest.TalkBudget);
-  S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness);
+  S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness,IntimacyOffered(Her));
   PlayRulesReaction(Her,*Answer);
   // And her words for it when no model speaks for her: the note asking the model to answer the gift was refused with no AI
   // talk, so a gift taken was a gesture and "she accepted" without a word (攻略 R2 #12).

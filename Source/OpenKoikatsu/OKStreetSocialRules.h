@@ -580,8 +580,9 @@ inline FString OKStreetFormatFavorDelta(float Before, float After) {
  return Delta > 0.f ? OKMsg(TEXT("ui.rules.favor_delta_fading"), {{TEXT("delta"), *Shown}}) : Shown;
 }
 
-inline FString OKStreetFormatSavedTopicResult(float FavorBefore, float FavorAfter, float LewdBefore, float LewdAfter) {
- return OKMsg(TEXT("ui.rules.saved_social_change"), {{TEXT("favor_before"), FString::FromInt(FMath::RoundToInt(FavorBefore))}, {TEXT("favor_after"), FString::FromInt(FMath::RoundToInt(FavorAfter))}, {TEXT("favor_delta"), *OKStreetFormatFavorDelta(FavorBefore, FavorAfter)}, {TEXT("lewd_before"), *OKStreetFormatSocialNumber(LewdBefore)}, {TEXT("lewd_after"), *OKStreetFormatSocialNumber(LewdAfter)}, {TEXT("lewd_delta"), *OKStreetFormatSignedSocialDelta(LewdAfter - LewdBefore)}});
+// IntimacyOffered: whether the menu line after it lists "3 sex talk" (her stage, talk.rs topic_open "intimacy"; R2 #22).
+inline FString OKStreetFormatSavedTopicResult(float FavorBefore, float FavorAfter, float LewdBefore, float LewdAfter, bool IntimacyOffered = true) {
+ return OKMsg(IntimacyOffered ? TEXT("ui.rules.saved_social_change") : TEXT("ui.rules.saved_social_change_no_intimacy"), {{TEXT("favor_before"), FString::FromInt(FMath::RoundToInt(FavorBefore))}, {TEXT("favor_after"), FString::FromInt(FMath::RoundToInt(FavorAfter))}, {TEXT("favor_delta"), *OKStreetFormatFavorDelta(FavorBefore, FavorAfter)}, {TEXT("lewd_before"), *OKStreetFormatSocialNumber(LewdBefore)}, {TEXT("lewd_after"), *OKStreetFormatSocialNumber(LewdAfter)}, {TEXT("lewd_delta"), *OKStreetFormatSignedSocialDelta(LewdAfter - LewdBefore)}});
 }
 
 // Control hints (keys, Esc, topic menu) live behind the bottom-left "?" so the dialogue box keeps only what was said or

@@ -1892,13 +1892,15 @@ pub fn eval(data: Option<&TalkData>, kind: &str, r: &Value) -> Option<Result<Val
             }
             "topic_open" => {
                 // The topic item categories that may be shown in the bag for her stage (cut 17): the erotic ones only to a
-                // lover, so a stranger does not see them at all. Request: relation (stage).
+                // lover, so a stranger does not see them at all. Request: relation (stage). "intimacy": whether the sex
+                // talk category is offered at her stage (cut 16), for the topic buttons and the topic menu line (R2 #22:
+                // the gate held, but the menu still offered "3" to a stranger).
                 let d = need()?;
                 let stage = r.get("relation").and_then(|v| v.get("stage")).and_then(Value::as_str).unwrap_or("stranger");
                 let mut open: Vec<i32> = d.topics.topics.iter().map(|t| t.category).filter(|c| topic_category_allowed(*c, stage)).collect();
                 open.sort();
                 open.dedup();
-                Ok(json!({"open": open}))
+                Ok(json!({"open": open, "intimacy": intimacy_allowed("intimacy", stage)}))
             }
             "rare_topics_used" => {
                 // The bag: which of his rare topics (rarity 2+) he has already told her, to grey them out.
