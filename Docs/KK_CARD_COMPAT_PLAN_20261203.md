@@ -76,9 +76,44 @@ KK 的 UncensorSelector 設定與 mod 在 KK 安裝裡，卡自己的選擇在 `
 `nashi.HalfOffPantyhose`、`com.nep.magesstuff`、`[OoOoO]wwZanni`、`Evaan.Persona3.Mod`、
 `xne_sk80p`、`[Makise]Nv`。
 已查：`F:\Koikatsu\Koikatsu1\Koikatu\mods`（87 個）與
-`F:\Koikatsu\Koikatsu2\KoikatuSunshine\mods`（54 個）**都沒有這些**，機器上也沒有別的 KKS mods 樹。
-→ 這些是使用者沒裝的 mod。我們要做的不是找 mod，是**確認原作在同樣缺 mod 時怎麼降級，我們就怎麼降級**，
-並且在讀卡器把缺的 GUID 列給使用者看（不要默默丟掉部件）。
+`F:\Koikatsu\Koikatsu2\KoikatuSunshine\mods`（54 個）都沒有這些。
+
+**更正（2026-12-04，我原本寫「機器上也沒有別的 KKS mods 樹」是錯的）**：
+`D:\KoikatuSunshinezz\mods` 有 **7386 個 zipmod**，而且上面那串裡有幾個就在裡面
+（`acchair` 9 個、`Twilek` 1 個、`Persona3` 1 個、`sk80` 1 個）。那是一棵 **KKS** mods 樹，
+拿給 KK 卡用本身就不對（`mods.rs` 照 manifest 的 `<game>` 過濾就是為了這件事），
+但**讀卡器開這些卡時到底有沒有讀到它，要有證據才能講**。
+
+→ 要做的不是找 mod，是**確認原作在同樣缺 mod 時怎麼降級，我們就怎麼降級**，
+並且在讀卡器把缺的 GUID 列給使用者看（不要默默丟掉部件、更不要默默拿同號部件頂上）。
+
+## 一之二、B 線 2026-12-04 的畫面對照結果（commit `16d4b62e1`，F 樹本機）
+
+證據（原尺寸三聯圖：原作｜讀卡器經 OK 基礎庫｜讀卡器走 KK abdata）：
+`F:\OpenKoikatsu\Saved\Tests\KKReaderKK1204\triples\CardNN.{full,head,torso,back}.png`；
+原作側資料 `F:\OpenKoikatsu\Saved\Tests\KKShotCoord12\CardNN.coord.tsv`、`CardNN.parts.tsv`、
+`kk_missing_per_card.tsv`。工具：`Tools/GamePoseProbe/KKCardShot.cs`、`Tools/kk_reader_shots.lua`。
+
+1. **路由（最高優先，A 線的 CLI 修正在讀卡器裡看不到的原因）**：
+   `oklib::open_original_card`（`oklib.rs:2093`）只要 `OK_BASE_LIBRARY` 有 `oklib.json`，
+   **KK 卡也走 KKS 基礎庫**，不看 marker、不看 KK 遊戲根目錄。
+2. **缺 mod 降級不一致**：01–06、09–11 在原作裡全裸 — 9 個服裝槽 `nowCoordinate` 全 0，
+   `panst` 載入時被改成 `99999999`（卡原始 bytes 裡沒這個值）再退回 0。
+   讀卡器兩條路由都畫出 `cat 110 id 2`「スパッツ」。
+3. **頭髮**：原作 4 個頭髮槽都退回 id 0 並**畫出** KK 預設 `cf_hair_idol_b_*`（橘色長髮）；
+   我們 `skip dummy hair id=0`，缺 mod 的 back hair 990 也不畫 → 光頭。
+   原作的語意是「缺了退回 id 0 **並畫出來**」。
+4. **我們一個缺 mod 都沒報**：原作 Sideloader 每張報缺的 GUID 比上面第 8 條多很多
+   （01 號就多了 HeadMod、`[Frostation] Skin Tight Suit Pack`、`8246asdf.GS_UpperEye`、
+   `moderchan.CharamakerSupportMOD`、`kks.backport.clothes`、`A-fan.Nipples` 等），
+   我們的 log 一個都沒報缺 → **等於拿別的東西頂上了**（KKS 庫或原版同號部件）。
+   這條和第 2、3 條是同一個成因。
+5. 08 號：外鞋 id 22 原作是深棕皮鞋、我們是灰球鞋；胸前多一塊白布（bra id 3，原作被上衣蓋掉）。
+   12 號（男）：原作有黑長髮和白球鞋（inner id 201），我們沒頭髮、沒鞋，還多一個 `o_dankon`。
+6. 讀卡器經基礎庫時臉／皮膚偏白（臉像一塊白面具）；走 KK abdata 時接近膚色，但臉和身體有接縫。
+
+尚未做：分區量測與 A-vs-A 噪聲底等 A 線改完再做（現在差的是整件部件有沒有，數字沒意義）；
+07 號（Q 版）取景還偏。
 
 ## 二、怎麼切成兩條線
 
