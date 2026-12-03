@@ -386,7 +386,10 @@ KK（Koikatsu 1，Unity 5.6）的 Mono 跑的是 .NET 3.5 profile。`Tools/GameP
 - 原作 Sideloader 报缺的 GUID 比计划第 8 条的清单多得多（例如 01 号：`HeadMod`、`[Frostation] Skin Tight Suit Pack`、
   `8246asdf.GS_UpperEye`、`moderchan.CharamakerSupportMOD`、`kks.backport.clothes`、`A-fan.Nipples`……），
   我们的 log 里这些一个也没报缺，等于用了别的东西顶上（KKS 基础库或原版同号部件）。
-- 08 号：原作外鞋 id 22 是深棕皮鞋，读卡器是灰色球鞋；胸前多一块白色布（bra id 3 在原作被上衣盖掉）。
+- 08 号：读卡器画灰色球鞋；胸前多一块白色布（bra id 3 在原作被上衣盖掉）。**更正（同日）**：我原本写「原作外鞋 id 22 是深棕皮鞋」
+  是看错的——原作 `Card08.coord.tsv` 是 shoes_inner id 0（`ct_shoes_inner` active 但底下没有 renderer）、shoes_outer id 22
+  （`o_shoes_cheershort` inactive），**原作没有鞋**；我当成皮鞋的是深色短袜 `o_socks_ankle`（socks id 14），过了 Studio 调色偏紫棕
+  （`Saved/Tests/KKShotCoord12/Card08.feet_check.png`）。判部件在不在要对 renderer 清单，不要只看缩过的图。
 - 12 号（男）：原作有黑长发、白球鞋（inner id 201），读卡器没头发、没鞋，且多一个 `o_dankon`。
 - 鞋子：**原作 Studio 画的是内鞋、外鞋物件 inactive**（07 号上履き、12 号 id 201），读卡器画外鞋（08 号外鞋 id 22 变成
   ハイカットスニーカー），内鞋不画。观察是对的；**我当时写的成因「KK 内鞋 cat 112、外鞋 cat 113 两个槽，KKS 只有一个」是错的**：
