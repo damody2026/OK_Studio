@@ -1,0 +1,123 @@
+# KK（Koikatsu 1）人物卡相容性計畫（2026-12-03）
+
+目標：`D:\KKS人物卡\test` 裡 12 張卡在讀卡器裡**開得起來、而且長得對**。
+參考原始碼：`F:\Koikatsu\Koikatsu1\Koikatu\kk_decomp\`（KK）、`F:\Koikatsu\Koikatsu2\KoikatuSunshine\kks_decomp`（KKS）。
+
+## 一、已經查清楚的事（不要重查）
+
+### 1. 這 12 張全都是 KK 卡，不是 KKS 卡
+12 張 PNG 的 marker 都是 `【KoiKatuChara】` 並帶 `KKEx`（KKS 是 `【KoiKatuCharaSun】`，KKSP 是 `【KoiKatuCharaSP】`）。
+清單與大小：
+
+| # | 檔名 | 大小 |
+|---|---|---:|
+| 01 | `Koikatu_F_20261120232224638_体形： 少女_CCB-114.png` | 13.3 MB |
+| 02 | `Koikatu_F_20261120233728712_体形： 成女_CCB-114.png` | 10.2 MB |
+| 03 | `Koikatu_F_20261120234312892_体形： 筋肉大姬佬_CCB-114.png` | 26.8 MB |
+| 04 | `Koikatu_F_20261120234804266_体形： 少妇_CCB-114.png` | 12.8 MB |
+| 05 | `Koikatu_F_20261120235008020_体形： 很烧的某种体形_CCB-114.png` | 12.6 MB |
+| 06 | `Koikatu_F_20261120235510847_体形： LOLI_CCB-114.png` | 6.7 MB |
+| 07 | `Koikatu_F_20261120235733114_FOMO_CCB-114.png` | 0.4 MB |
+| 08 | `Koikatu_F_20261120235925769_Kipfel_CCB-114.png` | 39.2 MB |
+| 09 | `Koikatu_F_20261121000232300_体形： 母猪_CCB-114.png` | 14.2 MB |
+| 10 | `Koikatu_F_20261121002733219_体形： 假小子_CCB-114.png` | 28.1 MB |
+| 11 | `Koikatu_F_20261121003645572_体形： 雷霆夸张母猪_CCB-114.png` | 12.6 MB |
+| 12 | `Koikatu_M_20261121000904970_LOGOS 男娘测试模_CCB-114.png` | 122.2 MB |
+
+### 2. CLI 12 張都開得起來（exit 0），所以問題不在「開不開」
+```
+ok-extract.exe 'F:/Koikatsu/Koikatsu1/Koikatu' <outDir> <card.png>
+```
+12 張全部 `wrote manifest.json`、exit 0、沒有 `ok-extract error`。
+**`X:/NoGame` 對原作卡一定失敗**（原作卡要 `abdata`），那不是 bug。
+
+### 3. 程式裡現有的 KK 分支只有兩處
+`crate::is_kk_installation()`（`lib.rs`：看 `Koikatu.exe` 在、`KoikatsuSunshine.exe` 不在）只被
+`mods.rs`（manifest 的 `<game>` 名單白名單）與 `accessories.rs`（ME section）用到。
+**其餘整條開卡路徑都假設 KKS**。`card.rs:2289` 讀得到 marker，但從不照 marker 分支。
+C++ 那邊 `KKPng.cpp:290` 已經會分類 `EKKCardKind::KK`。
+
+### 4. 確定的分歧 A：Unity 版本把 GPU 衣服合成整條關掉
+`clothes_gpu::quality()`（`clothes_gpu.rs:109`）讀 `CharaStudio_Data/globalgamemanagers`，
+而 `quality_unity()` 第 117 行 **`if !file.unity_version.starts_with("2019.4.") { return None; }`**。
+實測：KK 的 `globalgamemanagers` 是 **`5.6.2f1`**（`Koikatu_Data` 與 `CharaStudio_Data` 都是），
+KKS 是 `2019.4.9f1`。
+所以每張 KK 卡每件衣服都印
+`clothes CPU fallback key=MainTex: installed quality profile unresolved`，
+整個走 CPU 退路。**這是顏色／遮罩會不一樣的頭號嫌疑，也是慢的來源。**
+
+### 5. 確定的分歧 B：身體被換成 KKS 的 uncensor，而且是隨機挑的
+每張女卡的 log 都有：
+```
+uncensor body guid=bp.sac_innie <- chara/oo_base_bp_sacinnie.unity3d asset=p_cf_body_00 verts=9048 (was 6821)
+uncensor Penis random guid=animal42069.BPCartoonUncensor display=BP Cartoon Uncensor (candidates sorted by ...)
+Penis o_dankon guid=animal42069.BPCartoonUncensor ... verts=282
+```
+這是我們共用庫（KKS 來源）的 BetterPenetration 身體，不是這張 KK 卡自己選的。
+**女卡被掛上 `o_dankon`、身體頂點數從 6821 換成 9048**，`random` 兩個字本身就不該出現在開卡路徑上。
+KK 的 UncensorSelector 設定與 mod 在 KK 安裝裡，卡自己的選擇在 `KKEx`。
+
+### 6. 確定的分歧 C：材質是 KK 的 Shader Forge，不是 KKS 的 xukmi
+`face material=cf_m_face_00 shader=Shader Forge/main_skin rimV=… faceNormal=None`。
+`lib.rs` 的 `toon_clothes_unlit()` 認得 `main_opaque|main_clothes|main_item|main_emblem`，
+所以部分有處理；但 `faceNormal=None`、`ColorMask cf_dummy_mc <- 402 for o_tang / cf_O_canine / cf_O_tooth`
+（每張卡 5~6 次）表示有貼圖槽是用 dummy 補的。**要畫面證據才知道哪些真的錯。**
+
+### 7. 確定的分歧 D：頭髮目錄查不到
+每張卡都有 `hair slot 990 cat 101 not in catalog`（或 517），外加
+`skip dummy hair id=0 cat=102/103/104`。以及每張卡 12 次
+`external mesh file archive:/cab-…: no guid`。
+
+### 8. 缺的第三方 mod 不是我們的 bug（但要降級得像原作）
+`item missing` 總共 ~220 行，去重後是這些 GUID：
+`com.DeathWeasel.AccessoryHairFront`、`cm3d201`、`aa001`、`aahair001`、`com3d2.hair`、
+`yamadamod.acchairP`、`yamadamod.acchairF2`、`yamadamod.hairBArrange`、`yamadamod.nohairB`、
+`yamadamod.accprim`、`enimaroah.TwilekHead`、`[RoastDuck]Kipfel_headmod`、`pandaman_snekers`、
+`nashi.HalfOffPantyhose`、`com.nep.magesstuff`、`[OoOoO]wwZanni`、`Evaan.Persona3.Mod`、
+`xne_sk80p`、`[Makise]Nv`。
+已查：`F:\Koikatsu\Koikatsu1\Koikatu\mods`（87 個）與
+`F:\Koikatsu\Koikatsu2\KoikatuSunshine\mods`（54 個）**都沒有這些**，機器上也沒有別的 KKS mods 樹。
+→ 這些是使用者沒裝的 mod。我們要做的不是找 mod，是**確認原作在同樣缺 mod 時怎麼降級，我們就怎麼降級**，
+並且在讀卡器把缺的 GUID 列給使用者看（不要默默丟掉部件）。
+
+## 二、怎麼切成兩條線
+
+兩條都會動共用程式碼，所以**檔案所有權分清**：
+
+- **A 線（資料正確性，Rust）**：只動 `Tools/ok-extract`。
+- **B 線（畫面對照，證據）**：只動讀卡器／UE（`Plugins/KKUnityBundle`、`Source/OpenKoikatsu`）與量測腳本。
+  B 線若認為 `ok-extract` 要改，寫成一條有畫面證據的回報交給 A 線，不要自己改。
+
+### A 線：KK 開卡資料
+1. **Unity 5.6 的 QualitySettings**（分歧 A）。照 `kk_decomp` 確認 KK 的 texture quality／aniso
+   實際值，給 `quality_2019` 之外補一個 5.6 的 layout（或換成按 `unity_version` 分派）。
+   **反面測試**：故意餵錯版本字串，要 FAIL；不准解析失敗退回一個「通過」的數字（AGENTS.md 的規矩）。
+2. **uncensor 選擇**（分歧 B）。女卡不該掛 `o_dankon`；身體要照卡自己的 `KKEx`／KK 的
+   `UncensorSelector.cfg` 選，選不到就用 KK 原版身體，**絕不 random**。
+3. **頭髮目錄與 external mesh**（分歧 D）。查 `cat 101~104` 在 KK 的 `abdata/list/characustom`
+   裡的欄位與 KKS 差在哪。
+4. **缺 mod 的降級**：對照 `kk_decomp` 的 `ChaControl` 載入流程，確認原作缺 GUID 時填什麼，
+   把 `item missing` 變成「照原作降級 + 回報清單」。
+5. 共用程式碼規矩：`cargo check --release`（含 `--no-default-features`）、
+   `cargo test --release --lib`、建 `OpenKoikatsu` Development 與 `OpenKoikatsuEditor`，
+   提交帶「驗證：」行。**建置前單獨跑 `may-build` 讀結束碼，不要接管線。**
+
+### B 線：畫面對照
+1. 把 KK 原作遊戲（`F:\Koikatsu\Koikatsu1\Koikatu`）的人物編輯／Studio 打開，12 張卡逐張載入，
+   **正交投影**、同服裝同姿勢同光照，拍原尺寸圖存檔。
+2. 讀卡器（`CardReaderDevelopment.cmd`，`設定 › 遊戲目錄` 指到 KK）同樣 12 張、同機位，拍原尺寸圖。
+3. 逐張比，列出差在哪（膚色、臉部 rim、牙齒／舌頭、頭髮顏色、衣服顏色與遮罩、身體頂點數）。
+   **用 `Tools/image_region_diff.lua` 只比 3D 視窗**，不要整窗（FPS 讀數與「已載入3D」提示會污染）。
+   噪聲底要在**這個矩形、這個亮度、這個後處理**下重新量一次 A-vs-A。
+4. 每個守門都要反面測試，而且要確認守門方式選對（毒化 shader 名字畫面可能完全不變，那時只能靠計數）。
+5. 判顏色與細部件一律看原尺寸圖，縮圖只用來挑要看哪張。
+
+## 三、結案條件
+12 張卡在讀卡器裡：
+- 開得起來（已成立），**而且**
+- 與 KK 原作同機位、正交投影下，差異只剩「使用者沒裝的 mod 造成的缺件」，
+  而那些缺件與原作在同樣缺 mod 時的樣子一致，並且讀卡器有把缺的 GUID 列出來。
+
+## 四、紀錄
+做錯的事與修正寫 `Docs/ERROR_LOG.md`。角色卡與原作／mod 資料不進版控，`D:\KKS人物卡\test`
+與 `Saved/Tests/KKCompat/` 都只留本機。
