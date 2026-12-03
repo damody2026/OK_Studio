@@ -79,7 +79,7 @@ KK 的 UncensorSelector 設定與 mod 在 KK 安裝裡，卡自己的選擇在 `
 `F:\Koikatsu\Koikatsu2\KoikatuSunshine\mods`（54 個）都沒有這些。
 
 **更正（2026-12-04，我原本寫「機器上也沒有別的 KKS mods 樹」是錯的）**：
-`D:\KoikatuSunshinezz\mods` 有 **7386 個 zipmod**，而且上面那串裡有幾個就在裡面
+`D:\KoikatuSunshinezz\mods` 有 **7351 個 zipmod**（我先前寫 7386 是數錯的：`Get-ChildItem -Include *.zipmod,*.zip -Recurse` 多算了，照 `-Filter *.zipmod` 數是 7351，和索引的 7351 一致），而且上面那串裡有幾個就在裡面
 （`acchair` 9 個、`Twilek` 1 個、`Persona3` 1 個、`sk80` 1 個）。那是一棵 **KKS** mods 樹，
 拿給 KK 卡用本身就不對（`mods.rs` 照 manifest 的 `<game>` 過濾就是為了這件事），
 但**讀卡器開這些卡時到底有沒有讀到它，要有證據才能講**。
@@ -194,7 +194,7 @@ KK 卡不走。重跑一次 `convert` 就两边都精确了。
 12 张分别报 1～22 个。
 
 注意：`F:\Koikatsu\Koikatsu1\Koikatu\mods` 只有 **86 个** zipmod，而这些卡要的
-`acchair`／`Twilek` 之类在 `D:\KoikatuSunshinezz\mods`（7386 个）里 —— 这些 KK 卡是在另一棵
+`acchair`／`Twilek` 之类在 `D:\KoikatuSunshinezz\mods`（7351 个）里 —— 这些 KK 卡是在另一棵
 装满 mod 的 KK 树上做的，现在这台机器上没有那棵树。所以第 2、3、5 条的「缺了要怎么降级」
 就是接下来要照原作做的事（退回 id 0 **并画出来**），不是去找 mod。
 
