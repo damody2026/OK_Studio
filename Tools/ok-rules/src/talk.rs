@@ -10,7 +10,7 @@ use crate::relation::Relation;
 use crate::rng::RandomStream;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 // ------------------------------------------------------------------------------------------------ data
 
@@ -1149,7 +1149,8 @@ pub fn resolve_branch(data: &TalkData, r: &Relation, who: &Who, b: &Branch, roll
 /// The talk topic he chose (daily, romance, intimacy, greeting, farewell): a farewell row that fits the moment, else for
 /// talk categories a topic branch (one not talked about today, else any as a new round), else the highest-priority line
 /// she may say (never the one just said), else any line of the category again. Request: category, relation,
-/// personality, personality_id, budget, talk_limit, previous_node, last_branch, seed. Answer: node (id) or why not,
+/// personality, personality_id, budget, talk_limit, previous_node, last_branch (hers), answered (his, today), seed.
+/// Answer: node (id) or why not,
 /// branch, effect (for a branch), new_round.
 pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
     let rel: Relation = serde_json::from_value(r.get("relation").cloned().ok_or("missing_field: relation")?).map_err(|e| format!("relation: {e}"))?;
@@ -1157,6 +1158,9 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
     let category = r.get("category").and_then(Value::as_str).unwrap_or("");
     let previous = r.get("previous_node").and_then(Value::as_str).unwrap_or("");
     let last_branch = r.get("last_branch").and_then(Value::as_str).unwrap_or("");
+    // The topic questions he has already been through today, with any of them (the scene keeps one list for him, not
+    // one per heroine: OKStreetHeAnswered). Her own cooling (her relation) only knows what she asked.
+    let answered: BTreeSet<&str> = r.get("answered").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     let mut rng = RandomStream::new(r.get("seed").and_then(Value::as_i64).unwrap_or(0) as i32);
     let pick = |rng: &mut RandomStream, list: &[usize]| list[rng.rand_range(0, list.len() as i32 - 1) as usize];
     if category == "farewell" {
@@ -1184,6 +1188,13 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
                     pool.push(k);
                 }
             }
+        }
+        // Not a question he has already answered today, from her or another (攻略 R2 #10, cut 12: 三月七 asked k14, and
+        // 安可, whose own cooling did not know it, asked him k14 again the next round). None left: her own lines first
+        // (no branch); a new round (everything cooling) may ask one again rather than leave her with nothing.
+        let unanswered: Vec<usize> = pool.iter().copied().filter(|k| !answered.contains(data.branches[*k].id.as_str())).collect();
+        if !ignore_cooling || !unanswered.is_empty() {
+            pool = unanswered;
         }
         if pool.is_empty() {
             return None;
