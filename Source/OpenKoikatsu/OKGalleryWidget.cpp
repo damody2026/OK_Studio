@@ -2252,6 +2252,7 @@ void UOKCharacterController::OnLoad3D()
  StartLoad3D(false);
 }
 
+static FString OKCardOfAnotherGame(const FString& Root,const FString& Card);
 void UOKCharacterController::StartLoad3D(bool bAppearanceGeometryOnly)
 {
  if(bAppearanceBusy)return;
@@ -2316,6 +2317,21 @@ void UOKCharacterController::StartLoad3D(bool bAppearanceGeometryOnly)
 			else
 				{auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("path"),Gone); ScreenNote(9,10.f,FColor::Orange,OKReaderMsg(TEXT("reader.load.no_mods_folder"),Args));}
 			UE_LOG(LogTemp,Warning,TEXT("OK load3d: the game folder in the settings has no mods/: %s"),*Gone);
+		}
+		// A card of the other game does not open from this installation at all: said and not opened, the way a failed
+		// open ends (ok=0, the reason on screen, the card marked unopenable), instead of a character built from the
+		// wrong game's items under 「已載入3D」.
+		const FString CardPath=Entries.IsValidIndex(SelectedIndex)?Entries[SelectedIndex].Path:FString();
+		const FString OtherGame=OKCardOfAnotherGame(EffectiveGameRoot,CardPath);
+		if(!OtherGame.IsEmpty())
+		{
+			UE_LOG(LogTemp,Display,TEXT("OK load3d result ok=0 %s"),*OtherGame);
+			if(InspectorText)InspectorText->SetText(FText::FromString(OtherGame));
+			UnopenableCards.Add(CardPath,OtherGame);
+			ScreenNote(1,12.f,FColor::Red,OtherGame);
+			RestorePairAfterReload();
+			bEnterInteractionAfterLoad=false;
+			return;
 		}
 	}
 	PendingPreviewResourceSignature=Entries.IsValidIndex(SelectedIndex)?PortableGallerySignature(Entries[SelectedIndex].Path):FString();
@@ -2553,6 +2569,37 @@ void UOKCharacterController::TickPreviewPreparation()
  }
 }
 
+// Which game an installation is, from its exe; empty when that cannot be told (X:/NoGame, a folder that only holds a
+// mods/, nothing set). The same rule as Rust's oklib::installation_game, so the two never disagree about a folder.
+static FString OKInstallationGame(const FString& Root)
+{
+	if(Root.IsEmpty())return FString();
+	if(FPaths::FileExists(Root/TEXT("KoikatsuSunshine.exe")))return TEXT("Koikatsu Sunshine");
+	if(FPaths::FileExists(Root/TEXT("Koikatu.exe")))return TEXT("Koikatsu 1");
+	return FString();
+}
+// Why this character card must not open from Root: it is the other game's card, and the two games' id lists are
+// different lists, so a Koikatsu 1 card opened out of a Sunshine installation draws whatever Sunshine items carry the
+// same numbers -- and the reader said 「已載入3D」 over it (2026-12-04, B 線: c01／c12 with the user's own
+// D:/KoikatuSunshinezz). Empty when it may open, or when either side cannot be told: nothing is claimed then, so a card
+// with its zipmods beside it and no game still opens. Rust refuses the same thing (oklib::refuse_card_of_another_game);
+// this side holds on its own, because a build whose Rust does not refuse it (or a fallback that goes around it) must
+// still not turn that failure into a success.
+static FString OKCardOfAnotherGame(const FString& Root,const FString& Card)
+{
+	const FString Installed=OKInstallationGame(Root);
+	if(Installed.IsEmpty()||Card.IsEmpty())return FString();
+	FKKCardHeader Header;TArray<FKKBlockInfo> Blocks;FString Error;
+	if(!UKKCardReader::LoadHeaderFromFile(Card,Header,Blocks,Error))return FString();
+	if(Header.Kind!=EKKCardKind::KK&&Header.Kind!=EKKCardKind::KKS&&Header.Kind!=EKKCardKind::KKSP)return FString();
+	const FString CardGame=Header.Kind==EKKCardKind::KK?TEXT("Koikatsu 1"):TEXT("Koikatsu Sunshine");
+	if(CardGame==Installed)return FString();
+	auto Args=MakeShared<FJsonObject>();
+	Args->SetStringField(TEXT("card"),FPaths::GetCleanFilename(Card));Args->SetStringField(TEXT("card_game"),CardGame);
+	Args->SetStringField(TEXT("root"),Root);Args->SetStringField(TEXT("game"),Installed);
+	return OKReaderMsg(TEXT("reader.load.card_of_another_game"),Args);
+}
+
 void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool bOk,const FString& Err)
 {
  TRACE_CPUPROFILER_EVENT_SCOPE(KK_GalleryFinishPreview);
@@ -2566,7 +2613,15 @@ void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool b
  const bool GeometryOnly=AppearanceGeometryLoadGeneration==LoadGeneration&&IsValid(StalePreview)&&IsValid(StalePreview->StudioCam);
  PreviewActor=Actor;
 
-	if (!bOk && Root && !bIndependentCards)
+	// The static extraction is the old CLI route and goes around the open's checks: a card of the other game failed the
+	// open and came back from here as 「已載入3D」 with the wrong character (2026-12-04). That failure stays a failure.
+	const FString OtherGame=!bOk&&Root&&!bIndependentCards?OKCardOfAnotherGame(Root->Root,CardPath):FString();
+	if(!OtherGame.IsEmpty())
+	{
+		UE_LOG(LogTemp,Warning,TEXT("OK load3d: no static fallback for %s: %s"),*CardPath,*OtherGame);
+		LocalErr=OtherGame;
+	}
+	else if (!bOk && Root && !bIndependentCards)
 	{
 		if (InspectorText)
 		{

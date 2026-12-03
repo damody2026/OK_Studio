@@ -590,6 +590,11 @@ void UOKCharacterController::TickCharacterMCP()
  if(Interaction&&!InInteraction.Contains(S.Action)){Finish(S,nullptr,TEXT("Not in the 1-on-1 scene: use controls, control_set, action, screenshot here, and ui_widgets for its panel"),TEXT("wrong_screen"));return;}
  // (busy first: while an outfit or card loads the preview actor is being replaced, which read as "not in edit mode")
  if(S.Phase==0&&Busy(this)){FinishBusy();return;}
+ // An open that ended in a failure says so, with the reason the screen shows: it answered "Open character edit mode"
+ // with no character, or the previous character's state as if this card had opened (2026-12-04, a card of the other
+ // game). A success takes the card out of UnopenableCards, so an entry here is this open's own answer.
+ if(S.Phase==4&&!Busy(this)&&Entries.IsValidIndex(SelectedIndex))
+  if(const FString* Why=UnopenableCards.Find(Entries[SelectedIndex].Path)){Finish(S,nullptr,FString::Printf(TEXT("Card %s did not open: %s"),*FPaths::GetCleanFilename(Entries[SelectedIndex].Path),**Why),TEXT("load_failed"));return;}
  if(!IsValid(PreviewActor)||(!Interaction&&(!Entries.IsValidIndex(SelectedIndex)||!bModelLayout))){Finish(S,nullptr,TEXT("Open character edit mode and load a 3D character first"),TEXT("wrong_screen"));return;}
  if(S.Phase==0){FString Expected;S.Request->TryGetStringField(TEXT("session"),Expected);if(S.Action!=TEXT("state")&&Expected!=S.Session){Finish(S,nullptr,TEXT("Character changed; obtain a new session"),TEXT("stale"));return;}static const TSet<FString> Mutations={TEXT("set"),TEXT("reset"),TEXT("control_set"),TEXT("apply"),TEXT("appearance"),TEXT("add_accessory"),TEXT("restore"),TEXT("camera"),TEXT("save"),TEXT("action"),TEXT("load"),TEXT("product_sweep"),TEXT("ops"),TEXT("textures_apply")};if(Mutations.Contains(S.Action)){double Revision;if(!S.Request->TryGetNumberField(TEXT("revision"),Revision)||Revision!=S.Revision){Finish(S,nullptr,TEXT("Stale revision; re-query state"),TEXT("stale"));return;}}}
  else if(SelectedIndex!=S.Selection||OutfitIndex!=S.Outfit||Source(this)!=S.Source){Finish(S,nullptr,TEXT("Character changed during operation"),TEXT("stale"));return;}

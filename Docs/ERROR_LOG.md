@@ -292,6 +292,38 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
 所以 `_Color` 給 0.0196、`_MainTex` 是 8×8 全白替代圖、`_ShadowColor` 是 1 的情況下，畫面還是 0——
 中間一定還有一項把它乘成零（`_ColorMask` 的解讀、或這幾個 renderer 根本沒走到我以為的那個 program）。
 下一步：`OK_SHARED_PARAM_DUMP` 逐段比 `ForgeHairProgram.inl`，或在原作實機開同一張卡對照。
+## 2026-12-04　设定页的游戏目录进不了 `OK_GAME_ROOT`：缺件检查一直在问空安装；外加「07 号大三成」是我看错（F 組，f-yvonne）
+
+- **根因**：`OKPrepareCardEnvironment`（`KKRustExtract.cpp`）只在第一次、只读 `DefaultGame.ini` 设 `OK_GAME_ROOT`。F 树那行是 `Root=` 空的，
+  E 树是不存在的路径，所以 `OK_GAME_ROOT` 从来是空的。读卡器设定页的游戏目录（GameUserSettings `[OKGameRoot]`）进不去。
+  开卡本身不受影响：`FOkSession::Open` 明确传 `EffectiveGameRoot`。逐笔从 log 核对过，今天所有 KK 卡开卡的 `root=` 都是有 `mods/` 的
+  `F:/Koikatsu/Koikatsu1/Koikatu` 或 `D:/KoikatuSunshinezz`，没有一笔走到 Rust「目录没有 mods/ 就读 env」的退路。
+  受影响的是不带游戏参数的 `ok_card_absent_mods`（读卡器的缺件清单）：它一直问空安装。
+  E 树 12 张全是 `OKMODS_UNDETERMINABLE …而  沒有 mods/`，原因在这里，不是 Rust 清单没修好。
+  先前记的「游戏目录指 KK 时 c01／c08 各列 1 个」口径作废：那是「基础库索引＋卡片资料夹都找不到的」，和设定无关。
+- **修法**：每次呼叫都重读，使用者设定优先、ini 其次；外部（测试、街区私有环境）设的值不碰；有变化时印一行 `OK_GAME_ROOT`。
+  验证：F 新版读卡器 log 有 `OK_GAME_ROOT D:/KoikatuSunshinezz (was <none>)`。
+  已知限制：卡在别的安装里时，开卡用卡自己的安装，缺件检查仍用设定那棵。要完全对齐，得给 `ok_card_absent_mods` 加游戏参数（A 线）。
+- **同一个量法的正确值**（E 当前版，启动时 `OK_GAME_ROOT=F:/Koikatsu/Koikatsu1/Koikatu`）：12 张里 11 张和 KK Sideloader 逐项相同
+  （c01 18、c08 4……），见 `Saved/Tests/KKReaderEnvB1204/absent_vs_kk.tsv`。
+  c12 多 2 个：`Alvarna.YagyuJubei`、`Augh.HairHighlight`。KK 的 log 写着 `Missing mod detected [...] but matching ID found`：
+  原作 GUID 不在，但用 ID 对上别的 mod 就不算缺；我们把这两个算成缺。
+- **KK 卡＋KKS 目录（UE 侧，F 树）**：开卡前先判「卡的游戏≠安装的游戏」（exe 判安装、marker 判卡、判不出不声称，与 A 线 Rust 同口径），
+  ok=0、原因走文字表上画面、不开；`FinishPreparedPreview` 的静态备援同判。MCP 的 `open` 失败改回 `load_failed`＋原因。
+  原本没有角色时回 `wrong_screen`；画面上留着前一个角色时，回前一张的 state 当成成功，和 `SAMEASPREV` 是同一类。
+  F 树的 Rust 没有 A 线那道闸，正好是「Rust 没挡」的环境。
+  实测（`Saved/Tests/KKRefuse1204/`）：
+  - c01、c12 ＋ zz：ok=0，画面红字讲原因，没有角色。改前同组合是 ok=1 画出错的角色，见 `Saved/Tests/KKUserDefault1204/F-c01.*`。
+  - KKS 卡＋zz：ok=1。
+  - KK 卡放在 KK 安装里：ok=1。
+- **「07 号大三成」是误读**：机位取自 KK 探针、拍前读回，不随 bbox 变。改前／改后同一张 07 的脚底都在 y628–630、宽都是 x680–920，
+  只有头顶高了 38 px，那是这刀才画出来的后长发。比 KK 低约 8.5 cm 是改前就有的。
+- **身上斑块与部件对得上**：01/02/04/05/11 五张斑驳的，`o_body_a` 的法线贴图都是同一份（payload 4130457 bytes），其他卡都不是。
+  c03、c10 共用 15153302（腹肌和 KK 不同的那两张，缺件里都有 `8_pack_skin`）。交 A 线。
+- **12 号（E 当前版）**：
+  - 鞋：画出 `cf_shoes_o_baseball`，和 KK 探针画的是同一个 mesh。这版 log 没有 `shoes slot` 那行，所以是按 mesh 名判的。
+  - `o_dankon`：仍载入、仍画出来。
+
 ## 2026-12-04　改后三联（E 树读卡器）：静态备援绕过 marker 判断；`ui:false` 截图有四成带着介面（F 組，f-yvonne）
 
 - **KK 卡＋KKS 游戏目录没有明确失败**：E 树读卡器（01:40 建，含 c80da88dc）开 c01／c12，Rust 报「这是 KK 卡……没有 KK 安装」，
