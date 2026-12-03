@@ -11893,3 +11893,33 @@ B 線量到「讀卡器主載入載了 8 個 `cf_o_top_china_*`」，我量到�
 08 號的腰部配件 `cat 126 id 61` 變成前髮 `cat102 サイドカール`，就是 B 線看到的 `cf_hair_f_26_00`。兩個
 配件呼叫端本來就濾掉跨分類答案，預取那一趟沒有——**濾在呼叫端就得每個呼叫端都記得**，所以改到
 `lookup_entry` 裡。
+
+### 2026-12-04（e-cardload）儀器只裝了一半，它的沉默被當成「排除」
+
+B 線量到「唯一讓硬邊斑塊消失的是 `OK_NORMAL_RAW=0`」。我回它：那個開關只閘
+`clothes_texture.rs` 的 `source_srgb`，而我加的 `normal map role= name= srgb=` 那行顯示 c01／c04 整個開卡
+只有一張法線走那條路（`role=accessory name=on_head_ribonmid srgb=false`），**所以那個開關對這幾張卡是
+no-op**。這句話是錯的，而且是我自己的量測講出來的。
+
+那行 log 當時只裝在 `push.rs` 的衣服／配件法線轉換處。身體的 matcap 法線走的是
+`accessories.rs:837-849`（`apply_native_skin_draw_settings` 的 KKUTS 額外貼圖槽），那裡
+`srgb = is_override || …`——**卡片的 ME 覆寫一律是 true**。那一層從來沒有進過那行 log，於是 log 裡沒有
+它，我讀成「沒有這樣的貼圖」。補上一行之後量到：
+
+    c01／c04  o_body_a_NormalMapForMatCap srgb=true
+      預設            bytes=3587593 fnv=671567538c2eaa41
+      OK_NORMAL_RAW=0 bytes=4132742 fnv=62679825be76d8b3   ← 換了
+    c01／c04  body normal map stored fnv=f7b9f3e35e21b933   ← 兩臂相同
+    c07（無斑塊）     完全沒有 _NormalMapForMatCap 這一行，全部 srgb=false
+
+**規則**：「量不到」不等於「排除」——這條 AGENTS.md 已經寫著，這次踩的是它的一個特別難看的變體：
+**我自己的儀器的覆蓋範圍，就是我那個結論的全部依據，而我沒有先問它覆蓋到哪裡**。要說「這個開關到不了
+任何地方」之前，先列出那個開關在原始碼裡的每一個讀取點（這裡是 `normal_raw()` 的呼叫者），再確認量測的
+那行 log 裝在每一個之後。對照用的開關也一樣：`normal_raw()` 預設是 `map_or(true, …)`，所以
+`OK_NORMAL_RAW=0` 是把 2026-11-29 修掉的舊線性化**裝回去**，不是把新行為關掉——一個預設為 true 的
+env 開關，名字唸起來像「打開 raw」，實際上 `=0` 才是舊行為。
+
+副產品（量到的，還沒改畫面）：五張有斑塊的卡（c01／02／04／05／11）身上是**同一組 8 筆**
+`cf_m_body` 的 ME 貼圖覆寫，c07／c08 零筆；其中 `normalmap` 與 `normalmapformatcap` 是**同一張圖**
+（2048²、`crc=f7252ce2404e3272`、`a00=0`）。所以 `OK_NO_ME_BODY_NORMAL=1` 只拿掉了這張圖落地的兩個
+位置裡的一個，另一個照樣套上去——這就是「斑塊還在，只是形狀變了」。

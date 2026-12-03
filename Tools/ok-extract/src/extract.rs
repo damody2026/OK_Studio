@@ -916,6 +916,9 @@ pub(crate) fn extract_session_from_info(
                 part.overtex2_png.as_ref().map_or(0, Vec::len),
                 part.uv2.len(), part.uv3.len(), part.vertex_colors.len());
         }
+        // Every layer the body ends up with, hashed: the inventory the mottle hunt needs before any more arms
+        // (`clothes_texture::note_part_textures` says why).
+        if let Some(part) = session_parts.last() { crate::clothes_texture::note_part_textures(part); }
         seen_meshes.insert(mesh.name.to_ascii_lowercase());
         parts.push(ManifestPart {
             role: "body".into(),

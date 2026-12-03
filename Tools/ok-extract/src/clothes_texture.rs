@@ -511,6 +511,27 @@ fn normal_raw() -> bool { std::env::var("OK_NORMAL_RAW").map_or(true, |v| v != "
 /// a switch moved. `OK_NORMAL_RAW=0` changed a torso picture while the body's own normal map stayed byte-identical
 /// (B 線 2026-12-04): "the picture changed" and "this texture changed" are different facts, and only a per-part hash
 /// separates them. `srgb` is the parameter the switch gates, so a line also says whether the switch can reach it.
+/// **Every texture a finished part ends up with**, one line per layer, same shape as `note_normal_map`.
+///
+/// `OK_NO_ME_BODY_NORMAL=1` swapped the body's normal map for an entirely different one (4130457 bytes -> 523528) and
+/// the mottle was still there, only shaped differently -- so it does not live in that map, and finding where it does
+/// live by adding one switch per guess costs a shoot per guess (and the last one turned out to be a no-op). A list of
+/// the layers, with a hash each, lets two runs be diffed once and every layer that moved be named at once:
+/// **the inventory comes before the arms** (協調者 2026-12-04).
+pub(crate) fn note_part_textures(part: &crate::session::SessionPart) {
+    let fnv = |p: &[u8]| p.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x1000_0000_01b3));
+    let mut say = |property: &str, png: &[u8]| crate::profile::line(format!(
+        "ok-extract: part texture role={} name={} property={property} bytes={} fnv={:016x}",
+        part.role, part.name, png.len(), fnv(png)));
+    for (property, png) in [("_MainTex", &part.png), ("_AlphaMask", &part.alpha_mask), ("_DetailMask", &part.detail_mask),
+        ("_LineMask", &part.line_mask), ("_NormalMap", &part.normal_map), ("_NormalMapDetail", &part.normal_detail),
+        ("_overtex1", &part.overtex_png), ("_overtex2", &part.overtex2_png)] {
+        if let Some(png) = png.as_ref() { say(property, png); }
+    }
+    // The shader slots too (the MaterialEditor overrides of other properties land here), in a fixed order.
+    for (property, png) in &part.shader_textures { say(property, png); }
+}
+
 pub(crate) fn note_normal_map(role: &str, name: &str, png: &[u8], source_srgb: bool) {
     // `srgb` doubles as "can OK_NORMAL_RAW reach this one": that switch only ever gates `source_srgb`, so a line
     // with `srgb=false` is a normal map the switch cannot change, whatever the picture does.
