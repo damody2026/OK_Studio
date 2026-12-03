@@ -292,6 +292,19 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
 所以 `_Color` 給 0.0196、`_MainTex` 是 8×8 全白替代圖、`_ShadowColor` 是 1 的情況下，畫面還是 0——
 中間一定還有一項把它乘成零（`_ColorMask` 的解讀、或這幾個 renderer 根本沒走到我以為的那個 program）。
 下一步：`OK_SHARED_PARAM_DUMP` 逐段比 `ForgeHairProgram.inl`，或在原作實機開同一張卡對照。
+## 2026-12-04　`o_dankon` 那刀（93ce04d77）重拍；更正：c12 下腹那颗淡色圆球从来不是 `o_dankon`（F 組，f-yvonne）
+
+- E 树 04:52 建的 DLL 里有这刀新加的 log 字串 `visibleSonAlways=`，所以确实建进去了。12 张卡全身，忙碌守门等了 41 秒后都拍到。
+- c12 的 log：预设是 `uncensor Penis/Balls displayed=false … visibleSonAlways=false`，`o_dankon`、`o_dan_f` 都没有载入；
+  正控 `OK_VISIBLE_SON=1` 变成 `displayed=true`，两个都载入。开关到得了路径，以 log 判**通过**。
+- **但两张全身图逐像素相同**（changed_px 0）：这个机位下 son 画不画都看不到，所以画面判不了这刀。
+- **更正我之前的判读**：上一轮写「c12 仍画出 `o_dankon`」，依据是 log 的 `part png name=o_dankon` 加上画面里外套下摆那颗淡色圆球。
+  那颗球两张图都有，所以它不是 `o_dankon`；原作 c12 没有这颗球。读卡器现在的 mesh 清单除了脸部零件以外和 KK 相同，
+  所以它出自两边都画的某个 mesh，还没指认出是哪个。
+- 回归守门：c03–c12 与上一轮同一张卡相比 changed_px 都是 0。c01、c02 各有 156、178 个像素不同，全在左眼眼睑那一格，
+  肉眼看是眨眼的时相不同，没有证实；部件清单没变。
+- matching-ID：c12 缺件仍是 50 对 48，那刀没落地，符合预期。
+
 ## 2026-12-04　斑块五组开关（E 树 04:20 建）：拿掉 ME 法线斑块还在，只有 `OK_NORMAL_RAW=0` 那组斑块消失（F 組，f-yvonne）
 
 - 拍法：只拍 torso 机位，同一机位、同一张卡，每组开关各开一次读卡器（`Saved/Tests/KKArms1204/<组名>/`）。
