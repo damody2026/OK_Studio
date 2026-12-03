@@ -95,12 +95,25 @@ fn remake_card_in_place(card:&std::path::Path)->Result<(),String> {
 }
 
 /// The mods an original card names that its open cannot find (oklib::card_absent_mods): 0 and the GUIDs one per line
-/// in `msg` (empty for none), -1 and the error.
+/// in `msg` (empty for none), -1 and the error. Asks the installation OK_GAME_ROOT names; prefer
+/// `ok_card_absent_mods_in`, which asks the one the open actually used.
 #[no_mangle]
 pub unsafe extern "C" fn ok_card_absent_mods(card:*const c_char,msg:*mut c_char,cap:i32)->i32 {
+    ok_card_absent_mods_in(std::ptr::null(),card,msg,cap)
+}
+/// `ok_card_absent_mods` against a named installation (empty or null: OK_GAME_ROOT, as before).
+///
+/// The caller must pass **the installation its open used** (`FOkSession::Open`'s effective game root). Without this the
+/// two answers come from different trees: a card kept inside another installation opens from that one (`bFromCard`)
+/// while this question went to the configured one, so the list the user reads on screen was about a tree their card
+/// never opened from (B 線 2026-12-04). A separate entry point rather than a changed signature, so the C++ that links
+/// the previous one keeps building (AGENTS.md: a change must not break another group's build).
+#[no_mangle]
+pub unsafe extern "C" fn ok_card_absent_mods_in(game:*const c_char,card:*const c_char,msg:*mut c_char,cap:i32)->i32 {
     let result=std::panic::catch_unwind(||{
         let card=cstr_opt(card).ok_or("card path missing")?;
-        crate::oklib::card_absent_mods(&installed_game_root(),std::path::Path::new(&card))
+        let game=cstr_opt(game).filter(|g|!g.is_empty()).map(std::path::PathBuf::from).unwrap_or_else(installed_game_root);
+        crate::oklib::card_absent_mods(&game,std::path::Path::new(&card))
     }).unwrap_or_else(|_|Err("card_absent_mods: panic".into()));
     match result{Ok(absent)=>{write_err(msg,cap,&absent.join("\n"));0},Err(e)=>{write_err(msg,cap,&e);-1}}
 }

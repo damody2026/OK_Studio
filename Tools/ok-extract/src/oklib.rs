@@ -2225,6 +2225,77 @@ fn without_library<R>(lib: &Path, f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// A path inside a sentence. An empty path is **not** a path: printed as one it makes a sentence that reads as if it
+/// named a directory (`而  沒有 mods/` -- two spaces where the name should be), which is the same lie as a parameter
+/// that was never filled in and looks fine. B 線 2026-12-04 found the empty game directory only because those two
+/// spaces looked odd; the next one would not be so lucky.
+pub(crate) fn shown_path(path: &Path) -> String {
+    if path.as_os_str().is_empty() { "（沒有指定遊戲目錄）".to_owned() } else { path.display().to_string() }
+}
+
+/// Which installation was chosen and the one line that says so, given whether the one passed in has a `mods/` and what
+/// `OK_GAME_ROOT` names. Pure, so the wording is testable without an installation or an environment.
+fn installation_choice(given: &Path, given_has_mods: bool, env: Option<&Path>) -> (PathBuf, String) {
+    if given_has_mods { return (given.to_owned(), format!("installation {} (as given)", given.display())); }
+    match env {
+        Some(env) => (env.to_owned(), format!("{} has no mods/, so OK_GAME_ROOT={} is used instead", shown_path(given), env.display())),
+        // Still the given path: an empty one means "no installation", which the callers already handle. What must not
+        // happen is choosing it silently.
+        None => (given.to_owned(), format!("{} has no mods/ and OK_GAME_ROOT names no installation, so no installation is used", shown_path(given))),
+    }
+}
+
+/// The installation a card's zipmods (and its missing-mod answer) come from: the one passed in, or -- when that one has
+/// no `mods/` -- the one `OK_GAME_ROOT` names. **It says which, every time.**
+///
+/// The substitution used to be silent, and that cost two days: the reader's 設定 › 遊戲目錄 never reached Rust at all
+/// (`OKPrepareCardEnvironment` reads `DefaultGame.ini` once), both checkouts' ini named a directory with no `mods/`, and
+/// so nobody could say which tree an open had actually used -- the answer existed only in this one `if`. A silent
+/// fallback and a quota that stops printing are the same thing: the moment to speak is the moment something other than
+/// what was asked for happens (AGENTS.md 2026-12-04).
+fn installation_for(what: &str, given: &Path) -> PathBuf {
+    let env = std::env::var_os("OK_GAME_ROOT").map(PathBuf::from).filter(|g| g.is_dir());
+    let (chosen, line) = installation_choice(given, given.join("mods").is_dir(), env.as_deref());
+    eprintln!("ok-extract: {what}: {line}");
+    chosen
+}
+
+#[cfg(test)]
+mod installation_choice_tests {
+    use super::*;
+
+    /// Each of the three outcomes names itself, and **none of them can be mistaken for another**: the given one does
+    /// not claim a substitution, and neither of the other two leaves a hole where a directory name should be.
+    #[test]
+    fn the_chosen_installation_says_which_one_it_is_and_never_prints_an_empty_path() {
+        let given = Path::new("D:/KoikatuSunshinezz");
+        let env = Path::new("F:/Koikatsu/Koikatsu1/Koikatu");
+
+        let (chosen, line) = installation_choice(given, true, Some(env));
+        assert_eq!(chosen, given, "a given installation with mods/ wins over the environment");
+        assert!(line.contains("as given") && !line.contains("OK_GAME_ROOT"), "{line}");
+
+        let (chosen, line) = installation_choice(given, false, Some(env));
+        assert_eq!(chosen, env);
+        assert!(line.contains("has no mods/") && line.contains("OK_GAME_ROOT=F:/Koikatsu/Koikatsu1/Koikatu"), "{line}");
+
+        let (chosen, line) = installation_choice(given, false, None);
+        assert_eq!(chosen, given, "nothing to substitute: the given path stays, and the line says so");
+        assert!(line.contains("no installation is used"), "{line}");
+
+        // The reverse test: an empty path is the case that used to read as a sentence about a directory. Whichever
+        // outcome it takes, the line must say there is no game directory, and must not contain the two spaces that
+        // an empty `display()` leaves behind (`而  沒有 mods/`).
+        for env in [None, Some(env)] {
+            let (_, line) = installation_choice(Path::new(""), false, env);
+            assert!(line.contains("沒有指定遊戲目錄"), "an empty path must name itself as none: {line}");
+            assert!(!line.contains("  "), "an empty path left a hole in the sentence: {line}");
+        }
+        assert_eq!(shown_path(Path::new("")), "（沒有指定遊戲目錄）");
+        assert_eq!(shown_path(Path::new("D:/x")), "D:/x");
+    }
+}
+
 /// An original KKS card (no `okLb`, no portable pack) opened from the base library plus its own zipmods:
 /// the card's directory (loose `.zipmod`s) and the game's `mods/` (when `game` is a directory). Vanilla
 /// data comes only from the library. None when no library is configured or the card is not original.
@@ -2239,8 +2310,7 @@ pub fn open_original_card(game: &Path, card: &Path, outfit: i32) -> Option<Resul
     if is_library_card(card) || crate::portable::png_snapshot(&bytes).ok()?.1.is_some() { return None; }
     // Callers showing independent cards pass no game directory (or a configured one that is not installed):
     // the installation named by OK_GAME_ROOT still provides the card's zipmods.
-    let configured = std::env::var_os("OK_GAME_ROOT").map(PathBuf::from).filter(|g| g.is_dir());
-    let game = if game.join("mods").is_dir() { game } else { configured.as_deref().unwrap_or(game) };
+    let game = &installation_for("open", game);
     // A Koikatsu 1 card is not this library's game. The library holds one game's vanilla data, and KK's and
     // Sunshine's id lists are different lists: opened from a Sunshine library, a KK card silently wears
     // whatever happens to carry its ids -- the reader drew `cat 110 id 2` スパッツ on cards the game shows nude,
@@ -2258,7 +2328,7 @@ pub fn open_original_card(game: &Path, card: &Path, outfit: i32) -> Option<Resul
             return Some(Err(format!("{} is a {card_game} card, but the OK base library at {} {held}, and no {card_game} \
                 installation is set (遊戲目錄 / OK_GAME_ROOT points at {}). The two games' id lists are different lists, so \
                 opening it from {other} data would draw the wrong parts. Point 設定 › 遊戲目錄 at the {card_game} installation.",
-                card.display(), lib.display(), game.display())));
+                card.display(), lib.display(), shown_path(game))));
         }
         LAST_OPEN.lock().unwrap().clone_from(&format!("{card_game} card from the installation at {} (not the OK base \
             library at {}, which {held}: the two games' ids are different lists)", game.display(), lib.display()));
@@ -2301,19 +2371,14 @@ pub fn card_absent_mods(game: &Path, card: &Path) -> Result<Vec<String>, String>
     let info = crate::card::parse_card(card)?;
     let wanted: std::collections::HashSet<String> = info.resolves.iter().map(|r| r.mod_id.clone()).filter(|g| !g.is_empty()).collect();
     if wanted.is_empty() { return Ok(Vec::new()); }
-    // An index that is not usable makes this question **undeterminable**, not "everything is missing". Answering it
-    // anyway is what told the user on 2026-11-24 that Illya lacked 42 mods they all had (a schema 1 index under a
-    // build needing schema 2 reads as zero GUIDs). The caller shows the resource-pack notice instead; the prefix is
-    // how it tells this apart from a real failure.
-    let configured = std::env::var_os("OK_GAME_ROOT").map(PathBuf::from).filter(|g| g.is_dir());
-    let game = if game.join("mods").is_dir() { game } else { configured.as_deref().unwrap_or(game) };
+    let game = &installation_for("absent mods", game);
     // A card from the other game does not open from the library (`open_original_card`), so neither can this
     // question be answered from it: the library's recorded mods are the other game's. Ask the installation that
     // opens it, which is the only tree that answers for this card.
     if card_is_foreign_to_library(&bytes, &lib) {
         if !game.join("mods").is_dir() {
             return Err(format!("OKMODS_UNDETERMINABLE: 無法判定缺哪些 mod：{} 是另一個遊戲的卡，基礎庫答不了它，\
-                而 {} 沒有 mods/。先把遊戲目錄指到這張卡自己的安裝。", card.display(), game.display()));
+                而 {} 沒有 mods/。先把遊戲目錄指到這張卡自己的安裝。", card.display(), shown_path(game)));
         }
         let mut absent = without_library(&lib, || {
             let found = crate::mods::find_guids(&game.join("mods"), Some(&wanted));
