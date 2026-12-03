@@ -114,7 +114,13 @@ c02 8681、c04 8954、c06 8954、c10 9007、c12（男）8302。所以 9048 在 c
    `moderchan.CharamakerSupportMOD`、`kks.backport.clothes`、`A-fan.Nipples` 等），
    我們的 log 一個都沒報缺 → **等於拿別的東西頂上了**（KKS 庫或原版同號部件）。
    這條和第 2、3 條是同一個成因。
-5. 08 號：外鞋 id 22 原作是深棕皮鞋、我們是灰球鞋；胸前多一塊白布（bra id 3，原作被上衣蓋掉）。
+5. 08 號：~~外鞋 id 22 原作是深棕皮鞋、我們是灰球鞋~~；胸前多一塊白布（bra id 3，原作被上衣蓋掉）。
+   **更正（B 線 2026-12-04，已定案，commit `65c794f4c`）：原作 08 號沒有鞋。**
+   `Card08.coord.tsv`：`shoes_inner` id 0、`shoes_outer` id 22；`ct_shoes_inner` 是 **active 但底下
+   沒有任何 renderer**（active ≠ 畫得出東西），外鞋 `o_shoes_cheershort` 是 inactive。
+   被當成「深棕皮鞋」的其實是**深色短襪 `o_socks_ankle`**（socks id 14，active），過了 Studio 調色
+   偏紫棕；原尺寸裁圖對照 `F:\OpenKoikatsu\Saved\Tests\KKShotCoord12\Card08.feet_check.png`
+   （左調色後、右調色前）。**所以沒有 `shoesType` 以外的另一條路**，A 線「一之五」的推理成立。
    12 號（男）：原作有黑長髮和白球鞋（inner id 201），我們沒頭髮、沒鞋，還多一個 `o_dankon`。
 6. 讀卡器經基礎庫時臉／皮膚偏白（臉像一塊白面具）；走 KK abdata 時接近膚色，但臉和身體有接縫。
 
