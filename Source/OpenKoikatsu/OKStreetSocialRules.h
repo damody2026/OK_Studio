@@ -1288,6 +1288,29 @@ inline FOKStreetSaidLast OKStreetSaidLastOf(const FOKStreetSaidLastMap& Said, co
 }
 // Hers to write: the question when it is chosen, the line when it is finished.
 inline FOKStreetSaidLast& OKStreetSaidBy(FOKStreetSaidLastMap& Said, const FString& Who) { return Said.FindOrAdd(OKStreetSaidKey(Who)); }
+
+// The topic questions he has been through today, with whichever heroine (talk.rs topic `answered`): one list for him,
+// for the whole scene and every round of the day. Not hers: what she said is hers (FOKStreetSaidLast, one per
+// heroine), what he has answered is his, and another girl asking him the same thing again is the repeat (攻略 R2 #10,
+// cut 12: 三月七 asked k14, and the next round 安可 asked him k14 again, her own cooling knowing nothing of it).
+// `Who` is taken and not used as a key on purpose: it is the one place where someone would make it per heroine.
+struct FOKStreetHeAnswered { int32 Day = INDEX_NONE; TArray<FString> Branches; };
+using FOKStreetHeAnsweredMap = TMap<FString, FOKStreetHeAnswered>;
+inline const FString& OKStreetHeAnsweredKey(const FString& Who) { static const FString Him = TEXT("him"); return Him; }
+inline void OKStreetHeAnsweredRecord(FOKStreetHeAnsweredMap& He, const FString& Who, int32 Day, const FString& Branch) {
+ FOKStreetHeAnswered& H = He.FindOrAdd(OKStreetHeAnsweredKey(Who));
+ if (H.Day != Day) { H.Day = Day; H.Branches.Reset(); }
+ H.Branches.AddUnique(Branch);
+}
+inline TArray<FString> OKStreetHeAnsweredOn(const FOKStreetHeAnsweredMap& He, const FString& Who, int32 Day) {
+ const FOKStreetHeAnswered* H = He.Find(OKStreetHeAnsweredKey(Who));
+ return H && H->Day == Day ? H->Branches : TArray<FString>();
+}
+inline void OKStreetPutHeAnswered(FJsonObject& Request, const FOKStreetHeAnsweredMap& He, const FString& Who, int32 Day) {
+ TArray<TSharedPtr<FJsonValue>> List;
+ for (const FString& B : OKStreetHeAnsweredOn(He, Who, Day)) List.Add(MakeShared<FJsonValueString>(B));
+ Request.SetArrayField(TEXT("answered"), List);
+}
 inline void OKStreetPutSaidLast(FJsonObject& Request, const FOKStreetSaidLastMap& Said, const FString& Who) {
  const FOKStreetSaidLast Hers = OKStreetSaidLastOf(Said, Who);
  Request.SetStringField(TEXT("previous_node"), Hers.Node);
