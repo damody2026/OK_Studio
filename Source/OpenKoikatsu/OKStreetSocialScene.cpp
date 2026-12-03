@@ -467,7 +467,9 @@ int64 BankruptCheckHour=-1,BankruptLogTick=-1;double BankruptShowAt=0;TArray<FSt
  bool FreeTalkMicPausedClock=false,FreeTalkMicOpen=false,FreeTalkLiveReady=false,FreeTalkLiveStarting=false,FreeTalkLeavePending=false;double FreeTalkSilenceSince=0,FreeTalkNudgeAt=0,FreeTalkLiveTickAt=0;int32 FreeTalkSilencePenalties=0;float FreeTalkSilenceScale=1;int32 LiveTestPhase=-1,LiveTestNudges=0,LiveTestPenalties=0;float LiveTestFavor=0;bool LiveTestLeft=false,LiveTestInterrupted=false,LiveTestHerReply=false;double LiveTestAt=0;FString LiveTestWav;double FreeTalkLiveRetryAt=0;int32 FreeTalkLivePollFails=0;float FreeTalkMicLevel=0;FString FreeTalkMic;TArray<FString> FreeTalkMics;
  FString OutingActivity,OutingPlace;TArray<FVector> OutingRoute;int32 OutingStep=0;TSharedPtr<FJsonObject> TransitQuote;int32 TransitFor=INDEX_NONE;FVector TransitDrop=FVector::ZeroVector; /* the bus or taxi offered for this walk (OKStreetSocialTransit.inl) */double OutingProgressAt=0;bool OutingWaitDoor=false;bool OutingRun=false;FString StrollActivity;int64 StrollStartMinute=0;bool QuietTalk=false;TArray<TWeakObjectPtr<AActor>> PlaceActors;TArray<TWeakObjectPtr<ADirectionalLight>> PlaceFills;float NextPairYaw=0;FString NextPairFemaleClip,NextPairMaleClip;int32 SoloGirl=INDEX_NONE,SoloPhase=0,SoloMinutes=0;double SoloAt=0;int64 SoloStartMinute=0;FVector SoloSpot=FVector::ZeroVector,SoloHerOffset=FVector::ZeroVector;float SoloYaw=0;FString SoloFemale,SoloMale,SoloWhat,SoloId;bool SleepPaired=false;int32 SleepPhase=0,SleepGirl=INDEX_NONE;double SleepAt=0;FVector SleepBed=FVector::ZeroVector,SleepGirlBed=FVector::ZeroVector;float SleepYaw=0,SleepGirlYaw=0;FString SleepPlace;int32 RestroomGirl=INDEX_NONE;double RestroomUntil=0;FString RestroomPlace;double RestroomBlockedAt=0;struct FPlaceLayers {int32 Place=INDEX_NONE;TWeakObjectPtr<UPrimitiveComponent> Roof;TMap<int32,TWeakObjectPtr<UPrimitiveComponent>> Levels;};TArray<FPlaceLayers> PlaceRoofs;FString PlaceTourDir;int32 PlaceTourIndex=-1;double PlaceTourAt=0;bool PlaceTourShot=false;TMap<int32,FVector> CommuteShown;
  TArray<FString> FreeTalkSpeechLines,FreeTalkSpeechPaths,FreeTalkReplayParts;TArray<uint8> FreeTalkSpeechReady,FreeTalkSpeechStreamed;TArray<TSharedPtr<FKKRuntimeSpeechStream,ESPMode::ThreadSafe>> FreeTalkSpeechStreams;int32 FreeTalkSpeechGeneration=0,FreeTalkSpeechCharacter=INDEX_NONE,FreeTalkSpeechPlayed=0,FreeTalkSpeechFiles=0;int64 FreeTalkSpeechSerial=0;double FreeTalkSpeechNext=0,FreeTalkSpeechRepliedAt=0;FString FreeTalkSpeechChannel;TArray<double> FreeTalkSpeechSentAt;
- FString FreeTalkCaptionPlayer,FreeTalkCaptionHer;TArray<int64> FreeTalkReplay;int32 FreeTalkReplayTotal=0,FreeTalkReplaySpeaker=INDEX_NONE;double FreeTalkReplayNext=0;
+ FString FreeTalkCaptionPlayer,FreeTalkCaptionHer;
+ FString OverheardCaption; // two girls' chat he overheard: who said it to whom, apart from the lines said to him (R2 #24)
+ TArray<int64> FreeTalkReplay;int32 FreeTalkReplayTotal=0,FreeTalkReplaySpeaker=INDEX_NONE;double FreeTalkReplayNext=0;
  // The replayed line now playing, for the galgame scene (its box and portrait): bumped per line.
  // Who says it (0: him), whose conversation it belongs to, whether her voice plays it, and until when a line without a
  // voice stays up (scene time).
@@ -1120,7 +1122,7 @@ bool AOKStreetSocialScene::BeginTalk(int32 Character){
   UE_LOG(LogTemp,Display,TEXT("Street talk: actor %d is asleep, not woken"),Character);return false;
  }
  const auto& Agent=S.Agents[Character-1];
- EndTalk();S.TalkFailureNotice.Reset();S.MaleAddressed=false;S.Target=Character;S.TalkStartMinute=OKStreetMindNow(S);ProbeVoiceInfo();S.TopicsOpen=false;S.Agents[Character-1].Held=true;
+ EndTalk();S.TalkFailureNotice.Reset();S.OverheardCaption.Reset();S.MaleAddressed=false;S.Target=Character;S.TalkStartMinute=OKStreetMindNow(S);ProbeVoiceInfo();S.TopicsOpen=false;S.Agents[Character-1].Held=true;
  S.Yaw=(Agent.Position-S.Male).Rotation().Yaw;S.Pitch=-8;
  S.Rotations[Character]=OKStreetFacingMovement(S.Male-Agent.Position,S.Rotations[Character]);
  S.Rotations[0]=OKStreetFacingMovement(Agent.Position-S.Male,S.Rotations[0]);
@@ -3538,6 +3540,11 @@ FreeTalk->AddSlot().AutoHeight().Padding(8,2,2,2)[SNew(SCheckBox).IsChecked_Lamb
   .Visibility_Lambda([FreeTalkOwns,Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();return L&&FreeTalkOwns()&&!L->FreeTalkCaptionHer.IsEmpty()?EVisibility::Visible:EVisibility::Collapsed;})];
   Caption->Text=[Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();return L?L->FreeTalkCaptionHer:FString();};
   Caption->Names=[Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();return L?OKStreetCharacterNames(*L):TArray<FString>();};}
+ // Two girls' chat he overheard: who to whom, smaller, grey and italic, not in her caption (it read as said to him, R2 #24).
+ // Not while he talks with someone.
+ Dialogue->AddSlot().AutoHeight().Padding(4)[SNew(STextBlock).AutoWrapText(true).Font(FCoreStyle::GetDefaultFontStyle("Italic",17)).ColorAndOpacity(FLinearColor(.72f,.72f,.72f,.9f))
+  .Visibility_Lambda([Owner=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(!Owner.IsValid()||!Owner->State)return EVisibility::Collapsed;const auto& L=*Owner->State;return !L.OverheardCaption.IsEmpty()&&L.Target==INDEX_NONE&&Owner->FreeTalkPartner()==INDEX_NONE?EVisibility::Visible:EVisibility::Collapsed;})
+  .Text_Lambda([Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();return L?FText::FromString(L->OverheardCaption):FText::GetEmpty();})];
  if(!S.PlayerLine.IsEmpty())Dialogue->AddSlot().AutoHeight().Padding(4)[SNew(STextBlock).Visibility_Lambda(Scripted).Text(FText::FromString(S.Manifest.Characters[0].Name+OKT(TEXT("ui.economy.colon_mark"))+S.PlayerLine)).AutoWrapText(true).Font(FCoreStyle::GetDefaultFontStyle("Regular",20)).ColorAndOpacity(FLinearColor(.65f,.85f,1.f))];
  OKStreetDigestMessage(S);
  Dialogue->AddSlot().AutoHeight().Padding(4)[SNew(STextBlock).Visibility_Lambda(Scripted).AutoWrapText(true).Font(FCoreStyle::GetDefaultFontStyle("Regular",21))

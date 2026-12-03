@@ -599,6 +599,8 @@ heard_sure = "听别人说的，你没亲眼看到，但八成是真的"
 heard_none = "（她们还不是朋友，不会互相说听来的事，也不聊他）"
 pair_context_summary = "A＝{name_a}\nB＝{name_b}\n交情 {bond_score, number, ::integer}/100；A 对 B 的忌妒 {jealousy_a_to_b, number, ::integer}，B 对 A 的忌妒 {jealousy_b_to_a, number, ::integer}。\nA 听说的事：{heard_a}\nB 听说的事：{heard_b}\n场景：{scene_line}\n玩家（男生）就在附近，她们可能没注意到他。"
 slash_separator = "／"
+overheard_caption = "（听到）{speaker} 对 {listener}：{text}"
+overheard_history_line = "（对 {listener}）{text}"
 unsure_option = "不太确定"
 
 [ui.etiquette]

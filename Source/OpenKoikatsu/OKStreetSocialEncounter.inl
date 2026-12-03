@@ -174,13 +174,19 @@ void AOKStreetSocialScene::HandleOverheard(const TSharedPtr<FJsonObject>& R,int3
  TSharedPtr<FJsonObject> Body;
  if(!Ok||!R->TryGetStringField(TEXT("content"),Content)||!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Content),Body)||!Body.IsValid()){Encounter(A,B,false);return;}
  const TArray<TSharedPtr<FJsonValue>>* Lines=nullptr;if(!Body->TryGetArrayField(TEXT("lines"),Lines)){Encounter(A,B,false);return;}
- TArray<FString> LinesA,LinesB,Transcript;
+ TArray<FString> LinesA,LinesB,Transcript;int32 LastSpeaker=A,LastListener=B;FString LastText;
  for(const auto& V:*Lines){const auto O=V->AsObject();if(!O)continue;FString Who,Text;O->TryGetStringField(TEXT("who"),Who);O->TryGetStringField(TEXT("text"),Text);if(Text.IsEmpty())continue;
-  const int32 Speaker=Who==TEXT("B")?B:A;FreeTalkAddLine(Speaker,false,Text);(Speaker==A?LinesA:LinesB).Add(Text);Transcript.Add(S.Manifest.Characters[Speaker].Name+OKT(TEXT("ui.economy.colon_mark"))+Text);}
+  const int32 Speaker=Who==TEXT("B")?B:A;const int32 Listener=Speaker==A?B:A;
+  // In the history, whom she said it to: it read as a line said to him (攻略 R2 #24).
+  FreeTalkAddLine(Speaker,false,OKMsg(TEXT("ui.encounter.overheard_history_line"),{{TEXT("listener"),*OKStreetScriptedName(S.Manifest.Characters[Listener].Name)},{TEXT("text"),*Text}}));
+  (Speaker==A?LinesA:LinesB).Add(Text);Transcript.Add(S.Manifest.Characters[Speaker].Name+OKT(TEXT("ui.economy.colon_mark"))+Text);
+  LastSpeaker=Speaker;LastListener=Listener;LastText=Text;}
  if(Transcript.IsEmpty()){Encounter(A,B,false);return;}
  // He started talking with someone meanwhile: their chat is only remembered, not shown or spoken over hers.
  const bool Busy=FreeTalkPartner()!=INDEX_NONE||S.Target!=INDEX_NONE;
- if(!Busy)S.FreeTalkCaptionHer=Transcript.Last();
+ // Shown apart from what is said to him (its own caption, R2 #24): it sat in her caption, "贞德·Alter：只准念一句，
+ // 难听我就走", and read as said to him.
+ if(!Busy)S.OverheardCaption=OKMsg(TEXT("ui.encounter.overheard_caption"),{{TEXT("speaker"),*OKStreetScriptedName(S.Manifest.Characters[LastSpeaker].Name)},{TEXT("listener"),*OKStreetScriptedName(S.Manifest.Characters[LastListener].Name)},{TEXT("text"),*LastText}});
  if(!Busy&&!S.TtsCacheDir.IsEmpty()){if(!LinesA.IsEmpty())SpeakFreeTalk(A,LinesA,++S.FreeTalkSerial);if(!LinesB.IsEmpty())SpeakFreeTalk(B,LinesB,++S.FreeTalkSerial);}
  const FString Joined=FString::Join(Transcript,OKT(TEXT("ui.encounter.slash_separator")));
  MindNote(A,OKMsg(TEXT("ui.encounter.chatted_on_street"), {{TEXT("partner_name"), *S.Manifest.Characters[B].Name}, {TEXT("topic"), *Joined}}));MindNote(B,OKMsg(TEXT("ui.encounter.chatted_on_street"), {{TEXT("partner_name"), *S.Manifest.Characters[A].Name}, {TEXT("topic"), *Joined}}));

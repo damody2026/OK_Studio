@@ -599,6 +599,8 @@ heard_sure = "someone told you; you did not see it, but it is likely true"
 heard_none = "(they are not friends yet: they do not pass on what they heard, and do not talk about him)"
 pair_context_summary = "A={name_a}\nB={name_b}\nRapport {bond_score, number, ::integer}/100; A's jealousy of B {jealousy_a_to_b, number, ::integer}, B's jealousy of A {jealousy_b_to_a, number, ::integer}.\nWhat A has heard: {heard_a}\nWhat B has heard: {heard_b}\nScene: {scene_line}\nThe player (a guy) is nearby, but they may not have noticed him."
 slash_separator = " / "
+overheard_caption = "(Overheard) {speaker} to {listener}: {text}"
+overheard_history_line = "(to {listener}) {text}"
 unsure_option = "Not sure"
 
 [ui.etiquette]
