@@ -142,6 +142,8 @@ local function main()
   pid = r:match('"pid":%s*(%d+)')
   if not pid then error("reader_launch: " .. r, 0) end
   print("reader pid " .. pid)
+  -- Which experiment these pictures belong to stays in the run's own output, not in anyone's memory.
+  print("launch env: " .. (a.launch_env or "<none>") .. "  warmup: " .. (a.no_warmup and "off" or "on"))
   local before
   local okv, err = xpcall(function()
     -- "gameroot=<folder> user=yes|no" (OKReaderScreen.cpp): a folder that was not the user's own goes back to "default".
