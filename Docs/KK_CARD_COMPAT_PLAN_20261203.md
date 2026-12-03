@@ -116,6 +116,44 @@ KK 的 UncensorSelector 設定與 mod 在 KK 安裝裡，卡自己的選擇在 `
 07 號（Q 版）取景還偏。
 
 
+## 一之二之二、更正：開卡時沒有讀那棵 KKS 樹（B 線 2026-12-04，commit `6497864e5`）
+
+A 線先前講的「KK 卡的 GUID 被拿 KKS 樹的 archive 回答了」**對開卡路徑不成立**，不要照那個模型去修。
+B 線的執行時證據：
+
+- `guid_archive`（`modsindex.rs:454`）**只在這次開卡的視圖裡挑候選**，再接到這次的 mods 目錄上。
+  KK 路線的視圖是 KK 安裝的 mods（86 個）加卡片目錄（`oklib.rs:2184` `with_zipmods_view`），
+  所以那棵 KKS 樹的檔案挑不到。
+- c08 是那個行程的第一張卡，`enimaroah.TwilekHead` **在索引裡有**，照樣印 unanswered。
+
+KKS 的東西是**建庫時**進來的，不是開卡時讀樹：基礎庫的 `mods_index.db` 就是從那棵樹建的
+（`meta.mods_dir=d:/koikatusunshinezz/mods`，7351 個 archive），`スパッツ`（cat 110 id 2）來自
+**KKS 的 list**（經基礎庫，KK 根本沒有這個 id），`kks.backport.clothes` 在
+`Tools/base_library_shared_mods.txt` 裡、建庫時就轉進基礎庫了。
+
+另一條更正：「讀卡器一個缺 mod 都沒報」只對 CLI 成立。讀卡器開卡時有印
+`OKMODS unanswered guid: … (library index; the tree is never walked on an open)`，c01 印了 17 個
+（＝原作報缺的 18 個減掉 `kks.backport.clothes`）。**但每個行程只在第一張卡印**，同一行程後面
+開的卡沒有記錄 —— 這是讀卡器側的缺陷，結案條件要求讀卡器把缺的 GUID 列出來。
+
+**使用者會踩到的風險**：這台機器讀卡器的使用者設定遊戲目錄是 `D:/KoikatuSunshinezz`（7351 個 zipmod）。
+使用者用預設開 KK 卡時走的就是 KKS 安裝。`c80da88dc` 之後這種組合應該明確失敗而不是畫錯的東西，
+**要用使用者自己的預設設定實測確認一次**。
+
+## 一之二之三、KK 有兩個鞋槽（B 線 2026-12-04）
+
+- 原作 Studio 畫的是**內鞋**（07 號 `shoes_inner` id 2 上履き，外鞋物件 inactive；12 號 id 201）。
+  KK 有內鞋 cat 112、外鞋 cat 113 兩個槽，**KKS 只有一個**；我們把 KK 的外鞋 id 拿去查 KKS 的 cat 112
+  （08 號 id 22 就變成ハイカットスニーカー），內鞋不畫。
+- 07 號臉上的黑框是 4 顆 `O_nosetama`（原版配件 type 123 id 26）擺成的，我們沒畫。
+- 07 號原作後髮是 id 0 的預設長髮，我們只有前髮。
+- 07 號的取景規則沒錯（展臂寬、肩到腳的高度兩邊都差 5 像素內），是原作這張卡**離地約 8.5 cm**
+  （同規則下我們的腳低 95 像素）；另有一組腳底對齊的版本。
+  證據 `F:\OpenKoikatsu\Saved\Tests\KKReader07Feet\triples\Card07.full_zoom.png`。
+
+基準表：`F:\OpenKoikatsu\Saved\Tests\KKCompatBaseline\kk_baseline.tsv`（12 張各一行，重跑用
+同目錄的 `kk_baseline.ps1`；含原作資料，只留本機）。
+
 ## 一之三、路由已修（A 線 2026-12-04）
 
 **现在的行为**：`oklib::open_original_card` 先问「这张卡是哪个游戏的」（卡 PNG 后面的 marker，
