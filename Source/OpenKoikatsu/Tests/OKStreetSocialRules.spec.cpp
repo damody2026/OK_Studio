@@ -327,4 +327,43 @@ bool FOKStreetHeAnsweredSharedTest::RunTest(const FString& Parameters){
  }
  return true;
 }
+// His answered topics live in the save (攻略 R2 #10, cut 13): kept only in the scene, a save and load emptied them, and
+// another girl asked him again what he had answered before the save (her own cooling, in her relation, is hers only).
+// Played as the street does it: questions asked, the save written (relationships.json, OKStreetWriteSave), read back
+// (OKStreetParseSave), the next heroine's request built from what was read. And an old save, without the field: it
+// must load, and with nothing answered (not everything, which would leave her with no topic at all).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetHeAnsweredSavedTest,
+ "OpenKoikatsu.StreetSocial.HeAnsweredSaved",
+ EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStreetHeAnsweredSavedTest::RunTest(const FString& Parameters){
+ const int32 Day=3;
+ struct FAsked{const TCHAR* Who;const TCHAR* Name;const TCHAR* Branch;};
+ const FAsked Asked[]={{TEXT("march7"),TEXT("三月七"),TEXT("p8_s0_Talk_c0_k14")},{TEXT("ankou"),TEXT("安可"),TEXT("street_p8_s0_Talk_c0_k9001")},{TEXT("march7"),TEXT("三月七"),TEXT("p8_s0_Talk_c0_k17")}};
+ FOKStreetStore Store;Store.CalendarDay=Day;
+ for(const FAsked& A:Asked)OKStreetHeAnsweredRecord(Store.HeAnswered,A.Who,Day,A.Branch);
+ const FString Json=OKStreetWriteSave(Store);
+ {FOKStreetStore Loaded;FString Error;
+  if(OKStreetParseSave(Json,Loaded,Error)!=EOKStreetLoad::Ok){AddError(TEXT("存档读不回来：")+Error);return true;}
+  // The next turns after the load: 安可, then 三月七. Each must still know every question asked before the save.
+  const TCHAR* After[][2]={{TEXT("ankou"),TEXT("安可")},{TEXT("march7"),TEXT("三月七")}};
+  int32 Turn=0;
+  for(const auto& W:After){
+   ++Turn;FJsonObject Request;OKStreetPutHeAnswered(Request,Loaded.HeAnswered,W[0],Loaded.CalendarDay);
+   TSet<FString> Carried;for(const auto& V:Request.GetArrayField(TEXT("answered")))Carried.Add(V->AsString());
+   for(const FAsked& A:Asked)if(!Carried.Contains(A.Branch))AddError(FString::Printf(TEXT("读档后第 %d 次（%s）的请求没带上 存档前 %s 问过他的 %s，她会重问"),Turn,W[1],A.Name,A.Branch));
+  }
+  // The next day: nothing answered yet.
+  if(OKStreetHeAnsweredOn(Loaded.HeAnswered,TEXT("ankou"),Day+1).Num()!=0)AddError(TEXT("读档后换日，他答过的题没有清空"));}
+ // An old save: the same file without the field.
+ {TSharedPtr<FJsonObject> Root;FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json),Root);
+  if(!Root.IsValid()||!Root->HasField(TEXT("he_answered"))){AddError(TEXT("存档里没有 he_answered 栏位（存档没写进去）"));}
+  else{Root->RemoveField(TEXT("he_answered"));FString Old;
+   {auto W=TJsonWriterFactory<>::Create(&Old);FJsonSerializer::Serialize(Root.ToSharedRef(),W);}
+   FOKStreetStore Loaded;FString Error;const EOKStreetLoad R=OKStreetParseSave(Old,Loaded,Error);
+   if(R!=EOKStreetLoad::Ok)AddError(TEXT("没有 he_answered 的旧存档读不起来：")+Error);
+   else{FJsonObject Request;OKStreetPutHeAnswered(Request,Loaded.HeAnswered,TEXT("ankou"),Loaded.CalendarDay);
+    const int32 N=Request.GetArrayField(TEXT("answered")).Num();
+    if(N!=0)AddError(FString::Printf(TEXT("没有 he_answered 的旧存档读出 %d 题答过（应为 0：当天还没答过任何题）"),N));}}}
+ return true;
+}
 #endif
