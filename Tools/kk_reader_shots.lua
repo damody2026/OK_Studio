@@ -97,15 +97,31 @@ local function main()
     end
     return true
   end
+  -- What the reader is still doing: OKBusy's running jobs as `ok.ReaderScreen state` prints them ("busy=-" when none,
+  -- else "label 12.3s stage..."). Every noshot of the 2026-12-04 04:3x run had busy=整理動畫清單 while
+  -- `reader_call state` already said busy:false, so that flag is not enough to know when to press the shutter.
+  local function screen_busy()
+    local t = call("ui_exec", { command = "ok.ReaderScreen state" })
+    local b = t:match("busy=(.-) notice=")
+    if not b then return "unreadable: " .. t:gsub("%s+", " "):sub(1, 120) end -- never read as idle
+    if b == "-" then return nil end
+    return b
+  end
   local function shot(file)
     local why = "no screenshot"
+    -- Wait for the reader to finish what it is doing (up to 180 s); a timeout is a noshot that says which stage.
+    local busy, t0 = screen_busy(), ok.time.time()
+    local first = busy
+    while busy and ok.time.time() < t0 + 180 do ok.time.sleep(2); busy = screen_busy() end
+    if first then print(("  waited %.0f s for: %s"):format(ok.time.time() - t0, first)) end
+    if busy then return false, "still busy after 180 s: " .. busy end
     for _ = 1, 3 do
       local t = call("ui_screenshot", { ui = false })
       local png = t:match("([A-Za-z]:/[^\"%s]+%.png)")
       if png then
         local ok_, corner = bare_view(png)
         if ok_ then path.copy(png, file); return true end
-        why = "ui-visible corner " .. corner
+        why = "ui-visible corner " .. corner .. " busy=" .. (screen_busy() or "-")
       end
       ok.time.sleep(1)
     end
