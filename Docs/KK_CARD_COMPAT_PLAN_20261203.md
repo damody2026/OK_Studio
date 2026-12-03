@@ -160,6 +160,60 @@ KK 卡不走。重跑一次 `convert` 就两边都精确了。
 装满 mod 的 KK 树上做的，现在这台机器上没有那棵树。所以第 2、3、5 条的「缺了要怎么降级」
 就是接下来要照原作做的事（退回 id 0 **并画出来**），不是去找 mod。
 
+
+## 一之四、原作缺 mod 时到底填什么（kk_decomp 读出来的，A 线 2026-12-04）
+
+两段程式合起来才是完整语意，缺一段就会得到我们现在的错误行为。
+
+**第一段：Sideloader 把 id 改掉**（`UniversalAutoResolver.ResolveStructure`，
+`kk_decomp/plugins/KK_BepisPlugins/Sideloader/Sideloader.AutoResolver/UniversalAutoResolver.cs:968`）：
+
+- 解析得到 `LocalSlot` → 用它（mod 装着）。
+- 否则若 `InternalDataList[category]` **有**这个存着的 id：取那笔的栏位 30，去掉 `chara/`、
+  `.unity3d`、`<Category>_`、`/`，剩下的字串
+  - **能 parse 成整数** → `ShowGUIDError` + `SetMethod(structure, 99999999)`（＝这个部件没了），
+    除了 CustomScene 里 `KeepMissingAccessories` 开着的配件改成 id 1；
+  - **不能 parse** → `Missing mod detected but matching ID found`，**保留原 id**（＝真的穿同号那件）。
+- 列表里连这个 id 都没有 → 同样 `ShowGUIDError` + 99999999。
+
+原版部件的栏位 30 长得像 `chara/co_top_00.unity3d`，剩下的是 `00`，**是数字** —— 所以
+「缺 mod 而它的 id 刚好撞上一个原版部件」这一类，原作是**把部件拿掉**，不是穿那件原版的。
+我们 `push.rs:825`（`outfit_gaps::report_vanilla_stand_in`）正好相反：
+`vanilla stand-in part=stand-in cat=110 id=2 guid=[Frostation] Skin Tight Suit Pack
+source=vanilla:スパッツ why=mod not installed, the vanilla item of the same id is worn instead`
+—— B 线拍到的那条スパッツ就是这一行。
+
+**第二段：ChaControl 载入时的退回**（`Assembly-CSharp/ChaControl.cs`，
+`LoadCharaFbxDataAsync:8649`）：
+
+```
+work = GetCategoryInfo(category)
+work 空 → 什么都不画
+id 不在 work 里：
+    defaultId == -1 → 什么都不画
+    id != defaultId → 试 defaultId
+    还是没有 → 试 0
+    还是没有 → 什么都不画
+id 在 work 里，但 category 是 105／107 且性别不合 → 同样退 defaultId、再退 0
+```
+
+载入完还会把实际载到的 id 写回卡（`fileHair.parts[kind].id = listInfoBase.Id`）。各槽给的 `defaultId`：
+
+| 槽 | 呼叫处 | defaultId |
+|---|---|---|
+| 头发 b／f／s／o1／o2 | `ChangeHairAsync:7000` | `{0, 1, 0, 0, 0}` ← **前髮是 1，不是 0** |
+| 上衣 105／下装 106 | 7252／7752 | 0 |
+| 胸罩 107（上衣子部件走 `defaultId[2,3]` 表） | 7867／7498 | 0 |
+| 内裤 108／手套 109／裤袜 110／袜子 111 | 8043／8138／8223／8318 | 0 |
+| 鞋 112 | 8422 | `defID` |
+| 配件 | 8595 | **-1 → 什么都不画** |
+
+所以原作的语意是：**缺了的服装与头发退回该槽的 default（头发前髮 1、其余 0）并画出来，配件直接不画**，
+而「缺 mod 撞上原版同号部件」是把部件拿掉（99999999）再走这条退回，不是穿那件原版的。
+
+→ 下一步（第 2、3、4 条）：`push.rs` 的 vanilla stand-in 改成照上面第一段判栏位 30，
+`skip dummy hair id=0` 改成照第二段退回并画出来，并且把缺的 GUID 列给使用者看。
+
 ## 二、怎麼切成兩條線
 
 兩條都會動共用程式碼，所以**檔案所有權分清**：
