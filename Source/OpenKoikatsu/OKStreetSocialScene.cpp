@@ -5594,7 +5594,9 @@ void AOKStreetSocialScene::RunCollectedTopicProbe(){
  }
  if(S.TopicProbePhase==9){
   const FOKStreetCollectedTopic* Erotic=nullptr;for(const auto& T:S.CollectedTopics.Topics)if(T.Category==4&&T.Rarity<=1){Erotic=&T;break;}
-  if(!Require(Erotic!=nullptr,TEXT("No source erotic topic available")))return;S.Store.TopicStock.Add(Erotic->No,1);if(!Require(SaveFixture(),TEXT("Erotic fixture save failed")))return;UseCollectedTopic(Erotic->No);S.TopicProbeSnapshot.Transactions=Erotic->No;S.TopicProbePhase=10;return;
+  if(!Require(Erotic!=nullptr,TEXT("No source erotic topic available")))return;
+  {const int32 R=OKStreetRelationIndex(S.Store,OKStreetStableId(S.Manifest.Characters[1]),S.Manifest.TalkBudget,true);S.Store.Relations[R].Stage=TEXT("lover");} // erotic topics: a lover's only (cut 17)
+  S.Store.TopicStock.Add(Erotic->No,1);if(!Require(SaveFixture(),TEXT("Erotic fixture save failed")))return;UseCollectedTopic(Erotic->No);S.TopicProbeSnapshot.Transactions=Erotic->No;S.TopicProbePhase=10;return;
  }
  if(S.TopicProbePhase==10){
   if(S.CollectedActive)return;FOKStreetStore Loaded;FString Error;const auto Relation=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[1]),S.Manifest.TalkBudget);
