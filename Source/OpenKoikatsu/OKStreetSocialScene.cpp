@@ -294,6 +294,7 @@ struct FOKStreetSceneState {
  FString NoticeMirrored,NoticePlace;double NoticePlaceAt=0;
  // Free talk: per-girl model memory (stable id -> turns), the shared on-screen log, bottom-box captions, replay queue.
  TMap<FString,TArray<FOKFreeTalkTurn>> FreeTalkMemory;TArray<FOKFreeTalkLine> FreeTalkLog;bool FreeTalkLogLoaded=false,FreeTalkHistoryOpen=false;int64 FreeTalkSerial=0;
+ FOKStreetPendingLineLog LineLog; // the scripted line being said, for the history log once it is (cut 14)
  // The bottom box keeps the last thing said (gal-game style); control hints wait behind the "?".
  int64 TalkStartMinute=-1; // when the face-to-face talk with Target began (her memory of it, EndTalk)
  FString DialogueText,HintText;int32 DialogueTarget=INDEX_NONE;bool HintOpen=false,HintUnread=false;FLinearColor DialogueColor=FLinearColor::White;FString DigestedMessage;int32 DigestedTarget=INDEX_NONE,DigestedNode=INDEX_NONE;
@@ -1342,6 +1343,8 @@ bool AOKStreetSocialScene::QueueNode(int32 Chosen,const FString& Category,const 
  }
  // Again from the line as shown: calling her by name above makes it longer than the one the hold was first taken from.
  S.HisLineReadUntil=S.PlayerLine.IsEmpty()?0:S.LineStart+OKStreetHisLineHold(S.PlayerLine);
+ // What the history log gets once this line has been said (FinishLine); a replaced line's words are dropped here.
+ S.LineLog.Him=S.PlayerLine;S.LineLog.Her=S.Message;
  UE_LOG(LogTemp,Display,TEXT("Street dialogue selected: actor=%d node=%s category=%s clips=%d"),S.Target,*S.Catalogue.Nodes[Chosen].Id,*Category,S.VoiceIds.Num());
  return true;
 }
@@ -1363,6 +1366,9 @@ void AOKStreetSocialScene::FinishLine(){
  // A subtitle-only line (no TTS voice) has no audio to complete.
  const bool Silent=S.SilentLine;S.SilentLine=false;
  if(!Interrupted&&!Silent&&!OKStreetVoicedTopicMayCommit(Completion)){FailTalk(TEXT("Dialogue did not complete audio: ")+SpeechError);return;}
+ // Said: into the history log (cut 14), whatever kind of line it was.
+ {FreeTalkEnsureLog();const int32 Added=OKStreetHistoryCommitLine(S.FreeTalkLog,S.FreeTalkSerial,S.LineLog,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.Characters[0].Name,S.Manifest.Characters[S.Target].Name,FDateTime::Now().ToString(TEXT("%m-%d %H:%M")));
+  if(Added){S.FreeTalkLogDirty=true;UE_LOG(LogTemp,Display,TEXT("Street history: +%d for node=%s (history %d)"),Added,*Line.Id,OKStreetHistoryCount(S.FreeTalkLog));}}
  FString FaceError;OKResetCrowdRuntimeFaceExpression(this,S.Target,FaceError);
  if(S.InvitationActive){CompleteInvitation();return;}
  if(S.TouchActive){CompleteTouch();return;}
@@ -2783,6 +2789,7 @@ void AOKStreetSocialScene::CompleteCollectedTopic(){
 
 void AOKStreetSocialScene::FailTalk(const FString& Reason){
  if(!State)return;auto& S=*State;
+ S.LineLog={}; // never said: no history entry
  if(S.SelfTest&&S.ExpectedVoiceAdmissionFault)++S.ExpectedVoiceAdmissionFailures;
  else S.Errors.Add(Reason);
  UE_LOG(LogTemp,Warning,TEXT("StreetSocial conversation aborted%s: %s"),S.ExpectedVoiceAdmissionFault?TEXT(" (intentional admission test)"):TEXT(""),*Reason);
@@ -3102,7 +3109,7 @@ void AOKStreetSocialScene::RebuildUI(uint32 Regions){
       const auto P=G.Phase;const bool Singing=P==EOKSongPhase::Intro||P==EOKSongPhase::Singing||P==EOKSongPhase::Outro||P==EOKSongPhase::Offered;
       return !Singing&&G.JustSungGirl!=INDEX_NONE&&L->Target==G.JustSungGirl&&G.Memories.IsValidIndex(G.JustSung)?EVisibility::Visible:EVisibility::Collapsed;})
      .OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(Weak.IsValid())Weak->SongReplay(Weak->State->Song.JustSung);return FReply::Handled();})]
-    +SHorizontalBox::Slot().AutoWidth()[SNew(SButton).ButtonStyle(OKStreetGlassButton()).Text_Lambda([Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();if(!L)return FText::GetEmpty();return FText::FromString(OKMsg(TEXT("ui.scene.history_toggle_count"), {{TEXT("toggle_label"), L->FreeTalkHistoryOpen?OKT(TEXT("ui.scene.close_log")):OKT(TEXT("ui.scene.history_label"))}, {TEXT("count"), L->FreeTalkLog.Num()}}));}).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(Weak.IsValid()){Weak->State->FreeTalkHistoryOpen=!Weak->State->FreeTalkHistoryOpen;Weak->RefreshUI(OKStreetUi::History);}return FReply::Handled();})]]
+    +SHorizontalBox::Slot().AutoWidth()[SNew(SButton).ButtonStyle(OKStreetGlassButton()).Text_Lambda([Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();if(!L)return FText::GetEmpty();return FText::FromString(OKMsg(TEXT("ui.scene.history_toggle_count"), {{TEXT("toggle_label"), L->FreeTalkHistoryOpen?OKT(TEXT("ui.scene.close_log")):OKT(TEXT("ui.scene.history_label"))}, {TEXT("count"), OKStreetHistoryCount(L->FreeTalkLog)}}));}).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(Weak.IsValid()){Weak->State->FreeTalkHistoryOpen=!Weak->State->FreeTalkHistoryOpen;Weak->RefreshUI(OKStreetUi::History);}return FReply::Handled();})]]
    +SVerticalBox::Slot().AutoHeight()[SNew(SBox).MinDesiredHeight_Lambda([Owner=TWeakObjectPtr<AOKStreetSocialScene>(this)](){return FOptionalSize(Owner.IsValid()&&Owner->GalgameShowsDialogue()?0.f:96.f);})
     .Padding_Lambda([Owner=TWeakObjectPtr<AOKStreetSocialScene>(this)](){return FMargin(0,0,0,Owner.IsValid()?Owner->GalgameDialogueLift():0.f);})
     .Visibility_Lambda([Owner=TWeakObjectPtr<AOKStreetSocialScene>(this)](){return Owner.IsValid()&&Owner->GalgameHidesDialogueBox()?EVisibility::Collapsed:EVisibility::Visible;})[SAssignNew(S.DialoguePanel,SBorder).BorderImage(OKStreetGlassPanel()).Padding(20)[SAssignNew(S.UiBottomHolder,SBox)]]]]]
@@ -3520,7 +3527,7 @@ FreeTalk->AddSlot().AutoHeight().Padding(8,2,2,2)[SNew(SCheckBox).IsChecked_Lamb
   TSharedPtr<SScrollBox> Scroll;
   History=SNew(SBox).MaxDesiredWidth(1140).MinDesiredWidth(1140).MaxDesiredHeight(520)[SNew(SBorder).BorderImage(OKStreetGlassPanel()).Padding(14)[SNew(SVerticalBox)
    +SVerticalBox::Slot().AutoHeight().Padding(0,0,0,8)[SNew(SHorizontalBox)
-    +SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)[SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",17)).Text(FText::FromString(OKMsg(TEXT("ui.scene.freetalk_log_count"), {{TEXT("count"), S.FreeTalkLog.Num()}, {TEXT("limit"), OKFreeTalkLogLimit}})))]
+    +SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)[SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",17)).Text(FText::FromString(OKMsg(TEXT("ui.scene.freetalk_log_count"), {{TEXT("count"), OKStreetHistoryCount(S.FreeTalkLog)}, {TEXT("limit"), OKFreeTalkLogLimit}})))]
     +SHorizontalBox::Slot().AutoWidth()[SNew(SButton).ButtonStyle(OKStreetGlassButton()).Text(FText::FromString(OKT(TEXT("ui.scene.close_button")))).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(Weak.IsValid()){Weak->State->FreeTalkHistoryOpen=false;Weak->RefreshUI();}return FReply::Handled();})]]
    +SVerticalBox::Slot().FillHeight(1)[SAssignNew(Scroll,SScrollBox)+SScrollBox::Slot()[List]]]];
   Scroll->ScrollToEnd();
