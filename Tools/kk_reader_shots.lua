@@ -33,6 +33,7 @@ local function main()
   p:opt("--lane", { default = "f-yvonne" })
   p:opt("--mcp", { default = "Tools/ok-game-mcp/target/release/ok-game-mcp.exe" })
   p:flag("--calibrate")
+  p:flag("--no-warmup", { help = "do not open the first card once before shooting (the reverse test of the warm-up rule)" })
   p:opt("--check", { nargs = "+", help = "only test these PNGs with the bare-view guard and exit" })
   p:opt("--launch-env", { help = "NAME=VALUE set for the reader only (e.g. OK_BASE_LIBRARY=X:/none: no base library, so an original card opens from the game folder as the CLI does)" })
   local a = p:parse(arg)
@@ -151,6 +152,19 @@ local function main()
     if not now or now:gsub("\\", "/"):lower() ~= a.game:gsub("\\", "/"):lower() then error("game folder not set: " .. s, 0) end
     print("game root set: " .. s:gsub("%s+", " "):sub(1, 200))
     call("ui_exec", { command = "ok.ForgeAlphaDepth 1" })
+    -- The first card of a run is opened once without shooting: Card01 full came back with the reader panel in the top
+    -- corners (104,106,111) in all three runs of 2026-12-04, always as the first card. --no-warmup keeps the old
+    -- behaviour (the reverse test of this rule).
+    if not a.no_warmup then
+      local first
+      for i, name in ipairs(cards) do if not only or only[i] then first = name; break end end
+      if first then
+        local wcard = path.abs(path.join(a.cards, first)):gsub("\\", "/")
+        local wo, wgood = call("reader_call", { action = "open", path = wcard, timeout_s = 500 })
+        print(("warmup\t%s\t%s"):format(first, wgood and "opened" or ("FAIL " .. wo:gsub("%s+", " "):sub(1, 200))))
+        wait_idle()
+      end
+    end
     for i, name in ipairs(cards) do
       if not only or only[i] then
         local tag = ("Card%02d"):format(i)
@@ -163,7 +177,10 @@ local function main()
           end
         end
         local card = path.abs(path.join(a.cards, name)):gsub("\\", "/") -- the reader takes absolute paths only
-        local o = call("reader_call", { action = "open", path = card, timeout_s = 500 })
+        local o, opened = call("reader_call", { action = "open", path = card, timeout_s = 500 })
+        -- A failed open answers load_failed (OKCharacterMCP.cpp, 4c8ac8a57) while the state's card already names the
+        -- selected one, so the card check below cannot catch it: the answer is read here.
+        if not opened then print(tag .. "\tFAIL open: " .. o:gsub("%s+", " "):sub(1, 300)) goto continue end
         local s = wait_idle()
         if not s then print(tag .. "\tFAIL open: still busy " .. o:sub(1, 200)) goto continue end
         call("reader_call", { action = "control_set", key = "control.LightingPresetCombo", value = "原作預設" })
