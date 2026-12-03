@@ -409,7 +409,7 @@ impl<'a, 's> PushCtx<'a, 's> {
                     // legacy normal representation unchanged.
                     mesh.normal_map_png=Some(if source_program || is_glasses {
                         mark_native_runtime_normal_texture(&mut mesh,"_NormalMap");
-                        normal_map_stored_png(png,srgb,!overridden)
+                        normal_map_stored_png_from(png,srgb,!overridden,overridden)
                     } else {convert_runtime_normal_map_rows(png,srgb,!overridden)});
                     if let Some(p)=mesh.normal_map_png.as_ref() {
                         crate::clothes_texture::note_normal_map(role,&mesh.name,p,srgb);
@@ -525,7 +525,7 @@ impl<'a, 's> PushCtx<'a, 's> {
                         let data=if matches!(name,"_NormalMapDetail"|"_NormalMapForMatCap"|"_NormalMapa") && convert_normals {
                             let srgb=is_override || mesh.runtime_textures.get(&format!("_OKSource{}",name.trim_start_matches('_'))).is_some_and(|s|s[3]==1);
                             mark_native_runtime_normal_texture(&mut mesh,name);
-                            normal_map_stored_png(data,srgb,!is_override)
+                            normal_map_stored_png_from(data,srgb,!is_override,is_override)
                         }else if is_override {data}else{flip_png_v(&data).unwrap_or(data)};
                         mesh.shader_extra_textures.insert(name.into(),data);
                     }

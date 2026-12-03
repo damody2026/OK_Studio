@@ -179,6 +179,56 @@ fn bundle_states(bytes: Vec<u8>) -> Vec<(String, State)> {
     })
 }
 
+/// `shader-space <name filter> [threads]`: the `unity_ColorSpaceDouble` literal compiled into every **game** shader
+/// whose name contains the filter, case ignored — 4.5948 in a linear project, 2 in a gamma one (a gamma project adds
+/// the colour to itself instead of multiplying). A project's colour space is not written in any bundle; it is baked
+/// into each compiled program, so this reads it off the game's own programs instead of taking it from a wiki or
+/// assuming KK matches KKS. Game bundles only, deliberately: a mod ships its own copy, which keeps the space it was
+/// built in, so a mod's copy answers nothing about the game (`unity.rs`'s skybox note).
+///
+/// A shader with no match (no program for this platform, or nothing decoded) prints `double=none`, never a number:
+/// a failed read must not look like a gamma project.
+/// `bundle_filter` keeps the read down to the bundles worth opening (`oo_base` for the character shaders): without it
+/// this reads every game bundle, more than 20 GB.
+pub fn color_space(game: &Path, filter: &str, bundle_filter: &str, threads: usize) -> Result<(usize, usize), String> {
+    let (items, bundles_in_game) = sources(game);
+    let bundle_filter = bundle_filter.to_ascii_lowercase();
+    let items: Vec<PathBuf> = items[..bundles_in_game].iter()
+        .filter(|p| p.to_string_lossy().to_ascii_lowercase().contains(&bundle_filter)).cloned().collect();
+    let items = &items[..];
+    let filter = filter.to_ascii_lowercase();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let hits = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..threads.clamp(1, crate::MAX_THREADS) {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(path) = items.get(i) else { break };
+                let Ok(bytes) = std::fs::read(path) else { continue };
+                let parsed = crate::unity::parse_bundle_uncached(bytes.into());
+                let names = parsed.with_serialized(|files| {
+                    let mut out = Vec::new();
+                    for file in files {
+                        for info in file.objects_of_type(48) {
+                            let Ok(o) = unity_asset_decode::object::UnityObject::from_serialized_file(file, info) else { continue };
+                            let name = crate::unity::shader_runtime_name(&o);
+                            if !name.is_empty() && name.to_ascii_lowercase().contains(&filter) { out.push(name); }
+                        }
+                    }
+                    out
+                });
+                for name in names {
+                    let double = parsed.shader_pixel_dxbc_named(&name).map(|d| crate::unity::color_space_double(&d));
+                    let shown = double.map_or_else(|| "none".to_owned(), |d| format!("{d}"));
+                    println!("OKSHADERSPACE name={name}\tdouble={shown}\tfrom={}", path.display());
+                    hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            });
+        }
+    });
+    Ok((items.len(), hits.into_inner()))
+}
+
 /// `shader-states <lib> [threads]`: reads the shaders of every game bundle and zipmod bundle into `shader_states.json`.
 pub fn convert(game: &Path, lib: &Path, threads: usize) -> Result<(usize, usize, usize), String> {
     use std::io::Read;

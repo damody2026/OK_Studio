@@ -1692,7 +1692,7 @@ fn builtin_mesh(path_id: i64) -> Option<ExtractedMesh> {
 
 /// unity_ColorSpaceDouble as compiled into a pixel program: 4.5948 (linear projects) when that literal is in the
 /// bytecode, else 2 (gamma projects add the colour to itself instead of multiplying).
-fn color_space_double(dxbc: &[u8]) -> f32 {
+pub(crate) fn color_space_double(dxbc: &[u8]) -> f32 {
     let linear = dxbc.chunks_exact(4).any(|w| (4.594_f32..4.596).contains(&f32::from_le_bytes([w[0], w[1], w[2], w[3]])));
     if linear { 4.594_793_8 } else { 2.0 }
 }

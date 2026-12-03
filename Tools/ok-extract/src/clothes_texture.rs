@@ -540,10 +540,33 @@ pub(crate) fn note_normal_map(role: &str, name: &str, png: &[u8], source_srgb: b
         png.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x1000_0000_01b3))));
 }
 
+/// `OK_ME_NORMAL_SRGB=1`: honour `source_srgb` again, but **only** where it came from a MaterialEditor override.
+///
+/// Measured, both halves (2026-12-04, KK): a card's override texture is loaded by `ImageHelper.cs:83`
+/// `new Texture2D(2, 2, format, mipmaps)` — the four-argument ctor's `linear` defaults to false, so the original
+/// holds it as an sRGB texture — and KK is a **linear** project, so its sampler de-gammas it (its own
+/// `Skybox/Cubemap` program carries the linear `unity_ColorSpaceDouble` 4.594794, same as KKS's; the `2` that
+/// `Skybox/Procedural` shows is only "no such literal", not a gamma project). A bundle texture the game imported as
+/// a normal map carries `m_ColorSpace` 0 and so arrives here with `source_srgb` false anyway, which is why this
+/// switch is narrowed to overrides instead of being `OK_NORMAL_RAW=0`: that one also re-linearises a *bundle*
+/// texture whose own colour space says sRGB, which is what 2026-11-29 turned off.
+fn me_normal_srgb() -> bool { std::env::var("OK_ME_NORMAL_SRGB").is_ok_and(|v| v == "1") }
+
+/// Whether a call linearises its source, given both switches. Separated so the truth table can be tested without
+/// setting process-wide environment variables under a parallel test runner.
+pub(crate) fn normal_source_srgb(source_srgb: bool, me_override: bool, raw: bool, me_srgb: bool) -> bool {
+    source_srgb && (!raw || (me_override && me_srgb))
+}
+
 pub(crate) fn normal_map_stored_png(png: Vec<u8>, source_srgb: bool, flip_rows: bool) -> Vec<u8> {
+    normal_map_stored_png_from(png, source_srgb, flip_rows, false)
+}
+
+/// `me_override`: the picture is a MaterialEditor override of this property, not the bundle's own texture.
+pub(crate) fn normal_map_stored_png_from(png: Vec<u8>, source_srgb: bool, flip_rows: bool, me_override: bool) -> Vec<u8> {
     let _spot = crate::profile::spot("normal convert+srgb");
     // The two switches of the unfused pair (2026-11-28/29, F's tree) are part of this one too, and part of its key.
-    let source_srgb = source_srgb && !normal_raw();
+    let source_srgb = normal_source_srgb(source_srgb, me_override, normal_raw(), me_normal_srgb());
     if crate::texture_bake::skip_transforms_for_measurement() { return png; }   // OK_NOTRANSFORM: wrong output, an upper bound
     static SLOW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *SLOW.get_or_init(|| std::env::var_os("OK_SLOW_NORMAL_SRGB").is_some()) {
@@ -1298,6 +1321,32 @@ mod normal_entry_tests {
             }
         }
         assert_eq!(checked, 7, "every source layout must be covered");
+    }
+
+    /// `OK_ME_NORMAL_SRGB` must reach a MaterialEditor override and nothing else. The reverse case is the point:
+    /// with the switch on and the picture coming from the bundle, the decision has to stay exactly where the default
+    /// leaves it — otherwise the arm also re-linearises the bundle textures that 2026-11-29 turned off, and whatever
+    /// B line then photographs cannot tell the two causes apart.
+    #[test]
+    fn the_me_override_srgb_arm_reaches_overrides_only() {
+        use super::normal_source_srgb as f;
+        // raw off (the pre-2026-11-29 world): the switch changes nothing, `source_srgb` already decides.
+        for me_override in [false, true] { for me_srgb in [false, true] {
+            assert!(f(true, me_override, false, me_srgb), "raw off must honour source_srgb");
+            assert!(!f(false, me_override, false, me_srgb), "a linear source is never linearised");
+        }}
+        // raw on (today's default): only an override with the switch on linearises.
+        assert!(!f(true, false, true, false), "default: nothing linearises");
+        assert!(!f(true, true, true, false), "an override without the switch must stay at the default");
+        assert!(!f(true, false, true, true), "the switch must not reach a bundle texture");
+        assert!(f(true, true, true, true), "the arm: an override with the switch on linearises");
+        assert!(!f(false, true, true, true), "an override the original holds as linear is still not linearised");
+        // And at the picture level, with the switch off in this process, asking for the arm changes no bytes.
+        for (name, png) in sources() {
+            let default = super::normal_map_stored_png(png.clone(), true, true);
+            assert_eq!(super::normal_map_stored_png_from(png, true, true, true), default,
+                "{name}: the arm must be off until OK_ME_NORMAL_SRGB=1");
+        }
     }
 
     #[test]

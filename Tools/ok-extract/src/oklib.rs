@@ -5099,6 +5099,14 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             let (bundles, shaders, conflicts) = crate::shader_states::convert(game, &lib.ok_or("library directory required")?, threads)?;
             println!("OKCONVERT shader states bundles={bundles} shaders={shaders} conflicting names={conflicts}");
         }
+        "shader-space" => {
+            // shader-space <name filter> [bundle filter] [threads]: the colour space baked into the game's own programs.
+            // The arm's own arguments start at 1 (0 is the subcommand): arms that take a library read it from 1.
+            let (name, bundle) = (args.get(1).map_or("", String::as_str), args.get(2).map_or("", String::as_str));
+            let threads = args.get(3).and_then(|t| t.parse().ok()).unwrap_or(8);
+            let (bundles, shaders) = crate::shader_states::color_space(game, name, bundle, threads)?;
+            println!("OKSHADERSPACE bundles={bundles} shaders={shaders} name={name:?} bundle={bundle:?}");
+        }
         "studio-mod-nodes" => {
             // studio-mod-nodes <lib> <scene folder> [threads]: node trees, render cameras and screens of the scenes' mod items.
             let lib = lib.ok_or("library directory required")?;
