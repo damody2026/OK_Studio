@@ -13,6 +13,7 @@
 #include "OKStudioGame.h"
 #include "KKPreviewActor.h"
 #include "OKReaderViewLens.h"
+#include "ok_extract.h"
 #include "KKCardWorkspace.h"
 #include "Blueprint/SlateBlueprintLibrary.h"
 #include "Containers/Queue.h"
@@ -481,7 +482,13 @@ static void Camera(UOKCharacterController* G,FOKCharacterMCPState& S)
  // drawn by the morph component (hide_hair hid nothing, 2026-12-02).
  for(const auto Pair:{TPair<const TCHAR*,const TCHAR*>(TEXT("hide_hair"),TEXT("hair")),{TEXT("hide_clothes"),TEXT("clothes")},{TEXT("hide_accessories"),TEXT("acc")}}){bool Hide;if(!S.Request->TryGetBoolField(Pair.Key,Hide))continue;
   TSet<int32> Indices;TArray<USceneComponent*> Components;
-  for(auto& Part:A->Parts)if(Part.Role.StartsWith(Pair.Value)){Indices.Add(Part.SessionIndex);if(Part.Comp)Components.AddUnique(Part.Comp);}
+  // Hair is also an accessory worn as the hairstyle (role "accessory", the game's hair shader or a hair/_kami mesh):
+  // portable_hair.rs native_hair. Matching roles that start with "hair" alone found no part on C063/C064/C002/C010,
+  // whose hair is all accessories (2026-12-04); hide_accessories keeps hiding every accessory, hair ones included.
+  auto IsHair=[A](const FKKLoadedPart& Part){if(Part.Role.StartsWith(TEXT("hair")))return true;if(!Part.Role.StartsWith(TEXT("acc")))return false;
+   if(Part.ShaderKind==1||Part.ShaderKind==10)return true;OkMeshView View{};if(!A->Session.PartAt(Part.SessionIndex,View)||!View.name)return false;
+   const FString Name=FString(UTF8_TO_TCHAR(View.name)).ToLower();return Name.Contains(TEXT("hair"))||Name.Contains(TEXT("_kami"));};
+  for(auto& Part:A->Parts)if(FCString::Strcmp(Pair.Value,TEXT("hair"))==0?IsHair(Part):Part.Role.StartsWith(Pair.Value)){Indices.Add(Part.SessionIndex);if(Part.Comp)Components.AddUnique(Part.Comp);}
   TInlineComponentArray<UPrimitiveComponent*> Drawn(A);
   for(UPrimitiveComponent* C:Drawn)for(const FName& Tag:C->ComponentTags){const FString Text=Tag.ToString();int32 Index=-1;
    if(Text.StartsWith(TEXT("KKSessionPart_")))Index=FCString::Atoi(*Text.Mid(14));else if(Text.StartsWith(TEXT("KKMorphPart_")))Index=FCString::Atoi(*Text.Mid(12));

@@ -292,6 +292,28 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
 所以 `_Color` 給 0.0196、`_MainTex` 是 8×8 全白替代圖、`_ShadowColor` 是 1 的情況下，畫面還是 0——
 中間一定還有一項把它乘成零（`_ColorMask` 的解讀、或這幾個 renderer 根本沒走到我以為的那個 program）。
 下一步：`OK_SHARED_PARAM_DUMP` 逐段比 `ForgeHairProgram.inl`，或在原作實機開同一張卡對照。
+## 2026-12-04　`hide_hair` 实拍还是没作用：头发戴成配件，MCP 只认 role 以 `hair` 开头（F 組，f-yvonne）
+
+a48081a0e 修了 `camera` 的 `hide_*` 找元件的方式，但只编译过。实拍（`Saved/Reports/yvonne-20261204/hide_hair/`）：
+C063／C064／C002／C010 四张都是 `OKCharacterMCP camera hide_hair=1 parts=0 components=0`，画面不变；
+`hide_accessories` 反而把整头头发藏掉。这几张卡的头发都是**配件**（role=`accessory`，用游戏的头发 shader；
+C064 的 `cf_hair_b_06_00_base` 也是戴成配件的原版头发），而 Rust 那边本来就把这种算头发
+（`portable_hair.rs` 的 `native_hair`）。`hide_hair` 改成同一套定义：role 以 `hair` 开头，或 role 以 `acc` 开头且
+`ShaderKind` 是 1／10、或部件名含 `hair`／`_kami`。修正后 C064 `parts=4`、C010 `parts=8`：头发不见，头冠、宝石、
+猫耳饰品留着；`hide_hair:false` 后头发回来（`fix_row.png`）。修正前同两张是 `parts=0`，这就是反面对照。
+**`parts=0` 不报错是故意的**（真的没有头发的卡），所以读 log 的 `parts=` 才知道有没有作用；C064 的狐耳和头发是
+同一个配件网格，会一起藏掉。
+
+## 2026-12-04　C063／C064 毛球正交对照：「已经对好」的 ortho_width 60.8 其实小了 10%（F 組，f-yvonne）
+
+原作参考是 `HsinHead1202/CardN.json.shot-legs-front.graded.png`（`--legs-ortho --legs-span 0.3`，1600×1000），
+可见高度 = 0.3 × 身高 1.858 m，所以每厘米 17.9 像素；读卡器 `ortho_width 60.8` 是 980／60.8＝16.1 像素／厘米，
+三联图里读卡器的耳朵与头整个小一圈、耳尖低 50 像素。之前的 `align.png` 只拿肉眼看过，没量。
+改成 `ortho_width 54.6`、焦点 Z 146.5 后耳尖、眼睛、额头花纹在两边差 5 像素以内
+（`Saved/Reports/yvonne-20261204/fur_ortho2/C06{3,4}_orig_off_const.png`）。**机位要拿比例算，不要拿肉眼对齐当成对好。**
+结论不变：关掉位移是贴着头的小光滑球，常数项把它撑到接近原作的大小，但原作是炸开的毛刺，只有 GPU 细分做得出来
+（协调者 2026-12-02 判定的已知限制）。
+
 ## 2026-12-04　KK 原作探针：照 .NET 4 编译的 BepInEx 插件让 KK CharaStudio 在 mono.dll 崩溃（F 組，f-yvonne）
 
 KK（Koikatsu 1，Unity 5.6）的 Mono 跑的是 .NET 3.5 profile。`Tools/GamePoseProbe/KKCardShot.cs` 第一次照
