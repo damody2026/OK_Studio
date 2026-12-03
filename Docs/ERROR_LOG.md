@@ -292,6 +292,27 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
 所以 `_Color` 給 0.0196、`_MainTex` 是 8×8 全白替代圖、`_ShadowColor` 是 1 的情況下，畫面還是 0——
 中間一定還有一項把它乘成零（`_ColorMask` 的解讀、或這幾個 renderer 根本沒走到我以為的那個 program）。
 下一步：`OK_SHARED_PARAM_DUMP` 逐段比 `ForgeHairProgram.inl`，或在原作實機開同一張卡對照。
+## 2026-12-04　`_Is_NormalMapForMatCap` 在执行期到得了：c01 读回 2、贴图有绑；c07／c08 的「超底」是量测侧（F 組，f-yvonne）
+
+同一份 E 树 DLL（06:23:03），07:08–07:27。KK c01／c03／c07／c08／c09／c10 的 torso 拍预设与窄臂；KKS 只拍了预设，窄臂那次超过 20 分钟、让出 slot，排下一趟。
+- **着色器有读这一格**：
+  - `KKUTSProgram.inl:600` 是 `r3.xyz=mad(cb0[32].xxx,r7.xyz,r3.xyz);`。cb0[32].x 是偏移 512，也就是 `_Is_NormalMapForMatCap`（`KKUTSBindings.inl:60`）。
+  - r7 由 `Texture6`（用 cb0[33] ＝ `_NormalMapForMatCap_ST` 取样）组出来，所以这一格是乘数。
+  - Alpha／Eye／Item 三份程式各有一行同形式（`:598`／`:362`／`:600`）。Hair 那份的这一格在偏移 544，它的 cb0[32] 是别的参数。
+- **查表退回小写**：`KKRuntimeSharedMaterial.cpp:356` 的 `FindValue`，对 KKUTS／KKUSS 家族在精确比对失败时会用 `Key.ToLower()` 再查一次，所以卡里的小写键 `_is_normalmapformatcap` 查得到。
+- **执行期读数**（每张开卡后下 `ok.Mat show _ NormalMapForMatCap`，原文在 `Saved/Tests/KKArms1204/kk6_default.run.txt`）：
+  - parent `M_KKUTS` 的 MID 上，`_Is_NormalMapForMatCap` 是 c01 2.0、c03 1.0、c09 1.2、c10 2.0，和 A 线量到的身体值逐张相同。
+  - 同一份材质上 `_NormalMapForMatCap` 是 1024×1024 的实图，不是空的（c01 `Texture2D_28`、c09 `Texture2D_208`、c10 `Texture2D_241`，都标 sRGB）。
+  - 同时另有 parent `M_KKUTS_Flat` 的 MID：值 0、贴图 `T_bump(1x1)`。
+  - c07／c08 没有任何材质带这个参数。
+  - **还没证实**：这几个 MID 是不是 `o_body_a`（元件名印成 `Mouth_0`／`Mouth_1`，没跑 `ok.Debug.DumpParts` 对照），也不知道画面上画的是 `M_KKUTS` 还是 `M_KKUTS_Flat`。
+- **c07／c08**：同一个臂拍两趟的差（c07 mean 0.04、最差格 0.5～0.8；c08 mean 0.09），和预设对窄臂的差一样大。
+  所以先前那个「超底」是量测侧，窄臂没动它们；这个机位的噪声底要按卡记，c08 是 0.09。
+- **c09（=1.2）**：窄臂 mean 5.78，整体更粉、更暗，没有新硬边（`kk6_row_c09_kk_default_mesrgb.png`）。
+- **c10（=2，`_MatCap` 0.4）**：窄臂 mean 7.19。预设边缘的淡白碎边消失，但髋两侧多了较深的团块、中线多一条竖向界线，和 c03 同型（`kk6_row_c10_kk_default_mesrgb.png`）。
+- 角落守门在 KKS 预设那趟挡得很多：k03 full／mid 与 k06 mid 五次都没过，成因同上（介面画进了 `ui:false` 截图）。
+- 脚本：`kk_reader_shots.lua` 加了 `--card-list`（tag＋绝对路径）、`--auto-views name=宽度`（不用 KK 探针参考，只设正交宽度）、`--exec <指令>`（每张开卡后执行并印出回应）。原本的用法不变。
+
 ## 2026-12-04　KK 其余八张，预设对 `OK_ME_NORMAL_SRGB=1`：斑块卡都去掉斑块；c03、c12 变暗；c09、c10 还没拍（F 組，f-yvonne）
 
 同一份 E 树 DLL（06:23:03），06:49–07:00 两趟，torso 机位，图在 `Saved/Tests/KKArms1204/kk8_*`；这个机位的噪声底是 12 卡那组（≤ 0.07）。

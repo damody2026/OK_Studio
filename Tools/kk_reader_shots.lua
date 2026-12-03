@@ -19,8 +19,11 @@ local path, json, image = ok.path, ok.json, require("ok.image")
 
 local function main()
   local p = ok.args.parser("Card reader shots matching a KK CharaStudio probe run")
-  p:opt("--ref", { required = true })
-  p:opt("--cards", { required = true })
+  p:opt("--ref", { help = "the KK probe run (required unless --card-list with --auto-views)" })
+  p:opt("--cards", { help = "folder of c01.png.. (required unless --card-list)" })
+  p:opt("--card-list", { help = "TSV of <tag>\\t<absolute card path>: cards without a KK probe run (e.g. the KKS k02..k12)" })
+  p:opt("--auto-views", { help = "name=ortho_width[,name=ortho_width]: front views at the reader's own focus, no --ref needed" })
+  p:opt("--exec", { help = "a console command run after each open (after the blink freeze); its answer is printed, e.g. 'ok.Mat show Part _Is_NormalMapForMatCap'" })
   p:opt("--game", { required = true })
   p:opt("--out", { required = true })
   p:opt("--views", { default = "full,head,torso,back" })
@@ -160,8 +163,26 @@ local function main()
     return { x0, y0, x1, y1 }
   end
 
-  local cards = {}
-  for _, name in ipairs(path.list(a.cards)) do if name:lower():match("^c%d+%.png$") then cards[#cards + 1] = name end end
+  local cards, card_path, card_tag = {}, {}, {}
+  if a.card_list then
+    for line in io.lines(a.card_list) do
+      local t, f = line:match("^([^\t]+)\t(.+)$")
+      if t then cards[#cards + 1] = f; card_path[f] = f:gsub("\\", "/"); card_tag[f] = t end
+    end
+    if #cards == 0 then error("--card-list: no <tag>\\t<path> line in " .. a.card_list, 0) end
+  else
+    if not a.cards then error("--cards or --card-list is required", 0) end
+    for _, name in ipairs(path.list(a.cards)) do if name:lower():match("^c%d+%.png$") then cards[#cards + 1] = name end end
+  end
+  if not a.auto_views and not a.ref then error("--ref is required unless --auto-views", 0) end
+  local auto
+  if a.auto_views then
+    auto = {}
+    for n, w in a.auto_views:gmatch("([^,=]+)=([%d.]+)") do auto[#auto + 1] = { name = n, w = tonumber(w) } end
+    if #auto == 0 then error("--auto-views: expected name=width[,name=width]", 0) end
+    a.views = table.concat((function() local t = {} for _, v in ipairs(auto) do t[#t + 1] = v.name end return t end)(), ",")
+  end
+  local function abs_card(name) return card_path[name] or path.abs(path.join(a.cards, name)):gsub("\\", "/") end
   local only
   if a.only then only = {}; for n in a.only:gmatch("%d+") do only[tonumber(n)] = true end end
   local wanted = {}
@@ -193,7 +214,7 @@ local function main()
       local first
       for i, name in ipairs(cards) do if not only or only[i] then first = name; break end end
       if first then
-        local wcard = path.abs(path.join(a.cards, first)):gsub("\\", "/")
+        local wcard = abs_card(first)
         local wo, wgood = call("reader_call", { action = "open", path = wcard, timeout_s = 500 })
         print(("warmup\t%s\t%s"):format(first, wgood and "opened" or ("FAIL " .. wo:gsub("%s+", " "):sub(1, 200))))
         wait_idle()
@@ -201,16 +222,20 @@ local function main()
     end
     for i, name in ipairs(cards) do
       if not only or only[i] then
-        local tag = ("Card%02d"):format(i)
+        local tag = card_tag[name] or ("Card%02d"):format(i)
         local views = {}
-        for line in io.lines(path.join(a.ref, tag .. ".shots.tsv")) do
-          local n, c, size, pitch = line:match("^view\t([^\t]+)\t([^\t]+)\t([^\t]+)\t([^\t]+)")
-          if n then
-            local x, y = c:match("^([^,]+),([^,]+)")
-            views[#views + 1] = { name = n, x = tonumber(x), y = tonumber(y), size = tonumber(size), pitch = tonumber(pitch) }
+        if auto then
+          for _, v in ipairs(auto) do views[#views + 1] = { name = v.name, auto_w = v.w } end
+        else
+          for line in io.lines(path.join(a.ref, tag .. ".shots.tsv")) do
+            local n, c, size, pitch = line:match("^view\t([^\t]+)\t([^\t]+)\t([^\t]+)\t([^\t]+)")
+            if n then
+              local x, y = c:match("^([^,]+),([^,]+)")
+              views[#views + 1] = { name = n, x = tonumber(x), y = tonumber(y), size = tonumber(size), pitch = tonumber(pitch) }
+            end
           end
         end
-        local card = path.abs(path.join(a.cards, name)):gsub("\\", "/") -- the reader takes absolute paths only
+        local card = abs_card(name) -- the reader takes absolute paths only
         local o, opened = call("reader_call", { action = "open", path = card, timeout_s = 500 })
         -- A failed open answers load_failed (OKCharacterMCP.cpp, 4c8ac8a57) while the state's card already names the
         -- selected one, so the card check below cannot catch it: the answer is read here.
@@ -231,6 +256,10 @@ local function main()
           print(("%s\tblink held open: %s"):format(tag, fb:gsub("%s+", " "):sub(1, 120)))
           ok.time.sleep(0.5)
         end
+        if a.exec then
+          local ex, exgood = call("ui_exec", { command = a.exec })
+          print(("%s\texec %s -> %s%s"):format(tag, a.exec, exgood and "" or "FAILED ", ex:gsub("\\r\\n", " | "):gsub("%s+", " "):sub(1, 8000)))
+        end
         local st = state()
         local loaded = st and (st.card or st.card_path or st.path) or "?"
         print(("%s\t%s\tloaded=%s\tticking=%s"):format(tag, name, tostring(loaded), tostring(st and st.preview_ticking)))
@@ -244,10 +273,17 @@ local function main()
             local runs = { { suffix = "", dz = 0, wk = 1 } }
             if a.calibrate and v.name == "full" then runs[#runs + 1] = { suffix = "-dz10", dz = 10, wk = 1 }; runs[#runs + 1] = { suffix = "-w125", dz = 0, wk = 1.25 } end
             for _, run in ipairs(runs) do
-              local z = scale * v.y + offset + run.dz
-              local w = K * scale * v.size / 500 * run.wk
-              local cam = { action = "camera", focus = { -scale * v.x + offx, fy, z }, distance = 300, pitch = 0, yaw = v.pitch == 180 and 180 or 0,
-                projection = "orthographic", ortho_width = w }
+              local z, w, cam
+              if v.auto_w then
+                -- No probe camera: front, orthographic, at the reader's own focus (set when the card opened).
+                z, w = 0, v.auto_w
+                cam = { action = "camera", pitch = 0, yaw = 0, projection = "orthographic", ortho_width = w }
+              else
+                z = scale * v.y + offset + run.dz
+                w = K * scale * v.size / 500 * run.wk
+                cam = { action = "camera", focus = { -scale * v.x + offx, fy, z }, distance = 300, pitch = 0, yaw = v.pitch == 180 and 180 or 0,
+                  projection = "orthographic", ortho_width = w }
+              end
               local c, good = call("reader_call", cam)
               ok.time.sleep(1.2)
               local after = state()
