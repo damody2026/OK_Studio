@@ -2676,3 +2676,26 @@
 - **原因**：它的第 1 段要等她的語音變成 Playing／Completed，遇到沒有語音的台詞（只有字幕）就永遠等下去。和「會安靜停止輸出的上限」同一種東西：工具沒說它沒做完，看的人就不知道它涵蓋了多少。
 - **改法**：等超過 30 秒就停、算失敗，印出「ran N/20 lines, N/5 accepted and N/5 refused confessions; stalled at girl G category C (node …): her voice never played (speech state S)」，同一行寫進報告的錯誤；跑完時也印同一行（finished）。
 - **驗證**：Play-20261204T041844：30 秒後印出「ran 0/20 lines … stalled at girl 1 category 0 (node -): her voice never played (speech state 0)」並結束遊戲。它要真的跑完，得先讓那條路上的台詞有語音（TTS 伺服器），這件沒做。
+
+## 2026-12-04：DialogueContext 自測跑到 20/20（等「台詞出來了」，告白那半段對回現行規則）
+
+- **等待條件**：第 1 段原本只等她的語音 Playing／Completed。改成「台詞出來了」：語音在播或播完，或這句已經說完寫進對話記錄（`FinishLine` 在語音之後、或沒有語音時字幕停留一段閱讀時間之後寫入，自測記下開始時的記錄序號來比）。兩者 30 秒內都沒有才停，印出跑到第幾項與原因。沒有加任何語音。
+- **改了等待之後才看得到的：告白那半段是舊規則的期待**（不是遊戲壞了，是自測沒跟上）：
+  - 陌生人好感 100 告白 → 現行規則是陌生人要「超過 100」才能告白、150 才必定答應（R17-3）。改成陌生人 150。
+  - 答應後期待好感歸 0 → 現行是好感帶過去、不低於 50（2026-12-01 的修正）。改成期待 150。
+  - 拒絕後期待好感不變（70）→ 現行是 -25。改成 45。
+  - 被拒的告白中途走開期待「什麼都沒變」→ 現行是拒絕照算（`CommitDecidedRefusal`，11-27：不然他可以一直重問到她答應）。改成檢查走開後是 -25、花掉一次，再把她放回原狀聽完整段有語音的拒絕。
+  - 很害羞的女角（第 2 位）答應時會隨機變成「跑掉、之後用電話答應」（`shy_confession`，R17-9），那條路沒有有語音的答應場景。種子固定讓害羞那一擲是 99，害羞度 93 以下都走有語音的答應；94 以上必定跑掉，到時會停在那一步並說明。
+- **每一個失敗都說明涵蓋範圍**：自測裡任何一個檢查失敗，都印出「ran N/20 lines, N/5 accepted and N/5 refused confessions; stopped at girl G category C phase P: 原因」，同一行寫進報告。上面幾件是一次一件找出來的（Play-20261204T043628、044320、044948；後兩次就是這行印出來的）。
+- **驗證**：stage conq1204ctx18d，`-GameArgs -StreetSocialDialogueContextSelfTest`（Play-20261204T045651）：「ran 20/20 lines, 5/5 accepted and 5/5 refused confessions; finished」，報告 `passed: true`、`errors: []`，20 句都由字幕路徑通過（這次沒有語音）。
+
+## 2026-12-04：已知文案問題——胡桃「胸部話題」那句的「出柜」是誤譯（未修）
+
+- **看到的**：戀人胡桃回答「胸部话题」時說「你在偷看！？色鬼。而且那是什么出柜啊」（第 17 刀遊戲內驗證時看到）。
+- **來源**：`RuntimeV5/topics.json` 話題 42（胸の話），原作 `TopicTalkRare_07` 第 1 行，日文「なんのカミングアウトなんだ、それは」（語音 `c07/adv/sun_tk_07_109.ogg`）。カミングアウト在這裡是「你這算哪門子的坦白」，被逐字譯成了「出櫃」：
+  - zh-TW：執行期資料自帶的 `text_zh`「那是什麼出櫃」（`dialogue.json` 沒有覆寫這句）。
+  - zh-CN：`dialogue.json` 兩個 key，`4ba4710edf93c72f`「你在偷看！？色鬼。而且那是什么出柜啊」、`8c946d394146d3f1`「那是什么出柜啊？」。
+  - en：同兩個 key，「And what kind of coming-out is that?」「What kind of coming out is that supposed to be?」（英文沒有錯到那個程度，但同一個誤解）。
+  - 同一組的男方那句「おっぱいって理屈じゃなく素晴らしいよね」的 zh-TW `text_zh` 是「哎呀，這不是理由，太棒了。」，也是誤譯（原意「胸部就是好，沒有道理可講」）。
+- **為什麼沒修**：三種語言的這幾句都在不進版控的原作衍生資料裡——`Localization/*/dialogue.json` 被 `.gitignore` 排除、列在 `Tools/original_data_manifest.json`，`topics.json` 也是；翻譯來源 `Saved/StreetSocial/i18n/dialogue/translations.json` 同樣不在版控。只改本機檔，提交不了，`original_data.lua restore` 之後又回到原樣；改 zh-TW 的 `text_zh` 還會讓 key 變掉、zh-CN／en 的字幕對不上。依協調者指示不自己編一句替上去。
+- **要修時**：在翻譯 chunk（`Tools/i18n_extract_dialogue.lua` → `i18n_check_dialogue.lua --merge` → `i18n_merge_dialogue.lua`）裡改這兩個 key 的 zh-CN／en，並為 zh-TW 補一條修正（merge 工具支援「執行期資料錯了的 zh-TW」），重產 `dialogue.json` 後更新開發資源 zip。
