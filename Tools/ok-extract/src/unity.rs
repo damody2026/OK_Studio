@@ -2777,6 +2777,43 @@ impl ParsedBundle {
         }
         self.memo_texture("texture_gpu_named",name,||self.texture_gpu_named_unity(name))
     }
+    /// Every shader property declaration in this bundle whose name contains `filter` (lowercased), as one line each:
+/// `shader=<runtime name> property=<name> type=<m_Type> flags=<m_Flags> def=<4 floats> desc=<m_Description>`.
+/// `m_Type` is Unity's `SerializedPropertyType`: 0 Color, 1 Vector, 2 Float, 3 Range, 4 Texture, 5 Int; for a Range
+/// the limits are `def[1]` and `def[2]`. A field that is missing prints as `-`, never as a zero.
+pub(crate) fn shader_property_declarations(&self, filter: &str) -> Vec<String> {
+    self.with_serialized(|files| {
+        let mut out = Vec::new();
+        for file in files {
+            for info in file.objects_of_type(48) {
+                let Ok(object) = unity_asset_decode::object::UnityObject::from_serialized_file(file, info) else { continue };
+                let shader = shader_runtime_name(&object);
+                let Some(props) = object.class.properties().get("m_ParsedForm").and_then(|v| v.as_object())
+                    .and_then(|p| p.get("m_PropInfo")).and_then(|v| v.as_object()).and_then(|p| p.get("m_Props"))
+                    else { continue };
+                for prop in uv_arr(props) {
+                    let Some(entry) = prop.as_object() else { continue };
+                    let Some(name) = entry.get("m_Name").and_then(|v| v.as_str()) else { continue };
+                    if !name.to_ascii_lowercase().contains(filter) { continue }
+                    let num = |key: &str| entry.get(key).and_then(|v| v.as_i64())
+                        .map_or_else(|| "-".to_owned(), |n| n.to_string());
+                    let def = entry.get("m_DefValue").map(|v| uv_arr(v).iter()
+                        .map(|f| f.as_f64().map_or_else(|| "-".to_owned(), |x| format!("{x}")))
+                        .collect::<Vec<_>>().join(","))
+                        // Older forms spell the four defaults as separate fields.
+                        .unwrap_or_else(|| (0..4).map(|i| entry.get(&format!("m_DefValue[{i}]"))
+                            .and_then(|v| v.as_f64()).map_or_else(|| "-".to_owned(), |x| format!("{x}")))
+                            .collect::<Vec<_>>().join(","));
+                    out.push(format!("shader={shader}\tproperty={name}\ttype={}\tflags={}\tdef={def}\tdesc={}",
+                        num("m_Type"), num("m_Flags"),
+                        entry.get("m_Description").and_then(|v| v.as_str()).unwrap_or("-")));
+                }
+            }
+        }
+        out
+    })
+}
+
     pub(crate) fn shader_pixel_dxbc_named(&self,name:&str)->Option<Vec<u8>> {self.memo("shader_pixel_dxbc_named",name,||self.shader_pixel_dxbc_named_unity(name))}
     pub(crate) fn texture_sampling_named(&self,name:&str)->Option<TextureSampling> {
         // Replay's local-texture directory intentionally excludes external

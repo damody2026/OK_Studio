@@ -188,6 +188,53 @@ fn bundle_states(bytes: Vec<u8>) -> Vec<(String, State)> {
 ///
 /// A shader with no match (no program for this platform, or nothing decoded) prints `double=none`, never a number:
 /// a failed read must not look like a gamma project.
+/// `shader-prop <property filter> [bundle filter] [threads]`: the **declaration** of every shader property whose name
+/// contains the filter, case ignored, over the game's bundles and its zipmods.
+///
+/// Unity keeps a shader's properties in `m_ParsedForm.m_PropInfo.m_Props`, each with `m_Type` and `m_DefValue`, and
+/// the type is the thing a card's value cannot tell you: `3` is Range, whose min and max are `m_DefValue[1]` and
+/// `[2]`, so a Range says "coefficient" while a Float fed only 1 and 2 might be a selector. Printed, never inferred:
+/// a shader with no matching property prints nothing and the summary's `shaders=` counts the hits, so "no line" is
+/// visibly "no declaration found", not "declared as a switch".
+pub fn property_decl(game: &Path, filter: &str, bundle_filter: &str, threads: usize) -> Result<(usize, usize), String> {
+    use std::io::Read;
+    let (items, bundles_in_game) = sources(game);
+    let bundle_filter = bundle_filter.to_ascii_lowercase();
+    let picked: Vec<(usize, PathBuf)> = items.into_iter().enumerate()
+        .filter(|(_, p)| p.to_string_lossy().to_ascii_lowercase().contains(&bundle_filter)).collect();
+    let filter = filter.to_ascii_lowercase();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let hits = std::sync::atomic::AtomicUsize::new(0);
+    let one = |bytes: Vec<u8>, from: &str, hits: &std::sync::atomic::AtomicUsize| {
+        let parsed = crate::unity::parse_bundle_uncached(bytes.into());
+        for line in parsed.shader_property_declarations(&filter) {
+            println!("OKSHADERPROP {line}\tfrom={from}");
+            hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..threads.clamp(1, crate::MAX_THREADS) {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some((index, path)) = picked.get(i) else { break };
+                let from = path.display().to_string();
+                if *index < bundles_in_game {
+                    if let Ok(bytes) = std::fs::read(path) { one(bytes, &from, &hits); }
+                } else if let Ok(mut zip) = std::fs::File::open(path).map_err(|_| ()).and_then(|f| zip::ZipArchive::new(f).map_err(|_| ())) {
+                    let names: Vec<String> = zip.file_names().filter(|n| n.to_ascii_lowercase().ends_with(".unity3d")).map(str::to_owned).collect();
+                    for n in names {
+                        let Ok(mut f) = zip.by_name(&n) else { continue };
+                        let mut bytes = Vec::new();
+                        if f.read_to_end(&mut bytes).is_err() { continue; }
+                        one(bytes, &format!("{from}!{n}"), &hits);
+                    }
+                }
+            });
+        }
+    });
+    Ok((picked.len(), hits.into_inner()))
+}
+
 /// `bundle_filter` keeps the read down to the bundles worth opening (`oo_base` for the character shaders): without it
 /// this reads every game bundle, more than 20 GB.
 pub fn color_space(game: &Path, filter: &str, bundle_filter: &str, threads: usize) -> Result<(usize, usize), String> {

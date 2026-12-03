@@ -5131,6 +5131,13 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             let (bundles, shaders, conflicts) = crate::shader_states::convert(game, &lib.ok_or("library directory required")?, threads)?;
             println!("OKCONVERT shader states bundles={bundles} shaders={shaders} conflicting names={conflicts}");
         }
+        "shader-prop" => {
+            // shader-prop <property filter> [bundle filter] [threads]: the declaration (type, flags, defaults).
+            let (name, bundle) = (args.get(1).map_or("", String::as_str), args.get(2).map_or("", String::as_str));
+            let threads = args.get(3).and_then(|t| t.parse().ok()).unwrap_or(8);
+            let (bundles, shaders) = crate::shader_states::property_decl(game, name, bundle, threads)?;
+            println!("OKSHADERPROP bundles={bundles} declarations={shaders} name={name:?} bundle={bundle:?}");
+        }
         "shader-space" => {
             // shader-space <name filter> [bundle filter] [threads]: the colour space baked into the game's own programs.
             // The arm's own arguments start at 1 (0 is the subcommand): arms that take a library read it from 1.
