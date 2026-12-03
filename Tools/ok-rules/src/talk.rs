@@ -1194,6 +1194,7 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
     // one per heroine: OKStreetHeAnswered). Her own cooling (her relation) only knows what she asked.
     let answered: BTreeSet<&str> = r.get("answered").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     let mut rng = RandomStream::new(r.get("seed").and_then(Value::as_i64).unwrap_or(0) as i32);
+    let test_roll = r.get("test_roll").and_then(Value::as_i64).filter(|v| (0..=99).contains(v)).map(|v| v as i32);
     let pick = |rng: &mut RandomStream, list: &[usize]| list[rng.rand_range(0, list.len() as i32 - 1) as usize];
     if category == "farewell" {
         let mut list = farewell_lines(data, &rel, &who);
@@ -1236,7 +1237,10 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
         share_not_again(&mut pool, &who, |k| data.branches[*k].id.clone(), last_branch);
         let mine = pool.len();
         let b = &data.branches[pick(rng, &pool)];
+        // Tests: test_roll (0..99) picks her answer instead of the dice, so a role (no_interested) can be asked for (攻略 R2
+        // #29's screen check). The dice still turn, so the rest of the stream stays as it was.
         let roll = rng.rand_range(0, 99);
+        let roll = test_roll.unwrap_or(roll);
         let d = resolve_branch(data, &rel, &who, b, roll);
         if d.decided && d.playable {
             let mut e = d.effect.clone();

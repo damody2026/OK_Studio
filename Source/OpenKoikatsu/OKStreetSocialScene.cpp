@@ -1149,6 +1149,9 @@ bool AOKStreetSocialScene::BeginTalk(int32 Character){
 }
 
 // The talk topic he chose: which line or branch she answers with is the rules' (talk.rs talk_topic).
+// Tests only (攻略 R2 #29): the roll her topic answer is picked with (0..99; talk.rs test_roll), so a role such as
+// no_interested can be asked for on screen instead of waited for. -1: the dice.
+static TAutoConsoleVariable<int32> CVarOKStreetDebugTopicRoll(TEXT("ok.Street.DebugTopicRoll"),-1,TEXT("Tests: 0..99 = the roll for her topic answer (R2 #29; 99 = the last role). -1: off."));
 void AOKStreetSocialScene::Topic(const FString& Category){
  if(!State||State->Target==INDEX_NONE||State->Node!=INDEX_NONE||State->RelationshipPending||State->CollectedActive)return;auto& S=*State;
  // Her answer is on its way (she spoke up after his silence): his topic waits for it (TickFreeTalkLive), or her "you went
@@ -1168,6 +1171,8 @@ void AOKStreetSocialScene::Topic(const FString& Category){
  OKStreetPutHeAnswered(*Request,S.Store.HeAnswered,Her,S.Store.CalendarDay);
  {const FOKStreetSaidLast Hers=OKStreetSaidLastOf(S.SaidLast,Her);const TArray<FString> His=OKStreetHeAnsweredOn(S.Store.HeAnswered,Her,S.Store.CalendarDay);
   UE_LOG(LogTemp,Display,TEXT("Street topic request: actor=%d category=%s her previous_node=%s last_branch=%s; he answered today: %s"),S.Target,*Category,Hers.Node.IsEmpty()?TEXT("-"):*Hers.Node,Hers.Branch.IsEmpty()?TEXT("-"):*Hers.Branch,His.IsEmpty()?TEXT("-"):*FString::Join(His,TEXT(",")));}
+ // Tests only: her answer's roll (talk.rs test_roll; 攻略 R2 #29: 99 gives the last role, usually no_interested).
+ if(const int32 TestRoll=CVarOKStreetDebugTopicRoll.GetValueOnGameThread();TestRoll>=0&&TestRoll<=99)Request->SetNumberField(TEXT("test_roll"),TestRoll);
  // How likely the topic lands is hers (talk.toml): her traits and interest categories go with it.
  if(const auto P=ProfileOf(S.Target))Request->SetObjectField(TEXT("profile"),P.ToSharedRef());
  {TArray<TSharedPtr<FJsonValue>> Interests;for(const int32 C:Meta.InterestCategories)Interests.Add(MakeShared<FJsonValueNumber>(C));Request->SetArrayField(TEXT("interests"),Interests);}

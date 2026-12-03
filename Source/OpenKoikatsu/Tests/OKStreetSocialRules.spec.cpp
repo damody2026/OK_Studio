@@ -403,4 +403,30 @@ bool FOKStreetHistoryEveryLineTest::RunTest(const FString& Parameters){
  if(Shown!=Expected.Num())AddError(FString::Printf(TEXT("说了 %d 句，「历史记录」显示 %d"),Expected.Num(),Shown));
  return true;
 }
+
+// 攻略 R2 #29: past the day's fade (talk.rs talk_gain_today) an answer she liked gave +0.2 and the box showed "+0", the
+// same as an answer she had no interest in. A change that is not 0 is never shown as "+0"; 0 stays "+0"; whole points
+// stay whole.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetFavorDeltaNeverHidesTest,
+ "OpenKoikatsu.StreetSocial.FavorDeltaNeverHides",
+ EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStreetFavorDeltaNeverHidesTest::RunTest(const FString& Parameters){
+ OKStreetTestOpenText(); // the fading hint is a text-table message: without the tables it is its id, the number gone
+ struct FCase{float Before,After;const TCHAR* Has;bool Zero;const TCHAR* Why;};
+ const FCase Cases[]={
+  {6.f,6.2f,TEXT("+0.2"),false,TEXT("递减后的 success（+3 只剩 +0.2）")},
+  {6.f,6.f,TEXT("+0"),true,TEXT("no_interested 的 0")},
+  {6.f,9.f,TEXT("+3"),false,TEXT("满额的 success")},
+  {6.4f,9.4f,TEXT("+3"),false,TEXT("带小数的好感上满额的 +3")},
+  {46.f,46.7f,TEXT("+0.7"),false,TEXT("小于一点但会进位的增量")},
+  {20.f,15.f,TEXT("-5"),false,TEXT("扣分")}};
+ for(const auto& C:Cases){
+  const FString Shown=OKStreetFormatFavorDelta(C.Before,C.After);
+  if(!Shown.Contains(C.Has))AddError(FString::Printf(TEXT("%s：%.1f → %.1f 显示「%s」，应含「%s」"),C.Why,C.Before,C.After,*Shown,C.Has));
+  if(!C.Zero&&Shown==TEXT("+0"))AddError(FString::Printf(TEXT("%s：增量不是 0 却显示成「+0」"),C.Why));
+  if(C.Zero&&Shown!=TEXT("+0"))AddError(FString::Printf(TEXT("%s：0 显示成「%s」，看起来像有涨"),C.Why,*Shown));
+  if(FMath::Abs(C.After-C.Before)>=1.f&&Shown.Contains(TEXT(".")))AddError(FString::Printf(TEXT("%s：满额的整数被改成「%s」"),C.Why,*Shown));
+ }
+ return true;
+}
 #endif

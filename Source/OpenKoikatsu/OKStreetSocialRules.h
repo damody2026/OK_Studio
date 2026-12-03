@@ -568,8 +568,20 @@ inline FString OKStreetFormatSignedSocialDelta(float Delta) {
  return Delta > 0.f && !Body.StartsWith(TEXT("+")) ? TEXT("+") + Body : Body;
 }
 
+// A favor change as the box shows it: whole points as before, but a change that is not 0 is never shown as "+0" (攻略 R2
+// #29: past the day's fade, talk.rs talk_gain_today, an answer she liked gave +0.2 and the whole-point rounding showed
+// "+0", the same as one she had no interest in). Under one point: one decimal and why it is small. Exactly 0 stays "+0".
+inline FString OKStreetFormatFavorDelta(float Before, float After) {
+ const float Delta = After - Before;
+ if (!FMath::IsFinite(Delta) || FMath::Abs(Delta) < 0.05f) return TEXT("+0");
+ const int32 Whole = FMath::RoundToInt(After) - FMath::RoundToInt(Before);
+ if (FMath::Abs(Delta) >= 1.f && Whole != 0) return Whole > 0 ? FString::Printf(TEXT("+%d"), Whole) : FString::FromInt(Whole);
+ const FString Shown = Delta > 0.f ? FString::Printf(TEXT("+%.1f"), Delta) : FString::Printf(TEXT("%.1f"), Delta);
+ return Delta > 0.f ? OKMsg(TEXT("ui.rules.favor_delta_fading"), {{TEXT("delta"), *Shown}}) : Shown;
+}
+
 inline FString OKStreetFormatSavedTopicResult(float FavorBefore, float FavorAfter, float LewdBefore, float LewdAfter) {
- return OKMsg(TEXT("ui.rules.saved_social_change"), {{TEXT("favor_before"), FString::FromInt(FMath::RoundToInt(FavorBefore))}, {TEXT("favor_after"), FString::FromInt(FMath::RoundToInt(FavorAfter))}, {TEXT("favor_delta"), *OKStreetFormatSignedSocialDelta(float(FMath::RoundToInt(FavorAfter) - FMath::RoundToInt(FavorBefore)))}, {TEXT("lewd_before"), *OKStreetFormatSocialNumber(LewdBefore)}, {TEXT("lewd_after"), *OKStreetFormatSocialNumber(LewdAfter)}, {TEXT("lewd_delta"), *OKStreetFormatSignedSocialDelta(LewdAfter - LewdBefore)}});
+ return OKMsg(TEXT("ui.rules.saved_social_change"), {{TEXT("favor_before"), FString::FromInt(FMath::RoundToInt(FavorBefore))}, {TEXT("favor_after"), FString::FromInt(FMath::RoundToInt(FavorAfter))}, {TEXT("favor_delta"), *OKStreetFormatFavorDelta(FavorBefore, FavorAfter)}, {TEXT("lewd_before"), *OKStreetFormatSocialNumber(LewdBefore)}, {TEXT("lewd_after"), *OKStreetFormatSocialNumber(LewdAfter)}, {TEXT("lewd_delta"), *OKStreetFormatSignedSocialDelta(LewdAfter - LewdBefore)}});
 }
 
 // Control hints (keys, Esc, topic menu) live behind the bottom-left "?" so the dialogue box keeps only what was said or

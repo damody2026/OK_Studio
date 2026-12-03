@@ -1554,6 +1554,7 @@ her_topic_rain = "Topic she raised: rain. Respond with a topic you hold, or brus
 question_mark = "?"
 rules_dll_load_failed = "Game rules (ok_rules.dll) failed to load. Closing in 5 seconds.\n\n"
 saved_social_change = "Favor {favor_before} → {favor_after} ({favor_delta}), intimacy {lewd_before} → {lewd_after} ({lewd_delta}).\nChoose a topic: 1 Everyday, 2 Romance, 3 Sexual topics, 4 Let her pick, 5 Topic items; Esc to cancel"
+favor_delta_fading = "{delta}, slow: you have talked a lot today"
 saved_social_example = "Favor 74 → 75 (+1), intimacy 1.5 → 1.5 (+0)."
 saved_social_example_topics = "Favor 74 → 75 (+1), intimacy 1.5 → 1.5 (+0).\nChoose a topic: 1 Everyday, 2 Romance, 3 Sexual topics, 4 Let her pick, 5 Topic items; Esc to cancel"
 topic_choice_menu = "Choose a topic: 1 Everyday, 2 Romance, 3 Sexual topics, 4 Let her pick, 5 Topic items\nEsc to cancel"

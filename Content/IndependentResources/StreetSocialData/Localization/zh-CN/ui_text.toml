@@ -1554,6 +1554,7 @@ her_topic_rain = "她提出的话题：雨天。选一个持有话题回应，�
 question_mark = "？"
 rules_dll_load_failed = "游戏规则（ok_rules.dll）加载失败，5 秒后关闭。\n\n"
 saved_social_change = "好感 {favor_before} → {favor_after}（{favor_delta}），亲密 {lewd_before} → {lewd_after}（{lewd_delta}）。\n选择话题：1 日常、2 恋爱、3 性爱话题、4 让她挑话题、5 话题道具；Esc 取消"
+favor_delta_fading = "{delta}，今天聊得多了，好感涨得慢"
 saved_social_example = "好感 74 → 75（+1），亲密 1.5 → 1.5（+0）。"
 saved_social_example_topics = "好感 74 → 75（+1），亲密 1.5 → 1.5（+0）。\n选择话题：1 日常、2 恋爱、3 性爱话题、4 让她挑话题、5 话题道具；Esc 取消"
 topic_choice_menu = "选择话题：1 日常、2 恋爱、3 性爱话题、4 让她挑话题、5 话题道具\nEsc 取消"
