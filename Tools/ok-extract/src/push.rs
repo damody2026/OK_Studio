@@ -823,6 +823,15 @@ pub(crate) fn lookup_entry(
         return None;
     }
     let hit = vanilla.get_slot(category_no, slot, local_slot).cloned();
+    // `get_slot` answers across categories when no row of this category has the id (list.rs: "then the lowest
+    // category"). Such an answer is a **number collision, never the item**, and it is refused here rather than by
+    // each caller: the two accessory callers did filter it, the prefetch pass did not, and a KK card's missing
+    // head-side accessory `cat 123 id 216` came out as the china dress `top id 216` -- eight meshes with blank
+    // textures, on 9 of 12 KK cards (`outfit_gaps::report_cross_category` quotes the whole case).
+    if let Some(e) = hit.as_ref().filter(|e| e.category_no != category_no) {
+        crate::outfit_gaps::report_cross_category(category_no, slot, guid, e.category_no, &e.name);
+        return None;
+    }
     // A GUID named and not installed: what the original does with the id it stored depends on the list row it
     // lands on (`list::id_is_a_vanilla_coincidence`, which quotes the rule). A plain vanilla item of that id is
     // **not** what the card asked for: the original takes the part off (99999999) and the slot falls back to its
