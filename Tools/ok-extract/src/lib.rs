@@ -994,6 +994,10 @@ pub(crate) fn extract_session(
     if !game_root.join("abdata").ok_is_dir() {
         return Err(no_abdata(game_root));
     }
+    // A card of the other game must not be extracted out of this installation, the same refusal the session path
+    // makes (`oklib::refuse_card_of_another_game`). This path is the reader's fallback when a session open fails,
+    // so without it the session's refusal came back as 「已載入3D」 with the wrong character drawn.
+    if let Some(card) = card_path { crate::oklib::refuse_card_of_another_game(game_root, card)?; }
     // Reject an invalid or missing card before touching an existing export.
     // Otherwise a mistyped path silently becomes the default character and
     // may also erase the previous card's OBJ/PNG files.

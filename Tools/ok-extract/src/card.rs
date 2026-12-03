@@ -104,7 +104,8 @@ pub struct CardInfo {
     pub status_coordinate: i32,
     /// ChaFileStatus.shoesType: 0 indoor (slot 7), 1 outdoor (slot 8). Both slots are category 112 and only one
     /// is ever drawn (`ChaControl:1575`), so this decides which. The default is **the card's game's**: 0 for
-    /// Koikatsu 1, 1 for Sunshine (see `parse_card_bytes_mode_cached`).
+    /// Koikatsu 1, 1 for Sunshine. A KK card's Status block is never read (that game does not read it either,
+    /// see the `"Status"` arm of `parse_card_bytes_mode_cached`), so for a KK card this stays 0.
     pub status_shoes_type: u8,
     /// ChaFileStatus.clothesState: per clothes part, 0 on, 1 half, 2/3 off (empty: not saved).
     pub status_clothes: Vec<u8>,
@@ -2323,9 +2324,11 @@ pub fn worn_shoes_type(card: &CardInfo) -> u8 {
 #[test]
 fn a_kk_card_wears_the_shoe_slot_it_saved_and_a_sunshine_card_always_the_outer_one() {
     let card = |marker: &str, saved: u8| CardInfo { marker: marker.to_string(), status_shoes_type: saved, ..CardInfo::default() };
-    // KK keeps what the card saved, and an unsaved one is `shoes_type_default` = 0 (the indoor slot).
+    // A KK card's field is `shoes_type_default` = 0 (the indoor slot), since the parse does not read that game's
+    // Status block at all -- 1 can only arrive from `OK_SHOES_TYPE` or from a caller setting the field itself,
+    // and the field is still what decides, so both values are pinned here.
     assert_eq!(worn_shoes_type(&card("【KoiKatuChara】", 0)), 0);
-    assert_eq!(worn_shoes_type(&card("【KoiKatuChara】", 1)), 1, "a KK card that really saved 1 wears the outer slot");
+    assert_eq!(worn_shoes_type(&card("【KoiKatuChara】", 1)), 1, "the field is what decides, whoever set it");
     // Sunshine's load forces 1, so every Sunshine card must stay on the outer slot whatever it stored. This is the
     // counter-test for the KK fix: getting it wrong moves the shoe of every KKS card.
     for saved in [0u8, 1] {
@@ -2416,6 +2419,7 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
     // shoe id out of the one list both slots share: card 08's 上履き id 2 came out as ハイカットスニーカー
     // id 22, and card 12 got no shoe at all (B 線 2026-12-04).
     let shoes_type_default = shoes_type_default(&marker);
+    let card_is_koikatsu_1 = marker.trim() == "【KoiKatuChara】";
     let mut info = CardInfo {
         source_digest,
         marker,
@@ -2589,6 +2593,20 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
                 if let Some(pitch) = map_get(&val, "voicePitch").or_else(|| map_get(&val, "voiceRate")) {
                     info.voice_pitch = as_f32(pitch);
                 }
+            }
+            // **Koikatsu 1 never reads a card's Status block.** Every `LoadCharaFile` overload defaults
+            // `noLoadStatus = true` (kk_decomp `ChaFileControl.cs:478/486/492`, `ChaFile.cs:143/155/161`, and
+            // `ChaFile.cs:255` only reads the block when it is false), and the whole decompiled game has exactly
+            // one call site passing false: `Studio/OICharInfo.cs:251`, which reads a character out of a saved
+            // **Studio scene**, not out of a card. So in KK the block is written and never read: the character
+            // always starts from `ChaFileStatus.MemberInit()` (`ChaFileStatus.cs:106` -- shoesType 0, clothesState
+            // all worn, every accessory shown), which is what KK CharaStudio shows when the card is added and the
+            // only original picture there is to compare against. Reading it would make us draw something no entry
+            // point of that game produces (card 12 stored shoesType 1, the game draws its indoor shoe id 201).
+            // Sunshine is different and keeps this branch: it reads the block and then forces its own values
+            // (kks_decomp `ChaFileStatus.cs:231`). `OK_SHOES_TYPE` still overrides the shoe slot either way.
+            "Status" if card_is_koikatsu_1 => {
+                if std::env::var("OK_DIAG").is_ok() { eprintln!("ok-extract: KK card: Status block skipped, as the game does"); }
             }
             "Status" => {
                 info.nip_stand_rate = map_get(&val, "nipStandRate")

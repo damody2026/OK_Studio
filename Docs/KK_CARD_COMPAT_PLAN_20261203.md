@@ -372,6 +372,51 @@ id 0 那一列、畫出它是什麼，「なし」是那一列自己 `p_dummy`�
 單元測試 `modsindex::the_refusal_budget_is_per_card_and_says_how_many_it_swallowed`
 （含反例：沒超過額度的卡不准印那行）。**額度用完要說出來，不能安靜地變成「沒有了」。**
 
+
+## 一之七、KK 卡的 Status 區塊：那個遊戲自己不讀，所以我們也不讀（A 線 2026-12-04）
+
+**grep 的結果（協調者指定的判法）**：`kk_decomp` 裡 `LoadCharaFile(` 的每一個 overload 都是
+`noLoadStatus = true`（`ChaFileControl.cs:478`／`486`／`492`，底下的 `ChaFile.cs:143`／`155`／`161`），
+而 `ChaFile.cs:255` 只有 `!noLoadStatus` 才去讀 `ChaFileStatus.BlockName` 那個區塊。整個反編譯的遊戲裡
+**只有一個呼叫點傳 false**：`Studio/OICharInfo.cs:251`
+（`charFile.LoadCharaFile(_reader, noLoadPng: true, noLoadStatus: false)`）——那是從**存好的 Studio
+場景**位元流裡讀角色，不是從卡片讀。
+
+→ **在 KK，人物卡的 Status 區塊是寫了不讀的死資料。** 照它畫等於自己發明一個那個遊戲任何入口都不會
+產生的畫面，沒有人能驗。所以 KK 卡的 Status 區塊整個不讀（`parse_card_bytes_mode_cached` 的
+`"Status" if card_is_koikatsu_1` 分支），每個 status 欄位停在「區塊不存在」的值，那正好就是
+`ChaFileStatus.MemberInit()`（`ChaFileStatus.cs:106`：`shoesType` 0、`clothesState` 全 0＝全部穿著、
+`showAccessory` 全 true、眼睛／嘴型 ptn 0、`tearsLv` 0、`siruLv` 全 0），也就是 **KK CharaStudio 加
+這張卡時使用者看到的樣子**，而那是我們唯一拿得到的原作對照（Studio 加角色走
+`AddObjectFemale.cs:48`／`AddObjectMale.cs:15`，同樣沒傳 `noLoadStatus`）。
+
+這不只鞋：**鞋槽、衣服穿脫、配件顯示、眼睛那些全是同一個問題**，所以一起照 Init。
+`OK_SHOES_TYPE` 留著當逃生口（要驗「照卡存的值」長什麼樣時用它）。
+
+**Sunshine 不變**：它會讀那個區塊，讀完再把 `shoesType` 強制回 1（kks_decomp
+`ChaFileStatus.cs:231`），所以 KKS 卡照舊讀、照舊外槽。
+
+### 這一刀的影響（量出來的）
+
+| 卡 | 改前 | 改後 | 原作（Studio） |
+|---|---|---|---|
+| 12 號 | `shoes slot 1`（卡存 1 → 外槽 → 外鞋是沒安裝的 mod → なし → 沒鞋） | `shoes slot 0` → 內鞋 **id 201** | 內鞋 id 201 ✔ |
+| 07 號 | `shoes slot 0` → 內鞋 id 2 上履き | 不變 | 內鞋 id 2 ✔ |
+| 08 號 | `shoes slot 0` → 內槽 id 0＝なし → 沒鞋 | 不變 | 沒鞋 ✔ |
+
+（12 張與 11 張 KKS 的逐項數字見下方「量測」一段。）
+
+### 連帶修掉：靜態備援繞過了路由閘
+
+讀卡器在 session 開卡失敗時會退到舊的 CLI 靜態抽取（`OKGalleryWidget.cpp:2569–2578`
+`FinishPreparedPreview` → `OKExtractCard`），那條路沒經過 `open_original_card` 的 marker 判斷，
+於是**路由的明確失敗被翻成「已載入3D」並畫出錯的角色**（B 線 2026-12-04，使用者的預設遊戲目錄
+`D:/KoikatuSunshinezz` 開 c01／c12）。Rust 這一半：`oklib::refuse_card_of_another_game` 掛在
+`extract_session` 入口，所以 `ok_extract_card_outfit`／`OKExtractCard` 與 CLI 共用同一條判斷。
+安裝的遊戲看 exe（`Koikatu.exe`／`KoikatsuSunshine.exe`），**判不出來就不聲稱**（`X:/NoGame`、
+只有一個叫 `mods` 的資料夾、庫代替安裝都回 None——當成 KKS 會擋掉 zipmod 放卡片旁邊那個模式）。
+兩半互為保險：UE 那半由 B 線修（這類失敗不走靜態備援、原因顯示給使用者、`ok=0`、不畫角色）。
+
 ## 二、怎麼切成兩條線
 
 兩條都會動共用程式碼，所以**檔案所有權分清**：

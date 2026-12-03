@@ -2087,6 +2087,88 @@ pub fn configured_library() -> Option<PathBuf> {
     std::env::var_os("OK_BASE_LIBRARY").map(PathBuf::from).filter(|l| l.join("oklib.json").is_file())
 }
 
+/// Which game an installation is: `"kk"` (its `Koikatu.exe`), `"kks"` (its `KoikatsuSunshine.exe`), or **None**
+/// when it cannot be told -- a bare folder of zipmods named `mods`, a deliberately absent game (`X:/NoGame`), or a
+/// base library standing in for one. None means "do not claim", not "Sunshine": claiming would refuse the
+/// zipmods-beside-the-card mode, which has no installation at all.
+pub fn installation_game(game: &Path) -> Option<&'static str> {
+    if game.as_os_str().is_empty() { return None; }
+    if game.join("KoikatsuSunshine.exe").is_file() { return Some("kks"); }
+    if game.join("Koikatu.exe").is_file() { return Some("kk"); }
+    None
+}
+
+/// Refuses a card that is not this installation's game, with the reason the reader shows. The two games' id lists
+/// are different lists, so extracting a Koikatsu 1 card out of a Sunshine installation draws other items with the
+/// same numbers -- `open_original_card` refuses it for the session path, and this is the same refusal for the
+/// **static extraction** path (`extract_session`, which `OKExtractCard` calls). Both are needed: the reader falls
+/// back to the static path when a session open fails, so the session refusal came out as 「已載入3D」 with a KK
+/// card drawn out of Sunshine data (B 線 2026-12-04, `OKGalleryWidget.cpp` `FinishPreparedPreview`).
+pub fn refuse_card_of_another_game(game: &Path, card: &Path) -> Result<(), String> {
+    let Some(installed) = installation_game(game) else { return Ok(()) };
+    let Ok(bytes) = std::fs::read(card) else { return Ok(()) };
+    // Only a character card says which game it is; anything else is not this check's business.
+    let Some(marker) = crate::card::card_marker(&bytes) else { return Ok(()) };
+    let card_game = if marker.trim() == "【KoiKatuChara】" { "kk" } else { "kks" };
+    if card_game == installed { return Ok(()); }
+    let name = |g: &str| if g == "kk" { "Koikatsu 1" } else { "Koikatsu Sunshine" };
+    Err(format!("{} is a {} card and {} is a {} installation. The two games' id lists are different lists, so \
+        opening it from there would draw other items that happen to have the same numbers. Point 設定 › 遊戲目錄 \
+        at a {} installation.", card.display(), name(card_game), game.display(), name(installed), name(card_game)))
+}
+
+#[cfg(test)]
+mod foreign_card_tests {
+    use super::*;
+    fn install(dir: &Path, exe: &str) { std::fs::create_dir_all(dir).unwrap(); std::fs::write(dir.join(exe), b"x").unwrap(); }
+    fn card(dir: &Path, name: &str, marker: &str) -> PathBuf {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        bytes.extend_from_slice(&0u32.to_be_bytes());
+        bytes.extend_from_slice(b"IEND");
+        bytes.extend_from_slice(&0u32.to_be_bytes());
+        bytes.extend_from_slice(&100i32.to_le_bytes());
+        bytes.push(marker.len() as u8);
+        bytes.extend_from_slice(marker.as_bytes());
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn the_static_extraction_refuses_the_other_games_card_and_nothing_else() {
+        let root = std::env::temp_dir().join(format!("oklib_foreign_{}_{}", std::process::id(), line!()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (kk, kks, nogame) = (root.join("kk"), root.join("kks"), root.join("mods"));
+        install(&kk, "Koikatu.exe");
+        install(&kks, "KoikatsuSunshine.exe");
+        std::fs::create_dir_all(&nogame).unwrap();
+        assert_eq!(installation_game(&kk), Some("kk"));
+        assert_eq!(installation_game(&kks), Some("kks"));
+        // Undeterminable stays undeterminable: a bare zipmod folder, a missing game, an empty path.
+        assert_eq!(installation_game(&nogame), None);
+        assert_eq!(installation_game(&root.join("not-here")), None);
+        assert_eq!(installation_game(Path::new("")), None);
+
+        let kk_card = card(&root, "kk.png", "【KoiKatuChara】");
+        let kks_card = card(&root, "kks.png", "【KoiKatuCharaSun】");
+        // The combination B 線 photographed: the user's own default game directory with a KK card.
+        let refused = refuse_card_of_another_game(&kks, &kk_card).expect_err("a KK card must be refused there");
+        assert!(refused.contains("Koikatsu 1") && refused.contains("遊戲目錄"), "{refused}");
+        assert!(refuse_card_of_another_game(&kk, &kks_card).is_err(), "and the other way round");
+        // The counter-cases, so the guard is not simply "refuse": each game's own card, and every case where the
+        // installation or the file says nothing (the zipmods-beside-the-card mode has no installation at all).
+        refuse_card_of_another_game(&kk, &kk_card).expect("a KK installation must open its own card");
+        refuse_card_of_another_game(&kks, &kks_card).expect("a Sunshine installation must open its own card");
+        refuse_card_of_another_game(&nogame, &kk_card).expect("no installation to compare against");
+        refuse_card_of_another_game(&kks, &root.join("missing.png")).expect("a path that is not there is not this check's business");
+        let not_a_card = root.join("plain.txt");
+        std::fs::write(&not_a_card, b"not a png").unwrap();
+        refuse_card_of_another_game(&kks, &not_a_card).expect("not a character card");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
 /// Which game a library's vanilla data was converted from: `"kk"` (Koikatsu 1) or `"kks"` (Sunshine), as
 /// `oklib.json`'s `game`. `convert` writes it; a library built before it existed has no field, so the answer is
 /// None -- **undeterminable, never a guess**. A library's own version number does not say which game it holds.
