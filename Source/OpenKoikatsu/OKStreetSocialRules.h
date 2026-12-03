@@ -329,8 +329,16 @@ struct FOKStreetCompany {
  FOKStreetEstate Estate; // property, hired people, mortgages, ledger (OKStreetSocialProperty.h)
 };
 
+// The topic questions he has been through today, with any heroine (OKStreetHeAnsweredRecord below): one list, his, with
+// its day. In the save: a load the same day brings it back (攻略 R2 #10, cut 13: kept only in the scene, a save and load
+// emptied it, and another girl asked him again what he had answered before the save).
+struct FOKStreetHeAnswered { int32 Day = INDEX_NONE; TArray<FString> Branches; };
+using FOKStreetHeAnsweredMap = TMap<FString, FOKStreetHeAnswered>;
+
 struct FOKStreetStore {
  int32 Schema = OKStreetSocialSchema;
+ // His answered topics today (see FOKStreetHeAnswered); an old save without them: none answered yet.
+ FOKStreetHeAnsweredMap HeAnswered;
  TArray<FOKStreetHeroCompany> HeroCompanies; // heroines' own companies (OKStreetSocialProperty.h)
  bool TalkBudgetIsKks = false;
  bool FavorCapIsKksStepUp = false;
@@ -1294,8 +1302,7 @@ inline FOKStreetSaidLast& OKStreetSaidBy(FOKStreetSaidLastMap& Said, const FStri
 // heroine), what he has answered is his, and another girl asking him the same thing again is the repeat (攻略 R2 #10,
 // cut 12: 三月七 asked k14, and the next round 安可 asked him k14 again, her own cooling knowing nothing of it).
 // `Who` is taken and not used as a key on purpose: it is the one place where someone would make it per heroine.
-struct FOKStreetHeAnswered { int32 Day = INDEX_NONE; TArray<FString> Branches; };
-using FOKStreetHeAnsweredMap = TMap<FString, FOKStreetHeAnswered>;
+// Kept in the save (FOKStreetStore::HeAnswered, cut 13).
 inline const FString& OKStreetHeAnsweredKey(const FString& Who) { static const FString Him = TEXT("him"); return Him; }
 inline void OKStreetHeAnsweredRecord(FOKStreetHeAnsweredMap& He, const FString& Who, int32 Day, const FString& Branch) {
  FOKStreetHeAnswered& H = He.FindOrAdd(OKStreetHeAnsweredKey(Who));
@@ -1391,6 +1398,10 @@ inline FString OKStreetWriteSave(const FOKStreetStore& Store) {
  {TArray<TSharedPtr<FJsonValue>> ApptRows;for(const auto& A:Store.Appointments){auto O=MakeShared<FJsonObject>();O->SetNumberField(TEXT("id"),A.Id);O->SetStringField(TEXT("kind"),A.Kind);O->SetStringField(TEXT("heroine"),A.Heroine);O->SetStringField(TEXT("place"),A.Place);O->SetStringField(TEXT("label"),A.Label);O->SetNumberField(TEXT("start"),double(A.Start));O->SetNumberField(TEXT("grace"),A.Grace);if(A.Minutes>0)O->SetNumberField(TEXT("minutes"),A.Minutes);O->SetStringField(TEXT("status"),A.Status);if(!A.Payer.IsEmpty())O->SetStringField(TEXT("payer"),A.Payer);if(A.WorkedFrom>=0)O->SetNumberField(TEXT("worked_from"),double(A.WorkedFrom));if(A.ComingAt>=0)O->SetNumberField(TEXT("coming_at"),double(A.ComingAt));ApptRows.Add(MakeShared<FJsonValueObject>(O));}
   Root->SetArrayField(TEXT("appointments"),ApptRows);Root->SetNumberField(TEXT("next_appointment"),Store.NextAppointment);
   auto Black=MakeShared<FJsonObject>();TArray<FString> Keys;Store.Blacklist.GetKeys(Keys);Keys.Sort();for(const FString& K:Keys)Black->SetNumberField(K,Store.Blacklist[K]);Root->SetObjectField(TEXT("blacklist"),Black);}
+ // His answered topics today, with their day (cut 13): {"him": {"day": N, "branches": [...]}}.
+ {auto He=MakeShared<FJsonObject>();TArray<FString> Keys;Store.HeAnswered.GetKeys(Keys);Keys.Sort();
+  for(const FString& K:Keys){const FOKStreetHeAnswered& H=Store.HeAnswered[K];auto O=MakeShared<FJsonObject>();O->SetNumberField(TEXT("day"),H.Day);OKStreetWriteStringArray(O,TEXT("branches"),H.Branches);He->SetObjectField(K,O);}
+  Root->SetObjectField(TEXT("he_answered"),He);}
  {auto Bonds=MakeShared<FJsonObject>();TArray<FString> Keys;Store.BondHeat.GetKeys(Keys);Keys.Sort();for(const FString& K:Keys)Bonds->SetNumberField(K,Store.BondHeat[K]);Root->SetObjectField(TEXT("bonds"),Bonds);
   TArray<TSharedPtr<FJsonValue>> RumorRows;for(const auto& R:Store.Rumors){auto O=MakeShared<FJsonObject>();O->SetNumberField(TEXT("id"),R.Id);O->SetStringField(TEXT("text"),R.Text);O->SetStringField(TEXT("about"),R.About);O->SetStringField(TEXT("kind"),R.Kind);O->SetNumberField(TEXT("heat"),R.Heat);O->SetNumberField(TEXT("confidence"),R.Confidence);O->SetNumberField(TEXT("day"),R.Day);if(R.Minute>=0)O->SetNumberField(TEXT("minute"),R.Minute);OKStreetWriteStringArray(O,TEXT("known_by"),R.KnownBy);if(R.Heard.Num()){auto H=MakeShared<FJsonObject>();for(const auto& P:R.Heard)H->SetNumberField(P.Key,P.Value);O->SetObjectField(TEXT("heard"),H);}RumorRows.Add(MakeShared<FJsonValueObject>(O));}
   Root->SetArrayField(TEXT("rumors"),RumorRows);Root->SetNumberField(TEXT("next_rumor"),Store.NextRumor);}
@@ -1483,6 +1494,12 @@ inline EOKStreetLoad OKStreetParseSave(const FString& Json, FOKStreetStore& Stor
  if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Root) || !Root) { Error = TEXT("save_json_invalid"); return EOKStreetLoad::Invalid; }
  double Schema = 0.0;
  if (!Root->TryGetNumberField(TEXT("schema"), Schema) || int32(Schema) < OKStreetSocialOldestSchema || int32(Schema) > OKStreetSocialSchema) { Error = TEXT("save_schema_unsupported"); return EOKStreetLoad::Invalid; }
+ // His answered topics today (cut 13). An old save has none: nothing answered yet, so every topic is still there to ask.
+ {const TSharedPtr<FJsonObject>* He=nullptr;
+  if(Root->TryGetObjectField(TEXT("he_answered"),He))for(const auto& P:(*He)->Values){const auto O=P.Value.IsValid()?P.Value->AsObject():nullptr;if(!O)continue;
+   FOKStreetHeAnswered H;double Day=0;if(!O->TryGetNumberField(TEXT("day"),Day))continue;H.Day=int32(Day);
+   const TArray<TSharedPtr<FJsonValue>>* Items=nullptr;if(O->TryGetArrayField(TEXT("branches"),Items))for(const auto& I:*Items){FString B;if(I.IsValid()&&I->TryGetString(B)&&!B.IsEmpty())H.Branches.AddUnique(B);}
+   Store.HeAnswered.Add(FString(*P.Key),MoveTemp(H));}}
  {const TArray<TSharedPtr<FJsonValue>>* ApptRows=nullptr;
   if(Root->TryGetArrayField(TEXT("appointments"),ApptRows))for(const auto& R:*ApptRows){const auto O=R.IsValid()?R->AsObject():nullptr;if(!O)continue;FOKStreetAppointment A;double V=0;
    if(O->TryGetNumberField(TEXT("id"),V))A.Id=int32(V);O->TryGetStringField(TEXT("kind"),A.Kind);O->TryGetStringField(TEXT("heroine"),A.Heroine);O->TryGetStringField(TEXT("place"),A.Place);O->TryGetStringField(TEXT("label"),A.Label);

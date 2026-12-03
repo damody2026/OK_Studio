@@ -688,7 +688,6 @@ FString VoicePickDescription,VoicePickNotice,TtsVoiceInstruct;int32 VoicePickTar
  int32 PlayerPromptsShown=0;
  FString Message=OKT(TEXT("ui.scene.loading_controls_hint"));
  FOKStreetSaidLastMap SaidLast; // what each heroine said last, by her stable id (OKStreetSocialRules.h)
- FOKStreetHeAnsweredMap HeAnswered; // the topic questions he has been through today, with any of them (one list, his)
  int32 Target=INDEX_NONE,Node=INDEX_NONE,Voice=0,TestStep=0,CompletedLines=0,Greetings=0,Farewells=0,TestNpc=1;
  FString ActiveCategory;
  FString ActiveGesture=TEXT("talk_gesture_00.okanim");
@@ -1165,8 +1164,8 @@ void AOKStreetSocialScene::Topic(const FString& Category){
  // Her own last line and question only: another girl's are none of her choice (攻略 R2 #10, cut 11).
  Request->SetStringField(TEXT("category"),Category);OKStreetPutSaidLast(*Request,S.SaidLast,Her);Request->SetNumberField(TEXT("seed"),S.Random.RandRange(0,MAX_int32-1));
  // ...and the questions he has already been through today, with any of them (cut 12).
- OKStreetPutHeAnswered(*Request,S.HeAnswered,Her,S.Store.CalendarDay);
- {const FOKStreetSaidLast Hers=OKStreetSaidLastOf(S.SaidLast,Her);const TArray<FString> His=OKStreetHeAnsweredOn(S.HeAnswered,Her,S.Store.CalendarDay);
+ OKStreetPutHeAnswered(*Request,S.Store.HeAnswered,Her,S.Store.CalendarDay);
+ {const FOKStreetSaidLast Hers=OKStreetSaidLastOf(S.SaidLast,Her);const TArray<FString> His=OKStreetHeAnsweredOn(S.Store.HeAnswered,Her,S.Store.CalendarDay);
   UE_LOG(LogTemp,Display,TEXT("Street topic request: actor=%d category=%s her previous_node=%s last_branch=%s; he answered today: %s"),S.Target,*Category,Hers.Node.IsEmpty()?TEXT("-"):*Hers.Node,Hers.Branch.IsEmpty()?TEXT("-"):*Hers.Branch,His.IsEmpty()?TEXT("-"):*FString::Join(His,TEXT(",")));}
  // How likely the topic lands is hers (talk.toml): her traits and interest categories go with it.
  if(const auto P=ProfileOf(S.Target))Request->SetObjectField(TEXT("profile"),P.ToSharedRef());
@@ -1177,7 +1176,7 @@ void AOKStreetSocialScene::Topic(const FString& Category){
  const int32* Node=S.Catalogue.ById.Find(NodeId);if(!Node){S.Message=OKT(TEXT("ui.scene.line_not_found"))+NodeId;RefreshUI();return;}
  FString Branch;
  if(Answer->TryGetStringField(TEXT("branch"),Branch)){
-  S.PendingEffect=OKRulesReadEffect(*Answer->GetObjectField(TEXT("effect")));S.BranchLine=true;OKStreetSaidBy(S.SaidLast,Her).Branch=Branch;OKStreetHeAnsweredRecord(S.HeAnswered,Her,S.Store.CalendarDay,Branch);Answer->TryGetStringField(TEXT("mood"),S.TopicMood);{double C=-1;Answer->TryGetNumberField(TEXT("topic_category"),C);S.TopicMoodCategory=int32(C);}
+  S.PendingEffect=OKRulesReadEffect(*Answer->GetObjectField(TEXT("effect")));S.BranchLine=true;OKStreetSaidBy(S.SaidLast,Her).Branch=Branch;Answer->TryGetStringField(TEXT("mood"),S.TopicMood);{double C=-1;Answer->TryGetNumberField(TEXT("topic_category"),C);S.TopicMoodCategory=int32(C);}
   UE_LOG(LogTemp,Display,TEXT("Street branch decision: branch=%s node=%s role=%s roll=%d reason=%s new_round=%d"),*Branch,*NodeId,*Answer->GetStringField(TEXT("role")),int32(Answer->GetNumberField(TEXT("roll"))),*Answer->GetStringField(TEXT("reason")),Answer->GetBoolField(TEXT("new_round"))?1:0);
   QueueNode(*Node,Category,Branch);return;
  }
@@ -1396,6 +1395,8 @@ void AOKStreetSocialScene::FinishLine(){
  {auto Drop=OKRulesRequest(TEXT("topic_drop"));Drop->SetStringField(TEXT("node"),Line.Id);Drop->SetNumberField(TEXT("count"),PreviousCommands+1);Drop->SetNumberField(TEXT("roll"),S.Random.RandRange(0,99));
   auto Stock=MakeShared<FJsonObject>();for(const auto& P:Candidate.TopicStock)Stock->SetNumberField(FString::FromInt(P.Key),P.Value);Drop->SetObjectField(TEXT("stock"),Stock);
   if(const TSharedPtr<FJsonObject> Out=OKRulesEval(S,Drop)){DropTopic=int32(Out->GetNumberField(TEXT("topic")));Dropped=Result.Applied&&Out->GetBoolField(TEXT("dropped"));if(Dropped)++Candidate.TopicStock.FindOrAdd(DropTopic);}}
+ // He has now been through her topic question: his list, saved with this line (cut 12/13).
+ if(Result.Applied&&S.BranchLine){const FString Asked=OKStreetSaidLastOf(S.SaidLast,Stable).Branch;if(!Asked.IsEmpty())OKStreetHeAnsweredRecord(Candidate.HeAnswered,Stable,Candidate.CalendarDay,Asked);}
  FString Error;
  if(!Result.Applied||!OKStreetAtomicSave(S.Manifest.SavePath,OKStreetWriteSave(Candidate),Error)){S.Errors.Add(TEXT("Dialogue save failed: ")+Result.Reason+Error);S.Message=OKT(TEXT("ui.scene.dialog_saved_failed"))+Error;}
  else{
