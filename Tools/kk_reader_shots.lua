@@ -116,7 +116,9 @@ local function main()
     while busy and ok.time.time() < t0 + 180 do ok.time.sleep(2); busy = screen_busy() end
     if first then print(("  waited %.0f s for: %s"):format(ok.time.time() - t0, first)) end
     if busy then return false, "still busy after 180 s: " .. busy end
-    for try = 1, 3 do
+    -- 5 tries, waiting 1..4 s between them: 3 tries 1 s apart left whole cells as noshot (2026-12-04: c01 default B,
+    -- c09 OK_ME_NORMAL_SRGB=1), every rejected frame the same known cause (the UI still drawn in a ui=false shot).
+    for try = 1, 5 do
       local t = call("ui_screenshot", { ui = false })
       local png = t:match("([A-Za-z]:/[^\"%s]+%.png)")
       if png then
@@ -134,7 +136,7 @@ local function main()
         path.copy(png, rejected)
         print(("  rejected %d: %s -> %s"):format(try, why, rejected))
       end
-      ok.time.sleep(1)
+      ok.time.sleep(try)
     end
     return false, why
   end
