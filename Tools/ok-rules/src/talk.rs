@@ -1104,6 +1104,11 @@ pub(crate) fn refusal_gains_nothing(category: &str, stage: &str, refusal: bool, 
     }
 }
 
+/// Whether this talk category may be offered at her stage: sex talk (intimacy) only to a lover (cut 16).
+pub(crate) fn intimacy_allowed(category: &str, stage: &str) -> bool {
+    category != "intimacy" || stage == "lover"
+}
+
 /// A branch's outcome: by her preference axes, by weights, or by talk temper.
 pub fn resolve_branch(data: &TalkData, r: &Relation, who: &Who, b: &Branch, roll: i32) -> Decision {
     let mut d = Decision { topic: -1, ..Decision::default() };
@@ -1230,6 +1235,12 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
         }
         Some(json!({"message": crate::tr::m("talk.reply_unplayable", &[("reason", crate::tr::a(&d.reason))])}))
     };
+    // Sex talk only once she is his lover (攻略 R2 #3, cut 16): 三月七, a stranger at favor 9, answered 「想了解各种各样的做爱
+    // 知识」 and her lewdness rose 5. Her favor is not enough: a friend at her cap is still not someone who talks about
+    // that. Neither her lines nor her topic questions of the category are offered before.
+    if !intimacy_allowed(category, &rel.stage) {
+        return Ok(json!({"message": crate::tr::t("talk.intimacy_not_lover"), "stage_gate": rel.stage}));
+    }
     if talk {
         if who.talk_limit && rel.talks_remaining < talk_cost(category) {
             return Ok(json!({"message": crate::tr::t("talk.talks_used_today")}));
