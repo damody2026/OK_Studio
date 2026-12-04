@@ -5359,8 +5359,25 @@ mod tests {
         shape_face: Vec<f32>,
         abm: Vec<crate::abmx::AbmBone>,
     ) -> Option<crate::session::OkSession> {
+        make_shaped_test_session_for_sex(1, shape_body, shape_face, abm)
+    }
+
+    /// `make_shaped_test_session` with the sex chosen, so a control can run the same shape value on
+    /// the male rest. `None` means the template (or, for sex 0, the male rest) is missing -- and a
+    /// caller that asks for the male rest and does not get one must say so loudly rather than skip,
+    /// or "the male arm did not run" reads exactly like "the male arm passed" (2026-12-04).
+    fn make_shaped_test_session_for_sex(
+        sex: u8,
+        shape_body: Vec<f32>,
+        shape_face: Vec<f32>,
+        abm: Vec<crate::abmx::AbmBone>,
+    ) -> Option<crate::session::OkSession> {
         let tpl = mmdd_shape_template()?;
-        let body_rest = Some(tpl.female_body_rest.clone());
+        let body_rest = Some(if sex == 0 {
+            tpl.male_body_rest.clone()?
+        } else {
+            tpl.female_body_rest.clone()
+        });
         let head_rest = tpl.head_rest.clone();
         let mut sess = crate::session::OkSession {
             pair_third: None,
@@ -5414,7 +5431,7 @@ mod tests {
             studio_ik_weights: Vec::new(),
             studio_ik_arm_pull_saved: None,
             correct: tpl.correct.clone(),
-            sex: 1,
+            sex: sex.into(),
             type_bone: 0,
             nip_stand_rate: 0.5,
             pushup: None,
@@ -5452,6 +5469,88 @@ mod tests {
         };
         sess.apply_shape(&shape_body, &shape_face);
         Some(sess)
+    }
+
+    /// The injectivity control for "our hips-to-head matches the reference value for value".
+    ///
+    /// B line read c12's hips-to-head on both sides and got 38.0843011 cm against the reference's
+    /// 38.084304 -- within 1e-5 cm -- and that is the leg that carries "KK did not force
+    /// `shapeValueBody[0]` to 0.6 for this male card, it used the card's 1.15". The leg is only
+    /// worth anything if our side would have answered **differently** at 0.6: a pipeline that drops
+    /// shape index 0 altogether would produce exactly the same agreement, and a match that cannot
+    /// disagree measures nothing. (2026-12-04. Its first calibration point was worse than useless:
+    /// c11's `shapeBody0 = 0.60` against c12's, while the forcing it was probing is itself
+    /// `if (sex == 0)` and c11 is `sex = 1` -- a calibration point on the other side of the gate.)
+    ///
+    /// Both sexes run, because the leg being protected is about a **male** card. The two arms turn
+    /// out to agree to seven digits, and that is only a reading because the arms are proved to be
+    /// different runs: the bone counts differ (597 female, 600 male), so the male arm really loaded
+    /// `p_cm_body_00`'s rest. Without that count, "the male body behaves the same" and "the sex
+    /// switch is a no-op" look identical. The agreement itself is expected, not surprising: the body
+    /// shape keys are **one** set, `cf_anmShapeBody` out of `chara/oo_base.unity3d`
+    /// (`mmdd_shape_template`), which both rests consume -- there is no per-sex key set to be
+    /// missing, so "does the male body ship that key" is answered by reading, not assumed.
+    ///
+    /// The ratio is a second, separate claim: the reference's own `cf_n_height.local_scale` over
+    /// c01/c11/c12 (0.3 -> 0.888, 0.6 -> 0.936, 1.15 -> 1.02399993) fits `0.84 + 0.16 * v` to six
+    /// digits, and that fit spans two female cards and one male one, so the mapping is the original's
+    /// and is not per-sex. `(0.84 + 0.16 * 1.15) / (0.84 + 0.16 * 0.6)` is 1.0940171.
+    #[test]
+    #[ignore = "needs the base library's shape template (OK_BASE_LIBRARY, or an installed base_v1)"]
+    fn body_shape_index_zero_moves_hips_to_head() {
+        // (hips-to-head, bone count) -- the count is this control's own activity proof.
+        let hips_to_head = |sex: u8, v: f32| -> Option<(f32, usize)> {
+            let mut body = vec![0.5f32; 44];
+            body[0] = v;
+            let sess = make_shaped_test_session_for_sex(sex, body, vec![0.5; 52], Vec::new())?;
+            let skel = sess.body_shaped.as_ref().expect("shaped body");
+            let at = |n: &str| {
+                let m = skel.world_tf(n).unwrap_or_else(|| panic!("bone {n} missing"));
+                [m[0][3], m[1][3], m[2][3]]
+            };
+            let (a, b) = (at("cf_j_hips"), at("cf_j_head"));
+            let d = ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+            Some((d, skel.tfs.len()))
+        };
+        // 0.6 is the value KK forces for a male with exType 0; 1.15 is c12's own card value.
+        let expected_ratio = (0.84 + 0.16 * 1.15) / (0.84 + 0.16 * 0.6);
+        let mut bones = Vec::new();
+        for sex in [1u8, 0u8] {
+            let Some((forced, n_forced)) = hips_to_head(sex, 0.6) else {
+                if sex == 1 {
+                    eprintln!("ok-extract: no shape template; set OK_BASE_LIBRARY");
+                    return;
+                }
+                panic!(
+                    "the male arm could not run: the base library has no male body rest. That is \
+                     not a pass -- the leg this controls is about a male card."
+                );
+            };
+            let (card, n_card) = hips_to_head(sex, 1.15).expect("same template, second value");
+            assert_eq!(n_forced, n_card, "sex={sex}: one body, two slider values");
+            let ratio = card / forced;
+            eprintln!(
+                "ok-extract: hips_to_head sex={sex} bones={n_forced} shapeBody0=0.60 -> {forced:.7} \
+                 1.15 -> {card:.7} ratio={ratio:.7} (expected {expected_ratio:.7})"
+            );
+            assert!(
+                (card - forced).abs() > 1e-4,
+                "sex={sex}: the two values must give different hips-to-head, else \"both sides \
+                 agree\" is vacuous: 0.6 -> {forced}, 1.15 -> {card}"
+            );
+            assert!(
+                (ratio - expected_ratio).abs() < 1e-4,
+                "sex={sex}: the height mapping must be the reference's 0.84 + 0.16 * v, so the \
+                 ratio must be {expected_ratio}, got {ratio} (0.6 -> {forced}, 1.15 -> {card})"
+            );
+            bones.push(n_forced);
+        }
+        assert_ne!(
+            bones[0], bones[1],
+            "the two arms must be different runs, or the male arm proves nothing: both loaded a \
+             {}-bone body, so the sex switch did not switch",
+            bones[0]
+        );
     }
 
     fn evaluate_reference_dummy_tree(

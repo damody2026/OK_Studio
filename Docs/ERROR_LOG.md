@@ -12598,3 +12598,129 @@ ChaControl.cs:226／KKS :241  exType = (sex == 0) ? _exType : 0 ⇒ 女卡恒为
 而我们这一侧 `card.rs:2631` 读不到 `exType` 这个键时预设 0 —— KK 写出来的卡一定有这个栏位
 （`ChaFileParameter` 的成员）⇒ **来源没有「栏位缺席」这个状态** ⇒ 那是我们的选择，不是分歧
 （和 `card.rs:2505` 的 `sex` 预设同一条）。
+
+## 2026-12-04（A 线）一个「两侧逐值相同」的腿，要一个能不相同的控制才算腿
+
+B 线量到 c12 的 hips→head 我们 38.0843011 cm 对参考 38.084304（1e-5 cm 内），而它承载的是
+「KK 没有把这张男卡的 `shapeValueBody[0]` 写死成 0.6」。那个一致**只有在我们这侧 0.6 会给出
+不同的答案时**才有意义：一条整个丢掉 shape index 0 的管线会产生**完全一样的一致**
+—— **一个不可能不一致的符合，什么都没量到**。
+
+所以补了一条离线控制（`mmdd.rs` `body_shape_index_zero_moves_hips_to_head`）：
+```
+sex=1 bones=597  0.60 -> 0.3484678  1.15 -> 0.3812298  ratio=1.0940173（预期 1.0940170）
+sex=0 bones=600  0.60 -> 0.3484678  1.15 -> 0.3812298  ratio=1.0940173（预期 1.0940170）
+```
+**两臂逐位相同，而那是读数只因为两臂被证明是两趟不同的执行**：骨数 597／600 不同
+⇒ 男臂真的载了 `p_cm_body_00` 的 rest。**没有那个计数，「男性身体行为相同」与
+「性别开关是个 no-op」长得一模一样** —— 而这个控制的整个用途就是防一个空洞的一致，
+它自己空洞就更难发现。
+而那个一致本身是预期的、不是意外：身体 shape key 只有**一份**
+（`chara/oo_base.unity3d` 的 `cf_anmShapeBody`，`mmdd_shape_template`），两个 rest 共用它
+⇒ 「男性身体的 bundle 有没有带那个 key」是**读出来的**，不是假设的。
+
+比值那条是**另一个主张**（不要混成一句）：参考自己的 `cf_n_height.local_scale`
+（0.3→0.888、0.6→0.936、1.15→1.02399993）吻合 `0.84 + 0.16 × v` 到六位，
+而那个 fit **跨两张女卡与一张男卡** ⇒ 那个映射是原作的、不分性别。
+
+反面测试四条（这个控制可能坏掉的每一种方式各一条，全部 EXIT=101）：
+```
+① 单射断言没牙      两个值都用 0.6              → FAILED
+② 比值断言没牙      expected_ratio 改成 1.0     → FAILED
+③ 性别开关是 no-op  男臂改拿女性 rest           → FAILED「both loaded a 597-bone body」
+④ 男性 rest 缺席被跳过  把它过滤成 None         → FAILED（不是通过）
+```
+④ 是其中最要紧的一条：`make_shaped_test_session_for_sex` 回 `None` 时，男臂**必须喊**，
+因为「男臂没有跑」和「男臂通过了」在一条 `?` 之后长得一模一样。
+
+## 2026-12-04（A 线）四个落刀前问题的答案：那一刀比定价大一倍，而第二个入口连仪器都没装
+
+### (a) 完整分母：12 张 × 每一个 4xx（E 树，开卡走 KK 安装 `F:/Koikatsu/Koikatsu1/Koikatu` ＋ 本机基础库）
+
+```
+卡   sex  resolveCats ∩ 4xx                              load_catalog_png 查不到的
+c01  1    402 405 410 411 412 420 423 424                420/4     410/1773  411/1919
+c02  1    402 405 410 411 412 423 424                              410/1773  411/1919
+c03  1    402 405 410 411 412 420 423                    420/400   410/1773  411/1919
+c04  1    402 405 410 411 412 423 424                              410/1773  411/1919
+c05  1    402 405 410 411 412 420 423 424                420/7427  410/1773  411/1919
+c06  1    403 405 410 411 412 414 420 423 424            420/7427  410/1905  411/1902
+c07  1    410 411 412 420                                420/7427  410/1788  411/1919
+c08  1    （一个 4xx 都没有）                                      —
+c09  1    402 405 410 411 412 423                                  410/1773  411/1919
+c10  1    3 402 405 410 411 412 420 423                  420/400   410/1773  411/1919
+c11  1    402 405 410 411 412 420 422 423 424            420/7426  410/1773  411/1919
+c12  0    401 403 405 406 412 413 414 415 423 433                  —
+```
+**27 对（卡 × 分类）同时满足「卡片 resolve 里有这个分类」与「目录查找拿不到」**：
+cat **420** 7 张（c01 c03 c05 c06 c07 c10 c11）、cat **410** 10 张、cat **411** 10 张。
+**27/27 都有 resolve，0 对是「没有 resolve 而查不到」** —— 没有一笔是「卡片没记」。
+
+而这次量测**自带正控**：`402 405 406 407 408 409 412 414 423` 这些分类走
+`face_detail_entry_for_property`（**会先问 resolve**），它们在 12 张上**一次都没 miss**；
+而不问 resolve 的 420／410／411 在 7～10 张上 miss。
+⇒ 「这条路看不到 mod 的列」不是推论，是同一趟里两组分类的对照。
+
+**而 410／411（眼睛高光 `EyeHiUpTex`／`EyeHiDownTex`）的「对不对」是未判的，不要写成缺陷**：
+我们这侧**确定没载**（上面那几行 log 是我们自己印的）；而 B 线同机位看了原作
+（`KKMakerRef1204 CardNN.shot-head.png` 对我们的 `KeyShadow1204 CardNN.shot-head.off.png`，
+左眼裁出放大 4×，`F:\OpenKoikatsu\Saved\Tests\EyeHi1204\`）：**c01／c03／c10 原作那侧也没有高光点**，
+只有虹膜下缘一段淡色渐层，两侧形状相近 ⇒ **这个取景上两侧一致**。
+而那个取景看得到高光：**正控是 c12**（它没有 miss）两侧虹膜里都有一颗清楚的白点
+（`Card12.eyes3x.png`）⇒ 不是「这把尺看不到高光」。
+⇒ 记成三句：**我们没载（量到）／原作在这个取景上也看不到（量到）／两侧是否真的分歧未判**。
+可能是卡片 resolve 到的高光 mod 在这个 KK 安装里也没装、原作也退回了 —— **那是推，没查**；
+要分开得读原作那几张卡 410/411 实际载入的贴图名（探针 `WriteTexInfo` 扩一栏，要一趟 KK）。
+而它仍然属于「没有缺 mod，而某个东西不见了」那一类（卡片记了、我们解析保留了 ⇒ 不在缺 GUID 清单上），
+**那一半是机制的身分，不是症状的证据。**
+
+### (b) 「这个修法需要的资料存在吗」—— 问题本身要改一层
+
+`mods_index.db` 的 schema 是 `archive(id,path)`／`guid(guid,version,archive)`／`override(bundle,archive)`／
+`migration`／`uncensor` —— **它根本没有「分类／id 的列」这种表**。所以不是「里面有没有 cat 420 的 mod 列」，
+而是：**索引答的是「这个 GUID 在哪个 zipmod」**，列要从那个 zipmod 自己的 `list/` 读。
+现成的范本就是这条链（`material_editor.rs:285-292`，`c463783ff` 那一支）：
+```
+guid_path(guid_index, &r.mod_id)      // 点查询（guid_index 只含卡片 resolve 里的 GUID，extract.rs:3305-3314）
+  -> list::zipmod_catalog(zip)        // 只读那一个 zipmod
+  -> catalog.get_slot(cat, r.slot, r.local_slot)
+```
+⇒ 硬规定（点查询、不读整棵 mods 树）**不受影响**，而每开一张卡**多做的点查询是 0**：
+`guid_index` 在 `extract.rs:3305` 就按卡片的 resolve 建好了，这一刀只是**去读它**。
+多出来的是「每一个命中的分类多开一个 zipmod 的 list」（上面 27 对最多 27 次，且 `zipmod_catalog` 有 memo）。
+
+### (c) 「程式修好了、基础库还录着旧答案」—— 不是旧答案，是**没有答案**
+
+被录进库／卡内 pack 的是**按 bundle 位元为键的原语**（`memo_bytes`：`text_assets`、
+`legacy_named_png`、`base_bundle`…），而「(cat,id) 该落在哪一列」是这些原语之上的 Rust 逻辑，
+**它自己不是一条被录的查询**。所以：
+- **原作卡**（我们那 12 张就是）：改了程式立刻生效，不必刷库。
+- **OK 卡**：这一刀会让开卡**问一个它从来没问过的问题**（某个 zipmod 的 list）。
+  转卡时没问过 ⇒ 那张卡的 pack 里**没有那条记录** ⇒ 开卡 `okLt` 答不出来
+  ⇒ 按 AGENTS，那种缺口 **`reseal` 封不了，要 `remake`**。
+  ⇒ **这是这一刀的代价，而它落在 OK 卡上，不在结案条件那 12 张上。**
+`SESSION_CACHE_REVISION`（`oklib.rs:1626`，现在 52）：这一刀改的是「开卡内容」⇒ **要 bump 到 53**，
+并按规矩做反面测试（同一张卡连开两次，确认**暖读**的输出也是新的）。
+游戏资料夹的 `.ok_cache.sqlite`：`entry_sql_key_view` 以 zip ＋ `main_ab` 为键 ⇒ 换了列就是换了键，
+不会命中旧值。
+
+### (d) 共用落点 —— 已经有两个，而第二个连仪器都没装
+
+```
+入口一  load_catalog_png / _allow0 → 都转进 load_catalog_png_ab（catalog_textures.rs:743 那一行选列）
+        呼叫点 **7 个**（协调者定价时说 6）：
+          extract.rs:830  420 LineMask            extract.rs:836  420 NormallMapDetail
+          head_body.rs:507 410 EyeHiUpTex         head_body.rs:521 411 EyeHiDownTex
+          face_texture.rs:529 403 LipTex          face_texture.rs:561 415 MoleTex（OK_MOLE 后面）
+          catalog_textures.rs:21 431 MainTex（衣服 emblem）
+        ⇒ 改一处（:743）＋ 7 个呼叫点传 card/guid_index。**有** `catalog miss` 诊断 ⇒ 上面的分母是量到的。
+入口二  load_catalog_display_texture（catalog_textures.rs:866）
+          extract.rs:990 423 NipTex   extract.rs:1000 424 UnderhairTex
+          clothes_texture.rs:1393 403 LipTex ＋ 401 EyeshadowTex
+        ⇒ 同样不问 resolve，而它的 miss 路径是 `...get(cat,id).or_else(...)?`，**一行 log 都没有**
+        ⇒ **12 张上「423/424/401 没有 miss」不是读数**，是仪器没装在那条路上。
+```
+⇒ **那一刀的范围是两个入口、11 个呼叫点**，不是一个入口 7 个；
+而入口二要先补诊断，否则落完刀也说不出它修了几列。
+
+验证（此刻）：`cargo check --tests` 0；12 张的 `EXIT=0`（每一张自己印的那一行）。
