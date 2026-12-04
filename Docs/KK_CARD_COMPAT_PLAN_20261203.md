@@ -12245,3 +12245,114 @@ ToonShadowStrength 預設 0（KKPreviewActor.h:1041），全樹只有 OKSceneAct
 (iv-b3) KKUTS 的投射陰影：成因讀到（組態），已放行，四件條件
 (v)     ✓
 ```
+
+## 一之一百六十八　性別分支的分母：三條新的缺；而卡片自己的資料推翻了 c10 那一列的歸因
+
+A 線，E 樹 `aef2ecd17`／`544c9d5ee`／`a7a137ce2`（本機未推）。
+verify87：六個 EXIT 都 0、`ok. 640 passed; 0 failed; 567 ignored`。
+**旋鈕那一刀在協調者裁「不要做」之前就落了（訊息交錯）⇒ 不 revert**（預設 0 ⇒ 逐位相同、
+純新增一個入口、三條守門各自反面測試過）；而那個裁決仍然成立：**讀卡器那側的第二刀不做。**
+
+### 一、`sex` 從哪裡讀，而那一列的措辭要改
+
+```
+card.rs:2630  info.sex ← 卡片 msgpack 的 Parameter（ChaFileParameter.sex）
+card.rs:2505  缺 key 時預設 **1（女）**，注解「Viewer targets female cards」
+extract.rs:167-169 取 (sex, type_bone, nip_rate)；:322 pose::limb_corrections_apply_to(...)
+```
+⇒ 協調者改的措辭：**KK 寫出來的卡一定有這個欄位 ⇒ 來源沒有「欄位缺席」這個狀態**
+⇒ 沒有可對照的答案 ⇒ **那是我們的選擇，不是我們和原作的分歧**。
+寫成「分歧」會讓下一個人去「修」它，而沒有東西可以對照著修。
+
+### 二、KKS 有同一個閘門，而它做了四件沒被要求的
+
+```
+KKS ChaControl.cs:536 if (base.hiPoly && 1 == base.sex)、:538-540 0.92f/0.9f/0.9f
+KK  ChaControl.cs:577 if (base.hiPoly && base.sex == 1)
+(a) 分母：兩棵 decomp 各 **3 份** ChaControl.cs（主程式／CharaStudio／VR），**三份都一樣**
+(b) 掃描範圍帶檔數（KKS 19,395／KK 17,359）、寫入點 44／39 ⇒ 範圍是量到的
+(c) 主程式六個 host 逐一分類；**MainCGChara:90-91 與 CharaScreenshot:33-34 沒有對應的列**
+    ⇒ 記成「掃到、不可達」（都不是我們會映射的 clip 來源）
+    而 Manager/Character.cs:289 只設 hand=true ⇒ **arm 從未被設 ⇒ 預設 false**
+(d) **AdultOrEsthetic 的 esthetic 那一半在 KK 上不可達**（KK 根本沒有 EstheticProc）
+    ⇒ 一列管兩個遊戲 —— 不寫這一句，下一個人會以為那一列在 KK 上也有來源
+```
+
+### 三、性別分支的分母：三條新的一列
+
+掃描範圍：KK 主程式 `ChaControl.cs`，以 sex 分支的行 **81 筆**；身體／shape／貼圖那一路 **23 筆**。
+```
+① :5184-5186／:5235-5237 男卡 shapeValueBody[0] 被**寫死** exType!=0?1:0.6（不管卡片值）
+   ⇒ 我們照卡片值套 ⇒ **缺**
+② :8676-8700 cat 105(co_top)／107(co_bra) 按列的 **Sex 欄**退回 default
+   （男卡遇 Sex==3、女卡遇 Sex==2 就不用那一列）⇒ 我們全樹 **0 筆 KeyType::Sex** ⇒ **缺**
+③ 7 個 sex==0 && exType==1 早退（陰毛／陰毛色／身體細節／臉型）⇒ 我們只有 1 個
+   （material_editor.rs:346 髮光澤，11-30 移植）⇒ **6 個缺**（全樹用到 ex_type 只有 4 處）
+已有：:4669／:8837 body color mask、draw 材質按性別選名（extract.rs:524／:674）
+未查：:1219-1221 的 VisibleBody／visibleSimple；:654 女卡＋headId 200/201 的舌頭修正
+潛伏不可達：:5189 的 !hiPoly && sex!=0 值重映射
+```
+#### 而 ② 對「c12 凸出」那個候選，B 線已經有一筆可能殺掉它的讀數（協調者接的）
+```
+若那個 Sex 欄過濾命中 ⇒ 原作會退回 **default 的上衣** ⇒ 兩側的上衣是**不同的部件**
+而 B 線量到 c12 逐件對過、部件逐一相同 ⇒ 原作沒有退回 ⇒ 那個 Sex 欄不是 3 ⇒ **候選死**
+⇒ 依賴一件事：**parts.tsv 記的是解析後的部件 id／名字，還是只記槽位**（已去問 B 線）
+⇒ 而那一列本身留著：0 筆 KeyType::Sex 是一條真的缺，只是不是這個症狀的成因
+```
+#### `ShapeBodyInfoMale` 記成 ✓ —— 「名字是線索」的正面版
+```
+檔案存在（56 行）⇒ 看起來我們該按性別換 shape 類別
+而 ChaControl.cs:3351 **無條件** new ShapeBodyInfoFemale()（KKS :3270 同樣）
+⇒ ShapeBodyInfoMale 從來沒被 new 過 ⇒ 我們一律用女版**是忠實的**
+⇒ 候選死，而且記下來，所以下一個人看到那個檔名不會再開一次
+```
+
+### 四、陰毛與腹肌各在哪一層（從來源讀出來的）
+
+```
+陰毛：ChangeSettingUnderhair（:4840-4852）→ cat mt_underhair(424) → **_overtex2**
+      顏色 :4855-4867 → _overcolor2 = body.underhairColor（**無 id 條件**）
+      ⇒ 不是 ME、不是 overlay、不是烘進 _MainTex
+腹肌：ChangeSettingBodyDetail（:4881-4894）→ cat mt_body_detail(420) 的兩張：
+      **_NormalMapDetail ＋ _LineMask**；強度 :4897-4905 _DetailNormalMapScale = body.detailPower
+      ⇒ 受光與法線路徑都會影響它
+```
+#### 儀器修正當場翻掉另一條線的一個歸因
+```
+extract.rs:982 原本只印位元數 ⇒ 「卡片沒要」和「要了而查不到」都印 underhair=0
+⇒ **那個問題在那一行上根本不可問**；加上 id（544c9d5ee）之後 12 張分母完整：
+  查到 6（c03 c06 c07 c08 c11 c12）／要了查不到 4（c01 c02 c04 c05）／**沒要 2（c09、c10）**
+⇒ **c10 的 underhairId = 0** ⇒ 原作那一層也是 null
+⇒ B 線「原作有陰毛」那一列的歸因必須換地方（觀察成立，而「來自陰毛層」被否證）
+```
+#### 而腹肌那一半和 ME 覆寫是**同一個問題**（協調者推的一步）
+```
+腹肌 = _NormalMapDetail ＋ _LineMask ＋ _DetailNormalMapScale(=detailPower)
+而同一則量到 **c10 的 ME 覆寫了 body 的 detailmask 181,618／linemask 364,478／
+normalmap 12,779,916**
+⇒ 原作畫腹肌用的那三張，正好就是 c10 的 ME 覆寫的那三張
+⇒ 第一嫌疑是「我們有沒有套那三個覆寫、_DetailNormalMapScale 是多少」
+⇒ **而它和同日的陰影是同一個形狀**：深度圖每一帧都在拍，被 ToonShadowStrength 預設 0 丟掉
+   ⇒ **一個沒套上的強度，和一張沒有的貼圖，在畫面上長得一模一樣**
+⇒ 次序：先量 detailPower 與那三個覆寫，倒 _overtex2 的小工具之後再說
+```
+#### 「我們加了一個來源沒有的條件」那一列
+```
+extract.rs:973-981 的 if card.underhair_id != 0；來源兩支都**沒有 id 條件**
+而它明寫**兩半方向相反**（KK 清掉貼圖；我們留著貼圖而 part.overcolor2 留在 [0,0,0,0]）
+⇒ 單獨解釋不了症狀 ⇒ 不講成成因
+分母：id==0 的是 c09、c10 兩張，而**只有 c10 有一個綁上的 _overtex2** ⇒ 1/12
+```
+這一列和限肢那一條同族（**我們加了一個來源沒有的閘門**），放在一起編號。
+
+### 五、它更正了協調者一條常設規矩
+
+```
+協調者寫：「game oracle 的憑據是不印 SKIPPED（真 root 2.00s／假 root 0.00s）」
+而對 A 線新那一條不適用：它走 clip key 的 bundle 路徑（scene_for_source）、不載 bundle
+⇒ 真 root 也是 0.01s
+它的活性憑據是**兩個 clip 給出相反的答案**（action 沒有 ExpressionBone、studio_k 有）
+⇒ **一個活性憑據綁在「那條測試自己做了什麼」上，不是綁在「game oracle」這個類別上**
+⇒ 協調者那條規矩點名了一個耗時數字 ⇒ 它對這個類別的下一個成員就錯了
+⇒ 改成：**每一條 oracle 自己寫出它的活性憑據**，協調者不替整個類別指定一個
+```
