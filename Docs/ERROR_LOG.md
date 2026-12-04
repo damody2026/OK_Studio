@@ -14123,3 +14123,36 @@ verify81 的五步全绿（cargo check ×2、cargo test --release --lib、两个
 （settling：materials_ready／shaders_compiling／动画清单），和被量的那个量无关。
 这和「重拍到过守门为止」不同：那里的守门是一个**画面**守门（角落像素），
 它挡得住介面、挡不住忙碌中的中间状态。**一个状态读回的守门不是一个画面守门。**
+
+## 2026-12-04　同步 E 树（d0dcfe24e）后验证 0da4e1b42：c12 前臂与手回到 1.0000，c01..c11 逐位不变；c12 身体凸出仍在 ⇒ 不同成因（F 組，f-yvonne）
+
+- 同步：e/master 到 4c642523a，验证链全绿：
+  - cargo check 两种 feature 都过；
+  - `cargo test --release --lib` 结果 `638 passed; 0 failed`（同步前 F 是 635）；
+  - release 建置过，两个 UE 目标 `Result: Succeeded`。
+- 预先登记（在 F 树还没有这一刀时就写给 A 线与协调者）：c12 前臂段长比 0.92000 → 1.00000；手 (1,0.9,0.9) → (1,1,1)；c01..c11 不变。
+- 读数（`Saved/Tests/ArmBonesSync1204/fore_ratio_vs_makerref.tsv`；我们 `reader_call measure`，对 `KKMakerRef1204` 的 `bones.tsv`）：
+  - c12 前臂 0.919999947 → **0.999999925**，手（hand→middle03）0.919963 → **0.999999**。
+  - c01..c11 同步前后两栏**逐位相同**。这同时说明两栏读的是两份不同的档案，因为 c12 那一栏变了。
+  - ⇒ 预测成立。
+- **c12 的凸出没有变**（`MakerCmp1204/sheets/c12.after_sync.png`：原作／同步前／同步后）。外套中央的肉色凸起与腹部穿出内搭都还在。
+  - ⇒ 那一条（结案清单 (i)）和性别闸门不是同一个成因，单独成立，成因未查。
+
+## 2026-12-04　(iv-b) 补三行，以及我们为什么画不出 c01 的下巴投影（F 組，f-yvonne）
+
+- **活性证明**：同一批由原作编译码生成的绑定表，在 KKUTS 上记到了 `unity_SH*`（`KKUTSBindings.inl:131-137`）。⇒ 这份抽取记得下 SH，所以 Forge 那 16 张表里的 0 笔是量到的 0，不是「我们没记录」。
+- **(a) ForgeMDK 那个例外**：12 张参考里启用中部件的材质槽共 264 个，`Shader Forge/main_StandardMDK_studio`（对应 ForgeMDK，`KKRuntimeSharedMaterial.cpp:253`）是 **0 个** ⇒ 对这组对照不相干。
+  - 另有 9 个槽是 xukmi（EyeWPlus 4、MainAlphaPlus 2、SkinPlus 1）与 Standard（2），它们吃不吃环境光这次没读。
+- **(b) 不在第 10 层的 renderer**（`ShadowAB1204b/CardNN.shots.tsv` 的 `renderer_off_layer10`）：c01 与 c08 都只有两个。
+  - `o_body_a/o_shadowcaster`（第 11 层，启用）、`o_body_a/o_Mask(Clone)`（第 0 层，未启用）。
+  - 都是辅助物，那盏光不照它们不构成分歧。
+- **(c) KK 那一份没读**：绑定表来自 KKS 安装。写成有界残余，不跑。
+  - 要踩到它，需要「KK 的 `main_*` 读 SH 而 KKS 的不读」，而且只影响 main_* 那一半。
+- **我们缺下巴投影的原因（读码）**：是**组态**问题，不是少了功能。
+  - KKUTS 配方确实注入了阴影衰减：`Tools/GpuPoseAudit/.../PrepareRuntimeSharedMaterial.cpp:119-123`，`r2.w*=ok_atten`。
+  - 自我阴影深度图也在拍：读卡器日志 `OK toon shadow casters=21`。
+  - 但写到材质的强度是 `EffectiveStrength = bCharacterDisplayShadows ? ToonShadowStrength : 0`（`KKPreviewActor.cpp:12416`）。
+  - `ToonShadowStrength` 预设 0（`KKPreviewActor.h:1041`）；全树只有 OK Studio 透过 `SetToonShadowLight` 设它（`Plugins/OKStudio/.../OKSceneActor.cpp:2978`）。
+  - ⇒ 读卡器的阴影强度永远是 0：深度图白拍，下巴投影画不出来。原作那盏光是 Soft、强度 0.8。
+  - 修法的形状（未做，交协调者排）：读卡器在设定 key light 时呼叫 `SetToonShadowLight(方向, 0.8)`。方向要跟着读卡器那盏随相机转的光走。
+  - 落刀后的守门：c01 head 视角的下巴投影在开／关之间要出现差异，而且要靠近原作的位置（`sheets/c01.shadowab.png`）。

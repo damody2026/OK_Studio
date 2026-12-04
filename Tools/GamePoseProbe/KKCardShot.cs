@@ -350,6 +350,8 @@ public sealed class KKCardShot : BaseUnityPlugin {
                 var layers = new Dictionary<int, int>();
                 foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) { int n; layers.TryGetValue(r.gameObject.layer, out n); layers[r.gameObject.layer] = n + 1; }
                 foreach (var kv in layers) w.WriteLine("renderer_layer\t" + kv.Key + "\t" + kv.Value);
+                foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true))
+                    if (r.gameObject.layer != 10) w.WriteLine("renderer_off_layer10\t" + r.gameObject.layer + "\t" + PathOf(r.transform) + "\tenabled=" + r.enabled + "\tactive=" + r.gameObject.activeInHierarchy);
                 Light key = null;
                 foreach (Light l in Resources.FindObjectsOfTypeAll<Light>()) if (l != null && l.gameObject.scene.name != null && l.name == "Directional Chara") key = l;
                 if (key == null) w.WriteLine("shadow_ab\tFAILED no Directional Chara");
