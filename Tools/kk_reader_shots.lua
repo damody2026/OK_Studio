@@ -25,6 +25,8 @@ local function main()
   p:opt("--auto-views", { help = "name=ortho_width[,name=ortho_width]: front views at the reader's own focus, no --ref needed" })
   p:opt("--exec", { help = "console command(s) run after each open (after the blink freeze), ';;'-separated; each whole answer goes to <tag>.execN.txt" })
   p:opt("--variants", { help = "'label=command;;label=command': after each view's shot, run each command (they stack) and shoot <view>.<label>.png" })
+  p:flag("--widgets", { help = "after each open, write reader_call controls and ui_widgets whole to <tag>.controls.txt / .widgets.txt" })
+  p:opt("--control", { help = "'key=value;;key=value': reader controls set after each open (e.g. the outfit), read back before shooting" })
   p:opt("--game", { required = true })
   p:opt("--out", { required = true })
   p:opt("--views", { default = "full,head,torso,back" })
@@ -245,6 +247,55 @@ local function main()
         if not s then print(tag .. "\tFAIL open: still busy " .. o:sub(1, 200)) goto continue end
         call("reader_call", { action = "control_set", key = "control.LightingPresetCombo", value = "原作預設" })
         wait_idle(60)
+        -- --widgets: the reader's controls (reader_call controls) and everything on screen (ui_widgets), whole, to files,
+        -- to find a control's key before driving it.
+        if a.widgets then
+          for _, which in ipairs({ { "controls", "reader_call", { action = "controls" } }, { "widgets", "ui_widgets", {} } }) do
+            local w = call(which[2], which[3])
+            local wfile = path.join(out, ("%s.%s.txt"):format(tag, which[1]))
+            path.write_text(wfile, (w:gsub("\\r\\n", "\n")))
+            print(("%s\t%s %d chars -> %s"):format(tag, which[1], #w, wfile))
+          end
+        end
+        -- --control "key=value[;;key=value]": set a reader control after the open (e.g. the outfit), wait for the reload,
+        -- then read the control list back and print the line for that key. Not found in the read-back = FAIL, and the
+        -- card is not shot (a picture of the wrong outfit would look like a pass).
+        if a.control then
+          local bad = false
+          for spec in (a.control .. ";;"):gmatch("(.-);;") do
+            local key, value = spec:match("^%s*([^=]-)%s*=%s*(.-)%s*$")
+            if key and key ~= "" then
+              -- key=#N: the Nth choice (from 0) of the control's own list, so a non-ASCII choice ("服裝 4") never has to
+              -- cross the command line.
+              local pick = value:match("^#(%d+)$")
+              if pick then
+                local before = call("reader_call", { action = "controls" })
+                local kat = before:find('"' .. key .. '"', 1, true)
+                -- choices come before the key inside the same object: take the last "choices" list before the key.
+                local list
+                if kat then
+                  local head = before:sub(math.max(1, kat - 2000), kat)
+                  for l in head:gmatch('"choices":%s*(%b[])') do list = l end
+                end
+                local choices = {}
+                if list then for c in list:gmatch('"([^"]*)"') do choices[#choices + 1] = c end end
+                value = choices[tonumber(pick) + 1]
+                if not value then print(("%s\tFAIL control: %s has no choice #%s (%d choices)"):format(tag, key, pick, #choices)) goto continue end
+              end
+              local num = tonumber(value)
+              local r, good = call("reader_call", { action = "control_set", key = key, value = num or value })
+              wait_idle(500)
+              local back = call("reader_call", { action = "controls" })
+              local at = back:find('"' .. key .. '"', 1, true)
+              local got = at and back:sub(at, at + 600):match('"value":%s*"([^"]*)"')
+              if got == nil and at then got = back:sub(at, at + 600):match('"value":%s*([%-%d%.]+)') end
+              print(("%s\tcontrol %s=%s -> %s%s | read back value=%s"):format(tag, key, value, good and "" or "FAILED ",
+                r:gsub("%s+", " "):sub(1, 160), got and ('"' .. got .. '"') or "NOT FOUND"))
+              if not good or got ~= value then bad = true end
+            end
+          end
+          if bad then print(tag .. "\tFAIL control: not set or not read back, not shot") goto continue end
+        end
         for _ = 1, 3 do
           local st = state()
           if st and st.preview_ticking then call("reader_call", { action = "action", command = "pause" }); ok.time.sleep(0.5) end
