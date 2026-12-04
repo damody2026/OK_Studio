@@ -168,6 +168,17 @@ pub(crate) fn extract_session_from_info(
         .as_ref()
         .map(|c| (c.sex, c.type_bone, c.nip_stand_rate))
         .unwrap_or((0, 0, 0.0));
+    // The card's own body identity, which no other line prints: KK forces a male card's
+    // `shapeValueBody[0]` (= 身長, `ChaFileDefine.cs:264-266`) to `exType != 0 ? 1 : 0.6` and
+    // ignores the stored value (`ChaControl.cs:5184-5186`, `:5235-5237`), and we do not. Without
+    // `exType` and the stored slider next to each other, "the card happens to store the forced
+    // value" and "we apply the forced value after all" are the same reading.
+    if let Some(card) = parsed_card.as_ref() {
+        crate::profile::line(format!("ok-extract: card body identity sex={} exType={} \
+            shapeBody0={:?} shapeBodyLen={} detailId={} detailPower={:.3}",
+            card.sex, card.ex_type, card.shape_body.first(), card.shape_body.len(),
+            card.body_detail_id, card.body_detail_power));
+    }
     let mut body_head_scale = [1.0f32; 3];
     if let (Some(sk), Some(card)) = (body_skel.as_mut(), parsed_card.as_ref()) {
         if !card.shape_body.is_empty() && std::env::var("OK_NOSHAPE").is_err() {

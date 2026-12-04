@@ -1236,9 +1236,24 @@ pub fn apply_expression_bone(skel: &mut Skeleton) {
 /// ExpressionBone.ExpressionCategory bits: 0 left arm (shoulder, upper arm, elbow, hand), 1 right arm, 2 left leg
 /// (leg, knee, calf), 3 right leg, 4 left forearm, 5 right forearm, 6 left thigh, 7 right thigh, 8 bust, 9 accessory
 /// null. Studio's joint correction toggles (OICharInfo.expression) set 0..7; 8 and 9 stay on.
+///
+/// `0x3ff` is what `ExpressionBone`'s own fields say: the master `enable` and all 21 per-joint flags are
+/// initialised to `true` (`ExpressionBone.cs:113-182`, identical in KK and KKS and in all three builds of
+/// each). But the shipping game reaches that state only through `ExpressionTest.cs`, a debug scene -- every
+/// real path either never creates the component (the character maker: `CustomScene` does not call
+/// `InitializeExpression` at all) or goes through Studio, which overwrites the flags at once. So this is our
+/// default, not an authored value of the original's. Read 2026-12-04.
 pub const EXPRESSION_ALL: u16 = 0x3ff;
 /// Studio's character default: every joint correction off (OICharInfo.expression is all false), bust and
 /// accessory null on.
+///
+/// **This value is produced by a mismatch, not by a choice, and that is the thing to remember**:
+/// `Studio/OICharInfo.cs:77` declares `public bool[] expression = new bool[8]` with no initialiser (its
+/// neighbours `activeIK`/`activeFK` have one), so the elements are `false`; `Studio/AddObjectFemale.cs:157`
+/// loops `expression.Length` -- **8** -- times, while `ExpressionCategory` has **10** members, so 8 (bust)
+/// and 9 (accessory null) are never touched and keep `ExpressionBone`'s own `true`. Bits 0..7 off, 8..9 on
+/// = `0x300`. If somebody ever "fixes" that mismatch -- widening the array to 10, or porting it by the
+/// enum's length -- **this default flips**, and nothing here would say why. Read 2026-12-04.
 pub const EXPRESSION_STUDIO_DEFAULT: u16 = 0x300;
 
 /// `apply_expression_bone` with only the categories of `mask` (EnableCategory).
@@ -4018,16 +4033,32 @@ mod limb_correction_pinning_tests {
     ///
     /// So: no `clip_limb_corrections_mode` call may take its mode from `anim_scene_mode`. The mode
     /// is usually a local (`scene`), so the check follows one level of assignment -- the nearest
-    /// preceding `let <name> =` within `WINDOW` lines. That window is the known limit: put the
-    /// assignment further away, or behind a second local, and this scan does not see it. The
-    /// representable-only-correctly form would be a `LimbScene` newtype that only `limb_scene_of`
-    /// can build; it was not done because it changes the signature and all ~18 call sites, several
-    /// of which legitimately pass a literal mode.
+    /// preceding `let <name> =` within `WINDOW` lines. Put the assignment further away, or behind a
+    /// second local, and the window cannot resolve it -- and then this scan **fails** rather than
+    /// passing quietly, because a known blind spot that still prints "ok" is one more channel that
+    /// hands out the appearance of passing. The representable-only-correctly form would be a
+    /// `LimbScene` newtype that only `limb_scene_of` can build; filed, not done, because it changes
+    /// the signature and all ~18 call sites, several of which legitimately pass a literal mode.
+    ///
+    /// **The set of negative arms has its own denominator**: every way this scan can break, each
+    /// with an arm, because arms one to three looked like a complete set and were not (arm four is
+    /// the one that found a real hole, and nobody asked for it).
+    /// 1. the pattern stops matching            -> `calls` floor      (arm: rename the pattern)
+    /// 2. the walk stops recursing              -> `rust_sources`'s directory count (arm: drop the
+    ///    `stack.push`; the file count alone does **not** catch this -- `src/` has >100 `.rs` by
+    ///    itself, measured 2026-12-04)
+    /// 3. a call site passes the raw mode       -> `offenders`        (arm: pass `anim_scene_mode`)
+    /// 4. ... via one local                     -> the window         (arm: `let scene = self.anim_scene_mode`)
+    /// 5. ... via something the window cannot see -> `unresolvable` below, which fails loudly
     #[test]
     fn a_limb_call_site_never_takes_its_mode_from_anim_scene_mode() {
-        const WINDOW: usize = 6;
+        // 12, not 6: the largest real distance between a binding and its call in the tree today
+        // is 8 lines (pinned at the top of (d) and its use below), and the gate shouts rather
+        // than passing when something exceeds the window, so headroom costs nothing.
+        const WINDOW: usize = 12;
         let mut calls = 0usize;
         let mut offenders = Vec::new();
+        let mut unresolvable = Vec::new();
         for (path, text) in rust_sources() {
             let lines: Vec<&str> = text.lines().collect();
             for (n, line) in lines.iter().enumerate() {
@@ -4037,17 +4068,29 @@ mod limb_correction_pinning_tests {
                 if line.trim_start().starts_with("//") { continue; }
                 calls += 1;
                 let mut bad = line.contains("anim_scene_mode");
-                // One level of indirection: `let scene = ...;` then `..., scene)`.
+                // One level of indirection: `let scene = ...;` then `..., scene)`. The argument has
+                // to be taken from inside the call's own parentheses -- an earlier version of this
+                // scan took everything after the line's last comma, which is the call's third
+                // argument only when the call ends the line. On the other 7 of 18 sites it picked
+                // up a neighbouring `assert_eq!` tuple instead (`mode \`false\``), found no `let`
+                // for that, and -- before the loud failure below existed -- silently passed.
                 if !bad {
-                    if let Some(arg) = line.rsplit_once(',').map(|(_, a)| a.trim()
-                        .trim_end_matches(|c| c == ')' || c == ',' || c == ';').trim()) {
-                        if !arg.is_empty() && arg.chars().all(|c| c.is_alphanumeric() || c == '_')
-                            && arg.parse::<i32>().is_err() {
-                            let start = n.saturating_sub(WINDOW);
-                            bad = lines[start..n].iter().rev()
-                                .find(|l| l.contains(&format!("let {arg} =")))
-                                .is_some_and(|l| l.contains("anim_scene_mode")
-                                    && !l.contains("limb_scene_of"));
+                    let arg = mode_argument(line);
+                    if let Some(arg) = arg.filter(|a| a.parse::<i32>().is_err()
+                        && a.chars().all(|c| c.is_alphanumeric() || c == '_') && !a.is_empty()) {
+                        let start = n.saturating_sub(WINDOW);
+                        let bound = lines[start..n].iter().rev().find(|l| {
+                            l.contains(&format!("let {arg} ="))
+                                // A parameter of the enclosing fn or closure is a binding too.
+                                || l.contains(&format!("|{arg}:")) || l.contains(&format!("({arg}:"))
+                                || l.contains(&format!(", {arg}:"))
+                        });
+                        match bound {
+                            Some(l) => bad = l.contains("anim_scene_mode")
+                                && !l.contains("limb_scene_of"),
+                            // The mode is a name this scan cannot follow. Not "fine": unknown.
+                            None => unresolvable.push(format!("{}:{}: mode `{arg}` has no binding \
+                                within {WINDOW} lines: {}", path.display(), n + 1, line.trim())),
                         }
                     }
                 }
@@ -4056,10 +4099,32 @@ mod limb_correction_pinning_tests {
         }
         assert!(calls >= 14, "the scan found only {calls} clip_limb_corrections_mode call sites: \
             its pattern has stopped matching, so its silence means nothing");
+        assert!(unresolvable.is_empty(), "this scan cannot tell where these call sites get their \
+            mode from, so it is not saying they are correct -- widen WINDOW, hoist the assignment \
+            next to the call, or look at them by hand:\n{}", unresolvable.join("\n"));
         assert!(offenders.is_empty(), "a limb call site must take its mode from limb_scene_of / \
             limb_scene() / limb_corrections(), never from anim_scene_mode directly -- otherwise the \
             pin is silently bypassed and a card's proportions follow the clip again:\n{}",
             offenders.join("\n"));
+    }
+
+    /// The third argument of the first `clip_limb_corrections_mode(` call on `line`, taken by
+    /// balancing parentheses from the call's own `(` -- not by splitting the line, which picks up
+    /// whatever follows the call. `None` when the call's argument list does not end on this line.
+    fn mode_argument(line: &str) -> Option<String> {
+        let open = line.find("clip_limb_corrections_mode(")? + "clip_limb_corrections_mode(".len();
+        let mut depth = 1usize;
+        let mut args = vec![String::new()];
+        for c in line[open..].chars() {
+            match c {
+                '(' | '[' => { depth += 1; args.last_mut()?.push(c); }
+                ')' | ']' if depth == 1 => { return args.get(2).map(|a| a.trim().to_string()); }
+                ')' | ']' => { depth -= 1; args.last_mut()?.push(c); }
+                ',' if depth == 1 => args.push(String::new()),
+                _ => args.last_mut()?.push(c),
+            }
+        }
+        None
     }
 
     /// Every `.rs` under `src/`, as (path, text). No extension allow-list beyond `.rs`, and the
