@@ -56,6 +56,17 @@ static float OKStreetWaterDistance(const TArray<FVector>& Water,const FVector& A
 static TAutoConsoleVariable<int32> CVarOKStreetDormOwnRoom(TEXT("ok.street.DormOwnRoom"),1,
  TEXT("Street: 1 each heroine has her own room in the girls' dorm (kept in the save by her stable id): its bed and its anchors only; 0 as before, the bed by roster index and any room's anchors 攻略 R2 #48."));
 static bool OKStreetIsGirlsDorm(const FOKStreetPlace& P){return FCString::Strcmp(P.Id,TEXT("girls_dorm"))==0;}
+// In a girls' room: an anchor with a room, upstairs in the girls' dorm. The 1F rooms are the lounge with its kitchen
+// (d1-0102) and the small rooms by it, shared as before (with every room filtered, nobody went to the lounge).
+static bool OKStreetInGirlsRoom(const FOKStreetPlace& P,const FOKStreetModelAnchor& A){return OKStreetIsGirlsDorm(P)&&!A.Room.IsEmpty()&&OKStreetGirlsDormRoom(P,A.Position);}
+// The candidate filter SpotFor uses (and ok.Street.Test dormspots asks directly): whether a heroine whose room is Mine may
+// be given this anchor. Not another heroine's room; with no room (every room held by this cast) no girls' room at all.
+static bool OKStreetDormAnchorAllowed(const FOKStreetPlace& P,const FOKStreetModelAnchor& A,const FString& Mine){
+ if(CVarOKStreetDormOwnRoom.GetValueOnGameThread()==0||!OKStreetInGirlsRoom(P,A))return true;
+ return !Mine.IsEmpty()&&A.Room==Mine;}
+// ok.Street.Test dormspots: every in-room anchor SpotFor gives while it is set (actor, anchor, her room, the anchor's).
+struct FOKStreetDormGiven{int32 Actor=0;FString Anchor,Mine,Room;};
+static TArray<FOKStreetDormGiven>* GOKStreetDormRecord=nullptr;
 // Her room in the dorm, or empty (not a heroine, no rooms in the data, or every room held by a heroine of this cast).
 static FString OKStreetDormRoomOf(FOKStreetSceneState& S,const FOKStreetPlace& Dorm,int32 I){
  if(I<=0||!S.Manifest.Characters.IsValidIndex(I))return FString();
@@ -105,11 +116,11 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
  // The girls' dorm: her own room (OKStreetDormRoomOf, 攻略 R2 #48). Guard 3: every in-room anchor she is given is in it.
  const bool OwnRoom=OKStreetIsGirlsDorm(*P)&&CVarOKStreetDormOwnRoom.GetValueOnGameThread()!=0;
  const FString Mine=OKStreetIsGirlsDorm(*P)?OKStreetDormRoomOf(*State,*P,I):FString();
- // The girls' rooms only (upstairs, OKStreetGirlsDormRoom): the 1F rooms are the lounge with its kitchen (d1-0102) and
- // the small rooms by it, shared as before.
- auto InGirlsRoom=[&](const FOKStreetModelAnchor& A){return !A.Room.IsEmpty()&&OKStreetGirlsDormRoom(*P,A.Position);};
- auto Others=[&](const FOKStreetModelAnchor& A){return OwnRoom&&InGirlsRoom(A)&&A.Room!=Mine;};
- auto Given=[&](const FOKStreetModelAnchor& A){if(!InGirlsRoom(A))return;
+ auto InGirlsRoom=[&](const FOKStreetModelAnchor& A){return OKStreetInGirlsRoom(*P,A);};
+ auto Others=[&](const FOKStreetModelAnchor& A){return !OKStreetDormAnchorAllowed(*P,A,Mine);};
+ auto Given=[&](const FOKStreetModelAnchor& A){
+  if(GOKStreetDormRecord&&!A.Room.IsEmpty())GOKStreetDormRecord->Add({I,A.Name,Mine,A.Room}); // any place's rooms
+  if(!InGirlsRoom(A))return;
   static TSet<FString> Seen;const FString Key=FString::Printf(TEXT("%d %s %s"),I,*A.Name,*Mine);if(Seen.Contains(Key))return;Seen.Add(Key);
   if(A.Room==Mine){UE_LOG(LogTemp,Display,TEXT("Street dorm spot: actor=%d her_room=%s anchor=%s anchor_room=%s ok"),I,*Mine,*A.Name,*A.Room);}
   else{UE_LOG(LogTemp,Warning,TEXT("Street dorm spot: actor=%d her_room=%s anchor=%s anchor_room=%s VIOLATION"),I,Mine.IsEmpty()?TEXT("-"):*Mine,*A.Name,*A.Room);}};
