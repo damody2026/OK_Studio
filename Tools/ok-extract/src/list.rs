@@ -332,13 +332,47 @@ pub(crate) fn zipmod_catalog(path: &Path) -> std::sync::Arc<ChaListCatalog> {
 /// items are in it, with the archive each came from. A card's part vanishes when the item it wears is not in the
 /// catalogue the open built, and which of the several catalogue paths ran (recorded snapshot, layered, library view,
 /// whole tree) decides that (Docs/MOD_CATALOG_SUPPORT_20261126.md §4).
+/// `<cat>:*` instead of an id asks for the whole category's **`Sex` column census**: how many rows carry
+/// each value, and every row that carries 2 or 3. That is the denominator for KK's one sex filter --
+/// `ChaControl.cs:8676-8695` (KK, main `Assembly-CSharp` copy) refuses a 105/107 row and falls back to
+/// `defaultId`, then to id 0, when `sex == 0 && Sex == 3` or `sex == 1 && Sex == 2`; **only those two
+/// values filter anything**, so a count of "rows with a Sex column" would answer a different question.
+/// We read this column for the appearance pages (`appearance::model_flags`) and do **not** apply that
+/// fallback anywhere, so the census says how much the missing filter could reach.
 pub(crate) fn debug_catalog(which: &str, cat: &ChaListCatalog) {
     static WANT: std::sync::OnceLock<Vec<(i32, i32)>> = std::sync::OnceLock::new();
+    static CENSUS: std::sync::OnceLock<Vec<i32>> = std::sync::OnceLock::new();
     let want = WANT.get_or_init(|| std::env::var("OK_DEBUG_CATALOG").ok().iter().flat_map(|v| v.split(',').filter_map(|p| {
         let (c, i) = p.split_once(':')?;
         Some((c.trim().parse().ok()?, i.trim().parse().ok()?))
     }).collect::<Vec<_>>()).collect());
-    if want.is_empty() { return; }
+    let census = CENSUS.get_or_init(|| std::env::var("OK_DEBUG_CATALOG").ok().iter().flat_map(|v| v.split(',').filter_map(|p| {
+        let (c, i) = p.split_once(':')?;
+        (i.trim() == "*").then(|| c.trim().parse().ok())?
+    }).collect::<Vec<_>>()).collect());
+    if want.is_empty() && census.is_empty() { return; }
+    for want_cat in census {
+        let rows = || cat.by_id.iter().chain(cat.base.as_ref().into_iter().flat_map(|b| b.by_id.iter()))
+            .filter(|((c, _), _)| c == want_cat);
+        let mut by_sex: std::collections::BTreeMap<String, usize> = Default::default();
+        let mut filtered: Vec<String> = Vec::new();
+        for (_, e) in rows() {
+            let sex = e.info("Sex");
+            let sex = if sex.trim().is_empty() { "(no column)".to_owned() } else { sex.trim().to_owned() };
+            *by_sex.entry(sex.clone()).or_default() += 1;
+            // Only 2 and 3 are refused, and each refuses one sex: say which, or the row reads as
+            // "this item is filtered" when it is filtered for exactly one of the two.
+            if sex == "2" || sex == "3" {
+                filtered.push(format!("id={} sex={sex} refuses={} name={} zip={}", e.id,
+                    if sex == "3" { "male" } else { "female" }, e.name,
+                    e.extra.get("__zip").map(String::as_str).unwrap_or("-")));
+            }
+        }
+        // Both halves on one line: the total is what makes the "2 or 3" count mean anything.
+        eprintln!("ok-extract: CATALOG {which} cat={want_cat} census rows={} by_sex={by_sex:?} filtered={}",
+            rows().count(), filtered.len());
+        for row in filtered { eprintln!("ok-extract: CATALOG {which} cat={want_cat} {row}"); }
+    }
     for key in want {
         let hit = cat.by_id.get(key).or_else(|| cat.base.as_ref().and_then(|b| b.by_id.get(key)));
         eprintln!("ok-extract: CATALOG {which} cat={} id={} -> {}", key.0, key.1,

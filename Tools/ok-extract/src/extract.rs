@@ -3377,6 +3377,10 @@ fn lists_stage(game_root: &Path, parsed_card: &Option<CardInfo>, outfit: i32, ou
     manifest: &mut Manifest) -> Result<ListsStage, String> {
     let t_sub = Instant::now();
     let vanilla = crate::list::load_characustom_dir_shared(&game_root.join("abdata/list/characustom"));
+    // `OK_DEBUG_CATALOG` had call sites only inside the *mods* catalogue builders, so asking it about a
+    // category whose rows are vanilla printed nothing at all -- and nothing is what "this category has
+    // no such rows" looks like (2026-12-05, asking for the 105/107 `Sex` census).
+    crate::list::debug_catalog("vanilla", &vanilla);
     profile_tick("lists: vanilla", t_sub);
     let t_sub = Instant::now();
     let ramp_png = configured_ramp_png(game_root, &vanilla);
