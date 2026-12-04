@@ -292,6 +292,15 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
 所以 `_Color` 給 0.0196、`_MainTex` 是 8×8 全白替代圖、`_ShadowColor` 是 1 的情況下，畫面還是 0——
 中間一定還有一項把它乘成零（`_ColorMask` 的解讀、或這幾個 renderer 根本沒走到我以為的那個 program）。
 下一步：`OK_SHARED_PARAM_DUMP` 逐段比 `ForgeHairProgram.inl`，或在原作實機開同一張卡對照。
+## 2026-12-04　斑块的位置：全身散布、正面平坦处也有；有斑块的卡胸骨两侧有两条竖直边界，没斑块的卡没有（F 組，f-yvonne，E 树读卡器，KK 卡走 installation）
+
+现成图（`KKArms1204/tw_default`、`tri_default_A` 的 torso，第一张就过），量法与座标在 `Saved/Tests/MottleWhere1204/README.md`，标注图 `c01.lines.png`、`c04.lines.png`。
+- 斑块：c01／c02／c04／c05／c11 都是全身散布，正对镜头的胸腹正面、大腿正面有大片斑块，不是只在轮廓／斜角。这个机位约 22 px／cm，正面区是放大取样（mip 0，按解析度估算，UV 岛大小没量）。
+- 两条竖直边界：五张有斑块的卡都在胸骨两侧，左线梯度 40～90、从锁骨到大腿；右线上段明显。换成身体距离是中线两侧 2.3～3.1 cm、左右对称，胸大的 c11 较宽。**没斑块的 c03、c10 在同样窗口里梯度 ≤25，没有这两条线。**
+- 没看到笔直的横线；胸下那条横边跟着乳房下缘弯。
+- 两条线**没有归因**（协调者已派 A 线映回 UV、在贴图空间比对）。
+- 协调者更正了 A 臂的判准：截图本来就不可能逐位元相同，截图用「同组态 A-vs-A 噪声底内」，逐位元只用在 extractor 的输出 hash。
+
 ## 2026-12-04　flip 三臂的 A、B 臂：开关有作用、作用范围也对，但 c06 的打光只变了一点（c06 的法线和斑块卡不是同一张，裁不了 flip）（F 組，f-yvonne，E 树读卡器，KK 卡走 installation）
 
 - 拍法：E 树读卡器（执行档 10:34，含 e42e7157f），A 线给的窗口 10:40～10:48。`OK_GAME_ROOT=F:/Koikatsu/Koikatsu1/Koikatu`，torso 机位，`--ref KKShotCoord12`。default1、noflip（`OK_ME_BODY_NORMAL_NOFLIP=1`）、default2 各开一次读卡器，每张卡每趟一张图。图与日志在 `Saved/Tests/FlipArms1204/`。
