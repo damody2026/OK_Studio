@@ -839,6 +839,14 @@ pub fn log_limb_correction_flags(clip: &str, scene_mode: i32, correct_arm: bool,
          correct_hand={correct_hand}"));
 }
 
+/// Who the limb corrections apply to at all, as a rule rather than as an `if` repeated at each call site:
+/// `ChaControl.cs:577` guards the whole block with `if (base.hiPoly && base.sex == 1)`, so 0.92 and 0.9 are
+/// a **high-poly female's**. KK's `sex` is 0 male, 1 female. A male rig carries the same `cf_j_forearm01_*`
+/// and `cf_j_hand_*` names, so matching on the bone name does not stand in for this test -- c12 (male,
+/// `cm_body_00_n`) was getting the female forearm 0.92 and hand 0.9 while the original leaves both at 1
+/// (B line against `KKMakerRef1204`, 2026-12-04).
+pub fn limb_corrections_apply_to(sex: i32, hi_poly: bool) -> bool { hi_poly && sex == 1 }
+
 pub fn apply_scene_limb_size_corrections_locals(skel: &mut Skeleton, correct_arm: bool, correct_hand: bool) {
     let arm_x = if correct_arm { 0.92 } else { 1.0 };
     let hand_yz = if correct_hand { 0.9 } else { 1.0 };
@@ -3896,5 +3904,39 @@ mod limb_correction_pinning_tests {
         assert_eq!(arm_of("f_aruki_00_00_01"), (false, true), "a gameplay clip does not");
         assert_ne!(arm_of("GSit_00").0, arm_of("f_aruki_00_00_01").0,
             "if these ever agree, (a)'s pinning is no longer the thing that fixes the reader");
+    }
+}
+
+#[cfg(test)]
+mod limb_correction_audience_tests {
+    use super::*;
+
+    /// Who the corrections apply to. The rule is `ChaControl.cs:577`'s `hiPoly && sex == 1`, and this gate
+    /// is on the **rule**, not on a copy of the `if` at one call site -- that is why
+    /// `limb_corrections_apply_to` exists as a named function instead of an inline condition.
+    ///
+    /// The male half is the negative control, and it is the half that was wrong: the card-open path
+    /// (`extract.rs`) had no sex test at all while both session paths did (`session.rs:2923`, `:3271`), so
+    /// c12 (male) came out with the female forearm 0.92 and hand (1, 0.9, 0.9) against the original's
+    /// (1,1,1) and (1,1,1). The reasoning that let it stand -- "matching `cf_j_*` already means female" --
+    /// is false, and the second assertion here is the one that says so.
+    #[test]
+    fn the_limb_corrections_are_a_high_poly_females() {
+        assert!(limb_corrections_apply_to(1, true), "a high-poly female gets them");
+        assert!(!limb_corrections_apply_to(0, true), "a male does not, however his bones are named");
+        assert!(!limb_corrections_apply_to(1, false), "nor a low-poly female");
+        assert!(!limb_corrections_apply_to(0, false));
+
+        // And what they do when they do apply, so a change to either value is said here too.
+        let bone = |name: &str| Tf { sibling_index: None, name: name.into(), parent: None,
+            pos: [0.0; 3], rot: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3] };
+        let mut tfs = std::collections::HashMap::new();
+        tfs.insert(1, bone("cf_j_forearm01_L"));
+        tfs.insert(2, bone("cf_j_hand_L"));
+        let mut skel = Skeleton { names: Vec::new(), worlds: Vec::new(), rest: Vec::new(),
+            smr_count: 2, tfs: tfs.into(), bone_ids: vec![1, 2], source_mesh: 0 };
+        apply_scene_limb_size_corrections_locals(&mut skel, true, true);
+        assert_eq!(skel.tfs[&1].scale, [0.92, 1.0, 1.0], "forearm: x only");
+        assert_eq!(skel.tfs[&2].scale, [1.0, 0.9, 0.9], "hand: y and z only");
     }
 }

@@ -581,7 +581,15 @@ pub(crate) fn note_normal_map(role: &str, name: &str, png: &[u8], source_srgb: b
         let n = |o: usize| u32::from_be_bytes([png[o], png[o + 1], png[o + 2], png[o + 3]]);
         format!("{}x{}", n(16), n(20))
     } else { "?x?".to_owned() };
-    crate::profile::line(format!("ok-extract: normal map role={role} name={name} srgb={source_srgb} \
+    // The field is named `src_srgb`, not `srgb`. It is the **source** colour space of the bytes that came in,
+    // which is a different thing from the slot flag UE receives, and the old name invited the second reading:
+    // B line read `srgb=true` on `_NormalMapForMatCap` here, next to a UE-side dump showing that slot bound at
+    // `srgb=0`, and filed it as a latent order-dependence defect -- "the bytes are already linear but the flag
+    // says sRGB, so if that landing ever builds the shared texture first, both slots de-gamma once too often"
+    // (2026-12-04). There is no such defect: the slot flag for this family is written explicitly as 0 by
+    // `mark_native_runtime_normal_texture` (`[1, wrap, wrap, 0, 0]`), which is the other half of the pair
+    // `89f4c27a1` landed. The two readings never disagreed -- they are two different fields.
+    crate::profile::line(format!("ok-extract: normal map role={role} name={name} src_srgb={source_srgb} \
         size={size} bytes={} fnv={:016x}", png.len(), png_fnv(png)));
 }
 
