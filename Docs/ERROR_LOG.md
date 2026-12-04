@@ -12967,7 +12967,7 @@ C037 實測：`okId` 前後一致（`6efd50c6…0075`），嚴格開卡 ok。
   - 原本开跑时就设成 `--game`（每一趟都设自己要的值），收尾的还原放在 `xpcall` 之后，不管成不成功都会跑。但读卡器中途死掉时（c07 GPU hung），那一句 `ui_exec` 送不到任何人，下一个读卡器就沿用了 KK 原作的目录。
   - 现在还原的回应里没有 `gameroot=` 时，直接改写读卡器开机时读的 `Saved/Config/WindowsEditor/GameUserSettings.ini` 的 `[OKGameRoot] Root=`（函式 `write_root_ini`；`default` 时删掉这个键，和 `ok.ReaderScreen gameroot default` 一样），这时读卡器已经不在，不会互相覆写。
   - 测试（`scratchpad/test_root_ini.lua`，直接从脚本原文取出这个函式来跑）：取代既有的 `Root=`、段落里没有 `Root=`、没有这个段落、`default` 删键、别的段落的 `Root=` 不动，五种情况。第一次「没有段落」FAIL（多一行空行），修好后 `ALL PASS`。
-  - 「读卡器真的死掉」那条路径**没有实机跑过**。
+  - 「读卡器真的死掉」那条路径**没有实机跑过**。（下一条已实机跑过。）
   - 手动开读卡器的那几次也照同一个原则：每次开跑先设这一趟要的值，不依赖上一趟有没有还原。
 - `Docs/READER_I18N.md` 加了一段：文字表是开机时读一次的，验收新字串前先重开读卡器。
 - 原作侧的固定参考：`Saved/Tests/KKShotCoord12/` 本来就是原作探针拍的完整 12 张 × 4 个视角，不必重拍。在那个资料夹写了 `REFERENCE.md`，内容包括：
@@ -12995,3 +12995,11 @@ C037 實測：`okId` 前後一致（`6efd50c6…0075`），嚴格開卡 ok。
     - 我们的前臂／上臂比 0.910，原作 0.989。
   - ⇒ 缺在前臂与手，上臂没缺。跟先前「指尖跨幅短 4 %、腋下→手腕短约 5.5 %」一致。
   - 只有 c01 有我们这一侧的骨骼读数；其余 11 张与 rest 骨架（shape／ABMX 之前）那一组要读卡器再跑一趟，等同步放行后一起做。
+- **读卡器中途死掉时的游戏目录还原，实机验过**（F 树 6e6ab8e8f，`kk_reader_shots.lua --ref Saved/Tests/KKShotCoord12 --cards Saved/KKCompatCards --game F:/Koikatsu/Koikatsu1/Koikatu --out Saved/Tests/ReaderDeath1204 --views full`，输出全文 `Saved/Tests/ReaderDeath1204.run.txt`）：
+  - 开跑前 ini：`Root=D:/KoikatuSunshinezz`；脚本读到 `game root before: D:/KoikatuSunshinezz user=yes`。
+  - Card01 拍完、Card02 开着时，ini 已是 `Root=F:/Koikatsu/Koikatsu1/Koikatu`（失败模式确实存在：这时读卡器一死，下一个读卡器就开在 KK）。
+  - 停掉我自己启动的读卡器（PID 97168，先核对命令列是 `F:/OpenKoikatsu/OpenKoikatsu.uproject … -game`）。
+  - 脚本：Card02 `FAIL camera … pid 97168 is already gone`，Card03～12 `FAIL open`，然后 `game root restored in the ini (the reader did not answer: Error: no game answers on the UI channel …): Root=D:/KoikatuSunshinezz`。
+  - ini 读回：第 77～78 行 `[OKGameRoot]`／`Root=D:/KoikatuSunshinezz`。
+  - 再开一个读卡器（PID 37796）读回：`gameroot=D:/KoikatuSunshinezz user=yes`、`zipmods=7351`，用 PID 停掉。
+  - 顺带发现：这一趟 11 张卡 FAIL，脚本结束码仍是 0。卡片层的失败只印出来、不影响结束码，用结束码判断成败会被骗；要看输出里的 `FAIL`。没改。
