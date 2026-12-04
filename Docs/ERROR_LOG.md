@@ -15156,3 +15156,62 @@ B 不响，因为那条测试**自己呼叫 `record`** ⇒ 它守的是**载体*
 端到端的「从现在起转的卡开起来带自己的答案」也是未量：
 `D:\KoikatuSunshine`（CrowdAPNG 全部 101 张的来源树）在这台机器上已经不存在，
 那个转换在这里重现不了。
+
+### 2026-12-04（A 线）身体 ME 贴图清单的分母：9/12 张卡带 normalmapdetail，而我们那条清单问不到它
+
+协调者派的第一步是「**先让仪器问得到**」：身体那条 ME 贴图清单的命中／未命中各印一行、带分母。
+在那之前那个回圈**只在命中时印一行** ⇒ B 线在 159 个读卡器 log 里找到 **0 行**，
+而那个 0 **分不开**「这张卡什么都没覆写」与「这条路从来没跑」。
+
+加上一行之后（`ME body slots asked=… card_holds=… not_asked_for=… other_body_named_objects=…`），
+12 张 KK 卡逐张量到：
+
+```
+normalmapdetail 在身体材质上：9/12（c01–c06、c10、c11、c12）
+c09  holds=7 而其中**没有** normalmapdetail
+c07/c08  holds=0（身体材质没有任何 ME 贴图）
+```
+
+⇒ **和 B 线独立读出来的 9/12（f95edaf53）逐张相同** —— 两条不共用仪器的路落在同一组卡上。
+
+而分母同时露出一件比派工更大的事：那条清单**只问 4 个 slot**，
+而多数卡的身体材质上有 **6 个**它不问的（c10 有 8 个）：
+```
+matcap_sampler  normalmapdetail  normalmapformatcap  set_highcolormask  set_matcapmask  texture2
+（c10 另有 overtex1、overtex2）
+```
+**而「这条清单不问」不等于「被丢掉」**：`KKUTS_EXTRA_TEXTURE_SLOTS`（`lib.rs:283-289`）里有
+`_NormalMapForMatCap`、`_MatCap_Sampler`、`_Set_MatcapMask`、`_Set_HighColorMask`
+⇒ 那 4 个很可能由 `accessories.rs` 那条路接走（**未量**：身体走不走那条还要读）。
+**而 `_NormalMapDetail` 与 `_Texture2` 两份清单里都没有** ⇒ 它们才是「真的没人问」的候选。
+⇒ 所以这一行的栏位名是 `not_asked_for`（这条清单没问），**不是** `dropped`。
+
+#### 而头的清单有、身体的没有，原因在 git 里查不到
+
+`git log -S` 两边都停在 11-04 历史改写后的重构提交
+（`306ba1ffc` 开卡主流程搬进 `extract.rs`、`c9985e635` 头部与身体搬进 `head_body.rs`），
+两笔都只是**搬动** ⇒ 「漏抄还是刻意」**不可追溯**（这是全专案的性质，不是这一条的特例）。
+能读出来的是结构，而结构要按结构讲：
+- 头：一个**泛用回圈**（`head_body.rs:269`）走一张具名 slot 清单，带 `shader_extra_textures` 回退、
+  `mark_material_editor_texture`，并对 `_NormalMapDetail`／`_NormalMapForMatCap`／`_NormalMapa` 做法线转换。
+- 身体：一个写死的 4 路 `match`，写进 `mesh.detail_mask_png` 这类**专用栏位** ⇒
+  **它没有承载额外 slot 的形状**。
+而载体本身是有的：`shader_extra_textures` 是 `unity.rs:1827` 上的栏位、身体与头**同一个型别**，
+`add_draw_liquid_textures` 对任何 mesh 都填它 ⇒ 缺的是那个回圈，不是承载。
+
+#### 两个这一趟自己踩到的量测陷阱
+
+**(1) 同一个输出资料夹让 ok-extract 整条管线短路。** 第二趟量测 12 张全部 `NO_LINE` 而
+`EXIT=0`，我差点据此判「那一行没生效」；stderr 只有 82 bytes，内容是
+`cache hit …\mebody\c01, skip reparse` ⇒ **一个提早结束的 run 印出的 0 行，和真的 0 行长得一模一样**，
+而这一次它连结束码都是 0。做法：每一趟量测用**新的空输出资料夹**。
+
+**(2) 我自己那一行的筛子是一个 substring。** 第一版用 `k.3.contains("body")`
+⇒ 把 `cf_m_bodytights.*`（**衣服**）也算进来，c12 的 3 个身体属性被印成 27 个。
+改成只认 `cf_m_body`／`cm_m_body`，另外一栏印 `other_body_named_objects`（c12 = 33）
+⇒ 不让它们消失，也不让它们混进去。**和「一个按词抓的 grep 把两条讯息混在一起」同一条，
+只是这一次犯在我自己写的仪器上。**
+
+**(3) manifest.json 答不了「送出的槽有没有它」。** 我拿 `manifest.json` 搜 `NormalMapDetail`
+得到 False —— 而同一份搜 `NormalMapForMatCap`（已知有在处理的那一个）**也是 False**
+⇒ 那份档案根本不记 slot 名 ⇒ **问错名字的「缺」和真的缺分不开**，这个读数作废。

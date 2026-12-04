@@ -931,9 +931,39 @@ pub(crate) fn extract_session_from_info(
                 mesh.texture_png = Some(png.to_vec());
                 mark_material_editor_main_texture(mesh);
             }
-            for (slot, setter) in [
+            const ME_BODY_SLOTS: [(&str, u8); 4] = [
                 ("detailmask", 0u8), ("linemask", 1), ("normalmap", 2), ("alphamask", 3),
-            ] {
+            ];
+            // **The denominator for every "this card overrides no body texture" reading.** Until now
+            // the loop below printed a line only on a hit, so "the card overrides nothing" and "this
+            // path never ran" printed the same nothing -- B line found **0** of those lines across 159
+            // reader logs, and that zero cannot tell the two apart (2026-12-04). So both halves go out
+            // on one line: the slots we ask for, and the body properties the card actually holds. A
+            // property the card carries that is not in our list is then visible instead of being
+            // invisible by construction, which is how `_NormalMapDetail` stayed invisible: the head's
+            // list (`head_body.rs`) has it, this one does not.
+            {
+                // Exactly the body's own draw material, not "anything whose name contains body": the
+                // first version of this line matched `cf_m_bodytights.*` as well, which is a garment,
+                // and on c12 that turned 3 body properties into a list of 27. A substring is the same
+                // mistake as a grep for a word two messages share.
+                let is_body_mat = |o: &str| {
+                    let o = o.to_ascii_lowercase();
+                    o == "cf_m_body" || o == "cm_m_body"
+                };
+                let mut held: Vec<String> = card.me_tex.keys()
+                    .filter(|k| is_body_mat(&k.3)).map(|k| k.4.to_ascii_lowercase()).collect();
+                held.sort();
+                held.dedup();
+                let dropped: Vec<&String> = held.iter()
+                    .filter(|p| !ME_BODY_SLOTS.iter().any(|(s, _)| *s == p.as_str())).collect();
+                let others = card.me_tex.keys()
+                    .filter(|k| !is_body_mat(&k.3) && k.3.to_ascii_lowercase().contains("body")).count();
+                eprintln!("ok-extract: ME body slots asked={:?} card_holds={}/{:?} not_asked_for={}/{:?} \
+                    other_body_named_objects={others}",
+                    ME_BODY_SLOTS.map(|(s, _)| s), held.len(), held, dropped.len(), dropped);
+            }
+            for (slot, setter) in ME_BODY_SLOTS {
                 if let Some(png) = me_texture(Some(&card.me_tex), outfit, "body", None, mesh, slot) {
                     eprintln!("ok-extract: ME body {slot} bytes={}", png.len());
                     match setter {
