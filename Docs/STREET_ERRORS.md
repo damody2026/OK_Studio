@@ -2837,3 +2837,26 @@
   - 對照：`skin_all` 後的 CPU positions 會跟著動作在頭座標裡漂（喝中 t=3 時 y 0.166、z 0.15，往下往前，正是「跑到眼睛上」的方向）。這是因為 1 說的 rest 不蒙皮：那份頂點留在身體空間，要靠消費點套追隨矩陣。**哪個消費點如果直接拿 CPU positions 畫、沒套 rigid 項，就會正好是這個症狀**。但上面三個消費點都套了，我掃到的範圍裡沒有直接用它的。
 - **沒讀到的寫入者**：3 的 GPU 那一支（shader 裡由 GPU clip 通道算出的 `a_n_headside` 節點，以及 113 行的常數），還有街區喝飲料時實際走的是三個消費點中的哪一個。這兩樣都要開遊戲讀。
 - **下一步**：3 有不只一個寫入者。在三個消費點加寫入者標籤（C++ 沒有 `#[track_caller]`，改用 `__FILE__`／`__LINE__` 經巨集一路傳下去，每部件每個消費點印一次），並做反面測試：讓兩個不同的點各寫一次，確認印出的 file:line 是兩個不同的地方。接著在遊戲內讓胡桃穿 outfit 3 喝飲料，讀出走的是哪一點、那一點給的 `a_n_headside` 世界矩陣。這要占 slot。
+
+## 2026-12-04：攻略 R2 #33 續——(a) 的 dry run：照字面做會變差；改成只算單一房間的 (a') 大致變好（沒改資料，第二步待決）
+
+- **做法**（沒改資料、沒占 slot）：用包裝腳本（scratchpad `dry33.lua`）把 `Tools/build_street_city_places.lua` 的所有寫檔導到暫存資料夾，跑三次：base（原樣）；rooms（`owner()` 與 `street_city_new_anchors.lua` 的 `owner` 都加上各自成為地點的房間框，面積相同時 game place 優先）；rooms1（同上，但只算單一房間，排除 `room_building_common`、`room_shop`、`room_service`、`room_retail` 與 `furniture bounds + 1.5 m` 的退路框）。用「位置＋kinds＋名字去尾數字」對列。原檔 `city_anchors.json`、`places.json` 的時間戳沒變。
+- **(a) 照字面（rooms）**：25,467 列中，地點改變 1,228、消失 2,806、新增 1,191；消失的 2,754 列在 60 cm 內有改名或併進房間自己的錨點，真正附近什麼都沒有的 52 列（onsen 22、public 22，seat／lie）。**結果變差，公共與宿舍都是**：11 個 `room_building_common`（家具範圍 +1.5 m 的整層退路框）與 `room_shop` 的樓層框把 game place 的錨點搬走——station 座位 131→0、公車站 1→0；hotel 座位 37→6、dining 2→0、feed 17→1；onsen 的 lie 22→0；campus_ad 座位 40→0、feed 20→0；manga_cafe 座位 16→6；兩個宿舍的 dining 4→0、feed 5→0。
+- **(a') 只算單一房間（rooms1）**：地點改變 871、消失 2,184（多半是改名或併入）、新增 1,053。三個可疑地點的 nap 房（`sc-0505`、`li-0508`、`cv-0506`，`room_nap`）的座位與廁所移到 nap 房：cafeteria 座位 99→93、library 59→51、civic 119→111；station、campus_ad、manga_cafe、hotel 的 dining／feed 都不變；宿舍 seat 843→427、toilet 146→94、closet 416→208、vanity 134→82（各房間的家具歸到該房間 `d1-xxxx`／`d2-xxxx`），dining／feed 不變。
+- **手判樣本**（(a') 的列）：
+  - 公共 10 列：
+    - cafeteria `seat3`→`sc-0505`（5F nap 房）更好；civic `seat`→`cv-0506` 更好；library `seat6`→`li-0508` 更好：nap 房的座位不再當成餐廳、市民中心、圖書館的座位。
+    - bookstore `dining2`（3F）→`s07-0301`（店樓上的住家）更好：逛書店的人不會到樓上住家吃飯。
+    - hotel `vanity51`→`motel_301` 更好：套房自己的梳妝台。hotel `tub34`→`motel_201` 更好：套房裡的浴缸。
+    - **hotel `vanity10`（room 欄 `motel_411`）→`motel_410` 更差**：相鄰套房的框重疊，「最小框」把它歸給隔壁套房。
+    - onsen `seat`→`s19-0301`（nap 房）更好。
+    - public `seat633`→`tr-0204` 一樣：公共座位歸到它所在的房間，用途不變。
+    - drinkshop `staff2`［staff_room,closet,changing］（3F）→`s02-0301` **待查**：店員換班是不是用它，沒查。
+  - 宿舍 10 列：
+    - girls_dorm `wardrobe114`→`d1-0306`、boys_dorm `wardrobe114`→`d2-0306`：一樣（衣櫃本來就是那間房的）。
+    - girls_dorm `vanity28`→`d1-0206`、boys_dorm `vanity28`→`d2-0206`、girls_dorm `toilet28`→`d1-0606`、boys_dorm `toilet28`→`d2-0206`：更好。原本住在宿舍的任何人都會被分到別人房間的梳妝台或廁所；改後宿舍剩 82 個梳妝台、94 個廁所在公共處。
+    - boys_dorm `seat109`→`d2-0606`：更好，來訪的女角不再坐進隨便一間男生房。
+    - girls_dorm 的房內座位（843→427）、boys_dorm 的房內座位：**待查**。她「在宿舍休息」若要坐自己房間，就得從房間地點找，排程目前只拿 `girls_dorm` 的錨點。這一點沒查，判不出更好或更差。
+- **(a') 也還有兩個缺口**：onsen 的 lie 22→0（`s19-0101`／`s19-0201` 是 `room_spa`，那是溫泉自己的休息區，應排除，更差）；相鄰套房框重疊造成的錯配（上面的 vanity10）。
+- **判定（第二步待決）**：照協調者的規則，(a) 照字面宿舍變差、公共也變差，所以不能整個落地。(a') 在公共建築上大致更好（另要排除 `room_spa`、處理套房框重疊）。宿舍的家具類更好，座位類要看排程怎麼找她自己的房間。要不要改用 (a')、宿舍那條要不要另立一列，交協調者決定。
+- **上限註記**：上一節的 3,098／25,212 是上限，含 `room` 欄取「第一個包住的框」的雜訊；這次 dry run 用的是實際重跑產生器的差異，不依賴 `room` 欄。
