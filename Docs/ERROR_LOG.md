@@ -12237,3 +12237,102 @@ matcap 那一問就是這樣判掉的。**先前我只點名 `unity.rs:5694` 一
 2. `cargo build` 與跑卡串成 `if ($?) { … }`，**那個閘靜默跳過了後半**，輸出只剩一行 `Finished`，
    而那和「跑了但沒有東西可印」長得一模一樣。拆開重跑才拿到 22 行。
    **一個條件閘的「沒輸出」和一個步驟的「沒執行」在終端上同形。**
+
+## 2026-12-04（續）　一個 dump 的值域：問不了的問題和「答案是否」同形
+
+A 線（E 樹）。這一則**先說哪幾筆已經落過檔**，免得看起來是漏了：
+
+```
+mip_policy 的洩漏（47 裡 25 個 >1、33 個寫入點裡 11:2 的慣例分裂）  ⇒ 已落，同日前一則本檔第三節
+KKPreviewActor.cpp:431 的錯注解（det=+1，兩次反射合成旋轉）          ⇒ 已落，計畫文件一之一百〇一第一節
+四筆重取樣點的可達性（okCh 閘門、fn tangents、FilterType::Up 近似命中）⇒ 已落，計畫文件一之九十七
+```
+
+下面兩筆：一筆是**更正我自己同日落的檔**，一筆是新的。
+
+### 一、更正：預設圖是 `bump` 不是 `white`（我同日落的那一節寫錯了）
+
+本檔同日第四節寫「我們沒供的槽，UE 綁該槽宣告的預設（`KKNativeSkin.cpp:82-85` → `"white"`）」。
+**`white` 是初值，而它在同一行就被覆寫了**：
+
+```cpp
+// KKRuntimeSharedMaterial.cpp:99 —— 決定預設圖的「名字」
+for(const auto& T:Textures){ … V.Default=TEXT("white");
+    for(const auto& P:Properties) if(V.Name==P.Name){ V.Default=P.DefaultTexture; break; } O.Textures.Add(V); }
+// KKNativeSkin.cpp:82-88 —— 只是「用」它
+if(const auto* Found=Textures.Find(Slot.Name))Texture=Found->Get();
+if(!Texture){ const FString Key=Slot.Dim==4?TEXT("cube"):Slot.Dim==3?TEXT("volume"):Slot.Default;
+              if(auto** Hit=Defaults.Find(Key))Texture=*Hit; else { …現造 1×1… } }
+```
+
+實際宣告（`GKKUTSProperties`，160 條，其中 29 條宣告非空 `DefaultTexture`）：
+
+```
+_NormalMap / _NormalMapDetail / _NormalMapForMatCap        -> bump
+_MatCap_Sampler / _overtex1,2,3 / _ColorMask / _DetailMask / _LineMask / _NormalMask -> black
+_MainTex / _RampGx / _1st_ShadeMap / _2nd_ShadeMap / …     -> white
+```
+
+⇒ 那條忠實性問題要改寫成：**身體法線的過濾／wrap 來自「綁著 `bump` 預設圖」的那個槽**
+（`_NormalMap` slot 17 借 Sampler14 = `_NormalMapDetail` slot 20 的，而 `_NormalMapDetail` 全樹 0 筆）。
+`bump` 是平坦法線，`white` 不是，**而兩者給 sampler 的狀態也不必相同** ⇒ 這不是措辭差別。
+分母：KKUTS 槽表 26 ＝ 8（有圖＋有紀錄）＋1（`_NormalMap`：有圖、無紀錄）＋17（無圖 ⇒ 宣告的預設）。
+
+**兩個歸屬也一起釘**：`:99` 設名字、`KKNativeSkin.cpp:82-88` 用名字（維度優先 cube／volume，
+否則用 `Slot.Default`，查行程級 `Defaults` 快取、沒有才現造）。**不是兩個並列的來源**，
+而我先前寫「`KKNativeSkin.cpp:82-85` → white」是**歸屬錯了**。
+
+**這一筆的形狀**：一個初值與它被覆寫後的值在**同一處**，而讀到初值會給出一個完全合理的答案 ——
+`white` 聽起來就像「沒給就給白的」。比讀到錯值難發現，因為沒有任何東西看起來不對。
+同日第二次（另一次是 `KKRuntimeMaterial.cpp:268`：struct 預設 `SRGB=true`，
+而下一句就用 `!Linear` 蓋掉它）。**同一天出現兩次 ⇒ 它不該靠記性避開**：
+報一個預設值／缺省行為時，要回答**四件** ——
+哪一個呼叫點傳了什麼 ／ struct 或初值是什麼 ／ 哪一個生效 ／ **這個欄位在我手上的 dump 裡可不可問。**
+
+### 二、新：同一個 property 可以被加兩次，而兩次的 `Linear` 相反
+
+```
+KKRuntimeMaterial.cpp:265  auto Add=[&](const FString& Property,const uint8* Bytes,int32 Length,
+                                        bool Linear=false,bool Clamp=false)
+KKRuntimeMaterial.cpp:268  S.SRGB=!Linear; S.WrapU=S.WrapV=Clamp?1:0;
+KKRuntimeMaterial.cpp:273  if(ok_part_texture_settings(...)==0){ …才覆寫 Filter/Wrap/SRGB/EncodedMips… }
+KKRuntimeMaterial.cpp:295  }P.Textures.Add({Property,Index});return true;        ← 沒有去重
+KKRuntimeMaterial.cpp:306  !Add(TEXT("_NormalMap"),V.normal_map,V.normal_map_len,true)   ← 專用欄位，Linear=true
+KKRuntimeMaterial.cpp:302  for(const auto& Name:…GetArrayField("shader_textures")){ …Add(Property,Bytes,Length) }
+                                                                                  ← 一個 Linear 都不傳 ⇒ false
+```
+
+⇒ 一個**同時**出現在專用欄位與 `shader_textures` 的 property，會被加兩次，而兩次的 `SRGB` 相反。
+分母（E 樹，c01，22 個部件，`OKTEXSET-FIELDS`）：
+
+```
+both≠0 的 7 個部件：_MainTex ×7、_DetailMask ×4、_NormalMap ×2
+  o_tang           both=3 ["_MainTex","_NormalMap","_DetailMask"]   _NormalMap=41730
+  on_head_ribonmid both=3 ["_MainTex","_NormalMap","_DetailMask"]
+  cf_O_canine / cf_O_tooth both=2 ；cf_O_namida_S/M/L both=1
+  body(o_body_a)   both=0 ⇒ 它的 _NormalMap 只在專用欄位 ⇒ 純走 :306 的 Linear=true
+```
+
+**法線類那兩個實例不同，要分開判**：
+
+```
+o_tang 的 _NormalMap           兩邊都有 ＋ 無 sampler 紀錄 ⇒ :273 不覆寫 ⇒ 兩份 SRGB 相反 ← 缺陷候選，1 個
+on_head_ribonmid 的 _NormalMap 兩邊都有 ＋ 有紀錄         ⇒ 兩份都被紀錄覆寫        ← 良性
+```
+
+⇒ **缺陷在「雙重加入 ＋ 缺紀錄」這個合取，不在「走錯通道」。** 只要有紀錄，雙重加入本身無害。
+**最終哪一份生效是 UE 側的**（`Textures` 那張表怎麼解同名項），不在這一側斷言。
+
+**而這一筆更正了我同日自己的描述**：我先前報「走 `shader_textures` 供法線圖而我們不送紀錄，1 筆」——
+數字對、範圍對，**而機制描述錯了**：`o_tang` 的圖**兩邊都有**，不是只走 `shader_textures`。
+錯的原因正是上面那條第四件：舊那一行的 size 查法是 `shader_textures.get(key).or(專用欄位)`，
+`shader_textures` 先命中 ⇒ **「專用欄位是空的」與「我從來沒看專用欄位」印出來一模一樣** ⇒
+我據此寫出的機制是錯的，而那一行本身不是錯的 —— **它的值域裡沒有這個問題。**
+新加的 `OKTEXSET-FIELDS`（提交 `9c4378dcc`）第一次就抓到了它。
+
+### 三、順手一筆：按名字列一個欄位，而它屬於另一個 struct
+
+把 `session.rs:735` 的 `pub color_mask` 列進「專用欄位」清單時 `E0609` 擋下來 ——
+那個同名欄位屬於**另一個 struct**，`SessionPart` 沒有它。
+編譯器這次抓到了，**而若它剛好存在、型別也對，就會變成一個描述錯對象的讀數**。
+注解裡寫明了為什麼不列它，否則下一個人會以為是漏了。
