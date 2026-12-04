@@ -874,6 +874,29 @@ pub fn apply_abm(
     }
     let name2id=rig_name_index(skel,false);
     let mut applied = 0usize;
+    // Landing ②: the modifier values themselves for the arm chain, so the three-way split can say **which
+    // value** moved it rather than only that something between `rest` and `final` did
+    // (`shape::dump_arm_chain`'s `stage=rest|final`). Inside `apply_abm` rather than at its three call sites
+    // (`extract.rs:211`/`:277`/`:325`), so one landing covers all of them.
+    if std::env::var("OK_ARMLOG").is_ok() {
+        let mut hits = 0usize;
+        for b in abm {
+            let n = b.name.as_str();
+            if !(n.contains("arm") || n.contains("shoulder") || n.contains("hand") || n.contains("wrist")) {
+                continue;
+            }
+            let d = b.for_coord(coord);
+            hits += 1;
+            crate::profile::line(format!(
+                "OKARM stage=abm name={n} loc={} empty={} scale={:.6},{:.6},{:.6} length={:.6} \
+                 pos={:.6},{:.6},{:.6} rot={:.6},{:.6},{:.6} in_rig={}",
+                b.location, d.is_empty(), d.scale[0], d.scale[1], d.scale[2], d.length,
+                d.pos[0], d.pos[1], d.pos[2], d.rot[0], d.rot[1], d.rot[2],
+                name2id.contains_key(&b.name)));
+        }
+        // Both denominators: an empty arm-chain selection and an empty card are different facts.
+        crate::profile::line(format!("OKARM stage=abm arm_entries={hits}/{} bones", abm.len()));
+    }
     if std::env::var("OK_ATTACH").is_ok() || std::env::var("OK_DIAG").is_ok() {
         for b in abm {
             let d = b.for_coord(coord);
