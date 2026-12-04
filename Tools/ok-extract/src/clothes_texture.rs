@@ -853,11 +853,36 @@ pub(crate) fn dump_runtime_texture_settings(parts: &[crate::session::SessionPart
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum MeNormalSrgb { Off, MatCapOnly, All }
 
+/// **`All` is the default since 2026-12-04**, and the switch now turns it off. What settled it is a reading of
+/// the original, not a preference between two of our own representations:
+///
+/// ```text
+/// kk_decomp KK_MaterialEditor/KK_Plugins/ImageHelper.cs
+///   :66  fn LoadTexture2DFromBytes(texBytes, format, mipmaps)
+///   :75  Texture2DExt.CreateTexture2DFromWebP(texBytes, mipmaps, lLinear: false, …)
+///   :83  new Texture2D(2, 2, format, mipmaps)   // the 4-arg ctor: `linear` absent ⇒ Unity defaults it false
+/// ```
+///
+/// `:83` alone would only be an overload's default value. `:75` is the same function **passing `lLinear: false`
+/// where the parameter is available** ⇒ sRGB is the author's choice, not the language's — both branches land on
+/// it. KK is a linear project, so its sampler de-gammas such a texture and the shader sees ≈0.5 for a flat
+/// normal. Measured on our side (`OK_TEXPIX`, c01, both landings): the stored flat region is **187**, and
+/// `srgb_to_linear(187/255) = 0.49698`, i.e. 187 *is* `encode(0.5)`; left linear the shader reads 0.733 and a
+/// flat normal becomes y ≈ +0.47, which is what pushed the matcap UV outside `_MatCap_Sampler`'s circle (the
+/// brown mottle on five of the twelve KK cards, with `_Is_NormalMapForMatCap = 2` doubling it).
+///
+/// A **bundle** normal map is the other family and is untouched: the game imported it with `m_ColorSpace 0`, so
+/// it is linear and must stay raw — that is what 2026-11-29 (`16c6fbca2`) established, and what fixed
+/// C037/C039/C040. Two families, one discriminator we already carry (`me_override`), so this is a
+/// classification and not a global switch. `the_me_override_srgb_arm_reaches_overrides_only` is what holds that
+/// line.
 fn me_normal_srgb() -> MeNormalSrgb {
     match std::env::var("OK_ME_NORMAL_SRGB").as_deref() {
         Ok("1" | "all") => MeNormalSrgb::All,
         Ok("matcap") => MeNormalSrgb::MatCapOnly,
-        _ => MeNormalSrgb::Off,
+        // The off switch, for a comparison shot against the pre-2026-12-04 pictures.
+        Ok("0" | "off") => MeNormalSrgb::Off,
+        _ => MeNormalSrgb::All,
     }
 }
 
@@ -1754,19 +1779,37 @@ mod normal_entry_tests {
             "the matcap family is matched case-insensitively");
         assert!(!super::is_matcap_normal_slot("_NormalMap") && !super::is_matcap_normal_slot("_NormalMapDetail"),
             "the body and detail normals are not the matcap slot");
-        // And at the picture level, with the switch off in this process, asking for the arm changes no bytes.
+        // And at the picture level. **This half inverted on 2026-12-04**: the arm became the default, so the
+        // claim is no longer "asking for it changes nothing" but "it reaches an override and only an override".
         //
         // The comparand is the **same slot** with `me_override` false, not `normal_map_stored_png`'s slotless
         // output. That used to be the same thing, and stopped being so on 2026-12-04 when the matcap family began
         // storing raw bytes instead of gamma-encoded ones (revision 52). Comparing across slots would make this
-        // assertion fail for a change of *representation*, which is not what it is about — its claim is that
-        // asking for the arm (`me_override` true) changes nothing while the switch is unset, and that claim still
-        // has teeth: with `OK_ME_NORMAL_SRGB=matcap` the two sides' effective `source_srgb` differ and this fails.
+        // assertion fail for a change of *representation*, which is not what it is about.
+        if super::me_normal_srgb() != super::MeNormalSrgb::Off {
+            for (name, png) in sources() {
+                for slot in ["_NormalMapForMatCap", "_NormalMap"] {
+                    let no_arm = super::normal_map_stored_png_from(png.clone(), true, true, false, slot);
+                    let arm = super::normal_map_stored_png_from(png.clone(), true, true, true, slot);
+                    // The reach: an override is linearised. `sources()` includes pictures whose channels are
+                    // already linear-equal under the curve (0 and 255 map to themselves), so this is asserted
+                    // over the set and not per source, with the count as the denominator.
+                    if arm != no_arm { continue; }
+                    // Equal is only allowed when the source genuinely has nothing to linearise.
+                    let rows = |b: &[u8]| crate::teximg::load_from_memory(b).unwrap().into_rgba8();
+                    let flat = rows(&no_arm).pixels()
+                        .all(|p| (1..3).all(|c| crate::texture_bake::srgb_to_linear_u8(p[c]) == p[c]));
+                    assert!(flat, "{name} {slot}: the arm is on by default and must change a non-trivial source");
+                }
+            }
+        }
         for (name, png) in sources() {
+            // A **bundle** texture is the other family: the arm must not reach it, whatever the mode.
             for slot in ["_NormalMapForMatCap", "_NormalMap"] {
-                let no_arm = super::normal_map_stored_png_from(png.clone(), true, true, false, slot);
-                assert_eq!(super::normal_map_stored_png_from(png.clone(), true, true, true, slot), no_arm,
-                    "{name} {slot}: the arm must be off until OK_ME_NORMAL_SRGB is set");
+                let bundle_linear = super::normal_map_stored_png_from(png.clone(), false, true, false, slot);
+                assert_eq!(super::normal_map_stored_png_from(png.clone(), false, true, true, slot),
+                    bundle_linear,
+                    "{name} {slot}: a linear (bundle) source must be untouched by the override arm");
             }
             // The body's `_NormalMap` landing: the same, for the path that converts rows only.
             //
@@ -1776,10 +1819,51 @@ mod normal_entry_tests {
             // **row order**, while its claim is that the sRGB arm is off — the second time today that this
             // gate's comparand drifted from the thing it is named after.
             let flip = crate::extract::body_normal_flip_rows(true);
-            assert_eq!(super::convert_runtime_normal_map_me_override(png.clone(), flip),
-                super::convert_runtime_normal_map_rows_uncached(png, false, flip),
-                "{name}: the body landing's arm must be off too");
+            let with_arm = super::convert_runtime_normal_map_me_override(png.clone(), flip);
+            let no_arm = super::convert_runtime_normal_map_rows_uncached(png.clone(), false, flip);
+            let rows = |b: &[u8]| crate::teximg::load_from_memory(b).unwrap().into_rgba8();
+            if super::me_normal_srgb() == super::MeNormalSrgb::All && with_arm == no_arm {
+                let flat = rows(&no_arm).pixels()
+                    .all(|p| (1..3).all(|c| crate::texture_bake::srgb_to_linear_u8(p[c]) == p[c]));
+                assert!(flat, "{name}: the body landing must take the arm too, or one run of bytes gets two \
+                               treatments across the two landings");
+            }
         }
+    }
+
+    /// **What the shader receives**, which is the thing the mottle was about -- not the stored bytes.
+    ///
+    /// A flat normal's G is `encode(0.5) = 187` in a MaterialEditor override (measured on c01, both landings,
+    /// `OK_TEXPIX`). With the slot linear the shader reads `187/255 = 0.733`; after the arm the stored byte is
+    /// the linearised one and the shader reads ≈0.5.
+    ///
+    /// The tolerance is **1/255 and it comes from the quantisation**, not from taste: the exact value is
+    /// `srgb_to_linear(187/255) = 0.49698`, `×255 = 126.73`, and an 8-bit store rounds that to 127, so
+    /// `127/255 = 0.4980`. Asserting 0.5 exactly would be asserting something an 8-bit texture cannot hold.
+    /// The curve is the real piecewise sRGB one (`texture_bake::srgb_to_linear_u8`); `pow(x, 2.2)` would give
+    /// 0.5049, and `_Is_NormalMapForMatCap = 2` doubles any error into y.
+    #[test]
+    fn a_flat_me_override_normal_reaches_the_shader_as_one_half() {
+        // The fixture is the measured flat region itself: G and B at 187, X in alpha at 128.
+        let mut source = image::RgbaImage::new(2, 2);
+        for p in source.pixels_mut() { *p = image::Rgba([200, 187, 187, 128]); }
+        let png = png_of(image::DynamicImage::ImageRgba8(source));
+        let flip = crate::extract::body_normal_flip_rows(true);
+        let expect = crate::texture_bake::srgb_to_linear_u8(187);
+        assert_eq!(expect, 127, "the curve's 8-bit image of 187 is the value both landings must store");
+        let shader_reads = f32::from(expect) / 255.0;
+        assert!((shader_reads - 0.5).abs() <= 1.0 / 255.0,
+            "the stored byte must reach the shader as one half within the 8-bit step (got {shader_reads})");
+        // Both landings, because the original has one texture: the matcap slot through
+        // `normal_map_stored_png_from`, the body's `_NormalMap` through the rows-only path.
+        let g_of = |bytes: &[u8]| crate::teximg::load_from_memory(bytes).unwrap().into_rgba8().get_pixel(0, 0)[1];
+        let matcap = super::normal_map_stored_png_from(png.clone(), true, flip, true, "_NormalMapForMatCap");
+        assert_eq!(g_of(&matcap), expect, "the matcap landing must store the linearised byte");
+        let body = super::convert_runtime_normal_map_me_override(png.clone(), flip);
+        assert_eq!(g_of(&body), expect, "the body landing must store the same byte");
+        // The negative half: a bundle source (`source_srgb` false) is linear already and must stay at 187.
+        let bundle = super::normal_map_stored_png_from(png, false, flip, false, "_NormalMapForMatCap");
+        assert_eq!(g_of(&bundle), 187, "a bundle normal map must not be linearised");
     }
 
     #[test]

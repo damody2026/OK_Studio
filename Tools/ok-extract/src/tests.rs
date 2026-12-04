@@ -2659,15 +2659,25 @@ fn the_body_bundle_normal_still_flips_while_an_override_keeps_its_rows() {
     source.put_pixel(0, 1, image::Rgba([80, 180, 200, 220]));
     let png = encode_png(&source).unwrap();
     let rows = |bytes: &[u8]| crate::teximg::load_from_memory(bytes).unwrap().into_rgba8();
+    // **Rows are identified by alpha, not by the colour channels.** This gate is about row ORDER; the override
+    // path also linearises G and B since 2026-12-04 (the sRGB arm became the default), and asserting whole
+    // pixel tuples made it fail for the channel values while its name is about order — the third time today
+    // that a gate in this family compared something next to the thing it is named after. Alpha is untouched
+    // here (`x_from_red` needs every alpha to be 255; these are 140 and 220), so it is a clean row label.
+    let alpha = |im: &image::RgbaImage| (im.get_pixel(0, 0)[3], im.get_pixel(0, 1)[3]);
     // The override: `extract.rs`'s `me_override` arm, with the flip the arm selection gives it.
     let me = rows(&crate::clothes_texture::convert_runtime_normal_map_me_override(
         png.clone(), crate::extract::body_normal_flip_rows(true)));
-    assert_eq!((me.get_pixel(0, 0).0, me.get_pixel(0, 1).0),
-               ([255, 90, 120, 140], [255, 180, 200, 220]), "ME override rows");
+    assert_eq!(alpha(&me), (140, 220), "the ME override must keep its row order");
     // The bundle's own map: `extract.rs`'s `else` arm. Still flipped.
-    let own = rows(&crate::clothes_texture::convert_runtime_normal_map(png));
-    assert_eq!((own.get_pixel(0, 0).0, own.get_pixel(0, 1).0),
-               ([255, 180, 200, 220], [255, 90, 120, 140]), "the bundle map's rows must still be flipped");
+    let own = rows(&crate::clothes_texture::convert_runtime_normal_map(png.clone()));
+    assert_eq!(alpha(&own), (220, 140), "the bundle map's rows must still be flipped");
+    // And the other property of the same boundary, asserted separately rather than folded in: the override is
+    // linearised and the bundle map is not. Without this half, dropping the arm would leave this gate green.
+    assert_eq!(me.get_pixel(0, 0)[1], crate::texture_bake::srgb_to_linear_u8(90),
+        "the override's G must be linearised");
+    let own_src_row0 = rows(&crate::clothes_texture::convert_runtime_normal_map(png)).get_pixel(0, 0)[1];
+    assert_eq!(own_src_row0, 180, "the bundle map's G must stay as the bundle stored it");
 }
 
 /// The two landings' row order, pinned as an assertion rather than remembered.
@@ -2710,9 +2720,20 @@ fn the_two_normal_landings_store_the_same_rows() {
         "the two landings must store the same rows");
     // Negative control: the arm that restores the old flip must NOT match, so the equality above is not a
     // property of this fixture.
-    let old = crate::clothes_texture::convert_runtime_normal_map_rows_uncached(png, false, !flip_default);
+    let old = crate::clothes_texture::convert_runtime_normal_map_rows_uncached(png.clone(), false, !flip_default);
     assert_ne!(rows(&matcap).into_raw(), rows(&old).into_raw(),
         "the restored-flip arm must differ, or this fixture is flip-symmetric and proves nothing");
+    // **And the MaterialEditor-override case, which is the one the mottle is about.** Added 2026-12-04: both
+    // sides above pass `me_override = false`, so this gate did not cover an override at all -- and an override
+    // is exactly where the two landings can diverge, because only one of them used to take the sRGB decision.
+    // Found by a reverse test whose prediction failed: with `OK_ME_NORMAL_SRGB=matcap` (the arm on one landing
+    // only) this gate stayed green, which it should not have.
+    let matcap_me = crate::clothes_texture::normal_map_stored_png_from(
+        png.clone(), true, flip_default, true, "_NormalMapForMatCap");
+    let body_me = crate::clothes_texture::convert_runtime_normal_map_me_override(png, flip_default);
+    assert_eq!(rows(&matcap_me).into_raw(), rows(&body_me).into_raw(),
+        "an override must reach both landings the same way: the original has one texture, so a mode that \
+         linearises one landing and not the other gives one run of bytes two treatments");
 }
 
 #[test]
