@@ -14601,3 +14601,79 @@ verify81 的五步全绿（cargo check ×2、cargo test --release --lib、两个
 - 分母：267 个部件里 2 个。
 
 **BepInEx**：跑前逐档备份 3315 个、0 differ；跑后改写的 3 个 cfg 已还原，3315/3315 逐字相同。
+
+## 2026-12-04　原作身体的 `_NormalMapDetail` 来自卡片内嵌的 ME 贴图（9/12 张卡有）；我们的身体路径不读这一项 ME 覆写（读码，未量）（F 组 f-yvonne，离线读卡，`Saved/Tests/MECards1204`）
+
+**怎么读的**：
+- 用 scratchpad 的 `me_dump.lua` 离线解析 12 张 KK 卡的 KKEx 区块，读 `com.deathweasel.bepinex.materialeditor`：
+  - 列出 `MaterialTexturePropertyList` 的每一行；
+  - 解出 `TextureDictionary` 每张图的 PNG IHDR 尺寸与字节数。
+- msgpack 的 bin 值解出来是 `{["$bytes"]=<hex>}`，要先 hex 解码。第一版没解，尺寸全读成 not-png，已修正后重跑。
+- 输出：
+  - `F:\OpenKoikatsu\Saved\Tests\MECards1204\me_dump.txt`（12 张）
+  - `F:\OpenKoikatsu\Saved\Tests\MECards1204\me_dump2_c03_c10.txt`（c03／c10 的 `MaterialFloatPropertyList`）
+
+**① 卡片 ME 对身体（`cf_m_body`，ObjectType 4）的贴图覆写**：
+
+| 卡 | `NormalMapDetail` | `NormalMap` | 其他 |
+|---|---|---|---|
+| c01 c02 c04 c05 c11 | 1024² / 432889 B | 2048² / 3539051 B | DetailMask、Texture2、HighColorMask、NormalMapForMatCap、MatCap_Sampler、MatcapMask |
+| c03 | 1024² / 546044 B | 4096² / 12779916 B | 同上，另加 LineMask |
+| c10 | 1024² / 560722 B | 4096² / 12779916 B | 同上，另加 LineMask、overtex1、overtex2 |
+| c06 | 4096² / 1346749 B | 1024² | DetailMask |
+| c12 | 1024² / 492261 B | 2048² | — |
+| c09 | **没有** | 2048² | LineMask、DetailMask、MatCap 那一组 |
+| c07 c08 | 身体没有任何 ME 贴图覆写 | | |
+
+- 分母：`NormalMapDetail` 有覆写的是 **9/12**（c01–c06、c10、c11、c12）。
+- **和原作执行期对得上**：本档上一条的 `KKTexInfo1204b` 读数是：
+  - c10：`_NormalMapDetail` RT 1024²、`_NormalMap` RT **4096²**
+  - c01：1024²、2048²
+  - 两张卡、两个槽的尺寸都和卡内那张 ME 图相同，而且原作那一槽是 RenderTexture（ME 套贴图后的形态）。
+  - ⇒ **原作身体 `_NormalMapDetail` 是卡片自带的 ME 贴图**，不经过 4xx list resolve。
+  - 这解释了上一条「4xx 没装，而那一槽不是 null」。
+- **腹肌住在哪一张，仍然没判**：c10 的 `NormalMapDetail` 与 `NormalMap` 都是卡片带来的。
+  - 两张的内容没 dump，不拿尺寸推。
+- c10 的 `NormalMap` 与 c03 的是**同一份字节**（12779916 B），c01 系列的 2048² 也是同一份（3539051 B）。
+  - 也就是说，几张卡带的是同一套身体贴图包。
+
+**② 我们的身体路径对这一项做什么（读码，F 树当前 HEAD）**：
+- 身体不走 `push_meshes`。ME 贴图覆写在 `extract.rs:880-898` 只认四个槽：`detailmask`／`linemask`／`normalmap`／`alphamask`。
+- 之后 `accessories.rs:829-852`（`apply_native_skin_draw_settings`）只认 `KKUTS_EXTRA_TEXTURE_SLOTS`（`lib.rs:283-289`）加 overtex 那几个槽。
+- 两张清单都**没有 `_NormalMapDetail`**。
+- 身体的 `_NormalMapDetail` 只来自 `extract.rs:817-829` 的 420 目录（`card.body_detail_id`）。
+- 对照组：头的路径 `head_body.rs:269` 那张清单**有** `_NormalMapDetail`，会读 ME 覆写。
+  - ⇒ 同一个 property，头读 ME、身体不读。
+- ⇒ 预测（推，未量）：
+  - 9 张有覆写的卡，我们身体的 `_NormalMapDetail` 不是卡片那张图。
+  - 4xx 没装时，就是 `extract.rs:828` 的「unavailable」⇒ 槽里是宣告默认值 `bump`（平坦法线）。
+  - 这和本档先前「`_NormalMapDetail` 全树 0 笔」一致。那一笔是另一则的读数，卡与树以那一则为准，不在这里重算。
+- **这一层还没量**：
+  - 最近一天 `Saved/Logs` 下 159 个 log 里，有 145 个带 `ok-extract:` 行；
+  - 但 `body tex `／`ME body`／`body normal detail` 一行都没有 ⇒ 身体路径的 eprintln 没进这些 log。
+  - ⇒ 「0 行」不能当读数，只证明这个仪器在身体路径上不可问。
+  - 要量，得在读卡器里读 c10 身体 MID 的 `_NormalMapDetail` 绑的是什么（尺寸／是不是 `bump`）。
+- 归属：这是 ok-extract（A 线的范围），我不改。
+
+**③ c03 的 `_DetailNormalMapScale`（协调者问的 1.534 对 1）**：
+- 卡片 ME float：
+  - c03 `cf_m_body DetailNormalMapScale Value=1`（`ValueOriginal 1.129032`）
+  - c03 face `Value=1`
+  - c10 body `2`、c10 face `0.8616385`
+- 原作执行期读到（`KKGI1204`）：c03 body 1、c10 body 2、c10 face 0.8616385，**逐值相同**。
+  - ⇒ 原作这一槽的值是 ME float 覆写。
+- `ValueOriginal 1.129032` 是 ME 存档那一刻材质上原本的值，也就是游戏用卡片 `detailPower` 写进去的值。
+  - ⇒ c03 的 detailPower 推得约 1.129（推，卡片 Custom 区块没直接读）。
+  - **不是 1.534**。
+- 我们这侧的顺序（读码）：
+  1. `extract.rs:806` 写 `body_detail_power`；
+  2. `accessories.rs:755` 再写一次；
+  3. `accessories.rs:828` `apply_me_floats(card.me_float, …, "body")` 最后跑。
+  - ⇒ 若 key 对得上，我们 c03 应该也是 1。
+- 「我们 c03 是 1.534」这个数，在 `Docs/` 全部文档里 grep `1.534` 只命中别的东西，**找不到出处**。
+  - 计划文档 `Docs/KK_CARD_COMPAT_PLAN_20261203.md` 0 笔。
+  - 所以不拿它当我们这侧的读数。
+- 判别式（未跑）：在读卡器开 c03，用 `ok.Mat show Skel_0` 读 `_DetailNormalMapScale`：
+  - 读到 1 ⇒ 没有分歧，那一列关掉；
+  - 读到约 1.129 ⇒ `apply_me_floats` 的 key 没对上；
+  - 读到 1.534 ⇒ 还有第三个写入者，要找。
