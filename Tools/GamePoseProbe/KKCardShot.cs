@@ -51,7 +51,11 @@ public sealed class KKCardShot : BaseUnityPlugin {
             cha.ChangeEyesBlinkFlag(false); cha.ChangeEyesOpenMax(1f);
             yield return new WaitForSecondsRealtime(1f);
             yield return new WaitForEndOfFrame();
-            try { WriteParts(cha, output); WriteCoord(cha, output); Shoot(cha, output); }
+            try {
+                WriteParts(cha, output); WriteCoord(cha, output);
+                if (Environment.GetEnvironmentVariable("OK_KK_TEX_INFO") == "1") WriteTexInfo(cha, output);
+                Shoot(cha, output);
+            }
             catch (Exception ex) { File.WriteAllText(output + ".error.txt", ex.ToString()); }
         }
         try { studio.InitScene(false); } catch (Exception) { }
@@ -81,6 +85,49 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     r.enabled + "\t" + r.gameObject.activeInHierarchy + "\t" + string.Join(";", mats.ToArray()));
             }
         }
+    }
+
+    // OK_KK_TEX_INFO=1: what the sampler will see for the body's normal maps, read at run time (2026-12-04, A line's
+    // question: MaterialEditor hands over a RenderTexture -- is it sRGB, and do _NormalMap and _NormalMapForMatCap share one
+    // object). Every line that cannot be read prints the exception, never a default. Unity 5.6 has no
+    // Shader.GetPropertyCount, so the properties are named.
+    private static readonly string[] TexProps = { "_MainTex", "_NormalMap", "_NormalMapForMatCap", "_NormalMapDetail", "_MatCap", "_DetailMask" };
+    private static void WriteTexInfo(ChaControl cha, string output) {
+        using (var w = new StreamWriter(output + ".texinfo.tsv")) {
+            w.WriteLine("colorSpace\t" + QualitySettings.activeColorSpace);
+            Renderer body = null;
+            try { body = cha.rendBody; } catch (Exception e) { w.WriteLine("rendBody\tERROR " + e.GetType().Name + ": " + e.Message); }
+            if (body == null) { w.WriteLine("rendBody\tnull"); }
+            else {
+                var mats = body.sharedMaterials;
+                w.WriteLine("rendBody\t" + PathOf(body.transform) + "\tmaterials=" + mats.Length);
+                for (int m = 0; m < mats.Length; m++) {
+                    var mat = mats[m];
+                    if (mat == null) { w.WriteLine("material\t" + m + "\tnull"); continue; }
+                    w.WriteLine("material\t" + m + "\t" + mat.name + "\t" + (mat.shader == null ? "" : mat.shader.name));
+                    foreach (string p in TexProps) {
+                        string info;
+                        try { info = mat.HasProperty(p) ? TexInfo(mat.GetTexture(p)) : "no-property"; }
+                        catch (Exception e) { info = "ERROR " + e.GetType().Name + ": " + e.Message; }
+                        w.WriteLine("tex\t" + m + "\t" + p + "\t" + info);
+                    }
+                    try {
+                        Texture a = mat.HasProperty("_NormalMap") ? mat.GetTexture("_NormalMap") : null;
+                        Texture b = mat.HasProperty("_NormalMapForMatCap") ? mat.GetTexture("_NormalMapForMatCap") : null;
+                        w.WriteLine("sameObject\t" + m + "\t" + (a == null || b == null ? "n/a (a=" + (a == null ? "null" : "set") + " b=" + (b == null ? "null" : "set") + ")" : (a.GetInstanceID() == b.GetInstanceID()).ToString()));
+                    } catch (Exception e) { w.WriteLine("sameObject\t" + m + "\tERROR " + e.GetType().Name + ": " + e.Message); }
+                }
+            }
+        }
+    }
+    private static string TexInfo(Texture tex) {
+        if (tex == null) return "null";
+        string s = tex.name + "\ttype=" + tex.GetType().Name + "\tid=" + tex.GetInstanceID() + "\tsize=" + tex.width + "x" + tex.height;
+        var rt = tex as RenderTexture;
+        if (rt != null) s += "\trt_sRGB=" + rt.sRGB + "\trt_format=" + rt.format + "\trt_mips=" + rt.useMipMap;
+        var t2 = tex as Texture2D;
+        if (t2 != null) s += "\tt2d_format=" + t2.format + "\tt2d_mips=" + t2.mipmapCount;
+        return s;
     }
 
     // What the loaded character is wearing, as the game sees it: per clothes slot the part id in the current outfit

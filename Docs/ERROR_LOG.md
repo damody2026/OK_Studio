@@ -316,6 +316,36 @@ E 树 DLL 07:08:48，07:34–07:48。c01、c10 的 torso，每张开卡后依序
   - 没有成对图的：k03、k06、k08，被角落守门挡成 noshot（同一个已知成因：介面画进了 `ui:false` 截图），下一趟补。
   - **更正（同日稍后）**：k02／k03／k08 和 A 线落点表「对不上」不是谁量错，是**量的范围不同**。A 线用 `--oklib outfits-check` 跑全部七套服装，差异在 outfit 3／4；读卡器只载第 0 套，那几张在第 0 套上本来就不该变。**两个量测对不上，第一个要查的是它们量的是不是同一个范围。**
 
+## 2026-12-04　原作执行期：body 的 `_NormalMap` 与 `_NormalMapForMatCap` 是两个物件，全是 sRGB RenderTexture；`_MatCap` 是 null（F 組，f-yvonne）
+
+KK 原作（`F:/Koikatsu/Koikatsu1/Koikatu`）CharaStudio 载入 c01、c10，用 `KKCardShot.cs` 的 `OK_KK_TEX_INFO=1`（`run_kk_card_shot.lua --tex-info`）在执行期读 `rendBody`。
+档案：`Saved/Tests/KKTexInfo1204b/CardNN.texinfo.tsv`。
+- **colorSpace**：`Linear`。
+- **body 贴图**：`_MainTex`／`_NormalMap`／`_NormalMapForMatCap`／`_NormalMapDetail`／`_DetailMask` 全是 RenderTexture，`rt_sRGB=True`，ARGB32，有 mip。所以原作取样时会 de-gamma。
+- **sameObject=False**：c01 的两个法线落点 id 是 -144980 和 -144974，是两个物件。A 线读程式得出「ME 的 TextureKey 没有 property，所以是同一个物件」，执行期推翻。
+  - 反过来，c10 的 `_NormalMapForMatCap` 和 c01 的是同一个物件（-144974，两张卡那份资料 crc 相同）。也就是说，跨卡有按资料去重，同一张卡的两个 property 之间没有。
+- **`_MatCap` 是 null**：原作 c01 身体没有 matcap 贴图。我们这侧绑什么还没对。
+- **反面**：第一次跑时开关被 runner 清掉了（它会清所有 `OK_*` 环境变数），没写出 texinfo。加了 `--tex-info`，在清完之后才设开关，第二次才写出来。
+- `BepInEx/plugins` 跑前跑后 510 个档的 SHA-256 逐项相同。
+
+## 2026-12-04　C063／C064 毛球三联拍：开关只动毛球，常数项把大小拉回原作的 98～101%，边缘仍是光滑的（F 組，f-yvonne）
+
+F 树读卡器（DLL 02:21），T-pose 正交正面（focus 0,-37.18,146.5，ortho 54.6），`OK_TESS_DISPLACE=0` 对默认。原作用 `HsinHeadTpose1204`（C063＝Card0，C064＝Card1），没有重拍。
+图在 `Saved/Tests/FurBall1204/`（`triple_C0xx.png` 原作｜关｜常数项，1:1）。
+- **比例**：耳尖 原作 650,175／950,177，读卡器 645～646,179～180／952,175，都在 5 px 内。
+- **开关到得了**：整窗 A-vs-A 是 0.06/0.5；关 vs 常数项的最差格在耳根（75 左右）。
+  - 脸与额头矩形：C064 mean_in 0.09（底 0.08）。C063 是 0.15，有 1 个像素超过 80，略高于底，未解。
+  - log 里没有位移那一行，所以「到得了」只靠图上的对照。
+  - `ok.ForgeAlphaDepth 1` 读回是 1，但 log 印 `0 part overlays switched`。
+- **大小**：白毛分割用 min≥190 且彩度≤40，只算耳根那一带（y 490–556）。第一版矩形吃进耳朵内侧和发髻，已缩小矩形、三格全部重量。
+
+  | | 原作 | 关 | 常数项 |
+  |---|---|---|---|
+  | C063 | 3855 | 2484 | 3888 |
+  | C064 | 4007 | 2629 | 3916 |
+
+- **形状**：原作是炸开的毛刺，关是贴着头的小鼓包，常数项是光滑圆球。边缘差别是 12-02 判过的已知限制。
+
 ## 2026-12-04　`hide_hair` 实拍：藏得掉、藏的全是头发、和按名字藏同一批画面一致；C002 的猫耳长在头发网格上（F 組，f-yvonne）
 
 F 树读卡器（DLL 02:21，含 `f4d6c4507`），09:02–09:10，C064／C010／C002，头部正交正面／背面（focus 0,-37.18,146.5，ortho 54.6）。图与每格整份回应在 `Saved/Tests/HideHair1204/run/`。

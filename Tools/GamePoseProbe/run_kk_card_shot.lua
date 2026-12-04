@@ -23,6 +23,7 @@ local function main()
   p:opt("--card-dir", { help = "every *.png in this folder, sorted by name (instead of --cards)" })
   p:opt("--tag", { required = true })
   p:opt("--minutes", { type = "int", default = 20 })
+  p:flag("--tex-info", { help = "also write Card<i>.texinfo.tsv: colorSpace, the body's texture objects (type, id, RenderTexture sRGB, format) and whether _NormalMap and _NormalMapForMatCap are one object" })
   local a = p:parse(arg)
   if a.card_dir then
     local found = {}
@@ -59,6 +60,8 @@ local function main()
     if name and name:sub(1, 3):upper() == "OK_" then fs.setenv(name, nil) end
   end
   fs.setenv("OK_KK_SHOT_LIST", list)
+  -- --tex-info: Card<i>.texinfo.tsv, the body material's textures as the sampler sees them (KKCardShot.cs WriteTexInfo).
+  if a.tex_info then fs.setenv("OK_KK_TEX_INFO", "1") end
   local owned
   path.copy(dll, installed)
   local okv, err = xpcall(function()
