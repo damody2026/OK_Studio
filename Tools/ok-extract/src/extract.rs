@@ -979,9 +979,14 @@ pub(crate) fn extract_session_from_info(
                 }
                 part.overcolor2 = mesh.mat.as_ref().and_then(|m| m.color("_overcolor2")).unwrap_or(card.underhair_color);
             }
-            eprintln!("ok-extract: body display overtex nip={} underhair={} uv1={} uv2={} color={}",
-                part.overtex_png.as_ref().map_or(0, Vec::len),
-                part.overtex2_png.as_ref().map_or(0, Vec::len),
+            // The ids as well as the byte counts: with only the bytes, "the card asks for no
+            // underhair" and "the card asks for one and the lookup found nothing" print the same
+            // `underhair=0`, so the question cannot be asked of this line at all. (2026-12-04,
+            // chasing c10's missing pubic hair -- the original draws it, we do not.)
+            eprintln!("ok-extract: body display overtex nip={} (nipId={}) underhair={} (underhairId={}) \
+                uv1={} uv2={} color={}",
+                part.overtex_png.as_ref().map_or(0, Vec::len), card.nip_id,
+                part.overtex2_png.as_ref().map_or(0, Vec::len), card.underhair_id,
                 part.uv2.len(), part.uv3.len(), part.vertex_colors.len());
         }
         // Every layer the body ends up with, hashed: the inventory the mottle hunt needs before any more arms
