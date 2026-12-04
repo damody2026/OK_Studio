@@ -12739,3 +12739,11 @@ C037 實測：`okId` 前後一致（`6efd50c6…0075`），嚴格開卡 ok。
 - 剂量预测（由机制推出，**落刀之后**才能当守门，现在不是证据）：
   - UV 被推多远由 `_Is_NormalMapForMatCap` 决定，看不看得出来由 `_MatCap` 决定。c03（weight=1）、c10（`_MatCap`=0.4）正处在可见度门槛上。
   - 那几张无斑卡的平坦区也是 186／187，**这个缺陷也碰到它们，只是压到看不见**。⇒ 「反面卡修完不变」**不能登记**；修完之后完全不变，反而是修法没生效的警讯。
+## 2026-12-04　结案条件的读卡器那一腿：缺的 mod GUID **画面上看得到**（F 組，f-yvonne，F 树读卡器）
+
+- 做法：读卡器（UI 开着，1600×1000）。用 `ok.ReaderScreen gameroot` 暂时指到 KK 安装，开 c07，截全窗（含 UI），再把游戏目录还原成 `D:/KoikatuSunshinezz`（读回 `user=yes`）。只停了自己启动的那个 PID（85740）。
+- 画面（原尺寸 `Saved/Tests/MissingGuid1204/c07.reader_screen.png`）：3D 视窗上方的黄色提示写着「已載入3D，但缺少 3 個 mod，這些部件沒穿上」，下面逐行列出 GUID：`com.Blanketman.AdditionalSkinMod`、`moderchan.CharamakerSupportMOD`、`yamadamod.hairBArrange`，最后一行教玩家把 zipmod 装进 `mods/`（或放在卡片旁边）再载入一次。`ok.ReaderScreen` 读回的 `notice=` 是同一段文字。
+  - 程式：`OKGalleryWidget.cpp` `CheckAbsentMods`，写进 InspectorText，并用 `ScreenNote` 显示 20 秒。
+- ⇒ **这一腿结案**：玩家在画面上看得到自己缺什么，不是只在 log 里。
+- 分母：12 张卡的读卡器 log 都有 `OK absent mods: N`。c01 18、c02 17、c03 17、c04 17、c05 18、c06 19、c07 3、c08 4、c09 16、c10 18、c11 19、c12 50，**12／12 都有缺口**；同一时段没有 `dropped`／`not checked` 行。
+- 没验证的：只拍了 c07（3 个）。c12 有 50 个，那么长的清单在画面上是否完整可读，**未拍**。
