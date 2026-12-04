@@ -52,6 +52,18 @@ FString AOKStreetSocialScene::TestCommand(const TArray<FString>& Args){
  if(!State)return TEXT("no state");auto& S=*State;const FString What=Args.Num()?Args[0].ToLower():FString();
  // nudgejudge <girl> <line...>: the R2 #31 judge on a line of ours, verdict logged only ("Street nudge judge: … (dry run)"),
  // so lines close to a goodbye but not one can be put to the real model and prompt.
+ // spotwater [place]: every heroine's spot for every daytime activity in every place with a toilet or a shower (or the
+ // one named), each one 150 cm or more from them (攻略 R2 #17/#20); "Street spotwater:" lines name the ones that are not.
+ // With ok.street.SpotByWater 0 it measures the old choice: 胡桃 (5) at the cafeteria for leisure is one of them.
+ if(What==TEXT("spotwater")){
+  const FString Only=Args.Num()>1?Args[1]:FString();int32 Spots=0,Wet=0,Places=0;
+  for(const FOKStreetPlace& P:OKStreetPlaces()){if(!Only.IsEmpty()&&Only!=P.Id)continue;
+   const TArray<FVector>& Water=OKStreetWaterSpots(S,P);if(Water.IsEmpty())continue;++Places;
+   for(const TCHAR* Kind:{TEXT("leisure"),TEXT("meal"),TEXT("social"),TEXT("study"),TEXT("work"),TEXT("errand"),TEXT("rest"),TEXT("encounter"),TEXT("promise")})
+    for(int32 I=1;I<S.Manifest.Characters.Num()&&I<=S.Agents.Num();++I){float Yaw=0;const FVector At=SpotFor(I,P.Id,Kind,Yaw);++Spots;
+     const float Dist=OKStreetWaterDistance(Water,At);if(Dist>=OKStreetWaterClearCm)continue;++Wet;
+     UE_LOG(LogTemp,Display,TEXT("Street spotwater: actor %d %s %s at %s, %.0f cm from a toilet or shower"),I,P.Id,Kind,*At.ToCompactString(),Dist);}}
+  return FString::Printf(TEXT("spotwater: %d of %d spots by a toilet or shower (%d places with them, SpotByWater=%d)"),Wet,Spots,Places,CVarOKStreetSpotByWater.GetValueOnGameThread());}
  if(What==TEXT("nudgejudge")){
   const int32 Girl=Args.Num()>1?FCString::Atoi(*Args[1]):0;if(!S.Manifest.Characters.IsValidIndex(Girl)||Girl==0)return TEXT("nudgejudge: no such girl");
   TArray<FString> Words;for(int32 I=2;I<Args.Num();++I)Words.Add(Args[I]);const FString Line=FString::Join(Words,TEXT(" "));if(Line.IsEmpty())return TEXT("nudgejudge: no line");

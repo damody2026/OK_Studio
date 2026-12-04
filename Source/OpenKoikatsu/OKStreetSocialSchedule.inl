@@ -16,6 +16,35 @@ static TAutoConsoleVariable<int32> CVarOKStreetSpotForceSearch(TEXT("ok.street.S
 static TAutoConsoleVariable<float> CVarOKStreetSpotSearchMs(TEXT("ok.street.SpotSearchMs"),25.f,
  TEXT("Street: the game-thread time (ms) one SpotFor search may spend routing its tries before it stands her at the first clear one and asks again in 2 s."));
 
+// Spots by a toilet or a shower are not where she spends her time (washing aside). 胡桃's leisure at the cafeteria was
+// its 5F twin room's desk chair (seat5, the fifth seat of the place's list for the fifth heroine), and her row spot 130 cm
+// to its side (rows of five, below) stood her 54 cm from that room's toilet: every talk with her there had the toilet
+// stall and the sink behind her (攻略 R2 #17/#20). 0: as before (the guard's switch, ok.Street.Test spotwater).
+static TAutoConsoleVariable<int32> CVarOKStreetSpotByWater(TEXT("ok.street.SpotByWater"),1,
+ TEXT("Street: 1 keeps heroines' activity spots (not washing) 150 cm or more from toilets and showers; 0 as before 攻略 R2 #17."));
+static constexpr float OKStreetWaterClearCm=150.f;
+// The toilets and showers in and around a place (the anchor table's kinds, ok-rules anchor_find, any place's: the
+// cafeteria's 5F room has its toilet listed under the cafeteria and its shower under "sc"), asked once per place.
+static const TArray<FVector>& OKStreetWaterSpots(const FOKStreetSceneState& S,const FOKStreetPlace& P){
+ static TMap<FString,TArray<FVector>> Known;if(const TArray<FVector>* Was=Known.Find(P.Id))return *Was;
+ static const TArray<FVector> None;
+ FBox Box(ForceInit);for(const FBox& R:P.Rooms)Box+=R;if(!Box.IsValid)Box=FBox(P.Door-FVector(3000),P.Door+FVector(3000));
+ auto Request=OKRulesRequest(TEXT("anchor_find"));TArray<TSharedPtr<FJsonValue>> Kinds,Near;
+ for(const TCHAR* K:{TEXT("toilet"),TEXT("shower")})Kinds.Add(MakeShared<FJsonValueString>(K));
+ const FVector C=Box.GetCenter();for(const double V:{C.X,C.Y,C.Z})Near.Add(MakeShared<FJsonValueNumber>(V));
+ Request->SetArrayField(TEXT("kinds"),Kinds);Request->SetArrayField(TEXT("near"),Near);
+ Request->SetNumberField(TEXT("radius"),Box.GetExtent().Size2D()+OKStreetWaterClearCm+200.0);Request->SetNumberField(TEXT("limit"),0);
+ const TSharedPtr<FJsonObject> Answer=OKRulesEval(S,Request);if(!Answer.IsValid())return None; // rules not up yet: asked again next time
+ TArray<FVector>& Out=Known.Add(P.Id);
+ for(const auto& V:Answer->GetArrayField(TEXT("anchors"))){const TSharedPtr<FJsonObject>* Row=nullptr;if(!V->TryGetObject(Row))continue;
+  const TArray<TSharedPtr<FJsonValue>>* Pos=nullptr;if((*Row)->TryGetArrayField(TEXT("pos"),Pos)&&Pos->Num()==3)Out.Add(FVector((*Pos)[0]->AsNumber(),(*Pos)[1]->AsNumber(),(*Pos)[2]->AsNumber()));}
+ return Out;
+}
+// The nearest toilet or shower on her floor within reach of a spot (cm, xy), or a big number.
+static float OKStreetWaterDistance(const TArray<FVector>& Water,const FVector& At){
+ float Best=1e9f;for(const FVector& W:Water)if(FMath::Abs(W.Z-At.Z)<100.f)Best=FMath::Min(Best,float(FVector::Dist2D(W,At)));return Best;
+}
+
 // Where she stands in a place: an anchor that suits what she is doing, spread out so heroines do not overlap.
 FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FString& Kind,float& Yaw) const{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_SpotFor);
  const auto* P=OKStreetFindPlace(PlaceId);Yaw=0;if(!P)return State->Agents[I-1].Position;
@@ -30,6 +59,10 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
   {TEXT("errand"),{TEXT("counter"),TEXT("shelf"),TEXT("food"),TEXT("stand")}},{TEXT("social"),{TEXT("seat"),TEXT("table"),TEXT("bench"),TEXT("counter")}},
   {TEXT("bath"),{TEXT("bath"),TEXT("lounge"),TEXT("seat")}},{TEXT("promise"),{TEXT("seat"),TEXT("table"),TEXT("bench"),TEXT("fountain"),TEXT("counter")}}};
  const FOKStreetModelAnchor* Found=nullptr;
+ // Not by a toilet or a shower (OKStreetWaterSpots, above), unless she is washing or asleep (a bed's own room).
+ const bool AwayFromWater=CVarOKStreetSpotByWater.GetValueOnGameThread()!=0&&Kind!=TEXT("bath")&&Kind!=TEXT("sleep");
+ static const TArray<FVector> NoWater;const TArray<FVector>& Water=AwayFromWater?OKStreetWaterSpots(*State,*P):NoWater;
+ auto ByWater=[&](const FVector& At){return AwayFromWater&&OKStreetWaterDistance(Water,At)<OKStreetWaterClearCm;};
  // Asleep: in a bed of the place, each heroine in her own, the lower floors first; in the girls' dorm in the girls' rooms
  // upstairs, not the two by the 1F lounge (OKStreetSleepBeds, 攻略 R2 #23). No bed: the lounge.
  if(Kind==TEXT("sleep")){
@@ -46,7 +79,7 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
  // eats at: three heroines stood pressed behind his chair), spread over the heroines.
  if(!Found)if(const auto* Names=Wanted.Find(Kind.StartsWith(TEXT("class"))?FString(TEXT("class")):Kind))for(const FString& N:*Names){
   // Only anchors inside the place (the cafe's street-side counter left a heroine "on shift" out on the street).
-  TArray<const FOKStreetModelAnchor*> All,Free;for(const auto& A:P->Anchors)if(A.Name.StartsWith(N)&&OKStreetInsidePlace(*P,A.Position)){All.Add(&A);if(FVector::Dist2D(A.Position,State->Male)>250.f)Free.Add(&A);}
+  TArray<const FOKStreetModelAnchor*> All,Free;for(const auto& A:P->Anchors)if(A.Name.StartsWith(N)&&OKStreetInsidePlace(*P,A.Position)&&!ByWater(A.Position)){All.Add(&A);if(FVector::Dist2D(A.Position,State->Male)>250.f)Free.Add(&A);}
   const auto& Use=Free.IsEmpty()?All:Free;if(!Use.IsEmpty()){Found=Use[(I-1)%Use.Num()];break;}}
  FVector Spot=Found?Found->Position:(P->Rooms.IsEmpty()?P->Door:P->Rooms[0].GetCenter());
  if(!Found&&!P->Rooms.IsEmpty())Spot.Z=P->Rooms[0].Min.Z;
@@ -74,6 +107,7 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
   // says which one failed, for the log (one "is blocked" sent the next reader to the map's furniture for a heroine that
   // stood in another's place).
   auto Blocker=[&](const FVector& At)->const TCHAR*{FCollisionQueryParams Q(SCENE_QUERY_STAT(StreetSpotClear),false,this);
+   if(ByWater(At))return TEXT("is by a toilet or a shower");
    // Not where another heroine already stands (刻晴 and 爱丽丝 were both moved to the same free spot by the booth).
    for(const auto& Other:State->Agents)if(Other.Slot!=I&&FVector::Dist2D(Other.Position,At)<50.f&&FMath::Abs(Other.Position.Z-At.Z)<100.f)return TEXT("is taken by another heroine");
    // A seat or a tabletop under her feet, traced from above her head (the ground snap's 70 cm start is under a table's top).

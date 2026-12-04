@@ -2712,3 +2712,10 @@
   - `Tools/original_data_manifest.json` 這三張表的 sha256 同步更新（`manifest-add street-dialogue`）。注意本機這三張表在 11-27（828adcc60 的工具補了觸碰台詞與告白場景）就已經和 manifest 不同，這次更新一起記進去。**開發資源 zip 還是舊表**：別的 checkout `restore` 拿到的仍是「出柜」，`verify` 會報這三張 differs，要由協調者重打 zip 才算到齊。
   - 守門：`Tools/tests/test_street_dialogue_mistranslations.lua`，照遊戲的查法（有 key 用字幕表、沒有退回 `text_zh`）算出三種語言實際顯示的字，原文含「カミングアウト」的句子不能有「出柜／出櫃／coming out」；資料讀不到或一句都沒對上都是 FAIL。反面測試：`OK_DIALOGUE_LOC` 指向改前的表 → FAIL（zh-TW「那是什麼出櫃」）；只把 zh-CN 換回舊表 → FAIL（「那是什么出柜啊？」）；只把 en 換回 → FAIL（「coming out」）；指向不存在的資料夾 → FAIL。
   - 沒做遊戲內驗證（要戀人胡桃剛好挑到話題 42）；字幕表的查法讀的是 `OKStreetSocialLocale.inl` `LoadUiTexts` 本身。
+
+## 2026-12-04：攻略 R2 #17／#20——學生餐廳對話時胡桃背後是馬桶與洗手台
+
+- **哪一行給的點位**：`OKStreetSocialSchedule.inl` `SpotFor`。休閒（leisure）先找 `seat` 錨點，從地點的所有座位取第 `(I-1)%N` 個；學生餐廳的錨點清單前幾個是 5F 一間雙人房（兩張床 `sc.bed0_0`／`bed1_0`、馬桶 `cafeteria.toilet`、淋浴 `sc.shower0_0`）的書桌椅，第 5 位女角胡桃拿到 `seat5`（67155,42160,2820）。接著「五人一排、間隔 65 cm」的排位把第 5 位往旁邊挪 130 cm，落在 (67155,42030)，離馬桶 58 cm。每次在那裡搭話，背景就是馬桶、隔間牆與洗手台。`SpotFor` 不知道馬桶在哪：C++ 的地點錨點只有名字，種類（toilet／shower）在 `city_anchors.json`，只有 ok-rules 讀。
+- **修正**：非洗澡、非睡覺的活動，站位不在馬桶或淋浴 150 cm 內。馬桶／淋浴向 ok-rules `anchor_find`（kinds toilet、shower，地點房間框的範圍）查一次，每個地點快取；離它們太近的錨點不選，排位與替代點用同一個 `Blocker` 擋下（「is by a toilet or a shower」）。開關 `ok.street.SpotByWater`（預設 1，0 為舊行為，守門用）。
+- **守門**：`ok.Street.Test spotwater [place]` 對每個有馬桶或淋浴的地點、每位女角、九種白天活動算 `SpotFor`，列出離馬桶／淋浴不到 150 cm 的站位。stage conq1204fix17a、沙盒 fix17spot1204x（Play-20261204T112700）：新程式「0 of 6660 spots by a toilet or shower (74 places with them, SpotByWater=1)」；設成 0（舊程式的選法）是「14 of 6660」，其中 7 筆就是胡桃在學生餐廳的 7 種活動、都在 (67155,42030) 離馬桶 58 cm，另 7 筆是秋無際在圖書館、126 cm。舊選法列得出回報裡那一筆，證明開關在她走的那條路上。
+- **還剩的**：胡桃的新站位 (67075,42160) 在同一間 5F 雙人房的書桌旁（截圖 shot.0001／0002：書桌、綠色椅子、牛紋壁紙，沒有馬桶或洗手台入鏡），已離開廁所，但仍在那間臥室裡。學生餐廳的休閒會用到 5F 臥室的座位，是錨點資料把那間房的家具算給了餐廳（`city_places.json` 由 `Tools/export_street_city_game_places.lua` 產生），這次沒動。
