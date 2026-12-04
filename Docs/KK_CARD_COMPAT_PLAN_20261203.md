@@ -1486,3 +1486,85 @@ c03 mean_in 20.1（底約 0.07）、c10 24.7／worst 78.5。程度差成立，
 B 線 08:21 已收工、slot 已 release、E ini 已逐位元還原，**exe 現在是 A 線的**。
 ERROR_LOG 已按新說法改正並本機提交 `4b7388ac6`（c03 寫成「加深既有髖部陰影」，
 並補了 `changed_px` 門檻那段）。
+
+## 一之十八　眼線的機制閉合了，但它自己的否證條件觸發了：c03 是唯一真矛盾
+
+### 機制閉合（每一節都有量到的依據）
+
+A 線加了 `colors=`（純 log），印原作賦給那個槽的 `_Color` 是哪個卡片欄位、值多少：
+
+```
+c09  eyelineUpId  cat=412 card_id=9986 rows=1 installed=false original=99999999
+     materials[0]._Color=eyelineColor(0,0,0,1)              ← 純黑
+     materials[1]._Color=skinMainColor(1,0.9367,0.9167,1)
+c08  eyelineUpId  cat=412 card_id=8 rows=0 installed=no-row original=8
+     materials[0]._Color=eyelineColor(0.9762,0.8865,0.6624,1)
+```
+
+鏈條：`SetTexture(null)`（`ChaControl.cs:3457`）→ 原作 bundle 的 `deftex=white`
+（608 個 `chara` 裡 3 個 bundle、6 筆）→ `a=1` 過不了烘在 blob 裡的 `_Cutoff` 0.5 的 clip
+→ `rgb = 1 × _Color` = (0,0,0) → **一塊實心純黑**。**預測兩半都命中。**
+
+### 範圍那一段：形狀改對了，而且沒量的部分沒寫成結論
+
+- **不是兩個槽一起空掉**：`eyelineDownId`（cat 413）c09 是 **14、rows=0、沒被拿掉**，
+  下眼線在原作裡是正常的。
+- **`materials[0]` 與 `[1]` 不是兩塊面片，是同一個 renderer 上的兩份材質**：
+  `ChaControl.cs:4122/4123` 兩行都是 `base.rendEyelineUp.materials[0]` 與 `[1]`，
+  吃的是**同一個 `eyelineUpId`**（key 不同：`EyelineUpTex` 對 `EyelineShadowTex`），
+  顏色分開（`:4131` → `eyelineColor`，`:4150` → `skinMainColor`）。
+- 我們這側的 log 也只有兩份受影響、沒有第三個：
+  `cf_o_eyeline`、`cf_o_eyeline_kage`，同 `cat=412 id=9986`，同 `toon_eyew_lod0`。
+
+**A 線明說「那個面片覆蓋整隻眼這一句我沒量，所以不寫成結論」** ——
+照 AGENTS.md 那條，能貼的只有上面這些，面片實際覆蓋到哪裡要量頂點範圍。
+「眼周有一大塊對不上」就是目前能說的全部，不指名部件。那個 mesh bbox／UV 量測值得加，排後面。
+
+順帶的顏色順序推論可接受（`materials[1]` 是 skinMainColor 接近白、`materials[0]` 純黑，
+看到黑 ⇒ 本體那份蓋在陰影那份上面）：只有兩種可能，畫面直接選掉一種，是判定不是猜。
+
+### 12 張全表（我們這側的 resolve 結果）
+
+```
+c01 c02 c03 c04 c05 c09 c10 c11   card_id=9986  guid=8246asdf.GS_UpperEye            → 99999999
+c06                               card_id=764   guid=yanmod.charamake                → 99999999
+c07                               card_id=1899  guid=moderchan.CharamakerSupportMOD  → 99999999
+c12                               card_id=9996  guid=8246asdf.UpperEyes              → 99999999
+c08                               card_id=8     rows=0 沒有 resolve 列               → 8（正常）
+```
+
+### A 線自己設的否證條件觸發了
+
+它寫的是「要是有被拿掉的卡在原作裡沒有黑圈，這一格就不能照現在的說法收」。
+B 線的 12 張 head 圖（訊息交錯，A 線還沒看到）：**c03／c06／c12 沒有色塊**，而這三張都被拿掉。
+所以「11 張都該有黑圈」在三張上不成立。
+
+### 兩張可能被一個沒排除的東西解釋掉
+
+A 線給的是**我們這側**的 resolve 結果（`installed=false`），而要問的是**原作那台機器上**
+resolve 得到嗎 —— 那是不同的問題，B 線拍的原作游戏有它自己的 mods 樹。
+
+- **c06**（`yanmod.charamake`）與 **c12**（`8246asdf.UpperEyes`）的 guid 和別人不同。
+  原作那台若裝了這兩個 mod，它們的 id 在原作裡**本來就有效** ⇒ 畫正常眼線 ⇒ 沒有黑圈，
+  **和機制完全不衝突**。第一步就是去原作那台的 mods 樹查這兩個 guid 裝沒裝；裝了就從反例名單劃掉。
+
+### c03 是唯一真矛盾，下一刀收窄成這一件
+
+**c03 與 c01 的 card_id 都是 9986、guid 都是 `8246asdf.GS_UpperEye`** ——
+同 guid 同 id ⇒ 在原作那台上兩張的 resolve 結果**必然相同**。而 c01 有白色塊、c03 沒有色塊。
+
+所以「畫不畫」被另一個東西決定，而那個東西不是這個 id。要查 c01 與 c03 在眼線這條路上還差什麼：
+
+- 眼線那個 renderer 在 c03 上**存不存在／有沒有 submesh**（`cf_o_eyeline` 與
+  `cf_o_eyeline_kage` 在 c03 的 log 裡有沒有出現）。**「`active` 不等於畫得出東西」這條在這裡適用** ——
+  要看的是有沒有 renderer、有沒有 submesh，不是只看 active 旗標。
+- c03 有沒有別的欄位把它關掉（眼線的透明度／權重／ME 覆寫 `_Cutoff` 或 `_Color.a`）。
+
+**這一格定案之前 `eyelineUpId` 不動畫面。**
+
+另外 **c08 這個反面測試目前是空的**：原作上有一大片花紋面罩蓋住雙眼，不能當乾淨的反面。
+
+### `_DetailNormalMapScale` 整條撤回（A 線自己撤的）
+
+連「解釋程度差」那半也收掉，寫成**這個 float 不在這條因果鏈上**，
+`[cut: mottle]` 的成因欄繼續留空。
