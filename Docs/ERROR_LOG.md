@@ -12437,3 +12437,34 @@ let displayed = mods::uncensor_genital_displayed(…) && card::son_is_drawn();
 順帶：`extract.rs` 的 log 原本在決定之外**再讀一次** `OK_VISIBLE_SON` 來印 `visibleSonAlways=`。
 今天不會說謊（同一個 env、同一個行程），而那一欄印的不是決定流過的那個值 ⇒ 改成讀一次存 local，
 決定與 log 都用它。
+
+## 2026-12-04　两个「安静给出通过外观的通道」，都在同一趟手臂量测里
+
+### cargo check 全绿之后，exe 还是旧的，而它的沉默长得像一个读数
+
+verify81 的五步全绿（cargo check ×2、cargo test --release --lib、两个 UE 目标），
+而 **`cargo check` 不产生执行档**。拿 `target/release/ok-extract.exe` 跑四张 KK 卡，新加的
+`OKARM stage=limbfix` **0 行**，而我当场把那个 0 当成读数，推出「`apply_scene_limb_size_corrections`
+在开卡路径上根本没跑」——那会直接把前臂 0.92 的成因指到一个错的地方。
+`cargo build --release` 之后重跑，4/4 都印出来，而且那一行正是定位成因的那一行
+（`clip="" scene_mode=0 correct_arm=true correct_hand=true`）。
+
+和「一个提早结束的 run 印出的 0 行和真的 0 行长得一样」同族，而这次的通道不是结束码，是**建置目标**：
+`check` 与 `build` 验的是两个不同的产物，而 `check` 全绿**完全没有**说 exe 是新的。
+做法：**任何靠执行档取的读数，前面要带那个 exe 的 `LastWriteTime`，并和改动的时间比一次**；
+验证链里若要用 exe 取读数，`cargo build --release` 要自己是一步。
+
+### Out-File 预设按 80 栏折行，把一个值截成另一个合法的值
+
+同一趟的 `OKARM` 行存进档案后变成 `local_scale=0.9`，下一行接 `20000,1.000000,...`。
+`0.9` 本身是一个**完全合理的 scale 值**，所以「被折行截断」和「那个值就是 0.9」长得一模一样——
+比截断成乱码难发现。真值是 `0.920000`。
+做法：**凡是把读数存档的 `Out-File` 一律带 `-Width 500`**；读数的栏位若落在行尾，先确认行没有被折。
+
+### 顺带一条：一个测试 fixture 的输入值被读成原作的授权值
+
+`anim.rs:1908` 的 `scale: [0.92, 0.9, 0.9]` 是 `apply_scene_limb_size_corrections` 的**输入**，
+而我把它读成「原作前臂是 0.92」，于是把 `correct_arm` 的方向讲反了（实际 `pose.rs:843`：
+`correct_arm` 为真 ⇒ 0.92）。
+「读一个预设值要读到那一段的末尾」这条规矩的新落点是**测试 fixture**：
+它旁边就有断言，而断言的是**输出**，两个值在同一个 `assert` 的上下两行。
