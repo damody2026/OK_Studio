@@ -12827,4 +12827,76 @@ C037 實測：`okId` 前後一致（`6efd50c6…0075`），嚴格開卡 ok。
   - 分歧一：**缺 mod 时的退回规则不同**。原作把缺的发型退回 id 0，画出原版后发；我们不画。缺 GUID 里有 `aahair001`、`com3d2.hair`、`com.DeathWeasel.AccessoryHair*`、`yamadamod.acchairP` 等发型来源。
   - 分歧二：原作 c06 没穿衣服（衣服九格 id 0），我们画出紧身裤 `o_panst_spats01`，原作 panst 格的 card0=99999999。我们照卡上的 panst 给了东西，原作没有。
   - **白色浮在头顶的物件**：候选是 `o_hut_cap`（`M_ForgeItem`），这是推测，**未用 HideParts 正控确认**。c01 的同一位置也有一块白色物件。
-  - DumpParts 的输出同时列了 3 个 actor（`KKPreviewActor_15/16/17`，各 48／51／50 行），旧的预览 actor 没清掉，或者 dump 把过渡中的 actor 也列进来了。依 dump 归属部件之前要先确认哪一个是现役。
+  - DumpParts 的输出同时列了 3 个 actor（`KKPreviewActor_15/16/17`，各 48／51／50 行），旧的预览 actor 没清掉，或者 dump 把过渡中的 actor 也列进来了。依 dump 归属部件之前要先确认哪一个是现役。- **两条证据的分量**（协调者）：「原作怎么解码」由 A 线的程式读数**决定**（`kk_decomp` `ImageHelper.cs:83`／`:75`）；我这边的像素读数只是**确认**，而且是定性的（三个具名特征出现在原作有的位置）。单独引用像素这一笔不足以定修法，两笔一起才够。A 线落刀之后要补一个量化守门：同机位、同 3D 视窗矩形、同组态噪声底，5 张卡各一笔 `dist(修后, 原作) < dist(修前, 原作)`（mean／mean_in／worst），并带分母。
+## 2026-12-04　地标改正：±2 % 是 `k=980` 的整体比例，不是横纵不一致；真实分歧是指尖跨幅短约 4.2 %（11/12 张）；白色浮物＝china 旗袍（F 組，f-yvonne，F 树 d16a8d148，读卡器 KK 原作游戏目录，事后还原 D:/KoikatuSunshinezz user=yes）
+
+- **上一条「疑似横纵换算不一致」作废**：两个正控都显示我们这一侧是等向的。
+  - 正控一（投影对像素，c01，`ortho_width`=450）：`reader_call measure` 给出骨骼的世界座标与 `screen` 投影座标；截图上的像素位置与之吻合：
+    - 指尖 659..940，对 `cf_j_middle04_R/L` 的 659.1..940.9
+    - 手臂行 500，对 499.7
+    - 脚底 775，对 `cf_j_toes_L` 773.7
+    - 投影本身是等向的：x 2.2222、z 2.2218 px/cm
+  - 量法的反面测试：把截图纵向拉伸 4.4 %，脚底 775→787（预测 +12），手臂行不动。
+  - 正控二（W／2W，c06）：`ortho_width` 450→900 时跨幅 265→133（÷1.992），手臂→脚底 242→121（÷2.000）。
+  - 原作一侧的 W／2W **没做**（要另跑 KK 探针）。不过纵向读数 11 张一致（见下），间接支持原作侧也是等向的，而且 px/cm＝1000/(2·size)。
+  - `ortho_width` 对应的是视窗**高度** 1000 px（1000/450＝2.2222），所以 px/cm＝1000/w。`kk_reader_shots` 用 `k=980` 时，我们是 1000/(980·size/5)，原作是 1000/(200·size)。两者比值恒为 **1.0204**，与 size 无关。⇒ `k` 应约为 1000，`--k 980` 让我们整体放大 2.04 %。
+- **改正后的读数**（我们的 px 先除以 1.0204）：
+
+| 卡 | 跨幅 | 手臂→脚底 |
+|---|---|---|
+| c01 | −4.3 % | −0.1 % |
+| c02 | −4.0 % | +0.0 % |
+| c03 | −4.3 % | −0.1 % |
+| c04 | −4.2 % | +0.0 % |
+| c05 | −4.3 % | −0.2 % |
+| c06 | −4.3 % | +0.2 % |
+| c08 | −4.1 % | +0.5 % |
+| c09 | −4.0 % | +0.0 % |
+| c10 | −4.3 % | −0.1 % |
+| c11 | −4.3 % | −0.2 % |
+| c12 | −4.4 % | −0.3 % |
+
+  - ⇒ **11/12 张：纵向一致（±0.5 % 内），指尖跨幅短 4.0～4.4 %**，约 5.6 cm，平均每条手臂短约 2.8 cm。
+  - 横向跨幅包含手指网格，没拆开看是上臂、前臂、手掌还是手指短，也没排除 T 字姿势手臂角度的差。原因交下一步，可用 `measure` 的骨骼座标对照原作骨骼。
+  - c07 是 Q 版角色，原作的长发一路垂到腿，剪影量法判不了。另外我们的人物在画面上比原作低约 95 px（这个机位 11.37 px/cm，约 8 cm）。c07 不计入，原因另查。
+- **c06 躯干比例**（协调者提议的同轴比值，与比例误差无关）：（手臂→肚脐）÷（手臂→脚底）。肚脐用中线最暗点定位，c05 原作与 c06 我们这两点改看原尺寸放大图确认。
+  - 6 张卡我们对原作的差：c01 −0.8 %、c02 −0.5 %、c03 −0.3 %、c04 −0.5 %、c05 −1.4 %、**c06 +0.2 %**。
+  - ⇒ c06 的躯干比例与原作一致。先前「肩到肚脐长约 10 %」是取景与地标定位错，不是几何差，**撤回**。
+- **白色浮物正控**（c06，`ok.Debug.HideParts`）：
+  - 藏掉 19 个 `cf_o_top/bot_china_*` ⇒ 头顶的白色裙形整个消失（`controls/c06.w450.hide_china.png`）。
+  - 只藏 `o_hut_cap` ⇒ 白裙仍在，脸周围的灰色方块消失（`controls/c06.w450.hide_hut_cap.png`）。
+  - ⇒ **白色浮物是 china 旗袍那一批部件，`o_hut_cap` 是脸周的灰块**。上一条把白色浮物猜成 `o_hut_cap`，猜错，撤回。
+- **actor 维度**：
+  - 这次是新起的读卡器，只开过 c06 一张，`DumpParts` 仍列出 3 个 actor（`KKPreviewActor_0/1/2`，共 149 行）。⇒ 不是前几张卡没清掉的旧 actor，而是开一张卡就有 3 个。
+  - actor_0 有 `china_d`＋紧身裤；actor_1 有 `china_n`＋紧身裤；actor_2 有 `china_n`，没有紧身裤。
+  - 候选是开卡后的 `WarmClothingPreviews`，但未证实。
+  - `KKPreviewDebug.cpp` 已加每个 actor 的 `OK actor … live= valid= destroying= hidden=` 行、每行部件末尾的 `actor_live=`，以及 `ok.Debug.DumpParts live`（只列现役）。部件行原有栏位顺序不变，`kk_reader_shots.lua:397` 的解析照常。
+  - 待建置后重取 c06 清单；「存在」的主张（紧身裤、china 属于现役与否）要等那份清单。
+- **c07 那次 GPU hung 的上下文**：当时整机 2 个 Unreal（我的读卡器加 c-conquest 的 stage）。这次补拍时整机只有我 1 个，c07～c12 全部成功。- **建置后的验证**（UE 两个目标 `Result: Succeeded`，F 树 d16a8d148 加上本提交的改动）：
+  - **c06 现役清单**（`ok.Debug.DumpParts live`，开卡后 5 s）：
+    - 世界里共 10 个 `KKPreviewActor`：`_0`～`_7` 都是 `valid=0 destroying=1`，已销毁、等 GC 回收；`_9` 是 `valid=1 hidden=1`，一直隐藏的那一个，推测是服装预热；**现役只有 `_8`**，48 行。
+    - 先前在 `_1`／`_2` 看到的 `china_n` 就来自这类非现役 actor。
+    - 现役 `_8` 画出的东西：
+      - `o_body_a` 与脸部各件
+      - 整套 `china_d`：`cf_o_top/bot_china_d`、`_g`、`_kazari`、`_ura`，共 8 个部件，就是头顶那件白色旗袍
+      - `o_panst_spats01`
+      - `o_hut_cap` ×3
+      - `on_head_ribonmid`
+      - **没有任何头发部件**
+    - ⇒ 「我们画了紧身裤」「白色浮物是 china_d 旗袍」两条存在主张，在现役 actor 上成立；「完全没头发」也成立。
+    - 原作 c06 的衣服九格全是 id 0，没有任何衣服；我们却画出一件 china_d 旗袍（浮在头顶上方、纯白），以及 card0=99999999 那一格的紧身裤。
+  - **c12 截断提示**（`OKGalleryWidget.cpp` `CheckAbsentMods`；文字表 `reader.load.missing_mods_more` 三种语言都加了）：
+    - 屏幕提示最多列 `ok.Reader.MissingModsShown` 条（预设 25），截断时印「…這裡只列 N 條，其餘 M 條見 log（OK absent mods）」。InspectorText 与 log 保留完整清单，log 多一行 `OK absent mods: screen lists N of M`。
+    - 截图 `Saved/Tests/Landmarks1204/controls/c12.screen.cap25.png`：
+      - 25 条、截断行、安装提示都在 3D 视窗内
+      - 不再压到名字牌（清单止于 y≈705，名字牌在 y≈960）
+    - 反面测试（c12 缺 50 个），读回的 notice：
+
+| 上限 | 读回的 notice |
+|---|---|
+| 25 | 列 25 条＋「只列 25 條，其餘 25 條」 |
+| 49 | 列 49 条＋「只列 49 條，其餘 1 條」 |
+| 50 | 列满 50 条（最后一条 `ztokki.Panties`），没有截断行 |
+
+      - 设成 50 后的第一次重开没有生效：同一张卡重开不会重新载入，log 没有第三次 `load3d`。先开 c09（16 个，`screen lists 16 of 16`）再开回 c12，才量到 50 那一格。
+  - `Tools/tests/test_reader_text.lua`：第一次 FAIL，`missing_mods_more 的 {shown} 沒有 plural`（英文句）。改成 ICU `plural` 后 `Ran 11 tests … OK`。

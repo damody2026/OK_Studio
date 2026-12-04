@@ -95,13 +95,22 @@ void ApplyAll(IConsoleVariable*)
 }
 
 FAutoConsoleCommandWithWorldArgsAndOutputDevice DumpPartsCommand(TEXT("ok.Debug.DumpParts"),
-	TEXT("Lists every character part (OKPart= tag): its name, component, visibility, and each material slot with its blend mode."),
-	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>&, UWorld* World, FOutputDevice& Ar)
+	TEXT("Lists every character part (OKPart= tag): its name, component, visibility, and each material slot with its blend mode. "
+		"Each preview actor first gets an `OK actor` line saying whether it is live (valid, not being destroyed, not hidden); "
+		"the object iterator also finds actors already destroyed but not yet collected. `live` lists the live actors' parts only."),
+	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
 	{
-		int32 Count = 0;
+		const bool bLiveOnly = Args.Contains(TEXT("live"));
+		int32 Count = 0, Actors = 0, LiveActors = 0;
 		for (TObjectIterator<AKKPreviewActor> It; It; ++It)
 		{
 			if (It->HasAnyFlags(RF_ClassDefaultObject) || (World && It->GetWorld() != World)) continue;
+			const bool bLive = IsValid(*It) && !It->IsActorBeingDestroyed() && !It->IsHidden();
+			++Actors;
+			LiveActors += bLive ? 1 : 0;
+			Ar.Logf(TEXT("OK actor %s live=%d valid=%d destroying=%d hidden=%d"), *It->GetName(), int32(bLive), int32(IsValid(*It)),
+				int32(It->IsActorBeingDestroyed()), int32(It->IsHidden()));
+			if (bLiveOnly && !bLive) continue;
 			TInlineComponentArray<UPrimitiveComponent*> Components(*It);
 			for (UPrimitiveComponent* Component : Components)
 			{
@@ -115,13 +124,13 @@ FAutoConsoleCommandWithWorldArgsAndOutputDevice DumpPartsCommand(TEXT("ok.Debug.
 					Slots += FString::Printf(TEXT(" [%d %s base=%s blend=%d twosided=%d]"), Slot, Material ? *Material->GetName() : TEXT("none"),
 						Base ? *Base->GetName() : TEXT("none"), Material ? int32(Material->GetBlendMode()) : -1, Material ? int32(Material->IsTwoSided()) : -1);
 				}
-				Ar.Logf(TEXT("OK part %s actor=%s component=%s class=%s visible=%d hidden_in_game=%d debug_hidden=%d outline_shell=%d sort=%d%s"), *Name,
+				Ar.Logf(TEXT("OK part %s actor=%s component=%s class=%s visible=%d hidden_in_game=%d debug_hidden=%d outline_shell=%d sort=%d actor_live=%d%s"), *Name,
 					*It->GetName(), *Component->GetName(), *Component->GetClass()->GetName(), int32(Component->IsVisible()), int32(Component->bHiddenInGame),
-					int32(Component->ComponentHasTag(DebugHiddenTag)), int32(Component->ComponentHasTag(TEXT("KKPreviewOutline"))), Component->TranslucencySortPriority, *Slots);
+					int32(Component->ComponentHasTag(DebugHiddenTag)), int32(Component->ComponentHasTag(TEXT("KKPreviewOutline"))), Component->TranslucencySortPriority, int32(bLive), *Slots);
 				++Count;
 			}
 		}
-		Ar.Logf(TEXT("OK parts listed=%d"), Count);
+		Ar.Logf(TEXT("OK parts listed=%d actors=%d live=%d%s"), Count, Actors, LiveActors, bLiveOnly ? TEXT(" (live only)") : TEXT(""));
 	}));
 }
 

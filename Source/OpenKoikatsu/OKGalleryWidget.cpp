@@ -2805,6 +2805,9 @@ void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool b
 // Studio's resources window shows): said on screen after the load, not only as OKMODS lines in the log -- the card
 // opened and just lacked those parts, and 「已加载3D」 alone said nothing (伊莉雅, 2026-11-24). On a worker: the check
 // waits its turn behind other opens of original cards. An OK card carries its own resources and answers nothing here.
+static TAutoConsoleVariable<int32> CVarOKReaderMissingModsShown(TEXT("ok.Reader.MissingModsShown"),25,
+	TEXT("How many absent mods the on-screen note after a load lists; past that it says how many more are in the log."));
+
 void UOKCharacterController::CheckAbsentMods(const FString& Card,int32 Generation)
 {
 	if(Card.IsEmpty())return;
@@ -2829,11 +2832,20 @@ void UOKCharacterController::CheckAbsentMods(const FString& Card,int32 Generatio
 			UE_LOG(LogTemp,Display,TEXT("OK absent mods: %d for %s%s%s"),Absent.Num(),*Card,Absent.IsEmpty()?TEXT(""):TEXT(": "),*FString::Join(Absent,TEXT(", ")));
 			G->PreviewActor->MissingMods=Absent;
 			if(Absent.IsEmpty())return;
-			FString Report;{auto Args=MakeShared<FJsonObject>();Args->SetNumberField(TEXT("count"),Absent.Num()); Report=OKReaderMsg(TEXT("reader.load.loaded_missing_mods"),Args);}
-			for(const FString& M:Absent){auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("mod"),M); Report+=OKReaderMsg(TEXT("reader.load.missing_mod_line"),Args);}
-			Report+=OKReaderT(TEXT("reader.load.install_mods"));
-			if(G->InspectorText)G->InspectorText->SetText(FText::FromString(Report));
-			G->ScreenNote(1,20.f,FColor::Yellow,Report);
+			// The screen note lists at most ok.Reader.MissingModsShown of them and says how many it left out: c12 (50
+			// absent) ran past the bottom of a 1000 px window with no word of the last ten, under the name plate too
+			// (2026-12-04). The inspector text and the log line above keep the whole list.
+			FString Head;{auto Args=MakeShared<FJsonObject>();Args->SetNumberField(TEXT("count"),Absent.Num()); Head=OKReaderMsg(TEXT("reader.load.loaded_missing_mods"),Args);}
+			const int32 Shown=FMath::Clamp(CVarOKReaderMissingModsShown.GetValueOnGameThread(),1,Absent.Num());
+			FString Lines,ShownLines;
+			for(int32 I=0;I<Absent.Num();++I){auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("mod"),Absent[I]);
+				const FString Line=OKReaderMsg(TEXT("reader.load.missing_mod_line"),Args);Lines+=Line;if(I<Shown)ShownLines+=Line;}
+			if(Shown<Absent.Num()){auto Args=MakeShared<FJsonObject>();Args->SetNumberField(TEXT("shown"),Shown);Args->SetNumberField(TEXT("rest"),Absent.Num()-Shown);
+				ShownLines+=OKReaderMsg(TEXT("reader.load.missing_mods_more"),Args);}
+			const FString Install=OKReaderT(TEXT("reader.load.install_mods"));
+			UE_LOG(LogTemp,Display,TEXT("OK absent mods: screen lists %d of %d"),Shown,Absent.Num());
+			if(G->InspectorText)G->InspectorText->SetText(FText::FromString(Head+Lines+Install));
+			G->ScreenNote(1,20.f,FColor::Yellow,Head+ShownLines+Install);
 		});
 	});
 }
