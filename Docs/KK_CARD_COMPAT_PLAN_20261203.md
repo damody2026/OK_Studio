@@ -5477,3 +5477,120 @@ flip                              不是成因
 
 **那兩條竖線現在沒有任何候選解釋它，而這是對的狀態** ——
 上一節替它配的機制已經被它自己的判准殺掉了，重新記成「沒有歸因」才還能當線索用。
+
+## 一之八十一　那張表的空格填上了（量到的），裁 (B)，而結案條件不是「兩個落點一致」
+
+### 一、讀數（E 樹，`ok-extract` CLI，不需要 Unreal、沒占 slot）
+
+`OK_TEXSET=1` dump 的是 `runtime_textures`，也就是 `ok_part_texture_settings` 讀的同一張 map
+（`ffi.rs:2532`）；放在 `lib.rs:1010` 而不是 FFI 的 `session_open`，因為那是 **CLI 與讀卡器開卡共用**
+的那一點 —— 所以這份讀數不用起遊戲。
+
+```
+OKTEXSET 0 role=body name=o_body_a _NormalMap           MISS
+OKTEXSET 0 role=body name=o_body_a _NormalMapForMatCap  filter=1 wrap=0,0 srgb=1 mip_policy=1
+```
+
+⇒ 上一節那張表最後一欄**成立**：
+body 沒有紀錄 ⇒ 保留 `KKRuntimeMaterial.cpp:306` 的 `Linear=true` ⇒ **SRGB=false, EncodedMips=false**；
+matcap 有紀錄 ⇒ **SRGB=true, EncodedMips=true**。
+
+**而它的負控第一次是無效的，A 線沒拿它當通過：**
+```
+第一趟關掉開關：0 行 —— 但那趟 LASTEXITCODE=1（OK 卡超過體積上限而拒寫）⇒ 作廢
+正控：OKTEXSET parts=22 entries=47，同趟 MISS 與有值的紀錄都出現（兩種渲染彼此可分）
+負控：同一條指令只關開關 ⇒ 0 行，LASTEXITCODE=0 ⇒ 這個 0 才是真的 0
+```
+> **一個提早結束的 run 印出的 0 行，和真的 0 行長得一模一樣。**
+> 每一個 0 行旁邊要帶那一趟的結束碼。（「安靜給出通過外觀的通道」的又一個變體。）
+
+### 二、A 線差點撤回一個正確的說法，而分辨的成本是一個標籤
+
+它發現 `_NormalMapForMatCap` **真的在** `KKUTS_EXTRA_TEXTURE_SLOTS` 裡（`lib.rs:283`），
+而 `unity.rs:5694` 對那張清單寫的是原始 `sampling.mip_count` ⇒ **兩個站都能寫這個鍵**，
+而 dump 出來的 `1` 兩者長得一模一樣（一個 mip 的來源，count 正好＝1）。它本來要據此撤回。
+
+**加了寫入者標籤再量**（map 是 last-write-wins）：
+```
+OKTEXSET-WRITE site=mark_native_runtime_normal_texture _NormalMapForMatCap srgb=1 mip_policy=1
+站別總數（活性證明）：unity:kkuts_extra_slot 25 行 | mark_native_runtime_normal_texture 2 行
+```
+`unity:kkuts_extra_slot` 這一趟發火 **25 次、一次都不是這個鍵** ⇒ **原說法成立，撤回才是錯的。**
+
+> **懷疑的理由成立（鍵真的在那張清單裡），不等於被懷疑的結論錯。**
+> **兩個站都能寫同一個鍵時，分辨的成本是一個標籤，不是一次撤回。**
+
+### 三、裁定：(B)，現在落
+
+```
+(A) mark_native_runtime_normal_texture 的 mip_policy 1→0（一行）
+    ⇒ matcap 走 de-gamma→線性平均→:128 re-gamma，取樣器還成 mean(raw) ⇒ 每一層 mip 都與 body 相等
+    但存的位元仍不同，留著一個只會掉精度的 gamma 往返
+(B) 同時拿掉 clothes_texture.rs:745-748 的 linear_to_srgb_u8 並把 srgb 改成 0（成對改）
+    ⇒ 兩個落點逐位元也相同，順帶去掉 mip 0 那 ≤1.023/255 的往返精度損失
+```
+
+**(B)，而提案要改一句話 —— 它的結案條件不是「兩個落點一致」。**
+
+> **「讓我們內部一致」不是結案條件，只有「和原作一致」是**；兩個落點都偏離原作時，
+> 內部一致只會把一個全局偏離藏起來。
+
+這一刀站得住，是因為它答得出「那個絕對值對不對」，有兩條腿：
+
+1. **原作那側兩個落點必然相同**：ME 把**同一個 Texture 物件**指給兩個 property，而 Unity 的取樣設定
+   **長在貼圖上、不長在 property 上** ⇒ 原作不可能對這兩個槽用不同的 sRGB／mip 色彩空間。
+   ⇒ **「兩個落點相等」在這裡本身就是一條忠實性條件，不是內部一致。**
+   （要 A 線從程式確認 ME 的賦值點與那張 RT 只有一份設定，不從協調者這句話接下來。）
+2. **絕對值該落在哪一側，11-29 已經量過**：`16c6fbca2` 把 de-gamma 當 bug 移除
+   （C039 77.9→107.8 等四筆、68/33 分組、24 張逐位元相同）⇒ **著色器該收到 raw。**
+   (B) 正好把兩個落點都落在 raw 那一側。
+
+**而 B 線 dump 到的原作 `rt_sRGB=True` 是這條鏈上唯一還沒解釋的一筆**，它看起來指向相反方向。
+**提案裡要寫明這個張力並說明為什麼不採信它**：那是一個關於 RT 的欄位，不等於取樣時硬體會 de-gamma
+（正是協調者上一輪被指出的那一步），而 11-29 的讀數實質上就是對它的否證。
+**省掉它，這一刀就變成「我們挑了一側」。**
+
+### 四、落刀的條件，缺一不可
+
+1. **成對改**：拿掉 encode **並且** `srgb` 1→0。單改一邊比原來更錯。
+2. **守門斷言送到著色器的值**，不是 stored bytes —— (B) 之後兩者剛好都成立，所以**兩條都斷言**：
+   位元相等 ∧ 旗標相等（`srgb`、`mip_policy` 兩欄逐一比），斷言來源用剛做的 `OK_TEXSET`。
+3. **把這條路徑上的所有快取列出來**，逐一確認鍵裡有沒有帶這次改的東西
+   （不要只點名 `SESSION_CACHE_REVISION` —— 那是協調者上次犯的錯的反面）。51→52，變更清單加一條。
+4. **bump 自己的反面測試**：同一張卡連開兩次，冷讀＋暖讀，確認**暖讀的輸出也是新的**。
+5. 共用程式碼的那一行：`cargo check --release`（含 `--no-default-features`）、
+   `cargo test --release --lib`、建 `OpenKoikatsu` Development 與 `OpenKoikatsuEditor`，附「驗證：」行；
+   建置前單獨跑 `may-build` 讀結束碼。
+6. **提交訊息寫明成因歸屬未建立**：這是一個確定的分歧，**不是已證實的斑塊成因**。
+
+### 五、協調：不要在量測中途移動 B 線的基準
+
+A 線在 **E 樹**落刀，B 線在 **F 樹**量毒化 mip。兩棵樹各自 checkout ⇒ 現在不衝突。
+但 **F 樹一旦把 E 的 `ok-extract` 併過去，B 線的基準就會在量測中途移動** ——
+那正是「改前的證據要在重建之前取」的反面。
+⇒ 已交代 B 線在那一格做完之前不要併；A 線落完在回報裡寫一行「E 樹已落，F 樹未併」。
+
+### 六、count→policy 升級了，而且比我們以為的嚴重，今天就在生效
+
+同一份 dump 裡那一欄量到 **7、8、9、10、11、12**
+（`_DetailMask`、`_ColorMask`、`_OKSourceNormalMap`、`_Texture2/3`、`_liquidmask`、`_overtex2`）。
+UE 讀的是 `Raw.mip_policy == 1` ⇒ 任何 ≠1 的值都是 `EncodedMips=false`。
+
+**反過來：來源剛好只有一層 mip 的貼圖會拿到 policy=1 ⇒ `EncodedMips=true`，而這不是任何人的主張。**
+而 `extract.rs:2592` 寫的是 `i32::from(count > 1)`，**語義正好相反**（多層 ⇒ 1）。
+
+⇒ **這兩處對同一個旗標的理解是矛盾的，而且今天就在生效、影響面不限法線。**
+立案要寫清三件：現在的事實上規則是什麼、兩處互相矛盾、
+以及**寫 0 或寫 1 各自是一個關於那批貼圖是什麼的主張**（所以不是機械的）。
+
+另記：`unity.rs:5686` 是 `if false && …`，一段寫 `_OKSourceNormalMapDetail` 的死碼
+⇒ 那個鍵永遠不存在，不折進這一刀。
+
+### 七、仍然開著的那一格
+
+這一整條**只預測「採到 mip>0 的地方」會錯**。斑塊是不是落在縮小取樣，是 B 線那一格；
+若那裡是 1:1 或放大，**這條整條死**，而 (A)/(B) 仍是該修的缺陷，只是不是斑塊的成因。
+**成因歸屬未建立。**
+
+c01 兩個槽的 payload 逐位元相同（crc `f7252ce2…`）而 c01 有斑塊
+⇒ 「同一份位元、兩種旗標」在有斑塊的卡上成立，與這條一致；**但一致不是分離。**
