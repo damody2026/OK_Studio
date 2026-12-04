@@ -3990,24 +3990,16 @@ mod limb_correction_pinning_tests {
     /// a scan whose pattern stopped matching.
     #[test]
     fn the_expression_bone_is_never_answered_from_the_limb_pin() {
-        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut calls = 0usize;
         let mut offenders = Vec::new();
-        let mut stack = vec![src.clone()];
-        while let Some(dir) = stack.pop() {
-            for entry in std::fs::read_dir(&dir).expect("src is readable") {
-                let path = entry.expect("entry").path();
-                if path.is_dir() { stack.push(path); continue; }
-                if path.extension().and_then(|e| e.to_str()) != Some("rs") { continue; }
-                let text = std::fs::read_to_string(&path).expect("rust source is utf-8");
-                for (n, line) in text.lines().enumerate() {
-                    if !line.contains("clip_expression_bone_mode(") { continue; }
-                    // The declaration itself is not a call.
-                    if line.contains("pub fn clip_expression_bone_mode") { continue; }
-                    calls += 1;
-                    if line.contains("limb_scene") {
-                        offenders.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
-                    }
+        for (path, text) in rust_sources() {
+            for (n, line) in text.lines().enumerate() {
+                if !line.contains("clip_expression_bone_mode(") { continue; }
+                // The declaration itself is not a call.
+                if line.contains("pub fn clip_expression_bone_mode") { continue; }
+                calls += 1;
+                if line.contains("limb_scene") {
+                    offenders.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
                 }
             }
         }
@@ -4016,6 +4008,86 @@ mod limb_correction_pinning_tests {
         assert!(offenders.is_empty(), "the expression bone must be answered from anim_scene_mode, \
             not from the limb pin -- otherwise pinning the body's proportions also turns the \
             ExpressionBone component off for Studio clips:\n{}", offenders.join("\n"));
+    }
+
+    /// (f) The other direction, which (e) does not cover: (e) stops the expression bone from eating
+    /// the limb pin; **nothing stopped a limb call site from going back to the raw
+    /// `anim_scene_mode`** -- and that is the very thing this knob exists to prevent. (c) would stay
+    /// green (it tests `limb_scene_of` as a pure function and never sees what a call site passes in)
+    /// and (d) could stay green too (its clips need not run through that call site).
+    ///
+    /// So: no `clip_limb_corrections_mode` call may take its mode from `anim_scene_mode`. The mode
+    /// is usually a local (`scene`), so the check follows one level of assignment -- the nearest
+    /// preceding `let <name> =` within `WINDOW` lines. That window is the known limit: put the
+    /// assignment further away, or behind a second local, and this scan does not see it. The
+    /// representable-only-correctly form would be a `LimbScene` newtype that only `limb_scene_of`
+    /// can build; it was not done because it changes the signature and all ~18 call sites, several
+    /// of which legitimately pass a literal mode.
+    #[test]
+    fn a_limb_call_site_never_takes_its_mode_from_anim_scene_mode() {
+        const WINDOW: usize = 6;
+        let mut calls = 0usize;
+        let mut offenders = Vec::new();
+        for (path, text) in rust_sources() {
+            let lines: Vec<&str> = text.lines().collect();
+            for (n, line) in lines.iter().enumerate() {
+                if !line.contains("clip_limb_corrections_mode(") { continue; }
+                // Neither the declaration nor a doc comment naming it is a call.
+                if line.contains("pub fn clip_limb_corrections_mode") { continue; }
+                if line.trim_start().starts_with("//") { continue; }
+                calls += 1;
+                let mut bad = line.contains("anim_scene_mode");
+                // One level of indirection: `let scene = ...;` then `..., scene)`.
+                if !bad {
+                    if let Some(arg) = line.rsplit_once(',').map(|(_, a)| a.trim()
+                        .trim_end_matches(|c| c == ')' || c == ',' || c == ';').trim()) {
+                        if !arg.is_empty() && arg.chars().all(|c| c.is_alphanumeric() || c == '_')
+                            && arg.parse::<i32>().is_err() {
+                            let start = n.saturating_sub(WINDOW);
+                            bad = lines[start..n].iter().rev()
+                                .find(|l| l.contains(&format!("let {arg} =")))
+                                .is_some_and(|l| l.contains("anim_scene_mode")
+                                    && !l.contains("limb_scene_of"));
+                        }
+                    }
+                }
+                if bad { offenders.push(format!("{}:{}: {}", path.display(), n + 1, line.trim())); }
+            }
+        }
+        assert!(calls >= 14, "the scan found only {calls} clip_limb_corrections_mode call sites: \
+            its pattern has stopped matching, so its silence means nothing");
+        assert!(offenders.is_empty(), "a limb call site must take its mode from limb_scene_of / \
+            limb_scene() / limb_corrections(), never from anim_scene_mode directly -- otherwise the \
+            pin is silently bypassed and a card's proportions follow the clip again:\n{}",
+            offenders.join("\n"));
+    }
+
+    /// Every `.rs` under `src/`, as (path, text). No extension allow-list beyond `.rs`, and the
+    /// walk is recursive: a scan that skips a directory reads exactly like one that found nothing.
+    fn rust_sources() -> Vec<(std::path::PathBuf, String)> {
+        let mut out = Vec::new();
+        let mut stack = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).expect("src is readable") {
+                let path = entry.expect("entry").path();
+                if path.is_dir() { stack.push(path); continue; }
+                if path.extension().and_then(|e| e.to_str()) != Some("rs") { continue; }
+                let text = std::fs::read_to_string(&path).expect("rust source is utf-8");
+                out.push((path, text));
+            }
+        }
+        // Two denominators, because the first one alone is satisfied by `src/` on its own: the file
+        // count stays over 100 even when the walk never recurses, and the scans above still find
+        // enough call sites to pass. Measured 2026-12-04: stopping the recursion left both of them
+        // green while every `src/<subdir>/*.rs` went unread. So also require that more than one
+        // directory was read -- that is the property "it recursed", and it is what actually broke.
+        assert!(out.len() > 100, "only {} rust sources found: the walk is broken", out.len());
+        let dirs: std::collections::BTreeSet<_> = out.iter()
+            .filter_map(|(p, _)| p.parent().map(|d| d.to_path_buf())).collect();
+        assert!(dirs.len() >= 5, "rust sources came from only {} directories ({:?}): the walk did \
+            not recurse, so every src/<subdir>/*.rs is unread and the scans above mean nothing",
+            dirs.len(), dirs);
+        out
     }
 }
 

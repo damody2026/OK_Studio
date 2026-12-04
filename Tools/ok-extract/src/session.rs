@@ -1482,6 +1482,15 @@ pub struct OkSession {
     /// when the user picks an animation would also turn the expression bone off for every Studio
     /// clip -- a second behaviour change nobody asked for. This field separates them: pin the body
     /// proportions, let the expression bone keep following the clip's own scene.
+    ///
+    /// **A host that pins this is deliberately leaving KK's per-scene semantics, not fixing an
+    /// unfaithfulness.** In KK, picking a Studio animation really does change the proportions,
+    /// because Studio does not apply the maker's arm correction -- following the clip *is* "as the
+    /// original does it". What a viewer shows instead is one character whose forearm shortens by 8%
+    /// when the user clicks an animation, and body proportions are an authored property of the
+    /// card, so a maker-like host pins them. Anyone who later "fixes" a pinned host back to
+    /// following the clip will have a reasonable-sounding argument ("the original does it this
+    /// way") and will be undoing a product decision, not a bug.
     pub limb_scene_mode: i32,
     /// True when the active animation comes from MMDD (`DefWeightSyncMode=global`): locks `cf_j_*` world rotations
     /// across ExpressionBone and ABMX intermediate deform bone updates.

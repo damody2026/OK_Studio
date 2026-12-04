@@ -2627,6 +2627,11 @@ pub(crate) unsafe extern "C" fn set_anim_scene_mode(s: *mut OkSession, mode: i32
 /// by 8% -- KK sets those flags once per screen, not per clip. Using `set_anim_scene_mode(1)`
 /// for that would be one knob over two decisions and would also keep the expression bone off
 /// for Studio clips; see `OkSession::limb_scene_mode`.
+///
+/// Pinning is a **deliberate departure from KK's per-scene semantics**, not a fidelity fix: in KK
+/// a Studio animation really does change the proportions. A viewer pins because the proportions
+/// are an authored property of the card; see `OkSession::limb_scene_mode` for the whole argument,
+/// so that nobody "corrects" a pinned host back with a reasonable-sounding appeal to the original.
 pub(crate) unsafe extern "C" fn set_limb_scene_mode(s: *mut OkSession, mode: i32) -> i32 {
     if !(0..=4).contains(&mode) { return 1; }
     let Some(sess) = sess_ref(s) else { return 1; };
