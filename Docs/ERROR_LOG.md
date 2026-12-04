@@ -346,6 +346,8 @@ KK 原作（`F:/Koikatsu/Koikatsu1/Koikatu`）CharaStudio 载入 c01、c10，用
     - 跨卡：后一张卡的第一张 dump 会拿到前一张卡同尺寸的暂存 RT，所以「四张卡 PNG hash 相同」也带疑点。但跨卡相同这件事本来就由物件 id 相同（-145072／-145076／-145050）支撑，id 不经过 Blit，结论不受影响。`sameObject=False` 同理。
     - c03 的 `_Set_MatcapMask`→`_NormalMap`（两张都是 4096²，前后相邻）：读出来不同（hash 6953… 和 E3C7…）。这是这一轮唯一一组同尺寸的通过例，只能证明 4096² 那次 Blit 有画进去，不能推到 2048² 那一对。
     - 重拍：Blit 前先清成洋红色；dump 顺序改成 `_NormalMap`、`_MainTex`（2048²，正控）、`_NormalMapForMatCap`、`_NormalMap`；每张 dump 记下像素 FNV 与洋红像素数。
+  - **重拍（`Saved/Tests/KKMatcapCtl1204/`，c01、c02、c03、c04、c05、c10、c11 依序为 Card01～07）：正控通过**。dump 前每次清成洋红色，七张卡、每张 dump 的洋红像素都是 0。顺序 `_NormalMap`→`_MainTex`→`_NormalMapForMatCap`→`_NormalMap`，三张都是 2048²：`_MainTex` 每张卡的像素 FNV 都不同，也不等于前一张；紧接在它后面的 `_NormalMapForMatCap` 读出 `26e8030a59cd6649`，和 `_NormalMap` 相同、和 `_MainTex` 不同，所以不是残留。⇒ 「两张法线内容逐字节相同」是真读数。BepInEx config 3311 档、plugins 510 档 0 differ。
+  - 同一轮补到的：原作 c10 的 `_Rotate_MatCapUV` = -0.7654271（表格补齐）。另外，**没有斑块的 c03 和 c10 的 `_NormalMap` 是同一张 4096² RT（id -307982，像素 FNV f10cf2d0…）**；有斑块的 c01／c02／c04／c05／c11，`_NormalMap` 都是那张 2048²（像素 FNV 26e8…，和 ForMatCap 相同）。这只满足了 (b)「和症状相关」；(a)「我们在这里和原作有没有分歧」还没量，要看我们这侧 c10 绑的是哪一张法线。
   - 原作 matcap dump 的 PNG 长度 141241，和我们 2026-12-03 日志 `_MatCap_Sampler bytes=141241 fnv=566c3bc9e50a2753` 一样长；dump 的 FNV-1a 64 是 `428991c9e50a2753`，**低 40 位相同、高 24 位不同**。我原本写「这强烈指向同一份字节」，**撤回**：同一份字节跑同一支 FNV，所有位都应该相同；位数对不上，表示两边不是同一支 hash，或者输入范围不同，那两个值本来就不可比，低 40 位相同也不是证据（协调者 2026-12-04）。和「问错型别得到的 null」同一类：工具不报错，只是给出一个看起来有意义的数字。141241 这个长度只说明编码后大小一样。要比就把两边都用同一条 Blit 路径 dump 成 PNG 再逐字节比；编码路径不同就比解码后的像素。
 - **反面**：第一次跑时开关被 runner 清掉了（它会清所有 `OK_*` 环境变数），没写出 texinfo。加了 `--tex-info`，在清完之后才设开关，第二次才写出来。
 - `BepInEx/plugins` 跑前跑后 510 个档的 SHA-256 逐项相同。
