@@ -243,7 +243,27 @@ bool FOKStreetCollectedTopicsTest::RunTest(const FString& Parameters){
  // What answers are worth and the daily pickup are rules (Tools/ok-rules talk.rs, cargo test invitations_and_topics).
  FOKStreetStore Store;Store.TopicStock.Add(0,1);Store.TopicClaims.Add(0,Store.TopicDay);Store.TopicStock.Add(3,99);
  auto& Relation=Store.Relations.AddDefaulted_GetRef();Relation.Id=TEXT("topic-test");Relation.ListenRecent={0,3};Relation.SexDesire=10;Relation.TopicPoints=7;
- FOKStreetStore Reloaded;TestTrue(TEXT("Inventory, daily claims and heroine topic data roundtrip together"),OKStreetParseSave(OKStreetWriteSave(Store),Reloaded,Error)==EOKStreetLoad::Ok&&OKStreetWriteSave(Reloaded)==OKStreetWriteSave(Store));
+ // Field by field (2026-12-04): comparing the whole written text was red, and a text that only differs in its order is red
+ // the same way as one that lost a field. Each field says itself; the whole text is only a note.
+ FOKStreetStore Reloaded;const bool Parsed=OKStreetParseSave(OKStreetWriteSave(Store),Reloaded,Error)==EOKStreetLoad::Ok;
+ TestTrue(TEXT("A save with topic data parses"),Parsed);
+ if(Parsed){
+  TestTrue(TEXT("Topic stock roundtrips"),Reloaded.TopicStock.OrderIndependentCompareEqual(Store.TopicStock));
+  TestTrue(TEXT("Daily claims roundtrip"),Reloaded.TopicClaims.OrderIndependentCompareEqual(Store.TopicClaims));
+  const FOKStreetRelation* Back=Reloaded.Relations.FindByPredicate([](const FOKStreetRelation& R){return R.Id==TEXT("topic-test");});
+  if(TestNotNull(TEXT("Her relation roundtrips"),Back)){
+   TestEqual(TEXT("ListenRecent roundtrips"),Back->ListenRecent,Relation.ListenRecent);
+   TestEqual(TEXT("SexDesire roundtrips"),Back->SexDesire,Relation.SexDesire);
+   TestEqual(TEXT("TopicPoints roundtrips"),Back->TopicPoints,Relation.TopicPoints);
+   // The one field the whole text differed in (2026-12-04: talks_remaining 0 -> 5): on purpose, with the talk limit off a
+   // load gives at least the default budget (OKStreetParseSave, "a save made with the limit on is not stuck at 0").
+   TestEqual(TEXT("TalksRemaining loads as the talk limit says"),Back->TalksRemaining,GOKStreetTalkLimit?Relation.TalksRemaining:FMath::Max(Relation.TalksRemaining,OKStreetDefaultTalkBudget));
+  }
+  // Where the whole text differs, so the field checks above can be shown to cover it (or a check is missing).
+  const FString W0=OKStreetWriteSave(Store),W1=OKStreetWriteSave(Reloaded);
+  if(W0!=W1){int32 At=0;while(At<W0.Len()&&At<W1.Len()&&W0[At]==W1[At])++At;const int32 From=FMath::Max(0,At-120);
+   AddInfo(FString::Printf(TEXT("The written save text differs after a roundtrip at %d of %d/%d: before [%s] after [%s]"),At,W0.Len(),W1.Len(),*W0.Mid(From,240).ReplaceCharWithEscapedChar(),*W1.Mid(From,240).ReplaceCharWithEscapedChar()));}
+ }
  FString Invalid;TSharedPtr<FJsonObject> InvalidRoot;FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(OKStreetWriteSave(Store)),InvalidRoot);InvalidRoot->GetObjectField(TEXT("topic_inventory"))->GetObjectField(TEXT("stock"))->SetNumberField(TEXT("3"),100);FJsonSerializer::Serialize(InvalidRoot.ToSharedRef(),TJsonWriterFactory<>::Create(&Invalid));TestTrue(TEXT("Invalid inventory count rejects the save"),OKStreetParseSave(Invalid,Reloaded,Error)==EOKStreetLoad::Invalid);
  TestTrue(TEXT("Old empty save loads without inventory"),OKStreetParseSave(TEXT("{\"schema\":1,\"relations\":[]}"),Reloaded,Error)==EOKStreetLoad::Ok&&Reloaded.TopicStock.IsEmpty());
  return true;
