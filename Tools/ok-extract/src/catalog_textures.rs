@@ -728,6 +728,13 @@ pub(crate) fn eye_gradient_png(game: &Path, vanilla: &ChaListCatalog, mods: &Cha
 /// belongs to the card, not to the machine that opens it.
 const RESOLVE_ROW: &str = "catalog-resolve-row";
 
+/// The key a recorded resolve row is filed under. **Frozen**: change its shape and every card already
+/// converted loses its answer silently -- the lookup simply misses and the card degrades, with nothing
+/// to say why. `the_resolve_row_is_a_question_the_card_answers` pins the exact bytes for that reason.
+fn resolve_row_key(cat: i32, resolve: &crate::card::ResolveInfo) -> Vec<u8> {
+    format!("{cat}|{}|{}|{}", resolve.mod_id, resolve.slot, resolve.local_slot).into_bytes()
+}
+
 /// **On an OK card this is a question the card answers itself, and an old card has no answer.**
 /// A new question an OK card's conversion never recorded stops that card opening -- `extract.rs`
 /// carries one scar already (2026-11-19: one extra GUID in the `find_guids` set, and every OK card
@@ -759,7 +766,7 @@ pub(crate) fn catalog_texture_rows(
         })
     });
     if let Some(resolve) = resolve {
-        let key = format!("{cat}|{}|{}|{}", resolve.mod_id, resolve.slot, resolve.local_slot).into_bytes();
+        let key = resolve_row_key(cat, resolve);
         // The card's own answer, if it carries one. `tree_answers::lookup` never registers a gap, so a
         // card converted before this question existed has no answer and the lookup falls back to the
         // flat pair -- today's behaviour -- instead of not opening. `Some(None)` is "recorded, and the
@@ -1071,6 +1078,59 @@ mod catalogue_resolve_tests {
             mod_id: guid.into(), slot, local_slot: local, property: property.into(),
             category_no: cat, name: String::new(),
         }
+    }
+
+    /// **The row a resolve reaches travels in the card, under the key the lookup will use.**
+    ///
+    /// The carrier, end to end through the real `okLt` payload: record, encode, decode, and the row
+    /// comes back under exactly `cat|guid|slot|local_slot`. Both answers are answers -- `Some(row)`
+    /// and "this resolve reaches no row" -- and only *absence* means "fall back"; a key that round
+    /// trips as absent would silently degrade every card for ever.
+    ///
+    /// **What this does not cover, named because its arm was run and stayed green.** Deleting the
+    /// `record(...)` call from the live path in `catalog_texture_rows` leaves this test passing (arm B,
+    /// 2026-12-04): the test calls `record` itself, so it gates the *carrier*, never the *write*. The
+    /// other two arms do fire -- changing the key shape (`|` to `/`) and recording "no row" as a row
+    /// both FAILED -- so this is not a toothless gate, it is a gate whose third tooth is missing.
+    ///
+    /// Covering the write needs a zipmod with a 4xx list row reachable through a GUID index, which is
+    /// exactly the synthetic fixture already ordered for the absent-mod cut; it will cover this too.
+    /// Until then: the write is **unmeasured**, and so is the end-to-end "a card converted from now on
+    /// opens with its own answer" -- `D:\KoikatuSunshine`, the tree every `CrowdAPNG` card came from,
+    /// no longer exists on this machine, so no conversion can be reproduced here.
+    #[test]
+    fn the_resolve_row_is_a_question_the_card_answers() {
+        // Built by the production function, **and** pinned to the exact bytes: the first makes a
+        // format change move both together, the second makes it fail loudly instead of quietly
+        // orphaning every card already converted. C094's own resolve, measured.
+        let key = resolve_row_key(420, &resolve(420, 1, 100017260,
+            "com.DeathWeasel.SkinTypeSlenderWithBreastDefinition", "ChaFileBody.detailId"));
+        assert_eq!(String::from_utf8(key.clone()).unwrap(),
+            "420|com.DeathWeasel.SkinTypeSlenderWithBreastDefinition|1|100017260",
+            "the key shape is frozen: changing it orphans every card already converted");
+        let row = ListEntry { category_no: 420, id: 1, name: "Slender with Breast Definition".into(),
+            main_ab: "chara/deathweasel/slender.unity3d".into(), ..Default::default() };
+
+        crate::tree_answers::begin(std::path::Path::new("X:/NoGame"));
+        crate::tree_answers::record(RESOLVE_ROW, &key, &Some(row.clone()));
+        crate::tree_answers::record(RESOLVE_ROW, b"420|absent.mod|7|7", &None::<ListEntry>);
+        let payload = crate::tree_answers::end().expect("the answers encode");
+
+        let table = crate::tree_answers::parse_payload(&payload).expect("and decode");
+        let answer: Option<ListEntry> = bincode::deserialize(
+            table.get(&(RESOLVE_ROW.to_owned(), key)).expect("the row is under that exact key"))
+            .expect("and it is a row");
+        let answer = answer.expect("recorded as a row, so it comes back as one");
+        assert_eq!((answer.id, answer.main_ab.as_str()), (1, "chara/deathweasel/slender.unity3d"));
+
+        // "No row" must survive as an answer, not as absence.
+        let none: Option<ListEntry> = bincode::deserialize(
+            table.get(&(RESOLVE_ROW.to_owned(), b"420|absent.mod|7|7".to_vec()))
+                .expect("'no row' is recorded too")).expect("and decodes");
+        assert!(none.is_none(), "'this resolve reaches no row' must not come back as a row");
+
+        // And a key nobody recorded is absent, which is what makes the fallback reachable at all.
+        assert!(table.get(&(RESOLVE_ROW.to_owned(), b"420|never.asked|1|1".to_vec())).is_none());
     }
 
     /// **A resolve that cannot be followed must degrade, never swallow the lookup.**

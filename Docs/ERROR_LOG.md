@@ -15096,3 +15096,63 @@ CrowdAPNG 的 101 张全部是对着库转的 ⇒ 手上没有这样的卡
   - 那些部件在参考里同样停在原 shader。
   - 我们这侧对它们怎么处理（`accessories.rs:780-796` 的 supported 清单只放行 skin 系列）没读。
   - 这一类要分卡列清单才知道影响多少部件，单独一列。
+
+### 2026-12-04（A 线）那一刀真的弄坏了一张 OK 卡，而我的第一道守门绿在一个不含它的样本上
+
+接着上面那一条（我在量之前写下「measured」）。协调者 (丙) 要的守门是
+「拿一张今天的 OK 卡，改完之后还是开得了」。我先跑 `--sample 20`（6 张）⇒ 0 failed ⇒ 看起来过了。
+**跑全部 101 张之后是 4 failed**，而其中 **C094 是我的**：
+
+```
+HEAD 的二进位（git worktree add --detach，同一个 base_v1 路径当参数）
+  C094  OKSTRICT ok   10.5s
+带那一刀的二进位
+  C094  strict open failed: 5 unanswered question(s)
+        UNMEMOIZED ParsedBundle::with_texture_sources … texture_directory2 401d1d…
+另三张（C011 okLt override bo_hair_b_00／C032 SetRenderQueue_Custom bo_head_00／
+C071 okLt override cpo_jacket_a_00）两个二进位都 FAIL ⇒ 既有
+```
+
+成因是那一刀**让开卡去读一个它从来没读过的 bundle**：C094 的 `cat 420 id=1` resolve 指到
+`com.DeathWeasel.SkinTypeSlenderWithBreastDefinition`，而那一列的 `ab` 是
+`chara/deathweasel/slender.unity3d` —— 转卡的时候没有人问过这个 bundle 的贴图目录
+⇒ 那是一条卡内没有答案的问题 ⇒ 卡打不开。
+**而这正是 `extract.rs` 注解里早就记着的那一条**（2026-11-19：`find_guids` 多问一个 GUID 集，
+每一张指名 mod 的 OK 卡都不开了）—— 同一个形状，第二次。
+
+**1/101。** 所以第一道守门不是「有牙而没咬到」，是**样本里没有被守的那个东西**：
+`--sample 20` 取每第 20 张，而会坏的只有一张。
+抽样的守门要带「这个样本里有几个可能触发的对象」，答不出就跑全量。
+
+#### 而我第一次的修法是一个量到是 no-op 的 guard
+
+我先写的是「strict replay 就不问那个问题」：
+`crate::okstrict::active().is_some() && !crate::tree_answers::recording()`。
+量下去 `not_asked = 0` 而 resolve 分支被走到 112／140／182 次
+⇒ **那个条件在那个呼叫点永远是 false**（`okstrict::active()` 经
+`oklib::pack_scope()`，是 thread-local，而贴图那条路跑在 rayon worker 上）
+⇒ 一个**看起来**像保护的 no-op。删掉。
+
+#### 成立的修法是把它变成「卡片自己回答的一个问题」
+
+`tree_answers`（kind `catalog-resolve-row`，键 `cat|guid|slot|local_slot`，**冻结**）：
+转卡时把 resolve 查到的那一列录进卡，开卡时 `lookup`（**`lookup` 不会产生 gap**）。
+没有答案 ⇒ 退回 flat `(cat, id)` ⇒ **就是前一天的行为**；旧卡降级、新卡正确、不必 remake 任何东西。
+读数：C094 EXIT=0（126 行 `not asked`）、全量 **101 张 3 failed ＝ HEAD 那三张**。
+`that archive is not installed` **刻意不录**：那是这台机器的性质，不是关于卡片的答案，
+录进去会把一台机器少装的 mod 永久冻进卡里。
+
+#### 守门三条里有一条的「第三颗牙」缺着，而它是跑了反面臂才知道的
+
+carrier 守门（begin → record → end → `parse_payload` → 逐键取回）的三条反面臂：
+```
+A 把键的分隔符从 | 改成 /        ⇒ FAILED（键的形状被冻住了）
+C 把「没有列」录成一个空列       ⇒ FAILED
+B 把 live path 的 record(...) 整行删掉 ⇒ **仍然绿**
+```
+B 不响，因为那条测试**自己呼叫 `record`** ⇒ 它守的是**载体**，不是**写入**。
+覆盖 B 要一个「带 4xx 列的合成 zipmod fixture」—— 正是协调者已经为「被点名的 mod 不在」
+那一刀排的那个 fixture ⇒ 写进注解、指过去，而在那之前**那个写入是未量的**。
+端到端的「从现在起转的卡开起来带自己的答案」也是未量：
+`D:\KoikatuSunshine`（CrowdAPNG 全部 101 张的来源树）在这台机器上已经不存在，
+那个转换在这里重现不了。
