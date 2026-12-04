@@ -316,6 +316,29 @@ E 树 DLL 07:08:48，07:34–07:48。c01、c10 的 torso，每张开卡后依序
   - 没有成对图的：k03、k06、k08，被角落守门挡成 noshot（同一个已知成因：介面画进了 `ui:false` 截图），下一趟补。
   - **更正（同日稍后）**：k02／k03／k08 和 A 线落点表「对不上」不是谁量错，是**量的范围不同**。A 线用 `--oklib outfits-check` 跑全部七套服装，差异在 outfit 3／4；读卡器只载第 0 套，那几张在第 0 套上本来就不该变。**两个量测对不上，第一个要查的是它们量的是不是同一个范围。**
 
+## 2026-12-04　`hide_hair` 实拍：藏得掉、藏的全是头发、和按名字藏同一批画面一致；C002 的猫耳长在头发网格上（F 組，f-yvonne）
+
+F 树读卡器（DLL 02:21，含 `f4d6c4507`），09:02–09:10，C064／C010／C002，头部正交正面／背面（focus 0,-37.18,146.5，ortho 54.6）。图与每格整份回应在 `Saved/Tests/HideHair1204/run/`。
+每个机位：基准 → DumpParts（兼基准 B）→ `camera hide_hair=true` → DumpParts → `hide_hair=false` → `ok.Debug.HideParts {刚才 1→0 的名字}` → DumpParts → 清 HideParts → DumpParts，每格都拍。
+- **计数**：
+  - log `parts=/components=` 为 C064 4/4、C010 8/8、C002 35/35。
+  - DumpParts 的 visible 1→0 行数正好等于 components。
+  - 还原后 visible 集合与基准差 0 行。
+- **名字**：
+  - 1→0 的全是头发：`cf_hair_*`、`A00_O_kamiO00_*`；`35_mesh`／`23_mesh.001` 的材质是 `M_ForgeHairFront`，`Hsin_hair_3.001` 名字带 hair。
+  - C010 的猫耳、头冠、宝石，以及 C002 的头带、缎带、铃铛都留着。
+  - C064 的 `coats` 用 `M_ForgeHair` 但 role 是衣服，没被藏，照规则是对的。
+- **图**：
+  - 基准 A vs B 在 ≤0.08/0.5，DumpParts 没有副作用。
+  - hide_hair vs 按名字藏同一批，六格都在底内（C010 正面 0.09/0.6 贴底）。
+  - 关回、清空都回到底内。
+- **三个 actor**：hide_hair 只藏每张卡三个 `KKPreviewActor` 的第一个，HideParts 三个都藏（1→0 行数三倍），画面一致。所以画面上的是第一个 actor。
+- **C002 的猫耳跟着不见**：卡上没有独立的耳朵部件，耳朵长在 35 个头发部件之一的网格上（和 C064 的狐耳同型）。是哪一个还没拆。
+- `kk_reader_shots.lua`：
+  - `--auto-views name=w@fx:fy:fz:yaw[:tpose]` 固定正交机位。
+  - variants 支援 `camera key=value`（读卡器的 camera action，不用 JSON，因为 PowerShell 5.1 会吃掉内层双引号）、`{GONE}`（两次 DumpParts 之间 visible 1→0 的部件名）。每格回应整份写档。
+  - `--control` 的反面 `#9` 印 FAIL、不拍。
+
 ## 2026-12-04　`OK_ME_NORMAL_SRGB=matcap`：斑块修好、c03／c10 不长 `all` 的髖部团块与中线；`_DetailNormalMapScale` 不是那个机制（F 組，f-yvonne）
 
 E 树 DLL 07:49:59（含 `686d3966f` 的 `matcap` reach），07:55–08:21，两趟各自占 slot。KK 十张（c01 c03 c05 c06 c07 c08 c09 c10 c11 c12）torso，预设｜`matcap`｜`all` 各一轮；图在 `Saved/Tests/KKArms1204/tw_*`，各轮读卡器 log 复制成 `tw_*.reader.log`。

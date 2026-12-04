@@ -181,7 +181,20 @@ local function main()
   local auto
   if a.auto_views then
     auto = {}
-    for n, w in a.auto_views:gmatch("([^,=]+)=([%d.]+)") do auto[#auto + 1] = { name = n, w = tonumber(w) } end
+    -- name=width, or name=width@fx:fy:fz:yaw[:tpose]: a fixed orthographic camera (focus in UE cm, distance 300), so a
+    -- shot made at a known framing (e.g. the 2026-12-02 head close-up) can be repeated exactly.
+    for spec in a.auto_views:gmatch("[^,]+") do
+      local n, w, at = spec:match("^%s*([^=]+)=([%d.]+)@?(.*)$")
+      if n then
+        local v = { name = n, w = tonumber(w) }
+        if at ~= "" then
+          local fx, fy, fz, yaw, tp = at:match("^([%-%d.]+):([%-%d.]+):([%-%d.]+):([%-%d.]+):?(%a*)$")
+          if not fx then error("--auto-views: expected name=width@fx:fy:fz:yaw[:tpose], got " .. spec, 0) end
+          v.focus = { tonumber(fx), tonumber(fy), tonumber(fz) }; v.yaw = tonumber(yaw); v.tpose = tp == "tpose"
+        end
+        auto[#auto + 1] = v
+      end
+    end
     if #auto == 0 then error("--auto-views: expected name=width[,name=width]", 0) end
     a.views = table.concat((function() local t = {} for _, v in ipairs(auto) do t[#t + 1] = v.name end return t end)(), ",")
   end
@@ -228,7 +241,7 @@ local function main()
         local tag = card_tag[name] or ("Card%02d"):format(i)
         local views = {}
         if auto then
-          for _, v in ipairs(auto) do views[#views + 1] = { name = v.name, auto_w = v.w } end
+          for _, v in ipairs(auto) do views[#views + 1] = { name = v.name, auto_w = v.w, focus = v.focus, yaw = v.yaw, tpose = v.tpose } end
         else
           for line in io.lines(path.join(a.ref, tag .. ".shots.tsv")) do
             local n, c, size, pitch = line:match("^view\t([^\t]+)\t([^\t]+)\t([^\t]+)\t([^\t]+)")
@@ -345,6 +358,8 @@ local function main()
                 -- No probe camera: front, orthographic, at the reader's own focus (set when the card opened).
                 z, w = 0, v.auto_w
                 cam = { action = "camera", pitch = 0, yaw = 0, projection = "orthographic", ortho_width = w }
+                if v.focus then cam.focus = v.focus; cam.distance = 300; cam.yaw = v.yaw end
+                if v.tpose then cam.tpose = true end
               else
                 z = scale * v.y + offset + run.dz
                 w = K * scale * v.size / 500 * run.wk
@@ -373,16 +388,72 @@ local function main()
                 -- --variants "label=command;;label=command": after the plain shot, each command in turn (they stack, so a
                 -- list ends by setting things back), its answer read back, then the same view as <view>.<label>.png.
                 if a.variants and run.suffix == "" then
+                  -- ok.Debug.DumpParts answers, per view: the first one and the latest, keyed actor/component -> visible.
+                  -- "{GONE}" in a command = the part names visible in the first dump and not in the latest (what a
+                  -- hide in between actually hid), so a second path can hide the same names (hide_hair's check).
+                  local first_dump, last_dump
+                  local function parse_dump(text)
+                    local t = {}
+                    for name, actor, comp, vis in text:gmatch("OK part (%S+) actor=(%S+) component=(%S+) class=%S+ visible=(%d)") do
+                      t[actor .. "/" .. comp] = { name = name, visible = vis == "1" }
+                    end
+                    return t
+                  end
                   for spec in (a.variants .. ";;"):gmatch("(.-);;") do
                     local label, cmd = spec:match("^%s*([%w_%-]+)%s*=%s*(.-)%s*$")
                     if label then
-                      local vr, vgood = call("ui_exec", { command = cmd })
-                      print(("%s\t%s.%s\tcmd %s -> %s%s"):format(tag, v.name, label, cmd, vgood and "" or "FAILED ", vr:gsub("\\r\\n", " | "):gsub("%s+", " "):sub(1, 300)))
+                      if cmd:find("{GONE}", 1, true) then
+                        local names, seen = {}, {}
+                        if first_dump and last_dump then
+                          for k, row in pairs(first_dump) do
+                            local now = last_dump[k]
+                            if row.visible and now and not now.visible and not seen[row.name] then seen[row.name] = true; names[#names + 1] = row.name end
+                          end
+                        end
+                        table.sort(names)
+                        if #names == 0 then
+                          print(("%s\t%s.%s\tFAIL {GONE}: no part went from visible to hidden between the dumps (or a dump is missing); not sent"):format(tag, v.name, label))
+                          goto next_variant
+                        end
+                        cmd = cmd:gsub("{GONE}", table.concat(names, ","))
+                      end
+                      local vr, vgood
+                      local camargs = cmd:match("^camera%s+(.+)$")
+                      if camargs then
+                        -- "camera key=value ...": the reader's camera action (hide_hair, tpose, ...), not a console
+                        -- command. key=value, not JSON: Windows PowerShell 5.1 drops inner double quotes on the way here.
+                        local body = { action = "camera" }
+                        for k, val in camargs:gmatch("([%w_]+)=(%S+)") do
+                          body[k] = (val == "true" and true) or (val == "false" and false) or tonumber(val) or val
+                        end
+                        vr, vgood = call("reader_call", body)
+                      else
+                        vr, vgood = call("ui_exec", { command = cmd })
+                      end
+                      -- Whole answer to a file; the printed line is cut (and says so).
+                      local afile = path.join(out, tag .. ".shot-" .. v.name .. "." .. label .. ".txt")
+                      path.write_text(afile, cmd .. "\n" .. (vr:gsub("\\r\\n", "\n")))
+                      if cmd:match("^ok%.Debug%.DumpParts") then
+                        local d = parse_dump(vr)
+                        local listed = vr:match("OK parts listed=(%d+)")
+                        local nvis = 0
+                        for _, row in pairs(d) do if row.visible then nvis = nvis + 1 end end
+                        if not listed then print(("%s\t%s.%s\tFAIL dump: no 'OK parts listed=' line"):format(tag, v.name, label))
+                        else
+                          print(("%s\t%s.%s\tdump listed=%s visible=%d"):format(tag, v.name, label, listed, nvis))
+                          first_dump = first_dump or d
+                          last_dump = d
+                        end
+                      end
+                      local flat = vr:gsub("\\r\\n", " | "):gsub("%s+", " ")
+                      print(("%s\t%s.%s\tcmd %s -> %s%s%s"):format(tag, v.name, label, cmd:sub(1, 200), vgood and "" or "FAILED ", flat:sub(1, 300),
+                        #flat > 300 and (" [cut, whole answer in " .. afile .. "]") or ""))
                       ok.time.sleep(1.5)
                       local vfile = path.join(out, tag .. ".shot-" .. v.name .. "." .. label .. ".png")
                       local vok, vwhy = shot(vfile)
                       print(("%s\t%s.%s\t%s"):format(tag, v.name, label, vok and vfile or ("noshot " .. tostring(vwhy))))
                     end
+                    ::next_variant::
                   end
                 end
               end
