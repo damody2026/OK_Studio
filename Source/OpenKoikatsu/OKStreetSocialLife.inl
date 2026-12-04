@@ -368,7 +368,10 @@ bool AOKStreetSocialScene::PanelConsent(int32 Girl,const FString& Action,bool bN
  if(InviteAllowedBiased(Girl,Action,Why))return true;
  S.MindRecent.Add(OKStreetStableId(S.Manifest.Characters[Girl]),OKT(TEXT("ui.life.he_invites_you"))+Action+OKT(TEXT("ui.life.you_refused_open_paren"))+Why+OKT(TEXT("ui.finance_apps.close_paren")));
  if(bNotify){S.Message=OKMsg(TEXT("ui.heroine.refused_reason"), {{TEXT("name"), *S.Manifest.Characters[Girl].Name}, {TEXT("reason"), *Why}});RefreshUI();}
- UE_LOG(LogTemp,Display,TEXT("Street consent refused: actor=%d action=%s (%s)"),Girl,*Action,*Why);
+ // With what the gate read (the request's relation, OKRulesHeroineRequest: the store at this moment): a no right after
+ // a +27 gift read as "it used an old value" (攻略 R2 #19); the line shows which favor and stage it was.
+ {const FOKStreetRelation R=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[Girl]),S.Manifest.TalkBudget);
+  UE_LOG(LogTemp,Display,TEXT("Street consent refused: actor=%d action=%s (%s) read favor=%.0f stage=%s"),Girl,*Action,*Why,R.Favor,*R.Stage);}
  return false;
 }
 // The one-on-one scene. Asked again within ten minutes of her no, any heroine goes, at a cost in favor and resentment

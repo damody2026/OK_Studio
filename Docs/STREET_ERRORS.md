@@ -2743,3 +2743,14 @@
 ## 2026-12-04：攻略 R2 #8——便利店的「共同活動」列出操場的活動，判定不是缺陷
 
 - 成因：`OKStreetSocialScene.cpp` 面板先列此地自己的活動，再固定加上潑水（兩個）、打西瓜（兩個）等通用按鈕；它們按下走 `StartActivityFromPanel` → `BeginOuting`，是「邀她一起去操場做」，標籤也寫著「在操場」。實測：胡桃（戀人）身邊按「在操場向她潑水」，狀態 `outing=5(splash@操場)`、訊息「和胡桃一起走向操場」，log 說要走 194 分鐘、會趕不上她 12:29 的課（這件事有告訴她）。行為與標籤一致。要不要把跨地點的邀約分組或拿掉，是介面取捨，不是壞掉。
+## 2026-12-04：攻略 R2 #12——胡桃喝飲料時帽子上的墨鏡跑到眼睛上（查了，未結案）
+
+- **要查的假設**：喝飲料的動作 clip 帶著配件掛點骨骼的軌道，把墨鏡的掛點移到臉上。
+- **查到的**：`Content/IndependentResources/RuntimeAnimations/drink_standing.okanim` 是 `OKCLIP01`（Unity 原始 clip，曲線綁在路徑 hash 上、附整個 avatar 的路徑表 `tos`）。用遊戲自己的反序列化（`anim/shared.rs` 的 `Resource`，臨時測試、沒提交）解開 binds：581 條裡，能對上路徑的配件掛點只有 `a_n_neck`（位置三軸），沒有 `a_n_megane`、`a_n_head*` 或頭髮掛點。`talk_gesture_00`／`_03` 也只有手肘、膝蓋、腳跟與 `a_n_neck`，沒有頭部掛點。路徑表裡**對不上的有 39 條**（talk_gesture 是 51 條），這 39 條是什麼還沒解出來。
+- **所以**：在解得出的範圍內，假設不成立；那 39 條沒排除。還沒改任何東西。
+- **卡在哪**：下一步要拿胡桃的卡看墨鏡掛在哪個掛點（`a_n_megane` 還是帽子的子物件），並在遊戲內喝飲料前後各讀一次那個掛點的世界位置，才分得出是動作、配件掛點，還是喝飲料時換了穿著狀態。
+## 2026-12-04：攻略 R2 #19——好感剛 +27 就婉拒一起吃飯：閘門讀的是不是剛跳的那個數
+
+- **讀數路徑**：面板按「一起吃飯」→ `PanelConsent` → `RollInviteStance`／`InviteAllowed` → ok-rules `invite_stance`／`invite_refused`，請求由 `OKRulesHeroineRequest` 在那一刻用 `OKStreetViewRelation(S.Store,…)` 組出來；面板顯示好感讀的也是同一份 `S.Store`，沒有另一份快取。`invite.rs` 的 `score`：初識底分 20 + 好感換算 ×0.3 + 信任 ×0.15 + 吸引 ×0.5 − 怨氣 ×0.4 − 難度 − 30，再用 sigmoid 擲一次；拒絕理由的文字只看階段（初識就說「跟他還不熟」）。
+- **讀數**：拒絕那行 log 現在印出閘門讀到的值（`read favor=… stage=…`）。stage conq1204fix19a、沙盒 open11new1204y：Lan（初識）送書後用控制通道把好感設成 46（與回報的 19→46 同值），接著按「一起吃飯」：「Street consent refused: actor=9 action=meal (跟他還不熟) read favor=46 stage=stranger」，她說「嗯……今天還是算了，謝謝你。」——讀的就是剛跳的那個數。
+- **判定**：不是讀了另一個值，所以不是這一類 bug；初識階段吃飯被婉拒的機率高，是數值（平衡），照協調者的分工不碰。
