@@ -1,4 +1,4 @@
-﻿//! Textures from list catalogues and clothes create slots: emblems, catalogue PNG loaders, runtime row order, the clothes create bake and overlays.
+//! Textures from list catalogues and clothes create slots: emblems, catalogue PNG loaders, runtime row order, the clothes create bake and overlays.
 use super::*;
 
 /// ChangeCustomEmblem assigns a texture from mt_emblem to renderers using

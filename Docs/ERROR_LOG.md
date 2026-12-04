@@ -12336,3 +12336,104 @@ on_head_ribonmid 的 _NormalMap 兩邊都有 ＋ 有紀錄         ⇒ 兩份都
 那個同名欄位屬於**另一個 struct**，`SessionPart` 沒有它。
 編譯器這次抓到了，**而若它剛好存在、型別也對，就會變成一個描述錯對象的讀數**。
 注解裡寫明了為什麼不列它，否則下一個人會以為是漏了。
+
+## 2026-12-04（續）　守門的鏡頭、守門的分母、以及一個合取沒有守門
+
+A 線（E 樹，KK 卡相容性）。三筆，都是**守門自己**的問題。
+
+### 一、一個還原檢查，它的鏡頭把它該抓的東西濾掉了 —— 然後印出「通過」
+
+做反面測試要暫時改一行、跑完再還原。我的還原檢查是：
+
+```powershell
+$orig = Get-Content $p -Raw -Encoding UTF8          # 存檔前的內容
+Set-Content $p -Value $orig.Replace($good,$bad) -NoNewline -Encoding UTF8
+… 跑測試 …
+Set-Content $p -Value $orig -NoNewline -Encoding UTF8
+if((Get-Content $p -Raw -Encoding UTF8) -eq $orig){ 'RESTORE_OK' }   # ← 印了 RESTORE_OK
+```
+
+兩趟都印 `RESTORE_OK`，**而三個檔案真的被改了**：Windows PowerShell 5.1 的
+`Set-Content -Encoding UTF8` 寫的是**帶 BOM 的 UTF-8**，於是 `card.rs`、`extract.rs`、`mods.rs`
+的第一個位元組變成 `ef bb bf`。`git diff` 把它報成 `@@ -1 +1 @@` —— 三個共用檔各多一個第 1 行的改動。
+
+**檢查不會發火，因為 `Get-Content -Raw -Encoding UTF8` 在讀的時候就把 BOM 吃掉了。**
+它比對的是「BOM 被濾掉之後的兩份內容」，而那兩份的確相同。
+⇒ **一把尺的鏡頭濾掉了它該抓的那一樣東西，而濾完之後它印出的是「通過」。**
+這和「量測的解析失敗絕對不能產生一個通過的值」同族，差別在**這裡沒有失敗**：
+讀取成功、比對成功、結論錯 —— 沒有任何東西看起來不對。
+
+做法：**還原檢查比位元組，不比解碼後的字串**
+（`[System.IO.File]::ReadAllBytes` 的雜湊，或 `git diff --quiet -- <檔>`），
+而寫 Rust／文字檔一律用 `[System.IO.File]::WriteAllText($p,$t,(New-Object System.Text.UTF8Encoding $false))`。
+`rustc` 會跳過開頭的 BOM，所以**編譯不會抓到它**：這個改動能一路走到提交而沒有任何一步發火。
+
+**而它真的走到了**：回頭掃已追蹤的檔，`Tools/ok-extract/src/catalog_textures.rs` 的 HEAD blob
+開頭就是 `ef bb bf` —— 是我同日 10:03 的提交 `f20e673cc` 帶進去的，**而同一個 BOM 也進了那筆的
+提交訊息**（`git log` 顯示它的標題第一個字元前面多一個不可見的 U+FEFF）。
+共用檔，三組都讀；本輪一起剝除。提交訊息改不了（共用樹不改寫歷史），記在這裡。
+⇒ **所以這一條不是「差點」，是已經發生過一次而沒有人發現** ——
+沒有任何一步會對它發火：編譯過、測試綠、提交成功、`git diff` 只多一個第 1 行的改動。
+**BOM 是哪一個寫入方式加的**（讀到的，不是推的 —— 從本 session 的 transcript 把那條指令撈出來）：
+四處全部來自同一個手法 —— `Get-Content -Raw` → `-replace` → `Set-Content … -Encoding utf8` 的
+**整檔回寫**，用在「同一個樣式要改好幾處、`Edit` 的唯一匹配不好用」的時候
+（`catalog_textures.rs` 那次是 10:03 的六處 `say(…)` 同形替換）。
+**Windows PowerShell 5.1 的 `utf8` 就是帶 BOM，而 5.1 沒有 `utf8NoBOM`** ——
+所以這個參數在這台機器上沒有不帶 BOM 的寫法。往後整檔回寫一律
+`[System.IO.File]::WriteAllText($p,$t,(New-Object System.Text.UTF8Encoding $false))`。
+
+**`Docs/` 剩下的那些，帶分母**：`git -c core.quotePath=false ls-files 'Tools/ok-extract/src' 'Docs'`
+共 **2189** 個已追蹤檔，逐檔讀前三個位元組，**tested=2189、not_tested=0**，其中 **13 個帶 BOM**：
+`CARD_READER_GPU_PAGEFAULT_HANDOFF_20261120.md`、`CROWD_GPU_CLOCK_OPTIMIZATION.md`、
+`CROWD_LOW_ERRORS_SingleLowBatchR1_{0,11,50}.md`、`STREET_SOCIAL_COLLECTIBLE_TOPICS_{PLAN,VALIDATION}.md`、
+`STREET_SOCIAL_INPUT_DIALOGUE_VALIDATION.md`、`STREET_SOCIAL_SCENE_REPORT.md`、
+`STREET_SOCIAL_SHADOW_{INVESTIGATION,SUBMISSION}.md`、`StreetSocialCity/room-schedule.csv`、
+`TESTS_CLEANUP_20261007.md`。不是這條線帶的 ⇒ 不動、列後續。
+
+**而那個掃描第一次也有洞**：`git ls-files` 把非 ASCII 檔名用八進位轉義並加引號輸出
+（`"Docs/OK_MOD_S1_Rust\351\252\250\346\236\266.md"`），那不是真路徑 ⇒ `Test-Path` 連
+`-LiteralPath` 都報 `Illegal characters in path`，**兩個檔連測都沒測到，而它仍然印出一個 13**。
+`-c core.quotePath=false` 之後 tested 從 2187 變 2189，那兩個檔是乾淨的（`23 20 4f`），13 不變。
+⇒ **一個在某些輸入上出錯、而仍然印出一個數字的掃描** —— 和本節第一條同族：
+數字是對的，所以沒有任何東西看起來不對。每一個「N 個」旁邊要帶 tested／not_tested。
+（順帶：這一則的文字一度貼了那條提交訊息的原文去改檔，而工具層把 U+FEFF 擋了下來 ——
+一個會把不可見字元擋在指令外的閘，正是上面那個鏡頭該有的樣子。）
+
+### 二、守門紅了，而紅的是我的斷言 —— 一句從讀數推出去的概括
+
+新守門第一次跑就 `panicked … female Balls`。我斷言的是
+「女卡沒寫 `DisplayPenis`／`DisplayBalls` ⇒ 兩個部件都不顯示」，而測試用的 config 我自己寫了
+`Default Female Balls Display = true` —— **那個鍵為真時，一張沉默的女卡本來就該有 balls**
+（`mods.rs:1909-1910`，而既有守門 `genital_display_follows_…` 早就釘了這一條）。
+我注解裡還寫「這個鍵設 true 讓 balls 那一腿變成在問卡片的沉默」，**正好寫反**。
+
+分層：**12/12 實測（`Balls displayed=false`）站得住**，那份安裝的那個鍵是 false 或缺；
+**作廢的是我從它推出去的那句概括**（「女卡沉默 ⇒ 兩個都不顯示」只對那個鍵的一半成立）。
+⇒ 一個讀數與一句從它推出去的概括是兩件，而概括寫進斷言之後**守門會替你發現**它不成立 ——
+這一筆是守門做對了事，記下來是因為**我差一點反過來去改程式**。
+
+### 三、兩個合項各自有守門，合取沒有
+
+實際跑的決定是個合取（`extract.rs`）：
+
+```rust
+let displayed = mods::uncensor_genital_displayed(…) && card::son_is_drawn();
+```
+
+兩個合項各有一個守門（`mods::genital_display_follows_…`、`card::the_son_is_drawn_only_when_…`），
+**而兩個加起來不覆蓋合取**：把 `&& son_is_drawn()` 刪掉，兩個守門**都還是綠的**，而答案變了。
+⇒ 把合取抽成一個可注入的 `mods::genital_shown_with(config,kind,sex,card,visible_son)`，
+守門斷言合取本身，並對**兩側**各做一次反面測試：
+
+```
+拿掉 && son_is_drawn_with(…)        ⇒ FAILED at mods.rs:1996（男卡＋沒人要，應為 false）
+拿掉 genital_displayed_with(…) &&   ⇒ FAILED at mods.rs:1982（女卡＋有人要，應為 false）
+```
+
+女卡那一腿刻意給 `visible_son = Some("1")`：**第二個合項為真**，所以它只能是第一個合項否決的
+⇒ 那一腿說得出是哪一半做的事。給 `None` 的話兩個原因同時成立，而那和「分不開」是同一件。
+男卡＋沒人要那一腿是**唯一**會在少了第二個合項時發火的 —— 沒有它，這個守門就只是第一個合項的副本。
+
+順帶：`extract.rs` 的 log 原本在決定之外**再讀一次** `OK_VISIBLE_SON` 來印 `visibleSonAlways=`。
+今天不會說謊（同一個 env、同一個行程），而那一欄印的不是決定流過的那個值 ⇒ 改成讀一次存 local，
+決定與 log 都用它。
