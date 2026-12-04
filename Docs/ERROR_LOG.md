@@ -14205,3 +14205,24 @@ verify81 的五步全绿（cargo check ×2、cargo test --release --lib、两个
   - 还没读 PVCopy 的目标名单，所以「写的是 cf_j_hand」还只是推。
   - 若成立，Studio 动作下钉住只会把前臂骨的 scale 改成 0.92，手的位置不变，可能把蒙皮拉坏。没拍到可比的图：动画在动，截图会裁切。
 - 「同卡两 clip 前臂逐位相同」这道守门在 Studio 动作上**过不了**，而且原因不在钉住那一行。钉场景那段码**没提交**，交协调者决定。
+- **更正（同日稍晚）：PVCopy 候选死了**，用的是一个不需要名单的判别式。
+  - `cf_d_forearm02_L` 是 forearm01 的子骨，PV 只写手就碰不到它。无 clip 时 forearm01→d_forearm02 是 8.3738，Studio 下是 9.1019，比值 1/0.92 ⇒ 画面上 forearm01 自己的 scale 就是 1。
+  - `OK_ARMLOG` 同一次开卡：选 Studio 动作后 `stage=after_abm name=cf_j_forearm01_L` 有 55 行 `local_scale=0.92,1,1`、**9381 行** `1,1,1`；选动作前只有 2 行 0.92。
+  - ⇒ Studio 动作下另有一条路径跑 shape／ABM 而不跑 limbfix，画面上看到的是它。那条路径是哪一支（在 ok-extract），交 A 线加呼叫站标签。
+  - PVCopy 名单本身没读到：文档没列骨名，原生 fixture 不在 F 树。
+  - **结果恰好对**：有 clip 时我们是 21.978，对上原作 Studio，是因为那条路径漏了 limbfix，而原作 Studio 本来就不修正。产生它的机制本身是缺陷。
+
+## 2026-12-04　(iv-b2) 的部件分母：12 张卡 267 个部件里有 25 个走读 `unity_SHA*` 的配方（F 組，f-yvonne，F 树 ee4251a64 重建、阴影码已拿掉、钉场景码在工作树，`Saved/Tests/BindAudit1204`）
+
+- 跑法：`kk_reader_shots --launch-env OK_MATERIAL_BINDING_AUDIT=1 --views full`，结束码 0，`cards: 0 failed / 12 tried`。
+- 分段：每张卡取 `OK load3d card=` 到第一行 `OK clothing warm begin` 之间（之后是背景准备别套服装），数不重复的 `part|recipe`。
+  - 第一版按 `limb scene pin` 分段是错的：绑定行在 pin 之前就印了，而且混进了别套服装，每段约 3 倍。已作废。
+- 「读 `unity_SHA*`」的配方由 `SharedShaders/*Bindings.inl` 里有 `unity_SHA` 的档决定：Koikano*、IBL*、KKUSS*、KKUTS*（配方 10-11、13、16-25、27-48、55、63-70）。Forge* 全部没有。
+- 逐张（读 SH 的部件／全部部件）：
+  - c01、c02、c04、c05、c09、c10、c11：各 2 个（`o_body_a`、`cf_O_face`，KKUTS 63）。
+  - c03：3 个（加 `cf_O_eyeline` KKUSS 55）。
+  - c06、c07、c08：**0 个**（身体走 ForgeSkin 14）。
+  - c12：8 个（身体、脸、舌 KKUTS；眼线／眼线影 KKUTSEyeWhite 68；瞳 KKUTSEye 67；鞋 KKUSS 55）。
+  - 合计 25／267；分母 267 非零，SH 部件也非零（活性）。
+- ⇒ (iv-b2) 只对这 25 个部件是成分。「原作 Studio Skybox 1.5、我们捏人 trilight」那一句也只在它们上成立；其余 242 个按构造不读 SH。
+- 等价性还没量。
