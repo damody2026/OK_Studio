@@ -825,7 +825,14 @@ pub(crate) fn extract_session_from_info(
                 // separate; pre-blending it changes the sampled normal.
                 body_normal_detail_png = Some(convert_runtime_normal_map(detail));
             } else {
-                eprintln!("ok-extract: body normal detail unavailable id={}", card.body_detail_id);
+                // The scale belongs on both branches. `_DetailNormalMapScale` is written
+                // unconditionally at the top of this block, so printing it only where the texture
+                // resolved means the one number you need when the abs are missing -- the strength
+                // the detail normal is applied at -- is absent from exactly the cards that are
+                // missing them. A strength that never got applied and a texture that is not there
+                // look the same on screen. (2026-12-04, c10/c03 abs.)
+                eprintln!("ok-extract: body normal detail unavailable id={} scale={:.3}",
+                    card.body_detail_id, card.body_detail_power);
             }
         }
         profile_tick("compose_body_texture", t_body_tex);
