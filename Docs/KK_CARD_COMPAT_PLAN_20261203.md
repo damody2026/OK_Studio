@@ -8407,3 +8407,70 @@ UE 那半（最終哪一份生效）派給 B 線。
    同名 property 加兩次）
 ③ _ST 三問按通道改寫（含「鍵在不在」那一欄）
 ```
+
+## 一之一百二十一　那一行 log 第一次跑就抓到前一則的機制講錯了
+
+提交（A 線，E 樹，本機未 push）：`9c4378dcc`（`OKTEXSET-FIELDS` 那一行，verify72 全綠 632/0、GAME 0、
+EDITOR 0）、`c19dfec91`（立案）。立案先指明哪三筆已落過（`mip_policy` 洩漏、`:431` 錯注解、
+四筆重取樣點可達性）⇒ 不會看起來像漏了。
+
+### 一、第一筆是更正它自己同日落的檔：`white` → `bump`
+
+`white` 是 `KKRuntimeSharedMaterial.cpp:99` 的**初值**，同一行緊接著被 property 表覆寫：
+`_NormalMap`／`_NormalMapDetail`／`_NormalMapForMatCap` 宣告的是 **bump**，遮罩那一族是 **black**。
+**「這不是措辭差別」** —— `bump` 是平坦法線、`white` 不是，而兩者給 sampler 的狀態也不必相同。
+歸屬一起釘：`:99` **設**名字、`KKNativeSkin.cpp:82-88` **用**名字，不是兩個並列的來源。
+
+### 二、第二筆推翻了它自己上一則的機制描述
+
+```
+KKRuntimeMaterial.cpp:295  }P.Textures.Add({Property,Index});return true;   ← 沒有去重
+:306  Add("_NormalMap", V.normal_map, …, true)                ← 專用欄位，Linear=true
+:302  for(… "shader_textures" …){ Add(Property,Bytes,Length) } ← 一個 Linear 都不傳 ⇒ false
+⇒ 同時出現在兩邊的 property 被加兩次，而兩次的 SRGB 相反
+分母（c01、22 個部件）：7 個部件 both≠0；_MainTex×7、_DetailMask×4、_NormalMap×2
+法線那兩個分開判：
+  o_tang           兩邊都有 ＋ 無紀錄 ⇒ 兩份相反 ⇒ **缺陷候選，1 個**
+  on_head_ribonmid 有紀錄 ⇒ 兩份都被覆寫 ⇒ 良性
+  body             both=0 ⇒ 純走 :306
+⇒ **缺陷在「雙重加入 ＋ 缺紀錄」這個合取，不在「走錯通道」**
+```
+> 「我上一則那句『走 `shader_textures` 供法線圖』**數字對、範圍對、機制錯**」
+> ——「那一行本身不是錯的，**它的值域裡沒有這個問題**」。
+
+**第四個檢查項（這個欄位在我手上的 dump 裡可不可問）第一次付出報酬**，
+而把「數字對／範圍對／機制錯」三件分開說，比改一個結論值錢。
+
+⇒ **而那個合取的分母還缺一半**：它只判了法線那兩個，而雙重加入在 `_MainTex`×7、`_DetailMask`×4
+上也發生 ⇒ 要一張表：被雙重加入的每一個 property ×（專用欄位那次的 `Linear`、泛用那次的 `false`、
+有沒有紀錄）⇒ 哪些合取有害（相同 ⇒ 無害／相反＋有紀錄 ⇒ 良性／相反＋無紀錄 ⇒ 缺陷候選）。
+**不要只回答法線那一族 —— 剛才就是因為只看一族而給了一個錯的機制。**
+
+### 三、`_ST` 三問按通道改寫（結論不變，理由分通道）
+
+```
+通道 A（UE 寫 cb0 實際讀的）：P.Values 的 <Name>_x..w → :362 逐軸讀 → :387 一律 B.Vectors.Add
+                            → KKNativeSkin.cpp:62 的 Find 命中 ⇒ 到不了 U.Default
+                            而即使到得了，:96 對 _ST 給的也是 (1,1,0,0)
+通道 B（它交出去的結構欄位）：p.main_tex_st → ABI（ffi.rs:2056 的 normal_map_st 等），值全是恆等，
+                            **但 session.rs:1163 的 defaults ＋ unwrap_or 讓這一行分不出
+                            「卡片寫了恆等」與「鍵不存在、我補了恆等」**
+⇒ 結論成立，而支撐它的是通道 A 的三個層級，不是那一行
+```
+⇒ 通道 B 那一行是**一個會說謊的儀器**，而它會對**任何** `_ST` 問題說謊
+⇒ 協調者批准在 `session.rs:1161` 那一帶印「鍵在不在」（純 log、預設關、不改行為；
+B 線那一刀在 `extract.rs`，不碰 `session.rs` ⇒ 不撞）。
+
+### 四、A 線的待做格子空了 ⇒ 回到它原本的 brief
+
+斑塊那條線現在是 B 線的，而 **A 線本來的四件還沒結案**：
+```
+① Unity 5.6 的 QualitySettings
+② 女卡被掛 KKS uncensor 身體與 o_dankon（還 random）
+③ 頭髮目錄 cat 101~104
+④ 缺 mod 照原作降級（讀卡器要把缺的 GUID 列出來）
+```
+已要它逐件回報「已修／在做／沒動／不是缺陷」＋憑據，**修 bug 優先 ⇒ ② 若沒修就是下一件**
+（女卡身上出現男性部件、而且是隨機的，是玩家看得見的缺陷）。
+**而這條線的結案條件是那 12 張卡與 KK 原作同機位正交投影下只剩缺 mod 的差異 ——
+斑塊與竖線是途中撈到的，不是結案條件本身。**
