@@ -14469,3 +14469,51 @@ verify81 的五步全绿（cargo check ×2、cargo test --release --lib、两个
 - **潜伏**（未量）：没装 ExpandMaleMaker 的原版 KK，exType 0 的男卡会锁在 0.6（`cf_n_height` 0.936），我们照卡片会比原版高。我们不读「装了哪些外挂」。
 
 **BepInEx**：跑前逐档备份 3315 个、0 differ；跑后改写的 3 个 cfg 已从备份还原，3315/3315 逐字相同。
+
+## 2026-12-04　(iv-b2) SHB／SHC 那一腿两端都量了：UE 侧确实是 0；而 KKUTS 身体的 `_GI_Intensity` 是 0，整组 SH 在我们这边进不了画面（F 组 f-yvonne，F 树读卡器 c12，游戏目录暂时指向 KK、读完还原，`Saved/Tests/SHBReadback1204`）
+
+**① UE 侧读回**：
+- 读法：`ok.Mat show <元件> unity_SH`，读的是画在画面上的那份 MID 实际的参数值，包含 parent 默认值。
+- 元件 `Skel_0`（`M_KKUTS`，身体）、`Skel_8`（`M_KKUTSEye_Fg_Flat`）、`Skel_6`（`M_KKUTSEyeWhite_Flat`）：
+  - `unity_SHBr/g/b` = 0,0,0,0；`unity_SHC` = 0,0,0,0
+  - `unity_SHAr` = (0, −0.080715, 0, 0.094486)，即我们写进去的值，这一项是读法的活性证明。
+  - 场景里有 3 份同名材质（`_0/_1/_2`），三份逐值相同。
+- 和 Unity 那一端（KKS 捏人读回，r −0.0193、g +0.0132、b −0.0011）并排：**两端对上了，UE 侧确实没送、是 0。**
+
+**② 「`Skel_0` 就是画面上的身体」的证明**：
+- `ok.Mat set Skel_0 _BaseColor 1 0 0 1` ⇒ 手、腹部开口、腿全部变红（`shot-0006`）。
+- 这一刀同时证明 `ok.Mat set` 到得了画面。
+
+**③ 但 SH 在这个组态下进不了画面**：
+- 正控失败（量到的）：同一份材质上 `unity_SHBr = (0,0,3,0)` 与 `unity_SHAr.w = 3` 都**完全不变**。
+  - 裁掉会眨眼的脸之后，mean 0.02、最差格 0.4，和同组态两张基线（mean 0.02／0.4）一样。
+- 读到的原因：这三份 KKUTS 身体 MID 的 `_GI_Intensity = 0`。
+- 验证：只把它改成 1，SHAr.w=3 就把身体染红（`shot-0008`），SHBr.z=3 也染红（`shot-0010`）。
+  - ⇒ SH 的路是通的，**被 `_GI_Intensity = 0` 乘成了 0。**
+- 量级（GI=1 的条件下，同一取景）：
+  - SHB／SHC 从 0 改成 Unity 的实际值：mean 0.01、最差格 0.5，落在噪声底内（`shot-0009` vs `shot-0011`）。
+  - 对照：GI 从 0→1（SHA 照旧）：mean 0.33、最差格 10.5。
+  - ⇒ **就算 GI 打开，这一腿在这个取景上也量不出来。**
+
+**④ 分母**（`BindAudit1204/sh_parts.txt`，12 张卡、267 个部件）：
+- 读 SHA 的 25 个部件里，**读 SHB／SHC 的 23 个**，涉及 9/12 张卡（c06／c07／c08 是 0）：
+  - KKUTS（63）19 个：9 张卡各自的 `o_body_a` 与 `cf_O_face`，加 c12 的 `o_tang`
+  - KKUTSEye（67）2 个：c12 的 `cf_Ohitomi_L02／R02`
+  - KKUTSEyeWhite（68）2 个：c12 的 `cf_O_eyeline`／`cf_O_eyeline_kage`
+- 只读 SHA 的 KKUSS（55）2 个：c03 的 eyeline、c12 的鞋。
+- 配方号对应名字读自 `KKRuntimeSharedMaterial.h:26` 的 enum 显式值；哪些配方读 SHB 读自 `SharedShaders/*Bindings.inl`，共 8 支有 `unity_SHBr`。
+
+**结论与未判**：
+- SHB／SHC 那一腿：**UE 侧是 0（量到）／Unity 侧非零（量到）**。在我们这边它对画面的贡献：
+  - 现在：被 `_GI_Intensity = 0` 乘掉（量到）
+  - 就算打开：在 c12 正面取景上落在噪声底内（量到，一张卡、一个取景）
+- **新的一格，比 SHB 大**：原作 KKUTS 部件的 `_GI_Intensity` 是多少，**没读**。
+  - 若原作也是 0 ⇒ 整个 (iv-b2)（SHA 的代、SHB／SHC）对 KKUTS 部件都不进画面，那一列的影响面要重算。
+  - 若原作非零 ⇒ 我们少了整个环境光项，那是比 SHB 大一个数量级的分歧（上面 GI 0→1 是 mean 0.33／最差格 10.5）。
+  - 要在 KK 那一侧读 o_body_a 材质的 `_GI_Intensity`，一行反射就够。
+- 我们的 0 是卡片的 ME 值、parent 默认，还是我们写进去的？**没查**，回头看这一个值的来源。
+
+**收尾**：
+- 读卡器已停（只停自己的 PID），slot 已释放。
+- `GameUserSettings.ini` 的游戏目录改回 `D:/KoikatuSunshinezz`，和读前的备份逐位相同。
+- `ok.Mat set` 的改动只在那个行程里，没有存。
