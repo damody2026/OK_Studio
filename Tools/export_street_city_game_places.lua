@@ -624,8 +624,17 @@ do
   local f = assert(io.open(path, 'rb')); local s = f:read('a'); f:close()
   local okj = require('ok.json'); local T = okj.decode(s); local n = 0
   local back = 0
+  -- rows of a removed anchor, and rows standing in a room left out of their place (REMOVED.rooms: bike_shop's S81 racks)
+  local function in_gone_room(r)
+    for _, box in ipairs(DROPPED_ROOMS[r.place] or {}) do
+      if r.pos and r.pos[1] >= box.min[1] and r.pos[1] <= box.max[1] and r.pos[2] >= box.min[2] and r.pos[2] <= box.max[2] then return true end
+    end
+  end
   for _, r in ipairs(T.anchors) do local o = UP.off(r.place, r.pos)
-    if o then local row = offrow(r.place, o); row.rules = row.rules + 1
+    if o then local row = offrow(r.place, o)
+      -- not the rows dropped below: a re-run of the build brings bike_shop's S81 rows back, and counting them doubled
+      -- the list's numbers (1 -> 2, 6 -> 12) though the table came out the same (攻略 R2 #40)
+      if not (REMOVED.gone(r.place, r.name) or in_gone_room(r)) then row.rules = row.rules + 1 end
       -- the kinds are kept beside it (off_kinds), for when the place gets its stairs
       if UP.mark(r) then r.id = r.place .. '.' .. r.name; r.off_kinds = r.kinds; r.kinds = {}; r.tags = r.tags or {}; r.tags[#r.tags + 1] = 'off'; n = n + 1 end
     elseif r.tags and r.name:sub(1, #UP.PREFIX) == UP.PREFIX then
@@ -683,12 +692,6 @@ do
   local moved = 0; for _, r in ipairs(T.anchors) do if r.moved then moved = moved + 1; r.moved = nil end end
   print(('city_anchors.json: %d rows back from off (the place has stairs now), %d stair rows added'):format(back, stairs))
   local kept, dropped = {}, 0
-  -- rows of a removed anchor, and rows standing in a room left out of their place (REMOVED.rooms: bike_shop's S81 racks)
-  local function in_gone_room(r)
-    for _, box in ipairs(DROPPED_ROOMS[r.place] or {}) do
-      if r.pos and r.pos[1] >= box.min[1] and r.pos[1] <= box.max[1] and r.pos[2] >= box.min[2] and r.pos[2] <= box.max[2] then return true end
-    end
-  end
   local voids = 0
   for _, r in ipairs(T.anchors) do
     if REMOVED.gone(r.place, r.name) or in_gone_room(r) then dropped = dropped + 1
