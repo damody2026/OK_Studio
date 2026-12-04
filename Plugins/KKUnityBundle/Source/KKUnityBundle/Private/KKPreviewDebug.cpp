@@ -378,10 +378,16 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKPoisonMipsCommand(TEXT
 	{
 		// A trailing "grid" paints a UV ruler instead of magenta: 16 bands in u (cycling magenta, cyan, yellow, blue),
 		// a red stripe at u = 0.5, and a black line every 1/8 in v (row 0 = v 0 of the uploaded texture).
+		// A trailing "code" paints a ruler whose bands carry their own number: band b = floor(16u) has a light (even b)
+		// or dark (odd b) gray background, and down its middle half, every 1/16 in v, four cells top to bottom holding
+		// b's bits from bit 3 to bit 0 (red square = 1, blue square = 0). Band 0's background is yellow instead of gray,
+		// so left and right cannot be swapped.
 		TArray<FString> Words = Args;
-		const bool bGrid = Words.Num() > 0 && Words.Last().Equals(TEXT("grid"), ESearchCase::IgnoreCase);
-		if (bGrid) Words.Pop();
-		if (Words.Num() < 3 || !Words.Last().IsNumeric()) { Ar.Logf(TEXT("ok.Debug.PoisonMips <part> <texture parameter> <first mip> [grid]")); return; }
+		const bool bCode = Words.Num() > 0 && Words.Last().Equals(TEXT("code"), ESearchCase::IgnoreCase);
+		if (bCode) Words.Pop();
+		const bool bGrid = bCode || (Words.Num() > 0 && Words.Last().Equals(TEXT("grid"), ESearchCase::IgnoreCase));
+		if (bGrid && !bCode) Words.Pop();
+		if (Words.Num() < 3 || !Words.Last().IsNumeric()) { Ar.Logf(TEXT("ok.Debug.PoisonMips <part> <texture parameter> <first mip> [grid|code]")); return; }
 		const int32 From = FCString::Atoi(*Words.Last());
 		const FName Param(*Words[Words.Num() - 2]);
 		const FString Wanted = FString::Join(TArrayView<const FString>(Words.GetData(), Words.Num() - 2), TEXT(" "));
@@ -423,6 +429,21 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKPoisonMipsCommand(TEXT
 							{
 								const double U = (X + 0.5) / MW, V = (Y + 0.5) / MH;
 								uint8* P = Bytes + (int64(Y) * MW + X) * 4;
+								if (bCode)
+								{
+									const int32 Band = FMath::Clamp(int32(U * 16), 0, 15);
+									const double BU = U * 16 - Band; // 0..1 across the band
+									const uint8 G = (Band % 2) ? 90 : 200;
+									P[0] = Band == 0 ? 0 : G; P[1] = Band == 0 ? 255 : G; P[2] = Band == 0 ? 255 : G; P[3] = 255;
+									const double CV = V * 64 - FMath::FloorToDouble(V * 64); // 0..1 down one cell (1/64 in v)
+									const int32 Cell = int32(FMath::FloorToDouble(V * 64)) % 4; // 0 = bit 3
+									if (BU > 0.25 && BU < 0.75 && CV > 0.2 && CV < 0.8)
+									{
+										const bool bOne = ((Band >> (3 - Cell)) & 1) != 0;
+										P[0] = bOne ? 0 : 255; P[1] = 0; P[2] = bOne ? 255 : 0;
+									}
+									continue;
+								}
 								const uint8* C = Palette[FMath::Clamp(int32(U * 16), 0, 15) % 4];
 								P[0] = C[0]; P[1] = C[1]; P[2] = C[2]; P[3] = 255;
 								if (FMath::Abs(U - 0.5) < 0.004) { P[0] = 0; P[1] = 0; P[2] = 255; }
@@ -434,10 +455,14 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKPoisonMipsCommand(TEXT
 						Bulk.Unlock();
 						Line += FString::Printf(TEXT(" m%d:%016llx->%016llx%s"), M, Before, After, Before == After ? TEXT("=") : TEXT("*"));
 					}
-					T2->UpdateResource();
-					++Changed;
-					Ar.Logf(TEXT("OK poison mips %s %s tex=%s uid=%u size=%dx%d mips=%d from=%d all_resident=%d%s"), *Wanted, *Param.ToString(), *T2->GetName(),
-						T2->GetUniqueID(), T2->GetSizeX(), T2->GetSizeY(), Data->Mips.Num(), From, bAll ? 1 : 0, *Line);
+					// <first mip> past the last mip = read only: nothing written, nothing re-uploaded (an upload would put the
+					// CPU copy back on the GPU and hide a streamer that had dropped it).
+					const bool bReadOnly = From >= Data->Mips.Num();
+					if (!bReadOnly) { T2->UpdateResource(); ++Changed; }
+					// gpu_resident / streamable: what the GPU side holds and whether the streamer may drop or reload mips.
+					Ar.Logf(TEXT("OK poison mips %s %s tex=%s uid=%u size=%dx%d mips=%d from=%d %s all_resident=%d gpu_resident=%d streamable=%d never_stream=%d%s"), *Wanted, *Param.ToString(), *T2->GetName(),
+						T2->GetUniqueID(), T2->GetSizeX(), T2->GetSizeY(), Data->Mips.Num(), From, bReadOnly ? TEXT("read") : TEXT("written"), bAll ? 1 : 0,
+						T2->GetNumResidentMips(), T2->IsStreamable() ? 1 : 0, T2->NeverStream ? 1 : 0, *Line);
 				}
 			}
 		}
