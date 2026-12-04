@@ -4,6 +4,7 @@
 #include "ProceduralMeshComponent.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialInstance.h"
 #include "Engine/Texture2D.h"
 #include "TextureResource.h"
 #include "HAL/IConsoleManager.h"
@@ -305,8 +306,16 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKDumpPartMaterialComman
 					for (const FMaterialParameterInfo& Info : Infos)
 					{
 						UTexture* Value = nullptr;
-						if (!Material->GetTextureParameterValue(Info, Value)) { Ar.Logf(TEXT("  t %s <unreadable>"), *Info.Name.ToString()); continue; }
-						if (!Value) { Ar.Logf(TEXT("  t %s null"), *Info.Name.ToString()); continue; }
+						// "Not bound" must not read like "bound to another object": a parameter this instance (or a
+						// parent instance) never set reads back the base material's default, a different uid like
+						// any other. source= says which: self (set on this instance), parent:<name> (set on a
+						// parent instance), default (nobody set it).
+						FString Source = TEXT("default");
+						for (const UMaterialInterface* At = Material; const UMaterialInstance* Inst = Cast<UMaterialInstance>(At); At = Inst->Parent)
+							if (Inst->TextureParameterValues.ContainsByPredicate([&Info](const FTextureParameterValue& P) { return P.ParameterInfo.Name == Info.Name; }))
+							{ Source = Inst == Material ? FString(TEXT("self")) : TEXT("parent:") + Inst->GetName(); break; }
+						if (!Material->GetTextureParameterValue(Info, Value)) { Ar.Logf(TEXT("  t %s <unreadable> source=%s"), *Info.Name.ToString(), *Source); continue; }
+						if (!Value) { Ar.Logf(TEXT("  t %s null source=%s"), *Info.Name.ToString(), *Source); continue; }
 						FString Pixels = TEXT("cpu=gone");
 						int32 W = 0, H = 0;
 						if (UTexture2D* T2 = Cast<UTexture2D>(Value))
@@ -323,8 +332,8 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKDumpPartMaterialComman
 									Pixels = FString::Printf(TEXT("mip0_bytes=%lld mip0_fnv=%016llx format=%s"), Size, Hash, GetPixelFormatString(Data->PixelFormat));
 								}
 						}
-						Ar.Logf(TEXT("  t %s = %s uid=%u class=%s size=%dx%d srgb=%d compression=%d %s"), *Info.Name.ToString(), *Value->GetName(), Value->GetUniqueID(),
-							*Value->GetClass()->GetName(), W, H, int32(Value->SRGB), int32(Value->CompressionSettings.GetValue()), *Pixels);
+						Ar.Logf(TEXT("  t %s = %s uid=%u source=%s class=%s size=%dx%d srgb=%d compression=%d %s"), *Info.Name.ToString(), *Value->GetName(), Value->GetUniqueID(),
+							*Source, *Value->GetClass()->GetName(), W, H, int32(Value->SRGB), int32(Value->CompressionSettings.GetValue()), *Pixels);
 					}
 					Infos.Reset(); Ids.Reset();
 					Material->GetAllScalarParameterInfo(Infos, Ids);
