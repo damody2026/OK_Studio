@@ -37,6 +37,14 @@ public sealed class KKCardShot : BaseUnityPlugin {
             ChaControl cha = null; string error = null;
             try {
                 studio.InitScene(false);
+                // OK_KK_MAKER_LIMBS=1: the maker's limb corrections in CharaStudio. CustomScene.Initialize sets both
+                // global flags (CustomScene.cs:66-67) and ChaControl applies them to cf_j_forearm01 (0.92,1,1) and
+                // cf_j_hand (1,0.9,0.9) (ChaControl.cs:577-600); CharaStudio never sets the arm one, so it stays false.
+                // A synthetic reference: no KK screen has these flags with Studio's arms-level pose (2026-12-04).
+                if (Environment.GetEnvironmentVariable("OK_KK_MAKER_LIMBS") == "1") {
+                    Singleton<Manager.Character>.Instance.enableCorrectArmSize = true;
+                    Singleton<Manager.Character>.Instance.enableCorrectHandSize = true;
+                }
                 var file = new ChaFileControl();
                 if (!file.LoadCharaFile(card, byte.MaxValue, true, true)) throw new Exception("Cannot read character card: " + card);
                 Studio.OCIChar oci = file.parameter.sex == 0 ? (Studio.OCIChar)Studio.AddObjectMale.Add(card) : Studio.AddObjectFemale.Add(card);
@@ -49,7 +57,17 @@ public sealed class KKCardShot : BaseUnityPlugin {
             while (!cha.loadEnd && Time.realtimeSinceStartup < deadline) yield return null;
             if (!cha.loadEnd) { File.WriteAllText(output + ".error.txt", "load timeout"); continue; }
             cha.ChangeEyesBlinkFlag(false); cha.ChangeEyesOpenMax(1f);
+            // OK_KK_NO_EXPRESSION=1: Studio adds an ExpressionBone (AddObjectFemale.cs:70 InitializeExpression); the
+            // maker never does (CustomScene has no InitializeExpression), so a maker-semantics reference turns it off.
+            if (Environment.GetEnvironmentVariable("OK_KK_NO_EXPRESSION") == "1") cha.enableExpression = false;
             yield return new WaitForSecondsRealtime(1f);
+            // What the flags actually were when this card was read, so a reference says what it is a synthesis of.
+            try {
+                File.WriteAllText(output + ".flags.tsv",
+                    "enableCorrectArmSize\t" + Singleton<Manager.Character>.Instance.enableCorrectArmSize + "\n" +
+                    "enableCorrectHandSize\t" + Singleton<Manager.Character>.Instance.enableCorrectHandSize + "\n" +
+                    "enableExpression\t" + cha.enableExpression + "\n");
+            } catch (Exception ex) { File.WriteAllText(output + ".flags.error.txt", ex.ToString()); }
             yield return new WaitForEndOfFrame();
             try {
                 WriteParts(cha, output); WriteCoord(cha, output);

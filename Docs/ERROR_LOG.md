@@ -13865,3 +13865,24 @@ let displayed = mods::uncensor_genital_displayed(…) && card::son_is_drawn();
   - **球外计数的余数有解释**（`Inv1204/radius2`，同组态 same 差 ≤1）：
     - 无斑卡 c10 是 1,507，与修好的 5 张（1,231～1,550）同一个水平 ⇒ 约 1.3k 是乾净画面本来就有的量，这一列结案。
     - c03 只有 19，它的 `_Is_NormalMapForMatCap` 是 1（其余是 2），外推比较小。c09 是 2,094。c06、c07、c08、c12 的身体大多被衣服遮住，是 0～4。
+## 2026-12-04　合成参考 `KKMakerRef1204`（CharaStudio＋捏人肢体修正＋关表情骨）：11/12 张前臂两边相同；c12（男）落在第三个值——原作的肢体修正只给女性，我们给了男性（F 組，f-yvonne，F 树 462ed577a）
+
+- 协调者裁定 (B)：我们读卡器 `clip=""` 的状态是「捏人的肢体旗标＋手臂水平」，KK 没有任何一个画面是这个状态，所以对照只能合成。
+- 探针开关（`run_kk_card_shot.lua --maker-limbs --no-expression`，`KKCardShot.cs`）：
+  - `--maker-limbs`：`AddObjectFemale.Add` 之前把 `Character.enableCorrectArmSize/HandSize` 设成 true（等于 `CustomScene.cs:66-67` 做的事）。
+  - `--no-expression`：载入后 `cha.enableExpression=false`。Studio 在 `AddObjectFemale.cs:70` 加 ExpressionBone，捏人从不加。「有元件但关掉」记为近似。
+  - 每张卡写 `CardNN.flags.tsv`，记下读的当下实际的旗标。
+- 拍前已向协调者登记正控、预测与成分清单。
+- 正控：12/12 张 flags 读回 True/True/False；`cf_j_forearm01_L.local_scale` 11/12 张是 (0.92,1,1)（c07 0.9199998），**c12 是 (1,1,1)**。`bepinex_compare` 0 differ。
+- 预测（我们这一侧 `ArmBonesOurs1204` 的前臂段长／新参考）：
+  - 11/12 张是 **1.0000**（c05 0.99990、c08 0.99982、c11 1.00006，这三张就是先前单列的不等向 shear）。上臂 12/12 为 1.0000（偏差 ≤6e-5）。
+  - **c12 是 0.92000，第三个值**。
+- **c12 的原因（读原作程式）**：`ChaControl.cs:577` 是 `if (base.hiPoly && base.sex == 1)`，肢体修正**只给女性高模**。c12 是男性卡（`cm_body_00_n`），原作前臂 (1,1,1)、手 (1,1,1)。我们的 `pose::apply_scene_limb_size_corrections` 不看性别，男性也乘了 0.92／0.9。
+  - ⇒ 这是**真缺陷**，落点在 ok-extract，交 A 线。A 线先前那一列「c12 的手多套一次（原作 (1,1,1)、我们 (1,0.9,0.9)）」也由此解释：同一个成因，不是另一件事。
+- 成分清单（我们／这组参考／匹配吗）：
+  - 肢体修正：Maker／强制同（女性）✓
+  - 表情骨：不套／关掉 ≈（近似）
+  - 姿势：手臂水平／手臂水平 ✓
+  - 光照：读卡器原作預設／Studio 自己的光 ✗，已知未匹配，光影类分歧不当缺陷回报
+  - 眨眼：冻结睁眼／`ChangeEyesBlinkFlag(false)`＋`OpenMax 1` ✓
+- `Saved/Tests/KKMakerRef1204/REFERENCE.md` 写明这一组是合成的、不对应 KK 任何画面，并附上这张清单。
