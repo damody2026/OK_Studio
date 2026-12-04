@@ -348,6 +348,12 @@ KK 原作（`F:/Koikatsu/Koikatsu1/Koikatu`）CharaStudio 载入 c01、c10，用
     - 重拍：Blit 前先清成洋红色；dump 顺序改成 `_NormalMap`、`_MainTex`（2048²，正控）、`_NormalMapForMatCap`、`_NormalMap`；每张 dump 记下像素 FNV 与洋红像素数。
   - **重拍（`Saved/Tests/KKMatcapCtl1204/`，c01、c02、c03、c04、c05、c10、c11 依序为 Card01～07）：正控通过**。dump 前每次清成洋红色，七张卡、每张 dump 的洋红像素都是 0。顺序 `_NormalMap`→`_MainTex`→`_NormalMapForMatCap`→`_NormalMap`，三张都是 2048²：`_MainTex` 每张卡的像素 FNV 都不同，也不等于前一张；紧接在它后面的 `_NormalMapForMatCap` 读出 `26e8030a59cd6649`，和 `_NormalMap` 相同、和 `_MainTex` 不同，所以不是残留。⇒ 「两张法线内容逐字节相同」是真读数。BepInEx config 3311 档、plugins 510 档 0 differ。
   - 同一轮补到的：原作 c10 的 `_Rotate_MatCapUV` = -0.7654271（表格补齐）。另外，**没有斑块的 c03 和 c10 的 `_NormalMap` 是同一张 4096² RT（id -307982，像素 FNV f10cf2d0…）**；有斑块的 c01／c02／c04／c05／c11，`_NormalMap` 都是那张 2048²（像素 FNV 26e8…，和 ForMatCap 相同）。这只满足了 (b)「和症状相关」；(a)「我们在这里和原作有没有分歧」还没量，要看我们这侧 c10 绑的是哪一张法线。
+  - **我们这侧执行期 MID**（E 树读卡器，DLL 09:56，`ok.Mat show Mouth_0`，`Saved/Tests/MidDumpE1204/`；c01 有 4 份、c03／c10 各 3 份 MID，内容都相同）：
+    - c01：`_NormalMap` = Texture2D_37（1024²，**非 sRGB**），`_NormalMapForMatCap` = Texture2D_28（1024²，**sRGB**）。**两个物件，各有各的 sRGB 旗标**，按事先登记的判准，「两个落点共用一个物件」这条机制关掉。但 sRGB 旗标两侧不同：原作两张都是 sRGB RT、内容相同；我们 `_NormalMap` 是线性、ForMatCap 是 sRGB。这一行只能报到这里：`ok.Mat show` 没有内容 hash，两张的内容是否相同、和原作是否相同都没有量。
+    - c03、c10 的 `_NormalMap` 都是 Texture2D_80，同一个物件；c01 是另一张（37）。分组和原作一致（原作 c03／c10 共用 4096²、c01 用 2048²），所以 (a) 在「用哪一张」这一层没有分歧。尺寸不同：我们全部是 1024²。
+    - 三张卡的 `_NormalMapForMatCap`、`_MatCap_Sampler`（27）、`_Set_MatcapMask`（30）都是同一个物件，跨卡共用的形状和原作一样。
+    - c01 的 `_Rotate_MatCapUV` 在 MID 里是 -0.765427，c03 是 0，c10 是 -0.765427，**有写进 MID**，和原作逐值相同。`_MatCap`：c01／c03 是 1，c10 是 0.4，原作同样是 1／1／0.4。
+    - 同一组卡在 **F 树**读卡器（09:59，F 树刚建的 DLL）上，c01 的 body 是 `MID_M_KoikanoSkin`（配方由 `Koikano/main_skin` 选出），参数表里完全没有 matcap 相关的项。所以 F 树和 E 树开同一张 KK 卡，body 走的着色器家族不同。之前的斑块比对都是在 E 树做的（见下方「毒化」那条），F 树这一趟的读数不能拿来对。原因没有查。
   - 原作 matcap dump 的 PNG 长度 141241，和我们 2026-12-03 日志 `_MatCap_Sampler bytes=141241 fnv=566c3bc9e50a2753` 一样长；dump 的 FNV-1a 64 是 `428991c9e50a2753`，**低 40 位相同、高 24 位不同**。我原本写「这强烈指向同一份字节」，**撤回**：同一份字节跑同一支 FNV，所有位都应该相同；位数对不上，表示两边不是同一支 hash，或者输入范围不同，那两个值本来就不可比，低 40 位相同也不是证据（协调者 2026-12-04）。和「问错型别得到的 null」同一类：工具不报错，只是给出一个看起来有意义的数字。141241 这个长度只说明编码后大小一样。要比就把两边都用同一条 Blit 路径 dump 成 PNG 再逐字节比；编码路径不同就比解码后的像素。
 - **反面**：第一次跑时开关被 runner 清掉了（它会清所有 `OK_*` 环境变数），没写出 texinfo。加了 `--tex-info`，在清完之后才设开关，第二次才写出来。
 - `BepInEx/plugins` 跑前跑后 510 个档的 SHA-256 逐项相同。

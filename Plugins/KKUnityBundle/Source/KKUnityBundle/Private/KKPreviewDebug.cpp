@@ -4,6 +4,8 @@
 #include "ProceduralMeshComponent.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/Material.h"
+#include "Engine/Texture2D.h"
+#include "TextureResource.h"
 #include "HAL/IConsoleManager.h"
 #include "UObject/UObjectIterator.h"
 #include "Misc/OutputDevice.h"
@@ -272,6 +274,70 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKDynamicChainsCommand(T
 			const bool bOk = !Json.IsEmpty() && FFileHelper::SaveStringToFile(Json, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 			Ar.Logf(TEXT("OK dynamic chains actor=%s %s %s"), *It->GetName(), bOk ? TEXT("->") : TEXT("failed"), *Path);
 		}
+	}));
+
+// What a part's materials actually hold at run time, as opposed to what the extractor wrote (B line 2026-12-04: "the
+// asset says -0.765" is not "the shader gets -0.765"). Per texture parameter: the object's unique id (two parameters
+// bound to one object print the same uid), size, SRGB, compression, and the FNV-1a of mip 0's bytes when the CPU copy
+// is still resident -- "cpu=gone" when it is not, never a made-up value.
+static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKDumpPartMaterialCommand(TEXT("ok.Debug.DumpPartMaterial"),
+	TEXT("ok.Debug.DumpPartMaterial <part>: every material slot of each character's part of that name: each texture parameter (object uid, size, SRGB, compression, mip-0 FNV when resident) and each scalar parameter."),
+	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
+	{
+		const FString Wanted = FString::Join(Args, TEXT(" "));
+		if (Wanted.IsEmpty()) { Ar.Logf(TEXT("ok.Debug.DumpPartMaterial <part>")); return; }
+		int32 Found = 0;
+		for (TObjectIterator<AKKPreviewActor> It; It; ++It)
+		{
+			if (It->HasAnyFlags(RF_ClassDefaultObject) || (World && It->GetWorld() != World)) continue;
+			TInlineComponentArray<UPrimitiveComponent*> Components(*It);
+			for (UPrimitiveComponent* Component : Components)
+			{
+				if (PartName(Component) != Wanted) continue;
+				++Found;
+				for (int32 Slot = 0; Slot < Component->GetNumMaterials(); ++Slot)
+				{
+					UMaterialInterface* Material = Component->GetMaterial(Slot);
+					if (!Material) { Ar.Logf(TEXT("OK part material %s actor=%s component=%s slot=%d none"), *Wanted, *It->GetName(), *Component->GetName(), Slot); continue; }
+					Ar.Logf(TEXT("OK part material %s actor=%s component=%s slot=%d material=%s"), *Wanted, *It->GetName(), *Component->GetName(), Slot, *Material->GetName());
+					TArray<FMaterialParameterInfo> Infos; TArray<FGuid> Ids;
+					Material->GetAllTextureParameterInfo(Infos, Ids);
+					for (const FMaterialParameterInfo& Info : Infos)
+					{
+						UTexture* Value = nullptr;
+						if (!Material->GetTextureParameterValue(Info, Value)) { Ar.Logf(TEXT("  t %s <unreadable>"), *Info.Name.ToString()); continue; }
+						if (!Value) { Ar.Logf(TEXT("  t %s null"), *Info.Name.ToString()); continue; }
+						FString Pixels = TEXT("cpu=gone");
+						int32 W = 0, H = 0;
+						if (UTexture2D* T2 = Cast<UTexture2D>(Value))
+						{
+							W = T2->GetSizeX(); H = T2->GetSizeY();
+							if (FTexturePlatformData* Data = T2->GetPlatformData())
+								if (Data->Mips.Num() > 0 && Data->Mips[0].BulkData.IsBulkDataLoaded() && Data->Mips[0].BulkData.GetBulkDataSize() > 0)
+								{
+									const uint8* Bytes = static_cast<const uint8*>(Data->Mips[0].BulkData.LockReadOnly());
+									const int64 Size = Data->Mips[0].BulkData.GetBulkDataSize();
+									uint64 Hash = 14695981039346656037ull;
+									for (int64 I = 0; I < Size; ++I) { Hash ^= Bytes[I]; Hash *= 1099511628211ull; }
+									Data->Mips[0].BulkData.Unlock();
+									Pixels = FString::Printf(TEXT("mip0_bytes=%lld mip0_fnv=%016llx format=%s"), Size, Hash, GetPixelFormatString(Data->PixelFormat));
+								}
+						}
+						Ar.Logf(TEXT("  t %s = %s uid=%u class=%s size=%dx%d srgb=%d compression=%d %s"), *Info.Name.ToString(), *Value->GetName(), Value->GetUniqueID(),
+							*Value->GetClass()->GetName(), W, H, int32(Value->SRGB), int32(Value->CompressionSettings.GetValue()), *Pixels);
+					}
+					Infos.Reset(); Ids.Reset();
+					Material->GetAllScalarParameterInfo(Infos, Ids);
+					for (const FMaterialParameterInfo& Info : Infos)
+					{
+						float Value = 0.f;
+						if (Material->GetScalarParameterValue(Info, Value)) Ar.Logf(TEXT("  s %s = %.7g"), *Info.Name.ToString(), Value);
+						else Ar.Logf(TEXT("  s %s <unreadable>"), *Info.Name.ToString());
+					}
+				}
+			}
+		}
+		Ar.Logf(TEXT("OK part material %s found=%d"), *Wanted, Found);
 	}));
 
 void OKTagPreviewPart(UPrimitiveComponent* Component, const FString& Name)
