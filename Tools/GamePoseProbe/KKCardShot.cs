@@ -243,6 +243,28 @@ public sealed class KKCardShot : BaseUnityPlugin {
         }
     }
 
+    // Studio.cameraLightCtrl.lightChara (private LightCalc: public light, transRoot). Every step that cannot be read prints
+    // what failed, never a default.
+    private static string CharaLightInfo() {
+        try {
+            var ctrl = Singleton<Studio.Studio>.Instance.cameraLightCtrl;
+            if (ctrl == null) return "FAILED no cameraLightCtrl";
+            var field = typeof(Studio.CameraLightCtrl).GetField("lightChara", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            if (field == null) return "FAILED no lightChara field";
+            object calc = field.GetValue(ctrl);
+            if (calc == null) return "FAILED lightChara null";
+            var light = calc.GetType().GetField("light").GetValue(calc) as Light;
+            var root = calc.GetType().GetField("transRoot").GetValue(calc) as Transform;
+            if (light == null || root == null) return "FAILED light=" + (light != null) + " transRoot=" + (root != null);
+            Camera main = Camera.main;
+            return "light_path=" + PathOf(light.transform) + "\ttransRoot_path=" + PathOf(root) +
+                "\tlight_forward=" + V(light.transform.forward) + "\ttransRoot_local_euler=" + V(root.localEulerAngles) +
+                "\tlight_type=" + light.type + "\tintensity=" + R(light.intensity) +
+                "\tmain_camera=" + (main == null ? "none" : PathOf(main.transform) + "\tmain_forward=" + V(main.transform.forward)) +
+                "\tunder_main_camera=" + (main != null && light.transform.IsChildOf(main.transform));
+        } catch (Exception ex) { return "FAILED " + ex.GetType().Name + ": " + ex.Message; }
+    }
+
     private static void Shoot(ChaControl cha, string output) {
         Bounds b = new Bounds(cha.transform.position, Vector3.zero);
         foreach (Renderer r in cha.transform.GetComponentsInChildren<Renderer>())
@@ -286,6 +308,10 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     RenderTexture.ReleaseTemporary(g);
                 }
                 w.WriteLine("view\t" + name + "\t" + V(c) + "\t" + R(size) + "\t" + R((float)v[3]));
+                // Where Studio's character light is while this view renders: its parent chain, its world forward and
+                // Studio's main camera forward (2026-12-04: is charaLight on the camera? CameraLightCtrl.cs:148 only
+                // sets a local rotation). The shot camera above is this probe's own, so the main camera never moves here.
+                w.WriteLine("light\t" + name + "\t" + CharaLightInfo());
             }
         }
         RenderTexture.active = previous; camera.targetTexture = null;
