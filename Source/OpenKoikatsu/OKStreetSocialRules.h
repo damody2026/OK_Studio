@@ -399,6 +399,8 @@ struct FOKStreetStore {
  // Campus: his studies, and each heroine's (by stable id), Docs/STREET_SOCIAL_CAMPUS_PLAN.md.
  FOKStreetAcademic PlayerAcademic;
  TMap<FString, FOKStreetAcademic> Academics;
+ // Her own room in the girls' dorm by stable id (ok-rules dorm.rs dorm_room, 攻略 R2 #48): given at her first need, kept.
+ TMap<FString, FString> DormRooms;
  int32 NextRumor = 1;
  // His bank: savings interest, time deposits, card, student loan, bills, net-worth history (OKStreetSocialBank.h).
  FOKStreetBanking Banking;
@@ -1427,6 +1429,7 @@ inline FString OKStreetWriteSave(const FOKStreetStore& Store) {
   TArray<TSharedPtr<FJsonValue>> Heroes;for(const auto& H:Store.HeroCompanies)Heroes.Add(MakeShared<FJsonValueObject>(OKStreetWriteHeroCompany(H)));Root->SetArrayField(TEXT("hero_companies"),Heroes);}
  {auto Ac=MakeShared<FJsonObject>();Ac->SetObjectField(TEXT("player"),OKStreetAcademicJson(Store.PlayerAcademic));auto H=MakeShared<FJsonObject>();TArray<FString> Keys;Store.Academics.GetKeys(Keys);Keys.Sort();
   for(const FString& K:Keys)H->SetObjectField(K,OKStreetAcademicJson(Store.Academics[K]));Ac->SetObjectField(TEXT("heroines"),H);Root->SetObjectField(TEXT("academics"),Ac);}
+ {auto D=MakeShared<FJsonObject>();TArray<FString> Keys;Store.DormRooms.GetKeys(Keys);Keys.Sort();for(const FString& K:Keys)D->SetStringField(K,Store.DormRooms[K]);Root->SetObjectField(TEXT("dorm_rooms"),D);}
  Root->SetObjectField(TEXT("banking"),OKStreetBankingJson(Store.Banking));
  {auto Jobs=MakeShared<FJsonObject>();OKStreetWriteStringArray(Jobs,TEXT("held"),Store.PlayerJobs);auto Rating=MakeShared<FJsonObject>();TArray<FString> Keys;Store.JobRating.GetKeys(Keys);Keys.Sort();for(const FString& K:Keys)Rating->SetNumberField(K,Store.JobRating[K]);Jobs->SetObjectField(TEXT("rating"),Rating);Root->SetObjectField(TEXT("jobs"),Jobs);}
  {auto Wallet=MakeShared<FJsonObject>();Wallet->SetNumberField(TEXT("cash"),double(Store.PlayerCash));Wallet->SetNumberField(TEXT("bank"),double(Store.PlayerBank));OKStreetWriteStringArray(Wallet,TEXT("inventory"),Store.Inventory);{TSharedPtr<FJsonObject> E;if(!Store.Ext.IsEmpty()&&FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Store.Ext),E)&&E.IsValid())Root->SetObjectField(TEXT("ext"),E);}Root->SetObjectField(TEXT("wallet"),Wallet);Root->SetNumberField(TEXT("feelings_model"),2);Root->SetStringField(TEXT("currency"),Store.Region==TEXT("TW")?TEXT("TWD"):Store.Region==TEXT("US")?TEXT("USD"):TEXT("CNY"));Root->SetStringField(TEXT("region"),Store.Region);}
@@ -1545,6 +1548,7 @@ inline EOKStreetLoad OKStreetParseSave(const FString& Json, FOKStreetStore& Stor
  {const TSharedPtr<FJsonObject>* Bk=nullptr;if(Root->TryGetObjectField(TEXT("banking"),Bk))OKStreetReadBanking(*Bk,Store.Banking);}
  {const TSharedPtr<FJsonObject>* Ac=nullptr;if(Root->TryGetObjectField(TEXT("academics"),Ac)){const TSharedPtr<FJsonObject>* P=nullptr;if((*Ac)->TryGetObjectField(TEXT("player"),P))OKStreetReadAcademic(*P,Store.PlayerAcademic);
   const TSharedPtr<FJsonObject>* H=nullptr;if((*Ac)->TryGetObjectField(TEXT("heroines"),H))for(const auto& Pair:(*H)->Values){FOKStreetAcademic A;OKStreetReadAcademic(Pair.Value.IsValid()?Pair.Value->AsObject():nullptr,A);Store.Academics.Add(FString(*Pair.Key),A);}}}
+ {const TSharedPtr<FJsonObject>* D=nullptr;if(Root->TryGetObjectField(TEXT("dorm_rooms"),D))for(const auto& Pair:(*D)->Values){FString R;if(Pair.Value.IsValid()&&Pair.Value->TryGetString(R)&&!R.IsEmpty())Store.DormRooms.Add(FString(*Pair.Key),R);}}
  {const TSharedPtr<FJsonObject>* Jobs=nullptr;if(Root->TryGetObjectField(TEXT("jobs"),Jobs)){const TArray<TSharedPtr<FJsonValue>>* Held=nullptr;if((*Jobs)->TryGetArrayField(TEXT("held"),Held))for(const auto& V:*Held){FString J;if(V.IsValid()&&V->TryGetString(J))Store.PlayerJobs.Add(J);}
   const TSharedPtr<FJsonObject>* Rating=nullptr;if((*Jobs)->TryGetObjectField(TEXT("rating"),Rating))for(const auto& P:(*Rating)->Values){double V=0;if(P.Value.IsValid()&&P.Value->TryGetNumber(V))Store.JobRating.Add(FString(*P.Key),FMath::Clamp(int32(V),0,100));}}}
  if (Root->HasField(TEXT("wallet"))) {
