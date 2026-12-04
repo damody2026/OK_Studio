@@ -1961,6 +1961,35 @@
   規矩因此可以放寬，但它只能在寫壞之後告訴你（2026-12-04：B 線起 KK 會重寫 A 線要讀的 config，
   跑前備份＋跑後逐字比的反面測試 PASS、上一輪內容 0 差異，於是放行）。放行時要同時說清殘餘風險、
   並把保險放在**事後的補救**：開跑前報一行時間窗與範圍，受影響的一方有權要求重跑。
+  **一行 log 可以忠實地報告一個錯誤的判斷 —— 它完全正確地說出程式在想什麼，而程式想錯了**
+  （2026-12-04：c12 身體穿出衣服，`ok-extract` 印
+  `card body guid is the mosaic default; using the installed uncensor` ＋
+  `UncensorSelector Random body choice is unresolved; keeping base mesh`
+  ⇒ 協調者與 B 線**都照字面接受了**，把成因定成「我們解析不了隨機身體」；
+  而 B 線讀回卡片的擴展資料是 **`BodyGUID=Default.Body.Female`**（卡片**明寫**的值），
+  而 KK 設定 `Genderbender Allowed=true` ⇒ `UncensorSelector.cs:157` 不會因性別不符丟掉它
+  ⇒ 原作 resolve 的就是 `Default.Body.Female`（`Sex=1`、`p_cf_body_00`、`o_body_a` **8302**）
+  ⇒ 真正的成因是 **`mods.rs:1646` 把卡片明寫的 `Default.Body.*` 當成「沒指定」**，
+     於是改走男性設定的 Random、解析不了、退回原版男體 **6823**
+  ⇒ **那句「the mosaic default」就是那個誤讀本身**）
+  ⇒ **「log 說 X」不等於「X 成立」**：這比印錯值、印舊值、印常數都難發現，
+  因為那一行**沒有任何地方印錯** —— 它是一個正確印出來的錯誤分類
+  ⇒ 做法：**一行 log 報告的是一個判斷時，要去讀那個判斷的輸入**
+  （這裡是卡片的擴展資料），不要拿那一行當輸入的讀數。
+  **而 fallback 在這個安裝裡恰好對 —— 那是安裝的性質，不是程式的**
+  （同日：「Random」是**確定的**（種子 ＝ `birthDay + personality + (int)(voicePitch*100)`，
+  `System.Random(seed).Next(n)`）；而這個安裝 41 個身體裡**男體只有兩個、都是
+  `AllowRandom=False`** ⇒ 男卡的 `GetRandomBody` 兩次都回 null ⇒ `Default.Body.Male`
+  ⇒ **在這個安裝裡男卡走 Random 恆等於原版男體 ⇒ 我們那條 fallback 在這一支恰好對，
+  而 c12 只是不該走這一支**）
+  ⇒ 「結果對而產生它的機制是缺陷」的鏡像：**這裡 fallback 的行為對，而被導向它是錯的**
+  ⇒ 「恰好對」要帶它成立的條件（**別的安裝裝了可 random 的男體就會不同**）。
+  **而「跑前備份」是檔案複製，不是記憶體快照**（同日：B 線跑 `Koikatu.exe` 本體那一趟
+  讓 BepInEx/config **新增 4 個、改寫 11 個 cfg**，而 runner **只留記憶體快照、沒有檔案備份**
+  ⇒ 改寫前的內容**還原不了**，只剩一份差異清單）
+  ⇒ 先前放行「跑原作本體」的前提正是「**跑前備份 ＋ 跑後逐字比**」，
+  而記憶體快照只滿足後半 ⇒ **runner 要把 config 複製到一個備份目錄**；
+  在那之前，跑本體前自己先複製一份。（B 線照實報了這個副作用 —— 那是對的那一半。）
   **一個印舊值的 log 比印錯值更危險**：它不報錯、不是 0、不是空的，它給你一個**完全合理的數字**
   （2026-12-04：街區為 #23 加的兩行，等待行的 `readable until` 印的是上一句的值、放行行的
   `TableClearedAt` 印的是上一餐的值，兩處都在設新值之前就先印了；那一趟剛好用的是別的欄位
