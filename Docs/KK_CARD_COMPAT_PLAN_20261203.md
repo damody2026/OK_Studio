@@ -2109,3 +2109,106 @@ c07 寫「原作側無法同狀態，未驗」、c08 寫「面罩擋住，本來
 
 c07 的眼區在那一趟**只記「我們畫什麼」**，不寫成對預測的檢驗。
 兩個判讀分開 —— `hide_hair` 本身要驗的是「藏得掉、而且只藏頭髮」。
+
+## 一之二十六　`matcap` 這條臂否掉：原作不可能在兩個落點有不同的解碼
+
+### ME 建立貼圖的那條路完全不看 property 名字
+
+`kk_decomp\plugins\KK_Plugins\KK_MaterialEditor`：
+
+- **`TextureContainerManager.cs:10-32`** —— `TextureKey` 的內容是 **`data`（bytes）＋`format`＋`mipmaps`**，
+  `hash` 是 `CRC64(data)` 再 xor 那兩個。**沒有 property。**
+- **`TextureContainer.cs:28-31`** —— `TextureContainer(byte[] data)` 調 `Acquire(data)`，
+  **不傳 format／mipmaps**，所以永遠是預設（`TextureFormat` 5＝ARGB32、`mipmaps=true`）。
+- **`MaterialEditorCharaController.cs:1723`** —— 卡片的貼圖存成 `TextureDictionary[int]`，
+  property 覆寫記的是**那個索引**。兩個 property 指到同一索引 ⇒ **同一個 `TextureContainer`、
+  同一個貼圖物件**（refCount 共用）。
+- **`TextureContainerManager.cs:125-141` / `ImageHelper.cs:71-86`** —— 建立方式固定：
+  `new Texture2D(2,2,format,mipmaps)` ＋ `LoadImage`（沒有 linear 旗標），WebP 那條寫死
+  `lLinear: false`；接著 `Graphics.Blit` 到 `new RenderTexture(w,h,0)`（預設 readWrite）。
+  **整條和 property 名無關。**
+
+### 重量 bytes／crc：「同一張圖」只對 5 張成立，c10 是例外
+
+```
+c01 c02 c04 c05 c11   cf_m_body normalmap          crc=f7252ce2404e3272  2048²  a00=0
+                      cf_m_body normalmapformatcap crc=f7252ce2404e3272  2048²  a00=0   ← 同一張
+c10                   cf_m_body normalmap          crc=707d016fc2fdb7cd  4096²  a00=128
+                      cf_m_body normalmapformatcap crc=f7252ce2404e3272  2048²  a00=0   ← 兩張不同
+```
+
+A 線自己指出：「那五張是同一張圖」成立，但把 c10 一起算進去就錯。
+**結論對、範圍要講明** —— 這種寫法就是要的。
+
+### 否掉的論證鏈
+
+1. 鍵裡沒有 property ⇒ 兩個 property 指同一索引就是同一個貼圖物件（5 張）。
+2. 建立方式固定、和 property 名無關 ⇒ c10 雖是兩張圖兩個 key，仍走同一段程式、同樣 format／mipmaps。
+3. ⇒ **原作不可能在兩個落點上有不同的解碼。**
+4. ⇒ 只套 matcap 那個落點是**原作到不了的狀態**；而兩個都套（`all`）已量到會傷畫面。
+5. ⇒ **補償本身是錯的，不是它的 reach 錯。**
+
+**裁定：`matcap` 不預設打開，而且從候選名單移除 —— 不是「暫緩」，是否掉。**
+
+### 最有分量的一段：不對稱有機制，所以「變好」不是證據
+
+解包之後的用法完全不同（`KKUTSProgram.inl`）：
+
+```
+matcap 落點  :589 Texture6 用 Sampler8、UV = r1.zw（_NormalMapForMatCap_ST，cb 偏移 528）
+             :590 mad(r7.wy,2,-1) 解包
+             :591 xy 再乘 cb0[37].z          ← matcap 側獨有的強度，body 那條沒有
+             :592-595 z = sqrt(1-dot) 重建
+             :596-599 用 v10/v11/v12 轉到世界空間
+             :600 mad(cb0[32].xxx, r7, r3)   ← 以權重加進既有法線
+             :601-604 再乘 cb4[9..11] 那個矩陣，拿去取 matcap
+
+body 落點    :106 Texture17 用 Sampler14、UV = r1.xy（_NormalMap_ST，cb 偏移 768）
+             :107/:108 r7.xy = wy*2（沒有 -1）與 r1.xy = mad(wy,2,-1)
+             :109-112 z = sqrt(1-dot) 重建（這段與 matcap 相同）
+             :113/:114 r6 = r7+(-1,-1,+1)、r7.xyw = r7+(-1,-1,0)
+             :115-117 dot(r6,r5) → 乘 → 除以 r6.z
+             :118 mad(r4,(1,1,-1),r5) 混進 detail（Texture20，:98）
+             :119-120 以 cb0[67].z lerp
+```
+
+不同的 sampler 物件、不同的 UV 與 ST、matcap 側多一個 xy 強度乘法、下游數學完全不同。
+
+**所以同一個錯的上游改動，在兩條不同的下游裡本來就可能一個碰巧好看、一個變壞。**
+有了這句，「`matcap` 讓五張卡變好」就不能再當成支柱 —— 這正是當初要那個解釋的原因，
+而解釋出來之後它殺掉的是自己那條臂。
+
+### A 線明說不能說什麼（引的是對的那條教訓）
+
+`new Texture2D(…)` 沒有 linear 旗標是**讀程式**得到的，**不是量到執行期的狀態** ——
+`QualitySettings`／`RenderTexture` 預設還會再影響一層，正是 12-02 那條
+**「資產裡寫著什麼不等於執行時用什麼」**。
+
+所以**不能**說「原作就是 sRGB 取樣、我們照抄就行」。沒有量「正確的解碼應該是什麼」。
+
+### `[cut: mottle]` 的狀態：成因明確、修法未知
+
+- **成因仍成立**：斑塊經由 `_Is_NormalMapForMatCap` 那個權重出現，而原作同樣是 2 卻沒有
+  ⇒ 差在我們解出來的 matcap 法線。這條有毒化證據。
+- **修法沒有了**：原本唯一的候選（重現 de-gamma 的那個補償）被否掉。
+
+**這是一個合法的狀態，比硬改好。** 不要因為有一個讓五張卡好看的開關就把它留在候選裡 ——
+我們現在知道它描述的是原作到不了的狀態。
+
+### 連帶停下的工作（B 線）
+
+**KKS outfit 3／4 不用拍了** —— 那一組的用途是「把『`matcap` 不碰 KKS』的覆蓋面擴大」，
+而 `matcap` 既然不會打開，這個支柱不需要了。已拍到的存檔留著，沒拍的不補、不為它再領 slot。
+閾值探針與毒化也都收尾在現有結果上。
+
+B 線拍過的圖沒有白費 —— 它們是否掉這條臂的證據鏈的一部分（尤其 c03／c10 在 `all` 下受傷那兩筆）。
+
+B 線接著做 `hide_hair` 實拍與 C063／C064 毛球三聯拍，兩件都和這條臂無關。
+
+### 下一格先回答兩件再動手（照新規矩）
+
+(a) **打算怎麼量「原作執行期，那張法線貼圖餵給 shader 的值是什麼」？**
+這是現在唯一能把修法找回來的方向，但它要量執行期而不是讀程式。
+(b) **量出來會改什麼？** 若答案是「知道了也不確定能據此寫出正確的解碼」，
+那這一格優先級就不高，`[cut: mottle]` 先停在「成因明確、修法未知」，
+A 線去清一個能結案的（Unity 5.6 的 QualitySettings、`o_dankon`、頭髮目錄 cat 101~104）。
