@@ -731,10 +731,20 @@ pub(crate) fn load_catalog_png_ab(
     if id == 0 {
         return None;
     }
+    // Why a lookup came back empty, because `None` has three very different meanings here and they
+    // are indistinguishable at the call site: no row at all (the id names nothing in either
+    // catalogue), a row whose own texture columns are empty, or a row whose bundle/asset would not
+    // decode. "The original cannot get this either" and "our lookup is broken" are the first two,
+    // and whether a mod is missing or we are failing on a plain row turns on which one fired.
+    // `sex=` is the row's Sex column, which nothing else prints.
+    // (2026-12-04, chasing cat 420: id 2 and 3 resolve while id 4 does not.)
+    let mut rows = 0usize;
+    let mut why = "no row in either catalogue";
     for e in [mod_catalog.get(cat, id), vanilla.get(cat, id)]
         .into_iter()
         .flatten()
     {
+        rows += 1;
         let mut names: Vec<String> = Vec::new();
         let t = e.info(tex_key);
         if !t.is_empty() && t != "0" {
@@ -744,8 +754,13 @@ pub(crate) fn load_catalog_png_ab(
             names.push(e.main_tex.clone());
         }
         if names.is_empty() {
+            why = "the row has no texture in that column and no MainTex";
+            crate::profile::line(format!("ok-extract: catalog row cat={cat} id={id} key={tex_key} \
+                -> row id={} name={} sex={} zip={} (no texture column)", e.id, e.name,
+                e.info("Sex"), e.extra.get("__zip").map_or("-", |s| s.as_str())));
             continue;
         }
+        why = "a row named assets but the bundle did not decode";
         let ab = if ab_key.is_empty() {
             e.main_ab.clone()
         } else {
@@ -763,7 +778,26 @@ pub(crate) fn load_catalog_png_ab(
             note_catalog_texture(cat, id, tex_key, e, &refs, png.len());
             return Some(png);
         }
+        crate::profile::line(format!("ok-extract: catalog row cat={cat} id={id} key={tex_key} \
+            -> row id={} name={} sex={} ab={} asset={} zip={} (bundle did not decode)",
+            e.id, e.name, e.info("Sex"), ab, refs.join(","),
+            e.extra.get("__zip").map_or("-", |s| s.as_str())));
     }
+    // `rows=0` on its own is a 0 with no denominator: "this id names nothing" and "we never read
+    // that category's rows" look the same. So also count what the category holds, and list the
+    // ids, per catalogue -- a category with 4 ids where 2 and 3 resolve says the id is simply not
+    // there, while an empty category says our list loading is the thing that failed.
+    let ids_of = |c: &ChaListCatalog| {
+        let mut v: Vec<i32> = c.entries().filter(|e| e.category_no == cat).map(|e| e.id).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    };
+    let (van, md) = (ids_of(vanilla), ids_of(mod_catalog));
+    crate::profile::line(format!("ok-extract: catalog miss cat={cat} id={id} key={tex_key} \
+        rows={rows} why={why} vanilla_ids={} mod_ids={} vanilla={:?} mod={:?}",
+        van.len(), md.len(),
+        van.iter().take(24).collect::<Vec<_>>(), md.iter().take(24).collect::<Vec<_>>()));
     None
 }
 

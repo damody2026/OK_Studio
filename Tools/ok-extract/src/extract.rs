@@ -174,10 +174,18 @@ pub(crate) fn extract_session_from_info(
     // `exType` and the stored slider next to each other, "the card happens to store the forced
     // value" and "we apply the forced value after all" are the same reading.
     if let Some(card) = parsed_card.as_ref() {
+        // `resolveCats` is the denominator for every "the card records no GUID for this category"
+        // claim: a category missing from the card's resolve set and a category our parser never
+        // keeps read the same at the use site. It decides whether a mod id in a 4xx (texture)
+        // category can be resolved at all. (2026-12-04, cat 420 id 400.)
+        let mut cats: Vec<i32> = card.resolves.iter().map(|r| r.category_no).collect();
+        cats.sort_unstable();
+        cats.dedup();
         crate::profile::line(format!("ok-extract: card body identity sex={} exType={} \
-            shapeBody0={:?} shapeBodyLen={} detailId={} detailPower={:.3}",
+            shapeBody0={:?} shapeBodyLen={} detailId={} detailPower={:.3} resolves={} \
+            resolveCats={:?}",
             card.sex, card.ex_type, card.shape_body.first(), card.shape_body.len(),
-            card.body_detail_id, card.body_detail_power));
+            card.body_detail_id, card.body_detail_power, card.resolves.len(), cats));
     }
     let mut body_head_scale = [1.0f32; 3];
     if let (Some(sk), Some(card)) = (body_skel.as_mut(), parsed_card.as_ref()) {
