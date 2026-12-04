@@ -2776,6 +2776,14 @@
 - 101 個有座位類錨點的地點裡 11 個有這種錨點，共 1376／5812。床是那個地點自己的、合理：女生宿舍 624／843、男生宿舍 624／843（宿舍房間）、hotel 2／39、clinic_general 11／24、clinic_gyn 5／27、dentist 8／9（診療床）、onsen 30／40、beach 36／99（躺椅）。
 - **床屬於別的房間、可疑的 3 個**：cafeteria 12／100（床屬 `sc`、`sc-0505`）、civic 8／119（`cv-0506`）、library 16／60（`li-0508`、`li`）。這個定義只抓得到「床旁邊」的別人家具，抓不到沒有床的別人房間，所以是下限。
 
+## 2026-12-04：攻略 R2 #33——錨點怎麼被歸給一個地點（規則已查到，改產生器還是改資料：待決）
+
+- **規則所在**：遊戲與 ok-rules 都不判斷歸屬，`anchors.rs` 只讀 `city_anchors.json` 每列現成的 `place`。`place` 由 `Tools/build_street_city_places.lua` 寫：一列屬於「哪個地點的 `anchors` 清單收了它」（第 6 段 `emit(g.id, a, …)`，1222–1241 行）。
+- **座位怎麼進清單**（1092–1154 行，`seats-fit.json` 的每個座位）：`owner(p)` 取**包住該點的最小 GAME_PLACE 房間框**——各 game place 的 `rooms`（AABB），按平面面積由小到大，z 容許 ±30 cm，同面積非 `campus_` 先、再按 id；都不包住時，沒有房間框的戶外 game place 門口 40 m 內的歸它；都不是就進 `public`。`Tools/street_city_new_anchors.lua` 的 `owner` 是同一條規則（23–28 行）。**只看 GAME_PLACES 的框，不看第 3 段那些各自成為地點的房間（`sc-0505`、`li-0508` 這類 `room_*` 地點）**。
+- **三個可疑地點的框**：`cafeteria` 的 `rooms = { bbox('SC') }`（358 行）、`library` 是 `{ bbox('LI') }`（357 行）、`civic` 是 `{ bbox('CV') }`（539 行）——都是整棟樓的外框。所以那棟樓裡、本身不是 game place 的房間（`sc-0505`、`cv-0506`、`li-0508`），裡面的座位全歸到整棟樓的那個地點；那房間的床則跟著房間自己的地點（`sc-0505` 等）走。#33 範圍量到的三個就是這樣來的，不是資料手誤。
+- **影響面**：`city_anchors.json` 25,212 列，`room` 欄有值的 12,332 列，`room` 指向一個本身就是地點的房間、`place` 卻是別的地點的 3,098 列。這是上限：`room` 欄是另一個函式 `roomof`（1197 行）取「第一個包住的房間框」，不是最小的，motel 相鄰房間互相重疊各 1～4 列屬這種雜訊。量級大的：`public` 1,193（宿舍 D3／D4、R1／R2 房間）、`girls_dorm` 744、`boys_dorm` 729（宿舍房間，#33 範圍判為合理）、`hotel` 167、`onsen` 43、`campus_ad` 30；三個可疑的 `civic` 9（全在 `cv-0506`）、`library` 9（`li-0508`）、`cafeteria` 7（`sc-0505`）。
+- **判定（待決）**：歸屬是產生器的規則算出來的，只改資料（手動把那 3 處的列改 `place`）下次重跑 `build_street_city_places.lua` 就回來，所以修法應在產生器。但改 `owner` 讓它也看房間地點的框，會一起改到宿舍：`girls_dorm`／`boys_dorm` 目前靠整棟框收下各房間的座位（女主排程在宿舍選座位要用到），這一刀的範圍要協調者決定：(a) 全面改成「最小框含房間地點」，宿舍另外處理；(b) 只對 `cafeteria`／`library`／`civic` 這種整棟框的公共地點，排除落在別的房間地點裡的點。還沒改任何東西。
+
 ## 2026-12-04：攻略 R2 #14——跨日後沒有立即自動存檔，判定不是缺陷
 
 - 存檔有兩層：`S.Manifest.SavePath` 那份是正在玩的遊戲，`NextDay`（`OKStreetSocialOuting.inl`）換日當下就把它寫盤；auto 欄位是每 10 分鐘（實時，`OKStreetAutoSaveSeconds`）把它複製一份的備份。開遊戲的「繼續」讀的是正在玩的那份。
