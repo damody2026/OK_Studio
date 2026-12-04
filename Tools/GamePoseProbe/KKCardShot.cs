@@ -91,7 +91,13 @@ public sealed class KKCardShot : BaseUnityPlugin {
     // question: MaterialEditor hands over a RenderTexture -- is it sRGB, and do _NormalMap and _NormalMapForMatCap share one
     // object). Every line that cannot be read prints the exception, never a default. Unity 5.6 has no
     // Shader.GetPropertyCount, so the properties are named.
-    private static readonly string[] TexProps = { "_MainTex", "_NormalMap", "_NormalMapForMatCap", "_NormalMapDetail", "_MatCap", "_DetailMask" };
+    // Texture properties only. `_MatCap` is a float switch in KKUTS (the matcap texture is `_MatCap_Sampler`): asking
+    // GetTexture for it returned null and was misread as "no matcap texture" (2026-12-04), so floats are read apart.
+    private static readonly string[] TexProps = { "_MainTex", "_NormalMap", "_NormalMapForMatCap", "_NormalMapDetail", "_MatCap_Sampler", "_Set_MatcapMask", "_DetailMask" };
+    private static readonly string[] FloatProps = { "_MatCap", "_Is_NormalMapForMatCap", "_BumpScaleMatcap", "_BlurLevelMatcap", "_Is_BlendAddToMatCap", "_Is_LightColor_MatCap", "_Tweak_MatcapMaskLevel", "_Inverse_MatcapMask", "_Rotate_MatCapUV" };
+    // _NormalMap and _NormalMapForMatCap too: the original's MaterialEditor converts only {NormalMap, NormalMapDetail,
+    // BumpMap} (A line, MaterialEditorPlugin.cs:228-230), so the two maps built from one payload should differ in content.
+    private static readonly string[] DumpProps = { "_MatCap_Sampler", "_Set_MatcapMask", "_NormalMap", "_NormalMapForMatCap" };
     private static void WriteTexInfo(ChaControl cha, string output) {
         using (var w = new StreamWriter(output + ".texinfo.tsv")) {
             w.WriteLine("colorSpace\t" + QualitySettings.activeColorSpace);
@@ -110,6 +116,32 @@ public sealed class KKCardShot : BaseUnityPlugin {
                         try { info = mat.HasProperty(p) ? TexInfo(mat.GetTexture(p)) : "no-property"; }
                         catch (Exception e) { info = "ERROR " + e.GetType().Name + ": " + e.Message; }
                         w.WriteLine("tex\t" + m + "\t" + p + "\t" + info);
+                    }
+                    foreach (string p in FloatProps) {
+                        string v;
+                        try { v = mat.HasProperty(p) ? R(mat.GetFloat(p)) : "no-property"; }
+                        catch (Exception e) { v = "ERROR " + e.GetType().Name + ": " + e.Message; }
+                        w.WriteLine("float\t" + m + "\t" + p + "\t" + v);
+                    }
+                    try { w.WriteLine("color\t" + m + "\t_MatCapColor\t" + (mat.HasProperty("_MatCapColor") ? mat.GetColor("_MatCapColor").ToString("R") : "no-property")); }
+                    catch (Exception e) { w.WriteLine("color\t" + m + "\t_MatCapColor\tERROR " + e.GetType().Name + ": " + e.Message); }
+                    // The matcap texture's content as the sampler reads it (sRGB-decoded into a linear target, then
+                    // written as stored bytes of an sRGB PNG): to compare with the texture we bind.
+                    foreach (string p in DumpProps) {
+                        try {
+                            Texture t = mat.HasProperty(p) ? mat.GetTexture(p) : null;
+                            if (t == null) { w.WriteLine("dump\t" + m + "\t" + p + "\tnull"); continue; }
+                            string file = output + ".tex" + m + p + ".png";
+                            var rt = RenderTexture.GetTemporary(t.width, t.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+                            var prev = RenderTexture.active;
+                            Graphics.Blit(t, rt);
+                            RenderTexture.active = rt;
+                            var read = new Texture2D(t.width, t.height, TextureFormat.RGBA32, false);
+                            read.ReadPixels(new Rect(0, 0, t.width, t.height), 0, 0); read.Apply();
+                            RenderTexture.active = prev; RenderTexture.ReleaseTemporary(rt);
+                            File.WriteAllBytes(file, read.EncodeToPNG()); UnityEngine.Object.Destroy(read);
+                            w.WriteLine("dump\t" + m + "\t" + p + "\t" + file);
+                        } catch (Exception e) { w.WriteLine("dump\t" + m + "\t" + p + "\tERROR " + e.GetType().Name + ": " + e.Message); }
                     }
                     try {
                         Texture a = mat.HasProperty("_NormalMap") ? mat.GetTexture("_NormalMap") : null;

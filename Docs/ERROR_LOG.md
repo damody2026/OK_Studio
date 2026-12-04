@@ -325,7 +325,7 @@ E 树 DLL 07:08:48，07:34–07:48。c01、c10 的 torso，每张开卡后依序
 - **无法证明内容没变**：跑前没备份 cfg，内容是否相同现在比不出来。
 - **以后**：起任何原作前，先问会读那棵树的线、等到回答；`BepInEx/config` 跑前备份、跑后逐字比，和 `BepInEx/plugins` 一样处理。
 
-## 2026-12-04　原作执行期：body 的 `_NormalMap` 与 `_NormalMapForMatCap` 是两个物件，全是 sRGB RenderTexture；`_MatCap` 是 null（F 組，f-yvonne）
+## 2026-12-04　原作执行期：body 的 `_NormalMap` 与 `_NormalMapForMatCap` 是两个物件，全是 sRGB RenderTexture；matcap 是一张跨卡共用的 512² 球（F 組，f-yvonne）
 
 KK 原作（`F:/Koikatsu/Koikatsu1/Koikatu`）CharaStudio 载入 c01、c10，用 `KKCardShot.cs` 的 `OK_KK_TEX_INFO=1`（`run_kk_card_shot.lua --tex-info`）在执行期读 `rendBody`。
 档案：`Saved/Tests/KKTexInfo1204b/CardNN.texinfo.tsv`。
@@ -333,9 +333,16 @@ KK 原作（`F:/Koikatsu/Koikatsu1/Koikatu`）CharaStudio 载入 c01、c10，用
 - **body 贴图**：`_MainTex`／`_NormalMap`／`_NormalMapForMatCap`／`_NormalMapDetail`／`_DetailMask` 全是 RenderTexture，`rt_sRGB=True`，ARGB32，有 mip。所以原作取样时会 de-gamma。
 - **sameObject=False**：c01 的两个法线落点 id 是 -144980 和 -144974，是两个物件。A 线读程式得出「ME 的 TextureKey 没有 property，所以是同一个物件」，执行期推翻。
   - 反过来，c10 的 `_NormalMapForMatCap` 和 c01 的是同一个物件（-144974，两张卡那份资料 crc 相同）。也就是说，跨卡有按资料去重，同一张卡的两个 property 之间没有。
-- **`_MatCap` 是 null**：原作 c01 身体没有 matcap 贴图。我们这侧绑什么还没对。
+- ~~`_MatCap` 是 null~~：**读错了**。KKUTS 的 `_MatCap` 是 float 开关，`GetTexture` 当然拿到 null；matcap 贴图在 `_MatCap_Sampler`，遮罩在 `_Set_MatcapMask`。
+  重读（`Saved/Tests/KKMatcap1204/`，c01／c05／c11／c03，探针加读 float 并把贴图 Blit 成 PNG）：
+  - `_MatCap`=1。`_MatCap_Sampler` 是 RenderTexture id -145072，512×512，sRGB；**四张卡是同一个物件**，dump 出来是一颗深色、左上有高光的球（`Card01.tex0_MatCap_Sampler.png`），不是均匀色。所以「matcap 是平的，吞掉法线误差」这个假设不成立。
+  - `_Set_MatcapMask` 4096²，四张卡同一个物件。`_MatCapColor` 原作 RGBA(0.63, 0.539, 0.479, 1)，我们 0.3547／0.2522／0.1949（看起来是 linear 化后的值，未核对）。
+  - `_Is_NormalMapForMatCap` c01／c05／c11 是 2，c03 是 1；`_BlurLevelMatcap` 0；`_Rotate_MatCapUV` -0.765（c03 是 0）。
+  - c01／c05／c11 的 `_NormalMap` 与 `_NormalMapForMatCap` 是两个物件，但 dump 出来的 PNG 逐字节相同（2048²）。c03 的 `_NormalMap` 是另一张 4096²，`_NormalMapForMatCap` 仍是那张共用的 2048²。
+  - 原作 matcap dump 的 PNG 长度 141241，和我们 2026-12-03 日志 `_MatCap_Sampler bytes=141241 fnv=566c3bc9e50a2753` 一样长；dump 的 FNV-1a 64 是 `428991c9e50a2753`，**低 40 位相同、高 24 位不同**。FNV-1a 的低位只受字节流与常数低位影响，字节不同低位会一路分岔，所以这强烈指向同一份字节、日志那个建置的常数高位不同。这只是推论，没有逐像素对过。
 - **反面**：第一次跑时开关被 runner 清掉了（它会清所有 `OK_*` 环境变数），没写出 texinfo。加了 `--tex-info`，在清完之后才设开关，第二次才写出来。
 - `BepInEx/plugins` 跑前跑后 510 个档的 SHA-256 逐项相同。
+- KKMatcap1204 那一轮起 KK 前已问过 A 线。runner 现在会在跑前把 `BepInEx/config` 和 `plugins` 逐字节存一份，跑后比对，结果写进 `<输出>/bepinex_compare.txt`：config 3311 个档、plugins 510 个档，0 个不同。另外拿 09:30 的基线（`Saved/Tests/KKConfigBaseline1204/`）用 PowerShell 独立比了一次，也是 0 differ。这个比对还**没做反面测试**（没有故意改一个档去确认它报得出来）。
 
 ## 2026-12-04　C063／C064 毛球三联拍：开关只动毛球，常数项把大小拉回原作的 98～101%，边缘仍是光滑的（F 組，f-yvonne）
 

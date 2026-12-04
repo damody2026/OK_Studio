@@ -62,6 +62,38 @@ local function main()
   fs.setenv("OK_KK_SHOT_LIST", list)
   -- --tex-info: Card<i>.texinfo.tsv, the body material's textures as the sampler sees them (KKCardShot.cs WriteTexInfo).
   if a.tex_info then fs.setenv("OK_KK_TEX_INFO", "1") end
+  -- Starting KK rewrites BepInEx/config (every cfg, every start) and may touch plugins: both are read by other lines'
+  -- measurements of this install (2026-12-04, cfgs rewritten at 09:23 with no copy to compare). Snapshot both before,
+  -- compare byte for byte after, and write the result into the run's folder.
+  local function snapshot(root)
+    local t = {}
+    local function walk(dir, rel)
+      for _, name in ipairs(path.list(dir)) do
+        local full, r = path.join(dir, name), rel == "" and name or (rel .. "/" .. name)
+        if path.is_dir(full) then walk(full, r) else t[r] = path.read_bytes and path.read_bytes(full) or path.read_text(full) end
+      end
+    end
+    if path.is_dir(root) then walk(root, "") end
+    return t
+  end
+  local watched = { config = game .. "\\BepInEx\\config", plugins = game .. "\\BepInEx\\plugins" }
+  local before = {}
+  for k, dir in pairs(watched) do before[k] = snapshot(dir) end
+  local function compare_watched()
+    local report = {}
+    for k, dir in pairs(watched) do
+      local after = snapshot(dir)
+      local nb, changed = 0, {}
+      for r, data in pairs(before[k]) do nb = nb + 1; if after[r] == nil then changed[#changed + 1] = "removed " .. r elseif after[r] ~= data then changed[#changed + 1] = "changed " .. r end end
+      for r in pairs(after) do if before[k][r] == nil then changed[#changed + 1] = "added " .. r end end
+      table.sort(changed)
+      report[#report + 1] = ("%s: %d files before, %d differ"):format(k, nb, #changed)
+      for _, c in ipairs(changed) do report[#report + 1] = "  " .. c end
+    end
+    path.write_text(output .. "\\bepinex_compare.txt", table.concat(report, "\n") .. "\n")
+    for i = 1, math.min(#report, 30) do print(report[i]) end
+    if #report > 30 then print(("... %d more lines in %s"):format(#report - 30, output .. "\\bepinex_compare.txt")) end
+  end
   local owned
   path.copy(dll, installed)
   local okv, err = xpcall(function()
@@ -93,6 +125,7 @@ local function main()
     if path.exists(last) then last = here .. "\\OpenKoikatsu.KKCardShot." .. a.tag .. ".last-run." .. os.date("%Y%m%d%H%M%S") .. ".dll" end
     path.rename(installed, last)
   end
+  compare_watched()
   if not okv then error(err, 0) end
 end
 
