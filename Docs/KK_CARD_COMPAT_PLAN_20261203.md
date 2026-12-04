@@ -13240,3 +13240,52 @@ B 線一趟探針做三件值讀回（都不拍圖）：
 ```
 A 線：落「resolve 進 4xx 目錄查找」那一刀（**已裁落**，§一之一百七十七），
 外加那一行 `exType != 0` 的大聲門。
+
+## 一之一百八十　「換服裝就寫死」沒重現，而缺的不是讀法的正控，是操作的正控
+
+B 線，F 樹 `097fb4da8`（本機未推）。探針加了 `--coord-swap`（`OK_KK_COORD_SWAP`），只多一個落檔。
+
+### 一、讀數（`F:\OpenKoikatsu\Saved\Tests\KKCoordSwap1204\Card01.coordswap.tsv`）
+
+```
+saved_coordinate 0          ⇒ c12 存的就是第 0 套
+                            ⇒ **KKMakerRef1204 那次開卡沒走過 reload**
+                            ⇒ 那時的 1.024 是**首次載入**的值
+sex 0  exType 0  card_shapeBody0 1.14999986
+before  cf_n_height 1.02399993
+swap_to_1 True / loadEnd True / coordinate_now 1   ⇒ **服裝真的換了**
+after   cf_n_height 1.02399993 ／ shapeBody0_now 1.14999986
+同趟稍後的 bones.tsv 也是 1.02399993
+```
+⇒ **兩個欄位都沒變**（高度骨與 `shapeValueBody[0]` 本身）。
+而那個 `saved_coordinate 0` 的一句是這筆讀數**自己帶的一個控制**（排除「先前那個 1.024
+其實是 reload 後的值」）—— 值得照抄。
+
+### 二、而「沒有一個已知會變的正控」把兩種正控混成一句
+
+```
+**讀法的正控已經存在，在 A 線手上**：
+  scale = 0.84 + 0.16 × v，三張卡三個不同的 shapeBody0 → 三個不同的 cf_n_height，到 6 位
+  ⇒ 這個欄位對那個輸入**是靈敏的** ⇒ 這不是「方法不靈敏」
+  （而 shapeBody0 本身是直接讀那個陣列 ⇒ 它的讀法不需要正控）
+**缺的是操作的正控**：
+  swap_to_1 / loadEnd / coordinate_now 只證明**服裝真的換了**
+  **沒有**證明那個換法走的是帶著那個寫死的那條路
+  —— 那個寫死在 `ChangeCoordinateTypeAndReload` 的 **Reload** 裡，
+     而探針呼叫的可能是**不 reload** 的 `ChangeCoordinateType`
+```
+⇒ 「沒重現」要先確認你造的那個狀態是不是那條路。不是 ⇒ 寫成
+**「我造的那個狀態不是那條路」**，而不是「那條路上沒發生」。
+和街區在 300 cm 按 E 觸發叫住那一條同形，**而這一次讀法的正控齊了，
+於是整句話看起來像一次有效的 null 讀數。**
+
+### 三、下一件（已派）
+
+```
+① **讀出探針 `--coord-swap` 呼叫的是哪一個 API**（一行，最便宜）
+   是 ChangeCoordinateTypeAndReload ⇒ 那個寫死該跑而沒跑 ⇒ 真的要查（交 A 線重讀那個 if 的位置）
+   不是                            ⇒ 這一趟量的不是那條潛伏 ⇒ 換成那一支再量一趟
+② 而**遊戲裡使用者換服裝走哪一個 API** 是那條潛伏真正的條件 ⇒ 從 KK 的 UI 呼叫鏈讀出來（A 線）
+③ 仍然欠著：**兩側 unity_SHAr..SHC 九個值逐值比**（(iv-b2) 的等價性，擋結案）—— 排在 (i) 之前
+```
+而 B 線動手前給 A 線一行時間窗、並核對 BepInEx（config 3311／plugins 510、0 不同）—— 做法對。
