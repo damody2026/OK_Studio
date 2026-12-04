@@ -11065,3 +11065,102 @@ AGENTS.md 那個「未提交的改動」是協調者的（同一回合編輯＋�
 ⇒ 而為了不再長出第二個撞點：**子線要加 AGENTS 規矩就回報給協調者，由協調者寫**
    （與 KK_CARD_COMPAT_PLAN 同樣處理）
 ```
+
+## 一之一百五十四　「比了 30 行、全部相同」是沉默的新形狀；而那兩刀不是都在 UE 側
+
+A 線，E 樹，`df6b81134`（本機未 push）。verify83：`637 passed; 0 failed; 566 ignored`／GAME 0／EDITOR 0。
+
+### 一、表情骨：有差 ⇒ 兩刀。而第一趟的 0 不是答案
+
+```
+第一趟：OK_POSE=GSit_00 OK_POSE_SCENE=4 ± OK_NOEXPR ⇒ OKARM **0/30 行不同**
+而那條鏈覆蓋 cf_j_forearm01／cf_j_hand／cf_d_shoulder／cf_d_arm01/02
+**沒有一根是 apply_expression_bone_masked 寫的**
+（cf_d_arm01/02 只被 apply_expression_bone_arm_twists_only 寫，而 masked 那條路不呼叫它）
+加進真目標（cf_d_shoulder02_L／cf_s_elbo_L／cf_d_hand_L／cf_d_wrist_L／cf_d_bust00／a_n_neck）
+⇒ **8/42 行、4 根骨不同**：cf_d_shoulder02_L 0.092981→0.094905、cf_s_elbo_L 0.026569→0.026662、
+   **cf_d_hand_L 0.027195→0.025003（最大，約 0.19 cm）**、a_n_neck z 第 6 位
+⇒ 照「身體比例是作者性質要釘住、動畫內在行為跟著 clip」⇒ **兩刀**
+```
+> **這一次沉默的形狀不是 0 行，是「比了 30 行、全部相同」** ——
+> 一個**看起來很豐富**的輸出，而它在錯的族群上 ⇒ 和一個真的 null 結果一模一樣。
+> **比 0 行更難發現**：0 行會讓人去檢查儀器，而「30 行相同」會讓人去相信它。
+⇒ 做法：一個比較要先印出**它比的是哪些對象、以及那些對象是不是被測機制實際會寫的**。
+
+### 二、更正：那兩刀不是都在 UE 側
+
+```
+A 線寫「讀卡器那兩刀在 UE 側，不在我的範圍」
+而 limb corrections 與 expression bone **由同一個 anim_scene_mode 驅動**
+⇒ 「釘 limb、表情骨跟 clip」需要**兩個獨立的旋鈕**，而那是 Rust
+⇒ 一行先答：現有 API 有沒有「釘住 limb 而不釘住表情骨」的旋鈕
+   沒有 ⇒ **那個旋鈕是 A 線要加的**，B 線只負責呼叫（UE 一行）
+   加它要帶兩側控制：釘住後 limb 跨 clip 相同、**而表情骨仍然跟著 clip 變**
+   （少了後半句，一個「把兩件都釘住」的實作會通過前半句）
+```
+
+### 三、而第二刀的措辭要改：不是「跟著 clip」，是「跟著 clip 那個場景的遮罩」
+
+A 線順手量到的那一列正好咬進這裡：
+```
+apply_expression_bone 走 EXPRESSION_ALL = 0x3ff（全開）
+而 pose.rs 自己的 EXPRESSION_STUDIO_DEFAULT = 0x300 的注解寫著
+「Studio's character default: every joint correction off, bust and accessory null on」
+⇒ **我們在 Studio 用全開，而 Studio 自己的預設是關節修正全關**
+⇒ 「表情骨跟著 clip」若仍用 0x3ff，是**跟著 clip 走進一個錯的遮罩**
+⇒ 那一列不是獨立的，它是**第二刀的前置條件**
+```
+而它有一個很強的線索，便宜：
+```
+**正確答案的那個常數已經在程式裡、還帶著描述它的注解，而我們沒用它**
+⇒ `git log -S EXPRESSION_STUDIO_DEFAULT`：從來沒用過 ⇒ 寫好了沒接上，更像缺陷；
+   曾經用過被改掉 ⇒ 去讀那一筆的提交訊息（那是一本決策帳本）
+```
+
+### 四、(a)(b) 判有效，而 (a) 的空洞性是它自己找出來的
+
+```
+(a) a_pinned_scene_gives_two_different_clips_the_same_limb_corrections   綠（離線）
+    mode 1..=4 各自：兩個不同 clip 的 limb corrections 相同
+    ＋ 每個 pinned mode 的值（1 ⇒ 0.92/0.9、2 ⇒ 1.0/0.9、3 ⇒ 1.0/1.0、4 ⇒ 1.0/0.9）
+(b) following_the_clip_lets_two_clips_disagree_which_is_why_the_reader_pins  綠（game oracle）
+    mode 0：GSit_00 ⇒ (true,true)／f_aruki_00_00_01 ⇒ (false,true)，兩個值逐字寫在散文裡
+```
+```
+而離線 clip_scene 到不了 Maker 以外的任何場景（空 root 第一行回 Maker；非空而無 clip 資料
+落到 unwrap_or(ClipScene::Maker)）⇒ mode 0 下每個 clip 名字在離線都答 Maker
+⇒ **(a) 在 mode 0 會空洞地通過** ⇒ (a) 的證偽控制**只能是 (b)**，而它把這一句寫進注解
+```
+> **一個會在某個組態下空洞通過的斷言，要在注解裡寫明它的證偽控制住在哪裡。**
+
+而 (b) 的活性證明也做了，它補的那個 `SKIPPED` 正是那一族：
+```
+OK_TEST_GAME_ROOT=F:/Koikatsu/Koikatsu1/Koikatu ⇒ ok **2.00s**、不印 SKIPPED
+OK_TEST_GAME_ROOT=X:/NoGameHere                 ⇒ SKIPPED: no abdata、**0.00s**
+原本是靜默 return ⇒ 「一個提早 return 的 game oracle 印出的 ok 和跑完每一條斷言的 ok 一模一樣」
+⇒ 順帶一條：**耗時本身就是一個免費的活性訊號**（2.00s 對 0.00s）
+```
+#### 而 (b) 在 ignored 那一堆裡
+```
+637 passed（+1）／566 ignored（+1）⇒ (a) 進常規、(b) 被 ignore
+⇒ **一條沒人跑的守門等於沒有** ⇒ 要寫進這條線的驗證程序：
+   「OK_TEST_GAME_ROOT=<KK 安裝> cargo test … <名字>」，而憑據是**不印 SKIPPED**
+```
+
+### 五、hiPoly：潛伏、正常使用不可達
+
+```
+character_hi_poly() 是 OK_FACE_HIPOLY != "0"、預設 true、**沒有任何卡片／資料路徑設它**
+⇒ 只由診斷開關到達 ⇒ 潛伏、正常使用不可達（和「有界缺陷」分開）
+而它把百人房間的 Instant Meshes 低模與 KK 的 hiPoly 分開寫 ✓
+```
+
+### 六、交接文件：要，而範圍比 A 線說的大
+
+```
+① 兩個落點：釘 limb 旗標（哪個 API）／表情骨跟 clip **並用那個場景的遮罩**
+② **讀卡器側那條該紅的守門**：同一張卡、兩個 clip ⇒ 骨長逐位相同，今天必須 FAIL
+③ 要斷言的量到值：前臂 21.98／20.22；那 4 根表情骨的 on→off 值
+④ **不可以跟著改掉的東西**：Studio clip 的表情骨仍然要套 ⇒ 自己一條守門
+⑤ 前置條件：EXPRESSION_ALL vs 0x300 那一列 —— 寫明它未答，而第二刀依賴它
+```
