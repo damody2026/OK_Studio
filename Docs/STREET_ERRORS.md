@@ -3496,3 +3496,24 @@
   - 落地方式：`city_anchors` 取產生器輸出、清單上的列留已提交版；`city_places` 只換 `cafeteria`、`library` 兩段。提交後重跑 `street_city_places_drift.lua`：OK（只剩已列差異）。ok-rules 388 passed（commit hook）。
 - **沒量的**：遊戲內沒有重跑胡桃在學生餐廳休閒時的站位，所以「她不再站在臥室書桌旁」是讀資料得出的。資料上，`cafeteria` 已經沒有任何錨點落在那間臥室的床邊框裡。
 - **還在的、沒判的**：SC 5F 同一條未規劃區還有 22 張座位留在 `cafeteria`（X 67195／67635，Y 43147～45823，旁邊沒有床）。那是什麼家具、算不算學生中心的座位，這次沒查。
+
+## 2026-12-04：#33 床邊框遊戲內確認（新 0/100、舊 48/100）；#42 (B) 最後一趟；更正「22 張座位」為 16 張醫療床邊座位
+
+- 事前登記：`c-conquest_registration_33bedside_shot.md`。stage conq1204spot50b，沙盒 conq48_1204a，讀 c48。stage 的 `Content/IndependentResources` 是接回 checkout 的 junction，所以不重建就讀得到新資料。
+- **#33 遊戲內（真的 SpotFor）**：`ok.Street.Test dormspots cafeteria` 給出層 10 人 × 10 種 = 100 次。數落在那間臥室範圍（SC 5F，X 66705～68235、Y 41955～42955，就是規則用的那個框）的次數：
+  - 新資料（Play-20261204T194646）：**0/100**。
+  - 反面：暫時把 `be29cbbcd~1` 的兩個檔寫回 checkout，重開後同一指令（Play-20261204T200153）：**48/100**，6 位女角 × 8 種活動（leisure、social、study、rest、encounter、promise、work、sleep），選到 `seat`～`seat7`。量完以 `git checkout` 還原，`git status` 確認乾淨。
+  - 圖：12:07 學生餐廳用餐的三位（三月七 (70100,42470)、Lan (70165,42470)、克拉拉 (70360,42400)）都在 1F 餐桌，不在 5F。原尺寸圖 `Saved/StreetSocial/Play-20261204T194646/control_shots/shot.0001.png`：彩色斑點牆、木頭餐桌椅。這張圖拍的是用餐（走 table 錨點）；休閒選座位那一條由上面的 0/100 涵蓋。
+  - ⇒ #33 這一列：**症狀不再出現（遊戲內量到，兩側）**。
+- **算術對齊**：`city_anchors` 少 16 列 = 餐廳 7 + 圖書館 9；`city_places` 少 14 張 = 6 + 8。差額 1 + 1 是**兩個馬桶**：`city_places` 只列座位，`city_anchors` 連馬桶也列（自檢的 toilet 36→35 各一）。**兩個數字是同一個量的兩個讀數時，差額要說明來源**。
+- **#42 (B) 最後一趟（協調者給的額度，只一趟）**：
+  - 胡桃在同一行程第二次讀檔後放開（`held=false mode=0`），往 -Y 走。我瞬移到她前方路徑上 300 cm 再按 E。
+  - 結果是 `Street E refused: [slot 5 dist=391 los=1 ready=0 visible=0 …]`。
+  - **新讀數**：讀檔後那段自由走動發生時，她的模型還沒載好（`ready=0 visible=0`），E 本來就會被拒。所以這個窗口在自然遊玩中也按不到。
+  - 依額度停止，不再試。帳上三句不變，再補一句：讀檔後那段自由走動期間她尚未可見，E 被拒，那個窗口不算可達路徑。
+- **更正：上一節寫「22 張座位」，錯了，是 16 張**（`seat62`～`seat77`）。22 是把同一群組裡的電梯、樓梯與臥室那 6 張也算進去了。
+  - 是什麼：`seats-fit.json` 的 `kind=bed_edge`、`src=medical_bed`。SC 5F 那條未規劃區有 8 張醫療床（旁邊有洗手台、鏡子、書桌，像保健室），每張床的兩側邊緣各一個座位。醫療床不算 `lie`，所以床邊規則抓不到。
+- **立一列（潛伏）：醫療床邊的座位被非醫療地點當成一般座位**。
+  - 範圍（上限：30 cm 內有任何錨點就算）：`cafeteria` 32/87、`civic` 32/111、`campus_sports` 70/759。`clinic_general` 10/12、`clinic_gyn` 19/29、`dentist` 7/14 是醫療地點，本來就該有。
+  - 觸發條件：女角在這三個地點休閒、社交、讀書時，rank 取到這些座位，就會坐在醫療床邊。
+  - 修法方向（沒做）：`bed_edge` 的座位只給有床用途的地點，或者讓醫療床像 `lie` 一樣帶出床邊框。
