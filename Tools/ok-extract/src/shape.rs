@@ -1476,6 +1476,11 @@ fn facebase_parent_scale(skel: &Skeleton) -> [f32; 3] {
 
 /// Applies ShapeBodyInfoFemale. Returns the world scale of `cf_s_head`
 /// (needed by ShapeHeadInfoFemale dst0).
+// Third layer of the same chain. The census caught each one in turn: with the attribute on the inner
+// two, a real card's `rest`/`after_shape` lines read `station=src\shape.rs:1489` -- this function's
+// forwarding call. "Every layer" is not a figure of speech, and only the output says when one is
+// missing (2026-12-05).
+#[track_caller]
 pub fn apply_body_shape(
     game_root: &Path,
     skel: &mut Skeleton,
@@ -1489,6 +1494,11 @@ pub fn apply_body_shape(
     apply_body_shape_keys(skel, &keys, shape_body, correct, sex, type_bone, nip_stand_rate)
 }
 
+// Every layer of the chain carries it, or the label stops at the innermost wrapper: with the attribute
+// only on `apply_body_shape_keys_masked`, the `rest` and `after_shape` lines of a real card read
+// `station=src\shape.rs:1501` -- this function's own call, which is not a station at all (measured
+// 2026-12-05, by the census this label was added for).
+#[track_caller]
 pub fn apply_body_shape_keys(
     skel: &mut Skeleton,
     keys: &HashMap<String, Vec<Keyframe>>,
@@ -1499,6 +1509,96 @@ pub fn apply_body_shape_keys(
     nip_stand_rate: f32,
 ) -> [f32; 3] {
     apply_body_shape_keys_masked(skel,keys,shape_body,correct,sex,type_bone,nip_stand_rate,[[true;9];2])
+}
+
+/// **Which call site produced the dump line above.** A thread-local rather than a return value, because
+/// the thing that needs it (`dump_arm_chain`) is called from inside the two functions whose *callers* are
+/// the stations, and `#[track_caller]` only ever reports one hop -- so every layer of the chain carries
+/// the attribute and the location propagates to the outermost one.
+///
+/// Why at all: `apply_abm` has **18 call sites** in this tree (3 in `extract.rs`, 2 in `mmdd.rs`, 12 in
+/// `session.rs`, 1 in `portable_outfits.rs`; `apply_body_shape_keys_masked` has 6 more), and a dump of
+/// `stage=after_abm` that does not say which one wrote it cannot answer the question it was added for:
+/// 2026-12-04 the same stage printed `cf_j_forearm01_L` scale `0.920000,1,1` on 55 lines and
+/// `1.000000,1,1` on 9381, which says there is more than one path and says nothing about which.
+/// "How many paths write this quantity" is the first question; "which bones does one candidate
+/// overwrite" is a later one.
+///
+/// A hand-written station name is the `srgb=` field all over again -- a label the caller passes, which is
+/// never the data. `Location::caller()` cannot drift from the code.
+/// The location is stored as the `&'static Location` it already is -- a pointer, `Copy` -- and formatted
+/// only when a line is printed. The first version formatted a `String` on every call, and these sit on
+/// the card-open path (`apply_abm` runs per rebuild, and an open may not pay for a log nobody asked for).
+#[track_caller]
+fn note_station() { note_station_at(std::panic::Location::caller()) }
+fn note_station_at(at: &'static std::panic::Location<'static>) { STATION.with(|s| s.set(Some(at))); }
+pub(crate) fn last_station() -> String {
+    STATION.with(std::cell::Cell::get).map_or_else(|| "-".to_owned(), |l| format!("{}:{}", l.file(), l.line()))
+}
+/// For a caller that is itself `#[track_caller]` and wants to record its own station early (before an
+/// early return). Same propagation: the location is that caller's call site, not this line.
+#[track_caller]
+pub(crate) fn note_station_here() { note_station_at(std::panic::Location::caller()) }
+thread_local! {
+    static STATION: std::cell::Cell<Option<&'static std::panic::Location<'static>>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+mod station_tests {
+    /// **Two stations, two different `file:line` -- the whole point of the label.**
+    ///
+    /// A station label that is the same string whatever wrote it is worse than none: it makes every
+    /// line look attributed. So the gate is not "a label appears", it is "writing from two different
+    /// places gives two different labels, and each is its own line". The line numbers are read back
+    /// from `line!()` at the call sites rather than written down, so the test cannot rot into
+    /// asserting a stale number.
+    #[test]
+    fn two_stations_write_two_different_labels() {
+        let mut skel = crate::pose::Skeleton { names: Vec::new(), worlds: Vec::new(), rest: Vec::new(),
+            smr_count: 0, tfs: Default::default(), bone_ids: Vec::new(), source_mesh: 0 };
+        let abm: Vec<crate::abmx::AbmBone> = Vec::new();
+        let base = std::collections::HashMap::new();
+
+        let first_line = line!() + 1;
+        crate::pose::apply_abm(&mut skel, &abm, 0, &base);
+        let first = super::last_station();
+
+        let second_line = line!() + 1;
+        crate::pose::apply_abm(&mut skel, &abm, 0, &base);
+        let second = super::last_station();
+
+        assert_ne!(first, second, "two call sites must not share one label");
+        for (got, want) in [(&first, first_line), (&second, second_line)] {
+            let (file, line) = got.rsplit_once(':').expect("the label is file:line");
+            assert!(file.ends_with("shape.rs"), "the label must name this file, got {got}");
+            assert_eq!(line.parse::<u32>().ok(), Some(want),
+                "the label must be the call site's own line, got {got}");
+        }
+
+        // And the attribute really is what carries it: without `#[track_caller]` on `apply_abm` both
+        // labels would be `pose.rs`'s line inside it -- which is why the file is asserted too. The
+        // reverse arm was run (attribute removed): both labels became `pose.rs:...` and this FAILED
+        // with "two call sites must not share one label".
+    }
+
+    /// **And through a wrapper, which is the half that was actually missing.**
+    ///
+    /// `apply_body_shape_keys` forwards to `apply_body_shape_keys_masked`; with the attribute on the
+    /// inner one only, every `rest`/`after_shape` line of a real card named `shape.rs:1501` -- the
+    /// forwarding call, which is not a station. One hop is all `#[track_caller]` ever gives, so a
+    /// chain needs it at every layer, and nothing says so except a test that goes through the chain.
+    #[test]
+    fn a_label_survives_a_forwarding_layer() {
+        let mut skel = crate::pose::Skeleton { names: Vec::new(), worlds: Vec::new(), rest: Vec::new(),
+            smr_count: 0, tfs: Default::default(), bone_ids: Vec::new(), source_mesh: 0 };
+        let keys = std::collections::HashMap::new();
+        let here = line!() + 1;
+        super::apply_body_shape_keys(&mut skel, &keys, &[], &[], 1, 0, 0.0);
+        let label = super::last_station();
+        let (file, line) = label.rsplit_once(':').expect("the label is file:line");
+        assert!(file.ends_with("shape.rs") && line.parse::<u32>().ok() == Some(here),
+            "the label must be this call, not the forwarding call inside shape.rs: {label}");
+    }
 }
 
 /// The arm chain's **bone offsets**, for the three-way split on "our arms are ~5.5% short armpit-to-wrist"
@@ -1514,8 +1614,11 @@ pub fn apply_body_shape_keys(
 /// themselves). Without that this would repeat the mistake it exists to fix: `OK_SHAPE_DIAGNOSTICS`
 /// (`:1598` below) prints after `apply_dst` and `rebuild_worlds`, so it is the **final** stage, and reading
 /// it as "our rest skeleton" cannot tell "the rest is already short" from "shape shortened it".
+#[track_caller]
 pub(crate) fn dump_arm_chain(skel: &Skeleton, stage: &str) {
+    note_station();
     if std::env::var("OK_ARMLOG").is_err() { return; }
+    let station = last_station();
     // The last group is `apply_expression_bone_masked`'s **own** targets. Without them this dump cannot tell
     // "the expression bone changed nothing" from "it writes bones this chain does not cover": the first
     // thirteen names are written by shape, ABMX and the limb corrections, and comparing an
@@ -1539,7 +1642,7 @@ pub(crate) fn dump_arm_chain(skel: &Skeleton, stage: &str) {
         let Some(&(_, tf)) = by_name.get(name) else {
             // Said, not skipped silently: a name absent from this rig is a different fact from a name whose
             // offset is zero, and the two would print identically if absent lines were dropped.
-            crate::profile::line(format!("OKARM stage={stage} name={name} ABSENT"));
+            crate::profile::line(format!("OKARM stage={stage} station={station} name={name} ABSENT"));
             continue;
         };
         found += 1;
@@ -1556,15 +1659,18 @@ pub(crate) fn dump_arm_chain(skel: &Skeleton, stage: &str) {
         }
         let len = (tf.pos[0] * tf.pos[0] + tf.pos[1] * tf.pos[1] + tf.pos[2] * tf.pos[2]).sqrt();
         crate::profile::line(format!(
-            "OKARM stage={stage} name={name} local_pos={:.6},{:.6},{:.6} |local_pos|={len:.6} \
+            "OKARM stage={stage} station={station} name={name} local_pos={:.6},{:.6},{:.6} |local_pos|={len:.6} \
              local_scale={:.6},{:.6},{:.6} parent_acc_scale={:.6},{:.6},{:.6} parent_hops={hops}",
             tf.pos[0], tf.pos[1], tf.pos[2],
             tf.scale[0], tf.scale[1], tf.scale[2], acc[0], acc[1], acc[2]));
     }
     // The denominator, so "no OKARM line for that bone" cannot be read as "the chain is empty".
-    crate::profile::line(format!("OKARM stage={stage} found={found}/{}", CHAIN.len()));
+    crate::profile::line(format!("OKARM stage={stage} station={station} found={found}/{}", CHAIN.len()));
 }
 
+// `#[track_caller]` so the `rest` and `after_shape` dump lines name the station that called *this*,
+// not this function's own line (`note_station`).
+#[track_caller]
 pub(crate) fn apply_body_shape_keys_masked(
     skel:&mut Skeleton, keys:&HashMap<String,Vec<Keyframe>>,shape_body:&[f32],correct:&[CorrectInfo],
     sex:i32,type_bone:i32,nip_stand_rate:f32, enabled:[[bool;9];2],

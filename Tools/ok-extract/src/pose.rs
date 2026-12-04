@@ -886,12 +886,20 @@ fn capture_baseline_names<'a>(skel:&Skeleton,names:impl Iterator<Item=&'a str>)-
 ///   scale = baseline * mod.scale
 ///   rot   = baselineRot * Euler(mod.rot)
 ///   pos   = baselinePos * mod.length + mod.pos
+///
+/// `#[track_caller]` so the `stage=after_abm` dump line names which of this function's 18 call sites
+/// wrote it (`shape::note_station`); without it the line reports `pose.rs`'s own dump call and the
+/// question "how many paths write this quantity" cannot be asked of the log at all.
+#[track_caller]
 pub fn apply_abm(
     skel: &mut Skeleton,
     abm: &[crate::abmx::AbmBone],
     coord: usize,
     baseline: &std::collections::HashMap<i64, ([f32; 3], [f32; 4], [f32; 3])>,
 ) {
+    // Before the early return, so a station whose ABM is empty is still a station that ran -- "this
+    // path did nothing" and "this path never ran" print the same thing otherwise.
+    crate::shape::note_station_here();
     if abm.is_empty() || baseline.is_empty() {
         return;
     }
