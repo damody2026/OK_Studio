@@ -12614,3 +12614,47 @@ C037 實測：`okId` 前後一致（`6efd50c6…0075`），嚴格開卡 ok。
   - 对照：`_NormalMap` 自己若用自己的 sampler，会是 `TF_Default`→`sampler_filter=3`（各向性）、`TA_Wrap`。`_MainTex` 是 `TA_Clamp,TA_Clamp`（UE `TextureAddress`：0 Wrap、1 Clamp）、`sampler_filter=3`。
   - 「mip 用 point」对 body 目前没有影响：lod17 读到躯干整面 LOD 0。
   - **Unity 那一侧未量**：原作跑的是同一支程序，也是借 detail 的 sampler，差别在它的预设贴图是什么 sampler 状态。这要原作侧的读数，不推论。立案为一条独立的忠实性问题。
+
+## 2026-12-04　改预设：身体的 ME 法线不再多翻（协调者批准；F 組，f-yvonne，F 树）
+
+- 落点（按符号，F 树行号）：
+  - `extract.rs` 新增 `body_normal_flip_rows(from_material_editor)`（约 :12）：只有 bundle 法线翻，ME 覆盖不翻，即 `!overridden`，与 `head_body.rs`、`push.rs`、`accessories.rs` 一致。
+  - 新增 `convert_body_normal_map`（约 :17），身体的两个呼叫点（`start_normal_job` 与 join 的 fallback）都走它。
+  - `OK_ME_BODY_NORMAL_NOFLIP=0` 可以把旧的「也翻」叫回来做对照。这和 E 树那一臂同名（E 树 =1 是开启）；**合并时与 E 树的 `OK_ME_BODY_NORMAL_NOFLIP` 并成一个，留 E 的名字**。
+  - 没有改 `convert_runtime_normal_map_sampled` 的常数，没有碰 `clothes_texture.rs`。
+  - 开 ME 覆盖时 stderr 自报 `body normal me_override flip_rows=… bytes=…`。CLI 读回 c01：预设 `flip_rows=false`，=0 时 `flip_rows=true`。
+- 守门（断言不变量，不是像素）：`tests.rs` `body_material_editor_normal_keeps_rows_like_other_overrides`。
+  - 断言：`body_normal_flip_rows(o) == !o`；ME 覆盖输出的列顺序等于来源列顺序；bundle 输出是翻过的。
+  - 反面测试①：让 `body_normal_flip_rows` 恒为 true ⇒ FAIL（`overridden=true left: true`）。
+  - 反面测试②：让转换忽略 flip、一律翻 ⇒ FAIL（`ME override rows`）。
+  - 两次都已放回。
+- 全套 `cargo test --release --lib`：`test result: ok. 617 passed; 0 failed; 560 ignored`。
+- 12 张卡，预设（新）对 `=0`（旧），c01..c12 torso 同机位，各拍主图＋same：`Saved/Tests/BodyMeNormal12/{new,old}/`，没有丢图。
+  - 另外两趟各 3 个行程是贴图 dump：第一趟 `found=0`（目录不存在，被当成部件名），作废、丢弃，读回才发现；第二趟有效。
+
+| 卡 | body ME 法线 | 新／旧 `_NormalMap` FNV | 旧对新（body 区 400×500）mean／≥20 的像素 | 同组态噪声底 mean |
+|---|---|---|---|---|
+| c01 c02 c04 c05 c11 | 3,539,051 B | 5ed18b63／a5ec18da | 13.2～20.5／49k～74k | ≈0.07 |
+| c03 c10 | 12,779,916 B | 8d09f149／3e7610e4 | 1.04、2.08／990、6795 | ≈0.07 |
+| c09 c12 | 3,020,515 B | 315f7868／cf821cf1 | 1.86、0.25／2362、154 | ≈0.07 |
+| c06 | 492,396 B | e0248391／413e7413 | 0.22／0 | ≈0.07 |
+| c07 c08 | 没有 | 7d67395f 两边相同 | 0.000／0；0.096／9（c08 的 new 噪声底本身 0.097，max 29） | |
+
+- c07 两边完全相同，这是负控：没有 ME 覆盖的卡，不受影响。
+- **岛填充表**（UE 持有的 mip 0；c01 那张取自 `MaskDump1204`，alpha 与翻不翻无关）：
+
+| 贴图 | alpha=0 | 岛外的值（BGRA） |
+|---|---|---|
+| 3,539,051 B（c01 组） | 423,514／1,048,576（40.4 %） | 255,255,255,0：白，alpha 0 ⇒ x=−1、y=+1，强烈倾斜 |
+| 12,779,916 B（c03 组） | 0／1,048,576 | 186,186,255,128：平坦法线 |
+| 492,396 B（c06） | 1／1,048,576 | 186,187,255,127：平坦 |
+| 3,020,515 B（c09 组） | 0／1,048,576 | 187,187,255,128：平坦 |
+
+  - ⇒ 只有 c01 那组的岛外是垃圾值，所以只有它被翻进可见范围后出现硬线。其他三组的岛外是平坦法线，翻错时只有柔和的错法线。
+  - 岛填充是卡片资料的事，翻转修好之后就不相干，不算成我们缺的功能。
+- 与原作对照（`KKShotCoord12` 同机位 torso；`c01/c03/c09/c06.old_new_kk.crop.png`，原尺寸）：
+  - c01：新的没有两条线、也没有中间那条暗带，和原作一致（原作也没有）。暗斑仍在，而原作没有：这是另一个缺陷，未判。
+  - c03：原作有明显的腹肌起伏，我们新旧两版都很弱、彼此几乎一样。⇒ 这一组**判不出「往原作方向」**，腹肌太弱是另一条分歧（未判，可能是法线强度、`_NormalMapForMatCap` 权重或 matcap 那一族）。
+  - c09：新旧几乎一样，原作没有我们这边的粉色乳晕（另一条分歧，不属于法线方向）。
+  - c06：**判不了**。我们的取景和原作对不上（我们的画面里脸在上方、身体偏下），不是有效对照。
+- 结论：改预设修掉了 c01 组的两条线，并让 10 张 ME 法线卡都取到正向的法线；没有 ME 的卡完全不变。「往原作方向」只有 c01 组判得出。暗斑、c03 的腹肌、c09 的乳晕都是另外的分歧。

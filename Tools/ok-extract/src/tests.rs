@@ -2580,6 +2580,25 @@ fn material_editor_normal_blit_sets_red_and_preserves_gba() {
     assert_eq!(img.get_pixel(0, 1).0, [255, 90, 120, 140]);
 }
 
+/// Invariant (2026-12-04, F group): the body's MaterialEditor normal map keeps its rows like every other override
+/// (`flip_rows = !overridden`), and the body's own bundle map is still flipped. Before, the body flipped the override
+/// too and sampled it upside down (c01's two vertical lines). Compares stored rows, not pixels on screen.
+#[test]
+fn body_material_editor_normal_keeps_rows_like_other_overrides() {
+    if std::env::var_os("OK_ME_BODY_NORMAL_NOFLIP").is_some() { return; } // a comparison run set the switch
+    for overridden in [true, false] {
+        assert_eq!(crate::extract::body_normal_flip_rows(overridden), !overridden, "overridden={overridden}");
+    }
+    let mut source = image::RgbaImage::new(1, 2);
+    source.put_pixel(0, 0, image::Rgba([32, 90, 120, 140]));
+    source.put_pixel(0, 1, image::Rgba([80, 180, 200, 220]));
+    let png = encode_png(&source).unwrap();
+    let me = crate::teximg::load_from_memory(&crate::extract::convert_body_normal_map(png.clone(), true)).unwrap().into_rgba8();
+    assert_eq!((me.get_pixel(0, 0).0, me.get_pixel(0, 1).0), ([255, 90, 120, 140], [255, 180, 200, 220]), "ME override rows");
+    let own = crate::teximg::load_from_memory(&crate::extract::convert_body_normal_map(png, false)).unwrap().into_rgba8();
+    assert_eq!((own.get_pixel(0, 0).0, own.get_pixel(0, 1).0), ([255, 180, 200, 220], [255, 90, 120, 140]), "bundle map rows");
+}
+
 #[test]
 fn native_material_editor_normal_rt_encodes_linear_source_rgb() {
     let source=encode_png(&image::RgbaImage::from_pixel(1,1,

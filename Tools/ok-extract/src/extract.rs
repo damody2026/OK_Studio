@@ -2,6 +2,23 @@
 //! per-stage functions (Docs/OK_EXTRACT_REFACTOR_PLAN.md); the items it uses live in the crate root.
 use super::*;
 
+/// Whether the body's normal map rows are flipped before upload. Its own bundle map: yes (Graphics.Blit reverses
+/// our decoder's row direction). A card's MaterialEditor override: no, the same `flip_rows = !overridden` as every
+/// other MaterialEditor override path (head_body.rs, push.rs, accessories.rs). Until 2026-12-04 the body flipped the
+/// override too, so it sampled it upside down against the ME _MainTex: c01's two vertical lines were the map's
+/// alpha-0 gaps between islands (ERROR_LOG 2026-12-04, F group). `OK_ME_BODY_NORMAL_NOFLIP=0` brings the old flip
+/// back for comparisons (the E tree's arm of the same name, where =1 was the opt-in).
+pub(crate) fn body_normal_flip_rows(from_material_editor: bool) -> bool {
+    !from_material_editor || std::env::var("OK_ME_BODY_NORMAL_NOFLIP").is_ok_and(|v| v == "0")
+}
+
+/// The body's normal map in the runtime encoding (MaterialEditor's normal_convert), rows per `body_normal_flip_rows`.
+pub(crate) fn convert_body_normal_map(png: Vec<u8>, from_material_editor: bool) -> Vec<u8> {
+    let flip = body_normal_flip_rows(from_material_editor);
+    if from_material_editor { eprintln!("ok-extract: body normal me_override flip_rows={flip} bytes={}", png.len()); }
+    crate::clothes_texture::convert_runtime_normal_map_rows(png, false, flip)
+}
+
 /// Runtime APNG editing already owns the exact current card metadata. Reuse
 /// the same extraction pipeline without saving a temporary source PNG or
 /// resolving a stale filename/SQL card cache. The path is report provenance
@@ -650,20 +667,8 @@ pub(crate) fn extract_session_from_info(
         // (`body normal convert` was 232 ms at 8 threads against 9 ms at 1: the conversion is simply longer than the
         // masks stage it was hiding behind, and the masks stage shrinks with more threads while it does not).
         // `OK_LATE_BODY_NORMAL=1` starts it at the old place instead, so one binary can run both arms.
-        // OK_ME_BODY_NORMAL_NOFLIP=1 (switch arm, 2026-12-04, F group; the same name and behaviour as the E tree's arm, so
-        // a merge keeps one switch): the card's MaterialEditor normal map keeps its
-        // rows, as every other MaterialEditor override does (`flip_rows = !overridden`: head_body.rs, push.rs,
-        // accessories.rs). By default it is flipped like the body's own bundle map, and then its rows run opposite to
-        // the ME _MainTex's: the body samples it upside down (c01: the two vertical lines are the map's alpha-0 gaps
-        // between islands, ERROR_LOG 2026-12-04 diagnostic arm).
-        let body_me_normal_noflip = std::env::var("OK_ME_BODY_NORMAL_NOFLIP").is_ok_and(|v| v == "1");
-        let convert_body_normal = move |png: Vec<u8>, from_me: bool| {
-            if from_me && body_me_normal_noflip {
-                eprintln!("ok-extract: body normal me_override+noflip: rows(false,false) bytes={}", png.len());
-                crate::clothes_texture::convert_runtime_normal_map_rows(png, false, false)
-            }
-            else { convert_runtime_normal_map(png) }
-        };
+        // The card's MaterialEditor normal map keeps its rows, the body's own map is flipped (`body_normal_flip_rows`).
+        let convert_body_normal = convert_body_normal_map;
         let start_normal_job = |mesh: &ExtractedMesh| {
             let me = parsed_card.as_ref()
                 .and_then(|card| me_texture(Some(&card.me_tex), outfit, "body", None, mesh, "normalmap").map(|png| png.to_vec()));
