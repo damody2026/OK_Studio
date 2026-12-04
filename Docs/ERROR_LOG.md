@@ -11934,3 +11934,27 @@ PowerShell 的 `-Path` 會把它當**通配符**解析，匹配不到就**不報
 而且這是「**一個會安靜少做事的工具，長得跟『做完了』一模一樣**」的又一例（同日 `OKMODS unanswered` 的
 20 行行程級上限、`io.popen` 引號錯使 `image_diff` 全部失敗而解析退回 0）：數量對不對要自己數一次並和來源
 比，不能因為後續每一步都跑得過就當成輸入是全的。
+### 2026-12-04（e-cardload）一個按名字猜出來的掃描範圍，在 0 筆的時候長得跟「完整掃過」一樣
+
+查 `eyelineUpId` 那一格要知道 `Shader Forge/toon_eyew_lod0` 對一個 null 的 `_MainTex` 宣告換上哪張預設圖
+（`white` ⇒ 原作會畫出一塊實心眼線色；`black` ⇒ 原作是眼線整條不見，兩種結論的修法相反）。我用
+`--oklib shader-prop` 掃了 `chara/oo_base`、`mm_base`、`mt_eye*`、`mt_face*`、`custom`、`list`、`sprite`、
+`communication`，**0 筆**，於是回報「這支著色器的宣告我還沒找到」，並改拿我們自己移植的綁定表
+（`ForgeEyeWhiteLodBindings.inl`）當依據，還在報告裡用「bundle 掃不到」去解釋為什麼只剩那條較弱的證據。
+
+協調者先一步提醒：「掃不到不等於沒有宣告」。把範圍換成**整個 `chara` 樹（608 個 bundle）**之後，
+`toon_eyew_lod0` 有 6 筆、落在 3 個 bundle，`deftex` 全部是 `white`：
+
+    chara/bo_head_00.unity3d
+    chara/bo_head_50.unity3d
+    chara/54/chara_data_00.unity3d
+
+**`bo_head*` 從來沒進我的範圍，而眼線材質掛在頭上**——那是最該先掃的一個。原作 bundle 裡那四條宣告
+（`_Color` 0.5,0.5,0.5,1／`_MainTex` deftex=white／`_shadowcolor`／`_Cutoff` Range def 0.5 範圍 0..1）
+和我們移植的表**逐項相同**，所以那張表沒有走偏，但「只能靠移植的表」這個理由本身是假的。
+
+**規則**：一個**按名字猜出來的掃描範圍**，和一個完整的掃描，在輸出 0 筆的時候長得一模一樣。所以
+（一）報 0 筆一律寫成「我掃過的範圍是 X，這個範圍裡 0 筆」，不寫成「沒有宣告」；（二）先用最寬的範圍跑
+一次再收窄，不要用對命名的直覺去挑子目錄——猜錯的那一次不會有任何徵兆；（三）**不要拿「掃不到」去解釋
+為什麼改用較弱的證據層級**：那等於把自己的範圍漏洞升格成事實。這是同一族的第四個變體（同日：
+`-Include` 把 `*.inl` 列白、`OKMODS unanswered` 的行程級 20 行上限、`Copy-Item -Path` 的 `[` 通配符）。
