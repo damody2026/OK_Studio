@@ -68,7 +68,9 @@ static bool OKStreetDormAnchorAllowed(const FOKStreetPlace& P,const FOKStreetMod
 struct FOKStreetDormGiven{int32 Actor=0;FString Anchor,Mine,Room;};
 static TArray<FOKStreetDormGiven>* GOKStreetDormRecord=nullptr;
 // Her room in the dorm, or empty (not a heroine, no rooms in the data, or every room held by a heroine of this cast).
-static FString OKStreetDormRoomOf(FOKStreetSceneState& S,const FOKStreetPlace& Dorm,int32 I){
+// Overflow: with no room, which of the beds outside the rooms is hers (ok-rules dorm.rs overflow_rank, by stable id).
+static FString OKStreetDormRoomOf(FOKStreetSceneState& S,const FOKStreetPlace& Dorm,int32 I,int32* Overflow=nullptr){
+ if(Overflow)*Overflow=0;
  if(I<=0||!S.Manifest.Characters.IsValidIndex(I))return FString();
  const FString Id=OKStreetStableId(S.Manifest.Characters[I]);
  TArray<FString> Rooms;for(const auto& A:Dorm.Anchors)if(A.Name.StartsWith(TEXT("bed"))&&!A.Room.IsEmpty()&&OKStreetGirlsDormRoom(Dorm,A.Position))Rooms.AddUnique(A.Room);
@@ -85,6 +87,7 @@ static FString OKStreetDormRoomOf(FOKStreetSceneState& S,const FOKStreetPlace& D
  const TSharedPtr<FJsonObject>* Back=nullptr;
  if(Answer->TryGetObjectField(TEXT("assigned"),Back)){S.Store.DormRooms.Reset();for(const auto& Pair:(*Back)->Values){FString V;if(Pair.Value.IsValid()&&Pair.Value->TryGetString(V)&&!V.IsEmpty())S.Store.DormRooms.Add(FString(*Pair.Key),V);}}
  FString Room,Reclaimed;Answer->TryGetStringField(TEXT("room"),Room);Answer->TryGetStringField(TEXT("reclaimed"),Reclaimed);
+ {double Rank=0;if(Overflow&&Answer->TryGetNumberField(TEXT("overflow"),Rank))*Overflow=FMath::Max(0,int32(Rank));}
  Told.Add(I,Room);
  UE_LOG(LogTemp,Display,TEXT("Street dorm room: actor=%d id=%s room=%s (%s) rooms=%d held=%d"),I,*Id,Room.IsEmpty()?TEXT("-"):*Room,
   Room.IsEmpty()?TEXT("none: every room held by this cast"):Reclaimed.IsEmpty()?TEXT("assigned"):*(TEXT("reclaimed from ")+Reclaimed),Rooms.Num(),S.Store.DormRooms.Num());
@@ -115,7 +118,7 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
  auto ByWater=[&](const FVector& At){return AwayFromWater&&OKStreetWaterDistance(Water,At)<OKStreetWaterClearCm;};
  // The girls' dorm: her own room (OKStreetDormRoomOf, 攻略 R2 #48). Guard 3: every in-room anchor she is given is in it.
  const bool OwnRoom=OKStreetIsGirlsDorm(*P)&&CVarOKStreetDormOwnRoom.GetValueOnGameThread()!=0;
- const FString Mine=OKStreetIsGirlsDorm(*P)?OKStreetDormRoomOf(*State,*P,I):FString();
+ int32 Overflow=0;const FString Mine=OKStreetIsGirlsDorm(*P)?OKStreetDormRoomOf(*State,*P,I,&Overflow):FString();
  auto InGirlsRoom=[&](const FOKStreetModelAnchor& A){return OKStreetInGirlsRoom(*P,A);};
  auto Others=[&](const FOKStreetModelAnchor& A){return !OKStreetDormAnchorAllowed(*P,A,Mine);};
  auto Given=[&](const FOKStreetModelAnchor& A){
@@ -129,12 +132,10 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
  if(Kind==TEXT("sleep")&&OwnRoom){
   TArray<const FOKStreetModelAnchor*> Beds;for(const auto& A:P->Anchors)if(A.Name.StartsWith(TEXT("bed"))&&(Mine.IsEmpty()?!OKStreetGirlsDormRoom(*P,A.Position):InGirlsRoom(A)&&A.Room==Mine))Beds.Add(&A);
   Beds.Sort([](const FOKStreetModelAnchor& X,const FOKStreetModelAnchor& Y){return X.Name<Y.Name;});
-  // No room: the heroines of this cast without one take those beds one each in the order of their stable ids (K: how
-  // many of them sort before her), not the roster's (another roster would have moved her, #49); more of them than beds,
-  // the rest sleep in the lounge (below), not two in one bed.
-  int32 K=0;if(Mine.IsEmpty()){const FString Her=OKStreetStableId(State->Manifest.Characters[I]);
-   for(int32 J=1;J<State->Manifest.Characters.Num();++J){if(J==I)continue;const FString Id=OKStreetStableId(State->Manifest.Characters[J]);
-    if(!State->Store.DormRooms.Contains(Id)&&Id<Her)++K;}}
+  // No room: the heroines of this cast without one take those beds one each in the order of their stable ids (the
+  // rules' overflow rank, dorm.rs overflow_rank, cargo-tested on a reordered cast of 20), not the roster's (another
+  // roster would have moved her, #49); more of them than beds, the rest sleep in the lounge (below), not two in one bed.
+  const int32 K=Mine.IsEmpty()?Overflow:0;
   if(Beds.IsValidIndex(K)){const auto* Bed=Beds[K];Yaw=Bed->Yaw;Given(*Bed);
    static TMap<int32,FString> Told;if(Told.FindRef(I)!=Bed->Name){Told.Add(I,Bed->Name);
     UE_LOG(LogTemp,Display,TEXT("Street sleep: actor %d sleeps in %s %s (floor %d, girls' room %d, her room %s)"),I,P->Id,*Bed->Name,OKStreetPlaceFloor(*P,Bed->Position),int32(OKStreetGirlsDormRoom(*P,Bed->Position)),Mine.IsEmpty()?TEXT("-"):*Mine);}
