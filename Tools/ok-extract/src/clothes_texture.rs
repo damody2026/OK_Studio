@@ -696,13 +696,35 @@ pub(crate) fn normal_map_stored_png_from(png: Vec<u8>, source_srgb: bool, flip_r
         me_normal_srgb());
     if crate::texture_bake::skip_transforms_for_measurement() { return png; }   // OK_NOTRANSFORM: wrong output, an upper bound
     static SLOW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    // 2026-12-04: a matcap normal landing stores **raw** bytes, like the body `_NormalMap` landing, instead of
+    // gamma-encoding them and flagging the slot sRGB. Faithfulness, not internal tidiness: MaterialEditor's
+    // texture cache is keyed by CRC64 of the bytes (+format+mipmaps) with a single loader
+    // (`TextureContainerManager.cs:25-29/:40/:137`), so identical payload bytes give both properties
+    // *literally the same* `Texture` instance — and Unity's sampling settings live on the texture, not on the
+    // property. The original therefore cannot treat the two landings differently, which makes "the two landings
+    // agree" a condition on us, not a preference. Which side is right was measured on 2026-11-29
+    // (`16c6fbca2`, de-gamma removed as a bug: C039 77.9→107.8, C040 91.0→121.0, C037 137.0→152.6,
+    // C041 122.3→140.0; 68 changed / 33 unchanged, 24 bit-identical) ⇒ the shader is to receive `raw`.
+    //
+    // The one reading that points the other way is B line's dump of the original RT's `rt_sRGB=True`. It is not
+    // taken as decisive: that is a field on the RenderTexture, which is not the same claim as "the KKUTS
+    // sampler de-gammas it on read" — the same "what the asset says is not what runs" step — and 11-29's
+    // picture readings are in substance the refutation of it. Recorded rather than omitted, because leaving it
+    // out would make this look like a free choice between two sides.
+    let store_srgb = !is_matcap_normal_slot(slot);
     if *SLOW.get_or_init(|| std::env::var_os("OK_SLOW_NORMAL_SRGB").is_some()) {
         // The two-round-trip spelling the call sites used until 2026-11-27, for comparing the two outputs.
         let converted = convert_runtime_normal_map_rows(png, source_srgb, flip_rows);
+        if !store_srgb { return converted; }
         return crate::face_texture::linear_texture_to_srgb_png(&converted).unwrap_or(converted);
     }
+    // `store_srgb` joins the key: these outputs are memoised **into the OK card** and replayed from it
+    // (`png_transform_cache.rs:31-37`, `memosnap::TEX`). Without it an already-converted card would replay its
+    // old gamma-encoded bytes and this change would read as a no-op on every existing card — the same shape as
+    // a stale `ok-extract.exe` making a switch look inert.
     png_transform_cache::transform("runtime_normal_srgb_v2", &png,
-        &[source_srgb as u8, flip_rows as u8, normal_x_from_red() as u8, normal_raw() as u8], || {
+        &[source_srgb as u8, flip_rows as u8, normal_x_from_red() as u8, normal_raw() as u8,
+          store_srgb as u8], || {
         let t_decode = crate::profile::spot("normal+srgb: decode");
         let img = crate::teximg::load_from_memory(&png).ok()?;
         drop(t_decode);
@@ -714,7 +736,10 @@ pub(crate) fn normal_map_stored_png_from(png: Vec<u8>, source_srgb: bool, flip_r
             if x_from_red { pixel[3] = if source_srgb { srgb_to_linear_u8(pixel[0]) } else { pixel[0] }; }
             pixel[0] = 255;
             if source_srgb { for c in 1..3 { pixel[c] = srgb_to_linear_u8(pixel[c]); } }
-            for c in 0..3 { pixel[c] = linear_to_srgb_u8(pixel[c]); }
+            // Paired with the slot's `srgb` flag in `mark_native_runtime_normal_texture`: dropping this encode
+            // while leaving the flag at 1 would have UE de-gamma data that was never gamma-encoded — worse than
+            // before. The two always move together.
+            if store_srgb { for c in 0..3 { pixel[c] = linear_to_srgb_u8(pixel[c]); } }
         }
         drop(t_rows);
         let _t_encode = crate::profile::spot("normal+srgb: encode");
@@ -760,7 +785,20 @@ pub(crate) fn convert_runtime_normal_map_rows_effective(png: Vec<u8>,source_srgb
 pub(crate) fn mark_native_runtime_normal_texture(mesh:&mut ExtractedMesh,property:&str) {
     let wrap=mesh.runtime_textures.get(property).map(|s|s[1])
         .or_else(||mesh.mat.as_ref().and_then(|m|m.tex_wraps.get(property).copied())).unwrap_or(0);
-    let v = [1,wrap,wrap,1,1];
+    // The matcap normal family stores raw bytes (`normal_map_stored_png_from`'s `store_srgb`), so its slot must
+    // say `srgb=0`, and `mip_policy=0` so UE averages mips in the same space the body landing does.
+    //
+    // Why an explicit 0 rather than simply writing no record, which is how the body `_NormalMap` ends up linear:
+    // the two landings reach UE through different call sites with different pre-query defaults. The body arrives
+    // at `KKRuntimeMaterial.cpp:306` with `Linear=true`, so a missing record leaves it linear; the matcap arrives
+    // through `:302`'s generic `shader_textures` loop with `Linear=false`, so a missing record would leave it
+    // **sRGB** and UE would de-gamma bytes that are no longer gamma-encoded — worse than before the change. The
+    // pairing is therefore three things, not two: the stored bytes, this flag, and which call-site default applies.
+    //
+    // Scope: the same-`Texture`-instance evidence (MaterialEditor's CRC64-keyed cache) was measured for
+    // `_NormalMapForMatCap` on c01. `_NormalMapa` follows by family membership, the same way `normal_source_srgb`
+    // already treats the two together — not by its own measurement.
+    let v = if is_matcap_normal_slot(property) { [1,wrap,wrap,0,0] } else { [1,wrap,wrap,1,1] };
     note_texture_setting_write("mark_native_runtime_normal_texture", property, &v);
     mesh.runtime_textures.insert(property.into(),v);
 }
@@ -1485,10 +1523,17 @@ mod normal_entry_tests {
         assert!(!super::is_matcap_normal_slot("_NormalMap") && !super::is_matcap_normal_slot("_NormalMapDetail"),
             "the body and detail normals are not the matcap slot");
         // And at the picture level, with the switch off in this process, asking for the arm changes no bytes.
+        //
+        // The comparand is the **same slot** with `me_override` false, not `normal_map_stored_png`'s slotless
+        // output. That used to be the same thing, and stopped being so on 2026-12-04 when the matcap family began
+        // storing raw bytes instead of gamma-encoded ones (revision 52). Comparing across slots would make this
+        // assertion fail for a change of *representation*, which is not what it is about — its claim is that
+        // asking for the arm (`me_override` true) changes nothing while the switch is unset, and that claim still
+        // has teeth: with `OK_ME_NORMAL_SRGB=matcap` the two sides' effective `source_srgb` differ and this fails.
         for (name, png) in sources() {
-            let default = super::normal_map_stored_png(png.clone(), true, true);
             for slot in ["_NormalMapForMatCap", "_NormalMap"] {
-                assert_eq!(super::normal_map_stored_png_from(png.clone(), true, true, true, slot), default,
+                let no_arm = super::normal_map_stored_png_from(png.clone(), true, true, false, slot);
+                assert_eq!(super::normal_map_stored_png_from(png.clone(), true, true, true, slot), no_arm,
                     "{name} {slot}: the arm must be off until OK_ME_NORMAL_SRGB is set");
             }
             // The body's `_NormalMap` landing: the same, for the path that converts rows only.

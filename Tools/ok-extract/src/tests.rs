@@ -2580,6 +2580,85 @@ fn material_editor_normal_blit_sets_red_and_preserves_gba() {
     assert_eq!(img.get_pixel(0, 1).0, [255, 90, 120, 140]);
 }
 
+/// The body's two normal landings must hand UE the same thing. That is a faithfulness condition, not internal
+/// tidiness: MaterialEditor's texture cache is keyed by CRC64 of the bytes (+format+mipmaps) with a single loader
+/// (`TextureContainerManager.cs:25-29/:40/:137`), so identical payload bytes make both properties share *one*
+/// `Texture` instance — and Unity's sampling settings live on the texture, not the property. The original therefore
+/// cannot treat `_NormalMap` and `_NormalMapForMatCap` differently, so any difference between them is ours.
+///
+/// Both halves of the pair are asserted, because moving one alone is worse than moving neither: the stored bytes
+/// AND the slot's `srgb` / `mip_policy`. The body half of the flag comparison is a UE-side default this test cannot
+/// see (`KKRuntimeMaterial.cpp:306` passes the body landing `Linear=true`, and `EncodedMips` defaults false), so it
+/// is named here rather than asserted — a UE-side check is where that half would belong.
+#[test]
+fn matcap_normal_landing_stores_what_the_body_landing_stores() {
+    use super::*;
+    // High-variance neighbours on purpose: the gamma round trip and raw differ most where the values differ most,
+    // so this input can tell the two representations apart. The `assert_ne!` below is what proves that, and so
+    // keeps the `assert_eq!` from passing vacuously.
+    let mut source = image::RgbaImage::new(2, 2);
+    source.put_pixel(0, 0, image::Rgba([255, 10, 240, 255]));
+    source.put_pixel(1, 0, image::Rgba([255, 128, 128, 255]));
+    source.put_pixel(0, 1, image::Rgba([255, 200, 30, 255]));
+    source.put_pixel(1, 1, image::Rgba([255, 60, 190, 255]));
+    let png = encode_png(&source).unwrap();
+
+    let matcap = crate::clothes_texture::normal_map_stored_png_from(
+        png.clone(), false, false, false, "_NormalMapForMatCap");
+    let body = crate::clothes_texture::convert_runtime_normal_map_rows_uncached(png.clone(), false, false);
+    assert_eq!(matcap, body, "matcap landing must store the body landing's bytes");
+
+    // This is the pre-change matcap output, byte for byte: a non-matcap slot still takes the gamma-encoding arm,
+    // so the same function in the same run produces what this landing used to store. The assertion therefore does
+    // not merely show the input is discriminating — it shows the check above FAILS on the old behaviour, which is
+    // the part an argument could not establish.
+    let gamma_encoded = crate::clothes_texture::normal_map_stored_png_from(
+        png, false, false, false, "_NormalMap");
+    assert_ne!(matcap, gamma_encoded,
+        "this input cannot distinguish raw from gamma-encoded, so the equality above proves nothing");
+
+    let flags = |slot: &str| {
+        let mut mesh = ExtractedMesh { mat: Some(crate::unity::MeshMaterial::default()), ..Default::default() };
+        crate::clothes_texture::mark_native_runtime_normal_texture(&mut mesh, slot);
+        let v = mesh.runtime_textures[slot];
+        (v[3], v[4])
+    };
+    assert_eq!(flags("_NormalMapForMatCap"), (0, 0),
+        "raw bytes need srgb=0; mip_policy=0 so UE averages mips in the body landing's space");
+    assert_eq!(flags("_NormalMapa"), (0, 0), "the matcap normal family moves together");
+}
+
+/// What is still different between the two landings, pinned as an assertion rather than remembered.
+///
+/// As of revision 52 the gamma half is gone, but on a real card the two landings are not yet equal: the body's
+/// stored bytes are the matcap's with the rows flipped (measured on c01, `f7b9f3e35e21b933` vs
+/// `fa17bf46d3b26afb`, which are the coordinator's "common base + flip" and "common base"). Whether it is the
+/// matcap that lacks a flip or the body that has one too many is **not settled** — the original cannot tell us by
+/// construction, because MaterialEditor hands both properties the same `Texture` instance, so one of our two sides
+/// is wrong and deciding which needs a comparison against the original.
+///
+/// Until then this asserts the shape of what remains: exactly one row flip, no third difference. A third kind of
+/// divergence appearing later turns this red, which is the part that cannot be left to memory. When the flip
+/// question is answered this tightens to plain equality.
+#[test]
+fn the_two_normal_landings_differ_by_exactly_one_row_flip() {
+    use super::*;
+    let mut source = image::RgbaImage::new(2, 3);
+    for (i, p) in [[255, 10, 240, 255], [255, 128, 128, 255], [255, 200, 30, 255],
+                   [255, 60, 190, 255], [255, 33, 211, 255], [255, 170, 90, 255]].into_iter().enumerate() {
+        source.put_pixel(i as u32 % 2, i as u32 / 2, image::Rgba(p));
+    }
+    let png = encode_png(&source).unwrap();
+    let matcap = crate::clothes_texture::normal_map_stored_png_from(
+        png.clone(), false, false, false, "_NormalMapForMatCap");
+    let body = crate::clothes_texture::convert_runtime_normal_map_rows_uncached(png, false, true);
+    let rows = |bytes: &[u8]| crate::teximg::load_from_memory(bytes).unwrap().into_rgba8();
+    let mut flipped = rows(&matcap);
+    image::imageops::flip_vertical_in_place(&mut flipped);
+    assert_eq!(flipped.into_raw(), rows(&body).into_raw(),
+        "the landings must differ by one row flip and nothing else");
+}
+
 #[test]
 fn native_material_editor_normal_rt_encodes_linear_source_rgb() {
     let source=encode_png(&image::RgbaImage::from_pixel(1,1,

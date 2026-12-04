@@ -1616,7 +1616,14 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// 49: a KKUTS clothes part hands its `_ColorMask` to the renderer (SessionPart::from_mesh shader_textures).
 /// 50: a top sub part id the lists lack falls back to the part's default id, then 0 (select_card_top_subparts).
 /// 51: a material whose shader Material Editor swapped takes the new shader's state (shader_states::complete_swapped).
-const SESSION_CACHE_REVISION: u32 = 51;
+/// 52: a matcap normal landing stores raw bytes with `srgb=0, mip_policy=0`, like the body `_NormalMap` landing,
+/// instead of gamma-encoding them and flagging the slot sRGB (clothes_texture::normal_map_stored_png_from and
+/// mark_native_runtime_normal_texture). MaterialEditor hands both properties the same `Texture` instance (its cache
+/// is CRC64-of-bytes keyed), and Unity's sampling settings live on the texture, so the original cannot treat the two
+/// landings differently; 11-29's reading (item 46) fixes which side is right. Measured **not** to be the mottle's
+/// cause (B line poisoned ForMatCap mip >=1 with three positive controls; the mottled region stayed inside the noise
+/// floor), so this closes a read divergence, not a visible symptom.
+const SESSION_CACHE_REVISION: u32 = 52;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {
