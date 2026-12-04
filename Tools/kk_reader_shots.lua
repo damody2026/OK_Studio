@@ -23,7 +23,8 @@ local function main()
   p:opt("--cards", { help = "folder of c01.png.. (required unless --card-list)" })
   p:opt("--card-list", { help = "TSV of <tag>\\t<absolute card path>: cards without a KK probe run (e.g. the KKS k02..k12)" })
   p:opt("--auto-views", { help = "name=ortho_width[,name=ortho_width]: front views at the reader's own focus, no --ref needed" })
-  p:opt("--exec", { help = "a console command run after each open (after the blink freeze); its answer is printed, e.g. 'ok.Mat show Part _Is_NormalMapForMatCap'" })
+  p:opt("--exec", { help = "console command(s) run after each open (after the blink freeze), ';;'-separated; each whole answer goes to <tag>.execN.txt" })
+  p:opt("--variants", { help = "'label=command;;label=command': after each view's shot, run each command (they stack) and shoot <view>.<label>.png" })
   p:opt("--game", { required = true })
   p:opt("--out", { required = true })
   p:opt("--views", { default = "full,head,torso,back" })
@@ -257,15 +258,23 @@ local function main()
           ok.time.sleep(0.5)
         end
         if a.exec then
-          local ex, exgood = call("ui_exec", { command = a.exec })
-          -- Whole answer to a file, never cut: printing it cut at 8000 chars dropped the end of every `ok.Mat show`
-          -- answer (2026-12-04, all six at 8048 chars, no closing "ok N material slot(s)"), and the body could be in
-          -- the part that was cut. The printed line says whether the command's own last line came back.
-          local exfile = path.join(out, tag .. ".exec.txt")
-          path.write_text(exfile, (ex:gsub("\\r\\n", "\n")))
-          local last = ex:match("(ok %d+ [%w%s()]+)") or ex:match("(failed[^\\\"]*)")
-          print(("%s\texec %s -> %s%d chars, end: %s -> %s"):format(tag, a.exec, exgood and "" or "FAILED ", #ex,
-            last or "NO closing line (cut or failed)", exfile))
+          -- Several commands separated by ";;", each answer to its own file.
+          local n = 0
+          for cmd in (a.exec .. ";;"):gmatch("(.-);;") do
+            cmd = cmd:match("^%s*(.-)%s*$")
+            if cmd ~= "" then
+              n = n + 1
+              local ex, exgood = call("ui_exec", { command = cmd })
+              -- Whole answer to a file, never cut: printing it cut at 8000 chars dropped the end of every `ok.Mat show`
+              -- answer (2026-12-04, all six at 8048 chars, no closing "ok N material slot(s)"), and the body could be in
+              -- the part that was cut. The printed line says whether the command's own last line came back.
+              local exfile = path.join(out, ("%s.exec%d.txt"):format(tag, n))
+              path.write_text(exfile, cmd .. "\n" .. (ex:gsub("\\r\\n", "\n")))
+              local last = ex:match("(ok %d+ [%w%s()]+)") or ex:match("(OK parts listed=%d+)") or ex:match("(failed[^\\\"]*)")
+              print(("%s\texec %s -> %s%d chars, end: %s -> %s"):format(tag, cmd, exgood and "" or "FAILED ", #ex,
+                last or "NO closing line (cut or failed)", exfile))
+            end
+          end
         end
         local st = state()
         local loaded = st and (st.card or st.card_path or st.path) or "?"
@@ -310,6 +319,21 @@ local function main()
                   line = line .. ("\treader_box=%s\tprobe_box=%s"):format(rb and table.concat(rb, ",") or "none", ob and table.concat(ob, ",") or "none")
                 end
                 print(line)
+                -- --variants "label=command;;label=command": after the plain shot, each command in turn (they stack, so a
+                -- list ends by setting things back), its answer read back, then the same view as <view>.<label>.png.
+                if a.variants and run.suffix == "" then
+                  for spec in (a.variants .. ";;"):gmatch("(.-);;") do
+                    local label, cmd = spec:match("^%s*([%w_%-]+)%s*=%s*(.-)%s*$")
+                    if label then
+                      local vr, vgood = call("ui_exec", { command = cmd })
+                      print(("%s\t%s.%s\tcmd %s -> %s%s"):format(tag, v.name, label, cmd, vgood and "" or "FAILED ", vr:gsub("\\r\\n", " | "):gsub("%s+", " "):sub(1, 300)))
+                      ok.time.sleep(1.5)
+                      local vfile = path.join(out, tag .. ".shot-" .. v.name .. "." .. label .. ".png")
+                      local vok, vwhy = shot(vfile)
+                      print(("%s\t%s.%s\t%s"):format(tag, v.name, label, vok and vfile or ("noshot " .. tostring(vwhy))))
+                    end
+                  end
+                end
               end
             end
           end
