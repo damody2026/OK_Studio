@@ -316,6 +316,15 @@ E 树 DLL 07:08:48，07:34–07:48。c01、c10 的 torso，每张开卡后依序
   - 没有成对图的：k03、k06、k08，被角落守门挡成 noshot（同一个已知成因：介面画进了 `ui:false` 截图），下一趟补。
   - **更正（同日稍后）**：k02／k03／k08 和 A 线落点表「对不上」不是谁量错，是**量的范围不同**。A 线用 `--oklib outfits-check` 跑全部七套服装，差异在 outfit 3／4；读卡器只载第 0 套，那几张在第 0 套上本来就不该变。**两个量测对不上，第一个要查的是它们量的是不是同一个范围。**
 
+## 2026-12-04　起 KK CharaStudio 前没先问 A 线有没有在读那棵树；KK 一启动就改写整个 BepInEx/config（F 組，f-yvonne）
+
+09:2x 为了读原作的执行期数值起了 KK CharaStudio，只通知 A 线「不碰 D 盘」，没等它回答有没有在跑读 KK 树的 `--oklib` 量测。
+- **KK 实际写了什么**：
+  - BepInEx 每次启动都会把 `BepInEx/config/*.cfg` 全部改写一次（09:23 那一批，含 `com.deathweasel.bepinex.uncensorselector.cfg`）。
+  - `UserData/config/system.xml` 没动。
+- **无法证明内容没变**：跑前没备份 cfg，内容是否相同现在比不出来。
+- **以后**：起任何原作前，先问会读那棵树的线、等到回答；`BepInEx/config` 跑前备份、跑后逐字比，和 `BepInEx/plugins` 一样处理。
+
 ## 2026-12-04　原作执行期：body 的 `_NormalMap` 与 `_NormalMapForMatCap` 是两个物件，全是 sRGB RenderTexture；`_MatCap` 是 null（F 組，f-yvonne）
 
 KK 原作（`F:/Koikatsu/Koikatsu1/Koikatu`）CharaStudio 载入 c01、c10，用 `KKCardShot.cs` 的 `OK_KK_TEX_INFO=1`（`run_kk_card_shot.lua --tex-info`）在执行期读 `rendBody`。
