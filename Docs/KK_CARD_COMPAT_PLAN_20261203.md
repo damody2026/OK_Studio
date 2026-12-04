@@ -4848,3 +4848,161 @@ C 組上一封寫「那兩輪的 prompt 已被滾掉」，**協調者沒有問�
 - **兩筆都要貼出當下那一段 prompt 的原文**，不要只寫結論。
 - 另外要看：**先說百貨、後說圖書館是在同一輪，還是跨輪？** 跨輪要看中間有沒有事件改了她的行程
   —— 那會把「自相矛盾」變成「她的計劃真的變了，只是沒說」，**兩種完全不同的缺陷。**
+
+## 一之六十七　refresh 結案；而真正的快取鍵在另一個地方
+
+### refresh：不需要，這件事結束
+
+基礎庫 memo 的呼叫點**全部列出**（不是部分掃描）：**23 個呼叫點、18 個不同查詢** ——
+`accessory_default_colors`、`base_bundle`、`clothes_blend_shape_defs`、`clothes_option_groups`、
+`clothes_renderer_map`、`copy_body_material_targets`、`foreground_render_queues`、
+`legacy_named_png`、`legacy_texture_payloads`、`prefab_node_names`、`quality_settings`、
+`shader_bundle_has_dxbc`、`shader_declares_property`、`skeleton_for_mesh`、
+`skeleton_for_mesh_memory`、`sprite_png`、`text_assets`、`text_assets_status`。
+
+**其中含 `normal` 的：0 個。** 那個 payload 來自卡片的 ME 覆寫（`OKMETEX1`），transform 是開卡時算的、
+庫不參與 ⇒ **不需要 `OKLIB_REFRESH`、不需要提案、不必備份 `base_v1`。結案。**
+
+**這一格的價值在於：一個很可能把整件事消掉的問題，排在提案之前。**
+
+### 但真正的快取鍵是 `SESSION_CACHE_REVISION`，而協調者點名錯了地方
+
+```
+oklib.rs:1619   SESSION_CACHE_REVISION = 51
+oklib.rs:1701   h.update(SESSION_CACHE_REVISION.to_le_bytes());     ← 開卡快取的鍵
+變更清單裡：
+  /// 45: an opaque MaterialEditor normal map keeps its red as x (convert_runtime_normal_map_rows).
+  /// 46: MaterialEditor normal maps are no longer sRGB-linearised (the shader reads the stored vector).
+```
+
+⇒ **改 transform 必須把 51 升到 52**，否則有暖快取的開卡繼續送舊法線。
+
+> **協調者替 override 那一刀警告的是 `.ok_cache.sqlite` 的鍵 —— 形狀對、地點錯。**
+> **一個危險用一個例子命名，就只會被按那個名字去找。**
+> 往後這類警告要寫成「落刀前把這條路徑上的**所有**快取列出來，逐一確認鍵裡有沒有帶這次改的東西」。
+
+**而那個 bump 自己也要有反面測試**：**同一張卡連開兩次 —— 冷讀（寫快取）、暖讀，確認暖讀的輸出也是新的。**
+只驗冷讀，等於「bump 有沒有生效」從來沒被量過。
+
+### 第 46 條可能直接牴觸 (乙) —— 動 (乙) 之前必須先讀它
+
+第 46 條說 ME 的法線「不再做 sRGB 線性化」，理由是「著色器讀的是存下來的向量」；
+而 **(乙) 要做的正是讓 matcap 落點送出 `srgb_to_linear(raw)`** —— 方向相反。
+
+**兩種可能，對 (乙) 的裁示完全不同：**
+- 46 講的是**存的時候做 `srgb_to_linear`**（stored-byte transform），而 (乙) 講的是
+  **旗標讓取樣器 de-gamma** ⇒ 相鄰但不同的問題，46 不否定 (乙)；
+  **但它的理由是一個關於著色器怎麼讀的主張**，要看它當初憑什麼這麼說。
+- 46 講的就是同一件事 ⇒ **(乙) 是把一個已經被移除的東西裝回去** ⇒ 要先知道 46 是量過才移除，還是推論著移除的。
+
+**三問（讀程式與 git log，不跑遊戲）**：46 改的是哪幾行（`git log -S`）／它當時有沒有讀數／
+「著色器讀的是存下來的向量」是量到的還是推的。
+
+> **這個專案有一條規矩就是為這種情形寫的：量過之後回退或放棄的，別重走一遍。**
+> **而 46 的註解就是那種記錄。** 兩種結果都要在動手之前知道。
+
+（45 那條「不透明的 ME 法線保留 red 當 x」正是 A 線量到 `allOpaque=false` 的那條分支
+⇒ 那段註解很可能就是上一個人在同一個問題上的結論。）
+
+## 一之六十八　mip 的判准作廢，但查下去是一個確定的缺陷
+
+### A 線撤回自己的框架：`mip_count` ≠ `mip_policy`
+
+```
+C ABI（include/ok_extract.h）：int32_t filter, wrap_u, wrap_v, srgb, mip_policy;
+                               /* mip_policy 1 = encoded-byte RenderTexture mips */
+UE（KKRuntimeMaterial.cpp:273）：S.EncodedMips = Raw.mip_policy == 1;    ← 一個 bool
+只控制 mip 降採樣在哪個色彩空間做（:125／:128／:133）：
+    C<3 && S.SRGB && !S.EncodedMips ? SRGBToLinear[V] : V/255.
+而 OKBuildRuntimeTextureMips 一直跑 ⇒ mip 永遠會被建
+```
+
+⇒ **「我們不做 mip、原作做 mip」不成立**，協調者登記的那條判准**作廢**。
+
+> **`mip_count` 與 `mip_policy` 差一個字，而兩者的類型完全不同（數量 vs 0／1）。**
+> **名字相鄰、類型不同的欄位是最難自己發現的誤讀** —— 誤讀之後症狀往往還對得上
+> （「我們沒有 mip」當時也解釋得通）。
+
+### 確定的缺陷：一個「數量」被塞進 ABI 定義為「0／1 政策」的欄位
+
+```
+Rust 文件寫得對（unity.rs:1820）：[filter, wrap_u, wrap_v, srgb, mip_policy]；policy 1 averages encoded bytes
+寫入者語意不一致：
+  mark_native_runtime_normal_texture        → 寫字面 1        ← 當政策，正確
+  unity.rs:5664 / 5677、okmodel_view.rs:552 → 寫 s.mip_count  ← 當數量，錯
+而 mip_count 是真的層數（unity.rs:5104/5138 的 m_MipCount…unwrap_or(1)、
+mesh_decode.rs:697/729、skin_source.rs:210 的 10、face_create_gpu.rs:25）
+⇒ m_MipCount=11 ⇒ policy false；而恰好只有 1 層 mip 的貼圖意外變成 true
+⇒ 那個政策實際上變成「來源剛好只有一層 mip 嗎」，和它的定義毫無關係
+```
+
+**三邊都讀到了（C header 宣告 ＋ UE 用法 ＋ Rust 三個寫入點）⇒ 確定的缺陷，不是候選，另立。**
+
+**立案時要補兩件：**
+1. **影響面不限法線**：`unity.rs:5664/5677` 與 `okmodel_view.rs:552` 是通用寫入點
+   ⇒ **每一張走這兩條路的貼圖都帶著一個按「來源恰好有幾層 mip」亂跳的政策**，
+   而且它會讓「恰好 1 層 mip 的貼圖」變成一類隱性的特例。**範圍要這樣寫。**
+2. **修法不是機械的**：把 `s.mip_count` 換成 0 或 1 要**逐個寫入點判斷語意** ——
+   那些貼圖的位元組到底是不是 encoded-space 的 RT mip 鏈？
+   **「寫 0」和「寫 1」各自是一個關於那批貼圖是什麼的主張。**
+
+### 而它順帶給出一個真的不對稱（讀數級）
+
+```
+matcap 落點：寫政策 1 ⇒ EncodedMips = true  ⇒ mip 在 encoded 空間平均
+身體 _NormalMap 落點：根本沒有 runtime_textures 項目
+  （全樹搜 runtime_textures.insert("_NormalMap"…) 只有 tests.rs:40/46；
+    真實程式寫的是另一個 key _OKSourceNormalMap）
+  ⇒ ok_part_texture_settings 回非零（header：absent/static = 1）⇒ UE 保留自己的預設 ⇒ false
+```
+⇒ **同一份 payload，兩個落點的 mip 降採樣在不同的色彩空間做。確定的不對稱，而且是讀數。**
+
+**協調者追加一問**：**`_OKSourceNormalMap` 這個 key，UE 那邊有沒有人讀？**
+- 有人讀 ⇒ 身體落點的設定是我們給的，只是走另一個 key。
+- **沒人讀 ⇒ 身體落點的貼圖設定完全是 UE 的預設，不是我們選的**
+  ⇒ B 線量到的「身體是線性」就不是我們的決定，而是**我們沒設、UE 剛好預設成那樣**
+  ⇒ **改變 (乙) 的討論基礎**，而且**「靠別人的預設剛好對」和「設對了」是兩件事** ——
+  前者會在 UE 換版本時無聲改變。
+
+## 一之六十九　一張現成的圖同時在裁 flip 與 mip
+
+**mip 色彩空間只在縮小取樣時才生效** ⇒ 近距離正面的平坦區域用的是 **mip 0**
+⇒ 那裡 mip 政策完全沒有作用。
+
+**所以問：斑塊出現在哪裡？**（用**已經拍好**的原尺寸圖，不必新拍、不必落刀、不占 slot）
+- **(甲) 正面、近距離、平坦的區域** ⇒ 用的是 mip 0 ⇒ **mip 這條解釋不了，死掉。**
+- **(乙) 身體轉開的斜角處、輪廓附近** ⇒ mip 仍然活著；**而 flip 反而被削弱**
+  （flip 的誤差是全畫面的、不隨取樣尺度變化）。
+- **(丙) 全畫面散布** ⇒ **flip 更合。**
+
+**一張圖同時在裁兩條候選，兩種結果都有意義。** 紀律：看原尺寸圖（縮圖只用來挑）；
+說位置要貼座標或裁圖，讓「哪一類」這個判斷能被複核；**分不出來就寫「分不出來」**，
+一張圖歸不了類比歸錯類好；手上的圖不夠就說缺什麼，不要為它現在排新的一趟。
+
+## 一之七十　兩刀分開落；歸屬測法的教訓
+
+- **flip 與 mip 各自一刀、分開落**（兩個都改會分不出是哪一半）。
+- **兩刀都帶 `SESSION_CACHE_REVISION` 的 bump**（51→52，第二刀 53），**並各自做暖讀的反面測試。**
+- **refresh 不需要**（上面已結案）。
+
+### worktree 那一輪歸屬測試無效
+
+```
+run 1: 615 passed; 15 failed   2.12s
+run 2: 616 passed; 14 failed   2.13s
+主樹：180s
+```
+**2.12 秒就是答案**：那棵乾淨 checkout 沒有不進版控的原作資料
+（`Content/IndependentResources`、`base_v1`）⇒ **15 個失敗是缺資料，不是程式**；
+而且要查的那個測試在 run 1 出現的是它的**兄弟**、run 2 又不在名單上
+⇒ **這一輪對歸屬什麼都沒說。**
+
+**A 線拒絕拿它當「既有缺陷」的證據 —— 對，那會是拿一個壞掉的量測去結案。**
+歸屬維持「非決定性；歸屬未建立」。
+
+**而 A 線的自我更正要記**：它指出 **`git stash` 其實可行**（stash 留在原地、那些本機資料還在），
+**是選 worktree 才踩到這個** —— **它在一個讓自己看起來更差的方向上更正了協調者的指令。**
+正確的折中（只還原自己那兩個檔、跑完還原回來）排在後面。
+
+> **一個在乾淨 checkout 上跑的測試套件，和一個在完整本機樹上跑的，不是同一個量測。**
+> **判歸屬只能用「同一棵完整樹、只差那幾個 hunk」。**
