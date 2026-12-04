@@ -1496,7 +1496,12 @@ bool AOKStreetSocialScene::PrepareFreeTalk(int32 Character,const FString& Text,F
   QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_FreeTalkHisName);bool Knows=HerRelation.Stage!=TEXT("stranger");
   if(!Knows)for(const FOKStreetHistoryEntry& E:HistoryOf(Id))if(E.Who==TEXT("him")&&E.Text.Contains(HisName)){Knows=true;break;}
   // Not known yet: said so, or she takes a name from around her (刻晴 greeted him "早，安可" the first time, R5-1).
-  Status.Relation+=Knows?OKMsg(TEXT("ui.free_talk.his_name_note"), {{TEXT("name"), *HisName}}):FString(OKT(TEXT("ui.free_talk.his_name_unknown_note")));}
+  Status.Relation+=Knows?OKMsg(TEXT("ui.free_talk.his_name_note"), {{TEXT("name"), *HisName}}):FString(OKT(TEXT("ui.free_talk.his_name_unknown_note")));
+  // Not yet friends: her own words keep the distance too. The invite table only says how she answers him, and while she
+  // works its reasons are her shift, not that they hardly know each other: 三月七, a stranger at favor 11 behind the café
+  // counter, opened with "wait for me over a drink until ten" (攻略 R2 #32). Said by stage, so friends and lovers keep
+  // "wait for me till my shift ends".
+  if(HerRelation.Stage==TEXT("stranger"))Status.Relation+=OKT(TEXT("ui.free_talk.stranger_distance_note"));}
  // Apart (a phone message or call): what they are doing face to face does not apply (OKStreetSocialPhoneInbox.inl).
  // Alone with him in the private room (the H scene): not where the street left her, nobody around to see or hear (the
  // street's, made and thrown away there, are not made, 2026-11-12).
