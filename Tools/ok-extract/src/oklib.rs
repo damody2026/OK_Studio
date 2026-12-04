@@ -1629,7 +1629,14 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// id 1773 -- used to come back empty: the three lookups in that file consulted neither. Measured over the 12
 /// KK cards, 27 (card, category) pairs carried the resolve and missed (420 on 7 cards, 410 and 411 on 10 each),
 /// while the categories that already went through face_detail_entry_for_property missed on none.
-const SESSION_CACHE_REVISION: u32 = 53;
+/// 54: the body's `_NormalMapDetail` takes the card's own MaterialEditor override (extract.rs, the ME body block),
+/// with the **override's** conversion -- `convert_runtime_normal_map_me_override(png, body_normal_flip_rows(true))`,
+/// the branch `start_normal_job` already takes for a MaterialEditor `_NormalMap`, not the bundle converter. The slot
+/// list beside it has four entries and this was not one of them, so a card's own detail normal for the body was read
+/// by nothing: measured on 9 of the 12 KK cards (c01-c06, c10-c12), and on six of those the catalogue path gave no
+/// detail normal at all. `OK_NO_ME_BODY_NORMAL_DETAIL=1` restores the previous behaviour (measured 9/12 -> 0/12, with
+/// the catalogue path's 4/12 unchanged in both arms, and c07/c08/c09 unchanged).
+const SESSION_CACHE_REVISION: u32 = 54;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {

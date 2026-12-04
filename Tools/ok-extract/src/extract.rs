@@ -980,6 +980,36 @@ pub(crate) fn extract_session_from_info(
                     }
                 }
             }
+            // **`_NormalMapDetail` from the card.** The slot list above has four entries and this is
+            // not one of them, so until 2026-12-04 a card's own detail normal for the body was read by
+            // nothing at all -- measured on **9 of the 12** KK cards (c01-c06, c10-c12; c09 holds seven
+            // other body properties but not this one, c07/c08 hold none). The channel was already
+            // wired end to end (`body_normal_detail_png` -> `part.normal_detail` and the part's
+            // `_NormalMapDetail` shader texture): what was missing is only the override.
+            //
+            // The conversion is the **override's**, not the bundle's. `start_normal_job` settles this
+            // for the body's `_NormalMap`: a MaterialEditor override takes
+            // `convert_runtime_normal_map_me_override(png, body_normal_flip_rows(true))` while a
+            // bundle texture takes `convert_runtime_normal_map`. Those are two different outputs (the
+            // row order, since `cf10e0390`, and the sRGB reach), and this landing is the same kind of
+            // source as that one, so it must take the same branch -- using the bundle converter here
+            // would be the `override`-vs-`bundle` boundary crossed on one of its two properties.
+            //
+            // `OK_NO_ME_BODY_NORMAL_DETAIL=1` takes the override away again: the negative control for
+            // the picture question, and the arm that shows this landing is reached at all.
+            if std::env::var_os("OK_NO_ME_BODY_NORMAL_DETAIL").is_none() {
+                if let Some(png) = me_texture(Some(&card.me_tex), outfit, "body", None, mesh, "normalmapdetail") {
+                    let flip_restored = body_normal_flip_rows(true);
+                    body_normal_detail_png = Some(
+                        crate::clothes_texture::convert_runtime_normal_map_me_override(png.to_vec(), flip_restored));
+                    // **The source label gate asks for this line.** "The catalogue happened to give a
+                    // detail normal too" and "the card's own override is in that slot" are not the
+                    // same answer, and a byte count cannot tell them apart.
+                    crate::profile::line(format!("ok-extract: body normal detail from=MaterialEditor \
+                        bytes={} flip_restored={flip_restored}",
+                        body_normal_detail_png.as_ref().map_or(0, Vec::len)));
+                }
+            }
         }
         if let Some(mask) = mesh.alpha_mask_png.take() {
             mesh.alpha_mask_png = body_mask_for_alpha_state(&mask, clothes_alpha_state(manifest.clothes_states[0]));
@@ -3678,5 +3708,45 @@ mod ex_type_door_tests {
         // It must name what will be wrong, not just that something is. A warning nobody can act on
         // reads like a log line and gets scrolled past.
         assert!(warning.contains("ordinary male"), "{warning}");
+    }
+}
+#[cfg(test)]
+mod me_body_normal_detail_tests {
+    /// **The override branch must be observable, or choosing it is not a choice.**
+    ///
+    /// The body's `_NormalMapDetail` from the card takes
+    /// `convert_runtime_normal_map_me_override(png, body_normal_flip_rows(true))`, the same branch
+    /// `start_normal_job` takes for a MaterialEditor `_NormalMap`; a bundle texture takes
+    /// `convert_runtime_normal_map`. If those two produced the same bytes, picking the override branch
+    /// would be unobservable and a picture shot under it would say nothing about the branch -- the
+    /// shape of the `KKForgeAlpha` switch the reader's parts never reached (AGENTS.md 2026-12-02).
+    ///
+    /// The input is deliberately **row-asymmetric**: a flip of a solid or vertically symmetric image
+    /// is byte-identical to the original, so such an input would make this gate pass for free.
+    #[test]
+    fn the_override_and_bundle_detail_normal_conversions_differ() {
+        let img = image::RgbaImage::from_fn(8, 6, |x, y| {
+            image::Rgba([(x * 29 + y * 7) as u8, (y * 41 + 3) as u8, (x * 11 + 200) as u8,
+                if y == 0 { 0 } else { 255 }])
+        });
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("the fixture encodes");
+        // The fixture must itself be row-asymmetric, or the assertion below is vacuous. Compared as
+        // **pixels**: the first version of this check compared the two PNG byte strings, and a
+        // re-encode differs even when every pixel is identical, so it passed for a fully symmetric
+        // fixture too -- a guard that can never fail (measured 2026-12-04, arm B).
+        let pixels = |p: &[u8]| image::load_from_memory(p).expect("decodes").to_rgba8().into_raw();
+        let flipped = crate::texture_bake::flip_png_v(&png).expect("the fixture flips");
+        assert_ne!(pixels(&png), pixels(&flipped),
+            "a vertically symmetric fixture would make this gate pass for free");
+
+        let as_override = crate::clothes_texture::convert_runtime_normal_map_me_override(
+            png.clone(), super::body_normal_flip_rows(true));
+        let as_bundle = crate::convert_runtime_normal_map(png);
+        assert_ne!(as_override, as_bundle,
+            "the override and bundle conversions must differ, or the branch this landing takes is \
+             unobservable and no picture can test it");
     }
 }

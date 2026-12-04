@@ -15215,3 +15215,73 @@ matcap_sampler  normalmapdetail  normalmapformatcap  set_highcolormask  set_matc
 **(3) manifest.json 答不了「送出的槽有没有它」。** 我拿 `manifest.json` 搜 `NormalMapDetail`
 得到 False —— 而同一份搜 `NormalMapForMatCap`（已知有在处理的那一个）**也是 False**
 ⇒ 那份档案根本不记 slot 名 ⇒ **问错名字的「缺」和真的缺分不开**，这个读数作废。
+
+### 2026-12-04（A 线）身体的 `_NormalMapDetail` 现在读卡片的 ME 覆写：9/12，而反面臂 0/12
+
+落刀：ME 身体那条清单之后加一个 `normalmapdetail` 的处理，覆写 `body_normal_detail_png`。
+通道本来就是通的（`body_normal_detail_png` → `part.normal_detail` 与 part 的 `_NormalMapDetail`
+shader texture）⇒ **缺的只有那个覆写**。
+
+量到（12 张 KK 卡，每张新的空输出资料夹，两臂）：
+```
+OK_NO_ME_BODY_NORMAL_DETAIL 未设   ME 覆写 9/12（c01–c06、c10、c11、c12）  目录给的 4/12
+OK_NO_ME_BODY_NORMAL_DETAIL=1      ME 覆写 0/12                            目录给的 4/12
+```
+⇒ **反面臂发火**（9 → 0）、**目录那条路两臂相同**（4/12，c02／c04／c09／c12）
+⇒ 范围守门成立：**c07／c08（身体没有任何 ME 贴图）与 c09（有七个别的、没有这一项）两臂逐张不变。**
+
+顺带一个读数：**c01／c03／c05／c06／c10／c11 这六张，目录那条路本来一张都没给**（0）
+⇒ 它们是从「身体完全没有 detail normal」变成「有卡片自己那一张」。
+**不写成「修好了腹肌」**：那一列已改掛别条线，而腹肌住在 detail 1024² 还是 NormalMap 4096² 仍未判，
+画面那一道守门在 B 线手上。
+
+#### 转换取哪一支，有一个现成的权威，不要照名字猜
+
+`start_normal_job`（`extract.rs`）对身体的 `_NormalMap` 已经把这件事定了：
+**MaterialEditor 覆写走 `convert_runtime_normal_map_me_override(png, body_normal_flip_rows(true))`，
+bundle 贴图走 `convert_runtime_normal_map`** —— 两者是两个不同的输出（列序，自 `cf10e0390`；
+以及 sRGB 的作用范围）。这个落点的来源是同一种（卡片的 ME 覆写）⇒ 必须走同一支。
+拿 bundle 那一支来用，就是把 `override` vs `bundle` 这条边界的**两个性质之一**跨过去
+（AGENTS：那条边界上有 flip 与 srgb 两个性质 ⇒ 两道守门）。
+而头那边 `_NormalMapDetail` 用的是 `normal_map_stored_png(png,false,true)` ——
+**那是另一个落点的规矩，不是这一个的**。
+
+#### 而「头的清单有」这句话要收窄：它只在原生 item 那一支
+
+协调者（与我前一则）写的是「头的清单 `head_body.rs:269` 有这一项」。读到那一段的两头：
+- `head_body.rs:239` 的**一般头部回圈**走 `KKUTS_EXTRA_TEXTURE_SLOTS` ＋ overtex 系列
+  ⇒ **里面没有 `_NormalMapDetail`**（`lib.rs:283-289` 那张清单确实没有它）。
+- `:269` 那个回圈在 `is_kkuts && detail_spec.is_none()` 或 `xukmi/MainItemPlus` 这一支里面
+  ⇒ **原生 item 程式那条路才有**。
+⇒ 所以不对称比「头有、身体没有」窄：**一般头部路径与身体路径都没有，只有原生 item 那一支有。**
+下一个人照「头有」去抄，会抄到一个条件分支里的规矩。
+
+#### 一条顺手读到、未量的潜伏：那一槽**没有** runtime_textures 纪录
+
+`body_normal_detail_png` 进到 `part.shader_textures["_NormalMapDetail"]`（与 `part.normal_detail`），
+而**两条路（目录与现在的 ME）都没有写 `mesh.runtime_textures["_NormalMapDetail"]`**。
+按 `mark_native_runtime_normal_texture` 自己的注解：
+`shader_textures` 那个泛用回圈经 `KKRuntimeMaterial.cpp:302` 到 UE，**`Linear=false`**
+⇒ **缺纪录 ⇒ sRGB**；而身体 `_NormalMap` 走 `:306` 带 `Linear=true`，缺纪录才是线性。
+⇒ 若 `_NormalMapDetail` 真的走 `:302`，那是「**存 raw 而槽说 sRGB**」那条被明写为禁止的组合。
+**这是读码、未量**：它到的是哪一个呼叫点要在 UE 侧读回来（B 线），
+而**它是既有的（目录那条路也一样）**，所以**不折进这一刀**：
+两条路一起改会同时动到那 4 张目录卡的画面，那是另一个决定。
+另记一笔：`mark_material_editor_texture` 写的是 `[1,wrap,wrap,1,1]`（**srgb=1**），
+`mark_native_runtime_normal_texture` 只对 matcap 家族写 `[1,wrap,wrap,0,0]`
+⇒ 对法线图**单呼叫前者就是那个禁止的组合**，所以这一刀**没有**呼叫任何一个 marker。
+
+#### 而一个比较「重新编码过的 PNG 位元组」的守门永远不会响
+
+那道「override 与 bundle 两支必须给出不同输出」的守门，前置断言是
+「这个 fixture 本身必须是列不对称的，否则下面那一句是空的」。
+第一版写成 `assert_ne!(png, flipped)` —— **而 `flip_png_v` 会重新编码，连每一个像素都相同时
+位元组也不同** ⇒ 那一句**对任何输入都成立**。
+反面臂（把 fixture 改成每个通道都与 y 无关、alpha 常数）**照样绿** ⇒ 抓到它。
+改成**解码后比像素**之后，两条反面臂各自发火：
+```
+把 as_bundle 换成 as_override.clone()        ⇒ FAILED「the override and bundle conversions must differ」
+把 fixture 改成列对称                        ⇒ FAILED「a vertically symmetric fixture would make this gate pass for free」
+```
+⇒ 同族：「一个会安静给出通过外观的通道」，而这一次它是**一个前置断言的比较对象选错了层**
+（编码 vs 像素）。**没有跑那条反面臂，它会一直是一句看起来很谨慎的废话。**
