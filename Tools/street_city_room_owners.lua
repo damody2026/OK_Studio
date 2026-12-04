@@ -20,7 +20,7 @@ return function(places, game_places)
     if not c then return false end
     for _, q in ipairs(dorms) do if c[1] >= q.min[1] and c[1] <= q.max[1] and c[2] >= q.min[2] and c[2] <= q.max[2] then return true end end
   end
-  local R = { boxes = {}, blank = 0, took = 0 }
+  local R = { boxes = {}, blank = 0, took = 0, bedside = 0 }
   for _, p in ipairs(places) do local r = p.room
     if not gid[p.id] and type(r) == 'table' and r.note == nil and sleeps(p) and not in_dorm(r) then
       local lo, hi = r.min, r.max
@@ -28,12 +28,37 @@ return function(places, game_places)
       if lo then R.boxes[#R.boxes + 1] = { g = p, lo = lo, hi = hi, v = (hi[1] - lo[1]) * (hi[2] - lo[2]) + 1e-3, room = true } end
     end
   end
+  -- 攻略 R2 #33 (the data half of #17/#20): a sleeping room with only the fallback box (furniture outside every planned
+  -- room, e.g. the bedroom on the student centre's and the library's 5F) has no box of its own, so its desk chairs and
+  -- toilet stayed the whole building's (cafeteria / library) seats and toilet. Its beds stand in for the box: per floor, the
+  -- beds' bounds grown by BEDSIDE_CM. Such a box only takes a point a game place's box also holds (the public seats beside
+  -- the D3/D4/R1/R2 beds stay public).
+  local BEDSIDE_CM = 500
+  for _, p in ipairs(places) do local r = p.room
+    if not gid[p.id] and type(r) == 'table' and r.note ~= nil and sleeps(p) and not in_dorm(r) then
+      local byz = {}
+      for _, a in ipairs(p.anchors or {}) do if a.name:match('^bed') and type(a.pos) == 'table' then
+        local k = math.floor(a.pos[3] / 100 + 0.5); local q = byz[k] or { a.pos[1], a.pos[2], a.pos[1], a.pos[2], a.pos[3] }; byz[k] = q
+        q[1] = math.min(q[1], a.pos[1]); q[2] = math.min(q[2], a.pos[2]); q[3] = math.max(q[3], a.pos[1]); q[4] = math.max(q[4], a.pos[2]); q[5] = math.min(q[5], a.pos[3])
+      end end
+      for _, q in pairs(byz) do
+        local lo, hi = { q[1] - BEDSIDE_CM, q[2] - BEDSIDE_CM, q[5] }, { q[3] + BEDSIDE_CM, q[4] + BEDSIDE_CM, q[5] + 320 }
+        R.boxes[#R.boxes + 1] = { g = p, lo = lo, hi = hi, v = (hi[1] - lo[1]) * (hi[2] - lo[2]) + 1e-3, room = true, bedside = true }
+      end
+    end
+  end
   local function inside(p, b) return p[1] >= b.lo[1] and p[1] <= b.hi[1] and p[2] >= b.lo[2] and p[2] <= b.hi[2] and p[3] >= b.lo[3] - 30 and p[3] <= b.hi[3] + 30 end
-  -- the owner among boxes (sorted smallest first), with the overlap rule; nil when no box holds p
+  -- the owner among boxes (sorted smallest first), with the overlap rule; nil when no box holds p. A bedside box needs a
+  -- game place's box to hold p as well.
   function R.owner(p, boxes)
-    local n = 0; for _, b in ipairs(boxes) do if b.room and inside(p, b) then n = n + 1 end end
+    local game = false; for _, b in ipairs(boxes) do if not b.room and inside(p, b) then game = true; break end end
+    local function counts(b) return b.room and inside(p, b) and (not b.bedside or game) end
+    local n = 0; for _, b in ipairs(boxes) do if counts(b) then n = n + 1 end end
     if n >= 2 then R.blank = R.blank + 1 end
-    for _, b in ipairs(boxes) do if (not b.room or n < 2) and inside(p, b) then if b.room then R.took = R.took + 1 end return b.g end end
+    for _, b in ipairs(boxes) do
+      if b.room then if n < 2 and counts(b) then R.took = R.took + 1; if b.bedside then R.bedside = R.bedside + 1 end; return b.g end
+      elseif inside(p, b) then return b.g end
+    end
   end
   return R
 end

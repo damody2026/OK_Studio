@@ -1463,9 +1463,12 @@ do
     -- (1) the 13 game places whose seats stood in a room someone sleeps in, before -> after: cafeteria 99 -> 93,
     -- library 59 -> 51, civic 119 -> 111, onsen 50 -> 42, cafe 34 -> 32, restaurant 34 -> 32, bookstore 8 -> 6,
     -- conveni 6 -> 4, lottery 6 -> 4, snack 4 -> 2, drinkshop 3 -> 2, fruitshop 2 -> 0, petshop 2 -> 0 (the two shops'
-    -- only seats were in the flat upstairs: #45)
+    -- only seats were in the flat upstairs: #45). 攻略 R2 #33 bedside (Tools/street_city_room_owners.lua BEDSIDE_CM): the
+    -- 5F bedrooms outside every planned room of SC and LI take their desk chairs and toilet: cafeteria seat 93 -> 87,
+    -- toilet 36 -> 35; library seat 51 -> 43, toilet 36 -> 35 (BEDSIDE_TOOK points in all)
+    local BEDSIDE_TOOK = 16
     local WANT = {
-      cafeteria = { seat = 93, toilet = 36 }, library = { seat = 51, toilet = 36 }, civic = { seat = 111, toilet = 35 },
+      cafeteria = { seat = 87, toilet = 35 }, library = { seat = 43, toilet = 35 }, civic = { seat = 111, toilet = 35 },
       onsen = { seat = 42, lie = 22 }, cafe = { seat = 32 }, restaurant = { seat = 32 }, bookstore = { seat = 6 }, conveni = { seat = 4 },
       lottery = { seat = 4 }, snack = { seat = 2 }, drinkshop = { seat = 2 }, fruitshop = { seat = 0 }, petshop = { seat = 0 },
       station = { seat = 131, bus_stop = 1 }, campus_ad = { seat = 40, feed = 20 }, hotel = { dining = 2, feed = 17 },
@@ -1484,7 +1487,9 @@ do
       for _, k in ipairs(ks) do local n = (got[p] or {})[k] or 0
         if n ~= WANT[p][k] then wrong[#wrong + 1] = ('%s %s %d, want %d'):format(p, k, n, WANT[p][k]) end end
     end
-    print(('room rule: %d anchors taken by the rooms people sleep in, %d left to the old owner (inside two or more rooms)'):format(ROOM_OWNERS.took, ROOM_OWNERS.blank))
+    local bedside = ROOM_OWNERS.bedside -- nil: a room rule without bedside boxes (counted as a failure below, not as 0)
+    print(('room rule: %d anchors taken by the rooms people sleep in (%s of them by a bedside box), %d left to the old owner (inside two or more rooms)'):format(ROOM_OWNERS.took, tostring(bedside), ROOM_OWNERS.blank))
+    if bedside ~= BEDSIDE_TOOK then wrong[#wrong + 1] = ('points taken by a bedside box %s, want %d'):format(tostring(bedside), BEDSIDE_TOOK) end
     -- a seat's hips within 1.5 m of where she stands (攻略 R2 #46: a measurement keyed by a shifted id put them 40 m off)
     local far = 0; for _, r in ipairs(rows) do if r.seat_pos and r.pos and math.sqrt((r.seat_pos[1] - r.pos[1]) ^ 2 + (r.seat_pos[2] - r.pos[2]) ^ 2) > 150 then far = far + 1 end end
     if far > 0 then wrong[#wrong + 1] = ('seats whose hips are over 1.5 m from their stand point %d, want 0'):format(far) end
