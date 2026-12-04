@@ -723,19 +723,24 @@ pub(crate) fn eye_gradient_png(game: &Path, vanilla: &ChaListCatalog, mods: &Cha
 /// walk of `mods/` (AGENTS.md: an open makes point queries against `mods_index.db`), and the point
 /// query costs nothing new: the index is already built before any of this runs.
 ///
-/// **An existing OK card keeps opening, and not because the question is skipped: it is answered.**
-/// A new question an OK card's conversion never recorded would stop that card opening -- `extract.rs`
-/// carries the scar (2026-11-19: one extra GUID in the `find_guids` set, and every OK card naming a mod
-/// stopped opening). Measured here instead of assumed: on `CrowdAPNG/C000`, `C040`, `C080` the resolve
-/// is followed **112 / 140 / 182** times, every one answered and **every archive inside
-/// `IndependentResources/base_v1`** -- the shared mods a strict open may read
-/// (`okstrict::shared_mods_visible`), with **0** "not installed" and **0** gaps. The fallback for a
-/// resolve that cannot be followed is the flat pair, and nothing stops the lookup
-/// (`a_resolve_that_cannot_be_followed_still_yields_the_flat_row`).
+/// The `tree_answers` kind under which a card carries the row its own resolve reaches. Keyed by
+/// `cat|guid|slot|local_slot`: the question is "which row does *this* resolve name", and the answer
+/// belongs to the card, not to the machine that opens it.
+const RESOLVE_ROW: &str = "catalog-resolve-row";
+
+/// **On an OK card this is a question the card answers itself, and an old card has no answer.**
+/// A new question an OK card's conversion never recorded stops that card opening -- `extract.rs`
+/// carries one scar already (2026-11-19: one extra GUID in the `find_guids` set, and every OK card
+/// naming a mod stopped opening), and this cut earned its own: **`CrowdAPNG/C094`**, which opens in
+/// 10.5 s at `HEAD` and **failed** with the cut, because its cat 420 id 1 resolve reaches
+/// `chara/deathweasel/slender.unity3d` -- a bundle its conversion never read, whose texture directory
+/// is then an unanswered question (`texture_directory2 401d1d..`). 1 of 101, which is why the first
+/// gate (a 6-card sample) saw nothing.
 ///
-/// What is **not** measured: a card whose resolve names an archive *outside* the library. None of the
-/// 101 cards in `CrowdAPNG` has one (all converted against the library), so that path has denominator
-/// 0 here and is untested either way -- it is not "it works", it is "it has not happened".
+/// So the resolved row is recorded under `tree_answers` (`RESOLVE_ROW`) while converting and looked up
+/// on a strict open. `lookup` never gaps: **no answer means fall back to the flat pair**, i.e. exactly
+/// the behaviour of the day before -- old card degraded, newly converted card right, and nothing has to
+/// be remade. Measured both ways below (`the_resolve_row_is_a_question_the_card_answers`).
 pub(crate) fn catalog_texture_rows(
     vanilla: &ChaListCatalog,
     mod_catalog: &ChaListCatalog,
@@ -754,6 +759,31 @@ pub(crate) fn catalog_texture_rows(
         })
     });
     if let Some(resolve) = resolve {
+        let key = format!("{cat}|{}|{}|{}", resolve.mod_id, resolve.slot, resolve.local_slot).into_bytes();
+        // The card's own answer, if it carries one. `tree_answers::lookup` never registers a gap, so a
+        // card converted before this question existed has no answer and the lookup falls back to the
+        // flat pair -- today's behaviour -- instead of not opening. `Some(None)` is "recorded, and the
+        // answer is no row": a real answer, not a missing one.
+        let recorded: Option<Option<ListEntry>> = crate::tree_answers::lookup(RESOLVE_ROW, &key);
+        if let Some(answer) = recorded {
+            match answer {
+                Some(e) => {
+                    crate::profile::line(format!("ok-extract: catalog resolve cat={cat} id={id} guid={} \
+                        slot={} local={} -> row id={} name={} ab={} (the card's own answer)",
+                        resolve.mod_id, resolve.slot, resolve.local_slot, e.id, e.name, e.main_ab));
+                    rows.push(e);
+                }
+                None => crate::profile::line(format!("ok-extract: catalog resolve cat={cat} id={id} \
+                    guid={} slot={} local={}: the card records that this resolve reaches no row",
+                    resolve.mod_id, resolve.slot, resolve.local_slot)),
+            }
+        } else if crate::oklib::replaying() {
+            // Degraded, and it says so. See `catalog_texture_rows`' doc for the card this protects.
+            crate::profile::line(format!("ok-extract: catalog resolve cat={cat} id={id} guid={} slot={} \
+                local={}: not asked -- this card's conversion recorded no answer to it, so the lookup \
+                falls back to the flat (cat, id) pair. A card converted from now on records one.",
+                resolve.mod_id, resolve.slot, resolve.local_slot));
+        } else {
         // Each outcome says which one it was. "The mod is not installed" and "the archive is here and
         // its list has no such row" are different answers to the user's question, and before this both
         // printed nothing at all.
@@ -763,15 +793,23 @@ pub(crate) fn catalog_texture_rows(
                     crate::profile::line(format!("ok-extract: catalog resolve cat={cat} id={id} guid={} \
                         slot={} local={} -> row id={} name={} ab={} zip={}", resolve.mod_id, resolve.slot,
                         resolve.local_slot, e.id, e.name, e.main_ab, zip.display()));
+                    crate::tree_answers::record(RESOLVE_ROW, &key, &Some(e.clone()));
                     rows.push(e.clone());
                 }
-                None => crate::profile::line(format!("ok-extract: catalog resolve cat={cat} id={id} \
-                    guid={} slot={} local={} zip={}: the archive is installed and its list has no such row",
-                    resolve.mod_id, resolve.slot, resolve.local_slot, zip.display())),
+                None => {
+                    crate::profile::line(format!("ok-extract: catalog resolve cat={cat} id={id} \
+                        guid={} slot={} local={} zip={}: the archive is installed and its list has no such row",
+                        resolve.mod_id, resolve.slot, resolve.local_slot, zip.display()));
+                    crate::tree_answers::record(RESOLVE_ROW, &key, &None::<ListEntry>);
+                }
             },
+            // Deliberately **not** recorded: "not installed" is a fact about this machine, not an
+            // answer about the card. Recording it would freeze one machine's missing mod into the card
+            // for good, and a later conversion on a machine that has the archive could never fix it.
             None => crate::profile::line(format!("ok-extract: catalog resolve cat={cat} id={id} guid={} \
                 slot={} local={}: that archive is not installed", resolve.mod_id, resolve.slot,
                 resolve.local_slot)),
+        }
         }
     }
     rows.extend([mod_catalog.get(cat, id), vanilla.get(cat, id)].into_iter().flatten().cloned());
