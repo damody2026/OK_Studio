@@ -292,6 +292,17 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
 所以 `_Color` 給 0.0196、`_MainTex` 是 8×8 全白替代圖、`_ShadowColor` 是 1 的情況下，畫面還是 0——
 中間一定還有一項把它乘成零（`_ColorMask` 的解讀、或這幾個 renderer 根本沒走到我以為的那個 program）。
 下一步：`OK_SHARED_PARAM_DUMP` 逐段比 `ForgeHairProgram.inl`，或在原作實機開同一張卡對照。
+## 2026-12-04　毒化 mip≥1：斑块那块只取 mip 0，matcap 落点「mip 在已编码空间取平均」这条对斑块整条死（F 組，f-yvonne，F 树读卡器含 c80da88dc，KK 卡走 installation，body `MID_M_KKUTS`）
+
+- 工具：新指令 `ok.Debug.PoisonMips <part> <参数> <起始层>`，把那张贴图从第 N 层起整层写成洋红（BGRA 255,0,255,255）再 `UpdateResource()`，印出每一层改前／改后的 FNV（`=` 没变，`*` 变了）。
+- 拍法：c01、c04 各自、`_NormalMapForMatCap` 与 `_NormalMap` 各自开一次读卡器（共 4 趟；ForMatCap 是跨卡共用物件，毒化会残留到同一行程的下一张卡，所以不混在一趟）。torso 机位与斑块图相同（`--ref KKShotCoord12 --k 980`，c01 w 69.619、c04 w 73.960）。每趟依序拍：基准 → `same`（`DumpPartMaterial`，不改画面，当 A-vs-A）→ `p1`（毒化 ≥1 层）→ `p0`（再毒化第 0 层，正控）。16 张都是第一张就过守门，没有丢图。图在 `Saved/Tests/PoisonMips1204/`。
+- **正控 ①（资料真的改了、第 0 层没动）**：四趟的 `p1` 都是 `m0=` 而 `m1*`～`m10*`；`p0` 是 `m0*`、其余 `=`。每张都 `mips=11 all_resident=1 textures=1`。
+- **正控 ②（改动到得了画面）**：`p1→p0`（只多改第 0 层）在 ForMatCap 上 c01 mean 4.31、worst 70.8，c04 mean 6.90、worst 71.6；在 `_NormalMap` 上 c01 mean 18.3、c04 mean 8.81。
+- **结果（判准是同组态噪声底）**：
+  - `_NormalMapForMatCap` 毒化 ≥1 层：c01 mean 0.085、worst 0.38（底 0.085、0.31）；c04 mean 0.087、worst 0.34（底 0.086、0.29）。**都在底内** ⇒ 这个机位上，身体整块只取 ForMatCap 的第 0 层 ⇒ A 线「matcap 落点 `mip_policy=1` 在已编码空间取平均」那条**对这个症状整条死**。
+  - `_NormalMap` 毒化 ≥1 层（对照）：c04 在底内；c01 mean 0.345、worst 13.4，317 个像素差超过 80，全在轮廓上（手臂下缘、乳房外缘、腋下这些掠射角），斑块本身没变（`c01_nm/Card01.shot-torso.p1.bigdiff.png`）。也就是身体法线只有轮廓处取到 mip>0。
+- 协调者裁定：A 线说的 `mip_count=1` 是 runtime 元组里的 `mip_policy`（只决定 mip 降采样在哪个色彩空间做），和 UE 贴图 `mips=11` 不冲突。
+
 ## 2026-12-04　`_Set_MatcapMask` 两边都是平的：两条竖线不是遮罩造成的；我们的遮罩是原作同一张图的 1024² 版（F 組，f-yvonne，F 树读卡器含 c80da88dc，KK 卡走 installation，body `MID_M_KKUTS`）
 
 - 我们这侧：`ok.Debug.DumpPartMaterial o_body_a <资料夹>` 把常驻的 BGRA8 贴图写成 PNG（`Saved/Tests/MaskDump1204/c01|c03/`）。c01 与 c03 的 `_Set_MatcapMask` 是同一张（`mip0_fnv=71a4929c8ca53d82`），1024²、sRGB、BGRA8、mips=11。

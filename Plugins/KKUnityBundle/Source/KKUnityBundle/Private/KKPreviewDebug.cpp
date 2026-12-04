@@ -367,6 +367,62 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKDumpPartMaterialComman
 		Ar.Logf(TEXT("OK part material %s found=%d"), *Wanted, Found);
 	}));
 
+// Fill mips >= <from> of one texture parameter of a part with magenta (BGRA 255,0,255,255) and re-upload, to tell
+// whether a region of the picture samples those mips at all (B line 2026-12-04: mottle and the matcap landing's
+// encoded-space mips). Each mip's FNV is printed before and after, so "mip 0 untouched" is a reading, and with
+// <from> = 0 the same command is the positive control that the re-upload reaches the screen. A texture bound in
+// several materials is changed once (by uid). Nothing is printed as changed unless its bytes really were.
+static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKPoisonMipsCommand(TEXT("ok.Debug.PoisonMips"),
+	TEXT("ok.Debug.PoisonMips <part> <texture parameter> <first mip>: fill that texture's mips from <first mip> on with magenta and re-upload; prints every mip's FNV before and after."),
+	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
+	{
+		if (Args.Num() < 3 || !Args.Last().IsNumeric()) { Ar.Logf(TEXT("ok.Debug.PoisonMips <part> <texture parameter> <first mip>")); return; }
+		const int32 From = FCString::Atoi(*Args.Last());
+		const FName Param(*Args[Args.Num() - 2]);
+		const FString Wanted = FString::Join(TArrayView<const FString>(Args.GetData(), Args.Num() - 2), TEXT(" "));
+		auto Fnv = [](const uint8* B, int64 N) { uint64 H = 14695981039346656037ull; for (int64 I = 0; I < N; ++I) { H ^= B[I]; H *= 1099511628211ull; } return H; };
+		TSet<uint32> Done; int32 Changed = 0;
+		for (TObjectIterator<AKKPreviewActor> It; It; ++It)
+		{
+			if (It->HasAnyFlags(RF_ClassDefaultObject) || (World && It->GetWorld() != World)) continue;
+			TInlineComponentArray<UPrimitiveComponent*> Components(*It);
+			for (UPrimitiveComponent* Component : Components)
+			{
+				if (PartName(Component) != Wanted) continue;
+				for (int32 Slot = 0; Slot < Component->GetNumMaterials(); ++Slot)
+				{
+					UMaterialInterface* Material = Component->GetMaterial(Slot);
+					UTexture* Value = nullptr;
+					if (!Material || !Material->GetTextureParameterValue(FMaterialParameterInfo(Param), Value) || !Value) continue;
+					UTexture2D* T2 = Cast<UTexture2D>(Value);
+					if (!T2 || Done.Contains(T2->GetUniqueID())) continue;
+					Done.Add(T2->GetUniqueID());
+					FTexturePlatformData* Data = T2->GetPlatformData();
+					if (!Data || Data->PixelFormat != PF_B8G8R8A8) { Ar.Logf(TEXT("OK poison mips %s %s: %s not BGRA8 or no platform data, not changed"), *Wanted, *Param.ToString(), *T2->GetName()); continue; }
+					FString Line;
+					bool bAll = true;
+					for (int32 M = 0; M < Data->Mips.Num(); ++M)
+					{
+						FByteBulkData& Bulk = Data->Mips[M].BulkData;
+						if (!Bulk.IsBulkDataLoaded() || Bulk.GetBulkDataSize() <= 0) { Line += FString::Printf(TEXT(" m%d=gone"), M); if (M >= From) bAll = false; continue; }
+						const int64 Size = Bulk.GetBulkDataSize();
+						uint8* Bytes = static_cast<uint8*>(Bulk.Lock(LOCK_READ_WRITE));
+						const uint64 Before = Fnv(Bytes, Size);
+						if (M >= From) for (int64 I = 0; I + 3 < Size; I += 4) { Bytes[I] = 255; Bytes[I + 1] = 0; Bytes[I + 2] = 255; Bytes[I + 3] = 255; }
+						const uint64 After = Fnv(Bytes, Size);
+						Bulk.Unlock();
+						Line += FString::Printf(TEXT(" m%d:%016llx->%016llx%s"), M, Before, After, Before == After ? TEXT("=") : TEXT("*"));
+					}
+					T2->UpdateResource();
+					++Changed;
+					Ar.Logf(TEXT("OK poison mips %s %s tex=%s uid=%u size=%dx%d mips=%d from=%d all_resident=%d%s"), *Wanted, *Param.ToString(), *T2->GetName(),
+						T2->GetUniqueID(), T2->GetSizeX(), T2->GetSizeY(), Data->Mips.Num(), From, bAll ? 1 : 0, *Line);
+				}
+			}
+		}
+		Ar.Logf(TEXT("OK poison mips %s %s textures=%d"), *Wanted, *Param.ToString(), Changed);
+	}));
+
 void OKTagPreviewPart(UPrimitiveComponent* Component, const FString& Name)
 {
 	if (!Component || Name.IsEmpty()) return;
