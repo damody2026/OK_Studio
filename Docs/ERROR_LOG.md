@@ -12409,3 +12409,9 @@ C037 實測：`okId` 前後一致（`6efd50c6…0075`），嚴格開卡 ok。
   - srgb=1 且 encoded_mips=1 的几张：也是在编码空间平均。
   - 没有岛填充，所以原作岛外的白色会渗进边缘（见同日「缺陷」一条）。
 - 立案（已量、未修）：我们把 body 法线解析度丢掉一半。原作 Unity 用 2048²（`_Set_MatcapMask` 是 4096²），我们一律 ≤1024。这解释不了两条竖线（竖线所在的列在贴图里平滑，见前几条），是一条独立的分歧。
+## 2026-12-04　「没有台阶」扫的就是 UE 持有的那张：`MaskDump1204` 的 PNG 解码后 FNV = UE 贴图的 `mip0_fnv`（F 組，f-yvonne，F 树读卡器，c01）
+
+- 先前逐列扫 64 倍数列（含 128、192）与岛边界用的 `Saved/Tests/MaskDump1204/c01/KKPreviewActor_0.0._NormalMap.png`，是 `ok.Debug.DumpPartMaterial` 从 UE `UTexture2D` 的 CPU 端 mip 0（BGRA8）写出的，不是 ok-extract 那一端的交付物。
+- 证据：把那张 PNG 解码回 BGRA 再算 FNV，`_NormalMap` = a5ec18dac22f4d43、`_NormalMapForMatCap` = f160a7c97e463f8b，与 `DumpPartMaterial` 的 `mip0_fnv`、以及 `OK_LOG_PNG_SIZE` 印的「收到 2048²、建出 1024²」那个顶层 FNV 逐位相同。
+- ⇒ **UE 实际持有、减半之后的那张 mip 0，在 64／128／192 列也没有台阶**。按协调者登记的判准：**那条线是算绘时产生的，贴图两端都干净**。
+- 范围：这是 CPU 端的副本，没有做 GPU 回读；CPU 副本经 `UpdateResource()` 上传，毒化量测已证明 CPU 端改动到得了画面。只看 mip 0，那块区域只采 mip 0（读数）。
