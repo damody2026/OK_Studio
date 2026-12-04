@@ -292,6 +292,19 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
 所以 `_Color` 給 0.0196、`_MainTex` 是 8×8 全白替代圖、`_ShadowColor` 是 1 的情況下，畫面還是 0——
 中間一定還有一項把它乘成零（`_ColorMask` 的解讀、或這幾個 renderer 根本沒走到我以為的那個 program）。
 下一步：`OK_SHARED_PARAM_DUMP` 逐段比 `ForgeHairProgram.inl`，或在原作實機開同一張卡對照。
+## 2026-12-04　flip 三臂的 A、B 臂：开关有作用、作用范围也对，但 c06 的打光只变了一点，flip 解释不了斑块（F 組，f-yvonne，E 树读卡器，KK 卡走 installation）
+
+- 拍法：E 树读卡器（执行档 10:34，含 e42e7157f），A 线给的窗口 10:40～10:48。`OK_GAME_ROOT=F:/Koikatsu/Koikatsu1/Koikatu`，torso 机位，`--ref KKShotCoord12`。default1、noflip（`OK_ME_BODY_NORMAL_NOFLIP=1`）、default2 各开一次读卡器，每张卡每趟一张图。图与日志在 `Saved/Tests/FlipArms1204/`。
+  - 丢掉的图：default1 的 c06、noflip 的 c07、default2 的 c06 与 c07 各被角落守门丢掉 1 张（`*.rejected-1.png`），都是第二张留下。
+- **活性证明**（每张卡都从日志抓到）：
+  - c06：不带开关是 `body normal map OUT arm=me_override: me_override arm`，带开关变成 `me_override+noflip: rows(false,false)`，来源都是 `from=MaterialEditor slot=_NormalMap=cf_body_00_base_n bytes=492396`。
+  - c07、c08：三趟都是 `bundle: convert_runtime_normal_map`。
+- **A 臂（正控，c07、c08）**：noflip 对 default 是 mean 0.082／0.087，worst 0.88／0.39，和同组态 A-vs-A（0.082／0.087、0.88／0.37）同一个量级，没有超过 80 的像素。开关没有作用过宽。不是逐位元相同，是在噪声底内。
+- **B 臂（判别，c06）**：noflip 对 default1、default2 都是 mean 0.52、worst 7.2（在 (794,922)），A-vs-A 只有 0.087、0.34，没有超过 80 的像素。差异放大 8 倍（`c06_d1_noflip_diffx8.png`）后，看得出是整片躯干跟着解剖结构的小幅明暗变化，每个通道约 2～4/255；原尺寸并排肉眼分不出来。
+  - 所以 flip 确实改到了身体打光，但幅度比斑块相关的差异（毒化、NO_ME 等是 mean 5～8、worst 到 80）小一个数量级，落在事先登记的「几乎不变而臂名确实变了」那一格：**这张法线对垂直翻转近乎不敏感，flip 解释不了斑块**。
+- **C 臂这一趟没拍**，理由有两个：一是 B 臂已经给出结论；二是 04:20 那一轮（E 树 04:20 建置，见下方「斑块五组开关」那条）已经在有斑块的 c04 上量过 `OK_ME_BODY_NORMAL_NOFLIP=1`：画面变了（mean 4.78），斑块还在，A 线的 fnv 也证实身体法线真的变了。
+  - 限制：那一轮在 e42e7157f 之前，没有臂名那一行，活性是靠 fnv 证的，不是靠臂名；而且之后 A 线动过这条路径。要用这一版重拍 C 臂，得再向 A 线要一段窗。
+
 ## 2026-12-04　F 树补进 E 树 `c80da88dc`（只取程式）：KK 卡改从自己的安装打开（F 組，f-yvonne，F 树）
 
 - **只取部分**：这是 E 树 commit `c80da88dc`「KK 卡不再經 KKS 基礎庫開」的**部分 cherry-pick**，只拿 `Tools/ok-extract/src/card.rs`／`oklib.rs`／`oklib_convert.rs` 三个档的改动（`git diff c80da88dc^ c80da88dc -- <三个档>` 再 `git apply --index`，行数与原 commit 一致：+39／+173−3／+3）。那个 commit 另外改的 `Docs/ERROR_LOG.md` 与 `Docs/KK_CARD_COMPAT_PLAN_20261203.md` 没有带过来：计划文件的持有者是 E 树（F 树里是故意删掉的），ERROR_LOG 各记各的。**以后两棵树 diff 会永远差这两个文件，这是预期的，不是新的不同步**；整合 C／E／F 时这里会有一个已知的冲突点。
