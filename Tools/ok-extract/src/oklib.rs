@@ -1644,7 +1644,15 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// configuration's `Random`, which resolves to nothing for a male card here, and then to the stock male body:
 /// `o_body_a` 6823 vertices where KK draws 8302, so the body came through the front of its clothes. Measured over
 /// the twelve: c12 6823 -> 8302, the other eleven identical.
-const SESSION_CACHE_REVISION: u32 = 55;
+/// 56: a catalogue texture id whose named archive is **not installed** comes off, as the original takes it off, instead
+/// of falling through to the same-numbered vanilla row (`catalog_textures::catalog_texture_rows`, the `None` arm, using
+/// `face_texture::absent_mod_takes_the_id_off` -- `UniversalAutoResolver.cs:1057`/`:1040`/`:1045`, KK). Derived over
+/// the twelve KK cards: 63 absent-archive resolves, every one taken off, and **2** of them had a same-numbered row to
+/// take off -- c06 cat 424 id 12 and c11 cat 424 id 3, both naming the absent `cbr95810_ph`, whose `underhair`
+/// texture goes 234787 -> 0 and 35722 -> 0. The other ten cards are unchanged. The answer travels in the card
+/// (`ResolvedRow::TakenOff`) so an OK card draws it off as well; a card converted before this question existed has no
+/// answer and keeps today's behaviour.
+const SESSION_CACHE_REVISION: u32 = 56;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {

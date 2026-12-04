@@ -937,6 +937,21 @@ pub(crate) fn texture_id_taken_off(vanilla:&ChaListCatalog,mods:&ChaListCatalog,
         && property.is_none_or(|p|r.property.eq_ignore_ascii_case(p))) else { return false };
     // The mod is installed: it answers for itself, and none of this applies.
     if r.mod_id.trim().is_empty() || guid_path(guid_index,&r.mod_id).is_some() { return false }
+    absent_mod_takes_the_id_off(vanilla,mods,cat,id)
+}
+
+/// **The original's three branches, for a resolve whose archive is already known to be absent.**
+///
+/// `true` when `ResolveStructure` wrote **99999999** -- the id is in no list of that category
+/// (`UniversalAutoResolver.cs:1057`, KK) or it is but the row is a plain vanilla item whose `MainAB`
+/// strips to a number (`:1040`) -- so `ChaControl.GetTexture` finds nothing and `ChangeTexture` does
+/// `mat.SetTexture(property, null)`. `false` only for "Missing mod detected but matching ID found"
+/// (`:1045`), where the stored id stands and the same-numbered row really is what the game draws.
+///
+/// Split out of `texture_id_taken_off` so a caller that already holds the matching resolve does not
+/// have to find one again by category: a second, looser match can take a *different* resolve of the
+/// same category and answer about the wrong id (the clothes emblem has two per garment kind).
+pub(crate) fn absent_mod_takes_the_id_off(vanilla:&ChaListCatalog,mods:&ChaListCatalog,cat:i32,id:i32)->bool {
     // `Lists.InternalDataList[category].ContainsKey(storedId)`: the id as it stands in the card's field.
     match vanilla.get(cat,id).or_else(||mods.get(cat,id)) {
         None => true,

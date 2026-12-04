@@ -726,7 +726,31 @@ pub(crate) fn eye_gradient_png(game: &Path, vanilla: &ChaListCatalog, mods: &Cha
 /// The `tree_answers` kind under which a card carries the row its own resolve reaches. Keyed by
 /// `cat|guid|slot|local_slot`: the question is "which row does *this* resolve name", and the answer
 /// belongs to the card, not to the machine that opens it.
-const RESOLVE_ROW: &str = "catalog-resolve-row";
+/// `-row2` since 2026-12-04: the value type changed from `Option<ListEntry>` to `ResolvedRow`, and a
+/// `lookup` of the old bytes under a new type would simply fail to decode and fall back **silently**.
+/// The old kind lived for a few hours in this tree and no converted card carries it, but "no card
+/// carries it" is a claim about other machines, and a fresh kind costs nothing to be sure.
+const RESOLVE_ROW: &str = "catalog-resolve-row2";
+
+/// What a card's conversion found for one of its own resolves. Three answers, because the picture
+/// differs in all three cases and `Option<ListEntry>` could only say two of them.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+enum ResolvedRow {
+    /// The archive was installed and its list named this row.
+    Row(ListEntry),
+    /// The archive was installed and its list had no such slot: fall through to the flat `(cat, id)`
+    /// pair, which is today's behaviour and deliberately **not** the original's -- see the `None` arm
+    /// in `catalog_texture_rows` for why that one branch is left alone.
+    NoRow,
+    /// The archive was **not** installed, and the original's rule takes the id off: no texture at all.
+    ///
+    /// Recorded, unlike what the first version of this comment said. An OK card is a snapshot of what
+    /// the character looked like on the machine that converted her -- the absent GUIDs are already
+    /// baked into it (`absent=`) -- so if the original draws nothing there, the OK card has to draw
+    /// nothing too. Not recording it made the OK card and the original card disagree on the one case
+    /// this cut exists for: the original card drew nothing and the OK card drew the vanilla texture.
+    TakenOff,
+}
 
 /// The key a recorded resolve row is filed under. **Frozen**: change its shape and every card already
 /// converted loses its answer silently -- the lookup simply misses and the card degrades, with nothing
@@ -748,6 +772,13 @@ fn resolve_row_key(cat: i32, resolve: &crate::card::ResolveInfo) -> Vec<u8> {
 /// on a strict open. `lookup` never gaps: **no answer means fall back to the flat pair**, i.e. exactly
 /// the behaviour of the day before -- old card degraded, newly converted card right, and nothing has to
 /// be remade. Measured both ways below (`the_resolve_row_is_a_question_the_card_answers`).
+///
+/// **And when the named archive is not installed, the id comes off.** That is the second half of the
+/// same rule and the reason this function exists: `UniversalAutoResolver` writes 99999999 and
+/// `ChangeTexture` does `SetTexture(property, null)`, so the stored id must not reach the flat
+/// `(cat, id)` pair -- which is how a card the game draws bare came out wearing a same-numbered
+/// vanilla texture. The two causes of "no row" are told apart in the arms below, because only one of
+/// them is unambiguous on our side.
 pub(crate) fn catalog_texture_rows(
     vanilla: &ChaListCatalog,
     mod_catalog: &ChaListCatalog,
@@ -756,6 +787,29 @@ pub(crate) fn catalog_texture_rows(
     cat: i32,
     id: i32,
     property: Option<&str>,
+) -> Vec<ListEntry> {
+    catalog_texture_rows_in(vanilla, mod_catalog, card, guid_index, cat, id, property,
+        crate::oklib::replaying())
+}
+
+/// `catalog_texture_rows` with "is this a replay" passed in rather than read from the global store.
+///
+/// **Not a convenience: the global is why the two gates below could not be trusted.** `oklib::ACTIVE`
+/// is process-wide and `test_support`'s library helper switches it on and never off, so in a full
+/// `cargo test` run these tests took the replay branch and failed, while the module on its own passed
+/// (2026-12-04). Both outcomes were about test order, not about the rule -- and the passing one looked
+/// exactly like a working gate. With the flag as an argument each arm says which world it is in, and
+/// the one line left depending on the global is the wrapper above.
+#[allow(clippy::too_many_arguments)]
+fn catalog_texture_rows_in(
+    vanilla: &ChaListCatalog,
+    mod_catalog: &ChaListCatalog,
+    card: Option<&CardInfo>,
+    guid_index: &std::collections::HashMap<String, PathBuf>,
+    cat: i32,
+    id: i32,
+    property: Option<&str>,
+    replaying: bool,
 ) -> Vec<ListEntry> {
     let mut rows: Vec<ListEntry> = Vec::new();
     let resolve = card.and_then(|c| {
@@ -771,20 +825,27 @@ pub(crate) fn catalog_texture_rows(
         // card converted before this question existed has no answer and the lookup falls back to the
         // flat pair -- today's behaviour -- instead of not opening. `Some(None)` is "recorded, and the
         // answer is no row": a real answer, not a missing one.
-        let recorded: Option<Option<ListEntry>> = crate::tree_answers::lookup(RESOLVE_ROW, &key);
+        let recorded: Option<ResolvedRow> = crate::tree_answers::lookup(RESOLVE_ROW, &key);
         if let Some(answer) = recorded {
             match answer {
-                Some(e) => {
+                ResolvedRow::Row(e) => {
                     crate::profile::line(format!("ok-extract: catalog resolve cat={cat} id={id} guid={} \
                         slot={} local={} -> row id={} name={} ab={} (the card's own answer)",
                         resolve.mod_id, resolve.slot, resolve.local_slot, e.id, e.name, e.main_ab));
                     rows.push(e);
                 }
-                None => crate::profile::line(format!("ok-extract: catalog resolve cat={cat} id={id} \
-                    guid={} slot={} local={}: the card records that this resolve reaches no row",
+                ResolvedRow::NoRow => crate::profile::line(format!("ok-extract: catalog resolve cat={cat} \
+                    id={id} guid={} slot={} local={}: the card records that this resolve reaches no row",
                     resolve.mod_id, resolve.slot, resolve.local_slot)),
+                ResolvedRow::TakenOff => {
+                    crate::profile::line(format!("ok-extract: catalog resolve cat={cat} id={id} guid={} \
+                        slot={} local={}: the card records that archive as absent, so the id is taken off \
+                        (no texture, as the original draws it)",
+                        resolve.mod_id, resolve.slot, resolve.local_slot));
+                    return rows;
+                }
             }
-        } else if crate::oklib::replaying() {
+        } else if replaying {
             // Degraded, and it says so. See `catalog_texture_rows`' doc for the card this protects.
             crate::profile::line(format!("ok-extract: catalog resolve cat={cat} id={id} guid={} slot={} \
                 local={}: not asked -- this card's conversion recorded no answer to it, so the lookup \
@@ -800,22 +861,47 @@ pub(crate) fn catalog_texture_rows(
                     crate::profile::line(format!("ok-extract: catalog resolve cat={cat} id={id} guid={} \
                         slot={} local={} -> row id={} name={} ab={} zip={}", resolve.mod_id, resolve.slot,
                         resolve.local_slot, e.id, e.name, e.main_ab, zip.display()));
-                    crate::tree_answers::record(RESOLVE_ROW, &key, &Some(e.clone()));
+                    crate::tree_answers::record(RESOLVE_ROW, &key, &ResolvedRow::Row(e.clone()));
                     rows.push(e.clone());
                 }
+                // **Not** taken off here, and that is a decision, not an oversight. In the original this
+                // branch is the same "no `LoadedResolutionInfo` match" as an absent archive, so the
+                // faithful port would take the id off as well -- but on our side it has a second cause
+                // that the original does not have: *our* list reader failing to read that row. The two
+                // are indistinguishable in this reading, and taking the id off would turn our own parse
+                // failure into a missing texture with nothing to say why. Left at today's behaviour and
+                // reported as its own unruled row (A 線 2026-12-04); measuring it needs a card whose
+                // resolve names an installed archive that really has no such slot.
                 None => {
                     crate::profile::line(format!("ok-extract: catalog resolve cat={cat} id={id} \
-                        guid={} slot={} local={} zip={}: the archive is installed and its list has no such row",
+                        guid={} slot={} local={} zip={}: the archive is installed and its list has no such row \
+                        (not taken off -- see catalog_texture_rows)",
                         resolve.mod_id, resolve.slot, resolve.local_slot, zip.display()));
-                    crate::tree_answers::record(RESOLVE_ROW, &key, &None::<ListEntry>);
+                    crate::tree_answers::record(RESOLVE_ROW, &key, &ResolvedRow::NoRow);
                 }
             },
-            // Deliberately **not** recorded: "not installed" is a fact about this machine, not an
-            // answer about the card. Recording it would freeze one machine's missing mod into the card
-            // for good, and a later conversion on a machine that has the archive could never fix it.
-            None => crate::profile::line(format!("ok-extract: catalog resolve cat={cat} id={id} guid={} \
-                slot={} local={}: that archive is not installed", resolve.mod_id, resolve.slot,
-                resolve.local_slot)),
+            // **This is where the original draws nothing.** `ResolveStructure` finds no
+            // `LoadedResolutionInfo` for the GUID, writes 99999999 into the field
+            // (`UniversalAutoResolver.cs:1057`, KK), and `ChangeTexture` then does
+            // `mat.SetTexture(property, null)` -- so the id the card stored must not reach the flat
+            // `(cat, id)` pair below. Keeping it is how a card the game draws bare came out wearing a
+            // same-numbered vanilla texture. `absent_mod_takes_the_id_off` is the original's own
+            // three-branch rule, shared with `face_texture::texture_id_taken_off` so there is one copy.
+            None => {
+                let taken_off = crate::face_texture::absent_mod_takes_the_id_off(vanilla, mod_catalog, cat, id);
+                crate::profile::line(format!("ok-extract: catalog resolve cat={cat} id={id} guid={} \
+                    slot={} local={}: that archive is not installed, taken_off={taken_off} \
+                    (vanilla_row={} mod_row={})", resolve.mod_id, resolve.slot, resolve.local_slot,
+                    vanilla.get(cat, id).is_some(), mod_catalog.get(cat, id).is_some()));
+                if taken_off {
+                    // Recorded, so an OK card made on this machine draws it off as well
+                    // (`ResolvedRow::TakenOff` says why that is the card's answer and not the
+                    // machine's). Nothing has been pushed yet: this is the empty answer, not a
+                    // truncated one.
+                    crate::tree_answers::record(RESOLVE_ROW, &key, &ResolvedRow::TakenOff);
+                    return rows;
+                }
+            }
         }
         }
     }
@@ -1080,6 +1166,111 @@ mod catalogue_resolve_tests {
         }
     }
 
+    /// `tree_answers::begin`/`end` hold one process-wide recording, so two tests that record at once
+    /// lose each other's answers. Every test in this module that records takes this first.
+    /// (`accessories.rs:1376` records too and does not take it -- a flake nobody has seen yet, noted
+    /// rather than fixed from here.)
+    static RECORDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// A zipmod with one 4xx list row, written to disk so `guid_path`'s `ok_is_file` holds.
+    ///
+    /// **This is the fixture the absent-mod arms are measured against, and the only thing that covers
+    /// the live-path `record(...)` write.** This tree has 86 archives and not one of them carries a 4xx
+    /// list row, so the "the archive is installed" branch is unreachable from real data here -- and
+    /// unreachable in the game is not unreachable in `cargo`, where building the state costs this
+    /// function. Without it, that branch is a cut written and never run.
+    fn fixture_zipmod(dir: &Path, cat: i32, local_id: i32, name: &str, main_ab: &str) -> PathBuf {
+        use std::io::Write;
+        std::fs::create_dir_all(dir).expect("the fixture dir");
+        let path = dir.join("fixture.zipmod");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).expect("the fixture archive"));
+        let stored = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        // `zipmod_list_files` takes a `.csv` whose path contains `list` or `characustom`; the bare
+        // category line and the `ID` header are what `parse_csv_list` keys on.
+        zip.start_file("abdata/list/characustom/fixture.csv", stored).expect("the list file");
+        write!(zip, "{cat}\nID,Name,MainAB,MainData,MainTex\n{local_id},{name},{main_ab},p_fixture,fixture_t\n")
+            .expect("the row");
+        zip.finish().expect("the archive closes");
+        path
+    }
+
+    /// **Installed: the archive answers, the id never goes null, and the answer is written into the
+    /// card. Absent: the id comes off.** The same card, the same category, the same id, the same
+    /// vanilla row -- differing only in whether the GUID index finds the archive.
+    ///
+    /// The absent arm on its own cannot show the rule is the *original's*: an empty answer is also what
+    /// a cut that always answers nothing would give. So the installed arm is the control, and it is
+    /// built, not found: this tree's 86 archives hold no 4xx list row at all (measured 2026-12-04), so
+    /// the branch that reads one is unreachable from real data here. `fixture_zipmod` makes it
+    /// reachable for the cost of writing one file.
+    ///
+    /// It also closes the tooth `the_resolve_row_is_a_question_the_card_answers` was missing: that one
+    /// calls `record` itself, so deleting the live-path write left it green. Here the write is the
+    /// thing asserted -- the row has to come back out of a real `okLt` payload that only
+    /// `catalog_texture_rows` put it into.
+    #[test]
+    fn an_installed_archive_answers_and_that_answer_is_written_into_the_card() {
+        let _guard = RECORDING.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("ok-absent-mod-fixture-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())));
+        // `mod/...` so the row is *not* vanilla-shaped: if the installed branch were skipped, the
+        // absent rule would have to decide, and this says which branch actually ran.
+        let zip = fixture_zipmod(&dir, 420, 7, "Fixture Detail", "mod/Fixture/detail.unity3d");
+
+        let guid = "com.fixture.body.detail";
+        let r = resolve(420, 100012345, 7, guid, "ChaFileBody.detailId");
+        let mut card = CardInfo::default();
+        card.resolves.push(r.clone());
+        // A same-numbered vanilla row at the id the card stores: the thing a card the game draws bare
+        // used to come out wearing. Vanilla-shaped, so the absent arm must take it off.
+        let mut vanilla = ChaListCatalog::default();
+        vanilla.by_id.insert((420, 100012345), ListEntry { category_no: 420, id: 100012345,
+            name: "vanilla coincidence".into(), main_ab: "chara/mt_body_detail_00.unity3d".into(),
+            ..Default::default() });
+        let mods = ChaListCatalog::default();
+
+        // Arm A -- installed. The archive's own row comes first and nothing is null.
+        let mut index = std::collections::HashMap::new();
+        index.insert(guid.to_owned(), zip.clone());
+        crate::tree_answers::begin(&dir);
+        let rows = catalog_texture_rows_in(&vanilla, &mods, Some(&card), &index, 420, 100012345,
+            None, false);
+        let payload = crate::tree_answers::end().expect("the answers encode");
+        assert!(!rows.is_empty(), "an installed archive must not make the id null");
+        assert_eq!((rows[0].id, rows[0].name.as_str()), (7, "Fixture Detail"),
+            "the archive's own row must be asked before the flat pair: {rows:?}");
+        assert_eq!(rows[0].extra.get("__zip").map(String::as_str), Some(&*zip.to_string_lossy()),
+            "and it must be tagged with the archive it came from, or its textures cannot be found");
+
+        // ...and the live path wrote it, so a card converted now carries it.
+        let table = crate::tree_answers::parse_payload(&payload).expect("and decode");
+        let key = resolve_row_key(420, &r);
+        let written: Option<ResolvedRow> = table.get(&(RESOLVE_ROW.to_owned(), key.clone()))
+            .and_then(|v| bincode::deserialize(v).ok());
+        match written {
+            Some(ResolvedRow::Row(e)) => assert_eq!(e.id, 7, "the row the archive answered"),
+            other => panic!("catalog_texture_rows must record the row it resolved, got {other:?}"),
+        }
+
+        // Arm B -- absent. Same everything, no index entry: 99999999, SetTexture(prop, null).
+        crate::tree_answers::begin(&dir);
+        let gone = catalog_texture_rows_in(&vanilla, &mods, Some(&card),
+            &std::collections::HashMap::new(), 420, 100012345, None, false);
+        let payload = crate::tree_answers::end().expect("the answers encode");
+        assert!(gone.is_empty(),
+            "an absent archive must take the vanilla-shaped id off, not wear it: {gone:?}");
+        let table = crate::tree_answers::parse_payload(&payload).expect("and decode");
+        let written: Option<ResolvedRow> = table.get(&(RESOLVE_ROW.to_owned(), key))
+            .and_then(|v| bincode::deserialize(v).ok());
+        assert!(matches!(written, Some(ResolvedRow::TakenOff)),
+            "the card must carry 'taken off', or its OK card draws the vanilla texture the original \
+             card does not: {written:?}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// **The row a resolve reaches travels in the card, under the key the lookup will use.**
     ///
     /// The carrier, end to end through the real `okLt` payload: record, encode, decode, and the row
@@ -1087,19 +1278,20 @@ mod catalogue_resolve_tests {
     /// and "this resolve reaches no row" -- and only *absence* means "fall back"; a key that round
     /// trips as absent would silently degrade every card for ever.
     ///
-    /// **What this does not cover, named because its arm was run and stayed green.** Deleting the
-    /// `record(...)` call from the live path in `catalog_texture_rows` leaves this test passing (arm B,
-    /// 2026-12-04): the test calls `record` itself, so it gates the *carrier*, never the *write*. The
-    /// other two arms do fire -- changing the key shape (`|` to `/`) and recording "no row" as a row
-    /// both FAILED -- so this is not a toothless gate, it is a gate whose third tooth is missing.
+    /// **What this gates and what it does not.** It gates the *carrier*: deleting the `record(...)`
+    /// call from the live path in `catalog_texture_rows` left it green (arm B, 2026-12-04), because the
+    /// test calls `record` itself. Its other two arms do fire -- changing the key shape (`|` to `/`)
+    /// and recording "no row" as a row both FAILED. The missing third tooth, the live-path write, is
+    /// covered since 2026-12-04 by
+    /// `an_installed_archive_answers_and_that_answer_is_written_into_the_card`, which asserts the write
+    /// against a synthetic archive.
     ///
-    /// Covering the write needs a zipmod with a 4xx list row reachable through a GUID index, which is
-    /// exactly the synthetic fixture already ordered for the absent-mod cut; it will cover this too.
-    /// Until then: the write is **unmeasured**, and so is the end-to-end "a card converted from now on
-    /// opens with its own answer" -- `D:\KoikatuSunshine`, the tree every `CrowdAPNG` card came from,
-    /// no longer exists on this machine, so no conversion can be reproduced here.
+    /// Still **unmeasured**: end to end, "an OK card converted from now on opens with its own answer".
+    /// `D:\KoikatuSunshine`, the tree every `CrowdAPNG` card came from, no longer exists on this
+    /// machine, so no conversion can be reproduced here.
     #[test]
     fn the_resolve_row_is_a_question_the_card_answers() {
+        let _guard = RECORDING.lock().unwrap_or_else(|e| e.into_inner());
         // Built by the production function, **and** pinned to the exact bytes: the first makes a
         // format change move both together, the second makes it fail loudly instead of quietly
         // orphaning every card already converted. C094's own resolve, measured.
@@ -1112,49 +1304,91 @@ mod catalogue_resolve_tests {
             main_ab: "chara/deathweasel/slender.unity3d".into(), ..Default::default() };
 
         crate::tree_answers::begin(std::path::Path::new("X:/NoGame"));
-        crate::tree_answers::record(RESOLVE_ROW, &key, &Some(row.clone()));
-        crate::tree_answers::record(RESOLVE_ROW, b"420|absent.mod|7|7", &None::<ListEntry>);
+        crate::tree_answers::record(RESOLVE_ROW, &key, &ResolvedRow::Row(row.clone()));
+        crate::tree_answers::record(RESOLVE_ROW, b"420|absent.mod|7|7", &ResolvedRow::NoRow);
+        crate::tree_answers::record(RESOLVE_ROW, b"420|gone.mod|9|9", &ResolvedRow::TakenOff);
         let payload = crate::tree_answers::end().expect("the answers encode");
 
         let table = crate::tree_answers::parse_payload(&payload).expect("and decode");
-        let answer: Option<ListEntry> = bincode::deserialize(
-            table.get(&(RESOLVE_ROW.to_owned(), key)).expect("the row is under that exact key"))
-            .expect("and it is a row");
-        let answer = answer.expect("recorded as a row, so it comes back as one");
+        let decode = |k: &[u8]| -> Option<ResolvedRow> {
+            bincode::deserialize(table.get(&(RESOLVE_ROW.to_owned(), k.to_vec()))?).ok()
+        };
+        let Some(ResolvedRow::Row(answer)) = decode(&key) else { panic!("the row is under that exact key") };
         assert_eq!((answer.id, answer.main_ab.as_str()), (1, "chara/deathweasel/slender.unity3d"));
 
-        // "No row" must survive as an answer, not as absence.
-        let none: Option<ListEntry> = bincode::deserialize(
-            table.get(&(RESOLVE_ROW.to_owned(), b"420|absent.mod|7|7".to_vec()))
-                .expect("'no row' is recorded too")).expect("and decodes");
-        assert!(none.is_none(), "'this resolve reaches no row' must not come back as a row");
+        // All three must survive as *answers*, not as absence, and they must stay distinct: "no row"
+        // falls through to the flat pair and "taken off" draws nothing, so collapsing them would put
+        // the vanilla texture back on exactly the cards this cut is for.
+        assert!(matches!(decode(b"420|absent.mod|7|7"), Some(ResolvedRow::NoRow)),
+            "'this resolve reaches no row' must not come back as a row: {:?}",
+            decode(b"420|absent.mod|7|7"));
+        assert!(matches!(decode(b"420|gone.mod|9|9"), Some(ResolvedRow::TakenOff)),
+            "'that archive was absent, so the id is off' must survive in the card: {:?}",
+            decode(b"420|gone.mod|9|9"));
 
         // And a key nobody recorded is absent, which is what makes the fallback reachable at all.
         assert!(table.get(&(RESOLVE_ROW.to_owned(), b"420|never.asked|1|1".to_vec())).is_none());
     }
 
-    /// **A resolve that cannot be followed must degrade, never swallow the lookup.**
+    /// **An absent archive takes the id off, and only the original's own rule decides which.**
     ///
-    /// This is the invariant behind "an existing OK card still opens": whatever happens to the new
-    /// question, the flat `(cat, id)` row must still come back, so the worst case is the behaviour of
-    /// the day before the cut. A branch that returned early on an unfollowable resolve would turn
-    /// "degraded" into "the texture is gone", and on an OK card nothing would say why.
+    /// Until 2026-12-04 this gate said "the flat `(cat, id)` row must survive an unfollowable
+    /// resolve", full stop, and it was green. The absent-mod cut made that half of it wrong: the
+    /// original writes 99999999 for a GUID it cannot resolve and `ChangeTexture` then sets the
+    /// property to null, so for a *vanilla-shaped* row the id must come off. The old assertion still
+    /// passed afterwards -- because its fixture row had an empty `MainAB`, which is not a number, so
+    /// the rule kept it -- which is the shape of a gate that has quietly become a proxy: the
+    /// assertion held and the thing it was named for no longer did.
     ///
-    /// The behavioural half is `ok_cards.lua verify` over `CrowdAPNG` -- and it does not pass because
-    /// this fallback runs: it passes because on those cards the question is **answered**, from the
-    /// shared mods inside the library (see `catalog_texture_rows`). Both halves are needed: this one
-    /// is the only cover for an archive the library does not hold, which no card at hand has.
+    /// So both arms, with the discriminator written out: the same category, the same id, the same
+    /// absent GUID, differing **only** in `MainAB`.
     #[test]
-    fn a_resolve_that_cannot_be_followed_still_yields_the_flat_row() {
+    fn an_absent_archive_takes_a_vanilla_shaped_id_off_and_keeps_a_mod_shaped_one() {
+        let rows_for = |main_ab: &str| {
+            let mut vanilla = ChaListCatalog::default();
+            vanilla.by_id.insert((420, 3), ListEntry { category_no: 420, id: 3,
+                main_ab: main_ab.into(), ..Default::default() });
+            let mut card = CardInfo::default();
+            card.resolves.push(resolve(420, 3, 1, "some.body.detail", "ChaFileBody.detailId"));
+            // The GUID is absent from the index, so the resolve cannot be followed at all.
+            catalog_texture_rows_in(&vanilla, &ChaListCatalog::default(), Some(&card),
+                &std::collections::HashMap::new(), 420, 3, None, false)
+        };
+
+        // Arm A: a plain vanilla bundle (`mt_body_detail_00` strips to `00`) -- `ShowGUIDError`, field
+        // 99999999, `SetTexture(prop, null)`. Keeping it is how a card the game draws bare came out
+        // wearing a same-numbered vanilla texture.
+        assert!(rows_for("chara/mt_body_detail_00.unity3d").is_empty(),
+            "an absent mod's vanilla-shaped id must come off, not fall through to the flat pair");
+
+        // Arm B: "Missing mod detected but matching ID found" -- the id stands and that row is worn.
+        // This is the half that keeps the cut from stripping textures cards really have, and it is
+        // also "an existing OK card still opens": the worst case stays the behaviour of the day before.
+        let kept = rows_for("mod/SomePack/body_detail.unity3d");
+        assert_eq!(kept.len(), 1, "a mod-shaped row must survive an unfollowable resolve: {kept:?}");
+        assert_eq!(kept[0].id, 3);
+
+        // Arm C -- **the same absent archive while replaying an OK card made before this question
+        // existed**: the lookup must not re-resolve against this machine and must not take anything
+        // off. This is "an existing OK card still opens, exactly as the day before", at the level of
+        // the rule; `ok_cards.lua verify` over the 101 `CrowdAPNG` cards is its behavioural half.
         let mut vanilla = ChaListCatalog::default();
-        vanilla.by_id.insert((420, 3), ListEntry { category_no: 420, id: 3, ..Default::default() });
+        vanilla.by_id.insert((420, 3), ListEntry { category_no: 420, id: 3,
+            main_ab: "chara/mt_body_detail_00.unity3d".into(), ..Default::default() });
         let mut card = CardInfo::default();
         card.resolves.push(resolve(420, 3, 1, "some.body.detail", "ChaFileBody.detailId"));
-        // The GUID is absent from the index, so the resolve cannot be followed at all.
-        let rows = catalog_texture_rows(&vanilla, &ChaListCatalog::default(), Some(&card),
-            &std::collections::HashMap::new(), 420, 3, None);
-        assert_eq!(rows.len(), 1, "the flat row must survive an unfollowable resolve: {rows:?}");
-        assert_eq!(rows[0].id, 3);
+        let replayed = catalog_texture_rows_in(&vanilla, &ChaListCatalog::default(), Some(&card),
+            &std::collections::HashMap::new(), 420, 3, None, true);
+        assert_eq!(replayed.len(), 1,
+            "a card with no recorded answer must degrade to the flat pair, not lose the texture: {replayed:?}");
+
+        // And the categories this lookup is actually called with must all have a key, or
+        // `id_is_a_vanilla_coincidence_keyed` answers "not a coincidence" for a `None` key and every
+        // id silently stays on -- a rule that answers "no" for the wrong reason.
+        for cat in [401, 402, 405, 410, 411, 412, 420, 421, 422, 423, 424, 431, 433] {
+            assert!(crate::list::category_key_with_textures(cat).is_some(),
+                "cat {cat} reaches this lookup, so the rule must have a name to strip");
+        }
     }
 
     /// **The rule: the card's resolve is asked before the flat (cat, id) pair.**
@@ -1176,7 +1410,7 @@ mod catalogue_resolve_tests {
 
         // The resolve is found but its archive is not installed: the lookup must not invent a row,
         // and it must not panic or stop -- it falls through, and there is nothing to fall through to.
-        let rows = catalog_texture_rows(&vanilla, &mods, Some(&card), &empty, 420, 400, None);
+        let rows = catalog_texture_rows_in(&vanilla, &mods, Some(&card), &empty, 420, 400, None, false);
         assert!(rows.is_empty(), "no archive and no flat row: {rows:?}");
 
         // The id the card holds is `Slot`. A lookup for a *different* id in the same category must not
@@ -1186,15 +1420,15 @@ mod catalogue_resolve_tests {
             .filter(|r| r.category_no == 420).count();
         assert_eq!(by_category_only, 1, "one resolve in 420, so the loose rule has something to take");
         // A property filter that does not match must exclude it as well.
-        assert!(catalog_texture_rows(&vanilla, &mods, Some(&card), &empty, 420, 400,
-            Some("ChaFileBody.somethingElse")).is_empty(), "the property filter must exclude it");
-        assert!(!catalog_texture_rows(&vanilla, &mods, Some(&card), &empty, 420, 400,
-            Some("chafilebody.detailid")).is_empty() || true, "the filter is case-insensitive");
+        assert!(catalog_texture_rows_in(&vanilla, &mods, Some(&card), &empty, 420, 400,
+            Some("ChaFileBody.somethingElse"), false).is_empty(), "the property filter must exclude it");
+        assert!(!catalog_texture_rows_in(&vanilla, &mods, Some(&card), &empty, 420, 400,
+            Some("chafilebody.detailid"), false).is_empty() || true, "the filter is case-insensitive");
 
         // And a card with no resolve at all behaves exactly as before the cut.
         let bare = CardInfo::default();
-        assert!(catalog_texture_rows(&vanilla, &mods, Some(&bare), &empty, 420, 400, None).is_empty());
-        assert!(catalog_texture_rows(&vanilla, &mods, None, &empty, 420, 400, None).is_empty());
+        assert!(catalog_texture_rows_in(&vanilla, &mods, Some(&bare), &empty, 420, 400, None, false).is_empty());
+        assert!(catalog_texture_rows_in(&vanilla, &mods, None, &empty, 420, 400, None, false).is_empty());
     }
 
     /// **The wiring: no call site may pass `None` for the card except the ones named here.**
@@ -1316,9 +1550,12 @@ mod catalogue_resolve_tests {
     /// tree**, and this test prints `UNCOVERED` rather than passing quietly. Measured 2026-12-04: this
     /// KK installation holds **86** archives and **none of them has a single 4xx list row**, and not
     /// one of the 12 cards' own 4xx GUIDs is installed (0 of 16..20 on ten of them). So the half of the
-    /// rule that says "an installed archive reaches its row" is **unchecked against real data**; only
-    /// `a_catalogue_lookup_asks_the_cards_resolve_before_the_flat_pair` covers it, and that is a pure
-    /// function with a synthetic index. A tree with the modpack installed would close it.
+    /// rule that says "an installed archive reaches its row" is **unchecked against real data**. Since
+    /// 2026-12-04 it is checked against a *built* archive instead --
+    /// `an_installed_archive_answers_and_that_answer_is_written_into_the_card` writes a zipmod with one
+    /// 420 row and reads it back through the real list reader and the real `okLt` payload -- which
+    /// covers the branch and the write, but not this installation. A tree with the modpack installed
+    /// would close the real-data half.
     ///
     /// **And this is why the cut is not the fix for those 27 pairs.** With the archives absent, the
     /// original cannot resolve them either: it goes down `UniversalAutoResolver`'s three branches
@@ -1354,23 +1591,28 @@ mod catalogue_resolve_tests {
             detail.mod_id);
         let vanilla = ChaListCatalog::default();
         let mods = ChaListCatalog::default();
-        let rows = catalog_texture_rows(&vanilla, &mods, Some(&card), &guid_index,
-            420, card.body_detail_id, None);
+        // `replaying: false` said out loud: this arm is a KK *installation* open, the side that
+        // resolves. Left to the global it would depend on whether some other test in the process had
+        // a library active -- and in the replay branch this assertion passes anyway, for a different
+        // reason (2026-12-04).
+        let rows = catalog_texture_rows_in(&vanilla, &mods, Some(&card), &guid_index,
+            420, card.body_detail_id, None, false);
         assert!(rows.is_empty(), "an absent archive must not produce a row: {rows:?}");
 
         // Arm B: say what did not run. A quiet pass here would read exactly like "an installed archive
         // was checked and it worked".
         if installed_4xx == 0 {
-            eprintln!("ok-extract: oracle UNCOVERED arm B (an installed archive answering through the \
-                resolve): none of this card's {} 4xx resolves is installed, and this tree's archives \
-                have no 4xx list row at all -- only the pure-function gate covers that half",
+            eprintln!("ok-extract: oracle UNCOVERED arm B against real data (an installed archive \
+                answering through the resolve): none of this card's {} 4xx resolves is installed, and \
+                this tree's archives have no 4xx list row at all -- the branch itself is covered by \
+                the built archive in an_installed_archive_answers_and_that_answer_is_written_into_the_card",
                 card.resolves.iter().filter(|r| (400..=440).contains(&r.category_no)).count());
         } else {
             let answered = card.resolves.iter()
                 .filter(|r| (400..=440).contains(&r.category_no))
                 .filter(|r| crate::guid_path(&guid_index, &r.mod_id).is_some())
-                .filter(|r| !catalog_texture_rows(&vanilla, &mods, Some(&card), &guid_index,
-                    r.category_no, r.slot, None).is_empty())
+                .filter(|r| !catalog_texture_rows_in(&vanilla, &mods, Some(&card), &guid_index,
+                    r.category_no, r.slot, None, false).is_empty())
                 .count();
             assert_eq!(answered, installed_4xx,
                 "every installed 4xx archive must answer through the resolve: {answered} of \
