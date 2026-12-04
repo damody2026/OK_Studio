@@ -14677,3 +14677,38 @@ verify81 的五步全绿（cargo check ×2、cargo test --release --lib、两个
   - 读到 1 ⇒ 没有分歧，那一列关掉；
   - 读到约 1.129 ⇒ `apply_me_floats` 的 key 没对上；
   - 读到 1.534 ⇒ 还有第三个写入者，要找。
+
+## 2026-12-04　c03 眼线与 c12 鞋子：KKUSS 是卡片 ME 要求的；原作那台 KK 载不进 KKUSS，所以停在 Shader Forge ⇒ 分歧来自安装差异，不是我们选错配方（F 组 f-yvonne，离线读卡＋既有 KK log）
+
+**问题**（协调者 ③）：
+- 我们把 c03 的 `cf_O_eyeline` 与 c12 的 `cf_shoes_o_baseball` 画成 KKUSS（55）。
+- 原作同一个部件：c03 是 `Shader Forge/toon_eyew_lod0`，c12 是 `Shader Forge/main_opaque`（`KKGI1204`）。
+- 问：为什么不同。
+
+**① 卡片要的是 KKUSS**（`me_shader.lua` 读 ME 的 `MaterialShaderList`，输出 `F:\OpenKoikatsu\Saved\Tests\MECards1204\me_shader_c03_c12.txt`）：
+- c03 shader[164]：`cf_m_eyeline_00_up` ObjectType 4，`ShaderName=KKUSS`，`ShaderNameOriginal=Shader Forge/toon_eyew_lod0`。
+  - c03 共 164 行，KKUSS 只有这一行。
+- c12 shader[32]：`cf_m_shoes_baseball` ObjectType 1，CoordinateIndex 0，Slot 7，`ShaderName=KKUSS`，`ShaderNameOriginal=Shader Forge/main_opaque`。
+  - c12 其他 KKUSS 行（`Dunks_nm`、`cf_m_top_jtanktop`、`top_priv_mika001`、`heelbootsA_mat`）在 CoordinateIndex 2／6，不是开的那一套。
+- ⇒ 我们画成 KKUSS，是**照着卡片的 ME 换 shader**。
+
+**② 原作那台 KK 载不进 KKUSS**：
+- `Saved/Tests/KKGI1204/output_log.txt` 里有 `[Material Editor] Could not load shader:KKUSS`：
+  - c03 加载区段 2 行（607017、622424）
+  - c12 加载区段 3 行（2370846、2403324、2405658）
+  - **其余 10 张卡 0 行**
+- 每一行都按它前面最近的 `Sideloader Loading card [...]` 归卡。
+- 同一份 log 里，KKUTS 系列（身体、脸）在原作是载得进的（本档 `_GI_Intensity` 那一条读到 `KKUTS`／`KKUTSeye`／`KKUTSeyew`）。
+  - ⇒ 那台 KK 缺的是 KKUSS 这一支，不是整个 UTS 系列都没有。
+- ME 载不进 shader 时保留原 shader ⇒ 原作停在 `ShaderNameOriginal`。
+
+**结论**：
+- 267 个部件里这 2 个的配方分歧，是**参考安装缺一个 shader mod**。
+- 我们这侧照卡片要求换了 KKUSS，是对的那一边。KKUSS 来自基础库共用的 ME shader 包。
+- 不是我们的配方选择错。不改程序。
+- 对照要用的话，这 2 个部件在这组参考里**不可比**（参考是缺 mod 的画面）。
+  - 「SH 在我们这 2 个部件上看不看得见」那一格跟着失去参考，不再追。
+- **同一份 log 顺手看到的、未查的**：c03／c09 的 `xukmi/HairPlusTess`、c12 的 `xukmi/HairFrontPlusReflect`、`IBL_Shader_alpha`，以及多张卡的 `Az/Standard*`，在原作也载不进。
+  - 那些部件在参考里同样停在原 shader。
+  - 我们这侧对它们怎么处理（`accessories.rs:780-796` 的 supported 清单只放行 skin 系列）没读。
+  - 这一类要分卡列清单才知道影响多少部件，单独一列。
