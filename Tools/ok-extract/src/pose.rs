@@ -3828,3 +3828,73 @@ pub fn bind_poses_from_object(object: &UnityObject) -> Vec<Mat4> {
     }
     out
 }
+
+#[cfg(test)]
+mod limb_correction_pinning_tests {
+    use super::*;
+
+    /// (a) The invariant the card reader's fix leans on: with the scene **pinned**, two different clips give
+    /// the same limb corrections, so a drawn body does not change proportion when the user picks an
+    /// animation. `clip_scene_mode` answers 1..=4 from the mode alone, without touching the installation,
+    /// so this half is offline.
+    ///
+    /// **Its falsifying control is (b), and it has to be**: offline, `clip_scene` cannot reach any scene but
+    /// `Maker` -- an empty game root returns `Maker` on its first line, and a non-empty one that holds no
+    /// clip data falls through to `unwrap_or(ClipScene::Maker)`. So under mode 0 every clip name answers
+    /// `Maker` here and this assertion would pass **vacuously**. The difference mode 0 really makes is only
+    /// visible against a real installation, which is what (b) records.
+    #[test]
+    fn a_pinned_scene_gives_two_different_clips_the_same_limb_corrections() {
+        let game = std::path::Path::new("");
+        let scale_of = |mode: i32, clip: &str| {
+            let (arm, hand) = crate::anim::clip_limb_corrections_mode(game, clip, mode);
+            let bone = |name: &str| Tf { sibling_index: None, name: name.into(), parent: None,
+                pos: [0.0; 3], rot: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3] };
+            let mut tfs = std::collections::HashMap::new();
+            tfs.insert(1, bone("cf_j_forearm01_L"));
+            tfs.insert(2, bone("cf_j_hand_L"));
+            let mut skel = Skeleton { names: Vec::new(), worlds: Vec::new(), rest: Vec::new(),
+                smr_count: 2, tfs: tfs.into(), bone_ids: vec![1, 2], source_mesh: 0 };
+            apply_scene_limb_size_corrections_locals(&mut skel, arm, hand);
+            (skel.tfs[&1].scale, skel.tfs[&2].scale)
+        };
+        // Every pinned mode: the clip name does not enter the answer.
+        for mode in 1..=4 {
+            assert_eq!(scale_of(mode, "GSit_00"), scale_of(mode, "f_aruki_00_00_01"),
+                "a pinned scene must not let the clip name change the body's proportions (mode {mode})");
+        }
+        // And the values each pinned mode stands for, so a change to the table is said here too.
+        // KK's own source: `ChaControl.cs:579-581` (0.92 x-only, 0.9 y/z-only) under
+        // `enableCorrectArmSize`/`enableCorrectHandSize`, which `CustomScene.cs:66` sets true on entering
+        // the character maker and `:129` restores to false/true on leaving it.
+        assert_eq!(scale_of(1, "GSit_00"), ([0.92, 1.0, 1.0], [1.0, 0.9, 0.9]), "maker");
+        assert_eq!(scale_of(2, "GSit_00"), ([1.0, 1.0, 1.0], [1.0, 0.9, 0.9]), "normal");
+        assert_eq!(scale_of(3, "GSit_00"), ([1.0, 1.0, 1.0], [1.0, 1.0, 1.0]), "h/esthetic");
+        assert_eq!(scale_of(4, "GSit_00"), ([1.0, 1.0, 1.0], [1.0, 0.9, 0.9]), "studio");
+    }
+
+    /// (b) The same two clips under mode **0** (follow the clip), against a real installation: they differ,
+    /// and that is why the reader has to pin. These are the measured values, c01 of the 12 KK cards against
+    /// the KK installation, `OK_ARMLOG`, 2026-12-04 -- the forearm's own `local_scale.x` was `1.000000`
+    /// under the walk clip and `0.920000` under the maker clip, i.e. 21.98 cm against 20.22 cm on that card.
+    /// Green on purpose: mode 0 following the clip is the ported behaviour of KK's per-scene flags, so a
+    /// Rust test that failed here would be asserting that a faithful API should do something else. The
+    /// thing that is wrong lives in the reader, which passes 0 instead of pinning.
+    #[test]
+    #[ignore = "game oracle: resolves clip scenes from a Koikatsu 1 installation (set OK_TEST_GAME_ROOT)"]
+    fn following_the_clip_lets_two_clips_disagree_which_is_why_the_reader_pins() {
+        let game = crate::test_support::game_path("");
+        // Said, not a silent `return`: a game-oracle test that skips prints exactly the same "ok" as one
+        // that ran every assertion, so without this line "the installation is not here" and "the two clips
+        // really do disagree" are the same result.
+        if !game.join("abdata").is_dir() {
+            eprintln!("SKIPPED: no abdata under {} -- no assertion in this test ran", game.display());
+            return;
+        }
+        let arm_of = |clip: &str| crate::anim::clip_limb_corrections_mode(&game, clip, 0);
+        assert_eq!(arm_of("GSit_00"), (true, true), "a maker clip corrects the arm");
+        assert_eq!(arm_of("f_aruki_00_00_01"), (false, true), "a gameplay clip does not");
+        assert_ne!(arm_of("GSit_00").0, arm_of("f_aruki_00_00_01").0,
+            "if these ever agree, (a)'s pinning is no longer the thing that fixes the reader");
+    }
+}

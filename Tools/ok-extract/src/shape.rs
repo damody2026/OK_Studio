@@ -1516,11 +1516,21 @@ pub fn apply_body_shape_keys(
 /// it as "our rest skeleton" cannot tell "the rest is already short" from "shape shortened it".
 pub(crate) fn dump_arm_chain(skel: &Skeleton, stage: &str) {
     if std::env::var("OK_ARMLOG").is_err() { return; }
-    const CHAIN: [&str; 14] = [
+    // The last group is `apply_expression_bone_masked`'s **own** targets. Without them this dump cannot tell
+    // "the expression bone changed nothing" from "it writes bones this chain does not cover": the first
+    // thirteen names are written by shape, ABMX and the limb corrections, and comparing an
+    // expression-bone-on run against an off run over them gave 0/30 differing lines while the function was
+    // demonstrably running (2026-12-04). `arms_impl` writes `cf_d_shoulder02_*`, `elbows_impl` `cf_s_elbo_*`,
+    // `hands_impl` `cf_d_hand`/`cf_d_wrist`/`cf_d_forearm02`, `bust_impl` `cf_d_bust00`, `acs_null_impl`
+    // `a_n_neck` -- and `cf_d_arm01/02` are written only by `apply_expression_bone_arm_twists_only`, which
+    // the masked path does **not** call, so they are no evidence about it either way.
+    const CHAIN: [&str; 20] = [
         "cf_j_shoulder00_L", "cf_j_arm00_L", "cf_j_forearm01_L", "cf_j_hand_L",
         "cf_s_shoulder02_L", "cf_s_arm01_L", "cf_s_arm02_L", "cf_s_arm03_L",
         "cf_s_forearm01_L", "cf_s_forearm02_L", "cf_s_wrist_L",
         "cf_d_shoulder_L", "cf_d_arm01_L", "cf_d_arm02_L",
+        "cf_d_shoulder02_L", "cf_s_elbo_L", "cf_d_hand_L", "cf_d_wrist_L",
+        "cf_d_bust00", "a_n_neck",
     ];
     let by_name: std::collections::HashMap<&str, (i64, &crate::pose::Tf)> = skel.tfs.iter()
         .map(|(id, tf)| (tf.name.as_str(), (*id, tf))).collect();
