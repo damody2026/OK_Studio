@@ -730,6 +730,100 @@ pub(crate) fn dump_runtime_texture_settings(parts: &[crate::session::SessionPart
             p.role, p.name,
             dedicated.iter().map(|(n, b)| field(n, b)).collect::<Vec<_>>().join(" "),
             both.len(), both, both_without_record.len(), both_without_record));
+        // `OK_TEXPIX=1`: the stored payload's **own** statistics for the normal slots. Separate switch, not a
+        // column on the lines above, because it decodes every normal PNG (2048² here) and nothing else in this
+        // dump pays that.
+        //
+        // Why it is needed: "which value the shader sees" cannot be read off the flags. A payload whose flat
+        // region is 187 is `encode(0.5)`, and that is correct only if the slot also says sRGB; with the slot
+        // linear the shader reads 0.733 and a flat normal has become y≈+0.47. The flags alone print identically
+        // in both cases. Two statistics, not one: the mode is the flat plateau (a normal map is mostly flat),
+        // the median is the whole picture -- 187 and 224 were measured as different statistics of the same
+        // family of pictures, and reporting one of them as "the" value is how they got compared to each other.
+        //
+        // `asLinear` / `asSrgb` are the two readings of the same byte, printed side by side rather than one
+        // "effective" number: with no sampler record the decision belongs to the UE call site
+        // (`KKRuntimeMaterial.cpp:306` passes `Linear=true`, `:302`'s generic loop passes nothing), and this
+        // side must not assert which applied. `record=MISS` says exactly that the question is open.
+        if crate::profile::var("OK_TEXPIX").is_ok() {
+            // sRGB -> linear in float: the u8 helper quantises, and the whole question is a few thousandths.
+            let decode = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+            for key in ["_NormalMap", "_NormalMapForMatCap", "_NormalMapa"] {
+                let (src, bytes) = match p.shader_textures.get(key) {
+                    Some(b) => ("shader_textures", Some(b)),
+                    // Only `_NormalMap` has a dedicated field; naming the source keeps "the dedicated field is
+                    // empty" apart from "this slot has no dedicated field to look at".
+                    None if key == "_NormalMap" => ("dedicated", p.normal_map.as_ref()),
+                    None => ("no-dedicated-field", None),
+                };
+                let record = p.runtime_textures.get(key)
+                    .map_or_else(|| "record=MISS".to_owned(),
+                                 |v| format!("record=srgb={} mip_policy={}", v[3], v[4]));
+                let Some(bytes) = bytes else {
+                    crate::profile::line(format!(
+                        "OKTEXPIX {i} role={} name={} {key} src={src} {record} no-bytes", p.role, p.name));
+                    continue;
+                };
+                // A decode that fails says so and is counted as a failure; it never falls back to a number.
+                match crate::teximg::load_from_memory(bytes) {
+                    Err(e) => crate::profile::line(format!(
+                        "OKTEXPIX {i} role={} name={} {key} src={src} {record} DECODE-FAILED {e}",
+                        p.role, p.name)),
+                    Ok(img) => {
+                        let im = img.to_rgba8();
+                        let (mut g, mut a) = ([0u64; 256], [0u64; 256]);
+                        for px in im.pixels() { g[px[1] as usize] += 1; a[px[3] as usize] += 1; }
+                        let n: u64 = g.iter().sum();
+                        let mode = |h: &[u64; 256]| h.iter().enumerate()
+                            .max_by_key(|(_, c)| **c).map(|(v, c)| (v, *c)).unwrap_or((0, 0));
+                        let median = |h: &[u64; 256]| {
+                            let mut seen = 0u64;
+                            h.iter().enumerate().find(|(_, c)| { seen += **c; seen * 2 >= n })
+                                .map_or(255, |(v, _)| v)
+                        };
+                        let ((gm, gc), (am, ac)) = (mode(&g), mode(&a));
+                        // The whole-picture mode is **not** the flat normal region: on c01 it is G=255 with
+                        // A=0 over 40.6% of the texture, which is the UV island's exterior. A ruler whose
+                        // largest bin is the background cannot answer "what does a flat normal store here",
+                        // and 255/191 would read exactly like an answer. So the flat interior is selected by
+                        // the **alpha** channel, which is a different channel from the one being measured:
+                        // this format carries X in A (`x_from_red` above), so a flat normal is A≈128 while the
+                        // exterior is A=0. Both denominators are printed; a thin subset is reported as such
+                        // rather than as a value.
+                        let flat: u64 = a[126..=130].iter().sum();
+                        let mut gf = [0u64; 256];
+                        for px in im.pixels() { if (126..=130).contains(&px[3]) { gf[px[1] as usize] += 1; } }
+                        let nf: u64 = gf.iter().sum();
+                        let (gfm, gfc) = mode(&gf);
+                        let mut b = [0u64; 256];
+                        for px in im.pixels() { b[px[2] as usize] += 1; }
+                        let (bm, bc) = mode(&b);
+                        let unit = gm as f32 / 255.0;
+                        let flat_part = if nf * 200 < n {
+                            // Under 0.5% of the picture: say so, do not hand back a number that will be read
+                            // as the flat region's value.
+                            format!("flat_n={nf}/{n} TOO-THIN (no flat-region value)")
+                        } else {
+                            let median_f = {
+                                let mut seen = 0u64;
+                                gf.iter().enumerate().find(|(_, c)| { seen += **c; seen * 2 >= nf })
+                                    .map_or(255, |(v, _)| v)
+                            };
+                            let uf = gfm as f32 / 255.0;
+                            format!("flat_n={nf}/{n} flatModeG={gfm} flatModeG_share={gfc}/{nf} \
+                                     flatMedianG={median_f} flatAsLinear={uf:.4} flatAsSrgb={:.4}",
+                                    decode(uf))
+                        };
+                        crate::profile::line(format!(
+                            "OKTEXPIX {i} role={} name={} {key} src={src} {record} n={n} \
+                             modeG={gm} modeG_share={gc}/{n} medianG={} modeA={am} modeA_share={ac}/{n} \
+                             modeB={bm} modeB_share={bc}/{n} asLinear={unit:.4} asSrgb={:.4} \
+                             alphaBand126_130={flat} {flat_part}",
+                            p.role, p.name, median(&g), decode(unit)));
+                    }
+                }
+            }
+        }
         let st = |v: &[f32; 4]| format!("{:.4},{:.4},{:.4},{:.4}", v[0], v[1], v[2], v[3]);
         crate::profile::line(format!(
             "OKTEXSET-ST {i} role={} name={} main={} normal={} normal_detail={} normal_mask={} \
