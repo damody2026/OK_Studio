@@ -12517,3 +12517,40 @@ verify81 的五步全绿（cargo check ×2、cargo test --release --lib、两个
 （settling：materials_ready／shaders_compiling／动画清单），和被量的那个量无关。
 这和「重拍到过守门为止」不同：那里的守门是一个**画面**守门（角落像素），
 它挡得住介面、挡不住忙碌中的中间状态。**一个状态读回的守门不是一个画面守门。**
+
+## 2026-12-04　我把一个跨卡外推讲成读数，而真正的斜率是别人用骨头读回来的
+
+c12 的身长：KK 把男卡的 `shapeValueBody[0]` 写死成 `exType != 0 ? 1 : 0.6`
+（`ChaControl.cs:5235-5237`），而我们照卡片值套（c12 存的是 1.1499999，`exType=0`）。
+B 线量到剪影高度 12/12 ≤2 px，我据此报「冲突、未解」——**而我那一边不是读数**：
+
+```
+我用 12 张的 body.obj 外框高度对 shapeBody0 做相关，报「约 0.17～0.30 m/单位 ⇒ 该差约 36 px」
+而那四个点是**四张不同的卡**（头大小、腿长、脖子都不同），三段斜率是 0.44／0.165／0.287
+⇒ 非单调、差 2.7 倍，而我写成「0.17～0.30」**漏掉了 0.44 那一段**
+⇒ 36 px 是一个**跨卡外推的估计**，不可以和 B 线的 2 px 并排称「两边都是读数」
+```
+正确的尺是 B 线给的：参考侧 `cf_n_height` 的 `local_scale` 读回
+（c01 0.888／c11 0.936／c12 1.02399993），而三张卡的 shapeBody0 是 0.3／0.6／1.15
+⇒ `scale = 0.84 + 0.16 × v`，三点都对到 6 位 ⇒ **参考用的是 1.15，没有被写死**。
+若写死，c12 的高度骨会是 0.936（−8.6%、约 67 px）⇒ 2 px 从来就和「写死」不相容。
+**一个单卡导数（同一张卡只改一个值）比一次跨卡相关强得多，而我绕过它去外推。**
+
+### 而「为什么没写死」要把可达性逐个列出来，列完之后它变成一条潜伏
+
+```
+含那个写死的 UpdateShapeBodyValueFromCustomInfo 的呼叫点（主程式，全树扫过）：
+  ChaControl.cs:6741 在 **ReloadAsync** 里（不是 LoadAsync）
+  ChaCustom/CvsBodyShapeAll.cs:515/523/531 —— 捏人的身形面板
+Reload() 的呼叫者：Restore／ChangeSettingMannequin／RestoreMannequinHair／
+  ChangeCoordinateTypeAndReload×2／CharaViewer:801／LiveCharaSelectSprite×3／
+  ActionGame.Chara/Base:589／ADV CoordinateChange／clothesFileControl:85／
+  CustomChangeSystemMenu:85（还原角色）／HTest／MainCGChara
+⇒ **没有一个是「第一次载入一张卡」** ⇒ 平常开卡（捏人或 Studio）都不写死
+⇒ 我们照卡片值套，和平常开卡一致，这个候选死
+```
+**而 `ChangeCoordinateTypeAndReload` 就是换服装**（`ChangePlayerClothesComponent`、`HSprite`、
+`LiveCharaSelectSprite` 都走它），它传 `noChangeBody: true` 而那个写死在
+`if (!noChangeBody)` **之前** ⇒ **换一次服装就会写死**
+⇒ 读卡器会换服装 ⇒ 一条潜伏：男卡 ＋ `exType==0` ＋ 卡片值 ≠ 0.6 ＋ 开卡后换过服装。
+只写「平常开卡不写死」会把它藏起来，所以这一条要自己一列。
