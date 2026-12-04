@@ -59,11 +59,32 @@ static bool OKStreetIsGirlsDorm(const FOKStreetPlace& P){return FCString::Strcmp
 // In a girls' room: an anchor with a room, upstairs in the girls' dorm. The 1F rooms are the lounge with its kitchen
 // (d1-0102) and the small rooms by it, shared as before (with every room filtered, nobody went to the lounge).
 static bool OKStreetInGirlsRoom(const FOKStreetPlace& P,const FOKStreetModelAnchor& A){return OKStreetIsGirlsDorm(P)&&!A.Room.IsEmpty()&&OKStreetGirlsDormRoom(P,A.Position);}
+// The boys' rooms: upstairs in the boys' dorm, rooms with a room id (攻略 R2 #50). The same shape as the girls' dorm (400
+// in-room seats upstairs); a heroine is brought there by a meeting he set (a promise block, SpotFor picks her spot), and
+// is never given a spot in a boy's bedroom. The 1F lounge (d2-0102) is shared as before.
+static TAutoConsoleVariable<int32> CVarOKStreetBoysDormRooms(TEXT("ok.street.BoysDormRooms"),1,
+ TEXT("Street: 1 keeps heroines out of the boys' dorm's upstairs rooms (their anchors are never her spot); 0 as before 攻略 R2 #50."));
+static bool OKStreetInBoysRoom(const FOKStreetPlace& P,const FOKStreetModelAnchor& A){
+ return FCString::Strcmp(P.Id,TEXT("boys_dorm"))==0&&!A.Room.IsEmpty()&&OKStreetPlaceFloor(P,A.Position)>1;}
+// A private room in a dorm: a girls' room or a boys' room (the anchors guard 3 counts).
+static bool OKStreetInDormRoom(const FOKStreetPlace& P,const FOKStreetModelAnchor& A){return OKStreetInGirlsRoom(P,A)||OKStreetInBoysRoom(P,A);}
 // The candidate filter SpotFor uses (and ok.Street.Test dormspots asks directly): whether a heroine whose room is Mine may
-// be given this anchor. Not another heroine's room; with no room (every room held by this cast) no girls' room at all.
+// be given this anchor. Not another heroine's room; with no room (every room held by this cast) no girls' room at all;
+// never a boys' room.
 static bool OKStreetDormAnchorAllowed(const FOKStreetPlace& P,const FOKStreetModelAnchor& A,const FString& Mine){
+ if(OKStreetInBoysRoom(P,A))return CVarOKStreetBoysDormRooms.GetValueOnGameThread()==0;
  if(CVarOKStreetDormOwnRoom.GetValueOnGameThread()==0||!OKStreetInGirlsRoom(P,A))return true;
  return !Mine.IsEmpty()&&A.Room==Mine;}
+// Which of the place's spots is hers (攻略 R2 #50): her rank among this cast's stable ids (okId / card sha), not her place
+// in the roster, which a different roster changed (her seat, her bed outside the dorm, her place in the row; #49).
+// 0: the roster index, as before (the reverse test).
+static TAutoConsoleVariable<int32> CVarOKStreetSpotByIdentity(TEXT("ok.street.SpotByIdentity"),1,
+ TEXT("Street: 1 spreads heroines over a place's spots by the order of their stable ids; 0 by roster index, as before 攻略 R2 #50."));
+static int32 OKStreetCastRank(const FOKStreetSceneState& S,int32 I){
+ if(CVarOKStreetSpotByIdentity.GetValueOnGameThread()==0||!S.Manifest.Characters.IsValidIndex(I))return FMath::Max(0,I-1);
+ const FString Her=OKStreetStableId(S.Manifest.Characters[I]);int32 Rank=0;
+ for(int32 J=1;J<S.Manifest.Characters.Num();++J)if(J!=I){const FString Id=OKStreetStableId(S.Manifest.Characters[J]);if(Id<Her||(Id==Her&&J<I))++Rank;}
+ return Rank;}
 // ok.Street.Test dormspots: every in-room anchor SpotFor gives while it is set (actor, anchor, her room, the anchor's).
 struct FOKStreetDormGiven{int32 Actor=0;FString Anchor,Mine,Room;};
 static TArray<FOKStreetDormGiven>* GOKStreetDormRecord=nullptr;
@@ -119,10 +140,11 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
  // The girls' dorm: her own room (OKStreetDormRoomOf, 攻略 R2 #48). Guard 3: every in-room anchor she is given is in it.
  const bool OwnRoom=OKStreetIsGirlsDorm(*P)&&CVarOKStreetDormOwnRoom.GetValueOnGameThread()!=0;
  int32 Overflow=0;const FString Mine=OKStreetIsGirlsDorm(*P)?OKStreetDormRoomOf(*State,*P,I,&Overflow):FString();
+ const int32 Rank=OKStreetCastRank(*State,I); // her place among this cast's spots (OKStreetCastRank, 攻略 R2 #50)
  auto InGirlsRoom=[&](const FOKStreetModelAnchor& A){return OKStreetInGirlsRoom(*P,A);};
  auto Others=[&](const FOKStreetModelAnchor& A){return !OKStreetDormAnchorAllowed(*P,A,Mine);};
  auto Given=[&](const FOKStreetModelAnchor& A){
-  if(GOKStreetDormRecord&&!A.Room.IsEmpty())GOKStreetDormRecord->Add({I,A.Name,Mine,A.Room}); // any place's rooms
+  if(GOKStreetDormRecord)GOKStreetDormRecord->Add({I,A.Name,Mine,A.Room}); // every anchor given (dormspots sorts them)
   if(!InGirlsRoom(A))return;
   static TSet<FString> Seen;const FString Key=FString::Printf(TEXT("%d %s %s"),I,*A.Name,*Mine);if(Seen.Contains(Key))return;Seen.Add(Key);
   if(A.Room==Mine){UE_LOG(LogTemp,Display,TEXT("Street dorm spot: actor=%d her_room=%s anchor=%s anchor_room=%s ok"),I,*Mine,*A.Name,*A.Room);}
@@ -145,7 +167,7 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
  // upstairs, not the two by the 1F lounge (OKStreetSleepBeds, 攻略 R2 #23). No bed: the lounge.
  else if(Kind==TEXT("sleep")){
   const TArray<const FOKStreetModelAnchor*> Beds=OKStreetSleepBeds(*P,[P](const FVector& At){return OKStreetGirlsDormRoom(*P,At);});
-  if(!Beds.IsEmpty()){const auto* Bed=Beds[(I-1)%Beds.Num()];Yaw=Bed->Yaw;Given(*Bed);
+  if(!Beds.IsEmpty()){const auto* Bed=Beds[Rank%Beds.Num()];Yaw=Bed->Yaw;Given(*Bed);
    // Which bed, once each time it changes (her room or not: where he may or may not go).
    static TMap<int32,FString> Told;if(Told.FindRef(I)!=Bed->Name){Told.Add(I,Bed->Name);
     UE_LOG(LogTemp,Display,TEXT("Street sleep: actor %d sleeps in %s %s (floor %d, girls' room %d)"),I,P->Id,*Bed->Name,OKStreetPlaceFloor(*P,Bed->Position),int32(OKStreetGirlsDormRoom(*P,Bed->Position)));}
@@ -159,7 +181,14 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
   // Only anchors inside the place (the cafe's street-side counter left a heroine "on shift" out on the street).
   // In the girls' dorm not another heroine's room (攻略 R2 #48).
   TArray<const FOKStreetModelAnchor*> All,Free;for(const auto& A:P->Anchors)if(A.Name.StartsWith(N)&&OKStreetInsidePlace(*P,A.Position)&&!ByWater(A.Position)&&!Others(A)){All.Add(&A);if(FVector::Dist2D(A.Position,State->Male)>250.f)Free.Add(&A);}
-  const auto& Use=Free.IsEmpty()?All:Free;if(!Use.IsEmpty()){Found=Use[(I-1)%Use.Num()];break;}}
+  TArray<const FOKStreetModelAnchor*> Use=Free.IsEmpty()?All:Free;
+  // Her own time in the girls' dorm (leisure, study, rest): her own room's spots first (攻略 R2 #50: picked by roster
+  // index from ~450 seats, the first ten were always the shared ones and her room's never came up). Not for what she
+  // does with him there (a promise, an encounter): he may not go upstairs.
+  if(OwnRoom&&!Mine.IsEmpty()&&(Kind==TEXT("leisure")||Kind==TEXT("study")||Kind==TEXT("rest"))){
+   TArray<const FOKStreetModelAnchor*> Hers;for(const auto* A:Use)if(InGirlsRoom(*A)&&A->Room==Mine)Hers.Add(A);
+   if(!Hers.IsEmpty())Use=MoveTemp(Hers);}
+  if(!Use.IsEmpty()){Found=Use[Rank%Use.Num()];break;}}
  if(Found)Given(*Found);
  FVector Spot=Found?Found->Position:(P->Rooms.IsEmpty()?P->Door:P->Rooms[0].GetCenter());
  if(!Found&&!P->Rooms.IsEmpty())Spot.Z=P->Rooms[0].Min.Z;
@@ -174,7 +203,7 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
  // A row spot inside furniture is moved: the drink shop's work fell back to a seat, the second row 70 cm behind it was
  // in its table, and the ground snap stood 爱丽丝 on the tabletop for her whole shift (round 7, 2026-11-14). The row
  // in front, then the line without a row, then the anchor itself; nothing clear (or the world not loaded there): as before.
- const FRotator Turn(0,Yaw,0);const float Side=(((I-1)%5)-2)*65.f,Row=((I-1)/5)*70.f;
+ const FRotator Turn(0,Yaw,0);const float Side=((Rank%5)-2)*65.f,Row=(Rank/5)*70.f; // by her rank, not the roster (#50)
  const FVector RowSpot=Spot+Turn.RotateVector(FVector(-Row,Side,0));
  // Her row spot is still in the place: the convenience store's table is 13 cm inside its west wall, and heroine 10's row
  // spot (1.3 m to the side, 70 cm back) stood her outside it on the second floor; she dropped to the street, was "not at
