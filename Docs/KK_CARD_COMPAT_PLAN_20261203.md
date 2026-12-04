@@ -7904,3 +7904,67 @@ matcap 的取樣座標本身                                     ← 由法線�
    —— 若 body 根本沒綁 detail 槽，那個 sampler 的狀態就是 UE 的預設或上一個對象留下的殘留
    ⇒ 「沒有紀錄有兩個意思」那一條有了具名目標，`_NormalMapDetail` 擺 18 個洞分類的第一列
 ```
+
+## 一之一百一十三　sampler 借用表全解，而身體法線的取樣狀態來自一個我們從未供過的槽
+
+### 一、借用表（A 線，E 樹，純讀碼，11 個全解、零未判）
+
+`KKUTSBindings.inl:146-172` 第三欄的 `-1` **不是「沒綁 sampler」，是「這個槽沒有自己的 sampler，
+取樣指令借別的槽的」**，借誰由 `KKUTSProgram.inl` 的 `TextureN.Sample(SamplerM,…)` 決定
+（例如 `:106` 的 `Texture17.Sample(Sampler14,…)`）。26 個槽裡 11 個如此：
+
+| slot | 槽名 | 實際用 | sampler 擁有者 |
+|---|---|---|---|
+| 12 | `_overtex2` | Sampler12 | `_overtex3` |
+| 14 | `_Texture2` | Sampler14 | **`_NormalMapDetail`** |
+| 15 | `_Texture3` | Sampler14 | **`_NormalMapDetail`** |
+| 17 | **`_NormalMap`** | Sampler14 | **`_NormalMapDetail`** |
+| 18 | `_AlphaMask` | Sampler14 | **`_NormalMapDetail`** |
+| 19/21/22/23/24/25 | `_DetailMask`／`_ColorMask`／`_liquidmask`／`_LineMask`／**`_RampGx`**／`_NormalMask` | Sampler13 | `_MainTex` |
+
+**A 線的自評是這一則最重要的一句**：
+> 「若當時按字面把 `-1` 讀成『沒綁 ⇒ 不被取樣』，就會把 `_NormalMap`、`_RampGx`、`_AlphaMask` 等
+> 11 個槽**整批錯誤排除**，而其中正好有身體法線。」
+
+⇒ **一個欄位按字面讀錯，最大的傷害是批次性的錯誤排除** ⇒ 標「未判、不拿它排除任何東西」是必要的分寸。
+
+### 二、那條鏈（量到的，含活性與分母）
+
+```
+活性：OKTEXSET-ALL 全樹 47 行；_NormalMapDetail 命中 0（22 個部件，一個都沒有）
+OKTEXSET 0 role=body name=o_body_a _NormalMap MISS
+body 記錄的 8 個槽裡沒有 _NormalMapDetail
+⇒ body 的 _NormalMap 自己 MISS ⇒ 借 Sampler14 ⇒ 那個槽我們從來沒供過
+⇒ UE 綁該槽宣告的預設（KKNativeSkin.cpp:82-85 → white）
+⇒ 身體法線的過濾與 wrap，來自一張我們從未供過的預設白圖的槽
+```
+**而 A 線把「哪一份 sampler 狀態落到 Sampler14 上」劃給 B 線、不跨過去斷言** ——
+「借用是著色器程式的事實／sampler 狀態怎麼綁到槽是 UE 的事」，這一刀切得乾淨。
+
+**這本身是一條獨立的忠實性問題，不只是斑塊的線索**：原作跑的是**同一支編譯後的程式**
+⇒ 原作的 `_NormalMap` 也是借 detail 的 sampler ⇒ 差別在**兩邊的「預設」各自是什麼狀態**。
+⇒ 立案，分母 26 槽／11 個借用／`_NormalMapDetail` 全樹 0 筆；UE 側那一問派給 B 線。
+
+### 三、順手關掉的一格
+
+`_RampGx`（slot 24）借 `_MainTex` 的 Sampler13，而 `_MainTex` 實測 `filter=1`（bilinear）
+⇒ **不管它多寬都不是 point**；Sampler13 那一組 6 個槽全繼承同一份。
+⇒ 「16 寬、以 u 為索引、point 取樣的貼圖」**只剩一條腿**：
+預設白圖給 Sampler14 的那份狀態是不是 point —— 那一問是 B 線的。
+
+### 四、協調者的錯：`wrap=1` 的意思是沒讀就講的
+
+A 線這一則寫 `_MainTex` `filter=1`（bilinear）、**`wrap=1,1`（clamp）**。
+而協調者先前對 A、B 兩線都寫過「`_MainTex` 的讀數就是 `wrap=1,1`（**Repeat**）」，
+並拿它當「`_ST`＋wrap 能在 u=k/16 造硬邊」的一條腿。
+> **沒有去讀那個 enum 就給了它一個值。** Unity 的 `TextureWrapMode` 是 0=Repeat、**1=Clamp**
+> ⇒ 那個候選**兩條腿都斷**（我們交付的 ST 是恆等、wrap 是 Clamp），而它多活了兩輪。
+
+⇒ 已要求 A 線把那個 enum 的對照連來源一起寫一行，並寫明是哪一邊的表
+（Unity `TextureWrapMode` 與 UE `TextureAddress` 剛好同義 —— **同義不代表我們讀的是對的那一張**）。
+
+### 五、次序
+
+A 線：①接縫那一格（仍是第一，純算已有資料）②`KKNativeSkin.cpp:73` 的回退三問（`82-85` 已順手讀到）
+③`v1.xy` ④立案。**計畫文件由協調者寫**，A 線不要落（兩棵樹改同一個檔會撞）。
+B 線：①手上的診斷臂 ②Sampler14 的實際狀態＋UE 給未綁槽的預設 ③HideParts ④切線。
