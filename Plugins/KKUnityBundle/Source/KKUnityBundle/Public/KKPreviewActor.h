@@ -542,6 +542,8 @@ public:
 	// memory in FSkeletalMeshObjectCPUSkin::CacheVertices, 2026-11-19). For interactive camera buttons.
 	void FrameCurrentPoseRealtime();
 	void FramePairedPose(AKKPreviewActor* Partner);
+	// The world box the last FramePairedPose framed (the one-on-one framing check reads it once the pose has settled).
+	FBox LastPairFrameBox = FBox(ForceInit);
 	/** World transform of the component that draws the skeleton (not a rigid item that follows a bone). */
 	FTransform SkeletonWorldTransform() const;
 	/** Points around the main joints of the current pose (head, torso, hands, knees, feet); false if the rig has none. */

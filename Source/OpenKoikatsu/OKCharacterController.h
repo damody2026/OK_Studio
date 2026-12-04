@@ -903,6 +903,10 @@ public:
     TMap<FString,FString> FemalePairStates,MalePairStates;
     bool bSuppressPairControls=false;
     int32 PairPrepareGeneration=0;
+    // 攻略 R2: the pair is framed once its pose and the Studio style's scale have settled (read back each frame), not right
+    // after Start, when the first frame of the pose was not on them yet (a 90 cm box framed her from the waist down).
+    int32 PairFrameGeneration=0;
+    void FramePairWhenSettled();
     bool bPairCataloguePrepared=false;
     bool bPairClipPrepared=false;
     bool bPairPreparing=false;

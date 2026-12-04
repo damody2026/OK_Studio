@@ -13012,6 +13012,8 @@ static void OkUpdateStudioBackdrop(UWorld* World,FBox Bounds,const TArray<FVecto
 // Capture framing uses the displayed frame, including morphs and private
 // accessory skinning. Reading CPU skinned vertices flushes rendering, so this
 // runs once per frozen capture rather than in the interactive animation tick.
+// The last framing box (world), for the one-on-one framing check in FramePairedPose's log.
+static FBox GOkLastFitBounds(ForceInit);
 static void OkFitCaptureRig(AKKPreviewActor* Actor, FOkCamRig& Rig,AKKPreviewActor* Partner=nullptr,bool Realtime=false)
 {
 	if (!Actor || !Actor->StudioCam || !GEngine || !GEngine->GameViewport ||
@@ -13073,6 +13075,7 @@ static void OkFitCaptureRig(AKKPreviewActor* Actor, FOkCamRig& Rig,AKKPreviewAct
 	FBox Bounds(ForceInit);
 	for (const FVector& Point : Points) Bounds += Point;
 	Rig.BodyCenter = Bounds.GetCenter();
+	GOkLastFitBounds = Bounds;
 	UE_LOG(LogTemp,Display,TEXT("OK capture fit bounds points=%d realtime=%d min=%s max=%s center=%s"),Points.Num(),Realtime?1:0,*Bounds.Min.ToCompactString(),*Bounds.Max.ToCompactString(),*Rig.BodyCenter.ToCompactString());
 	if (FPlatformMisc::GetEnvironmentVariable(TEXT("OK_SHOT_FOUR_VIEWS")) == TEXT("1"))
 	{
@@ -13201,7 +13204,9 @@ void AKKPreviewActor::FramePairedPose(AKKPreviewActor* Partner){KK_CAM_WRITER();
     if(!StudioCam||!IsValid(Partner))return;FOkCamRig Rig=GStudioRig;Rig.BodyRot=StudioCam->GetActorRotation();
     OkFitCaptureRig(this,Rig,Partner,true);ResetOrbit(Rig.BodyCenter,Rig.BodyLoc);StudioCam->SetActorLocationAndRotation(Rig.BodyLoc,Rig.BodyRot);
     // 攻略 R2: what the last camera writer of a one-on-one set (her root, his visibility, the focus and distance it reset to).
-    UE_LOG(LogTemp,Display,TEXT("KK FramePairedPose: her=%s at %s him=%s at %s hidden=%d focus=%s distance=%.1f pitch=%.1f yaw=%.1f cam=%s"),*GetName(),*GetActorLocation().ToCompactString(),*Partner->GetName(),*Partner->GetActorLocation().ToCompactString(),Partner->IsHidden()?1:0,*OrbitFocus.ToCompactString(),OrbitDistance,OrbitPitch,OrbitYaw,*Rig.BodyLoc.ToCompactString());
+    // The box it framed, for the caller's check against where her head is once the pose has settled.
+    LastPairFrameBox=GOkLastFitBounds;
+    UE_LOG(LogTemp,Display,TEXT("KK FramePairedPose: her=%s at %s him=%s at %s hidden=%d focus=%s distance=%.1f pitch=%.1f yaw=%.1f cam=%s box_z=[%.1f,%.1f]"),*GetName(),*GetActorLocation().ToCompactString(),*Partner->GetName(),*Partner->GetActorLocation().ToCompactString(),Partner->IsHidden()?1:0,*OrbitFocus.ToCompactString(),OrbitDistance,OrbitPitch,OrbitYaw,*Rig.BodyLoc.ToCompactString(),GOkLastFitBounds.Min.Z,GOkLastFitBounds.Max.Z);
 }
 
 void AKKPreviewActor::SetupStudioView(bool PreserveWorld)

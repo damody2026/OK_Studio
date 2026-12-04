@@ -334,6 +334,17 @@ static void HSettingSet(const TCHAR* Name,float Value){if(auto* Var=HSettingVar(
 static const TCHAR* const HLightVars[]={TEXT("LightFrom"),TEXT("LightTint"),TEXT("LightRamp")};
 static void HSettingsLoad(){
     TArray<FString> Lines;FFileHelper::LoadFileToStringArray(Lines,*HSettingsFile());
+    // 攻略 R2: what this one-on-one inherits. Every key of the file, each marked against the program's default, so a run's
+    // readings can be told from a default run's (a sandbox starts from a copy of the player's file: Tools/run_street_social_development.lua).
+    {FString Keys;int32 NonDefault=0;
+     for(const FString& Line:Lines){FString Name,Value;if(!Line.Split(TEXT("="),&Name,&Value))continue;FString Mark=TEXT("no default");
+         if(Name==TEXT("SkinLit")||Name==TEXT("TongueLength"))Mark=TEXT("not carried over");
+         else for(const FHSetting& S:HSettings)if(S.Var&&Name==S.Var){const bool bSame=FMath::IsNearlyEqual(FCString::Atof(*Value),S.Default,1e-4f);
+             Mark=bSame?TEXT("default"):FString::Printf(TEXT("NOT default %g"),S.Default);NonDefault+=bSame?0:1;break;}
+         Keys+=FString::Printf(TEXT(" %s=%s(%s)"),*Name,*Value,*Mark);}
+     FString Own;const bool bOwn=FParse::Value(FCommandLine::Get(),TEXT("-OKSettingsDir="),Own);
+     UE_LOG(LogTemp,Display,TEXT("H settings inherited: file=%s (%s) keys=%d not_default=%d:%s"),*HSettingsFile(),
+         bOwn?TEXT("this run's own copy, started from the player's file"):TEXT("the player's file"),Lines.Num(),NonDefault,Keys.IsEmpty()?TEXT(" (none: every setting at its default)"):*Keys);}
     for(const FString& Line:Lines){FString Name,Value;if(Line.Split(TEXT("="),&Name,&Value)){if(Name==TEXT("SkinLit"))continue; /* every one-on-one starts toon (user, 2026-11-12): not carried over */
         if(Name==TEXT("TongueLength"))continue; /* her tongue as her card has it, 1, in every one-on-one (user, 2026-11-14) */for(const FHSetting& S:HSettings)if(S.Var&&Name==S.Var)HSettingSet(S.Var,FCString::Atof(*Value));
         for(const TCHAR* Light:HLightVars)if(Name==Light)if(auto* Var=HSettingVar(Light))Var->Set(*Value,ECVF_SetByConsole);}}
