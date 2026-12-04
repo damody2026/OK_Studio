@@ -3478,3 +3478,21 @@
      - 瞬移到她面前 100 cm、她的前方各一次，再按 E。兩次都是 `Street E refused: nobody within reach`：`game_key` 從放開時鐘到按下約 1.3 s（log 的 paused 0 → refused），這段時間她已走出 250 cm。
      - 沒有一趟按到，也沒有一趟觸發「叫住」（log 沒有 `Street call`）。
 - **結論**：(B) 帳上那一列寫成「**規則已守門（兩側）；症狀只對沒被排程拉住、自己在走的女角可達（讀碼）；用 MCP 量了 4 趟，0 趟做出條件（1 趟作廢、3 趟操作延遲追不上）**」。沒做出來不等於不可達：卡在 MCP 一次按鍵要先放開時鐘約 1.3 s，不是遊戲本身的規則。要量到，得有一個在遊戲內同一幀「靠近並按 E」的控制，或讓她朝他走過來的取景。
+
+## 2026-12-04：攻略 R2 #33 續——學生中心／圖書館 5F 那間不在規劃裡的臥室，交出它的書桌椅與馬桶（#17/#20 的資料那一半）
+
+- **是什麼**：學生中心（SC，地點 `cafeteria`）與圖書館（LI，`library`）的 5F 西側那一條（SC 的 X 67000～68080）不在任何規劃房間的框裡（`effective-city-plan.json` 的 SC-05xx 都在 X 68080 以東）。那裡擺著一間臥室：兩張床、淋浴、馬桶、四張書桌椅。產生器把它記成退路框房間 `sc`／`li`（`room_building_common`，「家具範圍 + 1.5 m」）。#33 的規則只讓「有自己框、有人睡」的房間接手框裡的錨點，退路框不算，所以整棟框的 `cafeteria`／`library` 把它的椅子與馬桶當成自己的座位與馬桶。#17/#20 修掉馬桶之後，胡桃改站到這間的書桌旁，就是這一列。
+- **範圍（修之前量）**：公共地點的家具落在**別的地點的床** 3 m 內的，全城只剩兩處：`cafeteria` 6/197（← `sc`）、`library` 8/118（← `li`）。宿舍與房間地點之間的那些（`girls_dorm` ← `d1-xxxx` 等）是 #37／#50 的範圍，這裡不碰。兩間的馬桶離床約 4.6 m，3 m 量不到。
+- **規則**（`Tools/street_city_room_owners.lua`）：只有退路框、而且有人睡的房間，改用自己的床當框：同層的床範圍往外擴 `BEDSIDE_CM` = 500 cm。這種框**只接手本來會歸某個 game place 的點**，所以 D3/D4/R1/R2 床邊的公共座位（`public`）不動。不是名單，沒有寫任何地點名。
+- **守門**：產生器寫檔前的自檢（`build_street_city_places.lua`）改成 `cafeteria` seat 87、toilet 35，`library` seat 43、toilet 35，床邊框接手 `BEDSIDE_TOOK` = 16 點。
+  - **反面**：`street_city_room_owners.lua` 換回 HEAD，自檢 FAIL 5 項（93≠87、36≠35、51≠43、36≠35、bedside nil≠16）。第一版在舊模組上是在印 log 那行崩潰，不是乾淨的 FAIL；已改成讀不到就記為失敗、不當 0。
+  - 正面：新規則通過，`public` 列數 3293、重疊留白 39 都不變。
+- **產生器輸出 vs 已提交資料**（落地前，逐列列出）：
+  - `city_anchors.json`：
+    - 少 16 列：`cafeteria.seat/seat2/seat5/seat6/seat8/seat9/toilet`，`library.seat2/3/4/5/10/14/26/27/toilet`。
+    - 多 8 列：`sc.seat/seat2/toilet`，`li.seat/seat2/seat3/seat4/toilet`。其餘 8 張併進同位置的既有座位，`sc.seat31_0`～`34_0`、`li.seat22_0`～`25_0` 只有 yaw -180→180（同一方向）。
+    - 另外只有 `drift_known` 已列的 18 列。
+  - `city_places.json`：`cafeteria` 109→103、`library` 66→58，少的正是那 6／8 張椅子。這是按位置集合比的：匯出器按順序重新編座位名，已提交版的名字本來就和 `city_anchors` 的 id 對不上。另外只有已列的 5 個地點。
+  - 落地方式：`city_anchors` 取產生器輸出、清單上的列留已提交版；`city_places` 只換 `cafeteria`、`library` 兩段。提交後重跑 `street_city_places_drift.lua`：OK（只剩已列差異）。ok-rules 388 passed（commit hook）。
+- **沒量的**：遊戲內沒有重跑胡桃在學生餐廳休閒時的站位，所以「她不再站在臥室書桌旁」是讀資料得出的。資料上，`cafeteria` 已經沒有任何錨點落在那間臥室的床邊框裡。
+- **還在的、沒判的**：SC 5F 同一條未規劃區還有 22 張座位留在 `cafeteria`（X 67195／67635，Y 43147～45823，旁邊沒有床）。那是什麼家具、算不算學生中心的座位，這次沒查。
