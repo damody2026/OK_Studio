@@ -3644,3 +3644,33 @@
   - 依協調者 R26，停在這句：**症狀②（只拍到她身體的一段）在站立、彎腰、坐著三種姿勢都出現；「整片牆」只有 12-01 一次坐著的紀錄**。不再重跑，等它自己再出現。
   - 偏離登記：學生餐廳是校內的餐廳，不是街上的店。我把「坐在室內的用餐位」當成「坐在店裡」。
 - **還沒做的**：修法（照 R26，三項都做完才討論）。修法的形狀已知：共用試衣分支的 12 方向射線放置（`OKInteractionMode.cpp` 584～595）。`HideWallsInTheWay` 只看 H 道具（預設 0 個）是另一列。新的讀數加上一條：鏡頭的最後寫入者是 `FramePairedPose`，所以只改原地分支的放置，會被後面的 `FramePairedPose` 蓋掉。
+
+## 2026-12-04：一對一取景第四輪（R27）——他的身體是誰關的、`FramePairedPose` 設的焦點與距離、多出來的角色是 H 鏡子、飲料店坐著一趟
+
+- 事前登記：`c-conquest_registration_viswriters.md`。stage conq1204visw2（暫用，放了 pdb），沙盒 conq48_1204a，Play-20261204T212945。
+- **工具（只印）**：三種網格元件（`UKKAffineProceduralMeshComponent`、`UKKRuntimePoseableMeshComponent`、`UKKRuntimeSkeletalMeshComponent`）的 `OnVisibilityChanged`／`OnHiddenInGameChanged` 回報給 `KKVisWriterReport`；`ok.VisWriters 1` 時，每一組不同的（actor、呼叫、新值、站鏈、呼叫堆疊）只印一次。沒標站的路徑印 `untagged` 加堆疊。**量不到的**：直接改 `bVisible` 屬性、或元件註冊前就設好的值，不經這兩個函式。
+- **工具第一版的錯（照實記）**：
+  - 第一版的去重只比「上一行」。嘴型元件每幀開關（`ApplyMouth` 11052／11054），**400 行的上限在進一對一之前就用完了**（Play-20261204T212133：400 行全是嘴型）。改成每組只印一次後，整趟 49 行。
+  - **同一個 stage（conq1204visw）還有一個更嚴重的錯**：我用 PowerShell 字串取代改 `KKPreviewActor.cpp`，結果把 `OkFitCaptureRig` 裡「即時取景用關節點」那一行（`if(Realtime&&DisplayActor->AppendJointFramePoints(Points))continue;`）整行吃掉了，換成只剩一行宣告。兩個 UE 目標都編得過。那一趟（Play-20261204T212133）的鏡頭改用網格點框（`points=416 distance=496`），**不是正常行為，那趟的取景讀數全部作廢**。用 Edit 工具補回後重建成 conq1204visw2。教訓：用腳本改 C++ 之後，要用 grep 確認每一處都真的寫進去了、沒有被吞掉。光看 `git diff --stat` 的行數對得上不夠；「編得過」也不算證據。
+- **① 他的身體是誰關的（量到）**：
+  - 載入時（`LoadPartnerFromPath` → `LoadSessionBatch`）：`BuildSessionPartRange` 7099 把 `BodyMesh` 設成不可見，她也一樣。GPU 路徑畫的是 `BodySkel`，所以**上一輪拿「`BodyMesh`、`Part_*` 是 bVisible=False」當作他不可見的證據，不成立**（對照組沒做，在此更正）。`BodySkel` 在 8272／8273 設成可見。
+  - 進一對一後，每幀由 `UOKHScenePanel::TickScene` 1919 → `ApplyMaleLook` 寫入：`OKHScene.cpp:4025` 把他的 `BodySkel` 設成不可見，`:3997` 藏蛋蛋，`SetClothingPartsHidden`（`KKPreviewLoading.cpp:263`，由 `ApplyMaleLook` 3986 叫）藏衣服。
+  - 條件：`ApplyMaleLook` 在 `MaleView==1`（「透明」）時，除了 `o_body_a`／`o_body_b`／`cf_o_face` 以外的部件全部藏起，剩下的換成 5% 不透明的藍色鬼影材質（4013～4027）。`MaleView` 的預設值是 1（`OKHScene.h:575`），面板上的 `ToggleMale`（2016）在 1→2（全藏）→0（正常）之間輪換。
+  - **正控（量到）**：立位下按兩次 2016（MaleView 1→2→0），他就整個畫出來了（`shot.0005`）。MaleView=1 時只看得到很淡的鬼影（`shot.0003`），=2 時完全看不到（`shot.0004`）。
+  - ⇒ 「進一對一看不到他」有兩層，**都是設計，不是缺陷**：愛撫（Mode 0）在 actor 層藏他；其他模式下，預設的 MaleView=1 把他畫成幾乎看不見的鬼影。要不要改預設值是設計問題，不是本列的修法。
+  - 截圖：`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261204T212945\control_shots\shot.0003.png`（鬼影）、`shot.0004.png`（全藏）、`shot.0005.png`（正常）。
+- **② `FramePairedPose` 設的焦點與距離（量到）**：雷電將軍，飲料店原地（root (47055, 22760, 1212.8)）。
+  - `OK capture fit source`：她與他各 144 個點（18 個關節 × 8 角），**他算在框裡**（那一刻 `hidden=0`，兩人同一點）。
+  - `OK capture fit bounds`：**z 1200.3～1290.3，只有 90 cm 高**；中心 z 1245.3，也就是 root 上方 33 cm。框裡最高的是頭關節（半徑 24 cm），所以頭關節最高只到 1266，在 root 上方 53 cm 左右。
+  - `KK FramePairedPose`：焦點 (47051.3, 22759.5, 1245.3)，距離 336.4，俯角 18，鏡頭 (47337.5, 22616.4, 1349.3)。之後同一幀又跑了一次：焦點 z 1247.8，距離 326.4。
+  - 她畫面上是站著的（約 160 cm 高），但 `FramePairedPose` 取的關節框只有 90 cm 高，焦點落在腳上方 33 cm。這跟第二輪反推的「鏡頭對著腳上方約 35 cm 的點」一致，也跟兩輪「只拍到腰以下」一致（`shot.0002`）。
+  - **為什麼框只有 90 cm 沒讀**：`AppendJointFramePoints`（8829）讀的是 Rust session 的 `BoneWorldMatrix`。可能是那一刻 session 的姿勢還不是畫面上的站立姿勢，也可能是 `SkeletonWorldTransform` 的比例不對。兩者都沒量。
+- **③ 一對一場景裡多出來的角色（立案，分母 7）**：
+  - 成因（量到，一半）：每次進一對一，log 都有 `H scene: mirror 1 up`／`mirror 2 up`（7 次進入 7 次都有；`ok.HScene.Mirror = 1`）。多出來的她看得到背面，旁邊的腳踏車與街景也成對重複，接縫是一條直線，符合鏡子倒影。是誰把 `ok.HScene.Mirror` 設成 1 的沒讀（`LastSetBy: Console`，不是我的 `-Exec`）。
+  - 分母：本日 6 份 log、7 次進入一對一（Play-201504 有兩次）。**截圖裡看得到多出來的角色：3/7**：201504 第二次（`shot.0004` 右上那束頭髮）、205854（`shot.0003` 床上的胡桃）、212945（`shot.0003`～`0005` 右邊雷電的背面）。看得到鏡面、但沒有角色：212133（腳踏車重複）。沒看到：201504 第一次、203020、210204。12-04 協調者押後的「`shot.0004` 右邊那束頭髮」就是 201504 這一張，併在這一列。
+  - 鏡子是 H 場景的功能（`ok.HScene.Mirror`／`Mirror2`），所以「多一個角色」屬於「鏡子放在鏡頭看得到、又不像鏡子的地方」，不是多生了一個 actor。立在面上的鏡子在城市室內與街上要怎麼擺，是另一個問題，沒查。
+- **④ 飲料店＋坐著喝飲料（一趟，沒重現整片牆）**：照 12-01 的路徑，和雷電將軍交談中 `/activity_try {op:start,id:drink_seat}`。系統選了 drinkshop 的 seat3，她坐下（`seated_female_chair`，`shot.0001`）。從交談選單按「進入一對一場景」（她在唱歌時第一次按沒反應，先「跳過歌曲」再按）。
+  - 結果：沒有整片牆。畫面是她的腰以下，加上前景一大片黃色的面（佔畫面約一半，是店前的物件），右下有一塊被切開的黑白物件（`shot.0002`）。前一趟作廢的 212133 是同一個位置（貞德·Alter），前景也有一塊大物件佔掉約 40%。
+  - 截圖：`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261204T212945\control_shots\shot.0002.png`。
+  - 依 R27 停在這三句：**症狀②（只拍到她身體的一段）在站立、彎腰、坐著三種姿勢都出現**；**飲料店坐著這一趟，前景有大片物件但不是整片**；**「整片牆」只有 12-01 一次的紀錄**。不再重跑。
+- **修法（還沒落）**：落點要在最後一個寫入者 `FramePairedPose` 之後，或包含它（R27）。新的讀數指向它的輸入：它框的是 90 cm 高的關節框，不是她畫面上的身高。
