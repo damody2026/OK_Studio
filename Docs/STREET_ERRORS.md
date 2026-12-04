@@ -2806,3 +2806,11 @@
 - **會怎麼錯**：空曠處（操場、公園、大街）她在 40 m 外、他看得到她，換時段那一刻她就從畫面上消失、出現在別處；反過來，40 m 內但隔著牆或在別層的，會被要求走過去。
 - **為什麼另立一列**：#10 那一次她在宿舍樓內、他看不到，#10 照設計結案；但這條規則的局限不會因為 #10 結案而消失，留在 #10 的「沒量」裡就沒有位置了（和 #17/#20 → #33 同一個形狀）。
 - **卡在哪**：要一個他在 40 m 外仍看得到她、而她剛好換時段的場景才會顯形；還沒量。場景已有視線判斷（``SeesHim``：距離、樓層、睡著、同場所隔間打線、不同場所兩邊都在戶外），修法可能是改用它，但沒驗。
+
+## 2026-12-04：攻略 R2 #5——話題和所在地點無關：判定不是缺陷，要不要加是待決的設計
+
+- **查的問題**：話題候選有沒有地點欄位（有欄位卻沒用＝缺陷；沒有欄位＝原作設計）。
+- **街區的選法**：ok-rules `talk.rs` `topic`（1187 行）的請求是 category、relation、personality、budget、talk_limit、previous_node、last_branch、answered、seed，**沒有地點**；候選的條件只由 `eval_atom` 判（favor、lewdness、talks、relation、talked、flag、personality、category、speak、street_support），沒有地點鍵。
+- **原作資料**（`StreetSocialData/RuntimeV4/catalogue.json`，1230 個節點、705 個分支）：條件引用 2160 筆，提到 `mapNo` 的 75 筆，全在 75 條 **greeting**（開場招呼，`introduction` 條件 1/2/3/4/30/31，例如 `mapNo in {28,30,31}`）；聊天話題（daily／romance／intimacy 的 Talk 分支 290 個）0 筆。`topics.json` 的話題只有 `No`、`Name`、`Category`、`Rarity`、`RarityName`，沒有地點。
+- **那 75 條招呼**：條件 id 不是 -1，`condition_object`（`talk.rs` 291 行）把它們記成 `street_support=unsupported`，街區不會說出——所以不會在不對的地方說出「在某地點才有的招呼」。
+- **判定**：在我掃過的範圍（RuntimeV4 的 catalogue 與 topics，ok-rules 的 `topic` 請求與條件），話題候選沒有地點欄位，話題和地點無關是原作的設計，不是欄位存在卻沒用的缺陷。**要不要讓話題看地點（或把那 75 條帶地點的招呼接上）是新設計，待決**，照協調者的分工不碰。
