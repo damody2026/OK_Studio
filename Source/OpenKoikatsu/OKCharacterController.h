@@ -642,6 +642,9 @@ public:
 	void FinishLoad3D(int32 Generation, FOkSession Session, bool bOk, const FString& Err, const FString& PreparedMods, FVector2D PreparedPhysics, const FString& PreparedPairs);
 	void TickPreviewPreparation();
 	void FinishPreparedPreview(AKKPreviewActor* Actor, bool bOk, const FString& Err);
+	// The card reader is a character maker screen: its limb corrections stay the maker's whatever animation is
+	// picked (ok.Reader.PinLimbScene, OKGalleryWidget.cpp).
+	void PinReaderLimbScene(AKKPreviewActor* Actor);
 	UPROPERTY(Transient) TObjectPtr<AKKPreviewActor> PreparingPreview;
 	int32 PreparingPreviewGeneration = 0;
 	FString PendingLoadPairJson;

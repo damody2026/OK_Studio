@@ -441,6 +441,9 @@ public:
 	// Successful selection enters source Animator playback after Open's T-pose.
 	bool SetAnimClip(const FString& Name);
 	bool SetAnimSceneMode(int32 Mode);
+	// Pins only the limb size corrections' scene (0 clears, 1..=4 as SetAnimSceneMode); every other per-scene
+	// decision, the ExpressionBone above all, keeps following SetAnimSceneMode / the clip (ok_extract.h).
+	bool SetLimbSceneMode(int32 Mode);
 	int32 AnimationFloatCount() const;
 	bool AnimationFloatAt(int32 Index, FString& Name, float& Value, float& Min, float& Max) const;
 	bool SetPairThird(FOkSession* Third,const FString& Motion,bool bSwapped); // ok_animation_pair_set_third

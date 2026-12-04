@@ -2600,6 +2600,24 @@ static FString OKCardOfAnotherGame(const FString& Root,const FString& Card)
 	return OKReaderMsg(TEXT("reader.load.card_of_another_game"),Args);
 }
 
+// The reader's limb corrections are the maker's (forearm 0.92, hand (1,0.9,0.9) for a female card), and they stay so
+// when an animation is picked. Without the pin the corrections follow the clip's scene: a Studio or gameplay clip
+// makes the same character's forearm 8 % longer (2026-12-04, c01: 20.22 cm with no clip, 21.98 cm with
+// f_aruki_00_00_01). A deliberate departure from KK, where picking a Studio animation does change the proportions
+// (the flags belong to the screen, CustomScene.cs:66-67): in the reader the user is looking at one character and
+// should not see her arm change. Only the limbs are pinned; the ExpressionBone keeps following the clip
+// (ok_session_set_limb_scene_mode, E tree aef2ecd17). ok.Reader.PinLimbScene 0 turns the pin off (A/B).
+static TAutoConsoleVariable<int32> CVarOKReaderPinLimbScene(TEXT("ok.Reader.PinLimbScene"),1,
+	TEXT("1: the card reader pins its characters' limb corrections to the maker's whatever animation is picked; 0: they follow the clip's scene. Read when a character is shown."));
+
+void UOKCharacterController::PinReaderLimbScene(AKKPreviewActor* Actor)
+{
+	if (!Actor || !Actor->Session.IsOpen()) return;
+	const int32 Mode = CVarOKReaderPinLimbScene.GetValueOnGameThread() != 0 ? 1 : 0;
+	const bool bOk = Actor->Session.SetLimbSceneMode(Mode);
+	UE_LOG(LogTemp, Display, TEXT("OK reader limb scene pin=%d ok=%d actor=%s"), Mode, bOk ? 1 : 0, *Actor->GetName());
+}
+
 void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool bOk,const FString& Err)
 {
  TRACE_CPUPROFILER_EVENT_SCOPE(KK_GalleryFinishPreview);
@@ -2676,6 +2694,7 @@ void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool b
 			if (GameSceneCombo)
 			{
 				GameSceneCombo->SetSelectedIndex(SelectedGameSceneMode);
+				PinReaderLimbScene(Actor);
 				Actor->SetGameSceneMode(SelectedGameSceneMode);
 			}
 			if (GameSourceCombo)
@@ -2726,6 +2745,7 @@ void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool b
 		}
 	}
  if(bOk&&GeometryOnly){
+  PinReaderLimbScene(Actor);
   Actor->SetGameSceneMode(SelectedGameSceneMode);
   if(!SelectedGameClip.IsEmpty()){
    FString AnimationError;

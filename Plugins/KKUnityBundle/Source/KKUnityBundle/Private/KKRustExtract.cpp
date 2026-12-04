@@ -1655,6 +1655,11 @@ bool FOkSession::SetAnimSceneMode(int32 Mode)
 	return Handle && GRust.set_anim_scene_mode && GRust.set_anim_scene_mode(Handle, Mode) == 0;
 }
 
+bool FOkSession::SetLimbSceneMode(int32 Mode)
+{
+	return Handle && GRust.set_limb_scene_mode && GRust.set_limb_scene_mode(Handle, Mode) == 0;
+}
+
 bool OKExtractCard(
 	const FString& GameRoot,
 	const FString& CardPath,

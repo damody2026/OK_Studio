@@ -89,6 +89,7 @@ bool UOKCharacterController::TryClothingPreview(const FString& Key){
  ProfileStep(TEXT("display_swap"));
  FString Error;
  if(Next->bShapeDirty)Next->ApplyPoseFrame(0.f);
+ PinReaderLimbScene(Next);
  Next->SetGameSceneMode(SelectedGameSceneMode);
  if(Mode==2&&!SelectedGameClip.IsEmpty()){
   if(SelectedStudioRow.IsNone())Next->SetGameAnimation(SelectedGameClip,false);
