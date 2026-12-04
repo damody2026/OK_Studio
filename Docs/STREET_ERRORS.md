@@ -2907,3 +2907,27 @@
 - **分母**（每個宿舍一樣）：seat 843、toilet 146、closet 416、vanity 134。照 #33 的 (a') 規則，會移到各房間的是 seat 416、toilet 52、closet 208、vanity 52，宿舍剩 427／94／208／82。
 - **為什麼不跟 #33 一起落地**：排程（SpotFor）只讀地點自己的錨點（`P->Anchors`）。移走之後，她在宿舍會少一半座位可選，而且不會去自己的房間地點找——這是把歸屬問題換成行為缺陷。
 - **依賴**：排程要先能考慮房間地點，例如她在宿舍時可以用自己那間房的錨點，才能落地。
+
+## 2026-12-04：攻略 R2 #35 結案——延後送出的沉默提醒在現行流程裡不可達
+
+- **推導**：延後分支要 `HerReplyUnspoken()` 為真，它要求 `FreeTalkSpeechPlayed < FreeTalkSpeechLines.Num()`（`OKStreetSocialScene.cpp` 1533–1534）。沉默計時的 `Waiting`（`OKStreetSocialLiveTalk.inl` 161）包含 `Talking = FreeTalkHerVoiceBusy()`（133 行），而 `FreeTalkHerVoiceBusy`（`OKStreetSocialGalgame.inl` 171）在 `Played < Lines` 時就為真，且沒有 20 s 上限。所以 `HerReplyUnspoken()` 為真時 `Waiting` 一定為真，沉默計時不會產生提醒。`FreeTalkSendNudge` 只有兩個呼叫點（`OKStreetSocialLiveTalk.inl` 180、182），都在 `Waiting` 為假的分支裡。
+- **判定**：現行流程**不可達**，不是「沒量」。`FOKStreetHeldNote` 帶種類那段是防禦性程式碼，由 `Tools/tests/test_street_nudge_identity.lua` 檢查結構。**若 `Waiting` 的定義、`FreeTalkHerVoiceBusy` 的條件或那兩個呼叫點變了，它就可能變成可達**，到時要重新判。結案。
+
+## 2026-12-04：攻略 R2 #38——讀卡器／H 場景的 AKKPreviewActor 在姿勢中重取 rigid follower 的 neutral（已知、未量）
+
+- **是什麼**：`Plugins/KKUnityBundle/.../KKPreviewActor.cpp` 的 `CaptureRigidFollowerNeutral`（9480）重取 rigid 配件追隨骨骼的 neutral。有骨架時是 9506–9509，用 `BodySkel->GetSocketTransform` 當下的值；沒有骨架時是 9492–9495，用 session 的 `BoneWorldMatrix`。之後 `UpdateRigidFollowers`（9529–9585）用「當下骨骼 × inv(neutral)」移動配件。頂點是載入時烘好的，所以 neutral 應該是載入時的姿勢。
+- **會怎麼錯**：形狀重套時會再呼叫 `CaptureRigidFollowerNeutral`。9683 行（有骨架時不論 PoseMode）、12548 行（只在 PoseMode 0）都會。如果那一刻她正在動作中（例如頭仰著），neutral 就是那個姿勢，之後配件會一直偏一個「當時姿勢 − 載入姿勢」的量。7792–7795、7960–7961 換部件時改用載入時錄下的 `RigidNeutralAllBones`，註明「不能在動作中取」，但 9683／12548 沒有同樣的防護。
+- **在哪條路上**：讀卡器、OK Studio、H 場景（`OKHScene` 用 `AKKPreviewActor`）。街區非 H 的女角走 KKRuntimePose，不經過這裡（#12）。
+- **沒量的**：形狀重套在動作中實際會不會發生、哪些流程會觸發 9683／12548（滑桿、表情、身形同步……），以及發生時偏多少。
+
+## 2026-12-04：攻略 R2 #39——#33 判准的缺口：沒有 sleep 的房間地點，落在整棟框裡時錨點照樣歸整棟（已知、未修）
+
+- **是什麼**：#33 的判准只讓「有人睡的房間」（`uses` 含 `sleep`、不是退路框）接手框裡的錨點。沒有 sleep 的房間地點（店家樓層、服務間、spa、零售間……），落在某個 game place 的框裡時，它的錨點仍然歸那個 game place。
+- **分母**（`places.json` 重跑，dry run base）：帶框、不是 game place 的房間地點中，`uses` 不含 sleep 的 169 個；中心落在某個 game place 房間框裡的 45 個（room_shop 26、room_apartment 7、room_spa 5、room_service 4、room_building_common 2、room_retail 1）。那些 game place 的錨點落在這 45 個框裡的共 260 列。擁有者：onsen 5、park 5、clinic_beauty 4、karaoke 4、livehouse 4、manga_cafe 4、bridal 3、campus_ad 3、clothing_s30 3、hotel 3、salon 2，bowling／drinkshop／fastfood／nursery／yakiniku 各 1。
+- **沒判的**：這 260 列裡有多少本來就屬於那個 game place（例如店家自己的樓層、溫泉自己的 spa 區），有多少是別人的房間被搶走。逐列判之前，不知道這是不是缺陷。
+
+## 2026-12-04：攻略 R2 #33 四續——落地卡住：產生器重跑會蓋掉資料裡的手改（待協調者決定）
+
+- **讀數**：程式不改、只用現在的輸入重跑 `build_street_city_places.lua` 再 `export_street_city_game_places.lua`，結果與已提交的 `city_anchors.json` 不同：63 列有欄位變了（pos 55、room／floor 各 21、seat_pos／yaw 各 8、slots／kinds 各 1），只在舊檔的 1 列、只在新檔的 7 列。`city_places.json` 改了 52 行（錨點順序、clinic_beauty 的座位重新編號、換位置）。`Docs/STREET_CITY_UPSTAIRS_NO_STAIRS.md` 的 bike_shop 規則錨點數 1→2、6→12（看起來像重複）。
+- **原因**：已提交的資料裡有不在產生器裡的手改，例如 309315322「校舍北廁所的垃圾桶錨點移出北牆……（資料改動）」、8a7bc4fc4（展望台望遠鏡合照錨點）、5b6ec6e8f（百貨熊玩偶合照錨點）。重跑會把 campus 那些垃圾桶的位置改回去。
+- **所以**：照協調者批准的範圍（非宿舍，改地點 95 列）落地，不能用「重跑產生器」的方式，否則會順帶蓋掉手改，也帶進來路不明的漂移。輸出已還原成提交版，暫存在 scratchpad `run33_base`。三條路交協調者選：(甲) 先把手改搬進產生器的輸入，讓重跑等於提交版，再落 #33；(乙) 只把那 95 列的歸屬改動直接套到已提交的資料上，並把規則寫進產生器，下次重跑前另做 (甲)；(丙) 先只把規則與守門寫進產生器、不重跑，資料等 (甲) 完成。
