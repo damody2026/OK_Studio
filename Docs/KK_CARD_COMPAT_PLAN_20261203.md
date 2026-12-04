@@ -8042,3 +8042,60 @@ KKNativeSkin.cpp:73 ⇒ 留著（「我們交付的 vs 執行時收到的」是�
 18 個洞 ＋ _NormalMapDetail ⇒ 留著，而且更重要：身體法線的取樣狀態來自一個我們從未供過的槽，
                               而身體法線正是出事的那張圖
 ```
+
+## 一之一百一十五　分母把落點換了：不能改那個常數，而那條臂已經存在
+
+### 一、A 線的呼叫點分母（E 樹行號，純讀碼）
+
+| 呼叫點 | 來源 | flip |
+|---|---|---|
+| `extract.rs:739` | **bundle（非覆寫，`else` 那一支）** | true |
+| `extract.rs:785` | `body_normal_detail_png`（**detail 法線**） | true |
+| `extract.rs:870` | fallback `normal_now.map(...)` | true |
+| `head_body.rs:346` | 頭／身 `normal_map_png` | true |
+| `clothes_texture.rs:759` | ME 覆寫（臂關著）`return convert_runtime_normal_map(png)` | true |
+| `clothes_texture.rs:765` | ME 覆寫（臂開著）`rows_effective(png,true,true)` | true |
+
+對照慣例：`push.rs:413` 的 `rows(png, srgb, !overridden)`。
+⇒ **改 `convert_runtime_normal_map_sampled` 裡那個 `true` 會同時改掉四條非覆寫路徑**（含 detail 法線）
+⇒ **不能改那個常數**。安全落點是 **ME 覆寫那條臂**（`convert_runtime_normal_map_me_override`）
+或它的呼叫點 `extract.rs:738`，讓 body 的覆寫走 `flip=false`。
+
+### 二、而那條臂已經存在，B 線不必新增開關
+
+```
+extract.rs:697  let (skip_me, raw, noflip) = (… OK_NO_ME_BODY_NORMAL …, …, OK_ME_BODY_NORMAL_NOFLIP …)
+extract.rs:733  else if me_override && noflip { ("me_override+noflip: rows(false,false)", rows(png,false,false)) }
+```
+預設關，而且**自帶一行 `me_override+noflip:` 可以讀回來證明這一臂走到了**。
+⇒ 已叫 B 線**停下不要落刀**：先用這個現成的開關在症狀圖上驗（含那四件：衝突登記、12 張卡影響面、
+不變量守門、島填充不折進來），**過了再談把它變成預設** —— 那時才是動共用程式。
+**A 線沒有被「協調者說要加開關」帶著走，而是先去看那條路上有什麼** ——
+省掉一次共用程式的改動，也省掉一個同義開關。
+
+### 三、協調者的錯：那句「不要動 `:400-500`」在兩棵樹指的不是同一段
+
+```
+B 線說寫死的 flip 在 clothes_texture.rs:464；在 A 線那棵樹它在 :490
+A 線那四筆儀器提交動到 577-620、653-699、806、827、1526-1535 —— 沒有一筆在 400..500
+而它樹上 400..500 的 3 個 hunk（470、472、499）來自整合提交 4835a3dd2（F 組併進 E），不是它的工作
+```
+⇒ **跨樹的指令用行號是沒有意義的，要按符號。** 已記進 AGENTS.md。
+⇒ **撞檔清單要含「不是我改的但在那一帶」的 hunk** —— A 線如實報了，照記。
+
+### 四、接縫那一格：算完才停，而結果是一筆乾淨的關門
+
+```
+u≈3/16 那一帶只有 3 條接縫、基率期望 7.8、6 個顶点連不成那條邊（提交 7e2ad2cd6）
+⇒ 接縫不是它，而且與「alpha 邊界」那個機制一致
+```
+`v1.xy` 的來源是 `KKNativeSkin.cpp:52`（已交，降級）。
+
+### 五、派工
+
+```
+B 線：用現成開關驗（不改共用程式）→ 過了再改預設；落刀按符號，回報行號＋符號並註明哪棵樹
+A 線：①列出那四筆儀器提交該併給 F 樹的範圍（檔＋行區間＋為什麼），**現在不要併**
+      ②18 個洞分類的剩下部分 ＋ _NormalMapDetail「不綁的槽在執行時拿到什麼」我們這側量得到的部分
+      之後才是 KKNativeSkin.cpp:73 的回退三問與立案
+```
