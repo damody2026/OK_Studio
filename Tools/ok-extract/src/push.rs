@@ -527,6 +527,15 @@ impl<'a, 's> PushCtx<'a, 's> {
                             mark_native_runtime_normal_texture(&mut mesh,name);
                             normal_map_stored_png_from(data,srgb,!is_override,is_override,name)
                         }else if is_override {data}else{flip_png_v(&data).unwrap_or(data)};
+                        // The matcap/detail normal landings of this part, hashed like `_NormalMap` at :415 and with
+                        // the SLOT in the name. Without the slot the two landings of one part print the same label,
+                        // so "the same payload is treated two ways" cannot be read off the log -- and until now this
+                        // loop printed nothing at all, so the body's `_NormalMapForMatCap` was invisible while the
+                        // hair's (logged by `accessories.rs:847`, which does append the slot) looked like the body's.
+                        // That mistake is exactly what this line is here to stop.
+                        if matches!(name,"_NormalMapDetail"|"_NormalMapForMatCap"|"_NormalMapa") {
+                            crate::clothes_texture::note_normal_map(role,&format!("{}{name}",mesh.name),&data,false);
+                        }
                         mesh.shader_extra_textures.insert(name.into(),data);
                     }
                 }

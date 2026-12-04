@@ -722,14 +722,24 @@ pub(crate) fn extract_session_from_info(
                 let pack = crate::oklib::current_pack_scope();
                 std::thread::spawn(move || {
                     let _pack = crate::oklib::enter_pack_scope(pack);
-                    if me_override && raw { png }
-                    else if me_override && noflip { crate::clothes_texture::convert_runtime_normal_map_rows(png, false, false) }
-                    // `OK_ME_NORMAL_SRGB=1` reaches this landing too (2026-12-04): the same override also lands as
-                    // `_NormalMapForMatCap`, which takes an sRGB decision in `accessories.rs`, so leaving this one
-                    // out would give one run of bytes two treatments. With the switch off it is the same call as
-                    // before, `source_srgb` false.
-                    else if me_override { crate::clothes_texture::convert_runtime_normal_map_me_override(png) }
-                    else { convert_runtime_normal_map(png) }
+                    // Which arm ran, and the OUTPUT's hash. The line above this job prints the INPUT's length and
+                    // names the source, which is not the same measurement: the thing that has to be comparable
+                    // against the `_NormalMapForMatCap` landing (`note_normal_map` at `push.rs:415` /
+                    // `accessories.rs:847`, which hashes ITS output) is what this landing finally stores. Until
+                    // now only one of the two landings was instrumented, so "the same payload is treated two
+                    // ways" could not be read off a log at all -- the half-installed-instrument shape.
+                    let (arm_name, out) =
+                        if me_override && raw { ("me_override+raw: passthrough, NO conversion", png) }
+                        else if me_override && noflip { ("me_override+noflip: rows(false,false)", crate::clothes_texture::convert_runtime_normal_map_rows(png, false, false)) }
+                        // `OK_ME_NORMAL_SRGB=1` reaches this landing too (2026-12-04): the same override also lands as
+                        // `_NormalMapForMatCap`, which takes an sRGB decision in `accessories.rs`, so leaving this one
+                        // out would give one run of bytes two treatments. With the switch off it is the same call as
+                        // before, `source_srgb` false.
+                        else if me_override { ("me_override: me_override arm", crate::clothes_texture::convert_runtime_normal_map_me_override(png)) }
+                        else { ("bundle: convert_runtime_normal_map", convert_runtime_normal_map(png)) };
+                    crate::profile::line(format!("ok-extract: body normal map OUT arm={arm_name}"));
+                    crate::clothes_texture::note_normal_map("body", "_NormalMap", &out, false);
+                    out
                 })
             });
             (source, job)
