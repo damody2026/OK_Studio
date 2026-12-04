@@ -292,6 +292,16 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
 所以 `_Color` 給 0.0196、`_MainTex` 是 8×8 全白替代圖、`_ShadowColor` 是 1 的情況下，畫面還是 0——
 中間一定還有一項把它乘成零（`_ColorMask` 的解讀、或這幾個 renderer 根本沒走到我以為的那個 program）。
 下一步：`OK_SHARED_PARAM_DUMP` 逐段比 `ForgeHairProgram.inl`，或在原作實機開同一張卡對照。
+## 2026-12-04　F 树补进 E 树 `c80da88dc`（只取程式）：KK 卡改从自己的安装打开（F 組，f-yvonne，F 树）
+
+- **只取部分**：这是 E 树 commit `c80da88dc`「KK 卡不再經 KKS 基礎庫開」的**部分 cherry-pick**，只拿 `Tools/ok-extract/src/card.rs`／`oklib.rs`／`oklib_convert.rs` 三个档的改动（`git diff c80da88dc^ c80da88dc -- <三个档>` 再 `git apply --index`，行数与原 commit 一致：+39／+173−3／+3）。那个 commit 另外改的 `Docs/ERROR_LOG.md` 与 `Docs/KK_CARD_COMPAT_PLAN_20261203.md` 没有带过来：计划文件的持有者是 E 树（F 树里是故意删掉的），ERROR_LOG 各记各的。**以后两棵树 diff 会永远差这两个文件，这是预期的，不是新的不同步**；整合 C／E／F 时这里会有一个已知的冲突点。
+- **做错一次**：第一次用 `git checkout c80da88dc -- <三个档>`，那会把整个档换成 E 树那时的版本（`card.rs` 变成 +59，不是 +39），等于把两棵树在这三个档上的其他差异一起带过来。看到行数不对就撤回，改成只套 commit 自己的 diff。另外，用 PowerShell 的 `Out-File -Encoding ascii` 写 patch 会把中文注解弄坏，`git apply` 失败；改用 `git diff --output=<档>`。
+- **自足性**：A 线说程式只依赖它自己新增的符号与早就存在的 `ensure_library`。语意上的证明是建置：`cargo check -j 8`（预设与 `--no-default-features`）都过，`cargo test --lib oklib::` 8 passed（含 `library_game_tests`），UE 的 `OpenKoikatsu` 与 `OpenKoikatsuEditor` Development 都是 `Result: Succeeded`。既有 `base_v1` 没有 `game` 标记时，会把 KK 卡当成外来卡，所以不用重建基础库。
+- **验收**（F 树读卡器，`Saved/Tests/Accept80da1204/`，每张卡跑 `ok.Debug.DumpPartMaterial o_body_a`）：
+  - 正面：c01，游戏目录指向 KK，日志写 `Koikatsu 1 card from the installation at F:/Koikatsu/Koikatsu1/Koikatu`，body 是 `MID_M_KKUTS`（改前是 `original card from the OK base library`、`MID_M_KoikanoSkin`）。
+  - 反面：KKS 卡 k03（Alice_keiyuu，游戏目录指向 KKS）仍是 `original card from the OK base library + its zipmods`；OK 卡 C000 在两种游戏目录下都是 `OK card from OK data only`，两张都没有变成 installation。
+- 往后每一条读数的条目都写上树名（E／F／C），以及开卡走的是基础库还是 installation（协调者 2026-12-04）。
+
 ## 2026-12-04　毒化 `_Is_NormalMapForMatCap`：斑块的有无跟着这一格的值变；KKS 的 `all` 臂身体没动（F 組，f-yvonne）
 
 E 树 DLL 07:08:48，07:34–07:48。c01、c10 的 torso，每张开卡后依序跑 `ok.Debug.DumpParts`、`ok.Mat show Mouth_0 MatCap`、`ok.Mat show Mouth_1 MatCap`，回应整份写档，结尾都有 `ok N material slot(s)`／`OK parts listed=105`。

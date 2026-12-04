@@ -2278,6 +2278,45 @@ fn card_diagnostics_enabled()->bool {
 pub(crate) fn parse_card_bytes_cached(data:&[u8],outfit:i32,cache:&mut PngDictionaryCache)->Result<CardInfo,String>{
     parse_card_bytes_mode_cached(data,outfit,true,Some(cache))
 }
+/// The marker a character card carries right after its PNG, without parsing the rest of the card:
+/// `【KoiKatuChara】` (Koikatsu 1), `【KoiKatuCharaSun】` (Sunshine), `【KoiKatuCharaSP】` (the Special Patch).
+/// None when the bytes are not a character card.
+pub fn card_marker(data: &[u8]) -> Option<String> {
+    let iend = find_iend_end(data)?;
+    let mut cur = Cursor::new(data.get(iend..)?);
+    let _product = read_i32_le(&mut cur).ok()?;
+    read_dotnet_string(&mut cur).ok()
+}
+
+/// A **Koikatsu 1** card, which is a different game from Sunshine with its own vanilla id lists; the Sunshine
+/// and Special Patch markers both say "CharaSun"/"CharaSP", so this is exact equality, not a substring.
+pub fn card_is_kk(data: &[u8]) -> bool {
+    card_marker(data).is_some_and(|m| m.trim() == "【KoiKatuChara】")
+}
+
+#[test]
+fn the_marker_tells_koikatsu_1_from_sunshine() {
+    // A card is the PNG, then a product id, then the marker as a .NET length-prefixed string.
+    let card = |marker: &str| {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        bytes.extend_from_slice(&0u32.to_be_bytes());
+        bytes.extend_from_slice(b"IEND");
+        bytes.extend_from_slice(&0u32.to_be_bytes());
+        bytes.extend_from_slice(&100i32.to_le_bytes());
+        bytes.push(marker.len() as u8);
+        bytes.extend_from_slice(marker.as_bytes());
+        bytes
+    };
+    assert_eq!(card_marker(&card("【KoiKatuChara】")).as_deref(), Some("【KoiKatuChara】"));
+    assert!(card_is_kk(&card("【KoiKatuChara】")));
+    // Neither Sunshine nor the Special Patch is Koikatsu 1, and both contain "KoiKatuChara".
+    for other in ["【KoiKatuCharaSun】", "【KoiKatuCharaSP】", "【KoiKatuClothes】", ""] {
+        assert!(!card_is_kk(&card(other)), "{other} must not read as a Koikatsu 1 card");
+    }
+    assert_eq!(card_marker(b"not a png"), None);
+}
+
 pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plugins:bool,
     mut cache:Option<&mut PngDictionaryCache>)->Result<CardInfo,String>{
     let iend = find_iend_end(&data).ok_or("PNG IEND not found")?;

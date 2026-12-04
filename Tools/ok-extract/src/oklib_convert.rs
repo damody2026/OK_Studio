@@ -340,6 +340,9 @@ pub fn convert_with(game: &Path, lib: &Path, threads: usize, filter: Option<&str
     use std::io::Write;
     let started = std::time::Instant::now();
     let store = crate::oklib::activate(lib, crate::oklib::Mode::Record)?;
+    // Which game's vanilla data this library holds. An open needs it to refuse a card from the other game
+    // (`oklib::card_is_foreign_to_library`): the two games' id lists are different lists.
+    crate::oklib::note_library_game(lib, game)?;
     crate::oklib::CONVERTING.store(true, std::sync::atomic::Ordering::Relaxed);
     crate::gamefs::activate(crate::gamefs::Mode::Record, game, lib)?;
     let mut sources = inventory(game);
