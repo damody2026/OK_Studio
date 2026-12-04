@@ -2806,6 +2806,7 @@ pub(crate) fn extract_session_from_info(
         paired_ik_runtime: None,
         anim_clip: std::env::var("OK_POSE").unwrap_or_else(|_| "Stand_D_00".to_string()),
         anim_scene_mode: 0,
+        limb_scene_mode: 0,
         mmdd_world_lock: false,
         mmdd_face_bone_dirty: false,
         active_shoe_meta,

@@ -1470,6 +1470,19 @@ pub struct OkSession {
     pub(crate) anim_layer_crossfades: std::collections::BTreeMap<usize,crate::anim::crossfade::CrossFade>,
     /// 0 = source default; 1 = Maker; 2 = normal gameplay; 3 = H/esthetic; 4 = Studio.
     pub anim_scene_mode: i32,
+    /// The scene whose *limb size corrections* apply, overriding `anim_scene_mode` for that one
+    /// decision and nothing else. 0 = follow `anim_scene_mode` (the behaviour before 2026-12-04).
+    ///
+    /// KK writes `enableCorrectArmSize` / `enableCorrectHandSize` once on entering a scene
+    /// (`CustomScene.cs:66-67` sets true/true for the character maker; `Manager\Character.cs:289`
+    /// leaves arm unset ⇒ C# `bool` default false), so they are a property of the *host screen*,
+    /// not of the clip. Our `anim_scene_mode` is one knob over two decisions: the limb corrections
+    /// and whether the ExpressionBone component exists at all (`InitializeExpression` is called by
+    /// Studio's factory only). Pinning both to Maker to stop a card's proportions changing by 8%
+    /// when the user picks an animation would also turn the expression bone off for every Studio
+    /// clip -- a second behaviour change nobody asked for. This field separates them: pin the body
+    /// proportions, let the expression bone keep following the clip's own scene.
+    pub limb_scene_mode: i32,
     /// True when the active animation comes from MMDD (`DefWeightSyncMode=global`): locks `cf_j_*` world rotations
     /// across ExpressionBone and ABMX intermediate deform bone updates.
     pub(crate) mmdd_world_lock: bool,
@@ -2923,8 +2936,9 @@ impl OkSession {
                 if self.sex == 1 {
                     crate::shape::apply_body_shape_always_locals(sk, self.body_shaped.as_ref().unwrap());
                     locals = true;
-                    let (arm, hand) = crate::anim::clip_limb_corrections_mode(&self.game_root, &self.anim_clip, self.anim_scene_mode);
-                    crate::pose::log_limb_correction_flags(&self.anim_clip, self.anim_scene_mode, arm, hand);
+                    let scene = crate::anim::limb_scene_of(self.limb_scene_mode, self.anim_scene_mode);
+                    let (arm, hand) = crate::anim::clip_limb_corrections_mode(&self.game_root, &self.anim_clip, scene);
+                    crate::pose::log_limb_correction_flags(&self.anim_clip, scene, arm, hand);
                     crate::pose::apply_scene_limb_size_corrections_locals(sk, arm, hand);
                 }
             }
@@ -3271,8 +3285,9 @@ impl OkSession {
                 if self.sex == 1 {
                     crate::shape::apply_body_shape_always_locals(sk, self.body_shaped.as_ref().unwrap());
                     locals = true;
-                    let (arm, hand) = crate::anim::clip_limb_corrections_mode(&self.game_root, &self.anim_clip, self.anim_scene_mode);
-                    crate::pose::log_limb_correction_flags(&self.anim_clip, self.anim_scene_mode, arm, hand);
+                    let scene = crate::anim::limb_scene_of(self.limb_scene_mode, self.anim_scene_mode);
+                    let (arm, hand) = crate::anim::clip_limb_corrections_mode(&self.game_root, &self.anim_clip, scene);
+                    crate::pose::log_limb_correction_flags(&self.anim_clip, scene, arm, hand);
                     crate::pose::apply_scene_limb_size_corrections_locals(sk, arm, hand);
                 }
             }
@@ -3489,6 +3504,17 @@ impl OkSession {
         let Some(fade)=crate::anim::crossfade::CrossFade::new(&self.game_root,&self.anim_clip,to,&self.anim_parameters,self.anim_clock,self.anim_time,blend,offset) else{return false;};
         self.anim_clip=to.into();self.anim_clock=fade.to_clock;
         self.anim_crossfade=(fade.seconds>0.).then_some(fade);true
+    }
+
+    /// The scene the limb size corrections are answered from: `limb_scene_mode` when it names one
+    /// (1..=4), else `anim_scene_mode`. See `limb_scene_mode` for why the two are separable.
+    pub(crate) fn limb_scene(&self) -> i32 {
+        crate::anim::limb_scene_of(self.limb_scene_mode, self.anim_scene_mode)
+    }
+
+    /// `(correct_arm, correct_hand)` for the active clip under `limb_scene`.
+    pub(crate) fn limb_corrections(&self) -> (bool, bool) {
+        crate::anim::clip_limb_corrections_mode(&self.game_root, &self.anim_clip, self.limb_scene())
     }
 
     pub(crate) fn reset_anim_clock(&mut self) {self.anim_clock=Default::default();self.anim_crossfade=None;self.anim_layer_crossfades.clear();}
@@ -4714,6 +4740,7 @@ impl SessionBlob {
             anim_parameters: HashMap::new(),
             anim_clock:Default::default(),anim_crossfade:None,anim_layer_crossfades:Default::default(),
             anim_scene_mode: 0,
+            limb_scene_mode: 0,
             mmdd_world_lock: false,
             mmdd_face_bone_dirty: false,
             active_shoe_meta: None,

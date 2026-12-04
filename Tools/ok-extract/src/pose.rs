@@ -3905,6 +3905,118 @@ mod limb_correction_pinning_tests {
         assert_ne!(arm_of("GSit_00").0, arm_of("f_aruki_00_00_01").0,
             "if these ever agree, (a)'s pinning is no longer the thing that fixes the reader");
     }
+
+    /// (c) The separation itself, offline: `limb_scene_of` decides the limb corrections' scene and
+    /// **nothing else reads it**, so pinning the limb leaves `anim_scene_mode` -- which is what
+    /// `clip_expression_bone_mode` is asked with -- untouched.
+    ///
+    /// This is the half that would be missing if the reader pinned with `set_anim_scene_mode(1)`:
+    /// one knob over two decisions, and the second one (Studio clips get an ExpressionBone, nothing
+    /// else does) would be turned off for good. Its symptom -- a Studio animation's face coming out
+    /// wrong -- names no scene and no limb, so nobody would connect it back to pinning the arms.
+    #[test]
+    fn pinning_the_limb_scene_does_not_move_the_scene_every_other_decision_reads() {
+        use crate::anim::limb_scene_of;
+        // 0 is not a scene: it clears the pin, and then the limb reads what everything else reads.
+        for anim in 0..=4 {
+            assert_eq!(limb_scene_of(0, anim), anim, "no pin ⇒ follow anim_scene_mode ({anim})");
+        }
+        // Pinned: the limb's scene is the pin, whatever the clip's own scene is doing.
+        for pin in 1..=4 {
+            for anim in 0..=4 {
+                assert_eq!(limb_scene_of(pin, anim), pin, "pin {pin} must win over anim {anim}");
+            }
+        }
+        // An out-of-range pin must not silently become a scene -- it clears, like 0. A value that
+        // became scene 1 by accident would pin the maker corrections onto Studio and look fine.
+        for bad in [-1, 5, 11, i32::MIN, i32::MAX] {
+            assert_eq!(limb_scene_of(bad, 2), 2, "an out-of-range pin ({bad}) must not pin anything");
+        }
+    }
+
+    /// (d) The two sides together, against a real installation: with the limb pinned, two clips in
+    /// **different** scenes give the same limb corrections while the expression bone still tells
+    /// those two clips apart. The negative control in the same test is the one-knob version
+    /// (`anim_scene_mode = 1`), where the expression bone answers `false` for both -- that is the
+    /// behaviour this knob exists to avoid, measured rather than asserted from the code's shape.
+    #[test]
+    #[ignore = "game oracle: resolves clip scenes from an installation (set OK_TEST_GAME_ROOT)"]
+    fn a_pinned_limb_scene_still_lets_the_expression_bone_follow_the_clip() {
+        let game = crate::test_support::bundles_root();
+        let action = "states:action/animator/00.unity3d|c33 / Base Layer.Main.Idle";
+        let studio = "states:studio_k/anime/04.unity3d|pose_04 / Base Layer.tachi_00";
+        // The two bundles themselves, not just a directory: the Koikatsu 1 installation has
+        // `abdata/action` but no `abdata/studio_k`, so a directory check would let this run there
+        // and fail for a reason that has nothing to do with the knob.
+        for rest in ["abdata/action/animator/00.unity3d", "abdata/studio_k/anime/04.unity3d"] {
+            if !game.join(rest).is_file() {
+                eprintln!("SKIPPED: no {rest} under {} -- no assertion in this test ran", game.display());
+                return;
+            }
+        }
+        // The two clips really are in different scenes: without that, everything below is vacuous.
+        let expr = |clip: &str, mode: i32| crate::anim::clip_expression_bone_mode(&game, clip, mode);
+        assert!(!expr(action, 0), "the action clip's own scene has no ExpressionBone");
+        assert!(expr(studio, 0), "the Studio clip's own scene has one");
+
+        // Side one: pinned limb, clip-following expression bone. `anim_scene_mode` stays 0.
+        let pinned = crate::anim::limb_scene_of(1, 0);
+        assert_eq!(crate::anim::clip_limb_corrections_mode(&game, action, pinned),
+                   crate::anim::clip_limb_corrections_mode(&game, studio, pinned),
+                   "a pinned limb scene must give both clips the same corrections");
+        assert_eq!(crate::anim::clip_limb_corrections_mode(&game, action, pinned), (true, true),
+                   "and they are the maker's (ChaControl.cs:579-581 under CustomScene.cs:66)");
+        assert_ne!(expr(action, 0), expr(studio, 0),
+                   "while the expression bone still follows the clip -- the other side of the knob");
+
+        // Side two, the negative control: the one-knob version pins both. The limb comes out the
+        // same, and the expression bone is lost.
+        assert_eq!(crate::anim::clip_limb_corrections_mode(&game, action, 1),
+                   crate::anim::clip_limb_corrections_mode(&game, action, pinned),
+                   "the one-knob version gets the limb right too -- that is why it looked fine");
+        assert!(!expr(studio, 1), "and it turns the Studio clip's expression bone off");
+        assert!(!expr(action, 1), "for both clips");
+    }
+
+    /// (e) The wiring, which (c) and (d) do **not** cover: they gate the resolution rule and the
+    /// installation's scene table, both through the pure functions, so no change to a call site
+    /// could make either of them fail. The thing that can still go wrong is somebody answering the
+    /// expression bone from the limb pin -- and then pinning a card's proportions silently turns
+    /// the ExpressionBone component off for Studio clips again, which is exactly the second
+    /// behaviour change this knob was added to avoid.
+    ///
+    /// So this one reads the source: no `clip_expression_bone_mode` call may be passed the limb
+    /// pin. It carries its own denominator, because a scan that finds nothing looks identical to
+    /// a scan whose pattern stopped matching.
+    #[test]
+    fn the_expression_bone_is_never_answered_from_the_limb_pin() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut calls = 0usize;
+        let mut offenders = Vec::new();
+        let mut stack = vec![src.clone()];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).expect("src is readable") {
+                let path = entry.expect("entry").path();
+                if path.is_dir() { stack.push(path); continue; }
+                if path.extension().and_then(|e| e.to_str()) != Some("rs") { continue; }
+                let text = std::fs::read_to_string(&path).expect("rust source is utf-8");
+                for (n, line) in text.lines().enumerate() {
+                    if !line.contains("clip_expression_bone_mode(") { continue; }
+                    // The declaration itself is not a call.
+                    if line.contains("pub fn clip_expression_bone_mode") { continue; }
+                    calls += 1;
+                    if line.contains("limb_scene") {
+                        offenders.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
+                    }
+                }
+            }
+        }
+        assert!(calls >= 8, "the scan found only {calls} clip_expression_bone_mode call sites: \
+            its pattern has stopped matching, so its silence means nothing");
+        assert!(offenders.is_empty(), "the expression bone must be answered from anim_scene_mode, \
+            not from the limb pin -- otherwise pinning the body's proportions also turns the \
+            ExpressionBone component off for Studio clips:\n{}", offenders.join("\n"));
+    }
 }
 
 #[cfg(test)]

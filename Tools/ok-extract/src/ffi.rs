@@ -1508,6 +1508,7 @@ pub struct OkRustBindings {
     pub set_studio_pv: unsafe extern "C" fn(*mut OkSession,i32,i32) -> i32,
     pub studio_pv_flag: unsafe extern "C" fn(*mut OkSession,i32) -> i32,
     pub studio_pv_bone: unsafe extern "C" fn(*mut OkSession,i32,i32) -> i32,
+    pub set_limb_scene_mode: unsafe extern "C" fn(*mut OkSession, i32) -> i32,
 }
 
 #[repr(C)]
@@ -2616,6 +2617,23 @@ pub(crate) unsafe extern "C" fn set_anim_scene_mode(s: *mut OkSession, mode: i32
     0
 }
 
+/// Pins the scene the *limb size corrections* are answered from, leaving every other per-scene
+/// decision -- above all whether the ExpressionBone component exists -- following the clip.
+/// 0 clears the pin (back to `set_anim_scene_mode`'s value); 1..=4 are Maker, normal gameplay,
+/// H/esthetic, Studio, the same numbering as `set_anim_scene_mode`.
+///
+/// A host that *is* a character maker screen (the card reader: 44 body + 52 face sliders, no
+/// scene of its own) pins 1, so picking an animation no longer changes the card's proportions
+/// by 8% -- KK sets those flags once per screen, not per clip. Using `set_anim_scene_mode(1)`
+/// for that would be one knob over two decisions and would also keep the expression bone off
+/// for Studio clips; see `OkSession::limb_scene_mode`.
+pub(crate) unsafe extern "C" fn set_limb_scene_mode(s: *mut OkSession, mode: i32) -> i32 {
+    if !(0..=4).contains(&mode) { return 1; }
+    let Some(sess) = sess_ref(s) else { return 1; };
+    sess.limb_scene_mode = mode;
+    0
+}
+
 pub(crate) unsafe extern "C" fn clip_source_count(s: *mut OkSession) -> i32 {
     sess_ref(s).map(|x| crate::anim::clip_sources(&x.game_root).len() as i32).unwrap_or(0)
 }
@@ -2865,6 +2883,7 @@ pub unsafe extern "C" fn ok_register_bindings(
         set_studio_pv,
         studio_pv_flag,
         studio_pv_bone,
+        set_limb_scene_mode,
     };
     0
 }

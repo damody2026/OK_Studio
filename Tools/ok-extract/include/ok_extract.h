@@ -480,6 +480,12 @@ typedef struct OkRustBindings {
 	int32_t (*studio_pv_flag)(OkSession* s, int32_t index);
 	/* Exported shared palette index for the serialized slot; source 0=destination/1=PV. */
 	int32_t (*studio_pv_bone)(OkSession* s, int32_t index, int32_t source);
+	/* Pins only the limb size corrections' scene; every other per-scene decision (above all
+	   whether the ExpressionBone component exists) keeps following the clip. 0 clears the pin,
+	   1..=4 = Maker / normal gameplay / H-esthetic / Studio, as set_anim_scene_mode. A host that
+	   is itself a character maker screen pins 1 so picking an animation cannot change the card's
+	   proportions: KK writes those flags once per screen, not per clip. */
+	int32_t (*set_limb_scene_mode)(OkSession* s, int32_t mode);
 } OkRustBindings;
 
 int32_t ok_register_bindings(OkUnrealBindings unreal, OkRustBindings* out_rust);
