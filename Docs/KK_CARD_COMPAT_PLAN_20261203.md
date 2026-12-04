@@ -12421,3 +12421,94 @@ A 線寫：「shapeValueBody[0] 那條改的是**身高**不是腹部，方向�
    那 6 個缺的 exType 早退、VisibleBody／visibleSimple、被寫死的 shapeValueBody[0]
 ⇒ 而骨骼清單還是**不要**先擴（等第三、四節那兩個讀數）
 ```
+
+## 一之一百七十　一個分母可以通過、而它覆蓋的是錯的那一半；而遮罩那一讀答在 0x300
+
+A 線，E 樹 `1035cf90f`（＋`a7a137ce2`／`aef2ecd17`／`544c9d5ee`），本機未推。
+verify88：六個 EXIT 都 0、`ok. 641 passed; 0 failed; 567 ignored`、oracle 不印 SKIPPED。
+
+### 一、臂四沒響 —— 今天最值錢的形狀
+
+```
+(f) a_limb_call_site_never_takes_its_mode_from_anim_scene_mode
+臂一 呼叫點直接傳 anim_scene_mode              ⇒ FAILED（印出那一行）
+臂二 let scene = self.anim_scene_mode（那層間接）⇒ FAILED（窗口抓到）
+臂三 掃描樣式改成不會命中                      ⇒ FAILED（分母有牙）
+臂四 把走訪改成**不遞歸**                      ⇒ **ok（沒響）**
+原因：src/ 頂層自己就有 100 多個 .rs、呼叫點還剩 18 個 ⇒ **兩個分母都過**
+      而 src/<子目錄>/*.rs **全部沒讀**
+修法：再要求**讀到的目錄數 ≥ 5** ⇒ 臂四 FAILED
+      「rust sources came from only 1 directories (...): the walk did not recurse」
+```
+> **一個分母要守的是「這個掃描覆蓋了它該覆蓋的範圍」，而檔案數守不住遞歸。**
+> ⇒ **分母要和它要保護的那個性質同一種類**：檔案數守不住遞歸、命中數守不住樣式、
+> 目錄數守得住遞歸。
+> 而它比「0 筆」難發現得多：**它給了 18 個真命中**，漏掉的是另一半範圍。
+⇒ 而來源更要記：**它是一條協調者沒要求的臂抓到的**
+⇒ **臂的集合本身也要一個分母**：列出「這個掃描可能壞掉的每一種方式」，每一種一條臂
+（臂一到臂三看起來已經是一套完整的反面測試，而它不是）。
+
+### 二、(f) 的已知極限，與一個便宜的改進
+
+```
+窗口 WINDOW = 6 行往前找最近的 let <名> = ⇒ 把賦值挪遠、或再多一層局部變數就看不見
+⇒ A 線把這個極限寫進注解 ✓（那本身是守門）
+而協調者加一句：**解析不到的時候要 FAILED，不要靜默通過**
+   訊息寫「unresolvable: 把窗口放大或人工看一眼」
+   ⇒ 一行的成本，把一個盲點從「安靜給出通過外觀的通道」換成「大聲問」
+LimbScene newtype（表示法層面的正解）：**立案，不做**
+   —— 18 個呼叫點、好幾個合法地傳字面量；不在結案清單上，等那一帶再被翻動時回頭做
+```
+
+### 三、遮罩那一讀：答案是 `0x300`，而它是**讀**出來的
+
+```
+ExpressionBone.cs:113-182  master enable ＋ 21 個 per-joint 初值**全 true**
+                           （KK 與 KKS 逐行相同，各 3 份副本一致）
+Studio/OICharInfo.cs:77    public bool[] expression = new bool[8];  ← **沒有初始化式**
+                           （鄰居 activeIK = new bool[5]{true...} 有）⇒ 元素全 false
+AddObjectFemale.cs:157-159 迴圈只跑 expression.Length = **8** 次，逐個 Enable(…, false)
+ExpressionCategory 有 **10** 個成員 ⇒ 8 = CN_Bust、9 = CN_AcsNull 不在那個 bool[8] 裡
+                           ⇒ 它們保持 ExpressionBone 自己的 true
+⇒ Studio 的無授權預設 = 8 個關節類別全關 ＋ Bust/AcsNull 開 = **正好是我們的 0x300**
+⇒ 我們那個常數的注解（joint off／bust 與 acs null on）**是從來源讀得出來的，不是我們編的**
+```
+#### 而這裡有一個潛伏
+```
+**0x300 是由一個「不匹配」產生的**：陣列是 8，而 enum 有 10 個成員
+⇒ 哪天有人「修」那個不匹配（陣列改成 10、或照 enum 長度移植）⇒ **預設會翻**
+⇒ 那一列要記的是**那個不匹配**，不只是 0x300 這個值
+   —— 只記值，下一個人會以為它是有人挑的，而它其實是陣列長度的產物
+```
+而 `0x3ff`：出貨的遊戲裡只有 `ExpressionTest.cs`（debug 場景）到得了
+⇒ 協調者那句「`EXPRESSION_ALL` 是我們的預設 ⇒ 不是證據」**有了讀數**：
+它不是任何出貨路徑的授權值。
+而 `CustomScene` 從不呼叫 `InitializeExpression`（全樹 16 筆引用，主程式只有
+`ExpressionTest.cs` 與 `Studio/AddObjectFemale`・`AddObjectMale`）
+⇒ 無 clip ⇒ 表情骨**整個不套**
+⇒ 一之二的形狀釘住：**無 clip 不套；Studio clip 套、遮罩 0x300** —— 照裁決不動工，
+而這一讀交出來之後**以後不必再問**。
+
+### 四、§4 的注解已逐字寫入
+
+```
+「下一個人要把它『修』回跟著 clip 走時會有一個聽得通的理由（『原作就是這樣』），
+  而他撤掉的是一個產品決定，不是一個 bug」
+```
+
+### 五、次序（協調者釘的，A 線上一則的計畫與它交錯）
+
+```
+① detailPower ＋ c10 那三個 ME 覆寫（detailmask／linemask／normalmap）有沒有到位
+   —— 現成讀數、**不需要新工具**，而腹肌正是 _NormalMapDetail ＋ _LineMask ＋ 那個強度
+② shapeValueBody 的 index 0 是哪一個項目（一次讀）
+   —— 不是身高 ⇒ 「男卡被寫死」那個候選回到未判、優先級跳到最前
+③ c12 的上衣 mod 裝了沒有 ＋ cat 105 的 id
+   —— 沒裝 ⇒ 兩側都退回原版、兩邊一致 ⇒ 結案條件允許的那一類
+④ **之後**才是倒單一材質槽貼圖那個小工具（c10 的 3 MB `_overtex2`）
+而那兩列要不要落：**先量再決定**
+  男卡 shapeValueBody[0] ⇒ 等 ②
+  cat 105/107 的 Sex 欄  ⇒ 等 ③，判准是「這 12 張裡有幾張命中帶 Sex 2/3 的列」
+  命中 ≥1 ⇒ 在結案路徑上 ⇒ 落，帶兩側守門；命中 0 ⇒ 立案，等清單清空後再落
+⇒ 兩條都是真的分歧（全樹 0 筆 KeyType::Sex）⇒ 不是「要不要修」，是「什麼時候」
+```
