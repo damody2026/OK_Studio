@@ -292,6 +292,15 @@ ok.Mat set <filter> <param> <v...>   1 個值設純量、3～4 個設向量，�
 所以 `_Color` 給 0.0196、`_MainTex` 是 8×8 全白替代圖、`_ShadowColor` 是 1 的情況下，畫面還是 0——
 中間一定還有一項把它乘成零（`_ColorMask` 的解讀、或這幾個 renderer 根本沒走到我以為的那個 program）。
 下一步：`OK_SHARED_PARAM_DUMP` 逐段比 `ForgeHairProgram.inl`，或在原作實機開同一張卡對照。
+## 2026-12-04　`_Set_MatcapMask` 两边都是平的：两条竖线不是遮罩造成的；我们的遮罩是原作同一张图的 1024² 版（F 組，f-yvonne，F 树读卡器含 c80da88dc，KK 卡走 installation，body `MID_M_KKUTS`）
+
+- 我们这侧：`ok.Debug.DumpPartMaterial o_body_a <资料夹>` 把常驻的 BGRA8 贴图写成 PNG（`Saved/Tests/MaskDump1204/c01|c03/`）。c01 与 c03 的 `_Set_MatcapMask` 是同一张（`mip0_fnv=71a4929c8ca53d82`），1024²、sRGB、BGRA8、mips=11。
+- 内容：除了左上角几团柔边白圆斑（x48..594、y77..474）以外，全图都是 216；相邻像素最大差 2 阶，**没有任何硬边**。
+- 原作：KK 探针的 dump（`KKMatcapCtl1204/Card01.tex0_Set_MatcapMask.png`，4096²，RT ARGB32 sRGB）也是同样平坦的 216 加圆斑。缩到 1024²（bicubic）后和我们的比，mean |dR| 0.084、最大 35（在圆斑边缘，缩放方法不同所致）⇒ **同一张图、不同解析度**，不是绑错来源。
+- 按事先登记的判准：遮罩在两条竖线的位置是平的 ⇒ **「遮罩边界造成竖线」这条死掉，竖线另有来源**。斑块落在遮罩的平坦区，所以「斑块在遮罩哪一侧」这一问没有意义。
+- 顺带：body 的 `_NormalMap`、`_NormalMapForMatCap`、`_Set_MatcapMask` 在 UE 这侧都是 mips=11（完整 mip 链），`_MatCap_Sampler` 512² 是 mips=10。
+- c01 与 c03 的 `_NormalMapForMatCap` 也相同（`f160a7c97e463f8b`），`_NormalMap` 不同（c01 `a5ec18dac22f4d43`，c03 `3e7610e44f97a310`）。这些 FNV 是 UE 贴图 mip0 的 BGRA 位元组，只拿来比我们自己的落点，不跟原作 dump 的任何 hash 并排。
+
 ## 2026-12-04　斑块的位置：全身散布、正面平坦处也有；有斑块的卡胸骨两侧有两条竖直边界，没斑块的卡没有（F 組，f-yvonne，E 树读卡器，KK 卡走 installation）
 
 现成图（`KKArms1204/tw_default`、`tri_default_A` 的 torso，第一张就过），量法与座标在 `Saved/Tests/MottleWhere1204/README.md`，标注图 `c01.lines.png`、`c04.lines.png`。

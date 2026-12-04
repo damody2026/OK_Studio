@@ -7,6 +7,8 @@
 #include "Materials/MaterialInstance.h"
 #include "Engine/Texture2D.h"
 #include "TextureResource.h"
+#include "ImageUtils.h"
+#include "Misc/Paths.h"
 #include "HAL/IConsoleManager.h"
 #include "UObject/UObjectIterator.h"
 #include "Misc/OutputDevice.h"
@@ -285,8 +287,13 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKDumpPartMaterialComman
 	TEXT("ok.Debug.DumpPartMaterial <part>: every material slot of each character's part of that name: each texture parameter (object uid, size, SRGB, compression, mip-0 FNV when resident) and each scalar parameter."),
 	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
 	{
-		const FString Wanted = FString::Join(Args, TEXT(" "));
-		if (Wanted.IsEmpty()) { Ar.Logf(TEXT("ok.Debug.DumpPartMaterial <part>")); return; }
+		// An optional last argument naming an existing folder writes every resident BGRA8 texture as
+		// <folder>/<actor>.<slot>.<param>.png, so its content can be set beside the original's dump.
+		TArray<FString> Words = Args;
+		FString PngDir;
+		if (Words.Num() >= 2 && FPaths::DirectoryExists(Words.Last())) PngDir = Words.Pop();
+		const FString Wanted = FString::Join(Words, TEXT(" "));
+		if (Wanted.IsEmpty()) { Ar.Logf(TEXT("ok.Debug.DumpPartMaterial <part> [existing folder for PNGs]")); return; }
 		int32 Found = 0;
 		for (TObjectIterator<AKKPreviewActor> It; It; ++It)
 		{
@@ -328,9 +335,20 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKDumpPartMaterialComman
 									const int64 Size = Data->Mips[0].BulkData.GetBulkDataSize();
 									uint64 Hash = 14695981039346656037ull;
 									for (int64 I = 0; I < Size; ++I) { Hash ^= Bytes[I]; Hash *= 1099511628211ull; }
+									FString Written;
+									if (!PngDir.IsEmpty() && Data->PixelFormat == PF_B8G8R8A8 && Size == int64(W) * H * 4)
+									{
+										TArray<FColor> Colors; Colors.SetNumUninitialized(W * H);
+										FMemory::Memcpy(Colors.GetData(), Bytes, Size);
+										TArray64<uint8> Png; FImageUtils::PNGCompressImageArray(W, H, TArrayView64<const FColor>(Colors.GetData(), Colors.Num()), Png);
+										const FString File = FPaths::Combine(PngDir, FString::Printf(TEXT("%s.%d.%s.png"), *It->GetName(), Slot, *Info.Name.ToString()));
+										Written = FFileHelper::SaveArrayToFile(Png, *File) ? TEXT(" png=") + File : TEXT(" png=FAILED ") + File;
+									}
+									else if (!PngDir.IsEmpty()) Written = TEXT(" png=skipped(format)");
 									Data->Mips[0].BulkData.Unlock();
-									Pixels = FString::Printf(TEXT("mip0_bytes=%lld mip0_fnv=%016llx format=%s"), Size, Hash, GetPixelFormatString(Data->PixelFormat));
+									Pixels = FString::Printf(TEXT("mips=%d mip0_bytes=%lld mip0_fnv=%016llx format=%s%s"), Data->Mips.Num(), Size, Hash, GetPixelFormatString(Data->PixelFormat), *Written);
 								}
+								else Pixels = FString::Printf(TEXT("mips=%d cpu=gone"), Data->Mips.Num());
 						}
 						Ar.Logf(TEXT("  t %s = %s uid=%u source=%s class=%s size=%dx%d srgb=%d compression=%d %s"), *Info.Name.ToString(), *Value->GetName(), Value->GetUniqueID(),
 							*Source, *Value->GetClass()->GetName(), W, H, int32(Value->SRGB), int32(Value->CompressionSettings.GetValue()), *Pixels);
