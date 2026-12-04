@@ -13063,3 +13063,10 @@ C037 實測：`okId` 前後一致（`6efd50c6…0075`），嚴格開卡 ok。
     - 这三张都是上臂或肩有**不等向** scale 的卡：c05 `cf_j_arm00` local_scale (1, 1.05, 1.05)、c08 (0.92, 1, 1)、c11 `cf_j_shoulder` 1.03。原作的不等向 scale 经过旋转后，把一点侧向带进了前臂向量（Unity lossy scale 的 shear）；我们这一侧没有这一层。
     - 这是 0.92 以外、**另一层**的缺口：小（≤0.05 cm）、有界、位置明确。
   - 手段在指节或手有逐卡 scale 的卡（c05、c07、c08、c11、c12），侧向或上下分量另外差 0.003～0.16 cm（c08 上下差 0.155 cm 最大）。两个候选都答不了，同样单列，不并进「分不出来」。
+- **0.92 的出处**：A 线在 E 树 1e8c5832e 的 `OK_ARMLOG` `stage=after_abm` 读到 `cf_j_forearm01_L` `local_scale = 0.92, 1, 1`。
+  - 机制：`pose::apply_scene_limb_size_corrections` 按 clip 场景分流（`anim.rs` `ClipScene::corrections`）。`Normal|Studio` 是 (correct_arm=false, correct_hand=true)，所以前臂保留来源 bundle 的 0.92。
+  - A 线要的那一个量：原作在同一场景下 `cf_j_forearm01_L` 的 `local_scale.x`。答案已经在 `KKBones1204` 里：
+    - 原作场景：CharaStudio（`KKCardShot.cs`：`studio.InitScene(false)` → `AddObjectFemale.Add(card)` → 服装 0，没有选任何动作，是 Studio 加入角色时的预设姿势，手臂水平）。载入完成后约 9 秒读取。
+    - **`cf_j_forearm01_L` `local_scale` 12/12 张都是 (1, 1, 1)**（c07 0.99999976）。
+    - `cf_j_hand_L` 是 (1, 0.9, 0.9) 一类的逐卡值，与 `correct_hand=true` 一致。
+  - ⇒ 在 Studio 场景，原作的前臂是 1.0、我们是 0.92：**是一条真分歧，不是两侧场景不同**。至少 Studio 这一支，`correct_arm` 应该为真。我们的读卡器落在哪个 `scene_mode`，由 A 线的新 log 那一行回答。
