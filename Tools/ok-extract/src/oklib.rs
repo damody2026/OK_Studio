@@ -1646,12 +1646,18 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// the twelve: c12 6823 -> 8302, the other eleven identical.
 /// 56: a catalogue texture id whose named archive is **not installed** comes off, as the original takes it off, instead
 /// of falling through to the same-numbered vanilla row (`catalog_textures::catalog_texture_rows`, the `None` arm, using
-/// `face_texture::absent_mod_takes_the_id_off` -- `UniversalAutoResolver.cs:1057`/`:1040`/`:1045`, KK). Derived over
-/// the twelve KK cards: 63 absent-archive resolves, every one taken off, and **2** of them had a same-numbered row to
-/// take off -- c06 cat 424 id 12 and c11 cat 424 id 3, both naming the absent `cbr95810_ph`, whose `underhair`
-/// texture goes 234787 -> 0 and 35722 -> 0. The other ten cards are unchanged. The answer travels in the card
-/// (`ResolvedRow::TakenOff`) so an OK card draws it off as well; a card converted before this question existed has no
-/// answer and keeps today's behaviour.
+/// `face_texture::absent_mod_takes_the_id_off` -- `UniversalAutoResolver.cs:1057`/`:1040`/`:1045`, KK). The answer
+/// travels in the card (`ResolvedRow::TakenOff`) so an OK card draws it off as well; a card converted before this
+/// question existed has no answer and keeps today's behaviour.
+///
+/// **What it changes is not measured in the configuration that matters.** Over the twelve KK cards opened with the
+/// installation alone: 63 absent-archive resolves, every one taken off, and 2 with a same-numbered row to take off
+/// (c06 cat 424 id 12, c11 cat 424 id 3, both naming `cbr95810_ph`; `underhair` 234787 -> 0 and 35722 -> 0). But a
+/// conversion resolves that same GUID -- to `base_v1/mods/.../[cbr95810] pubic hair v1.0.zipmod`, row 12 `uh12` --
+/// and `cbr95810_ph` is in the library's `mods_index.db`, which is what answers GUIDs when the library is mounted
+/// (`mods::find_guids_inner`, the `modsindex::serves` branch). So in the reader those two are **not** examples of
+/// this rule, and which ids it reaches there is unmeasured: only one whose archive is in neither the installation
+/// nor the library index (2026-12-05).
 const SESSION_CACHE_REVISION: u32 = 56;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.

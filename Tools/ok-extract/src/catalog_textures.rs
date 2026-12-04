@@ -845,7 +845,16 @@ fn catalog_texture_rows_in(
                     return rows;
                 }
             }
-        } else if replaying {
+        // `!recording()` is the whole condition, and leaving it out made this cut a no-op on the one
+        // path that matters most. **A conversion is replaying too**: `ok-extract <game> --oklib card`
+        // activates the library in `Mode::Replay` to serve shared resources while it records the
+        // card's pack, so `replaying` alone sent the conversion down the degrade arm -- c06 converted
+        // with `not asked` and `underhair=203334`, the vanilla stand-in still there and no answer
+        // written (measured 2026-12-05, after the cut was already committed). The gates did not catch
+        // it because they drove the live path with `replaying: false`, a world the real conversion is
+        // never in. What the degrade arm is for is replaying *a card's own answers*, which is exactly
+        // "not recording".
+        } else if replaying && !crate::tree_answers::recording() {
             // Degraded, and it says so. See `catalog_texture_rows`' doc for the card this protects.
             crate::profile::line(format!("ok-extract: catalog resolve cat={cat} id={id} guid={} slot={} \
                 local={}: not asked -- this card's conversion recorded no answer to it, so the lookup \
@@ -1235,8 +1244,12 @@ mod catalogue_resolve_tests {
         let mut index = std::collections::HashMap::new();
         index.insert(guid.to_owned(), zip.clone());
         crate::tree_answers::begin(&dir);
+        // **`replaying: true` on purpose, because a conversion is a replay.** `--oklib card` activates
+        // the library in `Mode::Replay` to serve shared resources while it records the card's pack, so
+        // this is the world the real write happens in. Driving it with `false` is what let the cut ship
+        // as a no-op on conversion (2026-12-05).
         let rows = catalog_texture_rows_in(&vanilla, &mods, Some(&card), &index, 420, 100012345,
-            None, false);
+            None, true);
         let payload = crate::tree_answers::end().expect("the answers encode");
         assert!(!rows.is_empty(), "an installed archive must not make the id null");
         assert_eq!((rows[0].id, rows[0].name.as_str()), (7, "Fixture Detail"),
@@ -1257,7 +1270,7 @@ mod catalogue_resolve_tests {
         // Arm B -- absent. Same everything, no index entry: 99999999, SetTexture(prop, null).
         crate::tree_answers::begin(&dir);
         let gone = catalog_texture_rows_in(&vanilla, &mods, Some(&card),
-            &std::collections::HashMap::new(), 420, 100012345, None, false);
+            &std::collections::HashMap::new(), 420, 100012345, None, true);
         let payload = crate::tree_answers::end().expect("the answers encode");
         assert!(gone.is_empty(),
             "an absent archive must take the vanilla-shaped id off, not wear it: {gone:?}");
