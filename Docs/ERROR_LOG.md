@@ -14551,3 +14551,53 @@ verify81 的五步全绿（cargo check ×2、cargo test --release --lib、两个
 - 腹肌住在哪一张：`_NormalMapDetail`（1024²），还是 `_NormalMap`（c10 是 4096²、和 c01 不同的一张）？
   - 两张都有可能，要把原作那两张 RT 的内容 dump 出来看（需要再跑一趟 KK）。
 - `_NormalMapDetail` 的来源：卡片 KKEx 的 MaterialEditor 区块有没有这个 property 的贴图（离线读卡就能答）。
+
+## 2026-12-04　原作 KKUTS 部件的 `_GI_Intensity` 全部是 0；我们的 0 是原作 shader 自己宣告的默认值 ⇒ 环境光 SH 对 KKUTS 部件两边都不是成分（F 组 f-yvonne，KK CharaStudio 12 张，`Saved/Tests/KKGI1204`，事前登记见 `Saved/Tests/KKMakerSH1204.prereg.txt` 追加登记 4）
+
+**怎么读的**：
+- 探针 `OK_KK_MAT_FLOATS`（runner `--mat-floats _GI_Intensity,_DetailNormalMapScale`）。
+- 对角色底下每个 renderer 的每个材质槽（`sharedMaterials`），读 `HasProperty` 与 `GetFloat`。shader 没有这个属性时印 `absent`，不当成 0。
+
+**① 原作的 `_GI_Intensity`**：
+- 9/12 张卡有带这个属性的材质，**全部是 0**：
+  - c01–c06、c09–c11：每张的 `o_body_a`、`cf_O_face`（c01／c02／c10 再加 `cf_O_eyeline`）
+  - c06 是 `KKUTSitem`，其余是 `KKUTS`
+  - c12 的 9 个：face、body、两个 `KKUTSeye` 瞳孔、两个 `KKUTSeyew` 眼线、三个舌头
+- c07／c08 没有任何材质带这个属性。
+- **活性**：
+  - 同一把尺读出的 `_DetailNormalMapScale` 各卡各不相同（c10 body 2、c01／c02／c04／c05／c11 1.5、c09 1.2、c03 1、c10 face 0.8616385、c06 0.05），c12 的 `KKUTSeye`／`eyew` 是 `absent`。
+  - ⇒ 读法活着，而且分得开 0 与没有这个属性。
+- **登记那一条活性腿是错的**：
+  - 我登记「c03 要读出 1.534」，这个数是我从协调者的消息照抄的，`Docs/` 与 `Saved/Tests` 都找不到出处（实际读出 1）。
+  - c10 读出 2，和本档 `_DetailNormalMapScale` 毒化那一条「改回 2」（我们那侧的值）相符。
+  - 1.534 那一腿作废，不当成这一趟的失败，也不当成通过。上面那条内部变异的活性证据另外成立。
+
+**② 我们那个 0 的来源**：
+- `SharedShaders/KKUTSBindings.inl:281` `{TEXT("_GI_Intensity"),3,false,FLinearColor(0,0,1,0)}`：从原作 shader 抽出来的 property 表。
+- 版面是 R=默认、G=最小、B=最大，用同一张表的已知项核对过：
+  - `_1st_ShadeColor_Step` (0.5, 0, 1)
+  - `_Unlit_Intensity` (1, 0.001, 4)
+- 读取在 `KKRuntimeSharedMaterial.cpp:101`（`V.Default=P.Default`）。
+- 卡片与 ME 都没有把它设成非零（原作执行期 12/12 读到 0）。
+- ⇒ **我们的 0 = 原作 shader 宣告的默认值 Range(0,1)=0**。不是我们写的，也不是无阴影画风那一刀（a4f2c5fd1）。
+
+**结论**：
+- KKUTS 系列部件，原作与我们的环境光 SH 都被 `_GI_Intensity = 0` 乘掉。
+  - 我们这侧量过：`SHBReadback1204`，GI=0 时把 SHA／SHB 毒化成 3 画面不变。
+  - 原作那一侧：读到 0，**画面没量**。
+- ⇒ (iv-b2)「SHA 是哪一代」「SHB／SHC 没送」对这些部件**两边都不是成分**。
+- 是「按构造不进画面」，不是「对上了」。
+
+**剩下唯一有 SH 的一格（未量）**：
+- 我们把 c03 的 `cf_O_eyeline` 与 c12 的 `cf_shoes_o_baseball` 画成 **KKUSS（55）**。
+  - KKUSS 的四支 `*Bindings.inl` 都读 `unity_SHA*`，而且**没有 `_GI_Intensity`**，SHA 直接进去。
+- 而原作同一个部件是：
+  - c03 eyeline：`Shader Forge/toon_eyew_lod0`
+  - c12 鞋：`Shader Forge/main_opaque`
+  - 都是 Forge 那一族，读不读 SH 要看那两支（先前读过 16 支 `Forge*Bindings` 没有 `unity_SH*`）。
+- ⇒ 两个疑点：
+  - 这两个部件我们的**配方选择**和原作的 shader 不同（成因没查，不配机制）；
+  - SH 在我们这两个部件上是不是看得见，没量。
+- 分母：267 个部件里 2 个。
+
+**BepInEx**：跑前逐档备份 3315 个、0 differ；跑后改写的 3 个 cfg 已还原，3315/3315 逐字相同。

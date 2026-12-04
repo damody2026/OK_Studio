@@ -140,6 +140,30 @@ public sealed class KKCardShot : BaseUnityPlugin {
         } catch (Exception ex) { return "FAILED " + (ex.InnerException ?? ex).Message; }
     }
 
+    // OK_KK_MAT_FLOATS=<name,name,...>: <prefix>.matfloats.tsv, for every renderer under the character (active or not)
+    // and every material slot: path, material, shader, then per name "has" (Material.HasProperty) and the value
+    // (GetFloat), or "absent" when the shader has no such property -- an absent property is not a 0. The material
+    // that is read is renderer.sharedMaterials, the one the renderer draws with.
+    private static void WriteMatFloats(ChaControl cha, string output, string names) {
+        string[] props = names.Split(',');
+        using (var w = new StreamWriter(output + ".matfloats.tsv")) {
+            w.WriteLine("path\tslot\tmaterial\tshader\t" + string.Join("\t", props));
+            int rows = 0;
+            foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) {
+                Material[] mats = r.sharedMaterials;
+                for (int i = 0; i < mats.Length; i++) {
+                    Material m = mats[i];
+                    if (m == null) continue;
+                    var cols = new List<string> { PathOf(r.transform), i.ToString(), m.name, m.shader == null ? "null" : m.shader.name };
+                    foreach (string p in props) cols.Add(m.HasProperty(p) ? R(m.GetFloat(p)) : "absent");
+                    w.WriteLine(string.Join("\t", cols.ToArray()));
+                    rows++;
+                }
+            }
+            w.WriteLine("rows\t" + rows);
+        }
+    }
+
     // Reflection read of a member (property or field, any visibility, instance or static).
     private static object Member(Type t, object o, string name) {
         const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
@@ -280,6 +304,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
             try {
                 WriteParts(cha, output); WriteCoord(cha, output);
                 if (Environment.GetEnvironmentVariable("OK_KK_TEX_INFO") == "1") WriteTexInfo(cha, output);
+                if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OK_KK_MAT_FLOATS"))) WriteMatFloats(cha, output, Environment.GetEnvironmentVariable("OK_KK_MAT_FLOATS"));
                 if (Environment.GetEnvironmentVariable("OK_KK_BONES") == "1") WriteBones(cha, output);
                 WriteLights(output);
                 if (Environment.GetEnvironmentVariable("OK_KK_SH") == "1") WriteSH(cha, output);
