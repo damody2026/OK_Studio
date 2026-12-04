@@ -79,6 +79,7 @@ local function main()
   p:flag("--sh", { help = "also write Card<i>.sh.tsv: RenderSettings.ambientProbe and the SH interpolated at o_body_a (raw coefficients, and unity_SHA*/SHB*/SHC packed from them)" })
 p:flag("--coord-swap", { help = "after the load, change the outfit once (ChangeCoordinateTypeAndReload to 1) and write Card<i>.coordswap.tsv: the saved outfit index, sex, exType, the card's shapeValueBody[0], cf_n_height's local scale before and after" })
 p:flag("--shadow-ab", { help = "also shoot head and torso with the character light's shadows off (Card<i>.shot-<view>.noshadow.png) and list the renderers' layers in shots.tsv" })
+  p:flag("--maker", { help = "Koikatu.exe instead of CharaStudio: the title's male maker, then each (male) card loaded with the maker's own load; writes <list>.maker.log, <first>.maker_default.sh.tsv / .uncensor.tsv and per card .parts.tsv, .sh.tsv, .uncensor.tsv (no shots)" })
   local a = p:parse(arg)
   if a.card_dir then
     local found = {}
@@ -92,7 +93,7 @@ p:flag("--shadow-ab", { help = "also shoot head and torso with the character lig
   if not a.tag:match("^[A-Za-z0-9_%-]+$") then p:fail("--tag: expected ^[A-Za-z0-9_-]+$") end
   local here = win(ok.script_dir)
   local game = win(path.abs(a.game))
-  local exe = game .. "\\CharaStudio.exe"
+  local exe = game .. (a.maker and "\\Koikatu.exe" or "\\CharaStudio.exe")
   local dll = here .. "\\OpenKoikatsu.KKCardShot.dll"
   if not path.is_file(dll) then error("build first: Tools\\GamePoseProbe\\build_kk.lua --game " .. a.game, 0) end
   local installed = game .. "\\BepInEx\\plugins\\OpenKoikatsu.KKCardShot.dll"
@@ -125,6 +126,7 @@ p:flag("--shadow-ab", { help = "also shoot head and torso with the character lig
   if a.shadow_ab then fs.setenv("OK_KK_SHADOW_AB", "1") end
 if a.coord_swap then fs.setenv("OK_KK_COORD_SWAP", "1") end
 if a.sh then fs.setenv("OK_KK_SH", "1") end
+  if a.maker then fs.setenv("OK_KK_MAKER", "1") end
   -- Starting KK rewrites BepInEx/config (every cfg, every start) and may touch plugins: both are read by other lines'
   -- measurements of this install (2026-12-04, cfgs rewritten at 09:23 with no copy to compare). Snapshot both before,
   -- compare byte for byte after, and write the result into the run's folder.
@@ -163,7 +165,8 @@ if a.sh then fs.setenv("OK_KK_SH", "1") end
     for i = 1, #lines do
       local prefix = output .. "\\Card" .. string.format("%02d", i)
       local status = path.exists(prefix .. ".error.txt") and ("error " .. path.read_text(prefix .. ".error.txt"):sub(1, 200))
-        or path.exists(prefix .. ".shot-full.png") and "shot" or "noshot"
+        or path.exists(prefix .. ".shot-full.png") and "shot"
+        or a.maker and path.exists(prefix .. ".uncensor.tsv") and "maker-read" or "noshot"
       print(("Card%02d %s %s"):format(i, path.name(a.cards[i]), status))
     end
   end, debug.traceback)

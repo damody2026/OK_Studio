@@ -20,7 +20,150 @@ public sealed class KKCardShot : BaseUnityPlugin {
     private const int W = 1600, H = 1000;
 
     private void Start() {
-        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OK_KK_SHOT_LIST"))) StartCoroutine(Run());
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OK_KK_SHOT_LIST"))) return;
+        StartCoroutine(Environment.GetEnvironmentVariable("OK_KK_MAKER") == "1" ? RunMaker() : Run());
+    }
+
+    // OK_KK_MAKER=1 (Koikatu.exe, not CharaStudio): the title's own "male maker" entry (TitleScene.OnCustomMale ->
+    // Enter("CustomScene"), modeNew, modeSex 0, TitleScene.cs:106-110/268-288), then in the maker:
+    //   <first prefix>.maker_default.sh.tsv   the ambient SH at the maker's default character, before any card
+    // and per card (male cards only: the maker's character keeps its sex), loaded the way the maker's own load button
+    // does it (CustomCharaFile.cs:110-120: LoadFileLimited(path, sex, all true), ChangeCoordinateType, Reload):
+    //   <prefix>.parts.tsv, <prefix>.sh.tsv, <prefix>.uncensor.tsv (WriteUncensor). No shots, nothing saved.
+    private IEnumerator RunMaker() {
+        string list = Environment.GetEnvironmentVariable("OK_KK_SHOT_LIST");
+        var cards = new List<string[]>();
+        foreach (string line in File.ReadAllLines(list)) if (line.Trim().Length > 0) cards.Add(line.Split('\t'));
+        string first = cards[0][1];
+        var log = new List<string>();
+        Action flush = () => File.WriteAllText(list + ".maker.log", string.Join("\n", log.ToArray()) + "\n");
+        float deadline = Time.realtimeSinceStartup + 240f;
+        // Enter returns at once while the title's raycaster is off (TitleScene.cs:194), so keep asking until the maker is up.
+        while (!Singleton<ChaCustom.CustomBase>.IsInstance() && Time.realtimeSinceStartup < deadline) {
+            TitleScene title = UnityEngine.Object.FindObjectOfType<TitleScene>();
+            if (title != null) { try { title.OnCustomMale(); } catch (Exception ex) { log.Add("OnCustomMale " + ex.Message); } }
+            yield return new WaitForSecondsRealtime(2f);
+        }
+        if (!Singleton<ChaCustom.CustomBase>.IsInstance()) { log.Add("FAIL maker never started"); flush(); File.WriteAllText(list + ".done", "fail"); Application.Quit(); yield break; }
+        log.Add("maker up at " + R(Time.realtimeSinceStartup) + " scene=" + UnityEngine.SceneManagement.SceneManager.GetActiveScene().name);
+        ChaControl cha = null;
+        while (Time.realtimeSinceStartup < deadline) {
+            cha = Singleton<ChaCustom.CustomBase>.Instance.chaCtrl;
+            if (cha != null && cha.loadEnd) break;
+            yield return null;
+        }
+        if (cha == null || !cha.loadEnd) { log.Add("FAIL maker character never loaded"); flush(); File.WriteAllText(list + ".done", "fail"); Application.Quit(); yield break; }
+        yield return new WaitForSecondsRealtime(10f);
+        log.Add("maker character sex=" + cha.sex);
+        try { WriteSH(cha, first + ".maker_default"); WriteUncensor(cha, first + ".maker_default"); } catch (Exception ex) { log.Add("default FAILED " + ex); }
+        foreach (string[] c in cards) {
+            string card = c[0], output = c[1];
+            // LoadFileLimited returns false whatever happens (ChaFileControl.cs:537) and the maker's button ignores it, so
+            // the card is read once on its own first: its sex (a female card into the male maker is skipped) and the
+            // uncensor extended data it carries (ExtendedSave.GetExtendedDataById(ChaFile, GUID), ExtendedSave.cs:1157).
+            bool loaded = false;
+            try {
+                var probe = new ChaFileControl();
+                if (!probe.LoadCharaFile(card, byte.MaxValue, true, true)) throw new Exception("LoadCharaFile false");
+                log.Add(output + " card sex=" + probe.parameter.sex);
+                WriteCardUncensorData(probe, output);
+                if (probe.parameter.sex == cha.sex) {
+                    cha.chaFile.LoadFileLimited(card, cha.sex, true, true, true, true, true);
+                    cha.ChangeCoordinateType(); cha.Reload(false, false, false, false); Singleton<ChaCustom.CustomBase>.Instance.updateCustomUI = true;
+                    loaded = true;
+                }
+            } catch (Exception ex) { log.Add(output + " load FAILED " + ex.Message); }
+            log.Add(output + " loaded_into_maker=" + loaded);
+            if (!loaded) { File.WriteAllText(output + ".error.txt", "not loaded into the maker (sex " + cha.sex + "), see maker.log"); continue; }
+            yield return new WaitForSecondsRealtime(8f);
+            float d2 = Time.realtimeSinceStartup + 60f;
+            while (!cha.loadEnd && Time.realtimeSinceStartup < d2) yield return null;
+            yield return new WaitForEndOfFrame();
+            try { WriteParts(cha, output); WriteSH(cha, output); WriteUncensor(cha, output); }
+            catch (Exception ex) { File.WriteAllText(output + ".error.txt", ex.ToString()); }
+        }
+        flush();
+        File.WriteAllText(list + ".done", "done");
+        Application.Quit();
+    }
+
+    // <prefix>.carddata.tsv: the card file's own com.deathweasel.bepinex.uncensorselector extended data (every key and
+    // value, version), read from a fresh ChaFileControl, independent of any controller or scene. "none" = the card has
+    // no such block; FAILED = the read itself broke.
+    private static void WriteCardUncensorData(ChaFileControl file, string output) {
+        using (var w = new StreamWriter(output + ".carddata.tsv")) {
+            try {
+                Type es = null;
+                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies()) { es = asm.GetType("ExtensibleSaveFormat.ExtendedSave"); if (es != null) break; }
+                if (es == null) { w.WriteLine("FAILED no ExtensibleSaveFormat.ExtendedSave"); return; }
+                var m = es.GetMethod("GetExtendedDataById", new[] { typeof(ChaFile), typeof(string) });
+                object pd = m.Invoke(null, new object[] { file, "com.deathweasel.bepinex.uncensorselector" });
+                w.WriteLine("sex\t" + file.parameter.sex);
+                if (pd == null) { w.WriteLine("uncensor\tnone"); return; }
+                w.WriteLine("version\t" + Member(pd.GetType(), pd, "version"));
+                var data = (System.Collections.IDictionary)Member(pd.GetType(), pd, "data");
+                w.WriteLine("keys\t" + data.Count);
+                foreach (System.Collections.DictionaryEntry e in data) w.WriteLine("data\t" + e.Key + "\t" + (e.Value == null ? "null" : e.Value.ToString()));
+            } catch (Exception ex) { w.WriteLine("FAILED " + (ex.InnerException ?? ex)); }
+        }
+    }
+
+    // Reflection read of a member (property or field, any visibility, instance or static).
+    private static object Member(Type t, object o, string name) {
+        const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.FlattenHierarchy;
+        for (Type x = t; x != null; x = x.BaseType) {
+            var p = x.GetProperty(name, all); if (p != null) return p.GetValue(p.GetGetMethod(true).IsStatic ? null : o, null);
+            var f = x.GetField(name, all); if (f != null) return f.GetValue(f.IsStatic ? null : o);
+        }
+        throw new Exception("no member " + t.Name + "." + name);
+    }
+
+    private static string Fields(object data) {
+        if (data == null) return "null";
+        var parts = new List<string>();
+        foreach (var f in data.GetType().GetFields()) {
+            object v = f.GetValue(data);
+            if (v == null || v is string || v.GetType().IsPrimitive) parts.Add(f.Name + "=" + (v == null ? "null" : Convert.ToString(v, CultureInfo.InvariantCulture)));
+        }
+        return string.Join("\t", parts.ToArray());
+    }
+
+    // <prefix>.uncensor.tsv: what KK_UncensorSelector chose for this character (UncensorSelector.cs:39-167). The card's
+    // own BodyGUID (internal, null when the card names none), the BodyData the controller resolves (the getter falls
+    // to DefaultData.GetDefaultOrRandomBody), the configured default, the seed inputs of GetRandomNumber
+    // (birthDay + personality + (int)(voicePitch * 100), System.Random(seed).Next(n), :124-129), GetRandomBody called
+    // twice (same answer twice = not re-rolled per call), and every BodyDictionary entry in its own order with Sex and
+    // AllowRandom, so the candidate array can be rebuilt outside the game. Every read that fails prints FAILED.
+    private static void WriteUncensor(ChaControl cha, string output) {
+        using (var w = new StreamWriter(output + ".uncensor.tsv")) {
+            MonoBehaviour ctrl = null;
+            foreach (MonoBehaviour m in cha.GetComponents<MonoBehaviour>()) if (m != null && m.GetType().Name == "UncensorSelectorController") { ctrl = m; break; }
+            if (ctrl == null) { w.WriteLine("controller\tFAILED none on " + cha.name); return; }
+            Type ct = ctrl.GetType(), outer = ct.DeclaringType;
+            w.WriteLine("controller\t" + ct.FullName + "\tsex=" + cha.sex);
+            Action<string, Func<object>> line = (name, get) => { try { object v = get(); w.WriteLine(name + "\t" + (v == null ? "null" : v.ToString())); } catch (Exception ex) { w.WriteLine(name + "\tFAILED " + (ex.InnerException ?? ex).Message); } };
+            line("card_BodyGUID", () => Member(ct, ctrl, "BodyGUID"));
+            line("resolved_BodyData", () => Fields(Member(ct, ctrl, "BodyData")));
+            line("cfg_DefaultMaleBody", () => Member(Member(outer, null, "DefaultMaleBody").GetType(), Member(outer, null, "DefaultMaleBody"), "Value"));
+            line("cfg_DefaultFemaleBody", () => Member(Member(outer, null, "DefaultFemaleBody").GetType(), Member(outer, null, "DefaultFemaleBody"), "Value"));
+            line("seed_inputs", () => "birthDay=" + cha.fileParam.birthDay + " personality=" + cha.fileParam.personality + " voicePitch=" + R(cha.fileParam.voicePitch) +
+                " seed=" + (cha.fileParam.birthDay + cha.fileParam.personality + (int)(cha.fileParam.voicePitch * 100f)));
+            Type dd = ct.GetNestedType("DefaultData", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+            for (int i = 1; i <= 2; i++) {
+                int k = i;
+                line("GetRandomBody#" + k, () => Fields(dd.GetMethod("GetRandomBody", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public).Invoke(null, new object[] { cha })));
+            }
+            try {
+                var dict = (System.Collections.IEnumerable)Member(outer, null, "BodyDictionary");
+                int n = 0;
+                foreach (object kv in dict) {
+                    object v = kv.GetType().GetProperty("Value").GetValue(kv, null);
+                    w.WriteLine("dict\t" + n++ + "\t" + kv.GetType().GetProperty("Key").GetValue(kv, null) + "\t" + Fields(v));
+                }
+                w.WriteLine("dict_count\t" + n);
+            } catch (Exception ex) { w.WriteLine("dict\tFAILED " + (ex.InnerException ?? ex).Message); }
+        }
     }
 
     private IEnumerator Run() {
@@ -173,7 +316,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
     private static readonly string[] FloatProps = { "_MatCap", "_Is_NormalMapForMatCap", "_BumpScaleMatcap", "_BlurLevelMatcap", "_Is_BlendAddToMatCap", "_Is_LightColor_MatCap", "_Tweak_MatcapMaskLevel", "_Inverse_MatcapMask", "_Rotate_MatCapUV" };
     // _NormalMap and _NormalMapForMatCap too: the original's MaterialEditor converts only {NormalMap, NormalMapDetail,
     // BumpMap} (A line, MaterialEditorPlugin.cs:228-230), so the two maps built from one payload should differ in content.
-    // _MainTex (2048², known different content) sits between the two normal maps: the positive control that a
+    // _MainTex (2048簡, known different content) sits between the two normal maps: the positive control that a
     // same-size dump right after another one reads its own texture.
     private static readonly string[] DumpProps = { "_MatCap_Sampler", "_Set_MatcapMask", "_NormalMap", "_MainTex", "_NormalMapForMatCap", "_NormalMap" };
     private static void WriteTexInfo(ChaControl cha, string output) {

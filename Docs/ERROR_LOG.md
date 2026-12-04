@@ -14280,3 +14280,68 @@ verify81 的五步全绿（cargo check ×2、cargo test --release --lib、两个
   - KK UncensorSelector 的 Random 怎么决定（按角色的什么值），我没读。
   - ⇒ 交 A 线（ok-extract 的 uncensor 选择）。
 - 这是 c12 这一列的成因候选，有一笔读数支持（网格不同）。「换成原作那个身体后凸出就消失」还没验，要先知道是哪一个身体。
+
+## 2026-12-04　(i) c12 身体的成因定位：卡片写的是 `Default.Body.Female`，原作照用（Genderbender 开着），我们把它当「打码默认」改走设定 ⇒ 男体；以及 KK 捏人 SH 的九个值（F 组 f-yvonne，KK 本体 Koikatu.exe 男捏人，`Saved/Tests/KKMakerSH1204b`，事前登记 `Saved/Tests/KKMakerSH1204.prereg.txt`）
+
+**怎么读的**：探针 `OK_KK_MAKER=1`（runner `--maker`）。
+- 进入捏人：走标题自己的「男捏人」入口（`TitleScene.OnCustomMale`）进入 `CustomScene`。
+- 每张卡先用一个独立的 `ChaFileControl` 读卡档，取 `ExtendedSave.GetExtendedDataById(ChaFile, "com.deathweasel.bepinex.uncensorselector")` 的全部键值，写进 `CardNN.carddata.tsv`。
+- 男卡再用捏人自己的载入方式载入：`LoadFileLimited` → `ChangeCoordinateType` → `Reload`。之后读 `UncensorSelectorController` 的 `BodyGUID`／`BodyData`，`GetRandomBody` 调两次，并列出整个 `BodyDictionary`（`.uncensor.tsv`）。
+
+**① c12 身体：不是随机**
+- 卡片里的扩展资料：`BodyGUID=Default.Body.Female`、`BallsGUID=bp.balls.color_match`、`DisplayPenis=True`、`DisplayBalls=True`。
+- KK 那份设定：`Genderbender Allowed = true`。所以 `BodyData` 的 getter（`UncensorSelector.cs:157`，只在**不在 Studio 且 Genderbender 关着**时才因性别不符丢掉）在捏人里也照卡片的值。读到 `resolved_BodyData BodyGUID=Default.Body.Female Sex=1 Asset=p_cf_body_00`。
+- `o_body_a` 的顶点数：捏人 8302，和 CharaStudio 那一趟（`C12Bulge1204`）一样，两个场景选到同一个身体。
+- 我们这边：`mods.rs:1646` 遇到卡片写 `Default.Body.*` 时印 `card body guid is the mosaic default; using the installed uncensor`，改用设定的男性默认 `Random`；读不出随机选到哪个，就退回原版男体（6823 顶点）。
+  ⇒ **成因：我们把卡片明写的 `Default.Body.Female` 当成「没指定」，原作把它当成一个确定的身体，而且男卡也照用。** 修法归 A 线（ok-extract）。
+- 「随机」本身的读数：
+  - `GetRandomNumber` = `new System.Random(birthDay + personality + (int)(voicePitch*100)).Next(n)`（`:124-129`）。对固定的候选集合，结果是确定的。
+  - 这个 KK 安装的 `BodyDictionary` 有 41 个，Sex=0 的只有 `Default.Body.Male` 与 `Evaan_Mmusclebody`，**两个都是 `AllowRandom=False`**。所以男卡的 `GetRandomBody` 两次都回 null，退回 `Default.Body.Male`。
+  - ⇒ **在这个安装里，男卡走 Random 其实就是原版男体。**我们的「退回原版男体」在这一支上恰好对，c12 错只因为它根本不该走这一支。
+- 同一趟顺带读到 12 张卡的 `BodyGUID`（同一把尺）：
+  - c01／c07／c08 没有 uncensor 区块（走设定 `[Female] BP Innie Game`）
+  - c02 `SAC.puffy`
+  - c03 `bp.sac_innie_nt`
+  - c04 `KK_LO`
+  - c05 `bp.sac_innie`
+  - c06 `KK_LO`
+  - c09 `bp.sac_innie_nt`
+  - c10 `bp.sac_clit2_nt`
+  - c11 `Cri.kupaa Plus Detailed Foot`（`DisplayBalls=True`）
+  - c12 `Default.Body.Female`
+- 读数活性：
+  - 12 张里有 9 张读到区块，3 张是 `none`。
+  - 「卡片没写」的 3 张与「写了」的 9 张印出来的形式不同，所以读法分得开这两种情形。
+  - 和 A 线先前量到的 `fallback=0` guid 清单一致（`bp.sac_innie`／`SAC.puffy`／`bp.sac_innie_nt`／`KK_LO`／`bp.sac_clit2_nt`）。
+
+**② KK 捏人 SH（第一趟只读 KK，三支事前登记）**
+- `ambient mode=Flat intensity=1.3 lightprobes=0`。
+- `GetInterpolatedProbe`（在 `o_body_a` 包围盒中心，`BlendProbes`）的 raw 系数，**只有 L0**，L1、L2 全是 0：
+  - r 0.0209428184
+  - g 0.0321025625
+  - b 0.0703600943
+- 按渲染管线常数打包是**算的**（unity_SHA* 的 w = L0×0.282095）：
+  - SHAr = (0,0,0, 0.005907864)
+  - SHAg = (0,0,0, 0.009055972)
+  - SHAb = (0,0,0, 0.01984823)
+  - SHB、SHC 都是 0。
+- 载卡前（捏人默认男角）与载入 c12 之后，这组值逐位相同。光照不随卡变，这组值不是角色位置插值出来的。
+- `RenderSettings.ambientProbe` 的 getter 在这个 Unity 5.6 里读出**未初始化的垃圾**（含 `NaN`、`6.5E+25`），不能用，也不能当成比对通过。只认 interpolated。
+- 我们的九个值（`KKRuntimeDisplayProfile.cpp:22-24`，注解写 "CustomScene trilight"）：
+  - L0：r 0.0881、g 0.1678、b 0.3208
+  - 有 L1：r −0.0807、g −0.0073、b 0.1516
+  - L2 第 6 项非零
+  - 和 KK 捏人**不同**：KK 没有 L1；L0 我们大 4.2／5.2／4.6 倍。
+  ⇒ 落在登记的**第二支前半**：KK 捏人 ≠ 我们。「我们抄的是不是 KKS 捏人」这一趟没读（按裁定第一趟只读 KK），在读到 KKS 之前，「另一代」只是候选。
+- 三个场景对照（都是 interpolated、都只算 L0 的 raw）：
+  - KK CharaStudio（`KKAmbientSH1204`）：Skybox 1.5，r 0.0825、g 0.0949、b 0.1250
+  - KK 捏人：Flat 1.3，r 0.0209、g 0.0321、b 0.0704
+  - 我们：r 0.0881、g 0.1678、b 0.3208，外加 L1
+
+**这一趟的 BepInEx 副作用（照实）**：
+- 第一次用 Koikatu.exe 本体（`KKMakerSH1204`，那一趟因为我把 `LoadFileLimited` 恒为 false 的返回值（`ChaFileControl.cs:537`）当成拒绝，c12 没载入，作废重跑）时，`BepInEx/config` 有 15 个档不同：
+  - 新增 4 个本体专用外挂的 cfg：`KK_Fix_MainParam`、`keelhauled.animeassassistant`、`mosirnik.kk-main-game-vr`、`picolet21.koikatsu.LewdCrest`
+  - 改写 11 个，清单在 `Saved/Tests/KKMakerSH1204/bepinex_compare.txt`
+- runner 只留了记忆体快照、没有档案备份，**改写前的内容还原不了**。
+- 第二趟只差 `com.bepis.bepinex.screenshotmanager.cfg` 一个。
+- 以后跑本体之前要先备份 `BepInEx/config` 档案本身，不能只留快照。
