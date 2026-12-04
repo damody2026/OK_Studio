@@ -314,6 +314,38 @@ E 树 DLL 07:08:48，07:34–07:48。c01、c10 的 torso，每张开卡后依序
   - 有成对图的：k02、k04 的 full／mid 都在底内（≤ 0.05）。k07 full／mid mean 0.01／0.03，差只在靴子，靴筒那道纵向高光在 `all` 下消失，腿没变（`KKSArms1204/cmp_k07_mid_default_vs_all.png`）。
   - 判法是「衣服／配件会变、身体不该变」：身体没变，没有出界。少了一道高光是「细节少了」，KKS 没有原作可比，记观察。
   - 没有成对图的：k03、k06、k08，被角落守门挡成 noshot（同一个已知成因：介面画进了 `ui:false` 截图），下一趟补。
+  - **更正（同日稍后）**：k02／k03／k08 和 A 线落点表「对不上」不是谁量错，是**量的范围不同**。A 线用 `--oklib outfits-check` 跑全部七套服装，差异在 outfit 3／4；读卡器只载第 0 套，那几张在第 0 套上本来就不该变。**两个量测对不上，第一个要查的是它们量的是不是同一个范围。**
+
+## 2026-12-04　`OK_ME_NORMAL_SRGB=matcap`：斑块修好、c03／c10 不长 `all` 的髖部团块与中线；`_DetailNormalMapScale` 不是那个机制（F 組，f-yvonne）
+
+E 树 DLL 07:49:59（含 `686d3966f` 的 `matcap` reach），07:55–08:21，两趟各自占 slot。KK 十张（c01 c03 c05 c06 c07 c08 c09 c10 c11 c12）torso，预设｜`matcap`｜`all` 各一轮；图在 `Saved/Tests/KKArms1204/tw_*`，各轮读卡器 log 复制成 `tw_*.reader.log`。
+- **log 门**（全部 `normal map role=`／`body normal map stored`／`part texture role=body` 行的集合，两轮各 78 种）：
+  - `matcap`：只有身体 matcap 法线两张图变（671567538c2eaa41→62679825be76d8b3，dd5eacedd467443c→f6e98a2053e05f9d），`_NormalMap`／stored 逐行相同。
+  - `all`：matcap 那两张变成同一份，另外身体 `_NormalMap` 四张也变。开关到得了落点，也没溢出到别的落点。
+- **反面**（预设 vs `matcap`）：c06 0.07／0.5、c12 0.04／0.4、c07 0.00／0.1、c08 0.09／0.5，都在底内。
+- **与 KK 同帧并排**（髖部矩形 544,500 512x450，`row4_hips_c03/c10/c01/c05/c11.png`，KK｜预设｜matcap｜all）：
+  - c01／c05／c11：`matcap` 下硬边斑块全部消失，比预设明显更接近 KK。
+    KK 那种大块 toon 阴影（髖部 V 形暗区）三种模式都没有；腹部中线竖带在三种模式都在、KK 没有，和这两条臂无关。
+  - c03：`matcap`≈预设（0.41／worst 12.9，只是左髖旁的浅色条纹少了）。髖部那两块淡阴影在预设就有、KK 没有，`matcap` 没有加深，也没有中线界线。判为朝 KK 微近或不变。
+  - c10：`matcap` 的变化在胸部，不在髖部。预设那片淡淡的硬边浅斑（`_MatCap` 0.4 的弱斑块）被去掉了（0.78／worst 13.4，`cmp_c10_default_vs_matcap.png`），更接近 KK。
+  - `all` 下 c03／c10 的髖部团块与中线竖线仍然长出来。c10 比 c03 重（同矩形对预设 mean_in 24.7 对 20.1、worst 78.5 对 52.5、changed_px 4310 对 0），A 线预先登记的「c10 较重」成立。
+  - 结论：瑕疵跟着 `_NormalMap` 那一半走（c03／c10 的身体 `_NormalMap` 是同一张图，`matcap` 不碰它就不长）。
+- **阈值探针**（c01 预设 build，`_Is_NormalMapForMatCap` 1.2／1.5／1.8 再回 2，`row_threshold_c01.png`）：
+  - 1.2 干净；1.5 上胸浮出几道淡淡的硬边；1.8 小块硬边斑块；2 布满全身。
+  - 对原样 2 的差分别是 2.57、1.57、0.82，改回 2 是 0.00。
+  - 没有单一门槛：每块都是硬边，面积随值逐步扩大，像每个像素各有自己的跨越点。这是观察，没证明截断发生在哪一步。
+- **`_DetailNormalMapScale` 毒化**（c10、`all`，`row_detail_c10_all.png`，同矩形 mean_in／worst）：
+  - w=20：5.6／19.0，指令到得了。
+  - w=0：0.71／2.0。
+  - w=1.5：0.24／0.6。
+  - 改回 2：0.06／0.4。
+  - 0…2 之间动这个 lerp 权重几乎不改画面，w=0 下团块与中线照样在。所以它连「c10 比 c03 重」这个程度差都解释不了，这条连结放下。
+  - 本格原样对 `tw_all` 的 c10 是 0.06／0.4，`all` 跨启动可重现。
+  - 每格有 `set on 3 material slot(s)` 回执，但没再用 `ok.Mat show` 读回；下次 variants 里补。
+- **09 号（`nipId`／`eyelineUpId` 的判准，用 00:30 同探针的原作图 `KKShotCoord12/Card09`，不另开 KK）**：
+  - 乳头区：原作是淡乳头，我们是两块大粉色乳晕（`row_nip_c09.png`）。
+  - 眼线区：原作每只眼周围一整圈不透明黑，上缘贴眉下、下缘过下眼睑、两侧超出眼角，比上眼线宽得多。我们是正常眼线加眼影（`row_eyes_c09.png`）。范围对不上，不写成「只是 `deftex=black`」。
+- **sRGB 旗标层那一格取消**：储存时先 `linear_texture_to_srgb_png` 编码、UE 标 sRGB 再解码，两步配套抵销（旗标是 Rust 侧 `mark_native_runtime_normal_texture` 硬写的 1）。所以「非 sRGB＋原始位元」与预设只差 ≤1.3 LSB 的舍入，结果已被预设那组量测决定。**结果已被既有量测决定的实验不要再跑。**
 
 ## 2026-12-04　`_Is_NormalMapForMatCap` 在执行期到得了：c01 读回 2、贴图有绑；c07／c08 的「超底」是量测侧（F 組，f-yvonne）
 
