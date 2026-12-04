@@ -129,9 +129,12 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
  if(Kind==TEXT("sleep")&&OwnRoom){
   TArray<const FOKStreetModelAnchor*> Beds;for(const auto& A:P->Anchors)if(A.Name.StartsWith(TEXT("bed"))&&(Mine.IsEmpty()?!OKStreetGirlsDormRoom(*P,A.Position):InGirlsRoom(A)&&A.Room==Mine))Beds.Add(&A);
   Beds.Sort([](const FOKStreetModelAnchor& X,const FOKStreetModelAnchor& Y){return X.Name<Y.Name;});
-  // No room: the heroines without one take those beds one each in roster order (K: how many before her have no room);
-  // more of them than beds, the rest sleep in the lounge (below), not two in one bed.
-  int32 K=0;if(Mine.IsEmpty())for(int32 J=1;J<I&&J<State->Manifest.Characters.Num();++J)if(!State->Store.DormRooms.Contains(OKStreetStableId(State->Manifest.Characters[J])))++K;
+  // No room: the heroines of this cast without one take those beds one each in the order of their stable ids (K: how
+  // many of them sort before her), not the roster's (another roster would have moved her, #49); more of them than beds,
+  // the rest sleep in the lounge (below), not two in one bed.
+  int32 K=0;if(Mine.IsEmpty()){const FString Her=OKStreetStableId(State->Manifest.Characters[I]);
+   for(int32 J=1;J<State->Manifest.Characters.Num();++J){if(J==I)continue;const FString Id=OKStreetStableId(State->Manifest.Characters[J]);
+    if(!State->Store.DormRooms.Contains(Id)&&Id<Her)++K;}}
   if(Beds.IsValidIndex(K)){const auto* Bed=Beds[K];Yaw=Bed->Yaw;Given(*Bed);
    static TMap<int32,FString> Told;if(Told.FindRef(I)!=Bed->Name){Told.Add(I,Bed->Name);
     UE_LOG(LogTemp,Display,TEXT("Street sleep: actor %d sleeps in %s %s (floor %d, girls' room %d, her room %s)"),I,P->Id,*Bed->Name,OKStreetPlaceFloor(*P,Bed->Position),int32(OKStreetGirlsDormRoom(*P,Bed->Position)),Mine.IsEmpty()?TEXT("-"):*Mine);}
