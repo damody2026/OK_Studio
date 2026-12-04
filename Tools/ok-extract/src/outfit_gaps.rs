@@ -167,6 +167,25 @@ pub(crate) fn report_missing_mod_part(category: i32, id: i32, guid: &str, vanill
     crate::ffi::ffi_log(0, &line);
 }
 
+/// A card names a mod this installation lacks for a texture id, and **no row of that id exists at all** -- so the
+/// original writes 99999999 just the same (`UniversalAutoResolver.cs:1057`, KK, the branch before the vanilla-shape
+/// test) and draws nothing.
+///
+/// Separate from `report_missing_mod_part` because that row's reason, "the id is a plain vanilla item", is only true
+/// when such a row exists. Of the 63 absent-archive 4xx resolves on the twelve KK cards **61 have no row anywhere**,
+/// and reporting those through the other function printed `source=vanilla:` empty next to a reason that did not hold
+/// -- a false reason in the one line the player gets (2026-12-05). `OK_SILENT_STAND_IN=1` keeps it quiet.
+pub(crate) fn report_missing_mod_texture(category: i32, id: i32, guid: &str) {
+    static QUIET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *QUIET.get_or_init(|| std::env::var("OK_SILENT_STAND_IN").as_deref() == Ok("1")) { return; }
+    let row = format!("part=missing-mod-texture cat={category} id={id} guid={guid} source= \
+        why=mod not installed and no item of this category has that id, so nothing is drawn (as the game does)");
+    if !remember(format!("missing-mod-texture|{category}|{id}|{guid}"), row.clone()) { return; }
+    let line = format!("ok-extract: missing mod texture {row}");
+    eprintln!("{line}");
+    crate::ffi::ffi_log(0, &line);
+}
+
 /// The list holds no row of **this** category with that id, and the only row of that id anywhere belongs to another
 /// category -- so it is not the item, it is a number collision, and it is never worn.
 ///

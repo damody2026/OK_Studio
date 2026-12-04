@@ -903,6 +903,21 @@ fn catalog_texture_rows_in(
                     (vanilla_row={} mod_row={})", resolve.mod_id, resolve.slot, resolve.local_slot,
                     vanilla.get(cat, id).is_some(), mod_catalog.get(cat, id).is_some()));
                 if taken_off {
+                    // **And it reaches the list the user sees.** The same rule applied to *parts*
+                    // already reports itself (`report_missing_mod_part`, written 2026-12-02 for
+                    // C065's micro skirt); a texture taken off the same way said nothing at all, so
+                    // the player got a body with no pubic hair and no line about the mod that
+                    // provided it -- "we could not resolve it" known to us and never shown. This
+                    // channel is stderr *and* `ffi_log`, so it reaches the reader's log and the OK
+                    // card's `missing=` field. `OK_SILENT_STAND_IN=1` silences it (its reverse test).
+                    // Two rows, because the reason differs and only one of them is true at a time.
+                    // `report_missing_mod_part` says "the id is a plain vanilla item", which holds
+                    // only when such a row exists; on the twelve KK cards 61 of 63 have none.
+                    match vanilla.get(cat, id).or_else(|| mod_catalog.get(cat, id)) {
+                        Some(e) => crate::outfit_gaps::report_missing_mod_part(cat, id,
+                            &resolve.mod_id, &e.name),
+                        None => crate::outfit_gaps::report_missing_mod_texture(cat, id, &resolve.mod_id),
+                    }
                     // Recorded, so an OK card made on this machine draws it off as well
                     // (`ResolvedRow::TakenOff` says why that is the card's answer and not the
                     // machine's). Nothing has been pushed yet: this is the empty answer, not a
@@ -1380,6 +1395,40 @@ mod catalogue_resolve_tests {
         let kept = rows_for("mod/SomePack/body_detail.unity3d");
         assert_eq!(kept.len(), 1, "a mod-shaped row must survive an unfollowable resolve: {kept:?}");
         assert_eq!(kept[0].id, 3);
+
+        // Arm B2 -- **and the player is told.** A texture that comes off because a mod is missing is
+        // a missing mod to the player, exactly as a garment is; without this the body simply has no
+        // pubic hair and nothing says why. The row goes through the same channel as the empty slots,
+        // so it lands in the OK card's `missing=` field and in the reader's log.
+        // Cleared immediately before the call it is about: those rows live in a process-wide list with
+        // a dedup, so a row another test left behind (or clears) decides this assertion otherwise --
+        // the same global-state trap that made two gates in this module pass only when run alone
+        // (2026-12-05).
+        crate::outfit_gaps::clear_empty_slots();
+        assert!(rows_for("chara/mt_body_detail_00.unity3d").is_empty(), "still the taken-off arm");
+        let reported = crate::outfit_gaps::empty_slots();
+        assert!(reported.iter().any(|r| r.contains("part=missing-mod") && r.contains("cat=420")
+                && r.contains("id=3") && r.contains("some.body.detail")),
+            "taking an id off must be reported like a missing garment: {reported:?}");
+        // And the other half, where no row of that id exists anywhere: the id still comes off, and the
+        // row must say *that* reason rather than "the id is a plain vanilla item" -- which is what the
+        // first version printed for all 63 absent resolves, 61 of which have no such row.
+        crate::outfit_gaps::clear_empty_slots();
+        let mut bare_card = CardInfo::default();
+        bare_card.resolves.push(resolve(420, 3, 1, "some.body.detail", "ChaFileBody.detailId"));
+        assert!(catalog_texture_rows_in(&ChaListCatalog::default(), &ChaListCatalog::default(),
+            Some(&bare_card), &std::collections::HashMap::new(), 420, 3, None, false).is_empty());
+        let reported = crate::outfit_gaps::empty_slots();
+        assert!(reported.iter().any(|r| r.contains("part=missing-mod-texture")
+                && r.contains("no item of this category has that id")),
+            "an id with no row anywhere must be reported with its own reason: {reported:?}");
+        assert!(!reported.iter().any(|r| r.contains("plain vanilla item")),
+            "and never with the vanilla-item reason, which is false here: {reported:?}");
+
+        // Two reverse arms, both FAILED (2026-12-05): dropping the call, and `OK_SILENT_STAND_IN=1`.
+        // The second is the project's own A/B switch for these rows, so a gate that asserts the row
+        // *must* fail under it -- and that failure is also what proves the call goes through the same
+        // channel as the parts version rather than printing a line of its own.
 
         // Arm C -- **the same absent archive while replaying an OK card made before this question
         // existed**: the lookup must not re-resolve against this machine and must not take anything
