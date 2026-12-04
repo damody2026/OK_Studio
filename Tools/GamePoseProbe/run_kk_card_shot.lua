@@ -37,6 +37,38 @@ local function differ(before, after)
   return nb, changed
 end
 
+-- Copies a snapshot (relative path -> bytes) into <backup> file by file and compares the copy back to the snapshot;
+-- errors when the copy is not byte-identical (or holds anything extra), so a run never starts without a real backup.
+local function backup_config(snap, backup)
+  if path.exists(backup) then error("backup folder already exists: " .. backup, 0) end
+  for rel, data in pairs(snap) do
+    local dst = path.join(backup, rel)
+    path.mkdir(path.parent(dst))
+    local fh = assert(io.open(dst, "wb")); fh:write(data); fh:close()
+  end
+  local n, bad = differ(snap, snapshot(backup))
+  print(("config backup: %d files -> %s, %d differ"):format(n, backup, #bad))
+  for i = 1, math.min(#bad, 10) do print("  " .. bad[i]) end
+  if n == 0 or #bad > 0 then error("config backup is not byte-identical (or empty); not starting the game", 0) end
+end
+
+-- --selftest-backup <dir> <backup>: the backup on a folder that is not the game's (give a copy). Backs it up (must
+-- report 0 differ), then flips one byte of one file in the backup: the same compare must now name exactly that file.
+local function selftest_backup(dir, backup)
+  local snap = snapshot(dir)
+  backup_config(snap, backup)
+  local victim
+  for r in pairs(snap) do if #snap[r] > 0 and (not victim or r < victim) then victim = r end end
+  local full = path.join(backup, victim)
+  local data = snap[victim]
+  local at = (#data + 1) // 2
+  local fh = assert(io.open(full, "wb")); fh:write(data:sub(1, at - 1) .. string.char(data:byte(at) ~ 1) .. data:sub(at + 1)); fh:close()
+  local _, changed = differ(snap, snapshot(backup))
+  print(("selftest poisoned backup: %d differ"):format(#changed))
+  for _, c in ipairs(changed) do print("  " .. c) end
+  if #changed == 1 and changed[1] == "changed " .. victim then print("selftest PASS") else print("selftest FAIL"); os.exit(1) end
+end
+
 -- --selftest-watch <dir>: the reverse test of the BepInEx compare, on a folder that is not the game's (give a copy).
 -- Flips one byte of one file and adds one file; the compare must name exactly those two. Then puts both back and
 -- the compare must say 0.
@@ -66,6 +98,7 @@ end
 
 local function main()
   if arg[1] == "--selftest-watch" then return selftest_watch(assert(arg[2], "--selftest-watch <dir>")) end
+  if arg[1] == "--selftest-backup" then return selftest_backup(assert(arg[2], "--selftest-backup <dir> <backup>"), assert(arg[3], "--selftest-backup <dir> <backup>")) end
   local p = ok.args.parser("KK card shots in one CharaStudio instance")
   p:opt("--game", { required = true })
   p:opt("--cards", { nargs = "+", default = {} })
@@ -80,7 +113,9 @@ local function main()
 p:flag("--coord-swap", { help = "after the load, change the outfit once (ChangeCoordinateTypeAndReload to 1) and write Card<i>.coordswap.tsv: the saved outfit index, sex, exType, the card's shapeValueBody[0], cf_n_height's local scale before and after" })
 p:flag("--shadow-ab", { help = "also shoot head and torso with the character light's shadows off (Card<i>.shot-<view>.noshadow.png) and list the renderers' layers in shots.tsv" })
   p:flag("--maker", { help = "Koikatu.exe instead of CharaStudio: the title's male maker, then each (male) card loaded with the maker's own load; writes <list>.maker.log, <first>.maker_default.sh.tsv / .uncensor.tsv and per card .parts.tsv, .sh.tsv, .uncensor.tsv (no shots)" })
+  p:flag("--kks", { help = "with --maker: a KKS install's KoikatsuSunshine.exe and OpenKoikatsu.KKSCardShot.dll (build_kk.lua --kks)" })
   local a = p:parse(arg)
+  if a.kks and not a.maker then p:fail("--kks only with --maker") end
   if a.card_dir then
     local found = {}
     for _, name in ipairs(path.list(a.card_dir)) do
@@ -93,10 +128,11 @@ p:flag("--shadow-ab", { help = "also shoot head and torso with the character lig
   if not a.tag:match("^[A-Za-z0-9_%-]+$") then p:fail("--tag: expected ^[A-Za-z0-9_-]+$") end
   local here = win(ok.script_dir)
   local game = win(path.abs(a.game))
-  local exe = game .. (a.maker and "\\Koikatu.exe" or "\\CharaStudio.exe")
-  local dll = here .. "\\OpenKoikatsu.KKCardShot.dll"
+  local exe = game .. (a.kks and "\\KoikatsuSunshine.exe" or a.maker and "\\Koikatu.exe" or "\\CharaStudio.exe")
+  local dllname = a.kks and "OpenKoikatsu.KKSCardShot" or "OpenKoikatsu.KKCardShot"
+  local dll = here .. "\\" .. dllname .. ".dll"
   if not path.is_file(dll) then error("build first: Tools\\GamePoseProbe\\build_kk.lua --game " .. a.game, 0) end
-  local installed = game .. "\\BepInEx\\plugins\\OpenKoikatsu.KKCardShot.dll"
+  local installed = game .. "\\BepInEx\\plugins\\" .. dllname .. ".dll"
   if path.exists(installed) then error("Probe already installed; account for its owner: " .. installed, 0) end
   if running(exe) then error("Existing KK CharaStudio must keep its own plugins", 0) end
   local output = win(ok.root) .. "\\Saved\\Tests\\" .. a.tag
@@ -133,6 +169,11 @@ if a.sh then fs.setenv("OK_KK_SH", "1") end
   local watched = { config = game .. "\\BepInEx\\config", plugins = game .. "\\BepInEx\\plugins" }
   local before = {}
   for k, dir in pairs(watched) do before[k] = snapshot(dir) end
+  -- The snapshot above only lets the run say what changed; it cannot put anything back (2026-12-04: the first
+  -- Koikatu.exe run added 4 and rewrote 11 cfgs and the old contents were gone). So config is also copied file by file
+  -- into the run's folder before the game starts, and the copy is compared back to the snapshot: a backup that is not
+  -- byte-identical stops the run before anything is launched. Restore by copying bepinex_config_backup over config.
+  backup_config(before.config, output .. "\\bepinex_config_backup")
   local function compare_watched()
     local report = {}
     for k, dir in pairs(watched) do
@@ -172,8 +213,8 @@ if a.sh then fs.setenv("OK_KK_SH", "1") end
   end, debug.traceback)
   if owned and not owned:poll() then owned:kill(); owned:wait() end
   if path.exists(installed) then
-    local last = here .. "\\OpenKoikatsu.KKCardShot." .. a.tag .. ".last-run.dll"
-    if path.exists(last) then last = here .. "\\OpenKoikatsu.KKCardShot." .. a.tag .. ".last-run." .. os.date("%Y%m%d%H%M%S") .. ".dll" end
+    local last = here .. "\\" .. dllname .. "." .. a.tag .. ".last-run.dll"
+    if path.exists(last) then last = here .. "\\" .. dllname .. "." .. a.tag .. ".last-run." .. os.date("%Y%m%d%H%M%S") .. ".dll" end
     path.rename(installed, last)
   end
   compare_watched()

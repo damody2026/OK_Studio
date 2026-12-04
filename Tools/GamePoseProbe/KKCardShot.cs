@@ -54,7 +54,12 @@ public sealed class KKCardShot : BaseUnityPlugin {
         }
         if (cha == null || !cha.loadEnd) { log.Add("FAIL maker character never loaded"); flush(); File.WriteAllText(list + ".done", "fail"); Application.Quit(); yield break; }
         yield return new WaitForSecondsRealtime(10f);
-        log.Add("maker character sex=" + cha.sex);
+        // KKS replaces the maker's ChaControl after it first reports loadEnd (2026-12-04: the reference held from above
+        // threw NullReferenceException in get_gameObject 10 s later), so it is fetched again right before every read.
+        cha = Singleton<ChaCustom.CustomBase>.Instance.chaCtrl;
+        while ((cha == null || !cha.loadEnd) && Time.realtimeSinceStartup < deadline) { yield return null; cha = Singleton<ChaCustom.CustomBase>.Instance.chaCtrl; }
+        if (cha == null) { log.Add("FAIL maker character gone"); flush(); File.WriteAllText(list + ".done", "fail"); Application.Quit(); yield break; }
+        log.Add("maker character sex=" + cha.sex + " name=" + cha.name);
         try { WriteSH(cha, first + ".maker_default"); WriteUncensor(cha, first + ".maker_default"); } catch (Exception ex) { log.Add("default FAILED " + ex); }
         foreach (string[] c in cards) {
             string card = c[0], output = c[1];
@@ -185,8 +190,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
                 // cf_j_hand (1,0.9,0.9) (ChaControl.cs:577-600); CharaStudio never sets the arm one, so it stays false.
                 // A synthetic reference: no KK screen has these flags with Studio's arms-level pose (2026-12-04).
                 if (Environment.GetEnvironmentVariable("OK_KK_MAKER_LIMBS") == "1") {
-                    Singleton<Manager.Character>.Instance.enableCorrectArmSize = true;
-                    Singleton<Manager.Character>.Instance.enableCorrectHandSize = true;
+                    SetMakerLimbFlags();
                 }
                 var file = new ChaFileControl();
                 if (!file.LoadCharaFile(card, byte.MaxValue, true, true)) throw new Exception("Cannot read character card: " + card);
@@ -232,8 +236,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
             // What the flags actually were when this card was read, so a reference says what it is a synthesis of.
             try {
                 File.WriteAllText(output + ".flags.tsv",
-                    "enableCorrectArmSize\t" + Singleton<Manager.Character>.Instance.enableCorrectArmSize + "\n" +
-                    "enableCorrectHandSize\t" + Singleton<Manager.Character>.Instance.enableCorrectHandSize + "\n" +
+                    MakerLimbFlags() +
                     "enableExpression\t" + cha.enableExpression + "\n");
             } catch (Exception ex) { File.WriteAllText(output + ".flags.error.txt", ex.ToString()); }
             yield return new WaitForEndOfFrame();
@@ -250,6 +253,23 @@ public sealed class KKCardShot : BaseUnityPlugin {
         try { studio.InitScene(false); } catch (Exception) { }
         File.WriteAllText(list + ".done", "done");
         Application.Quit();
+    }
+
+    // Manager.Character's limb flags are instance members in KK and static in KKS (build_kk.lua --kks defines KKS).
+    private static void SetMakerLimbFlags() {
+#if KKS
+        Manager.Character.enableCorrectArmSize = true; Manager.Character.enableCorrectHandSize = true;
+#else
+        Singleton<Manager.Character>.Instance.enableCorrectArmSize = true; Singleton<Manager.Character>.Instance.enableCorrectHandSize = true;
+#endif
+    }
+
+    private static string MakerLimbFlags() {
+#if KKS
+        return "enableCorrectArmSize\t" + Manager.Character.enableCorrectArmSize + "\nenableCorrectHandSize\t" + Manager.Character.enableCorrectHandSize + "\n";
+#else
+        return "enableCorrectArmSize\t" + Singleton<Manager.Character>.Instance.enableCorrectArmSize + "\nenableCorrectHandSize\t" + Singleton<Manager.Character>.Instance.enableCorrectHandSize + "\n";
+#endif
     }
 
     private static string R(float v) { return v.ToString("R", CultureInfo.InvariantCulture); }
@@ -468,6 +488,15 @@ public sealed class KKCardShot : BaseUnityPlugin {
                 w.WriteLine("ambient\tmode=" + RenderSettings.ambientMode + "\tintensity=" + R(RenderSettings.ambientIntensity) + "\tlightprobes=" + (LightmapSettings.lightProbes == null ? 0 : LightmapSettings.lightProbes.count));
                 dump("ambientProbe", RenderSettings.ambientProbe);
             } catch (Exception ex) { w.WriteLine("ambientProbe\tFAILED " + ex.Message); }
+            // A second read at a fixed point with no renderer: with no light probes in the scene the interpolated SH is the
+            // scene's ambient whatever the position, so this one does not depend on the character at all and must equal
+            // the body read below when both succeed (an exception prints its type, not only its message).
+            try {
+                UnityEngine.Rendering.SphericalHarmonicsL2 fixedSh;
+                LightProbes.GetInterpolatedProbe(new Vector3(0f, 0.9f, 0f), null, out fixedSh);
+                w.WriteLine("fixed_point\tat\t0,0.9,0\trenderer=null");
+                dump("fixed_point", fixedSh);
+            } catch (Exception ex) { w.WriteLine("fixed_point\tFAILED " + ex.GetType().Name + " " + ex.Message); }
             try {
                 Renderer body = null;
                 foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) if (r.name == "o_body_a") { body = r; break; }
@@ -476,7 +505,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
                 LightProbes.GetInterpolatedProbe(body.bounds.center, body, out sh);
                 w.WriteLine("interpolated\tat\t" + V(body.bounds.center) + "\tlightProbeUsage=" + body.lightProbeUsage);
                 dump("interpolated", sh);
-            } catch (Exception ex) { w.WriteLine("interpolated\tFAILED " + ex.Message); }
+            } catch (Exception ex) { w.WriteLine("interpolated\tFAILED " + ex.GetType().Name + " " + ex.Message); }
         }
     }
 

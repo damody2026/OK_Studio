@@ -14345,3 +14345,56 @@ verify81 的五步全绿（cargo check ×2、cargo test --release --lib、两个
 - runner 只留了记忆体快照、没有档案备份，**改写前的内容还原不了**。
 - 第二趟只差 `com.bepis.bepinex.screenshotmanager.cfg` 一个。
 - 以后跑本体之前要先备份 `BepInEx/config` 档案本身，不能只留快照。
+
+## 2026-12-04　(iv-b2) 我们的九个 SH 值来源找到了：KKS 捏人（Trilight 1.3）的 raw 系数，逐位相同；而 `Pack` 没乘频带常数（F 组 f-yvonne，KKS 本体 KoikatsuSunshine.exe 男捏人，`Saved/Tests/KKSMakerSH1204b`，事前登记见 `Saved/Tests/KKMakerSH1204.prereg.txt` 的追加段）
+
+**怎么读的**：
+- 用同一份 `KKCardShot.cs` 以 `build_kk.lua --kks` 对 KKS 主程序编译（`/define:KKS`；KKS 的 `Manager.Character` 肢体旗标是静态的），runner 加 `--maker --kks`。
+- 进 KKS 的男捏人（同名入口 `TitleScene.OnCustomMale`），读两次 `GetInterpolatedProbe`：
+  - 固定点 (0,0.9,0)、renderer=null
+  - `o_body_a` 包围盒中心
+- 两次逐位相同（场景没有光照探针，插值结果与位置无关），这是这一读的正控。
+
+**读数（raw，9 个系数）**：
+- `ambient mode=Trilight intensity=1.3 lightprobes=0`
+- r `0.08806409, -0.080715, 0, 0, 0, 0, -0.00642186031, 0, -0.0192655753`
+- g `0.167791843, -0.007285677, 0, 0, 0, 0, 0.0044066105, 0, 0.0132198362`
+- b `0.320829839, 0.151558951, 0, 0, 0, 0, -0.000356730074, 0, -0.00107015087`
+
+**① 来源**：
+- `KKRuntimeDisplayProfile.cpp:22-24` 的 R／G／B 阵列，和上面前 7 项**逐位相同**（21 个数）。
+- ⇒ 落在登记的 **B1**：我们抄的是 **KKS 捏人**。
+- 而 KK 捏人是 Flat 1.3、只有 L0（`KKMakerSH1204b`：0.02094／0.03210／0.07036）。
+- ⇒ **对 KK 卡，我们用的是另一代的环境光。**
+
+**② 层级（我算的，标「推」）**：
+- 这些数是 Unity `SphericalHarmonicsL2` 的 **raw** 系数。
+- 渲染管线把它们打包成 `unity_SHA*` 时，每一项要乘频带常数（0.282095、−0.325735、0.325735、−0.325735、0.273137、−0.273137、0.078848、−0.273137、0.136569）。
+- `KKRuntimeDisplayProfile.cpp:25` 的 `Pack` 是 `(C[3], C[1], C[2], C[0]-C[6])`，**没有乘常数**，等于把 raw 当成已打包的值用。
+- 按常数打包后的 KKS 捏人：
+  - SHAr = (0, 0.02629, 0, 0.02535)
+  - SHAg = (0, 0.00237, 0, 0.04699)
+  - SHAb = (0, −0.04937, 0, 0.09053)
+  - SHB、SHC 也都非零
+- 我们送出去的：SHAr = (0, −0.080715, 0, 0.094486) …
+  - L0 那一项大约是 3.7 倍
+  - **L1 的符号反了**（常数 −0.325735 没乘）
+  - SHB／SHC 没送（注解写「main_skin has no SHB/SHC」，可是 KKUTS 读 `unity_SHB*`／`SHC`，`KKUTSBindings.inl:131-137`）
+- 「渲染管线常数＝Unity 内建打包常数」这一句是我**推**的，没有从 Unity 读回 `unity_SHAr` 的实际值。所以「我们放大了 3.7 倍、L1 反号」暂列为待验。
+- 验法：在 KKS 捏人读回某个 renderer 实际拿到的 `unity_SHAr`（例如用一个输出 `ShadeSH9` 或直接输出 `unity_SHAr` 的材质拍一格），和打包算式对一次。
+
+**③ 同层比（KK 捏人 vs 我们）**：
+- KK 捏人的 L0 用同一套常数打包，SHA.w = 0.005908／0.009056／0.019848，xyz = 0。
+- 我们送出的 SHA.w 0.094486／0.163385／0.321187，比值是 15.99／18.04／16.18。
+- 打包对三个通道乘同一个常数，所以比值的形状和跨层那组相同，g 偏约 12%：不是单一归一化因子。
+- 这一项现在有了解释：**两个不同的场景（Flat vs Trilight）＋ 我们少乘常数。**
+
+**④ `ambientProbe` getter**：KK 捏人（Flat，Unity 5.6）与 KKS 捏人（Trilight，Unity 2019）读出的 27 个数**逐位相同**（含 `NaN`、`6.5E+25`）。两个版本、两种环境光给出同一组数 ⇒ 这个 getter 的输出与场景无关，不是读数，确认弃用。
+
+**⑤ 两件没读成的（照实）**：
+- KKS 的 `LoadCharaFile` 不收 KK 卡（c12，`LoadCharaFile false`），c12 没载入 KKS 捏人。KKS 捏人的 uncensor 读回不需要，没追。
+- 第一趟（`KKSMakerSH1204`）我拿着一个被 KKS 换掉的 `chaCtrl` 引用，`interpolated` 与 uncensor 都 NRE 作废。现在每次读之前重新取。
+
+**⑥ BepInEx（这次有备份）**：
+- runner 现在开游戏前把 `BepInEx/config` 逐档复制到 `<run>/bepinex_config_backup`，比对逐字相同才启动（`--selftest-backup` 反面测试：毒化一个位元组 ⇒ 只报那一个档；备份资料夹已存在 ⇒ 拒绝）。
+- KKS 两趟各改写 2 个 cfg（`KK_Pregnancy.cfg`、`com.jim60105.kks.coordinateloadoption.cfg`），已从备份还原。还原后整个 config 588/588 与第一趟跑前的备份逐字相同。
