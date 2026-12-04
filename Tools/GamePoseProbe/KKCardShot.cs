@@ -54,6 +54,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
             try {
                 WriteParts(cha, output); WriteCoord(cha, output);
                 if (Environment.GetEnvironmentVariable("OK_KK_TEX_INFO") == "1") WriteTexInfo(cha, output);
+                if (Environment.GetEnvironmentVariable("OK_KK_BONES") == "1") WriteBones(cha, output);
                 Shoot(cha, output);
             }
             catch (Exception ex) { File.WriteAllText(output + ".error.txt", ex.ToString()); }
@@ -83,6 +84,30 @@ public sealed class KKCardShot : BaseUnityPlugin {
                 foreach (Material m in r.sharedMaterials) mats.Add(m == null ? "null" : m.name + "|" + (m.shader == null ? "" : m.shader.name));
                 w.WriteLine(PathOf(r.transform) + "\t" + (mesh == null ? "" : mesh.name) + "\t" + (mesh == null ? 0 : mesh.vertexCount) + "\t" +
                     r.enabled + "\t" + r.gameObject.activeInHierarchy + "\t" + string.Join(";", mats.ToArray()));
+            }
+        }
+    }
+
+    // OK_KK_BONES=1: <prefix>.bones.tsv, the arm chain and a few landmarks as the shot sees them (same pose, same frame),
+    // to split "the arm is 5.5 % short" (2026-12-04, 11/12 cards) into upper arm / forearm / hand against the reader's
+    // reader_call measure. World position in Unity metres, then local position, local scale and lossy scale. A bone
+    // that is not found prints "missing", never a zero.
+    private static readonly string[] BoneNames = {
+        "cf_j_root", "cf_n_height", "cf_j_hips", "cf_j_spine01", "cf_j_neck", "cf_j_head",
+        "cf_d_shoulder_L", "cf_d_shoulder_R", "cf_j_shoulder_L", "cf_j_shoulder_R",
+        "cf_j_arm00_L", "cf_j_arm00_R", "cf_s_arm01_L", "cf_s_arm01_R", "cf_j_forearm01_L", "cf_j_forearm01_R",
+        "cf_s_forearm01_L", "cf_s_forearm01_R", "cf_j_hand_L", "cf_j_hand_R", "cf_s_wrist_L", "cf_s_wrist_R",
+        "cf_j_middle03_L", "cf_j_middle03_R", "cf_j_foot_L", "cf_j_foot_R", "cf_j_toes_L", "cf_j_toes_R" };
+    private static void WriteBones(ChaControl cha, string output) {
+        var found = new Dictionary<string, Transform>();
+        foreach (Transform t in cha.GetComponentsInChildren<Transform>(true))
+            if (!found.ContainsKey(t.name)) found[t.name] = t;
+        using (var w = new StreamWriter(output + ".bones.tsv")) {
+            w.WriteLine("bone\tworld\tlocal_position\tlocal_scale\tlossy_scale\tpath");
+            foreach (string n in BoneNames) {
+                Transform t;
+                if (!found.TryGetValue(n, out t)) { w.WriteLine(n + "\tmissing"); continue; }
+                w.WriteLine(n + "\t" + V(t.position) + "\t" + V(t.localPosition) + "\t" + V(t.localScale) + "\t" + V(t.lossyScale) + "\t" + PathOf(t));
             }
         }
     }

@@ -73,6 +73,7 @@ local function main()
   p:opt("--tag", { required = true })
   p:opt("--minutes", { type = "int", default = 20 })
   p:flag("--tex-info", { help = "also write Card<i>.texinfo.tsv: colorSpace, the body's texture objects (type, id, RenderTexture sRGB, format) and whether _NormalMap and _NormalMapForMatCap are one object" })
+  p:flag("--bones", { help = "also write Card<i>.bones.tsv: world / local position and scale of the arm chain and a few landmarks" })
   local a = p:parse(arg)
   if a.card_dir then
     local found = {}
@@ -111,6 +112,8 @@ local function main()
   fs.setenv("OK_KK_SHOT_LIST", list)
   -- --tex-info: Card<i>.texinfo.tsv, the body material's textures as the sampler sees them (KKCardShot.cs WriteTexInfo).
   if a.tex_info then fs.setenv("OK_KK_TEX_INFO", "1") end
+  -- --bones: Card<i>.bones.tsv, the arm chain and landmarks' world positions (KKCardShot.cs WriteBones).
+  if a.bones then fs.setenv("OK_KK_BONES", "1") end
   -- Starting KK rewrites BepInEx/config (every cfg, every start) and may touch plugins: both are read by other lines'
   -- measurements of this install (2026-12-04, cfgs rewritten at 09:23 with no copy to compare). Snapshot both before,
   -- compare byte for byte after, and write the result into the run's folder.
