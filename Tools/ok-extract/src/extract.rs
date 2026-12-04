@@ -587,8 +587,11 @@ pub(crate) fn extract_session_from_info(
         let seed = card.birth_day.wrapping_add(card.personality)
             .wrapping_add((card.voice_pitch * 100.0) as i32);
         let nail = card.nail_color;
+        // Read once, so the decision and the `visibleSonAlways=` column below are the **same value**, not two
+        // reads of the same input (a log field that re-reads what it reports is the shape that bites).
+        let visible_son = std::env::var("OK_VISIBLE_SON").ok();
         // Whether each part shows is the card's and the configuration's answer, not something the presence of a
-        // configured default decides (`mods::uncensor_genital_displayed`, from the plugin's own `OnReload`).
+        // configured default decides (`mods::genital_displayed_with`, from the plugin's own `OnReload`).
         for (kind, is_kind, shown) in [
             (crate::mods::UncensorGenitalKind::Penis, is_penis_mesh as fn(&str) -> bool, card.display_penis),
             (crate::mods::UncensorGenitalKind::Balls, is_balls_mesh as fn(&str) -> bool, card.display_balls),
@@ -603,13 +606,15 @@ pub(crate) fn extract_session_from_info(
             // `ff1679445` could explain: this is the third path.
             // Both kinds: `RefObjKey.S_Son` is the object named **`n_dankon`** (kk_decomp `ChaReference.cs:310`),
             // the node `o_dankon` and `o_dan_f` both hang under, so the one gate covers the scrotum too.
-            let displayed = crate::mods::uncensor_genital_displayed(&game_root, kind, card.sex, shown)
-                && crate::card::son_is_drawn();
+            // Both gates in one call, so the conjunction itself has a gate
+            // (`mods::the_genital_shown_decision_needs_both_gates`).
+            let displayed = crate::mods::genital_shown(
+                &game_root, kind, card.sex, shown, visible_son.as_deref());
             crate::profile::line(format!("ok-extract: uncensor {kind:?} displayed={displayed} sex={} card={} \
                 genderbender={:?} visibleSonAlways={} candidates={}", card.sex,
                 shown.map_or("-".to_owned(), |v| v.to_string()),
                 crate::mods::uncensor_config_flag_of(&game_root, "Genderbender Allowed"),
-                crate::card::son_is_drawn(),
+                crate::card::son_is_drawn_with(visible_son.as_deref()),
                 genital_sources.iter().filter(|m| is_kind(&m.name)).count()));
             if !displayed {
                 genital_sources.retain(|mesh| !is_kind(&mesh.name));
@@ -1949,14 +1954,19 @@ pub(crate) fn extract_session_from_info(
             set_selected_hair_gloss(&mut meshes, selected_hair_gloss.as_ref().map(|g|g.0.as_slice()), parsed_card.as_ref());
             set_hair_part_materials(&mut meshes,&card.hair_parts[i]);
             apply_me_material_copies(&mut meshes, &card.me_copies, outfit, role, Some(&property));
-            let name = if display.is_empty() {
-                entry.name.clone()
-            } else {
-                display
-            };
+            // Both names, never one standing in for the other. `display` is the sideloader resolve's name --
+            // the hair the card ASKED for -- while `entry` is what was actually drawn, which differs whenever
+            // the mod is absent and `:1916`'s ChaControl fallback put the game's default id here instead.
+            // Printing only `display` made this line name an asset that was never drawn, and it read as
+            // perfectly reasonable because "the hair the card wants" is exactly the name a reader expects.
+            // Swapping it for `entry.name` would only change which way it lies; two fields make it askable.
+            // `name` keeps its old meaning (the part's name downstream at `push_meshes`): this is a log fix,
+            // not a behaviour change.
+            let asked = if display.is_empty() { "-".to_owned() } else { display.clone() };
+            let name = if display.is_empty() { entry.name.clone() } else { display };
             eprintln!(
-                "ok-extract: extra hair id={hid} cat={cat} meshes={} name={name}",
-                meshes.len()
+                "ok-extract: extra hair id={hid} cat={cat} meshes={} drawn={} asked={asked} fallback={}",
+                meshes.len(), entry.name, !had_entry
             );
             push_meshes(
                 &mut parts,

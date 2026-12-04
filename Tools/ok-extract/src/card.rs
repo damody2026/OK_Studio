@@ -183,7 +183,7 @@ pub struct CardInfo {
     pub balls_guid: Option<String>,
     /// UncensorSelector `DisplayPenis` / `DisplayBalls`: **whether the part is shown at all**, which is not the
     /// same question as which one. The card carries them only when it was saved with a value; `None` means the
-    /// plugin's default for the character's sex (`mods::uncensor_genital_displayed`).
+    /// plugin's default for the character's sex (`mods::genital_displayed_with`).
     pub display_penis: Option<bool>,
     pub display_balls: Option<bool>,
     /// ChaFileParameter values UncensorSelector folds into its stable random seed.
@@ -2347,7 +2347,10 @@ pub fn worn_shoes_type(card: &CardInfo) -> u8 {
 pub fn son_is_drawn() -> bool { son_is_drawn_with(std::env::var("OK_VISIBLE_SON").ok().as_deref()) }
 
 /// The decision itself, so both answers are pinned without touching the environment.
-fn son_is_drawn_with(requested: Option<&str>) -> bool {
+/// `pub(crate)` because the decision that actually runs is the **conjunction** of this and
+/// `mods::genital_displayed_with` (`mods::genital_shown`), and a gate on either half alone stays green
+/// when the conjunction loses a conjunct.
+pub(crate) fn son_is_drawn_with(requested: Option<&str>) -> bool {
     requested.and_then(|v| v.trim().parse::<i32>().ok()).is_some_and(|v| v != 0)
 }
 
@@ -2736,7 +2739,7 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
                                 // Whether the parts show. `UncensorSelector.OnReload` starts from the sex
                                 // (`DisplayPenis = sex == 0`) and only then lets the card's own values override,
                                 // so an absent key is **not** "show it": it is the default for that sex
-                                // (`mods::uncensor_genital_displayed`). A version-1 card carries `DisplayBalls`
+                                // (`mods::genital_displayed_with`). A version-1 card carries `DisplayBalls`
                                 // and no `DisplayPenis`; there the plugin turns the penis on only when migrating
                                 // its `UncensorGUID` yields a penis, which needs the plugin's migration table
                                 // (not here), so such a card keeps the default for its sex.

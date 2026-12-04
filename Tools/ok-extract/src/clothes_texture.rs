@@ -719,11 +719,17 @@ pub(crate) fn dump_runtime_texture_settings(parts: &[crate::session::SessionPart
         ];
         let both: Vec<&str> = dedicated.iter()
             .filter(|(n, b)| b.is_some() && carried.contains(*n)).map(|(n, _)| *n).collect();
+        // The harmful conjunct is "added twice AND no sampler record": with a record, `:273` overwrites both
+        // copies from it, so they end up identical whatever each call site passed for `Linear`. Without one,
+        // each copy keeps its own call site's default, and those differ between `:306` and `:302`. So this is
+        // the set worth looking at, and it is printed rather than left to be re-derived by joining two lines.
+        let both_without_record: Vec<&str> =
+            both.iter().copied().filter(|n| !runtime.contains(n)).collect();
         crate::profile::line(format!(
-            "OKTEXSET-FIELDS {i} role={} name={} {} both={} {:?}",
+            "OKTEXSET-FIELDS {i} role={} name={} {} both={} {:?} both_without_record={} {:?}",
             p.role, p.name,
             dedicated.iter().map(|(n, b)| field(n, b)).collect::<Vec<_>>().join(" "),
-            both.len(), both));
+            both.len(), both, both_without_record.len(), both_without_record));
         let st = |v: &[f32; 4]| format!("{:.4},{:.4},{:.4},{:.4}", v[0], v[1], v[2], v[3]);
         crate::profile::line(format!(
             "OKTEXSET-ST {i} role={} name={} main={} normal={} normal_detail={} normal_mask={} \

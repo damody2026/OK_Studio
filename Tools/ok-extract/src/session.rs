@@ -976,6 +976,28 @@ impl SessionPart {
             || mesh.mat.as_ref().and_then(|m| m.float("_OKStudioItemColors")).is_some_and(|v| v > 0.5);
         // A library prefab's Koikano/main_clothes_item kept live (okmodel_view: _OKItemColors), all four colours.
         let live_item_colors = mesh.mat.as_ref().and_then(|m| m.float("_OKItemColors")).is_some_and(|v| v > 0.5);
+        // `OK_STKEYS=1`: for every `_ST` field below, whether the material actually carried the four per-axis
+        // keys. Those fields are built with `unwrap_or([1.0, 1.0, 0.0, 0.0])`, so an identity value cannot be
+        // told apart from an absent key -- and identity is exactly what a reader concludes "the card authored
+        // no tiling" from. A parse (or a lookup) that fails must not hand back a value that reads as a pass.
+        // The decision UE makes still comes from `P.Values`' own `<Name>_x..w` through
+        // `KKRuntimeSharedMaterial.cpp:362`, not from these fields; this line is about what we can honestly
+        // say when we report them.
+        if crate::profile::var("OK_STKEYS").is_ok() {
+            let present = |base: &str| -> String {
+                let axes = ["x", "y", "z", "w"];
+                let found: Vec<&str> = axes.iter().copied()
+                    .filter(|a| mesh.mat.as_ref().and_then(|m| m.float(&format!("{base}_{a}"))).is_some())
+                    .collect();
+                format!("{base}={}/4{}", found.len(), if found.is_empty() { " (all defaulted)" } else { "" })
+            };
+            crate::profile::line(format!(
+                "OKSTKEYS role={role} name={} {} {} {} {} {} {} {}",
+                mesh.name,
+                present("_MainTex_ST"), present("_AlphaMask_ST"), present("_NormalMap_ST"),
+                present("_NormalMapDetail_ST"), present("_NormalMask_ST"), present("_DetailMask_ST"),
+                present("_LineMask_ST")));
+        }
         Self {
             source_property: None,
             draw_layer: 0,
