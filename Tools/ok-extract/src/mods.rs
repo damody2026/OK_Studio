@@ -1640,11 +1640,67 @@ fn uncensor_sources_of(manifests: &[(PathBuf, Vec<String>)]) -> (Vec<UncensorBod
     (bodies, genitals)
 }
 
+/// The body `Default.Body.Female` / `Default.Body.Male` names, or `None` for any other GUID.
+///
+/// **The sex is the GUID's, not the card's.** That is the only reason the pair exists, and getting it
+/// from the card is how c12 (a male card naming `Default.Body.Female`) ended up with the stock male
+/// body. Kept pure so the mapping can be gated without a game: the bundle read happens in the caller.
+fn default_body_source(explicit: Option<&str>, game_root: &Path) -> Option<UncensorBodySource> {
+    let guid = explicit.filter(|g| matches!(*g, "Default.Body.Female" | "Default.Body.Male"))?;
+    let female = guid == "Default.Body.Female";
+    Some(UncensorBodySource {
+        guid: guid.to_owned(),
+        display_name: if female { "Default Body F".into() } else { "Default Body M".into() },
+        sex: i32::from(female),
+        file: "chara/oo_base.unity3d".into(),
+        asset: if female { "p_cf_body_00".into() } else { "p_cm_body_00".into() },
+        mm_base: "chara/mm_base.unity3d".into(),
+        body_material: if female { "cf_m_body".into() } else { "cm_m_body".into() },
+        main_texture: "cf_body_00_t".into(),
+        color_mask: if female { "cf_body_00_mc".into() } else { "cm_body_00_mc".into() },
+        zipmod: game_root.join("abdata/chara/oo_base.unity3d"),
+    })
+}
+
 pub(crate) fn uncensor_body_for_card(game_root:&Path,explicit:Option<&str>,sex:i32)->Option<(UncensorBodySource,Vec<u8>)> {let _spot=crate::profile::spot("uncensor_body_for_card");
-    // A card saved on the censored body still follows the installed selector.
-    // select_uncensor_body misses this guid and uses the configured body.
-    if matches!(explicit,Some("Default.Body.Female"|"Default.Body.Male")) {
-        eprintln!("ok-extract: card body guid is the mosaic default; using the installed uncensor");
+    // **`Default.Body.Female` / `Default.Body.Male` are registered bodies, not "no choice".**
+    //
+    // Until 2026-12-04 this only printed a line reading "card body guid is the mosaic default; using
+    // the installed uncensor" and then fell through, so a card that **names** one of them was treated
+    // as naming nothing: `select_uncensor_body` cannot match a GUID no zipmod declares, the
+    // configuration's default took over, and for a male card that is `Random` -> unresolved -> the base
+    // male mesh. c12's extended data says `BodyGUID=Default.Body.Female`, KK draws it with
+    // `p_cf_body_00` (`o_body_a` 8302 vertices), and we drew the stock male body (6823): the body came
+    // out through the front of its clothes. **That log line was the misreading itself** -- it says what
+    // the program thinks, and the program thought wrong, so two sessions took it at face value and
+    // looked for a random-body resolver instead of reading the card's own field.
+    //
+    // What they are, in KK (`plugins/KK_Plugins/KK_UncensorSelector/KK_Plugins/UncensorSelector.cs`):
+    //   `:1911` / `:1914`  both are put in `BodyDictionary` with `AllowRandom = false`
+    //   `:1013-1025`       the base bundle with the **sex's own** asset, mask and material:
+    //                      `OOBase chara/oo_base.unity3d` (`:1205`), `MMBase` (`:1207`),
+    //                      `Asset p_cm_body_00` / `p_cf_body_00` (`:1209`/`:1211`),
+    //                      `BodyMainTex cf_body_00_t` (`:1213`),
+    //                      `BodyColorMask cm_body_00_mc` / `cf_body_00_mc` (`:1215`/`:1217`),
+    //                      `BodyMaterial cm_m_body` / `cf_m_body` (`:1221`/`:1223`)
+    //   `:157`             the saved GUID is dropped on a sex mismatch **only** when
+    //                      `!StudioAPI.InsideStudio && !GenderBender`; with Genderbender Allowed=true
+    //                      (this installation) `Default.Body.Female` on a male card survives
+    //   `:43`              `GetDefaultOrRandomBody`: only when no GUID resolves does it go config
+    //                      default -> Random -> the sex's own `Default.Body.*`
+    // So the sex here is the **GUID's**, not the card's: that is the whole point of the pair existing.
+    //
+    // And "the mosaic default" was the wrong family's name: the mosaic ones are `Default.Penis`
+    // ("Mosaic Penis", `:1918`) and `Default.Balls` ("Mosaic Balls", `:1922`). There is no mosaic
+    // *body*. Those two paths are left alone here -- for them "follow the configured selector" may well
+    // be right, and that is unmeasured either way.
+    if let Some(source) = default_body_source(explicit, game_root) {
+        // The GUID string itself, because the line it replaces named none: "the mosaic default" was a
+        // conclusion, and a conclusion in a log line cannot be checked against its own input.
+        eprintln!("ok-extract: card names body guid {} (sex {}, asset {}): the base body of that sex, \
+            as the selector registers it -- not the configured body (card sex {sex})",
+            source.guid, source.sex, source.asset);
+        return crate::gamefs::read_source(&source.zipmod).ok().map(|b| (source, b.to_vec()));
     }
     let config=uncensor_config_text(game_root);
     let default=config.as_deref().and_then(|text|uncensor_config_default(text,sex));
@@ -2598,5 +2654,52 @@ mod extra_zipmod_tests {
         set_extra_zipmod_dirs(vec![dir.join("no-such-folder")]);
         assert_eq!(missing_extra_zipmod_dirs().len(), 1);
         set_extra_zipmod_dirs(Vec::new());
+    }
+}
+
+#[cfg(test)]
+mod default_body_guid_tests {
+    use std::path::Path;
+
+    /// **A card that names `Default.Body.Female` gets the female base body, on a male card too.**
+    ///
+    /// The sex of the pair is the GUID's. Taking it from the card is the defect this gate exists for:
+    /// c12 is `sex=0` and names `Default.Body.Female`, KK draws it with `p_cf_body_00` (`o_body_a`
+    /// 8302 vertices) and we drew the stock male body (6823), so the body came out through the front
+    /// of its clothes. The values are KK's, not ours: `UncensorSelector.cs:1013-1025` with
+    /// `:1209`/`:1211` (assets), `:1213` (main texture), `:1215`/`:1217` (masks),
+    /// `:1221`/`:1223` (materials), `:1205`/`:1207` (bundles).
+    ///
+    /// Pure, so no game is needed; the 8302 itself is a measured run, not this gate.
+    #[test]
+    fn the_default_body_pair_takes_its_own_sex_not_the_cards() {
+        let game = Path::new("X:/NoGame");
+        let f = super::default_body_source(Some("Default.Body.Female"), game).expect("female default");
+        let m = super::default_body_source(Some("Default.Body.Male"), game).expect("male default");
+
+        // The whole point: the female GUID is female whatever card named it.
+        assert_eq!(f.sex, 1, "Default.Body.Female is sex 1 ({}): the card's sex must not reach this", f.guid);
+        assert_eq!(m.sex, 0, "Default.Body.Male is sex 0");
+        assert_eq!((f.asset.as_str(), f.color_mask.as_str(), f.body_material.as_str()),
+            ("p_cf_body_00", "cf_body_00_mc", "cf_m_body"), "the female trio (UncensorSelector.cs:1024-1025)");
+        assert_eq!((m.asset.as_str(), m.color_mask.as_str(), m.body_material.as_str()),
+            ("p_cm_body_00", "cm_body_00_mc", "cm_m_body"), "the male trio");
+        // The two must differ in every one of those, or "it takes its own sex" is unobservable.
+        assert_ne!(f.asset, m.asset);
+        assert_ne!(f.color_mask, m.color_mask);
+        assert_ne!(f.body_material, m.body_material);
+        // Shared by both: the base bundle and the one main texture.
+        for s in [&f, &m] {
+            assert_eq!(s.file, "chara/oo_base.unity3d");
+            assert_eq!(s.mm_base, "chara/mm_base.unity3d");
+            assert_eq!(s.main_texture, "cf_body_00_t", "one texture for both sexes (Defaults.BodyMainTex)");
+            assert_eq!(s.zipmod, game.join("abdata/chara/oo_base.unity3d"));
+        }
+
+        // And nothing else is this pair: a zipmod GUID, the mosaic penis default, and no GUID at all
+        // must all fall through to the installed selector, or this branch would swallow every card.
+        for other in [Some("SAC.ucspack"), Some("Default.Penis"), Some(""), None] {
+            assert!(super::default_body_source(other, game).is_none(), "{other:?} must fall through");
+        }
     }
 }

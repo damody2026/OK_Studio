@@ -15285,3 +15285,76 @@ bundle 贴图走 `convert_runtime_normal_map`** —— 两者是两个不同的�
 ```
 ⇒ 同族：「一个会安静给出通过外观的通道」，而这一次它是**一个前置断言的比较对象选错了层**
 （编码 vs 像素）。**没有跑那条反面臂，它会一直是一句看起来很谨慎的废话。**
+
+### 2026-12-04（A 线）c12 的身体：卡片明写 `Default.Body.Female` 被当成「没指定」⇒ 6823 → 8302
+
+`mods.rs` 的 `uncensor_body_for_card` 里那三行**只印一行 log 然后让它掉下去**：
+```
+// A card saved on the censored body still follows the installed selector.
+// select_uncensor_body misses this guid and uses the configured body.
+if matches!(explicit, Some("Default.Body.Female"|"Default.Body.Male")) {
+    eprintln!("ok-extract: card body guid is the mosaic default; using the installed uncensor");
+}
+```
+⇒ 一张**明写**这两个 GUID 的卡等于什么都没写：`select_uncensor_body` 配不出任何 zipmod 没宣告的 GUID，
+设定的 default 接手，而男卡的设定是 `Random` ⇒ 解析不出 ⇒ 退回原版男体。
+c12 的扩展资料写的是 `BodyGUID=Default.Body.Female`，KK 画的是 `p_cf_body_00`（`o_body_a` **8302**），
+我们画了原版男体（**6823**）⇒ 身体从衣服前面穿出来。
+
+#### 那行 log 本身就是那个误读 —— 而它借了另一个家族的名字
+
+**「the mosaic default」这个说法对身体是假的。** 读 KK 的
+`plugins/KK_Plugins/KK_UncensorSelector/KK_Plugins/UncensorSelector.cs`：
+```
+:1911 / :1914   Default.Body.Male / Default.Body.Female 两个都是注册在 BodyDictionary 里的 BodyData，
+                AllowRandom = false —— 它们是「两个身体」，不是「没有选择」
+:1013-1025      它们是基础 bundle 配上**那个 sex 自己的**资产：
+                OOBase chara/oo_base.unity3d（:1205）、MMBase（:1207）、
+                Asset p_cm_body_00 / p_cf_body_00（:1209/:1211）、BodyMainTex cf_body_00_t（:1213）、
+                BodyColorMask cm_body_00_mc / cf_body_00_mc（:1215/:1217）、
+                BodyMaterial cm_m_body / cf_m_body（:1221/:1223）
+:157            存下来的 GUID 只在 `!StudioAPI.InsideStudio && !GenderBender` 时才因性别不符被丢掉
+                ⇒ 这个安装 Genderbender Allowed=true ⇒ 男卡的 Default.Body.Female **留着**
+:43             GetDefaultOrRandomBody：只有在没有任何 GUID 解得出来时才走
+                设定 default → Random → 那个 sex 自己的 Default.Body.*
+```
+而**真的有一个「mosaic default」，它在另一个家族**：
+`PenisData("Default.Penis", "Mosaic Penis")`（`:1918`）、
+`BallsData("Default.Balls", "Mosaic Balls")`（`:1922`）。
+
+**而我第一版写进注解的行号有四处是错的**（BodyMainTex、两个 mask、两个 bundle、还有那个闸门写成 `:150-156`）
+—— 我是**按位置数出来的**，而 `Select-String` 报的才是读数。
+已更正，并记一条：**引用一个行号之前要让工具把它印出来，不要从一段读过的上下文里数。**
+⇒ 那行注解把**生殖器那一族的预设名字**借给了身体，而身体没有「打码的身体」这种东西
+⇒ 一个名字借错家族，而症状（「卡片没有真的指定身体」）听起来完全对得上
+—— 和 `mip_count` 塞进 `mip_policy`、`wrap=1` 读成 Repeat 同一族。
+**顺带一条未判**：对 `Default.Penis` / `Default.Balls`「跟着设定走」可能本来就是对的（它们真的是打码预设）
+⇒ 那两条路我没动，也没量。
+
+#### 修法与读数
+
+抽出一个纯函数 `default_body_source(explicit, game_root)`：那两个 GUID 回一个合成的
+`UncensorBodySource`（**sex 取 GUID 自己的，不是卡片的**），`zipmod` 指向游戏的
+`abdata/chara/oo_base.unity3d`，其余的走既有机制（caller 照样 parse bundle、`meshes_for_maindata`）。
+
+12 张卡逐张（新的空输出资料夹），改前／改后的 `skinned o_body_a nv=`：
+```
+c12  6823 → 8302   （＝ B 线量到的原作值）
+其余 11 张          逐张相同（9048／8681／9048／8954／9048／8954／9048／9048／9048／9007／9048）
+而 c12 的 `Random body choice is unresolved` 那一行也不再出现
+```
+⇒ 范围守门：**只有 c12 变**。
+
+守门 `the_default_body_pair_takes_its_own_sex_not_the_cards`（纯函数，不需要游戏），
+三条反面臂各自发火：
+```
+sex 改成取卡片的（0）                 ⇒ FAILED「the card's sex must not reach this」
+female 的 asset 改成 p_cm_body_00     ⇒ FAILED「the female trio (UncensorSelector.cs:1024-1025)」
+把 filter 拿掉（任何 GUID 都接）       ⇒ FAILED「Some("SAC.ucspack") must fall through」
+```
+第三条守的是**这一支不可以吞掉别的卡**：少了它，一个「对 c12 有效」的改动会把 11 张好的卡一起改掉，
+而那十一张的 nv 相同正是它在真资料上的那一半。
+
+`SESSION_CACHE_REVISION` 54 → 55（输出变了）。
+而那条规矩要的「暖读也是新值」一臂仍然跑不到：session cache 只在 FFI 那条路被查
+（`ok_session_cache_ready`、`lib.rs:765/789`），CLI 不碰它 ⇒ **记成未覆盖，交给读卡器那一侧。**

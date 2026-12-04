@@ -1636,7 +1636,15 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// by nothing: measured on 9 of the 12 KK cards (c01-c06, c10-c12), and on six of those the catalogue path gave no
 /// detail normal at all. `OK_NO_ME_BODY_NORMAL_DETAIL=1` restores the previous behaviour (measured 9/12 -> 0/12, with
 /// the catalogue path's 4/12 unchanged in both arms, and c07/c08/c09 unchanged).
-const SESSION_CACHE_REVISION: u32 = 54;
+/// 55: a card that names `Default.Body.Female` or `Default.Body.Male` gets that GUID's own base body, not the
+/// configured one (mods::default_body_source). Both are registered bodies with `AllowRandom = false`
+/// (`UncensorSelector.cs:1911`/`:1914`, KK) whose asset, colour mask and material follow the **GUID's** sex
+/// (`:1013-1025`); the saved GUID is dropped on a sex mismatch only when not Genderbender and not in Studio
+/// (`:157`). Treating them as "no choice" sent c12 -- a male card naming `Default.Body.Female` -- through the
+/// configuration's `Random`, which resolves to nothing for a male card here, and then to the stock male body:
+/// `o_body_a` 6823 vertices where KK draws 8302, so the body came through the front of its clothes. Measured over
+/// the twelve: c12 6823 -> 8302, the other eleven identical.
+const SESSION_CACHE_REVISION: u32 = 55;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {
