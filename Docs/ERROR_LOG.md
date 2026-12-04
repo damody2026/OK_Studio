@@ -13886,3 +13886,19 @@ let displayed = mods::uncensor_genital_displayed(…) && card::son_is_drawn();
   - 光照：读卡器原作預設／Studio 自己的光 ✗，已知未匹配，光影类分歧不当缺陷回报
   - 眨眼：冻结睁眼／`ChangeEyesBlinkFlag(false)`＋`OpenMax 1` ✓
 - `Saved/Tests/KKMakerRef1204/REFERENCE.md` 写明这一组是合成的、不对应 KK 任何画面，并附上这张清单。
+- **打光「变平」的成因收窄到卡片本身（2026-12-02 我做的 CrowdAPNG 重转），不是读卡器的打光或程式**（F 树 4480119b7）：
+  - 改用比值，对曝光、取景、k 都免疫：C039 背／正，11-29 是 55.4/107.8 = **0.51**；今天新卡是 129.8/132.6 = **0.98**。
+  - 光源程式：`OKGalleryLightingControls.cpp` 自 11-29 起只有文字表的改动（0d5eadb7a 是 11-28，早于 11-29 的读数）。E 侧 201 笔没碰光源；ini `[OpenKoikatsu.ReaderLighting]` 是 `default`、Yaw 0、Pitch 40、Intensity／Ambient／Shade 1、Style koikatsu。
+  - C039.png 的修改时间是 2026-12-02 05:22，`Saved/Reconvert/crowd-20261202/INSTALL.md`：100 张用当天的 F 树 ok-extract 重转，烘进了「ME shader 载不进就不换」「PNG gamma」等修正。11-29 的读数用的是旧卡。
+  - **A/B（同一个建置、同一个方法、读回控制）**：旧卡（`Saved/Backups/crowdapng-before-reconvert-20261202/`，11-15 版）对新卡：
+
+| 卡 | 旧卡 正／侧／背 | 背／正 | 新卡 正／侧／背 | 背／正 |
+|---|---|---|---|---|
+| C037 | 151.7／149.5／160.0 | 1.05 | 200.8／202.7／201.3 | 1.00 |
+| C039 | 77.7／63.9／55.8 | **0.72** | 132.6／131.6／129.8 | **0.98** |
+| C040 | 90.8／78.1／69.2 | **0.76** | 159.6／158.6／156.8 | **0.98** |
+
+  - ⇒ 同一个建置下，旧卡仍有方向性明暗，新卡几乎没有。**变平跟着卡走，不跟着程式走。** 11-29 的 0.51 和今天旧卡的 0.72 之间的差，是 11-29 之后的程式变动（例如 `OK_NORMAL_RAW`），另计。
+  - 线索（未证）：旧卡开卡时 log 有 `shader=KKUTSalpha`（`o_panst_00_a`），新卡一行 KKUTS 都没有。可能是「ME shader 载不进就不换」让这些衣服不再换成 KKUTS，改走别的、不吃光方向的 shader。这也能解释 `OK_NORMAL_X_FROM_RED=0` 改了存档法线却不改画面。
+  - 下一步：两版卡各开一次读卡器，用 `OK_MATERIAL_BINDING_AUDIT=1` 对比 C039 上衣的 shader／父材质与阴影参数。
+  - 这件事挡 C037/C039/C040 的回归，也可能是一条真缺陷：重转之后 KKUTS 衣服失去受光。重转是我做的，所以由我查。
