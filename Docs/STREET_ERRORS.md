@@ -2931,3 +2931,27 @@
 - **讀數**：程式不改、只用現在的輸入重跑 `build_street_city_places.lua` 再 `export_street_city_game_places.lua`，結果與已提交的 `city_anchors.json` 不同：63 列有欄位變了（pos 55、room／floor 各 21、seat_pos／yaw 各 8、slots／kinds 各 1），只在舊檔的 1 列、只在新檔的 7 列。`city_places.json` 改了 52 行（錨點順序、clinic_beauty 的座位重新編號、換位置）。`Docs/STREET_CITY_UPSTAIRS_NO_STAIRS.md` 的 bike_shop 規則錨點數 1→2、6→12（看起來像重複）。
 - **原因**：已提交的資料裡有不在產生器裡的手改，例如 309315322「校舍北廁所的垃圾桶錨點移出北牆……（資料改動）」、8a7bc4fc4（展望台望遠鏡合照錨點）、5b6ec6e8f（百貨熊玩偶合照錨點）。重跑會把 campus 那些垃圾桶的位置改回去。
 - **所以**：照協調者批准的範圍（非宿舍，改地點 95 列）落地，不能用「重跑產生器」的方式，否則會順帶蓋掉手改，也帶進來路不明的漂移。輸出已還原成提交版，暫存在 scratchpad `run33_base`。三條路交協調者選：(甲) 先把手改搬進產生器的輸入，讓重跑等於提交版，再落 #33；(乙) 只把那 95 列的歸屬改動直接套到已提交的資料上，並把規則寫進產生器，下次重跑前另做 (甲)；(丙) 先只把規則與守門寫進產生器、不重跑，資料等 (甲) 完成。
+
+## 2026-12-04：攻略 R2 #12 四續——寫入點標籤與兩種觸發的讀數（未結案）
+
+- **標籤**（bd1d8e201）：`KKRuntimeRigidTag.h` 的 `OK_RIGID_WRITER_TAG` 印出寫入點自己的 file:line、追隨骨骼、part 與寫進去的 follow 位置，每個寫入點每根骨骼每 10 s 印一次。`OK_RIGID_BIND_TAG` 在取 inv(RigidBindWorld) 時每次都印。掛在上一節 2、3 的全部消費點：`KKRuntimePoseBank.cpp:88`、`KKRuntimeMesh.cpp:76`、`KKRuntimeGpuRig.cpp`（node／riding `cf_s_head` 兩支）、`KKRuntimeRigMetadata.cpp:21`。
+- **反面測試**：同一局 log 印出三個不同的 file:line（`RigMetadata:21` 的 bind、`Mesh:76`、`PoseBank:88`），三個點分得開。`GpuRig` 兩輪都是 0 行。
+- **A. 面板觸發**（stage conq1204fix12a、沙盒 conq12a_1204z、`Play-20261204T135613`；在便利商店和胡桃交談，按「一起喝飲料」）：
+  - `a_n_headside` part 22 的 bind 在 `RigMetadata:21` 取。喝之前寫入者先是 `Mesh:76`，後來是 `PoseBank:88`。
+  - 喝的當下（06:04:49）是 `PoseBank:88`，follow=(0.0096,1.3417,0.0085)。
+  - **但這次她幾乎沒有喝**：06:04:51.48 印出 `Street pair: ended, its clips are gone (drink_standing.okanim playing=1 drink_standing.okanim playing=0)`。她的 clip 準備花了 3.15 s，準備好的同一幀配對就結束了，女方 `playing=0`。所以這一輪讀不到「喝的過程中」墨鏡的寫入者，只讀到開始那一刻。
+- **B. 遊戲自己的觸發**（`-GameArgs -StreetSocialAutoDrinkSelfTest`，同一個 stage、沙盒 conq12b_1204x、`Play-20261204T140723`）：
+  - 喝的是 1 號（贞德·Alter，06:08:20）與 2 號（雷电将军，06:08:37），**不是胡桃**。
+  - `a_n_headside` 只在載入時由 `Mesh:76` 印過一次（06:07:52）。兩人開始喝之後的約 60 s 內沒有任何 headside 的寫入行。同時間 neck／headtop（part 18／20）由 `PoseBank:88` 寫。
+  - 這一輪 GpuRig 也是 0 行。
+- **兩種觸發的比較**：
+  - 能比的部分相同：喝飲料的人的 rigid 配件，兩種觸發都走 `PoseBank:88`，都沒走 GpuRig。
+  - **#12 那個部件（胡桃的 520360）只在 A 讀到**。B 的自測不挑胡桃，所以沒讀到，不能說兩邊一樣。
+- **標籤本身的缺口**：節流與印出都只用骨骼名當 key，沒帶角色。part 編號是每個角色各自的。A 裡「part 22 是胡桃的」是推定：當時便利商店在動的還有通勤中的洛天依，沒排除。要歸因到人，標籤得帶上角色（元件或 actor 名），重建後再讀一次。
+- **新的沒量的**：
+  - 面板「一起喝飲料」在 clip 準備好的同一幀就結束配對。這次胡桃 `playing=0`，這會不會正是玩家看到的「喝的動作怪」的一部分，沒查。
+  - 是不是每次都這樣，只跑了 1 次，分母 1。
+- **下一步**：
+  1. 標籤加上角色。
+  2. 用面板觸發讓胡桃真的喝完（先查配對為什麼提早結束）。
+  3. 讀喝的全程 part 22 的 follow，和上一節 session 側 8/8 的 (-0.008,0.208,0.102) 對照。
