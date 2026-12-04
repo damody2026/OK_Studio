@@ -824,6 +824,21 @@ pub fn apply_scene_limb_size_corrections(skel: &mut Skeleton, correct_arm: bool,
 }
 
 /// `apply_scene_limb_size_corrections` without publishing the world matrices.
+/// `OK_ARMLOG=1` prints **the two flags that decide it**, because they are not constants: they come from
+/// `anim::clip_limb_corrections_mode(game_root, clip, scene_mode)`, so the same card answers differently under
+/// a different clip (`GSit_00` → `(true, true)`, `f_aruki_00_00_01` → `(false, true)`, and `GSit_00` under
+/// mode 3 → `(false, false)`). A measured arm length is therefore only comparable against an original probe in
+/// a pose whose clip gives the **same** pair -- `cf_j_forearm01_L` keeps the source bundle's `scale.x = 0.92`
+/// exactly when `correct_arm` is false, which is −8% of that segment (B line's c01: 20.22 cm against the
+/// original's 21.98 cm, 2026-12-04). Without this line "we are 8% short" and "the two probes are in different
+/// poses" print identically.
+pub fn log_limb_correction_flags(clip: &str, scene_mode: i32, correct_arm: bool, correct_hand: bool) {
+    if std::env::var("OK_ARMLOG").is_err() { return; }
+    crate::profile::line(format!(
+        "OKARM stage=limbfix clip={clip:?} scene_mode={scene_mode} correct_arm={correct_arm} \
+         correct_hand={correct_hand}"));
+}
+
 pub fn apply_scene_limb_size_corrections_locals(skel: &mut Skeleton, correct_arm: bool, correct_hand: bool) {
     let arm_x = if correct_arm { 0.92 } else { 1.0 };
     let hand_yz = if correct_hand { 0.9 } else { 1.0 };
@@ -932,6 +947,10 @@ pub fn apply_abm(
         applied += 1;
     }
     skel.rebuild_worlds();
+    // The real last stage on this side. `shape.rs`'s landing is `after_shape`, because ABMX runs after the
+    // body shape -- without this one the chain had no dump that had seen the modifiers applied, and the
+    // `after_shape` numbers were read as our final ones.
+    crate::shape::dump_arm_chain(skel, "after_abm");
     if std::env::var("OK_SHAPE_DIAGNOSTICS").ok().as_deref()==Some("1") {eprintln!("ok-extract: ABM applied to {applied} bones");}
 }
 

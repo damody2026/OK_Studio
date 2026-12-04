@@ -311,6 +311,7 @@ pub(crate) fn extract_session_from_info(
         } else {
             (true, true)
         };
+        crate::pose::log_limb_correction_flags(pose.as_deref().unwrap_or(""), scene, arm, hand);
         crate::pose::apply_scene_limb_size_corrections(sk, arm, hand);
         if pose.as_ref().is_some_and(|state|
             crate::anim::clip_expression_bone_mode(game_root, state, scene))

@@ -2924,6 +2924,7 @@ impl OkSession {
                     crate::shape::apply_body_shape_always_locals(sk, self.body_shaped.as_ref().unwrap());
                     locals = true;
                     let (arm, hand) = crate::anim::clip_limb_corrections_mode(&self.game_root, &self.anim_clip, self.anim_scene_mode);
+                    crate::pose::log_limb_correction_flags(&self.anim_clip, self.anim_scene_mode, arm, hand);
                     crate::pose::apply_scene_limb_size_corrections_locals(sk, arm, hand);
                 }
             }
@@ -3271,6 +3272,7 @@ impl OkSession {
                     crate::shape::apply_body_shape_always_locals(sk, self.body_shaped.as_ref().unwrap());
                     locals = true;
                     let (arm, hand) = crate::anim::clip_limb_corrections_mode(&self.game_root, &self.anim_clip, self.anim_scene_mode);
+                    crate::pose::log_limb_correction_flags(&self.anim_clip, self.anim_scene_mode, arm, hand);
                     crate::pose::apply_scene_limb_size_corrections_locals(sk, arm, hand);
                 }
             }

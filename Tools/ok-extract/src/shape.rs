@@ -1647,9 +1647,15 @@ pub(crate) fn apply_body_shape_keys_masked(
     );
     }
     skel.rebuild_worlds();
-    // Landing ③: after `apply_dst` and `rebuild_worlds`, i.e. everything this function does. Same place as
-    // `OK_SHAPE_DIAGNOSTICS` below, which is why that one is the *final* stage and not the rest.
-    dump_arm_chain(skel, "final");
+    // Landing ③: after `apply_dst` and `rebuild_worlds`, i.e. everything **this function** does.
+    //
+    // **The stage is `after_shape`, not `final`** — corrected 2026-12-04, the same day this was added and one
+    // turn after the comment above warned about exactly this. ABMX runs *after* the body shape
+    // (`session.rs:2271` then `:2278`; `:2903` then `:3001`/`:3022`), so a dump here has not seen it. Calling
+    // it `final` cost a retracted reading within the hour: c01's accumulated parent scale is 0.888 here while
+    // the original's is `0.888 × 0.99 = 0.87912`, and that 0.99 is `cf_j_shoulder_L`'s ABMX scale, which had
+    // simply not been applied yet. Reported as "we are 1% long" before the name was checked.
+    dump_arm_chain(skel, "after_shape");
     let head_scale = skel
         .world_tf("cf_s_head")
         .map(|m| world_scale(&m))
