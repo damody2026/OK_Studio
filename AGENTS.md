@@ -85,6 +85,11 @@
   而 c03 那塊最差的 24×24 平均差只有 52.5，於是同一筆同時印出 `changed_px 0` 與 `mean_in 20.11` ——
   差點據此判定「這張卡沒受傷」，並把一個只覆蓋一半的機制當成完整的成因）。
   判有沒有變一律看 mean／mean_in／worst，只抓劇變的欄位只能當旁證。
+  **每一個「沒有」旁邊都要帶一個非零的總數當活性證明**：這是上面「儀器只裝了一半，它的沉默
+  被當成排除」那條的做法（2026-12-04：grep ME 的 `_MainTex` 覆寫得到 12 張全 `(none)`，而那行
+  log 根本沒裝上——`diagnostics` 要 `OK_DIAG`／`OK_APPEARANCE_PROFILE`；改成每張連
+  `ME MainTex role=head` 的**總筆數**一起印之後，「0 筆眼線而總數非 0」才是量到的沒有）。
+  沒有活性證明的 0 筆，和儀器沒裝上長得一模一樣。
   同族還有：**問錯名字的「缺」和真的缺分不開**（問 `_Rotate_NormalMapForMatCapUV` 得到六張卡全
   `(absent)`，看起來像「卡片的值沒送到」，實際上卡片存的 `rotate_matcapuv` 對應的是**另一個** property
   `_Rotate_MatCapUV`），以及 **綁進 cbuffer 不等於著色器讀它**，和「`active` 不等於畫得出東西」
