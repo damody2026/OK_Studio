@@ -2814,3 +2814,11 @@
 - **原作資料**（`StreetSocialData/RuntimeV4/catalogue.json`，1230 個節點、705 個分支）：條件引用 2160 筆，提到 `mapNo` 的 75 筆，全在 75 條 **greeting**（開場招呼，`introduction` 條件 1/2/3/4/30/31，例如 `mapNo in {28,30,31}`）；聊天話題（daily／romance／intimacy 的 Talk 分支 290 個）0 筆。`topics.json` 的話題只有 `No`、`Name`、`Category`、`Rarity`、`RarityName`，沒有地點。
 - **那 75 條招呼**：條件 id 不是 -1，`condition_object`（`talk.rs` 291 行）把它們記成 `street_support=unsupported`，街區不會說出——所以不會在不對的地方說出「在某地點才有的招呼」。
 - **判定**：在我掃過的範圍（RuntimeV4 的 catalogue 與 topics，ok-rules 的 `topic` 請求與條件），話題候選沒有地點欄位，話題和地點無關是原作的設計，不是欄位存在卻沒用的缺陷。**要不要讓話題看地點（或把那 75 條帶地點的招呼接上）是新設計，待決**，照協調者的分工不碰。
+
+## 2026-12-04：攻略 R2 #31 續——「她回應的是不是沉默提醒」改用回合的種類判，不比文字
+
+- **原寫法**：`FreeTalkSendNudge` 把提醒的文字存進 `SilenceNudgeText`，`FinishFreeTalk` 用 `Text==S.SilenceNudgeText` 判這次回覆是不是回應提醒——用值當身分。文字相同不代表是同一個回合：同秒數的兩次提醒、被延後（`DeferredNotes`）才送出的提醒、他自己打出一樣的字，都分不清。
+- **改法**（`OKStreetSocialScene.cpp`、`OKStreetSocialLiveTalk.inl`、`OKStreetSocialClinic.inl`）：`FreeTalkSendNudge` 標記草稿 `SilenceNudgeDraft`；`SendFreeTalk` 一進來就取走這個標記，送出時記在 `FreeTalkInFlightNudge`（`FreeTalkBusy` 保證同時只有一個請求在外）；`FinishFreeTalk` 讀它判 `SilenceAnswer`。被延後的提醒，種類跟著 `FOKStreetHeldNote{Text,SilenceNudge}` 一起排隊。送出失敗、放回他輸入框的那句不再算提醒。
+- **守門**：`Tools/tests/test_street_nudge_identity.lua`（`SilenceAnswer` 不得是文字比較、不得再有 `SilenceNudgeText`、種類要隨請求與延後的筆記走）。新程式 PASS；拿 HEAD 的兩個檔案跑 FAIL 5 項。
+- **遊戲內**（stage conq1204fix31c、沙盒 conq31c_1204z，Play-20261204T130616）：克拉拉、貞德·Alter 各開一次交談後不說話。兩次開場招呼都沒有 nudge judge；三次「player silent, she speaks up」各跟一次 judge：克拉拉 `leaves_now=0`（問他為何沉默）、`leaves_now=1`（九點有課）→「conversation ends after her last line (nudge judged)」；貞德·Alter `leaves_now=1`（要進教室）→ 同樣道別。行為與改前一致。
+- **沒量的**：延後送出的提醒這條路，在實際流程中提醒只在她說完、不在等待時才觸發，這次沒走到；只由守門檢查程式結構。
