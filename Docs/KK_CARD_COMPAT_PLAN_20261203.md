@@ -3989,3 +3989,111 @@ E 樹的 ini 沒變**、slot 也釋放了。但還有一個寫不到 ini 的風�
 3. 恆等測試。
 4. E 樹這側的配方選擇邏輯（為什麼是 KKUTS）。
 5. **第一刀最後才定範圍 —— 現在不落。**
+
+## 一之五十二　定論：F 樹錯、E 樹對，而且是程式沒同步
+
+### 名字是定論，property 清單不是
+
+```
+F:\OpenKoikatsu\Saved\Tests\KKMatcapCtl1204\CardNN.texinfo.tsv
+  material 0 cf_m_body KKUTS          ← 七張卡，印的是 mat.shader.name（KKCardShot.cs:115）
+```
+
+⇒ **原作 body 走 KKUTS ⇒ E 樹對、F 樹錯 ⇒ E 樹做的斑塊比對基礎不變，不必重做。**
+事先登記的另一種結果（整批比對基礎換掉、第一刀範圍重劃）**沒有發生**。
+
+### 成因：F 樹少了 E 樹的一個 commit
+
+```
+F 樹讀卡器日誌：original card from the OK base library + its zipmods
+E 樹讀卡器日誌：Koikatsu 1 card from the installation at F:/Koikatsu/...
+```
+
+E 樹 commit **`c80da88dc`**（12-04 01:05「KK 卡不再經 KKS 基礎庫開」，`card_is_foreign_to_library`）
+在 F 樹不存在（`git cat-file` 找不到、F 的 `oklib.rs` 裡沒有那個函式）
+⇒ **F 樹仍用 KKS 基礎庫開 KK 卡 ⇒ body 拿到 KKS 的 `Koikano/main_skin`（參數裡完全沒有 matcap）。**
+
+**兩棵樹行為不同就表示有一邊沒同步，和「不能讓別組編譯失敗」同一類。**
+
+### 盤點的範圍比 B 線說的大
+
+B 線自己先懷疑了自己今天那兩趟（`MidDump1204`、`MidDumpSrc1204`，只拿來驗指令、讀數沒進結論）
+—— **自己先懷疑自己的讀數，是該有的動作。** 但範圍要往回拉：
+
+> `c80da88dc` 是 **12-04 01:05** 才在 E 樹落的 ⇒ **在那之前，F 樹開 KK 卡從來都是走 KKS 基礎庫。**
+
+所以要一份清單（「量測在某些輸入上明顯壞掉，就要懷疑它在其他輸入上也壞」）：
+所有「拿 F 樹讀卡器開 **KK 卡**」得出的讀數與結論，不限今天；每條標明用的是哪棵樹、
+支撐過哪個結論、合併後要不要重做。**不是 KK 卡的（CrowdAPNG／OK 卡 —— 毛球三聯拍、
+`hide_hair`、襪子那些）明確排除在外，不要連坐。** 結論寫成清單，**不要寫成「應該大部分沒事」**。
+
+### 合併：只拿那一個 commit，而且有一個反面測試不能省
+
+E 樹的 commit 沒推上去 ⇒ 走**本機 fetch**（`git fetch E:/OpenKoikatsu master`）再
+**cherry-pick `c80da88dc`**。
+
+- **不要 merge E 的 master** —— 上面有 A 線正在進行的改動（`OK_TEXSRC` 那一刀等），
+  整條拉過去會把別人半成品的行為帶進 F 樹。
+- cherry-pick 不乾淨就**停下來報告，不要即興改**（已同時問 A 線那個 commit 是否自足）。
+- 合併後兩個 UE 目標都要建（`Plugins/`／`Source/` 三組共用），帶齊「驗證：」行。
+
+**驗收（正面）**：F 樹開 KK 卡的日誌那一行要變成 `Koikatsu 1 card from the installation at …`，
+且 body 的 shader 是 KKUTS。
+
+**驗收（反面，不能省）**：**OK 卡與 KKS 卡必須仍然從基礎庫開。**
+`card_is_foreign_to_library` 若判得過寬，會把本來該走基礎庫的卡也判成 foreign ——
+**那會壞掉一大片，而且症狀和「卡開不起來」或「缺件」長得一樣、不會指向這一刀。**
+
+## 一之五十三　判別式解開：只剩「恆等」，而前提 (b) 變成承重的
+
+### 原作側三張貼圖都是 RenderTexture
+
+```
+原作側（逐行讀的，不是印象）：七張卡的 _MainTex／_NormalMap／_NormalMapForMatCap 都是 RenderTexture
+```
+
+⇒ **`_NormalMap` 是 RT ⇒ ME 供了它 ⇒「身體的 `_NormalMap` 從頭沒走 ME 覆寫路徑」不成立**
+⇒ **「兩張逐位元相同」剩下的解釋只有 (2)：轉換在這張圖上是恆等。**
+
+**所以恆等測試從第三名升到第二名 —— 它現在是唯一活著的解釋。**
+
+**而前提 (b) 現在是承重的**：KK 裡除了 ME 的 `TextureFromBytes`，還有沒有別的東西會把 body 貼圖
+blit 成 RT（overlay／KKABMX／uncensor／別的 plugin）？有的話「是 RT」就推不出「ME 供的」，
+(新) 會活回來。**所以要和恆等測試一起做，不要只做其中一個。**
+
+### 協調者裁掉的一半：我們這側的 `Texture2D` 不帶任何信息
+
+B 線同時報了「我們這側都是 `Texture2D`」。**那一半對這個問題不帶任何信息** ——
+我們的 Texture2D 是 **UE 的貼圖物件**，和 Unity 的 `Texture2D`／`RenderTexture`
+**不是同一組概念** ⇒ **並排會產出一個假分歧。**
+
+> **不要讓「原作是 RT、我們是 Texture2D」成為一條差異。**
+
+B 線照實報兩邊、不替它下結論，是對的；協調者明確裁掉我們那一半的解釋力。
+
+### 三態 `source=` 成立，而 E 樹那次仍然不是讀數
+
+`ok.Debug.DumpPartMaterial` 的 `source=` 三態：`self`／`parent:<名>`／`default`。
+**反面測試**：F 樹開 c01，1×1 佔位圖 `T_bump`／`T_white` 印 `default`、執行期貼圖印 `self`，
+合計 default 72、self 48；兩個 UE 目標都 Succeeded ⇒ **儀器成立。**
+
+而 B 線自己把上次「兩個落點都真的綁上」降級 —— 那是**從貼圖名字的形狀推的**
+（執行期名 vs `T_bump` 這類預設資產名），E 樹的 `ok.Mat show` 沒有 `source=` 欄，**不算讀數**。
+**採納。**
+
+**但這一格不必等 E 樹裝指令**：A 線在 `ok-extract` 裡印那兩份 bytes 的 hash 時，
+**順手就能說出兩個落點各自有沒有被綁** ⇒ 併進 A 線那一格，B 線不必動 E 樹。
+`DumpPartMaterial` 進 E 樹不急。
+
+### hash 不可比那一條，B 線已經答到底
+
+A 線問的兩個 hash 來源：**兩個都是標準 FNV-1a，但吃的是兩個編碼器產出的不同 PNG 位元組
+⇒ 本來就不可比。** 這把早上那一筆從「位數對不上」收斂到「輸入不同」，更準。
+
+### A 線的次序（更新，而且短了一項）
+
+1. **兩個落點的 bytes 相同嗎 ＋ 兩個落點各自有沒有被綁**（`ok-extract`，無需遊戲／slot）。
+2. **恆等測試 ＋ 前提 (b)** —— 一起做。
+3. **原作那兩張法線的來源 bundle／mod ＋ 我們有沒有忽略它的 override**（含 format）。
+4. ~~E 樹這側的配方選擇邏輯~~ —— **已由 shader 名字答掉，刪掉。**
+5. 第一刀最後才定範圍。**現在仍然不落。**
