@@ -3659,3 +3659,113 @@ C 組跑了協調者給的八句（簡體）：應為 0 的五句全 0、應為 
 **登記一個範圍**：這 15 句全部餵給**貞德**一個角色，而提示裡很可能帶她的人設
 ⇒ **驗過的是「貞德這一個角色」**。以後若寫「這個判斷沒問題」，要講清楚是在哪些角色上驗的。
 下次有別的女角在手上時順手跑一輪那張表，**不為它單獨排一趟或占 slot**。
+
+## 一之四十八　確定的缺陷：PNG 解析路徑從來沒問過 `override_bundle_source`
+
+### 兩條分支不是用同一個解析器拿貼圖的
+
+```
+GPU：named_texture_gpu（clothes_texture.rs:40）
+       entry 的 __zip → mods::override_bundle_source → abdata/<ab>
+CPU：png_from_bundle（catalog_textures.rs:534）
+       sideloader PNG → head／body 池 → zip → png_from_ab
+     而 png_from_ab（entries.rs:754）＝ game_root.join("abdata").join(ab) 直接讀，
+     全程沒有問過 override_bundle_source
+```
+
+量到的（KKS k03，`D:/KoikatuSunshinezz`，同一個 bundle、同一個名字、兩邊 rank 都 1000）：
+
+```
+TEXSRC     cf_under_05_2_bot_t  ab=chara/co_shorts_00.unity3d  src=bundle  1024x512
+TEXSRC-GPU cf_under_05_2_bot_t  ab=chara/co_shorts_00.unity3d              2048x1024 format=98(BC7) mips=12
+被忽略的是：mods\Sideloader Modpack - KKS_Fixes\[DeathWeasel][KKS] Texture Fixes v2.0.2.zipmod
+```
+
+那張卡 20 筆解析裡 **6 筆**忽略了 override，涉及三個 bundle：`co_shorts_00` 與 `co_bra_00`
+（同一個 Texture Fixes —— **一個存在目的就是修 vanilla 貼圖的 mod**），
+以及 `chara/mt_eye_hi_up_00`（`[Tansen] Eyes Skin v2.0`）⇒ **不只衣服，眼睛高光走同一條路。**
+
+### 為什麼它在 KK 上永遠是活的，而且隱形
+
+KK 的 `Shader Forge/create_topN` 被拒 ⇒ **衣服永遠走 CPU 分支** ⇒ 這個 pre-emption 一直發生，
+**而且沒有第二條分支可以對照**。A 線在 KKS 上有 GPU 那一側當參照才看得見它。
+
+> 這是「儀器只裝了一半，它的沉默被當成排除」的**反面**：在 KKS 上有參照所以看得見，
+> 在 KK 上它完全隱形。**而主線上「原作有 X 我們沒有」而 X 是一張貼圖的細節時，
+> 這是一個已知的、確定的來源。**
+
+### A 線自己更正的那個講法，形狀比它寫的更一般
+
+它本來要報「18 件裡只有 1 件對不上（尺寸 2048x1024 vs 1024x512）」。
+
+> **同尺寸的 override，在「尺寸」這把尺上和「沒有 override」長得一模一樣。**
+
+k03 實際有 **3 個** bundle 被 override，尺寸只抓到 HD 替換那一個。正確講法是
+**「只有 1 件的 override 改了尺寸」**，不是「只有 1 件受影響」——
+**那個『1』會被讀成受影響的件數。**
+
+### 被自己的儀器否掉的兩個猜測（登記，免得日後又撿回來）
+
+1. 「head／body 貼圖池被先查、`tex_name_rank` 給純前綴關係 400 分、所以池子搶走了」⇒ **否掉**：
+   21 筆 TEXSRC、**0 筆 INEXACT、0 筆來自池子**，短褲是從自己的 bundle、rank 1000 拿的。
+   （**總數 21 非零是儀器跑過的活性證明。**）
+2. 「BC7 解碼或 `shrink_base_for_measurement` 把它減半」⇒ **否掉**：`OK_SHRINK_BASE` 沒設；
+   而且 PNG 側宣告 **1024x512 DXT5**、GPU 側 **2048x1024 BC7** ⇒ **format 也不一樣 ⇒
+   根本是兩個不同的資產，不是同一個資產被縮小。**
+   **這一條把方向整個掰正** —— 只比尺寸會往「誰把它縮小了」找一整圈。
+
+### GPU vs CPU 校准：成立，但結論要限定範圍
+
+- **噪聲底**：同一件跑兩次 GPU bake，**18 件全部 mean=0.000 max=0、逐位元相同** ⇒ 任何非零都是真的。
+- **保真度**（只取沒有輸入混淆的件）：mean ≤ 0.026、max ≤ 7（max=7 在 k02 的鞋），每通道平均 0.1 以內。
+- ⇒ **就「這段算術」而言**，拒了 KK 的 ABI 走 CPU 是速度問題、不是正確性問題。
+
+**不要擴寫成「CPU 分支沒問題」** —— 上面那個缺陷正好證明 CPU 分支有另一個問題，只是不在這段算術裡。
+而且這是 KKS 兩張卡、18 件裡的無混淆子集，對 KK 自己的件數什麼也沒說。
+
+### 「開關是真的在跑」那一格差點栽，而救回它的東西要記住是什麼
+
+第一趟 `cpu` 那一遍印出 `gpu=7 cpu=0` —— 和 GPU 那兩遍一樣。原因是 `ok-extract.exe` 停在
+09:06:10、比 `OK_CLOTHES_CPU` 加進去還早（跑過 `cargo check`／`test` 與兩個 UE 目標，
+**但沒重建那支 exe**）。
+
+> **救回它的不是記得要重建，是把 `clothes bake branches` 三個計數印了出來。**
+> 沒有那三個數，這一輪會印出一串「CPU 和 GPU 完全相同」的假結論，
+> **而且長得和真的相同一模一樣。**
+
+這是「每一個『沒有』旁邊都要帶一個非零的總數當活性證明」最乾淨的一次兌現。
+
+### 協調者的裁決：修，分三步，refresh 絕不跟修法同一刀
+
+**第 0 步（先做，幾分鐘，而且它卡著 B 線）**：`runtime_textures` 對那一對法線落點算一個鍵還是兩個、
+共用那份的 `srgb` 按哪個落點算。B 線同一趟從 UE 側讀同一件事，**兩側夾同一件事**。
+
+**第 1 步：只改程式**，讓 PNG 路徑也照 override。
+- 帶**預設關**的反向開關（`OK_PNG_IGNORE_OVERRIDE=1`）把舊行為裝回去 —— 和 matcap 那一刀同形狀。
+- 驗收用現成的尺：`OK_TEXSRC=1` 下那 6 筆要變成照 override，而且 `TEXSRC` 的尺寸**與 format**
+  要和 `TEXSRC-GPU` 對上（format 要一起比，就是上面那條教訓）。
+- **反面測試**：沒有 override 的 bundle 改前改後**逐位元不變**（k02 那 27 筆從自己 zip 答的不該動）。
+- **⚠ 一個會讓這一刀看起來沒生效的坑**：這條解析的結果有沒有進遊戲資料夾的 `.ok_cache.sqlite`？
+  若有、而**鍵裡沒有 override 來源**，舊紀錄會把新行為蓋掉 —— 那會長得和「修了沒用」一模一樣，
+  或更糟：**在開發者機器上（快取已失效）有效、在別人機器上無效**。
+  有快取就在 `entries.rs` 的 sql key 加版本標記，**不要動 `CACHE_VER`**。
+- 提交帶齊「驗證：」行。
+
+**第 2 步：基礎庫 refresh 是另一件，先提案、不要動手。** 它會改開卡吐出來的位元組 ⇒ 撞上
+「程式修好了、基礎庫還錄著舊答案」。提案要有：哪些受影響的來源**由庫作答**
+（`KKS_Fixes` 在 `Tools/base_library_shared_mods.txt` 裡）、哪些在各卡自己的 pack
+（`[Tansen] Eyes Skin` 大概是這一類 ⇒ 重轉該卡、不刷庫）；**不刷會錯在哪，講得出來才刷**
+（12-01 那次 141 個裡只有一個由庫作答、刷了 51 張卡打不開、說不出修好什麼，最後沒刷）；
+刷則備份 `base_v1`、`OKLIB_REFRESH` 只重錄受影響來源、前後各跑 `ok_cards.lua verify --sample N`，
+並寫明**重錄後舊卡可能缺新問題的答案而打不開**。**範圍由協調者定。**
+
+### 這一刀目前只加 log
+
+`OK_TEXSRC=1`、預設關、不改行為，**兩邊都印「沒有」（`NONE`／`no_override`）
+⇒ 儀器沒裝上和真的沒有分得開。**
+
+### KK 側的曝光筆數
+
+A 線量不了，因為它剛答應 B 線起 KK、那棵樹讓出去了 —— **先問再讓，不是先做再說。**
+協調者回覆：B 線的窗口 09:52～10:07 已結束、0 差異，下一趟拿 slot 讀的是**讀卡器**不是 KK
+⇒ F 樹空出來了，A 線可以去量，**對稱地給 B 線一行時間窗與範圍**（只讀不寫，不必等回覆）。
