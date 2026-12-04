@@ -34,7 +34,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
             if (line.Trim().Length == 0) continue;
             string[] cols = line.Split('\t');
             string card = cols[0], output = cols[1];
-            ChaControl cha = null; string error = null;
+            ChaControl cha = null; string error = null; int savedCoordinate = -1;
             try {
                 studio.InitScene(false);
                 // OK_KK_MAKER_LIMBS=1: the maker's limb corrections in CharaStudio. CustomScene.Initialize sets both
@@ -49,6 +49,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
                 if (!file.LoadCharaFile(card, byte.MaxValue, true, true)) throw new Exception("Cannot read character card: " + card);
                 Studio.OCIChar oci = file.parameter.sex == 0 ? (Studio.OCIChar)Studio.AddObjectMale.Add(card) : Studio.AddObjectFemale.Add(card);
                 cha = oci.charInfo;
+                savedCoordinate = cha.fileStatus.coordinateType;
                 if (cha.fileStatus.coordinateType != 0 && !cha.ChangeCoordinateTypeAndReload((ChaFileDefine.CoordinateType)0)) throw new Exception("Outfit 0 reload rejected");
             } catch (Exception ex) { error = ex.ToString(); }
             if (error != null) { File.WriteAllText(output + ".error.txt", error); continue; }
@@ -56,6 +57,30 @@ public sealed class KKCardShot : BaseUnityPlugin {
             float deadline = Time.realtimeSinceStartup + 60f;
             while (!cha.loadEnd && Time.realtimeSinceStartup < deadline) yield return null;
             if (!cha.loadEnd) { File.WriteAllText(output + ".error.txt", "load timeout"); continue; }
+            // OK_KK_COORD_SWAP=1: one outfit change after the load (ChangeCoordinateTypeAndReload: ReloadAsync with
+            // noChangeBody=true, which still runs UpdateShapeBodyValueFromCustomInfo, ChaControl.cs:6741, where a male's
+            // shapeValueBody[0] is set to exType!=0 ? 1 : 0.6, :5235-5237). cf_n_height's local scale is that value's
+            // output (0.84 + 0.16 v): read before and after, with the card's own value, sex and exType, so the swap
+            // either moves it or does not. The outfit index the card was saved with is printed too: the load above
+            // already reloads into outfit 0 when it was not 0, which would make the "before" an after.
+            if (Environment.GetEnvironmentVariable("OK_KK_COORD_SWAP") == "1") {
+                var lines = new List<string>();
+                Func<string> height = () => { Transform h = cha.objBodyBone == null ? null : FindDeep(cha.objBodyBone.transform, "cf_n_height"); return h == null ? "ABSENT" : V(h.localScale); };
+                try {
+                    lines.Add("saved_coordinate\t" + savedCoordinate);
+                    lines.Add("sex\t" + cha.sex + "\texType\t" + cha.exType + "\tcard_shapeBody0\t" + R(cha.fileBody.shapeValueBody[0]));
+                    lines.Add("before\tcf_n_height\t" + height() + "\tshapeBody0_now\t" + R(cha.fileBody.shapeValueBody[0]));
+                } catch (Exception ex) { lines.Add("before_error\t" + ex.Message); }
+                bool swapped = false;
+                try { swapped = cha.ChangeCoordinateTypeAndReload((ChaFileDefine.CoordinateType)1); } catch (Exception ex) { lines.Add("swap_error\t" + ex.Message); }
+                lines.Add("swap_to_1\t" + swapped);
+                yield return new WaitForSecondsRealtime(4f);
+                float swapDeadline = Time.realtimeSinceStartup + 60f;
+                while (!cha.loadEnd && Time.realtimeSinceStartup < swapDeadline) yield return null;
+                lines.Add("loadEnd\t" + cha.loadEnd + "\tcoordinate_now\t" + cha.fileStatus.coordinateType);
+                try { lines.Add("after\tcf_n_height\t" + height() + "\tshapeBody0_now\t" + R(cha.fileBody.shapeValueBody[0])); } catch (Exception ex) { lines.Add("after_error\t" + ex.Message); }
+                File.WriteAllText(output + ".coordswap.tsv", string.Join("\n", lines.ToArray()) + "\n");
+            }
             cha.ChangeEyesBlinkFlag(false); cha.ChangeEyesOpenMax(1f);
             // OK_KK_NO_EXPRESSION=1: Studio adds an ExpressionBone (AddObjectFemale.cs:70 InitializeExpression); the
             // maker never does (CustomScene has no InitializeExpression), so a maker-semantics reference turns it off.
@@ -85,6 +110,12 @@ public sealed class KKCardShot : BaseUnityPlugin {
 
     private static string R(float v) { return v.ToString("R", CultureInfo.InvariantCulture); }
     private static string V(Vector3 v) { return R(v.x) + "," + R(v.y) + "," + R(v.z); }
+
+    private static Transform FindDeep(Transform root, string name) {
+        if (root.name == name) return root;
+        for (int i = 0; i < root.childCount; i++) { Transform f = FindDeep(root.GetChild(i), name); if (f != null) return f; }
+        return null;
+    }
 
     private static string PathOf(Transform t) {
         var names = new List<string>();

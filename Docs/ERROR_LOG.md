@@ -14226,3 +14226,17 @@ verify81 的五步全绿（cargo check ×2、cargo test --release --lib、两个
   - 合计 25／267；分母 267 非零，SH 部件也非零（活性）。
 - ⇒ (iv-b2) 只对这 25 个部件是成分。「原作 Studio Skybox 1.5、我们捏人 trilight」那一句也只在它们上成立；其余 242 个按构造不读 SH。
 - 等价性还没量。
+
+## 2026-12-04　「男卡换一次服装身长就被写死成 0.6」：原作 c12 换服装后 `cf_n_height` 没变（1.024 → 1.024）⇒ 那条潜伏没重现，回未判（F 組，f-yvonne，KK CharaStudio `Saved/Tests/KKCoordSwap1204`）
+
+- 背景：A 线读到 `ChaControl.cs:6741` 的 `UpdateShapeBodyValueFromCustomInfo`（男卡 `shapeValueBody[0] = exType!=0 ? 1 : 0.6`）只在 ReloadAsync 里，而换服装（`ChangeCoordinateTypeAndReload`）会走它。
+- 探针加 `OK_KK_COORD_SWAP=1`（runner `--coord-swap`）：开卡后换一次服装到 1，前后各读一次卡片值与 `cf_n_height.local_scale`，写成 `CardNN.coordswap.tsv`。
+- c12 读数：
+  - `saved_coordinate 0`：这张卡存的就是第 0 套，所以先前 `KKMakerRef1204` 那次开卡没走过 reload，那时的 1.024 是第一次载入的值。
+  - `sex 0 exType 0 card_shapeBody0 1.14999986`。
+  - 换前：`cf_n_height 1.02399993`。
+  - `swap_to_1 True`、`loadEnd True coordinate_now 1`：换服装真的执行了，开关在路径上。
+  - 换后：`cf_n_height 1.02399993`、`shapeBody0_now 1.14999986`。同一趟稍后写的 `bones.tsv` 也是 1.02399993。
+- ⇒ 换一次服装没有把身长写死，那条潜伏在这个流程里没发生。
+  - 为什么没发生（写死被别的值盖回、或那一支没跑到）没查。没有一个已知会变的正控，所以写成「没重现、回未判」，不写成「不存在」。
+- BepInEx：config 3311 个、plugins 510 个，0 个不同。
