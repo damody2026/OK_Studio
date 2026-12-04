@@ -3018,3 +3018,33 @@
   - cafe 34→32、restaurant 34→32、bookstore 8→6、conveni 6→4、lottery 6→4、snack 4→2、drinkshop 3→2
   - fruitshop 2→0、petshop 2→0（兩家原本的座位都在店樓上 3F 的住家）
 - **待協調者重定範圍**，規則仍未提交。
+## 2026-12-04：攻略 R2 #42——面板觸發的共同活動在準備完成的下一幀就結束（她其實沒喝）
+
+- **症狀**：在便利商店和胡桃交談時按「一起喝飲料」。她的 clip 準備了 3.15 s，準備好的下一幀就印 `Street pair: ended, its clips are gone (drink_standing.okanim playing=1 drink_standing.okanim playing=0)`，接著是 `ended early (phase 1, 0.0 s after it was asked for)`。他在喝，她沒喝（`Play-20261204T135613`，分母 1）。玩家看到的是按了一起喝，她卻沒有喝。
+- **讀碼**：
+  - 兩邊 clip 都準備好時（`OKStreetSocialScene.cpp` 3858），`OKPlayCrowdRuntimeAction` 兩個都開始播，進 phase 1。下一幀的檢查（4044–4045）看到她 `Playing=0`（`ActionOverride<2`）就結束整個活動。
+  - 能讓剛開始的 clip 在一幀內被放掉的地方，只有 `OKCrowdRuntimeScene.cpp` 1390：外部控制的角色走速 ≥0.05 時「走路優先於動作」。其餘幾處（1614、1621、1626）都是明確的取消或釋放呼叫。
+  - 同一幀她被放到配對位置：talk trace 是 `moved=186`，這次是外出路線 `conveni_drink route_points=2` 的活動。街區送給運行時的走速是 `ShownWalk`（5227–5244 行），只要她在 `Commutes`／`CommuteShown` 裡，位移超過 3 cm 就會是 1。
+- **推定的成因（未驗）**：配對開始那一幀把她搬到對位點，被當成在走路，`1390` 行就放掉了她的飲料 clip。
+- **加的證據**（stage conq1204fix42a）：
+  - `1390` 放掉動作時印 `Runtime action let go for the walk: actor= clip= speed=`。
+  - 活動結束那行加上她當時的 mode、held、commute、commute_shown、lift_walk，以及開始後幾秒。
+- **它是 #12 的前置**：她沒喝完，就讀不到喝的全程。
+- **實機（conq1204fix42a，`Play-20261204T143956`，分母 3）**：
+  - 這一局按了兩次（「一起喝飲料」、「在便利商店買飲料一起喝」，兩個都走 `conveni_drink`）。她都在原地，沒有外出路線，都喝完了。第一次是 21.3 s 後我按 Esc 才結束；兩次都是 `playing=1`，配對開始那一幀同樣被瞬移 `moved=186`。這兩次 `let go for the walk` 與新版結束行都沒印。
+  - 失敗的那 1 次，她原本站在 2F（z 1580），活動先建了外出路線（`Street outing: actor=5 activity=conveni_drink route_points=2`，旗標 companion、outing），她走過來的途中配對就開始了。
+  - ⇒ 瞬移本身不會讓她停喝。條件縮小成「配對開始時她還在外出路線上」，即 1/1 失敗對 0/2 失敗。這仍是推定：證據行已在 stage 裡，**沒重現過**。
+- **下一步**：讓她從別的樓層或遠處被邀，走外出路線，讀新版結束行與 `let go` 行，確認是不是 1390。確認後的修法候選是：配對開始時結束她的外出路線，或不把配對的放置算成走路。
+## 2026-12-04：攻略 R2 #12 五續——標籤帶上角色；胡桃喝飲料時，墨鏡追隨骨骼的 follow 逐取樣重算
+
+- **標籤**（ee6d37490）：key 與文字都加上 who，即 rig identity（快照 SHA1）的前 12 碼，PoseBank 另帶 clip 名。開卡時印 `Rigid who <rig> = <卡> outfit <n>`，這一局 `hu_tao.png outfit 3 = 35A19AA8F793`。PoseBank 從磁碟快取載入時也印一行，免得「沒有這行」被讀成「沒有寫入者」。
+- **四續 A 那筆讀數，現在有歸屬了**：`follow=(0.0096,1.3417,0.0085)` 正是 `35A19AA8F793 drink_standing.okanim` 的 sample 0，是胡桃的。
+- **協調者那一問**（有 headside 配件、而且正在喝的角色，follow 是不是每一幀都重算）：
+  - PoseBank 是把整段 clip 逐取樣烘焙（60 Hz）。`-OKRigidSamples=a_n_headside` 讀到 `drink_standing` 的 part 22／23 **在 341 個取樣裡 341 個重算，339 個有移動**。
+  - 同一個角色的其他 clip 也一樣：walk 125/125、idle 301/301、conversation_neutral 1049/1049（1012 有移動）、lib_0_5_3 261/261。
+  - ⇒ 「載入時寫一次、之後不更新」**不成立**：喝的過程中，墨鏡的追隨矩陣每個取樣都跟著 `a_n_headside` 走。
+  - 這一局她喝的時候 `playing=1`，喝完全程。
+- **還沒讀的**：
+  - 讀數是追隨骨骼的世界位置，不是墨鏡在頭座標裡的位置。要和三續 session 側 8/8 的 (-0.008,0.208,0.102) 對照，還得把同一取樣的 `cf_s_head` 也印出來，或直接印 rigid 矩陣作用後的形心。
+  - 畫面上有沒有「跑到眼睛上」，這一局沒截圖。
+  - GPU rig 這條路這一局也沒走到。
