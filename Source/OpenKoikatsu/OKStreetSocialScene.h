@@ -113,7 +113,7 @@ private:
  void SpeakPartyLines(const TArray<int32>& Speakers,const TArray<FString>& Lines);
  void JudgeFreeTalk(int32 Character,const FString& Id,const FString& Said,const FString& Her,const FString& HerAction,const TArray<FString>& HerOrders);
  void JudgeHTalk(int32 Character,const FString& Said,const FString& Her);
- void JudgeNudgeLeave(int32 Character,const FString& Her); // her answer to a silence nudge: does she leave now (R2 #31)
+ void JudgeNudgeLeave(int32 Character,const FString& Her,bool DryRun=false); // her answer to a silence nudge: does she leave now (R2 #31); DryRun only logs
  void SetCharacterRelationship(int32 Character,const FString& Stage);
  void SetCharacterStat(int32 Character,int32 Field,float Value);
  void RunPresentationProbe(double Now);

@@ -50,6 +50,12 @@ static void OKStreetInspectCommand(const TArray<FString>& Args,UWorld* World){
 }
 FString AOKStreetSocialScene::TestCommand(const TArray<FString>& Args){
  if(!State)return TEXT("no state");auto& S=*State;const FString What=Args.Num()?Args[0].ToLower():FString();
+ // nudgejudge <girl> <line...>: the R2 #31 judge on a line of ours, verdict logged only ("Street nudge judge: … (dry run)"),
+ // so lines close to a goodbye but not one can be put to the real model and prompt.
+ if(What==TEXT("nudgejudge")){
+  const int32 Girl=Args.Num()>1?FCString::Atoi(*Args[1]):0;if(!S.Manifest.Characters.IsValidIndex(Girl)||Girl==0)return TEXT("nudgejudge: no such girl");
+  TArray<FString> Words;for(int32 I=2;I<Args.Num();++I)Words.Add(Args[I]);const FString Line=FString::Join(Words,TEXT(" "));if(Line.IsEmpty())return TEXT("nudgejudge: no line");
+  JudgeNudgeLeave(Girl,Line,true);return FString::Printf(TEXT("nudgejudge: sent for actor %d: %s"),Girl,*Line);}
  if(What==TEXT("touch")){
   const int32 Girl=S.Target;if(!S.Manifest.Characters.IsValidIndex(Girl)||!S.RenderedRotations.IsValidIndex(Girl))return TEXT("touch: not talking with anyone");
   const int32 Region=Args.Num()>1?FCString::Atoi(*Args[1]):0;

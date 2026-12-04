@@ -1862,21 +1862,22 @@ void AOKStreetSocialScene::JudgeHTalk(int32 Character,const FString& Said,const 
 // left her standing there, and the next nudge had her say it again; 胡桃 said she was going three times before she went
 // (攻略 R2 #31). The prompt already asks for end_talk and was not followed. A small judge reads only her line: does she
 // leave now. Yes ends the talk as the main judge's "ends" does (after her line; her plate first).
-void AOKStreetSocialScene::JudgeNudgeLeave(int32 Character,const FString& Her){
+void AOKStreetSocialScene::JudgeNudgeLeave(int32 Character,const FString& Her,bool DryRun){
  auto& S=*State;FOKFreeTalkSettings Settings;FString Error;
  if(Her.TrimStartAndEnd().IsEmpty()||!OKStreetFreeTalkLoadSettings(Settings,Error))return;
  TArray<TSharedPtr<FJsonValue>> Messages;
  {TSharedRef<FJsonObject> O=MakeShared<FJsonObject>();O->SetStringField(TEXT("role"),TEXT("user"));O->SetStringField(TEXT("content"),OKMsg(TEXT("ui.scene.judge_nudge_leave_prompt"),{{TEXT("line"),Her}}));Messages.Add(MakeShared<FJsonValueObject>(O));}
  TWeakPtr<FOKStreetSceneState> WeakState=State;TWeakObjectPtr<AOKStreetSocialScene> Weak(this);const int64 HisLinesAt=S.HisLines;
- SubmitMindChat(FString::Printf(TEXT("nudgejudge:%d"),Character),TEXT("dialogue"),Messages,120,0.f,[WeakState,Weak,Character,HisLinesAt](bool Ok,const FString& Content,const FString& Failure){
+ SubmitMindChat(FString::Printf(TEXT("nudgejudge:%d"),Character),TEXT("dialogue"),Messages,120,0.f,[WeakState,Weak,Character,HisLinesAt,DryRun,Her](bool Ok,const FString& Content,const FString& Failure){
   const auto L=WeakState.Pin();if(!L||!Weak.IsValid()||Weak->State!=L)return;
   TSharedPtr<FJsonObject> Verdict;if(Ok)FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Content),Verdict);
   // Not read is not "she stays": said as a failure with what came back, never as a verdict.
   bool Leaves=false;FString Why;
   if(!Verdict.IsValid()||!Verdict->TryGetBoolField(TEXT("leaves_now"),Leaves)){UE_LOG(LogTemp,Warning,TEXT("Street nudge judge: actor=%d no verdict read (%s)"),Character,Ok?*Content.Left(160):*Failure);return;}
   Verdict->TryGetStringField(TEXT("why"),Why);
-  UE_LOG(LogTemp,Display,TEXT("Street nudge judge: actor=%d leaves_now=%d; %s"),Character,Leaves?1:0,*Why);
-  if(!Leaves||L->FarewellPending||L->OutingGirl==Character)return;
+  UE_LOG(LogTemp,Display,TEXT("Street nudge judge: actor=%d leaves_now=%d; %s%s"),Character,Leaves?1:0,*Why,DryRun?*FString::Printf(TEXT(" (dry run: 「%s」)"),*Her):TEXT(""));
+  // The last of three silences sent her off already (FreeTalkLeavePending, FreeTalkSilentLeave): not a second goodbye.
+  if(DryRun||!Leaves||L->FarewellPending||L->FreeTalkLeavePending||L->OutingGirl==Character)return;
   // He spoke since: his words come first (as the main judge, R4-10).
   if(L->HisLines!=HisLinesAt){UE_LOG(LogTemp,Display,TEXT("Street nudge judge: actor=%d he spoke since; no goodbye from this line"),Character);return;}
   if(L->Table.ContainsByPredicate([Character](const FOKStreetDish& D){return D.Her==Character&&D.ForHer&&D.Percent>0.f;})){
