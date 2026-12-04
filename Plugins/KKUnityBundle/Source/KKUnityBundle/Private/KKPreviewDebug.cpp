@@ -304,6 +304,13 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKDumpPartMaterialComman
 		TArray<FString> Words = Args;
 		FString PngDir;
 		if (Words.Num() >= 2 && FPaths::DirectoryExists(Words.Last())) PngDir = Words.Pop();
+		// A last word that looks like a folder but does not exist used to be joined into the part name, which then
+		// matched nothing and printed found=0 -- a false "no such part" (2026-12-04, six cards). Say it instead.
+		else if (Words.Num() >= 2 && (Words.Last().Contains(TEXT("/")) || Words.Last().Contains(TEXT("\\")) || Words.Last().Contains(TEXT(":"))))
+		{
+			Ar.Logf(TEXT("OK part material FAILED: folder does not exist: %s (create it first; nothing was looked up)"), *Words.Last());
+			return;
+		}
 		const FString Wanted = FString::Join(Words, TEXT(" "));
 		if (Wanted.IsEmpty()) { Ar.Logf(TEXT("ok.Debug.DumpPartMaterial <part> [existing folder for PNGs]")); return; }
 		int32 Found = 0;

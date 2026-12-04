@@ -13856,6 +13856,7 @@ let displayed = mods::uncensor_genital_displayed(…) && card::son_is_drawn();
     - 它只在最后一个参数是**已存在**的资料夹时才把它当 PNG 目录（`KKPreviewDebug.cpp:306`）；不存在时会接进部件名，变成找 `o_body_a F:/…/dump`。
     - 资料夹先建好就正常：c01 列出 `o_body_a` 两个元件。
     - 这是会制造假「没有」的用法陷阱。建议改成「最后一个参数像路径但不存在」时直接报错（UE 侧，一行，未改）。
+    - **已改（同日）**：最后一个参数含 `/`、`\` 或 `:` 而资料夹不存在时，印 `OK part material FAILED: folder does not exist: …` 并返回，不再查部件。反面测试（`Saved/Tests/DumpFix1204/run/`，c01）：不存在的 `…/DumpFix1204/nope` ⇒ exec1 印出那行 FAILED；先建好的 `…/DumpFix1204/exists` ⇒ exec2 `found=8`、216 行贴图、资料夹里 104 个 PNG。两个 UE 目标都 `Result: Succeeded`。
   - **两槽同字节、不同 srgb 旗标**（读数，UE 侧，c01 `Inv1204/def2/Card01.exec1.txt`）：
     - ok-extract 的 log：`_NormalMap` srgb=false、`o_body_a_NormalMapForMatCap` srgb=true，字节相同（fnv 9b87abe9）。
     - **UE 实际绑的是同一个物件**：两个参数都是 `Texture2D_32 uid=128172 srgb=0`，`mip0_fnv=ecfb74f357987f51`。
@@ -13902,3 +13903,9 @@ let displayed = mods::uncensor_genital_displayed(…) && card::son_is_drawn();
   - 线索（未证）：旧卡开卡时 log 有 `shader=KKUTSalpha`（`o_panst_00_a`），新卡一行 KKUTS 都没有。可能是「ME shader 载不进就不换」让这些衣服不再换成 KKUTS，改走别的、不吃光方向的 shader。这也能解释 `OK_NORMAL_X_FROM_RED=0` 改了存档法线却不改画面。
   - 下一步：两版卡各开一次读卡器，用 `OK_MATERIAL_BINDING_AUDIT=1` 对比 C039 上衣的 shader／父材质与阴影参数。
   - 这件事挡 C037/C039/C040 的回归，也可能是一条真缺陷：重转之后 KKUTS 衣服失去受光。重转是我做的，所以由我查。
+  - **审计结果（同日，F 树 HEAD 2d0842b27＋未提交的 DumpPartMaterial 那一行，`OK_MATERIAL_BINDING_AUDIT=1`，C037/C039/C040 各开一次，旧卡在 `Saved/Backups/crowdapng-before-reconvert-20261202/`）：**
+    - 两版都印出 260 行 `OK material binding`（分母相同）。旧卡：`KKUTS`(63) ×65、`KKUTSAlpha`(65) ×25、`KKUTSHair`(66) ×15，合计 105 行。新卡：这三个配方 **0 行**，改为 `ForgeOpaque`(1) ×16、`ForgeAlphaMasked`(2) ×30（旧 2）、`ForgeAlphaTranslucent`(3) ×31（旧 12）、`ForgeItem`(4) ×39（旧 0）。配方号读自 `KKRuntimeSharedMaterial.h:26` 的 enum。
+    - 同一趟的明暗重现了上表：旧卡 C039 77.7／63.9／55.7（背/正 0.72），新卡 132.6／131.6／129.8（0.98）；`fails: 0`。
+    - ⇒ 线索升级为读数：**变平的那些部件，是从 KKUTS 系列换成了 Shader Forge 系列**，正是 12-02 重转烘进去的「ME shader 载不进就不换」那一刀（`Saved/Reconvert/crowd-20261202/INSTALL.md`；那一刀在 32 张调色参考上判对：发色、内裤与丝袜都更接近原作）。
+    - 所以「变平」现在**不能直接算缺陷**：0.72 那个基线量的是一个后来判定为选错的 shader。剩下的真问题换成：**我们画 Shader Forge 系列时，对光方向几乎没有反应（0.98），原作画同一批部件时有没有？** 原作侧没量过（探针不能改光，见 KKMakerRef1204 的 REFERENCE.md），所以未判。
+    - 旧卡 log 的 `KKUTSalpha` 22 行、新卡 0 行，与上面一致。
