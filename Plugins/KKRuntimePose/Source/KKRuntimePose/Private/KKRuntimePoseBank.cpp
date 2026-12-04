@@ -2,6 +2,7 @@
 #include "KKRuntimeGpuDiskCache.h"
 #include "KKRuntimeNativeSession.h"
 #include "KKRuntimePoseMath.h"
+#include "KKRuntimeRigidTag.h"
 #include "OKIndependentGpuPose.h"
 #include "Async/Async.h"
 #include "ok_extract.h"
@@ -84,7 +85,7 @@ static FKKRuntimePoseResult OKPrepareRuntimePoseBankNow(FKKRuntimePoseRequest& R
     else if(M.Part!=INDEX_NONE&&R.NativeOnly&&K>0){const int32 First=B*Samples*3,I=(B*Samples+K)*3;Out.Keys[I]=FVector4f(Out.Keys[First].X,Out.Keys[First].Y,Out.Keys[First].Z,Time);Out.Keys[I+1]=Out.Keys[First+1];Out.Keys[I+2]=Out.Keys[First+2];continue;}
     else if(M.Part!=INDEX_NONE){auto& F=PartFrames[M.Part];const auto& Part=R.Parts[M.Part];if(!F.Ready){
       if(Part.RigidFollow.IsEmpty()){if(Session.SkinPalette(Part.NativePart,F.Raw,F.Matrices)<=0)return Fail(TEXT("Runtime native palette missing"));}
-      else {float World[16];if(!Session.BoneWorldMatrix(Part.RigidFollow,World))return Fail(TEXT("Runtime rigid attachment bone missing"));F.Rigid=F.InverseBind*OKSkinPaletteToUnreal(World);}F.Ready=true;}
+      else {float World[16];if(!Session.BoneWorldMatrix(Part.RigidFollow,World))return Fail(TEXT("Runtime rigid attachment bone missing"));F.Rigid=F.InverseBind*OKSkinPaletteToUnreal(World);OK_RIGID_WRITER_TAG(Part.RigidFollow,TEXT("pose bank frame, part=%d follow=(%.4f,%.4f,%.4f)"),Part.NativePart,World[3],World[7],World[11]);}F.Ready=true;}
      if(!F.SlotReady[M.SlotIndex]){auto& Matrix=F.Slots[M.SlotIndex];Matrix=F.Rigid;if(Part.RigidFollow.IsEmpty()&&!OKExactPaletteMatrix(F.Raw,F.Matrices,M.Slot,Matrix))return Fail(TEXT("Runtime signed palette slot missing"));F.SlotReady[M.SlotIndex]=1;}
      T=OKSkinPaletteColumnContinuous(F.Slots[M.SlotIndex],M.Axis,Previous[B]);
     }

@@ -2,6 +2,7 @@
 #include "KKRuntimeNativeSession.h"
 #include "KKRuntimePoseBankTypes.h"
 #include "KKRuntimePoseMath.h"
+#include "KKRuntimeRigidTag.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/FileHelper.h"
@@ -72,7 +73,7 @@ bool OKCaptureRuntimeMeshes(OkSession* Session,TConstArrayView<FKKRuntimePoseBon
  for(const auto& Part:Parts){OkMeshView V{};if(B.part_at(Session,Part.NativePart,&V)!=0)return Fail(TEXT("Runtime mesh disappeared"));
   OkSkinPaletteView Raw{};TArray<float> Matrices;
   if(Part.RigidFollow.IsEmpty()){const int32 Count=ok_part_skin_palette(Session,Part.NativePart,nullptr,nullptr,0);if(Count<=0||Count>65535)return Fail(TEXT("Runtime mesh palette unavailable"));Matrices.SetNumUninitialized(Count*16);if(ok_part_skin_palette(Session,Part.NativePart,&Raw,Matrices.GetData(),Count)!=Count||Raw.n_verts!=V.n_verts)return Fail(TEXT("Runtime mesh/palette vertex layouts differ"));}
-  FMatrix Rigid=FMatrix::Identity;if(!Part.RigidFollow.IsEmpty()){float M[16];if(ok_bone_world_matrix(Session,TCHAR_TO_UTF8(*Part.RigidFollow),M)!=0)return Fail(TEXT("Runtime rigid mesh socket unavailable"));Rigid=Part.RigidBindWorld.Inverse()*OKSkinPaletteToUnreal(M);}
+  FMatrix Rigid=FMatrix::Identity;if(!Part.RigidFollow.IsEmpty()){float M[16];if(ok_bone_world_matrix(Session,TCHAR_TO_UTF8(*Part.RigidFollow),M)!=0)return Fail(TEXT("Runtime rigid mesh socket unavailable"));Rigid=Part.RigidBindWorld.Inverse()*OKSkinPaletteToUnreal(M);OK_RIGID_WRITER_TAG(Part.RigidFollow,TEXT("cpu runtime mesh, part=%d follow=(%.4f,%.4f,%.4f)"),Part.NativePart,M[3],M[7],M[11]);}
   const FString PartRole=V.role?FString(UTF8_TO_TCHAR(V.role)).ToLower():FString();
   const float Inflate=(PartRole.StartsWith(TEXT("clothes_socks"))||PartRole.StartsWith(TEXT("clothes_panst")))?LegwearInflate:0.f;
   FKKRuntimeMeshPart Mesh;Mesh.NativePart=Part.NativePart;Mesh.Name=V.name?UTF8_TO_TCHAR(V.name):TEXT("");Mesh.Role=V.role?UTF8_TO_TCHAR(V.role):TEXT("");Mesh.Blend=V.blend?UTF8_TO_TCHAR(V.blend):TEXT("");Mesh.ShaderKind=V.shader_kind;Mesh.Vertices.Reserve(V.n_verts);Mesh.Indices.Reserve(V.n_idx);

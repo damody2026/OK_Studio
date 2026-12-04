@@ -4,6 +4,7 @@
 #include "KKRuntimeSharedMaterial.h"
 #include "KKRuntimeMaterial.h"
 #include "KKRuntimePoseMath.h"
+#include "KKRuntimeRigidTag.h"
 
 static bool DescribeRuntimeRig(FKKRuntimeSnapshotResult& R,const TArray<uint8>& Curves,FKKRuntimeNativeSession& Session){
  auto Fail=[&](const FString& Why){R.Error=Why;R.Bones.Reset();R.Parts.Reset();return false;};
@@ -17,7 +18,7 @@ static bool DescribeRuntimeRig(FKKRuntimeSnapshotResult& R,const TArray<uint8>& 
  // must not become the accessory's inverse bind.
  TMap<int32,FKKRuntimePalettePart> Rigid;
  for(int32 P=0;P<Session.PartCount();++P){OkMeshView V{};if(!Session.PartAt(P,V))return Fail(TEXT("Runtime renderer metadata missing"));
-  if(V.rigid_follow_bone&&V.rigid_follow_bone[0]){float World[16];FKKRuntimePalettePart Part;Part.NativePart=P;Part.RigidFollow=UTF8_TO_TCHAR(V.rigid_follow_bone);if(!Session.BoneWorldMatrix(Part.RigidFollow,World))return Fail(TEXT("Runtime neutral attachment bone missing"));Part.RigidBindWorld=OKSkinPaletteToUnreal(World);Part.Slots={0};Rigid.Add(P,MoveTemp(Part));}
+  if(V.rigid_follow_bone&&V.rigid_follow_bone[0]){float World[16];FKKRuntimePalettePart Part;Part.NativePart=P;Part.RigidFollow=UTF8_TO_TCHAR(V.rigid_follow_bone);if(!Session.BoneWorldMatrix(Part.RigidFollow,World))return Fail(TEXT("Runtime neutral attachment bone missing"));Part.RigidBindWorld=OKSkinPaletteToUnreal(World);OK_RIGID_BIND_TAG(Part.RigidFollow,TEXT("part=%d taken before the first frame=(%.4f,%.4f,%.4f)"),P,World[3],World[7],World[11]);Part.Slots={0};Rigid.Add(P,MoveTemp(Part));}
  }
  if(Curves.IsEmpty()||!Session.InstallSharedClip(Curves)||!Session.ApplyAnimFrame(0,0))return Fail(TEXT("Runtime rig initialization frame rejected"));
  for(int32 P=0;P<Session.PartCount();++P){OkMeshView V{};if(!Session.PartAt(P,V))return Fail(TEXT("Runtime initialized renderer missing"));

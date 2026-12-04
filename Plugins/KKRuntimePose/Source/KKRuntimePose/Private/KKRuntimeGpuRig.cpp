@@ -1,5 +1,6 @@
 #include "KKRuntimeGpuRig.h"
 #include "KKRuntimeNativeSession.h"
+#include "KKRuntimeRigidTag.h"
 #include "Async/Async.h"
 #include "Containers/StringConv.h"
 
@@ -109,8 +110,8 @@ TFuture<FKKRuntimeGpuRigResult> OKPrepareRuntimeGpuRigAsync(TSharedPtr<const FKK
      // Rigid: InverseBind x the follow bone's world (KKRuntimePoseBank.cpp), in column form UE(W) x InverseBind^T.
      const FMatrix InverseBind=P.RigidBindWorld.Inverse();FMatrix44d Bind=FMatrix44d::Identity;for(int32 A=0;A<4;++A)for(int32 C=0;C<4;++C)Bind.M[A][C]=InverseBind.M[C][A];
      FKKRuntimeGpuRigTerm T;
-     if(const int32* Node=ByName.Find(P.RigidFollow)){T.Node=*Node;OKMatrixToColumn(Bind,T.C);}
-     else{FMatrix44d Follow;if(!UnityWorld(P.RigidFollow,Follow)||!Riding(OKColumnMul(Follow,Bind),T))return Fail(TEXT("GPU rig rigid follow bone missing: ")+P.RigidFollow);}
+     if(const int32* Node=ByName.Find(P.RigidFollow)){T.Node=*Node;OKMatrixToColumn(Bind,T.C);OK_RIGID_WRITER_TAG(P.RigidFollow,TEXT("gpu rig node %d, part=%d"),*Node,P.NativePart);}
+     else{FMatrix44d Follow;if(!UnityWorld(P.RigidFollow,Follow)||!Riding(OKColumnMul(Follow,Bind),T))return Fail(TEXT("GPU rig rigid follow bone missing: ")+P.RigidFollow);OK_RIGID_WRITER_TAG(P.RigidFollow,TEXT("gpu rig riding cf_s_head (constant from the session pose now), part=%d"),P.NativePart);}
      Terms.Add(T);continue;
     }
     if(Slot>=0){FKKRuntimeGpuRigTerm T;if(!PaletteTerm(Part,Slot,1.f,T))return Fail(TEXT("GPU rig palette slot missing: ")+Name);Terms.Add(T);continue;}
