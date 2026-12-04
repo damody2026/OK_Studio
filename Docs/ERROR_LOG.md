@@ -14517,3 +14517,37 @@ verify81 的五步全绿（cargo check ×2、cargo test --release --lib、两个
 - 读卡器已停（只停自己的 PID），slot 已释放。
 - `GameUserSettings.ini` 的游戏目录改回 `D:/KoikatuSunshinezz`，和读前的备份逐位相同。
 - `ok.Mat set` 的改动只在那个行程里，没有存。
+
+## 2026-12-04　原作 c10 有腹肌（原尺寸读到）；而原作的 `_NormalMapDetail` 不是 null —— 「4xx 没装 ⇒ 那一槽是 null」在这一槽上不成立（F 组 f-yvonne，不开游戏，用既有的图与 dump）
+
+**问题**（协调者）：
+- A 线的 oracle：12 张卡的 4xx resolve 全部 `installed=false`，原作会把 id 换成 99999999 ⇒ `SetTexture(prop, null)`。
+- 若原作 `_NormalMapDetail` 也是 null，而原作画面有腹肌 ⇒ 腹肌不是那一槽画的。
+
+**① 原作画面有没有腹肌**：
+- **有**。原尺寸 `Saved/Tests/KKMakerRef1204/Card10.shot-torso.png`（1600×1000）：腹肌六块、胸骨、锁骨、上臂肌肉的起伏都清楚。
+- 我先前那笔（本档「12 张部件／剪影对照」的 c10 一条）写的是「c10 腹肌与阴毛在参考有、我们没有；原作里是哪一层还没读出来，只记观察」。
+  - **没有写 c01 有腹肌**。
+  - 「原作的腹肌是 `_NormalMapDetail ＋ _LineMask ＋ _DetailNormalMapScale`」这句**不是我写的**，在 `Docs/` 里搜不到。
+  - 我这边唯一相关的量测是本档 `_DetailNormalMapScale` 毒化那一条：**我们这侧** c10 把 w 在 0…2 之间动，画面几乎不变。
+
+**② 冲突的那一环用既有读数就答得了**：
+- `Saved/Tests/KKTexInfo1204b/Card02.texinfo.tsv` 是原作 KK CharaStudio 里 c10 的 `o_body_a`（`cf_m_body|KKUTS`）。
+- 卡号对应读自同一资料夹的 `cards.tsv`：Card02 = c10、Card01 = c01。
+
+| 卡 | `_NormalMapDetail` | `_NormalMap` | `_DetailMask` |
+|---|---|---|---|
+| c10 | RenderTexture 1024²，`id=-226280` | RenderTexture **4096²**，`id=-226272` | RT 512² |
+| c01 | RenderTexture 1024²，`id=-144988` | RenderTexture 2048² | — |
+
+- 两张卡的 `_NormalMapDetail` 都**不是 null**。
+- ⇒ 「原作那一槽也该是 null」**不成立**。这张图不经由 4xx list resolve 来，或者经由别的路来。
+  - 它是 RenderTexture，说明经过了 ME 的贴图转换；来源是卡片内嵌的 ME 贴图还是别的，**没读**。
+- ⇒ 协调者的二分两支都不直接适用：
+  - 不是「有腹肌 ⇒ 按构造不是 `_NormalMapDetail`」，因为那一槽有东西；
+  - 也不是「我们和原作一致」，因为我们送出的槽里 `_NormalMapDetail` 是 0 笔，原作有一张图。
+
+**还开着的（没读）**：
+- 腹肌住在哪一张：`_NormalMapDetail`（1024²），还是 `_NormalMap`（c10 是 4096²、和 c01 不同的一张）？
+  - 两张都有可能，要把原作那两张 RT 的内容 dump 出来看（需要再跑一趟 KK）。
+- `_NormalMapDetail` 的来源：卡片 KKEx 的 MaterialEditor 区块有没有这个 property 的贴图（离线读卡就能答）。
