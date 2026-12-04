@@ -96,7 +96,10 @@ static FKKRuntimePoseResult OKPrepareRuntimePoseBankNow(FKKRuntimePoseRequest& R
         // the same sample in the head's frame: what is drawn is Follow x inv(Bind) x baked vertex, so every vertex keeps its
         // place on the head exactly when Follow x inv(Head) stays the same; how far it drifts over the bank is the reading
         float HeadW[16];FVector HeadOrigin(0);
-        if(Session.BoneWorldMatrix(FString(TEXT("cf_s_head")),HeadW)){const FMatrix Rel=OKSkinPaletteToUnreal(World)*OKSkinPaletteToUnreal(HeadW).Inverse();
+        // -OKRigidSamplesInject=<cm>: a known drift on the measured copy only (positive control; Unity space is metres)
+        float Measured[16];FMemory::Memcpy(Measured,World,sizeof(Measured));if(OKRigidSampleInjectCm()!=0&&Frames>0)Measured[7]+=OKRigidSampleInjectCm()*.01f*float(K)/float(Frames);
+        if(Session.BoneWorldMatrix(FString(TEXT("cf_s_head")),HeadW)){const FMatrix Rel=OKSkinPaletteToUnreal(Measured)*OKSkinPaletteToUnreal(HeadW).Inverse();
+         if(K==0)UE_LOG(LogTemp,Display,TEXT("Rigid sample KKRuntimePoseBank who=%s bone=%s part=%d: cf_s_head world scale %s, injected %.3f cm"),OKRigidTagWhoText(),*Part.RigidFollow,Part.NativePart,*OKSkinPaletteToUnreal(HeadW).GetScaleVector().ToCompactString(),OKRigidSampleInjectCm());
          if(!F.HasRel){F.HasRel=true;F.FirstRel=Rel;}
          F.RelMove=FMath::Max(F.RelMove,(Rel.GetOrigin()-F.FirstRel.GetOrigin()).Size());
          for(int32 RA=0;RA<3;++RA)for(int32 RB=0;RB<3;++RB)F.RelTurn=FMath::Max(F.RelTurn,FMath::Abs(Rel.M[RA][RB]-F.FirstRel.M[RA][RB]));

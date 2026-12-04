@@ -26,6 +26,10 @@ inline const FString& OKRigidSampleWant(){static const FString Want=[]{FString V
 inline bool OKRigidSamplesOn(){return !OKRigidSampleWant().IsEmpty();}
 inline bool OKRigidSampleBone(const FString& Bone){ // a comma list: -OKRigidSamples=a_n_headside,a_n_neck
  static const TArray<FString> Bones=[]{TArray<FString> B;OKRigidSampleWant().ParseIntoArray(B,TEXT(","));return B;}();return Bones.Contains(Bone);}
+// -OKRigidSamplesInject=<cm>: the ruler's positive control. Only the copy of the follow the head-frame reading is taken
+// from gets moved along world Y, from 0 at the first sample to <cm> at the last (what is drawn is not touched), so the
+// reading has to come out near <cm> divided by the head's scale; 0 (the default) injects nothing.
+inline float OKRigidSampleInjectCm(){static const float Cm=[]{float V=0;FParse::Value(FCommandLine::Get(),TEXT("OKRigidSamplesInject="),V);return V;}();return Cm;}
 #define OK_RIGID_WRITER_TAG(Bone,Fmt,...) do{ \
   static FCriticalSection OKRigidTagLock; static TMap<FString,double> OKRigidTagLast; \
   const FString OKRigidTagBone(Bone); const FString OKRigidTagKey=OKRigidTagWho()+TEXT("|")+OKRigidTagBone; \
