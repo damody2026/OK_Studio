@@ -2693,7 +2693,7 @@
 - **每一個失敗都說明涵蓋範圍**：自測裡任何一個檢查失敗，都印出「ran N/20 lines, N/5 accepted and N/5 refused confessions; stopped at girl G category C phase P: 原因」，同一行寫進報告。上面幾件是一次一件找出來的（Play-20261204T043628、044320、044948；後兩次就是這行印出來的）。
 - **驗證**：stage conq1204ctx18d，`-GameArgs -StreetSocialDialogueContextSelfTest`（Play-20261204T045651）：「ran 20/20 lines, 5/5 accepted and 5/5 refused confessions; finished」，報告 `passed: true`、`errors: []`，20 句都由字幕路徑通過（這次沒有語音）。
 
-## 2026-12-04：已知文案問題——胡桃「胸部話題」那句的「出柜」是誤譯（未修）
+## 2026-12-04：已知文案問題——胡桃「胸部話題」那句的「出柜」是誤譯（已改字幕表，見本節末「修正」）
 
 - **看到的**：戀人胡桃回答「胸部话题」時說「你在偷看！？色鬼。而且那是什么出柜啊」（第 17 刀遊戲內驗證時看到）。
 - **來源**：`RuntimeV5/topics.json` 話題 42（胸の話），原作 `TopicTalkRare_07` 第 1 行，日文「なんのカミングアウトなんだ、それは」（語音 `c07/adv/sun_tk_07_109.ogg`）。カミングアウト在這裡是「你這算哪門子的坦白」，被逐字譯成了「出櫃」：
@@ -2703,3 +2703,12 @@
   - 同一組的男方那句「おっぱいって理屈じゃなく素晴らしいよね」的 zh-TW `text_zh` 是「哎呀，這不是理由，太棒了。」，也是誤譯（原意「胸部就是好，沒有道理可講」）。
 - **為什麼沒修**：三種語言的這幾句都在不進版控的原作衍生資料裡——`Localization/*/dialogue.json` 被 `.gitignore` 排除、列在 `Tools/original_data_manifest.json`，`topics.json` 也是；翻譯來源 `Saved/StreetSocial/i18n/dialogue/translations.json` 同樣不在版控。只改本機檔，提交不了，`original_data.lua restore` 之後又回到原樣；改 zh-TW 的 `text_zh` 還會讓 key 變掉、zh-CN／en 的字幕對不上。依協調者指示不自己編一句替上去。
 - **要修時**：在翻譯 chunk（`Tools/i18n_extract_dialogue.lua` → `i18n_check_dialogue.lua --merge` → `i18n_merge_dialogue.lua`）裡改這兩個 key 的 zh-CN／en，並為 zh-TW 補一條修正（merge 工具支援「執行期資料錯了的 zh-TW」），重產 `dialogue.json` 後更新開發資源 zip。
+- **修正（同日，攻略 R2 #21）**：這台沒有 `translations.json`（`Saved/StreetSocial/i18n/dialogue/` 不存在），重跑 merge 不可行，改成直接改三張字幕表的那幾個 key，id 不動：
+  - zh-CN：`4ba4710edf93c72f`「你在偷看！？色鬼。话说你这算哪门子的坦白啊」、`8c946d394146d3f1`「你这算哪门子的坦白啊？」。
+  - zh-TW：補這兩個 key 的覆寫「你在偷看！？色鬼。話說你這算哪門子的坦白啊」「你這算哪門子的坦白啊？」（執行期 `text_zh` 不動，key 才不會變）。
+  - en：「And what kind of confession is that?」「What kind of confession is that supposed to be?」。
+  - 改法：解碼後用 merge 工具同樣的格式（`sort_keys`、`indent=0`）重寫，寫之前先確認原檔重編碼後逐位元組相同；三張表的差異各只有這兩行。
+  - 上面第 4 點說男方那句 zh-TW 也是誤譯，是只看了 `text_zh` 沒看字幕表：zh-TW `dialogue.json` 早就覆寫成「胸部這東西，根本不講道理，就是很棒呢」，畫面上不是誤譯。
+  - `Tools/original_data_manifest.json` 這三張表的 sha256 同步更新（`manifest-add street-dialogue`）。注意本機這三張表在 11-27（828adcc60 的工具補了觸碰台詞與告白場景）就已經和 manifest 不同，這次更新一起記進去。**開發資源 zip 還是舊表**：別的 checkout `restore` 拿到的仍是「出柜」，`verify` 會報這三張 differs，要由協調者重打 zip 才算到齊。
+  - 守門：`Tools/tests/test_street_dialogue_mistranslations.lua`，照遊戲的查法（有 key 用字幕表、沒有退回 `text_zh`）算出三種語言實際顯示的字，原文含「カミングアウト」的句子不能有「出柜／出櫃／coming out」；資料讀不到或一句都沒對上都是 FAIL。反面測試：`OK_DIALOGUE_LOC` 指向改前的表 → FAIL（zh-TW「那是什麼出櫃」）；只把 zh-CN 換回舊表 → FAIL（「那是什么出柜啊？」）；只把 en 換回 → FAIL（「coming out」）；指向不存在的資料夾 → FAIL。
+  - 沒做遊戲內驗證（要戀人胡桃剛好挑到話題 42）；字幕表的查法讀的是 `OKStreetSocialLocale.inl` `LoadUiTexts` 本身。
