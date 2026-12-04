@@ -3557,3 +3557,25 @@
   - RULINGS 的「R5～R24」是**裁決輪次**，處理的是「攻略 R2 #N」，而 #N 的紀錄在本檔（`STREET_ERRORS.md`），不在 FINDINGS。
   - FINDINGS 的「R17-1～13」是**第十七輪遊玩的發現**。
   - 兩邊都叫「R17」，但不是同一件事，所以 FINDINGS 每一輪沒辦法一對一指到 RULINGS 的節號。互相留的指標改成：三份文件各補一行說明這兩套編號，並指向彼此。  - **第三套編號（補）**：RULINGS 開頭寫「編號清單本體在 `Docs/STREET_CONQUEST_FIXES.md`（C 組維護）」。查了這個檔：它的 #1～#44 是 10 月起「攻略測試中修正的項目」，和攻略 R2 的 #N **不是同一套**。例如它的 #13 是「模型把 leave 填在 act 欄位」，攻略 R2 #13 卻是 game_goto（90842dc22）；它的 #16 是「商店面板不更新」，攻略 R2 #16 後半卻是「瞬移落在另一層」。所以上表不採用它的命中；攻略 R2 的回報清單本體仍然在任何檔案裡都找不到。
+
+## 2026-12-04：城市室內進一對一，畫面整片是牆——重現與「取景在哪一層」（只讀，不談修法）
+
+- 事前登記：`c-conquest_registration_private_wall.md`。stage conq1204spot50b，沙盒 conq48_1204a，讀 c48（Play-20261204T201504）。地點是 12-01 回報的飲料店（drinkshop），女角是胡桃，用 `/summon` 叫到身邊，再用 `/private` 進一對一。
+- **重現（兩趟）：「整片是牆」沒有重現，但「看不到兩個人」重現了**：
+  - 第一趟（他在店門內 (47310,22780)）：`shot.0002.png` 只拍到她腰以下，背景是一間有電視櫃的房間，看不到他。
+  - 第二趟（他在 12-01 她坐的位置旁 (47820,22705)，房間角落）：`shot.0004.png` 同樣只拍到腿；右邊露出另一束頭髮（是什麼沒查）。
+  - 把鏡頭拉高拉遠（`shot.0005.png`）：畫面裡只有她一個人。**他不在**，雖然 log 有 `OK interaction portable partner committed`、`male_parts=25`。
+  - 12-01 原圖（`Play-20261201T094754/control_shots/shot.0003.png`）是鏡頭貼著一大片面。那次她坐在店裡喝飲料（`venue_drink_seated`，(47820,22550)），這次是站著。姿勢與位置不同，所以這次沒重現不能當成排除。
+  - 截圖完整路徑：`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261204T201504\control_shots\shot.0002.png`、`shot.0004.png`、`shot.0005.png`。
+- **取景與相機由誰決定（讀碼）：全在 UE C++，ok-rules 不參與**。ok-rules 只有 `hlook.rs` 提到 camera，那是她的視線看哪裡，不是鏡頭位置。依序三層：
+  1. `KKPreviewActor.cpp` 13145～13175 `SetupStudioView`：鏡頭先生在世界原點附近的工作室位置（log `OK cam world=X=0 Y=404.966 Z=77.760`），`ResetOrbit` 記下距離與俯角。
+  2. `OKInteractionMode.cpp` 599～602（一對一「在原地」）：把她搬到原地（log `One-on-one: in place at (47932,22577,1200) yaw 32`），焦點跟過去，`ApplyOrbitCamera()`。**上面試衣那一支（584～595）會往 12 個方向打線、挑空間最大的一邊、把距離限制在空間內；一對一這一支沒有這一步。**
+  3. `OKHScene.cpp` 3922～3979 `FrameCamera`：依姿勢重新取景，俯角 18°、距離限制在 120～650 cm。log：12-01 `H camera: … pitch 18 distance 412`，今天 `distance 421`。最後呼叫 `HideWallsInTheWay()`（4926）。
+- **鏡頭位置還是剔除／遮擋？讀出來的是：兩邊都沒有處理城市的幾何**。
+  - 位置：`ApplyOrbitCamera()`（`KKPreviewActor.cpp` 11870）把鏡頭直接放在焦點外 `OrbitDistance`，不做任何碰撞或打線。`FrameCamera` 只看她（和他）的骨架包圍盒，不看四周有沒有牆。所以在小店裡，412～421 cm 外的鏡頭可以落在牆外或牆裡。
+  - 遮擋：`HideWallsInTheWay()` 只檢查 `Props`，也就是 H 場景自己擺的箱子、桌椅。`Props` 由 `ok.HScene.Props` 控制，**預設 0**（4949，使用者 11-02 關掉的），所以 `Props` 是空的，函式第一行就 return。**城市的牆從來沒被測過，也從來沒被藏過**。唯一會對世界打線的是 `LookAtCrotch` 的正面鏡頭（3826～3830），不是進一對一的預設取景。
+  - ⇒ 12-01「整片是一大塊面」：讀碼上和「421 cm 外的鏡頭落在牆裡或牆後」一致，**但沒量**（沒讀到那一刻鏡頭和牆的相對位置）。
+- **沒解釋的讀數（不推，列出來）**：
+  - 第二趟進入後 `ui_state` 讀到的鏡頭在 (47922,22865,1331)，俯角 -18°，離她的腳約 290 cm，不是 log 的 421 cm。那時的畫面只有腿。這支是不是同一個 StudioCam、中間有沒有別人改過，沒查。
+  - 他的角色載入了，畫面裡卻沒有他。`OKInteractionMode.cpp` 596 的註解說他跟著她（`RefreshPairs`），他實際在哪沒讀。
+  - `shot.0004.png` 右邊那束頭髮是誰的，沒查。
