@@ -12658,3 +12658,12 @@ C037 實測：`okId` 前後一致（`6efd50c6…0075`），嚴格開卡 ok。
   - c09：新旧几乎一样，原作没有我们这边的粉色乳晕（另一条分歧，不属于法线方向）。
   - c06：**判不了**。我们的取景和原作对不上（我们的画面里脸在上方、身体偏下），不是有效对照。
 - 结论：改预设修掉了 c01 组的两条线，并让 10 张 ME 法线卡都取到正向的法线；没有 ME 的卡完全不变。「往原作方向」只有 c01 组判得出。暗斑、c03 的腹肌、c09 的乳晕都是另外的分歧。
+
+## 2026-12-04　立案（已量、未修）：身体的 `_NormalMap` 用借来的 sampler 取样（F 組，f-yvonne，F 树）
+
+- (i) **UE 内部**（读数）：KKUTS 程序取样 `_NormalMap`（Texture17）用 Sampler14，那是 `_NormalMapDetail` 的槽（`KKUTSBindings.inl` 的 sampler 栏 −1 = 借用别的槽的 sampler）。
+  - body 的那个槽绑的是预设 `T_bump`（1×1）：`TF_Bilinear`、`TA_Wrap`、`sampler_filter=1`，即 mip 用 point、没有各向性。
+  - `_NormalMap` 若用自己的 sampler，会是 `TF_Default`→`sampler_filter=3`（各向性）。
+  - ⇒ 身体法线是用一个为 1×1 预设图配的 sampler 在取样。近景躯干只取 mip 0（lod17 读到整面 0），所以看不出来；但先前量过正交宽 280／560 时 mip>0 确实会被取样，所以在较宽的取景上可以观测到。
+- (ii) **Unity 那一侧用什么状态：未量**。原作跑的是同一支程序，也是借 detail 的 sampler，差别在于原作那张预设贴图配的是什么 sampler 状态。这要原作侧的读数，不推论。
+- 两腿分开判；(i) 修不修、怎么修（例如给 Sampler14 换一张带各向性设定的预设图），要等 (ii) 读到再定。
