@@ -163,6 +163,11 @@ Tools/lua/lua.exe Tools/character_mcp/build.lua --test
 
 `target` 可為 `preview`、`viewport`、`rect`；座標從 viewport 左上角開始，以像素計。先讀 `viewport_width/height`，裁切範圍須在 viewport 內。截圖包含場景渲染，不包含編輯器 UI。
 
+**`hide_hair` 藏的是「頭髮部件」，不是「頭髮看起來的範圍」。** 判定照 `portable_hair.rs` 的 `native_hair`：role 以 `hair` 開頭，或 role 以 `acc` 開頭、且 ShaderKind 1／10 或網格名含 `hair`／`_kami`。所以：
+- **長在頭髮網格上的東西會一起被藏。** C064 的狐耳、C002 的貓耳和頭髮是同一個網格，`hide_hair` 會連耳朵一起拿掉。一個網格是一個 draw call，拆不開。在這種卡上，`hide_hair` 不能拿來看被頭髮擋住的東西。
+- **用頭髮 shader 的衣服不會被藏。** 例如 C064 的 `coats`（`M_ForgeHair`），role 是衣服。
+- **實際藏了哪些**：前後各跑一次 `ok.Debug.DumpParts`，`visible` 從 1 變 0 的那幾行就是。log 的 `OKCharacterMCP camera hide_hair=1 parts=N components=M` 只給數量（2026-12-04 實拍，`Docs/ERROR_LOG.md`）。
+
 只設定 `hide_clothes=true` 可能仍保留服裝的身體遮罩。需要完整身體時，先經正式服裝流程移除：
 
 ```json
