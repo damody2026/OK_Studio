@@ -948,11 +948,27 @@ pub(crate) fn texture_id_taken_off(vanilla:&ChaListCatalog,mods:&ChaListCatalog,
 /// holds after `ResolveStructure` (`99999999` when it was taken off). `ours=` is what we draw with today.
 pub(crate) fn note_registered_texture_ids(vanilla: &ChaListCatalog, mods: &ChaListCatalog, card: &CardInfo,
     guid_index: &std::collections::HashMap<String, PathBuf>) {
-    for (property, cat, id) in [("eyelineUpId", 412, card.eyeline_up_id), ("nipId", 423, card.nip_id)] {
+    // `colors=` is the other half of the same question. When the id is taken off the original still calls
+    // `SetTexture(prop, null)` (`ChaControl.cs:3457`), Unity substitutes what the shader declares -- measured
+    // `deftex=white` for `Shader Forge/toon_eyew_lod0` in the game's own bundles (`bo_head_00`, `bo_head_50`,
+    // `chara/54/chara_data_00`) -- so `_MainTex` becomes opaque white and **the slot's `_Color` alone decides what
+    // colour the solid block is**. Both built-in substitutes are opaque, so "the texture went away" is never
+    // "nothing is drawn": white gives `1 * _Color`, black gives black. Printing the id without the colour cannot
+    // tell those apart, and the colour is a card field we already parse.
+    let fmt4 = |c: [f32; 4]| format!("({:.4},{:.4},{:.4},{:.4})", c[0], c[1], c[2], c[3]);
+    for (property, cat, id, colors) in [
+        // One id, two materials on the SAME renderer `rendEyelineUp` (`ChaControl.cs:4122/4123`), so it blanks both.
+        ("eyelineUpId", 412, card.eyeline_up_id,
+            format!("materials[0]._Color=eyelineColor{} materials[1]._Color=skinMainColor{}",
+                fmt4(card.eyeline_color), fmt4(card.skin_color))),
+        ("eyelineDownId", 413, card.eyeline_down_id,
+            format!("material._Color=eyelineColor{}", fmt4(card.eyeline_color))),
+        ("nipId", 423, card.nip_id, "-".to_owned()),
+    ] {
         let row = card.resolves.iter().find(|r| r.category_no == cat);
         let taken_off = texture_id_taken_off(vanilla, mods, card, guid_index, cat, id, None);
         crate::profile::line(format!("ok-extract: registered id property={property} cat={cat} card_id={id} \
-            guid={} local={} rows={} installed={} original={} ours={id}",
+            guid={} local={} rows={} installed={} original={} ours={id} colors={colors}",
             row.map_or("-", |r| if r.mod_id.trim().is_empty() { "(empty)" } else { r.mod_id.as_str() }),
             row.map_or(-1, |r| r.local_slot),
             card.resolves.iter().filter(|r| r.category_no == cat).count(),

@@ -401,10 +401,17 @@ pub(crate) fn resolve_head_detail_texture(
     // this prints what the original takes off and leaves the drawing alone until B 線 shoots it.
     if crate::face_texture::texture_id_taken_off(vanilla, mod_catalog, card, guid_index, cat, id, property) {
         // The shader name is part of the question, not decoration: what a null `_MainTex` draws is whatever that
-        // shader **declares** as the property's default (Unity substitutes it), and the declarations differ --
-        // `--oklib shader-prop _MainTex <bundle>` reads them (`deftex=white` on the alpha and skin families,
-        // `black` on nose / brow / eye-white). So the family decides whether the original shows a solid block of
-        // eyeline colour or nothing at all, and those two need opposite fixes.
+        // shader **declares** as the property's default (Unity substitutes it). `--oklib shader-prop _MainTex chara`
+        // reads them; over all 608 `chara` bundles `Shader Forge/toon_eyew_lod0` declares `deftex=white` in
+        // `bo_head_00`, `bo_head_50` and `chara/54/chara_data_00`, and nothing in that range declares it `black`.
+        //
+        // Both built-in substitutes are OPAQUE, so neither branch means "nothing is drawn" -- an earlier comment
+        // here said `black` would make the eyeline disappear, and the program this family compiles to already
+        // refuted that: `ForgeEyeWhiteLodProgram.inl:11-13` clips on `_MainTex.a < 0.5` (the 0.5 is `_Cutoff`'s
+        // declared default baked into the blob) and `:32` writes `o0.w = _MainTex.a`. White gives `a=1`, so nothing
+        // is clipped and `:29/:31` leave `rgb = 1 * _Color`. The original therefore draws the whole eyeline patch
+        // solid in the slot's `_Color`, and B 線's shoot of the original matches that: a solid opaque ring around
+        // each eye. What the colour is comes from the card, so `registered id ... colors=` prints it.
         eprintln!("ok-extract: head detail {ln} cat={cat} id={id} shader={}: the mod is not installed, so the \
             original has 99999999 here and its texture is null; we keep the prefab's own (not yet changed)",
             mesh.mat.as_ref().map_or("-", |m| m.shader.as_str()));
