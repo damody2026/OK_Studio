@@ -2822,3 +2822,18 @@
 - **守門**：`Tools/tests/test_street_nudge_identity.lua`（`SilenceAnswer` 不得是文字比較、不得再有 `SilenceNudgeText`、種類要隨請求與延後的筆記走）。新程式 PASS；拿 HEAD 的兩個檔案跑 FAIL 5 項。
 - **遊戲內**（stage conq1204fix31c、沙盒 conq31c_1204z，Play-20261204T130616）：克拉拉、貞德·Alter 各開一次交談後不說話。兩次開場招呼都沒有 nudge judge；三次「player silent, she speaks up」各跟一次 judge：克拉拉 `leaves_now=0`（問他為何沉默）、`leaves_now=1`（九點有課）→「conversation ends after her last line (nudge judged)」；貞德·Alter `leaves_now=1`（要進教室）→ 同樣道別。行為與改前一致。
 - **沒量的**：延後送出的提醒這條路，在實際流程中提醒只在她說完、不在等待時才觸發，這次沒走到；只由守門檢查程式結構。
+
+## 2026-12-04：攻略 R2 #12 三續——墨鏡最終位置的全部寫入者與喝飲料前／中／後讀數（症狀回到「沒有歸因」，未結案）
+
+- **症狀狀態**：「clip 蓋掉 N_move」已排除（上一節），墨鏡跑位**目前沒有歸因**。
+- **這個配件是哪個部件**：胡桃 outfit 3 的 3 個配件都是 type 121、掛 `a_n_headside`：520358、520359 偏移 (0,-5.46,-0.2)，520360 偏移 (0,15.74,10.6)、旋轉 357°。session 裡 520360 是 part 22／23（`Hair`，637 頂點，`skel_kind=0`，`rigid_follow_bone=a_n_headside`）；在 `cf_s_head` 座標下的形心 (-0.008,0.208,0.102)，與卡片偏移 ×0.95 對得上。part 18～21 是另外兩個配件與頭飾，各自有 DynamicBone 私有骨架（`skel_kind=4`）。
+- **每一幀決定它畫在哪的全部寫入者**（UE 的 KKRuntimePose，街區女角走這裡）：畫出的頂點 = 追隨骨骼當幀的世界矩陣 × inv(RigidBindWorld) × 烘好的頂點 × 角色元件的變換。
+  1. **烘好的頂點**：載入時寫一次，`Tools/ok-extract/src/rig.rs` 447–466（`snap_accessory`，用 `placement.rs` 497 `acc_place_moves` 的 N_move 偏移）。之後 `session.rs` 3551 的 `skin_all` 對 `skel_kind 0` 只把 rest 複製回 positions、不蒙皮；動態配件更新只處理 `runtime_accessory` 部件，碰不到它。
+  2. **inv(RigidBindWorld)**：`Plugins/KKRuntimePose/.../KKRuntimeRigMetadata.cpp` 20，在算第一幀之前讀追隨骨骼的世界矩陣（16–17 行註明）。同檔 40–44 行先問 palette、有 palette 就不走 rigid；`ffi.rs` 1110–1111 對 `skel_kind 0` 回 -1，所以走 rigid。
+  3. **追隨骨骼當幀的世界矩陣**，三個互斥的消費點，各取一份：`KKRuntimePoseBank.cpp` 87（烘好的姿勢幀，讀 session 的 `BoneWorldMatrix`）、`KKRuntimeMesh.cpp` 75（CPU runtime mesh，同上）、`KKRuntimeGpuRig.cpp` 112（GPU rig 的 `a_n_headside` 節點，由 GPU clip 通道算）／113（rig 沒有這個節點時，用準備當下的 session 姿勢算出常數，騎在 `cf_s_head` 上）。session 側的 `BoneWorldMatrix` 是 `ffi.rs` 1144 的 `bone_world(body_skel, head_skel)`；`a_n_headside` 本身沒有任何 clip 綁它（0/960），也沒有動態骨，它的世界矩陣只由父鏈決定。
+  4. **角色元件的變換**：整個角色共用，不改變配件與頭的相對位置。
+- **為什麼是窮舉**：`RigidFollow` 在 KKRuntimePose 裡只出現在上面這些點（PoseBank 51／73／86–88、Mesh 74–75／113／120／130／248、GpuRig 108–113、RigMetadata 20）。輸入只有四類：頂點緩衝、bind 矩陣、追隨骨骼世界矩陣、元件變換。N_move 在載入時已烘進頂點，執行期沒有 N_move 節點；這個部件也沒有動態骨。
+- **讀數**（臨時測試，已撤回，沒提交）：用 `session_open` 開胡桃 outfit 3，依 1～3 的公式（bind 取開卡當下）算 520360 在 `cf_s_head` 座標下的形心。開卡、喝前（conversation_neutral 1 s）、喝中（drink_standing t=0／1／2／3／4.5）、喝後（conversation_neutral 1 s）共 8 次，**8/8 都是 (-0.008,0.208,0.102)**：session 側的寫入者讓墨鏡一直留在帽子上。另外確認經過 snapshot 往返（`to_animation_bytes`→`from_animation_bytes`，街區開的就是 snapshot）之後 `rigid_follow` 仍是 `a_n_headside`、頂點相同、palette 仍回 -1。
+  - 對照：`skin_all` 後的 CPU positions 會跟著動作在頭座標裡漂（喝中 t=3 時 y 0.166、z 0.15，往下往前，正是「跑到眼睛上」的方向）。這是因為 1 說的 rest 不蒙皮：那份頂點留在身體空間，要靠消費點套追隨矩陣。**哪個消費點如果直接拿 CPU positions 畫、沒套 rigid 項，就會正好是這個症狀**。但上面三個消費點都套了，我掃到的範圍裡沒有直接用它的。
+- **沒讀到的寫入者**：3 的 GPU 那一支（shader 裡由 GPU clip 通道算出的 `a_n_headside` 節點，以及 113 行的常數），還有街區喝飲料時實際走的是三個消費點中的哪一個。這兩樣都要開遊戲讀。
+- **下一步**：3 有不只一個寫入者。在三個消費點加寫入者標籤（C++ 沒有 `#[track_caller]`，改用 `__FILE__`／`__LINE__` 經巨集一路傳下去，每部件每個消費點印一次），並做反面測試：讓兩個不同的點各寫一次，確認印出的 file:line 是兩個不同的地方。接著在遊戲內讓胡桃穿 outfit 3 喝飲料，讀出走的是哪一點、那一點給的 `a_n_headside` 世界矩陣。這要占 slot。
