@@ -12670,3 +12670,62 @@ A 線寫過「c12 的上衣是 mod [Frostation] Skin Tight Suit Pack slot 2」�
 ⇒ **死亡與成立是兩件**：不要寫成「協調者猜對了」，那個推論的依據從頭到尾是錯的
 而「我們全樹 0 筆 KeyType::Sex」那一列**留著**，是一條真的潛伏
 ```
+
+## 一之一百七十三　B 線把併成一問的兩件拆開並給出相反的答案；而「無條件寫入」還不是結論
+
+B 線，F 樹。正控那趟還在跑（87 張已落檔 `F:\OpenKoikatsu\Saved\Tests\KeyShadowOn1204\`，
+run 記錄 `…\KeyShadowOn1204.run.txt`，**結束碼未到**）。
+
+### 一、協調者把兩件併成一問，而答案是相反的兩個
+
+```
+我問：`_ambientshadowG` alpha=1 是不是同一個 EnableShadows 管的
+     （⇒ 若是就把 (iv-b2) 併進無陰影畫風那條排除項）
+B 線拆成兩件：
+  (a) alpha=1 **是**同一個開關管的
+      KKRuntimeSharedMaterial.cpp:374
+        if (!Scene.EnableShadows && Recipe != KoikanoSkin) V.A = 1
+      而 Scene.EnableShadows = bCharacterDisplayShadows
+        （KKPreviewRuntimeMaterials.inl:189）
+  (b) (iv-b2) 講的 KKUTS 環境光是 `unity_SHAr/g/b`，**那條路獨立**
+      KKRuntimeDisplayProfile.cpp:15-29 的 OKApplyCharacterMakerLighting
+        **無條件**寫入捏人 trilight 的 SH 係數，不看 EnableShadows
+⇒ (iv-b2) **不併進排除項**
+```
+**一個開關管到的每一條路要各讀一次** —— 兩條路同名（都叫「環境光」）時最容易被併成一句。
+
+### 二、而那個「無條件」本身還不是結論（協調者接的）
+
+B 線寫成「(iv-b2) 仍是『是成分、等價性未量』」—— 這一句**還少一層**：
+
+```
+先前已量到：16 個 `Forge*Bindings` **沒有** `unity_SH*`
+            （活性證明：同一份抽取在 KKUTS 上記到了 `unity_SHAr..SHC`，
+              KKUTSBindings.inl:131-137）
+而 12-02「ME shader 載不進就不換」那一刀讓這 12 張卡改走 Forge* 家族
+  （binding audit：舊卡 KKUTS ×65／KKUTSAlpha ×25／KKUTSHair ×15 ＝ 105 行，
+   新版這三個配方 **0 行**）
+⇒ `OKApplyCharacterMakerLighting` 寫進去的 SH 係數**可能沒有人讀**
+⇒ 那條路對這些卡是 **no-op，而理由不是「開關關著」，是「沒有消費者」**
+```
+**兩種理由在讀數上都長成「畫面沒差」，而修法完全不同**
+（一個是去開那個開關，一個是這條路按構造到不了）。
+
+#### 所以 (iv-b2) 的狀態要靠一個分母決定，而那個分母是免費的
+```
+派：用手上的 binding audit 回答「這 12 張卡的**每一個部件**，有幾個走吃 `unity_SH*` 的那一支」
+  全部 0 ⇒ (iv-b2) **按構造不是成分**（依據：Forge* 的 16 份 .inl 沒有 unity_SH*；分母 N 個部件）
+  有 M 個 ⇒ 對**那 M 個部件**它是成分，而「原作 Studio Skybox 1.5 對我們捏人 trilight」
+           那一句只在那 M 個上成立
+在那之前不要寫成「是成分」，也不要寫成「不是成分」
+```
+而 B 線自己那一句分寸是對的：**「原作 Studio 是 Skybox 1.5、我們是捏人 trilight」是讀碼
+得到的，不是量到的** —— 它明寫了。
+
+### 三、儀器留下、開關不留（正面）
+
+```
+樹上的陰影程式（cvar 與 key light 那段）提交前拿掉，**只留**
+給 `kk_reader_shots` 加的 `--launch-extra` 儀器選項
+```
+⇒ 和「一個因此作廢的實驗，它的產出可以改用途」同一條：**作廢的是那一刀，留下的是那把尺。**
