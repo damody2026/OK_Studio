@@ -650,14 +650,18 @@ pub(crate) fn extract_session_from_info(
         // (`body normal convert` was 232 ms at 8 threads against 9 ms at 1: the conversion is simply longer than the
         // masks stage it was hiding behind, and the masks stage shrinks with more threads while it does not).
         // `OK_LATE_BODY_NORMAL=1` starts it at the old place instead, so one binary can run both arms.
-        // OK_BODY_ME_NORMAL_NOFLIP=1 (switch arm, 2026-12-04, F group): the card's MaterialEditor normal map keeps its
+        // OK_ME_BODY_NORMAL_NOFLIP=1 (switch arm, 2026-12-04, F group; the same name and behaviour as the E tree's arm, so
+        // a merge keeps one switch): the card's MaterialEditor normal map keeps its
         // rows, as every other MaterialEditor override does (`flip_rows = !overridden`: head_body.rs, push.rs,
         // accessories.rs). By default it is flipped like the body's own bundle map, and then its rows run opposite to
         // the ME _MainTex's: the body samples it upside down (c01: the two vertical lines are the map's alpha-0 gaps
         // between islands, ERROR_LOG 2026-12-04 diagnostic arm).
-        let body_me_normal_noflip = std::env::var("OK_BODY_ME_NORMAL_NOFLIP").is_ok_and(|v| v == "1");
+        let body_me_normal_noflip = std::env::var("OK_ME_BODY_NORMAL_NOFLIP").is_ok_and(|v| v == "1");
         let convert_body_normal = move |png: Vec<u8>, from_me: bool| {
-            if from_me && body_me_normal_noflip { crate::clothes_texture::convert_runtime_normal_map_rows(png, false, false) }
+            if from_me && body_me_normal_noflip {
+                eprintln!("ok-extract: body normal me_override+noflip: rows(false,false) bytes={}", png.len());
+                crate::clothes_texture::convert_runtime_normal_map_rows(png, false, false)
+            }
             else { convert_runtime_normal_map(png) }
         };
         let start_normal_job = |mesh: &ExtractedMesh| {

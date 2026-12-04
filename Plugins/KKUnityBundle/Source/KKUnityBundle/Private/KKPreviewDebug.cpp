@@ -13,6 +13,9 @@
 #include "UObject/UObjectIterator.h"
 #include "Misc/OutputDevice.h"
 #include "Misc/FileHelper.h"
+#include "DeviceProfiles/DeviceProfile.h"
+#include "DeviceProfiles/DeviceProfileManager.h"
+#include "Engine/TextureLODSettings.h"
 
 namespace
 {
@@ -350,8 +353,23 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKDumpPartMaterialComman
 								}
 								else Pixels = FString::Printf(TEXT("mips=%d cpu=gone"), Data->Mips.Num());
 						}
-						Ar.Logf(TEXT("  t %s = %s uid=%u source=%s class=%s size=%dx%d srgb=%d compression=%d %s"), *Info.Name.ToString(), *Value->GetName(), Value->GetUniqueID(),
-							*Source, *Value->GetClass()->GetName(), W, H, int32(Value->SRGB), int32(Value->CompressionSettings.GetValue()), *Pixels);
+						// The sampler this texture brings (2026-12-04): a program slot without its own sampler borrows
+						// another slot's (KKUTSBindings sampler -1), so the borrowed slot's texture decides filter/address.
+						// Filter / Address* / LODGroup / LODBias are the UTexture's own properties (UE enums
+						// TextureFilter, TextureAddress: TA_Wrap=0 TA_Clamp=1 TA_Mirror=2); sampler_filter is what the
+						// active device profile's texture-group settings resolve it to (ESamplerFilter: 0 point,
+						// 1 bilinear, 2 trilinear, 3 aniso-point, 4 aniso-linear).
+						FString SamplerInfo;
+						{
+							int32 Resolved = -1;
+							if (UDeviceProfile* Profile = UDeviceProfileManager::Get().GetActiveProfile())
+								if (const UTextureLODSettings* Lod = Profile->GetTextureLODSettings()) Resolved = int32(Lod->GetSamplerFilter(Value));
+							SamplerInfo = FString::Printf(TEXT(" filter=%s address=%s,%s lodgroup=%s lodbias=%d sampler_filter=%d"),
+								*UEnum::GetValueAsString(Value->Filter.GetValue()), *UEnum::GetValueAsString(Value->GetTextureAddressX()),
+								*UEnum::GetValueAsString(Value->GetTextureAddressY()), *UEnum::GetValueAsString(Value->LODGroup.GetValue()), Value->LODBias, Resolved);
+						}
+						Ar.Logf(TEXT("  t %s = %s uid=%u source=%s class=%s size=%dx%d srgb=%d compression=%d %s%s"), *Info.Name.ToString(), *Value->GetName(), Value->GetUniqueID(),
+							*Source, *Value->GetClass()->GetName(), W, H, int32(Value->SRGB), int32(Value->CompressionSettings.GetValue()), *Pixels, *SamplerInfo);
 					}
 					Infos.Reset(); Ids.Reset();
 					Material->GetAllScalarParameterInfo(Infos, Ids);
