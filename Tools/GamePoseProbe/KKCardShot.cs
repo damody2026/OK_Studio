@@ -115,6 +115,31 @@ public sealed class KKCardShot : BaseUnityPlugin {
         }
     }
 
+    // ChaControl.sibBody (ShapeBodyInfoFemale, for males too, ChaControl.cs:3351): InitEnd, its type, and for each
+    // entry of dictCategory[category] the entry's name, the bone it drives (dictSrc[id].trfBone) and the scale
+    // ChangeValue last wrote there (dictSrc[id].vctScl), next to that bone's live localScale. A failed read prints FAILED.
+    private static string SibCategory(ChaControl cha, int category) {
+        try {
+            object sib = Member(typeof(ChaControl), cha, "sibBody");
+            if (sib == null) return "sibBody=null";
+            Type st = sib.GetType();
+            var parts = new List<string> { "type=" + st.Name, "InitEnd=" + Member(st, sib, "InitEnd") };
+            var cats = (System.Collections.IDictionary)Member(st, sib, "dictCategory");
+            var src = (System.Collections.IDictionary)Member(st, sib, "dictSrc");
+            if (!cats.Contains(category)) { parts.Add("no category " + category); return string.Join(" ", parts.ToArray()); }
+            foreach (object info in (System.Collections.IEnumerable)cats[category]) {
+                int id = (int)Member(info.GetType(), info, "id");
+                string name = (string)Member(info.GetType(), info, "name");
+                object bone = src.Contains(id) ? src[id] : null;
+                if (bone == null) { parts.Add(name + ":no-src"); continue; }
+                var trf = (Transform)Member(bone.GetType(), bone, "trfBone");
+                parts.Add(name + ":" + (trf == null ? "null" : trf.name) + " vctScl=" + V((Vector3)Member(bone.GetType(), bone, "vctScl")) +
+                    " live=" + (trf == null ? "-" : V(trf.localScale)));
+            }
+            return string.Join(" ", parts.ToArray());
+        } catch (Exception ex) { return "FAILED " + (ex.InnerException ?? ex).Message; }
+    }
+
     // Reflection read of a member (property or field, any visibility, instance or static).
     private static object Member(Type t, object o, string name) {
         const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
@@ -219,6 +244,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     lines.Add("saved_coordinate\t" + savedCoordinate);
                     lines.Add("sex\t" + cha.sex + "\texType\t" + cha.exType + "\tcard_shapeBody0\t" + R(cha.fileBody.shapeValueBody[0]));
                     lines.Add("before\tcf_n_height\t" + height() + "\tshapeBody0_now\t" + R(cha.fileBody.shapeValueBody[0]));
+                    lines.Add("sib_before\t" + SibCategory(cha, 0));
                 } catch (Exception ex) { lines.Add("before_error\t" + ex.Message); }
                 bool swapped = false;
                 try { swapped = cha.ChangeCoordinateTypeAndReload((ChaFileDefine.CoordinateType)1); } catch (Exception ex) { lines.Add("swap_error\t" + ex.Message); }
@@ -228,6 +254,15 @@ public sealed class KKCardShot : BaseUnityPlugin {
                 while (!cha.loadEnd && Time.realtimeSinceStartup < swapDeadline) yield return null;
                 lines.Add("loadEnd\t" + cha.loadEnd + "\tcoordinate_now\t" + cha.fileStatus.coordinateType);
                 try { lines.Add("after\tcf_n_height\t" + height() + "\tshapeBody0_now\t" + R(cha.fileBody.shapeValueBody[0])); } catch (Exception ex) { lines.Add("after_error\t" + ex.Message); }
+                // UpdateShapeBodyValueFromCustomInfo (ChaControl.cs:5213) writes sibBody, never the card: what sibBody
+                // holds for category 0 (dictSrc BoneInfo.vctScl, ShapeInfoBase.cs:191-263) separates "returned early at
+                // :5215 / never ran" (still the card's value) from "set, not yet applied" (0.6's scale while the bone is
+                // not), and the bone is read again a few frames later in case UpdateShapeBody (:556-559) runs late.
+                lines.Add("sib_after\t" + SibCategory(cha, 0));
+                for (int fr = 1; fr <= 60; fr++) {
+                    yield return null;
+                    if (fr == 1 || fr == 10 || fr == 60) lines.Add("after_frame" + fr + "\tcf_n_height\t" + height() + "\t" + SibCategory(cha, 0));
+                }
                 File.WriteAllText(output + ".coordswap.tsv", string.Join("\n", lines.ToArray()) + "\n");
             }
             cha.ChangeEyesBlinkFlag(false); cha.ChangeEyesOpenMax(1f);

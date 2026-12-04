@@ -14441,3 +14441,31 @@ verify81 的五步全绿（cargo check ×2、cargo test --release --lib、两个
 - 它会改产品画面，按裁定要先有守门与证据包；而且「UE 那边未设时真的是 0」这一句要先读回。
 
 **BepInEx**：跑前逐档备份（588 个，0 differ）；跑后 2 个 cfg 被改写，已从备份还原，整个 config 588/588 与跑前逐字相同。
+
+## 2026-12-04　c12 换服装后身高不变的成因：安装的 `KK_ExpandMaleMaker` 拿掉了男性身高锁（F 组 f-yvonne，KK CharaStudio，`Saved/Tests/KKCoordSwap1204b`，事前登记见 `Saved/Tests/KKMakerSH1204.prereg.txt` 追加登记 3）
+
+**问题**（A 线读 KK decomp 补的）：
+- `ChangeCoordinateTypeAndReload` 经 `Reload(noChangeBody: true)` 进 `ReloadAsync`，`:6741` 的 `UpdateShapeBodyValueFromCustomInfo()` 是无条件跑的。
+- 原版里 `:5235-5237` 对男性写 `sibBody.ChangeValue(0, exType != 0 ? 1 : 0.6)`，写的是 sibBody、不写卡片栏位。所以前一趟「`shapeBody0` 不变」是必然的，不是证据。
+- 该动的是 `cf_n_height`（预期 1.024 → 0.936），而它没动。
+
+**怎么读的**：
+- 探针 `SibCategory`：用反射读 `ChaControl.sibBody`，印出 `InitEnd` 和 `dictCategory[0]` 每一项的名字与 `dictSrc[id].vctScl`（`ChangeValue` 最后写进去的值）。
+- 在 swap 前、swap 后，以及 swap 后第 1／10／60 帧各读一次，同时读活骨头。
+
+**读数**：
+- 正控 c01（女，shapeBody0 0.3）：sib 的 `cf_a_height` vctScl 0.888 = 0.84+0.16×0.3 = 活骨头 `cf_n_height` 0.888，前后与各帧都不变。
+  - 读法成立。（`dictSrc` 的 `trfBone` 是 null：src 只存值，`ForceUpdate` 才写到 dst 骨头。）
+- c12（男，exType 0，shapeBody0 1.15）：sib `cf_a_height` vctScl 是 **1.024**（卡片的值，不是 0.6 的 0.936），`InitEnd=True`，活骨头 1.024。
+  - swap 前、swap 后、第 1／10／60 帧全部相同。
+  - ⇒ 不是「设了没套上」（sib 里本来就不是 0.936），也不是 `:5215` 早退（`InitEnd=True`）。
+- 成因：这个安装的 `BepInEx/plugins/KK_ExpandMaleMaker.dll`，这一趟 log 有 `Loading [Expand Male Maker 1.3.0.0]`。
+  - 它的 transpiler `ChaControl_SetShapeBodyValue_RemoveHeightLock`（decomp `plugins/KK_ExpandMaleMaker/ExpandMaleMaker/Hooks.cs:93-96`）同时 patch `SetShapeBodyValue` 与 `UpdateShapeBodyValueFromCustomInfo`：找到 `ChaInfo.sex` 之后第一个分支，把它改成无条件跳转（`Pop` ＋ `Br`）。
+  - ⇒ **男性身高锁被拿掉**，男卡照卡片的身高值。
+  - KKS 安装也有 `KKS_ExpandMaleMaker.dll`。
+
+**结论与范围**：
+- c12 身高在这个安装上「不被写死」是**一个 mod 的行为**，不是原版行为。我们读卡器不锁男性身高，所以和这两个安装都一致（c12 平常开卡的高度和参考逐值相同）。
+- **潜伏**（未量）：没装 ExpandMaleMaker 的原版 KK，exType 0 的男卡会锁在 0.6（`cf_n_height` 0.936），我们照卡片会比原版高。我们不读「装了哪些外挂」。
+
+**BepInEx**：跑前逐档备份 3315 个、0 differ；跑后改写的 3 个 cfg 已从备份还原，3315/3315 逐字相同。
