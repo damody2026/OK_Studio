@@ -760,15 +760,22 @@ void AOKStreetSocialScene::TickMeal(float Dt){
     if(S.Node!=INDEX_NONE)For.Add(FString::Printf(TEXT("scripted line %s"),S.Catalogue.Nodes.IsValidIndex(S.Node)?*S.Catalogue.Nodes[S.Node].Id:TEXT("?")));
     if(S.RelationshipPending)For.Add(TEXT("relationship step"));
     if(OKCrowdRuntimeSpeechActive(this,Her))For.Add(S.Node==INDEX_NONE&&!S.CollectedActive?TEXT("her voice (free talk)"):TEXT("her voice"));
-    if(SceneNow<S.HerLineReadUntil)For.Add(TEXT("reading time"));
-    UE_LOG(LogTemp,Display,TEXT("Street meal: the table is done at scene %.1f s; it waits for her line: %s (readable until %.1f s)"),SceneNow,*FString::Join(For,TEXT(", ")),S.HerLineReadUntil);}return;}
+    // The reading time belongs to the line that set it (FinishLine): while a line is still being said, HerLineReadUntil
+    // is the one before's, so it is printed only with the line it came from, never as this line's (it read 17468225.2,
+    // a line from three minutes earlier, while she was saying collected-p32-17287).
+    const bool Reading=SceneNow<S.HerLineReadUntil;
+    if(Reading)For.Add(TEXT("reading time"));
+    UE_LOG(LogTemp,Display,TEXT("Street meal: the table is done at scene %.1f s; it waits for her line: %s (%s)"),SceneNow,*FString::Join(For,TEXT(", ")),
+     Reading?*FString::Printf(TEXT("line %s readable until %.1f s"),*S.HerLineReadId,S.HerLineReadUntil):TEXT("her line is still on; its reading time starts when it is said"));}return;}
   const bool WasWaiting=S.MealEndWaitLogged;S.MealEndWaitLogged=false;
-  // Nobody at the table can eat any more (she alone, full with her soup half left): the eating is over for what they
-  // do next (TickThenAction), the dishes stay.
-  if(!Waiting&&AnyLeft)S.TableClearedAt=SceneTime();
+  // Nobody at the table can eat any more: the eating is over for what they do next (TickThenAction). The dishes stay
+  // when some are left; when all are eaten the table is cleared below at this same time, set here first so the line
+  // below prints this meal's time, not the one before's (it printed 17468233.2, the meal before).
+  if(!Waiting)S.TableClearedAt=SceneTime();
   // The wait above let go: said, so "it ended after her line" is seen, not worked out from nothing being logged (R2 #23).
-  if(WasWaiting)UE_LOG(LogTemp,Display,TEXT("Street meal: her line is done at scene %.1f s; the wait lets go (%s, TableClearedAt %.1f s)"),SceneNow,
-   Waiting?TEXT("she can eat again, the meal goes on"):AnyLeft?TEXT("the meal is over, the rest stays"):TEXT("everything is eaten"),S.TableClearedAt);
+  if(WasWaiting)UE_LOG(LogTemp,Display,TEXT("Street meal: her line is done at scene %.1f s; the wait lets go (%s; last line %s readable until %.1f s; %s)"),SceneNow,
+   Waiting?TEXT("she can eat again, the meal goes on"):AnyLeft?TEXT("the meal is over, the rest stays"):TEXT("everything is eaten"),*S.HerLineReadId,S.HerLineReadUntil,
+   Waiting?TEXT("the table stays"):*FString::Printf(TEXT("TableClearedAt %.1f s"),S.TableClearedAt));
   if(!Waiting&&AnyLeft&&Eaters.Num()>1){S.Message=OKT(TEXT("ui.economy.everyone_full"));RememberMeal(Eaters);S.Table.Reset();S.TableClearedAt=SceneTime();UE_LOG(LogTemp,Display,TEXT("Street meal: everyone is full, the rest is left"));RefreshUI();return;}}
  if(!AnyLeft){
   S.Message=OKT(TEXT("ui.economy.all_dishes_eaten"));RememberMeal(Eaters);S.Table.Reset();S.TableClearedAt=SceneTime();

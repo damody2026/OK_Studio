@@ -470,7 +470,7 @@ int64 BankruptCheckHour=-1,BankruptLogTick=-1;double BankruptShowAt=0;TArray<FSt
  FString FreeTalkCaptionPlayer,FreeTalkCaptionHer;
  FString OverheardCaption; // two girls' chat he overheard: who said it to whom, apart from the lines said to him (R2 #24)
  TSet<int32> TopicMoodShown; // the topic categories whose "she likes / does not care for it" line this talk has shown (R2 #27)
- double HerLineReadUntil=0;bool MealEndWaitLogged=false; // her last line said stays readable till then (scene s): the meal's end waits (R2 #23)
+ double HerLineReadUntil=0;FString HerLineReadId;bool MealEndWaitLogged=false; // her last line said stays readable till then (scene s): the meal's end waits (R2 #23)
  TArray<int64> FreeTalkReplay;int32 FreeTalkReplayTotal=0,FreeTalkReplaySpeaker=INDEX_NONE;double FreeTalkReplayNext=0;
  // The replayed line now playing, for the galgame scene (its box and portrait): bumped per line.
  // Who says it (0: him), whose conversation it belongs to, whether her voice plays it, and until when a line without a
@@ -1399,7 +1399,7 @@ void AOKStreetSocialScene::FinishLine(){
  {FreeTalkEnsureLog();const int32 Added=OKStreetHistoryCommitLine(S.FreeTalkLog,S.FreeTalkSerial,S.LineLog,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.Characters[0].Name,S.Manifest.Characters[S.Target].Name,FDateTime::Now().ToString(TEXT("%m-%d %H:%M")));
   if(Added){S.FreeTalkLogDirty=true;UE_LOG(LogTemp,Display,TEXT("Street history: +%d for node=%s (history %d)"),Added,*Line.Id,OKStreetHistoryCount(S.FreeTalkLog));}}
  // Her line stays readable a moment after it is said (the silent lines' reading time): what comes next waits (R2 #23).
- {const double Now=SceneTime();S.HerLineReadUntil=Now+FMath::Clamp(1.5+0.12*S.Message.Len(),2.0,8.0);
+ {const double Now=SceneTime();S.HerLineReadUntil=Now+FMath::Clamp(1.5+0.12*S.Message.Len(),2.0,8.0);S.HerLineReadId=Line.Id;
   UE_LOG(LogTemp,Display,TEXT("Street line said: node=%s at scene %.1f s, readable until %.1f s"),*Line.Id,Now,S.HerLineReadUntil);}
  FString FaceError;OKResetCrowdRuntimeFaceExpression(this,S.Target,FaceError);
  if(S.InvitationActive){CompleteInvitation();return;}
