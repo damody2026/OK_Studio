@@ -650,8 +650,41 @@ pub(crate) fn dump_runtime_texture_settings(parts: &[crate::session::SessionPart
         for (key, v) in &p.runtime_textures {
             // `clothes_states.rs`'s private STATE_NODE_KEY: clothing-state bookkeeping, not a sampler setting.
             if key.starts_with("#state:") { continue; }
-            crate::profile::line(format!("OKTEXSET-ALL {i} role={} {key} {}", p.role, shown(v)));
+            // The width was the missing column. A narrow LUT sampled with point filtering is one of the three
+            // ways a fixed-u hard edge can arise, and without a width "is `_RampG` a low-width LUT" stays a
+            // guess about a name. `?x?` when the bytes are not a PNG and `no-bytes` when this property's
+            // picture is not one we carry -- never a plausible-looking default, because a parse that fails
+            // must not produce a passing value.
+            let bytes = p.shader_textures.get(key)
+                .or(match key.as_str() {
+                    "_MainTex" => p.png.as_ref(),
+                    "_NormalMap" => p.normal_map.as_ref(),
+                    "_AlphaMask" => p.alpha_mask.as_ref(),
+                    "_DetailMask" => p.detail_mask.as_ref(),
+                    "_NormalMask" => p.normal_mask.as_ref(),
+                    "_LineMask" => p.line_mask.as_ref(),
+                    _ => None,
+                });
+            let size = bytes.map_or_else(|| "no-bytes".to_owned(), |b| {
+                if b.len() >= 24 && &b[1..4] == b"PNG" {
+                    let n = |o: usize| u32::from_be_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+                    format!("{}x{}", n(16), n(20))
+                } else { "?x?".to_owned() }
+            });
+            crate::profile::line(format!("OKTEXSET-ALL {i} role={} {key} {} size={size}", p.role, shown(v)));
         }
+        // The `_ST` values. The installed body programs apply these *inside* the program as
+        // `mad(v1.xy, cb0[N].xy, cb0[N].zw)` -- KoikanoSkinProgram.inl has 9 such, KKUTSProgram.inl 17 --
+        // while the primary UV reaches the shader unscaled (`KKNativeSkin.cpp:52` declares
+        // `v1=float4(UV.x,1-UV.y,0,0)`; only the clothes varyings branch multiplies it).
+        // So "UV times a cbuffer value plus an offset" is real, and these are that value. Printed next to
+        // `wrap=` because a tiling above 1 only repeats at all under a wrapping address mode.
+        let st = |v: &[f32; 4]| format!("{:.4},{:.4},{:.4},{:.4}", v[0], v[1], v[2], v[3]);
+        crate::profile::line(format!(
+            "OKTEXSET-ST {i} role={} name={} main={} normal={} normal_detail={} normal_mask={} \
+             detail_mask={} line_mask={} alpha_mask={}",
+            p.role, p.name, st(&p.main_tex_st), st(&p.normal_map_st), st(&p.normal_detail_st),
+            st(&p.normal_mask_st), st(&p.detail_mask_st), st(&p.line_mask_st), st(&p.alpha_mask_st)));
     }
 }
 
