@@ -1014,7 +1014,10 @@ pub(crate) fn extract_session(
     // reader's open share: the dump can then be read without starting Unreal at all. Its own `parts=` line
     // is what says whether it fired, so an open that bypasses this function reads as "no dump", not as "no
     // records".
-    if let Ok(session) = session.as_ref() { crate::clothes_texture::dump_runtime_texture_settings(&session.parts); }
+    if let Ok(session) = session.as_ref() {
+        crate::clothes_texture::dump_runtime_texture_settings(&session.parts);
+        crate::skel_export::dump_uv_seams(&session.parts);
+    }
     session
 }
 

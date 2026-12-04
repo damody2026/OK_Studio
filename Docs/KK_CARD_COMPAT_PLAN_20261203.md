@@ -6939,3 +6939,101 @@ v3 (-0.579601288,  0.811175585,  0.077824116) w=-1     v7 (-0.992770672, -0.0229
 「我們知道它 `never_stream`」和「這一趟它真的沒變」是兩件事，而重印的成本接近零；
 ② `plain` 與尺圖同角度兩兩對照要報對位憑據（固定地標的 x 偏差），側轉後輪廓變了，比正面那輪更需要；
 ③ 尺寸兩端那一問排在它之後。
+
+## 一之一百〇一　兩筆立案：一個給了錯理由的正確程式、一個會說謊的守門（機制已定位）
+
+A 線（**E 樹**）。本來要報五筆，**其中三筆協調者已經先落檔了，不重複**：
+重取樣點的可達性（含 `okCh`、`fn tangents`、`FilterType::Up` 的近似命中）在**一之九十七**、
+交付 2048² 與 memosnap 的三腿殘餘風險在**一之一百**。下面兩筆是還沒落檔的。
+兩筆的共同點是：**照著看會得到錯的結論，而程式一直是對的，所以永遠不會有測試響。**
+
+### 一、`KKPreviewActor.cpp:431` 的注解給了一個錯的理由（順序表第 3 項，現在落檔）
+
+```cpp
+// The Unity->UE basis change is a reflection, so direction vectors use the same
+// swizzle as positions (the reflection is orthogonal: M^-T == M).
+static FVector OkToUeDir(float X, float Y, float Z) { return FVector(-X, Z, Y).GetSafeNormal(); }
+```
+
+**「是一次反射」是錯的。** `(X,Y,Z) → (−X, Z, Y)` 的行列式是 **+1**：X 取負是一次反射、
+Y↔Z 交換是另一次，**兩次反射合成一個旋轉** ⇒ **保持定向**。
+而括號裡的 `M^-T == M` 對**任何**正交矩陣都成立（正交 ⇒ `M^-1 = M^T` ⇒ `M^-T = M`）⇒
+**它根本不支持「是一次反射」那個前提**，只是看起來像在證明它。
+
+**為什麼要立案**：手性是靠 `T[3] < 0.f` 原樣傳過去的
+（`KKPreviewActor.cpp:7243/8784/9137/9392` 的 `FProcMeshTangent(OkToUeDir(...), T[3] < 0.f)`）。
+**原樣傳是對的，而它對的理由正是 det=+1。** 下一個人若照注解相信那是 det=−1，
+就會推出「手性在轉換時翻了、所以 `w` 要跟著翻」——
+**而他改下去之後程式才開始錯，而且不會有測試響，因為沒有任何測試斷言過手性。**
+注解要改成：**det=+1（兩次反射合成旋轉）⇒ 保持定向 ⇒ TBN 手性不變 ⇒ `w` 原樣傳。**
+
+（這一筆也是給 B 線那組參考值的第三句注記的來源：**符號相反是轉換本來就會做的事**，不是分歧。）
+
+### 二、`bundle_path_cache_validates_file_and_parser_lifetime` 的紅：機制找到了，是**行程級全域世代**
+
+一之八十幾那條只寫了「全量紅、單獨跑綠、非決定性、歸屬未建立」。**機制現在讀出來了**，
+而它不需要任何 OS 時間抖動來解釋。
+
+**哪一句斷言倒**（讀數，`verify66.log`，E 樹，完整本機樹、180 秒全量）：
+
+```
+panicked at src\unity\tests.rs:56:5:
+assertion failed: Arc::ptr_eq(&changed, &parse_bundle_path_cached(&path).unwrap())
+test result: FAILED. 631 passed; 1 failed; 565 ignored; finished in 179.54s
+```
+
+`:56` 斷言的是一次**命中**（同一個 `Arc`），所以倒下來的方向是「**該命中卻重解了**」。
+
+**機制（四步都在程式裡）**：
+
+```
+unity.rs:3104  parse_bundle_path_cached 一進來先 sync_bundle_cache()
+unity.rs:2916  static BUNDLE_CACHE_GENERATION  —— 行程級 AtomicU64，不是 thread_local
+unity.rs:2926-2936  sync_bundle_cache：本執行緒的 BUNDLE_CACHE_SEEN != 全域世代
+                    ⇒ 清掉本執行緒的 BUNDLE_CACHE / BUNDLE_PATH_INDEX / BUNDLE_ZIP_INDEX
+unity.rs:3020-3022  clear_bundle_cache() 做的正是 fetch_add(1)
+```
+
+而**呼叫它的測試很多**：`tests.rs:934/1074/5634`、`unity/tests.rs:38/75/792`，
+再加上任何走 OK 卡轉換／Studio／portable 的測試（`oklib.rs:1020`、
+`oklib_convert.rs:377/426/455/486`、`portable.rs:738/1058/1096`、
+`studio_items.rs:280/650/706/784`、`session.rs:6366`、`references.rs:236`…）。
+
+⇒ **別的測試在這個測試的 `:54` 與 `:56` 之間 bump 一次世代，`:56` 就必定重解、`Arc::ptr_eq` 必定 false。**
+單獨跑沒有人 bump ⇒ 綠。**「全量紅、單獨跑綠」由此完全解釋。**
+
+**另一個聽得通的候選要寫明為什麼不是它**：「NTFS 剛寫完 mtime 還在沉澱、兩次讀到不同 mtime」——
+鍵確實是 `(len, modified)`、命中確實要求 `*time == modified`（`:3111`）⇒ **那個候選的前提成立**；
+但它**解釋不了為什麼只在全量紅**，而世代那條直接解釋了。
+**兩個描述不合成一句話**；真要分開它們，判別式是在失敗時印出世代值與 mtime 兩者。
+
+**產品程式沒有錯**：清掉別的執行緒的快取是刻意的，`unity.rs:2912-2915` 的注解寫明了原因
+（OK 卡的 pack 只記錄真的跑過的查詢，所以 `clear_bundle_cache` 必須到得了每個執行緒）。
+**錯的是這個測試假設了行程內沒有別人動那個全域世代。**
+
+**提案的修法（不在這一刀裡落）**：`unity.rs` 是 C／E／F 共用，而我這一輪的範圍是 KK 卡資料。
+在那對查詢前後各讀一次 `BUNDLE_CACHE_GENERATION`，**世代動過就重做那一對**（有界重試）。
+牙齒沒拔（真正的快取缺陷照樣抓得到），假失敗消失。
+**落之前要有反面測試**：故意讓 `parse_bundle_path_cached` 不寫 `BUNDLE_PATH_INDEX`，
+確認這個測試照樣 FAIL —— 否則不知道重試有沒有把它一起關掉。
+
+**歸屬（照規矩寫，不寫成「不是這一刀造成的」）**：
+
+```
+同一棵樹、同一個 632 筆測試集，兩次全量：
+  verify66  FAILED  631 passed / 1 failed   179.54s   （該測試 FAILED）
+  verify67  ok      632 passed / 0 failed   200.81s   （該測試 ok）
+⇒ 在這棵樹上是間歇的。
+可達性：我這一輪五個檔的 hunk 沒有任何一筆呼叫 clear_bundle_cache / release_thread_bundle_cache
+        （上面那份掃描裡 clothes_texture.rs / lib.rs / skel_export.rs / mesh_decode.rs 一次都沒出現，
+          unity.rs 只出現在定義處 :2940/:3020/:3022/:3030）⇒ 我的改動不是 bumper。
+而這是可達性論證，不是速率量測：我多加了兩個 gate（630→632 筆），
+「這一刀有沒有提高那個競態的發生率」沒有量過。
+⇒ 非決定性；機制已定位；歸屬（速率）未建立。
+```
+
+**而兩次全量各一綠一紅，誰都不證明速率** —— 要證明得在乾淨 HEAD 與這棵樹上各跑多次，
+而 `git stash` 在共用工作樹上禁用、`git worktree add --detach` 對這個 180 秒的資料依賴套件無效
+（乾淨 worktree 沒有不進版控的原作資料，2.12 秒就跑完）⇒ 可行的做法是
+**只還原自己那幾個檔、在原地跑、跑完還原回來**，而那要花十幾分鐘的全量 × N。
+**兩種結果都不改變「這個守門要修掉」這個決定 ⇒ 現在不花那個成本。**

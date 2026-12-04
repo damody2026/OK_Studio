@@ -181,6 +181,90 @@ fn lbs_dirs(
     }).collect()
 }
 
+/// `OK_UVSEAM=1`: every u where a part's UV is discontinuous, i.e. where the source split one position into
+/// several vertices carrying different u. Written for the two straight vertical edges B line measured on the five
+/// mottled cards (texture-space, mirror-symmetric, scaling with the body), to replace an estimated band number
+/// with a list: asking "is there a seam at column 384/448" and getting no can't be told from asking the wrong
+/// columns, whereas a full list either contains a pair at those u or does not.
+///
+/// It also prints what the authored tangents do across each seam, because a seam alone cannot explain a
+/// difference from the original: the original has the same mesh, the same UVs and the same authored tangents, so
+/// a seam only becomes a candidate together with something **we** do there. Measured separately (2026-12-04) and
+/// found to be nothing, within the range scanned (`rig.rs` and `placement.rs` contain no `tangent` at all;
+/// `skel_export`'s `lbs_dirs` averages over a vertex's own bone weights, not across vertices) — so if the
+/// authored tangents differ sharply across these seams, the edge should be visible in the original too, and if
+/// they do not, the edge cannot come from authored tangents. Either answer closes this layer.
+///
+/// Totals are printed first so a part with no seams is distinguishable from an instrument that never ran, and a
+/// part whose data is missing says `SKIP` with the lengths rather than silently contributing zero seams.
+pub(crate) fn dump_uv_seams(parts: &[SessionPart]) {
+    if crate::profile::var("OK_UVSEAM").is_err() { return; }
+    crate::profile::line(format!("OKUVSEAM parts={}", parts.len()));
+    for (index, part) in parts.iter().enumerate() {
+        let n = part.rest_positions.len();
+        if n == 0 || part.uvs.len() != n {
+            crate::profile::line(format!("OKUVSEAM {index} role={} name={} SKIP pos={n} uvs={}",
+                part.role, part.name, part.uvs.len()));
+            continue;
+        }
+        // The two sides of a seam are duplicates of one source vertex, so their positions are bit-identical;
+        // quantising to 1e-5 m only guards against a later transform having perturbed them.
+        let key = |p: [f32; 3]| [(p[0] * 1e5) as i64, (p[1] * 1e5) as i64, (p[2] * 1e5) as i64];
+        let mut groups: std::collections::HashMap<[i64; 3], Vec<usize>> = std::collections::HashMap::new();
+        for i in 0..n { groups.entry(key(part.rest_positions[i])).or_default().push(i); }
+        let has_tangents = part.rest_tangents.len() == n;
+        // One entry per seam: the u on each side, how many vertices, and what the authored tangents do there.
+        let mut seams: Vec<(f32, f32, usize, f32, bool)> = Vec::new();
+        for members in groups.values().filter(|m| m.len() > 1) {
+            let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+            for &i in members.iter() { lo = lo.min(part.uvs[i][0]); hi = hi.max(part.uvs[i][0]); }
+            if hi - lo <= 1e-6 { continue; }   // split, but not in u: not a u seam
+            let (mut worst_deg, mut w_agrees) = (0.0f32, true);
+            if has_tangents {
+                for (a, &i) in members.iter().enumerate() {
+                    for &j in members.iter().skip(a + 1) {
+                        let (t, u) = (part.rest_tangents[i], part.rest_tangents[j]);
+                        let dot = (t[0] * u[0] + t[1] * u[1] + t[2] * u[2]).clamp(-1.0, 1.0);
+                        worst_deg = worst_deg.max(dot.acos().to_degrees());
+                        if (t[3] < 0.0) != (u[3] < 0.0) { w_agrees = false; }
+                    }
+                }
+            }
+            seams.push((lo, hi, members.len(), worst_deg, w_agrees));
+        }
+        // The other half of the authored-vs-delivered comparison: `OKTBN-SRC` prints the same hash where the
+        // bundle was decoded. Equal hashes for a part mean nothing on the way to the ABI touched its tangents,
+        // on every path rather than on the paths a file-name scan happened to cover. The vertex and tangent
+        // counts ride along so "equal" cannot be the empty-array truth.
+        let fnv = |t: &[[f32; 4]]| t.iter().flat_map(|v| v.iter()).fold(0xcbf2_9ce4_8422_2325u64, |h, f|
+            f.to_le_bytes().iter().fold(h, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x1000_0000_01b3)));
+        crate::profile::line(format!("OKTBN-OUT {index} role={} name={} verts={n} tangents={} fnv={:016x}",
+            part.role, part.name, part.rest_tangents.len(), fnv(&part.rest_tangents)));
+        // The first few tangents as raw values, not just the hash. Whoever compares this against UE's own vertex
+        // buffer is comparing across two implementations, and a hash is only comparable when both sides run the
+        // same one over the same range — so that comparison needs values. (The hash stays for the within-tree
+        // source-vs-ABI check above, where both ends do run the same FNV.)
+        for (i, t) in part.rest_tangents.iter().take(8).enumerate() {
+            crate::profile::line(format!("OKTBN-OUT-V {index} name={} v{i} x={:.9} y={:.9} z={:.9} w={}",
+                part.name, t[0], t[1], t[2], t[3]));
+        }
+
+        seams.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let flipped = seams.iter().filter(|s| !s.4).count();
+        crate::profile::line(format!(
+            "OKUVSEAM {index} role={} name={} verts={n} positions={} u_seams={} w_sign_disagrees={flipped} tangents={}",
+            part.role, part.name, groups.len(), seams.len(), if has_tangents { "authored" } else { "absent" }));
+        for (lo, hi, count, worst_deg, w_agrees) in seams {
+            // `u*1024` and the nearest 1/16 are printed so a seam can be checked against B line's estimated
+            // band edges without that estimate deciding which seams get looked at.
+            crate::profile::line(format!(
+                "OKUVSEAM-EDGE {index} u={lo:.6}..{hi:.6} px1024={:.1}..{:.1} nearest_16th={:.2} verts={count} \
+                 authored_tangent_worst_deg={worst_deg:.2} w_sign_same={w_agrees}",
+                lo * 1024.0, hi * 1024.0, lo * 16.0));
+        }
+    }
+}
+
 fn bake_part_dirs(
     part: &SessionPart, dirs: &[[f32; 3]], body_rest: Option<&Skeleton>,
     head_rest: Option<&Skeleton>, hair_rest: Option<&Skeleton>,

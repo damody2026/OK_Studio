@@ -1003,6 +1003,17 @@ pub(crate) fn decoded_from_object(
         bone_idx = vec![[0u16; 4]; pos.len()];
     }
     let normals = decode_normals(&mesh);
+    // `OK_UVSEAM=1`: the authored tangents as the bundle holds them, hashed, so the same array can be compared at
+    // the ABI boundary (`skel_export::dump_uv_seams` prints `OKTBN-OUT`). Hashing the whole array rather than
+    // scanning named files for things that touch tangents is deliberate: a scan covers only the paths someone
+    // thought to name, and a scope guessed from file names has already misread twice today. Equal hashes mean
+    // nothing touched them on **any** path, named or not.
+    if crate::profile::var("OK_UVSEAM").is_ok() {
+        let fnv = |t: &[[f32; 4]]| t.iter().flat_map(|v| v.iter()).fold(0xcbf2_9ce4_8422_2325u64, |h, f|
+            f.to_le_bytes().iter().fold(h, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x1000_0000_01b3)));
+        crate::profile::line(format!("OKTBN-SRC name={} verts={} tangents={} fnv={:016x}",
+            mesh.name, pos.len(), authored_tangents.len(), fnv(&authored_tangents)));
+    }
     let obj = mesh_to_obj(&mesh.name, &pos, &uv, &idx);
     Some(ExtractedMesh {
         runtime_textures: Default::default(), texture_plan: Vec::new(),

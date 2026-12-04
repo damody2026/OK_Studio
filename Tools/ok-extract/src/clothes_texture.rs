@@ -574,8 +574,15 @@ pub(crate) fn note_part_matcap_floats(part: &crate::session::SessionPart) {
 pub(crate) fn note_normal_map(role: &str, name: &str, png: &[u8], source_srgb: bool) {
     // `srgb` doubles as "can OK_NORMAL_RAW reach this one": that switch only ever gates `source_srgb`, so a line
     // with `srgb=false` is a normal map the switch cannot change, whatever the picture does.
+    // The delivered picture's own IHDR size. Added 2026-12-04 because "4,130,457 bytes is consistent with
+    // 2048²" was an inference standing in for a reading, and a byte count cannot tell a 2048² apart from a
+    // 1024² of a busier image. `?x?` when the bytes are not a PNG, never a plausible-looking default.
+    let size = if png.len() >= 24 && &png[1..4] == b"PNG" {
+        let n = |o: usize| u32::from_be_bytes([png[o], png[o + 1], png[o + 2], png[o + 3]]);
+        format!("{}x{}", n(16), n(20))
+    } else { "?x?".to_owned() };
     crate::profile::line(format!("ok-extract: normal map role={role} name={name} srgb={source_srgb} \
-        bytes={} fnv={:016x}", png.len(),
+        size={size} bytes={} fnv={:016x}", png.len(),
         png.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x1000_0000_01b3))));
 }
 
@@ -598,10 +605,24 @@ pub(crate) fn note_normal_map(role: &str, name: &str, png: &[u8], source_srgb: b
 /// KKUTS-extra-slot loop, which puts the source's raw `mip_count` in that field. A dumped `mip_policy=1`
 /// therefore does **not** say which of the two it is, and the two have different fixes. The last line printed
 /// for a key is the writer that won.
-pub(crate) fn note_texture_setting_write(site: &str, key: &str, v: &[i32; 5]) {
-    if crate::profile::var("OK_TEXSET").is_err() { return; }
-    crate::profile::line(format!("OKTEXSET-WRITE site={site} {key} filter={} wrap={},{} srgb={} mip_policy={}",
-        v[0], v[1], v[2], v[3], v[4]));
+/// Write a `runtime_textures` entry and, under `OK_TEXSET`, say **where from** — as a real `file:line`, not a
+/// hand-typed site name. A typed name is itself a field that was never data: copy a call and the label lies while
+/// looking exactly like a reading. This layer has already misled twice (`accessories.rs:841-846` records the
+/// first time; the second was a scope ruling that would have made a cut a no-op on the cards in question,
+/// because the body's matcap landing is written at `accessories.rs:839` and not at `push.rs:527`).
+///
+/// `#[track_caller]` reports only the **nearest** caller, so every wrapper on the way has to carry it too or the
+/// label points at the wrapper instead of the write site —
+/// `mark_native_runtime_normal_texture` is such a wrapper and carries it for that reason.
+#[track_caller]
+pub(crate) fn set_runtime_texture(map: &mut std::collections::BTreeMap<String, [i32; 5]>, key: &str, v: [i32; 5]) {
+    if crate::profile::var("OK_TEXSET").is_ok() {
+        let at = std::panic::Location::caller();
+        crate::profile::line(format!(
+            "OKTEXSET-WRITE at={}:{} {key} filter={} wrap={},{} srgb={} mip_policy={}",
+            at.file(), at.line(), v[0], v[1], v[2], v[3], v[4]));
+    }
+    map.insert(key.to_owned(), v);
 }
 
 pub(crate) fn dump_runtime_texture_settings(parts: &[crate::session::SessionPart]) {
@@ -782,6 +803,10 @@ pub(crate) fn convert_runtime_normal_map_rows_effective(png: Vec<u8>,source_srgb
 /// MaterialEditorPlugin.ConvertNormalMap allocates a default sRGB RT with
 /// automatic mips and preserves the replaced texture's wrapMode. Native shader
 /// programs sample that view; the legacy linear-normal adapter is separate.
+/// `#[track_caller]` so `set_runtime_texture`'s label names the path that marked this slot
+/// (`accessories.rs`, `push.rs`, `head_body.rs`) and not this wrapper — the whole chain has to carry it or the
+/// label stops at the nearest frame, which is this function.
+#[track_caller]
 pub(crate) fn mark_native_runtime_normal_texture(mesh:&mut ExtractedMesh,property:&str) {
     let wrap=mesh.runtime_textures.get(property).map(|s|s[1])
         .or_else(||mesh.mat.as_ref().and_then(|m|m.tex_wraps.get(property).copied())).unwrap_or(0);
@@ -799,8 +824,7 @@ pub(crate) fn mark_native_runtime_normal_texture(mesh:&mut ExtractedMesh,propert
     // `_NormalMapForMatCap` on c01. `_NormalMapa` follows by family membership, the same way `normal_source_srgb`
     // already treats the two together — not by its own measurement.
     let v = if is_matcap_normal_slot(property) { [1,wrap,wrap,0,0] } else { [1,wrap,wrap,1,1] };
-    note_texture_setting_write("mark_native_runtime_normal_texture", property, &v);
-    mesh.runtime_textures.insert(property.into(),v);
+    set_runtime_texture(&mut mesh.runtime_textures, property, v);
 }
 
 pub(crate) fn material_editor_converts_normals(game_root: &Path) -> bool {

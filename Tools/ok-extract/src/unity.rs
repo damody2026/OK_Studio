@@ -5695,8 +5695,7 @@ impl ParsedBundle {
                                     sampling.filter, sampling.wrap_u, sampling.wrap_v,
                                     i32::from(sampling.srgb), sampling.mip_count,
                                 ];
-                                crate::clothes_texture::note_texture_setting_write("unity:kkuts_extra_slot", property, &v);
-                                m.runtime_textures.insert(property.into(), v);
+                                crate::clothes_texture::set_runtime_texture(&mut m.runtime_textures, property, v);
                             }
                         }
                     }
