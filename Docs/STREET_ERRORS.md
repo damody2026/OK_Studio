@@ -2718,4 +2718,10 @@
 - **哪一行給的點位**：`OKStreetSocialSchedule.inl` `SpotFor`。休閒（leisure）先找 `seat` 錨點，從地點的所有座位取第 `(I-1)%N` 個；學生餐廳的錨點清單前幾個是 5F 一間雙人房（兩張床 `sc.bed0_0`／`bed1_0`、馬桶 `cafeteria.toilet`、淋浴 `sc.shower0_0`）的書桌椅，第 5 位女角胡桃拿到 `seat5`（67155,42160,2820）。接著「五人一排、間隔 65 cm」的排位把第 5 位往旁邊挪 130 cm，落在 (67155,42030)，離馬桶 58 cm。每次在那裡搭話，背景就是馬桶、隔間牆與洗手台。`SpotFor` 不知道馬桶在哪：C++ 的地點錨點只有名字，種類（toilet／shower）在 `city_anchors.json`，只有 ok-rules 讀。
 - **修正**：非洗澡、非睡覺的活動，站位不在馬桶或淋浴 150 cm 內。馬桶／淋浴向 ok-rules `anchor_find`（kinds toilet、shower，地點房間框的範圍）查一次，每個地點快取；離它們太近的錨點不選，排位與替代點用同一個 `Blocker` 擋下（「is by a toilet or a shower」）。開關 `ok.street.SpotByWater`（預設 1，0 為舊行為，守門用）。
 - **守門**：`ok.Street.Test spotwater [place]` 對每個有馬桶或淋浴的地點、每位女角、九種白天活動算 `SpotFor`，列出離馬桶／淋浴不到 150 cm 的站位。stage conq1204fix17a、沙盒 fix17spot1204x（Play-20261204T112700）：新程式「0 of 6660 spots by a toilet or shower (74 places with them, SpotByWater=1)」；設成 0（舊程式的選法）是「14 of 6660」，其中 7 筆就是胡桃在學生餐廳的 7 種活動、都在 (67155,42030) 離馬桶 58 cm，另 7 筆是秋無際在圖書館、126 cm。舊選法列得出回報裡那一筆，證明開關在她走的那條路上。
-- **還剩的**：胡桃的新站位 (67075,42160) 在同一間 5F 雙人房的書桌旁（截圖 shot.0001／0002：書桌、綠色椅子、牛紋壁紙，沒有馬桶或洗手台入鏡），已離開廁所，但仍在那間臥室裡。學生餐廳的休閒會用到 5F 臥室的座位，是錨點資料把那間房的家具算給了餐廳（`city_places.json` 由 `Tools/export_street_city_game_places.lua` 產生），這次沒動。
+- **還剩的**：胡桃的新站位 (67075,42160) 在同一間 5F 雙人房的書桌旁（截圖 shot.0001／0002：書桌、綠色椅子、牛紋壁紙，沒有馬桶或洗手台入鏡），已離開廁所，但仍在那間臥室裡。學生餐廳的休閒會用到 5F 臥室的座位，是錨點資料把那間房的家具算給了餐廳（`city_places.json` 由 `Tools/export_street_city_game_places.lua` 產生），這次沒動，另立 **#33**（下一節）。
+
+## 2026-12-04：攻略 R2 #33——學生餐廳的錨點資料含別層房間的家具（未結案）
+
+- **看到的**：`city_places.json` 的 `cafeteria` 錨點把 5F 一間雙人房的家具（`seat`、`seat2` 床邊、`seat5`／`seat6`／`seat8`／`seat9` 書桌椅；同一間的床、淋浴在 `city_anchors.json` 記在 `sc` 底下，馬桶記在 `cafeteria`）算成餐廳的座位，而且排在清單最前面。休閒、社交、讀書等活動照 `(I-1)%N` 取座位，女角就會被派去那間臥室。
+- **和 #17/#20 的關係**：#17/#20 修掉的是「站在馬桶旁」這個症狀；這個資料缺陷還在，會繼續產出別的錯背景（臥室書桌、別層的家具），只是不再是馬桶，所以不會再有人回報。**一個被修掉的症狀會把一個還活著的資料缺陷藏起來**：清單上那一列變綠之後，這個缺陷就失去了它在清單上的位置。所以症狀與資料分成兩列，#17/#20 結案，#33 未結案。
+- **卡在哪**：要在 `Tools/export_street_city_game_places.lua`（或其來源 `Tools/build_street_city_places.lua`）決定哪些房間屬於餐廳：是排除那間臥室，還是 5F 整層都不算餐廳。資料由 c-street-city 那條線產生，還沒判。
