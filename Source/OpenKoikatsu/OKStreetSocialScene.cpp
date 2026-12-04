@@ -470,6 +470,7 @@ int64 BankruptCheckHour=-1,BankruptLogTick=-1;double BankruptShowAt=0;TArray<FSt
  FString FreeTalkCaptionPlayer,FreeTalkCaptionHer;
  FString OverheardCaption; // two girls' chat he overheard: who said it to whom, apart from the lines said to him (R2 #24)
  TSet<int32> TopicMoodShown; // the topic categories whose "she likes / does not care for it" line this talk has shown (R2 #27)
+ FString SilenceNudgeText; // the last "he is silent, speak up" sent: only her answer to it is read for a goodbye (R2 #31)
  double HerLineReadUntil=0;FString HerLineReadId;bool MealEndWaitLogged=false; // her last line said stays readable till then (scene s): the meal's end waits (R2 #23)
  TArray<int64> FreeTalkReplay;int32 FreeTalkReplayTotal=0,FreeTalkReplaySpeaker=INDEX_NONE;double FreeTalkReplayNext=0;
  // The replayed line now playing, for the galgame scene (its box and portrait): bumped per line.
@@ -1703,6 +1704,12 @@ void AOKStreetSocialScene::FinishFreeTalk(int32 Character,const FString& Id,cons
   // he said "the latte and the tart are on me", and the judge, seeing only his line and her next one, ordered his
   // americano alone; her latte never came (R6-187).
   if(!Reply->Reply.IsEmpty())S.HerNoteLine.Add(Character,Reply->Reply);
+  // Her answer to "he is silent, speak up": her own end_talk is already a goodbye (OKStreetSocialMind.inl); otherwise her
+  // line is read for one (R2 #31). Only that nudge: her greeting is a note too, and "I was about to head back" when he
+  // walked up ended the talk before he said a word (first try of this fix, 贞德). Not the last nudge (three silences,
+  // FreeTalkLeavePending): she leaves by that one already (FreeTalkSilentLeave).
+  const bool SilenceAnswer=!S.SilenceNudgeText.IsEmpty()&&Text==S.SilenceNudgeText;S.SilenceNudgeText.Reset();
+  if(SilenceAnswer&&Reply->ActKind!=TEXT("end_talk")&&Reply->ActKind!=TEXT("leave")&&!S.FreeTalkLeavePending&&!InPrivate&&!RemoteWith(Character)){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_FinishTalkNudgeJudge);JudgeNudgeLeave(Character,Reply->Reply);}
  }
  // In the private room his words still do things there: stop, pull out, another pose, faster, end (JudgeHTalk).
  else if(InPrivate){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_FinishTalkHJudge);JudgeHTalk(Character,S.PlayerAskedText.IsEmpty()?Text:S.PlayerAskedText,Reply->Reply);}
@@ -1848,6 +1855,35 @@ void AOKStreetSocialScene::JudgeHTalk(int32 Character,const FString& Said,const 
   TSharedPtr<FJsonObject> Verdict;if(Ok)FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Content),Verdict);
   if(!Verdict.IsValid()){UE_LOG(LogTemp,Display,TEXT("H talk judge: no verdict (%s)"),*Failure);return;}
   if(L->PrivateMode->HSceneApplyTalk(Verdict)){UE_LOG(LogTemp,Display,TEXT("H talk judge: the scene ends as he said"));Weak->FinishPrivate();}
+ });
+}
+
+// Her answer to a silence nudge: no judge runs for it (he said nothing), so "I'll be off then" with no end_talk in her act
+// left her standing there, and the next nudge had her say it again; 胡桃 said she was going three times before she went
+// (攻略 R2 #31). The prompt already asks for end_talk and was not followed. A small judge reads only her line: does she
+// leave now. Yes ends the talk as the main judge's "ends" does (after her line; her plate first).
+void AOKStreetSocialScene::JudgeNudgeLeave(int32 Character,const FString& Her){
+ auto& S=*State;FOKFreeTalkSettings Settings;FString Error;
+ if(Her.TrimStartAndEnd().IsEmpty()||!OKStreetFreeTalkLoadSettings(Settings,Error))return;
+ TArray<TSharedPtr<FJsonValue>> Messages;
+ {TSharedRef<FJsonObject> O=MakeShared<FJsonObject>();O->SetStringField(TEXT("role"),TEXT("user"));O->SetStringField(TEXT("content"),OKMsg(TEXT("ui.scene.judge_nudge_leave_prompt"),{{TEXT("line"),Her}}));Messages.Add(MakeShared<FJsonValueObject>(O));}
+ TWeakPtr<FOKStreetSceneState> WeakState=State;TWeakObjectPtr<AOKStreetSocialScene> Weak(this);const int64 HisLinesAt=S.HisLines;
+ SubmitMindChat(FString::Printf(TEXT("nudgejudge:%d"),Character),TEXT("dialogue"),Messages,120,0.f,[WeakState,Weak,Character,HisLinesAt](bool Ok,const FString& Content,const FString& Failure){
+  const auto L=WeakState.Pin();if(!L||!Weak.IsValid()||Weak->State!=L)return;
+  TSharedPtr<FJsonObject> Verdict;if(Ok)FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Content),Verdict);
+  // Not read is not "she stays": said as a failure with what came back, never as a verdict.
+  bool Leaves=false;FString Why;
+  if(!Verdict.IsValid()||!Verdict->TryGetBoolField(TEXT("leaves_now"),Leaves)){UE_LOG(LogTemp,Warning,TEXT("Street nudge judge: actor=%d no verdict read (%s)"),Character,Ok?*Content.Left(160):*Failure);return;}
+  Verdict->TryGetStringField(TEXT("why"),Why);
+  UE_LOG(LogTemp,Display,TEXT("Street nudge judge: actor=%d leaves_now=%d; %s"),Character,Leaves?1:0,*Why);
+  if(!Leaves||L->FarewellPending||L->OutingGirl==Character)return;
+  // He spoke since: his words come first (as the main judge, R4-10).
+  if(L->HisLines!=HisLinesAt){UE_LOG(LogTemp,Display,TEXT("Street nudge judge: actor=%d he spoke since; no goodbye from this line"),Character);return;}
+  if(L->Table.ContainsByPredicate([Character](const FOKStreetDish& D){return D.Her==Character&&D.ForHer&&D.Percent>0.f;})){
+   UE_LOG(LogTemp,Display,TEXT("Street farewell: actor=%d still has food on the table; the talk goes on until the meal ends"),Character);
+   L->FarewellAfterMeal=Character;L->FarewellAfterMealAt=Weak->SceneTime();return;}
+  L->FarewellPending=true;L->FarewellFromTalk=true;L->FarewellAt=FPlatformTime::Seconds();
+  UE_LOG(LogTemp,Display,TEXT("Street farewell: actor=%d the conversation ends after her last line (nudge judged)"),Character);
  });
 }
 
