@@ -14017,3 +14017,28 @@ let displayed = mods::uncensor_genital_displayed(…) && card::son_is_drawn();
   - 原作 Studio 会让人按骨架浮在半空，例如 c06 脚离地约 10 cm。
   - 这是设计选择还是要照原作，交协调者裁；我没有配成缺陷。
   - 对照拍摄时，可以让探针把原作也贴地，或让读卡器关掉贴地，两侧就不再差这一项。
+
+## 2026-12-04　(iv-b) 环境光与阴影是不是对照的成分：Shader Forge 系列两样都不是；KKUTS 两样都是，而我们的 c01 缺下巴投影（F 組，f-yvonne）
+
+- **(α) 环境光**：读的是移植程式的绑定表。
+  - 这些表由原作已安装的编译码生成：`ForgeOpaqueProgram.inl` 头注解「Exact installed DXBC instructions」，`KKUTSBindings.inl` 头注解「Installed KKUTS: pass 2, blob 12」。
+  - 已安装的是 KKS 那一份，KK 那一份没读。
+  - Shader Forge 系列（`ForgeOpaque`／`Skin`／`Hair`／`Alpha`／`Item`… 共 16 个 `Forge*Bindings.inl`）只读 `_LightColor0`、`_WorldSpaceLightPos0` 和材质属性 `_ambientshadowG`。没有 `unity_SH*`，也没有 `glstate_lightmodel_ambient`。唯一例外是 `ForgeMDK`，读 `glstate_lightmodel_ambient`。
+  - ⇒ 对原作 `main_*` 系列部件，Skybox 1.5 的环境光**按构造不是成分**。
+  - KKUTS（ME 换上的 mod shader）读 `unity_SHAr/Ag/Ab/Br/Bg/Bb/C`（`KKUTSBindings.inl:131-137`）⇒ 对 KKUTS 部件**是成分**，等价性未量。
+- **(β) 阴影**：探针新增 `--shadow-ab`，同一帧把那盏光的阴影关掉，重拍 head 与 torso（`Saved/Tests/ShadowAB1204/`）。
+  - 角色在第 10 层：c01 35/37 个 renderer、c08 47/49 个 renderer，那盏光的 `culling_mask` 1024 照得到它们。
+  - c01（身体与脸是 KKUTS）：head mean 0.23、worst tile 55.8，位置在脖子；torso 0.19／51.6。
+    - 裁原尺寸（`MakerCmp1204/sheets/c01.shadowab.png`）：开阴影时，下巴在脖子上投下一条灰带，关掉就消失。
+  - c08（身体 `main_skin`、外套 `main_opaque`）：mean 0.01／0.02，worst tile 4.5／3.7 ⇒ 看不到阴影。
+    - 这是两张不同卡之间的对比，不是同一张卡的噪声底；`ForgeOpaqueBindings.inl:99` 绑了 `_ShadowMapTexture`，所以不能说 `main_opaque` 按构造不收阴影，只能说这个取景里没有可见的投影。
+  - ⇒ 对 KKUTS 部件，阴影**是成分**。
+- **我们这侧**：c01 同一处没有那条下巴投影（`sheets/c01.neck_ref_ours.png`，左原作右我们）。
+  - 移植的 KKUTS 绑定表里没有 `_ShadowMapTexture`。只读到这一点；我们是用别的路径做阴影、还是根本没做，未查。
+  - ⇒ 立案：KKUTS 部件少了原作那盏光的投射阴影。
+- **范围**：这 12 张参考里身体是 KKUTS 的有 9 张（c01-05、c09-12），`KKUTSitem` 1 张（c06），`main_skin` 2 张（c07、c08）。
+- **back 视角的影响面**（读卡器的光跟着相机转，所以 `MakerCmp1204` 的 back 视角是在 no-op 光下拍的）：已记录的分歧里，没有任何明暗或颜色的主张来自 back 视角。
+  - c10 腹肌、阴毛（torso 正面）；c07/c09/c10 眼部遮盖（head、full 正面）；c12 凸出（torso 正面）——都是正面视角。
+  - 背／正比值那一条只用原作侧的 back（原作的光固定在世界里），我们这侧的 0.995 本来就没当读数。
+  - 部件与剪影用的是和背景的色差，不受光影响。
+  - ⇒ 不需要重拍。

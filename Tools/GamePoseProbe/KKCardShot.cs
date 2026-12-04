@@ -342,6 +342,34 @@ public sealed class KKCardShot : BaseUnityPlugin {
                 // sets a local rotation). The shot camera above is this probe's own, so the main camera never moves here.
                 w.WriteLine("light\t" + name + "\t" + CharaLightInfo());
             }
+            // OK_KK_SHADOW_AB=1: the same head and torso again with the character light's shadows off, so a diff says
+            // whether Unity's shadow map reaches the character at all (2026-12-04: is the light's shadow a component of
+            // the comparison?). The light is put back as it was. Also the layer of every renderer (culling_mask 1024 is
+            // layer 10 only).
+            if (Environment.GetEnvironmentVariable("OK_KK_SHADOW_AB") == "1") {
+                var layers = new Dictionary<int, int>();
+                foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) { int n; layers.TryGetValue(r.gameObject.layer, out n); layers[r.gameObject.layer] = n + 1; }
+                foreach (var kv in layers) w.WriteLine("renderer_layer\t" + kv.Key + "\t" + kv.Value);
+                Light key = null;
+                foreach (Light l in Resources.FindObjectsOfTypeAll<Light>()) if (l != null && l.gameObject.scene.name != null && l.name == "Directional Chara") key = l;
+                if (key == null) w.WriteLine("shadow_ab\tFAILED no Directional Chara");
+                else {
+                    LightShadows was = key.shadows;
+                    key.shadows = LightShadows.None;
+                    foreach (var v in views) {
+                        string name = (string)v[0];
+                        if (name != "head" && name != "torso") continue;
+                        Vector3 c = (Vector3)v[1]; float size = (float)v[2];
+                        camera.orthographicSize = size;
+                        camera.transform.position = c + new Vector3(0f, 0f, 3f); camera.transform.LookAt(c);
+                        camera.Render();
+                        RenderTexture.active = rt; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
+                        File.WriteAllBytes(output + ".shot-" + name + ".noshadow.png", capture.EncodeToPNG());
+                    }
+                    w.WriteLine("shadow_ab\twas=" + was + "\tset=" + key.shadows);
+                    key.shadows = was;
+                }
+            }
         }
         RenderTexture.active = previous; camera.targetTexture = null;
         UnityEngine.Object.Destroy(capture); UnityEngine.Object.Destroy(rt); UnityEngine.Object.Destroy(cameraObject);
