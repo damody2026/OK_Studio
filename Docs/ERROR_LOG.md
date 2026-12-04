@@ -14156,3 +14156,52 @@ verify81 的五步全绿（cargo check ×2、cargo test --release --lib、两个
   - ⇒ 读卡器的阴影强度永远是 0：深度图白拍，下巴投影画不出来。原作那盏光是 Soft、强度 0.8。
   - 修法的形状（未做，交协调者排）：读卡器在设定 key light 时呼叫 `SetToonShadowLight(方向, 0.8)`。方向要跟着读卡器那盏随相机转的光走。
   - 落刀后的守门：c01 head 视角的下巴投影在开／关之间要出现差异，而且要靠近原作的位置（`sheets/c01.shadowab.png`）。
+
+## 2026-12-04　两项读取：那 9 个 xukmi／Standard 槽在哪里；`o_body_a` 在不在第 10 层（F 組，f-yvonne，`KKMakerRef1204`／`ShadowAB1204b` 现成表）
+
+- **9 个槽的位置**（264 个启用槽里）：
+  - Standard ×2 = `o_shadowcaster`（辅助物，第 11 层，不画在画面上）。
+  - xukmi ×7 = c07／c08 的眼白、眉毛、眼线（EyeWPlus 4、MainAlphaPlus 2、SkinPlus 1）。这些是**看得见的脸部部件**。
+  - ⇒ 残余：xukmi 那 7 个吃不吃环境光没读，那一格环境光**可能是成分**，只在 c07／c08 的脸上。
+- **`o_body_a` 在第 10 层**：不在第 10 层的 renderer 只有 `o_body_a/o_shadowcaster`（第 11 层）与 `o_body_a/o_Mask(Clone)`（第 0 层，未启用）。
+  - 活性：同一份表对每张卡都印了 `renderer_layer` 计数，不在第 10 层的那两行是从同一次遍历里挑出来的。
+  - ⇒ 那盏 culling_mask 1024 的光照得到身体；c01 的下巴投影落在身体上，不受 culling 影响。
+
+## 2026-12-04　(iv-b3) 不是缺陷：读卡器刻意无阴影（`EnableShadows=False`）；「若要开」的决策包（F 組，f-yvonne，F 树 030dc388e 加上未提交的实验码，已拿掉）
+
+- **(甲) 读回**：读卡器的 `bCharacterDisplayShadows` 是 **false**。
+  - 日志 `Saved/Logs/CardReader/20261204-193720-3521ab5c.log`，13 次开卡都印 `OK key light shadow taken display_shadows=0 strength=0.800 capture=1 targets=2`。
+  - 来源：`Config/DefaultGame.ini` 的 `[OpenKoikatsu.CharacterDisplay] EnableShadows=False`（a4f2c5fd1，2026-10-20，`Docs/CHARACTER_MINIMALIST_NO_SHADOW.md`）。
+  - 这是产品画风：同一个开关还把 `_ambientshadowG` 的 alpha 设成 1（`KKRuntimeSharedMaterial.cpp:374`）、`_ShadowColor` 设成 white。
+  - ⇒ c01 缺下巴投影**按设计**如此。协调者裁定不改 ini；结案条件加一条排除项：读卡器刻意的无阴影画风造成的受光／阴影差异。
+- **(iv-b2) 不跟着并进来**：KKUTS 读的 `unity_SHAr/g/b` 由 `KKRuntimeDisplayProfile.cpp:15-29` 的 `OKApplyCharacterMakerLighting` 无条件写入（捏人 trilight），不看 `EnableShadows`。
+  - 「原作 Studio 是 Skybox 1.5、我们是捏人 trilight」是读码，没量。
+  - 有几个部件真的读它，要靠 binding audit 的分母，还没跑。
+- **产品模式下那一刀是 no-op**（`Saved/Tests/KeyShadow1204`，结束码 0，`cards: 0 failed / 12 tried`）：0.8 对 0 共 36 对，mean ≤0.09、worst tile ≤0.6、changed 0。
+  - 关阴影那组对旧建置（`MakerCmp1204/ours`）：c01..c11 在噪声底内；c12 有差（tile 87），来自已同步的性别闸门。
+  - 仪器缺陷：`--variants` 的指令会叠加，所以那一趟只有 full 视角是真的 0.8 对 0；head／torso 两边都是 0。产品模式下两者相同，不影响结论。
+- **决策包：若要开，看起来是这样**（`Saved/Tests/KeyShadowOn1204`，`--launch-extra "-ini:Game:[OpenKoikatsu.CharacterDisplay]:EnableShadows=True"` 只对这一趟开；结束码 0，`cards: 0 failed / 12 tried`；日志读回 `display_shadows=1 strength=0.800`）：
+  - 实验码存在 `Saved/Tests/KeyShadowOn1204/keylight_shadow.patch`：key light 设 `SetToonShadowLight(方向, 0.8)`，cvar `ok.KeyLightShadow`，不盖掉 OK Studio 的场景光。**树上已拿掉，没有留开关。**
+  - 噪声底（0.8 对重拍的 0.8）：36 对 mean ≤0.09、worst tile ≤2.2、changed 0。
+  - 0.8 对 0：12 张全都有差（worst tile 4.0～116.3）。c01 head 下巴圈内 `mean_in 28.46`、圈外 `mean_out 0.35`。
+  - **位置**：c01 head 的下巴投影罩住整段脖子、下缘落在锁骨上方的弧线，与原作 `ShadowAB1204/Card01.shot-head.png`（对 `.noshadow`）同一块。c11 torso 乳下投在腹部，形状与原作 `KKMakerRef1204/Card11.shot-torso.png` 相近。
+  - **瑕疵（原尺寸裁图）**：
+    - ① 投影下缘是阶梯状锯齿，原作是平滑的弧（`Card01.head.offon.crop.png` 对 `Card01.head.ref.crop.png`）。像是深度图解析度或没有 PCF。
+    - ② 头发上出现块状的暗块（c01 head 左侧发束）。
+    - ③ 投影偏暗、偏红，原作是灰。没对色，只是目视。
+    - 睫毛、眼白、深色衣服逐张原尺寸检查还没做完；这里只看了 c01、c07、c11。
+  - 投影方向跟着读卡器那盏随相机转的光；背面视角要和原作比，读卡器得设 yaw=180，同一个根源。
+- 仪器：`Tools/kk_reader_shots.lua` 加 `--launch-extra`（读卡器本身的参数，`;;` 分隔），run 的第一行印出来。
+
+## 2026-12-04　钉场景（`set_limb_scene_mode(1)`）在 Studio 动作下守不住骨段长度：Rust 说钉住了，画面前臂照样是 21.98（F 組，f-yvonne，F 树 030dc388e 加上未提交的钉场景码，`Saved/Tests/PinScene1204`）
+
+- 同一张 c01，同一次开卡：
+  - 没有 clip：前臂（forearm01→hand）20.219759 cm。
+  - 选 Studio「キャラ / 立ち / 待機1」（`f_stand_00_00`）：**21.978000**／21.978004，比值 1.0870 ≈ 1/0.92。
+  - 上臂两边都是 22.241662，逐位相同。
+- 钉住确实到了 Rust：`OK_ARMLOG=1` 下，Studio clip 的 54 帧都印 `OKARM stage=limbfix … scene_mode=1 correct_arm=true correct_hand=true`；`OK reader limb scene pin=1 ok=1` 一行（`PinScene1204/armlog.reader.log`）。
+- ⇒ 旋钮到得了，修正旗标也是真的；骨段长度却没跟着变。
+- 候选（读码，没量）：Studio 有 PVCopy（`pv.rs`：「CopyPosRotScl: localScale, world position, world rotation」）。它在修正之后把动画的世界位置写回骨头，所以骨段长度由动画决定，前臂的 0.92 scale 盖不住。
+  - 还没读 PVCopy 的目标名单，所以「写的是 cf_j_hand」还只是推。
+  - 若成立，Studio 动作下钉住只会把前臂骨的 scale 改成 0.92，手的位置不变，可能把蒙皮拉坏。没拍到可比的图：动画在动，截图会裁切。
+- 「同卡两 clip 前臂逐位相同」这道守门在 Studio 动作上**过不了**，而且原因不在钉住那一行。钉场景那段码**没提交**，交协调者决定。

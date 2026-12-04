@@ -93,6 +93,7 @@ local function main()
   p:flag("--no-warmup", { help = "do not open the first card once before shooting (the reverse test of the warm-up rule)" })
   p:opt("--check", { nargs = "+", help = "only test these PNGs with the bare-view guard and exit" })
   p:opt("--launch-env", { help = "NAME=VALUE[;NAME=VALUE...] set for the reader only (e.g. OK_BASE_LIBRARY=X:/none: no base library, so an original card opens from the game folder as the CLI does)" })
+  p:opt("--launch-extra", { help = "';;'-separated arguments for the reader itself (reader_launch extra), e.g. -ini:Game:[OpenKoikatsu.CharacterDisplay]:EnableShadows=True" })
   local a = p:parse(arg)
   local scale, offset, offx, K, fy = tonumber(a.scale), tonumber(a.offset), tonumber(a.offset_x), tonumber(a.k), tonumber(a.focus_y)
   local out = path.abs(a.out)
@@ -254,12 +255,18 @@ local function main()
   local wanted = {}
   for v in a.views:gmatch("[^,]+") do wanted[v] = true end
 
-  local r = call("reader_launch", { lane = a.lane, no_build = true, force = true })
+  local launch = { lane = a.lane, no_build = true, force = true }
+  if a.launch_extra then
+    launch.extra = {}
+    for arg_ in (a.launch_extra .. ";;"):gmatch("(.-);;") do if arg_ ~= "" then launch.extra[#launch.extra + 1] = arg_ end end
+  end
+  local r = call("reader_launch", launch)
   pid = r:match('"pid":%s*(%d+)')
   if not pid then error("reader_launch: " .. r, 0) end
   print("reader pid " .. pid)
   -- Which experiment these pictures belong to stays in the run's own output, not in anyone's memory.
-  print("launch env: " .. (a.launch_env or "<none>") .. "  warmup: " .. (a.no_warmup and "off" or "on"))
+  print("launch env: " .. (a.launch_env or "<none>") .. "  launch extra: " .. (a.launch_extra or "<none>")
+    .. "  warmup: " .. (a.no_warmup and "off" or "on"))
   local before
   local okv, err = xpcall(function()
     -- "gameroot=<folder> user=yes|no" (OKReaderScreen.cpp): a folder that was not the user's own goes back to "default".
