@@ -8636,3 +8636,75 @@ A 線：② 女卡被掛 KKS uncensor 身體與 o_dankon（還 random）—— �
 B 線：暗斑（現在）→ 讀卡器呈現缺的 GUID → c06 重拍對得上的取景 → 三筆立案
       （借來的 sampler 分兩腿、#43 腹肌太弱、#44 c09 乳暈）
 ```
+
+## 一之一百二十五　一個警報在量之前發出，而它和一個真的缺陷長得一樣（A 線自己撤回）
+
+### 一、A 線的撤回（這一輪最值錢的一句）
+
+> 「我寫『11/12 被給了 KKS uncensor 身體 ⇒ 沒修』，**那是量之前下的結論**。」
+
+量到的是相反的：
+
+```
+11/12 走 fallback=0，而 guid 各不相同
+      bp.sac_innie / SAC.puffy / bp.sac_innie_nt / KK_LO / bp.sac_clit2_nt
+⇒ 那些 uncensor 身體是**卡片自己指定的**，不是我們亂掛
+```
+
+**一個在量之前發出的警報，和一個真的缺陷長得一模一樣** —— 它不是 0 行、不是空的，
+它給你一個完全合理的歸因（「我們把 KKS 的身體掛到 KK 女卡上」），而且症狀真的對得上。
+同族是「從畫面上看起來像什麼反推出一個機制」，而這一次反推的對象是**我們自己的程式**。
+**做法：一個會讓人去改程式的歸因，在量到之前只能寫成「待測」。**
+
+### 二、`o_dankon` 這一腿：讀數夠好，但還不算修好
+
+```
+12/12 uncensor Penis displayed=false、Balls displayed=false
+決定欄位一起印（sex／card／genderbender／visibleSonAlways／candidates）
+⇒ 這是讀數不是提交訊息
+```
+**而「12/12 現在是 false」只證明今天是對的。** 缺的是守門的另一側：
+```
+要求：對一張女卡斷言那個決定（displayed=false），並**反面測試** ——
+      把決定欄位改成應該顯示的組合（genderbender／visibleSonAlways／男卡），確認它**真的顯示**
+⇒ 兩側都抓到，才分得開「不顯示」與「根本沒跑到那段判斷」
+```
+（12-04「一個開關要有兩側的控制」那一條的直接套用。）守門過了才判結案。
+
+### 三、`Random` 那一腿：寫成「分歧」是對的
+
+```
+c12：card body guid is the mosaic default; using the installed uncensor
+     UncensorSelector Random body choice is unresolved; keeping base mesh
+⇒ brief 裡那個「random」現在是讀數：UncensorSelector 的 Random 身體設定，
+   我們解不開 ⇒ 保留 mosaic base mesh。分母 1/12
+⇒ 原作在 Random 下會在候選裡挑一個 ⇒ 與原作有分歧
+而 A 線沒量原作在 c12 上實際畫哪一個 ⇒ 寫成「分歧，1/12，待原作對照」，不是缺陷
+```
+**那個分寸對** —— 「我們保留 base mesh」是讀數，「原作畫了什麼」還沒量，兩件沒有合成一句。
+原作對照是 B 線那一半 ⇒ 已要求 A 線寫一行精確交接（候選清單是哪幾個、設定檔位置、
+怎麼看出原作選了哪個），**不要讓 B 線自己猜**。
+
+### 四、另外兩件收下
+
+```
+① 那條髮槽 log 修前／修後都貼出來：
+   修前 name=Twilek Head ／ 修後 drawn=ロングヘア asked=Twilek Head fallback=true
+   ⇒ 真正畫出來的是原版的「ロングヘア」，而舊那行指名了一個從來沒被畫出來的資產
+   而它撞到 E0425 才看清 :1974 的 Some(name) 是部件名、改它就是行為改動 ⇒ **只動 log**
+② OKSTKEYS：_MainTex_ST=4/4、_AlphaMask_ST=4/4、_NormalMap_ST=4/4 …
+   ⇒ 卡片確實寫了全部四個軸 ⇒ 先前報的 (1,1,0,0) 是**卡片寫的恆等**，不是它補的
+   而它那句「**在它存在之前我不能這樣說**」才是重點：方向對自己有利也不能先說
+③ 雙重加入的完整分母：_MainTex 7 個部件但兩次 Linear 都 false ⇒ 無害；
+   _DetailMask 全有紀錄 ⇒ 良性（它上一則自己標的疑慮，量了之後消掉）；
+   _NormalMap 只有 o_tang ⇒ **有害的合取（兩次 Linear 相反 ＋ 缺紀錄）恰好 1 個**
+```
+
+### 五、次序
+
+```
+A 線：o_dankon 的守門＋反面測試（一刀一起編）→ 給 B 線的那一行交接 → ① QualitySettings
+      → 併檔清單補上這三處的符號與 E 樹行號
+B 線：暗斑 10 趟（拍了 2 趟）→ 讀卡器呈現缺的 GUID → c06 重拍 → c12 的原作對照
+併檔：仍不併；兩個同名開關合成一個保留 E 的名字；排除 Docs/KK_CARD_COMPAT_PLAN_20261203.md
+```
