@@ -5244,13 +5244,23 @@ void AOKStreetSocialScene::Tick(float Dt){
    const FVector* Shown0=S.LastShown.Find(Agent.Slot);const float Rate=Shown0&&Dt>0?float(FVector::Dist2D(*Shown0,Agent.Position))/Dt:0.f;
    if(Rate>15.f&&Rate<600.f)ShownWalk=Rate/OKStreetWalkSpeed;
   }
+  // 攻略 R2 #42 (B) on LiftWalks, measured: the first frames of each scripted walk into or out of a car say where the walk
+  // she is shown with came from: "lift" (her rate on the scripted path) or "kept" (a walk kept from before, which the
+  // lift branch above does not override). since_move: scene seconds since her own last step (the 0.4 s window).
+  {static TMap<int32,int32> LiftFrames;
+   if(Agent.Held&&S.LiftWalks.Contains(Agent.Slot)){int32& F=LiftFrames.FindOrAdd(Agent.Slot,0);if(F<6){++F;
+     const double* Moved=S.LastMovedAt.Find(Agent.Slot);const FVector* Shown0=S.LastShown.Find(Agent.Slot);const float Rate=Shown0&&Dt>0?float(FVector::Dist2D(*Shown0,Agent.Position))/Dt:0.f;
+     UE_LOG(LogTemp,Display,TEXT("Street lift walk: actor=%d frame=%d shown_walk=%.2f from=%s rate=%.0f since_move=%.2f companion=%d paused=%d"),Agent.Slot,F,ShownWalk,Walk>0.f?TEXT("kept"):TEXT("lift"),Rate,
+      Moved?Now-*Moved:-1.0,S.Companion==Agent.Slot?1:0,S.UserPaused?1:0);}}
+   else LiftFrames.Remove(Agent.Slot);}
   S.LastShown.Add(Agent.Slot,Shown);
   // 攻略 R2 #42 guard: the frame something takes her over (a pair, a talk), the walk she is shown with is said; not 0 there
   // is the runtime letting that activity's gesture go for a walk (OKCrowdRuntimeScene.cpp "let go for the walk").
+  // since_move: scene seconds since her own last step; under 0.4 the old code kept that walk (the condition the guard needs).
   {static TMap<int32,int32> TakenBy;const int32 By=S.Pair.Partner==Agent.Slot?1:S.Target==Agent.Slot?2:0;int32& Was=TakenBy.FindOrAdd(Agent.Slot,0);
-   if(By!=0&&By!=Was){const float Sent=S.ReadingForceWalk==Agent.Slot?1.f:ShownWalk;
-    if(Sent>0.f){UE_LOG(LogTemp,Warning,TEXT("Street takeover walk: actor=%d by=%s shown_walk=%.2f (want 0) held=%d companion=%d commute=%d lift_walk=%d"),Agent.Slot,By==1?TEXT("pair"):TEXT("talk"),Sent,Agent.Held?1:0,S.Companion==Agent.Slot?1:0,S.CommuteShown.Contains(Agent.Slot)?1:0,S.LiftWalks.Contains(Agent.Slot)?1:0);}
-    else {UE_LOG(LogTemp,Display,TEXT("Street takeover walk: actor=%d by=%s shown_walk=0"),Agent.Slot,By==1?TEXT("pair"):TEXT("talk"));}}
+   if(By!=0&&By!=Was){const float Sent=S.ReadingForceWalk==Agent.Slot?1.f:ShownWalk;const double* Moved=S.LastMovedAt.Find(Agent.Slot);const double Since=Moved?Now-*Moved:-1.0;
+    if(Sent>0.f){UE_LOG(LogTemp,Warning,TEXT("Street takeover walk: actor=%d by=%s shown_walk=%.2f (want 0) held=%d companion=%d commute=%d lift_walk=%d since_move=%.2f"),Agent.Slot,By==1?TEXT("pair"):TEXT("talk"),Sent,Agent.Held?1:0,S.Companion==Agent.Slot?1:0,S.CommuteShown.Contains(Agent.Slot)?1:0,S.LiftWalks.Contains(Agent.Slot)?1:0,Since);}
+    else {UE_LOG(LogTemp,Display,TEXT("Street takeover walk: actor=%d by=%s shown_walk=0 since_move=%.2f"),Agent.Slot,By==1?TEXT("pair"):TEXT("talk"),Since);}}
    Was=By;}
  OKSetCrowdRuntimeCharacterMotion(this,Agent.Slot,FTransform(S.RenderedRotations[Agent.Slot],Shown),S.ReadingForceWalk==Agent.Slot?1.f:ShownWalk,Error);
   }
