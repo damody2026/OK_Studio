@@ -16,7 +16,56 @@ local function running(exe)
   return false
 end
 
+-- Byte-for-byte snapshot of a folder (relative path -> bytes), and the list of what differs between two of them.
+local function snapshot(root)
+  local t = {}
+  local function walk(dir, rel)
+    for _, name in ipairs(path.list(dir)) do
+      local full, r = path.join(dir, name), rel == "" and name or (rel .. "/" .. name)
+      if path.is_dir(full) then walk(full, r) else t[r] = path.read_bytes and path.read_bytes(full) or path.read_text(full) end
+    end
+  end
+  if path.is_dir(root) then walk(root, "") end
+  return t
+end
+
+local function differ(before, after)
+  local nb, changed = 0, {}
+  for r, data in pairs(before) do nb = nb + 1; if after[r] == nil then changed[#changed + 1] = "removed " .. r elseif after[r] ~= data then changed[#changed + 1] = "changed " .. r end end
+  for r in pairs(after) do if before[r] == nil then changed[#changed + 1] = "added " .. r end end
+  table.sort(changed)
+  return nb, changed
+end
+
+-- --selftest-watch <dir>: the reverse test of the BepInEx compare, on a folder that is not the game's (give a copy).
+-- Flips one byte of one file and adds one file; the compare must name exactly those two. Then puts both back and
+-- the compare must say 0.
+local function selftest_watch(dir)
+  local before = snapshot(dir)
+  local victim
+  for r in pairs(before) do if #before[r] > 0 and (not victim or r < victim) then victim = r end end
+  if not victim then error("selftest: no non-empty file under " .. dir, 0) end
+  local full, extra = path.join(dir, victim), path.join(dir, "ok_selftest_added.tmp")
+  local data = before[victim]
+  local at = (#data + 1) // 2
+  local flipped = data:sub(1, at - 1) .. string.char(data:byte(at) ~ 1) .. data:sub(at + 1)
+  local fh = assert(io.open(full, "wb")); fh:write(flipped); fh:close()
+  fh = assert(io.open(extra, "wb")); fh:write("x"); fh:close()
+  local nb, changed = differ(before, snapshot(dir))
+  print(("selftest poisoned: %d files before, %d differ"):format(nb, #changed))
+  for _, c in ipairs(changed) do print("  " .. c) end
+  local want = { "added ok_selftest_added.tmp", "changed " .. victim }
+  table.sort(want)
+  local hit = #changed == 2 and changed[1] == want[1] and changed[2] == want[2]
+  fh = assert(io.open(full, "wb")); fh:write(data); fh:close()
+  os.remove(extra)
+  local nb2, changed2 = differ(before, snapshot(dir))
+  print(("selftest restored: %d files before, %d differ"):format(nb2, #changed2))
+  if hit and #changed2 == 0 then print("selftest PASS") else print("selftest FAIL"); os.exit(1) end
+end
+
 local function main()
+  if arg[1] == "--selftest-watch" then return selftest_watch(assert(arg[2], "--selftest-watch <dir>")) end
   local p = ok.args.parser("KK card shots in one CharaStudio instance")
   p:opt("--game", { required = true })
   p:opt("--cards", { nargs = "+", default = {} })
@@ -65,28 +114,13 @@ local function main()
   -- Starting KK rewrites BepInEx/config (every cfg, every start) and may touch plugins: both are read by other lines'
   -- measurements of this install (2026-12-04, cfgs rewritten at 09:23 with no copy to compare). Snapshot both before,
   -- compare byte for byte after, and write the result into the run's folder.
-  local function snapshot(root)
-    local t = {}
-    local function walk(dir, rel)
-      for _, name in ipairs(path.list(dir)) do
-        local full, r = path.join(dir, name), rel == "" and name or (rel .. "/" .. name)
-        if path.is_dir(full) then walk(full, r) else t[r] = path.read_bytes and path.read_bytes(full) or path.read_text(full) end
-      end
-    end
-    if path.is_dir(root) then walk(root, "") end
-    return t
-  end
   local watched = { config = game .. "\\BepInEx\\config", plugins = game .. "\\BepInEx\\plugins" }
   local before = {}
   for k, dir in pairs(watched) do before[k] = snapshot(dir) end
   local function compare_watched()
     local report = {}
     for k, dir in pairs(watched) do
-      local after = snapshot(dir)
-      local nb, changed = 0, {}
-      for r, data in pairs(before[k]) do nb = nb + 1; if after[r] == nil then changed[#changed + 1] = "removed " .. r elseif after[r] ~= data then changed[#changed + 1] = "changed " .. r end end
-      for r in pairs(after) do if before[k][r] == nil then changed[#changed + 1] = "added " .. r end end
-      table.sort(changed)
+      local nb, changed = differ(before[k], snapshot(dir))
       report[#report + 1] = ("%s: %d files before, %d differ"):format(k, nb, #changed)
       for _, c in ipairs(changed) do report[#report + 1] = "  " .. c end
     end

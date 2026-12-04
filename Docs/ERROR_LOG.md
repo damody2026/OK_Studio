@@ -340,11 +340,15 @@ KK 原作（`F:/Koikatsu/Koikatsu1/Koikatu`）CharaStudio 载入 c01、c10，用
   - 依协调者事先登记的判准：原作也是一张真贴图，属性与我们一致（512²、sRGB、`_BlurLevelMatcap` 0、`_Is_BlendAddToMatCap` 1、`_MatCap` 1、颜色一致）⇒ **matcap 贴图不是差异来源，这条关掉**。唯一一项属性不同的是遮罩：`_Set_MatcapMask` 原作 4096²，我们 1024²（协调者给的读数 `Texture2D_30`），内容还没对过。四张卡（含 c03）用的是同一张遮罩，所以它同样分不出有斑块和没斑块。四张卡（含没有斑块的 c03）也是同一张，它本来就分不出有斑块和没斑块。c03 和其他三张的差别只在 `_NormalMap`（换成 4096²）、`_Is_NormalMapForMatCap`（1 对 2）、`_Rotate_MatCapUV`（0 对 -0.765）。
   - `_Is_NormalMapForMatCap` c01／c05／c11 是 2，c03 是 1；`_BlurLevelMatcap` 0；`_Rotate_MatCapUV` -0.765（c03 是 0）。
   - c01／c05／c11 的 `_NormalMap` 与 `_NormalMapForMatCap` 是两个物件，但 dump 出来的 PNG 逐字节相同（2048²）。c03 的 `_NormalMap` 是另一张 4096²，`_NormalMapForMatCap` 仍是那张共用的 2048²。
-  - 原作 matcap dump 的 PNG 长度 141241，和我们 2026-12-03 日志 `_MatCap_Sampler bytes=141241 fnv=566c3bc9e50a2753` 一样长；dump 的 FNV-1a 64 是 `428991c9e50a2753`，**低 40 位相同、高 24 位不同**。FNV-1a 的低位只受字节流与常数低位影响，字节不同低位会一路分岔，所以这强烈指向同一份字节、日志那个建置的常数高位不同。这只是推论，没有逐像素对过。
+  - **dump 路径有洞，「两张法线逐字节相同」暂不能当证据**：每张贴图 Blit 进 `RenderTexture.GetTemporary` 拿到的暂存 RT，同尺寸时会拿回上一张用过的那个；如果 Blit 没有画进去，读到的就是上一张的残留内容。之前的「不同的图给出不同的 PNG」全部是不同尺寸，碰不到这个失效模式，所以不算正控。用同一支探针、带 dump 的只有 KKMatcap1204 这一轮（KKTexInfo1204b 没有 dump）。逐项列：
+    - c01／c05／c11 的 `_NormalMap`→`_NormalMapForMatCap`（2048²，前后相邻）：受影响。它支撑的是「两个物件内容相同」，进而让 A 线的 ME 白名单那条路在这张图上看不出后果。**作废，等重拍**。
+    - 跨卡：后一张卡的第一张 dump 会拿到前一张卡同尺寸的暂存 RT，所以「四张卡 PNG hash 相同」也带疑点。但跨卡相同这件事本来就由物件 id 相同（-145072／-145076／-145050）支撑，id 不经过 Blit，结论不受影响。`sameObject=False` 同理。
+    - c03 的 `_Set_MatcapMask`→`_NormalMap`（两张都是 4096²，前后相邻）：读出来不同（hash 6953… 和 E3C7…）。这是这一轮唯一一组同尺寸的通过例，只能证明 4096² 那次 Blit 有画进去，不能推到 2048² 那一对。
+    - 重拍：Blit 前先清成洋红色；dump 顺序改成 `_NormalMap`、`_MainTex`（2048²，正控）、`_NormalMapForMatCap`、`_NormalMap`；每张 dump 记下像素 FNV 与洋红像素数。
+  - 原作 matcap dump 的 PNG 长度 141241，和我们 2026-12-03 日志 `_MatCap_Sampler bytes=141241 fnv=566c3bc9e50a2753` 一样长；dump 的 FNV-1a 64 是 `428991c9e50a2753`，**低 40 位相同、高 24 位不同**。我原本写「这强烈指向同一份字节」，**撤回**：同一份字节跑同一支 FNV，所有位都应该相同；位数对不上，表示两边不是同一支 hash，或者输入范围不同，那两个值本来就不可比，低 40 位相同也不是证据（协调者 2026-12-04）。和「问错型别得到的 null」同一类：工具不报错，只是给出一个看起来有意义的数字。141241 这个长度只说明编码后大小一样。要比就把两边都用同一条 Blit 路径 dump 成 PNG 再逐字节比；编码路径不同就比解码后的像素。
 - **反面**：第一次跑时开关被 runner 清掉了（它会清所有 `OK_*` 环境变数），没写出 texinfo。加了 `--tex-info`，在清完之后才设开关，第二次才写出来。
 - `BepInEx/plugins` 跑前跑后 510 个档的 SHA-256 逐项相同。
-- KKMatcap1204 那一轮起 KK 前已问过 A 线。runner 现在会在跑前把 `BepInEx/config` 和 `plugins` 逐字节存一份，跑后比对，结果写进 `<输出>/bepinex_compare.txt`：config 3311 个档、plugins 510 个档，0 个不同。另外拿 09:30 的基线（`Saved/Tests/KKConfigBaseline1204/`）用 PowerShell 独立比了一次，也是 0 differ。这个比对还**没做反面测试**（没有故意改一个档去确认它报得出来）。
-
+- KKMatcap1204 那一轮起 KK 前已问过 A 线。runner 现在会在跑前把 `BepInEx/config` 和 `plugins` 逐字节存一份，跑后比对，结果写进 `<输出>/bepinex_compare.txt`：config 3311 个档、plugins 510 个档，0 个不同。另外拿 09:30 的基线（`Saved/Tests/KKConfigBaseline1204/`）用 PowerShell 独立比了一次，也是 0 differ。反面测试后来补做了：`run_kk_card_shot.lua --selftest-watch <资料夹>` 用同一组 snapshot／differ 函数，在基线副本（3311 档）上改 1 个 byte、加 1 个档，报出的正好是 `changed Accessory_States.cfg` 与 `added ok_selftest_added.tmp` 两项；放回后 0 differ，PASS。所以比对工具可信，09:30 的基线也是 0 differ，09:23 那批改写「改了内容」的可能性降低。但 09:23 之前没有基线，只能写「无法排除」，不能写成「已排除」。
 ## 2026-12-04　C063／C064 毛球三联拍：开关只动毛球，常数项把大小拉回原作的 98～101%，边缘仍是光滑的（F 組，f-yvonne）
 
 F 树读卡器（DLL 02:21），T-pose 正交正面（focus 0,-37.18,146.5，ortho 54.6），`OK_TESS_DISPLACE=0` 对默认。原作用 `HsinHeadTpose1204`（C063＝Card0，C064＝Card1），没有重拍。

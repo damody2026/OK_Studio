@@ -97,7 +97,9 @@ public sealed class KKCardShot : BaseUnityPlugin {
     private static readonly string[] FloatProps = { "_MatCap", "_Is_NormalMapForMatCap", "_BumpScaleMatcap", "_BlurLevelMatcap", "_Is_BlendAddToMatCap", "_Is_LightColor_MatCap", "_Tweak_MatcapMaskLevel", "_Inverse_MatcapMask", "_Rotate_MatCapUV" };
     // _NormalMap and _NormalMapForMatCap too: the original's MaterialEditor converts only {NormalMap, NormalMapDetail,
     // BumpMap} (A line, MaterialEditorPlugin.cs:228-230), so the two maps built from one payload should differ in content.
-    private static readonly string[] DumpProps = { "_MatCap_Sampler", "_Set_MatcapMask", "_NormalMap", "_NormalMapForMatCap" };
+    // _MainTex (2048², known different content) sits between the two normal maps: the positive control that a
+    // same-size dump right after another one reads its own texture.
+    private static readonly string[] DumpProps = { "_MatCap_Sampler", "_Set_MatcapMask", "_NormalMap", "_MainTex", "_NormalMapForMatCap", "_NormalMap" };
     private static void WriteTexInfo(ChaControl cha, string output) {
         using (var w = new StreamWriter(output + ".texinfo.tsv")) {
             w.WriteLine("colorSpace\t" + QualitySettings.activeColorSpace);
@@ -134,13 +136,20 @@ public sealed class KKCardShot : BaseUnityPlugin {
                             string file = output + ".tex" + m + p + ".png";
                             var rt = RenderTexture.GetTemporary(t.width, t.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
                             var prev = RenderTexture.active;
+                            // GetTemporary hands back the RT the previous same-size dump used: clear it to magenta
+                            // first, so a Blit that drew nothing reads back magenta, not the previous texture.
+                            RenderTexture.active = rt; GL.Clear(true, true, new Color(1f, 0f, 1f, 1f));
                             Graphics.Blit(t, rt);
                             RenderTexture.active = rt;
                             var read = new Texture2D(t.width, t.height, TextureFormat.RGBA32, false);
                             read.ReadPixels(new Rect(0, 0, t.width, t.height), 0, 0); read.Apply();
                             RenderTexture.active = prev; RenderTexture.ReleaseTemporary(rt);
+                            byte[] px = read.GetRawTextureData();
+                            ulong h = 14695981039346656037UL; int magenta = 0;
+                            for (int i = 0; i < px.Length; i++) { h ^= px[i]; unchecked { h *= 1099511628211UL; } }
+                            for (int i = 0; i + 3 < px.Length; i += 4) if (px[i] == 255 && px[i + 1] == 0 && px[i + 2] == 255) magenta++;
                             File.WriteAllBytes(file, read.EncodeToPNG()); UnityEngine.Object.Destroy(read);
-                            w.WriteLine("dump\t" + m + "\t" + p + "\t" + file);
+                            w.WriteLine("dump\t" + m + "\t" + p + "\t" + file + "\tid=" + t.GetInstanceID() + "\tpixfnv=" + h.ToString("x16") + "\tmagenta_px=" + magenta + "/" + (px.Length / 4));
                         } catch (Exception e) { w.WriteLine("dump\t" + m + "\t" + p + "\tERROR " + e.GetType().Name + ": " + e.Message); }
                     }
                     try {
