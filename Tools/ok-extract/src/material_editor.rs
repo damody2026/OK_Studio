@@ -264,9 +264,24 @@ pub(crate) fn selected_hair_gloss_texture(
     // `Missing mod detected [Augh.HairHighlight] but matching ID found` and keeps drawing it (B line,
     // 2026-12-04). The not-installed branch is the only one that changes; an installed mod still resolves
     // its own local slot in its own zip, because the merged catalog's ids collide.
+    //
+    // `OK_NO_GLOSS_FALLBACK=1` restores the old bail-out. It exists so the picture half can be shot from
+    // **one** build: a gloss mask is something you look at, and a log line saying the mask was chosen only
+    // proves the data arrived, not that it reached the screen. With the switch, both arms run the same
+    // binary and each says which one it took, so "the arm did nothing" and "the arm was never on this
+    // path" cannot print the same thing.
+    let fallback_off = std::env::var("OK_NO_GLOSS_FALLBACK").as_deref() == Ok("1");
     let absent_gloss_guid = gloss_resolve
+        .filter(|_| !fallback_off)
         .filter(|r| guid_path(guid_index, &r.mod_id).is_none());
     if let Some(resolve) = gloss_resolve {
+        if fallback_off && guid_path(guid_index, &resolve.mod_id).is_none() {
+            // The old behaviour, restored verbatim: `guid_path(...)?` left the whole function here.
+            eprintln!("ok-extract: hair gloss id={} guid={} is not installed and OK_NO_GLOSS_FALLBACK=1: \
+                leaving with no mask (the behaviour before 2026-12-04)",
+                card.hair_gloss_id, resolve.mod_id);
+            return None;
+        }
         if let Some(zip) = guid_path(guid_index, &resolve.mod_id) {
             let catalog = crate::list::zipmod_catalog(zip);
             let entry = catalog.get_slot(433, resolve.slot, resolve.local_slot)?;
