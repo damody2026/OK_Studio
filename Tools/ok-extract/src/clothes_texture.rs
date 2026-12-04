@@ -679,6 +679,22 @@ pub(crate) fn dump_runtime_texture_settings(parts: &[crate::session::SessionPart
         // `v1=float4(UV.x,1-UV.y,0,0)`; only the clothes varyings branch multiplies it).
         // So "UV times a cbuffer value plus an offset" is real, and these are that value. Printed next to
         // `wrap=` because a tiling above 1 only repeats at all under a wrapping address mode.
+        // "A slot we did not record" has two very different meanings that look identical in the settings dump:
+        // we carry no picture for it at all (UE then binds the slot's declared default -- `white`, cube or
+        // volume, `KKNativeSkin.cpp:82-85` with `KKRuntimeSharedMaterial.cpp:99`), or we DO carry the bytes and
+        // only the sampler record is missing, which is an instrument installed half way whose silence reads as
+        // "there is nothing there". Both counts are printed with the totals as the denominator, and the names
+        // are listed, because a count alone cannot say which slot is in which set.
+        let runtime: std::collections::BTreeSet<&str> = p.runtime_textures.keys()
+            .filter(|k| !k.starts_with("#state:")).map(String::as_str).collect();
+        let carried: std::collections::BTreeSet<&str> = p.shader_textures.keys().map(String::as_str).collect();
+        let only_bytes: Vec<&str> = carried.difference(&runtime).copied().collect();
+        let only_record: Vec<&str> = runtime.difference(&carried).copied().collect();
+        crate::profile::line(format!(
+            "OKTEXSET-SLOTS {i} role={} name={} runtime={} shader_textures={} \
+             bytes_without_record={} {:?} record_without_bytes={} {:?}",
+            p.role, p.name, runtime.len(), carried.len(),
+            only_bytes.len(), only_bytes, only_record.len(), only_record));
         let st = |v: &[f32; 4]| format!("{:.4},{:.4},{:.4},{:.4}", v[0], v[1], v[2], v[3]);
         crate::profile::line(format!(
             "OKTEXSET-ST {i} role={} name={} main={} normal={} normal_detail={} normal_mask={} \
