@@ -883,15 +883,24 @@ pub(crate) fn normal_source_srgb(source_srgb: bool, me_override: bool, matcap_sl
 /// `accessories.rs` does take one, so without this the arm would treat one run of bytes two ways and a photograph of it
 /// would show half a hypothesis. With the switch off this is byte-identical to `convert_runtime_normal_map`: the same
 /// call with `source_srgb` false.
-pub(crate) fn convert_runtime_normal_map_me_override(png: Vec<u8>) -> Vec<u8> {
+/// `flip_rows`: from `extract::body_normal_flip_rows`, not a constant. Until 2026-12-04 this landing flipped a
+/// MaterialEditor override like the body's own bundle map, and then its rows ran opposite to the ME `_MainTex`'s,
+/// so the body sampled it upside down -- c01's two vertical lines were the map's alpha-0 gaps between islands
+/// (F group, `cf10e0390`). That also answers the question
+/// `the_two_normal_landings_differ_by_exactly_one_row_flip` left open: it was **the body that had one flip too
+/// many**, not the matcap that lacked one.
+pub(crate) fn convert_runtime_normal_map_me_override(png: Vec<u8>, flip_rows: bool) -> Vec<u8> {
     // The body `_NormalMap` landing is not the matcap one, so only the `all` reach includes it.
-    if me_normal_srgb() != MeNormalSrgb::All { return convert_runtime_normal_map(png); }
+    if me_normal_srgb() != MeNormalSrgb::All {
+        return convert_runtime_normal_map_rows_uncached(png, false, flip_rows);
+    }
     if crate::texture_bake::skip_transforms_for_measurement() { return png; }
     // `normal_raw()` is bypassed on purpose: this switch exists to restore exactly the linearisation it turns off,
     // and only for a picture the original holds as an sRGB texture. Its own cache key, so neither arm reads the
-    // other's entry.
-    png_transform_cache::transform("runtime_normal_me_srgb_v1", &png, &[normal_x_from_red() as u8],
-        || Some(convert_runtime_normal_map_rows_effective(png.clone(), true, true))).unwrap_or(png)
+    // other's entry -- and `flip_rows` joins it, or the two row orders would share one entry.
+    png_transform_cache::transform("runtime_normal_me_srgb_v2", &png,
+        &[normal_x_from_red() as u8, flip_rows as u8],
+        || Some(convert_runtime_normal_map_rows_effective(png.clone(), true, flip_rows))).unwrap_or(png)
 }
 
 pub(crate) fn normal_map_stored_png(png: Vec<u8>, source_srgb: bool, flip_rows: bool) -> Vec<u8> {
@@ -1688,21 +1697,30 @@ mod normal_entry_tests {
     #[test]
     fn the_body_normal_map_arms_are_three_different_pictures() {
         let mut checked = 0;
+        // **The arm selection, not a constant.** Before 2026-12-04 this read `rows(_, false, true)` for the
+        // default and `rows(_, false, false)` for the flip arm. `cf10e0390` moved the default to the
+        // override's own rows, and this gate would have gone on **passing** against the old pair while its own
+        // claim had stopped being about `extract.rs`'s arms -- a gate that keeps measuring the thing it used
+        // to measure is indistinguishable from one that still measures the right thing.
+        let flip_default = crate::extract::body_normal_flip_rows(true);
+        assert!(!flip_default, "the default arm must keep the override's rows; set no OK_ME_BODY_NORMAL_NOFLIP \
+                                for this gate (got flip={flip_default})");
         for (name, png) in sources() {
-            let default = super::convert_runtime_normal_map_rows_uncached(png.clone(), false, true);
-            let noflip = super::convert_runtime_normal_map_rows_uncached(png.clone(), false, false);
+            let default = super::convert_runtime_normal_map_rows_uncached(png.clone(), false, flip_default);
+            let flip_arm = super::convert_runtime_normal_map_rows_uncached(png.clone(), false, !flip_default);
             let pixels = |p: &[u8]| image::load_from_memory(p).unwrap().to_rgba8().into_raw();
             // `raw` is the source itself: it must not already equal what converting produces.
             assert_ne!(pixels(&png), pixels(&default), "{name}: RAW and the default arm are the same picture");
             // The sRGB arm that is deliberately absent: with `normal_raw()` on (the default) asking for it changes
             // nothing, which is why it is not an arm.
             if super::normal_raw() {
-                assert_eq!(pixels(&super::convert_runtime_normal_map_rows_uncached(png.clone(), true, true)), pixels(&default),
+                assert_eq!(pixels(&super::convert_runtime_normal_map_rows_uncached(png.clone(), true, flip_default)), pixels(&default),
                     "{name}: OK_NORMAL_RAW makes source_srgb a no-op, so an sRGB arm would be a silent control");
             }
             // A source one row tall, or one symmetric in y, would legitimately be flip-invariant; these are not.
             if image::load_from_memory(&png).unwrap().height() > 1 {
-                assert_ne!(pixels(&noflip), pixels(&default), "{name}: NOFLIP and the default arm are the same picture");
+                assert_ne!(pixels(&flip_arm), pixels(&default),
+                    "{name}: the OK_ME_BODY_NORMAL_NOFLIP=0 arm and the default arm are the same picture");
                 checked += 1;
             }
         }
@@ -1751,8 +1769,16 @@ mod normal_entry_tests {
                     "{name} {slot}: the arm must be off until OK_ME_NORMAL_SRGB is set");
             }
             // The body's `_NormalMap` landing: the same, for the path that converts rows only.
-            assert_eq!(super::convert_runtime_normal_map_me_override(png.clone()),
-                super::convert_runtime_normal_map(png), "{name}: the body landing's arm must be off too");
+            //
+            // The comparand carries the **same `flip_rows`**, not `convert_runtime_normal_map`'s hardcoded flip.
+            // Those were the same thing until 2026-12-04, when the MaterialEditor default moved to the
+            // override's own rows (`cf10e0390`). Comparing against the flipped one would make this fail for a
+            // **row order**, while its claim is that the sRGB arm is off — the second time today that this
+            // gate's comparand drifted from the thing it is named after.
+            let flip = crate::extract::body_normal_flip_rows(true);
+            assert_eq!(super::convert_runtime_normal_map_me_override(png.clone(), flip),
+                super::convert_runtime_normal_map_rows_uncached(png, false, flip),
+                "{name}: the body landing's arm must be off too");
         }
     }
 

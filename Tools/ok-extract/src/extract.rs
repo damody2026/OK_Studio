@@ -2,6 +2,26 @@
 //! per-stage functions (Docs/OK_EXTRACT_REFACTOR_PLAN.md); the items it uses live in the crate root.
 use super::*;
 
+/// Whether the body's normal map rows are flipped before upload. Its own bundle map: **yes** (`Graphics.Blit`
+/// reverses our decoder's row direction). A card's MaterialEditor override: **no**, the same
+/// `flip_rows = !overridden` as every other MaterialEditor override path (`head_body.rs`, `push.rs`,
+/// `accessories.rs`). Until 2026-12-04 the body flipped the override too, so it sampled it upside down against
+/// the ME `_MainTex`: c01's two vertical lines were the map's alpha-0 gaps between islands (F group,
+/// `cf10e0390`; ERROR_LOG 2026-12-04).
+///
+/// `OK_ME_BODY_NORMAL_NOFLIP=0` brings the old flip back, which is **the opposite sense from before this
+/// change**: the switch used to be the opt-in for not flipping, and not flipping is now the default. It is kept
+/// under the same name so the two trees have one switch, and because what a shot taken under it needs to say is
+/// "the old row order", whichever side of the default that is.
+///
+/// This is a function rather than an expression inside the job because the arms' gate has to measure **the arm
+/// selection**, not a hardcoded `true`: a gate that keeps comparing `rows(_, false, true)` against
+/// `rows(_, false, false)` would go on passing after the default moved, while the claim in its name
+/// ("the three arms are three different pictures") had stopped being about the arms at all.
+pub(crate) fn body_normal_flip_rows(from_material_editor: bool) -> bool {
+    !from_material_editor || std::env::var("OK_ME_BODY_NORMAL_NOFLIP").is_ok_and(|v| v == "0")
+}
+
 /// Runtime APNG editing already owns the exact current card metadata. Reuse
 /// the same extraction pipeline without saving a temporary source PNG or
 /// resolving a stale filename/SQL card cache. The path is report provenance
@@ -699,8 +719,8 @@ pub(crate) fn extract_session_from_info(
             // `none`: ignore the override (the body's own map, as before the routing fix). `raw`: apply it with no
             // conversion. `noflip`: convert without the row flip. Each says so, so a shot can never be mistaken for
             // a default run.
-            let (skip_me, raw, noflip) = (std::env::var_os("OK_NO_ME_BODY_NORMAL").is_some(),
-                std::env::var_os("OK_ME_BODY_NORMAL_RAW").is_some(), std::env::var_os("OK_ME_BODY_NORMAL_NOFLIP").is_some());
+            let (skip_me, raw) = (std::env::var_os("OK_NO_ME_BODY_NORMAL").is_some(),
+                std::env::var_os("OK_ME_BODY_NORMAL_RAW").is_some());
             // What the original does to this override is settled down to the shader it blits with (kk_decomp
             // `MaterialEditorPlugin.cs:533`: `normal_convert` when alpha(0,0) is not ~1, which is these five cards)
             // and that shader is the `(1, g, b, a)` these functions already do. What is **not** readable from the
@@ -716,8 +736,10 @@ pub(crate) fn extract_session_from_info(
             // The draw material's slot name is what the original asked for; `MaterialEditor` means the card overrode it.
             let slot = mesh.mat.as_ref().and_then(|m| ["_NormalMap", "_NormalMask", "_BumpMap"].into_iter()
                 .find_map(|p| m.slot(p).filter(|n| !n.is_empty()).map(|n| format!("{p}={n}")))).unwrap_or_else(|| "-".into());
+            // The flip arm now names the **restored old order**, because not flipping became the default.
+            let flip_restored = body_normal_flip_rows(true);
             let arm = if skip_me { " arm=OK_NO_ME_BODY_NORMAL" } else if raw { " arm=OK_ME_BODY_NORMAL_RAW" }
-                else if noflip { " arm=OK_ME_BODY_NORMAL_NOFLIP" } else { "" };
+                else if flip_restored { " arm=OK_ME_BODY_NORMAL_NOFLIP=0 (old flip restored)" } else { "" };
             crate::profile::line(format!("ok-extract: body normal map from={} slot={slot} bytes={}{arm}",
                 if from_card.is_some() { "MaterialEditor" } else { "the body's own material" },
                 from_card.as_ref().or(mesh.normal_map_png.as_ref()).map_or(0, Vec::len)));
@@ -735,12 +757,16 @@ pub(crate) fn extract_session_from_info(
                     // ways" could not be read off a log at all -- the half-installed-instrument shape.
                     let (arm_name, out) =
                         if me_override && raw { ("me_override+raw: passthrough, NO conversion", png) }
-                        else if me_override && noflip { ("me_override+noflip: rows(false,false)", crate::clothes_texture::convert_runtime_normal_map_rows(png, false, false)) }
                         // `OK_ME_NORMAL_SRGB=1` reaches this landing too (2026-12-04): the same override also lands as
                         // `_NormalMapForMatCap`, which takes an sRGB decision in `accessories.rs`, so leaving this one
                         // out would give one run of bytes two treatments. With the switch off it is the same call as
                         // before, `source_srgb` false.
-                        else if me_override { ("me_override: me_override arm", crate::clothes_texture::convert_runtime_normal_map_me_override(png)) }
+                        // `flip_rows` comes from `body_normal_flip_rows(true)`, so the default keeps the override's
+                        // own rows and `OK_ME_BODY_NORMAL_NOFLIP=0` restores the old flip. The three arms stay
+                        // three different outputs (RAW / old flip / default), which is what the arms gate asserts.
+                        else if me_override { (if flip_restored { "me_override: rows(false,true), old flip restored" }
+                                               else { "me_override: rows(false,false), the override's own rows" },
+                            crate::clothes_texture::convert_runtime_normal_map_me_override(png, flip_restored)) }
                         else { ("bundle: convert_runtime_normal_map", convert_runtime_normal_map(png)) };
                     crate::profile::line(format!("ok-extract: body normal map OUT arm={arm_name}"));
                     crate::clothes_texture::note_normal_map("body", "_NormalMap", &out, false);

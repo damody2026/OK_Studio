@@ -2628,20 +2628,70 @@ fn matcap_normal_landing_stores_what_the_body_landing_stores() {
     assert_eq!(flags("_NormalMapa"), (0, 0), "the matcap normal family moves together");
 }
 
-/// What is still different between the two landings, pinned as an assertion rather than remembered.
+/// The **other half** of the row-order invariant: the body's own bundle map is still flipped
+/// (`Graphics.Blit` reverses our decoder's row direction), while a MaterialEditor override keeps its rows. Ported
+/// from `cf10e0390` (F group) to E's symbols -- E's override path goes through
+/// `convert_runtime_normal_map_me_override`, which F does not have.
 ///
-/// As of revision 52 the gamma half is gone, but on a real card the two landings are not yet equal: the body's
-/// stored bytes are the matcap's with the rows flipped (measured on c01, `f7b9f3e35e21b933` vs
-/// `fa17bf46d3b26afb`, which are the coordinator's "common base + flip" and "common base"). Whether it is the
-/// matcap that lacks a flip or the body that has one too many is **not settled** — the original cannot tell us by
-/// construction, because MaterialEditor hands both properties the same `Texture` instance, so one of our two sides
-/// is wrong and deciding which needs a comparison against the original.
+/// It is a separate gate because the boundary "ME override vs the bundle's own texture" carries **two**
+/// properties, and one gate per property: this one is the row order, and
+/// `the_me_override_srgb_arm_reaches_overrides_only` is the colour space. A single gate covering both would
+/// pass while one of them had moved.
 ///
-/// Until then this asserts the shape of what remains: exactly one row flip, no third difference. A third kind of
-/// divergence appearing later turns this red, which is the part that cannot be left to memory. When the flip
-/// question is answered this tightens to plain equality.
+/// Found by comparing this port's line counts against the original commit: the `overridden = false` side had no
+/// gate on E at all, so "the bundle map still flips" was an unasserted half of the invariant. That is what the
+/// line-count check is for -- it separates "applied that one change" from "applied most of it".
 #[test]
-fn the_two_normal_landings_differ_by_exactly_one_row_flip() {
+fn the_body_bundle_normal_still_flips_while_an_override_keeps_its_rows() {
+    use super::*;
+    // A comparison run may set the switch; then this gate is about another arm and says so instead of failing.
+    if std::env::var_os("OK_ME_BODY_NORMAL_NOFLIP").is_some() {
+        eprintln!("OK_ME_BODY_NORMAL_NOFLIP is set: this gate is about the default arm, skipped");
+        return;
+    }
+    for overridden in [true, false] {
+        assert_eq!(crate::extract::body_normal_flip_rows(overridden), !overridden,
+            "overridden={overridden}: an override keeps its rows, the bundle's own map is flipped");
+    }
+    // Two rows, told apart by their values, so the assertion is about order and not about conversion.
+    let mut source = image::RgbaImage::new(1, 2);
+    source.put_pixel(0, 0, image::Rgba([32, 90, 120, 140]));
+    source.put_pixel(0, 1, image::Rgba([80, 180, 200, 220]));
+    let png = encode_png(&source).unwrap();
+    let rows = |bytes: &[u8]| crate::teximg::load_from_memory(bytes).unwrap().into_rgba8();
+    // The override: `extract.rs`'s `me_override` arm, with the flip the arm selection gives it.
+    let me = rows(&crate::clothes_texture::convert_runtime_normal_map_me_override(
+        png.clone(), crate::extract::body_normal_flip_rows(true)));
+    assert_eq!((me.get_pixel(0, 0).0, me.get_pixel(0, 1).0),
+               ([255, 90, 120, 140], [255, 180, 200, 220]), "ME override rows");
+    // The bundle's own map: `extract.rs`'s `else` arm. Still flipped.
+    let own = rows(&crate::clothes_texture::convert_runtime_normal_map(png));
+    assert_eq!((own.get_pixel(0, 0).0, own.get_pixel(0, 1).0),
+               ([255, 180, 200, 220], [255, 90, 120, 140]), "the bundle map's rows must still be flipped");
+}
+
+/// The two landings' row order, pinned as an assertion rather than remembered.
+///
+/// **This gate used to say "exactly one row flip" and that is no longer what it asserts** (2026-12-04). Two
+/// things changed under it, in this order:
+///
+/// 1. The flip question it called "not settled" was **answered**: `cf10e0390` (F group) found the body was
+///    flipping a MaterialEditor override like the body's own bundle map, so it sampled it upside down against
+///    the ME `_MainTex` — c01's two vertical lines were the map's alpha-0 gaps between islands. It was the body
+///    that had one flip too many. So this tightens to the plain equality the old comment promised.
+/// 2. Its stated reason was **retracted**: it said MaterialEditor hands both properties the same `Texture`
+///    instance, so one of our two sides had to be wrong. B line measured the two textures on c01 as having
+///    **different FNV** ⇒ that premise is not established on this card and unmeasured on others, so it is not
+///    what makes the equality required. What makes it required is the measurement in 1.
+///
+/// The two readings that look contradictory are about different layers and both stand: the **source payload**
+/// is one picture, while the **textures handed to UE** were two, because one landing encoded it once more
+/// (`89f4c27a1` removed that). After both changes they agree.
+///
+/// The negative control is the other arm: with the old flip restored the equality must fail, or this gate would
+/// pass on any pair of pictures that happen to be flip-symmetric.
+#[test]
+fn the_two_normal_landings_store_the_same_rows() {
     use super::*;
     let mut source = image::RgbaImage::new(2, 3);
     for (i, p) in [[255, 10, 240, 255], [255, 128, 128, 255], [255, 200, 30, 255],
@@ -2651,12 +2701,18 @@ fn the_two_normal_landings_differ_by_exactly_one_row_flip() {
     let png = encode_png(&source).unwrap();
     let matcap = crate::clothes_texture::normal_map_stored_png_from(
         png.clone(), false, false, false, "_NormalMapForMatCap");
-    let body = crate::clothes_texture::convert_runtime_normal_map_rows_uncached(png, false, true);
     let rows = |bytes: &[u8]| crate::teximg::load_from_memory(bytes).unwrap().into_rgba8();
-    let mut flipped = rows(&matcap);
-    image::imageops::flip_vertical_in_place(&mut flipped);
-    assert_eq!(flipped.into_raw(), rows(&body).into_raw(),
-        "the landings must differ by one row flip and nothing else");
+    let flip_default = crate::extract::body_normal_flip_rows(true);
+    assert!(!flip_default, "the default must keep the override's rows (got flip={flip_default})");
+    let body = crate::clothes_texture::convert_runtime_normal_map_rows_uncached(
+        png.clone(), false, flip_default);
+    assert_eq!(rows(&matcap).into_raw(), rows(&body).into_raw(),
+        "the two landings must store the same rows");
+    // Negative control: the arm that restores the old flip must NOT match, so the equality above is not a
+    // property of this fixture.
+    let old = crate::clothes_texture::convert_runtime_normal_map_rows_uncached(png, false, !flip_default);
+    assert_ne!(rows(&matcap).into_raw(), rows(&old).into_raw(),
+        "the restored-flip arm must differ, or this fixture is flip-symmetric and proves nothing");
 }
 
 #[test]
