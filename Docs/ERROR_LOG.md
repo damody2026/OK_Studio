@@ -13839,3 +13839,29 @@ let displayed = mods::uncensor_genital_displayed(…) && card::son_is_drawn();
   - A／B（`OK_NORMAL_X_FROM_RED=0`，旧的灰衣转换）：开关到得了：C037 `衣服1` 存进去的法线 fnv 由 5f5ec712dcbb32ec 变成 b63fcae40d5d7d92。**但画面与预设逐像素相同**：三张卡正面 `changed_px=0`，mean 0.05～0.08，和同组态 r1 对 r2 一样。11-29 同一个开关让 C039 正面从 92.3 变成 117.1。
   - ⇒ 现在 KKUTS 衣服的法线图在这个打光下**对画面没有可见作用**。原因分不开：打光太平（N·L 不重要），还是衣服的法线没被用到（例如没绑上）。这件事本身要立案，回归的判定等它分开之后再做。
   - 下一步（未做）：在衣服部件上毒化法线（`ok.Debug.PoisonMips <衣服部件> _NormalMap 0 grid`），看画面变不变。变 ⇒ 是打光太平；不变 ⇒ 法线没被用到。
+- **补协调者要的五件**（同日，F 树 bb4e8dc9c）：
+  - **合并的逐 hunk 凭据**（对 8decb4980^1 与 8decb4980 逐档 diff；凡被拿掉、又不在合并基底 1908246ca 里的行，都用 `git log -S` 追它是哪一笔加的）：
+    - `card.rs`：拿掉 2 行，都在基底里（是 E 删的），F 独有的 0 行。
+    - `extract.rs`：拿掉 41 行，F 独有 21 行，都追到 cf10e0390／a40cf9816。另有 4 行 `-S` 因引号追不到，但都在同一个 hunk 里（`convert_body_normal_map`、`body_normal_from_me`），是同一个功能。
+    - `oklib.rs`：F 独有 2 行，追到 34819a987（KK 卡提示句）。
+    - `tests.rs`：F 独有 10 行，都是 cf10e0390 的守门 `body_material_editor_normal_keeps_rows_like_other_overrides`。E 有同一条不变式的守门（合并后 `tests.rs:2653` 断言 `body_normal_flip_rows(overridden) == !overridden`，`:2701` 是反面臂）。
+    - ⇒ 没有指不回那 4 笔的行。
+  - **`cargo test --release -j 8 --lib`**（合并后）：`test result: ok. 635 passed; 0 failed; 565 ignored`，与 E 合并前的 635 相同。A 线之后的 c463783ff／df6b81134（636）还没并进来。
+  - **正控只动列序**：`clothes_texture.rs:917-920`，`OK_ME_NORMAL_SRGB` 未设时两臂都走 `convert_runtime_normal_map_rows_uncached(png, false, flip_rows)`，差别只有 `flip_rows`。
+  - **5/5 都随开关改变，加负控**（`Inv1204/flip0b`、`def2`）：
+    - c01、c02、c04、c05、c11 存档 fnv 都由 9b87abe98534548e 变成 16aca4affd353e9b。
+    - 负控 c07（log `from=the body's own material`，`arm=bundle`）两次都是 d4ac2111363b0a75，逐位相同。
+    - c03 两次都印 ME 那一行，所以它不是负控，改用 c07。
+  - **`DumpPartMaterial` 的 found=0 是我用错，不是指令坏了**：
+    - 它只在最后一个参数是**已存在**的资料夹时才把它当 PNG 目录（`KKPreviewDebug.cpp:306`）；不存在时会接进部件名，变成找 `o_body_a F:/…/dump`。
+    - 资料夹先建好就正常：c01 列出 `o_body_a` 两个元件。
+    - 这是会制造假「没有」的用法陷阱。建议改成「最后一个参数像路径但不存在」时直接报错（UE 侧，一行，未改）。
+  - **两槽同字节、不同 srgb 旗标**（读数，UE 侧，c01 `Inv1204/def2/Card01.exec1.txt`）：
+    - ok-extract 的 log：`_NormalMap` srgb=false、`o_body_a_NormalMapForMatCap` srgb=true，字节相同（fnv 9b87abe9）。
+    - **UE 实际绑的是同一个物件**：两个参数都是 `Texture2D_32 uid=128172 srgb=0`，`mip0_fnv=ecfb74f357987f51`。
+    - 平坦区（alpha 126..130 且 G<250，n=246,534）的 G 众数：同步后 **127／126／125**（线性，(乙) 在写入时解过码）；同步前 `_NormalMap` 是 186／187，ForMatCap 是 222／221。
+    - ⇒ 著色器两槽都读到约 0.5，**现在送到著色器的值是对的**。
+    - 但 ok-extract 对 ForMatCap 仍标 srgb=true。bytes 已经是线性的，这个旗标是错的。只是因为 UE 按字节共用了先建出来的那个 srgb=0 物件，才没生效。**一旦建立顺序反过来，两槽都会被多解一次 gamma**（`_NormalMap` 读成约 0.21）。这是潜在的顺序依赖缺陷，落点在 ok-extract（`accessories.rs` 的 sRGB 决定），交 A 线。
+  - **球外计数的余数有解释**（`Inv1204/radius2`，同组态 same 差 ≤1）：
+    - 无斑卡 c10 是 1,507，与修好的 5 张（1,231～1,550）同一个水平 ⇒ 约 1.3k 是乾净画面本来就有的量，这一列结案。
+    - c03 只有 19，它的 `_Is_NormalMapForMatCap` 是 1（其余是 2），外推比较小。c09 是 2,094。c06、c07、c08、c12 的身体大多被衣服遮住，是 0～4。
