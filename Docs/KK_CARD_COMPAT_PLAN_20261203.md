@@ -10695,3 +10695,130 @@ clip_scene()：clip 空 ⇒ Maker；選了 clip ⇒ correct_arm=false
 是 ⇒ 真缺陷，與對照無關：同一個畫面裡角色的比例不該因為選了動作而改變
      ⇒ 要修的是「釘住一種場景語義」，不是那個預設
 ```
+
+## 一之一百五十　裁決定案（憑據換成 KK 自己的程式）；而一條紅的守門其實在斷言一個沒壞的東西
+
+A 線，E 樹，`1e8c5832e`／`5c83abd83`／`ab48da72b`（本機未 push）。
+
+### 一、憑據換成真的來源，而那個模型預測了**兩欄**
+
+```
+ChaControl.cs:577-600 ＋ ChaReference.cs:296-299
+ :579  float x2 = ((!…enableCorrectArmSize)  ? 1f : 0.92f);
+ :580  float y2 = ((!…enableCorrectHandSize) ? 1f : 0.9f);
+ :585/:590 CORRECT_ARM_L/R .localScale = new Vector3(x2, 1f, 1f);
+ :595/:600 CORRECT_HAND_L/R.localScale = new Vector3(1f, y2, z2);
+⇒ 0.92／0.9、x-only／yz-only **全是 KK 自己的字面值**，我們那兩行是逐行移植
+分母：該樹 15194 個 .cs；forearm01 33 命中、enableCorrect*Size 54 命中、三份建置各一套
+```
+```
+而旗標**不是按 clip 的，是按進哪個場景設的全域布林**：
+Manager\Character.cs:289 只設 hand=true，**ArmSize 從來沒被設** ⇒ C# bool 預設 false
+CustomScene.cs:66 進捏人 ⇒ arm=true；:129 離開 ⇒ arm=false
+CharaStudio 這份建置**沒有任何地方設 enableCorrectArmSize** ⇒ 預設 false
+⇒ B 線的 CharaStudio 讀數**整個被解釋**：forearm 12/12 = (1,1,1)、hand = (1,0.9,0.9)
+```
+> **一個模型同時預測一筆獨立讀數的兩欄，比對上一欄強得多** —— 對上一欄還可能是湊的。
+
+⇒ **裁決定案**：無 clip 的預設維持 `Maker`，依據是 `ChaControl.cs:579` ＋ `CustomScene.cs:66`
+（原作的捏人畫面前臂真的是 0.92），**不再是我們自己的測試**。「暫定」拿掉。
+
+### 二、而那個「原作背書」撤回了 —— 協調者在它查之前點名
+
+```
+session.rs:6479-6491 兩個值都是**從我們自己的 session 讀回來的**（設 anim_scene_mode = 0 / 3）
+⇒ 「我們的程式做了我們的程式做的事」⇒ 撤回
+```
+> 它一則之內更正了一個 fixture、又用同一類東西背書
+> ⇒ **「一個我方測試裡的期望值」和「一筆來源讀數」在被引用的時候長得一模一樣，而兩者差一個世界。**
+
+### 三、① 量到了：選動作真的會讓手臂變 8%
+
+```
+同一張卡、同一個 abdata、同一個 exe，只差 clip 名字：
+  f_aruki_00_00_01 ⇒ correct_arm=false ⇒ 1.000000 ⇒ 21.98 cm
+  GSit_00          ⇒ correct_arm=true  ⇒ 0.920000 ⇒ 20.22 cm
+⇒ 真缺陷：同一個畫面裡角色的比例因為選了動作而改變
+成因：**KK 是「進場景時設一次」的全域布林，我們是「每次按 clip 重算」** ⇒ 模型錯
+```
+
+### 四、而那個一行修法被擋住：一個旋鈕管兩件
+
+A 線自己列的清單（按 `scene_mode` 分流、會影響畫面的只有兩項）就是擋它的理由：
+```
+                   Maker          Normal/Studio   H/Esthetic
+limb corrections   forearm 0.92   1.0             1.0        pose.rs:847
+                   hand y/z 0.9   0.9             1.0        pose.rs:848
+expression bone    **不套**        **Studio 才套**  不套       clip_expression_bone_mode
+⇒ set_anim_scene_mode(1) 是**一個旋鈕管兩件** ⇒ 釘成 Maker 會讓表情骨永遠不套
+⇒ 而讀卡器現在（mode 0）在選了 Studio clip 時會套 ⇒ 第二個行為改動順著一行進來
+```
+> **一刀用一個旋鈕改兩件事時，第二件會在沒有人登記的情況下改掉**，
+> 而它的症狀（Studio 動作的臉不對）不會有人連回這一刀。
+
+協調者給的原則＋要的讀數：
+```
+原則：**身體比例是作者性質 ⇒ 要釘住**；**動畫內在的行為跟著 clip 走**
+一行讀數：讀卡器在選了 Studio clip 時 apply_expression_bone 實際套不套、畫面有差嗎
+  有差 ⇒ 兩刀（釘 limb、表情骨跟 clip）
+  沒差／讀卡器裡到不了 ⇒ 一刀，而要寫明「那一項目前不可達」
+⇒ 而那組 Studio 對照的影響面界限就是這兩項（臉／手指若有分歧同樣可疑）
+```
+
+### 五、那條守門不要加紅的 —— 正確形式是兩條綠的
+
+```
+A 線提：「同一張卡在兩個 clip 下 forearm scale 必須相同」，今天 FAIL
+而 Rust 的 clip_scene_mode(..,0) 跟著 clip 走**是按設計的**（它移植的正是 KK 的逐場景旗標）
+壞的是**讀卡器傳 0**
+⇒ 一條在 mode 0 下紅的 Rust 測試 = **斷言一個設計正確的 API 應該有別的行為**
+```
+```
+(a) anim_scene_mode = 1 ⇒ 兩個不同 clip 的 forearm scale **逐位相同** ⇒ 今天就成立，綠
+(b) anim_scene_mode = 0 ⇒ 兩個 clip 的 forearm scale **不同**（1.000000 / 0.920000）⇒ 綠
+⇒ (b) 是 (a) 的反面測試，並把那一筆量到的值變成永久紀錄
+⇒ 該紅的那一條**在讀卡器那側**（它沒釘住），跟著 UE 那一行走
+```
+> **一條紅的守門和一條說謊的守門不同，但有一個共同後果：驗證行不再是可用的訊號** ——
+> 而 B 線正在跑合併後的套件、要讀 `test result:`。
+
+### 六、`7e2ad2cd6`：結論相同，而 A 線的理由是對的那個
+
+```
+協調者的理由：那份文檔是決策帳本，撤回要留著 ⇒ 不要刪
+A 線的理由：**revert 會上桌只因為它寫在協調者維護的那個檔裡、兩棵樹同改會撞 —— 不是內容壞了**
+⇒ 它指出真正的成因，協調者只指出刪掉的後果 ⇒ 採它的
+定案：不 revert、**不搬**（搬動作本身就是對那個撞點的一次編輯，成本高於收益），
+只把那個檔從並給 F 的清單排除（`573dfc22d` 同樣處理）
+```
+**而撞點從源頭拿掉（協調者定的規矩）**：
+```
+Docs/KK_CARD_COMPAT_PLAN_20261203.md 從現在起**只有協調者寫**
+子線的讀數與立案一律寫 Docs/ERROR_LOG.md（或自己的筆記），需要的由協調者引進來
+既有的那幾節（一之一百一十二等）**留在原處不動** ⇒ 撞點不會再長出來，而不需要任何一次編輯
+```
+
+### 七、`bundle_path_cache` 立案（`ab48da72b`）
+
+```
+寫成「非決定性；歸屬未建立」；決定性的那一次要在**同一棵完整樹**上只還原自己那幾個檔再跑全量
+而 `git worktree add --detach` 的樹沒有不進版控的原作資料 ⇒ **那種測法對依賴本機資料的測試無效**
+兩個候選機制都在本輪沒動過的檔（unity.rs:3105 行程級 BUNDLE_CACHE_GENERATION 抹除、
+17 個 clear_bundle_cache 生產呼叫者；:3106 的 gamefs::canonicalize 全域狀態）
+而最重要的一句是它自己寫的：「**它留在驗證行裡本身要修掉**，不是長期標註成已知非決定性 ——
+那等於每次提交都帶一個會說謊的守門」
+⇒ 協調者給優先級：不擋主線，**但在 KK 卡這條線結案之前要修掉**，不要跟著結案一起被接受
+```
+
+### 八、兩件收尾
+
+```
+④ 「bundle 是 0.92 還是 1.0」已有讀數，不必探針：
+   stage=rest cf_j_forearm01_L local_scale=1.000000,... 而 stage=rest 在 shape 碰它之前
+   ⇒ **授權值是 1.0** ⇒ 0.92 只由 pose.rs:847 寫入 ⇒ 協調者那個擔心不成立
+   （而 A 線自己指出：**scale 與 offset 是兩個欄位**，它確認逐位相同的是 offset）
+獨立一列：KK 的閘門是 `hiPoly && sex == 1`；sex 對我們 moot（只 match cf_j_*，男骨 cm_j_*），
+   **而 hiPoly 那一半我們沒有** ⇒ 低模女卡我們照套、KK 不套
+   ⇒ 先答「我們管線裡 hiPoly=false 這個狀態存在嗎」：到不了 ⇒ 寫「潛伏、目前不可達」
+     （和「有界缺陷」是不同的狀態；而百人房間的低模是我們自己的 Instant Meshes，不是 KK 的 hiPoly）
+```
