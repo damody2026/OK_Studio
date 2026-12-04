@@ -29,6 +29,11 @@ local function problem(text) problems[#problems + 1] = text end
 
 local places = data.game_places
 table.sort(places, function(a, b) return a.id < b.id end)
+-- The room an anchor stands in (攻略 R2 #48), taken at its final position from the same boxes and rule
+-- Tools/build_street_city_places.lua uses (places.json room_boxes, Tools/street_city_room_at.lua).
+local ROOM_BOXES = data.room_boxes or {}
+if #ROOM_BOXES == 0 then problem('places.json has no room_boxes: the anchors get no room (run Tools/build_street_city_places.lua)') end
+local room_at = dofile('Tools/street_city_room_at.lua')(ROOM_BOXES)
 local anchors, rooms = 0, 0
 -- the lift stops of each multi-storey place, to number the floor of a room inside it that has none
 local stops = {}
@@ -699,7 +704,11 @@ do
   print(('city_anchors.json: %d seat rows over a stairwell dropped'):format(voids))
   T.anchors = kept
   table.sort(T.anchors, function(a, b) return a.id < b.id end)
-  if n > 0 or dropped > 0 or voids > 0 or back > 0 or moved > 0 then local out = okj.encode(T); f = assert(io.open(path, 'wb')); f:write(out); f:close() end
+  -- the rows moved here (spots, doors, props) take their room again where they stand now (攻略 R2 #48)
+  local reroomed = 0
+  for _, r in ipairs(T.anchors) do local was = r.room; r.room = (not r.outdoor and r.pos) and room_at(r.pos) or nil; if was ~= r.room then reroomed = reroomed + 1 end end
+  print(('city_anchors.json: %d rows took another room at their final position'):format(reroomed))
+  if n > 0 or dropped > 0 or voids > 0 or back > 0 or moved > 0 or reroomed > 0 then local out = okj.encode(T); f = assert(io.open(path, 'wb')); f:write(out); f:close() end
   print(('city_anchors.json: %d rows marked off now, %d rows of removed furniture dropped'):format(n, dropped))
 end
 do
@@ -756,6 +765,9 @@ for _, p in ipairs(places) do
     local row = '{"name":' .. quoted(anchor.name) .. ',"pos":' .. vec(anchor.pos) .. ',"yaw":' .. num(anchor.yaw or 0)
     if anchor.seat_pos then row = row .. ',"seat_pos":' .. vec(anchor.seat_pos) end
     if anchor.off then row = row .. ',"off":' .. quoted(anchor.off) end
+    -- the room it stands in, at its final position, as its city_anchors.json row has (攻略 R2 #48)
+    local room = not p.outdoor and anchor.pos and room_at(anchor.pos) or nil -- outdoors none, as the rows have
+    if room then row = row .. ',"room":' .. quoted(room) end
     a[#a + 1] = row .. '}'; anchors = anchors + 1
   end
   lines[#lines + 1] = '{"id":' .. quoted(p.id) .. ',"name":' .. quoted(p.name or p.id) .. ',"door":' .. vec(p.door or { 0, 0, 0 })

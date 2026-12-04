@@ -1192,6 +1192,13 @@ for _, p in ipairs(places) do
     dorm_rooms[#dorm_rooms + 1] = { place = p.id, room = p.room_id or p.id, floor = p.floor or (mrooms[(p.room_id or ''):upper()] or {}).floor, beds = beds, showers = showers, door = p.door }
   end
 end
+-- The room an anchor stands in (攻略 R2 #48, Tools/street_city_room_at.lua). One list of boxes for both tables, each
+-- anchor taken at its final position: city_anchors.json's rows just before they are written, city_places.json's anchors
+-- in Tools/export_street_city_game_places.lua (places.json room_boxes). Taken where the row was first made, the room went
+-- stale once the row was moved (a 2F seat brought down to 1F kept the 2F room).
+local ROOM_BOXES = {}
+for _, a in ipairs(area) do if a.kind == 'room' and a.min and a.max then ROOM_BOXES[#ROOM_BOXES + 1] = { id = a.id, min = a.min, max = a.max } end end
+local room_at = dofile('Tools/street_city_room_at.lua')(ROOM_BOXES)
 -- 6. StreetSocialData/city_anchors.json for the rules' anchor queries (Tools/ok-rules/src/anchors.rs): every anchor of the
 -- game places, the rooms and the public seats, with its kinds and where it is. Doc section 10.2 lists the fields.
 do
@@ -1484,6 +1491,10 @@ do
     if ROOM_OWNERS.blank ~= 39 then wrong[#wrong + 1] = ('points inside two or more rooms %d, want 39'):format(ROOM_OWNERS.blank) end
     if #wrong > 0 then error('room rule self-check failed (city_anchors.json not written):\n  ' .. table.concat(wrong, '\n  ')) end
   end
+  -- each row's room where it stands now (ROOM_BOXES above)
+  do local changed = 0
+    for _, r in ipairs(rows) do local was = r.room; r.room = (not r.outdoor and r.pos) and room_at(r.pos) or nil; if was ~= r.room then changed = changed + 1 end end
+    print(('rooms taken again at the rows\' final positions: %d of %d rows changed'):format(changed, #rows)) end
   local f = assert(io.open('Content/IndependentResources/StreetSocialData/city_anchors.json', 'wb'))  f:write(json.encode({ schema = 1, map_sha256 = actors.map_sha256, frame = 'UE cm, +X north, +Y east; a character on an anchor faces yaw + 90', anchors = rows })); f:close()
   local c = {}; for _, r in ipairs(rows) do for _, k in ipairs(r.kinds) do c[k] = (c[k] or 0) + 1 end end
   local l = {}; for k, v in pairs(c) do l[#l + 1] = k .. '=' .. v end; table.sort(l)
@@ -1493,7 +1504,7 @@ for _, s in ipairs(PUBLIC_SEATS) do s.pair = nil end
 local out = assert(io.open(root .. 'places-v1/places.json', 'wb'))
 -- S18 is the motel's annex now; the house with the name is the minshuku on the lawn
 for _, p in ipairs(places) do if p.id:match('^s18%-') and p.name then p.name = p.name:gsub('日式民宿', '星澄別館') end end
-out:write(json.encode({ schema = 1, map_sha256 = actors.map_sha256, frame = 'UE cm, +X north, +Y east; anchor yaw: character faces yaw+90', mirrors_from = latest, places = places, game_places = GAME_PLACES, girls_dorm_rooms = dorm_rooms, lots = LOTS, office_units = OFFICE_UNITS, public_seats = PUBLIC_SEATS }))
+out:write(json.encode({ schema = 1, map_sha256 = actors.map_sha256, frame = 'UE cm, +X north, +Y east; anchor yaw: character faces yaw+90', mirrors_from = latest, places = places, game_places = GAME_PLACES, girls_dorm_rooms = dorm_rooms, lots = LOTS, office_units = OFFICE_UNITS, public_seats = PUBLIC_SEATS, room_boxes = ROOM_BOXES }))
 out:close()
 local count = {}; for _, p in ipairs(places) do count[p.kind] = (count[p.kind] or 0) + 1 end
 for k, v in pairs(count) do print(k, v) end
