@@ -13863,6 +13863,8 @@ let displayed = mods::uncensor_genital_displayed(…) && card::son_is_drawn();
     - 平坦区（alpha 126..130 且 G<250，n=246,534）的 G 众数：同步后 **127／126／125**（线性，(乙) 在写入时解过码）；同步前 `_NormalMap` 是 186／187，ForMatCap 是 222／221。
     - ⇒ 著色器两槽都读到约 0.5，**现在送到著色器的值是对的**。
     - 但 ok-extract 对 ForMatCap 仍标 srgb=true。bytes 已经是线性的，这个旗标是错的。只是因为 UE 按字节共用了先建出来的那个 srgb=0 物件，才没生效。**一旦建立顺序反过来，两槽都会被多解一次 gamma**（`_NormalMap` 读成约 0.21）。这是潜在的顺序依赖缺陷，落点在 ok-extract（`accessories.rs` 的 sRGB 决定），交 A 线。
+    - **撤回（同日，A 线读码）：这条顺序依赖不存在。** 我读到的 `srgb=true` 来自 `note_normal_map`，它的参数名是 `source_srgb`，是**来源**色彩空间的诊断栏，不是送给 UE 的槽旗标。送给 UE 的旗标在 `mark_native_runtime_normal_texture`（`clothes_texture.rs:1034`），matcap 法线家族明写 `srgb=0`、`mip_policy=0`（`89f4c27a1` 成对改的另一半）。我在 UE 侧量到的 `srgb=0` 与程式一致；没有任何一个槽说自己是 sRGB，建立顺序反过来也不会多解 gamma。
+    - 我错在：把一行 log 里同名的栏位当成了槽旗标，没去读它是从哪个参数来的（AGENTS.md「一行 log 的某个栏位可能是呼叫点的常数」的同族：这里是另一个层次的值）。A 线已把 log 标签改名为 `src_srgb=`（E 树 `0da4e1b42`，F 树尚未同步），以后 grep 要跟着改。
   - **球外计数的余数有解释**（`Inv1204/radius2`，同组态 same 差 ≤1）：
     - 无斑卡 c10 是 1,507，与修好的 5 张（1,231～1,550）同一个水平 ⇒ 约 1.3k 是乾净画面本来就有的量，这一列结案。
     - c03 只有 19，它的 `_Is_NormalMapForMatCap` 是 1（其余是 2），外推比较小。c09 是 2,094。c06、c07、c08、c12 的身体大多被衣服遮住，是 0～4。
@@ -13909,3 +13911,27 @@ let displayed = mods::uncensor_genital_displayed(…) && card::son_is_drawn();
     - ⇒ 线索升级为读数：**变平的那些部件，是从 KKUTS 系列换成了 Shader Forge 系列**，正是 12-02 重转烘进去的「ME shader 载不进就不换」那一刀（`Saved/Reconvert/crowd-20261202/INSTALL.md`；那一刀在 32 张调色参考上判对：发色、内裤与丝袜都更接近原作）。
     - 所以「变平」现在**不能直接算缺陷**：0.72 那个基线量的是一个后来判定为选错的 shader。剩下的真问题换成：**我们画 Shader Forge 系列时，对光方向几乎没有反应（0.98），原作画同一批部件时有没有？** 原作侧没量过（探针不能改光，见 KKMakerRef1204 的 REFERENCE.md），所以未判。
     - 旧卡 log 的 `KKUTSalpha` 22 行、新卡 0 行，与上面一致。
+
+## 2026-12-04　12 张部件／剪影对照（读卡器 vs `KKMakerRef1204`）：部件全对上；c12 的身体穿出内搭与外套；c10 缺腹肌与阴毛那类贴图内容（F 組，f-yvonne，F 树 7b1c45445）
+
+- 登记在拍之前（`Saved/Tests/MakerCmp1204/REGISTER.txt`）。
+  - 范围只答「部件在不在／剪影」，受光与阴影的分歧不当缺陷报。
+  - 分母：12 张中只有 c12 是男性（参考 `parts.tsv` 路径 `chaM_001`），其余 11 张是 `chaF_001`。
+- 拍法：`kk_reader_shots --k 1000`，四个视角。`cards: 0 failed / 12 tried; other FAIL lines: 0`，结束码 0。
+- 对照图：`Saved/Tests/MakerCmp1204/sheets/`。总览用来挑，判断一律看原尺寸裁图。
+- **部件**：正面与背面 12/12 都没有成片缺件或多件。
+  - c12 的部件逐一对过：读卡器存活 actor（`KKPreviewActor_1`，`actor_live=1`）显示 `o_body_a`、`o_inner_a`、`o_top_jacket01_a`、`o_emblem_01_a`、`o_shorts_a`、`cf_shoes_o_baseball`，与参考 `parts.tsv` 里 active 的衣服部件逐一相同。
+  - 参考里 `o_dan_f`／`o_dankon` 是 inactive；我们的清单里根本没有这两个部件。
+  - 同一份 dump 还列出三个隐藏的旧 actor（`_0`、`_2`、`_3`，其中 `_2`、`_3` 是 `_b` 那一组）。「存在」的说法只采信 `actor_live=1` 那一个。
+- **c12：身体从内搭与外套里穿出来。** 外套中央有一块圆形肉色凸起；外套下摆到内裤之间露出腹部，参考那里是深色内搭。
+  - 变体拍法（`Saved/Tests/MakerCmp1204/c12hide/`，`HideParts` 两次都读回生效）：
+    - 藏掉 `o_body_a` ⇒ 凸起消失，下摆下面露出深色内搭，和参考一样；
+    - 只藏外套 ⇒ 内搭中间被腹部整片穿出。
+  - ⇒ 衣服部件是对的，**是身体的几何比参考更往前凸**。成因未查（候选：男卡的体型参数套在这副身体上的方式；未量，不指名）。
+  - 下一步：同卡比腹部骨骼（`cf_s_spine01`、`cf_s_waist01` 一带）的世界位置与 scale。参考的 `bones.tsv` 目前只录手臂链与几个地标，要先扩清单。
+- **c10：腹肌与阴毛在参考有、我们没有**（原尺寸 `sheets/c10.torso.png`）。c03 的腹肌也是我们较弱。
+  - 这是贴图内容的分歧，在这组参考能回答的范围内。原作里是哪一层（身体细节图、阴毛贴图）还没有从卡片资料读出来，只记观察。
+- **c07、c09、c10 的眼部**：参考有黑色（c10 是白色）的整块遮盖，我们没有。归入既有的「污损不复制」那一类，不是新的缺陷。
+- **未判**：
+  - c06、c07 整个人在画面上比参考低约 20 px（头顶与脚底同样偏）。像是取景／对位，不是尺寸，没有拿它下任何结论。
+  - 发色与肤色（我们偏橘、偏红）属于颜色／受光，这一趟不报。
