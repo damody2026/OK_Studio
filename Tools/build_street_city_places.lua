@@ -1101,6 +1101,9 @@ if exists(root .. 'places-v1/seats-fit.json') then
     for _, r in ipairs(g.rooms or {}) do local lo, hi = box(r)
       if lo then B[#B + 1] = { g = g, lo = lo, hi = hi, v = (hi[1] - lo[1]) * (hi[2] - lo[2]) } end end
   end
+  -- the rooms people sleep in own what stands in them (攻略 R2 #33, Tools/street_city_room_owners.lua)
+  ROOM_OWNERS = dofile('Tools/street_city_room_owners.lua')(places, GAME_PLACES)
+  for _, b in ipairs(ROOM_OWNERS.boxes) do B[#B + 1] = b end
   -- school and campus_t1 are the same T1 box: table.sort is not stable, so a tie went either way from run to run (11-10);
   -- now the game place (school) gets them, then by id
   table.sort(B, function(a, b)
@@ -1109,7 +1112,7 @@ if exists(root .. 'places-v1/seats-fit.json') then
     if ca ~= cb then return cb end
     return a.g.id < b.g.id end)
   local function owner(p)
-    for _, b in ipairs(B) do if p[1] >= b.lo[1] and p[1] <= b.hi[1] and p[2] >= b.lo[2] and p[2] <= b.hi[2] and p[3] >= b.lo[3] - 30 and p[3] <= b.hi[3] + 30 then return b.g end end
+    local g = ROOM_OWNERS.owner(p, B); if g then return g end
     for _, g in ipairs(GAME_PLACES) do if g.outdoor and not (g.rooms and #g.rooms > 0) and g.door then
       if math.sqrt((g.door[1] - p[1]) ^ 2 + (g.door[2] - p[2]) ^ 2) < 4000 then return g end end end
   end
@@ -1189,6 +1192,13 @@ for _, p in ipairs(places) do
     dorm_rooms[#dorm_rooms + 1] = { place = p.id, room = p.room_id or p.id, floor = p.floor or (mrooms[(p.room_id or ''):upper()] or {}).floor, beds = beds, showers = showers, door = p.door }
   end
 end
+-- The room an anchor stands in (攻略 R2 #48, Tools/street_city_room_at.lua). One list of boxes for both tables, each
+-- anchor taken at its final position: city_anchors.json's rows just before they are written, city_places.json's anchors
+-- in Tools/export_street_city_game_places.lua (places.json room_boxes). Taken where the row was first made, the room went
+-- stale once the row was moved (a 2F seat brought down to 1F kept the 2F room).
+local ROOM_BOXES = {}
+for _, a in ipairs(area) do if a.kind == 'room' and a.min and a.max then ROOM_BOXES[#ROOM_BOXES + 1] = { id = a.id, min = a.min, max = a.max } end end
+local room_at = dofile('Tools/street_city_room_at.lua')(ROOM_BOXES)
 -- 6. StreetSocialData/city_anchors.json for the rules' anchor queries (Tools/ok-rules/src/anchors.rs): every anchor of the
 -- game places, the rooms and the public seats, with its kinds and where it is. Doc section 10.2 lists the fields.
 do
@@ -1235,7 +1245,7 @@ do
   end
   local function bcentre(b) local q = bfl[b]; return q and { (q[1] + q[4]) / 2, (q[2] + q[5]) / 2, q[3] } or nil end
   local fit = exists(root .. 'places-v1/anchor-fit.json') and load('places-v1/anchor-fit.json').rows or nil
-  for _, r in ipairs(dofile('Tools/street_city_new_anchors.lua')({ game_places = GAME_PLACES, props = kept, area = area, entry = entry, bcentre = bcentre, fit = fit, items = newitems })) do
+  for _, r in ipairs(dofile('Tools/street_city_new_anchors.lua')({ rooms = ROOM_OWNERS, game_places = GAME_PLACES, props = kept, area = area, entry = entry, bcentre = bcentre, fit = fit, items = newitems })) do
     local outdoor = r.outdoor; if outdoor == nil then outdoor = true end
     emit(r.place, { name = r.name, pos = { r1(r.pos[1]), r1(r.pos[2]), r1(r.pos[3]) }, yaw = r1(r.yaw), seat_pos = r.seat_pos, kinds = r.kinds, tags = r.tags, slots = r.slots, privacy = r.privacy }, r.privacy or 0, outdoor, r.building)
   end
@@ -1342,8 +1352,23 @@ do
     if sf then
       local m = json.decode(sf:read('a')); sf:close(); local byid = {}
       for _, s in ipairs(m.measured or {}) do byid[s.id] = s.seat end
-      local n = 0; for _, r in ipairs(rows) do if byid[r.id] then r.seat_pos = byid[r.id]; n = n + 1 end end
-      print('seats measured', n, 'unmeasured', #(m.unmeasured or {}))
+      -- The measurements are keyed by the ids this run gives, and the public seats are numbered in order: once the
+      -- rooms took some of them (攻略 R2 #33) the later ones shifted, and a measurement keyed public.seat2569 went to
+      -- another seat 40 m away (its hips 12 m under it, so the exporter then dropped the seat as over a stairwell).
+      -- A measurement is the seat's hips: it is taken only by a row standing within 1 m of it, else by the row of that
+      -- place that does, else by none (攻略 R2 #46).
+      local function near(r, q) local p = r.seat_pos or r.pos
+        return math.sqrt((p[1] - q[1]) ^ 2 + (p[2] - q[2]) ^ 2) <= 100 and math.abs(p[3] - q[3]) <= 150 end
+      local byplace = {}; for _, r in ipairs(rows) do byplace[r.place] = byplace[r.place] or {}; table.insert(byplace[r.place], r) end
+      local n, moved, left, taken = 0, 0, 0, {}
+      for _, r in ipairs(rows) do local q = byid[r.id]; if q and near(r, q) then r.seat_pos = q; taken[r.id] = true; n = n + 1 end end
+      for id, q in pairs(byid) do if not taken[id] then
+        local place = id:match('^(.-)%.'); local hit
+        for _, r in ipairs(byplace[place] or {}) do if not taken[r.id] and byid[r.id] == nil and near(r, q) then hit = r; break end end
+        if not hit then for _, r in ipairs(byplace[place] or {}) do if not taken[r.id] and near(r, q) and not (byid[r.id] and near(r, byid[r.id])) then hit = r; break end end end
+        if hit then hit.seat_pos = q; taken[hit.id] = true; moved = moved + 1 elseif (function() for _, r in ipairs(rows) do if r.id == id then return true end end end)() then left = left + 1 end
+      end end
+      print('seats measured', n, 'taken by the row near them instead of the one of that id', moved, 'id on a row not near them (left out)', left, 'unmeasured', #(m.unmeasured or {}))
       -- every seat whose height is only the kind's standard one (no collision to measure) joins the list
       local ff = io.open(root .. 'places-v1/seats-fit.json', 'rb')
       if ff then
@@ -1429,8 +1454,53 @@ do
     for _, r in ipairs(rows) do if not REMOVED.gone(r.place, r.name) then kept[#kept + 1] = r end end
     print('anchors of removed furniture dropped', #rows - #kept); rows = kept
   end
-  local f = assert(io.open('Content/IndependentResources/StreetSocialData/city_anchors.json', 'wb'))
-  f:write(json.encode({ schema = 1, map_sha256 = actors.map_sha256, frame = 'UE cm, +X north, +Y east; a character on an anchor faces yaw + 90', anchors = rows })); f:close()
+  -- self-check of the room rule (攻略 R2 #33, Tools/street_city_room_owners.lua), counted 2026-12-04 on these inputs.
+  -- (1) the nap rooms' seats and toilet are no longer the cafeteria's, the library's, the civic centre's;
+  -- (3) what must not move: the station, the bus stop, the admin block, the hotel's dining and feed, the onsen's lie
+  -- spots, the dorms (#37). Changed inputs may change a number: then write the new one here with why, never just
+  -- the number the run printed.
+  do
+    -- (1) the 13 game places whose seats stood in a room someone sleeps in, before -> after: cafeteria 99 -> 93,
+    -- library 59 -> 51, civic 119 -> 111, onsen 50 -> 42, cafe 34 -> 32, restaurant 34 -> 32, bookstore 8 -> 6,
+    -- conveni 6 -> 4, lottery 6 -> 4, snack 4 -> 2, drinkshop 3 -> 2, fruitshop 2 -> 0, petshop 2 -> 0 (the two shops'
+    -- only seats were in the flat upstairs: #45). 攻略 R2 #33 bedside (Tools/street_city_room_owners.lua BEDSIDE_CM): the
+    -- 5F bedrooms outside every planned room of SC and LI take their desk chairs and toilet: cafeteria seat 93 -> 87,
+    -- toilet 36 -> 35; library seat 51 -> 43, toilet 36 -> 35 (BEDSIDE_TOOK points in all)
+    local BEDSIDE_TOOK = 16
+    local WANT = {
+      cafeteria = { seat = 87, toilet = 35 }, library = { seat = 43, toilet = 35 }, civic = { seat = 111, toilet = 35 },
+      onsen = { seat = 42, lie = 22 }, cafe = { seat = 32 }, restaurant = { seat = 32 }, bookstore = { seat = 6 }, conveni = { seat = 4 },
+      lottery = { seat = 4 }, snack = { seat = 2 }, drinkshop = { seat = 2 }, fruitshop = { seat = 0 }, petshop = { seat = 0 },
+      station = { seat = 131, bus_stop = 1 }, campus_ad = { seat = 40, feed = 20 }, hotel = { dining = 2, feed = 17 },
+      manga_cafe = { seat = 16 }, girls_dorm = { seat = 843, toilet = 146 }, boys_dorm = { seat = 843, toilet = 146 } }
+    -- (3) public: 4461 rows before the rule, less 4 rows that became a room's own (tr-0204), 1160 merged into a room's
+    -- seat anchor (it carries their measured seat_pos), 4 lost (the two pair seats in s18-0201/0301): 4461-4-1160-4 = 3293
+    local PUBLIC_ROWS = 4461 - 4 - 1160 - 4
+    local got = {}
+    for _, r in ipairs(rows) do if WANT[r.place] then got[r.place] = got[r.place] or {}
+      for _, k in ipairs(r.kinds or {}) do got[r.place][k] = (got[r.place][k] or 0) + 1 end end end
+    local wrong = {}
+    local publicRows = 0; for _, r in ipairs(rows) do if r.place == 'public' then publicRows = publicRows + 1 end end
+    if publicRows ~= PUBLIC_ROWS then wrong[#wrong + 1] = ('public rows %d, want %d'):format(publicRows, PUBLIC_ROWS) end
+    for _, p in ipairs({ 'cafeteria', 'library', 'civic', 'onsen', 'cafe', 'restaurant', 'bookstore', 'conveni', 'lottery', 'snack', 'drinkshop', 'fruitshop', 'petshop', 'station', 'campus_ad', 'hotel', 'manga_cafe', 'girls_dorm', 'boys_dorm' }) do
+      local ks = {}; for k in pairs(WANT[p]) do ks[#ks + 1] = k end; table.sort(ks)
+      for _, k in ipairs(ks) do local n = (got[p] or {})[k] or 0
+        if n ~= WANT[p][k] then wrong[#wrong + 1] = ('%s %s %d, want %d'):format(p, k, n, WANT[p][k]) end end
+    end
+    local bedside = ROOM_OWNERS.bedside -- nil: a room rule without bedside boxes (counted as a failure below, not as 0)
+    print(('room rule: %d anchors taken by the rooms people sleep in (%s of them by a bedside box), %d left to the old owner (inside two or more rooms)'):format(ROOM_OWNERS.took, tostring(bedside), ROOM_OWNERS.blank))
+    if bedside ~= BEDSIDE_TOOK then wrong[#wrong + 1] = ('points taken by a bedside box %s, want %d'):format(tostring(bedside), BEDSIDE_TOOK) end
+    -- a seat's hips within 1.5 m of where she stands (攻略 R2 #46: a measurement keyed by a shifted id put them 40 m off)
+    local far = 0; for _, r in ipairs(rows) do if r.seat_pos and r.pos and math.sqrt((r.seat_pos[1] - r.pos[1]) ^ 2 + (r.seat_pos[2] - r.pos[2]) ^ 2) > 150 then far = far + 1 end end
+    if far > 0 then wrong[#wrong + 1] = ('seats whose hips are over 1.5 m from their stand point %d, want 0'):format(far) end
+    if ROOM_OWNERS.blank ~= 39 then wrong[#wrong + 1] = ('points inside two or more rooms %d, want 39'):format(ROOM_OWNERS.blank) end
+    if #wrong > 0 then error('room rule self-check failed (city_anchors.json not written):\n  ' .. table.concat(wrong, '\n  ')) end
+  end
+  -- each row's room where it stands now (ROOM_BOXES above)
+  do local changed = 0
+    for _, r in ipairs(rows) do local was = r.room; r.room = (not r.outdoor and r.pos) and room_at(r.pos) or nil; if was ~= r.room then changed = changed + 1 end end
+    print(('rooms taken again at the rows\' final positions: %d of %d rows changed'):format(changed, #rows)) end
+  local f = assert(io.open('Content/IndependentResources/StreetSocialData/city_anchors.json', 'wb'))  f:write(json.encode({ schema = 1, map_sha256 = actors.map_sha256, frame = 'UE cm, +X north, +Y east; a character on an anchor faces yaw + 90', anchors = rows })); f:close()
   local c = {}; for _, r in ipairs(rows) do for _, k in ipairs(r.kinds) do c[k] = (c[k] or 0) + 1 end end
   local l = {}; for k, v in pairs(c) do l[#l + 1] = k .. '=' .. v end; table.sort(l)
   print('city_anchors', #rows, table.concat(l, ' '))
@@ -1439,7 +1509,7 @@ for _, s in ipairs(PUBLIC_SEATS) do s.pair = nil end
 local out = assert(io.open(root .. 'places-v1/places.json', 'wb'))
 -- S18 is the motel's annex now; the house with the name is the minshuku on the lawn
 for _, p in ipairs(places) do if p.id:match('^s18%-') and p.name then p.name = p.name:gsub('日式民宿', '星澄別館') end end
-out:write(json.encode({ schema = 1, map_sha256 = actors.map_sha256, frame = 'UE cm, +X north, +Y east; anchor yaw: character faces yaw+90', mirrors_from = latest, places = places, game_places = GAME_PLACES, girls_dorm_rooms = dorm_rooms, lots = LOTS, office_units = OFFICE_UNITS, public_seats = PUBLIC_SEATS }))
+out:write(json.encode({ schema = 1, map_sha256 = actors.map_sha256, frame = 'UE cm, +X north, +Y east; anchor yaw: character faces yaw+90', mirrors_from = latest, places = places, game_places = GAME_PLACES, girls_dorm_rooms = dorm_rooms, lots = LOTS, office_units = OFFICE_UNITS, public_seats = PUBLIC_SEATS, room_boxes = ROOM_BOXES }))
 out:close()
 local count = {}; for _, p in ipairs(places) do count[p.kind] = (count[p.kind] or 0) + 1 end
 for k, v in pairs(count) do print(k, v) end

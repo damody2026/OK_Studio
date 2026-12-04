@@ -1,9 +1,15 @@
 # 街頭開發錯誤紀錄
 
+> **攻略 R2 的編號以本檔「## 攻略 R2 編號狀態表（本體，2026-12-04 起）」那一節為準**（2026-12-04 起）；另外三套同名編號（RULINGS 的 R 號、FINDINGS 的第 N 輪、`STREET_CONQUEST_FIXES.md` 的 #1～#44）不是它。
+
 每次犯錯記一條：發生什麼、原因、以後怎麼避免。動手前先掃一遍。
 
 | 日期 | 錯誤 | 原因 | 規則 |
 |---|---|---|---|
+| 2026-12-04 | 攻略 R2 #26／#30／#32：兩次沒讀程式就下了「沒有」的結論。(1) 說 `mind/trace.jsonl`「只留最近 66 筆、#30／#32 的現場被滾掉了」，協調者據此排了「另寫一份不滾動的紀錄」；其實 ok-mind 要超過 50 MB 才輪替（`Tools/ok-mind/src/store.rs` 的 `TRACE_ROTATE_BYTES`），那 66 筆就是那個沙盒的全部請求，現場一直都在。(2) 說「沒有任何地方改寫行程段的地點」，只搜了 C++ 的 `.Place=`；改寫其實在 Rust 的 `plan::reachable`（`Tools/ok-rules/src/plan.rs`） | (1) 從「搜不到那句話」反推「被滾掉了」：搜不到的原因是我的搜法，不是資料不在。(2) 搜的範圍是照名字猜的（只搜 C++），輸出 0 筆時看起來和「整個專案都沒有」一模一樣 | 說「被滾掉、被截斷、沒有地方寫」之前，先讀寫入那一段程式（上限、輪替條件），並列出紀錄的時間範圍；搜到 0 筆時寫成「我搜的範圍是 X，這個範圍裡 0 筆」。C++ 與 `Tools/ok-rules`、`Tools/ok-mind` 都可能改同一份資料，跨兩邊搜。**#30 修法的取捨（當時看見並接受，不是疏漏）**：`plan::reachable` 改寫後不保留原本的類別與活動（改成原地 `leisure`），所以「她錯過了什麼約」在這一層拿不到；以後要做「她會提起自己錯過的約」，得在改寫時另外記下原本那段，不能從行程裡找。**驗 `reachable` 的改寫要照這個順序**：留住她跳過那個時間 → 結束交談 → 讓排程處理 → 再搭話讀 prompt（交談中排程不處理行程切換，`reachable` 不會被呼叫；舊存檔裡已被舊程式改寫的段落要等重新排行程才消失；遊戲內那一趟段落夠長、走得到就不會觸發）。這三個閘門都不是程式錯，驗證時機不對就會看到「修了沒用」的假陰性：搭著話看 prompt 沒變，不能判成沒修好 |
+| 2026-12-04 | 為攻略 R2 #23 加的兩行 log 印了舊值：等待行的「readable until 17468225.2」是三分鐘前那一句的，放行行的「TableClearedAt 233.2」是上一餐的。我回報時寫「不影響判定」 | 印出點在設新值之前：`HerLineReadUntil` 要等那句說完（`FinishLine`）才設；全部吃完時 `TableClearedAt` 在放行那行之後才設。舊值不會是 0、不會是空的，看起來就是一個合理的數字，所以比印錯值更難看出來；而這兩行存在就是為了讓人判「她說完沒、桌子何時清」，拿它下的結論會像是驗過的 | log 印的每個值要帶上它屬於誰（例如 `line <id> readable until N`），或者先設好再印；還沒有值的時候就印「還沒有」，不要印上一個。已修（d0516a20b）。**待辦**：「等待來源是 topic item answer」這一支目前只能靠掐時機重現（按話題物件時桌上剩約 7%，連續三趟才命中一次），要拿來當回歸，得先加一個 debug 開關，在她開始說那句時直接讓桌子吃完，並先做正控：確認 table done 落在她說話的區間內。以後遇到時機掐不準的驗收，先加開關再跑 |
+| 2026-12-04 | `OpenKoikatsu.StreetSocial` 自動化有 5 項紅著（20 項過）：`Campus.Save`（`courses` 應為 6，實際 1）、`Mind.Calendar`（日期標籤印出 `ui.calendar.datetime_full`）、`CollectedTopicInventoryAndEffects`（背包／每日領取／話題資料存讀不一致，`OKStreetSocialRules.spec.cpp:246`）、`IdentityRetarget`（manifest retarget 陣列上限五個，`:54`）、`MovementFacingAndPlayerPrompts`（女角轉身角速度沒有和影格率脫鉤，`:221`） | `Mind.Calendar` 已查明是測試沒打開文字表：它排在任何會打開文字表的測試前面，拿到的就是 id；遊戲本身的標籤是對的（log 印「2010/10/8（五） 11:53」）。這是一整類問題（測試讀文字表、自己沒開，過不過看排在誰後面），所以不逐項補：`OKStreetSocialText.h` 的 `OKStreetTextUnderTest` 在自動化測試中，由第一個讀字的地方開表一次（zh-CN）；開不起來時讀字就記 Error、測試失敗，不再安靜地回傳 id。`Mind.Calendar` 不自己開表、單獨跑也通過。反面測試用 `OK_TEST_TEXT_NO_OPEN=1`（`OK_RULES_DLL` 做不到：規則會退回用建好的 DLL，第一次反面測試就因此沒響）。其餘四項測的都不是攻略 R2 這一輪改到的程式。**已確認是之前就紅著**（同日稍晚）：把 `Source/OpenKoikatsu` 暫時切回這一輪之前的 6f038779c、建編輯器目標、只跑這四項，四項都以完全相同的症狀失敗（courses 1≠6、`:246`、`:54`、`:221`），所以不是這一輪弄壞的，各自的原因還沒有人追（`Saved/Logs` 找不到更早的自動化輸出） | 長期紅著的測試不能當背景噪聲。確認方式：用 parent commit 的編輯器目標只跑這四項（已做，四項都是既有的）；接下來要各自追原因，追到之前不要把它們當成「這輪改動造成」，也不要當成「沒事」。分流（只看玩家會不會看到，沒查成因）：`Campus.Save` 若真壞，讀檔後「手機：我的課表」會少課，看得到；但測試只替第 1 門課填了名字，可能是測試壞了，先用真實存檔確認。**真實存檔已確認沒壞**：遊戲內存讀檔後「手機：我的課表」6 門課都在（Play-20261204T082431）；去重的 key 是 `name|weekday|slot`、名字空白的課直接丟掉（`OKStreetSocialCampus.h:120-121`），測試只有第 1 門課有名字，所以讀回 1 門，是測試資料的問題。測試資料已改成 6 門有名字的課（同一門課兩個星期各一堂、再加一行完全重複），測試轉綠；反面測試兩個方向都紅：key 只用課名讀回 5、完全不去重讀回 7。`CollectedTopicInventoryAndEffects` 原本整串比對存檔文字，唯一的差異是 `talks_remaining` 0→5：沒開交談上限時，讀檔把 `TalksRemaining` 正規化成 `Max(Talks, OKStreetDefaultTalkBudget)`（`OKStreetSocialRules.h:1611`），是量法錯，不是存讀檔壞。已改成逐欄位比對，並加第 6 項照這條規則檢查 `TalksRemaining`，測試通過。`IdentityRetarget`（retarget 上限五個）是內部檢查，玩家看不到，留作待辦。`MovementFacingAndPlayerPrompts`（女角轉身角速度）若真壞是手感問題；**量法疑點**：上限是「每秒 45°」，若轉角是用 Δt 乘出來的，低幀率（大 Δt）下單幀轉角大本來就對，測試可能量成了單幀轉角，要修之前先確認它量的是哪一個，留作待辦。同一輪我新加的 `FavorDeltaNeverHides` 也是因為沒開文字表才失敗，補上後通過；反面測試是把格式化改回整數四捨五入，結果失敗並印出「6.0 → 6.2 顯示「+0」，應含「+0.2」」與「46.0 → 46.7 顯示「+1」，應含「+0.7」」 |
+| 2026-12-04 | 攻略 R2 #25 第四條路（自由交談手勢撞上她帶手勢那句），加了「反應先等那句的手勢」的守門。正面有印出 `holds off`、交談走完；但 `ok.Street.LoverReactSparesLine 0` 的對照同場、同延遲、同時機也沒斷，於是拿掉 | 這條路玩家走不到，而且就算硬走進去也會被擋：(1) 劇本節點進行中 `PlayGesture` 一開頭就 return（`OKStreetSocialLover.inl` 的 `PlayGesture`，條件 `S.Node!=INDEX_NONE`）；(2) 街區唯一會設 `PendingSpeechAction` 的呼叫點是 `OKStreetSocialScene.cpp:5486`（`Tick` 裡劇本帶手勢那句的 `OKSpeakCrowdRuntimeActionLine`；量測時是 5483，之後加了幾行 cvar），自由交談的 mind 台詞不帶手勢。要用除錯入口 `/play {girl, clip}` 才進得去；進去後，執行期動作佇列會序列化：在她那句的手勢被用掉之前，不會把反應的 clip 交給她（`lover_shy_1` 到 998.7 才 streamed，反應在 996.1 被 15 秒逾時丟掉，她那句在 1000.8 正常說完）。對照斷不了的守門，沒人驗得出它到底有沒有在作用 | 對照斷不了的守門不留；把「為什麼到不了」記下來就好。**這兩件任一改變，死鎖的形狀就會回來**：如果讓自由交談的 mind 台詞帶手勢，或改了動作佇列的交付順序，要回頭看這一條、重做第四條路的正面與對照。`ok.Street.DebugGestureInstallDelay` 量的是牆鐘（`FPlatformTime`），MCP 暫停時照樣在走，設 8 秒每次都被吃掉、30 秒才穩。驗收紀錄寫「查清楚了、不需要」，不要寫成「通過」 |
 | 2026-11-08 | 從 PowerShell 跑 `build_street_city_places.lua`，地點從 112 掉到 58，門口變 (0,0,0) | 腳本用 `io.popen('ls ...')` 找戀人景點安裝檔，cmd 沒有 `ls`，讀不到就整批略過 | 這支和輪次流程一律從 Git bash 跑；跑完先比對地點數，少了就停 |
 | 2026-11-08 | PowerShell `Set-Content -Encoding utf8` 改腳本，加了 BOM，bash 第一行變成指令，腳本卡在等鎖 | Windows PowerShell 5.1 的 utf8 帶 BOM | 改 bash 腳本用 `[IO.File]::WriteAllText` 搭 `UTF8Encoding($false)`，或直接用 Write 工具 |
 | 2026-11-08 | 切掉屋頂假連線後，百貨走到 MA 要繞直線 5 倍 | 路網只在道路圖的「路／草地」格之間連線，校園廣場、中庭被標成建築，那裡沒有路點；之前靠屋頂連線抄近路 | 重烘加「加密」：空的 6 m 格有地面就加點，9 m 內相鄰點雙向實走後連線；2 倍以上繞路的地點對從 2127 降到 647 |
@@ -2513,3 +2519,1187 @@
   - 有聲：每句新句都有 `Street TTS voice admitted` 與 `Runtime mouth … line ended`：優香 9101 rms 0.337、安可 9102 rms 0.100、安可 9002 rms 0.130、安可 9201 rms 0.125、愛麗絲 p9 9101 rms 0.155；他的提問（男聲 TTS）rms 0.221。字幕是真的字，沒有出現 `line.street…` 的 key。
 - **仍未涵蓋**：同性格的 TTS 聲線仍相同，句子不同但聽起來是同一個人；朋友、戀人階段仍會有人說借來的低階段句；沒有共用的 p8／p9 女角也會拿到新的通用告別；場景的 previous_node／last_branch 在 C++ 仍是全場景共用（只改了規則裡的順序）；新話題只有 p8 生人日常一題。
 - **教訓**：別人給的前提要先查證再動手（57 句是他的提問）。節點欄位名與類別名相同時要查它真正指什麼（`topic` 是編號）。守門要模擬遊戲實際的呼叫順序（同組依序、帶上一個人的答案），只算單獨一人的候選數會漏掉位移。
+
+## 2026-12-04：「她剛說過什麼」改成每個女角一份（攻略清單第 10 條，第 11 刀）
+
+- **成因（行號為改前）**：`OKStreetSocialScene.cpp` 場景狀態裡的 `PreviousNode`（689 行）與 `LastBranchId`（623 行）是整個場景一份。`Topic()`（1162 行）把它們當 `previous_node`／`last_branch` 送進任何女角的 `talk_topic` 請求；選中話題分支時寫 `LastBranchId`（1172 行），台詞說完時寫 `PreviousNode`（1399 行），兩處都不看是誰說的。所以甲剛說過的，會從乙的候選裡被拿掉。
+- **改前證據**（cargo build 之前，stage conq1202ownA，沙盒 conqc7probe，Play-20261202T215510，三月七與安可輪流各聊兩次日常）：
+  - 第 1 輪：三月七 `p8_s0_Talk_c0_k14`；安可 `street_p8_s0_Talk_c0_k9001`。
+  - 第 2 輪：三月七 `p8_s0_Talk_c0_k17`（k14 當天問過、在冷卻）；安可的請求帶著場景共用的 `last_branch=k17`（三月七剛問的），她的候選 [k14, k17] 被扣掉 k17，只剩 k14。
+- **第 10 刀的「先分份再去掉」為什麼在每人一份之後會去拿別人的**：第 10 刀那段是為了繞開場景共用的輸入而加的，當時 `last` 是前一個人說的，本來就不在她那份裡，去掉它是空操作。改成每人一份之後，`last` 是她自己上次說的，正好在她那份裡。她那份只有那一句時，去掉就空了，於是退回「全部候選扣掉那一句」，從別人那份裡拿，和別人撞句。守門改成同組每人帶自己的上一句、連說兩輪，第 2 輪有 990 個同句時刻（例如 `p0#0、p0#1（性格 0，stranger，greeting，seed 7，第 2 輪，候選 3）都說 p0_r13_greeting`）。所以這段順序邏輯不能留，留著就是繞路和正路同時在、而且繞路在正路上會出錯。
+- **新做法**：`share_not_again`（`talk.rs`）在共用、而且她上次那句在候選裡時，把候選照固定順序排好，取她上次那句往後 `step` 個（`step` = 共用人數；對候選數取餘為 0 時取 1）。對同組每個人用同一個 `step`，「往後跳 step 個」是位置上的一對一對應：第 1 輪各人的位置不同，第 2 輪跳過去的位置也一定不同，所以不會撞句；`step` 等於共用人數時，還沒繞回來之前都留在她自己那份裡。獨自一人：只去掉那一句。她上次那句不在候選裡（例如已在冷卻）：照常分份。
+- **場景改法**：`FOKStreetSaidLastMap`（`OKStreetSocialRules.h`），鍵是她的 stable id；讀用 `OKStreetSaidLastOf`／`OKStreetPutSaidLast`，寫用 `OKStreetSaidBy`。新增 log `Street topic request: actor=N category=… her previous_node=… last_branch=…`。
+- **同一個結構裡其他全場景共用的狀態**：`Node`、`BranchLine`、`PendingEffect`、`TopicMood`、`TopicCommandCounts`、`TouchCounts` 是「這一段對話」的，每段對話結束就重設，同時只有一段對話，共用無妨；`PartedAt` 與存檔裡的關係本來就按女角分；`CompletedLines` 等是自測計數，`Random` 是種子來源，本來就該共用。
+- **守門**：
+  - C++ 自動化 `OpenKoikatsu.StreetSocial.SaidLastPerHeroine`：三月七、安可輪流各兩輪（照改前 log 的四句），每個請求只能帶她自己上次說的。反面把鍵改成全場景一個 → FAIL，點名 `安可 的请求带着 三月七 刚说的 p8_s0_Talk_c0_k14`、`三月七 的请求带着 安可 刚说的 street_p8_s0_Talk_c0_k9001`、`安可 的请求带着 三月七 刚说的 p8_s0_Talk_c0_k17`。
+  - `tests/shared_personality.rs`：同組每人帶自己的上一句、連說兩輪；兩輪都不同句（`same`），第 2 輪不重複自己（`again`）。反面：無視上次 → FAIL 8541 條「第 2 輪又說」（例如 `Alice（性格 9，friend，daily，seed 1）第 2 轮又说 p9_s1_Talk_c0_k146`）；換回第 10 刀的「先分份再去掉」→ FAIL 990 個同句時刻。
+  - 反面測試做完都已還原。
+- **遊戲內改後**（整合後 `1908246ca`；`OpenKoikatsuEditor` 與遊戲目標都建置成功，stage conq1204saidA，`staged_at` 已往前改；新沙盒 conq11said1204；Play-20261204T004438；同樣三月七、安可輪流各聊兩次日常）：
+  - 第 1 輪：三月七的請求 `her previous_node=- last_branch=-`，問 `p8_s0_Talk_c0_k14`；安可的請求也是 `-／-`（不再帶三月七剛問的 k14），問 `street_p8_s0_Talk_c0_k9001`。
+  - 第 2 輪：三月七的請求 `her previous_node=p8_r20_daily last_branch=p8_s0_Talk_c0_k14`（她自己的），問 `p8_s0_Talk_c0_k17`；安可的請求 `her previous_node=street_p8_r9003_daily last_branch=street_p8_s0_Talk_c0_k9001`（她自己的，不是三月七剛問的 k17），問 `p8_s0_Talk_c0_k14`。
+  - 安可第 2 輪的出口和改前一樣是 k14，但原因不同：改前是三月七的 k17 被從她的候選 [k14, k17] 扣掉；改後她的候選沒被扣，k14 是同性格分份給她的那一題（她自己的 k9001 在冷卻、不在候選裡，所以照常分份）。兩人同一輪的問題各不相同。
+  - 原尺寸截圖（1280×720）：`Saved/StreetSocial/Play-20261204T004438/control_shots/shot.0001.png`（安可第 1 輪「书店旁边那家咖啡厅，拿铁还不错哦」）、`shot.0002.png`（三月七第 2 輪「嗯～，在这座岛上散散步吧」）、`shot.0003.png`（安可第 2 輪「……换个话题比较好吧」）。
+- **仍未涵蓋**：冷卻讓每個人的候選池各自縮小時，分份是在各自不同的池上算的，所以不同輪之間仍可能有人問到別人上一輪問過的題（例如這次安可第 2 輪問了三月七第 1 輪的 k14）；同一輪不會撞。
+- **教訓**：繞路（為了場景共用的輸入而調順序）一旦正路修好就要拆掉，而且要用正路的輸入重跑守門才看得出繞路在正路上是錯的：守門原本模擬「帶前一個人的」，換成「帶自己的」才出現 990 個同句時刻。
+## 2026-12-04：他當天答過的題，別的女角後面哪一輪都不再問（攻略清單第 10 條，第 12 刀）
+
+- **症狀**（第 11 刀改後那次，Play-20261204T004438）：三月七第 1 輪問了 `p8_s0_Talk_c0_k14`，第 2 輪安可又問他 k14。同一輪不會撞，但跨輪會：從玩家那一側看，他才剛答過的題，換一個人又問一次。
+- **現在由什麼決定候選、冷卻在哪一層縮池**：`talk.rs` `topic()` 的話題池 = 她這個性格、階段、類別的分支，扣掉 `topic_cooling(她的 relation, 分支)`。冷卻是 commit 寫進**她自己**的 `relation.cooldowns`（memory = 分支 id，一天），存檔裡按女角分。所以三月七問過 k14，只冷卻在三月七身上，安可的池子不知道；第 11 刀的分份（`share_not_again`）也就算在各自縮過的池上。
+- **為什麼「她說過」要分份、「他答過」不能分份**：
+  - 「她剛說過什麼」是她的：避免**她自己**下一句又說同一句。整場一份時，甲說過的會從乙的候選裡被拿掉（第 11 刀），所以要每人一份，鍵是她的身分。
+  - 「他答過什麼」是他的：玩家只有一個，他答過的題對每個女角都一樣是答過了，所以要整場一份、當天跨輪有效。若也做成每人一份，就是這次的症狀。
+  - 兩件事放在兩個結構裡（`FOKStreetSaidLastMap`、`FOKStreetHeAnsweredMap`），第 11 刀的每人一份沒有動。
+- **改法**：
+  - 規則：`talk_topic` 請求多一欄 `answered`（他當天答過的分支）。話題池先扣掉它；扣完沒有了，她改說自己的普通台詞（p8／p9 生人日常各有 6 句，不是分支）；只有全部都在冷卻、是新一輪時，扣完是空的就不扣，可能再問一次，不讓她無話可說。
+  - 場景：`FOKStreetHeAnswered`（`OKStreetSocialRules.h`）一份清單帶日子（`CalendarDay`），換日清空。分支選中時記一筆（和第 11 刀 `OKStreetSaidBy` 同一處），`Topic()` 把它放進請求。helper 收 `Who` 但鍵固定是 `him`：那正是有人會把它改成每人一份的地方，守門釘在那裡。log 加上 `he answered today: …`。
+- **守門與反面**（反面做完都已還原）：
+  - `shared_personality.rs` `a_question_he_has_answered_is_not_asked_again_that_day`：出貨的同性格角色輪流三輪，冷卻記在各自的 relation、她說過的各自一份、他答過的一份共用；當天同一題不得再問（新一輪除外），也沒有人無話可說。反面拿掉規則的過濾 → FAIL 181 次重問，例如 `Alice（性格 9，friend，daily，seed 1）第 3 轮重问 p9_s1_Talk_c0_k152（胡桃 第 2 轮 已问过）`。
+  - C++ 自動化 `OpenKoikatsu.StreetSocial.HeAnsweredShared`：三月七、安可輪流各兩輪再換日，每個請求要帶上當天之前任何人問過的每一題，換日清空。
+    - 反面 A（不記錄）→ FAIL：`第 2 次（安可）的请求没带上 三月七 已问过他的 p8_s0_Talk_c0_k14` 等。
+    - 反面 B（錯改成每人一份）→ FAIL：`第 3 次（三月七）的请求没带上 安可 已问过他的 street_p8_s0_Talk_c0_k9001`、`第 4 次（安可）的请求没带上 三月七 已问过他的 p8_s0_Talk_c0_k17` 等。
+  - 這件事的證據是 log 裡的題號，不是畫面；截圖只是現場佐證。
+- **遊戲內**（`OpenKoikatsuEditor` 與遊戲目標都建置成功，stage conq1204heA，`staged_at` 往前改；新沙盒 conq12he1204；Play-20261204T011639；三月七、安可輪流各三輪日常）：
+
+  | 次 | 誰 | 請求裡 he answered today | 出口 |
+  |---|---|---|---|
+  | 1 | 三月七 | - | 話題 `p8_s0_Talk_c0_k14` |
+  | 2 | 安可 | k14 | 話題 `street_p8_s0_Talk_c0_k9001` |
+  | 3 | 三月七 | k14、k9001 | 話題 `p8_s0_Talk_c0_k17` |
+  | 4 | 安可 | k14、k9001、k17 | 普通台詞 `p8_r26_daily`（改前這裡重問 k14） |
+  | 5 | 三月七 | k14、k9001、k17 | 普通台詞 `p8_r22_daily` |
+  | 6 | 安可 | k14、k9001、k17 | 普通台詞 `p8_r24_daily` |
+
+  三題各只問一次。原尺寸截圖（1280×720）在 `Saved/StreetSocial/Play-20261204T011639/control_shots/shot.0001.png`～`shot.0006.png`，依上表順序。
+- **仍未涵蓋**：
+  - 清單只活在場景裡，讀檔或重開後當天的清單是空的（冷卻存在各自的 relation 裡，所以她自己問過的仍不會再問）。
+  - 鍵是分支 id，而分支 id 帶性格：不同性格的女角各自的題庫是不同的分支，若兩個性格有字面相同的題，仍算不同題。
+- **教訓**：兩件看起來都叫「剛說過」的事，要先問清楚是誰的。第 11 刀改的是她的，這次是他的；改錯方向會把剛修好的弄壞，所以分成兩個結構、各自有守門，反面也各做一條「錯改成另一種」的。另外：反面 A 第一次用 `return;` 寫，MSVC 把後面的程式判成不可達（C4702 當錯誤），**建置失敗、跑的還是舊的二進位**，測試照樣 Success。之後先檢查建置結果，建置沒成功就不跑測試。
+
+## 2026-12-04：他當天答過的題存進存檔，讀檔後別的女角仍不重問（攻略清單第 10 條，第 13 刀）
+
+- **缺陷**：第 12 刀的清單（`FOKStreetHeAnsweredMap`）是場景欄位，只活在場景裡。存讀檔或重開一次就空了，第 12 刀治的症狀（別的女角重問他答過的題）就復活。攻略一輪很長，玩家一定會存讀檔。
+- **為什麼冷卻在 relation 裡救不了這件事**：冷卻是 commit 寫進**她自己**的 `relation.cooldowns`，讀檔後還在，所以她自己不會重問。但「他答過什麼」是他的：三月七問過的 k14 只冷卻在三月七身上，安可的 relation 從來沒記過 k14。讀檔後清單是空的，安可的話題池就只扣得掉她自己的冷卻，k14 又回到她的候選裡。
+- **改法**：
+  - 清單搬進存檔結構 `FOKStreetStore::HeAnswered`，和 `relationships.json` 同一套存讀路徑：`OKStreetWriteSave` 寫 `"he_answered": {"him": {"day": N, "branches": [...]}}`，`OKStreetParseSave` 讀回。換日照舊清空（讀的時候比對日子）。
+  - 舊存檔沒有這個欄位：照常讀，清單為空，也就是當天還沒答過任何題、所有題都還在，不會填滿害她無話可說。
+  - 記錄時機從「選中題目時」改到「這句台詞提交時」，寫進和這句同一份要存檔的 Candidate：選中後被取消或語音沒出來的那次不算他答過，而且和這句的好感一起原子寫進存檔。
+- **守門與反面**（C++ 自動化 `OpenKoikatsu.StreetSocial.HeAnsweredSaved`；每次都先確認建置成功才跑，反面做完都已還原）：
+  - 正向：問三題 → 寫存檔 → 讀回 → 讀檔後安可、三月七的請求都帶上存檔前每一題；讀檔後換日清空；同一份存檔拿掉 `he_answered` 當舊存檔，讀得起來、清單為 0。
+  - 反面 A（不寫進存檔）→ FAIL：`读档后第 1 次（安可）的请求没带上 存档前 三月七 问过他的 p8_s0_Talk_c0_k14，她会重问` 等，加 `存档里没有 he_answered 栏位`。
+  - 反面 B1（舊存檔缺欄位就拒讀）→ FAIL：`没有 he_answered 的旧存档读不起来：he_answered_missing`。
+  - 反面 B2（舊存檔缺欄位就填成全部答過）→ FAIL：`没有 he_answered 的旧存档读出 1 题答过（应为 0：当天还没答过任何题）`。
+  - 這件事的證據是 log 裡的題號與存檔內容，不是畫面；截圖只是現場佐證。
+- **遊戲內**（`OpenKoikatsuEditor` 與遊戲目標都建置成功，stage conq1204savedA，`staged_at` 往前改；新沙盒 conq13save1204）：
+  - 存檔前（Play-20261204T014533）：三月七問 `p8_s0_Talk_c0_k14`，再問 `p8_s0_Talk_c0_k17`（請求裡 `he answered today: p8_s0_Talk_c0_k14`）。存欄位 1；存檔裡 `he_answered = {"him": {"day": 0, "branches": ["p8_s0_Talk_c0_k14", "p8_s0_Talk_c0_k17"]}}`。
+  - 關遊戲、重開、讀欄位 1（Play-20261204T014934）：
+    - 安可第 1 次：`her previous_node=- last_branch=-; he answered today: p8_s0_Talk_c0_k14,p8_s0_Talk_c0_k17`，問 `street_p8_s0_Talk_c0_k9001`。
+    - 安可第 2 次：`he answered today: p8_s0_Talk_c0_k14,p8_s0_Talk_c0_k17,street_p8_s0_Talk_c0_k9001`，改說普通台詞 `p8_r26_daily`，沒有重問 k14／k17。
+  - 改前沿用第 12 刀那次的 Play-20261204T011639（清單只在場景裡），沒有重跑。
+  - 原尺寸截圖（1280×720）：`Saved/StreetSocial/Play-20261204T014533/control_shots/shot.0001.png`（存檔前三月七第 2 題）、`Saved/StreetSocial/Play-20261204T014934/control_shots/shot.0001.png`、`shot.0002.png`（讀檔後安可兩次）。
+- **仍未涵蓋**：鍵是分支 id、分支 id 帶性格，不同性格之間字面相同的題仍算不同題（第 12 刀已記）。
+
+## 2026-12-04：「歷史記錄」整輪都是 0，話題按鈕說的話從來沒寫進去（攻略 R2 清單第 1 條，第 14 刀）
+
+- **症狀**：R2 用話題按鈕說了三十多句，右下角始終是「历史记录（0）」，點開是空的（`Saved/StreetSocial/Play-20261204T021829/control_shots/shot.0003.png` 等，改前證據在 `cargo`／UE 建置之前就已存在）。
+- **原因**：歷史按鈕與視窗讀的是 `FreeTalkLog`，而寫進它的只有 AI 自由對話（`FinishTalkLines`）、聚會、偶遇對話、唱歌這幾條路。話題按鈕、打招呼、道別、邀約、觸碰這些腳本台詞走 `QueueNode` → `FinishLine`，從來不碰這份記錄。`-NoCloud`（沒有 AI）時整場只有腳本台詞，所以永遠是 0；有 AI 時也只記得到自由對話那幾句。這不是「讀不出來」，是「從來沒記」。
+- **改法**：
+  - `QueueNode` 把這句他說的（`PlayerLine`）與她說的（畫面上那句，含稱呼）先放在 `S.LineLog`；`FinishLine` 在「這句確實說完」那一關之後（與第 13 刀「他答過的題」同一個時機）用 `OKStreetHistoryCommitLine` 寫進記錄：他一筆、她一筆。被換掉的那句在下一次 `QueueNode` 被覆寫、語音失敗走 `FailTalk` 清掉，都不留紀錄。
+  - 按鈕與視窗的數字都改讀 `OKStreetHistoryCount`，兩邊讀同一份。
+  - 腳本台詞不另寫進她自己的 history（話題已經由 `Interact(topic)` 記過一次，避免重複）。
+  - 順手修：他的原作台詞本身帶「」，視窗又替他的話加一層，變成 `金城武：「「…」」`；記錄時去掉外層那一對。視窗標題「自由對話記錄」改成「對話記錄」（三種語言），因為它已不只自由對話。
+- **第 4 條順帶查過**：「你知道這樣的事情嗎？」「你居然有那種秘密……真意外」都是原作文字表裡的句子（`dialogue.json`），沒有參數或空字串插入，是原作普通台詞本來就沒寫內容，歸到第 5 條那包（題庫內容）。分辨的原則：若是參數漏填（題目內容該帶進句子卻沒帶），就和「空字串插進句子還照樣印」同一族，要當場修；若是文字表本身沒寫內容，就不該用程式去補，要補的是題庫。
+- **守門與反面**（C++ 自動化 `OpenKoikatsu.StreetSocial.HistoryEveryLine`：打招呼、日常、一句語音失敗、一句被換掉、戀愛（他的句子帶「」）、道別；每次都先確認建置成功才跑，反面做完都已還原）：
+  - 正向：說了 6 句 → 記錄 6 筆、順序對、說話人對、失敗與被換掉的不在裡面、按鈕顯示 6。
+  - 反面 A（記錄那一步什麼都不寫）→ FAIL：`历史少了第 1 笔：her:哟，是你啊。` … `第 6 笔：her:那下次见。`，加 `说了 6 句，「历史记录」显示 0`；按鈕那一條沒響，分得出是記錄那邊斷的。
+  - 反面 B（記了，但按鈕只數有語音的自由對話）→ FAIL：`记录里有 6 笔，按钮却读到 0（读的一侧断了，不是记录的一侧）`。
+- **遊戲內**（stage conq1204hist14／conq1204hist14b，`staged_at` 往前改；新沙盒 hist14v1204x、新遊戲）：
+  - Play-20261204T025145：三月七 打招呼 → 日常 → 戀愛 → 道別；log 每句一行 `Street history: +1 for node=p8_r11_greeting (history 1)`、`+2 … p8_r16_daily (history 3)`、`+2 … p8_r54_romance (history 5)`、`+1 … p8_r109_farewell (history 6)`；按鈕「历史记录（6）」，視窗六筆（`control_shots/shot.0001.png`、`shot.0002.png`）。
+  - Play-20261204T025800：關遊戲重開，按鈕仍是 6、視窗標題「对话记录（6 / 500）」（`shot.0001.png`）——也看到了 `「「…」」`，因此有上面那個順手修。
+  - Play-20261204T030617（stage conq1204hist14b，修掉雙層「」之後）：早瀨優香 打招呼 → 日常 → 戀愛 → 道別，log `history 1 → 3 → 5 → 6`，視窗六筆、他的句子只有一層「」（`shot.0001.png`）。
+- **仍未涵蓋**：重播（「回放最近 20 句」）對腳本台詞只顯示文字、不重唸 TTS（記錄裡沒存語音檔路徑）。
+
+## 2026-12-04：陌生人題庫小、整場共用後很快見底（攻略 R2 清單第 5 條，已知代價，未修）
+
+- **現象**：第 12 刀讓「他當天答過的題」整場共用，代價是同性格的陌生人題庫很快用完。R2 中 p9 只有兩題（k17、k14）可問，被愛麗絲問完後，胡桃第一次見面三句全是普通台詞（r22→r24→r26，Play-20261204T021829）；p8 陌生人日常實際可問的是 k14、k17、street k9001（隔天另有 street k9002）。
+- **同源的第 4 條**：普通台詞是原作的無內容句（「你知道這樣的事情嗎？」→「原來不知道呢」、「你居然有那種秘密……」），題目用完後出現得更頻繁，看起來像接不上話。
+- **要補多少題才夠一輪**：一天裡，同性格的女角各自會被他用日常聊到約 3 次，所以每個性格、每個階段、每類至少要有「同性格人數 × 3」題才不會當天見底：p8（三月七、早瀨優香、安可）要 9 題、p9（胡桃、愛麗絲）要 6 題，目前實際可問的分別約 3～4 題與 2 題。
+- **處理**：不是一刀能修的，要加題庫內容；等第 14～16 刀收完再由協調者決定要不要專門補。
+
+## 2026-12-04：戀愛話題被拒絕也加好感（攻略 R2 清單第 2 條，第 15 刀）
+
+- **症狀**：胡桃「嗯嗯，討厭。優柔寡斷的男人靠不住嘛」好感 17→19（`Saved/StreetSocial/Play-20261204T021829/control_shots/shot.0005.png`）；三月七 p8_r45「那个……不太好想象呢」3→5、安可 p8_r54 4→6（R2 第 1 段 log 18.03.42、18.09.30）。台詞和數字說相反的話，玩家會學到「隨便亂答也會進展」。改前證據都是 R2 那幾份 log，在 `cargo build` 之前就有。
+- **原因**：分支結果的好感直接取那一行的原作值（`talk.rs` 載入時的 `favor`，`effects_defined`），原作給拒絕那一支（role `failure`／`no_interested`）陌生人 +2、朋友與戀人 +5。街區把它照搬，沒有看那一支是不是拒絕。分支結果只走 `topic()` → 場景 `PendingEffect` 這一條路，`FinishLine` 對分支台詞不另加 +1，所以要改的只有規則這一處。
+- **改法**（協調者裁決：戀愛話題被拒絕不加好感，不准是正的）：`topic()` 選定分支結果後經 `refusal_gains_nothing`，戀愛類、拒絕的那一支，好感正值改為 0。**不扣成負的**：她給哪一支是她的偏好軸加一次擲骰，不是他選錯了什麼，扣分等於罰一個他預料不到的結果。淫亂、冷卻、記憶照舊。
+- **守門與反面**（ok-rules `tests/refused_romance.rs`：出貨的 catalogue，性格 0～39 × 三個階段 × 好感 0／30／90 × seed 0～59）：
+  - 正向：拒絕的那一支好感全部 ≤0；至少碰到 20 句被拒絕的（不是空測）；接受的仍有加好感（沒改過頭）。
+  - 反面（拿掉 `refusal_gains_nothing`，回到原作的 +2／+5）→ FAIL「被拒绝的恋爱回答还在加好感（528 句）」，逐句列出性格、階段、節點、台詞、好感，例如 `性格 0 stranger：p0_r48_romance …（failure）好感 +2`。
+- **遊戲內**（stage conq1204hist14b，新沙盒 refuse15v1204q 載入新的 `ok_rules.dll`，新遊戲，Play-20261204T031606）：
+  - 三月七戀愛三次都是 failure（p8_r54、p8_r45、p8_r48），好感 0→0 三次，其中 p8_r45、p8_r54 正是 R2 裡 +2 的那兩句（`control_shots/shot.0001.png`「感觉太认真了，会很无聊……」0→0）。
+  - 惠惠 success p10_r29 0→5，之後 failure p10_r48、p10_r54 5→5（`shot.0002.png`「那种家伙，迟早会惹吾生气的。」）。
+- **留給協調者的兩件**：
+  - 原作的 `failure` 意思是「沒對上她的偏好」，不一定是拒絕的語氣：朋友、戀人階段有不少 `failure` 句其實很親暱（例如 p0_r160「我也在被盯上嗎♡」、p0_r312「那是拐彎抹角的求婚嗎？我會當真的哦♡」），照裁決現在也是 0。這不再是「字和數字相反」，但是「親暱的話不加分」，要不要只限陌生人階段，或改用語氣判斷，由協調者決定。
+  - 同一個樣式也在日常（failure +2 有 8 句、+3 有 8 句）與性愛話題（failure 好感 +2、淫亂 +5 有 16 句）出現，這刀照裁決只動戀愛。
+
+## 2026-12-04：第 15 刀補正——被拒絕不加好感只限陌生人，朋友／戀人的 failure 恢復原作的值
+
+- **協調者裁決**：先查 `failure` 與 `no_interested` 兩種分支是否沿語氣分開；分得開就照種類，分不開就按階段，**不要逐句照我們讀起來親不親暱去改**（那會把判斷寫死在一次人工閱讀裡）。
+- **查的結果：分不開**。抽 40 個性格的戀愛句：`no_interested` 全是「換個話題吧」類的轉移，資料裡各階段本來就是 0；`failure` 在每個階段都混著冷的與親暱的（陌生人「論外」「該滅掉」旁邊有「果然還是需要實戰喔」；朋友、戀人「你該不會沒照過鏡子？」旁邊有「我也在被盯上嗎♡」「光想像對象是你，心跳就加速」）。
+- **改法**：退回按階段切，陌生人 → 0（多是冷的那些），朋友／戀人維持原作的 +5。**這是權宜**：真正的判準是句子的語氣，資料裡沒有那一欄；以後有了語氣欄位就改按它。
+- **+2 的來源也查清了**：是每一行自己寫的值（陌生人 failure 行 240 行寫 2、40 行寫 0，success 行寫 5），不是「說了話就給」的底分，所以改的是拒絕那一支自己的值，不會動到成功那一支。
+- **守門**：`refused_romance.rs` 加一條「朋友／戀人的 failure 至少 100 句保留原作的好感」；反面（全階段都改 0，即第 15 刀第一版）→ FAIL「朋友／恋人阶段的 failure 回答只剩 0 句保留原作的好感：改过头」。
+- **日常的 failure（+2／+3，16 句）不動**：R2 沒有任何一條抱怨它，沒有症狀就不跟著改，改了也沒有證據能驗。
+
+## 2026-12-04：陌生人就能選性愛話題（攻略 R2 清單第 3 條，第 16 刀）
+
+- **症狀**：R2 第 1 段三月七是陌生人、好感 9，選性愛話題就正面回答「想了解各种各样的做爱知识」，淫亂 +5（`Saved/StreetSocial/Play-20261204T015519/control_shots/shot.0002.png`，log 18.04.34）。改前證據在建置之前就有。
+- **原因**：原作的性愛話題行在陌生人、朋友、戀人三個階段各有一套（分支與普通台詞各自帶階段），街區只比對「她現在的階段」與「那一行的階段」，從來沒有「這一類要先是戀人」的條件，好感門檻是唯一的關卡。
+- **改法**（協調者裁決：要先是戀人，或至少告白成功）：`talk.rs topic()` 在找分支與普通台詞之前經 `intimacy_allowed`，性愛話題只在戀人階段（告白成功就是戀人）有候選，陌生人、朋友整類不給，回「这种话题要先成为恋人才聊得起来。」（`talk.intimacy_not_lover`，三種語言）與 `stage_gate`。各行原有的好感條件照留。按鈕保留，按下去告訴玩家為什麼。
+- **守門與反面**（ok-rules `tests/intimacy_lover_only.rs`：性格 0～39 × 三階段 × 好感 0／9／30／90／150 × 三個 seed）：
+  - 正向：非戀人一題都拿不到、且收到 `stage_gate` 說明；戀人仍問得到（> 100 次）。
+  - 反面（解開階段條件）→ FAIL「非恋人拿到了性爱话题（1000 次）」，逐條列出「性格 0 friend（好感 0）拿到性爱话题 p0_s1_Talk_c2_k173」等。
+  - 隨之更新：`talk_data` 的「每類都有話說」改為性愛話題問戀人，並加「陌生人拿不到、`stage_gate=stranger`」；`shared_personality` 第 12 刀那支跳過非戀人的性愛話題；場景內建自測（`StreetSocialSelfTest` 第 3 步、`DialogueContext` 的性愛類）先把她設成戀人。
+- **遊戲內**（stage conq1204lover16，新沙盒 lover16v1204k、新遊戲，Play-20261204T033530）：三月七陌生人、好感 0，按 3 只出現「这种话题要先成为恋人才聊得起来。」，log 有 `category=intimacy` 的請求但沒有任何 `dialogue selected`，好感、親密都沒變，歷史仍只有招呼那 1 筆（`shot.0001.png`）。**陌生人連那一題都看不到**，不是看到了再被她拒絕。
+- **沒驗到的**：`-StreetSocialDialogueContextSelfTest`（經 `-GameArgs`）在 `-Control` 下只跑到第 1 位女角的日常就停住（應是 MCP 暫停時鐘），沒跑到性愛那一類，不算證據；戀人那一側只靠規則測試證明。
+- **留待之後重判**：性愛話題的 failure 行（好感 +2、淫亂 +5，16 句）擋好之後只會發生在戀人身上，「被拒絕還加淫亂」合不合理要在新前提下重判，這一刀不動。話題道具裡的「色情」類別對陌生人是否也該擋，未查。
+
+## 2026-12-04：色情類話題道具陌生人也能用，第 16 刀的閘被繞過（攻略 R2 清單第 3 條之二，第 17 刀）
+
+- **洞**：第 16 刀只擋了「性愛話題」這個對話類別。色情類話題道具（topics.json 類別 4，キスの味、胸の話、好きな体位等 11 個）和其他話題一樣擺在街上可以撿（`PickupTopics` 涵蓋全部話題），台詞也會掉；告訴陌生人一個，`topic_effect` 不看階段，她的淫亂與慾望照樣上升，而且道具一次的量比話題還大。她自己挑話題（Listen）的題庫查過沒有色情類，所以洞只在他這一側（告訴她、或拿它回答她的提問）。改前證據：規則的反面測試（解開條件即回到改前）列出 222 條非戀人碰得到的情況。
+- **改法**（與第 16 刀同一個口徑、同一句文字表 `talk.intimacy_not_lover`）：
+  - `talk.rs`：`erotic_open(stage)` 是話題類別與道具共用的判準（只有戀人）；`topic_category_allowed` 判道具類別；`topic_effect` 遇到非戀人的色情道具不給效果，回 `message` 與 `stage_gate`；新增 `topic_open` 回傳這個階段背包可以顯示的類別。
+  - 場景：背包只列 `topic_open` 允許的類別；`UseCollectedTopic` 收到 `stage_gate` 只顯示那句話、什麼都不改（防萬一直接呼叫）。
+- **守門與反面**（`intimacy_lover_only.rs` 的 `erotic_topic_items_are_for_a_lover_only`：11 個色情道具 × 三階段 × 好感 0／9／30／90／150 × 告訴她／回答她）：非戀人拿到效果就逐條列出；`topic_open` 非戀人不含類別 4、戀人必須含；戀人仍告訴得了；出貨資料至少 5 個色情道具（不是空測）。反面（解開 `topic_category_allowed`）→ FAIL「非恋人碰得到色情类话题道具（222 条）」，例如「friend（好感 0）回答她的提问时被告知色情话题 37 キスの味」。
+- **遊戲內**（stage conq1204erotic17）：
+  - 陌生人：新遊戲存檔裡放胸の話與釣り各 1，三月七的背包只有「钓鱼 ×1」（Play-20261204T040837 `shot.0001.png`）。
+  - 朋友：主存檔的副本（他持有 36～46 全部），刻晴（朋友）的背包沒有任何情色道具。
+  - 戀人：同一份，胡桃（戀人）的背包列出 11 個「情色」道具，用「胸部话题」後親密 0→15、慾望 24（Play-20261204T041249 `shot.0001.png`）。
+- **順帶驗到第 16 刀的戀人那一側**：同一個胡桃按 3 選到 `p9_r332_intimacy`，好感 +2、親密 +5（`shot.0002.png`）。第 16 刀那時只靠規則測試，現在遊戲內兩側都驗過。
+- **新看到的怪處（未修）**：胡桃對「胸部话题」的回答「你在偷看！？色鬼。而且那是什么出柜啊」，「出柜」像是翻譯錯。
+
+## 2026-12-04：DialogueContext 自測會一聲不響地停住
+
+- **症狀**：第 16 刀跑 `-StreetSocialDialogueContextSelfTest` 時只跑到第 1 位女角的日常就不動了，沒有任何訊息說它只跑了一部分；當時以為是 MCP 暫停時鐘。
+- **原因**：它的第 1 段要等她的語音變成 Playing／Completed，遇到沒有語音的台詞（只有字幕）就永遠等下去。和「會安靜停止輸出的上限」同一種東西：工具沒說它沒做完，看的人就不知道它涵蓋了多少。
+- **改法**：等超過 30 秒就停、算失敗，印出「ran N/20 lines, N/5 accepted and N/5 refused confessions; stalled at girl G category C (node …): her voice never played (speech state S)」，同一行寫進報告的錯誤；跑完時也印同一行（finished）。
+- **驗證**：Play-20261204T041844：30 秒後印出「ran 0/20 lines … stalled at girl 1 category 0 (node -): her voice never played (speech state 0)」並結束遊戲。它要真的跑完，得先讓那條路上的台詞有語音（TTS 伺服器），這件沒做。
+
+## 2026-12-04：DialogueContext 自測跑到 20/20（等「台詞出來了」，告白那半段對回現行規則）
+
+- **等待條件**：第 1 段原本只等她的語音 Playing／Completed。改成「台詞出來了」：語音在播或播完，或這句已經說完寫進對話記錄（`FinishLine` 在語音之後、或沒有語音時字幕停留一段閱讀時間之後寫入，自測記下開始時的記錄序號來比）。兩者 30 秒內都沒有才停，印出跑到第幾項與原因。沒有加任何語音。
+- **改了等待之後才看得到的：告白那半段是舊規則的期待**（不是遊戲壞了，是自測沒跟上）：
+  - 陌生人好感 100 告白 → 現行規則是陌生人要「超過 100」才能告白、150 才必定答應（R17-3）。改成陌生人 150。
+  - 答應後期待好感歸 0 → 現行是好感帶過去、不低於 50（2026-12-01 的修正）。改成期待 150。
+  - 拒絕後期待好感不變（70）→ 現行是 -25。改成 45。
+  - 被拒的告白中途走開期待「什麼都沒變」→ 現行是拒絕照算（`CommitDecidedRefusal`，11-27：不然他可以一直重問到她答應）。改成檢查走開後是 -25、花掉一次，再把她放回原狀聽完整段有語音的拒絕。
+  - 很害羞的女角（第 2 位）答應時會隨機變成「跑掉、之後用電話答應」（`shy_confession`，R17-9），那條路沒有有語音的答應場景。種子固定讓害羞那一擲是 99，害羞度 93 以下都走有語音的答應；94 以上必定跑掉，到時會停在那一步並說明。
+- **每一個失敗都說明涵蓋範圍**：自測裡任何一個檢查失敗，都印出「ran N/20 lines, N/5 accepted and N/5 refused confessions; stopped at girl G category C phase P: 原因」，同一行寫進報告。上面幾件是一次一件找出來的（Play-20261204T043628、044320、044948；後兩次就是這行印出來的）。
+- **驗證**：stage conq1204ctx18d，`-GameArgs -StreetSocialDialogueContextSelfTest`（Play-20261204T045651）：「ran 20/20 lines, 5/5 accepted and 5/5 refused confessions; finished」，報告 `passed: true`、`errors: []`，20 句都由字幕路徑通過（這次沒有語音）。
+
+## 2026-12-04：已知文案問題——胡桃「胸部話題」那句的「出柜」是誤譯（已改字幕表，見本節末「修正」）
+
+- **看到的**：戀人胡桃回答「胸部话题」時說「你在偷看！？色鬼。而且那是什么出柜啊」（第 17 刀遊戲內驗證時看到）。
+- **來源**：`RuntimeV5/topics.json` 話題 42（胸の話），原作 `TopicTalkRare_07` 第 1 行，日文「なんのカミングアウトなんだ、それは」（語音 `c07/adv/sun_tk_07_109.ogg`）。カミングアウト在這裡是「你這算哪門子的坦白」，被逐字譯成了「出櫃」：
+  - zh-TW：執行期資料自帶的 `text_zh`「那是什麼出櫃」（`dialogue.json` 沒有覆寫這句）。
+  - zh-CN：`dialogue.json` 兩個 key，`4ba4710edf93c72f`「你在偷看！？色鬼。而且那是什么出柜啊」、`8c946d394146d3f1`「那是什么出柜啊？」。
+  - en：同兩個 key，「And what kind of coming-out is that?」「What kind of coming out is that supposed to be?」（英文沒有錯到那個程度，但同一個誤解）。
+  - 同一組的男方那句「おっぱいって理屈じゃなく素晴らしいよね」的 zh-TW `text_zh` 是「哎呀，這不是理由，太棒了。」，也是誤譯（原意「胸部就是好，沒有道理可講」）。
+- **為什麼沒修**：三種語言的這幾句都在不進版控的原作衍生資料裡——`Localization/*/dialogue.json` 被 `.gitignore` 排除、列在 `Tools/original_data_manifest.json`，`topics.json` 也是；翻譯來源 `Saved/StreetSocial/i18n/dialogue/translations.json` 同樣不在版控。只改本機檔，提交不了，`original_data.lua restore` 之後又回到原樣；改 zh-TW 的 `text_zh` 還會讓 key 變掉、zh-CN／en 的字幕對不上。依協調者指示不自己編一句替上去。
+- **要修時**：在翻譯 chunk（`Tools/i18n_extract_dialogue.lua` → `i18n_check_dialogue.lua --merge` → `i18n_merge_dialogue.lua`）裡改這兩個 key 的 zh-CN／en，並為 zh-TW 補一條修正（merge 工具支援「執行期資料錯了的 zh-TW」），重產 `dialogue.json` 後更新開發資源 zip。
+- **修正（同日，攻略 R2 #21）**：這台沒有 `translations.json`（`Saved/StreetSocial/i18n/dialogue/` 不存在），重跑 merge 不可行，改成直接改三張字幕表的那幾個 key，id 不動：
+  - zh-CN：`4ba4710edf93c72f`「你在偷看！？色鬼。话说你这算哪门子的坦白啊」、`8c946d394146d3f1`「你这算哪门子的坦白啊？」。
+  - zh-TW：補這兩個 key 的覆寫「你在偷看！？色鬼。話說你這算哪門子的坦白啊」「你這算哪門子的坦白啊？」（執行期 `text_zh` 不動，key 才不會變）。
+  - en：「And what kind of confession is that?」「What kind of confession is that supposed to be?」。
+  - 改法：解碼後用 merge 工具同樣的格式（`sort_keys`、`indent=0`）重寫，寫之前先確認原檔重編碼後逐位元組相同；三張表的差異各只有這兩行。
+  - 上面第 4 點說男方那句 zh-TW 也是誤譯，是只看了 `text_zh` 沒看字幕表：zh-TW `dialogue.json` 早就覆寫成「胸部這東西，根本不講道理，就是很棒呢」，畫面上不是誤譯。
+  - `Tools/original_data_manifest.json` 這三張表的 sha256 同步更新（`manifest-add street-dialogue`）。注意本機這三張表在 11-27（828adcc60 的工具補了觸碰台詞與告白場景）就已經和 manifest 不同，這次更新一起記進去。**開發資源 zip 還是舊表**：別的 checkout `restore` 拿到的仍是「出柜」，`verify` 會報這三張 differs，要由協調者重打 zip 才算到齊。
+  - 守門：`Tools/tests/test_street_dialogue_mistranslations.lua`，照遊戲的查法（有 key 用字幕表、沒有退回 `text_zh`）算出三種語言實際顯示的字，原文含「カミングアウト」的句子不能有「出柜／出櫃／coming out」；資料讀不到或一句都沒對上都是 FAIL。反面測試：`OK_DIALOGUE_LOC` 指向改前的表 → FAIL（zh-TW「那是什麼出櫃」）；只把 zh-CN 換回舊表 → FAIL（「那是什么出柜啊？」）；只把 en 換回 → FAIL（「coming out」）；指向不存在的資料夾 → FAIL。
+  - 沒做遊戲內驗證（要戀人胡桃剛好挑到話題 42）；字幕表的查法讀的是 `OKStreetSocialLocale.inl` `LoadUiTexts` 本身。
+
+## 2026-12-04：攻略 R2 #17／#20——學生餐廳對話時胡桃背後是馬桶與洗手台
+
+- **哪一行給的點位**：`OKStreetSocialSchedule.inl` `SpotFor`。休閒（leisure）先找 `seat` 錨點，從地點的所有座位取第 `(I-1)%N` 個；學生餐廳的錨點清單前幾個是 5F 一間雙人房（兩張床 `sc.bed0_0`／`bed1_0`、馬桶 `cafeteria.toilet`、淋浴 `sc.shower0_0`）的書桌椅，第 5 位女角胡桃拿到 `seat5`（67155,42160,2820）。接著「五人一排、間隔 65 cm」的排位把第 5 位往旁邊挪 130 cm，落在 (67155,42030)，離馬桶 58 cm。每次在那裡搭話，背景就是馬桶、隔間牆與洗手台。`SpotFor` 不知道馬桶在哪：C++ 的地點錨點只有名字，種類（toilet／shower）在 `city_anchors.json`，只有 ok-rules 讀。
+- **修正**：非洗澡、非睡覺的活動，站位不在馬桶或淋浴 150 cm 內。馬桶／淋浴向 ok-rules `anchor_find`（kinds toilet、shower，地點房間框的範圍）查一次，每個地點快取；離它們太近的錨點不選，排位與替代點用同一個 `Blocker` 擋下（「is by a toilet or a shower」）。開關 `ok.street.SpotByWater`（預設 1，0 為舊行為，守門用）。
+- **守門**：`ok.Street.Test spotwater [place]` 對每個有馬桶或淋浴的地點、每位女角、九種白天活動算 `SpotFor`，列出離馬桶／淋浴不到 150 cm 的站位。stage conq1204fix17a、沙盒 fix17spot1204x（Play-20261204T112700）：新程式「0 of 6660 spots by a toilet or shower (74 places with them, SpotByWater=1)」；設成 0（舊程式的選法）是「14 of 6660」，其中 7 筆就是胡桃在學生餐廳的 7 種活動、都在 (67155,42030) 離馬桶 58 cm，另 7 筆是秋無際在圖書館、126 cm。舊選法列得出回報裡那一筆，證明開關在她走的那條路上。
+- **還剩的**：胡桃的新站位 (67075,42160) 在同一間 5F 雙人房的書桌旁（截圖 shot.0001／0002：書桌、綠色椅子、牛紋壁紙，沒有馬桶或洗手台入鏡），已離開廁所，但仍在那間臥室裡。學生餐廳的休閒會用到 5F 臥室的座位，是錨點資料把那間房的家具算給了餐廳（`city_places.json` 由 `Tools/export_street_city_game_places.lua` 產生），這次沒動，另立 **#33**（下一節）。
+
+## 2026-12-04：攻略 R2 #33——學生餐廳的錨點資料含別層房間的家具（未結案）
+
+- **看到的**：`city_places.json` 的 `cafeteria` 錨點把 5F 一間雙人房的家具（`seat`、`seat2` 床邊、`seat5`／`seat6`／`seat8`／`seat9` 書桌椅；同一間的床、淋浴在 `city_anchors.json` 記在 `sc` 底下，馬桶記在 `cafeteria`）算成餐廳的座位，而且排在清單最前面。休閒、社交、讀書等活動照 `(I-1)%N` 取座位，女角就會被派去那間臥室。
+- **和 #17/#20 的關係**：#17/#20 修掉的是「站在馬桶旁」這個症狀；這個資料缺陷還在，會繼續產出別的錯背景（臥室書桌、別層的家具），只是不再是馬桶，所以不會再有人回報。**一個被修掉的症狀會把一個還活著的資料缺陷藏起來**：清單上那一列變綠之後，這個缺陷就失去了它在清單上的位置。所以症狀與資料分成兩列，#17/#20 結案，#33 未結案。
+- **卡在哪**：要在 `Tools/export_street_city_game_places.lua`（或其來源 `Tools/build_street_city_places.lua`）決定哪些房間屬於餐廳：是排除那間臥室，還是 5F 整層都不算餐廳。資料由 c-street-city 那條線產生，還沒判。
+## 2026-12-04：攻略 R2 #15——讀檔後在她身邊按 E 要等全部動作裝好，等的時候她自己走掉
+
+- **成因**：`OKStreetSocialScene.cpp` E 被拒那一段（`OKStreetTalkWaitingOnActions`）只記下 `TalkWaitGirl`、讓提示行點名她（「所有角色的動作要全部準備好才能交談」），沒有讓她停下：她的排程照常換時段（`BusyWithPlayer` 不含她）、通勤照走。讀檔後要等約 25–30 秒（實時）動作才裝好，這段時間遊戲時鐘照走好幾分鐘。同一段裡「叫住走過的女角」（`OKStreetCallTarget`）早就會 hold 她，等待這條路沒有。另外，她本人還在載入（`ready=0 visible=0`）時，`OKStreetTalkWaitingOnActions` 不認她，連提示都沒有。
+- **修正**：E 被拒、還沒全部就緒時，點名的那位（或她本人還在載入時，最近、看得到的那位）等他：`BusyWithPlayer` 含 `TalkWaitGirl`（排程不換她的時段）、通勤暫停、轉向他；就緒後再等 12 秒（`TalkWaitAfter`），之後她原本的 hold 還原（站在活動點上的不會被放去街上）。log：「Street talk wait: actor N waits for him…」「…can talk now; she waits 12 s more」「…waited for him and goes on with her day」。
+- **守門與反面**：同一個存檔（沙盒 open11new1204y 欄位 1，09:58）、同一支驅動：讀檔後等畫面真的重載，瞬移到胡桃身邊按 E，每 2 秒記她的位置，跨過她 10:04 的換時段。舊程式（conq1204fix17a）：動作裝好時她已走開 15.5 m，之後 6 秒 22 m；新程式（conq1204fix15a）：0 m、0 m，log 有那兩行。
+
+## 2026-12-04：攻略 R2 #11——「開局 08:10–10:40 女角都在宿舍樓上走不到」判定不是缺陷
+
+- 新局實測（stage conq1204fix17a，新沙盒 open11new1204y，讀全部 10 人的地點與高度，不是摘要的最近 5 人）：06:13 全部在女生宿舍 2F 睡覺；08:11 只剩 4/10 在宿舍樓上，其他在 T1 上課、咖啡廳、便利店；09:00 剩 1/10。留在樓上的是在自己寢室睡覺或休息，男生不能上去是設計，導航會說「她在女生宿舍樓上的寢室…等她下樓再來」。
+- 當時的觀察很可能來自 `game_state` 摘要只列最近 5 人：他站在宿舍旁，最近的 5 人剛好都在宿舍。ok-game-mcp 的摘要現在多一行「heroines: the 5 nearest of 10」。
+
+## 2026-12-04：攻略 R2 #16 後半——「瞬移到她身上又落在另一層」判定不是缺陷
+
+- 實測：瞬移到 6 位在樓上的女角面前（T1 2F／4F、圖書館 4F、T2 3F），6 次都落在她那一層（dz=0、平面 1 m）。原 log（Play-20261204T034841）瞬移後 3 秒 E 被拒那行是 `slot 5 dist=261 los=1`：他在她那層、2.6 m、看得到她；回報的 dist 1214 是之後她走開的距離。
+
+## 2026-12-04：攻略 R2 #8——便利店的「共同活動」列出操場的活動：不是缺陷；要不要按地點分組是介面取捨，待使用者定
+
+- 成因：`OKStreetSocialScene.cpp` 面板先列此地自己的活動，再固定加上潑水（兩個）、打西瓜（兩個）等通用按鈕；它們按下走 `StartActivityFromPanel` → `BeginOuting`，是「邀她一起去操場做」，標籤也寫著「在操場」。實測：胡桃（戀人）身邊按「在操場向她潑水」，狀態 `outing=5(splash@操場)`、訊息「和胡桃一起走向操場」，log 說要走 194 分鐘、會趕不上她 12:29 的課（這件事有告訴她）。行為與標籤一致。**待決**：要不要把跨地點的邀約按地點分組或拿掉，是介面取捨，待使用者定（和「平衡」同一類，不是已決）。
+## 2026-12-04：攻略 R2 #12——胡桃喝飲料時帽子上的墨鏡跑到眼睛上（查了，未結案）
+
+- **要查的假設**：喝飲料的動作 clip 帶著配件掛點骨骼的軌道，把墨鏡的掛點移到臉上。
+- **查到的**：`Content/IndependentResources/RuntimeAnimations/drink_standing.okanim` 是 `OKCLIP01`（Unity 原始 clip，曲線綁在路徑 hash 上、附整個 avatar 的路徑表 `tos`）。用遊戲自己的反序列化（`anim/shared.rs` 的 `Resource`，臨時測試、沒提交）解開 binds：581 條裡，能對上路徑的配件掛點只有 `a_n_neck`（位置三軸），沒有 `a_n_megane`、`a_n_head*` 或頭髮掛點。`talk_gesture_00`／`_03` 也只有手肘、膝蓋、腳跟與 `a_n_neck`，沒有頭部掛點。路徑表裡**對不上的有 39 條**（talk_gesture 是 51 條），這 39 條是什麼還沒解出來。
+- **所以**：在解得出的範圍內，假設不成立；那 39 條沒排除。還沒改任何東西。
+- **卡在哪**：下一步要拿胡桃的卡看墨鏡掛在哪個掛點（`a_n_megane` 還是帽子的子物件），並在遊戲內喝飲料前後各讀一次那個掛點的世界位置，才分得出是動作、配件掛點，還是喝飲料時換了穿著狀態。
+## 2026-12-04：攻略 R2 #19——好感剛 +27 就婉拒一起吃飯：閘門讀的是不是剛跳的那個數
+
+- **讀數路徑**：面板按「一起吃飯」→ `PanelConsent` → `RollInviteStance`／`InviteAllowed` → ok-rules `invite_stance`／`invite_refused`，請求由 `OKRulesHeroineRequest` 在那一刻用 `OKStreetViewRelation(S.Store,…)` 組出來；面板顯示好感讀的也是同一份 `S.Store`，沒有另一份快取。`invite.rs` 的 `score`：初識底分 20 + 好感換算 ×0.3 + 信任 ×0.15 + 吸引 ×0.5 − 怨氣 ×0.4 − 難度 − 30，再用 sigmoid 擲一次；拒絕理由的文字只看階段（初識就說「跟他還不熟」）。
+- **讀數**：拒絕那行 log 現在印出閘門讀到的值（`read favor=… stage=…`）。stage conq1204fix19a、沙盒 open11new1204y：Lan（初識）送書後用控制通道把好感設成 46（與回報的 19→46 同值），接著按「一起吃飯」：「Street consent refused: actor=9 action=meal (跟他還不熟) read favor=46 stage=stranger」，她說「嗯……今天還是算了，謝謝你。」——讀的就是剛跳的那個數。
+- **判定**：不是讀了另一個值，所以不是這一類 bug；初識階段吃飯被婉拒的機率高，是數值（平衡），照協調者的分工不碰。
+## 2026-12-04：攻略 R2 #12 續——墨鏡的掛點與那 13 個解不出名字的軌道（未結案）
+
+- **卡上的掛點**：胡桃當時穿第 4 套（outfit 3，selection.json）。那套 3 個配件都掛 `a_n_headside`：兩個偏移 (0,-5.46,-0.2)，第 3 個（id 520360）偏移 (0,15.74,10.6)、旋轉 357°——往上往前推到帽子上的就是它。症狀「跑到眼睛上」就是這個偏移不見、回到同一掛點的預設位置。偏移在載入時由 `placement.rs` `acc_place_moves`（N_move）烘進配件的本地變換。
+- **39 條對不上的路徑分類**：13 個 Transform × 位置／旋轉／縮放三軸（type 4，attribute 1/2/3）。路徑 key 確認是路徑字串的 CRC32（`tos` 抽樣核對相符）。不是 avatar 路徑表裡的路徑，也不是 `cm_`、`cf_01/`、`BodyTop/`、`p_cf_body_bone/` 等前綴變體，也不是頭部骨骼鏈（37 個 KK 頭部名字 × 4 層組合）。avatar 路徑表裡沒有任何頭部掛點（`a_n_headside`、`a_n_megane` 都不在）。
+- **剩下的機制**：`anim.rs` `compile_binding_plan` 解析綁定時先查 avatar 表、查不到再查**角色自己的 rig 路徑**（`rig.paths`），再不行用**骨骼名字**（`rig.by_name`）。所以這 13 條在執行時可能對上胡桃模型裡的節點（例如配件的 N_move），喝飲料時被 clip 蓋成預設值、喝完恢復——與症狀一致，但**還沒證實**。
+- **卡在哪**：要在載入胡桃 outfit 3 的 session 裡印出 `drink_standing` 的綁定計畫實際綁到哪些節點（`steps` 的 id 對回名字）。沒改任何東西。
+
+## 2026-12-04：攻略 R2 #12 再續——綁定計畫實際綁到的節點與影響面：「clip 蓋掉 N_move」不成立（未結案）
+
+- **讀法**：臨時測試（`anim/shared.rs` tests，已撤回、沒提交）用 `ffi::session_open` 開 `StreetHeroines/hu_tao.png` outfit 3，拿它的 `body_skel` 算 `cached_rig_bindings`，照 `compile_binding_plan` 同一個順序（avatar／clip 自帶的 `tos` → `rig.paths` → `rig.by_name`）逐條分類，id 對回節點名字。
+- **drink_standing（581 條 Transform 綁定）**：542 條在 `tos` 裡、也對得上 rig；39 條只靠 `rig.paths` 對上，那 13 個節點是 `cf_pv_hips`、`cf_pv_hand_L/R`、`cf_pv_elbo_L/R`、`cf_pv_leg_L/R`、`cf_pv_knee_L/R`、`cf_pv_foot_L/R`、`cf_pv_heel_L/R`（PV 目標點，每個 × 位置／旋轉／縮放）。`rig.by_name` 這一層 0 條。配件掛點只有 `a_n_neck`（在 `tos` 裡，位置／旋轉／縮放）。**`a_n_headside`、任何 `N_move`／`ca_slot` 都沒有被綁到**。
+- **影響面（clip）**：`RuntimeAnimations/` 與 `library/` 共 960 個 okanim，全部可讀。960／960 都有 `tos` 查不到的 Transform 綁定（共 370,712 條），其中 370,502 條由 `rig.paths` 對上、210 條哪裡都對不上（跳過）。回退落到的節點在胡桃的 rig 上只有 `cf_pv_*`、`cf_d_*`／`cf_s_*` 輔助骨、舌頭 `cf_j_tang_*`、`k_f_*`、`cm_J_dan*` 這幾類；**落到配件節點（`a_n_*`／`N_move`／`ca_slot*`）的 clip：0／960**。clip 會綁到的配件掛點（不論哪一層）：`a_n_neck` 960、`a_n_elbo_L/R`、`a_n_knee_L/R`、`a_n_heel_L/R` 各 933；`a_n_headside` 0／960。
+- **影響面（配件）**：19 張街區女角卡、133 套穿著、1872 個配件，帶 `N_move` 偏移的 890 個（全在 `addMove[0]`）。掛在 clip 會綁到的掛點上、又帶偏移的：`a_n_neck` 21、`a_n_elbo_L/R` 各 1、`a_n_heel_R` 5，共 28／890；這 28 個的掛點本身被 clip 移動（原作也是），偏移是在它下面的 `N_move`，掃到的範圍裡沒有 clip 綁到 `N_move`。帶偏移最多的掛點 `a_n_headside` 422、`a_n_headtop` 169 都不在 clip 的綁定裡。
+- **判定**：「喝飲料的 clip 透過回退綁定把墨鏡的 `N_move` 偏移蓋成預設值」這個假設，在我掃過的範圍（960 個 clip × 胡桃 outfit 3 的 rig）裡 0 筆成立，排除。墨鏡為什麼跑到眼睛上仍然沒有找到原因，**未結案**。
+- **下一步**：不在動作曲線這一層。要在遊戲內喝飲料前、中、後各讀一次 id 520360 配件的節點世界位置與它的 `N_move` 本地變換，分出是動作開始時配件被重新放置（某條路徑沒套 `acc_place_moves`）、換了穿著狀態，還是飲料道具的掛接動到了頭部掛點。
+
+## 2026-12-04：攻略 R2 #33 範圍（只量，未改）
+
+- 定義：地點的座位類錨點（SpotFor 會選的 seat／bench／shelf／table／counter…）在同層 3 m 內有床（錨點表 kind `lie`）。
+- 101 個有座位類錨點的地點裡 11 個有這種錨點，共 1376／5812。床是那個地點自己的、合理：女生宿舍 624／843、男生宿舍 624／843（宿舍房間）、hotel 2／39、clinic_general 11／24、clinic_gyn 5／27、dentist 8／9（診療床）、onsen 30／40、beach 36／99（躺椅）。
+- **床屬於別的房間、可疑的 3 個**：cafeteria 12／100（床屬 `sc`、`sc-0505`）、civic 8／119（`cv-0506`）、library 16／60（`li-0508`、`li`）。這個定義只抓得到「床旁邊」的別人家具，抓不到沒有床的別人房間，所以是下限。
+
+## 2026-12-04：攻略 R2 #33——錨點怎麼被歸給一個地點（規則已查到，改產生器還是改資料：待決）
+
+- **規則所在**：遊戲與 ok-rules 都不判斷歸屬，`anchors.rs` 只讀 `city_anchors.json` 每列現成的 `place`。`place` 由 `Tools/build_street_city_places.lua` 寫：一列屬於「哪個地點的 `anchors` 清單收了它」（第 6 段 `emit(g.id, a, …)`，1222–1241 行）。
+- **座位怎麼進清單**（1092–1154 行，`seats-fit.json` 的每個座位）：`owner(p)` 取**包住該點的最小 GAME_PLACE 房間框**——各 game place 的 `rooms`（AABB），按平面面積由小到大，z 容許 ±30 cm，同面積非 `campus_` 先、再按 id；都不包住時，沒有房間框的戶外 game place 門口 40 m 內的歸它；都不是就進 `public`。`Tools/street_city_new_anchors.lua` 的 `owner` 是同一條規則（23–28 行）。**只看 GAME_PLACES 的框，不看第 3 段那些各自成為地點的房間（`sc-0505`、`li-0508` 這類 `room_*` 地點）**。
+- **三個可疑地點的框**：`cafeteria` 的 `rooms = { bbox('SC') }`（358 行）、`library` 是 `{ bbox('LI') }`（357 行）、`civic` 是 `{ bbox('CV') }`（539 行）——都是整棟樓的外框。所以那棟樓裡、本身不是 game place 的房間（`sc-0505`、`cv-0506`、`li-0508`），裡面的座位全歸到整棟樓的那個地點；那房間的床則跟著房間自己的地點（`sc-0505` 等）走。#33 範圍量到的三個就是這樣來的，不是資料手誤。
+- **影響面**：`city_anchors.json` 25,212 列，`room` 欄有值的 12,332 列，`room` 指向一個本身就是地點的房間、`place` 卻是別的地點的 3,098 列。這是上限：`room` 欄是另一個函式 `roomof`（1197 行）取「第一個包住的房間框」，不是最小的，motel 相鄰房間互相重疊各 1～4 列屬這種雜訊。量級大的：`public` 1,193（宿舍 D3／D4、R1／R2 房間）、`girls_dorm` 744、`boys_dorm` 729（宿舍房間，#33 範圍判為合理）、`hotel` 167、`onsen` 43、`campus_ad` 30；三個可疑的 `civic` 9（全在 `cv-0506`）、`library` 9（`li-0508`）、`cafeteria` 7（`sc-0505`）。
+- **判定（待決）**：歸屬是產生器的規則算出來的，只改資料（手動把那 3 處的列改 `place`）下次重跑 `build_street_city_places.lua` 就回來，所以修法應在產生器。但改 `owner` 讓它也看房間地點的框，會一起改到宿舍：`girls_dorm`／`boys_dorm` 目前靠整棟框收下各房間的座位（女主排程在宿舍選座位要用到），這一刀的範圍要協調者決定：(a) 全面改成「最小框含房間地點」，宿舍另外處理；(b) 只對 `cafeteria`／`library`／`civic` 這種整棟框的公共地點，排除落在別的房間地點裡的點。還沒改任何東西。
+
+## 2026-12-04：攻略 R2 #14——跨日後沒有立即自動存檔，判定不是缺陷
+
+- 存檔有兩層：`S.Manifest.SavePath` 那份是正在玩的遊戲，`NextDay`（`OKStreetSocialOuting.inl`）換日當下就把它寫盤；auto 欄位是每 10 分鐘（實時，`OKStreetAutoSaveSeconds`）把它複製一份的備份。開遊戲的「繼續」讀的是正在玩的那份。
+- 實測（stage conq1204fix19a、沙盒 open11new1204y）：第 37 天 11:15 按 N → 第 38 天 07:01；3 秒後強制結束我自己的遊戲行程（pid 71652，不讓它正常結束時存檔），重開同一個沙盒：第 38 天、他在男生宿舍醒來的位置。按 N 之後馬上崩潰也不會掉這一天。
+- 原觀察的 log：18:27 讀欄位 1 前存了 auto、18:31 按 N、18:35 手動存欄位 1、讀檔前又存 auto；10 分鐘計時在 18:27 剛重置，所以中間沒有自動存檔。
+
+## 2026-12-04：攻略 R2 #9——「麥克風已開，但這次沒有 AI 自由對話」：不是介面說謊；待決
+
+- 提示只在 ok-asr `listen/start` 成功後才設（`OKStreetSocialLiveTalk.inl` `FreeTalkLiveConnect`），按 E 本來就會同時打開對話與麥克風。`-NoCloud` 只關 AI，不關麥克風。實測（Play-20261204T122122）按 E 後 log 有「Free talk live: microphone open」，之後有 ducked／open 切換：麥克風真的開著，那句是實話。
+- **待決**：沒有 AI 自由對話時按 E 還要不要開麥克風（開著沒用、還在聽）。是取捨，待使用者定。
+
+## 2026-12-04：攻略 R2 #10——安可 7 分鐘從宿舍到便利店：這一次是設計內的畫面外到位
+
+- 規則：`OKStreetSocialSchedule.inl`（換時段那段，417／439 行）離他 40 m（4000 cm）以內走過去，以外直接放到位（計畫書 §6.3「看不到就直接在那裡」）。原 log（Play-20261204T015519）：「actor 10 10:07 errand at conveni (placed, 4031 from him)」——離他 40.3 m，剛好超過門檻；她前一段是「09:15 rest at girls_dorm」，人在宿舍樓內，他在外面，看不到她。所以這一次不是看得到的瞬移。
+- **沒量的**：這條規則用距離代替視線，空曠處 40 m 外仍可能看得到她被放走。這一點沒量，不算進這一列的判定，另立 **#34**（下一節）。
+
+## 2026-12-04：攻略 R2 #34——排程「看不到就直接到位」用距離代替視線（已知、未量、未結案）
+
+- **規則**：``OKStreetSocialSchedule.inl`` 換時段那段（417／439 行）：離他 40 m（4000 cm）以內才走過去，以外直接放到新地點（計畫書 §6.3 的「看不到就直接在那裡」）。判斷只看平面距離，不看視線、樓層或建築。
+- **會怎麼錯**：空曠處（操場、公園、大街）她在 40 m 外、他看得到她，換時段那一刻她就從畫面上消失、出現在別處；反過來，40 m 內但隔著牆或在別層的，會被要求走過去。
+- **為什麼另立一列**：#10 那一次她在宿舍樓內、他看不到，#10 照設計結案；但這條規則的局限不會因為 #10 結案而消失，留在 #10 的「沒量」裡就沒有位置了（和 #17/#20 → #33 同一個形狀）。
+- **卡在哪**：要一個他在 40 m 外仍看得到她、而她剛好換時段的場景才會顯形；還沒量。場景已有視線判斷（``SeesHim``：距離、樓層、睡著、同場所隔間打線、不同場所兩邊都在戶外），修法可能是改用它，但沒驗。
+- **量法（還沒做）**：在換時段「直接放到位」那一行（`placed, N from him`）同時印出當下 `SeesHim` 的結果，跑一整天、所有女角，數「放到位且他看得到」的次數，分母是放到位的總數；空曠地點（操場、公園、海灘）另外統計。
+
+## 2026-12-04：攻略 R2 #5——話題和所在地點無關：判定不是缺陷，要不要加是待決的設計
+
+- **查的問題**：話題候選有沒有地點欄位（有欄位卻沒用＝缺陷；沒有欄位＝原作設計）。
+- **街區的選法**：ok-rules `talk.rs` `topic`（1187 行）的請求是 category、relation、personality、budget、talk_limit、previous_node、last_branch、answered、seed，**沒有地點**；候選的條件只由 `eval_atom` 判（favor、lewdness、talks、relation、talked、flag、personality、category、speak、street_support），沒有地點鍵。
+- **原作資料**（`StreetSocialData/RuntimeV4/catalogue.json`，1230 個節點、705 個分支）：條件引用 2160 筆，提到 `mapNo` 的 75 筆，全在 75 條 **greeting**（開場招呼，`introduction` 條件 1/2/3/4/30/31，例如 `mapNo in {28,30,31}`）；聊天話題（daily／romance／intimacy 的 Talk 分支 290 個）0 筆。`topics.json` 的話題只有 `No`、`Name`、`Category`、`Rarity`、`RarityName`，沒有地點。
+- **那 75 條招呼**：條件 id 不是 -1，`condition_object`（`talk.rs` 291 行）把它們記成 `street_support=unsupported`，街區不會說出——所以不會在不對的地方說出「在某地點才有的招呼」。
+- **判定**：在我掃過的範圍（RuntimeV4 的 catalogue 與 topics，ok-rules 的 `topic` 請求與條件），話題候選沒有地點欄位，話題和地點無關是原作的設計，不是欄位存在卻沒用的缺陷。**要不要讓話題看地點（或把那 75 條帶地點的招呼接上）是新設計，待決**，照協調者的分工不碰。
+
+## 2026-12-04：攻略 R2 #31 續——「她回應的是不是沉默提醒」改用回合的種類判，不比文字
+
+- **原寫法**：`FreeTalkSendNudge` 把提醒的文字存進 `SilenceNudgeText`，`FinishFreeTalk` 用 `Text==S.SilenceNudgeText` 判這次回覆是不是回應提醒——用值當身分。文字相同不代表是同一個回合：同秒數的兩次提醒、被延後（`DeferredNotes`）才送出的提醒、他自己打出一樣的字，都分不清。
+- **改法**（`OKStreetSocialScene.cpp`、`OKStreetSocialLiveTalk.inl`、`OKStreetSocialClinic.inl`）：`FreeTalkSendNudge` 標記草稿 `SilenceNudgeDraft`；`SendFreeTalk` 一進來就取走這個標記，送出時記在 `FreeTalkInFlightNudge`（`FreeTalkBusy` 保證同時只有一個請求在外）；`FinishFreeTalk` 讀它判 `SilenceAnswer`。被延後的提醒，種類跟著 `FOKStreetHeldNote{Text,SilenceNudge}` 一起排隊。送出失敗、放回他輸入框的那句不再算提醒。
+- **守門**：`Tools/tests/test_street_nudge_identity.lua`（`SilenceAnswer` 不得是文字比較、不得再有 `SilenceNudgeText`、種類要隨請求與延後的筆記走）。新程式 PASS；拿 HEAD 的兩個檔案跑 FAIL 5 項。
+- **遊戲內**（stage conq1204fix31c、沙盒 conq31c_1204z，Play-20261204T130616）：克拉拉、貞德·Alter 各開一次交談後不說話。兩次開場招呼都沒有 nudge judge；三次「player silent, she speaks up」各跟一次 judge：克拉拉 `leaves_now=0`（問他為何沉默）、`leaves_now=1`（九點有課）→「conversation ends after her last line (nudge judged)」；貞德·Alter `leaves_now=1`（要進教室）→ 同樣道別。行為與改前一致。
+- **沒量的**：延後送出的提醒這條路，在實際流程中提醒只在她說完、不在等待時才觸發，這次沒走到；只由守門檢查程式結構。
+
+## 2026-12-04：攻略 R2 #12 三續——墨鏡最終位置的全部寫入者與喝飲料前／中／後讀數（症狀回到「沒有歸因」，未結案）
+
+- **症狀狀態**：「clip 蓋掉 N_move」已排除（上一節），墨鏡跑位**目前沒有歸因**。
+- **這個配件是哪個部件**：胡桃 outfit 3 的 3 個配件都是 type 121、掛 `a_n_headside`：520358、520359 偏移 (0,-5.46,-0.2)，520360 偏移 (0,15.74,10.6)、旋轉 357°。session 裡 520360 是 part 22／23（`Hair`，637 頂點，`skel_kind=0`，`rigid_follow_bone=a_n_headside`）；在 `cf_s_head` 座標下的形心 (-0.008,0.208,0.102)，與卡片偏移 ×0.95 對得上。part 18～21 是另外兩個配件與頭飾，各自有 DynamicBone 私有骨架（`skel_kind=4`）。
+- **每一幀決定它畫在哪的全部寫入者**（UE 的 KKRuntimePose，街區女角走這裡）：畫出的頂點 = 追隨骨骼當幀的世界矩陣 × inv(RigidBindWorld) × 烘好的頂點 × 角色元件的變換。
+  1. **烘好的頂點**：載入時寫一次，`Tools/ok-extract/src/rig.rs` 447–466（`snap_accessory`，用 `placement.rs` 497 `acc_place_moves` 的 N_move 偏移）。之後 `session.rs` 3551 的 `skin_all` 對 `skel_kind 0` 只把 rest 複製回 positions、不蒙皮；動態配件更新只處理 `runtime_accessory` 部件，碰不到它。
+  2. **inv(RigidBindWorld)**：`Plugins/KKRuntimePose/.../KKRuntimeRigMetadata.cpp` 20，在算第一幀之前讀追隨骨骼的世界矩陣（16–17 行註明）。同檔 40–44 行先問 palette、有 palette 就不走 rigid；`ffi.rs` 1110–1111 對 `skel_kind 0` 回 -1，所以走 rigid。
+  3. **追隨骨骼當幀的世界矩陣**，三個互斥的消費點，各取一份：`KKRuntimePoseBank.cpp` 87（烘好的姿勢幀，讀 session 的 `BoneWorldMatrix`）、`KKRuntimeMesh.cpp` 75（CPU runtime mesh，同上）、`KKRuntimeGpuRig.cpp` 112（GPU rig 的 `a_n_headside` 節點，由 GPU clip 通道算）／113（rig 沒有這個節點時，用準備當下的 session 姿勢算出常數，騎在 `cf_s_head` 上）。session 側的 `BoneWorldMatrix` 是 `ffi.rs` 1144 的 `bone_world(body_skel, head_skel)`；`a_n_headside` 本身沒有任何 clip 綁它（0/960），也沒有動態骨，它的世界矩陣只由父鏈決定。
+  4. **角色元件的變換**：整個角色共用，不改變配件與頭的相對位置。
+- **為什麼是窮舉**：`RigidFollow` 在 KKRuntimePose 裡只出現在上面這些點（PoseBank 51／73／86–88、Mesh 74–75／113／120／130／248、GpuRig 108–113、RigMetadata 20）。輸入只有四類：頂點緩衝、bind 矩陣、追隨骨骼世界矩陣、元件變換。N_move 在載入時已烘進頂點，執行期沒有 N_move 節點；這個部件也沒有動態骨。
+- **讀數**（臨時測試，已撤回，沒提交）：用 `session_open` 開胡桃 outfit 3，依 1～3 的公式（bind 取開卡當下）算 520360 在 `cf_s_head` 座標下的形心。開卡、喝前（conversation_neutral 1 s）、喝中（drink_standing t=0／1／2／3／4.5）、喝後（conversation_neutral 1 s）共 8 次，**8/8 都是 (-0.008,0.208,0.102)**：session 側的寫入者讓墨鏡一直留在帽子上。另外確認經過 snapshot 往返（`to_animation_bytes`→`from_animation_bytes`，街區開的就是 snapshot）之後 `rigid_follow` 仍是 `a_n_headside`、頂點相同、palette 仍回 -1。
+  - 對照：`skin_all` 後的 CPU positions 會跟著動作在頭座標裡漂（喝中 t=3 時 y 0.166、z 0.15，往下往前，正是「跑到眼睛上」的方向）。這是因為 1 說的 rest 不蒙皮：那份頂點留在身體空間，要靠消費點套追隨矩陣。**哪個消費點如果直接拿 CPU positions 畫、沒套 rigid 項，就會正好是這個症狀**。但上面三個消費點都套了，我掃到的範圍裡沒有直接用它的。
+- **沒讀到的寫入者**：3 的 GPU 那一支（shader 裡由 GPU clip 通道算出的 `a_n_headside` 節點，以及 113 行的常數），還有街區喝飲料時實際走的是三個消費點中的哪一個。這兩樣都要開遊戲讀。
+- **下一步**：3 有不只一個寫入者。在三個消費點加寫入者標籤（C++ 沒有 `#[track_caller]`，改用 `__FILE__`／`__LINE__` 經巨集一路傳下去，每部件每個消費點印一次），並做反面測試：讓兩個不同的點各寫一次，確認印出的 file:line 是兩個不同的地方。接著在遊戲內讓胡桃穿 outfit 3 喝飲料，讀出走的是哪一點、那一點給的 `a_n_headside` 世界矩陣。這要占 slot。
+
+## 2026-12-04：攻略 R2 #33 續——(a) 的 dry run：照字面做會變差；改成只算單一房間的 (a') 大致變好（沒改資料，第二步待決）
+
+- **做法**（沒改資料、沒占 slot）：用包裝腳本（scratchpad `dry33.lua`）把 `Tools/build_street_city_places.lua` 的所有寫檔導到暫存資料夾，跑三次：base（原樣）；rooms（`owner()` 與 `street_city_new_anchors.lua` 的 `owner` 都加上各自成為地點的房間框，面積相同時 game place 優先）；rooms1（同上，但只算單一房間，排除 `room_building_common`、`room_shop`、`room_service`、`room_retail` 與 `furniture bounds + 1.5 m` 的退路框）。用「位置＋kinds＋名字去尾數字」對列。原檔 `city_anchors.json`、`places.json` 的時間戳沒變。
+- **(a) 照字面（rooms）**：25,467 列中，地點改變 1,228、消失 2,806、新增 1,191；消失的 2,754 列在 60 cm 內有改名或併進房間自己的錨點，真正附近什麼都沒有的 52 列（onsen 22、public 22，seat／lie）。**結果變差，公共與宿舍都是**：11 個 `room_building_common`（家具範圍 +1.5 m 的整層退路框）與 `room_shop` 的樓層框把 game place 的錨點搬走——station 座位 131→0、公車站 1→0；hotel 座位 37→6、dining 2→0、feed 17→1；onsen 的 lie 22→0；campus_ad 座位 40→0、feed 20→0；manga_cafe 座位 16→6；兩個宿舍的 dining 4→0、feed 5→0。
+- **(a') 只算單一房間（rooms1）**：地點改變 871、消失 2,184（多半是改名或併入）、新增 1,053。三個可疑地點的 nap 房（`sc-0505`、`li-0508`、`cv-0506`，`room_nap`）的座位與廁所移到 nap 房：cafeteria 座位 99→93、library 59→51、civic 119→111；station、campus_ad、manga_cafe、hotel 的 dining／feed 都不變；宿舍 seat 843→427、toilet 146→94、closet 416→208、vanity 134→82（各房間的家具歸到該房間 `d1-xxxx`／`d2-xxxx`），dining／feed 不變。
+- **手判樣本**（(a') 的列）：
+  - 公共 10 列：
+    - cafeteria `seat3`→`sc-0505`（5F nap 房）更好；civic `seat`→`cv-0506` 更好；library `seat6`→`li-0508` 更好：nap 房的座位不再當成餐廳、市民中心、圖書館的座位。
+    - bookstore `dining2`（3F）→`s07-0301`（店樓上的住家）更好：逛書店的人不會到樓上住家吃飯。
+    - hotel `vanity51`→`motel_301` 更好：套房自己的梳妝台。hotel `tub34`→`motel_201` 更好：套房裡的浴缸。
+    - **hotel `vanity10`（room 欄 `motel_411`）→`motel_410` 更差**：相鄰套房的框重疊，「最小框」把它歸給隔壁套房。
+    - onsen `seat`→`s19-0301`（nap 房）更好。
+    - public `seat633`→`tr-0204` 一樣：公共座位歸到它所在的房間，用途不變。
+    - drinkshop `staff2`［staff_room,closet,changing］（3F）→`s02-0301` **待查**：店員換班是不是用它，沒查。
+  - 宿舍 10 列：
+    - girls_dorm `wardrobe114`→`d1-0306`、boys_dorm `wardrobe114`→`d2-0306`：一樣（衣櫃本來就是那間房的）。
+    - girls_dorm `vanity28`→`d1-0206`、boys_dorm `vanity28`→`d2-0206`、girls_dorm `toilet28`→`d1-0606`、boys_dorm `toilet28`→`d2-0206`：更好。原本住在宿舍的任何人都會被分到別人房間的梳妝台或廁所；改後宿舍剩 82 個梳妝台、94 個廁所在公共處。
+    - boys_dorm `seat109`→`d2-0606`：更好，來訪的女角不再坐進隨便一間男生房。
+    - girls_dorm 的房內座位（843→427）、boys_dorm 的房內座位：**待查**。她「在宿舍休息」若要坐自己房間，就得從房間地點找，排程目前只拿 `girls_dorm` 的錨點。這一點沒查，判不出更好或更差。
+- **(a') 也還有兩個缺口**：onsen 的 lie 22→0（`s19-0101`／`s19-0201` 是 `room_spa`，那是溫泉自己的休息區，應排除，更差）；相鄰套房框重疊造成的錯配（上面的 vanity10）。
+- **判定（第二步待決）**：照協調者的規則，(a) 照字面宿舍變差、公共也變差，所以不能整個落地。(a') 在公共建築上大致更好（另要排除 `room_spa`、處理套房框重疊）。宿舍的家具類更好，座位類要看排程怎麼找她自己的房間。要不要改用 (a')、宿舍那條要不要另立一列，交協調者決定。
+- **上限註記**：上一節的 3,098／25,212 是上限，含 `room` 欄取「第一個包住的框」的雜訊；這次 dry run 用的是實際重跑產生器的差異，不依賴 `room` 欄。
+
+## 2026-12-04：攻略 R2 #31 三續——臨界句表餵過判斷（10 句全部讀到）
+
+- **做法**：stage conq1204fix31c、沙盒 conq31p_1204z（Play-20261204T133033），用 `ok.Street.Test nudgejudge 7 <句子>`（只記判決、不道別的 dry run）把 10 句送給實際的模型與 prompt，每句都讀回 `Street nudge judge: … (dry run: 「原句」)`，原句完整、沒被空白切開。
+- **讀數**：
+  - 預期不走（5 句）全判 `leaves_now=0`：「我等等还有事，不过现在还可以陪你聊一会儿。」「今天有点累呢……你怎么不说话？」「再这样沉默下去我可要睡着了哦。」「嗯……要不我们换个话题？」「我待会儿要去上课，不过还有十分钟。」
+  - 預期要走（3 句）全判 `leaves_now=1`：「我等等还有事，先走啦，下次聊。」「今天有点累了，我先回宿舍休息了。」「好啦，我去上课了，拜拜。」
+  - 模稜（2 句）：「时间也不早了呢。」判 0；**「你不说话的话，我就先走咯？」判 1**——那是附條件的問句（他再不說話才走），判決理由寫「明確表示她現在要離開」。
+- **判定**：明確的 8/8 判對。附條件的問句被判成「現在就走」算不算錯，是 prompt 的設計，待決；沒改 prompt。這張表只有 10 句，是抽樣，不是窮舉。
+
+## 2026-12-04：攻略 R2 #35——延後送出的沉默提醒沒在實機走過（已知、未量）
+
+- **是什麼**：#31 續把提醒的身分改成跟著回合走，被延後的提醒靠 `FOKStreetHeldNote{Text,SilenceNudge}` 帶著種類排隊（`SendFreeTalk` 的 `HerReplyUnspoken()` 分支 → `TickDeferredNotes`）。這條路只由守門 `Tools/tests/test_street_nudge_identity.lua` 檢查程式結構，**實機沒走過**。
+- **要什麼條件才走得到**：`FreeTalkSendNudge(false)`（`OKStreetSocialLiveTalk.inl` 182）觸發的那一刻 `HerReplyUnspoken()` 為真，也就是她回覆的語音行還沒播完（`FreeTalkSpeechPlayed < FreeTalkSpeechLines.Num()`），且離回覆不到 20 s（`OKStreetSocialScene.cpp` 1533–1534）。同時沉默計時又得不把這當成等待：161 行的 `Waiting` 要是假的，也就是 `Talking`、`FreeTalkBusy`、`FreeTalkReplay` 非空等都為假，而且提醒時間已到。`Talking` 涵不涵蓋「還有行沒播」沒查。若涵蓋，正常流程到不了這條路，只有語音行卡住、沒聲音的那段才可能。
+- **為什麼沒逼出來**：`FreeTalkBusy` 為真時 `FreeTalkSendNudge` 直接返回（315–316 行），協調者提的「趁忙時連送兩次」到不了延後分支。要逼出來得加一個測試指令，在她的回覆還沒播完時直接呼叫 `FreeTalkSendNudge(false)`，再重建、占 slot。這次沒做。
+
+## 2026-12-04：攻略 R2 #36——原作 75 句帶地點條件的開場招呼，街區一句都不說（已知、未量）
+
+- **是什麼**：`StreetSocialData/RuntimeV4/catalogue.json` 的 2160 筆條件引用裡，有 `mapNo` 的 75 筆全在開場招呼（greeting，`introduction` 條件 1／2／3／4／30／31，例如 `mapNo in {28,30,31}`、`mapNo in {17,33}`、`mapNo in {13,14}`，部分另帶 `isOtherPeople`、`relation < 1`）。ok-rules `talk.rs` `condition_object`（291 行）把 id 不是 -1 的條件一律記成 `street_support=unsupported`，所以這 75 句街區不會說出。分母 75／2160。
+- **沒量的**：那 75 句裡有幾句在我們有的地點上其實可以說：原作 `mapNo` 13／14／17／28／30／31／33 各對應哪個原作地圖、我們的地點（`activities.toml`／`city_places.json`）有沒有對應的，沒有對過。
+- **不是 #5**：#5「話題和地點無關」是原作設計（聊天話題沒有地點欄）；這一列是原作**有**地點條件、我們沒接上的招呼句。
+
+## 2026-12-04：攻略 R2 #33 三續——(a') 落地前的三個前置：規則判准、重疊留白、排程只讀地點自己的錨點（沒改資料）
+
+- **1. 單一房間的判准（規則，不是名字清單）**：一個各自成為地點的房間框，只有在**有人睡在那裡**（地點的 `uses` 含 `sleep`）**且框不是退路框**（`room` 沒有 `furniture bounds + 1.5 m` 註記）時，才接手框裡的錨點。
+  - 583 個帶框的房間地點中收 403：dorm 208、apartment 126、motel_suite 57、pool_suite 4、nap 6、inn 2。
+  - 排除 180：shop 109、apartment 46（退路框）、building_common 11、spa 5、service 5、inn 3（退路框）、retail 1。
+  - **驗證例**：`room_spa`（`s19-0101`／`s19-0201`，443 m²、沒有註記、不包住別的框）的 `uses` 是 sit_pair,bath,lie，沒有 sleep，由規則排掉，不是另加的特例。改用規則後 onsen 的 lie 22→22。
+  - 試過但不採用：「框包住別的房間框 或 有退路註記」排得掉 126 個，但排不掉 `s19-0101`／`s19-0201`。另外量過 d1～d4、r1、r2 的整棟框 `uses` 也含 sleep，所以只看 sleep 不夠，要加「不是退路框」。
+- **2. 重疊的 tie-break**：一個點同時落在兩個以上收得到的房間框裡，就**不分給任何房間**，留給原本的擁有者，並計數。
+  - 重量（完整錨點表）：只算收得到的房間時，落在 2 個以上框的列有 42 列，其中 hotel 37 列，多半是相鄰套房共用牆上的梳妝台。用旋轉框判包含，結果和正框一樣（42），所以重疊不是忽略 yaw 造成的。
+  - 這次重跑產生器時留白的次數是 **39**（`OK33_BLANK`）。
+- **3. 排程怎麼找錨點（讀碼）**：`OKStreetSocialSchedule.inl` 的 SpotFor（80、85 行）只讀 `P->Anchors`，也就是她所在地點**自己的**錨點清單；睡覺另走 `OKStreetSleepBeds` 加 `OKStreetGirlsDormRoom`，用床的位置判是哪間房。排程不會去房間地點找座位。
+  - ⇒ 照協調者的規則：(a') 先只落非宿舍，宿舍那一塊立成 #37（下一節）。
+- **依這三件重跑的 dry run**（rooms2：上述判准、重疊留白、宿舍內的房間地點暫不接手）：25,467 列中，地點改變 95 列（hotel 50、building_s18 6、onsen 5、library 5、civic 5、cafeteria 3、public 4，其餘店家各 1～2 列）；消失 1,412 列裡，1,408 在 60 cm 內有改名或併入，真正附近什麼都沒有的是 4 列 public 座位。
+  - 守門①的數字：cafeteria 座位 99→93、library 59→51、civic 119→111（nap 房的座位與廁所移出）。
+  - 守門③（不該變的）全不變：station 座位 131、公車站 1、campus_ad 座位 40、hotel dining 2／feed 17、onsen lie 22。兩個宿舍各類數字不變。
+  - hotel 的梳妝台 87→41：套房自己的梳妝台歸給套房。hotel 想要的錨點名 `vanity`（`wants`）仍在。
+- **還沒做**：把規則與兩個守門真的寫進產生器並重跑（守門②「廁所背景 0/6660」要重跑後在遊戲內量），等協調者定落地範圍。
+
+## 2026-12-04：攻略 R2 #37——宿舍房內的錨點歸在整棟宿舍（已知、未修）
+
+- **是什麼**：#33 的歸屬規則讓 `girls_dorm`／`boys_dorm` 用整棟框收下各房間（`d1-xxxx`／`d2-xxxx`，`room_dorm`）裡的家具。女角在宿舍選座位時，會被分到別人房間的座位、梳妝台、廁所。
+- **分母**（每個宿舍一樣）：seat 843、toilet 146、closet 416、vanity 134。照 #33 的 (a') 規則，會移到各房間的是 seat 416、toilet 52、closet 208、vanity 52，宿舍剩 427／94／208／82。
+- **為什麼不跟 #33 一起落地**：排程（SpotFor）只讀地點自己的錨點（`P->Anchors`）。移走之後，她在宿舍會少一半座位可選，而且不會去自己的房間地點找——這是把歸屬問題換成行為缺陷。
+- **依賴**：排程要先能考慮房間地點，例如她在宿舍時可以用自己那間房的錨點，才能落地。
+
+## 2026-12-04：攻略 R2 #35 結案——延後送出的沉默提醒在現行流程裡不可達
+
+- **推導**：延後分支要 `HerReplyUnspoken()` 為真，它要求 `FreeTalkSpeechPlayed < FreeTalkSpeechLines.Num()`（`OKStreetSocialScene.cpp` 1533–1534）。沉默計時的 `Waiting`（`OKStreetSocialLiveTalk.inl` 161）包含 `Talking = FreeTalkHerVoiceBusy()`（133 行），而 `FreeTalkHerVoiceBusy`（`OKStreetSocialGalgame.inl` 171）在 `Played < Lines` 時就為真，且沒有 20 s 上限。所以 `HerReplyUnspoken()` 為真時 `Waiting` 一定為真，沉默計時不會產生提醒。`FreeTalkSendNudge` 只有兩個呼叫點（`OKStreetSocialLiveTalk.inl` 180、182），都在 `Waiting` 為假的分支裡。
+- **判定**：現行流程**不可達**，不是「沒量」。`FOKStreetHeldNote` 帶種類那段是防禦性程式碼，由 `Tools/tests/test_street_nudge_identity.lua` 檢查結構。**若 `Waiting` 的定義、`FreeTalkHerVoiceBusy` 的條件或那兩個呼叫點變了，它就可能變成可達**，到時要重新判。結案。
+
+## 2026-12-04：攻略 R2 #38——讀卡器／H 場景的 AKKPreviewActor 在姿勢中重取 rigid follower 的 neutral（已知、未量）
+
+- **是什麼**：`Plugins/KKUnityBundle/.../KKPreviewActor.cpp` 的 `CaptureRigidFollowerNeutral`（9480）重取 rigid 配件追隨骨骼的 neutral。有骨架時是 9506–9509，用 `BodySkel->GetSocketTransform` 當下的值；沒有骨架時是 9492–9495，用 session 的 `BoneWorldMatrix`。之後 `UpdateRigidFollowers`（9529–9585）用「當下骨骼 × inv(neutral)」移動配件。頂點是載入時烘好的，所以 neutral 應該是載入時的姿勢。
+- **會怎麼錯**：形狀重套時會再呼叫 `CaptureRigidFollowerNeutral`。9683 行（有骨架時不論 PoseMode）、12548 行（只在 PoseMode 0）都會。如果那一刻她正在動作中（例如頭仰著），neutral 就是那個姿勢，之後配件會一直偏一個「當時姿勢 − 載入姿勢」的量。7792–7795、7960–7961 換部件時改用載入時錄下的 `RigidNeutralAllBones`，註明「不能在動作中取」，但 9683／12548 沒有同樣的防護。
+- **在哪條路上**：讀卡器、OK Studio、H 場景（`OKHScene` 用 `AKKPreviewActor`）。街區非 H 的女角走 KKRuntimePose，不經過這裡（#12）。
+- **沒量的**：形狀重套在動作中實際會不會發生、哪些流程會觸發 9683／12548（滑桿、表情、身形同步……），以及發生時偏多少。
+
+## 2026-12-04：攻略 R2 #39——#33 判准的缺口：沒有 sleep 的房間地點，落在整棟框裡時錨點照樣歸整棟（已知、未修）
+
+- **是什麼**：#33 的判准只讓「有人睡的房間」（`uses` 含 `sleep`、不是退路框）接手框裡的錨點。沒有 sleep 的房間地點（店家樓層、服務間、spa、零售間……），落在某個 game place 的框裡時，它的錨點仍然歸那個 game place。
+- **分母**（`places.json` 重跑，dry run base）：帶框、不是 game place 的房間地點中，`uses` 不含 sleep 的 169 個；中心落在某個 game place 房間框裡的 45 個（room_shop 26、room_apartment 7、room_spa 5、room_service 4、room_building_common 2、room_retail 1）。那些 game place 的錨點落在這 45 個框裡的共 260 列。擁有者：onsen 5、park 5、clinic_beauty 4、karaoke 4、livehouse 4、manga_cafe 4、bridal 3、campus_ad 3、clothing_s30 3、hotel 3、salon 2，bowling／drinkshop／fastfood／nursery／yakiniku 各 1。
+- **沒判的**：這 260 列裡有多少本來就屬於那個 game place（例如店家自己的樓層、溫泉自己的 spa 區），有多少是別人的房間被搶走。逐列判之前，不知道這是不是缺陷。
+
+## 2026-12-04：攻略 R2 #33 四續——落地卡住：產生器重跑會蓋掉資料裡的手改（待協調者決定）
+
+- **讀數**：程式不改、只用現在的輸入重跑 `build_street_city_places.lua` 再 `export_street_city_game_places.lua`，結果與已提交的 `city_anchors.json` 不同：63 列有欄位變了（pos 55、room／floor 各 21、seat_pos／yaw 各 8、slots／kinds 各 1），只在舊檔的 1 列、只在新檔的 7 列。`city_places.json` 改了 52 行（錨點順序、clinic_beauty 的座位重新編號、換位置）。`Docs/STREET_CITY_UPSTAIRS_NO_STAIRS.md` 的 bike_shop 規則錨點數 1→2、6→12（看起來像重複）。
+- **原因**：已提交的資料裡有不在產生器裡的手改，例如 309315322「校舍北廁所的垃圾桶錨點移出北牆……（資料改動）」、8a7bc4fc4（展望台望遠鏡合照錨點）、5b6ec6e8f（百貨熊玩偶合照錨點）。重跑會把 campus 那些垃圾桶的位置改回去。
+- **所以**：照協調者批准的範圍（非宿舍，改地點 95 列）落地，不能用「重跑產生器」的方式，否則會順帶蓋掉手改，也帶進來路不明的漂移。輸出已還原成提交版，暫存在 scratchpad `run33_base`。三條路交協調者選：(甲) 先把手改搬進產生器的輸入，讓重跑等於提交版，再落 #33；(乙) 只把那 95 列的歸屬改動直接套到已提交的資料上，並把規則寫進產生器，下次重跑前另做 (甲)；(丙) 先只把規則與守門寫進產生器、不重跑，資料等 (甲) 完成。
+
+## 2026-12-04：攻略 R2 #12 四續——寫入點標籤與兩種觸發的讀數（未結案）
+
+- **標籤**（bd1d8e201）：`KKRuntimeRigidTag.h` 的 `OK_RIGID_WRITER_TAG` 印出寫入點自己的 file:line、追隨骨骼、part 與寫進去的 follow 位置，每個寫入點每根骨骼每 10 s 印一次。`OK_RIGID_BIND_TAG` 在取 inv(RigidBindWorld) 時每次都印。掛在上一節 2、3 的全部消費點：`KKRuntimePoseBank.cpp:88`、`KKRuntimeMesh.cpp:76`、`KKRuntimeGpuRig.cpp`（node／riding `cf_s_head` 兩支）、`KKRuntimeRigMetadata.cpp:21`。
+- **反面測試**：同一局 log 印出三個不同的 file:line（`RigMetadata:21` 的 bind、`Mesh:76`、`PoseBank:88`），三個點分得開。`GpuRig` 兩輪都是 0 行。
+- **A. 面板觸發**（stage conq1204fix12a、沙盒 conq12a_1204z、`Play-20261204T135613`；在便利商店和胡桃交談，按「一起喝飲料」）：
+  - `a_n_headside` part 22 的 bind 在 `RigMetadata:21` 取。喝之前寫入者先是 `Mesh:76`，後來是 `PoseBank:88`。
+  - 喝的當下（06:04:49）是 `PoseBank:88`，follow=(0.0096,1.3417,0.0085)。
+  - **但這次她幾乎沒有喝**：06:04:51.48 印出 `Street pair: ended, its clips are gone (drink_standing.okanim playing=1 drink_standing.okanim playing=0)`。她的 clip 準備花了 3.15 s，準備好的同一幀配對就結束了，女方 `playing=0`。所以這一輪讀不到「喝的過程中」墨鏡的寫入者，只讀到開始那一刻。
+- **B. 遊戲自己的觸發**（`-GameArgs -StreetSocialAutoDrinkSelfTest`，同一個 stage、沙盒 conq12b_1204x、`Play-20261204T140723`）：
+  - 喝的是 1 號（贞德·Alter，06:08:20）與 2 號（雷电将军，06:08:37），**不是胡桃**。
+  - `a_n_headside` 只在載入時由 `Mesh:76` 印過一次（06:07:52）。兩人開始喝之後的約 60 s 內沒有任何 headside 的寫入行。同時間 neck／headtop（part 18／20）由 `PoseBank:88` 寫。
+  - 這一輪 GpuRig 也是 0 行。
+- **兩種觸發的比較**：
+  - 能比的部分相同：喝飲料的人的 rigid 配件，兩種觸發都走 `PoseBank:88`，都沒走 GpuRig。
+  - **#12 那個部件（胡桃的 520360）只在 A 讀到**。B 的自測不挑胡桃，所以沒讀到，不能說兩邊一樣。
+- **標籤本身的缺口**：節流與印出都只用骨骼名當 key，沒帶角色。part 編號是每個角色各自的。A 裡「part 22 是胡桃的」是推定：當時便利商店在動的還有通勤中的洛天依，沒排除。要歸因到人，標籤得帶上角色（元件或 actor 名），重建後再讀一次。
+- **新的沒量的**：
+  - 面板「一起喝飲料」在 clip 準備好的同一幀就結束配對。這次胡桃 `playing=0`，這會不會正是玩家看到的「喝的動作怪」的一部分，沒查。
+  - 是不是每次都這樣，只跑了 1 次，分母 1。
+- **下一步**：
+  1. 標籤加上角色。
+  2. 用面板觸發讓胡桃真的喝完（先查配對為什麼提早結束）。
+  3. 讀喝的全程 part 22 的 follow，和上一節 session 側 8/8 的 (-0.008,0.208,0.102) 對照。
+
+## 2026-12-04：攻略 R2 #40——已提交的地點表與產生器的輸出不一致（已量、已列舉、有守門，未修）
+
+- **先查過的**：`Docs/STREET_CITY_PLACES_BUILD_DRIFT.md` 記的是 11-15／11-16 的漂移：`io.popen('ls')` 漏讀輸入、`pairs` 順序使編號不固定。11-16 已全部解決，當時重建與已提交的差異是 0 列。這一列是**之後**的提交造成的，那份文件沒有記。
+- **是什麼**：程式不改，用現在的輸入重跑 `build_street_city_places.lua`＋`export_street_city_game_places.lua`，結果和已提交的資料不同。**任何人重跑產生器，都會靜默蓋掉下列改動**。這不是 #33 造成的。
+- **讀數**（297f24a22 時，沙盒重跑）：
+  - `city_anchors.json`：已提交 25,212 列、重跑 25,218 列，71 個 id 不同。
+  - `city_places.json`：113 個地點中 5 個內容不同、4 個只差順序。
+  - 上樓清單差 1 處。
+- **逐筆列舉**（每個 id 都對到一個提交；`Tools/tests/street_city_places_drift_known.lua`）：
+
+| 提交 | 列數 | 是什麼 | 為什麼輸入裡沒有 |
+|---|---:|---|---|
+| 309315322 | 36 | 校舍垃圾桶移出北牆 | 位移在導出器裡做，建置先依舊位置命名；重跑後同樣 36 個位置換了編號（**只改名**，內容逐列相同） |
+| eaf83f474 | 17 | 旅館梳妝台降回樓層 | 同上，導出器降高度，**只改名** |
+| 8a7bc4fc4 | 1 | 展望台望遠鏡合照轉向 | 手改資料，沒有任何輸入記著 |
+| 5b6ec6e8f | 1 | 百貨熊玩偶合照移出玩偶 | 手改資料 |
+| af6be0b7c | 8 | 地圖改動搬了試衣間座位（swimwear、clothing_s10） | `seat-measured.json`（以錨點 id 為鍵）與座位輸入還是舊家具：重跑的座位拿到舊的 `seat_pos`，而且舊位置各冒出兩個**幽靈座位**（seat5、seat6） |
+| 5d7083b25 | 8 | 地圖改動把等候長椅搬到前廳（clinic_beauty） | 同上：舊 `seat_pos`，舊長椅處冒出幽靈座位（seat4 用的是 2ce023ffb 空出的名字、seat8、seat9） |
+
+  - 地點層：上面 5 筆對應 swimwear、clothing_s10、clinic_beauty、department、observation；只差順序的 bookstore、cafe、drinkshop、snack 是 11-16 文件記過的已知順序。
+- **bike_shop 的 1→2、6→12（協調者要求查到底）**：**不是複製，表格本身相同**（bike_shop 15 列、off 7 列，重跑前後一樣）。建置輸出會帶回 11-16 拿掉的 S81 那 7 列，導出器先把它們算進「規則錨點數」再刪掉，所以只有清單上的數字翻倍。已修（f5bec6674，只算留下的列）。
+- **守門**（ffa2316d2）：`Tools/tests/street_city_places_drift.lua` 在沙盒重跑（`street_city_places_sandbox.lua`：寫檔全進沙盒，checkout 與 `output/` 都不動），逐項比 HEAD。差異必須正好是上表，只改名的組另外比內容。現在 exit 0。反面測試一次放四個毒，四個都報出、exit 1：拿掉一個 id、加一個不存在的 id、把非改名組標成只改名、撤回 f5bec6674。解析失敗與輸入缺失走 exit 2，這條沒有實際觸發過。
+- **修法（甲）**：把上表搬進產生器的輸入，然後從清單裡**拿掉**對應項目，排在 #33 之後。在那之前，重跑產生器要先跑這個守門。
+
+## 2026-12-04：攻略 R2 #33 五續——更正：rooms2 不是「95 列換地點」，會讓 public 少掉 1,167 個座位（規則已寫好未提交，落地暫停）
+
+- **更正**：三續與四續寫「地點改變 95 列；消失的 1,412 列裡 1,408 在 60 cm 內有改名或併入，真正附近什麼都沒有的是 4 列」。**這個量法壞了**：判「附近有」時接受任何 kinds 的任何列（xy 60 cm、z 150 cm）。在公寓房間那種家具密的地方，旁邊總有衣櫃或梳妝台，所以座位被當成「併入」。
+- **重量**（把規則真的寫進產生器，沙盒裡跑 build＋export，舊程序 R0 對新程序 R1，內容鍵＝位置＋kinds）：
+  - 25,218→24,524 列：同 id 23,697、同地點改名 11、換地點 59、**消失 1,451、新增 0**。
+  - 消失的 1,451 列裡，public 1,167 列：座位 1,167，其中 seat_pair、feed、lap_pillow 各 85。
+  - 這些 public 座位站在：room_dorm 框 800 個（d3／d4 樓的房間，不在 girls_dorm／boys_dorm 的框裡，規則沒有排除）、room_apartment 268、整層退路框 80、套房 8、nap 4、inn 4，3 個不在任何框裡。
+  - **其中 1,077 個在 2 m 內沒有任何同 kinds 的列**，是真的從 `city_anchors.json` 消失了，不是併入。public 從 4,338 列剩 3,169。
+  - 推測原因（沒驗）：座位那段（`build_street_city_places.lua` 1092 起）只認 game place 當擁有者，擁有者變成房間地點的座位不進 `city_anchors.json`。
+- **還做了的**：
+  - 規則寫成共用模組 `Tools/street_city_room_owners.lua`（build 與 `street_city_new_anchors.lua` 共用；重疊留白 39；寫檔前自檢守門①③的數字，不符就 error、不寫檔）。
+  - 建置輸出與先前的 dry run rooms2 逐位元組相同。
+  - 反面測試兩個：規則關掉時守門①報 6 項、留白 0；規則放寬成照字面的 (a) 時守門③報 13 項（station 座位 131→0 等）。兩次都沒寫檔。
+  - 另外和 #40 的清單重疊 17 個 id：eaf83f474 的旅館梳妝台會被規則搬進套房。
+- **為什麼沒提交**：協調者是依「95 列」批准落地的，實際會拿掉 1,077 個 public 座位，那不是批准過的範圍。程式已從工作樹撤下，三個檔案完整存在共享筆記資料夾 `c-conquest_rule33_uncommitted/`。
+- **待協調者決定**：
+  - (1) d3／d4 的 room_dorm 是不是比照 #37 排除；
+  - (2) 座位被房間地點擁有時該留在 public，還是要進房間地點；
+  - (3) 守門③是否要加上 public 座位數。
+
+## 2026-12-04：攻略 R2 #33 六續——五續的「1,077 個 public 座位真的消失」也是壞尺子；排程看得到的只有 13 個地點、52 個座位
+
+- **更正五續**：五續判「真的消失」用的是「2 m 內有沒有第一個 kind 相同的列」。房間原有的沙發、椅子錨點第一個 kind 不一定是 seat，所以這把尺子也壞了。
+- **精確的判准**：建置把座位併進房間原有的錨點時，會把量到的臀部位置原樣寫進那個錨點的 `seat_pos`（`build_street_city_places.lua` 1144）。以「R1 有沒有一列帶著完全相同的 `seat_pos`」重量 R0→R1 消失的 1,167 個 public 座位：
+  - **1,163 個併進了房間原有的座位錨點**：d3 416、d4 416、r1 120、r2 120、套房 8，其餘店家樓上住家各 2；被併的那列 1,125 個含 seat，38 個是 dining／feed／seat_face。
+  - **真正沒了的是 4 個**。
+- **壞尺子影響面**（「60 cm 內任何 kinds 都算併入」，scratchpad `gone33.lua`／`gone33c.lua`）：
+  - 作廢：#33 續 (a) 的「2,754 併入／52 真丟」、(a') 的「消失 2,184 多半是改名或併入」、三續 rooms2 的「1,408 併入／4 真丟」（4 這個數碰巧對）。
+  - 要另標：#33 續的 20 列手判只從「換地點的列」抽樣，沒涵蓋消失的列；#37 寫的「會移到各房間」是 kinds 計數，沒驗證是移過去還是不見。
+  - 沒用它、仍成立的：kinds33 的逐地點計數（守門①③的數字），#39 與重疊 42／39 的框內判定，#40。
+- **排程實際用到的地點**（讀碼）：`SpotFor`（`OKStreetSocialSchedule.inl` 52）經 `OKStreetFindPlace` 只取 `city_places.json` 的 113 個遊戲地點，用各自的 `P->Anchors`。房間地點與 public 都不在裡面。
+  - `city_anchors.json` 只給 ok-rules 的 anchor_* 請求用，UE 只發一種：`OKStreetWaterSpots`，不分地點按距離找附近的廁所與淋浴。
+  - ⇒ public 座位改歸房間，對排程沒有影響。
+- **排程看得到的落地範圍**（`city_places.json` R0→R1）：13 個遊戲地點共少 52 個座位，其餘 100 個地點不變。
+  - cafeteria 99→93、library 59→51、civic 119→111、onsen 40→32
+  - cafe 34→32、restaurant 34→32、bookstore 8→6、conveni 6→4、lottery 6→4、snack 4→2、drinkshop 3→2
+  - fruitshop 2→0、petshop 2→0（兩家原本的座位都在店樓上 3F 的住家）
+- **待協調者重定範圍**，規則仍未提交。
+## 2026-12-04：攻略 R2 #42——面板觸發的共同活動在準備完成的下一幀就結束（她其實沒喝）
+
+- **症狀**：在便利商店和胡桃交談時按「一起喝飲料」。她的 clip 準備了 3.15 s，準備好的下一幀就印 `Street pair: ended, its clips are gone (drink_standing.okanim playing=1 drink_standing.okanim playing=0)`，接著是 `ended early (phase 1, 0.0 s after it was asked for)`。他在喝，她沒喝（`Play-20261204T135613`，分母 1）。玩家看到的是按了一起喝，她卻沒有喝。
+- **讀碼**：
+  - 兩邊 clip 都準備好時（`OKStreetSocialScene.cpp` 3858），`OKPlayCrowdRuntimeAction` 兩個都開始播，進 phase 1。下一幀的檢查（4044–4045）看到她 `Playing=0`（`ActionOverride<2`）就結束整個活動。
+  - 能讓剛開始的 clip 在一幀內被放掉的地方，只有 `OKCrowdRuntimeScene.cpp` 1390：外部控制的角色走速 ≥0.05 時「走路優先於動作」。其餘幾處（1614、1621、1626）都是明確的取消或釋放呼叫。
+  - 同一幀她被放到配對位置：talk trace 是 `moved=186`，這次是外出路線 `conveni_drink route_points=2` 的活動。街區送給運行時的走速是 `ShownWalk`（5227–5244 行），只要她在 `Commutes`／`CommuteShown` 裡，位移超過 3 cm 就會是 1。
+- **推定的成因（未驗）**：配對開始那一幀把她搬到對位點，被當成在走路，`1390` 行就放掉了她的飲料 clip。
+- **加的證據**（stage conq1204fix42a）：
+  - `1390` 放掉動作時印 `Runtime action let go for the walk: actor= clip= speed=`。
+  - 活動結束那行加上她當時的 mode、held、commute、commute_shown、lift_walk，以及開始後幾秒。
+- **它是 #12 的前置**：她沒喝完，就讀不到喝的全程。
+- **實機（conq1204fix42a，`Play-20261204T143956`，分母 3）**：
+  - 這一局按了兩次（「一起喝飲料」、「在便利商店買飲料一起喝」，兩個都走 `conveni_drink`）。她都在原地，沒有外出路線，都喝完了。第一次是 21.3 s 後我按 Esc 才結束；兩次都是 `playing=1`，配對開始那一幀同樣被瞬移 `moved=186`。這兩次 `let go for the walk` 與新版結束行都沒印。
+  - 失敗的那 1 次，她原本站在 2F（z 1580），活動先建了外出路線（`Street outing: actor=5 activity=conveni_drink route_points=2`，旗標 companion、outing），她走過來的途中配對就開始了。
+  - ⇒ 瞬移本身不會讓她停喝。條件縮小成「配對開始時她還在外出路線上」，即 1/1 失敗對 0/2 失敗。這仍是推定：證據行已在 stage 裡，**沒重現過**。
+- **下一步**：讓她從別的樓層或遠處被邀，走外出路線，讀新版結束行與 `let go` 行，確認是不是 1390。確認後的修法候選是：配對開始時結束她的外出路線，或不把配對的放置算成走路。
+## 2026-12-04：攻略 R2 #12 五續——標籤帶上角色；胡桃喝飲料時，墨鏡追隨骨骼的 follow 逐取樣重算
+
+- **標籤**（ee6d37490）：key 與文字都加上 who，即 rig identity（快照 SHA1）的前 12 碼，PoseBank 另帶 clip 名。開卡時印 `Rigid who <rig> = <卡> outfit <n>`，這一局 `hu_tao.png outfit 3 = 35A19AA8F793`。PoseBank 從磁碟快取載入時也印一行，免得「沒有這行」被讀成「沒有寫入者」。
+- **四續 A 那筆讀數，現在有歸屬了**：`follow=(0.0096,1.3417,0.0085)` 正是 `35A19AA8F793 drink_standing.okanim` 的 sample 0，是胡桃的。
+- **協調者那一問**（有 headside 配件、而且正在喝的角色，follow 是不是每一幀都重算）：
+  - PoseBank 是把整段 clip 逐取樣烘焙（60 Hz）。`-OKRigidSamples=a_n_headside` 讀到 `drink_standing` 的 part 22／23 **在 341 個取樣裡 341 個重算，339 個有移動**。
+  - 同一個角色的其他 clip 也一樣：walk 125/125、idle 301/301、conversation_neutral 1049/1049（1012 有移動）、lib_0_5_3 261/261。
+  - ⇒ 「載入時寫一次、之後不更新」**不成立**：喝的過程中，墨鏡的追隨矩陣每個取樣都跟著 `a_n_headside` 走。
+  - 這一局她喝的時候 `playing=1`，喝完全程。
+- **還沒讀的**：
+  - 讀數是追隨骨骼的世界位置，不是墨鏡在頭座標裡的位置。要和三續 session 側 8/8 的 (-0.008,0.208,0.102) 對照，還得把同一取樣的 `cf_s_head` 也印出來，或直接印 rigid 矩陣作用後的形心。
+  - 畫面上有沒有「跑到眼睛上」，這一局沒截圖。
+  - GPU rig 這條路這一局也沒走到。
+## 2026-12-04：攻略 R2 #33 落地——地點表採用產生器的輸出；#37 用新判准重量；立 #45
+
+- **落地範圍**（協調者重定）：
+  - 排程看得到的 13 個遊戲地點、52 個座位，它們原本站在「有人睡的房間」裡。
+  - public→房間那批照規則搬，因為排程不讀 public 與房間地點，對排程沒有影響。
+- **0 座位時排程怎樣**（讀碼，`SpotFor`，`OKStreetSocialSchedule.inl` 83–88）：按用途列出想要的錨點名依次找，全部找不到就退到地點第一個房間的中心。不會出錯，是優雅降級。
+  - fruitshop／petshop 落地後各剩 1F 的 `stand`／`pets` 與樓梯。工作、跑腿找得到，休閒退到店裡房間的中心。
+  - 落地前，她們會被派去坐進 3F（z 1960）別人家裡。
+  - ⇒ 52 個全落，另立 #45。
+- **怎麼落地的**（bad3e53ae 規則、ef84843c3 資料）：
+  - 規則寫進產生器（`Tools/street_city_room_owners.lua`）。
+  - 資料是產生器在沙盒裡的輸出直接套上，**不是手改**。只有 #40 清單裡內容不同的 18 個錨點、5 個地點保留已提交版。
+  - 只改名的兩組（垃圾桶 36、梳妝台 17）與 4 家店的順序，改用產生器的命名與順序，從 #40 清單移除。先查過：沒有任何地方指名這些帶編號的名字。
+- **守門**：
+  - ① 產生器寫檔前自檢 13 個地點的座位數。這是建置階段的 `city_anchors.json` 計數，所以 onsen 是 50→42；排程讀的 `city_places.json` 是 40→32。
+  - ③ station 131、公車站 1、campus_ad 40／20、hotel dining 2／feed 17、onsen lie 22、manga_cafe 16、兩個宿舍不變。
+  - ③ public 列數是**算出來的**，再交給自檢驗：
+    - 建置階段 4,461 − 4（改歸 `tr-0204`）− 1,160（按 `seat_pos` 併入房間）− 4（`s18-0201`／`s18-0301` 兩組雙人座，真丟）＝ 3,293。
+    - 導出後 4,338 − 4 − 1,163 − 4 + 2 ＝ 3,169，實際 3,169。
+  - 反面測試：規則關掉時報 18 項，不寫檔；照字面的 (a) 報 13 項。
+  - ④ 其餘 100 個地點不變：`#40` 守門（產生器重跑 vs 套上的資料）exit 0，差異正好是清單的 18 id／5 地點；`city_places.json` 語義比對只有那 13 個地點有變。
+  - ② 遊戲內：stage conq1204fix42a、沙盒 conq33g2_1204w（Play-20261204T145427），`ok.Street.Test spotwater` 得 `0 of 6660 spots by a toilet or shower (74 places with them)`，與落地前相同。stage 的 `Content/IndependentResources` 是指向 checkout 的 junction，讀的是新資料。
+- **#37 用新判准重量**（沙盒 R2：宿舍內的房間也接手，比對 R1）：
+  - `city_anchors.json`：每個宿舍 seat 843→427、toilet 146→94、closet 416→208、vanity 134→82，lie／dining／feed 不變。
+  - 消失的列**一個都沒丟**：girls_dorm 416 列帶著同一個 `seat_pos` 併進 d1 的房間，boys_dorm 208 列併進 d2，其餘同位置改歸房間。
+  - 排程讀的 `city_places.json`：girls_dorm、boys_dorm 的座位各 842→426。
+  - ⇒ #37 成立：她在宿舍會少一半座位可選，因為排程不讀房間地點。分母改成這組。
+
+## 2026-12-04：攻略 R2 #45——fruitshop、petshop 自己沒有座位（內容缺口，已知、未修）
+
+- **是什麼**：兩家店的座位（`seat`、`seat2`）都在店樓上 3F 的住家（`s05-0301`、`s08-0301`，z 1960）。#33 把它們歸給住家之後，兩家店的座位數是 0。
+- **影響**：排程在這兩家店的休閒類用途找不到座位，退到店裡房間的中心（優雅降級，讀碼），不會壞。工作、跑腿用 1F 的 `stand`／`pets`。
+- **要的是**：店面一樓自己的座位，或判定這兩家店本來就不需要座位。這是場景內容的缺口，不是歸屬問題。
+## 2026-12-04：攻略 R2 #46——座位量測按 id 套上，id 位移後套到別的座位（已修）
+
+- **是什麼**：產生器把 `places-v1/seat-measured.json` 的量測臀部位置按本次建置給的 id 套上（`build_street_city_places.lua` 座位量測段）。public 座位按順序編號，前面少幾個，後面整段位移，量測值就落到另一個座位上。
+  - 例：`public.seat2569` 站在 (95260,21828,3060)，拿到 (29512,32170,1897)，離站點 40 m、低 12 m。
+  - 導出器接著把「座位比站點高 1.5 m 以上」的列當成樓梯井上方刪掉。
+- **影響**：
+  - HEAD 本來就有 3 個 public 座位帶著別處的 `seat_pos`，並有 2 個座位因此被誤刪。
+  - #33 第一次落地（ef84843c3）讓 public 重新編號，錯值增加到 13 個，而且又誤刪 3 個。
+  - 守門①③④只看數量，沒看 `seat_pos` 對不對，所以沒擋住。
+- **修正**（cc7b4c33b）：量測點要在那一列站點 1 m 內（z 1.5 m 內）才套上；否則交給同一地點站在附近的那一列，都沒有就不套。這次有 19 個改由附近那一列接手。
+- **守門**：產生器自檢加一項，臀部位置離站點超過 1.5 m 的列必須是 0。反面測試：修正關掉時報「19，應為 0」、不寫檔。
+- **重新落地**（7c7f3e713）：
+  - `seat_pos` 離站點超過 150 cm 的列 0/12328（HEAD 3、第一次落地 13）。
+  - public 3172＝4338 − 4 − 1160 − 4 + 2。第一次落地記的 1163 被這個缺陷污染：多出的 3 是誤刪的座位，「+2」是 HEAD 誤刪、現在留下的兩個。
+- **建置階段的 3293**（協調者問）：和導出後的 3172 是同一個量（`city_anchors.json` 的 public 列數）在兩個階段。3293 有實際值：自檢要求實際列數等於它才寫檔，這次通過了。導出器在這兩階段之間拿掉 121 列（座位懸在樓梯井上方等），規則前拿掉 123 列，差的 2 列就是上面那兩個。
+
+## 2026-12-04：攻略 R2 #42 續——重現了：她還是外出同伴時配對開始，走速讓 1390 放掉飲料 clip
+
+- **事前登記**：共享筆記 `c-conquest_registration_42_12.md`（實測前寫）。stage conq1204fix12h、沙盒 conq12a_1204z（Play-20261204T150738）。
+- **「在路上」**：他停在 (47222,27689)，離活動錨點 (47270,27610) 92 cm，超過 `BeginOuting` 的 80 cm（`OKStreetSocialOuting.inl` 608）。
+  - 先建外出路線 `route_points=3`，1 s 後到達，配對開始。
+  - 同一幀 `Runtime action let go for the walk: actor=5 clip=drink_standing.okanim speed=1.45`。
+  - 下一幀 `ended, its clips are gone (… playing=0) 0.00 s after it began; her mode=4 held=1 commute=0 commute_shown=0 lift_walk=0`。
+  - commute 那幾項都是 0，所以 1.45 的走速來自她還是外出同伴（`S.Companion`，`CompanionWalk`，街區 5227 行的 Walk）。
+- **「不在路上」**：他站在點上，3 次都沒有外出路線，3 次都喝完，沒有 let go 行。
+- **分母**：
+  - 在路上 1/1 失敗並抓到 1390 那一行；加上之前那次（Play-20261204T135613，沒有證據行）是 2/2。
+  - 不在路上 0/3，加上之前的 0/2 是 0/5。
+  - **登記要求的「在路上做兩次並抓到那一行」只做到一次**：第二次嘗試時她已離開，`game_goto` 走不到，slot 時間到了。
+- **成因**：推定的機制抓到了，就是 `OKCrowdRuntimeScene.cpp` 1390，被當成在走路而放掉。觸發條件是「配對開始那一幀，她仍是外出同伴、帶著同伴走速」。
+- **修法候選（未做）**：外出到達、開始配對時結束她的同伴狀態，或把她的同伴走速歸零。
+
+## 2026-12-04：攻略 R2 #12 六續——頭座標裡墨鏡不動；8/8 與 341 不衝突
+
+- **8/8 的歸因**（協調者問是不是提早結束的那一趟）：**不是**。三續那 8 筆是離線的臨時 Rust 測試（`session_open` 開胡桃 outfit 3，直接把 `drink_standing` 套到 t=0…4.5），沒經過遊戲，也沒有配對。量的是墨鏡形心在 `cf_s_head` 座標裡的位置。五續的 341 筆是 `a_n_headside` 骨骼的**世界**位置。兩者不是同一個量：頭在動，骨骼的世界位置當然會變，墨鏡相對頭不變，兩筆同時成立。
+- **同一批取樣換算到頭座標**（14ea11ba3，stage conq1204fix12h，Play-20261204T150738）：
+  - 胡桃（35A19AA8F793）`drink_standing` 的 part 22／23：341 個取樣裡 341 個重算、339 個有移動（和五續同一批）。
+  - 換算到 `cf_s_head` 後整段最大漂移 **0.00001（位置）、0.000000（旋轉元素）**。第 0／170／340 個取樣都是 (-0.0000,-0.3974,5.9830)。同一角色的 run、wait、walk、idle、conversation_neutral、lib_0_5_15 也都是 0.00001。
+  - 正控：同批取樣的 `a_n_neck`（另一角色 A4493CA0B405 的 part 18；胡桃沒有 rigid 的頸部配件）漂移 0.08～0.91（位置）、0.04～0.43（旋轉元素）。尺子有在量。
+- **判定**（照登記的判准）：墨鏡在 PoseBank 這一層**沒有**相對頭跑位，症狀不在這一層。
+- **下一步**：查顯示側，也就是 bank 的 key 被 GPU 播放、畫出來的那一段。截圖比對喝飲料時的畫面，看畫面上是不是真的跑位；這一局沒截圖。
+## 2026-12-04：攻略 R2 #37 的主張（一句話）
+
+- **主張**：girls_dorm／boys_dorm 各 842 個排程可選的座位裡，有 416 個站在各人房間裡（新判准重量：照規則搬會全部帶著同一個 `seat_pos` 併進 d1／d2 的房間，一個不丟）。排程把它們當成宿舍公共座位，分給任何女角坐，這是**現存的歸屬缺陷**。
+- **為什麼不能照規則搬**：搬了以後排程只剩 426 個；房間地點排程讀不到，所以她永遠不會坐到房間裡的座位，包括她自己房間的。那是排程能力的缺口，不是設計內。
+- **狀態**：缺陷，已知、未修，依賴「她在宿舍時排程能讀她自己那間房的錨點」（#48）。遊戲內她實際坐進別人房間的次數，**沒量**。
+- **改成過濾，撤回「搬」的方案**（協調者定，2026-12-04）：不把房內座位搬出 `girls_dorm`。排程靠錨點的 `room` 欄位過濾：樓上女生房間裡的錨點只給住那間的女角，公共區照舊。**理由**：搬會讓排程少掉 416 個可達的座位（房間地點排程讀不到）；過濾保留它們，同時做到「只有她坐自己房間的座位」。實作見下方「#48 落地」第二刀。boys_dorm 不在這一刀的範圍（沒有女角住）。
+
+## 2026-12-04：攻略 R2 #42 三續——上一續的機制寫錯了：配對開始時她已經不是同伴
+
+- **錯在哪**：#42 續寫「1.45 的走速來自她還是外出同伴」。準備修法、查有哪些地方讀同伴狀態時，回頭讀同一份 log（Play-20261204T150738）：
+  - 2158 行（07:12:42，配對開始前 3 秒）的決策行已經是 `companion=-1 outing=-1`。
+  - `ArriveOuting`（`OKStreetSocialOuting.inl` 816-818）在到達時就清掉同伴，並把 `CompanionWalk` 歸零。
+  - 所以「結束同伴狀態」這個修法砍不到成因。
+- **真正的來源**：`NpcIdleTick`（`OKStreetSocialAmbient.inl` 146-147）的防閃爍規則。她在 0.4 秒內走過，就沿用上次的走速 `LastWalk`。這個窗口量的是場景時鐘 `SceneTime()`，暫停時場景時鐘停住。
+  - 那一段在暫停中：2116 行 07:12:32 暫停，2231 行 07:12:47.9 恢復。三筆 talk trace 的 `t` 都停在 …627.9。
+  - 她的待機姿勢 07:12:39.9 變成 `walk`，07:12:48.3 才變成 `stand`，正好是恢復後 0.4 秒。所以 45.295 配對開始那一幀，`ShownWalk` 還是她當同伴時最後的走速。
+  - 1.45 ＝ 160／110，正是他的走速比（數值吻合，推定是當同伴時的走速）。
+  - 這個值從 `ShownWalk` 送進運行時（`OKStreetSocialScene.cpp` 5231→5248），運行時 1390 那一行判定她在走路，就放掉了飲料 clip。
+- **早先那次**（Play-20261204T135613，沒有 1390 證據行）：同一個樣子。06:03:46 暫停到 06:04:54，外出在暫停中走完，06:04:51 配對結束，她的 `walk` 姿勢一直到恢復後 0.4 秒（06:04:55.3）才轉 `stand`。這次的證據是待機姿勢那一行，不是 1390 那一行。
+- **分母改寫**（協調者指正）：不是「在路上 2/2」，而是 1 次帶機制證據行（1390），加上 1 次早先的失敗，那次只有待機姿勢的旁證。不在路上 0/5，她沒有剛走過的紀錄，所以不受影響。
+- **讀這個窗口的地方**：只有 `Ambient.inl` 147 一處，結果只流向顯示用的走速，以及 locomotion／讀書待機。
+- **真正的條件**：配對落在她最後一步之後 0.4 秒場景時間以內。「在路上」只是讓這個條件成立的代理。
+  - **重現條件**：暫停中一定會中。這是量測手段造成的：用 MCP 操作時每次呼叫之間時鐘是暫停的，窗口永遠不會過期。
+  - **自然發生條件**：時鐘在跑時，配對要落在她最後一步之後 0.4 秒內才會中。機率低，但玩家真的遇得到。
+  - 重現率不能拿來當玩家遇到的機率。
+- **暫停中外出照樣在走**：另立 #47。
+- **修法（協調者定 (B)）**：只有她沒被接管（不是 Held），或她就是同伴本人時，才沿用上次的走速（`Ambient.inl` `NpcIdleTick`）。不變量：她被別的東西接管時，待機走速的顯示不是她決定的。
+  - **前置**（Held 的生產者，116 處賦值）：
+    - Held 期間 5231 行算出的 Walk 一律是 0（同伴除外），所以沿用窗口在 Held 期間不會被重新觸發。它對 Held 角色唯一的作用，就是把被接管前的走速多顯示最多 0.4 秒。
+    - 接管後仍在移動的幾種，各有自己的走路顯示：通勤走 `CommuteShown`，電梯／排隊步行（`LiftWalks`）走自己的速率，同伴走 `CompanionWalk`（保留為例外）。走向他（approach）在 Held 期間本來就沒有走路顯示，和這刀無關。
+    - 所以沒有一種接管需要那個舊值。`LiftWalks` 的速率只在 Walk≤0 時生效，舊值反而會蓋掉它 0.4 秒，(B) 也一併修掉——**這一句由讀碼推得，未量**。守門只印接管那一幀，蓋不到電梯步行那一段。要踩到它需要同時成立：她在自己走路（Walk>0）；0.4 s 場景時間內被設成 Held，並開始一段 `LiftWalks` 步行；那段步行的移動在 15～600 cm/s 之間。detour 與被擋住那兩條入口要先停 1.5 s 才觸發，那時窗口已過期，所以只剩「走路中直接被排步行」的入口（例如電梯 NPC 步行）。
+  - **守門**：她被配對或對話接管的那一幀，log 印出 `Street takeover walk: actor=… by=pair|talk shown_walk=…`，不是 0 就是 Warning。反面測試開關是 `-OKStreetIdleHoldWhileHeld`（恢復舊行為）。
+  - **驗收**（登記在共享筆記 `c-conquest_registration_42B_12inject.md`，stage conq1204fix42b，沙盒 conq12a_1204z）：
+    - 樣本改用管理大樓的讀書活動：喝飲料要走 163 分鐘，她拒絕了。條件相同（外出路線走到、配對接管）。
+    - **修正開著**（Play-20261204T155003），共 3 次：
+      - 第 1 次不算：要坐電梯，只好讓時鐘跑著走完，她在配對前 1 秒就已經轉成 stand，窗口自然過期，條件沒成立。
+      - 另外 2 次算數，條件都成立：
+        - 一次在第 265 幀還是 walk（t=…106.13），第 266 幀被配對接管（0.15 s）。
+        - 另一次一路是 walk，走到接管那一幀。
+      - 這 2 次都是 `by=pair shown_walk=0`，沒有 let go 行，坐姿照播。在路上 2/2 擋住。
+    - **反面測試**（`-OKStreetIdleHoldWhileHeld`，Play-20261204T155756），共 2 次：
+      - 第 1 次條件沒成立（接管前 4 s 已轉 stand），不算。
+      - 第 2 次 Warning `by=pair shown_walk=1.45 (want 0) held=1 companion=0`：守門測得出舊程式。
+      - 這一次沒有 let go 行：時鐘在跑，坐姿準備好之前窗口就過期了。上次喝飲料那次的準備是整段在暫停中。
+    - **對話接管**：正面那一側觀察到 4 次 `by=talk shown_walk=0`，但都不是剛走過的時候，條件沒成立；反面那一側**沒量**。所以不能寫成「對話那條也驗過了」。第二次 slot（Play-20261204T160644／161123）附近沒有正在自己走路、沒被排程定住的女角，兩側都還沒量到。
+    - **閃爍**（防閃爍有沒有被修掉）：改用 log 的姿勢切換計數代替目視。閃爍在 log 上就是來回切換，計數也不會漏掉兩幀之間的閃爍。外出一路上 `Street idle: slot=5 pose=` 只有開始一次 walk、接管時一次 stand，中間沒有來回。**範圍**：只涵蓋那幾趟外出（同伴這條路本來就保留沿用），不是所有 Held 情形。
+
+## 2026-12-04：攻略 R2 #47——暫停中有東西照樣在走，場景時鐘卻停著（已知、未查）
+
+- **是什麼**：Play-20261204T150738 07:12:32～47.9 在暫停中（`Street paused by him: 1`），外出路線卻照樣建好、走完、到達，配對也開始了。場景時鐘停在 t=…627.9 不動。
+  - 讀碼：女角自己的街道步行在暫停中不走（`OKStreetSocialScene.cpp` `OKStreetStepAgent` 那一行有 `!S.UserPaused`）。
+  - 但 `StepOuting`、`StepCompanion` 等等沒有這個條件，走的是 Dt，不是場景時鐘。
+- **影響**：
+  - 每一條按場景時鐘開窗的規則，在暫停中的行為都要重新想（#42 就是其中一條：窗口永遠不會過期）。
+  - 在暫停下量到的「她在走路」全部可疑。
+- **這是一族，不是一條**：按場景時鐘開窗的規則，暫停中不會過期也不會到期。目前碰到的實例有三個，**列舉未完成**：
+  1. `NpcIdleTick` 的 0.4 s 沿用窗口（#42）：暫停中永遠不會過期。
+  2. 外出被擋住時的重新規劃（`StepOuting` 的 `Now-S.OutingProgressAt>4`）：暫停中永遠等不到 4 s，他就一直卡在原地（Play-20261204T155003：離座位 117 cm 卡住）。
+  3. 「手動移動後等 3 秒」（`StepOuting` 開頭 `SceneTime()-S.ManualMoveAt<3.0`）：warp 或手動走過之後，暫停中永遠等不完那 3 秒，外出不會開始走。
+- 反過來，外出／同伴照樣在走（走的是 Dt），所以同一個暫停裡，有的東西在動、有的在等一個不會到來的時間。
+- **範圍**：其他按 Dt 推進但不看暫停的步驟，以及其他按場景時鐘開窗的規則，都沒列，**沒量**。
+
+## 2026-12-04：攻略 R2 #48——排程讀不到她自己的房間（#37 的前置，已知、未修）
+
+- **是什麼**：排程的 `SpotFor`（`OKStreetSocialSchedule.inl` 52）只讀 `city_places.json` 的 113 個遊戲地點。房間地點（宿舍各人的房間 d1／d2…）不在裡面，所以她在宿舍時，排程選不到她自己那間房的錨點。
+- **影響**：#37 照規則把房內 416 個座位歸給房間之後，排程就坐不到它們。所以 #37 現在搬，只會讓宿舍少 416 個座位，什麼都沒得到。
+- **要的是**：她在宿舍時，排程能讀她自己那間房（也只能讀她自己的）的錨點。做到了以後 #37 才能落地。
+- **遊戲內影響**：和 #37 一樣，沒量。
+- **前置一問：排程怎麼知道「哪一間是她的房間」？**（協調者問，和 #33 同形）答：**現在的資料裡沒有這個欄位，任何一層都沒有**。所以要先補資料，不是先改排程。
+  - 遊戲載入的錨點 `FOKStreetModelAnchor` 只有名字、位置、朝向（`OKStreetSocialPlaces.h` 44），`city_places.json` 裡沒有任何 `room` 欄。
+  - 產生器那邊有：`city_anchors.json` 的 `girls_dorm` 1599 列裡 759 列帶 `room`（d1-xxxx）。但這個欄位沒有導出到遊戲用的 `city_places.json`。
+  - ok-rules 的「她的房間」（`places.rs` `self_touch_place`）只是「女生宿舍樓上」，不分是哪一間。
+  - 存檔裡沒有「女角 → 房間」的對應。
+  - **睡覺現在怎麼選床**（`OKStreetSocialSchedule.inl` 72、`OKStreetSocialPlaces.h` `OKStreetSleepBeds`）：女生宿舍樓上的床按名字排序，取第 `(I-1)%床數` 張，也就是按她在本局名單裡的序號挑。名單順序一變，她睡的床就換了。這是 #49 那一族（按不穩定的位置對位）的一個實例。
+  - **分母**：`girls_dorm` 有 16 張床，各在一間房（d1-0109～d1-0304，一間一張）。0109、0110 在 1F 交誼廳旁邊，排程已排除；樓上 14 張。宿舍房間地點 d1 52 間、d2 52 間，其他房間的床歸在房間地點自己名下，排程讀不到。本局 10 位女角，樓上 14 張床目前夠一人一張。
+- **提議（未做，待協調者定）**：
+  1. **資料**：把錨點的 `room` 導出到 `city_places.json`（產生器已經有這個欄位），遊戲的錨點加上 `Room`。
+  2. **對應**：女角 → 房間，以她的穩定身分（`okId`／卡的 sha）為鍵，存進存檔；第一次需要時，從樓上有床的房間依固定順序指派，之後不變。不用名單序號。
+  3. **排程**：她在 `girls_dorm` 時，房內的錨點只用她自己那間的，沒有 `room` 的錨點（公共區）照舊；睡覺用她那間的床。
+  - 這樣做的副作用：#37 的 416 個房內座位**不用搬出 `girls_dorm`** 也能做到「只有她坐自己房間的座位」，因為排程靠 `room` 欄位過濾，不靠地點歸屬。#37 原本「照規則搬」的做法要不要改，交協調者決定。
+
+## 2026-12-04：攻略 R2 #12 六續補充——正控的範圍
+
+- 六續的正控 `a_n_neck` 是**另一個角色**（A4493CA0B405）的部件。它證明的是尺子沒有卡在 0（有在量），**不是**它量得出胡桃那個部件的漂移。
+- 所以六續的結論改寫成：PoseBank 這一層排除，但正控只是跨角色的活性證明。乾淨的正控是給胡桃的 `a_n_headside` 注入已知的漂移（`-OKRigidSamplesInject=<cm>`：只動量測用的那份 follow，畫面不受影響），確認尺子報得出來。
+- **注入正控結果**（`-OKRigidSamplesInject=1`，Play-20261204T155003）：
+  - 胡桃 `cf_s_head` 的世界縮放是 0.89，所以預期漂移是 1.00 ÷ 0.89 ≈ 1.124。
+  - part 22／23 在 conversation_neutral、lib_0_5_27、lib_0_7_4、seated_female_chair 的 bank 都報 **1.12529（位置）、0.000000（旋轉元素）**，差 0.15%（0.89 是四捨五入後的縮放）。
+  - 尺子量得出胡桃這個部件的漂移，所以六續「PoseBank 這一層排除」成立。
+  - 和登記不同的一點：喝飲料被她拒絕，這一趟沒有烘到 `drink_standing`，讀數來自同一個部件的其他 clip。
+  - 注入只動量測用的那一份副本，不影響畫面。
+
+## 2026-12-04：攻略 R2 #46 的延伸——還有哪些資料按會位移的 id 套上（掃描）
+
+- **掃描範圍**：
+  - 產生器實際讀進來的輸入：`output/street-social-city-production/places-v1`（484 MB）、`motel-v1`、`Docs/StreetSocialCity/production`。
+  - 程式與資料：`Content/IndependentResources/StreetSocialData`、`Tools`、`Source/OpenKoikatsu`、`Localization`、`Config`。
+  - 找的是任何提到 `city_anchors.json` 錨點 id 的檔案。24521 個 id 裡 19130 個帶數字尾碼。
+- **分母：5 個檔案提到錨點 id**：
+  - `places-v1/seat-measured.json`（240 個 id，175 個帶數字尾碼）：**按 id 套用**，就是 #46，已改成按位置驗證。
+  - `places-v1/round6-measure.json`（81／75）：產生器按位置字串套用（`anchor-ground.json` 也是），id 只是附帶的名字。不是按 id。
+  - `places-v1/reach-report.json`（5055／4881）：`street_city_reach_check.lua` 寫出的報告，沒有任何程式讀它。不是輸入。
+  - `Tools/tests/street_city_places_drift_known.lua`（11／5）：#40 守門的白名單。重新編號時它會大聲失敗，不會默默套錯。
+  - `Tools/build_street_city_places.lua`（3／2）：寫死的 `minshuku.bed1_0` 等，是按傢俱給的固定名字，不是流水號。
+  - 結論：按不穩定的 id 套用的只有 `seat-measured.json` 一處，已修。
+- **沒掃的**：
+  - `output/street-social-city-production` 其他 18 GB（產生器沒讀）。
+  - 不靠 id、按陣列位置對位的資料：這種掃描抓不到。只讀過產生器的輸入清單，`counter-spots.json` 按遊戲地點 id（穩定），`seats-fit.json`／`anchor-fit.json` 每列自帶位置。另立 #49。
+
+## 2026-12-04：攻略 R2 #49——按陣列位置對位的資料（已知、未查）
+
+- **是什麼**：和 #46 同一族（按不穩定的鍵做 join），只是鍵從流水 id 換成陣列位置。兩個檔的陣列按索引配對；其中一邊重新產生、順序變了，另一邊的值就配到別列，數量照樣對得上。
+- **為什麼另立**：#46 延伸掃描的找法（找提到錨點 id 的檔案）結構上找不到這一類。
+- **找法（還沒做）**：在 `Tools/` 的產生器與遊戲讀資料的程式裡，找「兩張表同時用同一個 `[i]`」、或 enumerate／ipairs 之後拿索引去另一張表取值的樣式，逐處說出那兩張表是不是由同一次產生寫出的。
+- **優先度**：低。目前沒有症狀指向它。
+- **已知實例**（查 #48 時碰到）：睡覺選床按名單序號 `(I-1)%床數` 取，名單順序一變，她睡的床就換了（`OKStreetSocialSchedule.inl` 72）。修法跟著 #48 的「女角 → 房間」對應走。
+- **實例：按名單序號選床**（獨立一行，協調者指示）：床是第 `(I-1)%床數` 張，鍵是她在本局名單裡的位置，不是她是誰。**後果**：換一份名單（多一位、少一位、順序不同），她就睡進另一位女角的床；同一份存檔讀進不同名單時也一樣。**由 #48 第二刀修掉**：床跟著她的房間走，房間以穩定身分存在存檔裡（見下方「#48 落地」）。
+
+## 2026-12-04：攻略 R2 #12 七續——顯示側截圖：修正開著與重現放掉動作，墨鏡都在帽子上（症狀沒重現）
+
+- **事前登記**：共享筆記 `c-conquest_registration_12display_42talk.md`。stage conq1204fix42b，用控制通道 `/activity_try` 讓胡桃在便利商店喝飲料（在路上）。判讀一律看原尺寸裁圖。
+- **修正開著**（Play-20261204T160644）：喝的過程中 3 張（shot.0002～0004），墨鏡都在帽子上。開始前那張距離太遠看不清；喝完那張鏡頭卡在他身體裡，沒拍到。
+- **注入正控補在 drink_standing 上**（同一趟）：part 22 報 1.12529（位置）、0.000000（旋轉元素），和其他 clip 相同。所以「PoseBank 這一層排除」現在是在同一個 clip 上量的。
+- **重現放掉動作**（`-OKStreetIdleHoldWhileHeld`，Play-20261204T161123）：
+  - 接管那一幀是 Warning `shown_walk=1.45`。準備在暫停中完成，第 910 幀 `let go for the walk … drink_standing`，下一幀配對結束、`playing=0`。
+  - let go 之後拍 2 張（shot.0001 寫於 08:12:41.9、shot.0002），墨鏡都在帽子上。
+- **判定**：
+  - 「#12 是 #42 的結果」這個假設，這一次不成立：動作被放掉之後，墨鏡沒有跑到眼睛上。
+  - 現在這個建置裡，症狀在 5 張原尺寸圖上都沒有出現（喝的過程 3 張、放掉後 2 張）。
+- **沒拍到的**：
+  - 放掉動作那一瞬間的那一幀。
+  - 準備期間（她還在顯示上一個姿勢）。
+  - 原回報那一局的條件（哪個建置、哪套穿著、什麼光照）沒有對照。
+- **狀態**：未重現，未結案。要重現得先知道原回報那一刻的條件。
+
+## 2026-12-04：臨時 stage 在打的時候就設過去的時間
+
+- `Tools/street_stage.lua` `write_meta` 讀環境變數 `OK_STAGE_AT`：設了就用它當 `staged_at`。打測試 stage 時設 `OK_STAGE_AT=1790000000`，打出來就不會被當成最新的。
+- 之前的做法是打完再回頭改，中間那段時間使用者開一次街區就會拿到測試 stage（conq1204fix12h、conq1204fix42a 就這樣留著真實時間）。
+- 驗證：設了變數時寫出 1790000000，沒設時寫出當下時間。
+
+## 2026-12-04：攻略 R2 #12 八續——原回報那張是視角：低頭喝時，帽子前緣的墨鏡從下前方看正好落在眼睛高度
+
+- **七續的範圍更正**（協調者指正）：七續的「5/5 在帽子上」只涵蓋穩態的那幾個時刻，不是「這個症狀不存在」。
+- **原回報的條件**（讀的，不占 slot）：
+  - 來源是我自己的 R2 觀察筆記第 12 條「段 3 shot.0004 vs shot.0005」：`Play-20261204T021829`，stage `conq1204savedA`（6dd37a27a），沙盒 `r2play1204a`，胡桃 outfit 3。
+  - shot.0004 拍在她喝了約 14.2 s 場景時間之後（18:24:24 `playing=1` t=…494.1，18:24:38 暫停 t≈…508.3），約在第 3 輪的中段，是**穩態**，不是轉換的瞬間。
+  - 卡（11-04）與基礎庫（最晚 12-01）都早於那一局，Content 是 junction，資料沒變。
+- **用原回報的執行檔重現**（登記 `c-conquest_registration_12oldexe.md`；`-Stage conq1204savedA`，Play-20261204T161900）：
+  - 喝的過程中 3 張。前 2 張（頭抬著、飲料剛到嘴邊）墨鏡在帽子上。
+  - 第 3 張（低頭、瀏海蓋住眼睛）和原回報那張**一樣**：墨鏡出現在眼睛高度。原尺寸裁圖對照，兩張的墨鏡都貼在帽帶正下方。
+- **同一幀換角度**（時鐘停著，只用 `/camera` 換鏡頭）：
+  - 正面近拍：眼睛前面沒有墨鏡（shot.0004）。
+  - 側後方：墨鏡在帽子前緣上方（shot.0005）。
+  - ⇒ 那一幀墨鏡在帽子上。從原本那個下前方的機位看，低頭時帽子前緣往前下傾，墨鏡投影在眼睛的高度，瀏海又蓋住眼睛。
+- **和量測的關係**：頭座標讀數在 `drink_standing` 全部 341 個取樣都不動（0.00001），注入正控證明這把尺對同一個部件、同一個 clip 量得出漂移。和畫面的對照一致。
+- **判定**（協調者判結案）：原回報看到的是視角，不是墨鏡相對頭部跑位。**不是缺陷**，結案。
+- **預期它還會出現，那不是回歸**：在下前方的機位、她低頭時（喝飲料、低頭看東西），墨鏡看起來仍會落在眼睛高度，因為那是投影，不是位移。
+  - 要判斷是不是回歸：做同一件事。暫停在那一幀，只用 `/camera` 換鏡頭（正面近拍、側後方），看墨鏡在不在帽子上。
+  - 在帽子上就是這個外觀；不在才是回歸。
+- **瞬態**：協調者要的逐幀連續讀數，是因為當時不知道原回報那一刻的條件；讀出來原回報是**穩態**，那個要求不適用，所以沒做。這不是「瞬態已排除」。
+  - bank 側：341 個取樣涵蓋整個 clip，頭座標全程不動，有讀數。
+  - 畫面側：**沒有逐幀讀數**，而且不在這條回報的範圍內。
+- **殘餘**：
+  - 原回報那張左下角的頭像也是「眼睛上」：**推定**是同一個原因（頭像機位在前方、她低頭），不是讀數。
+  - 現在的執行檔在同一個低頭相位沒拍側面。照上面的結論它應該一樣（投影不挑執行檔），所以這是上面那個預期的一部分，不是缺口。
+
+## 2026-12-04：攻略 R2 #48 落地——錨點帶 room，女角有自己的房間（第一刀＋第二刀）
+
+- **第一刀：資料與欄位**（746972a81 工具、92fc0ca4e 資料、83e40e1e7 遊戲讀入）。
+  - 兩張表用同一條規則（`Tools/street_city_room_at.lua`），一律在錨點的**最終位置**算 room。原本在產生時算，列被搬過之後 room 就過期了（例：`cafe.seat19` 從 2F 搬到 1F，還掛著 2F 的房間）。
+  - 規則：xy 在房間盒內、z 在盒的高度範圍 ±30 cm。z 本身就在範圍內的盒優先，再取面積最小，面積相同取中心最近；都不在的話，取 100 cm 內最近的盒（牆上的道具在盒外：梳妝台、爐台 68 cm，輸送帶 80 cm）。
+    - 為什麼要「z 本身在範圍內優先」：3F motel 浴室 z 2166，會落進 2F 酒店房 h1-0207（上限 2150），而那間盒比較小。
+    - 為什麼要「中心最近」：motel 套房的盒 3600 cm 見方、間距 1520，一個浴室同時在三個盒裡。舊規則取第一個，就是隔壁房。
+  - 守門 `Tools/tests/street_city_anchor_rooms.lua`：每個遊戲錨點和同 place、同位置的規則列比 room，必須一致。以位置配對，不以名字（兩張表同名不同位置有 315 組）。
+    - 讀數：6856 個錨點有對應的規則列，其中 3856 個有 room，**0 個不一致**。
+    - girls_dorm 的遊戲錨點 **442/875** 有 room（協調者預期的 759 是規則表 `city_anchors.json` 的列數，分母不同）。
+  - 反面測試：遊戲表清掉一個錨點的 room ⇒ FAIL 1/6862；改成別的房間 ⇒ FAIL 1/6862。HEAD 的資料跑這個守門是 FAIL。
+  - 與上一版只差 room：city_anchors 295 列（新得 90、遺失 0、換房 205），city_places 78 個 place，其他差異 0。motel 列落在自己房間：101/318 → 241/318。剩下的 73 列是 motel 盒重疊本身的問題（#33 那一族），沒修。
+  - 規則表的 room 在 ok-rules 裡只宣告、沒有讀（`anchors.rs`），所以重算規則表的 room 不改任何行為。
+- **第二刀：女角 → 房間**（ok-rules `dorm.rs` `dorm_room`；遊戲 `OKStreetSocialSchedule.inl`；存檔 `dorm_rooms`）。
+  - **指派**：她第一次在 girls_dorm 需要位置時指派。從樓上有床的房間依房號順序取第一間沒人住的（樓上 14 間：d1-0201～0210、0301～0304），以穩定身分（okId／卡的 sha）為鍵存進存檔，之後不變。
+  - **排程**：樓上女生房間裡的錨點只給住那間的女角；沒有 room 的錨點，和 1F 的房間（交誼廳 d1-0102 含廚房、旁邊 d1-0106～0110），照舊共用。睡覺用她那間的床。
+    - 分母：girls_dorm 樓上有 room 的錨點 414 個（14 間有床的房間各 9 個，另外 36 間沒有床的房間各 8 個）。現在每位女角能用的是自己那間的 9 個，加上公共區。沒人住的 36 間，誰都不用。
+  - 開關 `ok.street.DormOwnRoom`（預設 1；0 是舊行為），反面測試用。
+  - **三個守門**：
+    1. **存讀檔來回同一間**：遊戲內存到 c48，換反序名單重開、讀檔，當時在宿舍的 5/5 印 `(kept)`，房間和存檔前一一相同。貞德從 actor 7 變 actor 4，仍睡 bed2_08（d1-0207）。另有 cargo test `kept_for_good_and_across_a_round_trip`。
+    2. **沒有兩人同房**：第一晚 10 人各指派 d1-0201～0210，互不相同，`SHARED` 0 行（Play-20261204T170031）。cargo test `no_two_heroines_share_a_room`。
+    3. **給的房內錨點都在她房間**：開關開著 `VIOLATION` **0/11**（三局合計，全部是床）。白天的座位這幾局沒有選到房內的，**沒量**。
+  - **三個反面測試**：
+    - Room 下毒 ⇒ 守門 ③ 響：遊戲內用開關 0（舊選法）＋反序名單讀 c48，Warning `actor=4 her_room=d1-0207 anchor=bed2_05 anchor_room=d1-0204 VIOLATION`（Play-20261204T171202）。d1-0204 是刻晴的房間：這一行同時就是「換名單就睡進別人的床」的遊戲內實例。資料面的下毒（把錨點 room 改掉）由第一刀的守門負責，上面已測。
+    - 兩人同房 ⇒ 守門 ② 響：cargo test `two_in_one_room_are_reported`（存檔裡兩人同一間 ⇒ `shared=["g2-00"]`）。遊戲內的 `SHARED` Warning 讀的是同一個欄位，加上遊戲自己數的重複，遊戲內**沒有**下毒測過。
+    - 名單重排 ⇒ 她的房間和床不變：cargo test `roster_reorder_keeps_her_room`（0/10 換房）。同一個守門套在舊規則 `(I-1)%床數` 上：`roster_reorder_moves_her_bed_under_the_old_rule` **10/10 換床**，所以守門測得出舊程式。遊戲內的反序名單見上面兩行。
+- **問題一：房間不夠分怎麼辦？**（14 間對 10 位）
+  - 有空房就取第一間空房。
+  - 都有人住時，收回**不在本局名單裡**的女角的房間（照房號順序取第一間），給她。被收回的那位下次回來時，再照同一條規則拿一間。
+  - 本局名單上的女角永遠不會被收回。
+  - 本局名單本身就超過房間數時，多出來的人沒有房間，睡 1F 交誼廳旁那兩張床（#23 那兩張，只在這種情況用）；兩張都沒有就睡交誼廳。
+  - 不採「每次重算」：重算會讓名單一變房間就跟著變，正是要修的毛病。
+  - cargo test `rooms_run_out`：10 人住進去之後，換一份 6 人的名單：4 間空房、2 間收回，沒有同房；15 人時第 15 位沒有房間。
+- **問題二：既有存檔**：舊存檔沒有 `dorm_rooms`，讀進來之後第一次需要時才指派，床會換一次（從按名單序號，換成按房號順序指派）。之後就固定。寫在提交訊息裡。
+- **沒做的**：boys_dorm（沒有女角住）；遊戲內白天選到房內座位的情形，沒量。
+
+## 2026-12-04：攻略 R2 #37 座位那一半——排程從來沒把房內座位給出去；過濾在候選層驗過
+
+- **協調者指正**：第二刀的守門 ③ 綠在一個不含被修對象的樣本上（0/11 全是床），所以 #37 只能寫「落了」，不能寫「修好」。
+- **做法**：`ok.Street.Test dormspots [place]`（事前登記 `c-conquest_registration_37seats.md`）。讀存檔 c48、反序名單，分兩層量：
+  - **給出層**：對 10 位女角 × 10 種用途，直接呼叫真正的 `SpotFor`（100 次），記下給出的帶 room 的錨點。
+  - **候選層**：樓上女生房間的 414 個錨點 × 10 人，逐一問 `SpotFor` 的候選過濾 `OKStreetDormAnchorAllowed`（4140 次）。這個過濾就是 `SpotFor` 自己用的那一個，抽成函式。
+- **結果**（Play-20261204T173413，stage conq1204dorm48b）：
+
+  | | DormOwnRoom=1 | DormOwnRoom=0（反面） |
+  |---|---|---|
+  | 給出層：女生房間的座位 | **0/100** | **0/100** |
+  | 給出層：女生房間的床 | 10，全在她房間 | 10，**10/10 在別人房間** |
+  | 候選層：放行 | 90/4140 | 4140/4140 |
+  | 候選層：她自己房間的座位 | 80（每人 8） | 80 |
+  | 候選層：別人房間 | **0** | **4050** |
+
+  - 預測全中（登記裡寫了 90/4140、80、0／4050）。
+  - 工具這一版的摘要把 1F 交誼廳（d1-0102，`rest` 給出的 lounge）也算進「女生房間的座位」，印成 `10 seats … 10 not in her room`。上表依每一行 log 重分類（交誼廳不算女生房間）。工具已改成分開計數，重量一次（stage conq1204dorm48c，Play-20261204T174406）摘要與上表一致：開著 `0 seats, 10 beds … 0 not in her room, 10 in other rooms`／`90 of 4140 … 0 in another's room`；關掉 `10 not in her room`／`4140 of 4140 … 4050 in another's room`；boys_dorm `given 0 in girls' rooms … 20 in other rooms`。
+- **判讀**：
+  - 過濾在候選層有牙：關掉時 4050 個別人房間的錨點放行，開著時 0。
+  - **但 #37 描述的害處，在排程這條路上從來沒發生過**：`SpotFor` 取第 `(I-1)%n` 個候選，girls_dorm 的座位清單前 12 個全是共用座位，10 位女角只會拿到前 10 個。修前修後給出的房內座位都是 0/100。所以 #37 是**資料歸屬錯**，排程沒走到。
+  - 結論：#37 **已落地**；候選層驗過；給出層這個名單下碰不到座位，所以「座位那一半在給出層未驗」。不寫結案。
+- **新發現 #50（另立）**：她自己房間的座位也永遠輪不到她。座位一樣按名單序號 `(I-1)%n` 挑，那 8 個座位排在清單後段。這是 #49 那一族的又一個實例（按名單位置挑）。所以 #48 的「她在宿舍時排程能讀她自己那間房」，現在是**過濾允許、選法到不了**。
+
+## 2026-12-04：攻略 R2 #48 補三行與兩列
+
+- **motel 241/318，剩下的 77 列**：
+  - **73 列**：在自己 motel 的盒裡，但同時在另一個地點更小的真實房間盒裡，於是被歸到那一間：飯店 h1-02xx／h1-05xx 61 列，建築 s18 的 s18-0x01 12 列，面積只有 motel 盒的 7～60%。motel 套房的盒是 3600 cm 見方的大盒，跟飯店的客房描述的是同一塊空間。按「最小盒」規則，歸到更小的那間在幾何上是對的；拿「room 等於 place id」當量尺，對這些列不適用。這是同一塊空間被兩個地點描述（#33 那一族），現在沒有任何東西按 motel 的 room 分配，所以不立新列。
+  - **4 列**：motel_101／201 的 tv、tv2。這兩個地點的資料標成室外，室外的列依規則不給 room。為什麼 motel 被標成室外，沒查。
+- **房間用完那條鏈的最後一環**（這一次補成程式）：沒有房間的女角依名單順序，各分到 1F 交誼廳旁的一張床（共兩張，一人一張）；超過兩人時，其餘的睡交誼廳（`lounge`），不會兩人擠一張床。現在名單是 10 人、樓上 14 間，這條路沒有實際走過。
+- **36 間沒有床的房，各 8 個錨點，共 288 個，沒人能到**：這是設計內的結果，沒有人住的房間就是別人的房間。真正的限制是資料：樓上 50 間房只有 14 間有床，所以宿舍最多住 14 人。不另立新列，記在這裡。
+- **兩人同房（守門 ②）的反面測試只在 cargo 做過**：遊戲內沒有下毒測過。遊戲內的 `SHARED` Warning 讀的是同一個欄位，但「遊戲內驗過」不包括它。
+- **boys_dorm**：資料上是同一個形狀：864 個錨點中 428 個帶 room，樓上房內座位 400 個。這一刀只涵蓋 girls_dorm。
+  - 給出層量過（`dormspots boys_dorm`）：100 次詢問，房內座位 **0**。給出的是 1F 交誼廳 d2-0102，和他房間（d2-0301）唯一的一張床 bed3_0。
+  - 女角會被排到 boys_dorm（`academics.rs` 把它列為讀書地點，邀請也會去），但座位一樣取清單前段的共用座位。所以現在沒有症狀，原因和 girls_dorm 相同：選法到不了。
+  - 哪天選法改了（#50），boys_dorm 的房內座位就要一起處理：那些是男生的房間，女角不該被排進去。
+
+## 2026-12-04：攻略 R2 #37／#48／#50 帳目補記（協調者第二輪）
+
+- **#37 的帳**：**資料歸屬錯是真的**（讀資料發現的）；**症狀從未可達**（量到的）。給出層修前修後都是 0/100，所以它是一條潛伏缺陷，不是一個發生過、被修掉的症狀。驗它用的是候選層的放行數（關掉 4050、開著 0），不是「症狀不見了」，因為症狀本來就不在。
+- **#48 修的是床**：開著 10 張全在她自己房間、關掉 10/10 在別人房間。已修好，不受 #50 影響。
+- **無房者床位把 #49 又種了一次，已改**：上一版是「按名單順序一人一張 1F 床」，又是按名單位置對位，只是藏在不可達的那一支（名單 > 14 人才走到）。現在改成按**穩定身分**排序：本局沒有房間的女角裡，身分排在她前面的有幾位，她就拿第幾張床；超過兩張床的人睡交誼廳。換名單順序不會換她的床。這一支仍然不可達，沒有實際走過。
+- **#50 有前置條件，不可單獨落**：選法改了之後，boys_dorm 樓上 400 個房內座位會變成可達，女角會被放進男生的臥室，比 #37 原本回報的還糟，而且是我們自己的修法造成的。所以 #50 要和 boys_dorm 的 room 過濾同一刀落（或過濾先落）。
+  - 守門：改了選法之後，「女角被放到帶 room、但不是她自己房間的錨點」要是 0/N，男女兩棟都算。這條守門在「只改選法、沒加男生側過濾」的版本上必須 FAIL。
+  - **範圍**（開工前列出，現在不做）：
+    1. 選法：宿舍裡她自己房間的錨點優先，不再按 `(I-1)%n`。
+    2. boys_dorm：樓上男生房間的錨點不給任何女角；1F 交誼廳 d2-0102 照舊。
+    3. `dormspots` 加男生宿舍的候選層。
+    4. 反面測試：只開 1、不開 2 ⇒ boys_dorm 給出層出現房內座位。
+- **motel_101／201 的「室外」**：**這兩個不是遊戲地點**，`city_places.json` 的 121 個地點裡沒有它們。室外旗標只在規則表的 4 列上（兩家各兩列 `tv_sofa`；其餘的 motel_101 18 列、motel_201 15 列都是室內）。讀列層級 `outdoor` 的地方只有三處：
+  - 產生器算 room（室外不給）。
+  - ok-rules `anchor_find` 的 `outdoor` 篩選：沒有任何呼叫端傳這個參數（C++ 只在找廁所與淋浴時呼叫，不帶 outdoor）。
+  - `anchors.rs` 的測試：室外列不檢查樓層高度。
+  - 遊戲 C++ 讀的是**地點**層級的 `Outdoor`（10 處：天氣、可見性、電梯、出入口等），跟這 4 列無關。
+  - 所以除了 room 沒有別的東西因此出錯，關掉這一行。
+- **更正**（上一則回報寫錯）：我說「女角會被排去 boys_dorm（`academics.rs` 列為讀書地點）」不對。`study_place` 檢查的是**他**讀書的地點（`academics.rs` 500 行 `st.studying`），boys_dorm 在裡面因為那是他的家，是設計內的。沒有任何女角檔案以 boys_dorm 為家，排程（`plan.rs`）也不會送她去。女角只會在跟著他的時候到 boys_dorm（邀請、陪他讀書）。所以 #50 的男生側風險，要等某條路讓 `SpotFor` 為女角在 boys_dorm 選位置時才會成立；守門照上面那條，一樣要做。
+
+## 2026-12-04：攻略 R2 #48 第三輪——無房者床位的 cargo 測、那 4 列「室外」與樓層檢查、boys_dorm 的路
+
+- **無房者床位搬進 ok-rules**（`dorm.rs` `overflow_rank`，`dorm_room` 回 `overflow`）：遊戲直接用規則的名次，不再自己數。
+  - 協調者指正：「不可達」是對遊戲內說的；合成一份名單，在 cargo 裡就可達。
+  - cargo 測 `roomless_beds_keep_on_a_reordered_roster`：20 人對 14 間房（存檔沿用），名單反序之後，6 位沒有房間的人拿到的 1F 床位名次 **0/6 改變**。
+  - 同一個守門套在 163003da1 的「按名單順序」上（`roomless_beds_move_under_the_roster_order`）：**6/6 改變**，舊規則會 FAIL。
+- **那 4 列 tv 的「室外」**：
+  - 協調者指出：讀者 ③「室外列不檢查樓層高度」本身就是反例，那是一個守門對這 4 列關掉了。
+  - 量了：這 4 列**連 `floor` 都沒有**（室外列在產生時不取房間，也就沒有樓層），所以這個檢查無論旗標怎樣都輪不到它們。
+  - 拿同一間的樓層代入（motel_101 是 1F、motel_201 是 2F）：4/4 通過，豁免沒有藏錯資料。
+  - 全表有 `floor` 的室外列 59 列，0 列不過。
+  - **旗標改對**：成因在 `Tools/street_city_new_anchors.lua`。道具的區域是「建築」時被當成室外（只認房間）；這 4 支電視的區域是 imore 那棟建築。
+    - 改成：屬於房間，或站在房間盒裡（`street_city_room_at.lua`），就算室內。
+    - 試過「建築也算室內」：會把 320 列翻成室內，建築門口的垃圾桶、路燈、連海灘的垃圾桶都在內，所以不採用。
+    - 結果只改 7 列：4 支電視（現在有房間與樓層，樓層檢查 7/7 通過），加上 3 個 civic 垃圾桶。這 3 個落在 motel 那種 3600 cm 的大盒裡，房間名是 motel 套房，屬於 #33 那一族的重疊，房間未必對；現在只有女生宿舍用 room，影響為零。
+    - drift 守門以外沒有差異，計數守門 OK。
+  - `anchor_find` 的 `outdoor` 參數**現在沒有呼叫端**。哪天有人傳它，這個旗標就會開始影響行為。
+- **女角在 boys_dorm 時，有沒有路呼叫 SpotFor？有（讀碼）**：
+  - 遊戲裡呼叫 SpotFor 的地方（`Scene.cpp` 5209、`Schedule.inl` 248／509、`Life.inl` 129／173）都用她排程區塊的地點。
+  - 約定（`AddAppointment`）的地點**沒有限制**，`plan.rs` 會把它做成 `promise` 區塊；`social.rs` 的地名解析也會把「回宿舍」對到 boys_dorm。
+  - 所以他約她到他宿舍時，SpotFor 會在 boys_dorm 為她選位置。
+  - ⇒ 協調者那條裁定的依據換成「約定、邀請、陪讀會把她帶到那棟，而約定會讓 SpotFor 在那裡為她選位置」，**風險是活的**。今天選法到不了房內座位（`dormspots boys_dorm` 量過 `promise` 在內 0/100）；#50 一改選法就會到，所以照原裁定同一刀落。
+  - 遊戲內沒有實際約到 boys_dorm 去量。
+- **那 7 列不是挑出來的**（協調者問）：沒有任何按名字或按清單的挑選。產生器用新規則整張重跑（沙盒 R16），和上一版比對，差異**量到**正好 7 列。所以是「新規則恰好重新分類了 7 列」，不是「我們改了挑出來的 7 列」。320 是另一條被否決的規則（建築也算室內）重跑後的差異數，不是這 7 列的候選池。
+- **立一列：3 個 civic 垃圾桶的 room 可能錯**（`civic.trash7`／`trash8`／`trash9`，由 d2c1f4512 新種下）：它們落在 motel 套房那種 3600 cm 的大盒裡，被歸到 motel_401_wego／motel_301_imore／motel_201_imore-281…，屬於 #33 那一族的重疊。**今天影響為零**（只有女生宿舍讀 room）。**觸發條件**：任何東西開始讀 motel 或 civic 錨點的 room。到那時先修 motel 盒的重疊，或者讓 room 規則排除不屬於該地點的房間。
+
+## 2026-12-04：攻略 R2 #42 順手項——對話接管兩側、LiftWalks：條件沒做出來（量到的與推的分開）
+
+- **加了兩行量測 log**（事前登記 `c-conquest_registration_42talk_liftwalks.md`，stage conq1204lift42）：
+  - 接管那一幀多印 `since_move`：距她自己最後一步幾秒場景時間。不到 0.4 才是舊程式會出錯的條件。
+  - 電梯步行頭 6 幀印 `Street lift walk: … from=lift|kept`。
+- **LiftWalk 的對象**（讀碼，`OKStreetSocialElevator.inl` 220）：只給他的對話對象、外出的女角或同伴（`FreeTalkPartner()`／`Companion`）。外出時她就是同伴，而同伴是 (B) 的例外。所以 (B) 那句「LiftWalks 的速率不再被舊值蓋掉」要成立，只剩一條路：他在電梯裡、已按樓層，和一位 0.4 秒內剛自己走過、距電梯 9 m 內的女角開始對話。**對話接管的條件是 LiftWalks 那條的前提。**
+- **對話接管（Play-20261204T183117）**：
+  - 遊戲時間 08:12～08:40 之間，自己起步的女角**只有 1 次**（胡桃，slot 5）。
+  - 傳送到她前方 3 m，她在時鐘一恢復就停下並被定住（`pose=stand`）。走近按 E：`by=talk shown_walk=0 since_move=8.33`。這次條件沒成立，不算正面也不算反面。
+  - **推的（不是量到的）**：她停下的距離（約 3 m）大於按 E 的距離，所以自然遊玩時，對話接管不會落在她自己最後一步後的 0.4 秒內。能讓條件成立的只剩暫停窗口（#47 那一族：MCP 暫停時窗口不會過期）。這一句只有這一次的時間順序支持，沒有讀程式確認停下的規則。
+  - 反面（`-OKStreetIdleHoldWhileHeld`）：條件沒做出來，**沒量**。
+- **LiftWalks**：前提就是上一條，同樣沒做出來，**沒量**。
+- **帳上寫法**：(B) 那句的 LiftWalks 部分維持「由讀碼推得，未量」，並加註：條件只能經由「他在電梯裡時和剛自己走過的女角開始對話」這條路成立，而那條路在自然遊玩下推斷不可達（推的）。**不寫成「也一併修掉了」**，也不立成真的缺陷，因為症狀從來沒有被觀察過。要量它，得有一個不靠暫停窗口、能讓她邊走邊被接管的入口；目前沒有。
+
+## 2026-12-04：攻略 R2 #42 (B) 改成規則層守門；上一節的「推」是錯的
+
+- **更正上一節**：我寫「她停下的距離（約 3 m）大於按 E 的距離 ⇒ 自然遊玩不可達」，**錯**。讀了兩個常數與規則：
+  - 按 E 的距離 `OKStreetTalkRangeCm` = **250 cm**（`OKStreetSocialRules.h` 77）。
+  - **沒有**「他靠近她就停」的規則。那一次她停下，是我第一次在 300 cm 外按 E，觸發了「叫住她」（`OKStreetCallTarget`，log `Street call: he called actor 5 (300 cm away, walking), she stops for him`），也就是我自己的操作造成的。
+  - ⇒ 在 250 cm 內對一位正在自己走的女角按 E，接管就落在她最後一步的同一幀。**對話接管的條件在自然遊玩下可達。**電梯那條（他在電梯裡、已按樓層，對距電梯 9 m 內正在走的女角開始對話）也可達，只是窄。
+- **守門改在規則那一層**（協調者指示，和 #37 同一個做法）：`NpcIdleTick` 的決定抽成 `OKStreetIdleKeepsLastWalk`（`OKStreetSocialRules.h`），遊戲直接用它。spec `OpenKoikatsu.StreetSocial.IdleHoldOnlyHerOwnWalk` 驗 6 個情形：
+  - 她自己停 0.3 s／0.5 s。
+  - 被接管（對話、配對、電梯步行）0.3 s／0.5 s。
+  - 同伴 0.3 s／0.5 s。
+  - 同一組情形套舊規則（`HoldWhileHeld`），必須**正好 1/6 不同**，就是「被接管 0.3 s」那一格，所以舊程式會被抓到。
+  - 編輯器跑 `Result={Success}`，同一輪 `GirlsDormBeds` 也是 Success。
+  - ⇒ (B) 的 LiftWalks 那段改成：**規則已守門（兩側），症狀在自然遊玩下可達（依據是上面兩條規則），遊戲內沒有實際重現**。
+- **自己起步的分母**（帶時間窗）：Play-20261204T183117，遊戲時間 08:12～08:40 這個時間窗裡（多數女角已經到位），10 人共起步 **1 次**。這是這個時間窗的讀數，不代表「女角很少自己走」。
+
+## 2026-12-04：攻略 R2 #50 落地——選法按穩定身分、她自己房間優先、男生房間不給女角
+
+- **改了什麼**（`OKStreetSocialSchedule.inl` `SpotFor`）：
+  1. 地點裡選哪一個錨點，以及排成一列時站在第幾格，改按她在本局的**穩定身分名次**（`OKStreetCastRank`），不再按名單序號 `(I-1)`。床（宿舍以外的地點）也一樣。
+  2. 女生宿舍 leisure／study／rest 先用**她自己房間**的錨點。promise／encounter 不在內，因為他不能上樓。
+  3. **男生宿舍樓上房內的錨點不給任何女角**（`OKStreetInBoysRoom`），和 1、2 同一刀落。他的床是唯一一張、在他房間，屬於「在他房間過夜」的設計；它不走候選過濾，量測時另外列出。
+  - 反面開關：`ok.street.SpotByIdentity`、`ok.street.BoysDormRooms`（皆預設 1；0 是舊行為）。
+- **量測**（`ok.Street.Test dormspots`；事前登記 `c-conquest_registration_50.md`；stage conq1204spot50 與 50b，讀 c48）：
+  - **girls_dorm 給出層**：100 次詢問，女生房間的座位 **20**（leisure、study 各 10，全在她自己房間），床 10，**不在她房間 0**。修之前座位是 0/100：#50 修好，她會坐自己房間的座位了。
+  - **girls_dorm 候選層**：放行 90/4140，別人房間 0（和修之前相同）。
+  - **boys_dorm 候選層**（401 個房內錨點 × 10 人）：開著放行 **0/4010**；`BoysDormRooms 0`（只改選法、沒加男生側過濾）放行 **4010/4010** ⇒ 守門響。
+  - **boys_dorm 給出層**：房內座位 0（他的床另列）。男生宿舍沒有「自己房間優先」，名次只取到前段的共用座位，所以給出層在這份名單下碰不到男生房間；牙在候選層。
+  - **名單重排**（預設名單 Play-20261204T191023 對反序名單 Play-20261204T191206，同一存檔）。比「選到的錨點＋排列名次」，不比最後落點，因為最後落點是避家具之後的位置，那一步有時間預算的搜尋和以 slot 為鍵的快取，不是選擇本身：
+    - 開著：**0/100** 不同。
+    - `SpotByIdentity 0`（舊選法），只比錨點名：**70/100** 不同（encounter、leisure、meal、promise、social、study、work 各 10）⇒ 守門測得出舊程式。
+    - 正控：同一局自己對自己 0/100。
+  - **一個量尺的錯，自己抓到**：第一版比的是最後落點，開著時有 2/100 不同（贞德在她自己房間，差約 160 cm）。查下去是避家具那一步，不是選法，於是改比錨點名後重量（50b）。
+- **沒有資料變動**（只改 C++），所以「產生器輸出 vs 已提交資料」這一刀不適用；上一次資料落地後，drift 守門是 OK。
+- **行為變動**：女角在女生宿舍休閒、讀書、休息時，會上樓去自己的房間（以前永遠取前 10 個共用座位）。rest 仍然先找 1F 的 lounge，有 lounge 就照舊在交誼廳。
+
+## 2026-12-04：量測約束——SpotFor 的最終落點跨趟不決定，不能拿來當守門
+
+- **怎麼發現的**：#50 名單重排第一版比的是女角最後站的位置。新程式開著，仍有 2/100 不同（貞德在她自己房間，差約 160 cm）。
+- **原因**：選好錨點之後，還有一步「避開家具」。這一步有時間預算，快取又以 slot 為鍵，所以同一個錨點兩趟可能落在不同的點。這是設計，不是缺陷。
+- **約束**：之後 SpotFor 相關的守門一律比**選到的錨點名（加排列名次）**或**候選層的放行數**，不比最終落點。拿最終落點去比，新程式也會量出幾 % 的「不同」，下一個人很容易替它找一個聽得通的理由，把守門關掉。
+- **派一個操作去造條件之前，先確認那個操作在那個狀態下真的是你以為的動作**（#42 (B) 的教訓）：同一個 E 鍵，在 250 cm 外是「叫住她」，250 cm 內才是「對話」。那一趟是我在 300 cm 按 E，讓她停下，於是「條件沒成立」被讀成「條件很難成立」。log 裡本來就有 `she stops for him`，只是我沒把它當成讀數。
+
+## 2026-12-04：#42 (B) 想從「讀碼」升成「量到」，沒做成；讀碼的範圍要縮窄
+
+- 事前登記：`c-conquest_registration_42B_natural.md`。stage conq1204spot50b，沙盒 conq48_1204a，讀 c48（Play-20261204T191904）。
+- **讀碼（新發現，修正上一節「自然可達」的範圍）**：`NpcIdleTick` 收到的 `Walk` 在 `OKStreetSocialScene.cpp` 5231 算出：`Agent.Held||Mode!=Walking ? 0`。只有 `Walk>0` 才會寫 `LastMovedAt`（`OKStreetSocialAmbient.inl` 151）。被排程拉住的女角（`scheduled,held`）都是 Held，**通勤中也是**；通勤的走路是 5236 那一支 `CommuteShown` 另外顯示的，不寫 `LastMovedAt`。
+  - ⇒ 0.4 s 窗口只會為**沒被拉住、自己在街上走**的女角打開。
+  - ⇒ 上一節「250 cm 內對正在自己走的女角按 E ⇒ 可達」要改成：只對沒有排程、正在自由走動的女角可達。
+  - 這一局這樣的女角只有胡桃（無排程）。其他 15 份今天的 log 裡，自己走的步只出現在讀檔那一刻的整批切換，以及讀檔後胡桃那段約 40 s 的自由走動。
+- **量了 4 趟，0 趟做出條件**：
+  1. Lan（通勤中，179 cm 按 E）：`Street takeover walk: actor=9 by=talk shown_walk=0 since_move=-1.00`，沒有 `Street call`。since_move=-1 表示她從沒有自己走過一步，和上面的讀碼一致。**這一趟不是要量的條件**，作廢。
+  2. ～4. 胡桃（沒被拉住、自由走動中，`held=false mode=0`）：
+     - `game_goto` 追兩次，停在 617 cm、939 cm，她比他快。
+     - 瞬移到她面前 100 cm、她的前方各一次，再按 E。兩次都是 `Street E refused: nobody within reach`：`game_key` 從放開時鐘到按下約 1.3 s（log 的 paused 0 → refused），這段時間她已走出 250 cm。
+     - 沒有一趟按到，也沒有一趟觸發「叫住」（log 沒有 `Street call`）。
+- **結論**：(B) 帳上那一列寫成「**規則已守門（兩側）；症狀只對沒被排程拉住、自己在走的女角可達（讀碼）；用 MCP 量了 4 趟，0 趟做出條件（1 趟作廢、3 趟操作延遲追不上）**」。沒做出來不等於不可達：卡在 MCP 一次按鍵要先放開時鐘約 1.3 s，不是遊戲本身的規則。要量到，得有一個在遊戲內同一幀「靠近並按 E」的控制，或讓她朝他走過來的取景。
+
+## 2026-12-04：攻略 R2 #33 續——學生中心／圖書館 5F 那間不在規劃裡的臥室，交出它的書桌椅與馬桶（#17/#20 的資料那一半）
+
+- **是什麼**：學生中心（SC，地點 `cafeteria`）與圖書館（LI，`library`）的 5F 西側那一條（SC 的 X 67000～68080）不在任何規劃房間的框裡（`effective-city-plan.json` 的 SC-05xx 都在 X 68080 以東）。那裡擺著一間臥室：兩張床、淋浴、馬桶、四張書桌椅。產生器把它記成退路框房間 `sc`／`li`（`room_building_common`，「家具範圍 + 1.5 m」）。#33 的規則只讓「有自己框、有人睡」的房間接手框裡的錨點，退路框不算，所以整棟框的 `cafeteria`／`library` 把它的椅子與馬桶當成自己的座位與馬桶。#17/#20 修掉馬桶之後，胡桃改站到這間的書桌旁，就是這一列。
+- **範圍（修之前量）**：公共地點的家具落在**別的地點的床** 3 m 內的，全城只剩兩處：`cafeteria` 6/197（← `sc`）、`library` 8/118（← `li`）。宿舍與房間地點之間的那些（`girls_dorm` ← `d1-xxxx` 等）是 #37／#50 的範圍，這裡不碰。兩間的馬桶離床約 4.6 m，3 m 量不到。
+- **規則**（`Tools/street_city_room_owners.lua`）：只有退路框、而且有人睡的房間，改用自己的床當框：同層的床範圍往外擴 `BEDSIDE_CM` = 500 cm。這種框**只接手本來會歸某個 game place 的點**，所以 D3/D4/R1/R2 床邊的公共座位（`public`）不動。不是名單，沒有寫任何地點名。
+- **守門**：產生器寫檔前的自檢（`build_street_city_places.lua`）改成 `cafeteria` seat 87、toilet 35，`library` seat 43、toilet 35，床邊框接手 `BEDSIDE_TOOK` = 16 點。
+  - **反面**：`street_city_room_owners.lua` 換回 HEAD，自檢 FAIL 5 項（93≠87、36≠35、51≠43、36≠35、bedside nil≠16）。第一版在舊模組上是在印 log 那行崩潰，不是乾淨的 FAIL；已改成讀不到就記為失敗、不當 0。
+  - 正面：新規則通過，`public` 列數 3293、重疊留白 39 都不變。
+- **產生器輸出 vs 已提交資料**（落地前，逐列列出）：
+  - `city_anchors.json`：
+    - 少 16 列：`cafeteria.seat/seat2/seat5/seat6/seat8/seat9/toilet`，`library.seat2/3/4/5/10/14/26/27/toilet`。
+    - 多 8 列：`sc.seat/seat2/toilet`，`li.seat/seat2/seat3/seat4/toilet`。其餘 8 張併進同位置的既有座位，`sc.seat31_0`～`34_0`、`li.seat22_0`～`25_0` 只有 yaw -180→180（同一方向）。
+    - 另外只有 `drift_known` 已列的 18 列。
+  - `city_places.json`：`cafeteria` 109→103、`library` 66→58，少的正是那 6／8 張椅子。這是按位置集合比的：匯出器按順序重新編座位名，已提交版的名字本來就和 `city_anchors` 的 id 對不上。另外只有已列的 5 個地點。
+  - 落地方式：`city_anchors` 取產生器輸出、清單上的列留已提交版；`city_places` 只換 `cafeteria`、`library` 兩段。提交後重跑 `street_city_places_drift.lua`：OK（只剩已列差異）。ok-rules 388 passed（commit hook）。
+- **沒量的**：遊戲內沒有重跑胡桃在學生餐廳休閒時的站位，所以「她不再站在臥室書桌旁」是讀資料得出的。資料上，`cafeteria` 已經沒有任何錨點落在那間臥室的床邊框裡。
+- **還在的、沒判的**：SC 5F 同一條未規劃區還有 22 張座位留在 `cafeteria`（X 67195／67635，Y 43147～45823，旁邊沒有床）。那是什麼家具、算不算學生中心的座位，這次沒查。
+
+## 2026-12-04：#33 床邊框遊戲內確認（新 0/100、舊 48/100）；#42 (B) 最後一趟；更正「22 張座位」為 16 張醫療床邊座位
+
+- 事前登記：`c-conquest_registration_33bedside_shot.md`。stage conq1204spot50b，沙盒 conq48_1204a，讀 c48。stage 的 `Content/IndependentResources` 是接回 checkout 的 junction，所以不重建就讀得到新資料。
+- **#33 遊戲內（真的 SpotFor）**：`ok.Street.Test dormspots cafeteria` 給出層 10 人 × 10 種 = 100 次。數落在那間臥室範圍（SC 5F，X 66705～68235、Y 41955～42955，就是規則用的那個框）的次數：
+  - 新資料（Play-20261204T194646）：**0/100**。
+  - 反面：暫時把 `be29cbbcd~1` 的兩個檔寫回 checkout，重開後同一指令（Play-20261204T200153）：**48/100**，6 位女角 × 8 種活動（leisure、social、study、rest、encounter、promise、work、sleep），選到 `seat`～`seat7`。量完以 `git checkout` 還原，`git status` 確認乾淨。
+  - 圖：12:07 學生餐廳用餐的三位（三月七 (70100,42470)、Lan (70165,42470)、克拉拉 (70360,42400)）都在 1F 餐桌，不在 5F。原尺寸圖 `Saved/StreetSocial/Play-20261204T194646/control_shots/shot.0001.png`：彩色斑點牆、木頭餐桌椅。這張圖拍的是用餐（走 table 錨點）；休閒選座位那一條由上面的 0/100 涵蓋。
+  - ⇒ #33 這一列：**症狀不再出現（遊戲內量到，兩側）**。
+- **算術對齊**：`city_anchors` 少 16 列 = 餐廳 7 + 圖書館 9；`city_places` 少 14 張 = 6 + 8。差額 1 + 1 是**兩個馬桶**：`city_places` 只列座位，`city_anchors` 連馬桶也列（自檢的 toilet 36→35 各一）。**兩個數字是同一個量的兩個讀數時，差額要說明來源**。
+- **#42 (B) 最後一趟（協調者給的額度，只一趟）**：
+  - 胡桃在同一行程第二次讀檔後放開（`held=false mode=0`），往 -Y 走。我瞬移到她前方路徑上 300 cm 再按 E。
+  - 結果是 `Street E refused: [slot 5 dist=391 los=1 ready=0 visible=0 …]`。
+  - **新讀數**：讀檔後那段自由走動發生時，她的模型還沒載好（`ready=0 visible=0`），E 本來就會被拒。所以這個窗口在自然遊玩中也按不到。
+  - 依額度停止，不再試。帳上三句不變，再補一句：讀檔後那段自由走動期間她尚未可見，E 被拒，那個窗口不算可達路徑。
+- **更正：上一節寫「22 張座位」，錯了，是 16 張**（`seat62`～`seat77`）。22 是把同一群組裡的電梯、樓梯與臥室那 6 張也算進去了。
+  - 是什麼：`seats-fit.json` 的 `kind=bed_edge`、`src=medical_bed`。SC 5F 那條未規劃區有 8 張醫療床（旁邊有洗手台、鏡子、書桌，像保健室），每張床的兩側邊緣各一個座位。醫療床不算 `lie`，所以床邊規則抓不到。
+- **立一列（潛伏）：醫療床邊的座位被非醫療地點當成一般座位**。
+  - 範圍（上限：30 cm 內有任何錨點就算）：`cafeteria` 32/87、`civic` 32/111、`campus_sports` 70/759。`clinic_general` 10/12、`clinic_gyn` 19/29、`dentist` 7/14 是醫療地點，本來就該有。
+  - 觸發條件：女角在這三個地點休閒、社交、讀書時，rank 取到這些座位，就會坐在醫療床邊。
+  - 修法方向（沒做）：`bed_edge` 的座位只給有床用途的地點，或者讓醫療床像 `lie` 一樣帶出床邊框。
+
+## 2026-12-04：R24 的三處更正（#42 (B) 措辭與分母、醫療床邊座位自己一列）；16 個狀態不明的編號逐一給狀態；兩份文件的編號說明
+
+- **#42 (B) 措辭收窄（協調者 R24 甲）**：`ready=0 visible=0` 是「讀檔後模型還沒載好那段」的屬性，不是 0.4 s 窗口的屬性。所以最後一趟建立的是一條**量測環境**的讀數：讀檔後的空窗期 E 一律被拒。它不能用來說「那個窗口在自然遊玩中不可達」，上一節那樣寫是錯的。
+  - **分母**：四趟都是用讀檔造出那個狀態（Lan 是讀檔後的通勤，胡桃三趟＋最後一趟都是讀檔後的自由走動）。**對自然遊玩的分母是 0**，不是「量 4 趟、做成 0 趟 ⇒ 難觸發」。
+  - 帳上四句：規則已守門（兩側）；症狀只對沒被排程拉住、自己在走的女角可達（讀碼）；四趟都在讀檔後的空窗期，對自然遊玩的分母是 0；額度用完，停。
+- **醫療床邊座位：自己一列（潛伏，未修；協調者 R24 乙）**：
+  - 是什麼：SC 5F 那條未規劃區的 8 張醫療床，兩側邊緣共 16 個座位（`seats-fit` 的 `kind=bed_edge`、`src=medical_bed`），歸 `cafeteria`。
+  - **為什麼逃過 #33**：#33 的床邊框是「同層的床＋**有人睡**（房間的 `uses` 含 `sleep`）」外擴 500 cm。醫療床在錨點表不算 `lie`，那一區也沒有人睡的房間，所以這一整類都不在框裡。
+  - **修法不能照字面排除 `bed_edge`**：`clinic_general`、`clinic_gyn`、`dentist` 本來就該有床邊座位。排除掉，症狀會變成「大家都不去診所」，而且沒有人會把它連回這一刀（和 d1-0102 交誼廳同一個形狀）。
+  - 分母：`cafeteria` 32/87、`civic` 32/111、`campus_sports` 70/759 都是**上限**（同層 30 cm 內有任何錨點就算），**實際觸發數沒量**。
+- **16 個狀態不明的編號**：
+  - 掃的範圍（四處）：`Docs/STREET_ERRORS.md`（C）、`E:/OpenKoikatsu/Docs/STREET_ROUND_RULINGS_20261204.md`、`Docs/STREET_PLAYTEST_FINDINGS.md`（C）、C 與 E 兩棵樹 `git log --all` 裡提到「攻略 R2」的 commit（C 94 筆、E 13 筆），另外加上 C 的其他 `Docs/*.md`。
+  - FINDINGS 裡 `#16`／`#18`／`#32` 的命中，是別的編號系統（約定 #16、R16-3、trace #32），不算數。
+
+| 編號 | 狀態 | 憑據／掃過的範圍 |
+|---|---|---|
+| #4 | 狀態不明 | 四處範圍只有 RULINGS:1641（清單本身）一筆 |
+| #6 | 狀態不明 | 同上 |
+| #7 | 狀態不明 | 同上 |
+| #13 | 已落地，驗證文件沒寫（歸「已修缺證據」） | C 90842dc22「game_goto 用最後的狀態判定到沒到…沒到就報 FAIL（#13/#16）」；兩份文件都沒有小節 |
+| #16 前半 | 已落地，驗證文件沒寫 | C 90842dc22（同上） |
+| #16 後半 | 已結：不是缺陷 | `STREET_ERRORS.md` 2739「瞬移到她身上又落在另一層，判定不是缺陷」 |
+| #18 | 狀態不明 | 四處範圍只有 RULINGS:1641 一筆（FINDINGS:1008 的 R16-3 是另一件） |
+| #22 | 已落地，驗證文件沒寫 | C ce5ac5583「陌生人與朋友的話題提示不再列出 3 性愛話題」 |
+| #24 | 已落地，驗證文件沒寫 | C d706747d2「女角之間的對話要署名、和對他說的分開顯示」 |
+| #26 | 已落地，驗證文件沒寫 | C e484cd3e3；`STREET_ERRORS.md` 第 7 行錯誤表另記我的讀碼錯誤 |
+| #27 | 已落地，有自測，驗證文件沒寫 | C 8f20f86fb（修正）、2bcb166c5（自測） |
+| #28 | 狀態不明 | 四處範圍 0 筆，連 RULINGS:1641 都沒有 |
+| #29 | 已落地，有守門，反面沒記錄 | C d75d200b6（修正）、3d4bc6367（守門：success 一定多過 no_interested） |
+| #32 | 已落地，驗證文件沒寫 | C 1fed79164、3138d8252（改按關係階段，只對初識）；`STREET_ERRORS.md` 第 7 行 |
+| #41 | 已結：沒有立案 | RULINGS:268「已修 ⇒ 不立 #41」（RULINGS:173 是立案的前提條件） |
+| #43 | 狀態不明 | 四處範圍只有 RULINGS:1641 一筆 |
+| #44 | 狀態不明 | 同上 |
+
+  - 「狀態不明」的意思是：在上面的範圍裡找不到任何狀態，不是「沒有這件事」。最初的回報清單本身不在任何檔案裡（看起來只存在協調者訊息中）。
+- **兩份文件的編號說明（協調者 R24 丙）**：
+  - RULINGS 的「R5～R24」是**裁決輪次**，處理的是「攻略 R2 #N」，而 #N 的紀錄在本檔（`STREET_ERRORS.md`），不在 FINDINGS。
+  - FINDINGS 的「R17-1～13」是**第十七輪遊玩的發現**。
+  - 兩邊都叫「R17」，但不是同一件事，所以 FINDINGS 每一輪沒辦法一對一指到 RULINGS 的節號。互相留的指標改成：三份文件各補一行說明這兩套編號，並指向彼此。  - **第三套編號（補）**：RULINGS 開頭寫「編號清單本體在 `Docs/STREET_CONQUEST_FIXES.md`（C 組維護）」。查了這個檔：它的 #1～#44 是 10 月起「攻略測試中修正的項目」，和攻略 R2 的 #N **不是同一套**。例如它的 #13 是「模型把 leave 填在 act 欄位」，攻略 R2 #13 卻是 game_goto（90842dc22）；它的 #16 是「商店面板不更新」，攻略 R2 #16 後半卻是「瞬移落在另一層」。所以上表不採用它的命中；攻略 R2 的回報清單本體仍然在任何檔案裡都找不到。
+
+## 2026-12-04：城市室內進一對一，畫面整片是牆——重現與「取景在哪一層」（只讀，不談修法）
+
+- 事前登記：`c-conquest_registration_private_wall.md`。stage conq1204spot50b，沙盒 conq48_1204a，讀 c48（Play-20261204T201504）。地點是 12-01 回報的飲料店（drinkshop），女角是胡桃，用 `/summon` 叫到身邊，再用 `/private` 進一對一。
+- **重現（兩趟）：「整片是牆」沒有重現，但「看不到兩個人」重現了**：
+  - 第一趟（他在店門內 (47310,22780)）：`shot.0002.png` 只拍到她腰以下，背景是一間有電視櫃的房間，看不到他。
+  - 第二趟（他在 12-01 她坐的位置旁 (47820,22705)，房間角落）：`shot.0004.png` 同樣只拍到腿；右邊露出另一束頭髮（是什麼沒查）。
+  - 把鏡頭拉高拉遠（`shot.0005.png`）：畫面裡只有她一個人。**他不在**，雖然 log 有 `OK interaction portable partner committed`、`male_parts=25`。
+  - 12-01 原圖（`Play-20261201T094754/control_shots/shot.0003.png`）是鏡頭貼著一大片面。那次她坐在店裡喝飲料（`venue_drink_seated`，(47820,22550)），這次是站著。姿勢與位置不同，所以這次沒重現不能當成排除。
+  - 截圖完整路徑：`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261204T201504\control_shots\shot.0002.png`、`shot.0004.png`、`shot.0005.png`。
+- **取景與相機由誰決定（讀碼）：全在 UE C++，ok-rules 不參與**。ok-rules 只有 `hlook.rs` 提到 camera，那是她的視線看哪裡，不是鏡頭位置。依序三層：
+  1. `KKPreviewActor.cpp` 13145～13175 `SetupStudioView`：鏡頭先生在世界原點附近的工作室位置（log `OK cam world=X=0 Y=404.966 Z=77.760`），`ResetOrbit` 記下距離與俯角。
+  2. `OKInteractionMode.cpp` 599～602（一對一「在原地」）：把她搬到原地（log `One-on-one: in place at (47932,22577,1200) yaw 32`），焦點跟過去，`ApplyOrbitCamera()`。**上面試衣那一支（584～595）會往 12 個方向打線、挑空間最大的一邊、把距離限制在空間內；一對一這一支沒有這一步。**
+  3. `OKHScene.cpp` 3922～3979 `FrameCamera`：依姿勢重新取景，俯角 18°、距離限制在 120～650 cm。log：12-01 `H camera: … pitch 18 distance 412`，今天 `distance 421`。最後呼叫 `HideWallsInTheWay()`（4926）。
+- **鏡頭位置還是剔除／遮擋？讀出來的是：兩邊都沒有處理城市的幾何**。
+  - 位置：`ApplyOrbitCamera()`（`KKPreviewActor.cpp` 11870）把鏡頭直接放在焦點外 `OrbitDistance`，不做任何碰撞或打線。`FrameCamera` 只看她（和他）的骨架包圍盒，不看四周有沒有牆。所以在小店裡，412～421 cm 外的鏡頭可以落在牆外或牆裡。
+  - 遮擋：`HideWallsInTheWay()` 只檢查 `Props`，也就是 H 場景自己擺的箱子、桌椅。`Props` 由 `ok.HScene.Props` 控制，**預設 0**（4949，使用者 11-02 關掉的），所以 `Props` 是空的，函式第一行就 return。**城市的牆從來沒被測過，也從來沒被藏過**。唯一會對世界打線的是 `LookAtCrotch` 的正面鏡頭（3826～3830），不是進一對一的預設取景。
+  - ⇒ 12-01「整片是一大塊面」：讀碼上和「421 cm 外的鏡頭落在牆裡或牆後」一致，**但沒量**（沒讀到那一刻鏡頭和牆的相對位置）。
+- **沒解釋的讀數（不推，列出來）**：
+  - 第二趟進入後 `ui_state` 讀到的鏡頭在 (47922,22865,1331)，俯角 -18°，離她的腳約 290 cm，不是 log 的 421 cm。那時的畫面只有腿。這支是不是同一個 StudioCam、中間有沒有別人改過，沒查。
+  - 他的角色載入了，畫面裡卻沒有他。`OKInteractionMode.cpp` 596 的註解說他跟著她（`RefreshPairs`），他實際在哪沒讀。
+  - `shot.0004.png` 右邊那束頭髮是誰的，沒查。
+
+## 攻略 R2 編號狀態表（本體，2026-12-04 起）
+
+- **攻略 R2 的 #N 以本表為本體**（協調者 R25 宣告）。這套編號的原始回報清單不在任何檔案裡，所以每一個 #N 的狀態以這裡為準。另外兩套編號不是它：RULINGS 的「R5～R25」是裁決輪次，FINDINGS 的「R17-1」是第十七輪遊玩發現，`STREET_CONQUEST_FIXES.md` 的 #1～#44 是 10 月起的另一份修正項目。
+- 欄位：狀態分「已結（憑據）／落地未驗／未修／狀態不明」。「落地未驗」表示只有 commit，沒有守門或反面測試證明它守得住。每個落地的編號都列三欄：落地 commit、守門、反面測試；內容取自各 commit 自己的「驗證」段。
+- 「狀態不明」掃過的範圍：本檔、`E:/OpenKoikatsu/Docs/STREET_ROUND_RULINGS_20261204.md`、`Docs/STREET_PLAYTEST_FINDINGS.md`、C 與 E 兩棵樹 `git log --all` 提到「攻略 R2」的 commit（C 94 筆、E 13 筆），以及 C 的其他 `Docs/*.md`。
+- **更正上一版的 #29**：上一版寫「反面沒記錄」，錯了。兩個守門的 commit 內文都記了反面。
+
+| 編號 | 狀態 | 落地 commit | 守門 | 反面測試 | 備註 |
+|---|---|---|---|---|---|
+| #13、#16 前半 | 已結（憑據是守門＋反面，不是畫面；協調者 R26） | 90842dc22（ok-game-mcp `game_goto`） | `goto_tests` 4 項（cargo） | 有：拿掉樓層判斷，`a_girl_a_floor_up_is_not_reached` 失敗 | 是工具修正（MCP），不是遊戲行為 |
+| #16 後半 | 已結：不是缺陷 | — | — | — | 本檔「攻略 R2 #16 後半」一節 |
+| #22 | 已結（憑據是守門＋反面，不是畫面；協調者 R26） | ce5ac5583 | ok-rules `intimacy_lover_only` 加各階段 `intimacy` 斷言 | 有：`intimacy` 改成永遠 true，列出 stranger 與 friend | 遊戲內 Play-20261204T065938 |
+| #24 | 落地未驗 | d706747d2 | 無 | 無 | 只記錄兩個 UE 目標編譯成功 |
+| #26 | 落地未驗 | e484cd3e3 | 無 | 無 | 只記錄編譯成功（stage conq1204fix26a） |
+| #27 | 落地未驗 | 8f20f86fb；自測 2bcb166c5 | 自測只是讓 log 自己說清楚，不是斷言 | 無 | 只記錄編譯成功 |
+| #29 | 已結（憑據是守門＋反面，不是畫面；協調者 R26） | d75d200b6；3d4bc6367 | spec `FavorDeltaNeverHides`；cargo `favor_by_outcome` | 有：格式化改回整數四捨五入 ⇒ Fail；stage 1 的 favor 歸零 ⇒ 列出 3 格 | 上一版這列寫「反面沒記錄」是我的錯，見本節開頭的更正 |
+| #32 | 落地未驗（有一次遊戲內讀數，沒有守門） | 1fed79164（只改文字表）；3138d8252（按關係階段） | 無 | 無 | 1fed79164 有遊戲內對陌生人秋無際的 trace 讀數 |
+| #41 | 已結：沒有立案 | — | — | — | RULINGS:268「已修 ⇒ 不立 #41」 |
+| #4、#6、#7、#18、#43、#44 | 狀態不明 | — | — | — | 上面的範圍裡只有 RULINGS:1641（那份清單本身）各 1 筆，其他 0 筆 |
+| #28 | 狀態不明 | — | — | — | 上面的範圍裡 0 筆，連 RULINGS:1641 都沒有 |
+
+- 本表目前只列這 16 個編號。其他 #N 的狀態仍在各自的小節裡，之後每結一個就補一列進來。
+
+## 2026-12-04：一對一取景第二輪——290 與 421 不是同一個量；他在她的位置上、但被愛撫姿勢刻意藏起；鏡頭實際距離約 267 cm，不是 419
+
+- 事前登記：`c-conquest_registration_private_wall2.md`。stage conq1204spot50b，沙盒 conq48_1204a，讀 c48（Play-20261204T203020）。
+- **偏離登記（照實寫）**：這一局刻晴 10:00 沒去飲料店（排程和那份 log 不同，在 campus_t1）。改用咖啡店牆邊的雷電將軍，她當時是**彎腰**（`lib_0_4_21`），不是坐著。所以「坐著重現整片牆」**這一輪沒做到**，等找到一位真的在店裡坐著的女角再做。
+- 截圖：`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261204T203020\control_shots\shot.0002.png`，症狀和上一輪一樣，只拍到她腰以下，看不到他。
+- **讀數（同一時刻，世界座標 cm，用 UE 主控台 `getall` 讀屬性）**：
+  - 她的 KKPreviewActor（`_2147478606`）root（`BodyMesh`）：(47385.0, 21518.0, 1212.7)；log `One-on-one: in place at (47385,21518,1200) yaw 90`。
+  - **他的 KKPreviewActor（`_2147477238`）root：(47385.0, 21518.0, 1212.7)，和她同一點**，但 **actor `bHidden = True`**，身體各部件大多 `bHiddenInGame = True`。
+  - StudioCam（`CameraActor_2147478478`）：(47401.7, 21264.9, 1330.0)，俯角 -18°。`ui_state` 讀的 `PlayerCameraManager` 位置與它完全相同 ⇒ **`ui_state` 讀的就是 StudioCam**。
+  - `OrbitFocus`、`OrbitDistance` 不是 UPROPERTY，`getall` **讀不到**（只列出 actor 名，沒有值）。
+  - log：`H camera: facing (-1.00,0.00) shot from (-0.00,-1.00) pitch 18 distance 419`。
+- **290 與 421 各是什麼量**：
+  - 421／419 是 `FrameCamera` 設的 `OrbitDistance`：從 `OrbitFocus` 量的 3D 距離（`OKHScene.cpp` 3976）。
+  - 上一輪的 290 是我拿 `PlayerCameraManager` 位置去減街區 `in place` 的腳點、只算水平距離，**不是同一個量**，那次的比較作廢。
+  - 這一輪改用同一種量：照 419 cm、俯角 18°，鏡頭應該在焦點水平外 398 cm、上方 129 cm。實測鏡頭離她的 root 水平 254 cm、高 117 cm，**對不上**。拿實測位置與俯角反推，鏡頭離一個大約在她腳上方 35 cm 的點約 267 cm。這和「只拍到大腿以下」一致。
+  - ⇒ `FrameCamera` 之後，**還有別人改過焦點與距離**。誰改的沒讀到：`OKInteractionMode.cpp` 402 那支要控制端點送 `orbit` 才會跑，這次沒送；滑鼠拖曳、滾輪沒碰。這是下一個要讀的寫入者。
+- **「畫面裡沒有他」是刻意藏的，不是出框也不是沒畫**：`OKHScene.cpp` 413～414 的註解是「Him out of the picture as in the original caress」：愛撫（Mode 0）照原作把他藏起來，`PoseFailed`（1711）也一樣。進一對一的預設姿勢是「站立愛撫」，所以兩輪三張圖裡沒有他，在這個姿勢下是設計，不是缺陷。12-01 回報的「看不到她也看不到他」裡，「看不到他」這一半屬於這一類；「看不到她」那一半，才是鏡頭的問題。
+- **這一輪沒讀到的**：`FrameCamera` 之後改焦點與距離的寫入者；坐著狀態下的整片牆。（第三輪已讀到寫入者，見下一節。）
+
+## 2026-12-04：一對一取景第三輪——相機寫入者標籤：`FrameCamera` 之後是 `FramePairedPose`；藏他的正控；坐著那一趟沒重現整片牆
+
+- 事前登記：`c-conquest_registration_camwriters.md`。stage conq1204camw（staged_at 1790000000，暫用），stage 裡放了 host 的 pdb，呼叫堆疊才解得出 file:line。
+- **工具（只印，不改行為）**：`KK_CAM_WRITER()` 站（`KKPreviewActor.h`）。放站的函式：`KKPreviewActor.cpp` 的 `ApplyOrbitCamera`／`SetupStudioView`／`OrbitMouse`／`OrbitZoom`／`FrameCurrentPose`／`FrameCurrentPoseRealtime`／`FramePairedPose`；`OKInteractionMode.cpp` 的 HerView、試衣分支、原地分支、`hscene` 的 `orbit`；`OKHScene.cpp` 的 `FrameCamera`／`LookAtCrotch`／`LookAtFace`。站會巢狀，印出來是整條鏈。另外 StudioCam 的根元件掛了 `TransformUpdated`：`ok.CamWriters 1` 時**每一次移動都印**，沒標站的路徑印 `untagged`，並附呼叫堆疊（每次開關最多 400 行，同一條路徑連續重複只計數）。所以沒命名的路徑也會出現在輸出裡。
+- **反面測試（過了）**：一對一中先送 `hscene orbit`，再送 `face_cam`。兩行的最內站分別是 `OKInteractionMode.cpp:398 > KKPreviewActor.cpp:11936` 與 `OKHScene.cpp:3843 > KKPreviewActor.cpp:11936`，是兩個不同的地方；呼叫堆疊也各自指到 `HSceneControl` 402 與 `LookAtFace` 3852。
+- **進一對一時的寫入者與順序（量到，兩趟都一樣）**：Play-20261204T205854 胡桃（男生宿舍）、Play-20261204T210204 三月七（學生餐廳）。兩趟的前三項相同，**都沒有 `untagged`**（第 4 項只在胡桃那趟看得到：重複次數要等下一個不同的寫入才會印出來，三月七那趟之後就關遊戲了）：
+  1. `OKInteractionMode.cpp:599`（原地分支）`> ApplyOrbitCamera`：從原點附近搬到她的位置。
+  2. `OKHScene.cpp:3922`（`FrameCamera`，由 `TickScene` 1896 叫）`> ApplyOrbitCamera`：俯角 18°。
+  3. `KKPreviewActor.cpp:13154`（`FramePairedPose`）：呼叫者是 `UOKCharacterController::OnPairStateSelected`（`OKGalleryWidget.cpp` 3649），由 `UComboBoxString::HandleSelectionChanged` 觸發，也就是**姿勢下拉選單的選取變更**。它不經過 `ApplyOrbitCamera`，直接 `SetActorLocationAndRotation`，並 `ResetOrbit` 重設焦點與距離。
+  4. 第 3 項再一次（log 的「previous repeated 1 times」）。
+  - 每次換姿勢也會再跑一次第 3 項（胡桃換「立位」時有一行）。
+  - ⇒ 第二輪「`FrameCamera` 之後還有別人改過焦點與距離」，那個寫入者就是 `FramePairedPose`。讀數：胡桃那趟 `FrameCamera` 把鏡頭放在離她 root 水平 398 cm 處，`FramePairedPose` 之後變成水平 308 cm、高 131 cm。三月七那趟從 (69733.6, 42654.4, 1424.7) 移到 (69825.1, 42609.8, 1336.6)。焦點與距離本身仍然讀不到（不是 UPROPERTY），所以「為什麼取到腰以下」還沒有量；這一節只回答「誰寫的、照什麼順序」。
+- **藏他的正控（量到）**：胡桃換到「立位」（mode 2，不走 Mode 0 的藏他分支）之後，他的 actor `bHidden = False`。愛撫時是 True。**但畫面上還是看不到他的身體**：他的 `BodyMesh`、`HeadMesh`、`Part_1`～`Part_8` 全是 `bVisible = False`，只看得到插入用的部件（`shot.0003`）。所以「愛撫藏他」這個 actor 層的開關確實到得了；可是在立位（還沒插入的 Idle）下，他的身體在元件層也是不可見的。這是另一個開關，沒讀是誰關的。
+  - 截圖：`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261204T205854\control_shots\shot.0001.png`（愛撫，只拍到她膝上到腳）、`shot.0003.png`（立位，原尺寸）。
+  - 順帶看到（沒查）：立位那張右邊床鋪上還有一個胡桃，看得到她的背面。
+- **坐著重現（一趟，沒重現）**：三月七在學生餐廳吃飯（`facility_eat`，坐著，`shot.0002` 確認）。`hscene open` 進一對一後，「整片牆」**沒有出現**：剛載入時兩人都是 T 字、疊在同一點、站在桌上（`shot.0003`）；穩定後只拍到她胸口以下到腳，她站在桌子與椅子之間（`shot.0004`）。
+  - 截圖：`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261204T210204\control_shots\shot.0003.png`、`shot.0004.png`。
+  - 依協調者 R26，停在這句：**症狀②（只拍到她身體的一段）在站立、彎腰、坐著三種姿勢都出現；「整片牆」只有 12-01 一次坐著的紀錄**。不再重跑，等它自己再出現。
+  - 偏離登記：學生餐廳是校內的餐廳，不是街上的店。我把「坐在室內的用餐位」當成「坐在店裡」。
+- **還沒做的**：修法（照 R26，三項都做完才討論）。修法的形狀已知：共用試衣分支的 12 方向射線放置（`OKInteractionMode.cpp` 584～595）。`HideWallsInTheWay` 只看 H 道具（預設 0 個）是另一列。新的讀數加上一條：鏡頭的最後寫入者是 `FramePairedPose`，所以只改原地分支的放置，會被後面的 `FramePairedPose` 蓋掉。
+
+## 2026-12-04：一對一取景第四輪（R27）——他的身體是誰關的、`FramePairedPose` 設的焦點與距離、多出來的角色是 H 鏡子、飲料店坐著一趟
+
+- 事前登記：`c-conquest_registration_viswriters.md`。stage conq1204visw2（暫用，放了 pdb），沙盒 conq48_1204a，Play-20261204T212945。
+- **工具（只印）**：三種網格元件（`UKKAffineProceduralMeshComponent`、`UKKRuntimePoseableMeshComponent`、`UKKRuntimeSkeletalMeshComponent`）的 `OnVisibilityChanged`／`OnHiddenInGameChanged` 回報給 `KKVisWriterReport`；`ok.VisWriters 1` 時，每一組不同的（actor、呼叫、新值、站鏈、呼叫堆疊）只印一次。沒標站的路徑印 `untagged` 加堆疊。**量不到的**：直接改 `bVisible` 屬性、或元件註冊前就設好的值，不經這兩個函式。
+- **工具第一版的錯（照實記）**：
+  - 第一版的去重只比「上一行」。嘴型元件每幀開關（`ApplyMouth` 11052／11054），**400 行的上限在進一對一之前就用完了**（Play-20261204T212133：400 行全是嘴型）。改成每組只印一次後，整趟 49 行。
+  - **同一個 stage（conq1204visw）還有一個更嚴重的錯**：我用 PowerShell 字串取代改 `KKPreviewActor.cpp`，結果把 `OkFitCaptureRig` 裡「即時取景用關節點」那一行（`if(Realtime&&DisplayActor->AppendJointFramePoints(Points))continue;`）整行吃掉了，換成只剩一行宣告。兩個 UE 目標都編得過。那一趟（Play-20261204T212133）的鏡頭改用網格點框（`points=416 distance=496`），**不是正常行為，那趟的取景讀數全部作廢**。用 Edit 工具補回後重建成 conq1204visw2。教訓：用腳本改 C++ 之後，要用 grep 確認每一處都真的寫進去了、沒有被吞掉。光看 `git diff --stat` 的行數對得上不夠；「編得過」也不算證據。
+- **① 他的身體是誰關的（量到）**：
+  - 載入時（`LoadPartnerFromPath` → `LoadSessionBatch`）：`BuildSessionPartRange` 7099 把 `BodyMesh` 設成不可見，她也一樣。GPU 路徑畫的是 `BodySkel`，所以**上一輪拿「`BodyMesh`、`Part_*` 是 bVisible=False」當作他不可見的證據，不成立**（對照組沒做，在此更正）。`BodySkel` 在 8272／8273 設成可見。
+  - 進一對一後，每幀由 `UOKHScenePanel::TickScene` 1919 → `ApplyMaleLook` 寫入：`OKHScene.cpp:4025` 把他的 `BodySkel` 設成不可見，`:3997` 藏蛋蛋，`SetClothingPartsHidden`（`KKPreviewLoading.cpp:263`，由 `ApplyMaleLook` 3986 叫）藏衣服。
+  - 條件：`ApplyMaleLook` 在 `MaleView==1`（「透明」）時，除了 `o_body_a`／`o_body_b`／`cf_o_face` 以外的部件全部藏起，剩下的換成 5% 不透明的藍色鬼影材質（4013～4027）。`MaleView` 的預設值是 1（`OKHScene.h:575`），面板上的 `ToggleMale`（2016）在 1→2（全藏）→0（正常）之間輪換。
+  - **正控（量到）**：立位下按兩次 2016（MaleView 1→2→0），他就整個畫出來了（`shot.0005`）。MaleView=1 時只看得到很淡的鬼影（`shot.0003`），=2 時完全看不到（`shot.0004`）。
+  - ⇒ 「進一對一看不到他」有兩層，**都是設計，不是缺陷**：愛撫（Mode 0）在 actor 層藏他；其他模式下，預設的 MaleView=1 把他畫成幾乎看不見的鬼影。要不要改預設值是設計問題，不是本列的修法。
+  - 截圖：`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261204T212945\control_shots\shot.0003.png`（鬼影）、`shot.0004.png`（全藏）、`shot.0005.png`（正常）。
+- **② `FramePairedPose` 設的焦點與距離（量到）**：雷電將軍，飲料店原地（root (47055, 22760, 1212.8)）。
+  - `OK capture fit source`：她與他各 144 個點（18 個關節 × 8 角），**他算在框裡**（那一刻 `hidden=0`，兩人同一點）。
+  - `OK capture fit bounds`：**z 1200.3～1290.3，只有 90 cm 高**；中心 z 1245.3，也就是 root 上方 33 cm。框裡最高的是頭關節（半徑 24 cm），所以頭關節最高只到 1266，在 root 上方 53 cm 左右。
+  - `KK FramePairedPose`：焦點 (47051.3, 22759.5, 1245.3)，距離 336.4，俯角 18，鏡頭 (47337.5, 22616.4, 1349.3)。之後同一幀又跑了一次：焦點 z 1247.8，距離 326.4。
+  - 她畫面上是站著的（約 160 cm 高），但 `FramePairedPose` 取的關節框只有 90 cm 高，焦點落在腳上方 33 cm。這跟第二輪反推的「鏡頭對著腳上方約 35 cm 的點」一致，也跟兩輪「只拍到腰以下」一致（`shot.0002`）。
+  - **為什麼框只有 90 cm 沒讀**：`AppendJointFramePoints`（8829）讀的是 Rust session 的 `BoneWorldMatrix`。可能是那一刻 session 的姿勢還不是畫面上的站立姿勢，也可能是 `SkeletonWorldTransform` 的比例不對。兩者都沒量。
+- **③ 一對一場景裡多出來的角色（立案，分母 7）**：
+  - 成因（量到，一半）：每次進一對一，log 都有 `H scene: mirror 1 up`／`mirror 2 up`（7 次進入 7 次都有；`ok.HScene.Mirror = 1`）。多出來的她看得到背面，旁邊的腳踏車與街景也成對重複，接縫是一條直線，符合鏡子倒影。是誰把 `ok.HScene.Mirror` 設成 1 的沒讀（`LastSetBy: Console`，不是我的 `-Exec`）。
+  - 分母：本日 6 份 log、7 次進入一對一（Play-201504 有兩次）。**截圖裡看得到多出來的角色：3/7**：201504 第二次（`shot.0004` 右上那束頭髮）、205854（`shot.0003` 床上的胡桃）、212945（`shot.0003`～`0005` 右邊雷電的背面）。看得到鏡面、但沒有角色：212133（腳踏車重複）。沒看到：201504 第一次、203020、210204。12-04 協調者押後的「`shot.0004` 右邊那束頭髮」就是 201504 這一張，併在這一列。
+  - 鏡子是 H 場景的功能（`ok.HScene.Mirror`／`Mirror2`），所以「多一個角色」屬於「鏡子放在鏡頭看得到、又不像鏡子的地方」，不是多生了一個 actor。立在面上的鏡子在城市室內與街上要怎麼擺，是另一個問題，沒查。
+- **④ 飲料店＋坐著喝飲料（一趟，沒重現整片牆）**：照 12-01 的路徑，和雷電將軍交談中 `/activity_try {op:start,id:drink_seat}`。系統選了 drinkshop 的 seat3，她坐下（`seated_female_chair`，`shot.0001`）。從交談選單按「進入一對一場景」（她在唱歌時第一次按沒反應，先「跳過歌曲」再按）。
+  - 結果：沒有整片牆。畫面是她的腰以下，加上前景一大片黃色的面（佔畫面約一半，是店前的物件），右下有一塊被切開的黑白物件（`shot.0002`）。前一趟作廢的 212133 是同一個位置（貞德·Alter），前景也有一塊大物件佔掉約 40%。
+  - 截圖：`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261204T212945\control_shots\shot.0002.png`。
+  - 依 R27 停在這三句：**症狀②（只拍到她身體的一段）在站立、彎腰、坐著三種姿勢都出現**；**飲料店坐著這一趟，前景有大片物件但不是整片**；**「整片牆」只有 12-01 一次的紀錄**。不再重跑。
+- **修法（還沒落）**：落點要在最後一個寫入者 `FramePairedPose` 之後，或包含它（R27）。新的讀數指向它的輸入：它框的是 90 cm 高的關節框，不是她畫面上的身高。
+
+## 2026-12-04：一對一取景第五輪（R28）——鏡子是玩家存的 H 設定；90 cm 的框是過渡中的真姿勢；336／326 是關節在兩次之間又動了
+
+- 事前登記：`c-conquest_registration_jointz.md`。stage conq1204jz（暫用），沙盒 conq48_1204a，Play-20261204T215321。
+- **① `ok.HScene.Mirror=1` 是誰設的（讀紀錄＋讀碼，量到）**：
+  - 我在 6 份 log 裡下過的主控台指令只有 `ok.CamWriters`／`ok.VisWriters`、`getall`／`displayall`，以及 212945 那一行 `ok.HScene.Mirror`。最後那一行**不帶值**，只是查詢，而且下在 `mirror 1 up` 之後一分鐘。每一趟都是新的程序，cvar 不會跨趟留下來。⇒ 不是我的 `game_exec`。
+  - 程式預設是 0（`OKHScene.cpp:193`）。設成 Console 優先序的路徑：`HSettingsLoad`（`OKHScene.cpp:335`）用 `ECVF_SetByConsole` 讀 `HSettings.ini`，所以 `LastSetBy: Console`。
+  - 檔案來源：`Tools/run_street_social_development.lua:648～654`，沙盒或控制模式啟動時，把玩家共用的 `%LOCALAPPDATA%\OpenKoikatsu\HSettings.ini` **複製**進沙盒，之後就用沙盒裡那份。共用那份（12-02 02:56 寫入）記著 `Mirror=1`、`MirrorYaw=55`、`MirrorDistance=74`、`Mirror2=1`、`Mirror2Yaw=325`、`Mirror2Distance=64`；兩個沙盒（conq48_1204a、全新的 conqcamw_1204a）的副本內容相同，修改時間也相同。
+  - ⇒ 鏡子不是我的儀器造出來的，也不是程式預設，是**玩家存下來的 H 設定**（誰在 12-02 02:56 打開的沒查）。所以「多出來的角色」這一列成立，但性質是「玩家設定開著兩面鏡子，鏡子擺到鏡頭看得到、又不像鏡子的地方」，不是「預設就開著鏡子」。分母不變（7 次進入，看得到 3 次）。
+- **② 90 cm 的框為什麼是 90 cm（量到，第一分支）**：新 log `OK capture joints` 印出 head／hips／toes_L 的世界 z，session（框用它建）與畫面骨架 `BodySkel` 各一份。她的 root 是 1212.8。
+
+  | 時刻（frame） | 她 head | 她 hips | 他 head | 他 hips | 縮放 |
+  |---|---|---|---|---|---|
+  | 17401（進入前一刻） | 1359.7 | 1325.0 | — | — | 1.00 |
+  | 17406 第一次 `FramePairedPose` | **1266.3** | 1237.0 | **1224.3** | 1220.4 | 1.00 |
+  | 17406 第二次 `FramePairedPose` | 1266.6 | 1235.5 | **1263.0** | 1231.5 | 1.00 |
+  | 17417 起（之後每 10 幀） | 1371.1 | 1333.2 | — | — | **1.10** |
+
+  - session 與畫面骨架兩份完全相同（差 ≤ 0.4 cm），所以框是用這些點建的，空間換算也沒問題。**那一刻的姿勢就是 90 cm 高**：她的頭只在 root 上方 53 cm，他的關節全擠在 1220 附近。
+  - 11 幀之後，她變成站著的愛撫姿勢（頭 1371），縮放也從 1.00 變成 1.10，此後不再呼叫 `FramePairedPose`。
+  - ⇒ `FramePairedPose` 在 `PairedPlayback->Start` 之後立刻框（`OKGalleryWidget.cpp` 3643→3648）。那時配對動作的第一個姿勢與縮放都還沒真正套上，框到的是過渡中的姿勢。是 R28 判別式的**第一分支**（session 的姿勢還不是畫面最後的姿勢），不是空間或比例錯。
+- **③ 336／326：輸入裡有沒有它自己上一次的輸出（量到＋讀碼）**：
+  - 兩次呼叫在同一幀（17406），`OK capture projection` 兩次相同（fov 50、scale_x 2.144507、scale_y 3.812458），鏡頭俯角與方向也相同（18°、yaw 116.6）。`OkFitCaptureRig` 的非上半身框把距離從 1 起算，不讀鏡頭位置；它唯一讀到的「上一次輸出」是鏡頭的旋轉，而兩次的旋轉相同。
+  - 變的是關節：他的頭從 1224.3 變成 1263.0、hips 從 1220.4 變成 1231.5，她的 hips 從 1237.0 變成 1235.5。框的 min z 從 1200.3 變成 1205.0，中心從 1245.3 變成 1247.8。
+  - ⇒ 336 → 326 不是「它讀到自己上一次的輸出」，是**兩次呼叫之間，姿勢在同一幀裡又被推進了一步**（第二次 `Start` 套了一部分他的姿勢）。兩次呼叫來自同一條路徑：`OnPairStateSelected` 由 `UComboBoxString::HandleSelectionChanged` 叫，同一幀被叫兩次。
+  - 另一個量到的事實：212945 與 215321 兩趟的數字**一模一樣**（336.4、326.4，框的 min／max 到小數第二位都相同）。所以跨趟是決定的，同一幀內的差異也是決定的。
+  - 依 R28，這兩個數字都不當守門，也不拿來推別的。
+- **新工具（只印）**：`OK capture joints`（`AppendJointFramePoints`，`ok.CamWriters 1` 時）。它也被布料的場景查詢每 10 幀叫一次（`PublishFlexScene` 8882），所以開著時 log 會多。
+- **修法（還沒落）**：落點要在最後一個寫入者之後或包含它（R27）。量到的成因是「框的時間點早於姿勢與縮放套上」。

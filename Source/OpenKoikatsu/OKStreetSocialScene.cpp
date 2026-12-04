@@ -223,7 +223,7 @@ struct FOKLifePose {int32 Actor=INDEX_NONE,Phase=0;FString Clip;double Requested
 // Onward: down to the building's door first, then this walk on (her next block elsewhere, seen by him upstairs).
 struct FOKNpcLift {int32 Elevator=INDEX_NONE,From=0,To=0,Stage=0;double At=0;FVector Spot=FVector::ZeroVector;
  bool Onward=false,OnHasFinal=false;FVector OnTo=FVector::ZeroVector,OnFinal=FVector::ZeroVector,OnFallback=FVector::ZeroVector;float OnYaw=0;FString OnPlace;};
-struct FOKStreetLoverReact {int32 Girl=INDEX_NONE;FString Clip,MaleClip;int32 Phase=0;double At=0;float Seconds=0;bool WasHeld=false;};
+struct FOKStreetLoverReact {int32 Girl=INDEX_NONE;FString Clip,MaleClip;int32 Phase=0;double At=0;float Seconds=0;bool WasHeld=false,WaitLogged=false;};
 // One grid route search (AOKStreetSocialScene::GridSearchStep): GridRoute runs it to the end; a heroine's walk runs it a
 // slice a frame (TickRouteJobs), since a search through cells not yet tested (each a physics overlap) took 20-37 ms.
 struct FOKStreetGridSearch {
@@ -259,6 +259,9 @@ struct FOKStreetNotice:FString {
  template<typename T> FOKStreetNotice& operator=(T&& V){FString::operator=(Forward<T>(V));++Serial;return *this;}
 };
 
+// A game note held for her until her last reply is spoken (SendFreeTalk): what kind of turn it is goes along with it, so
+// a held silence nudge is still known as one when it goes out (R2 #31: told by its kind, not by its text).
+struct FOKStreetHeldNote {FString Text;bool SilenceNudge=false;};
 struct FOKStreetSceneState {
  FOKStreetPairSession Pair,PhotoProbeSession,SeatedProbeSession,PhoneUseProbeSession;
  // Her desire past 100 and what runs out of her after a scene (TickArousal): the flush set on her, her desire last read,
@@ -286,7 +289,7 @@ struct FOKStreetSceneState {
  bool PhoneUseOnlyTest=false,PhoneUseChecked=false,PhoneUseCancelChecked=false;int32 PhoneUseActorsVerified=0,PhoneUseProbePhase=0,PhoneUseSamples=0,PhoneUseVoices=0,PhoneUseProbeVoices=0;double PhoneUseProbeAt=0;FString PhoneUseProbeSave;FVector PhoneUseFirstHand[2];
  bool PresentationOnlyTest=false;int32 PresentationPhase=0,PresentationGirl=1,PresentationStandChecks=0,PresentationStatPhase=0,PresentationTopicButtons=0,DebugSliders=0;double PresentationAt=0;TSet<int32> PresentationRunActors;FOKStreetStore PresentationStore;
  TArray<FOKStreetRelationshipDialogue> RelationshipDialogues;TArray<FOKStreetTopicPart> RelationshipSequence;int32 RelationshipPart=0,RelationshipVoices=0;double RelationshipSilentUntil=0;
- bool ContextOnlyTest=false;int32 ContextPhase=0,ContextGirl=1,ContextCategory=0,ContextChecks=0,ContextConfessions=0,ContextRefusals=0;double ContextAt=0;FString ContextSave,ActivePromptBranch;TArray<TSharedPtr<FJsonValue>> ContextEvidence;
+ bool ContextOnlyTest=false;int32 ContextPhase=0,ContextGirl=1,ContextCategory=0,ContextChecks=0,ContextConfessions=0,ContextRefusals=0;int64 ContextSerial=0;double ContextAt=0;FString ContextSave,ActivePromptBranch;TArray<TSharedPtr<FJsonValue>> ContextEvidence;
  bool FreeTalkOpen=false,FreeTalkBusy=false,FreeTalkListening=false,FreeTalkAsrBusy=false;FString FreeTalkDraft;FOKStreetNotice FreeTalkNotice;
  // Alone, a counter's or a purchase's notice also goes to the message box (TickNoticeAlone): the serial last shown there.
  uint32 NoticeShown=0;
@@ -294,6 +297,7 @@ struct FOKStreetSceneState {
  FString NoticeMirrored,NoticePlace;double NoticePlaceAt=0;
  // Free talk: per-girl model memory (stable id -> turns), the shared on-screen log, bottom-box captions, replay queue.
  TMap<FString,TArray<FOKFreeTalkTurn>> FreeTalkMemory;TArray<FOKFreeTalkLine> FreeTalkLog;bool FreeTalkLogLoaded=false,FreeTalkHistoryOpen=false;int64 FreeTalkSerial=0;
+ FOKStreetPendingLineLog LineLog; // the scripted line being said, for the history log once it is (cut 14)
  // The bottom box keeps the last thing said (gal-game style); control hints wait behind the "?".
  int64 TalkStartMinute=-1; // when the face-to-face talk with Target began (her memory of it, EndTalk)
  FString DialogueText,HintText;int32 DialogueTarget=INDEX_NONE;bool HintOpen=false,HintUnread=false;FLinearColor DialogueColor=FLinearColor::White;FString DigestedMessage;int32 DigestedTarget=INDEX_NONE,DigestedNode=INDEX_NONE;
@@ -429,7 +433,7 @@ struct FOKStreetSceneState {
  bool ShowDebug=!FPlatformMisc::GetEnvironmentVariable(TEXT("OK_STREET_DEV")).IsEmpty(); // the "女角數值" panel (F10)
  TMap<int32,FString> HerSaysNext; // what she says as soon as her reply and voice are done (TickAutoFriendship)
  FString PrivateHeardShown,PrivateSaidShown,PrivatePlayerLineShown; // his words last given to the one-on-one's subtitle (TickPrivate)
- FString RelationshipEventName,RelationshipShy;TMap<int32,int64> HerTreatPromise,HerTreatKept; /* HerTreatKept: when her treat was paid (R3-227) */TMap<int32,TSet<FIntPoint>> NavLearned; /* cells a walk was stopped in (by height): GridRoute avoids them */TMap<int32,double> PromiseBookedAt; /* appointment id -> when a promise in talk booked it (one exchange books once) */FString PendingGift;TArray<FString> DeferredNotes;FString PrivateTalkContext,PrivateShownLine; /* talk in the H scene (TickPrivate) *//* game notes for her held until her last reply is spoken (SendFreeTalk) */bool PrivateReplyIsReaction=false; /* her reply in the H scene answers a happening, not his words */TMap<int32,FString> HerProposed; /* an activity she proposed in a nudge reply, not started: told to the next judge */TMap<FString,int64> RecentBought; /* "item|her" / "item|him" -> minute bought (FinishCheckout): not bought again */int32 HisLines=0;bool SystemNote=false; /* SystemNote: the next turn sent is the game's, not his */ // HisLines: his lines to the girls, counted (a choice answered after it opened)
+ FString RelationshipEventName,RelationshipShy;TMap<int32,int64> HerTreatPromise,HerTreatKept; /* HerTreatKept: when her treat was paid (R3-227) */TMap<int32,TSet<FIntPoint>> NavLearned; /* cells a walk was stopped in (by height): GridRoute avoids them */TMap<int32,double> PromiseBookedAt; /* appointment id -> when a promise in talk booked it (one exchange books once) */FString PendingGift;TArray<FOKStreetHeldNote> DeferredNotes;FString PrivateTalkContext,PrivateShownLine; /* talk in the H scene (TickPrivate) *//* game notes for her held until her last reply is spoken (SendFreeTalk) */bool PrivateReplyIsReaction=false; /* her reply in the H scene answers a happening, not his words */TMap<int32,FString> HerProposed; /* an activity she proposed in a nudge reply, not started: told to the next judge */TMap<FString,int64> RecentBought; /* "item|her" / "item|him" -> minute bought (FinishCheckout): not bought again */int32 HisLines=0;bool SystemNote=false; /* SystemNote: the next turn sent is the game's, not his */ // HisLines: his lines to the girls, counted (a choice answered after it opened)
 TMap<int32,TArray<FOKStreetCartLine>> CarriedOrders;TMap<int32,FString> CarriedOrderSaid; // CarriedOrders: ordered on the way to the shop (Mind.inl), placed on arrival (StartOutingActivity)
  // RelationshipShy: talk.rs shy_confession
  // she said this meal is on her: until (game minute)
@@ -466,7 +470,15 @@ int64 BankruptCheckHour=-1,BankruptLogTick=-1;double BankruptShowAt=0;TArray<FSt
  bool FreeTalkMicPausedClock=false,FreeTalkMicOpen=false,FreeTalkLiveReady=false,FreeTalkLiveStarting=false,FreeTalkLeavePending=false;double FreeTalkSilenceSince=0,FreeTalkNudgeAt=0,FreeTalkLiveTickAt=0;int32 FreeTalkSilencePenalties=0;float FreeTalkSilenceScale=1;int32 LiveTestPhase=-1,LiveTestNudges=0,LiveTestPenalties=0;float LiveTestFavor=0;bool LiveTestLeft=false,LiveTestInterrupted=false,LiveTestHerReply=false;double LiveTestAt=0;FString LiveTestWav;double FreeTalkLiveRetryAt=0;int32 FreeTalkLivePollFails=0;float FreeTalkMicLevel=0;FString FreeTalkMic;TArray<FString> FreeTalkMics;
  FString OutingActivity,OutingPlace;TArray<FVector> OutingRoute;int32 OutingStep=0;TSharedPtr<FJsonObject> TransitQuote;int32 TransitFor=INDEX_NONE;FVector TransitDrop=FVector::ZeroVector; /* the bus or taxi offered for this walk (OKStreetSocialTransit.inl) */double OutingProgressAt=0;bool OutingWaitDoor=false;bool OutingRun=false;FString StrollActivity;int64 StrollStartMinute=0;bool QuietTalk=false;TArray<TWeakObjectPtr<AActor>> PlaceActors;TArray<TWeakObjectPtr<ADirectionalLight>> PlaceFills;float NextPairYaw=0;FString NextPairFemaleClip,NextPairMaleClip;int32 SoloGirl=INDEX_NONE,SoloPhase=0,SoloMinutes=0;double SoloAt=0;int64 SoloStartMinute=0;FVector SoloSpot=FVector::ZeroVector,SoloHerOffset=FVector::ZeroVector;float SoloYaw=0;FString SoloFemale,SoloMale,SoloWhat,SoloId;bool SleepPaired=false;int32 SleepPhase=0,SleepGirl=INDEX_NONE;double SleepAt=0;FVector SleepBed=FVector::ZeroVector,SleepGirlBed=FVector::ZeroVector;float SleepYaw=0,SleepGirlYaw=0;FString SleepPlace;int32 RestroomGirl=INDEX_NONE;double RestroomUntil=0;FString RestroomPlace;double RestroomBlockedAt=0;struct FPlaceLayers {int32 Place=INDEX_NONE;TWeakObjectPtr<UPrimitiveComponent> Roof;TMap<int32,TWeakObjectPtr<UPrimitiveComponent>> Levels;};TArray<FPlaceLayers> PlaceRoofs;FString PlaceTourDir;int32 PlaceTourIndex=-1;double PlaceTourAt=0;bool PlaceTourShot=false;TMap<int32,FVector> CommuteShown;
  TArray<FString> FreeTalkSpeechLines,FreeTalkSpeechPaths,FreeTalkReplayParts;TArray<uint8> FreeTalkSpeechReady,FreeTalkSpeechStreamed;TArray<TSharedPtr<FKKRuntimeSpeechStream,ESPMode::ThreadSafe>> FreeTalkSpeechStreams;int32 FreeTalkSpeechGeneration=0,FreeTalkSpeechCharacter=INDEX_NONE,FreeTalkSpeechPlayed=0,FreeTalkSpeechFiles=0;int64 FreeTalkSpeechSerial=0;double FreeTalkSpeechNext=0,FreeTalkSpeechRepliedAt=0;FString FreeTalkSpeechChannel;TArray<double> FreeTalkSpeechSentAt;
- FString FreeTalkCaptionPlayer,FreeTalkCaptionHer;TArray<int64> FreeTalkReplay;int32 FreeTalkReplayTotal=0,FreeTalkReplaySpeaker=INDEX_NONE;double FreeTalkReplayNext=0;
+ FString FreeTalkCaptionPlayer,FreeTalkCaptionHer;
+ FString OverheardCaption; // two girls' chat he overheard: who said it to whom, apart from the lines said to him (R2 #24)
+ TSet<int32> TopicMoodShown; // the topic categories whose "she likes / does not care for it" line this talk has shown (R2 #27)
+ // "He is silent, speak up" (R2 #31): only her answer to it is read for a goodbye. Told by the kind of the turn, never by its
+ // text: SilenceNudgeDraft marks the draft FreeTalkSendNudge hands to SendFreeTalk, FreeTalkInFlightNudge the one request
+ // out (FreeTalkBusy keeps it to one), read when its reply comes back (FinishFreeTalk).
+ bool SilenceNudgeDraft=false,FreeTalkInFlightNudge=false;
+ double HerLineReadUntil=0;FString HerLineReadId;bool MealEndWaitLogged=false; // her last line said stays readable till then (scene s): the meal's end waits (R2 #23)
+ TArray<int64> FreeTalkReplay;int32 FreeTalkReplayTotal=0,FreeTalkReplaySpeaker=INDEX_NONE;double FreeTalkReplayNext=0;
  // The replayed line now playing, for the galgame scene (its box and portrait): bumped per line.
  // Who says it (0: him), whose conversation it belongs to, whether her voice plays it, and until when a line without a
  // voice stays up (scene time).
@@ -715,6 +727,8 @@ FString VoicePickDescription,VoicePickNotice,TtsVoiceInstruct;int32 VoicePickTar
  bool FavorSaveVerified=false;
  int32 Candidate=INDEX_NONE,CandidateCount=0,CandidateProbePhase=0;
  int32 TalkWaitGirl=INDEX_NONE; // E refused beside her only for the actions not installed yet: the loading line names her (bug list 17)
+ TMap<int32,double> TalkWaitAfter; // ...and once he can talk, she waits 12 s more where she is (攻略 R2 #15)
+ TMap<int32,bool> TalkWaitWasHeld; // her own hold before she waited for him, given back after
  bool CandidateExplicit=false,CandidateSelectionChecked=false;
  // The down triangle over the head of the girl E would talk to, while several are in reach (overlay units).
  bool TalkMarkerShown=false;FVector2D TalkMarkerAt=FVector2D::ZeroVector;
@@ -1119,12 +1133,12 @@ bool AOKStreetSocialScene::BeginTalk(int32 Character){
   UE_LOG(LogTemp,Display,TEXT("Street talk: actor %d is asleep, not woken"),Character);return false;
  }
  const auto& Agent=S.Agents[Character-1];
- EndTalk();S.TalkFailureNotice.Reset();S.MaleAddressed=false;S.Target=Character;S.TalkStartMinute=OKStreetMindNow(S);ProbeVoiceInfo();S.TopicsOpen=false;S.Agents[Character-1].Held=true;
+ EndTalk();S.TalkFailureNotice.Reset();S.OverheardCaption.Reset();S.TopicMoodShown.Reset();S.MaleAddressed=false;S.Target=Character;S.TalkStartMinute=OKStreetMindNow(S);ProbeVoiceInfo();S.TopicsOpen=false;S.Agents[Character-1].Held=true;
  S.Yaw=(Agent.Position-S.Male).Rotation().Yaw;S.Pitch=-8;
  S.Rotations[Character]=OKStreetFacingMovement(S.Male-Agent.Position,S.Rotations[Character]);
  S.Rotations[0]=OKStreetFacingMovement(Agent.Position-S.Male,S.Rotations[0]);
  // Without the original dialogue catalogue there are no topic lines: he just talks to her (free talk).
- S.Message=OKT(S.Catalogue.Nodes.IsEmpty()?TEXT("ui.scene.free_talk_prompt"):TEXT("ui.scene.topic_choice_prompt"));RefreshUI();
+ S.Message=OKT(S.Catalogue.Nodes.IsEmpty()?TEXT("ui.scene.free_talk_prompt"):IntimacyOffered(S.Target)?TEXT("ui.scene.topic_choice_prompt"):TEXT("ui.scene.topic_choice_prompt_no_intimacy"));RefreshUI();
  const bool Quiet=S.QuietTalk;
  // They meet as agreed (a date with her kept in the last two hours, or due within the hour): not a stranger's "oh, you
  // want to talk to me?" line; she greets him as the meeting it is, in her own words.
@@ -1148,6 +1162,9 @@ bool AOKStreetSocialScene::BeginTalk(int32 Character){
 }
 
 // The talk topic he chose: which line or branch she answers with is the rules' (talk.rs talk_topic).
+// Tests only (攻略 R2 #29): the roll her topic answer is picked with (0..99; talk.rs test_roll), so a role such as
+// no_interested can be asked for on screen instead of waited for. -1: the dice.
+static TAutoConsoleVariable<int32> CVarOKStreetDebugTopicRoll(TEXT("ok.Street.DebugTopicRoll"),-1,TEXT("Tests: 0..99 = the roll for her topic answer (R2 #29; 99 = the last role). -1: off."));
 void AOKStreetSocialScene::Topic(const FString& Category){
  if(!State||State->Target==INDEX_NONE||State->Node!=INDEX_NONE||State->RelationshipPending||State->CollectedActive)return;auto& S=*State;
  // Her answer is on its way (she spoke up after his silence): his topic waits for it (TickFreeTalkLive), or her "you went
@@ -1163,7 +1180,12 @@ void AOKStreetSocialScene::Topic(const FString& Category){
  const FString Her=OKStreetStableId(Meta);
  // Her own last line and question only: another girl's are none of her choice (攻略 R2 #10, cut 11).
  Request->SetStringField(TEXT("category"),Category);OKStreetPutSaidLast(*Request,S.SaidLast,Her);Request->SetNumberField(TEXT("seed"),S.Random.RandRange(0,MAX_int32-1));
- {const FOKStreetSaidLast Hers=OKStreetSaidLastOf(S.SaidLast,Her);UE_LOG(LogTemp,Display,TEXT("Street topic request: actor=%d category=%s her previous_node=%s last_branch=%s"),S.Target,*Category,Hers.Node.IsEmpty()?TEXT("-"):*Hers.Node,Hers.Branch.IsEmpty()?TEXT("-"):*Hers.Branch);}
+ // ...and the questions he has already been through today, with any of them (cut 12).
+ OKStreetPutHeAnswered(*Request,S.Store.HeAnswered,Her,S.Store.CalendarDay);
+ {const FOKStreetSaidLast Hers=OKStreetSaidLastOf(S.SaidLast,Her);const TArray<FString> His=OKStreetHeAnsweredOn(S.Store.HeAnswered,Her,S.Store.CalendarDay);
+  UE_LOG(LogTemp,Display,TEXT("Street topic request: actor=%d category=%s her previous_node=%s last_branch=%s; he answered today: %s"),S.Target,*Category,Hers.Node.IsEmpty()?TEXT("-"):*Hers.Node,Hers.Branch.IsEmpty()?TEXT("-"):*Hers.Branch,His.IsEmpty()?TEXT("-"):*FString::Join(His,TEXT(",")));}
+ // Tests only: her answer's roll (talk.rs test_roll; 攻略 R2 #29: 99 gives the last role, usually no_interested).
+ if(const int32 TestRoll=CVarOKStreetDebugTopicRoll.GetValueOnGameThread();TestRoll>=0&&TestRoll<=99)Request->SetNumberField(TEXT("test_roll"),TestRoll);
  // How likely the topic lands is hers (talk.toml): her traits and interest categories go with it.
  if(const auto P=ProfileOf(S.Target))Request->SetObjectField(TEXT("profile"),P.ToSharedRef());
  {TArray<TSharedPtr<FJsonValue>> Interests;for(const int32 C:Meta.InterestCategories)Interests.Add(MakeShared<FJsonValueNumber>(C));Request->SetArrayField(TEXT("interests"),Interests);}
@@ -1187,8 +1209,15 @@ void AOKStreetSocialScene::Topic(const FString& Category){
 static FString OKStreetScriptedName(const FString& Name);
 static FString OKStreetTopicMoodLine(FOKStreetSceneState& S){
  if(S.Target==INDEX_NONE||S.TopicMoodCategory<0||(S.TopicMood!=TEXT("liked")&&S.TopicMood!=TEXT("disliked")))return FString();
+ // Once a talk for each category: several of her lines carry the same one (胡桃's gift question and her daily one are both
+ // "food and culture" in the original), and the same "her eyes lit up" after each read as a line left over (攻略 R2 #27).
+ // Said in the log either way: the box line is often replaced at once (a dish served, a stage step), so the log is what
+ // shows it was given or held back.
+ if(S.TopicMoodShown.Contains(S.TopicMoodCategory)){UE_LOG(LogTemp,Display,TEXT("Street topic mood: actor=%d category=%d %s, already shown this talk"),S.Target,S.TopicMoodCategory,*S.TopicMood);return FString();}
+ S.TopicMoodShown.Add(S.TopicMoodCategory);
  const FString Cat=OKT(*FString::Printf(TEXT("ui.scene.topic_category_%d"),S.TopicMoodCategory));
  const FString Line=OKMsg(S.TopicMood==TEXT("liked")?TEXT("ui.scene.topic_mood_liked"):TEXT("ui.scene.topic_mood_disliked"),{{TEXT("name"),*OKStreetScriptedName(S.Manifest.Characters[S.Target].Name)},{TEXT("category"),*Cat}});
+ UE_LOG(LogTemp,Display,TEXT("Street topic mood: actor=%d category=%d %s, shown: %s"),S.Target,S.TopicMoodCategory,*S.TopicMood,*Line);
  return Line;
 }
 // KKS ADV name tokens: [H...] is the heroine, [P...] the player, whoever speaks the line.
@@ -1268,6 +1297,19 @@ static bool OKStreetNameMatches(const FString& Said,const FString& Name){
 
 // His scripted line without a voice stays up for a reading time before her answer (QueueNode). 0: her answer comes
 // 1.2 s after it as before 12-02 (刻晴's 「别道歉」 then answered an apology nobody had time to read).
+// 攻略 R2 #25, its control: 1 (the fix) her lover reaction ends before a line of hers with a gesture begins and, run out
+// while she speaks, waits for her line (up to OKLoverReactWaitCap); 0 the old way, the reaction's end cancels her voice and
+// the talk fails ("Dialogue did not complete audio"). For proving the fix is what holds, not for players.
+static TAutoConsoleVariable<int32> CVarOKStreetLoverReactSparesLine(TEXT("ok.Street.LoverReactSparesLine"),1,TEXT("1: her lover reaction never cuts her line (ends before a gestured line, waits for any other); 0: the old way (its end cancels her voice: R2 #25)"));
+// How long a run-out reaction waits for her line, scene seconds (R2 #25): well over a long line (the longest street lines
+// run ~15 s). A cvar so the cap's own path can be tried on an ordinary line (0.1).
+static TAutoConsoleVariable<float> CVarOKStreetLoverReactWaitCap(TEXT("ok.Street.LoverReactWaitCap"),30.f,TEXT("Scene seconds a run-out lover reaction waits for her line before it ends keeping her voice (R2 #25)."));
+// Tests only (R2 #25, path 2's control on a scripted line): set to 1 and the lover reaction now playing on her runs out on
+// the next tick (then it goes back to 0), so it runs out at the moment the test picks, mid-line, not when timing allows.
+static TAutoConsoleVariable<int32> CVarOKStreetDebugLoverReactRunOut(TEXT("ok.Street.DebugLoverReactRunOut"),0,TEXT("Tests: 1 = the lover reaction playing now runs out on the next tick (R2 #25 path 2). Resets to 0."));
+// Tests only (R2 #25, path 2): every lover reaction runs this many SCENE seconds instead of its own, so it runs out while
+// her line is still being said (a free-talk reply's gesture is about as long as her line, so it rarely does by itself).
+static TAutoConsoleVariable<float> CVarOKStreetDebugLoverReactSeconds(TEXT("ok.Street.DebugLoverReactSeconds"),0.f,TEXT("Tests: scene seconds every lover reaction runs, overriding its own (R2 #25 path 2: it runs out mid-line). 0: off."));
 static TAutoConsoleVariable<int32> CVarOKStreetHoldHisLine(TEXT("ok.Street.HoldHisLine"),1,TEXT("1: his unvoiced scripted line is held a reading time before her answer; 0: 1.2 s (before 12-02)"));
 // How long his unvoiced scripted line stays before her answer replaces it: 0.8 s + 0.12 s a character, 1.2-5 s; the
 // cvar at 0 gives the old 1.2 s. Every path that shows his scripted line before hers takes it from here (QueueNode, the
@@ -1339,6 +1381,8 @@ bool AOKStreetSocialScene::QueueNode(int32 Chosen,const FString& Category,const 
  }
  // Again from the line as shown: calling her by name above makes it longer than the one the hold was first taken from.
  S.HisLineReadUntil=S.PlayerLine.IsEmpty()?0:S.LineStart+OKStreetHisLineHold(S.PlayerLine);
+ // What the history log gets once this line has been said (FinishLine); a replaced line's words are dropped here.
+ S.LineLog.Him=S.PlayerLine;S.LineLog.Her=S.Message;
  UE_LOG(LogTemp,Display,TEXT("Street dialogue selected: actor=%d node=%s category=%s clips=%d"),S.Target,*S.Catalogue.Nodes[Chosen].Id,*Category,S.VoiceIds.Num());
  return true;
 }
@@ -1360,6 +1404,12 @@ void AOKStreetSocialScene::FinishLine(){
  // A subtitle-only line (no TTS voice) has no audio to complete.
  const bool Silent=S.SilentLine;S.SilentLine=false;
  if(!Interrupted&&!Silent&&!OKStreetVoicedTopicMayCommit(Completion)){FailTalk(TEXT("Dialogue did not complete audio: ")+SpeechError);return;}
+ // Said: into the history log (cut 14), whatever kind of line it was.
+ {FreeTalkEnsureLog();const int32 Added=OKStreetHistoryCommitLine(S.FreeTalkLog,S.FreeTalkSerial,S.LineLog,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.Characters[0].Name,S.Manifest.Characters[S.Target].Name,FDateTime::Now().ToString(TEXT("%m-%d %H:%M")));
+  if(Added){S.FreeTalkLogDirty=true;UE_LOG(LogTemp,Display,TEXT("Street history: +%d for node=%s (history %d)"),Added,*Line.Id,OKStreetHistoryCount(S.FreeTalkLog));}}
+ // Her line stays readable a moment after it is said (the silent lines' reading time): what comes next waits (R2 #23).
+ {const double Now=SceneTime();S.HerLineReadUntil=Now+FMath::Clamp(1.5+0.12*S.Message.Len(),2.0,8.0);S.HerLineReadId=Line.Id;
+  UE_LOG(LogTemp,Display,TEXT("Street line said: node=%s at scene %.1f s, readable until %.1f s"),*Line.Id,Now,S.HerLineReadUntil);}
  FString FaceError;OKResetCrowdRuntimeFaceExpression(this,S.Target,FaceError);
  if(S.InvitationActive){CompleteInvitation();return;}
  if(S.TouchActive){CompleteTouch();return;}
@@ -1367,7 +1417,7 @@ void AOKStreetSocialScene::FinishLine(){
  if(S.ActiveCategory==TEXT("greeting")||S.ActiveCategory==TEXT("farewell")){
   const bool Leaving=S.ActiveCategory==TEXT("farewell");if(S.Pair.PhoneUse)++S.PhoneUseVoices;else if(S.Pair.Meal)++S.MealVoices;else if(S.Pair.Seated)++S.SeatedVoices;else if(S.Pair.Drink)++S.DrinkVoices;else if(Leaving)++S.Farewells;else ++S.Greetings;
   S.Node=INDEX_NONE;S.VoiceIds.Reset();S.ClipStarted=false;S.ActiveCategory.Reset();FString Error;ResumeConversationPose(S.Target,Error);
-  ResumeConversationPose(0,Error);if(Leaving){if(S.PrivateGirl!=INDEX_NONE)FinishPrivate();else EndTalk();}else if(S.InvitationQueued!=INDEX_NONE){const int32 Command=S.InvitationQueued;S.InvitationQueued=INDEX_NONE;RequestInvitation(S.Target,Command);}else{S.Message=OKT(TEXT("ui.rules.topic_choice_menu_semi"));RefreshUI();}return;
+  ResumeConversationPose(0,Error);if(Leaving){if(S.PrivateGirl!=INDEX_NONE)FinishPrivate();else EndTalk();}else if(S.InvitationQueued!=INDEX_NONE){const int32 Command=S.InvitationQueued;S.InvitationQueued=INDEX_NONE;RequestInvitation(S.Target,Command);}else{S.Message=OKT(IntimacyOffered(S.Target)?TEXT("ui.rules.topic_choice_menu_semi"):TEXT("ui.rules.topic_choice_menu_semi_no_intimacy"));RefreshUI();}return;
  }
  if(S.ActiveCategory==TEXT("relationship")){
   if(!S.RelationshipPending||!S.RelationshipVoiceRequired){FailTalk(TEXT("Voiced relationship lost its completion context"));return;}
@@ -1392,6 +1442,8 @@ void AOKStreetSocialScene::FinishLine(){
  {auto Drop=OKRulesRequest(TEXT("topic_drop"));Drop->SetStringField(TEXT("node"),Line.Id);Drop->SetNumberField(TEXT("count"),PreviousCommands+1);Drop->SetNumberField(TEXT("roll"),S.Random.RandRange(0,99));
   auto Stock=MakeShared<FJsonObject>();for(const auto& P:Candidate.TopicStock)Stock->SetNumberField(FString::FromInt(P.Key),P.Value);Drop->SetObjectField(TEXT("stock"),Stock);
   if(const TSharedPtr<FJsonObject> Out=OKRulesEval(S,Drop)){DropTopic=int32(Out->GetNumberField(TEXT("topic")));Dropped=Result.Applied&&Out->GetBoolField(TEXT("dropped"));if(Dropped)++Candidate.TopicStock.FindOrAdd(DropTopic);}}
+ // He has now been through her topic question: his list, saved with this line (cut 12/13).
+ if(Result.Applied&&S.BranchLine){const FString Asked=OKStreetSaidLastOf(S.SaidLast,Stable).Branch;if(!Asked.IsEmpty())OKStreetHeAnsweredRecord(Candidate.HeAnswered,Stable,Candidate.CalendarDay,Asked);}
  FString Error;
  if(!Result.Applied||!OKStreetAtomicSave(S.Manifest.SavePath,OKStreetWriteSave(Candidate),Error)){S.Errors.Add(TEXT("Dialogue save failed: ")+Result.Reason+Error);S.Message=OKT(TEXT("ui.scene.dialog_saved_failed"))+Error;}
  else{
@@ -1407,7 +1459,7 @@ void AOKStreetSocialScene::FinishLine(){
     Record.FavorBefore=Before.Favor;Record.FavorAfter=After.Favor;Record.LewdBefore=Before.Lewdness;Record.LewdAfter=After.Lewdness;Record.AudioCompletion=OKStreetAudioCompletionName(Completion);
     S.VoicedEffects.Add(MoveTemp(Record));if(OKStreetFavorIncreased(Before.Favor,After.Favor))++S.PositiveFavorCommits;
    }
-   S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness);
+   S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness,IntimacyOffered(S.Target));
    if(S.BranchLine)S.Message+=OKStreetTopicMoodLine(S); // she shows whether she likes what it was about
   }
  }
@@ -1452,7 +1504,12 @@ bool AOKStreetSocialScene::PrepareFreeTalk(int32 Character,const FString& Text,F
   QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_FreeTalkHisName);bool Knows=HerRelation.Stage!=TEXT("stranger");
   if(!Knows)for(const FOKStreetHistoryEntry& E:HistoryOf(Id))if(E.Who==TEXT("him")&&E.Text.Contains(HisName)){Knows=true;break;}
   // Not known yet: said so, or she takes a name from around her (刻晴 greeted him "早，安可" the first time, R5-1).
-  Status.Relation+=Knows?OKMsg(TEXT("ui.free_talk.his_name_note"), {{TEXT("name"), *HisName}}):FString(OKT(TEXT("ui.free_talk.his_name_unknown_note")));}
+  Status.Relation+=Knows?OKMsg(TEXT("ui.free_talk.his_name_note"), {{TEXT("name"), *HisName}}):FString(OKT(TEXT("ui.free_talk.his_name_unknown_note")));
+  // Not yet friends: her own words keep the distance too. The invite table only says how she answers him, and while she
+  // works its reasons are her shift, not that they hardly know each other: 三月七, a stranger at favor 11 behind the café
+  // counter, opened with "wait for me over a drink until ten" (攻略 R2 #32). Said by stage, so friends and lovers keep
+  // "wait for me till my shift ends".
+  if(HerRelation.Stage==TEXT("stranger"))Status.Relation+=OKT(TEXT("ui.free_talk.stranger_distance_note"));}
  // Apart (a phone message or call): what they are doing face to face does not apply (OKStreetSocialPhoneInbox.inl).
  // Alone with him in the private room (the H scene): not where the street left her, nobody around to see or hear (the
  // street's, made and thrown away there, are not made, 2026-11-12).
@@ -1482,12 +1539,14 @@ void AOKStreetSocialScene::TickDeferredNotes(){
  if(FreeTalkPartner()==INDEX_NONE){UE_LOG(LogTemp,Display,TEXT("Street free talk: %d held game notes dropped, the talk is over"),S.DeferredNotes.Num());S.DeferredNotes.Reset();return;}
  if(S.FreeTalkBusy||HerReplyUnspoken()||!S.FreeTalkDraft.IsEmpty())return;
  // A dish-served note held while she spoke, and he said something since: that turn saw the dish on the table (R6-93).
- {const FString Note=S.DeferredNotes[0];if(const int32* Turns=S.ServedNoteTurns.Find(Note);Turns&&S.FreeTalkTurns>*Turns){S.DeferredNotes.RemoveAt(0);S.ServedNoteTurns.Remove(Note);UE_LOG(LogTemp,Display,TEXT("Street order served: held note dropped, she has seen it on the table already"));return;}}
- S.SystemNote=true;S.FreeTalkDraft=S.DeferredNotes[0];S.DeferredNotes.RemoveAt(0);SendFreeTalk();
+ {const FString Note=S.DeferredNotes[0].Text;if(const int32* Turns=S.ServedNoteTurns.Find(Note);Turns&&S.FreeTalkTurns>*Turns){S.DeferredNotes.RemoveAt(0);S.ServedNoteTurns.Remove(Note);UE_LOG(LogTemp,Display,TEXT("Street order served: held note dropped, she has seen it on the table already"));return;}}
+ S.SystemNote=true;S.FreeTalkDraft=S.DeferredNotes[0].Text;S.SilenceNudgeDraft=S.DeferredNotes[0].SilenceNudge;S.DeferredNotes.RemoveAt(0);SendFreeTalk();S.SilenceNudgeDraft=false;
 }
 void AOKStreetSocialScene::SendFreeTalk(){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_SendFreeTalk);
  const int32 Character=FreeTalkPartner();
  if(!State||Character==INDEX_NONE||State->FreeTalkBusy)return;auto& S=*State;
+ // A silence nudge (FreeTalkSendNudge, or one held and sent now): taken here, whatever happens to the line below.
+ const bool Nudge=S.SilenceNudgeDraft;S.SilenceNudgeDraft=false;
  const FString Text=S.FreeTalkDraft.TrimStartAndEnd();
  if(Text.IsEmpty())return;
  if(S.Bluff.Active&&!OKStreetFreeTalkIsNudge(Text)&&BluffHear(Text)){S.FreeTalkDraft.Reset();return;} // a play or a call at the card table
@@ -1500,7 +1559,7 @@ void AOKStreetSocialScene::SendFreeTalk(){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_
  if(His&&SongIsSinging()&&S.Song.Girl==Character){S.FreeTalkNotice=OKMsg(TEXT("ui.song.wait_until_sung"),{{TEXT("name"),S.Manifest.Characters[Character].Name}});RefreshUI();UE_LOG(LogTemp,Display,TEXT("Street free talk: his line waits, actor=%d is singing"),Character);return;}
  // A note the game writes for her (a dish served, a notice, a nudge) while her last reply is not yet spoken waits for
  // it: its reply would cut hers off unheard ("is your thin wallet all right?" got only "the panini is here").
- if(!His&&HerReplyUnspoken()){S.DeferredNotes.Add(Text);S.FreeTalkDraft.Reset();UE_LOG(LogTemp,Display,TEXT("Street free talk: game note held until her reply is spoken (%d held)"),S.DeferredNotes.Num());return;}
+ if(!His&&HerReplyUnspoken()){S.DeferredNotes.Add({Text,Nudge});S.FreeTalkDraft.Reset();UE_LOG(LogTemp,Display,TEXT("Street free talk: game note held until her reply is spoken (%d held)"),S.DeferredNotes.Num());return;}
  // In the private room the street's own notes for her (a shop closing, a table served, a nudge) do not reach them:
  // only the H scene's (they carry its context). The cafe closing sent her home from the room ("I should go back to the dorm").
  if(!His&&S.PrivateGirl==Character&&S.PrivateMode.IsValid()&&S.PrivateTalkContext.IsEmpty()){UE_LOG(LogTemp,Display,TEXT("Street free talk: street note dropped in the private room: %s"),*Text.Left(60));S.FreeTalkDraft.Reset();return;}
@@ -1559,7 +1618,7 @@ void AOKStreetSocialScene::SendFreeTalk(){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_
  if(His){S.FreeTalkSilenceSince=FPlatformTime::Seconds();S.FreeTalkSilencePenalties=0;S.FreeTalkLeavePending=false;}
  if(!His)S.FreeTalkCaptionPlayer.Reset();else S.FreeTalkCaptionPlayer=S.Manifest.Characters[0].Name+OKT(TEXT("ui.party.speech_open_quote"))+Text+OKT(TEXT("ui.party.closing_quote_mark"));
  S.FreeTalkCaptionHer=OKStreetScriptedName(S.Manifest.Characters[Character].Name)+OKT(TEXT("ui.scene.ellipsis_colon"));
- S.FreeTalkBusy=true;S.FreeTalkSentAt=SceneTime();++S.FreeTalkSent;S.FreeTalkDraft.Reset();S.FreeTalkNotice=OKT(TEXT("ui.scene.she_is_thinking"));
+ S.FreeTalkBusy=true;S.FreeTalkSentAt=SceneTime();++S.FreeTalkSent;S.FreeTalkDraft.Reset();S.FreeTalkNotice=OKT(TEXT("ui.scene.she_is_thinking"));S.FreeTalkInFlightNudge=Nudge;
  // The heroine mind keeps her whole context and the full state of every turn (plan §7.0); without it,
  // the request goes straight to DeepSeek with the trimmed local memory.
  // Handed over in the next frame (Tick): building and submitting the job was another 0.7 ms in the frame his line
@@ -1586,6 +1645,8 @@ uint64 AOKStreetSocialScene::SubmitMindChat(const FString& Tag,const FString& Pr
 void AOKStreetSocialScene::FinishFreeTalk(int32 Character,const FString& Id,const FString& Text,const FOKFreeTalkReply* Reply,const FString& Failure){
  auto& S=*State;
  S.FreeTalkBusy=false;
+ // The reply to the one request out: whether it was a silence nudge (R2 #31). A failed one put back in his box is not one any more.
+ const bool SilenceAnswer=S.FreeTalkInFlightNudge;S.FreeTalkInFlightNudge=false;
  S.ReplyRemoteGirl=S.SentRemoteGirl;S.ReplyRemoteMode=S.SentRemoteMode;S.SentRemoteGirl=INDEX_NONE;
  if(!Reply){S.ReplyRemoteGirl=INDEX_NONE;S.FreeTalkNotice=Failure;S.FreeTalkDraft=Text;S.FreeTalkCaptionHer.Reset();RefreshUI();return;}
  // In the private room her reply is words only: the street's actions (a meal, an outing, an order, ending the talk) are
@@ -1660,6 +1721,11 @@ void AOKStreetSocialScene::FinishFreeTalk(int32 Character,const FString& Id,cons
   // he said "the latte and the tart are on me", and the judge, seeing only his line and her next one, ordered his
   // americano alone; her latte never came (R6-187).
   if(!Reply->Reply.IsEmpty())S.HerNoteLine.Add(Character,Reply->Reply);
+  // Her answer to "he is silent, speak up": her own end_talk is already a goodbye (OKStreetSocialMind.inl); otherwise her
+  // line is read for one (R2 #31). Only that nudge: her greeting is a note too, and "I was about to head back" when he
+  // walked up ended the talk before he said a word (first try of this fix, 贞德). Not the last nudge (three silences,
+  // FreeTalkLeavePending): she leaves by that one already (FreeTalkSilentLeave).
+  if(SilenceAnswer&&Reply->ActKind!=TEXT("end_talk")&&Reply->ActKind!=TEXT("leave")&&!S.FreeTalkLeavePending&&!InPrivate&&!RemoteWith(Character)){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_FinishTalkNudgeJudge);JudgeNudgeLeave(Character,Reply->Reply);}
  }
  // In the private room his words still do things there: stop, pull out, another pose, faster, end (JudgeHTalk).
  else if(InPrivate){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_FinishTalkHJudge);JudgeHTalk(Character,S.PlayerAskedText.IsEmpty()?Text:S.PlayerAskedText,Reply->Reply);}
@@ -1805,6 +1871,36 @@ void AOKStreetSocialScene::JudgeHTalk(int32 Character,const FString& Said,const 
   TSharedPtr<FJsonObject> Verdict;if(Ok)FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Content),Verdict);
   if(!Verdict.IsValid()){UE_LOG(LogTemp,Display,TEXT("H talk judge: no verdict (%s)"),*Failure);return;}
   if(L->PrivateMode->HSceneApplyTalk(Verdict)){UE_LOG(LogTemp,Display,TEXT("H talk judge: the scene ends as he said"));Weak->FinishPrivate();}
+ });
+}
+
+// Her answer to a silence nudge: no judge runs for it (he said nothing), so "I'll be off then" with no end_talk in her act
+// left her standing there, and the next nudge had her say it again; 胡桃 said she was going three times before she went
+// (攻略 R2 #31). The prompt already asks for end_talk and was not followed. A small judge reads only her line: does she
+// leave now. Yes ends the talk as the main judge's "ends" does (after her line; her plate first).
+void AOKStreetSocialScene::JudgeNudgeLeave(int32 Character,const FString& Her,bool DryRun){
+ auto& S=*State;FOKFreeTalkSettings Settings;FString Error;
+ if(Her.TrimStartAndEnd().IsEmpty()||!OKStreetFreeTalkLoadSettings(Settings,Error))return;
+ TArray<TSharedPtr<FJsonValue>> Messages;
+ {TSharedRef<FJsonObject> O=MakeShared<FJsonObject>();O->SetStringField(TEXT("role"),TEXT("user"));O->SetStringField(TEXT("content"),OKMsg(TEXT("ui.scene.judge_nudge_leave_prompt"),{{TEXT("line"),Her}}));Messages.Add(MakeShared<FJsonValueObject>(O));}
+ TWeakPtr<FOKStreetSceneState> WeakState=State;TWeakObjectPtr<AOKStreetSocialScene> Weak(this);const int64 HisLinesAt=S.HisLines;
+ SubmitMindChat(FString::Printf(TEXT("nudgejudge:%d"),Character),TEXT("dialogue"),Messages,120,0.f,[WeakState,Weak,Character,HisLinesAt,DryRun,Her](bool Ok,const FString& Content,const FString& Failure){
+  const auto L=WeakState.Pin();if(!L||!Weak.IsValid()||Weak->State!=L)return;
+  TSharedPtr<FJsonObject> Verdict;if(Ok)FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Content),Verdict);
+  // Not read is not "she stays": said as a failure with what came back, never as a verdict.
+  bool Leaves=false;FString Why;
+  if(!Verdict.IsValid()||!Verdict->TryGetBoolField(TEXT("leaves_now"),Leaves)){UE_LOG(LogTemp,Warning,TEXT("Street nudge judge: actor=%d no verdict read (%s)"),Character,Ok?*Content.Left(160):*Failure);return;}
+  Verdict->TryGetStringField(TEXT("why"),Why);
+  UE_LOG(LogTemp,Display,TEXT("Street nudge judge: actor=%d leaves_now=%d; %s%s"),Character,Leaves?1:0,*Why,DryRun?*FString::Printf(TEXT(" (dry run: 「%s」)"),*Her):TEXT(""));
+  // The last of three silences sent her off already (FreeTalkLeavePending, FreeTalkSilentLeave): not a second goodbye.
+  if(DryRun||!Leaves||L->FarewellPending||L->FreeTalkLeavePending||L->OutingGirl==Character)return;
+  // He spoke since: his words come first (as the main judge, R4-10).
+  if(L->HisLines!=HisLinesAt){UE_LOG(LogTemp,Display,TEXT("Street nudge judge: actor=%d he spoke since; no goodbye from this line"),Character);return;}
+  if(L->Table.ContainsByPredicate([Character](const FOKStreetDish& D){return D.Her==Character&&D.ForHer&&D.Percent>0.f;})){
+   UE_LOG(LogTemp,Display,TEXT("Street farewell: actor=%d still has food on the table; the talk goes on until the meal ends"),Character);
+   L->FarewellAfterMeal=Character;L->FarewellAfterMealAt=Weak->SceneTime();return;}
+  L->FarewellPending=true;L->FarewellFromTalk=true;L->FarewellAt=FPlatformTime::Seconds();
+  UE_LOG(LogTemp,Display,TEXT("Street farewell: actor=%d the conversation ends after her last line (nudge judged)"),Character);
  });
 }
 
@@ -2686,7 +2782,7 @@ void AOKStreetSocialScene::ApplyRelationship(){
    if(StageAfter==TEXT("lover")){const auto ViewAfter=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget);
     S.Message=OKMsg(TEXT("ui.scene.confess_accepted_result"),{{TEXT("name"),*S.Manifest.Characters[S.Target].Name},{TEXT("favor"),FMath::RoundToInt(ViewAfter.Favor)}})+TEXT("\n")+OKT(TEXT("ui.scene.confess_accepted_next"));}
    if(StageAfter!=TEXT("lover")){const auto ViewAfter=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget);
-    S.Message=OKStreetFormatSavedTopicResult(ViewBefore.Favor,ViewAfter.Favor,ViewBefore.Lewdness,ViewAfter.Lewdness);
+    S.Message=OKStreetFormatSavedTopicResult(ViewBefore.Favor,ViewAfter.Favor,ViewBefore.Lewdness,ViewAfter.Lewdness,IntimacyOffered(S.Target));
     // A no on the roll says so: her chance this time, and that more favor makes it likelier (R17-3).
     if(S.RelationshipShy!=TEXT("onlookers")&&S.RelationshipChance>=0){const auto O=OKStreetConfessOutlook(S,S.Target);
      S.Message=OKMsg(TEXT("ui.scene.confess_refused_chance"),{{TEXT("chance"),S.RelationshipChance}})+TEXT("\n")+S.Message+TEXT("\n")+OKMsg(TEXT("ui.scene.confess_refused_how"),{{TEXT("even_at"),O.EvenAt},{TEXT("certain_at"),O.CertainAt}});}}
@@ -2737,6 +2833,8 @@ void AOKStreetSocialScene::UseCollectedTopic(int32 No){
  if(const auto P=ProfileOf(S.Target))Worth->SetObjectField(TEXT("profile"),P.ToSharedRef()); // her libido scales an erotic topic's desire
   Worth->SetObjectField(TEXT("relation"),OKRulesRelationJson(Relation,true)); // whether this rare topic was already told her (talk.rs rare_offer_used)
  const TSharedPtr<FJsonObject> Worthy=OKRulesEval(S,Worth);if(!Worthy)return;
+ // An erotic topic to someone not his lover is not told (cut 17): the rules say why; nothing changes.
+ if(Worthy->HasField(TEXT("stage_gate"))){Worthy->TryGetStringField(TEXT("message"),S.Message);UE_LOG(LogTemp,Display,TEXT("Street topic item gated: actor=%d topic=%d stage=%s"),S.Target,No,*Worthy->GetStringField(TEXT("stage_gate")));RefreshUI();return;}
  if(Asked){const FOKStreetTopicListen* Listen=nullptr;for(const auto& L:Profile->Listen)if(L.Topic==Asked->No)Listen=&L;if(!Listen)return;const int32 Match=int32(Worthy->GetNumberField(TEXT("match")));const auto& Choices=Match==0?Listen->Success:Match==1?Listen->Normal:Listen->Failure;if(Choices.IsEmpty())return;Sequence.Add(Choices[S.Random.RandRange(0,Choices.Num()-1)]);}
  else{if(!Answer)return;bool Used=false;Worthy->TryGetBoolField(TEXT("used"),Used);if(Used){S.Message=OKT(TEXT("ui.scene.rare_topic_used"));RefreshUI();return;}const auto* Choices=Profile->Offers.Find(No);if(!Choices||Choices->IsEmpty())return;Sequence=(*Choices)[S.Random.RandRange(0,Choices->Num()-1)];S.AskedTopic=INDEX_NONE;}
  S.CollectedEffect=OKRulesReadEffect(*Worthy->GetObjectField(TEXT("effect")));S.CollectedPoint=int32(Worthy->GetNumberField(TEXT("point")));S.TopicMood.Reset();Worthy->TryGetStringField(TEXT("mood"),S.TopicMood);{double C=-1;Worthy->TryGetNumberField(TEXT("category"),C);S.TopicMoodCategory=int32(C);}S.CollectedDesire=float(Worthy->GetNumberField(TEXT("sex_desire")));
@@ -2747,7 +2845,9 @@ void AOKStreetSocialScene::AdvanceCollectedTopic(){
  auto& S=*State;if(!S.CollectedActive||S.Target==INDEX_NONE)return;
  if(S.TopicSequence.IsValidIndex(S.TopicPart)){
   const auto Part=S.TopicSequence[S.TopicPart++];
-  UE_LOG(LogTemp,Display,TEXT("Street topic part %d/%d: him=\"%s\" shown=\"%s\" her=\"%s\""),S.TopicPart,S.TopicSequence.Num(),*Part.MaleText,*OKStreetMaleLine(Part.MaleText,Part.MaleJp),Part.Node==INDEX_NONE?TEXT(""):*Part.Line.TextZh);
+  // With a meal on: how much of the table is left (攻略 R2 #23: when the item came against the meal's end).
+  FString TableLeft;if(!S.Table.IsEmpty()){float Most=0;for(const auto& D:S.Table)Most=FMath::Max(Most,D.Percent);TableLeft=FString::Printf(TEXT(", table %.0f%% left"),Most);}
+  UE_LOG(LogTemp,Display,TEXT("Street topic part %d/%d at scene %.1f s%s: him=\"%s\" shown=\"%s\" her=\"%s\""),S.TopicPart,S.TopicSequence.Num(),SceneTime(),*TableLeft,*Part.MaleText,*OKStreetMaleLine(Part.MaleText,Part.MaleJp),Part.Node==INDEX_NONE?TEXT(""):*Part.Line.TextZh);
   if(Part.Node==INDEX_NONE){S.PlayerLine=OKStreetMaleLine(Part.MaleText,Part.MaleJp);S.SilentTopicUntil=SceneTime()+1.5;RefreshUI();return;}
   S.MaleLineOverride=OKStreetMaleLine(Part.MaleText,Part.MaleJp);
   if(!QueueNode(Part.Node,TEXT("collected"))){S.MaleLineOverride.Reset();return;}
@@ -2772,12 +2872,13 @@ void AOKStreetSocialScene::CompleteCollectedTopic(){
  {FOKHeroineArgs A;A.RecordOnly=true;const int32 No=S.AskedTopic!=INDEX_NONE?S.AskedTopic:S.UsedTopic;const auto* T=S.CollectedTopics.Find(No);A.Detail=T?T->Name:FString(OKT(TEXT("ui.scene.one_topic")));
   S.Store=MoveTemp(Candidate);Interact(S.Target,TEXT("topic_collected"),A);}
  ++S.CollectedCommits;S.CollectedActive=false;S.AwaitTopicAnswer=false;S.TopicSequence.Reset();S.Node=INDEX_NONE;S.VoiceIds.Reset();S.ActiveCategory.Reset();S.ClipStarted=false;
- S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness)+OKMsg(TEXT("ui.scene.topic_stock_updated"), {{TEXT("desire"), After.SexDesire}})+OKStreetTopicMoodLine(S);
+ S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness,IntimacyOffered(S.Target))+OKMsg(TEXT("ui.scene.topic_stock_updated"), {{TEXT("desire"), After.SexDesire}})+OKStreetTopicMoodLine(S);
  ResumeConversationPose(S.Target,Error);ResumeConversationPose(0,Error);RefreshUI();
 }
 
 void AOKStreetSocialScene::FailTalk(const FString& Reason){
  if(!State)return;auto& S=*State;
+ S.LineLog={}; // never said: no history entry
  if(S.SelfTest&&S.ExpectedVoiceAdmissionFault)++S.ExpectedVoiceAdmissionFailures;
  else S.Errors.Add(Reason);
  UE_LOG(LogTemp,Warning,TEXT("StreetSocial conversation aborted%s: %s"),S.ExpectedVoiceAdmissionFault?TEXT(" (intentional admission test)"):TEXT(""),*Reason);
@@ -2835,7 +2936,7 @@ void AOKStreetSocialScene::CompleteTouch(){
   {static const TCHAR* Keys[]={TEXT("head"),TEXT("cheek"),TEXT("hand_l"),TEXT("hand_r"),TEXT("chest_l"),TEXT("chest_r")};const bool bSee=S.TouchSee;const int32 Region=FMath::Clamp(S.TouchRegion,0,5),Repeat=S.TouchRepeat;
    ModsHeroineEvent(TEXT("street.touch"),S.Target,[&](FJsonObject& P){P.SetStringField(TEXT("part"),Keys[Region]);P.SetBoolField(TEXT("look"),bSee);P.SetNumberField(TEXT("repeat"),Repeat);});}
   const TCHAR* Part=OKT(Parts[FMath::Clamp(S.TouchRegion,0,5)]);A.Detail=S.TouchSee?OKMsg(TEXT("ui.scene.staring_at_part"), {{TEXT("part"), Part}}):OKMsg(TEXT("ui.scene.touched_your_part"), {{TEXT("part"), Part}});Interact(S.Target,TEXT("touch"),A);}S.TouchActive=false;S.Node=INDEX_NONE;S.VoiceIds.Reset();S.ClipStarted=false;S.ActiveCategory.Reset();S.PlayerLine.Reset();
- ResumeConversationPose(S.Target,Error);ResumeConversationPose(0,Error);S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness);RefreshUI();
+ ResumeConversationPose(S.Target,Error);ResumeConversationPose(0,Error);S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness,IntimacyOffered(S.Target));RefreshUI();
  // His hand on her head (the head pat's solved contact, PlayLoverAct) and her reaction: touch mode had only her line and a
  // short regional clip, no hand of his, and she stood as before (bug list 10). Lovers take it happily, others shyly.
  if(S.TouchRegion==0&&!S.TouchSee){UE_LOG(LogTemp,Display,TEXT("Street touch: actor=%d head pat"),S.Target);PlayLoverAct(S.Target,TEXT("head_pat"),After.Stage==TEXT("lover")?4:1);}
@@ -2852,6 +2953,16 @@ bool AOKStreetSocialScene::CommitDecidedRefusal(const TCHAR* Why){
  S.Node=INDEX_NONE;S.VoiceIds.Reset();S.ClipStarted=false;S.RelationshipSequence.Reset();S.RelationshipSilentUntil=0;
  S.RelationshipVoiceCompleted=true;S.ActiveCategory.Reset();ResumeConversationPose(S.Target,Error);ResumeConversationPose(0,Error);
  ApplyRelationship();return !S.RelationshipPending;
+}
+
+// Whether "3 sex talk" is offered to her (the topic buttons, the topic menu line): the rules say, from her stage (cut 16).
+// The gate itself held, but the buttons and the menu line still offered it to a stranger, who was then told "lovers
+// only" (攻略 R2 #22). Unknown (no rules, no such girl): not offered.
+bool AOKStreetSocialScene::IntimacyOffered(int32 Girl){
+ if(!State||!State->Manifest.Characters.IsValidIndex(Girl)||Girl<=0)return false;auto& S=*State;
+ auto Ask=OKRulesRequest(TEXT("topic_open"));Ask->SetObjectField(TEXT("relation"),OKRulesRelationJson(OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[Girl]),S.Manifest.TalkBudget),true));
+ bool Offered=false;if(const TSharedPtr<FJsonObject> Out=OKRulesEval(S,Ask))Out->TryGetBoolField(TEXT("intimacy"),Offered);
+ return Offered;
 }
 
 void AOKStreetSocialScene::EndTalk(){
@@ -3097,7 +3208,7 @@ void AOKStreetSocialScene::RebuildUI(uint32 Regions){
       const auto P=G.Phase;const bool Singing=P==EOKSongPhase::Intro||P==EOKSongPhase::Singing||P==EOKSongPhase::Outro||P==EOKSongPhase::Offered;
       return !Singing&&G.JustSungGirl!=INDEX_NONE&&L->Target==G.JustSungGirl&&G.Memories.IsValidIndex(G.JustSung)?EVisibility::Visible:EVisibility::Collapsed;})
      .OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(Weak.IsValid())Weak->SongReplay(Weak->State->Song.JustSung);return FReply::Handled();})]
-    +SHorizontalBox::Slot().AutoWidth()[SNew(SButton).ButtonStyle(OKStreetGlassButton()).Text_Lambda([Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();if(!L)return FText::GetEmpty();return FText::FromString(OKMsg(TEXT("ui.scene.history_toggle_count"), {{TEXT("toggle_label"), L->FreeTalkHistoryOpen?OKT(TEXT("ui.scene.close_log")):OKT(TEXT("ui.scene.history_label"))}, {TEXT("count"), L->FreeTalkLog.Num()}}));}).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(Weak.IsValid()){Weak->State->FreeTalkHistoryOpen=!Weak->State->FreeTalkHistoryOpen;Weak->RefreshUI(OKStreetUi::History);}return FReply::Handled();})]]
+    +SHorizontalBox::Slot().AutoWidth()[SNew(SButton).ButtonStyle(OKStreetGlassButton()).Text_Lambda([Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();if(!L)return FText::GetEmpty();return FText::FromString(OKMsg(TEXT("ui.scene.history_toggle_count"), {{TEXT("toggle_label"), L->FreeTalkHistoryOpen?OKT(TEXT("ui.scene.close_log")):OKT(TEXT("ui.scene.history_label"))}, {TEXT("count"), OKStreetHistoryCount(L->FreeTalkLog)}}));}).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(Weak.IsValid()){Weak->State->FreeTalkHistoryOpen=!Weak->State->FreeTalkHistoryOpen;Weak->RefreshUI(OKStreetUi::History);}return FReply::Handled();})]]
    +SVerticalBox::Slot().AutoHeight()[SNew(SBox).MinDesiredHeight_Lambda([Owner=TWeakObjectPtr<AOKStreetSocialScene>(this)](){return FOptionalSize(Owner.IsValid()&&Owner->GalgameShowsDialogue()?0.f:96.f);})
     .Padding_Lambda([Owner=TWeakObjectPtr<AOKStreetSocialScene>(this)](){return FMargin(0,0,0,Owner.IsValid()?Owner->GalgameDialogueLift():0.f);})
     .Visibility_Lambda([Owner=TWeakObjectPtr<AOKStreetSocialScene>(this)](){return Owner.IsValid()&&Owner->GalgameHidesDialogueBox()?EVisibility::Collapsed:EVisibility::Visible;})[SAssignNew(S.DialoguePanel,SBorder).BorderImage(OKStreetGlassPanel()).Padding(20)[SAssignNew(S.UiBottomHolder,SBox)]]]]]
@@ -3305,7 +3416,9 @@ void AOKStreetSocialScene::RebuildUI(uint32 Regions){
   const int32 Partner=S.Target;
   Box->AddSlot().AutoHeight().Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).Text(FText::FromString(S.TopicsOpen?OKT(TEXT("ui.scene.collapse_topics")):OKT(TEXT("ui.scene.throw_topic")))).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(Weak.IsValid()){Weak->State->TopicsOpen=!Weak->State->TopicsOpen;Weak->RefreshUI();}return FReply::Handled();})];
    auto Row=SNew(SVerticalBox);const TCHAR* Labels[]={OKT(TEXT("ui.scene.topic_daily")),OKT(TEXT("ui.scene.topic_romance")),OKT(TEXT("ui.scene.topic_sexual"))};const TCHAR* Categories[]={TEXT("daily"),TEXT("romance"),TEXT("intimacy")};
-   if(S.TopicsOpen)for(int32 I=0;I<3;++I){++S.PresentationTopicButtons;const FString Category=Categories[I];Row->AddSlot().AutoHeight().Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).IsEnabled(!Busy).Text(FText::FromString(Labels[I])).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this),Category](){if(Weak.IsValid()){Weak->State->TopicsOpen=false;Weak->Topic(Category);}return FReply::Handled();})];}
+   // Sex talk: a button only where it is offered (her stage, R2 #22); a stranger was shown it and then told "lovers only".
+   const bool Intimacy=S.TopicsOpen&&IntimacyOffered(Partner);
+   if(S.TopicsOpen)for(int32 I=0;I<3;++I){if(I==2&&!Intimacy)continue;++S.PresentationTopicButtons;const FString Category=Categories[I];Row->AddSlot().AutoHeight().Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).IsEnabled(!Busy).Text(FText::FromString(Labels[I])).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this),Category](){if(Weak.IsValid()){Weak->State->TopicsOpen=false;Weak->Topic(Category);}return FReply::Handled();})];}
    Row->AddSlot().AutoHeight().Padding(4,1)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).Text(FText::FromString(!Busy?OKT(TEXT("ui.scene.farewell_label")):OKT(TEXT("ui.scene.cancel_button")))).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(Weak.IsValid())Weak->Farewell();return FReply::Handled();})];
   Box->AddSlot().AutoHeight()[Row];
   if(S.PrivateGirl==INDEX_NONE){
@@ -3356,7 +3469,11 @@ void AOKStreetSocialScene::RebuildUI(uint32 Regions){
   TSet<int32> UsedRare; // rare topics already told her: shown but not clickable (talk.rs rare_topics_used)
   if(S.Manifest.Characters.IsValidIndex(S.Target)){auto Ask=OKRulesRequest(TEXT("rare_topics_used"));Ask->SetObjectField(TEXT("relation"),OKRulesRelationJson(OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget),true));
    if(const TSharedPtr<FJsonObject> Out=OKRulesEval(S,Ask)){const TArray<TSharedPtr<FJsonValue>>* U=nullptr;if(Out->TryGetArrayField(TEXT("used"),U)&&U)for(const auto& V:*U)UsedRare.Add(int32(V->AsNumber()));}}
-  for(const auto& T:S.CollectedTopics.Topics){const int32 Count=S.Store.TopicStock.FindRef(T.No);if(Count<=0)continue;AnyStock=true;const int32 No=T.No;const FString Label=OKMsg(TEXT("ui.scene.item_entry"), {{TEXT("item_name"), *T.Name}, {TEXT("category"), OKT(*FString::Printf(TEXT("ui.scene.topic_category_%d"),T.Category))}, {TEXT("rarity"), T.Rarity}, {TEXT("count"), Count}});Bag->AddSlot().AutoHeight().Padding(2)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).IsEnabled(S.Node==INDEX_NONE&&!S.RelationshipPending&&(!S.CollectedActive||S.AwaitTopicAnswer)&&(S.AwaitTopicAnswer||!UsedRare.Contains(No))).Text(FText::FromString(Label)).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this),No](){if(Weak.IsValid())Weak->UseCollectedTopic(No);return FReply::Handled();})];}
+   // The categories she may be told about at her stage (talk.rs topic_open, cut 17): an erotic item is not shown to someone not his lover.
+   TSet<int32> Open;bool OpenKnown=false;
+   if(S.Manifest.Characters.IsValidIndex(S.Target)){auto Ask=OKRulesRequest(TEXT("topic_open"));Ask->SetObjectField(TEXT("relation"),OKRulesRelationJson(OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget),true));
+    if(const TSharedPtr<FJsonObject> Out=OKRulesEval(S,Ask)){const TArray<TSharedPtr<FJsonValue>>* O=nullptr;if(Out->TryGetArrayField(TEXT("open"),O)&&O){OpenKnown=true;for(const auto& V:*O)Open.Add(int32(V->AsNumber()));}}}
+  for(const auto& T:S.CollectedTopics.Topics){const int32 Count=S.Store.TopicStock.FindRef(T.No);if(Count<=0||(OpenKnown&&!Open.Contains(T.Category)))continue;AnyStock=true;const int32 No=T.No;const FString Label=OKMsg(TEXT("ui.scene.item_entry"), {{TEXT("item_name"), *T.Name}, {TEXT("category"), OKT(*FString::Printf(TEXT("ui.scene.topic_category_%d"),T.Category))}, {TEXT("rarity"), T.Rarity}, {TEXT("count"), Count}});Bag->AddSlot().AutoHeight().Padding(2)[SNew(SButton).ButtonStyle(OKStreetGlassButton()).IsEnabled(S.Node==INDEX_NONE&&!S.RelationshipPending&&(!S.CollectedActive||S.AwaitTopicAnswer)&&(S.AwaitTopicAnswer||!UsedRare.Contains(No))).Text(FText::FromString(Label)).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this),No](){if(Weak.IsValid())Weak->UseCollectedTopic(No);return FReply::Handled();})];}
   if(S.AwaitTopicAnswer)Bag->AddSlot().AutoHeight()[SNew(SButton).ButtonStyle(OKStreetGlassButton()).Text(FText::FromString(OKT(TEXT("ui.scene.vague_topic_reply")))).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(Weak.IsValid())Weak->UseCollectedTopic(INDEX_NONE);return FReply::Handled();})];
   if(AnyStock||S.AwaitTopicAnswer)Box->AddSlot().AutoHeight()[SNew(SBox).MaxDesiredHeight(150)[SNew(SScrollBox)+SScrollBox::Slot()[Bag]]];
   }
@@ -3490,6 +3607,11 @@ FreeTalk->AddSlot().AutoHeight().Padding(8,2,2,2)[SNew(SCheckBox).IsChecked_Lamb
   .Visibility_Lambda([FreeTalkOwns,Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();return L&&FreeTalkOwns()&&!L->FreeTalkCaptionHer.IsEmpty()?EVisibility::Visible:EVisibility::Collapsed;})];
   Caption->Text=[Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();return L?L->FreeTalkCaptionHer:FString();};
   Caption->Names=[Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();return L?OKStreetCharacterNames(*L):TArray<FString>();};}
+ // Two girls' chat he overheard: who to whom, smaller, grey and italic, not in her caption (it read as said to him, R2 #24).
+ // Not while he talks with someone.
+ Dialogue->AddSlot().AutoHeight().Padding(4)[SNew(STextBlock).AutoWrapText(true).Font(FCoreStyle::GetDefaultFontStyle("Italic",17)).ColorAndOpacity(FLinearColor(.72f,.72f,.72f,.9f))
+  .Visibility_Lambda([Owner=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(!Owner.IsValid()||!Owner->State)return EVisibility::Collapsed;const auto& L=*Owner->State;return !L.OverheardCaption.IsEmpty()&&L.Target==INDEX_NONE&&Owner->FreeTalkPartner()==INDEX_NONE?EVisibility::Visible:EVisibility::Collapsed;})
+  .Text_Lambda([Weak=TWeakPtr<FOKStreetSceneState>(State)](){const auto L=Weak.Pin();return L?FText::FromString(L->OverheardCaption):FText::GetEmpty();})];
  if(!S.PlayerLine.IsEmpty())Dialogue->AddSlot().AutoHeight().Padding(4)[SNew(STextBlock).Visibility_Lambda(Scripted).Text(FText::FromString(S.Manifest.Characters[0].Name+OKT(TEXT("ui.economy.colon_mark"))+S.PlayerLine)).AutoWrapText(true).Font(FCoreStyle::GetDefaultFontStyle("Regular",20)).ColorAndOpacity(FLinearColor(.65f,.85f,1.f))];
  OKStreetDigestMessage(S);
  Dialogue->AddSlot().AutoHeight().Padding(4)[SNew(STextBlock).Visibility_Lambda(Scripted).AutoWrapText(true).Font(FCoreStyle::GetDefaultFontStyle("Regular",21))
@@ -3515,7 +3637,7 @@ FreeTalk->AddSlot().AutoHeight().Padding(8,2,2,2)[SNew(SCheckBox).IsChecked_Lamb
   TSharedPtr<SScrollBox> Scroll;
   History=SNew(SBox).MaxDesiredWidth(1140).MinDesiredWidth(1140).MaxDesiredHeight(520)[SNew(SBorder).BorderImage(OKStreetGlassPanel()).Padding(14)[SNew(SVerticalBox)
    +SVerticalBox::Slot().AutoHeight().Padding(0,0,0,8)[SNew(SHorizontalBox)
-    +SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)[SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",17)).Text(FText::FromString(OKMsg(TEXT("ui.scene.freetalk_log_count"), {{TEXT("count"), S.FreeTalkLog.Num()}, {TEXT("limit"), OKFreeTalkLogLimit}})))]
+    +SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)[SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",17)).Text(FText::FromString(OKMsg(TEXT("ui.scene.freetalk_log_count"), {{TEXT("count"), OKStreetHistoryCount(S.FreeTalkLog)}, {TEXT("limit"), OKFreeTalkLogLimit}})))]
     +SHorizontalBox::Slot().AutoWidth()[SNew(SButton).ButtonStyle(OKStreetGlassButton()).Text(FText::FromString(OKT(TEXT("ui.scene.close_button")))).OnClicked_Lambda([Weak=TWeakObjectPtr<AOKStreetSocialScene>(this)](){if(Weak.IsValid()){Weak->State->FreeTalkHistoryOpen=false;Weak->RefreshUI();}return FReply::Handled();})]]
    +SVerticalBox::Slot().FillHeight(1)[SAssignNew(Scroll,SScrollBox)+SScrollBox::Slot()[List]]]];
   Scroll->ScrollToEnd();
@@ -3920,7 +4042,11 @@ void AOKStreetSocialScene::TickPhoto(double Now){
  // she sat back with nothing to eat), nothing is lost either.
  auto Switching=[&](const FOKRuntimeActionStreamStatus& X){return P.Meal&&(X.Pending||X.Preparing||X.Ready||X.Transitioning);};
  const bool LostA=!(A.Playing&&Theirs(A,P.MaleClip,0))&&!Switching(A),LostB=!(B.Playing&&Theirs(B,P.FemaleClip,1))&&!Switching(B);
- if(LostA||LostB||(!P.Conversation()&&Now-P.PlayingAt>30)){UE_LOG(LogTemp,Display,TEXT("Street pair: ended, %s (%s playing=%d %s playing=%d)"),LostA||LostB?TEXT("its clips are gone"):TEXT("its 30 s pose is over"),*A.ClipId,A.Playing?1:0,*B.ClipId,B.Playing?1:0);FinishPhoto();}
+ if(LostA||LostB||(!P.Conversation()&&Now-P.PlayingAt>30)){
+  // 攻略 R2 #42: how she was being moved when her clip went (a walk shown on her lets the clip go)
+  const auto* Her=S.Agents.IsValidIndex(P.Partner-1)?&S.Agents[P.Partner-1]:nullptr;
+  UE_LOG(LogTemp,Display,TEXT("Street pair: ended, %s (%s playing=%d %s playing=%d) %.2f s after it began; her mode=%d held=%d commute=%d commute_shown=%d lift_walk=%d"),LostA||LostB?TEXT("its clips are gone"):TEXT("its 30 s pose is over"),*A.ClipId,A.Playing?1:0,*B.ClipId,B.Playing?1:0,Now-P.PlayingAt,
+   Her?int32(Her->Mode):-1,Her&&Her->Held?1:0,S.Commutes.Contains(P.Partner)?1:0,S.CommuteShown.Contains(P.Partner)?1:0,S.LiftWalks.Contains(P.Partner)?1:0);FinishPhoto();}
 }
 void AOKStreetSocialScene::RunWatermelonProbe(double Now){
  auto& S=*State;auto Fail=[&](const TCHAR* Why){FinishPhoto();S.Errors.Add(Why);WriteReport(false);};
@@ -3937,38 +4063,61 @@ void AOKStreetSocialScene::RunWatermelonProbe(double Now){
   Fail(TEXT("Watermelon action did not physically contact target"));return;}
  UE_LOG(LogTemp,Display,TEXT("Watermelon geometry: case=%d min_cm=%.2f hand_min_z=%.2f axes=%.2f,%.2f,%.2f,%.2f,%.2f,%.2f"),S.MelonCasesVerified,S.Pair.MelonClosest,S.Pair.MelonHandHeight,S.Pair.MelonAxes[0],S.Pair.MelonAxes[1],S.Pair.MelonAxes[2],S.Pair.MelonAxes[3],S.Pair.MelonAxes[4],S.Pair.MelonAxes[5]);S.MelonDistances.Add(S.Pair.MelonClosest);const auto Before=S.MelonProbeSession;FinishPhoto();if(S.Pair.Partner!=INDEX_NONE||!S.PairProps.IsEmpty()||S.Agents[Character-1].Held!=Before.SavedAgent.Held||S.Yaw!=Before.SavedYaw||S.Pitch!=Before.SavedPitch||S.Distance!=Before.SavedDistance||S.MouseUI!=Before.SavedMouseUI||OKStreetWriteSave(S.Store)!=S.MelonProbeSave){Fail(TEXT("Watermelon cancel failed to restore actors/camera/save"));return;}++S.MelonCasesVerified;S.MelonProbePhase=0;
 }
+// How much of the dialogue-context self-test ran: 5 heroines × 4 lines (daily, romance, intimacy, a generic pair), and
+// one accepted and one refused confession each. Printed when it ends, finished or stopped, so a pass says what it covered.
+static FString OKStreetContextCoverage(int32 Checks,int32 Confessions,int32 Refusals,const FString& How){
+ return FString::Printf(TEXT("Dialogue context self-test: ran %d/20 lines, %d/5 accepted and %d/5 refused confessions; %s"),Checks,Confessions,Refusals,*How);
+}
+
 void AOKStreetSocialScene::RunDialogueContextProbe(double Now){
- auto& S=*State;auto Require=[&](bool Pass,const TCHAR* Why){if(Pass)return true;S.Errors.Add(Why);WriteReport(false);return false;};
+ auto& S=*State;
+ // Every stop says how far it got and where (girl, category, phase), not only the check that failed.
+ auto Require=[&](bool Pass,const TCHAR* Why){if(Pass)return true;
+  const FString Line=OKStreetContextCoverage(S.ContextChecks,S.ContextConfessions,S.ContextRefusals,FString::Printf(TEXT("stopped at girl %d category %d phase %d: %s"),S.ContextGirl,S.ContextCategory,S.ContextPhase,Why));
+  UE_LOG(LogTemp,Warning,TEXT("%s"),*Line);S.Errors.Add(Line);WriteReport(false);return false;};
  if(!Require(Now-S.StartedAt<360,TEXT("Dialogue context probe timed out"))||!S.AllReady)return;
  if(S.ContextPhase==0){
-  if(S.ContextGirl>5){S.ContextPhase=4;WriteReport(S.Errors.IsEmpty());return;}
+  if(S.ContextGirl>5){S.ContextPhase=4;UE_LOG(LogTemp,Display,TEXT("%s"),*OKStreetContextCoverage(S.ContextChecks,S.ContextConfessions,S.ContextRefusals,TEXT("finished")));WriteReport(S.Errors.IsEmpty());return;}
 
   EndTalk();S.Target=S.ContextGirl;S.Agents[S.Target-1].Held=true;S.Male=S.Agents[S.Target-1].Position+FVector(0,-180,0);S.Yaw=90;S.Pitch=-8;S.Distance=350;
   S.Rotations[0]=OKStreetFacingMovement(S.Agents[S.Target-1].Position-S.Male,S.Rotations[0]);S.Rotations[S.Target]=OKStreetFacingMovement(S.Male-S.Agents[S.Target-1].Position,S.Rotations[S.Target]);
-  const FString Id=OKStreetStableId(S.Manifest.Characters[S.Target]);const int32 I=OKStreetRelationIndex(S.Store,Id,S.Manifest.TalkBudget,true);S.Store.Relations[I].Stage=TEXT("stranger");S.Store.Relations[I].Favor=70;S.Store.Relations[I].TalksRemaining=5;
+  const FString Id=OKStreetStableId(S.Manifest.Characters[S.Target]);const int32 I=OKStreetRelationIndex(S.Store,Id,S.Manifest.TalkBudget,true);S.Store.Relations[I].Stage=S.ContextCategory==2?TEXT("lover"):TEXT("stranger");S.Store.Relations[I].Favor=70;S.Store.Relations[I].TalksRemaining=5; // sex talk: a lover's only (cut 16)
   const TCHAR* Categories[]={TEXT("daily"),TEXT("romance"),TEXT("intimacy")};
   if(S.ContextCategory<3)Topic(Categories[S.ContextCategory]);
   else {int32 Generic=INDEX_NONE;for(int32 N=0;N<S.Catalogue.Nodes.Num();++N){const auto& L=S.Catalogue.Nodes[N];if(L.PersonalityId==S.Manifest.Characters[S.Target].PersonalityId&&L.StageIndex==0&&L.Category==TEXT("daily")&&L.Spoken&&!OKStreetSourcePlayerPrompt(S.Catalogue,N).IsEmpty()){Generic=N;break;}}if(!Require(Generic!=INDEX_NONE,TEXT("Source generic pair unavailable")))return;QueueNode(Generic,TEXT("daily"));}
   if(S.Node==INDEX_NONE||S.PlayerLine.IsEmpty())UE_LOG(LogTemp,Warning,TEXT("Dialogue context miss: girl=%d category=%d node=%d player=%s message=%s"),S.ContextGirl,S.ContextCategory,S.Node,*S.PlayerLine,*S.Message);
   if(!Require(S.Node!=INDEX_NONE&&!S.PlayerLine.IsEmpty(),TEXT("Female reply lost its exact source question")))return;
   auto J=MakeShared<FJsonObject>();J->SetNumberField(TEXT("slot"),S.Target);J->SetStringField(TEXT("node"),S.Catalogue.Nodes[S.Node].Id);J->SetStringField(TEXT("branch"),S.ActivePromptBranch);J->SetStringField(TEXT("player"),S.PlayerLine);J->SetStringField(TEXT("female"),S.Message);S.ContextEvidence.Add(MakeShared<FJsonValueObject>(J));
-  S.ContextAt=Now;S.ContextPhase=1;return;
+  FreeTalkEnsureLog();S.ContextSerial=S.FreeTalkSerial;S.ContextAt=Now;S.ContextPhase=1;return;
  }
  if(S.ContextPhase==1){
-  // Short source replies can complete between mouth samples. Confirm the real
-  // audio state instead of requiring a nonzero phoneme on this exact frame.
-  EOKRuntimeSpeechState Speech;FString Error;if(Now-S.ContextAt<.25||!OKGetCrowdRuntimeSpeechState(this,S.Target,Speech,Error)||(Speech!=EOKRuntimeSpeechState::Playing&&Speech!=EOKRuntimeSpeechState::Completed))return;
+  // The line came out: her voice is playing or done, or the line was said and went into the history (FinishLine
+  // commits it after its voice, or after a subtitle's reading time when it has no voice). A subtitle-only line used
+  // to wait here for ever for a voice it never had.
+  EOKRuntimeSpeechState Speech=EOKRuntimeSpeechState::Idle;FString Error;const bool Known=OKGetCrowdRuntimeSpeechState(this,S.Target,Speech,Error);
+  const bool Voiced=Known&&(Speech==EOKRuntimeSpeechState::Playing||Speech==EOKRuntimeSpeechState::Completed);
+  const bool Said=S.FreeTalkSerial>S.ContextSerial;
+  // Neither in 30 s: say how far it got and why it stopped, never wait for ever.
+  if(Now-S.ContextAt>30&&!Voiced&&!Said){
+   const FString Why=FString::Printf(TEXT("stalled at girl %d category %d (node %s): the line never came out (no voice: speech state %d%s%s; not said: history serial %lld)"),S.ContextGirl,S.ContextCategory,S.Node!=INDEX_NONE?*S.Catalogue.Nodes[S.Node].Id:TEXT("-"),int32(Speech),Error.IsEmpty()?TEXT(""):TEXT(", "),*Error,S.FreeTalkSerial);
+   const FString Line=OKStreetContextCoverage(S.ContextChecks,S.ContextConfessions,S.ContextRefusals,Why);UE_LOG(LogTemp,Warning,TEXT("%s"),*Line);S.Errors.Add(Line);WriteReport(false);return;}
+  if(Now-S.ContextAt<.25||(!Voiced&&!Said))return;
+  UE_LOG(LogTemp,Display,TEXT("Dialogue context line out: girl %d category %d by %s"),S.ContextGirl,S.ContextCategory,Voiced?TEXT("voice"):TEXT("subtitle"));
   ++S.ContextChecks;
   FScreenshotRequest::RequestScreenshot(FPaths::GetPath(S.Manifest.SocialReport)/FString::Printf(TEXT("context.%d.%d.png"),S.ContextGirl,S.ContextCategory),true,false);
   S.ContextPhase=5;return;
  }
  if(S.ContextPhase==5){
   EndTalk();if(++S.ContextCategory<4){S.ContextPhase=0;return;}
-  S.Target=S.ContextGirl;S.Agents[S.Target-1].Held=true;const int32 I=OKStreetRelationIndex(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget,true);S.Store.Relations[I].Stage=TEXT("stranger");S.Store.Relations[I].Favor=100;S.Store.Relations[I].TalksRemaining=5;S.ContextSave=OKStreetWriteSave(S.Store);
-  RelationshipEvent(TEXT("confession"));if(!Require(S.RelationshipPending&&S.RelationshipVoiceRequired&&!S.RelationshipVoiceCompleted&&S.PendingEffect.RelationEvent==TEXT("lover"),TEXT("Stranger at favor 100 did not start source acceptance")))return;
+  S.Target=S.ContextGirl;S.Agents[S.Target-1].Held=true;const int32 I=OKStreetRelationIndex(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget,true);S.Store.Relations[I].Stage=TEXT("stranger");S.Store.Relations[I].Favor=150;S.Store.Relations[I].TalksRemaining=5;S.ContextSave=OKStreetWriteSave(S.Store);
+  // A stranger confesses only over 100 favor, and is sure of a yes only from 150 (talk.rs confession, R17-3).
+  // A very shy one may say yes by running off and phoning (shy_confession, up to 100 % at shyness 94): the seed puts her
+  // shy roll (the second draw) at 99, so the yes is the voiced scene this test is about for anyone up to shyness 93.
+  int32 Seed=0;for(;Seed<100000;++Seed){FRandomStream R(Seed);R.RandRange(0,99);if(R.RandRange(0,99)==99)break;}
+  S.Random.Initialize(Seed);RelationshipEvent(TEXT("confession"));if(!Require(S.RelationshipPending&&S.RelationshipVoiceRequired&&!S.RelationshipVoiceCompleted&&S.PendingEffect.RelationEvent==TEXT("lover"),TEXT("Stranger at favor 150 did not start source acceptance")))return;
   ApplyRelationship();if(!Require(OKStreetWriteSave(S.Store)==S.ContextSave,TEXT("Confession committed before ordered dialogue completed")))return;
   EndTalk();if(!Require(OKStreetWriteSave(S.Store)==S.ContextSave,TEXT("Cancelled confession changed relation")))return;
-  S.Target=S.ContextGirl;S.Agents[S.Target-1].Held=true;RelationshipEvent(TEXT("confession"));S.ContextPhase=2;return;
+  S.Target=S.ContextGirl;S.Agents[S.Target-1].Held=true;S.Random.Initialize(Seed);RelationshipEvent(TEXT("confession"));S.ContextPhase=2;return;
  }
  if(S.ContextPhase==2){
   if(S.RelationshipPending){Require(OKStreetWriteSave(S.Store)==S.ContextSave,TEXT("Confession committed before final source line"));return;}
@@ -3977,7 +4126,8 @@ void AOKStreetSocialScene::RunDialogueContextProbe(double Now){
  }
  if(S.ContextPhase==6){
   const auto R=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget);
-  if(!Require(R.Stage==TEXT("lover")&&R.Favor==0&&R.TalksRemaining==4,TEXT("Completed source confession did not save lover relation exactly once")))return;
+  // Her favor carries over on a yes (never below 50), so 150 stays 150.
+  if(!Require(R.Stage==TEXT("lover")&&R.Favor==150&&R.TalksRemaining==4,TEXT("Completed source confession did not save lover relation exactly once")))return;
   FOKStreetStore Reload;FString Error;if(!Require(OKStreetLoadSaveFile(S.Manifest.SavePath,Reload,Error)==EOKStreetLoad::Ok&&OKStreetWriteSave(Reload)==OKStreetWriteSave(S.Store),TEXT("Confession saved relation did not reload")))return;
   const FString Saved=OKStreetWriteSave(S.Store);ApplyRelationship();if(!Require(Saved==OKStreetWriteSave(S.Store),TEXT("Confession double confirm changed save")))return;
   ++S.ContextConfessions;EndTalk();S.ContextPhase=7;
@@ -3986,7 +4136,12 @@ void AOKStreetSocialScene::RunDialogueContextProbe(double Now){
   S.Target=S.ContextGirl;S.Agents[S.Target-1].Held=true;const int32 I=OKStreetRelationIndex(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget,true);S.Store.Relations[I].Stage=TEXT("friend");S.Store.Relations[I].Favor=70;S.Store.Relations[I].TalksRemaining=5;S.ContextSave=OKStreetWriteSave(S.Store);
   int32 Seed=0;for(;Seed<1000;++Seed){FRandomStream R(Seed);if(R.RandRange(0,99)>=55)break;}
   S.Random.Initialize(Seed);RelationshipEvent(TEXT("confession"));if(!Require(S.RelationshipPending&&S.RelationshipVoiceRequired&&S.Node!=INDEX_NONE&&S.PendingEffect.RelationEvent.IsEmpty()&&!S.PlayerLine.IsEmpty(),TEXT("Source confession refusal did not queue both speakers")))return;
-  ApplyRelationship();if(!Require(OKStreetWriteSave(S.Store)==S.ContextSave,TEXT("Refusal committed before source audio")))return;EndTalk();if(!Require(OKStreetWriteSave(S.Store)==S.ContextSave,TEXT("Refusal cancellation changed relation")))return;
+  ApplyRelationship();if(!Require(OKStreetWriteSave(S.Store)==S.ContextSave,TEXT("Refusal committed before source audio")))return;
+  // Walking off from a no keeps the no (CommitDecidedRefusal, 11-27: he could otherwise ask again at once until she
+  // said yes): -25 and one talk spent. Then she is put back as she was, to hear the whole voiced refusal.
+  EndTalk();{const auto Cut=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.ContextGirl]),S.Manifest.TalkBudget);
+   if(!Require(Cut.Stage==TEXT("friend")&&Cut.Favor==45&&Cut.TalksRemaining==4,TEXT("Refusal cut short was not kept as a refusal")))return;}
+  {const int32 Back=OKStreetRelationIndex(S.Store,OKStreetStableId(S.Manifest.Characters[S.ContextGirl]),S.Manifest.TalkBudget,true);S.Store.Relations[Back].Stage=TEXT("friend");S.Store.Relations[Back].Favor=70;S.Store.Relations[Back].TalksRemaining=5;S.ContextSave=OKStreetWriteSave(S.Store);}
   S.Target=S.ContextGirl;S.Agents[S.Target-1].Held=true;S.Random.Initialize(Seed);RelationshipEvent(TEXT("confession"));S.ContextPhase=8;return;
  }
  if(S.ContextPhase==8){
@@ -3996,7 +4151,8 @@ void AOKStreetSocialScene::RunDialogueContextProbe(double Now){
  }
  if(S.ContextPhase==9){
   const auto R=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget);
-  if(!Require(R.Stage==TEXT("friend")&&R.Favor==70&&R.TalksRemaining==4,TEXT("Completed source refusal changed relationship or budget incorrectly")))return;
+  // A refusal costs 25 favor (CONFESS_REFUSE_FAVOR): 70 → 45, still a friend.
+  if(!Require(R.Stage==TEXT("friend")&&R.Favor==45&&R.TalksRemaining==4,TEXT("Completed source refusal changed relationship or budget incorrectly")))return;
   FOKStreetStore Reload;FString Error;if(!Require(OKStreetLoadSaveFile(S.Manifest.SavePath,Reload,Error)==EOKStreetLoad::Ok&&OKStreetWriteSave(Reload)==OKStreetWriteSave(S.Store),TEXT("Refusal save failed reload")))return;
   const FString Saved=OKStreetWriteSave(S.Store);ApplyRelationship();if(!Require(Saved==OKStreetWriteSave(S.Store),TEXT("Refusal double confirmation changed save")))return;
   ++S.ContextRefusals;EndTalk();++S.ContextGirl;S.ContextCategory=0;S.ContextPhase=0;
@@ -4020,7 +4176,7 @@ void AOKStreetSocialScene::RunPresentationProbe(double Now){
   if(S.PresentationRunActors.Num()!=6)return;if(OKStreetFemaleRunSpeed>=OKStreetMaleRunSpeed){Fail(TEXT("Female run must be slower than male"));return;}
   FScreenshotRequest::RequestScreenshot(FPaths::GetPath(S.Manifest.SocialReport)/TEXT("running.png"),true,false);S.Target=1;S.Agents[0].Held=true;S.PresentationAt=Now;S.PresentationPhase=3;S.TopicsOpen=true;RefreshUI();return;
  }
- if(S.PresentationPhase==3){if(Now-S.PresentationAt<2)return;if(S.PresentationTopicButtons!=3){Fail(TEXT("Topic menu did not expand"));return;}
+ if(S.PresentationPhase==3){if(Now-S.PresentationAt<2)return;if(S.PresentationTopicButtons!=(IntimacyOffered(S.Target)?3:2)){Fail(TEXT("Topic menu did not expand"));return;} // sex talk only at a lover's stage (R2 #22)
   FScreenshotRequest::RequestScreenshot(FPaths::GetPath(S.Manifest.SocialReport)/TEXT("topics.expanded.png"),true,false);
   const float Values[]={42,23,34,56,7},Limits[]={200,100,100,100,20};
   if(S.PresentationStatPhase==0){for(int32 Field=0;Field<5;++Field)SetCharacterStat(1,Field,Values[Field]);S.PresentationStatPhase=1;S.PresentationAt=Now;return;}
@@ -4802,6 +4958,15 @@ static float OKStreetLensRoom(AActor* Owner,const FVector& From,const FVector& T
  return Room;
 }
 
+// The girl he pressed E beside while the cast loaded (TalkWaitGirl) is let go: he can talk now, or he walked off. She
+// waits 12 s more where she stands, as a girl he called does (CalledHeld: TickCommutes then lets her walk on) (攻略 R2 #15).
+// Her own hold comes back as it was (a girl at her plan's spot is held by her schedule; CalledHeld would let her go).
+static void OKStreetEndTalkWait(FOKStreetSceneState& S,double Now,const TCHAR* Why){
+ const int32 G=S.TalkWaitGirl;S.TalkWaitGirl=INDEX_NONE;S.NextUI=0;if(!S.Agents.IsValidIndex(G-1))return;
+ S.TalkWaitAfter.Add(G,Now+12.0);S.CommutePausedUntil.Add(G,Now+12.0);
+ UE_LOG(LogTemp,Display,TEXT("Street talk wait: actor %d %s; she waits 12 s more"),G,Why);
+}
+
 void AOKStreetSocialScene::Tick(float Dt){
  {QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickSuper);
  Super::Tick(Dt);
@@ -4871,7 +5036,7 @@ void AOKStreetSocialScene::Tick(float Dt){
  if(S.ClockPaused&&!S.UserPaused&&S.PrivateGirl==INDEX_NONE)for(auto& P:S.Serves)P.At+=Dt;
  // And a girl he walked up to keeps waiting for him: her moment counted on in wall time, and paused beside 贞德·Alter for
  // a few seconds he found her gone when the clock ran again, E said "nobody within reach" four times (R6-187).
- if(S.ClockPaused){for(auto& P:S.CommutePausedUntil)P.Value+=Dt;for(auto& P:S.CalledHeld)P.Value+=Dt;}
+ if(S.ClockPaused){for(auto& P:S.CommutePausedUntil)P.Value+=Dt;for(auto& P:S.CalledHeld)P.Value+=Dt;for(auto& P:S.TalkWaitAfter)P.Value+=Dt;}
  {QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickServes);TickServes();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickShopArrival);TickShopArrival();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickMeal);TickMeal(S.ClockPaused?0.f:Dt);}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickRetryAction);TickRetryAction();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickThenAction);TickThenAction();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickEnsureFreeTalk);TickEnsureFreeTalk();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickFaceTalkPartner);TickFaceTalkPartner();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickParty);TickParty(Dt);}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickBluff);TickBluff();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickFarewell);TickFarewell();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickPlaceClosing);TickPlaceClosing();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickNoticeAlone);TickNoticeAlone();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickPlaceTour);TickPlaceTour(Now);}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickLiveTalkTest);TickLiveTalkTest(Now);}
  {QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickRestroom);TickRestroom();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickSleep);TickSleep();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickSolo);TickSolo();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickCalendarAndMind);TickCalendarAndMind();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickSaves);TickSaves();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_ModsTick);ModsTick();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickRouteJobs);if(!S.UserPaused)TickRouteJobs();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickNavSearch);TickNavSearch();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickDestroyQueue);TickDestroyQueue();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickCommutes);if(!S.UserPaused)TickCommutes(Dt);}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickUiProbe);TickUiProbe();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickCounterProximity);TickCounterProximity();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickAcademics);TickAcademics();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickCampusProximity);TickCampusProximity();}
  // Reading together ends when the player walks away from her.
@@ -5079,7 +5244,24 @@ void AOKStreetSocialScene::Tick(float Dt){
    const FVector* Shown0=S.LastShown.Find(Agent.Slot);const float Rate=Shown0&&Dt>0?float(FVector::Dist2D(*Shown0,Agent.Position))/Dt:0.f;
    if(Rate>15.f&&Rate<600.f)ShownWalk=Rate/OKStreetWalkSpeed;
   }
+  // 攻略 R2 #42 (B) on LiftWalks, measured: the first frames of each scripted walk into or out of a car say where the walk
+  // she is shown with came from: "lift" (her rate on the scripted path) or "kept" (a walk kept from before, which the
+  // lift branch above does not override). since_move: scene seconds since her own last step (the 0.4 s window).
+  {static TMap<int32,int32> LiftFrames;
+   if(Agent.Held&&S.LiftWalks.Contains(Agent.Slot)){int32& F=LiftFrames.FindOrAdd(Agent.Slot,0);if(F<6){++F;
+     const double* Moved=S.LastMovedAt.Find(Agent.Slot);const FVector* Shown0=S.LastShown.Find(Agent.Slot);const float Rate=Shown0&&Dt>0?float(FVector::Dist2D(*Shown0,Agent.Position))/Dt:0.f;
+     UE_LOG(LogTemp,Display,TEXT("Street lift walk: actor=%d frame=%d shown_walk=%.2f from=%s rate=%.0f since_move=%.2f companion=%d paused=%d"),Agent.Slot,F,ShownWalk,Walk>0.f?TEXT("kept"):TEXT("lift"),Rate,
+      Moved?Now-*Moved:-1.0,S.Companion==Agent.Slot?1:0,S.UserPaused?1:0);}}
+   else LiftFrames.Remove(Agent.Slot);}
   S.LastShown.Add(Agent.Slot,Shown);
+  // 攻略 R2 #42 guard: the frame something takes her over (a pair, a talk), the walk she is shown with is said; not 0 there
+  // is the runtime letting that activity's gesture go for a walk (OKCrowdRuntimeScene.cpp "let go for the walk").
+  // since_move: scene seconds since her own last step; under 0.4 the old code kept that walk (the condition the guard needs).
+  {static TMap<int32,int32> TakenBy;const int32 By=S.Pair.Partner==Agent.Slot?1:S.Target==Agent.Slot?2:0;int32& Was=TakenBy.FindOrAdd(Agent.Slot,0);
+   if(By!=0&&By!=Was){const float Sent=S.ReadingForceWalk==Agent.Slot?1.f:ShownWalk;const double* Moved=S.LastMovedAt.Find(Agent.Slot);const double Since=Moved?Now-*Moved:-1.0;
+    if(Sent>0.f){UE_LOG(LogTemp,Warning,TEXT("Street takeover walk: actor=%d by=%s shown_walk=%.2f (want 0) held=%d companion=%d commute=%d lift_walk=%d since_move=%.2f"),Agent.Slot,By==1?TEXT("pair"):TEXT("talk"),Sent,Agent.Held?1:0,S.Companion==Agent.Slot?1:0,S.CommuteShown.Contains(Agent.Slot)?1:0,S.LiftWalks.Contains(Agent.Slot)?1:0,Since);}
+    else {UE_LOG(LogTemp,Display,TEXT("Street takeover walk: actor=%d by=%s shown_walk=0 since_move=%.2f"),Agent.Slot,By==1?TEXT("pair"):TEXT("talk"),Since);}}
+   Was=By;}
  OKSetCrowdRuntimeCharacterMotion(this,Agent.Slot,FTransform(S.RenderedRotations[Agent.Slot],Shown),S.ReadingForceWalk==Agent.Slot?1.f:ShownWalk,Error);
   }
   if(S.SelfTest&&Agent.Position!=Before&&!S.FacingActorsChecked.Contains(Agent.Slot)){FOKRuntimeCharacterStatus Submitted;const float BeforeError=FMath::Abs(FMath::FindDeltaAngleDegrees(PreviousFacing.Yaw,S.Rotations[Agent.Slot].Yaw));const float AfterError=FMath::Abs(FMath::FindDeltaAngleDegrees(S.RenderedRotations[Agent.Slot].Yaw,S.Rotations[Agent.Slot].Yaw));if(OKGetCrowdRuntimeCharacterStatus(this,Agent.Slot,Submitted)&&Submitted.Transform.Rotator().Equals(S.RenderedRotations[Agent.Slot],.01f)&&Turn<=OKStreetFemaleTurnDegreesPerSecond*FMath::Max(0.f,Dt)+.001f&&AfterError<=BeforeError+.001f){S.FacingActorsChecked.Add(Agent.Slot);++S.FacingChecks;}else S.Errors.Add(TEXT("NPC submitted facing exceeded turn limit or turned away from movement"));}
@@ -5317,7 +5499,10 @@ void AOKStreetSocialScene::Tick(float Dt){
   const bool Interact=!S.UserPaused&&S.SleepPhase==0&&GameInput&&OKKeyPressed(PC,EKeys::E);
   const FOKStreetTalkSelectionResult Result=OKStreetResolveTalkSelection(Current,Samples,View.Horizontal,Tab,Interact);
   S.Candidate=Result.Selection.Selected;S.CandidateCount=Result.Selection.Count;S.CandidateExplicit=Result.Selection.Explicit;
-  if(S.TalkWaitGirl!=INDEX_NONE&&OKStreetTalkWaitingOnActions(Samples)!=S.TalkWaitGirl){S.TalkWaitGirl=INDEX_NONE;S.NextUI=0;} // walked off from her, or she can talk now
+  if(S.TalkWaitGirl!=INDEX_NONE){ // walked off from her, or she can talk now (her own loading done counts too: she may not have been ready herself)
+   const FOKStreetTalkCandidateSample* Her=Samples.FindByPredicate([&](const FOKStreetTalkCandidateSample& Sm){return Sm.Slot==S.TalkWaitGirl;});
+   if(!Her||Her->DistanceCm>=OKStreetTalkRangeCm*2.f)OKStreetEndTalkWait(S,SceneTime(),TEXT("is out of his reach"));
+   else if(OKStreetTalkCandidateEligible(*Her))OKStreetEndTalkWait(S,SceneTime(),TEXT("can talk now"));}
   if(Interact&&Result.AdmitSlot==INDEX_NONE&&FreeTalkPartner()!=INDEX_NONE&&!S.FreeTalkLive){S.FreeTalkOpen=true;FreeTalkLiveSet(true);} // E again: back to the live conversation
   if(Result.AdmitSlot!=INDEX_NONE){if(BeginTalk(Result.AdmitSlot)){S.FreeTalkOpen=true;FreeTalkLiveSet(true);}} // E opens the conversation and the microphone together
   else if(S.UserPaused||S.SleepPhase!=0){} // the paused or lying-down line stays
@@ -5342,8 +5527,19 @@ void AOKStreetSocialScene::Tick(float Dt){
      S.Candidate=Called;S.CandidateExplicit=true;
      S.Message=OKMsg(TEXT("ui.scene.called_her"),{{TEXT("name"),OKStreetScriptedName(S.Manifest.Characters[Called].Name)}});
      UE_LOG(LogTemp,Display,TEXT("Street call: he called actor %d (%.0f cm away, walking), she stops for him"),Called,FVector::Dist2D(S.Male,S.Agents[Called-1].Position));RefreshUI();}
-    const int32 Waiting=Called!=INDEX_NONE?INDEX_NONE:OKStreetTalkWaitingOnActions(Samples);
-   if(S.Manifest.Characters.IsValidIndex(Waiting)){S.TalkWaitGirl=Waiting;S.NextUI=0;}
+    int32 Waiting=Called!=INDEX_NONE?INDEX_NONE:OKStreetTalkWaitingOnActions(Samples);
+   // Before the whole cast is ready, a girl beside him in sight still loading herself is waited for the same way (E was
+   // refused with her "ready=0 visible=0", and no line said why).
+   if(!S.Manifest.Characters.IsValidIndex(Waiting)&&Called==INDEX_NONE&&!S.AllReady){float Best=OKStreetTalkRangeCm;
+    for(const auto& Sm:Samples)if(Sm.LineOfSightClear&&Sm.DistanceCm<Best){Best=Sm.DistanceCm;Waiting=Sm.Slot;}}
+   if(S.Manifest.Characters.IsValidIndex(Waiting)){if(S.TalkWaitGirl!=INDEX_NONE&&S.TalkWaitGirl!=Waiting)OKStreetEndTalkWait(S,SceneTime(),TEXT("is left for another girl"));
+    S.TalkWaitGirl=Waiting;S.NextUI=0;
+    // She waits for him while it loads (BusyWithPlayer: her plan does not walk her off; her walk stops), turned to him,
+    // and 12 s more once he can talk (below, where TalkWaitGirl is let go) (攻略 R2 #15).
+    if(S.Agents.IsValidIndex(Waiting-1)){if(!S.TalkWaitWasHeld.Contains(Waiting))S.TalkWaitWasHeld.Add(Waiting,S.Agents[Waiting-1].Held);
+     S.Agents[Waiting-1].Held=true;S.CommutePausedUntil.Add(Waiting,SceneTime()+3600.0);
+     S.Rotations[Waiting]=FRotator(0,(S.Male-S.Agents[Waiting-1].Position).Rotation().Yaw,0);
+     UE_LOG(LogTemp,Display,TEXT("Street talk wait: actor %d waits for him until every actor is ready (%.0f cm away)"),Waiting,FVector::Dist2D(S.Male,S.Agents[Waiting-1].Position));}}
    else if(Called==INDEX_NONE){const FString Idle=OKT(TEXT("ui.scene.controls_short_hint"));if(S.Message!=Idle)S.Message=Idle;} // bound to the message: no rebuild
   }
   else if((Current.Selected!=INDEX_NONE||Result.RejectedInteract||Tab)&&S.CalledHeld.IsEmpty()){const FString Idle=OKT(TEXT("ui.scene.controls_short_hint"));if(S.Message!=Idle)S.Message=Idle;} // a girl he called waits: her line stays
@@ -5392,7 +5588,12 @@ void AOKStreetSocialScene::Tick(float Dt){
   // to finish. Started over it, it cut that line off, the speech state read back was not "completed", and the
   // confession she had accepted (chance 100) ended as "he left without a word", twice (R6-239).
   else if(!S.ClipStarted&&OKCrowdRuntimeSpeechActive(this,S.Target)){}
-  else if(!S.ClipStarted){const bool WithGesture=S.Voice==0&&(!S.Pair.Conversation()||S.TouchActive);bool Played=WithGesture?OKSpeakCrowdRuntimeActionLine(this,S.Target,S.VoiceIds[S.Voice],S.ActiveGesture,Error):OKSpeakCrowdRuntimeLine(this,S.Target,S.VoiceIds[S.Voice],Error);
+  else if(!S.ClipStarted){const bool WithGesture=S.Voice==0&&(!S.Pair.Conversation()||S.TouchActive);
+   // Her lover reaction still on: it ends before the line, not under it. Ending it gives her behaviour back, which
+   // cancels a voice already queued (the talk ended: "Dialogue did not complete audio", 攻略 R2 #25), and the gesture
+   // this voice waits for could not take her over while the reaction held her.
+   if(WithGesture&&S.LoverReact.Girl==S.Target&&CVarOKStreetLoverReactSparesLine.GetValueOnGameThread()!=0)EndLoverReaction(TEXT("her line begins"));
+   bool Played=WithGesture?OKSpeakCrowdRuntimeActionLine(this,S.Target,S.VoiceIds[S.Voice],S.ActiveGesture,Error):OKSpeakCrowdRuntimeLine(this,S.Target,S.VoiceIds[S.Voice],Error);
    // Her gesture could not be queued (her shy gesture from the line before still waiting to play): she says it without
    // it. The confession scene 惠惠 was to answer ended the whole talk, and her shift took her off unanswered (R4-19).
    if(!Played&&WithGesture){UE_LOG(LogTemp,Display,TEXT("Street dialogue: gesture not queued (%s); the line plays without it"),*Error);Played=OKSpeakCrowdRuntimeLine(this,S.Target,S.VoiceIds[S.Voice],Error);}
@@ -5498,7 +5699,10 @@ void AOKStreetSocialScene::Tick(float Dt){
   if(S.InterruptPhase==0&&S.TestStep>=1&&S.TestStep<=4&&S.Node==INDEX_NONE){
    if(S.TestStep>1&&S.CompletedLines<(S.TestNpc-1)*3+S.TestStep-1){S.Errors.Add(TEXT("No playable supported topic"));WriteReport(false);return;}
    if(S.TestStep==1){if(S.Greetings!=S.TestNpc)S.Errors.Add(TEXT("Greeting did not play"));Topic(TEXT("daily"));}
-   else if(S.TestStep==2)Topic(TEXT("romance"));else if(S.TestStep==3)Topic(TEXT("intimacy"));else Farewell();++S.TestStep;
+   else if(S.TestStep==2)Topic(TEXT("romance"));
+   else if(S.TestStep==3){ // sex talk is a lover's only (cut 16): she is his lover for this step
+    const int32 R=OKStreetRelationIndex(S.Store,OKStreetStableId(S.Manifest.Characters[S.Target]),S.Manifest.TalkBudget,true);S.Store.Relations[R].Stage=TEXT("lover");Topic(TEXT("intimacy"));}
+   else Farewell();++S.TestStep;
   }
   else if(S.TestStep==5&&S.Node==INDEX_NONE&&S.Target==INDEX_NONE){
    FOKStreetStore Reloaded;const bool Saved=OKStreetLoadSaveFile(S.Manifest.SavePath,Reloaded,Error)==EOKStreetLoad::Ok&&OKStreetWriteSave(Reloaded)==OKStreetWriteSave(S.Store);
@@ -5522,7 +5726,7 @@ void AOKStreetSocialScene::Tick(float Dt){
 
  }
  if(!S.AllReady&&Now>S.NextUI){S.NextUI=Now+2;S.Message=S.Manifest.Characters.IsValidIndex(S.TalkWaitGirl)?OKMsg(TEXT("ui.scene.talk_waits_on_actions"),{{TEXT("name"),S.Manifest.Characters[S.TalkWaitGirl].Name},{TEXT("visible_count"),Visible},{TEXT("total_count"),S.Manifest.Characters.Num()}}):OKMsg(TEXT("ui.scene.apng_ready"), {{TEXT("visible_count"), Visible}, {TEXT("total_count"), S.Manifest.Characters.Num()}});RefreshUI();}
- if(S.AllReady)S.TalkWaitGirl=INDEX_NONE;
+ if(S.AllReady&&S.TalkWaitGirl!=INDEX_NONE)OKStreetEndTalkWait(S,Now,TEXT("is ready: every actor is"));
 }
 
 
@@ -5573,7 +5777,9 @@ void AOKStreetSocialScene::RunCollectedTopicProbe(){
  }
  if(S.TopicProbePhase==9){
   const FOKStreetCollectedTopic* Erotic=nullptr;for(const auto& T:S.CollectedTopics.Topics)if(T.Category==4&&T.Rarity<=1){Erotic=&T;break;}
-  if(!Require(Erotic!=nullptr,TEXT("No source erotic topic available")))return;S.Store.TopicStock.Add(Erotic->No,1);if(!Require(SaveFixture(),TEXT("Erotic fixture save failed")))return;UseCollectedTopic(Erotic->No);S.TopicProbeSnapshot.Transactions=Erotic->No;S.TopicProbePhase=10;return;
+  if(!Require(Erotic!=nullptr,TEXT("No source erotic topic available")))return;
+  {const int32 R=OKStreetRelationIndex(S.Store,OKStreetStableId(S.Manifest.Characters[1]),S.Manifest.TalkBudget,true);S.Store.Relations[R].Stage=TEXT("lover");} // erotic topics: a lover's only (cut 17)
+  S.Store.TopicStock.Add(Erotic->No,1);if(!Require(SaveFixture(),TEXT("Erotic fixture save failed")))return;UseCollectedTopic(Erotic->No);S.TopicProbeSnapshot.Transactions=Erotic->No;S.TopicProbePhase=10;return;
  }
  if(S.TopicProbePhase==10){
   if(S.CollectedActive)return;FOKStreetStore Loaded;FString Error;const auto Relation=OKStreetViewRelation(S.Store,OKStreetStableId(S.Manifest.Characters[1]),S.Manifest.TalkBudget);

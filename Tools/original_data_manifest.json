@@ -5797,22 +5797,22 @@
    "sha256": "3a60aa7491632975153812e3e8d08c865df028bf539830c21b33903d2c2e9f03"
   },
   {
-   "bytes": 1437857,
+   "bytes": 1634335,
    "group": "street-dialogue",
    "path": "Content/IndependentResources/StreetSocialData/Localization/en/dialogue.json",
-   "sha256": "7e3a356d1a20a119d06299f068715ade922531b7b02628ca761675a871a2ae25"
+   "sha256": "46fb9fc53e52f0795a7a3de4767818dda6b47363d6732dcc808a3e57fc1f88ea"
   },
   {
-   "bytes": 1401341,
+   "bytes": 1597971,
    "group": "street-dialogue",
    "path": "Content/IndependentResources/StreetSocialData/Localization/zh-CN/dialogue.json",
-   "sha256": "f60ede47e73c013e25ba7ae54088cdfe088222bcb69ca9aac7769448d516a17c"
+   "sha256": "07c504ae7309af5dd5bb876850b22584f2dfd19835dc69679561df656257558d"
   },
   {
-   "bytes": 187990,
+   "bytes": 220122,
    "group": "street-dialogue",
    "path": "Content/IndependentResources/StreetSocialData/Localization/zh-TW/dialogue.json",
-   "sha256": "f4db6860a089a35117d090e1121fa528f85c3c28fc37a6f7bbe096d7701a2db2"
+   "sha256": "8cdd78efe4fa586b838029a6165b48b97b740f8f4893be54f336ee5eff499b0d"
   },
   {
    "bytes": 463663,

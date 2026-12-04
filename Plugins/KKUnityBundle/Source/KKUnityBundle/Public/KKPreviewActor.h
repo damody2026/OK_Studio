@@ -32,6 +32,18 @@ class UTextureRenderTarget2D;
 class UMaterialInstanceDynamic;
 struct FKKPrivateGpuDisplay;
 
+// 攻略 R2 (one-on-one framing): who moved the studio camera. A function that places it opens a station with
+// KK_CAM_WRITER(); stations nest, so a move prints the whole chain of file:line. The camera's own transform watch
+// (ok.CamWriters 1) prints every move, tagged or not ("untagged" plus raw return addresses), so a path nobody named
+// still shows up. Off by default; only prints, changes nothing.
+struct KKUNITYBUNDLE_API FKKCamWriterScope
+{
+	FKKCamWriterScope(const TCHAR* File, int32 Line);
+	~FKKCamWriterScope();
+	static FString Chain();
+};
+#define KK_CAM_WRITER() FKKCamWriterScope PREPROCESSOR_JOIN(KKCamWriter_, __LINE__)(TEXT(__FILE__), __LINE__)
+
 USTRUCT()
 struct FKKPreviewMaterialSlot
 {
@@ -530,6 +542,8 @@ public:
 	// memory in FSkeletalMeshObjectCPUSkin::CacheVertices, 2026-11-19). For interactive camera buttons.
 	void FrameCurrentPoseRealtime();
 	void FramePairedPose(AKKPreviewActor* Partner);
+	// The world box the last FramePairedPose framed (the one-on-one framing check reads it once the pose has settled).
+	FBox LastPairFrameBox = FBox(ForceInit);
 	/** World transform of the component that draws the skeleton (not a rigid item that follows a bone). */
 	FTransform SkeletonWorldTransform() const;
 	/** Points around the main joints of the current pose (head, torso, hands, knees, feet); false if the rig has none. */

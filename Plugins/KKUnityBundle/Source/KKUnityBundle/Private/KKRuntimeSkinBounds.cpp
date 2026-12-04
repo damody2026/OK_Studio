@@ -198,6 +198,12 @@ bool FKKRuntimeSkinBounds::Calculate(const USkinnedMeshComponent& Component,cons
  return true;
 }
 
+void KKVisWriterReport(USceneComponent* C,const TCHAR* What);
+void UKKRuntimePoseableMeshComponent::OnVisibilityChanged(){Super::OnVisibilityChanged();KKVisWriterReport(this,TEXT("SetVisibility"));}
+void UKKRuntimePoseableMeshComponent::OnHiddenInGameChanged(){Super::OnHiddenInGameChanged();KKVisWriterReport(this,TEXT("SetHiddenInGame"));}
+void UKKRuntimeSkeletalMeshComponent::OnVisibilityChanged(){Super::OnVisibilityChanged();KKVisWriterReport(this,TEXT("SetVisibility"));}
+void UKKRuntimeSkeletalMeshComponent::OnHiddenInGameChanged(){Super::OnHiddenInGameChanged();KKVisWriterReport(this,TEXT("SetHiddenInGame"));}
+
 FBoxSphereBounds UKKRuntimePoseableMeshComponent::CalcBounds(const FTransform& LocalToWorld) const
 {
  FBoxSphereBounds Result;return RuntimeBounds.Calculate(*this,LocalToWorld,Result)?Result:Super::CalcBounds(LocalToWorld);

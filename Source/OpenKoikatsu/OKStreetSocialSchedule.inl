@@ -6,7 +6,10 @@ bool AOKStreetSocialScene::BusyWithPlayer(int32 I) const{
  return S.Target==I||S.Companion==I||S.OutingGirl==I||S.Pair.Partner==I||(S.Facility!=INDEX_NONE&&S.FacilityCharacter==I)||S.PrivateGirl==I
   ||S.ApproachGirl==I||S.ArriveAfterLift.Contains(I)||S.SleepGirl==I||S.SleepGirl2==I||S.RestroomGirl==I||S.SoloGirl==I||S.PendingIntimacy==I||S.Party.Contains(I)
   ||S.InspectSlot==I // in the inspection room (OKStreetSocialInspect.inl)
-  ||S.OnaniGirl==I; // touching herself on the street (OKStreetSocialOnani.inl): her schedule waits
+  ||S.OnaniGirl==I // touching herself on the street (OKStreetSocialOnani.inl): her schedule waits
+  // He pressed E beside her while the cast was still loading, or called out to her: she waits for him, her plan does
+  // not walk her off meanwhile (胡桃 left 13:36→13:43 while the loading line told him to wait for her, 攻略 R2 #15).
+  ||S.TalkWaitGirl==I||S.TalkWaitAfter.Contains(I);
 }
 
 // Test switch: every spot taken as in furniture and no try reachable, so each ask runs SpotFor's whole search to its
@@ -15,6 +18,106 @@ static TAutoConsoleVariable<int32> CVarOKStreetSpotForceSearch(TEXT("ok.street.S
  TEXT("Test: heroines' spots all taken as in furniture with no try reachable, so SpotFor runs its search to the budget and logs its time."));
 static TAutoConsoleVariable<float> CVarOKStreetSpotSearchMs(TEXT("ok.street.SpotSearchMs"),25.f,
  TEXT("Street: the game-thread time (ms) one SpotFor search may spend routing its tries before it stands her at the first clear one and asks again in 2 s."));
+
+// Spots by a toilet or a shower are not where she spends her time (washing aside). 胡桃's leisure at the cafeteria was
+// its 5F twin room's desk chair (seat5, the fifth seat of the place's list for the fifth heroine), and her row spot 130 cm
+// to its side (rows of five, below) stood her 54 cm from that room's toilet: every talk with her there had the toilet
+// stall and the sink behind her (攻略 R2 #17/#20). 0: as before (the guard's switch, ok.Street.Test spotwater).
+static TAutoConsoleVariable<int32> CVarOKStreetSpotByWater(TEXT("ok.street.SpotByWater"),1,
+ TEXT("Street: 1 keeps heroines' activity spots (not washing) 150 cm or more from toilets and showers; 0 as before 攻略 R2 #17."));
+static constexpr float OKStreetWaterClearCm=150.f;
+// The toilets and showers in and around a place (the anchor table's kinds, ok-rules anchor_find, any place's: the
+// cafeteria's 5F room has its toilet listed under the cafeteria and its shower under "sc"), asked once per place.
+static const TArray<FVector>& OKStreetWaterSpots(const FOKStreetSceneState& S,const FOKStreetPlace& P){
+ static TMap<FString,TArray<FVector>> Known;if(const TArray<FVector>* Was=Known.Find(P.Id))return *Was;
+ static const TArray<FVector> None;
+ FBox Box(ForceInit);for(const FBox& R:P.Rooms)Box+=R;if(!Box.IsValid)Box=FBox(P.Door-FVector(3000),P.Door+FVector(3000));
+ auto Request=OKRulesRequest(TEXT("anchor_find"));TArray<TSharedPtr<FJsonValue>> Kinds,Near;
+ for(const TCHAR* K:{TEXT("toilet"),TEXT("shower")})Kinds.Add(MakeShared<FJsonValueString>(K));
+ const FVector C=Box.GetCenter();for(const double V:{C.X,C.Y,C.Z})Near.Add(MakeShared<FJsonValueNumber>(V));
+ Request->SetArrayField(TEXT("kinds"),Kinds);Request->SetArrayField(TEXT("near"),Near);
+ Request->SetNumberField(TEXT("radius"),Box.GetExtent().Size2D()+OKStreetWaterClearCm+200.0);Request->SetNumberField(TEXT("limit"),0);
+ const TSharedPtr<FJsonObject> Answer=OKRulesEval(S,Request);if(!Answer.IsValid())return None; // rules not up yet: asked again next time
+ TArray<FVector>& Out=Known.Add(P.Id);
+ for(const auto& V:Answer->GetArrayField(TEXT("anchors"))){const TSharedPtr<FJsonObject>* Row=nullptr;if(!V->TryGetObject(Row))continue;
+  const TArray<TSharedPtr<FJsonValue>>* Pos=nullptr;if((*Row)->TryGetArrayField(TEXT("pos"),Pos)&&Pos->Num()==3)Out.Add(FVector((*Pos)[0]->AsNumber(),(*Pos)[1]->AsNumber(),(*Pos)[2]->AsNumber()));}
+ return Out;
+}
+// The nearest toilet or shower on her floor within reach of a spot (cm, xy), or a big number.
+static float OKStreetWaterDistance(const TArray<FVector>& Water,const FVector& At){
+ float Best=1e9f;for(const FVector& W:Water)if(FMath::Abs(W.Z-At.Z)<100.f)Best=FMath::Min(Best,float(FVector::Dist2D(W,At)));return Best;
+}
+
+// Her own room in the girls' dorm (攻略 R2 #48): she sleeps in its bed and, upstairs, takes only its anchors (the
+// anchors with no room, the shared spaces, as before). Given at her first need there by ok-rules dorm_room (dorm.rs:
+// the first free room in room order; all held, the room of a heroine not in this cast), kept by her stable id in the
+// save. Before, the bed was the roster index's, beds[(slot-1) % beds]: another roster put her in another heroine's bed,
+// and any room's desk or vanity was hers to use. 0: as before (the reverse test's switch).
+static TAutoConsoleVariable<int32> CVarOKStreetDormOwnRoom(TEXT("ok.street.DormOwnRoom"),1,
+ TEXT("Street: 1 each heroine has her own room in the girls' dorm (kept in the save by her stable id): its bed and its anchors only; 0 as before, the bed by roster index and any room's anchors 攻略 R2 #48."));
+static bool OKStreetIsGirlsDorm(const FOKStreetPlace& P){return FCString::Strcmp(P.Id,TEXT("girls_dorm"))==0;}
+// In a girls' room: an anchor with a room, upstairs in the girls' dorm. The 1F rooms are the lounge with its kitchen
+// (d1-0102) and the small rooms by it, shared as before (with every room filtered, nobody went to the lounge).
+static bool OKStreetInGirlsRoom(const FOKStreetPlace& P,const FOKStreetModelAnchor& A){return OKStreetIsGirlsDorm(P)&&!A.Room.IsEmpty()&&OKStreetGirlsDormRoom(P,A.Position);}
+// The boys' rooms: upstairs in the boys' dorm, rooms with a room id (攻略 R2 #50). The same shape as the girls' dorm (400
+// in-room seats upstairs); a heroine is brought there by a meeting he set (a promise block, SpotFor picks her spot), and
+// is never given a spot in a boy's bedroom. The 1F lounge (d2-0102) is shared as before.
+static TAutoConsoleVariable<int32> CVarOKStreetBoysDormRooms(TEXT("ok.street.BoysDormRooms"),1,
+ TEXT("Street: 1 keeps heroines out of the boys' dorm's upstairs rooms (their anchors are never her spot); 0 as before 攻略 R2 #50."));
+static bool OKStreetInBoysRoom(const FOKStreetPlace& P,const FOKStreetModelAnchor& A){
+ return FCString::Strcmp(P.Id,TEXT("boys_dorm"))==0&&!A.Room.IsEmpty()&&OKStreetPlaceFloor(P,A.Position)>1;}
+// A private room in a dorm: a girls' room or a boys' room (the anchors guard 3 counts).
+static bool OKStreetInDormRoom(const FOKStreetPlace& P,const FOKStreetModelAnchor& A){return OKStreetInGirlsRoom(P,A)||OKStreetInBoysRoom(P,A);}
+// The candidate filter SpotFor uses (and ok.Street.Test dormspots asks directly): whether a heroine whose room is Mine may
+// be given this anchor. Not another heroine's room; with no room (every room held by this cast) no girls' room at all;
+// never a boys' room.
+static bool OKStreetDormAnchorAllowed(const FOKStreetPlace& P,const FOKStreetModelAnchor& A,const FString& Mine){
+ if(OKStreetInBoysRoom(P,A))return CVarOKStreetBoysDormRooms.GetValueOnGameThread()==0;
+ if(CVarOKStreetDormOwnRoom.GetValueOnGameThread()==0||!OKStreetInGirlsRoom(P,A))return true;
+ return !Mine.IsEmpty()&&A.Room==Mine;}
+// Which of the place's spots is hers (攻略 R2 #50): her rank among this cast's stable ids (okId / card sha), not her place
+// in the roster, which a different roster changed (her seat, her bed outside the dorm, her place in the row; #49).
+// 0: the roster index, as before (the reverse test).
+static TAutoConsoleVariable<int32> CVarOKStreetSpotByIdentity(TEXT("ok.street.SpotByIdentity"),1,
+ TEXT("Street: 1 spreads heroines over a place's spots by the order of their stable ids; 0 by roster index, as before 攻略 R2 #50."));
+static int32 OKStreetCastRank(const FOKStreetSceneState& S,int32 I){
+ if(CVarOKStreetSpotByIdentity.GetValueOnGameThread()==0||!S.Manifest.Characters.IsValidIndex(I))return FMath::Max(0,I-1);
+ const FString Her=OKStreetStableId(S.Manifest.Characters[I]);int32 Rank=0;
+ for(int32 J=1;J<S.Manifest.Characters.Num();++J)if(J!=I){const FString Id=OKStreetStableId(S.Manifest.Characters[J]);if(Id<Her||(Id==Her&&J<I))++Rank;}
+ return Rank;}
+// ok.Street.Test dormspots: every in-room anchor SpotFor gives while it is set (actor, anchor, her room, the anchor's).
+struct FOKStreetDormGiven{int32 Actor=0;FString Anchor,Mine,Room;};
+static TArray<FOKStreetDormGiven>* GOKStreetDormRecord=nullptr;
+// Her room in the dorm, or empty (not a heroine, no rooms in the data, or every room held by a heroine of this cast).
+// Overflow: with no room, which of the beds outside the rooms is hers (ok-rules dorm.rs overflow_rank, by stable id).
+static FString OKStreetDormRoomOf(FOKStreetSceneState& S,const FOKStreetPlace& Dorm,int32 I,int32* Overflow=nullptr){
+ if(Overflow)*Overflow=0;
+ if(I<=0||!S.Manifest.Characters.IsValidIndex(I))return FString();
+ const FString Id=OKStreetStableId(S.Manifest.Characters[I]);
+ TArray<FString> Rooms;for(const auto& A:Dorm.Anchors)if(A.Name.StartsWith(TEXT("bed"))&&!A.Room.IsEmpty()&&OKStreetGirlsDormRoom(Dorm,A.Position))Rooms.AddUnique(A.Room);
+ static TMap<int32,FString> Told; // once per heroine and room
+ if(const FString* Have=S.Store.DormRooms.Find(Id);Have&&Rooms.Contains(*Have)){
+  if(Told.FindRef(I)!=*Have){Told.Add(I,*Have);UE_LOG(LogTemp,Display,TEXT("Street dorm room: actor=%d id=%s room=%s (kept)"),I,*Id,**Have);}
+  return *Have;}
+ auto Request=OKRulesRequest(TEXT("dorm_room"));TArray<TSharedPtr<FJsonValue>> R,Present;
+ for(const FString& Room:Rooms)R.Add(MakeShared<FJsonValueString>(Room));
+ for(int32 K=1;K<S.Manifest.Characters.Num();++K)Present.Add(MakeShared<FJsonValueString>(OKStreetStableId(S.Manifest.Characters[K])));
+ auto Assigned=MakeShared<FJsonObject>();for(const auto& Pair:S.Store.DormRooms)Assigned->SetStringField(Pair.Key,Pair.Value);
+ Request->SetArrayField(TEXT("rooms"),R);Request->SetArrayField(TEXT("present"),Present);Request->SetObjectField(TEXT("assigned"),Assigned);Request->SetStringField(TEXT("her"),Id);
+ const TSharedPtr<FJsonObject> Answer=OKRulesEval(S,Request);if(!Answer.IsValid())return FString(); // rules not up yet: asked again next time
+ const TSharedPtr<FJsonObject>* Back=nullptr;
+ if(Answer->TryGetObjectField(TEXT("assigned"),Back)){S.Store.DormRooms.Reset();for(const auto& Pair:(*Back)->Values){FString V;if(Pair.Value.IsValid()&&Pair.Value->TryGetString(V)&&!V.IsEmpty())S.Store.DormRooms.Add(FString(*Pair.Key),V);}}
+ FString Room,Reclaimed;Answer->TryGetStringField(TEXT("room"),Room);Answer->TryGetStringField(TEXT("reclaimed"),Reclaimed);
+ {double Rank=0;if(Overflow&&Answer->TryGetNumberField(TEXT("overflow"),Rank))*Overflow=FMath::Max(0,int32(Rank));}
+ Told.Add(I,Room);
+ UE_LOG(LogTemp,Display,TEXT("Street dorm room: actor=%d id=%s room=%s (%s) rooms=%d held=%d"),I,*Id,Room.IsEmpty()?TEXT("-"):*Room,
+  Room.IsEmpty()?TEXT("none: every room held by this cast"):Reclaimed.IsEmpty()?TEXT("assigned"):*(TEXT("reclaimed from ")+Reclaimed),Rooms.Num(),S.Store.DormRooms.Num());
+ // Guard 2: no room held by two heroines (the rules' own count, and the store's as it is now).
+ TMap<FString,int32> Count;for(const auto& Pair:S.Store.DormRooms)++Count.FindOrAdd(Pair.Value);
+ const TArray<TSharedPtr<FJsonValue>>* Shared=nullptr;const int32 RulesShared=Answer->TryGetArrayField(TEXT("shared"),Shared)?Shared->Num():0;
+ for(const auto& Pair:Count)if(Pair.Value>1||RulesShared>0){UE_LOG(LogTemp,Warning,TEXT("Street dorm room: SHARED room=%s held by %d heroines (rules shared=%d)"),*Pair.Key,Pair.Value,RulesShared);}
+ return Room;
+}
 
 // Where she stands in a place: an anchor that suits what she is doing, spread out so heroines do not overlap.
 FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FString& Kind,float& Yaw) const{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_SpotFor);
@@ -30,11 +133,41 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
   {TEXT("errand"),{TEXT("counter"),TEXT("shelf"),TEXT("food"),TEXT("stand")}},{TEXT("social"),{TEXT("seat"),TEXT("table"),TEXT("bench"),TEXT("counter")}},
   {TEXT("bath"),{TEXT("bath"),TEXT("lounge"),TEXT("seat")}},{TEXT("promise"),{TEXT("seat"),TEXT("table"),TEXT("bench"),TEXT("fountain"),TEXT("counter")}}};
  const FOKStreetModelAnchor* Found=nullptr;
+ // Not by a toilet or a shower (OKStreetWaterSpots, above), unless she is washing or asleep (a bed's own room).
+ const bool AwayFromWater=CVarOKStreetSpotByWater.GetValueOnGameThread()!=0&&Kind!=TEXT("bath")&&Kind!=TEXT("sleep");
+ static const TArray<FVector> NoWater;const TArray<FVector>& Water=AwayFromWater?OKStreetWaterSpots(*State,*P):NoWater;
+ auto ByWater=[&](const FVector& At){return AwayFromWater&&OKStreetWaterDistance(Water,At)<OKStreetWaterClearCm;};
+ // The girls' dorm: her own room (OKStreetDormRoomOf, 攻略 R2 #48). Guard 3: every in-room anchor she is given is in it.
+ const bool OwnRoom=OKStreetIsGirlsDorm(*P)&&CVarOKStreetDormOwnRoom.GetValueOnGameThread()!=0;
+ int32 Overflow=0;const FString Mine=OKStreetIsGirlsDorm(*P)?OKStreetDormRoomOf(*State,*P,I,&Overflow):FString();
+ const int32 Rank=OKStreetCastRank(*State,I); // her place among this cast's spots (OKStreetCastRank, 攻略 R2 #50)
+ auto InGirlsRoom=[&](const FOKStreetModelAnchor& A){return OKStreetInGirlsRoom(*P,A);};
+ auto Others=[&](const FOKStreetModelAnchor& A){return !OKStreetDormAnchorAllowed(*P,A,Mine);};
+ auto Given=[&](const FOKStreetModelAnchor& A){
+  if(GOKStreetDormRecord)GOKStreetDormRecord->Add({I,A.Name,Mine,A.Room}); // every anchor given (dormspots sorts them)
+  if(!InGirlsRoom(A))return;
+  static TSet<FString> Seen;const FString Key=FString::Printf(TEXT("%d %s %s"),I,*A.Name,*Mine);if(Seen.Contains(Key))return;Seen.Add(Key);
+  if(A.Room==Mine){UE_LOG(LogTemp,Display,TEXT("Street dorm spot: actor=%d her_room=%s anchor=%s anchor_room=%s ok"),I,*Mine,*A.Name,*A.Room);}
+  else{UE_LOG(LogTemp,Warning,TEXT("Street dorm spot: actor=%d her_room=%s anchor=%s anchor_room=%s VIOLATION"),I,Mine.IsEmpty()?TEXT("-"):*Mine,*A.Name,*A.Room);}};
+ // Asleep in the girls' dorm: her room's bed; no room (every room held by this cast), a bed outside the girls' rooms (the
+ // two by the 1F lounge, #23's, only then); none, the lounge below.
+ if(Kind==TEXT("sleep")&&OwnRoom){
+  TArray<const FOKStreetModelAnchor*> Beds;for(const auto& A:P->Anchors)if(A.Name.StartsWith(TEXT("bed"))&&(Mine.IsEmpty()?!OKStreetGirlsDormRoom(*P,A.Position):InGirlsRoom(A)&&A.Room==Mine))Beds.Add(&A);
+  Beds.Sort([](const FOKStreetModelAnchor& X,const FOKStreetModelAnchor& Y){return X.Name<Y.Name;});
+  // No room: the heroines of this cast without one take those beds one each in the order of their stable ids (the
+  // rules' overflow rank, dorm.rs overflow_rank, cargo-tested on a reordered cast of 20), not the roster's (another
+  // roster would have moved her, #49); more of them than beds, the rest sleep in the lounge (below), not two in one bed.
+  const int32 K=Mine.IsEmpty()?Overflow:0;
+  if(Beds.IsValidIndex(K)){const auto* Bed=Beds[K];Yaw=Bed->Yaw;Given(*Bed);
+   static TMap<int32,FString> Told;if(Told.FindRef(I)!=Bed->Name){Told.Add(I,Bed->Name);
+    UE_LOG(LogTemp,Display,TEXT("Street sleep: actor %d sleeps in %s %s (floor %d, girls' room %d, her room %s)"),I,P->Id,*Bed->Name,OKStreetPlaceFloor(*P,Bed->Position),int32(OKStreetGirlsDormRoom(*P,Bed->Position)),Mine.IsEmpty()?TEXT("-"):*Mine);}
+   return Bed->Position;}
+ }
  // Asleep: in a bed of the place, each heroine in her own, the lower floors first; in the girls' dorm in the girls' rooms
  // upstairs, not the two by the 1F lounge (OKStreetSleepBeds, 攻略 R2 #23). No bed: the lounge.
- if(Kind==TEXT("sleep")){
+ else if(Kind==TEXT("sleep")){
   const TArray<const FOKStreetModelAnchor*> Beds=OKStreetSleepBeds(*P,[P](const FVector& At){return OKStreetGirlsDormRoom(*P,At);});
-  if(!Beds.IsEmpty()){const auto* Bed=Beds[(I-1)%Beds.Num()];Yaw=Bed->Yaw;
+  if(!Beds.IsEmpty()){const auto* Bed=Beds[Rank%Beds.Num()];Yaw=Bed->Yaw;Given(*Bed);
    // Which bed, once each time it changes (her room or not: where he may or may not go).
    static TMap<int32,FString> Told;if(Told.FindRef(I)!=Bed->Name){Told.Add(I,Bed->Name);
     UE_LOG(LogTemp,Display,TEXT("Street sleep: actor %d sleeps in %s %s (floor %d, girls' room %d)"),I,P->Id,*Bed->Name,OKStreetPlaceFloor(*P,Bed->Position),int32(OKStreetGirlsDormRoom(*P,Bed->Position)));}
@@ -46,8 +179,17 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
  // eats at: three heroines stood pressed behind his chair), spread over the heroines.
  if(!Found)if(const auto* Names=Wanted.Find(Kind.StartsWith(TEXT("class"))?FString(TEXT("class")):Kind))for(const FString& N:*Names){
   // Only anchors inside the place (the cafe's street-side counter left a heroine "on shift" out on the street).
-  TArray<const FOKStreetModelAnchor*> All,Free;for(const auto& A:P->Anchors)if(A.Name.StartsWith(N)&&OKStreetInsidePlace(*P,A.Position)){All.Add(&A);if(FVector::Dist2D(A.Position,State->Male)>250.f)Free.Add(&A);}
-  const auto& Use=Free.IsEmpty()?All:Free;if(!Use.IsEmpty()){Found=Use[(I-1)%Use.Num()];break;}}
+  // In the girls' dorm not another heroine's room (攻略 R2 #48).
+  TArray<const FOKStreetModelAnchor*> All,Free;for(const auto& A:P->Anchors)if(A.Name.StartsWith(N)&&OKStreetInsidePlace(*P,A.Position)&&!ByWater(A.Position)&&!Others(A)){All.Add(&A);if(FVector::Dist2D(A.Position,State->Male)>250.f)Free.Add(&A);}
+  TArray<const FOKStreetModelAnchor*> Use=Free.IsEmpty()?All:Free;
+  // Her own time in the girls' dorm (leisure, study, rest): her own room's spots first (攻略 R2 #50: picked by roster
+  // index from ~450 seats, the first ten were always the shared ones and her room's never came up). Not for what she
+  // does with him there (a promise, an encounter): he may not go upstairs.
+  if(OwnRoom&&!Mine.IsEmpty()&&(Kind==TEXT("leisure")||Kind==TEXT("study")||Kind==TEXT("rest"))){
+   TArray<const FOKStreetModelAnchor*> Hers;for(const auto* A:Use)if(InGirlsRoom(*A)&&A->Room==Mine)Hers.Add(A);
+   if(!Hers.IsEmpty())Use=MoveTemp(Hers);}
+  if(!Use.IsEmpty()){Found=Use[Rank%Use.Num()];break;}}
+ if(Found)Given(*Found);
  FVector Spot=Found?Found->Position:(P->Rooms.IsEmpty()?P->Door:P->Rooms[0].GetCenter());
  if(!Found&&!P->Rooms.IsEmpty())Spot.Z=P->Rooms[0].Min.Z;
  Yaw=Found?Found->Yaw:0;
@@ -61,7 +203,7 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
  // A row spot inside furniture is moved: the drink shop's work fell back to a seat, the second row 70 cm behind it was
  // in its table, and the ground snap stood 爱丽丝 on the tabletop for her whole shift (round 7, 2026-11-14). The row
  // in front, then the line without a row, then the anchor itself; nothing clear (or the world not loaded there): as before.
- const FRotator Turn(0,Yaw,0);const float Side=(((I-1)%5)-2)*65.f,Row=((I-1)/5)*70.f;
+ const FRotator Turn(0,Yaw,0);const float Side=((Rank%5)-2)*65.f,Row=(Rank/5)*70.f; // by her rank, not the roster (#50)
  const FVector RowSpot=Spot+Turn.RotateVector(FVector(-Row,Side,0));
  // Her row spot is still in the place: the convenience store's table is 13 cm inside its west wall, and heroine 10's row
  // spot (1.3 m to the side, 70 cm back) stood her outside it on the second floor; she dropped to the street, was "not at
@@ -74,6 +216,7 @@ FVector AOKStreetSocialScene::SpotFor(int32 I,const FString& PlaceId,const FStri
   // says which one failed, for the log (one "is blocked" sent the next reader to the map's furniture for a heroine that
   // stood in another's place).
   auto Blocker=[&](const FVector& At)->const TCHAR*{FCollisionQueryParams Q(SCENE_QUERY_STAT(StreetSpotClear),false,this);
+   if(ByWater(At))return TEXT("is by a toilet or a shower");
    // Not where another heroine already stands (刻晴 and 爱丽丝 were both moved to the same free spot by the booth).
    for(const auto& Other:State->Agents)if(Other.Slot!=I&&FVector::Dist2D(Other.Position,At)<50.f&&FMath::Abs(Other.Position.Z-At.Z)<100.f)return TEXT("is taken by another heroine");
    // A seat or a tabletop under her feet, traced from above her head (the ground snap's 70 cm start is under a table's top).
@@ -531,6 +674,11 @@ void AOKStreetSocialScene::TickCommutes(float Dt){
  for(auto It=S.CalledHeld.CreateIterator();It;++It){const int32 G=It.Key();
   if(SceneTime()<It.Value()){if(S.Agents.IsValidIndex(G-1)&&S.Target!=G&&S.Companion!=G)S.Agents[G-1].Held=true;continue;} // still waiting for him
   if(S.Target!=G&&S.Companion!=G&&S.Agents.IsValidIndex(G-1)){S.Agents[G-1].Held=false;UE_LOG(LogTemp,Display,TEXT("Street call: actor %d waited for him and walks on"),G);}It.RemoveCurrent();}
+ // Waited for him while the cast loaded and the 12 s after it are over: her own hold comes back (攻略 R2 #15).
+ for(auto It=S.TalkWaitAfter.CreateIterator();It;++It){const int32 G=It.Key();if(SceneTime()<It.Value())continue;
+  if(S.Target!=G&&S.Companion!=G&&S.Agents.IsValidIndex(G-1)){if(const bool* Was=S.TalkWaitWasHeld.Find(G))S.Agents[G-1].Held=*Was;
+   UE_LOG(LogTemp,Display,TEXT("Street talk wait: actor %d waited for him and goes on with her day"),G);}
+  S.TalkWaitWasHeld.Remove(G);It.RemoveCurrent();}
  TArray<int32> Done;
  for(auto& Pair:S.Commutes){
   const int32 I=Pair.Key;TArray<FVector>& Path=Pair.Value;if(!S.Agents.IsValidIndex(I-1)){Done.Add(I);continue;}

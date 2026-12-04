@@ -80,6 +80,31 @@ struct FOKFreeTalkLine {
 };
 
 constexpr int32 OKFreeTalkLogLimit = 500;
+
+// The history window lists every line said, not only free talk (cut 14: with the topic buttons alone it stayed at
+// 「历史记录（0）」 however long they talked, because only the AI's free talk wrote into the log). A scripted line (topic,
+// greeting, invitation, touch...) is held from the moment it is queued, his words and hers as shown, and goes into the
+// log once it has been said (FinishLine); a line that failed or was replaced was never said and leaves nothing.
+struct FOKStreetPendingLineLog { FString Him, Her; };
+// Appends what was held: his line first (when he had one), then hers. Returns how many entries were added.
+inline int32 OKStreetHistoryCommitLine(TArray<FOKFreeTalkLine>& Log, int64& Serial, FOKStreetPendingLineLog& Pending,
+ const FString& CharacterId, const FString& HimName, const FString& HerName, const FString& Time) {
+ int32 Added = 0;
+ auto Add = [&](bool Player, FString Text) {
+  Text.TrimStartAndEndInline();
+  // His source lines come quoted (「…」) and the window quotes his lines itself: 「「…」」 otherwise.
+  if (Player && Text.Len() >= 2 && Text.StartsWith(TEXT("「")) && Text.EndsWith(TEXT("」"))) Text = Text.Mid(1, Text.Len() - 2);
+  if (Text.IsEmpty()) return;
+  FOKFreeTalkLine Line; Line.Serial = ++Serial; Line.Player = Player; Line.Text = MoveTemp(Text);
+  Line.CharacterId = CharacterId; Line.Speaker = Player ? HimName : HerName; Line.Time = Time;
+  Log.Add(MoveTemp(Line)); ++Added;
+ };
+ Add(true, MoveTemp(Pending.Him)); Add(false, MoveTemp(Pending.Her)); Pending = {};
+ if (Log.Num() > OKFreeTalkLogLimit) Log.RemoveAt(0, Log.Num() - OKFreeTalkLogLimit);
+ return Added;
+}
+// The history button's count: the lines the history window lists.
+inline int32 OKStreetHistoryCount(const TArray<FOKFreeTalkLine>& Log) { return Log.Num(); }
 constexpr int32 OKFreeTalkReplayCount = 20;
 constexpr double OKFreeTalkQuietSeconds = 180.0; // real seconds his silence is welcome after she asks him to keep quiet (about 72 street minutes)
 // Per-girl memory budget in characters, and what a trim keeps (trimming in one large step keeps the

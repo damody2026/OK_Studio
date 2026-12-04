@@ -3665,6 +3665,45 @@ void UOKCharacterController::OnPairSelected(FString Item,ESelectInfo::Type Type)
     }
     if(PairStateCombo->GetSelectedOption()==State)OnPairStateSelected(State,ESelectInfo::Direct);else PairStateCombo->SetSelectedOption(State);
 }
+static TAutoConsoleVariable<int32> CVarOkPairFrameAtStart(TEXT("ok.PairFrameAtStart"),0,
+    TEXT("1: frame a pair right after its pose starts, before the pose and the Studio style's scale are on them (the old way, for the reverse test)."));
+namespace
+{
+    // What the pair looked like on the last check: their head joints (world z) and their scales.
+    struct FOkPairSettle{int32 Ticks=0,Still=0;float Head[2]={NAN,NAN};FVector Scale[2]={FVector::ZeroVector,FVector::ZeroVector};double Start=FPlatformTime::Seconds();bool bFramed=false;};
+    float OkHeadZ(const AKKPreviewActor* A){
+        if(!IsValid(A)||!A->BodySkel||A->BodySkel->GetBoneIndex(TEXT("cf_j_head"))==INDEX_NONE)return NAN;
+        return float(A->BodySkel->GetBoneLocation(TEXT("cf_j_head")).Z);}
+    void OkPairSettleStep(TWeakObjectPtr<UOKCharacterController> Weak,int32 Gen,TSharedRef<FOkPairSettle> S){
+        UOKCharacterController* C=Weak.Get();if(!C||Gen!=C->PairFrameGeneration||!C->GetWorld())return;
+        AKKPreviewActor* const Pair[2]={C->PreviewActor.Get(),C->PartnerActor.Get()};if(!IsValid(Pair[0])||!IsValid(Pair[1]))return;
+        // Settled: the pose has been shown at least once (its clock moved), and for three checks in a row neither head joint
+        // jumped (3 cm, well above a frame of idle sway, well below the start pose's 1 m jump) nor either scale changed.
+        const bool bPlayed=IsValid(C->PairedPlayback)&&C->PairedPlayback->GetElapsed()>0.f;bool bMoved=false;
+        for(int32 K=0;K<2;++K){const float H=OkHeadZ(Pair[K]);const FVector Sc=Pair[K]->GetActorScale3D();
+            if(FMath::IsNaN(S->Head[K])||FMath::IsNaN(H)||FMath::Abs(H-S->Head[K])>3.f||!Sc.Equals(S->Scale[K],.001))bMoved=true;S->Head[K]=H;S->Scale[K]=Sc;}
+        S->Still=bPlayed&&!bMoved?S->Still+1:0;++S->Ticks;
+        const bool bTimeout=FPlatformTime::Seconds()-S->Start>3.;
+        if(S->Still>=2||bTimeout){
+            UE_LOG(LogTemp,Display,TEXT("OK pair frame: settled=%d after %d checks (%.0f ms) her head %.1f scale %.2f, his head %.1f scale %.2f, pose clock %.3f s"),
+                bTimeout?0:1,S->Ticks,(FPlatformTime::Seconds()-S->Start)*1000.,S->Head[0],S->Scale[0].X,S->Head[1],S->Scale[1].X,IsValid(C->PairedPlayback)?C->PairedPlayback->GetElapsed():-1.f);
+            if(!S->bFramed)Pair[0]->FramePairedPose(Pair[1]);
+            // The check: the box the camera was framed on holds her head where it is now that the pose has settled.
+            const FBox& Box=Pair[0]->LastPairFrameBox;const float Head=S->Head[0];
+            UE_LOG(LogTemp,Display,TEXT("OK pair frame check: framed %s, settled head z %.1f, framed box z [%.1f, %.1f] (%.0f cm tall), covers_head=%d"),
+                S->bFramed?TEXT("at start"):TEXT("once settled"),Head,Box.Min.Z,Box.Max.Z,Box.Max.Z-Box.Min.Z,Box.IsValid&&Head>=Box.Min.Z&&Head<=Box.Max.Z?1:0);
+            return;}
+        C->GetWorld()->GetTimerManager().SetTimerForNextTick([Weak,Gen,S](){OkPairSettleStep(Weak,Gen,S);});
+    }
+}
+void UOKCharacterController::FramePairWhenSettled(){
+    if(!IsValid(PreviewActor)||!IsValid(PartnerActor)||!GetWorld())return;
+    const int32 Gen=++PairFrameGeneration; // a newer pose (or the same one picked twice in a frame) takes over the wait
+    TSharedRef<FOkPairSettle> S=MakeShared<FOkPairSettle>();
+    // Reverse test: frame at once as before, and still wait for the pose to settle to run the same check on that box.
+    if(CVarOkPairFrameAtStart.GetValueOnGameThread()!=0){UE_LOG(LogTemp,Display,TEXT("OK pair frame: at start (ok.PairFrameAtStart 1)"));PreviewActor->FramePairedPose(PartnerActor);S->bFramed=true;}
+    OkPairSettleStep(TWeakObjectPtr<UOKCharacterController>(this),Gen,S);
+}
 void UOKCharacterController::OnPairStateSelected(FString Item,ESelectInfo::Type Type){
     if(Type!=ESelectInfo::Direct)NoteAction(TEXT("state"),Item);
     ++AnimationPrepareGeneration;PendingAnimationKind=-1;
@@ -3740,7 +3779,7 @@ void UOKCharacterController::OnPairStateSelected(FString Item,ESelectInfo::Type 
     ActiveBodyPairKey=FString::Printf(TEXT("%s:%d"),*P->GetStringField(TEXT("category")),P->GetIntegerField(TEXT("id")));
     OnPairSpeed(PairSpeedSlider?PairSpeedSlider->GetValue():.25f);
     if(GameAnimationParameters)GameAnimationParameters->SetVisibility(ESlateVisibility::Collapsed);
-    ShowPairStatus(FString::Printf(TEXT("%s · %s"),*PairCombo->GetSelectedOption(),*Item),true);PreviewActor->FramePairedPose(PartnerActor);
+    ShowPairStatus(FString::Printf(TEXT("%s · %s"),*PairCombo->GetSelectedOption(),*Item),true);FramePairWhenSettled();
     const double FramingDone=FPlatformTime::Seconds();
     StartPairBreath();
     UE_LOG(LogTemp,Display,TEXT("OK pair commit playback_ms=%.3f framing_ms=%.3f speech_ms=%.3f"),(PlaybackDone-CommitStart)*1000.,(FramingDone-PlaybackDone)*1000.,(FPlatformTime::Seconds()-FramingDone)*1000.);

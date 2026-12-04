@@ -10,6 +10,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetCalendarTest,
  "OpenKoikatsu.StreetSocial.Mind.Calendar",
  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FOKStreetCalendarTest::RunTest(const FString& Parameters){
+ // The label is a text-table message. This test opens nothing itself: under test the tables open on the first word asked
+ // for (OKStreetTextUnderTest). Before that it ran ahead of every test that opened them and got "ui.calendar.datetime_full"
+ // (2026-12-04; the street's own label was right, "2010/10/8（五） 11:53").
  TestEqual(TEXT("Day 0 at 08:00 is 2010-09-01 08:00"),OKStreetCalendarDateTime(0,8.0),FDateTime(2010,9,1,8,0,0));
  TestEqual(TEXT("02:00 of game day 0 is already the next calendar date"),OKStreetCalendarDateTime(0,2.0),FDateTime(2010,9,2,2,0,0));
  TestEqual(TEXT("Game day 122 is 2011-01-01"),OKStreetCalendarDateTime(122,10.0),FDateTime(2011,1,1,10,0,0));

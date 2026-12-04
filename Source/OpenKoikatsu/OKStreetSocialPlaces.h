@@ -45,6 +45,7 @@ struct FOKStreetModelAnchor {
  FString Name;
  FVector Position = FVector::ZeroVector;
  float Yaw = 0.f;
+ FString Room; // the room it stands in (city_places.json "room", e.g. "d1-0201"); empty in a shared space (攻略 R2 #48)
 };
 struct FOKStreetPlaceModel {
  TArray<FOKStreetModelSection> Sections;
@@ -604,6 +605,7 @@ inline void OKStreetApplyCityPlaces(TArray<FOKStreetPlace>& Out) {
   for (const auto& A : O->GetArrayField(TEXT("anchors"))) {
    const TSharedPtr<FJsonObject> Row = A->AsObject();
    FOKStreetModelAnchor Anchor; Anchor.Name = Row->GetStringField(TEXT("name")); Anchor.Position = OKStreetJsonVector(*Row, TEXT("pos")); Anchor.Yaw = float(Row->GetNumberField(TEXT("yaw")));
+   Row->TryGetStringField(TEXT("room"), Anchor.Room);
    P.Anchors.Add(Anchor);
   }
   Next.Add(MoveTemp(P));

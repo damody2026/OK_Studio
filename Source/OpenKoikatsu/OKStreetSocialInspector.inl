@@ -50,6 +50,61 @@ static void OKStreetInspectCommand(const TArray<FString>& Args,UWorld* World){
 }
 FString AOKStreetSocialScene::TestCommand(const TArray<FString>& Args){
  if(!State)return TEXT("no state");auto& S=*State;const FString What=Args.Num()?Args[0].ToLower():FString();
+ // nudgejudge <girl> <line...>: the R2 #31 judge on a line of ours, verdict logged only ("Street nudge judge: … (dry run)"),
+ // so lines close to a goodbye but not one can be put to the real model and prompt.
+ // spotwater [place]: every heroine's spot for every daytime activity in every place with a toilet or a shower (or the
+ // one named), each one 150 cm or more from them (攻略 R2 #17/#20); "Street spotwater:" lines name the ones that are not.
+ // With ok.street.SpotByWater 0 it measures the old choice: 胡桃 (5) at the cafeteria for leisure is one of them.
+ if(What==TEXT("spotwater")){
+  const FString Only=Args.Num()>1?Args[1]:FString();int32 Spots=0,Wet=0,Places=0;
+  for(const FOKStreetPlace& P:OKStreetPlaces()){if(!Only.IsEmpty()&&Only!=P.Id)continue;
+   const TArray<FVector>& Water=OKStreetWaterSpots(S,P);if(Water.IsEmpty())continue;++Places;
+   for(const TCHAR* Kind:{TEXT("leisure"),TEXT("meal"),TEXT("social"),TEXT("study"),TEXT("work"),TEXT("errand"),TEXT("rest"),TEXT("encounter"),TEXT("promise")})
+    for(int32 I=1;I<S.Manifest.Characters.Num()&&I<=S.Agents.Num();++I){float Yaw=0;const FVector At=SpotFor(I,P.Id,Kind,Yaw);++Spots;
+     const float Dist=OKStreetWaterDistance(Water,At);if(Dist>=OKStreetWaterClearCm)continue;++Wet;
+     UE_LOG(LogTemp,Display,TEXT("Street spotwater: actor %d %s %s at %s, %.0f cm from a toilet or shower"),I,P.Id,Kind,*At.ToCompactString(),Dist);}}
+  return FString::Printf(TEXT("spotwater: %d of %d spots by a toilet or shower (%d places with them, SpotByWater=%d)"),Wet,Spots,Places,CVarOKStreetSpotByWater.GetValueOnGameThread());}
+ // dormspots [place]: the dorms, 攻略 R2 #37/#48/#50. Two layers, each with its denominator:
+ //  given: SpotFor for every heroine and every kind, the anchors it gives in a dorm room (a girls' room upstairs in the
+ //   girls' dorm, a boys' room upstairs in the boys' dorm; seats and beds apart), and how many are not in her own room
+ //   (guard 3: a boys' room is never hers). Every pick is also listed by her stable id ("pick id=…"), so two rosters in
+ //   another order can be compared (the reorder test: none may change).
+ //  candidates: every anchor in a dorm room put to SpotFor's candidate filter (OKStreetDormAnchorAllowed) for every
+ //   heroine: how many it lets through, of those seats in her own room, and how many in another's room.
+ // ok.street.DormOwnRoom 0 / BoysDormRooms 0 / SpotByIdentity 0 are the reverse tests.
+ if(What==TEXT("dormspots")){
+  const FString Where=Args.Num()>1?Args[1]:FString(TEXT("girls_dorm"));
+  const FOKStreetPlace* Dorm=OKStreetFindPlace(Where);if(!Dorm)return TEXT("dormspots: no such place");
+  TArray<FOKStreetDormGiven> Given;GOKStreetDormRecord=&Given;int32 Asked=0;
+  for(const TCHAR* Kind:{TEXT("leisure"),TEXT("social"),TEXT("study"),TEXT("rest"),TEXT("encounter"),TEXT("promise"),TEXT("meal"),TEXT("work"),TEXT("errand"),TEXT("sleep")})
+   for(int32 I=1;I<S.Manifest.Characters.Num()&&I<=S.Agents.Num();++I){float Yaw=0;const int32 Before=Given.Num();const FVector At=SpotFor(I,Dorm->Id,Kind,Yaw);++Asked;
+    // The anchor she was given and her place in the row (what the choice is; "at" is after the step round furniture,
+    // a search with a time budget and caches by slot, not part of the choice).
+    UE_LOG(LogTemp,Display,TEXT("Street dormspots pick: id=%s kind=%s anchor=%s rank=%d at=%.0f,%.0f,%.0f"),*OKStreetStableId(S.Manifest.Characters[I]),Kind,
+     Given.Num()>Before?*Given.Last().Anchor:TEXT("-"),OKStreetCastRank(S,I),At.X,At.Y,At.Z);}
+  GOKStreetDormRecord=nullptr;
+  // Given in a dorm room apart from any other room (the 1F lounges): only the first are guard 3's.
+  int32 GivenSeats=0,GivenBeds=0,GivenOther=0,GivenElsewhere=0;
+  for(const auto& G:Given){const FOKStreetModelAnchor* A=Dorm->Anchors.FindByPredicate([&](const FOKStreetModelAnchor& X){return X.Name==G.Anchor;});
+   if(!A||!OKStreetInDormRoom(*Dorm,*A)){if(!G.Room.IsEmpty()){++GivenElsewhere;UE_LOG(LogTemp,Display,TEXT("Street dormspots: given actor=%d %s in %s (not a dorm room)"),G.Actor,*G.Anchor,*G.Room);}continue;}
+   (G.Anchor.StartsWith(TEXT("bed"))?GivenBeds:GivenSeats)++;
+   // His bed (the boys' dorm has one, in his room): a night there with him is the sleep-over, by design; listed apart.
+   if(OKStreetInBoysRoom(*Dorm,*A)&&G.Anchor.StartsWith(TEXT("bed"))){UE_LOG(LogTemp,Display,TEXT("Street dormspots: given actor=%d %s in %s (his bed: the sleep-over)"),G.Actor,*G.Anchor,*G.Room);continue;}
+   if(G.Room!=G.Mine){++GivenOther;UE_LOG(LogTemp,Warning,TEXT("Street dormspots: given actor=%d %s in %s, her room %s"),G.Actor,*G.Anchor,*G.Room,G.Mine.IsEmpty()?TEXT("-"):*G.Mine);}}
+  int32 InRooms=0,Checked=0,Let=0,LetSeatsMine=0,LetOther=0;
+  for(const auto& A:Dorm->Anchors)if(OKStreetInDormRoom(*Dorm,A))++InRooms;
+  if(InRooms>0)for(int32 I=1;I<S.Manifest.Characters.Num()&&I<=S.Agents.Num();++I){
+   const FString Mine=OKStreetIsGirlsDorm(*Dorm)?OKStreetDormRoomOf(S,*Dorm,I):FString();int32 Her=0;
+   for(const auto& A:Dorm->Anchors){if(!OKStreetInDormRoom(*Dorm,A))continue;++Checked;if(!OKStreetDormAnchorAllowed(*Dorm,A,Mine))continue;++Let;
+    if(!Mine.IsEmpty()&&A.Room==Mine){if(A.Name.StartsWith(TEXT("seat")))++LetSeatsMine,++Her;}else ++LetOther;}
+   if(!Mine.IsEmpty())UE_LOG(LogTemp,Display,TEXT("Street dormspots: actor=%d room=%s, %d seats of her room let through"),I,*Mine,Her);}
+  return FString::Printf(TEXT("dormspots %s (DormOwnRoom=%d BoysDormRooms=%d SpotByIdentity=%d): given %d in dorm rooms of %d asked (%d seats, %d beds), %d not in her room, %d in other rooms; candidates %d of %d checked let through (%d in-room anchors x heroines), %d seats in her own room, %d in another's room"),
+   *Where,CVarOKStreetDormOwnRoom.GetValueOnGameThread(),CVarOKStreetBoysDormRooms.GetValueOnGameThread(),CVarOKStreetSpotByIdentity.GetValueOnGameThread(),
+   GivenSeats+GivenBeds,Asked,GivenSeats,GivenBeds,GivenOther,GivenElsewhere,Let,Checked,InRooms,LetSeatsMine,LetOther);}
+ if(What==TEXT("nudgejudge")){
+  const int32 Girl=Args.Num()>1?FCString::Atoi(*Args[1]):0;if(!S.Manifest.Characters.IsValidIndex(Girl)||Girl==0)return TEXT("nudgejudge: no such girl");
+  TArray<FString> Words;for(int32 I=2;I<Args.Num();++I)Words.Add(Args[I]);const FString Line=FString::Join(Words,TEXT(" "));if(Line.IsEmpty())return TEXT("nudgejudge: no line");
+  JudgeNudgeLeave(Girl,Line,true);return FString::Printf(TEXT("nudgejudge: sent for actor %d: %s"),Girl,*Line);}
  if(What==TEXT("touch")){
   const int32 Girl=S.Target;if(!S.Manifest.Characters.IsValidIndex(Girl)||!S.RenderedRotations.IsValidIndex(Girl))return TEXT("touch: not talking with anyone");
   const int32 Region=Args.Num()>1?FCString::Atoi(*Args[1]):0;

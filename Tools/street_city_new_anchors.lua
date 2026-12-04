@@ -22,8 +22,11 @@ return function(ctx)
   local boxes = {}
   for _, g in ipairs(ctx.game_places) do for _, r in ipairs(g.rooms or {}) do
     if r.min then boxes[#boxes + 1] = { g = g, lo = r.min, hi = r.max, v = (r.max[1] - r.min[1]) * (r.max[2] - r.min[2]) } end end end
+  -- the rooms people sleep in own what stands in them (攻略 R2 #33, Tools/street_city_room_owners.lua)
+  for _, b in ipairs(ctx.rooms and ctx.rooms.boxes or {}) do boxes[#boxes + 1] = b end
   table.sort(boxes, function(a, b) return a.v < b.v end)
   local function owner(p)
+    if ctx.rooms then return ctx.rooms.owner(p, boxes) end
     for _, b in ipairs(boxes) do if p[1] >= b.lo[1] and p[1] <= b.hi[1] and p[2] >= b.lo[2] and p[2] <= b.hi[2] and p[3] >= b.lo[3] - 30 and p[3] <= b.hi[3] + 30 then return b.g end end
   end
   local function put(prefix, pos, yaw, kinds, o)
@@ -43,9 +46,15 @@ return function(ctx)
     return { { pos = { p[1] - tx, p[2] - ty, p[3] }, yaw = yaw }, { pos = { p[1] + tx, p[2] + ty, p[3] }, yaw = yaw } }
   end
   -- props by kind
+  -- Indoors: a prop of a room, or one standing in a room's box (Tools/street_city_room_at.lua). Only a room's area was
+  -- counted before: the TVs of motel_101/201 belong to the imore building (area kind "building") and were rows
+  -- "outdoors" inside the suites (攻略 R2 #48). A building's area alone does not make it indoors: its trash bins and
+  -- lamps stand at its doors, outside (counting it turned 320 rows indoors, a beach's bins among them).
+  local boxes = {}; for _, x in ipairs(ctx.area) do if x.kind == 'room' and x.min and x.max then boxes[#boxes + 1] = x end end
+  local room_at = dofile('Tools/street_city_room_at.lua')(boxes)
   for _, t in ipairs(ctx.props) do
     local a = t.a and ctx.area[t.a + 1] or nil; local r = BY_PROP[t.k]; local yaw = t.face and t.face - 90 or 0
-    local out = not a or a.kind ~= 'room'
+    local out = not (a and a.kind == 'room') and room_at(t.p) == nil
     if t.p[1] ~= 0 or t.p[2] ~= 0 then
       if r then put(r[1], t.p, yaw, r[2], { tags = r[3], privacy = r[4], area = a, outdoor = out }) end
       local home = a and HOME[a.type]

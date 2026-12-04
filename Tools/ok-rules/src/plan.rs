@@ -1176,7 +1176,12 @@ pub fn reachable(c: &Catalog, r: &Value) -> Result<Value, String> {
     if here.is_empty() {
         return Ok(keep(&b, need));
     }
+    // Free where she is: the thing itself does not move with her. Only the place was changed, and her day read "resting
+    // at home at the cafe" and "meeting friends at the cafe" (the friends were at the department store); 胡桃 then said
+    // the department store, and half an hour later the library, the next block (攻略 R2 #30, r2play1204a trace 54).
     b.place = here.to_string();
+    b.kind = "leisure".into();
+    b.activity.clear();
     Ok(json!({"block": b, "changed": true, "minutes": 0}))
 }
 
@@ -1290,6 +1295,12 @@ mod tests {
         // Leisure too far: she stays in the park; on the street she goes on.
         let a = ask(json!({"start": 1060, "end": 1100, "place": "sushi", "kind": "leisure"}), "park");
         assert_eq!(a["block"]["place"], "park");
+        // Meeting friends, or resting at home, too far away: free time in the park, not "resting at home in the park"
+        // (攻略 R2 #30).
+        for kind in ["social", "rest"] {
+            let a = ask(json!({"start": 1060, "end": 1100, "place": "sushi", "kind": kind, "activity": "x"}), "park");
+            assert_eq!((a["block"]["place"].as_str(), a["block"]["kind"].as_str(), a["block"]["activity"].as_str()), (Some("park"), Some("leisure"), Some("")), "{kind}: {a}");
+        }
         let a = ask(json!({"start": 1060, "end": 1100, "place": "sushi", "kind": "leisure"}), "");
         assert_eq!((a["changed"].as_bool(), a["block"]["place"].as_str()), (Some(false), Some("sushi")));
         // A class is a class.

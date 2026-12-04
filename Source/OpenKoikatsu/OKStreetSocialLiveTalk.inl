@@ -309,11 +309,15 @@ void AOKStreetSocialScene::TickFreeTalkTrace(double Now){
  S.TraceGirl=G;S.TraceSig=Sig;S.TraceAt=Wall;S.TracePos=A.Position;
 }
 
+// Tests only (攻略 R2 #23): 1 = she does not speak up when he is silent, so during a meal the only line of hers on is the
+// one the test asks for (her free-talk voice also holds the meal's end).
+static TAutoConsoleVariable<int32> CVarOKStreetDebugNoSilenceNudge(TEXT("ok.Street.DebugNoSilenceNudge"),0,TEXT("Tests: 1 = no 'player silent, she speaks up' (R2 #23 meal check). 0: as in play."));
 void AOKStreetSocialScene::FreeTalkSendNudge(bool Leaving){
  auto& S=*State;if(S.FreeTalkBusy)return;
- S.FreeTalkDraft=OKStreetFreeTalkNudge(FMath::RoundToInt(FPlatformTime::Seconds()-S.FreeTalkSilenceSince),Leaving);
+ if(CVarOKStreetDebugNoSilenceNudge.GetValueOnGameThread()!=0){UE_LOG(LogTemp,Verbose,TEXT("Free talk live: silence nudge held back (test switch)"));return;}
+ S.FreeTalkDraft=OKStreetFreeTalkNudge(FMath::RoundToInt(FPlatformTime::Seconds()-S.FreeTalkSilenceSince),Leaving);S.SilenceNudgeDraft=!Leaving;
  UE_LOG(LogTemp,Display,TEXT("Free talk live: player silent, she speaks up%s"),Leaving?TEXT(" and leaves"):TEXT(""));++S.LiveTestNudges;
- SendFreeTalk();
+ SendFreeTalk();S.SilenceNudgeDraft=false;
 }
 
 // After her goodbye: hands-free off, the activity and the talk end, and she walks off.

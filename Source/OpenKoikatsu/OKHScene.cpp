@@ -334,6 +334,17 @@ static void HSettingSet(const TCHAR* Name,float Value){if(auto* Var=HSettingVar(
 static const TCHAR* const HLightVars[]={TEXT("LightFrom"),TEXT("LightTint"),TEXT("LightRamp")};
 static void HSettingsLoad(){
     TArray<FString> Lines;FFileHelper::LoadFileToStringArray(Lines,*HSettingsFile());
+    // 攻略 R2: what this one-on-one inherits. Every key of the file, each marked against the program's default, so a run's
+    // readings can be told from a default run's (a sandbox starts from a copy of the player's file: Tools/run_street_social_development.lua).
+    {FString Keys;int32 NonDefault=0;
+     for(const FString& Line:Lines){FString Name,Value;if(!Line.Split(TEXT("="),&Name,&Value))continue;FString Mark=TEXT("no default");
+         if(Name==TEXT("SkinLit")||Name==TEXT("TongueLength"))Mark=TEXT("not carried over");
+         else for(const FHSetting& S:HSettings)if(S.Var&&Name==S.Var){const bool bSame=FMath::IsNearlyEqual(FCString::Atof(*Value),S.Default,1e-4f);
+             Mark=bSame?TEXT("default"):FString::Printf(TEXT("NOT default %g"),S.Default);NonDefault+=bSame?0:1;break;}
+         Keys+=FString::Printf(TEXT(" %s=%s(%s)"),*Name,*Value,*Mark);}
+     FString Own;const bool bOwn=FParse::Value(FCommandLine::Get(),TEXT("-OKSettingsDir="),Own);
+     UE_LOG(LogTemp,Display,TEXT("H settings inherited: file=%s (%s) keys=%d not_default=%d:%s"),*HSettingsFile(),
+         bOwn?TEXT("this run's own copy, started from the player's file"):TEXT("the player's file"),Lines.Num(),NonDefault,Keys.IsEmpty()?TEXT(" (none: every setting at its default)"):*Keys);}
     for(const FString& Line:Lines){FString Name,Value;if(Line.Split(TEXT("="),&Name,&Value)){if(Name==TEXT("SkinLit"))continue; /* every one-on-one starts toon (user, 2026-11-12): not carried over */
         if(Name==TEXT("TongueLength"))continue; /* her tongue as her card has it, 1, in every one-on-one (user, 2026-11-14) */for(const FHSetting& S:HSettings)if(S.Var&&Name==S.Var)HSettingSet(S.Var,FCString::Atof(*Value));
         for(const TCHAR* Light:HLightVars)if(Name==Light)if(auto* Var=HSettingVar(Light))Var->Set(*Value,ECVF_SetByConsole);}}
@@ -3809,7 +3820,7 @@ int32 UOKHScenePanel::SiruSide() const{
 }
 // A bone of theirs in the world (the male skeleton may name its bones like hers).
 static bool HBone(AKKPreviewActor* A,const TCHAR* Name,FVector& Out);
-void UOKHScenePanel::LookAtCrotch(float Distance,float Pitch,float Turn,bool bFront){
+void UOKHScenePanel::LookAtCrotch(float Distance,float Pitch,float Turn,bool bFront){KK_CAM_WRITER();
     // Where his penis is in her: her crotch from beside her body (across the line from her hips to her head), a little above.
     auto* Girl=Gallery?Gallery->PreviewActor.Get():nullptr;FVector At,Head,Hips;
     if(!IsValid(Girl)||!Girl->StudioCam||!HBone(Girl,TEXT("J_Kokan"),At)||!HBone(Girl,TEXT("j_head"),Head)||!HBone(Girl,TEXT("j_hips"),Hips))return;
@@ -3840,7 +3851,7 @@ void UOKHScenePanel::LookAtCrotch(float Distance,float Pitch,float Turn,bool bFr
         if(Distance<Was)UE_LOG(LogTemp,Display,TEXT("H scene: front camera in to %.0f cm, out of the props"),Distance);}
     Girl->OrbitDistance=FMath::Clamp(Distance,15.f,650.f);Girl->ApplyOrbitCamera();
 }
-void UOKHScenePanel::LookAtFace(float Distance,float Turn){
+void UOKHScenePanel::LookAtFace(float Distance,float Turn){KK_CAM_WRITER();
     // Where her nose points from her head: the camera that way, at her face's height and tilt (down at him, up at the ceiling).
     auto* Girl=Gallery?Gallery->PreviewActor.Get():nullptr;FVector Head,Nose;
     if(!IsValid(Girl)||!Girl->StudioCam||!HBone(Girl,TEXT("j_head"),Head)||!HBone(Girl,TEXT("J_Nose_tip"),Nose))return;
@@ -3919,7 +3930,7 @@ static FBox HBodyBox(AKKPreviewActor* A){
     if(!Box.IsValid)return IsValid(A)?A->GetComponentsBoundingBox(true):Box;
     Box=Box.ExpandBy(15.f);Box.Max.Z+=12.f;return Box; // the flesh around the bones, the top of the head
 }
-void UOKHScenePanel::FrameCamera(){ TRACE_CPUPROFILER_EVENT_SCOPE(OK_HFrameCamera);
+void UOKHScenePanel::FrameCamera(){ TRACE_CPUPROFILER_EVENT_SCOPE(OK_HFrameCamera);KK_CAM_WRITER();
     auto* Girl=Gallery?Gallery->PreviewActor.Get():nullptr;if(!IsValid(Girl)||!Girl->StudioCam)return;
     const FString Key=FString::Printf(TEXT("%d|%d|%d"),Mode,ActivePose,ActiveAibu);const double Now=FPlatformTime::Seconds();
     // Once, as the scene opens: after that the view is the player's, nothing on the panel moves it (user 2026-11-07).

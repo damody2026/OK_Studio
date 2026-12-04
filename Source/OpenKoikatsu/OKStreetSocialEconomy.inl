@@ -746,10 +746,36 @@ void AOKStreetSocialScene::TickMeal(float Dt){
  }
  // She said she cannot eat any more (stop_eating) at 99: her dish is not waiting for her either. Counted as waiting,
  // the meal never ended and "walk me home after" never came (R3-247).
+ // Her line still being said, or said only a moment ago (its reading time, FinishLine): the meal's end waits for it. It
+ // came the same second and "菜都吃完了" with her "time to go" took the box from her answer to his topic before it could
+ // be read (攻略 R2 #23: 「很有趣，去找找」).
+ const double SceneNow=SceneTime();
+ const bool HerLineOn=S.Node!=INDEX_NONE||S.CollectedActive||S.RelationshipPending||OKCrowdRuntimeSpeechActive(this,Her)||SceneNow<S.HerLineReadUntil;
  {bool Waiting=false;for(const auto& D:S.Table)if(D.Percent>0.f&&(!D.ForHer||!D.Served||(CanEat(DishOwner(D),D)&&!S.StopEating)))Waiting=true;
-  // Nobody at the table can eat any more (she alone, full with her soup half left): the eating is over for what they
-  // do next (TickThenAction), the dishes stay.
-  if(!Waiting&&AnyLeft)S.TableClearedAt=SceneTime();
+  if(!Waiting&&HerLineOn){if(!S.MealEndWaitLogged){S.MealEndWaitLogged=true;
+    // Which of hers it waits for, so the record says it without working it out afterwards (a topic item's answer, a
+    // scripted line, her free-talk voice, or only the reading time of what she said).
+    TArray<FString> For;
+    if(S.CollectedActive)For.Add(TEXT("topic item answer"));
+    if(S.Node!=INDEX_NONE)For.Add(FString::Printf(TEXT("scripted line %s"),S.Catalogue.Nodes.IsValidIndex(S.Node)?*S.Catalogue.Nodes[S.Node].Id:TEXT("?")));
+    if(S.RelationshipPending)For.Add(TEXT("relationship step"));
+    if(OKCrowdRuntimeSpeechActive(this,Her))For.Add(S.Node==INDEX_NONE&&!S.CollectedActive?TEXT("her voice (free talk)"):TEXT("her voice"));
+    // The reading time belongs to the line that set it (FinishLine): while a line is still being said, HerLineReadUntil
+    // is the one before's, so it is printed only with the line it came from, never as this line's (it read 17468225.2,
+    // a line from three minutes earlier, while she was saying collected-p32-17287).
+    const bool Reading=SceneNow<S.HerLineReadUntil;
+    if(Reading)For.Add(TEXT("reading time"));
+    UE_LOG(LogTemp,Display,TEXT("Street meal: the table is done at scene %.1f s; it waits for her line: %s (%s)"),SceneNow,*FString::Join(For,TEXT(", ")),
+     Reading?*FString::Printf(TEXT("line %s readable until %.1f s"),*S.HerLineReadId,S.HerLineReadUntil):TEXT("her line is still on; its reading time starts when it is said"));}return;}
+  const bool WasWaiting=S.MealEndWaitLogged;S.MealEndWaitLogged=false;
+  // Nobody at the table can eat any more: the eating is over for what they do next (TickThenAction). The dishes stay
+  // when some are left; when all are eaten the table is cleared below at this same time, set here first so the line
+  // below prints this meal's time, not the one before's (it printed 17468233.2, the meal before).
+  if(!Waiting)S.TableClearedAt=SceneTime();
+  // The wait above let go: said, so "it ended after her line" is seen, not worked out from nothing being logged (R2 #23).
+  if(WasWaiting)UE_LOG(LogTemp,Display,TEXT("Street meal: her line is done at scene %.1f s; the wait lets go (%s; last line %s readable until %.1f s; %s)"),SceneNow,
+   Waiting?TEXT("she can eat again, the meal goes on"):AnyLeft?TEXT("the meal is over, the rest stays"):TEXT("everything is eaten"),*S.HerLineReadId,S.HerLineReadUntil,
+   Waiting?TEXT("the table stays"):*FString::Printf(TEXT("TableClearedAt %.1f s"),S.TableClearedAt));
   if(!Waiting&&AnyLeft&&Eaters.Num()>1){S.Message=OKT(TEXT("ui.economy.everyone_full"));RememberMeal(Eaters);S.Table.Reset();S.TableClearedAt=SceneTime();UE_LOG(LogTemp,Display,TEXT("Street meal: everyone is full, the rest is left"));RefreshUI();return;}}
  if(!AnyLeft){
   S.Message=OKT(TEXT("ui.economy.all_dishes_eaten"));RememberMeal(Eaters);S.Table.Reset();S.TableClearedAt=SceneTime();
@@ -757,7 +783,7 @@ void AOKStreetSocialScene::TickMeal(float Dt){
   // Eaten clean and still hungry (below mind.rs hungry_mood's 25): said next to it, not only in her status far above.
   // 惠惠 at 10 after the explosion's pancake and cocoa said "all eaten, my strength is back to full" (R6-167).
   if(Satiety<25.f)S.TellHer.Add(OKMsg(TEXT("ui.scene.game_fact_note"),{{TEXT("fact"),OKT(TEXT("ui.economy.eaten_still_hungry_fact"))}}));
-  UE_LOG(LogTemp,Display,TEXT("Street meal: everything eaten (her satiety %.0f)"),Satiety);RefreshUI();
+  UE_LOG(LogTemp,Display,TEXT("Street meal: everything eaten at scene %.1f s (her satiety %.0f)"),SceneNow,Satiety);RefreshUI();
  }
 }
 
@@ -985,7 +1011,7 @@ void AOKStreetSocialScene::FinishGift(int32 Her,const FString& ItemId,const FStr
   // What it did, in the box as a topic does: the box kept the last topic's "好感 50 → 55" while the gift had raised her
   // to 74 (bug list 12). And she shows it (motions.rs event_reaction), not only the notice.
   const auto After=OKStreetViewRelation(S.Store,HerId,S.Manifest.TalkBudget);
-  S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness);
+  S.Message=OKStreetFormatSavedTopicResult(Before.Favor,After.Favor,Before.Lewdness,After.Lewdness,IntimacyOffered(Her));
   PlayRulesReaction(Her,*Answer);
   // And her words for it when no model speaks for her: the note asking the model to answer the gift was refused with no AI
   // talk, so a gift taken was a gesture and "she accepted" without a word (攻略 R2 #12).

@@ -75,6 +75,14 @@ inline constexpr int32 OKStreetFriendFavorCap = 200;
 inline constexpr float OKStreetConfessAcceptFavor = 50.f, OKStreetConfessRefuseFavor = -50.f;
 inline constexpr float OKStreetLewdnessCap = 100.f;
 inline constexpr float OKStreetTalkRangeCm = 250.f;
+// NpcIdleTick's hold-over (OKStreetSocialAmbient.inl): a frame she did not move, the walk of her last step is still
+// shown within 0.4 s of scene time, so one-frame stalls do not flash her idle. Only her own walk: taken over by
+// something else (Held, not the companion) the shown walk is not hers (攻略 R2 #42 (B)); HoldWhileHeld is the old rule.
+inline constexpr double OKStreetIdleHoldSeconds = 0.4;
+inline bool OKStreetIdleKeepsLastWalk(bool Held, bool Companion, bool HoldWhileHeld, bool HasLastStep, double SinceLastStep) {
+ const bool Own = !Held || Companion || HoldWhileHeld;
+ return Own && HasLastStep && SinceLastStep < OKStreetIdleHoldSeconds;
+}
 inline constexpr float OKStreetBodyClearance = 70.f;
 inline constexpr float OKStreetWalkSpeed = 110.f;
 inline constexpr float OKStreetMaleWalkSpeed = 160.f;
@@ -329,8 +337,16 @@ struct FOKStreetCompany {
  FOKStreetEstate Estate; // property, hired people, mortgages, ledger (OKStreetSocialProperty.h)
 };
 
+// The topic questions he has been through today, with any heroine (OKStreetHeAnsweredRecord below): one list, his, with
+// its day. In the save: a load the same day brings it back (攻略 R2 #10, cut 13: kept only in the scene, a save and load
+// emptied it, and another girl asked him again what he had answered before the save).
+struct FOKStreetHeAnswered { int32 Day = INDEX_NONE; TArray<FString> Branches; };
+using FOKStreetHeAnsweredMap = TMap<FString, FOKStreetHeAnswered>;
+
 struct FOKStreetStore {
  int32 Schema = OKStreetSocialSchema;
+ // His answered topics today (see FOKStreetHeAnswered); an old save without them: none answered yet.
+ FOKStreetHeAnsweredMap HeAnswered;
  TArray<FOKStreetHeroCompany> HeroCompanies; // heroines' own companies (OKStreetSocialProperty.h)
  bool TalkBudgetIsKks = false;
  bool FavorCapIsKksStepUp = false;
@@ -391,6 +407,8 @@ struct FOKStreetStore {
  // Campus: his studies, and each heroine's (by stable id), Docs/STREET_SOCIAL_CAMPUS_PLAN.md.
  FOKStreetAcademic PlayerAcademic;
  TMap<FString, FOKStreetAcademic> Academics;
+ // Her own room in the girls' dorm by stable id (ok-rules dorm.rs dorm_room, 攻略 R2 #48): given at her first need, kept.
+ TMap<FString, FString> DormRooms;
  int32 NextRumor = 1;
  // His bank: savings interest, time deposits, card, student loan, bills, net-worth history (OKStreetSocialBank.h).
  FOKStreetBanking Banking;
@@ -560,8 +578,21 @@ inline FString OKStreetFormatSignedSocialDelta(float Delta) {
  return Delta > 0.f && !Body.StartsWith(TEXT("+")) ? TEXT("+") + Body : Body;
 }
 
-inline FString OKStreetFormatSavedTopicResult(float FavorBefore, float FavorAfter, float LewdBefore, float LewdAfter) {
- return OKMsg(TEXT("ui.rules.saved_social_change"), {{TEXT("favor_before"), FString::FromInt(FMath::RoundToInt(FavorBefore))}, {TEXT("favor_after"), FString::FromInt(FMath::RoundToInt(FavorAfter))}, {TEXT("favor_delta"), *OKStreetFormatSignedSocialDelta(float(FMath::RoundToInt(FavorAfter) - FMath::RoundToInt(FavorBefore)))}, {TEXT("lewd_before"), *OKStreetFormatSocialNumber(LewdBefore)}, {TEXT("lewd_after"), *OKStreetFormatSocialNumber(LewdAfter)}, {TEXT("lewd_delta"), *OKStreetFormatSignedSocialDelta(LewdAfter - LewdBefore)}});
+// A favor change as the box shows it: whole points as before, but a change that is not 0 is never shown as "+0" (攻略 R2
+// #29: past the day's fade, talk.rs talk_gain_today, an answer she liked gave +0.2 and the whole-point rounding showed
+// "+0", the same as one she had no interest in). Under one point: one decimal and why it is small. Exactly 0 stays "+0".
+inline FString OKStreetFormatFavorDelta(float Before, float After) {
+ const float Delta = After - Before;
+ if (!FMath::IsFinite(Delta) || FMath::Abs(Delta) < 0.05f) return TEXT("+0");
+ const int32 Whole = FMath::RoundToInt(After) - FMath::RoundToInt(Before);
+ if (FMath::Abs(Delta) >= 1.f && Whole != 0) return Whole > 0 ? FString::Printf(TEXT("+%d"), Whole) : FString::FromInt(Whole);
+ const FString Shown = Delta > 0.f ? FString::Printf(TEXT("+%.1f"), Delta) : FString::Printf(TEXT("%.1f"), Delta);
+ return Delta > 0.f ? OKMsg(TEXT("ui.rules.favor_delta_fading"), {{TEXT("delta"), *Shown}}) : Shown;
+}
+
+// IntimacyOffered: whether the menu line after it lists "3 sex talk" (her stage, talk.rs topic_open "intimacy"; R2 #22).
+inline FString OKStreetFormatSavedTopicResult(float FavorBefore, float FavorAfter, float LewdBefore, float LewdAfter, bool IntimacyOffered = true) {
+ return OKMsg(IntimacyOffered ? TEXT("ui.rules.saved_social_change") : TEXT("ui.rules.saved_social_change_no_intimacy"), {{TEXT("favor_before"), FString::FromInt(FMath::RoundToInt(FavorBefore))}, {TEXT("favor_after"), FString::FromInt(FMath::RoundToInt(FavorAfter))}, {TEXT("favor_delta"), *OKStreetFormatFavorDelta(FavorBefore, FavorAfter)}, {TEXT("lewd_before"), *OKStreetFormatSocialNumber(LewdBefore)}, {TEXT("lewd_after"), *OKStreetFormatSocialNumber(LewdAfter)}, {TEXT("lewd_delta"), *OKStreetFormatSignedSocialDelta(LewdAfter - LewdBefore)}});
 }
 
 // Control hints (keys, Esc, topic menu) live behind the bottom-left "?" so the dialogue box keeps only what was said or
@@ -1288,6 +1319,28 @@ inline FOKStreetSaidLast OKStreetSaidLastOf(const FOKStreetSaidLastMap& Said, co
 }
 // Hers to write: the question when it is chosen, the line when it is finished.
 inline FOKStreetSaidLast& OKStreetSaidBy(FOKStreetSaidLastMap& Said, const FString& Who) { return Said.FindOrAdd(OKStreetSaidKey(Who)); }
+
+// The topic questions he has been through today, with whichever heroine (talk.rs topic `answered`): one list for him,
+// for the whole scene and every round of the day. Not hers: what she said is hers (FOKStreetSaidLast, one per
+// heroine), what he has answered is his, and another girl asking him the same thing again is the repeat (攻略 R2 #10,
+// cut 12: 三月七 asked k14, and the next round 安可 asked him k14 again, her own cooling knowing nothing of it).
+// `Who` is taken and not used as a key on purpose: it is the one place where someone would make it per heroine.
+// Kept in the save (FOKStreetStore::HeAnswered, cut 13).
+inline const FString& OKStreetHeAnsweredKey(const FString& Who) { static const FString Him = TEXT("him"); return Him; }
+inline void OKStreetHeAnsweredRecord(FOKStreetHeAnsweredMap& He, const FString& Who, int32 Day, const FString& Branch) {
+ FOKStreetHeAnswered& H = He.FindOrAdd(OKStreetHeAnsweredKey(Who));
+ if (H.Day != Day) { H.Day = Day; H.Branches.Reset(); }
+ H.Branches.AddUnique(Branch);
+}
+inline TArray<FString> OKStreetHeAnsweredOn(const FOKStreetHeAnsweredMap& He, const FString& Who, int32 Day) {
+ const FOKStreetHeAnswered* H = He.Find(OKStreetHeAnsweredKey(Who));
+ return H && H->Day == Day ? H->Branches : TArray<FString>();
+}
+inline void OKStreetPutHeAnswered(FJsonObject& Request, const FOKStreetHeAnsweredMap& He, const FString& Who, int32 Day) {
+ TArray<TSharedPtr<FJsonValue>> List;
+ for (const FString& B : OKStreetHeAnsweredOn(He, Who, Day)) List.Add(MakeShared<FJsonValueString>(B));
+ Request.SetArrayField(TEXT("answered"), List);
+}
 inline void OKStreetPutSaidLast(FJsonObject& Request, const FOKStreetSaidLastMap& Said, const FString& Who) {
  const FOKStreetSaidLast Hers = OKStreetSaidLastOf(Said, Who);
  Request.SetStringField(TEXT("previous_node"), Hers.Node);
@@ -1368,6 +1421,10 @@ inline FString OKStreetWriteSave(const FOKStreetStore& Store) {
  {TArray<TSharedPtr<FJsonValue>> ApptRows;for(const auto& A:Store.Appointments){auto O=MakeShared<FJsonObject>();O->SetNumberField(TEXT("id"),A.Id);O->SetStringField(TEXT("kind"),A.Kind);O->SetStringField(TEXT("heroine"),A.Heroine);O->SetStringField(TEXT("place"),A.Place);O->SetStringField(TEXT("label"),A.Label);O->SetNumberField(TEXT("start"),double(A.Start));O->SetNumberField(TEXT("grace"),A.Grace);if(A.Minutes>0)O->SetNumberField(TEXT("minutes"),A.Minutes);O->SetStringField(TEXT("status"),A.Status);if(!A.Payer.IsEmpty())O->SetStringField(TEXT("payer"),A.Payer);if(A.WorkedFrom>=0)O->SetNumberField(TEXT("worked_from"),double(A.WorkedFrom));if(A.ComingAt>=0)O->SetNumberField(TEXT("coming_at"),double(A.ComingAt));ApptRows.Add(MakeShared<FJsonValueObject>(O));}
   Root->SetArrayField(TEXT("appointments"),ApptRows);Root->SetNumberField(TEXT("next_appointment"),Store.NextAppointment);
   auto Black=MakeShared<FJsonObject>();TArray<FString> Keys;Store.Blacklist.GetKeys(Keys);Keys.Sort();for(const FString& K:Keys)Black->SetNumberField(K,Store.Blacklist[K]);Root->SetObjectField(TEXT("blacklist"),Black);}
+ // His answered topics today, with their day (cut 13): {"him": {"day": N, "branches": [...]}}.
+ {auto He=MakeShared<FJsonObject>();TArray<FString> Keys;Store.HeAnswered.GetKeys(Keys);Keys.Sort();
+  for(const FString& K:Keys){const FOKStreetHeAnswered& H=Store.HeAnswered[K];auto O=MakeShared<FJsonObject>();O->SetNumberField(TEXT("day"),H.Day);OKStreetWriteStringArray(O,TEXT("branches"),H.Branches);He->SetObjectField(K,O);}
+  Root->SetObjectField(TEXT("he_answered"),He);}
  {auto Bonds=MakeShared<FJsonObject>();TArray<FString> Keys;Store.BondHeat.GetKeys(Keys);Keys.Sort();for(const FString& K:Keys)Bonds->SetNumberField(K,Store.BondHeat[K]);Root->SetObjectField(TEXT("bonds"),Bonds);
   TArray<TSharedPtr<FJsonValue>> RumorRows;for(const auto& R:Store.Rumors){auto O=MakeShared<FJsonObject>();O->SetNumberField(TEXT("id"),R.Id);O->SetStringField(TEXT("text"),R.Text);O->SetStringField(TEXT("about"),R.About);O->SetStringField(TEXT("kind"),R.Kind);O->SetNumberField(TEXT("heat"),R.Heat);O->SetNumberField(TEXT("confidence"),R.Confidence);O->SetNumberField(TEXT("day"),R.Day);if(R.Minute>=0)O->SetNumberField(TEXT("minute"),R.Minute);OKStreetWriteStringArray(O,TEXT("known_by"),R.KnownBy);if(R.Heard.Num()){auto H=MakeShared<FJsonObject>();for(const auto& P:R.Heard)H->SetNumberField(P.Key,P.Value);O->SetObjectField(TEXT("heard"),H);}RumorRows.Add(MakeShared<FJsonValueObject>(O));}
   Root->SetArrayField(TEXT("rumors"),RumorRows);Root->SetNumberField(TEXT("next_rumor"),Store.NextRumor);}
@@ -1380,6 +1437,7 @@ inline FString OKStreetWriteSave(const FOKStreetStore& Store) {
   TArray<TSharedPtr<FJsonValue>> Heroes;for(const auto& H:Store.HeroCompanies)Heroes.Add(MakeShared<FJsonValueObject>(OKStreetWriteHeroCompany(H)));Root->SetArrayField(TEXT("hero_companies"),Heroes);}
  {auto Ac=MakeShared<FJsonObject>();Ac->SetObjectField(TEXT("player"),OKStreetAcademicJson(Store.PlayerAcademic));auto H=MakeShared<FJsonObject>();TArray<FString> Keys;Store.Academics.GetKeys(Keys);Keys.Sort();
   for(const FString& K:Keys)H->SetObjectField(K,OKStreetAcademicJson(Store.Academics[K]));Ac->SetObjectField(TEXT("heroines"),H);Root->SetObjectField(TEXT("academics"),Ac);}
+ {auto D=MakeShared<FJsonObject>();TArray<FString> Keys;Store.DormRooms.GetKeys(Keys);Keys.Sort();for(const FString& K:Keys)D->SetStringField(K,Store.DormRooms[K]);Root->SetObjectField(TEXT("dorm_rooms"),D);}
  Root->SetObjectField(TEXT("banking"),OKStreetBankingJson(Store.Banking));
  {auto Jobs=MakeShared<FJsonObject>();OKStreetWriteStringArray(Jobs,TEXT("held"),Store.PlayerJobs);auto Rating=MakeShared<FJsonObject>();TArray<FString> Keys;Store.JobRating.GetKeys(Keys);Keys.Sort();for(const FString& K:Keys)Rating->SetNumberField(K,Store.JobRating[K]);Jobs->SetObjectField(TEXT("rating"),Rating);Root->SetObjectField(TEXT("jobs"),Jobs);}
  {auto Wallet=MakeShared<FJsonObject>();Wallet->SetNumberField(TEXT("cash"),double(Store.PlayerCash));Wallet->SetNumberField(TEXT("bank"),double(Store.PlayerBank));OKStreetWriteStringArray(Wallet,TEXT("inventory"),Store.Inventory);{TSharedPtr<FJsonObject> E;if(!Store.Ext.IsEmpty()&&FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Store.Ext),E)&&E.IsValid())Root->SetObjectField(TEXT("ext"),E);}Root->SetObjectField(TEXT("wallet"),Wallet);Root->SetNumberField(TEXT("feelings_model"),2);Root->SetStringField(TEXT("currency"),Store.Region==TEXT("TW")?TEXT("TWD"):Store.Region==TEXT("US")?TEXT("USD"):TEXT("CNY"));Root->SetStringField(TEXT("region"),Store.Region);}
@@ -1460,6 +1518,12 @@ inline EOKStreetLoad OKStreetParseSave(const FString& Json, FOKStreetStore& Stor
  if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Root) || !Root) { Error = TEXT("save_json_invalid"); return EOKStreetLoad::Invalid; }
  double Schema = 0.0;
  if (!Root->TryGetNumberField(TEXT("schema"), Schema) || int32(Schema) < OKStreetSocialOldestSchema || int32(Schema) > OKStreetSocialSchema) { Error = TEXT("save_schema_unsupported"); return EOKStreetLoad::Invalid; }
+ // His answered topics today (cut 13). An old save has none: nothing answered yet, so every topic is still there to ask.
+ {const TSharedPtr<FJsonObject>* He=nullptr;
+  if(Root->TryGetObjectField(TEXT("he_answered"),He))for(const auto& P:(*He)->Values){const auto O=P.Value.IsValid()?P.Value->AsObject():nullptr;if(!O)continue;
+   FOKStreetHeAnswered H;double Day=0;if(!O->TryGetNumberField(TEXT("day"),Day))continue;H.Day=int32(Day);
+   const TArray<TSharedPtr<FJsonValue>>* Items=nullptr;if(O->TryGetArrayField(TEXT("branches"),Items))for(const auto& I:*Items){FString B;if(I.IsValid()&&I->TryGetString(B)&&!B.IsEmpty())H.Branches.AddUnique(B);}
+   Store.HeAnswered.Add(FString(*P.Key),MoveTemp(H));}}
  {const TArray<TSharedPtr<FJsonValue>>* ApptRows=nullptr;
   if(Root->TryGetArrayField(TEXT("appointments"),ApptRows))for(const auto& R:*ApptRows){const auto O=R.IsValid()?R->AsObject():nullptr;if(!O)continue;FOKStreetAppointment A;double V=0;
    if(O->TryGetNumberField(TEXT("id"),V))A.Id=int32(V);O->TryGetStringField(TEXT("kind"),A.Kind);O->TryGetStringField(TEXT("heroine"),A.Heroine);O->TryGetStringField(TEXT("place"),A.Place);O->TryGetStringField(TEXT("label"),A.Label);
@@ -1492,6 +1556,7 @@ inline EOKStreetLoad OKStreetParseSave(const FString& Json, FOKStreetStore& Stor
  {const TSharedPtr<FJsonObject>* Bk=nullptr;if(Root->TryGetObjectField(TEXT("banking"),Bk))OKStreetReadBanking(*Bk,Store.Banking);}
  {const TSharedPtr<FJsonObject>* Ac=nullptr;if(Root->TryGetObjectField(TEXT("academics"),Ac)){const TSharedPtr<FJsonObject>* P=nullptr;if((*Ac)->TryGetObjectField(TEXT("player"),P))OKStreetReadAcademic(*P,Store.PlayerAcademic);
   const TSharedPtr<FJsonObject>* H=nullptr;if((*Ac)->TryGetObjectField(TEXT("heroines"),H))for(const auto& Pair:(*H)->Values){FOKStreetAcademic A;OKStreetReadAcademic(Pair.Value.IsValid()?Pair.Value->AsObject():nullptr,A);Store.Academics.Add(FString(*Pair.Key),A);}}}
+ {const TSharedPtr<FJsonObject>* D=nullptr;if(Root->TryGetObjectField(TEXT("dorm_rooms"),D))for(const auto& Pair:(*D)->Values){FString R;if(Pair.Value.IsValid()&&Pair.Value->TryGetString(R)&&!R.IsEmpty())Store.DormRooms.Add(FString(*Pair.Key),R);}}
  {const TSharedPtr<FJsonObject>* Jobs=nullptr;if(Root->TryGetObjectField(TEXT("jobs"),Jobs)){const TArray<TSharedPtr<FJsonValue>>* Held=nullptr;if((*Jobs)->TryGetArrayField(TEXT("held"),Held))for(const auto& V:*Held){FString J;if(V.IsValid()&&V->TryGetString(J))Store.PlayerJobs.Add(J);}
   const TSharedPtr<FJsonObject>* Rating=nullptr;if((*Jobs)->TryGetObjectField(TEXT("rating"),Rating))for(const auto& P:(*Rating)->Values){double V=0;if(P.Value.IsValid()&&P.Value->TryGetNumber(V))Store.JobRating.Add(FString(*P.Key),FMath::Clamp(int32(V),0,100));}}}
  if (Root->HasField(TEXT("wallet"))) {

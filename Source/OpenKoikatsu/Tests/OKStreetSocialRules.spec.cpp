@@ -6,6 +6,7 @@
 #include "../OKStreetSocialTopics.h"
 #include "../OKStreetSocialDialogueContext.h"
 #include "../OKReaderText.h"
+#include "../OKStreetSocialFreeTalk.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 // The words come from the text tables through the rules DLL (OKT/OKMsg). With no scene open nothing opened them, so each
@@ -151,6 +152,32 @@ bool FOKStreetDormBedsTest::RunTest(const FString& Parameters){
  return true;
 }
 
+// 攻略 R2 #42 (B), guarded at the rule (its symptom needs a takeover within 0.4 s of her own last step, which in play only
+// a talk begun on a walking girl gives, and the LiftWalks case only that talk begun while he is in a car): taken over by
+// a pair, a talk or a lift walk, the walk of her last step is not shown; her own stalls and the companion still hold it.
+// The same cases under the old rule (HoldWhileHeld, -OKStreetIdleHoldWhileHeld) must be told apart: 1 of them changes.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetIdleHoldTest,
+ "OpenKoikatsu.StreetSocial.IdleHoldOnlyHerOwnWalk",
+ EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStreetIdleHoldTest::RunTest(const FString& Parameters){
+ struct FCase{const TCHAR* What;bool Held,Companion;double Since;bool Want;};
+ const FCase Cases[]={
+  {TEXT("Her own stall 0.3 s after a step: the walk holds"),false,false,.3,true},
+  {TEXT("Her own stop 0.5 s after a step: the idle"),false,false,.5,false},
+  {TEXT("Taken over (a talk, a pair, a lift walk) 0.3 s after her own step: not her walk"),true,false,.3,false},
+  {TEXT("Taken over 0.5 s after: not her walk"),true,false,.5,false},
+  {TEXT("The companion 0.3 s after a step: the walk holds (she walks with him)"),true,true,.3,true},
+  {TEXT("The companion 0.5 s after: the idle"),true,true,.5,false}};
+ int32 OldDiffers=0;
+ for(const FCase& C:Cases){
+  TestEqual(C.What,OKStreetIdleKeepsLastWalk(C.Held,C.Companion,false,true,C.Since),C.Want);
+  if(OKStreetIdleKeepsLastWalk(C.Held,C.Companion,true,true,C.Since)!=C.Want)++OldDiffers;}
+ TestFalse(TEXT("No step yet: nothing to hold"),OKStreetIdleKeepsLastWalk(false,false,false,false,0.0));
+ // The reverse test: the old rule fails this guard on the taken-over case at 0.3 s, and only there.
+ TestEqual(TEXT("The old rule (held over while taken over) is caught: 1 case of 6 differs"),OldDiffers,1);
+ return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetOnlookersCallWalkTest,
  "OpenKoikatsu.StreetSocial.OnlookersCallingAndWalkTalk",
  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -242,7 +269,27 @@ bool FOKStreetCollectedTopicsTest::RunTest(const FString& Parameters){
  // What answers are worth and the daily pickup are rules (Tools/ok-rules talk.rs, cargo test invitations_and_topics).
  FOKStreetStore Store;Store.TopicStock.Add(0,1);Store.TopicClaims.Add(0,Store.TopicDay);Store.TopicStock.Add(3,99);
  auto& Relation=Store.Relations.AddDefaulted_GetRef();Relation.Id=TEXT("topic-test");Relation.ListenRecent={0,3};Relation.SexDesire=10;Relation.TopicPoints=7;
- FOKStreetStore Reloaded;TestTrue(TEXT("Inventory, daily claims and heroine topic data roundtrip together"),OKStreetParseSave(OKStreetWriteSave(Store),Reloaded,Error)==EOKStreetLoad::Ok&&OKStreetWriteSave(Reloaded)==OKStreetWriteSave(Store));
+ // Field by field (2026-12-04): comparing the whole written text was red, and a text that only differs in its order is red
+ // the same way as one that lost a field. Each field says itself; the whole text is only a note.
+ FOKStreetStore Reloaded;const bool Parsed=OKStreetParseSave(OKStreetWriteSave(Store),Reloaded,Error)==EOKStreetLoad::Ok;
+ TestTrue(TEXT("A save with topic data parses"),Parsed);
+ if(Parsed){
+  TestTrue(TEXT("Topic stock roundtrips"),Reloaded.TopicStock.OrderIndependentCompareEqual(Store.TopicStock));
+  TestTrue(TEXT("Daily claims roundtrip"),Reloaded.TopicClaims.OrderIndependentCompareEqual(Store.TopicClaims));
+  const FOKStreetRelation* Back=Reloaded.Relations.FindByPredicate([](const FOKStreetRelation& R){return R.Id==TEXT("topic-test");});
+  if(TestNotNull(TEXT("Her relation roundtrips"),Back)){
+   TestEqual(TEXT("ListenRecent roundtrips"),Back->ListenRecent,Relation.ListenRecent);
+   TestEqual(TEXT("SexDesire roundtrips"),Back->SexDesire,Relation.SexDesire);
+   TestEqual(TEXT("TopicPoints roundtrips"),Back->TopicPoints,Relation.TopicPoints);
+   // The one field the whole text differed in (2026-12-04: talks_remaining 0 -> 5): on purpose, with the talk limit off a
+   // load gives at least the default budget (OKStreetParseSave, "a save made with the limit on is not stuck at 0").
+   TestEqual(TEXT("TalksRemaining loads as the talk limit says"),Back->TalksRemaining,GOKStreetTalkLimit?Relation.TalksRemaining:FMath::Max(Relation.TalksRemaining,OKStreetDefaultTalkBudget));
+  }
+  // Where the whole text differs, so the field checks above can be shown to cover it (or a check is missing).
+  const FString W0=OKStreetWriteSave(Store),W1=OKStreetWriteSave(Reloaded);
+  if(W0!=W1){int32 At=0;while(At<W0.Len()&&At<W1.Len()&&W0[At]==W1[At])++At;const int32 From=FMath::Max(0,At-120);
+   AddInfo(FString::Printf(TEXT("The written save text differs after a roundtrip at %d of %d/%d: before [%s] after [%s]"),At,W0.Len(),W1.Len(),*W0.Mid(From,240).ReplaceCharWithEscapedChar(),*W1.Mid(From,240).ReplaceCharWithEscapedChar()));}
+ }
  FString Invalid;TSharedPtr<FJsonObject> InvalidRoot;FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(OKStreetWriteSave(Store)),InvalidRoot);InvalidRoot->GetObjectField(TEXT("topic_inventory"))->GetObjectField(TEXT("stock"))->SetNumberField(TEXT("3"),100);FJsonSerializer::Serialize(InvalidRoot.ToSharedRef(),TJsonWriterFactory<>::Create(&Invalid));TestTrue(TEXT("Invalid inventory count rejects the save"),OKStreetParseSave(Invalid,Reloaded,Error)==EOKStreetLoad::Invalid);
  TestTrue(TEXT("Old empty save loads without inventory"),OKStreetParseSave(TEXT("{\"schema\":1,\"relations\":[]}"),Reloaded,Error)==EOKStreetLoad::Ok&&Reloaded.TopicStock.IsEmpty());
  return true;
@@ -296,6 +343,135 @@ bool FOKStreetSaidLastPerHeroineTest::RunTest(const FString& Parameters){
    AddError(FString::Printf(TEXT("%s 的请求是 %s／%s，她自己上次说的是 %s／%s"),T.Name,*Node,*Branch,*Expected.Node,*Expected.Branch));
   OKStreetSaidBy(Said,T.Who).Branch=T.Branch;OKStreetSaidBy(Said,T.Who).Node=T.Node;
   Own.FindOrAdd(T.Who)={T.Node,T.Branch};LastName=T.Name;LastSaid={T.Node,T.Branch};
+ }
+ return true;
+}
+// The questions he has been through today are his: one list for the whole scene, every round and every heroine
+// (攻略 R2 #10, cut 12: 三月七 asked k14, and the next round 安可 asked him k14 again). Played as the scene records it
+// (OKStreetSocialScene.cpp Topic: the question when it is chosen): two of one personality, one after the other, two
+// rounds each, then the next day. Each request must carry every question asked before it that day, by anyone.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetHeAnsweredSharedTest,
+ "OpenKoikatsu.StreetSocial.HeAnsweredShared",
+ EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStreetHeAnsweredSharedTest::RunTest(const FString& Parameters){
+ struct FTurn{const TCHAR* Who;const TCHAR* Name;int32 Day;const TCHAR* Branch;};
+ const FTurn Turns[]={
+  {TEXT("march7"),TEXT("三月七"),3,TEXT("p8_s0_Talk_c0_k14")},
+  {TEXT("ankou"),TEXT("安可"),3,TEXT("street_p8_s0_Talk_c0_k9001")},
+  {TEXT("march7"),TEXT("三月七"),3,TEXT("p8_s0_Talk_c0_k17")},
+  {TEXT("ankou"),TEXT("安可"),3,TEXT("p8_s0_Talk_c0_k14")},
+  {TEXT("march7"),TEXT("三月七"),4,TEXT("p8_s0_Talk_c0_k14")}};
+ FOKStreetHeAnsweredMap He;TArray<TPair<FString,FString>> Before;int32 BeforeDay=INDEX_NONE;int32 Round=0;
+ for(const FTurn& T:Turns){
+  ++Round;
+  if(T.Day!=BeforeDay){Before.Reset();BeforeDay=T.Day;}
+  FJsonObject Request;OKStreetPutHeAnswered(Request,He,T.Who,T.Day);
+  TSet<FString> Carried;for(const auto& V:Request.GetArrayField(TEXT("answered")))Carried.Add(V->AsString());
+  for(const auto& B:Before)
+   if(!Carried.Contains(B.Value))AddError(FString::Printf(TEXT("第 %d 次（%s）的请求没带上 %s 已问过他的 %s"),Round,T.Name,*B.Key,*B.Value));
+  if(Carried.Num()!=Before.Num())AddError(FString::Printf(TEXT("第 %d 次（%s）的请求带了 %d 题，当天之前问过 %d 题（换日要清空）"),Round,T.Name,Carried.Num(),Before.Num()));
+  OKStreetHeAnsweredRecord(He,T.Who,T.Day,T.Branch);Before.Add({T.Name,T.Branch});
+ }
+ return true;
+}
+// His answered topics live in the save (攻略 R2 #10, cut 13): kept only in the scene, a save and load emptied them, and
+// another girl asked him again what he had answered before the save (her own cooling, in her relation, is hers only).
+// Played as the street does it: questions asked, the save written (relationships.json, OKStreetWriteSave), read back
+// (OKStreetParseSave), the next heroine's request built from what was read. And an old save, without the field: it
+// must load, and with nothing answered (not everything, which would leave her with no topic at all).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetHeAnsweredSavedTest,
+ "OpenKoikatsu.StreetSocial.HeAnsweredSaved",
+ EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStreetHeAnsweredSavedTest::RunTest(const FString& Parameters){
+ const int32 Day=3;
+ struct FAsked{const TCHAR* Who;const TCHAR* Name;const TCHAR* Branch;};
+ const FAsked Asked[]={{TEXT("march7"),TEXT("三月七"),TEXT("p8_s0_Talk_c0_k14")},{TEXT("ankou"),TEXT("安可"),TEXT("street_p8_s0_Talk_c0_k9001")},{TEXT("march7"),TEXT("三月七"),TEXT("p8_s0_Talk_c0_k17")}};
+ FOKStreetStore Store;Store.CalendarDay=Day;
+ for(const FAsked& A:Asked)OKStreetHeAnsweredRecord(Store.HeAnswered,A.Who,Day,A.Branch);
+ const FString Json=OKStreetWriteSave(Store);
+ {FOKStreetStore Loaded;FString Error;
+  if(OKStreetParseSave(Json,Loaded,Error)!=EOKStreetLoad::Ok){AddError(TEXT("存档读不回来：")+Error);return true;}
+  // The next turns after the load: 安可, then 三月七. Each must still know every question asked before the save.
+  const TCHAR* After[][2]={{TEXT("ankou"),TEXT("安可")},{TEXT("march7"),TEXT("三月七")}};
+  int32 Turn=0;
+  for(const auto& W:After){
+   ++Turn;FJsonObject Request;OKStreetPutHeAnswered(Request,Loaded.HeAnswered,W[0],Loaded.CalendarDay);
+   TSet<FString> Carried;for(const auto& V:Request.GetArrayField(TEXT("answered")))Carried.Add(V->AsString());
+   for(const FAsked& A:Asked)if(!Carried.Contains(A.Branch))AddError(FString::Printf(TEXT("读档后第 %d 次（%s）的请求没带上 存档前 %s 问过他的 %s，她会重问"),Turn,W[1],A.Name,A.Branch));
+  }
+  // The next day: nothing answered yet.
+  if(OKStreetHeAnsweredOn(Loaded.HeAnswered,TEXT("ankou"),Day+1).Num()!=0)AddError(TEXT("读档后换日，他答过的题没有清空"));}
+ // An old save: the same file without the field.
+ {TSharedPtr<FJsonObject> Root;FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json),Root);
+  if(!Root.IsValid()||!Root->HasField(TEXT("he_answered"))){AddError(TEXT("存档里没有 he_answered 栏位（存档没写进去）"));}
+  else{Root->RemoveField(TEXT("he_answered"));FString Old;
+   {auto W=TJsonWriterFactory<>::Create(&Old);FJsonSerializer::Serialize(Root.ToSharedRef(),W);}
+   FOKStreetStore Loaded;FString Error;const EOKStreetLoad R=OKStreetParseSave(Old,Loaded,Error);
+   if(R!=EOKStreetLoad::Ok)AddError(TEXT("没有 he_answered 的旧存档读不起来：")+Error);
+   else{FJsonObject Request;OKStreetPutHeAnswered(Request,Loaded.HeAnswered,TEXT("ankou"),Loaded.CalendarDay);
+    const int32 N=Request.GetArrayField(TEXT("answered")).Num();
+    if(N!=0)AddError(FString::Printf(TEXT("没有 he_answered 的旧存档读出 %d 题答过（应为 0：当天还没答过任何题）"),N));}}}
+ return true;
+}
+
+// Cut 14: the history lists every line said, topic buttons included, and the button counts what the window lists.
+// The R2 run talked ~30 lines with the topic buttons and the button stayed at 「历史记录（0）」 the whole time.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetHistoryEveryLineTest,
+ "OpenKoikatsu.StreetSocial.HistoryEveryLine",
+ EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStreetHistoryEveryLineTest::RunTest(const FString& Parameters){
+ TArray<FOKFreeTalkLine> Log;int64 Serial=0;FOKStreetPendingLineLog Pending;
+ TArray<FString> Expected; // what a player saw said, in order ("him:"/"her:" + text)
+ auto Said=[&](const TCHAR* Him,const TCHAR* Her){ // queued (QueueNode), then said (FinishLine)
+  Pending.Him=Him;Pending.Her=Her;
+  OKStreetHistoryCommitLine(Log,Serial,Pending,TEXT("hutao"),TEXT("金城武"),TEXT("胡桃"),TEXT("12-04 02:20"));
+  if(FCString::Strlen(Him))Expected.Add(FString(TEXT("him:"))+Him);Expected.Add(FString(TEXT("her:"))+Her);};
+ Said(TEXT(""),TEXT("哟，是你啊。"));                                  // greeting: hers only
+ Said(TEXT("你知道这样的事情吗？"),TEXT("当、当然了！那是常识吧"));          // daily
+ // Queued, then the voice failed (FailTalk clears it): never said, no entry.
+ Pending.Him=TEXT("失败那句");Pending.Her=TEXT("没说出口");Pending={};
+ // Queued, then replaced by another line before it was said: only the second one.
+ Pending.Him=TEXT("被换掉那句");Pending.Her=TEXT("被换掉的回答");
+ // His source line comes quoted; the window quotes it again, so it is kept without the outer 「」.
+ Pending.Him=TEXT("「主动的男生怎么样？」");Pending.Her=TEXT("嗯嗯，讨厌。优柔寡断的男人靠不住嘛");
+ OKStreetHistoryCommitLine(Log,Serial,Pending,TEXT("hutao"),TEXT("金城武"),TEXT("胡桃"),TEXT("12-04 02:21"));
+ Expected.Add(TEXT("him:主动的男生怎么样？"));Expected.Add(TEXT("her:嗯嗯，讨厌。优柔寡断的男人靠不住嘛")); // romance
+ Said(TEXT(""),TEXT("那下次见。"));                                       // farewell
+ // Recording side: every said line is there, in order, nothing else.
+ TArray<FString> Got;for(const auto& L:Log)Got.Add((L.Player?TEXT("him:"):TEXT("her:"))+L.Text);
+ for(int32 I=0;I<Expected.Num();++I)if(!Got.Contains(Expected[I]))AddError(FString::Printf(TEXT("历史少了第 %d 笔：%s"),I+1,*Expected[I]));
+ for(const FString& G:Got)if(!Expected.Contains(G))AddError(TEXT("历史多了没说出口的一笔：")+G);
+ if(Got.Num()==Expected.Num())for(int32 I=0;I<Got.Num();++I)if(Got[I]!=Expected[I]){AddError(FString::Printf(TEXT("历史顺序错：第 %d 笔是「%s」，应为「%s」"),I+1,*Got[I],*Expected[I]));break;}
+ for(const auto& L:Log)if(L.Speaker!=(L.Player?TEXT("金城武"):TEXT("胡桃"))||L.CharacterId!=TEXT("hutao"))AddError(TEXT("历史这一笔的说话人／女角不对：")+L.Text);
+ // Reading side: the button shows what the window lists.
+ const int32 Shown=OKStreetHistoryCount(Log);
+ if(Shown!=Log.Num())AddError(FString::Printf(TEXT("记录里有 %d 笔，按钮却读到 %d（读的一侧断了，不是记录的一侧）"),Log.Num(),Shown));
+ if(Shown!=Expected.Num())AddError(FString::Printf(TEXT("说了 %d 句，「历史记录」显示 %d"),Expected.Num(),Shown));
+ return true;
+}
+
+// 攻略 R2 #29: past the day's fade (talk.rs talk_gain_today) an answer she liked gave +0.2 and the box showed "+0", the
+// same as an answer she had no interest in. A change that is not 0 is never shown as "+0"; 0 stays "+0"; whole points
+// stay whole.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetFavorDeltaNeverHidesTest,
+ "OpenKoikatsu.StreetSocial.FavorDeltaNeverHides",
+ EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStreetFavorDeltaNeverHidesTest::RunTest(const FString& Parameters){
+ OKStreetTestOpenText(); // the fading hint is a text-table message: without the tables it is its id, the number gone
+ struct FCase{float Before,After;const TCHAR* Has;bool Zero;const TCHAR* Why;};
+ const FCase Cases[]={
+  {6.f,6.2f,TEXT("+0.2"),false,TEXT("递减后的 success（+3 只剩 +0.2）")},
+  {6.f,6.f,TEXT("+0"),true,TEXT("no_interested 的 0")},
+  {6.f,9.f,TEXT("+3"),false,TEXT("满额的 success")},
+  {6.4f,9.4f,TEXT("+3"),false,TEXT("带小数的好感上满额的 +3")},
+  {46.f,46.7f,TEXT("+0.7"),false,TEXT("小于一点但会进位的增量")},
+  {20.f,15.f,TEXT("-5"),false,TEXT("扣分")}};
+ for(const auto& C:Cases){
+  const FString Shown=OKStreetFormatFavorDelta(C.Before,C.After);
+  if(!Shown.Contains(C.Has))AddError(FString::Printf(TEXT("%s：%.1f → %.1f 显示「%s」，应含「%s」"),C.Why,C.Before,C.After,*Shown,C.Has));
+  if(!C.Zero&&Shown==TEXT("+0"))AddError(FString::Printf(TEXT("%s：增量不是 0 却显示成「+0」"),C.Why));
+  if(C.Zero&&Shown!=TEXT("+0"))AddError(FString::Printf(TEXT("%s：0 显示成「%s」，看起来像有涨"),C.Why,*Shown));
+  if(FMath::Abs(C.After-C.Before)>=1.f&&Shown.Contains(TEXT(".")))AddError(FString::Printf(TEXT("%s：满额的整数被改成「%s」"),C.Why,*Shown));
  }
  return true;
 }

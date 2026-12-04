@@ -1,4 +1,5 @@
 #include "KKPreviewActor.h"
+#include "HAL/PlatformStackWalk.h"
 #include "KKPreviewLoadProfile.h"
 #include "KKModMaterials.h"
 #include "KKToonShadowBias.h"
@@ -8846,6 +8847,26 @@ bool AKKPreviewActor::AppendJointFramePoints(TArray<FVector>& Points) const
 			Points.Add(Center + FVector(Corner & 1 ? R : -R, Corner & 2 ? R : -R, Corner & 4 ? R : -R));
 		++Found;
 	}
+	// 攻略 R2 (ok.CamWriters 1): where the framing joints stand, from the session (what the box is built from) and from the
+	// displayed skeleton, in world z, with the transform that carries the session's joints into the world.
+	static IConsoleVariable* const CamWritersVar = IConsoleManager::Get().FindConsoleVariable(TEXT("ok.CamWriters"));
+	if (CamWritersVar && CamWritersVar->GetInt() != 0)
+	{
+		FString Line;
+		for (const TCHAR* Bone : {TEXT("cf_j_head"), TEXT("cf_j_hips"), TEXT("cf_j_toes_L")})
+		{
+			float Matrix[16];
+			const bool bSession = Session.BoneWorldMatrix(Bone, Matrix);
+			const double SessionZ = bSession ? World.TransformPosition(OKSkinPaletteToUnreal(Matrix).GetOrigin()).Z : 0.;
+			const int32 SkelBone = BodySkel ? BodySkel->GetBoneIndex(FName(Bone)) : INDEX_NONE;
+			const double ShownZ = SkelBone != INDEX_NONE ? BodySkel->GetBoneLocation(FName(Bone)).Z : 0.;
+			Line += FString::Printf(TEXT(" %s session=%s shown=%s"), Bone,
+				bSession ? *FString::Printf(TEXT("%.1f"), SessionZ) : TEXT("none"),
+				SkelBone != INDEX_NONE ? *FString::Printf(TEXT("%.1f"), ShownZ) : TEXT("none"));
+		}
+		UE_LOG(LogTemp, Display, TEXT("OK capture joints actor=%s world=%s scale=%s frame=%llu%s"), *GetName(),
+			*World.GetLocation().ToCompactString(), *World.GetScale3D().ToCompactString(), (unsigned long long)GFrameCounter, *Line);
+	}
 	return Found >= 6;
 }
 
@@ -11867,12 +11888,101 @@ void AKKPreviewActor::ResetOrbit(const FVector& Focus, const FVector& CamLoc)
 
 static void OkUpdateStudioBackdrop(UWorld* World,FBox Bounds,const TArray<FVector>& Cameras);
 
+// ---- Studio camera writer tags (攻略 R2, one-on-one framing) ----
+static TAutoConsoleVariable<int32> CVarOkCamWriters(TEXT("ok.CamWriters"),0,
+	TEXT("1: log every move of a studio camera with the chain of KK_CAM_WRITER stations (file:line) that made it, or 'untagged' and the caller frames. Prints only; at most 400 lines per switch-on."));
+static TArray<FString> GOkCamWriterStations;
+FKKCamWriterScope::FKKCamWriterScope(const TCHAR* File,int32 Line){if(IsInGameThread())GOkCamWriterStations.Add(FString::Printf(TEXT("%s:%d"),*FPaths::GetCleanFilename(File),Line));}
+FKKCamWriterScope::~FKKCamWriterScope(){if(IsInGameThread()&&GOkCamWriterStations.Num())GOkCamWriterStations.Pop(EAllowShrinking::No);}
+FString FKKCamWriterScope::Chain(){return FString::Join(GOkCamWriterStations,TEXT(" > "));}
+namespace OkCamWriter
+{
+	struct FWatch{TWeakObjectPtr<USceneComponent> Root;FVector Loc=FVector::ZeroVector;FRotator Rot=FRotator::ZeroRotator;};
+	static TArray<FWatch> GWatched;
+	static int32 GLines=0,GWasOn=0,GRepeat=0;static FString GLastKey;
+	static FString Callers(FString& Key)
+	{
+		uint64 Bt[24]={};const uint32 N=FPlatformStackWalk::CaptureStackBackTrace(Bt,24);
+		// Skip this function, OnMoved, the delegate broadcast and the scene component's own move plumbing:
+		// keep the first frames outside SceneComponent/delegate code.
+		static bool bInit=false;if(!bInit){FPlatformStackWalk::InitStackWalking();bInit=true;}
+		FString Out;int32 Kept=0;
+		for(uint32 I=2;I<N&&Kept<8;++I)
+		{
+			FProgramCounterSymbolInfo Info;FPlatformStackWalk::ProgramCounterToSymbolInfo(Bt[I],Info);
+			const FString Fn=ANSI_TO_TCHAR(Info.FunctionName);
+			if(Fn.Contains(TEXT("OkCamWriter"))||Fn.Contains(TEXT("KKVisWriterReport"))||Fn.Contains(TEXT("::OnVisibilityChanged"))||Fn.Contains(TEXT("::OnHiddenInGameChanged"))||Fn.Contains(TEXT("UActorComponent::"))||Fn.Contains(TEXT("SceneComponent"))||Fn.Contains(TEXT("Delegate"))||Fn.Contains(TEXT("Broadcast"))
+				||Fn.Contains(TEXT("SetActorLocation"))||Fn.Contains(TEXT("SetWorldLocation"))||Fn.Contains(TEXT("MoveComponent"))||Fn.Contains(TEXT("TBaseFunctorDelegateInstance")))continue;
+			Key+=FString::Printf(TEXT("%llx,"),Bt[I]);
+			Out+=Info.Filename[0]?FString::Printf(TEXT(" | %s %s:%d"),*Fn,*FPaths::GetCleanFilename(ANSI_TO_TCHAR(Info.Filename)),Info.LineNumber)
+				:FString::Printf(TEXT(" | %s!0x%llx"),ANSI_TO_TCHAR(Info.ModuleName),(unsigned long long)Info.OffsetInModule);
+			++Kept;
+		}
+		return Out;
+	}
+	static void OnMoved(USceneComponent* C,EUpdateTransformFlags,ETeleportType)
+	{
+		const int32 On=CVarOkCamWriters.GetValueOnGameThread();
+		if(On!=GWasOn){GWasOn=On;GLines=0;GRepeat=0;GLastKey.Reset();}
+		FWatch* W=GWatched.FindByPredicate([C](const FWatch& X){return X.Root.Get()==C;});
+		if(!W||!C)return;
+		const FVector L=C->GetComponentLocation();const FRotator R=C->GetComponentRotation();
+		const bool bMoved=FVector::Dist(L,W->Loc)>1.f||!R.Equals(W->Rot,.5f);
+		if(!bMoved)return;
+		const FVector From=W->Loc;W->Loc=L;W->Rot=R;
+		if(!On||GLines>=400)return;
+		const FString Stations=FKKCamWriterScope::Chain();
+		FString Key=Stations+TEXT("#");const FString Frames=Callers(Key);
+		if(Key==GLastKey){++GRepeat;return;}
+		if(GRepeat){UE_LOG(LogTemp,Display,TEXT("KK cam writer: (previous repeated %d times)"),GRepeat);GRepeat=0;++GLines;}
+		GLastKey=Key;++GLines;
+		AActor* Owner=C->GetOwner();
+		UE_LOG(LogTemp,Display,TEXT("KK cam writer: cam=%s frame=%llu stations=[%s] from=%s to=%s rot=%s callers:%s"),
+			Owner?*Owner->GetName():TEXT("?"),(unsigned long long)GFrameCounter,Stations.IsEmpty()?TEXT("untagged"):*Stations,
+			*From.ToCompactString(),*L.ToCompactString(),*R.ToCompactString(),*Frames);
+	}
+	static void Watch(ACameraActor* Cam)
+	{
+		USceneComponent* Root=Cam?Cam->GetRootComponent():nullptr;if(!Root)return;
+		GWatched.RemoveAll([](const FWatch& X){return !X.Root.IsValid();});
+		if(GWatched.ContainsByPredicate([Root](const FWatch& X){return X.Root.Get()==Root;}))return;
+		FWatch& W=GWatched.AddDefaulted_GetRef();W.Root=Root;W.Loc=Root->GetComponentLocation();W.Rot=Root->GetComponentRotation();
+		Root->TransformUpdated.AddStatic(&OnMoved);
+	}
+}
+
+// Same ruler for the character's own components (攻略 R2: who hides him): every visibility / hidden-in-game change
+// of a preview actor's mesh component, with the station chain and the caller frames (a path nobody tagged still shows).
+static TAutoConsoleVariable<int32> CVarOkVisWriters(TEXT("ok.VisWriters"),0,
+	TEXT("1: log every visibility / hidden-in-game change of a preview character's mesh components with its caller frames. Prints only; at most 400 lines per switch-on."));
+void KKVisWriterReport(USceneComponent* C,const TCHAR* What)
+{
+	// Each distinct (actor, call, new value, station chain, caller frames) prints once per switch-on, with its first
+	// component; the mouth's per-frame show/hide (ApplyMouth) would otherwise use up the 400 lines in seconds.
+	static int32 Lines=0,WasOn=0;static TSet<FString> Seen;
+	if(!C||!IsInGameThread())return;
+	const int32 On=CVarOkVisWriters.GetValueOnGameThread();
+	if(On!=WasOn){WasOn=On;Lines=0;Seen.Reset();}
+	AActor* Owner=C->GetOwner();
+	if(!On||Lines>=400||!Cast<AKKPreviewActor>(Owner))return;
+	const FString Stations=FKKCamWriterScope::Chain();
+	FString Key=FString::Printf(TEXT("%s|%s|%d|%d|%s#"),*Owner->GetName(),What,C->GetVisibleFlag()?1:0,C->bHiddenInGame?1:0,*Stations);
+	const FString Frames=OkCamWriter::Callers(Key);
+	bool bAlready=false;Seen.Add(Key,&bAlready);if(bAlready)return;
+	++Lines;
+	UE_LOG(LogTemp,Display,TEXT("KK vis writer: actor=%s comp=%s %s visible=%d hiddenInGame=%d frame=%llu stations=[%s] callers:%s"),
+		*Owner->GetName(),*C->GetName(),What,C->GetVisibleFlag()?1:0,C->bHiddenInGame?1:0,(unsigned long long)GFrameCounter,
+		Stations.IsEmpty()?TEXT("untagged"):*Stations,*Frames);
+}
+
 void AKKPreviewActor::ApplyOrbitCamera()
 {
+	KK_CAM_WRITER();
 	if (!StudioCam)
 	{
 		return;
 	}
+	OkCamWriter::Watch(StudioCam);
 	const float YawRad = FMath::DegreesToRadians(OrbitYaw);
 	const float PitchRad = FMath::DegreesToRadians(OrbitPitch);
 	const float CP = FMath::Cos(PitchRad);
@@ -12133,6 +12243,7 @@ void AKKPreviewActor::UpdateCameraKeyLight()
 
 void AKKPreviewActor::OrbitMouse(uint8 Buttons,float DeltaX,float DeltaY)
 {
+ KK_CAM_WRITER();
  if(GOkShotCaptureActive||!StudioCam||!FMath::IsFinite(DeltaX)||!FMath::IsFinite(DeltaY)||(DeltaX==0.f&&DeltaY==0.f))return;
  // InputManager mouse sensitivity .1, base rotation speed 5, move speed .05m.
  const float X=DeltaX*.1f,Y=-DeltaY*.1f,Move=5.f;
@@ -12148,6 +12259,7 @@ void AKKPreviewActor::OrbitDrag(float DeltaX,float DeltaY){OrbitMouse(1,DeltaX,D
 
 void AKKPreviewActor::OrbitZoom(float WheelNotches)
 {
+ KK_CAM_WRITER();
  if(GOkShotCaptureActive||!StudioCam||!FMath::IsFinite(WheelNotches)||WheelNotches==0.f)return;
  // Native wheel axis .1 * zoomSpeed 5m; distance=-CamDat.Dir.z.
  OrbitDistance=FMath::Max(0.f,OrbitDistance-WheelNotches*50.f);ApplyOrbitCamera();
@@ -12900,6 +13012,8 @@ static void OkUpdateStudioBackdrop(UWorld* World,FBox Bounds,const TArray<FVecto
 // Capture framing uses the displayed frame, including morphs and private
 // accessory skinning. Reading CPU skinned vertices flushes rendering, so this
 // runs once per frozen capture rather than in the interactive animation tick.
+// The last framing box (world), for the one-on-one framing check in FramePairedPose's log.
+static FBox GOkLastFitBounds(ForceInit);
 static void OkFitCaptureRig(AKKPreviewActor* Actor, FOkCamRig& Rig,AKKPreviewActor* Partner=nullptr,bool Realtime=false)
 {
 	if (!Actor || !Actor->StudioCam || !GEngine || !GEngine->GameViewport ||
@@ -12910,7 +13024,8 @@ static void OkFitCaptureRig(AKKPreviewActor* Actor, FOkCamRig& Rig,AKKPreviewAct
 	if(!IsValid(DisplayActor))continue;
 	// Realtime: the joints of the current pose. Mesh boxes are not posed under GPU skinning (procedural section boxes stay at
 	// the reference pose, standing with arms out), so a kneeling pair was framed as two standing figures from metres away.
-	if(Realtime&&DisplayActor->AppendJointFramePoints(Points))continue;
+	const int32 PointsBefore=Points.Num();
+	if(Realtime&&DisplayActor->AppendJointFramePoints(Points)){UE_LOG(LogTemp,Display,TEXT("OK capture fit source actor=%s hidden=%d joints=%d"),*DisplayActor->GetName(),DisplayActor->IsHidden()?1:0,Points.Num()-PointsBefore);continue;}
     if(!Realtime)DisplayActor->EnsurePrivateGpuQueryGeometry();
 	TInlineComponentArray<UProceduralMeshComponent*> Procedural;
 	DisplayActor->GetComponents(Procedural);
@@ -12960,6 +13075,8 @@ static void OkFitCaptureRig(AKKPreviewActor* Actor, FOkCamRig& Rig,AKKPreviewAct
 	FBox Bounds(ForceInit);
 	for (const FVector& Point : Points) Bounds += Point;
 	Rig.BodyCenter = Bounds.GetCenter();
+	GOkLastFitBounds = Bounds;
+	UE_LOG(LogTemp,Display,TEXT("OK capture fit bounds points=%d realtime=%d min=%s max=%s center=%s"),Points.Num(),Realtime?1:0,*Bounds.Min.ToCompactString(),*Bounds.Max.ToCompactString(),*Rig.BodyCenter.ToCompactString());
 	if (FPlatformMisc::GetEnvironmentVariable(TEXT("OK_SHOT_FOUR_VIEWS")) == TEXT("1"))
 	{
 		const double BodyDistance = FVector::Distance(Rig.BodyLoc, Rig.BodyCenter);
@@ -13063,6 +13180,7 @@ static FOkCamRig OkPoseCameraRig(AKKPreviewActor* Actor, const FOkCamRig& Neutra
 
 void AKKPreviewActor::FrameCurrentPose()
 {
+	KK_CAM_WRITER();
 	if (!StudioCam) { return; }
 	FOkCamRig Rig = GStudioRig;
 	Rig.BodyRot = StudioCam->GetActorRotation();
@@ -13073,6 +13191,7 @@ void AKKPreviewActor::FrameCurrentPose()
 
 void AKKPreviewActor::FrameCurrentPoseRealtime()
 {
+	KK_CAM_WRITER();
 	if (!StudioCam) { return; }
 	FOkCamRig Rig = GStudioRig;
 	Rig.BodyRot = StudioCam->GetActorRotation();
@@ -13081,13 +13200,18 @@ void AKKPreviewActor::FrameCurrentPoseRealtime()
 	StudioCam->SetActorLocationAndRotation(Rig.BodyLoc, Rig.BodyRot);
 }
 
-void AKKPreviewActor::FramePairedPose(AKKPreviewActor* Partner){
+void AKKPreviewActor::FramePairedPose(AKKPreviewActor* Partner){KK_CAM_WRITER();
     if(!StudioCam||!IsValid(Partner))return;FOkCamRig Rig=GStudioRig;Rig.BodyRot=StudioCam->GetActorRotation();
     OkFitCaptureRig(this,Rig,Partner,true);ResetOrbit(Rig.BodyCenter,Rig.BodyLoc);StudioCam->SetActorLocationAndRotation(Rig.BodyLoc,Rig.BodyRot);
+    // 攻略 R2: what the last camera writer of a one-on-one set (her root, his visibility, the focus and distance it reset to).
+    // The box it framed, for the caller's check against where her head is once the pose has settled.
+    LastPairFrameBox=GOkLastFitBounds;
+    UE_LOG(LogTemp,Display,TEXT("KK FramePairedPose: her=%s at %s him=%s at %s hidden=%d focus=%s distance=%.1f pitch=%.1f yaw=%.1f cam=%s box_z=[%.1f,%.1f]"),*GetName(),*GetActorLocation().ToCompactString(),*Partner->GetName(),*Partner->GetActorLocation().ToCompactString(),Partner->IsHidden()?1:0,*OrbitFocus.ToCompactString(),OrbitDistance,OrbitPitch,OrbitYaw,*Rig.BodyLoc.ToCompactString(),GOkLastFitBounds.Min.Z,GOkLastFitBounds.Max.Z);
 }
 
 void AKKPreviewActor::SetupStudioView(bool PreserveWorld)
 {
+	KK_CAM_WRITER();
 	UWorld* World = GetWorld();
 	if (!World)
 	{
@@ -13169,6 +13293,7 @@ void AKKPreviewActor::SetupStudioView(bool PreserveWorld)
 	}
 	if (StudioCam)
 	{
+		OkCamWriter::Watch(StudioCam);
 		StudioCam->SetActorLocationAndRotation(Rig.BodyLoc, Rig.BodyRot);
 		ResetOrbit(Rig.BodyCenter, Rig.BodyLoc);
 		UE_LOG(LogTemp, Display, TEXT("OK cam world=%s rot=%s actor=%s"),

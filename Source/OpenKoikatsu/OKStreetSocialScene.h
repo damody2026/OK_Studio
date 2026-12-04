@@ -113,6 +113,7 @@ private:
  void SpeakPartyLines(const TArray<int32>& Speakers,const TArray<FString>& Lines);
  void JudgeFreeTalk(int32 Character,const FString& Id,const FString& Said,const FString& Her,const FString& HerAction,const TArray<FString>& HerOrders);
  void JudgeHTalk(int32 Character,const FString& Said,const FString& Her);
+ void JudgeNudgeLeave(int32 Character,const FString& Her,bool DryRun=false); // her answer to a silence nudge: does she leave now (R2 #31); DryRun only logs
  void SetCharacterRelationship(int32 Character,const FString& Stage);
  void SetCharacterStat(int32 Character,int32 Field,float Value);
  void RunPresentationProbe(double Now);
@@ -796,6 +797,8 @@ private:
  void BuildSongRow(TSharedRef<class SVerticalBox> Box);
  TSharedRef<class FJsonObject> SongControl(const FString& Action,int32 Girl);
  bool ResumeBehavior(int32 Character,FString& Error); // her own walk/idle again; a song she is singing goes on
+ void EndLoverReaction(const TCHAR* Why,bool KeepSpeech=false); // her lover reaction ends now (ran out, or a line of hers with a gesture begins); KeepSpeech: her voice goes on
+ bool IntimacyOffered(int32 Girl); // the sex talk topic is offered at her stage (talk.rs topic_open "intimacy": a lover's only)
  bool SongOwnsVoice(int32 Character) const;bool SongAtEase(int32 Girl);bool SongIsSinging() const;int32 SongLatestMemory(int32 Girl) const;float StepSongStage(float Dt);void SongListen();void SongBegin(const FString& Intro,const FString& Context);void SongCallOver(double Now);bool SongHasRoom(const FVector& Where) const;
  bool SongCameraShot(double Now,float Dt,FVector& Location,FVector& Focus);
  void SongChoreograph();

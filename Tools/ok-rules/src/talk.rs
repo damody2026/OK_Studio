@@ -10,7 +10,7 @@ use crate::relation::Relation;
 use crate::rng::RandomStream;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 // ------------------------------------------------------------------------------------------------ data
 
@@ -1089,6 +1089,38 @@ fn finish(data: &TalkData, r: &Relation, who: &Who, b: &Branch, chosen: i32, d: 
     d.playable = eval_conditions(&n.conditions, r, &who.personality, &n.category).is_ok();
 }
 
+/// A stranger's romance answer that turns him down (role failure / no_interested) gains no favor (攻略 R2 #2, cut 15):
+/// each original row carries its own favor (not a base every line gets), +2 on a stranger's failure rows, so 胡桃's
+/// 「嗯嗯，讨厌。优柔寡断的男人靠不住嘛」 took her 17 → 19 and the player learns that any answer moves her. Not taken
+/// below zero either: which answer she gives is her preference and a roll, not something he chose badly.
+/// Only a stranger's: `failure` means "not what she prefers", not "cold". Across all 40 personalities it holds cold
+/// lines and fond ones at every stage (a friend's 「我也在被盯上嗎♡」, a lover's 「光想像对象是你，心跳就加速」 beside
+/// 「你该不会没照过镜子？」), and the data has no column for the tone. A friend's or a lover's keeps the original +5; a
+/// stranger's are mostly the cold ones. A stopgap until the lines say their tone (Docs/STREET_ERRORS.md, cut 15).
+/// `no_interested` (changing the subject) is 0 in the data at every stage already.
+pub(crate) fn refusal_gains_nothing(category: &str, stage: &str, refusal: bool, e: &mut Effect) {
+    if refusal && category == "romance" && stage_index(stage) == 0 && e.favor > 0.0 {
+        e.favor = 0.0;
+    }
+}
+
+/// Sex talk is a lover's only: one test for the talk category (cut 16) and for the erotic topic items (cut 17).
+fn erotic_open(stage: &str) -> bool {
+    stage == "lover"
+}
+
+/// Whether this talk category may be offered at her stage: sex talk (intimacy) only to a lover (cut 16).
+pub(crate) fn intimacy_allowed(category: &str, stage: &str) -> bool {
+    category != "intimacy" || erotic_open(stage)
+}
+
+/// Whether a topic item of this category may be told her at her stage (cut 17): the erotic ones (胸の話, 好きな体位 …)
+/// only to a lover. They lie on the street like any other topic, so with the talk category closed (cut 16) a stranger
+/// could still be told one and her lewdness and desire rose: the gate would have been for show.
+pub(crate) fn topic_category_allowed(category: i32, stage: &str) -> bool {
+    category != EROTIC_CATEGORY || erotic_open(stage)
+}
+
 /// A branch's outcome: by her preference axes, by weights, or by talk temper.
 pub fn resolve_branch(data: &TalkData, r: &Relation, who: &Who, b: &Branch, roll: i32) -> Decision {
     let mut d = Decision { topic: -1, ..Decision::default() };
@@ -1149,7 +1181,8 @@ pub fn resolve_branch(data: &TalkData, r: &Relation, who: &Who, b: &Branch, roll
 /// The talk topic he chose (daily, romance, intimacy, greeting, farewell): a farewell row that fits the moment, else for
 /// talk categories a topic branch (one not talked about today, else any as a new round), else the highest-priority line
 /// she may say (never the one just said), else any line of the category again. Request: category, relation,
-/// personality, personality_id, budget, talk_limit, previous_node, last_branch, seed. Answer: node (id) or why not,
+/// personality, personality_id, budget, talk_limit, previous_node, last_branch (hers), answered (his, today), seed.
+/// Answer: node (id) or why not,
 /// branch, effect (for a branch), new_round.
 pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
     let rel: Relation = serde_json::from_value(r.get("relation").cloned().ok_or("missing_field: relation")?).map_err(|e| format!("relation: {e}"))?;
@@ -1157,7 +1190,11 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
     let category = r.get("category").and_then(Value::as_str).unwrap_or("");
     let previous = r.get("previous_node").and_then(Value::as_str).unwrap_or("");
     let last_branch = r.get("last_branch").and_then(Value::as_str).unwrap_or("");
+    // The topic questions he has already been through today, with any of them (the scene keeps one list for him, not
+    // one per heroine: OKStreetHeAnswered). Her own cooling (her relation) only knows what she asked.
+    let answered: BTreeSet<&str> = r.get("answered").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     let mut rng = RandomStream::new(r.get("seed").and_then(Value::as_i64).unwrap_or(0) as i32);
+    let test_roll = r.get("test_roll").and_then(Value::as_i64).filter(|v| (0..=99).contains(v)).map(|v| v as i32);
     let pick = |rng: &mut RandomStream, list: &[usize]| list[rng.rand_range(0, list.len() as i32 - 1) as usize];
     if category == "farewell" {
         let mut list = farewell_lines(data, &rel, &who);
@@ -1185,6 +1222,13 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
                 }
             }
         }
+        // Not a question he has already answered today, from her or another (攻略 R2 #10, cut 12: 三月七 asked k14, and
+        // 安可, whose own cooling did not know it, asked him k14 again the next round). None left: her own lines first
+        // (no branch); a new round (everything cooling) may ask one again rather than leave her with nothing.
+        let unanswered: Vec<usize> = pool.iter().copied().filter(|k| !answered.contains(data.branches[*k].id.as_str())).collect();
+        if !ignore_cooling || !unanswered.is_empty() {
+            pool = unanswered;
+        }
         if pool.is_empty() {
             return None;
         }
@@ -1193,16 +1237,26 @@ pub fn topic(data: &TalkData, r: &Value) -> Result<Value, String> {
         share_not_again(&mut pool, &who, |k| data.branches[*k].id.clone(), last_branch);
         let mine = pool.len();
         let b = &data.branches[pick(rng, &pool)];
+        // Tests: test_roll (0..99) picks her answer instead of the dice, so a role (no_interested) can be asked for (攻略 R2
+        // #29's screen check). The dice still turn, so the rest of the stream stays as it was.
         let roll = rng.rand_range(0, 99);
+        let roll = test_roll.unwrap_or(roll);
         let d = resolve_branch(data, &rel, &who, b, roll);
         if d.decided && d.playable {
             let mut e = d.effect.clone();
+            refusal_gains_nothing(category, &rel.stage, d.refusal, &mut e);
             e.memory = b.id.clone();
             e.cooldown_days = 1;
             return Some(json!({"node": data.nodes[d.node.unwrap()].id, "branch": b.id, "effect": e, "role": d.role, "roll": roll, "reason": d.reason, "new_round": ignore_cooling, "topic_category": d.topic, "mood": d.mood, "candidates": candidates, "mine": mine}));
         }
         Some(json!({"message": crate::tr::m("talk.reply_unplayable", &[("reason", crate::tr::a(&d.reason))])}))
     };
+    // Sex talk only once she is his lover (攻略 R2 #3, cut 16): 三月七, a stranger at favor 9, answered 「想了解各种各样的做爱
+    // 知识」 and her lewdness rose 5. Her favor is not enough: a friend at her cap is still not someone who talks about
+    // that. Neither her lines nor her topic questions of the category are offered before.
+    if !intimacy_allowed(category, &rel.stage) {
+        return Ok(json!({"message": crate::tr::t("talk.intimacy_not_lover"), "stage_gate": rel.stage}));
+    }
     if talk {
         if who.talk_limit && rel.talks_remaining < talk_cost(category) {
             return Ok(json!({"message": crate::tr::t("talk.talks_used_today")}));
@@ -1810,6 +1864,11 @@ pub fn eval(data: Option<&TalkData>, kind: &str, r: &Value) -> Option<Result<Val
                 let who = Who::from(r);
                 let interests = who.likes.clone();
                 let (answer, asked) = (n("answer"), n("asked"));
+                // An erotic topic item to someone not his lover: not told (cut 17), the same words as the talk category.
+                let stage = r.get("relation").and_then(|v| v.get("stage")).and_then(Value::as_str).unwrap_or("stranger").to_string();
+                if let Some(a) = answer.and_then(|a| d.topics.find(a)).filter(|a| !topic_category_allowed(a.category, &stage)) {
+                    return Ok(json!({"message": crate::tr::t("talk.intimacy_not_lover"), "stage_gate": stage, "category": a.category}));
+                }
                 // The topic he tells her about (not an answer to hers): its category and whether she likes it, for the
                 // player to see (the scene's reaction line).
                 let told = if asked.is_none() { answer.and_then(|a| d.topics.find(a)).map(|t| t.category) } else { None };
@@ -1830,6 +1889,18 @@ pub fn eval(data: Option<&TalkData>, kind: &str, r: &Value) -> Option<Result<Val
                 let libido = crate::traits::Traits::from_profile(r.get("profile").unwrap_or(&Value::Null)).libido;
                 let desire = desire * (0.5 + libido as f32 / 100.0);
                 Ok(json!({"effect": e, "match": asked.map(|q| topic_match(&d.topics, answer, q)), "point": point, "sex_desire": desire, "category": told.unwrap_or(-1), "mood": mood, "used": used}))
+            }
+            "topic_open" => {
+                // The topic item categories that may be shown in the bag for her stage (cut 17): the erotic ones only to a
+                // lover, so a stranger does not see them at all. Request: relation (stage). "intimacy": whether the sex
+                // talk category is offered at her stage (cut 16), for the topic buttons and the topic menu line (R2 #22:
+                // the gate held, but the menu still offered "3" to a stranger).
+                let d = need()?;
+                let stage = r.get("relation").and_then(|v| v.get("stage")).and_then(Value::as_str).unwrap_or("stranger");
+                let mut open: Vec<i32> = d.topics.topics.iter().map(|t| t.category).filter(|c| topic_category_allowed(*c, stage)).collect();
+                open.sort();
+                open.dedup();
+                Ok(json!({"open": open, "intimacy": intimacy_allowed("intimacy", stage)}))
             }
             "rare_topics_used" => {
                 // The bag: which of his rare topics (rarity 2+) he has already told her, to grey them out.

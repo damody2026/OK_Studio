@@ -1,5 +1,6 @@
 #include "KKRuntimeNativeSession.h"
 #include "KKRuntimePoseNative.h"
+#include "KKRuntimeRigidTag.h"
 #include "OKPhysXSecondary.h"
 #include "Modules/ModuleManager.h"
 #include "Async/Async.h"
@@ -64,8 +65,10 @@ TFuture<FKKRuntimeSnapshotResult> OKOpenRuntimeCharacterSnapshotAsync(FString Ap
   const int32 Count=ok_session_animation_snapshot(S,nullptr,0);if(Count<=0||Count>512*1024*1024)return Fail(TEXT("Runtime character snapshot size invalid"));
   R.Snapshot.SetNumUninitialized(Count);if(ok_session_animation_snapshot(S,R.Snapshot.GetData(),Count)!=Count)return Fail(TEXT("Runtime character snapshot copy failed"));
   if(ContentIdentity!=RuntimeApngContentIdentity(Apng))return Fail(TEXT("APNG changed during runtime capture; retry selection"));R.PersistentSourceIdentity=ContentIdentity+FString::Printf(TEXT(":outfit-%d"),Outfit);
-  if(!OKDescribeRuntimeRigFromSession(R,Curves,S))return Fail(R.Error);R.RigCaptureMs=(FPlatformTime::Seconds()-StageStart)*1000;StageStart=FPlatformTime::Seconds();
   R.RigIdentity=FSHA1::HashBuffer(R.Snapshot.GetData(),R.Snapshot.Num()).ToString();
+  // whose rig the rigid accessory tags below name (攻略 R2 #12, KKRuntimeRigidTag.h)
+  FOKRigidTagScope OKRigidWho(R.RigIdentity.Left(12));UE_LOG(LogTemp,Display,TEXT("Rigid who %s = %s outfit %d"),*R.RigIdentity.Left(12),*FPaths::GetCleanFilename(Apng),Outfit);
+  if(!OKDescribeRuntimeRigFromSession(R,Curves,S))return Fail(R.Error);R.RigCaptureMs=(FPlatformTime::Seconds()-StageStart)*1000;StageStart=FPlatformTime::Seconds();
   // Shared animation updates palettes without updating CPU vertex streams.
   // Capture both from the same solved frame, once during background preparation.
   if(B.skin(S)!=0)return Fail(TEXT("Runtime initial mesh skin refresh failed"));

@@ -20,8 +20,11 @@ M.EXE = "Windows/OpenKoikatsu/Binaries/Win64/OpenKoikatsu.exe"
 function M.dir(root) return path.join(root or ok.root, "Saved/StreetSocial/Build") end
 
 -- Writes <stage>/stage.json: when and from what it was made. Call it last, once everything else is in place.
+-- OK_STAGE_AT=<unix seconds> writes that as staged_at instead of now: a test stage made with an old time (1790000000)
+-- is never the newest, so StreetSocial.cmd does not pick it up even for the moment between staging and setting it back.
 function M.write_meta(stage, executable, base)
   local root = ok.root
+  local at = tonumber(os.getenv("OK_STAGE_AT") or "") or os.time()
   local git = proc.run({ "git", "-C", root, "rev-parse", "HEAD" }, { capture = true, hide = true })
   local dirty = proc.run({ "git", "-C", root, "status", "--porcelain", "--untracked-files=no" }, { capture = true, hide = true })
   local exe = path.abs(executable)
@@ -29,7 +32,7 @@ function M.write_meta(stage, executable, base)
   local host = path.parent(path.parent(path.parent(exe)))
   if path.name(path.parent(exe)):lower() ~= "win64" then host = path.parent(exe) end
   path.write_text(path.join(stage, "stage.json"), json.encode(json.object({
-    { "staged_at", os.time() }, { "staged_at_text", os.date("%Y-%m-%d %H:%M:%S") },
+    { "staged_at", at }, { "staged_at_text", os.date("%Y-%m-%d %H:%M:%S") },
     { "commit", ((git.stdout or ""):match("%x+")) or "" }, { "dirty", ((dirty.stdout or ""):match("%S")) ~= nil },
     { "host", host }, { "executable", exe }, { "base", path.abs(base) } }), { indent = 2 }) .. "\n")
 end

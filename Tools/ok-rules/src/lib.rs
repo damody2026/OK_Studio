@@ -19,6 +19,7 @@ pub mod campus;
 pub mod catalog;
 pub mod contacts;
 pub mod day;
+pub mod dorm;
 pub mod effects;
 pub mod errand;
 pub mod estate;
@@ -209,6 +210,7 @@ impl Rules {
                     .or_else(|| wardrobe::eval(&kind, &request))
                     .or_else(|| pregnancy::eval(&kind, &request))
                     .or_else(|| day::eval(&kind, &request))
+                    .or_else(|| dorm::eval(&kind, &request))
                     .or_else(|| bank::eval(&kind, &request))
                     .or_else(|| campus::eval(&kind, &request))
                     .or_else(|| academics::eval(&kind, &request))
