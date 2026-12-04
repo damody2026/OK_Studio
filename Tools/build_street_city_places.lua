@@ -1345,8 +1345,23 @@ do
     if sf then
       local m = json.decode(sf:read('a')); sf:close(); local byid = {}
       for _, s in ipairs(m.measured or {}) do byid[s.id] = s.seat end
-      local n = 0; for _, r in ipairs(rows) do if byid[r.id] then r.seat_pos = byid[r.id]; n = n + 1 end end
-      print('seats measured', n, 'unmeasured', #(m.unmeasured or {}))
+      -- The measurements are keyed by the ids this run gives, and the public seats are numbered in order: once the
+      -- rooms took some of them (攻略 R2 #33) the later ones shifted, and a measurement keyed public.seat2569 went to
+      -- another seat 40 m away (its hips 12 m under it, so the exporter then dropped the seat as over a stairwell).
+      -- A measurement is the seat's hips: it is taken only by a row standing within 1 m of it, else by the row of that
+      -- place that does, else by none (攻略 R2 #46).
+      local function near(r, q) local p = r.seat_pos or r.pos
+        return math.sqrt((p[1] - q[1]) ^ 2 + (p[2] - q[2]) ^ 2) <= 100 and math.abs(p[3] - q[3]) <= 150 end
+      local byplace = {}; for _, r in ipairs(rows) do byplace[r.place] = byplace[r.place] or {}; table.insert(byplace[r.place], r) end
+      local n, moved, left, taken = 0, 0, 0, {}
+      for _, r in ipairs(rows) do local q = byid[r.id]; if q and near(r, q) then r.seat_pos = q; taken[r.id] = true; n = n + 1 end end
+      for id, q in pairs(byid) do if not taken[id] then
+        local place = id:match('^(.-)%.'); local hit
+        for _, r in ipairs(byplace[place] or {}) do if not taken[r.id] and byid[r.id] == nil and near(r, q) then hit = r; break end end
+        if not hit then for _, r in ipairs(byplace[place] or {}) do if not taken[r.id] and near(r, q) and not (byid[r.id] and near(r, byid[r.id])) then hit = r; break end end end
+        if hit then hit.seat_pos = q; taken[hit.id] = true; moved = moved + 1 elseif (function() for _, r in ipairs(rows) do if r.id == id then return true end end end)() then left = left + 1 end
+      end end
+      print('seats measured', n, 'taken by the row near them instead of the one of that id', moved, 'id on a row not near them (left out)', left, 'unmeasured', #(m.unmeasured or {}))
       -- every seat whose height is only the kind's standard one (no collision to measure) joins the list
       local ff = io.open(root .. 'places-v1/seats-fit.json', 'rb')
       if ff then
@@ -1463,6 +1478,9 @@ do
         if n ~= WANT[p][k] then wrong[#wrong + 1] = ('%s %s %d, want %d'):format(p, k, n, WANT[p][k]) end end
     end
     print(('room rule: %d anchors taken by the rooms people sleep in, %d left to the old owner (inside two or more rooms)'):format(ROOM_OWNERS.took, ROOM_OWNERS.blank))
+    -- a seat's hips within 1.5 m of where she stands (攻略 R2 #46: a measurement keyed by a shifted id put them 40 m off)
+    local far = 0; for _, r in ipairs(rows) do if r.seat_pos and r.pos and math.sqrt((r.seat_pos[1] - r.pos[1]) ^ 2 + (r.seat_pos[2] - r.pos[2]) ^ 2) > 150 then far = far + 1 end end
+    if far > 0 then wrong[#wrong + 1] = ('seats whose hips are over 1.5 m from their stand point %d, want 0'):format(far) end
     if ROOM_OWNERS.blank ~= 39 then wrong[#wrong + 1] = ('points inside two or more rooms %d, want 39'):format(ROOM_OWNERS.blank) end
     if #wrong > 0 then error('room rule self-check failed (city_anchors.json not written):\n  ' .. table.concat(wrong, '\n  ')) end
   end
