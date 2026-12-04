@@ -9157,3 +9157,82 @@ B 線之後併 E 的 master，拿到解好的版本，不必再解一次。
 _NormalMap 的方向那一趟：**升到最高優先** —— 它正是現在唯一剩下的那一問，A 線在等它
 結案對照（12 張）：排在同步之後；而 c12 畫面、c06 部件清單、12 張地標不碰法線 ⇒ 照原次序先做
 ```
+
+## 一之一百三十二　「原作怎麼解碼」變成讀數：兩族，而修法定 (乙)、兩個落點一起
+
+### 一、A 線的兩條腿（都是讀出來的）
+
+`F:\Koikatsu\Koikatsu1\Koikatu\kk_decomp\plugins\KK_Plugins\KK_MaterialEditor\KK_Plugins\ImageHelper.cs`
+```csharp
+66: public static Texture2D LoadTexture2DFromBytes(byte[] texBytes, TextureFormat format, bool mipmaps)
+75:     val = Texture2DExt.CreateTexture2DFromWebP(texBytes, mipmaps, lLinear: false, out var lError);
+83:     val = new Texture2D(2, 2, format, mipmaps);
+84:     val.LoadImage(texBytes);
+```
+```
+:83 四參數 ctor ⇒ 沒有 linear 參數 ⇒ Unity 預設 linear=false ⇒ sRGB
+    —— 單憑這一行只能說「剛好選到那個 overload」
+:75 的 WebP 分支**明確傳 lLinear: false** ⇒ **參數拿得到的時候作者也選 sRGB**
+    ⇒ 那才把它從語言的預設變成作者的選擇
+```
+> **一個預設值只有在「參數拿得到的時候作者也那樣選」時才算答了。**
+
+### 二、於是分成兩族，而先前 flag 的衝突真的解掉了
+
+| 來源 | 原作怎麼持有 | KK 線性專案 ⇒ 取樣器 | 對我們的意思 |
+|---|---|---|---|
+| ME override（卡片 PNG） | **sRGB**（`ImageHelper.cs:83`／`:75`） | 解一次 ⇒ 0.5 | 要改 |
+| bundle 法線圖 | 線性（`m_ColorSpace 0`） | 不解 ⇒ raw | 11-29 的 `16c6fbca2` 是對的，C037/C039/C040 因此變好 |
+
+```
+判別的量我們手上已經有：source_srgb ＋ me_override ⇒ 不必猜
+```
+> **「兩者都對，對的是不同來源」** —— 那是把一個全局開關換成一個分類的正當理由。
+
+### 三、修法定 (乙)，而理由不只「樹上已經有」
+
+```
+① 樹上那條臂（OK_ME_NORMAL_SRGB，clothes_texture.rs:871，預設關）已經窄到只碰 override
+   ⇒ 碰不到 bundle 貼圖 ⇒ 不會回歸那三張，而那句話有守門頂著
+   （the_me_override_srgb_arm_reaches_overrides_only —— 這條守門本身被反面測試修過：
+     它曾拿一個跨 slot 的代理當比較對象而 FAILED，A 線把它改成它名義上那件事本身再證明它還有牙）
+② (乙) 把 gamma 從存下來的位元裡整個拿掉 ⇒ mip N>0 在**線性**值上取平均
+   而 (甲)（存 187＋槽 srgb=1）要靠 UE 做 gamma 正確的降採樣才對
+   ⇒ 那正是已立案的「gamma 往返與 mip 色彩空間其實是一條」那個洞
+   ⇒ (乙) 順手把它關掉，(甲) 把它留著
+③ 成對改的另一半已經有：:306 傳 Linear=true、89f4c27a1 對 ForMatCap 明寫 srgb=0 ⇒ 兩邊都明寫
+```
+
+### 四、兩個落點一起上（A 線自己找出來的不對稱）
+
+```
+body 的 _NormalMap 落點**無論如何**傳 source_srgb=false（:881-883 自己寫明「從來沒有過 sRGB 的決定」）
+而同一張 ME payload 在 ForMatCap 落點拿到 source_srgb=true
+⇒ 同一張貼圖在兩個落點被當成兩種色彩空間，而原作只有一張貼圖、一個色彩空間
+```
+**而這和 B 線量到「兩張貼圖 FNV 不同」不衝突 —— 兩個讀數講的是不同層：**
+```
+A 線講的是**來源 payload**（一張）；B 線量的是**送到 UE 的貼圖**（兩張，因為一邊多編碼一次）
+⇒ 89f4c27a1 之後兩邊都存 187 ⇒ FNV 變成相同 ＝ A 線說的「兩條腿合成一條」
+```
+這一句要寫進提交訊息，不然下一個人會把兩筆讀數讀成互相矛盾。
+
+### 五、落刀要帶的四件
+
+```
+① 分母：印出受影響的 (卡, 部件, 槽) 筆數 —— 把一個預設關的臂變成預設行為，範圍要說得出來
+② 守門兩個落點各一條：斷言送到 shader 的值在平坦區 == 0.5（帶容差）
+   ＋ 留著 the_me_override_srgb_arm_reaches_overrides_only
+③ 反面測試兩側：關掉 ⇒ 平坦區回到 0.733 而守門要響；
+   並測「只改一個落點」⇒ 另一個落點的守門要響（證明「兩個一起」不是說說的）
+④ 重拍：暗斑那 5 張（c01/c02/c04/c05/c11）＋ C037/C039/C040 回歸
+   而 c03／c10 **不可以登記成「不變」** —— 它們也被這個缺陷碰到，只是被 weight 1／_MatCap 0.4
+   壓到看不見 ⇒ 應該有小幅變化，「完全不變」反而是沒生效的警訊
+```
+
+### 六、A 線自己抓的一個截斷（已進 AGENTS.md）
+
+> 「`-First 3` 取到的三個全是 jim60105 外掛的…`kk_decomp` 裡有**四個** `ImageHelper.cs`。」
+
+**一個被 `-First N` 截斷的掃描，會印出 N 個看起來完整的錯命中** —— 比「0 筆」更難發現，
+因為它給了內容。修法是它自己提的：**核引用前先印檔案數當分母。**
