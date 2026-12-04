@@ -312,7 +312,16 @@ pub(crate) fn extract_session_from_info(
             (true, true)
         };
         crate::pose::log_limb_correction_flags(pose.as_deref().unwrap_or(""), scene, arm, hand);
-        crate::pose::apply_scene_limb_size_corrections(sk, arm, hand);
+        // KK applies the limb corrections to **a high-poly female only**: `ChaControl.cs:577`,
+        // `if (base.hiPoly && base.sex == 1)`, with 0.92 and 0.9 both inside that `if`. Both session paths
+        // already carry the `sex == 1` half (`session.rs:2923`, `:3271`); this one, the card-open path, did
+        // not, so a male card got the female forearm 0.92 and hand 0.9. Measured on c12 (male,
+        // `cm_body_00_n`): the original's forearm is (1,1,1) and hand (1,1,1) while ours were 0.92 and
+        // (1,0.9,0.9) -- B line against `KKMakerRef1204`, 2026-12-04. The earlier claim that the `sex` half
+        // was moot for us "because we only match `cf_j_*`" was wrong: a male rig carries those names too.
+        if crate::pose::limb_corrections_apply_to(sex, crate::entries::character_hi_poly()) {
+            crate::pose::apply_scene_limb_size_corrections(sk, arm, hand);
+        }
         if pose.as_ref().is_some_and(|state|
             crate::anim::clip_expression_bone_mode(game_root, state, scene))
             && std::env::var("OK_NOEXPR").is_err() {

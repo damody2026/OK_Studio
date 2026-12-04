@@ -252,27 +252,76 @@ pub(crate) fn selected_hair_gloss_texture(
             &[&entry.main_tex]).unwrap_or_default();
         Some((png, sampling))
     };
-    if let Some(resolve) = card.resolves.iter().find(|r|
-        r.category_no == 433 && r.property.to_ascii_lowercase().contains("glossid"))
-    {
-        // KKEx pins the runtime id to one zipmod. Resolve its local slot in
-        // that zip rather than relying on the merged catalog's id collisions.
-        let zip = guid_path(guid_index, &resolve.mod_id)?;
-        let catalog = crate::list::zipmod_catalog(zip);
-        let entry = catalog.get_slot(433, resolve.slot, resolve.local_slot)?;
-        let result = load(entry, Some(zip))?;
-        eprintln!("ok-extract: hair gloss id={} tex={} bytes={}",
-            card.hair_gloss_id, entry.main_tex, result.0.len());
-        return Some(result);
-    }
-    for entry in [mods.get(433, card.hair_gloss_id), vanilla.get(433, card.hair_gloss_id)]
-        .into_iter().flatten()
-    {
-        if let Some(result) = load(entry, None) {
+    let gloss_resolve = card.resolves.iter().find(|r|
+        r.category_no == 433 && r.property.to_ascii_lowercase().contains("glossid"));
+    // A GUID named and **not installed** is not a dead end: the original runs the same three-way rule
+    // on `glossId` as on any other id (`UniversalAutoResolver.ResolveStructure`, kk_decomp
+    // `plugins/KK_BepisPlugins/Sideloader/Sideloader.AutoResolver/UniversalAutoResolver.cs:1016`), so the id
+    // left in the field still answers unless the row it lands on is a plain vanilla coincidence. Taking the
+    // zip with `?` here used to leave the whole function at `None` -- **no gloss mask at all** -- and the
+    // id lookup below, which is exactly where that rule lives, was never reached. c12's
+    // `Augh.HairHighlight` (cat 433, `ChaFileHair.glossId`) is the measured case: the original logs
+    // `Missing mod detected [Augh.HairHighlight] but matching ID found` and keeps drawing it (B line,
+    // 2026-12-04). The not-installed branch is the only one that changes; an installed mod still resolves
+    // its own local slot in its own zip, because the merged catalog's ids collide.
+    //
+    // `OK_NO_GLOSS_FALLBACK=1` restores the old bail-out. It exists so the picture half can be shot from
+    // **one** build: a gloss mask is something you look at, and a log line saying the mask was chosen only
+    // proves the data arrived, not that it reached the screen. With the switch, both arms run the same
+    // binary and each says which one it took, so "the arm did nothing" and "the arm was never on this
+    // path" cannot print the same thing.
+    let fallback_off = std::env::var("OK_NO_GLOSS_FALLBACK").as_deref() == Ok("1");
+    let absent_gloss_guid = gloss_resolve
+        .filter(|_| !fallback_off)
+        .filter(|r| guid_path(guid_index, &r.mod_id).is_none());
+    if let Some(resolve) = gloss_resolve {
+        if fallback_off && guid_path(guid_index, &resolve.mod_id).is_none() {
+            // The old behaviour, restored verbatim: `guid_path(...)?` left the whole function here.
+            eprintln!("ok-extract: hair gloss id={} guid={} is not installed and OK_NO_GLOSS_FALLBACK=1: \
+                leaving with no mask (the behaviour before 2026-12-04)",
+                card.hair_gloss_id, resolve.mod_id);
+            return None;
+        }
+        if let Some(zip) = guid_path(guid_index, &resolve.mod_id) {
+            let catalog = crate::list::zipmod_catalog(zip);
+            let entry = catalog.get_slot(433, resolve.slot, resolve.local_slot)?;
+            let result = load(entry, Some(zip))?;
             eprintln!("ok-extract: hair gloss id={} tex={} bytes={}",
                 card.hair_gloss_id, entry.main_tex, result.0.len());
             return Some(result);
         }
+    }
+    for entry in [mods.get(433, card.hair_gloss_id), vanilla.get(433, card.hair_gloss_id)]
+        .into_iter().flatten()
+    {
+        // 433 is a texture category, so the rule needs the key from the table that has it.
+        if let Some(absent) = absent_gloss_guid {
+            if crate::list::id_is_a_vanilla_coincidence_keyed(entry, 433,
+                crate::list::category_key_with_textures(433))
+            {
+                eprintln!("ok-extract: hair gloss id={} guid={} is not installed and id {} is a plain \
+                    vanilla row ({}): the original takes the mask off, so we draw none either",
+                    card.hair_gloss_id, absent.mod_id, entry.id, entry.main_ab);
+                return None;
+            }
+        }
+        if let Some(result) = load(entry, None) {
+            if let Some(absent) = absent_gloss_guid {
+                eprintln!("ok-extract: hair gloss id={} guid={} is not installed, and the row that id \
+                    lands on is not a plain vanilla one ({}): matching ID found, the mask is worn",
+                    card.hair_gloss_id, absent.mod_id, entry.main_ab);
+            }
+            eprintln!("ok-extract: hair gloss id={} tex={} bytes={}",
+                card.hair_gloss_id, entry.main_tex, result.0.len());
+            return Some(result);
+        }
+    }
+    // Said unconditionally: "the card asked for a gloss mask and we have none" is a visible outcome, and
+    // the `OK_DIAG` block below prints only when asked -- so the silent case looked like "the card never
+    // asked". That silence is why a part-layer grep for this GUID found nothing (B line, 2026-12-04).
+    if let Some(resolve) = gloss_resolve {
+        eprintln!("ok-extract: hair gloss id={} guid={} asked but no row answered: no mask is drawn",
+            card.hair_gloss_id, resolve.mod_id);
     }
     if std::env::var("OK_DIAG").is_ok() {
         let ids=|c:&ChaListCatalog|{let mut v:Vec<i32>=c.entries().filter(|e|e.category_no==433).map(|e|e.id).collect();v.sort();v};
@@ -508,4 +557,40 @@ pub(crate) fn first_load_option(name: &str) -> bool {
     VALUE.get_or_init(|| std::env::var("OK_FIRSTLOAD").ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| "A2,A3".into()).split(',')
         .map(|v| v.trim().to_ascii_uppercase()).filter(|v| !v.is_empty()).collect())
         .iter().any(|v| v == "ALL" || v == name)
+}
+
+#[cfg(test)]
+mod hair_gloss_tests {
+    /// The decision the absent-GUID branch of `selected_hair_gloss_texture` makes, and the key it needs.
+    ///
+    /// The loading half needs real bundle bytes, so this gate asserts **the decision itself**: the
+    /// three-way rule of `UniversalAutoResolver.ResolveStructure` (`:1016`/`:1040`/`:1045`) applied to a
+    /// category 433 row. The key is asserted on its own because `id_is_a_vanilla_coincidence_keyed` opens
+    /// with `let Some(key) = key else { return false }` -- **a missing key makes the rule silently answer
+    /// "not a coincidence"**, which is the same answer as a genuine mod row. Category 433 is only in the
+    /// texture table, so `category_key` (the non-texture one) is exactly that failure, and the second half
+    /// of this test is the negative control for it: the same vanilla row stops being recognised.
+    #[test]
+    fn an_absent_hair_gloss_guid_keeps_only_a_row_that_is_not_plain_vanilla() {
+        let row = |id, main_ab: &str| crate::list::ListEntry { category_no: 433, id,
+            name: "x".into(), main_ab: main_ab.into(), ..Default::default() };
+
+        assert_eq!(crate::list::category_key_with_textures(433), Some("mt_hairgloss"),
+            "433 must resolve to its key, or the rule below is a no-op that looks like a mod row");
+        let key = crate::list::category_key_with_textures(433);
+
+        // A plain vanilla gloss row -> the original takes the mask off (99999999), so we draw none.
+        assert!(crate::list::id_is_a_vanilla_coincidence_keyed(
+            &row(1, "chara/mt_hairgloss_00.unity3d"), 433, key));
+        // A mod's own row at that id -> "matching ID found", the mask is worn.
+        assert!(!crate::list::id_is_a_vanilla_coincidence_keyed(
+            &row(100013890, "some/mod/augh_hairhighlight.unity3d"), 433, key));
+
+        // Negative control: with the key the non-texture table gives for 433 (none), the vanilla row
+        // above is no longer recognised -- the rule goes silent and answers like a mod row.
+        assert_eq!(crate::list::category_key(433), None);
+        assert!(!crate::list::id_is_a_vanilla_coincidence_keyed(
+            &row(1, "chara/mt_hairgloss_00.unity3d"), 433, crate::list::category_key(433)),
+            "if this ever passes, the key no longer decides the rule and the gate above is vacuous");
+    }
 }
