@@ -8343,3 +8343,67 @@ body 的 OKTEXSET 沒列到 _RampGx ⇒ 這張卡的材質沒有它 ⇒ 那個�
 `_NormalMapForMatCap`／`_Set_MatcapMask`／`_DetailMask` ＋ `vcol`／`vamb`／`matuv`；
 行列範圍改用暗斑自己的位置並各自量底；名單要說為什麼穷舉；
 **c03／c10 是衰減過的反面例（weight 1、`_MatCap` 0.4）⇒ 不能當「這張貼圖無關」的對照。**
+
+## 一之一百二十　那一族只有一個成員，而它的邊界卡在一個「不可問」的欄位上
+
+### 一、分母（A 線，E 樹，純讀碼＋已有 dump）
+
+```
+活性：c01、22 個部件；OKTEXSET-SLOTS 22 行、sampler 紀錄 47 行、shader_textures 鍵合計 31
+有位元、無 sampler 紀錄：8 筆
+  cf_O_namida_S/_M/_L、cf_O_canine、cf_O_tooth、o_tang、on_head_ribonmid 的 _MainTex  ← 7 筆，非法線
+  o_tang 的 _NormalMap                                                                ← 1 筆，法線類
+對照：那 47 行紀錄裡法線類的槽有 4 行 ⇒ 帶圖的法線類槽共 5 個實例，其中 1 個缺紀錄
+```
+⇒ **那一族 = 1 筆，範圍是這張卡**。「有，不是 0 筆」⇒ 那個落點的法線會走 `:302` 的 `Linear=false`
+⇒ `SRGB=true` ⇒ 被當成 sRGB。
+
+### 二、而 A 線指出一腿是協調者沒想到的：那個欄位在它的儀器上**不可問**
+
+> 「我加的 size 映射是 `shader_textures.get(key).or(專用欄位)`，**`shader_textures` 先命中**
+> ⇒ 那一行的 size 來自 `shader_textures`，所以『專用欄位是不是也有』在這份 log 上**不可問**。」
+
+**而「不可問」和「答案是否」長得一模一樣。**
+⇒ 這是「儀器只裝了一半，它的沉默被當成排除」的**下一層**：
+**這次儀器裝了、也印了，而那個欄位從一開始就不在它的值域裡。**
+⇒ A 線自己提的那條檢查項照收並寫進 AGENTS.md：
+**報一個預設值／缺省行為，除了三件之外還要加第四件 —— 這個欄位在我手上的 dump 裡可不可問。**
+
+**協調者批准它加那一行 log**（`OKTEXSET-SLOTS` 多印專用欄位是不是 `Some`）：純 log、預設關、不改行為；
+撞檔面查過 —— B 線那一刀在 `extract.rs` 的 `convert_body_normal`／`start_normal_job`／`:783`，
+明寫沒碰 `clothes_texture.rs`，而 A 線那幾筆在 577-827 ⇒ 不撞。
+
+### 三、而那條「加兩次」要單獨立案（不只關於 `o_tang`）
+
+> 「若兩者都有，`:306` 會以 `Linear=true` 加一次 `_NormalMap`、`:302` 會再以 `Linear=false`
+> 加一次**同名 property**（`Add` 結尾是 `P.Textures.Add({Property,Index})`，**沒有去重**）」
+
+⇒ 立案：**同一個 property 可以被加兩次、兩次的 `Linear` 相反，哪一份生效在我們這側未定**。
+分母要問：**有幾個 property 同時出現在 `shader_textures` 與某個專用欄位裡**（那一行 log 加完就能答）。
+UE 那半（最終哪一份生效）派給 B 線。
+
+### 四、`_ST` 三問的結論（重貼）與 A 線自己的更正
+
+```
+① 回退條件（KKNativeSkin.cpp:61-63）＝ 這個 uniform 的名字不在 Binding.Vectors／Scalars 裡
+② U.Default（KKRuntimeSharedMaterial.cpp:96）：以 _ST 結尾 ⇒ (1,1,0,0) 恆等；:109 的 vertex-ST 也是
+   （附帶：struct FOKAdditionalUniform 沒有 Default 成員（:71）⇒ U.Default 是
+     FKKRuntimeShaderUniform 的，由 :96 填 —— 在槽表裡找不到）
+③ :362 對名字以 _ST 結尾的 uniform 逐軸讀 <Name>_x/_y/_z/_w，而 :387 的 B.Vectors.Add 一律會加
+   ⇒ KKNativeSkin.cpp:62 的 Find 命中 ⇒ 對 _ST 根本到不了 U.Default
+⇒ 三個層級都落在恆等
+```
+**而 A 線自己附的更正是必要的**：它印的是 part 的結構欄位 `main_tex_st`，而 UE 寫 cb0 讀的是
+`P.Values` 的 `<Name>_x..w`；加上 `session.rs:1163` 的 `defaults=[1,1,0,0]` ＋ `unwrap_or`
+⇒ **那一行分不出「卡片寫了恆等」與「鍵不存在、我補了恆等」**（正是「解析失敗不能產生一個通過的值」
+那一條的 `unwrap_or` 那一半）。
+⇒ 結論成立，**但成立的理由要按通道分開寫**，而那一行 log 以後要印「鍵在不在」。
+
+### 五、次序
+
+```
+① 那一行 log ⇒ 回答「o_tang 是不是真的只走 shader_textures」＋「幾個 property 同時在兩邊」的分母
+② 五筆立案（_NormalMapDetail → bump、mip_policy 47/25、四筆重取樣點可達性、:431 錯注解、
+   同名 property 加兩次）
+③ _ST 三問按通道改寫（含「鍵在不在」那一欄）
+```
