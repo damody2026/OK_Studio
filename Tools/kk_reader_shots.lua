@@ -2,7 +2,7 @@
 -- the two can be laid side by side at full size (B line of Docs/KK_CARD_COMPAT_PLAN_20261203.md, E tree).
 --
 --   Tools\lua\lua.exe Tools\kk_reader_shots.lua --ref Saved/Tests/<probe tag> --cards <folder of c01.png..> --game <KK install>
---       --out Saved/Tests/<tag> [--views full,head,torso,back] [--scale 100] [--offset 0] [--k 1090] [--only 1,3] [--lane f-yvonne]
+--       --out Saved/Tests/<tag> [--views full,head,torso,back] [--scale 100] [--offset 0] [--k 1000] [--only 1,3] [--lane f-yvonne]
 --
 -- Both sides are orthographic (AGENTS.md: comparing with the original, use orthographic on both sides). The probe
 -- writes each view's centre (Unity metres) and orthographic size (half the visible height); the reader camera is put
@@ -10,6 +10,10 @@
 -- reader's pixels per (cm of ortho width x cm): measured, not assumed (the 1600 px screenshot is not ortho_width wide,
 -- 2026-12-03). --calibrate shoots the full view three times (as given, focus z + 10, ortho_width x 1.25) and prints the
 -- figure's pixel box in each and in the probe's picture, from which scale/offset/k follow.
+-- The reader's ortho_width spans the window's HEIGHT (1000 px: bone screen positions from reader_call measure give
+-- 1000/w px per cm on both axes, 2026-12-04), and the probe's picture is 1000 px for 2 x size: so both sides have the
+-- same px per cm when w = 200 * size, i.e. k = 1000 (k = 1000 x reader height / probe height in general). The 980 used
+-- through 2026-12-04 came from fitting the figure's box (hair included) and made every reader shot 2.04 % too large.
 --
 -- The reader is started through ok-game-mcp (reader_launch, lane marker), its game folder set to --game with
 -- ok.ReaderScreen gameroot and set back to what it was at the end. Every command's answer is read: a card that did not
@@ -33,7 +37,7 @@ local function main()
   p:opt("--scale", { default = "100" })
   p:opt("--offset", { default = "0" })
   p:opt("--offset-x", { default = "0" })
-  p:opt("--k", { default = "1090" })
+  p:opt("--k", { default = "1000" })
   p:opt("--focus-y", { default = "-37.18" })
   p:opt("--only", { help = "comma-separated card numbers (1-based)" })
   p:opt("--lane", { default = "f-yvonne" })
