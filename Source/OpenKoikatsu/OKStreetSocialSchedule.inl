@@ -6,7 +6,10 @@ bool AOKStreetSocialScene::BusyWithPlayer(int32 I) const{
  return S.Target==I||S.Companion==I||S.OutingGirl==I||S.Pair.Partner==I||(S.Facility!=INDEX_NONE&&S.FacilityCharacter==I)||S.PrivateGirl==I
   ||S.ApproachGirl==I||S.ArriveAfterLift.Contains(I)||S.SleepGirl==I||S.SleepGirl2==I||S.RestroomGirl==I||S.SoloGirl==I||S.PendingIntimacy==I||S.Party.Contains(I)
   ||S.InspectSlot==I // in the inspection room (OKStreetSocialInspect.inl)
-  ||S.OnaniGirl==I; // touching herself on the street (OKStreetSocialOnani.inl): her schedule waits
+  ||S.OnaniGirl==I // touching herself on the street (OKStreetSocialOnani.inl): her schedule waits
+  // He pressed E beside her while the cast was still loading, or called out to her: she waits for him, her plan does
+  // not walk her off meanwhile (胡桃 left 13:36→13:43 while the loading line told him to wait for her, 攻略 R2 #15).
+  ||S.TalkWaitGirl==I||S.TalkWaitAfter.Contains(I);
 }
 
 // Test switch: every spot taken as in furniture and no try reachable, so each ask runs SpotFor's whole search to its
@@ -565,6 +568,11 @@ void AOKStreetSocialScene::TickCommutes(float Dt){
  for(auto It=S.CalledHeld.CreateIterator();It;++It){const int32 G=It.Key();
   if(SceneTime()<It.Value()){if(S.Agents.IsValidIndex(G-1)&&S.Target!=G&&S.Companion!=G)S.Agents[G-1].Held=true;continue;} // still waiting for him
   if(S.Target!=G&&S.Companion!=G&&S.Agents.IsValidIndex(G-1)){S.Agents[G-1].Held=false;UE_LOG(LogTemp,Display,TEXT("Street call: actor %d waited for him and walks on"),G);}It.RemoveCurrent();}
+ // Waited for him while the cast loaded and the 12 s after it are over: her own hold comes back (攻略 R2 #15).
+ for(auto It=S.TalkWaitAfter.CreateIterator();It;++It){const int32 G=It.Key();if(SceneTime()<It.Value())continue;
+  if(S.Target!=G&&S.Companion!=G&&S.Agents.IsValidIndex(G-1)){if(const bool* Was=S.TalkWaitWasHeld.Find(G))S.Agents[G-1].Held=*Was;
+   UE_LOG(LogTemp,Display,TEXT("Street talk wait: actor %d waited for him and goes on with her day"),G);}
+  S.TalkWaitWasHeld.Remove(G);It.RemoveCurrent();}
  TArray<int32> Done;
  for(auto& Pair:S.Commutes){
   const int32 I=Pair.Key;TArray<FVector>& Path=Pair.Value;if(!S.Agents.IsValidIndex(I-1)){Done.Add(I);continue;}

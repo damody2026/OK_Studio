@@ -721,6 +721,8 @@ FString VoicePickDescription,VoicePickNotice,TtsVoiceInstruct;int32 VoicePickTar
  bool FavorSaveVerified=false;
  int32 Candidate=INDEX_NONE,CandidateCount=0,CandidateProbePhase=0;
  int32 TalkWaitGirl=INDEX_NONE; // E refused beside her only for the actions not installed yet: the loading line names her (bug list 17)
+ TMap<int32,double> TalkWaitAfter; // ...and once he can talk, she waits 12 s more where she is (攻略 R2 #15)
+ TMap<int32,bool> TalkWaitWasHeld; // her own hold before she waited for him, given back after
  bool CandidateExplicit=false,CandidateSelectionChecked=false;
  // The down triangle over the head of the girl E would talk to, while several are in reach (overlay units).
  bool TalkMarkerShown=false;FVector2D TalkMarkerAt=FVector2D::ZeroVector;
@@ -4943,6 +4945,15 @@ static float OKStreetLensRoom(AActor* Owner,const FVector& From,const FVector& T
  return Room;
 }
 
+// The girl he pressed E beside while the cast loaded (TalkWaitGirl) is let go: he can talk now, or he walked off. She
+// waits 12 s more where she stands, as a girl he called does (CalledHeld: TickCommutes then lets her walk on) (攻略 R2 #15).
+// Her own hold comes back as it was (a girl at her plan's spot is held by her schedule; CalledHeld would let her go).
+static void OKStreetEndTalkWait(FOKStreetSceneState& S,double Now,const TCHAR* Why){
+ const int32 G=S.TalkWaitGirl;S.TalkWaitGirl=INDEX_NONE;S.NextUI=0;if(!S.Agents.IsValidIndex(G-1))return;
+ S.TalkWaitAfter.Add(G,Now+12.0);S.CommutePausedUntil.Add(G,Now+12.0);
+ UE_LOG(LogTemp,Display,TEXT("Street talk wait: actor %d %s; she waits 12 s more"),G,Why);
+}
+
 void AOKStreetSocialScene::Tick(float Dt){
  {QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickSuper);
  Super::Tick(Dt);
@@ -5012,7 +5023,7 @@ void AOKStreetSocialScene::Tick(float Dt){
  if(S.ClockPaused&&!S.UserPaused&&S.PrivateGirl==INDEX_NONE)for(auto& P:S.Serves)P.At+=Dt;
  // And a girl he walked up to keeps waiting for him: her moment counted on in wall time, and paused beside 贞德·Alter for
  // a few seconds he found her gone when the clock ran again, E said "nobody within reach" four times (R6-187).
- if(S.ClockPaused){for(auto& P:S.CommutePausedUntil)P.Value+=Dt;for(auto& P:S.CalledHeld)P.Value+=Dt;}
+ if(S.ClockPaused){for(auto& P:S.CommutePausedUntil)P.Value+=Dt;for(auto& P:S.CalledHeld)P.Value+=Dt;for(auto& P:S.TalkWaitAfter)P.Value+=Dt;}
  {QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickServes);TickServes();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickShopArrival);TickShopArrival();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickMeal);TickMeal(S.ClockPaused?0.f:Dt);}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickRetryAction);TickRetryAction();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickThenAction);TickThenAction();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickEnsureFreeTalk);TickEnsureFreeTalk();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickFaceTalkPartner);TickFaceTalkPartner();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickParty);TickParty(Dt);}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickBluff);TickBluff();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickFarewell);TickFarewell();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickPlaceClosing);TickPlaceClosing();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickNoticeAlone);TickNoticeAlone();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickPlaceTour);TickPlaceTour(Now);}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickLiveTalkTest);TickLiveTalkTest(Now);}
  {QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickRestroom);TickRestroom();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickSleep);TickSleep();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickSolo);TickSolo();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickCalendarAndMind);TickCalendarAndMind();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickSaves);TickSaves();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_ModsTick);ModsTick();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickRouteJobs);if(!S.UserPaused)TickRouteJobs();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickNavSearch);TickNavSearch();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickDestroyQueue);TickDestroyQueue();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickCommutes);if(!S.UserPaused)TickCommutes(Dt);}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickUiProbe);TickUiProbe();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickCounterProximity);TickCounterProximity();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickAcademics);TickAcademics();}{QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_TickCampusProximity);TickCampusProximity();}
  // Reading together ends when the player walks away from her.
@@ -5458,7 +5469,10 @@ void AOKStreetSocialScene::Tick(float Dt){
   const bool Interact=!S.UserPaused&&S.SleepPhase==0&&GameInput&&OKKeyPressed(PC,EKeys::E);
   const FOKStreetTalkSelectionResult Result=OKStreetResolveTalkSelection(Current,Samples,View.Horizontal,Tab,Interact);
   S.Candidate=Result.Selection.Selected;S.CandidateCount=Result.Selection.Count;S.CandidateExplicit=Result.Selection.Explicit;
-  if(S.TalkWaitGirl!=INDEX_NONE&&OKStreetTalkWaitingOnActions(Samples)!=S.TalkWaitGirl){S.TalkWaitGirl=INDEX_NONE;S.NextUI=0;} // walked off from her, or she can talk now
+  if(S.TalkWaitGirl!=INDEX_NONE){ // walked off from her, or she can talk now (her own loading done counts too: she may not have been ready herself)
+   const FOKStreetTalkCandidateSample* Her=Samples.FindByPredicate([&](const FOKStreetTalkCandidateSample& Sm){return Sm.Slot==S.TalkWaitGirl;});
+   if(!Her||Her->DistanceCm>=OKStreetTalkRangeCm*2.f)OKStreetEndTalkWait(S,SceneTime(),TEXT("is out of his reach"));
+   else if(OKStreetTalkCandidateEligible(*Her))OKStreetEndTalkWait(S,SceneTime(),TEXT("can talk now"));}
   if(Interact&&Result.AdmitSlot==INDEX_NONE&&FreeTalkPartner()!=INDEX_NONE&&!S.FreeTalkLive){S.FreeTalkOpen=true;FreeTalkLiveSet(true);} // E again: back to the live conversation
   if(Result.AdmitSlot!=INDEX_NONE){if(BeginTalk(Result.AdmitSlot)){S.FreeTalkOpen=true;FreeTalkLiveSet(true);}} // E opens the conversation and the microphone together
   else if(S.UserPaused||S.SleepPhase!=0){} // the paused or lying-down line stays
@@ -5483,8 +5497,19 @@ void AOKStreetSocialScene::Tick(float Dt){
      S.Candidate=Called;S.CandidateExplicit=true;
      S.Message=OKMsg(TEXT("ui.scene.called_her"),{{TEXT("name"),OKStreetScriptedName(S.Manifest.Characters[Called].Name)}});
      UE_LOG(LogTemp,Display,TEXT("Street call: he called actor %d (%.0f cm away, walking), she stops for him"),Called,FVector::Dist2D(S.Male,S.Agents[Called-1].Position));RefreshUI();}
-    const int32 Waiting=Called!=INDEX_NONE?INDEX_NONE:OKStreetTalkWaitingOnActions(Samples);
-   if(S.Manifest.Characters.IsValidIndex(Waiting)){S.TalkWaitGirl=Waiting;S.NextUI=0;}
+    int32 Waiting=Called!=INDEX_NONE?INDEX_NONE:OKStreetTalkWaitingOnActions(Samples);
+   // Before the whole cast is ready, a girl beside him in sight still loading herself is waited for the same way (E was
+   // refused with her "ready=0 visible=0", and no line said why).
+   if(!S.Manifest.Characters.IsValidIndex(Waiting)&&Called==INDEX_NONE&&!S.AllReady){float Best=OKStreetTalkRangeCm;
+    for(const auto& Sm:Samples)if(Sm.LineOfSightClear&&Sm.DistanceCm<Best){Best=Sm.DistanceCm;Waiting=Sm.Slot;}}
+   if(S.Manifest.Characters.IsValidIndex(Waiting)){if(S.TalkWaitGirl!=INDEX_NONE&&S.TalkWaitGirl!=Waiting)OKStreetEndTalkWait(S,SceneTime(),TEXT("is left for another girl"));
+    S.TalkWaitGirl=Waiting;S.NextUI=0;
+    // She waits for him while it loads (BusyWithPlayer: her plan does not walk her off; her walk stops), turned to him,
+    // and 12 s more once he can talk (below, where TalkWaitGirl is let go) (攻略 R2 #15).
+    if(S.Agents.IsValidIndex(Waiting-1)){if(!S.TalkWaitWasHeld.Contains(Waiting))S.TalkWaitWasHeld.Add(Waiting,S.Agents[Waiting-1].Held);
+     S.Agents[Waiting-1].Held=true;S.CommutePausedUntil.Add(Waiting,SceneTime()+3600.0);
+     S.Rotations[Waiting]=FRotator(0,(S.Male-S.Agents[Waiting-1].Position).Rotation().Yaw,0);
+     UE_LOG(LogTemp,Display,TEXT("Street talk wait: actor %d waits for him until every actor is ready (%.0f cm away)"),Waiting,FVector::Dist2D(S.Male,S.Agents[Waiting-1].Position));}}
    else if(Called==INDEX_NONE){const FString Idle=OKT(TEXT("ui.scene.controls_short_hint"));if(S.Message!=Idle)S.Message=Idle;} // bound to the message: no rebuild
   }
   else if((Current.Selected!=INDEX_NONE||Result.RejectedInteract||Tab)&&S.CalledHeld.IsEmpty()){const FString Idle=OKT(TEXT("ui.scene.controls_short_hint"));if(S.Message!=Idle)S.Message=Idle;} // a girl he called waits: her line stays
@@ -5671,7 +5696,7 @@ void AOKStreetSocialScene::Tick(float Dt){
 
  }
  if(!S.AllReady&&Now>S.NextUI){S.NextUI=Now+2;S.Message=S.Manifest.Characters.IsValidIndex(S.TalkWaitGirl)?OKMsg(TEXT("ui.scene.talk_waits_on_actions"),{{TEXT("name"),S.Manifest.Characters[S.TalkWaitGirl].Name},{TEXT("visible_count"),Visible},{TEXT("total_count"),S.Manifest.Characters.Num()}}):OKMsg(TEXT("ui.scene.apng_ready"), {{TEXT("visible_count"), Visible}, {TEXT("total_count"), S.Manifest.Characters.Num()}});RefreshUI();}
- if(S.AllReady)S.TalkWaitGirl=INDEX_NONE;
+ if(S.AllReady&&S.TalkWaitGirl!=INDEX_NONE)OKStreetEndTalkWait(S,Now,TEXT("is ready: every actor is"));
 }
 
 
