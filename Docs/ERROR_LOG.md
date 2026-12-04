@@ -15432,3 +15432,18 @@ catalog resolve cat=424 id=12 guid=cbr95810_ph slot=12 local=100016778
 ?∩辣?寞? `replaying && !crate::tree_answers::recording()`嚗egrade 閬??????*?∠??芸楛??獢?*??
 ??迤?胯??典???嚗舅?∟??寞? `replaying: true` 嚗?甇?敶?嚗??蓮?⊿銝芯???嚗?????隞園??`replaying` 銝憿對???FAILED?he archive's own row must be asked before the flat pair?????????箇?Ｘ瓷?嚗?霂?撘?喳鋡怨???∟楝敺???銝?∴?
 **??銝甈∪??喳頝臬?銝????鈭?*嚗?銝芰???店?函?摰嚗?銝?⊥???摰?踹?銝璅∩??瑯?
+#### 而 `git checkout <commit> -- <档>` 会把旧版**暂存**起来，差一步就提交了一个自己的 revert
+
+量「那行 ABSENT 是不是我造成的」时用 `git checkout 73ce98d9a~1 -- <三个档>` 取旧版、量完再把副本抄回
+工作区 —— 而那一步**同时把旧版写进了 index**：`git diff --cached --stat` 显示
+`catalog_textures.rs 393 行、face_texture.rs -15、oklib.rs 16`，也就是**我自己这两刀的反向**。
+工作区是对的、`git diff` 看起来只剩一个产生档，于是下一次 `git add` 之外的 `git commit`
+就会把那个 revert 提交掉，而提交讯息会是别的事。
+⇒ 这类「取旧版量一趟再还原」的做法，**还原之后要 `git restore --staged <那几个档>`，
+并且用 `git diff --cached --stat` 确认 index 是空的**，不要只看 `git diff`。
+（和 AGENTS.md 已记的「`git checkout <commit> -- <档>` 取的是那个 commit 当时的整个档案」同一个工具
+的另一面：那一条讲内容，这一条讲它落在哪个区。）
+
+读数本身：BEFORE（`73ce98d9a~1`）与 AFTER 逐字相同 ——
+`ABSENT c01ok.png 1 part(s) from 1 zipmod(s): [a-fan] nipples v1.1.zipmod (1)`、
+`1 cards, 1 failed, 7 outfits lack items (0 severe)` ⇒ **那条 ABSENT 是既有的，不是这两刀造成的。**
