@@ -257,6 +257,26 @@ impl ChaListCatalog {
             .or_else(|| self.deferred.as_ref()?.full(|| format!("cat {category_no} id {id}")).get(category_no, id))
     }
 
+    /// The ids this view already holds for a category **without asking anything**: no strict gap, no
+    /// whole-tree build. `None` means "this view cannot say", which a diagnostic must print as such
+    /// rather than as an empty list.
+    ///
+    /// `entries()` below is the wrong tool for a diagnostic denominator: on an OK card's catalogue it is
+    /// itself a recorded question (`okLt cat: every entry`), and on a deferred one it builds the whole
+    /// mods tree. A miss diagnostic that enumerated it broke **every** OK-card open the moment a second
+    /// lookup started reporting its misses -- ten tests, each "the OK card has 1 unanswered question"
+    /// (2026-12-04). The denominator is worth having only where it costs nothing.
+    pub fn ids_at_hand(&self, category_no: i32) -> Option<Vec<i32>> {
+        if self.tree.is_some() || self.deferred.is_some() { return None; }
+        let mut v: Vec<i32> = self.by_id.keys().filter(|(c, _)| *c == category_no).map(|(_, id)| *id).collect();
+        if let Some(base) = &self.base {
+            v.extend(base.by_id.keys().filter(|(c, _)| *c == category_no).map(|(_, id)| *id));
+        }
+        v.sort_unstable();
+        v.dedup();
+        Some(v)
+    }
+
     /// Every entry once, the layered view included.
     pub fn entries(&self) -> Box<dyn Iterator<Item = &ListEntry> + '_> {
         if let Some(tree) = &self.tree {
@@ -1102,6 +1122,30 @@ pub fn load_mods_catalog(mods_dir: &Path) -> ChaListCatalog {
 
 #[cfg(test)]
 mod tests {
+
+    /// **A diagnostic denominator may not be a question.** `ids_at_hand` exists because the one place
+    /// that wanted a denominator reached for `entries()`, which on an OK card's catalogue is itself a
+    /// recorded question (`okLt cat: every entry`) and on a deferred one builds the whole mods tree.
+    /// The moment a second lookup began reporting its misses, **every OK-card open failed** -- ten
+    /// tests, each "the OK card has 1 unanswered question(s) its open needs ... okLt cat: every entry"
+    /// (2026-12-04). Those ten are the behavioural gate; this one is the invariant, so the next person
+    /// does not have to rediscover it from a wall of unrelated failures.
+    ///
+    /// The negative control is the second half: a view that is **not** plain must answer `None`, and
+    /// the caller must print that as `?`. An empty list would read as "this category holds nothing".
+    #[test]
+    fn a_deferred_or_recorded_view_will_not_be_enumerated_for_a_denominator() {
+        let mut plain = ChaListCatalog::default();
+        plain.by_id.insert((420, 3), ListEntry { category_no: 420, id: 3, ..Default::default() });
+        plain.by_id.insert((420, 1), ListEntry { category_no: 420, id: 1, ..Default::default() });
+        plain.by_id.insert((410, 9), ListEntry { category_no: 410, id: 9, ..Default::default() });
+        assert_eq!(plain.ids_at_hand(420), Some(vec![1, 3]), "a plain view says, and only for that category");
+
+        let mut deferred = plain.clone();
+        deferred.deferred = Some(std::sync::Arc::new(DeferredMods::default()));
+        assert_eq!(deferred.ids_at_hand(420), None,
+            "a deferred view must not be enumerated for a diagnostic: that builds the whole mods tree");
+    }
     use super::*;
     use std::path::PathBuf;
 

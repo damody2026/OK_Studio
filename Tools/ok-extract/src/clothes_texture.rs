@@ -1373,7 +1373,8 @@ pub(crate) fn set_material_color(mesh: &mut ExtractedMesh, property: &str, value
 // ChaControl.ChangeSettingLip/EyeShadow and ChangeHohoAkaRate operate on
 // matDraw after CreateFaceTexture. MaterialEditor then overrides that material.
 pub(crate) fn apply_native_face_overlays(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatalog,
-    card: &CardInfo, outfit: i32, mesh: &mut ExtractedMesh) {
+    card: &CardInfo, guid_index: &std::collections::HashMap<String, PathBuf>, outfit: i32,
+    mesh: &mut ExtractedMesh) {
     let is_skin = |s: &str| matches!(s.to_ascii_lowercase().as_str(), "koikano/main_skin" | "shader forge/main_skin" | "kkuss" | "kkussalpha" | "kkuts" | "kkuts_tess" | "kkutsalpha" | "kkutsalpha_tess" | "xukmi/skinplus");
     if !mesh.mat.as_ref().is_some_and(|m| is_skin(&m.shader)
         || card.me_shader.get(&(4, 0, 0, crate::card::me_mat_key(&m.name))).is_some_and(|(target, _)| is_skin(target))) {return;}
@@ -1392,7 +1393,7 @@ pub(crate) fn apply_native_face_overlays(game: &Path, vanilla: &ChaListCatalog, 
     }
     for (slot,category,id,key) in [("_overtex1",403,card.lip_id,"LipTex"),("_overtex3",401,card.eyeshadow_id,"EyeshadowTex")] {
         mesh.shader_extra_textures.remove(slot);mesh.runtime_textures.remove(slot);
-        if let Some((png,settings))=load_catalog_display_texture(game,vanilla,mods,category,id,key) {
+        if let Some((png,settings))=load_catalog_display_texture(game,vanilla,mods,Some(card),guid_index,category,id,key) {
             mesh.shader_extra_textures.insert(slot.into(),png);
             if let Some(settings)=settings {mesh.runtime_textures.insert(slot.into(),settings);}
         }

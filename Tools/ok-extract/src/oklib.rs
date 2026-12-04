@@ -1623,7 +1623,13 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// landings differently; 11-29's reading (item 46) fixes which side is right. Measured **not** to be the mottle's
 /// cause (B line poisoned ForMatCap mip >=1 with three positive controls; the mottled region stayed inside the noise
 /// floor), so this closes a read divergence, not a visible symptom.
-const SESSION_CACHE_REVISION: u32 = 52;
+/// 53: a catalogue texture lookup takes the card's own KKEx resolve before the flat (cat, id) pair
+/// (catalog_textures::catalog_texture_rows). Sideloader writes the assigned id into the card field and keeps
+/// (ModID, Slot, LocalSlot) beside it, so an id only a zipmod's own list answers -- cat 420 id 400, cat 410
+/// id 1773 -- used to come back empty: the three lookups in that file consulted neither. Measured over the 12
+/// KK cards, 27 (card, category) pairs carried the resolve and missed (420 on 7 cards, 410 and 411 on 10 each),
+/// while the categories that already went through face_detail_entry_for_property missed on none.
+const SESSION_CACHE_REVISION: u32 = 53;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {

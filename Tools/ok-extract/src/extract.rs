@@ -22,6 +22,16 @@ pub(crate) fn body_normal_flip_rows(from_material_editor: bool) -> bool {
     !from_material_editor || std::env::var("OK_ME_BODY_NORMAL_NOFLIP").is_ok_and(|v| v == "0")
 }
 
+/// **The door on an `exType` we do not support** -- a separate function so its firing can be gated: a
+/// door whose opening was never tested is a door nobody has opened. See the call site in
+/// `extract_session_from_info` for why a risk with denominator 0 gets one at all.
+pub(crate) fn unsupported_ex_type_warning(card: &crate::card::CardInfo) -> Option<String> {
+    (card.ex_type != 0).then(|| format!("ok-extract: UNSUPPORTED exType={} (sex={}): KK branches on \
+        `sex == 0 && exType == 1` in 35 places and we port one of them, so this character is drawn as \
+        the ordinary male and parts of it will be wrong. Please report this card.",
+        card.ex_type, card.sex))
+}
+
 /// Runtime APNG editing already owns the exact current card metadata. Reuse
 /// the same extraction pipeline without saving a temporary source PNG or
 /// resolving a stale filename/SQL card cache. The path is report provenance
@@ -186,6 +196,24 @@ pub(crate) fn extract_session_from_info(
             resolveCats={:?}",
             card.sex, card.ex_type, card.shape_body.first(), card.shape_body.len(),
             card.body_detail_id, card.body_detail_power, card.resolves.len(), cats));
+        // **A door on a state we do not support, loud, even though its denominator is 0.**
+        //
+        // KK branches on `sex == 0 && exType == 1` in **35** places (KKS 47; counted form-agnostically,
+        // because KKS writes the Yoda form `1 == base.exType` and a `sex == 0 && exType == 1` grep gave
+        // KK 35 / KKS 0 -- a zero beside a non-zero reads exactly like "this tree does not have it").
+        // We port **one** of them (`material_editor.rs`). On this installation's shipping path nothing
+        // produces such a card: `CustomScene.typeEx` is assigned nowhere in the main build, the only two
+        // sites that pass a non-zero (`HSceneProc.cs:1285`, `HTest.cs:719`, both KK) carry no chaFile,
+        // and `ChaControl.cs:226` (KKS `:241`) forces 0 for females. So the risk has **denominator 0**.
+        //
+        // It still gets a door, because `typeEx` is a **public** field and this ecosystem is Harmony
+        // patches: "nothing on the shipping path produces it" is not "it can never exist". Without this
+        // line, the day one arrives all 34 unported gates are wrong at once and nothing says a word --
+        // the same shape as a scan that must FAIL when it cannot parse, rather than pass quietly.
+        //
+        // **This is not a substitute for porting those 34**: they are still missing. It only means they
+        // will not be missing silently.
+        if let Some(warning) = unsupported_ex_type_warning(card) { crate::profile::line(warning); }
     }
     let mut body_head_scale = [1.0f32; 3];
     if let (Some(sk), Some(card)) = (body_skel.as_mut(), parsed_card.as_ref()) {
@@ -828,13 +856,13 @@ pub(crate) fn extract_session_from_info(
                 mat.floats.insert("_linetexon".into(), if card.body_draw_add_line { 1.0 } else { 0.0 });
             }
             if let Some(line) = load_catalog_png(
-                game_root, &vanilla, &mod_catalog, 420, card.body_detail_id,
+                game_root, &vanilla, &mod_catalog, Some(card), &guid_index, 420, card.body_detail_id,
                 "LineMask", &head_texs, &body_texs,
             ) {
                 mesh.line_mask_png = Some(orient_raw_mask(line));
             }
             if let Some(detail) = load_catalog_png(
-                game_root, &vanilla, &mod_catalog, 420, card.body_detail_id,
+                game_root, &vanilla, &mod_catalog, Some(card), &guid_index, 420, card.body_detail_id,
                 "NormallMapDetail", &head_texs, &body_texs,
             ) {
                 eprintln!("ok-extract: body normal detail id={} scale={:.3} bytes={}",
@@ -988,7 +1016,7 @@ pub(crate) fn extract_session_from_info(
                     else { "we draw none either" });
             }
             if let Some((png, settings)) = (!nip_taken_off || keep_stand_in).then(|| load_catalog_display_texture(
-                game_root, &vanilla, &mod_catalog, 423, card.nip_id, "NipTex",
+                game_root, &vanilla, &mod_catalog, Some(card), &guid_index, 423, card.nip_id, "NipTex",
             )).flatten() {
                 part.overtex_png = Some(png);
                 assign_display_texture_settings(part, "_overtex1", settings);
@@ -998,7 +1026,7 @@ pub(crate) fn extract_session_from_info(
             part.nip_specular = mesh.mat.as_ref().and_then(|m| m.float("_nip_specular")).unwrap_or(card.nip_gloss_power);
             if card.underhair_id != 0 {
                 if let Some((png, settings)) = load_catalog_display_texture(
-                    game_root, &vanilla, &mod_catalog, 424, card.underhair_id, "UnderhairTex",
+                    game_root, &vanilla, &mod_catalog, Some(card), &guid_index, 424, card.underhair_id, "UnderhairTex",
                 ) {
                     part.overtex2_png = Some(png);
                     assign_display_texture_settings(part, "_overtex2", settings);
@@ -1394,7 +1422,7 @@ pub(crate) fn extract_session_from_info(
         }
         if let Some(card)=parsed_card.as_ref() {
             { let _seg = crate::unity::segment("face/overlays");
-              apply_native_face_overlays(game_root,&vanilla,&mod_catalog,card,outfit,&mut mesh); }
+              apply_native_face_overlays(game_root,&vanilla,&mod_catalog,card,&guid_index,outfit,&mut mesh); }
             let _seg = crate::unity::segment("face/skin draw");
             apply_native_skin_draw_settings(game_root,&mut mesh,card,outfit,false);
         }
@@ -2269,7 +2297,7 @@ pub(crate) fn extract_session_from_info(
             finalize_clothes_texture(&mut meshes, &baked_meshes);
             profile_tick("clothes finalize", t_part);
             let t_part = Instant::now();
-            apply_clothes_emblems(game_root, &vanilla, &mod_catalog, card, kind, &mut meshes, &head_texs, &body_texs);
+            apply_clothes_emblems(game_root, &vanilla, &mod_catalog, card, &guid_index, kind, &mut meshes, &head_texs, &body_texs);
             profile_tick("clothes emblems", t_part);
             apply_clothes_overlay(card,outfit,["ct_clothesTop","ct_clothesBot","ct_bra","ct_shorts","ct_gloves","ct_panst","ct_socks","ct_shoes_inner","ct_shoes_outer"][kind],&mut meshes,cmp.as_ref(),&baked);
             if std::env::var("OK_CLOTHDIAG").is_ok() {
@@ -2457,7 +2485,7 @@ pub(crate) fn extract_session_from_info(
                         "meshes":meshes.iter().map(|m|serde_json::json!({"name":m.name,"renderer_ids":m.renderer_ids})).collect::<Vec<_>>()
                     })).unwrap()).unwrap();
                 }
-                apply_clothes_emblems(game_root, &vanilla, &mod_catalog, card, 0, &mut meshes, &head_texs, &body_texs);
+                apply_clothes_emblems(game_root, &vanilla, &mod_catalog, card, &guid_index, 0, &mut meshes, &head_texs, &body_texs);
                 apply_clothes_overlay(card,outfit,["ct_top_parts_A","ct_top_parts_B","ct_top_parts_C"][kind],&mut meshes,cmp.as_ref(),&baked);
                 let subclothes_role = role_for_category(cat, "");
                 let subclothes_prop = format!("outfit{outfit}.clothesTopParts{kind}");
@@ -3595,5 +3623,30 @@ fn apply_copy_body_material(parts: &mut [crate::session::SessionPart], targets: 
             && part.source_renderer_names == *names) else { continue };
         crate::ffi::ffi_log(0, &format!("ok-extract: copy body material -> {} ({:?}) queue={queue}", part.name, part.source_property));
         part.copy_body_material(&body, *queue);
+    }
+}
+
+#[cfg(test)]
+mod ex_type_door_tests {
+    /// **A door with denominator 0 must still be shown to open, and shown not to open otherwise.**
+    ///
+    /// Both arms matter and the silent one matters more: a door that fires on every card is noise,
+    /// and noise gets filtered, which is how a door stops being one. The loud arm is the only thing
+    /// standing between "a card with an unsupported `exType` arrives" and "34 unported KK gates are
+    /// all wrong at once and nothing says a word" (2026-12-04).
+    #[test]
+    fn the_unsupported_ex_type_door_opens_only_for_that_state() {
+        let mut card = crate::card::CardInfo::default();
+        assert_eq!(card.ex_type, 0, "a parsed card defaults to the supported state");
+        assert!(super::unsupported_ex_type_warning(&card).is_none(),
+            "an ordinary card must be silent, or the door is noise and will be filtered out");
+
+        card.ex_type = 1;
+        let warning = super::unsupported_ex_type_warning(&card)
+            .expect("exType 1 must say so: this is the whole point of the door");
+        assert!(warning.contains("UNSUPPORTED exType=1"), "{warning}");
+        // It must name what will be wrong, not just that something is. A warning nobody can act on
+        // reads like a log line and gets scrolled past.
+        assert!(warning.contains("ordinary male"), "{warning}");
     }
 }

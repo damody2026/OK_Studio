@@ -77,3 +77,30 @@ pub(crate) fn active_library() -> PathBuf {
 pub(crate) fn bundles_root() -> PathBuf {
     if std::env::var_os("OK_TEST_GAME_ROOT").is_some() { game() } else { shared_bundles() }
 }
+/// Every `.rs` under `src/`, as (path, text). No extension allow-list beyond `.rs`, and the
+/// walk is recursive: a scan that skips a directory reads exactly like one that found nothing.
+pub(crate) fn rust_sources() -> Vec<(std::path::PathBuf, String)> {
+    let mut out = Vec::new();
+    let mut stack = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).expect("src is readable") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() { stack.push(path); continue; }
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") { continue; }
+            let text = std::fs::read_to_string(&path).expect("rust source is utf-8");
+            out.push((path, text));
+        }
+    }
+    // Two denominators, because the first one alone is satisfied by `src/` on its own: the file
+    // count stays over 100 even when the walk never recurses, and the scans above still find
+    // enough call sites to pass. Measured 2026-12-04: stopping the recursion left both of them
+    // green while every `src/<subdir>/*.rs` went unread. So also require that more than one
+    // directory was read -- that is the property "it recursed", and it is what actually broke.
+    assert!(out.len() > 100, "only {} rust sources found: the walk is broken", out.len());
+    let dirs: std::collections::BTreeSet<_> = out.iter()
+        .filter_map(|(p, _)| p.parent().map(|d| d.to_path_buf())).collect();
+    assert!(dirs.len() >= 5, "rust sources came from only {} directories ({:?}): the walk did \
+        not recurse, so every src/<subdir>/*.rs is unread and the scans above mean nothing",
+        dirs.len(), dirs);
+    out
+}

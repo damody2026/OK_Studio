@@ -7,8 +7,8 @@ fn native_face_draw_selected_null_does_not_borrow() {
     let entry=vanilla.by_id.values().find(|e|e.category_no==401 && !e.info("EyeshadowTex").is_empty() && e.info("EyeshadowTex")!="0").unwrap().clone();
     let mut selected=entry.clone();selected.main_tex=entry.info("EyeshadowTex");selected.extra.insert("EyeshadowTex".into(),"0".into());
     let mut mods=crate::list::ChaListCatalog::default();mods.by_id.insert((401,entry.id),selected);
-    assert!(crate::load_catalog_display_texture(game,&vanilla,&Default::default(),401,entry.id,"EyeshadowTex").is_some(),"positive source must exist");
-    assert!(crate::load_catalog_display_texture(game,&vanilla,&mods,401,entry.id,"EyeshadowTex").is_none(),"selected null must not borrow MainTex or vanilla row");
+    assert!(crate::load_catalog_display_texture(game,&vanilla,&Default::default(),None,&Default::default(),401,entry.id,"EyeshadowTex").is_some(),"positive source must exist");
+    assert!(crate::load_catalog_display_texture(game,&vanilla,&mods,None,&Default::default(),401,entry.id,"EyeshadowTex").is_none(),"selected null must not borrow MainTex or vanilla row");
 }
 #[test]
 #[ignore="installed card provides typed fields; explicit OK_AUDIT_CARD"]
@@ -21,7 +21,7 @@ fn native_face_draw_slots_precedence_and_cache() {
     let game=std::path::Path::new("__no_game_config_345__");let catalog=crate::list::ChaListCatalog::default();
     for shader in ["Koikano/main_skin","Shader Forge/main_skin","xukmi/SkinPlus"] {
         mesh.mat.as_mut().unwrap().shader=shader.into();
-        crate::apply_native_face_overlays(game,&catalog,&catalog,&card,0,&mut mesh);
+        crate::apply_native_face_overlays(game,&catalog,&catalog,&card,&Default::default(),0,&mut mesh);
         assert_eq!(mesh.mat.as_ref().unwrap().color("_overcolor2"),Some([0.18,0.42,0.77,0.2]));
     }
     let colors=[[0.1,0.2,0.3,0.4],[0.7,0.4,0.2,0.8],[0.6,0.3,0.9,0.5]];
@@ -30,7 +30,7 @@ fn native_face_draw_slots_precedence_and_cache() {
         card.me_color.insert((4,0,0,"cf_m_face_00".into(),format!("overcolor{i}")),colors[i-1]);
         card.me_tex.insert((4,0,0,"cf_m_face_00".into(),format!("overtex{i}")),std::sync::Arc::new(png.clone()));
     }
-    card.hoho_aka_rate=0.;crate::apply_native_face_overlays(game,&catalog,&catalog,&card,0,&mut mesh);
+    card.hoho_aka_rate=0.;crate::apply_native_face_overlays(game,&catalog,&catalog,&card,&Default::default(),0,&mut mesh);
     let part=crate::session::SessionPart::from_mesh("head",&mesh,"opaque",false);
     for i in 1..=3 {
         assert_eq!(part.shader_textures.get(&format!("_overtex{i}")),Some(&png));

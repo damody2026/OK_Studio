@@ -12724,3 +12724,181 @@ guid_path(guid_index, &r.mod_id)      // 点查询（guid_index 只含卡片 res
 而入口二要先补诊断，否则落完刀也说不出它修了几列。
 
 验证（此刻）：`cargo check --tests` 0；12 张的 `EXIT=0`（每一张自己印的那一行）。
+
+## 2026-12-04（A 线）那 27 对的成因不是「我们少问了一次点查询」——那些 mod 根本没装，而我把它当成了症状的归因
+
+落 4xx 那一刀（把卡片的 resolve 带进目录查找）时，oracle 第一趟就把归因翻掉了：
+
+```
+c10 cat 420：resolve 是 guid=8_pack_skin slot=400 local=100008790
+  guid_path(...) -> 这个 KK 安装里**没有**这个 archive
+全部 12 张 × 每一个 4xx resolve：**installed=false，一个都没有**
+  分母（证明 find_guids 是活的）：c06 的 20 个 wanted GUID 找到 1、c07 的 4 个找到 1，其余 0/16~0/19
+  而这个 KK 安装的 mods/ 只有 **86** 个 zipmod，且**没有一个带 4xx 的 list 列**（另一趟扫完 86 个）
+```
+⇒ **原作在这台机器上也解析不了它们** ⇒ 它走 `UniversalAutoResolver` 那三支
+（`face_texture::texture_id_taken_off` 逐行引过），而我们**只对 412／423 重放了那三支，对 420／410／411 没有**
+⇒ **真正的分歧是「被点名的 mod 不在时该怎么办」，不是「我们没问那次点查询」。**
+
+而这一刀本身是对的（mod 真的装着时原作就是这样找的），**只是在这 12 张上是 no-op** ——
+「一个 no-op 在那些卡上长得和『改了但没用』一模一样」，所以必须写清：
+**它结案的是机制，不是那 27 对的症状。**
+
+它同时解释了 B 线的 410/411 读数（原作那侧也没有高光点）：**原作也没装那个 mod、也退回了**
+⇒ 「两侧一致」从「推」变成有机制的；而「我们没载」仍然是量到的。
+
+### 而三道守门里有两道第一次跑就证明自己没有牙
+
+**(1) 接线那道扫描守的东西被类型系统守住了。** 我原本断言「每个呼叫点都传了 card 与 guid_index」，
+而那个参数是必填的 ⇒ **少传就编译不过** ⇒ 它的反面臂（把 `head_body.rs:507` 的两个参数拿掉）
+红的是**编译错误**，不是断言 ⇒ 这道守门从来没被证明抓得到任何东西。
+改成守「**不可以传 `None`**」（`None` 到处都 type-check，而编译器看不见它），
+并带一张具名的 ALLOWED_NONE（只有 `dump_outfit_audit.rs`，附理由）；
+反面四臂全部 EXIT=101，而臂②这次报的是 `head_body.rs:507`（对的那个呼叫点），而且**它编译得过**。
+
+**(2) 「解析不到就大声失败」在这一道上抓到三个自己的解析错，每一个都会静默通过：**
+```
+① 窗口 8 行不够（最长的真实跨度是转发呼叫的 13 行，:811..:823）⇒ 放到 20
+② 「看到呼叫结尾了吗」用子串 ");" 判 ⇒ 这些呼叫以**裸的 `)`** 结尾
+   ⇒ 三个可读的呼叫被判为不可读 ⇒ 改成真的**配对括号**
+③ 扫描会读到**自己的 LOOKUPS 字面量数组** ⇒ 四个字面量算成四个不可读的呼叫
+   ⇒ 跳过首个非空字符是引号的行
+④ 而窗口宽到一定装得下呼叫，就也宽到装得下**别人的 `None`**
+   （`head_body.rs:507` 两行之后的 `} else { None }`）⇒ 把判断限制在**这个呼叫自己的参数文字**里
+```
+⇒ 四个里有三个会让它**绿**（①③是红但理由错、④是假阳性，②是真的静默通过）。
+
+### 这一刀的范围与代价（量到的）
+```
+共用落点：catalog_texture_rows（选列）＋ note_catalog_miss（带分母的 miss 诊断）
+  —— 三个各自盲的选列点改走它：_ab、_allow0、display_texture
+     （后两个原本 miss 路径**一行 log 都没有**）
+呼叫点 11 个：extract.rs 420×2／423／424、head_body.rs 410／411、
+  face_texture.rs 403／415、catalog_textures.rs 431、clothes_texture.rs 403＋401
+匹配规则：category ＋ `slot == id || local_slot == id`（`Slot` 就是 Sideloader 写进卡片栏位的那个数），
+  与 load_card_makeup_png 同一条；property 作为可选的再筛（431 一个分类两笔 resolve，靠 slot 就分得开）
+点查询：每开一张卡**多做 0 次** —— guid_index 在 extract.rs:3305-3314 已按卡片 resolve 建好
+SESSION_CACHE_REVISION 52 → 53
+代价（未量）：OK 卡会被问一个它从来没问过的问题 ⇒ pack 里没那条记录 ⇒ reseal 封不了、要 remake
+oracle 的 arm B（装着的 archive 经 resolve 答出来）**在这棵树上跑不了**，印 UNCOVERED 带分母
+  （86 个 archive、0 个有 4xx 列），不是静默通过
+```
+
+### 而那个「带分母的 miss 诊断」自己弄坏了每一张 OK 卡 —— 一个诊断的分母不可以是一个问题
+
+那一刀跑全量时 **10 个测试红**，每一个都是
+`the OK card has 1 unanswered question(s) its open needs … okLt cat: every entry`
+（`properties`、`pregnancy`、`editor_mods`、`hit_reaction`、`appearance` 各几条）。
+
+成因不是 resolve 查找，是**我那个分母**：`note_catalog_miss` 用 `ChaListCatalog::entries()` 去列
+「这个分类在两边目录里有哪些 id」，而
+```
+list.rs:263  pub fn entries(&self) ... if tree.strict { okstrict::gap(|| "okLt cat: every entry") }
+list.rs:270  ... deferred ⇒ d.full(|| "every entry") ⇒ **建整棵 mods 树**
+```
+⇒ 在 OK 卡的目录上，**枚举本身就是一条被录的问题**；在 deferred 的目录上，它建整棵树。
+而它**在 12-04 当天早些时候就已经在 `_ab` 里了**，只是那条路在这些卡上从来没 miss
+⇒ 我把 `_allow0` 与 `display_texture` 也接上 miss 诊断的那一刻，它才发作
+⇒ **一个只在 miss 时才跑的昂贵诊断，它的代价在「还没 miss 过」的时候是不可见的。**
+
+修法是一个**不问任何问题**的取值：`ChaListCatalog::ids_at_hand(cat)` 只看 `by_id` 与 `base`，
+`tree`／`deferred` 一律回 `None`，而呼叫端把 `None` 印成 **`?`** ——
+**不是印 0**：「这个分类什么都没有」与「我没被允许去看」正是这个分母存在的理由。
+
+守门两层：那 10 个测试是行为层的（它们本来就会开 OK 卡），而
+`list::tests::a_deferred_or_recorded_view_will_not_be_enumerated_for_a_denominator` 是不变式层的，
+反面测试是把 `ids_at_hand` 的 `deferred.is_some()` 那一半拿掉 ⇒ FAILED
+「a deferred view must not be enumerated for a diagnostic」。写成两层，是为了下一个人不必从
+一墙无关的失败里重新发现它。
+
+⇒ 并入规矩：**诊断只在「它要的证据是免费的」地方带分母**；要花代价才拿到的分母，
+要么别拿，要么明写成 `?`。这和「每一个『全部』旁边要带分母」不矛盾：
+那一条说的是**不要无分母的 0**，而这一条说的是**不要用一个问题去换分母**。
+
+## 2026-12-04（A 线）那条「换一次服装就写死」的机制我写错了：它写的是 sibBody，不写卡片栏位
+
+每一行都是 **KK** 的 decomp（`F:\Koikatsu\Koikatsu1\Koikatu\kk_decomp\Assembly-CSharp\ChaControl.cs`），
+照当天新订的规矩标明是哪一份 —— 而**我先前引 `:6741` 时没有标**，协调者点出来是对的：
+那一行在 KKS 的同一个档是 `ChangeCustomClothes(...)`，完全是另一件事。
+
+```
+:1874  ChangeCoordinateTypeAndReload(type, ...) -> :1878 Reload(..., noChangeBody: true)
+:6668  Reload(...) -> StartCoroutine(ReloadAsync(..., asyncFlags: false))
+:6674  ReloadAsync：:6680 if (!noChangeBody) … :6741 UpdateShapeBodyValueFromCustomInfo();  ← **无条件**
+                   … :6745 if (!noChangeBody)
+⇒ 这条路**到得了** :6741
+⇒ 而我先前写「那个写死在 if (!noChangeBody) **之前**」是**描述错的**：
+   它在两个 !noChangeBody 区块**之间**，而且无条件 —— 结论（到得了）碰巧相同，理由不同
+:5213  UpdateShapeBodyValueFromCustomInfo()
+  :5215  if (sibBody == null || !sibBody.InitEnd) return false;    ← 早退
+  :5219  float[] array = new float[...]; :5220 shapeValueBody.CopyTo(array, 0);   ← **复制**
+  :5233  sibBody.ChangeValue(num, array[num]);
+  :5235  if (base.sex == 0) :5237 sibBody.ChangeValue(0, (exType != 0) ? 1f : 0.6f);
+```
+⇒ **它写的是 `sibBody`（活的形状混合器），从头到尾没有一行写 `chaFile.custom.body.shapeValueBody`。**
+
+### 于是 B 线那两个读数的身分要分开
+B 线换服装后读到 `shapeBody0` 前后都是 1.14999986、`cf_n_height` 前后都是 1.02399993。
+- **`shapeBody0` 不变是必然的**（没有任何程式写它）⇒ 那一笔**不是**「没重现」的证据，它什么都没量到。
+- 该动的是 `cf_n_height`（经 sibBody 的 index 0；若 `ChangeValue(0, 0.6)` 生效，按量到的映射
+  `0.84 + 0.16 × v` 预期从 1.024 掉到 **0.936**）⇒ 它不变，**那才是未判的那一格**。
+- 而 `:6745` 的 `!noChangeBody` 区块在这条路上**被跳过**（传 true）⇒ **没有「之后被盖回」这条路**。
+  剩下两个候选：(a) `:5215` 早退（sibBody 还没 InitEnd）；(b) `ChangeValue` 只设值，骨头要等
+  `:5239` 的 `updateShapeBody` 被消费才动 ⇒ 读得太早。
+
+⇒ 这一列的帐改成三句：**机制更正（写 sibBody、不写卡片）／可观测效果未判（两个候选）／
+我们这侧现在不改**（c12 平常开卡的 hips→head 与参考逐值相同，1e-5 cm 内；
+在效果被量到之前移植它只会造出一个分歧）。
+
+**而这是「一个按字面读错的欄位可以生出一个完美吻合症狀的假成因」的同族**，只是这次读错的是
+**一个呼叫的目标**：我把 `sibBody.ChangeValue(0, …)` 读成了「写死 shapeValueBody[0]」，
+而那个误读让一条潜伏听起来完全成立（男卡 ＋ exType 0 ＋ 卡片值 ≠ 0.6 ＋ 换过服装）。
+一个写到**别的对象**上的赋值，和一个写到卡片上的赋值，在症状的描述里长得一模一样。
+
+### 2026-12-04（A 线）我在量之前就把「measured」写进注解 —— 而它还带着一个量到是 no-op 的守门一起留下来
+
+协调者的 (丙)：那一刀的新查询**在 OK 卡上必须是可选的**，答不出就退回今天的行为；
+守门是「拿一张今天的 OK 卡，改完之后还是开得了」，反面测试是「把它做成必答 ⇒ 那张卡打不开」。
+
+我的做法是先加一个 guard（`a_strict_replay_skips_the_resolve`：strict replay 不问那个问题）
+＋ 一个 `OK_CATALOG_RESOLVE_MANDATORY=1` 的反面控制，**并在注解里写下**
+「measured 2026-12-04, that turns them red ("GAMEFS stat mods/...")」——
+**那句话是在跑之前写的**，而它和一条真的读数长得一模一样（同一个日期、同一个语气、还带着一个错误讯息）。
+
+跑下去是两个意外：
+
+```
+ok_cards.lua verify Content\CharacterCards\CrowdAPNG --sample 20   （6 张）
+  关着（现在的程式）                      6 cards, 0 failed
+  OK_CATALOG_RESOLVE_MANDATORY=1          6 cards, 0 failed   ← 反面臂没有发火
+单卡 strict-check（X:/NoGame --oklib strict-check base_v1 <卡>）的分母：
+  C000 resolve 分支被走到 112 次／C040 140／C080 182，而 not_asked = 0
+  ⇒ 那个 guard 在每一张量到的卡上是 no-op，而「做成必答」也是 no-op
+```
+
+成因：**那个问题本来就答得出来。** 那 112／140／182 条全部命中，而
+**每一个 archive 都在 `Content/IndependentResources/base_v1/mods/...` 里面** ——
+共用 mod，strict open 本来就读得到（`okstrict::shared_mods_visible`），
+`that archive is not installed` 0 条、gap 0 条
+⇒ **(丙) 成立，而成立的理由不是「可选」，是「答得出来」。**
+
+⇒ 两件一起删掉（guard 与那个 env 反面控制）：
+**一个量到是 no-op 的守门比没有守门更糟** —— 它会被下一个人读成「这个风险已经关掉了」，
+而它从来没有抓到任何东西（`not_asked=0` 就是它的分母）。
+留下的是不变式那一条（`a_resolve_that_cannot_be_followed_still_yields_the_flat_row`：
+跟不下去的 resolve 必须仍然回传那个 flat row，最坏情况就是前一天的行为），
+以及行为那一条（verify 全部 101 张）。
+
+残余风险，分母 0，照实写：**卡片的 resolve 指向一个不在库里的 archive。**
+CrowdAPNG 的 101 张全部是对着库转的 ⇒ 手上没有这样的卡
+⇒ 那条路**两个方向都未测**，要写成「**没有发生过**」，不是「没问题」。
+
+### 而同一趟里一个按词抓的 grep 把两条讯息混在一起，而混出来的数字看起来完全合法
+
+同一个档案里 `-> row id=` 命中 **224** 行，而 `catalog resolve cat=` 只有 **112**。
+我第一次据此写下 `got_row=224`，而那是两条不同的讯息：
+我新加的 `catalog resolve cat=… -> row id=…`，和**既有**的
+`catalog texture cat=… key=… -> row id=…`（那一条是查找成功的印出点，早就在那里）。
+⇒ 224 不是「resolve 答出 224 次」，是两条讯息各 112 次。
+**而 224 看起来就像一个合法的分母**：它是偶数、是 112 的两倍、而两条讯息讲的是同一件事的两头。
+做法：抓一条讯息要用它**自己**的前缀（`catalog resolve cat=`），不要用它和别人共用的那一段。

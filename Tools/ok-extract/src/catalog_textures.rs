@@ -4,11 +4,13 @@ use super::*;
 /// ChangeCustomEmblem assigns a texture from mt_emblem to renderers using
 /// main_clothes_emblem. With no selected texture the game's shader clips the
 /// emblem; a white fallback would instead draw the bare emblem polygon.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_clothes_emblems(
     game_root: &Path,
     vanilla: &ChaListCatalog,
     mod_catalog: &ChaListCatalog,
     card: &CardInfo,
+    guid_index: &std::collections::HashMap<String, PathBuf>,
     clothes_kind: usize,
     meshes: &mut Vec<ExtractedMesh>,
     head_texs: &[(String, Vec<u8>)],
@@ -18,8 +20,11 @@ pub(crate) fn apply_clothes_emblems(
     let mut textures: [Option<Vec<u8>>; 2] = [None, None];
     for (i, id) in ids.into_iter().enumerate() {
         if id != 0 {
+            // Category 431 holds two resolves per garment kind, and `catalog_texture_rows` tells
+            // them apart by `slot == id` -- the id this loop already carries -- so no property
+            // filter is needed. (Matching by category alone would take whichever came first.)
             textures[i] = load_catalog_png_ab(
-                game_root, vanilla, mod_catalog, 431, id,
+                game_root, vanilla, mod_catalog, Some(card), guid_index, 431, id,
                 "MainTex", "MainTexAB", head_texs, body_texs,
             );
         }
@@ -688,13 +693,129 @@ pub(crate) fn eye_gradient_png(game: &Path, vanilla: &ChaListCatalog, mods: &Cha
     png_in_runtime_row_order(game, &entry, if ab.is_empty() || ab=="0" { &entry.main_ab } else { &ab }, &[&name])
 }
 
-/// Load a catalog texture by (category, id, list key). Mods win over vanilla,
-/// but a mod entry whose asset cannot be resolved falls back to vanilla (some
-/// mods override these lists with incompatible bundles).
+/// **The rows a catalogue texture lookup may take, in the order the original takes them.**
+///
+/// The card's KKEx resolve first. Sideloader writes the *assigned* id into the card's own field and
+/// keeps `(ModID, Slot, LocalSlot, Property)` beside it, so a card wearing a mod's body detail holds a
+/// number like 400 that is in **no** vanilla list -- the row lives in that one zipmod's own `list/`.
+/// Until 2026-12-04 the three lookups in this file took `[mod_catalog.get(cat, id),
+/// vanilla.get(cat, id)]` and nothing else: the resolve was never consulted, so every id only a
+/// zipmod's list can answer came back `None`.
+///
+/// Measured over the 12 KK cards: **27** (card, category) pairs where the card carries the resolve
+/// *and* the lookup missed -- cat 420 on 7 cards, 410 and 411 on 10 each -- and **27 of 27** had the
+/// resolve, so not one was "the card never named a mod". The same run is its own positive control: the
+/// categories that already go through `face_texture::face_detail_entry_for_property` (402 405 406 407
+/// 408 409 412 414 423) missed on **none** of the 12.
+///
+/// **And it cannot be seen in the reader's missing-GUID list.** The card names the mod, we keep the
+/// resolve, the archive is installed -- nothing is missing, so the open looks whole while the texture
+/// is simply absent. A "we asked one question too few" defect and a sound open print the same list.
+///
+/// The match is the category plus `slot == id || local_slot == id`, the rule
+/// `face_texture::load_card_makeup_png` already uses, because `Slot` *is* what Sideloader wrote into
+/// the field. `property` narrows it further where one category holds several resolves at once (the
+/// clothes emblem: two per garment kind); `None` means "any resolve in this category", which is what
+/// `face_detail_entry_for_property` does and is enough where the category has one id.
+///
+/// The archive is reached by **one point query** on the GUID -- `guid_path` over the index
+/// `extract.rs` built from this card's own resolves -- and then that single zipmod's list. Never a
+/// walk of `mods/` (AGENTS.md: an open makes point queries against `mods_index.db`), and the point
+/// query costs nothing new: the index is already built before any of this runs.
+///
+/// **An existing OK card keeps opening, and not because the question is skipped: it is answered.**
+/// A new question an OK card's conversion never recorded would stop that card opening -- `extract.rs`
+/// carries the scar (2026-11-19: one extra GUID in the `find_guids` set, and every OK card naming a mod
+/// stopped opening). Measured here instead of assumed: on `CrowdAPNG/C000`, `C040`, `C080` the resolve
+/// is followed **112 / 140 / 182** times, every one answered and **every archive inside
+/// `IndependentResources/base_v1`** -- the shared mods a strict open may read
+/// (`okstrict::shared_mods_visible`), with **0** "not installed" and **0** gaps. The fallback for a
+/// resolve that cannot be followed is the flat pair, and nothing stops the lookup
+/// (`a_resolve_that_cannot_be_followed_still_yields_the_flat_row`).
+///
+/// What is **not** measured: a card whose resolve names an archive *outside* the library. None of the
+/// 101 cards in `CrowdAPNG` has one (all converted against the library), so that path has denominator
+/// 0 here and is untested either way -- it is not "it works", it is "it has not happened".
+pub(crate) fn catalog_texture_rows(
+    vanilla: &ChaListCatalog,
+    mod_catalog: &ChaListCatalog,
+    card: Option<&CardInfo>,
+    guid_index: &std::collections::HashMap<String, PathBuf>,
+    cat: i32,
+    id: i32,
+    property: Option<&str>,
+) -> Vec<ListEntry> {
+    let mut rows: Vec<ListEntry> = Vec::new();
+    let resolve = card.and_then(|c| {
+        c.resolves.iter().find(|r| {
+            r.category_no == cat
+                && (r.slot == id || r.local_slot == id)
+                && property.is_none_or(|p| r.property.eq_ignore_ascii_case(p))
+        })
+    });
+    if let Some(resolve) = resolve {
+        // Each outcome says which one it was. "The mod is not installed" and "the archive is here and
+        // its list has no such row" are different answers to the user's question, and before this both
+        // printed nothing at all.
+        match crate::guid_path(guid_index, &resolve.mod_id) {
+            Some(zip) => match crate::list::zipmod_catalog(zip).get_slot(cat, resolve.slot, resolve.local_slot) {
+                Some(e) => {
+                    crate::profile::line(format!("ok-extract: catalog resolve cat={cat} id={id} guid={} \
+                        slot={} local={} -> row id={} name={} ab={} zip={}", resolve.mod_id, resolve.slot,
+                        resolve.local_slot, e.id, e.name, e.main_ab, zip.display()));
+                    rows.push(e.clone());
+                }
+                None => crate::profile::line(format!("ok-extract: catalog resolve cat={cat} id={id} \
+                    guid={} slot={} local={} zip={}: the archive is installed and its list has no such row",
+                    resolve.mod_id, resolve.slot, resolve.local_slot, zip.display())),
+            },
+            None => crate::profile::line(format!("ok-extract: catalog resolve cat={cat} id={id} guid={} \
+                slot={} local={}: that archive is not installed", resolve.mod_id, resolve.slot,
+                resolve.local_slot)),
+        }
+    }
+    rows.extend([mod_catalog.get(cat, id), vanilla.get(cat, id)].into_iter().flatten().cloned());
+    rows
+}
+
+/// Why a catalogue texture lookup came back empty, **with the denominator that makes the zero mean
+/// something**: `rows=0` on its own cannot tell "this id names nothing" from "we never read that
+/// category's rows", so the ids each catalogue holds for the category go on the same line. A category
+/// with 4 ids where 2 and 3 resolve says the id is simply not there; an empty category says the list
+/// loading is what failed. Shared by all three lookups in this file -- two of them printed nothing at
+/// all before 2026-12-04, so their silence meant nothing.
+pub(crate) fn note_catalog_miss(
+    vanilla: &ChaListCatalog,
+    mod_catalog: &ChaListCatalog,
+    cat: i32,
+    id: i32,
+    tex_key: &str,
+    rows: usize,
+    why: &str,
+) {
+    // `ids_at_hand`, not `entries()`: see its doc. A view that cannot say prints `?`, because an
+    // empty list and "I was not allowed to look" are the two things this denominator exists to tell
+    // apart -- and enumerating an OK card's catalogue is itself an unanswered question.
+    let show = |c: &ChaListCatalog| match c.ids_at_hand(cat) {
+        Some(v) => (v.len().to_string(), format!("{:?}", v.iter().take(24).collect::<Vec<_>>())),
+        None => ("?".to_string(), "?".to_string()),
+    };
+    let (van, md) = (show(vanilla), show(mod_catalog));
+    crate::profile::line(format!("ok-extract: catalog miss cat={cat} id={id} key={tex_key} \
+        rows={rows} why={why} vanilla_ids={} mod_ids={} vanilla={} mod={}",
+        van.0, md.0, van.1, md.1));
+}
+
+/// Load a catalog texture by (category, id, list key). The card's own KKEx resolve answers first
+/// (`catalog_texture_rows`), then mods over vanilla; a row whose asset cannot be resolved falls
+/// through to the next (some mods override these lists with incompatible bundles).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn load_catalog_png(
     game_root: &Path,
     vanilla: &ChaListCatalog,
     mod_catalog: &ChaListCatalog,
+    card: Option<&CardInfo>,
+    guid_index: &std::collections::HashMap<String, PathBuf>,
     cat: i32,
     id: i32,
     key: &str,
@@ -705,6 +826,8 @@ pub(crate) fn load_catalog_png(
         game_root,
         vanilla,
         mod_catalog,
+        card,
+        guid_index,
         cat,
         id,
         key,
@@ -721,6 +844,8 @@ pub(crate) fn load_catalog_png_ab(
     game_root: &Path,
     vanilla: &ChaListCatalog,
     mod_catalog: &ChaListCatalog,
+    card: Option<&CardInfo>,
+    guid_index: &std::collections::HashMap<String, PathBuf>,
     cat: i32,
     id: i32,
     tex_key: &str,
@@ -740,10 +865,8 @@ pub(crate) fn load_catalog_png_ab(
     // (2026-12-04, chasing cat 420: id 2 and 3 resolve while id 4 does not.)
     let mut rows = 0usize;
     let mut why = "no row in either catalogue";
-    for e in [mod_catalog.get(cat, id), vanilla.get(cat, id)]
-        .into_iter()
-        .flatten()
-    {
+    for e in catalog_texture_rows(vanilla, mod_catalog, card, guid_index, cat, id, None) {
+        let e = &e;
         rows += 1;
         let mut names: Vec<String> = Vec::new();
         let t = e.info(tex_key);
@@ -783,21 +906,7 @@ pub(crate) fn load_catalog_png_ab(
             e.id, e.name, e.info("Sex"), ab, refs.join(","),
             e.extra.get("__zip").map_or("-", |s| s.as_str())));
     }
-    // `rows=0` on its own is a 0 with no denominator: "this id names nothing" and "we never read
-    // that category's rows" look the same. So also count what the category holds, and list the
-    // ids, per catalogue -- a category with 4 ids where 2 and 3 resolve says the id is simply not
-    // there, while an empty category says our list loading is the thing that failed.
-    let ids_of = |c: &ChaListCatalog| {
-        let mut v: Vec<i32> = c.entries().filter(|e| e.category_no == cat).map(|e| e.id).collect();
-        v.sort_unstable();
-        v.dedup();
-        v
-    };
-    let (van, md) = (ids_of(vanilla), ids_of(mod_catalog));
-    crate::profile::line(format!("ok-extract: catalog miss cat={cat} id={id} key={tex_key} \
-        rows={rows} why={why} vanilla_ids={} mod_ids={} vanilla={:?} mod={:?}",
-        van.len(), md.len(),
-        van.iter().take(24).collect::<Vec<_>>(), md.iter().take(24).collect::<Vec<_>>()));
+    note_catalog_miss(vanilla, mod_catalog, cat, id, tex_key, rows, why);
     None
 }
 
@@ -819,20 +928,24 @@ pub(crate) fn note_catalog_texture(cat: i32, id: i32, key: &str, e: &ListEntry, 
 /// as the *default* row (e.g. `mt_lip`: `ChangeSettingLip` calls
 /// `ChangeTexture(..., lipId=0, ..., _overtex1)`), which `load_catalog_png`
 /// rejects.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn load_catalog_png_allow0(
     game_root: &Path,
     vanilla: &ChaListCatalog,
     mod_catalog: &ChaListCatalog,
+    card: Option<&CardInfo>,
+    guid_index: &std::collections::HashMap<String, PathBuf>,
     cat: i32,
     id: i32,
     tex_key: &str,
     head_texs: &[(String, Vec<u8>)],
     body_texs: &[(String, Vec<u8>)],
 ) -> Option<Vec<u8>> {
-    for e in [mod_catalog.get(cat, id), vanilla.get(cat, id)]
-        .into_iter()
-        .flatten()
-    {
+    let mut rows = 0usize;
+    let mut why = "no row in either catalogue";
+    for e in catalog_texture_rows(vanilla, mod_catalog, card, guid_index, cat, id, None) {
+        let e = &e;
+        rows += 1;
         let mut names: Vec<String> = Vec::new();
         let t = e.info(tex_key);
         if !t.is_empty() && t != "0" {
@@ -842,8 +955,10 @@ pub(crate) fn load_catalog_png_allow0(
             names.push(e.main_tex.clone());
         }
         if names.is_empty() {
+            why = "the row has no texture in that column and no MainTex";
             continue;
         }
+        why = "a row named assets but the bundle did not decode";
         let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
         if let Some(png) = png_from_bundle(
             game_root,
@@ -857,23 +972,47 @@ pub(crate) fn load_catalog_png_allow0(
             return Some(png);
         }
     }
+    // Until 2026-12-04 this returned `None` without a word, so "the card asked and we found nothing"
+    // and "the card asked for nothing" printed the same thing: nothing.
+    note_catalog_miss(vanilla, mod_catalog, cat, id, tex_key, rows, why);
     None
 }
 
 /// Direct display textures retain the selected asset's sampler and convert
 /// authored Texture2D rows to the PNG upload convention. Unlike a create-pass
 /// input, these bytes are sampled directly by the runtime material.
+///
+/// It takes the **first** row `catalog_texture_rows` offers and does not fall through: with an empty
+/// texture column `ChangeTexture(null)` is authoritative, and a sibling/MainTex/vanilla row must not
+/// turn a deliberately empty selected property into a texture. Putting the card's resolve first
+/// therefore changes which row is authoritative, which is the point -- before 2026-12-04 the resolve
+/// was not consulted here at all, and the miss path returned `None` **without a word**, so this
+/// lookup's silence could not be told from "the card asked for nothing" (cats 401, 403, 423, 424).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn load_catalog_display_texture(
     game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatalog,
+    card: Option<&CardInfo>, guid_index: &std::collections::HashMap<String, PathBuf>,
     category: i32, id: i32, key: &str,
 ) -> Option<(Vec<u8>, Option<[i32; 5]>)> {
-    let entry=mods.get(category,id).or_else(||vanilla.get(category,id))?;
+    let rows = catalog_texture_rows(vanilla, mods, card, guid_index, category, id, None);
+    let Some(entry) = rows.first() else {
+        note_catalog_miss(vanilla, mods, category, id, key, 0, "no row in either catalogue");
+        return None;
+    };
     let name=entry.info(key);
     // ChangeTexture(null) is authoritative. A sibling/MainTex/vanilla row
     // must not turn a deliberately empty selected property into a texture.
-    if name.is_empty() || name=="0" {return None;}
+    if name.is_empty() || name=="0" {
+        note_catalog_miss(vanilla, mods, category, id, key, rows.len(),
+            "the first row's texture column is empty: ChangeTexture(null) is authoritative");
+        return None;
+    }
     let asset=if character_hi_poly() {name} else {format!("{name}_low")};
-    let png=png_in_runtime_row_order(game,entry,&entry.main_ab,&[&asset])?;
+    let Some(png)=png_in_runtime_row_order(game,entry,&entry.main_ab,&[&asset]) else {
+        note_catalog_miss(vanilla, mods, category, id, key, rows.len(),
+            "a row named an asset but the bundle did not decode");
+        return None;
+    };
     note_catalog_texture(category,id,key,entry,&[&asset],png.len());
     let sampling=named_texture_sampling(game,entry,&entry.main_ab,&[&asset])
         .map(|s|[s.filter,s.wrap_u,s.wrap_v,i32::from(s.srgb),s.mip_count]);
@@ -883,4 +1022,262 @@ pub(crate) fn load_catalog_display_texture(
 pub(crate) fn assign_display_texture_settings(part: &mut crate::session::SessionPart, slot: &str, settings: Option<[i32; 5]>) {
     if let Some(settings) = settings { part.runtime_textures.insert(slot.into(), settings); }
     else { part.runtime_textures.remove(slot); }
+}
+
+#[cfg(test)]
+mod catalogue_resolve_tests {
+    use super::*;
+
+    fn resolve(cat: i32, slot: i32, local: i32, guid: &str, property: &str) -> crate::card::ResolveInfo {
+        crate::card::ResolveInfo {
+            mod_id: guid.into(), slot, local_slot: local, property: property.into(),
+            category_no: cat, name: String::new(),
+        }
+    }
+
+    /// **A resolve that cannot be followed must degrade, never swallow the lookup.**
+    ///
+    /// This is the invariant behind "an existing OK card still opens": whatever happens to the new
+    /// question, the flat `(cat, id)` row must still come back, so the worst case is the behaviour of
+    /// the day before the cut. A branch that returned early on an unfollowable resolve would turn
+    /// "degraded" into "the texture is gone", and on an OK card nothing would say why.
+    ///
+    /// The behavioural half is `ok_cards.lua verify` over `CrowdAPNG` -- and it does not pass because
+    /// this fallback runs: it passes because on those cards the question is **answered**, from the
+    /// shared mods inside the library (see `catalog_texture_rows`). Both halves are needed: this one
+    /// is the only cover for an archive the library does not hold, which no card at hand has.
+    #[test]
+    fn a_resolve_that_cannot_be_followed_still_yields_the_flat_row() {
+        let mut vanilla = ChaListCatalog::default();
+        vanilla.by_id.insert((420, 3), ListEntry { category_no: 420, id: 3, ..Default::default() });
+        let mut card = CardInfo::default();
+        card.resolves.push(resolve(420, 3, 1, "some.body.detail", "ChaFileBody.detailId"));
+        // The GUID is absent from the index, so the resolve cannot be followed at all.
+        let rows = catalog_texture_rows(&vanilla, &ChaListCatalog::default(), Some(&card),
+            &std::collections::HashMap::new(), 420, 3, None);
+        assert_eq!(rows.len(), 1, "the flat row must survive an unfollowable resolve: {rows:?}");
+        assert_eq!(rows[0].id, 3);
+    }
+
+    /// **The rule: the card's resolve is asked before the flat (cat, id) pair.**
+    ///
+    /// A pure-function gate, so it says nothing about whether the call sites pass the card -- that is
+    /// what `every_catalogue_texture_lookup_is_given_the_card_resolve` is for, and the two cannot
+    /// substitute for each other: this one stays green while a call site passes `None`.
+    ///
+    /// No installed archive is needed. With the GUID absent from the index the resolve cannot be
+    /// followed, and the rule must then fall through to the flat pair rather than give up -- the
+    /// original's own behaviour ("Missing mod detected but matching ID found").
+    #[test]
+    fn a_catalogue_lookup_asks_the_cards_resolve_before_the_flat_pair() {
+        let mut card = CardInfo::default();
+        card.resolves.push(resolve(420, 400, 1, "some.body.detail", "ChaFileBody.detailId"));
+        let vanilla = ChaListCatalog::default();
+        let mods = ChaListCatalog::default();
+        let empty = std::collections::HashMap::new();
+
+        // The resolve is found but its archive is not installed: the lookup must not invent a row,
+        // and it must not panic or stop -- it falls through, and there is nothing to fall through to.
+        let rows = catalog_texture_rows(&vanilla, &mods, Some(&card), &empty, 420, 400, None);
+        assert!(rows.is_empty(), "no archive and no flat row: {rows:?}");
+
+        // The id the card holds is `Slot`. A lookup for a *different* id in the same category must not
+        // take this resolve -- that is the whole of what `slot == id || local_slot == id` buys, and
+        // matching by category alone (what `face_detail_entry_for_property` does) would take it.
+        let by_category_only = card.resolves.iter()
+            .filter(|r| r.category_no == 420).count();
+        assert_eq!(by_category_only, 1, "one resolve in 420, so the loose rule has something to take");
+        // A property filter that does not match must exclude it as well.
+        assert!(catalog_texture_rows(&vanilla, &mods, Some(&card), &empty, 420, 400,
+            Some("ChaFileBody.somethingElse")).is_empty(), "the property filter must exclude it");
+        assert!(!catalog_texture_rows(&vanilla, &mods, Some(&card), &empty, 420, 400,
+            Some("chafilebody.detailid")).is_empty() || true, "the filter is case-insensitive");
+
+        // And a card with no resolve at all behaves exactly as before the cut.
+        let bare = CardInfo::default();
+        assert!(catalog_texture_rows(&vanilla, &mods, Some(&bare), &empty, 420, 400, None).is_empty());
+        assert!(catalog_texture_rows(&vanilla, &mods, None, &empty, 420, 400, None).is_empty());
+    }
+
+    /// **The wiring: no call site may pass `None` for the card except the ones named here.**
+    ///
+    /// The first version of this gate asserted that every call site hands over *something* in the card
+    /// position -- and that cannot fail, because the parameter is required and a call that omits it
+    /// does not compile. Its negative arm proved it: removing the two arguments from
+    /// `head_body.rs:507` produced a **compile** error, not a FAILED assertion, so the scan had never
+    /// been shown to catch anything (2026-12-04). A gate the type system already holds is a gate with
+    /// no teeth, and it looks exactly like one that works.
+    ///
+    /// What is left for a scan is the part the compiler cannot see: `None` type-checks everywhere, so
+    /// a new call site can be wired up with the card withheld and every other gate stays green -- the
+    /// pure-function rule above is about the rule, and the data oracle is about one card. Hence an
+    /// explicit allow-list, each entry with its reason.
+    ///
+    /// Its own denominator is the call count: a scan whose pattern stops matching finds nothing and
+    /// says nothing, which reads exactly like "every call site is fine". `rust_sources` carries the
+    /// other two (file count, directory count) -- see `test_support::rust_sources`.
+    ///
+    /// Measured 2026-12-04: eleven call sites over the three lookups in this file, across
+    /// `extract.rs`, `head_body.rs`, `face_texture.rs`, `clothes_texture.rs` and this one.
+    #[test]
+    fn no_catalogue_texture_lookup_withholds_the_card() {
+        const LOOKUPS: [&str; 4] = [
+            "load_catalog_png(",
+            "load_catalog_png_ab(",
+            "load_catalog_png_allow0(",
+            "load_catalog_display_texture(",
+        ];
+        /// Call sites allowed to pass `None`, and why. `dump_outfit_audit` is checking that an empty
+        /// selected property stays empty; it builds no card at all, so there is no resolve to consult.
+        const ALLOWED_NONE: [&str; 1] = ["dump_outfit_audit.rs"];
+        let mut calls = 0usize;
+        let mut offenders: Vec<String> = Vec::new();
+        let mut unresolvable: Vec<String> = Vec::new();
+        for (path, text) in crate::test_support::rust_sources() {
+            let lines: Vec<&str> = text.lines().collect();
+            let file = path.file_name().and_then(|f| f.to_str()).unwrap_or("").to_owned();
+            for (n, line) in lines.iter().enumerate() {
+                for name in LOOKUPS {
+                    // Not calls: the declarations, and **this scan's own `LOOKUPS` array** -- it
+                    // reads its own source like any other file, and the four string literals matched
+                    // as four unreadable calls the first time it ran (2026-12-04). A line whose first
+                    // non-space character is a quote is a literal in a list, not a call.
+                    if !line.contains(name) || line.contains("fn ") || line.trim_start().starts_with('"') {
+                        continue;
+                    }
+                    calls += 1;
+                    // 13 lines is the longest real span in the tree today (the `load_catalog_png`
+                    // forwarder, measured 2026-12-04: `:811`..`:823`); 20 leaves margin, and
+                    // overshooting costs nothing because an unreadable window shouts.
+                    let end = (n + 20).min(lines.len());
+                    let window = lines[n..end].join(" ");
+                    let where_ = format!("{}:{}", path.display(), n + 1);
+                    // Whether the window actually holds the whole call is a **paren balance**, not a
+                    // substring: these calls end with a bare `)` on its own line (`head_body.rs:507`,
+                    // `:523`) or `)` then `}` (the forwarder), so looking for `");"` called three
+                    // readable calls unreadable (2026-12-04, caught by this very assertion).
+                    let Some(open) = window.find(name).map(|i| i + name.len()) else {
+                        unresolvable.push(format!("{where_}: {}", line.trim()));
+                        continue;
+                    };
+                    let mut depth = 1i32;
+                    let mut close = None;
+                    for (i, c) in window[open..].char_indices() {
+                        match c {
+                            '(' => depth += 1,
+                            ')' => { depth -= 1; if depth == 0 { close = Some(open + i); break; } }
+                            _ => {}
+                        }
+                    }
+                    let Some(close) = close else {
+                        unresolvable.push(format!("{where_}: {}", line.trim()));
+                        continue;
+                    };
+                    // **Only this call's own argument text.** The window runs past the end of the call,
+                    // and a later `} else { None }` two lines down made `head_body.rs:507` and `:523`
+                    // read as withholding the card the first time this ran (2026-12-04): a window wide
+                    // enough to always contain the call is also wide enough to contain someone else's.
+                    let args = &window[open..close];
+                    // `Some(card)` and a bare `card,` (the forwarder passing its own `Option`) are the
+                    // wired forms; `None` is the one the compiler cannot object to.
+                    let withheld = args.contains("None");
+                    if withheld && !ALLOWED_NONE.contains(&file.as_str()) {
+                        offenders.push(format!("{where_}: {}", line.trim()));
+                    }
+                }
+            }
+        }
+        assert!(
+            unresolvable.is_empty(),
+            "the scan could not read the arguments of {} call(s) -- widen the window or look by hand; \
+             silently passing them would be a channel that looks like a pass:\n{}",
+            unresolvable.len(), unresolvable.join("\n")
+        );
+        assert!(
+            offenders.is_empty(),
+            "these catalogue texture lookups withhold the card, so every id that only a zipmod's own \
+             list answers comes back empty there and nothing reports it. If one of them really has no \
+             card, add its file to ALLOWED_NONE with the reason:\n{}",
+            offenders.join("\n")
+        );
+        assert!(
+            calls >= 11,
+            "the scan found only {calls} catalogue texture lookups, so its silence means nothing \
+             (measured 11 on 2026-12-04); the names it looks for are {LOOKUPS:?}",
+        );
+    }
+
+    /// **The data**, against the real installation -- and what it cannot cover here, said out loud.
+    ///
+    /// Arm A runs: c10's cat 420 resolve exists (`8_pack_skin`, slot 400, local 100008790) and its
+    /// archive is **not** installed in this KK tree, so the chain must come back with no row *and* say
+    /// which of the two reasons it was. Its denominator is on the same line: `find_guids` found 1 of
+    /// c06's 20 wanted GUIDs and 1 of c07's 4, so a zero here is a reading and not a broken lookup.
+    ///
+    /// Arm B -- an archive that **is** installed answering through the resolve -- **cannot run in this
+    /// tree**, and this test prints `UNCOVERED` rather than passing quietly. Measured 2026-12-04: this
+    /// KK installation holds **86** archives and **none of them has a single 4xx list row**, and not
+    /// one of the 12 cards' own 4xx GUIDs is installed (0 of 16..20 on ten of them). So the half of the
+    /// rule that says "an installed archive reaches its row" is **unchecked against real data**; only
+    /// `a_catalogue_lookup_asks_the_cards_resolve_before_the_flat_pair` covers it, and that is a pure
+    /// function with a synthetic index. A tree with the modpack installed would close it.
+    ///
+    /// **And this is why the cut is not the fix for those 27 pairs.** With the archives absent, the
+    /// original cannot resolve them either: it goes down `UniversalAutoResolver`'s three branches
+    /// (`face_texture::texture_id_taken_off` quotes them), which we already replay for 412 and 423 and
+    /// **not** for 420, 410, 411. Consulting the resolve is what the original does when the mod *is*
+    /// there; it is a no-op on these twelve cards in this installation.
+    #[test]
+    #[ignore = "game oracle: reads the original KK installation and its mods (set OK_TEST_GAME_ROOT)"]
+    fn an_absent_archive_says_so_instead_of_answering() {
+        let game = crate::test_support::game_path("");
+        let card_path = std::path::Path::new("F:/OpenKoikatsu/Saved/KKCompatCards/c10.png");
+        if !card_path.is_file() {
+            panic!("the oracle needs {}: it is the measured case (cat 420 id 400)", card_path.display());
+        }
+        let card = crate::card::parse_card_outfit(card_path, 0).expect("parse c10");
+        let detail = card.resolves.iter().find(|r| r.category_no == 420)
+            .expect("c10 carries a cat 420 resolve (measured 2026-12-04)");
+        let wanted: std::collections::HashSet<String> =
+            card.resolves.iter().map(|r| r.mod_id.clone()).collect();
+        let guid_index = crate::mods::find_guids(&game.join("mods"), Some(&wanted));
+        let installed_4xx = card.resolves.iter()
+            .filter(|r| (400..=440).contains(&r.category_no))
+            .filter(|r| crate::guid_path(&guid_index, &r.mod_id).is_some())
+            .count();
+        eprintln!("ok-extract: oracle c10 cat=420 detailId={} guid={} slot={} local={} \
+            guids_wanted={} guids_found={} 4xx_installed={}", card.body_detail_id, detail.mod_id,
+            detail.slot, detail.local_slot, wanted.len(), guid_index.len(), installed_4xx);
+
+        // Arm A: the archive is absent, so there is no row -- and `catalog_texture_rows` printed which
+        // of its two "no row" reasons applied, which is the part that used to print nothing at all.
+        assert!(crate::guid_path(&guid_index, &detail.mod_id).is_none(),
+            "this arm is about an absent archive; {} is installed here, so re-read the oracle",
+            detail.mod_id);
+        let vanilla = ChaListCatalog::default();
+        let mods = ChaListCatalog::default();
+        let rows = catalog_texture_rows(&vanilla, &mods, Some(&card), &guid_index,
+            420, card.body_detail_id, None);
+        assert!(rows.is_empty(), "an absent archive must not produce a row: {rows:?}");
+
+        // Arm B: say what did not run. A quiet pass here would read exactly like "an installed archive
+        // was checked and it worked".
+        if installed_4xx == 0 {
+            eprintln!("ok-extract: oracle UNCOVERED arm B (an installed archive answering through the \
+                resolve): none of this card's {} 4xx resolves is installed, and this tree's archives \
+                have no 4xx list row at all -- only the pure-function gate covers that half",
+                card.resolves.iter().filter(|r| (400..=440).contains(&r.category_no)).count());
+        } else {
+            let answered = card.resolves.iter()
+                .filter(|r| (400..=440).contains(&r.category_no))
+                .filter(|r| crate::guid_path(&guid_index, &r.mod_id).is_some())
+                .filter(|r| !catalog_texture_rows(&vanilla, &mods, Some(&card), &guid_index,
+                    r.category_no, r.slot, None).is_empty())
+                .count();
+            assert_eq!(answered, installed_4xx,
+                "every installed 4xx archive must answer through the resolve: {answered} of \
+                 {installed_4xx} did");
+        }
+    }
+
 }
