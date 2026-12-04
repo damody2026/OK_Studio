@@ -4097,3 +4097,121 @@ A 線問的兩個 hash 來源：**兩個都是標準 FNV-1a，但吃的是兩個
 3. **原作那兩張法線的來源 bundle／mod ＋ 我們有沒有忽略它的 override**（含 format）。
 4. ~~E 樹這側的配方選擇邏輯~~ —— **已由 shader 名字答掉，刪掉。**
 5. 第一刀最後才定範圍。**現在仍然不落。**
+
+## 一之五十四　成因找到了：一份 payload 落進兩個槽，原作保持相同、我們送進兩套 transform
+
+### 量到的（A 線側，不跑遊戲）
+
+```
+卡            斑塊   body _NormalMap 輸入   body _NormalMapForMatCap 輸入
+c01/c02/c04/c05/c11   有     3539051              3539051        ← 同一份
+c03/c10               無     12779916             3539051        ← 不同
+
+我們這側的輸出：
+  body _NormalMap            fnv=f7b9f3e35e21b933  bytes=4130457
+  body _NormalMapForMatCap   fnv=671567538c2eaa41  bytes=3587593   ← 同一份輸入、兩個不同輸出
+原作：兩個物件、內容逐位元相同（B 線正控過的真讀數）
+```
+
+來源：`body normal map from=MaterialEditor slot=_NormalMap=cf_body_00_base_n bytes=…` 與 ME dump 的
+`OKMETEX1 object=4 slot=0 material=cf_m_body property=normalmapformatcap bytes=3539051
+2048x2048 crc=f7252ce2404e3272`。
+
+> **而 12779916 ＝ B 線在原作側用另一支儀器量到的那張 4096²。
+> 兩側、兩支不同的儀器、同一組分組。** 那不是「症狀對得上」，
+> 是兩個獨立量測在同一個結構上交會。
+
+### 缺陷
+
+卡片給一份 payload 落進 `cf_m_body` 的兩個槽；**原作讓這兩張保持逐位元相同**，
+而我們把它們送進兩套不同的 transform ——
+`extract.rs:731` 的 `convert_runtime_normal_map_me_override`（預設退化成 `convert_runtime_normal_map`）
+vs `push.rs` 的 `normal_map_stored_png_from` —— **兩個 transform、兩個 cache namespace**
+⇒ **我們有兩張，原作只有一張。**
+
+### 但「發火條件＝兩個輸入是同一份 payload」沒有被那張表分離出來
+
+**名單裡的兩張反面卡，各自還帶著另一個會壓低症狀的因子：**
+
+```
+c03：_Is_NormalMapForMatCap = 1    ← 權重只有一半（外插倍率減半）
+c10：_MatCap               = 0.4   ← matcap 本身只有 40% 強度
+```
+
+⇒ **兩張無斑塊的卡與那五張，同時差三件事**：payload 不同、**而且**各自權重／強度被壓低
+⇒ **這張表分不開「payload 相同」與「權重／強度夠大」。**
+名單裡**沒有**能分離的對照（兩槽不同 payload ＋ 權重 2 ＋ `_MatCap` 1）
+⇒ **7/7 只是分組一致，不是成因被分離。**
+
+**而直接後果更要緊**：matcap 槽上 **c03／c10 收到的也是 3539051、也走同一支
+`normal_map_stored_png_from`** ⇒ **那支 transform 若是錯的，c03／c10 的 matcap 法線也是錯的**，
+只是被權重 1／強度 0.4 壓到看不見。
+
+> **所以缺陷的正確陳述不是「我們破壞了相同」，而是
+> 「我們兩支 transform 裡有一支偏離了原作」，而 payload 相同只是讓它變得看得見。**
+
+「破壞相同」聽起來自洽，但它會讓人以為 c03／c10 沒被碰到 —— **它們被碰到了。**
+
+### 因此要改兩條已登記的預測（比成因本身更容易出事）
+
+- **保留**：沒有 `normalmapformatcap` 覆寫的 **c06／c07／c08 必須逐位元不變**。
+- **改掉**：**「c03／c10 不變」不可登記** —— 它們的 matcap 槽也走那支 transform
+  ⇒ 修法應該會改到它們的像素（幅度小）。
+- **撤回**協調者之前那句「c10 變壞是警訊」：新機制下 c10 本來就會被改到，
+  **它變化不是警訊；它「完全不變」反而才是警訊**（那表示修法沒碰到 matcap 槽這條路）。
+
+**這三條要先寫進報告再動刀**，否則落刀後「c03／c10 像素變了」會被當成回歸，
+而它其實是修法生效的證據。
+
+### 剩下那一問要問得比「恆等嗎」更準
+
+從反編譯源碼已知**原作那一對的內容**：matcap 槽永不轉（不在白名單）⇒ 原作的 matcap 法線就是 **raw**；
+而兩張逐位元相同 ⇒ **原作的 `_NormalMap` 也等於 raw**（ME 的 `_convertedNormalMap` 以**來源 Texture
+物件**為鍵、兩個槽拿到同一個來源，`MaterialEditorPluginBase.cs:208`）。
+
+**所以判准是三分的：**
+1. 我們的 **matcap ≠ raw、`_NormalMap` ＝ raw** ⇒ 錯的是 matcap 那支（即最早那條白名單缺陷）
+   ⇒ 修法：matcap 槽原樣存，**不要**反過來改 `_NormalMap`。
+2. **`_NormalMap` ≠ raw、matcap ＝ raw** ⇒ 錯的是 `extract.rs:731` 那條臂。
+3. **兩支都 ≠ raw**（且彼此不同）⇒ 兩支都要改，而且原作「兩張相同」就意味著 ME 的轉換在這張圖上恆等。
+
+**另一種結果也登記**：若 ME 的轉換對這張圖**不是恆等**，那「原作兩張逐位元相同」又沒有解釋
+⇒ **(新)（ME 沒碰 `_NormalMap`）活回來**，而「原作側三張都是 RenderTexture」那個讀數要重新解釋
+⇒ **那樣就不是定範圍，是重開一格。**
+
+### A 線認的兩個錯，第二個是新的儀器形狀
+
+1. **第一版表格拿錯物件**：用「log 裡第一條 `_NormalMapForMatCap`」當身體的，實際那是**頭髮**的
+   （payload 46732 bytes，差 75 倍）。它自己標成「典型的『範圍是猜的』」——
+   篩的是「符合字樣的第一行」，不是「同一個 part 的那一對」。
+2. **而它能拿錯，是因為 `push.rs:415` 的 log 不印槽名、`push.rs:525` 那個 matcap 落點一行都沒有**
+   ⇒ **「同一份 payload 有沒有被當成兩樣東西處理」在原本的 log 上根本不可問，而 log 看起來是滿的。**
+   「儀器只裝了一半」的第三個變體：**裝了、也在跑，但沒印出辨識欄位。**
+
+兩條都補了（身體落點印走了哪一支臂＋輸出 hash；matcap 落點印槽名＋輸出 hash）。
+
+**`me_override && raw` 那句也撤回**：實際走的是第三支臂，`raw` 在那個 scope 裡不是 `normal_raw()`
+—— 沒查就先講，作廢，真正的臂由 log 印出來。**那正是「一個名字的切法本身就是一個未經量測的假設」。**
+
+### `source_srgb` 的封閉算術，糾正了協調者的講法
+
+```
+normal_source_srgb(src, me_override, matcap, raw, mode) = src && (!raw || (me_override && arm))
+預設 me_normal_srgb()=Off ⇒ arm=false；normal_raw()=true ⇒ !raw=false
+⇒ src && false = false        （恆為 false，對每一個落點都一樣）
+```
+
+⇒ **那條封閉條件不是靠「兩個落點 srgb 不同」成立的，是靠「兩段輸出位元組不同」。**
+協調者上一封的講法不準，以這個算術為準。
+
+而「Rust 側根本沒有 texture 物件，只有按槽分開的 PNG 位元組
+（`mesh.normal_map_png` 與 `mesh.shader_extra_textures[slot]` 是兩個欄位、兩段 Vec）」
+⇒ 協調者那條「共用一個 texture」在這側**不可能發生**，關掉。
+
+### 次序
+
+1. **哪一支偏離 raw**（三分判准已登記；若轉換不恆等則是重開一格，不是定範圍）。
+2. 兩筆純 log 的改動驗證齊全就提交。
+3. **第一刀等 (1)，而落刀前先把那三條預測寫進報告。**
+4. 原作那兩張法線的來源 bundle／mod ＋ 我們有沒有忽略它的 override（含 format）——
+   解析度 1024²／4096² 那一條還掛著。
