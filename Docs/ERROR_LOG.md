@@ -14398,3 +14398,46 @@ verify81 的五步全绿（cargo check ×2、cargo test --release --lib、两个
 **⑥ BepInEx（这次有备份）**：
 - runner 现在开游戏前把 `BepInEx/config` 逐档复制到 `<run>/bepinex_config_backup`，比对逐字相同才启动（`--selftest-backup` 反面测试：毒化一个位元组 ⇒ 只报那一个档；备份资料夹已存在 ⇒ 拒绝）。
 - KKS 两趟各改写 2 个 cfg（`KK_Pregnancy.cfg`、`com.jim60105.kks.coordinateloadoption.cfg`），已从备份还原。还原后整个 config 588/588 与第一趟跑前的备份逐字相同。
+
+## 2026-12-04　撤回：「`Pack` 少乘频带常数」是错的 —— KKS 里读回 GPU 实际算出来的 SH，我们的打包逐位对；只剩「SHB／SHC 没送」一腿（F 组 f-yvonne，KKS 本体男捏人，`Saved/Tests/KKSSHRender1204`，事前登记见 `Saved/Tests/KKMakerSH1204.prereg.txt` 的追加登记 2）
+
+**怎么读的**（`KKCardShot.cs` `WriteSHRender`）：
+- 在 KKS 捏人里放一块白色 quad，用 `Legacy Shaders/Diffuse`（Lambert：`Albedo × ShadeSH9(n)`，没有灯时只剩这一项）。
+- 法线分别朝 ±x ±y ±z，各由自己的正交相机正面拍一次，输出到浮点 RT。拍的时候所有灯与雾暂时关掉，拍完还原（`restored lights=2 fog=False`）。
+- 轴向法线下 ShadeSH9 化简成：
+  - ±x：w ± SHA.x + SHC
+  - ±y：w ± SHA.y − SHC
+  - ±z：w ± SHA.z + SHB.z
+  ⇒ 六个像素就解得出 SHA.xyzw、SHB.z、SHC。这些是**经由 GPU 读到的上传常数**，不是我算的。
+- KKS 是 `Linear` 色彩空间，像素不用解码。
+
+**读数（r 通道；g、b 同样）**：
+- measured：SHA = (0, −0.08071504, 0, 0.09448597)、SHB.z = −0.0192656、SHC = −0.0192656
+- 预测「raw」：照 `KKRuntimeDisplayProfile.cpp:25` 的 `(c3, c1, c2, c0 − c6)` 不乘常数，SHB.z = 3·c6、SHC = c8。值为 (0, −0.080715, 0, 0.09448595)、−0.0192656、−0.0192656 ⇒ **对到第 7 位**
+- 预测「banded」：先乘频带常数。值为 (0, +0.0263, 0, 0.0253)、−0.0015、−0.0026 ⇒ 不对，**L1 连符号都相反**
+- 正控（旁证）：
+  - Unity 2019 自己的 `SphericalHarmonicsL2.Evaluate` 在六个方向的答案，和六个像素逐值一致（差 ≤ 3e-7）。
+  - 每个方向 8×8 像素全部相同（`r_min_max` 两端相等），quad 填满画面、没有背景混入。
+  - 六个方向都非零，正负 y 明显不同（0.0330 对 0.1945），这一读看得见 L1。
+
+**撤回（分层）**：
+- 前一则写「Unity 的 `SphericalHarmonicsL2` 是 raw，要乘频带常数」⇒ **错**。依据是我推的（套 render pipeline 的 SH 常数），当时标了「推」。
+- 现在的读数：结构里存的就是已经带常数的值，Unity 上传 `unity_SHA*` 时不再乘。
+- ⇒ 「L0 大约 3.7 倍」「L1 反号」**两腿都不存在**；`Pack` 对。
+- `(iv-b2)` 列 B 的这两腿关掉。前一则写的「按常数正确打包：SHAr = (0, 0.0263, 0, 0.0253)」作废。
+- 同一则里的「同层比 15.99／18.04／16.18」，打包这一半的解释跟着作废。剩下的只有「Flat 与 Trilight 两个场景不同」，那 12% 的殘差回到未解释。
+- 教训：**一个常数对应关系是推出来的，就先读一次再拿它解释任何东西**（这一次读的成本是一趟 6 分钟）。
+
+**仍成立的一腿：SHB／SHC 没送**：
+- Unity 这边（读到的）：KKS 捏人上传非零的 SHB.z 与 SHC
+  - r −0.0193／−0.0193
+  - g +0.0132／+0.0132
+  - b −0.0011／−0.0011
+- 我们这边（读程式，**未从 UE 读回**）：
+  - `OKApplyCharacterMakerLighting` 只加 `unity_SHAr/g/b`。
+  - `KKRuntimeSharedMaterial.cpp:413-418` 对走顶点环境光的配方，只在 `Scene.Uniforms` 有 SHB／SHC 时才写，注解说其余「keep zero defaults」。
+- ⇒ 读 SHB／SHC 的配方（KKUTS 等，`KKUTSBindings.inl:134-137`）在 ±z 方向的 r 少减 0.0193，约是 L0 的 20%。
+- 这是**列 B 剩下的唯一一腿**，修法是 `Pack` 同时送 `SHB = (c4, c5, 3·c6, c7)` 与 `SHC = (c8r, c8g, c8b, 1)`。
+- 它会改产品画面，按裁定要先有守门与证据包；而且「UE 那边未设时真的是 0」这一句要先读回。
+
+**BepInEx**：跑前逐档备份（588 个，0 differ）；跑后 2 个 cfg 被改写，已从备份还原，整个 config 588/588 与跑前逐字相同。

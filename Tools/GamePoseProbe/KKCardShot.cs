@@ -60,7 +60,9 @@ public sealed class KKCardShot : BaseUnityPlugin {
         while ((cha == null || !cha.loadEnd) && Time.realtimeSinceStartup < deadline) { yield return null; cha = Singleton<ChaCustom.CustomBase>.Instance.chaCtrl; }
         if (cha == null) { log.Add("FAIL maker character gone"); flush(); File.WriteAllText(list + ".done", "fail"); Application.Quit(); yield break; }
         log.Add("maker character sex=" + cha.sex + " name=" + cha.name);
-        try { WriteSH(cha, first + ".maker_default"); WriteUncensor(cha, first + ".maker_default"); } catch (Exception ex) { log.Add("default FAILED " + ex); }
+        try { WriteSH(cha, first + ".maker_default"); } catch (Exception ex) { log.Add("default SH FAILED " + ex); }
+        try { WriteSHRender(first + ".maker_default"); } catch (Exception ex) { log.Add("default SH render FAILED " + ex); }
+        try { WriteUncensor(cha, first + ".maker_default"); } catch (Exception ex) { log.Add("default uncensor FAILED " + ex); }
         foreach (string[] c in cards) {
             string card = c[0], output = c[1];
             // LoadFileLimited returns false whatever happens (ChaFileControl.cs:537) and the maker's button ignores it, so
@@ -506,6 +508,92 @@ public sealed class KKCardShot : BaseUnityPlugin {
                 w.WriteLine("interpolated\tat\t" + V(body.bounds.center) + "\tlightProbeUsage=" + body.lightProbeUsage);
                 dump("interpolated", sh);
             } catch (Exception ex) { w.WriteLine("interpolated\tFAILED " + ex.GetType().Name + " " + ex.Message); }
+        }
+    }
+
+    // <prefix>.shrender.tsv: what the GPU actually evaluates from the SH a renderer is given (the question being which
+    // unity_SHA*/SHB*/SHC Unity uploads for a SphericalHarmonicsL2). A white quad with "Legacy Shaders/Diffuse"
+    // (Lambert: Albedo * light * NdotL + Albedo * ShadeSH9(n)) is drawn six times, its normal along +x -x +y -y +z -z,
+    // each time head-on by its own orthographic camera into a float target, with every Light and the fog switched off
+    // for the draw (restored right after; counts printed). With no light the pixel is ShadeSH9(n), gamma-encoded when
+    // the colour space is Gamma (decoded here with the exact sRGB curve; Unity's own LinearToGammaSpace is its
+    // approximation, so expect well under 1 % from that). For axis normals ShadeSH9 reduces to
+    //   +-x: SHA.w +- SHA.x + SHC     +-y: SHA.w +- SHA.y - SHC     +-z: SHA.w +- SHA.z + SHB.z
+    // so SHA.xyz = (f+ - f-)/2 and SHA.w, SHC, SHB.z come from the three averages. Those are readings of the uploaded
+    // constants (as seen through Lambert), set beside two packings of the interpolated raw SH: "raw" = (c3, c1, c2,
+    // c0 - c6) exactly as KKRuntimeDisplayProfile.cpp:25 packs, and "banded" = the same after each coefficient is
+    // multiplied by its band constant. KKS only: Unity 2019's SphericalHarmonicsL2.Evaluate is printed as Unity's own
+    // CPU answer for the same six directions.
+    private static void WriteSHRender(string output) {
+        using (var w = new StreamWriter(output + ".shrender.tsv")) {
+            w.WriteLine("colorspace\t" + QualitySettings.activeColorSpace + "\tfog\t" + RenderSettings.fog + "\tambient\t" + RenderSettings.ambientMode + "\tintensity\t" + R(RenderSettings.ambientIntensity));
+            Shader shader = Shader.Find("Legacy Shaders/Diffuse");
+            if (shader == null) { w.WriteLine("FAILED no Legacy Shaders/Diffuse"); return; }
+            const int layer = 31;
+            var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            UnityEngine.Object.Destroy(quad.GetComponent<Collider>());
+            quad.layer = layer;
+            var mat = new Material(shader); mat.color = Color.white;
+            var rend = quad.GetComponent<Renderer>(); rend.sharedMaterial = mat;
+            rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; rend.receiveShadows = false;
+            rend.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+            var camGo = new GameObject("ok_sh_cam"); var cam = camGo.AddComponent<Camera>(); cam.enabled = false;
+            cam.orthographic = true; cam.orthographicSize = 0.25f; cam.nearClipPlane = 0.1f; cam.farClipPlane = 5f;
+            cam.cullingMask = 1 << layer; cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = Color.black;
+            cam.allowHDR = false; cam.allowMSAA = false;
+            var rt = new RenderTexture(8, 8, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
+            cam.targetTexture = rt;
+            var tex = new Texture2D(8, 8, TextureFormat.RGBAFloat, false, true);
+            var lights = new List<Light>();
+            foreach (Light l in UnityEngine.Object.FindObjectsOfType<Light>()) if (l.enabled) { lights.Add(l); l.enabled = false; }
+            bool fog = RenderSettings.fog; RenderSettings.fog = false;
+            Vector3[] dirs = { Vector3.right, Vector3.left, Vector3.up, Vector3.down, Vector3.forward, Vector3.back };
+            string[] names = { "+x", "-x", "+y", "-y", "+z", "-z" };
+            var f = new Color[6];
+            Vector3 at = new Vector3(0f, -200f, 0f);
+            try {
+                for (int i = 0; i < 6; i++) {
+                    Vector3 d = dirs[i], up = Mathf.Abs(d.y) > 0.5f ? Vector3.forward : Vector3.up;
+                    quad.transform.position = at; quad.transform.rotation = Quaternion.LookRotation(-d, up);
+                    cam.transform.position = at + d * 1f; cam.transform.rotation = Quaternion.LookRotation(-d, up);
+                    cam.Render();
+                    RenderTexture.active = rt; tex.ReadPixels(new Rect(0, 0, 8, 8), 0, 0); tex.Apply(); RenderTexture.active = null;
+                    Color sum = Color.clear; float min = float.MaxValue, max = float.MinValue;
+                    foreach (Color c in tex.GetPixels()) { sum += c; min = Mathf.Min(min, c.r); max = Mathf.Max(max, c.r); }
+                    Color raw = sum / 64f;
+                    Func<float, float> dec = v => QualitySettings.activeColorSpace == ColorSpace.Gamma ? (v <= 0.04045f ? v / 12.92f : Mathf.Pow((v + 0.055f) / 1.055f, 2.4f)) : v;
+                    f[i] = new Color(dec(raw.r), dec(raw.g), dec(raw.b));
+                    w.WriteLine("pixel\t" + names[i] + "\traw\t" + R(raw.r) + "," + R(raw.g) + "," + R(raw.b) + "\tdecoded\t" + R(f[i].r) + "," + R(f[i].g) + "," + R(f[i].b) + "\tr_min_max\t" + R(min) + "," + R(max));
+                }
+            } finally {
+                foreach (Light l in lights) l.enabled = true;
+                RenderSettings.fog = fog;
+                w.WriteLine("restored\tlights=" + lights.Count + "\tfog=" + RenderSettings.fog);
+                cam.targetTexture = null; rt.Release();
+                UnityEngine.Object.Destroy(camGo); UnityEngine.Object.Destroy(quad); UnityEngine.Object.Destroy(rt); UnityEngine.Object.Destroy(tex); UnityEngine.Object.Destroy(mat);
+            }
+            string[] ch = { "r", "g", "b" };
+            for (int c = 0; c < 3; c++) {
+                float px = f[0][c], nx = f[1][c], py = f[2][c], ny = f[3][c], pz = f[4][c], nz = f[5][c];
+                float ax = (px + nx) / 2f, ay = (py + ny) / 2f, az = (pz + nz) / 2f;
+                // ax = w + C, ay = w - C, az = w + Bz  =>  w = (ax + ay)/2, C = (ax - ay)/2, Bz = az - w
+                float wv = (ax + ay) / 2f;
+                w.WriteLine("measured\t" + ch[c] + "\tSHA=" + R((px - nx) / 2f) + "," + R((py - ny) / 2f) + "," + R((pz - nz) / 2f) + "," + R(wv) +
+                    "\tSHB.z=" + R(az - wv) + "\tSHC=" + R((ax - ay) / 2f));
+            }
+            UnityEngine.Rendering.SphericalHarmonicsL2 sh;
+            LightProbes.GetInterpolatedProbe(at, null, out sh);
+            float[] k = { 0.282095f, -0.325735f, 0.325735f, -0.325735f, 0.273137f, -0.273137f, 0.078848f, -0.273137f, 0.136569f };
+            for (int c = 0; c < 3; c++) {
+                Func<int, float> a = i => sh[c, i], b = i => sh[c, i] * k[i];
+                w.WriteLine("predict_raw\t" + ch[c] + "\tSHA=" + R(a(3)) + "," + R(a(1)) + "," + R(a(2)) + "," + R(a(0) - a(6)) + "\tSHB.z=" + R(3f * a(6)) + "\tSHC=" + R(a(8)));
+                w.WriteLine("predict_banded\t" + ch[c] + "\tSHA=" + R(b(3)) + "," + R(b(1)) + "," + R(b(2)) + "," + R(b(0) - b(6)) + "\tSHB.z=" + R(3f * b(6)) + "\tSHC=" + R(b(8)));
+            }
+#if KKS
+            var ev = new Color[6];
+            sh.Evaluate(dirs, ev);
+            for (int i = 0; i < 6; i++) w.WriteLine("unity_evaluate\t" + names[i] + "\t" + R(ev[i].r) + "," + R(ev[i].g) + "," + R(ev[i].b));
+#endif
         }
     }
 
