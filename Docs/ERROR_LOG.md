@@ -13832,3 +13832,10 @@ let displayed = mods::uncensor_genital_displayed(…) && card::son_is_drawn();
   - 驱动捏人：做得到。原作进捏人走的是 `YanoSelect.GoCustomScene`（`YanoSelect.cs:32-50`）：`Scene.LoadReserve`，`levelName="CustomScene"`，`modeNew=false`，`chaFileCtrl`＝要开的卡。`KKCardShot.cs` 的 `Shoot` 用自己的正交相机渲染到 RT，捏人 UI 不会入镜。要改的是：在 Koikatu.exe（不是 CharaStudio）里跑、等 `CustomBase` 就绪、每张卡重进一次场景。
   - **但捏人画面会播姿势**：`CustomScene.cs:77-83` 载入并播放 `lstPose[0]`。我们的读卡器 `clip=""` 时手臂水平（`ArmBonesOurs1204` 整条臂链的世界 y 相同），原作 Studio 预设也是手臂水平。所以原作捏人画面的图，姿势会和我们的读卡器不同。
   - 便宜的替代：在 CharaStudio 里、`AddObjectFemale.Add` 之前把 `Singleton<Character>.Instance.enableCorrectArmSize` 设成 true。这样得到的是「手臂水平＋捏人的肢体修正」，正是我们读卡器 `clip=""` 那一组。代价：探针加一个开关、重拍一次 `KKBones1204`／`KKShotCoord12`。
+- **C037／C039／C040 回归：这一次判不了**（F 树 69a8cd7ce，OK 卡 `Content/CharacterCards/CrowdAPNG/`，2026-11-29 的方法：原作預設，正面／水平角 90／180，`focus [0,-14.6,88] distance 330`，`views` 图，区域 [0.30,0.25,0.70,0.60] 平均亮度；脚本每个回应都读回）：
+  - 读数（两轮相同，噪声 0.0）：C037 200.8／202.7／201.3，C039 132.6／131.6／129.8，C040 159.6／158.6／156.8。11-29 是 C037 152.6／136.4／149.2、C039 107.8／66.7／55.4、C040 121.0／81.0／68.8。**连逆光都亮了**，所以这是整体打光变了，不能当成 KKUTS 衣服的变化。
+  - 第一趟用 `load` 开卡，control 有没有生效没有读回。重跑改成 `open`，并在每次 `control_set` 之后读 `controls`：yaw 读回 0／90／180、预设读回「原作預設」→「自訂」，数字与第一趟逐位相同。
+  - 正控（`KKUTSReg1204c`，C039）：yaw 0→180→0，`views` 132.6→129.8→132.6，3D 视窗截图 132.4→129.6→132.4。⇒ 光的方向到得了画面，只是现在的「原作預設」打光很平，只差约 2 %。
+  - A／B（`OK_NORMAL_X_FROM_RED=0`，旧的灰衣转换）：开关到得了：C037 `衣服1` 存进去的法线 fnv 由 5f5ec712dcbb32ec 变成 b63fcae40d5d7d92。**但画面与预设逐像素相同**：三张卡正面 `changed_px=0`，mean 0.05～0.08，和同组态 r1 对 r2 一样。11-29 同一个开关让 C039 正面从 92.3 变成 117.1。
+  - ⇒ 现在 KKUTS 衣服的法线图在这个打光下**对画面没有可见作用**。原因分不开：打光太平（N·L 不重要），还是衣服的法线没被用到（例如没绑上）。这件事本身要立案，回归的判定等它分开之后再做。
+  - 下一步（未做）：在衣服部件上毒化法线（`ok.Debug.PoisonMips <衣服部件> _NormalMap 0 grid`），看画面变不变。变 ⇒ 是打光太平；不变 ⇒ 法线没被用到。
