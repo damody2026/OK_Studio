@@ -1,5 +1,7 @@
 # 街頭社交：自動遊玩測試發現與修正紀錄
 
+> 編號說明（2026-12-04）：本檔的「R17-1」這類編號是**第 N 輪遊玩的發現**。「攻略 R2 #N」不記在本檔，記在 [STREET_ERRORS.md](STREET_ERRORS.md)（各節標題「攻略 R2 #N」）；協調者對它們的裁決在 E 樹的 `Docs/STREET_ROUND_RULINGS_20261204.md`，那裡的「R5～R24」是**裁決輪次**，和本檔的第 N 輪不是同一件事。
+
 測試方式：遊戲用 `Tools\lua\lua.exe Tools/run_street_social_development.lua -Control [-Clock 10:30]`（或 `StreetSocial.cmd -Control`）啟動，開發控制通道只綁 127.0.0.1；埠號見 `local-instance.json`（預設 47870）。
 - 手動操作：`Tools\lua\lua.exe Tools/street_play.lua state|say|chat|click|key|walk|nav|shot|watch|menu|cursor`
 - 自動劇本＋檢查員：`python Tools/street_playtest.py basic|meal|outing [標籤]`（報告在 `Saved/StreetSocial/Playtest-<標籤>/report.md`）
