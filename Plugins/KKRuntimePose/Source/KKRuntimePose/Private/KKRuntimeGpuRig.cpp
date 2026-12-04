@@ -44,6 +44,7 @@ TFuture<FKKRuntimeGpuRigResult> OKPrepareRuntimeGpuRigAsync(TSharedPtr<const FKK
   const double Start=FPlatformTime::Seconds();FKKRuntimeGpuRigResult Out;
   auto Fail=[&](const FString& Why){Out.Error=Why;Out.PrepareMs=(FPlatformTime::Seconds()-Start)*1000;return MoveTemp(Out);};
   if(!Recipe||Recipe->Snapshot.IsEmpty()||Recipe->Bones.IsEmpty()||Clips.IsEmpty())return Fail(TEXT("Invalid GPU rig request"));
+  FOKRigidTagScope OKRigidWho(Recipe->CharacterIdentity.Left(12)+TEXT(" gpu rig")); // 攻略 R2 #12: whose rig the rigid tags name
   FKKRuntimeNativeSession S;if(!S.OpenAnimationSnapshot(Recipe->Snapshot))return Fail(TEXT("GPU rig snapshot rejected"));
   TArray<uint8> Bytes;if(!S.GpuRig(Clips[0],Bytes))return Fail(TEXT("GPU rig export failed"));
   // "OKGR" (export.rs FlatRig::to_bytes).
