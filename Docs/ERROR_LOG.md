@@ -14260,3 +14260,23 @@ verify81 的五步全绿（cargo check ×2、cargo test --release --lib、两个
   - ① 原作没有方向（L1=0），我们有。
   - ② 常数项的大小与颜色不同。不管原作的原始系数要不要乘那组常数，我们的 g、b 都比原作大，偏蓝的程度也不同。
 - 对 25 个读 SH 的部件（7/12 张卡的身体与脸）是一条真的分歧。下一问是「能不能喂同一组 SH」，等协调者裁。
+
+## 2026-12-04　(i) c12 身体从衣服凸出来：两侧用的不是同一个身体网格（原作 8302 顶点，我们退回原版男体 6823）；我们解析不了 UncensorSelector 的「随机身体」（F 組，f-yvonne，F 树 2519e5194 之后，`Saved/Tests/C12Bulge1204`）
+
+- 先排除「衣服缺件」：读卡器 `ok.Debug.DumpParts` 的 c12 部件里没有独立的生殖器部件，外套下那团圆形肉色只能是 `o_body_a`。
+  - `ok.Debug.HideParts o_body_a` 之后外套完整、没有洞，衬衫下摆露在外套下方，和原作 `KKMakerRef1204/Card12.shot-torso.png` 一致（`hide_body.png`）。
+  - ⇒ 是身体网格从「衬衫＋外套」前面穿出来。
+- 顶点数（尺先在 c01 上校准）：
+  - c01：我们 `body.obj` 9048、原作 `o_body_a` 9048，相同。
+  - c12：我们 **6823**、原作 **8302**（原作 `p_cm_body_00/…/o_body_a`，材质 `cf_m_body|KKUTS`）⇒ 不是同一个网格。
+- 我们为什么是 6823（ok-extract 对 c12 的输出，`F:/Koikatsu/Koikatsu1/Koikatu`）：
+  - `card body guid is the mosaic default; using the installed uncensor`
+  - `UncensorSelector Random body choice is unresolved; keeping base mesh`
+  - `skinned o_body_a nv=6823`
+  - 另有 `uncensor Penis/Balls … genderbender=Some(true) … candidates=1`。
+- ⇒ 这张卡在这个 KK 安装的 UncensorSelector 设定下走「随机身体」。原作选到一个 8302 顶点的身体；我们解析不了那个选择，退回原版男体网格。衣服是照原作选的那个身体穿的，所以原版男体从衣服前面穿出来。
+- 没查的：
+  - 原作选到的是哪一个 uncensor 身体（GUID）。parts.tsv 只记路径与材质，`p_cm_body_00` 是 prefab 名，不是 uncensor 的身分。
+  - KK UncensorSelector 的 Random 怎么决定（按角色的什么值），我没读。
+  - ⇒ 交 A 线（ok-extract 的 uncensor 选择）。
+- 这是 c12 这一列的成因候选，有一笔读数支持（网格不同）。「换成原作那个身体后凸出就消失」还没验，要先知道是哪一个身体。
