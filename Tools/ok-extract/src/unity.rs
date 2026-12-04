@@ -5691,10 +5691,12 @@ impl ParsedBundle {
                         }
                         if matches!(property,"_AnotherRamp"|"_GlassRamp"|"_Texture2"|"_Texture3"|"_liquidmask") || crate::KKUTS_EXTRA_TEXTURE_SLOTS.contains(&property) {
                             if let Some(sampling) = self.texture_sampling_named(name) {
-                                m.runtime_textures.insert(property.into(), [
+                                let v = [
                                     sampling.filter, sampling.wrap_u, sampling.wrap_v,
                                     i32::from(sampling.srgb), sampling.mip_count,
-                                ]);
+                                ];
+                                crate::clothes_texture::note_texture_setting_write("unity:kkuts_extra_slot", property, &v);
+                                m.runtime_textures.insert(property.into(), v);
                             }
                         }
                     }

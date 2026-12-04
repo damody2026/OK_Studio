@@ -579,6 +579,49 @@ pub(crate) fn note_normal_map(role: &str, name: &str, png: &[u8], source_srgb: b
         png.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x1000_0000_01b3))));
 }
 
+/// `OK_TEXSET=1`: every part's `runtime_textures`, i.e. exactly what `ok_part_texture_settings` answers
+/// (`ffi.rs:2532` reads this same map). It exists because the two body normal landings reach UE through
+/// **different** call sites with different pre-query defaults — `KKRuntimeMaterial.cpp:306` passes the body
+/// `_NormalMap` with `Linear=true` (so a miss leaves `SRGB=false, EncodedMips=false`) while `:302`'s generic
+/// `shader_textures` loop passes `_NormalMapForMatCap` with `Linear=false` — so the final sampler state is
+/// "our record, else the call site's default", and only the record half is readable here.
+///
+/// Three habits this follows, each paid for earlier in this project:
+/// - the totals (`parts=`, `entries=`) are the **liveness proof**: a run with no entry of interest must not
+///   look like a run where the instrument never fired;
+/// - an absent key prints `MISS` rather than nothing, so "we wrote no record here" is a readable answer
+///   instead of a silence;
+/// - every entry is printed, not just the two of interest, so "which keys do we write that nobody reads"
+///   is answerable from the same dump without a second pass.
+/// `OK_TEXSET=1`: who wrote a `runtime_textures` entry. The map is last-write-wins, and two sites can write
+/// `_NormalMapForMatCap` — `mark_native_runtime_normal_texture`'s literal `mip_policy` 1 and `unity.rs`'s
+/// KKUTS-extra-slot loop, which puts the source's raw `mip_count` in that field. A dumped `mip_policy=1`
+/// therefore does **not** say which of the two it is, and the two have different fixes. The last line printed
+/// for a key is the writer that won.
+pub(crate) fn note_texture_setting_write(site: &str, key: &str, v: &[i32; 5]) {
+    if crate::profile::var("OK_TEXSET").is_err() { return; }
+    crate::profile::line(format!("OKTEXSET-WRITE site={site} {key} filter={} wrap={},{} srgb={} mip_policy={}",
+        v[0], v[1], v[2], v[3], v[4]));
+}
+
+pub(crate) fn dump_runtime_texture_settings(parts: &[crate::session::SessionPart]) {
+    if crate::profile::var("OK_TEXSET").is_err() { return; }
+    let shown = |v: &[i32; 5]| format!("filter={} wrap={},{} srgb={} mip_policy={}", v[0], v[1], v[2], v[3], v[4]);
+    let entries: usize = parts.iter().map(|p| p.runtime_textures.len()).sum();
+    crate::profile::line(format!("OKTEXSET parts={} entries={entries}", parts.len()));
+    for (i, p) in parts.iter().enumerate() {
+        for key in ["_NormalMap", "_NormalMapForMatCap"] {
+            let state = p.runtime_textures.get(key).map_or_else(|| "MISS".to_owned(), |v| shown(v));
+            crate::profile::line(format!("OKTEXSET {i} role={} name={} {key} {state}", p.role, p.name));
+        }
+        for (key, v) in &p.runtime_textures {
+            // `clothes_states.rs`'s private STATE_NODE_KEY: clothing-state bookkeeping, not a sampler setting.
+            if key.starts_with("#state:") { continue; }
+            crate::profile::line(format!("OKTEXSET-ALL {i} role={} {key} {}", p.role, shown(v)));
+        }
+    }
+}
+
 /// `OK_ME_NORMAL_SRGB=1`: honour `source_srgb` again, but **only** where it came from a MaterialEditor override.
 ///
 /// Measured, both halves (2026-12-04, KK): a card's override texture is loaded by `ImageHelper.cs:83`
@@ -717,7 +760,9 @@ pub(crate) fn convert_runtime_normal_map_rows_effective(png: Vec<u8>,source_srgb
 pub(crate) fn mark_native_runtime_normal_texture(mesh:&mut ExtractedMesh,property:&str) {
     let wrap=mesh.runtime_textures.get(property).map(|s|s[1])
         .or_else(||mesh.mat.as_ref().and_then(|m|m.tex_wraps.get(property).copied())).unwrap_or(0);
-    mesh.runtime_textures.insert(property.into(),[1,wrap,wrap,1,1]);
+    let v = [1,wrap,wrap,1,1];
+    note_texture_setting_write("mark_native_runtime_normal_texture", property, &v);
+    mesh.runtime_textures.insert(property.into(),v);
 }
 
 pub(crate) fn material_editor_converts_normals(game_root: &Path) -> bool {

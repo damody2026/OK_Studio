@@ -1010,6 +1010,11 @@ pub(crate) fn extract_session(
     let _card = crate::mod_forward::CardScope::new(card_path);
     let session = extract_session_from_info(game_root,card_path,outfit,out_dir,parsed_card);
     profile_tick("extract_session TOTAL", t);
+    // OK_TEXSET here rather than at the FFI's `session_open`, because this is the one point the CLI and a
+    // reader's open share: the dump can then be read without starting Unreal at all. Its own `parts=` line
+    // is what says whether it fired, so an open that bypasses this function reads as "no dump", not as "no
+    // records".
+    if let Ok(session) = session.as_ref() { crate::clothes_texture::dump_runtime_texture_settings(&session.parts); }
     session
 }
 

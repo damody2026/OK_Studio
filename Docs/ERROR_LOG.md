@@ -12026,3 +12026,105 @@ y = **−0.5683**，和它寫的 −0.57 對上。所以那一臂是把一個量
   身體 `_NormalMap` 落點的貼圖設定**完全是 UE 的預設，不是我們選的**。所以「身體是線性」不是
   我們的決定；**靠別人的預設剛好對，和設對了，是兩件事**——前者會在 UE 換版本時無聲改變，
   而且沒有任何測試會響。
+
+## 2026-12-04　一個相消關係在一個取樣層級上成立，我就當它處處成立
+
+斑塊的候選 (甲)「gamma 往返」我排除過，理由是：matcap 落點存 `encode(raw)` 而槽上 `srgb=1`，
+取樣器會 de-gamma 回來，**自洽的一對**，往返誤差全 256 個值 worst 1.023/255、mean 0.3514/255。
+那個讀數是對的。**而它只在 mip 0 成立。**
+
+`KKRuntimeMaterial.cpp:125` 的 mip 降採樣：`C<3 && S.SRGB && !S.EncodedMips ? SRGBToLinear[V] : V/255.`。
+matcap 落點的 `EncodedMips=true` 正是**關掉線性空間平均**的那一位 ⇒ 它在**已經 gamma 編碼**的位元上
+取平均，之後取樣器再 de-gamma 一次 ⇒ 著色器收到 `decode(mean(encode(x)))`；body 落點收到 `mean(x)`。
+decode 是凸的 ⇒ **matcap 的法線分量系統性偏低，偏差隨該處的局部變異數增大，mip 0 為零。**
+
+所以 (甲) 和「mip 色彩空間」**不是兩條候選，是一條**：相消失敗的地方正好就是採到 mip 的地方。
+我在一個層級上驗證了相消，就把它當成那條路徑的性質。寫成可執行的：
+**一個「兩步相消」的論證，要說它在哪些取樣狀態下相消** —— mip、放大縮小各是不同的狀態，
+而「mip 0 相消」和「處處相消」在只拍一張正面近照時長得一模一樣。
+
+### 我把一個轉述的推論當成讀數，而且是在同一天被提醒之後
+
+B 線給我的訊息說「大片落在正面平坦、近距離的區域，**所以 mip 這條在那些位置解釋不了**」。
+我接下來的第一句話是「B 線的回答把 mip 這條當成成因殺掉了」，然後就轉去查別的方向。
+
+**而那句話是協調者自己沒量過的推論，經 B 線轉述。** 協調者在同一輪就說了：
+「『正面放大區用 mip 0』那句話是我說的，而我沒量過 —— 現在當成未量」，並且把它變成一個
+帶正控的量測派下去。所以 mip 那條**沒有死，它在等一個量測**。
+
+這是「把推論當讀數接下來排工作」的第三次，而這次特別難看：**我自己才剛在同一天寫下
+「一條回報說查不到，先問它是怎麼知道的」**。規矩要補一條**關於轉述的**：
+**一條經第三方轉述的判斷，要問它的原始來源是讀數還是推論** ——
+轉述會把「我推測」磨成「我們知道」，而轉述者沒有說謊，它只是沒帶來源。
+做法：收到一條會讓我放棄一個方向的判斷時，回問一句「這是量到的還是推的」，再決定要不要轉向。
+
+### 兩個落點的不對稱，成因在一個分支條件上（量到的）
+
+`OK_TEXSET=1` dump `runtime_textures`，即 `ok_part_texture_settings` 讀的同一張 map（`ffi.rs:2532`）；
+放在 `lib.rs:1010`（CLI 與讀卡器開卡共用的那一點），所以這份讀數**不用起 Unreal、不佔 slot**。
+
+    OKTEXSET parts=22 entries=47
+    OKTEXSET 0 role=body name=o_body_a _NormalMap           MISS
+    OKTEXSET 0 role=body name=o_body_a _NormalMapForMatCap  filter=1 wrap=0,0 srgb=1 mip_policy=1
+
+成因在 `push.rs:410`：
+
+    mesh.normal_map_png = Some(if source_program || is_glasses {
+        mark_native_runtime_normal_texture(&mut mesh,"_NormalMap");   // 有紀錄：srgb=1, policy=1
+        normal_map_stored_png_from(png,srgb,!overridden,overridden,"_NormalMap")
+    } else { convert_runtime_normal_map_rows(png,srgb,!overridden) }); // 完全沒有紀錄
+
+而 `push.rs:525-528` 對 `_NormalMapForMatCap` 是**無條件**marking。兩個 stored-byte transform
+差的正好是 `normal_map_stored_png_from` 結尾那一次 `linear_to_srgb_u8`
+（`convert_runtime_normal_map_rows_effective` 是同一段少了那一行）。所以：
+
+| 落點 | stored bytes | 槽上的旗標 | 送到著色器（mip 0） |
+|---|---|---|---|
+| body `_NormalMap` | raw | 無紀錄 ⇒ UE `Linear=true` | `raw` |
+| `_NormalMapForMatCap` | `encode(raw)` | srgb=1, policy=1 | `decode(encode(raw)) ≈ raw` |
+
+**兩邊各自是自洽的一對，差的是「用哪一種表示法」** —— 而表示法的差別在 mip 0 看不見、在 mip>0 看得見。
+**所以最小的修法不是讓兩個不同的東西數值上相等，是讓兩個落點在同一張卡上用同一種表示法。**
+
+### 一個按設計如此的鍵，被我讀成懸空的鍵
+
+`_OKSourceNormalMap` 在 UE 側 0 命中是真的，而它**本來就不給 UE 讀**：
+`head_body.rs:222/246/332`、`push.rs:405/526`、`accessories.rs:838` 都在讀它，它是 Rust 內部的來源紀錄。
+那句話已經進了 `cdb0f986c` 的 commit message（「⇒ 身體落點的貼圖設定全是 UE 預設」）。
+**結論那一半後來另外量到了**（body 真的沒有紀錄，上表），**但那一句的理由是錯的**。
+規矩：**說一個鍵沒人讀之前，先問它是寫給誰讀的** —— 一個按設計不跨 ABI 的內部紀錄，
+它的 0 命中和一個懸空的鍵長得一模一樣，**而那個數字本身是對的**，所以比掃描範圍漏掉更難發現。
+
+### 又一次按名字猜範圍，這次猜的是模組
+
+我先讀 `KKPreviewActor.cpp`（預覽路徑）就要下結論，而那幾張卡走 **KKUTS**，
+落在**另一個模組** `KKRuntimePose/KKRuntimeMaterial.cpp`。兩個落點其實走同一個 `Add(...)`，
+差別在呼叫點的 query 前預設（`:306` body `Linear=true`／`:302` 泛用迴圈 `Linear=false`）——
+這件事在預覽路徑裡看不到。和「掃描範圍按名字猜出來」同一條，只是這次猜的是**模組**。
+
+### 一個提早結束的 run，和一個「開關關著所以不印」的 run，都印 0 行
+
+負控第一次跑出 0 行，而那趟 `LASTEXITCODE=1`（OK 卡超過體積上限而拒寫）。**那個 0 不是讀數。**
+正確順序是**先跑正控**（確認這條路徑到得了儀器），再跑負控，而負控必須自己 exit 0。
+和「exit 0 配空輸出等於沒跑」同族，**這次是 exit 非 0 配空輸出被當成「開關有效」。**
+
+### 我差點撤回一個正確的說法，而懷疑的前提是真的
+
+我說 matcap 的 `mip_policy=1` 是刻意的字面、和 `mip_count` 漏進 policy 是兩個缺陷。接著發現
+`_NormalMapForMatCap` **就在** `KKUTS_EXTRA_TEXTURE_SLOTS`（`lib.rs:283`）裡，而 `unity.rs:5694`
+對那張清單寫的是原始 `sampling.mip_count` ⇒ 兩個站都**能**寫這個鍵，而「字面 1」與「count 剛好＝1」
+在 dump 裡長得一模一樣。我本來要據此撤回。加上寫入者標籤再量：那一趟
+`unity:kkuts_extra_slot` 發火 25 次、**一次都不是這個鍵**，贏家是 `mark_native_runtime_normal_texture`。
+**懷疑的理由成立，不等於被懷疑的結論錯**；兩個站都能寫同一個鍵時，分辨的成本是一個標籤，
+不是一次撤回。last-write-wins 的 map 要查贏家，就印每一次寫入，最後一行就是答案。
+
+### `mip_count` 漏進 `mip_policy`：從推論變成讀數
+
+同一份 dump 裡那一欄出現 **7、8、9、10、11、12**（`_DetailMask`、`_ColorMask`、`_OKSourceNormalMap`、
+`_Texture2/3`、`_liquidmask`、`_overtex2`），而 UE 讀的是 `Raw.mip_policy == 1`
+（`KKRuntimeMaterial.cpp:273`）⇒ **那個旗標實際上在問「來源剛好只有一層 mip 嗎」。**
+寫入點是 8 處（`unity.rs:5664/5677/5694/5715/5769`、`extract.rs:644/2838`、`okmodel_view.rs:552`），
+只有 `extract.rs:2592` 寫 `i32::from(s.mip_count > 1)`。
+ABI 的契約寫的是「`mip_policy 1 = encoded-byte RenderTexture mips`」（`include/ok_extract.h`）；
+**那個字面 `1` 當初為什麼寫，查不到** —— 歷史在 2026-11-04 被壓平（`git log -S` 只到
+`a4f2c5fd1 OpenKoikatsu`），所以這裡寫明查不到，不補一個聽得通的理由。
