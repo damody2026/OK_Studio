@@ -12526,3 +12526,36 @@ C037 實測：`okId` 前後一致（`6efd50c6…0075`），嚴格開卡 ok。
   - 但照登记的规则，**2|3 的 (b) 退回未判**，1|2 也是未判。前一条「2|3 判 (b)」的依据（±25 px 窗口、带中央对照 12 %）对照不公平：那时的对照落在带中央的方块列里，有方块的行底色沿用左边的值。
   - 没有改行范围重算：那会是看了结果才挑范围。
 - 下一步（协调者的 ②）：在 UE 侧加只输出诊断值的臂（ddx(u)、mip level、切线框架某一栏），先做到得了 body 的正控，直接看哪个量在 u = 3/16 有跳变，不再从明暗反推。
+## 2026-12-04　诊断臂：两条竖线是 `_NormalMap` 的岛外 alpha=0 被取到——身体的 MaterialEditor 法线贴图被多翻了一次（上下颠倒）（F 組，f-yvonne，F 树读卡器，c01 走 installation，`MID_M_KKUTS`）
+
+- 臂：`KKRuntimeSharedMaterial.cpp` `OKKKUTSDebugParent`，环境变量 `OK_KKUTS_DEBUG=<mode>`（只在 editor -game）。`OKLoadRuntimeSharedMaterialParent` 取到 `M_KKUTS`（非 outline）后换成 transient 副本，在程序最后的 `return float4(o0.rgb,1.0);` 前插一行诊断输出；磁盘上的资产不动。body 实际取父材质就走这条（`KKPreviewRuntimeMaterials.inl:240`），不是 12-02 那种旁路。模式：ugrad、saw16、ddxu、lod17／lod6／lod16、tan／bit／nrm、nm，或以 `o0` 开头的原文语句。
+- 拍前已向协调者登记判准。拍了 8 个行程 × 2 张（主图＋同组态 `same`），没有丢图：`Saved/Tests/KKUTSDbg1204/<mode>/`。每个行程的 log 都读回了 `OK kkuts debug parent ... mode=<mode>`。机位 `--ref KKShotCoord12 --k 980`，c01 torso。
+- 正控 ugrad：身体整件变成渐层，臂到得了 body。登记的第三条（R≈32／48 等值线对线）**登记错了**：输出走 emissive、过 tonemap，数值不能直接比。改用 saw16（frac(16u)，在每个 u=k/16 跳变，跳变位置不受 tonemap 影响），并在这里注明这是偏离登记。
+- 判准（登记）：行与线所在列 x0 只从正常图取，即窗口 [715,795]／[815,895] 内最强、≥30 的亮度台阶。J 为 x0±3 的最大通道差，M 为 x0±(5..20) 同量的中位数，F 为该模式主图对 same 在这些像素上的最大差。J≥5M 且 J>F 的行达到 ≥50% ⇒ 硬跳变。所有模式的 F 都是 1。工具：scratchpad `diagjump.ps1`。
+
+| 模式 | 左线（344 行） | 右线（222 行） | 判 |
+|---|---|---|---|
+| none（正常图，对照） | 97 % | 95 % | 硬（线本身） |
+| ugrad | 0 % | 15 % | 平滑 |
+| ddxu | 13 % | 33 % | 平滑 |
+| lod17（`_NormalMap` 的 LOD，两种 sampler） | 1 % | 9 % | 平滑，整面都是 0（mip 0） |
+| tan（v5） | 2 % | 11 % | 平滑 |
+| nrm（v4） | 4 % | 17 % | 平滑 |
+| **nm（`_NormalMap` 的 .w／.y）** | **91 %**（J 中位 166，M 中位 0） | **61 %**（J 116，M 0） | **硬** |
+
+- 位置：nm 的跳变对 x0 的偏移中位数为左 0／右 +2 px，≤4 px 的行各占 96 %／95 %；saw16 的 u=k/16 跳变左边偏 −5 px（≤4 px 的只有 45 %）。⇒ 线跟着的是 `_NormalMap` 的 alpha 边界，不是 u=k/16 本身（先前「线在 2/16、3/16」只是靠近）。
+- 两条线之间那条带，nm 输出纯绿：.w=0，.y≈1，自带 sampler 那一路的 .w 也是 0，所以和「借用 Texture20Sampler」无关。手臂同样是纯绿。
+- 贴图本身（`Saved/Tests/MaskDump1204/c01/KKPreviewActor_0.0._NormalMap.png`，即 UE 持有的 mip 0，FNV 已证明等于 `a5ec18da`）：
+  - 有 423,514 个 texel 的 alpha=0（占 40 %），全部在 UV 岛外，没有做岛填充；岛内的 alpha 约 128；R 恒为 255，是 DXT5nm 的排法。
+  - 先前「贴图在 128／192 列没有台阶」那次扫描**没有扫 alpha**，这里更正。
+  - 遮罩图：`Saved/Tests/KKUTSDbg1204/c01_NormalMap.alpha.png`。
+- **方向**：同一份 dump 里 `_MainTex` 头朝上，肚脐约在 (160,295)；`_NormalMapForMatCap`（同一作者，图上标 MAWZJ1104）也是头朝上，字在底部、读得通。只有 `_NormalMap` 是脚朝上：肚脐约在 (160,720)，字在顶部、颠倒，手臂的岛也从上半跑到下半。三张贴图在程序里用同一个 UV 翻转取样（`KKUTSProgram.inl:19`／`:106`），所以 body 取到的是上下颠倒的法线贴图。
+  - 躯干中间那条带正好落在两腿岛之间的岛外缝（x≈145..180，第 0..450 行）。
+  - 手臂落在右上方的岛外区。
+  - 这两处都和 nm 一致。
+- c03（无斑）的 `_NormalMap` 也是脚朝上，但它的贴图做过岛填充、没有 alpha=0，所以只有柔和的错法线，没有硬边。⇒ 斑块的硬边来自取到 alpha=0（x=−1）的岛外区；**颠倒本身每张用 ME 身体法线的卡都有**。
+- 程式（读出，不是量测）：
+  - 身体的 ME normalmap（`extract.rs:766`）在 `:783`／`:659` 交给 `convert_runtime_normal_map`，而它写死 `flip_rows=true`（`clothes_texture.rs:464`）。
+  - 其他每一条 ME 覆盖的路径都是 `flip_rows=!overridden`：`head_body.rs:224`、`:334`，`push.rs:412`，`accessories.rs:840`。也就是说，ME 的 PNG 本来就是正的，不该再翻。
+  - CLI 读出：c01 `ok-extract: ME body normalmap bytes=3539051`，确实是 ME 覆盖。
+- 状态：成因指认是读数加程式阅读，**还没有做修正臂**。修正臂的预测：身体的 ME 法线不翻之后，nm 不再出现纯绿带，两条线与暗斑消失或大幅减弱；c03 等也会变（法线回到正确方向）。
