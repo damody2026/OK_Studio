@@ -8153,3 +8153,61 @@ nm：開的時候整件是連貫的法線圖，沒有純綠帶
    ⇒ 它們「看不到暗斑」不等於沒有 ⇒ 不要拿它們當「這張貼圖無關」的對照
 ```
 c07／c08／c12 身體被遮住 ⇒ 分組仍是 9 張裡的；`HideParts` 補那三張排在後面、正控先做。
+
+## 一之一百一十七　更正：未綁的槽拿到的是 `bump` 不是 `white`（一之一百一十三 那一行錯）
+
+### 一、那一行錯在讀了初值
+
+```
+KKRuntimeSharedMaterial.cpp:99  V.Default=TEXT("white")                       ← 初值
+同一處下一行  for(…P…) if(V.Name==P.Name){V.Default=P.DefaultTexture;break;}  ← 立刻被 property 表覆寫
+實際宣告（GKKUTSProperties 160 條，其中 29 條宣告非空 DefaultTexture）：
+  _NormalMapDetail → bump    _NormalMap → bump    _NormalMapForMatCap → bump
+  _MatCap_Sampler／_overtex1/2/3／_ColorMask／_DetailMask／_LineMask／_NormalMask → black
+  _MainTex／_RampGx／_1st_ShadeMap… → white
+```
+⇒ **身體法線借的 Sampler14 屬於 `_NormalMapDetail`，而那個槽執行時綁的是 `bump`（平坦法線），不是白圖。**
+對那條忠實性問題是**實質差別**（`bump` 是 128,128,255 那一類，白圖不是；
+**而兩者給 sampler 的狀態也不必相同**）。
+**A 線與協調者都寫過「white」** ——「一個初值和它被覆寫後的值在同一處，而讀到初值會給出一個完全
+合理的答案」，而 `white` 聽起來就像「沒給就給白的」⇒ 比讀到錯值難發現。已記進 AGENTS.md。
+
+**待對的一個引用**：一之一百一十三 引 `KKNativeSkin.cpp:82-85`，這一則引 `KKRuntimeSharedMaterial.cpp:99`
+⇒ 已要 A 線逐字貼出 body 的父材質實際走哪一處（或兩處各管什麼），不要留兩個並列的來源。
+
+### 二、那張「18 個沒有紀錄」的清單拆成三類（真正的分母）
+
+```
+KKUTS 槽表 26
+  8  有圖＋有紀錄：_MainTex、_MatCap_Sampler、_NormalMapForMatCap、_Set_HighColorMask、
+                   _Set_MatcapMask、_Texture2、_Texture3、_liquidmask
+  1  有圖、無紀錄：_NormalMap（圖走 p.normal_map 這條專用欄位，note_normal_map 量到 2048x2048）
+ 17  無圖 ⇒ 執行時拿宣告的預設：white×7、black×8、bump×1(_NormalMapDetail)、volume×1
+8 + 1 + 17 = 26 ✓
+```
+A 線的自評（比那張表值錢）：
+> 「`runtime_textures` 是 **sampler 設定的紀錄**，`shader_textures` 與專用欄位才是**圖**；
+> 這兩件在我的 dump 上長得一樣，而**我自己定的那條分類正是為了分開它們，結果我又合回去了一次**。」
+
+⇒ **一個為了分開兩件而定的分類，下一次仍然會被同一個人合回去 ⇒ 分類要長在輸出上**
+（dump 的欄位名就把「紀錄」與「圖」分開印），不要只長在腦子裡。它 `d9a68b703` 那一筆正是這件事。
+
+### 三、由此多出一問（我們這側）
+
+`_NormalMap` **有圖但我們不送 sampler 紀錄** ⇒ 照「無紀錄不是中性的，它繼承呼叫點的預設，
+而那個預設在不同落點上不同」那一條：**缺紀錄時是哪一個呼叫點的預設適用**（`srgb`、`mip_policy` 各一個）。
+A 線答我們這側送了什麼／沒送什麼；UE 那半給 B 線。
+
+### 四、併檔範圍（A 線給，現在不要併）
+
+| 提交 | 檔 | 新檔起點 |
+|---|---|---|
+| `573dfc22d` | `skel_export.rs` 184／`unity/mesh_decode.rs` 1006／`clothes_texture.rs` 577,585,608,806,827／`lib.rs` 1017／`unity.rs` 5698 | `OK_UVSEAM`、`OKTBN-SRC/OUT`、`note_normal_map`＋寫入者標籤 |
+| `5aefbadb6` | `clothes_texture.rs` 585／`ffi.rs` 1978,2539／`skel_export.rs` 251 | `png_fnv` 共用、兩個貼圖 ABI 邊界的 fnv、`w=+1` 那批帶分母 |
+| `089983825` | `clothes_texture.rs` 653,676 | `OK_TEXSET` 的寬度與 `_ST` |
+| `d9a68b703` | `clothes_texture.rs` 682 | 槽分類（有圖無紀錄／有紀錄無圖） |
+
+`clothes_texture.rs` 的起點 577/585/608/653/676/682/806/827 ⇒ **沒有一個在 400..500**，與 B 線那一刀不重疊。
+**全部純 log、預設關、無行為改動 ⇒ 併的時機只受撞檔限制，不受正確性限制**（這個分類對）。
+**而 `573dfc22d` 還帶了計畫文件 +98 行 ⇒ 併的時候要排除 `Docs/KK_CARD_COMPAT_PLAN_20261203.md`**
+（A 線自己標出來的，否則會和協調者維護的版本撞）。
