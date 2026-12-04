@@ -2841,7 +2841,10 @@ void UOKCharacterController::CheckAbsentMods(const FString& Card,int32 Generatio
 			for(int32 I=0;I<Absent.Num();++I){auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("mod"),Absent[I]);
 				const FString Line=OKReaderMsg(TEXT("reader.load.missing_mod_line"),Args);Lines+=Line;if(I<Shown)ShownLines+=Line;}
 			if(Shown<Absent.Num()){auto Args=MakeShared<FJsonObject>();Args->SetNumberField(TEXT("shown"),Shown);Args->SetNumberField(TEXT("rest"),Absent.Num()-Shown);
-				ShownLines+=OKReaderMsg(TEXT("reader.load.missing_mods_more"),Args);}
+				// Where the rest is: the DreamGUI sets' 設定 › Mods › 這張卡缺的 mod page. The legacy UMG gallery has no such
+				// page, and its inspector column (which gets the whole list) is not shown in the edit layout, so there the
+				// note says the log: a known gap of that set (2026-12-04, seen on screen).
+				ShownLines+=OKReaderMsg(OKReaderUi::Active().IsLegacy()?TEXT("reader.load.missing_mods_more_legacy"):TEXT("reader.load.missing_mods_more"),Args);}
 			const FString Install=OKReaderT(TEXT("reader.load.install_mods"));
 			UE_LOG(LogTemp,Display,TEXT("OK absent mods: screen lists %d of %d"),Shown,Absent.Num());
 			if(G->InspectorText)G->InspectorText->SetText(FText::FromString(Head+Lines+Install));

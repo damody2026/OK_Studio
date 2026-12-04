@@ -12921,3 +12921,26 @@ C037 實測：`okId` 前後一致（`6efd50c6…0075`），嚴格開卡 ok。
   - ② **c07 我们的人物在画面上比原作低约 95 px**（这个机位 11.37 px/cm，约 8 cm）。另起一条，和跨幅短 4.2 % 无关。
   - 另外，k=1000 重拍时 c01 脚底 914 对原作 924（高 10 px），c09 928 对 924。整体位置的差不影响比值，原因未查。
 - 交 A 线的三条（c06 发型退回、china_d 旗袍、`99999999` 紧身裤）整理在 F 组共享笔记 `f-yvonne_c06_for_A_line_20261204.md`。
+## 2026-12-04　c12 结案条件：缺件的完整清单放进「設定 › Mods › 這張卡缺的 mod」（classic、swiss 都有；legacy 是已知缺口）（F 組，f-yvonne，F 树 6fc7d3612 加上本提交）
+
+- 起因：上一条把截断那一句改指向资讯栏，前提是错的。`InspectorText` 只存在于 legacy 的 UMG gallery，classic 上看不到；而 legacy 自己在编辑版面也不显示 `InspectCol`（截图里左栏只有编辑面板）。⇒ 预设介面上，第 26～50 条原本**哪里都看不到**。
+- 做法（协调者定 (b)）：
+  - `OKReaderModPage.cpp` `AddModCategory` 的 Mods 分类**一律建立**；以前要装了读卡器外挂（`OKReaderMods::Active()`）才有。第一页是「這張卡缺的 mod」，资料来自 `PreviewActor->MissingMods`。
+  - 页面内容：标头（`reader.mods.absent_head`，英文用 ICU plural）、每个 GUID 一行（身分，不翻译）、安装提示。没卡时显示 `absent_no_card`，没缺时显示 `absent_none`。
+  - `Signature` 是卡片路径加缺件数，换卡会重建这一页。
+  - DreamGUI 的每一套都走 `AddModCategory`，所以是**共用机制，不必按套各加一次**。
+  - 屏幕提示仍保留前 `ok.Reader.MissingModsShown`（25）条 inline，缺 3 个的卡（c07）不必翻页。截断那一行改成指向这一页；legacy 改用 `missing_mods_more_legacy`，**指向 log**，照实说。
+- **哪几套涵蓋了**（c12，KK 原作游戏目录，实机截图）：
+
+| UI set | 结果 | `pagefit` | 截图（`Saved/Tests/Landmarks1204/controls/`） |
+|---|---|---|---|
+| classic | 「設定 › Mods › 這張卡缺的 mod」列出 50 条，屏幕提示「其餘 25 條在「設定 › Mods › 這張卡缺的 mod」」 | `page=2005 view=964 scroll_end=1040 need=1040 … ok` | `absent_page.classic.png` |
+| swiss | 同一页列出 50 条 | `page=1968 view=993 scroll_end=975 need=975 … ok` | `absent_page.swiss.png` |
+| legacy | **没有涵蓋**。屏幕提示列 25 条，然后「其餘 25 條見 log」 | —（没有 DreamGUI 画面） | `absent_note.legacy.png` |
+
+  - legacy 是已知缺口：它没有 Mods 分类，`InspectorText` 在编辑版面不显示。
+- 文字表是开机时载入的：同一个行程里改了 toml，画面上仍是旧句子；重启读卡器后才看到新句子。中途看到的那张「…在資訊欄」截图是旧文字表，不算数。
+- `test_reader_text.lua` `Ran 11 tests … OK`；`test_reader_pages.lua` `Ran 18 tests … OK`；两个 UE 目标 `Result: Succeeded`，最后一次是改完注释后重建的。
+- 收尾：介面切回 classic（存档值由原本的 `saved=-` 变成 `saved=classic`，效果相同）；游戏目录还原为 `D:/KoikatuSunshinezz`，读回 `user=yes`。
+  - 先前一次切到 KK 原作后没有马上还原，被下一个行程继承，开 c12 时才注意到；已还原。
+- 关于 `--k`，一行说清楚：脚本原本的预设是 1090，但这条线的每一趟都明确传了 `--k 980`，所以 1.0204＝1000/980。现在预设是 1000，`k1000/` 那一趟用的就是预设。
