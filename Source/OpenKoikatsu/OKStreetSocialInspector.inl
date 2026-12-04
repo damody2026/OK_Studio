@@ -64,35 +64,43 @@ FString AOKStreetSocialScene::TestCommand(const TArray<FString>& Args){
      const float Dist=OKStreetWaterDistance(Water,At);if(Dist>=OKStreetWaterClearCm)continue;++Wet;
      UE_LOG(LogTemp,Display,TEXT("Street spotwater: actor %d %s %s at %s, %.0f cm from a toilet or shower"),I,P.Id,Kind,*At.ToCompactString(),Dist);}}
   return FString::Printf(TEXT("spotwater: %d of %d spots by a toilet or shower (%d places with them, SpotByWater=%d)"),Wet,Spots,Places,CVarOKStreetSpotByWater.GetValueOnGameThread());}
- // dormspots: the girls' dorm, 攻略 R2 #37/#48. Two layers, each with its denominator:
- //  given: SpotFor for every heroine and every kind, the anchors it gives in a girls' room (seats and beds apart), and
- //   how many are not in her own room (guard 3).
- //  candidates: every anchor in a girls' room put to SpotFor's candidate filter (OKStreetDormAnchorAllowed) for every
- //   heroine: how many it lets through, of those seats in her own room, and how many in another heroine's room.
- // With ok.street.DormOwnRoom 0 (the old choice) the other-room counts are the reverse test.
- // dormspots boys_dorm: the given layer only, every anchor with a room it gives (the boys' rooms: none is hers).
+ // dormspots [place]: the dorms, 攻略 R2 #37/#48/#50. Two layers, each with its denominator:
+ //  given: SpotFor for every heroine and every kind, the anchors it gives in a dorm room (a girls' room upstairs in the
+ //   girls' dorm, a boys' room upstairs in the boys' dorm; seats and beds apart), and how many are not in her own room
+ //   (guard 3: a boys' room is never hers). Every pick is also listed by her stable id ("pick id=…"), so two rosters in
+ //   another order can be compared (the reorder test: none may change).
+ //  candidates: every anchor in a dorm room put to SpotFor's candidate filter (OKStreetDormAnchorAllowed) for every
+ //   heroine: how many it lets through, of those seats in her own room, and how many in another's room.
+ // ok.street.DormOwnRoom 0 / BoysDormRooms 0 / SpotByIdentity 0 are the reverse tests.
  if(What==TEXT("dormspots")){
   const FString Where=Args.Num()>1?Args[1]:FString(TEXT("girls_dorm"));
   const FOKStreetPlace* Dorm=OKStreetFindPlace(Where);if(!Dorm)return TEXT("dormspots: no such place");
   TArray<FOKStreetDormGiven> Given;GOKStreetDormRecord=&Given;int32 Asked=0;
   for(const TCHAR* Kind:{TEXT("leisure"),TEXT("social"),TEXT("study"),TEXT("rest"),TEXT("encounter"),TEXT("promise"),TEXT("meal"),TEXT("work"),TEXT("errand"),TEXT("sleep")})
-   for(int32 I=1;I<S.Manifest.Characters.Num()&&I<=S.Agents.Num();++I){float Yaw=0;SpotFor(I,Dorm->Id,Kind,Yaw);++Asked;}
+   for(int32 I=1;I<S.Manifest.Characters.Num()&&I<=S.Agents.Num();++I){float Yaw=0;const int32 Before=Given.Num();const FVector At=SpotFor(I,Dorm->Id,Kind,Yaw);++Asked;
+    // The anchor she was given and her place in the row (what the choice is; "at" is after the step round furniture,
+    // a search with a time budget and caches by slot, not part of the choice).
+    UE_LOG(LogTemp,Display,TEXT("Street dormspots pick: id=%s kind=%s anchor=%s rank=%d at=%.0f,%.0f,%.0f"),*OKStreetStableId(S.Manifest.Characters[I]),Kind,
+     Given.Num()>Before?*Given.Last().Anchor:TEXT("-"),OKStreetCastRank(S,I),At.X,At.Y,At.Z);}
   GOKStreetDormRecord=nullptr;
-  // Given in a girls' room (upstairs in the girls' dorm) apart from any other room (the 1F lounge, the boys' dorm): only
-  // the first are guard 3's; the others are listed, not counted against her.
+  // Given in a dorm room apart from any other room (the 1F lounges): only the first are guard 3's.
   int32 GivenSeats=0,GivenBeds=0,GivenOther=0,GivenElsewhere=0;
   for(const auto& G:Given){const FOKStreetModelAnchor* A=Dorm->Anchors.FindByPredicate([&](const FOKStreetModelAnchor& X){return X.Name==G.Anchor;});
-   if(!A||!OKStreetInGirlsRoom(*Dorm,*A)){++GivenElsewhere;UE_LOG(LogTemp,Display,TEXT("Street dormspots: given actor=%d %s in %s (not a girls' room)"),G.Actor,*G.Anchor,*G.Room);continue;}
+   if(!A||!OKStreetInDormRoom(*Dorm,*A)){if(!G.Room.IsEmpty()){++GivenElsewhere;UE_LOG(LogTemp,Display,TEXT("Street dormspots: given actor=%d %s in %s (not a dorm room)"),G.Actor,*G.Anchor,*G.Room);}continue;}
    (G.Anchor.StartsWith(TEXT("bed"))?GivenBeds:GivenSeats)++;
+   // His bed (the boys' dorm has one, in his room): a night there with him is the sleep-over, by design; listed apart.
+   if(OKStreetInBoysRoom(*Dorm,*A)&&G.Anchor.StartsWith(TEXT("bed"))){UE_LOG(LogTemp,Display,TEXT("Street dormspots: given actor=%d %s in %s (his bed: the sleep-over)"),G.Actor,*G.Anchor,*G.Room);continue;}
    if(G.Room!=G.Mine){++GivenOther;UE_LOG(LogTemp,Warning,TEXT("Street dormspots: given actor=%d %s in %s, her room %s"),G.Actor,*G.Anchor,*G.Room,G.Mine.IsEmpty()?TEXT("-"):*G.Mine);}}
   int32 InRooms=0,Checked=0,Let=0,LetSeatsMine=0,LetOther=0;
-  for(const auto& A:Dorm->Anchors)if(OKStreetInGirlsRoom(*Dorm,A))++InRooms;
-  if(InRooms>0)for(int32 I=1;I<S.Manifest.Characters.Num()&&I<=S.Agents.Num();++I){const FString Mine=OKStreetDormRoomOf(S,*Dorm,I);int32 Her=0;
-   for(const auto& A:Dorm->Anchors){if(!OKStreetInGirlsRoom(*Dorm,A))continue;++Checked;if(!OKStreetDormAnchorAllowed(*Dorm,A,Mine))continue;++Let;
-    if(A.Room==Mine){if(A.Name.StartsWith(TEXT("seat")))++LetSeatsMine,++Her;}else ++LetOther;}
-   UE_LOG(LogTemp,Display,TEXT("Street dormspots: actor=%d room=%s, %d seats of her room let through"),I,Mine.IsEmpty()?TEXT("-"):*Mine,Her);}
-  return FString::Printf(TEXT("dormspots %s (DormOwnRoom=%d): given %d in girls' rooms of %d asked (%d seats, %d beds), %d not in her room, %d in other rooms; candidates %d of %d checked let through (%d in-room anchors x heroines), %d seats in her own room, %d in another's room"),
-   *Where,CVarOKStreetDormOwnRoom.GetValueOnGameThread(),GivenSeats+GivenBeds,Asked,GivenSeats,GivenBeds,GivenOther,GivenElsewhere,Let,Checked,InRooms,LetSeatsMine,LetOther);}
+  for(const auto& A:Dorm->Anchors)if(OKStreetInDormRoom(*Dorm,A))++InRooms;
+  if(InRooms>0)for(int32 I=1;I<S.Manifest.Characters.Num()&&I<=S.Agents.Num();++I){
+   const FString Mine=OKStreetIsGirlsDorm(*Dorm)?OKStreetDormRoomOf(S,*Dorm,I):FString();int32 Her=0;
+   for(const auto& A:Dorm->Anchors){if(!OKStreetInDormRoom(*Dorm,A))continue;++Checked;if(!OKStreetDormAnchorAllowed(*Dorm,A,Mine))continue;++Let;
+    if(!Mine.IsEmpty()&&A.Room==Mine){if(A.Name.StartsWith(TEXT("seat")))++LetSeatsMine,++Her;}else ++LetOther;}
+   if(!Mine.IsEmpty())UE_LOG(LogTemp,Display,TEXT("Street dormspots: actor=%d room=%s, %d seats of her room let through"),I,*Mine,Her);}
+  return FString::Printf(TEXT("dormspots %s (DormOwnRoom=%d BoysDormRooms=%d SpotByIdentity=%d): given %d in dorm rooms of %d asked (%d seats, %d beds), %d not in her room, %d in other rooms; candidates %d of %d checked let through (%d in-room anchors x heroines), %d seats in her own room, %d in another's room"),
+   *Where,CVarOKStreetDormOwnRoom.GetValueOnGameThread(),CVarOKStreetBoysDormRooms.GetValueOnGameThread(),CVarOKStreetSpotByIdentity.GetValueOnGameThread(),
+   GivenSeats+GivenBeds,Asked,GivenSeats,GivenBeds,GivenOther,GivenElsewhere,Let,Checked,InRooms,LetSeatsMine,LetOther);}
  if(What==TEXT("nudgejudge")){
   const int32 Girl=Args.Num()>1?FCString::Atoi(*Args[1]):0;if(!S.Manifest.Characters.IsValidIndex(Girl)||Girl==0)return TEXT("nudgejudge: no such girl");
   TArray<FString> Words;for(int32 I=2;I<Args.Num();++I)Words.Add(Args[I]);const FString Line=FString::Join(Words,TEXT(" "));if(Line.IsEmpty())return TEXT("nudgejudge: no line");
