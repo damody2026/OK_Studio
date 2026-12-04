@@ -248,6 +248,24 @@ pub(crate) fn dump_uv_seams(parts: &[SessionPart]) {
             crate::profile::line(format!("OKTBN-OUT-V {index} name={} v{i} x={:.9} y={:.9} z={:.9} w={}",
                 part.name, t[0], t[1], t[2], t[3]));
         }
+        // The leading batch above can be all one handedness, and then it cannot tell a sign convention apart
+        // from a sign error: both predict "every w is -1". So count both signs with the total as the
+        // denominator -- "every w is -1" must not be able to be the empty-array truth -- and hand over a batch
+        // of the other sign when one exists. A `w=+1` batch is what makes UE's `bFlipTangentY` side checkable.
+        let (w_pos, w_neg): (Vec<usize>, Vec<usize>) = (0..part.rest_tangents.len())
+            .filter(|i| part.rest_tangents[*i][3] != 0.0)
+            .partition(|i| part.rest_tangents[*i][3] > 0.0);
+        let w_zero = part.rest_tangents.len() - w_pos.len() - w_neg.len();
+        crate::profile::line(format!(
+            "OKTBN-OUT-W {index} name={} w_pos={} w_neg={} w_zero={w_zero} total={}",
+            part.name, w_pos.len(), w_neg.len(), part.rest_tangents.len()));
+        // Absent is reported, never passed over in silence: the count line above carries the non-zero total that
+        // makes "no `w=+1` vertices" a reading rather than an instrument that was only half installed.
+        for (i, vi) in w_pos.iter().take(8).enumerate() {
+            let t = part.rest_tangents[*vi];
+            crate::profile::line(format!("OKTBN-OUT-VP {index} name={} p{i} vert={vi} x={:.9} y={:.9} z={:.9} w={}",
+                part.name, t[0], t[1], t[2], t[3]));
+        }
 
         seams.sort_by(|a, b| a.0.total_cmp(&b.0));
         let flipped = seams.iter().filter(|s| !s.4).count();

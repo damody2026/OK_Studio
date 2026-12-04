@@ -582,8 +582,20 @@ pub(crate) fn note_normal_map(role: &str, name: &str, png: &[u8], source_srgb: b
         format!("{}x{}", n(16), n(20))
     } else { "?x?".to_owned() };
     crate::profile::line(format!("ok-extract: normal map role={role} name={name} srgb={source_srgb} \
-        size={size} bytes={} fnv={:016x}", png.len(),
-        png.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x1000_0000_01b3))));
+        size={size} bytes={} fnv={:016x}", png.len(), png_fnv(png)));
+}
+
+/// FNV-1a over a whole PNG byte slice. Factored out 2026-12-04 so the ABI-boundary dumps
+/// (`ffi.rs` `part_at` and `ok_part_shader_texture`) hash **the same way over the same range** as
+/// `note_normal_map`, which prints where the stored PNG is produced. Comparing those two ends answers
+/// "does anything rewrite this picture on the way to the ABI" with one output comparison, instead of
+/// scanning the texture post-processing steps a file-name scan happened to cover.
+///
+/// It is a single function on purpose: a copied hash constant is how two ends stop being comparable
+/// while still printing something that looks like a hash. Both ends here are the same implementation
+/// in the same tree, so a hash is legitimate; a cross-implementation comparison would need raw values.
+pub(crate) fn png_fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x1000_0000_01b3))
 }
 
 /// `OK_TEXSET=1`: every part's `runtime_textures`, i.e. exactly what `ok_part_texture_settings` answers

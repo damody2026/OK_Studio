@@ -1975,6 +1975,25 @@ pub(crate) unsafe extern "C" fn part_at(s: *mut OkSession, i: i32, out: *mut OkM
     let Some(p) = sess.parts.get(idx) else {
         return 1;
     };
+    // `OK_TEXABI=1`: the body `_NormalMap` as it crosses the ABI (the `normal_map` field below), hashed the same
+    // way over the same range as `clothes_texture::note_normal_map`, which prints where the stored PNG is made.
+    // Equal hashes mean nothing between those two points rewrote the picture -- on every path, including the ones
+    // no file-name scan would think to cover. Unequal means the bytes UE samples are not the bytes that dump
+    // described, and then a per-column sweep of the dumped PNG says nothing about what UE got.
+    // The two landings do not even cross here the same way: this is a pushed struct field, while the matcap slot
+    // is pulled by name in `ok_part_shader_texture`. Both are printed, because "the delivered bytes" has two
+    // addresses, and the dump at production is neither of them.
+    if crate::profile::var("OK_TEXABI").is_ok() {
+        let shown = |b: &Option<Vec<u8>>| b.as_ref()
+            .map(|v| format!("bytes={} fnv={:016x}", v.len(), crate::clothes_texture::png_fnv(v)))
+            .unwrap_or_else(|| "absent".to_owned());
+        // `shader_keys` is the denominator: it makes "no matcap normal pulled" a reading rather than an
+        // instrument pointed at the wrong field, and it is listed so a missing key is visible here too.
+        crate::profile::line(format!(
+            "OKTEXABI-PUSH {idx} role={} name={} normal_map[{}] png[{}] shader_keys={} keys={:?}",
+            p.role, p.name, shown(&p.normal_map), shown(&p.png), p.shader_textures.len(),
+            p.shader_textures.keys().collect::<Vec<_>>()));
+    }
     *out = OkMeshView {
         role: p.role_c.as_ptr(),
         name: p.name_c.as_ptr(),
@@ -2517,6 +2536,13 @@ pub unsafe extern "C" fn ok_part_shader_texture(s:*mut OkSession,index:i32,prope
     let Some(s)=sess_ref(s) else{return 1;};let Ok(name)=CStr::from_ptr(property).to_str() else{return 1;};
     let Some(png)=s.parts.get(index as usize).and_then(|p|p.shader_textures.get(name)) else{return 1;};
     if png.len()>i32::MAX as usize{return 1;}
+    // `OK_TEXABI=1`: the moment of delivery for every pulled texture, the matcap normal included. Printed here
+    // rather than where the bytes were made, because this is the pointer UE actually reads. Same hash, same
+    // range as `note_normal_map`, so the two can be compared directly.
+    if crate::profile::var("OK_TEXABI").is_ok() {
+        crate::profile::line(format!("OKTEXABI-PULL {index} name={name} bytes={} fnv={:016x}",
+            png.len(), crate::clothes_texture::png_fnv(png)));
+    }
     *out=png.as_ptr();*len=png.len() as i32;0
 }
 
