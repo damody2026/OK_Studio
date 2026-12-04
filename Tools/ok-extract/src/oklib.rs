@@ -4565,11 +4565,28 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                                 Some(im) => (im.width(), im.height(), i32::from(im.get_pixel(0, 0)[3]),
                                     im.pixels().all(|p| p[3] == 255).to_string()),
                             };
+                            // **The red channel, because that is what the normal-map conversion writes.**
+                            // MaterialEditor's `normal_convert` is `(1, g, b, a)` -- it sets R to 1 and passes the
+                            // rest through (`clothes_texture.rs:481`). So on a payload whose R is ALREADY 255 that
+                            // conversion is the identity, and a slot the original converts comes out byte-identical
+                            // to a slot it does not -- which is exactly what B line measured for `_NormalMap` vs
+                            // `_NormalMapForMatCap`. `allR255` is therefore the single reading that says whether
+                            // "the original converted one of them" is observable at all.
+                            // Printed with the count, so "all 255" can never be a zero-pixel vacuous truth.
+                            let red = match image.as_ref() {
+                                None => "undecodable".to_owned(),
+                                Some(im) => {
+                                    let n = im.pixels().len();
+                                    let r255 = im.pixels().filter(|p| p[0] == 255).count();
+                                    format!("allR255={} r255={r255}/{n} r00={}",
+                                        r255 == n && n > 0, im.get_pixel(0, 0)[0])
+                                }
+                            };
                             // FNV-1a over the payload: only to recognise the same override on another card.
                             let sha = format!("{:016x}", png.iter().fold(0xcbf2_9ce4_8422_2325u64,
                                 |h, b| (h ^ u64::from(*b)).wrapping_mul(0x1000_0000_01b3)));
                             println!("  OKMETEX1 object={ot} coord={coord} slot={slot} material={mat} property={prop} \
-                                bytes={} {w}x{h} a00={a00} allOpaque={opaque} crc={sha}", png.len());
+                                bytes={} {w}x{h} a00={a00} allOpaque={opaque} {red} crc={sha}", png.len());
                         }
                         // **The non-texture overrides too, with their values.** A card's MaterialEditor edits are not
                         // only pictures: a float, a colour, a swapped shader or a switched-off renderer changes the
