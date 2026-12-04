@@ -152,6 +152,32 @@ bool FOKStreetDormBedsTest::RunTest(const FString& Parameters){
  return true;
 }
 
+// 攻略 R2 #42 (B), guarded at the rule (its symptom needs a takeover within 0.4 s of her own last step, which in play only
+// a talk begun on a walking girl gives, and the LiftWalks case only that talk begun while he is in a car): taken over by
+// a pair, a talk or a lift walk, the walk of her last step is not shown; her own stalls and the companion still hold it.
+// The same cases under the old rule (HoldWhileHeld, -OKStreetIdleHoldWhileHeld) must be told apart: 1 of them changes.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetIdleHoldTest,
+ "OpenKoikatsu.StreetSocial.IdleHoldOnlyHerOwnWalk",
+ EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStreetIdleHoldTest::RunTest(const FString& Parameters){
+ struct FCase{const TCHAR* What;bool Held,Companion;double Since;bool Want;};
+ const FCase Cases[]={
+  {TEXT("Her own stall 0.3 s after a step: the walk holds"),false,false,.3,true},
+  {TEXT("Her own stop 0.5 s after a step: the idle"),false,false,.5,false},
+  {TEXT("Taken over (a talk, a pair, a lift walk) 0.3 s after her own step: not her walk"),true,false,.3,false},
+  {TEXT("Taken over 0.5 s after: not her walk"),true,false,.5,false},
+  {TEXT("The companion 0.3 s after a step: the walk holds (she walks with him)"),true,true,.3,true},
+  {TEXT("The companion 0.5 s after: the idle"),true,true,.5,false}};
+ int32 OldDiffers=0;
+ for(const FCase& C:Cases){
+  TestEqual(C.What,OKStreetIdleKeepsLastWalk(C.Held,C.Companion,false,true,C.Since),C.Want);
+  if(OKStreetIdleKeepsLastWalk(C.Held,C.Companion,true,true,C.Since)!=C.Want)++OldDiffers;}
+ TestFalse(TEXT("No step yet: nothing to hold"),OKStreetIdleKeepsLastWalk(false,false,false,false,0.0));
+ // The reverse test: the old rule fails this guard on the taken-over case at 0.3 s, and only there.
+ TestEqual(TEXT("The old rule (held over while taken over) is caught: 1 case of 6 differs"),OldDiffers,1);
+ return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStreetOnlookersCallWalkTest,
  "OpenKoikatsu.StreetSocial.OnlookersCallingAndWalkTalk",
  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

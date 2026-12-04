@@ -75,6 +75,14 @@ inline constexpr int32 OKStreetFriendFavorCap = 200;
 inline constexpr float OKStreetConfessAcceptFavor = 50.f, OKStreetConfessRefuseFavor = -50.f;
 inline constexpr float OKStreetLewdnessCap = 100.f;
 inline constexpr float OKStreetTalkRangeCm = 250.f;
+// NpcIdleTick's hold-over (OKStreetSocialAmbient.inl): a frame she did not move, the walk of her last step is still
+// shown within 0.4 s of scene time, so one-frame stalls do not flash her idle. Only her own walk: taken over by
+// something else (Held, not the companion) the shown walk is not hers (攻略 R2 #42 (B)); HoldWhileHeld is the old rule.
+inline constexpr double OKStreetIdleHoldSeconds = 0.4;
+inline bool OKStreetIdleKeepsLastWalk(bool Held, bool Companion, bool HoldWhileHeld, bool HasLastStep, double SinceLastStep) {
+ const bool Own = !Held || Companion || HoldWhileHeld;
+ return Own && HasLastStep && SinceLastStep < OKStreetIdleHoldSeconds;
+}
 inline constexpr float OKStreetBodyClearance = 70.f;
 inline constexpr float OKStreetWalkSpeed = 110.f;
 inline constexpr float OKStreetMaleWalkSpeed = 160.f;

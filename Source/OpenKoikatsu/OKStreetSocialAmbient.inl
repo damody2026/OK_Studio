@@ -148,9 +148,8 @@ float AOKStreetSocialScene::NpcIdleTick(FOKStreetAgentSim& Agent,float Walk,doub
  // runtime let its clip go for the walk (攻略 R2 #42: the window counts scene time, which stands still while paused, so
  // there it never ran out). -OKStreetIdleHoldWhileHeld keeps the old hold (the reverse test of that fix).
  static const bool HoldWhileHeld=FParse::Param(FCommandLine::Get(),TEXT("OKStreetIdleHoldWhileHeld"));
- const bool Own=!Agent.Held||Slot==S.Companion||HoldWhileHeld;
  if(Walk>0){S.LastMovedAt.Add(Slot,Now);S.LastWalk.Add(Slot,Walk);S.StillSince.Add(Slot,Now);}
- else if(Own&&S.LastMovedAt.Contains(Slot)&&Now-S.LastMovedAt.FindRef(Slot)<0.4)Walk=S.LastWalk.FindRef(Slot);
+ else if(OKStreetIdleKeepsLastWalk(Agent.Held,Slot==S.Companion,HoldWhileHeld,S.LastMovedAt.Contains(Slot),Now-S.LastMovedAt.FindRef(Slot)))Walk=S.LastWalk.FindRef(Slot);
  else if(S.Commutes.Contains(Slot))S.StillSince.Add(Slot,Now);
  else if(!S.StillSince.Contains(Slot))S.StillSince.Add(Slot,Now);
  // Held by her schedule she may read during leisure or rest (not at work, a meal, class or in a conversation).
