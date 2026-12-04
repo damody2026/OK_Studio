@@ -48,6 +48,13 @@ pub fn assign(rooms: &[String], assigned: &BTreeMap<String, String>, present: &[
     Assignment { room: None, assigned: out, reclaimed: None }
 }
 
+/// No room (rule 4): which of the beds outside the rooms is hers, counted from 0 — how many heroines of this cast who
+/// have no room either have a stable id before hers. Not the roster's order: another roster would move her (#49).
+/// The caller gives the bed with that index, or the lounge when there are fewer beds.
+pub fn overflow_rank(assigned: &BTreeMap<String, String>, present: &[String], her: &str) -> usize {
+    present.iter().filter(|id| id.as_str() != her && !assigned.contains_key(id.as_str()) && id.as_str() < her).count()
+}
+
 /// Rooms more than one heroine holds (guard 2).
 pub fn shared(assigned: &BTreeMap<String, String>) -> Vec<String> {
     let mut count: BTreeMap<&str, usize> = BTreeMap::new();
@@ -68,7 +75,8 @@ fn dorm_room(r: &Value) -> Value {
         .unwrap_or_default();
     let a = if her.is_empty() { Assignment { room: None, assigned: assigned.clone(), reclaimed: None } } else { assign(&rooms, &assigned, &present, her) };
     let map: Map<String, Value> = a.assigned.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
-    json!({"room": a.room, "assigned": map, "reclaimed": a.reclaimed, "shared": shared(&a.assigned)})
+    let overflow = if a.room.is_none() && !her.is_empty() { Some(overflow_rank(&a.assigned, &present, her)) } else { None };
+    json!({"room": a.room, "assigned": map, "reclaimed": a.reclaimed, "shared": shared(&a.assigned), "overflow": overflow})
 }
 
 pub fn eval(kind: &str, r: &Value) -> Option<Result<Value, String>> {
@@ -183,6 +191,40 @@ mod tests {
         let got = night(&many, &r, &mut save);
         assert_eq!(got.len(), 14);
         assert!(!got.contains_key(&many[14]));
+    }
+    /// A cast of 20 for 14 rooms (the save carried over), then the same cast reversed: the six without a room and the
+    /// bed outside the rooms each gets, by the given rule. Returns the heroines whose bed changed.
+    fn overflow_moved_on_reorder(rank: fn(&BTreeMap<String, String>, &[String], &str) -> usize) -> (usize, Vec<String>) {
+        let (r, cast) = (rooms(14), ids(20));
+        let mut save = BTreeMap::new();
+        night(&cast, &r, &mut save);
+        let beds = |roster: &[String], save: &BTreeMap<String, String>| -> BTreeMap<String, usize> {
+            roster.iter().filter(|id| !save.contains_key(id.as_str())).map(|id| (id.clone(), rank(save, roster, id))).collect()
+        };
+        let before = beds(&cast, &save);
+        let mut reordered = cast.clone();
+        reordered.reverse();
+        night(&reordered, &r, &mut save);
+        let after = beds(&reordered, &save);
+        (before.len(), before.iter().filter(|(id, b)| after.get(*id) != Some(*b)).map(|(id, _)| id.clone()).collect())
+    }
+    /// The old rule: the place among the roomless in roster order.
+    fn overflow_rank_by_roster(assigned: &BTreeMap<String, String>, present: &[String], her: &str) -> usize {
+        present.iter().take_while(|id| id.as_str() != her).filter(|id| !assigned.contains_key(id.as_str())).count()
+    }
+    #[test]
+    fn roomless_beds_keep_on_a_reordered_roster() {
+        let (n, moved) = overflow_moved_on_reorder(overflow_rank);
+        assert_eq!(n, 6, "20 heroines for 14 rooms: six without one");
+        assert!(moved.is_empty(), "beds outside the rooms changed on a reordered roster: {moved:?}");
+        let ranks: BTreeSet<usize> = (14..20).map(|k| overflow_rank(&BTreeMap::new(), &[], &format!("okid-{k:02}"))).collect();
+        assert_eq!(ranks.len(), 1); // no one else roomless: each is first
+    }
+    #[test]
+    fn roomless_beds_move_under_the_roster_order() {
+        // the guard above must fail on 163003da1's rule: 6 of 6 moved (the order reversed)
+        let (n, moved) = overflow_moved_on_reorder(overflow_rank_by_roster);
+        assert_eq!((n, moved.len()), (6, 6), "the reorder guard does not see the roster-order rule: {moved:?}");
     }
     #[test]
     fn a_room_gone_from_the_dorm_is_given_again() {
