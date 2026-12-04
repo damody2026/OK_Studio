@@ -12415,3 +12415,15 @@ C037 實測：`okId` 前後一致（`6efd50c6…0075`），嚴格開卡 ok。
 - 证据：把那张 PNG 解码回 BGRA 再算 FNV，`_NormalMap` = a5ec18dac22f4d43、`_NormalMapForMatCap` = f160a7c97e463f8b，与 `DumpPartMaterial` 的 `mip0_fnv`、以及 `OK_LOG_PNG_SIZE` 印的「收到 2048²、建出 1024²」那个顶层 FNV 逐位相同。
 - ⇒ **UE 实际持有、减半之后的那张 mip 0，在 64／128／192 列也没有台阶**。按协调者登记的判准：**那条线是算绘时产生的，贴图两端都干净**。
 - 范围：这是 CPU 端的副本，没有做 GPU 回读；CPU 副本经 `UpdateResource()` 上传，毒化量测已证明 CPU 端改动到得了画面。只看 mip 0，那块区域只采 mip 0（读数）。
+## 2026-12-04　开关臂：贴图上限改成 2048（`OK_RUNTIME_TEXTURE_MAX=2048`），两条竖线与暗斑原样 ⇒ 缩小贴图不是成因（F 組，f-yvonne，F 树读卡器，c01 走 installation，`MID_M_KKUTS`）
+
+- 开关：`KKRuntimeMaterial.cpp` 的 `OKRuntimeTextureMaxSide()`。预设仍是 `OKRuntimeTextureMaxDimension`（1024），环境变量 `OK_RUNTIME_TEXTURE_MAX=2048` 或 `4096` 时改用那个值，开机印一行 `OK runtime texture max side`。量完开关留着，预设不变，两种状态都能随时重拍。
+- `ResizeAligned`（读出）：「Aligned」指盒子正好落在整数来源 texel 上（每轴缩 1 或 2 倍），来源列 `X*KX+DX`、行 `Y*KY+DY`，没有任何 64／32 的块边界。「resize 在对齐块边界取错来源列」在程式里没有对应物。
+- 判准（协调者登记）：① 建出尺寸读回必须是 2048²；② 线消失或变弱 ⇒ resize 是成因；③ 线原样、尺寸确实 2048² ⇒ resize 不是成因。我登记的预测是 ③。
+- ① 生效证据：开机印 `max side 2048 (OK_RUNTIME_TEXTURE_MAX)`；`DumpPartMaterial` 读回 `_NormalMap`、`_NormalMapForMatCap`、`_MainTex` 都是 `size=2048x2048 mips=12`（预设时是 1024² / 11 层）。
+- 画面（`Saved/Tests/TexMax1204/`，机位 `--ref KKShotCoord12 --k 980`，没有丢图）：
+  - 底：预设组态两个行程互比 0.084／0.31；2048 臂同一行程内互比 0.084／0.31。
+  - 预设 对 2048：mean 0.410、worst 7.24 ⇒ 开关确实改了画面。
+  - 竖线梯度（y 165..330 每 5 行，取窗口最大值的 median）：左线 x735..760 预设 53.9 → 2048 为 56.9；右线 x845..865 预设 62.5 → 62.4。
+  - 原尺寸并排（`c01.default_vs_2048.crop.png`）上，两条线和暗斑的形状都没变。
+- ⇒ **③：缩小贴图不是两条线的成因，也不是暗斑的成因**（读数）。它仍是一条独立的分歧（法线解析度减半、未正规化、未做岛填充）。
