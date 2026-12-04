@@ -13936,7 +13936,7 @@ let displayed = mods::uncensor_genital_displayed(…) && card::son_is_drawn();
   - c06、c07 整个人在画面上比参考低约 20 px（头顶与脚底同样偏）。像是取景／对位，不是尺寸，没有拿它下任何结论。
   - 发色与肤色（我们偏橘、偏红）属于颜色／受光，这一趟不报。
 
-## 2026-12-04　原作的角色光不挂在相机上；原作 Forge 外套背／正 0.98，正控 KKUTS 身体 0.85～0.89 ⇒ 我们 Forge 部件「几乎不吃光方向」与原作一致（F 組，f-yvonne）
+## 2026-12-04　原作的角色光不挂在相机上；原作 `main_opaque` 外套背／正 0.98，正控 KKUTS 身体 0.85～0.89 ⇒ 我们 Forge 部件「几乎不吃光方向」与原作对应的材质一致（F 組，f-yvonne）
 
 - 起因：打光那一列剩下的问题是「我们画 Forge 系列几乎不吃光方向（C039 0.98），原作吃不吃」。
   - 协调者先提「探针本来就能拍不同视角」，我回「光可能挂在相机上，转相机光会跟着转，那是 no-op」。
@@ -13952,7 +13952,30 @@ let displayed = mods::uncensor_genital_displayed(…) && card::son_is_drawn();
   - 一开始量胸口中央，c08 背面那一块其实是头发，那一组作废。
 - **正控**（同一组参考、同一种量法，换成 KKUTS 身体的大腿）：c01～c05 是 0.879／0.886／0.872／0.850／0.889。
   - ⇒ 这把尺看得到「吃光方向」；Forge 外套只变 2%，是部件本身不吃，不是尺看不到。
-- 结论：原作的 Forge 衣服对光方向几乎没有反应，我们 C039 的 0.98 与此一致，**不是分歧**。打光那一列按这个条件结案。
+- 结论：原作那一侧对应的材质（`Shader Forge/main_opaque`）对光方向几乎没有反应，我们 C039 的 0.98 与此一致，**不是分歧**。打光那一列按这个条件结案。
+  - 用词：「Forge」是我们的实作名（`ForgeOpaque` 等配方），原作没有 Forge。原作那一侧要写成它的 shader 名，否则会被读成「原作用 Forge」。
+  - 俯角那个条件不绑：正控在同一个俯角上看得到反应，所以「没反应」是关于这些材质的读数，不是取景的限制。
+  - 有界残余：C039 那几件（KKS 卡）没量。要踩到它，必须是 KKS 的对应材质在原作上会吃光方向，而 KK 的不会。不跑 KKS 探针。
+
+- **后续（同日）：原作那盏光读全了，读卡器的预设已经对上它的方向与强度；没对上的是光跟着相机转这一点、环境光与阴影。**
+  - 原作（探针 `WriteLights`，`Saved/Tests/Lights1204/Card01.lights.tsv`）：
+    - 场景里只有一盏光：`StudioScene/Light Chara/Directional Chara`，Directional、白色、强度 1。
+    - 阴影 Soft、`shadow_strength` 0.8、`culling_mask` 1024（只照第 10 层）。
+    - `forward` (0,−0.643,−0.766)，即从正前上方 40° 打下。
+    - `sceneInfo.charaLight` 为 rot 0,0、shadow True。
+    - 环境光：`mode=Skybox`，`ambientIntensity` 1.5；备用色 sky (0.318,0.341,0.389)、equator (0.171,0.188,0.200)、ground (0.071,0.065,0.053)；`reflectionIntensity` 0.7，没有雾。
+    - 没有补光，也没有背光。
+  - 读卡器（`OKGalleryLightingControls.cpp:40-47`、`KKPreviewActor.cpp:12093-12131`）：
+    - 「原作預設」是 yaw 0、俯角 40、强度 1、shade 1。方向与强度的数字和原作那盏光相同。
+    - 但读卡器的光**跟着相机转**：`UpdateCameraKeyLight` 用 `StudioCam` 的 forward／up 算方向，注解写「The maker's directional light is a child of the camera」，照的是捏人画面。原作 Studio 的光固定在世界里。
+    - ⇒ 正面三个视角（full／head／torso）在预设下已经和原作同方向；**back 视角不同**：读卡器的光转到相机那一侧，原作仍从正面打。
+    - ⇒ 先前 `kk_reader_shots` back 视角的 0.995 确实是 no-op。以后每一张 back 视角的读数都受这一点影响。
+  - 对上它要做的：拍 back 视角时，读卡器设 `control.LightingYawSlider=180`。这是现成的控制项，不用写程序。
+  - 环境光与阴影**没有对上**：
+    - 读卡器没有环境光控制（2026-11-27 拿掉，原因写在 `OKGalleryLightingControls.cpp:34-36`）；
+    - 原作阴影强度 0.8 与我们的 toon shadow 是否等价，未量。
+  - `MakerCmp1204` 那一趟当时的光源状态：读卡器日志不记这个。同卡同视角，它和之后两趟 c12 的图 `image_diff` mean 0.03、`changed_px 0`；最后一趟结束时 ini 写的是 `Preset=default Yaw=0`。⇒ **推定**那一趟是预设，不是当时读到的。
+
 - 条件与没量的：
   - 原作侧量的是 c08、c12 两件外套，不是 C039 那几件。C039 是 KKS 卡，要用 KKS 的探针，这一趟没跑。
   - 只有一个光的俯角（约 40°）。

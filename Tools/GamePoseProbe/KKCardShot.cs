@@ -73,6 +73,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
                 WriteParts(cha, output); WriteCoord(cha, output);
                 if (Environment.GetEnvironmentVariable("OK_KK_TEX_INFO") == "1") WriteTexInfo(cha, output);
                 if (Environment.GetEnvironmentVariable("OK_KK_BONES") == "1") WriteBones(cha, output);
+                WriteLights(output);
                 Shoot(cha, output);
             }
             catch (Exception ex) { File.WriteAllText(output + ".error.txt", ex.ToString()); }
@@ -263,6 +264,34 @@ public sealed class KKCardShot : BaseUnityPlugin {
                 "\tmain_camera=" + (main == null ? "none" : PathOf(main.transform) + "\tmain_forward=" + V(main.transform.forward)) +
                 "\tunder_main_camera=" + (main != null && light.transform.IsChildOf(main.transform));
         } catch (Exception ex) { return "FAILED " + ex.GetType().Name + ": " + ex.Message; }
+    }
+
+    // <prefix>.lights.tsv: every Light in the scene (enabled or not) and the ambient settings, as the shot sees them, so
+    // the reader can be set to the same light (2026-12-04). Every value is read; a failure prints the exception.
+    private static void WriteLights(string output) {
+        using (var w = new StreamWriter(output + ".lights.tsv")) {
+            try {
+                w.WriteLine("ambient\tmode=" + RenderSettings.ambientMode + "\tlight=" + RenderSettings.ambientLight + "\tsky=" + RenderSettings.ambientSkyColor +
+                    "\tequator=" + RenderSettings.ambientEquatorColor + "\tground=" + RenderSettings.ambientGroundColor + "\tintensity=" + R(RenderSettings.ambientIntensity) +
+                    "\treflection_intensity=" + R(RenderSettings.reflectionIntensity) + "\tfog=" + RenderSettings.fog);
+            } catch (Exception ex) { w.WriteLine("ambient\tFAILED " + ex.Message); }
+            try {
+                var info = Singleton<Studio.Studio>.Instance.sceneInfo;
+                w.WriteLine("sceneInfo.charaLight\tcolor=" + info.charaLight.color + "\tintensity=" + R(info.charaLight.intensity) +
+                    "\trot=" + R(info.charaLight.rot[0]) + "," + R(info.charaLight.rot[1]) + "\tshadow=" + info.charaLight.shadow);
+                w.WriteLine("sceneInfo.mapLight\tcolor=" + info.mapLight.color + "\tintensity=" + R(info.mapLight.intensity) +
+                    "\trot=" + R(info.mapLight.rot[0]) + "," + R(info.mapLight.rot[1]) + "\tshadow=" + info.mapLight.shadow + "\ttype=" + info.mapLight.type);
+            } catch (Exception ex) { w.WriteLine("sceneInfo\tFAILED " + ex.Message); }
+            w.WriteLine("light\tpath\ttype\tenabled\tactive\tcolor\tintensity\tforward\tposition\trange\tspot\tshadows\tshadow_strength\tculling_mask\trender_mode\tbounce");
+            foreach (Light l in Resources.FindObjectsOfTypeAll<Light>()) {
+                if (l == null || l.gameObject.scene.name == null) continue;  // assets, not scene objects
+                try {
+                    w.WriteLine("light\t" + PathOf(l.transform) + "\t" + l.type + "\t" + l.enabled + "\t" + l.gameObject.activeInHierarchy + "\t" + l.color +
+                        "\t" + R(l.intensity) + "\t" + V(l.transform.forward) + "\t" + V(l.transform.position) + "\t" + R(l.range) + "\t" + R(l.spotAngle) +
+                        "\t" + l.shadows + "\t" + R(l.shadowStrength) + "\t" + l.cullingMask + "\t" + l.renderMode + "\t" + R(l.bounceIntensity));
+                } catch (Exception ex) { w.WriteLine("light\t" + l.name + "\tFAILED " + ex.Message); }
+            }
+        }
     }
 
     private static void Shoot(ChaControl cha, string output) {
