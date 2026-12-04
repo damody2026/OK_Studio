@@ -12128,3 +12128,112 @@ B 線給我的訊息說「大片落在正面平坦、近距離的區域，**所�
 ABI 的契約寫的是「`mip_policy 1 = encoded-byte RenderTexture mips`」（`include/ok_extract.h`）；
 **那個字面 `1` 當初為什麼寫，查不到** —— 歷史在 2026-11-04 被壓平（`git log -S` 只到
 `a4f2c5fd1 OpenKoikatsu`），所以這裡寫明查不到，不補一個聽得通的理由。
+
+## 2026-12-04　一個欄位的意義：批次性的錯誤排除、權威對照表、以及同一個欄位的兩套慣例
+
+A 線（E 樹，KK 卡相容性）。四筆，共同點是**欄位的意義**，而傷害的形狀各不相同。
+
+### 一、把 `-1` 按字面讀，會造成**批次性**的錯誤排除
+
+`KKUTSBindings.inl:146-172` 的貼圖槽表第三欄，26 個槽裡 **11 個是 `-1`**。
+按字面讀成「沒綁 sampler ⇒ 不被取樣」是錯的：**它的意思是「這個槽沒有自己的 sampler 物件，
+取樣指令借別的槽的」**，借誰由 `KKUTSProgram.inl` 的 `TextureN.Sample(SamplerM, …)` 決定
+（例：`:106` 的 `Texture17.Sample(Sampler14, …)`）。整張借用表：
+
+```
+slot 12 _overtex2  → Sampler12（_overtex3 的）
+slot 14 _Texture2  → Sampler14（_NormalMapDetail 的）
+slot 15 _Texture3  → Sampler14
+slot 17 _NormalMap → Sampler14      ← 身體法線
+slot 18 _AlphaMask → Sampler14
+slot 19 _DetailMask→ Sampler13（_MainTex 的）
+slot 21 _ColorMask → Sampler13
+slot 22 _liquidmask→ Sampler13
+slot 23 _LineMask  → Sampler13
+slot 24 _RampGx    → Sampler13
+slot 25 _NormalMask→ Sampler13
+11/11 解出，零未判
+```
+
+**若按字面排除，會一次錯誤排除 11 個槽，而其中正好有身體法線。**
+⇒ 這是「一個欄位的意義本身就是一個未經量測的假設」會造成的最嚴重一種傷害：
+**不是算錯一個數，是一批東西被整批移出名單**，而移出之後名單看起來還是完整的。
+做法：**不確定一個欄位的意義時標未判，並且不拿它排除任何東西** —— 那是必要的分寸，不是保守。
+
+### 二、`wrap`／`filter` 那兩欄的權威對照表（連來源，給下一個人）
+
+兩邊都讀過才寫；先前協調者與我都曾**沒讀宣告就給它一個值**（協調者寫過「`wrap=1,1` 是 Repeat」
+並拿它當一個候選的一條腿；我寫「`wrap=1,1`（clamp）」時也只是按慣例推的）。權威來源是我們自己
+寫的 D3D11 映射，`Tools/ok-extract/src/clothes_gpu.cpp`：
+
+```cpp
+auto address=[](unsigned mode){return mode==0?D3D11_TEXTURE_ADDRESS_WRAP:mode==2?D3D11_TEXTURE_ADDRESS_MIRROR
+                                     :mode==3?D3D11_TEXTURE_ADDRESS_MIRROR_ONCE:D3D11_TEXTURE_ADDRESS_CLAMP;};
+sd.Filter=t.filter==0?D3D11_FILTER_MIN_MAG_MIP_POINT
+         :aniso>1?D3D11_FILTER_ANISOTROPIC
+         :t.filter==2?D3D11_FILTER_MIN_MAG_MIP_LINEAR
+         :D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+```
+
+⇒ **wrap：0=Repeat、1=Clamp、2=Mirror、3=MirrorOnce**（所以 `wrap=1,1` 是 **Clamp**）。
+⇒ **filter：0=Point、1=Bilinear（而且 mip 之間是 point）、2=Trilinear**。
+另一條獨立佐證：`clothes_texture.rs:21` `let wrap=if path.contains("clamp"){1}else{0};`
+與 `:143` `if sampling.filter==0 { …nearest… }`。
+
+**哪一邊的 enum**：值來自 Unity 的貼圖設定，而順序與 Unity 的 `TextureWrapMode`／`FilterMode` 相同；
+上面那張表是**我們**寫的 D3D11 對照。**兩邊剛好同義不代表我們讀的是對的那一張表** ——
+所以引用時要說「這是我們這側的編碼，映射在 `clothes_gpu.cpp`」，不要寫成「Unity 的 enum 是這樣」。
+
+### 三、同一個欄位有兩套慣例，而它讓值 `1` 變成無法判讀
+
+`runtime_textures` 的第五欄，ABI 定義是 **0／1 政策**（`include/ok_extract.h`：1 = encoded-byte
+RenderTexture mips），而 `KKRuntimeMaterial.cpp:273` 讀 `S.EncodedMips = (mip_policy == 1)`。
+全樹 **33 個寫入點**，而它們分成兩套：
+
+```
+傳原始 mip_count（把政策欄位當數量用）11 處：
+  catalog_textures.rs:845、extract.rs:2838、skin_source.rs:252、unity.rs:2406、
+  unity.rs:5664/5677/5683/5689/5740、tests.rs:181/184
+傳 0／1 政策（i32::from(mip_count > 1)）2 處：extract.rs:1637、extract.rs:2594
+```
+
+實測分布（c01，22 個部件，47 個條目，`OK_TEXSET`）：`0×1  1×21  7×5  8×1  9×1  10×4  11×9  12×5`
+⇒ **47 個裡 25 個 > 1。** 那 25 個都讀成 `EncodedMips=false`（碰巧對），
+**而真正的傷害是剩下 21 個 `1` 分不出「刻意的政策 1」與「洩漏的數量 1」** ——
+一張只有一層 mip 的貼圖會被讀成「已編碼 mips」。
+分辨的工具是寫入者標籤（`OKTEXSET-WRITE at=file:line`，`#[track_caller]`），
+matcap 那一問就是這樣判掉的。**先前我只點名 `unity.rs:5694` 一處，那太窄**：
+它是 11 處之一，而問題的形狀是**慣例分裂**，不是某一行寫錯。
+修法要連「那 21 個各自是哪一種」一起判 —— **把數量換成 0 或 1，各自是一個關於那批貼圖是什麼的主張。**
+
+### 四、身體法線的過濾來自一個我們從未供過的槽（忠實性問題，不只是線索）
+
+```
+量到（E 樹，c01，OK_TEXSET，活性：OKTEXSET-ALL 全樹 47 行）
+  body 的 _NormalMap 在我們的紀錄裡是 MISS
+  _NormalMapDetail 全樹命中 0（22 個部件，一個都沒有）
+  body 記錄 8 個槽 / KKUTS 槽表 26；8 個之中沒有 _NormalMapDetail
+程式
+  _NormalMap（slot 17）借 Sampler14 = _NormalMapDetail（slot 20）的
+  我們沒供的槽，UE 綁該槽宣告的預設（KKNativeSkin.cpp:82-85 → "white"，
+                                    預設名在 KKRuntimeSharedMaterial.cpp:99）
+```
+
+⇒ **身體法線的過濾與 wrap，來自一張預設白圖所在的槽** —— 既不是法線圖自己的設定，
+也不是我們交付的任何東西。
+**而這是一條獨立的忠實性問題**：原作跑的是同一支編譯後的程式，所以原作的 `_NormalMap`
+也借 detail 的 sampler；差別在**兩邊的「預設」各自是什麼狀態**，而那一半**未量**。
+
+**邊界要守住**：借用是**著色器程式**的事實（哪一道取樣指令用哪個 sampler 物件）；
+而**哪一份 sampler 狀態落到 Sampler14 上，是 UE 怎麼把 sampler 狀態綁到槽** —— 那是 UE 側，
+不在這一側斷言。
+
+### 五、程序上的兩筆
+
+1. **我在協調者說「不要落進計畫文件」之前已經落了並提交**（`7e2ad2cd6`，一之一百一十二，95 行）。
+   `Docs/KK_CARD_COMPAT_PLAN_20261203.md` 由協調者維護，兩棵樹同時改同一個檔會撞。
+   **時序上不算違規，但現在是事實**，所以主動報出來、並把要不要 revert 的決定交回去，
+   不自己動別人維護的檔。立案類的往後一律寫 `ERROR_LOG`。
+2. `cargo build` 與跑卡串成 `if ($?) { … }`，**那個閘靜默跳過了後半**，輸出只剩一行 `Finished`，
+   而那和「跑了但沒有東西可印」長得一模一樣。拆開重跑才拿到 22 行。
+   **一個條件閘的「沒輸出」和一個步驟的「沒執行」在終端上同形。**
