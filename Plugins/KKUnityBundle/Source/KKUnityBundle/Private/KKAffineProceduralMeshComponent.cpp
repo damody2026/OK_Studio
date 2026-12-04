@@ -1,6 +1,10 @@
 #include "KKAffineProceduralMeshComponent.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 
+void KKVisWriterReport(USceneComponent* C,const TCHAR* What);
+void UKKAffineProceduralMeshComponent::OnVisibilityChanged(){Super::OnVisibilityChanged();KKVisWriterReport(this,TEXT("SetVisibility"));}
+void UKKAffineProceduralMeshComponent::OnHiddenInGameChanged(){Super::OnHiddenInGameChanged();KKVisWriterReport(this,TEXT("SetHiddenInGame"));}
+
 void UKKAffineProceduralMeshComponent::ExpandAnimatedRenderBounds(const FBox& Box)
 {
     check(IsInGameThread());

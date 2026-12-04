@@ -86,6 +86,9 @@ public:
  // already skin palettes. No source TRS decomposition or inverse is needed.
  // Rejection retains the previous successful publication.
  bool PublishExactSkinPalette(TConstArrayView<FMatrix44f> RefToLocal,FString& Error);
+ // ok.VisWriters: report who changed its visibility (KKPreviewActor.cpp KKVisWriterReport).
+ virtual void OnVisibilityChanged() override;
+ virtual void OnHiddenInGameChanged() override;
  bool PublishNativeSkinPalette(const FOkSession& Session,int32 Part,TConstArrayView<int32> Slots,FString& Error);
  void ClearExactSkinPalette();
 private:
@@ -115,6 +118,8 @@ public:
  virtual const TSharedPtr<FSkelMeshRefPoseOverride>& GetRefPoseOverride() const override;
  bool TryUseExactLeader(UKKRuntimePoseableMeshComponent* Leader);
  void PublishOwnedMorphTargets();
+ virtual void OnVisibilityChanged() override;
+ virtual void OnHiddenInGameChanged() override;
  UKKRuntimePoseableMeshComponent* VerifiedExactLeader() const;
 private:
  TWeakObjectPtr<UKKRuntimePoseableMeshComponent> ExactLeader,CandidateLeader;

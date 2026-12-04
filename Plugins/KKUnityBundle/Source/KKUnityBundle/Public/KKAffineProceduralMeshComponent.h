@@ -38,6 +38,9 @@ public:
     // Reserve a validated local culling envelope without rewriting tight CPU
     // section bounds. Current vertices always remain part of CalcBounds.
     void ExpandAnimatedRenderBounds(const FBox& LocalEnvelope);
+    // ok.VisWriters: report who changed its visibility (KKPreviewActor.cpp KKVisWriterReport).
+    virtual void OnVisibilityChanged() override;
+    virtual void OnHiddenInGameChanged() override;
     static void UpdateAnimatedStreamsBatch(TArrayView<const FKKAnimatedStreamRequest> Requests);
     // Generator changes only position/normal/tangent of disjoint vertices.
     // All captured source data must stay immutable until this blocking call returns.
