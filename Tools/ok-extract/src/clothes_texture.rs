@@ -695,6 +695,35 @@ pub(crate) fn dump_runtime_texture_settings(parts: &[crate::session::SessionPart
              bytes_without_record={} {:?} record_without_bytes={} {:?}",
             p.role, p.name, runtime.len(), carried.len(),
             only_bytes.len(), only_bytes, only_record.len(), only_record));
+        // The dedicated fields, as present/absent. Added 2026-12-04 because the line above could not be asked
+        // this at all: the size lookup tries `shader_textures` first, so for a property carried in BOTH places
+        // only the `shader_textures` copy is ever described, and "the dedicated field is empty" and "I never
+        // looked at the dedicated field" print identically. An instrument can be installed, and running, and
+        // still not have the question in its range of values.
+        //
+        // `both` is the count that matters: `KKRuntimeMaterial.cpp:306` adds e.g. `_NormalMap` from the
+        // dedicated field with `Linear=true`, while `:302`'s generic loop adds whatever `shader_textures`
+        // lists with `Linear` defaulted to false -- and `Add` ends in `P.Textures.Add({Property,Index})` with
+        // no de-duplication. So a property present on both sides is handed over twice with opposite sRGB
+        // decisions; which one wins is UE's, not ours, and this count says how many can be in that state.
+        let field = |name: &str, b: &Option<Vec<u8>>| match b {
+            Some(v) => format!("{name}={}", v.len()),
+            None => format!("{name}=none"),
+        };
+        // `color_mask` is deliberately absent: the field at `session.rs:735` of that name belongs to a
+        // different struct, so naming it here would describe a field this part does not have.
+        let dedicated: [(&str, &Option<Vec<u8>>); 9] = [
+            ("_MainTex", &p.png), ("_NormalMap", &p.normal_map), ("_NormalDetail", &p.normal_detail),
+            ("_AlphaMask", &p.alpha_mask), ("_DetailMask", &p.detail_mask), ("_NormalMask", &p.normal_mask),
+            ("_LineMask", &p.line_mask), ("_HairGloss", &p.hair_gloss), ("_overtex1", &p.overtex_png),
+        ];
+        let both: Vec<&str> = dedicated.iter()
+            .filter(|(n, b)| b.is_some() && carried.contains(*n)).map(|(n, _)| *n).collect();
+        crate::profile::line(format!(
+            "OKTEXSET-FIELDS {i} role={} name={} {} both={} {:?}",
+            p.role, p.name,
+            dedicated.iter().map(|(n, b)| field(n, b)).collect::<Vec<_>>().join(" "),
+            both.len(), both));
         let st = |v: &[f32; 4]| format!("{:.4},{:.4},{:.4},{:.4}", v[0], v[1], v[2], v[3]);
         crate::profile::line(format!(
             "OKTEXSET-ST {i} role={} name={} main={} normal={} normal_detail={} normal_mask={} \
