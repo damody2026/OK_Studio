@@ -15447,3 +15447,39 @@ catalog resolve cat=424 id=12 guid=cbr95810_ph slot=12 local=100016778
 读数本身：BEFORE（`73ce98d9a~1`）与 AFTER 逐字相同 ——
 `ABSENT c01ok.png 1 part(s) from 1 zipmod(s): [a-fan] nipples v1.1.zipmod (1)`、
 `1 cards, 1 failed, 7 outfits lack items (0 severe)` ⇒ **那条 ABSENT 是既有的，不是这两刀造成的。**
+### 2026-12-05（A 线）那个 `:6741` 是 KK 的，而**一份 decomp 里有三个 `ChaControl.cs`**
+
+协调者要的 ④：`UpdateShapeBodyValueFromCustomInfo` 那个写死的引用是哪一份 decomp。读出来：
+
+```
+KK  (F:\Koikatsu\Koikatsu1\Koikatu\kk_decomp)
+  \Assembly-CSharp\ChaControl.cs                      9270 行  宣告 :5213  呼叫 :6741   ← 先前引的就是这一份
+  \Managed\CharaStudio_Data\Assembly-CSharp\...        9177 行  宣告 :5204  呼叫 :6658
+  \Managed\KoikatuVR_Data\Assembly-CSharp\...          9270 行  宣告 :5213  呼叫 :6741
+KKS (D:\KoikatuSunshinezz\kks_decomp)
+  \Assembly-CSharp\ChaControl.cs                      11166 行 宣告 :5130  呼叫 :5654 与 :8552（**两处**）
+```
+
+⇒ 两件：
+1. **`:6741` 是 KK**，而且是主程式那一份（VR 那份同号，CharaStudio 那份是 `:6658`）。
+2. 先前写的「含那个写死的只有 `:6741`」**只对 KK 成立**：KKS 有**两个**呼叫点。
+   这正是「同名的函式在两份里走不走到同一行本身就是一个要读的问题」，而这一次差的是**个数**。
+
+**而「`<档>:<行>`（KK）」这个格式还不够**：一份 decomp 里有三个同名档案（主程式／CharaStudio／VR），
+行号各不相同，所以**只写 `ChaControl.cs:6741（KK）` 在同一代里仍然是歧义的**。
+⇒ 规矩升级成：**写「哪一代 ＋ 哪一份」**（例如「KK 主程式 `Assembly-CSharp\ChaControl.cs:6741`」）。
+
+#### 换服装那条链在 KK 上确实走到它（而 `noChangeBody: true` 挡不住）
+
+```
+:1864 / :1874  ChangeCoordinateTypeAndReload(...)  → Reload(noChangeClothes:false, noChangeHead:true,
+                                                           noChangeHair:true, noChangeBody:true)
+:6668          Reload(...)  → StartCoroutine(ReloadAsync(..., asyncFlags: false))   ← 不是另一份实作
+:6674          ReloadAsync(...)
+:6741            UpdateShapeBodyValueFromCustomInfo();     ← 那个写死
+:6745            if (!noChangeBody) { ChangeCustomBodyWithoutCustomTexture(); }   ← 闸门在它**之后** 4 行
+```
+
+⇒ 「`Reload` 是不是另一支不走 `:6741` 的实作」这个明显的出口**不成立**：它就是转呼叫 `ReloadAsync`。
+而这条潜伏在这台机器上仍然不可达 —— `KK_ExpandMaleMaker 1.3.0.0` 的 transpiler 把那一段无条件跳过
+（B 线 12-04 实测 `sibBody` 一直是卡片值 1.024）⇒ **程式路径成立、这个安装上不可达**，两件分开写。
