@@ -1202,10 +1202,13 @@ static FString OKStreetTopicMoodLine(FOKStreetSceneState& S){
  if(S.Target==INDEX_NONE||S.TopicMoodCategory<0||(S.TopicMood!=TEXT("liked")&&S.TopicMood!=TEXT("disliked")))return FString();
  // Once a talk for each category: several of her lines carry the same one (胡桃's gift question and her daily one are both
  // "food and culture" in the original), and the same "her eyes lit up" after each read as a line left over (攻略 R2 #27).
- if(S.TopicMoodShown.Contains(S.TopicMoodCategory))return FString();
+ // Said in the log either way: the box line is often replaced at once (a dish served, a stage step), so the log is what
+ // shows it was given or held back.
+ if(S.TopicMoodShown.Contains(S.TopicMoodCategory)){UE_LOG(LogTemp,Display,TEXT("Street topic mood: actor=%d category=%d %s, already shown this talk"),S.Target,S.TopicMoodCategory,*S.TopicMood);return FString();}
  S.TopicMoodShown.Add(S.TopicMoodCategory);
  const FString Cat=OKT(*FString::Printf(TEXT("ui.scene.topic_category_%d"),S.TopicMoodCategory));
  const FString Line=OKMsg(S.TopicMood==TEXT("liked")?TEXT("ui.scene.topic_mood_liked"):TEXT("ui.scene.topic_mood_disliked"),{{TEXT("name"),*OKStreetScriptedName(S.Manifest.Characters[S.Target].Name)},{TEXT("category"),*Cat}});
+ UE_LOG(LogTemp,Display,TEXT("Street topic mood: actor=%d category=%d %s, shown: %s"),S.Target,S.TopicMoodCategory,*S.TopicMood,*Line);
  return Line;
 }
 // KKS ADV name tokens: [H...] is the heroine, [P...] the player, whoever speaks the line.
@@ -2789,7 +2792,9 @@ void AOKStreetSocialScene::AdvanceCollectedTopic(){
  auto& S=*State;if(!S.CollectedActive||S.Target==INDEX_NONE)return;
  if(S.TopicSequence.IsValidIndex(S.TopicPart)){
   const auto Part=S.TopicSequence[S.TopicPart++];
-  UE_LOG(LogTemp,Display,TEXT("Street topic part %d/%d at scene %.1f s: him=\"%s\" shown=\"%s\" her=\"%s\""),S.TopicPart,S.TopicSequence.Num(),SceneTime(),*Part.MaleText,*OKStreetMaleLine(Part.MaleText,Part.MaleJp),Part.Node==INDEX_NONE?TEXT(""):*Part.Line.TextZh);
+  // With a meal on: how much of the table is left (攻略 R2 #23: when the item came against the meal's end).
+  FString TableLeft;if(!S.Table.IsEmpty()){float Most=0;for(const auto& D:S.Table)Most=FMath::Max(Most,D.Percent);TableLeft=FString::Printf(TEXT(", table %.0f%% left"),Most);}
+  UE_LOG(LogTemp,Display,TEXT("Street topic part %d/%d at scene %.1f s%s: him=\"%s\" shown=\"%s\" her=\"%s\""),S.TopicPart,S.TopicSequence.Num(),SceneTime(),*TableLeft,*Part.MaleText,*OKStreetMaleLine(Part.MaleText,Part.MaleJp),Part.Node==INDEX_NONE?TEXT(""):*Part.Line.TextZh);
   if(Part.Node==INDEX_NONE){S.PlayerLine=OKStreetMaleLine(Part.MaleText,Part.MaleJp);S.SilentTopicUntil=SceneTime()+1.5;RefreshUI();return;}
   S.MaleLineOverride=OKStreetMaleLine(Part.MaleText,Part.MaleJp);
   if(!QueueNode(Part.Node,TEXT("collected"))){S.MaleLineOverride.Reset();return;}

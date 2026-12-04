@@ -752,7 +752,16 @@ void AOKStreetSocialScene::TickMeal(float Dt){
  const double SceneNow=SceneTime();
  const bool HerLineOn=S.Node!=INDEX_NONE||S.CollectedActive||S.RelationshipPending||OKCrowdRuntimeSpeechActive(this,Her)||SceneNow<S.HerLineReadUntil;
  {bool Waiting=false;for(const auto& D:S.Table)if(D.Percent>0.f&&(!D.ForHer||!D.Served||(CanEat(DishOwner(D),D)&&!S.StopEating)))Waiting=true;
-  if(!Waiting&&HerLineOn){if(!S.MealEndWaitLogged){S.MealEndWaitLogged=true;UE_LOG(LogTemp,Display,TEXT("Street meal: the table is done at scene %.1f s; it waits for her line (readable until %.1f s)"),SceneNow,S.HerLineReadUntil);}return;}
+  if(!Waiting&&HerLineOn){if(!S.MealEndWaitLogged){S.MealEndWaitLogged=true;
+    // Which of hers it waits for, so the record says it without working it out afterwards (a topic item's answer, a
+    // scripted line, her free-talk voice, or only the reading time of what she said).
+    TArray<FString> For;
+    if(S.CollectedActive)For.Add(TEXT("topic item answer"));
+    if(S.Node!=INDEX_NONE)For.Add(FString::Printf(TEXT("scripted line %s"),S.Catalogue.Nodes.IsValidIndex(S.Node)?*S.Catalogue.Nodes[S.Node].Id:TEXT("?")));
+    if(S.RelationshipPending)For.Add(TEXT("relationship step"));
+    if(OKCrowdRuntimeSpeechActive(this,Her))For.Add(S.Node==INDEX_NONE&&!S.CollectedActive?TEXT("her voice (free talk)"):TEXT("her voice"));
+    if(SceneNow<S.HerLineReadUntil)For.Add(TEXT("reading time"));
+    UE_LOG(LogTemp,Display,TEXT("Street meal: the table is done at scene %.1f s; it waits for her line: %s (readable until %.1f s)"),SceneNow,*FString::Join(For,TEXT(", ")),S.HerLineReadUntil);}return;}
   S.MealEndWaitLogged=false;
   // Nobody at the table can eat any more (she alone, full with her soup half left): the eating is over for what they
   // do next (TickThenAction), the dishes stay.
