@@ -376,10 +376,15 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKPoisonMipsCommand(TEXT
 	TEXT("ok.Debug.PoisonMips <part> <texture parameter> <first mip>: fill that texture's mips from <first mip> on with magenta and re-upload; prints every mip's FNV before and after."),
 	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
 	{
-		if (Args.Num() < 3 || !Args.Last().IsNumeric()) { Ar.Logf(TEXT("ok.Debug.PoisonMips <part> <texture parameter> <first mip>")); return; }
-		const int32 From = FCString::Atoi(*Args.Last());
-		const FName Param(*Args[Args.Num() - 2]);
-		const FString Wanted = FString::Join(TArrayView<const FString>(Args.GetData(), Args.Num() - 2), TEXT(" "));
+		// A trailing "grid" paints a UV ruler instead of magenta: 16 bands in u (cycling magenta, cyan, yellow, blue),
+		// a red stripe at u = 0.5, and a black line every 1/8 in v (row 0 = v 0 of the uploaded texture).
+		TArray<FString> Words = Args;
+		const bool bGrid = Words.Num() > 0 && Words.Last().Equals(TEXT("grid"), ESearchCase::IgnoreCase);
+		if (bGrid) Words.Pop();
+		if (Words.Num() < 3 || !Words.Last().IsNumeric()) { Ar.Logf(TEXT("ok.Debug.PoisonMips <part> <texture parameter> <first mip> [grid]")); return; }
+		const int32 From = FCString::Atoi(*Words.Last());
+		const FName Param(*Words[Words.Num() - 2]);
+		const FString Wanted = FString::Join(TArrayView<const FString>(Words.GetData(), Words.Num() - 2), TEXT(" "));
 		auto Fnv = [](const uint8* B, int64 N) { uint64 H = 14695981039346656037ull; for (int64 I = 0; I < N; ++I) { H ^= B[I]; H *= 1099511628211ull; } return H; };
 		TSet<uint32> Done; int32 Changed = 0;
 		for (TObjectIterator<AKKPreviewActor> It; It; ++It)
@@ -408,7 +413,23 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKPoisonMipsCommand(TEXT
 						const int64 Size = Bulk.GetBulkDataSize();
 						uint8* Bytes = static_cast<uint8*>(Bulk.Lock(LOCK_READ_WRITE));
 						const uint64 Before = Fnv(Bytes, Size);
-						if (M >= From) for (int64 I = 0; I + 3 < Size; I += 4) { Bytes[I] = 255; Bytes[I + 1] = 0; Bytes[I + 2] = 255; Bytes[I + 3] = 255; }
+						const int32 MW = FMath::Max(1, T2->GetSizeX() >> M), MH = FMath::Max(1, T2->GetSizeY() >> M);
+						if (M >= From && !bGrid) for (int64 I = 0; I + 3 < Size; I += 4) { Bytes[I] = 255; Bytes[I + 1] = 0; Bytes[I + 2] = 255; Bytes[I + 3] = 255; }
+						else if (M >= From && Size == int64(MW) * MH * 4)
+						{
+							// BGRA. Bands: magenta, cyan, yellow, blue.
+							static const uint8 Palette[4][3] = { {255, 0, 255}, {255, 255, 0}, {0, 255, 255}, {255, 0, 0} };
+							for (int32 Y = 0; Y < MH; ++Y) for (int32 X = 0; X < MW; ++X)
+							{
+								const double U = (X + 0.5) / MW, V = (Y + 0.5) / MH;
+								uint8* P = Bytes + (int64(Y) * MW + X) * 4;
+								const uint8* C = Palette[FMath::Clamp(int32(U * 16), 0, 15) % 4];
+								P[0] = C[0]; P[1] = C[1]; P[2] = C[2]; P[3] = 255;
+								if (FMath::Abs(U - 0.5) < 0.004) { P[0] = 0; P[1] = 0; P[2] = 255; }
+								const double VF = V * 8 - FMath::RoundToDouble(V * 8);
+								if (FMath::Abs(VF) < 0.03) { P[0] = 0; P[1] = 0; P[2] = 0; }
+							}
+						}
 						const uint64 After = Fnv(Bytes, Size);
 						Bulk.Unlock();
 						Line += FString::Printf(TEXT(" m%d:%016llx->%016llx%s"), M, Before, After, Before == After ? TEXT("=") : TEXT("*"));
