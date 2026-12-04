@@ -3809,7 +3809,7 @@ int32 UOKHScenePanel::SiruSide() const{
 }
 // A bone of theirs in the world (the male skeleton may name its bones like hers).
 static bool HBone(AKKPreviewActor* A,const TCHAR* Name,FVector& Out);
-void UOKHScenePanel::LookAtCrotch(float Distance,float Pitch,float Turn,bool bFront){
+void UOKHScenePanel::LookAtCrotch(float Distance,float Pitch,float Turn,bool bFront){KK_CAM_WRITER();
     // Where his penis is in her: her crotch from beside her body (across the line from her hips to her head), a little above.
     auto* Girl=Gallery?Gallery->PreviewActor.Get():nullptr;FVector At,Head,Hips;
     if(!IsValid(Girl)||!Girl->StudioCam||!HBone(Girl,TEXT("J_Kokan"),At)||!HBone(Girl,TEXT("j_head"),Head)||!HBone(Girl,TEXT("j_hips"),Hips))return;
@@ -3840,7 +3840,7 @@ void UOKHScenePanel::LookAtCrotch(float Distance,float Pitch,float Turn,bool bFr
         if(Distance<Was)UE_LOG(LogTemp,Display,TEXT("H scene: front camera in to %.0f cm, out of the props"),Distance);}
     Girl->OrbitDistance=FMath::Clamp(Distance,15.f,650.f);Girl->ApplyOrbitCamera();
 }
-void UOKHScenePanel::LookAtFace(float Distance,float Turn){
+void UOKHScenePanel::LookAtFace(float Distance,float Turn){KK_CAM_WRITER();
     // Where her nose points from her head: the camera that way, at her face's height and tilt (down at him, up at the ceiling).
     auto* Girl=Gallery?Gallery->PreviewActor.Get():nullptr;FVector Head,Nose;
     if(!IsValid(Girl)||!Girl->StudioCam||!HBone(Girl,TEXT("j_head"),Head)||!HBone(Girl,TEXT("J_Nose_tip"),Nose))return;
@@ -3919,7 +3919,7 @@ static FBox HBodyBox(AKKPreviewActor* A){
     if(!Box.IsValid)return IsValid(A)?A->GetComponentsBoundingBox(true):Box;
     Box=Box.ExpandBy(15.f);Box.Max.Z+=12.f;return Box; // the flesh around the bones, the top of the head
 }
-void UOKHScenePanel::FrameCamera(){ TRACE_CPUPROFILER_EVENT_SCOPE(OK_HFrameCamera);
+void UOKHScenePanel::FrameCamera(){ TRACE_CPUPROFILER_EVENT_SCOPE(OK_HFrameCamera);KK_CAM_WRITER();
     auto* Girl=Gallery?Gallery->PreviewActor.Get():nullptr;if(!IsValid(Girl)||!Girl->StudioCam)return;
     const FString Key=FString::Printf(TEXT("%d|%d|%d"),Mode,ActivePose,ActiveAibu);const double Now=FPlatformTime::Seconds();
     // Once, as the scene opens: after that the view is the player's, nothing on the panel moves it (user 2026-11-07).

@@ -32,6 +32,18 @@ class UTextureRenderTarget2D;
 class UMaterialInstanceDynamic;
 struct FKKPrivateGpuDisplay;
 
+// 攻略 R2 (one-on-one framing): who moved the studio camera. A function that places it opens a station with
+// KK_CAM_WRITER(); stations nest, so a move prints the whole chain of file:line. The camera's own transform watch
+// (ok.CamWriters 1) prints every move, tagged or not ("untagged" plus raw return addresses), so a path nobody named
+// still shows up. Off by default; only prints, changes nothing.
+struct KKUNITYBUNDLE_API FKKCamWriterScope
+{
+	FKKCamWriterScope(const TCHAR* File, int32 Line);
+	~FKKCamWriterScope();
+	static FString Chain();
+};
+#define KK_CAM_WRITER() FKKCamWriterScope PREPROCESSOR_JOIN(KKCamWriter_, __LINE__)(TEXT(__FILE__), __LINE__)
+
 USTRUCT()
 struct FKKPreviewMaterialSlot
 {

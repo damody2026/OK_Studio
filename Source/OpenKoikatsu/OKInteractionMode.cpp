@@ -395,7 +395,7 @@ TSharedPtr<FJsonObject> AOKInteractionMode::HSceneControl(const TSharedPtr<FJson
         // {"skin_lit":true|false}: their skin lit by the scene or the original's toon (ok.HScene.SkinLit).
         bool SkinLit=false;if(Body->TryGetBoolField(TEXT("skin_lit"),SkinLit))if(auto* Var=IConsoleManager::Get().FindConsoleVariable(TEXT("ok.HScene.SkinLit")))Var->Set(SkinLit?1:0,ECVF_SetByConsole);
         // {"orbit":[yaw,pitch,distance]}: the camera round her hips, turned from where she faces (pose checks from the side and the front).
-        const TArray<TSharedPtr<FJsonValue>>* Orbit=nullptr;if(Body->TryGetArrayField(TEXT("orbit"),Orbit)&&Orbit->Num()==3&&IsValid(Controller->PreviewActor)){auto* Girl=Controller->PreviewActor.Get();
+        const TArray<TSharedPtr<FJsonValue>>* Orbit=nullptr;if(Body->TryGetArrayField(TEXT("orbit"),Orbit)&&Orbit->Num()==3&&IsValid(Controller->PreviewActor)){KK_CAM_WRITER();auto* Girl=Controller->PreviewActor.Get();
             // "orbit_bone": round another of her bones (cf_J_FaceBase for her face) instead of her hips.
             FString OrbitBone=TEXT("j_hips");Body->TryGetStringField(TEXT("orbit_bone"),OrbitBone);
             FVector Hips=Girl->GetActorLocation();if(Girl->BodySkel){int32 Bone=Girl->BodySkel->GetBoneIndex(*OrbitBone);if(Bone==INDEX_NONE)Bone=Girl->BodySkel->GetBoneIndex(*(TEXT("cf_")+OrbitBone));if(Bone==INDEX_NONE)Bone=Girl->BodySkel->GetBoneIndex(TEXT("j_hips"));if(Bone!=INDEX_NONE)Hips=Girl->BodySkel->GetBoneTransform(Bone).GetLocation();}
@@ -577,11 +577,11 @@ void AOKInteractionMode::Tick(float Delta){
         // Only when they differ from what she was opened with (as ActivateInteraction): the same again was 220 ms of the frame.
         {TRACE_CPUPROFILER_EVENT_SCOPE(OK_IM_HerShapes);auto* Her=Controller->PreviewActor.Get();
          if(Her->bShapeDirty||Her->Session.ShapeBody()!=Controller->Selected.Body.ShapeValueBody||Her->Session.ShapeFace()!=Controller->Selected.Face.ShapeValueFace)Her->ApplyShapes(Controller->Selected.Face.ShapeValueFace,Controller->Selected.Body.ShapeValueBody);}
-        {TRACE_CPUPROFILER_EVENT_SCOPE(OK_IM_HerView);Controller->PreviewActor->SetupStudioView(true);Controller->PreviewActor->SetActorHiddenInGame(false);}
+        {TRACE_CPUPROFILER_EVENT_SCOPE(OK_IM_HerView);KK_CAM_WRITER();Controller->PreviewActor->SetupStudioView(true);Controller->PreviewActor->SetActorHiddenInGame(false);}
         {TRACE_CPUPROFILER_EVENT_SCOPE(OK_IM_RefreshPairs);Controller->RefreshPairs();}
         // SetupStudioView stands her at the world's origin, which on the street is a square outdoors: she tried the shop's
         // dress on in the open. A fitting stays where she was, in the shop, and the camera takes the side with the most room.
-        if(bFitting&&bInPlace){auto* Her=Controller->PreviewActor.Get();const FVector Feet=InPlaceAt.GetLocation();const FVector Chest=Feet+FVector(0.,0.,100.);
+        if(bFitting&&bInPlace){KK_CAM_WRITER();auto* Her=Controller->PreviewActor.Get();const FVector Feet=InPlaceAt.GetLocation();const FVector Chest=Feet+FVector(0.,0.,100.);
             FCollisionQueryParams Query(SCENE_QUERY_STAT(OKFittingCamera),false,Her);float Yaw=0.f,Room=0.f;
             for(int32 Side=0;Side<12;++Side){const float Angle=Side*30.f;const FVector Way(FMath::Sin(FMath::DegreesToRadians(Angle)),FMath::Cos(FMath::DegreesToRadians(Angle)),0.);
                 FHitResult Hit;float Clear=GetWorld()->LineTraceSingleByChannel(Hit,Chest,Chest+Way*450.,ECC_WorldStatic,Query)?Hit.Distance:450.f;
@@ -596,7 +596,7 @@ void AOKInteractionMode::Tick(float Delta){
         // The one-on-one in place as well: right where she stood, facing as she did (he follows her, RefreshPairs). At the
         // origin it was in the sea off the university city (Jeanne Alter in the bookstore, 2026-11-12); the street's origin
         // being its square had hidden it.
-        else if(bInPlace){auto* Her=Controller->PreviewActor.Get();const FVector Feet=InPlaceAt.GetLocation();const FVector Foot=Her->GetActorLocation();
+        else if(bInPlace){KK_CAM_WRITER();auto* Her=Controller->PreviewActor.Get();const FVector Feet=InPlaceAt.GetLocation();const FVector Foot=Her->GetActorLocation();
             Her->SetActorLocationAndRotation(Feet+FVector(0.,0.,Foot.Z),FRotator(0.,InPlaceAt.Rotator().Yaw,0.));
             Her->OrbitFocus=FVector(Feet.X,Feet.Y,Feet.Z+Her->OrbitFocus.Z);Her->OrbitYaw=InPlaceAt.Rotator().Yaw;Her->ApplyOrbitCamera();
             UE_LOG(LogTemp,Display,TEXT("One-on-one: in place at %s yaw %.0f"),*Feet.ToCompactString(),InPlaceAt.Rotator().Yaw);}
