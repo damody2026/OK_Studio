@@ -19,6 +19,7 @@
 #include "HAL/PlatformMisc.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "Misc/ScopeLock.h"
 #include "HAL/IConsoleManager.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Tasks/Task.h"
@@ -643,16 +644,33 @@ static void OKPrepareCardEnvironment()
 			FPlatformMisc::SetEnvironmentVar(TEXT("OK_BASE_LIBRARY"), *Library);
 		}
 	}
-	// The KKS installation (KKGameRoot setting): original cards opened from the base library take their own
-	// zipmods from its mods/ even when the caller shows independent cards (no game root).
-	if (FPlatformMisc::GetEnvironmentVariable(TEXT("OK_GAME_ROOT")).IsEmpty())
+	// The installation (KKGameRoot setting): original cards opened from the base library take their own zipmods from
+	// its mods/ even when the caller shows independent cards (no game root), and the Rust calls that take no game
+	// (ok_card_absent_mods, the remake) read it from here. The user's own folder (設定 › 遊戲目錄, GameUserSettings.ini
+	// [OKGameRoot], what UKKGameRoot::Get() and every card open use) comes first, DefaultGame.ini after it, and it is
+	// taken again on every call: this was read once, from DefaultGame.ini only, so the reader's game-folder setting
+	// never reached it -- the absent-mods check then asked an empty installation while the open used the setting, and
+	// said 「而  沒有 mods/」 with no path in it (2026-12-04, B 線, KK cards with the setting on the KK game).
+	// A value someone else put there (a test runner, the street's private environment) is theirs and stays.
+	static FCriticalSection Lock;
+	static FString Published;
+	FScopeLock Scope(&Lock);
+	const FString Current = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_GAME_ROOT"));
+	if (Current.IsEmpty() || Current == Published)
 	{
 		FString GameRoot;
-		if (GConfig && GConfig->GetString(TEXT("/Script/KKSideloader.KKGameRoot"), TEXT("Root"), GameRoot, GGameIni)
-			&& !GameRoot.IsEmpty() && FPaths::DirectoryExists(GameRoot / TEXT("mods")))
+		if (GConfig && !(GConfig->GetString(TEXT("OKGameRoot"), TEXT("Root"), GameRoot, GGameUserSettingsIni) && !GameRoot.IsEmpty())
+			&& !FParse::Param(FCommandLine::Get(), TEXT("NoGameRoot")))
 		{
-			FPlatformMisc::SetEnvironmentVar(TEXT("OK_GAME_ROOT"), *GameRoot);
+			GConfig->GetString(TEXT("/Script/KKSideloader.KKGameRoot"), TEXT("Root"), GameRoot, GGameIni);
 		}
+		const FString Want = !GameRoot.IsEmpty() && FPaths::DirectoryExists(GameRoot / TEXT("mods")) ? GameRoot : FString();
+		if (Want != Current)
+		{
+			FPlatformMisc::SetEnvironmentVar(TEXT("OK_GAME_ROOT"), *Want);
+			UE_LOG(LogTemp, Display, TEXT("OK_GAME_ROOT %s (was %s)"), Want.IsEmpty() ? TEXT("<none>") : *Want, Current.IsEmpty() ? TEXT("<none>") : *Current);
+		}
+		Published = Want;
 	}
 }
 
@@ -1635,6 +1653,11 @@ bool FOkSession::SetAnimSceneMode(int32 Mode)
 	// Scene mode is session metadata, also valid before the first portable
 	// controller is selected. Selection uses it to classify the controller.
 	return Handle && GRust.set_anim_scene_mode && GRust.set_anim_scene_mode(Handle, Mode) == 0;
+}
+
+bool FOkSession::SetLimbSceneMode(int32 Mode)
+{
+	return Handle && GRust.set_limb_scene_mode && GRust.set_limb_scene_mode(Handle, Mode) == 0;
 }
 
 bool OKExtractCard(

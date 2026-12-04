@@ -39,6 +39,14 @@ namespace {
 // The decoded image before it is shrunk to OKRuntimeTextureMaxDimension: 16384x16384 BGRA (1 GiB, still within
 // TArray's int32 count) at most, held only while its mips are built.
 constexpr uint64 OKRuntimeTextureDecodeLimit=16384ull*16384*4;
+// The largest runtime texture side actually used: OKRuntimeTextureMaxDimension, or OK_RUNTIME_TEXTURE_MAX=2048 / 4096
+// (a measuring arm, 2026-12-04: whether shrinking 2048 sources to 1024 matters on screen). Read once per process.
+int32 OKRuntimeTextureMaxSide(){
+ static const int32 Side=[]{const FString V=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_RUNTIME_TEXTURE_MAX"));
+  const int32 N=V.IsEmpty()?0:FCString::Atoi(*V);const int32 S=(N==2048||N==4096)?N:OKRuntimeTextureMaxDimension;
+  UE_LOG(LogTemp,Display,TEXT("OK runtime texture max side %d%s"),S,S!=OKRuntimeTextureMaxDimension?TEXT(" (OK_RUNTIME_TEXTURE_MAX)"):TEXT(""));return S;}();
+ return Side;
+}
 // Immutable prepared pixels only; each card retains its own material bindings.
 struct FPreparedTextureCacheEntry {TArray<uint8> Encoded;FKKRuntimePreparedTexture Prepared;uint64 Bytes=0;};
 FCriticalSection PreparedTextureCacheLock;
@@ -141,7 +149,7 @@ void OKResetSlowRuntimeMipsOverride(){SlowMipsOverride.store(-1,std::memory_orde
 bool OKBuildRuntimeTextureMips(TArray<uint8> BGRA,int32 Width,int32 Height,const FKKRuntimeTextureSettings& Settings,TArray<FKKRuntimeTextureMip>& Out,FString& Error){
  if(Width<=0||Height<=0||int64(Width)*Height*4!=BGRA.Num()||uint64(BGRA.Num())>OKRuntimeTextureDecodeLimit){Error=TEXT("Invalid runtime texture source pixels");return false;}
  FKKRuntimeTextureMip M;M.Width=Width;M.Height=Height;M.BGRA=MoveTemp(BGRA);
- int32 TargetWidth=Width,TargetHeight=Height;while(TargetWidth>OKRuntimeTextureMaxDimension||TargetHeight>OKRuntimeTextureMaxDimension){TargetWidth=FMath::Max(1,TargetWidth/2);TargetHeight=FMath::Max(1,TargetHeight/2);}
+ int32 TargetWidth=Width,TargetHeight=Height;const int32 MaxSide=OKRuntimeTextureMaxSide();while(TargetWidth>MaxSide||TargetHeight>MaxSide){TargetWidth=FMath::Max(1,TargetWidth/2);TargetHeight=FMath::Max(1,TargetHeight/2);}
  if(TargetWidth!=Width||TargetHeight!=Height)M=Resize(M,Settings,TargetWidth,TargetHeight);
  TArray<FKKRuntimeTextureMip> Mips;Mips.Add(MoveTemp(M));while(Mips.Last().Width>1||Mips.Last().Height>1)Mips.Add(Resize(Mips.Last(),Settings,FMath::Max(1,Mips.Last().Width/2),FMath::Max(1,Mips.Last().Height/2)));
  Out=MoveTemp(Mips);Error.Reset();return true;
@@ -197,6 +205,17 @@ bool PrepareSharedRuntimeTexture(const FString& Key,const FString& Hash,const ui
  auto& T=Flight->Prepared;T.SourceHash=Hash;T.Settings=Settings;T.SourceWidth=Width;T.SourceHeight=Height;
  {FCapturePhase MipPhase(CaptureMipNs);
   if(!OKBuildRuntimeTextureMips(MoveTemp(M.BGRA),Width,Height,Settings,T.Mips,Error))return false;}
+ // OK_LOG_PNG_SIZE=1: what came in (the PNG's IHDR, or the raw container's size) beside the top level built from it,
+ // and that top level's FNV -- the mip0_fnv ok.Debug.DumpPartMaterial prints for the texture made from it.
+ static const bool bLogPngSize=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_LOG_PNG_SIZE"))==TEXT("1");
+ if(bLogPngSize&&T.Mips.Num()){
+  const bool bPng=Length>=24&&Bytes[0]==0x89&&Bytes[1]=='P'&&Bytes[2]=='N'&&Bytes[3]=='G';
+  const int32 IW=bPng?int32((Bytes[16]<<24)|(Bytes[17]<<16)|(Bytes[18]<<8)|Bytes[19]):-1,IH=bPng?int32((Bytes[20]<<24)|(Bytes[21]<<16)|(Bytes[22]<<8)|Bytes[23]):-1;
+  uint64 H=14695981039346656037ull;for(const uint8 C:T.Mips[0].BGRA){H^=C;H*=1099511628211ull;}
+  UE_LOG(LogTemp,Display,TEXT("OK runtime texture size: in=%s decoded=%dx%d top=%dx%d srgb=%d encoded_mips=%d bytes=%d top_fnv=%016llx %s"),
+   bPng?*FString::Printf(TEXT("%dx%d"),IW,IH):TEXT("raw"),Width,Height,T.Mips[0].Width,T.Mips[0].Height,Settings.SRGB?1:0,Settings.EncodedMips?1:0,Length,H,
+   (T.Mips[0].Width!=Width||T.Mips[0].Height!=Height)?TEXT("RESIZED"):TEXT("same"));
+ }
  T.PixelIdentity=RuntimeTextureIdentity(T);
  StorePreparedTexture(Key,Bytes,Length,T);Flight->Passed=true;Out=T;Error.Reset();return true;
 }
@@ -664,7 +683,7 @@ UTexture2D* OKCreateRuntimePreparedTexture(const FKKRuntimePreparedTexture& T,FS
  check(IsInGameThread());if(T.Settings.Filter<0||T.Settings.Filter>2||T.Settings.WrapU<0||T.Settings.WrapU>2||T.Settings.WrapV<0||T.Settings.WrapV>2){Error=TEXT("Runtime texture sampler invalid");return nullptr;}if(T.Mips.IsEmpty()){Error=TEXT("Runtime texture mips absent");return nullptr;}
  int32 Width=T.Mips[0].Width,Height=T.Mips[0].Height;
  int32 Expected=1;for(int32 W=Width,H=Height;W>1||H>1;W=FMath::Max(1,W/2),H=FMath::Max(1,H/2))++Expected;if(T.Mips.Num()!=Expected){Error=TEXT("Runtime texture mip count invalid");return nullptr;}
- for(const auto& M:T.Mips){if(M.Width!=Width||M.Height!=Height||Width<=0||Height<=0||Width>OKRuntimeTextureMaxDimension||Height>OKRuntimeTextureMaxDimension||int64(Width)*Height*4!=M.BGRA.Num()){Error=TEXT("Runtime texture mip chain invalid");return nullptr;}Width=FMath::Max(1,Width/2);Height=FMath::Max(1,Height/2);}
+ for(const auto& M:T.Mips){if(M.Width!=Width||M.Height!=Height||Width<=0||Height<=0||Width>OKRuntimeTextureMaxSide()||Height>OKRuntimeTextureMaxSide()||int64(Width)*Height*4!=M.BGRA.Num()){Error=TEXT("Runtime texture mip chain invalid");return nullptr;}Width=FMath::Max(1,Width/2);Height=FMath::Max(1,Height/2);}
  if(T.Mips.Last().Width!=1||T.Mips.Last().Height!=1){Error=TEXT("Runtime texture mip chain incomplete");return nullptr;}
  const FString Identity=T.PixelIdentity.IsEmpty()?RuntimeTextureIdentity(T):T.PixelIdentity;++RuntimeTextureStats.Requests;
  if(auto* Existing=RuntimeTextureCache.Find(Identity))if(auto* Texture=Existing->Get()){KeepRecentRuntimeTexture(Texture);++RuntimeTextureStats.Hits;for(const auto& M:T.Mips)RuntimeTextureStats.AvoidedPixelBytes+=M.BGRA.Num();Error.Reset();return Texture;}

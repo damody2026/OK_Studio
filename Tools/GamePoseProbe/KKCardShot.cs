@@ -1,0 +1,768 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using BepInEx;
+using UnityEngine;
+
+// KK (Koikatsu 1, Unity 5.6) CharaStudio: several cards in one instance, each shot the same way as the card reader
+// will be shot. Built against the KK install by build_kk.lua (Probe.cs needs KKS / Unity 2019 APIs and does not build
+// there). OK_KK_SHOT_LIST=<file>, each line <card path> TAB <output prefix>. Per card, in outfit 0, eyes open and not
+// blinking, after the card has loaded:
+//   <prefix>.parts.tsv   every renderer: path, mesh, vertex count, enabled/active, each material's name and shader
+//   <prefix>.shots.tsv   the figure's bounds and each view's centre, orthographic size, pitch
+//   <prefix>.shot-<view>.png / .graded.png   orthographic 1600x1000 on gray, before / after Studio's display grade
+// Views: full (whole figure), head (0.3 of the height at 0.86 of it), torso (0.4 at 0.62), back (full from behind).
+// Only reads: no card, scene or configuration is saved. <list>.done is written when every card is finished.
+[BepInPlugin("openkoikatsu.kk-card-shot", "OpenKoikatsu KK Card Shot", "1.0.0")]
+public sealed class KKCardShot : BaseUnityPlugin {
+    private const int W = 1600, H = 1000;
+
+    private void Start() {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OK_KK_SHOT_LIST"))) return;
+        StartCoroutine(Environment.GetEnvironmentVariable("OK_KK_MAKER") == "1" ? RunMaker() : Run());
+    }
+
+    // OK_KK_MAKER=1 (Koikatu.exe, not CharaStudio): the title's own "male maker" entry (TitleScene.OnCustomMale ->
+    // Enter("CustomScene"), modeNew, modeSex 0, TitleScene.cs:106-110/268-288), then in the maker:
+    //   <first prefix>.maker_default.sh.tsv   the ambient SH at the maker's default character, before any card
+    // and per card (male cards only: the maker's character keeps its sex), loaded the way the maker's own load button
+    // does it (CustomCharaFile.cs:110-120: LoadFileLimited(path, sex, all true), ChangeCoordinateType, Reload):
+    //   <prefix>.parts.tsv, <prefix>.sh.tsv, <prefix>.uncensor.tsv (WriteUncensor). No shots, nothing saved.
+    private IEnumerator RunMaker() {
+        string list = Environment.GetEnvironmentVariable("OK_KK_SHOT_LIST");
+        var cards = new List<string[]>();
+        foreach (string line in File.ReadAllLines(list)) if (line.Trim().Length > 0) cards.Add(line.Split('\t'));
+        string first = cards[0][1];
+        var log = new List<string>();
+        Action flush = () => File.WriteAllText(list + ".maker.log", string.Join("\n", log.ToArray()) + "\n");
+        float deadline = Time.realtimeSinceStartup + 240f;
+        // Enter returns at once while the title's raycaster is off (TitleScene.cs:194), so keep asking until the maker is up.
+        while (!Singleton<ChaCustom.CustomBase>.IsInstance() && Time.realtimeSinceStartup < deadline) {
+            TitleScene title = UnityEngine.Object.FindObjectOfType<TitleScene>();
+            if (title != null) { try { title.OnCustomMale(); } catch (Exception ex) { log.Add("OnCustomMale " + ex.Message); } }
+            yield return new WaitForSecondsRealtime(2f);
+        }
+        if (!Singleton<ChaCustom.CustomBase>.IsInstance()) { log.Add("FAIL maker never started"); flush(); File.WriteAllText(list + ".done", "fail"); Application.Quit(); yield break; }
+        log.Add("maker up at " + R(Time.realtimeSinceStartup) + " scene=" + UnityEngine.SceneManagement.SceneManager.GetActiveScene().name);
+        ChaControl cha = null;
+        while (Time.realtimeSinceStartup < deadline) {
+            cha = Singleton<ChaCustom.CustomBase>.Instance.chaCtrl;
+            if (cha != null && cha.loadEnd) break;
+            yield return null;
+        }
+        if (cha == null || !cha.loadEnd) { log.Add("FAIL maker character never loaded"); flush(); File.WriteAllText(list + ".done", "fail"); Application.Quit(); yield break; }
+        yield return new WaitForSecondsRealtime(10f);
+        // KKS replaces the maker's ChaControl after it first reports loadEnd (2026-12-04: the reference held from above
+        // threw NullReferenceException in get_gameObject 10 s later), so it is fetched again right before every read.
+        cha = Singleton<ChaCustom.CustomBase>.Instance.chaCtrl;
+        while ((cha == null || !cha.loadEnd) && Time.realtimeSinceStartup < deadline) { yield return null; cha = Singleton<ChaCustom.CustomBase>.Instance.chaCtrl; }
+        if (cha == null) { log.Add("FAIL maker character gone"); flush(); File.WriteAllText(list + ".done", "fail"); Application.Quit(); yield break; }
+        log.Add("maker character sex=" + cha.sex + " name=" + cha.name);
+        try { WriteSH(cha, first + ".maker_default"); } catch (Exception ex) { log.Add("default SH FAILED " + ex); }
+        try { WriteSHRender(first + ".maker_default"); } catch (Exception ex) { log.Add("default SH render FAILED " + ex); }
+        try { WriteUncensor(cha, first + ".maker_default"); } catch (Exception ex) { log.Add("default uncensor FAILED " + ex); }
+        foreach (string[] c in cards) {
+            string card = c[0], output = c[1];
+            // LoadFileLimited returns false whatever happens (ChaFileControl.cs:537) and the maker's button ignores it, so
+            // the card is read once on its own first: its sex (a female card into the male maker is skipped) and the
+            // uncensor extended data it carries (ExtendedSave.GetExtendedDataById(ChaFile, GUID), ExtendedSave.cs:1157).
+            bool loaded = false;
+            try {
+                var probe = new ChaFileControl();
+                if (!probe.LoadCharaFile(card, byte.MaxValue, true, true)) throw new Exception("LoadCharaFile false");
+                log.Add(output + " card sex=" + probe.parameter.sex);
+                WriteCardUncensorData(probe, output);
+                if (probe.parameter.sex == cha.sex) {
+                    cha.chaFile.LoadFileLimited(card, cha.sex, true, true, true, true, true);
+                    cha.ChangeCoordinateType(); cha.Reload(false, false, false, false); Singleton<ChaCustom.CustomBase>.Instance.updateCustomUI = true;
+                    loaded = true;
+                }
+            } catch (Exception ex) { log.Add(output + " load FAILED " + ex.Message); }
+            log.Add(output + " loaded_into_maker=" + loaded);
+            if (!loaded) { File.WriteAllText(output + ".error.txt", "not loaded into the maker (sex " + cha.sex + "), see maker.log"); continue; }
+            yield return new WaitForSecondsRealtime(8f);
+            float d2 = Time.realtimeSinceStartup + 60f;
+            while (!cha.loadEnd && Time.realtimeSinceStartup < d2) yield return null;
+            yield return new WaitForEndOfFrame();
+            try { WriteParts(cha, output); WriteSH(cha, output); WriteUncensor(cha, output); }
+            catch (Exception ex) { File.WriteAllText(output + ".error.txt", ex.ToString()); }
+        }
+        flush();
+        File.WriteAllText(list + ".done", "done");
+        Application.Quit();
+    }
+
+    // <prefix>.carddata.tsv: the card file's own com.deathweasel.bepinex.uncensorselector extended data (every key and
+    // value, version), read from a fresh ChaFileControl, independent of any controller or scene. "none" = the card has
+    // no such block; FAILED = the read itself broke.
+    private static void WriteCardUncensorData(ChaFileControl file, string output) {
+        using (var w = new StreamWriter(output + ".carddata.tsv")) {
+            try {
+                Type es = null;
+                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies()) { es = asm.GetType("ExtensibleSaveFormat.ExtendedSave"); if (es != null) break; }
+                if (es == null) { w.WriteLine("FAILED no ExtensibleSaveFormat.ExtendedSave"); return; }
+                var m = es.GetMethod("GetExtendedDataById", new[] { typeof(ChaFile), typeof(string) });
+                object pd = m.Invoke(null, new object[] { file, "com.deathweasel.bepinex.uncensorselector" });
+                w.WriteLine("sex\t" + file.parameter.sex);
+                if (pd == null) { w.WriteLine("uncensor\tnone"); return; }
+                w.WriteLine("version\t" + Member(pd.GetType(), pd, "version"));
+                var data = (System.Collections.IDictionary)Member(pd.GetType(), pd, "data");
+                w.WriteLine("keys\t" + data.Count);
+                foreach (System.Collections.DictionaryEntry e in data) w.WriteLine("data\t" + e.Key + "\t" + (e.Value == null ? "null" : e.Value.ToString()));
+            } catch (Exception ex) { w.WriteLine("FAILED " + (ex.InnerException ?? ex)); }
+        }
+    }
+
+    // ChaControl.sibBody (ShapeBodyInfoFemale, for males too, ChaControl.cs:3351): InitEnd, its type, and for each
+    // entry of dictCategory[category] the entry's name, the bone it drives (dictSrc[id].trfBone) and the scale
+    // ChangeValue last wrote there (dictSrc[id].vctScl), next to that bone's live localScale. A failed read prints FAILED.
+    private static string SibCategory(ChaControl cha, int category) {
+        try {
+            object sib = Member(typeof(ChaControl), cha, "sibBody");
+            if (sib == null) return "sibBody=null";
+            Type st = sib.GetType();
+            var parts = new List<string> { "type=" + st.Name, "InitEnd=" + Member(st, sib, "InitEnd") };
+            var cats = (System.Collections.IDictionary)Member(st, sib, "dictCategory");
+            var src = (System.Collections.IDictionary)Member(st, sib, "dictSrc");
+            if (!cats.Contains(category)) { parts.Add("no category " + category); return string.Join(" ", parts.ToArray()); }
+            foreach (object info in (System.Collections.IEnumerable)cats[category]) {
+                int id = (int)Member(info.GetType(), info, "id");
+                string name = (string)Member(info.GetType(), info, "name");
+                object bone = src.Contains(id) ? src[id] : null;
+                if (bone == null) { parts.Add(name + ":no-src"); continue; }
+                var trf = (Transform)Member(bone.GetType(), bone, "trfBone");
+                parts.Add(name + ":" + (trf == null ? "null" : trf.name) + " vctScl=" + V((Vector3)Member(bone.GetType(), bone, "vctScl")) +
+                    " live=" + (trf == null ? "-" : V(trf.localScale)));
+            }
+            return string.Join(" ", parts.ToArray());
+        } catch (Exception ex) { return "FAILED " + (ex.InnerException ?? ex).Message; }
+    }
+
+    // OK_KK_MAT_FLOATS=<name,name,...>: <prefix>.matfloats.tsv, for every renderer under the character (active or not)
+    // and every material slot: path, material, shader, then per name "has" (Material.HasProperty) and the value
+    // (GetFloat), or "absent" when the shader has no such property -- an absent property is not a 0. The material
+    // that is read is renderer.sharedMaterials, the one the renderer draws with.
+    private static void WriteMatFloats(ChaControl cha, string output, string names) {
+        string[] props = names.Split(',');
+        using (var w = new StreamWriter(output + ".matfloats.tsv")) {
+            w.WriteLine("path\tslot\tmaterial\tshader\t" + string.Join("\t", props));
+            int rows = 0;
+            foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) {
+                Material[] mats = r.sharedMaterials;
+                for (int i = 0; i < mats.Length; i++) {
+                    Material m = mats[i];
+                    if (m == null) continue;
+                    var cols = new List<string> { PathOf(r.transform), i.ToString(), m.name, m.shader == null ? "null" : m.shader.name };
+                    foreach (string p in props) cols.Add(m.HasProperty(p) ? R(m.GetFloat(p)) : "absent");
+                    w.WriteLine(string.Join("\t", cols.ToArray()));
+                    rows++;
+                }
+            }
+            w.WriteLine("rows\t" + rows);
+        }
+    }
+
+    // Reflection read of a member (property or field, any visibility, instance or static).
+    private static object Member(Type t, object o, string name) {
+        const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.FlattenHierarchy;
+        for (Type x = t; x != null; x = x.BaseType) {
+            var p = x.GetProperty(name, all); if (p != null) return p.GetValue(p.GetGetMethod(true).IsStatic ? null : o, null);
+            var f = x.GetField(name, all); if (f != null) return f.GetValue(f.IsStatic ? null : o);
+        }
+        throw new Exception("no member " + t.Name + "." + name);
+    }
+
+    private static string Fields(object data) {
+        if (data == null) return "null";
+        var parts = new List<string>();
+        foreach (var f in data.GetType().GetFields()) {
+            object v = f.GetValue(data);
+            if (v == null || v is string || v.GetType().IsPrimitive) parts.Add(f.Name + "=" + (v == null ? "null" : Convert.ToString(v, CultureInfo.InvariantCulture)));
+        }
+        return string.Join("\t", parts.ToArray());
+    }
+
+    // <prefix>.uncensor.tsv: what KK_UncensorSelector chose for this character (UncensorSelector.cs:39-167). The card's
+    // own BodyGUID (internal, null when the card names none), the BodyData the controller resolves (the getter falls
+    // to DefaultData.GetDefaultOrRandomBody), the configured default, the seed inputs of GetRandomNumber
+    // (birthDay + personality + (int)(voicePitch * 100), System.Random(seed).Next(n), :124-129), GetRandomBody called
+    // twice (same answer twice = not re-rolled per call), and every BodyDictionary entry in its own order with Sex and
+    // AllowRandom, so the candidate array can be rebuilt outside the game. Every read that fails prints FAILED.
+    private static void WriteUncensor(ChaControl cha, string output) {
+        using (var w = new StreamWriter(output + ".uncensor.tsv")) {
+            MonoBehaviour ctrl = null;
+            foreach (MonoBehaviour m in cha.GetComponents<MonoBehaviour>()) if (m != null && m.GetType().Name == "UncensorSelectorController") { ctrl = m; break; }
+            if (ctrl == null) { w.WriteLine("controller\tFAILED none on " + cha.name); return; }
+            Type ct = ctrl.GetType(), outer = ct.DeclaringType;
+            w.WriteLine("controller\t" + ct.FullName + "\tsex=" + cha.sex);
+            Action<string, Func<object>> line = (name, get) => { try { object v = get(); w.WriteLine(name + "\t" + (v == null ? "null" : v.ToString())); } catch (Exception ex) { w.WriteLine(name + "\tFAILED " + (ex.InnerException ?? ex).Message); } };
+            line("card_BodyGUID", () => Member(ct, ctrl, "BodyGUID"));
+            line("resolved_BodyData", () => Fields(Member(ct, ctrl, "BodyData")));
+            line("cfg_DefaultMaleBody", () => Member(Member(outer, null, "DefaultMaleBody").GetType(), Member(outer, null, "DefaultMaleBody"), "Value"));
+            line("cfg_DefaultFemaleBody", () => Member(Member(outer, null, "DefaultFemaleBody").GetType(), Member(outer, null, "DefaultFemaleBody"), "Value"));
+            line("seed_inputs", () => "birthDay=" + cha.fileParam.birthDay + " personality=" + cha.fileParam.personality + " voicePitch=" + R(cha.fileParam.voicePitch) +
+                " seed=" + (cha.fileParam.birthDay + cha.fileParam.personality + (int)(cha.fileParam.voicePitch * 100f)));
+            Type dd = ct.GetNestedType("DefaultData", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+            for (int i = 1; i <= 2; i++) {
+                int k = i;
+                line("GetRandomBody#" + k, () => Fields(dd.GetMethod("GetRandomBody", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public).Invoke(null, new object[] { cha })));
+            }
+            try {
+                var dict = (System.Collections.IEnumerable)Member(outer, null, "BodyDictionary");
+                int n = 0;
+                foreach (object kv in dict) {
+                    object v = kv.GetType().GetProperty("Value").GetValue(kv, null);
+                    w.WriteLine("dict\t" + n++ + "\t" + kv.GetType().GetProperty("Key").GetValue(kv, null) + "\t" + Fields(v));
+                }
+                w.WriteLine("dict_count\t" + n);
+            } catch (Exception ex) { w.WriteLine("dict\tFAILED " + (ex.InnerException ?? ex).Message); }
+        }
+    }
+
+    private IEnumerator Run() {
+        string list = Environment.GetEnvironmentVariable("OK_KK_SHOT_LIST");
+        // Studio builds its scene after the plugins start.
+        float ready = Time.realtimeSinceStartup + 120f;
+        while (!Singleton<Studio.Studio>.IsInstance() && Time.realtimeSinceStartup < ready) yield return null;
+        yield return new WaitForSecondsRealtime(10f);
+        var studio = Singleton<Studio.Studio>.Instance;
+        foreach (string line in File.ReadAllLines(list)) {
+            if (line.Trim().Length == 0) continue;
+            string[] cols = line.Split('\t');
+            string card = cols[0], output = cols[1];
+            ChaControl cha = null; string error = null; int savedCoordinate = -1;
+            try {
+                studio.InitScene(false);
+                // OK_KK_MAKER_LIMBS=1: the maker's limb corrections in CharaStudio. CustomScene.Initialize sets both
+                // global flags (CustomScene.cs:66-67) and ChaControl applies them to cf_j_forearm01 (0.92,1,1) and
+                // cf_j_hand (1,0.9,0.9) (ChaControl.cs:577-600); CharaStudio never sets the arm one, so it stays false.
+                // A synthetic reference: no KK screen has these flags with Studio's arms-level pose (2026-12-04).
+                if (Environment.GetEnvironmentVariable("OK_KK_MAKER_LIMBS") == "1") {
+                    SetMakerLimbFlags();
+                }
+                var file = new ChaFileControl();
+                if (!file.LoadCharaFile(card, byte.MaxValue, true, true)) throw new Exception("Cannot read character card: " + card);
+                Studio.OCIChar oci = file.parameter.sex == 0 ? (Studio.OCIChar)Studio.AddObjectMale.Add(card) : Studio.AddObjectFemale.Add(card);
+                cha = oci.charInfo;
+                savedCoordinate = cha.fileStatus.coordinateType;
+                if (cha.fileStatus.coordinateType != 0 && !cha.ChangeCoordinateTypeAndReload((ChaFileDefine.CoordinateType)0)) throw new Exception("Outfit 0 reload rejected");
+            } catch (Exception ex) { error = ex.ToString(); }
+            if (error != null) { File.WriteAllText(output + ".error.txt", error); continue; }
+            yield return new WaitForSecondsRealtime(8f);
+            float deadline = Time.realtimeSinceStartup + 60f;
+            while (!cha.loadEnd && Time.realtimeSinceStartup < deadline) yield return null;
+            if (!cha.loadEnd) { File.WriteAllText(output + ".error.txt", "load timeout"); continue; }
+            // OK_KK_COORD_SWAP=1: one outfit change after the load (ChangeCoordinateTypeAndReload: ReloadAsync with
+            // noChangeBody=true, which still runs UpdateShapeBodyValueFromCustomInfo, ChaControl.cs:6741, where a male's
+            // shapeValueBody[0] is set to exType!=0 ? 1 : 0.6, :5235-5237). cf_n_height's local scale is that value's
+            // output (0.84 + 0.16 v): read before and after, with the card's own value, sex and exType, so the swap
+            // either moves it or does not. The outfit index the card was saved with is printed too: the load above
+            // already reloads into outfit 0 when it was not 0, which would make the "before" an after.
+            if (Environment.GetEnvironmentVariable("OK_KK_COORD_SWAP") == "1") {
+                var lines = new List<string>();
+                Func<string> height = () => { Transform h = cha.objBodyBone == null ? null : FindDeep(cha.objBodyBone.transform, "cf_n_height"); return h == null ? "ABSENT" : V(h.localScale); };
+                try {
+                    lines.Add("saved_coordinate\t" + savedCoordinate);
+                    lines.Add("sex\t" + cha.sex + "\texType\t" + cha.exType + "\tcard_shapeBody0\t" + R(cha.fileBody.shapeValueBody[0]));
+                    lines.Add("before\tcf_n_height\t" + height() + "\tshapeBody0_now\t" + R(cha.fileBody.shapeValueBody[0]));
+                    lines.Add("sib_before\t" + SibCategory(cha, 0));
+                } catch (Exception ex) { lines.Add("before_error\t" + ex.Message); }
+                bool swapped = false;
+                try { swapped = cha.ChangeCoordinateTypeAndReload((ChaFileDefine.CoordinateType)1); } catch (Exception ex) { lines.Add("swap_error\t" + ex.Message); }
+                lines.Add("swap_to_1\t" + swapped);
+                yield return new WaitForSecondsRealtime(4f);
+                float swapDeadline = Time.realtimeSinceStartup + 60f;
+                while (!cha.loadEnd && Time.realtimeSinceStartup < swapDeadline) yield return null;
+                lines.Add("loadEnd\t" + cha.loadEnd + "\tcoordinate_now\t" + cha.fileStatus.coordinateType);
+                try { lines.Add("after\tcf_n_height\t" + height() + "\tshapeBody0_now\t" + R(cha.fileBody.shapeValueBody[0])); } catch (Exception ex) { lines.Add("after_error\t" + ex.Message); }
+                // UpdateShapeBodyValueFromCustomInfo (ChaControl.cs:5213) writes sibBody, never the card: what sibBody
+                // holds for category 0 (dictSrc BoneInfo.vctScl, ShapeInfoBase.cs:191-263) separates "returned early at
+                // :5215 / never ran" (still the card's value) from "set, not yet applied" (0.6's scale while the bone is
+                // not), and the bone is read again a few frames later in case UpdateShapeBody (:556-559) runs late.
+                lines.Add("sib_after\t" + SibCategory(cha, 0));
+                for (int fr = 1; fr <= 60; fr++) {
+                    yield return null;
+                    if (fr == 1 || fr == 10 || fr == 60) lines.Add("after_frame" + fr + "\tcf_n_height\t" + height() + "\t" + SibCategory(cha, 0));
+                }
+                File.WriteAllText(output + ".coordswap.tsv", string.Join("\n", lines.ToArray()) + "\n");
+            }
+            cha.ChangeEyesBlinkFlag(false); cha.ChangeEyesOpenMax(1f);
+            // OK_KK_NO_EXPRESSION=1: Studio adds an ExpressionBone (AddObjectFemale.cs:70 InitializeExpression); the
+            // maker never does (CustomScene has no InitializeExpression), so a maker-semantics reference turns it off.
+            if (Environment.GetEnvironmentVariable("OK_KK_NO_EXPRESSION") == "1") cha.enableExpression = false;
+            yield return new WaitForSecondsRealtime(1f);
+            // What the flags actually were when this card was read, so a reference says what it is a synthesis of.
+            try {
+                File.WriteAllText(output + ".flags.tsv",
+                    MakerLimbFlags() +
+                    "enableExpression\t" + cha.enableExpression + "\n");
+            } catch (Exception ex) { File.WriteAllText(output + ".flags.error.txt", ex.ToString()); }
+            yield return new WaitForEndOfFrame();
+            try {
+                WriteParts(cha, output); WriteCoord(cha, output);
+                if (Environment.GetEnvironmentVariable("OK_KK_TEX_INFO") == "1") WriteTexInfo(cha, output);
+                if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OK_KK_MAT_FLOATS"))) WriteMatFloats(cha, output, Environment.GetEnvironmentVariable("OK_KK_MAT_FLOATS"));
+                if (Environment.GetEnvironmentVariable("OK_KK_BONES") == "1") WriteBones(cha, output);
+                WriteLights(output);
+                if (Environment.GetEnvironmentVariable("OK_KK_SH") == "1") WriteSH(cha, output);
+                Shoot(cha, output);
+            }
+            catch (Exception ex) { File.WriteAllText(output + ".error.txt", ex.ToString()); }
+        }
+        try { studio.InitScene(false); } catch (Exception) { }
+        File.WriteAllText(list + ".done", "done");
+        Application.Quit();
+    }
+
+    // Manager.Character's limb flags are instance members in KK and static in KKS (build_kk.lua --kks defines KKS).
+    private static void SetMakerLimbFlags() {
+#if KKS
+        Manager.Character.enableCorrectArmSize = true; Manager.Character.enableCorrectHandSize = true;
+#else
+        Singleton<Manager.Character>.Instance.enableCorrectArmSize = true; Singleton<Manager.Character>.Instance.enableCorrectHandSize = true;
+#endif
+    }
+
+    private static string MakerLimbFlags() {
+#if KKS
+        return "enableCorrectArmSize\t" + Manager.Character.enableCorrectArmSize + "\nenableCorrectHandSize\t" + Manager.Character.enableCorrectHandSize + "\n";
+#else
+        return "enableCorrectArmSize\t" + Singleton<Manager.Character>.Instance.enableCorrectArmSize + "\nenableCorrectHandSize\t" + Singleton<Manager.Character>.Instance.enableCorrectHandSize + "\n";
+#endif
+    }
+
+    private static string R(float v) { return v.ToString("R", CultureInfo.InvariantCulture); }
+    private static string V(Vector3 v) { return R(v.x) + "," + R(v.y) + "," + R(v.z); }
+
+    private static Transform FindDeep(Transform root, string name) {
+        if (root.name == name) return root;
+        for (int i = 0; i < root.childCount; i++) { Transform f = FindDeep(root.GetChild(i), name); if (f != null) return f; }
+        return null;
+    }
+
+    private static string PathOf(Transform t) {
+        var names = new List<string>();
+        for (; t != null; t = t.parent) names.Add(t.name);
+        names.Reverse();
+        return string.Join("/", names.ToArray());
+    }
+
+    private static void WriteParts(ChaControl cha, string output) {
+        using (var w = new StreamWriter(output + ".parts.tsv")) {
+            w.WriteLine("path\tmesh\tvertices\tenabled\tactive\tmaterials");
+            foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) {
+                var skin = r as SkinnedMeshRenderer; var filter = r.GetComponent<MeshFilter>();
+                var mesh = skin != null ? skin.sharedMesh : filter != null ? filter.sharedMesh : null;
+                var mats = new List<string>();
+                foreach (Material m in r.sharedMaterials) mats.Add(m == null ? "null" : m.name + "|" + (m.shader == null ? "" : m.shader.name));
+                w.WriteLine(PathOf(r.transform) + "\t" + (mesh == null ? "" : mesh.name) + "\t" + (mesh == null ? 0 : mesh.vertexCount) + "\t" +
+                    r.enabled + "\t" + r.gameObject.activeInHierarchy + "\t" + string.Join(";", mats.ToArray()));
+            }
+        }
+    }
+
+    // OK_KK_BONES=1: <prefix>.bones.tsv, the arm chain and a few landmarks as the shot sees them (same pose, same frame),
+    // to split "the arm is 5.5 % short" (2026-12-04, 11/12 cards) into upper arm / forearm / hand against the reader's
+    // reader_call measure. World position in Unity metres, then local position, local scale and lossy scale. A bone
+    // that is not found prints "missing", never a zero.
+    private static readonly string[] BoneNames = {
+        "cf_j_root", "cf_n_height", "cf_j_hips", "cf_j_spine01", "cf_j_neck", "cf_j_head",
+        "cf_d_shoulder_L", "cf_d_shoulder_R", "cf_j_shoulder_L", "cf_j_shoulder_R",
+        "cf_j_arm00_L", "cf_j_arm00_R", "cf_s_arm01_L", "cf_s_arm01_R", "cf_j_forearm01_L", "cf_j_forearm01_R",
+        "cf_s_forearm01_L", "cf_s_forearm01_R", "cf_j_hand_L", "cf_j_hand_R", "cf_s_wrist_L", "cf_s_wrist_R",
+        "cf_j_middle03_L", "cf_j_middle03_R", "cf_j_foot_L", "cf_j_foot_R", "cf_j_toes_L", "cf_j_toes_R" };
+    private static void WriteBones(ChaControl cha, string output) {
+        var found = new Dictionary<string, Transform>();
+        foreach (Transform t in cha.GetComponentsInChildren<Transform>(true))
+            if (!found.ContainsKey(t.name)) found[t.name] = t;
+        using (var w = new StreamWriter(output + ".bones.tsv")) {
+            w.WriteLine("bone\tworld\tlocal_position\tlocal_scale\tlossy_scale\tpath");
+            foreach (string n in BoneNames) {
+                Transform t;
+                if (!found.TryGetValue(n, out t)) { w.WriteLine(n + "\tmissing"); continue; }
+                w.WriteLine(n + "\t" + V(t.position) + "\t" + V(t.localPosition) + "\t" + V(t.localScale) + "\t" + V(t.lossyScale) + "\t" + PathOf(t));
+            }
+        }
+    }
+
+    // OK_KK_TEX_INFO=1: what the sampler will see for the body's normal maps, read at run time (2026-12-04, A line's
+    // question: MaterialEditor hands over a RenderTexture -- is it sRGB, and do _NormalMap and _NormalMapForMatCap share one
+    // object). Every line that cannot be read prints the exception, never a default. Unity 5.6 has no
+    // Shader.GetPropertyCount, so the properties are named.
+    // Texture properties only. `_MatCap` is a float switch in KKUTS (the matcap texture is `_MatCap_Sampler`): asking
+    // GetTexture for it returned null and was misread as "no matcap texture" (2026-12-04), so floats are read apart.
+    private static readonly string[] TexProps = { "_MainTex", "_NormalMap", "_NormalMapForMatCap", "_NormalMapDetail", "_MatCap_Sampler", "_Set_MatcapMask", "_DetailMask" };
+    private static readonly string[] FloatProps = { "_MatCap", "_Is_NormalMapForMatCap", "_BumpScaleMatcap", "_BlurLevelMatcap", "_Is_BlendAddToMatCap", "_Is_LightColor_MatCap", "_Tweak_MatcapMaskLevel", "_Inverse_MatcapMask", "_Rotate_MatCapUV" };
+    // _NormalMap and _NormalMapForMatCap too: the original's MaterialEditor converts only {NormalMap, NormalMapDetail,
+    // BumpMap} (A line, MaterialEditorPlugin.cs:228-230), so the two maps built from one payload should differ in content.
+    // _MainTex (2048簡, known different content) sits between the two normal maps: the positive control that a
+    // same-size dump right after another one reads its own texture.
+    private static readonly string[] DumpProps = { "_MatCap_Sampler", "_Set_MatcapMask", "_NormalMap", "_MainTex", "_NormalMapForMatCap", "_NormalMap" };
+    private static void WriteTexInfo(ChaControl cha, string output) {
+        using (var w = new StreamWriter(output + ".texinfo.tsv")) {
+            w.WriteLine("colorSpace\t" + QualitySettings.activeColorSpace);
+            Renderer body = null;
+            try { body = cha.rendBody; } catch (Exception e) { w.WriteLine("rendBody\tERROR " + e.GetType().Name + ": " + e.Message); }
+            if (body == null) { w.WriteLine("rendBody\tnull"); }
+            else {
+                var mats = body.sharedMaterials;
+                w.WriteLine("rendBody\t" + PathOf(body.transform) + "\tmaterials=" + mats.Length);
+                for (int m = 0; m < mats.Length; m++) {
+                    var mat = mats[m];
+                    if (mat == null) { w.WriteLine("material\t" + m + "\tnull"); continue; }
+                    w.WriteLine("material\t" + m + "\t" + mat.name + "\t" + (mat.shader == null ? "" : mat.shader.name));
+                    foreach (string p in TexProps) {
+                        string info;
+                        try { info = mat.HasProperty(p) ? TexInfo(mat.GetTexture(p)) : "no-property"; }
+                        catch (Exception e) { info = "ERROR " + e.GetType().Name + ": " + e.Message; }
+                        w.WriteLine("tex\t" + m + "\t" + p + "\t" + info);
+                    }
+                    foreach (string p in FloatProps) {
+                        string v;
+                        try { v = mat.HasProperty(p) ? R(mat.GetFloat(p)) : "no-property"; }
+                        catch (Exception e) { v = "ERROR " + e.GetType().Name + ": " + e.Message; }
+                        w.WriteLine("float\t" + m + "\t" + p + "\t" + v);
+                    }
+                    try { w.WriteLine("color\t" + m + "\t_MatCapColor\t" + (mat.HasProperty("_MatCapColor") ? mat.GetColor("_MatCapColor").ToString("R") : "no-property")); }
+                    catch (Exception e) { w.WriteLine("color\t" + m + "\t_MatCapColor\tERROR " + e.GetType().Name + ": " + e.Message); }
+                    // The matcap texture's content as the sampler reads it (sRGB-decoded into a linear target, then
+                    // written as stored bytes of an sRGB PNG): to compare with the texture we bind.
+                    foreach (string p in DumpProps) {
+                        try {
+                            Texture t = mat.HasProperty(p) ? mat.GetTexture(p) : null;
+                            if (t == null) { w.WriteLine("dump\t" + m + "\t" + p + "\tnull"); continue; }
+                            string file = output + ".tex" + m + p + ".png";
+                            var rt = RenderTexture.GetTemporary(t.width, t.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+                            var prev = RenderTexture.active;
+                            // GetTemporary hands back the RT the previous same-size dump used: clear it to magenta
+                            // first, so a Blit that drew nothing reads back magenta, not the previous texture.
+                            RenderTexture.active = rt; GL.Clear(true, true, new Color(1f, 0f, 1f, 1f));
+                            Graphics.Blit(t, rt);
+                            RenderTexture.active = rt;
+                            var read = new Texture2D(t.width, t.height, TextureFormat.RGBA32, false);
+                            read.ReadPixels(new Rect(0, 0, t.width, t.height), 0, 0); read.Apply();
+                            RenderTexture.active = prev; RenderTexture.ReleaseTemporary(rt);
+                            byte[] px = read.GetRawTextureData();
+                            ulong h = 14695981039346656037UL; int magenta = 0;
+                            for (int i = 0; i < px.Length; i++) { h ^= px[i]; unchecked { h *= 1099511628211UL; } }
+                            for (int i = 0; i + 3 < px.Length; i += 4) if (px[i] == 255 && px[i + 1] == 0 && px[i + 2] == 255) magenta++;
+                            File.WriteAllBytes(file, read.EncodeToPNG()); UnityEngine.Object.Destroy(read);
+                            w.WriteLine("dump\t" + m + "\t" + p + "\t" + file + "\tid=" + t.GetInstanceID() + "\tpixfnv=" + h.ToString("x16") + "\tmagenta_px=" + magenta + "/" + (px.Length / 4));
+                        } catch (Exception e) { w.WriteLine("dump\t" + m + "\t" + p + "\tERROR " + e.GetType().Name + ": " + e.Message); }
+                    }
+                    try {
+                        Texture a = mat.HasProperty("_NormalMap") ? mat.GetTexture("_NormalMap") : null;
+                        Texture b = mat.HasProperty("_NormalMapForMatCap") ? mat.GetTexture("_NormalMapForMatCap") : null;
+                        w.WriteLine("sameObject\t" + m + "\t" + (a == null || b == null ? "n/a (a=" + (a == null ? "null" : "set") + " b=" + (b == null ? "null" : "set") + ")" : (a.GetInstanceID() == b.GetInstanceID()).ToString()));
+                    } catch (Exception e) { w.WriteLine("sameObject\t" + m + "\tERROR " + e.GetType().Name + ": " + e.Message); }
+                }
+            }
+        }
+    }
+    private static string TexInfo(Texture tex) {
+        if (tex == null) return "null";
+        string s = tex.name + "\ttype=" + tex.GetType().Name + "\tid=" + tex.GetInstanceID() + "\tsize=" + tex.width + "x" + tex.height;
+        var rt = tex as RenderTexture;
+        if (rt != null) s += "\trt_sRGB=" + rt.sRGB + "\trt_format=" + rt.format + "\trt_mips=" + rt.useMipMap;
+        var t2 = tex as Texture2D;
+        if (t2 != null) s += "\tt2d_format=" + t2.format + "\tt2d_mips=" + t2.mipmapCount;
+        return s;
+    }
+
+    // What the loaded character is wearing, as the game sees it: per clothes slot the part id in the current outfit
+    // (nowCoordinate) and in the card's own outfit 0, clothesState, and whether objClothes holds an object; hair ids;
+    // accessory type/id and showAccessory. Tells "the card has no clothes" from "the game did not build them".
+    private static void WriteCoord(ChaControl cha, string output) {
+        using (var w = new StreamWriter(output + ".coord.tsv")) {
+            var st = cha.fileStatus;
+            w.WriteLine("coordinateType\t" + st.coordinateType + "\tcoordinates\t" + cha.chaFile.coordinate.Length);
+            var now = cha.nowCoordinate; var card0 = cha.chaFile.coordinate[0];
+            for (int i = 0; i < now.clothes.parts.Length; i++) {
+                GameObject o = i < cha.objClothes.Length ? cha.objClothes[i] : null;
+                w.WriteLine("clothes\t" + i + "\tnow=" + now.clothes.parts[i].id + "\tcard0=" + card0.clothes.parts[i].id +
+                    "\tstate=" + (i < st.clothesState.Length ? st.clothesState[i].ToString() : "-") +
+                    "\tobj=" + (o == null ? "null" : o.name + (o.activeInHierarchy ? ":active" : ":inactive")));
+            }
+            var hair = cha.fileHair.parts;
+            for (int i = 0; i < hair.Length; i++) {
+                GameObject o = i < cha.objHair.Length ? cha.objHair[i] : null;
+                w.WriteLine("hair\t" + i + "\tid=" + hair[i].id + "\tobj=" + (o == null ? "null" : o.name));
+            }
+            for (int i = 0; i < now.accessory.parts.Length; i++) {
+                var a = now.accessory.parts[i];
+                if (a.type == 120 && a.id == 0) continue;
+                GameObject o = i < cha.objAccessory.Length ? cha.objAccessory[i] : null;
+                w.WriteLine("accessory\t" + i + "\ttype=" + a.type + "\tid=" + a.id + "\tshow=" + (i < st.showAccessory.Length && st.showAccessory[i]) +
+                    "\tobj=" + (o == null ? "null" : o.name));
+            }
+        }
+    }
+
+    // Studio.cameraLightCtrl.lightChara (private LightCalc: public light, transRoot). Every step that cannot be read prints
+    // what failed, never a default.
+    private static string CharaLightInfo() {
+        try {
+            var ctrl = Singleton<Studio.Studio>.Instance.cameraLightCtrl;
+            if (ctrl == null) return "FAILED no cameraLightCtrl";
+            var field = typeof(Studio.CameraLightCtrl).GetField("lightChara", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            if (field == null) return "FAILED no lightChara field";
+            object calc = field.GetValue(ctrl);
+            if (calc == null) return "FAILED lightChara null";
+            var light = calc.GetType().GetField("light").GetValue(calc) as Light;
+            var root = calc.GetType().GetField("transRoot").GetValue(calc) as Transform;
+            if (light == null || root == null) return "FAILED light=" + (light != null) + " transRoot=" + (root != null);
+            Camera main = Camera.main;
+            return "light_path=" + PathOf(light.transform) + "\ttransRoot_path=" + PathOf(root) +
+                "\tlight_forward=" + V(light.transform.forward) + "\ttransRoot_local_euler=" + V(root.localEulerAngles) +
+                "\tlight_type=" + light.type + "\tintensity=" + R(light.intensity) +
+                "\tmain_camera=" + (main == null ? "none" : PathOf(main.transform) + "\tmain_forward=" + V(main.transform.forward)) +
+                "\tunder_main_camera=" + (main != null && light.transform.IsChildOf(main.transform));
+        } catch (Exception ex) { return "FAILED " + ex.GetType().Name + ": " + ex.Message; }
+    }
+
+    // <prefix>.lights.tsv: every Light in the scene (enabled or not) and the ambient settings, as the shot sees them, so
+    // the reader can be set to the same light (2026-12-04). Every value is read; a failure prints the exception.
+    // OK_KK_SH=1: the ambient SH a character renderer gets. Raw are Unity's own numbers (RenderSettings.ambientProbe and
+    // LightProbes.GetInterpolatedProbe at the body, the latter being what a renderer without light probes is given).
+    // The packed unity_SHA*/SHB*/SHC rows are a computation, not a reading: each coefficient times the constant of its
+    // band (0.282095, -0.325735, 0.325735, -0.325735, 0.273137, -0.273137, 0.078848, -0.273137, 0.136569, as in the
+    // render pipelines' SH utility), then SHA = (c3, c1, c2, c0 - c6), SHB = (c4, c5, 3 c6, c7), SHC = (c8 r, g, b, 1).
+    private static void WriteSH(ChaControl cha, string output) {
+        float[] k = { 0.282095f, -0.325735f, 0.325735f, -0.325735f, 0.273137f, -0.273137f, 0.078848f, -0.273137f, 0.136569f };
+        using (var w = new StreamWriter(output + ".sh.tsv")) {
+            Action<string, UnityEngine.Rendering.SphericalHarmonicsL2> dump = (name, sh) => {
+                for (int c = 0; c < 3; c++) {
+                    var raw = new List<string>(); for (int i = 0; i < 9; i++) raw.Add(R(sh[c, i]));
+                    w.WriteLine(name + "\traw\t" + "rgb"[c] + "\t" + string.Join(",", raw.ToArray()));
+                }
+                string[] ch = { "r", "g", "b" };
+                for (int c = 0; c < 3; c++) {
+                    Func<int, float> n = i => sh[c, i] * k[i];
+                    w.WriteLine(name + "\tpacked\tunity_SHA" + ch[c] + "\t" + R(n(3)) + "," + R(n(1)) + "," + R(n(2)) + "," + R(n(0) - n(6)));
+                    w.WriteLine(name + "\tpacked\tunity_SHB" + ch[c] + "\t" + R(n(4)) + "," + R(n(5)) + "," + R(3f * n(6)) + "," + R(n(7)));
+                }
+                w.WriteLine(name + "\tpacked\tunity_SHC\t" + R(sh[0, 8] * k[8]) + "," + R(sh[1, 8] * k[8]) + "," + R(sh[2, 8] * k[8]) + ",1");
+            };
+            try {
+                w.WriteLine("ambient\tmode=" + RenderSettings.ambientMode + "\tintensity=" + R(RenderSettings.ambientIntensity) + "\tlightprobes=" + (LightmapSettings.lightProbes == null ? 0 : LightmapSettings.lightProbes.count));
+                dump("ambientProbe", RenderSettings.ambientProbe);
+            } catch (Exception ex) { w.WriteLine("ambientProbe\tFAILED " + ex.Message); }
+            // A second read at a fixed point with no renderer: with no light probes in the scene the interpolated SH is the
+            // scene's ambient whatever the position, so this one does not depend on the character at all and must equal
+            // the body read below when both succeed (an exception prints its type, not only its message).
+            try {
+                UnityEngine.Rendering.SphericalHarmonicsL2 fixedSh;
+                LightProbes.GetInterpolatedProbe(new Vector3(0f, 0.9f, 0f), null, out fixedSh);
+                w.WriteLine("fixed_point\tat\t0,0.9,0\trenderer=null");
+                dump("fixed_point", fixedSh);
+            } catch (Exception ex) { w.WriteLine("fixed_point\tFAILED " + ex.GetType().Name + " " + ex.Message); }
+            try {
+                Renderer body = null;
+                foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) if (r.name == "o_body_a") { body = r; break; }
+                if (body == null) { w.WriteLine("interpolated\tFAILED no o_body_a"); return; }
+                UnityEngine.Rendering.SphericalHarmonicsL2 sh;
+                LightProbes.GetInterpolatedProbe(body.bounds.center, body, out sh);
+                w.WriteLine("interpolated\tat\t" + V(body.bounds.center) + "\tlightProbeUsage=" + body.lightProbeUsage);
+                dump("interpolated", sh);
+            } catch (Exception ex) { w.WriteLine("interpolated\tFAILED " + ex.GetType().Name + " " + ex.Message); }
+        }
+    }
+
+    // <prefix>.shrender.tsv: what the GPU actually evaluates from the SH a renderer is given (the question being which
+    // unity_SHA*/SHB*/SHC Unity uploads for a SphericalHarmonicsL2). A white quad with "Legacy Shaders/Diffuse"
+    // (Lambert: Albedo * light * NdotL + Albedo * ShadeSH9(n)) is drawn six times, its normal along +x -x +y -y +z -z,
+    // each time head-on by its own orthographic camera into a float target, with every Light and the fog switched off
+    // for the draw (restored right after; counts printed). With no light the pixel is ShadeSH9(n), gamma-encoded when
+    // the colour space is Gamma (decoded here with the exact sRGB curve; Unity's own LinearToGammaSpace is its
+    // approximation, so expect well under 1 % from that). For axis normals ShadeSH9 reduces to
+    //   +-x: SHA.w +- SHA.x + SHC     +-y: SHA.w +- SHA.y - SHC     +-z: SHA.w +- SHA.z + SHB.z
+    // so SHA.xyz = (f+ - f-)/2 and SHA.w, SHC, SHB.z come from the three averages. Those are readings of the uploaded
+    // constants (as seen through Lambert), set beside two packings of the interpolated raw SH: "raw" = (c3, c1, c2,
+    // c0 - c6) exactly as KKRuntimeDisplayProfile.cpp:25 packs, and "banded" = the same after each coefficient is
+    // multiplied by its band constant. KKS only: Unity 2019's SphericalHarmonicsL2.Evaluate is printed as Unity's own
+    // CPU answer for the same six directions.
+    private static void WriteSHRender(string output) {
+        using (var w = new StreamWriter(output + ".shrender.tsv")) {
+            w.WriteLine("colorspace\t" + QualitySettings.activeColorSpace + "\tfog\t" + RenderSettings.fog + "\tambient\t" + RenderSettings.ambientMode + "\tintensity\t" + R(RenderSettings.ambientIntensity));
+            Shader shader = Shader.Find("Legacy Shaders/Diffuse");
+            if (shader == null) { w.WriteLine("FAILED no Legacy Shaders/Diffuse"); return; }
+            const int layer = 31;
+            var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            UnityEngine.Object.Destroy(quad.GetComponent<Collider>());
+            quad.layer = layer;
+            var mat = new Material(shader); mat.color = Color.white;
+            var rend = quad.GetComponent<Renderer>(); rend.sharedMaterial = mat;
+            rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; rend.receiveShadows = false;
+            rend.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+            var camGo = new GameObject("ok_sh_cam"); var cam = camGo.AddComponent<Camera>(); cam.enabled = false;
+            cam.orthographic = true; cam.orthographicSize = 0.25f; cam.nearClipPlane = 0.1f; cam.farClipPlane = 5f;
+            cam.cullingMask = 1 << layer; cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = Color.black;
+            cam.allowHDR = false; cam.allowMSAA = false;
+            var rt = new RenderTexture(8, 8, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
+            cam.targetTexture = rt;
+            var tex = new Texture2D(8, 8, TextureFormat.RGBAFloat, false, true);
+            var lights = new List<Light>();
+            foreach (Light l in UnityEngine.Object.FindObjectsOfType<Light>()) if (l.enabled) { lights.Add(l); l.enabled = false; }
+            bool fog = RenderSettings.fog; RenderSettings.fog = false;
+            Vector3[] dirs = { Vector3.right, Vector3.left, Vector3.up, Vector3.down, Vector3.forward, Vector3.back };
+            string[] names = { "+x", "-x", "+y", "-y", "+z", "-z" };
+            var f = new Color[6];
+            Vector3 at = new Vector3(0f, -200f, 0f);
+            try {
+                for (int i = 0; i < 6; i++) {
+                    Vector3 d = dirs[i], up = Mathf.Abs(d.y) > 0.5f ? Vector3.forward : Vector3.up;
+                    quad.transform.position = at; quad.transform.rotation = Quaternion.LookRotation(-d, up);
+                    cam.transform.position = at + d * 1f; cam.transform.rotation = Quaternion.LookRotation(-d, up);
+                    cam.Render();
+                    RenderTexture.active = rt; tex.ReadPixels(new Rect(0, 0, 8, 8), 0, 0); tex.Apply(); RenderTexture.active = null;
+                    Color sum = Color.clear; float min = float.MaxValue, max = float.MinValue;
+                    foreach (Color c in tex.GetPixels()) { sum += c; min = Mathf.Min(min, c.r); max = Mathf.Max(max, c.r); }
+                    Color raw = sum / 64f;
+                    Func<float, float> dec = v => QualitySettings.activeColorSpace == ColorSpace.Gamma ? (v <= 0.04045f ? v / 12.92f : Mathf.Pow((v + 0.055f) / 1.055f, 2.4f)) : v;
+                    f[i] = new Color(dec(raw.r), dec(raw.g), dec(raw.b));
+                    w.WriteLine("pixel\t" + names[i] + "\traw\t" + R(raw.r) + "," + R(raw.g) + "," + R(raw.b) + "\tdecoded\t" + R(f[i].r) + "," + R(f[i].g) + "," + R(f[i].b) + "\tr_min_max\t" + R(min) + "," + R(max));
+                }
+            } finally {
+                foreach (Light l in lights) l.enabled = true;
+                RenderSettings.fog = fog;
+                w.WriteLine("restored\tlights=" + lights.Count + "\tfog=" + RenderSettings.fog);
+                cam.targetTexture = null; rt.Release();
+                UnityEngine.Object.Destroy(camGo); UnityEngine.Object.Destroy(quad); UnityEngine.Object.Destroy(rt); UnityEngine.Object.Destroy(tex); UnityEngine.Object.Destroy(mat);
+            }
+            string[] ch = { "r", "g", "b" };
+            for (int c = 0; c < 3; c++) {
+                float px = f[0][c], nx = f[1][c], py = f[2][c], ny = f[3][c], pz = f[4][c], nz = f[5][c];
+                float ax = (px + nx) / 2f, ay = (py + ny) / 2f, az = (pz + nz) / 2f;
+                // ax = w + C, ay = w - C, az = w + Bz  =>  w = (ax + ay)/2, C = (ax - ay)/2, Bz = az - w
+                float wv = (ax + ay) / 2f;
+                w.WriteLine("measured\t" + ch[c] + "\tSHA=" + R((px - nx) / 2f) + "," + R((py - ny) / 2f) + "," + R((pz - nz) / 2f) + "," + R(wv) +
+                    "\tSHB.z=" + R(az - wv) + "\tSHC=" + R((ax - ay) / 2f));
+            }
+            UnityEngine.Rendering.SphericalHarmonicsL2 sh;
+            LightProbes.GetInterpolatedProbe(at, null, out sh);
+            float[] k = { 0.282095f, -0.325735f, 0.325735f, -0.325735f, 0.273137f, -0.273137f, 0.078848f, -0.273137f, 0.136569f };
+            for (int c = 0; c < 3; c++) {
+                Func<int, float> a = i => sh[c, i], b = i => sh[c, i] * k[i];
+                w.WriteLine("predict_raw\t" + ch[c] + "\tSHA=" + R(a(3)) + "," + R(a(1)) + "," + R(a(2)) + "," + R(a(0) - a(6)) + "\tSHB.z=" + R(3f * a(6)) + "\tSHC=" + R(a(8)));
+                w.WriteLine("predict_banded\t" + ch[c] + "\tSHA=" + R(b(3)) + "," + R(b(1)) + "," + R(b(2)) + "," + R(b(0) - b(6)) + "\tSHB.z=" + R(3f * b(6)) + "\tSHC=" + R(b(8)));
+            }
+#if KKS
+            var ev = new Color[6];
+            sh.Evaluate(dirs, ev);
+            for (int i = 0; i < 6; i++) w.WriteLine("unity_evaluate\t" + names[i] + "\t" + R(ev[i].r) + "," + R(ev[i].g) + "," + R(ev[i].b));
+#endif
+        }
+    }
+
+    private static void WriteLights(string output) {
+        using (var w = new StreamWriter(output + ".lights.tsv")) {
+            try {
+                w.WriteLine("ambient\tmode=" + RenderSettings.ambientMode + "\tlight=" + RenderSettings.ambientLight + "\tsky=" + RenderSettings.ambientSkyColor +
+                    "\tequator=" + RenderSettings.ambientEquatorColor + "\tground=" + RenderSettings.ambientGroundColor + "\tintensity=" + R(RenderSettings.ambientIntensity) +
+                    "\treflection_intensity=" + R(RenderSettings.reflectionIntensity) + "\tfog=" + RenderSettings.fog);
+            } catch (Exception ex) { w.WriteLine("ambient\tFAILED " + ex.Message); }
+            try {
+                var info = Singleton<Studio.Studio>.Instance.sceneInfo;
+                w.WriteLine("sceneInfo.charaLight\tcolor=" + info.charaLight.color + "\tintensity=" + R(info.charaLight.intensity) +
+                    "\trot=" + R(info.charaLight.rot[0]) + "," + R(info.charaLight.rot[1]) + "\tshadow=" + info.charaLight.shadow);
+                w.WriteLine("sceneInfo.mapLight\tcolor=" + info.mapLight.color + "\tintensity=" + R(info.mapLight.intensity) +
+                    "\trot=" + R(info.mapLight.rot[0]) + "," + R(info.mapLight.rot[1]) + "\tshadow=" + info.mapLight.shadow + "\ttype=" + info.mapLight.type);
+            } catch (Exception ex) { w.WriteLine("sceneInfo\tFAILED " + ex.Message); }
+            w.WriteLine("light\tpath\ttype\tenabled\tactive\tcolor\tintensity\tforward\tposition\trange\tspot\tshadows\tshadow_strength\tculling_mask\trender_mode\tbounce");
+            foreach (Light l in Resources.FindObjectsOfTypeAll<Light>()) {
+                if (l == null || l.gameObject.scene.name == null) continue;  // assets, not scene objects
+                try {
+                    w.WriteLine("light\t" + PathOf(l.transform) + "\t" + l.type + "\t" + l.enabled + "\t" + l.gameObject.activeInHierarchy + "\t" + l.color +
+                        "\t" + R(l.intensity) + "\t" + V(l.transform.forward) + "\t" + V(l.transform.position) + "\t" + R(l.range) + "\t" + R(l.spotAngle) +
+                        "\t" + l.shadows + "\t" + R(l.shadowStrength) + "\t" + l.cullingMask + "\t" + l.renderMode + "\t" + R(l.bounceIntensity));
+                } catch (Exception ex) { w.WriteLine("light\t" + l.name + "\tFAILED " + ex.Message); }
+            }
+        }
+    }
+
+    private static void Shoot(ChaControl cha, string output) {
+        Bounds b = new Bounds(cha.transform.position, Vector3.zero);
+        foreach (Renderer r in cha.transform.GetComponentsInChildren<Renderer>())
+            if (r.enabled && r.gameObject.activeInHierarchy) b.Encapsulate(r.bounds);
+        float h = b.size.y;
+        var views = new List<object[]> {
+            new object[] { "full", b.center, h * 0.55f, 0f },
+            new object[] { "head", new Vector3(b.center.x, b.min.y + h * 0.86f, b.center.z), h * 0.15f, 0f },
+            new object[] { "torso", new Vector3(b.center.x, b.min.y + h * 0.62f, b.center.z), h * 0.2f, 0f },
+            new object[] { "back", b.center, h * 0.55f, 180f } };
+        Component grade = null;
+        if (Camera.main != null) foreach (Component c in Camera.main.GetComponents<Component>())
+            if (c != null && c.GetType().Name == "AmplifyColorEffect" || c != null && c.GetType().BaseType != null && c.GetType().BaseType.Name == "AmplifyColorBase") { grade = c; break; }
+        var render = grade == null ? null : grade.GetType().GetMethod("OnRenderImage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+        bool graded = grade != null && render != null && ((Behaviour)grade).enabled;
+        var cameraObject = new GameObject("OpenKoikatsu KK shot camera");
+        var camera = cameraObject.AddComponent<Camera>();
+        if (Camera.main != null) camera.CopyFrom(Camera.main);
+        camera.orthographic = true; camera.clearFlags = CameraClearFlags.SolidColor; camera.backgroundColor = Color.gray;
+        camera.nearClipPlane = 0.01f; camera.farClipPlane = 100f;
+        var rt = new RenderTexture(W, H, 24); camera.targetTexture = rt;
+        var capture = new Texture2D(W, H, TextureFormat.RGB24, false);
+        var previous = RenderTexture.active;
+        using (var w = new StreamWriter(output + ".shots.tsv")) {
+            w.WriteLine("bounds_min\t" + V(b.min)); w.WriteLine("bounds_max\t" + V(b.max)); w.WriteLine("height\t" + R(h));
+            w.WriteLine("graded\t" + graded + "\t" + (grade == null ? "none" : grade.GetType().Name));
+            w.WriteLine("colorSpace\t" + QualitySettings.activeColorSpace);
+            foreach (var v in views) {
+                string name = (string)v[0]; Vector3 c = (Vector3)v[1]; float size = (float)v[2], pitch = (float)v[3] * Mathf.Deg2Rad;
+                camera.orthographicSize = size;
+                camera.transform.position = c + new Vector3(0f, 0f, 3f * Mathf.Cos(pitch)) + new Vector3(3f * Mathf.Sin(pitch), 0f, 0f);
+                camera.transform.LookAt(c);
+                camera.Render();
+                RenderTexture.active = rt; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
+                File.WriteAllBytes(output + ".shot-" + name + ".png", capture.EncodeToPNG());
+                if (graded) {
+                    var g = RenderTexture.GetTemporary(W, H, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+                    render.Invoke(grade, new object[] { rt, g });
+                    RenderTexture.active = g; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
+                    File.WriteAllBytes(output + ".shot-" + name + ".graded.png", capture.EncodeToPNG());
+                    RenderTexture.ReleaseTemporary(g);
+                }
+                w.WriteLine("view\t" + name + "\t" + V(c) + "\t" + R(size) + "\t" + R((float)v[3]));
+                // Where Studio's character light is while this view renders: its parent chain, its world forward and
+                // Studio's main camera forward (2026-12-04: is charaLight on the camera? CameraLightCtrl.cs:148 only
+                // sets a local rotation). The shot camera above is this probe's own, so the main camera never moves here.
+                w.WriteLine("light\t" + name + "\t" + CharaLightInfo());
+            }
+            // OK_KK_SHADOW_AB=1: the same head and torso again with the character light's shadows off, so a diff says
+            // whether Unity's shadow map reaches the character at all (2026-12-04: is the light's shadow a component of
+            // the comparison?). The light is put back as it was. Also the layer of every renderer (culling_mask 1024 is
+            // layer 10 only).
+            if (Environment.GetEnvironmentVariable("OK_KK_SHADOW_AB") == "1") {
+                var layers = new Dictionary<int, int>();
+                foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) { int n; layers.TryGetValue(r.gameObject.layer, out n); layers[r.gameObject.layer] = n + 1; }
+                foreach (var kv in layers) w.WriteLine("renderer_layer\t" + kv.Key + "\t" + kv.Value);
+                foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true))
+                    if (r.gameObject.layer != 10) w.WriteLine("renderer_off_layer10\t" + r.gameObject.layer + "\t" + PathOf(r.transform) + "\tenabled=" + r.enabled + "\tactive=" + r.gameObject.activeInHierarchy);
+                Light key = null;
+                foreach (Light l in Resources.FindObjectsOfTypeAll<Light>()) if (l != null && l.gameObject.scene.name != null && l.name == "Directional Chara") key = l;
+                if (key == null) w.WriteLine("shadow_ab\tFAILED no Directional Chara");
+                else {
+                    LightShadows was = key.shadows;
+                    key.shadows = LightShadows.None;
+                    foreach (var v in views) {
+                        string name = (string)v[0];
+                        if (name != "head" && name != "torso") continue;
+                        Vector3 c = (Vector3)v[1]; float size = (float)v[2];
+                        camera.orthographicSize = size;
+                        camera.transform.position = c + new Vector3(0f, 0f, 3f); camera.transform.LookAt(c);
+                        camera.Render();
+                        RenderTexture.active = rt; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
+                        File.WriteAllBytes(output + ".shot-" + name + ".noshadow.png", capture.EncodeToPNG());
+                    }
+                    w.WriteLine("shadow_ab\twas=" + was + "\tset=" + key.shadows);
+                    key.shadows = was;
+                }
+            }
+        }
+        RenderTexture.active = previous; camera.targetTexture = null;
+        UnityEngine.Object.Destroy(capture); UnityEngine.Object.Destroy(rt); UnityEngine.Object.Destroy(cameraObject);
+    }
+}

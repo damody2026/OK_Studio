@@ -13,6 +13,7 @@
 #include "OKStudioGame.h"
 #include "KKPreviewActor.h"
 #include "OKReaderViewLens.h"
+#include "ok_extract.h"
 #include "KKCardWorkspace.h"
 #include "Blueprint/SlateBlueprintLibrary.h"
 #include "Containers/Queue.h"
@@ -481,7 +482,13 @@ static void Camera(UOKCharacterController* G,FOKCharacterMCPState& S)
  // drawn by the morph component (hide_hair hid nothing, 2026-12-02).
  for(const auto Pair:{TPair<const TCHAR*,const TCHAR*>(TEXT("hide_hair"),TEXT("hair")),{TEXT("hide_clothes"),TEXT("clothes")},{TEXT("hide_accessories"),TEXT("acc")}}){bool Hide;if(!S.Request->TryGetBoolField(Pair.Key,Hide))continue;
   TSet<int32> Indices;TArray<USceneComponent*> Components;
-  for(auto& Part:A->Parts)if(Part.Role.StartsWith(Pair.Value)){Indices.Add(Part.SessionIndex);if(Part.Comp)Components.AddUnique(Part.Comp);}
+  // Hair is also an accessory worn as the hairstyle (role "accessory", the game's hair shader or a hair/_kami mesh):
+  // portable_hair.rs native_hair. Matching roles that start with "hair" alone found no part on C063/C064/C002/C010,
+  // whose hair is all accessories (2026-12-04); hide_accessories keeps hiding every accessory, hair ones included.
+  auto IsHair=[A](const FKKLoadedPart& Part){if(Part.Role.StartsWith(TEXT("hair")))return true;if(!Part.Role.StartsWith(TEXT("acc")))return false;
+   if(Part.ShaderKind==1||Part.ShaderKind==10)return true;OkMeshView View{};if(!A->Session.PartAt(Part.SessionIndex,View)||!View.name)return false;
+   const FString Name=FString(UTF8_TO_TCHAR(View.name)).ToLower();return Name.Contains(TEXT("hair"))||Name.Contains(TEXT("_kami"));};
+  for(auto& Part:A->Parts)if(FCString::Strcmp(Pair.Value,TEXT("hair"))==0?IsHair(Part):Part.Role.StartsWith(Pair.Value)){Indices.Add(Part.SessionIndex);if(Part.Comp)Components.AddUnique(Part.Comp);}
   TInlineComponentArray<UPrimitiveComponent*> Drawn(A);
   for(UPrimitiveComponent* C:Drawn)for(const FName& Tag:C->ComponentTags){const FString Text=Tag.ToString();int32 Index=-1;
    if(Text.StartsWith(TEXT("KKSessionPart_")))Index=FCString::Atoi(*Text.Mid(14));else if(Text.StartsWith(TEXT("KKMorphPart_")))Index=FCString::Atoi(*Text.Mid(12));
@@ -583,6 +590,11 @@ void UOKCharacterController::TickCharacterMCP()
  if(Interaction&&!InInteraction.Contains(S.Action)){Finish(S,nullptr,TEXT("Not in the 1-on-1 scene: use controls, control_set, action, screenshot here, and ui_widgets for its panel"),TEXT("wrong_screen"));return;}
  // (busy first: while an outfit or card loads the preview actor is being replaced, which read as "not in edit mode")
  if(S.Phase==0&&Busy(this)){FinishBusy();return;}
+ // An open that ended in a failure says so, with the reason the screen shows: it answered "Open character edit mode"
+ // with no character, or the previous character's state as if this card had opened (2026-12-04, a card of the other
+ // game). A success takes the card out of UnopenableCards, so an entry here is this open's own answer.
+ if(S.Phase==4&&!Busy(this)&&Entries.IsValidIndex(SelectedIndex))
+  if(const FString* Why=UnopenableCards.Find(Entries[SelectedIndex].Path)){Finish(S,nullptr,FString::Printf(TEXT("Card %s did not open: %s"),*FPaths::GetCleanFilename(Entries[SelectedIndex].Path),**Why),TEXT("load_failed"));return;}
  if(!IsValid(PreviewActor)||(!Interaction&&(!Entries.IsValidIndex(SelectedIndex)||!bModelLayout))){Finish(S,nullptr,TEXT("Open character edit mode and load a 3D character first"),TEXT("wrong_screen"));return;}
  if(S.Phase==0){FString Expected;S.Request->TryGetStringField(TEXT("session"),Expected);if(S.Action!=TEXT("state")&&Expected!=S.Session){Finish(S,nullptr,TEXT("Character changed; obtain a new session"),TEXT("stale"));return;}static const TSet<FString> Mutations={TEXT("set"),TEXT("reset"),TEXT("control_set"),TEXT("apply"),TEXT("appearance"),TEXT("add_accessory"),TEXT("restore"),TEXT("camera"),TEXT("save"),TEXT("action"),TEXT("load"),TEXT("product_sweep"),TEXT("ops"),TEXT("textures_apply")};if(Mutations.Contains(S.Action)){double Revision;if(!S.Request->TryGetNumberField(TEXT("revision"),Revision)||Revision!=S.Revision){Finish(S,nullptr,TEXT("Stale revision; re-query state"),TEXT("stale"));return;}}}
  else if(SelectedIndex!=S.Selection||OutfitIndex!=S.Outfit||Source(this)!=S.Source){Finish(S,nullptr,TEXT("Character changed during operation"),TEXT("stale"));return;}

@@ -12,6 +12,7 @@
 #include "OKReaderScreen.h"
 #include "OKReaderMods.h"
 #include "OKCharacterController.h"
+#include "KKPreviewActor.h"
 #include "OKReaderText.h"
 #include "OKModContent.h"
 #include "OKModKeys.h"
@@ -116,8 +117,36 @@ void Fill(UDreamWidget* W){if(UDreamPanelSlot* Slot=W?W->GetPanelSlot():nullptr)
 void UOKReaderScreen::AddModCategory()
 {
 	UOKCharacterController* G=Controller.Get();
-	if(!G||!OKReaderMods::Active())return;
+	if(!G)return;
 	FCategory Mods;Mods.Name=TEXT("Mods");Mods.Tab=3;
+	// 這張卡缺的 mod: the whole list of the zipmods the open card names and no zipmod had (FOkSession::AbsentCardMods,
+	// AKKPreviewActor::MissingMods). The note after a load lists the first ok.Reader.MissingModsShown and points here for
+	// the rest: c12 lacks 50 and the rest were nowhere on screen in the DreamGUI sets (2026-12-04). Every set with a
+	// DreamGUI screen builds this category, so classic and swiss both have it; it is here even with no reader mods.
+	{
+		TWeakObjectPtr<UOKCharacterController> Weak(G);
+		FGroup Absent;Absent.Name=OKReaderT(TEXT("reader.mods.absent_page"));Absent.NameId=TEXT("reader.mods.absent_page");
+		Absent.Signature=[Weak]()
+		{
+			const UOKCharacterController* C=Weak.Get();const AKKPreviewActor* A=C?C->PreviewActor.Get():nullptr;
+			return A?FString::Printf(TEXT("%s|%d"),*C->PreviewCardPath,A->MissingMods.Num()):FString(TEXT("-"));
+		};
+		Absent.Build=[this,Weak](UDreamWidget* Page)
+		{
+			auto Line=[this,Page](const FString& Value)
+			{
+				if(UOKDreamControl* C=MakeControl(TEXT("Label"),Page)){C->FixedText=Value;C->SetText(Value);if(UDreamPanelSlot* Slot=C->GetPanelSlot())Slot->SetMaxDesiredSize(FVector2D::ZeroVector);}
+			};
+			const UOKCharacterController* C=Weak.Get();const AKKPreviewActor* A=C?C->PreviewActor.Get():nullptr;
+			if(!A){Line(OKReaderT(TEXT("reader.mods.absent_no_card")));return;}
+			if(A->MissingMods.IsEmpty()){Line(OKReaderT(TEXT("reader.mods.absent_none")));return;}
+			Line(OKReaderMsg(TEXT("reader.mods.absent_head"),OKReaderArgs(TEXT("count"),A->MissingMods.Num())));
+			for(const FString& M:A->MissingMods)Line(M);	// a GUID is an identity: shown as it is, never translated
+			Line(OKReaderT(TEXT("reader.load.install_mods")));
+		};
+		Mods.Groups.Add(MoveTemp(Absent));
+	}
+	if(!OKReaderMods::Active()){Categories.Add(MoveTemp(Mods));return;}
 	auto AddPage=[&](const FString& Name,const FModItem& Spec)
 	{
 		FGroup Out;Out.Name=Name;

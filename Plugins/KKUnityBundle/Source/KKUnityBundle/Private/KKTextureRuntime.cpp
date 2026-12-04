@@ -382,6 +382,16 @@ static TSharedPtr<FPreparedPng,ESPMode::ThreadSafe> PreparePng(TConstArrayView<u
  TArray<uint8> Raw;int32 Width=0,Height=0;
  if(!OKDecodeSessionTexture(Png.GetData(),Png.Num(),Raw,Width,Height))return nullptr;
  DecodeSeconds=FPlatformTime::Seconds()-Begin;
+ // OK_LOG_PNG_SIZE=1: what came in (the PNG's IHDR) beside what the decode made, and the decoded pixels' FNV, which is
+ // the mip0_fnv that ok.Debug.DumpPartMaterial prints for the texture built from them (so a line can be tied to a part).
+ static const bool bLogPngSize=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_LOG_PNG_SIZE"))==TEXT("1");
+ if(bLogPngSize){
+  const uint8* B=Png.GetData();const bool bPng=Png.Num()>=24&&B[0]==0x89&&B[1]=='P'&&B[2]=='N'&&B[3]=='G';
+  const int32 IW=bPng?int32((B[16]<<24)|(B[17]<<16)|(B[18]<<8)|B[19]):-1,IH=bPng?int32((B[20]<<24)|(B[21]<<16)|(B[22]<<8)|B[23]):-1;
+  uint64 H=14695981039346656037ull;for(const uint8 C:Raw){H^=C;H*=1099511628211ull;}
+  UE_LOG(LogTemp,Display,TEXT("OK png size: ihdr=%s decoded=%dx%d png_bytes=%d raw_bytes=%d raw_fnv=%016llx %s"),
+   bPng?*FString::Printf(TEXT("%dx%d"),IW,IH):TEXT("?x?(not png)"),Width,Height,Png.Num(),Raw.Num(),H,(bPng&&(IW!=Width||IH!=Height))?TEXT("CHANGED"):TEXT("same"));
+ }
  auto Entry=MakeShared<FPreparedPng,ESPMode::ThreadSafe>();Entry->Source=TArray<uint8>(Png.GetData(),Png.Num());Entry->Key=Key;
  // The decoded pixels become the top level as they are (no copy), the chain is built under it.
  TArray<FOKEncodedMip> Mips;

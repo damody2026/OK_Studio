@@ -1,0 +1,559 @@
+-- Card reader shots at the cameras of a KK (Koikatsu 1) CharaStudio run (Tools/GamePoseProbe/run_kk_card_shot.lua), so
+-- the two can be laid side by side at full size (B line of Docs/KK_CARD_COMPAT_PLAN_20261203.md, E tree).
+--
+--   Tools\lua\lua.exe Tools\kk_reader_shots.lua --ref Saved/Tests/<probe tag> --cards <folder of c01.png..> --game <KK install>
+--       --out Saved/Tests/<tag> [--views full,head,torso,back] [--scale 100] [--offset 0] [--k 1000] [--only 1,3] [--lane f-yvonne]
+--
+-- Both sides are orthographic (AGENTS.md: comparing with the original, use orthographic on both sides). The probe
+-- writes each view's centre (Unity metres) and orthographic size (half the visible height); the reader camera is put
+-- at focus z = scale * y + offset (UE cm), x = -scale * x, ortho_width = k * scale * size / 500, where k is the
+-- reader's pixels per (cm of ortho width x cm): measured, not assumed (the 1600 px screenshot is not ortho_width wide,
+-- 2026-12-03). --calibrate shoots the full view three times (as given, focus z + 10, ortho_width x 1.25) and prints the
+-- figure's pixel box in each and in the probe's picture, from which scale/offset/k follow.
+-- The reader's ortho_width spans the window's HEIGHT (1000 px: bone screen positions from reader_call measure give
+-- 1000/w px per cm on both axes, 2026-12-04), and the probe's picture is 1000 px for 2 x size: so both sides have the
+-- same px per cm when w = 200 * size, i.e. k = 1000 (k = 1000 x reader height / probe height in general). The 980 used
+-- through 2026-12-04 came from fitting the figure's box (hair included) and made every reader shot 2.04 % too large.
+--
+-- The reader is started through ok-game-mcp (reader_launch, lane marker), its game folder set to --game with
+-- ok.ReaderScreen gameroot and set back to what it was at the end. Every command's answer is read: a card that did not
+-- open, a camera that did not take, a screenshot that did not come back print FAIL / noshot, never a number.
+local ok = require "ok"
+local path, json, image = ok.path, ok.json, require("ok.image")
+
+-- [OKGameRoot] Root=<value> in the reader's GameUserSettings.ini (KKGameRoot.cpp), written while no reader runs;
+-- "default" removes the key as `ok.ReaderScreen gameroot default` does. Other lines are kept as they are.
+local function write_root_ini(ini, value)
+  local f = io.open(ini, "rb")
+  local text = f and f:read("a") or ""
+  if f then f:close() end
+  local out, in_section, done = {}, false, false
+  for line in (text .. "\n"):gmatch("(.-)\r?\n") do
+    local section = line:match("^%[(.-)%]%s*$")
+    if section then
+      if in_section and not done and value ~= "default" then out[#out + 1] = "Root=" .. value; done = true end
+      in_section = section == "OKGameRoot"
+      out[#out + 1] = line
+    elseif in_section and line:match("^Root=") then
+      if value ~= "default" then out[#out + 1] = "Root=" .. value end
+      done = true
+    else
+      out[#out + 1] = line
+    end
+  end
+  while out[#out] == "" do out[#out] = nil end
+  if in_section and not done and value ~= "default" then out[#out + 1] = "Root=" .. value; done = true end
+  if not done and value ~= "default" then out[#out + 1] = "[OKGameRoot]"; out[#out + 1] = "Root=" .. value end
+  local w = io.open(ini, "wb")
+  if not w then return false end
+  w:write(table.concat(out, "\r\n") .. "\r\n"); w:close()
+  return true
+end
+
+local function main()
+  -- Every FAIL / noshot line is counted and any of them makes the exit code non-zero (2026-12-04: a run whose reader
+  -- died printed FAIL for 11 of 12 cards and still exited 0, so anything reading the exit code saw a pass).
+  local real_print, failed, failed_n, other_fails, tried = print, {}, 0, 0, 0
+  print = function(...)
+    local parts = {}
+    for i = 1, select("#", ...) do parts[i] = tostring((select(i, ...))) end
+    local s = table.concat(parts, "\t")
+    if s:find("FAIL", 1, true) or s:find("%f[%w]noshot%f[%W]") then
+      local tag = s:match("^(Card%d+)\t")
+      if tag then
+        if not failed[tag] then failed[tag] = true; failed_n = failed_n + 1 end
+      else
+        other_fails = other_fails + 1
+      end
+    end
+    return real_print(...)
+  end
+  local p = ok.args.parser("Card reader shots matching a KK CharaStudio probe run")
+  p:opt("--ref", { help = "the KK probe run (required unless --card-list with --auto-views)" })
+  p:opt("--cards", { help = "folder of c01.png.. (required unless --card-list)" })
+  p:opt("--card-list", { help = "TSV of <tag>\\t<absolute card path>: cards without a KK probe run (e.g. the KKS k02..k12)" })
+  p:opt("--auto-views", { help = "name=ortho_width[,name=ortho_width]: front views at the reader's own focus, no --ref needed" })
+  p:opt("--exec", { help = "console command(s) run after each open (after the blink freeze), ';;'-separated; each whole answer goes to <tag>.execN.txt" })
+  p:opt("--variants", { help = "'label=command;;label=command': after each view's shot, run each command (they stack) and shoot <view>.<label>.png" })
+  p:flag("--widgets", { help = "after each open, write reader_call controls and ui_widgets whole to <tag>.controls.txt / .widgets.txt" })
+  p:opt("--control", { help = "'key=value;;key=value': reader controls set after each open (e.g. the outfit), read back before shooting" })
+  p:opt("--game", { required = true })
+  p:opt("--out", { required = true })
+  p:opt("--views", { default = "full,head,torso,back" })
+  p:opt("--scale", { default = "100" })
+  p:opt("--offset", { default = "0" })
+  p:opt("--offset-x", { default = "0" })
+  p:opt("--k", { default = "1000" })
+  p:opt("--focus-y", { default = "-37.18" })
+  p:opt("--only", { help = "comma-separated card numbers (1-based)" })
+  p:opt("--lane", { default = "f-yvonne" })
+  p:opt("--mcp", { default = "Tools/ok-game-mcp/target/release/ok-game-mcp.exe" })
+  p:flag("--calibrate")
+  p:flag("--no-freeze-blink", { help = "leave the reader's automatic blink on (the reverse test of the blink freeze)" })
+  p:flag("--no-warmup", { help = "do not open the first card once before shooting (the reverse test of the warm-up rule)" })
+  p:opt("--check", { nargs = "+", help = "only test these PNGs with the bare-view guard and exit" })
+  p:opt("--launch-env", { help = "NAME=VALUE[;NAME=VALUE...] set for the reader only (e.g. OK_BASE_LIBRARY=X:/none: no base library, so an original card opens from the game folder as the CLI does)" })
+  p:opt("--launch-extra", { help = "';;'-separated arguments for the reader itself (reader_launch extra), e.g. -ini:Game:[OpenKoikatsu.CharacterDisplay]:EnableShadows=True" })
+  local a = p:parse(arg)
+  local scale, offset, offx, K, fy = tonumber(a.scale), tonumber(a.offset), tonumber(a.offset_x), tonumber(a.k), tonumber(a.focus_y)
+  local out = path.abs(a.out)
+  path.mkdir(out)
+  local mcp = path.abs(a.mcp)
+  local pid
+
+  local function json_arg(s)
+    local t, i = {}, 1
+    while i <= #s do
+      local c = s:byte(i)
+      if c < 0x80 then t[#t + 1] = string.char(c); i = i + 1
+      else
+        local n = c >= 0xF0 and 4 or c >= 0xE0 and 3 or 2
+        local cp = c & (n == 2 and 0x1F or n == 3 and 0x0F or 0x07)
+        for k = 1, n - 1 do cp = (cp << 6) | (s:byte(i + k) & 0x3F) end
+        t[#t + 1] = ("\\u%04x"):format(cp); i = i + n
+      end
+    end
+    return '"' .. table.concat(t):gsub('"', '\\"') .. '"'
+  end
+  -- One call; the whole answer text, and false when ok-game-mcp exited non-zero (a refusal, a tool error).
+  local function call(tool, body)
+    local text = json.encode(body)
+    local env = ""
+    if tool == "reader_launch" and a.launch_env then
+      -- NAME=VALUE[;NAME=VALUE...]: OK_GAME_ROOT and an experiment's switch together (2026-12-04, the five arms).
+      for pair in a.launch_env:gmatch("[^;]+") do
+        if not pair:match("^[%w_]+=[^&|\"]*$") then error("--launch-env: expected NAME=VALUE[;NAME=VALUE...], got " .. pair, 0) end
+        env = env .. "set " .. pair .. "&& "
+      end
+    end
+    local h = io.popen(('%sset OK_GAME_PID=%s&& "%s" call %s %s 2>&1'):format(env, pid or "", mcp, tool, json_arg(text)))
+    local answer = h:read("a"); local good = h:close()
+    return answer, good and not answer:match("^Error:")
+  end
+  local function state()
+    local t = call("reader_call", { action = "state" })
+    local body = t:match("(%b{})")
+    return body and json.decode(body) or nil, t
+  end
+  local function wait_idle(seconds)
+    local until_ = ok.time.time() + (seconds or 400)
+    while ok.time.time() < until_ do
+      local s = state(); if s and s.busy == false then return s end
+      ok.time.sleep(1)
+    end
+    return nil
+  end
+  -- The 3D view's background is the flat gray the camera clears to; a corner that is not means a panel, a progress
+  -- bar or another screen is in the picture (2026-12-04, E's reader: 5 of 12 `ui:false` shots had the UI or the
+  -- street-heroine list in them).
+  local function bare_view(file)
+    local img = image.load(file, "RGB")
+    -- Only the top corners: the panels reach them in every layout, and a close-up's bottom corners can be her arms.
+    for _, c in ipairs({ { 2, 2 }, { img.width - 3, 2 } }) do
+      local r, g, b = img:get(c[1], c[2])
+      if r < 120 or r > 155 or g < 120 or g > 155 or b < 120 or b > 155 or math.abs(r - b) > 12 then return false, ("%d,%d,%d"):format(r, g, b) end
+    end
+    return true
+  end
+  -- What the reader is still doing: OKBusy's running jobs as `ok.ReaderScreen state` prints them ("busy=-" when none,
+  -- else "label 12.3s stage..."). Every noshot of the 2026-12-04 04:3x run had busy=整理動畫清單 while
+  -- `reader_call state` already said busy:false, so that flag is not enough to know when to press the shutter.
+  local function screen_busy()
+    local t = call("ui_exec", { command = "ok.ReaderScreen state" })
+    local b = t:match("busy=(.-) notice=")
+    if not b then return "unreadable: " .. t:gsub("%s+", " "):sub(1, 120) end -- never read as idle
+    if b == "-" then return nil end
+    return b
+  end
+  local function shot(file)
+    local why = "no screenshot"
+    -- Wait for the reader to finish what it is doing (up to 180 s); a timeout is a noshot that says which stage.
+    local busy, t0 = screen_busy(), ok.time.time()
+    local first = busy
+    while busy and ok.time.time() < t0 + 180 do ok.time.sleep(2); busy = screen_busy() end
+    if first then print(("  waited %.0f s for: %s"):format(ok.time.time() - t0, first)) end
+    if busy then return false, "still busy after 180 s: " .. busy end
+    -- 5 tries, waiting 1..4 s between them: 3 tries 1 s apart left whole cells as noshot (2026-12-04: c01 default B,
+    -- c09 OK_ME_NORMAL_SRGB=1), every rejected frame the same known cause (the UI still drawn in a ui=false shot).
+    for try = 1, 5 do
+      local t = call("ui_screenshot", { ui = false })
+      local png = t:match("([A-Za-z]:/[^\"%s]+%.png)")
+      if png then
+        local ok_, corner = bare_view(png)
+        if ok_ then path.copy(png, file); return true end
+        why = "ui-visible corner " .. corner .. " busy=" .. (screen_busy() or "-")
+        -- Kept, not thrown away: a frame the guard rejected while the reader was idle (2026-12-04, 3 of them) is either
+        -- a real short-lived overlay or a misjudging guard, and only the picture tells which.
+        -- Answered 2026-12-04 06:0x: all 4 rejected frames held the whole reader UI (both side panels, the missing-mod
+        -- notice) although `ui = false` was asked and busy was "-" -- so a ui=false screenshot taken right away can still
+        -- carry the UI, and any single shot without this corner guard may hide it silently. Keep the guard.
+        -- In `why`, "busy=-" means OKBusy's job list was EMPTY (OKReaderScreen.cpp BusyState returns "-" for no jobs);
+        -- a state that could not be read prints "busy=unreadable: ..." instead (screen_busy never reads that as idle).
+        local rejected = file:gsub("%.png$", ("." .. "rejected-%d.png"):format(try))
+        path.copy(png, rejected)
+        print(("  rejected %d: %s -> %s"):format(try, why, rejected))
+      end
+      ok.time.sleep(try)
+    end
+    return false, why
+  end
+  if a.check then
+    -- --check <png>...: run only the bare-view guard on existing shots (its reverse test).
+    for _, f in ipairs(a.check) do local good, corner = bare_view(f); print((good and "bare\t" or ("UI\t" .. corner .. "\t")) .. f) end
+    return
+  end
+  -- The figure's pixel box: pixels that differ from the corner (the background) by more than 40 in R+G+B, every 2nd.
+  local function box(file)
+    local img = image.load(file, "RGB")
+    local br, bg, bb = img:get(4, 4)
+    local x0, y0, x1, y1 = img.width, img.height, -1, -1
+    for y = 0, img.height - 1, 2 do for x = 0, img.width - 1, 2 do
+      local r, g, b = img:get(x, y)
+      if math.abs(r - br) + math.abs(g - bg) + math.abs(b - bb) > 40 then
+        if x < x0 then x0 = x end; if x > x1 then x1 = x end; if y < y0 then y0 = y end; if y > y1 then y1 = y end
+      end
+    end end
+    if x1 < 0 then return nil end
+    return { x0, y0, x1, y1 }
+  end
+
+  local cards, card_path, card_tag = {}, {}, {}
+  if a.card_list then
+    for line in io.lines(a.card_list) do
+      local t, f = line:match("^([^\t]+)\t(.+)$")
+      if t then cards[#cards + 1] = f; card_path[f] = f:gsub("\\", "/"); card_tag[f] = t end
+    end
+    if #cards == 0 then error("--card-list: no <tag>\\t<path> line in " .. a.card_list, 0) end
+  else
+    if not a.cards then error("--cards or --card-list is required", 0) end
+    for _, name in ipairs(path.list(a.cards)) do if name:lower():match("^c%d+%.png$") then cards[#cards + 1] = name end end
+  end
+  if not a.auto_views and not a.ref then error("--ref is required unless --auto-views", 0) end
+  local auto
+  if a.auto_views then
+    auto = {}
+    -- name=width, or name=width@fx:fy:fz:yaw[:tpose]: a fixed orthographic camera (focus in UE cm, distance 300), so a
+    -- shot made at a known framing (e.g. the 2026-12-02 head close-up) can be repeated exactly.
+    for spec in a.auto_views:gmatch("[^,]+") do
+      local n, w, at = spec:match("^%s*([^=]+)=([%d.]+)@?(.*)$")
+      if n then
+        local v = { name = n, w = tonumber(w) }
+        if at ~= "" then
+          local fx, fy, fz, yaw, tp = at:match("^([%-%d.]+):([%-%d.]+):([%-%d.]+):([%-%d.]+):?(%a*)$")
+          if not fx then error("--auto-views: expected name=width@fx:fy:fz:yaw[:tpose], got " .. spec, 0) end
+          v.focus = { tonumber(fx), tonumber(fy), tonumber(fz) }; v.yaw = tonumber(yaw); v.tpose = tp == "tpose"
+        end
+        auto[#auto + 1] = v
+      end
+    end
+    if #auto == 0 then error("--auto-views: expected name=width[,name=width]", 0) end
+    a.views = table.concat((function() local t = {} for _, v in ipairs(auto) do t[#t + 1] = v.name end return t end)(), ",")
+  end
+  local function abs_card(name) return card_path[name] or path.abs(path.join(a.cards, name)):gsub("\\", "/") end
+  local only
+  if a.only then only = {}; for n in a.only:gmatch("%d+") do only[tonumber(n)] = true end end
+  local wanted = {}
+  for v in a.views:gmatch("[^,]+") do wanted[v] = true end
+
+  local launch = { lane = a.lane, no_build = true, force = true }
+  if a.launch_extra then
+    launch.extra = {}
+    for arg_ in (a.launch_extra .. ";;"):gmatch("(.-);;") do if arg_ ~= "" then launch.extra[#launch.extra + 1] = arg_ end end
+  end
+  local r = call("reader_launch", launch)
+  pid = r:match('"pid":%s*(%d+)')
+  if not pid then error("reader_launch: " .. r, 0) end
+  print("reader pid " .. pid)
+  -- Which experiment these pictures belong to stays in the run's own output, not in anyone's memory.
+  print("launch env: " .. (a.launch_env or "<none>") .. "  launch extra: " .. (a.launch_extra or "<none>")
+    .. "  warmup: " .. (a.no_warmup and "off" or "on"))
+  local before
+  local okv, err = xpcall(function()
+    -- "gameroot=<folder> user=yes|no" (OKReaderScreen.cpp): a folder that was not the user's own goes back to "default".
+    local g = call("ui_exec", { command = "ok.ReaderScreen gameroot" })
+    local root, user = g:match("gameroot=(.-) user=(%a+)")
+    if not root then error("cannot read the reader's game folder: " .. g, 0) end
+    before = user == "yes" and root or "default"
+    print("game root before: " .. root .. " user=" .. user)
+    local s = call("ui_exec", { command = "ok.ReaderScreen gameroot " .. a.game })
+    local now = s:match("gameroot=(.-) user=")
+    if not now or now:gsub("\\", "/"):lower() ~= a.game:gsub("\\", "/"):lower() then error("game folder not set: " .. s, 0) end
+    print("game root set: " .. s:gsub("%s+", " "):sub(1, 200))
+    call("ui_exec", { command = "ok.ForgeAlphaDepth 1" })
+    -- The first card of a run is opened once without shooting: Card01 full came back with the reader panel in the top
+    -- corners (104,106,111) in all three runs of 2026-12-04, always as the first card. --no-warmup keeps the old
+    -- behaviour (the reverse test of this rule).
+    if not a.no_warmup then
+      local first
+      for i, name in ipairs(cards) do if not only or only[i] then first = name; break end end
+      if first then
+        local wcard = abs_card(first)
+        local wo, wgood = call("reader_call", { action = "open", path = wcard, timeout_s = 500 })
+        print(("warmup\t%s\t%s"):format(first, wgood and "opened" or ("FAIL " .. wo:gsub("%s+", " "):sub(1, 200))))
+        wait_idle()
+      end
+    end
+    for i, name in ipairs(cards) do
+      if not only or only[i] then
+        local tag = card_tag[name] or ("Card%02d"):format(i)
+        tried = tried + 1
+        local views = {}
+        if auto then
+          for _, v in ipairs(auto) do views[#views + 1] = { name = v.name, auto_w = v.w, focus = v.focus, yaw = v.yaw, tpose = v.tpose } end
+        else
+          for line in io.lines(path.join(a.ref, tag .. ".shots.tsv")) do
+            local n, c, size, pitch = line:match("^view\t([^\t]+)\t([^\t]+)\t([^\t]+)\t([^\t]+)")
+            if n then
+              local x, y = c:match("^([^,]+),([^,]+)")
+              views[#views + 1] = { name = n, x = tonumber(x), y = tonumber(y), size = tonumber(size), pitch = tonumber(pitch) }
+            end
+          end
+        end
+        local card = abs_card(name) -- the reader takes absolute paths only
+        local o, opened = call("reader_call", { action = "open", path = card, timeout_s = 500 })
+        -- A failed open answers load_failed (OKCharacterMCP.cpp, 4c8ac8a57) while the state's card already names the
+        -- selected one, so the card check below cannot catch it: the answer is read here.
+        if not opened then print(tag .. "\tFAIL open: " .. o:gsub("%s+", " "):sub(1, 300)) goto continue end
+        local s = wait_idle()
+        if not s then print(tag .. "\tFAIL open: still busy " .. o:sub(1, 200)) goto continue end
+        call("reader_call", { action = "control_set", key = "control.LightingPresetCombo", value = "原作預設" })
+        wait_idle(60)
+        -- --widgets: the reader's controls (reader_call controls) and everything on screen (ui_widgets), whole, to files,
+        -- to find a control's key before driving it.
+        if a.widgets then
+          for _, which in ipairs({ { "controls", "reader_call", { action = "controls" } }, { "widgets", "ui_widgets", {} } }) do
+            local w = call(which[2], which[3])
+            local wfile = path.join(out, ("%s.%s.txt"):format(tag, which[1]))
+            path.write_text(wfile, (w:gsub("\\r\\n", "\n")))
+            print(("%s\t%s %d chars -> %s"):format(tag, which[1], #w, wfile))
+          end
+        end
+        -- --control "key=value[;;key=value]": set a reader control after the open (e.g. the outfit), wait for the reload,
+        -- then read the control list back and print the line for that key. Not found in the read-back = FAIL, and the
+        -- card is not shot (a picture of the wrong outfit would look like a pass).
+        if a.control then
+          local bad = false
+          for spec in (a.control .. ";;"):gmatch("(.-);;") do
+            local key, value = spec:match("^%s*([^=]-)%s*=%s*(.-)%s*$")
+            if key and key ~= "" then
+              -- key=#N: the Nth choice (from 0) of the control's own list, so a non-ASCII choice ("服裝 4") never has to
+              -- cross the command line.
+              local pick = value:match("^#(%d+)$")
+              if pick then
+                local before = call("reader_call", { action = "controls" })
+                local kat = before:find('"' .. key .. '"', 1, true)
+                -- choices come before the key inside the same object: take the last "choices" list before the key.
+                local list
+                if kat then
+                  local head = before:sub(math.max(1, kat - 2000), kat)
+                  for l in head:gmatch('"choices":%s*(%b[])') do list = l end
+                end
+                local choices = {}
+                if list then for c in list:gmatch('"([^"]*)"') do choices[#choices + 1] = c end end
+                value = choices[tonumber(pick) + 1]
+                if not value then print(("%s\tFAIL control: %s has no choice #%s (%d choices)"):format(tag, key, pick, #choices)) goto continue end
+              end
+              local num = tonumber(value)
+              local r, good = call("reader_call", { action = "control_set", key = key, value = num or value })
+              wait_idle(500)
+              local back = call("reader_call", { action = "controls" })
+              local at = back:find('"' .. key .. '"', 1, true)
+              local got = at and back:sub(at, at + 600):match('"value":%s*"([^"]*)"')
+              if got == nil and at then got = back:sub(at, at + 600):match('"value":%s*([%-%d%.]+)') end
+              print(("%s\tcontrol %s=%s -> %s%s | read back value=%s"):format(tag, key, value, good and "" or "FAILED ",
+                r:gsub("%s+", " "):sub(1, 160), got and ('"' .. got .. '"') or "NOT FOUND"))
+              if not good or got ~= value then bad = true end
+            end
+          end
+          if bad then print(tag .. "\tFAIL control: not set or not read back, not shot") goto continue end
+        end
+        for _ = 1, 3 do
+          local st = state()
+          if st and st.preview_ticking then call("reader_call", { action = "action", command = "pause" }); ok.time.sleep(0.5) end
+        end
+        -- Eyes held open: the reader blinks on its own clock, so two runs of the same card differed only in the eyelid
+        -- tile (2026-12-04 c01/c02: 156/178 px). ok.Reader.AutoBlink acts on the character on screen, so it is set
+        -- again after every open; its log line ("ok.Reader.AutoBlink 0 (eyes held open)") is the proof it ran.
+        if not a.no_freeze_blink then
+          local fb = call("ui_exec", { command = "ok.Reader.AutoBlink 0" })
+          print(("%s\tblink held open: %s"):format(tag, fb:gsub("%s+", " "):sub(1, 120)))
+          ok.time.sleep(0.5)
+        end
+        if a.exec then
+          -- Several commands separated by ";;", each answer to its own file.
+          local n = 0
+          for cmd in (a.exec .. ";;"):gmatch("(.-);;") do
+            cmd = cmd:match("^%s*(.-)%s*$")
+            if cmd ~= "" then
+              n = n + 1
+              local ex, exgood = call("ui_exec", { command = cmd })
+              -- Whole answer to a file, never cut: printing it cut at 8000 chars dropped the end of every `ok.Mat show`
+              -- answer (2026-12-04, all six at 8048 chars, no closing "ok N material slot(s)"), and the body could be in
+              -- the part that was cut. The printed line says whether the command's own last line came back.
+              local exfile = path.join(out, ("%s.exec%d.txt"):format(tag, n))
+              path.write_text(exfile, cmd .. "\n" .. (ex:gsub("\\r\\n", "\n")))
+              local last = ex:match("(ok %d+ [%w%s()]+)") or ex:match("(OK parts listed=%d+)") or ex:match("(failed[^\\\"]*)")
+              print(("%s\texec %s -> %s%d chars, end: %s -> %s"):format(tag, cmd, exgood and "" or "FAILED ", #ex,
+                last or "NO closing line (cut or failed)", exfile))
+            end
+          end
+        end
+        local st = state()
+        local loaded = st and (st.card or st.card_path or st.path) or "?"
+        print(("%s\t%s\tloaded=%s\tticking=%s"):format(tag, name, tostring(loaded), tostring(st and st.preview_ticking)))
+        -- The reader can stay on the previous card (2026-12-04: c07 asked, C000 shown): never shoot someone else.
+        if tostring(loaded):gsub("\\", "/"):lower() ~= card:lower() then
+          print(("%s\tFAIL open: reader shows %s, open answered %s"):format(tag, tostring(loaded), o:gsub("%s+", " "):sub(1, 300)))
+          goto continue
+        end
+        for _, v in ipairs(views) do
+          if wanted[v.name] then
+            local runs = { { suffix = "", dz = 0, wk = 1 } }
+            if a.calibrate and v.name == "full" then runs[#runs + 1] = { suffix = "-dz10", dz = 10, wk = 1 }; runs[#runs + 1] = { suffix = "-w125", dz = 0, wk = 1.25 } end
+            for _, run in ipairs(runs) do
+              local z, w, cam
+              if v.auto_w then
+                -- No probe camera: front, orthographic, at the reader's own focus (set when the card opened).
+                z, w = 0, v.auto_w
+                cam = { action = "camera", pitch = 0, yaw = 0, projection = "orthographic", ortho_width = w }
+                if v.focus then cam.focus = v.focus; cam.distance = 300; cam.yaw = v.yaw end
+                if v.tpose then cam.tpose = true end
+              else
+                z = scale * v.y + offset + run.dz
+                w = K * scale * v.size / 500 * run.wk
+                cam = { action = "camera", focus = { -scale * v.x + offx, fy, z }, distance = 300, pitch = 0, yaw = v.pitch == 180 and 180 or 0,
+                  projection = "orthographic", ortho_width = w }
+              end
+              local c, good = call("reader_call", cam)
+              ok.time.sleep(1.2)
+              local after = state()
+              local cw = after and after.camera and after.camera.ortho_width
+              local file = path.join(out, tag .. ".shot-" .. v.name .. run.suffix .. ".png")
+              if not good or not cw or math.abs(cw - w) > 0.01 or after.camera.projection ~= "orthographic" then
+                print(("%s\t%s%s\tFAIL camera (asked w=%.3f, state %s) %s"):format(tag, v.name, run.suffix, w, tostring(cw), c:gsub("%s+", " "):sub(1, 160)))
+              elseif not (function() local good, why = shot(file); if not good then print(("%s\t%s%s\tnoshot %s"):format(tag, v.name, run.suffix, tostring(why))) end; return good end)() then
+                -- printed above
+              else
+                local line = ("%s\t%s%s\tz=%.2f\tw=%.3f\t%s"):format(tag, v.name, run.suffix, z, w, file)
+                if a.calibrate and v.name == "full" then
+                  local rb = box(file)
+                  local ref = path.join(a.ref, tag .. ".shot-full.graded.png")
+                  if not path.exists(ref) then ref = path.join(a.ref, tag .. ".shot-full.png") end
+                  local ob = box(ref)
+                  line = line .. ("\treader_box=%s\tprobe_box=%s"):format(rb and table.concat(rb, ",") or "none", ob and table.concat(ob, ",") or "none")
+                end
+                print(line)
+                -- --variants "label=command;;label=command": after the plain shot, each command in turn (they stack, so a
+                -- list ends by setting things back), its answer read back, then the same view as <view>.<label>.png.
+                if a.variants and run.suffix == "" then
+                  -- ok.Debug.DumpParts answers, per view: the first one and the latest, keyed actor/component -> visible.
+                  -- "{GONE}" in a command = the part names visible in the first dump and not in the latest (what a
+                  -- hide in between actually hid), so a second path can hide the same names (hide_hair's check).
+                  local first_dump, last_dump
+                  local function parse_dump(text)
+                    local t = {}
+                    for name, actor, comp, vis in text:gmatch("OK part (%S+) actor=(%S+) component=(%S+) class=%S+ visible=(%d)") do
+                      t[actor .. "/" .. comp] = { name = name, visible = vis == "1" }
+                    end
+                    return t
+                  end
+                  for spec in (a.variants .. ";;"):gmatch("(.-);;") do
+                    local label, cmd = spec:match("^%s*([%w_%-]+)%s*=%s*(.-)%s*$")
+                    if label then
+                      if cmd:find("{GONE}", 1, true) then
+                        local names, seen = {}, {}
+                        if first_dump and last_dump then
+                          for k, row in pairs(first_dump) do
+                            local now = last_dump[k]
+                            if row.visible and now and not now.visible and not seen[row.name] then seen[row.name] = true; names[#names + 1] = row.name end
+                          end
+                        end
+                        table.sort(names)
+                        if #names == 0 then
+                          print(("%s\t%s.%s\tFAIL {GONE}: no part went from visible to hidden between the dumps (or a dump is missing); not sent"):format(tag, v.name, label))
+                          goto next_variant
+                        end
+                        cmd = cmd:gsub("{GONE}", table.concat(names, ","))
+                      end
+                      local vr, vgood
+                      local camargs = cmd:match("^camera%s+(.+)$")
+                      if camargs then
+                        -- "camera key=value ...": the reader's camera action (hide_hair, tpose, ...), not a console
+                        -- command. key=value, not JSON: Windows PowerShell 5.1 drops inner double quotes on the way here.
+                        local body = { action = "camera" }
+                        for k, val in camargs:gmatch("([%w_]+)=(%S+)") do
+                          if val:find(",", 1, true) then
+                            -- a list of numbers, e.g. focus=0,0,102.29 (the reader's camera wants focus as [x, y, z])
+                            local list = {}
+                            for n in val:gmatch("[^,]+") do list[#list + 1] = tonumber(n) or n end
+                            body[k] = list
+                          else
+                            body[k] = (val == "true" and true) or (val == "false" and false) or tonumber(val) or val
+                          end
+                        end
+                        vr, vgood = call("reader_call", body)
+                      else
+                        vr, vgood = call("ui_exec", { command = cmd })
+                      end
+                      -- Whole answer to a file; the printed line is cut (and says so).
+                      local afile = path.join(out, tag .. ".shot-" .. v.name .. "." .. label .. ".txt")
+                      path.write_text(afile, cmd .. "\n" .. (vr:gsub("\\r\\n", "\n")))
+                      if cmd:match("^ok%.Debug%.DumpParts") then
+                        local d = parse_dump(vr)
+                        local listed = vr:match("OK parts listed=(%d+)")
+                        local nvis = 0
+                        for _, row in pairs(d) do if row.visible then nvis = nvis + 1 end end
+                        if not listed then print(("%s\t%s.%s\tFAIL dump: no 'OK parts listed=' line"):format(tag, v.name, label))
+                        else
+                          print(("%s\t%s.%s\tdump listed=%s visible=%d"):format(tag, v.name, label, listed, nvis))
+                          first_dump = first_dump or d
+                          last_dump = d
+                        end
+                      end
+                      local flat = vr:gsub("\\r\\n", " | "):gsub("%s+", " ")
+                      print(("%s\t%s.%s\tcmd %s -> %s%s%s"):format(tag, v.name, label, cmd:sub(1, 200), vgood and "" or "FAILED ", flat:sub(1, 300),
+                        #flat > 300 and (" [cut, whole answer in " .. afile .. "]") or ""))
+                      ok.time.sleep(1.5)
+                      local vfile = path.join(out, tag .. ".shot-" .. v.name .. "." .. label .. ".png")
+                      local vok, vwhy = shot(vfile)
+                      print(("%s\t%s.%s\t%s"):format(tag, v.name, label, vok and vfile or ("noshot " .. tostring(vwhy))))
+                    end
+                    ::next_variant::
+                  end
+                end
+              end
+            end
+          end
+        end
+        ::continue::
+      end
+    end
+  end, debug.traceback)
+  if before and before ~= "" then
+    local s = call("ui_exec", { command = "ok.ReaderScreen gameroot " .. before })
+    if s:match("gameroot=") then
+      print("game root restored: " .. s:gsub("%s+", " "):sub(1, 200))
+    else
+      -- The reader died mid-run (2026-12-04: c07 hung the GPU and the run's own restore reached nobody, so the next
+      -- reader came up on the KK install). It is gone now, so its saved choice is written straight into the ini it
+      -- reads at start ([OKGameRoot] Root=, KKGameRoot.cpp); "default" removes the key as the reader's own command does.
+      local ini = ok.root .. "/Saved/Config/WindowsEditor/GameUserSettings.ini"
+      if write_root_ini(ini, before) then
+        print("game root restored in the ini (the reader did not answer: " .. s:gsub("%s+", " "):sub(1, 120) .. "): Root=" .. before)
+      else
+        print("FAIL game root NOT restored: the reader did not answer and " .. ini .. " could not be written")
+      end
+    end
+  else
+    print("game root NOT restored: the previous value was not read")
+  end
+  -- By pid: reader_stop with neither pid nor lane stops nothing (2026-12-04, the first run left its reader running).
+  local stopped = call("reader_stop", { pid = tonumber(pid) })
+  print("reader stop: " .. stopped:gsub("%s+", " "):sub(1, 160))
+  print = real_print
+  print(("cards: %d failed / %d tried; other FAIL lines: %d"):format(failed_n, tried, other_fails))
+  if not okv then error(err, 0) end
+  if failed_n > 0 or other_fails > 0 then error(("%d card(s) and %d other line(s) FAILed"):format(failed_n, other_fails), 0) end
+end
+
+ok.main(main)

@@ -11,6 +11,10 @@
 #include "Misc/Paths.h"
 #if !WITH_EDITOR
 #include "ShaderCodeLibrary.h"
+#else
+#include "Materials/Material.h"
+#include "Materials/MaterialExpressionCustom.h"
+#include "ShaderCompiler.h"
 #endif
 #include "HAL/IConsoleManager.h"
 #include "UObject/WeakObjectPtrTemplates.h"
@@ -512,13 +516,101 @@ void OKApplyFaceFlatten(UMaterialInstanceDynamic* M,const FKKFaceFlattenState& S
  M->SetVectorParameterValue(TEXT("__OK_FaceFlatPivot"),FLinearColor(S.Pivot.X,S.Pivot.Y,S.Pivot.Z,0));
  M->SetVectorParameterValue(TEXT("__OK_FaceFlatDir"),FLinearColor(S.Dir.X,S.Dir.Y,S.Dir.Z,0));
 }
+#if WITH_EDITOR
+// OK_KKUTS_DEBUG=<mode> (diagnostic, editor -game only): the KKUTS parent (M_KKUTS, not its outline) is replaced, in
+// memory, by a transient copy whose program writes a diagnostic value instead of the shaded colour (the asset on disk
+// is untouched). Modes: ugrad (r=frac(u), g=frac(v): the positive control), ddxu (r=|ddx u|*K, g=|ddy u|*K, b=|ddx v|*K;
+// K=OK_KKUTS_DEBUG_K, default 256), lod17 / lod6 / lod16 (CalculateLevelOfDetail of _NormalMap with the sampler the
+// program uses (Texture20Sampler), of _NormalMapForMatCap, of _MainTex; r=lod/4, g=lod17 with its own sampler/4),
+// tan / bit / nrm (v5 / v6 / v4 .xyz*.5+.5), nm (r,g = _NormalMap .w,.y through the program's sampler, b = through its
+// own sampler's .w), or a verbatim statement starting with "o0" (e.g. o0.xyz=v2.xyz;). 2026-12-04, F group.
+static UMaterialInterface* OKKKUTSDebugParent(UMaterialInterface* Parent){
+ static const FString Mode=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_KKUTS_DEBUG"));
+ if(Mode.IsEmpty()||!Parent)return Parent;
+ static TMap<TWeakObjectPtr<UMaterialInterface>,TWeakObjectPtr<UMaterial>> Made;
+ if(const auto* Hit=Made.Find(Parent))if(Hit->IsValid())return Hit->Get();
+ UMaterial* Source=Cast<UMaterial>(Parent);
+ if(!Source){UE_LOG(LogTemp,Warning,TEXT("OK kkuts debug: %s is not a UMaterial, left as is"),*Parent->GetPathName());return Parent;}
+ static const float K=[]{const FString V=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_KKUTS_DEBUG_K"));return V.IsEmpty()?256.f:FCString::Atof(*V);}();
+ const FString UV17=TEXT("float2(mad(v1.xy,cb0[48].xy,cb0[48].zw).x,lerp(mad(v1.xy,cb0[48].xy,cb0[48].zw).y,1.0-mad(v1.xy,cb0[48].xy,cb0[48].zw).y,UVFlip))");
+ FString Stmt;
+ // Intermediate values: (anchor, float3 expression). The expression is captured right after the program line that
+ // starts with the anchor (registers are reused later), and written out at the end. Mode "at" takes them from
+ // OK_KKUTS_DEBUG_AFTER / OK_KKUTS_DEBUG_EXPR (no ';' in either: the launcher splits on it).
+ FString After,Expr;
+ if(Mode==TEXT("fmc")){After=TEXT("r7.xyzw=(Texture6.Sample(");Expr=TEXT("float3(r7.w,r7.y,0)");}          // _NormalMapForMatCap .w/.y
+ else if(Mode==TEXT("matuv")){After=TEXT("r3.xyzw=(Texture7.SampleLevel(");Expr=TEXT("float3(r1.z,r1.w,0)");} // matcap UV
+ else if(Mode==TEXT("mcap")){After=TEXT("r3.xyzw=(Texture7.SampleLevel(");Expr=TEXT("r3.xyz");}             // _MatCap_Sampler colour
+ else if(Mode==TEXT("mmask")){After=TEXT("r5.xyzw=(Texture8.Sample(");Expr=TEXT("r5.xyz");}                // _Set_MatcapMask
+ else if(Mode==TEXT("detm")){After=TEXT("r3.xyzw=(Texture19.Sample(");Expr=TEXT("r3.xyz");}                // _DetailMask at v1.xy
+ else if(Mode==TEXT("at")){After=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_KKUTS_DEBUG_AFTER"));Expr=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_KKUTS_DEBUG_EXPR"));
+  if(After.IsEmpty()||Expr.IsEmpty()){UE_LOG(LogTemp,Warning,TEXT("OK kkuts debug: mode at needs OK_KKUTS_DEBUG_AFTER and OK_KKUTS_DEBUG_EXPR, left as is"));return Parent;}}
+ if(!After.IsEmpty())Stmt=TEXT("o0.xyz=okdbg;");
+ else if(Mode==TEXT("vcol"))Stmt=TEXT("o0.xyz=v8.xyz;");
+ else if(Mode==TEXT("uv34"))Stmt=TEXT("o0.xyz=float3(frac(v2.x),frac(v2.y),frac(v2.z));");
+ else if(Mode==TEXT("ugrad"))Stmt=TEXT("o0.xyz=float3(frac(v1.x),frac(v1.y),0);");
+ else if(Mode==TEXT("saw16"))Stmt=TEXT("o0.xyz=float3(frac(v1.x*16),0,frac(v1.y*16));"); // jumps at every u=k/16 (tonemap-proof position)
+ else if(Mode==TEXT("ddxu"))Stmt=FString::Printf(TEXT("o0.xyz=saturate(float3(abs(ddx(v1.x)),abs(ddy(v1.x)),abs(ddx(v1.y)))*%f);"),K);
+ else if(Mode==TEXT("lod17"))Stmt=FString::Printf(TEXT("o0.xyz=float3(Texture17.CalculateLevelOfDetail(Texture20Sampler,%s)/4,Texture17.CalculateLevelOfDetail(Texture17Sampler,%s)/4,0);"),*UV17,*UV17);
+ else if(Mode==TEXT("lod6"))Stmt=TEXT("o0.xyz=float3(Texture6.CalculateLevelOfDetail(Texture6Sampler,v1.xy)/4,0,0);");
+ else if(Mode==TEXT("lod16"))Stmt=TEXT("o0.xyz=float3(Texture16.CalculateLevelOfDetail(Texture16Sampler,v1.xy)/4,0,0);");
+ else if(Mode==TEXT("tan"))Stmt=TEXT("o0.xyz=v5.xyz*.5+.5;");
+ else if(Mode==TEXT("bit"))Stmt=TEXT("o0.xyz=v6.xyz*.5+.5;");
+ else if(Mode==TEXT("nrm"))Stmt=TEXT("o0.xyz=v4.xyz*.5+.5;");
+ else if(Mode==TEXT("nm"))Stmt=FString::Printf(TEXT("o0.xyz=float3(Texture17.Sample(Texture20Sampler,%s).wy,Texture17.Sample(Texture17Sampler,%s).w);"),*UV17,*UV17);
+ else if(Mode.StartsWith(TEXT("o0")))Stmt=Mode.EndsWith(TEXT(";"))?Mode:Mode+TEXT(";"); // launch-env splits on ';'
+ else if(Mode==TEXT("keep"))Stmt=TEXT("");                                   // output unchanged (with a patch below)
+ else {UE_LOG(LogTemp,Warning,TEXT("OK kkuts debug: unknown mode '%s', left as is"),*Mode);return Parent;}
+ UMaterial* Copy=DuplicateObject<UMaterial>(Source,GetTransientPackage(),Source->GetFName());
+ // The parent builder (PrepareRuntimeSharedMaterial) rewrites the program's last "return o0;" by blend mode
+ // ("return float4(o0.rgb,1.0);" for the masked M_KKUTS); the statement goes right before that return.
+ UMaterialExpressionCustom* Custom=nullptr;int32 At=INDEX_NONE;
+ for(UMaterialExpression* E:Copy->GetExpressions())if(auto* C=Cast<UMaterialExpressionCustom>(E);C&&!Custom)
+  for(const TCHAR* Anchor:{TEXT("return float4(o0.rgb,1.0);"),TEXT("return o0;"),TEXT("return float4(o0.rgb,o0.a*RevealOpacity);"),TEXT("return o0*RevealOpacity;")}){
+   const int32 Found=C->Code.Find(Anchor,ESearchCase::CaseSensitive,ESearchDir::FromEnd);if(Found!=INDEX_NONE){Custom=C;At=Found;break;}}
+ if(!Custom){UE_LOG(LogTemp,Warning,TEXT("OK kkuts debug: no program return of o0 in %s, left as is"),*Parent->GetPathName());return Parent;}
+ Custom->Code.InsertAt(At,Stmt+TEXT("\n"));
+ if(!After.IsEmpty()){
+  // The capture goes after the end of the anchor's line; the anchor must be found exactly once before the return.
+  const int32 A=Custom->Code.Find(After,ESearchCase::CaseSensitive);
+  const int32 A2=A==INDEX_NONE?INDEX_NONE:Custom->Code.Find(After,ESearchCase::CaseSensitive,ESearchDir::FromStart,A+1);
+  const int32 Eol=A==INDEX_NONE?INDEX_NONE:Custom->Code.Find(TEXT("\n"),ESearchCase::CaseSensitive,ESearchDir::FromStart,A);
+  if(A==INDEX_NONE||A2!=INDEX_NONE||Eol==INDEX_NONE||Eol>At){UE_LOG(LogTemp,Warning,TEXT("OK kkuts debug: anchor '%s' found %s, left as is"),*After,A==INDEX_NONE?TEXT("0 times"):A2!=INDEX_NONE?TEXT("more than once"):TEXT("after the return"));return Parent;}
+  Custom->Code.InsertAt(Eol+1,TEXT("okdbg=")+Expr+TEXT(";\n"));
+  Custom->Code.InsertAt(0,TEXT("float3 okdbg=float3(1,0,1);\n")); // magenta = the capture line never ran
+  Stmt=FString::Printf(TEXT("after '%s': okdbg=%s"),*After,*Expr);
+ }
+ // OK_KKUTS_PATCH_AFTER / OK_KKUTS_PATCH (intervention arm): one statement inserted after the program line starting
+ // with the anchor (exactly once), before any capture on that same line. E.g. sRGB-decode a sample's channels.
+ static const FString PatchAfter=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_KKUTS_PATCH_AFTER"));
+ static const FString Patch=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_KKUTS_PATCH"));
+ if(!PatchAfter.IsEmpty()&&!Patch.IsEmpty()){
+  const int32 A=Custom->Code.Find(PatchAfter,ESearchCase::CaseSensitive);
+  const int32 A2=A==INDEX_NONE?INDEX_NONE:Custom->Code.Find(PatchAfter,ESearchCase::CaseSensitive,ESearchDir::FromStart,A+1);
+  const int32 Eol=A==INDEX_NONE?INDEX_NONE:Custom->Code.Find(TEXT("\n"),ESearchCase::CaseSensitive,ESearchDir::FromStart,A);
+  if(A==INDEX_NONE||A2!=INDEX_NONE||Eol==INDEX_NONE){UE_LOG(LogTemp,Warning,TEXT("OK kkuts patch: anchor '%s' found %s, left as is"),*PatchAfter,A==INDEX_NONE?TEXT("0 times"):TEXT("more than once"));return Parent;}
+  Custom->Code.InsertAt(Eol+1,Patch+(Patch.EndsWith(TEXT(";"))?TEXT("\n"):TEXT(";\n")));
+  Stmt+=FString::Printf(TEXT(" | patch after '%s': %s"),*PatchAfter,*Patch);
+ }
+ Copy->PreEditChange(nullptr);Copy->PostEditChange();
+ if(GShaderCompilingManager)GShaderCompilingManager->FinishAllCompilation();
+ Made.Add(Parent,Copy);Copy->AddToRoot();
+ UE_LOG(LogTemp,Display,TEXT("OK kkuts debug parent: %s -> transient copy, mode=%s stmt=%s"),*Parent->GetPathName(),*Mode,*Stmt);
+ return Copy;
+}
+#endif
 UMaterialInterface* OKLoadRuntimeSharedMaterialParent(const FString& Root,EKKRuntimeMaterialRecipe R,bool Outline){
  for(EKKRuntimeMaterialRecipe Try=R;Try!=EKKRuntimeMaterialRecipe::None;Try=OKRuntimeSharedMaterialFallback(Try)){
   const FString Base=OKRuntimeSharedMaterialParentName(Try);if(Base.IsEmpty())break;
   const FString Name=Base+(Outline?TEXT("_Outline"):TEXT(""));
   const FString Path=Root/Name+TEXT(".")+Name;
   if(!FPackageName::DoesPackageExist(Root/Name))continue;
-  if(auto* Parent=LoadObject<UMaterialInterface>(nullptr,*Path))return Parent;
+  if(auto* Parent=LoadObject<UMaterialInterface>(nullptr,*Path)){
+#if WITH_EDITOR
+   if(Try==EKKRuntimeMaterialRecipe::KKUTS&&!Outline)return OKKKUTSDebugParent(Parent);
+#endif
+   return Parent;
+  }
  }
  return nullptr;
 }

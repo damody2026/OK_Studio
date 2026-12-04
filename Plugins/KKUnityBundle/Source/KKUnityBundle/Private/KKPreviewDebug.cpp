@@ -4,10 +4,18 @@
 #include "ProceduralMeshComponent.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialInstance.h"
+#include "Engine/Texture2D.h"
+#include "TextureResource.h"
+#include "ImageUtils.h"
+#include "Misc/Paths.h"
 #include "HAL/IConsoleManager.h"
 #include "UObject/UObjectIterator.h"
 #include "Misc/OutputDevice.h"
 #include "Misc/FileHelper.h"
+#include "DeviceProfiles/DeviceProfile.h"
+#include "DeviceProfiles/DeviceProfileManager.h"
+#include "Engine/TextureLODSettings.h"
 
 namespace
 {
@@ -87,13 +95,22 @@ void ApplyAll(IConsoleVariable*)
 }
 
 FAutoConsoleCommandWithWorldArgsAndOutputDevice DumpPartsCommand(TEXT("ok.Debug.DumpParts"),
-	TEXT("Lists every character part (OKPart= tag): its name, component, visibility, and each material slot with its blend mode."),
-	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>&, UWorld* World, FOutputDevice& Ar)
+	TEXT("Lists every character part (OKPart= tag): its name, component, visibility, and each material slot with its blend mode. "
+		"Each preview actor first gets an `OK actor` line saying whether it is live (valid, not being destroyed, not hidden); "
+		"the object iterator also finds actors already destroyed but not yet collected. `live` lists the live actors' parts only."),
+	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
 	{
-		int32 Count = 0;
+		const bool bLiveOnly = Args.Contains(TEXT("live"));
+		int32 Count = 0, Actors = 0, LiveActors = 0;
 		for (TObjectIterator<AKKPreviewActor> It; It; ++It)
 		{
 			if (It->HasAnyFlags(RF_ClassDefaultObject) || (World && It->GetWorld() != World)) continue;
+			const bool bLive = IsValid(*It) && !It->IsActorBeingDestroyed() && !It->IsHidden();
+			++Actors;
+			LiveActors += bLive ? 1 : 0;
+			Ar.Logf(TEXT("OK actor %s live=%d valid=%d destroying=%d hidden=%d"), *It->GetName(), int32(bLive), int32(IsValid(*It)),
+				int32(It->IsActorBeingDestroyed()), int32(It->IsHidden()));
+			if (bLiveOnly && !bLive) continue;
 			TInlineComponentArray<UPrimitiveComponent*> Components(*It);
 			for (UPrimitiveComponent* Component : Components)
 			{
@@ -107,13 +124,13 @@ FAutoConsoleCommandWithWorldArgsAndOutputDevice DumpPartsCommand(TEXT("ok.Debug.
 					Slots += FString::Printf(TEXT(" [%d %s base=%s blend=%d twosided=%d]"), Slot, Material ? *Material->GetName() : TEXT("none"),
 						Base ? *Base->GetName() : TEXT("none"), Material ? int32(Material->GetBlendMode()) : -1, Material ? int32(Material->IsTwoSided()) : -1);
 				}
-				Ar.Logf(TEXT("OK part %s actor=%s component=%s class=%s visible=%d hidden_in_game=%d debug_hidden=%d outline_shell=%d sort=%d%s"), *Name,
+				Ar.Logf(TEXT("OK part %s actor=%s component=%s class=%s visible=%d hidden_in_game=%d debug_hidden=%d outline_shell=%d sort=%d actor_live=%d%s"), *Name,
 					*It->GetName(), *Component->GetName(), *Component->GetClass()->GetName(), int32(Component->IsVisible()), int32(Component->bHiddenInGame),
-					int32(Component->ComponentHasTag(DebugHiddenTag)), int32(Component->ComponentHasTag(TEXT("KKPreviewOutline"))), Component->TranslucencySortPriority, *Slots);
+					int32(Component->ComponentHasTag(DebugHiddenTag)), int32(Component->ComponentHasTag(TEXT("KKPreviewOutline"))), Component->TranslucencySortPriority, int32(bLive), *Slots);
 				++Count;
 			}
 		}
-		Ar.Logf(TEXT("OK parts listed=%d"), Count);
+		Ar.Logf(TEXT("OK parts listed=%d actors=%d live=%d%s"), Count, Actors, LiveActors, bLiveOnly ? TEXT(" (live only)") : TEXT(""));
 	}));
 }
 
@@ -272,6 +289,223 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKDynamicChainsCommand(T
 			const bool bOk = !Json.IsEmpty() && FFileHelper::SaveStringToFile(Json, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 			Ar.Logf(TEXT("OK dynamic chains actor=%s %s %s"), *It->GetName(), bOk ? TEXT("->") : TEXT("failed"), *Path);
 		}
+	}));
+
+// What a part's materials actually hold at run time, as opposed to what the extractor wrote (B line 2026-12-04: "the
+// asset says -0.765" is not "the shader gets -0.765"). Per texture parameter: the object's unique id (two parameters
+// bound to one object print the same uid), size, SRGB, compression, and the FNV-1a of mip 0's bytes when the CPU copy
+// is still resident -- "cpu=gone" when it is not, never a made-up value.
+static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKDumpPartMaterialCommand(TEXT("ok.Debug.DumpPartMaterial"),
+	TEXT("ok.Debug.DumpPartMaterial <part>: every material slot of each character's part of that name: each texture parameter (object uid, size, SRGB, compression, mip-0 FNV when resident) and each scalar parameter."),
+	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
+	{
+		// An optional last argument naming an existing folder writes every resident BGRA8 texture as
+		// <folder>/<actor>.<slot>.<param>.png, so its content can be set beside the original's dump.
+		TArray<FString> Words = Args;
+		FString PngDir;
+		if (Words.Num() >= 2 && FPaths::DirectoryExists(Words.Last())) PngDir = Words.Pop();
+		// A last word that looks like a folder but does not exist used to be joined into the part name, which then
+		// matched nothing and printed found=0 -- a false "no such part" (2026-12-04, six cards). Say it instead.
+		else if (Words.Num() >= 2 && (Words.Last().Contains(TEXT("/")) || Words.Last().Contains(TEXT("\\")) || Words.Last().Contains(TEXT(":"))))
+		{
+			Ar.Logf(TEXT("OK part material FAILED: folder does not exist: %s (create it first; nothing was looked up)"), *Words.Last());
+			return;
+		}
+		const FString Wanted = FString::Join(Words, TEXT(" "));
+		if (Wanted.IsEmpty()) { Ar.Logf(TEXT("ok.Debug.DumpPartMaterial <part> [existing folder for PNGs]")); return; }
+		int32 Found = 0;
+		for (TObjectIterator<AKKPreviewActor> It; It; ++It)
+		{
+			if (It->HasAnyFlags(RF_ClassDefaultObject) || (World && It->GetWorld() != World)) continue;
+			TInlineComponentArray<UPrimitiveComponent*> Components(*It);
+			for (UPrimitiveComponent* Component : Components)
+			{
+				if (PartName(Component) != Wanted) continue;
+				++Found;
+				for (int32 Slot = 0; Slot < Component->GetNumMaterials(); ++Slot)
+				{
+					UMaterialInterface* Material = Component->GetMaterial(Slot);
+					if (!Material) { Ar.Logf(TEXT("OK part material %s actor=%s component=%s slot=%d none"), *Wanted, *It->GetName(), *Component->GetName(), Slot); continue; }
+					Ar.Logf(TEXT("OK part material %s actor=%s component=%s slot=%d material=%s"), *Wanted, *It->GetName(), *Component->GetName(), Slot, *Material->GetName());
+					TArray<FMaterialParameterInfo> Infos; TArray<FGuid> Ids;
+					Material->GetAllTextureParameterInfo(Infos, Ids);
+					for (const FMaterialParameterInfo& Info : Infos)
+					{
+						UTexture* Value = nullptr;
+						// "Not bound" must not read like "bound to another object": a parameter this instance (or a
+						// parent instance) never set reads back the base material's default, a different uid like
+						// any other. source= says which: self (set on this instance), parent:<name> (set on a
+						// parent instance), default (nobody set it).
+						FString Source = TEXT("default");
+						for (const UMaterialInterface* At = Material; const UMaterialInstance* Inst = Cast<UMaterialInstance>(At); At = Inst->Parent)
+							if (Inst->TextureParameterValues.ContainsByPredicate([&Info](const FTextureParameterValue& P) { return P.ParameterInfo.Name == Info.Name; }))
+							{ Source = Inst == Material ? FString(TEXT("self")) : TEXT("parent:") + Inst->GetName(); break; }
+						if (!Material->GetTextureParameterValue(Info, Value)) { Ar.Logf(TEXT("  t %s <unreadable> source=%s"), *Info.Name.ToString(), *Source); continue; }
+						if (!Value) { Ar.Logf(TEXT("  t %s null source=%s"), *Info.Name.ToString(), *Source); continue; }
+						FString Pixels = TEXT("cpu=gone");
+						int32 W = 0, H = 0;
+						if (UTexture2D* T2 = Cast<UTexture2D>(Value))
+						{
+							W = T2->GetSizeX(); H = T2->GetSizeY();
+							if (FTexturePlatformData* Data = T2->GetPlatformData())
+								if (Data->Mips.Num() > 0 && Data->Mips[0].BulkData.IsBulkDataLoaded() && Data->Mips[0].BulkData.GetBulkDataSize() > 0)
+								{
+									const uint8* Bytes = static_cast<const uint8*>(Data->Mips[0].BulkData.LockReadOnly());
+									const int64 Size = Data->Mips[0].BulkData.GetBulkDataSize();
+									uint64 Hash = 14695981039346656037ull;
+									for (int64 I = 0; I < Size; ++I) { Hash ^= Bytes[I]; Hash *= 1099511628211ull; }
+									FString Written;
+									if (!PngDir.IsEmpty() && Data->PixelFormat == PF_B8G8R8A8 && Size == int64(W) * H * 4)
+									{
+										TArray<FColor> Colors; Colors.SetNumUninitialized(W * H);
+										FMemory::Memcpy(Colors.GetData(), Bytes, Size);
+										TArray64<uint8> Png; FImageUtils::PNGCompressImageArray(W, H, TArrayView64<const FColor>(Colors.GetData(), Colors.Num()), Png);
+										const FString File = FPaths::Combine(PngDir, FString::Printf(TEXT("%s.%d.%s.png"), *It->GetName(), Slot, *Info.Name.ToString()));
+										Written = FFileHelper::SaveArrayToFile(Png, *File) ? TEXT(" png=") + File : TEXT(" png=FAILED ") + File;
+									}
+									else if (!PngDir.IsEmpty()) Written = TEXT(" png=skipped(format)");
+									Data->Mips[0].BulkData.Unlock();
+									Pixels = FString::Printf(TEXT("mips=%d mip0_bytes=%lld mip0_fnv=%016llx format=%s%s"), Data->Mips.Num(), Size, Hash, GetPixelFormatString(Data->PixelFormat), *Written);
+								}
+								else Pixels = FString::Printf(TEXT("mips=%d cpu=gone"), Data->Mips.Num());
+						}
+						// The sampler this texture brings (2026-12-04): a program slot without its own sampler borrows
+						// another slot's (KKUTSBindings sampler -1), so the borrowed slot's texture decides filter/address.
+						// Filter / Address* / LODGroup / LODBias are the UTexture's own properties (UE enums
+						// TextureFilter, TextureAddress: TA_Wrap=0 TA_Clamp=1 TA_Mirror=2); sampler_filter is what the
+						// active device profile's texture-group settings resolve it to (ESamplerFilter: 0 point,
+						// 1 bilinear, 2 trilinear, 3 aniso-point, 4 aniso-linear).
+						FString SamplerInfo;
+						{
+							int32 Resolved = -1;
+							if (UDeviceProfile* Profile = UDeviceProfileManager::Get().GetActiveProfile())
+								if (const UTextureLODSettings* Lod = Profile->GetTextureLODSettings()) Resolved = int32(Lod->GetSamplerFilter(Value));
+							SamplerInfo = FString::Printf(TEXT(" filter=%s address=%s,%s lodgroup=%s lodbias=%d sampler_filter=%d"),
+								*UEnum::GetValueAsString(Value->Filter.GetValue()), *UEnum::GetValueAsString(Value->GetTextureAddressX()),
+								*UEnum::GetValueAsString(Value->GetTextureAddressY()), *UEnum::GetValueAsString(Value->LODGroup.GetValue()), Value->LODBias, Resolved);
+						}
+						Ar.Logf(TEXT("  t %s = %s uid=%u source=%s class=%s size=%dx%d srgb=%d compression=%d %s%s"), *Info.Name.ToString(), *Value->GetName(), Value->GetUniqueID(),
+							*Source, *Value->GetClass()->GetName(), W, H, int32(Value->SRGB), int32(Value->CompressionSettings.GetValue()), *Pixels, *SamplerInfo);
+					}
+					Infos.Reset(); Ids.Reset();
+					Material->GetAllScalarParameterInfo(Infos, Ids);
+					for (const FMaterialParameterInfo& Info : Infos)
+					{
+						float Value = 0.f;
+						if (Material->GetScalarParameterValue(Info, Value)) Ar.Logf(TEXT("  s %s = %.7g"), *Info.Name.ToString(), Value);
+						else Ar.Logf(TEXT("  s %s <unreadable>"), *Info.Name.ToString());
+					}
+				}
+			}
+		}
+		Ar.Logf(TEXT("OK part material %s found=%d"), *Wanted, Found);
+	}));
+
+// Fill mips >= <from> of one texture parameter of a part with magenta (BGRA 255,0,255,255) and re-upload, to tell
+// whether a region of the picture samples those mips at all (B line 2026-12-04: mottle and the matcap landing's
+// encoded-space mips). Each mip's FNV is printed before and after, so "mip 0 untouched" is a reading, and with
+// <from> = 0 the same command is the positive control that the re-upload reaches the screen. A texture bound in
+// several materials is changed once (by uid). Nothing is printed as changed unless its bytes really were.
+static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKPoisonMipsCommand(TEXT("ok.Debug.PoisonMips"),
+	TEXT("ok.Debug.PoisonMips <part> <texture parameter> <first mip>: fill that texture's mips from <first mip> on with magenta and re-upload; prints every mip's FNV before and after."),
+	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
+	{
+		// A trailing "grid" paints a UV ruler instead of magenta: 16 bands in u (cycling magenta, cyan, yellow, blue),
+		// a red stripe at u = 0.5, and a black line every 1/8 in v (row 0 = v 0 of the uploaded texture).
+		// A trailing "code" paints a ruler whose bands carry their own number: band b = floor(16u) has a light (even b)
+		// or dark (odd b) gray background, and down its middle half, every 1/16 in v, four cells top to bottom holding
+		// b's bits from bit 3 to bit 0 (red square = 1, blue square = 0). Band 0's background is yellow instead of gray,
+		// so left and right cannot be swapped.
+		// "codeu" is the same ruler on one uniform mid-gray background (no step at any band edge, so whatever step the
+		// screen shows at a band edge is the renderer's), with band 0's squares green instead of a yellow background.
+		TArray<FString> Words = Args;
+		const bool bUniform = Words.Num() > 0 && Words.Last().Equals(TEXT("codeu"), ESearchCase::IgnoreCase);
+		const bool bCode = bUniform || (Words.Num() > 0 && Words.Last().Equals(TEXT("code"), ESearchCase::IgnoreCase));
+		if (bCode) Words.Pop();
+		const bool bGrid = bCode || (Words.Num() > 0 && Words.Last().Equals(TEXT("grid"), ESearchCase::IgnoreCase));
+		if (bGrid && !bCode) Words.Pop();
+		if (Words.Num() < 3 || !Words.Last().IsNumeric()) { Ar.Logf(TEXT("ok.Debug.PoisonMips <part> <texture parameter> <first mip> [grid|code]")); return; }
+		const int32 From = FCString::Atoi(*Words.Last());
+		const FName Param(*Words[Words.Num() - 2]);
+		const FString Wanted = FString::Join(TArrayView<const FString>(Words.GetData(), Words.Num() - 2), TEXT(" "));
+		auto Fnv = [](const uint8* B, int64 N) { uint64 H = 14695981039346656037ull; for (int64 I = 0; I < N; ++I) { H ^= B[I]; H *= 1099511628211ull; } return H; };
+		TSet<uint32> Done; int32 Changed = 0;
+		for (TObjectIterator<AKKPreviewActor> It; It; ++It)
+		{
+			if (It->HasAnyFlags(RF_ClassDefaultObject) || (World && It->GetWorld() != World)) continue;
+			TInlineComponentArray<UPrimitiveComponent*> Components(*It);
+			for (UPrimitiveComponent* Component : Components)
+			{
+				if (PartName(Component) != Wanted) continue;
+				for (int32 Slot = 0; Slot < Component->GetNumMaterials(); ++Slot)
+				{
+					UMaterialInterface* Material = Component->GetMaterial(Slot);
+					UTexture* Value = nullptr;
+					if (!Material || !Material->GetTextureParameterValue(FMaterialParameterInfo(Param), Value) || !Value) continue;
+					UTexture2D* T2 = Cast<UTexture2D>(Value);
+					if (!T2 || Done.Contains(T2->GetUniqueID())) continue;
+					Done.Add(T2->GetUniqueID());
+					FTexturePlatformData* Data = T2->GetPlatformData();
+					if (!Data || Data->PixelFormat != PF_B8G8R8A8) { Ar.Logf(TEXT("OK poison mips %s %s: %s not BGRA8 or no platform data, not changed"), *Wanted, *Param.ToString(), *T2->GetName()); continue; }
+					FString Line;
+					bool bAll = true;
+					for (int32 M = 0; M < Data->Mips.Num(); ++M)
+					{
+						FByteBulkData& Bulk = Data->Mips[M].BulkData;
+						if (!Bulk.IsBulkDataLoaded() || Bulk.GetBulkDataSize() <= 0) { Line += FString::Printf(TEXT(" m%d=gone"), M); if (M >= From) bAll = false; continue; }
+						const int64 Size = Bulk.GetBulkDataSize();
+						uint8* Bytes = static_cast<uint8*>(Bulk.Lock(LOCK_READ_WRITE));
+						const uint64 Before = Fnv(Bytes, Size);
+						const int32 MW = FMath::Max(1, T2->GetSizeX() >> M), MH = FMath::Max(1, T2->GetSizeY() >> M);
+						if (M >= From && !bGrid) for (int64 I = 0; I + 3 < Size; I += 4) { Bytes[I] = 255; Bytes[I + 1] = 0; Bytes[I + 2] = 255; Bytes[I + 3] = 255; }
+						else if (M >= From && Size == int64(MW) * MH * 4)
+						{
+							// BGRA. Bands: magenta, cyan, yellow, blue.
+							static const uint8 Palette[4][3] = { {255, 0, 255}, {255, 255, 0}, {0, 255, 255}, {255, 0, 0} };
+							for (int32 Y = 0; Y < MH; ++Y) for (int32 X = 0; X < MW; ++X)
+							{
+								const double U = (X + 0.5) / MW, V = (Y + 0.5) / MH;
+								uint8* P = Bytes + (int64(Y) * MW + X) * 4;
+								if (bCode)
+								{
+									const int32 Band = FMath::Clamp(int32(U * 16), 0, 15);
+									const double BU = U * 16 - Band; // 0..1 across the band
+									const uint8 G = bUniform ? 150 : ((Band % 2) ? 90 : 200);
+									const bool bYellow = Band == 0 && !bUniform;
+									P[0] = bYellow ? 0 : G; P[1] = bYellow ? 255 : G; P[2] = bYellow ? 255 : G; P[3] = 255;
+									const double CV = V * 64 - FMath::FloorToDouble(V * 64); // 0..1 down one cell (1/64 in v)
+									const int32 Cell = int32(FMath::FloorToDouble(V * 64)) % 4; // 0 = bit 3
+									if (BU > 0.25 && BU < 0.75 && CV > 0.2 && CV < 0.8)
+									{
+										const bool bOne = ((Band >> (3 - Cell)) & 1) != 0;
+										P[0] = bOne ? 0 : 255; P[1] = 0; P[2] = bOne ? 255 : 0;
+										if (bUniform && Band == 0) { P[0] = 0; P[1] = 255; P[2] = 0; } // green: band 0
+									}
+									continue;
+								}
+								const uint8* C = Palette[FMath::Clamp(int32(U * 16), 0, 15) % 4];
+								P[0] = C[0]; P[1] = C[1]; P[2] = C[2]; P[3] = 255;
+								if (FMath::Abs(U - 0.5) < 0.004) { P[0] = 0; P[1] = 0; P[2] = 255; }
+								const double VF = V * 8 - FMath::RoundToDouble(V * 8);
+								if (FMath::Abs(VF) < 0.03) { P[0] = 0; P[1] = 0; P[2] = 0; }
+							}
+						}
+						const uint64 After = Fnv(Bytes, Size);
+						Bulk.Unlock();
+						Line += FString::Printf(TEXT(" m%d:%016llx->%016llx%s"), M, Before, After, Before == After ? TEXT("=") : TEXT("*"));
+					}
+					// <first mip> past the last mip = read only: nothing written, nothing re-uploaded (an upload would put the
+					// CPU copy back on the GPU and hide a streamer that had dropped it).
+					const bool bReadOnly = From >= Data->Mips.Num();
+					if (!bReadOnly) { T2->UpdateResource(); ++Changed; }
+					// gpu_resident / streamable: what the GPU side holds and whether the streamer may drop or reload mips.
+					Ar.Logf(TEXT("OK poison mips %s %s tex=%s uid=%u size=%dx%d mips=%d from=%d %s all_resident=%d gpu_resident=%d streamable=%d never_stream=%d%s"), *Wanted, *Param.ToString(), *T2->GetName(),
+						T2->GetUniqueID(), T2->GetSizeX(), T2->GetSizeY(), Data->Mips.Num(), From, bReadOnly ? TEXT("read") : TEXT("written"), bAll ? 1 : 0,
+						T2->GetNumResidentMips(), T2->IsStreamable() ? 1 : 0, T2->NeverStream ? 1 : 0, *Line);
+				}
+			}
+		}
+		Ar.Logf(TEXT("OK poison mips %s %s textures=%d"), *Wanted, *Param.ToString(), Changed);
 	}));
 
 void OKTagPreviewPart(UPrimitiveComponent* Component, const FString& Name)

@@ -24,6 +24,8 @@ OKReaderMsg(TEXT("reader.load.loaded_missing_mods"),Args)   // 有參數的，�
 
 查不到的 id 會原樣回傳那個 id，並在 log 記一次 `table has no id`。**驗收時 log 不該有這行。**
 
+**文字表是開機時讀一次的。** 讀卡器在跑的時候改 `ui_text.toml`，畫面上照樣是舊句子；要**重開讀卡器**才看得到新的。「改了但看不到」和「改了沒生效」長得一模一樣，所以驗收新字串一律先重開（2026-12-04：在同一個行程裡改了 legacy 那一句，截圖仍是舊句，差點把舊句當成新句驗過；重開後才看到新句）。
+
 ## id 怎麼命名
 
 `reader.<區段>.<鍵>`，兩層，小寫底線。區段照畫面的區域或流程分，不照檔案分：
@@ -207,6 +209,7 @@ if(OKReaderSetLanguage(*Value))
 3. 英文有數量 → 用 `plural`。
 4. 開機時只建一次的控制項 → 把它掛進上表某一支 `Refresh*Labels()`。
 5. 送出前跑 `Tools\lua\lua.exe Tools\tests\test_reader_text.lua`，並在繁體下確認一字不差、log 沒有 `table has no id`。
+   畫面上確認之前先**重開讀卡器**（文字表開機時讀一次，見「文字表在哪」）。
 
 ## 目前進度（2026-11-28，UI-7 收尾）
 

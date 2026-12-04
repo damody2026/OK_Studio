@@ -2252,6 +2252,7 @@ void UOKCharacterController::OnLoad3D()
  StartLoad3D(false);
 }
 
+static FString OKCardOfAnotherGame(const FString& Root,const FString& Card);
 void UOKCharacterController::StartLoad3D(bool bAppearanceGeometryOnly)
 {
  if(bAppearanceBusy)return;
@@ -2316,6 +2317,21 @@ void UOKCharacterController::StartLoad3D(bool bAppearanceGeometryOnly)
 			else
 				{auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("path"),Gone); ScreenNote(9,10.f,FColor::Orange,OKReaderMsg(TEXT("reader.load.no_mods_folder"),Args));}
 			UE_LOG(LogTemp,Warning,TEXT("OK load3d: the game folder in the settings has no mods/: %s"),*Gone);
+		}
+		// A card of the other game does not open from this installation at all: said and not opened, the way a failed
+		// open ends (ok=0, the reason on screen, the card marked unopenable), instead of a character built from the
+		// wrong game's items under 「已載入3D」.
+		const FString CardPath=Entries.IsValidIndex(SelectedIndex)?Entries[SelectedIndex].Path:FString();
+		const FString OtherGame=OKCardOfAnotherGame(EffectiveGameRoot,CardPath);
+		if(!OtherGame.IsEmpty())
+		{
+			UE_LOG(LogTemp,Display,TEXT("OK load3d result ok=0 %s"),*OtherGame);
+			if(InspectorText)InspectorText->SetText(FText::FromString(OtherGame));
+			UnopenableCards.Add(CardPath,OtherGame);
+			ScreenNote(1,12.f,FColor::Red,OtherGame);
+			RestorePairAfterReload();
+			bEnterInteractionAfterLoad=false;
+			return;
 		}
 	}
 	PendingPreviewResourceSignature=Entries.IsValidIndex(SelectedIndex)?PortableGallerySignature(Entries[SelectedIndex].Path):FString();
@@ -2553,6 +2569,55 @@ void UOKCharacterController::TickPreviewPreparation()
  }
 }
 
+// Which game an installation is, from its exe; empty when that cannot be told (X:/NoGame, a folder that only holds a
+// mods/, nothing set). The same rule as Rust's oklib::installation_game, so the two never disagree about a folder.
+static FString OKInstallationGame(const FString& Root)
+{
+	if(Root.IsEmpty())return FString();
+	if(FPaths::FileExists(Root/TEXT("KoikatsuSunshine.exe")))return TEXT("Koikatsu Sunshine");
+	if(FPaths::FileExists(Root/TEXT("Koikatu.exe")))return TEXT("Koikatsu 1");
+	return FString();
+}
+// Why this character card must not open from Root: it is the other game's card, and the two games' id lists are
+// different lists, so a Koikatsu 1 card opened out of a Sunshine installation draws whatever Sunshine items carry the
+// same numbers -- and the reader said 「已載入3D」 over it (2026-12-04, B 線: c01／c12 with the user's own
+// D:/KoikatuSunshinezz). Empty when it may open, or when either side cannot be told: nothing is claimed then, so a card
+// with its zipmods beside it and no game still opens. Rust refuses the same thing (oklib::refuse_card_of_another_game);
+// this side holds on its own, because a build whose Rust does not refuse it (or a fallback that goes around it) must
+// still not turn that failure into a success.
+static FString OKCardOfAnotherGame(const FString& Root,const FString& Card)
+{
+	const FString Installed=OKInstallationGame(Root);
+	if(Installed.IsEmpty()||Card.IsEmpty())return FString();
+	FKKCardHeader Header;TArray<FKKBlockInfo> Blocks;FString Error;
+	if(!UKKCardReader::LoadHeaderFromFile(Card,Header,Blocks,Error))return FString();
+	if(Header.Kind!=EKKCardKind::KK&&Header.Kind!=EKKCardKind::KKS&&Header.Kind!=EKKCardKind::KKSP)return FString();
+	const FString CardGame=Header.Kind==EKKCardKind::KK?TEXT("Koikatsu 1"):TEXT("Koikatsu Sunshine");
+	if(CardGame==Installed)return FString();
+	auto Args=MakeShared<FJsonObject>();
+	Args->SetStringField(TEXT("card"),FPaths::GetCleanFilename(Card));Args->SetStringField(TEXT("card_game"),CardGame);
+	Args->SetStringField(TEXT("root"),Root);Args->SetStringField(TEXT("game"),Installed);
+	return OKReaderMsg(TEXT("reader.load.card_of_another_game"),Args);
+}
+
+// The reader's limb corrections are the maker's (forearm 0.92, hand (1,0.9,0.9) for a female card), and they stay so
+// when an animation is picked. Without the pin the corrections follow the clip's scene: a Studio or gameplay clip
+// makes the same character's forearm 8 % longer (2026-12-04, c01: 20.22 cm with no clip, 21.98 cm with
+// f_aruki_00_00_01). A deliberate departure from KK, where picking a Studio animation does change the proportions
+// (the flags belong to the screen, CustomScene.cs:66-67): in the reader the user is looking at one character and
+// should not see her arm change. Only the limbs are pinned; the ExpressionBone keeps following the clip
+// (ok_session_set_limb_scene_mode, E tree aef2ecd17). ok.Reader.PinLimbScene 0 turns the pin off (A/B).
+static TAutoConsoleVariable<int32> CVarOKReaderPinLimbScene(TEXT("ok.Reader.PinLimbScene"),1,
+	TEXT("1: the card reader pins its characters' limb corrections to the maker's whatever animation is picked; 0: they follow the clip's scene. Read when a character is shown."));
+
+void UOKCharacterController::PinReaderLimbScene(AKKPreviewActor* Actor)
+{
+	if (!Actor || !Actor->Session.IsOpen()) return;
+	const int32 Mode = CVarOKReaderPinLimbScene.GetValueOnGameThread() != 0 ? 1 : 0;
+	const bool bOk = Actor->Session.SetLimbSceneMode(Mode);
+	UE_LOG(LogTemp, Display, TEXT("OK reader limb scene pin=%d ok=%d actor=%s"), Mode, bOk ? 1 : 0, *Actor->GetName());
+}
+
 void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool bOk,const FString& Err)
 {
  TRACE_CPUPROFILER_EVENT_SCOPE(KK_GalleryFinishPreview);
@@ -2566,7 +2631,15 @@ void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool b
  const bool GeometryOnly=AppearanceGeometryLoadGeneration==LoadGeneration&&IsValid(StalePreview)&&IsValid(StalePreview->StudioCam);
  PreviewActor=Actor;
 
-	if (!bOk && Root && !bIndependentCards)
+	// The static extraction is the old CLI route and goes around the open's checks: a card of the other game failed the
+	// open and came back from here as 「已載入3D」 with the wrong character (2026-12-04). That failure stays a failure.
+	const FString OtherGame=!bOk&&Root&&!bIndependentCards?OKCardOfAnotherGame(Root->Root,CardPath):FString();
+	if(!OtherGame.IsEmpty())
+	{
+		UE_LOG(LogTemp,Warning,TEXT("OK load3d: no static fallback for %s: %s"),*CardPath,*OtherGame);
+		LocalErr=OtherGame;
+	}
+	else if (!bOk && Root && !bIndependentCards)
 	{
 		if (InspectorText)
 		{
@@ -2621,6 +2694,7 @@ void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool b
 			if (GameSceneCombo)
 			{
 				GameSceneCombo->SetSelectedIndex(SelectedGameSceneMode);
+				PinReaderLimbScene(Actor);
 				Actor->SetGameSceneMode(SelectedGameSceneMode);
 			}
 			if (GameSourceCombo)
@@ -2671,6 +2745,7 @@ void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool b
 		}
 	}
  if(bOk&&GeometryOnly){
+  PinReaderLimbScene(Actor);
   Actor->SetGameSceneMode(SelectedGameSceneMode);
   if(!SelectedGameClip.IsEmpty()){
    FString AnimationError;
@@ -2750,6 +2825,9 @@ void UOKCharacterController::FinishPreparedPreview(AKKPreviewActor* Actor,bool b
 // Studio's resources window shows): said on screen after the load, not only as OKMODS lines in the log -- the card
 // opened and just lacked those parts, and 「已加载3D」 alone said nothing (伊莉雅, 2026-11-24). On a worker: the check
 // waits its turn behind other opens of original cards. An OK card carries its own resources and answers nothing here.
+static TAutoConsoleVariable<int32> CVarOKReaderMissingModsShown(TEXT("ok.Reader.MissingModsShown"),25,
+	TEXT("How many absent mods the on-screen note after a load lists; past that it says how many more are in the log."));
+
 void UOKCharacterController::CheckAbsentMods(const FString& Card,int32 Generation)
 {
 	if(Card.IsEmpty())return;
@@ -2764,16 +2842,33 @@ void UOKCharacterController::CheckAbsentMods(const FString& Card,int32 Generatio
 		{
 			UOKCharacterController* G=Weak.Get();
 			// Another card (or a reload of this one) since: its own check answers for it.
-			if(!G||G->LoadGeneration!=Generation||G->PreviewCardPath!=Card||!IsValid(G->PreviewActor))return;
+			// Said, not dropped silently: a check that never answers looked exactly like "no absent mods" (2026-12-04,
+			// four KK cards opened and not one `OK absent mods` line in the log).
+			if(!G||G->LoadGeneration!=Generation||G->PreviewCardPath!=Card||!IsValid(G->PreviewActor)){
+				UE_LOG(LogTemp,Display,TEXT("OK absent mods: dropped for %s (%s)"),*Card,!G?TEXT("reader gone"):G->LoadGeneration!=Generation?*FString::Printf(TEXT("load generation %d -> %d"),Generation,G->LoadGeneration)
+					:G->PreviewCardPath!=Card?*FString::Printf(TEXT("card now %s"),*G->PreviewCardPath):TEXT("no character"));
+				return;}
 			if(!bRead){UE_LOG(LogTemp,Warning,TEXT("OK absent mods: not checked for %s: %s"),*Card,*Error);return;}
 			UE_LOG(LogTemp,Display,TEXT("OK absent mods: %d for %s%s%s"),Absent.Num(),*Card,Absent.IsEmpty()?TEXT(""):TEXT(": "),*FString::Join(Absent,TEXT(", ")));
 			G->PreviewActor->MissingMods=Absent;
 			if(Absent.IsEmpty())return;
-			FString Report;{auto Args=MakeShared<FJsonObject>();Args->SetNumberField(TEXT("count"),Absent.Num()); Report=OKReaderMsg(TEXT("reader.load.loaded_missing_mods"),Args);}
-			for(const FString& M:Absent){auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("mod"),M); Report+=OKReaderMsg(TEXT("reader.load.missing_mod_line"),Args);}
-			Report+=OKReaderT(TEXT("reader.load.install_mods"));
-			if(G->InspectorText)G->InspectorText->SetText(FText::FromString(Report));
-			G->ScreenNote(1,20.f,FColor::Yellow,Report);
+			// The screen note lists at most ok.Reader.MissingModsShown of them and says how many it left out: c12 (50
+			// absent) ran past the bottom of a 1000 px window with no word of the last ten, under the name plate too
+			// (2026-12-04). The inspector text and the log line above keep the whole list.
+			FString Head;{auto Args=MakeShared<FJsonObject>();Args->SetNumberField(TEXT("count"),Absent.Num()); Head=OKReaderMsg(TEXT("reader.load.loaded_missing_mods"),Args);}
+			const int32 Shown=FMath::Clamp(CVarOKReaderMissingModsShown.GetValueOnGameThread(),1,Absent.Num());
+			FString Lines,ShownLines;
+			for(int32 I=0;I<Absent.Num();++I){auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("mod"),Absent[I]);
+				const FString Line=OKReaderMsg(TEXT("reader.load.missing_mod_line"),Args);Lines+=Line;if(I<Shown)ShownLines+=Line;}
+			if(Shown<Absent.Num()){auto Args=MakeShared<FJsonObject>();Args->SetNumberField(TEXT("shown"),Shown);Args->SetNumberField(TEXT("rest"),Absent.Num()-Shown);
+				// Where the rest is: the DreamGUI sets' 設定 › Mods › 這張卡缺的 mod page. The legacy UMG gallery has no such
+				// page, and its inspector column (which gets the whole list) is not shown in the edit layout, so there the
+				// note says the log: a known gap of that set (2026-12-04, seen on screen).
+				ShownLines+=OKReaderMsg(OKReaderUi::Active().IsLegacy()?TEXT("reader.load.missing_mods_more_legacy"):TEXT("reader.load.missing_mods_more"),Args);}
+			const FString Install=OKReaderT(TEXT("reader.load.install_mods"));
+			UE_LOG(LogTemp,Display,TEXT("OK absent mods: screen lists %d of %d"),Shown,Absent.Num());
+			if(G->InspectorText)G->InspectorText->SetText(FText::FromString(Head+Lines+Install));
+			G->ScreenNote(1,20.f,FColor::Yellow,Head+ShownLines+Install);
 		});
 	});
 }
