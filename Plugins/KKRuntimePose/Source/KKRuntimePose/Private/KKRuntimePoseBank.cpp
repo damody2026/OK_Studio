@@ -53,7 +53,8 @@ static FKKRuntimePoseResult OKPrepareRuntimePoseBankNow(FKKRuntimePoseRequest& R
    for(const auto& Part:R.Parts){if(!Part.RigidFollow.IsEmpty()){float World[16];if(!Session.BoneWorldMatrix(Part.RigidFollow,World))return Fail(TEXT("Runtime rigid attachment bone missing"));H.Update(reinterpret_cast<const uint8*>(World),sizeof(World));continue;}
     if(Session.SkinPalette(Part.NativePart,Raw,Matrices)<=0)return Fail(TEXT("Runtime native palette missing"));H.Update(reinterpret_cast<const uint8*>(Matrices.GetData()),Matrices.Num()*sizeof(float));}
    H.Final();FSHAHash Digest;H.GetHash(Digest.Hash);R.FirstFrameDigest=Digest.ToString();}
-  if(R.PackedGpuCache&&OKLoadRuntimeGpuPoseCache(R,Out)){
+  // -OKRigidSamples bakes again instead of loading the disk cache: a cached bank has no samples to report (#12)
+  if(R.PackedGpuCache&&!OKRigidSamplesOn()&&OKLoadRuntimeGpuPoseCache(R,Out)){
    // the rigid follows of a cached bake are not recomputed here: say so, or no line would read as no writer (#12)
    for(const auto& Part:R.Parts)if(!Part.RigidFollow.IsEmpty())OK_RIGID_WRITER_TAG(Part.RigidFollow,TEXT("pose bank from the disk cache, part=%d (not recomputed this run)"),Part.NativePart);
    Out.PrepareMs=(FPlatformTime::Seconds()-Start)*1000;OKLogRuntimePoseJitter(R,Out);return Out;}
@@ -73,7 +74,7 @@ static FKKRuntimePoseResult OKPrepareRuntimePoseBankNow(FKKRuntimePoseRequest& R
   Out.Keys.Reserve(int32(KeyRows));Out.Keys.SetNumUninitialized(int32(KeyRows));Out.Samples=Samples;
   // Task-private storage survives samples. Raw native views are refreshed after
   // every animation frame; only copied matrices and capacity are retained.
-  struct FPartFrame {OkSkinPaletteView Raw{};TArray<float> Matrices;TArray<FMatrix> Slots;TArray<uint8> SlotReady;FMatrix Rigid=FMatrix::Identity,InverseBind=FMatrix::Identity;bool Ready=false;uint32 Recomputed=0,Moves=0;FVector3f LastFollow=FVector3f(TNumericLimits<float>::Max());};
+  struct FPartFrame {OkSkinPaletteView Raw{};TArray<float> Matrices;TArray<FMatrix> Slots;TArray<uint8> SlotReady;FMatrix Rigid=FMatrix::Identity,InverseBind=FMatrix::Identity;bool Ready=false;uint32 Recomputed=0,Moves=0;FVector3f LastFollow=FVector3f(TNumericLimits<float>::Max());bool HasRel=false;FMatrix FirstRel=FMatrix::Identity;double RelMove=0,RelTurn=0;};
   TArray<FPartFrame> PartFrames;PartFrames.SetNum(R.Parts.Num());
   for(int32 P=0;P<R.Parts.Num();++P){auto& F=PartFrames[P];F.Slots.SetNum(R.Parts[P].Slots.Num());F.SlotReady.SetNumZeroed(F.Slots.Num());if(!R.Parts[P].RigidFollow.IsEmpty())F.InverseBind=R.Parts[P].RigidBindWorld.Inverse();}
   TArray<uint8> Contact;if(!R.ContactRecipe.IsEmpty()){FTCHARToUTF8 Utf8(*R.ContactRecipe);Contact.Append(reinterpret_cast<const uint8*>(Utf8.Get()),Utf8.Length());if(Contact.Num()>16384)return Fail(TEXT("Contact recipe exceeds limit"));}
@@ -92,8 +93,16 @@ static FKKRuntimePoseResult OKPrepareRuntimePoseBankNow(FKKRuntimePoseRequest& R
       else {float World[16];if(!Session.BoneWorldMatrix(Part.RigidFollow,World))return Fail(TEXT("Runtime rigid attachment bone missing"));F.Rigid=F.InverseBind*OKSkinPaletteToUnreal(World);OK_RIGID_WRITER_TAG(Part.RigidFollow,TEXT("pose bank frame, part=%d follow=(%.4f,%.4f,%.4f)"),Part.NativePart,World[3],World[7],World[11]);
        // -OKRigidSamples=<bone>: is the follow recomputed for every sample, and does it move (#12)
        if(OKRigidSampleBone(Part.RigidFollow)){const FVector3f Follow(World[3],World[7],World[11]);++F.Recomputed;if(!(Follow-F.LastFollow).IsNearlyZero(1e-4f))++F.Moves;F.LastFollow=Follow;
-        if(K==0||K==Frames/2||K==Frames)UE_LOG(LogTemp,Display,TEXT("Rigid sample KKRuntimePoseBank who=%s bone=%s part=%d sample=%u/%u t=%.3f follow=(%.4f,%.4f,%.4f)"),OKRigidTagWhoText(),*Part.RigidFollow,Part.NativePart,K,Samples,Time,World[3],World[7],World[11]);
-        if(K==Frames)UE_LOG(LogTemp,Display,TEXT("Rigid sample KKRuntimePoseBank who=%s bone=%s part=%d: follow recomputed in %u of %u samples, moved in %u"),OKRigidTagWhoText(),*Part.RigidFollow,Part.NativePart,F.Recomputed,Samples,F.Moves);}}F.Ready=true;}
+        // the same sample in the head's frame: what is drawn is Follow x inv(Bind) x baked vertex, so every vertex keeps its
+        // place on the head exactly when Follow x inv(Head) stays the same; how far it drifts over the bank is the reading
+        float HeadW[16];FVector HeadOrigin(0);
+        if(Session.BoneWorldMatrix(FString(TEXT("cf_s_head")),HeadW)){const FMatrix Rel=OKSkinPaletteToUnreal(World)*OKSkinPaletteToUnreal(HeadW).Inverse();
+         if(!F.HasRel){F.HasRel=true;F.FirstRel=Rel;}
+         F.RelMove=FMath::Max(F.RelMove,(Rel.GetOrigin()-F.FirstRel.GetOrigin()).Size());
+         for(int32 RA=0;RA<3;++RA)for(int32 RB=0;RB<3;++RB)F.RelTurn=FMath::Max(F.RelTurn,FMath::Abs(Rel.M[RA][RB]-F.FirstRel.M[RA][RB]));
+         HeadOrigin=Rel.GetOrigin();}
+        if(K==0||K==Frames/2||K==Frames)UE_LOG(LogTemp,Display,TEXT("Rigid sample KKRuntimePoseBank who=%s bone=%s part=%d sample=%u/%u t=%.3f follow=(%.4f,%.4f,%.4f) in cf_s_head=(%.4f,%.4f,%.4f)%s"),OKRigidTagWhoText(),*Part.RigidFollow,Part.NativePart,K,Samples,Time,World[3],World[7],World[11],HeadOrigin.X,HeadOrigin.Y,HeadOrigin.Z,F.HasRel?TEXT(""):TEXT(" (no cf_s_head)"));
+        if(K==Frames)UE_LOG(LogTemp,Display,TEXT("Rigid sample KKRuntimePoseBank who=%s bone=%s part=%d: follow recomputed in %u of %u samples, moved in %u; in cf_s_head its transform drifts at most %.5f (origin) and %.6f (rotation element) over the bank%s"),OKRigidTagWhoText(),*Part.RigidFollow,Part.NativePart,F.Recomputed,Samples,F.Moves,F.RelMove,F.RelTurn,F.HasRel?TEXT(""):TEXT(" (no cf_s_head: not measured)"));}}F.Ready=true;}
      if(!F.SlotReady[M.SlotIndex]){auto& Matrix=F.Slots[M.SlotIndex];Matrix=F.Rigid;if(Part.RigidFollow.IsEmpty()&&!OKExactPaletteMatrix(F.Raw,F.Matrices,M.Slot,Matrix))return Fail(TEXT("Runtime signed palette slot missing"));F.SlotReady[M.SlotIndex]=1;}
      T=OKSkinPaletteColumnContinuous(F.Slots[M.SlotIndex],M.Axis,Previous[B]);
     }

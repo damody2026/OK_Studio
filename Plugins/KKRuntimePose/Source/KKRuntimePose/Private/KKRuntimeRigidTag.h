@@ -19,12 +19,13 @@ struct FOKRigidTagScope {
  ~FOKRigidTagScope(){OKRigidTagWho()=Saved;}
 };
 inline const TCHAR* OKRigidTagWhoText(){const FString& W=OKRigidTagWho();return W.IsEmpty()?TEXT("?"):*W;}
-// -OKRigidSamples=<bone>: the pose bank also logs that bone's follow at its first, middle and last sample and how many
-// of its samples recomputed it (off by default).
-inline bool OKRigidSampleBone(const FString& Bone){
- static const FString Want=[]{FString V;FParse::Value(FCommandLine::Get(),TEXT("OKRigidSamples="),V);return V;}();
- return !Want.IsEmpty()&&Bone==Want;
-}
+// -OKRigidSamples=<bone>[,<bone>...]: the pose bank also logs those bones' follow at their first, middle and last sample,
+// how many of its samples recomputed it, and how far it drifts in the head's frame; it bakes again instead of loading
+// the disk cache (off by default).
+inline const FString& OKRigidSampleWant(){static const FString Want=[]{FString V;FParse::Value(FCommandLine::Get(),TEXT("OKRigidSamples="),V,false);return V;}();return Want;}
+inline bool OKRigidSamplesOn(){return !OKRigidSampleWant().IsEmpty();}
+inline bool OKRigidSampleBone(const FString& Bone){ // a comma list: -OKRigidSamples=a_n_headside,a_n_neck
+ static const TArray<FString> Bones=[]{TArray<FString> B;OKRigidSampleWant().ParseIntoArray(B,TEXT(","));return B;}();return Bones.Contains(Bone);}
 #define OK_RIGID_WRITER_TAG(Bone,Fmt,...) do{ \
   static FCriticalSection OKRigidTagLock; static TMap<FString,double> OKRigidTagLast; \
   const FString OKRigidTagBone(Bone); const FString OKRigidTagKey=OKRigidTagWho()+TEXT("|")+OKRigidTagBone; \
