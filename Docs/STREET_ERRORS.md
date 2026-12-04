@@ -3591,13 +3591,13 @@
 
 | 編號 | 狀態 | 落地 commit | 守門 | 反面測試 | 備註 |
 |---|---|---|---|---|---|
-| #13、#16 前半 | 落地，守門＋反面都有（遊戲內沒有獨立驗收） | 90842dc22（ok-game-mcp `game_goto`） | `goto_tests` 4 項（cargo） | 有：拿掉樓層判斷，`a_girl_a_floor_up_is_not_reached` 失敗 | 是工具修正（MCP），不是遊戲行為 |
+| #13、#16 前半 | 已結（憑據是守門＋反面，不是畫面；協調者 R26） | 90842dc22（ok-game-mcp `game_goto`） | `goto_tests` 4 項（cargo） | 有：拿掉樓層判斷，`a_girl_a_floor_up_is_not_reached` 失敗 | 是工具修正（MCP），不是遊戲行為 |
 | #16 後半 | 已結：不是缺陷 | — | — | — | 本檔「攻略 R2 #16 後半」一節 |
-| #22 | 落地，守門＋反面都有 | ce5ac5583 | ok-rules `intimacy_lover_only` 加各階段 `intimacy` 斷言 | 有：`intimacy` 改成永遠 true，列出 stranger 與 friend | 遊戲內 Play-20261204T065938 |
+| #22 | 已結（憑據是守門＋反面，不是畫面；協調者 R26） | ce5ac5583 | ok-rules `intimacy_lover_only` 加各階段 `intimacy` 斷言 | 有：`intimacy` 改成永遠 true，列出 stranger 與 friend | 遊戲內 Play-20261204T065938 |
 | #24 | 落地未驗 | d706747d2 | 無 | 無 | 只記錄兩個 UE 目標編譯成功 |
 | #26 | 落地未驗 | e484cd3e3 | 無 | 無 | 只記錄編譯成功（stage conq1204fix26a） |
 | #27 | 落地未驗 | 8f20f86fb；自測 2bcb166c5 | 自測只是讓 log 自己說清楚，不是斷言 | 無 | 只記錄編譯成功 |
-| #29 | 落地，守門＋反面都有 | d75d200b6；3d4bc6367 | spec `FavorDeltaNeverHides`；cargo `favor_by_outcome` | 有：格式化改回整數四捨五入 ⇒ Fail；stage 1 的 favor 歸零 ⇒ 列出 3 格 | |
+| #29 | 已結（憑據是守門＋反面，不是畫面；協調者 R26） | d75d200b6；3d4bc6367 | spec `FavorDeltaNeverHides`；cargo `favor_by_outcome` | 有：格式化改回整數四捨五入 ⇒ Fail；stage 1 的 favor 歸零 ⇒ 列出 3 格 | 上一版這列寫「反面沒記錄」是我的錯，見本節開頭的更正 |
 | #32 | 落地未驗（有一次遊戲內讀數，沒有守門） | 1fed79164（只改文字表）；3138d8252（按關係階段） | 無 | 無 | 1fed79164 有遊戲內對陌生人秋無際的 trace 讀數 |
 | #41 | 已結：沒有立案 | — | — | — | RULINGS:268「已修 ⇒ 不立 #41」 |
 | #4、#6、#7、#18、#43、#44 | 狀態不明 | — | — | — | 上面的範圍裡只有 RULINGS:1641（那份清單本身）各 1 筆，其他 0 筆 |
@@ -3622,4 +3622,25 @@
   - 這一輪改用同一種量：照 419 cm、俯角 18°，鏡頭應該在焦點水平外 398 cm、上方 129 cm。實測鏡頭離她的 root 水平 254 cm、高 117 cm，**對不上**。拿實測位置與俯角反推，鏡頭離一個大約在她腳上方 35 cm 的點約 267 cm。這和「只拍到大腿以下」一致。
   - ⇒ `FrameCamera` 之後，**還有別人改過焦點與距離**。誰改的沒讀到：`OKInteractionMode.cpp` 402 那支要控制端點送 `orbit` 才會跑，這次沒送；滑鼠拖曳、滾輪沒碰。這是下一個要讀的寫入者。
 - **「畫面裡沒有他」是刻意藏的，不是出框也不是沒畫**：`OKHScene.cpp` 413～414 的註解是「Him out of the picture as in the original caress」：愛撫（Mode 0）照原作把他藏起來，`PoseFailed`（1711）也一樣。進一對一的預設姿勢是「站立愛撫」，所以兩輪三張圖裡沒有他，在這個姿勢下是設計，不是缺陷。12-01 回報的「看不到她也看不到他」裡，「看不到他」這一半屬於這一類；「看不到她」那一半，才是鏡頭的問題。
-- **這一輪沒讀到的**：`FrameCamera` 之後改焦點與距離的寫入者；坐著狀態下的整片牆。
+- **這一輪沒讀到的**：`FrameCamera` 之後改焦點與距離的寫入者；坐著狀態下的整片牆。（第三輪已讀到寫入者，見下一節。）
+
+## 2026-12-04：一對一取景第三輪——相機寫入者標籤：`FrameCamera` 之後是 `FramePairedPose`；藏他的正控；坐著那一趟沒重現整片牆
+
+- 事前登記：`c-conquest_registration_camwriters.md`。stage conq1204camw（staged_at 1790000000，暫用），stage 裡放了 host 的 pdb，呼叫堆疊才解得出 file:line。
+- **工具（只印，不改行為）**：`KK_CAM_WRITER()` 站（`KKPreviewActor.h`）。放站的函式：`KKPreviewActor.cpp` 的 `ApplyOrbitCamera`／`SetupStudioView`／`OrbitMouse`／`OrbitZoom`／`FrameCurrentPose`／`FrameCurrentPoseRealtime`／`FramePairedPose`；`OKInteractionMode.cpp` 的 HerView、試衣分支、原地分支、`hscene` 的 `orbit`；`OKHScene.cpp` 的 `FrameCamera`／`LookAtCrotch`／`LookAtFace`。站會巢狀，印出來是整條鏈。另外 StudioCam 的根元件掛了 `TransformUpdated`：`ok.CamWriters 1` 時**每一次移動都印**，沒標站的路徑印 `untagged`，並附呼叫堆疊（每次開關最多 400 行，同一條路徑連續重複只計數）。所以沒命名的路徑也會出現在輸出裡。
+- **反面測試（過了）**：一對一中先送 `hscene orbit`，再送 `face_cam`。兩行的最內站分別是 `OKInteractionMode.cpp:398 > KKPreviewActor.cpp:11936` 與 `OKHScene.cpp:3843 > KKPreviewActor.cpp:11936`，是兩個不同的地方；呼叫堆疊也各自指到 `HSceneControl` 402 與 `LookAtFace` 3852。
+- **進一對一時的寫入者與順序（量到，兩趟都一樣）**：Play-20261204T205854 胡桃（男生宿舍）、Play-20261204T210204 三月七（學生餐廳）。兩趟的前三項相同，**都沒有 `untagged`**（第 4 項只在胡桃那趟看得到：重複次數要等下一個不同的寫入才會印出來，三月七那趟之後就關遊戲了）：
+  1. `OKInteractionMode.cpp:599`（原地分支）`> ApplyOrbitCamera`：從原點附近搬到她的位置。
+  2. `OKHScene.cpp:3922`（`FrameCamera`，由 `TickScene` 1896 叫）`> ApplyOrbitCamera`：俯角 18°。
+  3. `KKPreviewActor.cpp:13154`（`FramePairedPose`）：呼叫者是 `UOKCharacterController::OnPairStateSelected`（`OKGalleryWidget.cpp` 3649），由 `UComboBoxString::HandleSelectionChanged` 觸發，也就是**姿勢下拉選單的選取變更**。它不經過 `ApplyOrbitCamera`，直接 `SetActorLocationAndRotation`，並 `ResetOrbit` 重設焦點與距離。
+  4. 第 3 項再一次（log 的「previous repeated 1 times」）。
+  - 每次換姿勢也會再跑一次第 3 項（胡桃換「立位」時有一行）。
+  - ⇒ 第二輪「`FrameCamera` 之後還有別人改過焦點與距離」，那個寫入者就是 `FramePairedPose`。讀數：胡桃那趟 `FrameCamera` 把鏡頭放在離她 root 水平 398 cm 處，`FramePairedPose` 之後變成水平 308 cm、高 131 cm。三月七那趟從 (69733.6, 42654.4, 1424.7) 移到 (69825.1, 42609.8, 1336.6)。焦點與距離本身仍然讀不到（不是 UPROPERTY），所以「為什麼取到腰以下」還沒有量；這一節只回答「誰寫的、照什麼順序」。
+- **藏他的正控（量到）**：胡桃換到「立位」（mode 2，不走 Mode 0 的藏他分支）之後，他的 actor `bHidden = False`。愛撫時是 True。**但畫面上還是看不到他的身體**：他的 `BodyMesh`、`HeadMesh`、`Part_1`～`Part_8` 全是 `bVisible = False`，只看得到插入用的部件（`shot.0003`）。所以「愛撫藏他」這個 actor 層的開關確實到得了；可是在立位（還沒插入的 Idle）下，他的身體在元件層也是不可見的。這是另一個開關，沒讀是誰關的。
+  - 截圖：`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261204T205854\control_shots\shot.0001.png`（愛撫，只拍到她膝上到腳）、`shot.0003.png`（立位，原尺寸）。
+  - 順帶看到（沒查）：立位那張右邊床鋪上還有一個胡桃，看得到她的背面。
+- **坐著重現（一趟，沒重現）**：三月七在學生餐廳吃飯（`facility_eat`，坐著，`shot.0002` 確認）。`hscene open` 進一對一後，「整片牆」**沒有出現**：剛載入時兩人都是 T 字、疊在同一點、站在桌上（`shot.0003`）；穩定後只拍到她胸口以下到腳，她站在桌子與椅子之間（`shot.0004`）。
+  - 截圖：`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261204T210204\control_shots\shot.0003.png`、`shot.0004.png`。
+  - 依協調者 R26，停在這句：**症狀②（只拍到她身體的一段）在站立、彎腰、坐著三種姿勢都出現；「整片牆」只有 12-01 一次坐著的紀錄**。不再重跑，等它自己再出現。
+  - 偏離登記：學生餐廳是校內的餐廳，不是街上的店。我把「坐在室內的用餐位」當成「坐在店裡」。
+- **還沒做的**：修法（照 R26，三項都做完才討論）。修法的形狀已知：共用試衣分支的 12 方向射線放置（`OKInteractionMode.cpp` 584～595）。`HideWallsInTheWay` 只看 H 道具（預設 0 個）是另一列。新的讀數加上一條：鏡頭的最後寫入者是 `FramePairedPose`，所以只改原地分支的放置，會被後面的 `FramePairedPose` 蓋掉。
