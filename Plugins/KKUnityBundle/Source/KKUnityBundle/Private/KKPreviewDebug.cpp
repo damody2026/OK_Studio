@@ -382,8 +382,11 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKPoisonMipsCommand(TEXT
 		// or dark (odd b) gray background, and down its middle half, every 1/16 in v, four cells top to bottom holding
 		// b's bits from bit 3 to bit 0 (red square = 1, blue square = 0). Band 0's background is yellow instead of gray,
 		// so left and right cannot be swapped.
+		// "codeu" is the same ruler on one uniform mid-gray background (no step at any band edge, so whatever step the
+		// screen shows at a band edge is the renderer's), with band 0's squares green instead of a yellow background.
 		TArray<FString> Words = Args;
-		const bool bCode = Words.Num() > 0 && Words.Last().Equals(TEXT("code"), ESearchCase::IgnoreCase);
+		const bool bUniform = Words.Num() > 0 && Words.Last().Equals(TEXT("codeu"), ESearchCase::IgnoreCase);
+		const bool bCode = bUniform || (Words.Num() > 0 && Words.Last().Equals(TEXT("code"), ESearchCase::IgnoreCase));
 		if (bCode) Words.Pop();
 		const bool bGrid = bCode || (Words.Num() > 0 && Words.Last().Equals(TEXT("grid"), ESearchCase::IgnoreCase));
 		if (bGrid && !bCode) Words.Pop();
@@ -433,14 +436,16 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKPoisonMipsCommand(TEXT
 								{
 									const int32 Band = FMath::Clamp(int32(U * 16), 0, 15);
 									const double BU = U * 16 - Band; // 0..1 across the band
-									const uint8 G = (Band % 2) ? 90 : 200;
-									P[0] = Band == 0 ? 0 : G; P[1] = Band == 0 ? 255 : G; P[2] = Band == 0 ? 255 : G; P[3] = 255;
+									const uint8 G = bUniform ? 150 : ((Band % 2) ? 90 : 200);
+									const bool bYellow = Band == 0 && !bUniform;
+									P[0] = bYellow ? 0 : G; P[1] = bYellow ? 255 : G; P[2] = bYellow ? 255 : G; P[3] = 255;
 									const double CV = V * 64 - FMath::FloorToDouble(V * 64); // 0..1 down one cell (1/64 in v)
 									const int32 Cell = int32(FMath::FloorToDouble(V * 64)) % 4; // 0 = bit 3
 									if (BU > 0.25 && BU < 0.75 && CV > 0.2 && CV < 0.8)
 									{
 										const bool bOne = ((Band >> (3 - Cell)) & 1) != 0;
 										P[0] = bOne ? 0 : 255; P[1] = 0; P[2] = bOne ? 255 : 0;
+										if (bUniform && Band == 0) { P[0] = 0; P[1] = 255; P[2] = 0; } // green: band 0
 									}
 									continue;
 								}
