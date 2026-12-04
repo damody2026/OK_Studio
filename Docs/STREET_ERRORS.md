@@ -2999,3 +2999,22 @@
   - (1) d3／d4 的 room_dorm 是不是比照 #37 排除；
   - (2) 座位被房間地點擁有時該留在 public，還是要進房間地點；
   - (3) 守門③是否要加上 public 座位數。
+
+## 2026-12-04：攻略 R2 #33 六續——五續的「1,077 個 public 座位真的消失」也是壞尺子；排程看得到的只有 13 個地點、52 個座位
+
+- **更正五續**：五續判「真的消失」用的是「2 m 內有沒有第一個 kind 相同的列」。房間原有的沙發、椅子錨點第一個 kind 不一定是 seat，所以這把尺子也壞了。
+- **精確的判准**：建置把座位併進房間原有的錨點時，會把量到的臀部位置原樣寫進那個錨點的 `seat_pos`（`build_street_city_places.lua` 1144）。以「R1 有沒有一列帶著完全相同的 `seat_pos`」重量 R0→R1 消失的 1,167 個 public 座位：
+  - **1,163 個併進了房間原有的座位錨點**：d3 416、d4 416、r1 120、r2 120、套房 8，其餘店家樓上住家各 2；被併的那列 1,125 個含 seat，38 個是 dining／feed／seat_face。
+  - **真正沒了的是 4 個**。
+- **壞尺子影響面**（「60 cm 內任何 kinds 都算併入」，scratchpad `gone33.lua`／`gone33c.lua`）：
+  - 作廢：#33 續 (a) 的「2,754 併入／52 真丟」、(a') 的「消失 2,184 多半是改名或併入」、三續 rooms2 的「1,408 併入／4 真丟」（4 這個數碰巧對）。
+  - 要另標：#33 續的 20 列手判只從「換地點的列」抽樣，沒涵蓋消失的列；#37 寫的「會移到各房間」是 kinds 計數，沒驗證是移過去還是不見。
+  - 沒用它、仍成立的：kinds33 的逐地點計數（守門①③的數字），#39 與重疊 42／39 的框內判定，#40。
+- **排程實際用到的地點**（讀碼）：`SpotFor`（`OKStreetSocialSchedule.inl` 52）經 `OKStreetFindPlace` 只取 `city_places.json` 的 113 個遊戲地點，用各自的 `P->Anchors`。房間地點與 public 都不在裡面。
+  - `city_anchors.json` 只給 ok-rules 的 anchor_* 請求用，UE 只發一種：`OKStreetWaterSpots`，不分地點按距離找附近的廁所與淋浴。
+  - ⇒ public 座位改歸房間，對排程沒有影響。
+- **排程看得到的落地範圍**（`city_places.json` R0→R1）：13 個遊戲地點共少 52 個座位，其餘 100 個地點不變。
+  - cafeteria 99→93、library 59→51、civic 119→111、onsen 40→32
+  - cafe 34→32、restaurant 34→32、bookstore 8→6、conveni 6→4、lottery 6→4、snack 4→2、drinkshop 3→2
+  - fruitshop 2→0、petshop 2→0（兩家原本的座位都在店樓上 3F 的住家）
+- **待協調者重定範圍**，規則仍未提交。
