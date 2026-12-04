@@ -1,4 +1,4 @@
-//! Textures from list catalogues and clothes create slots: emblems, catalogue PNG loaders, runtime row order, the clothes create bake and overlays.
+﻿//! Textures from list catalogues and clothes create slots: emblems, catalogue PNG loaders, runtime row order, the clothes create bake and overlays.
 use super::*;
 
 /// ChangeCustomEmblem assigns a texture from mt_emblem to renderers using
@@ -539,22 +539,88 @@ pub(crate) fn png_from_bundle(
     head_texs: &[(String, Vec<u8>)],
     body_texs: &[(String, Vec<u8>)],
 ) -> Option<Vec<u8>> {
+    // `OK_TEXSRC=1` names, per call, which source answered and under what matched name. This exists because the
+    // two clothes-bake branches do NOT resolve a key the same way: the GPU branch (`named_texture_gpu`) reads the
+    // garment's own bundle and nothing else, while this function consults the head and body texture pools FIRST --
+    // and `pick_named_png` matches on `tex_name_rank`, which gives a bare PREFIX relation 400 points
+    // (`unity/textures.rs:395`). So a head/body texture merely prefix-related to the wanted name is returned here
+    // in preference to the garment bundle's exactly-named one, and the garment bundle is never even reached.
+    // Measured 2026-12-04 on KKS k03 (`o_shorts_a`): the GPU bake came out 2048x1024, the CPU replay 1024x512.
+    // This matters for the Koikatsu 1 cards specifically: KK's `Shader Forge/create_topN` is a different ABI, the
+    // GPU branch refuses it, so on KK EVERY garment goes through this function and this pre-emption is always
+    // live with nothing to compare it against.
+    //
+    // The line prints the matched name and rank, not just "head"/"body": a pool answering is only a defect when
+    // the match is inexact, and an exact hit in the body pool is the same image the bundle would have given.
+    let diag = std::env::var_os("OK_TEXSRC").is_some();
+    // The dimensions come from the PNG's own IHDR (bytes 16..24, big-endian), not from a decode: the point is to
+    // compare this branch's pixel count against the GPU branch's `Texture2D` mip 0, and a decode would be the
+    // expensive way to read two integers. A header too short to hold them prints `?x?` rather than 0x0, so a
+    // parse failure cannot be mistaken for a 0-sized image.
+    let ihdr = |b: &[u8]| -> String {
+        if b.len() < 24 || &b[1..4] != b"PNG" {
+            return "?x?".to_owned();
+        }
+        let n = |o: usize| u32::from_be_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+        format!("{}x{}", n(16), n(20))
+    };
+    let say = |src: &str, matched: &str, bytes: &[u8]| {
+        if diag {
+            let rank = names
+                .iter()
+                .map(|w| crate::unity::tex_name_rank(matched, w))
+                .max()
+                .unwrap_or(0);
+            // When this branch answered from vanilla `abdata`, name the zipmod that overrides the same bundle, if
+            // any. That is the difference between "there is an override" and "I infer one": `png_from_ab` goes
+            // straight to `game_root/abdata/<ab>` (`entries.rs:754`) and never calls `override_bundle_source`,
+            // while the GPU resolver does (`clothes_texture.rs:57`) -- so a zipmod replacing a whole garment
+            // bundle is honoured by the GPU branch and ignored by this one. Diag-only: the lookup walks `mods`,
+            // which an open must never do.
+            let over = if src == "bundle" {
+                match crate::mods::override_bundle_source(&game_root.join("mods"), ab) {
+                    Some(p) => format!("  OVERRIDE_IGNORED={}", p.display()),
+                    None => "  no_override".to_owned(),
+                }
+            } else {
+                String::new()
+            };
+            eprintln!(
+                "ok-extract: TEXSRC want={names:?} ab={ab} -> src={src} matched={matched} \
+                 rank={rank} size={} bytes={}{}{}",
+                ihdr(bytes),
+                bytes.len(),
+                if rank > 0 && rank < 1000 { "  INEXACT" } else { "" },
+                over
+            );
+        }
+    };
     // Sideloader png overrides the bundle asset of the same name.
     if let Some(b) = sideloader_png(zip, game_root, ab, names) {
+        say("sideloader", names.first().copied().unwrap_or(""), &b);
         return Some(b);
     }
-    if let Some((_, b)) = pick_named_png(head_texs, names) {
+    if let Some((n, b)) = pick_named_png(head_texs, names) {
+        say("head_pool", &n, &b);
         return Some(b);
     }
-    if let Some((_, b)) = pick_named_png(body_texs, names) {
+    if let Some((n, b)) = pick_named_png(body_texs, names) {
+        say("body_pool", &n, &b);
         return Some(b);
     }
     if let Some(zip) = zip {
-        if let Some((_,b))=crate::unity::named_png_from_zip(Path::new(zip),ab,names){
+        if let Some((n,b))=crate::unity::named_png_from_zip(Path::new(zip),ab,names){
+            say("zip", &n, &b);
             return Some(b);
         }
     }
-    png_from_ab(game_root, ab, names, &[])
+    let got = png_from_ab(game_root, ab, names, &[]);
+    // A "no" here has to be distinguishable from the instrument not running, so the miss prints too.
+    match &got {
+        Some(b) => say("bundle", names.first().copied().unwrap_or(""), b),
+        None => say("NONE", "-", &[]),
+    }
+    got
 }
 
 /// Runtime sampling/upload uses PNG row order, like native ReadPixels PNGs.

@@ -51,13 +51,26 @@ pub(crate) fn named_texture_gpu(game:&Path,entry:&ListEntry,ab:&str,name:&str)->
         if !character_hi_poly() {if let Some(tex)=parsed.texture_gpu_named(&format!("{name}_low")){return Some(tex);}}
         parsed.texture_gpu_named(name)
     };
-    entry.extra.get("__zip").map(|z|Path::new(z).to_path_buf())
+    let got = entry.extra.get("__zip").map(|z|Path::new(z).to_path_buf())
         .and_then(|z|crate::unity::parse_bundle_zip_cached(&z,ab))
         .and_then(&read)
         .or_else(||crate::mods::override_bundle_source(&game.join("mods"),ab)
             .and_then(|z|crate::unity::parse_bundle_zip_cached(&z,ab))
             .and_then(&read))
-        .or_else(||crate::unity::parse_bundle_path_cached(&game.join("abdata").join(ab)).and_then(&read))
+        .or_else(||crate::unity::parse_bundle_path_cached(&game.join("abdata").join(ab)).and_then(&read));
+    // `OK_TEXSRC=1`: the GPU half of the pair that `catalog_textures::png_from_bundle` prints. The two branches of
+    // the clothes bake resolve a key through different code, and the bake's output size is this texture's mip 0
+    // on the GPU side but the decoded PNG's size on the CPU side -- so when they disagree the replay is not a
+    // replay of the same image. Printing both halves under one env var is what makes that comparable instead of
+    // inferred. `None` prints too: an unresolved GPU texture is why the CPU branch runs at all, and it must not
+    // look the same as the instrument not running.
+    if std::env::var_os("OK_TEXSRC").is_some() {
+        match &got {
+            Some(t)=>eprintln!("ok-extract: TEXSRC-GPU want={name} ab={ab} -> size={}x{} format={} mips={}",t.width,t.height,t.format,t.mips),
+            None=>eprintln!("ok-extract: TEXSRC-GPU want={name} ab={ab} -> NONE"),
+        }
+    }
+    got
 }
 
 pub(crate) fn clothes_gpu_bake(game:&Path,entry:&ListEntry,main_key:&str,mask_key:&str,colors:[[f32;4];4],patterns:&[ClothesPatternSrc])->Result<Vec<u8>,String> {
