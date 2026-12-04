@@ -424,7 +424,14 @@ local function main()
                         -- command. key=value, not JSON: Windows PowerShell 5.1 drops inner double quotes on the way here.
                         local body = { action = "camera" }
                         for k, val in camargs:gmatch("([%w_]+)=(%S+)") do
-                          body[k] = (val == "true" and true) or (val == "false" and false) or tonumber(val) or val
+                          if val:find(",", 1, true) then
+                            -- a list of numbers, e.g. focus=0,0,102.29 (the reader's camera wants focus as [x, y, z])
+                            local list = {}
+                            for n in val:gmatch("[^,]+") do list[#list + 1] = tonumber(n) or n end
+                            body[k] = list
+                          else
+                            body[k] = (val == "true" and true) or (val == "false" and false) or tonumber(val) or val
+                          end
                         end
                         vr, vgood = call("reader_call", body)
                       else
