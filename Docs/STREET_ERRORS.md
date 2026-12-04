@@ -3674,3 +3674,32 @@
   - 截圖：`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261204T212945\control_shots\shot.0002.png`。
   - 依 R27 停在這三句：**症狀②（只拍到她身體的一段）在站立、彎腰、坐著三種姿勢都出現**；**飲料店坐著這一趟，前景有大片物件但不是整片**；**「整片牆」只有 12-01 一次的紀錄**。不再重跑。
 - **修法（還沒落）**：落點要在最後一個寫入者 `FramePairedPose` 之後，或包含它（R27）。新的讀數指向它的輸入：它框的是 90 cm 高的關節框，不是她畫面上的身高。
+
+## 2026-12-04：一對一取景第五輪（R28）——鏡子是玩家存的 H 設定；90 cm 的框是過渡中的真姿勢；336／326 是關節在兩次之間又動了
+
+- 事前登記：`c-conquest_registration_jointz.md`。stage conq1204jz（暫用），沙盒 conq48_1204a，Play-20261204T215321。
+- **① `ok.HScene.Mirror=1` 是誰設的（讀紀錄＋讀碼，量到）**：
+  - 我在 6 份 log 裡下過的主控台指令只有 `ok.CamWriters`／`ok.VisWriters`、`getall`／`displayall`，以及 212945 那一行 `ok.HScene.Mirror`。最後那一行**不帶值**，只是查詢，而且下在 `mirror 1 up` 之後一分鐘。每一趟都是新的程序，cvar 不會跨趟留下來。⇒ 不是我的 `game_exec`。
+  - 程式預設是 0（`OKHScene.cpp:193`）。設成 Console 優先序的路徑：`HSettingsLoad`（`OKHScene.cpp:335`）用 `ECVF_SetByConsole` 讀 `HSettings.ini`，所以 `LastSetBy: Console`。
+  - 檔案來源：`Tools/run_street_social_development.lua:648～654`，沙盒或控制模式啟動時，把玩家共用的 `%LOCALAPPDATA%\OpenKoikatsu\HSettings.ini` **複製**進沙盒，之後就用沙盒裡那份。共用那份（12-02 02:56 寫入）記著 `Mirror=1`、`MirrorYaw=55`、`MirrorDistance=74`、`Mirror2=1`、`Mirror2Yaw=325`、`Mirror2Distance=64`；兩個沙盒（conq48_1204a、全新的 conqcamw_1204a）的副本內容相同，修改時間也相同。
+  - ⇒ 鏡子不是我的儀器造出來的，也不是程式預設，是**玩家存下來的 H 設定**（誰在 12-02 02:56 打開的沒查）。所以「多出來的角色」這一列成立，但性質是「玩家設定開著兩面鏡子，鏡子擺到鏡頭看得到、又不像鏡子的地方」，不是「預設就開著鏡子」。分母不變（7 次進入，看得到 3 次）。
+- **② 90 cm 的框為什麼是 90 cm（量到，第一分支）**：新 log `OK capture joints` 印出 head／hips／toes_L 的世界 z，session（框用它建）與畫面骨架 `BodySkel` 各一份。她的 root 是 1212.8。
+
+  | 時刻（frame） | 她 head | 她 hips | 他 head | 他 hips | 縮放 |
+  |---|---|---|---|---|---|
+  | 17401（進入前一刻） | 1359.7 | 1325.0 | — | — | 1.00 |
+  | 17406 第一次 `FramePairedPose` | **1266.3** | 1237.0 | **1224.3** | 1220.4 | 1.00 |
+  | 17406 第二次 `FramePairedPose` | 1266.6 | 1235.5 | **1263.0** | 1231.5 | 1.00 |
+  | 17417 起（之後每 10 幀） | 1371.1 | 1333.2 | — | — | **1.10** |
+
+  - session 與畫面骨架兩份完全相同（差 ≤ 0.4 cm），所以框是用這些點建的，空間換算也沒問題。**那一刻的姿勢就是 90 cm 高**：她的頭只在 root 上方 53 cm，他的關節全擠在 1220 附近。
+  - 11 幀之後，她變成站著的愛撫姿勢（頭 1371），縮放也從 1.00 變成 1.10，此後不再呼叫 `FramePairedPose`。
+  - ⇒ `FramePairedPose` 在 `PairedPlayback->Start` 之後立刻框（`OKGalleryWidget.cpp` 3643→3648）。那時配對動作的第一個姿勢與縮放都還沒真正套上，框到的是過渡中的姿勢。是 R28 判別式的**第一分支**（session 的姿勢還不是畫面最後的姿勢），不是空間或比例錯。
+- **③ 336／326：輸入裡有沒有它自己上一次的輸出（量到＋讀碼）**：
+  - 兩次呼叫在同一幀（17406），`OK capture projection` 兩次相同（fov 50、scale_x 2.144507、scale_y 3.812458），鏡頭俯角與方向也相同（18°、yaw 116.6）。`OkFitCaptureRig` 的非上半身框把距離從 1 起算，不讀鏡頭位置；它唯一讀到的「上一次輸出」是鏡頭的旋轉，而兩次的旋轉相同。
+  - 變的是關節：他的頭從 1224.3 變成 1263.0、hips 從 1220.4 變成 1231.5，她的 hips 從 1237.0 變成 1235.5。框的 min z 從 1200.3 變成 1205.0，中心從 1245.3 變成 1247.8。
+  - ⇒ 336 → 326 不是「它讀到自己上一次的輸出」，是**兩次呼叫之間，姿勢在同一幀裡又被推進了一步**（第二次 `Start` 套了一部分他的姿勢）。兩次呼叫來自同一條路徑：`OnPairStateSelected` 由 `UComboBoxString::HandleSelectionChanged` 叫，同一幀被叫兩次。
+  - 另一個量到的事實：212945 與 215321 兩趟的數字**一模一樣**（336.4、326.4，框的 min／max 到小數第二位都相同）。所以跨趟是決定的，同一幀內的差異也是決定的。
+  - 依 R28，這兩個數字都不當守門，也不拿來推別的。
+- **新工具（只印）**：`OK capture joints`（`AppendJointFramePoints`，`ok.CamWriters 1` 時）。它也被布料的場景查詢每 10 幀叫一次（`PublishFlexScene` 8882），所以開著時 log 會多。
+- **修法（還沒落）**：落點要在最後一個寫入者之後或包含它（R27）。量到的成因是「框的時間點早於姿勢與縮放套上」。
