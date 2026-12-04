@@ -12468,3 +12468,21 @@ verify81 的五步全绿（cargo check ×2、cargo test --release --lib、两个
 `correct_arm` 为真 ⇒ 0.92）。
 「读一个预设值要读到那一段的末尾」这条规矩的新落点是**测试 fixture**：
 它旁边就有断言，而断言的是**输出**，两个值在同一个 `assert` 的上下两行。
+
+## 2026-12-04　立案：一个时好时坏的守门，它也会在真的坏掉时放行
+
+`unity::tests::bundle_path_cache_validates_file_and_parser_lifetime`（`Tools/ok-extract/src/unity/tests.rs:52`）
+在 `cargo test --release --lib` 全量里红过，**单独跑是绿的**；断言是 `Arc::ptr_eq`。
+
+**归属还没建立。** 两个候选机制都在本轮没动过的档里：
+`unity.rs:3105` `sync_bundle_cache` 会整个行程抹掉 `BUNDLE_CACHE_GENERATION`
+（`clear_bundle_cache` 有 17 个生产呼叫者），以及 `:3106` `gamefs::canonicalize` 的全域状态
+——全量并行跑时别的测试呼到任一个，这条的 `Arc` 就不再是同一个。
+
+**所以现在只能写「非决定性；归属未建立」，不可以写「不是这一刀造成的」**：
+一个改动可以**引入**一个 flake，而引入的 flake 看起来就是非决定性。
+决定性的那一次是把改动只还原自己那几个档、在**同一棵完整树**上跑同一个全量
+（`git worktree add --detach` 的树没有不进版控的原作资料，那种测法对依赖本机资料的测试无效）。
+
+不挡主线，不现在修。而**它留在验证行里本身是一个问题**：
+那等于每次提交都带一个会说谎的守门，所以这一笔要修掉，不是长期标注成「已知非决定性」。
