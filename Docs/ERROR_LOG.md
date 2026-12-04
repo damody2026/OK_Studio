@@ -12944,3 +12944,34 @@ C037 實測：`okId` 前後一致（`6efd50c6…0075`），嚴格開卡 ok。
 - 收尾：介面切回 classic（存档值由原本的 `saved=-` 变成 `saved=classic`，效果相同）；游戏目录还原为 `D:/KoikatuSunshinezz`，读回 `user=yes`。
   - 先前一次切到 KK 原作后没有马上还原，被下一个行程继承，开 c12 时才注意到；已还原。
 - 关于 `--k`，一行说清楚：脚本原本的预设是 1090，但这条线的每一趟都明确传了 `--k 980`，所以 1.0204＝1000/980。现在预设是 1000，`k1000/` 那一趟用的就是预设。
+## 2026-12-04　`--k` 的影响范围、legacy 缺件清单的立案、游戏目录还原不再依赖读卡器活着（F 組，f-yvonne，F 树 d80d7c32e 加上本提交）
+
+- **`--k` 偏差的分母**：先拿 `Saved/Tests/` 底下每一个有全身图（`CardNN.shot-full.png`）的输出资料夹，同一张卡的「手臂→脚底」对原作 `KKShotCoord12` 比，得出比例因子；没有全身图的，查 ERROR_LOG／计划书里记的命令。
+  - 共 30 个有全身图的资料夹：
+    - 读卡器拍的 21 个：比值 1.0197～1.0244，都是 `--k 980`（这个量法有 ±0.4 % 的误差）。
+    - `Landmarks1204/k1000` 是 1.0000，已改成 k=1000。
+    - `KKReaderCal1204` 是 0.918，那是 `--calibrate` 那一趟（内含 ×1.25 宽度的变体）。
+    - c07 的两趟（`KKReader07Feet/Same`）读到 1.197：c07 是 Q 版，原作长发让这个量法失效，**判不了**。
+    - `KKShot1204`、`KKShotCoord1204`、`KKMatcap1204`、`KKMatcapCtl1204`、`KKTexInfo1204(b)` 是 1.0000：这些是原作探针自己的输出（有 `coord.tsv`／`output_log.txt`，`KKShot1204` 除外，但它的剪影与原作逐像素同高），不是读卡器拍的。
+    - `KKShotNeg1204` 是 0.236，那一趟是反面测试。
+  - **没有任何一趟落在 1.09**（预设 1090 的那个因子）。
+  - 只有 torso 的那几批（UvRuler、TexMax、KKUTSDbg、BodyMeNormal、MottleDbg、PoisonMips、KKArms 等），记录里写的命令都是 `--ref KKShotCoord12 --k 980`。
+  - ⇒ 这支脚本只有这条线（F 组 B 线）用过，而且一律传 980。**受影响的是所有 2026-12-04 以 980 拍的读卡器图：整体放大 2.04 %。** 只比同一组态 A／B 差（暗斑、细线、贴图）的结论不受影响；拿来跟原作比尺寸的，要先除以 1.0204。
+- **legacy 的缺件清单（立案，3 套里 1 套没涵蓋）**：
+  - 资料其实在：`CheckAbsentMods` 把完整清单写进 `InspectorText`。
+  - 但 `InspectorText` 在 legacy 的 `InspectCol`（`OKGalleryWidget.cpp:802`），而 `InspectCol` 只在卡片清单版面显示，编辑版面是 `Collapsed`。所以开了卡、进了编辑画面，玩家就看不到。
+  - 现在 legacy 的截断行照实写「見 log」，**没有静静截断**。
+  - 要涵蓋它，大约要做的是：在 legacy 的编辑版面（左栏编辑面板底下）放一个可卷动的文字框，显示同一份清单；或者让编辑版面也显示 `InspectCol`。约 30～50 行 C++，**要动版面**，不是改一句字串，要重拍 legacy 的版面对照。
+  - legacy 是留着做对照的旧介面，不挡结案。
+- **游戏目录还原改成不依赖读卡器活着**（`Tools/kk_reader_shots.lua`）：
+  - 原本开跑时就设成 `--game`（每一趟都设自己要的值），收尾的还原放在 `xpcall` 之后，不管成不成功都会跑。但读卡器中途死掉时（c07 GPU hung），那一句 `ui_exec` 送不到任何人，下一个读卡器就沿用了 KK 原作的目录。
+  - 现在还原的回应里没有 `gameroot=` 时，直接改写读卡器开机时读的 `Saved/Config/WindowsEditor/GameUserSettings.ini` 的 `[OKGameRoot] Root=`（函式 `write_root_ini`；`default` 时删掉这个键，和 `ok.ReaderScreen gameroot default` 一样），这时读卡器已经不在，不会互相覆写。
+  - 测试（`scratchpad/test_root_ini.lua`，直接从脚本原文取出这个函式来跑）：取代既有的 `Root=`、段落里没有 `Root=`、没有这个段落、`default` 删键、别的段落的 `Root=` 不动，五种情况。第一次「没有段落」FAIL（多一行空行），修好后 `ALL PASS`。
+  - 「读卡器真的死掉」那条路径**没有实机跑过**。
+  - 手动开读卡器的那几次也照同一个原则：每次开跑先设这一趟要的值，不依赖上一趟有没有还原。
+- `Docs/READER_I18N.md` 加了一段：文字表是开机时读一次的，验收新字串前先重开读卡器。
+- 原作侧的固定参考：`Saved/Tests/KKShotCoord12/` 本来就是原作探针拍的完整 12 张 × 4 个视角，不必重拍。在那个资料夹写了 `REFERENCE.md`，内容包括：
+  - 内容清单
+  - 我们这一侧要一字不差重现的参数：`--k 1000`、scale 100、offset 0、focus-y −37.18、distance 300、视窗 1600×1000、`ui=false` 整张就是 3D 视窗
+  - 每张卡两边的缺件数：c12 原作 47 个、我们 50 个，其余 11 张相同
+  - c07 判法未定

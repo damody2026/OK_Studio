@@ -21,6 +21,35 @@
 local ok = require "ok"
 local path, json, image = ok.path, ok.json, require("ok.image")
 
+-- [OKGameRoot] Root=<value> in the reader's GameUserSettings.ini (KKGameRoot.cpp), written while no reader runs;
+-- "default" removes the key as `ok.ReaderScreen gameroot default` does. Other lines are kept as they are.
+local function write_root_ini(ini, value)
+  local f = io.open(ini, "rb")
+  local text = f and f:read("a") or ""
+  if f then f:close() end
+  local out, in_section, done = {}, false, false
+  for line in (text .. "\n"):gmatch("(.-)\r?\n") do
+    local section = line:match("^%[(.-)%]%s*$")
+    if section then
+      if in_section and not done and value ~= "default" then out[#out + 1] = "Root=" .. value; done = true end
+      in_section = section == "OKGameRoot"
+      out[#out + 1] = line
+    elseif in_section and line:match("^Root=") then
+      if value ~= "default" then out[#out + 1] = "Root=" .. value end
+      done = true
+    else
+      out[#out + 1] = line
+    end
+  end
+  while out[#out] == "" do out[#out] = nil end
+  if in_section and not done and value ~= "default" then out[#out + 1] = "Root=" .. value; done = true end
+  if not done and value ~= "default" then out[#out + 1] = "[OKGameRoot]"; out[#out + 1] = "Root=" .. value end
+  local w = io.open(ini, "wb")
+  if not w then return false end
+  w:write(table.concat(out, "\r\n") .. "\r\n"); w:close()
+  return true
+end
+
 local function main()
   local p = ok.args.parser("Card reader shots matching a KK CharaStudio probe run")
   p:opt("--ref", { help = "the KK probe run (required unless --card-list with --auto-views)" })
@@ -477,7 +506,19 @@ local function main()
   end, debug.traceback)
   if before and before ~= "" then
     local s = call("ui_exec", { command = "ok.ReaderScreen gameroot " .. before })
-    print("game root restored: " .. s:gsub("%s+", " "):sub(1, 200))
+    if s:match("gameroot=") then
+      print("game root restored: " .. s:gsub("%s+", " "):sub(1, 200))
+    else
+      -- The reader died mid-run (2026-12-04: c07 hung the GPU and the run's own restore reached nobody, so the next
+      -- reader came up on the KK install). It is gone now, so its saved choice is written straight into the ini it
+      -- reads at start ([OKGameRoot] Root=, KKGameRoot.cpp); "default" removes the key as the reader's own command does.
+      local ini = ok.root .. "/Saved/Config/WindowsEditor/GameUserSettings.ini"
+      if write_root_ini(ini, before) then
+        print("game root restored in the ini (the reader did not answer: " .. s:gsub("%s+", " "):sub(1, 120) .. "): Root=" .. before)
+      else
+        print("FAIL game root NOT restored: the reader did not answer and " .. ini .. " could not be written")
+      end
+    end
   else
     print("game root NOT restored: the previous value was not read")
   end
