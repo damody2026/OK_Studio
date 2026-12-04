@@ -2761,6 +2761,15 @@
 - **剩下的機制**：`anim.rs` `compile_binding_plan` 解析綁定時先查 avatar 表、查不到再查**角色自己的 rig 路徑**（`rig.paths`），再不行用**骨骼名字**（`rig.by_name`）。所以這 13 條在執行時可能對上胡桃模型裡的節點（例如配件的 N_move），喝飲料時被 clip 蓋成預設值、喝完恢復——與症狀一致，但**還沒證實**。
 - **卡在哪**：要在載入胡桃 outfit 3 的 session 裡印出 `drink_standing` 的綁定計畫實際綁到哪些節點（`steps` 的 id 對回名字）。沒改任何東西。
 
+## 2026-12-04：攻略 R2 #12 再續——綁定計畫實際綁到的節點與影響面：「clip 蓋掉 N_move」不成立（未結案）
+
+- **讀法**：臨時測試（`anim/shared.rs` tests，已撤回、沒提交）用 `ffi::session_open` 開 `StreetHeroines/hu_tao.png` outfit 3，拿它的 `body_skel` 算 `cached_rig_bindings`，照 `compile_binding_plan` 同一個順序（avatar／clip 自帶的 `tos` → `rig.paths` → `rig.by_name`）逐條分類，id 對回節點名字。
+- **drink_standing（581 條 Transform 綁定）**：542 條在 `tos` 裡、也對得上 rig；39 條只靠 `rig.paths` 對上，那 13 個節點是 `cf_pv_hips`、`cf_pv_hand_L/R`、`cf_pv_elbo_L/R`、`cf_pv_leg_L/R`、`cf_pv_knee_L/R`、`cf_pv_foot_L/R`、`cf_pv_heel_L/R`（PV 目標點，每個 × 位置／旋轉／縮放）。`rig.by_name` 這一層 0 條。配件掛點只有 `a_n_neck`（在 `tos` 裡，位置／旋轉／縮放）。**`a_n_headside`、任何 `N_move`／`ca_slot` 都沒有被綁到**。
+- **影響面（clip）**：`RuntimeAnimations/` 與 `library/` 共 960 個 okanim，全部可讀。960／960 都有 `tos` 查不到的 Transform 綁定（共 370,712 條），其中 370,502 條由 `rig.paths` 對上、210 條哪裡都對不上（跳過）。回退落到的節點在胡桃的 rig 上只有 `cf_pv_*`、`cf_d_*`／`cf_s_*` 輔助骨、舌頭 `cf_j_tang_*`、`k_f_*`、`cm_J_dan*` 這幾類；**落到配件節點（`a_n_*`／`N_move`／`ca_slot*`）的 clip：0／960**。clip 會綁到的配件掛點（不論哪一層）：`a_n_neck` 960、`a_n_elbo_L/R`、`a_n_knee_L/R`、`a_n_heel_L/R` 各 933；`a_n_headside` 0／960。
+- **影響面（配件）**：19 張街區女角卡、133 套穿著、1872 個配件，帶 `N_move` 偏移的 890 個（全在 `addMove[0]`）。掛在 clip 會綁到的掛點上、又帶偏移的：`a_n_neck` 21、`a_n_elbo_L/R` 各 1、`a_n_heel_R` 5，共 28／890；這 28 個的掛點本身被 clip 移動（原作也是），偏移是在它下面的 `N_move`，掃到的範圍裡沒有 clip 綁到 `N_move`。帶偏移最多的掛點 `a_n_headside` 422、`a_n_headtop` 169 都不在 clip 的綁定裡。
+- **判定**：「喝飲料的 clip 透過回退綁定把墨鏡的 `N_move` 偏移蓋成預設值」這個假設，在我掃過的範圍（960 個 clip × 胡桃 outfit 3 的 rig）裡 0 筆成立，排除。墨鏡為什麼跑到眼睛上仍然沒有找到原因，**未結案**。
+- **下一步**：不在動作曲線這一層。要在遊戲內喝飲料前、中、後各讀一次 id 520360 配件的節點世界位置與它的 `N_move` 本地變換，分出是動作開始時配件被重新放置（某條路徑沒套 `acc_place_moves`）、換了穿著狀態，還是飲料道具的掛接動到了頭部掛點。
+
 ## 2026-12-04：攻略 R2 #33 範圍（只量，未改）
 
 - 定義：地點的座位類錨點（SpotFor 會選的 seat／bench／shelf／table／counter…）在同層 3 m 內有床（錨點表 kind `lie`）。
