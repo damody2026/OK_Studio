@@ -650,16 +650,28 @@ pub(crate) fn extract_session_from_info(
         // (`body normal convert` was 232 ms at 8 threads against 9 ms at 1: the conversion is simply longer than the
         // masks stage it was hiding behind, and the masks stage shrinks with more threads while it does not).
         // `OK_LATE_BODY_NORMAL=1` starts it at the old place instead, so one binary can run both arms.
+        // OK_BODY_ME_NORMAL_NOFLIP=1 (switch arm, 2026-12-04, F group): the card's MaterialEditor normal map keeps its
+        // rows, as every other MaterialEditor override does (`flip_rows = !overridden`: head_body.rs, push.rs,
+        // accessories.rs). By default it is flipped like the body's own bundle map, and then its rows run opposite to
+        // the ME _MainTex's: the body samples it upside down (c01: the two vertical lines are the map's alpha-0 gaps
+        // between islands, ERROR_LOG 2026-12-04 diagnostic arm).
+        let body_me_normal_noflip = std::env::var("OK_BODY_ME_NORMAL_NOFLIP").is_ok_and(|v| v == "1");
+        let convert_body_normal = move |png: Vec<u8>, from_me: bool| {
+            if from_me && body_me_normal_noflip { crate::clothes_texture::convert_runtime_normal_map_rows(png, false, false) }
+            else { convert_runtime_normal_map(png) }
+        };
         let start_normal_job = |mesh: &ExtractedMesh| {
-            let source = parsed_card.as_ref()
-                .and_then(|card| me_texture(Some(&card.me_tex), outfit, "body", None, mesh, "normalmap").map(|png| png.to_vec()))
-                .or_else(|| mesh.normal_map_png.clone());
+            let me = parsed_card.as_ref()
+                .and_then(|card| me_texture(Some(&card.me_tex), outfit, "body", None, mesh, "normalmap").map(|png| png.to_vec()));
+            let from_me = me.is_some();
+            let source = me.or_else(|| mesh.normal_map_png.clone());
             let job = source.clone().map(|png| {
                 let pack = crate::oklib::current_pack_scope();
-                std::thread::spawn(move || { let _pack = crate::oklib::enter_pack_scope(pack); convert_runtime_normal_map(png) })
+                std::thread::spawn(move || { let _pack = crate::oklib::enter_pack_scope(pack); convert_body_normal(png, from_me) })
             });
             (source, job)
         };
+        let mut body_normal_from_me = false;
         let start_late = std::env::var_os("OK_LATE_BODY_NORMAL").is_some();
         let (mut normal_source, mut normal_job) = if start_late { (None, None) } else { start_normal_job(mesh) };
         let t_body_tex = Instant::now();
@@ -763,7 +775,7 @@ pub(crate) fn extract_session_from_info(
                             mesh.runtime_textures.remove("_DetailMask");
                         },
                         1 => mesh.line_mask_png = Some(png.to_vec()),
-                        2 => mesh.normal_map_png = Some(png.to_vec()),
+                        2 => { mesh.normal_map_png = Some(png.to_vec()); body_normal_from_me = true; },
                         _ => mesh.alpha_mask_png = Some(png.to_vec()),
                     }
                 }
@@ -780,7 +792,7 @@ pub(crate) fn extract_session_from_info(
             Some(job) => { let _ = job.join(); None }
             None => None,
         };
-        mesh.normal_map_png = converted.or_else(|| normal_now.map(convert_runtime_normal_map));
+        mesh.normal_map_png = converted.or_else(|| normal_now.map(|png| convert_body_normal(png, body_normal_from_me)));
         profile_tick("body normal convert", t_mark); t_mark = Instant::now();
         if let Some(card)=parsed_card.as_ref() {apply_native_skin_draw_settings(game_root,mesh,card,outfit,true);}
         if let Some(s) = mesh.mat.as_ref().map(|m| m.shader.to_ascii_lowercase()) {

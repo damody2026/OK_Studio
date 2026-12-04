@@ -12559,3 +12559,19 @@ C037 實測：`okId` 前後一致（`6efd50c6…0075`），嚴格開卡 ok。
   - 其他每一条 ME 覆盖的路径都是 `flip_rows=!overridden`：`head_body.rs:224`、`:334`，`push.rs:412`，`accessories.rs:840`。也就是说，ME 的 PNG 本来就是正的，不该再翻。
   - CLI 读出：c01 `ok-extract: ME body normalmap bytes=3539051`，确实是 ME 覆盖。
 - 状态：成因指认是读数加程式阅读，**还没有做修正臂**。修正臂的预测：身体的 ME 法线不翻之后，nm 不再出现纯绿带，两条线与暗斑消失或大幅减弱；c03 等也会变（法线回到正确方向）。
+## 2026-12-04　开关臂：身体的 ME 法线不翻（`OK_BODY_ME_NORMAL_NOFLIP=1`）⇒ 两条竖线消失；暗斑原样，所以暗斑是另一个成因（F 組，f-yvonne，F 树读卡器，c01 走 installation）
+
+- 开关：`Tools/ok-extract/src/extract.rs` 的 `convert_body_normal`。
+  - 设了环境变量时，身体的 ME normalmap 走 `convert_runtime_normal_map_rows(png,false,false)`，和其他 ME 覆盖路径一样不翻；身体自己的 bundle 法线不受影响。
+  - **预设不变**：不设就和以前一样翻。改不改预设交协调者决定。
+- 建置：`cargo check` 两种 features 都过；两个 UE 目标都重新连结了新的 `ok_extract.lib`，且连结成功。
+- 生效证据（`DumpPartMaterial` 读回 `_NormalMap` 的 `mip0_fnv`）：关的时候是 a5ec18dac22f4d43（与今天先前相同），开的时候是 5ed18b630f1702d3。
+- 拍了 4 个行程 × 2 张（主图＋same），没有丢图：`Saved/Tests/BodyMeNormal1204/{off,on}_{none,nm}/`。机位 `--ref KKShotCoord12 --k 980`，c01 torso。同组态噪声底：关 mean 0.070、开 mean 0.064，max 都是 1。
+- 预测（拍前已向协调者登记）：nm 不再出现纯绿带，线降到 <50 %，暗斑消失或大幅减弱。
+- 结果：
+  - nm：开的时候整件是连贯的法线图（肚脐、锁骨在对的位置），**没有纯绿带**。
+  - 线：在同样的窗口与 y 150..560 内，「最大梯度 ≥30」的行数左窗由 344 降到 39、右窗由 222 降到 29；窗口最大梯度的中位数左由 64.3 降到 12.7、右由 37.3 降到 14.0。剩下的行是暗斑硬边经过窗口造成的。
+  - 原尺寸并排图 `c01.off_vs_on.crop.png`：中间那条较暗的带和两条线都没了。
+  - **暗斑**（腹部的弧形、乳下、手臂上的硬边粉色块）**形状原样**。
+- ⇒ 两条竖线的成因是身体 ME 法线被多翻一次（开关臂证实）。**暗斑不是**，它的成因仍是未判。这和先前「把 `_NormalMap` 整张换成尺规时暗斑形状不变」一致。
+- 「有斑的 5 张都是 a5ec18da」那个预测器仍然成立，但它和暗斑的关联不经过法线贴图的内容。同一张 ME 法线代表的是同一套 ME 皮肤，其他 ME 贴图（例如 `_NormalMapForMatCap`、`_Set_MatcapMask`、`_DetailMask`）也随之相同。
