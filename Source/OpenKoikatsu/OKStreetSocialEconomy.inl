@@ -762,10 +762,13 @@ void AOKStreetSocialScene::TickMeal(float Dt){
     if(OKCrowdRuntimeSpeechActive(this,Her))For.Add(S.Node==INDEX_NONE&&!S.CollectedActive?TEXT("her voice (free talk)"):TEXT("her voice"));
     if(SceneNow<S.HerLineReadUntil)For.Add(TEXT("reading time"));
     UE_LOG(LogTemp,Display,TEXT("Street meal: the table is done at scene %.1f s; it waits for her line: %s (readable until %.1f s)"),SceneNow,*FString::Join(For,TEXT(", ")),S.HerLineReadUntil);}return;}
-  S.MealEndWaitLogged=false;
+  const bool WasWaiting=S.MealEndWaitLogged;S.MealEndWaitLogged=false;
   // Nobody at the table can eat any more (she alone, full with her soup half left): the eating is over for what they
   // do next (TickThenAction), the dishes stay.
   if(!Waiting&&AnyLeft)S.TableClearedAt=SceneTime();
+  // The wait above let go: said, so "it ended after her line" is seen, not worked out from nothing being logged (R2 #23).
+  if(WasWaiting)UE_LOG(LogTemp,Display,TEXT("Street meal: her line is done at scene %.1f s; the wait lets go (%s, TableClearedAt %.1f s)"),SceneNow,
+   Waiting?TEXT("she can eat again, the meal goes on"):AnyLeft?TEXT("the meal is over, the rest stays"):TEXT("everything is eaten"),S.TableClearedAt);
   if(!Waiting&&AnyLeft&&Eaters.Num()>1){S.Message=OKT(TEXT("ui.economy.everyone_full"));RememberMeal(Eaters);S.Table.Reset();S.TableClearedAt=SceneTime();UE_LOG(LogTemp,Display,TEXT("Street meal: everyone is full, the rest is left"));RefreshUI();return;}}
  if(!AnyLeft){
   S.Message=OKT(TEXT("ui.economy.all_dishes_eaten"));RememberMeal(Eaters);S.Table.Reset();S.TableClearedAt=SceneTime();
