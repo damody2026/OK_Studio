@@ -3769,3 +3769,122 @@ k03 實際有 **3 個** bundle 被 override，尺寸只抓到 HD 替換那一個
 A 線量不了，因為它剛答應 B 線起 KK、那棵樹讓出去了 —— **先問再讓，不是先做再說。**
 協調者回覆：B 線的窗口 09:52～10:07 已結束、0 差異，下一趟拿 slot 讀的是**讀卡器**不是 KK
 ⇒ F 樹空出來了，A 線可以去量，**對稱地給 B 線一行時間窗與範圍**（只讀不寫，不必等回覆）。
+
+## 一之四十九　協調者的首要假設沒有載體：KK 根本沒有 `Convert Normal Maps` 這個設定
+
+### 白名單那一層：兩個遊戲完全相同，一刀切
+
+```
+KK  MaterialEditorPlugin.cs:228-230   NormalMap / NormalMapDetail / BumpMap
+KKS MaterialEditorPlugin.cs:202-204   NormalMap / NormalMapDetail / BumpMap
+```
+
+`NormalMapForMatCap` **兩個遊戲都不在清單裡** ⇒ **白名單這一層不必按遊戲分。** 這一格結案。
+
+### 但「設定」那一層必須按遊戲分，而且方向和協調者猜的相反
+
+- **KKS** `MaterialEditorPlugin.cs:104` 綁定 `Config.Bind<bool>("Config","Convert Normal Maps",true,…)`，
+  並在 `:690` 用它擋住 `ConvertNormalMaps(material)` 那一整個材質層的 pass ⇒ **KKS 有，而且真的在擋。**
+- **KK** 全樹搜不到這個綁定。KK 只有 `MaterialEditorPluginBase.cs:459` 的
+  **`"Convert Normalmaps On Export"`** —— 那是**匯出**用的，只在 `MaterialEditorUI.cs:1330`
+  當成 `unpack` 參數傳進去。
+- KK 的載入期那條路 `MaterialEditorPluginBase.cs:189` 逐行讀過，**只擋一件事**：
+  `if (!NormalMapProperties.Contains(propertyName)) return false;` —— **沒有任何 config 閘門。**
+
+> ⇒ **協調者那條「原作那個設定關著」沒有載體：KK 上沒有可以關的東西。
+> 整條作廢，不分層、不保留機制。**
+
+### 從反編譯源碼讀出來的目標模型（寫下來免得日後重新推）
+
+```
+whitelisted（NormalMap / NormalMapDetail / BumpMap）：
+    KK  → 無條件轉（載入期沒有 config 閘門）
+    KKS → 由 cfg 的 Convert Normal Maps 擋（default true）
+NormalMapForMatCap / _NormalMapa：
+    兩個遊戲都永不轉
+```
+
+### 順帶挖到的潛伏缺陷：我們在 KK 上有一個閘門，而 KK 沒有那個閘門
+
+`material_editor_converts_normals`（`clothes_texture.rs:721`）讀 KK cfg 的 `Convert Normal Maps`，
+**那個 key 不存在**（只有 `Convert Normalmaps On Export = true`）⇒ `find_map` 回 None、
+`unwrap_or(true)` ⇒ **我們算出 true**。
+
+**三層講準：**
+1. 對 `_NormalMap`：KK 無條件轉、我們也轉 ⇒ **結果相符，但是碰巧的** ——
+   我們靠一個在 KK 上不存在的設定的預設值撞上去。
+2. 對 `_NormalMapForMatCap`：KK 永不轉、我們轉 ⇒ **原本那個缺陷照舊成立。**
+3. **潛伏缺陷**：有人在 KK 的 cfg 寫下一行對 KK 毫無意義的 `Convert Normal Maps = false`，
+   我們會停止轉 `_NormalMap` 而 KK 照轉 ⇒ **多一個原作沒有的分歧。**
+
+### 協調者的裁決：它可以和 matcap 那一刀同一個 commit，理由要講明
+
+**它今天沒有任何可觀測的後果**（key 不存在 ⇒ 已經是 true）⇒ **它不會混淆 matcap 那一半的結果。**
+混刀的禁忌是「結果不如預期時分不出哪一半」，而一個零可觀測變化的改動不構成那個風險。
+兩半各自帶自己的開關與反面測試。
+
+**閘門那一半的反面測試有一個硬條件**：**不要寫真的那棵 KK 樹的 cfg**
+（那是 B 線在用的樹，上次 09:23 的污染窗就是這樣來的）—— 用 fixture／臨時副本。
+判准：`Convert Normal Maps = false` 時 **KK 仍轉三個 whitelisted、KKS 不轉** ⇒ PASS。
+
+## 一之五十　「兩張逐位元相同」剩下的兩條解法，以及一個兩側都沒提的判別式
+
+### 剩下兩條（A 線只登記、不選 —— 處理方式對）
+
+- **(2)** 轉換在這張圖上是**恆等**。
+- **(新)** 身體的 `_NormalMap` **從頭沒走 ME 的覆寫路徑**，ME 沒碰過它。
+  `ConvertNormalMap` 只在 `MaterialEditorCharaController.cs:2251/2272` 套用 **ME 覆寫貼圖**時被呼叫；
+  卡片若沒有用 ME 覆寫 `_NormalMap`，ME 就不會轉它，而 matcap 那張（有覆寫、但不在清單）也不轉
+  ⇒ **兩張都沒轉、內容相同，完全自洽，而且不需要任何設定。**
+
+A 線偏向後者但兩個都沒量，**只登記不選**。
+
+### 協調者補的判別式：RenderTexture 還是 Texture2D
+
+- ME 的 `TextureFromBytes` 是 blit 進 `new RenderTexture(w,h,0)` ⇒ **ME 供的會是 RT**。
+- 遊戲自己從 bundle 載入的 vanilla 貼圖應該是 **Texture2D**。
+
+> ⇒ **若原作側的 `_NormalMap` 是 RenderTexture，就表示 ME 供了它** ⇒ **(新) 不成立，只剩 (2)。**
+
+**而這個推論有一個前提，不替它跳過**：KK 裡若還有別的東西會把 body 貼圖 blit 成 RT
+（overlay／KKABMX／uncensor／別的 plugin），那「是 RT」就推不出「ME 供的」。
+
+**所以這一格是兩步**：
+- **(a)** 逐 property 確認 `_NormalMap`／`_NormalMapForMatCap`／`_MainTex` 各是 RT 還是 Texture2D
+  —— **派給 B 線**（它正在建的 `DumpPartMaterial` 順手就有），
+  並明確要求**不要靠協調者早先轉述的「所有 body 貼圖都是 RenderTexture」那句印象**。
+- **(b)** 確認 ME 的 `TextureFromBytes` 是不是 KK 裡唯一會把 body 貼圖變成 RT 的路徑 —— A 線讀程式。
+
+**結論由兩側合起來下，B 線只給事實、不必在報告裡替它下結論。**
+
+### A 線自己把那條腿降級了
+
+「內容逐位元相同」被正控扶成真讀數之後，它**反而削弱**了「`_NormalMap` 轉了、matcap 沒轉」
+這個原本的推論（若真的一轉一不轉，內容就該不同）⇒ 那條「同時解釋兩個矛盾讀數」的論證：
+**第二條腿（跨卡共用）還在，第一條腿要重判。** 它沒替它找理由保留，自己降級。
+
+### `runtime_textures` 是 per-property —— 問題往下游推一格，不是關掉
+
+`mark_native_runtime_normal_texture`（`:717`）按 property 寫入 ⇒ **設定這一層我們兩個落點各有一份。**
+所以要判的是**再下游**：同一份 bytes 會不會被併成**一個 texture 物件**。
+併成一個，那個物件只能帶一組 GPU 設定 ⇒ per-property 的設定表就白設了。
+**機制還活著，只是位置換了。** B 線用 uid 讀的正是這一格（三種狀態已登記）。
+
+### `OK_TEXSRC` 那一刀收下，以及一個新的「沉默＝通過」通道
+
+`f20e673cc` 留本機。驗證行齊全：`cargo check` 18.51s／`--no-default-features` 19.73s、
+`cargo test --release --lib -j 8` **630 passed / 0 failed / 565 ignored**、
+`OpenKoikatsu` 與 `OpenKoikatsuEditor` 兩個 Win64 Development 都連結成功、`may-build` 單獨跑回 exit 0。
+
+> **背景工作先回 exit 0，輸出檔卻是空的**（讀得比它 flush 早）——
+> **exit 0 配空輸出，和「測試根本沒跑」長得一模一樣。**
+> 憑據是 `test result` 那一行，不是結束碼。
+
+A 線重跑一次把那行抓到手才算。這和「額度用完就不印，看起來和沒有別的要報一模一樣」同族：
+**一個會安靜給出通過外觀的通道。**
+
+### 次序不變
+
+**(1) 同一份 bytes 會不會併成一個 texture 物件 ＋ 共用那份的 `srgb` 來自哪個落點
+→ (2) 恆等測試 → 然後才定第一刀的範圍與預測**（此時把閘門那一半一起寫進規格）。
+**第一刀現在仍然不落。**
