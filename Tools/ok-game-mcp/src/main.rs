@@ -113,6 +113,11 @@ fn summary(st: &Value, girls: usize) -> String {
     if !table.is_empty() { out.push(format!("table: {table}")); }
     let mut gs: Vec<&Value> = st["girls"].as_array().map(|v| v.iter().collect()).unwrap_or_default();
     gs.sort_by(|x, y| x["dist"].as_f64().unwrap_or(1e9).total_cmp(&y["dist"].as_f64().unwrap_or(1e9)));
+    // Said how many of how many: with him by the girls' dorm the five nearest were all in it, and that read as "every
+    // heroine is upstairs in the dorm" for the whole opening (攻略 R2 #11; measured in a new game: 4 of 10 at 08:11).
+    if gs.len() > girls {
+        out.push(format!("heroines: the {} nearest of {} (girls=N for more)", girls.min(gs.len()), gs.len()));
+    }
     for g in gs.iter().take(girls) {
         let flags: Vec<&str> = ["target", "companion", "outing", "pair", "life_pose", "commute", "scheduled", "held", "promised_treat"]
             .into_iter().filter(|k| g[*k] == true).collect();
