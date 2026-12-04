@@ -22,8 +22,11 @@ return function(ctx)
   local boxes = {}
   for _, g in ipairs(ctx.game_places) do for _, r in ipairs(g.rooms or {}) do
     if r.min then boxes[#boxes + 1] = { g = g, lo = r.min, hi = r.max, v = (r.max[1] - r.min[1]) * (r.max[2] - r.min[2]) } end end end
+  -- the rooms people sleep in own what stands in them (攻略 R2 #33, Tools/street_city_room_owners.lua)
+  for _, b in ipairs(ctx.rooms and ctx.rooms.boxes or {}) do boxes[#boxes + 1] = b end
   table.sort(boxes, function(a, b) return a.v < b.v end)
   local function owner(p)
+    if ctx.rooms then return ctx.rooms.owner(p, boxes) end
     for _, b in ipairs(boxes) do if p[1] >= b.lo[1] and p[1] <= b.hi[1] and p[2] >= b.lo[2] and p[2] <= b.hi[2] and p[3] >= b.lo[3] - 30 and p[3] <= b.hi[3] + 30 then return b.g end end
   end
   local function put(prefix, pos, yaw, kinds, o)

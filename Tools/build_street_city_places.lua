@@ -1101,6 +1101,9 @@ if exists(root .. 'places-v1/seats-fit.json') then
     for _, r in ipairs(g.rooms or {}) do local lo, hi = box(r)
       if lo then B[#B + 1] = { g = g, lo = lo, hi = hi, v = (hi[1] - lo[1]) * (hi[2] - lo[2]) } end end
   end
+  -- the rooms people sleep in own what stands in them (攻略 R2 #33, Tools/street_city_room_owners.lua)
+  ROOM_OWNERS = dofile('Tools/street_city_room_owners.lua')(places, GAME_PLACES)
+  for _, b in ipairs(ROOM_OWNERS.boxes) do B[#B + 1] = b end
   -- school and campus_t1 are the same T1 box: table.sort is not stable, so a tie went either way from run to run (11-10);
   -- now the game place (school) gets them, then by id
   table.sort(B, function(a, b)
@@ -1109,7 +1112,7 @@ if exists(root .. 'places-v1/seats-fit.json') then
     if ca ~= cb then return cb end
     return a.g.id < b.g.id end)
   local function owner(p)
-    for _, b in ipairs(B) do if p[1] >= b.lo[1] and p[1] <= b.hi[1] and p[2] >= b.lo[2] and p[2] <= b.hi[2] and p[3] >= b.lo[3] - 30 and p[3] <= b.hi[3] + 30 then return b.g end end
+    local g = ROOM_OWNERS.owner(p, B); if g then return g end
     for _, g in ipairs(GAME_PLACES) do if g.outdoor and not (g.rooms and #g.rooms > 0) and g.door then
       if math.sqrt((g.door[1] - p[1]) ^ 2 + (g.door[2] - p[2]) ^ 2) < 4000 then return g end end end
   end
@@ -1235,7 +1238,7 @@ do
   end
   local function bcentre(b) local q = bfl[b]; return q and { (q[1] + q[4]) / 2, (q[2] + q[5]) / 2, q[3] } or nil end
   local fit = exists(root .. 'places-v1/anchor-fit.json') and load('places-v1/anchor-fit.json').rows or nil
-  for _, r in ipairs(dofile('Tools/street_city_new_anchors.lua')({ game_places = GAME_PLACES, props = kept, area = area, entry = entry, bcentre = bcentre, fit = fit, items = newitems })) do
+  for _, r in ipairs(dofile('Tools/street_city_new_anchors.lua')({ rooms = ROOM_OWNERS, game_places = GAME_PLACES, props = kept, area = area, entry = entry, bcentre = bcentre, fit = fit, items = newitems })) do
     local outdoor = r.outdoor; if outdoor == nil then outdoor = true end
     emit(r.place, { name = r.name, pos = { r1(r.pos[1]), r1(r.pos[2]), r1(r.pos[3]) }, yaw = r1(r.yaw), seat_pos = r.seat_pos, kinds = r.kinds, tags = r.tags, slots = r.slots, privacy = r.privacy }, r.privacy or 0, outdoor, r.building)
   end
@@ -1429,8 +1432,41 @@ do
     for _, r in ipairs(rows) do if not REMOVED.gone(r.place, r.name) then kept[#kept + 1] = r end end
     print('anchors of removed furniture dropped', #rows - #kept); rows = kept
   end
-  local f = assert(io.open('Content/IndependentResources/StreetSocialData/city_anchors.json', 'wb'))
-  f:write(json.encode({ schema = 1, map_sha256 = actors.map_sha256, frame = 'UE cm, +X north, +Y east; a character on an anchor faces yaw + 90', anchors = rows })); f:close()
+  -- self-check of the room rule (攻略 R2 #33, Tools/street_city_room_owners.lua), counted 2026-12-04 on these inputs.
+  -- (1) the nap rooms' seats and toilet are no longer the cafeteria's, the library's, the civic centre's;
+  -- (3) what must not move: the station, the bus stop, the admin block, the hotel's dining and feed, the onsen's lie
+  -- spots, the dorms (#37). Changed inputs may change a number: then write the new one here with why, never just
+  -- the number the run printed.
+  do
+    -- (1) the 13 game places whose seats stood in a room someone sleeps in, before -> after: cafeteria 99 -> 93,
+    -- library 59 -> 51, civic 119 -> 111, onsen 50 -> 42, cafe 34 -> 32, restaurant 34 -> 32, bookstore 8 -> 6,
+    -- conveni 6 -> 4, lottery 6 -> 4, snack 4 -> 2, drinkshop 3 -> 2, fruitshop 2 -> 0, petshop 2 -> 0 (the two shops'
+    -- only seats were in the flat upstairs: #45)
+    local WANT = {
+      cafeteria = { seat = 93, toilet = 36 }, library = { seat = 51, toilet = 36 }, civic = { seat = 111, toilet = 35 },
+      onsen = { seat = 42, lie = 22 }, cafe = { seat = 32 }, restaurant = { seat = 32 }, bookstore = { seat = 6 }, conveni = { seat = 4 },
+      lottery = { seat = 4 }, snack = { seat = 2 }, drinkshop = { seat = 2 }, fruitshop = { seat = 0 }, petshop = { seat = 0 },
+      station = { seat = 131, bus_stop = 1 }, campus_ad = { seat = 40, feed = 20 }, hotel = { dining = 2, feed = 17 },
+      manga_cafe = { seat = 16 }, girls_dorm = { seat = 843, toilet = 146 }, boys_dorm = { seat = 843, toilet = 146 } }
+    -- (3) public: 4461 rows before the rule, less 4 rows that became a room's own (tr-0204), 1160 merged into a room's
+    -- seat anchor (it carries their measured seat_pos), 4 lost (the two pair seats in s18-0201/0301): 4461-4-1160-4 = 3293
+    local PUBLIC_ROWS = 4461 - 4 - 1160 - 4
+    local got = {}
+    for _, r in ipairs(rows) do if WANT[r.place] then got[r.place] = got[r.place] or {}
+      for _, k in ipairs(r.kinds or {}) do got[r.place][k] = (got[r.place][k] or 0) + 1 end end end
+    local wrong = {}
+    local publicRows = 0; for _, r in ipairs(rows) do if r.place == 'public' then publicRows = publicRows + 1 end end
+    if publicRows ~= PUBLIC_ROWS then wrong[#wrong + 1] = ('public rows %d, want %d'):format(publicRows, PUBLIC_ROWS) end
+    for _, p in ipairs({ 'cafeteria', 'library', 'civic', 'onsen', 'cafe', 'restaurant', 'bookstore', 'conveni', 'lottery', 'snack', 'drinkshop', 'fruitshop', 'petshop', 'station', 'campus_ad', 'hotel', 'manga_cafe', 'girls_dorm', 'boys_dorm' }) do
+      local ks = {}; for k in pairs(WANT[p]) do ks[#ks + 1] = k end; table.sort(ks)
+      for _, k in ipairs(ks) do local n = (got[p] or {})[k] or 0
+        if n ~= WANT[p][k] then wrong[#wrong + 1] = ('%s %s %d, want %d'):format(p, k, n, WANT[p][k]) end end
+    end
+    print(('room rule: %d anchors taken by the rooms people sleep in, %d left to the old owner (inside two or more rooms)'):format(ROOM_OWNERS.took, ROOM_OWNERS.blank))
+    if ROOM_OWNERS.blank ~= 39 then wrong[#wrong + 1] = ('points inside two or more rooms %d, want 39'):format(ROOM_OWNERS.blank) end
+    if #wrong > 0 then error('room rule self-check failed (city_anchors.json not written):\n  ' .. table.concat(wrong, '\n  ')) end
+  end
+  local f = assert(io.open('Content/IndependentResources/StreetSocialData/city_anchors.json', 'wb'))  f:write(json.encode({ schema = 1, map_sha256 = actors.map_sha256, frame = 'UE cm, +X north, +Y east; a character on an anchor faces yaw + 90', anchors = rows })); f:close()
   local c = {}; for _, r in ipairs(rows) do for _, k in ipairs(r.kinds) do c[k] = (c[k] or 0) + 1 end end
   local l = {}; for k, v in pairs(c) do l[#l + 1] = k .. '=' .. v end; table.sort(l)
   print('city_anchors', #rows, table.concat(l, ' '))
