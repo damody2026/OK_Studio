@@ -9899,3 +9899,61 @@ legacy：資料在（InspectorText 有全部），而 InspectCol 在編輯版面
 READER_I18N.md：文字表開機時讀一次，驗收新字串前先重開讀卡器
 ```
 **「小事沒做」還是「要動版面」現在說得出來了。**
+﻿
+## 一之一百四十二　量骨骼偏移，不量螢幕像素 —— 而那個儀器印的不是 rest
+
+### 一、前提更正（B 線讀出來的）
+
+```
+A 線指的 OK_SHAPE_DIAGNOSTICS（shape.rs:1598）在 apply_dst 與 rebuild_worlds **之後**才印
+⇒ 印的是套過 shape 的值，不是 rest ⇒ 它分不開「rest 就短」與「shape 把它縮短」
+而 ok-extract 裡能關的只有 OK_NO_ABM_HEAD（只關頭部）⇒ 身體 shape、ABMX 都沒有開關
+```
+> **一個儀器印了，而它印的不是你以為的那個階段。**
+> ⇒ 新加的階段性 log 要**自報階段名**（`stage=rest|applied|final`）。
+
+### 二、協調者的裁決：(a) 的窄版，而不比世界座標
+
+B 線提的 (b)（加 `OK_NO_BODY_SHAPE`／`OK_NO_ABMX`）**不採** —— 會改行為的開關要自己的守門
+（「它真的全關掉了嗎」），而純 log 不必，拿到的還更細（分得出是哪一個 scale 值）。
+
+```
+段長 = |local_position|（每根骨對父骨的偏移）
+⇒ 不需要世界變換、不需要鏡頭、不受 k 因子影響、不受姿勢影響
+而現在那個 4% 整個建立在**剪影像素**上 ⇒ 換成兩張骨骼偏移表的相減，是一次升級
+有效段長 = |local_position| × 累積 scale（KK 的 shape 正是改 cf_s_* 的 scale 來改肢長）
+```
+
+### 三、派給 A 線的規格：三個落點的純 log（預設關）
+
+對手臂鏈（`cf_j_arm00`／`cf_j_forearm01`／`cf_j_hand` 與對應 `cf_s_*`、`cf_d_shoulder`）：
+```
+① 套任何 body shape／ABMX **之前**的 local_position ＋ scale（＝我們的 rest）
+② 實際套上去的 shape／ABMX scale 與 length
+③ 套完之後的 local_position ＋ scale
+落點：①在 apply_dst 之前；③是現有 OK_SHAPE_DIAGNOSTICS 的位置；
+      ②在 abmx.rs 解出 scale／length 之後、套用之前（extract.rs:211／:277／:325 附近）
+```
+⇒ **三路分割**：
+```
+① 對原作 rest 不一樣 ⇒ **基礎庫那一層**（與卡片無關，和 A 線的推論一致）
+① 一樣而 ③ 短        ⇒ shape／ABMX，而 ② 直接說出是哪一個值
+①③ 都一樣而螢幕上短  ⇒ rig／匯出／UE 那一段（ABI 之後）
+```
+
+### 四、原作側已經在取，而它那句是整個量法成立的理由
+
+```
+KKCardShot.cs 加 OK_KK_BONES=1、run_kk_card_shot.lua 加 --bones
+⇒ Card<i>.bones.tsv：28 根骨的世界座標／local_position／local_scale／lossy_scale
+   （手臂鏈＋對應 cf_s_*、cf_d_shoulder，加肩、手指、腳、hips、頭）
+12 張背景跑，tag KKBones1204，不占 Unreal slot
+```
+> 「原作那一側的 rest 不受影響：KK 的 shape 改的是 `cf_s_*`，`cf_j_*` 的 `local_position` 就是 rest。」
+
+**那一句說明為什麼原作側不需要任何開關** ⇒ 要寫進 `REFERENCE.md`，不要只留在訊息裡。
+
+### 五、而技術細節由 B 線直接發給 A 線
+
+協調者只發裁決與規格；技術細節 B 線自己發 ——
+**轉一手會把它的讀數磨成「我們知道」。**
