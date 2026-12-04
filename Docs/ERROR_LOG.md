@@ -336,7 +336,8 @@ KK 原作（`F:/Koikatsu/Koikatsu1/Koikatu`）CharaStudio 载入 c01、c10，用
 - ~~`_MatCap` 是 null~~：**读错了**。KKUTS 的 `_MatCap` 是 float 开关，`GetTexture` 当然拿到 null；matcap 贴图在 `_MatCap_Sampler`，遮罩在 `_Set_MatcapMask`。
   重读（`Saved/Tests/KKMatcap1204/`，c01／c05／c11／c03，探针加读 float 并把贴图 Blit 成 PNG）：
   - `_MatCap`=1。`_MatCap_Sampler` 是 RenderTexture id -145072，512×512，sRGB；**四张卡是同一个物件**，dump 出来是一颗深色、左上有高光的球（`Card01.tex0_MatCap_Sampler.png`），不是均匀色。所以「matcap 是平的，吞掉法线误差」这个假设不成立。
-  - `_Set_MatcapMask` 4096²，四张卡同一个物件。`_MatCapColor` 原作 RGBA(0.63, 0.539, 0.479, 1)，我们 0.3547／0.2522／0.1949（看起来是 linear 化后的值，未核对）。
+  - `_Set_MatcapMask` 4096²，四张卡同一个物件。`_MatCapColor` 原作 RGBA(0.63, 0.539, 0.479, 1)，我们 0.3547／0.2522／0.1949。用 sRGB→linear 公式算 0.63→0.3547、0.53928→0.2522，正好就是原作值的 linear 版本，原作 colorSpace 也是 Linear，所以这一项一致。`texture.name` 四张都是空的（ME 产生的 RT 没有名字），能比的只有属性和 Blit 出来的内容。
+  - 依协调者事先登记的判准：原作也是一张真贴图，属性与我们一致（512²、sRGB、`_BlurLevelMatcap` 0、`_Is_BlendAddToMatCap` 1、`_MatCap` 1、颜色一致）⇒ **matcap 贴图不是差异来源，这条关掉**。四张卡（含没有斑块的 c03）也是同一张，它本来就分不出有斑块和没斑块。c03 和其他三张的差别只在 `_NormalMap`（换成 4096²）、`_Is_NormalMapForMatCap`（1 对 2）、`_Rotate_MatCapUV`（0 对 -0.765）。
   - `_Is_NormalMapForMatCap` c01／c05／c11 是 2，c03 是 1；`_BlurLevelMatcap` 0；`_Rotate_MatCapUV` -0.765（c03 是 0）。
   - c01／c05／c11 的 `_NormalMap` 与 `_NormalMapForMatCap` 是两个物件，但 dump 出来的 PNG 逐字节相同（2048²）。c03 的 `_NormalMap` 是另一张 4096²，`_NormalMapForMatCap` 仍是那张共用的 2048²。
   - 原作 matcap dump 的 PNG 长度 141241，和我们 2026-12-03 日志 `_MatCap_Sampler bytes=141241 fnv=566c3bc9e50a2753` 一样长；dump 的 FNV-1a 64 是 `428991c9e50a2753`，**低 40 位相同、高 24 位不同**。FNV-1a 的低位只受字节流与常数低位影响，字节不同低位会一路分岔，所以这强烈指向同一份字节、日志那个建置的常数高位不同。这只是推论，没有逐像素对过。
