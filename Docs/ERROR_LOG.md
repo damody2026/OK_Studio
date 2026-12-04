@@ -13825,3 +13825,10 @@ let displayed = mods::uncensor_genital_displayed(…) && card::son_is_drawn();
 - **基线（同步后）**：
   - c01 的 `_NormalMapForMatCap` 现在和 `_NormalMap` 是同一份字节（都是 4,497,407 B，`fnv=9b87abe98534548e`），一个 srgb=true、一个 srgb=false。同步前 ForMatCap 是另一张（UE `mip0_fnv` f160a7c9 对 a5ec18da）。这是同步带来的变化，记下来，没有追。
   - `_Is_NormalMapForMatCap`：c01 2、c03 1，与先前相同。
+- **KK 的捏人画面能不能驱动，以及原作 0.92 的出处**（读 `F:/Koikatsu/Koikatsu1/Koikatu/kk_decomp`，不占 slot）：
+  - 原作的 0.92 是程式写的：`ChaControl.cs:577-596`，女性高模、`Character.enableCorrectArmSize` 为真时，`CORRECT_ARM_L/R`（`ChaReference.cs:296`＝`cf_j_forearm01_L/R`）的 localScale 设成 (0.92, 1, 1)；`enableCorrectHandSize` 为真时 `cf_j_hand` 设成 (1, 0.9, 0.9)。
+  - 谁打开它：`CustomScene.Initialize`（`CustomScene.cs:66-67`）两个都设成 true，`OnDestroy`（`:129-130`）把 arm 设回 false、hand 留 true。`Character.cs:289` 只把 hand 设成 true。CharaStudio 不碰 arm ⇒ Studio 是 1.0，与 `KKBones1204` 的 12/12 相符。
+  - ⇒ **原作捏人画面确实把前臂缩 0.92**，这一句现在有原作程式为证。先前引用的 `session.rs:6492` 只是拿我们自己的两个 scene_mode 互比，是自洽测试，不是原作读数。
+  - 驱动捏人：做得到。原作进捏人走的是 `YanoSelect.GoCustomScene`（`YanoSelect.cs:32-50`）：`Scene.LoadReserve`，`levelName="CustomScene"`，`modeNew=false`，`chaFileCtrl`＝要开的卡。`KKCardShot.cs` 的 `Shoot` 用自己的正交相机渲染到 RT，捏人 UI 不会入镜。要改的是：在 Koikatu.exe（不是 CharaStudio）里跑、等 `CustomBase` 就绪、每张卡重进一次场景。
+  - **但捏人画面会播姿势**：`CustomScene.cs:77-83` 载入并播放 `lstPose[0]`。我们的读卡器 `clip=""` 时手臂水平（`ArmBonesOurs1204` 整条臂链的世界 y 相同），原作 Studio 预设也是手臂水平。所以原作捏人画面的图，姿势会和我们的读卡器不同。
+  - 便宜的替代：在 CharaStudio 里、`AddObjectFemale.Add` 之前把 `Singleton<Character>.Instance.enableCorrectArmSize` 设成 true。这样得到的是「手臂水平＋捏人的肢体修正」，正是我们读卡器 `clip=""` 那一组。代价：探针加一个开关、重拍一次 `KKBones1204`／`KKShotCoord12`。
