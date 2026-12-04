@@ -46,7 +46,7 @@ fn street_tools() -> Value {
         t("game_buttons", "Labels of the buttons on screen.", json!({}), &[]),
         t("game_click", "Press the on-screen button with this label (index: which of several with the same label).",
           json!({"label": {"type": "string"}, "index": {"type": "integer"}}), &["label"]),
-        t("game_goto", "Walk to a heroine (slot 1..10) or a place id with the clock running, until he arrives (a heroine: within 2 m, walking again to where she is now while she moves) or someone talks to him; then pause. A note says when she was still out of reach at the timeout. Ends an open talk first.",
+        t("game_goto", "Walk to a heroine (slot 1..10) or a place id with the clock running, until he arrives (a heroine: within 2 m, walking again to where she is now while she moves) or someone talks to him; then pause. Answers 'goto: arrived' only when the final state shows it (a heroine within 2 m on his floor, or talking with him; a place he is in); otherwise the call fails with 'goto: FAIL, not arrived' and the numbers. Ends an open talk first.",
           json!({"girl": {"type": "integer"}, "place": {"type": "string"}, "timeout_s": {"type": "number"}}), &[]),
         t("game_wait", "Let the clock run: for seconds, until a game time (HH:MM), or until the walk/outing with her ends; then pause. Returns the state summary.",
           json!({"seconds": {"type": "number"}, "until": {"type": "string"}, "outing": {"type": "boolean"}, "timeout_s": {"type": "number"}}), &[]),
@@ -121,6 +121,48 @@ fn summary(st: &Value, girls: usize) -> String {
             s(&g["speaking"]), g["satiety"].as_f64().unwrap_or(0.0), flags.join(",")));
     }
     out.join("\n")
+}
+
+/// game_goto: within talking reach of a girl (the E prompt shows at about 1 to 2 m).
+const REACH_CM: f64 = 200.0;
+/// On his floor: the game's `dist` is flat (Dist2D), so a girl right over him a floor up read as "here" (攻略 R2 #16:
+/// 胡桃 at the cafeteria's 5F, z 2820, him on 1F). Floors are 400 cm apart there, a step or a slope is far less.
+const SAME_FLOOR_CM: f64 = 150.0;
+
+/// A girl's flat distance from him and her height over him (cm), from the state.
+fn girl_gap(st: &Value, g: i64) -> Option<(f64, f64)> {
+    let her = st["girls"].as_array()?.iter().find(|x| x["slot"].as_i64() == Some(g))?;
+    let p = &st["player"];
+    let flat = her["dist"].as_f64()?;
+    let dz = her["z"].as_f64()? - p["z"].as_f64()?;
+    Some((flat, dz))
+}
+
+/// Whether game_goto got there, measured on the final state: a girl within reach on his floor or talking with him, a
+/// place he is in. Not there: why, said with the numbers. A state without the numbers is a failure, never an arrival.
+fn goto_verdict(st: &Value, girl: Option<i64>, place: Option<&str>) -> Result<String, String> {
+    if let Some(g) = girl {
+        let target = st["target"].as_i64().unwrap_or(-1);
+        if target == g {
+            return Ok(format!("talking with #{g}"));
+        }
+        if target != -1 {
+            return Err(format!("#{target} started talking to him, #{g} is not the one he is with"));
+        }
+        let Some((flat, dz)) = girl_gap(st, g) else { return Err(format!("#{g} or his position is not in the state")) };
+        if dz.abs() >= SAME_FLOOR_CM {
+            return Err(format!("#{g} is on another floor: {:.1} m {} him, {:.1} m away flat", dz.abs() / 100.0, if dz > 0.0 { "above" } else { "below" }, flat / 100.0));
+        }
+        if flat > REACH_CM {
+            return Err(format!("#{g} is {:.1} m away (talking reach {:.0} m)", flat / 100.0, REACH_CM / 100.0));
+        }
+        return Ok(format!("#{g} is {:.1} m away on his floor", flat / 100.0));
+    }
+    if let Some(want) = place {
+        let here = st["player"]["place"].as_str().unwrap_or("");
+        return if here == want { Ok(format!("in {want}")) } else { Err(format!("he is in '{here}', not in {want}")) };
+    }
+    Err("no girl or place to check".into())
 }
 
 fn clock(game: &Game, paused: bool) -> Result<()> {
@@ -311,8 +353,8 @@ fn dispatch(game: &Game, name: &str, a: &Value) -> Result<Value> {
             // times in one session (R17), and each time took another goto. Arriving means she is within talking reach
             // (the E prompt shows at about 1 to 2 m); until then walk to where she is now.
             let girl = a["girl"].as_i64();
-            let dist_to = |st: &Value, g: i64| st["girls"].as_array().and_then(|v| v.iter().find(|x| x["slot"].as_i64() == Some(g))).and_then(|x| x["dist"].as_f64());
-            const REACH_CM: f64 = 200.0;
+            // How far she is for walking on: a girl on another floor counts as far (girl_gap), not by her flat distance.
+            let dist_to = |st: &Value, g: i64| girl_gap(st, g).map(|(flat, dz)| if dz.abs() < SAME_FLOOR_CM { flat } else { f64::INFINITY });
             // A walk that ends where it began was refused or has no way through: she is upstairs in the girls' dorm
             // (the game stops the walk and says so) or no route exists. Walking again only repeats it: on 2026-12-01 a
             // goto to 刻晴 in her dorm room re-walked 28 times, the clock ran an hour and he never moved 10 cm, and
@@ -373,16 +415,23 @@ fn dispatch(game: &Game, name: &str, a: &Value) -> Result<Value> {
             }
             clock(game, true)?;
             let st = game.call("/state", None)?;
-            let mut out = summary(&st, 5);
-            if let Some(why) = unreachable {
-                let why = if why.trim().is_empty() { "the walk ended where it began twice (no route)".to_string() } else { why };
-                out = format!("note: unreachable, stopped walking: {why}\n{out}");
-            } else if let Some(d) = girl.and_then(|g| dist_to(&st, g)).filter(|d| *d > REACH_CM && st["target"] == -1) {
-                out = format!("note: not within talking reach: she is moving, still {:.1} m away (walked again {again} times)\n{out}", d / 100.0);
-            } else if again > 0 {
-                out = format!("note: she was moving; walked again {again} times to reach her\n{out}");
+            let out = summary(&st, 5);
+            // The verdict is measured on the state, never taken from the walk or the game's message: "已到胡桃身边" was
+            // shown with her a floor up, 4 to 16 m away, and the tool said nothing (攻略 R2 #13/#16). Not there: an error.
+            match goto_verdict(&st, girl, a["place"].as_str()) {
+                Ok(how) => {
+                    let walked = if again > 0 { format!(" (she was moving; walked again {again} times)") } else { String::new() };
+                    text(format!("goto: arrived, {how}{walked}\n{out}"))
+                }
+                Err(why) => {
+                    let walk = match unreachable {
+                        Some(w) if !w.trim().is_empty() => format!("; the walk was stopped: {w}"),
+                        Some(_) => "; the walk ended where it began twice (no route)".to_string(),
+                        None => String::new(),
+                    };
+                    bail!("goto: FAIL, not arrived: {why}{walk}\n{out}")
+                }
             }
-            text(out)
         }
         "game_wait" => {
             let until = a["until"].as_str().map(String::from);
@@ -820,6 +869,56 @@ mod call_arg_tests {
     fn a_refused_command_is_a_failed_call() {
         assert!(call_failed(&crate::studio::reply_for_test("cmd", json!({"ok": false, "error": "command failed or unknown: x"}))));
         assert!(!call_failed(&crate::studio::reply_for_test("cmd", json!({"ok": true}))));
+    }
+}
+
+#[cfg(test)]
+mod goto_tests {
+    use super::*;
+    fn state(target: i64, place: &str, player_z: f64, her: Value) -> Value {
+        json!({"target": target, "player": {"x": 0.0, "y": 0.0, "z": player_z, "place": place}, "girls": [her]})
+    }
+    /// 攻略 R2 #16 as the state showed it: 胡桃 (5) at the cafeteria's 5F (z 2820), him on 1F (z 1200) under her, flat
+    /// 1.2 m. The old check (flat dist only) called that arrived. Reverse: drop the floor test in goto_verdict and the
+    /// first assert fails.
+    #[test]
+    fn a_girl_a_floor_up_is_not_reached() {
+        let st = state(-1, "cafeteria", 1200.0, json!({"slot": 5, "dist": 120.0, "z": 2820.0}));
+        let e = goto_verdict(&st, Some(5), None).unwrap_err();
+        assert!(e.contains("another floor"), "{e}");
+        assert!(dist_from_old_check(&st, 5) <= REACH_CM, "the case must be one the old flat check passed");
+        let same = state(-1, "cafeteria", 2820.0, json!({"slot": 5, "dist": 120.0, "z": 2822.0}));
+        assert!(goto_verdict(&same, Some(5), None).is_ok());
+    }
+    /// 攻略 R2 #13: she walked on and the goto ended 6 to 8 m short. Reverse: make the reach check `flat > 1000.0`
+    /// and this fails.
+    #[test]
+    fn a_girl_out_of_reach_on_his_floor_fails() {
+        let st = state(-1, "street", 0.0, json!({"slot": 3, "dist": 700.0, "z": 10.0}));
+        assert!(goto_verdict(&st, Some(3), None).unwrap_err().contains("7.0 m away"));
+        let talking = state(3, "street", 0.0, json!({"slot": 3, "dist": 700.0, "z": 10.0}));
+        assert!(goto_verdict(&talking, Some(3), None).is_ok(), "talking with her is there, wherever she stands");
+        let other = state(4, "street", 0.0, json!({"slot": 3, "dist": 100.0, "z": 0.0}));
+        assert!(goto_verdict(&other, Some(3), None).is_err(), "someone else talking to him is not reaching her");
+    }
+    /// No numbers is no arrival: a state without her or without his height fails. Reverse: return Ok on a missing
+    /// girl and this fails.
+    #[test]
+    fn missing_numbers_are_a_failure() {
+        let st = json!({"target": -1, "player": {"x": 0.0, "y": 0.0, "place": "street"}, "girls": [{"slot": 5, "dist": 10.0, "z": 0.0}]});
+        assert!(goto_verdict(&st, Some(5), None).is_err());
+        assert!(goto_verdict(&st, Some(6), None).is_err());
+        assert!(goto_verdict(&st, Some(5), Some("x")).is_err());
+    }
+    #[test]
+    fn a_place_is_reached_when_he_is_in_it() {
+        let st = state(-1, "cafeteria", 0.0, json!({"slot": 1, "dist": 0.0, "z": 0.0}));
+        assert!(goto_verdict(&st, None, Some("cafeteria")).is_ok());
+        assert!(goto_verdict(&st, None, Some("library")).unwrap_err().contains("not in library"));
+    }
+    /// What the tool used before: the game's flat `dist`, nothing else.
+    fn dist_from_old_check(st: &Value, g: i64) -> f64 {
+        st["girls"].as_array().unwrap().iter().find(|x| x["slot"].as_i64() == Some(g)).unwrap()["dist"].as_f64().unwrap()
     }
 }
 
