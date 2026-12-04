@@ -12391,3 +12391,21 @@ C037 實測：`okId` 前後一致（`6efd50c6…0075`），嚴格開卡 ok。
   - 按登记的判准，c01 的 u = 1/16 比基率高一个数量级以上，落在「按块处理活」那一边。
   - **但只有一张卡、一侧、一个角度**。同图上已知的 2/16 那条在这个角度反而只有 median 12，所以不能说「强度和正面一样」。
   - 4/16 与 c04 都没量到。**写成：c01 在 u = 1/16 有同类硬边（读数）；推广到「所有 64 倍数」未判。**
+## 2026-12-04　body 贴图从 2048² 变 1024²：F 树里量两端，减半在 UE 侧 `OKBuildRuntimeTextureMips`（`OKRuntimeTextureMaxDimension=1024`）（F 組，f-yvonne，F 树读卡器，KK 卡 c01 走 installation，`MID_M_KKUTS`）
+
+- 量法：环境变量 `OK_LOG_PNG_SIZE=1` 时，`KKRuntimeMaterial.cpp` 的 runtime 贴图准备印出：收到的 PNG 头（IHDR）、解码后的尺寸、建出的顶层尺寸，以及顶层像素的 FNV。这个 FNV 就是 `ok.Debug.DumpPartMaterial` 印的 `mip0_fnv`，用来把一行对到一个材质参数（`PreparePng` 也加了同样的诊断，但 body 这几张不走那条路，那条只印出 1 张 256×4）。
+- 结果（c01，59 张 runtime 贴图里 8 张被缩小）：
+
+| 参数 | 收到（IHDR） | 解码 | 建出 | srgb | encoded_mips | PNG bytes | 对上的 `mip0_fnv` |
+|---|---|---|---|---|---|---|---|
+| `_NormalMap` | 2048×2048 | 2048×2048 | 1024×1024 | 0 | 0 | 4,130,457 | a5ec18dac22f4d43 |
+| `_NormalMapForMatCap` | 2048×2048 | 2048×2048 | 1024×1024 | 1 | 1 | 3,587,593 | f160a7c97e463f8b |
+| `_MainTex` | 2048×2048 | 2048×2048 | 1024×1024 | 1 | 1 | 1,725,548 | 33aa8c2118b86007 |
+| `_Set_MatcapMask` | 4096×4096 | 4096×4096 | 1024×1024 | 1 | 1 | 500,614 | 71a4929c8ca53d82 |
+
+- ⇒ **两端都在 F 树、同一个行程**：收到 2048²，建出 1024²，所以减半在 UE 侧。
+- 程式（读出，不是量测）：`Plugins/KKRuntimePose/Public/KKRuntimeMaterial.h:4` `OKRuntimeTextureMaxDimension=1024`；`KKRuntimeMaterial.cpp` `OKBuildRuntimeTextureMips` 先把超过上限的边减半到 ≤1024（2048→1024 走 `ResizeAligned`，2×2 盒式平均），再往下建 mip 链。
+  - `_NormalMap`（srgb=0）：直接平均原值，**法线没有重新正规化**。
+  - srgb=1 且 encoded_mips=1 的几张：也是在编码空间平均。
+  - 没有岛填充，所以原作岛外的白色会渗进边缘（见同日「缺陷」一条）。
+- 立案（已量、未修）：我们把 body 法线解析度丢掉一半。原作 Unity 用 2048²（`_Set_MatcapMask` 是 4096²），我们一律 ≤1024。这解释不了两条竖线（竖线所在的列在贴图里平滑，见前几条），是一条独立的分歧。

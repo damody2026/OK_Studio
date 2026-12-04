@@ -197,6 +197,17 @@ bool PrepareSharedRuntimeTexture(const FString& Key,const FString& Hash,const ui
  auto& T=Flight->Prepared;T.SourceHash=Hash;T.Settings=Settings;T.SourceWidth=Width;T.SourceHeight=Height;
  {FCapturePhase MipPhase(CaptureMipNs);
   if(!OKBuildRuntimeTextureMips(MoveTemp(M.BGRA),Width,Height,Settings,T.Mips,Error))return false;}
+ // OK_LOG_PNG_SIZE=1: what came in (the PNG's IHDR, or the raw container's size) beside the top level built from it,
+ // and that top level's FNV -- the mip0_fnv ok.Debug.DumpPartMaterial prints for the texture made from it.
+ static const bool bLogPngSize=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_LOG_PNG_SIZE"))==TEXT("1");
+ if(bLogPngSize&&T.Mips.Num()){
+  const bool bPng=Length>=24&&Bytes[0]==0x89&&Bytes[1]=='P'&&Bytes[2]=='N'&&Bytes[3]=='G';
+  const int32 IW=bPng?int32((Bytes[16]<<24)|(Bytes[17]<<16)|(Bytes[18]<<8)|Bytes[19]):-1,IH=bPng?int32((Bytes[20]<<24)|(Bytes[21]<<16)|(Bytes[22]<<8)|Bytes[23]):-1;
+  uint64 H=14695981039346656037ull;for(const uint8 C:T.Mips[0].BGRA){H^=C;H*=1099511628211ull;}
+  UE_LOG(LogTemp,Display,TEXT("OK runtime texture size: in=%s decoded=%dx%d top=%dx%d srgb=%d encoded_mips=%d bytes=%d top_fnv=%016llx %s"),
+   bPng?*FString::Printf(TEXT("%dx%d"),IW,IH):TEXT("raw"),Width,Height,T.Mips[0].Width,T.Mips[0].Height,Settings.SRGB?1:0,Settings.EncodedMips?1:0,Length,H,
+   (T.Mips[0].Width!=Width||T.Mips[0].Height!=Height)?TEXT("RESIZED"):TEXT("same"));
+ }
  T.PixelIdentity=RuntimeTextureIdentity(T);
  StorePreparedTexture(Key,Bytes,Length,T);Flight->Passed=true;Out=T;Error.Reset();return true;
 }
