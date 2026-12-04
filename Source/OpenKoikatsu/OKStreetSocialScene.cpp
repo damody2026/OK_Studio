@@ -5245,6 +5245,13 @@ void AOKStreetSocialScene::Tick(float Dt){
    if(Rate>15.f&&Rate<600.f)ShownWalk=Rate/OKStreetWalkSpeed;
   }
   S.LastShown.Add(Agent.Slot,Shown);
+  // 攻略 R2 #42 guard: the frame something takes her over (a pair, a talk), the walk she is shown with is said; not 0 there
+  // is the runtime letting that activity's gesture go for a walk (OKCrowdRuntimeScene.cpp "let go for the walk").
+  {static TMap<int32,int32> TakenBy;const int32 By=S.Pair.Partner==Agent.Slot?1:S.Target==Agent.Slot?2:0;int32& Was=TakenBy.FindOrAdd(Agent.Slot,0);
+   if(By!=0&&By!=Was){const float Sent=S.ReadingForceWalk==Agent.Slot?1.f:ShownWalk;
+    if(Sent>0.f){UE_LOG(LogTemp,Warning,TEXT("Street takeover walk: actor=%d by=%s shown_walk=%.2f (want 0) held=%d companion=%d commute=%d lift_walk=%d"),Agent.Slot,By==1?TEXT("pair"):TEXT("talk"),Sent,Agent.Held?1:0,S.Companion==Agent.Slot?1:0,S.CommuteShown.Contains(Agent.Slot)?1:0,S.LiftWalks.Contains(Agent.Slot)?1:0);}
+    else {UE_LOG(LogTemp,Display,TEXT("Street takeover walk: actor=%d by=%s shown_walk=0"),Agent.Slot,By==1?TEXT("pair"):TEXT("talk"));}}
+   Was=By;}
  OKSetCrowdRuntimeCharacterMotion(this,Agent.Slot,FTransform(S.RenderedRotations[Agent.Slot],Shown),S.ReadingForceWalk==Agent.Slot?1.f:ShownWalk,Error);
   }
   if(S.SelfTest&&Agent.Position!=Before&&!S.FacingActorsChecked.Contains(Agent.Slot)){FOKRuntimeCharacterStatus Submitted;const float BeforeError=FMath::Abs(FMath::FindDeltaAngleDegrees(PreviousFacing.Yaw,S.Rotations[Agent.Slot].Yaw));const float AfterError=FMath::Abs(FMath::FindDeltaAngleDegrees(S.RenderedRotations[Agent.Slot].Yaw,S.Rotations[Agent.Slot].Yaw));if(OKGetCrowdRuntimeCharacterStatus(this,Agent.Slot,Submitted)&&Submitted.Transform.Rotator().Equals(S.RenderedRotations[Agent.Slot],.01f)&&Turn<=OKStreetFemaleTurnDegreesPerSecond*FMath::Max(0.f,Dt)+.001f&&AfterError<=BeforeError+.001f){S.FacingActorsChecked.Add(Agent.Slot);++S.FacingChecks;}else S.Errors.Add(TEXT("NPC submitted facing exceeded turn limit or turned away from movement"));}

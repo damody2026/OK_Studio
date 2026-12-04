@@ -143,8 +143,14 @@ float AOKStreetSocialScene::NpcIdleTick(FOKStreetAgentSim& Agent,float Walk,doub
  // On her way somewhere (a commute, coming over to him) too: a step that did not move every other frame made her
  // switch walk/stand each frame for minutes. Whatever moves her: walking along with him she is held by her schedule
  // and still flipped walk/stand every frame or two all the way to the restaurant.
+ // Only her own walk is held over: taken over by something else (a pair, a talk, a facility; Held and not walking with
+ // him) what she shows is not hers to decide. Her last walk carried into the drink a paired activity began with, and the
+ // runtime let its clip go for the walk (攻略 R2 #42: the window counts scene time, which stands still while paused, so
+ // there it never ran out). -OKStreetIdleHoldWhileHeld keeps the old hold (the reverse test of that fix).
+ static const bool HoldWhileHeld=FParse::Param(FCommandLine::Get(),TEXT("OKStreetIdleHoldWhileHeld"));
+ const bool Own=!Agent.Held||Slot==S.Companion||HoldWhileHeld;
  if(Walk>0){S.LastMovedAt.Add(Slot,Now);S.LastWalk.Add(Slot,Walk);S.StillSince.Add(Slot,Now);}
- else if(S.LastMovedAt.Contains(Slot)&&Now-S.LastMovedAt.FindRef(Slot)<0.4)Walk=S.LastWalk.FindRef(Slot);
+ else if(Own&&S.LastMovedAt.Contains(Slot)&&Now-S.LastMovedAt.FindRef(Slot)<0.4)Walk=S.LastWalk.FindRef(Slot);
  else if(S.Commutes.Contains(Slot))S.StillSince.Add(Slot,Now);
  else if(!S.StillSince.Contains(Slot))S.StillSince.Add(Slot,Now);
  // Held by her schedule she may read during leisure or rest (not at work, a meal, class or in a conversation).
