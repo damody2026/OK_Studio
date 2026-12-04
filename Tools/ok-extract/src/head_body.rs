@@ -221,7 +221,7 @@ pub(crate) fn resolve_head_detail_texture(
                 let overridden = me_texture(Some(&card.me_tex), 0, "head", None, mesh, "normalmap").is_some();
                 let srgb = overridden || mesh.runtime_textures.get("_OKSourceNormalMap").is_some_and(|s| s[3] == 1);
                 mark_native_runtime_normal_texture(mesh, "_NormalMap");
-                mesh.normal_map_png = Some(normal_map_stored_png(png, srgb, !overridden));
+                mesh.normal_map_png = Some(normal_map_stored_png_from(png, srgb, !overridden, overridden, "_NormalMap"));
             }
         }
         for (prop, target) in [("detailmask", "_DetailMask"), ("linemask", "_LineMask"), ("alphamask", "_AlphaMask"), ("colormask", "_ColorMask")] {
@@ -245,7 +245,7 @@ pub(crate) fn resolve_head_detail_texture(
                 let png = if matches!(slot, "_NormalMapForMatCap" | "_NormalMapa") && convert_normals {
                     let srgb = replaced || mesh.runtime_textures.get(&format!("_OKSource{}", slot.trim_start_matches('_'))).is_some_and(|s| s[3] == 1);
                     mark_native_runtime_normal_texture(mesh, slot);
-                    normal_map_stored_png(png, srgb, !replaced)
+                    normal_map_stored_png_from(png, srgb, !replaced, replaced, slot)
                 } else if !replaced { flip_png_v(&png).unwrap_or(png) } else { png };
                 mesh.shader_extra_textures.insert(slot.into(), png);
             }
@@ -331,7 +331,7 @@ pub(crate) fn resolve_head_detail_texture(
             if let Some(png) = mesh.normal_map_png.take() {
                 let srgb = norm_overridden || mesh.runtime_textures.get("_OKSourceNormalMap").is_some_and(|s| s[3] == 1);
                 mark_native_runtime_normal_texture(mesh, "_NormalMap");
-                mesh.normal_map_png = Some(normal_map_stored_png(png, srgb, !norm_overridden));
+                mesh.normal_map_png = Some(normal_map_stored_png_from(png, srgb, !norm_overridden, norm_overridden, "_NormalMap"));
             }
         }
         if let Some(png) = mesh.normal_map_png.as_ref() {
@@ -392,8 +392,31 @@ pub(crate) fn resolve_head_detail_texture(
     // ChaListDefine.CategoryNo values from ChaListDefine.cs.
     let Some((cat,id,keys,tint))=head_detail_source_spec(card,&ln) else {return;};
     let pupil_property=if ln.contains("_r") {"ChaFileFace.Pupil2"}else{"ChaFileFace.Pupil1"};
-    let Some(entry) = face_detail_entry_for_property(vanilla, mod_catalog, card, guid_index, cat, id,
-        (cat==408).then_some(pupil_property)) else {
+    let property = (cat==408).then_some(pupil_property);
+    // **Said, not acted on yet.** The id field itself is settled: the original puts 99999999 there and
+    // `ChaControl.GetTexture` returns null for it (`face_texture::texture_id_taken_off` quotes the lines), while we
+    // keep the prefab's own texture here. What a *null* sampler then draws is a different question -- Unity
+    // substitutes its own default for a null texture property, which is not the same as a transparent one -- and
+    // making it transparent here changed the part count on 8 of the 12 cards in a way no picture explains yet. So
+    // this prints what the original takes off and leaves the drawing alone until B 線 shoots it.
+    if crate::face_texture::texture_id_taken_off(vanilla, mod_catalog, card, guid_index, cat, id, property) {
+        // The shader name is part of the question, not decoration: what a null `_MainTex` draws is whatever that
+        // shader **declares** as the property's default (Unity substitutes it). `--oklib shader-prop _MainTex chara`
+        // reads them; over all 608 `chara` bundles `Shader Forge/toon_eyew_lod0` declares `deftex=white` in
+        // `bo_head_00`, `bo_head_50` and `chara/54/chara_data_00`, and nothing in that range declares it `black`.
+        //
+        // Both built-in substitutes are OPAQUE, so neither branch means "nothing is drawn" -- an earlier comment
+        // here said `black` would make the eyeline disappear, and the program this family compiles to already
+        // refuted that: `ForgeEyeWhiteLodProgram.inl:11-13` clips on `_MainTex.a < 0.5` (the 0.5 is `_Cutoff`'s
+        // declared default baked into the blob) and `:32` writes `o0.w = _MainTex.a`. White gives `a=1`, so nothing
+        // is clipped and `:29/:31` leave `rgb = 1 * _Color`. The original therefore draws the whole eyeline patch
+        // solid in the slot's `_Color`, and B 線's shoot of the original matches that: a solid opaque ring around
+        // each eye. What the colour is comes from the card, so `registered id ... colors=` prints it.
+        eprintln!("ok-extract: head detail {ln} cat={cat} id={id} shader={}: the mod is not installed, so the \
+            original has 99999999 here and its texture is null; we keep the prefab's own (not yet changed)",
+            mesh.mat.as_ref().map_or("-", |m| m.shader.as_str()));
+    }
+    let Some(entry) = face_detail_entry_for_property(vanilla, mod_catalog, card, guid_index, cat, id, property) else {
         return;
     };
     // The list row stores texture *keys* (EyebrowTex...) whose values are the

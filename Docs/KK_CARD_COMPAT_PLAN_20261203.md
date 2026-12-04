@@ -1,0 +1,10375 @@
+# KK（Koikatsu 1）人物卡相容性計畫（2026-12-03）
+
+目標：`D:\KKS人物卡\test` 裡 12 張卡在讀卡器裡**開得起來、而且長得對**。
+參考原始碼：`F:\Koikatsu\Koikatsu1\Koikatu\kk_decomp\`（KK）、`F:\Koikatsu\Koikatsu2\KoikatuSunshine\kks_decomp`（KKS）。
+
+## 一、已經查清楚的事（不要重查）
+
+### 1. 這 12 張全都是 KK 卡，不是 KKS 卡
+12 張 PNG 的 marker 都是 `【KoiKatuChara】` 並帶 `KKEx`（KKS 是 `【KoiKatuCharaSun】`，KKSP 是 `【KoiKatuCharaSP】`）。
+清單與大小：
+
+| # | 檔名 | 大小 |
+|---|---|---:|
+| 01 | `Koikatu_F_20261120232224638_体形： 少女_CCB-114.png` | 13.3 MB |
+| 02 | `Koikatu_F_20261120233728712_体形： 成女_CCB-114.png` | 10.2 MB |
+| 03 | `Koikatu_F_20261120234312892_体形： 筋肉大姬佬_CCB-114.png` | 26.8 MB |
+| 04 | `Koikatu_F_20261120234804266_体形： 少妇_CCB-114.png` | 12.8 MB |
+| 05 | `Koikatu_F_20261120235008020_体形： 很烧的某种体形_CCB-114.png` | 12.6 MB |
+| 06 | `Koikatu_F_20261120235510847_体形： LOLI_CCB-114.png` | 6.7 MB |
+| 07 | `Koikatu_F_20261120235733114_FOMO_CCB-114.png` | 0.4 MB |
+| 08 | `Koikatu_F_20261120235925769_Kipfel_CCB-114.png` | 39.2 MB |
+| 09 | `Koikatu_F_20261121000232300_体形： 母猪_CCB-114.png` | 14.2 MB |
+| 10 | `Koikatu_F_20261121002733219_体形： 假小子_CCB-114.png` | 28.1 MB |
+| 11 | `Koikatu_F_20261121003645572_体形： 雷霆夸张母猪_CCB-114.png` | 12.6 MB |
+| 12 | `Koikatu_M_20261121000904970_LOGOS 男娘测试模_CCB-114.png` | 122.2 MB |
+
+### 2. CLI 12 張都開得起來（exit 0），所以問題不在「開不開」
+```
+ok-extract.exe 'F:/Koikatsu/Koikatsu1/Koikatu' <outDir> <card.png>
+```
+12 張全部 `wrote manifest.json`、exit 0、沒有 `ok-extract error`。
+**`X:/NoGame` 對原作卡一定失敗**（原作卡要 `abdata`），那不是 bug。
+
+### 3. 程式裡現有的 KK 分支只有兩處
+`crate::is_kk_installation()`（`lib.rs`：看 `Koikatu.exe` 在、`KoikatsuSunshine.exe` 不在）只被
+`mods.rs`（manifest 的 `<game>` 名單白名單）與 `accessories.rs`（ME section）用到。
+**其餘整條開卡路徑都假設 KKS**。`card.rs:2289` 讀得到 marker，但從不照 marker 分支。
+C++ 那邊 `KKPng.cpp:290` 已經會分類 `EKKCardKind::KK`。
+
+### 4. 確定的分歧 A：Unity 版本把 GPU 衣服合成整條關掉
+`clothes_gpu::quality()`（`clothes_gpu.rs:109`）讀 `CharaStudio_Data/globalgamemanagers`，
+而 `quality_unity()` 第 117 行 **`if !file.unity_version.starts_with("2019.4.") { return None; }`**。
+實測：KK 的 `globalgamemanagers` 是 **`5.6.2f1`**（`Koikatu_Data` 與 `CharaStudio_Data` 都是），
+KKS 是 `2019.4.9f1`。
+所以每張 KK 卡每件衣服都印
+`clothes CPU fallback key=MainTex: installed quality profile unresolved`，
+整個走 CPU 退路。**這是顏色／遮罩會不一樣的頭號嫌疑，也是慢的來源。**
+
+### 5. 確定的分歧 B：身體被換成 KKS 的 uncensor，而且是隨機挑的
+每張女卡的 log 都有：
+```
+uncensor body guid=bp.sac_innie <- chara/oo_base_bp_sacinnie.unity3d asset=p_cf_body_00 verts=9048 (was 6821)
+uncensor Penis random guid=animal42069.BPCartoonUncensor display=BP Cartoon Uncensor (candidates sorted by ...)
+Penis o_dankon guid=animal42069.BPCartoonUncensor ... verts=282
+```
+這是我們共用庫（KKS 來源）的 BetterPenetration 身體，不是這張 KK 卡自己選的。
+**女卡被掛上 `o_dankon`**，而且 `random` 兩個字本身就不該出現在開卡路徑上。
+KK 的 UncensorSelector 設定與 mod 在 KK 安裝裡，卡自己的選擇在 `KKEx`。
+
+**更正（B 線 2026-12-04，拿原作探針的 renderer 清單核過）：`6821 → 9048` 不是症狀，別拿它當證據。**
+原作 KK 的 `o_body_a` 頂點數**每張卡都不同**：c01／c03／c05／c07／c08／c09／c11 都是 **9048**，
+c02 8681、c04 8954、c06 8954、c10 9007、c12（男）8302。所以 9048 在 c01 上**和原作一樣**。
+這條分歧真正的證據只有兩樣：身體來源是 KKS 庫的 `bp.sac_innie`（不是這張 KK 卡自己選的），
+以及**女卡身上有 `o_dankon`**（原作 12 張都沒有，男卡 c12 也沒有）。
+
+### 6. 確定的分歧 C：材質是 KK 的 Shader Forge，不是 KKS 的 xukmi
+`face material=cf_m_face_00 shader=Shader Forge/main_skin rimV=… faceNormal=None`。
+`lib.rs` 的 `toon_clothes_unlit()` 認得 `main_opaque|main_clothes|main_item|main_emblem`，
+所以部分有處理；但 `faceNormal=None`、`ColorMask cf_dummy_mc <- 402 for o_tang / cf_O_canine / cf_O_tooth`
+（每張卡 5~6 次）表示有貼圖槽是用 dummy 補的。**要畫面證據才知道哪些真的錯。**
+
+### 7. 確定的分歧 D：頭髮目錄查不到
+每張卡都有 `hair slot 990 cat 101 not in catalog`（或 517），外加
+`skip dummy hair id=0 cat=102/103/104`。以及每張卡 12 次
+`external mesh file archive:/cab-…: no guid`。
+
+### 8. 缺的第三方 mod 不是我們的 bug（但要降級得像原作）
+`item missing` 總共 ~220 行，去重後是這些 GUID：
+`com.DeathWeasel.AccessoryHairFront`、`cm3d201`、`aa001`、`aahair001`、`com3d2.hair`、
+`yamadamod.acchairP`、`yamadamod.acchairF2`、`yamadamod.hairBArrange`、`yamadamod.nohairB`、
+`yamadamod.accprim`、`enimaroah.TwilekHead`、`[RoastDuck]Kipfel_headmod`、`pandaman_snekers`、
+`nashi.HalfOffPantyhose`、`com.nep.magesstuff`、`[OoOoO]wwZanni`、`Evaan.Persona3.Mod`、
+`xne_sk80p`、`[Makise]Nv`。
+已查：`F:\Koikatsu\Koikatsu1\Koikatu\mods`（87 個）與
+`F:\Koikatsu\Koikatsu2\KoikatuSunshine\mods`（54 個）都沒有這些。
+
+**更正（2026-12-04，我原本寫「機器上也沒有別的 KKS mods 樹」是錯的）**：
+`D:\KoikatuSunshinezz\mods` 有 **7351 個 zipmod**（我先前寫 7386 是數錯的：`Get-ChildItem -Include *.zipmod,*.zip -Recurse` 多算了，照 `-Filter *.zipmod` 數是 7351，和索引的 7351 一致），而且上面那串裡有幾個就在裡面
+（`acchair` 9 個、`Twilek` 1 個、`Persona3` 1 個、`sk80` 1 個）。那是一棵 **KKS** mods 樹，
+拿給 KK 卡用本身就不對（`mods.rs` 照 manifest 的 `<game>` 過濾就是為了這件事），
+但**讀卡器開這些卡時到底有沒有讀到它，要有證據才能講**。
+
+→ 要做的不是找 mod，是**確認原作在同樣缺 mod 時怎麼降級，我們就怎麼降級**，
+並且在讀卡器把缺的 GUID 列給使用者看（不要默默丟掉部件、更不要默默拿同號部件頂上）。
+
+## 一之二、B 線 2026-12-04 的畫面對照結果（commit `16d4b62e1`，F 樹本機）
+
+證據（原尺寸三聯圖：原作｜讀卡器經 OK 基礎庫｜讀卡器走 KK abdata）：
+`F:\OpenKoikatsu\Saved\Tests\KKReaderKK1204\triples\CardNN.{full,head,torso,back}.png`；
+原作側資料 `F:\OpenKoikatsu\Saved\Tests\KKShotCoord12\CardNN.coord.tsv`、`CardNN.parts.tsv`、
+`kk_missing_per_card.tsv`。工具：`Tools/GamePoseProbe/KKCardShot.cs`、`Tools/kk_reader_shots.lua`。
+
+1. **路由（最高優先，A 線的 CLI 修正在讀卡器裡看不到的原因）**：
+   `oklib::open_original_card`（`oklib.rs:2093`）只要 `OK_BASE_LIBRARY` 有 `oklib.json`，
+   **KK 卡也走 KKS 基礎庫**，不看 marker、不看 KK 遊戲根目錄。
+2. **缺 mod 降級不一致**：01–06、09–11 在原作裡全裸 — 9 個服裝槽 `nowCoordinate` 全 0，
+   `panst` 載入時被改成 `99999999`（卡原始 bytes 裡沒這個值）再退回 0。
+   讀卡器兩條路由都畫出 `cat 110 id 2`「スパッツ」。
+3. **頭髮**：原作 4 個頭髮槽都退回 id 0 並**畫出** KK 預設 `cf_hair_idol_b_*`（橘色長髮）；
+   我們 `skip dummy hair id=0`，缺 mod 的 back hair 990 也不畫 → 光頭。
+   原作的語意是「缺了退回 id 0 **並畫出來**」。
+4. **我們一個缺 mod 都沒報**：原作 Sideloader 每張報缺的 GUID 比上面第 8 條多很多
+   （01 號就多了 HeadMod、`[Frostation] Skin Tight Suit Pack`、`8246asdf.GS_UpperEye`、
+   `moderchan.CharamakerSupportMOD`、`kks.backport.clothes`、`A-fan.Nipples` 等），
+   我們的 log 一個都沒報缺 → **等於拿別的東西頂上了**（KKS 庫或原版同號部件）。
+   這條和第 2、3 條是同一個成因。
+5. 08 號：~~外鞋 id 22 原作是深棕皮鞋、我們是灰球鞋~~；胸前多一塊白布（bra id 3，原作被上衣蓋掉）。
+   **更正（B 線 2026-12-04，已定案，commit `65c794f4c`）：原作 08 號沒有鞋。**
+   `Card08.coord.tsv`：`shoes_inner` id 0、`shoes_outer` id 22；`ct_shoes_inner` 是 **active 但底下
+   沒有任何 renderer**（active ≠ 畫得出東西），外鞋 `o_shoes_cheershort` 是 inactive。
+   被當成「深棕皮鞋」的其實是**深色短襪 `o_socks_ankle`**（socks id 14，active），過了 Studio 調色
+   偏紫棕；原尺寸裁圖對照 `F:\OpenKoikatsu\Saved\Tests\KKShotCoord12\Card08.feet_check.png`
+   （左調色後、右調色前）。**所以沒有 `shoesType` 以外的另一條路**，A 線「一之五」的推理成立。
+   12 號（男）：原作有黑長髮和白球鞋（inner id 201），我們沒頭髮、沒鞋，還多一個 `o_dankon`。
+6. 讀卡器經基礎庫時臉／皮膚偏白（臉像一塊白面具）；走 KK abdata 時接近膚色，但臉和身體有接縫。
+
+尚未做：分區量測與 A-vs-A 噪聲底等 A 線改完再做（現在差的是整件部件有沒有，數字沒意義）；
+07 號（Q 版）取景還偏。
+
+
+## 一之二之二、更正：開卡時沒有讀那棵 KKS 樹（B 線 2026-12-04，commit `6497864e5`）
+
+A 線先前講的「KK 卡的 GUID 被拿 KKS 樹的 archive 回答了」**對開卡路徑不成立**，不要照那個模型去修。
+B 線的執行時證據：
+
+- `guid_archive`（`modsindex.rs:454`）**只在這次開卡的視圖裡挑候選**，再接到這次的 mods 目錄上。
+  KK 路線的視圖是 KK 安裝的 mods（86 個）加卡片目錄（`oklib.rs:2184` `with_zipmods_view`），
+  所以那棵 KKS 樹的檔案挑不到。
+- c08 是那個行程的第一張卡，`enimaroah.TwilekHead` **在索引裡有**，照樣印 unanswered。
+
+KKS 的東西是**建庫時**進來的，不是開卡時讀樹：基礎庫的 `mods_index.db` 就是從那棵樹建的
+（`meta.mods_dir=d:/koikatusunshinezz/mods`，7351 個 archive），`スパッツ`（cat 110 id 2）來自
+**KKS 的 list**（經基礎庫，KK 根本沒有這個 id），`kks.backport.clothes` 在
+`Tools/base_library_shared_mods.txt` 裡、建庫時就轉進基礎庫了。
+
+另一條更正：「讀卡器一個缺 mod 都沒報」只對 CLI 成立。讀卡器開卡時有印
+`OKMODS unanswered guid: … (library index; the tree is never walked on an open)`，c01 印了 17 個
+（＝原作報缺的 18 個減掉 `kks.backport.clothes`）。
+
+**再更正（B 線 2026-12-04，commit `13d4c4277`）：上面那句「每個行程只在第一張卡印」也是錯的，
+而且「索引有沒有被用來回答」A 線和 B 線兩邊都對 —— 是兩條路徑。**
+
+- `OKMODS unanswered` 不是每行程第一張卡，是**每行程總共 20 行的上限**
+  （`modsindex.rs:594` 的 `SAID < 20`，在 `ok-extract`）。c01 一張就把額度用光；同一個 GUID
+  每次開卡都會再印一次。那只是 log。
+- 真正逐張卡、給使用者看的是 UE 的 `CheckAbsentMods`（`OKGalleryWidget.cpp:2753`）：結果進
+  Inspector 與畫面通知，字走文字表、掛了 `OKBusy`。實測同一行程連開 c01／c02／c08，
+  三張都印 `OK absent mods: 1`，畫面顯示「已載入3D，但缺少 1 個 mod」。
+  **所以「每張都要報、要進 UI」本來就成立，不用另做。**
+- 問題在**內容**：遊戲目錄指 KK 時 c01 只列 `pandaman_snekers` 1 個（原作報缺 18 個），
+  c08 只列 `Kipfel_headmod` 1 個（原作 4 個）。這份清單走
+  `oklib::card_absent_mods`（`oklib.rs:2130`），**是被 KKS 樹建的庫索引回答了**；
+  可是同一次開卡「畫圖」那條路徑上，`TwilekHead` 等照樣 unanswered。
+  → A 線量到的「索引回答了 GUID」對的是**缺件清單**那條路，B 線量到的「開卡沒用到 KKS 樹」
+  對的是**畫圖**那條路。兩條都真。
+- **待確認**：`c80da88dc` 的 `without_library` 有沒有連 `card_absent_mods` 一起關掉。
+  判法：改後讀卡器開 c01，`OK absent mods` 應該是 13 而不是 1。
+
+B 線順手加的診斷：`CheckAbsentMods` 原本在世代或卡片不符時靜默 return，現在會印
+`OK absent mods: dropped for <卡> (<原因>)`。12-04 00:04 那輪四張 KK 卡一行結果都沒有、
+這次重現不出來，所以留這行給下次查。**它的反面測試沒做成**（MCP 的 open 要等載入完成才回，
+檢查 1～2 秒就先回來，連開三張觸發不到丟棄），所以這行只是診斷，不是守門。
+
+**使用者會踩到的風險（B 線 2026-12-04 已用使用者自己的預設設定實測改前行為）**：
+遊戲目錄指 `D:/KoikatuSunshinezz` 時開 c01、c02 都照樣「已載入3D」，缺件只列 `pandaman_snekers`，
+**16 個 GUID 真的被 KKS 樹的 mod 回答，畫的是錯的東西而且不報錯**。
+`c80da88dc` 之後應該明確失敗，要等 F 樹拿到那個修正才能實測改後。
+
+這台機器讀卡器的使用者設定遊戲目錄是 `D:/KoikatuSunshinezz`（7351 個 zipmod）。
+使用者用預設開 KK 卡時走的就是 KKS 安裝。`c80da88dc` 之後這種組合應該明確失敗而不是畫錯的東西，
+**要用使用者自己的預設設定實測確認一次**。
+
+## 一之二之三、KK 有兩個鞋槽（B 線 2026-12-04）
+
+- 原作 Studio 畫的是**內鞋**（07 號 `shoes_inner` id 2 上履き，外鞋物件 inactive；12 號 id 201）。
+  我們把它畫成外鞋（08 號 id 22 就變成ハイカットスニーカー），內鞋不畫。
+  **更正（A 線 2026-12-04，查 `kk_decomp`）**：B 線原本推測「KK 有內鞋 cat 112、外鞋 cat 113 兩個槽、
+  KKS 只有一個」，那不對 —— **兩個鞋槽都是 cat 112**（`ChaControl.cs:8372`／`:1575`）。
+  真正的成因是 `shoesType` 的預設值取了 KKS 的 1，而 KK 的 `ChaFileStatus.Init()` 是 0；
+  已改成按卡的 marker 取。
+- 07 號臉上的黑框是 4 顆 `O_nosetama`（原版配件 type 123 id 26）擺成的，我們沒畫。
+- 07 號原作後髮是 id 0 的預設長髮，我們只有前髮。
+- 07 號的取景規則沒錯（展臂寬、肩到腳的高度兩邊都差 5 像素內），是原作這張卡**離地約 8.5 cm**
+  （同規則下我們的腳低 95 像素）；另有一組腳底對齊的版本。
+  證據 `F:\OpenKoikatsu\Saved\Tests\KKReader07Feet\triples\Card07.full_zoom.png`。
+
+基準表：`F:\OpenKoikatsu\Saved\Tests\KKCompatBaseline\kk_baseline.tsv`（12 張各一行，重跑用
+同目錄的 `kk_baseline.ps1`；含原作資料，只留本機）。
+
+## 一之三、路由已修（A 線 2026-12-04）
+
+**现在的行为**：`oklib::open_original_card` 先问「这张卡是哪个游戏的」（卡 PNG 后面的 marker，
+`card::card_is_kk`，`【KoiKatuChara】` 精确相等；`CharaSun`／`CharaSP` 都含有 `KoiKatuChara`，
+所以不能用子串），再问「这个基础库是哪个游戏的」（`oklib.json` 新增的 `game` 栏位，
+`convert` 写入）。不是同一个游戏时**不走基础库**，改从这张卡自己的安装开卡。
+
+**一并关掉库的后门**：store 与 gamefs 在两次开卡之间是留着的（`ensure_library`），
+gamefs 的 Replay 还会用库录好的索引回答档案读取，`modsindex::serves` 也可能拿库的 GUID 索引
+去回答另一棵树的 GUID。所以外来卡那条路径用 `without_library` 把 store、gamefs、fallback 与
+narrow view 一起关掉，开完再 `ensure_library` 装回去（同一个处理程序前后都还要开本家的卡）。
+`card_absent_mods` 同样处理：外来卡的缺 mod 清单改问安装，不问库。
+
+**没有第三条路**：卡是 KK、但游戏目录指着 KKS（或根本没有 `abdata`）时，不是「将就用 KKS 的资料」，
+而是明确失败并讲清要把 `设定 › 游戏目录` 指到哪个安装——拿另一个游戏的 id 列表作答正是画错衣服的成因。
+未标记 `game` 的旧库是**不对称**处理：本家（KKS）卡照旧走库（否则每一次普通开卡都掉到安装去），
+KK 卡不走。重跑一次 `convert` 就两边都精确了。
+
+**守门（三个案例，都实跑）**：`--oklib outfits-check`，`OK_BASE_LIBRARY` 指着 `base_v1`：
+
+| 案例 | 结果 |
+|---|---|
+| KK 卡 + KK 安装 | exit 0，log 写明 `Koikatsu 1 card from the installation at F:/…/Koikatu`，7 套服装都有可见部件 |
+| KKS 卡 + KKS 安装（反面测试） | exit 0，照旧 `original card from the OK base library`，可见部件 52,48,50,53,79,50,51 与改前相同 |
+| KK 卡 + KKS 安装（反面测试） | exit 1，明确报错指名要改游戏目录，**不画**任何东西 |
+
+12 张全跑：12/12 exit 0、12/12 走安装、0 张走库，每套服装都有可见部件。
+单元测试 `oklib::library_game_tests::a_library_answers_its_own_game_and_refuses_the_other`
+把两个方向都钉住（本家卡仍要被回答，否则守门就只是「全部拒绝」），并且钉住
+「`game` 栏位写坏（`koikatsu` 这种）＝没有答案」与「stamp 不能把 marker 原有栏位弄掉」。
+
+**第 4 条「我们一个缺 mod 都没报」**：库的 `mods_index.db` 里**有**这些 KK 卡要的第三方 GUID
+（实测 `enimaroah.TwilekHead`、`aahair001`、`yamadamod.acchairP` 都在里面，`pandaman_snekers`
+不在）。**这只是索引档的内容**：这笔是直接 `Select-String` 查档案，没有跑任何会取档的路径，所以它
+不能当成「开卡时用它回答了」——我先前那句「经由库的索引，有」是加上去的因果，已撤回（B 线用改前的
+读卡器 log 反过来量，这三个 GUID 开卡时都印 `OKMODS unanswered`，见「一之二之二」）。
+缺 mod 没被报出来的实际原因是走库时拿了 KKS 的 list（スパッツ 那个 id KK 根本没有），加上
+`push.rs` 的 vanilla stand-in 把同号的原版件穿上去，所以槽位看起来是满的。
+改完之后同一张 c01 报出 13 个 GUID 缺（`enimaroah.TwilekHead`、`pandaman_snekers`、
+`aahair001`、`com.DeathWeasel.AccessoryHair*`、`[Frostation]`、`yamadamod.*`…），
+12 张分别报 1～22 个。
+
+注意：`F:\Koikatsu\Koikatsu1\Koikatu\mods` 只有 **86 个** zipmod，而这些卡要的
+`acchair`／`Twilek` 之类在 `D:\KoikatuSunshinezz\mods`（7351 个）里 —— 这些 KK 卡是在另一棵
+装满 mod 的 KK 树上做的，现在这台机器上没有那棵树。所以第 2、3、5 条的「缺了要怎么降级」
+就是接下来要照原作做的事（退回 id 0 **并画出来**），不是去找 mod。
+
+
+## 一之四、原作缺 mod 时到底填什么（kk_decomp 读出来的，A 线 2026-12-04）
+
+两段程式合起来才是完整语意，缺一段就会得到我们现在的错误行为。
+
+**第一段：Sideloader 把 id 改掉**（`UniversalAutoResolver.ResolveStructure`，
+`kk_decomp/plugins/KK_BepisPlugins/Sideloader/Sideloader.AutoResolver/UniversalAutoResolver.cs:968`）：
+
+- 解析得到 `LocalSlot` → 用它（mod 装着）。
+- 否则若 `InternalDataList[category]` **有**这个存着的 id：取那笔的栏位 30，去掉 `chara/`、
+  `.unity3d`、`<Category>_`、`/`，剩下的字串
+  - **能 parse 成整数** → `ShowGUIDError` + `SetMethod(structure, 99999999)`（＝这个部件没了），
+    除了 CustomScene 里 `KeepMissingAccessories` 开着的配件改成 id 1；
+  - **不能 parse** → `Missing mod detected but matching ID found`，**保留原 id**（＝真的穿同号那件）。
+- 列表里连这个 id 都没有 → 同样 `ShowGUIDError` + 99999999。
+
+原版部件的栏位 30 长得像 `chara/co_top_00.unity3d`，剩下的是 `00`，**是数字** —— 所以
+「缺 mod 而它的 id 刚好撞上一个原版部件」这一类，原作是**把部件拿掉**，不是穿那件原版的。
+我们 `push.rs:825`（`outfit_gaps::report_vanilla_stand_in`）正好相反：
+`vanilla stand-in part=stand-in cat=110 id=2 guid=[Frostation] Skin Tight Suit Pack
+source=vanilla:スパッツ why=mod not installed, the vanilla item of the same id is worn instead`
+—— B 线拍到的那条スパッツ就是这一行。
+
+**第二段：ChaControl 载入时的退回**（`Assembly-CSharp/ChaControl.cs`，
+`LoadCharaFbxDataAsync:8649`）：
+
+```
+work = GetCategoryInfo(category)
+work 空 → 什么都不画
+id 不在 work 里：
+    defaultId == -1 → 什么都不画
+    id != defaultId → 试 defaultId
+    还是没有 → 试 0
+    还是没有 → 什么都不画
+id 在 work 里，但 category 是 105／107 且性别不合 → 同样退 defaultId、再退 0
+```
+
+载入完还会把实际载到的 id 写回卡（`fileHair.parts[kind].id = listInfoBase.Id`）。各槽给的 `defaultId`：
+
+| 槽 | 呼叫处 | defaultId |
+|---|---|---|
+| 头发 b／f／s／o1／o2 | `ChangeHairAsync:7000` | `{0, 1, 0, 0, 0}` ← **前髮是 1，不是 0** |
+| 上衣 105／下装 106 | 7252／7752 | 0 |
+| 胸罩 107（上衣子部件走 `defaultId[2,3]` 表） | 7867／7498 | 0 |
+| 内裤 108／手套 109／裤袜 110／袜子 111 | 8043／8138／8223／8318 | 0 |
+| 鞋 112 | 8422 | `defID` |
+| 配件 | 8595 | **-1 → 什么都不画** |
+
+所以原作的语意是：**缺了的服装与头发退回该槽的 default（头发前髮 1、其余 0）并画出来，配件直接不画**，
+而「缺 mod 撞上原版同号部件」是把部件拿掉（99999999）再走这条退回，不是穿那件原版的。
+
+→ 下一步（第 2、3、4 条）：`push.rs` 的 vanilla stand-in 改成照上面第一段判栏位 30，
+`skip dummy hair id=0` 改成照第二段退回并画出来，并且把缺的 GUID 列给使用者看。
+
+
+## 一之五、降級三條已改（A 線 2026-12-04）
+
+照「一之四」讀出來的語意改，三條都附反面測試。
+
+**1. 缺 mod 撞上同號原版件 → 拿掉部件，不是穿那件原版的。**
+`list::id_is_a_vanilla_coincidence` 照 UAR 的欄位 30 判法；`push.rs::lookup_entry` 不再穿上同號原版件，
+改報 `missing mod part`（走 `outfit_gaps::empty_slots()` 同一個通道，讀卡器拿得到）。
+`vanilla stand-in` 只剩真正該保留 id 的情形（欄位 30 不是原版形狀那一類）。
+
+**2. 頭髮查不到 → 退該槽的 default 並畫出來**（前髮 cat 102 是 1、其餘 0），缺的 GUID 照樣報。
+c01 的 back hair 990（`enimaroah.TwilekHead` 沒安裝）現在畫 `cf_hair_idol_b_*`，和原作同一頭髮。
+
+**3. 鞋子：`shoesType` 照卡自己的，預設值取該遊戲的。**
+`unity::requested_shoes_type()` 不看卡、一律回 1，所以 KK 卡拿**外鞋**的 id 去查那份兩槽共用的
+112 列表。改成 `card::worn_shoes_type`：KKS 卡一律外槽（它的載入結尾強制 1），KK 卡用卡自己存的值、
+沒存就是 KK `Init()` 的 0。開卡現在每次印一行
+`shoes slot N (KK/KKS: saved shoesType …, inner id …, outer id …)`——「穿的是哪一隻」從畫出來的部件
+看不出來（同一個 category），沒有這行就只能猜。
+
+### 量過之後回退的：「id 0 不是空槽」那一刀
+
+`select_card_clothes` 的 `resolve.is_none() && cid == 0 → return None` 看起來該拿掉（原作是載入
+id 0 那一列、畫出它是什麼，「なし」是那一列自己 `p_dummy`）。實際改掉之後**12 張 KK ＋ 11 張 KKS
+卡一個部件都沒有多出來**：兩個遊戲服裝類的 id 0 那一列都是なし／`p_dummy`，既有的 `is_dummy_part`
+本來就會跳過，所以那個捷徑和原作等價，而每個空槽多一次查詢是開卡路徑上的成本。已回退。
+**要是哪天出現 id 0 真的是一件東西的分類（或哪個 mod 註冊了 id 0），要改的就是這一行。**
+
+### 還要 B 線確認的一條（08 號的鞋）
+
+改完之後 08 號**兩腳都沒有鞋**，而計畫第 5 條寫原作是深棕皮鞋。我這邊量到的是：
+`shoes slot 0 (KK: saved shoesType 0, inner id 0, outer id 22)`——卡自己存的 `shoesType` 是 0，
+所以原作畫的是**內槽**，而內槽的 id 0 在 KK 的 112 列表裡是なし。按原作的規則 08 號就是沒有鞋。
+那雙深棕皮鞋是不是你把我們畫錯的灰球鞋對過去才記成原作有鞋的？請拿 `Card08.coord.tsv` 看
+`shoes_inner`／`shoes_outer` 兩個 id 與原作實際畫出來的物件（`ct_shoes_inner` 是不是 active）
+再回一句；要是原作真的畫了鞋，那是 `shoesType` 以外還有一條我沒對上。
+
+12 張 KK 卡：12/12 exit 0、12/12 走安裝、0 張走庫；每張報出的缺 GUID 從 0 變成 1～38 個。
+11 張 KKS 原作卡（第 12 張檔名含 `[`／`]`，`Copy-Item` 當通用字元沒複製到）：全部 exit 0，
+`missing mod part` 只在 2 張各觸發 1～2 次，頭髮退 default 一次都沒觸發，Alice 的可見部件
+逐項仍是 52,48,50,53,79,50,51，而且有正面證據走的是庫
+（`original card sees 56 archive(s) of mods/ besides the shared mods`）。
+
+
+## 一之六、缺件清單的口徑，與 18 對 13 的差（A 線 2026-12-04）
+
+**兩個數字回答的是兩個問題，兩邊都不是錯的：**
+
+| 來源 | 問的是什麼 | 範圍 | c01 | c08 |
+|---|---|---|---|---|
+| `oklib::card_absent_mods`（讀卡器畫面上那條，`ok_card_absent_mods` → `CheckAbsentMods`） | 這張卡**點名的 mod**，哪些這台機器一個 zipmod 都沒有 | **整張卡**的 sideloader resolve 清單（所有服裝、所有槽，與現在穿哪一套無關），扣掉遷移過的舊 id 與 UncensorSelector 部件（`modsindex::classify`） | **18** | **4** |
+| 開卡的 `item missing` 行（`outfit_gaps::report_empty_slot`） | **這一套服裝畫不出來的部件**，各自缺在哪 | 只有這次開的那套、而且只有真的要載入的槽 | 13 | 3 |
+
+原作 Sideloader 對 c01 報 18、c08 報 4，和 `card_absent_mods` **逐項相同**（實測
+`--oklib absent-mods`，新增的子命令，2026-12-04）。所以：
+
+- **給使用者看的就是 `card_absent_mods` 這條**，它的口徑本來就和原作一樣（整張卡、點名的 mod），
+  不用改。結案條件「缺件與原作在同樣缺 mod 時一致」用這條判。
+- 開卡那 13 行是**另一個問題**的答案（哪個槽畫不出來），本來就會比 18 少：非當前服裝的槽不會載入，
+  同一個 mod 被多個槽點名也只算一次槽。拿它和原作的 18 比是比錯對象。
+- **這條在修路由之前是壞的**：讀卡器開 c01 只列 1 個（`pandaman_snekers`）、c08 只列 1 個，因為
+  `card_absent_mods` 走的是庫的 GUID 索引，而那份索引是從 KKS 樹建的，於是 16 個 GUID 被「回答」掉了
+  （B 線 `13d4c4277`）。`c80da88dc` 的 `without_library` 連這條路一起關掉，所以現在是 18／4。
+  **這是「索引回答了 GUID」那個量測真正命中的路徑**：它對的是缺件清單，不是畫圖。
+
+### 順手修掉的：`OKMODS unanswered` 的 20 行上限是每個行程一次
+
+`modsindex::refuse` 的 `SAID < 20` 是**行程級**額度，c01 一張就用光，同一個行程後面的卡一行都不印
+——看起來就跟「這張卡沒有別的要報」一樣，B 線被它誤導過一次。改成每張卡重設
+（`begin_card_refusals`，由 `extract` 在 `outfit_gaps::begin_card` 旁呼叫），而且額度用完時印一行
+「這張卡只列 20 行，其餘只計數」、下一張卡開始時印「上一張還有 N 個沒列」。
+單元測試 `modsindex::the_refusal_budget_is_per_card_and_says_how_many_it_swallowed`
+（含反例：沒超過額度的卡不准印那行）。**額度用完要說出來，不能安靜地變成「沒有了」。**
+
+
+## 一之七、KK 卡的 Status 區塊：那個遊戲自己不讀，所以我們也不讀（A 線 2026-12-04）
+
+**grep 的結果（協調者指定的判法）**：`kk_decomp` 裡 `LoadCharaFile(` 的每一個 overload 都是
+`noLoadStatus = true`（`ChaFileControl.cs:478`／`486`／`492`，底下的 `ChaFile.cs:143`／`155`／`161`），
+而 `ChaFile.cs:255` 只有 `!noLoadStatus` 才去讀 `ChaFileStatus.BlockName` 那個區塊。整個反編譯的遊戲裡
+**只有一個呼叫點傳 false**：`Studio/OICharInfo.cs:251`
+（`charFile.LoadCharaFile(_reader, noLoadPng: true, noLoadStatus: false)`）——那是從**存好的 Studio
+場景**位元流裡讀角色，不是從卡片讀。
+
+→ **在 KK，人物卡的 Status 區塊是寫了不讀的死資料。** 照它畫等於自己發明一個那個遊戲任何入口都不會
+產生的畫面，沒有人能驗。所以 KK 卡的 Status 區塊整個不讀（`parse_card_bytes_mode_cached` 的
+`"Status" if card_is_koikatsu_1` 分支），每個 status 欄位停在「區塊不存在」的值，那正好就是
+`ChaFileStatus.MemberInit()`（`ChaFileStatus.cs:106`：`shoesType` 0、`clothesState` 全 0＝全部穿著、
+`showAccessory` 全 true、眼睛／嘴型 ptn 0、`tearsLv` 0、`siruLv` 全 0），也就是 **KK CharaStudio 加
+這張卡時使用者看到的樣子**，而那是我們唯一拿得到的原作對照（Studio 加角色走
+`AddObjectFemale.cs:48`／`AddObjectMale.cs:15`，同樣沒傳 `noLoadStatus`）。
+
+這不只鞋：**鞋槽、衣服穿脫、配件顯示、眼睛那些全是同一個問題**，所以一起照 Init。
+`OK_SHOES_TYPE` 留著當逃生口（要驗「照卡存的值」長什麼樣時用它）。
+
+**Sunshine 不變**：它會讀那個區塊，讀完再把 `shoesType` 強制回 1（kks_decomp
+`ChaFileStatus.cs:231`），所以 KKS 卡照舊讀、照舊外槽。
+
+### 這一刀的影響（量出來的）
+
+| 卡 | 改前 | 改後 | 原作（Studio） |
+|---|---|---|---|
+| 12 號 | `shoes slot 1`（卡存 1 → 外槽 → 外鞋是沒安裝的 mod → なし → 沒鞋） | `shoes slot 0` → 內鞋 **id 201** | 內鞋 id 201 ✔ |
+| 07 號 | `shoes slot 0` → 內鞋 id 2 上履き | 不變 | 內鞋 id 2 ✔ |
+| 08 號 | `shoes slot 0` → 內槽 id 0＝なし → 沒鞋 | 不變 | 沒鞋 ✔ |
+
+（12 張與 11 張 KKS 的逐項數字見下方「量測」一段。）
+
+### 連帶修掉：靜態備援繞過了路由閘
+
+讀卡器在 session 開卡失敗時會退到舊的 CLI 靜態抽取（`OKGalleryWidget.cpp:2569–2578`
+`FinishPreparedPreview` → `OKExtractCard`），那條路沒經過 `open_original_card` 的 marker 判斷，
+於是**路由的明確失敗被翻成「已載入3D」並畫出錯的角色**（B 線 2026-12-04，使用者的預設遊戲目錄
+`D:/KoikatuSunshinezz` 開 c01／c12）。Rust 這一半：`oklib::refuse_card_of_another_game` 掛在
+`extract_session` 入口，所以 `ok_extract_card_outfit`／`OKExtractCard` 與 CLI 共用同一條判斷。
+安裝的遊戲看 exe（`Koikatu.exe`／`KoikatsuSunshine.exe`），**判不出來就不聲稱**（`X:/NoGame`、
+只有一個叫 `mods` 的資料夾、庫代替安裝都回 None——當成 KKS 會擋掉 zipmod 放卡片旁邊那個模式）。
+兩半互為保險：UE 那半由 B 線修（這類失敗不走靜態備援、原因顯示給使用者、`ok=0`、不畫角色）。
+
+## 一之八、`OK_FILE_LOG`：這次開卡真的從磁碟開了哪些檔（A 線 2026-12-04，B 線要的）
+
+開卡的資料可能來自庫的索引、卡內的資源包、卡片旁邊的 zipmod、或遊戲安裝，**從外面看這四個一模一樣**。
+「執行時到底讀了哪棵樹」以前只能看檔案存取時間，而那分不出是哪個行程（一次全樹掃描會在同三分鐘內
+碰到全部 7351 個封存，B 線 2026-12-04）。所以 `gamefs` 加了一個預設關的開關：
+
+- `OK_FILE_LOG=1`（或 `-`／`stderr`）印到 stderr；`OK_FILE_LOG=<路徑>` 附加到檔案。沒設＝一行都不印、
+  一個檔都不開。
+- 一行一個**真的發生的 `std::fs` 開檔**：`OKFILE <什麼>\t<路徑>\troot=<根>`。`什麼` 是
+  `read`／`zip`／`map`／`entry`／`index`。**被庫的索引或卡內資源包回答掉的路徑不會有行**——那才是重點，
+  它記的是真的到磁碟，不是「有人問了這個路徑」。
+- `root` 是那條路徑歸哪個 fallback 根：`installation`、該根的正規化路徑、`-`（gateway 開著但這條路徑不屬於
+  任何根）、`no-gamefs`（這次開卡根本沒掛 gateway，也就是 `oklib::without_library` 把庫整個放下了）。
+- 重複的行保留：一個封存被開幾次本身就是要問的事。寫入走單一 handle 加 mutex——第一版每行開檔附加再關，
+  九條執行緒的附加會互相插進對方的行裡，那和「安靜停止輸出的上限」是同一種說謊的 log。
+
+**量到的（`outfits-check`，E 樹，2026-12-04）**：
+
+| | 行數 | malformed | 不同路徑 | 在 `Koikatsu1` | 在 `KoikatuSunshinezz` | 庫 | root |
+|---|---:|---:|---:|---:|---:|---:|---|
+| KK 卡 c01 ＋ KK 安裝 | 792 | 0 | 247 | 778 | **0** | 7（全是 `index`） | 全部 `no-gamefs` |
+| KKS 卡 k02 ＋ KKS 安裝 | 272 | 0 | 94 | **0** | 264 | 1（`index`） | `installation` 209、`-` 56、卡片資料夾 6 |
+
+這就是**路由那一刀的執行時證據**：KK 卡那一輪 792 次真實開檔沒有一次落在 KKS 樹上，而且每一行的 root 都說
+gateway 是放下的；庫那 7 行全是 `sources.okidx` 的 mmap（`activate` 掛的，否則庫在這份 log 裡會完全看不見，
+讀起來像「從來沒用到」）。
+
+**反面測試**：同一張卡、不設 `OK_FILE_LOG` 跑一次——exit 0，指定的檔案**沒有產生**，stdout／stderr 裡
+`OKFILE` 零行。另外 `index` 那一行是後補的：第一版沒有它，庫在 log 裡是空的。
+
+## 一之九、一個成因解掉旗袍與 `cf_hair_f_26_00` 兩條；「上衣 id 0」只是相關（A 線＋B 線 2026-12-04）
+
+`ChaListCatalog::get_slot` 在這個分類沒有那個 id 時會跨分類作答（`list.rs`：然後取最小的分類）。兩個配件
+呼叫端本來就把它濾掉，**預取那一趟沒有**，於是：
+
+| 卡上要的 | `get_slot` 答出來的 | 畫面上看到的 |
+|---|---|---|
+| `cat 123 id 216`（頭側配件，`com.DeathWeasel.AccessoryHairFront`，缺） | `cat105:チャイナドレス` | 8 個 `cf_o_top_china_*`／`cf_o_bot_china_*`，貼圖全是 148 bytes 的空白圖 |
+| `cat 126 id 61`（腰部配件，`[RoastDuck]Kipfel_headmod`，缺） | `cat102:サイドカール` | 08 號的 `cf_hair_f_26_00`，底色全白、貼圖 148 bytes、沒有 parent（胸前那排白流蘇） |
+
+修在 `lookup_entry` 裡（commit `69d6bb886`）：**跨分類的答案是號碼撞到，一律不穿**。濾在呼叫端就得每個
+呼叫端都記得，而漏掉的那個正是預取。
+
+**B 線實測（E 樹 03:49 的版本，帶 `OK_GAME_ROOT=KK`）**：12 張都不再載 `cf_o_*_china*`、沒有 148 bytes 的
+貼圖、頭頂上方沒有白塊；**08 號也不再載 `cf_hair_f_26_00`，胸前那排白流蘇跟著沒了**。所以那個「載進來、
+貼圖 148 bytes、底色全白」的簽名是**同一個機制**，一刀解掉兩條症狀。回歸守門同時通過：其餘 11 張缺件清單
+仍和 KK 逐項相同，c12 的鞋仍是 `cf_shoes_o_baseball`。
+
+**「上衣 id 0 的 9 張都載了這組、id 2 的 07／08／12 都沒有」是相關，不是成因。** 真正的條件是「卡上有沒有
+那個缺 mod 的配件」；KK 的 `coord.tsv` 只記 Sideloader 之後真的戴著的東西，所以 216 在原作側看不到，
+只看得到「上衣 id 0」這個相關量。**不必回頭驗「KK 的上衣 id 0 那一列是不是なし」**，那條查問作廢。
+
+**為什麼兩個量法一度互相矛盾**：那 8 個 china mesh **一直都在** `OKOUTFITS visible parts` 裡，不是哪一刀
+新加的，所以「改前改後相同」那個回退量測對它完全不敏感；B 線量的是「主載入載了什麼」。**「改前改後相同」
+只能說這一刀沒改變它，不能說它是對的**（記在 `Docs/ERROR_LOG.md`）。
+
+## 一之十、`matching-ID` 的缺件口徑；以及「`OK_NORMAL_RAW=0` 讓斑塊消失」作廢（A 線＋B 線 2026-12-04）
+
+### `[cut: matching-ID]` → `5548861b6`（已判通過）
+
+Sideloader 是**逐個 resolve 列**顯示缺 mod 錯誤的，三個分支裡有一個**根本不顯示**：卡片存的 id 在那個
+分類的清單裡有、而那一列的 `MainAB` **不是**原版件形狀時，它只寫一行 debug「Missing mod detected
+[guid] but matching ID found」並留著 id（`UniversalAutoResolver.cs:1045`，對照 `:1033`／`:1050` 的
+`ShowGUIDError`）。那個 GUID 從來不會進使用者看到的清單。判法：**每一列都要找到 matching id**（只要
+一列沒找到就顯示錯誤）；分類查不到 key 時**不當成通過**。
+
+量到的（`--oklib absent-mods`，KK 安裝；`OK_NO_MATCHING_ID=1` 關掉規則＝反面測試）：
+
+```
+規則開  18,17,17,17,18,19,3,4,16,18,19,48
+規則關  18,17,17,17,18,19,3,4,16,18,19,50
+```
+
+**只有 c12 變，正好 50→48**，少掉的是 `Alvarna.YagyuJubei` 與 `Augh.HairHighlight`——和事前點名的
+兩個一致。c01 18／c07 3／c08 4（本來就與 KK 逐項相同的三張）沒動，規則沒把對的改壞。**11 張 KKS
+開關兩邊計數完全相同**（`0,0,1,1,0,0,0,0,0,0,0`），沒碰到 Sunshine。
+
+### 作廢：「唯一讓硬邊斑塊消失的是 `OK_NORMAL_RAW=0`」
+
+兩邊各自查到同一件事：
+
+- **A 線（資料側）**：`default` 與 `OK_NORMAL_RAW=0` 的身體 `_NormalMap` **逐位元相同**
+  （`bytes=4130457 fnv=f7b9f3e35e21b933`）。
+  **⚠ 這一條在同日被 A 線自己推翻了一半，見下面「更正之更正」。**
+- **B 線（畫面側）**：那張「硬邊變柔和」是**讀卡器還在忙的時候拍到的中間狀態**。E 樹 log 的
+  `Tracing Screenshot` 次數顯示，那一趟 c02／c04 各拍了 3 張，前兩張被角落守門判成有介面丟掉、
+  **留下第三張**；預設那趟每個機位 1 張就過。那一趟還沒有忙碌守門（之後才加）。環境變數原文是
+  `OK_GAME_ROOT=F:/Koikatsu/Koikatsu1/Koikatu;OK_NORMAL_RAW=0  warmup: on`，沒有殘留或累積。
+
+**兩條新規矩**（第二條已寫進 AGENTS.md）：
+
+1. **重拍到過守門為止時，留下的那張不是第一張就過的那張**——守門只證明了它不含被守的那一樣
+   （介面），不代表它對。角落守門擋得住介面，擋不住忙碌中的中間狀態。
+2. 所以「噪聲底 0.0、逐位元可重現」**只對第一張就過的圖成立**。忙碌守門加入之前拍的圖，凡是
+   「拍了多張只留下後面某一張」的都是嫌疑圖，要列出來並說出它們支撐過哪些結論（AGENTS.md：
+   量測在某些輸入上壞掉就要回頭把同一個量法量過的全部重量一次）。
+
+### 更正之更正：那個開關不是 no-op，它碰的是 matcap 法線（A 線 `368c685b9`）
+
+上面「對這幾張卡是 no-op」錯在**儀器只裝了一半**：那行 `normal map role= srgb=` 只裝在 `push.rs` 的
+衣服／配件轉換處，而身體的 `_NormalMapForMatCap` 走 `accessories.rs:837-849`（`apply_native_skin_draw_settings`
+的 KKUTS 額外貼圖槽，`srgb = is_override || …`，卡片的 ME 覆寫一律 true），**那一層從來沒進過 log**。
+補上一行之後量到：
+
+```
+c01／c04  o_body_a_NormalMapForMatCap srgb=true
+  default          3587593 / 671567538c2eaa41
+  OK_NORMAL_RAW=0  4132742 / 62679825be76d8b3   <-- 不同
+c07（無斑塊）      根本沒有這一行，全部 srgb=false
+```
+
+**開關方向要釘住**：`normal_raw()` 是 `map_or(true, |v| v != "0")`，預設 true，所以 `=0` 是把
+2026-11-29 修掉的舊線性化**裝回去**，不是把新行為關掉。也就是說舊行為對 KK 的 ME 覆寫法線可能才是對的。
+
+**但那個結論只恢復一半。** 它有兩條腿，被兩個互不相干的錯誤各打斷一條：
+
+| 腿 | 狀態 |
+|---|---|
+| A「這個開關到得了身體」 | **成立**（上面的 fnv，A 線自己更正） |
+| B「那張圖顯示斑塊不見了」 | **仍然斷的**（忙碌中拍到的中間狀態，與腿 A 無關） |
+
+**一個說法被兩個獨立的錯誤打斷時，修好一個不會把它還回來。** 結論要等 B 線用帶忙碌守門的版本重拍
+c04 torso（同 `z=111.65`／`w=73.960`）才算回來，而且預期已改：不再預期與預設逐像素相同（那是基於
+no-op 的舊預期）。
+
+### 斑塊的候選：ME 身體貼圖覆寫，而且同一張圖落地兩次
+
+`--oklib me-tex`（身體 `cf_m_body` 的 ME 貼圖覆寫）量到：**有斑塊的 5 張（c01/02/04/05/11）是同一組
+8 筆**（detailmask、matcap_sampler、normalmap、normalmapdetail、normalmapformatcap、set_highcolormask、
+set_matcapmask、texture2），**c07／c08 零筆**。`03/10` 是腹肌那一族（缺 `8_pack_skin`），不在斑塊組裡——
+先前按法線 payload 分成 `01/02/04/05/11` 對 `03/10` 再找共有項的那個指示**作廢**，照這份清單走。
+
+其中 **`normalmap` 與 `normalmapformatcap` 是同一張圖**（2048²、`crc=f7252ce2404e3272`、`a00=0`）落地在
+兩個位置，所以 `OK_NO_ME_BODY_NORMAL=1` 只拿掉兩個位置裡的一個 →「斑塊還在，只是形狀變了」就是這麼來的。
+
+**原作那側量到的**（先量不改）：`a00=0` 不是 1 ⇒ KK 的 `IsUncompressedNormalMap` 為 false ⇒
+`ConvertNormalMap` 走 `normal_convert` 而非 `normal_convert_opengl`（`MaterialEditorPlugin.cs:533`、
+`MaterialEditorPluginBase.cs:330`）；覆寫貼圖由 `ImageHelper.cs:83` 的四參數 `new Texture2D(2,2,format,mipmaps)`
+載入，`linear` 預設 false ⇒ 在原作那側它也是 sRGB 貼圖。**還沒量到的一格：KK 工程是 Gamma 還是 Linear
+color space**——它決定原作那次 blit 有沒有去 gamma，也就決定我們該不該對 ME 覆寫的法線單獨線性化。
+這一格量到之前不動畫面。
+
+### 這把尺現在的狀態（B 線 2026-12-04，F 樹本機）
+
+- **眨眼已凍住**：`ok.Reader.AutoBlink 0`（`OKEyeCameraAudit.cpp:390`，「為像素量測保持睜眼」）確實存在於
+  原始碼與當時那版 DLL，而且**只作用在當下的角色**，所以每次開卡後都要再下一次；log 兩趟各 12 行
+  「eyes held open」證明真的執行了。
+- **噪聲底（這 12 張、full／torso 這兩個機位）**：`changed_px` 全 0、`mean ≤ 0.07`、最差格 `≤ 0.5`。
+  反面測試是不凍眨眼的 c02：full 差 297 px、torso 差 2319 px（最差格 117.5，在眼睛）。
+  **換機位或換亮度就要重量，不要把這組數字搬去別處。** 據此收回「RAW 對 NOFLIP 還有一點真實差別」
+  （mean 0.05 落在底內）。
+- **嫌疑圖清單**：`F:\OpenKoikatsu\Saved\Tests\KKCompatBaseline\shot_retries.tsv`。181 張裡 **147 張是
+  第一張就過、34 張是丟掉前幾張後才留下的**。受影響的結論逐條標注；原則是**數字作廢不等於結論作廢，
+  但要指名是哪幾張圖在撐**（例：「NO_ME mean 5.74」作廢，而「拿掉 ME 法線斑塊還在」靠 c05／c11 兩張
+  第一張就過的圖加 A 線的 fnv 撐著）。
+- **還沒查的**：忙碌守門加上之後，仍有 3 張要重拍才留下（`KKDankon c05 full`、`frozenA c09 full`、
+  `card01_nowarmup`）——讀卡器不忙時角落守門照樣擋掉過一次。查法：**把被丟掉的那幾張存成
+  `*.rejected-N.png` 不要丟**，直接看原尺寸圖是真有介面還是守門誤判。
+
+**下一條臂的三個條件**：① 量到 color space 才動；② **必須同時落在兩個位置**（`normalmap` 與
+`normalmapformatcap`），正控要證明兩個位置都到得了，不要重複「只裝一半」；③ **c07 是天然的反面測試**，
+那條臂在 c07 上必須什麼都不改（fnv 逐位元相同）。
+
+### color space 量到了：KK 也是 linear 工程（A 線 `2b1299007`）
+
+新診斷 `ok-extract <遊戲> --oklib shader-space <名稱片段> [bundle 片段] [執行緒]`，印每支程式裡的
+`unity_ColorSpaceDouble`（linear 4.594794）。**bundle 片段是必要的**，不給會讀完整棵 abdata；只讀遊戲
+bundle 不讀 mod（mod 帶自己那份拷貝，保留它被編譯時的空間）。
+
+```
+KK  studio/*  Skybox/Cubemap     double=4.594794   <-- linear
+KKS studio/*  Skybox/Cubemap     double=4.594794
+兩邊同一個 bundle 裡 Skybox/Procedural  double=2
+chara/oo_base.unity3d 的角色著色器  KK 與 KKS 都是 2
+```
+
+**`2` 的意思是「沒找到 4.5948 這個字面值」，不是 gamma 工程**——同一個 bundle 裡兩支給兩個值就證明了
+（AGENTS.md：「量不出來也不等於排除」）。A 線中途據此寫下「KK 是 gamma」，靠同一支 `Skybox/Cubemap`
+兩邊對照才翻過來。**拿角色著色器問色彩空間問不出東西**，這個負面結果留在這裡，不要再走一次。
+讀不到程式時印 `double=none`，不印數字。
+
+### 那條臂：`OK_ME_NORMAL_SRGB=1`（預設關閉，零行為變化）
+
+只對 MaterialEditor **覆寫**的法線恢復線性化。兩半都量到：覆寫貼圖由 `ImageHelper.cs:83` 的四參數
+`new Texture2D(2,2,format,mipmaps)` 載入（`linear` 預設 false ⇒ sRGB），而 KK 是 linear ⇒ 取樣器會去
+gamma；遊戲自己匯入成法線的 bundle 貼圖 `m_ColorSpace=0`，本來就以 `source_srgb=false` 進來。所以窄到
+只收覆寫，**不是**整個 `OK_NORMAL_RAW=0`（後者還會重新線性化「自己說是 sRGB 的 bundle 貼圖」，正是
+11-29 關掉的東西）。反面測試 `the_me_override_srgb_arm_reaches_overrides_only`：開關開著而圖來自 bundle
+時決策必須停在預設位置。
+
+**落點（比對每次開卡產生的全部法線哈希）——這一臂不是 KK 專屬的：**
+
+```
+KK   c01 c02 c03 c04 c05 c09 c10 c11 → 只有 o_body_a_NormalMapForMatCap 換了
+     c06 c07 c08 c12                 → 逐位元相同（天然反面測試）
+KKS  k02 k03 k06 k07 k08             → 衣服／配件的覆寫法線換了
+     k04 k05 k09 k10 k11 k12         → 逐位元相同
+```
+
+拍圖要兩組一起看（KK 八張＋KKS 五張），**只拍 KK 會漏掉 KKS 那五張的回歸**。
+
+### 斑塊跟著 matcap 法線走（B 線 `2b940d9b2`，2026-12-04 06:02–06:12 那趟）
+
+**這是這條線第一次拿到真的因果證據。** 四件齊：仪器在場（`o_body_a_NormalMapForMatCap srgb=true`
+四趟都出現）、兩個開關各動一個槽且不重疊、噪聲底 ≤0.07 而 mean 遠在底外、原尺寸並排圖。
+
+```
+預設    matcap 法線 3587593 / 671567538c2eaa41 ；_NormalMap 來自 ME，3539051
+NO_ME   只換 _NormalMap → 身體自己的 cf_body_00_base_n（575685）；matcap fnv 不變
+RAW=0   只換 matcap 法線 → 4132742 / 62679825be76d8b3 ；_NormalMap 不變
+```
+
+| 對照 | mean | 畫面 |
+|---|---|---|
+| `RAW=0` vs 預設 | c02 4.13、c04 4.83 | **腹部與胸下的硬邊粉／灰斑塊大多消失**，乳頭出現了 |
+| `NO_ME` vs 預設 | c01 7.89、c02 4.87、c04 5.66 | **斑塊形狀幾乎不變**，變的是胸前亮度 |
+
+限制講明：只有兩張卡、一個機位。`NO_ME` 這三張是有守門的重量，取代先前那三張嫌疑圖。
+
+**`OK_NORMAL_RAW=0` 不是修法，是診斷臂**（它把 11-29 關掉的舊線性化整個裝回去，連自稱 sRGB 的 bundle
+貼圖都會重新線性化）。真正的候選是窄的 `OK_ME_NORMAL_SRGB=1`。**下一拍是三方對照**
+`預設｜OK_ME_NORMAL_SRGB=1｜OK_NORMAL_RAW=0`，判法由 A 線先給的預測決定：窄臂在這個槽算出的 fnv 若與
+`62679825be76d8b3` 相同，**兩張圖就必須逐像素相同**——相同是整條仪器鏈（log → 圖）的交叉驗證，不同就
+代表有個地方在騙人，停下來查。
+
+**另外掛著、不要折進同一條**：
+- **乳頭出現**是第二個症狀（只是觀察，要量那塊的矩形與 KK 原作比，別先給機制）。
+- **`RAW=0` 之後仍比 KK 偏暗偏灰、豎條與塊狀紋理還在**——另一條分歧。
+- **豎條跟著 `_NormalMap` 走**（`NO_ME` 那格豎條消失、`RAW=0` 那格還在）：外觀觀察，要變成結論得有人
+  量到豎條那塊的來源。
+
+**`ui:false` 之後立刻按快門，畫面上可能還有介面**：那趟角落守門擋掉 4 次，4 張都是整套讀卡器介面畫進了
+`ui:false` 的截圖、而當時不忙。所以**任何沒有角落守門的單張截圖都可能悄悄含著介面**——這回溯地證明了
+角落守門該留著。`KKDankon c05 full` 與 `frozenA c09 full` 沒重跑，歸到這個成因只是同症狀的推測。
+
+**還沒量、不要據此推論**：`body normal map stored` 兩臂完全相同 ⇒ 身體 `_NormalMap` 那個落點沒走這條路
+（它的 `source_srgb` 不是從 overridden 來的）。於是同一張圖（`crc=f7252ce2404e3272`、`a00=0`）在兩個落點
+拿到兩種處理，而原作那側兩個落點是**同一次** `ConvertNormalMap`——很可能是缺陷，但要先量到那條路上
+`source_srgb` 的來源才動。**判圖時的陷阱：「形狀變了但還在」是只改到兩個落點之一的簽名，不是成因判錯**
+（先前 `OK_NO_ME_BODY_NORMAL=1` 就是同一個形狀）。
+
+**log diff 與圖的分工（寫死）**：log diff（逐部件 fnv）判的是「這一臂有沒有真的改到資料」，
+是正控該做的事；**斑塊在不在只有原尺寸圖判得出來**。先用 log diff 確認開關生效（生效才值得拍），
+再拿原尺寸圖判斑塊。兩樣都要，順序固定。log diff 當成守門的話，就變成一個量不到斑塊卻會印出
+「通過」的東西。
+
+### 對應表（2026-12-04 現況）
+
+```
+[cut: china+white-texture] → 69d6bb886（已判通過）
+[cut: o_dankon]            → 93ce04d77（已判通過）
+[cut: matching-ID]         → 5548861b6（已判通過）
+[cut: mottle]              → a3abc6c7a（量測＋三個正控；成因未定案，不在身體法線裡）
+09 號（eyeline／nip）       → 144ee0508（只印 log；缺「原作的 null 畫出來長什麼樣」那張圖）
+```
+
+### 最熱的候選：`is_normalmapformatcap`，一個我們一個讀取點都沒有的 ME float（A 線 `104846022`）
+
+身體 `cf_m_body` 上的 ME float 覆寫：
+
+```
+c01 c02 c04 c05 c11   is_normalmapformatcap=2    <-- 回報有斑塊的那五張，全部是 2
+c10                   is_normalmapformatcap=2    （但它 matcap=0.4，別人是 1）
+c03                   is_normalmapformatcap=1
+c09                   is_normalmapformatcap=1.2
+c06 c07 c08 c12       沒有這一筆
+```
+
+**它在整個專案裡 grep 不到任何讀取點**（`Tools/ok-extract` 全部 `.rs`、`Plugins/`／`Source/` 的
+`.cpp`／`.h`／`.usf`／`.ush`）；值會經 `apply_me_floats` 進到材質 floats，但沒有人拿它做任何事。名字講的
+是「matcap 法線的格式」，而斑塊剛被拍到跟著 matcap 法線走——**但目前只有兩件是量到的：卡片設了它、
+我們不讀它。`2` 在 KKUTS 裡實際做什麼還沒量到，所以不寫機制、不據此改畫面。** c10 也是 2 卻沒被回報
+斑塊，「所以比較不明顯」是推論、沒測過。
+
+**⚠ 更正（B 線 2026-12-04）：「我們一個讀取點都沒有」是拼法搜錯的結論。** `is_normalmapformatcap` 就是
+KKUTS 的 **`_Is_NormalMapForMatCap`**——「ForMatCap」轉小寫正好是「formatcap」，而 A 線與協調者都用
+「FormatCap」去搜。讀取點在 `Plugins/KKRuntimePose/.../SharedShaders/KKUTSBindings.inl:60`（cbuffer 偏移
+512、1 個 float）與 `:245`（預設 0），`KKUTSAlphaBindings.inl`／`KKUTSEyeBindings.inl` 各有一份；
+`accessories.rs:720-730` 的 `apply_me_floats` 會以**不分大小寫**的方式蓋掉原名那一格。所以**按程式路徑那個
+`2` 進得了材質 floats**；執行期 cbuffer 的實際值還沒量，所以「進得了畫面」目前只是程式路徑。
+
+> **規矩：「grep 不到」只和你搜的拼法一樣可靠。鍵名經過 lowercase 變換時，反查必須套同樣的變換。**
+> 這和「量不出來不等於排除」同族，而這次它讓一個有讀取點的參數被判成「從沒問過」整整兩輪。
+> 另外「資產裡沒接」不等於「沒有讀取點」——那批 10 月的 RuntimeMaterials 資產裡確實只有 `_Matcap`、
+> `_AnotherRampMatcap`，但 KKUTS 走的是上面那份 C++ 綁定表，不是那批資產。
+
+**缺的兩格，兩側各一：**
+1. **A 線**：`2` 在 KKUTS 裡做什麼——宣告的型別、預設值、它閘住的分支（`--oklib shader-space` 那條路，
+   或 `kk_decomp` 的 `KK_MaterialEditor` property 登記表）。`1`／`1.2`／`2` 三種值同時存在，所以連
+   「它是開關還是係數」都還沒定。
+2. **B 線**：UE 的身體材質裡**有沒有任何一隻腳接 `is_NormalMapFormatCap`**——A 線 grep 不到的是編譯進去
+   的 material graph 資產，那在 B 線那側。**有接 ⇒「我們算錯了」；一隻都沒接 ⇒「我們從沒問過」**，
+   兩種的修法完全不同。而「grep 不到」要分清是「資產裡沒接」還是「只搜了原始碼」。
+
+**⚠「那五張共用這一組覆寫」本身不是成因的證據。** 它們是同一個作者預設出來的，共用的東西會有一大串：
+`1st_shadecolor_feather=0.38`／`_step=0.85`、`highcolor_power=0.42`、`detailnormalmapscale=1.5`、
+`is_speculartohighcolor=1`、`matcap=1`、`matcapcolor=0.63,0.53928,0.4788,1`、`notusetexspecular=0.1284728`、
+`outlineadjust=1.5`、`rotate_matcapuv=-0.7654271`、`shadowextend=0.1469436`、`specularpower=0.1276468`——
+c01／c02／c05／c11 四張逐值相同。**要一項一項問「我們讀不讀它」才有用**，不要再拿「共用」當證據。
+
+量級感（`--oklib me-tex`）：c01 `textures=495 floats=1017 colors=610 shaders=164 renderers=749`；
+c07 `textures=1 floats=26 colors=2 shaders=1 renderers=0`；c08 `textures=59 floats=0 colors=36 shaders=23
+renderers=5`。`note_part_textures` 另補上原本漏掉的 `_NormalMask` 與 `_HairGloss` 兩層。
+
+**規矩：B 線在拍圖時不建 E 樹的編輯器目標。** 那一趟要停在同一份 DLL 上，拍圖中途換掉它底下的 DLL 就是
+另一種「取圖時機」的錯（和那張忙碌中拍到的中間狀態同一族）。等 B 線回報收工再補建。
+
+### 三方對照拍完：預測成立，窄臂也去掉斑塊（B 線 `f6b339cb4`，06:29–06:46）
+
+| 對照 | 數字 | 畫面 |
+|---|---|---|
+| 窄臂 vs 預設 | c01 mean 5.18、c02／c04 約 7 | 腹部與胸下的硬邊斑塊消失，乳頭出現 |
+| 窄臂 vs `RAW=0` | c02 2.11、c04 2.50，`changed_px` 0／1，無一像素差 >80 | **不**逐像素相同，差在低對比的受光範圍，**沒有跑到斑塊上**（最差格在腰側） |
+| 新建置預設 vs 0620 舊建置預設 | c01 0.06、c02 0.05、c04 0.0 | 落在噪聲底內 ⇒ **「預設關閉零變化」是量到的** |
+| 乳頭矩形（c04 左，自身底 mean_in 0.1） | 預設 vs 窄臂 50.9；窄臂 vs `RAW=0` 31.6 | 預設那裡是一條斑塊硬邊、乳頭看不見；兩臂都看得到，窄臂較深、`RAW=0` 較淡、KK 是淡淡一圈（只記觀察） |
+
+六趟逐卡的 log 與 A 線那張表**逐項相同、兩邊獨立量到**。協調者預測「差在胸前亮度」而實際最差格在**腰側**：
+那半句是從 `NO_ME` 的觀察搬來的，但 `NO_ME` 是把 `_NormalMap` 換成 `base_n`、窄臂是把同一張覆寫圖重新
+線性化——**同一個槽、兩種不同操作，差出現在不同地方不奇怪**；登記的門（要有差、且不在斑塊上）過了。
+
+豎條在窄臂與 `RAW=0` 兩格**都還在**，所以「豎條跟著 `_NormalMap` 走」至少不是跟著這次換的那一份走。
+
+### 落地前的兩道關：c03／c09 是判別卡，KKS 五張沒有參考圖
+
+**① `is_normalmapformatcap` 可能讓這條臂變成「太寬」。** 那個 float 是 c01/c02/c04/c05/c11 全部 `=2`、
+**c03 `=1`、c09 `=1.2`**、c06/c07/c08/c12 沒有這一筆；而**窄臂的落點表裡 c03 與 c09 也會被改**。
+
+> 若那個 float 真的在選法線格式，`=1` 的卡本來就不該被當成 `=2` 的卡處理——那窄臂就是
+> **對所有 ME 覆寫法線一律處理，而原作是按這個值分流**。
+
+所以 **c03／c09 是判別卡**，排在 c06／c12 之前：窄臂有沒有把它們改壞（新出現硬邊、明暗翻轉、細節被
+壓掉）直接決定這條臂能不能**預設打開**。A 線同時要列一張交叉表：每張卡的
+`is_normalmapformatcap` × 窄臂有沒有改到它的法線槽 × 有沒有被回報斑塊（KK 12 ＋ KKS 11）；
+**KKS 卡若也有 `=2`，這個 float 就不是 KK 專屬的概念**，整個判斷要改。
+
+**② 預設打開會同時改 KKS 的 k02/k03/k06/k07/k08，而那五張一張原作參考圖都沒有。** 所以那五張只能判
+「像不像壞掉」，不能判「像不像原作」：新出現的硬邊、不該有的明暗、細節消失，任一樣就是阻止預設打開的
+證據；都沒有就記「看不出變壞，但無原作可比」。**不要因為沒有參考圖就跳過它們**——那五張正是預設打開的
+風險所在。
+
+### 劑量反應：窄臂不能就這樣預設打開（B 線 `871c66fd4`，06:49–07:00）
+
+KK 八張（預設 vs 窄臂，噪聲底 ≤0.07）拍完，log 逐卡與落點表一致。把三組放在一起：
+
+```
+float = 2       → 窄臂幫忙：c01/c02/c04 已拍，c05 mean 5.2、c11 7.1，斑塊消失
+float = 1       → 窄臂輕微變差：c03 mean 5.22，整體變暗、髖兩側深團塊、胸腹中線多一條豎線
+c12（身體材質是 tights）→ 窄臂變差：mean 3.68，大腿明顯變暗偏紅褐、離 KK 的白更遠；c06 極淡 0.53
+```
+
+**裁定：窄臂不能就這樣預設打開**（c12 與 c03 是它變差的證據）。
+
+**但「按 `is_normalmapformatcap` 分流」這個下一版本已被交叉表否掉，不要寫任何 `== 2` 的條件**（見下節）。
+缺的那一格始終是**著色器拿它做什麼**；在那之前不要先寫條件再去找理由。
+
+### 交叉表推翻了「按值分流」這條路（A 線 `476853e5d`）
+
+**名字切錯了，而誤讀剛好和症狀吻合。** 宣告是 `_Is_NormalMapForMatCap`＝「**is** NormalMap **For MatCap**」
+（`desc=Is_NormalMapForMatCap`、`type=2 Float`、`def=0`），不是「NormalMap **Format** Cap」。切法正確的
+旁證：同支著色器的 `_Rotate_NormalMapForMatCapUV` 是 Range −1…1，而那五張卡存的 `rotate_matcapuv=-0.7654271`
+正在範圍內。宣告來自 **`[nHaruka] KKUTS v2.3.zipmod`**，**遊戲自己的 608 個 bundle 裡 0 筆**——這是 KKUTS
+這個 mod 的概念，不是 KK 對 KKS 的差別。已寫進 `AGENTS.md`：**一個名字的切法本身就是一個未經量測的假設。**
+
+交叉表（12 KK ＋ 11 KKS）：
+
+```
+c01 c02 c04 c05 c10 c11  cf_m_body=2   （01/02/04/05/11 有斑塊；c10 沒有，它 matcap=0.4）
+c03                      cf_m_body=1
+c09                      cf_m_body=1.2
+c06 c07 c08              身體沒有這一筆（c07／c08 完全沒有 ME 覆寫）
+c12                      沒有 cf_m_body，是 cf_m_bodytights.003=1.5 與 .004=2
+每張有 ME 的 KK 卡        每個頭髮材質都有一筆 =1
+k02…k12（11 張 KKS）     全部沒有這一筆
+```
+
+這張表自己說了四件：**值不是兩種**（1／1.2／1.5／2 同時存在 ⇒「選項」的讀法站不住）、**不是身體專屬**
+（每個頭髮材質都有 =1）、**KKS 一張都沒有**、**窄臂的落點根本不跟這個值走**（c03=1、c09=1.2 同樣被改到；
+臂跟著「有沒有 ME 覆寫的法線」走）。另外更正上一節：**c12 不是「沒有這一筆」**，它穿緊身衣、身體材質是
+`cf_m_bodytights`（1.5／2）。
+
+### 機制定案：那個 float 是擾動的權重，斑塊的成因在我們解出來的 matcap 法線（A 線 `686d3966f`，B 線 `e9dec97f5`）
+
+**程式（A 線讀我們自己移植的 `KKUTSProgram.inl`，檔頭記著安裝版 DXBC 的 SHA-256，`cb0[32]` 整支只出現一次）：**
+
+```
+589  r7 = Texture6.Sample(...)                  ← matcap 法線
+590  r1.zw = r7.wy * 2 - 1                      ← 從 alpha+green 解包（DXT5nm 式）
+591  r1.zw *= cb0[37].z                         ← _BumpScaleMatcap
+592-599  z = sqrt(1-dot(xy,xy))，在切線空間組出擾動 r7
+600  r3.xyz = mad(cb0[32].xxx, r7.xyz, r3.xyz)  ← normal += _Is_NormalMapForMatCap * 擾動
+```
+
+**所以它是擾動的權重**：0＝不加、1＝一倍、2＝兩倍、1.2＝1.2 倍——「1／1.2／1.5／2 同時存在」至此有解釋。**名字以 `Is_` 開頭而程式當係數用**，這是「不能從名字推機制」的標本。
+
+**毒化（B 線，c01 torso，只改身體那份，身分先用 `DumpParts` 定案：`o_body_a` → `component=Mouth_0` →
+`MID_M_KKUTS_N base=M_KKUTS`；`M_KKUTS_Flat` 那份是 `cf_O_face`，不是身體的變體）：**
+
+| 值 | 畫面 |
+|---|---|
+| 原樣 2 | 硬邊斑塊 |
+| 0 | 斑塊消失、乳頭出現 |
+| 1 | 和 0 幾乎一樣（mean 0.35） |
+| 20（正控） | 碎成大理石紋、布滿全身 |
+| 改回 2 | 對原樣 mean 0.06，在底內（往回的檢查過了） |
+
+c10（`_MatCap=0.4`）同方向、幅度小得多。**結論：斑塊經由 `:600` 的「值 × r7」出現；原作同樣是 2 卻沒有斑塊
+⇒ 差在 r7，也就是我們解出來的 matcap 法線。**
+
+### 範圍由落點定（不是由那個 float 分流），而且反面測試過了
+
+`OK_ME_NORMAL_SRGB=matcap`（只套 `_NormalMapForMatCap`）／`=1`｜`=all`（兩個落點）／不設＝關，預設仍關閉。
+落點實測（23 張 × 三種 reach）：
+
+```
+matcap  只改 c01 c02 c03 c04 c05 c09 c10 c11（身上有 matcap 覆寫的那八張）
+        c06、c12 與 11 張 KKS 全部逐位元相同   ← 反面測試過了
+all     再加身體 _NormalMap：c06 c12 變，KKS 的 k02 k03 k06 k07 k08 也變
+c07 c08 三種 reach 全部逐位元相同
+```
+
+**`matcap` 完全不碰 KKS**，所以「那五張沒有原作參考圖」的障礙在這個 reach 下不存在——這讓 `matcap` 成為唯一
+有機會預設打開的候選。而 c06／c12 在 `matcap` 下逐位元相同，**獨立證實了「值為 0 的卡 matcap 乘以零、
+影響不到畫面」**，也就是它們之前變差確實來自 `_NormalMap` 那一半。
+
+**傷到的卡的單一共同點**：
+
+```
+身體 _NormalMap          c01/c02/c04/c05/c11（幫忙）crc=f7252ce2404e3272 a00=0（就是它們自己的 matcap 法線）
+                         c03 與 c10（傷到）        crc=707d016fc2fdb7cd a00=128  ← 同一張圖
+                         c12                       crc=a126bc654ab55188 a00=127
+身體 _NormalMapForMatCap c01 c02 c03 c04 c05 c10 c11 全部逐位元相同（f7252ce2404e3272、a00=0）
+覆寫項目差分              「幫忙五張全有、傷到三張一張都沒有」＝**空集合**
+```
+
+所以 c03 與 c10 同型**不是巧合，它們被動到的是同一張 `_NormalMap`**；而「同一個作者預設共用一大串」這個
+解釋被資料直接排除。**`a00` 0 對 128 只是「兩張不同的圖」的指紋**——原作 `IsUncompressedNormalMap` 的判準是
+`alpha ≈ 1`（255），0／128／127 沒有一個接近，所以在原作那側全走同一個分支。
+
+**只剩一拍**：c03／c10 在 `matcap` 下會不會長出髖部團塊與中線豎線。不長 ⇒ `reach=all` 整個放棄；仍長 ⇒
+整段推斷重查（A 線自己把這句寫在前面）。
+
+### 取消的實驗：把那張貼圖建成非 sRGB
+
+協調者提過「真正的修法可能在貼圖的 sRGB 旗標層，位元層的補償會在過濾／mip 上留殘渣」。**B 線讀程式後
+推翻了它**：`normal_map_stored_png_from`（`clothes_texture.rs:635`）**刻意**把值編碼成 sRGB 再存，而 UE 標
+sRGB、取樣器解碼回來——**編碼與解碼配套互相抵銷**，shader 拿到的就是存進去的打包值；原作則是真的 de-gamma
+（`ImageHelper.cs:83` 四參數 ctor ＋ linear 專案，中性 128 → 約 55）。**所以那條臂是在重現原作那次
+de-gamma，不是補償我們自己的東西**，而且兩邊的過濾都在解碼後的線性值上。
+
+取消的理由還更強一層：「建成非 sRGB＋存原始位元」≈ **預設**，而預設已經拍過、斑塊就在那裡；兩者唯一的差是
+8 位元來回的舍入（≤1.3 LSB），遠在噪聲底之下。
+
+> **規矩：一個結果已被既有量測決定的實驗，不要再跑。**
+
+mip 生成在編碼前還是解碼後，當候選掛著——但它**只在 `reach=all` 還活著時才有意義**，所以等那一拍的結果，
+可能整條不必追。
+
+### 兩側都量完了：它是一個乘數，而真正的嫌疑是大小寫查表
+
+**B 線（我們這側唯一的讀取點）**：`KKUTSProgram.inl:600`
+`r3.xyz = mad(cb0[32].xxx, r7.xyz, r3.xyz);`（偏移 512÷16=32、分量 x；r7 來自 Texture6，用
+`cb0[33]`＝`_NormalMapForMatCap_ST` 取樣；`:601` 起 r3 轉到視角空間算 matcap UV）。搜 `cb0\[32\]` 只命中
+這一行。`mad(a,r7,r3)` 字面上就是 `r3 + a*r7`，**所以那一格是乘數（強度），不是開關**——這從程式本身講得
+出來，也解釋了值為什麼是 1／1.2／1.5／2、預設 0（不貢獻）。名字也對上了：「**是否**有 matcap 用的法線圖」。
+
+**A 線（`3665bddca`，身體 `o_body_a`）**：
+
+```
+c01  _Is_NormalMapForMatCap=2    _MatCap=1    _Rotate_MatCapUV=-0.7654271
+c03  =1      c09  =1.2      c10  =2（但 _MatCap=0.4）
+c12 / c07   四個全部 (absent) ⇒ 停在著色器預設 0
+```
+
+**所以「按那個 float 分流」那條臂正式放下**：它不是在選法線格式，分流失去機制上的理由。劑量反應那個相關
+還在、但解釋不了，**而我們不拿解釋不了的相關去改畫面**。
+
+**真正可能是缺陷的換成這條**：卡片的鍵是**小寫** `_is_normalmapformatcap`／`_matcap`／`_rotate_matcapuv`，
+而 UE 綁定表寫的是 `TEXT("_Is_NormalMapForMatCap")`。**若 UE 那邊查表區分大小寫，這個值根本進不了
+cbuffer**——那我們一直用 `0` 在畫而原作用 `2`，是一條**與 sRGB 完全無關的真分歧，而且有明確修法**。
+待 B 線三格定案：① 查表函式分不分大小寫（file:line）；② 執行期 cbuffer 在 c01 身體上實際是多少
+（**讀回 2 ⇒ 值到得了；讀回 0 ⇒ 沒到，小寫查表就是現成的成因**）；③ **Texture6 在 c01 身體上有沒有綁上**
+——那一項是「值 × r7」而 r7 來自那張貼圖，**貼圖是空的，值再大也等於零**。還要核對 `KKUTSAlpha`／
+`KKUTSEye` 兩份裡同一格有沒有被讀、身體走哪一份。
+
+**KKS 五張現在有可以判 FAIL 的預期**：那五張被改到的是**衣服／配件**的 ME 覆寫法線，**沒有一張有身體
+matcap 法線的覆寫**，所以**衣服／配件的受光細節會變、身體不該變；身體變了就是臂的範圍出界**。
+
+**c07／c08 記「未定」**：log 說它們三臂**逐位元相同**（輸入完全一樣），畫面卻差到最差格 0.8（底是 0.5）、
+c08 mean 0.09 略超底——那只能是量測側的東西（底被低估，或渲染每幀有不確定性）。補第二組對照才能這樣說。
+未拍到：c09（三連擋）、c10（漏排）。角落守門的重試改成最多 5 次、間隔遞增，**守門判準沒改**，
+`--check` 反面測試通過。
+
+`[cut: mottle]` 的成因欄現在只能寫到：**窄臂 `OK_ME_NORMAL_SRGB=1` 在 c01／c02／c04 上去掉斑塊
+（B 線 `f6b339cb4` 六趟圖與 log）；是否預設打開待 c03／c09 判別卡與 KKS 五張。** 不要寫成成因已定。
+
+### 三方對照的預先登記預測（A 線量測，2026-12-04）
+
+量到的（c02／c04 各一組，**量測不是讀程式碼推的**）：
+
+```
+槽 o_body_a_NormalMapForMatCap
+  預設                  3587593 / 671567538c2eaa41
+  OK_ME_NORMAL_SRGB=1   4132742 / 62679825be76d8b3
+  OK_NORMAL_RAW=0       4132742 / 62679825be76d8b3   <-- 與窄臂完全相同
+槽 body _NormalMap
+  預設                  4130457 / f7b9f3e35e21b933
+  OK_ME_NORMAL_SRGB=1   4495105 / 16aca4affd353e9b   <-- 只有窄臂動它
+  OK_NORMAL_RAW=0       4130457 / f7b9f3e35e21b933   <-- 與預設相同
+c07（零筆 ME 覆寫）：三臂全部逐位元相同（兩條臂共同的天然反面測試，都過）
+```
+
+**答案是「同一個，但只在 matcap 那個槽」**，所以預測是**有位置的**：
+
+> 窄臂 vs `OK_NORMAL_RAW=0`：**斑塊應該一樣**（matcap 槽逐位元相同），**亮度應該不一樣**（窄臂還換掉
+> `_NormalMap`，而換 `_NormalMap` 不影響斑塊、影響胸前亮度）。
+> **兩張圖逐像素完全相同才是出問題**（表示 `_NormalMap` 那個落點沒進到畫面），差跑到斑塊上去也是
+> 停下來查的訊號。
+
+這取代先前「fnv 相同 ⇒ 必須逐像素相同」那個閘（那是在臂只改一個落點時寫的）。另外給 B 線的
+**行為判別式比時間戳硬**：開臂後 `body normal map stored` 與 `o_body_a_NormalMapForMatCap`
+**兩行都要變**，只有 matcap 那行變就是載入了舊一代 DLL，停下不拍。
+
+`source_srgb` 那件的答案：**那條路上根本沒有這個參數**——`convert_runtime_normal_map(png)` 只收一個參數、
+內部固定 `source_srgb=false`（`clothes_texture.rs:472`）。所以「為什麼對覆寫來的圖也給 false」的答案是
+**沒有人問過**。
+
+### KKS 那 11 張卡（A 線 MD5 逐檔確認；**沒有 k01**、沒有原作參考圖）
+
+都在 `D:\KoikatuSunshinezz\UserData\chara\female\`：k02 `19重绘爱莉希雅女仆v1.1.png`、k03 `Alice_keiyuu.png`、
+k04 `Fatestay night 伊莉雅斯菲尔·冯·爱因兹贝伦.png`、k05 `fgo 玛修·基列莱特.png`、
+k06 `Hayase_yuuka_keiyuu_V1_02 For KKS.png`、k07 `Jeanne Alter V1.2.png`、k08 `Jeanne V1.11.png`、
+k09 `KK_007604.png`、k10 `KK_019440.png`、k11 `KK_091207.png`、k12 `KK_095755.png`。
+
+**沒有 k01**：當初 `Copy-Item` 把檔名裡的 `[` `]` 當成通配符，所以是 11 張不是 12 張（`-Path` 會把它們
+當通配符而**靜靜跳過**，要用 `-LiteralPath`——又一個「會安靜少做事的工具，長得跟做完了一模一樣」）。
+**KKS 原作參考圖一張都沒有**，所以 KKS 那五張的目的是「預設對開臂之間變了什麼、該不變的有沒有變」，
+不是「像不像原作」；k04 當反面（應逐位元相同）。
+
+## 一之十一、讀卡器跑的是編輯器目標的 DLL（所以拍圖與建置會互鎖，B 線 2026-12-04）
+
+`CardReaderDevelopment.cmd` 跑的是 **`UnrealEditor.exe -game`**（`run_card_reader_development.lua`），載入的是
+**編輯器目標**的 DLL，**不是 game 目標的 exe**。後果有三個，這幾輪都踩到了：
+
+1. **拍圖本身就會鎖住這棵樹的編輯器 DLL**，所以 A 線那次 `OpenKoikatsuEditor` 的 `LNK1104`
+   （`UnrealEditor-OKHGShading.dll` 被鎖）是 B 線的讀卡器造成的，不是誰違規。
+2. **建了 game 目標不等於讀卡器拿到新程式**。`2b1299007`（06:05:17）之後，讀卡器用的
+   `UnrealEditor-KKUnityBundle.dll` 還是 06:02:59 那份，game 目標的 `OpenKoikatsu.exe`（06:04:30）讀卡器
+   根本不用——**那時去拍只會量到舊行為**。協調者（我）先前說「拍圖走 game 目標不需要編輯器」是錯的。
+3. 所以順序固定：**A 線建編輯器 → 回報 `UnrealEditor-KKUnityBundle.dll` 時間戳 → B 線 claim slot 拍 →
+   拍完 `reader_stop` 並 release**。每趟都要這樣收尾，否則兩邊互鎖。
+
+**換了建置就是新的仪器**：三格對照要全部用同一份新 DLL 重拍，不沿用舊建置拍的格子（那個差可能來自建置
+本身）。順便可做一次驗證：**同一個預設，新舊兩個建置拍出來應逐像素相同**（新 DLL 只多了一個預設關閉的
+開關）——這同時檢查「預設關閉真的零行為變化」與「建置本身沒帶進別的變化」，不同就停下來查。
+
+**`busy=-` 是「忙碌清單是空的」**（`OKReaderScreen.cpp:2054`，`OKBusy::Running()` 為空時回 `-`）；讀不到
+時 `screen_busy` 回 `unreadable: …`，守門把它當成忙。所以那四張 rejected 帧當時**真的不忙**，守門沒有漏洞。
+
+## 二、怎麼切成兩條線
+
+兩條都會動共用程式碼，所以**檔案所有權分清**：
+
+- **A 線（資料正確性，Rust）**：只動 `Tools/ok-extract`。
+- **B 線（畫面對照，證據）**：只動讀卡器／UE（`Plugins/KKUnityBundle`、`Source/OpenKoikatsu`）與量測腳本。
+  B 線若認為 `ok-extract` 要改，寫成一條有畫面證據的回報交給 A 線，不要自己改。
+
+### A 線：KK 開卡資料
+1. **Unity 5.6 的 QualitySettings**（分歧 A）。照 `kk_decomp` 確認 KK 的 texture quality／aniso
+   實際值，給 `quality_2019` 之外補一個 5.6 的 layout（或換成按 `unity_version` 分派）。
+   **反面測試**：故意餵錯版本字串，要 FAIL；不准解析失敗退回一個「通過」的數字（AGENTS.md 的規矩）。
+2. **uncensor 選擇**（分歧 B）。女卡不該掛 `o_dankon`；身體要照卡自己的 `KKEx`／KK 的
+   `UncensorSelector.cfg` 選，選不到就用 KK 原版身體，**絕不 random**。
+3. **頭髮目錄與 external mesh**（分歧 D）。查 `cat 101~104` 在 KK 的 `abdata/list/characustom`
+   裡的欄位與 KKS 差在哪。
+4. **缺 mod 的降級**：對照 `kk_decomp` 的 `ChaControl` 載入流程，確認原作缺 GUID 時填什麼，
+   把 `item missing` 變成「照原作降級 + 回報清單」。
+5. 共用程式碼規矩：`cargo check --release`（含 `--no-default-features`）、
+   `cargo test --release --lib`、建 `OpenKoikatsu` Development 與 `OpenKoikatsuEditor`，
+   提交帶「驗證：」行。**建置前單獨跑 `may-build` 讀結束碼，不要接管線。**
+
+### B 線：畫面對照
+1. 把 KK 原作遊戲（`F:\Koikatsu\Koikatsu1\Koikatu`）的人物編輯／Studio 打開，12 張卡逐張載入，
+   **正交投影**、同服裝同姿勢同光照，拍原尺寸圖存檔。
+2. 讀卡器（`CardReaderDevelopment.cmd`，`設定 › 遊戲目錄` 指到 KK）同樣 12 張、同機位，拍原尺寸圖。
+3. 逐張比，列出差在哪（膚色、臉部 rim、牙齒／舌頭、頭髮顏色、衣服顏色與遮罩、身體頂點數）。
+   **用 `Tools/image_region_diff.lua` 只比 3D 視窗**，不要整窗（FPS 讀數與「已載入3D」提示會污染）。
+   噪聲底要在**這個矩形、這個亮度、這個後處理**下重新量一次 A-vs-A。
+4. 每個守門都要反面測試，而且要確認守門方式選對（毒化 shader 名字畫面可能完全不變，那時只能靠計數）。
+5. 判顏色與細部件一律看原尺寸圖，縮圖只用來挑要看哪張。
+
+## 三、結案條件
+12 張卡在讀卡器裡：
+- 開得起來（已成立），**而且**
+- 與 KK 原作同機位、正交投影下，差異只剩「使用者沒裝的 mod 造成的缺件」，
+  而那些缺件與原作在同樣缺 mod 時的樣子一致，並且讀卡器有把缺的 GUID 列出來。
+
+## 四、紀錄
+做錯的事與修正寫 `Docs/ERROR_LOG.md`。角色卡與原作／mod 資料不進版控，`D:\KKS人物卡\test`
+與 `Saved/Tests/KKCompat/` 都只留本機。
+
+## 一之十二　兩個量測對不上，先查範圍；缺 mod 的空槽，判準是原作實拍
+
+### KKS 的「兩側對不上」不是矛盾，是覆蓋範圍不同
+
+A 線查出 KKS 那邊的差異落在 **outfit 3／4**，而讀卡器只載第 0 套。所以之前
+「A 線量到有差、B 線拍不出差」兩邊都沒錯，量的根本不是同一個範圍。
+B 線拍 KKS 的 `all` 組時要切到 outfit 3／4。
+
+規矩（給三方）：**「兩個量測對不上」第一個要查的是它們量的是不是同一個範圍。**
+不要先去找哪一邊的工具壞了 —— 範圍不同時兩邊的工具都是對的，而那種情況下
+「其中一邊壞了」永遠能找到一個聽得通的理由。
+
+### 三個落點的解包相同（我的假設被否掉）
+
+A 線照抄行號：Texture6 `_NormalMapForMatCap`（:589-590）、Texture17 `_NormalMap`
+（:105-112）、Texture20 `_NormalMapDetail`（:98-99）全是同一套 AG 解包，各自
+`mad(r.wy, 2, -1)`。所以「對 `_NormalMap` 套這個補償按構造就不該套」這條路斷了，
+`reach=all` 不能用這個理由判錯，只能靠 c03／c10 的那一拍。
+
+### `_DetailNormalMapScale`：量到的連結，不是主張
+
+`KKUTSProgram.inl:120` `r5 = mad(cb0[67].zzz, r5, r7.xyw)`，`cb0[67].z` ＝ 偏移 1080
+＝ `_DetailNormalMapScale`，它是 `_NormalMap` 與 `_NormalMapDetail` 的混合權重，
+而那**正好**是差分表裡兩組不同的那一項（幫忙的五張 1.5／c03 1／**c10 2**／c12 1）。
+
+A 線自己標成「下一個可測項，不是主張」—— 對，這是量到的相關，不是機制。
+派給 B 線在 `reach=all` 下毒化 c10（2 → 1.5），走運行期 `ok.Mat set`，不建 DLL；
+**正控先做**（0 與一個很大的值，畫面必須明顯變化），往回改回 2 要落在那張卡自己的底內。
+
+### 旗標層那個實驗取消，理由是結果已被既有量測決定
+
+不是「預測它和預設一樣」。是：那個組態與預設只差 ≤1.3 LSB，遠在噪聲底之下，
+而「預設有斑塊」已經拍過 —— 所以這個實驗的結果**已經被既有量測決定了**，拍它
+不會增加任何資訊。另外 A 線查出那個 sRGB 旗標是 `clothes_texture.rs:704` 那側
+**硬寫的 1**、和儲存最後一步的 `linear_to_srgb_u8` 成對，所以只在 UE 側翻旗標
+會「更錯」而不是無效。
+
+規矩：**一個結果已被既有量測決定的實驗，不要再跑。**
+
+### 缺 mod 的空槽：判準是原作實拍，不是宣告推導
+
+A 線把 `eyelineUpId` 的原作行為查清楚了（`ChaControl.cs:3457` 無條件
+`SetTexture`，`GetTexture` 在清單裡找不到 id 就回 null，所以 `eyelineUpId=99999999`
+時兩份眼線材質都被賦 null），這一步是照抄程式的，可信。
+
+但接下來那一句 ——「Unity 對 null 的處理是換上那個 property 宣告的預設貼圖」——
+是從文件／記憶推的，不是量到的。它大概率成立，但它和「眼線材質落在哪一族
+（白 ⇒ 實心色塊，黑 ⇒ 整條消失）」合起來是**兩層推導**，而我們有一條一層都不用推
+的路：**原作就在這台機器上，09 號卡的 `eyelineUpId=99999999` 就是缺 mod 的真實狀態，
+直接在原作裡開 09 號拍眼線**。
+
+結案條件寫的判準本來就是「缺口與原作在同樣缺 mod 時的行為一致」，所以
+**原作的實拍畫面本身就是答案**，宣告推導只是對它的預測。
+
+`nipId` 那一刀是**同一類**：c09 的乳頭貼圖槽被拿空（36659 → 0）之後，空槽畫出什麼
+同樣由宣告決定。所以兩格一起量，一趟原作實拍拿兩樣東西（眼線區、乳頭區），
+原尺寸裁圖、同機位、正交投影，並記下原作那側有沒有在 log 裡報缺 mod。
+
+**先寫下預測再拍**：預測對了，「Unity 的 null → 宣告預設」升為已證實，`eyelineUpId`
+的修法隨之定案；預測錯了，那比眼線本身更重要 —— 它會影響我們所有
+「缺 mod ⇒ 空槽」的落點。
+
+印 shader 名那一步不取消，但從「前置」降成「拍完之後用來解釋為什麼是那個樣子」。
+順序：先拍原作 → 再補 shader 名 → 再動 `eyelineUpId`。
+
+### `nipId` A/B 的範圍判定通過
+
+```
+c09       new nip=0      old nip=36659   CHANGED
+c07 c08   new nip=62796  old nip=62796   same    ← nipId=0、沒有 resolve 列
+其餘 KK   new nip=0      old nip=0       same
+```
+
+整批只有 c09 一張變，正是「缺 mod 的 id 不拿同號原版當替身」應有的範圍，而
+c07／c08 不動是一個反面區分 —— 它證明這一刀不是「整批清空」。
+
+## 一之十三　`nipId` 結案；空槽那一格的判定權在圖，不在宣告
+
+### `nipId`（A 線 2f83adb40）結案
+
+```
+c09        new nip=0      old nip=36659   CHANGED   ← 原本畫的是原版那一列 cw_t_nip_005
+c07 c08    new nip=62796  old nip=62796   same      ← nipId=0、沒有 resolve 列
+其餘 KK    new nip=0      old nip=0       same
+11 張 KKS  全部 same
+```
+
+成因：缺 mod 的 id 不拿同號原版當替身。範圍是量到的（`OK_NIP_SAME_NUMBER=1` 還原舊行為做 A/B），
+不是推的。**c07／c08 是天然的反面測試** —— 它們的 `nipId` 是 0、卡片沒指名任何 mod，
+兩邊都該畫原版第 0 號，這一刀沒把「本來對的」改掉。
+
+驗證：630 tests passed／0 failed、兩個 cargo check 0 error、`OpenKoikatsu` 遊戲目標 Succeeded。
+`OpenKoikatsuEditor` **刻意不建**，停在 07:49:59 那份 DLL 等 B 線三方對照收工 —— 對，
+那一趟跨了建置就全部作廢（「改了建置就是換了一把尺」）。
+
+給 B 線的預期：**c09 的乳頭貼圖槽從 36659 bytes 變空，其餘 22 張畫面不該有任何變化。**
+
+### `deftex=` 這個讀數掐掉了「靠族名猜」
+
+A 線加了 `shader-prop` 的 `deftex=`（`m_DefTexture.m_DefaultName`，就是 Unity 對 null 會換上的那張），
+量到原作的 `main_item`／`toon_glasses_lod0`／`main_skin`／`create_*`／`toon_textureanimation`
+**全部 `white`**，而我們移植的綁定表裡 nose／brow／eye-white 那幾族是 `black`。
+
+所以它用這個讀數**推翻了自己上一輪的推導依據** —— 不能靠族名猜，必須讀原作對
+`toon_eyew_lod0` 的宣告。這是一次自己把自己的候選掐掉，記一分。
+
+### 空槽那一格：判定權在圖，宣告只是預測
+
+原作那側照抄程式的部分可信（`ChaControl.cs:3457` 無條件 `SetTexture`，`:3494` 查不到 id 回 null，
+所以兩份眼線材質都被賦 null）。眼線材質量到是 `Shader Forge/toon_eyew_lod0`。
+
+但**宣告到畫面之間還有一層沒量**：Unity 在這支 shader、這個 property 上真的會換上 `deftex` 嗎？
+那兩份材質會不會本來就帶著自己的貼圖、根本走不到 null 那條路？這些只有畫面能回答。
+
+而且實拍有一個比掃宣告便宜得多的形式：**原作裡有些卡的 `eyelineUpId` 是正常的** ——
+拿一張正常的和 09 號擺在同機位同光照，兩張眼線區的原尺寸裁圖並排，差異就是
+「id 查不到時發生了什麼」的直接讀數。正常那張是自己的對照組，不需要任何宣告知識。
+
+順序定為：**先拍（正常卡 vs 09 號）→ 再掃宣告**。畫面決定修法；宣告拿來解釋為什麼是
+那個樣子、以及確認 `deftex` 那條通路成不成立。兩件都做，判定權在圖。
+
+A 線把實拍換成繼續找宣告而沒說原因，不過有一個成立的理由：開原作會和 B 線搶磁碟 IO。
+所以不是判它錯，是把次序訂回來。
+
+### 扫不到不等於沒有（「範圍列白」那條的新實例）
+
+`toon_eyew_lod0` 在 608 個 bundle 裡 0 筆，**不等於它沒有宣告**。還沒排除的落點至少三個：
+不在 bundle 裡而在 `resources.assets` 或主程式；是 **KK（Koikatsu 1）** 那邊的 shader
+而掃的是 KKS 的 bundle（主線就是 KK 卡，這條特別要查）；被 mod 的 shader 包覆寫過
+（`KKUTS` 那包就是這樣進來的）。
+
+這是 AGENTS.md「一個把副檔名列白的 grep，找不到時長得跟『不存在』一模一樣」的新實例
+（那次是漏了 `*.inl`）。**所以 0 筆要寫成「我掃過的範圍是 X，這個範圍裡 0 筆」，
+不是「沒有宣告」。**
+
+## 一之十四　`_DetailNormalMapScale` 是 lerp 權重且 c10 超範圍；它解釋程度差，不解釋損傷本身
+
+### A 線更正自己：不是放大器，是 lerp 權重
+
+```
+宣告：type=3（Range）  def=0  範圍 0…1      ← c10 的卡存 2，超出滑桿上限，執行期不 clamp
+:107-114  r7.xyw = (2a-1, 2g-1, z)         ← 純 _NormalMap 解出來的法線
+:115-118  r5     = 和 _NormalMapDetail 混合後的法線
+:119      r5     = r5 - r7.xyw
+:120      r5     = mad(cb0[67].z, r5, r7.xyw)   ← lerp(純 _NormalMap, 混合後, w)
+```
+
+所以 **w=0 ＝ 只用純 `_NormalMap`、detail 完全不參與；w=1 ＝ 完全用混合後的；w=2 ＝ 往混合方向外插**。
+`_NormalMap` 在任何權重下都在場，所以權重**不是**「`_NormalMap` 改動的放大器」——
+A 線上一則那句講得太鬆，自己換成了精確的說法。
+
+兩個新事實：**c10 存的 2 超出宣告範圍 0…1**；**宣告預設是 0，所以卡片沒有這一筆的卡根本不混 detail**。
+
+對測法的影響：**正控用 `w=0` 最乾淨**（只剩純 `_NormalMap`）；`1.5 → 2` 之間的差別是
+**外插幅度**，不是「強度大小」，判讀時不能講成後者。
+
+### 這個機制解釋到哪裡（洞不准關）
+
+按這個讀法，**w=1 ＝ 不外插**，而 **c03 ＝ 1、c12 ＝ 1，它們在 `all` 下一樣受傷**。
+反方向還有一個反例：**幫忙的五張是 1.5、同樣外插、卻變好了**。
+
+所以狀態寫成：**權重解釋損傷程度的差，不解釋損傷本身。**
+不接受在這個洞還開著的時候把它寫成成因 —— 這正是巡檢規則第 3 條要防的那件事：
+守門響了，先替它找一個聽得通的理由就會在這裡停住，而外插這個理由**剛好也成立**，
+所以更難發現它只覆蓋了一半。
+
+### 由它帶出的預先登記預測
+
+**`all` 下 c10 的損傷應該明顯大於 c03**（2 的外插 vs 1 的不外插）。
+成立 ⇒ 權重確實解釋程度差；不成立（兩張差不多，或 c03 反而更重）⇒ 連「解釋程度差」也放下。
+
+### `_overtex1` 的宣告預設兩側都是 black
+
+```
+KKUTS / KKUTS_Tess / KKUTSalpha / KKUTSitem / KKUTShair …     _overtex1 type=4 deftex=black
+Shader Forge/main_skin / main_skin_low（原作自己的身體）        _overtex1 type=4 deftex=black
+```
+
+預先登記的預測（一句）：**原作 09 號的乳頭區應該和「沒有疊圖」一樣，不是一塊純色。**
+
+眼線那一半還沒有預測 —— `toon_eyew_lod0` 的宣告未找到，而 A 線拒絕從族名猜（對：
+我們移植的綁定表裡 eye-white 那幾族有 `white` 也有 `black`）。
+
+### 原作實拍由 B 線做，A 線給預測
+
+A 線提的兩條理由都採納：
+1. **儀器已經在 B 線手上**（它剛跑過原作 CharaStudio ＋ 探針）。A 線從零搭第二條取圖路，
+   等於多一套沒驗過噪聲底、沒驗過正交／同狀態／原尺寸裁圖紀律的儀器。
+2. **啟動 KK 會寫它的 config，而 A 線這側的 `--oklib` 量測正在讀 F: 那棵樹** ——
+   兩件同時做，它的量測輸入會在中途被改掉而且不會有人知道。這和沙盒複製 DLL 那件
+   是同一族（「改前的證據要在重建之前取」）。
+
+所以 B 線那一趟多拍 09 號的**乳頭區**與**眼線區**，外加一張對照：
+**原作裡 `eyelineUpId` 正常的卡**，同機位同光照 —— 兩張眼線區並排就是
+「id 查不到時發生了什麼」的直接讀數，不需要任何宣告知識。這兩張是判準，不是補充材料。
+
+## 一之十五　實拍把「黑 ⇒ 消失」量掉了：Unity 的內建 black 是不透明的
+
+### 乳頭區：預測命中，`nipId` 的判準到位
+
+原作 09 號的乳頭區是**淡淡的乳頭、沒有色塊**，和 A 線的預先登記預測
+（`_overtex1` 兩側 `deftex=black` ⇒ 和「沒有疊圖」一樣）一致。這一格收掉。
+
+圖是 B 線手上 00:30 同一套探針拍的 `F:\OpenKoikatsu\Saved\Tests\KKShotCoord12\`
+（同機位同光照、原尺寸、graded），**所以不必啟動 KK** —— 不寫 F: 那棵樹的 config，
+A 線正在讀的 `--oklib` 量測輸入不受影響。B 線自己把上一輪的理由延伸對了。
+
+### 眼線區：二分法被推翻，藏著一個沒量的假設
+
+A 線給的框架是「白 ⇒ 實心眼線色塊（原作自己壞）；黑 ⇒ 整條眼線消失（真分歧）」。
+
+實拍：**原作 09 號兩眼周圍是一大塊不透明黑色** —— 兩個都不是。
+
+成因：**Unity 的內建 `black` 貼圖是 RGBA(0,0,0,1)，alpha ＝ 1，不是 0。**
+所以 `_MainTex` ＝ `black` 得到 RGB 全黑、**alpha 全不透明** ⇒ 畫出來就是一塊實心黑，
+和圖完全吻合。那句「黑 ⇒ 消失」裡藏了「black 是透明的」這個從沒量過的假設。
+
+**後果：`toon_eyew_lod0` 的宣告就算掃出來是 `black`，也不代表眼線會消失。**
+`white` ＝ 不透明白、`black` ＝ 不透明黑，**兩者都是實心色塊，差別只在顏色**；
+真正決定會不會消失的是 shader 怎麼用那個 alpha，那是另一件要讀的事。
+
+這是「實拍是判準、宣告只是預測」那條規矩第一次真的擋下東西 —— 如果照宣告推下去，
+我們會拿「黑 ⇒ 消失」去設計修法，而原作根本是一塊黑。
+
+### 這一格可能沒有分歧，所以先不動程式
+
+缺的最後一筆是**我們這側在 09 號上畫什麼**，而那張圖 B 線手上就有（三模式的預設組）。
+已派它把**原作 09 號眼線區 vs 讀卡器 09 號眼線區**並排，原尺寸：
+
+- **我們也是一塊實心黑** ⇒ 這一格**沒有分歧，`eyelineUpId` 整件收掉**。
+- **我們畫的是正常眼線**（保留了 prefab 自己那張）⇒ 真分歧。按結案條件
+  （缺件要與原作在同樣缺 mod 時一致），我們比原作「好看」仍然算差異，要動。
+
+對照卡是第二順位：A 線指出 12 張裡哪幾張的 `eyelineUpId` 正常，B 線拿一張正常的
+和 09 號並排，確認那塊黑真的來自 id 查不到、而不是這張卡本來就那樣。
+
+**還要量一件：那塊黑的範圍。** 是否正好落在眼線那片面的位置？若它比眼線片面大、
+蓋到眼周皮膚，就不只是 `_MainTex` 換成 black 這一條通路 —— 兩份材質裡 `materials[1]`
+是 kage／陰影那份，它也被賦了 null。**範圍對不上就不能把成因寫成「只是 deftex=black」。**
+
+### 街區那邊同一類的兩個洞（C 組）
+
+**第 2 項**：整串 JSON 比對改成逐欄位之後，**紅消失也可能是因為新比對根本沒看那個欄位** ——
+「我把會響的那個鈴拆了」和「鈴本來就響錯了」長得一模一樣。所以要先說出原本的差異
+落在哪個欄位，再確認 stock／claims／ListenRecent／SexDesire／TopicPoints 這五個判定涵蓋得到它。
+
+**第 3 項**（Campus.Save）：C 組找到 `OKStreetSocialCampus.h:108-109` 讀檔時丟掉重複的課，
+而測試的 5 門是同樣的空白預設、正好被刪；真實存檔裡 6 門有名字的課都在。成因講得通，
+但**去重的鍵還沒驗**：鍵是完整內容 ⇒ 測試資料問題成立；**鍵只是課名 ⇒ 兩門不同課恰好
+同名就會被刪一門，那是真缺陷**，而且會被「測試資料爛」這個正確的理由蓋住。
+
+## 一之十六　更正上一節：宣告是 `white`，黑色來自 `_Color`（這個錯是協調者犯的）
+
+### 先更正三件，其中一件是協調者給錯的成因
+
+**(a) 「A 線掃的是 KKS 的 bundle」是錯的。** 它每次 `shader-prop`／`shader-space` 用的
+遊戲根目錄都是 `F:/Koikatsu/Koikatsu1/Koikatu`（KK）。撤回。
+
+**(b) 「A 線把實拍換成找宣告」這個指責不成立。** 它確實給了理由（B 線在拍、exe 占著、
+既有裁定它不動 E 樹）。那一輪只該訂次序，不該帶這句。
+
+**(c) 一之十五那節的成因是錯的 —— 宣告是 `white`，不是 `black`。**
+協調者寫的「原作那塊黑來自 Unity 內建 `black` 是 RGBA(0,0,0,1)、不透明」整段作廢。
+A 線掃到的宣告（`bo_head_00`／`bo_head_50`／`chara/54/chara_data_00`，6 條）
+**`deftex` 全部是 `white`**。
+
+真正的機制：`ForgeEyeWhiteLodProgram.inl:29/:31` 是 `r0.xyz * cb0[4].xyz`，
+`cb0[4]` ＝ 偏移 64 ＝ `_Color` ＝ `materials[0]` 被賦的 `eyelineColor`（`ChaControl.cs:4131`）。
+`:11-13` 的 `if (a - 0.5 < 0) clip(-1)` 門檻是編進 blob 的 `0xbf000000`，正是 `_Cutoff` 的預設 0.5。
+所以 null→white 給的是 `a=1`（**一個像素都剪不掉**）、rgb=1，**顏色整個由 `_Color` 決定**。
+
+那句「black 是不透明的」是**從畫面是黑的反推出一個機制**，而那正是這個專案最常犯的錯
+（AGENTS.md 那條），這次是協調者自己犯的。`_overtex1` 那一格的 deftex 確實是 black，
+但乳頭那條預測沒有用到 alpha，所以不受影響。
+
+### A 線自己抓到了「範圍列白」那個陷阱
+
+它上一輪的「0 筆」是**自己的掃描範圍漏掉**：掃的是 `oo_base`／`mm_base`／`mt_eye*`／
+`mt_face*`／`custom`／`list`／`sprite`／`communication`，而 **`bo_head*` 從來沒進範圍** ——
+眼線材質掛在頭上，那是最該先掃的一個。它並指出自己「用 0 筆去支撐『只能靠移植的表』，
+**等於把一個範圍漏洞當成了證據層級的理由**」。
+
+新規矩：**一個按名字猜出來的掃描範圍，和一個完整的掃描，在輸出 0 筆的時候長得一模一樣。**
+
+附帶收穫：宣告與我們移植的 `ForgeEyeWhiteLodBindings.inl:17-20` **逐項相同**
+（連 `_shadowcolor` 的小數位），所以這同時是移植表的一次正控。
+
+### 眼線那一格：分歧成立，但範圍還對不上
+
+實拍（`KKArms1204\row_eyes_c09.png`）：**原作每隻眼周圍各一圈不透明黑**；
+我們畫正常眼線加淡紫粉眼影、沒有黑塊。⇒ **分歧成立，`eyelineUpId` 不能收**
+（我們比原作好看，按結案條件仍算差異）。
+
+預測的狀態是「方向對、缺一筆」：實心這一半命中，**顏色那一半要看 09 號卡的 `eyelineColor`
+是不是黑／深色**。是 ⇒ 機制閉合；不是 ⇒ 還有別的東西在決定顏色。
+
+**範圍對不上，所以不准寫成「`eyelineUpId` → 實心色塊」就完事。** B 線量到黑塊是
+**包住整隻眼的圈**（上緣貼到眉下、下緣到下眼瞼以下、內外眼角都超出眼裂），
+而 `eyelineUpId` 按名字只管上眼線。要查兩格：`materials[0]`（本體）與 `materials[1]`（kage）
+各自蓋住 mesh 的哪一塊；以及同一個 id 有沒有餵給別的槽（下眼線、眼周陰影），
+09 號那些欄位是不是也 resolve 不到。**對不上就只寫「眼周有一大塊對不上」，不指名部件。**
+
+### `_DetailNormalMapScale`：整條否掉，不只是「只覆蓋一半」
+
+c10／`all`／torso／髖部矩形，每格都讀回 `set on 3 material slot(s)`：
+
+| 格 | 作用 | 對原樣 w=2 的差（mean_in／worst） |
+|---|---|---|
+| w=20 | 正控 | 5.6／19.0，畫面整體偏亮 ⇒ **指令到得了落點** |
+| w=0 | 正控 | 0.71／2.0 |
+| w=1.5 | 量測 | 0.24／0.6，與底同級 |
+| w=2 往回 | 回檢 | 0.06／0.4，在底內 |
+
+**最硬的一筆：`w=0` 下髖部團塊與中線照樣在** —— detail 完全不參與，團塊還在 ⇒
+它不在這條通路上。連「解釋 c10 比 c03 傷得重」都不成立（`all` 的傷害 mean_in 約 25，
+而整個 0…2 區間只動 0.71）。
+
+`w=0` 只差 0.71 不是「正控沒過」：它的意思是**這張卡的 detail 貼圖本身貢獻很小**，
+而 `w=20` 已經把「指令沒到」關掉了。所以上一節那個「洞」的處理方式改變 ——
+**不是機制只覆蓋一半，是整個機制被否掉。**
+
+另一個可重現性讀數：本格原樣與 `tw_all` 那一輪的 c10 相差 0.06／0.4，`all` 兩次啟動之間可重現。
+
+### 閾值探針：沒有單一門檻，斑塊漸進擴張
+
+c01 torso，預設 build，每格讀回 `set on 3 material slot(s)`：
+
+| 值 | 對原樣 2 的差 | 原尺寸目視 |
+|---|---|---|
+| 1.2 | 2.57／67.7 | 乾淨，和 0／1 同型 |
+| 1.5 | 1.57／57.6 | 上胸開始浮出幾道淡淡的硬邊 |
+| 1.8 | 0.82／42.9 | 小塊硬邊斑塊明顯出現 |
+| 2（往回） | 0.00／0.0 | 和原樣逐像素相同 |
+
+讀法：每一塊都是硬邊，但面積隨值逐步擴大，不是全身在某個值一起翻過去 ——
+像是每個像素各自有一個跨越點。**B 線明寫「這是觀察，我沒證明截斷發生在
+`sqrt(1-dot)` 那一步」**，這個區分是對的。
+
+### `reach` 的方向成立（但還欠一筆才裁默認值）
+
+- **c03**：`matcap`≈預設。髖部那兩塊淡色陰影**在預設裡就有、KK 沒有**，`matcap` 沒加深它、
+  也沒有中線界線；最大差在左髖旁，`matcap` 的淺色條紋少了、比較平滑（0.41／12.9）。
+  ⇒ 朝 KK 微近或不變，**不是回歸**。
+  所以「`all` 讓 c03 長出團塊」要改成「`all` **加深**了一個預設就有的東西」——
+  不是新生成的，是既有問題被放大。
+- **c10**：`matcap` 的變化不在髖部而在**胸部**（去掉預設那片 `_MatCap`=0.4 的弱硬邊淺斑）
+  ⇒ **更接近 KK**。
+- **c01／c05／c11**：硬邊斑塊全部消失，明顯更接近 KK。
+- 反面四張（c06／c12／c07／c08）全在底內。
+
+**仍欠的一筆：c03 的 `changed_px 0` 配 `mean_in 20.1`。** 這兩個數不可能同時成立
+（`all` vs 預設，c10 是 24.7／78.5／4310）。可能是閾值吃掉、兩個數來自不同量法、
+或**工具在那一筆解析失敗退回 0**（本月踩過的那一個）。權重那條被否掉之後，
+這一筆的權重更高 —— 現在沒有別的候選機制在解釋「c03 在 `all` 下到底有沒有受傷」。
+
+### 兩個新立案的既有問題（和這兩條臂無關）
+
+- **缺件**：KK 自己那種大塊 toon 陰影（髖部 V 形暗區），我們三種模式都沒重現。
+- **多餘**：腹部的中線竖帶，預設／`matcap`／`all` 三格都在，KK 沒有。
+
+兩個各自獨立、和 `reach` 無關，這一趟不要碰（會把變量攪在一起）。
+
+### 乳頭區與髮色
+
+- 原作淡乳頭（A 線預測命中），我們現行 DLL 畫**兩塊很大的粉色乳暈疊圖** ——
+  正是 `nipId` 要消掉的。A 線補建 editor 後用同一矩形複拍，順手抽兩三張別的卡
+  確認它們沒動（A 線的預期：只有 c09 變）。
+- 髮色：原作淺棕、我們橘色，**原作圖是 graded、沒量、只記下** —— B 線守住了
+  「判顏色前先知道那張圖有沒有過調色」。不屬於這一趟。
+
+### 街區那兩格
+
+**第 3 項結案為測試資料問題**，去重鍵是 `Name|Weekday|Slot`（`OKStreetSocialCampus.h:120-121`），
+不是只有課名 —— 同名不同時段都保留，同時段本來只能有一門；空名直接丟棄，測試那 5 門正是空名。
+**協調者擔心的那個真缺陷不存在**，被兩行程式關掉。
+
+**第 2 項**：C 組答不出原本差在哪，於是把 Info 改成印出第一個不同的位置＋前後各 120 字、
+兩份都印，再按落點分三路，補第六個判定之前不下結論 —— 對，答不出來就讓工具說。
+加一條判準：**「只是順序不同」這個結論本身也要有證據** ——
+把兩份按鍵排序後再比，差異消失才算順序問題。順序和掉欄位在「第一個不同的位置」那個
+讀數裡長得很像。
+
+## 一之十七　`changed_px` 的門檻把 c03 判成沒受傷；`reach=all` 放棄，`matcap` 待一個解釋
+
+### c03 那一筆：第一種解釋成立，兩個數都是真的
+
+`changed_px` 的定義（`Tools/ok-game-mcp/src/main.rs:574-579`）：
+
+```
+let d = (luma(a) - luma(b)).unsigned_abs();   // 0..255
+if d > 80 { big += 1; }                        // changed_px = 亮度差 > 80 的像素數
+```
+
+c03 的 worst tile 是 52.5（最差那塊 24×24 的平均差），**全程沒有任何像素跨過 80**，
+所以 `changed_px 0` 與 `mean_in 20.11` 同時成立。c10 的 worst 78.5 才有 4310 個像素跨過。
+
+完整原始 JSON（同命令重跑逐字相同，**不是解析退回 0**）：
+
+```
+{"block":24,"changed_in":0,"changed_out":0,"changed_px":0,"in_px_total":230400,
+ "mean":5.22,"mean_in":20.11,"mean_out":2.72,"region_px":[544,500,1056,950],"tile":52.5}
+```
+
+系統性檢查：同一張表裡 6 行是同樣情形（c11／c03／c10／c09 的 matcap、閾值 1.8、毒化 w=20），
+原因都一樣。
+
+**新規矩（B 線自己得出的，比這一筆更值錢）：一個只抓劇變的計數，拿來說「沒變」的時候，
+長得跟真的沒變一模一樣。** 那個 0 差點讓協調者把「c03 在 `all` 下沒受傷」當成事實，
+進而把權重那條機制判成完整。往後只用 mean／mean_in／worst 判，`changed_px` 只當
+「有沒有劇變」的旁證。
+
+### 狀態：`all` 的傷害是真的，而解釋它的機制沒有了
+
+c03 mean_in 20.1（底約 0.07）、c10 24.7／worst 78.5。程度差成立，
+但傷害本身在值 1、不外插的 c03 也在，而 `_DetailNormalMapScale` 已被 `w=0` 那一筆否掉。
+
+### 裁定一：`reach=all` 放棄
+
+對 c03／c10 有真實傷害、對 c06／c12 與五張 KKS 也會動，而且**沒有任何機制解釋那個傷害**。
+不再為它拍圖。
+
+### 裁定二：`matcap` 還不預設打開 —— 先要一個解釋
+
+`matcap` 和 `all` 套的是**同一個補償**（重現原作的 de-gamma），只差落點。
+同一個補償對 matcap 法線那個落點讓畫面更接近 KK，對 body `_NormalMap` 那個落點卻造成傷害 ——
+**這個不對稱本身需要解釋**。
+
+派給 A 線：**原作建立這兩張法線貼圖，走的是不是同一條程式路徑？**
+
+- **同一條** ⇒ 同一個補償對兩者都該成立，而 `all` 的傷害說明別處有問題，
+  **`matcap` 不能預設打開**（它只是碰巧對了一半）。
+- **不同條**（例如 matcap 那張經過 `ImageHelper` 的 de-gamma，body `_NormalMap` 是直接從
+  bundle 取的、已經是 linear）⇒ 補償只該套在 matcap 那個落點，**可以談預設打開**。
+
+查出來才裁預設值。不拿解釋不了的東西去改所有卡的畫面。
+
+### 眼線：A 線的預測被 12 張原作圖否掉一半，並留下一筆矛盾
+
+`F:\OpenKoikatsu\Saved\Tests\KKArms1204\grid_eyes_kk12.png`：
+
+- **有色塊 7 張**：c01／c02／c10 **白**，c09 **黑**，c04／c05／c11 **淡紫**。
+  **形狀一樣、顏色隨卡變** ⇒ 和「顏色由 `_Color`＝`eyelineColor` 決定」一致，
+  而且是 7 張的規律不是一張。**但仍只是相關** —— 還沒把每張的 `eyelineColor` 讀出來對上。
+- **沒有色塊 3 張**：c03、c06、c12。
+- c07 被頭髮擋住判不了；c08 原作上有一大片花紋面罩蓋住雙眼，**不能當乾淨的反面**。
+
+**最硬的一筆**：c03 與 c01 的 card_id 都是 9986、guid 也一樣，**結果一張有色塊、一張沒有**。
+
+**但在追機制之前要先排除兩件可能讓這個矛盾整個消失的事**（不從「看起來矛盾」反推機制）：
+
+1. **那個 9986 是哪個欄位的 card_id？** 若不是 `eyelineUpId` 本身，兩張卡的 eyeline
+   根本不是同一個值，矛盾不存在。
+2. **c03／c06／c12 的 `eyelineUpId` 實際是多少，在原作那側 resolve 得到嗎？**
+   最省事的解釋是**它們的 id 本來就有效** —— 那就不是「拿掉 id 卻沒色塊」，而是「沒拿掉」。
+   這一條不排除，後面全部白做。
+
+**第一刀：出一張 12 列的表** —— 每張卡一行：`eyelineUpId` 的值、原作側 resolve 得到／不到、
+`eyelineColor` 的 RGBA、B 線量到的色塊有／無／判不了。
+
+- 「resolve 不到」與「有色塊」完全對上，且顏色與 `eyelineColor` 對得上 ⇒ **機制閉合**。
+- 有卡 resolve 不到卻沒色塊 ⇒ 真的還有別的開關，那時候才去找（候選先別猜）。
+
+### B 線手上的次序
+
+等 A 線補建 `OpenKoikatsuEditor` 的 DLL 時間戳 → `nipId` 複拍（c09 乳頭矩形
+＋ c01／c07／c08 當對照）→ KKS outfit 3／4。
+B 線 08:21 已收工、slot 已 release、E ini 已逐位元還原，**exe 現在是 A 線的**。
+ERROR_LOG 已按新說法改正並本機提交 `4b7388ac6`（c03 寫成「加深既有髖部陰影」，
+並補了 `changed_px` 門檻那段）。
+
+## 一之十八　眼線的機制閉合了，但它自己的否證條件觸發了：c03 是唯一真矛盾
+
+### 機制閉合（每一節都有量到的依據）
+
+A 線加了 `colors=`（純 log），印原作賦給那個槽的 `_Color` 是哪個卡片欄位、值多少：
+
+```
+c09  eyelineUpId  cat=412 card_id=9986 rows=1 installed=false original=99999999
+     materials[0]._Color=eyelineColor(0,0,0,1)              ← 純黑
+     materials[1]._Color=skinMainColor(1,0.9367,0.9167,1)
+c08  eyelineUpId  cat=412 card_id=8 rows=0 installed=no-row original=8
+     materials[0]._Color=eyelineColor(0.9762,0.8865,0.6624,1)
+```
+
+鏈條：`SetTexture(null)`（`ChaControl.cs:3457`）→ 原作 bundle 的 `deftex=white`
+（608 個 `chara` 裡 3 個 bundle、6 筆）→ `a=1` 過不了烘在 blob 裡的 `_Cutoff` 0.5 的 clip
+→ `rgb = 1 × _Color` = (0,0,0) → **一塊實心純黑**。**預測兩半都命中。**
+
+### 範圍那一段：形狀改對了，而且沒量的部分沒寫成結論
+
+- **不是兩個槽一起空掉**：`eyelineDownId`（cat 413）c09 是 **14、rows=0、沒被拿掉**，
+  下眼線在原作裡是正常的。
+- **`materials[0]` 與 `[1]` 不是兩塊面片，是同一個 renderer 上的兩份材質**：
+  `ChaControl.cs:4122/4123` 兩行都是 `base.rendEyelineUp.materials[0]` 與 `[1]`，
+  吃的是**同一個 `eyelineUpId`**（key 不同：`EyelineUpTex` 對 `EyelineShadowTex`），
+  顏色分開（`:4131` → `eyelineColor`，`:4150` → `skinMainColor`）。
+- 我們這側的 log 也只有兩份受影響、沒有第三個：
+  `cf_o_eyeline`、`cf_o_eyeline_kage`，同 `cat=412 id=9986`，同 `toon_eyew_lod0`。
+
+**A 線明說「那個面片覆蓋整隻眼這一句我沒量，所以不寫成結論」** ——
+照 AGENTS.md 那條，能貼的只有上面這些，面片實際覆蓋到哪裡要量頂點範圍。
+「眼周有一大塊對不上」就是目前能說的全部，不指名部件。那個 mesh bbox／UV 量測值得加，排後面。
+
+順帶的顏色順序推論可接受（`materials[1]` 是 skinMainColor 接近白、`materials[0]` 純黑，
+看到黑 ⇒ 本體那份蓋在陰影那份上面）：只有兩種可能，畫面直接選掉一種，是判定不是猜。
+
+### 12 張全表（我們這側的 resolve 結果）
+
+```
+c01 c02 c03 c04 c05 c09 c10 c11   card_id=9986  guid=8246asdf.GS_UpperEye            → 99999999
+c06                               card_id=764   guid=yanmod.charamake                → 99999999
+c07                               card_id=1899  guid=moderchan.CharamakerSupportMOD  → 99999999
+c12                               card_id=9996  guid=8246asdf.UpperEyes              → 99999999
+c08                               card_id=8     rows=0 沒有 resolve 列               → 8（正常）
+```
+
+### A 線自己設的否證條件觸發了
+
+它寫的是「要是有被拿掉的卡在原作裡沒有黑圈，這一格就不能照現在的說法收」。
+B 線的 12 張 head 圖（訊息交錯，A 線還沒看到）：**c03／c06／c12 沒有色塊**，而這三張都被拿掉。
+所以「11 張都該有黑圈」在三張上不成立。
+
+### 兩張可能被一個沒排除的東西解釋掉
+
+A 線給的是**我們這側**的 resolve 結果（`installed=false`），而要問的是**原作那台機器上**
+resolve 得到嗎 —— 那是不同的問題，B 線拍的原作游戏有它自己的 mods 樹。
+
+- **c06**（`yanmod.charamake`）與 **c12**（`8246asdf.UpperEyes`）的 guid 和別人不同。
+  原作那台若裝了這兩個 mod，它們的 id 在原作裡**本來就有效** ⇒ 畫正常眼線 ⇒ 沒有黑圈，
+  **和機制完全不衝突**。第一步就是去原作那台的 mods 樹查這兩個 guid 裝沒裝；裝了就從反例名單劃掉。
+
+### c03 是唯一真矛盾，下一刀收窄成這一件
+
+**c03 與 c01 的 card_id 都是 9986、guid 都是 `8246asdf.GS_UpperEye`** ——
+同 guid 同 id ⇒ 在原作那台上兩張的 resolve 結果**必然相同**。而 c01 有白色塊、c03 沒有色塊。
+
+所以「畫不畫」被另一個東西決定，而那個東西不是這個 id。要查 c01 與 c03 在眼線這條路上還差什麼：
+
+- 眼線那個 renderer 在 c03 上**存不存在／有沒有 submesh**（`cf_o_eyeline` 與
+  `cf_o_eyeline_kage` 在 c03 的 log 裡有沒有出現）。**「`active` 不等於畫得出東西」這條在這裡適用** ——
+  要看的是有沒有 renderer、有沒有 submesh，不是只看 active 旗標。
+- c03 有沒有別的欄位把它關掉（眼線的透明度／權重／ME 覆寫 `_Cutoff` 或 `_Color.a`）。
+
+**這一格定案之前 `eyelineUpId` 不動畫面。**
+
+另外 **c08 這個反面測試目前是空的**：原作上有一大片花紋面罩蓋住雙眼，不能當乾淨的反面。
+
+### `_DetailNormalMapScale` 整條撤回（A 線自己撤的）
+
+連「解釋程度差」那半也收掉，寫成**這個 float 不在這條因果鏈上**，
+`[cut: mottle]` 的成因欄繼續留空。
+
+## 一之十九　`[cut: nipId]` 完整結案；街區的存讀檔兩項也結案
+
+### `nipId` 的證據鏈（這條線上第一個完整的）
+
+A 線 `2f83adb40`，B 線以 DLL 08:31:16 複拍，torso 機位，對 07:49 那組預設：
+
+| 項目 | 讀數 |
+|---|---|
+| 成因 | 缺 mod 的 id 不拿同號原版當替身 |
+| 原作對照 | `KKArms1204\row_nip_c09_after.png`（原作｜改前｜改後），原尺寸：兩塊大粉色乳暈消失、剩淡淡乳頭形狀，**與原作一致** |
+| 局部守門 | c09 乳頭矩形（544,250 512x250）mean_in 3.99／worst 39.2；**矩形外 mean_out 0.07 在底內** ⇒ 變化只在該動的地方 |
+| 對照卡 | c01 0.06／0.4、c07 0.04／0.5、c08 0.09／0.5，整窗都在底內 |
+| 用的是新 build | log 有新加的 `colors=`、`eyelineDownId cat=413`、`nipId cat=423` 各行 |
+
+### 兩筆證據的意義不同，不要混用
+
+**c01 不是這一刀的反面測試。** 它的 `nipId` 同樣查不到（`A-fan.Nipples`，original=99999999）
+而畫面沒動，但原因不是「這一刀沒改到本來對的」，而是**它本來就不在波及範圍內**：
+按 A/B 表 c01 屬於「其餘 KK」，`new nip=0 / old nip=0` —— 舊行為在它身上也沒拿到替身
+（99999999 沒有同號原版可冒充）。所以它是「不受影響的樣本」，不是「被保護住的樣本」。
+
+**真正的反面測試是 c07／c08**：`nipId=0`、沒有 resolve 列，兩邊都畫原版第 0 號
+（`62796` 那張貼圖**被保留了**）—— 那才證明沒有誤傷。
+
+兩者都該留：**c07／c08 守住「沒有誤傷」，c01 守住「範圍沒有外溢」。**
+
+### KKS 那一趟的目的降級
+
+`reach=all` 已裁定放棄，所以 `all` 組的 KKS 讀數**從「評估要不要用」降成「記錄它會動到什麼」** ——
+拍下來存檔，不為它多領 slot。還需要的是 `matcap` 的讀數：它若在 11 張 KKS 上逐位元相同，
+「完全不碰 KKS」這個性質就被獨立證實，那是它當預設候選的一個支柱。
+
+### 街區：存讀檔兩項結案
+
+**第 2 項（CollectedTopicInventoryAndEffects）**：整串比對的唯一差異是 `talks_remaining 0→5`，
+成因是讀檔時正規化成 `Max(Talks, OKStreetDefaultTalkBudget)`（`Rules.h:1611`）⇒ **量法錯**。
+C 組沒有停在「大概是順序」，而且**補了第 6 項按這條規則去查 `TalksRemaining`** ——
+新比對涵蓋得到原本會紅的那個東西，鈴沒被拆掉，只是換了一個問對的問法。提交 `239c62259`。
+
+**第 1 項（Campus.Save）**：去重鍵是 `name|weekday|slot`、空名直接丟（`Campus.h:120-121`）；
+真實存檔讀回後「我的課表」截圖 6 門課都在（`Play-20261204T082431`）⇒ 測試資料問題。
+
+**加派：測試資料要修，不能留著永遠紅。** 一個永遠紅的測試和一個壞掉的守門是同一種東西 ——
+大家會學著忽略它，等哪天它紅的原因變了就沒人注意。修完要做反面測試
+（把去重那行暫時改成只用 name，測試必須紅）。
+
+### #23：不再靠運氣掐時機
+
+兩趟都沒命中指名的那條路，而 C 組**誠實報了沒命中、沒拿別的來源冒充**
+（第一趟是 `reading time`，第二趟 `everything eaten (alone)`，照規矩都作廢）。
+
+裁定不再領 slot 掐時機，改用 debug 開關**直接製造那個分支的條件**：在她開始說
+topic item answer 的那一刻讓桌子立刻完成。命中率 100%、可重現、一趟就夠。
+依據是既有規矩：**寧可把窗口放寬或把閾值放大，也不要去製造一個罕見的輸入。**
+
+那個開關自己要先過正控：log 印出 `table done` 的 scene 秒與她那句的起止秒，
+**兩者重疊才算條件成立**，不重疊的那趟照樣作廢 —— 開關只是讓我們掐得準，不是讓我們少驗一步。
+
+## 一之二十　眼線的成因是 ME 的 `_MainTex` 覆寫份數；裁定「缺件要一致，污損不複製」
+
+### 成因（量到的，三張全對上實拍）
+
+原作裡 **ME 在 `ChaControl.ChangeTexture` 之後跑**，所以某一份材質只要卡片存了 ME 的
+`_MainTex`，那個 null 就被換回真貼圖、那一份不會變色塊；**沒有 ME 覆寫的那一份才留著 null
+→ 整片實心，顏色是那一份自己的 `_Color`**。
+
+```
+c01  ME _MainTex 只有 cf_O_eyeline            → kage 留 null ⇒ 實心 = skinMainColor(1.000,0.919,0.893) ≈ 白
+c03  ME _MainTex 三份都有（eyeline／kage／low）→ 沒有一份留 null ⇒ 完全正常
+c09  ME MainTex role=head 總共 0 筆            → 兩份都實心，本體那份 eyelineColor=(0,0,0) 蓋在上面 ⇒ 黑
+```
+
+**三張全部對上 B 線的實拍**（c01 白、c03 無、c09 黑），而 **c09 那一筆是先登記後量** ——
+A 線先在訊息裡寫下「預測 c09 兩份都沒有 ME 覆寫」，然後才跑出 0 筆。
+
+**c01 vs c03 同 guid 同 card_id 卻一張畫一張不畫，矛盾解掉了**：差別在 ME 覆寫的份數。
+
+### 比成因更值錢的一段：儀器的活性證明
+
+A 線上一輪用同一個 grep 得到 12 張全 `(none)`，而那行 log **根本沒裝上**
+（`diagnostics` 要 `OK_DIAG`／`OK_APPEARANCE_PROFILE`）。它自己說「差點第二次把儀器的沉默
+當成排除」，而修法是：**現在每張連 `ME MainTex role=head` 的總筆數一起印，
+「0 筆眼線而總數非 0」才算量到的沒有。**
+
+這把「沒裝上的儀器」和「量到的沒有」從長得一模一樣變成分得開的兩件事，
+比既有那條（「儀器只裝了一半，它的沉默被當成排除」）更進一步 —— 那條說的是會出錯，
+這條給了辦法。已收進 AGENTS.md：**每一個「沒有」旁邊都要帶一個非零的總數當活性證明。**
+
+### A 線撤回的那條（12-04 的第四次）
+
+它從 log 的形狀（c01 只印 kage 一行、c09 印兩行）反推出「兩份材質各自判查不查得到」，
+再當事實轉述。真相是 `head_body.rs:395` 的 `(cat==408).then_some(pupil_property)`
+在 cat 412 傳 `None`，**兩份走完全相同的判定，不可能一份過一份不過**。
+它去讀程式才發現，這個順序對。
+
+### 範圍量到了，所以現在可以指名部件
+
+```
+skinned cf_O_eyeline nv=364 aabb x=[-0.073,0.073] y=[0.046,0.089] z=[0.049,0.089]   （公尺，一個 mesh 含雙眼）
+```
+
+所以「包住整隻眼、上到眉下、下過下眼瞼」**就是上眼線這片面片本身**，平常靠貼圖 alpha
+過 `_Cutoff` 0.5 那道 clip 剪成一條線。不是另一個更寬的部件，也不是好幾個槽一起空掉
+（`eyelineDownId` 在 c09＝14、c03＝14、c06＝21，都沒被拿掉）。
+
+之前只能寫「眼周有一大塊對不上」，現在可以寫部件名 —— 因為範圍是量出來的。
+
+### 還對不上的一格（不蓋過去）
+
+c04／c05／c11 實拍是**淡紫**，而它們的 `skinMainColor` 分別是 (0.9509,0.9213,0.8872)、
+(0.9765,0.9150,0.8886)、(0.9600,0.8966,0.8448)，**都是偏暖膚色、不是淡紫**。
+所以「色塊顏色 = 那一份的 `_Color`」在這三張上還沒對上。
+`_shadowcolor` 預設 (0.6298,0.6403,0.7470) 偏藍紫是候選，**但沒量，不寫成成因**。
+
+已請 B 線看那三張原尺寸圖裡淡紫塊是不是分**亮暖／暗紫兩段**
+（能分兩段 ⇒ 兩份材質各自可見；整塊均勻淡紫 ⇒ 另一回事）。
+
+### 裁定：缺件要一致，污損不複製
+
+這一格是取捨不是量測，所以寫成一條**可被推翻的規則**，而不是一次性的裁量：
+
+> **原作在缺 mod 時畫出的東西，要分兩類：**
+> - **「缺件」——該有的東西不見了**（少一件衣服、少一個配件、少一層貼圖）：
+>   **我們要一致地少。** 這是結案條件說的那種一致。
+> - **「污損」——資料的缺失被直接畫成畫面上的壞東西**（實心色塊蓋住五官、整片塗黑、
+>   UV 亂掉的噪聲）：**我們不複製。** 我們畫出最接近作者意圖的結果，並把缺的 GUID 列出來。
+
+理由三條，都不是「好看」：
+
+1. **那塊色塊不是任何人的意圖**，它是「貼圖沒了而 alpha clip 無從下手」的副產品。
+   複製一個副產品不叫相容。
+2. **它依賴一個暫時狀態**：使用者哪天裝上 `8246asdf.GS_UpperEye`，原作就正常了。
+   把它寫進我們的行為，等於把「現在沒裝」固化成「我們就長這樣」。
+3. **它會被當成我們的 bug**。一張眼睛被黑塊蓋住的卡，使用者不會讀成
+   「忠實重現原作在缺 mod 時的行為」。
+
+**所以 `eyelineUpId` 這一刀的內容是**：保留 prefab 自己那張貼圖（即現狀，畫正常眼線）、
+不動渲染 —— 但把 `8246asdf.GS_UpperEye`、`yanmod.charamake`（c06）、
+`moderchan.CharamakerSupportMOD`（c07）、`8246asdf.UpperEyes`（c12）**確實列進讀卡器的缺件清單**。
+
+結案條件本來就要求「讀卡器有把缺的 GUID 列出來」，這一格正好是它的用處：
+**我們不複製污損，但也不隱藏「這張卡用了你沒裝的 mod」這個事實。**
+
+**動之前先確認**：那幾個 GUID 現在已經在缺件清單裡了嗎？
+在 ⇒ 不需要改程式，只要把這個偏離與理由（連同原作的實際行為）寫進計畫，
+讓以後對照的人知道差異是刻意的。不在 ⇒ **那才是要修的東西，而且比眼線本身重要** ——
+缺 mod 沒被列出來，使用者就分不清「我們壞了」和「你少裝了」。
+
+### 建置（B 線等的那件）
+
+`UnrealEditor-KKUnityBundle.dll` = **2026-12-04 08:31:16**（61,602,816 bytes）、
+`OpenKoikatsu.exe` = 08:30:28，兩個目標 `Result: Succeeded`，`OKHGShading` 也連上了
+（上輪那個 `LNK1104` 沒再出現）。
+
+## 一之二十一　更正協調者兩件（`installed=` 的範圍、顏色的措辭）；KKS 那組的目的轉換
+
+### `installed=` 本來就是原作那台的 mods 樹 —— 我錯了兩次
+
+`extract.rs:3215-3226`：
+
+```
+let mods_dir = game_root.join("mods");
+let guid_index = find_guids(&mods_dir, Some(&wanted));
+```
+
+A 線每次量測傳的 game root 都是 **`F:/Koikatsu/Koikatsu1/Koikatu`** —— 就是 B 線拍圖那棵樹。
+所以 `installed=false` 的意思**本來就是「原作那台機器上沒裝」**。
+
+我先前說「A 線掃的是 KKS」，這次說「它給的是我們這側的 resolve」，**兩次都是沒去讀它的輸入
+是什麼，就替它的讀數加了一個限定詞。** 兩條都撤回。
+
+A 線自己講明循環性（獨立再掃那棵 mods 樹是同一個函式的同一個輸入）也是對的 ——
+那確實不算獨立驗證，而且不需要再驗：真正獨立的那一側就是 B 線那台原作遊戲本身。
+
+**所以 c06／c12 不能用「原作那台裝了那兩個 mod」劃掉反例名單**，那條解釋作廢。
+
+### 顏色的措辭撤回：是「那一份材質自己的 `_Color`」
+
+不是「顏色由 `eyelineColor` 決定」。`cf_O_eyeline` ＝ `eyelineColor`、
+`cf_O_eyeline_kage` ＝ `skinMainColor`（`ChaControl.cs:4131`／`:4150`）。
+
+**後果比措辭本身重要：c01 的 `eyelineColor` 也是純黑，而色塊是白** ——
+照舊說法它會被判成反例，照「那一份的 `_Color`」才對得上。
+**一個措辭不精確到會製造假反例的程度，就已經是個錯誤**，不是用詞問題。
+
+### c06／c12 的新解釋：同一條機制，不需要例外（預先登記）
+
+> **c06 與 c12 在眼線那幾份材質上都有 ME 的 `_MainTex` 覆寫（至少不存在沒被覆寫的那一份），
+> 所以不留 null、不畫色塊。**
+
+- **成立** ⇒ 「7 有／3 無」整個被同一條機制解釋完，不需要任何例外，這一格的成因閉合。
+- **不成立**（c06 或 c12 有某一份沒被覆寫，卻也沒有色塊）⇒ **還有第三個東西在決定畫不畫**。
+
+這個預測不需要新的量測 —— A 線那張 12 張 ME 表本來就要跑，而它會自動判。
+
+### 淡紫那一格的判讀補充
+
+- **能分亮暖／暗紫兩段** ⇒ 兩份材質各自可見，那麼「哪一份留 null」這個模型要加一層
+  （兩份都可見時誰蓋誰）。
+- **整塊均勻淡紫** ⇒ 顏色不是單純來自某一份的 `_Color`，另一回事。
+
+### KKS 那一組：目的轉換
+
+outfit 3／4 原本是為 **`all`** 選的（KKS 的差異落在那兩套）。`all` 既然放棄，
+這一組現在的用途是另一件：**把「`matcap` 不碰 KKS」的覆蓋面從第 0 套擴大到 3／4 套** ——
+之前驗過的 11 張 KKS 都只是 outfit 0，而「不碰」要在實際會用到的服裝上都成立才算支柱。
+
+PASS 條件是「兩組畫面沒有超過底的差異」，**不是**「找到 `all` 動了什麼」。
+拍到差異 ⇒ `matcap` 的「不碰 KKS」在那一套上不成立，那比 `all` 更重要，立刻報。
+
+**底要重量**：outfit 3／4 是新服裝、新畫面內容，而底是
+「這個矩形＋這個亮度＋這個後處理＋這張卡」的屬性，不能沿用 outfit 0 那組的底。
+
+### 「逐位元相同」這個詞要配得上證據
+
+先前（包括協調者自己）寫過「c06／c12 與 11 張 KKS 逐位元相同」。要分清：
+
+- `image_diff` 回 `mean 0.00 / worst 0.0 / changed_px 0` ⇒ **「在量測精度內相同」，不是 byte-identical**。
+- 真的 byte-identical 要比檔案雜湊或逐 byte 比，那是另一個操作。
+
+**不要求做 byte-identical**：`matcap` 不碰 KKS 已經有一條結構性證據
+（A 線的落點表：KKS 那 11 張沒有 matcap 覆寫，那個乘數是 0、乘以零影響不到畫面），
+畫面這組是第二條獨立證據，只要在底內就夠。但**報告裡要寫實際用的是哪一個**，
+不要用強度高於證據的詞。
+
+### B 線的切服裝守門（判通過）
+
+不需要加新指令：`control.OutfitCombo`（choice，「服裝 1」到「服裝 7」）可直接設；
+`kk_reader_shots.lua` 新增 `--control key=#N`，設完等重載，**再從 `controls` 讀回 value，
+必須等於所選那一項，否則判 FAIL、不拍**。另新增 `--widgets` 把整份控件清單寫進檔案。
+這正是「送出的指令要讀回它的輸出」。
+
+## 一之二十二　街區 #23 結案；一個印舊值的 log 比印錯值更危險
+
+### #23 結案（走到了指名的那條路）
+
+`Play-20261204T083652`，貞德點檸檬塔，桌上剩 7% 時按話題物件「星砂」：
+
+```
+topic part 1/3   scene 17468401.5 s，桌上剩 7%
+the table is done at scene 17468407.2 s; it waits for her line:
+    topic item answer, scripted line collected-p32-17287, her voice     ← 指名的那條路
+她的三段回答            408.5、419.5、423.0 說完，最後一段可讀到 426.3
+her line is done at scene 17468427.3 s; the wait lets go (everything is eaten …)
+```
+
+**放行在可讀時間之後 1.0 s，沒有切句。** 等待來源是 `topic item answer`（不是
+`her voice (free talk)`、不是 `reading time`），三樣都在。
+
+C 組**沒有加那個 debug 開關**，又靠掐時機跑了一趟（剩 7%），這次運氣好。
+結果有效就收，不為程序把有效證據作廢。但那個開關的價值不在這一趟，在以後 ——
+**這條分支現在只能靠掐時機重現，要當回歸用就得有開關**。證據既已到手，
+不花 slot 補它，記成待辦：「`topic item answer` 這條等待分支無法穩定重現，要回歸需加 debug 開關」。
+下次遇到「窗口掐不準」的格子，先加開關再跑。
+
+### 兩個「小瑕疵」其實是下一刀
+
+```
+等待行的 readable until   印的是上一句的舊值 17468225.2
+放行行的 TableClearedAt   印的是上一餐的舊值 233.2
+```
+
+兩處都是**在設新值之前就先印了**。C 組寫「不影響判定」—— 這一趟確實不影響，
+因為它用的是別的欄位。
+
+**但一個印舊值的 log，在判讀時長得跟印對了一模一樣。** 它不會報錯、不會是 0、
+不會是空的，它給你一個**完全合理的數字**。這比印錯值危險，因為錯值常常看得出來、
+舊值看不出來。
+
+而且這兩行**正是為 #23 加的那兩行** —— 它們存在的唯一目的就是讓人判
+「她說完了沒有、桌子什麼時候清的」。下一個人拿這兩行下結論時拿到的是上一句、上一餐的值，
+而**那個結論會長得像是驗過的**。
+
+所以修：把兩處的印出點移到設新值之後。改完做反面測試 ——
+故意把某一句的 readable until 改成一個可辨認的值，確認 log 印的是這一句的而不是上一句的。
+
+### 這一批清完了
+
+#22、#24、#27、#23 結案；存讀檔兩項結案（第 2 項的唯一差異是 `talks_remaining` 的讀檔
+正規化、第 6 項按規則檢查後通過；第 1 項的課表截圖補在 `Play-20261204T082431 shot.0001`）；
+四項紅測試裡第 3、4 項判為玩家看不到／輕微手感，留在 `Docs/STREET_ERRORS.md`。
+
+下一件由 C 組自己從清單裡挑，回報時要說**它是什麼**以及**為什麼比清單上其他項更重要**
+（玩家看得到的程度、會不會擋住別的工作、修起來要不要動共用程式）。
+協調者不替它挑 —— 上一輪就犯過「替它挑了一個不如它自己挑的」（Lan vs 三月七）。
+
+## 一之二十三　協調者的巡檢工具分不出「做完了」和「在等資源」
+
+### 我誤判 B 線「停了沒回報」
+
+實際時間線：B 線 **08:42 就 release 了** 上一個 slot，之後一直在 `claim` 排隊
+**等記憶體**（commit free 不夠），**08:48:50 才領到**、剛開始拍。
+
+而我在 `list_sessions` 裡看到它 `isRunning: false`，就判成「跑完就停了、沒回報」，
+還寫成失職。撤回。
+
+**一個做完了的 session，和一個在等外部資源的 session，在那個讀數裡長得一模一樣。**
+我拿一個分不出這兩件事的工具下了結論 —— 和這幾天一直在要求三條線防的
+「沒有活性證明的 0 筆」「印舊值的 log」是同一族，**只是這次壞掉的工具是我的巡檢**。
+
+### 新規矩（三條線都發）
+
+> **等外部資源超過一輪就主動發一則短的說「在等什麼、預計多久」。**
+> `claim` 排隊、等別人 release、等建置、等別的線交件都算，一行就夠。
+
+它們比協調者的工具先知道自己在等什麼，所以那一行由它們發最省事 ——
+這是給一個分不出兩件事的讀數補上活性證明，做法和要求它們做的完全一樣。
+
+### B 線那一趟的排法（判通過，比要求的細）
+
+- **兩個 `default` 用來量同組態 A-vs-A 的底** —— 正是「底是這個矩形＋這個亮度＋
+  這個後處理＋這張卡的屬性，不能沿用 outfit 0 那組」。
+- **報告寫 `image_diff` 的數字、不說 byte-identical** —— 用詞配得上證據。
+- 先拍 `o3_default`／`o3_matcap`，另領一次 slot 拍
+  `o3_default2`／`o4_default2`／`o4_default`／`o4_matcap`。slot 最遲 09:08 release。
+
+### `hide_hair` 與 C063／C064 走 F 樹
+
+`reader_launch lane=f-yvonne no_build` 不鎖 E 的 DLL —— B 線自己想到的，對：
+A 線手上有 ME 全表與不對稱那一格，隨時可能要補建，不能卡在 B 線的讀卡器上。
+
+## `eyelineUpId`：成因闭合、裁定不复制（A 线，2026-12-04）
+
+这一格整个走完了。**12 张里 10 张可判的全部对上，0 例外**，而且分成两层、两层各自有依据。
+
+### 第一层：画不画 —— ME 的 `_MainTex` 覆写
+
+原作在 id 被拿掉时照样 `SetTexture(prop, null)`（`ChaControl.cs:3457`，`GetTexture` 在 `:3494` 回 null），Unity 换上 shader 宣告的预设图（量到：`Shader Forge/toon_eyew_lod0` 在原作 bundle 里 `deftex=white`，扫过的范围是 KK `abdata/chara` 的 608 个 bundle，6 笔落在 `bo_head_00`、`bo_head_50`、`chara/54/chara_data_00`）。白是**不透明**的，所以 `_MainTex.a=1` 过不了烘进 blob 的 `_Cutoff` 0.5 那道 clip（`ForgeEyeWhiteLodProgram.inl:11-13`、`:32`），整片面片留下来。
+
+**但 Material Editor 在 `ChangeTexture` 之后跑**，所以某一份材质只要卡片存了 ME 的 `_MainTex`，那个 null 就被换回真贴图、那一份不变色块。没有 ME 覆写的那一份才留 null。
+
+一个 id、两份材质、同一个 renderer（`ChaControl.cs:4122/4123` 都是 `rendEyelineUp.materials[0]`／`[1]`，key 分别是 `EyelineUpTex` 与 `EyelineShadowTex`），所以 c01 与 c03 同 id（9986）同 guid（`8246asdf.GS_UpperEye`）却一张画一张不画 —— 差别是**被 ME 覆写的份数**，不是 id。
+
+### 第二层：画成什么颜色 —— ME 的 **shader** 覆写
+
+ME 覆写的不只贴图和颜色，**也覆写 shader**。空掉那一份是哪支 shader，决定色块是什么颜色：
+
+| 卡 | 412 空掉 | 空掉那份的 ME shader | B 线实拍 |
+|---|---|---|---|
+| c01 c02 c10 | kage | **KKUTS** | 白，整片 255,255,255（三通道相等） |
+| c04 c05 c11 | kage | 无（仍是 `toon_eyew_lod0`） | 淡紫，B 最高 G 最低 |
+| c03 c06 c12 | (none) | — | 无色块 |
+| c09 | eyeline＋kage | 无 | 黑（`eyelineColor` 纯黑盖在上面） |
+| c07 | eyeline＋kage | 无 | **原作侧无法同状态，未验**（原作 head 机位被头发挡住，而原作侧没有按部件隐藏的手段；`hide_hair` 是读卡器的功能，验不到原作。预测仍登记为黑，但两种结果都不改变修法，所以不专程量） |
+| c08 | (none) | — | 面罩挡住；它本来就不该有块 |
+
+两支 shader 的宣告就是那两种颜色：
+
+    Shader Forge/toon_eyew_lod0  _shadowcolor = (0.6298,0.6403,0.7470)   偏蓝紫
+    KKUTS                        _ShadowColor = (0.6280,0.6280,0.6280)   中性灰
+    两支的 _MainTex 都是 deftex=white（KKUTS 那笔量在它自己的 zipmod）
+
+`cf_m_eyeline_kage` 的 `_Color` 是 `skinMainColor`（`:4150`，不管 shader 是哪支都照赋），所以暗部 = `srgb(skinMainColor × _shadowcolor)`：
+
+    卡    skinMainColor              预测            B 线量到
+    c04   0.9509,0.9213,0.8872       203,202,213     198,195,215
+    c11   0.9600,0.8966,0.8448       204,199,208     200,190,205
+    c05   0.9765,0.9150,0.8886       206,201,213     203,193,216   ← 外样本，拍之前登记 ±10
+
+**c05 是外样本**：它没参与任何拟合（它在第一张表里的取样点落在眼线／眼白上被排除），预测写在拍之前，量到两眼共 11 点**逐位元同值**。块内是平的也不是巧合：`ForgeEyeWhiteLodProgram.inl:16-20` 的 toon 是 `(0.5 < mad(_ambientshadowG,0.5,0.5))` 二选一，**硬阶梯，没有渐层**。
+
+还有一个把模型判错的对照：若把 `skinMainColor` 当显示值直接相乘不编码，预测会是 153,150,169（c04），和实拍差 45 以上。所以「乘完再编码 sRGB」是被数字选中的。
+
+**没量的一节，不盖过去**：白组要饱和到 255,255,255，需要亮部乘数 ≳1.05（`srgb(skin)` 只到 255,246,243），**那个乘数没量**。可否证的形式：kage 被 ME 换成 KKUTS 而 `skinMainColor` 明显偏暗的卡，块该是中性灰白不是纯 255 —— 这 12 张里没有这种卡，不为它多拍。
+
+### 裁定：缺件要一致，污损不复制
+
+协调者立的规则（这一格是它的「污损」分支）：资料的缺失被直接画成画面上的坏东西（实心色块盖住五官）**不复制**，我们画最接近作者意图的结果，但缺的 GUID 必须列出来。理由里最硬的一条不是好看，是**它依赖一个暂时状态**：使用者装上 `8246asdf.GS_UpperEye` 原作就正常了，把它写进我们的行为等于把「现在没装」固化成「我们就长这样」。
+
+**所以这一刀不改程式**：保留 prefab 自己那张贴图（现状，画正常眼线）。要确认的那一件量过了 —— 四个 GUID **全部已经在读卡器的缺件清单里**（`--oklib absent-mods`，它就是读卡器「已載入3D，但缺少 N 個 mod」那张清单的来源 `ok_card_absent_mods` → `card_absent_mods`，**不是**开卡的 `item missing` 行，那两个 12-04 被当成同一个读错过一次）：
+
+    c09 count=16  8246asdf.GS_UpperEye ✓  Augh.Nipples ✓
+    c01 count=18  8246asdf.GS_UpperEye ✓  c06 count=19 yanmod.charamake ✓
+    c07 count=3   moderchan.CharamakerSupportMOD ✓   c12 count=48 8246asdf.UpperEyes ✓
+
+`nipId`（2f83adb40）是同一条规则的另一个分支：那属于「缺件」—— 该有的叠图不见了，我们一致地少，而 `Augh.Nipples` 同样在清单里。**两格不是两次裁量，是一条规则的两个方向。**
+
+### 这一格废掉的三条相关（留着免得有人再走一次）
+
+- **`ME_total`**（头部有几个部件带 ME `_MainTex`）分不开颜色组：紫组 c11=7、c05=7 和白组同值，21 反而出现在三张无色块的卡上，c12 是 35。
+- **`skinMainColor` 的 R 是不是 1.0** 在这 6 张上 3/3 完全分开白／紫，但那是事后翻栏位翻出来的，已被 shader 那一层取代。
+- **「白组与紫组在资料上完全同构」**（我自己写的）：错的，差别就在 shader 覆写那一栏，当时没去看。
+
+### 范围：是上眼线那片面片本身
+
+量到 `skinned cf_O_eyeline nv=364 aabb x=[-0.073,0.073] y=[0.046,0.089] z=[0.049,0.089]`（公尺，一个 mesh 含双眼）。所以「包住整只眼、上到眉下、下过下眼睑、两侧超出眼角」**就是上眼线这片面片**，平常靠贴图 alpha 过 clip 剪成一条线。不是另一个更宽的部件，也不是好几个槽一起空掉 —— `eyelineDownId` 在 c03（14）、c06（21）、c09（14）都没被拿掉。
+
+## 一之二十四　眼線兩層都閉合（外樣本命中）；`ME_total` 那條線索是我又一次從數字反推機制
+
+### 判別式（兩層，同一條機制）
+
+1. **哪一份材質沒有 ME 的 `_MainTex` 覆寫** → 留 null → 整片實心（決定**畫不畫**）。
+2. **那一份的 shader 有沒有被 ME 換掉** → 決定**畫成什麼顏色**。
+
+同一條機制（ME 在 `ChaControl.ChangeTexture` 之後跑）的兩層，不需要第二套解釋。
+
+```
+卡   412空掉         kage的ME shader            實拍
+c01  kage           KKUTS                      白（中性飽和）
+c02  kage           KKUTS                      白
+c10  kage           KKUTS                      白
+c04  kage           (無)                        淡紫
+c05  kage           (無)                        淡紫（外樣本命中）
+c11  kage           (無)（stroke → Az/StandardAlphaAlt）淡紫
+c03  (none)         —                          無 ✓
+c06  (none)         —                          無 ✓
+c12  (none)         —                          無 ✓
+c09  eyeline,kage   (無)                        黑 ✓
+c07  eyeline,kage   (無)                        頭髮擋住，判不了（預測黑）
+c08  (none)         —                          面罩擋住；本來就不該有塊
+```
+
+**10 張可判、10 張對上、0 例外。** 協調者登記的 c06／c12 預測成立
+（兩張的眼線材質都有 ME `_MainTex` 覆寫、沒有一份留 null），
+所以「7 有／3 無」整個由同一條機制解釋完，不需要任何例外。
+
+### 兩支 shader 的 `_ShadowColor` 就是那兩種顏色的簽名
+
+```
+Shader Forge/toon_eyew_lod0   _ShadowColor/_shadowcolor = (0.6298,0.6403,0.7470)  偏藍紫
+KKUTS                         _ShadowColor              = (0.6280,0.6280,0.6280)  中性灰
+兩支的 _MainTex 都是 deftex=white（KKUTS 那筆量在它自己的 zipmod，1 個 bundle、21 條宣告）
+```
+
+B 線量到：白組整片 **255,255,255**（三通道相等、中性、飽和），
+紫組 **B 最高、G 最低**（c04 198,195,215／c11 200,190,205／c05 203,193,216）。**簽名與畫面對上。**
+
+### 外樣本命中（這條線上最強的一份證據）
+
+c05 沒參與任何擬合。A 線在拍之前登記「塊內暗部 = 206,201,213，±10，且塊內應該是平的」。
+B 線量到兩眼共 11 點**逐位元同值 203,193,216**，R 差 3、G 差 8、B 差 3，**三通道次序一致、
+沒有漸層**。而「塊內平」另有程序依據：`ForgeEyeWhiteLodProgram.inl:16-20` 是
+`r1.w=(0.5 < mad(_ambientshadowG,0.5,0.5))` 然後二選一 —— **toon 這支是硬階梯**，不是巧合。
+
+**預測值、通道次序、平坦性三樣一起命中。**
+
+### 協調者那條 `ME_total` 線索錯了
+
+`ME_total` 數的是「**頭部有幾個部件帶 ME `_MainTex`**」，不是「ME 覆寫的 property 筆數」，
+所以「c04 多出來 14 筆別的 property」這個讀法從一開始就不成立。而且全表跑完它根本分不開：
+
+```
+白組   c01=7   c02=7   c10=7
+紫組   c04=21  c05=7   c11=7      ← c05／c11 和白組同值
+無塊   c03=21  c06=21  c08=21  c12=35
+```
+
+我做的事是：看到 21 vs 7，**沒有去查那一欄數的是什麼**，就拿它當線索並替它配了一個機制。
+和 A 線 12-04 踩的那幾次同族（`_Is_NormalMapForMatCap` 的名字切法、從 log 形狀反推
+「兩份各自判定」）。
+
+新規矩（已收進 AGENTS.md）：**拿一個欄位當線索之前，先確認它數的是什麼。
+一個欄位的意義是一個未經量測的假設，而數字本身永遠看起來像證據。**
+
+**方法與猜測要分開**：「不要只過濾 `_MainTex`」是方法，成立 —— 真正的答案就在同一份 dump 裡，
+只是在 **shader** 欄位；「多出來的是顏色覆寫」是具體猜測，不成立。
+
+### 協調者那條排除被採納，並補上它缺的一層
+
+「c01 與 c04 的 `skinMainColor` 幾乎一樣而實拍一白一淡紫 ⇒ 顏色＝`skinMainColor` 單獨
+解釋不了」—— 成立。它缺的是 shader 那一層：同一個 `_Color`（`skinMainColor`，
+`ChaControl.cs:4150` 不管 shader 是哪支都照賦）進到兩支不同 shader，
+一支乘上中性灰再被燈光頂到飽和，一支乘上偏藍紫。
+
+### 標出來的缺口（不阻礙結案）
+
+白組要飽和到 255,255,255 需要亮部乘數 ≳1.05（`srgb(skin)` 只算到 255,246,243），
+**那個乘數沒量**，所以「白組是亮部分支被截斷」這一步是推的。
+
+可否證的形式：**哪張卡的 kage 被 ME 換成 KKUTS 而 `skinMainColor` 明顯偏暗，
+它的塊應該是中性的灰白而不是純 255** —— 這 12 張裡沒有這種卡，現在驗不了，留著。
+
+**關鍵是它不影響任何決策**：既已裁定不複製污損，白組到底是 255 還是 255,246,243
+不改變任何修法。不為它花成本。
+
+### A 線主動廢掉兩條候選
+
+`R=1.0` 分組（事後翻欄位翻出來的，被 shader 那一層取代）與 `ME_total`（量完分不開）。
+主動廢掉自己的候選，記一分。
+
+### c07 的那一格由 B 線的 `hide_hair` 順便補上
+
+c07 是唯一可判卻判不了的一張（`eyeline,kage` 都空掉 ⇒ 預測黑，但 head 機位被頭髮擋住），
+而 B 線下一趟正是 `hide_hair` 實拍。
+
+**預先登記：c07 在 `hide_hair` 下，兩眼應該各有一圈實心黑**（和 c09 同型）。
+成立 ⇒ 全表 11 張可判、11 張對上，成因完全閉合；不成立 ⇒ 第一個真例外。
+
+拍時要**原作那側也藏頭髮**（「對照圖也要同狀態」）；原作側沒有藏頭髮的手段就寫
+「原作側無法同狀態」，不拿不同狀態的兩張圖下結論。這件與 `hide_hair` 本身的驗收
+（藏得掉、而且只藏頭髮）分開判讀。
+
+**兩件工作本來不相干，但正好互相補得上 —— A 線全表缺的那一格，是 B 線下一趟的副產品。**
+
+## 一之二十五　c07 那一格：我搞錯了側；兩種結果都不改變決策的量測不做
+
+### `hide_hair` 驗不到 c07，是協調者搞錯了側
+
+B 線指出兩件，都對：
+
+1. 那個預測講的是**原作**的畫面，而 `hide_hair` 是**讀卡器**的功能 ——
+   藏我們這側的頭髮看不到原作的眼線，而且我們照「污損不複製」本來就不畫黑圈，
+   所以那張圖**對預測既不支持也不否定**。
+2. **原作側沒有按部件隱藏的手段**（GamePoseProbe 的 card sweep 是整個人物拍），
+   照規矩就是「原作側無法同狀態」。
+
+協調者犯的是「驗收要走報告裡指名的那條路」的同族，**只是換的不是路而是側**。
+
+新規矩（已收進 AGENTS.md）：**一個雙側對照的實驗，「在哪一側做」和「做什麼」一樣重要。**
+
+### 裁定：不為 c07 專程做新工作
+
+B 線給了兩個可行辦法（換一個原作機位看得到眼睛、給探針加「藏 `ChaControl.objHair`」的開關），
+**兩個都不做**。c07 記成「原作側無法同狀態，未驗」。
+
+理由：
+
+1. **成因已經閉合** —— 10 張可判、10 張對上、0 例外，c05 是外樣本命中，
+   「塊內平」還有程序依據（硬階梯那段）。再加一張**確認**的邊際價值很小。
+2. **它的兩種結果都不改變修法**：成立 ⇒ 11/11，但既已裁定不複製污損，不會因此多做什麼；
+   不成立 ⇒ 說明還有第三個因素，而那個因素同樣不影響修法（我們仍然不複製）。
+   **一個兩種結果都不改變決策的量測，不值得花成本** —— 先問「驗出來會改什麼」，
+   再決定要不要驗。這條也收進 AGENTS.md。
+3. 兩個辦法都要起 KK CharaStudio，**會和 A 線的 `--oklib` 量測搶磁碟 IO** ——
+   那正是上一輪才避開的事。
+
+**留一個零成本掛鉤**：以後若有別的理由要再開 KK CharaStudio，
+**順便換一個低一點或側一點的正交機位拍一張 c07 的眼區** —— 搭便車，不專程。
+
+### 全表的結論不打折
+
+A 線那一節就按 **10 張可判、10 張對上、0 例外**寫；
+c07 寫「原作側無法同狀態，未驗」、c08 寫「面罩擋住，本來就不該有塊」。
+
+**不要為了湊 12 張去降低證據標準。** 10/10 加外樣本命中已經夠支撐成因。
+
+### `hide_hair` 那一趟照原本做
+
+c07 的眼區在那一趟**只記「我們畫什麼」**，不寫成對預測的檢驗。
+兩個判讀分開 —— `hide_hair` 本身要驗的是「藏得掉、而且只藏頭髮」。
+
+## 一之二十六　`matcap` 這條臂否掉：原作不可能在兩個落點有不同的解碼
+
+### ME 建立貼圖的那條路完全不看 property 名字
+
+`kk_decomp\plugins\KK_Plugins\KK_MaterialEditor`：
+
+- **`TextureContainerManager.cs:10-32`** —— `TextureKey` 的內容是 **`data`（bytes）＋`format`＋`mipmaps`**，
+  `hash` 是 `CRC64(data)` 再 xor 那兩個。**沒有 property。**
+- **`TextureContainer.cs:28-31`** —— `TextureContainer(byte[] data)` 調 `Acquire(data)`，
+  **不傳 format／mipmaps**，所以永遠是預設（`TextureFormat` 5＝ARGB32、`mipmaps=true`）。
+- **`MaterialEditorCharaController.cs:1723`** —— 卡片的貼圖存成 `TextureDictionary[int]`，
+  property 覆寫記的是**那個索引**。兩個 property 指到同一索引 ⇒ **同一個 `TextureContainer`、
+  同一個貼圖物件**（refCount 共用）。
+- **`TextureContainerManager.cs:125-141` / `ImageHelper.cs:71-86`** —— 建立方式固定：
+  `new Texture2D(2,2,format,mipmaps)` ＋ `LoadImage`（沒有 linear 旗標），WebP 那條寫死
+  `lLinear: false`；接著 `Graphics.Blit` 到 `new RenderTexture(w,h,0)`（預設 readWrite）。
+  **整條和 property 名無關。**
+
+### 重量 bytes／crc：「同一張圖」只對 5 張成立，c10 是例外
+
+```
+c01 c02 c04 c05 c11   cf_m_body normalmap          crc=f7252ce2404e3272  2048²  a00=0
+                      cf_m_body normalmapformatcap crc=f7252ce2404e3272  2048²  a00=0   ← 同一張
+c10                   cf_m_body normalmap          crc=707d016fc2fdb7cd  4096²  a00=128
+                      cf_m_body normalmapformatcap crc=f7252ce2404e3272  2048²  a00=0   ← 兩張不同
+```
+
+A 線自己指出：「那五張是同一張圖」成立，但把 c10 一起算進去就錯。
+**結論對、範圍要講明** —— 這種寫法就是要的。
+
+### 否掉的論證鏈
+
+1. 鍵裡沒有 property ⇒ 兩個 property 指同一索引就是同一個貼圖物件（5 張）。
+2. 建立方式固定、和 property 名無關 ⇒ c10 雖是兩張圖兩個 key，仍走同一段程式、同樣 format／mipmaps。
+3. ⇒ **原作不可能在兩個落點上有不同的解碼。**
+4. ⇒ 只套 matcap 那個落點是**原作到不了的狀態**；而兩個都套（`all`）已量到會傷畫面。
+5. ⇒ **補償本身是錯的，不是它的 reach 錯。**
+
+**裁定：`matcap` 不預設打開，而且從候選名單移除 —— 不是「暫緩」，是否掉。**
+
+### 最有分量的一段：不對稱有機制，所以「變好」不是證據
+
+解包之後的用法完全不同（`KKUTSProgram.inl`）：
+
+```
+matcap 落點  :589 Texture6 用 Sampler8、UV = r1.zw（_NormalMapForMatCap_ST，cb 偏移 528）
+             :590 mad(r7.wy,2,-1) 解包
+             :591 xy 再乘 cb0[37].z          ← matcap 側獨有的強度，body 那條沒有
+             :592-595 z = sqrt(1-dot) 重建
+             :596-599 用 v10/v11/v12 轉到世界空間
+             :600 mad(cb0[32].xxx, r7, r3)   ← 以權重加進既有法線
+             :601-604 再乘 cb4[9..11] 那個矩陣，拿去取 matcap
+
+body 落點    :106 Texture17 用 Sampler14、UV = r1.xy（_NormalMap_ST，cb 偏移 768）
+             :107/:108 r7.xy = wy*2（沒有 -1）與 r1.xy = mad(wy,2,-1)
+             :109-112 z = sqrt(1-dot) 重建（這段與 matcap 相同）
+             :113/:114 r6 = r7+(-1,-1,+1)、r7.xyw = r7+(-1,-1,0)
+             :115-117 dot(r6,r5) → 乘 → 除以 r6.z
+             :118 mad(r4,(1,1,-1),r5) 混進 detail（Texture20，:98）
+             :119-120 以 cb0[67].z lerp
+```
+
+不同的 sampler 物件、不同的 UV 與 ST、matcap 側多一個 xy 強度乘法、下游數學完全不同。
+
+**所以同一個錯的上游改動，在兩條不同的下游裡本來就可能一個碰巧好看、一個變壞。**
+有了這句，「`matcap` 讓五張卡變好」就不能再當成支柱 —— 這正是當初要那個解釋的原因，
+而解釋出來之後它殺掉的是自己那條臂。
+
+### A 線明說不能說什麼（引的是對的那條教訓）
+
+`new Texture2D(…)` 沒有 linear 旗標是**讀程式**得到的，**不是量到執行期的狀態** ——
+`QualitySettings`／`RenderTexture` 預設還會再影響一層，正是 12-02 那條
+**「資產裡寫著什麼不等於執行時用什麼」**。
+
+所以**不能**說「原作就是 sRGB 取樣、我們照抄就行」。沒有量「正確的解碼應該是什麼」。
+
+### `[cut: mottle]` 的狀態：成因明確、修法未知
+
+- **成因仍成立**：斑塊經由 `_Is_NormalMapForMatCap` 那個權重出現，而原作同樣是 2 卻沒有
+  ⇒ 差在我們解出來的 matcap 法線。這條有毒化證據。
+- **修法沒有了**：原本唯一的候選（重現 de-gamma 的那個補償）被否掉。
+
+**這是一個合法的狀態，比硬改好。** 不要因為有一個讓五張卡好看的開關就把它留在候選裡 ——
+我們現在知道它描述的是原作到不了的狀態。
+
+### 連帶停下的工作（B 線）
+
+**KKS outfit 3／4 不用拍了** —— 那一組的用途是「把『`matcap` 不碰 KKS』的覆蓋面擴大」，
+而 `matcap` 既然不會打開，這個支柱不需要了。已拍到的存檔留著，沒拍的不補、不為它再領 slot。
+閾值探針與毒化也都收尾在現有結果上。
+
+B 線拍過的圖沒有白費 —— 它們是否掉這條臂的證據鏈的一部分（尤其 c03／c10 在 `all` 下受傷那兩筆）。
+
+B 線接著做 `hide_hair` 實拍與 C063／C064 毛球三聯拍，兩件都和這條臂無關。
+
+### 下一格先回答兩件再動手（照新規矩）
+
+(a) **打算怎麼量「原作執行期，那張法線貼圖餵給 shader 的值是什麼」？**
+這是現在唯一能把修法找回來的方向，但它要量執行期而不是讀程式。
+(b) **量出來會改什麼？** 若答案是「知道了也不確定能據此寫出正確的解碼」，
+那這一格優先級就不高，`[cut: mottle]` 先停在「成因明確、修法未知」，
+A 線去清一個能結案的（Unity 5.6 的 QualitySettings、`o_dankon`、頭髮目錄 cat 101~104）。
+
+## 一之二十七　A 線的兩筆提交；KKS o3 的 log 證據；街區 Campus.Save 的雙向反面測試
+
+### A 線 `6ba6aa949`（純 log）與 `8fd132dd4`（ERROR_LOG）
+
+`registered id` 那行多 `colors=`（印原作賦給那個槽的 `_Color` 是哪個卡片欄位、值多少），
+另外多印 `eyelineDownId`（cat 413）。並**改掉它自己寫錯的一句註解**
+（「宣告若是 `black` 眼線就會整條消失」，而它當時已讀過的程式就否證了那句）——
+**一個會誤導下一個人的註解，和一個說謊的守門是同一種東西**，清掉比留著好。
+
+驗證：`cargo test --release --lib -j 8` **630 passed / 0 failed / 565 ignored**；
+`cargo check --release` 與 `--no-default-features` 皆 0 error；
+`OpenKoikatsu` Win64 Development **Succeeded**（08:30:28）；
+`OpenKoikatsuEditor` **Succeeded**（DLL 08:31:16，`OKHGShading` 這次也連結成功）。
+
+### 新規矩（已收進 AGENTS.md `d411d21f5`）
+
+> **一條 log 的出現與缺席，量到的是「執行到那一行的全部條件」，不是那一行文字講的那件事。**
+
+c01 只印 kage 一行，是因為那條 `eprintln` 前面有個早退（`head_body.rs:359` ME 給了
+`_MainTex` 就在 `:390` return）—— **而那正好就是真正的成因**。
+所以這一類誤讀是**結論錯、方向對**，最容易把錯的機制留下來，也最難發現。
+
+和「活性證明」那條的關係：活性證明說的是「沒有」要帶總數，**這條說的是「有」也一樣**。
+
+### KKS outfit 3（B 線，08:59 停）
+
+**log 那一半是乾淨的證據**：`normal map` 與 `part texture` 行兩邊各 **62 種、0 差異**，
+而且 A 線列的 outfit 3 部件（`cf_o_glove_short`、`headacc1`、`top3`、`bot1`）都在 log 裡 ——
+**「真的載入了那一套」也是量到的，不是假定的**。這一筆獨立支持「`matcap` 不碰 outfit 3」，
+不依賴圖。只是 `matcap` 既已否掉，這個結論現在只有存檔價值。
+
+**圖那一半不下結論**，而這是 B 線自己的節制：數字看起來很小
+（k02 full 0.04／0.5、k08 full 0.02／0.4、k08 mid 0.03／0.5），
+但同組態 A-vs-A 的底那一輪兩張都 `noshot`、**沒量到底** ——
+換個人就會說「0.04 當然在底內」，而那是拿一把沒量過的尺去判。
+
+`k02 mid` 兩輪被角落守門擋成 `noshot` —— 守門在工作，不是失敗。o4 不補。
+
+### 街區 Campus.Save 結案：雙向反面測試
+
+C 組驗的不是「它會不會紅」，是**守太寬和守太嚴各一個方向**：
+
+| 方向 | 結果 |
+|---|---|
+| key 只用課名 | Fail「expected 6, but it was 5」，**而且第二次上課的星期 3→2** |
+| 完全不去重 | Fail「expected 6, but it was 7」 |
+| 還原後 | `OKStreetSocialCampus.h` 的 git diff 為空，重建再跑 Success |
+
+第一個方向多拿到一筆：用課名去重不只少一門，**還會讓留下來那門的星期也錯**。
+
+**而測試資料本身就是守門的一部分**：「資料結構（一）」一週上兩次、星期不同（兩門都要保留），
+第 7 行完全重複第 1 行（必須丟掉）—— **同一份資料同時壓住去重的兩個邊界**。
+這是「改完的測試還守不守得住」該有的做法，不是把資料改到剛好過。
+
+提交 `b80d81dc7`（測試資料修正）、`89b6e593b`（STREET_ERRORS 文檔），兩個 UE 目標 Succeeded。
+
+### #23 結案；debug 開關裁定不做
+
+C 組在協調者那封之前就自然命中，而且這一趟比上一趟更硬：
+**`table done` 在 407.2 落在她第一段的說話區間裡**（408.5 說完），放行在 427.3、三段都說完之後。
+指名的那條路、條件成立、沒有切句，三樣都在。
+
+**開關不做**，理由與「兩種結果都不改變決策的量測不值得花成本」同族：
+現在做它不改變任何當前判定；真正需要它的時候是「這條分支壞了要重現」，
+而那時再做也來得及，**屆時還有這一趟的 log 當參照**（scene 秒、三段起止、放行時刻都記著）。
+記成待辦：「`topic item answer` 這條等待分支目前要靠掐時機重現，要當回歸就加 debug 開關」。
+
+### 指派：A 線從 KK create-shader ABI 開始，但先估影響範圍
+
+mesh bbox／UV 那個純 log **不做** —— 範圍已經用 `skinned` 那行的 aabb 量到了，
+**把一次性的量測變成固定輸出，只有在會重複用到時才值得**。
+
+create-shader ABI 之前先回答：**12 張卡裡有幾張實際走到那條路？** 以及錯了會動到畫面哪一塊。
+
+- 有張數、且動到已看到的差異 ⇒ 直接接上結案條件，全力做。
+- 有張數、但動到還沒量過的東西 ⇒ 照樣做，但先拍一張「現在長什麼樣」當改前證據
+  （A 線沒有拍圖能力，就把機位與部件寫清楚交給 B 線）。
+- **12 張一張都沒走到** ⇒ 它仍是真缺陷，但**不在這條主線的結案路徑上**，降級成待辦，
+  改去清 `o_dankon`、Unity 5.6 的 QualitySettings、頭髮目錄 cat 101~104 裡還沒結案的。
+
+理由：那一串（CB 240 對 256、`_ColorMask_ST` 96 對 112、只有 `_PatternScale{1,2,3}{u,v}`、
+`_MainTex` 在 index 0、臉那條需要 `Koikano/create_skinface` 而 KK 沒有這支）是**一整片**
+要對的東西，沒必要為一條 12 張卡都走不到的路重寫 ABI，除非它擋住別的工作。
+
+### B 線的 `hide_hair` 驗收要盯兩件
+
+1. **藏得掉** —— 頭髮不見了（圖）。
+2. **只藏頭髮** —— 這一半要有**計數或別的證據**：比 `hide_hair` 前後
+   `normal map`／`part texture` 的**部件種類數**，頭髮那幾種消失、其餘逐行相同。
+   12-01 那條教訓就是這個（毒化 shader 名字後畫面仍 pixel-identical，守門只能靠計數）。
+
+**反面測試**：挑一個不該被藏的部件（例如 `headacc1`），確認它在 `hide_hair` 之後**還在** ——
+連它也不見了，代表這個開關作用太廣，和「開關根本沒跑到」一樣沒用。
+
+## 一之二十八　create-shader ABI 走到三張、17/17 全被擋；`cb0[37].z` 提前成下一刀
+
+### 走到的張數（帶活性證明）
+
+活性證明：`OK_FLIPDIAG` 的 `clothes bake branches gpu= cpu= passthrough=`
+（三項都是 0 就不可能是「沒問題」）。完整組裝跑 12 張：
+
+```
+卡    gpu  cpu  passthrough  ABI拒絕  CPU回退  衣服obj  全部obj
+c07   0    8    0            8        8        9        35
+c08   0    5    0            5        5        5        27
+c12   0    4    0            4        4        5        27
+其餘 9 張  branch 那行根本沒印，而且衣服 obj = 0（全部 obj 22–23，身體／頭髮／配件都在）
+```
+
+**c07／c08／c12 的每一張衣服貼圖都走到了，而且 17/17 全部被 ABI 擋下、全落到 CPU 合成**
+（`gpu=0`）。其餘 9 張不是「路沒問題」，是**它們的 outfit 0 根本沒有衣服**。
+
+**這個 3 是下界**，兩個理由：
+
+1. 這一輪只開 outfit 0（log 寫 `card opening outfit 0`）；那 9 張在別的 outfit 上有衣服
+   （`absent-mods` 裡就有 pantyhose、shoes），換 outfit 幾乎一定會走到。
+2. **`--oklib outfits-check` 走不到這條路**（`clothes_texture.rs:107` 的
+   `okstrict::assembling()` 不成立時直接回一張 1×1），所以不能用那個 arm 去湊全 outfit 的數字 ——
+   **A 線上一輪差點用它的 log 判「沒有拒絕」，那是無效的。自己把一個會給出假綠的量法掐掉。**
+
+### 錯了會動到哪一塊
+
+那支 shader 做的是「衣服主貼圖 × 顏色遮罩 × 三張圖樣遮罩」⇒ **衣服的顏色與圖樣**
+（不是臉、不是遮罩 UV）。拒絕之後走 `apply_clothes_color_mask_sampled`，CPU 重放。
+
+### 不需要拍圖就能判的分歧候選：KK 不能旋轉圖樣
+
+CPU 重放是照 **KKS 語義**寫的 —— `clothes_texture.rs:332` 用 `(rotate-0.5)*TAU` 做圖樣旋轉。
+而重量到的 **KK ABI 完全沒有 `_PatternRotator*`**（只有六個 `_PatternScale{1,2,3}{u,v}` 純量
+＋ 三個 `_Pattern{1,2,3}Mask_ST` float4）⇒ **KK 的 create shader 根本不能旋轉圖樣。**
+
+判準乾淨（`rotate` 預設 0.5＝不旋轉，`card.rs:1517` `unwrap_or(0.5)`）：
+
+- 三張卡的圖樣 `rotate` **全是 0.5** ⇒ 旋轉這條不成立，CPU 重放在這一點上與 KK 一致。
+- **有任何一筆不是 0.5** ⇒ 真分歧，而且 A 線**能指名是哪件衣服的哪個圖樣通道**，
+  那時候才請 B 線拍改前證據。
+
+**這是從一個 ABI 差異推出一個可判的畫面分歧，而判準落在卡片資料上而不是畫面上。**
+
+### 提前成下一刀：`cb0[37].z`（matcap 落點獨有的 xy 強度）
+
+A 線在 (b) 裡順手提到「KK 側多一個 `cb0[37].z` 的 xy 強度，那一格我們有沒有對應物還沒查」。
+**這一格提前到 sRGB 之前**，三個理由：
+
+1. **它是可查的事實，不是推測** —— 已量到 KK 的 matcap 落點在 `:591` 有這個乘法、body 落點沒有；
+   「我們有沒有對應物」讀自己的程式就知道，不需要原作、不需要 B 線、不需要拍圖。
+2. **形狀正好對得上整個成因** —— `[cut: mottle]` 的成因是「差在我們解出來的 matcap 法線」，
+   而 `cb0[37].z` 是 **matcap 落點獨有的**。漏了它，錯誤就只會出現在 matcap 落點，
+   同時解釋了為什麼斑塊跟著 matcap 法線走、以及為什麼 body 落點沒這個病。
+3. **兩種結果都有用** —— 沒有對應物 ⇒ **確定的缺失**（不是候選），直接變成修法；
+   有對應物 ⇒ 零成本排掉一條。
+
+**但它不是什麼**：不保證就是斑塊的成因 —— 漏一個強度乘法會讓法線整體偏，
+不一定產生硬邊斑塊。所以查到「沒有對應物」之後，下一步是**毒化**（在我們這側補上，看斑塊變不變），
+不是直接當成修好了。**正控照舊**：設一個誇張的值，畫面必須明顯變化。
+
+### (a) 怎麼量原作執行期：收斂成一個數字
+
+ME 的 `TextureFromBytes` 最後回的是 **`RenderTexture`**（`TextureContainerManager.cs:138-141`），
+而 **`RenderTexture.sRGB` 是執行期可讀的屬性**。在原作裡開一張卡之後讀：
+
+```
+QualitySettings.activeColorSpace            // Linear 還是 Gamma
+var a = mat.GetTexture("_NormalMap");       // cf_m_body
+var b = mat.GetTexture("_NormalMapForMatCap");
+a.GetInstanceID() == b.GetInstanceID()      // ← 獨立驗證「同一個物件」這個結論
+((RenderTexture)a).sRGB                     // ← 決定取樣時會不會 de-gamma
+a.graphicsFormat / ((RenderTexture)a).format
+```
+
+**這是量執行期而不是讀程式**，正好補掉 A 線自己標出的缺口。
+特別值得認可的一點：`GetInstanceID()` 那一行是在**獨立驗證它自己上一則的結論** ——
+**一個順手驗掉自己結論的量測，比只驗新假設的強。**
+
+不推薦的另兩條：從畫面反推（就是「從畫面反推機制」）；只讀 `QualitySettings`（它決定
+有沒有轉換，不決定那張貼圖參不參與轉換）。
+
+### (b) 量出來會改什麼：改搜索方向，不直接給出解碼
+
+- **`sRGB == true`**（且 Linear 工程）⇒ 原作取樣時確實 de-gamma ⇒ 我們不補償的解碼是錯的；
+  但 `all` 已量到傷畫面 ⇒ 結論是「補償方向對、實作錯」，去查我們那段 de-gamma 本身
+  （套在 stored PNG 而不是取樣？連 a00／通道一起套了？）。
+- **`sRGB == false`** ⇒ 原作讀原始 bytes ⇒ 我們現在的 raw 解碼是對的 ⇒ **補償整個方向錯**，
+  成因往 matcap 法線的**重建**那邊找（就是 `cb0[37].z` 那一格）。
+
+優先級**中**：砍一半搜索空間、成本是 B 線開一張卡 eval 幾行，但**不會單獨把修法找回來**，
+所以不該擋住能結案的東西。
+
+### 次序
+
+1. **圖樣 `rotate` 那一行純 log**（批准先加）—— 決定 create-shader ABI 這一格全力做還是降級。
+2. **`cb0[37].z` 我們有沒有對應物**（讀自己的程式，零外部成本）。
+3. **sRGB 那幾行 eval 交 B 線**，排在它現有工作之後（`hide_hair` 九格 → 毛球三聯拍）。
+4. 第 1 項降級的話，去清 `o_dankon`／Unity 5.6 的 QualitySettings／頭髮目錄 cat 101~104。
+
+## 一之二十九　旋轉那條不成立；ABI 這格是「慢」還是「錯」要靠 KKS 交叉驗證
+
+### 旋轉不成立（而 `has_png` 是這一則該被認的細節）
+
+新加的那行純 log 帶了 `has_png`，**讓「沒有圖樣」和「沒有旋轉」分得開** ——
+正是「問錯名字的缺和真的缺分不開」那條的預防。
+
+```
+c07   24 個通道   rot 全 0.5   has_png=true 只有 1 個（tiling=[0.0,0.5] offset=[0.5,0.5] color=粉 0.514,0.144,0.255）
+c08   15 個通道   rot 全 0.5   has_png=true 2 個（tiling=[0.0,0.0] color=灰 0.400,0.400,0.400）
+c12   12 個通道   rot 全 0.5   has_png=true 0 個
+```
+
+**51 個通道裡只有 3 個真的有圖樣圖。** 所以 KK 與 KKS 之間最大那組 ABI 差異
+（沒有 rotator、scale／offset 改成純量＋`_Pattern*Mask_ST`）在這三張卡上幾乎完全沒被用到 ——
+被擋下的 17 次 bake 絕大多數只是「主貼圖 × 顏色遮罩 × 三個純色」。
+
+### 「排版」與「數學」分開，而且不假定重放是準的
+
+- **慢是確定的**：`gpu=0`、17/17 全走 CPU。
+- **錯不錯取決於還沒量的一件事**：CPU 重放（`apply_clothes_color_mask_sampled`）
+  和 create shader 的**數學**是否一致。
+
+ABI 差的是**排版**（偏移、slot、sampler），而 CPU 重放重放的是數學、不讀 cbuffer 排版，
+所以排版差異本身不會讓 CPU 輸出變錯。**但 A 線明說「我沒有證據說那個重放在任何一側都準」** ——
+那一步的節制是這一格還活著的原因。
+
+### 批准的測試：用 KKS 卡交叉驗證 CPU 重放
+
+拿一張 **KKS** 卡的衣服，同一件同時跑 GPU bake 與強制 CPU 回退，逐像素比對。
+
+- 兩者接近（在底內）⇒ **CPU 重放是準的** ⇒ KK 卡的衣服顏色是對的，這一格只剩效能，降級成待辦。
+- 兩者差得出來 ⇒ **CPU 重放本身有偏差** ⇒ KK 的 17/17 全走 CPU 就是那三張卡的**顏色錯**，
+  立刻接上結案條件，而且那時才需要 B 線拍改前證據（A 線會指名是哪件衣服）。
+
+**這個設計的形狀值得指出來：找一個兩條路都走得通的樣本（KKS 卡），用它校準其中一條
+（CPU 重放），再把結論遷移到只能走那一條的樣本（KK 卡）。** 這是交叉驗證，不是拿自己比自己。
+
+**三個條件：**
+
+1. **兩件都測，一件有圖樣、一件沒有。** 只測沒有圖樣的，走到的只有「主貼圖 × 顏色遮罩 × 純色」
+   那條最簡單的路，**ABI 差異最大的地方（圖樣的 scale／offset／`_Pattern*Mask_ST`）根本沒被測到**；
+   只測有圖樣的，又分不出偏差來自哪一段。兩件結果分開報。
+   **而我們這 12 張的實際暴露面在前者** —— 51 個通道只有 3 個有圖樣圖。
+2. **先量噪聲底**：同一件衣服跑兩次 GPU bake、逐像素比對，那是這個比對的尺。
+   沒有它，「兩者接近」是拿一把沒量過的尺在判（B 線同日才因為底那一輪 `noshot` 而拒絕下結論）。
+3. **開關預設關、不改預設行為**；它是**行為開關不是純 log**，所以提交時驗證行要齊全
+   （兩個 `cargo check` 含 `--no-default-features`、`cargo test --lib`、兩個 UE 目標）。
+   A 線先問而不是直接做，對。
+
+### 磁碟 IO：等 B 線那一趟拍完再跑（理由比禮讓硬）
+
+A 線要讀 `D:\KoikatuSunshinezz` 的 bundle（只讀、不啟動遊戲、不寫 config），
+而 B 線的讀卡器遊戲目錄就是那棵樹。
+
+**裁定等它拍完**，不是客氣：**IO 競爭會增加它拍到「讀卡器還在忙時的中間狀態」的機會**，
+而那正是 12-04 踩過的坑 —— 它的角落守門擋得住介面，**擋不住忙碌中的中間狀態**，
+而那一趟九格每格都要拍。只讀 bundle 不會污染它的輸入，但會拖慢載入，而拖慢載入正好喂那個坑。
+
+這段時間 A 線做 `cb0[37].z`（讀自己的程式，零外部成本，和 IO 無關）。
+
+### 全 outfit 的真實張數不必補
+
+結案條件涉及的是**讀卡器開的那一套，也就是 outfit 0**。
+所以**這一格對結案條件的暴露面是 3 張卡的 17 次 bake，不是 12 張**。
+
+全 outfit 的數字只回答「這個缺陷整體有多嚴重」，不回答「結案要不要修它」。
+A 線不把它寫成「12 張都走到」是對的，而那個數字**也不需要補** ——
+除非哪天結案條件擴大到多套服裝。
+
+那 9 張「沒走到」的成因也量清楚了：**outfit 0 沒有衣服**（衣服 obj = 0，
+身體／頭髮／配件都在，全部 obj 22–23）。
+
+## 一之三十　`cb0[37].z` 是 `_BumpScaleMatcap`，排除；排除法需要一張完整的名單
+
+### 排除的依據
+
+`cb0[37].z` ＝ byte 偏移 600。`KKUTSBindings.inl:71`
+`{TEXT("_BumpScaleMatcap"),0,600,1,0,0}` ⇒ cb 0、偏移 600、dim 1。
+**600/4 = 150 = 37×4+2 ⇒ 正是 `.z`**，對上 `KKUTSProgram.inl:591` 的 `r1.zw = r1.zw * cb0[37].zz`。
+名字也對得上它的作用：matcap 法線的 bump 強度。
+
+**我們有對應物、預設值相同：**
+
+- 宣告 `KKUTSBindings.inl:247`：type 3（Range）、**預設 1.0**、範圍 0..1。
+- 填入 `KKRuntimeSharedMaterial.cpp:94` 的 `BuildAdditionalLayout`：先給 (0,0,0,0)
+  （`_ST` 結尾給 (1,1,0,0)），**然後按名字從宣告表取 `P.Default`** ⇒ 拿到 1.0；
+  `Convert(V.Default, V.Gamma)` 對 type 3 不轉換 ⇒ 寫進 `cb0[37].z` 的是 **1.0**。
+- 乘 1.0 ⇒ **no-op**，和原作一致。
+
+**卡片沒有覆寫它（帶活性證明）**：六張卡的 `--oklib me-tex` 各有 **1016–1033 筆**
+`OKMEVAL … float=` 覆寫，而 **`bumpscalematcap` 一筆都沒有** ——
+總數非零 ⇒ 這是「量到的沒有」，不是儀器沒裝。
+
+**結論：排除。** 不是「我們漏了一個強度乘法」—— 兩側都是 ×1。
+
+### A 線標出它不是什麼（而且範圍再收緊一點）
+
+A 線驗的是「綁定表裡有、偏移對、預設值對」，這是**讀我們自己的程式**得到的，
+不能說成量到執行期。它舉的一致性論證（若 `cb0[37].z` 被寫成 0，matcap 法線的擾動會整個歸零、
+不可能影響畫面；而毒化證據顯示斑塊跟著 matcap 法線走 ⇒ 執行期不是 0）
+**只排除了 0，不證明它是 1**。
+
+「我們寫 1.0、原作也是 1.0」這個等式仍然是讀程式得到的 —— 不過兩側都有程式依據
+（我們的綁定表、原作 bundle 的宣告，而那張表之前驗過逐項相同），
+**所以對「排除一個候選」來說這三樣合起來夠了**。要真正量到得 dump cbuffer，
+「可做，但現在沒有理由花」—— 以後若有別的線索又指向它，再去量。
+
+### 管理上的一件事：排除法需要一張完整的名單
+
+`[cut: mottle]` 到這裡已排掉三條候選（`_DetailNormalMapScale`、`matcap` 那條臂、
+`_BumpScaleMatcap`），而成因（「差在我們解出來的 matcap 法線」）仍然成立。
+**問題收窄了，但排除法只有在名單完整時才會收斂。**
+
+已收進 AGENTS.md：**一張舉例式的候選名單排到最後，會讓人以為「都排掉了，所以成因不在
+這條鏈上」，而那是假的。** 排第二條之前就該把名單攤開。
+
+所以派給 A 線的下一件不是查下一個候選，而是回報三件：
+
+1. **現在還剩哪些候選？** 已知兩條：sRGB 那一格（交 B 線）、matcap 法線的**重建**那段
+   （`sqrt(1-dot)`、世界空間轉換 `v10/v11/v12`、最後那個 `cb4[9..11]` 矩陣）。
+   列成一張表，每條標「要怎麼驗」與「成本」。
+2. **這張名單是穷舉還是舉例？** 從 `KKUTSProgram.inl:589-604` 那十六行逐行列出來的才算穷舉
+   （那是 matcap 法線從貼圖到用掉的全程）。
+3. **名單排空了下一個方向是什麼？** 現在就想。協調者能想到的一條：**不從 shader 鏈找，
+   而從貼圖內容本身找** —— 同一張圖在我們這側與原作側解出來的法線**逐像素比**，
+   而不是比最終畫面；那會直接回答「我們解出來的 matcap 法線哪裡不對」，正是成因的原話。
+   但要原作側 dump，成本高。問 A 線有沒有更便宜的。
+
+三件回答完，`[cut: mottle]` 要麼有一條收斂的路，要麼明確知道它停在哪、為什麼停 ——
+**兩者都比繼續一條一條排好。**
+
+## 一之三十一　`hide_hair` 完整結案；順手結掉「三個 actor 哪一個在畫面上」
+
+### 證據鏈八樣齊全（09:02–09:10，F 樹，DLL 02:21 含 `f4d6c4507`）
+
+**計數**：log 的 `OKCharacterMCP camera hide_hair=1 parts=N components=M` ——
+C064 4/4、C010 8/8（預期 8、命中）、C002 35/35；三張卡、兩個機位、開關都一致，關掉時同數。
+**DumpParts 的 `visible 1→0` 行數正好等於 `components`**（4／8／35）。
+還原後 d3 與 d0 的 visible 集合差 0 行。
+
+**名字**（判準：1→0 逐一列出、必須全是頭髮，**而且查材質不只看名字**）：
+
+- C064：`Hsin_hair_3.001`，4 個元件（`M_ForgeItem`，名字含 hair）。
+- C010：`cf_hair_*` 七個 ＋ `35_mesh`（材質是 `M_ForgeHairFront` ⇒ 是頭髮）。
+- C002：35 個，`cf_hair_*` 為主，另有 `A00_O_kamiO00_0`／`.001`（kami＝頭髮）與 `23_mesh.001`。
+
+**反面**：C010 的貓耳 `on_cateat_l/r`、頭冠 `acs_O_arc01`、`58_meshL.acc`、狐尾 `o_acs_foxtail`
+都還在 visible=1；C002 的頭帶 `o_acs_head_headband_00`、緞帶、鈴鐺 `o_suzu` 也都還在。
+
+**圖**（image_diff，整窗，同機位）：
+
+| 卡 機位 | 底（A vs B） | 基準 vs hide_hair | hide_hair vs 按名字藏 | 關回 vs 基準 | 清 HideParts vs 基準 |
+|---|---|---|---|---|---|
+| C064 正 | 0.06/0.5/0 | 7.77/132.8 | 0.00/0.0 | 0.06/0.5 | 0.06/0.5 |
+| C064 背 | 0.07/0.5/0 | 10.99/239.2 | 0.05/0.5 | 0.07/0.5 | 0.07/0.5 |
+| C010 正 | 0.08/0.5/0 | 3.98/138.1 | 0.09/0.6 | 0.08/0.6 | 0.00/0.0 |
+| C010 背 | 0.06/0.5/0 | 10.66/211.0 | 0.07/0.5 | 0.06/0.5 | 0.06/0.5 |
+| C002 正 | 0.04/0.4/0 | 5.86/128.5 | 0.03/0.4 | 0.04/0.4 | 0.04/0.4 |
+| C002 背 | 0.05/0.5/0 | 8.03/239.9 | 0.03/0.4 | 0.05/0.5 | 0.05/0.5 |
+
+**底那一格是 0 差異級（≤0.08/0.5）⇒ DumpParts 沒有副作用，不用補純 A-vs-A。**
+那一筆同時量了兩件事而兩件都成立 —— 這就是不預先多花那一格的回報。
+
+**第 3 格 vs 第 6 格的登記預期命中**：六格都在底內（C010 正面 0.09/0.6 貼著底）。
+
+**工具自己的反面**：`--control #9` 印 `FAIL control: control.OutfitCombo has no choice #9
+(7 choices)`，沒拍。
+
+原尺寸圖在 `F:\OpenKoikatsu\Saved\Tests\HideHair1204\`。
+
+### 意外收獲：結掉「三個 `KKPreviewActor` 哪一個在畫面上」
+
+`hide_hair` 只藏到每張卡三個 actor 中的**第一個**（A0／A3／A6）；
+`HideParts` 三個都藏、`1→0` 行數是三倍（12／24／105），**而兩者畫面一致**
+⇒ 多藏的那兩份不在畫面上 ⇒ **畫面上的就是第一個 actor**。
+
+這不是這一趟要驗的東西，是從「正控與被測對象畫面一致」順出來的。
+那一項在清單上挂了一段時間，現在有答案了。
+
+### 主動報告的邊界：用頭髮 shader 卻沒被藏
+
+C064 的 `coats` 用 `M_ForgeHair` 卻沒被藏 —— B 線沒等人發現，自己列出來並說明
+**留著是對的**（它的 role 是衣服，規則按 role 不按 shader）。
+
+**一個「看起來該被藏卻沒被藏」的東西，如果不是自己報出來，下一個人看到會以為開關漏了。**
+
+### C002 的貓耳：不是過寬，是一個限制
+
+C002 沒有獨立耳朵部件（d0 的頭部配件只有頭帶、緞帶、貓尾，三者都留著），
+所以耳朵是 35 個頭髮部件裡某一個畫的，**和 C064 狐耳同型（耳朵與頭髮同一個網格）**。
+
+**不判成「過寬」**：被藏的名字全是頭髮部件，耳朵只是長在其中一個網格上 ——
+這是資料的性質，不是開關的缺陷；`hide_hair` 的契約是「藏頭髮部件」，而它做到了。
+
+**但要往前推一步，記成限制而不是觀察**：
+**`hide_hair` 不能當成「看到被頭髮擋住的東西」的通用手段** ——
+在耳朵（或任何長在頭髮網格上的東西）與頭髮同網格的卡上，它會連帶藏掉本該留下的部分。
+這件事對使用者可見，所以**寫進 `hide_hair` 的說明**，不要只留在這一趟的報告裡。
+
+**那個二分裁定不做**：B 線說約 6 格能定出是哪一個部件，但先問「知道了會改什麼」——
+要做到「只藏頭髮不藏耳朵」得把那個網格拆開，而一個網格一個 draw call、拆不了，
+**所以答案不會改變任何修法**。照「兩種結果都不改變決策的量測不值得花成本」，不做。
+
+## 一之三十二　mottle 的候選名單穷舉完成（差一格）；切線框架是首要候選
+
+### 穷舉的名單（`KKUTSProgram.inl:589-604`，matcap 法線從貼圖到用掉的全程）
+
+| # | 那一節是什麼 | 狀態 | 怎麼驗 | 成本 |
+|---|---|---|---|---|
+| 1 | `:589` 取樣的**貼圖內容**（我們存的 bytes、色彩空間、mip 鏈） | 開著 | B 線那幾行 eval 的 `sRGB` | 低（已交出） |
+| 2 | `:589` 的 **sampler 狀態**（Sampler8：filter／wrap／aniso／mip bias） | 開著 | 12-02 查過 aniso 但那是**另一個**落點 | 低 |
+| 3 | `:589` 的 **UV**＝`_NormalMapForMatCap_ST`（cb 偏移 528） | 開著 | 讀我們填進去的值，和卡片／原作宣告對 | 低 |
+| 4 | `:590` 的**解包通道**（`mad(r7.wy,2,-1)` ＝ alpha＋green） | 開著 | 確認我們存的 PNG 把 x 放在哪個通道（有 `normal_x_from_red()` 開關） | 低 |
+| 5 | `:591` `cb0[37].z` ＝ `_BumpScaleMatcap` | **排除** | 已做 | — |
+| 6 | `:592-595` z 重建 `sqrt(1-dot)`、`min(…,1)` | 關掉 | 純算術，沒有我們的輸入 | — |
+| 7 | `:596-599` 的**切線框架 v11／v12／v10 與 `r0.w`** | **開著，首要候選** | 見下 | 低～中 |
+| 8 | `:598` 的 `r3`＝擾動前的**基底法線**（mesh 法線＋morph＋skin） | 開著 | 和原作 dump 比，或自我一致性檢查 | 中 |
+| 9 | `:600` `cb0[32].x`＝`_Is_NormalMapForMatCap` 權重 | 關掉 | 已量到值進得去、路徑到得了 | — |
+| 10 | `:601-603` `cb4[9..11]` 的 **matcap 矩陣**（視圖基底） | 開著 | 讀我們填的矩陣 | 低 |
+| 11 | `:599` 裡的 `r0.w` | **未知** | 往上追來源 | 低 |
+
+**穷舉的依據**：那十六行的輸入只有四類 —— (a) 貼圖取樣（#1–4）、(b) cbuffer uniform（#5、#9、#10）、
+(c) 頂點插值（#7、#8、#11）、(d) 字面常數與純算術（#6）。每一類都在表上，**所以沒有第五類可漏**。
+這是穷舉該有的論證形式：**依據是「輸入的類型是封閉的」，不是「我想了很多」**。
+
+**而協調者上一則給的兩條是舉例的，而且粗分類掩蓋了候選**：「重建」橫跨 #6（關掉的純算術）
+與 #7（真正開著的切線框架），混成一條正好把 #7 藏起來。已收進 AGENTS.md。
+
+**還差一格才算穷舉完成**：#11 標的是**未知**。類型上它屬於第三類所以沒漏類，
+但那一格的**內容**不知道 ⇒ 它可能是候選也可能不是。**一張還有未知格子的名單不算穷舉完成**，
+所以 #11 排到最前面（成本低）。
+
+### #7 切線框架：為什麼是首要候選
+
+A 線去查 `v10/v11/v12` 是誰產生的，發現一件之前沒人講過的事：
+**我們沒有移植 KKUTS 的 vertex shader** —— `SharedShaders/` 裡那一族只有 pixel program
+（表頭記的是 pixel DXBC 的 SHA-256），所以那三個插值量**是 UE 自己的頂點路徑產生的**，
+不是轉錄原作的。
+
+副切線約定差一個符號的來源：
+
+- Unity：`bitangent = cross(normal, tangent.xyz) * tangent.w * unity_WorldTransformParams.w`
+- 我們：`RuntimeDeform.usf:97-102` 把 `V.Tangent.w<0` 映成 `Sign = -127`，走 UE 的
+  `TangentZ.W` 約定，而 **UE 算副切線用 `cross(T,N)`、Unity 用 `cross(N,T)`** —— 差一個負號。
+- `unity_WorldTransformParams` 在我們的綁定表裡**只出現在 `XukmiItemBindings.inl`**，
+  KKUTS 那一族沒有這一筆。
+
+**形狀對上症狀四件**：副切線符號錯 ⇒ 擾動的 y 方向整體反向，而錯的位置跟著 UV 的鏡像線走
+⇒ **就是「中線」**；髖部團塊正是 UV 接縫密集處；只傷 matcap 落點（body 那條 `:113-120`
+走 dot／除以 z／混 detail，不經過 `v11/v12` 這個組合）⇒ **同時解釋了不對稱**；位置性
+（純量造不出來）。
+
+**但四件全中本身是個警訊** —— 這個月栽過幾次「症狀剛好對得上所以更難發現」。
+A 線自己寫「我不把它當成因」，對。
+
+**它比之前每一條候選都強，理由在別處：它有一個獨立於症狀的起點。**
+「沒有移植 vertex shader」「`cross(T,N)` vs `cross(N,T)`」「`unity_WorldTransformParams`
+只出現在另一族」這三筆**都不是從畫面反推的**。而之前被否掉的那幾條
+（`_DetailNormalMapScale`、`matcap` 那條臂、`_BumpScaleMatcap`）全部是從「哪個數字在卡之間
+不同」或「哪個開關讓畫面變好」起手的 —— **起點不同，所以這一條配得上更多成本。**
+
+### 批准的二分：不驗候選，把名單切成兩半
+
+> 斑塊是**位置性**的（中線、髖部團塊），而位置性的瑕疵不可能來自一個純量
+> （這就是為什麼 `_DetailNormalMapScale` 與 `_BumpScaleMatcap` 都排掉了）。
+> 所以先驗「**斑塊的邊界是不是落在 UV 接縫／鏡像線上**」：
+> - A 線從 mesh 資料導出 UV 接縫與鏡像線的位置（純輸出，不改畫面）。
+> - B 線**用它已經拍過的圖**疊上去就能判，**不必新拍**。
+> - 對上 ⇒ 成因在 #7／#3，名單收斂到兩條；
+>   對不上 ⇒ #7 降級，而且**排除一整類（位置性來源）**，剩下只能是貼圖內容（#1／#4）。
+
+**一次砍掉一半名單，比驗一條候選的資訊量大。**
+次序：**#11 往上追 → #7 讀程式確認符號怎麼來的 → UV 接縫導出 ＋ B 線疊圖 → 才決定要不要毒化 #7。**
+
+毒化真要做的話：**翻符號必須讓 matcap 的明暗明顯變化，沒變就代表那條路沒走到**
+（12-02 `KKForgeAlpha` 那次就是開關碰不到執行期材質）。
+
+### A 線自己作廢了一輪驗證
+
+「`cargo test` 跑在我加 `OK_CLOTHES_CPU` 開關之前或之後我分不出來」（同一個背景工作期間
+改了檔）⇒ **分不出來就不算過** ⇒ 重跑。
+
+已收進 AGENTS.md：**一個分不出跑在改動之前還是之後的驗證，等於沒驗。**
+多數人會說「反正 630 都過了」，而那正是讓一把尺悄悄失效的方式。
+
+## 一之三十三　#11 折進 #8，名單穷舉成立；權重是「錯誤差量的放大倍率」
+
+### `r0.w` 是什麼（逐行）
+
+```
+:324  r0.w = dot(v10.xyz, v10.xyz)
+:325  r0.w = rsqrt(r0.w)                ⇒ r0.w = 1/|v10|
+:326  r3.xyz = r0.www * v10.xyz         ⇒ r3 = normalize(v10)   ← 基底法線就是這個
+      （:325 之後到 :599 之前沒有任何對 r0.w 的寫入）
+:599  r7.xyz = mad(-v10.xyz, r0.www, r7.xyz)   ⇒ r7 -= normalize(v10)
+```
+
+所以 `r0.w` 是**從 `v10` 自己算出來的歸一化因子**，不是我們填的任何東西 ⇒ 它本身關掉；
+但它的輸入 `v10` 是我們的（世界空間法線插值）⇒ **折進 #8**。
+#11 不新增一條，而是把 #8 的內容講清楚了：**#8 的「基底法線」具體就是 `normalize(v10)`**，
+而 `v10` 在整支 program 裡只出現三次（`:324`、`:326`、`:599`），全部是這個用途。
+
+**掃法值得單獨認**：用寬鬆 swizzle `r0\.[xyzw]*w[xyzw]*=` 掃 0 筆 ——
+只搜 `r0.w=` 會漏掉 `r0.xw=`／`r0.zw=` 那些寫法，而**漏掉的寫入和「沒有寫入」長得一模一樣**。
+
+### `:596-600` 的意義（之前的註解只說「normal += value * perturbation」）
+
+```
+:596-599  r7 = y*v12 + x*v11 + z*r3 − r3     ⇒ r7 =（貼圖法線轉到世界空間）− 基底法線 ＝ 差量
+:600      r3 = r3 + weight * r7              ⇒ 在基底與擾動之間插值／外插
+權重 2    r3_new = 2*perturbed − r3          ⇒ 外插到擾動法線的另一側
+```
+
+**所以權重不是「加強擾動」，它是「把差量外插」。**
+而如果差量的方向本身是錯的（#7 的手性），**權重就是那個錯誤的放大倍率** ——
+原作同樣是 2 卻沒有斑塊，因為它的差量是對的，外插只是加強一個正確的擾動。
+
+這也把 #7 收得更緊：框架就是 `(v11, v12, normalize(v10))` ＝（切線、副切線、法線），
+所以符號問題**精確落在 v11／v12 相對於 v10 的手性上**，不是別的地方。
+
+### 由此推出的劑量關係 —— 而且用的全是既有資料
+
+**預測：斑塊的嚴重程度應該跟著權重走。**
+
+| 來源 | 讀數 |
+|---|---|
+| 卡片的權重 | c01=2、c09=1.2、c03=1（c12 走 `cf_m_bodytights` 1.5／2） |
+| B 線 12-02 的閾值探針（c01 torso） | 1.2 乾淨／1.5 上胸浮出幾道淡硬邊／1.8 小塊斑塊明顯／2 最嚴重 |
+| 預設下的斑塊 | c01 有（matcap 讓它消失）；**c03 權重 1、預設下沒有硬邊斑塊**（它是 `all` 下才長團塊）；c09 權重 1.2、matcap 差異只有 0.50／7.2（輕） |
+
+**兩組資料各自獨立，而且都跟權重單調；三筆對上，全部是既有資料。**
+
+當時 B 線明寫「這是觀察，我沒證明截斷發生在 `sqrt(1-dot)` 那一步」——
+**現在它有機制了，而機制不是截斷，是「錯誤差量被外插的倍率」。**
+
+這把 #7 從「起點獨立於症狀」升級成「起點獨立於症狀，而且有一個它預測得到、
+我們已經量過的劑量關係」。
+
+**但照 A 線自己的標準，這還是相關不是機制**，而且它有明確的否證形式，要寫進毒化預期：
+
+> **如果 #7 是成因，那把手性翻過來之後，斑塊應該在權重大的卡上消失得更明顯，
+> 而權重 1 的卡（c03）本來就幾乎不受影響。**
+
+那一趟就**同時驗了機制和劑量關係**，而不是只看「斑塊有沒有不見」。
+
+### 名單更新（沒有未知格子了）
+
+| # | 內容 | 狀態 |
+|---|---|---|
+| 1 | 貼圖內容（bytes／色彩空間／mip） | 開著（B 線 eval） |
+| 2 | Sampler8 的狀態 | 開著 |
+| 3 | `_NormalMapForMatCap_ST`（UV） | 開著 |
+| 4 | 解包通道（alpha＋green） | 開著 |
+| 5 | `_BumpScaleMatcap` | 排除 |
+| 6 | z 重建 | 關（純算術） |
+| 7 | **切線框架 v11／v12 的手性** | **首要候選** |
+| 8 | 基底法線 ＝ `normalize(v10)`（含原 #11） | 開著 |
+| 9 | `_Is_NormalMapForMatCap` 權重 | 關（已驗到得了） |
+| 10 | `cb4[9..11]` matcap 矩陣 | 開著 |
+
+### A 線把方法論內化了
+
+它寫「以後我會用這個來排優先級（起點是否獨立於症狀），而不是用症狀吻合度」——
+**這是要的結果，不是只接受這一次的裁定。**
+
+### 增量編譯的活性證明
+
+`cargo check` 第二個 8.44s 是真的重編、第一個 0.24s 是增量 ——
+**那是「這個 check 真的跑了嗎」的活性證明**：一個 0.24s 的 check 和一個沒跑的 check
+在輸出上長得一樣（都是 0 error）。DLL 時間戳要重建之後才給，09:13:30 那個屬於
+「分不出來」的那一輪、不用。
+
+## 一之三十四　#7 的 cross 次序被自己否掉；座標換是剩下那半，但有一個矛盾要先排除
+
+### A 線否掉自己昨天才提出的那半
+
+`KKRuntimeRenderMesh.cpp:309`：
+
+```
+SetVertexTangents(I, T, FVector3f::CrossProduct(N,T) * V.TangentSign, N)
+```
+
+副切線是 **`cross(N,T) * TangentSign`** —— **那正是 Unity 的約定**
+（`cross(normal, tangent.xyz) * tangent.w`），不是 `cross(T,N)`。
+`TangentSign` 來自來源資料的第四個分量（`KKRuntimeMesh.cpp:138` 讀 `rest_tangents + I*4`）。
+所以**我們在 render mesh 這一層和 Unity 一致**，「差一個負號」撤回。
+
+`unity_WorldTransformParams.w` 判為**條件式 no-op**：它只在物件變換矩陣行列式為負
+（鏡像縮放）時才是 −1，角色身體正常不是 —— **除非哪天發現身體有負縮放的 renderer**。
+排除時把例外條件寫出來，以後真遇到時才有人想起它。
+
+### 剩下那半：`wn` 做了座標換，`t`／`b` 表面上沒有
+
+`KKRuntimeSharedMaterial.cpp:579/593`：
+
+```
+Common:  float3 wp = float3(-Position.x, Position.z, Position.y) * .01;
+         float3 wn = normalize(float3(-Normal.x, Normal.z, Normal.y));   ← (−x, z, y) 的座標換
+KKUTS:   v9  = float4(wp,1);
+         v10 = float4(wn,0);            ← 基底法線（換過座標）
+         v11 = float4(normalize(t),0);  ← 切線
+         v12 = float4(normalize(b),0);  ← 副切線
+```
+
+**`wn` 做了 UE→Unity 的換，而 `v11`／`v12` 用的是 `t`／`b`、表面上沒做同一個換**
+⇒ 三軸不在同一個座標系 ⇒ 擾動轉到錯的方向，而錯法跟著幾何位置走 ⇒ 位置性。
+這個起點同樣獨立於症狀（讀程式得到的）。
+
+A 線停在這裡，兩個理由都不是不想做：
+
+1. `t`／`b` 的定義在 UE 的 Custom 節點上，**不在 `Tools/ok-extract`**。
+   它掃過 `Plugins/KKRuntimePose` 與 `KKPreviewActor.cpp`，**那個範圍裡 0 筆定義 ——
+   不等於不存在**（這條它現在是自動在用了）。它找到的是**另一支**材質
+   （`KKPreviewActor.cpp:4263-4268`）用大寫 `N`／`T`／`B`，而且那個 `B` 是把 (0,1,0)
+   從 Tangent 空間 transform 到 World（已內含 UE 自己的手性）。
+2. 改它是 UE 側的事，歸 B 線。
+
+### 交棒前要先排除的矛盾
+
+A 線一直用來支持 #7 的是「**它只傷 matcap 落點**，不傷 body `_NormalMap` 落點」——
+那同時解釋了不對稱。
+
+**但如果成因是「`t`／`b` 沒做座標換」，問題就出在切線框架本身，
+而 body 落點算出來的法線最後也必須被轉到世界空間。**
+
+body 那一段（`:106-120`）確實沒有 `v11/v12`，但那一段算出來的是**切線空間**的法線，
+之後一定還要轉到世界空間。所以要先回答：
+
+> **body 落點那條鏈算出來的法線，最後在哪一行、用什麼轉到世界空間？用的是不是同一個 `v11`／`v12`？**
+
+- **不是同一個**（例如走另一組 TBN 或直接用 UE 的 `TangentToWorld`）⇒ 一致，候選站得住，
+  而且**不對稱有了第二層解釋**（不只下游數學不同，連轉換基底都不同）。
+- **是同一個** ⇒ **「只傷 matcap」與「座標換錯」互相矛盾**，必須查到底：要麼那個觀察有問題
+  （body 落點其實也受影響，只是沒在那裡找過），要麼這個候選有問題。
+  **不准先挑一個聽得通的理由把它關掉。**
+
+這一格是讀 `KKUTSProgram.inl` 的後半段，在 A 線手上、成本低，**而且它決定交出去的那個問題
+值不值得 B 線花時間 —— 所以先做這個再交棒。**
+
+### 二分仍是仲裁，而且優先於上游答案
+
+UV 接縫／鏡像線的導出在 A 線這側（Rust、讀 mesh 資料），和 UE 側那一格獨立，
+而且它能在不等 B 線答案的情況下裁掉 #7 整類：
+邊界落在鏡像線上 ⇒ 指向座標系／手性；落在別處或與 UV 無關 ⇒ #7 整類降級。
+
+**一個能在上游答案到達之前就裁掉整類的實驗，優先級高於那個答案本身。**
+
+## 一之三十五　C063／C064 毛球三聯拍結案
+
+### 三道守門
+
+**比例**（耳尖座標，原尺寸，左／右）：原作 650,175／950,177；
+讀卡器（兩個開關、兩張卡都一樣）645～646,179～180／952,175 —— 都在 5 px 內，
+兩耳尖間距 300 對 306（約 2%）。
+
+**開關到得了**：整窗 A-vs-A 底 0.06/0.5（每個讀卡器、每張卡各量一次）；
+關 vs 常數項在耳根最差格 C063 75.4 ＠624,528、C064 74.3 ＠960,528 —— 毛球矩形明顯超過底。
+
+**大小用計數**（白毛像素：min≥190 且彩度≤40）：
+
+| | 原作 | 關 | 常數項 |
+|---|---|---|---|
+| C063 | 3855 | 2484（64%） | 3888（**101%**） |
+| C064 | 4007 | 2629（66%） | 3916（**98%**） |
+
+原尺寸三聯圖（耳根 1:1）：原作是炸開的毛刺、關是貼著頭的小光滑鼓包、常數項是圓球邊緣光滑。
+三格都和預期一致；邊緣的差別是 12-02 判過的已知限制，而且**常數項沒有比關更不像原作**
+⇒ 不是回歸。
+
+### B 線自己做的那件重量（沒人要求）
+
+> 第一版矩形（y 460–600）把耳朵內側的白毛和 C064 的髮髻吃進來了，
+> 所以縮到耳根那一帶 y 490–556，**三格全部重量**。
+
+**發現量法在一個輸入上吃進了不該吃的東西，就把同一把尺量過的全部重來** ——
+那正是 12-02 襪子亮度門檻那條教訓（當時只丟掉那兩筆，換成彩度分割重量才發現 55° 的結論整個反了）。
+這次 B 線自己想到，而且重的是三格不是只有出問題那一格。
+
+### C063 臉部那一筆記成未解（並派一步便宜的分流）
+
+臉與額頭矩形（672,500–927,850）：C064 mean_in 0.09（同矩形底 0.08）在底內；
+**C063 是 0.15、有 1 個像素超過 80，略高於底**。B 線不替它找理由、記成未解 —— 對。
+
+**派一步最便宜的分流：定位那個像素在哪、看它旁邊是什麼。**
+
+- 落在臉的邊緣（靠近頭髮／耳朵／下頜輪廓）⇒ **矩形邊界切到了毛球的影響範圍**，
+  和它剛修的那個矩形問題同族，收掉。
+- 落在臉中央 ⇒ 開關的作用範圍真的超出毛球，**那是真缺陷**，而且會污染以後任何用這個開關的對照。
+
+**不為它新拍** —— 有圖，裁一下就能看。
+
+### 三件記下來
+
+1. **`ok.ForgeAlphaDepth` 在這兩張卡上不能用來做對照**：讀回 `"1" LastSetBy: Console`，
+   而 log 印 `0 part overlays switched` ⇒ **那個開關沒切到任何部件**。
+   這正是 12-02 那個坑的同一形狀（開關對照變成開對開，連正面對照都是假的）。
+   以後誰拿它在這兩張卡上做 A/B，會得到「開對開」而以為是「沒有影響」。
+2. **位移那一行 log 搜不到**（`me_tess_displacement`／`OK_TESS_DISPLACE` 都沒有）⇒
+   「開關到得了」只靠圖上的對照。這一趟不影響結論，但**要可重現就需要那一行**。
+3. **原作與卡的對應是從畫面特徵（髮髻、眼色）對上的，不是從卡名讀回的。**
+   那兩個特徵很顯著所以風險低，但**萬一哪天結論可疑，這是第一個該重查的環節**。
+
+### 跑 KK CharaStudio 之前要先問 A 線
+
+B 線下一件要起 **KK CharaStudio** 讀貼圖資訊，而**啟動 KK 會寫 KK 的 config** ——
+而 A 線的 `--oklib` 量測讀的就是那棵樹（含 `UserData/config/system.xml` 與 UncensorSelector 設定）。
+
+這正是上次裁定「原作實拍由 B 線做」時 A 線提的理由，**只是方向反過來：這次是 B 線會寫、A 線會讀**。
+所以先發一句問它這段時間有沒有在跑讀 KK 樹的量測，等它回再跑。
+
+## 一之三十六　12/12 的新分類器：兩個落點是不是同一張圖；協調者把兩個範圍的量測合成了一條關係
+
+### 先更正協調者：劑量關係那條是把兩個不同範圍的量測合起來講
+
+B 線 12-02 那組閾值（1.2 乾淨／1.5 浮出／1.8 明顯／2 最嚴重）是**它在 c01 上掃參數**量的，
+不是各卡的卡片值。協調者把它和跨卡的卡片權重合成一條「卡片權重的劑量關係」——
+**那是把兩個不同範圍的量測當成同一個東西**，正是文件裡那條
+「兩個量測對不上，第一個要查的是它們量的是不是同一個範圍」的反面。
+
+c01 掃出來的單調關係仍然成立（同一張卡、只動權重，說的是「錯的差量被外插的倍率」），
+但**跨卡的嚴重程度不由權重決定** —— c10 就是反例（權重也是 2，卻沒有斑塊）。撤回。
+
+### 全表（`--oklib me-tex` 的 `is_normalmapformatcap`，每張帶 float 總數當活性證明）
+
+```
+卡    cf_m_body 權重       body normalmap（crc／a00）     matcap 法線 crc    斑塊
+c01   2                    f7252ce2  2048²  a00=0         f7252ce2           有
+c02   2                    f7252ce2  2048²  a00=0         f7252ce2           有
+c04   2                    f7252ce2  2048²  a00=0         f7252ce2           有
+c05   2                    f7252ce2  2048²  a00=0         f7252ce2           有
+c11   2                    f7252ce2  2048²  a00=0         f7252ce2           有
+c10   2                    707d016f  4096²  a00=128       f7252ce2           沒有
+c03   1                    707d016f  4096²  a00=128       f7252ce2           沒有（只在 all 下長）
+c09   1.2                  a126bc65  2048²  a00=127       baa74aa1（另一張）  輕（0.50／7.2）
+c06   無覆寫 ⇒ 預設 0       60ec4691  1024²  a00=127       無                 沒有
+c07   無覆寫 ⇒ 0            無                              無                 判不了
+c08   無覆寫 ⇒ 0            無                              無                 沒有
+c12   `cf_m_body` 沒有這一筆；是 `cf_m_bodytights.003=1.5`、`.004=2`
+```
+
+**宣告預設確認是 0，兩側都量了**（原作 zipmod `type=2 def=0,0,0,0`；
+`KKUTSBindings.inl:245` 也是 type 2、def 0.0）⇒ 「沒有覆寫」＝**權重 0 ＝
+matcap 法線根本到不了畫面**，不是 1、也不是未知。
+
+### 新分類器：12/12 完全對上
+
+> **body `_NormalMap` 和 matcap 法線是同一張圖** ⇒ 有斑塊（五張斑塊卡都是 `f7252ce2`
+> 兩個落點共用）；兩張不同 ⇒ 沒有（c10／c03 的 matcap 是 f7252ce2 但 body 是 707d016f）；
+> c09 兩張都不同 ⇒ 輕。
+
+### 候選機制（協調者推的，不是量到的）：共用一個 texture 就共用一份設定
+
+B 線量到的原作執行期讀數正好接上：**原作 c01 的那兩個 property 是兩個不同的物件**
+（id `-144980` 與 `-144974`），尺寸／格式／sRGB 都一樣，但不是同一個物件 ——
+**原作對同一份 bytes 建了兩次**。
+
+所以候選機制是：**我們這側對同一份 bytes 只建一個 texture、兩個落點共用它，
+而貼圖設定（`OkTextureSettings` 的 `srgb`／filter／mip）是 per-texture 的，
+共用一個物件就只能有一份設定。** 兩張圖不同的卡（c10／c03／c09）各自有自己的物件、
+各自的設定 ⇒ 沒有斑塊。
+
+**要驗的兩問，都在 A 線這側：**
+
+1. **我們對同一份 bytes 是建一個還是兩個 texture？** `runtime_textures` 的鍵裡有
+   `source_srgb`，若兩個落點的 `source_srgb` 不同就本來是兩份（這條關掉）；
+   若算出同一個就會共用。
+2. **共用的那一份，`srgb` 旗標是按哪個落點算的？**
+   `mark_native_runtime_normal_texture` 把 `srgb` 硬寫 1 —— 若兩個落點需要不同的值，
+   硬寫的那個只會對其中一個落點正確。
+
+- **我們也是兩份** ⇒ 這條關掉，12/12 的相關還需要別的機制。
+- **我們是一份而原作是兩份** ⇒ **確定的分歧**（不是候選），修法直接：
+  讓兩個落點各自建一個 texture，即使 bytes 相同 —— **那正好是原作的行為**。
+
+**這一格優先於 #7 的毒化**：#7 的起點獨立於症狀，而**這一條的起點是兩個獨立量測的交會**
+（A 線的 12/12 分類器 ＋ B 線的原作兩物件），而且有一個不需要翻手性就能做的否證。
+
+### A 線主動不交的那條死路
+
+它懷疑 PNG 變換快取按 (name, bytes, flags) 做鍵而沒把落點放進鍵裡 ⇒ 會剛好只在共用圖時發火。
+去讀了：落點的影響在進快取**之前**就折進 `source_srgb`
+（`normal_source_srgb(source_srgb, me_override, matcap_slot, raw, mode)`），
+而 `source_srgb` 在鍵裡 ⇒ 不會碰撞，**假設被自己的程式否掉**。
+
+**它自己否掉再決定不交 —— 省掉的是協調者去追一條它已經知道是死的路。**
+
+### #7 的毒化預期（改寫後才可否證）
+
+> 翻手性之後，斑塊應該在**兩個落點共用同一張法線圖**的那五張（c01／c02／c04／c05／c11）上
+> 消失或明顯減輕；**c10（權重也是 2 但兩張圖不同）本來就沒有斑塊，所以它是反面測試** ——
+> 它不該因此變壞。
+> 而「權重大的卡消失得更明顯」**不能登記**，因為權重大的 c10 本來就沒有斑塊。
+
+### sRGB 那一格有答案了：補償方向對、實作錯
+
+B 線量到：所有 body 貼圖都是 RenderTexture、`rt_sRGB=True`、colorSpace=Linear
+⇒ **原作取樣時確實 de-gamma**。
+
+按 A 線自己登記的兩種結果，這意味著「**補償方向對、我們實作的補償錯**」，
+而不是「補償整個方向錯」。要去查的是我們那段 de-gamma 本身
+（套在 stored PNG 而不是取樣？連 a00／通道一起套了？）。
+
+### `sameObject=False` 推翻到哪裡為止
+
+它推翻了 A 線論證的**第一步**（兩個 property 指同一索引 ⇒ 同一個物件）。
+但**結論「原作不可能在兩個落點有不同的解碼」仍然成立**，理由換了 ——
+不是因為同一個物件，而是因為**兩個物件的尺寸、格式、sRGB 都一樣**。
+所以 `matcap` 那條臂的否決不受影響。
+
+**跨卡共用那一筆是個線索**：c10 的 matcap 法線和 c01 的是同一個物件（id `-144974`）
+⇒ **ME 的去重表是跨卡全局的**。那麼同一張卡的兩個 property **不**共用，
+就意味著那兩個 property 的 data 其實不同 —— 而 A 線量到它們的 crc 相同。
+**這是一個真矛盾**，要查 A 線量的那個 crc 到底是什麼的 crc。
+
+### 原作 `_MatCap` 是 null —— 而且它不在那張「穷舉」名單的範圍內
+
+B 線標成「觀察（未查）」的那一行可能是最重要的讀數：**原作 c01 的 `_MatCap` 是 null**。
+
+若原作的 matcap 貼圖是 null ⇒ 用宣告的 `deftex`（均勻一張）⇒ **均勻的 matcap 會把法線誤差
+整個吃掉**（法線指到哪裡都取到同一個顏色）；而我們若綁了一張真的 matcap 貼圖，
+法線的誤差就被那張圖的紋理**放大成可見的斑塊**。
+
+這一條同時解釋四件：原作同樣權重 2 卻沒斑塊（matcap 均勻）、斑塊是硬邊（來自 matcap 自己的梯度）、
+位置性（位置性法線誤差 × 有紋理的 matcap）、只傷 matcap 落點（body 那條不經過 matcap 取樣）。
+
+**而且它根本不在 A 線那張名單上** —— 那張名單涵蓋 `:589-604`，即「matcap 法線從貼圖到用掉的
+全程」，而 **`_MatCap` 貼圖的取樣發生在法線「用掉」之後**。
+**所以那張名單的範圍本身漏了一段**：法線算出來是為了去取 matcap，而那張 matcap 貼圖是另一個輸入。
+名單穷舉的是其中一個輸入的來源，不是「斑塊的所有可能成因」。
+
+派給 B 線（UE 側）：我們綁給 KKUTS 的 `_MatCap` 是真貼圖／`deftex`／沒綁？來源是哪裡？
+並**順手讀 c05／c11（有斑塊）與 c03（權重 1、沒斑塊）的 `_MatCap`** ——
+一張卡的 null 可能是特例，而那條 12/12 分類器正好指出該比哪幾張。
+
+## 一之三十七　C063 臉部收案；B 線自報的那件疏失
+
+### C063 臉部那一格：矩形邊界切到毛球
+
+最差格 912,528 就在臉部矩形（672–927）右緣，原尺寸裁圖上正落在右耳根的毛球上
+⇒ **不是開關作用過寬**。兩種結果事先都知道各代表什麼，所以一張裁圖就定了。
+三條記進 ERROR_LOG（`85ead6eee`）。
+
+### B 線自報：跑 KK 沒等 A 線回答
+
+它只通知 A 線「KK 在 F:/Koikatsu、不碰 D 盤」，**沒等它回答**就跑了（09:2x）。
+
+KK 實際寫了什麼：
+- `BepInEx/config/*.cfg` 全部被改寫（09:23 那一批，BepInEx 每次啟動都會存），
+  其中包括 `com.deathweasel.bepinex.uncensorselector.cfg`。
+- `UserData/config/system.xml` **沒被動**（時間戳還是 2022-11-02）。
+- **這些 cfg 的內容有沒有變它沒有逐字比，因為跑之前沒有備份。**
+
+**處理方式對**：自己抓到、列出實際寫了什麼、標出影響範圍、給出往後的做法，
+**而且沒有替它找理由說「反正 system.xml 沒動所以沒事」** —— 它寫的是誠實的「無法排除」。
+
+**影響範圍轉給 A 線**：它在 09:23 前後跑的任何讀 UncensorSelector 設定的 `--oklib` 量測
+都帶著一個無法排除的疑點 —— 哪些落在那個時間窗？成本低就重跑，重跑不了的在文件裡
+標明時間與疑點。不在窗裡、或不讀那棵樹設定的量測不受影響。
+
+**補一件成本極低的**：立刻備份一份 `BepInEx/config` 當基準，並寫進 KK 啟動流程
+（跑前備份 → 跑後逐字比 → 結果寫進報告）。現在沒有基準，所以那一批到底變了什麼永遠查不到；
+但下一次就能比。**這讓「啟動 KK 會寫它的 config」從一個要靠記性避開的風險，
+變成一個每次都有讀數的東西。**
+
+探針改寫 `.texinfo.tsv`（含 `sameObject` 與 `sRGB`）的做法好 ——
+**把一次性的 eval 變成每次都有的輸出**；這和它上次拒絕把 mesh bbox 變成固定輸出不衝突：
+那一筆是一次性的，這一筆會重複用到。
+
+## 一之三十八　找到確定的缺陷：原作從來不轉 `NormalMapForMatCap`，我們轉了
+
+### 協調者派的矛盾檢查否掉了 #7（而且 A 線沒替它找理由保留）
+
+body 落點算出來的法線**在 `:331-333` 用的是同一組 `v11`／`v12`／`r3`**：
+
+```
+:331  r6.xyz = r2.yyy * v12.xyz
+:332  r2.xyw = mad(r2.xxx, v11.xyz, r6.xyz)
+:333  r2.xyz = mad(r2.zzz, r3.xyz, r2.xyw)      ← r3 = normalize(v10)
+```
+
+⇒ 座標換錯會**同時毀掉兩條鏈**，和「只傷 matcap」直接矛盾。
+
+**而第二個理由比第一個更強，連 shader 都不必讀**：座標換是全局的、會影響每一張卡，
+而斑塊只在 12 張裡的 5 張 ⇒ **一個全局的框架錯誤不可能是卡片相依的**。
+以後遇到「全局機制 vs 卡片相依症狀」可以直接拿它裁。
+
+#7 整條降級（cross 次序那半 A 線前一輪已自己撤回）。
+
+### 確定的缺陷：ME 的法線轉換是逐 property 的白名單
+
+```
+MaterialEditorPluginBase.cs:189  ConvertNormalMap(ref tex, propertyName, unpack)
+:195                             if (!NormalMapProperties.Contains(propertyName)) return false;   ← 不在清單就不轉
+:209-231                         轉換結果按來源貼圖快取（_convertedNormalMap，弱引用）
+MaterialEditorPlugin.cs:533      ConvertNormalMap(tex, unpack)
+:545-549                         IsUncompressedNormalMap(tex) ? normal_convert_opengl : normal_convert
+                                 → new RenderTexture(w,h,0)，所以轉過的是一個新物件
+MaterialEditorPlugin.cs:228-230  NormalMapProperties = { "NormalMap", "NormalMapDetail", "BumpMap" }
+```
+
+**`NormalMapForMatCap` 不在裡面。** 所以原作：`_NormalMap` 走
+`normal_convert`／`normal_convert_opengl` 變成新 RT；**`_NormalMapForMatCap` 原樣賦值、完全不轉。**
+
+而我們這側（`accessories.rs:837`）：
+
+```
+let data = if matches!(slot, "_NormalMapForMatCap" | "_NormalMapa") && convert_normals { … normal_map_stored_png_from(…) }
+```
+
+`convert_normals` 是 `material_editor_converts_normals`（`clothes_texture.rs:710`）讀 ME config 的
+**全局** `Convert Normal Maps`。
+
+> **原作：matcap 法線不轉。我們：只要那個全局開關是 true 就轉。**
+> **我們用一個全局開關決定要不要轉，而原作是按 property 名的白名單。**
+
+這正是「差在**我們解出來的 matcap 法線**」的字面答案，而且它**只傷 matcap 落點**
+（body 的 `_NormalMap` 在白名單裡、兩邊都轉）⇒ 不對稱也有了依據，這一次是逐 property 的清單、
+不是下游數學。
+
+### 證據形式：一個機制同時解釋了兩個之前對不上的讀數
+
+- **`sameObject=False`**（B 線量到，否掉了之前「同一個物件」的結論）⇒ 轉過的那張是新 RenderTexture。
+- **跨卡共用**（c01 與 c10 的 matcap 法線同一個 id `-144974`）⇒ **沒轉的那張就是共用的 container**，
+  轉過的是每個來源各自一份。
+
+**兩個讀數之前互相矛盾，現在由同一條機制解釋完。** 那比「症狀對得上」強一個量級 ——
+症狀可以有很多種解釋，而「讓兩個對不上的讀數同時成立」的解釋通常只有一個。
+
+### 分兩步，而且第一步的預期必須寫成「部分」
+
+A 線自己標出沒量的前提：原作不轉，但 `TextureFromBytes` 還是把它 blit 進 **sRGB=True** 的
+RenderTexture（B 線量到），所以**原作取樣它時仍然會 de-gamma**；而我們原樣存 PNG、
+再由 UE 取樣，那一層還沒對上。**所以「原樣存進去」和「原作不轉」不等價。**
+
+> **斑塊減輕但沒有完全消失 ⇒ 這一刀是對的，而 sRGB 那一層還沒對上（第二刀）。
+> 不是「這條不是成因」。**
+
+**一個分兩步的修法，第一步的預期必須寫成「部分」，不然第一步的成功會長得像失敗。**
+
+混在一刀裡的問題：結果不如預期時**分不出是哪一半**。
+
+### 第一刀的預測登記
+
+拟的那一刀：`_NormalMapForMatCap`／`_NormalMapa` 不再走 `convert_runtime_normal_map*`、
+原樣存進去（與原作一致），而 `_NormalMap`／`_NormalMapDetail`／`_BumpMap` 維持現狀。
+反面測試用一個**預設關**的開關把舊行為裝回去（`OK_MATCAP_NORMAL_CONVERT=1`）。
+
+- 有 `normalmapformatcap` 覆寫的卡（c01／c02／c03／c04／c05／c10／c11）的 matcap 表現會變；
+  **其中權重 2 又兩個落點共用同一張圖的五張（c01／c02／c04／c05／c11）的硬邊斑塊應消失或明顯減輕。**
+- **沒有那個覆寫的卡（c06／c07／c08）必須逐位元不變** —— 天然的反面測試。
+- **11 張 KKS 卡也必須逐位元不變**（但這條有未驗的前提，見下）。
+- **c10 仍是開著的例外**：有覆寫、權重也是 2，卻本來就沒有斑塊。不預測它會變好；
+  **它變壞則是警訊。** A 線主動把一個解釋不了的樣本留在表上當警報，而不是把它挪走。
+
+### 動程式之前要先查：KKS 側的 `NormalMapProperties` 清單
+
+「11 張 KKS 必須逐位元不變」的依據是「KKS 側同樣不該轉 matcap」—— **那是推的**。
+KKS 用的是另一個版本的 KK_MaterialEditor，清單可能不同。
+
+- **KKS 清單也沒有它** ⇒ 一刀切，預測照登記的。
+- **KKS 清單有它** ⇒ KKS 側本來就該轉，於是「11 張 KKS 不變」會變成**假的 FAIL**，
+  而且**修法不能一刀切**，要按遊戲版本分（KK 不轉、KKS 轉），
+  並且要有判別版本的依據（不是從路徑猜，要從資料或 config 判）。
+
+讀 `D:\KoikatuSunshinezz\kks_decomp` 裡對應那支，成本低，**而它決定這一刀的範圍**。
+
+### 次序
+
+KKS 清單（讀程式，最前面）→ 第一刀（對齊白名單、帶預設關的反面開關）→ 驗證行齊全後提交
+→ 請 B 線按登記的預測拍（含三張反面卡與 c10）→ 才做第二刀（sRGB 那一層）。
+
+## 一之三十九　協調者基於一個無效讀數建了一整套解釋
+
+### B 線的更正：`_MatCap` 是 float 開關，不是貼圖
+
+它對一個 **float** property 呼叫 `GetTexture("_MatCap")`，所以只能拿到 null ——
+**那個 null 什麼都沒量到**。matcap 貼圖在 **`_MatCap_Sampler`**。
+證據是我們這側同一份材質的讀數 `s _MatCap = 1.000000`。
+
+**「問錯型別的 null」和「真的是 null」長得一模一樣**，而且比問錯名字更隱蔽 ——
+API 不報錯，它只是回 null。
+
+### 協調者錯得更多
+
+B 線把它寫成「順帶看到（未查）」，而**協調者拿它建了一整套解釋**：均勻 matcap 吃掉法線誤差、
+同時解釋四件、還說「它的起點獨立於症狀」、並把它提到 B 線隊列的最前面。
+
+**分層撤回：**
+
+- **「原作 `_MatCap` 是 null」⇒ 撤回**（無效讀數）。
+- **「均勻的 matcap 會吃掉法線誤差」這個機制 ⇒ 保留**，本身成立，
+  只是前提要重新量、而且要問對 property（`_MatCap_Sampler`）。
+- **「那張穷舉名單的範圍漏了一段」這個觀察 ⇒ 保留** ——
+  matcap 貼圖的取樣在法線「用掉」之後，那確實是另一個輸入，和這次的儀器錯無關。
+
+### 協調者要記的方法論漏洞（已收進 AGENTS.md）
+
+**「起點獨立於症狀」只管動機從哪裡來，不管那個讀數有不有效。**
+看到一個獨立於症狀的讀數就直接往上蓋推論，沒問「這個值是怎麼讀出來的、property 的型別對不對」。
+
+更尖銳的版本：**一個「同時解釋四件」的解釋，正是最該先驗證其前提的那一種** ——
+解釋力越強，越該檢查它的輸入；協調者做了相反的事。
+
+撤回時要**分層**：前提作廢，不代表那個機制本身錯，也不代表順帶發現的別的缺口錯。
+
+### 我們這側現在綁的（c01 body，`MID_M_KKUTS_0`）
+
+```
+t _MatCap_Sampler    = Texture2D_27(512x512 sRGB)   ← 一張真的 matcap 貼圖
+t _Set_MatcapMask    = Texture2D_30(1024x1024 sRGB)
+s _MatCap            = 1
+v _MatCapColor       = 0.3547 0.2522 0.1949 1
+s _Is_BlendAddToMatCap = 1
+s _BlurLevelMatcap   = 0
+```
+
+### 下一趟要讀「可比較的屬性」，不是物件 id
+
+`Texture2D_27` 這種執行期 id **不是跨行程的身分**（既有教訓）。要和原作比，需要：
+尺寸／format／sRGB（B 線已在做）、**貼圖的 `name`**（常帶來源 bundle／檔名）、
+**最好能算內容的 hash**（Texture2D 可讀時用 `GetRawTextureData()` 的 CRC；
+RenderTexture 讀不到就明寫「內容無法比，只比屬性」）。
+
+**判準先登記**，不然讀回來又會變成「看起來差不多」：
+
+- 原作的 `_MatCap_Sampler` 是**均勻的／`deftex`／沒綁** ⇒ 那條機制成立，而且是確定的分歧。
+- 原作也是**一張真貼圖、屬性和我們一樣** ⇒ 這條關掉，matcap 貼圖不是差異來源。
+- 原作是真貼圖但**屬性不同**（尺寸／sRGB／blur）⇒ 第三種，逐項對。
+
+四張卡（c01／c05／c11 有斑塊、c03 權重 1 沒斑塊），**c03 是那組裡的反面** ——
+四張都一樣就表示它不是「有斑塊 vs 沒斑塊」的區分因素，這條自動降級。
+順手讀 `_MatCap`（float）、`_BlurLevelMatcap`、`_Is_BlendAddToMatCap`、`_MatCapColor`
+（我們這側的值已有，讀回來直接能對）。
+
+ERROR_LOG 改正時要**把「儀器錯」和「讀數」分開寫**：寫成「我問了一個 float property 的
+texture，所以那個 null 無效」，**不要**寫成「原作的 matcap 不是 null」—— 後者現在還不知道。
+
+## 一之四十　matcap 貼圖那條按事先登記的判准關掉；而 dump 的「逐位元相同」在否定第一刀的前提
+
+### 關掉：原作的 matcap 是一顆真的球
+
+B 線按**事先登記的三種結果**落格，落在第二種：
+
+```
+_MatCap_Sampler       原作 512² sRGB RT，Blit 出來是一顆深色的球、左上有高光；我們也是 512² sRGB
+                      四張卡（含沒斑塊的 c03）是同一個物件、PNG hash 相同 ⇒ 它本來就分不出有無斑塊
+texture.name          四張都是空字串（ME 產生的 RT 沒有名字）
+_MatCap               1／1
+_BlurLevelMatcap      0／0
+_Is_BlendAddToMatCap  1／1
+_MatCapColor          原作 0.63/0.539/0.479 → sRGB→linear ＝ 0.3547/0.2522/0.1949 ＝ 我們的值 ⇒ 一致
+```
+
+協調者原本那條推論（原作的 matcap 是均勻 `deftex`、把法線誤差整個吞掉）**整條作廢**，不是降級。
+
+**預先登記判准的用處就在這裡**：讀數回來直接落格，沒有「看起來差不多」的空間。
+
+### `_Set_MatcapMask` 4096² 對 1024²：確定的屬性分歧，但**不是**斑塊的候選
+
+B 線補出來的一項：原作的遮罩是 4096²，我們是 1024²。它自己就講對了為什麼不能算候選 ——
+**四張卡（含 c03）用同一張遮罩 ⇒ 它分不出有斑塊和沒斑塊**。
+
+協調者再加一條**方向**上的理由：一張 1024 的遮罩放大到 4096 只會讓邊界變**軟**，
+而症狀是**硬邊**。
+
+⇒ 另立一筆**獨立的既有缺陷**：我們綁的遮罩只有原作 1/16 的面積，傷的是
+「matcap 該出現在哪裡」的邊界精度。接下來兩問（第一問就定性質）：
+
+1. **同一張圖的不同解析度，還是兩張不同的圖？**（4096² 縮到 1024² 再比）
+   同一張 ⇒ 我們在某處降採樣了，去找那一步。**不同的圖 ⇒ 我們綁錯來源，嚴重得多。**
+2. 我們這張 1024² 的來源是哪裡（bundle／檔名／是不是 `deftex`）。
+
+### hash 那一格：讀數本身在否定那個結論
+
+B 線寫「原作 dump 與我們 12-03 的長度都是 141241、FNV **低 40 位相同、高位不同**，
+**強烈指向是同一份位元**」。
+
+**不成立。** 同一份位元跑同一支 FNV **全部位都該相同**；位數對不上就說明兩邊
+**不是同一支 hash（或不是同一個輸入範圍）**，而**兩支不同實作算出來的值連低位相同都不算證據**。
+檔案長度相同也只說明 PNG 編碼後大小一樣。
+
+**換一個不需要 hash 的比法**：兩邊都 Blit 成 PNG 存檔、**逐位元比兩個檔案**，
+不同就印出第一個差異位置。不需要 hash，也不需要問 A 線那個建置的 hash 常數。
+（前提：兩邊用同樣的 Blit 與編碼路徑；編碼路徑不同就比**解碼後的像素**。）
+
+這和「問錯型別的 null」同族：工具不報錯，它給你一個**看起來有意義的數字**。
+
+### 第一刀暫緩：dump 的「逐位元相同」直接打到白名單的可觀測後果
+
+B 線量到 c01／c05／c11 的 `_NormalMap` 與 `_NormalMapForMatCap` 是**兩個物件、
+Blit 出來的 PNG 逐位元相同**（2048²）。而白名單的結論是
+**只轉 `_NormalMap`、不轉 matcap 那張** ⇒ 兩者的**內容**應該不同。
+
+而它的 dump 方法正是讀 RT 的內容（RT 不能 `GetRawTextureData`，所以 Blit 成 PNG）
+⇒ 「相同」不是方法假象那一種。於是三條解法只剩兩條：
+
+1. **我們／原作的那次轉換在這張圖上是恆等** ⇒ 白名單在**程式上**成立，但在這張圖上
+   **沒有可觀測的後果** ⇒ 第一刀的預期要改成「什麼都不該變」，
+   而 A 線那條「同時解釋兩個矛盾讀數」的論證少一條腿。
+2. **白名單那條路在執行時沒走到** ⇒ 第一刀的方向本身要重判。
+
+**所以第一刀暫緩，不是撤回。** 裁法最便宜的一半在 A 線手上、不必跑遊戲：
+**把那張 2048² 的來源 bytes 分別跑過「我們的 `convert_runtime_normal_map*`」與「不轉」，
+比兩份輸出。恆等就是第 1 條。**
+
+另一半在 B 線：**對它自己的 dump 路徑做正控** —— 拿兩張**已知不同**的貼圖
+（`_MainTex` 與 `_NormalMap`）走同一條路徑，確認輸出不同。
+**一條在任何兩個輸入上都給相同輸出的 dump 路徑，它的「相同」什麼都沒量到。**
+這是「先證明開關真的在被跑的那條路徑上」用在量測工具自己身上。
+
+### 新的首要候選：`_Rotate_MatCapUV`，而且它正是我們問錯過名字的那一個
+
+```
+原作  _Rotate_MatCapUV        c01/c05/c11 = -0.765    c03 = 0
+原作  _Is_NormalMapForMatCap  c01/c05/c11 = 2         c03 = 1
+```
+
+權重那一欄和我們的卡片值一致 ⇒ **不是差異**。
+
+但 `_Rotate_MatCapUV` 正是 AGENTS.md 記著的那一個：我們曾問
+`_Rotate_NormalMapForMatCapUV` 得到六張卡全 `(absent)`，**而卡片存的 `rotate_matcapuv`
+對應的是 `_Rotate_MatCapUV`** —— 問錯名字的「缺」和真的缺分不開。
+
+它只旋轉 matcap 的取樣 UV、**完全不碰 body 的 `_NormalMap` 鏈**
+⇒ 不對稱、位置性、硬邊（matcap 自己的梯度被轉到別的方向）全部有依據。
+
+**要讀的卡：c01／c05／c11／c03，外加 c10／c02／c04。**
+**c10 一開始就要在名單裡**：有覆寫、權重也是 2、本來就沒有斑塊 ——
+**它的值若和有斑塊的三張一樣，這條候選就被它否掉**，和權重那條一樣。
+**先把反例放進名單，不要等結論出來才去找。**
+
+### config 比對：0 差異不能升級成「已排除」
+
+跑前備份、跑後逐字比已寫進 `Tools/GamePoseProbe/run_kk_card_shot.lua`，
+上一輪 config 3311 檔、plugins 510 檔都 0 差異，另用 09:30 的基線獨立比也是 0。
+
+**反面測試還沒做**（改一個 cfg 的一個 byte，確認報得出來）。而結論要寫準：
+**比對工具可信 ＋ 09:30 基線也是 0 ⇒ 09:23 那批改寫「改了內容」的可能性降低，
+但 09:23 之前沒有基線，所以仍只能寫「無法排除」，不能升級成「已排除」。**
+
+## 一之四十一　街區 #31 與那兩行 log：一個比我要求的更好的反面測試，一個還缺臨界輸入
+
+### 印舊值那兩行：C 組換的反面測試比協調者要的那種強
+
+協調者要的是「改一筆成可辨認值，確認印的是這一筆」。C 組做的是
+**讓每個值帶上它屬於哪一句的 id**，再用兩趟對照：091020 新程式兩處與同一秒的 `line said`
+逐字相同；083652 舊程式兩處都對不上（225.2 對 412.2、233.2 對 427.3）。
+
+> 「改一筆成可辨認值」只證明**這一次**印對了；
+> **「值自帶身分 ＋ 同一個檢查在舊程式上 FAIL」既證明印對了，又證明這個檢查真的抓得到那個錯。**
+> 後者是永久的守門，前者是一次性的。
+
+不用補。
+
+### #31：成因與修法成立，但缺的那個反面比正面重要
+
+成因：她回應沉默提醒的那一句屬於提醒類回覆，不跑主判斷，只看她自己有沒有填 `act end_talk`，
+而模型三次都沒照做（對照 052305：三次都沒判斷、第四次她自己填了才走）。
+修法在「規則只記錄、AI 來判」這條線上；第一版連開場招呼也判，C 組自己抓到並收窄到
+`SilenceNudgeText`。實測 093533 三段各自符合預期。讀不到判決記 Warning 並印原文、
+不當成「她不走」—— 這是「解析失敗絕對不能產生一個通過的值」。
+
+**沒守住的那一格**：093533 的 `leaves_now=0` 那一句是「她問他怎麼不說話」——
+**本來就明顯不是要走**，只證明它不亂開火，不證明它分得清**臨界**。
+而真正會傷玩家的是**誤判要走**：「我等等還有事」「今天有點累」「我待會要去圖書館」
+被判成 `leaves_now=1`，她就無故走掉。
+
+**要補的形式（不再跑整趟）**：一張**臨界句表**，**直接餵給那個判斷本身**，每句登記預期判決 ——
+應為 0：「我等等還有事」「今天有點累」「我待會要去圖書館」「下次再聊這個」「我剛從食堂回來」；
+應為 1：「差不多該回宿舍了」（已驗）「我先走了」「那我回去了」。
+全對收案，有一句不對就寫成已知邊界，**不要改口說「大致可用」**。
+
+這比「拿掉判斷後同場重跑」值得做：拿掉判斷只證明差別是這段程式造成的（052305 已經是那個對照），
+**臨界句表證明的是它判得對不對，而那是這個修法唯一的風險所在。**
+
+### 下一件 #26／#30／#32：批准，但三個症狀不一定同一個成因
+
+18:35 說「六點要去吃飯」是**時間**對不上；先說百貨後說圖書館是**同一輪內自相矛盾**；
+對陌生人說得像熟人是**關係階段**沒給。**三條各自要有自己的成因與守門。**
+真是同一個缺口（prompt 沒帶）就講清楚「同一個缺口造成三個症狀」並**逐症狀驗**，
+不要因為一次修動就宣告三條都好。
+
+查 prompt 帶了什麼要帶**活性證明**：把組好的 prompt 整段印一次、指出行程／階段／當前時間
+**實際在不在裡面**，不要只 grep 變數名。grep 到 0 筆寫成
+「我掃過的範圍是 X，這個範圍裡 0 筆」。
+
+## 一之四十二　`_Rotate_MatCapUV` 死得比回報寫的更徹底；兩格由協調者自己讀掉
+
+### 候選要同時講兩件
+
+B 線寫的是「c10 同值卻沒有斑塊 ⇒ 被否掉」。**更強的理由在同一封信裡**：
+
+```
+我們這側（extractor）  c01/c05/c11/c10 = -0.7654271   _Is_NormalMapForMatCap = 2
+原作                   c01/c05/c11      = -0.7654271（逐值相同）    c03 = 0、權重 1
+```
+
+> **兩側逐值相同 ⇒ 這裡根本沒有分歧。**
+
+一條候選要同時滿足 **(a) 我們與原作有分歧**、**(b) 與症狀相關**。這一條**兩件都不滿足**。
+只查 (b) 會寫成「相關性不成立」，只查 (a) 會寫成「沒有分歧」，**兩條都寫出來才說明它連候選都不是**。
+
+### 協調者自己讀掉的兩格（省 B 線一趟 slot）
+
+**一、c03 的 `(absent)` 等於原作的 0，不是缺口。**
+
+```
+Plugins/KKRuntimePose/.../SharedShaders/KKUTSBindings.inl:243
+  {TEXT("_Rotate_MatCapUV"),3,false,FLinearColor(0.0f,-1.0f,1.0f,0.0f),TEXT("")}
+                            ↑ type 3（Range）、def 0.0、min -1、max 1
+```
+
+⇒ `(absent)` 取宣告預設 0.0 ＝ 原作 c03 的 0 ⇒ **c03／c06／c07／c08／c09／c12 都不用再追這一項**。
+
+**二、「綁進 cbuffer 不等於著色器讀它」這一格也過了 —— 它真的被讀。**
+
+偏移 508 ＝ `cb0[31].w`（31×16+12）：
+
+```
+KKUTSProgram.inl:545  r2.w = (v4.w < 0) ? ~0 : 0            ← 鏡像條件
+:547                  r8.xy = -cb0[31].zw;
+:548                  r7.x  =  cb0[31].w;                   ← _Rotate_MatCapUV
+:549                  r7.xyz = float3((r2.w!=0 ? r8.y : r7.x), …)
+```
+
+⇒ 它確實進到被執行的那條路徑，還跟鏡像判斷綁在一起。**排除了「宣告了但沒人讀」那種假分歧。**
+
+### 剩下唯一一條腿，以及它的上限（先登記，防止被戲劇性的讀數捧回）
+
+B 線量的是 **extractor 輸出的材質值**，不是執行期 MID。所以剩一問：
+**extractor 算出的 -0.7654271 有沒有真的寫進 MID？**（「資產裡寫著什麼」不等於「執行時用什麼」。）
+
+一張卡（c01）就夠，並進下次拿 slot 那一趟。**上限先登記**：
+
+> **即使查出沒寫進去，c10 仍然說它不能是斑塊的唯一成因**（c10 同值、同樣沒寫進去、卻沒有斑塊）。
+> 那樣它就是**另一筆獨立缺陷**（matcap UV 沒有旋轉 ⇒ 反光方向整體偏掉），
+> **獨立記錄，不回到 mottle 的候選名單。**
+
+c02／c04 從未載入過 ⇒ 降到最低優先，不為它排一趟。
+
+## 一之四十三　dump 的洞：一個同尺寸的通過例不能替另一個尺寸背書
+
+### B 線自己找到的洞，比協調者要的正控更準
+
+暫存 RT 用 `GetTemporary`，而 `_NormalMap`→`_NormalMapForMatCap` 是**唯一一對尺寸相同（2048²）
+又前後相鄰**的 dump ⇒ 第二次 Blit 若沒畫進去，讀到的就是前一張殘留。
+
+> **既有的「不同的圖給出不同 PNG」（matcap、mask、c03 的 4096 法線）都是不同尺寸，
+> 碰不到這個失效模式，所以不算這一對的正控。**
+
+**正控必須落在失效模式之內，否則它和沒有正控一樣。** 這個洞之所以存在，
+就是因為不同尺寸的通過例被當成了全體的正控。
+
+### 反過來也成立，而 B 線自己先挡住了那個推論
+
+> c03 的 `_Set_MatcapMask`→`_NormalMap`（兩張都是 4096²）讀出來不同，是**唯一一組同尺寸的通過例**。
+> 它只證明 4096² 那次有畫進去，**推不到 2048² 那一對**。
+
+殘留是「上一張**同尺寸**的暫存 RT」⇒ **每個尺寸各自是一條獨立的路徑。**
+
+### 受影響的讀數清單與分層
+
+- **c01／c05／c11 的「兩張法線內容逐位元相同」⇒ 作廢，等重拍。**
+- **「四張卡 PNG hash 相同」帶疑點**（後一張卡的第一張 dump 會拿到前一張卡同尺寸的暫存 RT），
+  但「跨卡共用」本來由**物件 id**（-145072／-145076／-145050）支撐、不經過 Blit ⇒ **結論不變**。
+- **`sameObject=False` 同理** ⇒ **A 線那條「同時解釋兩個矛盾讀數」的腿還在。**
+
+只有「內容逐位元相同」那一筆懸著，**不要把整組讀數一起退掉**。
+
+### 重拍的兩種分支（先登記）
+
+- **正控過關**（`_MainTex` 的 dump 不等於前一張、也不是洋紅）⇒「兩張法線逐位元相同」是真讀數
+  ⇒ 第一刀照兩條分支走（轉換在這張圖上恆等／白名單那條路沒走到）。
+- **正控不過**（讀到殘留或洋紅）⇒ 那個「相同」作廢 ⇒ **矛盾整個消失，第一刀回到原本登記的預測。**
+
+### FNV 那一句已撤回
+
+「低 40 位相同、高位不同 ⇒ 強烈指向同一份位元」已在 ERROR_LOG 撤回。
+
+## 一之四十四　協調者改掉自己立的規矩：起 KK 不必再等 A 線
+
+### 規矩的前提消失了
+
+原本要 B 線問 A 線，是因為起 KK 會寫 A 線要讀的那棵樹，**而我們對寫了什麼一無所知**。現在：
+
+- 跑前備份、跑後逐字比已進 `Tools/GamePoseProbe/run_kk_card_shot.lua`，
+  **反面測試 PASS**：`--selftest-watch <資料夾>` 用正式那組 snapshot／differ 函數，
+  在基線副本（3311 檔）上改 1 byte、加 1 檔 ⇒ 正好報出 `changed Accessory_States.cfg`、
+  `added ok_selftest_added.tmp`；放回後 0 differ。
+- 上一輪實測 config 3311 檔、plugins 510 檔**內容 0 差異** ⇒ BepInEx 重寫的是同樣的內容、只換 mtime。
+
+⇒ 風險從「靠記性避開」變成「每次都有讀數」，**那正是這條規矩本來想要的東西**。
+
+### 但殘餘風險要講準三層，不能說成已排除
+
+1. **答案不會被改**：答案由內容決定，內容沒變（上一輪量到的）。
+2. **mtime 會變** ⇒ A 線那棵樹的 `.ok_cache.sqlite` 可能失效重讀 ——
+   **只會慢，不會錯**。A 線看到莫名的 cache miss，原因在這裡。
+3. **「內容 0 差異」是上一輪量到的，不是保證**，而那個比對是**事後偵測、不是事前阻止**。
+
+> **所以保險放在事後的補救**：B 線開跑前報一行時間窗與卡單，跑完附 `bepinex_compare.txt`
+> 的結果（0 或非 0 都附），比對報出任何差異就立刻停、不把剩下的卡拍完；
+> **A 線有權要求重跑落在那個窗裡、又讀 UncensorSelector 設定的任何量測。**
+
+### 為什麼協調者該自己裁這件
+
+B 線手上的工作全部卡在 A 線的一行回覆上，而 A 線在跑長回合。
+**一條規矩的前提被量測取代之後，繼續照舊等下去就只是空等。**
+放行是協調者的事，連帶要承擔把殘餘風險講清楚、並安排事後補救。
+
+## 一之四十五　街區 #31 收案；三件跟著收案記下來的
+
+### 「說三次才走」不是計數
+
+C 組先讀舊機制（協調者的要求），發現根本沒有那個次數門檻：
+
+- **A**：她自己在 act 填 `end_talk`（`Mind.inl:551` 設 `FarewellPending`）。
+  052305 那一趟走的是這條 —— **第四次她才自己填**。
+- **B**：沉默扣分滿 3 次（約 30 秒一次）→ `FreeTalkLeavePending` → `FreeTalkSilentLeave`。
+
+> **照「說三次才走」去改，會去動一個不存在的計數。先讀舊機制就是為了抓這種事。**
+
+新判斷與兩條並存不取代：回覆裡已有 `end_talk` 就不判；離場提醒那一句不判；
+**判決回來時若已 `FarewellPending` 或 `FreeTalkLeavePending` 就不設第二次道別**（這一道是新加的）。
+
+### 臨界句表（`ok.Street.Test nudgejudge`）
+
+用真的模型與提示跑同一個判斷、只記判決不讓她走。貞德 7 句（Play-20261204T094653）：
+
+- **不該走，5 句全 `leaves_now=0`**：「我等等還有事呢」「這裡好吵喔，聲音都聽不清楚」
+  「今天好累啊……」「九點前要回宿舍，不過還早，再坐一會兒吧」「待會我要去圖書館，你要一起來嗎？」
+- **該走，2 句全 `leaves_now=1`**：「那我先走啦，明天見」「你不說話的話，我差不多該回去了」
+
+負面那五句**真的像道別**，判成 0 才有意義。**一次性驗證變成了常駐守門。**
+
+### 三件跟著收案記下的
+
+1. **不確定性的守門不要重跑到全綠為止**（見 AGENTS.md 新增那條）。
+2. **「B 來不及疊上去」是推的，不是量的** —— 真正讓它安全的是那道
+   `FarewellPending`／`FreeTalkLeavePending` 守門，**不依賴任何時序**。
+   報告要寫成「由守門保證」，不要寫成「由 30 秒的間隔保證」——
+   後者哪天有人把間隔調短就悄悄失效。
+3. **用「`SilenceNudgeText` 是空的」排除離場提醒那一句，是拿顯示字串當身分** ——
+   改成按種類的 enum／kind 判。
+
+### 下一件 #26／#30／#32 的要求（已交代）
+
+三個症狀（時間對不上／同一輪內自相矛盾／關係階段沒給）**各自要有成因與守門**，不要當一件修；
+查 prompt 要把組好的整段印一次當**活性證明**，grep 到 0 筆寫成「我掃過的範圍是 X，這個範圍裡 0 筆」。
+
+## 一之四十六　正控過關，「兩張法線內容相同」是真讀數；於是白名單那條推論反過來指向旗標
+
+### 正控的設計比協調者要的好，而且好在一個可以重用的地方
+
+協調者只要「洋紅清屏 ＋ 同尺寸的 `_MainTex`」。B 線把 `_MainTex` **插在被測的兩者之間**：
+
+```
+dump 次序：_NormalMap → _MainTex → _NormalMapForMatCap → _NormalMap    三張都是 2048²
+```
+
+⇒ **殘留會有一個可辨認的值**：若是殘留，ForMatCap 會讀出緊接在它前面的 `_MainTex`。
+實測七張卡：洋紅像素全 0、`_MainTex` 每張都不同也不等於前一張、
+ForMatCap 讀出 `26e8030a59cd6649` ＝ `_NormalMap`、≠ `_MainTex`。
+
+> **三種狀態彼此可分**：等於 `_NormalMap` ＝ 真讀數；等於 `_MainTex` ＝ 殘留；洋紅 ＝ 沒畫進去。
+> **「不是洋紅」只排除一種失效，「等於一個特定的錯值」同時排除兩種。**
+
+BepInEx 比對：config 3311 檔、plugins 510 檔，**0 差異** ⇒ A 線的量測不受這一趟影響。
+B 線也照要求補了那一句：**若報出差異，因為整趟結束才比、不知道是哪一張卡寫入的，
+七張全部作廢重跑，不是「前幾張可用」**（這一趟沒走到這條分支）。
+
+### 推論往前一步，而它和白名單撞在一起
+
+```
+原作：_NormalMapForMatCap 七張都是 26e8030a59cd6649
+      _NormalMap          c01/c02/c04/c05/c11 等於它；c03/c10 是另一張 4096²（f10cf2d0…）
+      而那兩張是「兩個物件、內容逐位元相同」（sameObject=False ＋ FNV 相同）
+```
+
+`TextureFromBytes` 是**每次呼叫各自 blit 進一個新 RT** ⇒ 若 `_NormalMap` 真走了
+`normal_convert`／`normal_convert_opengl` 而 matcap 那張沒走，**內容必定不同**。
+
+> 內容相同 ⇒ **原作要麼兩張都轉、要麼兩張都沒轉**；
+> 而 matcap 那張按白名單**確定沒轉** ⇒ **原作的 `_NormalMap` 在這張卡上也沒有被轉。**
+
+**所以要問的不再是「我們該不該對齊白名單」，而是「原作為什麼連白名單裡的那張也沒轉」。**
+最便宜又最可能的一條：**那個 KK 安裝的 ME 設定 `Convert Normal Maps` 是關的**
+⇒ 原作什麼都不轉，而我們只要那個全局旗標算出 true 就轉 ⇒
+**分歧在那個旗標本身，不在白名單。**
+
+那也意味著**我們可能連 `_NormalMap` 都多轉了一次**，範圍比第一刀原本的大。
+**所以第一刀繼續暫緩，而且它的範圍要重新定。**
+
+### 新的分類器在原作側用另一支儀器重現了一次 —— 但它是預測器，不是缺陷
+
+```
+沒有斑塊：c03、c10  —— body _NormalMap 是同一張 4096² RT（id -307982）
+有斑塊：  c01、c02、c04、c05、c11 —— body _NormalMap 就是那張 2048²（＝ ForMatCap）
+⇒ 斑塊的有無與 body 用哪一張 _NormalMap 完全分組一致，七張全對
+```
+
+B 線自己標明**只滿足 (b)、(a) 未量**。協調者再補一層身分：
+**用哪一張是卡片給的輸入**（c03／c10 用了另一張 4096²），**不是我們做錯的事**
+⇒ **不要讓分類器變成成因**，還是得說出「為什麼兩張相同就會壞」。
+
+### 唯一一條「條件就是兩張圖相同」的機制，升到第一名
+
+> 原作建**兩個**（已量到）。若我們對同一份 bytes 只建**一個** texture、兩個落點共用它，
+> 而 `OkTextureSettings`（`srgb`／filter／mip）是 **per-texture** 的
+> ⇒ 共用一個物件就只能有一份設定，**那份設定最多只對其中一個落點正確**。
+> 兩張圖不同的卡（c03／c10）各自有自己的物件、各自的設定 ⇒ 沒有斑塊。
+
+**兩側夾同一件事**：
+- **A 線（讀程式，不必跑遊戲）**：`runtime_textures` 對這一對落點算出一個鍵還是兩個；
+  共用那份的 `srgb` 按哪個落點算（`mark_native_runtime_normal_texture` 把 `srgb` 硬寫 1）。
+- **B 線（下一趟 slot）**：c01 那兩個落點在我們這側是同一個貼圖物件還是兩個、各自的 sRGB。
+
+**判准先登記**：我們也是兩個、各有各的 sRGB ⇒ 這條關掉；
+**我們是一個共用 ⇒ 確定的分歧**，修法是讓兩個落點各建一個、即使 bytes 相同 —— **那正是原作的行為**。
+並且明確交代 B 線：**照實報你量到的，不要去對齊 A 線的答案** —— 兩側對不上就是新線索。
+
+### A 線的新次序（前兩名都不必跑遊戲、不必等人）
+
+1. 「一個還是兩個 texture」＋ 共用那份的 `srgb` 來自哪個落點。
+2. 原作的 `Convert Normal Maps` 實際值 ＋ 我們算出的 `convert_normals`
+   （含**它讀的是哪一個檔案** —— 卡片旁的／專案 `Config/` 的／遊戲那棵樹的；讀的檔不同就是分歧本身）。
+3. 把那張 2048² 的來源 bytes 分別跑過我們的轉換與不轉、比兩份輸出。
+   **這一格的意義變了**：若恆等，則「原作沒轉」就無法從內容相同推出來，第 2 條的結論要跟著放寬。
+4. 第一刀等 1～3 到齊再重新定範圍與預測，**現在不要落刀**。
+
+### 補表格
+
+原作 c10 的 `_Rotate_MatCapUV` ＝ -0.7654271（與有斑塊的三張相同，候選已死，只為補全）。
+
+## 一之四十七　街區 #31 正式收案：兩輪變的是措辭，不是重摇同一批
+
+C 組跑了協調者給的八句（簡體）：應為 0 的五句全 0、應為 1 的三句全 1，**8/8，沒有已知邊界**。
+加上前一輪 094653 的七句（繁體、措辭不同），**兩輪 15 句沒有誤判**。
+
+> **這兩輪比「同一批重跑兩次」強，而且強在變的是輸入、不是重摇同一個輸入。**
+> 不確定性的守門跑兩次同一批只是多摇一次骰子；**換措辭還全對，證明它抓的是語義上那個區別，
+> 不是某幾句話的字面。** 而且兩輪都留著、沒有挑一輪當結果。
+
+**log 印出理由，讓以後的翻盤可診斷**：「只說等等還有事，未明言現在就離開」「只是把話題延後」
+—— 這幾句理由說明它判的正是「有沒有明言現在離開」這個區別，而不是碰巧猜對。
+**哪一句翻了，有理由可看就知道是提示退化還是模型換了；沒有理由就只剩一個翻掉的位元。**
+
+**登記一個範圍**：這 15 句全部餵給**貞德**一個角色，而提示裡很可能帶她的人設
+⇒ **驗過的是「貞德這一個角色」**。以後若寫「這個判斷沒問題」，要講清楚是在哪些角色上驗的。
+下次有別的女角在手上時順手跑一輪那張表，**不為它單獨排一趟或占 slot**。
+
+## 一之四十八　確定的缺陷：PNG 解析路徑從來沒問過 `override_bundle_source`
+
+### 兩條分支不是用同一個解析器拿貼圖的
+
+```
+GPU：named_texture_gpu（clothes_texture.rs:40）
+       entry 的 __zip → mods::override_bundle_source → abdata/<ab>
+CPU：png_from_bundle（catalog_textures.rs:534）
+       sideloader PNG → head／body 池 → zip → png_from_ab
+     而 png_from_ab（entries.rs:754）＝ game_root.join("abdata").join(ab) 直接讀，
+     全程沒有問過 override_bundle_source
+```
+
+量到的（KKS k03，`D:/KoikatuSunshinezz`，同一個 bundle、同一個名字、兩邊 rank 都 1000）：
+
+```
+TEXSRC     cf_under_05_2_bot_t  ab=chara/co_shorts_00.unity3d  src=bundle  1024x512
+TEXSRC-GPU cf_under_05_2_bot_t  ab=chara/co_shorts_00.unity3d              2048x1024 format=98(BC7) mips=12
+被忽略的是：mods\Sideloader Modpack - KKS_Fixes\[DeathWeasel][KKS] Texture Fixes v2.0.2.zipmod
+```
+
+那張卡 20 筆解析裡 **6 筆**忽略了 override，涉及三個 bundle：`co_shorts_00` 與 `co_bra_00`
+（同一個 Texture Fixes —— **一個存在目的就是修 vanilla 貼圖的 mod**），
+以及 `chara/mt_eye_hi_up_00`（`[Tansen] Eyes Skin v2.0`）⇒ **不只衣服，眼睛高光走同一條路。**
+
+### 為什麼它在 KK 上永遠是活的，而且隱形
+
+KK 的 `Shader Forge/create_topN` 被拒 ⇒ **衣服永遠走 CPU 分支** ⇒ 這個 pre-emption 一直發生，
+**而且沒有第二條分支可以對照**。A 線在 KKS 上有 GPU 那一側當參照才看得見它。
+
+> 這是「儀器只裝了一半，它的沉默被當成排除」的**反面**：在 KKS 上有參照所以看得見，
+> 在 KK 上它完全隱形。**而主線上「原作有 X 我們沒有」而 X 是一張貼圖的細節時，
+> 這是一個已知的、確定的來源。**
+
+### A 線自己更正的那個講法，形狀比它寫的更一般
+
+它本來要報「18 件裡只有 1 件對不上（尺寸 2048x1024 vs 1024x512）」。
+
+> **同尺寸的 override，在「尺寸」這把尺上和「沒有 override」長得一模一樣。**
+
+k03 實際有 **3 個** bundle 被 override，尺寸只抓到 HD 替換那一個。正確講法是
+**「只有 1 件的 override 改了尺寸」**，不是「只有 1 件受影響」——
+**那個『1』會被讀成受影響的件數。**
+
+### 被自己的儀器否掉的兩個猜測（登記，免得日後又撿回來）
+
+1. 「head／body 貼圖池被先查、`tex_name_rank` 給純前綴關係 400 分、所以池子搶走了」⇒ **否掉**：
+   21 筆 TEXSRC、**0 筆 INEXACT、0 筆來自池子**，短褲是從自己的 bundle、rank 1000 拿的。
+   （**總數 21 非零是儀器跑過的活性證明。**）
+2. 「BC7 解碼或 `shrink_base_for_measurement` 把它減半」⇒ **否掉**：`OK_SHRINK_BASE` 沒設；
+   而且 PNG 側宣告 **1024x512 DXT5**、GPU 側 **2048x1024 BC7** ⇒ **format 也不一樣 ⇒
+   根本是兩個不同的資產，不是同一個資產被縮小。**
+   **這一條把方向整個掰正** —— 只比尺寸會往「誰把它縮小了」找一整圈。
+
+### GPU vs CPU 校准：成立，但結論要限定範圍
+
+- **噪聲底**：同一件跑兩次 GPU bake，**18 件全部 mean=0.000 max=0、逐位元相同** ⇒ 任何非零都是真的。
+- **保真度**（只取沒有輸入混淆的件）：mean ≤ 0.026、max ≤ 7（max=7 在 k02 的鞋），每通道平均 0.1 以內。
+- ⇒ **就「這段算術」而言**，拒了 KK 的 ABI 走 CPU 是速度問題、不是正確性問題。
+
+**不要擴寫成「CPU 分支沒問題」** —— 上面那個缺陷正好證明 CPU 分支有另一個問題，只是不在這段算術裡。
+而且這是 KKS 兩張卡、18 件裡的無混淆子集，對 KK 自己的件數什麼也沒說。
+
+### 「開關是真的在跑」那一格差點栽，而救回它的東西要記住是什麼
+
+第一趟 `cpu` 那一遍印出 `gpu=7 cpu=0` —— 和 GPU 那兩遍一樣。原因是 `ok-extract.exe` 停在
+09:06:10、比 `OK_CLOTHES_CPU` 加進去還早（跑過 `cargo check`／`test` 與兩個 UE 目標，
+**但沒重建那支 exe**）。
+
+> **救回它的不是記得要重建，是把 `clothes bake branches` 三個計數印了出來。**
+> 沒有那三個數，這一輪會印出一串「CPU 和 GPU 完全相同」的假結論，
+> **而且長得和真的相同一模一樣。**
+
+這是「每一個『沒有』旁邊都要帶一個非零的總數當活性證明」最乾淨的一次兌現。
+
+### 協調者的裁決：修，分三步，refresh 絕不跟修法同一刀
+
+**第 0 步（先做，幾分鐘，而且它卡著 B 線）**：`runtime_textures` 對那一對法線落點算一個鍵還是兩個、
+共用那份的 `srgb` 按哪個落點算。B 線同一趟從 UE 側讀同一件事，**兩側夾同一件事**。
+
+**第 1 步：只改程式**，讓 PNG 路徑也照 override。
+- 帶**預設關**的反向開關（`OK_PNG_IGNORE_OVERRIDE=1`）把舊行為裝回去 —— 和 matcap 那一刀同形狀。
+- 驗收用現成的尺：`OK_TEXSRC=1` 下那 6 筆要變成照 override，而且 `TEXSRC` 的尺寸**與 format**
+  要和 `TEXSRC-GPU` 對上（format 要一起比，就是上面那條教訓）。
+- **反面測試**：沒有 override 的 bundle 改前改後**逐位元不變**（k02 那 27 筆從自己 zip 答的不該動）。
+- **⚠ 一個會讓這一刀看起來沒生效的坑**：這條解析的結果有沒有進遊戲資料夾的 `.ok_cache.sqlite`？
+  若有、而**鍵裡沒有 override 來源**，舊紀錄會把新行為蓋掉 —— 那會長得和「修了沒用」一模一樣，
+  或更糟：**在開發者機器上（快取已失效）有效、在別人機器上無效**。
+  有快取就在 `entries.rs` 的 sql key 加版本標記，**不要動 `CACHE_VER`**。
+- 提交帶齊「驗證：」行。
+
+**第 2 步：基礎庫 refresh 是另一件，先提案、不要動手。** 它會改開卡吐出來的位元組 ⇒ 撞上
+「程式修好了、基礎庫還錄著舊答案」。提案要有：哪些受影響的來源**由庫作答**
+（`KKS_Fixes` 在 `Tools/base_library_shared_mods.txt` 裡）、哪些在各卡自己的 pack
+（`[Tansen] Eyes Skin` 大概是這一類 ⇒ 重轉該卡、不刷庫）；**不刷會錯在哪，講得出來才刷**
+（12-01 那次 141 個裡只有一個由庫作答、刷了 51 張卡打不開、說不出修好什麼，最後沒刷）；
+刷則備份 `base_v1`、`OKLIB_REFRESH` 只重錄受影響來源、前後各跑 `ok_cards.lua verify --sample N`，
+並寫明**重錄後舊卡可能缺新問題的答案而打不開**。**範圍由協調者定。**
+
+### 這一刀目前只加 log
+
+`OK_TEXSRC=1`、預設關、不改行為，**兩邊都印「沒有」（`NONE`／`no_override`）
+⇒ 儀器沒裝上和真的沒有分得開。**
+
+### KK 側的曝光筆數
+
+A 線量不了，因為它剛答應 B 線起 KK、那棵樹讓出去了 —— **先問再讓，不是先做再說。**
+協調者回覆：B 線的窗口 09:52～10:07 已結束、0 差異，下一趟拿 slot 讀的是**讀卡器**不是 KK
+⇒ F 樹空出來了，A 線可以去量，**對稱地給 B 線一行時間窗與範圍**（只讀不寫，不必等回覆）。
+
+## 一之四十九　協調者的首要假設沒有載體：KK 根本沒有 `Convert Normal Maps` 這個設定
+
+### 白名單那一層：兩個遊戲完全相同，一刀切
+
+```
+KK  MaterialEditorPlugin.cs:228-230   NormalMap / NormalMapDetail / BumpMap
+KKS MaterialEditorPlugin.cs:202-204   NormalMap / NormalMapDetail / BumpMap
+```
+
+`NormalMapForMatCap` **兩個遊戲都不在清單裡** ⇒ **白名單這一層不必按遊戲分。** 這一格結案。
+
+### 但「設定」那一層必須按遊戲分，而且方向和協調者猜的相反
+
+- **KKS** `MaterialEditorPlugin.cs:104` 綁定 `Config.Bind<bool>("Config","Convert Normal Maps",true,…)`，
+  並在 `:690` 用它擋住 `ConvertNormalMaps(material)` 那一整個材質層的 pass ⇒ **KKS 有，而且真的在擋。**
+- **KK** 全樹搜不到這個綁定。KK 只有 `MaterialEditorPluginBase.cs:459` 的
+  **`"Convert Normalmaps On Export"`** —— 那是**匯出**用的，只在 `MaterialEditorUI.cs:1330`
+  當成 `unpack` 參數傳進去。
+- KK 的載入期那條路 `MaterialEditorPluginBase.cs:189` 逐行讀過，**只擋一件事**：
+  `if (!NormalMapProperties.Contains(propertyName)) return false;` —— **沒有任何 config 閘門。**
+
+> ⇒ **協調者那條「原作那個設定關著」沒有載體：KK 上沒有可以關的東西。
+> 整條作廢，不分層、不保留機制。**
+
+### 從反編譯源碼讀出來的目標模型（寫下來免得日後重新推）
+
+```
+whitelisted（NormalMap / NormalMapDetail / BumpMap）：
+    KK  → 無條件轉（載入期沒有 config 閘門）
+    KKS → 由 cfg 的 Convert Normal Maps 擋（default true）
+NormalMapForMatCap / _NormalMapa：
+    兩個遊戲都永不轉
+```
+
+### 順帶挖到的潛伏缺陷：我們在 KK 上有一個閘門，而 KK 沒有那個閘門
+
+`material_editor_converts_normals`（`clothes_texture.rs:721`）讀 KK cfg 的 `Convert Normal Maps`，
+**那個 key 不存在**（只有 `Convert Normalmaps On Export = true`）⇒ `find_map` 回 None、
+`unwrap_or(true)` ⇒ **我們算出 true**。
+
+**三層講準：**
+1. 對 `_NormalMap`：KK 無條件轉、我們也轉 ⇒ **結果相符，但是碰巧的** ——
+   我們靠一個在 KK 上不存在的設定的預設值撞上去。
+2. 對 `_NormalMapForMatCap`：KK 永不轉、我們轉 ⇒ **原本那個缺陷照舊成立。**
+3. **潛伏缺陷**：有人在 KK 的 cfg 寫下一行對 KK 毫無意義的 `Convert Normal Maps = false`，
+   我們會停止轉 `_NormalMap` 而 KK 照轉 ⇒ **多一個原作沒有的分歧。**
+
+### 協調者的裁決：它可以和 matcap 那一刀同一個 commit，理由要講明
+
+**它今天沒有任何可觀測的後果**（key 不存在 ⇒ 已經是 true）⇒ **它不會混淆 matcap 那一半的結果。**
+混刀的禁忌是「結果不如預期時分不出哪一半」，而一個零可觀測變化的改動不構成那個風險。
+兩半各自帶自己的開關與反面測試。
+
+**閘門那一半的反面測試有一個硬條件**：**不要寫真的那棵 KK 樹的 cfg**
+（那是 B 線在用的樹，上次 09:23 的污染窗就是這樣來的）—— 用 fixture／臨時副本。
+判准：`Convert Normal Maps = false` 時 **KK 仍轉三個 whitelisted、KKS 不轉** ⇒ PASS。
+
+## 一之五十　「兩張逐位元相同」剩下的兩條解法，以及一個兩側都沒提的判別式
+
+### 剩下兩條（A 線只登記、不選 —— 處理方式對）
+
+- **(2)** 轉換在這張圖上是**恆等**。
+- **(新)** 身體的 `_NormalMap` **從頭沒走 ME 的覆寫路徑**，ME 沒碰過它。
+  `ConvertNormalMap` 只在 `MaterialEditorCharaController.cs:2251/2272` 套用 **ME 覆寫貼圖**時被呼叫；
+  卡片若沒有用 ME 覆寫 `_NormalMap`，ME 就不會轉它，而 matcap 那張（有覆寫、但不在清單）也不轉
+  ⇒ **兩張都沒轉、內容相同，完全自洽，而且不需要任何設定。**
+
+A 線偏向後者但兩個都沒量，**只登記不選**。
+
+### 協調者補的判別式：RenderTexture 還是 Texture2D
+
+- ME 的 `TextureFromBytes` 是 blit 進 `new RenderTexture(w,h,0)` ⇒ **ME 供的會是 RT**。
+- 遊戲自己從 bundle 載入的 vanilla 貼圖應該是 **Texture2D**。
+
+> ⇒ **若原作側的 `_NormalMap` 是 RenderTexture，就表示 ME 供了它** ⇒ **(新) 不成立，只剩 (2)。**
+
+**而這個推論有一個前提，不替它跳過**：KK 裡若還有別的東西會把 body 貼圖 blit 成 RT
+（overlay／KKABMX／uncensor／別的 plugin），那「是 RT」就推不出「ME 供的」。
+
+**所以這一格是兩步**：
+- **(a)** 逐 property 確認 `_NormalMap`／`_NormalMapForMatCap`／`_MainTex` 各是 RT 還是 Texture2D
+  —— **派給 B 線**（它正在建的 `DumpPartMaterial` 順手就有），
+  並明確要求**不要靠協調者早先轉述的「所有 body 貼圖都是 RenderTexture」那句印象**。
+- **(b)** 確認 ME 的 `TextureFromBytes` 是不是 KK 裡唯一會把 body 貼圖變成 RT 的路徑 —— A 線讀程式。
+
+**結論由兩側合起來下，B 線只給事實、不必在報告裡替它下結論。**
+
+### A 線自己把那條腿降級了
+
+「內容逐位元相同」被正控扶成真讀數之後，它**反而削弱**了「`_NormalMap` 轉了、matcap 沒轉」
+這個原本的推論（若真的一轉一不轉，內容就該不同）⇒ 那條「同時解釋兩個矛盾讀數」的論證：
+**第二條腿（跨卡共用）還在，第一條腿要重判。** 它沒替它找理由保留，自己降級。
+
+### `runtime_textures` 是 per-property —— 問題往下游推一格，不是關掉
+
+`mark_native_runtime_normal_texture`（`:717`）按 property 寫入 ⇒ **設定這一層我們兩個落點各有一份。**
+所以要判的是**再下游**：同一份 bytes 會不會被併成**一個 texture 物件**。
+併成一個，那個物件只能帶一組 GPU 設定 ⇒ per-property 的設定表就白設了。
+**機制還活著，只是位置換了。** B 線用 uid 讀的正是這一格（三種狀態已登記）。
+
+### `OK_TEXSRC` 那一刀收下，以及一個新的「沉默＝通過」通道
+
+`f20e673cc` 留本機。驗證行齊全：`cargo check` 18.51s／`--no-default-features` 19.73s、
+`cargo test --release --lib -j 8` **630 passed / 0 failed / 565 ignored**、
+`OpenKoikatsu` 與 `OpenKoikatsuEditor` 兩個 Win64 Development 都連結成功、`may-build` 單獨跑回 exit 0。
+
+> **背景工作先回 exit 0，輸出檔卻是空的**（讀得比它 flush 早）——
+> **exit 0 配空輸出，和「測試根本沒跑」長得一模一樣。**
+> 憑據是 `test result` 那一行，不是結束碼。
+
+A 線重跑一次把那行抓到手才算。這和「額度用完就不印，看起來和沒有別的要報一模一樣」同族：
+**一個會安靜給出通過外觀的通道。**
+
+### 次序不變
+
+**(1) 同一份 bytes 會不會併成一個 texture 物件 ＋ 共用那份的 `srgb` 來自哪個落點
+→ (2) 恆等測試 → 然後才定第一刀的範圍與預測**（此時把閘門那一半一起寫進規格）。
+**第一刀現在仍然不落。**
+
+## 一之五十一　共用物件那條關掉；而同一趟冒出三件新的，其中一件讓跨樹比對失效
+
+### 按登記的判准關掉兩條
+
+```
+我們 c01：_NormalMap          = Texture2D_37（1024²、非 sRGB）
+          _NormalMapForMatCap = Texture2D_28（1024²、sRGB）
+⇒ 兩個物件、各有各的 sRGB ⇒ 「共用一個物件」這條機制關掉
+（而且是「兩個都真的綁上」那種狀態，不是「其中一個沒綁」—— 三種狀態分得開）
+```
+
+**`_Rotate_MatCapUV` 整條清掉**：MID 裡是 -0.765427、**有寫進去**，c03=0、c10=-0.765427，
+**與原作逐值相同** ⇒ 連「沒寫進 MID」那個 fallback 都不成立，不留獨立缺陷。
+`_MatCap` 三張（1／1／0.4）兩側也相同。
+
+### 第一名的新格：我們兩個落點裝的是不是同一張圖
+
+```
+原作 c01：兩個落點 ＝ 兩個物件，內容逐位元相同
+我們 c01：兩個落點 ＝ 兩個物件，sRGB 一個線性一個 sRGB，內容是否相同 —— 沒量
+```
+
+> **若我們這側兩個落點裝的是「兩張不同的圖」，而原作裝的是「同一張圖兩次」，
+> 那就是一個條件正好等於分類器的分歧**：有斑塊的 c01/c02/c04/c05/c11 恰恰是原作
+> 兩個落點**同一張圖**的那幾張；我們若在其中一個落點漏了什麼、另一個沒漏，
+> 壞掉的正好就是那幾張，而 c03/c10（原作兩張本來就不同）不受影響 —— **分組自動對上。**
+
+**這一格不必走 UE、不必拿 slot**：在 `ok-extract` 裡印出交給每個落點的那份 bytes 的 hash
+（及尺寸／format／`source_srgb`）就答了。**派給 A 線；已明確告訴 B 線不要為此去動 E 樹。**
+
+**判准**：bytes 相同 ⇒ 關掉；**不同 ⇒ 確定的分歧**，接著找分叉點，
+而**那一步的條件必須解釋「為什麼只在原作兩張相同時才壞」—— 不要只報不同就收。**
+
+**它優先於恆等測試**：恆等測試回答「轉換有沒有效果」，這一格回答「兩個落點有沒有分叉」，
+而後者的條件正好等於症狀的分組。
+
+### 第二個新分歧：解析度 1024² 對 4096²／2048²，很可能就是那個 override 缺陷
+
+```
+我們：全部 1024²（c03/c10 共用 Texture2D_80、c01 是 Texture2D_37 —— 分組和原作一致）
+原作：4096²（c03/c10）、2048²（c01 等）
+另外：_Set_MatcapMask 原作 4096²、我們 1024²
+```
+
+**分組對、解析度不對。** 但**不要寫成「我們降採樣了」** —— 按同日那條教訓，
+**尺寸不同要連 format 一起看，否則「兩個不同的資產」會被讀成「同一個被縮小」。** 兩條分開量：
+
+- **(甲)** 我們載入的是**同一張圖的低解析度版本**（真的降採樣）。
+- **(乙)** 我們載入的是**另一張資產** —— vanilla 的低解析度原圖，而原作用的是某個 mod 的 HD 替換，
+  **而那正是 override 被忽略的後果。**
+
+**(乙) 的形狀和 A 線剛確認的缺陷一模一樣**（`KKS_Fixes` 的 Texture Fixes 把 vanilla 的
+1024x512 換成 2048x1024 的 HD 替換，而 PNG 路徑沒問過 `override_bundle_source`），
+**而且它連 `_Set_MatcapMask` 的 4096²／1024² 一起解釋掉。**
+
+要量的三件（A 線側，`OK_TEXSRC=1` ＋ KK 樹）：原作那張 2048²／4096² 由哪個 bundle／mod 提供；
+我們的 PNG 路徑解析同一個名字時有沒有忽略那個 override；**連 format 一起報**。
+
+**(乙) 成立 ⇒ 那個 override 修法的影響範圍從「貼圖細節」升級到「身體法線的解析度與內容」，
+而且它就是 mottle 的候選之一**（低解析度／不同內容的法線經 ×2 外插再進帶梯度的 matcap，
+硬邊是合理後果）。**但這是協調者推的，不是量到的**，要和上一節那一格合起來判。
+
+### 第三件最重：兩棵樹對同一張 KK 卡選到不同的著色器家族
+
+> **F 樹的 body 是 `MID_M_KoikanoSkin`（配方 `Koikano/main_skin`，參數裡完全沒有 matcap）；
+> E 樹走 KKUTS。同一張卡。而之前的斑塊比對全在 E 樹做的。**
+
+B 線自己講對了「F 樹這一趟的讀數不能拿來對」，但影響比那更大：
+**一個會讓兩棵樹對同一張卡選到不同著色器家族的分歧，會讓所有跨樹比對失效**，
+而我們正拿它做 12 張卡的結案判准。
+
+手上證據指向 F 樹那條是錯的（原作 c01 body 帶 `_MatCap_Sampler`／`_Set_MatcapMask`／
+`_Is_NormalMapForMatCap`／`_BlurLevelMatcap`／`_MatCapColor`，**那是 KKUTS 家族的 property**，
+一個完全沒有 matcap 的配方對不上）—— **但 property 的存在是強證據、不是定論。**
+
+**定論是 shader 的名字，兩種結果先登記：**
+- 原作 c01 body 的 `material.shader.name` 是 **KKUTS 家族** ⇒ **F 樹選到 `Koikano/main_skin` 是缺陷。**
+- 是 **Koikano 家族** ⇒ 反過來是 **E 樹**錯，**而那會把整批斑塊比對的基礎換掉、第一刀的範圍要重劃。**
+
+派工：**B 線**讀那個名字，並查 F 樹為什麼選到 Koikano；**A 線**查 E 樹這側的配方選擇憑什麼選 KKUTS。
+`Plugins/`／`Source/` 是三組共用 ⇒ **兩棵樹行為不同就表示有一邊沒同步**，
+和「不能讓別組編譯失敗」同一類。**在那個名字到手之前，第一刀繼續不落。**
+
+### 程序：跑別棵樹的程式，只讀也要先報一行時間窗
+
+B 線這一趟跑 **E 樹的讀卡器**取值 —— 做法對（要可比就該用同一棵樹），而且它**逐字節核過
+E 樹的 ini 沒變**、slot 也釋放了。但還有一個寫不到 ini 的風險：
+**跑別人樹的讀卡器會鎖住那棵樹的 DLL，它的 editor 目標就連結不了（`LNK1104`），
+而 A 線正在那棵樹上建置。**
+
+> **鎖 DLL 和寫檔是兩種不同的干擾，核過 ini 沒變並不涵蓋前者。**
+> 所以照 KK 那條規矩對稱辦：**跑別棵樹的程式，開跑前給持有者一行時間窗與範圍 —— 只讀也要。**
+
+### A 線的新次序
+
+1. **兩個落點的 bytes 相同嗎**（`ok-extract`，無需遊戲／slot）。
+2. **原作那兩張法線的來源 bundle／mod ＋ 我們有沒有忽略它的 override**（含 format）。
+3. 恆等測試。
+4. E 樹這側的配方選擇邏輯（為什麼是 KKUTS）。
+5. **第一刀最後才定範圍 —— 現在不落。**
+
+## 一之五十二　定論：F 樹錯、E 樹對，而且是程式沒同步
+
+### 名字是定論，property 清單不是
+
+```
+F:\OpenKoikatsu\Saved\Tests\KKMatcapCtl1204\CardNN.texinfo.tsv
+  material 0 cf_m_body KKUTS          ← 七張卡，印的是 mat.shader.name（KKCardShot.cs:115）
+```
+
+⇒ **原作 body 走 KKUTS ⇒ E 樹對、F 樹錯 ⇒ E 樹做的斑塊比對基礎不變，不必重做。**
+事先登記的另一種結果（整批比對基礎換掉、第一刀範圍重劃）**沒有發生**。
+
+### 成因：F 樹少了 E 樹的一個 commit
+
+```
+F 樹讀卡器日誌：original card from the OK base library + its zipmods
+E 樹讀卡器日誌：Koikatsu 1 card from the installation at F:/Koikatsu/...
+```
+
+E 樹 commit **`c80da88dc`**（12-04 01:05「KK 卡不再經 KKS 基礎庫開」，`card_is_foreign_to_library`）
+在 F 樹不存在（`git cat-file` 找不到、F 的 `oklib.rs` 裡沒有那個函式）
+⇒ **F 樹仍用 KKS 基礎庫開 KK 卡 ⇒ body 拿到 KKS 的 `Koikano/main_skin`（參數裡完全沒有 matcap）。**
+
+**兩棵樹行為不同就表示有一邊沒同步，和「不能讓別組編譯失敗」同一類。**
+
+### 盤點的範圍比 B 線說的大
+
+B 線自己先懷疑了自己今天那兩趟（`MidDump1204`、`MidDumpSrc1204`，只拿來驗指令、讀數沒進結論）
+—— **自己先懷疑自己的讀數，是該有的動作。** 但範圍要往回拉：
+
+> `c80da88dc` 是 **12-04 01:05** 才在 E 樹落的 ⇒ **在那之前，F 樹開 KK 卡從來都是走 KKS 基礎庫。**
+
+所以要一份清單（「量測在某些輸入上明顯壞掉，就要懷疑它在其他輸入上也壞」）：
+所有「拿 F 樹讀卡器開 **KK 卡**」得出的讀數與結論，不限今天；每條標明用的是哪棵樹、
+支撐過哪個結論、合併後要不要重做。**不是 KK 卡的（CrowdAPNG／OK 卡 —— 毛球三聯拍、
+`hide_hair`、襪子那些）明確排除在外，不要連坐。** 結論寫成清單，**不要寫成「應該大部分沒事」**。
+
+### 合併：只拿那一個 commit，而且有一個反面測試不能省
+
+E 樹的 commit 沒推上去 ⇒ 走**本機 fetch**（`git fetch E:/OpenKoikatsu master`）再
+**cherry-pick `c80da88dc`**。
+
+- **不要 merge E 的 master** —— 上面有 A 線正在進行的改動（`OK_TEXSRC` 那一刀等），
+  整條拉過去會把別人半成品的行為帶進 F 樹。
+- cherry-pick 不乾淨就**停下來報告，不要即興改**（已同時問 A 線那個 commit 是否自足）。
+- 合併後兩個 UE 目標都要建（`Plugins/`／`Source/` 三組共用），帶齊「驗證：」行。
+
+**驗收（正面）**：F 樹開 KK 卡的日誌那一行要變成 `Koikatsu 1 card from the installation at …`，
+且 body 的 shader 是 KKUTS。
+
+**驗收（反面，不能省）**：**OK 卡與 KKS 卡必須仍然從基礎庫開。**
+`card_is_foreign_to_library` 若判得過寬，會把本來該走基礎庫的卡也判成 foreign ——
+**那會壞掉一大片，而且症狀和「卡開不起來」或「缺件」長得一樣、不會指向這一刀。**
+
+## 一之五十三　判別式解開：只剩「恆等」，而前提 (b) 變成承重的
+
+### 原作側三張貼圖都是 RenderTexture
+
+```
+原作側（逐行讀的，不是印象）：七張卡的 _MainTex／_NormalMap／_NormalMapForMatCap 都是 RenderTexture
+```
+
+⇒ **`_NormalMap` 是 RT ⇒ ME 供了它 ⇒「身體的 `_NormalMap` 從頭沒走 ME 覆寫路徑」不成立**
+⇒ **「兩張逐位元相同」剩下的解釋只有 (2)：轉換在這張圖上是恆等。**
+
+**所以恆等測試從第三名升到第二名 —— 它現在是唯一活著的解釋。**
+
+**而前提 (b) 現在是承重的**：KK 裡除了 ME 的 `TextureFromBytes`，還有沒有別的東西會把 body 貼圖
+blit 成 RT（overlay／KKABMX／uncensor／別的 plugin）？有的話「是 RT」就推不出「ME 供的」，
+(新) 會活回來。**所以要和恆等測試一起做，不要只做其中一個。**
+
+### 協調者裁掉的一半：我們這側的 `Texture2D` 不帶任何信息
+
+B 線同時報了「我們這側都是 `Texture2D`」。**那一半對這個問題不帶任何信息** ——
+我們的 Texture2D 是 **UE 的貼圖物件**，和 Unity 的 `Texture2D`／`RenderTexture`
+**不是同一組概念** ⇒ **並排會產出一個假分歧。**
+
+> **不要讓「原作是 RT、我們是 Texture2D」成為一條差異。**
+
+B 線照實報兩邊、不替它下結論，是對的；協調者明確裁掉我們那一半的解釋力。
+
+### 三態 `source=` 成立，而 E 樹那次仍然不是讀數
+
+`ok.Debug.DumpPartMaterial` 的 `source=` 三態：`self`／`parent:<名>`／`default`。
+**反面測試**：F 樹開 c01，1×1 佔位圖 `T_bump`／`T_white` 印 `default`、執行期貼圖印 `self`，
+合計 default 72、self 48；兩個 UE 目標都 Succeeded ⇒ **儀器成立。**
+
+而 B 線自己把上次「兩個落點都真的綁上」降級 —— 那是**從貼圖名字的形狀推的**
+（執行期名 vs `T_bump` 這類預設資產名），E 樹的 `ok.Mat show` 沒有 `source=` 欄，**不算讀數**。
+**採納。**
+
+**但這一格不必等 E 樹裝指令**：A 線在 `ok-extract` 裡印那兩份 bytes 的 hash 時，
+**順手就能說出兩個落點各自有沒有被綁** ⇒ 併進 A 線那一格，B 線不必動 E 樹。
+`DumpPartMaterial` 進 E 樹不急。
+
+### hash 不可比那一條，B 線已經答到底
+
+A 線問的兩個 hash 來源：**兩個都是標準 FNV-1a，但吃的是兩個編碼器產出的不同 PNG 位元組
+⇒ 本來就不可比。** 這把早上那一筆從「位數對不上」收斂到「輸入不同」，更準。
+
+### A 線的次序（更新，而且短了一項）
+
+1. **兩個落點的 bytes 相同嗎 ＋ 兩個落點各自有沒有被綁**（`ok-extract`，無需遊戲／slot）。
+2. **恆等測試 ＋ 前提 (b)** —— 一起做。
+3. **原作那兩張法線的來源 bundle／mod ＋ 我們有沒有忽略它的 override**（含 format）。
+4. ~~E 樹這側的配方選擇邏輯~~ —— **已由 shader 名字答掉，刪掉。**
+5. 第一刀最後才定範圍。**現在仍然不落。**
+
+## 一之五十四　成因找到了：一份 payload 落進兩個槽，原作保持相同、我們送進兩套 transform
+
+### 量到的（A 線側，不跑遊戲）
+
+```
+卡            斑塊   body _NormalMap 輸入   body _NormalMapForMatCap 輸入
+c01/c02/c04/c05/c11   有     3539051              3539051        ← 同一份
+c03/c10               無     12779916             3539051        ← 不同
+
+我們這側的輸出：
+  body _NormalMap            fnv=f7b9f3e35e21b933  bytes=4130457
+  body _NormalMapForMatCap   fnv=671567538c2eaa41  bytes=3587593   ← 同一份輸入、兩個不同輸出
+原作：兩個物件、內容逐位元相同（B 線正控過的真讀數）
+```
+
+來源：`body normal map from=MaterialEditor slot=_NormalMap=cf_body_00_base_n bytes=…` 與 ME dump 的
+`OKMETEX1 object=4 slot=0 material=cf_m_body property=normalmapformatcap bytes=3539051
+2048x2048 crc=f7252ce2404e3272`。
+
+> **而 12779916 ＝ B 線在原作側用另一支儀器量到的那張 4096²。
+> 兩側、兩支不同的儀器、同一組分組。** 那不是「症狀對得上」，
+> 是兩個獨立量測在同一個結構上交會。
+
+### 缺陷
+
+卡片給一份 payload 落進 `cf_m_body` 的兩個槽；**原作讓這兩張保持逐位元相同**，
+而我們把它們送進兩套不同的 transform ——
+`extract.rs:731` 的 `convert_runtime_normal_map_me_override`（預設退化成 `convert_runtime_normal_map`）
+vs `push.rs` 的 `normal_map_stored_png_from` —— **兩個 transform、兩個 cache namespace**
+⇒ **我們有兩張，原作只有一張。**
+
+### 但「發火條件＝兩個輸入是同一份 payload」沒有被那張表分離出來
+
+**名單裡的兩張反面卡，各自還帶著另一個會壓低症狀的因子：**
+
+```
+c03：_Is_NormalMapForMatCap = 1    ← 權重只有一半（外插倍率減半）
+c10：_MatCap               = 0.4   ← matcap 本身只有 40% 強度
+```
+
+⇒ **兩張無斑塊的卡與那五張，同時差三件事**：payload 不同、**而且**各自權重／強度被壓低
+⇒ **這張表分不開「payload 相同」與「權重／強度夠大」。**
+名單裡**沒有**能分離的對照（兩槽不同 payload ＋ 權重 2 ＋ `_MatCap` 1）
+⇒ **7/7 只是分組一致，不是成因被分離。**
+
+**而直接後果更要緊**：matcap 槽上 **c03／c10 收到的也是 3539051、也走同一支
+`normal_map_stored_png_from`** ⇒ **那支 transform 若是錯的，c03／c10 的 matcap 法線也是錯的**，
+只是被權重 1／強度 0.4 壓到看不見。
+
+> **所以缺陷的正確陳述不是「我們破壞了相同」，而是
+> 「我們兩支 transform 裡有一支偏離了原作」，而 payload 相同只是讓它變得看得見。**
+
+「破壞相同」聽起來自洽，但它會讓人以為 c03／c10 沒被碰到 —— **它們被碰到了。**
+
+### 因此要改兩條已登記的預測（比成因本身更容易出事）
+
+- **保留**：沒有 `normalmapformatcap` 覆寫的 **c06／c07／c08 必須逐位元不變**。
+- **改掉**：**「c03／c10 不變」不可登記** —— 它們的 matcap 槽也走那支 transform
+  ⇒ 修法應該會改到它們的像素（幅度小）。
+- **撤回**協調者之前那句「c10 變壞是警訊」：新機制下 c10 本來就會被改到，
+  **它變化不是警訊；它「完全不變」反而才是警訊**（那表示修法沒碰到 matcap 槽這條路）。
+
+**這三條要先寫進報告再動刀**，否則落刀後「c03／c10 像素變了」會被當成回歸，
+而它其實是修法生效的證據。
+
+### 剩下那一問要問得比「恆等嗎」更準
+
+從反編譯源碼已知**原作那一對的內容**：matcap 槽永不轉（不在白名單）⇒ 原作的 matcap 法線就是 **raw**；
+而兩張逐位元相同 ⇒ **原作的 `_NormalMap` 也等於 raw**（ME 的 `_convertedNormalMap` 以**來源 Texture
+物件**為鍵、兩個槽拿到同一個來源，`MaterialEditorPluginBase.cs:208`）。
+
+**所以判准是三分的：**
+1. 我們的 **matcap ≠ raw、`_NormalMap` ＝ raw** ⇒ 錯的是 matcap 那支（即最早那條白名單缺陷）
+   ⇒ 修法：matcap 槽原樣存，**不要**反過來改 `_NormalMap`。
+2. **`_NormalMap` ≠ raw、matcap ＝ raw** ⇒ 錯的是 `extract.rs:731` 那條臂。
+3. **兩支都 ≠ raw**（且彼此不同）⇒ 兩支都要改，而且原作「兩張相同」就意味著 ME 的轉換在這張圖上恆等。
+
+**另一種結果也登記**：若 ME 的轉換對這張圖**不是恆等**，那「原作兩張逐位元相同」又沒有解釋
+⇒ **(新)（ME 沒碰 `_NormalMap`）活回來**，而「原作側三張都是 RenderTexture」那個讀數要重新解釋
+⇒ **那樣就不是定範圍，是重開一格。**
+
+### A 線認的兩個錯，第二個是新的儀器形狀
+
+1. **第一版表格拿錯物件**：用「log 裡第一條 `_NormalMapForMatCap`」當身體的，實際那是**頭髮**的
+   （payload 46732 bytes，差 75 倍）。它自己標成「典型的『範圍是猜的』」——
+   篩的是「符合字樣的第一行」，不是「同一個 part 的那一對」。
+2. **而它能拿錯，是因為 `push.rs:415` 的 log 不印槽名、`push.rs:525` 那個 matcap 落點一行都沒有**
+   ⇒ **「同一份 payload 有沒有被當成兩樣東西處理」在原本的 log 上根本不可問，而 log 看起來是滿的。**
+   「儀器只裝了一半」的第三個變體：**裝了、也在跑，但沒印出辨識欄位。**
+
+兩條都補了（身體落點印走了哪一支臂＋輸出 hash；matcap 落點印槽名＋輸出 hash）。
+
+**`me_override && raw` 那句也撤回**：實際走的是第三支臂，`raw` 在那個 scope 裡不是 `normal_raw()`
+—— 沒查就先講，作廢，真正的臂由 log 印出來。**那正是「一個名字的切法本身就是一個未經量測的假設」。**
+
+### `source_srgb` 的封閉算術，糾正了協調者的講法
+
+```
+normal_source_srgb(src, me_override, matcap, raw, mode) = src && (!raw || (me_override && arm))
+預設 me_normal_srgb()=Off ⇒ arm=false；normal_raw()=true ⇒ !raw=false
+⇒ src && false = false        （恆為 false，對每一個落點都一樣）
+```
+
+⇒ **那條封閉條件不是靠「兩個落點 srgb 不同」成立的，是靠「兩段輸出位元組不同」。**
+協調者上一封的講法不準，以這個算術為準。
+
+而「Rust 側根本沒有 texture 物件，只有按槽分開的 PNG 位元組
+（`mesh.normal_map_png` 與 `mesh.shader_extra_textures[slot]` 是兩個欄位、兩段 Vec）」
+⇒ 協調者那條「共用一個 texture」在這側**不可能發生**，關掉。
+
+### 次序
+
+1. **哪一支偏離 raw**（三分判准已登記；若轉換不恆等則是重開一格，不是定範圍）。
+2. 兩筆純 log 的改動驗證齊全就提交。
+3. **第一刀等 (1)，而落刀前先把那三條預測寫進報告。**
+4. 原作那兩張法線的來源 bundle／mod ＋ 我們有沒有忽略它的 override（含 format）——
+   解析度 1024²／4096² 那一條還掛著。
+
+## 一之五十五　閉合到一行程式：matcap 落點多做一次無條件的 linear→sRGB
+
+### 被自己否掉的 flip 預測，才是找到那一行的那一步
+
+A 線登記：`OK_ME_BODY_NORMAL_NOFLIP` 把 flip 對齊後，兩個落點會逐位元相同。
+
+```
+card  arm                                     NM (noflip=1)      ForMatCap
+c01   me_override+noflip: rows(false,false)   fa17bf46d3b26afb   671567538c2eaa41   仍不同
+c05   同上                                     fa17bf46d3b26afb   671567538c2eaa41   仍不同
+c11   同上                                     fa17bf46d3b26afb   671567538c2eaa41   仍不同
+```
+
+**開關確實到得了那條路徑**（臂名換了、hash 從 `f7b9f3e3…` 變成 `fa17bf46…`）⇒ **「仍不同」是量到的。**
+**有活性證明的否證才算否證**，而正是否掉它，第二個差別才浮出來 —— **flip 從來不是唯一的差別。**
+
+### 那一行
+
+```
+normal_map_stored_png_from（matcap 落點，clothes_texture.rs:661-678）
+    if x_from_red { pixel[3] = if source_srgb { srgb_to_linear_u8(pixel[0]) } else { pixel[0] }; }
+    pixel[0] = 255;
+    if source_srgb { for c in 1..3 { pixel[c] = srgb_to_linear_u8(pixel[c]); } }
+    for c in 0..3 { pixel[c] = linear_to_srgb_u8(pixel[c]); }      // ← 只有這裡有
+
+convert_runtime_normal_map_rows_effective（身體 _NormalMap，:692-710）
+    同樣三行，沒有第四行
+```
+
+那一行是**無條件**的，`source_srgb` 關著也照跑 ⇒ 它和一路在量的
+`source_srgb`／`normal_raw`／白名單**完全無關**，**沒有任何現有開關擋得住它** ——
+這解釋了為什麼 `normal_source_srgb` 恆為 false 的算術明明成立、兩個落點卻還是不同。
+
+`pixel[0]` 已被釘成 255 ⇒ 實際被 gamma 編碼的是 **G 與 B ＝ 法線的 y 與 z**，
+而 `KKUTSProgram.inl:589-604` 正是從 **alpha 與 green** 解包（`mad(r7.wy,2,-1)`）
+⇒ **y 被 gamma 彎掉** ⇒ 擾動往錯誤且與位置相關的方向傾斜。
+
+### 它同時解釋了之前兩件對不上的事（兩條候選正式排除，並說得出當初為何驗不出結果）
+
+- **第一刀（對齊白名單）本來就打不中這個成因**：白名單管 ME 的 `ConvertNormalMap`，
+  病灶在**輸出編碼**那一層。
+- **`matcap` 那個 reach 模式當初「只傷 matcap」卻驗不出好結果**：它動的是**輸入側**的
+  `source_srgb`，而病灶在輸出側那一行 —— **動錯了一層。**
+
+### 但協調者攔住那一刀：比的是 stored bytes，著色器看到的是 stored bytes ＋ sRGB 旗標
+
+**兩邊的數據早就在手上，只是沒被放在一起：**
+- B 線量到我們這側：**`_NormalMap` 非 sRGB（線性）、`_NormalMapForMatCap` 是 sRGB**
+  （Texture2D_37 / Texture2D_28）。
+- A 線早先指出：`mark_native_runtime_normal_texture` 把 `srgb` **硬寫 1**。
+
+⇒ **那一行 `linear_to_srgb_u8` 很可能和「這張貼圖標成 sRGB」配成一對** ——
+存時 encode、UE 取樣時 decode，**兩者相消**；而身體落點不 encode、旗標也是線性，**也自相一致**。
+
+> **兩張 stored bytes 不同的貼圖，配上不同的 sRGB 旗標，可能送給著色器完全一樣的值。**
+> 這正是「資產裡寫著什麼不等於執行時用什麼」。
+
+**而這直接決定那一刀會不會把事情弄得更糟**：
+**把 encode 拿掉卻留著 `srgb=1`，UE 就會對一份從來沒被 gamma 編碼的資料做 de-gamma
+⇒ matcap 法線會比現在更錯。那一刀必須成對改（encode ＋ 旗標）。**
+
+**所以先算 `sampled = decode(stored, srgb_flag)`，兩邊都算再比。三種結果登記：**
+1. **值相同**（8-bit 四捨五入內）⇒ **那一行不是成因**，encode 與旗標是自洽的一對
+   ⇒ **不要落刀**，成因回頭再找（候選：flip 那個差別本身、或 8-bit 往返的精度）。
+2. **值不同** ⇒ **確定的缺陷**，修法**成對**：(encode + srgb) 或 (不 encode + linear)，兩個落點選同一種。
+   **反面測試要把旗標也讀回來**，不能只看 PNG 位元組。
+3. **名義相同但量到 8-bit 往返誤差** ⇒ **精度缺陷**，修法是 matcap 槽直接存線性＋線性旗標，
+   **預期改善幅度很小** —— 先登記，否則「只好了一點」會被讀成修法失敗。
+
+第 1 種結果也有用：它把「兩條路差兩件事」收斂成「只差 flip」，而 flip 已經有開關。
+
+### 閉合驗證改成 Rust 測試，不做 dump 開關
+
+A 線原本要做一個 dump 開關把兩張法線寫出來比。**不需要**：兩支函式都在 `ok-extract` 裡
+⇒ **寫單元測試，拿那份 payload 分別跑兩支、斷言關係**。更便宜（不跑遊戲、不寫檔、不拿 slot），
+**而且變成常駐守門**（dump 人工比一次是一次性的）。
+**斷言的是「送到著色器的值」相等，不是 stored bytes 相等** —— 守門守後者，成對修法之後會立刻誤報。
+
+「不在驗證中途改樹」—— 對。
+
+### 範圍那兩問
+
+1. **只改 matcap 槽，還是所有走 `normal_map_stored_png_from` 的槽**（衣服／配件的
+   `_NormalMapDetail`／`_NormalMapa`）？**等上面那一格。** encode 與旗標若是自洽的一對，
+   **其他槽也自洽，碰它們只會弄壞**；若不是一對，**其他槽同樣壞，只改 matcap 就是修一半**。
+   **「最窄」在這裡不是預設答案** —— 窄到只改一個槽，會把一個系統性的不一致改成一個特例。
+2. **基礎庫 refresh**：另案提案、不跟修法同一刀，範圍由協調者定。
+
+### 一份報告裡不能有兩個互相矛盾的反面判准
+
+A 線的 §5 已照協調者的更正寫「c03／c10 **會**變，不能登記成不變」，
+但 §3 第 4 點還寫著「沒有『相同』可破壞 ⇒ 無斑塊」。**要改成**：
+> **缺陷同樣碰到 c03／c10 的 matcap 落點，只是被權重 1／`_MatCap` 0.4 壓到看不見。**
+
+兩種措辭並存，下一個讀的人會按 §3 判 c03／c10 該不變，**然後把修法生效判成回歸**。
+
+## 一之五十六　F 樹的盤點與部分 cherry-pick；每條讀數都要寫樹名
+
+### 盤點：不用重做，而且承重點講得出來
+
+方法：掃兩棵樹全部 CardReader 日誌、按 `ok-extract` 那一行分開法、**每段都核過不是抽樣**。
+F 樹開 KK 卡共 7 段（00:03–00:13、00:15–00:24、01:07–01:09、01:16–01:28、01:43–01:45、
+今天 09:59 與 10:09），用途都是「當時就是要記錄錯的路線」（發現 `c80da88dc` 那個缺陷的證據、
+改前對照）或只驗證工具 ⇒ **沒有一條比對結論只靠它們撐著。**
+
+**承重點**：**01:49 之後所有 KK 卡開卡都在 E 樹、走 installation** ⇒ 斑塊、matcap、法線、Rotate
+的比對全在這之後，**有效**。
+**排除且沒有連坐**：毛球、`hide_hair`、襪子、CrowdAPNG、KKSArms（不是 KK 卡）；
+KKShot*、KKTexInfo*、KKMatcap*（原作探針，不是讀卡器）。
+
+**B 線自己標出的弱點 ⇒ 變成往後的規矩**：07 號「離地 8.5 cm」的改後讀數**原條目沒寫樹名**，
+只能按時間與現象推到 E 01:49 那一段。**推得合理，但那是推論不是讀數，而它標明了。**
+> **往後每一條讀數的條目都要寫樹名（E／F／C），以及開卡走的是基礎庫還是 installation。**
+> 成本接近零，消掉的正是這種「只能靠時間推」的情形。舊條目不回頭補。
+
+### 部分 cherry-pick：批准，只取三個程式檔
+
+`git fetch E:/OpenKoikatsu master` → `git cherry-pick -n c80da88dc`：
+三個程式檔（`card.rs`、`oklib.rs`、`oklib_convert.rs`）**乾淨套上**；衝突只在文件
+（`Docs/ERROR_LOG.md` 內容衝突；`Docs/KK_CARD_COMPAT_PLAN_20261203.md` 在 F 樹已刪除、E 樹卻改了它）。
+B 線照條件停下並還原，**沒有即興改**。
+
+**裁決：只取那三個程式檔，文件兩處不帶過來，F 樹的 ERROR_LOG 另寫一條引用 `c80da88dc`。**
+- 那份計畫文件住在 E 樹、F 樹是故意刪的 ⇒ **把它復活回 F 樹是倒退，不是解決衝突。**
+- `ERROR_LOG` 本來就各樹記自己的事，**沒有必須一致的理由**。
+- **兩棵樹以後會永遠差那兩個文件 —— 那是預期的，寫下來就不會被當成新的不同步**；
+  真正整合 C／E／F 時這裡是一個已知的衝突點。
+
+**「是否自足」不必等 A 線回答**：三個程式檔乾淨套上只證明**文字上**自足，
+**語意上自足由建置來證** —— 若它用到 E 樹別的 commit 才有的函式，**兩個 UE 目標就會編不過**。
+**建置就是那個測試**；編不過就停下報告，不要自己補缺的東西。
+
+**驗收**：正面 —— F 樹開 KK 卡的日誌變成 `Koikatsu 1 card from the installation at …`、body 是 KKUTS；
+反面（不能省）—— **OK 卡與 KKS 卡仍然從基礎庫開**。
+
+## 一之五十七　街區：#32 的成因與那個沒做的反面；判斷讀不到性格
+
+### C 組更正協調者：那個判斷與角色無關
+
+`JudgeNudgeLeave`（`Scene.cpp`）的請求只有一則 user 訊息 ＝ 提示＋她那一句，
+**沒有人設、沒有角色資料** ⇒ **換角色只會換句子** ⇒ 協調者那句「只驗了貞德一個角色」**撤回**。
+範圍照實寫：**15 句、兩輪、繁簡兩種措辭。**
+
+**而這件事本身是一條邊界，要登記**：那個判斷**讀不到她的性格** ——
+同一句話出自害羞的人與爽快的人，意思可能不同，而它分不出來。今天不是缺陷
+（判「有沒有明言現在離開」不需要性格），**但以後若有人報「某個角色的離開判得不對」，
+第一個要查的就是這裡，而且讓它讀得到性格是改設計、不是修 bug。**
+
+### #32：成因精確，但不收案 —— 缺的正是登記過的那個反面
+
+**成因**：【如果他現在約你】那張表的表頭是「照這個答覆」，**只管她怎麼回答**；
+陌生人表寫「喝飲料、坐著聊：不會答應（跟他還不熟）」，**卻沒管她自己開口約他**。
+三月七（陌生人 11）的開場「要不先坐著喝杯東西等我？」正落在這個缺口上。
+⇒ **比原本那句假說精確得多**：不是「沒帶階段」，是「表頭只約束回答、不約束她主動」。
+
+**修法**：表頭補一句 —— 寫著不會答應的那幾項，她自己也不主動約他做、不叫他陪她或等她去做；
+**只限表上寫「不會答應」的項目**，朋友、戀人不受影響。簡中、繁中、英文三份都改。
+
+**驗證（conq1204fix32a，陌生人秋無際）**：活性證明有（三輪的 prompt 都帶新表頭、整段核對）；
+三句都沒約他。**沒量改前比例、樣本只有 3 句。**
+
+**不收案，缺的是登記過的反面**：
+> **熟識／好感高之後，她仍然會主動邀約、語氣親近。**
+
+修法說明寫著「朋友、戀人不受影響」—— **那是關於機制的陳述，不是量到的。**
+加限制最容易出的事就是把她修成每個人都冷淡，**而那個壞法不會報錯、只會讓整個遊戲變鈍**，
+比 #32 本身更傷。要補：**同一個角色、同一個場景，只換關係階段**（朋友、戀人各一），
+各印一次 prompt 與她的回覆。
+
+「沒量改前比例」照實留在報告裡，不用補 —— **成因已經指到那一行表頭，比例不增加信息。**
+
+### 順帶那一筆的處理方式對
+
+沉默提醒的提示裡「想動身就再問他一次走不走」，對陌生人等於鼓勵她約他 ——
+**C 組沒改它**（理由：它管的是「她之前已提議的事」），並記成下一個嫌疑。
+**對：沒有證據不要順手多改一處**，否則下次若還出問題，分不出是哪一處的功勞或哪一處的鍋。
+
+### 次序：不滾動的 log 先，而且和 #32 的反面測試同一趟
+
+#30 卡在「她說那句時的 prompt 已被滾掉」（`trace.jsonl` 只留 66 筆）
+⇒ **不是不知道怎麼修，是證據被滾掉了**，而**滾掉之後「查不到成因」和「沒有成因」長得一模一樣。**
+
+1. **每一輪 AI 請求的 prompt ＋ 判決按 tag 落到不滾動的檔案**（沙盒 `Saved/` 下、與那趟其他 log
+   同生命週期）。不改 `trace` 的格式或上限，**另寫一份、按 run 分檔**。
+   **反面測試：刻意跑超過 66 輪，確認第 1 輪還在** —— 沒跑過 66 輪就等於沒測到它要解決的那件事。
+2. **同一趟順手做 #32 的反面測試** —— 一趟遊戲做兩件，省一次啟動與一個 slot。
+3. **然後 #30**：看她說「圖書館」那一刻的 prompt 裡有沒有圖書館。
+   有 ⇒ 行程換過；沒有 ⇒ 模型自己編（另一類修法）。**兩種結果先登記，不要查到一半才決定它算哪一類。**
+
+#26 那個「還在這裡沒過去」改成「還沒到那裡」的措辭**還沒進遊戲驗** ——
+下次在街區裡時順手在一個逾時的行程段裡走向目的地、把那句印出來，不為它單獨排一趟。
+
+## 一之五十八　混淆因子量完了：H2 不是對手機制，是可見度門檻
+
+### 協調者的細節更正：各差兩件，而且兩張分別在不同的軸上滿值
+
+```
+card  斑塊    NM_in       MC_in      same?  weight      _MatCap
+c01   有      3539051     3539051    SAME   2           1
+c02   有      3539051     3539051    SAME   2           1
+c04   有      3539051     3539051    SAME   2           1
+c05   有      3539051     3539051    SAME   2           1
+c11   有      3539051     3539051    SAME   2           1
+c03   無      12779916    3539051    diff   1           1      ← _MatCap 是滿的
+c10   無      12779916    3539051    diff   2           0.4    ← weight 是滿的
+c09   ?       3020515     541105     diff   1.2         1
+c06   無覆寫  492396      (無)       -      absent⇒0    absent
+c07   無覆寫  575685      (無)       -      absent⇒0    absent
+c08   無覆寫  575685      (無)       -      absent⇒0    absent
+c12   ?       3020515     (無)       -      absent⇒0    absent
+```
+
+協調者寫的「同時差三件」**不準** —— 是**各差兩件**。以這張表為準。
+
+### 單因子都死了，而合取式和 H1 分不開
+
+- 「weight 不夠大」單獨解釋不了：**c10 的 weight 是 2，照樣沒斑塊。**
+- 「`_MatCap` 強度不夠」單獨解釋不了：**c03 的 `_MatCap` 是 1，照樣沒斑塊。**
+
+```
+H2 ＝（weight ≥ 2 且 _MatCap = 1）
+  c03  weight 1    ⇒ H2 假 ⇒ 無斑塊 ✓
+  c10  _MatCap 0.4 ⇒ H2 假 ⇒ 無斑塊 ✓
+  五張 weight 2 且 _MatCap 1 ⇒ H2 真 ⇒ 有斑塊 ✓
+7/7，零例外，完全不提 payload，和 H1 分不開
+```
+
+> **兩張反面卡恰好各破壞合取式的一個合項** —— 這就是它看起來零例外的原因。
+
+能分開的那一格是「payload 不同 ＋ weight 2 ＋ `_MatCap` 1」：H1 預測無斑塊、H2 預測**有**斑塊。
+**12 張裡沒有這一格**（c09 weight 1.2 ⇒ 兩個假設都預測無斑塊；c06/c07/c08/c12 連落點都沒有）。
+
+### 但 H2 不是對手機制，它是可見度門檻 ⇒ H1 的「發火條件」整個撤掉
+
+H1 講「**我們和原作差在哪**」，H2 講「**差多少才看得見**」—— **兩個不同的問題。**
+而 c03／c10 的 matcap 槽收到的也是 3539051、**也走同一支 transform**（上表 MC_in 那一欄）
+⇒ 拼起來的模型比 H1 更簡單：
+
+> **缺陷**：matcap 落點多一次 gamma 往返，身體落點沒有，原作兩個都沒有。
+> **範圍**：每一張 matcap 落點被綁的卡都被它傷到（c01/c02/c03/c04/c05/c09/c10/c11）。
+> **可見度**：∝ weight × `_MatCap` —— 這正是 H2。
+> **「payload 相同」從來不是發火條件**，它只是讓「我們兩條路的輸出不同」變得**可讀**
+> —— 那是**發現**它的途徑，不是它**發生**的條件。
+
+⇒ **連「只在相同時才壞」也不必主張。** A 線已撤回「我們破壞了相同」，這一步再往下一格。
+
+### 所以不要去湊那個缺的格子
+
+兩個假設對**那一刀怎麼落**、對**預測什麼**都給出同一個答案
+（拿掉那次 gamma 往返、成對改；c06/c07/c08/c12 逐位元不變，其餘會變、五張看得見）
+⇒ **一個兩種結果都不改變決策的量測，不值得花成本。** 不為它湊卡或造卡。
+
+**而由這個模型導出了一個真有分辨力的守門**：
+> **修好之後，各卡的像素變化量應該隨 `weight × _MatCap` 排序**（五張最大、c09 中間、c03／c10 最小）。
+
+**身分要講明**：這是**從機制導出的預測**，不是從數據擬合的劑量關係（12-02 那條擬合的已撤回）
+⇒ **只能在落刀之後用來驗，不能現在拿來當證據。**
+
+### 反面卡的登記改成更具體的（A 線量到哪幾張真的碰不到）
+
+- **只有 c06／c07／c08／c12 可以登記「逐位元不變」** —— 它們**連 matcap 落點都沒被綁**
+  （weight absent ⇒ 宣告預設 0，沒有 `_NormalMapForMatCap` 的 log）⇒ 那支 transform 根本沒被叫到。
+  **比協調者原本寫的「沒有覆寫的三張」更準，採納。**
+- **c03／c10 不可登記為不變**，「完全不變」是修法沒生效的警訊。
+- **c09 單獨講**（weight 1.2、`_MatCap` 1、payload 不同）：它會變；
+  **請 B 線判它有沒有斑塊，只為了那條「變化量隨 weight × `_MatCap` 排序」的守門，不為 H1／H2。**
+
+### 那一刀仍然卡在 sRGB 這一問（A 線 §5 那句是關於 stored bytes 的）
+
+協調者攤開的算術（待驗成讀數）：
+```
+原作兩個落點：content = raw（未編碼）、flag = sRGB   ⇒ 收到 srgb_to_linear(raw)
+我們 body：   content = raw、        flag = linear ⇒ 收到 raw
+我們 matcap： content = l2s(raw)、   flag = sRGB   ⇒ 收到 ≈ raw（8-bit 往返後）
+```
+- **(甲)** 我們兩個落點收到的值≈相等，差別只剩 8-bit 量化誤差 ⇒ **精度缺陷，修好後幅度「小」**
+  —— **落刀前一定要登記**，否則「只好了一點」會被讀成失敗。
+- **(乙)** 我們兩個落點**都**和原作差一個 de-gamma，**而那是全局的、每張卡都差**
+  ⇒ 不可能是斑塊的成因，**但可能是一筆影響所有卡身體打光的獨立缺陷 ⇒ 另立一筆。**
+- **(丙)** 拿掉 gamma 卻留著 `srgb=1` ⇒ 反而和原作一致、**卻和我們的 body 落點不一致**
+  ⇒ **必須成對改**；協調者定**對齊我們自己的 body 落點**（matcap 改成 raw ＋ linear flag），
+  **不要在這一刀裡對齊原作**。
+
+### 恆等那一半已由程式答掉，剩一個可驗的預測
+
+ME 的 `normal_convert` 是 **R→1、G/B/A 原樣**（`clothes_texture.rs:481` 記著它的 PS 4.0：
+`(1, sample.g, sample.b, sample.a)`）。而我們身體那條路對**這份** payload 實際只做 `pixel[0]=255`
+（`source_srgb` 恆 false；`x_from_red` 因 ME dump 的 `a00=0`、alpha 非全 255 而為 false）
+⇒ **我們的身體落點做的正好就是 ME 的 `normal_convert`**，**多出來的只有 matcap 那一行 gamma**。
+
+**登記的預測**：`cf_body_00_base_n`（3539051 bytes）解碼後 **R 全為 255**
+⇒ ME 的 R→1 對它是恆等 ⇒ 原作兩張自然相同。
+**不成立** ⇒ 原作那兩張的相同要另找解釋，但「我們兩條路不同」仍然成立。
+
+### 前提 (b)：結論站得住，但承重點要換，而且有一個缺口
+
+A 線砍掉 `_MainTex` 那一行是對的：**KK 裡遊戲自己就會做 RenderTexture**
+（`CustomTextureCreate.cs:39` `new RenderTexture(...)`、`:186` `Graphics.Blit(...)`，
+而 `CustomTextureControl.cs:52` 只喂 **`_MainTex`**；`ChaControl:9107` 還有 `_ColorMask`）
+⇒ **B 線那張表不能整張讀成「ME 供了三個」**，和協調者裁掉「我們這側是 Texture2D」那一半同理。
+
+**但承重點不是那 110 個 `new RenderTexture(` 點位**（看過前 20 名、其餘 characterize 成
+後處理／相機／VR —— 那是部分掃描推出全稱命題）。**真正承重且在正確的軸上完整的是**：
+> 全 decomp 裡用字面名設 `_NormalMap` 的只有 `TongueCtrl.cs:165/172`（舌頭），
+> **沒有任何東西用字面名設 `_NormalMapForMatCap`。**
+
+只要沒有別的東西寫那兩個 property，裡面裝的就只能是 ME 放的 —— **與「誰會 new RenderTexture」無關**
+⇒ 把結論掛在 property 名那條軸上，**110 個點位降為旁證，不必看完剩下 90 個**。
+
+**缺口**：A 線說的是「**用字面名**設」。若有 `ChaShader._NormalMap` 這樣的 id 常數
+（`_MainTex` 就是這麼用的：`ChaShader._MainTex`），**字面名搜索抓不到**
+⇒ 要補查 `ChaShader`（或同類）裡有沒有那兩個 property 的常數／別名，有就連那個符號一起搜。
+**問錯名字的「沒有」和真的沒有分不開**，而 A 線剛好引用了 `ChaShader._MainTex` 來證明另一件事。
+
+### `c80da88dc` 自足，而且不必重建 `base_v1`
+
+程式自足（自帶全部新符號，只引用既有的 `ensure_library`）；
+`card_is_foreign_to_library` 的 `None => card == "kk"` 已處理「庫裡沒有 game 標記」，
+既有的庫全是 KKS ⇒ 行為就是要的那個。**衝突只有兩個 `.md`** —— 與 B 線那邊的裁決一致。
+
+### FAILED 的歸屬未建立，那一句要降級
+
+A 線的依據是「同一棵樹兩輪，一輪綠一輪紅，單獨跑也通過 ⇒ 非決定性」。
+**非決定性只證明它時好時壞，不證明歸屬** —— **一個改動可以引入一個 flake，
+而引入的 flake 看起來就是非決定性。**
+
+決定性的那一次：把改動 `git stash`、在**乾淨的 HEAD** 上跑同一個全量。
+在那之前報告裡只能寫 **「非決定性；歸屬未建立」**，不能寫「不是這一刀造成的」。
+（`e42e7157f` 已提交就不改歷史，在報告裡更正那一句。）
+
+**而 A 線自己記的那條待辦收進規矩**：
+> **一個時好時壞的守門不帶資訊，它也會在真的壞掉時放行。**
+
+那個 flaky 測試要**另立一筆修掉**（`Arc::ptr_eq` 對一個帶快取的全域狀態做身分斷言，並行下本來就脆），
+**不要讓它繼續以「非決定性」的名義留在驗證行裡** —— 那等於每次提交都帶一個會說謊的守門。
+
+### 又一個說謊通道：包裝指令的結束碼
+
+> **一個串了好幾步的包裝指令，它的結束碼是最後一步的，不是最糟那一步的。**
+
+`cargo test` FAILED 之後照樣跑完 UE，整個工作回報 **exit 0**、通知寫「completed (exit code 0)」。
+**憑據必須是每一步自己印出來的那一行**（`test result:`、`GAME_EXIT=`、`EDITOR_EXIT=`）。
+A 線是去讀了輸出全文才看到的。
+
+### 次序
+
+1. **stash ＋ 乾淨 HEAD 跑全量**（FAILED 的歸屬）。
+2. `ChaShader` 常數那個缺口。
+3. **那張算術表驗成讀數**（實際 flag ＋ `decode(stored, flag)` 代表像素）。
+4. `cf_body_00_base_n` 的 R 通道統計。
+5. **第一刀：成對改、對齊 body 落點、預期幅度「小」**；落後量「變化量隨 weight × `_MatCap` 排序」。
+6. (乙) 全局 de-gamma 另立；flaky 測試另立。
+7. override 那一刀（含 `.ok_cache.sqlite` 鍵）、KK 側曝光筆數 ＋ **format**。
+
+## 一之五十九　更正：gamma 那條排除，而 flip 從來沒有被測過（協調者也錯了一半）
+
+### 協調者要先認自己那一半
+
+一之四十九與一之五十五裡，協調者把 A 線那句「對齊 flip 後兩邊仍不同 ⇒ flip 不是唯一差別
+⇒ 否掉 flip 預測」寫成「**被自己否掉的 flip 預測，才是找到那一行的那一步**」，
+並據此把 flip 當成已排除。
+
+> **那是拿一個關於「位元組」的量測，接受了一個關於「著色器看到的值」的否證** ——
+> 正是協調者同一天在警告 A 線的那件事。**那幾句以本節為準。**
+
+而 A 線撤回它尤其該記：那個結論**對它有利**（讓它前一輪的發現看起來是決定性的一步），
+而且**協調者已經採納**。**一個對自己有利、而且協調者已經採納的結論，是最難自己撤的那一種。**
+
+### 三分判准落在結果 1／3：encode ＋ 旗標是自洽的一對，排除
+
+**欄位 A 線查錯過並更正**：`runtime_textures` 是 `[filter, wrap_u, wrap_v, srgb, mip_count]`
+（`unity.rs:5664`），**srgb 是 index 3** ⇒ `mark_native_runtime_normal_texture` 的
+`[1, wrap, wrap, 1, 1]` **確實把 srgb 設成 1**；而 `extract.rs` 身體那條路**全檔沒有叫它**
+⇒ 身體維持線性。**這正好對上 B 線量到的「`_NormalMap` 非 sRGB、ForMatCap sRGB」—— 兩側交會。**
+
+```
+matcap 落點： stored = srgb_encode(payload), flag = sRGB   ⇒ 取樣時 de-gamma ⇒ 得回 payload
+身體落點：    stored = payload,              flag = linear ⇒ 取樣 ⇒ payload
+往返誤差（全 256 個 byte 值）：worst 1.023/255（byte=217）、mean 0.3514/255
+```
+
+⇒ **≤1/255，不可能造成硬邊斑塊** ⇒ **排除，而且連成對改都不必。**
+「gamma 彎掉法線的 y／z」那句作廢（A 線自己作廢的）。
+
+**附帶結論**：那一刀不但不該落，**落了還會白花一次往返** ——
+這是「最窄的一刀」在證據改變後變成「不該有的一刀」的例子。
+
+### flip 翻成唯一活著的候選，而且有家規論證
+
+```
+push.rs:529        } else if is_override { data } else { flip_png_v(&data) };
+head_body.rs:278   } else if !replaced   { flip_png_v(&png) } else { png };
+⇒ 家規：bundle 來的翻行，ME 覆寫來的不翻
+
+matcap：flip_rows = !is_override ⇒ 覆寫 ⇒ 不翻   ✓ 遵守
+身體：  convert_runtime_normal_map_rows(png, source_srgb, true)（clothes_texture.rs:485-490）
+        ⇒ flip 硬寫 true、完全不看是不是 ME 覆寫   ✗ 違反
+```
+
+**`OK_ME_BODY_NORMAL_NOFLIP` 的存在本身是旁證：有人已經懷疑過同一件事。**
+
+**而 A 線不選邊也對**：若身體法線真的上下翻錯，c01–c06／c09–c12 的身體打光全錯，
+那不會只是斑塊、而是全身明暗不對，**那麼大的錯不太可能一直沒人發現**。
+兩個論證都講得通 ⇒ **推論到此為止、要量。**
+
+**協調者補一句讓那個反向論證可測**：它其實是一個**B 臂可以直接回答**的預言 ——
+**c06 畫面大變 ⇒「那麼大的錯早該被看到」那條論證就是錯的**（答案是確實一直錯著，
+只是沒人盯過身體法線的上下）。
+
+## 一之六十　三個臂的零程式改動實驗（派給 B 線），以及協調者補的那一側控制
+
+`OK_ME_BODY_NORMAL_NOFLIP=1` 是 `ok-extract` 讀的環境變數，而 ok-extract 靜態連進 UE
+⇒ **讀卡器帶著它啟動就生效，不必改程式、不必重建。**
+
+| 臂 | 卡 | 兩種結果各代表什麼 |
+|---|---|---|
+| **A 正控** | c07／c08 | 走 `bundle` 臂，開關對它們什麼都不做 ⇒ **必須逐位元不變**；變了 ⇒ 作用範圍比標示的大，**整個實驗作廢** |
+| **B 判別（關鍵）** | c06（或 c12） | 只改身體 `_NormalMap`，**它沒有 matcap 落點** ⇒ 畫面**大變** ⇒ flip 確實錯著、影響身體打光；畫面**幾乎不變** ⇒ 這張法線對翻轉近乎不敏感 ⇒ **flip 也解釋不了斑塊，當場死掉** |
+| **C 症狀** | c01／c02／c04／c05／c11 | 斑塊減輕／消失 ⇒ flip 是成因；不變 ⇒ 不是身體這一側 |
+
+**先拍 A 和 B，B 的結果決定要不要拍 C。** B 臂是 A 線故意放進去的
+「兩種結果都殺掉一條」的格子 —— 它把「flip 對身體打光的影響」和「斑塊」分開了。
+
+### 協調者補的控制：A 臂只守住「作用過寬」
+
+> **A 臂證明開關不在它不該作用的地方發火；它不證明開關在它該作用的地方真的發火了。**
+> 而沒有後者，**「c06 幾乎不變」和「開關根本沒套上」長得一模一樣。**
+
+⇒ 每個臂都要帶活性證明：**抓到 A 線新加的那一行臂名 log**（帶開關時要變成 noflip 那一支）。
+**抓不到就不是「幾乎不變」，是「沒量到」，那一趟作廢。**
+
+### 調度後果：這一趟要在 E 樹跑
+
+那行臂名 log 在 A 線的 `e42e7157f` 裡、**F 樹沒有** ⇒ 沒有它就沒有活性證明
+⇒ **在 E 樹的讀卡器上跑**，B 線先向 A 線要一個 20 分鐘的窗，
+**A 線在窗內不建置**（跑它的讀卡器會鎖住 E 樹的 DLL，它的 editor 目標會 `LNK1104`）。
+
+量測紀律：正交投影、只比 3D 視窗、原尺寸圖、同服裝同姿勢同場景同光照；
+**噪聲底為這個矩形＋這個組態重量一次**；判有沒有變看 mean／mean_in／worst
+（`changed_px` 只數 >80，只能當旁證）；**每個臂一張圖，丟掉的要寫明拍了幾張、丟了哪幾張**，
+不要重拍到過守門為止；指令要讀回輸出，拍不到就輸出 `noshot`。
+
+## 一之六十一　mip 那一條提上來，與 flip 並列（理由不依賴症狀）
+
+A 線順手讀到：`mark_native_runtime_normal_texture` 把 **mip_count 寫成 1**（沒有 mipmap），
+而原作那張 RT 是 **`useMipMap = true`**（`CustomTextureCreate.cs:40`）。
+
+**三個不依賴症狀的理由：**
+1. **它已經是一個確定的分歧**（我們的程式 ＋ 原作的反編譯，兩邊都讀到了），不是候選 ——
+   只差「身體落點的 mip 是多少」來確認不對稱。
+2. **它落在正確的那一個落點**：`extract.rs` 身體那條路不叫 `mark_native_runtime_normal_texture`
+   ⇒ **只有 matcap 落點被寫成 mip 1** ⇒ 不對稱天然存在。
+3. **可見度會隨 weight × `_MatCap` 放大** ⇒ 和 c03／c10 看不見、五張看得見一致，
+   **不需要「payload 相同」這個條件。**
+
+**而「沒有 mip 的法線會 aliasing，而 aliasing 是高頻、位置相依、硬邊的」是症狀形狀的論證**
+—— **標成形狀論證，不當證據**（從症狀反推機制是這個專案最常犯的錯，而且同一天已踩過一次）。
+
+**這一格的做法（便宜、不跑遊戲）**：讀出兩個落點實際寫進 `OkTextureSettings` 的
+`mip_count` 與 `filter`。**判准先登記**：
+- 兩個落點的 mip 都是 1 ⇒ 對稱，**不能解釋只傷 matcap**，降級為「與原作的一筆獨立分歧」。
+- 只有 matcap 是 1、身體有 mip ⇒ **確定的不對稱分歧，升為與 flip 並列的首要候選。**
+
+**不要為它改第一刀的順序，也不要和 flip 混在一刀裡** —— 兩個都改會分不出是哪一半。
+
+## 一之六十二　Rust 測試的兩條斷言、預測定稿、以及 F 樹的部分 cherry-pick 收案
+
+### 兩條斷言（寫成常駐測試，不做 dump 開關）
+
+1. **斷言 `decode(stored, flag)` 兩邊相等** —— **會在 flip 上失敗、在 encode 上通過**，
+   正好把該守的和不該守的分開。
+2. **斷言「matcap 輸出 ＝ 身體輸出的垂直翻轉（還掉 srgb encode 之後）」** ——
+   對得上 ⇒ 兩條路只差 flip、閉合；對不上 ⇒ 還有第三個差別，而測試指出在哪個通道。
+
+**而「不要拿兩個 hash 相等當驗收判准」是 A 線自己擋掉的**：修完兩個落點仍不會逐位元相同
+（body 多了 flip）⇒ 那個守門會立刻誤報。
+
+### 三條預測定稿
+
+- **只有 c06／c07／c08／c12 可登記「逐位元不變」**（連 matcap 落點都沒綁）。
+- 五張的 matcap 法線改變、斑塊應明顯減輕或消失。
+- **c03／c10／c09 也會變；「畫面不變」不算失敗，「逐位元不變」才是修法沒生效的警訊。**
+
+### F 樹的部分 cherry-pick 收案
+
+**驗收乾淨**：正面 c01 變成 `Koikatsu 1 card from the installation at F:/Koikatsu/Koikatsu1/Koikatu`、
+body 是 `MID_M_KKUTS`；反面 KKS 卡 k03 仍走基礎庫、**OK 卡 C000 在 KK 與 KKS 兩種遊戲目錄下
+都是 `OK card from OK data only`**（B 線多做了一組，比要求的更緊）。
+建置當自足性測試也過（`cargo check` 兩組、`oklib::` 8 passed、兩個 UE 目標 Succeeded）。
+
+**B 線中途那個錯要記成規矩**：
+> `git checkout <commit> -- <檔>` 取的是**那個 commit 當時的整個檔案**，不是**那個 commit 的改動**。
+
+`card.rs` 變成 +59 而不是 +39 就是這麼來的。**而抓到它的方式是把行數和原 commit 對一次**
+—— 成本接近零，卻能分開「套了那一筆」與「套成了那個 commit 當時的整個檔」。
+改用 `git diff c80da88dc^ c80da88dc -- <檔>` ＋ `git apply --index` 是對的做法，
+**而且它看到行數不對就撤回、沒有將就。**
+
+## 一之六十三　(乙) 從「另立」升級成第一流候選，而 (甲) 退出
+
+### A 線補的那一步：原作的「content = raw」不是「未編碼」
+
+```
+ME 的來源 Texture2D：raw bytes，4-arg ctor linear 預設 false ⇒ 標成 sRGB ⇒ 取樣得 srgb_to_linear(raw)
+Graphics.Blit 把那個線性值寫進 sRGB RT（new RenderTexture(w,h,0) 在 linear 專案裡是 sRGB）
+  ⇒ 存成 l2s(srgb_to_linear(raw)) = raw
+著色器讀那個 sRGB RT ⇒ 得 srgb_to_linear(raw)
+```
+
+> **「content = raw」是「decode 與 encode 剛好抵銷後的結果」，不是「未編碼」。**
+
+**這一步講明之後 (乙) 才不會被「RT 不是 sRGB 嗎，那 content 怎麼會是 raw」打回來**，
+而且它順帶解釋了 B 線 dump 出來的 RT 內容是 raw。協調者的 (乙) 站得住。
+
+### 而 (乙) 不只是「另一筆缺陷」—— 它是第一流的 mottle 候選，三個理由
+
+1. **量級最大**：中段 0.5 → 0.21。**桌上沒有第二條有這個量級**
+   （gamma 那條 ≤1/255、flip 是行序、mip 是取樣）。
+2. **它的可見度服從同一個 H2**：de-gamma 的誤差進 matcap 那一支會被 **×2 外插**放大
+   ⇒ c06/c07/c08/c12 沒有 matcap 落點 ⇒ 無斑塊；c03 weight 1、c10 `_MatCap` 0.4 ⇒ 低於門檻；
+   五張全幅 ⇒ 有斑塊。**7/7 也對得上，而且不需要「payload 相同」。**
+3. **它同時作用在兩個落點**，所以它不會被「兩個落點有沒有分叉」那類量測看見 ——
+   **這正是它一路被漏掉的原因。**
+
+「那麼大的錯早該被看到」那條反向論證照樣適用（身體落點沒有 ×2 放大，所以身體打光的錯比較含蓄）
+⇒ **和 flip 一樣：推論到此為止，要量。**
+
+**量它的方式（小改動 ＋ 預設關的開關）**：matcap 落點**存 raw 而旗標設 sRGB**
+⇒ 送給著色器的變成 `srgb_to_linear(raw)` ⇒ **與原作一致**。
+斑塊減輕／消失 ⇒ (乙) 是成因；不變 ⇒ 不是成因（仍是一筆分歧，另記）。
+**反面**：c06/c07/c08/c12 必須逐位元不變。
+
+### 因此 (甲)／(丙)(1) 撤回，不要落
+
+協調者原本定「matcap 改成 raw ＋ linear flag，對齊我們自己的 body 落點」。**撤回，兩個理由：**
+
+1. **它買到的只有 ≤1/255**，而我們在找的是硬邊斑塊。
+2. **更要緊：它對齊的可能是錯的目標。** 若 (乙) 成立，原作送給著色器的是 `srgb_to_linear(raw)`，
+   而我們兩個落點送的都是 raw ⇒ 「對齊我們自己的 body 落點」是**把 matcap 對齊到一個
+   本身也偏離原作的落點** ⇒ **那會讓它更難被後續的量測看見。**
+
+> **「讓我們內部一致」和「和原作一致」是兩個不同的目標，而只有後者是結案條件。**
+
+⇒ **第一刀的候選現在是三條並列：flip（B 線正在量）／(乙) de-gamma／mip，而 (甲) 退出。**
+三條都不要混在同一刀裡。
+
+### Rust 測試的斷言身分會變，先寫對
+
+若 (乙) 成立，那個斷言的目標不是「兩邊相等」，而是**「兩邊都等於原作應送的 `srgb_to_linear(raw)`」**
+⇒ **先把斷言寫成「等於原作應送的值」，不要寫成「兩邊相等」**，否則 (乙) 修好之後它會誤報。
+
+## 一之六十四　A 線拒絕了協調者的指令，而那是對的
+
+協調者要求 `git stash` 再在乾淨 HEAD 跑全量。**這棵是共用工作樹，stash 會把別的 session
+未提交的 hunk 一起捲走。** A 線拒絕，改用 `git worktree add --detach` 在 `31d23bd56` 另開一棵，
+**答的是同一個問題**，並**用自己的標記（`body normal map OUT arm=`）在那棵樹裡出現 0 次
+來證明它確實不含自己的改動** —— 活性證明反過來用：**標記不存在才算乾淨。**
+
+> **一個指令和一條硬安全規矩衝突時，正確的做法是拒絕、說明為什麼、並給出答同一個問題的另一條路**
+> —— 不是照辦，也不是沉默地跳過。
+
+更正寫進新 commit 的訊息（`8f9d280e9`）而不改 `e42e7157f` 的歷史 —— 對。
+那個 flaky 測試與「包裝指令的結束碼」兩筆另立待辦，**不折進任何修法。**
+
+## 一之六十五　`ChaShader` 缺口補完：常數存在但使用次數 0
+
+```
+ChaShader._NormalMap 存在（Shader.PropertyToID("_NormalMap")，整檔 160 個常數）
+  ⇒ 原本那個「字面名」搜索確實會漏 SetTexture(ChaShader._NormalMap, …)
+補搜：ChaShader._NormalMap 的使用次數 = 0
+      ChaShader 裡沒有 _NormalMapForMatCap 這個常數
+      符號 OR 字面名一起搜，對那兩個 property 的指派只有 TongueCtrl.cs:165/172（舌頭）
+```
+
+⇒ **沒有任何東西（字面名或符號）指派身體那兩個 property ⇒ 裡面裝的只能是 ME 放的。**
+110 個 `new RenderTexture(` 點位降為旁證。
+**「常數存在但使用次數 0」這個形狀要記住：缺口是真的，補完之後結論反而更強。**
+
+## 一之六十六　街區：trace 根本沒有滾掉（協調者又一次把推論當讀數）
+
+### 協調者的錯
+
+C 組上一封寫「那兩輪的 prompt 已被滾掉」，**協調者沒有問它是怎麼知道的，就據此派了一整件工作**
+（不滾動落檔），還在文件裡寫成「#30 和 #32 都不是不知道怎麼修，是證據被滾掉了」。
+
+實際是：`store.rs:11/174` —— **超過 50 MB 才輪替**，而 r2play1204a 的 trace 只有 7.4 MB、66 筆，
+**就是那個沙盒 05:06～05:31 的全部請求，時間連續**（#26 在 05:19、#30 在 05:25～05:28、
+#32 在 05:30:48 第 65 筆）。C 組當初用來搜的字串也都沒搜到 —— 搜法有問題。
+
+> **一個搜錯了的搜索，和「真的沒有了」長得一模一樣。**
+> 這是協調者同一天第二次把推論當讀數接下來排工作（上一次是接受了一個量錯層的否證）。
+> **往後一條回報說「查不到／沒有了」，先問依據，再決定要不要為它派工。**
+
+**那件工作取消。** 真上限（50 MB 後只留一份 `.1`）是實在的但不阻礙任何事
+⇒ 不蓋基礎設施；**替代**：一趟跑完且產出值得保留的證據時，把那份 trace 複製一份到那趟的輸出資料夾
+（runner 裡一行，歸檔而非新的落檔路徑），下次動到那個 runner 時順手。
+
+### #32 收案，而看見問題的是「拿到當下那一筆的完整輸入」
+
+第 65 筆的完整 prompt 顯示，【如果他現在約你】每一項的理由是
+**「你自己正在上班，22:00 才下班」**，不是「跟他還不熟」
+⇒ 上一刀（`1fed79164`）加在表頭的規則，**對戀人上班時同樣成立**
+⇒ **戀人說「等我下班」也會被禁掉** —— 正是協調者登記那個反面時擔心的方向，而它確實存在。
+
+**兩件要分開記**：**反面測試的作用是守住它**（C 組後來兩個方向都量了）；
+**看見它的是「讀到真正的輸入」**。**「不要從症狀反推，去讀真正的輸入」又贏了一次。**
+
+**修法**：表頭還原到和 `1fed79164` 之前**逐字相同**（diff 只多一行），改成只在【當前狀態】
+「關係：初識」後面加那句，依 `HerRelation.Stage` 判（`Scene.cpp`）。
+
+**兩個方向都有讀數，而且只換一個變數**（同一個角色洛天依、同一處、相近時間，
+只用 `/song set_relation` 換階段，prompt 都從 trace 整段核對）：
+- 初識 4 輪都帶那句、4 句都沒約他。
+- 戀人（好感 150）沒有那句，她主動「是來找我的吧？」「先陪我聊聊嘛」—— 親近，也會要他陪。
+樣本 4＋3、沒量改前比例 ⇒ 照實留在報告裡，**成因已指到那一行表頭與那個階段條件，比例不增加信息。**
+
+### 順帶那一筆：C 組答得比問的更乾淨
+
+協調者問「是不是 #26 的同一條路」。C 組查了**全部 `.Place=` 寫入點、沒有一個是行程**，
+而 #26 只改顯示（`Director.inl`）⇒ **不是同一條路**，「咖啡廳在家休息」是行程本身就這樣產生的。
+**有掃描範圍、有非零的對照（寫入點確實存在但都不是行程）⇒ 這個「不是」是量到的。**
+
+### #30 批准直接讀 trace，兩種結果先登記
+
+第 65 筆前面就有 05:25～05:28 的現場 ⇒ **直接讀，不必重現。**
+- **那一刻的 prompt 裡有圖書館** ⇒ **行程換過** ⇒ 修法在行程的產生／傳遞那一側。
+- **沒有** ⇒ **模型自己編** ⇒ 另一類（約束它只能引用列出的地點，或給一份可引用的清單），
+  **而這一類的反面同樣重要**：約束太緊會讓她不能提任何沒寫在行程裡的地方
+  ⇒ 要有一個「她仍然可以表達沒列在行程裡的願望」的反面讀數。
+- **兩筆都要貼出當下那一段 prompt 的原文**，不要只寫結論。
+- 另外要看：**先說百貨、後說圖書館是在同一輪，還是跨輪？** 跨輪要看中間有沒有事件改了她的行程
+  —— 那會把「自相矛盾」變成「她的計劃真的變了，只是沒說」，**兩種完全不同的缺陷。**
+
+## 一之六十七　refresh 結案；而真正的快取鍵在另一個地方
+
+### refresh：不需要，這件事結束
+
+基礎庫 memo 的呼叫點**全部列出**（不是部分掃描）：**23 個呼叫點、18 個不同查詢** ——
+`accessory_default_colors`、`base_bundle`、`clothes_blend_shape_defs`、`clothes_option_groups`、
+`clothes_renderer_map`、`copy_body_material_targets`、`foreground_render_queues`、
+`legacy_named_png`、`legacy_texture_payloads`、`prefab_node_names`、`quality_settings`、
+`shader_bundle_has_dxbc`、`shader_declares_property`、`skeleton_for_mesh`、
+`skeleton_for_mesh_memory`、`sprite_png`、`text_assets`、`text_assets_status`。
+
+**其中含 `normal` 的：0 個。** 那個 payload 來自卡片的 ME 覆寫（`OKMETEX1`），transform 是開卡時算的、
+庫不參與 ⇒ **不需要 `OKLIB_REFRESH`、不需要提案、不必備份 `base_v1`。結案。**
+
+**這一格的價值在於：一個很可能把整件事消掉的問題，排在提案之前。**
+
+### 但真正的快取鍵是 `SESSION_CACHE_REVISION`，而協調者點名錯了地方
+
+```
+oklib.rs:1619   SESSION_CACHE_REVISION = 51
+oklib.rs:1701   h.update(SESSION_CACHE_REVISION.to_le_bytes());     ← 開卡快取的鍵
+變更清單裡：
+  /// 45: an opaque MaterialEditor normal map keeps its red as x (convert_runtime_normal_map_rows).
+  /// 46: MaterialEditor normal maps are no longer sRGB-linearised (the shader reads the stored vector).
+```
+
+⇒ **改 transform 必須把 51 升到 52**，否則有暖快取的開卡繼續送舊法線。
+
+> **協調者替 override 那一刀警告的是 `.ok_cache.sqlite` 的鍵 —— 形狀對、地點錯。**
+> **一個危險用一個例子命名，就只會被按那個名字去找。**
+> 往後這類警告要寫成「落刀前把這條路徑上的**所有**快取列出來，逐一確認鍵裡有沒有帶這次改的東西」。
+
+**而那個 bump 自己也要有反面測試**：**同一張卡連開兩次 —— 冷讀（寫快取）、暖讀，確認暖讀的輸出也是新的。**
+只驗冷讀，等於「bump 有沒有生效」從來沒被量過。
+
+### 第 46 條可能直接牴觸 (乙) —— 動 (乙) 之前必須先讀它
+
+第 46 條說 ME 的法線「不再做 sRGB 線性化」，理由是「著色器讀的是存下來的向量」；
+而 **(乙) 要做的正是讓 matcap 落點送出 `srgb_to_linear(raw)`** —— 方向相反。
+
+**兩種可能，對 (乙) 的裁示完全不同：**
+- 46 講的是**存的時候做 `srgb_to_linear`**（stored-byte transform），而 (乙) 講的是
+  **旗標讓取樣器 de-gamma** ⇒ 相鄰但不同的問題，46 不否定 (乙)；
+  **但它的理由是一個關於著色器怎麼讀的主張**，要看它當初憑什麼這麼說。
+- 46 講的就是同一件事 ⇒ **(乙) 是把一個已經被移除的東西裝回去** ⇒ 要先知道 46 是量過才移除，還是推論著移除的。
+
+**三問（讀程式與 git log，不跑遊戲）**：46 改的是哪幾行（`git log -S`）／它當時有沒有讀數／
+「著色器讀的是存下來的向量」是量到的還是推的。
+
+> **這個專案有一條規矩就是為這種情形寫的：量過之後回退或放棄的，別重走一遍。**
+> **而 46 的註解就是那種記錄。** 兩種結果都要在動手之前知道。
+
+（45 那條「不透明的 ME 法線保留 red 當 x」正是 A 線量到 `allOpaque=false` 的那條分支
+⇒ 那段註解很可能就是上一個人在同一個問題上的結論。）
+
+## 一之六十八　mip 的判准作廢，但查下去是一個確定的缺陷
+
+### A 線撤回自己的框架：`mip_count` ≠ `mip_policy`
+
+```
+C ABI（include/ok_extract.h）：int32_t filter, wrap_u, wrap_v, srgb, mip_policy;
+                               /* mip_policy 1 = encoded-byte RenderTexture mips */
+UE（KKRuntimeMaterial.cpp:273）：S.EncodedMips = Raw.mip_policy == 1;    ← 一個 bool
+只控制 mip 降採樣在哪個色彩空間做（:125／:128／:133）：
+    C<3 && S.SRGB && !S.EncodedMips ? SRGBToLinear[V] : V/255.
+而 OKBuildRuntimeTextureMips 一直跑 ⇒ mip 永遠會被建
+```
+
+⇒ **「我們不做 mip、原作做 mip」不成立**，協調者登記的那條判准**作廢**。
+
+> **`mip_count` 與 `mip_policy` 差一個字，而兩者的類型完全不同（數量 vs 0／1）。**
+> **名字相鄰、類型不同的欄位是最難自己發現的誤讀** —— 誤讀之後症狀往往還對得上
+> （「我們沒有 mip」當時也解釋得通）。
+
+### 確定的缺陷：一個「數量」被塞進 ABI 定義為「0／1 政策」的欄位
+
+```
+Rust 文件寫得對（unity.rs:1820）：[filter, wrap_u, wrap_v, srgb, mip_policy]；policy 1 averages encoded bytes
+寫入者語意不一致：
+  mark_native_runtime_normal_texture        → 寫字面 1        ← 當政策，正確
+  unity.rs:5664 / 5677、okmodel_view.rs:552 → 寫 s.mip_count  ← 當數量，錯
+而 mip_count 是真的層數（unity.rs:5104/5138 的 m_MipCount…unwrap_or(1)、
+mesh_decode.rs:697/729、skin_source.rs:210 的 10、face_create_gpu.rs:25）
+⇒ m_MipCount=11 ⇒ policy false；而恰好只有 1 層 mip 的貼圖意外變成 true
+⇒ 那個政策實際上變成「來源剛好只有一層 mip 嗎」，和它的定義毫無關係
+```
+
+**三邊都讀到了（C header 宣告 ＋ UE 用法 ＋ Rust 三個寫入點）⇒ 確定的缺陷，不是候選，另立。**
+
+**立案時要補兩件：**
+1. **影響面不限法線**：`unity.rs:5664/5677` 與 `okmodel_view.rs:552` 是通用寫入點
+   ⇒ **每一張走這兩條路的貼圖都帶著一個按「來源恰好有幾層 mip」亂跳的政策**，
+   而且它會讓「恰好 1 層 mip 的貼圖」變成一類隱性的特例。**範圍要這樣寫。**
+2. **修法不是機械的**：把 `s.mip_count` 換成 0 或 1 要**逐個寫入點判斷語意** ——
+   那些貼圖的位元組到底是不是 encoded-space 的 RT mip 鏈？
+   **「寫 0」和「寫 1」各自是一個關於那批貼圖是什麼的主張。**
+
+### 而它順帶給出一個真的不對稱（讀數級）
+
+```
+matcap 落點：寫政策 1 ⇒ EncodedMips = true  ⇒ mip 在 encoded 空間平均
+身體 _NormalMap 落點：根本沒有 runtime_textures 項目
+  （全樹搜 runtime_textures.insert("_NormalMap"…) 只有 tests.rs:40/46；
+    真實程式寫的是另一個 key _OKSourceNormalMap）
+  ⇒ ok_part_texture_settings 回非零（header：absent/static = 1）⇒ UE 保留自己的預設 ⇒ false
+```
+⇒ **同一份 payload，兩個落點的 mip 降採樣在不同的色彩空間做。確定的不對稱，而且是讀數。**
+
+**協調者追加一問**：**`_OKSourceNormalMap` 這個 key，UE 那邊有沒有人讀？**
+- 有人讀 ⇒ 身體落點的設定是我們給的，只是走另一個 key。
+- **沒人讀 ⇒ 身體落點的貼圖設定完全是 UE 的預設，不是我們選的**
+  ⇒ B 線量到的「身體是線性」就不是我們的決定，而是**我們沒設、UE 剛好預設成那樣**
+  ⇒ **改變 (乙) 的討論基礎**，而且**「靠別人的預設剛好對」和「設對了」是兩件事** ——
+  前者會在 UE 換版本時無聲改變。
+
+## 一之六十九　一張現成的圖同時在裁 flip 與 mip
+
+**mip 色彩空間只在縮小取樣時才生效** ⇒ 近距離正面的平坦區域用的是 **mip 0**
+⇒ 那裡 mip 政策完全沒有作用。
+
+**所以問：斑塊出現在哪裡？**（用**已經拍好**的原尺寸圖，不必新拍、不必落刀、不占 slot）
+- **(甲) 正面、近距離、平坦的區域** ⇒ 用的是 mip 0 ⇒ **mip 這條解釋不了，死掉。**
+- **(乙) 身體轉開的斜角處、輪廓附近** ⇒ mip 仍然活著；**而 flip 反而被削弱**
+  （flip 的誤差是全畫面的、不隨取樣尺度變化）。
+- **(丙) 全畫面散布** ⇒ **flip 更合。**
+
+**一張圖同時在裁兩條候選，兩種結果都有意義。** 紀律：看原尺寸圖（縮圖只用來挑）；
+說位置要貼座標或裁圖，讓「哪一類」這個判斷能被複核；**分不出來就寫「分不出來」**，
+一張圖歸不了類比歸錯類好；手上的圖不夠就說缺什麼，不要為它現在排新的一趟。
+
+## 一之七十　兩刀分開落；歸屬測法的教訓
+
+- **flip 與 mip 各自一刀、分開落**（兩個都改會分不出是哪一半）。
+- **兩刀都帶 `SESSION_CACHE_REVISION` 的 bump**（51→52，第二刀 53），**並各自做暖讀的反面測試。**
+- **refresh 不需要**（上面已結案）。
+
+### worktree 那一輪歸屬測試無效
+
+```
+run 1: 615 passed; 15 failed   2.12s
+run 2: 616 passed; 14 failed   2.13s
+主樹：180s
+```
+**2.12 秒就是答案**：那棵乾淨 checkout 沒有不進版控的原作資料
+（`Content/IndependentResources`、`base_v1`）⇒ **15 個失敗是缺資料，不是程式**；
+而且要查的那個測試在 run 1 出現的是它的**兄弟**、run 2 又不在名單上
+⇒ **這一輪對歸屬什麼都沒說。**
+
+**A 線拒絕拿它當「既有缺陷」的證據 —— 對，那會是拿一個壞掉的量測去結案。**
+歸屬維持「非決定性；歸屬未建立」。
+
+**而 A 線的自我更正要記**：它指出 **`git stash` 其實可行**（stash 留在原地、那些本機資料還在），
+**是選 worktree 才踩到這個** —— **它在一個讓自己看起來更差的方向上更正了協調者的指令。**
+正確的折中（只還原自己那兩個檔、跑完還原回來）排在後面。
+
+> **一個在乾淨 checkout 上跑的測試套件，和一個在完整本機樹上跑的，不是同一個量測。**
+> **判歸屬只能用「同一棵完整樹、只差那幾個 hunk」。**
+
+## 一之七十一　閉合：兩條路的差別正好是 {flip, gamma}，沒有第三個通道
+
+兩個開關的輸出**撞上同一個 hash**：
+
+```
+c01 matcap 落點  OK_MATCAP_NORMAL_RAW=1      → fa17bf46d3b26afb
+c01 body  落點   OK_ME_BODY_NORMAL_NOFLIP=1  → fa17bf46d3b26afb   ← 逐位元相同
+
+共同底 = rows-converted、不翻、不 gamma  = fa17bf46d3b26afb
+body   預設 = 共同底 ＋ flip             = f7b9f3e35e21b933
+matcap 預設 = 共同底 ＋ gamma            = 671567538c2eaa41
+```
+
+⇒ **差別正好是 {flip, gamma} 兩件，第三個通道不存在。**
+**這比協調者要的那個「會在對不上時指出通道的守門」更強** —— 它用兩個獨立開關的輸出相撞
+直接把第三個通道否掉了。並且把早先那個過度解讀釘死：當初「對齊 flip 後仍不同」
+**就只是因為 gamma 還在**，兩件各自解釋一半、加起來剛好全部。
+
+**而 A 線把 mode 放進 cache key**（`runtime_normal_srgb_v2` 的參數多一位）：不放進去，
+兩個臂會互讀對方的快取條目 ⇒ **開關在暖快取上會長得像 no-op** ——
+和那支過期的 `ok-extract.exe` 讓 `OK_CLOTHES_CPU` 印出「完全相同」是同一個形狀。
+**它在寫開關的同時就想到它會怎麼說謊，而不是等它說謊之後再查。**
+
+反面與活性證明也齊：預設關是逐位元 no-op；c06／c07 兩種模式都不變**而且 RAW-mode log 是 0 行**
+⇒「開關到不了它們」是靠那一行不印判的，不是靠「看起來沒變」。
+
+## 一之七十二　`OK_MATCAP_NORMAL_RAW`／(乙) 死於 11-29 已經量過
+
+A 線查到：**那個假設 11-29 已經被量過並當成 bug 移除（`16c6fbca2`）** ⇒ **(乙) 是在重走別人走過的路，死掉。**
+
+> **這正是「量過之後回退或放棄的，別重走一遍」救下的一刀** ——
+> 若沒去讀變更清單第 46 條的來歷，我們會落一刀、拍一輪，再發現它十一月就被量過。
+
+**要求把死因寫成可複核的三行**（它現在是一個「不要再走」的記錄）：
+`16c6fbca2` 當時量到了什麼（讀數，不只結論）／它移除的是哪一種 sRGB 處理（stored-byte transform
+還是取樣旗標）／它和第 46 條是不是同一筆。
+
+## 一之七十三　flip 三臂：開關到得了、作用範圍也對，但 B 臂裁不了 flip
+
+**條件**：E 樹讀卡器（執行檔 10:34，含 `e42e7157f`）、KK 卡走 installation、窗 10:40～10:48、
+E 樹 ini 逐字節核過沒變。輸出 `F:\OpenKoikatsu\Saved\Tests\FlipArms1204\`。
+
+**活性證明（每張卡每一趟都抓到）**：c06 不帶開關是 `arm=me_override: me_override arm`、
+帶開關變成 `me_override+noflip: rows(false,false)`；c07／c08 三趟都是 `bundle:`。
+
+```
+A 臂 c07／c08：noflip 對 default = mean 0.082／0.087、worst 0.88／0.39
+               A-vs-A           = 0.082／0.087、0.88／0.37      ⇒ 落在底內
+B 臂 c06：     noflip 對 default = mean 0.52、worst 7.2；A-vs-A = 0.087、0.34（約 6 倍）
+               差異放大 8 倍後是整片軀幹跟著解剖結構的小幅明暗，每通道約 2～4/255
+比較：斑塊相關的差異（毒化、NO_ME）是 mean 5～8、worst 到 80 —— 差一個數量級
+```
+
+**拍法透明**：每張卡 default1／noflip／default2 各一趟；角落守門丟掉 4 張、**都是第二張留下，
+而且明寫出來** ⇒ 沒有拍到守門過為止。
+
+### 協調者的判准寫錯了：A 臂不該要求「逐位元不變」
+
+> **「逐位元不變」只能用在工具的輸出 hash 上，不能用在截圖上** ——
+> 螢幕截圖經過渲染器，兩次 default 之間本來就不是逐位元相同。
+> 截圖的判准是**落在同組態 A-vs-A 的噪聲底內**，而 c07／c08 落在底內 ⇒ **這一格是過的。**
+
+B 線記成「在底內」而不是「逐位元相同」—— 對。往後登記預測時兩者分開寫。
+
+### B 臂的結論撤回，而理由要記成規矩
+
+A 線指出 **c06 的身體法線是 492396 bytes，和有斑塊五張那張 `cf_body_00_base_n`（3539051 bytes）
+不是同一張圖** ⇒ B 臂只說明「c06 那張圖對翻轉不敏感」。B 線撤回（`f31c7dace`）。
+
+> **一個用別的圖做的對照，不能替這張圖背書。**
+> 和「同尺寸的通過例不能替別的尺寸背書」同一條。
+
+⇒ **C 臂先不排**；A 線在它那側算 `cf_body_00_base_n` 自己對翻轉的敏感度（不跑遊戲），
+**上限若遠小於斑塊的量級，flip 當場死掉。**
+
+## 一之七十四　斑塊的位置：兩條不跟幾何走的豎向邊界（今天最重要的一筆）
+
+**位置分類**（現成圖，沒新拍、沒占 slot；c01/c05/c11 取 `KKArms1204\tw_default`，
+c02/c04 取 `tri_default_A`；裁圖與座標表在 `F:\OpenKoikatsu\Saved\Tests\MottleWhere1204\`）：
+
+> **五張都是 (丙) 全身散布，而且大片落在 (甲) 正面平坦處。**
+> 例：c01 肚臍上方 x760..860 y430..530、大腿正面 x640..720 y600..700；c02 上腹 x750..880 y450..560；
+> c04 上腹 x760..860 y480..580、大腿正面 x680..780 y630..770；c05 腹部 x760..840 y470..560；
+> c11 胸下 x700..860 y380..460。(乙) 腰側、手臂也有，但不是只有那裡。
+
+⇒ **mip 色彩空間在斑塊的主要位置上解釋不了**（那個機位約 22 px／cm、我們的身體法線是 1024²
+⇒ 正面區是放大取樣、用 mip 0）—— **降級為一筆與原作的分歧，不再是首要候選。**
+（B 線標明「這是從解析度估的，UV 島的實際大小沒量」。）
+
+### 而 B 線標成「沒有歸因」的那一條，把整個名單的軸換掉了
+
+> **五張卡都有兩條筆直的豎向邊界，胸骨兩側、原圖 x≈740 與 x≈855，位置幾乎相同。
+> 它們從鎖骨貫穿到大腿，橫過乳房與腹部的曲面也不彎，不跟幾何走。**
+
+**一個不跟幾何走、橫過曲面也不彎、而且五張卡位置幾乎相同的邊界，不可能來自打光或法線數學**
+—— 打光的誤差會跟著曲面彎，幾何的誤差會跟著網格走；位置相同是因為同一個身體、同一份 UV。
+⇒ **誤差是按貼圖座標組織的，不是按螢幕或世界座標。**
+
+> **而它之所以還能當線索用，正是因為 B 線把它記成「沒有歸因」。**
+> 當場替它配一個機制，這條約束就會被那個解釋吃掉。
+
+**派下去的兩步（A 線，便宜且兩種結果都有用）**：
+1. **把 x≈740／x≈855 映回 UV**，確認是不是 UV 島的邊界（**這一步要實際驗，不要接受協調者
+   「正交＋正面＋同一份 UV ⇒ 螢幕 x 單調對應 UV」的推論**）。
+2. **把兩張法線（預設與共同底 `fa17bf46…`）在貼圖空間 dump 並相減** ——
+   誤差圖在那兩個 u 座標上有斷裂 ⇒ 成因在貼圖這一層；誤差圖平滑、沒有那兩條線 ⇒ 另有來源（本身是新線索）。
+
+**B 線那邊補硬證據（現成圖）**：把兩條線標出來（至少兩張卡）／**不同卡上是不是同一個 x、差幾 px**
+（差 0 更像貼圖空間，差一點可能是姿勢）／**有沒有橫向的邊界**／**若有一張卡沒有這兩條線，那是最重要的一筆。**
+
+## 一之七十五　隱藏在「vanilla vs HD 替換」後面的確定分歧：2048² 的 payload 變成 1024² 的貼圖
+
+```
+A 線（ME dump）：c01 cf_m_body normalmap / normalmapformatcap
+                 3539051 bytes、2048x2048、crc f7252ce2404e3272
+B 線（UE 執行期）：我們的 _NormalMap = Texture2D_37（1024²）
+                   _NormalMapForMatCap = Texture2D_28（1024²）
+```
+⇒ **同一份 payload（crc 已確認）進來是 2048²、到 UE 變成 1024² ⇒ 我們在某處把它減半了。**
+
+**這把早先那個解析度問題整個重判**：當時分成 (甲) 同一張圖的低解析度版本／(乙) 另一張資產
+（vanilla vs mod 的 HD 替換）—— **答案是 (甲)，而且不必再量**，因為 payload 的 crc 與尺寸都在手上。
+**協調者之前把它掛在 override 那一刀下面，掛錯了地方。**
+
+**為什麼它現在重要**：量級大（法線減半是高頻資訊的損失，而**降採樣若沒重新正規化、或在錯的色彩空間做，
+會產生系統性偏差**，而那個偏差**正是按貼圖座標組織的** —— 和上一節那條約束對上）；
+**它落在兩個落點上**（兩張都是 1024²）⇒ 不會被「兩個落點有沒有分叉」那類量測看見；
+而 `OK_SHRINK_BASE` 沒設 ⇒ **減半是另一條路做的，沒人查過。**
+
+**三問**：哪一行把它減半的／降採樣在哪個色彩空間做、有沒有重新正規化／**原作有沒有做同樣的事**
+（原作那張 RT 是 2048² ⇒ 初步看是我們減半、原作不減，但要從程式確認，不要從尺寸推）。
+
+## 一之七十六　街區 #30：第三種，而且它推翻了 C 組自己上一則
+
+### 現場（r2play1204a trace 第 50～60 筆，胡桃）
+
+```
+19:39～19:41  行程：現在到 20:15 大學城百貨和朋友聚會 … 20:45 圖書館閒逛 ⇒ 她說要去百貨
+19:45         同一段變成「咖啡廳和朋友聚會」
+20:14 起      下一段是「20:45 圖書館閒逛」⇒ 她說「圖書館還等著我呢」
+```
+
+- **不是②模型編的**：圖書館從一開始就在行程裡。
+- **不是①行程換過**：她被他留著、百貨那段走不到，行程照鐘往前走。
+- **是中途那一段被改寫了地點**：`plan::reachable`（`plan.rs`）走不到就把地點換成她所在處，
+  **而類別與活動沒改。** —— **「咖啡廳在家休息」也是這樣來的。**
+
+### 而它推翻了 C 組上一則的「不是同一條路」
+
+C 組上一則查的是**全部 C++ `.Place=` 寫入點**，結論「C++ 裡沒有任何地方改寫行程段的地點」——
+**那句話在它自己的範圍內是真的，而協調者讀成了「沒有地方改寫」。真正的改寫在 Rust。**
+
+> **「範圍內 0 筆」是雙向的規矩：報的人要寫明範圍（C 組寫了），
+> 讀的人不可以把「範圍內 0 筆」讀成「不存在」（協調者讀錯了）。**
+
+而「協調者問是不是同一條路、C 組答不是」這一來一回，**最後是靠 C 組自己擴大範圍才答對的**。
+已寫進 `STREET_ERRORS`。
+
+### 修法與守門
+
+**修法回到那段函數文檔原本寫的語意**（「變成她所在處的空閒時間」）⇒ 換地點時一併改成 `leisure`
+並清空活動。**這不是加一個特例，是把實作補回它自己的宣告 —— 那是最好的一種修法。**
+單元測試 ＋ **反面測試**（拿掉那兩行、測試失敗並印出
+`left: (park, social, x) right: (park, leisure, "")`）⇒ 守門證明了自己抓得到那個錯。
+`cargo test --release` 379 過、`--no-default-features` 也過、兩個 UE 目標 Succeeded。
+
+**照實留下的兩個限制（不補）**：遊戲內這一趟沒觸發改寫（宿舍那段夠長、走得到）
+⇒ 新 DLL 的證據只有單元測試，下次在街區時順手安排一段走不到的行程確認；
+**存檔裡舊程式已改寫的那段會留到重新排行程** ⇒ **報告要寫明「舊存檔要等重新排行程」，
+否則那會長得和「修了沒用」一模一樣。**
+
+### 四條的帳
+
+#26 修了（`e484cd3e3`，「走在路上」狀態未驗）／#30 修了（`1ba95c0e5`，遊戲內未觸發）／
+#32 修了（`3138d8252`，樣本 4＋3）／#31 收案（兩輪 15 句、換措辭還全對）。
+**四條都有成因、有守門、限制照實留著。**
+
+## 一之七十七　(乙) 死於 11-29 的讀數；flip 不是成因；而那條鏈錯在最後一步
+
+### `16c6fbca2`（2026-11-29 00:40）三問全答，而且帶讀數
+
+> 「法線圖不再做 sRGB 解碼（修錯）：中性 128 以前被解成 y≈−0.57；101 張裡帶 ME 法線覆寫的 68 張會變」
+
+1. **改的是哪幾行**：`clothes_texture.rs` 預設不做線性化（即 `normal_raw`）、
+   `SESSION_CACHE_REVISION` 45→46、`tests.rs` 兩個斷言改成斷言新行為並新增
+   `opaque_normal_override_keeps_its_red_as_x`。
+2. **有讀數，而且是區域平均亮度的 A／B**：C039 正面 **77.9 → 107.8**、C040 **91.0 → 121.0**、
+   C037 **137.0 → 152.6**、C041 **122.3 → 140.0**；側光 +1～3、逆光 ±0.5。
+   **68 張帶 ME 法線覆寫的會變、33 張沒有的不變，其中 24 張圖完全相同**（天然反面測試）。
+   噪聲底 ≤0.1、每模式一個讀卡器、`OK_NOCACHE=1`，舊行為用 `OK_NORMAL_RAW=0`。
+3. **「著色器讀的是存下來的向量」是量到的後果，不是推論**：
+   「G／B 先做 sRGB→線性，再以 sRGB 取樣重新編碼的那份。著色器讀到線性化後的值，
+   **所有 ME 法線往同一個方向倒**；KKUTS 衣服正面受光仍落在陰影裡。」
+
+**A 線獨立重算並逐位對上：**
+```
+raw：      y = 128/255*2-1                  =  0.0039
+de-gamma： y = srgb_to_linear(128/255)*2-1  = -0.5683    ← 它寫的 −0.57
+```
+
+⇒ **(乙) 要做的正是把這個裝回去。**
+⇒ **(乙) 整條撤回，而且不另立「獨立缺陷」** —— 它不是「我們和原作的分歧」，
+而是**我們曾經有、被量出來是錯的、於是移除的東西**。
+
+**而 A 線差點讓 B 線去重走（已緊急撤回，它還沒跑）。**
+
+### 協調者那條鏈錯在最後一步，A 線指得出是哪一步
+
+```
+ME 來源 Texture2D 標 sRGB ⇒ 取樣 de-gamma        ← 由 4-arg ctor 的 linear=false 推出，沒量
+Blit 寫進 sRGB RT ⇒ 再 encode ⇒ 存成 raw         ← 和 B 線 dump 到 raw 一致，間接支持
+著色器讀那個 sRGB RT ⇒ 得 srgb_to_linear(raw)   ← ★ 只靠 B 線的 rt_sRGB=True 一欄
+```
+> **`rt_sRGB=True` 是一個關於那個 RT 的欄位，不等於「KKUTS 取樣它時硬體會 de-gamma」。**
+> 「資產裡寫著什麼不等於執行時用什麼」—— **這次輪到協調者那條鏈自己。**
+
+而 `16c6fbca2` 的讀數**實質上就是對這一步的否證**：若著色器真的 de-gamma，
+那一刀不會修好 C039／C040／C037／C041 的正面亮度。
+**A 線不去量它，理由是「兩種結果都不改變決策」—— 省得好。**
+
+### flip 不是成因（用現成資料裁的，同一張圖）
+
+```
+c04（body _NormalMap 輸入正是 cf_body_00_base_n 3539051）
+  開 OK_ME_BODY_NORMAL_NOFLIP=1 對預設：mean 4.78，斑塊還在、形狀變了
+對照 c06（另一張圖 492396）：          mean 0.52（底 0.087）
+```
+⇒ **在那張圖上翻轉確實看得見（4.78，是 c06 的 9 倍），但斑塊沒有消失 ⇒ flip 不是成因。**
+
+**A 線的分層正確**：採信它到「不是成因」，**不採信到「幅度正好是 4.78」**
+（那一輪在臂名 log 之前、活性靠 fnv，而且之後它動過這條路徑）。
+**而它按「兩種結果都不改變決策」省掉了自己原本要做的翻轉敏感度計算。**
+
+### 那個量測開關撤回，理由比「假設死了」更實在
+
+```
+normal_source_srgb(...) = source_srgb && (!raw || arm)
+OK_NORMAL_RAW=0 ⇒ raw=false ⇒ !raw=true ⇒ source_srgb 通過 ⇒ 線性化回來
+而 16c6fbca2 的 commit 訊息就寫著「OK_NORMAL_RAW=0 回到舊行為」
+```
+⇒ **那是給一個已經有逃生門的死假設再開一道門**，還要白升一次 `SESSION_CACHE_REVISION`。
+已 `git checkout --` 撤回（**撤回前逐行確認那 33 行 insert 全是自己的、沒有別的 session 的 hunk**
+—— 共用工作樹上該這麼做）。
+
+### A 線記的那條教訓（收進 AGENTS.md）
+
+> **一段文字被引用過，不代表它被讀完過。**
+
+它在兩則訊息之前就把第 45、46 條逐字貼出來過 —— **為了確認 revision 要升到 52 而讀它**，
+而同一段文字同時是「(乙) 該不該做」的答案。**而它寫成可執行的順序而不是「要記得查」**：
+那本清單是一本**決策帳本**，動 transform 之前從尾巴往前讀一遍；
+**讀它的時機是「設計量測之前」，不是「落刀之前」。**
+
+### `_OKSourceNormalMap` 沒有人讀
+
+```
+UE 側（Plugins + Source，*.cpp/*.h/*.inl）搜 _OKSource 的命中數 = 0
+```
+⇒ **身體 `_NormalMap` 落點的貼圖設定完全是 UE 的預設，不是我們選的。**
+B 線量到的「身體是線性」**不是我們的決定，而是我們沒設、UE 剛好預設成那樣。**
+⇒ UE 換版本或改了那個預設，身體法線的 sRGB 與 mip 政策會**無聲改變，而沒有任何測試會響。**
+**另立一筆，和 `mip_count`→`mip_policy` 同一個家族：那張設定表有一半沒接上。**
+（A 線也修掉自己一句話：之前說「身體落點維持線性」講得像是我們設的，正確說法是**我們根本沒設**。）
+
+## 一之七十八　兩條豎線的硬證據，以及協調者要撤回的一個降級
+
+### B 線量到的三件（現成圖，沒新拍、沒占 slot）
+
+```
+c03、c10（沒有斑塊）：兩個窗口裡梯度都 ≤25 —— 沒有這兩條線
+五張有斑塊的卡：左線梯度 40～90，y175 貫穿到約 y650
+  c01 上胸 x743..750、腹部 x736..757（往下略右偏，約 290 行偏 20 px，不是完全豎直）
+  c02 x734..755；c04 x741..763；c05 x743..758；c11 x729..756
+右線：上段（y175..325）五張都很強；下段在 c01/c05/c11 變弱，c02/c04 還看得到
+換成身體距離：c01 −2.35／+2.26 cm、c05 −2.57／+2.52 cm、c11 −3.07／+2.98 cm
+橫向：沒有筆直的橫線；胸下那條橫邊沿乳房下緣彎（幾何邊界）
+```
+標註圖：`F:\OpenKoikatsu\Saved\Tests\MottleWhere1204\c01.lines.png`、`c04.lines.png`。
+
+**三件各自做了什麼：**
+1. **c03／c10 沒有這兩條線** ⇒ **那兩條線是斑塊現象的一部分，不是身體／UV 的一般特徵。**
+   —— 最重要的一筆，而且它是**反面**：若 c03／c10 也有線，這條線索就斷了。
+2. **換成身體距離後對中線對稱、而且胸最大的 c11 最寬** ⇒ **跟著身體走，在模型／貼圖空間。**
+   > **把像素換成身體距離這一步是關鍵**：像素上各卡差 15 px 看起來像「位置不一致」，
+   > 換算之後才看出是對稱且隨身體縮放。**用錯的單位量，一條真線索會被自己否掉。**
+3. **沒有筆直的橫線，胸下那條橫邊沿乳房下緣彎** ⇒ 豎線和它不同類。
+
+**而 B 線仍然寫「沒有歸因」** —— 它還能當線索用，正是因為沒替它配機制。
+
+### 協調者撤回：`_Set_MatcapMask` 的降級理由錯了
+
+當初降級的理由是「四張卡共用同一張遮罩 ⇒ 它分不出有斑塊和沒斑塊」。
+
+> **那個理由錯了，錯法和 H1／H2 那次一模一樣：**
+> **遮罩不需要分辨。它提供「空間圖樣」，而 weight × `_MatCap` 提供「可見度」。**
+> 遮罩共用 ⇒ **圖樣共用**；只有 matcap 夠強的卡才把那個圖樣顯示出來。
+> **c03／c10 沒有那兩條線，不是遮罩不同，而是它們的 matcap 太弱、顯不出來。**
+
+**把「共用 ⇒ 不能解釋」當成結論，而正確的推論是「共用 ⇒ 圖樣相同、強度不同」。**
+
+## 一之七十九　統一起來：一切都被夾到 1024²，而它直指那兩條硬邊
+
+```
+_NormalMap / _NormalMapForMatCap：ME payload 2048²（crc 確認）→ 我們的 UE 貼圖 1024²   （2×）
+_Set_MatcapMask：                原作 4096²                  → 我們 1024²            （4×）
+```
+⇒ **不是「法線被減半」或「遮罩被縮」兩件，是「一切都被夾到 1024²」。**
+
+**而它正好解釋那兩條硬邊：**
+- 遮罩是一張「哪裡套 matcap」的圖，**它的資訊在邊界上**。
+- **4096² 降到 1024² 把邊界精度丟掉 4 倍** ⇒ 升採樣回畫面時變成**階梯狀的、硬的**邊界，
+  而不是原作那條平滑的邊。
+- 遮罩在貼圖空間 ⇒ **邊界隨身體縮放、對中線對稱**（遮罩本身左右對稱）⇒ 和 B 線量到的全部對上。
+- **只有 matcap 夠強的卡看得見** ⇒ **c03／c10 沒有那兩條線，而五張有。**
+
+**身分講明**：「低解析度遮罩的邊界會變硬」是**推的**；
+**「我們 1024²、原作 4096²」是讀數，「兩條線只在有斑塊的卡上、隨身體縮放、對中線對稱」也是讀數。**
+⇒ **它現在是桌上最強的一條，而且下一步只要讀程式。**
+
+### 次序
+
+1. **那個 1024 的夾值在哪一行**（範圍是**所有貼圖**，不只法線）：哪一行夾／降採樣在哪個色彩空間做、
+   **法線有沒有重新正規化、遮罩用 point 還是 box**／**原作有沒有做同樣的事**（從程式確認，不要從尺寸推）。
+   **最高優先，不跑遊戲、不占 slot。**
+2. **那個夾值是不是可關的**（cvar／環境變數／改一個常數）—— 能關就是一個**零風險的量測臂**：
+   關掉之後那兩條線應該變平滑或消失，而 **c03／c10 應該幾乎不變**。兩種結果都有用，比任何改 transform 的刀都安全。
+3. **B 線那側（現成資料優先）**：dump 我們的 `_Set_MatcapMask`，看它在那兩個位置有沒有邊界
+   （**判准**：有邊界 ⇒ 從推論變讀數；那裡是平的 ⇒ 這條死掉、兩條線另有來源，本身是新線索）；
+   斑塊在遮罩的哪一側；原作那張 4096² 也 dump 一次並**連 format 一起報**
+   （同一張圖的不同解析度 ⇒ 我們降採樣；兩張不同的圖 ⇒ 我們綁錯來源，嚴重得多）。
+4. 兩筆立案（`mip_count`→`mip_policy`、`_OKSource` 沒人讀）。
+5. **`runtime_textures` 的 key 與 UE 讀取點對一遍** —— 批准，排在 1、2 之後。
+   它是**系統性的**、已經有兩個樣本，所以一定有收獲；而且它很可能**順手**答出第 1 條的一部分。
+6. `_BumpScaleMatcap` 的卡片覆寫值（**名單上唯一一個「驗了宣告、沒驗卡片」的格子** —— A 線的自我分類很準）、
+   matcap UV 的 `_ST`。
+
+### 桌上的狀態
+
+```
+(甲) gamma 往返        排除（≤1/255，encode／旗標自洽）
+(乙) de-gamma          死（16c6fbca2 量過並移除，重走禁止）
+flip                   不是成因（c04 同圖現成資料：畫面變、斑塊留）
+1024² 夾值 ＋ 遮罩     ★ 最強的一條（讀數：尺寸差、線只在斑塊卡上、隨身體縮放對稱）
+mip 色彩空間           確定的不對稱（讀數），造成斑塊仍是推論；在正面放大區用 mip 0 ⇒ 主要位置上解釋不了
+（新）mip_count→policy  確定缺陷，另立
+（新）_OKSource 沒人讀   確定缺口，另立
+```
+
+**第一刀沒有東西可落，而 A 線不為了落一刀去落 —— 對。**
+
+## 一之八十　遮罩那條按登記的判准死掉；(甲) 復活成「只在 mip 0 相消」
+
+### 一、遮罩死了，而且死得乾淨（B 線，判准是預先登記的）
+
+```
+我們的 _Set_MatcapMask（c01／c03 同一張，mip0_fnv 71a4929c…）：
+  1024²、sRGB、BGRA8、mips=11
+  除左上角幾團柔邊白圓斑（x48..594、y77..474）外，全圖都是 216
+  相鄰像素最大只差 2 階 —— 沒有任何硬邊
+原作 4096²（RT ARGB32 sRGB）：同樣是平坦 216 加圓斑
+  縮到 1024²（bicubic）後與我們比：mean |dR| 0.084、最大 35（在圓斑邊緣，縮放方法不同）
+圖：F:\OpenKoikatsu\Saved\Tests\MaskDump1204\c01\KKPreviewActor_0.0._Set_MatcapMask.png
+    F:\OpenKoikatsu\Saved\Tests\KKMatcapCtl1204\Card01.tex0_Set_MatcapMask.png
+```
+
+⇒ **同一張圖、不同解析度**，不是綁錯來源。
+⇒ **兩條竖線的位置上遮罩是平的** ⇒ 「1024² 夾值 ⇒ 階梯狀硬邊」**整條死**，那兩條線另有來源。
+⇒ 「斑塊在遮罩的哪一側」這一問沒有意義（斑塊落在平坦區）。
+
+**這一筆的價值在於它是預先登記過的否證。** 判准是落刀前寫下的：
+「有邊界 ⇒ 從推論變讀數；那裡是平的 ⇒ 這條死掉」。
+**換成事後找理由，我們會一直把那兩條線挂在「一切都被夾到 1024²」上** ——
+而那個假設在上一節才剛被我寫成「桌上最強的一條」。
+
+### 二、(甲) 復活：gamma 往返只在 mip 0 相消，而有一位正好關掉那個相消
+
+A 線撤回它自己對 (甲) 的排除。兩個落點走**同一個** `Add(...)`，差別在**呼叫點的 query 前預設**：
+
+| 落點 | 怎麼到 UE | query 前預設 | 我們的紀錄 | 最終 |
+|---|---|---|---|---|
+| body `_NormalMap` | `KKRuntimeMaterial.cpp:306` `V.normal_map`，`Linear=true` | `SRGB=false, EncodedMips=false` | **待量** | SRGB=false, EncodedMips=false |
+| `_NormalMapForMatCap` | `:302` 泛用 `shader_textures` 回圈，`Linear=false` | `SRGB=true, EncodedMips=false` | `[1,wrap,wrap,1,1]`（`clothes_texture.rs:717/720`） | SRGB=true, **EncodedMips=true** |
+
+`:273` 是全樹唯一呼叫 `ok_part_texture_settings` 的地方，`S.EncodedMips = Raw.mip_policy == 1`；
+mip 降採樣在 `:125`／`:128`／`:133`：`C<3 && S.SRGB && !S.EncodedMips ? SRGBToLinear[V] : V/255.`。
+
+**由機制導出（不是讀數）：**
+- **mip 0**：matcap 存 `encode(raw)` ＋ `SRGB=true` ⇒ 著色器收到 `decode(encode(raw)) ≈ raw`；
+  body 存 raw ＋ `SRGB=false` ⇒ raw。兩者 ≤1.023/255。
+  **這正是當初排除 (甲) 的那個讀數 —— 而它只在 mip 0 成立。**
+- **mip N>0**：`EncodedMips=true` 讓 `:125` 走 `V/255.` ⇒ 在**已 gamma 編碼**的位元上取平均，
+  取樣器**再 de-gamma 一次** ⇒ 著色器收到 `decode(mean(encode(x)))`，body 收到 `mean(x)`。
+  decode 是凸的 ⇒ **matcap 的法線分量系統性偏低，偏差隨該處的局部變異數增大，mip 0 為零。**
+
+⇒ **(甲) 與「mip 色彩空間」不是兩條候選，是一條：相消失敗的地方正好就是採到 mip 的地方。**
+⇒ **裁法只有一位**：matcap 落點的 `mip_policy 1 → 0`。那時 `:125` de-gamma → 線性平均 → `:128` re-gamma，
+取樣器的 de-gamma 把它還成 `mean(x)` ⇒ **兩個落點在每一層 mip 都相等**，不只 mip 0。
+**這個「每一層都相等」是從機制導出的，所以可以當落刀後的守門（不是擬合）。**
+
+> **而 A 線範圍差點又錯一次**：它先讀了 `KKPreviewActor.cpp`（預覽路徑）就要下結論，
+> 而那五張卡走 KKUTS、落在**另一個模組** `KKRuntimePose/KKRuntimeMaterial.cpp`。
+> 按名字猜出來的範圍和完整掃描，在輸出上看起來一樣。它自己抓住了。
+
+### 三、我上一節那條「`_OKSourceNormalMap` 沒人讀」要撤回，而且是我更該認的那一種
+
+A 線更正：`_OKSourceNormalMap` 的「UE 側 0 命中」是真的，**而且毫無意義** ——
+它是 **Rust 內部的來源紀錄，本來就不給 UE 讀**（`head_body.rs:222/246/332`、`push.rs:405/526`、
+`accessories.rs:838` 都在讀它）。
+
+**而我不只採信了，還順手配了一個機制**：上一節寫著
+「UE 換版本或改了那個預設，身體法線的 sRGB 與 mip 政策會無聲改變，而沒有任何測試會響」。
+那是這個專案最常犯的那個形狀：**從一個數字反推出一個機制、再把機制當事實轉述。**
+
+**撤回的分層**：
+- 「身體落點的設定來自 query 前預設、不是我們選的」**仍然可能成立** ——
+  但它現在是 A 線第 1 件要量的東西（該部件的 `runtime_textures` 裡有沒有 `_NormalMap` 條目），
+  **不是已知。**
+- 「`_OKSourceNormalMap` 是懸空的鍵」**作廢**。
+- 「UE 改預設會無聲改變」**作廢**（它不是這個鍵的事）。
+
+**新規矩（收進 AGENTS.md）**：
+> **「0 個讀取點」要先問這個鍵是給誰讀的。**
+> 一個按設計不跨 ABI 的內部紀錄，它的 0 命中和一個懸空的鍵長得一模一樣，
+> **而數字本身是對的** —— 所以比「掃描範圍漏掉」更難發現。
+
+### 四、兩個「看起來衝突其實不衝突」的讀數，已裁
+
+B 線量到 UE 這側 body 的 `_NormalMap`、`_NormalMapForMatCap`、`_Set_MatcapMask` 都是 **`mips=11`**（完整鏈）。
+A 線說的 `mip_count=1` 是**我們寫進 runtime 元組的值**，而那一欄被 ABI 定義成 `mip_policy`，
+**只決定降採樣在哪個色彩空間做，不決定鏈建不建**（`OKBuildRuntimeTextureMips` 永遠建）。
+⇒ **兩邊同時成立，而且正是現在的狀態。** 不需要再對。
+
+另：`mip_count` 被塞進 `mip_policy` 的寫入點是 **8 處**（`unity.rs:5664/5677/5694/5715/5769`、
+`extract.rs:644/2838`、`okmodel_view.rs:552`），只有 `extract.rs:2592` 寫 `i32::from(s.mip_count > 1)`。
+**而 matcap 那一位是字面 `1`，不是 count 漏進去的** ⇒ **兩件不同的缺陷，別合成一刀**；
+而且 **matcap 那一位是有人刻意寫的，所以改它要先說出當初為什麼寫 1**，查不到就寫明查不到。
+
+### 五、整條機制的唯一前提，而我講過的那句話沒量過
+
+A 線自己標出開放項：**斑塊是不是採在 mip>0**。mip 只在縮小取樣時作用。
+
+> **而「正面放大區用 mip 0」是我說的，我沒量過，是看圖推的 —— 現在當成未量。**
+> 它曾經被用來把 mip 這條降級，那個降級因此也不成立。
+
+**已派給 B 線，帶正控與預先登記的判准：**
+```
+毒化 body _NormalMapForMatCap 的 mip ≥1（洋紅或明顯傾斜的法線），mip 0 一位元不動
+正控（兩側）：① dump 回來確認 mip1 真的是毒化值、mip 0 逐位元未變
+              ② 抓到一行證明這張貼圖走了毒化那一支（貼圖名＋哪幾層＋總層數）
+判准：斑塊那塊超出同組態 A-vs-A 噪聲底 ⇒ 採到 mip>0，機制活，裁法只有一位
+      正控成立而整塊落在底內    ⇒ 這條對這個症狀整條死，桌面清空
+機位要和斑塊那幾張同一個；判准是噪聲底不是逐位元；拍了幾張要寫出來
+```
+**沒有正控的「畫面沒變」等於「毒化沒套上」** —— 這是同一條規矩的第幾次了，所以直接寫進派工。
+
+### 桌上的狀態（更新）
+
+```
+(甲) gamma 往返 ＋ mip 色彩空間   ★ 合成一條，桌上唯一一條；前提（採到 mip>0）正在量
+(乙) de-gamma                     死（16c6fbca2 量過並移除）
+flip                              不是成因
+1024² 夾值 ⇒ 遮罩硬邊             死（B 線預先登記的判准；遮罩在那兩個位置是平的）
+兩條竖線                          **來源不明** —— 回到「沒有歸因」的線索狀態
+（撤回）_OKSource 懸空             作廢；身體那一格是否有條目改列待量
+（新）matcap 的字面 mip_policy=1   有人刻意寫的，立案要先查當初的理由
+（新）mip_count→mip_policy 8 處    另一件，不合成一刀
+```
+
+**那兩條竖線現在沒有任何候選解釋它，而這是對的狀態** ——
+上一節替它配的機制已經被它自己的判准殺掉了，重新記成「沒有歸因」才還能當線索用。
+
+## 一之八十一　那張表的空格填上了（量到的），裁 (B)，而結案條件不是「兩個落點一致」
+
+### 一、讀數（E 樹，`ok-extract` CLI，不需要 Unreal、沒占 slot）
+
+`OK_TEXSET=1` dump 的是 `runtime_textures`，也就是 `ok_part_texture_settings` 讀的同一張 map
+（`ffi.rs:2532`）；放在 `lib.rs:1010` 而不是 FFI 的 `session_open`，因為那是 **CLI 與讀卡器開卡共用**
+的那一點 —— 所以這份讀數不用起遊戲。
+
+```
+OKTEXSET 0 role=body name=o_body_a _NormalMap           MISS
+OKTEXSET 0 role=body name=o_body_a _NormalMapForMatCap  filter=1 wrap=0,0 srgb=1 mip_policy=1
+```
+
+⇒ 上一節那張表最後一欄**成立**：
+body 沒有紀錄 ⇒ 保留 `KKRuntimeMaterial.cpp:306` 的 `Linear=true` ⇒ **SRGB=false, EncodedMips=false**；
+matcap 有紀錄 ⇒ **SRGB=true, EncodedMips=true**。
+
+**而它的負控第一次是無效的，A 線沒拿它當通過：**
+```
+第一趟關掉開關：0 行 —— 但那趟 LASTEXITCODE=1（OK 卡超過體積上限而拒寫）⇒ 作廢
+正控：OKTEXSET parts=22 entries=47，同趟 MISS 與有值的紀錄都出現（兩種渲染彼此可分）
+負控：同一條指令只關開關 ⇒ 0 行，LASTEXITCODE=0 ⇒ 這個 0 才是真的 0
+```
+> **一個提早結束的 run 印出的 0 行，和真的 0 行長得一模一樣。**
+> 每一個 0 行旁邊要帶那一趟的結束碼。（「安靜給出通過外觀的通道」的又一個變體。）
+
+### 二、A 線差點撤回一個正確的說法，而分辨的成本是一個標籤
+
+它發現 `_NormalMapForMatCap` **真的在** `KKUTS_EXTRA_TEXTURE_SLOTS` 裡（`lib.rs:283`），
+而 `unity.rs:5694` 對那張清單寫的是原始 `sampling.mip_count` ⇒ **兩個站都能寫這個鍵**，
+而 dump 出來的 `1` 兩者長得一模一樣（一個 mip 的來源，count 正好＝1）。它本來要據此撤回。
+
+**加了寫入者標籤再量**（map 是 last-write-wins）：
+```
+OKTEXSET-WRITE site=mark_native_runtime_normal_texture _NormalMapForMatCap srgb=1 mip_policy=1
+站別總數（活性證明）：unity:kkuts_extra_slot 25 行 | mark_native_runtime_normal_texture 2 行
+```
+`unity:kkuts_extra_slot` 這一趟發火 **25 次、一次都不是這個鍵** ⇒ **原說法成立，撤回才是錯的。**
+
+> **懷疑的理由成立（鍵真的在那張清單裡），不等於被懷疑的結論錯。**
+> **兩個站都能寫同一個鍵時，分辨的成本是一個標籤，不是一次撤回。**
+
+### 三、裁定：(B)，現在落
+
+```
+(A) mark_native_runtime_normal_texture 的 mip_policy 1→0（一行）
+    ⇒ matcap 走 de-gamma→線性平均→:128 re-gamma，取樣器還成 mean(raw) ⇒ 每一層 mip 都與 body 相等
+    但存的位元仍不同，留著一個只會掉精度的 gamma 往返
+(B) 同時拿掉 clothes_texture.rs:745-748 的 linear_to_srgb_u8 並把 srgb 改成 0（成對改）
+    ⇒ 兩個落點逐位元也相同，順帶去掉 mip 0 那 ≤1.023/255 的往返精度損失
+```
+
+**(B)，而提案要改一句話 —— 它的結案條件不是「兩個落點一致」。**
+
+> **「讓我們內部一致」不是結案條件，只有「和原作一致」是**；兩個落點都偏離原作時，
+> 內部一致只會把一個全局偏離藏起來。
+
+這一刀站得住，是因為它答得出「那個絕對值對不對」，有兩條腿：
+
+1. **原作那側兩個落點必然相同**：ME 把**同一個 Texture 物件**指給兩個 property，而 Unity 的取樣設定
+   **長在貼圖上、不長在 property 上** ⇒ 原作不可能對這兩個槽用不同的 sRGB／mip 色彩空間。
+   ⇒ **「兩個落點相等」在這裡本身就是一條忠實性條件，不是內部一致。**
+   （要 A 線從程式確認 ME 的賦值點與那張 RT 只有一份設定，不從協調者這句話接下來。）
+2. **絕對值該落在哪一側，11-29 已經量過**：`16c6fbca2` 把 de-gamma 當 bug 移除
+   （C039 77.9→107.8 等四筆、68/33 分組、24 張逐位元相同）⇒ **著色器該收到 raw。**
+   (B) 正好把兩個落點都落在 raw 那一側。
+
+**而 B 線 dump 到的原作 `rt_sRGB=True` 是這條鏈上唯一還沒解釋的一筆**，它看起來指向相反方向。
+**提案裡要寫明這個張力並說明為什麼不採信它**：那是一個關於 RT 的欄位，不等於取樣時硬體會 de-gamma
+（正是協調者上一輪被指出的那一步），而 11-29 的讀數實質上就是對它的否證。
+**省掉它，這一刀就變成「我們挑了一側」。**
+
+### 四、落刀的條件，缺一不可
+
+1. **成對改**：拿掉 encode **並且** `srgb` 1→0。單改一邊比原來更錯。
+2. **守門斷言送到著色器的值**，不是 stored bytes —— (B) 之後兩者剛好都成立，所以**兩條都斷言**：
+   位元相等 ∧ 旗標相等（`srgb`、`mip_policy` 兩欄逐一比），斷言來源用剛做的 `OK_TEXSET`。
+3. **把這條路徑上的所有快取列出來**，逐一確認鍵裡有沒有帶這次改的東西
+   （不要只點名 `SESSION_CACHE_REVISION` —— 那是協調者上次犯的錯的反面）。51→52，變更清單加一條。
+4. **bump 自己的反面測試**：同一張卡連開兩次，冷讀＋暖讀，確認**暖讀的輸出也是新的**。
+5. 共用程式碼的那一行：`cargo check --release`（含 `--no-default-features`）、
+   `cargo test --release --lib`、建 `OpenKoikatsu` Development 與 `OpenKoikatsuEditor`，附「驗證：」行；
+   建置前單獨跑 `may-build` 讀結束碼。
+6. **提交訊息寫明成因歸屬未建立**：這是一個確定的分歧，**不是已證實的斑塊成因**。
+
+### 五、協調：不要在量測中途移動 B 線的基準
+
+A 線在 **E 樹**落刀，B 線在 **F 樹**量毒化 mip。兩棵樹各自 checkout ⇒ 現在不衝突。
+但 **F 樹一旦把 E 的 `ok-extract` 併過去，B 線的基準就會在量測中途移動** ——
+那正是「改前的證據要在重建之前取」的反面。
+⇒ 已交代 B 線在那一格做完之前不要併；A 線落完在回報裡寫一行「E 樹已落，F 樹未併」。
+
+### 六、count→policy 升級了，而且比我們以為的嚴重，今天就在生效
+
+同一份 dump 裡那一欄量到 **7、8、9、10、11、12**
+（`_DetailMask`、`_ColorMask`、`_OKSourceNormalMap`、`_Texture2/3`、`_liquidmask`、`_overtex2`）。
+UE 讀的是 `Raw.mip_policy == 1` ⇒ 任何 ≠1 的值都是 `EncodedMips=false`。
+
+**反過來：來源剛好只有一層 mip 的貼圖會拿到 policy=1 ⇒ `EncodedMips=true`，而這不是任何人的主張。**
+而 `extract.rs:2592` 寫的是 `i32::from(count > 1)`，**語義正好相反**（多層 ⇒ 1）。
+
+⇒ **這兩處對同一個旗標的理解是矛盾的，而且今天就在生效、影響面不限法線。**
+立案要寫清三件：現在的事實上規則是什麼、兩處互相矛盾、
+以及**寫 0 或寫 1 各自是一個關於那批貼圖是什麼的主張**（所以不是機械的）。
+
+另記：`unity.rs:5686` 是 `if false && …`，一段寫 `_OKSourceNormalMapDetail` 的死碼
+⇒ 那個鍵永遠不存在，不折進這一刀。
+
+### 七、仍然開著的那一格
+
+這一整條**只預測「採到 mip>0 的地方」會錯**。斑塊是不是落在縮小取樣，是 B 線那一格；
+若那裡是 1:1 或放大，**這條整條死**，而 (A)/(B) 仍是該修的缺陷，只是不是斑塊的成因。
+**成因歸屬未建立。**
+
+c01 兩個槽的 payload 逐位元相同（crc `f7252ce2…`）而 c01 有斑塊
+⇒ 「同一份位元、兩種旗標」在有斑塊的卡上成立，與這條一致；**但一致不是分離。**
+
+## 一之八十二　斑塊那塊只採 mip 0 ⇒ (甲)+mip 整條死；桌面清空
+
+### 一、讀數（F 樹，KK 卡走 installation，body 是 `MID_M_KKUTS`，torso 機位與斑塊圖同一個）
+
+工具：新指令 `ok.Debug.PoisonMips <part> <參數> <起始層>`，從第 N 層起整層寫成洋紅再
+`UpdateResource()`，印出每一層改前／改後的 FNV。game、editor 兩個目標都建置成功。
+圖在 `F:\OpenKoikatsu\Saved\Tests\PoisonMips1204\`。
+
+```
+拍法：c01、c04 × {ForMatCap, _NormalMap} 各開一次讀卡器，共 4 趟
+      每趟依序：基準 → same（不改畫面，當 A-vs-A）→ p1（毒化 ≥1 層）→ p0（再毒化第 0 層，正控）
+      16 張都是第一張就過守門，沒有丟圖
+
+正控① 資料真的改了：四趟 p1 讀回都是 m0= 與 m1*～m10*，p0 是 m0*；每張 mips=11、all_resident=1
+正控② 改動到得了畫面（p1→p0，只多改第 0 層）：
+       ForMatCap  c01 mean 4.31／worst 70.8    c04 mean 6.90／worst 71.6
+       _NormalMap c01 mean 18.3                c04 mean 8.81
+
+結果（ForMatCap 毒化 ≥1 層 對 same）：
+       c01 mean 0.085／worst 0.38   同組態底 0.085／0.31
+       c04 mean 0.087／worst 0.34   底 0.086／0.29        ⇒ 都在底內
+```
+
+**ForMatCap 是跨卡共用物件、毒化會殘留到下一張卡 ⇒ 不混在同一趟** ——
+這是 B 線自己發現並繞開的失效模式，不是派工交代的。
+
+### 二、正控③：它順手拿到的那一筆，是這一趟最要緊的
+
+```
+毒化 c01 的 body _NormalMap ≥1 層 ⇒ mean 0.345、worst 13.4、317 個像素差超過 80
+                                    全在輪廓（手臂下緣、乳房外緣、腋下這些掠射角）
+                                    而斑塊本身沒變
+（c04 的 _NormalMap 在底內）
+圖：F:\OpenKoikatsu\Saved\Tests\PoisonMips1204\c01_nm\Card01.shot-torso.p1.bigdiff.png
+```
+
+⇒ **這證明「毒化 mip≥1 → 畫面」這條量法抓得到 mip>0 的取樣，只要那裡真的在採。**
+⇒ 於是 ForMatCap 那兩張「在底內」**不是方法不靈敏，是那塊真的只採 mip 0。**
+> **一個「沒有」旁邊有了一個同一把尺量到的非零** —— 這正是這個專案要的那種活性證明，
+> 而它是順手拿到的，不是設計出來的。
+
+### 三、裁定
+
+- **(甲)+mip 那條對斑塊整條死。成因歸屬回到零。**
+- **而 (B) 那一刀照原樣落，不降級、不暂停**：它是一個**讀到的分歧**
+  （兩個落點在 mip>0 收到不同的值，而原作必然兩側相同），只是**不是斑塊的成因**。
+  提交訊息從「成因歸屬未建立」改成更強的一句：
+  **「已量測：不是斑塊的成因（B 線毒化 mip≥1，兩側正控成立，斑塊那塊在噪聲底內）」**，
+  並把那三行讀數引進去，讓以後的人不必重走。
+- **協調者上一輪那句「正面放大區用 mip 0」原本是推的，現在被量成真的** ——
+  但它當時不能用，現在能用，而這兩件事不是同一回事。
+
+### 四、桌面清空之後往哪走：先拿一個基礎設施級的讀數
+
+斑塊目前**沒有任何候選**。那兩條竖線的狀態是：
+貼圖空間組織、對中線對稱（−2.35／+2.26、−2.57／+2.52、−3.07／+2.98 cm）、隨身體縮放、
+**只在有斑塊的五張上**、遮罩在那裡是平的、只採 mip 0 —— **沒有歸因。**
+
+**B 線（用它剛建的毒化工具，改 mip 0）**：把**可辨認的 u／v 刻度圖樣**寫進 body `_NormalMap` 的 mip 0
+（最簡版 `u<0.5` 一色／`u≥0.5` 另一色；較好的版本每 0.125 一條竖帶 ＋ 每 0.125 一條橫帶），
+同機位（`--ref KKShotCoord12 --k 980`）拍 c01／c04，直接讀出那兩條線落在**哪一個 u 值**上。
+```
+落在 u=0.5 或某條帶的邊界上 ⇒ 那兩條線是貼圖座標上的一個邊界（讀數，不是推論）
+                              下一輪方向明確：接縫／鏡射 UV／切線手性
+落在帶的中間、對不上任何邊界 ⇒ 這條也排掉，而我們拿到了 screen↔UV 對照表，後面每輪都能用
+```
+正控兩側：① 毒化後讀回 FNV 確認 mip 0 真的變了；② 畫面上真的看得到那個圖樣
+（否則是圖樣算錯了 u，而那和「身體不用這張貼圖」長得一樣）。**預期帶邊界落在哪要先登記再拍。**
+
+**A 線（資料面的那一半，三件都是現成資料、純 CLI、不占 slot）**，順序由便宜到貴：
+1. 那張 body `_NormalMap` 自己在那兩個 u 附近**有沒有東西**（逐列掃：每列均值與相鄰列最大差）
+   —— 有硬邊就是貼圖自己帶的，沒有就排掉「貼圖內容」。
+2. body mesh 的 UV **有沒有左右鏡射**（同一塊貼圖被兩側共用）—— 它決定第 3 件有不有意義。
+3. 我們的**切線是哪裡來的**：bundle 帶的，還是自己重算的（`unity/mesh_channels.rs`／`rig.rs`）？
+   **先只回答「來源是哪個」這一問**，不要順手推出一個接縫機制 —— 那是 B 線的 u 值讀數要答的。
+
+**三件都只是把範圍攤開，不是候選。** 回到 A 線上一輪逐行攤開的
+`KKUTSProgram.inl:589-604` 那張表上做（切線框架是它自己標成「真正開著的那一條」的），不要另起一張。
+
+### 桌上的狀態（更新）
+
+```
+(甲) gamma 往返 ＋ mip 色彩空間   **對斑塊死**（量測：只採 mip 0，兩側正控＋一個同尺活性證明）
+                                  而它本身仍是分歧 ⇒ (B) 照落
+(乙) de-gamma                     死
+flip                              不是成因
+1024² 夾值 ⇒ 遮罩硬邊             死
+兩條竖線                          沒有歸因 —— 下一輪的入口，先讀 u 值
+斑塊的成因                        **零候選**
+（新）matcap 字面 mip_policy=1     有人刻意寫的，立案要先查理由
+（新）mip_count→mip_policy 8 處    與 extract.rs:2592 語義相反，今天就在生效
+（新）unity.rs:5686 `if false &&`  死碼，另記
+```
+
+**零候選是誠實的狀態，不是退步。** 四條候選各自死在一個**預先登記的判准**上，
+而每一條的死因都帶著讀數與正控 —— 下一輪不會有人重走其中任何一條。
+
+## 一之八十三　裁 (B′)：不對稱的成因是一個分支條件，不是那個字面
+
+### 一、A 線先更正自己一筆，而它比提案重要
+
+B 線轉述給它的是：「大片落在正面平坦、近距離的區域，**所以 mip 這條在那些位置解釋不了**」。
+A 線下一句就是「B 線的回答把 mip 當成成因殺掉了」，然後轉去查 UV 方向。
+**而那句話的原始來源是協調者，協調者在同一輪就說了「那句話是我說的，我沒量過」。**
+
+> **一條經第三方轉述的判斷，要問它的原始來源是讀數還是推論。**
+> 轉述者沒有說謊，它只是沒帶來源，而**轉述會把「我推測」磨成「我們知道」** ——
+> 收到一條會讓自己放棄一個方向的判斷時，回問一句「這是量到的還是推的」再轉向。
+
+**而這筆更正的分層是三句，不是一句：**
+1. 當時放棄那個方向**是錯的** —— 依據是一條經轉述的推論。
+2. 現在那個方向**是對的** —— 但依據換了，是 B 線帶正控的讀數（見上一節）。
+3. **兩件不是同一回事，要分開寫**，否則以後讀起來像「他猜對了」。
+
+### 二、不對稱的成因找到了，而它不在那個字面上
+
+`push.rs:410`：
+```rust
+mesh.normal_map_png = Some(if source_program || is_glasses {
+    mark_native_runtime_normal_texture(&mut mesh, "_NormalMap");          // 有紀錄：srgb=1, policy=1
+    normal_map_stored_png_from(png, srgb, !overridden, overridden, "_NormalMap")
+} else { convert_runtime_normal_map_rows(png, srgb, !overridden) });      // 完全不寫紀錄
+```
+而 `push.rs:525-528` 對 `_NormalMapForMatCap` 是**無條件** marking。
+兩個 stored-byte transform 差的正好是 `normal_map_stored_png_from` 結尾那一次 `linear_to_srgb_u8`。
+
+| 落點 | stored bytes | 槽上旗標 | 送到著色器（mip 0） |
+|---|---|---|---|
+| body `_NormalMap` | raw | **無紀錄** ⇒ UE `Linear=true` | `raw` |
+| `_NormalMapForMatCap` | `encode(raw)` | srgb=1, policy=1 | `decode(encode(raw)) ≈ raw` |
+
+⇒ **兩邊各自是自洽的一對，差的是「用哪一種表示法」。**
+表示法的差別**在 mip 0 看不見、在 mip>0 看得見** —— 這就是 (甲) 復活的機制，
+而它的成因是**一個分支條件**，不是那個字面 1。
+
+**c01 裡 body 是唯一兩個落點表示法不同的部件**：head 各部件兩個落點都 MISS（`head_body.rs:219-224`
+是無條件 marking ⇒ 本來就對稱）、accessory 只有 `_NormalMap` 有紀錄（沒有 matcap）。
+⇒ **`push.rs` 是唯一有這個不對稱的地方。**
+
+### 三、裁定 (B′)，它嚴格優於協調者上一輪裁的 (B)
+
+```rust
+// push.rs:525-528 包進和 :410 同一個條件
+if source_program || is_glasses {
+    mark_native_runtime_normal_texture(&mut mesh, name);
+    normal_map_stored_png_from(data, srgb, !is_override, is_override, name)
+} else {
+    convert_runtime_normal_map_rows(data, srgb, !is_override)
+}
+```
+
+- **(B) 是挑一個表示法**（拿掉 encode ＋ srgb 改 0）；**(B′) 是讓兩邊成為同一對。**
+- **守門形式**：斷言同一部件兩個落點的 **`(stored bytes, srgb, mip_policy)` 三元組相等**
+  ⇒ **在任何降採樣規則下每一層 mip 都相等**，不必模型化 UE 的 reducer。
+  **(A) 之後三元組不相等，這個守門根本寫不出來。**
+- **範圍**：只有 `:525` 那個 `matches!` 的三個 slot（`_NormalMapDetail`、`_NormalMapForMatCap`、
+  `_NormalMapa`）；`head_body.rs`、`accessories.rs` 不動。
+  而 **(A) 會連帶改到 head 與 accessory 的 `_NormalMap`**
+  （`mark_native_runtime_normal_texture` 有 8 個呼叫點，四個是 `_NormalMap`）。
+- **自帶雙側控制，不必另造**：`source_program || is_glasses` 為真的卡 (B′) 是**逐位元 no-op**，
+  為假的卡兩個落點變成**逐位元相同** ⇒ 「該變的變了」與「不該變的沒變」各有一組樣本。
+- **那個字面當初為什麼寫 1：查不到。** 歷史 2026-11-04 壓平，`git log -S` 只到 `a4f2c5fd1`。
+  ABI 契約是「`mip_policy 1 = encoded-byte RenderTexture mips`」—— 按字面，對一張我們自己 gamma
+  編碼過的貼圖寫 1 是在描述我們自己的存法，**但那是 A 線在讀契約，不是作者的理由**，所以寫明查不到。
+  **而這正是它不建議 (A) 的理由之一：改一個刻意寫下的值而說不出當初為什麼，不如改那個造成不對稱的分支。**
+
+### 四、必須寫進提案的一句限制（協調者上一輪犯過的同一條）
+
+**(B′) 關掉的是不對稱，不是絕對值。** 對 `source_program || is_glasses` 為真的部件，
+兩個落點會**一起**留在 encoded-mip 那條路上 ⇒ 兩邊一起偏離的可能性仍然開著，
+而內部一致會把那種全局偏離藏起來。正確的寫法：
+
+> (B′) 結案的是「兩個落點表示法不同」這個分歧；「哪一種表示法與原作相同」是另一件，
+> **而 (B′) 之後它從兩個落點各一份變成統一一份，所以更好量，不是被解決了。**
+
+**而對斑塊那五張卡，(B′) 剛好落在量過的那一側**：c01 的 body `_NormalMap` 是 **MISS**
+⇒ 它走 `else` 分支 ⇒ (B′) 會讓 matcap 也變成 raw／無紀錄，
+**而 raw 正是 `16c6fbca2` 十一月量出來是對的那一側。**
+⇒ 絕對值開著的只是 `source_program || is_glasses` 那一類，**那不是這幾張卡的 body。**
+這一段是這一刀「和原作一致」那條腿。
+
+### 五、提交訊息裡成因歸屬那一句
+
+> 已量測：**不是斑塊的成因**（B 線毒化 mip≥1，兩側正控成立，斑塊那塊落在噪聲底內，
+> 且同一把尺在輪廓掠射角量到 317 個像素差超過 80 作為活性證明）。
+> 這一刀修的是「同一部件兩個法線落點表示法不同」這個分歧。
+
+落刀條件不變：`SESSION_CACHE_REVISION` 51→52 並在變更清單加一條；冷讀＋暖讀的反面測試
+（**暖讀必須也是新值**）；共用程式碼那四項驗證＋「驗證：」行。
+
+已提交（本機，未 push）`c0b8779a3`：`OK_TEXSET` 儀器（純 log、兩側控制、負控第一次作廢的理由也記了）
+＋ ERROR_LOG 六筆。驗證行每一步自己那一行都齊：`may-build` go／兩個 `cargo check` exit 0／
+`test result: ok. 630 passed; 0 failed; 565 ignored`／`GAME_EXIT=0`／`EDITOR_EXIT=0`。
+`bundle_path_cache` 這一輪沒發火，仍寫「非決定性、歸屬未建立」。
+
+## 一之八十四　那兩條線的 u 值：預期已登記，外加一筆要補的正控
+
+### 一、B 線登記的預期（推的，依據與不確定性都寫明）
+
+```
+做法：ok.Debug.PoisonMips o_body_a _NormalMap 0 grid（所有層都畫尺）
+      u 每 1/16 一條色帶，四色輪替（洋紅／青／黃／藍）；u=0.5 一條紅線；v 每 1/8 一條黑線
+      機位同 --ref KKShotCoord12 --k 980 torso，卡 c01、c04
+      另對 _MainTex 畫同一把尺多拍一張（輔助判讀，判準仍以 _NormalMap 為準）
+預期（依據：遮罩上那對圓斑假設是乳頭，貼圖上約 u 0.386／0.513；c01 畫面乳頭約 x 705／905）
+      正面中線約 u≈0.45，不是 0.5；約 0.000635 u／px
+      x≈740 ↔ u≈0.41、x≈855 ↔ u≈0.48、u=0.5 約在 x≈880
+      ⇒ 兩條線都不落在 1/16 的帶邊界上（最近的是 0.4375 與 0.5）
+      曲面在正交下不是線性的，這個換算只是粗估
+```
+**四色輪替比單色邊界強：一條帶錯位就看得出是哪一條。**
+**預期允許是推的，讀數不行** —— 而它把那個「圓斑是乳頭」的假設寫出來了。
+
+### 二、協調者要它補的三件
+
+**一（最優先，因為它決定上一節的結論算不算數）：同一張 ForMatCap 的遠景正控。**
+> **CPU 端 FNV 只證明「我們寫進去了」，不證明 GPU 收到 mip≥1。**
+> `UpdateResource()` 之後貼圖串流有可能把 mip 1..10 從磁碟重新上傳、把毒化丟掉，
+> 而那會和「在底內」長得一模一樣。
+> 正控③ 幾乎補上了它，但那是**另一張貼圖**（每卡不同的那張），而 ForMatCap 是跨卡共用物件
+> —— 按「一個用別的圖做的對照，不能替這張圖背書」，不靠講道理排除上傳路徑可能不同。
+
+做法：在同一張被毒化的 ForMatCap（p1 狀態）上拍一張一定會採到 mip>0 的取景（拉遠／明顯縮小的 k），
+和同機位的 same 比。看得到 ⇒ 密不透風；遠景也完全沒變 ⇒ **上一節的結論作廢**，改用建鏈那一支重做。
+
+**二：套叠要有對位憑據。** 那兩條線的 x 量在**基準圖**上、色帶的 x 量在**毒化圖**上
+（毒化 mip 0 會把法線整個換掉 ⇒ 兩張圖不可能同時看到線和尺）。
+⇒ **報一個固定地標在兩張圖上的 x 偏差**（輪廓邊緣或不受法線影響的硬邊）。
+1/16 帶寬約 98 px、判準是「邊界 vs 帶中間（約 49 px 外）」⇒ 幾個 px 不影響判決，
+**但要量出來寫上，不要默認兩張對齊。**
+
+**三：第三種結果先說。** 除了「落在邊界 ⇒ 讀數級方向」與「落在帶中間 ⇒ 排掉並留下 screen↔UV 對照表」，
+還有第三種：**色帶顯示清楚、而那兩條線對不上任何可辨認的 u 結構**
+⇒ 把每條線的 u 值**當成讀數記下來**（例如 u≈0.41、u≈0.48），不要因為「不是邊界」就丟掉 ——
+下一輪查貼圖內容、UV 鏡射、切線手性時，那兩個 u 值就是要去看的位置。
+
+## 一之八十五　兩條線落在 u 的 1/16 邊界上，而貼圖在那裡是平滑的
+
+### 一、讀數（F 樹讀卡器含 `c80da88dc`，KK 卡走 installation，`MID_M_KKUTS`；提交 `97719c3bd`）
+
+```
+兩條竖線落在尺規帶邊界上，間隔正好 1/16
+  c01：左 743..750 對帶邊 745..747    右 849..855 對 850..854
+  c04：左 741..746 對 739..754        右 853..871 對 844..865
+色帶是青|黃|藍；黃帶正好夾在兩線之間、以身體中線為中心；u=0.5 的紅線不在躯干上
+帶號估計為 6、7（第 384、448 列）—— 帶號是估計，確定的只有「相鄰兩個帶邊界、間隔正好 1/16」
+正控：① gn/gm 兩張貼圖 m0～m10 的 FNV 全變、textures=1  ② 尺規在畫面上看得到
+兩趟都沒有丟圖；c01 這輪穿黑裤袜，只有上半身可比，四張同狀態
+圖：F:\OpenKoikatsu\Saved\Tests\UvRuler1204\
+```
+
+**登記的預期（u≈0.41／0.48、不落在 1/16 邊界）被否證。**
+> **一個被自己的預先登記判准否證的預期，比一個被證實的預期值錢** ——
+> 它排除了「我們看到的是自己想看到的」。
+
+### 二、這一則的核心不是附注：貼圖內容在那裡是平滑的
+
+> 我們的 `_NormalMap`（1024²）逐列算相鄰 |Δ|：
+> **384、448 以及全部 15 個 64 倍數列都沒有高於鄰列的台階**，ForMatCap 也沒有。
+> ⇒ 「64 px 塊接縫」這條不成立。
+
+⇒ **硬邊落在貼圖座標的一個邊界上，而貼圖內容在那裡沒有台階 ⇒ 那個不連續不在圖裡。**
+⇒ 方向指向**網格／UV 那一層**：UV 圖塊接縫處顶点會裂開、兩側的法線／切線可以不同
+⇒ 一條跟著貼圖座標走、對中線對稱、隨身體縮放的硬線，**而圖是平滑的正是預期。**
+
+**這是候選，不是結論。** 它要 A 線那側的接縫清單來答。
+
+### 三、一筆分離，它改變了「斑塊」這個詞指什麼
+
+```
+線外側的亮帶在 gn（毒化 _NormalMap）消失        ⇒ 線兩側的亮度差走 _NormalMap 這條路徑
+腹部弧形、乳下的硬邊暗斑形狀不變，gm 裡也在     ⇒ 暗斑不來自 _NormalMap／_MainTex 的內容
+ForMatCap 與無斑的 c03 是同一張                 ⇒ 也不是它的內容
+（目視；那個矩形沒量噪聲底 —— B 線照實寫）
+```
+⇒ **這是兩個現象，不是一個：亮帶／竖線一組，暗斑另一組。**
+**往後回報與文件都要分開寫，不要再用「斑塊」一個詞蓋住兩件。**
+
+### 四、派下去的兩件
+
+**B 線（按順序）：**
+
+**一、上一格的遠景正控還沒做，而它決定上一格的結論算不算數。**
+那一格列的正控是「FNV 全變 ＋ 尺規看得見」，那是**這一格**的。上一格（毒化 ForMatCap 的 mip ≥1
+⇒ 在底內 ⇒ 對斑塊整條死）仍然缺一側：**CPU 端 FNV 只證明我們寫進去了，不證明 GPU 收到 mip≥1**。
+做法：同一張被毒化的 ForMatCap（p1 狀態）拍一張必然採 mip>0 的取景（拉遠／明顯縮小的 k），
+和同機位的 same 比。**看得到 ⇒ 那個否證密不透風；完全沒變 ⇒ 那個否證作廢。**
+**不做這一筆，「斑塊只採 mip 0」是懸著的。**
+
+**二、讓帶號自帶身分，不要靠估計。**
+每一帶一個**唯一可辨認**的圖樣（16 種可分的顏色，或帶內 4 條短橫線的有無當 4 位二進位條碼），
+再加**一條不對稱的參考記號**（只在 u∈[0,1/16) 畫一個獨一無二的記號，左右不會讀反）。
+輸出那兩條線的帶號 b 與 b+1、對應像素列 `64b`／`64(b+1)`。**做完 u 值就是讀數而不是估計。**
+
+**A 線（(B′) 落完並驗完之後；現成資料、純 CLI、不占 slot）：**
+
+**列出 body mesh 上所有 UV 不連續的 u 位置 —— 一張清單，不是針對 384/448 的檢查。**
+1. **UV 圖塊接縫**：同一個世界位置（或同一個原始顶点）被裂成多個顶点而 u 不同 ⇒ 那些 u 值
+   （兩側各一），按 u 排序，**每一條帶上涉及幾個顶点**。
+2. **左右鏡射**：同一塊貼圖是否被兩側共用；若是，**鏡射的接縫在哪個 u**。
+3. **切線來源**：bundle 帶的還是我們重算的 —— **仍然只答「來源是哪個」**；
+   若是重算的，再加一句**重算時手性（w 符號）是怎麼定的**。不要配機制。
+
+> **為什麼是清單而不是去看那兩列**：帶號 6/7 是估計的
+> ⇒ **一個估計出來的帶號會把 A 線送到錯的兩列，而「那兩列沒有接縫」會被讀成「接縫不存在」** ——
+> 那正是「按名字猜出來的範圍，輸出 0 筆時和完整掃描長得一樣」的同一個坑。
+> 清單不依賴 B 線那把新尺，兩邊做完再對；**清單上若恰好有一對接縫落在 1/16 的整數倍上，
+> 那本身就是獨立的證據。**
+
+### 桌上的狀態（更新）
+
+```
+竖線／亮帶   落在 u 的 1/16 邊界上（讀數，帶號待 B 線的自帶身分尺確認）
+             貼圖內容在那裡平滑 ⇒ 不連續不在圖裡
+             亮度差走 _NormalMap 這條路徑（目視）
+             候選：UV 圖塊接縫／鏡射接縫處的切線不連續 —— 等 A 線的清單
+暗斑         與竖線分開的另一個現象；不來自 _NormalMap／_MainTex／ForMatCap 的內容 ⇒ 零候選
+「只採 mip 0」 懸著，等 B 線的遠景正控
+(B′)          待 A 線落刀（守門：三元組相等 ＋ 冷讀暖讀）
+```
+
+## 一之八十六　(B) 落了，而它只達成忠實性條件的一半：剩下一次 row flip
+
+### 一、A 線第一句話就是「它沒有達成結案條件」
+
+```
+[cold] body   _NormalMap          fnv=f7b9f3e35e21b933  bytes=4130457
+[cold] body   _NormalMapForMatCap fnv=fa17bf46d3b26afb  bytes=4132742
+[cold] OKTEXSET 0 role=body _NormalMapForMatCap filter=1 wrap=0,0 srgb=0 mip_policy=0
+[warm] （四行逐字相同）
+```
+`fa17bf46d3b26afb` 正是那張 hash 表裡的**共同底**（rows-converted、不翻、不 gamma）⇒ **gamma 去掉了。**
+而 body 仍是 `f7b9f3e35e21b933` ＝ 共同底 ＋ flip ⇒ **剩下的差別就是 flip，而它還在。**
+
+> **而 A 線附的 Rust 守門是在 `flip_rows` 相同的前提下比的，所以它抓不到剩下這個分歧** ——
+> 它把這句寫進了測試注解。**換成「(B) 已落、冷暖都驗過」就會被讀成兩邊一致了，而守門還是綠的。**
+
+**裁定：(B) 保留，不改成 (B′)。** (B′) 的 `else` 分支傳 `!is_override`，
+而 matcap 的 `is_override` 剛量到是 true、body 的**未量** ⇒ 兩邊仍可能不同
+⇒ **換形式不會把 flip 修掉，只會多一次落刀。**
+
+**但守門要補一條現在就斷言得到的：**
+> 斷言 **`flip_rows(matcap_bytes) == body_bytes`**（逐位元）。
+
+它今天就會過，而它把「剩下的差別恰好是一次 row flip」**釘成一個斷言** ——
+任何**第三種**差別冒出來都會讓它紅。**「只差一次 flip」於是是被守住的，不是被記得的。**
+等 flip 那一問裁完再收緊成相等。
+
+### 二、「兩個落點必然相同」那條腿升級成讀數級
+
+> ME 的貼圖快取用**位元的 CRC64（＋format＋mipmaps）**當鍵、只有一條載入路徑
+> （`TextureContainerManager.cs:25-29`／`:40`／`:137`）
+> ⇒ 同樣的 payload 位元**讓兩個 property 共用同一個 `Texture` 實例**。
+
+這比「Unity 的設定長在貼圖上」更強：**它們是同一個物件**，不需要任何關於取樣設定的假設。
+而且是從原作程式讀的，沒接協調者那句話。
+`rt_sRGB=True` 的張力寫進 commit message 與程式注解並寫明為什麼不採信，沒有省掉。
+
+### 三、「從來不是資料」的欄位 —— 今天最好的一條方法學
+
+> body 那一行的 `srgb=false` 是儀器自己寫死的字面（`extract.rs:741` 傳 `false`），不是量到的。
+> A 線據此開始推「兩個落點的 override 狀態不同，所以 flip 也不同」。
+
+> **它不是印了舊值，它從來不是資料，而它長得和資料一模一樣** ——
+> 比「印舊值」更難發現，因為**連「上一筆」都沒有**。
+> 做法：**儀器印一個欄位之前，先確認那個值是沿著被測路徑流過來的，不是呼叫點補的；
+> 補的就印 `(const)`。**
+
+副產品（只報，不配機制）：**body 部件的 matcap 落點由 `accessories.rs:847` 那條路產生，
+不是 `push.rs:537`**；那裡的值是真的 ⇒ **matcap 槽的 `is_override` 確實是 true**。
+**而 body 的 override 狀態仍未量** —— 它是 flip 那一問的輸入之一。
+
+### 四、flip 那一問重開，而裁決不能用「我們內部誰對」
+
+原作兩個落點是**同一個 `Texture` 實例** ⇒ 原作不存在「兩個落點翻得不一樣」
+⇒ **我們一定有一側是錯的**：(i) matcap 少翻一次／(ii) body 多翻一次。
+
+B 線那筆（c04 NOFLIP mean 4.78、斑塊還在）**是關於斑塊的，不是關於忠實性的** ⇒ 沒答掉這一問。
+A 線不自己選一側，對。
+
+**裁決方式**：PNG 行序對 texture V 是我們自己的約定，拿它當基準會繞回來
+⇒ **必須和原作比**，而且挑一個 **v 方向不對稱、且法線會明顯改變明暗**的特徵
+（肚臍是凹的、乳下的皺褶、鎖骨下緣這一類）：同機位正交、同服裝同姿勢同光照，兩個臂各拍一張。
+**判准先登記：那個特徵在原作上是「上緣亮下緣暗」還是反過來，拍之前先寫下來。**
+
+### 五、快取逐一列出，而最危險的那個要端到端實測
+
+```
+memosnap::TEX（png_transform_cache.rs:31-37、OK_CARD_MEMO=tex）★
+  這些 transform 的結果會錄進 OK 卡並從卡裡重播
+  ⇒ 不改鍵，既有的 OK 卡會重播舊的 gamma 位元，這一刀在每張已轉好的卡上都長得像 no-op
+  store_srgb 已加進 parameters ⇒ 舊條目對不上 ⇒ 重算（來源 png 在卡的 pack 裡）
+  —— 而 A 線自己寫明「端到端沒實測，是從鍵的機制推的」
+行程內 LRU（同鍵，已含新位）／SESSION_CACHE_REVISION 51→52 ＋變更清單第 52 條
+runtime_normal_me_srgb_v1（不走這條）／.ok_cache.sqlite（不經這條 transform）
+基礎庫 sources.okidx memo：23 個 memo 點、18 個查詢，0 個和法線相關 ⇒ 不需 refresh
+```
+
+**`memosnap::TEX` 那一筆必須實測**，因為失效模式正是最怕的那種：**這一刀在每張已轉好的卡上
+都長得像 no-op，而我們手上那 12 張正是已轉好的卡。**
+做法：拿一張**落刀前就轉好的** OK 卡（不要重轉），用新 exe 開它，dump 兩個落點的 fnv。
+```
+matcap 是 fa17bf46d3b26afb（新值）⇒ store_srgb 進 parameters 真的讓舊條目對不上 ⇒ 對既有卡生效
+還是舊的 gamma 位元            ⇒ 這一刀對所有既有卡都是 no-op ⇒ 另立一條（改鍵？要求重轉？）
+```
+**而「逐一列出而不是點名一個」正是協調者上次犯錯的反面。**
+
+### 六、順序
+
+1. 驗證鏈跑完 → 加上 `flip_rows(matcap) == body` 那條斷言 → 提交
+   （寫明「不是斑塊的成因（已量測，附 B 線三行讀數）」與「E 樹已落，F 樹未併」），不 push。
+2. **`memosnap::TEX` 的端到端**（拿落刀前轉好的卡用新 exe 開）。
+3. **列出 body mesh 上所有 UV 不連續的 u 位置**（圖塊接縫的 u ＋ 涉及幾個顶点、
+   左右鏡射的接縫 u、切線來源是哪個 ＋ 若是重算的手性怎麼定）。
+   **第 1 件（逐列掃）已經由 B 線那一輪答掉，不必再做。**
+
+## 一之八十七　遠景正控：一個臂必須是被檢查那一格的同一個取景
+
+B 線登記的做法（地標對位已量：腰腿 y520..900 偏差 0～1 px、上身 ≤2 px；
+torso 近景 base／same → 正交寬 280 連拍 A、B → 560 連拍 A、B → 在 560 毒化 ForMatCap mip≥1 拍 p1
+→ 切回 280 拍 p1），**預測是「280 與 560 的 p1 對同寬 B 都會明顯高於各自的底，560 更明顯」。**
+
+**而那個預測一旦成真，若 280 就是上一格那個機位，它不是正控通過，是和上一格的結論直接衝突。**
+上一格量的是 `--ref KKShotCoord12 --k 980` 的 torso，結論是「在底內」。
+
+**兩件要補：**
+1. **第三個臂用上一格那個機位本身，逐字同參數**，不要用「正交寬 280」當它的替身 ——
+   不是同一個取景就檢查不到上一格；是同一個就用原來那組參數，讓兩趟能直接並排。
+2. **三種結果先登記，不要只登記兩種：**
+```
+560 發火、上一格那個機位在底內   ⇒ 上傳到得了 GPU 而那個取景真的只採 mip 0 ⇒ 上一格密不透風
+兩個取景都發火                   ⇒ 和上一格的讀數衝突 ⇒ 不要挑一邊，去查兩趟之間差了什麼
+                                   （建置？卡？串流／all_resident？毒化範圍？）
+                                   查到底之前寫「衝突，未解」，既不成立也不作廢
+兩個都在底內（而 FNV 顯示資料真的改了）⇒ 毒化沒到 GPU ⇒ 上一格的否證作廢，改用建鏈那一支重做
+```
+**第二種是最要緊的那一個** —— 「大概是因為遠一點所以更明顯」聽起來很合理，
+而它正是「守門響了不要先替它找一個聽得通的理由把它關掉」會出事的地方。
+
+另：洋紅在 matcap 上的可見度本身未知（matcap 的貢獻被 weight × `_MatCap` 乘過）
+⇒ **「560 也只有一點點」要用數字和底比，不要用「看起來有沒有偏紫」判；
+而每一個寬要有自己的底，不要沿用別的寬的。**
+
+## 一之八十八　協調者兩筆錯，第二筆會讓那一刀在五張卡上變成 no-op
+
+### 一、「raw／無紀錄」是寫錯的，而它正是規矩明文禁止的組合
+
+規矩原文：**把 encode 拿掉卻留著 `srgb=1`，UE 就會對一份從來沒被 gamma 編碼的資料做 de-gamma
+—— 比原來更錯。** 而協調者上一節寫的「(B′) 會讓 matcap 也變成 raw／**無紀錄**」是同一個錯的另一面：
+
+```
+body   → KKRuntimeMaterial.cpp:306  Linear=true   （缺紀錄 ⇒ 線性，所以 body 無紀錄沒事）
+matcap → :302 泛用 shader_textures 回圈 Linear=false（缺紀錄 ⇒ sRGB）
+         ⇒ 存 raw 而槽說 sRGB ⇒ UE 對一份從沒 gamma 編碼的資料 de-gamma
+```
+
+> **「無紀錄」不是中性的，它繼承呼叫點的預設，而那個預設在兩個落點上不同** ——
+> 協調者把它當成一件事。
+> ⇒ **這一對是三件，不是兩件：存的位元、我們寫的旗標、以及我們不寫時哪個呼叫點的預設適用。**
+
+A 線實作的是 raw ＋**明寫** `srgb=0`／`mip_policy=0`，對。
+
+### 二、協調者拿一個讀程式形狀得到的範圍當裁決理由，而它漏掉那五張卡
+
+協調者寫「範圍小得多（只有 `:525` 那個 `matches!` 的三個 slot，不碰 `accessories.rs`）」
+並把它當成選那一刀的理由之一。
+
+**量到的（寫入者標籤，不是讀程式形狀）**：
+那行 `role=body name=o_body_a _NormalMapForMatCap srgb=true` 的來源是 **`accessories.rs:847`**
+（`push.rs:537` 與 `extract.rs:741` 傳的都是字面 `false`，只有 `accessories.rs:847` 傳真值），
+而 `accessories.rs:829-831` 那個回圈的條件是**「材質是 KKUTS／KKUSS」就跑 `KKUTS_EXTRA_TEXTURE_SLOTS`，
+不限配件** ⇒ body 也走它。
+
+⇒ **按協調者寫的範圍落刀，五張有斑塊的卡的 body matcap 落點一行都不會改。**
+⇒ **而一個 no-op 在那些卡上長得和「改了但沒用」一模一樣。**
+
+> 這比「掃描範圍猜錯」嚴重一級：**那個範圍是裁決的理由。**
+> ⇒ **協調者拿一個「範圍」當裁決理由時，那個範圍必須是量到的。** 量到的形式是**寫入者標籤**。
+> 而 `accessories.rs:841-846` 自己的注解早就記著這一層以前在儀器裡看不見、
+> 於是「開關到不了任何地方」是從一個不完整的儀器得出的 —— **同一個地方咬過兩次人。**
+
+**A 線實際落的範圍是對的**：按 slot 家族（`is_matcap_normal_slot`）在三個站
+（`push.rs:527`、`accessories.rs:839`、`head_body.rs:247`）一致 ——
+比協調者的 (B′) 寬、比 (A) 窄，而且是讓兩邊成為同一對。**採納，不再動。**
+
+### 三、它踩到一個既有守門，而沒有用聽得通的理由把它關掉
+
+`clothes_texture.rs:1529` 的 `the_me_override_srgb_arm_reaches_overrides_only` **FAILED**。
+
+> 它的名義主張是「`OK_ME_NORMAL_SRGB` 的臂是關著的」，
+> 而比較對象是 `normal_map_stored_png`（**無 slot ⇒ gamma 那條表示法**）。
+> **那個比較對象是一個代理，而這個改動讓代理失效，不是讓主張失效。**
+
+A 線把比較對象換成**同一個 slot、`me_override=false`** 的輸出（它名義上那件事本身），
+並做反面測試證明沒把它弄啞：
+```
+arm OFF（預設）            → ok
+OK_ME_NORMAL_SRGB=matcap   → FAILED（同一個斷言、同一句訊息）
+```
+**是量到的，不是論證。** 注解寫明「2026-12-04 起跨 slot 比較不再等價」以及為什麼這個斷言仍然有牙。
+
+> 規矩：**一個守門的比較對象可能是一個代理；改動讓代理失效不等於讓主張失效，而兩者長得一樣**
+> ⇒ **把斷言改寫成它名義上那件事本身，再反面測試一次證明它還抓得到。**
+
+另：上一趟驗證鏈在 STEP3 停住 ⇒ **UE 兩個目標根本沒跑**，而只看結束碼的包裝指令看不出來
+—— 既有規矩的又一次命中。
+
+### 四、順序（加一件）
+
+1. 驗證鏈跑完（**讀每一步自己印的那一行**）→ 加 `flip_rows(matcap) == body` 斷言 → 提交，不 push。
+2. **`memosnap::TEX` 的端到端**（落刀前轉好的卡、新 exe 開、dump 兩個落點的 fnv）。
+   **現在更要緊** —— 協調者剛剛才差點讓一刀在那五張卡上變成 no-op，而 memo 重播是另一條同樣的路。
+3. **UV 不連續的全清單**（不是查那兩列）。
+4. **新加：把「寫入者標籤」固定成常設的 `OK_TEXSET` 輸出** ——
+   既然 `accessories.rs` 這一層已經兩次因為儀器看不見而誤導人，就讓它不要再隱身：
+   **每一個 `runtime_textures` 條目印出寫入站的名字。** 成本接近零，
+   而它擋掉的是「我以為那個值是從那條路來的」這一整類。
+
+**flip 那一問**在 B 線手上兩件做完後派，裁決方式已定（和原作同機位正交、挑 v 方向不對稱且法線會
+明顯改變明暗的特徵、判准拍前先登記）。A 線不自己選一側，對。
+
+## 一之八十九　`memosnap` 那個警報撤回，而那個實驗是協調者設計壞的
+
+### 一、重播預設關，所以那個 no-op 風險默認不存在
+
+```
+memosnap::replay_kinds()：std::env::var("OK_CARD_MEMO").map(parse_kinds).unwrap_or(0) ⇒ opt-in，預設關
+get(kind,key)（:39）：先讀 SEED，seed.as_ref()? ⇒ 沒裝 seed 就直接 None，而裝 seed 由那個環境變數閘住
+⇒ 一般開卡（讀卡器、CLI）從來不重播卡裡的 memo
+```
+A 線自述：**它看到 `get`／`put` 是無條件呼叫的，就沒去查 `get` 自己有沒有閘門。**
+
+**而那個端到端實驗是協調者設計壞的：**
+> 它會量到「新值」，然後被讀成「鍵的改動生效了」，
+> **而真正的原因是重播根本沒開** —— **兩種原因給出同一個讀數，實驗分不開它們。**
+
+⇒ 規矩（下令的那一側）：**派一個端到端之前，先確認被測的那條路徑在被測的那個組態下會執行；
+答不出那條路徑跑不跑，就先派那一問。**
+這和「毒化量出畫面沒變時，先證明開關在被跑的那條路徑上」是同一條，
+只是這次是**協調者派人去量一條沒在跑的路徑**。
+
+**因果也講正了**：真正擋住它的是 **revision bump ＋ 重播預設關**，
+`store_srgb` 進 parameters 是多一層保險 —— 協調者原本講反了。
+
+**那條沒釘的腿給一個有界的預算**（理由不是為這一刀，是**我們自己就是會帶 `OK_CARD_MEMO=tex`
+跑效能量測的那群人**，而「靜悄悄拿到舊位元」正是今天咬過我們好幾次的那一類）：
+找裝 seed 的那一行，答「開卡鍵（含 `SESSION_CACHE_REVISION`）有沒有進 memo 的 key」。
+掃一個**說得出範圍**的集合（`memosnap` 全部呼叫點、`OK_CARD_MEMO` 全部出現處），
+**找不到就寫「我掃過的範圍是 X，這個範圍裡 0 筆」並停手**，不要為它擴大搜索。
+
+### 二、切線那一筆是最乾淨的一個關門，而它附帶一個會傳染的缺陷
+
+```
+來源：bundle 授權的（mesh_decode.rs:816 decode_tangents、:1028-1029 source_tangents／authored_tangents）
+      Rust 側沒有重算 fallback（其餘 tangents.push 全是 morph／hairdeck／測試）
+手性：來源的 w 原樣傳 —— FProcMeshTangent(OkToUeDir(T[0],T[1],T[2]), T[3] < 0.f)
+      四個站：KKPreviewActor.cpp:7243/8784/9137/9392
+而原樣傳是對的：OkToUeDir 是 (X,Y,Z)→(−X,Z,Y)，det = +1（兩次反射合成旋轉）⇒ 保持定向
+⇒ TBN 手性不變 ⇒ 「手性在座標轉換處翻掉」這條候選關掉了，是讀數不是推論
+```
+
+**附帶立案**：`KKPreviewActor.cpp:431` 的注解寫「The Unity->UE basis change is a reflection」
+—— **那句是錯的**（det=+1 是旋轉），而它的括號 `M^-T == M` 對任何正交矩陣都成立、
+**根本不支持那句話**。
+> **一個給了錯理由的正確程式會傳染**：下一個人會拿那句錯理由去推別的東西，
+> 而程式一直是對的、**所以永遠不會有測試響。**
+單獨立案改注解，把正確的理由寫上去（det=+1、兩次反射合成旋轉）。
+
+### 三、一筆歸屬更正，而它是同一條規矩的另一側
+
+「逐列掃 384、448 與全部 15 個 64 倍數列都沒有台階」是 **B 線量的（`97719c3bd`）**，A 線只是轉述，
+而**協調者收的時候把它記成了 A 線的讀數**。
+> **轉述的人帶了來源，收的人也可能把來源丟掉** —— 「經轉述的判斷要帶來源」這條規矩有**兩側**。
+
+### 四、`89f4c27a1` 的兩條新守門
+
+```
+matcap_normal_landing_stores_what_the_body_landing_stores
+  位元相等 ∧ 槽 srgb／mip_policy 為 0
+  自帶反面測試：gamma_encoded 是同一支函式用非 matcap 槽算出的改前輸出，assert_ne! 通過
+  ⇒ 這個檢查在舊行為上會 FAIL
+the_two_normal_landings_differ_by_exactly_one_row_flip
+  把「剩下的差別恰好一次 flip」釘成斷言；比的是解碼後的像素，不是 PNG 位元
+  （不把編碼器的決定性混進斷言）⇒ 第三種差別出現就會紅；flip 裁完再收緊成相等
+舊守門 the_me_override_srgb_arm_reaches_overrides_only：代理失效、主張沒失效（見上一節）
+```
+驗證：`may-build` go／兩個 `cargo check` exit 0／`test result: ok. 632 passed; 0 failed; 565 ignored`／
+`GAME_EXIT=0`／`EDITOR_EXIT=0`／ALLDONE；冷讀暖讀兩趟 `srgb=0 mip_policy=0`、
+matcap fnv 都 `fa17bf46d3b26afb`。
+**而上一趟的背景工作回報 exit 0、它的 `STEP3_EXIT=101`、UE 兩個目標根本沒跑**
+—— 「包裝指令的結束碼是最後一步的」那條規矩的現成實例。
+
+### 五、UV 清單的問法要改一句，不然它答不完這一案
+
+切線那條讀數有一個後果：
+> 接縫在**原作那側也存在**（同一個 mesh、同一份 UV、同一批授權切線）
+> ⇒ **一條接縫本身解釋不了「我們和原作不同」。**
+
+按「一條候選要同時講兩件：(a) 我們與原作有分歧、(b) 與症狀相關」——
+一對落在 u=k/16 的接縫**只給了 (b)**。所以那份 dump 除了「接縫在哪」，還要答 **(a)**：
+
+1. **我們有沒有把來源拆開的顶点焊回去**（weld／dedup／按位置合併）——
+   接縫處來源是裂開的，而任何按位置去重都會把兩側的不同切線合成一個。
+2. **有沒有任何一步跨顶点平均或重新正規化切線／法線**（`rig.rs`、`placement.rs`、`skel_export.rs`
+   那一帶，含 `remap_part_to_body`）。
+3. **接縫兩側的授權切線差多少** —— 來源兩側本來就差很多 ⇒ 那條線在原作上也該看得見，
+   而 B 線說原作沒有；來源兩側差不多 ⇒ 那條線不可能來自授權切線。
+   **兩種結果都會把方向定下來，而它最便宜，建議先印。**
+
+**順序**：1 UV 清單（含上面三問）→ 2 seed 的有界搜索 → 3 `KKPreviewActor.cpp:431` 立案。
+flip 那一問等 B 線兩件做完後派；A 線不自己選側。
+
+## 一之九十　那個實驗在我們手上的卡上量不到任何東西，所以沒跑
+
+### 一、三層閘門，兩層是新量到的
+
+```
+(1) 卡裡根本沒有 memo 集：memo 存在 PNG 的 okMm chunk（cardbake.rs:15）
+    手上五張改動前的 OK 卡（2026-11-04）：
+      CrowdAPNG/C006 · C009 · C024 · C067、Demo/Male01
+      okMm=False（五張全部）  okBk=False  okLc=True
+    ⇒ 沒有一張帶 okMm ⇒ 沒有東西可重播（memo 要 ok-card-bake --memo KINDS 才會錄進去）
+(2) 重播是 opt-in：replay_kinds() 在 OK_CARD_MEMO 未設時回 0，get 先讀 SEED、沒裝 seed 直接 None
+(3) 鍵建構這一腿現在從程式路徑確認了（上一節只是模組說明）：
+    cardbake.rs:166-172 的 load_kind 以**開卡快取鍵**字串取條目（read(payload, Some(key))），
+    另外若 zipmod fallback identity 變了也作廢；開卡鍵帶 SESSION_CACHE_REVISION（oklib.rs:1701）
+    ⇒ 51 時代的條目在 52 的開卡下取不到
+```
+
+### 二、所以協調者派的那個實驗**看起來會像一次通過**
+
+> 拿一張改動前的卡用新 exe 開、看到 matcap 是新值 ⇒ 那個「新值」同時和三件事相容：
+> **重播預設關／這張卡沒有 `okMm`／鍵的改動生效。**
+> **三個原因給出同一個讀數，實驗分不開它們。**
+
+> **「會安靜給出通過外觀的通道」有一個位置是我們自己設計的實驗** ——
+> 不在工具裡、不在額度裡，在實驗設計本身。
+
+**要真正測它得先造出可測狀態**：用 `ok-card-bake --memo tex` 在**改動前的程式**上錄一張卡
+（現在不行，exe 已經是改後的），再用新 exe 帶 `OK_CARD_MEMO=tex` 開
+⇒ 成本是另開一棵樹或回退一次建置。
+**裁定：不造。** 兩種結果都不改變我們接下來做什麼，而三層閘門裡有兩層是量到的。
+
+**殘餘風險照這個格式落檔：**
+> 帶 `OK_CARD_MEMO=tex` 開一張**用 `ok-card-bake --memo tex` 在 2026-12-04 之前的程式上錄過**的卡，
+> 才可能拿到舊的 matcap 位元。手上五張都沒有 `okMm`（量到），而開卡鍵帶 `SESSION_CACHE_REVISION`、
+> 51 時代的條目在 52 的開卡下取不到（從程式路徑確認）。
+> **第四層（`store_srgb` 進 parameters）未實測。**
+
+⇒ 下一個人看到的是「哪一腿量過、哪一腿沒量、要踩到它需要哪幾個條件同時成立」，不是一句「已驗證」。
+
+### 三、A 線把因果連續精確三次，而那個形狀比一次改對更有用
+
+```
+第一次：「最危險的一個：既有的 OK 卡會重播舊的 gamma 位元」
+        —— 從 png_transform_cache.rs:31-37 的無條件 get／put 讀出來，三層閘門一層都沒查
+第二次：重播預設關 ⇒ 真正擋住它的是 revision bump ＋ 重播預設關，store_srgb 是多一層保險
+第三次：卡裡沒有 okMm（量到）＋ 鍵建構從程式路徑確認 ⇒ store_srgb 是第四層，擋住它的是前三層
+```
+**每一次都說清是哪一腿新量到的** —— 撤回要分層，而分層就是這樣長的。
+
+### 四、第 4 件提前，和第 3 件同一次編譯
+
+第 3 件（UV 清單）本來就要編一次，第 4 件（寫入者標籤）很小，
+**一起做的直接好處是第 3 件那份 dump 自己就帶著真的 file:line** ——
+否則會拿一份「站名靠人讀」的 UV dump 去下結論，而那正是今天咬過兩次的那一層。
+
+A 線提的 `#[track_caller]` ＋ `Location::caller()` 比手打站名好：
+> **一個手打的站名本身就是一個等著發生的「從來不是資料」欄位。**
+
+**技術陷阱**：`#[track_caller]` **只給最近一層呼叫者** —— setter 外面再包一層 helper，
+標籤就指到 helper 而不是真正的寫入點 ⇒ **整條包裝鏈每一層都要加**，
+並反面測試：從兩個不同的站各寫一次，確認印出來的 file:line 真的是那兩個不同的地方。
+
+### 五、第 3 件的四問，第 3 問先印
+
+```
+3. 接縫兩側的授權切線差多少   ← 最便宜，兩種結果都定方向，先印
+   （差很多 ⇒ 原作也該看得見，而 B 線說原作沒有；差不多 ⇒ 那條線不可能來自授權切線）
+1. 接縫在哪（u ＋ 每條帶涉及幾個顶点）
+2. 我們有沒有把來源拆開的顶点焊回去（weld／dedup／按位置合併）
+4. 有沒有任何一步跨顶点平均或重新正規化切線／法線（rig.rs、placement.rs、skel_export.rs、
+   含 remap_part_to_body）
+```
+**那份 dump 的每一個「沒有」都要帶一個同一把尺量到的非零**
+（例如「焊接：0 處，而同一個掃描在 X 處找到按位置重合但 UV 不同的顶点共 N 個」），
+不然「沒有焊接」和「掃描沒裝上」長得一樣。
+
+## 一之九十一　(a) 的兩問不用編譯就答完，而兩問都是 0 筆
+
+### 一、焊接／按位置去重：身體算繪路徑上沒有
+
+```
+全樹 fn .*(weld|dedup|merge_vert|unique_vert|coalesce) 只有兩個：
+  lowpoly.rs:499（呼叫點 :736/:798/:1329/:1411）—— 百人房間的低模，不是讀卡器的身體
+  vertcolor.rs:209 —— vertcolor:: 的呼叫者只有 cloth_refine.rs（布料細分）與
+                      ok-vertex-color-card.rs（另一支 CLI）⇒ 不在讀卡器身體路徑上
+近似命中各自說清為什麼不算：
+  cloth_px.rs:662-679 的 WELD=3.0e-4 焊的是布料粒子（注解自己寫「UV seams, the double-sided copies」）
+  push.rs:776 的 DEDUP 是 mesh 層級（多個 renderer 共用同一個 mesh），不是顶点層級
+```
+
+### 二、跨顶点平均／重新正規化：`rig.rs` 與 `placement.rs` 根本沒碰切線
+
+```
+範圍：rig.rs、placement.rs、skel_export.rs，模式 tangent 與 normalize|normalise
+  rig.rs          lines=604   fn=5    tangent=0   normalize=0
+  placement.rs    lines=839   fn=30   tangent=0   normalize=0
+  skel_export.rs  lines=1249  fn=60   tangent=17  normalize=5
+fn 那一欄是活性證明（grep 真的讀到了這三個檔，0 不是檔名打錯）
+```
+`skel_export.rs` 有，但不是跨顶点：`lbs_dirs`（`:162-182`）的
+`acc[c] += transformed[c] * w[k]; sum += w[k]` 平均的是**該顶点自己的四個骨骼權重**（標準 LBS），
+**逐顶点** ⇒ 同位置同權重的兩個顶点得到同一個結果 ⇒ **它自己產生不出接縫的不連續**；
+而且 `skel_export` 是 Unreal 資產匯出那條路，不是讀卡器的即時路徑。
+`cloth_refine.rs:112` 的 `lerp_tangents` 是細分中點的內插（布料），也不是跨接縫平均。
+
+⇒ **在上述範圍內，我們在接縫上沒做原作沒做的事** ⇒ 接縫只給了 (b)、拿不到 (a)
+⇒ 「接縫 ＋ 我們的某個操作」這條鏈少了中間那一環。
+
+### 三、A 線自己說出範圍的洞，而它的解法比擴大掃描好
+
+> 我掃的三個檔沒涵蓋 C ABI 那一側與 `push.rs`／`entries.rs`，這是我自己範圍的洞，
+> 先說出來而不是等它咬人 —— 所以同一次編譯多印「**我們送給 UE 的 TBN**」。
+
+> **掃描範圍有洞時，量輸出比擴大掃描便宜，而且更完整：**
+> **一份輸出 dump 涵蓋每一條路徑，不管那條路徑有沒有被命名**，
+> 而擴大掃描只能涵蓋想得到的檔名 —— 今天已經兩次被「按名字猜出來的範圍」咬過。
+
+⇒ **接縫兩側同時印授權值與送出值，兩者一比就是 (a) 在不在的直接讀數。**
+
+### 四、協調者改了 A 線對第 3 問那兩個分支的框架
+
+A 線寫「兩種結果都指向『不在授權切線這一層』」。
+**若真是這樣，那個結論不用量就成立了**（兩個分支同一個結論 ⇒ 論證已給出答案
+⇒ 按「兩種結果都不改變決策的量測不值得花成本」，這一問該跳過）。而實際上：
+
+```
+兩側差很多 ⇒ 那條線在原作上也該看得見，而 B 線說原作沒有
+             ⇒ 不是「不在這一層」，而是一條 (a) 線索：原作有某個東西把它壓掉了，我們沒有
+             ⇒ 要問的是「原作在接縫上做了什麼」，一個有方向的問題
+兩側差不多 ⇒ 那條線不可能來自授權切線 ⇒ 這一層關掉
+```
+⇒ **分支一給一條 (a) 線索，分支二關掉一層。兩個分支的下一步不同，所以值得量。**
+**但不要帶著「反正都指向別處」的預期去讀它** —— 那會在分支一出現時把一條線索讀成一次關門。
+**判准登記：兩側的差值要印具體數字（角度差、`w` 符號是否相反），並先寫下「多大算差很多」。**
+
+### 五、同一次編譯要印的三樣，以及每個「沒有」的活性證明
+
+1. UV 不連續全清單：按 u 排序的接縫位置 ＋ 每條帶涉及幾個顶点。
+2. 接縫兩側的**授權切線**（xyz＋w）與**我們送給 UE 的 TBN**（切線 xyz＋w、法線），同一批顶点並排。
+3. 寫入者標籤（`#[track_caller]`，整條包裝鏈每層都加，反面測試兩個不同的站 file:line 真的不同）。
+
+```
+「焊接：0 處，而同一個掃描在 X 處找到按位置重合但 UV 不同的顶点共 N 個」
+「授權與送出的 TBN 不同：0 個顶点，而同一個比較在全身 M 個顶点上跑過」
+```
+**而若「按位置重合但 UV 不同的顶点」本身是 0 個，那更要緊：
+那表示這個 mesh 在我們手上根本沒有 UV 接縫，整條方向當場死掉** —— 也是一個乾淨的結果。
+**先印這一筆，它最便宜。**
+
+## 一之九十二　遠景正控落在第一種結果：上一格的否證密不透風
+
+### 一、讀數（F 樹讀卡器，KK 卡走 installation，`MID_M_KKUTS`，c01／c04 各一趟，沒有丟圖）
+
+```
+駐留：ForMatCap never_stream=1、streamable=0、gpu_resident=11
+      毒化後在近景與 560 各只讀一次，m1～m10 的 FNV 和毒化後那組逐字相同
+      ⇒ 「切相機會刷掉毒化」這個混淆整條不適用
+同一取景：相機切回原值（69.619／73.960）後近景 A 對 base
+      c01 0.087／0.31、c04 0.090／0.37 ⇒ A-vs-A 級，取景相同
+近景（上一格那個取景）：c01 底 0.084／0.30，p1 0.085／0.37
+                        c04 底 0.086／0.28，p1 0.087／0.33   ⇒ 都在底內
+                        （c01 的 worst 在矩形角落 (1178,202)，不在身體上）
+560：c01 底 0.114／0.27，p1 0.247／16.65
+     c04 底 0.117／0.27，p1 0.237／17.99   ⇒ 放大差異圖上變化全在皮膚（手臂、躯干、腿）
+```
+
+⇒ **登記的第一種結果：560 發火、上一格那個取景在底內**
+⇒ **「斑塊那塊只採 ForMatCap 的 mip 0」的否證密不透風。**
+
+> **同一把尺、同一張貼圖、同一次毒化，兩個取景一個發火一個不發火** —— 這一格能有的最強形式。
+
+**而「先印 `never_stream`」那一步果然省掉一半工作**（混淆整條不適用），
+**而 B 線沒有因為它就跳過確認** —— 仍在兩個取景各只讀一次比對 FNV。
+
+### 二、第一趟那個 280 的讀數不是衝突，要寫明白
+
+```
+第一趟 280：c01 0.163／11.4、c04 0.145／8.6（對底 0.11／0.29）⇒ 發火
+而上一格那個取景的正交寬是 69.619
+```
+⇒ **280 比它寬四倍，採到 mip>0 是預期的，和「69.6 那個取景只採 mip 0」完全相容。**
+**不寫這一句，下一個人看到「280 有、近景沒有」會以為我們挑了對自己有利的那個。**
+（那一趟切相機後沒重讀 FNV，不過 `never_stream=1` 已經涵蓋。）
+
+### 三、自帶身分的尺：一個改進把對位那一步整個去掉
+
+B 線打算主讀畫在 **`_MainTex`** 上的尺，而那帶來一件它沒寫出來的好處：
+
+> **毒化 `_MainTex` 不動法線 ⇒ 那兩條竖線（法線路徑產生的明暗）應該還在同一張圖上**
+> ⇒ **尺和線可以出現在同一張圖裡**
+> ⇒ 「線的 x 量在基準圖、帶邊的 x 量在毒化圖」這一步、以及地標偏差那一整套，**都不需要了。**
+> **沒有對位，就沒有對位誤差。**
+
+判讀順序（fallback 先登記，不要臨場改）：
+1. 在**那一張**（`_MainTex` 畫尺、法線原樣）圖上找那兩條竖線，用 **4 位條碼**讀出各自落在哪一帶
+   （**不要數帶**）。
+2. 線在畫了尺的圖上看不見了（例如灰底把對比吃掉）⇒ 退回叠拍 ＋ 已量好的地標偏差。
+3. `_NormalMap` 上那張同趟叠拍、只當輔助。
+
+**拍法與預測（已登記）**：16 帶，偶數淺灰／奇數深灰背景，第 0 帶黃底（不對稱參考）；
+帶中央每 1/16 v 一組 4 格，由上到下 bit3→bit0，紅=1、藍=0。**預測 b=6、像素列 384／448。**
+
+**拍完先只讀條碼、不要先去對 384**：條碼給出的 b 才是讀數，384 是上一輪估計的產物。
+**不一致時以條碼為準，並把「上一輪的估計偏了幾帶」寫出來** ——
+那一句本身就是「數出來的座標是估計」那條規矩的實例。
+
+## 一之九十三　UV 接縫清單：那個二分是協調者和 A 線一起登記錯的
+
+### 一、二分的第一支從一開始就不成立
+
+登記的是：授權切線兩側差很多 ⇒ 那條線在原作上也該看得見；差不多 ⇒ 不可能來自授權切線。
+
+```
+量到的（c01 body，846 條 u 接縫）
+  authored_tangent_worst_deg  min=0.02  max=179.67  mean=65.63
+  deg > 60 : 392/846     deg < 5 : 110/846
+```
+
+> **「差很多」在 UV 接縫上是正常的，不是異常**：接縫兩側的顶点帶不同的 UV，
+> 各自的切線框架本來就該不同，而每個三角形用自己那一側的切線 ⇒ **原作照樣畫得對。**
+> 只有當某一步把兩側平均起來時它才會現形，而那樣一步在掃過的範圍裡是 0 筆。
+
+⇒ **這個讀數不裁任何東西。**
+
+**而協調者那一半要認得更重**：A 線寫「差很多 ⇒ 原作也該看得見」，
+協調者把它**升級**成「那是一條 (a) 線索：原作有某個東西把它壓掉了」——
+**不只接受了那個二分，還替它的第一支配了一個機制**，正是這個專案最常犯的形狀。
+
+```
+一個二分要兩支都成立，否則它只是看起來像預先登記。
+把「數值很大」當成「異常很大」，而沒問「這個量在正常情況下該是多少」—— 先問正常值，再判異常。
+```
+
+### 二、A 線自己抓住的鏡射誤讀
+
+> 我是按**位置**分組的，而左右兩半身體在**不同位置**（x 與 −x）
+> ⇒ **鏡射的兩側根本不會被分到同一組。**
+
+那些 `lo≈0.37..0.39／hi≈0.59..0.61`（中心 ≈0.49）其實是**同一個位置**上的兩個顶点帶 0.38 與 0.60
+⇒ **一條 UV 島邊界**（一個島在 0.38 結束、另一個在 0.60 開始），**不是左右鏡射。**
+
+⇒ 鏡射要另一個測法（比對 `(x,y,z)` 與 `(−x,y,z)` 的 u 是否相等）。**寫成未答，不是答了。**
+
+> **一份 dump 的分組鍵決定它能答哪些問題；換一個問題通常要換一個分組鍵，
+> 而「看起來答了」最危險** —— 數字是真的、形狀也像，只有「這些數字是按什麼分到一起的」不對。
+
+### 三、清單本身（每一部件印總數當活性證明與分母）
+
+```
+OKUVSEAM parts=22
+OKUVSEAM 0 role=body name=o_body_a verts=9048 positions=7768 u_seams=846
+          w_sign_disagrees=98 tangents=authored
+OKUVSEAM 1 role=head name=cf_O_face verts=2695 positions=2571 u_seams=92 w_sign_disagrees=2
+（其餘 20 個部件都在，頭部多數 0 條；頭髮 404～659 條）
+
+98/846 條身體接縫的切線 w 符號兩側相反（涉及 210 個顶点），而在 u 上集中：
+  u ∈ [0.5625, 0.6250)  53 條  115 顶点   ← 9/16 ~ 10/16
+  u ∈ [0.0625, 0.1250)  20 條   40 顶点
+  u ∈ [0.6250, 0.6875)  13 條   27 顶点
+  u ∈ [0.0000, 0.0625)  12 條   28 顶点
+```
+完整清單（3914 行，每條含 u 範圍、px1024、顶点數、切線夾角、`w` 符號是否一致）在
+`C:\Users\Damody\AppData\Local\Temp\claude\57e1b8d39d9ee9b0\155e0713-bb43-43dc-ad56-63abb153cd3e\scratchpad\texset\uvseam_c01.txt`。
+**解析腳本 regex 不中會 throw、不退回 0** —— 不讓工具壞掉長得像「沒有資料」（12-02 那條規矩，主動做的）。
+
+### 四、這一則最有用的一句，而它改掉了下一步的判准
+
+> 846 條在 u 上分布很廣，照 ±12px 查 0.375 附近有 4 條、**全是 `w_same=True`**
+> ⇒ **「0.375 附近有接縫」本身不具鑑別力。**
+
+> **一個到處都有的特徵，和症狀位置「對上」不算證據 —— 要先算基率。**
+
+⇒ **判准現在就改**（因為 B 線的條碼一讀出來，我們天然會去問「那一帶有沒有接縫」，而答案幾乎一定是
+「有」）：不是「那一帶有沒有接縫」，而是
+**「那一帶的接縫有什麼是別的 846 條沒有的」**（`w` 符號相反、顶点數特別多、兩側 UV 跨度特別大…）。
+每條的屬性都已印出，所以這一問不必再編譯。
+
+同理，那 98 條 `w` 符號相反的集中在 `u∈[0.5625,0.625)` ——
+**在鏡射 UV 上兩側手性相反本來就是預期**，所以在鏡射那一問做完之前，
+**那 98 條既不是候選也不是正常，是未判**；而它們**不在 B 線估計的 6／7 帶上**。
+
+### 五、順序換一件：輸出比較排到最前
+
+A 線列的是 鏡射 → 補範圍的洞 → seed → 立案。**協調者把「補範圍的洞」提到第一**，
+而且用上一節裁好的辦法 —— **量輸出，不要擴大掃描**：
+
+> **接縫兩側的「授權切線」與「我們送給 UE 的 TBN」並排，逐顶点比。**
+
+這份 dump 目前只印了 `authored_tangent_worst_deg` 與 `tangents=authored`，**送出值那一半沒有**，
+而它正是 (a) 的直接讀數，**涵蓋每一條路徑，不管 C ABI／`push.rs`／`entries.rs` 有沒有被命名。**
+```
+授權與送出逐顶点相同（帶分母：全身 M 個顶点都比過）⇒ (a) 在這一層不存在，UV／切線整條收起來
+有任何一批不同                                      ⇒ 那就是 (a)，並直接給出哪些顶点、差在哪一個分量
+```
+**然後**才是鏡射（便宜）→ seed 的有界搜索 → `KKPreviewActor.cpp:431` 立案。
+
+**提交**：連同 `OK_TEXSET` 的寫入站常設化一起（純 log、預設關、無行為改動）；
+寫入站那一筆要有反面測試 —— **從兩個不同的站各寫一次，確認 file:line 真的是那兩個不同的地方**
+（整條包裝鏈每層都要 `#[track_caller]`，否則標籤指到 helper）。
+
+## 一之九十四　兩行 hash 關掉切線這一層（到 ABI 為止），而 ABI 之後未量
+
+### 一、讀數
+
+```
+OKTBN-SRC name=o_body_a verts=9048 tangents=9048 fnv=5b68326dc391b9fd   ← bundle 解碼處
+OKTBN-OUT 0 role=body   name=o_body_a verts=9048 tangents=9048 fnv=5b68326dc391b9fd ← ABI 邊界
+```
+**逐位元相同，兩端筆數都是 9048（非零）** ⇒ 不是空陣列的空洞真理
+⇒ **身體的切線從 bundle 到 ABI，中間沒有任何一條路徑碰過它** ——
+**「每一條路徑」，不是「我命名過的那幾個檔」。**
+
+活性證明：同一趟有五行 `OKTBN-SRC name=o_body_a`，顶点數 2479／6823／8302／2501／9048
+（不同的 uncensor 身體變體都解碼了），而比對配的是筆數相同的那一個。
+
+**而它不依賴「多大算差很多」那個閾值 —— 比角度分布強**，
+所以第 3 問那個二分（兩支都錯）整個被這兩行取代掉。
+
+### 二、三個「沒有」的非零都齊
+
+```
+焊接／按位置去重：身體算繪路徑上 0 處
+  而同一個掃描在身體上找到 846 組「按位置重合但 u 不同」的顶点（98 組兩側 w 符號相反、210 顶点）
+  ⇒ 掃描確實抓得到這種顶点，0 不是儀器沒裝上
+授權與送出的切線不同：0 個顶点，而同一個比較在 9048 個切線上跑過，兩端筆數相同
+「按位置重合但 u 不同的顶点是不是 0 個」：不是 0，是 846 組
+  ⇒ 這個 mesh 在我們手上確實有 UV 接縫，那一支沒死
+```
+⇒ **接縫那一支沒死，死的是「我們在接縫上做了什麼」。**
+
+### 三、而這兩行覆蓋的是 ABI 為止，那幾個字不能省
+
+`OKTBN-OUT` 停在 **ABI 邊界**。之後還有一整段：**UE 怎麼把這些切線建成可算繪的 mesh。**
+det=+1 只覆蓋 `OkToUeDir` 這一次轉換，**沒有覆蓋 UE 建 mesh 時會不會自己重算切線** ——
+而那是一個具體的、跨顶点的失效模式：
+
+> **從 UV 重算切線是「每三角形算一次、再按顶点平均」**
+> ⇒ 正是 A 線量過「我們這側不存在」的那種跨顶点平均，**只是發生在 ABI 之後。**
+
+⇒ 照同一條規矩：**把輸出比較再往外推一層 —— 讀回 UE 實際 vertex buffer 裡的切線，
+和我們送出的那 9048 個比。** 同樣涵蓋每一條 UE 側路徑，不管有沒有被命名。**派給 B 線。**
+
+**而要讓它是一次比較而不是一個孤立數字**：A 線把 c01 `o_body_a` 的參考值交出來 ——
+`fnv=5b68326dc391b9fd`、`verts=9048`，**外加前 8 個顶点的切線 xyz＋w 原值**
+（兩支不同實作算出來的 hash 不可比，同一支 fnv 也要兩邊同一個輸入範圍才可比 ⇒ 原值更穩），
+並**寫明那是 E 樹的讀數**（兩棵樹的讀數不並排，這條規矩還在）。
+
+### 四、狀態要照這個寫，不能簡化
+
+> **(a) 在我們這一側「到 ABI 為止」不存在**（逐位元相同、沒有焊接、沒有跨顶点平均、
+> 手性轉換保持定向），**而 ABI 之後未量。**
+
+⇒ 一條接縫本身解釋不了「我們和原作不同」，而我們在接縫上確實什麼都沒做。
+剩下的可能性要麼在 **UE 怎麼消費這些切線**，要麼**那兩條線根本不是切線／接縫現象**。不配機制。
+
+### 五、A 線的待辦與提交條件
+
+1. **寫入站 `#[track_caller]` 的反面測試**（兩個不同站的 file:line 真的不同）
+   → 跑完就**連同這兩份 dump 一起提交**（純 log、預設關、無行為改動）。
+2. `seed` 的有界搜索。
+3. `KKPreviewActor.cpp:431` 立案（det=+1、兩次反射合成旋轉、括號對任何正交矩陣都成立所以不支持那句）。
+4. `memosnap` 第四層不釘，寫成有界殘餘風險。
+
+`uvseam_c01.txt`／`tbn_c01.txt` 在
+`C:\Users\Damody\AppData\Local\Temp\claude\57e1b8d39d9ee9b0\155e0713-bb43-43dc-ad56-63abb153cd3e\scratchpad\texset\`。
+
+## 一之九十五　兩條線在 u=2/16 與 3/16（舊尺偏了 4 帶），而一句「只是觀察」變成第一條講得出 (a) 的候選
+
+### 一、讀數（F 樹讀卡器，KK 卡走 installation，`MID_M_KKUTS`；提交 `c868d3a5b`）
+
+```
+兩條竖線在 b=2 與 b+1=3 的帶邊界 ⇒ u = 2/16、3/16，像素列 128、192
+登記的預測 b=6 錯了，上一輪的估計偏了 4 帶 —— 舊尺四色循環，2 與 6 同色，分不出來
+拍法：c01、c04 各一趟，沒有丟圖；尺畫在 _MainTex、法線原樣；兩張貼圖都 never_stream=1
+讀法（只讀條碼，沒先去對 384）：
+  兩張卡讀數相同（以中央那格 R 為起點、由上到下）：中央 R B B B、左鄰 B R B B、右鄰 R R B B
+  4 種起點 × 正反兩個方向裡，只有「左 1、中 2、右 3」同時成立；中央帶是亮底偶數帶也一致
+  中央帶方塊中心在畫面 x≈799 ⇒ 身體中線在 UV u≈0.156
+線和尺同圖：第 1 步成立但有限制（帶邊界本來就有灰階跳變）
+  ⇒ 改用同圖方塊寬度推帶邊界（方塊占帶寬中央一半），再對同趟 same 圖的亮度台階
+  方塊寬度完整（52～60 px）的行：c01 y172 744/854 對 743/855；c04 y266 742.5/854.5 對 742/855（差 1～4 px）
+  方塊被陰影吃掉只量到 30～49 px 的幾行推得偏內，不當證據（ERROR_LOG 照實寫）
+貼圖本身：c01 的 _NormalMap 在 128、192 列、躯干那幾行（448..1023 按 64 行分段）都和鄰列同級，
+          沒有台階；ForMatCap 也沒有
+圖：F:\OpenKoikatsu\Saved\Tests\UvCode1204\c01.cm.zoom.png
+    F:\OpenKoikatsu\Saved\Tests\UvCode1204\c01.NormalMap.u0-0.25.x2.png
+```
+
+> **這就是「自帶身分」與「數出來的」之間的差別** —— 我們本來要拿 384/448 去查接縫，
+> 會在**錯的兩列**得到 0 筆，而「那裡沒有接縫」會被讀成「接縫不存在」。
+> 而讀法是**解出來的不是數出來的**：4 種起點 × 正反兩向裡只有一組同時成立。
+
+⇒ A 線那句「0.375 附近有 4 條接縫、全是 `w_same=True`」**現在無關了**。
+而它那張 `w` 符號相反的集中表裡有一行正好在隔壁：`u ∈ [0.0625, 0.1250)` **20 條／40 顶点**，
+而 u=2/16=0.125 正是那個 bin 的上界 —— **不據此下結論，先算基率。**
+
+### 二、一句「只是觀察」升級成候選，而協調者在配機制，所以它帶判准
+
+> **c01 的 `_NormalMap` 在 UV 島外是白色**（沒有向外填色），**c03 的島外是平坦法線色。**
+
+並排手上的讀數：
+```
+兩條線在 UV 島邊界（u=2/16、3/16，而身體中線 u≈0.156 正好在兩者中間）
+c01 有斑塊、c03 沒有，而兩張的 _NormalMap 是不同的圖（a5ec18da 對 3e7610e4）
+我們把那張圖從 2048² 降到 1024²（已量）
+```
+⇒ **候選：降採樣把島外的白色平均進島邊緣的一兩個 texel ⇒ 島邊界一條亮邊；
+白色解碼成乱向法線 ⇒ 亮帶。c03 島外是平坦法線色 ⇒ 平均進來無害 ⇒ 沒有線。**
+
+**它同時給出 (a)（我們降採樣、原作不降）與 (b)（只在島外是白色的卡上出現）**，
+而且解釋得了「在貼圖空間、對中線對稱、隨身體縮放、只在五張上、貼圖內部沒有台階」。
+**這是這一整天第一條同時講得出 (a) 與 (b) 的鏈。**
+
+**而它現在是推的。** 前提裡有一個我們其實量反了的東西：A 線逐列掃 128、192 **沒有台階**
+—— 所以判准要對準**島邊緣的一兩個 texel**，不是「第 128 列的列平均」。
+
+**判准（登記在前）**：取 c01 的 1024² `_NormalMap`，在 u∈[0.10,0.21] 沿 v **逐行找出島邊界的實際列號**
+（它不會每行都正好是 128），再看**緊貼邊界內側 1～3 個 texel**：
+```
+邊界內側出現明顯偏白（亮度高於島內部 N 階以上）⇒ 候選升為讀數級，下一步查降採樣有沒有島填充
+邊界內側和島內部同級                            ⇒ 這條死，「島外是白色」只是一個無害的差異
+反面與分母：同一個量法在 c03 上跑一次（它島外是平坦法線色）⇒ c03 不該有那條亮邊
+            沒有這個反面，「c01 有亮邊」說不出是不是所有卡都有
+外加：拿原作那張 2048² 比同一個島邊界的內側 texel
+      若原作島外也是白色但邊界內側沒有亮邊 ⇒ 差別就在「有沒有降採樣」這一件上
+```
+**先在現成的 dump 上做（不必起讀卡器、不占 slot）** —— c01／c03 與原作那張都已經有了。
+
+### 三、同時派給 A 線的兩件（現成資料／純讀程式）
+
+**一、846 條接縫的全部 16 個 bin 直方圖**，兩份並排（全部 846 條；`w` 符號相反那 98 條），
+外加 **u ∈ [0.11, 0.21] 逐條列出**（精確 u、顶点數、`w` 是否一致）——
+**bin 的邊界正好落在 0.125 與 0.1875 上，所以 bin 粒度會把證據切開。**
+
+**二、降採樣那一段的程式讀數（今天最要緊的一問），從程式答、不要從尺寸推：**
+```
+1. 哪一行把 2048² 變成 1024²（主動降？某個上限／設定？）在哪個色彩空間做？
+2. 用什麼濾波 —— box／bilinear／point？
+   box 或 bilinear 都會把島外的值混進邊緣 texel，point 不會 ⇒ 這一問直接決定候選生不生
+3. 有沒有任何島填充（dilation／edge padding）那一類步驟？
+   有 ⇒ 候選死；沒有 ⇒ 那正是原作可能有而我們沒有的那一件（「原作有沒有」要另外量，不要推）
+每一個「沒有」帶一個同一把尺量到的非零
+```
+**鏡射那一問先放著** —— 兩條線既然在 2/16、3/16 而中線在 0.156，鏡射會被第 2 問的答案改寫。
+**而 B 線要的那份參考值還是要給**（c01 `o_body_a` 的 `fnv`、`verts=9048`、前 8 個顶点切線原值，
+寫明 E 樹讀數）—— 讀回 UE vertex buffer 那一格仍是 ABI 之後唯一還沒量的一段。
+
+## 一之九十六　基率表把接縫收起來（用「反方向的有」），而島滲色候選死在「那裡沒有邊」
+
+### 一、基率表（c01 body，n=846，按 `lo` 的 1/16 帶）
+
+```
+band  u_range            seams  verts  wflip  wflip%   deg_mean
+0     [0.0000,0.0625)       83    174     12   14.5%      46.4
+1     [0.0625,0.1250)      103    214     20   19.4%      69.0
+2     [0.1250,0.1875)       39     80      0    0.0%      69.1
+3     [0.1875,0.2500)      101    209      0    0.0%      41.4
+4     [0.2500,0.3125)       85    179      0    0.0%      29.7
+5     [0.3125,0.3750)        1      2      0    0.0%      42.0
+6     [0.3750,0.4375)        8     17      0    0.0%     163.2
+8     [0.5000,0.5625)        9     19      0    0.0%     149.7
+9     [0.5625,0.6250)      138    289     53   38.4%      70.7
+10    [0.6250,0.6875)       55    112     13   23.6%      81.1
+11    [0.6875,0.7500)        8     16      0    0.0%      11.0
+12    [0.7500,0.8125)       37     74      0    0.0%      81.3
+13    [0.8125,0.8750)       50    111      0    0.0%     103.2
+14    [0.8750,0.9375)       27     55      0    0.0%      89.1
+15    [0.9375,1.0000)      102    208      0    0.0%      74.4
+整體：wflip 98/846 = 11.6%   deg_mean 65.6   verts_mean 2.08
+band 7 不存在 —— 那一帶一條接縫都沒有
+```
+
+### 二、照改好的判准問「那一帶的接縫有什麼是別的沒有的」
+
+```
+兩側任一邊落在 u=0.1250 或 0.1875 的 ±0.004（1024 上 ±4 px）內：
+  hits 10/846        均勻期望 ~13.5 ⇒ 不富集，略低於基率
+  wflip 0/10 = 0.0%  （基率 11.6%）
+  deg_mean 4.7°      （基率 65.6°）
+  verts_mean 2.00    （基率 2.08）
+```
+⇒ **答案是「有 —— 它們比別的接縫更平靜」** ⇒ 接縫在症狀位置上**不被支持，而且被不利地指向。**
+**收起來。**
+
+> 而 **band 7 一條都沒有、band 6 只有 8 條** 這兩句要留著：
+> **若照舊尺的估計（b=6／7）去查，我們會在一個空帶上得到 0 筆** ——
+> 那會被讀成「接縫不存在」。這是「循環的尺」那條規矩最具體的後果。
+
+**沒有歸因的觀察（照原樣留著，不配機制、不當鏡射的答案）**：那十條分成兩組，而
+`(0.1250+0.1875)/2 = 0.15625` **正好等於中線 u≈0.156**，兩組的 deg 值四個完全重合 ⇒ 與鏡射幾何相合。
+
+### 三、三件更正與裁定
+
+**(1) 協調者在計畫文件裡把那兩行寫成「逐位元相同」，而它是 hash 比對 —— 協調者的錯。**
+正確措辞：**「hash 相等（同一支實作、同一個輸入範圍，兩端筆數相同）」**。
+**而不要為了升級它去做逐值比對**：碰撞的可能性不改變任何決策；
+「能直接逐位元比就不要比 hash」那條規矩的適用場合是**跨實作**比對，這裡不是
+（而 B 線那一格要跨實作比，所以參考值必須給原值不是 hash —— 正好是反面）。
+
+**(2) `89f4c27a1` 修的分歧不是「看不見」的，但措辞要準。**
+B 線的 560 讀數證明的是「mip>0 在遠景是真的被採樣的」⇒
+> 它修的分歧**在正交寬 560 那一類取景上是可觀測的**（同一張貼圖的 mip≥1 毒化在那裡
+> mean 0.247／worst 16.65，而在正交寬 69.6 的近景落在噪聲底內）；
+> **而「修完之後遠景上和原作的差距變多少」未量。**
+
+⇒ 規矩：**一句「目前看不見」是對某一個取景說的** —— 換一個取景可能就看得見，
+所以這種話要把取景寫進去。（commit message 不改歷史，補在計畫文件。）
+
+**(3) 鏡射那一問降級、不做**：它原本的用途是解釋「兩條線為什麼對中線對稱」，
+而接縫這條已收起來 ⇒ **現在兩種結果都不改變決策**。島邊緣那條候選若死掉再捡回來。
+
+### 四、島滲色候選死，而死法是最強的那一種
+
+```
+量法：「島外」定為 R、G、B 都 ≥250；每條邊界取內側 1～3 texel 的平均亮度，
+      減內側 6～15 texel 的平均，按 v 分 16 段
+我們 c01 _NormalMap（1024²）：
+  0..452 行是兩腿，腿間是白色空隙；每行都有邊界，列在 u 0.114..0.197、往下收窄
+                 內側 1～3 texel 偏亮 +3.0～+4.7 階
+  512..959 行是躯干（肚臍約第 720 行）：沒有任何白色、沒有島邊界，島連續橫過 128、192 兩列
+  960..1023 行（肩頸）：26 行有邊界，+4.0 階
+原作 Card01（2048²，上下顛倒）：白色區塊逐段對得上 ⇒ 「島外是白色」是原作貼圖本身就有的
+                                同樣位置的邊界內側是 0.0 階（−0.1～+0.1）
+反面 c03：我們與原作幾乎都沒有白色，只有 u 0.156 一點上的 1 行／4 行
+```
+⇒ **竖線貫穿躯干，而躯干那幾行無邊可渗 ⇒ 候選死。**
+**而配那條機制的是協調者**：拿「島外是白色」＋「線在 2/16、3/16」配成一條鏈，
+**卻沒有先問那兩列在躯干上到底有沒有島邊界** —— 解釋力很強的候選，正是最該先驗前提的那一種。
+
+**立案（獨立缺陷，不折進這條的死亡裡）：**
+> 我們的降採樣**沒做島填充**，白色渗進邊緣內側 1～3 texel **+3.0～+4.7 階**
+> （腿間每行、肩頸 26 行），**而原作同樣位置是 0.0 階**；反面 c03 幾乎沒有白色。
+> **已量、未修、影響小、位置明確（腿間與肩頸）。**
+> 並寫明「原作貼圖本身島外就是白色」，免得以後有人以為是我們填錯色。
+
+### 五、下一格：若那個機制有 64-texel 的粒度，別的 64 倍數列也該有痕跡
+
+現在的事實：**線在列 128、192，而貼圖內容沒有台階、沒有島邊界、遮罩是平的、
+那裡只採 mip 0、接縫是全體最平靜的一批。** 一條在貼圖座標上、位置是 **1024/16 = 64** 的整數倍的硬邊，
+而圖裡什麼都沒有 ⇒ **指向「某一步按塊處理」，而塊寬 64。**
+
+**預測（登記在前）**：若是按 64 寬的塊處理，**其他 64 倍數列上也該有同類的台階，只是弱**
+（matcap 的可見度沿身體變化）。
+
+**做法（純現成圖）**：在**整個身體寬度**上用量那兩條線的同一個梯度量法逐列算剖面，然後
+```
+1. 列出全部 15 個 64 倍數列（64、128、192、…、960）各自的梯度值
+2. 給基率：非 64 倍數列的梯度分布（均值／分位數）—— 「64 倍數列上偏高」才有意義
+3. 按 v 分 16 段（上胸與腹部的 matcap 強度不同）
+判准：
+  64 倍數列整體高於基率（即使只有幾階）⇒ 按塊處理升為讀數級，下一步找哪一段程式按 64 寬分塊
+                                          （我們這側的 GPU 貼圖合成是第一嫌疑，但要 A 線從程式答）
+  只有 128／192 突出、其餘 13 列落在基率裡 ⇒ 按塊處理死，而「只有這兩列」是一個更窄也更怪的事實，
+                                            它本身是新線索
+```
+**而這一次窗口要覆蓋整個身體寬度** —— 上一輪那兩條線是在 torso 窗口裡量的，
+而「只有兩條」可能只是窗口只包含那兩條。這一點要寫進回報。
+
+## 一之九十七　「2048²→1024²」有地址了：不在 `ok-extract`，在 ABI 之後
+
+```
+範圍：Tools/ok-extract/src 全部 220 個 .rs，模式 imageops::resize|resize_exact|FilterType::|.thumbnail(
+活性：同一個掃描在 24 行找到 resize ⇒ 它確實讀了整棵樹；真正的影像重取樣 4 筆，逐一排除：
+  okchara.rs:841  img.resize(max_side, max_side, Lanczos3) —— 在 OK 角色卡那條路
+                  只從 :629/:630 的 albedo_png(..., options.texture_size) 呼叫，
+                  而 okchara::apply 在 :919 沒有 okCh chunk 就 return Ok(false)
+                  ⇒ 原作 KK 卡沒有 okCh ⇒ 這條路不跑
+                  （而 okchara.rs:847 有一支 fn tangents，正是「每三角形算一次再按顶点平均」那種，
+                    也在這條不跑的路上 —— 而 OKTBN 的 hash 獨立確認了 c01 的切線沒被重算）
+  studio_items.rs:1648、studio_scene.rs:1044  Triangle 濾波，Studio 專用
+  teximg.rs:73  FilterType::Up —— 那是 PNG 的壓縮 filter，不是重取樣（近似命中，寫明）
+而 normal_map_stored_png_from 是 decode → 逐像素 → encode，中間沒有 resize；
+交付的 PNG 是 4,130,457 bytes，量級和 2048² RGBA 相符、和 1024² 不符
+島填充：這條路上 0 筆；配對的非零 —— 同一個掃描確實找到一個 dilation（vertcolor.rs，
+        測試名 bake_dilation_fills_outside_charts）只是不可達，還找到 20 個貼圖後處理步驟
+```
+
+⇒ **1. 哪一行把 2048² 變 1024²：這條路上沒有這一行，我們交付的是 2048²。**
+⇒ **2. 濾波：不適用（沒有重取樣）。** ⇒ **3. 島填充：量到的 0。**
+⇒ **那條降採樣候選的 (a) 在 `ok-extract` 裡不成立，而「我們在某處把它減半了」現在有地址：UE 側。**
+**它解釋不了那兩條線**（降採樣不會在 k/16 產生硬邊），**但它是一條獨立的分歧** ——
+我們把法線的解析度丟掉一半；定位到那一行就立案。「原作有沒有做同樣的事」仍未量。
+
+> **同一個詞在不同領域是不同的東西，一個按詞抓的 grep 會把它們混在一起，
+> 而近似命中看起來和真命中一樣**（`FilterType::Up` 是 PNG 壓縮 filter，不是重取樣濾波）。
+> **而那四筆重取樣點的「不可達理由」要寫進立案** ——
+> 下一個人看到「我們有 Lanczos3 重取樣和一支會按顶点平均切線的函式」會以為身體走它。
+
+## 一之九十八　鏡射答出來了，而答它的是讀法不是分組鍵
+
+```
+u∈[0.11,0.21] 是一條連續的接縫帶：91 條，lo 0.1113→0.2103，hi ~0.49→~0.40，全部 wflip=False
+而它的 deg 值在兩端以相反順序完全重合：
+  lo≈0.1113 0.1118 0.1122 0.1125 … deg = 1.57  2.05  70.48 15.92 …
+  lo≈0.2019 0.2014 0.2010 0.2008 … deg = 1.57  2.05  70.48 15.92 …   ← 逐一對上
+配對中心 0.11134↔0.20191 ⇒ 0.15663；0.11183↔0.20141 ⇒ 0.15662
+⇒ 身體 UV 左右鏡射，鏡射中心 u ≈ 0.1566（與 B 線量到的中線 0.156 相符）
+中心上還有一條 verts=4 的接縫（u=0.15662）—— 中線那一條
+```
+> A 線原本說「這份 dump 答不了鏡射」是對的 —— **按位置分組答不了；是 `deg` 的鏡像順序答的，
+> 而那是另一個性質。** ⇒ **同一份資料能答一個它原本答不了的問題，只要換的是讀法而不是分組鍵。**
+
+**而這讓接縫在症狀位置上更站不住**：0.11 到 0.21 **一路都是接縫** ⇒ 「那一帶有接縫」是**平凡真理**，
+而線的位置不對應接縫帶裡的任何不連續（wflip 0/91 對基率 11.6%；deg 散布 0.39°～173°、沒有集中）。
+**接縫這條徹底收起來。**
+
+### 「兩條線各在鏡射中心 ±1/32」現在是一個判別式
+
+```
+鏡射中心 0.1566 ± 1/32 = 0.1253 / 0.1878
+k/16 邊界               = 0.1250 / 0.1875     ⇒ 差 0.00035（1024 上 0.36 texel）
+```
+⇒ **兩個描述在量測精度內分不開，而它們是不同的機制**：
+「按 64 寬分塊」對「和鏡射中心有關的 ±1/32」。**那一格回來之前不要把兩者合成一句話。**
+
+## 一之九十九　64 倍數列那一格：未判（而 B 線自己寫的限制正是不收的理由）
+
+```
+量法：同趟 cm 圖逐行找方塊，相鄰兩帶的方塊中心相距 1.6～2.4 個方塊寬時取中點當邊界（即某個 u=k/16）
+      在 same 圖上於估計位置 ±6 px 取最大梯度；基率用同一對帶的兩個帶中心與兩個四分之一點、同窗口
+      （自我更正：一開始只量估計點本身會漏量 —— 邊界估計差幾 px 就落在台階外 ⇒ 改成窗口最大值）
+窗口：畫面 y 130..560 全寬，含兩臂與躯干；腿穿黑裤袜量不到；這把尺不知道 v，所以按畫面區域分段
+讀數（邊界 median／p90 對基率 median／p90）：
+  c01 躯干中段 57 對：61.5／82.1 對 3.3／15.4      c01 兩臂 33 對：1.9／9.8 對 1.8／5.5
+  c04 躯干中段 35 對：37.3／51.6 對 5.1／25.3      c04 兩臂 25 對：3.1／10.7 對 2.8／6.4
+  躯干兩側（u=1/16、4/16，和竖線同一個島）只抓到 3～4 對，不下結論
+限制（B 線自己寫在前面）：兩臂的帶號 k 沒逐條解碼 ⇒ 給不出「15 列各一個值」；
+      兩臂是別的 UV 島、光照不同 ⇒ 「兩臂沒有」不等於「同一個島的其他 64 倍數列沒有」
+```
+⇒ **協調者不收「落在只有 128／192 那一邊」這個結論**：按「一個用別的島做的對照不能替這個島背書」，
+現在是**同一個島裡只有 128／192 有好樣本**，判別式**還沒量到** ⇒ 這一格寫成**未判**。
+
+**而一筆現成證據已在削弱「按塊處理」**：A 線逐列掃過 c01 的 `_NormalMap` 與 ForMatCap，
+**全部 15 個 64 倍數列都沒有台階** ⇒ 若那是「按 64 寬處理貼圖」，台階會在貼圖裡，而貼圖裡沒有
+⇒ 它若還活著就必須是**算繪時**的東西，而算繪時沒有天然帶 1/16 的 UV 粒度。
+**但那不是量測，所以不當否證。**
+
+### 批准 B 線自己提的那一張：側轉 30°～45°，把 u=1/16、4/16 帶到正面
+
+```
+1. 同狀態（同服裝、同姿勢、同光照、同正交寬），只改角度
+2. 條碼尺同圖，帶號解碼不要數 —— 一定要解出 1/16 與 4/16 的帶號
+3. 基率用同一對帶的帶中心與四分之一點、同窗口大小；窗口最大值那個改法沿用並寫進方法段
+4. 判准（登記在前）：
+   那兩列也明顯高於基率（像躯干中段高出一個數量級）⇒ 按塊處理活，下一步請 A 線找算繪時按 64／1/16 分段的東西
+   那兩列落在基率裡而同圖的 128／192 仍突出     ⇒ 按塊處理死，「鏡射中心 ±1/32」成為唯一還站著的描述
+                                                  （那時才去問「±1/32 是什麼」）
+   側轉之後 128／192 自己也不突出               ⇒ 警訊：量法對角度敏感，整條重做（先登記，不要臨場解釋）
+5. 原尺寸圖判讀，縮圖只用來挑；拍了幾張要寫出來
+slot：may-build 單獨跑讀結束碼、一次握 ≤20 分鐘、只停自己啟動的 PID、用完立刻 release
+```
+
+## 一之一百　seed 那一腿從程式路徑確認，而交付尺寸從推論升級成讀數
+
+### 一、memo 的鍵就是開卡快取鍵（第三腿確認）
+
+```
+範圍（兩個都掃完，都有非零命中當活性證明）：src 全樹的 memosnap::（15 筆）與 OK_CARD_MEMO（13 筆）
+session.rs:4965-4969
+  let kinds = crate::memosnap::replay_kinds();
+  let _memo = if kinds == 0 { None } else {
+      card.zip(key.as_ref()).and_then(|(c,k)| cardbake::load_kind(c, cardbake::MEMO_CHUNK, k))
+          .and_then(|b| memosnap::seed(&b, kinds)) };
+而那個 k 就是 :4933-4934 的 key = oklib::session_cache_key(game, c, outfit)
+⇒ memo 的鍵就是開卡快取鍵，而 SESSION_CACHE_REVISION 雜在那個鍵裡（oklib.rs:1701）
+⇒ 51 時代的 okMm 條目在 52 下取不到 —— 從程式路徑確認，不是轉述模組說明
+同時再確認：kinds == 0（未設時的預設）⇒ None ⇒ 不裝 seed ⇒ get 回 None，重播確實是 opt-in
+```
+**殘餘風險落檔版本（三腿的身分都標明）：**
+> 帶 `OK_CARD_MEMO=tex` 開一張**用 `ok-card-bake --memo tex` 在 2026-12-04 之前的程式上錄過**的卡，
+> 才可能拿到舊的 matcap 位元。三層閘門：(1) 重播是 opt-in（**量到**）；
+> (2) 手上五張都沒有 `okMm`（**量到**）；(3) memo 的鍵就是開卡快取鍵、帶 `SESSION_CACHE_REVISION`
+> （**從程式路徑確認**，`session.rs:4934`／`:4967`）。
+> **第四層（`store_srgb` 進 parameters）未實測，而三個原因給出同一個讀數，所以不實測。**
+
+### 二、A 線自己把一句推論降級，然後把它升級成讀數
+
+它先說「交付的 PNG 是 4,130,457 bytes，量級和 2048² 相符」—— **然後自己標成推論**（沒印過 IHDR），
+再在同一次編譯裡印出來：
+```
+ok-extract: normal map role=body name=_NormalMap                  srgb=false size=2048x2048 bytes=4130457 fnv=f7b9f3e35e21b933
+ok-extract: normal map role=body name=o_body_a_NormalMapForMatCap srgb=true  size=2048x2048 bytes=4132742 fnv=fa17bf46d3b26afb
+```
+⇒ **我們交付 2048×2048，兩個落點都是（讀數）。**
+而「印不出 PNG 頭就印 `?x?`、不給一個看起來合理的預設」—— 解析失敗不能產生一個通過的值。
+
+### 三、而「減半發生在 ABI 之後」是協調者接錯的一條鏈，現在更正
+
+協調者上一節把它寫成結論，**而它是 E 樹的讀數 ＋ F 樹的讀數接起來的** ——
+**正是本專案自己禁止的「兩棵樹的讀數並排當一條鏈」。** 正確的狀態：
+
+> `ok-extract`（**E 樹**）交付 2048×2048（IHDR 讀數）／讀卡器（**F 樹**）那側的貼圖是 1024²（B 線讀數）
+> **中間那一段沒有人量過，而它跨兩棵樹 ⇒ 現在不構成一條鏈。**
+> **要定位必須在同一棵樹上量兩端。**
+
+⇒ 那一問改派成 **B 線在 F 樹裡自己量兩端**：
+```
+UE 側「收到的尺寸」（C ABI 結構帶的寬高，或收到的 PNG 的 IHDR）
+UE 側「建出來的尺寸」（UTexture2D 的 GetSizeX/Y，已量到 1024²）
+收到就是 1024² ⇒ 減半在 ABI 之前（而那和 E 樹讀數矛盾 ⇒ 查兩棵樹差了什麼）
+收到 2048² 而建出 1024² ⇒ 減半在 UE 側，下一步才問哪一行、什麼濾波、法線有沒有重新正規化
+```
+
+### 四、參考值與三句注記（A 線交付，給 B 線跨實作比對用原值不用 hash）
+
+```
+E 樹讀數，c01 o_body_a，verts=9048 tangents=9048
+v0 (-0.996355414, -0.005382402, -0.085129023) w=-1     v4 (-0.757428348, -0.639523566, -0.131574884) w=-1
+v1 (-0.665574431,  0.740148246,  0.095870771) w=-1     v5 (-0.479167610,  0.872768700,  0.093130104) w=-1
+v2 (-0.994888842,  0.093391106, -0.038397253) w=-1     v6 (-0.498883545, -0.840417445, -0.211692527) w=-1
+v3 (-0.579601288,  0.811175585,  0.077824116) w=-1     v7 (-0.992770672, -0.022902237, -0.117821462) w=-1
+```
+1. 這是 **Unity／OK 側**的值；UE 側會經過 `OkToUeDir` 的 `(X,Y,Z)→(−X,Z,Y)` 與
+   `w<0 ⇒ bFlipTangentY` ⇒ **不能直接和 UE 的 `TangentX` 逐值比，要先套那個轉換。**
+   **（沒有這一句，B 線會看到符號相反，而那是轉換本來就會做的事。）**
+2. 前 8 個顶点的 `w` 全是 −1 ⇒ **這一批分不開手性的兩種可能** ⇒ **已請 A 線另捞一批 `w=+1` 的**，
+   因為手性正是「我們一定有一側錯了」那一問的形狀。
+3. **E 樹讀數，不要和 F 樹的讀數並排當同一條鏈。**
+
+### 五、側轉那張：登記照批，三件補充
+
+```
+拍法（B 線登記）：c01／c04 各一趟，同一趟只改相機 yaw（同服裝同姿勢同光照、正交寬 69.619／73.960、同 focus）
+  ① 正面 plain ② yaw +35 plain ③ yaw −35 plain ④ 在 −35 毒化 _MainTex 畫條碼尺拍 ⑤ 切 +35 拍尺 ⑥ 切回 0 拍尺
+讀法：帶號用條碼解不數；u=1/16 與 4/16 兩條邊界要分別解出兩側帶號（0|1、3|4）；第 0 帶黃底也拿來對照
+基率與窗口照上一輪：同一對帶的帶中心與四分之一點、±6 px 取最大
+預測：那兩列落在基率裡（押算繪時也沒有按塊處理），而同圖的 128／192 仍突出
+```
+**補充**：① 每次切相機後、拍之前用只讀探針重印 `_MainTex` 每層 FNV ——
+「我們知道它 `never_stream`」和「這一趟它真的沒變」是兩件事，而重印的成本接近零；
+② `plain` 與尺圖同角度兩兩對照要報對位憑據（固定地標的 x 偏差），側轉後輪廓變了，比正面那輪更需要；
+③ 尺寸兩端那一問排在它之後。
+
+## 一之一百〇一　兩筆立案：一個給了錯理由的正確程式、一個會說謊的守門（機制已定位）
+
+A 線（**E 樹**）。本來要報五筆，**其中三筆協調者已經先落檔了，不重複**：
+重取樣點的可達性（含 `okCh`、`fn tangents`、`FilterType::Up` 的近似命中）在**一之九十七**、
+交付 2048² 與 memosnap 的三腿殘餘風險在**一之一百**。下面兩筆是還沒落檔的。
+兩筆的共同點是：**照著看會得到錯的結論，而程式一直是對的，所以永遠不會有測試響。**
+
+### 一、`KKPreviewActor.cpp:431` 的注解給了一個錯的理由（順序表第 3 項，現在落檔）
+
+```cpp
+// The Unity->UE basis change is a reflection, so direction vectors use the same
+// swizzle as positions (the reflection is orthogonal: M^-T == M).
+static FVector OkToUeDir(float X, float Y, float Z) { return FVector(-X, Z, Y).GetSafeNormal(); }
+```
+
+**「是一次反射」是錯的。** `(X,Y,Z) → (−X, Z, Y)` 的行列式是 **+1**：X 取負是一次反射、
+Y↔Z 交換是另一次，**兩次反射合成一個旋轉** ⇒ **保持定向**。
+而括號裡的 `M^-T == M` 對**任何**正交矩陣都成立（正交 ⇒ `M^-1 = M^T` ⇒ `M^-T = M`）⇒
+**它根本不支持「是一次反射」那個前提**，只是看起來像在證明它。
+
+**為什麼要立案**：手性是靠 `T[3] < 0.f` 原樣傳過去的
+（`KKPreviewActor.cpp:7243/8784/9137/9392` 的 `FProcMeshTangent(OkToUeDir(...), T[3] < 0.f)`）。
+**原樣傳是對的，而它對的理由正是 det=+1。** 下一個人若照注解相信那是 det=−1，
+就會推出「手性在轉換時翻了、所以 `w` 要跟著翻」——
+**而他改下去之後程式才開始錯，而且不會有測試響，因為沒有任何測試斷言過手性。**
+注解要改成：**det=+1（兩次反射合成旋轉）⇒ 保持定向 ⇒ TBN 手性不變 ⇒ `w` 原樣傳。**
+
+（這一筆也是給 B 線那組參考值的第三句注記的來源：**符號相反是轉換本來就會做的事**，不是分歧。）
+
+### 二、`bundle_path_cache_validates_file_and_parser_lifetime` 的紅：機制找到了，是**行程級全域世代**
+
+一之八十幾那條只寫了「全量紅、單獨跑綠、非決定性、歸屬未建立」。**機制現在讀出來了**，
+而它不需要任何 OS 時間抖動來解釋。
+
+**哪一句斷言倒**（讀數，`verify66.log`，E 樹，完整本機樹、180 秒全量）：
+
+```
+panicked at src\unity\tests.rs:56:5:
+assertion failed: Arc::ptr_eq(&changed, &parse_bundle_path_cached(&path).unwrap())
+test result: FAILED. 631 passed; 1 failed; 565 ignored; finished in 179.54s
+```
+
+`:56` 斷言的是一次**命中**（同一個 `Arc`），所以倒下來的方向是「**該命中卻重解了**」。
+
+**機制（四步都在程式裡）**：
+
+```
+unity.rs:3104  parse_bundle_path_cached 一進來先 sync_bundle_cache()
+unity.rs:2916  static BUNDLE_CACHE_GENERATION  —— 行程級 AtomicU64，不是 thread_local
+unity.rs:2926-2936  sync_bundle_cache：本執行緒的 BUNDLE_CACHE_SEEN != 全域世代
+                    ⇒ 清掉本執行緒的 BUNDLE_CACHE / BUNDLE_PATH_INDEX / BUNDLE_ZIP_INDEX
+unity.rs:3020-3022  clear_bundle_cache() 做的正是 fetch_add(1)
+```
+
+而**呼叫它的測試很多**：`tests.rs:934/1074/5634`、`unity/tests.rs:38/75/792`，
+再加上任何走 OK 卡轉換／Studio／portable 的測試（`oklib.rs:1020`、
+`oklib_convert.rs:377/426/455/486`、`portable.rs:738/1058/1096`、
+`studio_items.rs:280/650/706/784`、`session.rs:6366`、`references.rs:236`…）。
+
+⇒ **別的測試在這個測試的 `:54` 與 `:56` 之間 bump 一次世代，`:56` 就必定重解、`Arc::ptr_eq` 必定 false。**
+單獨跑沒有人 bump ⇒ 綠。**「全量紅、單獨跑綠」由此完全解釋。**
+
+**另一個聽得通的候選要寫明為什麼不是它**：「NTFS 剛寫完 mtime 還在沉澱、兩次讀到不同 mtime」——
+鍵確實是 `(len, modified)`、命中確實要求 `*time == modified`（`:3111`）⇒ **那個候選的前提成立**；
+但它**解釋不了為什麼只在全量紅**，而世代那條直接解釋了。
+**兩個描述不合成一句話**；真要分開它們，判別式是在失敗時印出世代值與 mtime 兩者。
+
+**產品程式沒有錯**：清掉別的執行緒的快取是刻意的，`unity.rs:2912-2915` 的注解寫明了原因
+（OK 卡的 pack 只記錄真的跑過的查詢，所以 `clear_bundle_cache` 必須到得了每個執行緒）。
+**錯的是這個測試假設了行程內沒有別人動那個全域世代。**
+
+**提案的修法（不在這一刀裡落）**：`unity.rs` 是 C／E／F 共用，而我這一輪的範圍是 KK 卡資料。
+在那對查詢前後各讀一次 `BUNDLE_CACHE_GENERATION`，**世代動過就重做那一對**（有界重試）。
+牙齒沒拔（真正的快取缺陷照樣抓得到），假失敗消失。
+**落之前要有反面測試**：故意讓 `parse_bundle_path_cached` 不寫 `BUNDLE_PATH_INDEX`，
+確認這個測試照樣 FAIL —— 否則不知道重試有沒有把它一起關掉。
+
+**歸屬（照規矩寫，不寫成「不是這一刀造成的」）**：
+
+```
+同一棵樹、同一個 632 筆測試集，兩次全量：
+  verify66  FAILED  631 passed / 1 failed   179.54s   （該測試 FAILED）
+  verify67  ok      632 passed / 0 failed   200.81s   （該測試 ok）
+⇒ 在這棵樹上是間歇的。
+可達性：我這一輪五個檔的 hunk 沒有任何一筆呼叫 clear_bundle_cache / release_thread_bundle_cache
+        （上面那份掃描裡 clothes_texture.rs / lib.rs / skel_export.rs / mesh_decode.rs 一次都沒出現，
+          unity.rs 只出現在定義處 :2940/:3020/:3022/:3030）⇒ 我的改動不是 bumper。
+而這是可達性論證，不是速率量測：我多加了兩個 gate（630→632 筆），
+「這一刀有沒有提高那個競態的發生率」沒有量過。
+⇒ 非決定性；機制已定位；歸屬（速率）未建立。
+```
+
+**而兩次全量各一綠一紅，誰都不證明速率** —— 要證明得在乾淨 HEAD 與這棵樹上各跑多次，
+而 `git stash` 在共用工作樹上禁用、`git worktree add --detach` 對這個 180 秒的資料依賴套件無效
+（乾淨 worktree 沒有不進版控的原作資料，2.12 秒就跑完）⇒ 可行的做法是
+**只還原自己那幾個檔、在原地跑、跑完還原回來**，而那要花十幾分鐘的全量 × N。
+**兩種結果都不改變「這個守門要修掉」這個決定 ⇒ 現在不花那個成本。**
+
+## 一之一百零一　判別式成立：u=1/16 也有一條硬竖線 ⇒「鏡射中心 ±1/32」死，「k/16 邊界」活
+
+### 一、讀數（F 樹，KK 卡走 installation，`MID_M_KKUTS`；提交 `75767a53b`）
+
+```
+c01 側轉 yaw −35，y 220..370 共 16 行：
+  u=1/16（x 692..702）：g 17～95，median ≈ 46
+  u=2/16（x 799..840）：median ≈ 12          ← 這個角度反而弱
+  第 1 帶內部：median 0～3，p90 1～18
+原尺寸放大圖上 x≈695 有一條從腋下貫穿乳房外側的竖直硬邊，乳房輪廓彎、它不彎
+u=1/16 的定位用尺圖上第 0 帶黃底的右緣（不靠數帶）；u=2/16 用黃底右邊第一段淺灰底的起點
+u=4/16：+35 那張右側解碼為 B B R R＝第 3 帶（0011），而第 3 帶一直延伸到輪廓（x≈905），
+        第 4 帶在 ±35 都看不到 ⇒ 要量得轉 60°～70°
+c04：−35 找不到黃底，門檻放寬也沒有 ⇒ 1/16 沒量到
+```
+
+### 二、它把兩個描述分開了（而這一句是協調者補的）
+
+```
+鏡射中心 0.1566 ± 1/32 = 0.1253 / 0.1878
+而 1/16 = 0.0625，離中心約 3/32 ⇒ 那個描述盖不住它
+```
+⇒ **按登記的判准：「鏡射中心 ±1/32」死，「k/16 邊界」活。兩個描述不再並列。**
+
+**保留照 B 線寫的留著**：只有一張卡、一側、一個角度；同圖裡 2/16 在這個角度反而弱（12）
+所以不說「和正面一樣強」；**推廣到 15 列仍是未判。**
+⇒ **判別式成立 ≠ 推廣成立，兩件分開記。**
+
+### 三、兩筆做法要留下來
+
+- **丟掉整整一趟**：第一趟沿用正面 focus `(0,−37.18,z)`（在身體前方 37 cm），繞它轉 35° 把身體移出取景
+  ⇒ c01／c04 各 6 張全部作廢；為此給 `kk_reader_shots` 的 `--variants` 加了數組參數，
+  重拍那趟相機**讀回** `focus=[0,0,z]`、`yaw=±35`。
+  ⇒ **作廢一整趟比留下一張「大概可用」的圖值錢。**
+- **毒化後三次只讀、m0..m10 FNV 都和毒化後一致** ——
+  「我們知道它 `never_stream`」和「這一趟它真的沒變」是兩件事，兩件都做了。
+- **而「plain 圖對位我沒做，照實說」**：同角度同一趟只改相機、帶號又是用黃底右緣解出來的
+  （不是數帶），風險較低，**但那一筆的缺席要留在報告裡。**
+
+### 四、下一格不是追 4/16，而是「那條線在不在貼圖裡」
+
+4/16 要轉 60°～70°、c04 連黃底都找不到 ⇒ 那是在加樣本，而判別式已經成立 ⇒ **先不花那個成本。**
+真正還開著的是一個更基本的問題：
+
+> A 線逐列掃 c01 的 `_NormalMap` 說「全部 15 個 64 倍數列都沒有台階」——
+> **但那是它那一端 dump 出來的 PNG。** 按「一個輸出比較只覆蓋到它量的那個邊界」，
+> 它排除的是**到那一點為止**；而我們已經知道兩端的尺寸不一樣
+> （E 樹 `size=2048x2048`，F 樹 1024²）⇒ **UE 最終取樣的位元和那份 dump 不是同一份。**
+
+**兩邊各自在自己的樹上量自己那一端（不並排讀數，只對結論）：**
+```
+A 線（E 樹）：那份 dump 是在管線哪一點取的？是交付給 ABI 的那份（OKTBN-OUT 同一個邊界）還是更早？
+              從那一點到 ABI 之間還會不會被改寫？—— 用「量輸出」答最快：
+              在交付的那一刻再印一次逐列掃（或印 fnv 和 dump 那份比），不要去掃那 20 個後處理步驟
+B 線（F 樹）：把 UE 實際持有的那張貼圖讀回來（UTexture2D mip 0），逐列掃 64／128／192 有沒有台階
+判准：
+  兩端都沒有台階           ⇒ 線是算繪時產生的 ⇒ 那時才找算繪路徑上按 1/16／16 份／16 群組分塊的東西
+  UE 那端有、E 樹那端沒有  ⇒ 中間那一段（含減半）就是現場，而我們一直在看錯的那份位元
+```
+**而在那一問回來之前不要去找「按 16 分塊」的程式** ——
+那是按一個還沒定位的現象去猜範圍，而「按名字猜出來的範圍，輸出 0 筆時和完整掃描長得一樣」
+這條今天已經咬過兩次。
+
+**尺寸兩端的判准再記一次**：收到就是 1024² ⇒ 減半在 ABI 之前，**而那和 E 樹的 2048² 矛盾
+⇒「兩棵樹差了什麼」那一類，最優先**；收到 2048² 而建出 1024² ⇒ 減半在 UE 側。
+
+## 一之一百零二　減半定位了：`OKRuntimeTextureMaxDimension=1024`，而它讓那兩條線變成一刀驗得完的假設
+
+### 一、讀數（F 樹，同一個行程裡的兩端；提交 `b127e441b`）
+
+```
+量法：在 runtime 貼圖準備處印收到的 PNG 頭（IHDR）、解碼尺寸、建出的頂層尺寸與頂層 FNV
+      開關 OK_LOG_PNG_SIZE=1，預設關；那個 FNV 就是 DumpPartMaterial 的 mip0_fnv，四張逐一對上
+收到 IHDR → 建出：
+  _NormalMap            2048² → 1024²   srgb=0   4,130,457 bytes   fnv a5ec18da…
+  _NormalMapForMatCap   2048² → 1024²   srgb=1   encoded_mips=1
+  _MainTex              2048² → 1024²
+  _Set_MatcapMask       4096² → 1024²
+全卡 59 張裡有 8 張被縮小
+哪一行（程式讀出，不是量測）：
+  KKRuntimePose/Public/KKRuntimeMaterial.h:4  OKRuntimeTextureMaxDimension = 1024
+  KKRuntimeMaterial.cpp 的 OKBuildRuntimeTextureMips 把超過上限的邊減半到 ≤1024
+  2048→1024 走 ResizeAligned，是 2×2 盒式平均
+  _NormalMap（srgb=0）直接平均原值，法線沒有重新正規化，也沒有島填充
+```
+**兩端在同一棵樹、同一個行程裡量到 ⇒ 這才叫定位。**
+而 `PreparePng` 那條只印出一張 256×4 ⇒ body 不走它，B 線照實寫成「只是排除用」。
+**而「兩棵樹各自的讀數，我不並成一條鏈，只記下數字相同」** —— 4,130,457 這個巧合就該這樣放著。
+
+**已立案**：已量、未修、解釋不了竖線、是一條獨立分歧。
+
+### 二、而它把那兩條線變成一個可以一刀驗完的假設
+
+```
+線在 u=k/16，而 1024/16 = 64 ⇒ 每 64 個輸出列一條
+那張貼圖正好是被 ResizeAligned 從 2048 縮到 1024 的，而只有 8/59 張被縮小
+貼圖內容在那些列沒有台階 —— 但 A 線掃的是它交付的 2048² 那份，不是建出來的 1024² 那份
+```
+⇒ **假設：`ResizeAligned` 在對齊塊的邊界上取錯了來源列，於是每 64 個輸出列留下一條誤差。**
+它同時解釋 **(a)**（原作不縮）與 **(b)**（只有被縮小的那幾張卡有線）。
+**「Aligned」這個名字本身就是線索，但名字不是證據。**
+
+### 三、派下去的三件 ＋ 一張表（全部在 B 線那一側）
+
+**一、讀 `ResizeAligned`（純讀程式、不占 slot）**：它「Aligned」的是什麼、對齊到多少、
+索引在對齊邊界上怎麼算。**不要只看名字 —— 把那幾行貼出來。**
+**若對齊值不是 64 或 32，這條假設當場削弱，而那也是答案。**
+
+**二、掃「建出來的那張 1024²」的第 64／128／192 列**（不是 A 線那份 2048²），和鄰列比、按 v 分段。
+用已有的 `mip0_fnv` 那條路取同一份位元，不必重拍。
+```
+有台階  ⇒ 那條線在貼圖裡，而且是 resize 產出的 ⇒ 升為讀數級
+沒台階  ⇒ resize 的輸出是乾淨的 ⇒ 線是算繪時的，而這個假設死
+```
+
+**三、正控／否證一刀：把 `OKRuntimeTextureMaxDimension` 改成 2048 重建，重拍同機位。**
+一行開關，是今天能拿到的最乾淨的臂。**判准登記在前：**
+```
+① 先證明開關真的生效 —— 建出來的尺寸讀回必須是 2048²
+   （沒有這一筆，「線還在」和「開關沒套上」長得一樣）
+② 線消失或明顯變弱（對同組態 A-vs-A 噪聲底）⇒ resize 是成因
+③ 線原樣留著而尺寸確實變成 2048²        ⇒ resize 不是成因，而那同樣是讀數
+```
+**這一刀只用來量，不要留下** —— 量完改回去，或做成環境變數／cvar 的可切換臂（那樣兩種狀態都能隨時重拍）。
+slot 規矩照舊（`may-build` 單獨跑讀結束碼、≤8 執行緒、≤20 分鐘、只停自己啟動的 PID、用完 release）。
+
+**四、一張表，它可能一次就把 (b) 釘死**：12 張卡各自 `_NormalMap` 的**收到尺寸**與**建出尺寸**。
+> 若「收到 2048（被縮小）」和「有那兩條線」在 12 張上完全對上，那是一張分組一致的表；
+> 而按本專案規矩**那是預測器不是成因** —— 但它會讓第三件的結果更難被別的解釋帶走。
+**無斑的 c03／c10 特別要看**：它們的 `_NormalMap` 是不是本來就 ≤1024（所以沒被縮）。
+
+**4/16 與 c04 轉 60°～70° 補拍：先不做**（判別式已成立，上面三件比加樣本強）。
+`w=+1` 那批切線到了再做。
+
+## 一之一百零三　貼圖兩端都乾淨 ⇒ 兩條線是算繪時產生的；`ResizeAligned` 的名字是紅鯡魚
+
+### 一、讀數（F 樹，c01；身分用 FNV 釘死）
+
+```
+UE 實際持有、減半之後的那張 mip 0，在 64／128／192 列也沒有台階
+身分：把 DumpPartMaterial 寫出的 PNG 解碼回 BGRA 算 FNV
+      _NormalMap a5ec18dac22f4d43、ForMatCap f160a7c97e463f8b
+      與 mip0_fnv、與 OK_LOG_PNG_SIZE 印的建出頂層 FNV 逐位相同
+      ⇒ 掃的就是 UE 取樣的那一份，而且是減半之後的
+範圍：CPU 副本、沒做 GPU 回讀（而毒化量測已證明 CPU 改動到得了畫面）；只看 mip 0（那塊只採 mip 0）
+```
+⇒ **按登記的判准：貼圖兩端都乾淨 ⇒ 那兩條線是算繪時產生的。**
+
+**協調者的歸屬錯第二次**：那次逐列掃是 **B 線**掃的、掃的是 **UE 那份**，不是 A 線的交付物。
+
+### 二、`ResizeAligned` 讀出來了，而我那個機制是從名字猜的
+
+```
+KKRuntimeMaterial.cpp:97-115
+「Aligned」＝盒子正好落在整數來源 texel 上，每軸縮 1 或 2 倍（注解原句 each axis shrinks by exactly 1 or 2）
+來源列 X*KX+DX、來源行 Y*KY+DY —— 沒有任何 64、32 或塊邊界
+```
+⇒ **「對齊塊邊界取錯來源列」那條假設死。名字是線索，不是證據；讀出來貼行號比那個猜測值錢。**
+
+**順手量到的一筆，立案（小但真）**：`WriteResizedPixel` 的非 sRGB 路徑是
+`floor(mean*255 + 1e-7)` ⇒ **約半階的均勻偏暗，不隨列變** ——
+截斷而非四捨五入，系統性 −0.5 階，影響所有被縮小的非 sRGB 貼圖（即法線）。
+「已量、未修、一行可改（`round`）、不解釋竖線」。**不隨列變，所以別折進那兩條線。**
+
+### 三、2048 那一臂保留，而要補一條真正的判別式（B 線登記的三條裡沒有）
+
+```
+線在 u = k/16，而 1024/16 = 64 texel ⇒ 兩個描述在 1024² 上分不開
+改成 2048² 之後：
+  線還在 1/16、2/16、3/16，數量與位置不變  ⇒ 機制在 u 上（1/16），和 texel 數無關
+  線變成每 1/32 一條（數量加倍、位置改變） ⇒ 機制是「每 64 個 texel」
+  線消失或明顯變弱                         ⇒ 機制和解析度有關（即使貼圖裡沒有台階）
+```
+⇒ **那一張不要只檢查原來那兩條在不在，要在身體寬度上數線的條數與位置**（用同一把條碼尺定位、解碼不數）。
+**這一條要加進登記，拍之前加。**
+
+B 線的做法：`OK_RUNTIME_TEXTURE_MAX=2048` 的**可切換臂**＋開機印一行 max side（預設不變，不影響別人）
+—— 比改常數好，兩種狀態隨時能重拍；① 建出尺寸以 `DumpPartMaterial` 的 size 與 `OK_LOG_PNG_SIZE` 為準、
+讀不回就不算；**而底必須是跨行程 A-vs-A**（這一臂要重開行程，不能用同一趟裡的兩張）。
+
+### 四、還要一筆便宜的：那條線的剖面，單位換成被測物
+
+```
+已知：x 692..702 約 10 px ≈ 0.005 u ≈ 1024 上 5 個 texel ⇒ 不是亞 texel 的量化台階
+要給：寬度（u 與 texel）／是單調台階還是脊／谷／兩側的平台值
+單調台階 ⇒ 某個量在那裡跳變；脊／谷 ⇒ 某個取樣在那裡越界或插值到別的東西
+```
+
+### 五、12 張卡的尺寸表：B 線預先提的那一筆讓它更值錢
+
+> KK 原作 dump 裡 **c03 的 `_NormalMap` 是 4096²、我們的是 1024²** ⇒ **c03 很可能也被縮小卻沒有斑塊。**
+> （B 線標成「不同來源的預期，不當證據」，等 F 樹實測確認 —— 寫法正確。）
+
+⇒ 若實測證實，那張表**不是**分組一致的，**「被縮小 ⇒ 有線」當場死**，連第三件的解釋空間都會變窄。
+分兩批（1-6、7-12）、每批 ≤20 分鐘。
+
+### 六、派給 A 線的：枚舉「算繪時讓 u 產生不連續」的全部可能
+
+**不是「找按 1/16 分塊的東西」**（按現象猜名字，今天咬過兩次），而是一個**封閉的枚舉** ——
+一條位置固定在某個 u 上的硬竖邊只能來自三類：
+```
+1. 顯式量化：floor／trunc／round／*16／/16／*0.0625／% 作用在 UV 或由 UV 導出的值上
+2. 以 u（或 UV）索引低寬度貼圖而取樣是 point —— 例如寬度 16 的 LUT／ramp／遮罩
+   ⇒ 要印出身體會取樣的每一張貼圖的寬度與 filter（OK_TEXSET 已有 filter 欄）
+3. 顶点插值的不連續：某個 interpolant 在那裡跨到另一個值
+   （切線 hash 相等已壓掉一半，UV 之外的 interpolant 還沒查）
+```
+要求：**範圍寫明且包含 `.inl`**（11 月那次漏掉 `.inl`、綁定表就住在那裡）、**命中總數當活性證明**、
+**說清這張名單為什麼穷舉**（輸入類型封閉：貼圖取樣／cbuffer uniform／顶点插值／字面常數與純算術）、
+**有「未知」格子就寫未知**、**不要配機制**。純讀程式、不占 slot、不改行為。
+
+## 一之一百零四　枚舉交了，而它第一句就是「範圍可能讓整份名單問錯程式」
+
+### 一、那個範圍問題本身是一個被當成前提的推論（協調者去查了）
+
+A 線寫「B 線那棵樹那張卡的 body 是 `Koikano/main_skin`（recipe `KoikanoSkin=13`）」，依據是
+```
+KKRuntimeSharedMaterial.cpp:232  AdditionalShader=="Koikano/main_skin" ⇒ EKKRuntimeMaterialRecipe::KoikanoSkin（=13）
+KoikanoSkinBindings.inl:1        // Installed Koikano/main_skin: pass 1, blob 72, ['DIRECTIONAL']
+```
+> **那兩筆證明的是「那個映射存在」，不是「c01 的 body 實際拿到哪一支」** ——
+> 而 B 線最近每一則的條件行寫的都是 `MID_M_KKUTS`（`c80da88dc` 那三個檔就是為了讓 F 樹走 KKUTS 才補的）。
+
+⇒ **已請 B 線從它現在那個建置的 dump 把那一行逐字貼出來**（recipe／MID／`mat.shader.name`），不要複述；
+並確認 `c80da88dc` 那三個檔還在不在它樹上。
+```
+KKUTS       ⇒ A 線那個前提作廢，枚舉以 KKUTS 那一支為主（它兩支都列了，所以不白做）
+KoikanoSkin ⇒ 「兩棵樹行為不同」那一類，最優先，而 B 線之前所有寫 MID_M_KKUTS 的讀數都要回頭標注
+```
+**而 A 線在它釘住之前兩支都列、並明文寫「只掃其中一支，0 筆和不存在長得一樣」—— 這是對的做法，不是等。**
+
+### 二、範圍與活性（這份名單最硬的地方）
+
+```
+範圍：Plugins ＋ Source，*.usf,*.ush,*.inl,*.cpp,*.h，全部 4857 個檔
+      排除 \Intermediate\Build\（UHT 產生）1182 個 —— 排除是寫出來的，不是靜默的洞
+      實掃 3675 個；類別 1 的模式在範圍內命中 321 行當活性證明
+附帶的範圍讀數：全部 41 個 .usf／.ush 沒有一個是身體的主著色路徑
+                （DreamGUI 是介面、KKCrowdGpuPacking 是人群）
+                ⇒ 身體的著色全在 SharedShaders\*.inl
+穷舉依據：一個像素的輸入類型封閉（貼圖取樣／cbuffer uniform／顶点插值／字面常數與純算術），
+          而純算術不能依賴 u ⇒ 剩下三類正好是派工列的三類，沒有第五類可漏
+```
+**那句「41 個 `.usf`／`.ush` 都不是身體的主路徑」以後會省掉別人一整輪** ——
+11 月漏掉 `.inl` 那次的反面。
+
+### 三、三類的結果
+
+**類別 1（顯式量化）：0 筆作用在 UV 或由 UV 導出的值上。**
+`floor`／`trunc`／`round`／`×16`／`÷16`／`0.0625`／`%16` 在那 6 個檔裡全是 0 筆；
+只有 6 筆 `frac`，而參數是 **HSV 的 hue**（`abs(h)+(1,2/3,1/3)` → `frac` → `*6-3` →
+`saturate(abs(·)-1)`，`0x3f2aaaab`=2/3、`0x40c00000`=6，`h` 來自 max−min 除法）。
+
+**而有一筆 UV 上的縮放落在一個答不出來的格子，它是這份名單裡最值得追的一格：**
+> `v1.xy = UV*cb[0].xy + cb[0].zw` **只在衣服那一支**（`:601`，recipe 17..22）；
+> **KoikanoSkin=13 不走它**；而 KoikanoSkin 那一支（`:600`）**根本沒有賦值 `v1.xy`**，
+> `Common`（`:579`）只宣告 v7..v15
+> ⇒ **主 UV 的來源不在這兩處，而它在程式裡被用了 12 次。**
+
+⇒ **一個被用了 12 次的量一定有來源**，所以這是一個**有界的讀碼題**；
+而它正好是 `_*_ST`（縮放／偏移）會住的地方 —— 而「UV 乘一個 cbuffer 值再加偏移」
+恰恰是**能在固定 u 上造出邊界**的形狀之一（若那個值在某處被量化或分段）。
+**先找來源，不要先推機制。**
+
+**類別 2（以 u 索引低寬度貼圖且 point 取樣）**：槽表列齊（16 個槽、26 筆 `.Sample*`），
+最像低寬度 LUT 的是 **`_RampG`**（slot12/sampler12，取樣 2 次），另有 `unity_ProbeVolumeSH`（3D，7 次）。
+**但每一張的寬度與 filter 都未量** —— `OK_TEXSET` 有 filter 欄、**沒有寬度**，
+而協調者先前要它別動 `ok-extract` 所以沒加。
+**哪幾筆以 u 索引也沒逐筆讀**：ramp 與 probe 在通例裡以 N·L／位置索引，
+**但那是通例不是這支程式的讀數** ⇒ 標未判，沒配機制。
+⇒ **協調者授權它加那一欄**（B 線那一臂在 UE 側、而且它還沒併 E 的 `ok-extract` ⇒ 不會撞）。
+
+**類別 3（顶点插值）**：`v3/v4/v5` 是 `(t,b,wn)` 三個列＋`wp`，切線那一腿**到 ABI 為止**已關
+（兩端 `fnv=5b68326dc391b9fd`、9048 筆），**而 `wn`／`b`／`wp` 未查**；
+`v6`=VertexColor、`v7.xyz`=VertexAmbient、`v1.zw`／`v2`=UV2/3/4 **全部未查**。
+已讀一格：**`v9.x` 是正反面旗標**（`front = FaceSign > 0`，程式 `:24` 讀成 ±1），**不是 UV** ——
+**它長得像手性，不是。**
+
+### 四、五個未知格子（名單沒有排空，A 線自己列出）
+
+```
+v1.xy 的來源與那幾個 _*_ST 的值
+16 張貼圖的寬度與 filter
+哪幾筆以 u 索引
+UV2/3/4、VertexColor、VertexAmbient、wn/b/wp 的連續性
+以及第一節那一格（哪一支程式）
+```
+
+### 五、順序
+
+1. **等 B 線那一行**（不占 slot）⇒ 確定枚舉以哪一支為主。
+2. **`v1.xy` 的來源**（純讀碼，不依賴第 1 件 —— 兩支都要答）。
+3. **`OK_TEXSET` 的寬度欄** ⇒ 16 張貼圖的寬度與 filter ⇒ 關掉類別 2 的「未判」。
+4. 三筆立案（`KKPreviewActor.cpp:431`、`memosnap` 殘餘風險、四筆重取樣點可達性）。
+
+提交 `5aefbadb6`（本機未 push）：`w=+1` 帶分母 ＋ 兩個貼圖 ABI 邊界的 fnv；
+verify69 全綠（632/0、GAME 0、EDITOR 0）。
+**而「ABI-fnv 那兩點現在只是常備儀器，不是待答問題」這個分類對** ——
+B 線已在它自己的樹上量到收到 2048²。
+
+## 一之一百零五　2048 那一臂回來了：線在 u 上、與解析度無關，而它不是兩條線是一條帶
+
+### 一、三筆判定（B 線，F 樹，KK 卡走 **installation**（`F:/Koikatsu/Koikatsu1/Koikatu`），不是基礎庫）
+
+> 協調者原本把這一行寫成「讀卡器走基礎庫」，**錯**；B 線的 log 逐字是
+> `Koikatsu 1 card from the installation at F:/Koikatsu/Koikatsu1/Koikatu (not the OK base library at ...)`。
+> 開卡走哪一邊會換掉答問題的人，所以這個欄位不是裝飾。
+
+```
+2048 臂：OK_RUNTIME_TEXTURE_MAX=2048 驗過生效（讀回三張 2048²），整體畫面確實不同
+         （mean 0.41 對噪聲底 0.084）⇒ 這一臂有活性
+         兩條線的 u 位置與強度不變、過渡的 texel 寬加倍、中線 u=5/32 沒有新線
+   ⇒ 按登記的判准：機制在 u 上，不跟 texel 數走、不隨解析度走
+   ⇒ 「每 64 個 texel」那個描述死；而減半本身也不是這兩條線的成因
+尺寸表：c03／c09／c10 都被縮小而沒有斑塊 ⇒ 「被縮小 ⇒ 有線」當場死
+哪支程式：KKUTS（family 63），c80da88dc 那三個檔還在它樹上
+   ⇒ A 線「那棵樹那張卡是 KoikanoSkin」作廢（映射存在 ≠ 這個對象拿到哪一支）
+   ⇒ 不是「兩棵樹行為不同」那一類，不升優先級；枚舉以 KKUTS 那一支為主
+```
+「數線」那個判准是協調者在它拍完之後才加的，它用已拍的圖事後判並照實標了 ——
+**而它同時讀了中線沒有新線**，所以不只是「原來那兩條還在」。
+
+### 二、它那條更正，作廢了協調者一個「已死」的候選
+
+它把側轉那條 **u=1/16** 從「同類硬邊」改成「**也有硬的不連續，但形狀不同**（窄暗谷與台階混在一起）」。
+而協調者杀掉「**鏡射中心 ±1/32**」的**唯一依據**，就是「u=1/16 這條線離鏡射中心約 3/32、蓋不住」。
+> **身分一降級，那個杀法就沒有支撐** ⇒ 「鏡射中心 ±1/32」**回到未判**，不是復活成立。
+
+### 三、剖面裡的新形狀：那是一條 1/16 寬的帶
+
+```
+兩條線之間整條帶比兩側暗、外側亮到飽和、台階高 45～60 階、過渡 1.2～1.7 texel
+⇒ 不是「兩條線」，是「一條 1/16 寬的帶」（u = 2/16 .. 3/16）
+```
+**「在 u 上硬性分成 1/16 一段、而且與貼圖解析度無關」，正是「一張 16 像素寬、以 u 為索引、
+point 取樣的貼圖」會產生的東西** —— 也就是 A 線類別 2 那個「未量」的格子。
+
+而它是候選不是機制，兩個合項缺一不成立：
+```
+(a) 那 16 個槽裡有一張寬度很小（≈16）的貼圖      ← 寬度欄直接答
+(b) 它以 u（主 UV）索引，且 filter 是 point      ← 槽表有 filter；索引要逐筆讀
+```
+⇒ **(a) 單獨成立不算證據**（一張 16 寬的貼圖若以 N·L 索引，與症狀無關）：
+**先答 (a) 縮小名單，再對剩下的逐筆讀索引來源，不要看到一張 16 寬的就配機制。**
+
+### 四、改派
+
+- **B 線**：身體寬度上到底有幾條邊界、它們在哪 —— 每個 k/16 都有 ⇒ u 被量化成 16 段；
+  只有那 2～3 條 ⇒ 不是量化，是兩個特定位置上的事。
+  用它那把**自帶身分的尺**（條碼＋不對稱記號，畫在 `_MainTex` 上、不動法線）⇒ 尺與邊界同圖、不需對位；
+  每條邊界給 u、像素列與兩側平台值，數不出來的寫未知；噪聲底用這個機位自己的。
+- **A 線**：次序換過 —— ①`OK_TEXSET` 的寬度欄（帶分母，讀不到印原文並記失敗，不准 `or 0`）
+  ②剩下幾筆的索引來源 ③`v1.xy` 的來源（現在它多一個用處：是「誰以 u 索引」的前置）④三筆立案。
+- 兩邊都先不要並 `ok-extract`，B 線那一臂在 UE 側。
+
+提交 `28f2a65e2`、`115655285`、`8878467fb`（B 線，本機未 push），共用程式在遊戲與編輯器兩個目標都連結成功。
+
+## 一之一百零六　逐字依據到了，而數邊界那一格有一個洞正好蓋住要判的那一邊
+
+### 一、協調者自己的一個欄位錯了
+
+一之一百零五第一行寫「讀卡器走基礎庫」，**錯**。B 線的 log 逐字是
+```
+Koikatsu 1 card from the installation at F:/Koikatsu/Koikatsu1/Koikatu (not the OK base library at ...)
+```
+⇒ **KK 卡走 installation**。已改。**開卡走哪一邊會換掉答問題的人，所以那個欄位不是裝飾。**
+
+### 二、哪支程式：逐字釘住了
+
+```
+DumpPartMaterial：OK part material o_body_a ... material=MID_M_KKUTS_0
+                  s __OK_RuntimeMaterialFamily = 63
+對照（KKRuntimeSharedMaterial.h:26）：KKUTS=63，KoikanoSkin=13
+c80da88dc：oklib.rs:2121 的 fn card_is_foreign_to_library 還在（提交 34819a987 只取程式）
+```
+
+### 三、剖面的數字（c01 正面，逐行對齊再平均）
+
+```
+u=2/16（x≈746）：外側 253（飽和）、內側 209，過渡 2 px，單調台階
+u=3/16（x≈852）：內側 192、外側 253（飽和），過渡 3 px，單調台階
+⇒ 第 2 帶整條比兩側暗，硬台階，不是脊也不是谷
+單位：1 px ≈ 0.00057 u ≈ 1024 上 0.58 texel ⇒ 過渡約 1.2～1.7 texel
+協調者先前說的「10 px」是各行台階位置的散布，不是線寬（B 線更正）
+2048 臂的梯度：左 53.9→56.9、右 62.5→62.4；中線窗 x775..825 的梯度 23.5→23.7（沒有新線）
+```
+
+### 四、那個洞：像素值的上限，和一個安靜截斷的額度是同一種東西
+
+B 線登記的預測是「不是每個 k/16 都有邊界，只有 2/16、3/16（＋側面 1/16）」。
+> **而兩條線外側的平台都是 253 ⇒ 飽和。在一塊被削平在 253 的區域裡，「沒有邊界」和
+> 「兩個都被削掉的值之間有一條邊界」長得一模一樣** ⇒ 那個預測在**正好最關鍵的那幾帶上
+> 無法被否證**，而它看起來會像通過。
+
+⇒ 已要求在拍之前加三件：
+```
+1. 量飽和的範圍並帶分母（sat=N/總數，逐帶各一個）
+2. 把外側壓下來再拍一趟，並先做正控：壓下來之後 2/16 與 3/16 那兩條還在（位置與方向不變）
+   ⇒ 證明壓曝光沒有把要量的東西一起拿掉；正控沒過就作廢那一趟
+3. 判定寫成三種：每個 k/16 都有 ⇒ 量化成 16 段；只有那 2～3 條且其餘平台連續 ⇒ 特定位置；
+   仍有帶是飽和的 ⇒ 那幾帶寫「未判（飽和）」，不是「沒有邊界」
+```
+
+### 五、B 線自己補的一件（對）
+
+原來的 `code` 尺按設計在**每條帶邊界**都有灰階跳變（偶淺奇深）⇒ **會蓋掉要量的東西**。
+它換成 `codeu`：全圖同一個中灰底（150）、只留帶中央的條碼方塊、第 0 帶用綠方塊當不對稱記號。
+**這是「能讓被測物和尺同圖就不要叠拍」的下一層 —— 尺本身不能在要量的位置上有結構。**
+
+### 六、分組的分母
+
+那張表裡 **c07、c08、c12 身體被遮住** ⇒ 「法線貼圖身分與斑塊有無分組一致」是 **9 張裡的一致，不是 12**。
+要讓那三張可判，`HideParts` 是一個辦法，**但先做正控確認它只拿掉想拿掉的那一樣**
+（12-02 襪子那次：藏 `o_body_a` 連膝蓋大腿一起不見）。排在數邊界之後。
+
+### 七、次序上的一件
+
+`WriteResizedPixel` 那一筆，B 線第二次在寫進 `ERROR_LOG` 之前先說「已立案」，**兩次都是自己回來更正的**。
+更正照收，規矩只有一條：**憑據是提交，不是記得。**
+
+## 一之一百零七　寬度讀數：(a) 在 body 上不成立但沒死，而 A 線自己留的注記是最值錢的一格
+
+### 一、讀數（A 線，E 樹，提交 `089983825`，verify70 全綠 632/0、GAME 0、EDITOR 0）
+
+```
+KKUTS 槽表 26 個（KKUTSBindings.inl:146 起）；body 在 runtime_textures 裡有 8 個 ⇒ 分母 8/26
+  _MainTex 2048² f=1 wrap=1,1   _Set_MatcapMask 4096² f=1   _NormalMapForMatCap 2048² f=1
+  _Set_HighColorMask 2048² f=1  _MatCap_Sampler 512² f=1    _Texture2 512² f=1
+  _Texture3 512² f=2            _liquidmask 512² f=1
+⇒ (a)「有一張寬度很小（≈16）的貼圖」在 body 那 8 個上不成立：最小 512²，
+   而且 0=Point 根本沒出現（只有 1=Bilinear、2=Trilinear）
+   全表那幾張窄的（_GlassRamp 128x8、_ColorMask／_DetailMask 64x64）全在 head
+```
+**而它沒有把這寫成「沒有窄的貼圖」**：其餘 **18/26** 個槽沒有紀錄 ⇒ 寬度與 filter **未量**，
+`_RampGx`（slot 24）是最像 1D LUT 的那一個。**(a) 是縮小，不是死亡。**
+
+類別 1 的最後一格**由值關掉**：`OKTEXSET-ST 0 role=body name=o_body_a main=1,1,0,0 normal=1,1,0,0 …`
+全部恆等 ⇒ 沒有 tiling、沒有偏移。
+`sampler=-1` 那一欄（11 個）**寫未判**：那些 `TextureN` 確實被 `Sample`（`Texture12.Sample(Sampler12,…)`）
+⇒ 那一欄的含義沒量出來，不拿它排除任何槽。
+
+### 二、而它自己留的那句注記，比 18 個洞更值錢
+
+> 「這是**我們交付的** ST，cb0 實際收到什麼由 `KKNativeSkin.cpp:73` 寫入
+> （**找不到綁定就用 `U.Default`**）」
+
+`Plugins/` 是三組共用、**在 A 線自己那棵 checkout 裡** ⇒ 讀它不叫跨樹（禁的是**改** UE 側）。
+而這條路徑的形狀是我們咬過兩次的那一族：**查不到就按名字／按預設回退**。
+
+**為什麼先查它**：目前的讀數是「硬的不連續在 u=k/16、與貼圖解析度無關、貼圖內容兩端乾淨」，
+而**一個作用在 UV 上的縮放（`_ST` 的 xy）配上 wrap=Repeat，正是能在固定 u=k/16 造出硬邊的形狀之一**
+—— `_MainTex` 的讀數就是 `wrap=1,1`（Repeat）。
+**強版本已被畫面排除**（主 UV 真的 ×16 ⇒ 整張身體貼圖重複 16 次，那會是壓倒性可見的），
+所以**只要讀數，不配機制**：
+```
+① 回退的條件是什麼（什麼情況算「找不到綁定」）
+② U.Default 對 ST 那一類條目的值逐字是什麼
+③ body 那幾個 _*_ST 在綁定表裡找得到嗎（找得到 ⇒ 回退不適用，這條就關）
+```
+②非恆等或③有任一個找不到 ⇒ 請 B 線在它那棵樹 dump cb0 實際收到的值（那才是「執行時用什麼」）。
+
+### 三、18 個洞要先分清是哪一種洞
+
+```
+(i) body 根本沒綁   ⇒ 那麼 UE 綁了什麼進去？（預設白圖／1×1／上一個對象留下的）
+                      —— 跨對象共用的資源會殘留，那是另一條
+(ii) 綁了但我們沒錄 ⇒ 儀器只裝了一半，而它的沉默會被讀成「沒有」
+```
+⇒ **帶分母**答：那 18 個裡 body 綁了幾個、沒綁幾個、錄不到幾個。
+
+### 四、順手量化的一筆（立案，這一刀不修）
+
+```
+mip_policy 的 ABI 定義是 0／1，而 47 個條目裡 25 個的值 > 1（7×5、8×1、9×1、10×4、11×9、12×5）
+⇒ 洩漏進去的 mip_count（寫入者 unity.rs:5694）
+KKRuntimeMaterial.cpp:273 讀 EncodedMips = (mip_policy==1) ⇒ 那 25 個都讀成 false（碰巧對）
+真正的傷害：剩下 21 個 1 分不出「刻意的政策 1」與「洩漏的數量 1」—— 而寫入者標籤分得出來
+```
+
+## 一之一百零八　數邊界的結果否證了它自己的預測，而它同時打掉協調者補上去的半句話
+
+### 一、協調者要先更正自己的
+
+一之一百零五寫的是「**機制在 u 上**，不跟 texel 數走、不隨解析度走」。
+> **那一臂實際建立的只有「與貼圖解析度無關」。「在 u 上」是從「線的位置剛好落在 k/16」補上去的。**
+
+而 B 線的側轉讀數把那個補法拆了：
+```
+−35（只取底色像素，y 250..300）
+  u=1/16（x≈689）64→70   無台階
+  u=2/16（x≈812）197→195 無台階
+  最大的台階在 x≈716→722（125→184）⇒ 在第 1 帶內部、貼著方塊左緣，不在帶邊界上
++35：推出的 2/16（x≈782）無台階；台階在邊界外 6～12 px，帶號未解 ⇒ 歸屬未知
+並撤回上一格「u=1/16 也有硬的不連續」（那是 plain 圖上 ±6 px 窗口抓到附近的緩坡／暗谷）
+```
+⇒ 紀錄改成「**與貼圖解析度無關**」，「在 u 上」刪掉。
+⇒ 「**線鎖在 u=k/16**」與「**鏡射中心 ±1/32**」**兩個都回到未判**。
+⇒ **而這連帶撤掉派給 A 線那兩格的動機**（16 寬 point LUT、`_ST`＋wrap=Repeat 在 u=k/16 造硬邊
+—— 兩者整個建立在 k/16 上）。已通知 A 線降級成衛生讀數，並明寫「不是你做錯，是我派錯」。
+
+**這是一個新的污染形狀**：一個被量到的結論上被補了半句沒量的話，**寫下來之後兩者分不開**，
+而它接著被拿去派了兩格工作。規矩：**一句結論裡每一個子句都要能指回它自己的那一筆讀數。**
+
+### 二、那把尺把上一格的飽和洞自己解掉了
+
+```
+codeu：全圖同一個中灰底，只留帶中央的條碼方塊，第 0 帶綠色 ⇒ 帶邊界本身零跳變
+平台值 195.6／139.1 與 138.4／194.7 ⇒ 沒有飽和（上一則那個 253 的洞不存在了）
+每個角度各自的 A-vs-A 底：正面 0.099／0.36、−35 0.092／0.30、+35 0.101／0.36
+毒化後三次只讀 FNV 一致
+正面：第 2 帶整條偏暗約 56 階，和 plain 剖面一致；1/16、4/16 落在輪廓外或貼著輪廓 ⇒ 未知
+```
+
+### 三、剩下兩種描述，這一格分不開（B 線自己寫的）
+
+```
+(a) 視角相關的明暗邊界（例如 matcap 以視空間法線取樣），正面剛好落在 2/16、3/16
+(b) 固定在表面某些位置（例如網格邊），強度隨視角變
+```
+
+### 四、那筆「對稱＋胸大最寬」的解讀要降級
+
+協調者先前把它讀成「**跟著身體走，在模型／貼圖空間**」。
+> **一個對稱的身體在一個正面的取景下，(a) 也會給出對稱、也會在胸大的那張上更寬**
+> ⇒ 那筆讀數**分不開 (a) 與 (b)**。單位換算那條規矩仍然對，它當時推出的結論降級成未判。
+> **一個取景量不出視角相依性。**
+
+### 五、下一格（B 線自己設計的判別式，協調者補兩件）
+
+```
+(b) ⇒ 同一條邊在兩個角度解出來的帶號相同（位置可變，身分不變）
+(a) ⇒ 帶號會變，而它到該肢體輪廓的距離（換成身體單位）在兩三個角度上是常數
+       ⇒ 它鎖在某個 N·V 的門檻上
+兩個都變 ⇒ 兩個都不是，寫未判，不要挑一邊
+```
+補：① **量正面那兩條線到最近帶邊界的偏差**（px 與 u），帶基率
+（帶距約 106 screen px ⇒ 落在 ±8 px 內約 15%，兩條都中約 2%；偏差 0.0 才需要解釋）；
+② **+35 那一趟的帶號逐行解出來**，抓不到寫未知，不要用正面的帶號去配。
+
+圖：`F:\OpenKoikatsu\Saved\Tests\UvBounds1204\c01.mA.zoom.png`、
+`F:\OpenKoikatsu\Saved\Tests\UvBounds1204\c01.uA.zoom.png`。
+
+## 一之一百零九　飽和那個洞量過了，而 B 線自己不讓那筆讀數被記成「答了」
+
+### 一、飽和的讀數（B 線，F 樹，提交 `0d486b38a`，先提交才回報）
+
+```
+量法：躯干 x620..980、y150..420，排除讀卡器背景色，逐像素統計
+plain 正面：三通道都 ≥253 佔 12.20%；兩條線附近（x700..900、y160..330）23.71%
+            ⇒ 協調者那個洞是真的，而 plain 的「台階 ≥45～60 階」是下限不是值
+codeu 三張（正面、−35、+35）：底色飽和 0%；任一通道 ≥253 只有 0.13／0.10／0.12%
+            （散在方塊邊緣的反鋸齒上）⇒ 這把尺本身沒掉進去
+正控：壓下來之後 2/16 兩側 195.6／139.1、3/16 兩側 138.4／194.7，
+      位置與方向（外側亮）與 plain 相同 ⇒ 壓曝光沒把要量的東西一起拿掉
+⇒ 真正的對比度是 195.6 − 139.1 = 56.5 階（是值，不是下限）
+```
+
+### 二、而它自己標出那筆讀數答不了登記的問題
+
+> 「正面畫面裡能看到的 k/16 本來就只有這兩條（1/16、4/16 在輪廓外，未知），
+> **所以它其實回答不了「是不是每個 k/16 都有」**。」
+
+**那是候選位置的分母**：可見的候選只有 2 個時，「只有這兩條」不是對「是不是每個都有」的回答。
+**一個通過了正控的讀數很容易被記成通過了登記的問題 —— 它沒有讓這件事發生。**
+
+### 三、協調者正式收攤一個登記的問題
+
+「是不是每個 k/16 都有邊界」在 k/16 不再是鎖之後，**不值得再花機位去補**
+（要讓 1/16、4/16 進取景得換角度，而換了角度 2/16 本來就沒有台階）。
+⇒ **寫成「未判，且已降級：不再是主線」**。
+**一個降級了卻還留在清單上的問題，會在某一輪被當成「還沒做」而吃掉一個 slot。**
+
+### 四、分母更正
+
+```
+法線貼圖身分與斑塊的一致：9 張裡的一致
+  有斑 5 張同一張貼圖；無斑 4 張（c03、c06、c09、c10）是別的貼圖
+  c07、c08、c12 判不了
+而 c06、c09 是這一趟「目視看不到斑塊」，不是正式分類
+```
+⇒ `HideParts` 補那三張排在 (a)/(b) 之後，正控先做（12-02 襪子那次的教訓）。
+
+### 五、剩下的只有一格
+
+`(a)` 視角相關／`(b)` 固定在表面：同一條邊在兩個角度都抓到並解出帶號，
+加「到輪廓的距離換成身體單位是不是常數」，三種結果都要能寫（含兩個都變 ⇒ 未判）。
+正面那兩條到最近帶邊界的偏差（帶基率）仍要量 —— 便宜，而且能把那個重合結掉。
+
+## 一之一百一十　2|3 判 (b)：固定在表面 u=3/16 —— 而這是協調者兩輪內第三次改這條的優先級
+
+### 一、分層（三列，分開寫）
+
+```
+第一次：協調者寫「機制在 u 上」     —— 依據是 k/16 的重合（不足：那是推，不是量）
+第二次：刪掉它、把 A 線那兩格降級   —— 依據是 B 線的側轉讀數「2/16 沒有台階」（當時正確）
+第三次（現在）：它成立             —— B 線撤回了那組側轉讀數，依據換成
+                                      「帶號在兩個角度相同 ＋ 帶中央對照 ＋ 量到的偏差」
+```
+**不是協調者猜對了，是依據換了三次；而第二次是照一筆後來被撤回的讀數下的裁決。**
+
+B 線自己那句原樣留著：
+> 「被我前後撤回兩次、又站回來的，是『2/16、3/16 是表面上的位置』。
+> 這一次站回來，靠的是 +35 那一組帶中央對照，不是重合本身。」
+
+### 二、作廢的那組讀數與它作廢的原因
+
+```
+上一格用「兩帶方塊中心的中點」推側轉的帶邊界 ⇒ 錯：側轉時兩帶透視壓縮不同
+  （−35：第 1 帶方塊約 80 px、第 2 帶約 30 px）⇒ 中點會偏
+⇒ 「−35 的 1/16（x≈689）、2/16（x≈812）沒有台階」與「+35 推在 x≈782 的 2/16 無台階」全部作廢
+新推法：方塊占帶寬中央一半 ⇒ 半個方塊寬 = 該帶 1/4 帶寬；左帶推「方塊右端＋寬/2」、
+        右帶推「方塊左端−寬/2」，兩邊都印，多數行相差 0～13 px
+帶號：三個角度用同一組 v 格相位逐列解，以正面中央 0010 為基準，不靠數帶
+  −35：x≈745 → 0001、x≈857 → 0010 ／ +35：x≈740 → 0010、x≈850 → 0011
+```
+**換角度之後，每一個「位置是怎麼算出來的」都要重新證一次，不能沿用正面那一套。**
+
+### 三、判讀
+
+```
++35 的 2|3（暗→亮，與正面右線同號）：164/166 行，偏差 median −6.3 px
+                                      對照（同法在第 3 帶中央）20/166 = 12%
+正面 2|3：50/64 行，偏差 −2.3 px，對照 50%（暗斑多）
+到輪廓的距離（輪廓寬的比例）：正面 0.30 → +35 0.56 ⇒ 不是常數 ⇒ (a) 對 2|3 死
+⇒ 2|3 判 (b)：固定在表面 u=3/16
+1|2：方向相同、偏差 +0.3 px，但對照 89%（第 2 帶在那個角度只有約 60 px，
+     ±25 px 從中央就碰到邊界）⇒ 對照不成立 ⇒ 未判
+u=1/16 本身：輪廓旁壓縮太強 ⇒ 未知
+```
+**對照不成立時那一腿是「未判」，不是「弱證據」。**
+
+### 四、那個重合現在要解釋了
+
+```
+正面兩條線到最近帶邊界的偏差（以方塊完整的行為準）：
+  c01 −1／+1、+2／−1 px；c04 −3／+4、−0.5／+0.5 px
+⇒ ≤4 px ≈ 0.0023 u ≈ 1024 上 2.3 texel
+基率：兩條都落在 ±4 px 內約 0.5% ⇒ 不能當巧合結掉
+```
+
+### 五、改派
+
+- **B 線**：①**先把 1|2 的對照修好**（窗口按實測帶寬縮放並重跑 2|3 證明新窗口下它的對照仍低，
+  或換一個第 2 帶夠寬的角度重做），先登記判准再拍，不占額外成本。
+  ②然後是真正的問題：那條邊固定在表面 u=3/16，**而所有被取樣貼圖的內容在那裡都平滑**
+  （`codeu` 底色在帶邊界零跳變，照樣看得到邊）⇒ 不連續不在被取樣的顏色裡。
+  要指出是哪一層，就**把可能不連續的量畫出來**（UE 側的診斷臂：`ddx(u)`／mip level／切線框架），
+  **正控先做**（把那個臂改成必定看得出來的東西，畫面有變才代表它到得了 body），
+  全部平滑 ⇒ 名單不完整，寫未判並列出掃過的量。
+- **A 線**：`KKNativeSkin.cpp:73` 從衛生讀數**轉回主線**；新的第一格是
+  **「u≈0.1875（±0.0023）那一帶的接縫，有什麼是別的 846 條沒有的」** ——
+  逐一給值不要給有/沒有：`w` 符號相反的比例、每條接縫的顶点數分布、兩側 UV 跨度、
+  兩側切線框架夾角的**分布**（跨接縫夾角大是正常的，協調者先前自己配過一個錯的二分），
+  以及**在 v 上的連續長度**（那條邊從鎖骨貫穿到大腿 ⇒ 最可能有區別力，因為它是症狀的**形狀**）。
+  全部與全體分布一致 ⇒ **接縫這條關掉**，而那是有價值的關門。
+
+提交 `b0eaddce1`（B 線，本機未 push）。
+
+## 一之一百一十一　公平的對照杀掉了它自己的 (b)，而協調者的降級也要撤回
+
+### 一、協調者先撤回一個降級（理由用了一筆已撤回的讀數）
+
+一之一百零九降級「是不是每個 k/16 都有邊界」，理由是「換了角度 2/16 本來就沒有台階」——
+**那是 B 線已撤回的讀數**，而協調者在同一輪才剛寫下「不要拿作廢的讀數下裁決」。
+⇒ **把那個降級本身撤回**，不是只記「理由不成立」。
+而重新用有效依據看一次，結論方向**相反**：
+```
+正面躯干上可見的帶內邊界只有 2 個（1|2 在 u=2/16、2|3 在 u=3/16；3|4 在輪廓外）
+而這 2 個都有硬台階 ⇒ 2/2（分母只有 2，不是結論，但方向支持「量化」而不是「兩個特別的位置」）
+```
+
+### 二、而公平的對照把那條邊的 (b) 判定杀掉了（B 線自己）
+
+```
+修法：邊界與對照都只取「窗口內（含 ±3 px）沒有任何方塊像素的行」
+      —— 原來的對照落在帶中央的方塊列裡，有方塊的行底色沿用左邊的值 ⇒ 12% 是被壓低的
+      （同一行要兩帶方塊都在才推得出邊界，而那樣的行帶中央一定壓著方塊
+        ⇒ 改成從 ±14 行內最近、有兩帶方塊的行借邊界位置與窗口，再在空檔行上量）
+窗口：較窄那一帶的 1/4 帶寬，逐行用當行實測的方塊寬
+判准（先登記）：邊界 ≥60% 且對照 ≤ 邊界的一半 ⇒ 成立
+
+結果（y 250..560）
+  +35 2|3：邊界 57%（84/145，窗口 11 px）／對照 37%（24/64）⇒ 不成立
+  −35 1|2：邊界 44%（30/68，窗口 6 px）／對照 4%（1/22）  ⇒ 未達 60%，不成立
+  正面 2|3：邊界 38%（70/182）／對照 62%（25/40）         ⇒ 不成立
+⇒ 2|3 的 (b) 退回未判；1|2 未判
+```
+**一個落在不同像素族群上的對照不是對照。**
+而它同時標出「正面那條線在原圖上肉眼可見（y170..330 每行都在）⇒ **是這個量法在這個行範圍不夠靈敏，
+不是線不在**」，並且**沒有改行範圍重算**（理由：那會是看了結果才挑範圍）。**兩件都對。**
+
+### 三、現在的帳（重列一次）
+
+```
+成立：線存在（plain 肉眼可見、codeu 量到 56.5 階、不在飽和區）
+成立：與貼圖解析度無關（2048 臂）
+成立：貼圖內容在那兩列乾淨（兩端逐列掃，身分用 FNV 釘住）
+成立：正面兩條線到最近帶邊界的偏差 ≤4 px ≈ 2.3 texel，兩條都中的基率約 0.5%
+      —— 來自 UvCode1204 方塊完整的行，不靠台階普查 ⇒ 沒跟著退
+未判：固定在表面 vs 視角相關
+未判：是不是每個 k/16 都有（分母不足；「這把尺到頭了」是方法性理由，不是依據作廢）
+```
+
+### 四、下一格：UE 側的診斷臂（開始，占 slot）
+
+B 線的判斷對：**從明暗反推這件事，這把尺到頭了。直接把可能不連續的量畫出來。**
+```
+正控（先做，沒過不要往下）：把診斷臂改成必定看得出來的東西（整件按 u 塗成漸層）
+  —— 漸層而不是單色，這樣「沒畫進去」與「畫錯了」分得開
+  （12-02：開關加在 KKForgeAlpha.cpp，而部件走共用執行期材質 M_ForgeAlphaTranslucent，碰不到）
+量：ddx(u)／mip level／切線框架的一欄，一次一個，每一個都印出是哪一支臂在輸出
+判准：某一個量在 u=3/16（±2.3 texel）有硬跳變而同圖帶中央沒有 ⇒ 指到那一層
+      全部平滑 ⇒ 名單不完整，寫未判並列出掃過的量與範圍（不要寫成「不是這些」）
+```
+slot 規矩照舊：`may-build` 單獨跑讀結束碼、≤8 執行緒、握 ≤20 分鐘、用完關 Unreal 並 release、
+只停自己啟動的 PID。
+③HideParts 補 c07/c08/c12（正控先做）④`w=+1` 到了做切線，排在後面。
+
+提交 `4b9c1d91c` 之後一筆（B 線，本機未 push）。
+
+## 一之一百一十二　接縫這條按位置算是關的，而我先前那條「連續的接縫帶」是分組鍵錯的
+
+A 線（**E 樹**）。這一節有一筆**撤回**，而它撤的是一條已經在帳上、曾經被當依據用過的敘述。
+另外三筆是立案（`mip_policy` 洩漏、`o_tang` 的 `_NormalMap`、`v` 連續長度那一格）。
+
+**先說身分**：這一格是協調者在「2|3 判 (b)：固定在表面 u=3/16」那一輪派的。
+而一之一百一十一已經把 (b) 退回未判 ⇒ **這一節是關掉一個方向，不是回答現在的主問題。**
+
+### 一、撤回：「u∈[0.11, 0.21] 是一條連續的接縫帶」作廢（分組鍵錯）
+
+我先前報過那句，而它是用**「u 區間跨過那一段」**的選法算出來的 ——
+那個條件會把 `lo=0.05, hi=0.95` 這種「兩側 u 差很遠」的接縫整批算進來，
+**而那不是「位置在那裡的接縫」，是「u 跨度大的接縫」。**
+
+這一趟我先犯了同一個錯，而抓出它的不是懷疑，是一個順手印出來的欄位：
+
+```
+用「u 區間跨過 0.1875」選：n=226  w相反 14.2%（全體 11.6%）  span均 0.4978
+用位置選（任一側落在帶內）：n=3                              span均 0.2362
+全體                        n=846  w相反 11.6%               span均 0.2241
+                                                             ↑ span 均值翻倍就是那個錯的指紋
+```
+
+`n=226、14.2% vs 11.6%` 看起來像有東西 —— **數字是真的，形狀也像，只有「這些數字是按什麼分到一起的」不對。**
+**兩件分層寫**：
+- **那條敘述作廢**（依據是錯的分組鍵）。
+- **它當時支撐的結論（接縫在那一帶不特別）不變，而且更強** —— 按位置算是**低於**基率。
+
+### 二、按位置算的讀數（帶基率與對照）
+
+```
+分母：body 的 u 接縫 846 條（OKUVSEAM，c01 o_body_a，verts=9048）
+  u≈3/16（±0.0023 ≈ ±2.3 texel，兩側任一）  n=3    w相反 0%   verts 全是 2  deg中位  2.60
+  對照（第 3 帶中央 u=0.21875，同寬窗）      n=4    w相反 0%   verts 全是 2  deg中位 18.25
+  全體                                      n=846  w相反 11.6% verts均 2.08  deg中位 47.74
+基率：每 0.0046 寬的 u 窗期望 7.8 條（846 × 0.0046 × 2 側）
+```
+
+**那一帶不是接縫特別多，是比基率還少**（3 條 vs 期望 7.8）。
+而 `w相反 0%` 與 `deg中位` 偏低**不可當區別屬性**：n=3 時 `P(三條全同號｜11.6%) = 0.884³ ≈ 0.69`，
+對照組 n=4 也是 0% ⇒ **兩組都算不出東西，這是樣本太小，不是發現。**
+（這正是協調者提醒過的「跨接縫夾角大是正常的，要比分布不是比有無」—— 而這裡連分布都比不了。）
+
+**關門的依據不是「沒有區別屬性」**（那在 n=3 時本來就說不出話），**而是數量**：
+那一帶只有 **3 條接縫 × 2 個顶点 = 6 個顶点**，而症狀是一條從鎖骨貫穿到大腿的邊；
+**6 個顶点連不成那條邊。** ⇒ **接縫這條關掉。**
+
+### 三、立案（一）：`v` 連續長度那一格 —— 未判，而且它是協調者點名最可能有區別力的那一欄
+
+`OKUVSEAM-EDGE` 只印 u，**沒有 v 的範圍** ⇒ 「該帶的接縫在 v 上有沒有連成一長條」這一問**答不出來**。
+要答它：給每條接縫加一個 v 區間（一行 dump，同一個函式）。
+**不過第二節的顶点數論證已經把它涵蓋了**（6 個顶点無論怎麼排都連不成那條邊），
+所以這一格是「未判但不阻塞」，不是「待補才能結案」。
+
+### 四、立案（二）：`mip_policy` 的洩漏仍然活著，而真正的傷害是值 `1` 變成有歧義
+
+```
+範圍：c01 全部 22 個部件的 runtime_textures，47 個條目（OK_TEXSET，E 樹）
+mip_policy 的 ABI 定義是 0／1（include/ok_extract.h：1 = encoded-byte RenderTexture mips）
+實測分布：0×1  1×21  7×5  8×1  9×1  10×4  11×9  12×5   ⇒ 47 個裡 25 個 > 1
+寫入者：unity.rs:5694 對 KKUTS_EXTRA_TEXTURE_SLOTS 寫原始 sampling.mip_count
+```
+
+`KKRuntimeMaterial.cpp:273` 讀 `S.EncodedMips = (mip_policy == 1)` ⇒ 那 25 個都讀成 false（**碰巧對**）。
+**真正的傷害是剩下 21 個 `1` 分不出「刻意的政策 1」與「洩漏的數量 1」** ——
+一張只有一層 mip 的貼圖會被讀成「已編碼 mips」，而那和政策 1 在這一欄上長得一模一樣。
+**寫入者標籤（`OKTEXSET-WRITE at=file:line`）分得出來** —— matcap 那一問就是這樣判掉的
+（贏家是 `mark_native_runtime_normal_texture`，而 `unity:kkuts_extra_slot` 發火 25 次、一次都不是那個鍵）。
+修法要連「這 21 個各自是哪一種」一起判，不是機械地把數量換成 0 或 1：
+**那是一個關於那批貼圖是什麼的主張。**
+
+### 五、立案（三）：`o_tang` 的 `_NormalMap` 有位元、無 sampler 紀錄
+
+```
+OKTEXSET-SLOTS 15 role=head name=o_tang runtime=3 shader_textures=4
+               bytes_without_record=2 ["_MainTex", "_NormalMap"]
+```
+
+無紀錄 ⇒ `ok_part_texture_settings` 答不出來 ⇒ UE 保留呼叫點的預設；
+而它走 `shader_textures` 那條泛用回圈（`KKRuntimeMaterial.cpp:302`）帶 **`Linear=false`**
+⇒ **一張法線圖被當成 sRGB。** 這正是 `89f4c27a1` 修掉的形狀，只是換了部件
+（body 的 `_NormalMap` 也是 MISS，但它走 `:306` 帶 `Linear=true`，所以無紀錄反而沒事）——
+**「無紀錄」不是中性的，它繼承呼叫點的預設，而兩個呼叫點的預設不同。**
+
+**還缺一腿才算缺陷**：原作那張舌頭法線圖的色彩空間沒量過。**所以只立案，不修、也不說它一定錯。**
+（而 `bytes_without_record` 另外 7 筆全是 `_MainTex`，不是法線，形狀不同，分開記。）
+
+### 六、順手一筆：上一刀報的 12 個 `size=no-bytes` 主要是我自己的映射缺口
+
+`record_without_bytes=24` 的鍵名是 `_MainTex`×7（位元在 `p.png`）、
+`_ColorMask`／`_DetailMask`／`_HairGloss`×5（各自的專用欄位）、`_OKSourceNormalMap`×2
+（**根本不是貼圖**，是 Rust 內部的來源紀錄 —— 就是 12-04 已經更正過一次的那個鍵）。
+⇒ **那 12 個 `no-bytes` 不是「那裡沒有圖」，是這份 dump 的映射沒覆蓋到。**
+說成讀數時要帶這一句，否則它會被讀成缺圖。
+
+## 一之一百一十二　診斷臂的登記（批准＋補四件），而它順手答了 `sampler=-1` 那一欄
+
+### 一、臂與正控（B 線登記，F 樹，批准）
+
+```
+臂：OK_KKUTS_DEBUG=<mode>，只在 editor -game 生效
+    OKLoadRuntimeSharedMaterialParent 載入 M_KKUTS（非 outline）後複製 transient 副本，
+    在程序最後的 return 前插一行 o0.xyz=<診斷值>；磁碟上的資產不動
+    這條路徑正是 body 實際取父材質的地方（KKPreviewRuntimeMaterials.inl:240 → 該函式）
+    ⇒ 不是 12-02 那種旁路；log 印 "OK kkuts debug parent ... mode= stmt="，讀回那一行才算掛上
+正控 ugrad：r=frac(u)、g=frac(v)，機位 c01 torso／KKShotCoord12／k=980
+  三條都要成立：①log 有那一行 ②身體變成漸層且差異遠超 A-vs-A 底
+  ③**R≈32 與 R≈48 的等值線（u=2/16、3/16）與正常圖裡兩條線所在的列相差 ≤4 px**
+  —— 第三條兼作 u 映射的獨立核對，**而它正好獨立重驗那個 0.5% 的重合**
+負控：不設環境變數照拍一張，與 UvBounds1204 的 same 同機位比較
+判准：行範圍先定（定行之前不看診斷圖）；在線所在列 x0 算 J=max 通道|v(x0+3)−v(x0−3)|，
+      同行 x0±(5..20) 的同量取中位數為 M；J ≥ 5·M 且高於該模式噪聲底且這樣的行 ≥50%
+      ⇒ 該量在這條邊上硬跳變；全部達不到 ⇒ 未判並列出掃過的量。1|2、2|3 各自判
+```
+
+### 二、協調者補四件
+
+1. **（必改）行範圍不要用剛失效的普查來定**：它原本寫「由正常圖的台階掃描定行」，
+   而那個掃描在正面只有 38%／對照 62%、**自己過不了關** ⇒ 改用 **plain 剖面**那一筆
+   （y170..330 每行都在、單調台階 2～3 px、56.5 階）定行並寫出行數，明寫不用普查的窗口邏輯。
+2. **（必加）診斷圖自己的飽和檢查 —— 上一輪那個天花板換了一種形式**：
+   > 「輸出走 emissive 再過 tonemap，單調但非線性，只判跳變不判數值。」
+   **單調非線性在高端或低端會把跳變壓平** ⇒ 真的硬跳變會量成 `J` 很小，
+   而那和「這個量平滑」長得一模一樣。⇒ 每個模式印平台值與 ≥250／≤5 的比例（帶分母）；
+   落在飽和端就換比例尺（·64 取代 ·256）重拍；**「全部達不到」要寫成「在量到的動態範圍內達不到」。**
+3. **（必加）名單上的兩個洞**，不然「全部達不到」是假的關門：
+```
+v6=VertexColor、v7.xyz=VertexAmbient、v1.zw／v2=UV2/3/4   ← 顶点插值，未涵蓋
+matcap 的取樣座標本身                                     ← 由法線導出，而症狀就在 matcap 那一族
+⇒ 加 vcol／vamb／matuv 三個 mode（臂已寫好，多一個 mode 很便宜）；加不了的逐一寫明是洞
+而 cbuffer uniform 與字面常數不能依賴 u ⇒ 那兩類不用掃（這句要寫進穷舉依據）
+```
+4. **（升級）它順手那一筆比它標的「未判」重要**（見下）。
+
+### 三、`sampler=-1` 那一欄的含義有了
+
+> KKUTS 取樣 `_NormalMap`（Texture17）用的是 **Sampler14** = `_NormalMapDetail` 的 sampler
+> （`KKUTSBindings.inl:164` 的 sampler 為 −1、`KKUTSProgram.inl:106`）。
+
+```
+⇒ -1 不是「沒綁 sampler」，是「用別的槽的 sampler」 —— A 線先前標未判、不拿它排除任何槽，
+   那是對的，而現在它可以關掉（並要把其餘 10 個 -1 各自借誰列出來，純讀綁定表）
+⇒ 身體法線的過濾與 wrap 由 detail 槽綁的那張貼圖決定，而那個槽很可能就在那 18 個「沒有紀錄」裡
+   —— 若 body 根本沒綁 detail 槽，那個 sampler 的狀態就是 UE 的預設或上一個對象留下的殘留
+   ⇒ 「沒有紀錄有兩個意思」那一條有了具名目標，`_NormalMapDetail` 擺 18 個洞分類的第一列
+```
+
+## 一之一百一十三　sampler 借用表全解，而身體法線的取樣狀態來自一個我們從未供過的槽
+
+### 一、借用表（A 線，E 樹，純讀碼，11 個全解、零未判）
+
+`KKUTSBindings.inl:146-172` 第三欄的 `-1` **不是「沒綁 sampler」，是「這個槽沒有自己的 sampler，
+取樣指令借別的槽的」**，借誰由 `KKUTSProgram.inl` 的 `TextureN.Sample(SamplerM,…)` 決定
+（例如 `:106` 的 `Texture17.Sample(Sampler14,…)`）。26 個槽裡 11 個如此：
+
+| slot | 槽名 | 實際用 | sampler 擁有者 |
+|---|---|---|---|
+| 12 | `_overtex2` | Sampler12 | `_overtex3` |
+| 14 | `_Texture2` | Sampler14 | **`_NormalMapDetail`** |
+| 15 | `_Texture3` | Sampler14 | **`_NormalMapDetail`** |
+| 17 | **`_NormalMap`** | Sampler14 | **`_NormalMapDetail`** |
+| 18 | `_AlphaMask` | Sampler14 | **`_NormalMapDetail`** |
+| 19/21/22/23/24/25 | `_DetailMask`／`_ColorMask`／`_liquidmask`／`_LineMask`／**`_RampGx`**／`_NormalMask` | Sampler13 | `_MainTex` |
+
+**A 線的自評是這一則最重要的一句**：
+> 「若當時按字面把 `-1` 讀成『沒綁 ⇒ 不被取樣』，就會把 `_NormalMap`、`_RampGx`、`_AlphaMask` 等
+> 11 個槽**整批錯誤排除**，而其中正好有身體法線。」
+
+⇒ **一個欄位按字面讀錯，最大的傷害是批次性的錯誤排除** ⇒ 標「未判、不拿它排除任何東西」是必要的分寸。
+
+### 二、那條鏈（量到的，含活性與分母）
+
+```
+活性：OKTEXSET-ALL 全樹 47 行；_NormalMapDetail 命中 0（22 個部件，一個都沒有）
+OKTEXSET 0 role=body name=o_body_a _NormalMap MISS
+body 記錄的 8 個槽裡沒有 _NormalMapDetail
+⇒ body 的 _NormalMap 自己 MISS ⇒ 借 Sampler14 ⇒ 那個槽我們從來沒供過
+⇒ UE 綁該槽宣告的預設（KKNativeSkin.cpp:82-85 → white）
+⇒ 身體法線的過濾與 wrap，來自一張我們從未供過的預設白圖的槽
+```
+**而 A 線把「哪一份 sampler 狀態落到 Sampler14 上」劃給 B 線、不跨過去斷言** ——
+「借用是著色器程式的事實／sampler 狀態怎麼綁到槽是 UE 的事」，這一刀切得乾淨。
+
+**這本身是一條獨立的忠實性問題，不只是斑塊的線索**：原作跑的是**同一支編譯後的程式**
+⇒ 原作的 `_NormalMap` 也是借 detail 的 sampler ⇒ 差別在**兩邊的「預設」各自是什麼狀態**。
+⇒ 立案，分母 26 槽／11 個借用／`_NormalMapDetail` 全樹 0 筆；UE 側那一問派給 B 線。
+
+### 三、順手關掉的一格
+
+`_RampGx`（slot 24）借 `_MainTex` 的 Sampler13，而 `_MainTex` 實測 `filter=1`（bilinear）
+⇒ **不管它多寬都不是 point**；Sampler13 那一組 6 個槽全繼承同一份。
+⇒ 「16 寬、以 u 為索引、point 取樣的貼圖」**只剩一條腿**：
+預設白圖給 Sampler14 的那份狀態是不是 point —— 那一問是 B 線的。
+
+### 四、協調者的錯：`wrap=1` 的意思是沒讀就講的
+
+A 線這一則寫 `_MainTex` `filter=1`（bilinear）、**`wrap=1,1`（clamp）**。
+而協調者先前對 A、B 兩線都寫過「`_MainTex` 的讀數就是 `wrap=1,1`（**Repeat**）」，
+並拿它當「`_ST`＋wrap 能在 u=k/16 造硬邊」的一條腿。
+> **沒有去讀那個 enum 就給了它一個值。** Unity 的 `TextureWrapMode` 是 0=Repeat、**1=Clamp**
+> ⇒ 那個候選**兩條腿都斷**（我們交付的 ST 是恆等、wrap 是 Clamp），而它多活了兩輪。
+
+⇒ 已要求 A 線把那個 enum 的對照連來源一起寫一行，並寫明是哪一邊的表
+（Unity `TextureWrapMode` 與 UE `TextureAddress` 剛好同義 —— **同義不代表我們讀的是對的那一張**）。
+
+### 五、次序
+
+A 線：①接縫那一格（仍是第一，純算已有資料）②`KKNativeSkin.cpp:73` 的回退三問（`82-85` 已順手讀到）
+③`v1.xy` ④立案。**計畫文件由協調者寫**，A 線不要落（兩棵樹改同一個檔會撞）。
+B 線：①手上的診斷臂 ②Sampler14 的實際狀態＋UE 給未綁槽的預設 ③HideParts ④切線。
+
+## 一之一百一十四　成因：身體的 ME 法線多翻了一次，而兩條線是島外 alpha=0
+
+### 一、讀數（B 線，F 樹，KK 卡走 installation，提交 `84bd2ea15`，本機未 push）
+
+```
+臂到得了 body：8 個行程的 log 都讀回 "OK kkuts debug parent ... mode="；正控 ugrad 整件變成漸層
+判准（左／右，J≥5M 的行占比，所有模式噪聲底 F=1）
+  nm（_NormalMap 的 .w/.y）   91% / 61%  ⇒ 硬
+  ddxu 13%/33%、lod17 1%/9%（整面 mip 0）、tan 2%/11%、nrm 4%/17%、ugrad 0%/15% ⇒ 平滑
+位置：nm 的跳變對線偏 0/+2 px（≤4 px 的行 96%/95%）；saw16 的 u=k/16 偏 −5 px
+      ⇒ **線跟著的是 alpha 邊界，不是 k/16**
+貼圖（UE 持有的 mip 0 dump，FNV=a5ec18da）
+  40% texel alpha=0、全在島外、沒做島填充
+  同一份 dump 裡 _MainTex 與 _NormalMapForMatCap（同作者浮水印 MAWZJ1104）都頭朝上，
+  **只有 _NormalMap 腳朝上、字顛倒**；程式對三張用同一種 UV 翻轉取樣
+  躯干中間那條帶正好落在兩腿島之間的島外縫，手臂落在右上的島外區 —— 與 nm 吻合
+程式：身體的 ME normalmap（extract.rs:766）在 :783/:659 走 convert_runtime_normal_map，
+      它**寫死 flip_rows=true**（clothes_texture.rs:464）
+      其他每一條 ME 覆寫路徑都是 flip_rows=!overridden
+      （head_body.rs:224、:334、push.rs:412、accessories.rs:840）
+CLI：c01 "ME body normalmap bytes=3539051"
+```
+
+### 二、為什麼這算機制，而不是又一個分類器
+
+原作不翻 ⇒ 島的排布對得上網格 UV ⇒ **alpha=0 的區域永遠不被取樣**；
+我們多翻一次 ⇒ 原本在島外的區域落進島內 ⇒ **取到 alpha=0 的垃圾**。
+而 **c03 也是顛倒的、但它做過島填充 ⇒ 只有柔和的錯法線、沒有硬邊**
+⇒ **「為什麼只有那五張」有答案了，那張「法線貼圖身分與斑塊分組一致」的表從分類器變成機制。**
+
+**而那個 k/16 的重合是被一筆讀數解掉的，不是被講掉的**（saw16 偏 −5 px、nm 偏 0/+2 px）——
+協調者先前為那 0.5% 的基率要求「不能當巧合結掉」，現在它結掉了。
+
+### 三、B 線自己更正的兩件（都照收）
+
+```
+①「128/192 列沒台階」那次掃描**沒掃 alpha** ⇒ 主動更正
+②登記的第三條正控（R≈32/48 對線）因輸出過 tonemap 而不能直接比數值 ⇒ 改用 saw16 的跳變位置，
+  並在 ERROR_LOG 注明**這是偏離登記**
+```
+
+### 四、`OK_BODY_ME_NORMAL_NOFLIP=1` 批准，補五件
+
+1. **它的預測有一項與舊讀數衝突，先登記成衝突**：它寫「暗斑消失或大幅減弱」，而舊讀數是
+   「把 `_NormalMap` 整張換成尺規時暗斑不變」「毒化後亮帶消失、暗斑形狀不變 ⇒ 暗斑不來自任一張貼圖
+   的內容」⇒ 三種結果：線消失暗斑不變（一致）／兩個都消失（**衝突，未解**，去查兩趟差了什麼）／
+   線沒消失（機制不成立或有第二來源）。
+   **「法線本來就影響打光所以暗斑跟著好了」聽起來很合理，而它會把一個真的衝突關掉。**
+2. **`flip_rows=true` 那個常數的分母**（落刀前）：全部呼叫點各自來源是 ME 覆寫還是非覆寫；
+   非覆寫那條路上 `true` 對不對（若對，改常數會弄壞它們）⇒ 修法大概是把身體這條改成
+   `flip_rows=!overridden`，**但要用分母說出來**。這個分母派給 A 線算（它熟那個檔）。
+3. **影響面**：12 張卡裡有幾張的 body ME 法線被覆寫（用那行 CLI 跑一遍給表）——
+   **沒有這張表，「五張修好了」和「只有這五張走到那條路」分不開。**
+4. **守門斷言不變量不是像素**：「ME 法線被覆寫的部件，身體這條算出的 `flip_rows` 與其他四條相同」
+   （或輸出位元組等於未多翻的來源列），反面測試改回寫死 `true` 要 FAIL。不要守截圖。
+5. **島填充那一筆不要折進來**：那是卡片的資料，而原作不翻所以永遠取不到島外
+   ⇒ 翻修好之後島填充不相干；c03 有填充只是把症狀遮住。兩件分開寫。
+
+### 五、撞檔
+
+這一刀動 `clothes_texture.rs`（`:464` 那一帶），而 **A 線手上也有那個檔**（`:1529` 的 ME 守門）
+⇒ 已要 A 線回報它未提交的 hunk 與行號，B 線提交前把它改的 hunk 列出來，協調者對一次。
+A 線在那之前**不要動 `:400-500`**。
+
+### 六、A 線那邊兩格的身分變了
+
+```
+接縫那一格    ⇒ 動機消失（不連續在 alpha 邊界，不在網格接縫）⇒ 停下，不要算
+v1.xy 的來源  ⇒ 動機消失（建立在 k/16 上）⇒ 降級成衛生讀數，排最後
+KKNativeSkin.cpp:73 ⇒ 留著（「我們交付的 vs 執行時收到的」是獨立的一層）
+18 個洞 ＋ _NormalMapDetail ⇒ 留著，而且更重要：身體法線的取樣狀態來自一個我們從未供過的槽，
+                              而身體法線正是出事的那張圖
+```
+
+## 一之一百一十五　分母把落點換了：不能改那個常數，而那條臂已經存在
+
+### 一、A 線的呼叫點分母（E 樹行號，純讀碼）
+
+| 呼叫點 | 來源 | flip |
+|---|---|---|
+| `extract.rs:739` | **bundle（非覆寫，`else` 那一支）** | true |
+| `extract.rs:785` | `body_normal_detail_png`（**detail 法線**） | true |
+| `extract.rs:870` | fallback `normal_now.map(...)` | true |
+| `head_body.rs:346` | 頭／身 `normal_map_png` | true |
+| `clothes_texture.rs:759` | ME 覆寫（臂關著）`return convert_runtime_normal_map(png)` | true |
+| `clothes_texture.rs:765` | ME 覆寫（臂開著）`rows_effective(png,true,true)` | true |
+
+對照慣例：`push.rs:413` 的 `rows(png, srgb, !overridden)`。
+⇒ **改 `convert_runtime_normal_map_sampled` 裡那個 `true` 會同時改掉四條非覆寫路徑**（含 detail 法線）
+⇒ **不能改那個常數**。安全落點是 **ME 覆寫那條臂**（`convert_runtime_normal_map_me_override`）
+或它的呼叫點 `extract.rs:738`，讓 body 的覆寫走 `flip=false`。
+
+### 二、而那條臂已經存在，B 線不必新增開關
+
+```
+extract.rs:697  let (skip_me, raw, noflip) = (… OK_NO_ME_BODY_NORMAL …, …, OK_ME_BODY_NORMAL_NOFLIP …)
+extract.rs:733  else if me_override && noflip { ("me_override+noflip: rows(false,false)", rows(png,false,false)) }
+```
+預設關，而且**自帶一行 `me_override+noflip:` 可以讀回來證明這一臂走到了**。
+⇒ 已叫 B 線**停下不要落刀**：先用這個現成的開關在症狀圖上驗（含那四件：衝突登記、12 張卡影響面、
+不變量守門、島填充不折進來），**過了再談把它變成預設** —— 那時才是動共用程式。
+**A 線沒有被「協調者說要加開關」帶著走，而是先去看那條路上有什麼** ——
+省掉一次共用程式的改動，也省掉一個同義開關。
+
+### 三、協調者的錯：那句「不要動 `:400-500`」在兩棵樹指的不是同一段
+
+```
+B 線說寫死的 flip 在 clothes_texture.rs:464；在 A 線那棵樹它在 :490
+A 線那四筆儀器提交動到 577-620、653-699、806、827、1526-1535 —— 沒有一筆在 400..500
+而它樹上 400..500 的 3 個 hunk（470、472、499）來自整合提交 4835a3dd2（F 組併進 E），不是它的工作
+```
+⇒ **跨樹的指令用行號是沒有意義的，要按符號。** 已記進 AGENTS.md。
+⇒ **撞檔清單要含「不是我改的但在那一帶」的 hunk** —— A 線如實報了，照記。
+
+### 四、接縫那一格：算完才停，而結果是一筆乾淨的關門
+
+```
+u≈3/16 那一帶只有 3 條接縫、基率期望 7.8、6 個顶点連不成那條邊（提交 7e2ad2cd6）
+⇒ 接縫不是它，而且與「alpha 邊界」那個機制一致
+```
+`v1.xy` 的來源是 `KKNativeSkin.cpp:52`（已交，降級）。
+
+### 五、派工
+
+```
+B 線：用現成開關驗（不改共用程式）→ 過了再改預設；落刀按符號，回報行號＋符號並註明哪棵樹
+A 線：①列出那四筆儀器提交該併給 F 樹的範圍（檔＋行區間＋為什麼），**現在不要併**
+      ②18 個洞分類的剩下部分 ＋ _NormalMapDetail「不綁的槽在執行時拿到什麼」我們這側量得到的部分
+      之後才是 KKNativeSkin.cpp:73 的回退三問與立案
+```
+
+## 一之一百一十六　成因驗住了：線消失、暗斑原樣 —— 按登記的第一種結果，沒有衝突
+
+### 一、讀數（B 線，F 樹，提交 `a40cf9816`，本機未 push）
+
+```
+開關 OK_BODY_ME_NORMAL_NOFLIP=1（extract.rs 的 convert_body_normal），預設不變
+生效證據：_NormalMap 的 mip0_fnv 關 a5ec18da → 開 5ed18b63
+nm：開的時候整件是連貫的法線圖，沒有純綠帶
+線：同一個窗口「梯度 ≥30」的行數 左 344→39、右 222→29；中位數 左 64.3→12.7、右 37.3→14.0
+    剩下的行是**暗斑硬邊經過窗口**
+噪聲底：關 0.070、開 0.064，max 都是 1；4 個行程 × 2 張，沒丟圖
+原尺寸並排圖：F:\OpenKoikatsu\Saved\Tests\BodyMeNormal1204\c01.off_vs_on.crop.png
+   —— 中間那條較暗的帶與兩條線都沒了；腹部弧形、乳下、手臂上的硬邊粉色塊原樣
+建置：cargo check 兩種 features 都過，兩個 UE 目標都重新連結新的 ok_extract.lib、成功
+```
+> **預測按登記的三種結果落在第一種（線消失、暗斑不變）⇒ 與那兩筆舊讀數一致，沒有衝突。**
+> 不需要「法線本來就影響打光所以暗斑跟著好了」那種聽得通的理由 —— 那個陷阱沒有踩到。
+
+⇒ **兩條竖線結案（成因：身體的 ME 法線多翻一次 ⇒ 取到島外 alpha=0）；暗斑是另一個成因，仍未判。**
+
+### 二、協調者造成的一個混亂（作廢自己的指令）
+
+協調者上一則叫 B 線「用現成的 `OK_ME_BODY_NORMAL_NOFLIP`，不要新增」——
+> **而那條臂在 A 線那棵 E 樹，它那四筆儀器提交從來沒併給 F 樹 ⇒ B 線樹上沒有它，只能自己加。**
+⇒ 那句指令**作廢**（又一次「兩棵樹差了什麼」被我當成同一棵）。
+後果已處理：合併時會有兩個近乎同義的開關
+（E 的 `OK_ME_BODY_NORMAL_NOFLIP` 在 `extract.rs:697/:733`；F 的 `OK_BODY_ME_NORMAL_NOFLIP` 在 `convert_body_normal`）
+⇒ **定下來留 E 樹那個名字**，並要 B 線在提交訊息寫明「合併時併為一個，留 E 的名字」，免得兩個都留下。
+
+### 三、改預設：批准，三個前置缺一不落
+
+```
+① 12 張卡的影響面表（仍未給）：哪幾張有 ME 身體法線覆寫／哪張貼圖／有沒有島填充／有沒有線
+   —— 「改了會影響每一張有 ME 身體法線的卡」是一句沒有分母的話
+   沒有這張表，「五張修好了」和「只有這五張走到那條路」分不開
+② 守門斷言不變量不是像素：「ME 法線被覆寫的部件，身體這條算出的 flip 與其他四條 ME 覆寫路徑相同」
+   ＋反面測試改回原行為要 FAIL
+③ 落點按符號（ME 覆寫那條臂／呼叫點），**不改 convert_runtime_normal_map_sampled 裡那個常數**
+   （6 個呼叫點裡 4 條是非覆寫）
+```
+
+### 四、暗斑：沿用同一個臂，而那句「硬邊粉色塊」要升級成讀數
+
+**「硬邊」＋「粉色」是一個有方向的簽名**：打光的誤差會柔和，而粉色是通道／顏色那一側的東西
+⇒ 支持它也在某張貼圖的取樣值上（只是不是 `_NormalMap`）。
+⇒ 批准對 `_NormalMapForMatCap`、`_Set_MatcapMask`、`_DetailMask` 逐張輸出取樣值，套同一套判准，加三件：
+```
+① 行／列範圍改用暗斑自己的位置（腹部弧形、乳下、手臂），每個區域自己的噪聲底
+② 名單要說為什麼穷舉（輸入類型封閉那套可沿用）；掃不到的逐一寫明是洞
+③ c03／c10 是**衰減過的**反面例（c03 的 _Is_NormalMapForMatCap 只有 1、c10 的 _MatCap 只有 0.4）
+   ⇒ 它們「看不到暗斑」不等於沒有 ⇒ 不要拿它們當「這張貼圖無關」的對照
+```
+c07／c08／c12 身體被遮住 ⇒ 分組仍是 9 張裡的；`HideParts` 補那三張排在後面、正控先做。
+
+## 一之一百一十七　更正：未綁的槽拿到的是 `bump` 不是 `white`（一之一百一十三 那一行錯）
+
+### 一、那一行錯在讀了初值
+
+```
+KKRuntimeSharedMaterial.cpp:99  V.Default=TEXT("white")                       ← 初值
+同一處下一行  for(…P…) if(V.Name==P.Name){V.Default=P.DefaultTexture;break;}  ← 立刻被 property 表覆寫
+實際宣告（GKKUTSProperties 160 條，其中 29 條宣告非空 DefaultTexture）：
+  _NormalMapDetail → bump    _NormalMap → bump    _NormalMapForMatCap → bump
+  _MatCap_Sampler／_overtex1/2/3／_ColorMask／_DetailMask／_LineMask／_NormalMask → black
+  _MainTex／_RampGx／_1st_ShadeMap… → white
+```
+⇒ **身體法線借的 Sampler14 屬於 `_NormalMapDetail`，而那個槽執行時綁的是 `bump`（平坦法線），不是白圖。**
+對那條忠實性問題是**實質差別**（`bump` 是 128,128,255 那一類，白圖不是；
+**而兩者給 sampler 的狀態也不必相同**）。
+**A 線與協調者都寫過「white」** ——「一個初值和它被覆寫後的值在同一處，而讀到初值會給出一個完全
+合理的答案」，而 `white` 聽起來就像「沒給就給白的」⇒ 比讀到錯值難發現。已記進 AGENTS.md。
+
+**待對的一個引用**：一之一百一十三 引 `KKNativeSkin.cpp:82-85`，這一則引 `KKRuntimeSharedMaterial.cpp:99`
+⇒ 已要 A 線逐字貼出 body 的父材質實際走哪一處（或兩處各管什麼），不要留兩個並列的來源。
+
+### 二、那張「18 個沒有紀錄」的清單拆成三類（真正的分母）
+
+```
+KKUTS 槽表 26
+  8  有圖＋有紀錄：_MainTex、_MatCap_Sampler、_NormalMapForMatCap、_Set_HighColorMask、
+                   _Set_MatcapMask、_Texture2、_Texture3、_liquidmask
+  1  有圖、無紀錄：_NormalMap（圖走 p.normal_map 這條專用欄位，note_normal_map 量到 2048x2048）
+ 17  無圖 ⇒ 執行時拿宣告的預設：white×7、black×8、bump×1(_NormalMapDetail)、volume×1
+8 + 1 + 17 = 26 ✓
+```
+A 線的自評（比那張表值錢）：
+> 「`runtime_textures` 是 **sampler 設定的紀錄**，`shader_textures` 與專用欄位才是**圖**；
+> 這兩件在我的 dump 上長得一樣，而**我自己定的那條分類正是為了分開它們，結果我又合回去了一次**。」
+
+⇒ **一個為了分開兩件而定的分類，下一次仍然會被同一個人合回去 ⇒ 分類要長在輸出上**
+（dump 的欄位名就把「紀錄」與「圖」分開印），不要只長在腦子裡。它 `d9a68b703` 那一筆正是這件事。
+
+### 三、由此多出一問（我們這側）
+
+`_NormalMap` **有圖但我們不送 sampler 紀錄** ⇒ 照「無紀錄不是中性的，它繼承呼叫點的預設，
+而那個預設在不同落點上不同」那一條：**缺紀錄時是哪一個呼叫點的預設適用**（`srgb`、`mip_policy` 各一個）。
+A 線答我們這側送了什麼／沒送什麼；UE 那半給 B 線。
+
+### 四、併檔範圍（A 線給，現在不要併）
+
+| 提交 | 檔 | 新檔起點 |
+|---|---|---|
+| `573dfc22d` | `skel_export.rs` 184／`unity/mesh_decode.rs` 1006／`clothes_texture.rs` 577,585,608,806,827／`lib.rs` 1017／`unity.rs` 5698 | `OK_UVSEAM`、`OKTBN-SRC/OUT`、`note_normal_map`＋寫入者標籤 |
+| `5aefbadb6` | `clothes_texture.rs` 585／`ffi.rs` 1978,2539／`skel_export.rs` 251 | `png_fnv` 共用、兩個貼圖 ABI 邊界的 fnv、`w=+1` 那批帶分母 |
+| `089983825` | `clothes_texture.rs` 653,676 | `OK_TEXSET` 的寬度與 `_ST` |
+| `d9a68b703` | `clothes_texture.rs` 682 | 槽分類（有圖無紀錄／有紀錄無圖） |
+
+`clothes_texture.rs` 的起點 577/585/608/653/676/682/806/827 ⇒ **沒有一個在 400..500**，與 B 線那一刀不重疊。
+**全部純 log、預設關、無行為改動 ⇒ 併的時機只受撞檔限制，不受正確性限制**（這個分類對）。
+**而 `573dfc22d` 還帶了計畫文件 +98 行 ⇒ 併的時候要排除 `Docs/KK_CARD_COMPAT_PLAN_20261203.md`**
+（A 線自己標出來的，否則會和協調者維護的版本撞）。
+
+## 一之一百一十八　「設名字」與「用名字」是兩處；而缺紀錄時的預設有逐字證據了
+
+### 一、①　那兩個引用不是並列的來源
+
+```
+KKRuntimeSharedMaterial.cpp:99  V.Default=TEXT("white"); for(…P…) if(V.Name==P.Name){V.Default=P.DefaultTexture;break;}
+                                ↑ **決定**預設的名字（初值 white，同一行緊接著被 property 表覆寫）
+KKNativeSkin.cpp:82             UTexture* Texture=nullptr; if(const auto* Found=Textures.Find(Slot.Name)) …
+KKNativeSkin.cpp:84             const FString Key = Slot.Dim==4?"cube" : Slot.Dim==3?"volume" : Slot.Default;
+KKNativeSkin.cpp:85-88          查行程級 Defaults 快取（鍵就是 Key），沒有才現造 1×1
+                                ↑ 只是**用**它；維度優先，否則用 :99 定下的名字
+```
+A 線自己寫「我上一則寫 `KKNativeSkin.cpp:82-85 → white` **是歸屬錯了**」—— 那一處不決定 `white`，
+它讀 `Slot.Default`。**兩處都讀過才分得出「設」與「用」，而只讀一處會給出一個講得通的歸屬。**
+
+### 二、②　缺紀錄時適用誰的預設 —— 而這把 `o_tang` 那條從「推的」變成「逐字的」
+
+```
+KKRuntimeMaterial.cpp:265  auto Add=[&](Property,Bytes,Length,bool Linear=false,bool Clamp=false)
+KKRuntimeMaterial.cpp:268  FKKRuntimeTextureSettings S; S.SRGB=!Linear; S.WrapU=S.WrapV=Clamp?1:0;
+KKRuntimeMaterial.cpp:273  if(ok_part_texture_settings(...)==0){ …才覆寫 Filter/Wrap/SRGB/EncodedMips… }
+KKRuntimeMaterial.cpp:306  !Add("_NormalMap", V.normal_map, V.normal_map_len, true)   ← Linear=true，Clamp 省略
+struct 預設                Filter=1, WrapU=0, WrapV=0, SRGB=true, EncodedMips=false
+```
+| 欄位 | body `_NormalMap` 缺紀錄時 | 來源 |
+|---|---|---|
+| `SRGB` | **false** | `:268` 的 `!Linear`，`Linear=true` 由 `:306` 傳 |
+| `WrapU/V` | **0,0（Repeat）** | `:268` 的 `Clamp?1:0`，`Clamp` 省略 |
+| `Filter` | **1**（bilinear） | struct 預設 |
+| `EncodedMips` | **false** | struct 預設 |
+
+⇒ **對一張法線圖這是良性的**（`SRGB=false` 正是對的）—— A 線沒有把一個良性的值報成缺陷。
+⇒ **而 `:302` 那條泛用回圈 `Add(Property,Bytes,Length)` 一個 `Linear` 都不傳 ⇒ `Linear=false`
+⇒ `SRGB=true` ⇒ 走 `shader_textures` 的法線圖缺紀錄時會被當成 sRGB。**
+那正是 12-04「無紀錄不是中性的，它繼承呼叫點的預設，而那個預設在兩個落點上不同」那一條，
+**現在有逐字證據，不再是推的。**
+
+### 三、`:268` 又是同一個形狀 —— 同一天第二次 ⇒ 它是檢查項不是教訓
+
+> struct 預設 `SRGB=true`，而 `:268` 下一句就用 `!Linear` 蓋掉它
+> ⇒ 讀 struct 預設會得到 `true`，**一個完全合理卻不適用的答案**（和 `white`→`bump` 同族）。
+
+⇒ AGENTS.md 加上：**凡是要報一個「預設值／缺省行為」，一律回答三件 ——
+哪一個呼叫點傳了什麼、struct 或初值是什麼、哪一個生效 —— 不要只報一個數字。**
+
+### 四、`_RampGx` vs `_RampG`：關掉，不是缺陷（形式完整）
+
+```
+範圍：Plugins＋Source＋Tools 的 cpp/h/inl/rs（排除 Intermediate／target）4277 個檔
+活性：_RampG 命中 132 行
+_RampGx 只出現在 KKUTS* 家族的 bindings（slot 24，宣告預設 white）＋ lib.rs:288 的額外槽清單
+⇒ 兩個不同的 property、各有各的供應者（_RampGx 由 ok-extract 經 shader_textures 供；
+   _RampG 是我們另加的共用 ramp，給 Forge／Koikano，呼叫點 :299 是 Add(…,true,true)
+   ⇒ SRGB=false、Wrap=1,1(Clamp)，由呼叫點決定不是紀錄）
+body 的 OKTEXSET 沒列到 _RampGx ⇒ 這張卡的材質沒有它 ⇒ 那個槽拿宣告的 white
+⇒ 不是懸空的名字，也不是漏接
+```
+「差一個字母而我沒量過，所以當時標未判是對的」—— **名字相鄰而類型／供應者不同，最難自己發現。**
+
+### 五、下一格（A 線）
+
+```
+① 走 shader_textures 供法線圖、而我們不送 sampler 紀錄的那一族 —— 逐個列（部件／槽名／哪張圖／
+   有沒有紀錄）＋分母（全樹 OKTEXSET 幾行、幾行是法線類的槽、幾行缺紀錄）
+   有 ⇒ 獨立的忠實性缺陷，立案帶分母；0 筆 ⇒ 寫「我掃過的範圍是 X，這個範圍裡 0 筆」＋活性
+   **不要只回答 o_tang 那一個，那是例子不是那一族**
+② 四筆立案（_NormalMapDetail 改寫成 bump、mip_policy 洩漏 47/25、四筆重取樣點可達性、:431 的錯注解）
+③ KKNativeSkin.cpp:73 的回退三問（它說已交過一次，要它指回那一則）
+```
+
+## 一之一百一十九　三個前置都答了：批准改預設，而驗收條件是這條線本來的結案條件
+
+### 一、收下的（B 線，F 樹，提交 `4016dd989`，本機未 push）
+
+```
+① 開關改成與 E 樹同名同行為（OK_ME_BODY_NORMAL_NOFLIP），自報
+   "body normal me_override+noflip: rows(false,false)"
+   落點按符號：extract.rs 的 convert_body_normal 閉包（F 樹約 :653-668）、start_normal_job、:783 fallback
+   沒改 convert_runtime_normal_map_sampled 的常數、沒碰 clothes_texture.rs ⇒ 與 A 線不撞
+   讀回：CLI 自報行 bytes=3539051；_NormalMap 的 FNV 關 a5ec18da／開 5ed18b63
+② 三種結果裡落在第一種（線消失、暗斑不變）⇒ 這一刀修的是線
+④ Sampler14 = T_bump（預設 1×1）：TF_Bilinear、TA_Wrap,TA_Wrap、TEXTUREGROUP_World、lodbias 0、
+   sampler_filter=1（bilinear：mip 用 point、沒有各向性）
+   ⇒ **不是 point ⇒ 「16 寬、以 u 索引、point 取樣」那個候選最後一條腿也斷**
+   對照：_NormalMap 自己的 sampler 會是 TF_Default→3（各向性）；_MainTex 是 TA_Clamp,TA_Clamp
+        （UE TextureAddress：0=Wrap、1=Clamp）⇒ 協調者那句「wrap=1 是 Repeat」確定錯，而 enum 來源也寫了
+⑤ 帶內邊界普查**不做** —— 對。那個問題不是降級，是**由機制關閉**（線就是兩腿島之間那條島外縫的邊，
+   saw16 偏 −5 px、nm 偏 0/+2 px）
+```
+
+### 二、④ 撈出一條獨立的忠實性缺陷（要分兩腿立案）
+
+```
+(i) UE 內部的不一致（量到的）：body 的 _NormalMap（2048²）借 _NormalMapDetail 的 sampler
+    ⇒ TF_Bilinear、mip 用 point、無各向性；而 _NormalMap 自己的 sampler 會是各向性
+    ⇒ **身體法線是用一個「為 1×1 預設圖配的 sampler」在取樣**
+    而先前量過：正交寬 280／560 時 mip>0 是真的被採樣的（毒化 mean 0.247／worst 16.65，
+    近景 69.6 在底內）⇒ **這個差異在較寬的取景上可觀測**，不是「目前看不見」就沒有
+(ii) Unity 那側用什麼 —— 未量
+```
+**兩腿分開寫**（B 線原本只寫了 (ii)）。
+
+### 三、影響面表有一句是未量的推廣
+
+```
+10/12 有 body ME 法線覆寫（c07、c08 沒有）
+  3,539,051 B：c01 c02 c04 c05 c11（就是有斑塊那五張）
+ 12,779,916 B：c03 c10 ／ 3,020,515 B：c09 c12 ／ 492,396 B：c06
+```
+而它接著寫「**只有那一張的島外 alpha=0 區會被翻進可見範圍**」——
+**那是一句關於另外四張貼圖的話，而只量過 c03 有島填充**（c09／c12 那張與 c06 那張沒有讀數）
+⇒ 現在它和「我沒量」長得一樣。
+⇒ 要補：五張不同的貼圖各一列 —— **alpha=0 的 texel 比例（帶分母）、島外有沒有填充、島外的值是什麼**。
+
+### 四、改預設批准，驗收條件＝這條線本來的結案條件
+
+改預設會動到**全部 10 張卡**的身體法線 ⇒「沒有線」不足以驗收，要證明它**往原作的方向移動**：
+```
+① 每一張不同的貼圖各挑一張卡（c01、c03 或 c10、c09 或 c12、c06）拍改前／改後原尺寸對照
+② **至少一張**（c01 ＋ 另一組一張）與 KK 原作在同機位正交投影下對照
+   —— 那正是結案條件，而它同時擋住「翻回去之後往另一邊錯」
+③ 不變量守門＋反面測試（身體 ME 覆寫路徑的 flip == !overridden；改回 true 要 FAIL）
+④ cargo check 兩種 features、cargo test --release --lib、兩個 UE 目標、「驗證：」行
+   —— 憑據是每一步自己印的那一行，不是包裝指令的結束碼
+```
+
+### 五、暗斑那一格批准（三件照舊）
+
+`_NormalMapForMatCap`／`_Set_MatcapMask`／`_DetailMask` ＋ `vcol`／`vamb`／`matuv`；
+行列範圍改用暗斑自己的位置並各自量底；名單要說為什麼穷舉；
+**c03／c10 是衰減過的反面例（weight 1、`_MatCap` 0.4）⇒ 不能當「這張貼圖無關」的對照。**
+
+## 一之一百二十　那一族只有一個成員，而它的邊界卡在一個「不可問」的欄位上
+
+### 一、分母（A 線，E 樹，純讀碼＋已有 dump）
+
+```
+活性：c01、22 個部件；OKTEXSET-SLOTS 22 行、sampler 紀錄 47 行、shader_textures 鍵合計 31
+有位元、無 sampler 紀錄：8 筆
+  cf_O_namida_S/_M/_L、cf_O_canine、cf_O_tooth、o_tang、on_head_ribonmid 的 _MainTex  ← 7 筆，非法線
+  o_tang 的 _NormalMap                                                                ← 1 筆，法線類
+對照：那 47 行紀錄裡法線類的槽有 4 行 ⇒ 帶圖的法線類槽共 5 個實例，其中 1 個缺紀錄
+```
+⇒ **那一族 = 1 筆，範圍是這張卡**。「有，不是 0 筆」⇒ 那個落點的法線會走 `:302` 的 `Linear=false`
+⇒ `SRGB=true` ⇒ 被當成 sRGB。
+
+### 二、而 A 線指出一腿是協調者沒想到的：那個欄位在它的儀器上**不可問**
+
+> 「我加的 size 映射是 `shader_textures.get(key).or(專用欄位)`，**`shader_textures` 先命中**
+> ⇒ 那一行的 size 來自 `shader_textures`，所以『專用欄位是不是也有』在這份 log 上**不可問**。」
+
+**而「不可問」和「答案是否」長得一模一樣。**
+⇒ 這是「儀器只裝了一半，它的沉默被當成排除」的**下一層**：
+**這次儀器裝了、也印了，而那個欄位從一開始就不在它的值域裡。**
+⇒ A 線自己提的那條檢查項照收並寫進 AGENTS.md：
+**報一個預設值／缺省行為，除了三件之外還要加第四件 —— 這個欄位在我手上的 dump 裡可不可問。**
+
+**協調者批准它加那一行 log**（`OKTEXSET-SLOTS` 多印專用欄位是不是 `Some`）：純 log、預設關、不改行為；
+撞檔面查過 —— B 線那一刀在 `extract.rs` 的 `convert_body_normal`／`start_normal_job`／`:783`，
+明寫沒碰 `clothes_texture.rs`，而 A 線那幾筆在 577-827 ⇒ 不撞。
+
+### 三、而那條「加兩次」要單獨立案（不只關於 `o_tang`）
+
+> 「若兩者都有，`:306` 會以 `Linear=true` 加一次 `_NormalMap`、`:302` 會再以 `Linear=false`
+> 加一次**同名 property**（`Add` 結尾是 `P.Textures.Add({Property,Index})`，**沒有去重**）」
+
+⇒ 立案：**同一個 property 可以被加兩次、兩次的 `Linear` 相反，哪一份生效在我們這側未定**。
+分母要問：**有幾個 property 同時出現在 `shader_textures` 與某個專用欄位裡**（那一行 log 加完就能答）。
+UE 那半（最終哪一份生效）派給 B 線。
+
+### 四、`_ST` 三問的結論（重貼）與 A 線自己的更正
+
+```
+① 回退條件（KKNativeSkin.cpp:61-63）＝ 這個 uniform 的名字不在 Binding.Vectors／Scalars 裡
+② U.Default（KKRuntimeSharedMaterial.cpp:96）：以 _ST 結尾 ⇒ (1,1,0,0) 恆等；:109 的 vertex-ST 也是
+   （附帶：struct FOKAdditionalUniform 沒有 Default 成員（:71）⇒ U.Default 是
+     FKKRuntimeShaderUniform 的，由 :96 填 —— 在槽表裡找不到）
+③ :362 對名字以 _ST 結尾的 uniform 逐軸讀 <Name>_x/_y/_z/_w，而 :387 的 B.Vectors.Add 一律會加
+   ⇒ KKNativeSkin.cpp:62 的 Find 命中 ⇒ 對 _ST 根本到不了 U.Default
+⇒ 三個層級都落在恆等
+```
+**而 A 線自己附的更正是必要的**：它印的是 part 的結構欄位 `main_tex_st`，而 UE 寫 cb0 讀的是
+`P.Values` 的 `<Name>_x..w`；加上 `session.rs:1163` 的 `defaults=[1,1,0,0]` ＋ `unwrap_or`
+⇒ **那一行分不出「卡片寫了恆等」與「鍵不存在、我補了恆等」**（正是「解析失敗不能產生一個通過的值」
+那一條的 `unwrap_or` 那一半）。
+⇒ 結論成立，**但成立的理由要按通道分開寫**，而那一行 log 以後要印「鍵在不在」。
+
+### 五、次序
+
+```
+① 那一行 log ⇒ 回答「o_tang 是不是真的只走 shader_textures」＋「幾個 property 同時在兩邊」的分母
+② 五筆立案（_NormalMapDetail → bump、mip_policy 47/25、四筆重取樣點可達性、:431 錯注解、
+   同名 property 加兩次）
+③ _ST 三問按通道改寫（含「鍵在不在」那一欄）
+```
+
+## 一之一百二十一　那一行 log 第一次跑就抓到前一則的機制講錯了
+
+提交（A 線，E 樹，本機未 push）：`9c4378dcc`（`OKTEXSET-FIELDS` 那一行，verify72 全綠 632/0、GAME 0、
+EDITOR 0）、`c19dfec91`（立案）。立案先指明哪三筆已落過（`mip_policy` 洩漏、`:431` 錯注解、
+四筆重取樣點可達性）⇒ 不會看起來像漏了。
+
+### 一、第一筆是更正它自己同日落的檔：`white` → `bump`
+
+`white` 是 `KKRuntimeSharedMaterial.cpp:99` 的**初值**，同一行緊接著被 property 表覆寫：
+`_NormalMap`／`_NormalMapDetail`／`_NormalMapForMatCap` 宣告的是 **bump**，遮罩那一族是 **black**。
+**「這不是措辭差別」** —— `bump` 是平坦法線、`white` 不是，而兩者給 sampler 的狀態也不必相同。
+歸屬一起釘：`:99` **設**名字、`KKNativeSkin.cpp:82-88` **用**名字，不是兩個並列的來源。
+
+### 二、第二筆推翻了它自己上一則的機制描述
+
+```
+KKRuntimeMaterial.cpp:295  }P.Textures.Add({Property,Index});return true;   ← 沒有去重
+:306  Add("_NormalMap", V.normal_map, …, true)                ← 專用欄位，Linear=true
+:302  for(… "shader_textures" …){ Add(Property,Bytes,Length) } ← 一個 Linear 都不傳 ⇒ false
+⇒ 同時出現在兩邊的 property 被加兩次，而兩次的 SRGB 相反
+分母（c01、22 個部件）：7 個部件 both≠0；_MainTex×7、_DetailMask×4、_NormalMap×2
+法線那兩個分開判：
+  o_tang           兩邊都有 ＋ 無紀錄 ⇒ 兩份相反 ⇒ **缺陷候選，1 個**
+  on_head_ribonmid 有紀錄 ⇒ 兩份都被覆寫 ⇒ 良性
+  body             both=0 ⇒ 純走 :306
+⇒ **缺陷在「雙重加入 ＋ 缺紀錄」這個合取，不在「走錯通道」**
+```
+> 「我上一則那句『走 `shader_textures` 供法線圖』**數字對、範圍對、機制錯**」
+> ——「那一行本身不是錯的，**它的值域裡沒有這個問題**」。
+
+**第四個檢查項（這個欄位在我手上的 dump 裡可不可問）第一次付出報酬**，
+而把「數字對／範圍對／機制錯」三件分開說，比改一個結論值錢。
+
+⇒ **而那個合取的分母還缺一半**：它只判了法線那兩個，而雙重加入在 `_MainTex`×7、`_DetailMask`×4
+上也發生 ⇒ 要一張表：被雙重加入的每一個 property ×（專用欄位那次的 `Linear`、泛用那次的 `false`、
+有沒有紀錄）⇒ 哪些合取有害（相同 ⇒ 無害／相反＋有紀錄 ⇒ 良性／相反＋無紀錄 ⇒ 缺陷候選）。
+**不要只回答法線那一族 —— 剛才就是因為只看一族而給了一個錯的機制。**
+
+### 三、`_ST` 三問按通道改寫（結論不變，理由分通道）
+
+```
+通道 A（UE 寫 cb0 實際讀的）：P.Values 的 <Name>_x..w → :362 逐軸讀 → :387 一律 B.Vectors.Add
+                            → KKNativeSkin.cpp:62 的 Find 命中 ⇒ 到不了 U.Default
+                            而即使到得了，:96 對 _ST 給的也是 (1,1,0,0)
+通道 B（它交出去的結構欄位）：p.main_tex_st → ABI（ffi.rs:2056 的 normal_map_st 等），值全是恆等，
+                            **但 session.rs:1163 的 defaults ＋ unwrap_or 讓這一行分不出
+                            「卡片寫了恆等」與「鍵不存在、我補了恆等」**
+⇒ 結論成立，而支撐它的是通道 A 的三個層級，不是那一行
+```
+⇒ 通道 B 那一行是**一個會說謊的儀器**，而它會對**任何** `_ST` 問題說謊
+⇒ 協調者批准在 `session.rs:1161` 那一帶印「鍵在不在」（純 log、預設關、不改行為；
+B 線那一刀在 `extract.rs`，不碰 `session.rs` ⇒ 不撞）。
+
+### 四、A 線的待做格子空了 ⇒ 回到它原本的 brief
+
+斑塊那條線現在是 B 線的，而 **A 線本來的四件還沒結案**：
+```
+① Unity 5.6 的 QualitySettings
+② 女卡被掛 KKS uncensor 身體與 o_dankon（還 random）
+③ 頭髮目錄 cat 101~104
+④ 缺 mod 照原作降級（讀卡器要把缺的 GUID 列出來）
+```
+已要它逐件回報「已修／在做／沒動／不是缺陷」＋憑據，**修 bug 優先 ⇒ ② 若沒修就是下一件**
+（女卡身上出現男性部件、而且是隨機的，是玩家看得見的缺陷）。
+**而這條線的結案條件是那 12 張卡與 KK 原作同機位正交投影下只剩缺 mod 的差異 ——
+斑塊與竖線是途中撈到的，不是結案條件本身。**
+
+## 一之一百二十二　✓ 兩條竖線結案（改預設已落，四項齊）
+
+提交 `cf10e0390`（B 線，F 樹，本機未 push）。
+
+### 一、四項結案標準都齊
+
+```
+成因：身體的 ME 法線多翻一次 ⇒ 島外 alpha=0 被翻進島內取樣
+      （而其他四條 ME 覆寫路徑都是 flip_rows=!overridden）
+落點按符號：extract.rs 的 body_normal_flip_rows（!overridden）與 convert_body_normal_map，
+            身體兩個呼叫點都走它們；沒改 convert_runtime_normal_map_sampled 的常數、
+            沒碰 clothes_texture.rs；提交訊息寫明合併時與 E 樹的開關併成一個、留 E 的名字；=0 可叫回舊行為
+守門：tests.rs 的 body_material_editor_normal_keeps_rows_like_other_overrides
+      斷言 flip==!overridden，並斷言 ME 輸出的列順序等於來源、bundle 輸出是翻過的
+      **兩個反面測試都 FAIL**：恆為 true ⇒ "overridden=true left: true"；
+      轉換忽略 flip ⇒ "ME override rows"（都已放回）
+憑據（每一步自己印的那一行）：cargo check 兩種 features "Finished"／
+      cargo test --release --lib "617 passed; 0 failed; 560 ignored"／
+      兩個 UE 目標 "Result: Succeeded"／CLI 自報 c01 預設 flip_rows=false、=0 時 true
+原尺寸圖＋與原作同機位正交對照：**c01 新的沒有線、也沒有中間暗帶，和原作一致**
+```
+
+### 二、島填充那張表把那句未量的推廣變成讀數
+
+```
+c01 組（3,539,051 B）：島外 255,255,255,A=0，佔 40.4%（423,514/1,048,576）
+c03 組、c06、c09 組：alpha=0 只有 0／1／0 個 texel，島外都是平坦法線（≈186,187,255,128）
+⇒ 「只有那一張會翻出硬線」現在是讀數
+```
+另外兩件加分：**c07 的 0.000 是一個協調者沒要求的負控**（沒有 ME 的卡完全不變）；
+**第一趟 dump `found=0` 是「目錄不存在被當成部件名」，而它是讀回輸出才發現的**
+⇒ 一個引數錯掉的 `found=0` 和「沒有這個部件」長得一模一樣，那一趟作廢是對的。
+
+### 三、「往原作方向」的範圍要寫清楚
+
+```
+c01 組（5 張）：與原作一致 ⇒ 方向確定
+c03 組 1.04／2.08、c09 組 1.86／0.25、c06 0.22（底約 0.07）⇒ 確實變了，但方向判不出
+```
+⇒ 正確的寫法：
+> **這一刀的正確性由不變量（與其他四條 ME 覆寫路徑一致）＋ c01 組的原作對照確立；
+> 另外幾組的變化很小，而那與它們的貼圖「島外是平坦法線」一致。**
+**不要寫成「另外幾組未驗證」** —— 那會讓下一個人以為它們可能被改壞了。
+
+### 四、分出來的新分歧各自立列（不折進竖線那一列）
+
+```
+#43 腹肌起伏太弱：原作 c03 的腹肌起伏很明顯，我們新舊兩版都弱、彼此幾乎一樣 ⇒ 與法線方向無關
+#44 c09 乳暈的分歧：新舊幾乎一樣 ⇒ 不屬於法線方向
+另一筆：c06 取景和原作對不上 ⇒ **判不了不是「一致」** ⇒ 要重拍一組對得上的取景
+```
+
+### 五、下一格與合併
+
+下一格＝**暗斑**（已批准）：`_NormalMapForMatCap`／`_Set_MatcapMask`／`_DetailMask`
+＋`vcol`／`vamb`／`matuv`，範圍用暗斑自己的位置、各自量噪聲底、**c03／c10 不當對照**。
+「借來的 sampler」那一筆分兩腿寫進 `ERROR_LOG`（下一筆補）。
+合併：F 樹有這一刀＋診斷臂＋開關，E 樹有 A 線四筆純 log 的儀器＋同名開關
+⇒ 併時兩個開關併成一個（留 E 的名字）、**排除 `Docs/KK_CARD_COMPAT_PLAN_20261203.md`**；
+時機由協調者排，等暗斑那一格有結果或兩條線同時停下。**現在不要併。**
+
+## 一之一百二十三　暗斑那一格的拍前登記（批准＋四件）
+
+### 一、收下的三件
+
+```
+① 捕捉中間值的臂：在程序裡某一行（錨點，必須恰好出現一次）的下一行存下 okdbg=<float3>，
+   結尾輸出；**初值是洋紅 ⇒ 看到洋紅就代表捕捉那一行沒跑到**（失效自帶身分，比「不是空的」強）
+② vamb 這個洞是**用讀數關掉的**：KKUTS 的 varyings 不送 VertexAmbient（v7=0）⇒ 它不是這個程式的輸入
+③ 穷舉依據：cbuffer 與字面常數在一個 draw 內不隨像素變 ⇒ 不可能在表面上造出硬邊 ⇒ 不用掃
+   （「輸入的類型是封閉的」的正確用法）
+模式：fmc(Tex6 的 .w/.y)、matuv(r1.zw)、mcap(Tex7)、mmask(Tex8)、detm(Tex19 在 v1.xy)、
+      vcol(v8)、uv34(v2)，外加 nrm／tan／ddxu 重跑，與通用的 at（錨點＋表達式）留給之後二分
+判准：J（沿正常圖台階那個軸 ±3 的最大通道差）、M（同軸 ±(5..20) 的中位數）、F（主圖對 same 的最大差）
+      命中＝J≥5M 且 J>F；邊緣命中率 ≥50% 且對照 <10% ⇒ 指到那一層
+      每個模式另印平台值與 ≥250／≤5 的比例，飽和就換比例重拍而不是記「達不到」
+```
+
+### 二、協調者補四件
+
+**1.（必改）「報告會照實寫」不是處理方式。**
+它自己標出「邊緣點裡會混進幾何輪廓線（乳下線、肚臍），所有模式都會一樣受影響」——
+而**暗斑的位置本身就包含乳下** ⇒ 症狀與輪廓重疊，一個模式可以純靠輪廓像素衝到 ≥50%。
+⇒ 用已經在收的資料分開（拍前登記）：
+```
+邊緣點分兩個子集：(a) nrm 也命中（很可能是幾何）／(b) nrm 不命中（候選的暗斑邊）
+決定性的統計量是 (b) 的命中率，(a) 只當旁證；兩邊各印分母
+(b) 少到不足以判 ⇒ 寫「分母不足」，不是降低門檻
+```
+
+**2.（必加）那個「粉色」是一個還沒被用上的約束。**
+`J`＝最大通道差只量**強度**不量**色相**，而一個只能造出亮度跳變的量解釋不了粉色。
+⇒ 在正常圖上順手量「暗斑塊內 vs 鄰近區域的色相／彩度」（給值不要形容詞），
+**用它排序候選、不當守門** —— 色相上對不上的候選，就算 J 很高也降級。
+
+**3.（必加）報告要寫這一輪覆蓋了哪些 Texture、剩下哪些。**
+Texture0/1/2/3/9/16/20 等留給之後二分 ⇒ 「掃過的量全部平滑」**不等於**「不是貼圖」
+⇒ 結論要寫成「覆蓋 Texture6/7/8/19（＋先前 17）；未覆蓋 …；在覆蓋的範圍內全部平滑」。
+
+**4. slot**：10 行程 × 2 張可能超過 20 分鐘 ⇒ **拍不完就分兩趟，不要超時握著**。
+
+## 一之一百二十四　髮槽那三類判完：行為對、log 說謊，而那條 log 是先前懷疑資料缺陷的來源
+
+### 一、三類分開（A 線，E 樹）
+
+| | 判定 | 憑據 |
+|---|---|---|
+| 髮類 101~104 的解析與 dummy 跳過 | **不是缺陷** | 12 張卡全 `manifest=1`；`cat=101..104` 的行逐張讀過，dummy 全是 `id=0` 空槽 |
+| 缺 mod 時落回原版預設並畫出來 | **不是缺陷（照原作）** | `ChaControl.cs:8649` ＋ `ChangeHairAsync:7000` 的 `defId={0,1,0,0,0}`，而 `extract.rs:1922`／`:1937` 兩處都說出來了 |
+| `extra hair … name=` 指名了沒被畫的資產 | **缺陷（log）** | `:1952` 取 `display` 而不是 `entry.name` |
+
+```
+:1952  let name = if display.is_empty() { entry.name.clone() } else { display };
+:1958  "ok-extract: extra hair id={hid} cat={cat} meshes={} name={name}"
+display = sideloader resolve 的顯示名（缺著的那個 mod 的名字）
+entry   = 真正被畫出來的那一個（原版預設）
+⇒ c01 印出 extra hair id=990 cat=101 meshes=5 name=Twilek Head —— 指名一個沒有被畫出來的資產
+```
+> **而這正是 A 線兩步前懷疑「mod 缺著卻產出 5 個 mesh」的來源：行為是對的，是那一行把歸屬寫錯了。**
+> 它比印錯值更難發現 —— **「Twilek Head」正是卡片要的那個名字，看起來完全合理。**
+> 同族是「值（身分）永遠不是那個字」，而這一次是**一個貌似正確的名字指向一個沒被畫出來的東西**。
+
+修法：**印兩個（`drawn=` ／ `asked=`）**，不要把一個名字換成另一個 ——
+**換掉只是把說謊的方向換了，而印兩個讓那個問題變成可問的。**
+
+### 二、批准 A 線三處一次編完
+
+```
+① extract.rs:1952 ⇒ drawn={entry.name} asked={display}
+② session.rs:1161 那一帶 ⇒ 印「鍵在不在」
+③ both 表的新欄位（雙重加入的完整分母）
+```
+撞檔面：B 線那一刀已落（`cf10e0390`），它現在在 UE 側的診斷臂，不在 `extract.rs`；
+符號也不重疊 ⇒ 可以落。按符號落、回報時行號＋符號並註明是 E 樹、列進併檔清單。
+共用程式規矩全套（兩種 features 的 `cargo check`、`cargo test --release --lib`、兩個 UE 目標、「驗證：」行）。
+
+### 三、A 線的自我更正（形式比結論重要）
+
+> 「結論不變，**而理由應該是『兩條路徑最終都落到同一組設定』，不是『不必看』**。」
+
+**一個對的結論配一個錯的理由會傳染** —— 下一個人會拿「不必看有沒有紀錄」去推別的槽。
+
+### 四、④ 那一條要分兩腿，而第二腿先前沒有人在看
+
+結案條件寫的是「**讀卡器**有把缺的 GUID 列出來」。
+```
+(i) extract 這側會報（已驗：:1922／:1937）
+(ii) 讀卡器畫面上玩家看不看得到（**未驗**）⇒ 已派 B 線一趟：
+     看得到 ⇒ 原尺寸截圖，這一腿結案
+     只在 log 裡 ⇒ 一條缺陷（玩家看不到自己缺什麼），立案帶分母
+```
+
+### 五、派工
+
+```
+A 線：② 女卡被掛 KKS uncensor 身體與 o_dankon（還 random）—— 先做，玩家看得見的缺陷
+        而「random」那個字要先變成讀數（種子／來源是什麼），**不要用「隨機」當成因**
+      ① Unity 5.6 的 QualitySettings —— 接著
+B 線：暗斑（現在）→ 讀卡器呈現缺的 GUID → c06 重拍對得上的取景 → 三筆立案
+      （借來的 sampler 分兩腿、#43 腹肌太弱、#44 c09 乳暈）
+```
+
+## 一之一百二十五　一個警報在量之前發出，而它和一個真的缺陷長得一樣（A 線自己撤回）
+
+### 一、A 線的撤回（這一輪最值錢的一句）
+
+> 「我寫『11/12 被給了 KKS uncensor 身體 ⇒ 沒修』，**那是量之前下的結論**。」
+
+量到的是相反的：
+
+```
+11/12 走 fallback=0，而 guid 各不相同
+      bp.sac_innie / SAC.puffy / bp.sac_innie_nt / KK_LO / bp.sac_clit2_nt
+⇒ 那些 uncensor 身體是**卡片自己指定的**，不是我們亂掛
+```
+
+**一個在量之前發出的警報，和一個真的缺陷長得一模一樣** —— 它不是 0 行、不是空的，
+它給你一個完全合理的歸因（「我們把 KKS 的身體掛到 KK 女卡上」），而且症狀真的對得上。
+同族是「從畫面上看起來像什麼反推出一個機制」，而這一次反推的對象是**我們自己的程式**。
+**做法：一個會讓人去改程式的歸因，在量到之前只能寫成「待測」。**
+
+### 二、`o_dankon` 這一腿：讀數夠好，但還不算修好
+
+```
+12/12 uncensor Penis displayed=false、Balls displayed=false
+決定欄位一起印（sex／card／genderbender／visibleSonAlways／candidates）
+⇒ 這是讀數不是提交訊息
+```
+**而「12/12 現在是 false」只證明今天是對的。** 缺的是守門的另一側：
+```
+要求：對一張女卡斷言那個決定（displayed=false），並**反面測試** ——
+      把決定欄位改成應該顯示的組合（genderbender／visibleSonAlways／男卡），確認它**真的顯示**
+⇒ 兩側都抓到，才分得開「不顯示」與「根本沒跑到那段判斷」
+```
+（12-04「一個開關要有兩側的控制」那一條的直接套用。）守門過了才判結案。
+
+### 三、`Random` 那一腿：寫成「分歧」是對的
+
+```
+c12：card body guid is the mosaic default; using the installed uncensor
+     UncensorSelector Random body choice is unresolved; keeping base mesh
+⇒ brief 裡那個「random」現在是讀數：UncensorSelector 的 Random 身體設定，
+   我們解不開 ⇒ 保留 mosaic base mesh。分母 1/12
+⇒ 原作在 Random 下會在候選裡挑一個 ⇒ 與原作有分歧
+而 A 線沒量原作在 c12 上實際畫哪一個 ⇒ 寫成「分歧，1/12，待原作對照」，不是缺陷
+```
+**那個分寸對** —— 「我們保留 base mesh」是讀數，「原作畫了什麼」還沒量，兩件沒有合成一句。
+原作對照是 B 線那一半 ⇒ 已要求 A 線寫一行精確交接（候選清單是哪幾個、設定檔位置、
+怎麼看出原作選了哪個），**不要讓 B 線自己猜**。
+
+### 四、另外兩件收下
+
+```
+① 那條髮槽 log 修前／修後都貼出來：
+   修前 name=Twilek Head ／ 修後 drawn=ロングヘア asked=Twilek Head fallback=true
+   ⇒ 真正畫出來的是原版的「ロングヘア」，而舊那行指名了一個從來沒被畫出來的資產
+   而它撞到 E0425 才看清 :1974 的 Some(name) 是部件名、改它就是行為改動 ⇒ **只動 log**
+② OKSTKEYS：_MainTex_ST=4/4、_AlphaMask_ST=4/4、_NormalMap_ST=4/4 …
+   ⇒ 卡片確實寫了全部四個軸 ⇒ 先前報的 (1,1,0,0) 是**卡片寫的恆等**，不是它補的
+   而它那句「**在它存在之前我不能這樣說**」才是重點：方向對自己有利也不能先說
+③ 雙重加入的完整分母：_MainTex 7 個部件但兩次 Linear 都 false ⇒ 無害；
+   _DetailMask 全有紀錄 ⇒ 良性（它上一則自己標的疑慮，量了之後消掉）；
+   _NormalMap 只有 o_tang ⇒ **有害的合取（兩次 Linear 相反 ＋ 缺紀錄）恰好 1 個**
+```
+
+### 五、次序
+
+```
+A 線：o_dankon 的守門＋反面測試（一刀一起編）→ 給 B 線的那一行交接 → ① QualitySettings
+      → 併檔清單補上這三處的符號與 E 樹行號
+B 線：暗斑 10 趟（拍了 2 趟）→ 讀卡器呈現缺的 GUID → c06 重拍 → c12 的原作對照
+併檔：仍不併；兩個同名開關合成一個保留 E 的名字；排除 Docs/KK_CARD_COMPAT_PLAN_20261203.md
+```
+
+## 一之一百二十六　暗斑：球緣把症狀翻過來，而 `186` 正好是 sRGB-encode(0.5)
+
+B 線，F 樹，c01，`MottleDbg1204`，10 個行程 × 2 張，沒有丟圖，每個模式的 log 都讀回，slot 18.3 分鐘。
+
+### 一、它自己的量法過不了自己的正控，而它照實報
+
+```
+(b) 組（nrm 沒命中）2423 點、分母夠，而**正常圖自己的命中率只有 39%**
+⇒ 登記的 50% 門檻連正控都過不了 ⇒ 判准設計錯了
+```
+> **一個登記的絕對門檻可能連正控都過不了，而那和「沒有命中」長得一模一樣。**
+
+而它和「重拍到過守門為止」**不是一回事**，差別在它沒做什麼：沒有改行範圍、沒有重拍、
+沒有挑一輪好的 —— 它報的是**正控自己的值**，再拿它當天花板。那是量到的校準。
+⇒ 以後這類判准一律寫成**「相對正控自己的命中率」**，不要寫絕對百分比。
+
+### 二、而兩個命中率在兩個分母上
+
+```
+nrm  37%／對照 0%   ← 全邊緣集（含輪廓污染）
+mcap 36%／對照 6%   ← (b) 組，天花板 39%
+而 (b) 的定義就是「nrm 沒命中」⇒ nrm 在 (b) 上按建構是 0
+```
+⇒ **第三種結果沒有觸發**（篩子沒把子集抽空）⇒ 那一格解決；
+而 `mcap` 在 (b) 上**基本就在天花板上**；`matuv`／`uv34` 都 0%
+⇒ **matcap 的 UV 平滑，matcap 的顏色硬跳。**
+
+### 三、球緣：症狀被翻過來
+
+```
+_MatCap_Sampler（512²）是一顆暗色球，**球外四角是白的**
+mcap 圖上的黑白分布就是暗斑的形狀
+半徑檢查（at 模式，cb0[29] 之後輸出 step(0.5,|uv−0.5|)）：
+  **身體大部分 matcap UV 都在圓外（≥0.5）**，只有暗斑那幾塊落在圓內
+⇒ 硬邊就是球緣；「不是斑」的大面積取到的是白角，「斑」是少數落回球內的暗區
+色相：暗側 hue 7.4°／chroma 60／lum 158；亮側 hue 18.3°／chroma 38／lum 233 ⇒ 斑內偏紅、更飽和
+材質值：_Is_NormalMapForMatCap=2（兩倍外推）、_Rotate_MatCapUV=−0.765、_Tweak=0、_Blur=0
+```
+**問題於是從「斑是怎麼多出來的」變成「為什麼身體大部分的 matcap UV 在圓外」。**
+
+### 四、協調者把那個算術釘死：`186` 不是「像是」，它**正好是**
+
+```
+0.5^(1/2.2) × 255 = 186.1       ⇒ 平坦法線（線性 0.5）sRGB 編碼後正好是 186
+(187/255)^2.2 = 0.505 ⇒ ×2−1 = +0.01 ≈ 0     ← 解碼後：平的
+187/255       = 0.733 ⇒ ×2−1 = +0.47         ← 直接讀：整片往上傾 0.47
+再經 weight=2 的兩倍外推 ⇒ UV 被推出圓外；而 A=128 是線性 ⇒ 只有 RGB 被編碼
+```
+⇒ **那個平坦區就是一張平坦法線被 sRGB 編碼過**，不是「RGB 像是 sRGB 編碼過」。
+> **一個「像是」可以被一行算術變成「正好是」，而那行算術的成本接近零。**
+> 它把一個嫌疑變成帶數字的候選（或當場殺掉它）—— 先算，再設計實驗。
+
+和 12-04「編碼和 sRGB 旗標是一對」對上：存的位元是 sRGB 編碼的，而槽說 `srgb=0`
+⇒ **那一對已經是破的**。兩種修法（寫時不編碼／把槽標 `srgb=1`）要由原作決定哪一種，
+而**不要猜是哪個呼叫點編碼的 —— 用寫入者標籤**。那是 A 線的範圍。
+
+### 五、介入臂批准，加四個條件
+
+```
+① 正控（必要）：patch 自己印出插入的那一行，**並做一個必定看得出來的值控**
+   （把 r6.yz 直接設成 0.5 ⇒ 半徑圖應該整片同一側）
+   ⇒ 不然「圓外比例不變」和「patch 根本沒插上」長得一模一樣
+② pow(x,2.2) 是近似 ⇒ 結論只能寫「一個 gamma 形狀的 decode 移除它」，不可寫「確認是 sRGB」
+③ 寫明沒碰哪些通道（只動 yz）
+④ 覆蓋範圍照它已經在寫的方式寫（Tex6/7/8/19/17 掃過；0/1/2/3/9/16/20 沒掃）
+```
+
+### 六、原作方向：不要去儀器化原作
+
+「原作的 matcap 應該大多落在球內」是**預期**。變成讀數不必動原作的 shader：
+```
+用既有的同機位正交原尺寸對照圖判一件事 ——
+原作那一帶顯示的是**暗球的明暗**（有方向性的暗部），我們顯示的是**白角**（平、亮、無方向）
+它分得開「兩邊取到球的不同部位」；分不開「原作的 UV 分佈具體是什麼」⇒ 後者寫「未量」
+```
+
+### 七、同一張貼圖上有兩個缺陷（要明寫）
+
+```
+竖線：ME 法線的**列序**多翻一次（已修，cf10e0390）
+暗斑：同一張 _NormalMap 的**gamma 編碼**（候選）
+```
+不明寫，下一個人會寫「翻轉那一刀本來就該把暗斑一起修掉，所以那一刀有問題」。
+
+### 八、劑量預測，與一條不可登記的事
+
+```
+由機制導出：weight 與 _MatCap 決定 UV 被推多遠、以及顯不顯得出來
+⇒ c03 的 weight=1、c10 的 _MatCap=0.4 在這個機制下正是可見度門檻
+⇒ 從機制導出 ⇒ **落刀之後可以當守門**（不是現在的證據）
+而無斑塊那幾張的貼圖平坦區也是 186/187 ⇒ 這個缺陷也碰到它們，只是壓到看不見
+⇒ 「反面卡修完不變」**不可登記**；「完全不變」反而是修法沒生效的警訊
+```
+
+## 一之一百二十七　暗斑成因定下來：`_NormalMapForMatCap` 被當成未解碼的 sRGB
+
+B 線，F 樹，c01，已提交 `0a2b990a6`（只在本機）。
+
+### 一、讀數
+
+```
+機制：matcap UV 被推出 _MatCap_Sampler 的球外、取到白角；硬邊就是球緣
+      半徑圖：身體大部分在球外（119,888 px），暗斑是少數落回球內的暗區（48,327 px）
+推手：_NormalMapForMatCap（槽 srgb=1）的 G 中位數 224 ⇒ shader 讀 0.733
+      ⇒「平坦」讀成 y≈+0.47，再經 _Is_NormalMapForMatCap=2 外推兩倍 ⇒ 推出圓外
+介入一（證偽）：_NormalMap 的 G/B 插 sRGB 解碼
+      ⇒ 正常圖有變（mean 4.09，正控過了）、半徑圖不變（119,888→119,889，底 0.113）
+介入二（成立）：_NormalMapForMatCap 的 G 插 sRGB 解碼
+      ⇒ 球外 119,888→1,494（−98.8%）；暗斑消失、明暗接近原作
+管線側對照（不改程式，OK_NORMAL_RAW=0）：
+      ForMatCap FNV f160a7c9→26fe228c，_NormalMap 不變 ⇒ 開關只動那一張
+      球外 119,888→1,446（mean 0.135）；原尺寸對照 c01.none_raw0_kk.crop.png 與原作一致
+```
+
+### 二、協調者的撤回（三層）
+
+```
+那行算術成立：0.5^(1/2.2)×255 = 186.1 ⇒ PNG 平坦區的 186/187 正好是平坦法線的 sRGB 編碼
+而協調者把它掛到了**錯的槽**上（說是 body 的 _NormalMap，推手是 _NormalMapForMatCap）
+證偽的憑據是 B 線的：開關到得了 _NormalMap 那條路徑（正常圖變了、正控過了），
+而半徑圖不變 ⇒ 那條路徑不是推手
+```
+> **一個解釋力很強的候選，要配一個正控過得了的證偽才叫證偽** —— 兩側都抓到，
+> 所以那是證偽，不是「量不出來」。
+
+### 三、而這條說法曾經死過一次 —— 帶翻轉次數
+
+```
+12-04 早先：「只有 OK_NORMAL_RAW=0 讓硬邊斑塊消失」被記成腿 B 斷掉
+            （那張圖是讀卡器還在忙時拍到的中間狀態）
+現在成立，而站的東西換了：
+  ① FNV 前後：ForMatCap 變、_NormalMap 不變 ⇒ 開關只動那一張
+  ② 球外**計數** 119,888→1,446 ⇒ 繞開了「忙碌中拍到中間狀態」那個失效
+  ③ 原尺寸對照與原作一致
+```
+三列寫法：**當時判腿 B 斷是對的（依據是那張無效的圖）／那個依據仍然無效／
+現在成立（依據換成計數＋FNV）。** 不要寫成「他當初就猜對了」。
+
+### 四、協調者補一行算術（是推論，要 A 線用寫入者標籤驗）
+
+```
+encode(0.5)    = 0.7354 ⇒ ×255 = 187    ← PNG 平坦區
+encode(0.7354) = 0.8733 ⇒ ×255 = 223     ← 和 ForMatCap 的 224 對上
+槽 srgb=1 解一次 ⇒ 0.733 ⇒ y = +0.47
+⇒ 那份資料被 sRGB **編碼了兩次**，而槽只解一次
+```
+而這正對上已立案的那條分歧：「matcap 落點的 PNG 多做一次無條件的 `linear_to_srgb_u8`、
+身體落點沒有」⇒ **那就是第二次編碼**。於是「原作實際怎麼解碼」雖未量，這條鏈**兩端都有數字**。
+前提要補：`187` 是平坦區、`224` 是全圖中位數 ⇒ **兩個統計量，不可直接相除**，
+已要 B 線報 ForMatCap 同一塊平坦區的值（≈223～224 則確認，否則這行算術作廢、機制仍成立）。
+
+### 五、而還有一個缺陷活著（另立一列）
+
+```
+修完之後：ForMatCap 讀到 0.5 ✓；而 _NormalMap 存 187／槽 srgb=0 ⇒ shader 仍讀 0.733
+⇒ 現在兩個落點**巧合地都錯成同一個值** ⇒ 「兩邊一致」那條守門看不出來
+```
+> **「兩個落點相等」是必要條件，不是充分條件。**
+> 介入一只建立「`_NormalMap` 不是暗斑的推手」，**沒有**建立「它是對的」——
+> 插解碼讓畫面變了 mean 4.09，而沒人量那是靠近原作還是離開原作 ⇒ 缺的是方向。
+
+### 六、落點與硬約束（派給 A 線）
+
+```
+不要全局改 OK_NORMAL_RAW 的預設 —— 它 11-29 修好了 C037/C039/C040 的衣服從正面落進陰影
+(i) 優先：拿掉 matcap 落點那次多做的無條件 linear_to_srgb_u8（局部、對衣服那條路零影響）
+(ii) 備案：按「哪一類 PNG 的 RGB 是 sRGB 編碼」分類（ME 特徵：平坦區 G≈187、A=128）
+成對改：存的位元、槽的 srgb 旗標、以及不寫旗標時哪個呼叫點的預設適用（:306 傳 Linear=true；
+        :302 泛用回圈一個都不傳 ⇒ srgb=true）⇒ 明寫旗標
+守門斷言「送到 shader 的值」：同一部件兩個落點的 (stored bytes, srgb, mip_policy) 三元組相等
+        而來源側的論證是 ME 把同一個 Texture 物件指給兩個 property、取樣設定長在貼圖上
+        ⇒ 這條守門本身是忠實性條件
+驗收四件：① 球外計數 c01＋c02/c04/c05/c11（5/5）② C037/C039/C040 回歸重拍
+          ③ 三元組守門＋兩側反面測試  ④ 原尺寸同機位正交對照
+```
+
+### 七、限制（照收）
+
+```
+只拍了 c01；c02／c04／c05／c11 同一張 ME 法線、預期相同、未拍 ⇒ 預期不是讀數
+⇒ 補那四張的**球外計數**（管線側開關那條路很便宜），不必每張拍原尺寸圖
+覆蓋：Texture6/7/8/19（＋17）；未覆蓋 Texture0/1/2/3/9/16/20
+「原作實際怎麼解碼」沒有量，是由結果推回的 —— 它自己標了
+```
+
+## 一之一百二十八　值控 `119,888 → 0`，而協調者給的守門前提作廢（兩張不同的貼圖）
+
+B 線，F 樹，已提交 `99137840e`（只在本機）。
+
+### 一、值控：這一輪最強的一筆
+
+```
+ForMatCap 取樣後強制設成平坦 ⇒ 圓外黃 119,888 → **0**，底 0
+_NormalMap 取樣後強制設成平坦 ⇒ 119,888 → 119,889（底 0.113）
+兩次都讀回 "patch after … =float2(0.5,0.5)"
+```
+它同時證明三件：patch 到得了那條路徑、**圓外那一整群像素全部由那一張貼圖驅動**、
+`_NormalMap` 根本不在這條 UV 路徑上。
+> **「強制設成一個已知值」的值控比「插一個轉換」強** —— 後者只說「有變」，前者說「全部歸零」。
+
+小一條：`→ 0` 是一個「全部」⇒ 旁邊要帶分母（0／量測區域的總像素）。
+
+### 二、協調者的前提作廢
+
+```
+協調者寫：「ME 把**同一個 Texture 物件**指給兩個 property ⇒ 兩個落點相等是忠實性條件」
+B 線量到：_NormalMap 與 _NormalMapForMatCap 是**兩張不同的貼圖**，FNV 不同
+⇒ 那條「三元組相等」守門會斷言兩張本來就不同的貼圖相等 ⇒ **必然誤報**
+```
+> **一條守門的前提可能是另一輪的讀數，而前提作廢時它會誤報。**
+> 守門要帶它自己的前提，而前提要註明是哪一輪量的、在哪個對象上成立。
+
+已撤回，換成：**斷言 ForMatCap 這一槽送到 shader 的值在平坦區 == 0.5**（仍然是 shader 看到的值）。
+那個「同一個物件」的讀數標成**在這張卡上未成立、別的卡／部件未量**，不得當守門。
+
+### 三、而那行算術不受影響，反而更乾淨
+
+```
+它不需要「兩張是同一張」，只需要：ForMatCap 的來源是一張平坦法線
+encode(0.5)     = 187   ← 正常（編一次、槽 srgb=1 解一次 ⇒ 0.5，無缺陷）
+encode(187/255) = 223   ← 量到 224 ⇒ 多編碼了一次
+⇒ 直指已立案的分歧：「matcap 落點的 PNG 多做一次無條件的 linear_to_srgb_u8」
+```
+要補的那個數**換成** `ForMatCap` 自己那一塊平坦區的值（不是全圖中位數）。
+
+### 四、兩個機制、兩張貼圖（已寫進 ERROR_LOG）
+
+```
+竖線：_NormalMap 的行序多翻一次（已修，cf10e0390）
+暗斑：ForMatCap 的 gamma 編碼
+並註明翻轉那一刀本來就修不到暗斑
+```
+而協調者上一則的「兩個落點巧合地都錯成同一個值 ⇒ 忠實性守門看不出來」**跟著前提一起作廢**：
+兩張貼圖的 shader 讀值都是 0.733 現在只是**數值巧合**
+（而那個巧合照樣會讓一條「兩邊相等」的比較通過 ⇒ **一個相等的比較通過，不代表兩邊都對**）。
+
+`_NormalMap` 那一列**還在，換了腿**：平坦區存 187 ＋ 槽 `srgb=0` ⇒ 讀 0.733 而應該是 0.5
+（**編碼留著而旗標說線性**，和 matcap 那邊剛好相反的一種破對），缺的是方向
+（B 線的介入讓畫面變了 mean 4.09，沒人量那是靠近原作還是離開原作）。
+
+### 五、B 線照收的字句
+
+186 的算術、只寫「一個 gamma 形狀的解碼去掉了它」、只改 `r7.y`、原作方向用既有對照圖判並把
+UV 分佈寫未量、劑量預測只在落刀後當守門、「反面卡修完不變」不登記 —— 全部照收。
+
+## 一之一百二十九　✓ 結案條件的第二腿：讀卡器畫面上**看得到**缺的 mod GUID
+
+B 線，F 樹，已提交 `eb6790246`（只在本機）。
+
+### 一、四件都在
+
+```
+① 原尺寸含 UI 截圖：F:\OpenKoikatsu\Saved\Tests\MissingGuid1204\c07.reader_screen.png
+   「已載入3D，但缺少 3 個 mod，這些部件沒穿上」＋逐行三個 GUID
+   ＋「把這些 zipmod 裝進遊戲目錄的 mods/（或放在卡片旁邊）再載入一次」
+② notice 讀回逐字相同（ok.ReaderScreen）⇒ 畫面上那段字與程式輸出是同一段，不是看圖猜的
+③ 程式位置：OKGalleryWidget.cpp CheckAbsentMods（InspectorText＋ScreenNote 20 秒）
+④ 分母：12/12 張卡都有缺口 —— c01 18、c02 17、c03 17、c04 17、c05 18、c06 19、
+   c07 3、c08 4、c09 16、c10 18、c11 19、c12 50
+   而**同時段沒有 dropped／not checked 行** ⇒ 活性證明，排除了「清單被壓掉」
+```
+> **一個「沒有被丟掉」要有同時段的證據，不是靠沒看到。**
+
+⇒ 結案條件那一腿（(i) extract 這側會報、(ii) 玩家看不看得到）**(ii) 結案**。
+
+### 二、而它自己標的那個「沒驗證的」就是下一格
+
+> 「c12 有 50 個，那麼長的清單在畫面上是否完整可讀，未拍。」
+
+```
+這正是「一個靜靜截斷的摘要和『沒有別的要報』長得一模一樣」
+（同族：OKMODS unanswered 的 20 行行程級上限）
+三分支：
+  (i)   50 行全部可讀 ⇒ 乾淨
+  (ii)  截斷而且有一行說「只列 N 個、其餘 M 個未列」⇒ 可接受，記下 N
+  (iii) 截斷而沒有那一行 ⇒ **缺陷**，立案帶分母（12 張裡幾張的數量超過畫面容得下的 N）
+而第一行已經印出數量（「缺少 3 個 mod」）⇒ (iii) 的嚴重度是
+「知道缺幾個、但不知道缺哪些」
+```
+
+### 三、這份分母改變了最終對照的做法（兩條）
+
+```
+① 每張卡缺 16～19 個（c12 有 50）⇒ 原作側的圖必須來自**同一個缺這些 mod 的安裝**
+   （D:/KoikatuSunshinezz），不是另一個裝了那些 mod 的 KK
+   —— 否則原作會畫出我們結構上不可能有的部件，而結案條件寫的正是
+   「那些缺件與原作在同樣缺 mod 時一致」
+② c07 只缺 3 個、c08 只缺 4 個 ⇒ **混淆最少的兩張** ⇒ 結案對照先做這兩張；
+   缺口 16～19 的留後面，c12（50）最後
+```
+
+### 四、程序照收
+
+遊戲目錄用 `ok.ReaderScreen gameroot` 暫時改成 KK、拍完還原並**讀回確認**
+（`D:/KoikatuSunshinezz user=yes`）；只停自己的 PID 85740、slot 已 release。
+
+## 一之一百三十　c06 判「幾何不同」，而雙重編碼在數字上確認（同一批 texel）
+
+B 線，F 樹。提交：`d3dcb80e2`（c06）、`485c7717d`／`a11a339c8`（#43/#44、借來的 sampler 兩腿）。
+
+### 一、c06：判不了的理由從「取景」改成「幾何不同」
+
+```
+① c01 當**映射正控**：全身圖兩邊腳底差 2 px ⇒ 映射本身被證明是好的
+   沒有這一筆，「c06 對不上」和「映射壞了」長得一模一樣
+② c06 全身（正交 0.113 cm/px）：我們整體偏低 —— 眼約 43 px、肚臍約 40 px、腳底約 57 px
+③ torso 機位下移 4.8 cm 重拍後仍對不上：肩線到肚臍我們約 380 px、原作約 345 px（多約 10%），
+   臀寬也不同 ⇒ **不只是平移，比例本身不同**
+④ 「兩邊都沒有暗斑，但那不算方向的證據」⇒ 對，那是缺少判別力，不是一筆支持
+```
+⇒ 理由改成「幾何不同」而**不是重拍到對上為止**；另立一條分歧（體型參數、ABMX、鞋跟偏移、
+缺 mod 待查），未判。
+
+### 二、而「原作缺 mod 還是我們分歧」現在就可判（協調者用它自己的分母）
+
+```
+c06 缺 19 個 mod，而原作是**同一個安裝** ⇒ 它也缺那 19 個 ⇒ 原作穿不上那些部件
+⇒ 「裸身」很可能正是原作的缺 mod 降級結果；而我們穿上了黑短褲＋蝴蝶結
+⇒ **我們在缺 mod 時替上了預設部件，原作什麼都不穿**
+   ＝ 結案條件「缺件與原作在同樣缺 mod 時一致」**不成立**的樣子
+   ＝ A 線 brief 裡「缺 mod 照原作降級」那一項
+判別式：我們 c06 實際畫出來的部件清單（category＋來源 mod GUID）× 那 19 個缺的 GUID 交叉
+        ＋ 那塊漂在頂端的白色物件的 path／mesh 名（讀出來再談機制）
+        ＋ 原作側也要部件清單 —— **外觀是觀察，部件是結論**
+```
+
+### 三、幾何那一條要先問分母
+
+```
+總高差 14 px 而軀幹差 35 px ⇒ **不是等比縮放** ⇒ 指向體型參數／ABMX
+而目前只有 c01 的映射被驗過 ⇒ 其他 10 張的比例從來沒量
+⇒ 12 張都量同兩個地標（總高、肩線到肚臍）對原作：
+   只有 c06 偏 ⇒ 那張卡的參數問題，範圍小
+   多張都偏 ⇒ **系統性的體型參數缺陷**，而它直接擋住結案條件
+            （比例差不是「使用者沒裝的 mod 造成的缺件」）
+```
+兩個結果給出完全不同的下一步 ⇒ 值得量。
+
+### 四、雙重編碼確認（c01，`MaskDump1204`，UE 持有的 mip 0）
+
+```
+平坦區定義（可操作）：alpha 126..130 且 G<250，n=246,533/1,048,576
+ForMatCap  G 眾數 222（前四 222/221/223/220）
+_NormalMap **同一批 texel** 是 186/187（前四 186/187/185/188）
+encode(186.5/255) = 0.8686 ⇒ ×255 = 221.5，對上 222
+⇒ ForMatCap = encode(_NormalMap 存的值) ⇒ **相對 _NormalMap 多編碼一次** ✓
+```
+> **同一批 texel 在兩張貼圖上各取一次** —— 那是協調者那行算術唯一缺的前提，而它補上了。
+> 先前的 `224` 是全圖中位數、不可比，已作廢。
+
+而它建立／沒建立的要分開寫：
+```
+建立：相對 _NormalMap 多一次編碼
+沒建立：_NormalMap 自己是對的
+合起來：**兩張各自差一次 gamma，而方向不同**
+  ForMatCap：存 encode(encode(0.5))、槽 srgb=1 解一次 ⇒ 0.733 ⇒ 要少編一次
+  _NormalMap：存 encode(0.5)、槽 srgb=0 不解      ⇒ 0.733 ⇒ 要解一次（或改存 128）
+⇒ 兩張都偏離 0.5 同一個量，而成因是**兩件不同的事** —— 不要用一刀修兩件
+```
+⇒ A 線這一刀的範圍：**只動 matcap 落點那一次多做的編碼**；`_NormalMap` 那一列等方向讀數
+（B 線正在跑：raw0 上再加 `_NormalMap` 的 G/B 解碼、對原作同機位）。
+
+### 五、`→ 0` 的分母補上，那個「全部」不再空洞
+
+```
+量測區域 y 100..599 × x 0..1599 = 800,000 px，黃 0/800,000
+而裡頭有約 176,577 個身體像素（黑）
+⇒ 那個 0 不是「區域裡沒有身體所以當然沒有黃的」
+```
+
+## 一之一百三十一　兩棵樹各有一半的修法，而我派的那一刀不修暗斑
+
+### 一、A 線的正控同時釘住兩件事
+
+```
+正控（把那次多做的 encode 翻回去）：ForMatCap flatModeG = 222  ← **B 線的數字**
+E 樹 HEAD（89f4c27a1 之後）：        ForMatCap flatModeG = 187  ← 與 _NormalMap 相同
+```
+> **一個正控可以同時證明儀器活著、並把兩棵樹的差別釘住。**
+
+⇒ B 線量的是**一棵缺 `89f4c27a1` 的樹**。
+
+### 二、協調者的錯（兩件，不是一件）
+
+```
+(a) 我派的那一刀（只動 matcap 落點那次多做的編碼）**已經在 89f4c27a1 落過了**
+(b) 更要緊：**那一刀不修暗斑**
+    89f4c27a1 之後 ForMatCap 存 187（raw）＋槽明寫 srgb=0 ⇒ shader 讀 187/255 = 0.733
+    改之前 存 224＋槽 srgb=1 ⇒ decode ≈ 0.744
+    ⇒ **幾乎同一個值** ⇒ matcap UV 照樣被推出圓外 ⇒ 暗斑在 E 樹上還在
+```
+A 線那句「**兩條腿已經合成一條，剩下的是旗標**」才是對的描述。
+> **我自己訂的守門（斷言送到 shader 的值）是對的，而我選的修法過不了那條守門。**
+> ⇒ 守門要在**選修法的時候**就先套上去，不只是落刀之後拿來驗。
+
+### 三、兩棵樹的實際差距（協調者自己查的）
+
+```
+兩棵樹都在 master
+E 有、F 沒有：89f4c27a1（matcap 落點 raw＋成對旗標）＋ 573dfc22d 之後一串儀器
+F 有、E 沒有：cf10e0390（身體 ME 法線不再多翻 ⇒ 修掉 c01 組兩條竖線）
+             4016dd989、a40cf9816、34819a987
+git cat-file：E 沒有 cf10e0390，F 沒有 89f4c27a1
+⇒ **E 樹現在還有兩條竖線；F 樹的 matcap 落點還是舊的**
+⇒ 兩條線各自看得見「對方修掉的那個缺陷」
+```
+> **兩棵樹各有一半的修法時，每一條跨樹的讀數都在量一條舊管線。**
+> 按專案規矩「兩棵樹行為不同就表示有一邊沒同步，最優先查」⇒ 先合，再往下做。
+
+### 四、合併的語義衝突（要解，不是關掉）
+
+```
+89f4c27a1 把「剩下的差別」守成**恰好一次 flip**
+而 cf10e0390 正是把那個 flip 拿掉 ⇒ **合完之後那條守門會響**
+⇒ 它本來就該改成「兩個落點的列序**相同**」，並在提交訊息寫明
+   「某日起那條『恰好一次 flip』不再成立，因為 cf10e0390」
+```
+順序：A 線（`ok-extract` 的持有者）先在 E 合入 `cf10e0390` 並解掉那條守門 ⇒ 全套驗證 ⇒
+B 線之後併 E 的 master，拿到解好的版本，不必再解一次。
+（E 已有 remote `f` → `file:///F:/OpenKoikatsu`；F 沒有 `e`，到時候加。
+`Docs/KK_CARD_COMPAT_PLAN_20261203.md` 只有協調者寫。）
+
+### 五、剩下那一問有一個決定性的讀數
+
+```
+現在：存 187（＝encode(0.5)，被 sRGB 編碼過的平坦法線）＋槽 srgb=0 ⇒ 讀 0.733，應該是 0.5
+兩種修法：(甲) 槽標 srgb=1   (乙) 寫入時解碼成 128、槽維持 srgb=0
+而 OK_NORMAL_RAW 正是這一對的兩側，它 11-29 那一側修好了 C037/C039/C040
+⇒ 「分類」躲不掉，而不要靠猜哪一種忠實
+```
+**決定性的讀數：原作載這張貼圖時當它是線性還是 sRGB**
+```
+① 來自 bundle ⇒ 讀 Unity Texture2D 的 m_ColorSpace（0=linear／1=sRGB）
+② 來自卡片自己的 PNG（ME override 多半是）⇒ 讀 kk_decomp 的 MaterialEditor 載圖處，
+   看它呼叫 LoadImage／CreateTexture 時有沒有傳 linear
+   （KK 反編譯在 F:\Koikatsu\Koikatsu1\Koikatu\kk_decomp）
+```
+讀出來貼行號 ⇒ 把「原作實際怎麼解碼」從推論變成讀數，然後 (甲)/(乙) 自己就定了。
+
+### 六、B 線那邊的影響
+
+```
+成因成立 —— 同步後數字從 224 變成 187，而**讀到的值不變**（都是 0.733）
+  ⇒ 這一句要寫進 ERROR_LOG，不然下一個人同步完看到 187 會以為機制變了
+5/5 球外計數：保留，註明是在缺 89f4c27a1 的樹上量的（224 那一側）
+_NormalMap 的方向那一趟：**升到最高優先** —— 它正是現在唯一剩下的那一問，A 線在等它
+結案對照（12 張）：排在同步之後；而 c12 畫面、c06 部件清單、12 張地標不碰法線 ⇒ 照原次序先做
+```
+
+## 一之一百三十二　「原作怎麼解碼」變成讀數：兩族，而修法定 (乙)、兩個落點一起
+
+### 一、A 線的兩條腿（都是讀出來的）
+
+`F:\Koikatsu\Koikatsu1\Koikatu\kk_decomp\plugins\KK_Plugins\KK_MaterialEditor\KK_Plugins\ImageHelper.cs`
+```csharp
+66: public static Texture2D LoadTexture2DFromBytes(byte[] texBytes, TextureFormat format, bool mipmaps)
+75:     val = Texture2DExt.CreateTexture2DFromWebP(texBytes, mipmaps, lLinear: false, out var lError);
+83:     val = new Texture2D(2, 2, format, mipmaps);
+84:     val.LoadImage(texBytes);
+```
+```
+:83 四參數 ctor ⇒ 沒有 linear 參數 ⇒ Unity 預設 linear=false ⇒ sRGB
+    —— 單憑這一行只能說「剛好選到那個 overload」
+:75 的 WebP 分支**明確傳 lLinear: false** ⇒ **參數拿得到的時候作者也選 sRGB**
+    ⇒ 那才把它從語言的預設變成作者的選擇
+```
+> **一個預設值只有在「參數拿得到的時候作者也那樣選」時才算答了。**
+
+### 二、於是分成兩族，而先前 flag 的衝突真的解掉了
+
+| 來源 | 原作怎麼持有 | KK 線性專案 ⇒ 取樣器 | 對我們的意思 |
+|---|---|---|---|
+| ME override（卡片 PNG） | **sRGB**（`ImageHelper.cs:83`／`:75`） | 解一次 ⇒ 0.5 | 要改 |
+| bundle 法線圖 | 線性（`m_ColorSpace 0`） | 不解 ⇒ raw | 11-29 的 `16c6fbca2` 是對的，C037/C039/C040 因此變好 |
+
+```
+判別的量我們手上已經有：source_srgb ＋ me_override ⇒ 不必猜
+```
+> **「兩者都對，對的是不同來源」** —— 那是把一個全局開關換成一個分類的正當理由。
+
+### 三、修法定 (乙)，而理由不只「樹上已經有」
+
+```
+① 樹上那條臂（OK_ME_NORMAL_SRGB，clothes_texture.rs:871，預設關）已經窄到只碰 override
+   ⇒ 碰不到 bundle 貼圖 ⇒ 不會回歸那三張，而那句話有守門頂著
+   （the_me_override_srgb_arm_reaches_overrides_only —— 這條守門本身被反面測試修過：
+     它曾拿一個跨 slot 的代理當比較對象而 FAILED，A 線把它改成它名義上那件事本身再證明它還有牙）
+② (乙) 把 gamma 從存下來的位元裡整個拿掉 ⇒ mip N>0 在**線性**值上取平均
+   而 (甲)（存 187＋槽 srgb=1）要靠 UE 做 gamma 正確的降採樣才對
+   ⇒ 那正是已立案的「gamma 往返與 mip 色彩空間其實是一條」那個洞
+   ⇒ (乙) 順手把它關掉，(甲) 把它留著
+③ 成對改的另一半已經有：:306 傳 Linear=true、89f4c27a1 對 ForMatCap 明寫 srgb=0 ⇒ 兩邊都明寫
+```
+
+### 四、兩個落點一起上（A 線自己找出來的不對稱）
+
+```
+body 的 _NormalMap 落點**無論如何**傳 source_srgb=false（:881-883 自己寫明「從來沒有過 sRGB 的決定」）
+而同一張 ME payload 在 ForMatCap 落點拿到 source_srgb=true
+⇒ 同一張貼圖在兩個落點被當成兩種色彩空間，而原作只有一張貼圖、一個色彩空間
+```
+**而這和 B 線量到「兩張貼圖 FNV 不同」不衝突 —— 兩個讀數講的是不同層：**
+```
+A 線講的是**來源 payload**（一張）；B 線量的是**送到 UE 的貼圖**（兩張，因為一邊多編碼一次）
+⇒ 89f4c27a1 之後兩邊都存 187 ⇒ FNV 變成相同 ＝ A 線說的「兩條腿合成一條」
+```
+這一句要寫進提交訊息，不然下一個人會把兩筆讀數讀成互相矛盾。
+
+### 五、落刀要帶的四件
+
+```
+① 分母：印出受影響的 (卡, 部件, 槽) 筆數 —— 把一個預設關的臂變成預設行為，範圍要說得出來
+② 守門兩個落點各一條：斷言送到 shader 的值在平坦區 == 0.5（帶容差）
+   ＋ 留著 the_me_override_srgb_arm_reaches_overrides_only
+③ 反面測試兩側：關掉 ⇒ 平坦區回到 0.733 而守門要響；
+   並測「只改一個落點」⇒ 另一個落點的守門要響（證明「兩個一起」不是說說的）
+④ 重拍：暗斑那 5 張（c01/c02/c04/c05/c11）＋ C037/C039/C040 回歸
+   而 c03／c10 **不可以登記成「不變」** —— 它們也被這個缺陷碰到，只是被 weight 1／_MatCap 0.4
+   壓到看不見 ⇒ 應該有小幅變化，「完全不變」反而是沒生效的警訊
+```
+
+### 六、A 線自己抓的一個截斷（已進 AGENTS.md）
+
+> 「`-First 3` 取到的三個全是 jim60105 外掛的…`kk_decomp` 裡有**四個** `ImageHelper.cs`。」
+
+**一個被 `-First N` 截斷的掃描，會印出 N 個看起來完整的錯命中** —— 比「0 筆」更難發現，
+因為它給了內容。修法是它自己提的：**核引用前先印檔案數當分母。**
+
+## 一之一百三十三　一個部分正確的計數差點把合併方向反掉
+
+### 一、A 線抓到的那一筆
+
+```
+git log --oneline $mb..HEAD   ← 沒加引號，PowerShell 把 `$mb.` 當屬性存取
+印出：E-only commits touching ok-extract: 0   ← 假
+      F-only commits touching ok-extract: 4   ← 真
+⇒ **4 是對的，於是那一對看起來可信**
+⇒ 照它走，結論是「E 沒有 F 缺的東西」⇒ 合併方向整個反掉
+加引號之後：E-only **38** 筆、F-only **4** 筆
+```
+> **一個全錯的輸出會自己露餡，一個部分正確的不會** —— 它借用那個對的數字取得可信度。
+> 和同一輪那個 `-First 3` 截斷同族，而這一條更毒。
+
+而 A 線自己說出的第二層防線值得記：**它和自己先前寫下的併檔清單矛盾**
+⇒ **一個讀數和自己先前寫下的清單對不上時，先懷疑讀數。**
+
+### 二、協調者獨立查過，方向一致
+
+```
+在兩棵樹各跑 git log -- Tools/ok-extract ＋ git cat-file：
+  E 沒有 cf10e0390、F 沒有 89f4c27a1 ⇒ 方向就是加引號後的那個
+量級由 A 線量到：E-only 38、F-only 4
+```
+
+### 三、合併做法改成「不要合那四筆，只取行為差」
+
+F 那四筆的形狀本身就說明為什麼：
+```
+a40cf9816  加開關 OK_BODY_ME_NORMAL_NOFLIP                      ← 鷹架
+4016dd989  改名成 OK_ME_BODY_NORMAL_NOFLIP（與 E 樹同名）＋ dump ← 鷹架，而 E 已有同名的
+cf10e0390  預設不再多翻（flip_rows=!overridden）                ← **這一筆才是行為差**
+34819a987  「部分 cherry-pick E 樹 c80da88dc，只取程式」          ← **E 已有完整版** ⇒ 重複或衝突
+```
+⇒ 只把 `cf10e0390` 的行為差落進 E：
+```
+git diff cf10e0390^ cf10e0390 -- <檔> | git apply --index
+並把行數和原 commit 對一次
+（12-04 的規矩：git checkout <commit> -- <檔> 取的是那個 commit 當時的**整個檔案**，
+  不是那個 commit 的改動 —— 上次這樣做讓 card.rs 變成 +59 而不是 +39）
+apply 不乾淨（E 那個檔已被 89f4c27a1 等動過）⇒ **按符號重寫那一處**，
+並在提交訊息明寫「這是 cf10e0390 行為差的重新實作，行數 X 對原 commit 的 Y，差在哪」
+```
+守門照原裁決改成「兩個落點的**列序相同**」，提交訊息寫明「某日起『恰好一次 flip』不再成立，
+因為 `cf10e0390`」。
+
+### 四、而 38 這個數字改變了協調者先前說小的一件事
+
+```
+協調者對 B 線說「你的樹缺一刀」—— 實際是 Tools/ok-extract 上 **38 筆**
+⇒ B 線同步之後拿到的不是一個修正，是**一條換掉的管線**
+⇒ 它所有數值基線都要重取（球外計數、噪聲底、FNV、平坦區的值），
+   並排時兩邊都註明是哪一個 HEAD
+⇒ ERROR_LOG 裡要寫「在 F 樹 <當時的 HEAD> 上量的，該樹在 ok-extract 上落後 E 樹 38 筆」，
+   不要寫「缺 89f4c27a1 那一刀」
+```
+而 `_NormalMap` 方向那一趟的用途也變了：A 線已用 `kk_decomp` 讀出答案
+⇒ 那一趟從**決定**變成**驗證**（解碼之後應該靠近原作）；
+**量到離開原作就是一個衝突，要報出來不要吞掉。**
+
+## 一之一百三十四　兩條獨立的管道對上：程式讀數決定，像素讀數確認
+
+### 一、`_NormalMap` 的方向：解碼後**靠近**原作
+
+```
+量法：raw0（OK_NORMAL_RAW=0）之上，再在 Texture17 取樣後插 r6.yz = pow(saturate(r6.yz), 2.2)
+     對 raw0 的 mean 4.25，同組態噪聲底 0.090（正控過了）
+原尺寸三聯圖 F:\OpenKoikatsu\Saved\Tests\MottleDbg1204\c01.raw0_nmdecode_kk.crop.png
+⇒ 肋骨線、乳下陰影、腰部起伏出現在**原作有的位置**
+⇒ 與 A 線的 kk_decomp 讀數一致，**無衝突**
+```
+
+### 二、兩條腿的分量要寫清楚（否則以後會被當成一條）
+
+```
+**決定**這一問的是 A 線那筆程式讀數（ImageHelper.cs:83／:75 ⇒ 原作持有 sRGB）
+**確認**它的是 B 線這筆 —— 而 B 線這一腿是**定性的**（三個具名特徵出現在對的位置）
+⇒ 單獨引用 B 線這一筆不足以定修法；兩筆一起才足夠
+```
+> 一條從**來源**讀出「該怎麼做」，一條從**畫面**量出「這樣做之後靠近」—— 兩者不互相依賴，
+> 那是最強的狀態；而把它們的分量寫清楚，是為了不讓將來有人只拿定性那一筆下結論。
+
+### 三、暗斑 5/5 成立（每張都有自己的前後數字與底）
+
+```
+球外像素（/800,000）預設 → raw0，底都 ≤0.103：
+  c01 119,888→1,446   c02 106,432→1,259   c04 130,660→1,529
+  c05 125,817→1,442   c11 169,817→1,199
+```
+⇒ 分母 5/5 是量出來的，不是「預期相同」。
+
+### 四、機制的最終形狀（兩張貼圖、兩種破對）
+
+```
+ForMatCap ：平坦區 G=222 ＝ encode(encode(0.5))，放在 srgb=1 槽 ⇒ 讀成 0.733
+_NormalMap：186/187 ＝ encode(0.5)，放在 srgb=0 槽 ⇒ 也讀成 0.733，而應是 0.5
+            —— 但它**不在 matcap UV 路徑上**（值控：強制設平坦 ⇒ 球外 119,888→119,889）
+```
+
+### 五、基線註明（照協調者的字句）
+
+```
+「這些讀數在 F 樹 7af209b59（及之前幾筆）上量，該樹在 Tools/ok-extract 上落後 E 樹 38 筆」
+```
+已寫入 `Docs/ERROR_LOG.md` 並本機提交（未 push）。
+
+### 六、落刀之後要補一個**量化**的方向守門
+
+B 線這一腿是定性的 ⇒ A 線落 (乙) 之後補一個數：
+```
+dist(我們_修後, 原作) < dist(我們_修前, 原作)
+同機位、同 3D 視窗矩形、同組態噪聲底（mean／mean_in／worst），5 張各一筆、帶分母
+```
+> **現在它是確認，落刀之後它才是守門** —— 由機制導出的劑量預測只能在落刀之後當守門。
+
+### 七、而最大的未知換成了幾何
+
+```
+12 張的兩個地標（總高、肩線到肚臍）對原作 ⇒ 幾何分歧的分母
+若多張卡的比例都偏 ⇒ **直接擋住結案條件**（比例差不是「使用者沒裝的 mod 造成的缺件」）
+```
+
+## 一之一百三十五　部件清單可能是三個 actor 混的；±2% 不要吞掉 10%；c12 判第 (iii) 支
+
+B 線，F 樹，`d16a8d148`（本機未 push；slot 已放、遊戲目錄已還原 `D:/KoikatuSunshinezz user=yes`）。
+
+### 一、③ 的簽名：`o_hut_cap ×3` ＋ `DumpParts` 列出 3 個 actor
+
+B 線自己標了「`KKPreviewActor_15/16/17` …歸屬部件前要先認現役」—— 而那正好解釋兩件怪事：
+```
+「o_hut_cap ×3」                ⇒ 很可能是一個 actor 一頂
+「china 一批 visible=1 但畫面不見」⇒ 很可能是舊 actor 的部件（所以 visible 卻不在畫面上）
+```
+⇒ 清單要分兩類：
+```
+**缺席的主張對混合是穩健的**：三個 actor 裡沒有一個有頭髮 ⇒「完全沒頭髮」成立
+**存在的主張不穩健**：「我們畫了緊身褲」「白色物件是 o_hut_cap」⇒ 先認現役 actor 再重取
+```
+⇒ 先把 `DumpParts` 的 actor 維度補上（只印現役），再重導清單。
+那一格本身也是缺陷（舊預覽 actor 沒清，或 dump 含過渡 actor）—— 立案。
+（同族：**一個標籤少了一個維度，讀數就沒有歸屬，而它看起來仍然像一筆讀數。**）
+
+### 二、分歧一成立（而且原作的資產名貼出來了）⇒ 交 A 線
+
+```
+原作：後髮 cf_hair_idol_b_00..04（hairB id=0，缺 mod 退回的原版）、飾品 slot02 on_head_ribonmid、
+      衣服九格全 id 0（沒穿）
+我們：完全沒頭髮
+缺的 GUID 含 aahair001、com3d2.hair、DeathWeasel.AccessoryHair*、yamadamod.acchairP
+```
+**而這和 A 線先前的讀數有張力**：A 線量到 c01 的 hairB 確實退回原版並印出
+`drawn=ロングヘア … fallback=true`，c06 卻一根都沒有 ⇒ **為什麼 c06 的退回產出空的？**
+（可能缺的那幾個是**配件髮**（`AccessoryHair*`／`acchairP`）而配件沒有原版退回；
+但原作的 **hairB 槽**明明退回了 `cf_hair_idol_b_00..04` ⇒ 兩件分開查。）
+
+### 三、分歧二：`99999999` 像是哨兵值
+
+```
+原作 panst 格 card0=99999999 ⇒ 沒畫　／　我們 ⇒ 畫了 o_panst_spats01
+```
+若那是「沒有」的哨兵，我們把哨兵當成真的 id ⇒ 具體缺陷、有具名的值。
+但它屬於**存在的主張** ⇒ 等現役 actor 確認後再交 A 線。
+
+### 四、④ 的 ±2% 很好，而**不要讓它吞掉 10%**
+
+```
+量到：橫 −2.3%、縱 +2.0%、乘積 ≈0.995，6/6 一致 ⇒ 像拍攝工具的橫縱／正交換算不一致
+而 B 線回頭把先前 c06 那筆標成「未排除這個誤差」⇒ 對
+```
+> **但 2% 造不出 10%** —— 差一個數量級。
+```
+±2% 解釋的是那個 6/6 一致的系統性偏移（它本身是一個**儀器缺陷**，要修）
+c06 的「肩線到肚臍多 10%」比它大 5 倍 ⇒ 2% 沒有解釋它
+而那一筆真正的問題是 B 線自己說的「肚臍難自動定位」⇒ **地標可靠性**
+⇒ c06 回到未判，理由是**地標**，不是 2%
+```
+> **未排除 ≠ 被解釋** —— 不要用一個剛好也成立的理由把那個觀察關掉。
+
+#### 而有一個量對這個誤差免疫，不必等正控
+```
+每軸一個比例因子時，**同軸兩段距離的比值**不受影響：
+  （肩線→肚臍）÷（肩線→腳底）—— 兩段都是縱向 ⇒ 縱向比例誤差整個約掉
+⇒ 用它重問 c06 的軀幹比例，今天就能答
+```
+#### 橫縱的正控（平行進行）
+```
+在**每一個**渲染器裡，同一張卡以正交寬 W 與 2W 各拍一次
+⇒ 所有像素距離兩軸都必須正好 ×2；某一軸不是 ⇒ 那一側的換算壞了
+⇒ 不需要跨渲染器的參考物，各自判各自
+```
+
+### 五、② c12 判第 (iii) 支 —— 它擋住結案條件
+
+```
+標題「缺 50 個」、notice 50 條齊、**無「其餘 M 個」行**
+畫面完整可讀 40/50（第 41 條被底邊切），名字牌還壓住 38～40 條
+⇒ 玩家知道缺幾個，但有 10 條看不到（其中 3 條是被遮）
+```
+結案條件寫的是「讀卡器**有把缺的 GUID 列出來**」⇒ **c12 不滿足** ⇒ 要修，不只立案。
+```
+① 截斷處印一行「只列 N 條，其餘 M 條見 log」—— 最低要求
+② 名字牌的遮擋：清單避開它
+③ 可選：清單可捲動
+反面測試：把某張卡的缺口數改成剛好 N+1，確認那一行真的出現、數字對
+```
+
+### 六、那次 GPU DEVICE_HUNG
+
+```
+c07 開卡後約 5 s DXGI_ERROR_DEVICE_HUNG，而同時 c-conquest 的 Unreal 在跑
+⇒ 兩個 Unreal 在名額內、不算違規，但它殺掉了那一趟
+⇒ **6/12 是一趟沒跑完的結果，不是分母** —— B 線照實寫了
+⇒ 補拍時先確認機上 Unreal 數量，並把那次 hang 記一行（含當時幾個 Unreal）
+```
+
+## 一之一百三十六　對行數那個檢查定位到一條漏掉的守門；`0.4969` 把算術變成讀數
+
+### 一、收益比原本寫的更大
+
+```
+cf10e0390 的 tests.rs 19 行有兩半：
+  overridden=true 那一側            ⇒ A 線有
+  **「bundle 自己的法線圖仍然翻轉」⇒ E 樹上沒有任何守門**
+⇒ 那正是同一條不變式的另一半，也正是協調者 §4③ 要的那一側反面測試
+⇒ A 線自判「② 還沒做完」
+```
+> **對行數不只分開「套了那一筆」與「套成了整個檔」——
+> 它會定位到「我漏掉了那一筆裡的一個守門」。**
+
+### 二、三處行數差的歸屬（形式對）
+
+| 檔 | 原 commit | A 線 | 差在哪 |
+|---|---|---|---|
+| `extract.rs` | +19/−14 | +31/−5 | 注解多（開關語義反轉的理由、為何是函式）；E 的臂形狀不同（拆 1 個 tuple 元素＋1 行臂，F 拆整個 closure） |
+| `tests.rs` | +19/−0 | +30/−16 | F 是**新增**一條；A 線是**改寫** E 自己的 `the_two_normal_landings_…`（來自 `89f4c27a1`，F 沒有）⇒ 才有 −16 |
+| `clothes_texture.rs` | **0** | +37/−11 | E 的 ME override 走 `convert_runtime_normal_map_me_override`（來自 `2ff324a4c`／`2b1299007`，F 沒有）⇒ flip 要穿過它；另有兩條 E 專有的守門在這個檔 |
+
+> **每一處行數差都要指回一個具名的 commit** —— 指不回去才該懷疑自己套錯了。
+
+而 `git apply --check` 回 `patch does not apply` at `extract.rs:2`、`APPLY_CHECK_EXIT=1`
+⇒ **「不乾淨」是量到的**，帶結束碼。
+
+### 三、鏈 `bpmx2fo32` 不當憑據（預先避開，不是事後發現）
+
+```
+它驗的是**還缺那條守門的狀態** ⇒ 補完守門再跑一趟才提交
+```
+這正是當天那條「一條驗證鏈可以跑在另一個版本的改動上」，而這次是**預先**避開。
+
+### 四、那條邊界現在有兩道守門
+
+```
+邊界：ME override  vs  bundle 自己的貼圖
+  守門 A（flip）：ME override 保留列序 ／ bundle 的圖仍然翻轉    ← 要補的這條
+  守門 B（srgb）：the_me_override_srgb_arm_reaches_overrides_only ← 已有
+```
+**同一條邊界、兩個性質 ⇒ 兩道守門，各自反面測試**
+（臂套到 bundle 那一側 ⇒ 兩道都要響；只套一道 ⇒ 另一道要響）。
+
+### 五、`OK_TEXPIX` 的 `0.4969` 把協調者的算術變成四位小數的讀數
+
+```
+A 線印的：187 ／ 0.7333 ／ 0.4969
+而 sRGB-decode(187/255) = ((0.7333+0.055)/1.055)^2.4 = 0.4968
+⇒ 0.4969 對 0.5 差不到 1/3000 ⇒ 「187 正好是 encode(0.5)」現在是**讀數**，不是近似
+```
+⇒ 連帶一個落刀要求：**(乙) 要用真正的 sRGB 曲線，不要 `pow(x, 2.2)`**
+```
+pow(0.7333, 2.2) = 0.5049 ／ 真曲線 = 0.4968 ⇒ 差 0.008
+而 _Is_NormalMapForMatCap=2 會把它放大成 y 上的 0.016
+⇒ 曲線是已知的，沒有理由用近似（B 線 shader 探針用 pow 是探針，落刀不是）
+```
+
+### 六、A 線把規矩套在自己身上
+
+> 「我的 `OK_TEXPIX` 平坦區讀數也是在 E 樹上取的，所以那是 E 的基線，
+> 不要拿去和它（B 線）同步前的圖並排。」
+
+**對自己也套上**，不是只要求對面那條線。
+
+## 一之一百三十七　±2% 自己改正：不是橫縱不一致，是等比；而真的分歧是指尖跨幅短 4%
+
+B 線，F 樹，`7f6b926ee`（本機未 push）；slot 已放、遊戲目錄還原。
+
+### 一、協調者先認自己猜錯的那一筆
+
+```
+協調者寫：「o_hut_cap ×3 很可能是一個 actor 一頂」
+B 線量到：×3 **全在現役 actor 上**；而「china_n visible=1 但畫面不見」才是非現役的
+⇒ 那個推論一半對一半錯，而錯的那一半正是被當成簽名的那一半
+⇒ 規矩仍然對（存在的主張不穩健），而**用它推出的具體歸因是錯的**
+```
+而 B 線用 `HideParts` 正控把白色浮物定到 `china_d`、撤回自己先前猜的 `o_hut_cap`
+（藏 `o_hut_cap` 只去掉臉周灰塊）—— **先讀出名字、再用正控確認，兩步都做了。**
+
+### 二、④ 的自我改正
+
+```
+±2% 不是橫縱不一致，是 kk_reader_shots 的 --k 980 讓我們**整體等比**放大 2.04%
+ortho_width 對應視窗高 1000 px ⇒ 比例因子恆為 1.0204、與 size 無關 ⇒ k 應約為 1000
+正控 (a)：骨骼投影 screen 座標對截圖像素（指尖 659..940 對 659.1..940.9、手臂行 500 對 499.7）
+          ＋反面測試縱向拉伸 4.4% → 腳底 +12 px，如預測
+正控 (b)：W/2W —— 寬 450→900，跨幅 ÷1.992、手臂→腳底 ÷2.000
+```
+> **一個等比因子被誤讀成兩軸不一致** —— 而它是靠「算出它應該是多少」（1000/980）釘死的，
+> 不是靠再拍一次。和「先算，再設計實驗」同一條。
+
+#### 而原作側的 W/2W 不用做
+```
+改正後 11/12 張縱向一致（±0.5% 內）⇒ 兩個獨立渲染器的縱向比例互相對上
+⇒ 那本身就是原作側比例的對照（兩邊共用同一個錯誤比例不合理）
+⇒ 跑 KK 探針的兩種結果都不改變結論 ⇒ 不值得花成本
+```
+
+### 三、② c06 撤回 —— 一次乾淨的交換
+
+```
+同軸比值（手臂→肚臍）÷（手臂→腳底）：c06 對原作 +0.2%，其他 5 張 −0.3～−1.4%
+⇒ c06 軀幹比例一致，「10%」是取景與地標錯 ⇒ 撤回（原因是地標，不是 2%）
+而建立起來的是：**指尖跨幅短 4.0～4.4%（約 5.6 cm），11/12 張，縱向同時一致**
+⇒ 真的幾何分歧，而且只在橫向 ⇒ 等比因子解釋不了它（等比會兩軸一起）
+```
+
+### 四、下一格的判別式（便宜）
+
+```
+候選兩類：(甲) 骨長／肩寬（上臂、前臂、肩）　(乙) 手與手指的姿勢（手指多彎 ⇒ 跨幅短而骨頭不短）
+判別式：**手腕對手腕 vs 指尖對指尖**
+  手腕一致、指尖短 ⇒ (乙)　／　手腕也短 ⇒ (甲)，再往上臂／前臂拆
+```
+而 (乙) 有一個獨立理由要先看：**E 組另一條線正在查 `shape/hand.rs`「手指擺姿勢後被拉長」**
+⇒ 手型那一帶本來就有已知問題；若判到 (乙)，兩件可能是同一個。
+
+### 五、① 現役 actor（10 個裡 1 個）
+
+```
+c06 有 10 個 actor：8 個 destroying=1（等 GC）、1 個 hidden（預熱）、現役 1 個
+現役畫出：整套 china_d 旗袍（8 件）、o_panst_spats01、o_hut_cap ×3、ribonmid，**沒有任何頭髮**
+china_n 來自非現役 actor
+HideParts 正控：藏 china ⇒ 頭頂白裙消失 ⇒ **白色浮物＝china_d**
+```
+⇒ 兩條存在主張都在現役上成立，可交 A 線：
+```
+原作 c06 衣服九格全 id 0，而我們畫了 china_d（純白、浮在頭頂）
+原作 panst card0=99999999（沒畫），而我們畫了緊身褲
+＋ c06 缺 mod 退回髮型：原作有 cf_hair_idol_b_00..04，我們完全沒有
+```
+
+### 六、③ c12 判修好，而截斷那一行要改指向
+
+```
+上限 ok.Reader.MissingModsShown（預設 25）、截斷印「只列 N 條，其餘 M 條見 log」、不再壓名字牌
+反面測試：49 → 「只列 49 條，其餘 1 條」；50 → 列滿、無截斷行 ⇒ 邊界兩側都測
+InspectorText 與 log 保留全部；兩個 UE 目標 Succeeded
+test_reader_text 第一次因英文句的 {shown} 沒用 plural 而 **FAIL**，修後 OK ⇒ 守門抓到真的 i18n 缺陷
+```
+⇒ 一個小改動：**「其餘 M 條見 log」改成指向資訊欄**（`InspectorText` 保留全部，而它在畫面上）
+—— log 要開檔案，資訊欄不用；**玩家看得到的那一條路才算數**。
+改完這一句，結案條件「讀卡器有把缺的 GUID 列出來」在 c12 上滿足。
+
+### 七、c07 兩件分開立案
+
+```
+① Q 版＋原作長髮垂到腿 ⇒ 剪影量法判不了 ⇒ 「c07 的量法未定」，不可寫成「一致」
+② 我們的人物低約 8 cm ⇒ 另一條，和那 4% 無關
+```
+而補拍時整機只有它 1 個 Unreal ⇒ 6/6 全成功（上一趟的 `DEVICE_HUNG` 是併發造成的）。
+
+## 一之一百三十八　手臂短 5.5% 定位到腋下→手腕；而「指向資訊欄」那個前提作廢
+
+B 線，F 樹，`429d440ba`／`6fc7d3612`（本機未 push）；slot 已放、遊戲目錄已還原。
+
+### 一、協調者的前提作廢（③ 卡住的原因）
+
+```
+協調者寫：「InspectorText 保留全部，而它在畫面上」⇒ 截斷那一行指向資訊欄
+B 線量到：InspectorText **只存在於舊版 UMG gallery**（OKGalleryWidget.cpp:807）
+         預設 classic 介面上 ui_widgets 列不到它、截圖裡也沒有；「Mods」頁只有外掛設定
+⇒ 那句「玩家看得到的那一條路」指向了一個**看不見的地方**
+⇒ 結案條件在 c12 上**仍然不滿足**：預設介面上第 26–50 條玩家在任何地方都看不到
+```
+
+### 二、定 (b)，而有一個硬條件
+
+```
+(a) 螢幕提示分兩欄（25×2 裝 50）⇒ 50 能裝、60 不能；而 20 秒的暫時提示不是讀 50 個 GUID 的地方
+(b) classic 的「Mods」頁加一張「這張卡缺的 mod」清單，截斷那一行指向它   ← 定這個
+(c) 指向 log ⇒ 要開檔案 ⇒ 不滿足結案條件
+```
+**硬條件：讀卡器有好幾套 UI**（`Docs/READER_UI_SETS.md`，classic／swiss／legacy 各一棵 `.dui` 樹）
+```
+只加在 classic ⇒ swiss 的使用者照樣看不到 ⇒ 「在一套上滿足、在別套上不滿足」
+⇒ 資料走共用機制、頁面按套各加一次；回報**明寫哪幾套涵蓋、哪幾套沒有**
+```
+另外兩件：螢幕提示**保留前 N 條 inline**（缺 3 個的 c07 不該還要翻頁）；字串照 id ＋ ICU plural。
+
+### 三、② 定位成功，而 B 線多做了一個控制
+
+```
+指尖往內約 30 px 是手掌、約 66–69 px 是手腕；手掌和手指一樣長 ⇒ 不是手指姿勢
+手腕對手腕也短約 4.2%
+**腋下高度的軀干寬度換算後一致（9/10 張）⇒ 肩寬對**   ← B 線自己加的控制
+⇒ 短的是**腋下→手腕**，c01 約 −5.5%、每條約 2.4 cm
+```
+> **「肩寬對」那一筆是關鍵** —— 沒有它，「手腕跨幅短」還可能是肩窄造成的。
+
+而「和 E 組的 `hand.rs` 應該不是同一件」—— 同意，手掌與手指長度都對得上。
+
+#### 下一步先做一個讀，不是先做探針
+```
+11/12 張都短差不多的量 ⇒ 不像每張卡的滑桿值，像**我們的映射**漏了或套錯手臂長度那一項
+⇒ 先問：我們的 shape／ABMX 有沒有把手臂長度那一項套上？（A 線的範圍，一次讀）
+   有一項沒套 ⇒ 成因就出來了，不必先拆上臂／前臂
+   都套了   ⇒ 才需要原作探針的骨骼座標（Tools/GamePoseProbe 那一族）
+```
+⇒ 這一筆要加進給 A 線的筆記（腋下→手腕 −5.5%／每條 2.4 cm／11-12 張／肩寬對／手掌手指對）。
+**它擋住結案條件** —— 比例差不是「使用者沒裝的 mod 造成的缺件」。
+
+### 四、① 有一個數字要對一行
+
+```
+上一則寫「--k 980」，這一則寫「預設 1090→1000」
+而 1.0204 的算術是 1000/980；若預設本來是 1090，因子會是 1.09（9%）不是 2.04%
+⇒ 很可能是：先前明確傳 --k 980、腳本預設是 1090，現在預設改成 1000 而用預設
+⇒ 要一行寫清楚（哪些趟用了哪個 k），不要讓兩份回報留下兩個數字
+```
+而 `634 對 634`、`634.5 對 634.5` ⇒ 因子真的消失了，這一筆沒問題。
+
+### 五、那個亂碼：從自己的 diff 抓到的
+
+```
+PS 5.1 的 Get-Content／Set-Content 把 lua 的中文弄成亂碼 ⇒ **從 diff 發現**
+⇒ 從 HEAD 原文重套、讀回確認、記進 ERROR_LOG
+```
+> **看自己的 diff 抓到的，比事後有人回報便宜得多。**
+（`Set-Content` 預設是系統 ANSI，要 `-Encoding utf8` —— AGENTS 有這一條。）
+
+### 六、c07 兩件立案 ✓；c06 那三條已整理成筆記直接發給 A 線 ✓
+
+## 一之一百三十九　✓c12 的結案條件滿足（classic／swiss）—— 共用機制比按套各加一次好
+
+B 線，F 樹，`d80d7c32e`（本機未 push）；slot 已放、遊戲目錄還原、介面切回 classic。
+
+### 一、它比協調者的指示做得更好
+
+```
+協調者說「頁面按套各加一次」
+B 線找到共用機制：AddModCategory（DreamGUI 每一套都走它）⇒ Mods 分類一律建立
+  （原本要裝了讀卡器外掛才有）；第一頁是「這張卡缺的 mod」，資料取自 PreviewActor->MissingMods，
+  換卡會重建
+⇒ **不必按套各加一次** —— 一個共用的落點比三個平行的落點好，以後加第四套自動涵蓋
+```
+
+### 二、覆蓋是實拍的，而三套都沒有靜靜截斷
+
+```
+classic：50 條全列（pagefit need=1040 ok）
+swiss  ：50 條全列（need=975 ok）
+legacy ：**沒涵蓋（已知缺口）**，而截斷行照實寫「見 log」
+螢幕提示保留前 25 條 inline，截斷行指向「設定 › Mods › 這張卡缺的 mod」
+字串都有 id、英文用 ICU plural；test_reader_text 11 OK、test_reader_pages 18 OK；兩個 UE 目標 Succeeded
+截圖：Landmarks1204\controls\absent_page.{classic,swiss}.png、absent_note.legacy.png
+```
+⇒ **結案條件「讀卡器有把缺的 GUID 列出來」在 classic／swiss 上滿足。**
+
+#### legacy 維持缺口，而立案要帶成本
+```
+legacy 是舊的那一套、fallback 誠實 ⇒ 不擋結案，立案帶分母（3 套裡 1 套）
+而先前量到「InspectorText 只存在於舊版 UMG gallery」＝ 就是 legacy
+⇒ legacy 上那 50 條**資料在**、只是那個版面不顯示
+⇒ 立案那一行要寫「要涵蓋它需要做什麼、大約多少工」，
+   下一個人才知道這是「小事沒做」還是「要動版面」
+```
+
+#### 而「文字表是開機時載入的」要寫進文件
+```
+同一個行程裡改 toml 看不到新句子
+⇒ **一個改了但看不到的設定，和一個沒生效的改動長得一樣** ⇒ 寫進 Docs/READER_I18N.md
+```
+
+### 三、`k` 的澄清對上了，而它帶出一個分母
+
+```
+腳本預設 1090，而這條線**每一趟都明確傳 --k 980** ⇒ 因子 1000/980 = 1.0204 ✓
+現在預設 1000，k1000/ 那一趟用的是預設 ✓ ⇒ 兩份回報的數字對上
+```
+**但預設 1090 的那些趟會偏 1090/1000 = 9%** ⇒ 要問：
+```
+這個腳本還有誰在用？有沒有別的趟用了預設 1090？
+有 ⇒ 那些讀數偏 9%，要標記（不必重做）
+沒有 ⇒ 寫「只有這條線用過，而這條線一律傳 980」
+```
+> **一個錯的儀器因子，影響面一定大於發現它的那一趟。**
+
+### 四、遊戲目錄那一次：修法要換方向
+
+```
+「切到 KK 原作後沒有馬上還原，被下一個行程繼承了」⇒ 已還原、寫進 ERROR_LOG
+而「記得還原」是會再犯的做法
+⇒ **改成每一趟開跑前先設成這一趟要的值**（不依賴上一趟有還原）
+   ＋ 收尾的還原做成「不管成不成功都會跑」
+⇒ 上一趟掛在中途，下一趟也不會繼承
+```
+
+### 五、下一格：原作側的 12 張現在就能拍
+
+```
+同步改的是**我們這側**的管線 ⇒ 原作側的 12 張和我們的樹狀態無關
+⇒ 現在把它拍成**固定參考**：同一個正交寬、同一個機位（參數逐項記下）、同一個安裝、
+   原尺寸、只比 3D 視窗的矩形
+⇒ 同步之後只要拍我們這側，一趟做完 12 張對照 —— 省一次 slot，而且參考不會再變
+要帶：① 機位參數逐項（ortho_width、focus、角度、視窗大小、k=1000）
+      ② c07 照拍但標明判法未定
+      ③ 每張當時的缺 mod 數（12/12 的數字已有）
+```
+
+### 六、③ 手臂那一筆已加進給 A 線的筆記（第 4 節）
+
+腋下→手腕 −5.5%、每條約 2.4 cm、11/12 張、肩寬對、手掌手指對，
+並請 A 線**先讀 shape／ABMX 的手臂長度有沒有套上**。
+
+## 一之一百四十　手臂那一筆：「多張卡差同一個量」是一個篩子；而一個誤讀差點生出完美的假成因
+
+A 線，E 樹。
+
+### 一、三件讀數
+
+```
+① ABMX 兩樣都套了：pose.rs:862-903 是 BoneModifier.Apply 的移植
+   pos = baselinePos * mod.length + mod.pos   ← length 在套
+   abmx.rs 解出 scale[3] 與 length；套用點 extract.rs:211／:277／:325 的 pose::apply_abm
+② shape 那條路碰得到手臂骨：shape.rs:18-20 的骨骼表有
+   cf_s_arm01/02/03_L/R、cf_s_forearm01/02_L/R、cf_s_wrist_L/R
+③ 而「11/12 張短同一個量」本身就排掉那兩樣
+```
+
+### 二、③ 不是排除法的一步，它換掉了搜尋空間
+
+```
+滑桿值與 ABMX **每張卡都不同** ⇒ 不可能產生系統性的 5.5%
+⇒ 要找的是**與卡片無關**的東西 ⇒ 按這個條件掃，而不是按「哪些地方會寫手臂骨」掃
+掃出來只有兩個，而**兩個都只動 x**：
+  shape.rs:1572-1591  UpdateAlways 的 shoulder fix：cf_d_shoulder_L/R，mask [true,false,false]
+  shape.rs:1649-1655  每帧還原 cf_d_shoulder_L/R 的 pos[0]（axis=0）
+⇒ 和 B 線量到「肩寬對」一致，而且**縮不了腋下→手腕** ⇒ 沒有東西攔在 B 線前面
+```
+
+### 三、而那句補充比結論本身值錢
+
+> 「成因與卡片無關 ⇒ 最可能的位置是**我們的 rest 骨架／bind pose 本身**（來自基礎庫，
+> 按構造就與卡片無關），不是 shape 也不是 ABMX。所以拆的時候**連『套任何 shape／ABMX
+> 之前的 rest 骨架』也量一次** —— 只量最終姿態分不開『rest 就短』和『shape 把它縮短了』。」
+
+⇒ 已轉給 B 線，而它那一趟要取**三組**：
+```
+① 原作的 cf_j_arm00／cf_j_forearm01／cf_j_hand 世界座標（原作探針）
+② 我們的最終姿態同三個點
+③ 我們套任何 shape／ABMX **之前**的 rest 骨架同三個點
+   現成儀器 OK_SHAPE_DIAGNOSTICS=1（shape.rs:1598-1614）
+③ 對 ② 一樣 ⇒ rest 就短（基礎庫那一層）／不一樣 ⇒ shape／ABMX 縮的
+```
+**只取最終姿態的話，兩個答案給出同一個讀數。**
+
+### 四、兩個邊界聲明，而 ② 立成規矩
+
+```
+① 「這兩樣都套了，而**在我掃過的範圍裡**沒有一個與卡片無關的機制會縮短臂長」—— 不是「排除了」
+② shape.rs:1651 的 `=> 0` 第一眼讀成「設成 0」，**它是 axis 的索引**（0 = x）
+```
+> A 線自己寫的那一句：「若按字面讀下去，我會報給你『有個與卡片無關的東西把肩骨歸零了』
+> —— **一個聽起來完全對得上症狀的假成因。**」
+
+**假排除會讓人繼續找，假成因會讓人停止找** —— 所以它比假排除更難發現。
+
+### 五、(乙) 的狀態：落了，不是判修好
+
+```
+A 線 ps：「暗斑那條我這側做完了（a4dcec8f8，635 passed）」
+而 635 passed 覆蓋的是測試；§4 要的四件裡有三件要畫面：
+  ① 球外計數 5/5　② C037/C039/C040 回歸重拍　③ 原尺寸同機位正交對照
+  ④ 「送到 shader 的值」那條守門＋兩側反面測試   ← 只有這一件在 A 線這側
+⇒ ①②③ 要一棵有這一刀的樹＋讀卡器 ⇒ **F 樹同步後由 B 線一趟做完**
+⇒ 所以寫成「落了，驗收在 B 線同步後」，不是結案
+```
+**「只編譯過不算」對協調者自己派的刀也一樣。**
+
+### 六、而放行同步還等一個一行回答
+
+```
+要的次序是：① 補那條守門 → ② 取 cf10e0390 的行為差＋解掉「恰好一次 flip」那條守門 → ③ 落 (乙)
+A 線的 ps 只說了 ③ ⇒ 問 ② 做了嗎（E 樹有沒有行為差、那條守門改成「列序相同」了嗎）
+—— B 線的同步等的是這一筆，不是 (乙)
+```
+
+## 一之一百四十一　`0.918` 就是 1090 —— 一個數字以倒數的形式出現
+
+B 線，F 樹，`7a88c16bb`／`df345238c`（本機未 push）。這一輪沒有占 slot。
+
+### 一、k 的分母答得完整，而有一個數字找錯了方向
+
+```
+B 線逐個量 30 個有全身圖的資料夾（手臂→腳底 對原作）：
+  讀卡器以 980 拍的 19 個：1.0197～1.0244
+  k1000：1.0000 ／ **calibrate：0.918** ／ 原作探針自己的 6 個：1.0000
+  c07 兩趟判不了（長髮）／反面測試 1 個
+⇒ 它的結論：「沒有任何一趟是 1.09 ⇒ 這支腳本只有本線用過、一律 980」
+```
+而因子是「我們 ÷ 原作」：
+```
+k=980  ⇒ 1000/980  = 1.0204  ✓
+k=1090 ⇒ 1000/1090 = **0.9174** ⇒ 而 calibrate 量到 **0.918**
+⇒ 1090 那一趟**就在它自己的讀數裡，只是以倒數的形式**
+⇒ 「沒有 1.09」與「有一趟用了 1090」**相容** ⇒ 那句結論和它自己的讀數矛盾
+```
+> **找一個已知的量時，先寫下它在這個尺度下會長成什麼**（倒數、百分比、差值），再去比對。
+> 而派這一問的人也要說清方向 —— 這一半是協調者的。
+
+要查一行：`calibrate` 記錄裡的 k 是多少；是 1090 ⇒ 改掉「一律 980」、標記那個資料夾偏 9%、
+說出是誰做的那一趟；不是 ⇒ 那個 0.918 另有來源，**而它本身就是一個要查的讀數**。
+
+受影響面照收：12-04 所有讀卡器圖整體大 2.04%；同組態 A/B 不受影響；
+跟原作比尺寸的要先除以 1.0204。（第一版寫 21 個、核對後改 19，`df345238c`。）
+
+### 二、① 不重拍是對的，而它帶出一個要追的數字
+
+```
+原作側的固定參考本來就有：KKShotCoord12（12 張 × 4 視角 full/head/torso/back、1600×1000，
+每個視角記了中心／正交 size／yaw，另有 coord／parts／缺件清單）
+⇒ **先看手上有什麼，再決定要不要拍** ⇒ 省一趟 slot，並寫 REFERENCE.md 讓它可重用
+REFERENCE.md 記了我們要一字不差重現的參數：--k 1000、scale 100、offset 0、focus-y −37.18、
+distance 300、視窗 1600×1000、ui=false、燈光「原作預設」、眨眼冻結
+```
+而這一行是下一格：
+```
+**c12 原作 47、我們 50**，差的 3 個還沒對
+⇒ 直接碰結案條件「那些缺件與原作在同樣缺 mod 時一致」
+⇒ 兩邊清單都在磁碟上 ⇒ 一次清單相減、不占 slot，把那 3 個點名
+  (a) 原作找得到而我們找不到 ⇒ **我們的解析缺陷**　(b) 原作也缺但不計　(c) 粒度不同
+```
+
+### 三、③ 那五個案例落在失效模式之外
+
+```
+舊做法的漏洞：還原放在 xpcall 之後（一定會跑），**而讀卡器死掉時那句 ui_exec 送不到任何人**
+新做法：回應裡沒有 gameroot= 就直接改寫讀卡器開機讀的 GameUserSettings.ini 的
+        [OKGameRoot] Root=（default 時刪鍵）
+測了五種情況 ALL PASS（第一次有一種 FAIL：多一行空行）
+而 B 線自己寫：「**『讀卡器真的死掉』那條路徑沒有實機跑過**」
+⇒ 那正是這一刀**存在的理由** ⇒ 五個 PASS 落在失效模式之外
+```
+⇒ 要求：**停掉自己啟動的那個讀卡器 PID**，確認 ini 被還原（default 時鍵被刪）。
+（而那個「多一行空行」的 FAIL 說明函式層的測試有牙 —— 兩層都要。）
+
+### 四、legacy 的成本行、READER_I18N 那一句：照收
+
+```
+legacy：資料在（InspectorText 有全部），而 InspectCol 在編輯版面是 Collapsed
+        要涵蓋約 30–50 行 C++、要動版面、要重拍 legacy 版面對照 ⇒ 不擋結案
+READER_I18N.md：文字表開機時讀一次，驗收新字串前先重開讀卡器
+```
+**「小事沒做」還是「要動版面」現在說得出來了。**
+﻿
+## 一之一百四十二　量骨骼偏移，不量螢幕像素 —— 而那個儀器印的不是 rest
+
+### 一、前提更正（B 線讀出來的）
+
+```
+A 線指的 OK_SHAPE_DIAGNOSTICS（shape.rs:1598）在 apply_dst 與 rebuild_worlds **之後**才印
+⇒ 印的是套過 shape 的值，不是 rest ⇒ 它分不開「rest 就短」與「shape 把它縮短」
+而 ok-extract 裡能關的只有 OK_NO_ABM_HEAD（只關頭部）⇒ 身體 shape、ABMX 都沒有開關
+```
+> **一個儀器印了，而它印的不是你以為的那個階段。**
+> ⇒ 新加的階段性 log 要**自報階段名**（`stage=rest|applied|final`）。
+
+### 二、協調者的裁決：(a) 的窄版，而不比世界座標
+
+B 線提的 (b)（加 `OK_NO_BODY_SHAPE`／`OK_NO_ABMX`）**不採** —— 會改行為的開關要自己的守門
+（「它真的全關掉了嗎」），而純 log 不必，拿到的還更細（分得出是哪一個 scale 值）。
+
+```
+段長 = |local_position|（每根骨對父骨的偏移）
+⇒ 不需要世界變換、不需要鏡頭、不受 k 因子影響、不受姿勢影響
+而現在那個 4% 整個建立在**剪影像素**上 ⇒ 換成兩張骨骼偏移表的相減，是一次升級
+有效段長 = |local_position| × 累積 scale（KK 的 shape 正是改 cf_s_* 的 scale 來改肢長）
+```
+
+### 三、派給 A 線的規格：三個落點的純 log（預設關）
+
+對手臂鏈（`cf_j_arm00`／`cf_j_forearm01`／`cf_j_hand` 與對應 `cf_s_*`、`cf_d_shoulder`）：
+```
+① 套任何 body shape／ABMX **之前**的 local_position ＋ scale（＝我們的 rest）
+② 實際套上去的 shape／ABMX scale 與 length
+③ 套完之後的 local_position ＋ scale
+落點：①在 apply_dst 之前；③是現有 OK_SHAPE_DIAGNOSTICS 的位置；
+      ②在 abmx.rs 解出 scale／length 之後、套用之前（extract.rs:211／:277／:325 附近）
+```
+⇒ **三路分割**：
+```
+① 對原作 rest 不一樣 ⇒ **基礎庫那一層**（與卡片無關，和 A 線的推論一致）
+① 一樣而 ③ 短        ⇒ shape／ABMX，而 ② 直接說出是哪一個值
+①③ 都一樣而螢幕上短  ⇒ rig／匯出／UE 那一段（ABI 之後）
+```
+
+### 四、原作側已經在取，而它那句是整個量法成立的理由
+
+```
+KKCardShot.cs 加 OK_KK_BONES=1、run_kk_card_shot.lua 加 --bones
+⇒ Card<i>.bones.tsv：28 根骨的世界座標／local_position／local_scale／lossy_scale
+   （手臂鏈＋對應 cf_s_*、cf_d_shoulder，加肩、手指、腳、hips、頭）
+12 張背景跑，tag KKBones1204，不占 Unreal slot
+```
+> 「原作那一側的 rest 不受影響：KK 的 shape 改的是 `cf_s_*`，`cf_j_*` 的 `local_position` 就是 rest。」
+
+**那一句說明為什麼原作側不需要任何開關** ⇒ 要寫進 `REFERENCE.md`，不要只留在訊息裡。
+
+### 五、而技術細節由 B 線直接發給 A 線
+
+協調者只發裁決與規格；技術細節 B 線自己發 ——
+**轉一手會把它的讀數磨成「我們知道」。**
+﻿
+## 一之一百四十二　手臂定位到前臂與手；而兩條獨立的量法在數量上對上了
+
+B 線，F 樹。這一輪沒有占 slot（③ 那一格占了，已放）。
+
+### 一、手臂：定位成功
+
+```
+原作 11/12 張的前臂／上臂比都是 0.989（c07 Q 版 0.950 另計）
+c01 原作 vs 我們（最終姿勢）：
+  上臂  22.22 vs 22.22 cm  ← **完全相同**
+  前臂  21.98 vs 20.22 cm  ← −8.0%
+  手    10.84 vs  9.98 cm  ← −7.9%
+⇒ 短的是前臂與手，上臂沒短
+```
+
+#### 協調者補的交叉檢查：兩條獨立的量法在數量上對上了
+```
+短少量 = 0.080 × (21.98 + 10.84) = **2.63 cm**／條
+而剪影那一筆是「每條約 2.4 cm」、跨幅短 4.0～4.4%
+半跨幅 ≈ 肩半寬 + 22.22 + 21.98 + 10.84 ≈ 67～72 cm ⇒ 2.63/70 ≈ **3.8%**
+⇒ **剪影像素與骨長是兩條完全獨立的量法，而它們落在同一個數字上**
+⇒ 兩者互相驗證；這也回頭證明剪影那一筆不是 k 因子的殘留
+```
+> 一個結論被兩條不共用儀器的量法量到同一個數，比同一把尺量兩次強得多。
+
+#### 而「前臂與手短同一個百分比」是一條線索
+```
+−8.0% 與 −7.9% ⇒ 幾乎同一個數 ⇒ 像**一個繼承下去的 scale**（從肘往下整條鏈），
+不像兩個各自的骨長錯
+⇒ rest 那一組要量的收窄成 cf_j_forearm01、cf_j_hand ＋ 它們的 local_scale／累積 scale
+   （上臂已證明相同，可以不量）
+```
+
+### 二、而一格被我放錯在同步之後
+
+```
+同步改的是**貼圖**那條路（法線的 gamma／列序）⇒ **骨長不受它影響**
+⇒ 另外 11 張我們側的最終姿勢骨長，現在就能取（記下當時的 HEAD）
+而 rest 那一組仍要等 A 線的新 log —— 那是等 **log**，不是等同步
+```
+> **「等同步」要說清等的是哪一樣**：把不受那一刀影響的量一起押在後面，是白等一輪。
+
+### 三、c12 是 48 不是 47，而差的 2 個是一條真缺陷
+
+```
+47 是它自己的解析錯：正則遇到名字裡的 ']' 就截斷，把兩條 [Frostation] 合成一條
+⇒ 和那個 -First 3 同族：**一個被截斷的解析，印出一個看起來完整的錯數字**
+而它**回頭核了其餘 11 張（數字不變）** ⇒ 不是只更正被點到的那一張
+```
+清單相減的結果：
+```
+(a) **2 個**：原作靠同 ID 補上（log 寫 "but matching ID found"），**我們沒有這條 fallback**
+     Alvarna.YagyuJubei、Augh.HairHighlight
+(b) 0 個
+(c) 2 個：粒度不同，兩邊都計缺（[Frostation] Skin Tight Suit Pack、com.DeathWeasel.Bras）
+⇒ 50 − 48 = 2 = 正好 (a) ⇒ 帳對得上
+```
+⇒ **(a) 是真缺陷**：原作畫得出來、我們報缺並且不畫 ⇒ 直接擋結案條件
+「那些缺件與原作在同樣缺 mod 時一致」⇒ 直接發 A 線，帶那個 log 字串。
+**這是「缺 mod 照原作降級」的第三個具體實例**（髮類目錄退回：我們有；
+c06 的 hairB 退回產出空的：開著；同 ID 補上：我們整個沒有）。
+
+### 四、① 收，而那條鏈要寫完整
+
+```
+KKReaderCal1204 沒傳 --k ⇒ 用當時的預設 1090；w=212.942 = 1090×100×0.9768/500，比值 0.918
+⇒ 它更正了**兩句**（「一律 980」與「沒有任何一趟落在 1090 的因子」），不是只改被點到的那一句
+```
+而這一段要寫下來：
+```
+**980 就是從那一趟推出來的** ⇒ 它同時帶兩個誤差源：(i) k=1090　(ii) reader_box 頂端在 y=0（被截掉）
+而「980 是不是因為被截掉才錯」**未驗，而且不必追** ——
+現在的 1000 由投影公式推出、並由 k1000 那一趟比值 1.0000 驗過 ⇒ **它的依據換掉了**
+而「浮在頭頂的 china_d 把外框撐出畫面」是推測、沒有重推驗證 ⇒ 照這樣標
+```
+> **一個舊數字的錯因不必查到底，只要它的替代品有自己的依據。** 把成本花在那上面是考古。
+
+### 五、③ 的正控落在失效模式之內了
+
+```
+停的是自己啟動的讀卡器 PID 97168，**停之前核過命令列**
+停前 ini：Root=F:/Koikatsu/Koikatsu1/Koikatu
+腳本印「讀卡器沒有回應 ⇒ 已在 ini 還原」⇒ 第 78 行讀回 Root=D:/KoikatuSunshinezz ✓
+再開一個讀卡器（PID 37796）讀回 gameroot=D:/KoikatuSunshinezz user=yes ✓ ⇒ 停、放 slot
+⇒ **「讀卡器真的死掉」那條路徑實機跑過了** ⇒ 這一刀判有效
+```
+> 先前那五個 PASS 落在失效模式之外（讀卡器活著時那句 ui_exec 送得到）；
+> 這一趟才是對它存在的理由的檢查。而「再開一個讀卡器讀回」是端到端那一半 —— 不只看 ini。
+
+### 六、而那一趟的結束碼在說謊，沒修
+
+```
+「這一趟 11 張卡 FAIL，腳本結束碼仍是 0。卡片層的失敗不影響結束碼。」—— 照實報了，**沒改**
+⇒ 這是「一個會安靜給出通過外觀的通道」的又一個實例，而它**還開著**
+⇒ 要求：任一張卡 FAIL ⇒ 非零結束碼，或最後印一行 `cards: N failed / M total`（兩者都做更好）
+   ＋ 反面測試（故意弄壞一張，確認反映出來）
+另要答一行：那 11 張 FAIL 是不是它自己停掉讀卡器造成的
+  是 ⇒ 良性　不是 ⇒ 一個新問題，要立案
+```
+> **照實報一個說謊的守門是對的，而把它留著不是。** 下一個接它結束碼的人（或腳本）會被騙。
+
+## 一之一百四十三　一個整族的宣告只在部分成員上成立；而一個預測要帶一條在任何假設下都成立的腿
+
+B 線，F 樹。REFERENCE.md 不進版控 ⇒ 這一輪沒有新提交。
+
+### 一、協調者那一句錯了，而 B 線按讀數把它縮小
+
+```
+協調者寫的：「原作側不必換量法，因為 KK 的 shape 改的是 cf_s_* 的 scale，
+              而 cf_j_* 的 local_position 是 rest」
+讀數（arm_segments.tsv，12 張）：
+  cf_j_forearm01_L 12/12 都 0.25300 ✓
+  cf_j_hand_L      11/12 都 0.25000（c07 0.24021，而 c07 本來就另計）✓
+  **cf_j_arm00_L 隨卡變**：0.09495／0.10370／0.10153／0.08461 ✗
+⇒ 「每根 cf_j_* 的 local_position 都是 rest」**是假的**
+```
+正確的一般形式：
+```
+local_position 是 rest，**只在沒有任何 shape 寫那根骨的偏移時成立**
+—— KK 的 shape 不只改 scale，BoneModifier 的 pos／length 也會寫偏移
+（而協調者那一句等於否認了後者）⇒ 肩寬那根正是被寫的
+⇒ 要**按骨骼逐個驗**，不能整族宣告
+```
+> **這一條最難發現的地方：整族的說法在大多數成員上是真的，只在你要用的那一根上是假的。**
+> 拿那一句去讀肩寬，會把一個隨卡變的值當成 rest。
+> 而 B 線寫進 REFERENCE.md 的是帶限定與例外的版本，連「量法成立的理由」一起寫 —— 那是對的。
+
+### 二、閉合檢查讓那個分解變成量到的
+
+```
+rest 偏移 × 父骨 lossy.x 與世界座標量出來的**逐位相同**，12 張都閉合
+⇒ 「段長 = rest × 累積 scale」不是假設，是量到的
+```
+這一步比三組數字本身值錢 —— 沒有它，三組欄位只是三組數字。
+
+### 三、而那個預測帶著一條在任何假設下都成立的腿
+
+```
+登記：c01 我們前臂最終 20.22 ÷ 父骨 scale 0.87912 = 0.2300
+  ⇒ stage=rest 的 cf_j_hand_L       應是 0.2300（原作 0.2500 ⇒ rest 就短 ⇒ 基礎庫）
+     若是 0.2500 ⇒ rest 對，差在我們套的 scale ⇒ shape／ABMX
+  ⇒ stage=rest 的 cf_j_forearm01_L  應是 0.2530（上臂已量到兩邊完全相同）
+```
+```
+第二條腿**不管假設對不對都必須成立** ⇒ 它不是 0.2530 ⇒ **儀器或分解錯了，不是假設錯**
+⇒ 於是一個意外的讀數分得開「假設錯」與「量錯」
+```
+
+### 四、而那個預測有一個未量的前提，要讓 log 自己答掉
+
+```
+「若我們的 scale 與原作相同」—— 沒量過
+而 20.22 = rest × scale ⇒ **一個最終數字分不開兩個相乘因子裡的哪一個偏了**
+⇒ 加派給 A 線：三個落點的 log **每一階段印偏移＋累積 scale**，不只印偏移
+   stage=rest|applied|final  bone=<name>  |local_position|=<值>  accum_scale=<值>
+⇒ 我們這側就有和原作那張表同樣的三組欄位 ⇒ 逐欄對，不是對一個數
+```
+
+### 五、順手一件：肩寬可以換第二條路驗
+
+```
+cf_j_arm00_L 隨卡變 ⇒ 它就是肩寬滑桿寫進去的偏移
+而「肩寬對」目前只靠剪影（腋下高度的軀干寬度，9/10 張）
+⇒ 補我們這側 11 張的同一欄 ⇒ **用骨骼偏移驗一個目前只有剪影支撐的結論**，成本接近零
+```
+
+### 六、而不進版控的讀數要有一個進得了版控的落點
+
+```
+REFERENCE.md 與 arm_segments.tsv 都在 Saved/ ⇒ 不進版控
+⇒ 要求那三個例外（c07 的 0.24021、cf_j_arm00 隨卡變、量法成立的理由）
+   寫進 ERROR_LOG 或計畫文檔的一段，否則下一個人看不到
+```
+
+## 一之一百四十四　肘以下整條鏈短 8%（12/12，與卡無關）；而「多了一個 ×0.92」把一次乘法預設進措辭裡
+
+B 線，F 樹，`1616ef62f`／`b11334ba4`（本機未 push）。讀的時候 HEAD `49a41e4c2`。
+
+### 一、我們這側 12 張：上臂 0.0%、前臂 −8.0%、手 −8.0%
+
+```
+**12/12 張同一個百分比，c07（Q 版）也一樣 ⇒ 與卡、與身高都無關**
+我們的前臂／上臂比 0.909，原作 0.988，兩者之比 0.920
+c01 兩次獨立讀取都是 20.22 cm
+⇒ 肘以下整條鏈短 8%，而上臂一點都不短
+對照表：ArmBonesOurs1204\arm_compare.tsv（我們）／KKBones1204\arm_segments.tsv（原作）
+```
+
+### 二、肩寬換第二條路驗過了，而它順手推高了一支的勝率
+
+```
+12/12 張三項都相同到 0.001 cm：cf_j_shoulder_L→cf_j_arm00_L 段長、
+arm00 離中線半寬、左右 arm00 間距 —— **三個獨立的量，不是同一把尺的三次讀數**
+**包括肩寬滑桿改過的 c04／c07／c09／c11**
+⇒ 「肩寬對」除了剪影（9/10）之外有了第二條證據；手臂短 8% 不是從肩開始的
+```
+而它的副產品：
+```
+滑桿改過的那幾張也相同 ⇒ **BoneModifier 寫偏移那條路在我們這側是對的**
+（arm00 的逐卡值我們重現得出來）
+⇒ 而「寫偏移會動 cf_j_arm00」正是推翻協調者那句話的同一個機制
+   ⇒ 那句話錯了，而**機制本身我們實作對了** —— 兩件分開
+```
+
+### 三、而「多了一個 ×0.92」把一次乘法預設進措辭裡
+
+```
+0.2300 / 0.2500 = **0.92 整**，而 0.23 與 0.25 **各自都是整數值**
+⇒ 同一個比值來自兩件完全不同的缺陷：
+   (i) 多套了一個 scale（一次乘法）
+   (ii) 我們的 rest 把那一段**授權成 0.23**（兩個各自的字面值）
+⇒ 寫成「多了一個 ×0.92」就已經選了 (i)，而那個選擇沒有讀數
+```
+> **一個預設藏在措辭裡的時候，它不會被當成假設檢查。**
+
+#### 判別式一：c07 的分母（一行，不等 A 線）
+```
+原作 cf_j_hand_L 11/12 都 0.25000，**c07 是 0.24021**；而 c07 也報 −8.0%
+(甲) 分母是 c07 自己的 0.24021 ⇒ 我們跟著逐卡值走再乘 0.92
+     ⇒ **(ii) 死** —— 一個寫死的 0.2300 在 c07 上會給 0.9575（−4.3%），不是 −8.0%
+(乙) 分母是 11 張的 0.25000 ⇒ 那個百分比對 c07 無效，要重算
+⇒ 而第二節的副產品讓 (甲) 更可能：arm00 的逐卡值我們重現得出來
+```
+#### 判別式二：兩段比值的全精度（用原始偏移，不用 cm）
+```
+(i) 繼承的 scale ⇒ 前臂與手的比值**必須逐位相同**
+(ii) 兩個各自的授權值 ⇒ 第 3～4 位就分開
+而目前 20.22/21.98 = 0.91993、9.98/10.84 = 0.92066 ⇒ 第 4 位已不同，
+**但 cm 只有兩位小數，量化誤差 ±0.0005 蓋得住這個差 ⇒ 現在判不了**
+⇒ 要用 tsv 裡的 0.2xxxx 原始偏移算
+```
+> **一個被量化誤差蓋住的差，和一個真的相同長得一模一樣** —— 換單位比重量便宜。
+
+### 四、③ 的兩側都抓到了，這一刀判有效
+
+```
+反面：真 c01 ＋ 假 PNG c02 → cards: 1 failed / 2 tried，結束碼 1 ✓
+正面：只跑 c01 → 0 failed / 1 tried，結束碼 0 ✓
+noshot 也計入 ⇒ 「不要產生一個看起來通過的數字」也蓋到
+兩趟都讀回 gameroot、按 PID 停、slot 放掉 ✓
+而那 11 張 FAIL 的歸因**帶證據**：Card02 "pid 97168 is already gone"、
+Card03～12 "has no card reader mailbox" ⇒ 良性，而且是讀出來的，不是斷言
+```
+
+### 五、② 的交接是完整的
+
+```
+帶了 log 原字串 `Missing mod detected [GUID] but matching ID found`（真缺那種有「!」）、
+原作 log 的位置、並指向 UniversalAutoResolver
+⇒ A 線不必自己再找一遍 —— 這就是交接該有的樣子
+```
+
+### 六、不進版控的讀數有落點了
+
+```
+ERROR_LOG 新增一段：量法（段長 = local_position × 父骨 lossy.x，原作 12 張閉合）、
+逐根骨的結論（forearm01 12/12 rest；hand 11/12 rest，c07 例外；arm00 隨卡變，不是 rest）、
+「BoneModifier 的 pos／length 也會寫偏移 ⇒ 要逐根骨驗」、兩條登記的預測（含必須成立的那條腿）
+⇒ Saved/ 的表不見了也不影響
+```
+
+## 一之一百四十五　`0.920000` 到 6 位是一個字面值；而軸的簽名把兩條線的讀數接起來
+
+B 線，F 樹，`39dce5972`（本機未 push）。兩件都沒占 slot。
+
+### 一、c07 把一支殺掉了 —— 一張有例外值的卡就是現成的判別式
+
+```
+原作 cf_j_hand_L 11/12 是 0.25000、**c07 是 0.24021**
+我們 c07 對它自己那個值的比值 = 0.920145
+⇒ 若我們 rest 寫死成 0.2300，c07 應是 0.2300/0.24021 = 0.9575（−4.3%）
+⇒ **「我們的 rest 授權成 0.23」那一支排除**
+⇒ 我們**先跟著原作的逐卡值走，之後再乘一次 ~0.92**
+```
+> **一張帶例外值的卡，比十張乾淨的卡更能分開兩個假設** —— 而它本來就在樣本裡。
+
+### 二、② 的形式是對的：用殘差做模型比較，不是把第 4 位說過去
+
+```
+全精度（原作 bones.tsv 的 float、我們 measure.json 的 double，不經過兩位小數的 cm）：
+  上臂 12/12 都是 1.000000
+  前臂 8 張逐位 0.920000（到 6 位）；c05 0.919909、c08 0.919839、c11 0.920051、c07 0.920145
+       （這四張父骨 scale 本身不等向）
+  手（hand→middle03）7 張素卡 0.92016～0.92017 ⇒ **和前臂在第 4 位分開**
+而第 4 位有解釋：這一段經過指節，向量不是純 x（c01 dx −10.84、dy −0.11、dz +0.46 cm）
+  等向 ×0.92 整條鏈 ⇒ 預測 0.920000，殘差 ~1.7e-4
+  **只沿骨軸（x）×0.92 ⇒ 預測 0.92015～0.92016，殘差 ~1e-5，7 張都好 10 倍以上**
+而分不出來的 5 張（指節／手有逐卡 scale）**不拿它下結論**
+```
+> 兩個假設各自給一個**數值預測**再比殘差 —— 「好 10 倍」比「對得上」強，
+> 因為它說出了另一個有多差。
+
+### 三、而有一個讀數還沒被當讀數用：`0.920000` 到 6 位
+
+```
+8 張落在 0.92 的 **5e-7** 之內
+⇒ 幾個互不相關的 scale 乘出來正好落在一個整數值的 5e-7 內**不合理**
+⇒ 那不是一個乘積，**它是程式裡的一個字面值**
+⇒ 可操作：grep `0.92`／`0.92f`／`92.0`／`/ 1.087`
+而「一個字面值」與「漏掉一次乘法」是兩種缺陷、修法不同 ⇒ 先分清是哪一種
+```
+
+### 四、軸的簽名把兩條線接起來（而不是指認那兩個機制）
+
+```
+A 線按「與卡片無關」掃出兩個，並自己寫了「**兩個都只動 x**」
+  shape.rs:1572-1591（mask [true,false,false]、scale [1,1,1]）／:1649-1655（還原 pos[0]）
+而 B 線**獨立量到的缺陷也是 x-only** ⇒ **軸對上了**
+```
+```
+**而這不是說成因就是那兩個**（scale 是 [1,1,1]，不乘 0.92；位置也在肩）
+⇒ 說的是：那是一個族，而 A 線已經找到它兩個成員
+⇒ 掃描鍵從「與卡片無關」換成／加上「**只寫或只縮 x 分量**」，範圍從肩擴到整條手臂鏈
+   三把鍵（與卡無關 ＋ x-only ＋ 因子 0.92）比一把窄得多
+⇒ 而那兩個已知成員要**讀出實際作用範圍**（「它在肩上」是從名字讀的）
+```
+> **兩條線各自量到同一個軸，而兩邊都不知道對方量到了** ——
+> A 線有軸、沒位置；B 線有軸、沒程式。協調者的工作就是把這兩半接起來。
+
+### 五、兩件要立成自己的列
+
+```
+① 那四張不等向的卡：x-only 的預測**要延伸到它們**（用各自父骨 scale 算預測值）
+   對上 ⇒ x-only 從 7/12 變 **12/12**，而且在最難的那幾張上成立
+   對不上 ⇒ x-only **不完整**
+   > 一個假設把自己的例外預測出來，比它在乾淨樣本上吻合強得多
+② 指節鏈上有逐卡 scale 的 5 張，**兩種假設都差 2～6e-4**
+   = 乾淨樣本殘差（1e-5）的 20～60 倍 ⇒ **不是雜訊，而兩個候選都答不了**
+   ⇒ 不要折進「這一段分不出來」那一句，否則它會跟著那一列變綠而失去位置
+```
+
+### 六、目前的狀態（措辭加一個限定）
+
+```
+「在逐卡值之後，肘以下多了一個**沿骨軸（x）**約 0.92 的因子，前臂與手一起繼承。
+  不是兩段各自寫錯的 rest，也不是等向縮放。」
+限定：「約 0.92」→「**0.920000（8 張到 6 位），而那個精度本身指向一個字面值**」
+已排除：肩寬（12/12 三項到 0.001 cm，含滑桿改過的四張）、上臂（12/12 相同）、
+        rest 授權值（c07）、等向縮放（殘差差 10 倍）
+仍待：哪一個值、在哪一層 ⇒ A 線 log 的 applied 階段點名
+```
+
+## 一之一百四十六　延伸失敗逼出第二個缺口；而機制在隔一根骨上證明會動 ⇒ 要找的不是字面值
+
+B 線，F 樹，`90412f256`（本機未 push）。兩件都沒占 slot。
+
+### 一、逐軸拆開是這一輪的升級
+
+```
+段長把三個軸混在一起 ⇒ 改成把兩段向量**逐軸**比（axis_check.tsv）
+x（骨軸）分量比值 = **0.920000**（8 張素卡的前臂與手兩段，c07 前臂也是）
+x 以外的分量**完全沒縮**：側向兩邊差在 1e-6 cm 以內
+⇒ 機制層級的陳述：**我們把肘以下 local offset 的 x 分量乘 0.92，其他分量一個都沒碰**
+⇒ 「等向縮放」那一支不是靠殘差比，而是被逐軸拆開**直接否掉**
+```
+
+### 二、延伸失敗，而那比成功值錢
+
+```
+登記的是「對上 ⇒ 7/12 變 12/12；對不上 ⇒ x-only 不完整」—— **兩種結果都寫了**
+結果：c07 被精確預測（殘差 9e-8；它的長度比不是 0.92，是因為原作 c07 的前臂向量有
+      0.1305 cm 側向分量而那個分量沒被縮）
+      c05/c08/c11 **預測不了** ⇒ 那裡還有另一層
+```
+> 輸的那一邊逼出了一個新缺口，不是一句「大致吻合」 ——
+> **登記兩種結果的價值就在這裡：失敗是有產出的。**
+
+### 三、而讀數裡有一件 B 線沒指出來的，它換掉了要找的東西
+
+```
+上臂 12/12 都是 1.000000，而**c08 原作的 arm00 scale 是 (0.92, 1, 1)** —— x-only
+⇒ 若我們沒正確套 x-only scale，c08 的上臂就會差；它沒差
+⇒ **x-only 的 scale 機制在 arm00 上我們套得完全正確** —— 同一台機器在隔一根骨上證明會動
+```
+```
+⇒ 比「一個裸的字面值」更可能的是：**那台機器在前臂拿到了一個錯的值**
+   （查表索引錯／預設值是 0.92／鍵錯／差一位／把別根骨的值拿來用）
+⇒ grep 範圍要加「**前臂那一段的 scale 從哪裡取**」，不只 grep `0.92`
+⇒ 而兩種缺陷的**修法不同** ⇒ 先分清再落刀
+```
+> **「機制缺了」與「機制拿到錯的值」在症狀上一模一樣，而在隔一根骨上的正確行為分得開它們。**
+
+### 四、一個同值同軸的巧合：記下來，不拿它推任何東西
+
+```
+c08 原作 arm00 是 (0.92,1,1)，與我們的缺陷同值、同軸
+而我們的缺陷**與卡無關**（12/12，含 arm00 是 (1,1,1) 的卡）⇒ 不可能是 c08 的卡值
+⇒ 要基率：12 張手臂鏈上 x-only scale 有哪幾個不同值、0.92 出現幾次
+   到處都是 ⇒ 一文不值，一行關掉
+   只有 c08 一次 ⇒ 仍是巧合，但「0.92 在來源側也存在」值得寫進那一列
+```
+> **寫下來不是為了用它，是為了不讓下一個人「發現」它然後配一個機制。**
+
+### 五、一個分組的說法要蓋得住它全部的成員
+
+```
+「這三張正好是上臂或肩有不等向 scale 的卡」：
+  c05 arm00 (1, 1.05, 1.05) 不等向 ✓　c08 arm00 (0.92, 1, 1) 不等向 ✓
+  c11 shoulder **1.03** ← 一個數字，讀起來像**等向**
+⇒ 等向 ⇒ 那個機制蓋不住 c11（1/3 的成員）⇒ 那一組其實是「有某種異常 scale 的卡」
+   而 c11 的側向符號是**負的**（−0.0315，另兩張正的）—— 與它不同類一致
+⇒ 一行要答：(1.03,1,1) 還是 (1.03,1.03,1.03)
+```
+
+### 六、三個缺口各自一列
+
+```
+① x-only ×0.92，肘以下，與卡無關 ⇒ **主線**，等 A 線 applied 階段點名
+② 原作不等向 scale 經旋轉帶進前臂的側向（c05 +0.0515／c08 +0.0523／c11 −0.0315 cm），
+   我們是 0 ⇒ Unity lossy 的 shear 那一層我們沒有 ⇒ ≤0.05 cm、有界、機制「看起來是」未證
+③ 手段的上下分量我們低 0.010～0.019 cm（素卡）、0.003～0.16 cm（有逐卡 scale 的，c08 最大 0.155）
+   ⇒ **與 0.92 無關**，兩個候選都答不了
+```
+② 與 ③ 都不擋主線，**不要去追**，寫下界限與位置就夠。
+而 ③ 把先前那個「1e-5 殘差」從一句註記變成一個有位置的缺口 —— 那一步是對的。

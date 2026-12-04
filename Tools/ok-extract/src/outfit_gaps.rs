@@ -151,6 +151,44 @@ pub(crate) fn report_vanilla_stand_in(category: i32, id: i32, guid: &str, vanill
     crate::ffi::ffi_log(0, &line);
 }
 
+/// A card names a mod item whose GUID no installed archive declares, and the id it stored is a plain vanilla item
+/// of that category -- so the original takes the part off (`SetMethod(structure, 99999999)`) and the slot falls
+/// back to its default id: nothing for a clothing slot, the hairstyle 0 for hair, nothing for an accessory. Said
+/// through the same channel as the empty slots, because for the player this **is** a missing mod: it is the one
+/// row that tells them why the garment is not there. `OK_SILENT_STAND_IN=1` keeps it quiet (reverse test).
+pub(crate) fn report_missing_mod_part(category: i32, id: i32, guid: &str, vanilla: &str) {
+    static QUIET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *QUIET.get_or_init(|| std::env::var("OK_SILENT_STAND_IN").as_deref() == Ok("1")) { return; }
+    let row = format!("part=missing-mod cat={category} id={id} guid={guid} source=vanilla:{vanilla} \
+        why=mod not installed and the id is a plain vanilla item, so the part comes off (as the game does)");
+    if !remember(format!("missing-mod|{category}|{id}|{guid}"), row.clone()) { return; }
+    let line = format!("ok-extract: missing mod part {row}");
+    eprintln!("{line}");
+    crate::ffi::ffi_log(0, &line);
+}
+
+/// The list holds no row of **this** category with that id, and the only row of that id anywhere belongs to another
+/// category -- so it is not the item, it is a number collision, and it is never worn.
+///
+/// `ChaListCatalog::get_slot` answers across categories on purpose (an OK card's recorded `okLt cat-slot` answers and a
+/// zipmod's own list need it), and the two accessory callers already dropped such an answer (`e.category_no == cat`),
+/// but the prefetch pass did not: a KK card asking for head-side accessory `cat 123 id 216` from a mod it lacks got
+/// **top id 216, the china dress**, and 8 `cf_o_top_china_*` / `cf_o_bot_china_*` meshes with 148-byte (blank)
+/// textures were loaded and drawn on 9 of the 12 KK cards while the original drew nothing (B 線 2026-12-04). The same
+/// collision put C041's jacket on the feet as a seal head accessory (2026-11-29). Refused in `lookup_entry` now, so
+/// no caller has to remember. `OK_SILENT_STAND_IN=1` keeps it quiet (reverse test).
+pub(crate) fn report_cross_category(asked_category: i32, asked_id: i32, guid: &str, found_category: i32, found: &str) {
+    static QUIET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *QUIET.get_or_init(|| std::env::var("OK_SILENT_STAND_IN").as_deref() == Ok("1")) { return; }
+    let row = format!("part=other-category cat={asked_category} id={asked_id} guid={guid} \
+        source=cat{found_category}:{found} why=no item of this category has that id; the only one that does is \
+        another category's, so it is a number collision and nothing is worn");
+    if !remember(format!("other-category|{asked_category}|{asked_id}|{guid}"), row.clone()) { return; }
+    let line = format!("ok-extract: other category {row}");
+    eprintln!("{line}");
+    crate::ffi::ffi_log(0, &line);
+}
+
 /// Every slot reported, by either pass (the conversion prints them; they do not fail it).
 pub fn empty_slots() -> Vec<String> { EMPTY_SLOTS.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(_, r)| r.clone()).collect() }
 /// Clears them (one conversion's rows must not be another card's).
@@ -243,6 +281,30 @@ mod tests {
         let rows: Vec<String> = empty_slots().into_iter().filter(|r| r.contains("part=stand-in")).collect();
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert!(rows[0].contains("cat=106 id=5 guid=n3x7xp.bottom&pantiesg02 source=vanilla:pleated skirt A"), "{}", rows[0]);
+        clear_empty_slots();
+    }
+
+    /// A KK card asked for head-side accessory `cat 123 id 216` from a mod it lacks. Only the **top** list has an id
+    /// 216 (チャイナドレス), and that answer was being worn: 8 china meshes with blank textures, on 9 of 12 cards.
+    /// Nothing of another category is ever worn, and the refusal says what it refused and what it found.
+    #[test]
+    fn an_id_that_only_another_category_has_is_a_collision_not_the_item() {
+        let mut vanilla = ChaListCatalog::default();
+        let row = |cat, id, name: &str| crate::list::ListEntry { category_no: cat, id, name: name.into(), ..Default::default() };
+        vanilla.by_id.insert((105, 216), row(105, 216, "チャイナドレス"));
+        vanilla.by_id.insert((123, 7), row(123, 7, "a real head-side accessory"));
+        let mut lists = HashMap::new();
+        begin_card(0x5eed_0216);
+        assert!(crate::lookup_entry(&vanilla, &mut lists, None, "com.DeathWeasel.AccessoryHairFront", 123, 216, 216).is_none(),
+            "the china dress is not a head-side accessory");
+        // Asking again says nothing more (once per category, id and GUID).
+        assert!(crate::lookup_entry(&vanilla, &mut lists, None, "com.DeathWeasel.AccessoryHairFront", 123, 216, 216).is_none());
+        // Positive control: an id this category really has is still answered, and silently.
+        assert_eq!(crate::lookup_entry(&vanilla, &mut lists, None, "", 123, 7, 7).map(|e| e.name),
+            Some("a real head-side accessory".to_string()));
+        let rows: Vec<String> = empty_slots().into_iter().filter(|r| r.contains("part=other-category")).collect();
+        assert_eq!(rows.len(), 1, "said once per (category, id, guid): {rows:?}");
+        assert!(rows[0].contains("cat=123 id=216") && rows[0].contains("source=cat105:チャイナドレス"), "{}", rows[0]);
         clear_empty_slots();
     }
 

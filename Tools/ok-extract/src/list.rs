@@ -45,6 +45,99 @@ impl ListEntry {
     }
 }
 
+/// A `ChaListDefine.CategoryNo`'s own name, which is the prefix every vanilla item of that category has in its
+/// `MainAB` path (`chara/co_top_00.unity3d`). Taken from the game's enum (kk_decomp `ChaListDefine.cs:5`); the
+/// coordinate and hairstyle categories, which are the ones a card's sideloader resolve names. None for anything
+/// else, which makes `id_is_a_vanilla_coincidence` answer false -- the id is kept, as it is today.
+pub(crate) fn category_key(category_no: i32) -> Option<&'static str> {
+    Some(match category_no {
+        100 => "bo_head", 101 => "bo_hair_b", 102 => "bo_hair_f", 103 => "bo_hair_s", 104 => "bo_hair_o",
+        105 => "co_top", 106 => "co_bot", 107 => "co_bra", 108 => "co_shorts", 109 => "co_gloves",
+        110 => "co_panst", 111 => "co_socks", 112 => "co_shoes",
+        120 => "ao_none", 121 => "ao_hair", 122 => "ao_head", 123 => "ao_face", 124 => "ao_neck",
+        125 => "ao_body", 126 => "ao_waist", 127 => "ao_leg", 128 => "ao_arm", 129 => "ao_hand", 130 => "ao_kokan",
+        200 => "cpo_sailor_a", 201 => "cpo_sailor_b", 202 => "cpo_sailor_c",
+        210 => "cpo_jacket_a", 211 => "cpo_jacket_b", 212 => "cpo_jacket_c",
+        _ => return None,
+    })
+}
+
+/// `category_key` plus the texture categories, for the question "has the original taken this texture id off"
+/// (`face_texture::texture_id_taken_off`). Kept apart from `category_key` **on purpose**: that one decides whether a
+/// part comes off, and extending it would silently change what `lookup_entry` answers for every face and body texture
+/// row as well -- a different question, with its own pictures to shoot first.
+pub(crate) fn category_key_with_textures(category_no: i32) -> Option<&'static str> {
+    if let Some(key) = category_key(category_no) { return Some(key) }
+    Some(match category_no {
+        400 => "mt_face_detail", 401 => "mt_eyeshadow", 402 => "mt_cheek", 403 => "mt_lip", 404 => "mt_lipline",
+        405 => "mt_face_paint", 406 => "mt_eyebrow", 407 => "mt_eye_white", 408 => "mt_eye", 409 => "mt_eye_gradation",
+        410 => "mt_eye_hi_up", 411 => "mt_eye_hi_down", 412 => "mt_eyeline_up", 413 => "mt_eyeline_down",
+        414 => "mt_nose", 415 => "mt_mole", 416 => "face_preset",
+        420 => "mt_body_detail", 421 => "mt_body_paint", 422 => "mt_sunburn", 423 => "mt_nip", 424 => "mt_underhair",
+        430 => "mt_pattern", 431 => "mt_emblem", 432 => "mt_ramp", 433 => "mt_hairgloss",
+        500 => "ex_bo_body", 501 => "ex_bo_head", 502 => "ex_bo_hair", 503 => "ex_co_clothes", 504 => "ex_co_shoes",
+        _ => return None,
+    })
+}
+
+/// The card names a mod this installation does not have, and the id it stored happens to exist in the list: is that
+/// list row the thing the card asked for, or an unrelated vanilla item that merely shares the id?
+///
+/// The original decides it by the shape of `MainAB` (field 30), not by anything about the mod
+/// (`UniversalAutoResolver.ResolveStructure`, kk_decomp
+/// `plugins/KK_BepisPlugins/Sideloader/Sideloader.AutoResolver/UniversalAutoResolver.cs:1016`): strip `chara/`,
+/// `.unity3d`, `<CategoryNo>_` and `/`, and
+/// * what is left **is a number** -> a plain vanilla item (`chara/co_top_00.unity3d` -> `00`): `ShowGUIDError` and
+///   the field is set to **99999999**, i.e. the part is taken off. `ChaControl` then falls back to the slot's
+///   default id, which for a clothing slot is 0 (nothing) and for hair is the hairstyle 0 (drawn).
+/// * what is left is **not** a number -> "Missing mod detected but matching ID found": the id is kept and that row
+///   really is worn.
+///
+/// We used to always keep it, which is how a card the game shows nude came out wearing the vanilla スパッツ
+/// (cat 110 id 2 for `[Frostation] Skin Tight Suit Pack`, B 線 2026-12-04) and how C065's micro skirt came out as
+/// the vanilla pleated skirt A (2026-12-02).
+pub(crate) fn id_is_a_vanilla_coincidence(entry: &ListEntry, category_no: i32) -> bool {
+    id_is_a_vanilla_coincidence_keyed(entry, category_no, category_key(category_no))
+}
+/// The same rule with the category's key supplied, so the texture categories can ask it
+/// (`category_key_with_textures`) without `lookup_entry`'s answer changing with them.
+pub(crate) fn id_is_a_vanilla_coincidence_keyed(entry: &ListEntry, _category_no: i32, key: Option<&str>) -> bool {
+    let Some(key) = key else { return false };
+    let mut rest = entry.main_ab.replace("chara/", "").replace(".unity3d", "");
+    rest = rest.replace(&format!("{key}_"), "").replace('/', "");
+    !rest.trim().is_empty() && rest.trim().parse::<i64>().is_ok()
+}
+
+#[cfg(test)]
+mod downgrade_tests {
+    use super::*;
+    fn entry(category_no: i32, id: i32, main_ab: &str) -> ListEntry {
+        ListEntry { category_no, id, name: "x".into(), main_ab: main_ab.into(), main_data: "x".into(),
+            main_tex: String::new(), parent: String::new(), extra: Default::default() }
+    }
+
+    #[test]
+    fn a_vanilla_shaped_main_ab_means_the_part_comes_off_not_that_it_is_worn() {
+        // The case B 線 photographed: the stored id 2 of co_panst exists in the list as plain vanilla スパッツ.
+        assert!(id_is_a_vanilla_coincidence(&entry(110, 2, "chara/co_panst_00.unity3d"), 110));
+        assert!(id_is_a_vanilla_coincidence(&entry(105, 343, "chara/co_top_00.unity3d"), 105));
+        assert!(id_is_a_vanilla_coincidence(&entry(101, 0, "chara/bo_hair_b_00.unity3d"), 101));
+        // The counter-case, which must still be worn ("Missing mod detected but matching ID found"): a row whose
+        // MainAB is not a plain `<category>_<number>` bundle. Getting this wrong strips parts a card really has.
+        assert!(!id_is_a_vanilla_coincidence(&entry(105, 70, "chara/sunshine/co_top_70.unity3d"), 105));
+        assert!(!id_is_a_vanilla_coincidence(&entry(122, 1, "mod/MyPack/acc.unity3d"), 122));
+        assert!(!id_is_a_vanilla_coincidence(&entry(110, 2, ""), 110), "no MainAB at all is not a number");
+        // A category the enum does not name keeps the id: no name to strip, so nothing is claimed about it.
+        assert!(!id_is_a_vanilla_coincidence(&entry(430, 1, "chara/mt_pattern_00.unity3d"), 430));
+        // The strip is per category: the same path under the wrong category is not a number any more, which is
+        // exactly why the category name has to come from the game's enum and not from the path itself.
+        assert!(!id_is_a_vanilla_coincidence(&entry(110, 2, "chara/co_panst_00.unity3d"), 105));
+        assert_eq!(category_key(110), Some("co_panst"));
+        assert_eq!(category_key(102), Some("bo_hair_f"));
+        assert_eq!(category_key(430), None);
+    }
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct ChaListCatalog {
     /// (category_no, id) -> entry

@@ -102,7 +102,10 @@ pub struct CardInfo {
     pub status_eyes_look_ptn: i32,
     pub status_neck_look_ptn: i32,
     pub status_coordinate: i32,
-    /// ChaFileStatus.shoesType: 0 indoor (slot 7), 1 outdoor (slot 8, default in ChaFileStatus).
+    /// ChaFileStatus.shoesType: 0 indoor (slot 7), 1 outdoor (slot 8). Both slots are category 112 and only one
+    /// is ever drawn (`ChaControl:1575`), so this decides which. The default is **the card's game's**: 0 for
+    /// Koikatsu 1, 1 for Sunshine. A KK card's Status block is never read (that game does not read it either,
+    /// see the `"Status"` arm of `parse_card_bytes_mode_cached`), so for a KK card this stays 0.
     pub status_shoes_type: u8,
     /// ChaFileStatus.clothesState: per clothes part, 0 on, 1 half, 2/3 off (empty: not saved).
     pub status_clothes: Vec<u8>,
@@ -178,6 +181,11 @@ pub struct CardInfo {
     /// UncensorSelector PenisGUID / BallsGUID. Empty means the config default.
     pub penis_guid: Option<String>,
     pub balls_guid: Option<String>,
+    /// UncensorSelector `DisplayPenis` / `DisplayBalls`: **whether the part is shown at all**, which is not the
+    /// same question as which one. The card carries them only when it was saved with a value; `None` means the
+    /// plugin's default for the character's sex (`mods::genital_displayed_with`).
+    pub display_penis: Option<bool>,
+    pub display_balls: Option<bool>,
     /// ChaFileParameter values UncensorSelector folds into its stable random seed.
     pub personality: i32,
     pub birth_day: i32,
@@ -2294,6 +2302,95 @@ pub fn card_is_kk(data: &[u8]) -> bool {
     card_marker(data).is_some_and(|m| m.trim() == "【KoiKatuChara】")
 }
 
+/// `ChaFileStatus.shoesType` when the card's Status block does not carry it: **the card's own game's** default.
+/// Koikatsu 1's `Init()` sets 0, the indoor slot (kk_decomp `Assembly-CSharp/ChaFileStatus.cs:112`); Sunshine's
+/// sets 1 and forces 1 again at the end of its load (kks_decomp `ChaFileStatus.cs:112`, `:231`). Both shoe slots
+/// are category 112 and only the selected one is drawn (`ChaControl:1575`), so this decides which shoe is worn.
+pub(crate) fn shoes_type_default(marker: &str) -> u8 {
+    if marker.trim() == "【KoiKatuChara】" { 0 } else { 1 }
+}
+
+/// Which shoe slot an open draws (`ChaControl:1575`: slot 7 while `shoesType == 0`, slot 8 while it is 1).
+/// Sunshine **forces** `shoesType = 1` at the end of its load (kks_decomp `ChaFileStatus.cs:231`), so a Sunshine
+/// card is always the outer slot whatever it stored; a Koikatsu 1 card keeps its own `shoesType`, which defaults
+/// to 0 (`shoes_type_default`). The open used to ask neither and take 1 flat (`unity::requested_shoes_type`),
+/// which drew KK cards' outer-slot id out of the one list both slots share -- card 08's 上履き came out as
+/// ハイカットスニーカー and card 12 had no shoe (B 線 2026-12-04). `OK_SHOES_TYPE` still overrides both.
+pub fn worn_shoes_type(card: &CardInfo) -> u8 {
+    if let Some(forced) = std::env::var("OK_SHOES_TYPE").ok().and_then(|v| v.parse().ok()) { return forced; }
+    if card.marker.trim() == "【KoiKatuChara】" { card.status_shoes_type.min(1) } else { 1 }
+}
+
+/// `fileStatus.visibleSonAlways`: **whether the son object is drawn at all**, which is a different question from
+/// UncensorSelector's `DisplayPenis` (that one is the plugin's own "which one, and does the maker show it").
+///
+/// Measured from both games' decompiled sources, and the two answers agree:
+/// * `ChaFileStatus.MemberInit()` leaves it **true** (kk_decomp `ChaFileStatus.cs:148`, kks_decomp the same line),
+///   and the Status block is never read from a card at all (`parse_card_bytes_mode_cached`), so that is the value a
+///   card arrives with.
+/// * CharaStudio's own `ChaControl.Initialize` then sets it true again (kk_decomp
+///   `Managed/CharaStudio_Data/Assembly-CSharp/ChaControl.cs:241`) -- **but adding a card overwrites it**:
+///   `AddObjectMale.cs:133` / `AddObjectFemale.cs:169` assign `_info.visibleSon`, and `OICharInfo.visibleSon` is a
+///   plain field with no initializer, i.e. **false** (`Studio/OICharInfo.cs:89`). `AddObjectAssist.UpdateState`
+///   applies it, and the Studio build's `ChaControl.cs:1241` gates the `S_Son` object's active state on it.
+/// * UncensorSelector deliberately does **not** overwrite it in Studio:
+///   `fileStatus.visibleSonAlways = (StudioAPI.InsideStudio ? visibleSonAlways : DisplayPenis)`
+///   (kk_decomp `KK_Plugins/KK_UncensorSelector/KK_Plugins/UncensorSelector.cs:468`).
+///
+/// So a card freshly added in CharaStudio -- the only original we can compare a card reader against, the same
+/// reference the Status decision uses -- draws **no son, whatever `DisplayPenis` the card carries**: card 12 says
+/// `DisplayPenis = true` and the original still draws none (B 線 2026-12-04). Its mesh is still loaded and attached,
+/// exactly as the plugin loads it; this is only the active gate.
+///
+/// `OK_VISIBLE_SON=1` turns it on, which is what the H scene and the one-on-one need (`visibleSon` is set there:
+/// `HSceneProc.cs:2518`), and is the positive control for this gate.
+pub fn son_is_drawn() -> bool { son_is_drawn_with(std::env::var("OK_VISIBLE_SON").ok().as_deref()) }
+
+/// The decision itself, so both answers are pinned without touching the environment.
+/// `pub(crate)` because the decision that actually runs is the **conjunction** of this and
+/// `mods::genital_displayed_with` (`mods::genital_shown`), and a gate on either half alone stays green
+/// when the conjunction loses a conjunct.
+pub(crate) fn son_is_drawn_with(requested: Option<&str>) -> bool {
+    requested.and_then(|v| v.trim().parse::<i32>().ok()).is_some_and(|v| v != 0)
+}
+
+#[test]
+fn the_son_is_drawn_only_when_something_asks_for_it() {
+    // Nothing asked: the Studio value, false. That is a card opened on its own.
+    for quiet in [None, Some(""), Some("0"), Some("no")] { assert!(!son_is_drawn_with(quiet), "{quiet:?}"); }
+    // Asked: on. The H scene and the one-on-one set this; it is also the positive control for the gate.
+    for asked in ["1", "2", " 1 "] { assert!(son_is_drawn_with(Some(asked)), "{asked}"); }
+}
+
+#[test]
+fn a_kk_card_wears_the_shoe_slot_it_saved_and_a_sunshine_card_always_the_outer_one() {
+    let card = |marker: &str, saved: u8| CardInfo { marker: marker.to_string(), status_shoes_type: saved, ..CardInfo::default() };
+    // A KK card's field is `shoes_type_default` = 0 (the indoor slot), since the parse does not read that game's
+    // Status block at all -- 1 can only arrive from `OK_SHOES_TYPE` or from a caller setting the field itself,
+    // and the field is still what decides, so both values are pinned here.
+    assert_eq!(worn_shoes_type(&card("【KoiKatuChara】", 0)), 0);
+    assert_eq!(worn_shoes_type(&card("【KoiKatuChara】", 1)), 1, "the field is what decides, whoever set it");
+    // Sunshine's load forces 1, so every Sunshine card must stay on the outer slot whatever it stored. This is the
+    // counter-test for the KK fix: getting it wrong moves the shoe of every KKS card.
+    for saved in [0u8, 1] {
+        assert_eq!(worn_shoes_type(&card("【KoiKatuCharaSun】", saved)), 1);
+        assert_eq!(worn_shoes_type(&card("【KoiKatuCharaSP】", saved)), 1);
+        assert_eq!(worn_shoes_type(&card("", saved)), 1, "an unknown marker keeps the Sunshine behaviour");
+    }
+}
+
+#[test]
+fn the_default_shoe_slot_is_the_cards_own_games() {
+    // A KK card with no saved shoesType wears the indoor shoe: card 08's 上履き, not the ハイカットスニーカー of
+    // the same id in the outer slot (B 線 2026-12-04).
+    assert_eq!(shoes_type_default("【KoiKatuChara】"), 0);
+    // The counter-cases, which must keep Sunshine's outer slot: every Sunshine and Special Patch card, and
+    // anything whose marker we do not recognise (changing those would move every KKS card's shoe).
+    for other in ["【KoiKatuCharaSun】", "【KoiKatuCharaSP】", "", "something else"] {
+        assert_eq!(shoes_type_default(other), 1, "{other} must keep Sunshine's default shoe slot");
+    }
+}
+
 #[test]
 fn the_marker_tells_koikatsu_1_from_sunshine() {
     // A card is the PNG, then a product id, then the marker as a .NET length-prefixed string.
@@ -2356,6 +2453,14 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
         (extra, apply_shape_plugins).hash(&mut hash);
         hash.finish()
     };
+    // Which shoe slot is worn when the card's Status block does not say (`status_shoes_type`), and the two games
+    // do not agree: Koikatsu 1's `ChaFileStatus.Init()` sets `shoesType = 0`, the indoor slot (kk_decomp
+    // `Assembly-CSharp/ChaFileStatus.cs:112`), while Sunshine's sets 1 and its load forces 1 again at the end
+    // (kks_decomp `ChaFileStatus.cs:112` and `:231`). Taking Sunshine's default for a KK card drew its **outer**
+    // shoe id out of the one list both slots share: card 08's 上履き id 2 came out as ハイカットスニーカー
+    // id 22, and card 12 got no shoe at all (B 線 2026-12-04).
+    let shoes_type_default = shoes_type_default(&marker);
+    let card_is_koikatsu_1 = marker.trim() == "【KoiKatuChara】";
     let mut info = CardInfo {
         source_digest,
         marker,
@@ -2448,7 +2553,7 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
         status_eyes_look_ptn: -1,
         status_neck_look_ptn: -1,
         status_coordinate: -1,
-        status_shoes_type: 1,
+        status_shoes_type: shoes_type_default,
         status_clothes: Vec::new(),
         show_accessory: vec![true; 20],
         siru_lv: [0; 5],
@@ -2472,6 +2577,8 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
         body_guid: None,
         penis_guid: None,
         balls_guid: None,
+        display_penis: None,
+        display_balls: None,
         personality: 0,
         birth_day: 0,
         voice_pitch: 0.5,
@@ -2527,6 +2634,20 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
                 if let Some(pitch) = map_get(&val, "voicePitch").or_else(|| map_get(&val, "voiceRate")) {
                     info.voice_pitch = as_f32(pitch);
                 }
+            }
+            // **Koikatsu 1 never reads a card's Status block.** Every `LoadCharaFile` overload defaults
+            // `noLoadStatus = true` (kk_decomp `ChaFileControl.cs:478/486/492`, `ChaFile.cs:143/155/161`, and
+            // `ChaFile.cs:255` only reads the block when it is false), and the whole decompiled game has exactly
+            // one call site passing false: `Studio/OICharInfo.cs:251`, which reads a character out of a saved
+            // **Studio scene**, not out of a card. So in KK the block is written and never read: the character
+            // always starts from `ChaFileStatus.MemberInit()` (`ChaFileStatus.cs:106` -- shoesType 0, clothesState
+            // all worn, every accessory shown), which is what KK CharaStudio shows when the card is added and the
+            // only original picture there is to compare against. Reading it would make us draw something no entry
+            // point of that game produces (card 12 stored shoesType 1, the game draws its indoor shoe id 201).
+            // Sunshine is different and keeps this branch: it reads the block and then forces its own values
+            // (kks_decomp `ChaFileStatus.cs:231`). `OK_SHOES_TYPE` still overrides the shoe slot either way.
+            "Status" if card_is_koikatsu_1 => {
+                if std::env::var("OK_DIAG").is_ok() { eprintln!("ok-extract: KK card: Status block skipped, as the game does"); }
             }
             "Status" => {
                 info.nip_stand_rate = map_get(&val, "nipStandRate")
@@ -2614,6 +2735,19 @@ pub(crate) fn parse_card_bytes_mode_cached(data:&[u8],outfit:i32,apply_shape_plu
                                 if let Some(g) = map_get(inner, "BallsGUID").and_then(|x| x.as_str()) {
                                     let g = g.trim();
                                     if !g.is_empty() { info.balls_guid = Some(g.to_string()); }
+                                }
+                                // Whether the parts show. `UncensorSelector.OnReload` starts from the sex
+                                // (`DisplayPenis = sex == 0`) and only then lets the card's own values override,
+                                // so an absent key is **not** "show it": it is the default for that sex
+                                // (`mods::genital_displayed_with`). A version-1 card carries `DisplayBalls`
+                                // and no `DisplayPenis`; there the plugin turns the penis on only when migrating
+                                // its `UncensorGUID` yields a penis, which needs the plugin's migration table
+                                // (not here), so such a card keeps the default for its sex.
+                                if let Some(v) = map_get(inner, "DisplayPenis").and_then(|x| x.as_bool()) {
+                                    info.display_penis = Some(v);
+                                }
+                                if let Some(v) = map_get(inner, "DisplayBalls").and_then(|x| x.as_bool()) {
+                                    info.display_balls = Some(v);
                                 }
                             }
                         }

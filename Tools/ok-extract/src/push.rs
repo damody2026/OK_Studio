@@ -409,8 +409,11 @@ impl<'a, 's> PushCtx<'a, 's> {
                     // legacy normal representation unchanged.
                     mesh.normal_map_png=Some(if source_program || is_glasses {
                         mark_native_runtime_normal_texture(&mut mesh,"_NormalMap");
-                        normal_map_stored_png(png,srgb,!overridden)
+                        normal_map_stored_png_from(png,srgb,!overridden,overridden,"_NormalMap")
                     } else {convert_runtime_normal_map_rows(png,srgb,!overridden)});
+                    if let Some(p)=mesh.normal_map_png.as_ref() {
+                        crate::clothes_texture::note_normal_map(role,&mesh.name,p,srgb);
+                    }
                 }
             }
             if role.contains("acc") {
@@ -522,8 +525,17 @@ impl<'a, 's> PushCtx<'a, 's> {
                         let data=if matches!(name,"_NormalMapDetail"|"_NormalMapForMatCap"|"_NormalMapa") && convert_normals {
                             let srgb=is_override || mesh.runtime_textures.get(&format!("_OKSource{}",name.trim_start_matches('_'))).is_some_and(|s|s[3]==1);
                             mark_native_runtime_normal_texture(&mut mesh,name);
-                            normal_map_stored_png(data,srgb,!is_override)
+                            normal_map_stored_png_from(data,srgb,!is_override,is_override,name)
                         }else if is_override {data}else{flip_png_v(&data).unwrap_or(data)};
+                        // The matcap/detail normal landings of this part, hashed like `_NormalMap` at :415 and with
+                        // the SLOT in the name. Without the slot the two landings of one part print the same label,
+                        // so "the same payload is treated two ways" cannot be read off the log -- and until now this
+                        // loop printed nothing at all, so the body's `_NormalMapForMatCap` was invisible while the
+                        // hair's (logged by `accessories.rs:847`, which does append the slot) looked like the body's.
+                        // That mistake is exactly what this line is here to stop.
+                        if matches!(name,"_NormalMapDetail"|"_NormalMapForMatCap"|"_NormalMapa") {
+                            crate::clothes_texture::note_normal_map(role,&format!("{}{name}",mesh.name),&data,false);
+                        }
                         mesh.shader_extra_textures.insert(name.into(),data);
                     }
                 }
@@ -823,9 +835,25 @@ pub(crate) fn lookup_entry(
         return None;
     }
     let hit = vanilla.get_slot(category_no, slot, local_slot).cloned();
-    // A GUID named and not installed: the vanilla item of that id stands in. Said, not silent (outfit_gaps.rs).
+    // `get_slot` answers across categories when no row of this category has the id (list.rs: "then the lowest
+    // category"). Such an answer is a **number collision, never the item**, and it is refused here rather than by
+    // each caller: the two accessory callers did filter it, the prefetch pass did not, and a KK card's missing
+    // head-side accessory `cat 123 id 216` came out as the china dress `top id 216` -- eight meshes with blank
+    // textures, on 9 of 12 KK cards (`outfit_gaps::report_cross_category` quotes the whole case).
+    if let Some(e) = hit.as_ref().filter(|e| e.category_no != category_no) {
+        crate::outfit_gaps::report_cross_category(category_no, slot, guid, e.category_no, &e.name);
+        return None;
+    }
+    // A GUID named and not installed: what the original does with the id it stored depends on the list row it
+    // lands on (`list::id_is_a_vanilla_coincidence`, which quotes the rule). A plain vanilla item of that id is
+    // **not** what the card asked for: the original takes the part off (99999999) and the slot falls back to its
+    // default. Only a row that is not a plain vanilla bundle is really worn, and that one is said, not silent.
     // (Only an answer of the asked category: one from another category is dropped by the callers, never worn.)
     if let Some(e) = hit.as_ref().filter(|e| !guid.trim().is_empty() && e.category_no == category_no) {
+        if crate::list::id_is_a_vanilla_coincidence(e, category_no) {
+            crate::outfit_gaps::report_missing_mod_part(category_no, e.id, guid, &e.name);
+            return None;
+        }
         crate::outfit_gaps::report_vanilla_stand_in(e.category_no, e.id, guid, &e.name);
     }
     hit

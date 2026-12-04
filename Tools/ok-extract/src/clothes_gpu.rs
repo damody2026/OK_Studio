@@ -84,11 +84,35 @@ pub(crate) fn identity()->&'static str {
     })
 }
 
+/// Where `textureQuality` and `anisotropicTextures` sit inside one serialized quality level: how many four-byte
+/// fields follow the level's name before `textureQuality`, and how many bytes follow `anisotropicTextures` before
+/// the next level's name. `globalgamemanagers` **strips its type tree**, so this cannot be read from the file and
+/// has to be known per Unity version; `dump_quality_settings_object` (ignored test) prints a real one to read it off.
+///
+/// | Unity | installed in | fields before | bytes after | level stride |
+/// |---|---|---:|---:|---:|
+/// | `5.6.2f1` | Koikatsu 1 | 12 | 32 | 88 |
+/// | `2019.4.9f1` | Koikatsu Sunshine | 13 | 72 | 132 |
+///
+/// 2019.4 has one four-byte field more before `textureQuality` because it adds `shadowmaskMode` after
+/// `shadowCascade4Split` (read off both files 2026-12-03: KK's six levels and KKS's both say
+/// `textureQuality=0`, `anisotropicTextures=2`).
+///
+/// **An unknown version returns None, never a number.** Before 2026-12-03 only 2019.4 was known and KK fell
+/// through to None, which made every KK garment take the CPU path ("installed quality profile unresolved");
+/// the fix is another layout, not a default value.
+fn quality_layout(unity_version:&str)->Option<(usize,usize)> {
+    if unity_version.starts_with("2019.4."){return Some((13,72));}
+    if unity_version.starts_with("5.6."){return Some((12,32));}
+    None
+}
+
 /// Only accept an unambiguous installed profile. Mixed quality overrides or
 /// reduced texture resolution need runtime evidence and stay outside this gate.
-fn quality_2019(raw:&[u8])->Option<u32> {
-    // Unity 2019.4 QualitySettings native type tree: name, 13 four-byte
-    // fields, textureQuality, anisotropicTextures, then 72 aligned bytes.
+/// A layout that does not belong to the file fails here rather than returning a value: the levels' names must
+/// parse, `textureQuality` must be 0, every level must agree on the mode, and the walk must land exactly on the
+/// end of the object.
+fn quality_levels(raw:&[u8],fields_before:usize,bytes_after:usize)->Option<u32> {
     let mut at=0usize;
     let read=|at:&mut usize|->Option<i32>{let n=i32::from_le_bytes(raw.get(*at..*at+4)?.try_into().ok()?);*at+=4;Some(n)};
     let current=read(&mut at)?;let count=read(&mut at)?;
@@ -97,10 +121,10 @@ fn quality_2019(raw:&[u8])->Option<u32> {
     for _ in 0..count {
         let n=read(&mut at)?;if !(1..=1024).contains(&n){return None;}
         let name=raw.get(at..at+n as usize)?;std::str::from_utf8(name).ok()?;
-        at=(at+n as usize+3)&!3;at=at.checked_add(13*4)?;
+        at=(at+n as usize+3)&!3;at=at.checked_add(fields_before.checked_mul(4)?)?;
         if read(&mut at)?!=0{return None;}
         let mode=read(&mut at)?;if !(0..=2).contains(&mode)||selected.is_some_and(|p|p!=mode){return None;}
-        selected=Some(mode);at=at.checked_add(72)?;
+        selected=Some(mode);at=at.checked_add(bytes_after)?;
     }
     read(&mut at)?;if at!=raw.len(){return None;}
     selected.map(|n|n as u32)
@@ -114,9 +138,9 @@ fn quality_unity(bytes:Vec<u8>)->Option<u32> {
     let file=unity_asset_binary::asset::parse_serialized_file(bytes).ok()?;
     // globalgamemanagers strips its type tree; do not use the general object
     // converter's partial/unknown QualitySettings properties as a valid mode.
-    if !file.unity_version.starts_with("2019.4."){return None;}
+    let (fields_before,bytes_after)=quality_layout(&file.unity_version)?;
     let info=file.objects_of_type(47).into_iter().next()?;
-    quality_2019(&file.object_bytes(info).ok()?)
+    quality_levels(&file.object_bytes(info).ok()?,fields_before,bytes_after)
 }
 
 pub(crate) fn bake(shader:&[u8],textures:&[Texture;5],constants:&[[f32;4];16],quality:u32)->Result<Vec<u8>,String> {
@@ -172,16 +196,78 @@ mod tests {
   let pixels=crate::teximg::load_from_memory(&png).unwrap().into_rgba8();
   assert_eq!(pixels.get_pixel(0,0)[3],73);
  }
- fn fixture(modes:&[(i32,i32)])->Vec<u8>{
+ /// A QualitySettings object in the layout of one Unity version, with the given (textureQuality, aniso) per level.
+ fn fixture_layout(modes:&[(i32,i32)],fields_before:usize,bytes_after:usize)->Vec<u8>{
   let mut b=Vec::new();b.extend_from_slice(&0i32.to_le_bytes());b.extend_from_slice(&(modes.len() as i32).to_le_bytes());
-  for &(texture,aniso) in modes {b.extend_from_slice(&4i32.to_le_bytes());b.extend_from_slice(b"Test");b.extend_from_slice(&[0;52]);b.extend_from_slice(&texture.to_le_bytes());b.extend_from_slice(&aniso.to_le_bytes());b.extend_from_slice(&[0;72]);}
+  for &(texture,aniso) in modes {b.extend_from_slice(&4i32.to_le_bytes());b.extend_from_slice(b"Test");
+   b.extend(std::iter::repeat_n(0u8,fields_before*4));
+   b.extend_from_slice(&texture.to_le_bytes());b.extend_from_slice(&aniso.to_le_bytes());
+   b.extend(std::iter::repeat_n(0u8,bytes_after));}
   b.extend_from_slice(&0i32.to_le_bytes());b
  }
+ fn fixture(modes:&[(i32,i32)])->Vec<u8>{fixture_layout(modes,13,72)}
+ /// The installed `globalgamemanagers` of a game, as bytes: `globalgamemanagers` strips its type tree, so the
+ /// layout of QualitySettings has to be read off a real file per Unity version. Needs a game, hence ignored:
+ /// `OK_QUALITY_FILE=<…/globalgamemanagers> cargo test --release --lib dump_quality_settings -- --ignored --nocapture`.
+ #[test]
+ #[ignore]
+ fn dump_quality_settings_object() {
+  let path=std::env::var("OK_QUALITY_FILE").expect("set OK_QUALITY_FILE to a globalgamemanagers path");
+  let bytes=std::fs::read(&path).expect("read the file");
+  let file=unity_asset_binary::asset::parse_serialized_file(bytes).expect("parse the serialized file");
+  println!("unity_version={} path={path}",file.unity_version);
+  let info=file.objects_of_type(47).into_iter().next().expect("a QualitySettings object");
+  let raw=file.object_bytes(info).expect("its bytes");
+  println!("object_bytes len={}",raw.len());
+  for (i,chunk) in raw.chunks(16).enumerate() {
+   let hex:Vec<String>=chunk.iter().map(|b|format!("{b:02x}")).collect();
+   let ascii:String=chunk.iter().map(|&b|if (0x20..0x7f).contains(&b){b as char}else{'.'}).collect();
+   println!("{:04x}  {:<47}  {ascii}",i*16,hex.join(" "));
+  }
+ }
  #[test]fn quality_layout_rejects_ambiguous_or_truncated_profiles(){
-  assert_eq!(quality_2019(&fixture(&[(0,2),(0,2)])),Some(2));
-  assert_eq!(quality_2019(&fixture(&[(0,0)])),Some(0));assert_eq!(quality_2019(&fixture(&[(0,1)])),Some(1));
-  for b in [fixture(&[(0,2),(0,1)]),fixture(&[(1,2)]),fixture(&[(0,3)]),fixture(&[])]{assert_eq!(quality_2019(&b),None);}
-  let mut b=fixture(&[(0,2)]);b.pop();assert_eq!(quality_2019(&b),None);
-  let mut b=fixture(&[(0,2)]);b.push(0);assert_eq!(quality_2019(&b),None);
+  assert_eq!(quality_levels(&fixture(&[(0,2),(0,2)]),13,72),Some(2));
+  assert_eq!(quality_levels(&fixture(&[(0,0)]),13,72),Some(0));assert_eq!(quality_levels(&fixture(&[(0,1)]),13,72),Some(1));
+  for b in [fixture(&[(0,2),(0,1)]),fixture(&[(1,2)]),fixture(&[(0,3)]),fixture(&[])]{assert_eq!(quality_levels(&b,13,72),None);}
+  let mut b=fixture(&[(0,2)]);b.pop();assert_eq!(quality_levels(&b,13,72),None);
+  let mut b=fixture(&[(0,2)]);b.push(0);assert_eq!(quality_levels(&b,13,72),None);
+ }
+ /// The 5.6 layout of Koikatsu 1, and the negative half of it: **the wrong layout has to fail, not answer.**
+ #[test]fn quality_layout_is_per_unity_version_and_the_wrong_one_fails(){
+  let (kk,kks)=((12usize,32usize),(13usize,72usize));
+  assert_eq!(quality_layout("5.6.2f1"),Some(kk));
+  assert_eq!(quality_layout("2019.4.9f1"),Some(kks));
+  // An unknown version resolves to nothing at all: no default, no guessed layout.
+  for version in ["","5.6","5.6b","5.5.0f1","2018.4.1f1","2019.3.15f1","2019.44.1f1","2022.3.8f1","x2019.4.9f1"] {
+   assert_eq!(quality_layout(version),None,"{version} must not resolve to a layout");
+  }
+  let (kk_bytes,kks_bytes)=(fixture_layout(&[(0,2);6],kk.0,kk.1),fixture_layout(&[(0,2);6],kks.0,kks.1));
+  assert_eq!(quality_levels(&kk_bytes,kk.0,kk.1),Some(2));
+  assert_eq!(quality_levels(&kks_bytes,kks.0,kks.1),Some(2));
+  // Six levels of either layout read under the other one land off the end of the object, or on a non-zero
+  // textureQuality / an out-of-range mode. Either way: None.
+  assert_eq!(quality_levels(&kk_bytes,kks.0,kks.1),None,"the KK file under the KKS layout must fail");
+  assert_eq!(quality_levels(&kks_bytes,kk.0,kk.1),None,"the KKS file under the KK layout must fail");
+ }
+ /// Both installed games, from their own `globalgamemanagers`. Needs the games, hence ignored:
+ /// `cargo test --release --lib installed_games_resolve -- --ignored --nocapture`.
+ #[test]
+ #[ignore]
+ fn installed_games_resolve_their_quality_profile() {
+  // Installations come from the environment, never from a path written here (see `test_support`):
+  // `OK_KK_ROOT` is a Koikatsu 1 install (Unity 5.6), `OK_TEST_GAME_ROOT` a Koikatsu Sunshine one (2019.4).
+  let mut checked=0;
+  for (var,prefix) in [("OK_KK_ROOT","5.6."),("OK_TEST_GAME_ROOT","2019.4.")] {
+   let Some(root)=std::env::var_os(var).map(std::path::PathBuf::from) else {println!("{var} unset: skipped");continue};
+   let path=root.join("CharaStudio_Data/globalgamemanagers");
+   if !path.is_file() {println!("{var}: no {} — skipped",path.display());continue}
+   let bytes=std::fs::read(&path).unwrap_or_else(|e|panic!("read {}: {e}",path.display()));
+   let file=unity_asset_binary::asset::parse_serialized_file(bytes).expect("parse");
+   assert!(file.unity_version.starts_with(prefix),"{var}: unity {} is not {prefix}x",file.unity_version);
+   println!("{var}={}: unity={} quality={:?}",root.display(),file.unity_version,quality(&root));
+   assert_eq!(quality(&root),Some(2),"{} must resolve an unambiguous profile",root.display());
+   checked+=1;
+  }
+  assert!(checked>0,"set OK_KK_ROOT and/or OK_TEST_GAME_ROOT for this test");
  }
 }

@@ -1881,6 +1881,125 @@ fn select_uncensor_genital<'a>(
     pool.get(index as usize).copied()
 }
 
+/// Whether the part is shown at all, as `UncensorSelector` decides it (KK_UncensorSelector `OnReload`, read from
+/// the decompiled plugin 2026-12-04):
+///
+/// ```text
+/// DisplayPenis = sex == 0;                                        // the default, before the card is read
+/// DisplayBalls = sex == 0 || DefaultFemaleDisplayBalls.Value;
+/// … the card's own "DisplayPenis" / "DisplayBalls" then override them …
+/// if (!GenderBender && !InsideStudio) { DisplayPenis = DisplayBalls = sex == 0; }  // the config switch wins
+/// ```
+///
+/// So a **female card that says nothing shows no penis**: the configured `Default Female Penis` answers "which
+/// one", never "whether". Until 2026-12-04 the open attached one to every card, which put `o_dankon` on every
+/// female KK card (the config's `Default Female Penis = Random` then picked one by guid order).
+/// This is only the **first** of the two gates; `genital_shown` is the decision that runs.
+/// It can be tested without an installation, which is why the config arrives as text.
+fn genital_displayed_with(config: Option<&str>, kind: UncensorGenitalKind, sex: i32, card: Option<bool>) -> bool {
+    // "Genderbender Allowed = false" means girls never have a penis and boys always do, whatever the card says.
+    if config.and_then(|text| uncensor_config_flag(text, "Genderbender Allowed")) == Some(false) {
+        return sex == 0;
+    }
+    let default = match kind {
+        UncensorGenitalKind::Penis => sex == 0,
+        UncensorGenitalKind::Balls => sex == 0
+            || config.and_then(|text| uncensor_config_flag(text, "Default Female Balls Display")).unwrap_or(false),
+    };
+    card.unwrap_or(default)
+}
+
+#[test]
+fn genital_display_follows_the_card_then_the_sex_never_the_configured_default() {
+    use UncensorGenitalKind::{Balls, Penis};
+    let on = "[Config]\nGenderbender Allowed = true\nDefault Female Penis = Random\nDefault Female Balls Display = false\n";
+    let balls_on = "[Config]\nGenderbender Allowed = true\nDefault Female Balls Display = true\n";
+    let off = "[Config]\nGenderbender Allowed = false\nDefault Female Balls Display = true\n";
+    // A female card that says nothing shows neither, however the defaults name one ("which", not "whether").
+    assert!(!genital_displayed_with(Some(on), Penis, 1, None));
+    assert!(!genital_displayed_with(Some(on), Balls, 1, None));
+    // A male card shows both by default.
+    assert!(genital_displayed_with(Some(on), Penis, 0, None));
+    assert!(genital_displayed_with(Some(on), Balls, 0, None));
+    // The card's own value wins either way (a genderbender female, or a male who hides them).
+    assert!(genital_displayed_with(Some(on), Penis, 1, Some(true)));
+    assert!(!genital_displayed_with(Some(on), Penis, 0, Some(false)));
+    // Female balls follow `Default Female Balls Display`, and only when the card says nothing.
+    assert!(genital_displayed_with(Some(balls_on), Balls, 1, None));
+    assert!(!genital_displayed_with(Some(balls_on), Balls, 1, Some(false)));
+    // Genderbender off: the sex decides, whatever the card or the other keys say.
+    for (kind, sex, card, want) in [(Penis, 1, Some(true), false), (Balls, 1, Some(true), false),
+        (Penis, 0, Some(false), true), (Balls, 0, Some(false), true)] {
+        assert_eq!(genital_displayed_with(Some(off), kind, sex, card), want, "{kind:?} sex={sex} card={card:?}");
+    }
+    // No configuration at all: the sex decides, and female balls stay off (the plugin's own default is false).
+    assert!(!genital_displayed_with(None, Penis, 1, None));
+    assert!(!genital_displayed_with(None, Balls, 1, None));
+    assert!(genital_displayed_with(None, Penis, 0, None));
+}
+
+/// **The decision that actually runs**: both gates, in the order `extract.rs` applies them -- the plugin's
+/// `DisplayPenis`/`DisplayBalls` and the game's `fileStatus.visibleSonAlways`. The two conjuncts have a gate
+/// each (`genital_display_follows_the_card_then_the_sex_never_the_configured_default`,
+/// `card::the_son_is_drawn_only_when_something_asks_for_it`), **and neither of them covers the conjunction**:
+/// drop `&& son_is_drawn` and both stay green while the answer changes.
+pub(crate) fn genital_shown(
+    game_root: &Path,
+    kind: UncensorGenitalKind,
+    sex: i32,
+    card: Option<bool>,
+    visible_son: Option<&str>,
+) -> bool {
+    genital_shown_with(uncensor_config_text(game_root).as_deref(), kind, sex, card, visible_son)
+}
+
+fn genital_shown_with(
+    config: Option<&str>,
+    kind: UncensorGenitalKind,
+    sex: i32,
+    card: Option<bool>,
+    visible_son: Option<&str>,
+) -> bool {
+    genital_displayed_with(config, kind, sex, card) && crate::card::son_is_drawn_with(visible_son)
+}
+
+#[test]
+fn the_genital_shown_decision_needs_both_gates() {
+    use UncensorGenitalKind::{Balls, Penis};
+    let on = "[Config]\nGenderbender Allowed = true\nDefault Female Penis = Random\nDefault Female Balls Display = false\n";
+    // The claim: a female card that does not write `DisplayPenis`/`DisplayBalls` is not shown either part.
+    // `visible_son = Some("1")` on purpose: with the second conjunct **true**, this leg can only pass because
+    // the first one refused, so it says which half did the work. (With `None` it would pass for both reasons at
+    // once, and could not tell them apart.)
+    //
+    // `Default Female Balls Display = false` is **not** a convenience: with that key true a silent female card
+    // really is shown balls, by the plugin's own `OnReload`, so "a silent female card gets neither" is only true
+    // for this half of the key. The first draft of this gate set it `true` and asserted false anyway -- the gate
+    // caught the assertion, not the code. The key's own two answers stay pinned by
+    // `genital_display_follows_the_card_then_the_sex_never_the_configured_default`; this gate is about the
+    // conjunction, and it uses the value the measured installation has (12/12 cards, `Balls displayed=false`).
+    for kind in [Penis, Balls] {
+        assert!(!genital_shown_with(Some(on), kind, 1, None, Some("1")), "female {kind:?}");
+    }
+    // And the balls key really can outvote the card's silence, so the leg above is not passing for free.
+    let balls_on = "[Config]\nGenderbender Allowed = true\nDefault Female Balls Display = true\n";
+    assert!(genital_shown_with(Some(balls_on), Balls, 1, None, Some("1")));
+    assert!(!genital_shown_with(Some(balls_on), Penis, 1, None, Some("1")));
+    // Reverse test, first conjunct: a male card with something asking for the son really is shown both.
+    // Without this, "never shown" would pass the assertion above.
+    for kind in [Penis, Balls] {
+        assert!(genital_shown_with(Some(on), kind, 0, None, Some("1")), "male {kind:?}");
+    }
+    // Reverse test, second conjunct: a male card with **nothing** asking is not shown -- this is the leg that
+    // fails if `&& son_is_drawn` is dropped from the conjunction, which is the whole reason this gate exists.
+    for kind in [Penis, Balls] {
+        assert!(!genital_shown_with(Some(on), kind, 0, None, None), "male unasked {kind:?}");
+    }
+    // And the card's own value still cannot outvote the second gate (c12: `DisplayPenis = true`, no son drawn).
+    assert!(!genital_shown_with(Some(on), Penis, 0, Some(true), None));
+    assert!(genital_shown_with(Some(on), Penis, 0, Some(true), Some("1")));
+}
+
 fn genital_config_key(kind: UncensorGenitalKind, sex: i32) -> &'static str {
     match (kind, sex) {
         (UncensorGenitalKind::Penis, 0) => "Default Male Penis",
@@ -1897,6 +2016,12 @@ fn genital_exclude_key(kind: UncensorGenitalKind, sex: i32) -> &'static str {
         (UncensorGenitalKind::Balls, 0) => "Male Balls",
         (UncensorGenitalKind::Balls, _) => "Female Balls",
     }
+}
+
+/// One `UncensorSelector` configuration flag of an installation, for saying in the log which input decided
+/// something (`extract.rs`'s `uncensor … displayed=` line). None when the file or the key is not there.
+pub(crate) fn uncensor_config_flag_of(game_root: &Path, key: &str) -> Option<bool> {
+    uncensor_config_text(game_root).as_deref().and_then(|text| uncensor_config_flag(text, key))
 }
 
 pub(crate) fn uncensor_config_flag(text: &str, key: &str) -> Option<bool> {

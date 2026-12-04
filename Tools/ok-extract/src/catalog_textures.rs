@@ -169,7 +169,28 @@ pub(crate) fn bake_clothes_create_textures(
             // back its own rows and skips a flip of the raw readback, instead of flipping it here only for
             // `finalize_clothes_texture` to flip it back through a PNG decode and encode.
             let blit = blit_order_bake();
-            match crate::clothes_texture::clothes_gpu_bake_rows(game_root,entry,mt,mc,cols,pats,!blit) {
+            // What the CPU fallback replays, printed next to the branch it took. The replay is written against the
+            // KKS create shader, and Koikatsu 1's `Shader Forge/create_topN` is a different ABI: **it has no
+            // `_PatternRotator*` at all** (six `_PatternScale{1,2,3}{u,v}` scalars and three `_Pattern{1,2,3}Mask_ST`
+            // float4s instead; re-read off the installed game 2026-12-04 with `unity::dump_create_shader_layout`).
+            // So a KK garment whose card stores `rotate != 0.5` is one we rotate and the original cannot --
+            // `clothes_texture.rs` turns it into `(rotate - 0.5) * TAU`. Printing the values is how that stops being
+            // a guess: `rot=0.5` everywhere means the replay agrees with KK on this point, anything else names the
+            // garment and channel to shoot. `has_png` is there so a channel with no pattern at all is not read as
+            // "no rotation" (an absent pattern and an unrotated one are different facts).
+            for (c, p) in pats.iter().enumerate().take(3) {
+                eprintln!("ok-extract: clothes pattern key={mt} channel={c} has_png={} tiling={:?} offset={:?} \
+                    rot={} color={:?}", p.png.is_some(), p.tiling, p.offset, p.rotate, p.color);
+            }
+            // `OK_CLOTHES_CPU=1` takes the CPU branch on an installation where the GPU branch works, so the replay
+            // can be calibrated against the shader it is a replay OF. Koikatsu 1 refuses the GPU branch for its own
+            // reason (`Shader Forge/create_topN` is another ABI), so there the two branches cannot be compared at
+            // all -- the sample that can be compared is a KKS garment, and the result transfers to the KK cards
+            // only because the replay is the same code on both. **Default off, and it must stay off**: it is the
+            // slow branch, and on an installation whose GPU branch works it would be a silent downgrade.
+            let force_cpu = std::env::var("OK_CLOTHES_CPU").as_deref() == Ok("1");
+            match if force_cpu { Err("OK_CLOTHES_CPU=1: taking the CPU branch on purpose".to_owned()) }
+                else { crate::clothes_texture::clothes_gpu_bake_rows(game_root,entry,mt,mc,cols,pats,!blit) } {
                 Ok(png)=>{eprintln!("ok-extract: native clothes GPU bake key={mt} adapter={}",clothes_gpu::identity());
                     BAKE_BRANCH.0.fetch_add(1,std::sync::atomic::Ordering::Relaxed);png},
                 Err(error)=>{eprintln!("ok-extract: clothes CPU fallback key={mt}: {error}");
@@ -518,22 +539,88 @@ pub(crate) fn png_from_bundle(
     head_texs: &[(String, Vec<u8>)],
     body_texs: &[(String, Vec<u8>)],
 ) -> Option<Vec<u8>> {
+    // `OK_TEXSRC=1` names, per call, which source answered and under what matched name. This exists because the
+    // two clothes-bake branches do NOT resolve a key the same way: the GPU branch (`named_texture_gpu`) reads the
+    // garment's own bundle and nothing else, while this function consults the head and body texture pools FIRST --
+    // and `pick_named_png` matches on `tex_name_rank`, which gives a bare PREFIX relation 400 points
+    // (`unity/textures.rs:395`). So a head/body texture merely prefix-related to the wanted name is returned here
+    // in preference to the garment bundle's exactly-named one, and the garment bundle is never even reached.
+    // Measured 2026-12-04 on KKS k03 (`o_shorts_a`): the GPU bake came out 2048x1024, the CPU replay 1024x512.
+    // This matters for the Koikatsu 1 cards specifically: KK's `Shader Forge/create_topN` is a different ABI, the
+    // GPU branch refuses it, so on KK EVERY garment goes through this function and this pre-emption is always
+    // live with nothing to compare it against.
+    //
+    // The line prints the matched name and rank, not just "head"/"body": a pool answering is only a defect when
+    // the match is inexact, and an exact hit in the body pool is the same image the bundle would have given.
+    let diag = std::env::var_os("OK_TEXSRC").is_some();
+    // The dimensions come from the PNG's own IHDR (bytes 16..24, big-endian), not from a decode: the point is to
+    // compare this branch's pixel count against the GPU branch's `Texture2D` mip 0, and a decode would be the
+    // expensive way to read two integers. A header too short to hold them prints `?x?` rather than 0x0, so a
+    // parse failure cannot be mistaken for a 0-sized image.
+    let ihdr = |b: &[u8]| -> String {
+        if b.len() < 24 || &b[1..4] != b"PNG" {
+            return "?x?".to_owned();
+        }
+        let n = |o: usize| u32::from_be_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+        format!("{}x{}", n(16), n(20))
+    };
+    let say = |src: &str, matched: &str, bytes: &[u8]| {
+        if diag {
+            let rank = names
+                .iter()
+                .map(|w| crate::unity::tex_name_rank(matched, w))
+                .max()
+                .unwrap_or(0);
+            // When this branch answered from vanilla `abdata`, name the zipmod that overrides the same bundle, if
+            // any. That is the difference between "there is an override" and "I infer one": `png_from_ab` goes
+            // straight to `game_root/abdata/<ab>` (`entries.rs:754`) and never calls `override_bundle_source`,
+            // while the GPU resolver does (`clothes_texture.rs:57`) -- so a zipmod replacing a whole garment
+            // bundle is honoured by the GPU branch and ignored by this one. Diag-only: the lookup walks `mods`,
+            // which an open must never do.
+            let over = if src == "bundle" {
+                match crate::mods::override_bundle_source(&game_root.join("mods"), ab) {
+                    Some(p) => format!("  OVERRIDE_IGNORED={}", p.display()),
+                    None => "  no_override".to_owned(),
+                }
+            } else {
+                String::new()
+            };
+            eprintln!(
+                "ok-extract: TEXSRC want={names:?} ab={ab} -> src={src} matched={matched} \
+                 rank={rank} size={} bytes={}{}{}",
+                ihdr(bytes),
+                bytes.len(),
+                if rank > 0 && rank < 1000 { "  INEXACT" } else { "" },
+                over
+            );
+        }
+    };
     // Sideloader png overrides the bundle asset of the same name.
     if let Some(b) = sideloader_png(zip, game_root, ab, names) {
+        say("sideloader", names.first().copied().unwrap_or(""), &b);
         return Some(b);
     }
-    if let Some((_, b)) = pick_named_png(head_texs, names) {
+    if let Some((n, b)) = pick_named_png(head_texs, names) {
+        say("head_pool", &n, &b);
         return Some(b);
     }
-    if let Some((_, b)) = pick_named_png(body_texs, names) {
+    if let Some((n, b)) = pick_named_png(body_texs, names) {
+        say("body_pool", &n, &b);
         return Some(b);
     }
     if let Some(zip) = zip {
-        if let Some((_,b))=crate::unity::named_png_from_zip(Path::new(zip),ab,names){
+        if let Some((n,b))=crate::unity::named_png_from_zip(Path::new(zip),ab,names){
+            say("zip", &n, &b);
             return Some(b);
         }
     }
-    png_from_ab(game_root, ab, names, &[])
+    let got = png_from_ab(game_root, ab, names, &[]);
+    // A "no" here has to be distinguishable from the instrument not running, so the miss prints too.
+    match &got {
+        Some(b) => say("bundle", names.first().copied().unwrap_or(""), b),
+        None => say("NONE", "-", &[]),
+    }
+    got
 }
 
 /// Runtime sampling/upload uses PNG row order, like native ReadPixels PNGs.
@@ -673,10 +760,25 @@ pub(crate) fn load_catalog_png_ab(
             head_texs,
             body_texs,
         ) {
+            note_catalog_texture(cat, id, tex_key, e, &refs, png.len());
             return Some(png);
         }
     }
     None
+}
+
+/// **Which list row answered a catalogue texture, and out of which archive.** One line per answered texture.
+///
+/// Until now the open said only how many bytes a skin texture was (`body normal detail id=5 bytes=…`), so a wrong
+/// skin could be seen on screen and still not be named: B 線 2026-12-04 could report only "the normal map of
+/// `o_body_a`, payload 4130457 bytes, the same on five cards" -- true, and not enough to say which asset out of which
+/// tree it was. 「外觀是觀察，部件是結論」 (AGENTS.md): naming the part needs this line to exist.
+///
+/// `zip=` is the archive, `zip=-` the original game's own `abdata` (through the library or the installation).
+pub(crate) fn note_catalog_texture(cat: i32, id: i32, key: &str, e: &ListEntry, assets: &[&str], bytes: usize) {
+    crate::profile::line(format!("ok-extract: catalog texture cat={cat} id={id} key={key} -> row id={} name={} \
+        ab={} asset={} zip={} bytes={bytes}", e.id, e.name, e.main_ab, assets.join(","),
+        e.extra.get("__zip").map_or("-", |s| s.as_str())));
 }
 
 /// Like `load_catalog_png`, but allows list id 0. Several categories use id 0
@@ -717,6 +819,7 @@ pub(crate) fn load_catalog_png_allow0(
             head_texs,
             body_texs,
         ) {
+            note_catalog_texture(cat, id, tex_key, e, &refs, png.len());
             return Some(png);
         }
     }
@@ -737,6 +840,7 @@ pub(crate) fn load_catalog_display_texture(
     if name.is_empty() || name=="0" {return None;}
     let asset=if character_hi_poly() {name} else {format!("{name}_low")};
     let png=png_in_runtime_row_order(game,entry,&entry.main_ab,&[&asset])?;
+    note_catalog_texture(category,id,key,entry,&[&asset],png.len());
     let sampling=named_texture_sampling(game,entry,&entry.main_ab,&[&asset])
         .map(|s|[s.filter,s.wrap_u,s.wrap_v,i32::from(s.srgb),s.mip_count]);
     Some((png,sampling))

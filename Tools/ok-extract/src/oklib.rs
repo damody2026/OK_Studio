@@ -1616,7 +1616,14 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// 49: a KKUTS clothes part hands its `_ColorMask` to the renderer (SessionPart::from_mesh shader_textures).
 /// 50: a top sub part id the lists lack falls back to the part's default id, then 0 (select_card_top_subparts).
 /// 51: a material whose shader Material Editor swapped takes the new shader's state (shader_states::complete_swapped).
-const SESSION_CACHE_REVISION: u32 = 51;
+/// 52: a matcap normal landing stores raw bytes with `srgb=0, mip_policy=0`, like the body `_NormalMap` landing,
+/// instead of gamma-encoding them and flagging the slot sRGB (clothes_texture::normal_map_stored_png_from and
+/// mark_native_runtime_normal_texture). MaterialEditor hands both properties the same `Texture` instance (its cache
+/// is CRC64-of-bytes keyed), and Unity's sampling settings live on the texture, so the original cannot treat the two
+/// landings differently; 11-29's reading (item 46) fixes which side is right. Measured **not** to be the mottle's
+/// cause (B line poisoned ForMatCap mip >=1 with three positive controls; the mottled region stayed inside the noise
+/// floor), so this closes a read divergence, not a visible symptom.
+const SESSION_CACHE_REVISION: u32 = 52;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {
@@ -2087,6 +2094,88 @@ pub fn configured_library() -> Option<PathBuf> {
     std::env::var_os("OK_BASE_LIBRARY").map(PathBuf::from).filter(|l| l.join("oklib.json").is_file())
 }
 
+/// Which game an installation is: `"kk"` (its `Koikatu.exe`), `"kks"` (its `KoikatsuSunshine.exe`), or **None**
+/// when it cannot be told -- a bare folder of zipmods named `mods`, a deliberately absent game (`X:/NoGame`), or a
+/// base library standing in for one. None means "do not claim", not "Sunshine": claiming would refuse the
+/// zipmods-beside-the-card mode, which has no installation at all.
+pub fn installation_game(game: &Path) -> Option<&'static str> {
+    if game.as_os_str().is_empty() { return None; }
+    if game.join("KoikatsuSunshine.exe").is_file() { return Some("kks"); }
+    if game.join("Koikatu.exe").is_file() { return Some("kk"); }
+    None
+}
+
+/// Refuses a card that is not this installation's game, with the reason the reader shows. The two games' id lists
+/// are different lists, so extracting a Koikatsu 1 card out of a Sunshine installation draws other items with the
+/// same numbers -- `open_original_card` refuses it for the session path, and this is the same refusal for the
+/// **static extraction** path (`extract_session`, which `OKExtractCard` calls). Both are needed: the reader falls
+/// back to the static path when a session open fails, so the session refusal came out as 「已載入3D」 with a KK
+/// card drawn out of Sunshine data (B 線 2026-12-04, `OKGalleryWidget.cpp` `FinishPreparedPreview`).
+pub fn refuse_card_of_another_game(game: &Path, card: &Path) -> Result<(), String> {
+    let Some(installed) = installation_game(game) else { return Ok(()) };
+    let Ok(bytes) = std::fs::read(card) else { return Ok(()) };
+    // Only a character card says which game it is; anything else is not this check's business.
+    let Some(marker) = crate::card::card_marker(&bytes) else { return Ok(()) };
+    let card_game = if marker.trim() == "【KoiKatuChara】" { "kk" } else { "kks" };
+    if card_game == installed { return Ok(()); }
+    let name = |g: &str| if g == "kk" { "Koikatsu 1" } else { "Koikatsu Sunshine" };
+    Err(format!("{} is a {} card and {} is a {} installation. The two games' id lists are different lists, so \
+        opening it from there would draw other items that happen to have the same numbers. Point 設定 › 遊戲目錄 \
+        at a {} installation.", card.display(), name(card_game), game.display(), name(installed), name(card_game)))
+}
+
+#[cfg(test)]
+mod foreign_card_tests {
+    use super::*;
+    fn install(dir: &Path, exe: &str) { std::fs::create_dir_all(dir).unwrap(); std::fs::write(dir.join(exe), b"x").unwrap(); }
+    fn card(dir: &Path, name: &str, marker: &str) -> PathBuf {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        bytes.extend_from_slice(&0u32.to_be_bytes());
+        bytes.extend_from_slice(b"IEND");
+        bytes.extend_from_slice(&0u32.to_be_bytes());
+        bytes.extend_from_slice(&100i32.to_le_bytes());
+        bytes.push(marker.len() as u8);
+        bytes.extend_from_slice(marker.as_bytes());
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn the_static_extraction_refuses_the_other_games_card_and_nothing_else() {
+        let root = std::env::temp_dir().join(format!("oklib_foreign_{}_{}", std::process::id(), line!()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (kk, kks, nogame) = (root.join("kk"), root.join("kks"), root.join("mods"));
+        install(&kk, "Koikatu.exe");
+        install(&kks, "KoikatsuSunshine.exe");
+        std::fs::create_dir_all(&nogame).unwrap();
+        assert_eq!(installation_game(&kk), Some("kk"));
+        assert_eq!(installation_game(&kks), Some("kks"));
+        // Undeterminable stays undeterminable: a bare zipmod folder, a missing game, an empty path.
+        assert_eq!(installation_game(&nogame), None);
+        assert_eq!(installation_game(&root.join("not-here")), None);
+        assert_eq!(installation_game(Path::new("")), None);
+
+        let kk_card = card(&root, "kk.png", "【KoiKatuChara】");
+        let kks_card = card(&root, "kks.png", "【KoiKatuCharaSun】");
+        // The combination B 線 photographed: the user's own default game directory with a KK card.
+        let refused = refuse_card_of_another_game(&kks, &kk_card).expect_err("a KK card must be refused there");
+        assert!(refused.contains("Koikatsu 1") && refused.contains("遊戲目錄"), "{refused}");
+        assert!(refuse_card_of_another_game(&kk, &kks_card).is_err(), "and the other way round");
+        // The counter-cases, so the guard is not simply "refuse": each game's own card, and every case where the
+        // installation or the file says nothing (the zipmods-beside-the-card mode has no installation at all).
+        refuse_card_of_another_game(&kk, &kk_card).expect("a KK installation must open its own card");
+        refuse_card_of_another_game(&kks, &kks_card).expect("a Sunshine installation must open its own card");
+        refuse_card_of_another_game(&nogame, &kk_card).expect("no installation to compare against");
+        refuse_card_of_another_game(&kks, &root.join("missing.png")).expect("a path that is not there is not this check's business");
+        let not_a_card = root.join("plain.txt");
+        std::fs::write(&not_a_card, b"not a png").unwrap();
+        refuse_card_of_another_game(&kks, &not_a_card).expect("not a character card");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
 /// Which game a library's vanilla data was converted from: `"kk"` (Koikatsu 1) or `"kks"` (Sunshine), as
 /// `oklib.json`'s `game`. `convert` writes it; a library built before it existed has no field, so the answer is
 /// None -- **undeterminable, never a guess**. A library's own version number does not say which game it holds.
@@ -2143,6 +2232,77 @@ fn without_library<R>(lib: &Path, f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// A path inside a sentence. An empty path is **not** a path: printed as one it makes a sentence that reads as if it
+/// named a directory (`而  沒有 mods/` -- two spaces where the name should be), which is the same lie as a parameter
+/// that was never filled in and looks fine. B 線 2026-12-04 found the empty game directory only because those two
+/// spaces looked odd; the next one would not be so lucky.
+pub(crate) fn shown_path(path: &Path) -> String {
+    if path.as_os_str().is_empty() { "（沒有指定遊戲目錄）".to_owned() } else { path.display().to_string() }
+}
+
+/// Which installation was chosen and the one line that says so, given whether the one passed in has a `mods/` and what
+/// `OK_GAME_ROOT` names. Pure, so the wording is testable without an installation or an environment.
+fn installation_choice(given: &Path, given_has_mods: bool, env: Option<&Path>) -> (PathBuf, String) {
+    if given_has_mods { return (given.to_owned(), format!("installation {} (as given)", given.display())); }
+    match env {
+        Some(env) => (env.to_owned(), format!("{} has no mods/, so OK_GAME_ROOT={} is used instead", shown_path(given), env.display())),
+        // Still the given path: an empty one means "no installation", which the callers already handle. What must not
+        // happen is choosing it silently.
+        None => (given.to_owned(), format!("{} has no mods/ and OK_GAME_ROOT names no installation, so no installation is used", shown_path(given))),
+    }
+}
+
+/// The installation a card's zipmods (and its missing-mod answer) come from: the one passed in, or -- when that one has
+/// no `mods/` -- the one `OK_GAME_ROOT` names. **It says which, every time.**
+///
+/// The substitution used to be silent, and that cost two days: the reader's 設定 › 遊戲目錄 never reached Rust at all
+/// (`OKPrepareCardEnvironment` reads `DefaultGame.ini` once), both checkouts' ini named a directory with no `mods/`, and
+/// so nobody could say which tree an open had actually used -- the answer existed only in this one `if`. A silent
+/// fallback and a quota that stops printing are the same thing: the moment to speak is the moment something other than
+/// what was asked for happens (AGENTS.md 2026-12-04).
+fn installation_for(what: &str, given: &Path) -> PathBuf {
+    let env = std::env::var_os("OK_GAME_ROOT").map(PathBuf::from).filter(|g| g.is_dir());
+    let (chosen, line) = installation_choice(given, given.join("mods").is_dir(), env.as_deref());
+    eprintln!("ok-extract: {what}: {line}");
+    chosen
+}
+
+#[cfg(test)]
+mod installation_choice_tests {
+    use super::*;
+
+    /// Each of the three outcomes names itself, and **none of them can be mistaken for another**: the given one does
+    /// not claim a substitution, and neither of the other two leaves a hole where a directory name should be.
+    #[test]
+    fn the_chosen_installation_says_which_one_it_is_and_never_prints_an_empty_path() {
+        let given = Path::new("D:/KoikatuSunshinezz");
+        let env = Path::new("F:/Koikatsu/Koikatsu1/Koikatu");
+
+        let (chosen, line) = installation_choice(given, true, Some(env));
+        assert_eq!(chosen, given, "a given installation with mods/ wins over the environment");
+        assert!(line.contains("as given") && !line.contains("OK_GAME_ROOT"), "{line}");
+
+        let (chosen, line) = installation_choice(given, false, Some(env));
+        assert_eq!(chosen, env);
+        assert!(line.contains("has no mods/") && line.contains("OK_GAME_ROOT=F:/Koikatsu/Koikatsu1/Koikatu"), "{line}");
+
+        let (chosen, line) = installation_choice(given, false, None);
+        assert_eq!(chosen, given, "nothing to substitute: the given path stays, and the line says so");
+        assert!(line.contains("no installation is used"), "{line}");
+
+        // The reverse test: an empty path is the case that used to read as a sentence about a directory. Whichever
+        // outcome it takes, the line must say there is no game directory, and must not contain the two spaces that
+        // an empty `display()` leaves behind (`而  沒有 mods/`).
+        for env in [None, Some(env)] {
+            let (_, line) = installation_choice(Path::new(""), false, env);
+            assert!(line.contains("沒有指定遊戲目錄"), "an empty path must name itself as none: {line}");
+            assert!(!line.contains("  "), "an empty path left a hole in the sentence: {line}");
+        }
+        assert_eq!(shown_path(Path::new("")), "（沒有指定遊戲目錄）");
+        assert_eq!(shown_path(Path::new("D:/x")), "D:/x");
+    }
+}
+
 /// An original KKS card (no `okLb`, no portable pack) opened from the base library plus its own zipmods:
 /// the card's directory (loose `.zipmod`s) and the game's `mods/` (when `game` is a directory). Vanilla
 /// data comes only from the library. None when no library is configured or the card is not original.
@@ -2157,8 +2317,7 @@ pub fn open_original_card(game: &Path, card: &Path, outfit: i32) -> Option<Resul
     if is_library_card(card) || crate::portable::png_snapshot(&bytes).ok()?.1.is_some() { return None; }
     // Callers showing independent cards pass no game directory (or a configured one that is not installed):
     // the installation named by OK_GAME_ROOT still provides the card's zipmods.
-    let configured = std::env::var_os("OK_GAME_ROOT").map(PathBuf::from).filter(|g| g.is_dir());
-    let game = if game.join("mods").is_dir() { game } else { configured.as_deref().unwrap_or(game) };
+    let game = &installation_for("open", game);
     // A Koikatsu 1 card is not this library's game. The library holds one game's vanilla data, and KK's and
     // Sunshine's id lists are different lists: opened from a Sunshine library, a KK card silently wears
     // whatever happens to carry its ids -- the reader drew `cat 110 id 2` スパッツ on cards the game shows nude,
@@ -2176,7 +2335,7 @@ pub fn open_original_card(game: &Path, card: &Path, outfit: i32) -> Option<Resul
             return Some(Err(format!("{} is a {card_game} card, but the OK base library at {} {held}, and no {card_game} \
                 installation is set (遊戲目錄 / OK_GAME_ROOT points at {}). The two games' id lists are different lists, so \
                 opening it from {other} data would draw the wrong parts. Point 設定 › 遊戲目錄 at the {card_game} installation.",
-                card.display(), lib.display(), game.display())));
+                card.display(), lib.display(), shown_path(game))));
         }
         LAST_OPEN.lock().unwrap().clone_from(&format!("{card_game} card from the installation at {} (not the OK base \
             library at {}, which {held}: the two games' ids are different lists)", game.display(), lib.display()));
@@ -2219,24 +2378,21 @@ pub fn card_absent_mods(game: &Path, card: &Path) -> Result<Vec<String>, String>
     let info = crate::card::parse_card(card)?;
     let wanted: std::collections::HashSet<String> = info.resolves.iter().map(|r| r.mod_id.clone()).filter(|g| !g.is_empty()).collect();
     if wanted.is_empty() { return Ok(Vec::new()); }
-    // An index that is not usable makes this question **undeterminable**, not "everything is missing". Answering it
-    // anyway is what told the user on 2026-11-24 that Illya lacked 42 mods they all had (a schema 1 index under a
-    // build needing schema 2 reads as zero GUIDs). The caller shows the resource-pack notice instead; the prefix is
-    // how it tells this apart from a real failure.
-    let configured = std::env::var_os("OK_GAME_ROOT").map(PathBuf::from).filter(|g| g.is_dir());
-    let game = if game.join("mods").is_dir() { game } else { configured.as_deref().unwrap_or(game) };
+    let game = &installation_for("absent mods", game);
     // A card from the other game does not open from the library (`open_original_card`), so neither can this
     // question be answered from it: the library's recorded mods are the other game's. Ask the installation that
     // opens it, which is the only tree that answers for this card.
     if card_is_foreign_to_library(&bytes, &lib) {
         if !game.join("mods").is_dir() {
             return Err(format!("OKMODS_UNDETERMINABLE: 無法判定缺哪些 mod：{} 是另一個遊戲的卡，基礎庫答不了它，\
-                而 {} 沒有 mods/。先把遊戲目錄指到這張卡自己的安裝。", card.display(), game.display()));
+                而 {} 沒有 mods/。先把遊戲目錄指到這張卡自己的安裝。", card.display(), shown_path(game)));
         }
         let mut absent = without_library(&lib, || {
             let found = crate::mods::find_guids(&game.join("mods"), Some(&wanted));
+            let vanilla = crate::list::load_characustom_dir_shared(&game.join("abdata/list/characustom"));
             wanted.iter().filter(|g| !found.contains_key(*g))
                 .filter(|g| matches!(crate::modsindex::classify(game, g), crate::modsindex::Unplaced::Missing))
+                .filter(|g| !every_row_found_a_matching_id(&info, &vanilla, g))
                 .cloned().collect::<Vec<String>>()
         });
         absent.sort();
@@ -2256,12 +2412,75 @@ pub fn card_absent_mods(game: &Path, card: &Path) -> Result<Vec<String>, String>
     // or in the MCP answer would bury the one that matters (`modsindex::classify`, 2026-11-24).
     let mut absent = with_zipmods(&lib, game, card, || {
         let found = crate::mods::find_guids(&lib.join("mods"), Some(&wanted));
+        let vanilla = crate::list::load_characustom_dir_shared(&lib.join("abdata/list/characustom"));
         Ok(wanted.iter().filter(|g| !found.contains_key(*g))
             .filter(|g| matches!(crate::modsindex::classify(game, g), crate::modsindex::Unplaced::Missing))
+            .filter(|g| !every_row_found_a_matching_id(&info, &vanilla, g))
             .cloned().collect::<Vec<String>>())
     })?;
     absent.sort();
     Ok(absent)
+}
+
+/// **A GUID the installation lacks that the original still does not report as missing.**
+///
+/// Sideloader shows the missing-mod error per resolve row, and one of its three branches does not show it at all:
+/// when the id the card stored exists in that category's list and the row's `MainAB` is **not** a plain vanilla one,
+/// it only logs "Missing mod detected [guid] but matching ID found" and keeps the id
+/// (kk_decomp `Sideloader.AutoResolver/UniversalAutoResolver.cs:1045`, against `ShowGUIDError` at `:1033` and
+/// `:1050`). So that GUID never reaches the player's list. We counted it, which is the whole of card 12's 50 against
+/// the original's 48 (B 線 2026-12-04).
+///
+/// **Every** row of that GUID must find a matching id: Sideloader shows the error as soon as one row does not, and
+/// a GUID named by several rows is one entry in the list.
+/// `OK_NO_MATCHING_ID=1` turns the rule off, which is this list's reverse test: the two entries it drops must come
+/// back and the count must rise by exactly two.
+fn every_row_found_a_matching_id(info: &crate::card::CardInfo, vanilla: &crate::list::ChaListCatalog, guid: &str) -> bool {
+    if std::env::var("OK_NO_MATCHING_ID").as_deref() == Ok("1") { return false }
+    let mut rows = info.resolves.iter().filter(|r| r.mod_id == guid).peekable();
+    if rows.peek().is_none() { return false }
+    rows.all(|r| {
+        // No key for the category means we cannot run the original's `MainAB` test on it, and a test we cannot run
+        // is not a pass: the GUID stays in the list.
+        let Some(key) = crate::list::category_key_with_textures(r.category_no) else { return false };
+        vanilla.get(r.category_no, r.slot)
+            .is_some_and(|e| !crate::list::id_is_a_vanilla_coincidence_keyed(e, r.category_no, Some(key)))
+    })
+}
+
+#[cfg(test)]
+mod matching_id_tests {
+    use super::*;
+
+    /// Sideloader's three branches for an unresolvable GUID, as the **missing-mod list** sees them: only
+    /// "matching ID found" keeps it out of the list, and a GUID named by several rows needs every one of them.
+    #[test]
+    fn only_a_matching_id_on_every_row_keeps_a_guid_out_of_the_list() {
+        let row = |cat, id, main_ab: &str| crate::list::ListEntry { category_no: cat, id, name: "x".into(),
+            main_ab: main_ab.into(), ..Default::default() };
+        let mut vanilla = crate::list::ChaListCatalog::default();
+        vanilla.by_id.insert((105, 40), row(105, 40, "some/pack/jubei_top.unity3d")); // a mod's own row
+        vanilla.by_id.insert((106, 7), row(106, 7, "chara/co_bot_00.unity3d"));       // a plain vanilla row
+        let card = |rows: &[(i32, i32)], guid: &str| crate::card::CardInfo {
+            resolves: rows.iter().map(|(cat, slot)| crate::card::ResolveInfo { mod_id: guid.to_owned(),
+                slot: *slot, local_slot: *slot, property: String::new(), category_no: *cat, name: "x".into() }).collect(),
+            ..Default::default() };
+
+        // 1. the id is there and the row is not a plain vanilla one -> "Missing mod detected but matching ID found"
+        assert!(every_row_found_a_matching_id(&card(&[(105, 40)], "Alvarna.YagyuJubei"), &vanilla, "Alvarna.YagyuJubei"));
+        // 2. the id is there and the row IS a plain vanilla one -> ShowGUIDError, so it is listed
+        assert!(!every_row_found_a_matching_id(&card(&[(106, 7)], "g"), &vanilla, "g"));
+        // 3. no row of that category has the id -> ShowGUIDError, so it is listed
+        assert!(!every_row_found_a_matching_id(&card(&[(105, 999)], "g"), &vanilla, "g"));
+        // 4. several rows, one of which shows the error -> listed (the error is shown as soon as one does)
+        assert!(!every_row_found_a_matching_id(&card(&[(105, 40), (106, 7)], "g"), &vanilla, "g"));
+        // 5. the GUID names no row at all: nothing to find a matching id with
+        assert!(!every_row_found_a_matching_id(&card(&[(105, 40)], "other"), &vanilla, "g"));
+        // 6. a category whose key we do not know: the original's MainAB test cannot be run, and a test that cannot
+        //    be run is not a pass.
+        vanilla.by_id.insert((7777, 1), row(7777, 1, "some/pack/x.unity3d"));
+        assert!(!every_row_found_a_matching_id(&card(&[(7777, 1)], "g"), &vanilla, "g"));
+    }
 }
 
 /// Runs `f` with the library active and the card's zipmods as fallback (card directory, the game's mods/).
@@ -4314,6 +4533,104 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             println!("OKOUTFITSALL cards={} failed={failed}", args.len() - 1);
             if failed > 0 { std::process::exit(1); }
         }
+        "absent-mods" => {
+            // absent-mods <card>...: the list the reader shows under 「已載入3D，但缺少 N 個 mod」, exactly as the
+            // reader asks for it (`ok_card_absent_mods` -> `card_absent_mods`). The open's own `item missing` lines
+            // are a different question (what a part could not be drawn from) and were being read as if they were
+            // this one: the reader listed 1 mod for card 01 while the open reported 13 (B 線 2026-12-04). One line
+            // per card so both can be compared side by side.
+            for name in &args[1..] {
+                let card = PathBuf::from(name);
+                match card_absent_mods(game, &card) {
+                    Ok(absent) => println!("OKABSENT ok\t{}\tcount={}\t{}", card.display(), absent.len(), absent.join(" ")),
+                    Err(e) => println!("OKABSENT fail\t{}\t{e}", card.display()),
+                }
+            }
+        }
+        "me-tex" => {
+            // me-tex <card>...: every MaterialEditor texture override a card carries, with **the pixel the game
+            // branches on**. KK's MaterialEditor converts a normal-map override with one of two shaders, chosen by
+            // `IsUncompressedNormalMap(tex)`, which is `Approximately(GetPixel(0,0).a, 1)` -- pixel (0,0) alone
+            // (kk_decomp `MaterialEditorPluginBase.cs:330`, `MaterialEditorPlugin.cs:533`). So "is this map opaque"
+            // is not a property of the image but of one pixel, and a card's patches can only be attributed with that
+            // number in hand. `a00` is that alpha, `opaque` whether every pixel is opaque (what our own conversion
+            // looks at), and `sha` the first 8 hex of the payload so the same override is recognised across cards.
+            for name in &args[1..] {
+                let card = PathBuf::from(name);
+                match crate::card::parse_card(&card) {
+                    Err(e) => println!("OKMETEX fail\t{}\t{e}", card.display()),
+                    Ok(info) => {
+                        let mut keys: Vec<_> = info.me_tex.iter().collect();
+                        keys.sort_by_key(|((ot, coord, slot, mat, prop), _)| (*ot, *coord, *slot, mat.clone(), prop.clone()));
+                        println!("OKMETEX ok\t{}\tcount={}", card.display(), keys.len());
+                        for ((ot, coord, slot, mat, prop), png) in keys {
+                            let image = crate::teximg::load_from_memory(png).ok().map(|i| i.to_rgba8());
+                            let (w, h, a00, opaque) = match image.as_ref() {
+                                // A decode failure prints as a failure, never as a number: a parse that cannot read
+                                // the pixel must not come out looking like "alpha 0" (AGENTS.md).
+                                None => (0, 0, -1i32, "undecodable".to_owned()),
+                                Some(im) => (im.width(), im.height(), i32::from(im.get_pixel(0, 0)[3]),
+                                    im.pixels().all(|p| p[3] == 255).to_string()),
+                            };
+                            // **The red channel, because that is what the normal-map conversion writes.**
+                            // MaterialEditor's `normal_convert` is `(1, g, b, a)` -- it sets R to 1 and passes the
+                            // rest through (`clothes_texture.rs:481`). So on a payload whose R is ALREADY 255 that
+                            // conversion is the identity, and a slot the original converts comes out byte-identical
+                            // to a slot it does not -- which is exactly what B line measured for `_NormalMap` vs
+                            // `_NormalMapForMatCap`. `allR255` is therefore the single reading that says whether
+                            // "the original converted one of them" is observable at all.
+                            // Printed with the count, so "all 255" can never be a zero-pixel vacuous truth.
+                            let red = match image.as_ref() {
+                                None => "undecodable".to_owned(),
+                                Some(im) => {
+                                    let n = im.pixels().len();
+                                    let r255 = im.pixels().filter(|p| p[0] == 255).count();
+                                    format!("allR255={} r255={r255}/{n} r00={}",
+                                        r255 == n && n > 0, im.get_pixel(0, 0)[0])
+                                }
+                            };
+                            // FNV-1a over the payload: only to recognise the same override on another card.
+                            let sha = format!("{:016x}", png.iter().fold(0xcbf2_9ce4_8422_2325u64,
+                                |h, b| (h ^ u64::from(*b)).wrapping_mul(0x1000_0000_01b3)));
+                            println!("  OKMETEX1 object={ot} coord={coord} slot={slot} material={mat} property={prop} \
+                                bytes={} {w}x{h} a00={a00} allOpaque={opaque} {red} crc={sha}", png.len());
+                        }
+                        // **The non-texture overrides too, with their values.** A card's MaterialEditor edits are not
+                        // only pictures: a float, a colour, a swapped shader or a switched-off renderer changes the
+                        // draw just as much, and a list of textures alone cannot say "these five cards share exactly
+                        // this set" -- which is the only question this arm exists to answer. Same key shape as the
+                        // textures above, so one sort lines the two up.
+                        let mut floats: Vec<_> = info.me_float.iter().collect();
+                        floats.sort_by_key(|((ot, c, s, m, p), _)| (*ot, *c, *s, m.clone(), p.clone()));
+                        for ((ot, c, s, m, p), v) in floats {
+                            println!("  OKMEVAL object={ot} coord={c} slot={s} material={m} property={p} float={v}");
+                        }
+                        let mut colors: Vec<_> = info.me_color.iter().collect();
+                        colors.sort_by_key(|((ot, c, s, m, p), _)| (*ot, *c, *s, m.clone(), p.clone()));
+                        for ((ot, c, s, m, p), v) in colors {
+                            println!("  OKMEVAL object={ot} coord={c} slot={s} material={m} property={p} \
+                                color={},{},{},{}", v[0], v[1], v[2], v[3]);
+                        }
+                        let mut shaders: Vec<_> = info.me_shader.iter().collect();
+                        shaders.sort_by_key(|((ot, c, s, m), _)| (*ot, *c, *s, m.clone()));
+                        for ((ot, c, s, m), (shader, queue)) in shaders {
+                            println!("  OKMESHADER object={ot} coord={c} slot={s} material={m} shader={shader} \
+                                queue={}", queue.map_or_else(|| "-".to_owned(), |q| q.to_string()));
+                        }
+                        for (state, set) in [("off", &info.me_renderer_off), ("on", &info.me_renderer_on)] {
+                            let mut rows: Vec<_> = set.iter().collect();
+                            rows.sort();
+                            for (ot, c, s, renderer) in rows {
+                                println!("  OKMEREND object={ot} coord={c} slot={s} renderer={renderer} state={state}");
+                            }
+                        }
+                        println!("  OKMETEX2 textures={} floats={} colors={} shaders={} renderers={}",
+                            info.me_tex.len(), info.me_float.len(), info.me_color.len(), info.me_shader.len(),
+                            info.me_renderer_off.len() + info.me_renderer_on.len());
+                    }
+                }
+            }
+        }
         "hair-check" => {
             // hair-check <card>...: open each card as the reader does (her own HairDeck hair, `okHk`, put on) and
             // require a visible hair part a cooked game can draw. A bred child whose hair the package dropped looked
@@ -4837,6 +5154,21 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             let threads = args.get(2).and_then(|t| t.parse().ok()).unwrap_or(6);
             let (bundles, shaders, conflicts) = crate::shader_states::convert(game, &lib.ok_or("library directory required")?, threads)?;
             println!("OKCONVERT shader states bundles={bundles} shaders={shaders} conflicting names={conflicts}");
+        }
+        "shader-prop" => {
+            // shader-prop <property filter> [bundle filter] [threads]: the declaration (type, flags, defaults).
+            let (name, bundle) = (args.get(1).map_or("", String::as_str), args.get(2).map_or("", String::as_str));
+            let threads = args.get(3).and_then(|t| t.parse().ok()).unwrap_or(8);
+            let (bundles, shaders) = crate::shader_states::property_decl(game, name, bundle, threads)?;
+            println!("OKSHADERPROP bundles={bundles} declarations={shaders} name={name:?} bundle={bundle:?}");
+        }
+        "shader-space" => {
+            // shader-space <name filter> [bundle filter] [threads]: the colour space baked into the game's own programs.
+            // The arm's own arguments start at 1 (0 is the subcommand): arms that take a library read it from 1.
+            let (name, bundle) = (args.get(1).map_or("", String::as_str), args.get(2).map_or("", String::as_str));
+            let threads = args.get(3).and_then(|t| t.parse().ok()).unwrap_or(8);
+            let (bundles, shaders) = crate::shader_states::color_space(game, name, bundle, threads)?;
+            println!("OKSHADERSPACE bundles={bundles} shaders={shaders} name={name:?} bundle={bundle:?}");
         }
         "studio-mod-nodes" => {
             // studio-mod-nodes <lib> <scene folder> [threads]: node trees, render cameras and screens of the scenes' mod items.

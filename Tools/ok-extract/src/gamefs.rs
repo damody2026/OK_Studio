@@ -865,6 +865,9 @@ pub fn index_path(dir: &Path) -> PathBuf { dir.join("sources.okidx") }
 
 pub fn activate(mode: Mode, root: &Path, library: &Path) -> Result<(), String> {
     if mode == Mode::Replay {
+        // The library's own content arrives through this one mapping, not through per-file opens, so without this
+        // line a log of real opens would show the library as nothing at all and read like "it was never used".
+        note_real_open("index", &index_path(library));
         if let Some((index, map)) = mapped_index(library) {
             *INDEX_MAP.write().unwrap() = Some(map);
             *STATE.write().unwrap() = Some(Arc::new(State { mode, root: normalize(root), index: Mutex::new(index), dirty: false.into() }));
@@ -1002,14 +1005,66 @@ fn note_access(path: &Path) {
     }
 }
 
+/// Where `OK_FILE_LOG` writes, if it is set: `1` (or `-`, or `stderr`) means stderr, anything else is a file the
+/// lines are appended to. None when the switch is off, which is the default and costs one atomic read per open.
+fn file_log_sink() -> Option<&'static Option<PathBuf>> {
+    static SINK: std::sync::OnceLock<Option<Option<PathBuf>>> = std::sync::OnceLock::new();
+    SINK.get_or_init(|| std::env::var_os("OK_FILE_LOG").map(|v| {
+        let v = v.to_string_lossy().to_string();
+        if v.is_empty() || v == "1" || v == "-" || v == "stderr" { None } else { Some(PathBuf::from(v)) }
+    })).as_ref()
+}
+
+/// **Which files this process really opened from disk**, one line each, and nothing when the switch is off
+/// (`OK_FILE_LOG=1` for stderr, `OK_FILE_LOG=<path>` to append to a file).
+///
+/// A card's open resolves its data through the library's index, the card's own pack, the card directory and the
+/// installation, and from the outside the four look the same: the question "at run time, which tree did it
+/// actually read?" had no answer but file access times, which cannot tell one process from another -- a tree scan
+/// touched all 7351 archives in the same three minutes (B 線 2026-12-04). So this records the moment a real
+/// `std::fs` open happens, with the root it belongs to, not the moment a read is *asked* for: a path served from
+/// the library's index or a card pack never reaches a real open and must not be listed as if it had.
+///
+/// Repeats are kept: how many times an archive is opened is part of what one asks this for. Lines are prefixed
+/// `OKFILE` with what did it (`read`, `zip`, `map`, `entry`) so a log can be filtered.
+pub fn note_real_open(what: &str, path: &Path) {
+    let Some(sink) = file_log_sink() else { return };
+    let root = {
+        let fallback = FALLBACK.read().unwrap();
+        let n = normalize(path);
+        fallback.iter().find(|f| !f.root.as_os_str().is_empty() && n.starts_with(&normalize(&f.root)))
+            .map(|f| if f.installation { "installation".to_owned() } else { normalize(&f.root) })
+            // Not under any registered root. Which of the two reasons it is matters, and only this layer knows:
+            // `no-gamefs` means the gateway was not mapped at all for this open (a KK card's open takes the library
+            // down, oklib::without_library), so the read went straight to disk; `-` means the gateway was up and
+            // this path simply belongs to none of its roots.
+            .unwrap_or_else(|| if state().is_none() { "no-gamefs".to_owned() } else { "-".to_owned() })
+    };
+    let line = format!("OKFILE {what}\t{}\troot={root}", path.display());
+    match sink {
+        None => eprintln!("{line}"),
+        Some(file) => {
+            use std::io::Write;
+            // One handle behind a mutex, not an open-append-close per line: a card opens on nine threads at once
+            // and the first version let their appends interleave, so lines came out spliced into each other --
+            // which is the same kind of lying log as a budget that stops silently. Whole lines or nothing.
+            static OUT: Mutex<Option<std::fs::File>> = Mutex::new(None);
+            let mut out = OUT.lock().unwrap_or_else(|e| e.into_inner());
+            if out.is_none() { *out = std::fs::OpenOptions::new().create(true).append(true).open(file).ok(); }
+            if let Some(f) = out.as_mut() { let _ = f.write_all(line.as_bytes()); let _ = f.write_all(b"\r\n"); }
+        }
+    }
+}
+
 pub fn read<P: AsRef<Path>>(path: P) -> io::Result<Vec<u8>> {let _spot=crate::profile::spot("read");
     let path = path.as_ref();
     note_access(path);
-    let Some(st) = state() else { return std::fs::read(path); };
-    let Some(key) = logical(&st, path) else { return std::fs::read(path); };
+    let Some(st) = state() else { note_real_open("read", path); return std::fs::read(path); };
+    let Some(key) = logical(&st, path) else { note_real_open("read", path); return std::fs::read(path); };
     if is_cache(&key) { return Err(not_found()); }
     match st.mode {
         Mode::Record => {
+            note_real_open("read", path);
             let result = std::fs::read(path);
             match &result {
                 Ok(bytes) if is_unity(path, bytes) => record(&st, key, Entry::Model(crate::oklib::content_id(bytes), bytes.len() as u64)),
@@ -1049,7 +1104,7 @@ pub fn read<P: AsRef<Path>>(path: P) -> io::Result<Vec<u8>> {let _spot=crate::pr
             // The game's settings (shadow ramp, UncensorSelector) are the installation's when one is given, not the
             // ones the library recorded; a card being made carries them.
             if INSTALLATION_SETTINGS.contains(&key.as_str()) {
-                if let Some(bytes) = fallback_installation().and_then(|g| std::fs::read(g.join(&key)).ok()) {
+                if let Some(bytes) = fallback_installation().and_then(|g| { let p = g.join(&key); note_real_open("read", &p); std::fs::read(p).ok() }) {
                     overlay_file(&key, Entry::Data(bytes.clone()));
                     return Ok(bytes);
                 }
@@ -1062,6 +1117,7 @@ pub fn read<P: AsRef<Path>>(path: P) -> io::Result<Vec<u8>> {let _spot=crate::pr
             let absent = known.is_none() && proven_absent(&index, &key);
             drop(index);
             if let Some((real, _)) = fallback_path(&key, Some(false)) {
+                note_real_open("read", &real);
                 let result = std::fs::read(&real);
                 if let Ok(bytes) = &result { overlay_file(&key, content_entry(&real, bytes)); }
                 return result;
@@ -1082,6 +1138,7 @@ pub(crate) fn read_source<P: AsRef<Path>>(path: P) -> io::Result<crate::unity::S
     let direct = match state() { None => true, Some(st) => logical(&st, path).is_none() };
     if direct && std::fs::metadata(path).is_ok_and(|m| m.len() >= crate::unity::MAP_AT_LEAST) {
         note_access(path);
+        note_real_open("map", path);
         return crate::unity::SourceBytes::file(path);
     }
     read(path).map(crate::unity::SourceBytes::from)
@@ -1100,6 +1157,7 @@ pub fn installation_source(path: &Path) -> Option<crate::unity::SourceBytes> {
     let real = fallback_installation().map(|g| g.join(&key)).filter(|p| p.is_file())
         .or_else(|| fallback_path(&key, Some(false)).map(|(p, _)| p))?;
     note_access(&real);
+    note_real_open("map", &real);
     crate::unity::SourceBytes::file(&real).ok()
 }
 
@@ -1403,6 +1461,7 @@ pub fn open_zip<P: AsRef<Path>>(path: P) -> Option<Zip> {let _spot=crate::profil
     crate::mods::tree_trace_zip(path.as_ref());
     let path = path.as_ref();
     let open_real = |path: &Path, rec: Option<(Sink, String)>| -> Option<Zip> {
+        note_real_open("zip", path);
         let file = std::fs::File::open(path).ok()?;
         let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file)).ok()?;
         if let Some((sink, key)) = &rec {
@@ -1512,6 +1571,9 @@ struct PendingEntry<'a> { real: &'a Path, name: &'a str, key: &'a str, index: us
 
 impl PendingEntry<'_> {
     fn load(&self) -> Option<Vec<u8>> {
+        // The library had the archive's entry list but not this entry's bytes, so the real archive is opened for
+        // it: that is a real read of whichever tree holds it, and the point of `note_real_open`.
+        note_real_open("entry", self.real);
         let bytes = std::fs::File::open(&self.real).ok()
             .and_then(|f| zip::ZipArchive::new(std::io::BufReader::new(f)).ok())
             .and_then(|mut z| { let mut f = z.by_name(self.name).ok()?; let mut v = Vec::with_capacity(f.size() as usize); f.read_to_end(&mut v).ok()?; Some(v) })?;

@@ -1501,10 +1501,66 @@ pub fn apply_body_shape_keys(
     apply_body_shape_keys_masked(skel,keys,shape_body,correct,sex,type_bone,nip_stand_rate,[[true;9];2])
 }
 
+/// The arm chain's **bone offsets**, for the three-way split on "our arms are ~5.5% short armpit-to-wrist"
+/// (B line, 11 of 12 KK cards, 2026-12-04). `OK_ARMLOG=1`; pure log, no switch that changes behaviour.
+///
+/// **Offsets, not world coordinates**: a segment's length is `|local_position|`, which needs no world
+/// transform, no camera, no `k` factor and no pose -- and the original side already dumps
+/// `local_position`/`local_scale` per bone, so the comparison becomes two tables subtracted. The effective
+/// length also needs the scale, because KK's body shape changes limb length by scaling `cf_s_*`, so the
+/// accumulated scale down the parent chain is printed next to it.
+///
+/// **Every line says which stage it is** (`stage=rest|final`, and `stage=abm` for the modifier values
+/// themselves). Without that this would repeat the mistake it exists to fix: `OK_SHAPE_DIAGNOSTICS`
+/// (`:1598` below) prints after `apply_dst` and `rebuild_worlds`, so it is the **final** stage, and reading
+/// it as "our rest skeleton" cannot tell "the rest is already short" from "shape shortened it".
+pub(crate) fn dump_arm_chain(skel: &Skeleton, stage: &str) {
+    if std::env::var("OK_ARMLOG").is_err() { return; }
+    const CHAIN: [&str; 14] = [
+        "cf_j_shoulder00_L", "cf_j_arm00_L", "cf_j_forearm01_L", "cf_j_hand_L",
+        "cf_s_shoulder02_L", "cf_s_arm01_L", "cf_s_arm02_L", "cf_s_arm03_L",
+        "cf_s_forearm01_L", "cf_s_forearm02_L", "cf_s_wrist_L",
+        "cf_d_shoulder_L", "cf_d_arm01_L", "cf_d_arm02_L",
+    ];
+    let by_name: std::collections::HashMap<&str, (i64, &crate::pose::Tf)> = skel.tfs.iter()
+        .map(|(id, tf)| (tf.name.as_str(), (*id, tf))).collect();
+    let mut found = 0usize;
+    for name in CHAIN {
+        let Some(&(_, tf)) = by_name.get(name) else {
+            // Said, not skipped silently: a name absent from this rig is a different fact from a name whose
+            // offset is zero, and the two would print identically if absent lines were dropped.
+            crate::profile::line(format!("OKARM stage={stage} name={name} ABSENT"));
+            continue;
+        };
+        found += 1;
+        // The accumulated scale of the parent chain, which is what turns an offset into a drawn length.
+        let mut acc = [1.0f32; 3];
+        let mut walk = tf.parent;
+        let mut hops = 0usize;
+        while let Some(id) = walk {
+            let Some(p) = skel.tfs.get(&id) else { break };
+            for c in 0..3 { acc[c] *= p.scale[c]; }
+            walk = p.parent;
+            hops += 1;
+            if hops > 128 { break; } // a cycle must not hang the dump
+        }
+        let len = (tf.pos[0] * tf.pos[0] + tf.pos[1] * tf.pos[1] + tf.pos[2] * tf.pos[2]).sqrt();
+        crate::profile::line(format!(
+            "OKARM stage={stage} name={name} local_pos={:.6},{:.6},{:.6} |local_pos|={len:.6} \
+             local_scale={:.6},{:.6},{:.6} parent_acc_scale={:.6},{:.6},{:.6} parent_hops={hops}",
+            tf.pos[0], tf.pos[1], tf.pos[2],
+            tf.scale[0], tf.scale[1], tf.scale[2], acc[0], acc[1], acc[2]));
+    }
+    // The denominator, so "no OKARM line for that bone" cannot be read as "the chain is empty".
+    crate::profile::line(format!("OKARM stage={stage} found={found}/{}", CHAIN.len()));
+}
+
 pub(crate) fn apply_body_shape_keys_masked(
     skel:&mut Skeleton, keys:&HashMap<String,Vec<Keyframe>>,shape_body:&[f32],correct:&[CorrectInfo],
     sex:i32,type_bone:i32,nip_stand_rate:f32, enabled:[[bool;9];2],
 ) -> [f32;3] {
+    // Landing ①: before anything in this function touches `skel`, so this is our rest.
+    dump_arm_chain(skel, "rest");
     if keys.is_empty() {
         eprintln!("ok-extract: cf_anmShapeBody missing");
         return [1.0; 3];
@@ -1591,6 +1647,15 @@ pub(crate) fn apply_body_shape_keys_masked(
     );
     }
     skel.rebuild_worlds();
+    // Landing ③: after `apply_dst` and `rebuild_worlds`, i.e. everything **this function** does.
+    //
+    // **The stage is `after_shape`, not `final`** — corrected 2026-12-04, the same day this was added and one
+    // turn after the comment above warned about exactly this. ABMX runs *after* the body shape
+    // (`session.rs:2271` then `:2278`; `:2903` then `:3001`/`:3022`), so a dump here has not seen it. Calling
+    // it `final` cost a retracted reading within the hour: c01's accumulated parent scale is 0.888 here while
+    // the original's is `0.888 × 0.99 = 0.87912`, and that 0.99 is `cf_j_shoulder_L`'s ABMX scale, which had
+    // simply not been applied yet. Reported as "we are 1% long" before the name was checked.
+    dump_arm_chain(skel, "after_shape");
     let head_scale = skel
         .world_tf("cf_s_head")
         .map(|m| world_scale(&m))

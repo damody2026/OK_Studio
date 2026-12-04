@@ -1692,7 +1692,7 @@ fn builtin_mesh(path_id: i64) -> Option<ExtractedMesh> {
 
 /// unity_ColorSpaceDouble as compiled into a pixel program: 4.5948 (linear projects) when that literal is in the
 /// bytecode, else 2 (gamma projects add the colour to itself instead of multiplying).
-fn color_space_double(dxbc: &[u8]) -> f32 {
+pub(crate) fn color_space_double(dxbc: &[u8]) -> f32 {
     let linear = dxbc.chunks_exact(4).any(|w| (4.594_f32..4.596).contains(&f32::from_le_bytes([w[0], w[1], w[2], w[3]])));
     if linear { 4.594_793_8 } else { 2.0 }
 }
@@ -2777,6 +2777,51 @@ impl ParsedBundle {
         }
         self.memo_texture("texture_gpu_named",name,||self.texture_gpu_named_unity(name))
     }
+    /// Every shader property declaration in this bundle whose name contains `filter` (lowercased), as one line each:
+/// `shader=<runtime name> property=<name> type=<m_Type> flags=<m_Flags> def=<4 floats> desc=<m_Description>`.
+/// `m_Type` is Unity's `SerializedPropertyType`: 0 Color, 1 Vector, 2 Float, 3 Range, 4 Texture, 5 Int; for a Range
+/// the limits are `def[1]` and `def[2]`. A field that is missing prints as `-`, never as a zero.
+pub(crate) fn shader_property_declarations(&self, filter: &str) -> Vec<String> {
+    self.with_serialized(|files| {
+        let mut out = Vec::new();
+        for file in files {
+            for info in file.objects_of_type(48) {
+                let Ok(object) = unity_asset_decode::object::UnityObject::from_serialized_file(file, info) else { continue };
+                let shader = shader_runtime_name(&object);
+                let Some(props) = object.class.properties().get("m_ParsedForm").and_then(|v| v.as_object())
+                    .and_then(|p| p.get("m_PropInfo")).and_then(|v| v.as_object()).and_then(|p| p.get("m_Props"))
+                    else { continue };
+                for prop in uv_arr(props) {
+                    let Some(entry) = prop.as_object() else { continue };
+                    let Some(name) = entry.get("m_Name").and_then(|v| v.as_str()) else { continue };
+                    if !name.to_ascii_lowercase().contains(filter) { continue }
+                    let num = |key: &str| entry.get(key).and_then(|v| v.as_i64())
+                        .map_or_else(|| "-".to_owned(), |n| n.to_string());
+                    let def = entry.get("m_DefValue").map(|v| uv_arr(v).iter()
+                        .map(|f| f.as_f64().map_or_else(|| "-".to_owned(), |x| format!("{x}")))
+                        .collect::<Vec<_>>().join(","))
+                        // Older forms spell the four defaults as separate fields.
+                        .unwrap_or_else(|| (0..4).map(|i| entry.get(&format!("m_DefValue[{i}]"))
+                            .and_then(|v| v.as_f64()).map_or_else(|| "-".to_owned(), |x| format!("{x}")))
+                            .collect::<Vec<_>>().join(","));
+                    // **What a `SetTexture(prop, null)` draws.** The original assigns null unconditionally when the
+                    // list has no row for an id (`ChaControl.cs:3494` returns null, `:3457` sets it anyway), and
+                    // Unity then substitutes the property's *declared* default texture -- so the picture is decided
+                    // by this field, not by anything in the card. `m_DefTexture.m_DefaultName` holds it ("white",
+                    // "bump", "black", "gray", or empty for none).
+                    let deftex = entry.get("m_DefTexture").and_then(|v| v.as_object())
+                        .and_then(|t| t.get("m_DefaultName")).and_then(|v| v.as_str())
+                        .map_or_else(|| "-".to_owned(), |s| if s.is_empty() { "(empty)".to_owned() } else { s.to_owned() });
+                    out.push(format!("shader={shader}\tproperty={name}\ttype={}\tflags={}\tdef={def}\tdeftex={deftex}\tdesc={}",
+                        num("m_Type"), num("m_Flags"),
+                        entry.get("m_Description").and_then(|v| v.as_str()).unwrap_or("-")));
+                }
+            }
+        }
+        out
+    })
+}
+
     pub(crate) fn shader_pixel_dxbc_named(&self,name:&str)->Option<Vec<u8>> {self.memo("shader_pixel_dxbc_named",name,||self.shader_pixel_dxbc_named_unity(name))}
     pub(crate) fn texture_sampling_named(&self,name:&str)->Option<TextureSampling> {
         // Replay's local-texture directory intentionally excludes external
@@ -5646,10 +5691,11 @@ impl ParsedBundle {
                         }
                         if matches!(property,"_AnotherRamp"|"_GlassRamp"|"_Texture2"|"_Texture3"|"_liquidmask") || crate::KKUTS_EXTRA_TEXTURE_SLOTS.contains(&property) {
                             if let Some(sampling) = self.texture_sampling_named(name) {
-                                m.runtime_textures.insert(property.into(), [
+                                let v = [
                                     sampling.filter, sampling.wrap_u, sampling.wrap_v,
                                     i32::from(sampling.srgb), sampling.mip_count,
-                                ]);
+                                ];
+                                crate::clothes_texture::set_runtime_texture(&mut m.runtime_textures, property, v);
                             }
                         }
                     }
@@ -6018,6 +6064,146 @@ fn native_clothes_shader_abi_counterexamples() {
             }
             return;
         }}panic!("native create shader absent");
+    });
+}
+
+/// Every Shader in one bundle, by runtime name, with whether it carries the clothes-create pass layout.
+/// Needs an installed game, hence ignored:
+/// `OK_SHADER_BUNDLE=F:/Koikatsu/Koikatsu1/Koikatu/abdata/chara/mm_base.unity3d cargo test --release --lib
+/// dump_shader_names -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn dump_shader_names_of_bundle() {
+    let path=std::env::var("OK_SHADER_BUNDLE").expect("set OK_SHADER_BUNDLE to a .unity3d path");
+    let bytes=std::fs::read(&path).unwrap_or_else(|e|panic!("read {path}: {e}"));
+    let parsed=parse_bundle_ref(&bytes);
+    parsed.with_serialized(|files| {
+        let mut count=0;
+        for file in files {
+            println!("--- serialized unity_version={} objects_of_type(48)={}",file.unity_version,file.objects_of_type(48).len());
+            for info in file.objects_of_type(48) {
+                let Ok(object)=file.scene_object(info) else {println!("  (object failed to read)");continue;};
+                let name=shader_runtime_name(&object);
+                let create=clothes_create_shader_layout(&object).is_some();
+                println!("  {name}{}",if create {"   [clothes-create pass layout]"} else {""});
+                count+=1;
+            }
+        }
+        println!("total shaders={count} in {path}");
+    });
+}
+
+/// The verified ABI is KKS's, and **Koikatsu 1's same-purpose shader must be rejected**, not drawn with the KKS
+/// packer: KK's `Shader Forge/create_topN` has a 240-byte constant buffer (KKS: 256), two fragment subprograms
+/// behind a keyword, `_ColorMask_ST` at 96 (112), no `_PatternRotator*`/`_PatternOffset*`, and the five textures
+/// in another slot/sampler order. Needs both installed games, hence ignored:
+/// `cargo test --release --lib create_shader_abi_is_accepted -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn create_shader_abi_is_accepted_only_for_the_verified_one() {
+    // The accepted one comes from whatever this checkout reads in production (the shared library's copy, or
+    // `OK_TEST_GAME_ROOT`); the rejected one needs a Koikatsu 1 installation in `OK_KK_ROOT`, and the case is
+    // skipped without it. No machine's install path is written here (see `test_support`).
+    let kk=std::env::var_os("OK_KK_ROOT").map(std::path::PathBuf::from);
+    let mut cases=Vec::new();
+    if std::env::var_os("OK_TEST_GAME_ROOT").is_some() {
+        cases.push((crate::test_support::game_path("/abdata/chara/mm_base.unity3d"),"Koikano/create_topN",true));
+    } else {
+        println!("OK_TEST_GAME_ROOT unset: the accepted half of this gate was skipped");
+    }
+    if let Some(kk)=&kk {
+        cases.push((kk.join("abdata/chara/mm_base.unity3d"),"Shader Forge/create_topN",false));
+        // A missing name is not an accept either: KK carries no Koikano shader at all.
+        cases.push((kk.join("abdata/chara/mm_base.unity3d"),"Koikano/create_topN",false));
+    } else {
+        println!("OK_KK_ROOT unset: the Koikatsu 1 half of this gate was skipped");
+    }
+    let mut checked=0;
+    for (path,name,accept) in cases {
+        let game=path.display().to_string();
+        // Through gamefs, because without `OK_TEST_GAME_ROOT` the accepted one is served from the shared
+        // library rather than being a plain file on disk.
+        let bytes=crate::gamefs::read(&path).unwrap_or_else(|e|panic!("read {}: {e}",path.display()));
+        let parsed=parse_bundle_ref(&bytes);
+        let found=std::cell::Cell::new(false);
+        parsed.with_serialized(|files| {
+            for file in files {for info in file.objects_of_type(48) {
+                let Ok(object)=file.scene_object(info) else {continue};
+                if shader_runtime_name(&object)!=name {continue}
+                found.set(true);
+                assert_eq!(clothes_create_shader_layout(&object).is_some(),accept,"{game} {name}");
+            }}
+        });
+        println!("{game} {name}: present={} accepted={accept}",found.get());
+        if accept {assert!(found.get(),"{game} must carry {name}");}
+        checked+=1;
+    }
+    assert!(checked>0,"set OK_TEST_GAME_ROOT and/or OK_KK_ROOT for this test");
+}
+
+/// Why `clothes_create_shader_layout` accepts or rejects one named shader: the pieces it checks, printed.
+/// Needs an installed game, hence ignored:
+/// `OK_SHADER_BUNDLE=<…/chara/mm_base.unity3d> OK_SHADER_NAME="Shader Forge/create_topN"
+/// cargo test --release --lib dump_create_shader_layout -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn dump_create_shader_layout() {
+    let path=std::env::var("OK_SHADER_BUNDLE").expect("set OK_SHADER_BUNDLE");
+    let want=std::env::var("OK_SHADER_NAME").expect("set OK_SHADER_NAME");
+    let bytes=std::fs::read(&path).unwrap_or_else(|e|panic!("read {path}: {e}"));
+    let parsed=parse_bundle_ref(&bytes);
+    parsed.with_serialized(|files| {
+        for file in files {for info in file.objects_of_type(48) {
+            let Ok(object)=file.scene_object(info) else {continue};
+            if shader_runtime_name(&object)!=want {continue}
+            println!("=== {want} in {path} (unity {})",file.unity_version);
+            println!("accepted by clothes_create_shader_layout: {}",clothes_create_shader_layout(&object).is_some());
+            let Some(parsed_form)=object.class.properties().get("m_ParsedForm") else {println!("no m_ParsedForm");return};
+            let Some(sub)=uv_obj(parsed_form,"m_SubShaders").map(uv_arr) else {println!("no m_SubShaders");return};
+            println!("subshaders={}",sub.len());
+            let Some(sub)=sub.first() else {return};
+            let passes=uv_obj(sub,"m_Passes").map(uv_arr).unwrap_or_default();
+            println!("passes={}",passes.len());
+            let Some(pass)=passes.first() else {return};
+            let mut names=HashMap::new();
+            for pair in uv_obj(pass,"m_NameIndices").map(uv_arr).unwrap_or_default() {
+                let a=uv_arr(pair);
+                let got=if a.len()==2 {a[0].as_str().zip(a[1].as_i64())}
+                    else {uv_obj(pair,"first").and_then(|v|v.as_str()).zip(uv_obj(pair,"second").and_then(|v|v.as_i64()))};
+                if let Some((name,index))=got {names.insert(index,name);}
+            }
+            let programs=uv_obj(pass,"progFragment").and_then(|p|uv_obj(p,"m_SubPrograms")).map(uv_arr).unwrap_or_default();
+            println!("fragment subprograms={}",programs.len());
+            let Some(program)=programs.first() else {return};
+            for key in ["m_GlobalKeywordIndices","m_LocalKeywordIndices","m_KeywordIndices","m_Samplers"] {
+                println!("  {key}: {}",uv_obj(program,key).map(|v|uv_arr(v).len()).map_or("absent".into(),|n|n.to_string()));
+            }
+            let cbs=uv_obj(program,"m_ConstantBuffers").map(uv_arr).unwrap_or_default();
+            println!("  constant buffers={} sizes={:?}",cbs.len(),
+                cbs.iter().map(|c|uv_obj(c,"m_Size").and_then(|v|v.as_i64())).collect::<Vec<_>>());
+            let bindings=uv_obj(program,"m_ConstantBufferBindings").map(uv_arr).unwrap_or_default();
+            println!("  cb bindings={} indices={:?}",bindings.len(),
+                bindings.iter().map(|b|uv_obj(b,"m_Index").and_then(|v|v.as_i64())).collect::<Vec<_>>());
+            if let Some(cb)=cbs.first() {
+                let mut rows:Vec<(String,i64,i64,i64)>=uv_obj(cb,"m_VectorParams").map(uv_arr).unwrap_or_default().iter().filter_map(|p|{
+                    let name=uv_obj(p,"m_NameIndex").and_then(|v|v.as_i64()).and_then(|i|names.get(&i).copied()).unwrap_or("?");
+                    Some((name.to_string(),uv_obj(p,"m_Index")?.as_i64()?,uv_obj(p,"m_Dim")?.as_i64()?,uv_obj(p,"m_Type")?.as_i64()?))
+                }).collect();
+                rows.sort_by_key(|r|r.1);
+                println!("  vector params ({}):",rows.len());
+                for (name,index,dim,ty) in rows {println!("    {index:>4}  dim={dim} type={ty}  {name}");}
+            }
+            let textures=uv_obj(program,"m_TextureParams").map(uv_arr).unwrap_or_default();
+            println!("  texture params ({}):",textures.len());
+            for p in textures.iter() {
+                let name=uv_obj(p,"m_NameIndex").and_then(|v|v.as_i64()).and_then(|i|names.get(&i).copied()).unwrap_or("?");
+                println!("    index={:?} sampler={:?} dim={:?}  {name}",
+                    uv_obj(p,"m_Index").and_then(|v|v.as_i64()),uv_obj(p,"m_SamplerIndex").and_then(|v|v.as_i64()),
+                    uv_obj(p,"m_Dim").and_then(|v|v.as_i64()));
+            }
+            return;
+        }}
+        println!("{want} not found in {path}");
     });
 }
 

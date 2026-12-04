@@ -2,21 +2,24 @@
 //! per-stage functions (Docs/OK_EXTRACT_REFACTOR_PLAN.md); the items it uses live in the crate root.
 use super::*;
 
-/// Whether the body's normal map rows are flipped before upload. Its own bundle map: yes (Graphics.Blit reverses
-/// our decoder's row direction). A card's MaterialEditor override: no, the same `flip_rows = !overridden` as every
-/// other MaterialEditor override path (head_body.rs, push.rs, accessories.rs). Until 2026-12-04 the body flipped the
-/// override too, so it sampled it upside down against the ME _MainTex: c01's two vertical lines were the map's
-/// alpha-0 gaps between islands (ERROR_LOG 2026-12-04, F group). `OK_ME_BODY_NORMAL_NOFLIP=0` brings the old flip
-/// back for comparisons (the E tree's arm of the same name, where =1 was the opt-in).
+/// Whether the body's normal map rows are flipped before upload. Its own bundle map: **yes** (`Graphics.Blit`
+/// reverses our decoder's row direction). A card's MaterialEditor override: **no**, the same
+/// `flip_rows = !overridden` as every other MaterialEditor override path (`head_body.rs`, `push.rs`,
+/// `accessories.rs`). Until 2026-12-04 the body flipped the override too, so it sampled it upside down against
+/// the ME `_MainTex`: c01's two vertical lines were the map's alpha-0 gaps between islands (F group,
+/// `cf10e0390`; ERROR_LOG 2026-12-04).
+///
+/// `OK_ME_BODY_NORMAL_NOFLIP=0` brings the old flip back, which is **the opposite sense from before this
+/// change**: the switch used to be the opt-in for not flipping, and not flipping is now the default. It is kept
+/// under the same name so the two trees have one switch, and because what a shot taken under it needs to say is
+/// "the old row order", whichever side of the default that is.
+///
+/// This is a function rather than an expression inside the job because the arms' gate has to measure **the arm
+/// selection**, not a hardcoded `true`: a gate that keeps comparing `rows(_, false, true)` against
+/// `rows(_, false, false)` would go on passing after the default moved, while the claim in its name
+/// ("the three arms are three different pictures") had stopped being about the arms at all.
 pub(crate) fn body_normal_flip_rows(from_material_editor: bool) -> bool {
     !from_material_editor || std::env::var("OK_ME_BODY_NORMAL_NOFLIP").is_ok_and(|v| v == "0")
-}
-
-/// The body's normal map in the runtime encoding (MaterialEditor's normal_convert), rows per `body_normal_flip_rows`.
-pub(crate) fn convert_body_normal_map(png: Vec<u8>, from_material_editor: bool) -> Vec<u8> {
-    let flip = body_normal_flip_rows(from_material_editor);
-    if from_material_editor { eprintln!("ok-extract: body normal me_override flip_rows={flip} bytes={}", png.len()); }
-    crate::clothes_texture::convert_runtime_normal_map_rows(png, false, flip)
 }
 
 /// Runtime APNG editing already owns the exact current card metadata. Reuse
@@ -38,6 +41,8 @@ pub(crate) fn extract_session_from_info(
     // together, reported once each); another card starts a fresh list, or a reader would go quiet about the second
     // card's slots because the first card had the same ids.
     if let Some(digest) = card_digest { crate::outfit_gaps::begin_card(digest); }
+    // The GUID-index refusal lines are a per-card budget, not a per-process one (`modsindex::begin_card_refusals`).
+    crate::modsindex::begin_card_refusals();
     let rig_key = |what: &str, mesh: &ExtractedMesh| card_digest.map(|d| format!("{d:016x}|{outfit}|{what}|{}|{}", mesh.name, mesh.path_id));
     if game_root.join("require_complete_mods").ok_is_file() {
         if let Some(card)=parsed_card.as_ref() {
@@ -91,7 +96,15 @@ pub(crate) fn extract_session_from_info(
     let mut active_shoe_meta: Option<(String, String, String)> = None;
     let mut manifest = Manifest::default();
     manifest.clothes_states = crate::unity::clothes_states();
-    manifest.shoes_type = crate::unity::requested_shoes_type();
+    // The card's own `ChaFileStatus.shoesType` (per game), not a flat 1: `card::worn_shoes_type` quotes the rule.
+    manifest.shoes_type = parsed_card.as_ref().map_or_else(crate::unity::requested_shoes_type, |c| crate::card::worn_shoes_type(c));
+    if let Some(c) = parsed_card.as_ref() {
+        // Which shoe is worn is not visible from the drawn part alone (both slots are category 112), and reading it
+        // off the wrong slot is how card 08's 上履き came out as another game's sneaker. One line, every open.
+        eprintln!("ok-extract: shoes slot {} ({}: saved shoesType {}, inner id {}, outer id {})",
+            manifest.shoes_type, if c.marker.trim() == "【KoiKatuChara】" { "KK" } else { "KKS" },
+            c.status_shoes_type, c.clothes_ids.get(7).copied().unwrap_or(-1), c.clothes_ids.get(8).copied().unwrap_or(-1));
+    }
     let mut parts: Vec<ManifestPart> = Vec::new();
     let mut skin_tint = [0.78, 0.56, 0.46, 1.0];
     let mut skin_sub = skin_tint;
@@ -298,6 +311,7 @@ pub(crate) fn extract_session_from_info(
         } else {
             (true, true)
         };
+        crate::pose::log_limb_correction_flags(pose.as_deref().unwrap_or(""), scene, arm, hand);
         crate::pose::apply_scene_limb_size_corrections(sk, arm, hand);
         if pose.as_ref().is_some_and(|state|
             crate::anim::clip_expression_bone_mode(game_root, state, scene))
@@ -594,14 +608,44 @@ pub(crate) fn extract_session_from_info(
         let seed = card.birth_day.wrapping_add(card.personality)
             .wrapping_add((card.voice_pitch * 100.0) as i32);
         let nail = card.nail_color;
-        adopt_uncensor_genitals(
-            &mut genital_sources, &game_root, card, crate::mods::UncensorGenitalKind::Penis,
-            is_penis_mesh, seed, skin_tint, skin_sub, nail, replaced_body, outfit,
-        );
-        adopt_uncensor_genitals(
-            &mut genital_sources, &game_root, card, crate::mods::UncensorGenitalKind::Balls,
-            is_balls_mesh, seed, skin_tint, skin_sub, nail, replaced_body, outfit,
-        );
+        // Read once, so the decision and the `visibleSonAlways=` column below are the **same value**, not two
+        // reads of the same input (a log field that re-reads what it reports is the shape that bites).
+        let visible_son = std::env::var("OK_VISIBLE_SON").ok();
+        // Whether each part shows is the card's and the configuration's answer, not something the presence of a
+        // configured default decides (`mods::genital_displayed_with`, from the plugin's own `OnReload`).
+        for (kind, is_kind, shown) in [
+            (crate::mods::UncensorGenitalKind::Penis, is_penis_mesh as fn(&str) -> bool, card.display_penis),
+            (crate::mods::UncensorGenitalKind::Balls, is_balls_mesh as fn(&str) -> bool, card.display_balls),
+        ] {
+            // **Says its three inputs, not just its answer.** Whether a card ends up with `o_dankon` depends on the
+            // card's own `DisplayPenis`/`DisplayBalls` (absent on most cards), the character's sex, and the
+            // installation's `Genderbender Allowed`; with none of them in the log, "it is drawn and the original
+            // does not draw it" could not be narrowed to which of the three disagrees (B 線 2026-12-04, c12).
+            // Two gates, not one. `DisplayPenis` is the plugin's; `fileStatus.visibleSonAlways` is the game's, and
+            // Studio sets it false for a freshly added card (`card::son_is_drawn` quotes the whole chain). Card 12
+            // says `DisplayPenis = true` and the original still draws no son, which neither `5bfc170b1` nor
+            // `ff1679445` could explain: this is the third path.
+            // Both kinds: `RefObjKey.S_Son` is the object named **`n_dankon`** (kk_decomp `ChaReference.cs:310`),
+            // the node `o_dankon` and `o_dan_f` both hang under, so the one gate covers the scrotum too.
+            // Both gates in one call, so the conjunction itself has a gate
+            // (`mods::the_genital_shown_decision_needs_both_gates`).
+            let displayed = crate::mods::genital_shown(
+                &game_root, kind, card.sex, shown, visible_son.as_deref());
+            crate::profile::line(format!("ok-extract: uncensor {kind:?} displayed={displayed} sex={} card={} \
+                genderbender={:?} visibleSonAlways={} candidates={}", card.sex,
+                shown.map_or("-".to_owned(), |v| v.to_string()),
+                crate::mods::uncensor_config_flag_of(&game_root, "Genderbender Allowed"),
+                crate::card::son_is_drawn_with(visible_son.as_deref()),
+                genital_sources.iter().filter(|m| is_kind(&m.name)).count()));
+            if !displayed {
+                genital_sources.retain(|mesh| !is_kind(&mesh.name));
+                continue;
+            }
+            adopt_uncensor_genitals(
+                &mut genital_sources, &game_root, card, kind,
+                is_kind, seed, skin_tint, skin_sub, nail, replaced_body, outfit,
+            );
+        }
     }
     profile_tick("uncensor genitals", t_mark); t_mark = Instant::now();
     genital_sources.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
@@ -667,20 +711,71 @@ pub(crate) fn extract_session_from_info(
         // (`body normal convert` was 232 ms at 8 threads against 9 ms at 1: the conversion is simply longer than the
         // masks stage it was hiding behind, and the masks stage shrinks with more threads while it does not).
         // `OK_LATE_BODY_NORMAL=1` starts it at the old place instead, so one binary can run both arms.
-        // The card's MaterialEditor normal map keeps its rows, the body's own map is flipped (`body_normal_flip_rows`).
-        let convert_body_normal = convert_body_normal_map;
         let start_normal_job = |mesh: &ExtractedMesh| {
-            let me = parsed_card.as_ref()
-                .and_then(|card| me_texture(Some(&card.me_tex), outfit, "body", None, mesh, "normalmap").map(|png| png.to_vec()));
-            let from_me = me.is_some();
-            let source = me.or_else(|| mesh.normal_map_png.clone());
+            // The three arms below are **positive controls for one picture question**, not settings: on five of the
+            // twelve KK cards a MaterialEditor `cf_m_body` `normalmap` override is the only thing those five share
+            // (crc f7252ce2…, 2048x2048, pixel(0,0) alpha 0; `--oklib me-tex` lists them), and brown patches appear on
+            // exactly those five. Whether the fault is applying the override at all, converting it, or the row flip
+            // cannot be told from a byte count, so each half can be taken away on its own and shot.
+            // `none`: ignore the override (the body's own map, as before the routing fix). `raw`: apply it with no
+            // conversion. `noflip`: convert without the row flip. Each says so, so a shot can never be mistaken for
+            // a default run.
+            let (skip_me, raw) = (std::env::var_os("OK_NO_ME_BODY_NORMAL").is_some(),
+                std::env::var_os("OK_ME_BODY_NORMAL_RAW").is_some());
+            // What the original does to this override is settled down to the shader it blits with (kk_decomp
+            // `MaterialEditorPlugin.cs:533`: `normal_convert` when alpha(0,0) is not ~1, which is these five cards)
+            // and that shader is the `(1, g, b, a)` these functions already do. What is **not** readable from the
+            // plugin is what its `Graphics.Blit` does to the values -- the destination is a plain `new RenderTexture`
+            // whose sRGB read/write follows the project's colour space, and a gamma shift on a normal map's G/B looks
+            // exactly like "wrong shading in patches". That candidate is shot with `OK_NORMAL_RAW=0`, the switch that
+            // already exists; it is deliberately not a fourth arm here, because with `normal_raw()` on such an arm
+            // would be byte-identical to the default (the arms test pins that down).
+            let from_card = (!skip_me).then(|| parsed_card.as_ref()
+                .and_then(|card| me_texture(Some(&card.me_tex), outfit, "body", None, mesh, "normalmap").map(|png| png.to_vec()))).flatten();
+            // **Which normal map the body ends up with, and where it came from.** It had no line at all, so a wrong
+            // one could only be described by its byte count (B 線 2026-12-04: "the same 4130457 bytes on five cards").
+            // The draw material's slot name is what the original asked for; `MaterialEditor` means the card overrode it.
+            let slot = mesh.mat.as_ref().and_then(|m| ["_NormalMap", "_NormalMask", "_BumpMap"].into_iter()
+                .find_map(|p| m.slot(p).filter(|n| !n.is_empty()).map(|n| format!("{p}={n}")))).unwrap_or_else(|| "-".into());
+            // The flip arm now names the **restored old order**, because not flipping became the default.
+            let flip_restored = body_normal_flip_rows(true);
+            let arm = if skip_me { " arm=OK_NO_ME_BODY_NORMAL" } else if raw { " arm=OK_ME_BODY_NORMAL_RAW" }
+                else if flip_restored { " arm=OK_ME_BODY_NORMAL_NOFLIP=0 (old flip restored)" } else { "" };
+            crate::profile::line(format!("ok-extract: body normal map from={} slot={slot} bytes={}{arm}",
+                if from_card.is_some() { "MaterialEditor" } else { "the body's own material" },
+                from_card.as_ref().or(mesh.normal_map_png.as_ref()).map_or(0, Vec::len)));
+            let me_override = from_card.is_some();
+            let source = from_card.or_else(|| mesh.normal_map_png.clone());
             let job = source.clone().map(|png| {
                 let pack = crate::oklib::current_pack_scope();
-                std::thread::spawn(move || { let _pack = crate::oklib::enter_pack_scope(pack); convert_body_normal(png, from_me) })
+                std::thread::spawn(move || {
+                    let _pack = crate::oklib::enter_pack_scope(pack);
+                    // Which arm ran, and the OUTPUT's hash. The line above this job prints the INPUT's length and
+                    // names the source, which is not the same measurement: the thing that has to be comparable
+                    // against the `_NormalMapForMatCap` landing (`note_normal_map` at `push.rs:415` /
+                    // `accessories.rs:847`, which hashes ITS output) is what this landing finally stores. Until
+                    // now only one of the two landings was instrumented, so "the same payload is treated two
+                    // ways" could not be read off a log at all -- the half-installed-instrument shape.
+                    let (arm_name, out) =
+                        if me_override && raw { ("me_override+raw: passthrough, NO conversion", png) }
+                        // `OK_ME_NORMAL_SRGB=1` reaches this landing too (2026-12-04): the same override also lands as
+                        // `_NormalMapForMatCap`, which takes an sRGB decision in `accessories.rs`, so leaving this one
+                        // out would give one run of bytes two treatments. With the switch off it is the same call as
+                        // before, `source_srgb` false.
+                        // `flip_rows` comes from `body_normal_flip_rows(true)`, so the default keeps the override's
+                        // own rows and `OK_ME_BODY_NORMAL_NOFLIP=0` restores the old flip. The three arms stay
+                        // three different outputs (RAW / old flip / default), which is what the arms gate asserts.
+                        else if me_override { (if flip_restored { "me_override: rows(false,true), old flip restored" }
+                                               else { "me_override: rows(false,false), the override's own rows" },
+                            crate::clothes_texture::convert_runtime_normal_map_me_override(png, flip_restored)) }
+                        else { ("bundle: convert_runtime_normal_map", convert_runtime_normal_map(png)) };
+                    crate::profile::line(format!("ok-extract: body normal map OUT arm={arm_name}"));
+                    crate::clothes_texture::note_normal_map("body", "_NormalMap", &out, false);
+                    out
+                })
             });
             (source, job)
         };
-        let mut body_normal_from_me = false;
         let start_late = std::env::var_os("OK_LATE_BODY_NORMAL").is_some();
         let (mut normal_source, mut normal_job) = if start_late { (None, None) } else { start_normal_job(mesh) };
         let t_body_tex = Instant::now();
@@ -784,7 +879,10 @@ pub(crate) fn extract_session_from_info(
                             mesh.runtime_textures.remove("_DetailMask");
                         },
                         1 => mesh.line_mask_png = Some(png.to_vec()),
-                        2 => { mesh.normal_map_png = Some(png.to_vec()); body_normal_from_me = true; },
+                        // `OK_NO_ME_BODY_NORMAL` takes the override away here too, or the body would get it back
+                        // after `start_normal_job` left it out and the conversion arm would be shot by mistake.
+                        2 if std::env::var_os("OK_NO_ME_BODY_NORMAL").is_none() => mesh.normal_map_png = Some(png.to_vec()),
+                        2 => {},
                         _ => mesh.alpha_mask_png = Some(png.to_vec()),
                     }
                 }
@@ -801,8 +899,17 @@ pub(crate) fn extract_session_from_info(
             Some(job) => { let _ = job.join(); None }
             None => None,
         };
-        mesh.normal_map_png = converted.or_else(|| normal_now.map(|png| convert_body_normal(png, body_normal_from_me)));
+        mesh.normal_map_png = converted.or_else(|| normal_now.map(convert_runtime_normal_map));
         profile_tick("body normal convert", t_mark); t_mark = Instant::now();
+        // **The bytes the body actually ends up with**, so "this switch changed the picture" can be told from "this
+        // switch changed the body". `OK_NORMAL_RAW` only ever gates `source_srgb`, and the body's conversion passes
+        // `source_srgb = false`, so it cannot change this hash -- but that is a claim about code, and a hash is a
+        // measurement (B 線 2026-12-04 saw the torso change under `OK_NORMAL_RAW=0` and could not tell which
+        // texture moved).
+        crate::profile::line(format!("ok-extract: body normal map stored bytes={} fnv={:016x}",
+            mesh.normal_map_png.as_ref().map_or(0, Vec::len),
+            mesh.normal_map_png.as_ref().map_or(0, |p| p.iter().fold(0xcbf2_9ce4_8422_2325u64,
+                |h, b| (h ^ u64::from(*b)).wrapping_mul(0x1000_0000_01b3)))));
         if let Some(card)=parsed_card.as_ref() {apply_native_skin_draw_settings(game_root,mesh,card,outfit,true);}
         if let Some(s) = mesh.mat.as_ref().map(|m| m.shader.to_ascii_lowercase()) {
             if matches!(s.as_str(), "kkutsalpha" | "kkutsalpha_tess" | "kkussalpha") { body_blend = "translucent"; }
@@ -825,9 +932,29 @@ pub(crate) fn extract_session_from_info(
             // ChaControl.ChangeSettingNip / ChangeSettingUnderhair assign these
             // to the draw material after CreateBodyTexture. They use separate
             // authored UV channels and must not be baked into its MainTex.
-            if let Some((png, settings)) = load_catalog_display_texture(
+            // `load_catalog_display_texture` asks the catalogue by id and never looks at the card's KKEx resolves, so
+            // a nipple texture from a mod this installation lacks used to come out as the same-numbered vanilla one,
+            // while the original has 99999999 in that field and a null texture.
+            //
+            // **The project already ruled on this shape**: an id whose mod is missing does not get a same-numbered
+            // stand-in, because the number is a collision and not the thing (`69d6bb886` and the cross-category cut
+            // at `push.rs`'s `lookup_entry`). This is the same rule reaching a texture id. The decision rests on two
+            // measured things, not on a picture: the original's field holds `99999999` (`UniversalAutoResolver`'s
+            // three branches, replayed by `texture_id_taken_off`), and `nipId` is a registered property
+            // (`StructReference.cs:104`, category 423). `OK_NIP_SAME_NUMBER=1` restores the stand-in for an A/B.
+            crate::face_texture::note_registered_texture_ids(&vanilla, &mod_catalog, card, &guid_index);
+            let nip_taken_off = crate::face_texture::texture_id_taken_off(&vanilla, &mod_catalog, card, &guid_index,
+                423, card.nip_id, None);
+            let keep_stand_in = std::env::var("OK_NIP_SAME_NUMBER").as_deref() == Ok("1");
+            if nip_taken_off {
+                eprintln!("ok-extract: body nip id={}: the mod is not installed, so the original has 99999999 here \
+                    and its texture is null; {}", card.nip_id,
+                    if keep_stand_in { "OK_NIP_SAME_NUMBER=1: keeping the same-numbered catalogue row" }
+                    else { "we draw none either" });
+            }
+            if let Some((png, settings)) = (!nip_taken_off || keep_stand_in).then(|| load_catalog_display_texture(
                 game_root, &vanilla, &mod_catalog, 423, card.nip_id, "NipTex",
-            ) {
+            )).flatten() {
                 part.overtex_png = Some(png);
                 assign_display_texture_settings(part, "_overtex1", settings);
             }
@@ -848,6 +975,9 @@ pub(crate) fn extract_session_from_info(
                 part.overtex2_png.as_ref().map_or(0, Vec::len),
                 part.uv2.len(), part.uv3.len(), part.vertex_colors.len());
         }
+        // Every layer the body ends up with, hashed: the inventory the mottle hunt needs before any more arms
+        // (`clothes_texture::note_part_textures` says why).
+        if let Some(part) = session_parts.last() { crate::clothes_texture::note_part_textures(part); }
         seen_meshes.insert(mesh.name.to_ascii_lowercase());
         parts.push(ManifestPart {
             role: "body".into(),
@@ -1810,13 +1940,35 @@ pub(crate) fn extract_session_from_info(
                     entry.as_ref().map(|e| (&e.name, &e.main_data, e.category_no))
                 );
             }
-            let Some(entry) = entry else {
+            // A hairstyle the list cannot answer is not a bald head in the game: `ChaControl.LoadCharaFbxDataAsync`
+            // (kk_decomp `Assembly-CSharp/ChaControl.cs:8649`) falls back to the slot's default id, then to 0, and
+            // **draws** it -- `ChangeHairAsync:7000` passes `defId = {0, 1, 0, 0, 0}`, so the front hair's default is
+            // 1 and every other slot's is 0. A card whose hair mod is not installed wears the game's default hair
+            // (`cf_hair_idol_b_*`), which is what B 線 photographed; we left it bald (2026-12-04).
+            let fallback = entry.is_none().then(|| {
+                let default_id = if cat == 102 { 1 } else { 0 };
+                let hit = vanilla.get_slot(cat, default_id, default_id).cloned()
+                    .filter(|e| e.category_no == cat)
+                    .or_else(|| vanilla.get_slot(cat, 0, 0).cloned().filter(|e| e.category_no == cat));
+                if hit.is_some() {
+                    eprintln!("ok-extract: hair slot {hid} cat {cat} not in catalog: the game's default id \
+                        {default_id} is drawn instead (ChaControl defId)");
+                }
+                hit
+            }).flatten();
+            let had_entry = entry.is_some();
+            let Some(entry) = entry.or(fallback) else {
                 // Reported, not only printed: stderr does not reach the game's log, and a hairstyle that is simply not
                 // there has to say so (outfit_gaps.rs `report_empty_slot`).
                 crate::outfit_gaps::report_empty_slot(outfit, "hair", cat, hid, &guid, "", "no catalogue entry for it");
                 eprintln!("ok-extract: hair slot {hid} cat {cat} not in catalog");
                 continue;
             };
+            if !had_entry {
+                // The mod is still missing even though something is drawn: the player has to be told which one.
+                crate::outfit_gaps::report_empty_slot(outfit, "hair", cat, hid, &guid, "",
+                    &format!("no catalogue entry for it; the game's default hair ({}) is drawn instead", entry.id));
+            }
             if is_dummy_part(&entry.main_data, Some(&entry.name))
                 || is_dummy_part("", Some(&display))
             {
@@ -1829,14 +1981,19 @@ pub(crate) fn extract_session_from_info(
             set_selected_hair_gloss(&mut meshes, selected_hair_gloss.as_ref().map(|g|g.0.as_slice()), parsed_card.as_ref());
             set_hair_part_materials(&mut meshes,&card.hair_parts[i]);
             apply_me_material_copies(&mut meshes, &card.me_copies, outfit, role, Some(&property));
-            let name = if display.is_empty() {
-                entry.name.clone()
-            } else {
-                display
-            };
+            // Both names, never one standing in for the other. `display` is the sideloader resolve's name --
+            // the hair the card ASKED for -- while `entry` is what was actually drawn, which differs whenever
+            // the mod is absent and `:1916`'s ChaControl fallback put the game's default id here instead.
+            // Printing only `display` made this line name an asset that was never drawn, and it read as
+            // perfectly reasonable because "the hair the card wants" is exactly the name a reader expects.
+            // Swapping it for `entry.name` would only change which way it lies; two fields make it askable.
+            // `name` keeps its old meaning (the part's name downstream at `push_meshes`): this is a log fix,
+            // not a behaviour change.
+            let asked = if display.is_empty() { "-".to_owned() } else { display.clone() };
+            let name = if display.is_empty() { entry.name.clone() } else { display };
             eprintln!(
-                "ok-extract: extra hair id={hid} cat={cat} meshes={} name={name}",
-                meshes.len()
+                "ok-extract: extra hair id={hid} cat={cat} meshes={} drawn={} asked={asked} fallback={}",
+                meshes.len(), entry.name, !had_entry
             );
             push_meshes(
                 &mut parts,

@@ -13089,3 +13089,714 @@ C037 實測：`okId` 前後一致（`6efd50c6…0075`），嚴格開卡 ok。
     - 我们的缺陷与卡无关（12/12，含 arm00 是 1 的卡），出处是 Maker 场景的前臂修正 0.92（见上一条的更正），不是 c08 的卡值。
     - 另外，c08 的上臂两边相同（1.000000），可见我们套「只有 x 的 scale」的那一段在 arm00 上是对的。
   - c11 的肩是 **(1.03, 1, 1)**，不等向（`cf_j_arm00_L` 的 x 也是 1.03）。所以「c05、c08、c11 都是上臂或肩有不等向 scale 的卡」三张都成立；先前只写「1.03」读起来像等向，这里补齐。
+### 2026-12-04（e-cardload）每张女卡都挂上 `o_dankon`：把「用哪一个」当成了「要不要有」
+
+开卡对每张卡都呼叫 `adopt_uncensor_genitals`，里面只问「选哪一个」——卡自己的 `PenisGUID`，没有就用
+UncensorSelector 设定的 `Default Female Penis`。KK 安装那份设定写的是 `Random`，于是每张**女卡**都被
+挂上 `o_dankon`（log 里那句 `uncensor Penis random guid=animal42069.BPCartoonUncensor`），身体顶点数也
+一起被换。
+
+**原因**：少读了另一个栏位。照 UncensorSelector 自己的 `OnReload`（decomp
+`kk_decomp/plugins/KK_Plugins/KK_UncensorSelector/KK_Plugins/UncensorSelector.cs`）：
+
+    DisplayPenis = sex == 0;                                   // 先按性别给默认
+    DisplayBalls = sex == 0 || DefaultFemaleDisplayBalls;
+    …卡的 "DisplayPenis" / "DisplayBalls" 才覆写它…
+    if (!GenderBender && !InsideStudio) { 两个都强制回 sex == 0; }
+
+也就是说**女卡没写就是不显示**；`Default Female Penis` 回答的是「哪一个」，从来不是「要不要」。
+我们的 `CardInfo` 只解析了 `PenisGUID`／`BallsGUID`，没解析 `DisplayPenis`／`DisplayBalls`。
+
+**改成怎么做**：卡解析补上那两个布林（`None` 表示卡没写），判断集中在
+`mods::uncensor_genital_displayed`，默认与 genderbender 关掉时的强制都照原作。不显示时连既有的
+genital 网格一起移除，不只是不新增。
+
+**顺带更正一条我自己先前的推论**：计划里写「身体被换成 KKS 的 uncensor」——不是。KK 安装自己的
+设定就是 `Default Female Body = [Female] BP Innie Game`，而 KK 的 `mods` 里就有
+`[KK_UncensorSelector][Pussy] BP SAC Innie.zipmod`；比对是精确的 `[Female] <display>`，所以选到
+`bp.sac_innie` 是使用者自己的设定，6823 → 9048 个顶点是对的。专案的 `IndependentResources` 里根本
+没有 Innie 那颗。**在说「我们的资源外泄进去了」之前，先看那个游戏自己的设定档与 mods 目录。**
+
+**下一次的检查**：移植外挂行为时，**先在 decomp 里找到那个外挂的原始码**（`kk_decomp/plugins/` 下面
+有 `KK_Plugins`，UncensorSelector、BetterPenetration 都在），照它的 `OnReload`／默认值抄，不要从设定档
+的键名反推语义——`Default Female Penis` 存在不代表女卡要有阴茎。反面测试要用男卡：守门太宽时男卡会
+掉件（这次男卡的 `o_dankon`／`o_dan_f` 与基线逐项相同）。
+
+### 2026-12-04（e-cardload）KK 卡经 KKS 基础库开卡：CLI 修好的东西读卡器看不到，而且被默默顶替
+
+读卡器设了 `OK_BASE_LIBRARY`，`oklib::open_original_card` 只问「有没有库」，不问
+「这张卡是哪个游戏的、这个库是哪个游戏的」。于是 **KK 卡也走 KKS 基础库**：两个游戏的 id 列表是
+两份不同的列表，全裸的卡被画上 `cat 110 id 2`「スパッツ」，4 个头发槽变光头，而且**一个缺 mod 都没报**
+（B 线 2026-12-04 的原尺寸三联图）。同一张卡用 CLI 直接开（没有库）是对的，所以 A 线在 CLI 上验过的
+每一项在画面上都验不到。
+
+**成因是走库时拿了 KKS 的 list**：库是从 `d:/koikatusunshinezz/mods`（7351 个 archive）建的，
+`cat 110 id 2`「スパッツ」来自 **KKS 的 list，KK 根本没有这个 id**，`kks.backport.clothes` 也在
+`Tools/base_library_shared_mods.txt` 里、建库时就转进库了。所以 KKS 的东西是**建库时**进来的。
+
+**这里我自己讲过头了一次，留着当教训**：我实测库的 `mods_index.db` 里**有**这些 KK 卡要的第三方
+GUID（`enimaroah.TwilekHead`、`aahair001`、`yamadamod.acchairP`），就写成「顶替是拿 KKS 树的
+archive 回答 KK 卡的 GUID」。**那是我加的因果，不是我量到的东西**：我只用 `Select-String` 查了索引
+档的内容，没有跑任何会取档的路径。B 线拿改前的读卡器 log 反过来量，这三个 GUID 开卡时都印成
+`OKMODS unanswered`（`guid_archive` 只在这次开卡的视图里挑候选，KK 路线的视图是 KK 安装的 mods 加
+卡片目录，挑不到那棵 KKS 树），两件都真而且不矛盾（计划「一之二之二」，B 线 `6497864e5`）。
+**查档案内容不等于量执行时用了什么。**
+
+不过那三个留着的全局状态仍然要关，而且是独立的理由：store 与 gamefs 在两次开卡之间不关
+（`ensure_library`），gamefs 的 Replay 会用库录好的索引回答档案读取，`modsindex::serves` 可能拿库的
+GUID 索引去回答另一棵树的 GUID。只把入口判对、不关这三个，就得靠「视图里挑不到」这个间接性质保证
+安全，而那不是设计出来的保证。
+
+**改成怎么做**：卡的游戏看 PNG 后面的 marker（`card::card_is_kk`，`【KoiKatuChara】` 精确相等；
+`CharaSun`／`CharaSP` 都含有 `KoiKatuChara`，子串会把 Sunshine 也判成 KK），库的游戏看
+`oklib.json` 新增的 `game`（`convert` 写入）。不同游戏就 `without_library`：store、gamefs、
+fallback、narrow view 一起关掉，从卡自己的安装开，开完再装回去。`card_absent_mods` 同样改问安装。
+卡是 KK 而游戏目录指着 KKS 时不将就，明确失败并讲要改哪个设定。
+
+**下一次的检查**：
+- **「修好了」要分清是修在哪条路径上**。CLI 与读卡器开同一张卡走的不是同一条路（CLI 没有
+  `OK_BASE_LIBRARY`），所以 CLI 的 12/12 exit 0 从来不代表读卡器的画面对。要在**读卡器真正走的那条
+  组合**（有库 + 有游戏目录）下跑一次守门。这次的守门就是这样设计的：三个案例里有两个是反面测试。
+- **「关掉入口」不等于「关掉资料来源」**。库这种带全局状态的东西，判断加在入口只挡住一次呼叫；
+  要先把它留着的状态列出来（store、gamefs、fallback、narrow view、它的 GUID 索引），一个一个关。
+- 守门里一定要有**本家卡的反面测试**：只拒绝不回答的守门会让每一次普通开卡都掉到安装去，
+  而那会慢、也会绕过库。这次 KKS 卡的可见部件数（52,48,50,53,79,50,51）与改前逐项相同。
+
+### 2026-12-04（e-cardload）額度用完不能看起來像「沒有了」；兩個數字先問清各自的口徑再說誰錯
+
+兩件同一天、同一個形狀的事。
+
+**一、`OKMODS unanswered` 的 20 行上限是行程級的。** `modsindex::refuse` 的 `SAID < 20` 是整個
+行程的額度，c01 一張卡就用光，同一個行程後面開的卡一行都不印。那看起來就跟「這張卡沒有別的要報」
+完全一樣，B 線因此以為「每個行程只印第一張卡」。改成每張卡重設，而且**額度用完要印一行說額度用完、
+下一張卡開始時印上一張被吞掉幾個**。規則：**一個會安靜停止輸出的上限，和一個說謊的守門是同一種東西**
+——要嘛不設上限，要嘛讓它說出自己停了。
+
+**二、18 對 13 不是誰錯，是兩個問題。** 原作 Sideloader 對 c01 報缺 18 個 mod，我們開卡的
+`item missing` 報 13 行，當下被當成「我們少報了 5 個」。實際上：`card_absent_mods`（讀卡器畫面那條）
+問的是「整張卡點名的 mod 哪些這台機器沒有」，和原作同口徑，實測就是 18／c08 的 4，**逐項相同**；
+開卡的 `item missing` 問的是「這一套服裝哪個槽畫不出來」，只算這次開的那套、只算真的要載入的槽，
+本來就會少。拿後者和原作比是比錯對象。規則：**兩個數字不一樣時，先把各自的問題與範圍寫出來再判誰錯**，
+不然會去「修」一個本來就對的數字。
+
+（真正壞掉的是第三件事，已由路由那一刀修掉：`card_absent_mods` 走庫的 GUID 索引，而索引是從 KKS 樹
+建的，所以讀卡器只列 1 個。見計畫「一之六」。）
+
+### 2026-12-04（e-cardload）卡裡寫著的資料不等於那個遊戲會讀的資料；而且一條失敗的路可能被另一條備援翻成成功
+
+**一、`shoesType`（以及整個 Status 區塊）在 KK 是寫了不讀的死資料。** 我們一度從 KK 卡的 Status 讀
+`shoesType`，12 號因此落到外槽、外鞋是沒安裝的 mod，結果沒鞋，而原作畫的是內鞋 id 201。查
+`kk_decomp`：`LoadCharaFile` 的每個 overload 都是 `noLoadStatus = true`，`ChaFile.cs:255` 只有
+`!noLoadStatus` 才讀那個區塊，而整個遊戲**只有 `Studio/OICharInfo.cs:251` 傳 false**，那是從存好的
+Studio 場景讀角色、不是從卡讀。所以 KK 的人物卡 Status 永遠不會被那個遊戲讀到。改成整個區塊不讀，
+每個欄位停在「區塊不存在」的值，也就是 `ChaFileStatus.MemberInit()`。
+**規則：欄位在檔案裡存在，不代表那個遊戲會讀它。移植行為時要找到「誰讀它」，找不到讀的人就不要照它畫
+——那會發明一個原作任何入口都不會產生的畫面，沒有人能驗。** 相對地 Sunshine 會讀、讀完再強制自己的
+值（`kks_decomp/ChaFileStatus.cs:231`），所以同一個欄位兩個遊戲要分開處理。
+
+**二、靜態備援把路由的明確失敗翻成了「已載入3D」。** 路由那一刀讓 KK 卡在 KKS 遊戲目錄下明確失敗，
+log 也印了原因；但讀卡器在 session 開卡失敗時會退到舊的 CLI 靜態抽取（`OKGalleryWidget.cpp` 的
+`FinishPreparedPreview` → `OKExtractCard`），那條路沒經過 marker 判斷，於是 `ok` 變成 1、畫面畫出
+錯的角色，使用者看到的是成功（B 線實測，使用者自己的預設遊戲目錄）。
+**規則：加一道閘之後，要找出「同一個目的還有哪幾條路」，否則閘只擋住你剛好在看的那一條。**
+備援路徑特別危險，因為它的工作就是在失敗時接手——失敗的原因是「這張卡不該用這份資料」時，接手等於
+把拒絕變成錯誤的成功。修法是把判斷放在**兩條路共用的那一層**（這裡是 Rust 的 `extract_session` 入口），
+而不是指望每個呼叫點都記得擋；UE 那半另外再修一次，兩半互為保險。
+
+### 2026-12-04（e-cardload／B 線共同）「畫面上看起來像什麼」反推出來的機制，不要當事實轉述
+
+一天之內同一個形狀踩了四次，四次都是從截圖的外觀推出一個成因，再把那個成因當成量到的事實往下傳：
+
+1. **08 號「原作是深棕皮鞋」** —— 原作那雙其實是深色短襪 `o_socks_ankle`（socks id 14），過了 Studio
+   調色偏紫棕；`ct_shoes_inner` 是 active 但底下一個 renderer 都沒有。
+2. **「KK 有內鞋 cat 112、外鞋 cat 113 兩個分類」** —— 兩個鞋槽都是 cat 112
+   （`ChaControl.cs:8372`），差別只在 `fileStatus.shoesType` 決定畫哪一個物件。
+3. **「07 號臉上的黑框是 4 顆 `O_nosetama` 擺成的，我們沒畫」** —— 原作那 4 顆掛在
+   `a_n_wrist_L/R`、`a_n_knee_L/R`（`Card07.parts.tsv` 的 path 寫得很清楚，slot 00～03、各 290 頂點），
+   我們也掛在同樣四個 parent。臉上那塊黑是別的東西，到現在還沒指認出來。
+4. **我自己那條**：庫的 `mods_index.db` 裡有某些 GUID，就寫成「開卡時是拿 KKS 樹的 archive 回答的」
+   —— 我只查了索引檔的內容，沒跑任何會取檔的路徑。
+
+**規則**：報「原作有 X、我們沒有」或「原作的 X 是 Y」之前，**先把 X 在原作側的識別資料貼出來**
+（`parts.tsv` 的 path 與 mesh 名、`coord.tsv` 的槽與 id、或 decomp 的行號）。貼不出識別資料就只寫
+觀察本身（「頭部有一塊黑色區域對不上」），不要指名是哪個部件、也不要附帶一個機制。
+**外觀是觀察，部件是結論**，中間那一步要有資料。這條和既有的「判顏色一律看原尺寸圖，而且要知道那張圖
+有沒有過調色」、「active 不等於畫得出東西」是同一族。
+
+### 2026-12-04（e-cardload）寫 log 的工具自己會說謊：九條執行緒的附加會把行拼接起來
+
+`gamefs` 的 `OK_FILE_LOG`（記下這次開卡真的從磁碟開了哪些檔）第一版是每行開檔、附加、關檔。開卡在九條
+執行緒上跑，這些附加互相插進對方的行裡：行數看起來正常、每一行也都以 `OKFILE` 開頭，但一行的中段塞著
+另外整行，`root=` 後面跟著的是別人的路徑。要是只數行數、只看前幾行，這份 log 會被當成完整證據用下去。
+改成單一 handle 加 mutex（whole line or nothing），重量 malformed=0。
+
+**同一支工具還漏了庫**：庫的內容是靠 `activate` 裡那一個 `sources.okidx` 的 mmap 進來的，不走逐檔開啟，
+所以第一版的 log 裡庫一行都沒有——讀起來像「這次開卡從來沒用到庫」，而那正是這支工具要回答的問題。
+補了 `OKFILE index` 那一行才對。
+
+**規則**：一份「記錄發生了什麼」的 log，和一個守門一樣要有反面測試，而且反面測試要分成兩半——
+**關掉時真的什麼都不產生**（這支是：不設環境變數＝檔案不產生、零行），以及**開著時那些「沒有出現」的
+東西真的是沒發生，不是這支工具看不到**。前者好做所以常只做前者；漏記的來源在 log 裡和「沒發生」長得
+一模一樣，和「安靜停止輸出的上限」是同一種東西（AGENTS.md 2026-12-04）。寫這類工具時先問一句：
+**這條路徑上有沒有不走我這個函式的入口**（mmap、memory map、別的 crate 自己開檔）。
+
+### 2026-12-04（e-cardload／B 線）兩個量法量的不是同一個東西，卻被當成互相矛盾
+
+B 線量到「讀卡器主載入載了 8 個 `cf_o_top_china_*`」，我量到「12 張 KK ＋ 11 張 KKS 的
+`OKOUTFITS visible parts` 一個部件都沒有多出來」。兩個都是真的：那 8 個 mesh **一直都在** visible parts
+裡面，不是任何一刀新加的，所以我那個「改前改後相同」的回退量測對它完全不敏感。差一點就據此判「B 線看到
+的東西不存在」。
+
+**規則**：兩個量法給出看似衝突的結果時，先問**它們各自回答的是哪個問題**，再問哪一個能回答眼前這個。
+「改前改後相同」只能說「這一刀沒改變它」，不能說「它是對的」。一個長期錯著的東西在任何前後對照裡都是
+綠的——這和「守門在 checkout 裡永遠是綠的」是同一族。
+
+成因是 `ChaListCatalog::get_slot` 的跨分類作答：這個分類沒有那個 id 時，它回「有那個 id 的最小分類」。
+頭側配件 `cat 123 id 216` 缺 mod，清單裡只有上衣有 216，於是整組旗袍被穿上（貼圖是 148 bytes 的空白圖）；
+08 號的腰部配件 `cat 126 id 61` 變成前髮 `cat102 サイドカール`，就是 B 線看到的 `cf_hair_f_26_00`。兩個
+配件呼叫端本來就濾掉跨分類答案，預取那一趟沒有——**濾在呼叫端就得每個呼叫端都記得**，所以改到
+`lookup_entry` 裡。
+
+### 2026-12-04（e-cardload）儀器只裝了一半，它的沉默被當成「排除」
+
+B 線量到「唯一讓硬邊斑塊消失的是 `OK_NORMAL_RAW=0`」。我回它：那個開關只閘
+`clothes_texture.rs` 的 `source_srgb`，而我加的 `normal map role= name= srgb=` 那行顯示 c01／c04 整個開卡
+只有一張法線走那條路（`role=accessory name=on_head_ribonmid srgb=false`），**所以那個開關對這幾張卡是
+no-op**。這句話是錯的，而且是我自己的量測講出來的。
+
+那行 log 當時只裝在 `push.rs` 的衣服／配件法線轉換處。身體的 matcap 法線走的是
+`accessories.rs:837-849`（`apply_native_skin_draw_settings` 的 KKUTS 額外貼圖槽），那裡
+`srgb = is_override || …`——**卡片的 ME 覆寫一律是 true**。那一層從來沒有進過那行 log，於是 log 裡沒有
+它，我讀成「沒有這樣的貼圖」。補上一行之後量到：
+
+    c01／c04  o_body_a_NormalMapForMatCap srgb=true
+      預設            bytes=3587593 fnv=671567538c2eaa41
+      OK_NORMAL_RAW=0 bytes=4132742 fnv=62679825be76d8b3   ← 換了
+    c01／c04  body normal map stored fnv=f7b9f3e35e21b933   ← 兩臂相同
+    c07（無斑塊）     完全沒有 _NormalMapForMatCap 這一行，全部 srgb=false
+
+**規則**：「量不到」不等於「排除」——這條 AGENTS.md 已經寫著，這次踩的是它的一個特別難看的變體：
+**我自己的儀器的覆蓋範圍，就是我那個結論的全部依據，而我沒有先問它覆蓋到哪裡**。要說「這個開關到不了
+任何地方」之前，先列出那個開關在原始碼裡的每一個讀取點（這裡是 `normal_raw()` 的呼叫者），再確認量測的
+那行 log 裝在每一個之後。對照用的開關也一樣：`normal_raw()` 預設是 `map_or(true, …)`，所以
+`OK_NORMAL_RAW=0` 是把 2026-11-29 修掉的舊線性化**裝回去**，不是把新行為關掉——一個預設為 true 的
+env 開關，名字唸起來像「打開 raw」，實際上 `=0` 才是舊行為。
+
+副產品（量到的，還沒改畫面）：五張有斑塊的卡（c01／02／04／05／11）身上是**同一組 8 筆**
+`cf_m_body` 的 ME 貼圖覆寫，c07／c08 零筆；其中 `normalmap` 與 `normalmapformatcap` 是**同一張圖**
+（2048²、`crc=f7252ce2404e3272`、`a00=0`）。所以 `OK_NO_ME_BODY_NORMAL=1` 只拿掉了這張圖落地的兩個
+位置裡的一個，另一個照樣套上去——這就是「斑塊還在，只是形狀變了」。
+
+### 2026-12-04（e-cardload）`Copy-Item -Path` 把 `[` `]` 當通配符，安靜少複製一張卡
+
+準備 KKS 對照卡時用 `Copy-Item -Path <來源>\*.png`，再逐張改名成 `k01`…`k12`。來源裡有一個檔名含 `[`，
+PowerShell 的 `-Path` 會把它當**通配符**解析，匹配不到就**不報錯、不複製**，於是只有 `k02`…`k12` 共 11 張，
+而我在後面好幾輪的量測裡都寫「11 張 KKS 卡」，從來沒注意到原本該是 12 張。協調者要路徑時才查出來。
+
+**規則**：複製或讀取使用者提供的檔名一律用 `-LiteralPath`（`Get-Item`、`Remove-Item`、`Test-Path` 同理）。
+而且這是「**一個會安靜少做事的工具，長得跟『做完了』一模一樣**」的又一例（同日 `OKMODS unanswered` 的
+20 行行程級上限、`io.popen` 引號錯使 `image_diff` 全部失敗而解析退回 0）：數量對不對要自己數一次並和來源
+比，不能因為後續每一步都跑得過就當成輸入是全的。
+### 2026-12-04（e-cardload）一個按名字猜出來的掃描範圍，在 0 筆的時候長得跟「完整掃過」一樣
+
+查 `eyelineUpId` 那一格要知道 `Shader Forge/toon_eyew_lod0` 對一個 null 的 `_MainTex` 宣告換上哪張預設圖
+（`white` ⇒ 原作會畫出一塊實心眼線色；`black` ⇒ 原作是眼線整條不見，兩種結論的修法相反）。我用
+`--oklib shader-prop` 掃了 `chara/oo_base`、`mm_base`、`mt_eye*`、`mt_face*`、`custom`、`list`、`sprite`、
+`communication`，**0 筆**，於是回報「這支著色器的宣告我還沒找到」，並改拿我們自己移植的綁定表
+（`ForgeEyeWhiteLodBindings.inl`）當依據，還在報告裡用「bundle 掃不到」去解釋為什麼只剩那條較弱的證據。
+
+協調者先一步提醒：「掃不到不等於沒有宣告」。把範圍換成**整個 `chara` 樹（608 個 bundle）**之後，
+`toon_eyew_lod0` 有 6 筆、落在 3 個 bundle，`deftex` 全部是 `white`：
+
+    chara/bo_head_00.unity3d
+    chara/bo_head_50.unity3d
+    chara/54/chara_data_00.unity3d
+
+**`bo_head*` 從來沒進我的範圍，而眼線材質掛在頭上**——那是最該先掃的一個。原作 bundle 裡那四條宣告
+（`_Color` 0.5,0.5,0.5,1／`_MainTex` deftex=white／`_shadowcolor`／`_Cutoff` Range def 0.5 範圍 0..1）
+和我們移植的表**逐項相同**，所以那張表沒有走偏，但「只能靠移植的表」這個理由本身是假的。
+
+**規則**：一個**按名字猜出來的掃描範圍**，和一個完整的掃描，在輸出 0 筆的時候長得一模一樣。所以
+（一）報 0 筆一律寫成「我掃過的範圍是 X，這個範圍裡 0 筆」，不寫成「沒有宣告」；（二）先用最寬的範圍跑
+一次再收窄，不要用對命名的直覺去挑子目錄——猜錯的那一次不會有任何徵兆；（三）**不要拿「掃不到」去解釋
+為什麼改用較弱的證據層級**：那等於把自己的範圍漏洞升格成事實。這是同一族的第四個變體（同日：
+`-Include` 把 `*.inl` 列白、`OKMODS unanswered` 的行程級 20 行上限、`Copy-Item -Path` 的 `[` 通配符）。
+
+### 2026-12-04（e-cardload）從 log 的形狀反推機制：那條 log 自己的觸發條件也是量測的一部分
+
+查 `eyelineUpId` 時，c01 的 log 只印了 `head detail cf_o_eyeline_kage`、c09 印了 `cf_o_eyeline` 與
+`cf_o_eyeline_kage` 兩行。我據此寫成一個機制：「兩份材質吃同一個 id 但不同 key（`EyelineUpTex` 對
+`EyelineShadowTex`），所以各自判斷查不查得到，一份過一份不過」，並當成事實轉述給 B 線。
+
+去讀程式才發現不可能：`head_body.rs:395` 是 `let property = (cat==408).then_some(pupil_property)`，
+**cat 412 傳進去的是 `None`**，兩份材質走的是完全相同的判定。行數的差別來自**那條 eprintln 前面還有
+一個早退**（`:359` 一旦 Material Editor 給了這個部件 `_MainTex`，函式在 `:390` 就 return，根本走不到
+判定），而那正好就是真正的成因 —— ME 覆寫。所以我用「印了幾行」反推出的機制是錯的，而**它指向的
+那個欄位是對的**，這種「結論錯、方向對」最容易讓人把錯的機制留下來。
+
+**規則**：一條 log 的出現與缺席，量到的是「**執行到那一行的全部條件**」，不是那一行文字講的那件事。
+拿行數的差別去推機制之前，先把那條 log 之前的每一個早退與 gate 讀一遍 —— 否則等於把自己程式裡的
+控制流當成被測系統的性質。同一天的同族：`-Include` 把 `*.inl` 列白（找不到長得像不存在）、
+`OK_DIAG` 沒開使 `ME MainTex` 那行整批不印（12 張全 `(none)` 被讀成「沒有覆寫」）、按名字猜的掃描
+範圍在 0 筆時長得跟完整掃過一樣。
+
+**修法（已經用上，協調者收進 AGENTS.md）**：每一個「沒有」旁邊都要帶一個**非零的總數**當活性證明。
+例如要說「這張卡的眼線沒有 ME 覆寫」，就印 `ME MainTex role=head` 的**總筆數**：0 筆眼線而總數非 0
+才是量到的沒有，總數也是 0 則先懷疑仪器。c09 那一格就是這樣判成立的（總數 0、而同一輪 c01／c03
+印得出來），不是靠 grep 沒撈到。
+
+## 2026-12-04　同一段文字同時是兩個問題的答案，而我只為其中一個讀它
+
+斑塊查到一條機制：ME 覆寫的身體法線同時落進 `_NormalMap` 與 `_NormalMapForMatCap`，而我們
+matcap 那條路多做一次 `linear_to_srgb_u8`。算完發現那一行和槽上的 `srgb=1` 是自洽的一對
+（8-bit 往返誤差全 256 個值：worst 1.023/255、mean 0.3514/255），於是問題變成「我們到底該不該
+欠著色器一次 de-gamma」——也就是讓 matcap 落點存 raw、保留 sRGB 旗標，使著色器收到
+`srgb_to_linear(raw)`。我為它寫了 `OK_MATCAP_NORMAL_RAW`（預設關）、做了反面測試、也交給 B 線排拍。
+
+**那條假設在 2026-11-29 就被量過，而且是被當成 bug 移除的**：`16c6fbca2`
+「法線圖不再做 sRGB 解碼（修錯）：中性 128 以前被解成 y≈−0.57」。它帶著讀數——區域平均亮度
+A／B（C039 正面 77.9→107.8、C040 91.0→121.0、C037 137.0→152.6、C041 122.3→140.0）、
+68 張帶 ME 法線覆寫的會變／33 張沒有的不變、其中 24 張逐位元相同、噪聲底 ≤0.1——
+並留下回去的路 `OK_NORMAL_RAW=0`。我自己重算中性 128：raw 的 y = 0.0039，de-gamma 後
+y = **−0.5683**，和它寫的 −0.57 對上。所以那一臂是把一個量過之後被移除的東西裝回去，
+而且它和既有的 `OK_NORMAL_RAW=0` 實質重複。**開關已撤回，沒有提交。**
+
+**真正該記的不是「我重走了舊路」，是我為什麼沒看見**：那條記錄就在
+`SESSION_CACHE_REVISION` 的變更清單裡（`oklib.rs`，第 45、46 條），而**我在兩則訊息之前
+就把那兩條逐字貼出來過**——我讀它是為了另一件事（確認改 transform 必須把 revision 從 51 升到 52，
+否則暖快取會讓修法在別人機器上像 no-op）。**同一段文字同時是兩個問題的答案，我只為其中一個讀它，
+另一個就從眼前過去了。** 是協調者看著我貼的那兩行，問出「第 46 條的理由和你要做的方向相反」。
+
+所以規矩要寫成可執行的順序，而不是「要記得查」：
+
+- **`SESSION_CACHE_REVISION` 的變更清單是一本決策帳本**，不只是快取鍵的理由。它每一條都是
+  「某個輸出改過，而且當時有人判斷過」。**要動一個 transform 之前，先把那本帳從尾巴往前讀一遍，
+  找有沒有人已經在同一個機制上做過決定** ——這比 `git log -S` 便宜，因為它是人寫給後人看的摘要。
+- **而讀它的時機是「設計量測之前」，不是「落刀之前」**。我是在設計好量測臂、甚至交給 B 線之後才
+  被問到的；若那一臂真的跑了，就是一整趟 slot 換回一個 11-29 已經有的結論。
+- 一般化：**當一份資料因為別的原因被我引用時，順手問一句「它還回答了什麼我正在問的問題」。**
+  一段文字被引用過，不代表它被讀完過。
+
+同一天另記兩筆相關的：
+
+- **flip 那條候選**：B 線在 c06 上量到 noflip 對預設只有 mean 0.52（底 0.087），我據此設計的
+  B 臂本來要用它裁掉 flip ——**但 c06 的身體法線和那五張有斑塊的卡不是同一張圖**
+  （輸入 492396 vs `cf_body_00_base_n` 的 3539051）。我把一個「同機制、同圖」的對照設計成了
+  「同機制、不同圖」。**而同一張圖的現成資料指向另一個結論**：c04（輸入正是 3539051）開
+  `OK_ME_BODY_NORMAL_NOFLIP=1` 對預設 mean **4.78**、斑塊**還在、形狀變了**
+  ⇒ **翻轉在那張圖上確實看得見，但它不是斑塊的成因。**
+- **`_OKSourceNormalMap` 在 UE 側 0 命中**（`Plugins`＋`Source` 的 `*.cpp/*.h/*.inl`）⇒
+  身體 `_NormalMap` 落點的貼圖設定**完全是 UE 的預設，不是我們選的**。所以「身體是線性」不是
+  我們的決定；**靠別人的預設剛好對，和設對了，是兩件事**——前者會在 UE 換版本時無聲改變，
+  而且沒有任何測試會響。
+
+## 2026-12-04　一個相消關係在一個取樣層級上成立，我就當它處處成立
+
+斑塊的候選 (甲)「gamma 往返」我排除過，理由是：matcap 落點存 `encode(raw)` 而槽上 `srgb=1`，
+取樣器會 de-gamma 回來，**自洽的一對**，往返誤差全 256 個值 worst 1.023/255、mean 0.3514/255。
+那個讀數是對的。**而它只在 mip 0 成立。**
+
+`KKRuntimeMaterial.cpp:125` 的 mip 降採樣：`C<3 && S.SRGB && !S.EncodedMips ? SRGBToLinear[V] : V/255.`。
+matcap 落點的 `EncodedMips=true` 正是**關掉線性空間平均**的那一位 ⇒ 它在**已經 gamma 編碼**的位元上
+取平均，之後取樣器再 de-gamma 一次 ⇒ 著色器收到 `decode(mean(encode(x)))`；body 落點收到 `mean(x)`。
+decode 是凸的 ⇒ **matcap 的法線分量系統性偏低，偏差隨該處的局部變異數增大，mip 0 為零。**
+
+所以 (甲) 和「mip 色彩空間」**不是兩條候選，是一條**：相消失敗的地方正好就是採到 mip 的地方。
+我在一個層級上驗證了相消，就把它當成那條路徑的性質。寫成可執行的：
+**一個「兩步相消」的論證，要說它在哪些取樣狀態下相消** —— mip、放大縮小各是不同的狀態，
+而「mip 0 相消」和「處處相消」在只拍一張正面近照時長得一模一樣。
+
+### 我把一個轉述的推論當成讀數，而且是在同一天被提醒之後
+
+B 線給我的訊息說「大片落在正面平坦、近距離的區域，**所以 mip 這條在那些位置解釋不了**」。
+我接下來的第一句話是「B 線的回答把 mip 這條當成成因殺掉了」，然後就轉去查別的方向。
+
+**而那句話是協調者自己沒量過的推論，經 B 線轉述。** 協調者在同一輪就說了：
+「『正面放大區用 mip 0』那句話是我說的，而我沒量過 —— 現在當成未量」，並且把它變成一個
+帶正控的量測派下去。所以 mip 那條**沒有死，它在等一個量測**。
+
+這是「把推論當讀數接下來排工作」的第三次，而這次特別難看：**我自己才剛在同一天寫下
+「一條回報說查不到，先問它是怎麼知道的」**。規矩要補一條**關於轉述的**：
+**一條經第三方轉述的判斷，要問它的原始來源是讀數還是推論** ——
+轉述會把「我推測」磨成「我們知道」，而轉述者沒有說謊，它只是沒帶來源。
+做法：收到一條會讓我放棄一個方向的判斷時，回問一句「這是量到的還是推的」，再決定要不要轉向。
+
+### 兩個落點的不對稱，成因在一個分支條件上（量到的）
+
+`OK_TEXSET=1` dump `runtime_textures`，即 `ok_part_texture_settings` 讀的同一張 map（`ffi.rs:2532`）；
+放在 `lib.rs:1010`（CLI 與讀卡器開卡共用的那一點），所以這份讀數**不用起 Unreal、不佔 slot**。
+
+    OKTEXSET parts=22 entries=47
+    OKTEXSET 0 role=body name=o_body_a _NormalMap           MISS
+    OKTEXSET 0 role=body name=o_body_a _NormalMapForMatCap  filter=1 wrap=0,0 srgb=1 mip_policy=1
+
+成因在 `push.rs:410`：
+
+    mesh.normal_map_png = Some(if source_program || is_glasses {
+        mark_native_runtime_normal_texture(&mut mesh,"_NormalMap");   // 有紀錄：srgb=1, policy=1
+        normal_map_stored_png_from(png,srgb,!overridden,overridden,"_NormalMap")
+    } else { convert_runtime_normal_map_rows(png,srgb,!overridden) }); // 完全沒有紀錄
+
+而 `push.rs:525-528` 對 `_NormalMapForMatCap` 是**無條件**marking。兩個 stored-byte transform
+差的正好是 `normal_map_stored_png_from` 結尾那一次 `linear_to_srgb_u8`
+（`convert_runtime_normal_map_rows_effective` 是同一段少了那一行）。所以：
+
+| 落點 | stored bytes | 槽上的旗標 | 送到著色器（mip 0） |
+|---|---|---|---|
+| body `_NormalMap` | raw | 無紀錄 ⇒ UE `Linear=true` | `raw` |
+| `_NormalMapForMatCap` | `encode(raw)` | srgb=1, policy=1 | `decode(encode(raw)) ≈ raw` |
+
+**兩邊各自是自洽的一對，差的是「用哪一種表示法」** —— 而表示法的差別在 mip 0 看不見、在 mip>0 看得見。
+**所以最小的修法不是讓兩個不同的東西數值上相等，是讓兩個落點在同一張卡上用同一種表示法。**
+
+### 一個按設計如此的鍵，被我讀成懸空的鍵
+
+`_OKSourceNormalMap` 在 UE 側 0 命中是真的，而它**本來就不給 UE 讀**：
+`head_body.rs:222/246/332`、`push.rs:405/526`、`accessories.rs:838` 都在讀它，它是 Rust 內部的來源紀錄。
+那句話已經進了 `cdb0f986c` 的 commit message（「⇒ 身體落點的貼圖設定全是 UE 預設」）。
+**結論那一半後來另外量到了**（body 真的沒有紀錄，上表），**但那一句的理由是錯的**。
+規矩：**說一個鍵沒人讀之前，先問它是寫給誰讀的** —— 一個按設計不跨 ABI 的內部紀錄，
+它的 0 命中和一個懸空的鍵長得一模一樣，**而那個數字本身是對的**，所以比掃描範圍漏掉更難發現。
+
+### 又一次按名字猜範圍，這次猜的是模組
+
+我先讀 `KKPreviewActor.cpp`（預覽路徑）就要下結論，而那幾張卡走 **KKUTS**，
+落在**另一個模組** `KKRuntimePose/KKRuntimeMaterial.cpp`。兩個落點其實走同一個 `Add(...)`，
+差別在呼叫點的 query 前預設（`:306` body `Linear=true`／`:302` 泛用迴圈 `Linear=false`）——
+這件事在預覽路徑裡看不到。和「掃描範圍按名字猜出來」同一條，只是這次猜的是**模組**。
+
+### 一個提早結束的 run，和一個「開關關著所以不印」的 run，都印 0 行
+
+負控第一次跑出 0 行，而那趟 `LASTEXITCODE=1`（OK 卡超過體積上限而拒寫）。**那個 0 不是讀數。**
+正確順序是**先跑正控**（確認這條路徑到得了儀器），再跑負控，而負控必須自己 exit 0。
+和「exit 0 配空輸出等於沒跑」同族，**這次是 exit 非 0 配空輸出被當成「開關有效」。**
+
+### 我差點撤回一個正確的說法，而懷疑的前提是真的
+
+我說 matcap 的 `mip_policy=1` 是刻意的字面、和 `mip_count` 漏進 policy 是兩個缺陷。接著發現
+`_NormalMapForMatCap` **就在** `KKUTS_EXTRA_TEXTURE_SLOTS`（`lib.rs:283`）裡，而 `unity.rs:5694`
+對那張清單寫的是原始 `sampling.mip_count` ⇒ 兩個站都**能**寫這個鍵，而「字面 1」與「count 剛好＝1」
+在 dump 裡長得一模一樣。我本來要據此撤回。加上寫入者標籤再量：那一趟
+`unity:kkuts_extra_slot` 發火 25 次、**一次都不是這個鍵**，贏家是 `mark_native_runtime_normal_texture`。
+**懷疑的理由成立，不等於被懷疑的結論錯**；兩個站都能寫同一個鍵時，分辨的成本是一個標籤，
+不是一次撤回。last-write-wins 的 map 要查贏家，就印每一次寫入，最後一行就是答案。
+
+### `mip_count` 漏進 `mip_policy`：從推論變成讀數
+
+同一份 dump 裡那一欄出現 **7、8、9、10、11、12**（`_DetailMask`、`_ColorMask`、`_OKSourceNormalMap`、
+`_Texture2/3`、`_liquidmask`、`_overtex2`），而 UE 讀的是 `Raw.mip_policy == 1`
+（`KKRuntimeMaterial.cpp:273`）⇒ **那個旗標實際上在問「來源剛好只有一層 mip 嗎」。**
+寫入點是 8 處（`unity.rs:5664/5677/5694/5715/5769`、`extract.rs:644/2838`、`okmodel_view.rs:552`），
+只有 `extract.rs:2592` 寫 `i32::from(s.mip_count > 1)`。
+ABI 的契約寫的是「`mip_policy 1 = encoded-byte RenderTexture mips`」（`include/ok_extract.h`）；
+**那個字面 `1` 當初為什麼寫，查不到** —— 歷史在 2026-11-04 被壓平（`git log -S` 只到
+`a4f2c5fd1 OpenKoikatsu`），所以這裡寫明查不到，不補一個聽得通的理由。
+
+## 2026-12-04　一個欄位的意義：批次性的錯誤排除、權威對照表、以及同一個欄位的兩套慣例
+
+A 線（E 樹，KK 卡相容性）。四筆，共同點是**欄位的意義**，而傷害的形狀各不相同。
+
+### 一、把 `-1` 按字面讀，會造成**批次性**的錯誤排除
+
+`KKUTSBindings.inl:146-172` 的貼圖槽表第三欄，26 個槽裡 **11 個是 `-1`**。
+按字面讀成「沒綁 sampler ⇒ 不被取樣」是錯的：**它的意思是「這個槽沒有自己的 sampler 物件，
+取樣指令借別的槽的」**，借誰由 `KKUTSProgram.inl` 的 `TextureN.Sample(SamplerM, …)` 決定
+（例：`:106` 的 `Texture17.Sample(Sampler14, …)`）。整張借用表：
+
+```
+slot 12 _overtex2  → Sampler12（_overtex3 的）
+slot 14 _Texture2  → Sampler14（_NormalMapDetail 的）
+slot 15 _Texture3  → Sampler14
+slot 17 _NormalMap → Sampler14      ← 身體法線
+slot 18 _AlphaMask → Sampler14
+slot 19 _DetailMask→ Sampler13（_MainTex 的）
+slot 21 _ColorMask → Sampler13
+slot 22 _liquidmask→ Sampler13
+slot 23 _LineMask  → Sampler13
+slot 24 _RampGx    → Sampler13
+slot 25 _NormalMask→ Sampler13
+11/11 解出，零未判
+```
+
+**若按字面排除，會一次錯誤排除 11 個槽，而其中正好有身體法線。**
+⇒ 這是「一個欄位的意義本身就是一個未經量測的假設」會造成的最嚴重一種傷害：
+**不是算錯一個數，是一批東西被整批移出名單**，而移出之後名單看起來還是完整的。
+做法：**不確定一個欄位的意義時標未判，並且不拿它排除任何東西** —— 那是必要的分寸，不是保守。
+
+### 二、`wrap`／`filter` 那兩欄的權威對照表（連來源，給下一個人）
+
+兩邊都讀過才寫；先前協調者與我都曾**沒讀宣告就給它一個值**（協調者寫過「`wrap=1,1` 是 Repeat」
+並拿它當一個候選的一條腿；我寫「`wrap=1,1`（clamp）」時也只是按慣例推的）。權威來源是我們自己
+寫的 D3D11 映射，`Tools/ok-extract/src/clothes_gpu.cpp`：
+
+```cpp
+auto address=[](unsigned mode){return mode==0?D3D11_TEXTURE_ADDRESS_WRAP:mode==2?D3D11_TEXTURE_ADDRESS_MIRROR
+                                     :mode==3?D3D11_TEXTURE_ADDRESS_MIRROR_ONCE:D3D11_TEXTURE_ADDRESS_CLAMP;};
+sd.Filter=t.filter==0?D3D11_FILTER_MIN_MAG_MIP_POINT
+         :aniso>1?D3D11_FILTER_ANISOTROPIC
+         :t.filter==2?D3D11_FILTER_MIN_MAG_MIP_LINEAR
+         :D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+```
+
+⇒ **wrap：0=Repeat、1=Clamp、2=Mirror、3=MirrorOnce**（所以 `wrap=1,1` 是 **Clamp**）。
+⇒ **filter：0=Point、1=Bilinear（而且 mip 之間是 point）、2=Trilinear**。
+另一條獨立佐證：`clothes_texture.rs:21` `let wrap=if path.contains("clamp"){1}else{0};`
+與 `:143` `if sampling.filter==0 { …nearest… }`。
+
+**哪一邊的 enum**：值來自 Unity 的貼圖設定，而順序與 Unity 的 `TextureWrapMode`／`FilterMode` 相同；
+上面那張表是**我們**寫的 D3D11 對照。**兩邊剛好同義不代表我們讀的是對的那一張表** ——
+所以引用時要說「這是我們這側的編碼，映射在 `clothes_gpu.cpp`」，不要寫成「Unity 的 enum 是這樣」。
+
+### 三、同一個欄位有兩套慣例，而它讓值 `1` 變成無法判讀
+
+`runtime_textures` 的第五欄，ABI 定義是 **0／1 政策**（`include/ok_extract.h`：1 = encoded-byte
+RenderTexture mips），而 `KKRuntimeMaterial.cpp:273` 讀 `S.EncodedMips = (mip_policy == 1)`。
+全樹 **33 個寫入點**，而它們分成兩套：
+
+```
+傳原始 mip_count（把政策欄位當數量用）11 處：
+  catalog_textures.rs:845、extract.rs:2838、skin_source.rs:252、unity.rs:2406、
+  unity.rs:5664/5677/5683/5689/5740、tests.rs:181/184
+傳 0／1 政策（i32::from(mip_count > 1)）2 處：extract.rs:1637、extract.rs:2594
+```
+
+實測分布（c01，22 個部件，47 個條目，`OK_TEXSET`）：`0×1  1×21  7×5  8×1  9×1  10×4  11×9  12×5`
+⇒ **47 個裡 25 個 > 1。** 那 25 個都讀成 `EncodedMips=false`（碰巧對），
+**而真正的傷害是剩下 21 個 `1` 分不出「刻意的政策 1」與「洩漏的數量 1」** ——
+一張只有一層 mip 的貼圖會被讀成「已編碼 mips」。
+分辨的工具是寫入者標籤（`OKTEXSET-WRITE at=file:line`，`#[track_caller]`），
+matcap 那一問就是這樣判掉的。**先前我只點名 `unity.rs:5694` 一處，那太窄**：
+它是 11 處之一，而問題的形狀是**慣例分裂**，不是某一行寫錯。
+修法要連「那 21 個各自是哪一種」一起判 —— **把數量換成 0 或 1，各自是一個關於那批貼圖是什麼的主張。**
+
+### 四、身體法線的過濾來自一個我們從未供過的槽（忠實性問題，不只是線索）
+
+```
+量到（E 樹，c01，OK_TEXSET，活性：OKTEXSET-ALL 全樹 47 行）
+  body 的 _NormalMap 在我們的紀錄裡是 MISS
+  _NormalMapDetail 全樹命中 0（22 個部件，一個都沒有）
+  body 記錄 8 個槽 / KKUTS 槽表 26；8 個之中沒有 _NormalMapDetail
+程式
+  _NormalMap（slot 17）借 Sampler14 = _NormalMapDetail（slot 20）的
+  我們沒供的槽，UE 綁該槽宣告的預設（KKNativeSkin.cpp:82-85 → "white"，
+                                    預設名在 KKRuntimeSharedMaterial.cpp:99）
+```
+
+⇒ **身體法線的過濾與 wrap，來自一張預設白圖所在的槽** —— 既不是法線圖自己的設定，
+也不是我們交付的任何東西。
+**而這是一條獨立的忠實性問題**：原作跑的是同一支編譯後的程式，所以原作的 `_NormalMap`
+也借 detail 的 sampler；差別在**兩邊的「預設」各自是什麼狀態**，而那一半**未量**。
+
+**邊界要守住**：借用是**著色器程式**的事實（哪一道取樣指令用哪個 sampler 物件）；
+而**哪一份 sampler 狀態落到 Sampler14 上，是 UE 怎麼把 sampler 狀態綁到槽** —— 那是 UE 側，
+不在這一側斷言。
+
+### 五、程序上的兩筆
+
+1. **我在協調者說「不要落進計畫文件」之前已經落了並提交**（`7e2ad2cd6`，一之一百一十二，95 行）。
+   `Docs/KK_CARD_COMPAT_PLAN_20261203.md` 由協調者維護，兩棵樹同時改同一個檔會撞。
+   **時序上不算違規，但現在是事實**，所以主動報出來、並把要不要 revert 的決定交回去，
+   不自己動別人維護的檔。立案類的往後一律寫 `ERROR_LOG`。
+2. `cargo build` 與跑卡串成 `if ($?) { … }`，**那個閘靜默跳過了後半**，輸出只剩一行 `Finished`，
+   而那和「跑了但沒有東西可印」長得一模一樣。拆開重跑才拿到 22 行。
+   **一個條件閘的「沒輸出」和一個步驟的「沒執行」在終端上同形。**
+
+## 2026-12-04（續）　一個 dump 的值域：問不了的問題和「答案是否」同形
+
+A 線（E 樹）。這一則**先說哪幾筆已經落過檔**，免得看起來是漏了：
+
+```
+mip_policy 的洩漏（47 裡 25 個 >1、33 個寫入點裡 11:2 的慣例分裂）  ⇒ 已落，同日前一則本檔第三節
+KKPreviewActor.cpp:431 的錯注解（det=+1，兩次反射合成旋轉）          ⇒ 已落，計畫文件一之一百〇一第一節
+四筆重取樣點的可達性（okCh 閘門、fn tangents、FilterType::Up 近似命中）⇒ 已落，計畫文件一之九十七
+```
+
+下面兩筆：一筆是**更正我自己同日落的檔**，一筆是新的。
+
+### 一、更正：預設圖是 `bump` 不是 `white`（我同日落的那一節寫錯了）
+
+本檔同日第四節寫「我們沒供的槽，UE 綁該槽宣告的預設（`KKNativeSkin.cpp:82-85` → `"white"`）」。
+**`white` 是初值，而它在同一行就被覆寫了**：
+
+```cpp
+// KKRuntimeSharedMaterial.cpp:99 —— 決定預設圖的「名字」
+for(const auto& T:Textures){ … V.Default=TEXT("white");
+    for(const auto& P:Properties) if(V.Name==P.Name){ V.Default=P.DefaultTexture; break; } O.Textures.Add(V); }
+// KKNativeSkin.cpp:82-88 —— 只是「用」它
+if(const auto* Found=Textures.Find(Slot.Name))Texture=Found->Get();
+if(!Texture){ const FString Key=Slot.Dim==4?TEXT("cube"):Slot.Dim==3?TEXT("volume"):Slot.Default;
+              if(auto** Hit=Defaults.Find(Key))Texture=*Hit; else { …現造 1×1… } }
+```
+
+實際宣告（`GKKUTSProperties`，160 條，其中 29 條宣告非空 `DefaultTexture`）：
+
+```
+_NormalMap / _NormalMapDetail / _NormalMapForMatCap        -> bump
+_MatCap_Sampler / _overtex1,2,3 / _ColorMask / _DetailMask / _LineMask / _NormalMask -> black
+_MainTex / _RampGx / _1st_ShadeMap / _2nd_ShadeMap / …     -> white
+```
+
+⇒ 那條忠實性問題要改寫成：**身體法線的過濾／wrap 來自「綁著 `bump` 預設圖」的那個槽**
+（`_NormalMap` slot 17 借 Sampler14 = `_NormalMapDetail` slot 20 的，而 `_NormalMapDetail` 全樹 0 筆）。
+`bump` 是平坦法線，`white` 不是，**而兩者給 sampler 的狀態也不必相同** ⇒ 這不是措辭差別。
+分母：KKUTS 槽表 26 ＝ 8（有圖＋有紀錄）＋1（`_NormalMap`：有圖、無紀錄）＋17（無圖 ⇒ 宣告的預設）。
+
+**兩個歸屬也一起釘**：`:99` 設名字、`KKNativeSkin.cpp:82-88` 用名字（維度優先 cube／volume，
+否則用 `Slot.Default`，查行程級 `Defaults` 快取、沒有才現造）。**不是兩個並列的來源**，
+而我先前寫「`KKNativeSkin.cpp:82-85` → white」是**歸屬錯了**。
+
+**這一筆的形狀**：一個初值與它被覆寫後的值在**同一處**，而讀到初值會給出一個完全合理的答案 ——
+`white` 聽起來就像「沒給就給白的」。比讀到錯值難發現，因為沒有任何東西看起來不對。
+同日第二次（另一次是 `KKRuntimeMaterial.cpp:268`：struct 預設 `SRGB=true`，
+而下一句就用 `!Linear` 蓋掉它）。**同一天出現兩次 ⇒ 它不該靠記性避開**：
+報一個預設值／缺省行為時，要回答**四件** ——
+哪一個呼叫點傳了什麼 ／ struct 或初值是什麼 ／ 哪一個生效 ／ **這個欄位在我手上的 dump 裡可不可問。**
+
+### 二、新：同一個 property 可以被加兩次，而兩次的 `Linear` 相反
+
+```
+KKRuntimeMaterial.cpp:265  auto Add=[&](const FString& Property,const uint8* Bytes,int32 Length,
+                                        bool Linear=false,bool Clamp=false)
+KKRuntimeMaterial.cpp:268  S.SRGB=!Linear; S.WrapU=S.WrapV=Clamp?1:0;
+KKRuntimeMaterial.cpp:273  if(ok_part_texture_settings(...)==0){ …才覆寫 Filter/Wrap/SRGB/EncodedMips… }
+KKRuntimeMaterial.cpp:295  }P.Textures.Add({Property,Index});return true;        ← 沒有去重
+KKRuntimeMaterial.cpp:306  !Add(TEXT("_NormalMap"),V.normal_map,V.normal_map_len,true)   ← 專用欄位，Linear=true
+KKRuntimeMaterial.cpp:302  for(const auto& Name:…GetArrayField("shader_textures")){ …Add(Property,Bytes,Length) }
+                                                                                  ← 一個 Linear 都不傳 ⇒ false
+```
+
+⇒ 一個**同時**出現在專用欄位與 `shader_textures` 的 property，會被加兩次，而兩次的 `SRGB` 相反。
+分母（E 樹，c01，22 個部件，`OKTEXSET-FIELDS`）：
+
+```
+both≠0 的 7 個部件：_MainTex ×7、_DetailMask ×4、_NormalMap ×2
+  o_tang           both=3 ["_MainTex","_NormalMap","_DetailMask"]   _NormalMap=41730
+  on_head_ribonmid both=3 ["_MainTex","_NormalMap","_DetailMask"]
+  cf_O_canine / cf_O_tooth both=2 ；cf_O_namida_S/M/L both=1
+  body(o_body_a)   both=0 ⇒ 它的 _NormalMap 只在專用欄位 ⇒ 純走 :306 的 Linear=true
+```
+
+**法線類那兩個實例不同，要分開判**：
+
+```
+o_tang 的 _NormalMap           兩邊都有 ＋ 無 sampler 紀錄 ⇒ :273 不覆寫 ⇒ 兩份 SRGB 相反 ← 缺陷候選，1 個
+on_head_ribonmid 的 _NormalMap 兩邊都有 ＋ 有紀錄         ⇒ 兩份都被紀錄覆寫        ← 良性
+```
+
+⇒ **缺陷在「雙重加入 ＋ 缺紀錄」這個合取，不在「走錯通道」。** 只要有紀錄，雙重加入本身無害。
+**最終哪一份生效是 UE 側的**（`Textures` 那張表怎麼解同名項），不在這一側斷言。
+
+**而這一筆更正了我同日自己的描述**：我先前報「走 `shader_textures` 供法線圖而我們不送紀錄，1 筆」——
+數字對、範圍對，**而機制描述錯了**：`o_tang` 的圖**兩邊都有**，不是只走 `shader_textures`。
+錯的原因正是上面那條第四件：舊那一行的 size 查法是 `shader_textures.get(key).or(專用欄位)`，
+`shader_textures` 先命中 ⇒ **「專用欄位是空的」與「我從來沒看專用欄位」印出來一模一樣** ⇒
+我據此寫出的機制是錯的，而那一行本身不是錯的 —— **它的值域裡沒有這個問題。**
+新加的 `OKTEXSET-FIELDS`（提交 `9c4378dcc`）第一次就抓到了它。
+
+### 三、順手一筆：按名字列一個欄位，而它屬於另一個 struct
+
+把 `session.rs:735` 的 `pub color_mask` 列進「專用欄位」清單時 `E0609` 擋下來 ——
+那個同名欄位屬於**另一個 struct**，`SessionPart` 沒有它。
+編譯器這次抓到了，**而若它剛好存在、型別也對，就會變成一個描述錯對象的讀數**。
+注解裡寫明了為什麼不列它，否則下一個人會以為是漏了。
+
+## 2026-12-04（續）　守門的鏡頭、守門的分母、以及一個合取沒有守門
+
+A 線（E 樹，KK 卡相容性）。三筆，都是**守門自己**的問題。
+
+### 一、一個還原檢查，它的鏡頭把它該抓的東西濾掉了 —— 然後印出「通過」
+
+做反面測試要暫時改一行、跑完再還原。我的還原檢查是：
+
+```powershell
+$orig = Get-Content $p -Raw -Encoding UTF8          # 存檔前的內容
+Set-Content $p -Value $orig.Replace($good,$bad) -NoNewline -Encoding UTF8
+… 跑測試 …
+Set-Content $p -Value $orig -NoNewline -Encoding UTF8
+if((Get-Content $p -Raw -Encoding UTF8) -eq $orig){ 'RESTORE_OK' }   # ← 印了 RESTORE_OK
+```
+
+兩趟都印 `RESTORE_OK`，**而三個檔案真的被改了**：Windows PowerShell 5.1 的
+`Set-Content -Encoding UTF8` 寫的是**帶 BOM 的 UTF-8**，於是 `card.rs`、`extract.rs`、`mods.rs`
+的第一個位元組變成 `ef bb bf`。`git diff` 把它報成 `@@ -1 +1 @@` —— 三個共用檔各多一個第 1 行的改動。
+
+**檢查不會發火，因為 `Get-Content -Raw -Encoding UTF8` 在讀的時候就把 BOM 吃掉了。**
+它比對的是「BOM 被濾掉之後的兩份內容」，而那兩份的確相同。
+⇒ **一把尺的鏡頭濾掉了它該抓的那一樣東西，而濾完之後它印出的是「通過」。**
+這和「量測的解析失敗絕對不能產生一個通過的值」同族，差別在**這裡沒有失敗**：
+讀取成功、比對成功、結論錯 —— 沒有任何東西看起來不對。
+
+做法：**還原檢查比位元組，不比解碼後的字串**
+（`[System.IO.File]::ReadAllBytes` 的雜湊，或 `git diff --quiet -- <檔>`），
+而寫 Rust／文字檔一律用 `[System.IO.File]::WriteAllText($p,$t,(New-Object System.Text.UTF8Encoding $false))`。
+`rustc` 會跳過開頭的 BOM，所以**編譯不會抓到它**：這個改動能一路走到提交而沒有任何一步發火。
+
+**而它真的走到了**：回頭掃已追蹤的檔，`Tools/ok-extract/src/catalog_textures.rs` 的 HEAD blob
+開頭就是 `ef bb bf` —— 是我同日 10:03 的提交 `f20e673cc` 帶進去的，**而同一個 BOM 也進了那筆的
+提交訊息**（`git log` 顯示它的標題第一個字元前面多一個不可見的 U+FEFF）。
+共用檔，三組都讀；本輪一起剝除。提交訊息改不了（共用樹不改寫歷史），記在這裡。
+⇒ **所以這一條不是「差點」，是已經發生過一次而沒有人發現** ——
+沒有任何一步會對它發火：編譯過、測試綠、提交成功、`git diff` 只多一個第 1 行的改動。
+**BOM 是哪一個寫入方式加的**（讀到的，不是推的 —— 從本 session 的 transcript 把那條指令撈出來）：
+四處全部來自同一個手法 —— `Get-Content -Raw` → `-replace` → `Set-Content … -Encoding utf8` 的
+**整檔回寫**，用在「同一個樣式要改好幾處、`Edit` 的唯一匹配不好用」的時候
+（`catalog_textures.rs` 那次是 10:03 的六處 `say(…)` 同形替換）。
+**Windows PowerShell 5.1 的 `utf8` 就是帶 BOM，而 5.1 沒有 `utf8NoBOM`** ——
+所以這個參數在這台機器上沒有不帶 BOM 的寫法。往後整檔回寫一律
+`[System.IO.File]::WriteAllText($p,$t,(New-Object System.Text.UTF8Encoding $false))`。
+
+**`Docs/` 剩下的那些，帶分母**：`git -c core.quotePath=false ls-files 'Tools/ok-extract/src' 'Docs'`
+共 **2189** 個已追蹤檔，逐檔讀前三個位元組，**tested=2189、not_tested=0**，其中 **13 個帶 BOM**：
+`CARD_READER_GPU_PAGEFAULT_HANDOFF_20261120.md`、`CROWD_GPU_CLOCK_OPTIMIZATION.md`、
+`CROWD_LOW_ERRORS_SingleLowBatchR1_{0,11,50}.md`、`STREET_SOCIAL_COLLECTIBLE_TOPICS_{PLAN,VALIDATION}.md`、
+`STREET_SOCIAL_INPUT_DIALOGUE_VALIDATION.md`、`STREET_SOCIAL_SCENE_REPORT.md`、
+`STREET_SOCIAL_SHADOW_{INVESTIGATION,SUBMISSION}.md`、`StreetSocialCity/room-schedule.csv`、
+`TESTS_CLEANUP_20261007.md`。不是這條線帶的 ⇒ 不動、列後續。
+
+**而那個掃描第一次也有洞**：`git ls-files` 把非 ASCII 檔名用八進位轉義並加引號輸出
+（`"Docs/OK_MOD_S1_Rust\351\252\250\346\236\266.md"`），那不是真路徑 ⇒ `Test-Path` 連
+`-LiteralPath` 都報 `Illegal characters in path`，**兩個檔連測都沒測到，而它仍然印出一個 13**。
+`-c core.quotePath=false` 之後 tested 從 2187 變 2189，那兩個檔是乾淨的（`23 20 4f`），13 不變。
+⇒ **一個在某些輸入上出錯、而仍然印出一個數字的掃描** —— 和本節第一條同族：
+數字是對的，所以沒有任何東西看起來不對。每一個「N 個」旁邊要帶 tested／not_tested。
+（順帶：這一則的文字一度貼了那條提交訊息的原文去改檔，而工具層把 U+FEFF 擋了下來 ——
+一個會把不可見字元擋在指令外的閘，正是上面那個鏡頭該有的樣子。）
+
+### 二、守門紅了，而紅的是我的斷言 —— 一句從讀數推出去的概括
+
+新守門第一次跑就 `panicked … female Balls`。我斷言的是
+「女卡沒寫 `DisplayPenis`／`DisplayBalls` ⇒ 兩個部件都不顯示」，而測試用的 config 我自己寫了
+`Default Female Balls Display = true` —— **那個鍵為真時，一張沉默的女卡本來就該有 balls**
+（`mods.rs:1909-1910`，而既有守門 `genital_display_follows_…` 早就釘了這一條）。
+我注解裡還寫「這個鍵設 true 讓 balls 那一腿變成在問卡片的沉默」，**正好寫反**。
+
+分層：**12/12 實測（`Balls displayed=false`）站得住**，那份安裝的那個鍵是 false 或缺；
+**作廢的是我從它推出去的那句概括**（「女卡沉默 ⇒ 兩個都不顯示」只對那個鍵的一半成立）。
+⇒ 一個讀數與一句從它推出去的概括是兩件，而概括寫進斷言之後**守門會替你發現**它不成立 ——
+這一筆是守門做對了事，記下來是因為**我差一點反過來去改程式**。
+
+### 三、兩個合項各自有守門，合取沒有
+
+實際跑的決定是個合取（`extract.rs`）：
+
+```rust
+let displayed = mods::uncensor_genital_displayed(…) && card::son_is_drawn();
+```
+
+兩個合項各有一個守門（`mods::genital_display_follows_…`、`card::the_son_is_drawn_only_when_…`），
+**而兩個加起來不覆蓋合取**：把 `&& son_is_drawn()` 刪掉，兩個守門**都還是綠的**，而答案變了。
+⇒ 把合取抽成一個可注入的 `mods::genital_shown_with(config,kind,sex,card,visible_son)`，
+守門斷言合取本身，並對**兩側**各做一次反面測試：
+
+```
+拿掉 && son_is_drawn_with(…)        ⇒ FAILED at mods.rs:1996（男卡＋沒人要，應為 false）
+拿掉 genital_displayed_with(…) &&   ⇒ FAILED at mods.rs:1982（女卡＋有人要，應為 false）
+```
+
+女卡那一腿刻意給 `visible_son = Some("1")`：**第二個合項為真**，所以它只能是第一個合項否決的
+⇒ 那一腿說得出是哪一半做的事。給 `None` 的話兩個原因同時成立，而那和「分不開」是同一件。
+男卡＋沒人要那一腿是**唯一**會在少了第二個合項時發火的 —— 沒有它，這個守門就只是第一個合項的副本。
+
+順帶：`extract.rs` 的 log 原本在決定之外**再讀一次** `OK_VISIBLE_SON` 來印 `visibleSonAlways=`。
+今天不會說謊（同一個 env、同一個行程），而那一欄印的不是決定流過的那個值 ⇒ 改成讀一次存 local，
+決定與 log 都用它。

@@ -591,12 +591,45 @@ pub fn tree_scan_forbidden(mods_dir: &Path) -> bool {
     crate::oklib::active_dir().is_some() && (serves(mods_dir) || !available())
 }
 
-pub fn refuse(what: &str, detail: &str) {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static SAID: AtomicU64 = AtomicU64::new(0);
-    if SAID.fetch_add(1, Ordering::Relaxed) < 20 {
-        crate::profile::line(format!("OKMODS unanswered {what}: {detail} (library index; the tree is never walked on an open)"));
+/// The cap on `refuse`'s lines, and the reset point: a budget that ran out silently reads exactly like "this card
+/// has nothing more to report". Card 01 alone used all 20 and every card opened after it in the same process said
+/// nothing, which was taken for "only the first card reports" (B 線 2026-12-04). Reset per card by the open, and
+/// when the cap is reached, say so with the number suppressed instead of going quiet.
+/// Returns how many of the previous card's refusals the cap swallowed (0 when none), for the test.
+pub fn begin_card_refusals() -> u64 {
+    use std::sync::atomic::Ordering;
+    let said = SAID.swap(0, Ordering::Relaxed);
+    let suppressed = said.saturating_sub(REFUSE_CAP);
+    if suppressed > 0 {
+        crate::profile::line(format!("OKMODS unanswered: {suppressed} more of the previous card were not listed"));
     }
+    suppressed
+}
+
+const REFUSE_CAP: u64 = 20;
+static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn refuse(what: &str, detail: &str) {
+    use std::sync::atomic::Ordering;
+    let n = SAID.fetch_add(1, Ordering::Relaxed);
+    if n < REFUSE_CAP {
+        crate::profile::line(format!("OKMODS unanswered {what}: {detail} (library index; the tree is never walked on an open)"));
+    } else if n == REFUSE_CAP {
+        crate::profile::line(format!("OKMODS unanswered: {REFUSE_CAP} listed for this card, the rest are counted only \
+            (the count is said when the next card starts)"));
+    }
+}
+
+#[test]
+fn the_refusal_budget_is_per_card_and_says_how_many_it_swallowed() {
+    // One card over the cap: the excess is counted and said when the next card starts, never dropped silently.
+    begin_card_refusals();
+    for i in 0..(REFUSE_CAP + 5) { refuse("guid", &format!("test-{i}")); }
+    assert_eq!(begin_card_refusals(), 5, "the lines past the cap have to be counted");
+    // The counter-case: the next card starts with the whole budget again, and a card under the cap says nothing.
+    for i in 0..3 { refuse("guid", &format!("test-{i}")); }
+    assert_eq!(begin_card_refusals(), 0, "a card under the cap must not report a suppressed count");
+    assert_eq!(begin_card_refusals(), 0, "and twice in a row is still nothing");
 }
 
 /// What an id the GUID index cannot place actually is. Only `Missing` is a real gap -- a part the card asks for and

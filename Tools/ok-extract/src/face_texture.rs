@@ -916,6 +916,108 @@ pub(crate) fn face_detail_entry_for_property(vanilla:&ChaListCatalog,mod_catalog
         .cloned()
 }
 
+/// **The card names a mod for this texture id and this installation lacks it: has the original taken the id off?**
+///
+/// Sideloader's `ResolveStructure` runs over every registered property, and the face's `eyelineUpId` (category 412)
+/// and the body's `nipId` (423) are registered exactly like a clothing slot (kk_decomp
+/// `Sideloader.AutoResolver/StructReference.cs:53`, `:104`). With the GUID unresolvable it writes **99999999** in two
+/// of its three branches -- the id is not in that category's list at all (`UniversalAutoResolver.cs:1057`), or it is
+/// but the row's `MainAB` strips to a number, i.e. a plain vanilla item (`:1040`) -- and keeps the id only for
+/// "Missing mod detected but matching ID found" (`:1045`). `ChaControl.GetTexture` then finds no list row for
+/// 99999999 and returns **null**, so `ChangeTexture` does `mat.SetTexture(property, null)` (`ChaControl.cs:3458`,
+/// `:3489`): the material ends up with **no texture**, not with the prefab's own and not with the same-numbered
+/// vanilla one. That is what we were doing instead (09 號's upper eyeline and nipples, B 線 2026-12-04).
+pub(crate) fn texture_id_taken_off(vanilla:&ChaListCatalog,mods:&ChaListCatalog,card:&CardInfo,
+    guid_index:&std::collections::HashMap<String,PathBuf>,cat:i32,id:i32,property:Option<&str>)->bool {
+    let Some(r)=card.resolves.iter().find(|r|r.category_no==cat
+        && property.is_none_or(|p|r.property.eq_ignore_ascii_case(p))) else { return false };
+    // The mod is installed: it answers for itself, and none of this applies.
+    if r.mod_id.trim().is_empty() || guid_path(guid_index,&r.mod_id).is_some() { return false }
+    // `Lists.InternalDataList[category].ContainsKey(storedId)`: the id as it stands in the card's field.
+    match vanilla.get(cat,id).or_else(||mods.get(cat,id)) {
+        None => true,
+        Some(e) => crate::list::id_is_a_vanilla_coincidence_keyed(e,cat,crate::list::category_key_with_textures(cat)),
+    }
+}
+
+/// **The two registered properties 09号 hangs on, printed on every open whether or not anything is wrong.**
+/// The line above (`body nip id=...`) only speaks when a texture is taken off, and a line that appears only then
+/// cannot tell "the mod is installed" from "the card never named a mod" from "nobody asked" — the same shape as the
+/// instrument whose silence was read as a ruled-out cause (2026-12-04, `Docs/ERROR_LOG.md`). So: the id the card
+/// carries, the GUID it names for that category, whether that GUID is installed here, and what the original's field
+/// holds after `ResolveStructure` (`99999999` when it was taken off). `ours=` is what we draw with today.
+pub(crate) fn note_registered_texture_ids(vanilla: &ChaListCatalog, mods: &ChaListCatalog, card: &CardInfo,
+    guid_index: &std::collections::HashMap<String, PathBuf>) {
+    // `colors=` is the other half of the same question. When the id is taken off the original still calls
+    // `SetTexture(prop, null)` (`ChaControl.cs:3457`), Unity substitutes what the shader declares -- measured
+    // `deftex=white` for `Shader Forge/toon_eyew_lod0` in the game's own bundles (`bo_head_00`, `bo_head_50`,
+    // `chara/54/chara_data_00`) -- so `_MainTex` becomes opaque white and **the slot's `_Color` alone decides what
+    // colour the solid block is**. Both built-in substitutes are opaque, so "the texture went away" is never
+    // "nothing is drawn": white gives `1 * _Color`, black gives black. Printing the id without the colour cannot
+    // tell those apart, and the colour is a card field we already parse.
+    let fmt4 = |c: [f32; 4]| format!("({:.4},{:.4},{:.4},{:.4})", c[0], c[1], c[2], c[3]);
+    for (property, cat, id, colors) in [
+        // One id, two materials on the SAME renderer `rendEyelineUp` (`ChaControl.cs:4122/4123`), so it blanks both.
+        ("eyelineUpId", 412, card.eyeline_up_id,
+            format!("materials[0]._Color=eyelineColor{} materials[1]._Color=skinMainColor{}",
+                fmt4(card.eyeline_color), fmt4(card.skin_color))),
+        ("eyelineDownId", 413, card.eyeline_down_id,
+            format!("material._Color=eyelineColor{}", fmt4(card.eyeline_color))),
+        ("nipId", 423, card.nip_id, "-".to_owned()),
+    ] {
+        let row = card.resolves.iter().find(|r| r.category_no == cat);
+        let taken_off = texture_id_taken_off(vanilla, mods, card, guid_index, cat, id, None);
+        crate::profile::line(format!("ok-extract: registered id property={property} cat={cat} card_id={id} \
+            guid={} local={} rows={} installed={} original={} ours={id} colors={colors}",
+            row.map_or("-", |r| if r.mod_id.trim().is_empty() { "(empty)" } else { r.mod_id.as_str() }),
+            row.map_or(-1, |r| r.local_slot),
+            card.resolves.iter().filter(|r| r.category_no == cat).count(),
+            row.map_or("no-row".to_owned(), |r| guid_path(guid_index, &r.mod_id).is_some().to_string()),
+            if taken_off { "99999999".to_owned() } else { id.to_string() }));
+    }
+}
+
+#[cfg(test)]
+mod taken_off_tests {
+    use super::*;
+
+    /// The three branches of `ResolveStructure` for a texture id, and the two ways it does not apply at all.
+    /// **This predicate only reports today**: it is what tells the log the original has 99999999 in a field, and
+    /// nothing acts on it until a picture says what a null sampler draws.
+    #[test]
+    fn the_original_takes_a_texture_id_off_unless_a_matching_id_was_found() {
+        let row = |cat, id, main_ab: &str| crate::list::ListEntry { category_no: cat, id,
+            name: "x".into(), main_ab: main_ab.into(), ..Default::default() };
+        let mut vanilla = ChaListCatalog::default();
+        vanilla.by_id.insert((412, 5), row(412, 5, "chara/mt_eyeline_up_00.unity3d"));   // plain vanilla
+        vanilla.by_id.insert((412, 6), row(412, 6, "some/mod/pack_eyeline.unity3d"));    // a mod's own row
+        let mods = ChaListCatalog::default();
+        let card = |id: i32| CardInfo { resolves: vec![crate::card::ResolveInfo { mod_id: "8246asdf.GS_UpperEye".into(),
+            slot: id, local_slot: id, property: "ChaFileFace.eyelineUpId".into(), category_no: 412, name: "x".into() }],
+            ..Default::default() };
+        let absent = std::collections::HashMap::new();
+        // `guid_path` only counts an archive that is really there, so the "installed" case needs an existing file.
+        let installed = std::collections::HashMap::from([("8246asdf.GS_UpperEye".to_owned(),
+            std::env::current_exe().expect("the test binary's own path"))]);
+
+        // 1. the id is in no row of this category -> 99999999 (UniversalAutoResolver.cs:1057)
+        assert!(texture_id_taken_off(&vanilla, &mods, &card(9986), &absent, 412, 9986, None));
+        // 2. it is, and the row is a plain vanilla item -> 99999999 (:1040)
+        assert!(texture_id_taken_off(&vanilla, &mods, &card(5), &absent, 412, 5, None));
+        // 3. it is, and the row is not -> "matching ID found", the id stands (:1045)
+        assert!(!texture_id_taken_off(&vanilla, &mods, &card(6), &absent, 412, 6, None));
+        // Does not apply: the mod is installed, so it answers for itself.
+        assert!(!texture_id_taken_off(&vanilla, &mods, &card(9986), &installed, 412, 9986, None));
+        // Does not apply: the card names no mod for this category at all (a plain vanilla selection).
+        assert!(!texture_id_taken_off(&vanilla, &mods, &CardInfo::default(), &absent, 412, 9986, None));
+        // The category's own key is used, so a row of the *right* shape for another category is not mistaken for a
+        // plain vanilla one: `mt_nip_00` under category 412 does not strip to a number.
+        let mut odd = ChaListCatalog::default();
+        odd.by_id.insert((412, 7), row(412, 7, "chara/mt_nip_00.unity3d"));
+        assert!(!texture_id_taken_off(&odd, &mods, &card(7), &absent, 412, 7, None));
+    }
+}
+
 pub(crate) fn skin_catalog_texture(game:&Path,vanilla:&ChaListCatalog,mods:&ChaListCatalog,
     card:&CardInfo,guids:&std::collections::HashMap<String,PathBuf>,
     category:i32,id:i32,key:&str)->Result<Option<crate::skin_source::SkinTexture>,String> {

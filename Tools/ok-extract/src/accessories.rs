@@ -837,7 +837,15 @@ pub(crate) fn apply_native_skin_draw_settings(
                 let data = if matches!(slot, "_NormalMapForMatCap" | "_NormalMapa") && convert_normals {
                     let srgb = is_override || mesh.runtime_textures.get(&format!("_OKSource{}", slot.trim_start_matches('_'))).is_some_and(|s| s[3] == 1);
                     mark_native_runtime_normal_texture(mesh, slot);
-                    normal_map_stored_png(data, srgb, !is_override)
+                    let data = normal_map_stored_png_from(data, srgb, !is_override, is_override, slot);
+                    // **This one was invisible, and its silence was read as a ruled-out cause.** The body's matcap
+                    // normal takes the *same* MaterialEditor payload as `_NormalMap` on the five mottled cards
+                    // (crc f7252ce2), but here `srgb` is true for an override, so unlike `_NormalMap` it **does** go
+                    // through `OK_NORMAL_RAW`. The per-part line only existed at `push.rs`, so this layer never
+                    // appeared in it and "the switch reaches nothing" came out of an incomplete instrument
+                    // (AGENTS.md: 「量不出來」不等於「排除」).
+                    crate::clothes_texture::note_normal_map(role, &format!("{}{slot}", mesh.name), &data, srgb);
+                    data
                 } else if is_override { data } else { flip_png_v(&data).unwrap_or(data) };
                 mesh.shader_extra_textures.insert(slot.into(), data);
             }

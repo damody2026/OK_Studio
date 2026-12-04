@@ -95,12 +95,25 @@ fn remake_card_in_place(card:&std::path::Path)->Result<(),String> {
 }
 
 /// The mods an original card names that its open cannot find (oklib::card_absent_mods): 0 and the GUIDs one per line
-/// in `msg` (empty for none), -1 and the error.
+/// in `msg` (empty for none), -1 and the error. Asks the installation OK_GAME_ROOT names; prefer
+/// `ok_card_absent_mods_in`, which asks the one the open actually used.
 #[no_mangle]
 pub unsafe extern "C" fn ok_card_absent_mods(card:*const c_char,msg:*mut c_char,cap:i32)->i32 {
+    ok_card_absent_mods_in(std::ptr::null(),card,msg,cap)
+}
+/// `ok_card_absent_mods` against a named installation (empty or null: OK_GAME_ROOT, as before).
+///
+/// The caller must pass **the installation its open used** (`FOkSession::Open`'s effective game root). Without this the
+/// two answers come from different trees: a card kept inside another installation opens from that one (`bFromCard`)
+/// while this question went to the configured one, so the list the user reads on screen was about a tree their card
+/// never opened from (B 線 2026-12-04). A separate entry point rather than a changed signature, so the C++ that links
+/// the previous one keeps building (AGENTS.md: a change must not break another group's build).
+#[no_mangle]
+pub unsafe extern "C" fn ok_card_absent_mods_in(game:*const c_char,card:*const c_char,msg:*mut c_char,cap:i32)->i32 {
     let result=std::panic::catch_unwind(||{
         let card=cstr_opt(card).ok_or("card path missing")?;
-        crate::oklib::card_absent_mods(&installed_game_root(),std::path::Path::new(&card))
+        let game=cstr_opt(game).filter(|g|!g.is_empty()).map(std::path::PathBuf::from).unwrap_or_else(installed_game_root);
+        crate::oklib::card_absent_mods(&game,std::path::Path::new(&card))
     }).unwrap_or_else(|_|Err("card_absent_mods: panic".into()));
     match result{Ok(absent)=>{write_err(msg,cap,&absent.join("\n"));0},Err(e)=>{write_err(msg,cap,&e);-1}}
 }
@@ -1962,6 +1975,25 @@ pub(crate) unsafe extern "C" fn part_at(s: *mut OkSession, i: i32, out: *mut OkM
     let Some(p) = sess.parts.get(idx) else {
         return 1;
     };
+    // `OK_TEXABI=1`: the body `_NormalMap` as it crosses the ABI (the `normal_map` field below), hashed the same
+    // way over the same range as `clothes_texture::note_normal_map`, which prints where the stored PNG is made.
+    // Equal hashes mean nothing between those two points rewrote the picture -- on every path, including the ones
+    // no file-name scan would think to cover. Unequal means the bytes UE samples are not the bytes that dump
+    // described, and then a per-column sweep of the dumped PNG says nothing about what UE got.
+    // The two landings do not even cross here the same way: this is a pushed struct field, while the matcap slot
+    // is pulled by name in `ok_part_shader_texture`. Both are printed, because "the delivered bytes" has two
+    // addresses, and the dump at production is neither of them.
+    if crate::profile::var("OK_TEXABI").is_ok() {
+        let shown = |b: &Option<Vec<u8>>| b.as_ref()
+            .map(|v| format!("bytes={} fnv={:016x}", v.len(), crate::clothes_texture::png_fnv(v)))
+            .unwrap_or_else(|| "absent".to_owned());
+        // `shader_keys` is the denominator: it makes "no matcap normal pulled" a reading rather than an
+        // instrument pointed at the wrong field, and it is listed so a missing key is visible here too.
+        crate::profile::line(format!(
+            "OKTEXABI-PUSH {idx} role={} name={} normal_map[{}] png[{}] shader_keys={} keys={:?}",
+            p.role, p.name, shown(&p.normal_map), shown(&p.png), p.shader_textures.len(),
+            p.shader_textures.keys().collect::<Vec<_>>()));
+    }
     *out = OkMeshView {
         role: p.role_c.as_ptr(),
         name: p.name_c.as_ptr(),
@@ -2504,6 +2536,13 @@ pub unsafe extern "C" fn ok_part_shader_texture(s:*mut OkSession,index:i32,prope
     let Some(s)=sess_ref(s) else{return 1;};let Ok(name)=CStr::from_ptr(property).to_str() else{return 1;};
     let Some(png)=s.parts.get(index as usize).and_then(|p|p.shader_textures.get(name)) else{return 1;};
     if png.len()>i32::MAX as usize{return 1;}
+    // `OK_TEXABI=1`: the moment of delivery for every pulled texture, the matcap normal included. Printed here
+    // rather than where the bytes were made, because this is the pointer UE actually reads. Same hash, same
+    // range as `note_normal_map`, so the two can be compared directly.
+    if crate::profile::var("OK_TEXABI").is_ok() {
+        crate::profile::line(format!("OKTEXABI-PULL {index} name={name} bytes={} fnv={:016x}",
+            png.len(), crate::clothes_texture::png_fnv(png)));
+    }
     *out=png.as_ptr();*len=png.len() as i32;0
 }
 

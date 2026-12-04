@@ -994,6 +994,10 @@ pub(crate) fn extract_session(
     if !game_root.join("abdata").ok_is_dir() {
         return Err(no_abdata(game_root));
     }
+    // A card of the other game must not be extracted out of this installation, the same refusal the session path
+    // makes (`oklib::refuse_card_of_another_game`). This path is the reader's fallback when a session open fails,
+    // so without it the session's refusal came back as 「已載入3D」 with the wrong character drawn.
+    if let Some(card) = card_path { crate::oklib::refuse_card_of_another_game(game_root, card)?; }
     // Reject an invalid or missing card before touching an existing export.
     // Otherwise a mistyped path silently becomes the default character and
     // may also erase the previous card's OBJ/PNG files.
@@ -1006,6 +1010,14 @@ pub(crate) fn extract_session(
     let _card = crate::mod_forward::CardScope::new(card_path);
     let session = extract_session_from_info(game_root,card_path,outfit,out_dir,parsed_card);
     profile_tick("extract_session TOTAL", t);
+    // OK_TEXSET here rather than at the FFI's `session_open`, because this is the one point the CLI and a
+    // reader's open share: the dump can then be read without starting Unreal at all. Its own `parts=` line
+    // is what says whether it fired, so an open that bypasses this function reads as "no dump", not as "no
+    // records".
+    if let Ok(session) = session.as_ref() {
+        crate::clothes_texture::dump_runtime_texture_settings(&session.parts);
+        crate::skel_export::dump_uv_seams(&session.parts);
+    }
     session
 }
 
