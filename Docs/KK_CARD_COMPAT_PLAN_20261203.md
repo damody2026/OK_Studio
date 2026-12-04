@@ -3076,3 +3076,172 @@ KK 實際寫了什麼：
 探針改寫 `.texinfo.tsv`（含 `sameObject` 與 `sRGB`）的做法好 ——
 **把一次性的 eval 變成每次都有的輸出**；這和它上次拒絕把 mesh bbox 變成固定輸出不衝突：
 那一筆是一次性的，這一筆會重複用到。
+
+## 一之三十八　找到確定的缺陷：原作從來不轉 `NormalMapForMatCap`，我們轉了
+
+### 協調者派的矛盾檢查否掉了 #7（而且 A 線沒替它找理由保留）
+
+body 落點算出來的法線**在 `:331-333` 用的是同一組 `v11`／`v12`／`r3`**：
+
+```
+:331  r6.xyz = r2.yyy * v12.xyz
+:332  r2.xyw = mad(r2.xxx, v11.xyz, r6.xyz)
+:333  r2.xyz = mad(r2.zzz, r3.xyz, r2.xyw)      ← r3 = normalize(v10)
+```
+
+⇒ 座標換錯會**同時毀掉兩條鏈**，和「只傷 matcap」直接矛盾。
+
+**而第二個理由比第一個更強，連 shader 都不必讀**：座標換是全局的、會影響每一張卡，
+而斑塊只在 12 張裡的 5 張 ⇒ **一個全局的框架錯誤不可能是卡片相依的**。
+以後遇到「全局機制 vs 卡片相依症狀」可以直接拿它裁。
+
+#7 整條降級（cross 次序那半 A 線前一輪已自己撤回）。
+
+### 確定的缺陷：ME 的法線轉換是逐 property 的白名單
+
+```
+MaterialEditorPluginBase.cs:189  ConvertNormalMap(ref tex, propertyName, unpack)
+:195                             if (!NormalMapProperties.Contains(propertyName)) return false;   ← 不在清單就不轉
+:209-231                         轉換結果按來源貼圖快取（_convertedNormalMap，弱引用）
+MaterialEditorPlugin.cs:533      ConvertNormalMap(tex, unpack)
+:545-549                         IsUncompressedNormalMap(tex) ? normal_convert_opengl : normal_convert
+                                 → new RenderTexture(w,h,0)，所以轉過的是一個新物件
+MaterialEditorPlugin.cs:228-230  NormalMapProperties = { "NormalMap", "NormalMapDetail", "BumpMap" }
+```
+
+**`NormalMapForMatCap` 不在裡面。** 所以原作：`_NormalMap` 走
+`normal_convert`／`normal_convert_opengl` 變成新 RT；**`_NormalMapForMatCap` 原樣賦值、完全不轉。**
+
+而我們這側（`accessories.rs:837`）：
+
+```
+let data = if matches!(slot, "_NormalMapForMatCap" | "_NormalMapa") && convert_normals { … normal_map_stored_png_from(…) }
+```
+
+`convert_normals` 是 `material_editor_converts_normals`（`clothes_texture.rs:710`）讀 ME config 的
+**全局** `Convert Normal Maps`。
+
+> **原作：matcap 法線不轉。我們：只要那個全局開關是 true 就轉。**
+> **我們用一個全局開關決定要不要轉，而原作是按 property 名的白名單。**
+
+這正是「差在**我們解出來的 matcap 法線**」的字面答案，而且它**只傷 matcap 落點**
+（body 的 `_NormalMap` 在白名單裡、兩邊都轉）⇒ 不對稱也有了依據，這一次是逐 property 的清單、
+不是下游數學。
+
+### 證據形式：一個機制同時解釋了兩個之前對不上的讀數
+
+- **`sameObject=False`**（B 線量到，否掉了之前「同一個物件」的結論）⇒ 轉過的那張是新 RenderTexture。
+- **跨卡共用**（c01 與 c10 的 matcap 法線同一個 id `-144974`）⇒ **沒轉的那張就是共用的 container**，
+  轉過的是每個來源各自一份。
+
+**兩個讀數之前互相矛盾，現在由同一條機制解釋完。** 那比「症狀對得上」強一個量級 ——
+症狀可以有很多種解釋，而「讓兩個對不上的讀數同時成立」的解釋通常只有一個。
+
+### 分兩步，而且第一步的預期必須寫成「部分」
+
+A 線自己標出沒量的前提：原作不轉，但 `TextureFromBytes` 還是把它 blit 進 **sRGB=True** 的
+RenderTexture（B 線量到），所以**原作取樣它時仍然會 de-gamma**；而我們原樣存 PNG、
+再由 UE 取樣，那一層還沒對上。**所以「原樣存進去」和「原作不轉」不等價。**
+
+> **斑塊減輕但沒有完全消失 ⇒ 這一刀是對的，而 sRGB 那一層還沒對上（第二刀）。
+> 不是「這條不是成因」。**
+
+**一個分兩步的修法，第一步的預期必須寫成「部分」，不然第一步的成功會長得像失敗。**
+
+混在一刀裡的問題：結果不如預期時**分不出是哪一半**。
+
+### 第一刀的預測登記
+
+拟的那一刀：`_NormalMapForMatCap`／`_NormalMapa` 不再走 `convert_runtime_normal_map*`、
+原樣存進去（與原作一致），而 `_NormalMap`／`_NormalMapDetail`／`_BumpMap` 維持現狀。
+反面測試用一個**預設關**的開關把舊行為裝回去（`OK_MATCAP_NORMAL_CONVERT=1`）。
+
+- 有 `normalmapformatcap` 覆寫的卡（c01／c02／c03／c04／c05／c10／c11）的 matcap 表現會變；
+  **其中權重 2 又兩個落點共用同一張圖的五張（c01／c02／c04／c05／c11）的硬邊斑塊應消失或明顯減輕。**
+- **沒有那個覆寫的卡（c06／c07／c08）必須逐位元不變** —— 天然的反面測試。
+- **11 張 KKS 卡也必須逐位元不變**（但這條有未驗的前提，見下）。
+- **c10 仍是開著的例外**：有覆寫、權重也是 2，卻本來就沒有斑塊。不預測它會變好；
+  **它變壞則是警訊。** A 線主動把一個解釋不了的樣本留在表上當警報，而不是把它挪走。
+
+### 動程式之前要先查：KKS 側的 `NormalMapProperties` 清單
+
+「11 張 KKS 必須逐位元不變」的依據是「KKS 側同樣不該轉 matcap」—— **那是推的**。
+KKS 用的是另一個版本的 KK_MaterialEditor，清單可能不同。
+
+- **KKS 清單也沒有它** ⇒ 一刀切，預測照登記的。
+- **KKS 清單有它** ⇒ KKS 側本來就該轉，於是「11 張 KKS 不變」會變成**假的 FAIL**，
+  而且**修法不能一刀切**，要按遊戲版本分（KK 不轉、KKS 轉），
+  並且要有判別版本的依據（不是從路徑猜，要從資料或 config 判）。
+
+讀 `D:\KoikatuSunshinezz\kks_decomp` 裡對應那支，成本低，**而它決定這一刀的範圍**。
+
+### 次序
+
+KKS 清單（讀程式，最前面）→ 第一刀（對齊白名單、帶預設關的反面開關）→ 驗證行齊全後提交
+→ 請 B 線按登記的預測拍（含三張反面卡與 c10）→ 才做第二刀（sRGB 那一層）。
+
+## 一之三十九　協調者基於一個無效讀數建了一整套解釋
+
+### B 線的更正：`_MatCap` 是 float 開關，不是貼圖
+
+它對一個 **float** property 呼叫 `GetTexture("_MatCap")`，所以只能拿到 null ——
+**那個 null 什麼都沒量到**。matcap 貼圖在 **`_MatCap_Sampler`**。
+證據是我們這側同一份材質的讀數 `s _MatCap = 1.000000`。
+
+**「問錯型別的 null」和「真的是 null」長得一模一樣**，而且比問錯名字更隱蔽 ——
+API 不報錯，它只是回 null。
+
+### 協調者錯得更多
+
+B 線把它寫成「順帶看到（未查）」，而**協調者拿它建了一整套解釋**：均勻 matcap 吃掉法線誤差、
+同時解釋四件、還說「它的起點獨立於症狀」、並把它提到 B 線隊列的最前面。
+
+**分層撤回：**
+
+- **「原作 `_MatCap` 是 null」⇒ 撤回**（無效讀數）。
+- **「均勻的 matcap 會吃掉法線誤差」這個機制 ⇒ 保留**，本身成立，
+  只是前提要重新量、而且要問對 property（`_MatCap_Sampler`）。
+- **「那張穷舉名單的範圍漏了一段」這個觀察 ⇒ 保留** ——
+  matcap 貼圖的取樣在法線「用掉」之後，那確實是另一個輸入，和這次的儀器錯無關。
+
+### 協調者要記的方法論漏洞（已收進 AGENTS.md）
+
+**「起點獨立於症狀」只管動機從哪裡來，不管那個讀數有不有效。**
+看到一個獨立於症狀的讀數就直接往上蓋推論，沒問「這個值是怎麼讀出來的、property 的型別對不對」。
+
+更尖銳的版本：**一個「同時解釋四件」的解釋，正是最該先驗證其前提的那一種** ——
+解釋力越強，越該檢查它的輸入；協調者做了相反的事。
+
+撤回時要**分層**：前提作廢，不代表那個機制本身錯，也不代表順帶發現的別的缺口錯。
+
+### 我們這側現在綁的（c01 body，`MID_M_KKUTS_0`）
+
+```
+t _MatCap_Sampler    = Texture2D_27(512x512 sRGB)   ← 一張真的 matcap 貼圖
+t _Set_MatcapMask    = Texture2D_30(1024x1024 sRGB)
+s _MatCap            = 1
+v _MatCapColor       = 0.3547 0.2522 0.1949 1
+s _Is_BlendAddToMatCap = 1
+s _BlurLevelMatcap   = 0
+```
+
+### 下一趟要讀「可比較的屬性」，不是物件 id
+
+`Texture2D_27` 這種執行期 id **不是跨行程的身分**（既有教訓）。要和原作比，需要：
+尺寸／format／sRGB（B 線已在做）、**貼圖的 `name`**（常帶來源 bundle／檔名）、
+**最好能算內容的 hash**（Texture2D 可讀時用 `GetRawTextureData()` 的 CRC；
+RenderTexture 讀不到就明寫「內容無法比，只比屬性」）。
+
+**判準先登記**，不然讀回來又會變成「看起來差不多」：
+
+- 原作的 `_MatCap_Sampler` 是**均勻的／`deftex`／沒綁** ⇒ 那條機制成立，而且是確定的分歧。
+- 原作也是**一張真貼圖、屬性和我們一樣** ⇒ 這條關掉，matcap 貼圖不是差異來源。
+- 原作是真貼圖但**屬性不同**（尺寸／sRGB／blur）⇒ 第三種，逐項對。
+
+四張卡（c01／c05／c11 有斑塊、c03 權重 1 沒斑塊），**c03 是那組裡的反面** ——
+四張都一樣就表示它不是「有斑塊 vs 沒斑塊」的區分因素，這條自動降級。
+順手讀 `_MatCap`（float）、`_BlurLevelMatcap`、`_Is_BlendAddToMatCap`、`_MatCapColor`
+（我們這側的值已有，讀回來直接能對）。
+
+ERROR_LOG 改正時要**把「儀器錯」和「讀數」分開寫**：寫成「我問了一個 float property 的
+texture，所以那個 null 無效」，**不要**寫成「原作的 matcap 不是 null」—— 後者現在還不知道。
