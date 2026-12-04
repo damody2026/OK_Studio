@@ -12980,7 +12980,11 @@ C037 實測：`okId` 前後一致（`6efd50c6…0075`），嚴格開卡 ok。
 - **更正上一条「这条线一律传 980」**：`KKReaderCal1204`（2026-12-04 00:04，f-yvonne 自己跑的 `--calibrate` 那一趟）**没有传 `--k`**，用的是当时的预设 1090。
   - 证据：那一趟记的 `w=212.942` = 1090 × 100 × 0.9768 / 500；它的比值 0.918 就是 1000/1090 = 0.917。上一条把它说成「×1.25 变体造成的」是错的，「没有任何一趟落在 1090 的因子」也是错的——1090 的因子是 0.917，不是 1.09，这一趟正好落在上面。
   - ⇒ 那个资料夹的尺寸读数整体**偏小 8.3 %**（乘 1.09 才对得上原作），已标记；它只拿来推 k，没有别的结论用到它。
-  - 980 是从这一趟推出来的。那一趟的 `reader_box=502,0,1096,880` 顶端贴在 y=0，是被截掉的：c01 那件浮在头顶上的白色 `china_d`（c06 也有同样的东西）把外框往上撑出画面。用被截掉的外框去对原作的身高，推出来的 k 就偏了。**这一点是推测**，没有用没截掉的外框重推过；现在的 1000 是由投影公式推出、再由 `Landmarks1204/k1000` 比值 1.0000 验证的，不依赖那一趟。
+  - **980 就是从这一趟推出来的**，所以它同时带着两个误差源：
+    - (i) 这一趟本身用的是 k=1090；
+    - (ii) 这一趟的 `reader_box=502,0,1096,880` 顶端贴在 y=0，外框被截掉了。
+  - 「980 是不是因为外框被截掉才错」**未验，也不追**：980 的依据已经整个换掉了。现在的 1000 由投影公式推出，再由 `Landmarks1204/k1000` 的比值 1.0000 验证，不依赖那一趟。
+  - 「外框被截掉，是因为 c01 那件浮在头顶上的白色 `china_d`（c06 也有）把外框往上撑出画面」是**推测，没有重推验证**。
 - **c12 缺件：原作 48、我们 50**（`Saved/Tests/KKShotCoord12/kk_missing_per_card.v2.tsv`）。
   - 47 是我自己的计数错：解析 `output_log.txt` 时用 `\[(.+?)\]`，名字里有 `]` 的（`[Frostation] Skin Tight Suit Pack` 出现两条）在第一个 `]` 就被截断，两条并成一条。改成 `Missing mod detected! \[(.*?)\](?:\s\s|\s*$)` 后是 48。
   - 两边相减，只有我们列、原作没列的 2 个都是 (a)「原作靠同 ID 补上」：`Alvarna.YagyuJubei`、`Augh.HairHighlight`。原作 log 对这两个写的是 `Missing mod detected [GUID] but matching ID found`——GUID 缺，但同一个 ID 有别的 mod 提供，原作拿那个替代。我们没有这条 fallback，所以列成缺件。
@@ -13002,4 +13006,18 @@ C037 實測：`okId` 前後一致（`6efd50c6…0075`），嚴格開卡 ok。
   - 脚本：Card02 `FAIL camera … pid 97168 is already gone`，Card03～12 `FAIL open`，然后 `game root restored in the ini (the reader did not answer: Error: no game answers on the UI channel …): Root=D:/KoikatuSunshinezz`。
   - ini 读回：第 77～78 行 `[OKGameRoot]`／`Root=D:/KoikatuSunshinezz`。
   - 再开一个读卡器（PID 37796）读回：`gameroot=D:/KoikatuSunshinezz user=yes`、`zipmods=7351`，用 PID 停掉。
-  - 顺带发现：这一趟 11 张卡 FAIL，脚本结束码仍是 0。卡片层的失败只印出来、不影响结束码，用结束码判断成败会被骗；要看输出里的 `FAIL`。没改。
+  - 顺带发现：这一趟 11 张卡 FAIL，脚本结束码仍是 0。卡片层的失败只印出来、不影响结束码，用结束码判断成败会被骗。下一条已修。
+  - 那 11 张 FAIL 是我停掉读卡器造成的，属良性：Card02 写 `pid 97168 is already gone`，Card03～12 写 `game pid 97168 has no card reader mailbox`。
+- **`kk_reader_shots.lua`：有卡 FAIL 时结束码非零**（F 树 49a41e4c2 加上本提交）：
+  - 做法：`main` 里包住 `print`，凡含 `FAIL` 或 `noshot` 的行，按开头的 `CardNN` 记成失败卡，没有卡名的记成其他失败行。
+  - 收尾一定印 `cards: N failed / M tried; other FAIL lines: K`，任一项非零就 `error`，结束码为 1。
+  - 反面测试：`--cards` 给一个资料夹，c01 是真卡、c02 是 64 bytes 的假 PNG，`--only 1,2`。结果 `Card02 FAIL open: Error: load_failed: Card could not be read`、`cards: 1 failed / 2 tried; other FAIL lines: 0`，结束码 1。
+  - 正面对照：同一个资料夹 `--only 1`，结果 `cards: 0 failed / 1 tried; other FAIL lines: 0`，结束码 0。
+  - 两趟都把游戏目录还原成 `gameroot=D:/KoikatuSunshinezz user=yes`，读卡器按 PID 停掉（38536、43264）。
+- **我们这一侧 12 张卡的手臂骨长，最终姿势**（F 树 49a41e4c2；读卡器 `reader_call measure` 的骨骼世界座标，游戏目录 KK 原作，与相机 k 无关）：
+  - 输出：`Saved/Tests/ArmBonesOurs1204/cNN.measure.json` 与 `arm_compare.tsv`，执行纪录在 `Saved/Tests/ArmBonesOurs1204.run.txt`。原作那一侧用 `KKBones1204/arm_segments.tsv`。
+  - **12/12 张：上臂 0.0 %，前臂 −8.0 %，手（hand→middle03）−8.0 %。** 每张卡都是同一个比例，与卡、身高（原作父骨 scale 0.131～1.072）无关；c07 前臂也是 −8.0 %。
+  - 我们的前臂／上臂比，11 张都是 0.909，原作是 0.988：0.909／0.988 = 0.920。
+  - c01 两次独立读取都是前臂 20.22 cm。
+  - ⇒ 从肘往下整条链短 8 %，像是 `cf_j_forearm01` 这一层多了一个 ×0.92 的、与卡无关的因子，被前臂与手一起继承；不像两段骨长各自错。是基础库的 rest，还是某个与卡无关的 scale，要等 A 线的三阶段 log 来分。
+  - 这一批量测与同步无关：同步改的是贴图那条路。同步后若骨长变了，拿这份 HEAD 49a41e4c2 的数字对照。

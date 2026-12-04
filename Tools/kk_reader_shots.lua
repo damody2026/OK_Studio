@@ -51,6 +51,23 @@ local function write_root_ini(ini, value)
 end
 
 local function main()
+  -- Every FAIL / noshot line is counted and any of them makes the exit code non-zero (2026-12-04: a run whose reader
+  -- died printed FAIL for 11 of 12 cards and still exited 0, so anything reading the exit code saw a pass).
+  local real_print, failed, failed_n, other_fails, tried = print, {}, 0, 0, 0
+  print = function(...)
+    local parts = {}
+    for i = 1, select("#", ...) do parts[i] = tostring((select(i, ...))) end
+    local s = table.concat(parts, "\t")
+    if s:find("FAIL", 1, true) or s:find("%f[%w]noshot%f[%W]") then
+      local tag = s:match("^(Card%d+)\t")
+      if tag then
+        if not failed[tag] then failed[tag] = true; failed_n = failed_n + 1 end
+      else
+        other_fails = other_fails + 1
+      end
+    end
+    return real_print(...)
+  end
   local p = ok.args.parser("Card reader shots matching a KK CharaStudio probe run")
   p:opt("--ref", { help = "the KK probe run (required unless --card-list with --auto-views)" })
   p:opt("--cards", { help = "folder of c01.png.. (required unless --card-list)" })
@@ -272,6 +289,7 @@ local function main()
     for i, name in ipairs(cards) do
       if not only or only[i] then
         local tag = card_tag[name] or ("Card%02d"):format(i)
+        tried = tried + 1
         local views = {}
         if auto then
           for _, v in ipairs(auto) do views[#views + 1] = { name = v.name, auto_w = v.w, focus = v.focus, yaw = v.yaw, tpose = v.tpose } end
@@ -525,7 +543,10 @@ local function main()
   -- By pid: reader_stop with neither pid nor lane stops nothing (2026-12-04, the first run left its reader running).
   local stopped = call("reader_stop", { pid = tonumber(pid) })
   print("reader stop: " .. stopped:gsub("%s+", " "):sub(1, 160))
+  print = real_print
+  print(("cards: %d failed / %d tried; other FAIL lines: %d"):format(failed_n, tried, other_fails))
   if not okv then error(err, 0) end
+  if failed_n > 0 or other_fails > 0 then error(("%d card(s) and %d other line(s) FAILed"):format(failed_n, other_fails), 0) end
 end
 
 ok.main(main)
