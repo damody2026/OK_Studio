@@ -12677,3 +12677,44 @@ C037 實測：`okId` 前後一致（`6efd50c6…0075`），嚴格開卡 ok。
   - **#43（暂编）腹肌起伏太弱**：原作 c03 的腹肌起伏明显，我们新旧两版都弱、彼此几乎一样。与法线方向无关，已量、未修。
   - **#44（暂编）c09 乳晕**：我们有粉色乳晕，原作没有；新旧几乎一样，不属于法线方向。已量、未修。
   - **c06：判不了**（不是「一致」）。我们的取景和原作对不上，要重拍一组对得上的取景才能判。
+## 2026-12-04　暗斑的成因：matcap UV 被推出球外，取到 `_MatCap_Sampler` 的白角；推手是 `_NormalMapForMatCap` 被当成未解码的 sRGB 读（`OK_NORMAL_RAW` 预设）（F 組，f-yvonne，F 树读卡器，c01，新预设）
+
+- 臂（`KKRuntimeSharedMaterial.cpp` `OKKKUTSDebugParent`，只在 editor -game，资产不动）：
+  - **捕捉中间值**：`fmc`／`matuv`／`mcap`／`mmask`／`detm`，以及通用的 `at`（`OK_KKUTS_DEBUG_AFTER`＋`OK_KKUTS_DEBUG_EXPR`）。在某一行程序（锚点必须恰好出现一次）之后存下 float3，结尾输出；初值是洋红，看到洋红就代表那一行没跑到。
+  - `vcol`、`uv34`、`keep`（输出不变）。
+  - **介入**：`OK_KKUTS_PATCH_AFTER`＋`OK_KKUTS_PATCH`，在锚点那一行之后插入一句。
+- 穷举依据：像素的输入只有四类：顶点插值、贴图取样、cbuffer、字面常数。后两类在一个 draw 内不随像素变，造不出表面上的硬边。
+  - `vamb` 是读数关掉的洞：KKUTS 的 varyings 不送 VertexAmbient（v7=0）。
+  - 这一轮覆盖 Texture6／7／8／19（＋先前的 17）；**没覆盖** Texture0／1／2／3／9／16／20。
+- 拍摄：`Saved/Tests/MottleDbg1204/`，每个行程都是主图＋same，没有丢图；每一次的 log 都读回了 `mode=` 与 `patch after` 那一行。
+- **判准结果**（拍前已登记；点与范围只从正常图定）：
+  - 内部像素 114,608 个，暗斑边缘点 3,872 个，对照点 3,872 个。
+  - 按协调者的补充，边缘点分成 (a) nrm 也命中 1,449 点、(b) nrm 没命中 2,423 点，以 (b) 为准。nrm 自己：边缘 37 %、对照 0 %。
+  - **量法的缺陷**：在 (b) 上，正常图自己只有 39 %。登记的 50 % 门槛连量法的正控都达不到，所以拿 39 % 当天花板来读，照实记为判准设计错。
+  - (b) 命中率：**mcap 36 %**（对照 6 %）；fmc 10 %、vcol 5 %、mmask 3 %、detm 2 %、tan 1 %、matuv 0 %、uv34 0 %。
+  - ⇒ matcap 的 UV 平滑，matcap 的颜色硬跳。
+- 色相（正常图，边缘两侧距边 4 px，中位数）：暗侧 hue 7.4°、chroma 60、lum 158；亮侧 hue 18.3°、chroma 38、lum 233。斑块内偏红、更饱和。
+- 机制读数：
+  - `_MatCap_Sampler`（512²）是一颗暗色球，**球外四角是白的**。
+  - 半径图（`at`：在 `r1.zw=mad(r3.xz,cb0[29]…)` 之后输出 step(0.5,|uv−0.5|) 与 step(0.45,…)）：黄色（≥0.5，在球外）119,888 px，黑色（<0.45）48,327 px。
+  - ⇒ **身体大部分的 matcap UV 在球外**，取到白角；暗斑是少数落回球内、取到暗球的区域，硬边就是球缘。
+- 推手：
+  - `_Is_NormalMapForMatCap`=2（外推两倍）。
+  - `_NormalMapForMatCap`（srgb=1）的 G 中位数是 224，取样解码后是 0.733 ⇒ 「平坦」读成 y≈+0.47。
+  - 来源 ME PNG 的平坦区 G≈187：RGB 像是 sRGB 编码过的，alpha（x）是线性的。
+- 介入一（证伪）：在 `_NormalMap` 取样（Texture17）之后插入 `r6.yz=pow(saturate(r6.yz),2.2)`。
+  - 正常图有变（mean 4.09，正控过了），但半径图对 same 的底是 0.113，黄色 119,888 → 119,889 ⇒ `_NormalMap` 的 G/B 编码不推 matcap UV。
+- 介入二（成立）：在 `_NormalMapForMatCap` 取样（Texture6）之后插入 `r7.y=pow(saturate(r7.y),2.2)`。
+  - **黄色 119,888 → 1,494（−98.8 %）**，黑色 48,327 → 175,857；底 0.073。
+  - 正常图的暗斑消失，明暗接近原作（胸前的浅色纹路也出现了）：`c01.none_fpatch_kk.crop.png`。
+- 管线侧对照（现成开关，不改程式）：`OK_NORMAL_RAW=0`（2026-11-29 以前的线性化）。
+  - ForMatCap 的 FNV f160a7c9 → 26fe228c，`_NormalMap` 不变（5ed18b63）。
+  - 黄色 119,888 → 1,446；底 0.074／0.090。
+  - 与介入二的正常图几乎相同：mean 0.135，≥20 的像素 221 个。
+  - 原尺寸对照：`c01.none_raw0_kk.crop.png`。
+- ⇒ **成因**：这组 ME 的 `_NormalMapForMatCap` PNG 的 G 是 sRGB 编码的值。2026-11-29 起的 `OK_NORMAL_RAW` 预设（「法线值永不 sRGB 解码」）让 shader 读到未解码的 187（y≈+0.47），再经 `_Is_NormalMapForMatCap`=2 外推，把 matcap UV 推出球外。
+  - 原作看起来是读成平坦的（原作没有暗斑；关掉 raw 之后与原作一致）。
+  - 但「原作实际如何解码」没有量，是由结果推回的。
+- 范围与限制：
+  - 只量了 c01。另外四张暗斑卡（c02、c04、c05、c11）用的是同一张 ME 法线，同一套 ME 皮肤，预期相同，**未拍**。
+  - `OK_NORMAL_RAW` 是 11-29 当作修正落下的（C037／C039／C040 的 KKUTS 衣服从正面落进阴影）。直接改回预设会动到那些卡，所以要分清哪一类 PNG 该解码、哪一类不该。决定与落点在 ok-extract（`clothes_texture.rs` `normal_raw`／`normal_map_stored_png`），交协调者与 A 线；我这边不碰 ok-extract。
