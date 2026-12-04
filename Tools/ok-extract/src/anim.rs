@@ -1508,6 +1508,15 @@ pub fn clip_limb_corrections_mode(game_root: &Path, want: &str, mode: i32) -> (b
     clip_scene_mode(game_root, want, mode).corrections()
 }
 
+/// Which mode answers the limb size corrections when a caller has pinned them on their own:
+/// `limb_scene_mode` when it names a scene (1..=4), else `anim_scene_mode`. Separating the two is
+/// the whole point -- `anim_scene_mode` keeps answering every other per-scene decision, above all
+/// `clip_expression_bone_mode`, so pinning a card's proportions does not also decide whether the
+/// ExpressionBone component exists. Pure, so the table is gated without an installation.
+pub fn limb_scene_of(limb_scene_mode: i32, anim_scene_mode: i32) -> i32 {
+    if (1..=4).contains(&limb_scene_mode) { limb_scene_mode } else { anim_scene_mode }
+}
+
 /// InitializeExpression is called by Studio.AddObjectFemale/Male, not the
 /// gameplay/Maker character factory. An otherwise correct elbow formula tears
 /// action clips if a component from a different scene is inserted unconditionally.

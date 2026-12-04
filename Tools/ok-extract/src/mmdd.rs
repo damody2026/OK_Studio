@@ -5429,6 +5429,7 @@ mod tests {
             paired_ik_runtime: None,
             anim_clip: String::new(),
             anim_scene_mode: 4,
+            limb_scene_mode: 0,
             mmdd_world_lock: false,
             mmdd_face_bone_dirty: false,
             active_shoe_meta: None,

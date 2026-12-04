@@ -390,8 +390,8 @@ pub fn compare_native(card: &Path, root: &Path, key: &str, t: f32, skeleton: &Pa
     eprintln!("pv pairs {:?} mask native {} video {} fk {}", a.pv_config.as_ref().map(|c| c.pairs.clone()), a.pv_mask, b.pv_mask, a.pv_fk);
     for n in ["cf_pv_hand_L", "cf_j_hand_L"] { if let (Some(x), Some(y)) = (la.get(n), lb.get(n)) { eprintln!("{n}: native pos {:?} rot {:?} scl {:?} | video pos {:?} scl {:?}", x.pos, x.rot, x.scale, y.pos, y.scale); } }
     eprintln!("corrections native {:?} video {:?}; expression native {} video {}",
-        crate::anim::clip_limb_corrections_mode(&a.game_root, &a.anim_clip, a.anim_scene_mode),
-        crate::anim::clip_limb_corrections_mode(&b.game_root, &b.anim_clip, b.anim_scene_mode),
+        a.limb_corrections(),
+        b.limb_corrections(),
         crate::anim::clip_expression_bone_mode(&a.game_root, &a.anim_clip, a.anim_scene_mode),
         crate::anim::clip_expression_bone_mode(&b.game_root, &b.anim_clip, b.anim_scene_mode));
     // Bone differences under the left arm.

@@ -135,7 +135,7 @@ impl SharedClip {
         }
         written.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
         let frames = (duration * rate).ceil() as usize + 1;
-        let (arm, hand) = crate::anim::clip_limb_corrections_mode(&s.game_root, &s.anim_clip, s.anim_scene_mode);
+        let (arm, hand) = s.limb_corrections();
         let mut clip = SharedClip { bones: written.iter().map(|w| w.1.clone()).collect(), mask: written.iter().map(|w| w.2).collect(),
             frames, rate, duration, samples: vec![Vec::with_capacity(frames); written.len()],
             limb_arm: arm, limb_hand: hand, expression: crate::anim::clip_expression_bone_mode(&s.game_root, &s.anim_clip, s.anim_scene_mode) };
