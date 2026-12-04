@@ -77,6 +77,12 @@ FString AOKStreetSocialScene::TodayText(int32 Character) const{
   for(const auto& B:*Plan)if(B.End>Minute&&B.Kind!=TEXT("sleep")){
    if(Shown.Num()&&Shown.Last().Kind==B.Kind&&Shown.Last().Place==B.Place&&Shown.Last().End>=B.Start-1){if(B.Kind==TEXT("class")||B.Kind==TEXT("work"))Shown.Last()=B;else Shown.Last().End=B.End;}
    else Shown.Add(B);}
+  // Where she stands, face to face with him (not on the phone): a block of hers that has begun somewhere else is one she
+  // has not gone to, not one she is doing. Kept by him at the café past 18:00, 胡桃's prompt read "now until 19:00 eating
+  // at the cafeteria" next to "standing at the café chatting", and she said "I still have to go eat at the cafeteria at
+  // six" at 18:35 (攻略 R2 #26; 贞德·Alter's prompt at 18:03 read the same).
+  const bool FaceToFace=S.Agents.IsValidIndex(Character-1)&&!(S.RemoteMode!=0&&S.RemotePeer==Character);
+  const FString HerPlace=FaceToFace?PlaceHere(S.Agents[Character-1].Position):FString();
   // Four of the day's blocks, and past them still what she is bound to (a class, a shift, a promise): Jeanne's 17:00
   // shift at the bookstore was the fifth and she said she had no work tonight (R6-160).
   for(const auto& B:Shown)if(Next.Num()<4||(Next.Num()<8&&(B.Kind==TEXT("class")||B.Kind==TEXT("work")||B.Kind==TEXT("promise")))){const FOKStreetPlace* P=OKStreetFindPlace(B.Place);
@@ -84,7 +90,8 @@ FString AOKStreetSocialScene::TodayText(int32 Character) const{
    const int32 Said=(B.Start+7)/15*15;
    const FString Block=OKMsg(TEXT("ui.director.plan_block"),{{TEXT("doing"),OKPhoneDoingWord(B.Kind)},{TEXT("place"),P?FString(P->Name):B.Place}});
    // The block she is in already is now, not at its start: at 10:30 刻晴 said she would go to the library "at 10:15" (R4-2).
-   if(B.Start<=Minute){const int32 Until=(B.End+7)/15*15;Next.Add(OKMsg(TEXT("ui.director.plan_now"),{{TEXT("end"),FString::Printf(TEXT("%02d:%02d"),Until/60%24,Until%60)},{TEXT("block"),Block}}));}
+   if(B.Start<=Minute&&FaceToFace&&!B.Place.IsEmpty()&&B.Place!=HerPlace)Next.Add(OKMsg(TEXT("ui.director.plan_due"),{{TEXT("start"),FString::Printf(TEXT("%02d:%02d"),Said/60%24,Said%60)},{TEXT("block"),Block}}));
+   else if(B.Start<=Minute){const int32 Until=(B.End+7)/15*15;Next.Add(OKMsg(TEXT("ui.director.plan_now"),{{TEXT("end"),FString::Printf(TEXT("%02d:%02d"),Until/60%24,Until%60)},{TEXT("block"),Block}}));}
    else Next.Add(FString::Printf(TEXT("%02d:%02d %s"),Said/60%24,Said%60,*Block));}
   if(Next.Num())Parts.Add(OKMsg(TEXT("ui.director.your_plan_line"),{{TEXT("plan"),FString::Join(Next,OKT(TEXT("ui.bank.list_separator")))}}));
   // And what her day already held: 安可, back from an afternoon at the library, said she had not been there yet, and
