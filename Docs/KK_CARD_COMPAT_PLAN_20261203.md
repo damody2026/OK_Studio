@@ -8211,3 +8211,73 @@ A 線答我們這側送了什麼／沒送什麼；UE 那半給 B 線。
 **全部純 log、預設關、無行為改動 ⇒ 併的時機只受撞檔限制，不受正確性限制**（這個分類對）。
 **而 `573dfc22d` 還帶了計畫文件 +98 行 ⇒ 併的時候要排除 `Docs/KK_CARD_COMPAT_PLAN_20261203.md`**
 （A 線自己標出來的，否則會和協調者維護的版本撞）。
+
+## 一之一百一十八　「設名字」與「用名字」是兩處；而缺紀錄時的預設有逐字證據了
+
+### 一、①　那兩個引用不是並列的來源
+
+```
+KKRuntimeSharedMaterial.cpp:99  V.Default=TEXT("white"); for(…P…) if(V.Name==P.Name){V.Default=P.DefaultTexture;break;}
+                                ↑ **決定**預設的名字（初值 white，同一行緊接著被 property 表覆寫）
+KKNativeSkin.cpp:82             UTexture* Texture=nullptr; if(const auto* Found=Textures.Find(Slot.Name)) …
+KKNativeSkin.cpp:84             const FString Key = Slot.Dim==4?"cube" : Slot.Dim==3?"volume" : Slot.Default;
+KKNativeSkin.cpp:85-88          查行程級 Defaults 快取（鍵就是 Key），沒有才現造 1×1
+                                ↑ 只是**用**它；維度優先，否則用 :99 定下的名字
+```
+A 線自己寫「我上一則寫 `KKNativeSkin.cpp:82-85 → white` **是歸屬錯了**」—— 那一處不決定 `white`，
+它讀 `Slot.Default`。**兩處都讀過才分得出「設」與「用」，而只讀一處會給出一個講得通的歸屬。**
+
+### 二、②　缺紀錄時適用誰的預設 —— 而這把 `o_tang` 那條從「推的」變成「逐字的」
+
+```
+KKRuntimeMaterial.cpp:265  auto Add=[&](Property,Bytes,Length,bool Linear=false,bool Clamp=false)
+KKRuntimeMaterial.cpp:268  FKKRuntimeTextureSettings S; S.SRGB=!Linear; S.WrapU=S.WrapV=Clamp?1:0;
+KKRuntimeMaterial.cpp:273  if(ok_part_texture_settings(...)==0){ …才覆寫 Filter/Wrap/SRGB/EncodedMips… }
+KKRuntimeMaterial.cpp:306  !Add("_NormalMap", V.normal_map, V.normal_map_len, true)   ← Linear=true，Clamp 省略
+struct 預設                Filter=1, WrapU=0, WrapV=0, SRGB=true, EncodedMips=false
+```
+| 欄位 | body `_NormalMap` 缺紀錄時 | 來源 |
+|---|---|---|
+| `SRGB` | **false** | `:268` 的 `!Linear`，`Linear=true` 由 `:306` 傳 |
+| `WrapU/V` | **0,0（Repeat）** | `:268` 的 `Clamp?1:0`，`Clamp` 省略 |
+| `Filter` | **1**（bilinear） | struct 預設 |
+| `EncodedMips` | **false** | struct 預設 |
+
+⇒ **對一張法線圖這是良性的**（`SRGB=false` 正是對的）—— A 線沒有把一個良性的值報成缺陷。
+⇒ **而 `:302` 那條泛用回圈 `Add(Property,Bytes,Length)` 一個 `Linear` 都不傳 ⇒ `Linear=false`
+⇒ `SRGB=true` ⇒ 走 `shader_textures` 的法線圖缺紀錄時會被當成 sRGB。**
+那正是 12-04「無紀錄不是中性的，它繼承呼叫點的預設，而那個預設在兩個落點上不同」那一條，
+**現在有逐字證據，不再是推的。**
+
+### 三、`:268` 又是同一個形狀 —— 同一天第二次 ⇒ 它是檢查項不是教訓
+
+> struct 預設 `SRGB=true`，而 `:268` 下一句就用 `!Linear` 蓋掉它
+> ⇒ 讀 struct 預設會得到 `true`，**一個完全合理卻不適用的答案**（和 `white`→`bump` 同族）。
+
+⇒ AGENTS.md 加上：**凡是要報一個「預設值／缺省行為」，一律回答三件 ——
+哪一個呼叫點傳了什麼、struct 或初值是什麼、哪一個生效 —— 不要只報一個數字。**
+
+### 四、`_RampGx` vs `_RampG`：關掉，不是缺陷（形式完整）
+
+```
+範圍：Plugins＋Source＋Tools 的 cpp/h/inl/rs（排除 Intermediate／target）4277 個檔
+活性：_RampG 命中 132 行
+_RampGx 只出現在 KKUTS* 家族的 bindings（slot 24，宣告預設 white）＋ lib.rs:288 的額外槽清單
+⇒ 兩個不同的 property、各有各的供應者（_RampGx 由 ok-extract 經 shader_textures 供；
+   _RampG 是我們另加的共用 ramp，給 Forge／Koikano，呼叫點 :299 是 Add(…,true,true)
+   ⇒ SRGB=false、Wrap=1,1(Clamp)，由呼叫點決定不是紀錄）
+body 的 OKTEXSET 沒列到 _RampGx ⇒ 這張卡的材質沒有它 ⇒ 那個槽拿宣告的 white
+⇒ 不是懸空的名字，也不是漏接
+```
+「差一個字母而我沒量過，所以當時標未判是對的」—— **名字相鄰而類型／供應者不同，最難自己發現。**
+
+### 五、下一格（A 線）
+
+```
+① 走 shader_textures 供法線圖、而我們不送 sampler 紀錄的那一族 —— 逐個列（部件／槽名／哪張圖／
+   有沒有紀錄）＋分母（全樹 OKTEXSET 幾行、幾行是法線類的槽、幾行缺紀錄）
+   有 ⇒ 獨立的忠實性缺陷，立案帶分母；0 筆 ⇒ 寫「我掃過的範圍是 X，這個範圍裡 0 筆」＋活性
+   **不要只回答 o_tang 那一個，那是例子不是那一族**
+② 四筆立案（_NormalMapDetail 改寫成 bump、mip_policy 洩漏 47/25、四筆重取樣點可達性、:431 的錯注解）
+③ KKNativeSkin.cpp:73 的回退三問（它說已交過一次，要它指回那一則）
+```
