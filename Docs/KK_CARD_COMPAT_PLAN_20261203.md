@@ -2306,3 +2306,104 @@ create-shader ABI 之前先回答：**12 張卡裡有幾張實際走到那條路
 
 **反面測試**：挑一個不該被藏的部件（例如 `headacc1`），確認它在 `hide_hair` 之後**還在** ——
 連它也不見了，代表這個開關作用太廣，和「開關根本沒跑到」一樣沒用。
+
+## 一之二十八　create-shader ABI 走到三張、17/17 全被擋；`cb0[37].z` 提前成下一刀
+
+### 走到的張數（帶活性證明）
+
+活性證明：`OK_FLIPDIAG` 的 `clothes bake branches gpu= cpu= passthrough=`
+（三項都是 0 就不可能是「沒問題」）。完整組裝跑 12 張：
+
+```
+卡    gpu  cpu  passthrough  ABI拒絕  CPU回退  衣服obj  全部obj
+c07   0    8    0            8        8        9        35
+c08   0    5    0            5        5        5        27
+c12   0    4    0            4        4        5        27
+其餘 9 張  branch 那行根本沒印，而且衣服 obj = 0（全部 obj 22–23，身體／頭髮／配件都在）
+```
+
+**c07／c08／c12 的每一張衣服貼圖都走到了，而且 17/17 全部被 ABI 擋下、全落到 CPU 合成**
+（`gpu=0`）。其餘 9 張不是「路沒問題」，是**它們的 outfit 0 根本沒有衣服**。
+
+**這個 3 是下界**，兩個理由：
+
+1. 這一輪只開 outfit 0（log 寫 `card opening outfit 0`）；那 9 張在別的 outfit 上有衣服
+   （`absent-mods` 裡就有 pantyhose、shoes），換 outfit 幾乎一定會走到。
+2. **`--oklib outfits-check` 走不到這條路**（`clothes_texture.rs:107` 的
+   `okstrict::assembling()` 不成立時直接回一張 1×1），所以不能用那個 arm 去湊全 outfit 的數字 ——
+   **A 線上一輪差點用它的 log 判「沒有拒絕」，那是無效的。自己把一個會給出假綠的量法掐掉。**
+
+### 錯了會動到哪一塊
+
+那支 shader 做的是「衣服主貼圖 × 顏色遮罩 × 三張圖樣遮罩」⇒ **衣服的顏色與圖樣**
+（不是臉、不是遮罩 UV）。拒絕之後走 `apply_clothes_color_mask_sampled`，CPU 重放。
+
+### 不需要拍圖就能判的分歧候選：KK 不能旋轉圖樣
+
+CPU 重放是照 **KKS 語義**寫的 —— `clothes_texture.rs:332` 用 `(rotate-0.5)*TAU` 做圖樣旋轉。
+而重量到的 **KK ABI 完全沒有 `_PatternRotator*`**（只有六個 `_PatternScale{1,2,3}{u,v}` 純量
+＋ 三個 `_Pattern{1,2,3}Mask_ST` float4）⇒ **KK 的 create shader 根本不能旋轉圖樣。**
+
+判準乾淨（`rotate` 預設 0.5＝不旋轉，`card.rs:1517` `unwrap_or(0.5)`）：
+
+- 三張卡的圖樣 `rotate` **全是 0.5** ⇒ 旋轉這條不成立，CPU 重放在這一點上與 KK 一致。
+- **有任何一筆不是 0.5** ⇒ 真分歧，而且 A 線**能指名是哪件衣服的哪個圖樣通道**，
+  那時候才請 B 線拍改前證據。
+
+**這是從一個 ABI 差異推出一個可判的畫面分歧，而判準落在卡片資料上而不是畫面上。**
+
+### 提前成下一刀：`cb0[37].z`（matcap 落點獨有的 xy 強度）
+
+A 線在 (b) 裡順手提到「KK 側多一個 `cb0[37].z` 的 xy 強度，那一格我們有沒有對應物還沒查」。
+**這一格提前到 sRGB 之前**，三個理由：
+
+1. **它是可查的事實，不是推測** —— 已量到 KK 的 matcap 落點在 `:591` 有這個乘法、body 落點沒有；
+   「我們有沒有對應物」讀自己的程式就知道，不需要原作、不需要 B 線、不需要拍圖。
+2. **形狀正好對得上整個成因** —— `[cut: mottle]` 的成因是「差在我們解出來的 matcap 法線」，
+   而 `cb0[37].z` 是 **matcap 落點獨有的**。漏了它，錯誤就只會出現在 matcap 落點，
+   同時解釋了為什麼斑塊跟著 matcap 法線走、以及為什麼 body 落點沒這個病。
+3. **兩種結果都有用** —— 沒有對應物 ⇒ **確定的缺失**（不是候選），直接變成修法；
+   有對應物 ⇒ 零成本排掉一條。
+
+**但它不是什麼**：不保證就是斑塊的成因 —— 漏一個強度乘法會讓法線整體偏，
+不一定產生硬邊斑塊。所以查到「沒有對應物」之後，下一步是**毒化**（在我們這側補上，看斑塊變不變），
+不是直接當成修好了。**正控照舊**：設一個誇張的值，畫面必須明顯變化。
+
+### (a) 怎麼量原作執行期：收斂成一個數字
+
+ME 的 `TextureFromBytes` 最後回的是 **`RenderTexture`**（`TextureContainerManager.cs:138-141`），
+而 **`RenderTexture.sRGB` 是執行期可讀的屬性**。在原作裡開一張卡之後讀：
+
+```
+QualitySettings.activeColorSpace            // Linear 還是 Gamma
+var a = mat.GetTexture("_NormalMap");       // cf_m_body
+var b = mat.GetTexture("_NormalMapForMatCap");
+a.GetInstanceID() == b.GetInstanceID()      // ← 獨立驗證「同一個物件」這個結論
+((RenderTexture)a).sRGB                     // ← 決定取樣時會不會 de-gamma
+a.graphicsFormat / ((RenderTexture)a).format
+```
+
+**這是量執行期而不是讀程式**，正好補掉 A 線自己標出的缺口。
+特別值得認可的一點：`GetInstanceID()` 那一行是在**獨立驗證它自己上一則的結論** ——
+**一個順手驗掉自己結論的量測，比只驗新假設的強。**
+
+不推薦的另兩條：從畫面反推（就是「從畫面反推機制」）；只讀 `QualitySettings`（它決定
+有沒有轉換，不決定那張貼圖參不參與轉換）。
+
+### (b) 量出來會改什麼：改搜索方向，不直接給出解碼
+
+- **`sRGB == true`**（且 Linear 工程）⇒ 原作取樣時確實 de-gamma ⇒ 我們不補償的解碼是錯的；
+  但 `all` 已量到傷畫面 ⇒ 結論是「補償方向對、實作錯」，去查我們那段 de-gamma 本身
+  （套在 stored PNG 而不是取樣？連 a00／通道一起套了？）。
+- **`sRGB == false`** ⇒ 原作讀原始 bytes ⇒ 我們現在的 raw 解碼是對的 ⇒ **補償整個方向錯**，
+  成因往 matcap 法線的**重建**那邊找（就是 `cb0[37].z` 那一格）。
+
+優先級**中**：砍一半搜索空間、成本是 B 線開一張卡 eval 幾行，但**不會單獨把修法找回來**，
+所以不該擋住能結案的東西。
+
+### 次序
+
+1. **圖樣 `rotate` 那一行純 log**（批准先加）—— 決定 create-shader ABI 這一格全力做還是降級。
+2. **`cb0[37].z` 我們有沒有對應物**（讀自己的程式，零外部成本）。
+3. **sRGB 那幾行 eval 交 B 線**，排在它現有工作之後（`hide_hair` 九格 → 毛球三聯拍）。
+4. 第 1 項降級的話，去清 `o_dankon`／Unity 5.6 的 QualitySettings／頭髮目錄 cat 101~104。
