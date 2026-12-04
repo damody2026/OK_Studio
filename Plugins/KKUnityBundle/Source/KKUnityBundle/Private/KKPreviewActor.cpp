@@ -8847,6 +8847,26 @@ bool AKKPreviewActor::AppendJointFramePoints(TArray<FVector>& Points) const
 			Points.Add(Center + FVector(Corner & 1 ? R : -R, Corner & 2 ? R : -R, Corner & 4 ? R : -R));
 		++Found;
 	}
+	// 攻略 R2 (ok.CamWriters 1): where the framing joints stand, from the session (what the box is built from) and from the
+	// displayed skeleton, in world z, with the transform that carries the session's joints into the world.
+	static IConsoleVariable* const CamWritersVar = IConsoleManager::Get().FindConsoleVariable(TEXT("ok.CamWriters"));
+	if (CamWritersVar && CamWritersVar->GetInt() != 0)
+	{
+		FString Line;
+		for (const TCHAR* Bone : {TEXT("cf_j_head"), TEXT("cf_j_hips"), TEXT("cf_j_toes_L")})
+		{
+			float Matrix[16];
+			const bool bSession = Session.BoneWorldMatrix(Bone, Matrix);
+			const double SessionZ = bSession ? World.TransformPosition(OKSkinPaletteToUnreal(Matrix).GetOrigin()).Z : 0.;
+			const int32 SkelBone = BodySkel ? BodySkel->GetBoneIndex(FName(Bone)) : INDEX_NONE;
+			const double ShownZ = SkelBone != INDEX_NONE ? BodySkel->GetBoneLocation(FName(Bone)).Z : 0.;
+			Line += FString::Printf(TEXT(" %s session=%s shown=%s"), Bone,
+				bSession ? *FString::Printf(TEXT("%.1f"), SessionZ) : TEXT("none"),
+				SkelBone != INDEX_NONE ? *FString::Printf(TEXT("%.1f"), ShownZ) : TEXT("none"));
+		}
+		UE_LOG(LogTemp, Display, TEXT("OK capture joints actor=%s world=%s scale=%s frame=%llu%s"), *GetName(),
+			*World.GetLocation().ToCompactString(), *World.GetScale3D().ToCompactString(), (unsigned long long)GFrameCounter, *Line);
+	}
 	return Found >= 6;
 }
 
