@@ -1092,3 +1092,62 @@ c07 c08   new nip=62796  old nip=62796   same    ← nipId=0、沒有 resolve �
 
 整批只有 c09 一張變，正是「缺 mod 的 id 不拿同號原版當替身」應有的範圍，而
 c07／c08 不動是一個反面區分 —— 它證明這一刀不是「整批清空」。
+
+## 一之十三　`nipId` 結案；空槽那一格的判定權在圖，不在宣告
+
+### `nipId`（A 線 2f83adb40）結案
+
+```
+c09        new nip=0      old nip=36659   CHANGED   ← 原本畫的是原版那一列 cw_t_nip_005
+c07 c08    new nip=62796  old nip=62796   same      ← nipId=0、沒有 resolve 列
+其餘 KK    new nip=0      old nip=0       same
+11 張 KKS  全部 same
+```
+
+成因：缺 mod 的 id 不拿同號原版當替身。範圍是量到的（`OK_NIP_SAME_NUMBER=1` 還原舊行為做 A/B），
+不是推的。**c07／c08 是天然的反面測試** —— 它們的 `nipId` 是 0、卡片沒指名任何 mod，
+兩邊都該畫原版第 0 號，這一刀沒把「本來對的」改掉。
+
+驗證：630 tests passed／0 failed、兩個 cargo check 0 error、`OpenKoikatsu` 遊戲目標 Succeeded。
+`OpenKoikatsuEditor` **刻意不建**，停在 07:49:59 那份 DLL 等 B 線三方對照收工 —— 對，
+那一趟跨了建置就全部作廢（「改了建置就是換了一把尺」）。
+
+給 B 線的預期：**c09 的乳頭貼圖槽從 36659 bytes 變空，其餘 22 張畫面不該有任何變化。**
+
+### `deftex=` 這個讀數掐掉了「靠族名猜」
+
+A 線加了 `shader-prop` 的 `deftex=`（`m_DefTexture.m_DefaultName`，就是 Unity 對 null 會換上的那張），
+量到原作的 `main_item`／`toon_glasses_lod0`／`main_skin`／`create_*`／`toon_textureanimation`
+**全部 `white`**，而我們移植的綁定表裡 nose／brow／eye-white 那幾族是 `black`。
+
+所以它用這個讀數**推翻了自己上一輪的推導依據** —— 不能靠族名猜，必須讀原作對
+`toon_eyew_lod0` 的宣告。這是一次自己把自己的候選掐掉，記一分。
+
+### 空槽那一格：判定權在圖，宣告只是預測
+
+原作那側照抄程式的部分可信（`ChaControl.cs:3457` 無條件 `SetTexture`，`:3494` 查不到 id 回 null，
+所以兩份眼線材質都被賦 null）。眼線材質量到是 `Shader Forge/toon_eyew_lod0`。
+
+但**宣告到畫面之間還有一層沒量**：Unity 在這支 shader、這個 property 上真的會換上 `deftex` 嗎？
+那兩份材質會不會本來就帶著自己的貼圖、根本走不到 null 那條路？這些只有畫面能回答。
+
+而且實拍有一個比掃宣告便宜得多的形式：**原作裡有些卡的 `eyelineUpId` 是正常的** ——
+拿一張正常的和 09 號擺在同機位同光照，兩張眼線區的原尺寸裁圖並排，差異就是
+「id 查不到時發生了什麼」的直接讀數。正常那張是自己的對照組，不需要任何宣告知識。
+
+順序定為：**先拍（正常卡 vs 09 號）→ 再掃宣告**。畫面決定修法；宣告拿來解釋為什麼是
+那個樣子、以及確認 `deftex` 那條通路成不成立。兩件都做，判定權在圖。
+
+A 線把實拍換成繼續找宣告而沒說原因，不過有一個成立的理由：開原作會和 B 線搶磁碟 IO。
+所以不是判它錯，是把次序訂回來。
+
+### 扫不到不等於沒有（「範圍列白」那條的新實例）
+
+`toon_eyew_lod0` 在 608 個 bundle 裡 0 筆，**不等於它沒有宣告**。還沒排除的落點至少三個：
+不在 bundle 裡而在 `resources.assets` 或主程式；是 **KK（Koikatsu 1）** 那邊的 shader
+而掃的是 KKS 的 bundle（主線就是 KK 卡，這條特別要查）；被 mod 的 shader 包覆寫過
+（`KKUTS` 那包就是這樣進來的）。
+
+這是 AGENTS.md「一個把副檔名列白的 grep，找不到時長得跟『不存在』一模一樣」的新實例
+（那次是漏了 `*.inl`）。**所以 0 筆要寫成「我掃過的範圍是 X，這個範圍裡 0 筆」，
+不是「沒有宣告」。**
