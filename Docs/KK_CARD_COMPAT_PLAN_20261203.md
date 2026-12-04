@@ -8281,3 +8281,65 @@ body 的 OKTEXSET 沒列到 _RampGx ⇒ 這張卡的材質沒有它 ⇒ 那個�
 ② 四筆立案（_NormalMapDetail 改寫成 bump、mip_policy 洩漏 47/25、四筆重取樣點可達性、:431 的錯注解）
 ③ KKNativeSkin.cpp:73 的回退三問（它說已交過一次，要它指回那一則）
 ```
+
+## 一之一百一十九　三個前置都答了：批准改預設，而驗收條件是這條線本來的結案條件
+
+### 一、收下的（B 線，F 樹，提交 `4016dd989`，本機未 push）
+
+```
+① 開關改成與 E 樹同名同行為（OK_ME_BODY_NORMAL_NOFLIP），自報
+   "body normal me_override+noflip: rows(false,false)"
+   落點按符號：extract.rs 的 convert_body_normal 閉包（F 樹約 :653-668）、start_normal_job、:783 fallback
+   沒改 convert_runtime_normal_map_sampled 的常數、沒碰 clothes_texture.rs ⇒ 與 A 線不撞
+   讀回：CLI 自報行 bytes=3539051；_NormalMap 的 FNV 關 a5ec18da／開 5ed18b63
+② 三種結果裡落在第一種（線消失、暗斑不變）⇒ 這一刀修的是線
+④ Sampler14 = T_bump（預設 1×1）：TF_Bilinear、TA_Wrap,TA_Wrap、TEXTUREGROUP_World、lodbias 0、
+   sampler_filter=1（bilinear：mip 用 point、沒有各向性）
+   ⇒ **不是 point ⇒ 「16 寬、以 u 索引、point 取樣」那個候選最後一條腿也斷**
+   對照：_NormalMap 自己的 sampler 會是 TF_Default→3（各向性）；_MainTex 是 TA_Clamp,TA_Clamp
+        （UE TextureAddress：0=Wrap、1=Clamp）⇒ 協調者那句「wrap=1 是 Repeat」確定錯，而 enum 來源也寫了
+⑤ 帶內邊界普查**不做** —— 對。那個問題不是降級，是**由機制關閉**（線就是兩腿島之間那條島外縫的邊，
+   saw16 偏 −5 px、nm 偏 0/+2 px）
+```
+
+### 二、④ 撈出一條獨立的忠實性缺陷（要分兩腿立案）
+
+```
+(i) UE 內部的不一致（量到的）：body 的 _NormalMap（2048²）借 _NormalMapDetail 的 sampler
+    ⇒ TF_Bilinear、mip 用 point、無各向性；而 _NormalMap 自己的 sampler 會是各向性
+    ⇒ **身體法線是用一個「為 1×1 預設圖配的 sampler」在取樣**
+    而先前量過：正交寬 280／560 時 mip>0 是真的被採樣的（毒化 mean 0.247／worst 16.65，
+    近景 69.6 在底內）⇒ **這個差異在較寬的取景上可觀測**，不是「目前看不見」就沒有
+(ii) Unity 那側用什麼 —— 未量
+```
+**兩腿分開寫**（B 線原本只寫了 (ii)）。
+
+### 三、影響面表有一句是未量的推廣
+
+```
+10/12 有 body ME 法線覆寫（c07、c08 沒有）
+  3,539,051 B：c01 c02 c04 c05 c11（就是有斑塊那五張）
+ 12,779,916 B：c03 c10 ／ 3,020,515 B：c09 c12 ／ 492,396 B：c06
+```
+而它接著寫「**只有那一張的島外 alpha=0 區會被翻進可見範圍**」——
+**那是一句關於另外四張貼圖的話，而只量過 c03 有島填充**（c09／c12 那張與 c06 那張沒有讀數）
+⇒ 現在它和「我沒量」長得一樣。
+⇒ 要補：五張不同的貼圖各一列 —— **alpha=0 的 texel 比例（帶分母）、島外有沒有填充、島外的值是什麼**。
+
+### 四、改預設批准，驗收條件＝這條線本來的結案條件
+
+改預設會動到**全部 10 張卡**的身體法線 ⇒「沒有線」不足以驗收，要證明它**往原作的方向移動**：
+```
+① 每一張不同的貼圖各挑一張卡（c01、c03 或 c10、c09 或 c12、c06）拍改前／改後原尺寸對照
+② **至少一張**（c01 ＋ 另一組一張）與 KK 原作在同機位正交投影下對照
+   —— 那正是結案條件，而它同時擋住「翻回去之後往另一邊錯」
+③ 不變量守門＋反面測試（身體 ME 覆寫路徑的 flip == !overridden；改回 true 要 FAIL）
+④ cargo check 兩種 features、cargo test --release --lib、兩個 UE 目標、「驗證：」行
+   —— 憑據是每一步自己印的那一行，不是包裝指令的結束碼
+```
+
+### 五、暗斑那一格批准（三件照舊）
+
+`_NormalMapForMatCap`／`_Set_MatcapMask`／`_DetailMask` ＋ `vcol`／`vamb`／`matuv`；
+行列範圍改用暗斑自己的位置並各自量底；名單要說為什麼穷舉；
+**c03／c10 是衰減過的反面例（weight 1、`_MatCap` 0.4）⇒ 不能當「這張貼圖無關」的對照。**
