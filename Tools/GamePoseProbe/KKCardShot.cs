@@ -99,6 +99,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
                 if (Environment.GetEnvironmentVariable("OK_KK_TEX_INFO") == "1") WriteTexInfo(cha, output);
                 if (Environment.GetEnvironmentVariable("OK_KK_BONES") == "1") WriteBones(cha, output);
                 WriteLights(output);
+                if (Environment.GetEnvironmentVariable("OK_KK_SH") == "1") WriteSH(cha, output);
                 Shoot(cha, output);
             }
             catch (Exception ex) { File.WriteAllText(output + ".error.txt", ex.ToString()); }
@@ -299,6 +300,43 @@ public sealed class KKCardShot : BaseUnityPlugin {
 
     // <prefix>.lights.tsv: every Light in the scene (enabled or not) and the ambient settings, as the shot sees them, so
     // the reader can be set to the same light (2026-12-04). Every value is read; a failure prints the exception.
+    // OK_KK_SH=1: the ambient SH a character renderer gets. Raw are Unity's own numbers (RenderSettings.ambientProbe and
+    // LightProbes.GetInterpolatedProbe at the body, the latter being what a renderer without light probes is given).
+    // The packed unity_SHA*/SHB*/SHC rows are a computation, not a reading: each coefficient times the constant of its
+    // band (0.282095, -0.325735, 0.325735, -0.325735, 0.273137, -0.273137, 0.078848, -0.273137, 0.136569, as in the
+    // render pipelines' SH utility), then SHA = (c3, c1, c2, c0 - c6), SHB = (c4, c5, 3 c6, c7), SHC = (c8 r, g, b, 1).
+    private static void WriteSH(ChaControl cha, string output) {
+        float[] k = { 0.282095f, -0.325735f, 0.325735f, -0.325735f, 0.273137f, -0.273137f, 0.078848f, -0.273137f, 0.136569f };
+        using (var w = new StreamWriter(output + ".sh.tsv")) {
+            Action<string, UnityEngine.Rendering.SphericalHarmonicsL2> dump = (name, sh) => {
+                for (int c = 0; c < 3; c++) {
+                    var raw = new List<string>(); for (int i = 0; i < 9; i++) raw.Add(R(sh[c, i]));
+                    w.WriteLine(name + "\traw\t" + "rgb"[c] + "\t" + string.Join(",", raw.ToArray()));
+                }
+                string[] ch = { "r", "g", "b" };
+                for (int c = 0; c < 3; c++) {
+                    Func<int, float> n = i => sh[c, i] * k[i];
+                    w.WriteLine(name + "\tpacked\tunity_SHA" + ch[c] + "\t" + R(n(3)) + "," + R(n(1)) + "," + R(n(2)) + "," + R(n(0) - n(6)));
+                    w.WriteLine(name + "\tpacked\tunity_SHB" + ch[c] + "\t" + R(n(4)) + "," + R(n(5)) + "," + R(3f * n(6)) + "," + R(n(7)));
+                }
+                w.WriteLine(name + "\tpacked\tunity_SHC\t" + R(sh[0, 8] * k[8]) + "," + R(sh[1, 8] * k[8]) + "," + R(sh[2, 8] * k[8]) + ",1");
+            };
+            try {
+                w.WriteLine("ambient\tmode=" + RenderSettings.ambientMode + "\tintensity=" + R(RenderSettings.ambientIntensity) + "\tlightprobes=" + (LightmapSettings.lightProbes == null ? 0 : LightmapSettings.lightProbes.count));
+                dump("ambientProbe", RenderSettings.ambientProbe);
+            } catch (Exception ex) { w.WriteLine("ambientProbe\tFAILED " + ex.Message); }
+            try {
+                Renderer body = null;
+                foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) if (r.name == "o_body_a") { body = r; break; }
+                if (body == null) { w.WriteLine("interpolated\tFAILED no o_body_a"); return; }
+                UnityEngine.Rendering.SphericalHarmonicsL2 sh;
+                LightProbes.GetInterpolatedProbe(body.bounds.center, body, out sh);
+                w.WriteLine("interpolated\tat\t" + V(body.bounds.center) + "\tlightProbeUsage=" + body.lightProbeUsage);
+                dump("interpolated", sh);
+            } catch (Exception ex) { w.WriteLine("interpolated\tFAILED " + ex.Message); }
+        }
+    }
+
     private static void WriteLights(string output) {
         using (var w = new StreamWriter(output + ".lights.tsv")) {
             try {

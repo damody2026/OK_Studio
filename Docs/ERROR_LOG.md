@@ -14240,3 +14240,23 @@ verify81 的五步全绿（cargo check ×2、cargo test --release --lib、两个
 - ⇒ 换一次服装没有把身长写死，那条潜伏在这个流程里没发生。
   - 为什么没发生（写死被别的值盖回、或那一支没跑到）没查。没有一个已知会变的正控，所以写成「没重现、回未判」，不写成「不存在」。
 - BepInEx：config 3311 个、plugins 510 个，0 个不同。
+
+## 2026-12-04　(iv-b2) 两侧的环境光 SH 不同：原作只有 L0（无方向），我们是捏人 trilight（带 L1）（F 組，f-yvonne，KK CharaStudio `Saved/Tests/KKAmbientSH1204`，c01、c12）
+
+- 登记的预测：不同（两个来源）。
+- 探针加 `OK_KK_SH=1`（runner `--sh`），写 `CardNN.sh.tsv`。
+- 原作读数（c01、c12 除了取样位置那一行，逐字相同）：
+  - `ambient mode=Skybox intensity=1.5 lightprobes=0`。
+  - `RenderSettings.ambientProbe` 27 个系数全是 0。这个 getter 读不到 Skybox 算出来的那份，所以不用它。
+  - `LightProbes.GetInterpolatedProbe`（在 `o_body_a` 的包围盒中心，`lightProbeUsage=BlendProbes`）：只有 L0 非零，r 0.0824698657、g 0.0949173644、b 0.124950752，L1、L2 全是 0。这是没有 light probe 时 renderer 实际拿到的那份。
+  - 打包成 `unity_SHA*` 那几行是计算，不是读数（按 render pipeline 的 SH 常数 0.282095…）：SHAr/g/b = (0,0,0, 0.02326／0.02678／0.03525)，SHB 与 SHC 为 0。
+    - 那组常数是不是 KK（Unity 5.6 内建管线）用的那一组，没有对照，是推。
+- 我们这侧（`KKRuntimeDisplayProfile.cpp:22-28`，捏人 trilight）：
+  - SHAr = (0, −0.080715, 0, 0.094486)
+  - SHAg = (0, −0.007286, 0, 0.163385)
+  - SHAb = (0, 0.151559, 0, 0.321187)
+  - 不写 SHB／SHC。
+- ⇒ **不同**，而且不同在两层：
+  - ① 原作没有方向（L1=0），我们有。
+  - ② 常数项的大小与颜色不同。不管原作的原始系数要不要乘那组常数，我们的 g、b 都比原作大，偏蓝的程度也不同。
+- 对 25 个读 SH 的部件（7/12 张卡的身体与脸）是一条真的分歧。下一问是「能不能喂同一组 SH」，等协调者裁。

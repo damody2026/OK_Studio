@@ -76,7 +76,8 @@ local function main()
   p:flag("--bones", { help = "also write Card<i>.bones.tsv: world / local position and scale of the arm chain and a few landmarks" })
   p:flag("--maker-limbs", { help = "CharaStudio with the maker's limb corrections on (enableCorrectArmSize/HandSize = true): a synthetic reference for the card reader's clip=\"\" (Maker) state" })
   p:flag("--no-expression", { help = "turn Studio's ExpressionBone off after the load (the maker never adds one)" })
-  p:flag("--coord-swap", { help = "after the load, change the outfit once (ChangeCoordinateTypeAndReload to 1) and write Card<i>.coordswap.tsv: the saved outfit index, sex, exType, the card's shapeValueBody[0], cf_n_height's local scale before and after" })
+  p:flag("--sh", { help = "also write Card<i>.sh.tsv: RenderSettings.ambientProbe and the SH interpolated at o_body_a (raw coefficients, and unity_SHA*/SHB*/SHC packed from them)" })
+p:flag("--coord-swap", { help = "after the load, change the outfit once (ChangeCoordinateTypeAndReload to 1) and write Card<i>.coordswap.tsv: the saved outfit index, sex, exType, the card's shapeValueBody[0], cf_n_height's local scale before and after" })
 p:flag("--shadow-ab", { help = "also shoot head and torso with the character light's shadows off (Card<i>.shot-<view>.noshadow.png) and list the renderers' layers in shots.tsv" })
   local a = p:parse(arg)
   if a.card_dir then
@@ -123,6 +124,7 @@ p:flag("--shadow-ab", { help = "also shoot head and torso with the character lig
   if a.no_expression then fs.setenv("OK_KK_NO_EXPRESSION", "1") end
   if a.shadow_ab then fs.setenv("OK_KK_SHADOW_AB", "1") end
 if a.coord_swap then fs.setenv("OK_KK_COORD_SWAP", "1") end
+if a.sh then fs.setenv("OK_KK_SH", "1") end
   -- Starting KK rewrites BepInEx/config (every cfg, every start) and may touch plugins: both are read by other lines'
   -- measurements of this install (2026-12-04, cfgs rewritten at 09:23 with no copy to compare). Snapshot both before,
   -- compare byte for byte after, and write the result into the run's folder.
