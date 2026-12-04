@@ -13800,3 +13800,28 @@ let displayed = mods::uncensor_genital_displayed(…) && card::son_is_drawn();
 順帶：`extract.rs` 的 log 原本在決定之外**再讀一次** `OK_VISIBLE_SON` 來印 `visibleSonAlways=`。
 今天不會說謊（同一個 env、同一個行程），而那一欄印的不是決定流過的那個值 ⇒ 改成讀一次存 local，
 決定與 log 都用它。
+## 2026-12-04　同步之后：cf10e0390 不变式守住；球外计数 5／5 在预设下已是 raw0 水平；基线（F 組，f-yvonne，F 树 8decb4980＝合并 E 树 e/master，读卡器游戏目录 KK 原作，事后还原 D:/KoikatuSunshinezz）
+
+- **同步**：e/master 合进 F master（8decb4980）。
+  - ok-extract 的四个冲突档整档取 E 版：F 侧只有 cf10e0390／a40cf9816／4016dd989／34819a987 碰过，都被 E 的 fd1c446b0／c80da88dc 取代。
+  - `cargo check` 两种 features、release、两个 UE 目标都 `Result: Succeeded`。
+- **cf10e0390 的不变式**（拍前已向协调者登记预测）：
+  - 预设（`Saved/Tests/Inv1204/default`，c01、c02、c03、c04、c05、c11 各开一次）：6/6 的 log 都印 `body normal map OUT arm=me_override: rows(false,false), the override's own rows`。存进去的 `fnv=9b87abe98534548e`（c01/02/04/05/11 同一张），c03 是 `0d56953c7cb2c69b`。
+  - 反面对照（`OK_ME_BODY_NORMAL_NOFLIP=0`，`Inv1204/flip0`，c01、c03）：log 印 `rows(false,true), old flip restored`；fnv 变成 c01 `16aca4affd353e9b`、c03 `9d119cf98cf7d3f2`。
+  - 画面（原尺寸并排 `Inv1204/c01.default_vs_flip0.crop.png`）：预设没有两条竖线与中间那条暗带；旧翻法下两条竖线与暗带回来。窗口计数（y 150..560 内最大亮度台阶 ≥30 的行数，左／右）：预设 44／42，旧翻法 380／189。
+  - ⇒ **不变式守住**：ME 身体法线没有被多翻。
+  - 注意：这里的 fnv 是 ok-extract 存进去的 PNG 的雜湊（log 那一行），不是先前 `DumpPartMaterial` 读的 UE `mip0_fnv`（a5ec18da／5ed18b63），两者不能直接比。这一趟 `DumpPartMaterial o_body_a` 回 `found=0`（6/6），原因未查。
+- **球外计数 5/5**（同一个半径臂 `OK_KKUTS_DEBUG=at`，同机位 `--k 980` torso，各拍主图＋same，`Inv1204/radius`；计数工具在旧图上重数一次，与旧记录差 ≤0.03 %，表里旧值都是这支工具重数的）：
+
+| 卡 | 同步前预设 | 同步前 raw0 | **同步后预设** | same |
+|---|---|---|---|---|
+| c01 | 119,917 | 1,459 | **1,442** | 1,441 |
+| c02 | 106,452 | 1,267 | **1,277** | 1,277 |
+| c04 | 130,688 | 1,546 | **1,550** | 1,553 |
+| c05 | 125,843 | 1,448 | **1,449** | 1,449 |
+| c11 | 169,833 | 1,210 | **1,231** | 1,231 |
+
+  - ⇒ 同步后预设下 5/5 都落在原本 raw0 的水平，暗斑那一刀（E 树）在 F 树生效。同组态噪声 ≤3 px。
+- **基线（同步后）**：
+  - c01 的 `_NormalMapForMatCap` 现在和 `_NormalMap` 是同一份字节（都是 4,497,407 B，`fnv=9b87abe98534548e`），一个 srgb=true、一个 srgb=false。同步前 ForMatCap 是另一张（UE `mip0_fnv` f160a7c9 对 a5ec18da）。这是同步带来的变化，记下来，没有追。
+  - `_Is_NormalMapForMatCap`：c01 2、c03 1，与先前相同。
