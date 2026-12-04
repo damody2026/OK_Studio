@@ -315,9 +315,9 @@ static TAutoConsoleVariable<int32> CVarOKStreetDebugNoSilenceNudge(TEXT("ok.Stre
 void AOKStreetSocialScene::FreeTalkSendNudge(bool Leaving){
  auto& S=*State;if(S.FreeTalkBusy)return;
  if(CVarOKStreetDebugNoSilenceNudge.GetValueOnGameThread()!=0){UE_LOG(LogTemp,Verbose,TEXT("Free talk live: silence nudge held back (test switch)"));return;}
- S.FreeTalkDraft=OKStreetFreeTalkNudge(FMath::RoundToInt(FPlatformTime::Seconds()-S.FreeTalkSilenceSince),Leaving);S.SilenceNudgeText=Leaving?FString():S.FreeTalkDraft;
+ S.FreeTalkDraft=OKStreetFreeTalkNudge(FMath::RoundToInt(FPlatformTime::Seconds()-S.FreeTalkSilenceSince),Leaving);S.SilenceNudgeDraft=!Leaving;
  UE_LOG(LogTemp,Display,TEXT("Free talk live: player silent, she speaks up%s"),Leaving?TEXT(" and leaves"):TEXT(""));++S.LiveTestNudges;
- SendFreeTalk();
+ SendFreeTalk();S.SilenceNudgeDraft=false;
 }
 
 // After her goodbye: hands-free off, the activity and the talk end, and she walks off.

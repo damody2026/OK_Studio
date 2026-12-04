@@ -33,7 +33,7 @@ void AOKStreetSocialScene::OfferClinic(int32 Her,const FString& ItemId,const FSt
  if(!Try->GetBoolField(TEXT("ok"))){S.FreeTalkNotice=Try->GetStringField(TEXT("fact"));RefreshUI();return;}
  // Hair that cannot take a dye (hair_dye.rs): nothing is paid, and she is the one who says so.
  if(ItemId==TEXT("salon_dye")&&!HairDyeable(Her)){UE_LOG(LogTemp,Display,TEXT("Street clinic: actor %d's hair cannot be dyed"),Her);
-  S.FreeTalkNotice=OKT(TEXT("ui.clinic.hair_cannot_dye_notice"));S.DeferredNotes.Add(OKMsg(TEXT("ui.scene.game_fact_note"),{{TEXT("fact"),OKT(TEXT("ui.clinic.hair_cannot_dye_fact"))}}));RefreshUI();return;}
+  S.FreeTalkNotice=OKT(TEXT("ui.clinic.hair_cannot_dye_notice"));S.DeferredNotes.Add({OKMsg(TEXT("ui.scene.game_fact_note"),{{TEXT("fact"),OKT(TEXT("ui.clinic.hair_cannot_dye_fact"))}})});RefreshUI();return;}
  FString What=Item->Name;
  if(!From.IsEmpty())for(const auto& C:S.Manifest.Characters)if(OKStreetStableId(C)==From)What=OKMsg(TEXT("ui.clinic.face_of"),{{TEXT("name"),C.Name}});
  if(!Color.IsEmpty())if(const TSharedPtr<FJsonObject> Chart=OKRulesEval(S,OKRulesRequest(TEXT("hair_colors")))){const TArray<TSharedPtr<FJsonValue>>* Colors=nullptr;

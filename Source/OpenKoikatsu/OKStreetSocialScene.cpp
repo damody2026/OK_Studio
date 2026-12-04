@@ -259,6 +259,9 @@ struct FOKStreetNotice:FString {
  template<typename T> FOKStreetNotice& operator=(T&& V){FString::operator=(Forward<T>(V));++Serial;return *this;}
 };
 
+// A game note held for her until her last reply is spoken (SendFreeTalk): what kind of turn it is goes along with it, so
+// a held silence nudge is still known as one when it goes out (R2 #31: told by its kind, not by its text).
+struct FOKStreetHeldNote {FString Text;bool SilenceNudge=false;};
 struct FOKStreetSceneState {
  FOKStreetPairSession Pair,PhotoProbeSession,SeatedProbeSession,PhoneUseProbeSession;
  // Her desire past 100 and what runs out of her after a scene (TickArousal): the flush set on her, her desire last read,
@@ -430,7 +433,7 @@ struct FOKStreetSceneState {
  bool ShowDebug=!FPlatformMisc::GetEnvironmentVariable(TEXT("OK_STREET_DEV")).IsEmpty(); // the "女角數值" panel (F10)
  TMap<int32,FString> HerSaysNext; // what she says as soon as her reply and voice are done (TickAutoFriendship)
  FString PrivateHeardShown,PrivateSaidShown,PrivatePlayerLineShown; // his words last given to the one-on-one's subtitle (TickPrivate)
- FString RelationshipEventName,RelationshipShy;TMap<int32,int64> HerTreatPromise,HerTreatKept; /* HerTreatKept: when her treat was paid (R3-227) */TMap<int32,TSet<FIntPoint>> NavLearned; /* cells a walk was stopped in (by height): GridRoute avoids them */TMap<int32,double> PromiseBookedAt; /* appointment id -> when a promise in talk booked it (one exchange books once) */FString PendingGift;TArray<FString> DeferredNotes;FString PrivateTalkContext,PrivateShownLine; /* talk in the H scene (TickPrivate) *//* game notes for her held until her last reply is spoken (SendFreeTalk) */bool PrivateReplyIsReaction=false; /* her reply in the H scene answers a happening, not his words */TMap<int32,FString> HerProposed; /* an activity she proposed in a nudge reply, not started: told to the next judge */TMap<FString,int64> RecentBought; /* "item|her" / "item|him" -> minute bought (FinishCheckout): not bought again */int32 HisLines=0;bool SystemNote=false; /* SystemNote: the next turn sent is the game's, not his */ // HisLines: his lines to the girls, counted (a choice answered after it opened)
+ FString RelationshipEventName,RelationshipShy;TMap<int32,int64> HerTreatPromise,HerTreatKept; /* HerTreatKept: when her treat was paid (R3-227) */TMap<int32,TSet<FIntPoint>> NavLearned; /* cells a walk was stopped in (by height): GridRoute avoids them */TMap<int32,double> PromiseBookedAt; /* appointment id -> when a promise in talk booked it (one exchange books once) */FString PendingGift;TArray<FOKStreetHeldNote> DeferredNotes;FString PrivateTalkContext,PrivateShownLine; /* talk in the H scene (TickPrivate) *//* game notes for her held until her last reply is spoken (SendFreeTalk) */bool PrivateReplyIsReaction=false; /* her reply in the H scene answers a happening, not his words */TMap<int32,FString> HerProposed; /* an activity she proposed in a nudge reply, not started: told to the next judge */TMap<FString,int64> RecentBought; /* "item|her" / "item|him" -> minute bought (FinishCheckout): not bought again */int32 HisLines=0;bool SystemNote=false; /* SystemNote: the next turn sent is the game's, not his */ // HisLines: his lines to the girls, counted (a choice answered after it opened)
 TMap<int32,TArray<FOKStreetCartLine>> CarriedOrders;TMap<int32,FString> CarriedOrderSaid; // CarriedOrders: ordered on the way to the shop (Mind.inl), placed on arrival (StartOutingActivity)
  // RelationshipShy: talk.rs shy_confession
  // she said this meal is on her: until (game minute)
@@ -470,7 +473,10 @@ int64 BankruptCheckHour=-1,BankruptLogTick=-1;double BankruptShowAt=0;TArray<FSt
  FString FreeTalkCaptionPlayer,FreeTalkCaptionHer;
  FString OverheardCaption; // two girls' chat he overheard: who said it to whom, apart from the lines said to him (R2 #24)
  TSet<int32> TopicMoodShown; // the topic categories whose "she likes / does not care for it" line this talk has shown (R2 #27)
- FString SilenceNudgeText; // the last "he is silent, speak up" sent: only her answer to it is read for a goodbye (R2 #31)
+ // "He is silent, speak up" (R2 #31): only her answer to it is read for a goodbye. Told by the kind of the turn, never by its
+ // text: SilenceNudgeDraft marks the draft FreeTalkSendNudge hands to SendFreeTalk, FreeTalkInFlightNudge the one request
+ // out (FreeTalkBusy keeps it to one), read when its reply comes back (FinishFreeTalk).
+ bool SilenceNudgeDraft=false,FreeTalkInFlightNudge=false;
  double HerLineReadUntil=0;FString HerLineReadId;bool MealEndWaitLogged=false; // her last line said stays readable till then (scene s): the meal's end waits (R2 #23)
  TArray<int64> FreeTalkReplay;int32 FreeTalkReplayTotal=0,FreeTalkReplaySpeaker=INDEX_NONE;double FreeTalkReplayNext=0;
  // The replayed line now playing, for the galgame scene (its box and portrait): bumped per line.
@@ -1533,12 +1539,14 @@ void AOKStreetSocialScene::TickDeferredNotes(){
  if(FreeTalkPartner()==INDEX_NONE){UE_LOG(LogTemp,Display,TEXT("Street free talk: %d held game notes dropped, the talk is over"),S.DeferredNotes.Num());S.DeferredNotes.Reset();return;}
  if(S.FreeTalkBusy||HerReplyUnspoken()||!S.FreeTalkDraft.IsEmpty())return;
  // A dish-served note held while she spoke, and he said something since: that turn saw the dish on the table (R6-93).
- {const FString Note=S.DeferredNotes[0];if(const int32* Turns=S.ServedNoteTurns.Find(Note);Turns&&S.FreeTalkTurns>*Turns){S.DeferredNotes.RemoveAt(0);S.ServedNoteTurns.Remove(Note);UE_LOG(LogTemp,Display,TEXT("Street order served: held note dropped, she has seen it on the table already"));return;}}
- S.SystemNote=true;S.FreeTalkDraft=S.DeferredNotes[0];S.DeferredNotes.RemoveAt(0);SendFreeTalk();
+ {const FString Note=S.DeferredNotes[0].Text;if(const int32* Turns=S.ServedNoteTurns.Find(Note);Turns&&S.FreeTalkTurns>*Turns){S.DeferredNotes.RemoveAt(0);S.ServedNoteTurns.Remove(Note);UE_LOG(LogTemp,Display,TEXT("Street order served: held note dropped, she has seen it on the table already"));return;}}
+ S.SystemNote=true;S.FreeTalkDraft=S.DeferredNotes[0].Text;S.SilenceNudgeDraft=S.DeferredNotes[0].SilenceNudge;S.DeferredNotes.RemoveAt(0);SendFreeTalk();S.SilenceNudgeDraft=false;
 }
 void AOKStreetSocialScene::SendFreeTalk(){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_SendFreeTalk);
  const int32 Character=FreeTalkPartner();
  if(!State||Character==INDEX_NONE||State->FreeTalkBusy)return;auto& S=*State;
+ // A silence nudge (FreeTalkSendNudge, or one held and sent now): taken here, whatever happens to the line below.
+ const bool Nudge=S.SilenceNudgeDraft;S.SilenceNudgeDraft=false;
  const FString Text=S.FreeTalkDraft.TrimStartAndEnd();
  if(Text.IsEmpty())return;
  if(S.Bluff.Active&&!OKStreetFreeTalkIsNudge(Text)&&BluffHear(Text)){S.FreeTalkDraft.Reset();return;} // a play or a call at the card table
@@ -1551,7 +1559,7 @@ void AOKStreetSocialScene::SendFreeTalk(){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_
  if(His&&SongIsSinging()&&S.Song.Girl==Character){S.FreeTalkNotice=OKMsg(TEXT("ui.song.wait_until_sung"),{{TEXT("name"),S.Manifest.Characters[Character].Name}});RefreshUI();UE_LOG(LogTemp,Display,TEXT("Street free talk: his line waits, actor=%d is singing"),Character);return;}
  // A note the game writes for her (a dish served, a notice, a nudge) while her last reply is not yet spoken waits for
  // it: its reply would cut hers off unheard ("is your thin wallet all right?" got only "the panini is here").
- if(!His&&HerReplyUnspoken()){S.DeferredNotes.Add(Text);S.FreeTalkDraft.Reset();UE_LOG(LogTemp,Display,TEXT("Street free talk: game note held until her reply is spoken (%d held)"),S.DeferredNotes.Num());return;}
+ if(!His&&HerReplyUnspoken()){S.DeferredNotes.Add({Text,Nudge});S.FreeTalkDraft.Reset();UE_LOG(LogTemp,Display,TEXT("Street free talk: game note held until her reply is spoken (%d held)"),S.DeferredNotes.Num());return;}
  // In the private room the street's own notes for her (a shop closing, a table served, a nudge) do not reach them:
  // only the H scene's (they carry its context). The cafe closing sent her home from the room ("I should go back to the dorm").
  if(!His&&S.PrivateGirl==Character&&S.PrivateMode.IsValid()&&S.PrivateTalkContext.IsEmpty()){UE_LOG(LogTemp,Display,TEXT("Street free talk: street note dropped in the private room: %s"),*Text.Left(60));S.FreeTalkDraft.Reset();return;}
@@ -1610,7 +1618,7 @@ void AOKStreetSocialScene::SendFreeTalk(){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_
  if(His){S.FreeTalkSilenceSince=FPlatformTime::Seconds();S.FreeTalkSilencePenalties=0;S.FreeTalkLeavePending=false;}
  if(!His)S.FreeTalkCaptionPlayer.Reset();else S.FreeTalkCaptionPlayer=S.Manifest.Characters[0].Name+OKT(TEXT("ui.party.speech_open_quote"))+Text+OKT(TEXT("ui.party.closing_quote_mark"));
  S.FreeTalkCaptionHer=OKStreetScriptedName(S.Manifest.Characters[Character].Name)+OKT(TEXT("ui.scene.ellipsis_colon"));
- S.FreeTalkBusy=true;S.FreeTalkSentAt=SceneTime();++S.FreeTalkSent;S.FreeTalkDraft.Reset();S.FreeTalkNotice=OKT(TEXT("ui.scene.she_is_thinking"));
+ S.FreeTalkBusy=true;S.FreeTalkSentAt=SceneTime();++S.FreeTalkSent;S.FreeTalkDraft.Reset();S.FreeTalkNotice=OKT(TEXT("ui.scene.she_is_thinking"));S.FreeTalkInFlightNudge=Nudge;
  // The heroine mind keeps her whole context and the full state of every turn (plan §7.0); without it,
  // the request goes straight to DeepSeek with the trimmed local memory.
  // Handed over in the next frame (Tick): building and submitting the job was another 0.7 ms in the frame his line
@@ -1637,6 +1645,8 @@ uint64 AOKStreetSocialScene::SubmitMindChat(const FString& Tag,const FString& Pr
 void AOKStreetSocialScene::FinishFreeTalk(int32 Character,const FString& Id,const FString& Text,const FOKFreeTalkReply* Reply,const FString& Failure){
  auto& S=*State;
  S.FreeTalkBusy=false;
+ // The reply to the one request out: whether it was a silence nudge (R2 #31). A failed one put back in his box is not one any more.
+ const bool SilenceAnswer=S.FreeTalkInFlightNudge;S.FreeTalkInFlightNudge=false;
  S.ReplyRemoteGirl=S.SentRemoteGirl;S.ReplyRemoteMode=S.SentRemoteMode;S.SentRemoteGirl=INDEX_NONE;
  if(!Reply){S.ReplyRemoteGirl=INDEX_NONE;S.FreeTalkNotice=Failure;S.FreeTalkDraft=Text;S.FreeTalkCaptionHer.Reset();RefreshUI();return;}
  // In the private room her reply is words only: the street's actions (a meal, an outing, an order, ending the talk) are
@@ -1715,7 +1725,6 @@ void AOKStreetSocialScene::FinishFreeTalk(int32 Character,const FString& Id,cons
   // line is read for one (R2 #31). Only that nudge: her greeting is a note too, and "I was about to head back" when he
   // walked up ended the talk before he said a word (first try of this fix, 贞德). Not the last nudge (three silences,
   // FreeTalkLeavePending): she leaves by that one already (FreeTalkSilentLeave).
-  const bool SilenceAnswer=!S.SilenceNudgeText.IsEmpty()&&Text==S.SilenceNudgeText;S.SilenceNudgeText.Reset();
   if(SilenceAnswer&&Reply->ActKind!=TEXT("end_talk")&&Reply->ActKind!=TEXT("leave")&&!S.FreeTalkLeavePending&&!InPrivate&&!RemoteWith(Character)){QUICK_SCOPE_CYCLE_COUNTER(STAT_Street_FinishTalkNudgeJudge);JudgeNudgeLeave(Character,Reply->Reply);}
  }
  // In the private room his words still do things there: stop, pull out, another pose, faster, end (JudgeHTalk).
