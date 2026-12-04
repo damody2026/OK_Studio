@@ -3604,3 +3604,22 @@
 | #28 | 狀態不明 | — | — | — | 上面的範圍裡 0 筆，連 RULINGS:1641 都沒有 |
 
 - 本表目前只列這 16 個編號。其他 #N 的狀態仍在各自的小節裡，之後每結一個就補一列進來。
+
+## 2026-12-04：一對一取景第二輪——290 與 421 不是同一個量；他在她的位置上、但被愛撫姿勢刻意藏起；鏡頭實際距離約 267 cm，不是 419
+
+- 事前登記：`c-conquest_registration_private_wall2.md`。stage conq1204spot50b，沙盒 conq48_1204a，讀 c48（Play-20261204T203020）。
+- **偏離登記（照實寫）**：這一局刻晴 10:00 沒去飲料店（排程和那份 log 不同，在 campus_t1）。改用咖啡店牆邊的雷電將軍，她當時是**彎腰**（`lib_0_4_21`），不是坐著。所以「坐著重現整片牆」**這一輪沒做到**，等找到一位真的在店裡坐著的女角再做。
+- 截圖：`C:\portable\OpenKoikatsu\Saved\StreetSocial\Play-20261204T203020\control_shots\shot.0002.png`，症狀和上一輪一樣，只拍到她腰以下，看不到他。
+- **讀數（同一時刻，世界座標 cm，用 UE 主控台 `getall` 讀屬性）**：
+  - 她的 KKPreviewActor（`_2147478606`）root（`BodyMesh`）：(47385.0, 21518.0, 1212.7)；log `One-on-one: in place at (47385,21518,1200) yaw 90`。
+  - **他的 KKPreviewActor（`_2147477238`）root：(47385.0, 21518.0, 1212.7)，和她同一點**，但 **actor `bHidden = True`**，身體各部件大多 `bHiddenInGame = True`。
+  - StudioCam（`CameraActor_2147478478`）：(47401.7, 21264.9, 1330.0)，俯角 -18°。`ui_state` 讀的 `PlayerCameraManager` 位置與它完全相同 ⇒ **`ui_state` 讀的就是 StudioCam**。
+  - `OrbitFocus`、`OrbitDistance` 不是 UPROPERTY，`getall` **讀不到**（只列出 actor 名，沒有值）。
+  - log：`H camera: facing (-1.00,0.00) shot from (-0.00,-1.00) pitch 18 distance 419`。
+- **290 與 421 各是什麼量**：
+  - 421／419 是 `FrameCamera` 設的 `OrbitDistance`：從 `OrbitFocus` 量的 3D 距離（`OKHScene.cpp` 3976）。
+  - 上一輪的 290 是我拿 `PlayerCameraManager` 位置去減街區 `in place` 的腳點、只算水平距離，**不是同一個量**，那次的比較作廢。
+  - 這一輪改用同一種量：照 419 cm、俯角 18°，鏡頭應該在焦點水平外 398 cm、上方 129 cm。實測鏡頭離她的 root 水平 254 cm、高 117 cm，**對不上**。拿實測位置與俯角反推，鏡頭離一個大約在她腳上方 35 cm 的點約 267 cm。這和「只拍到大腿以下」一致。
+  - ⇒ `FrameCamera` 之後，**還有別人改過焦點與距離**。誰改的沒讀到：`OKInteractionMode.cpp` 402 那支要控制端點送 `orbit` 才會跑，這次沒送；滑鼠拖曳、滾輪沒碰。這是下一個要讀的寫入者。
+- **「畫面裡沒有他」是刻意藏的，不是出框也不是沒畫**：`OKHScene.cpp` 413～414 的註解是「Him out of the picture as in the original caress」：愛撫（Mode 0）照原作把他藏起來，`PoseFailed`（1711）也一樣。進一對一的預設姿勢是「站立愛撫」，所以兩輪三張圖裡沒有他，在這個姿勢下是設計，不是缺陷。12-01 回報的「看不到她也看不到他」裡，「看不到他」這一半屬於這一類；「看不到她」那一半，才是鏡頭的問題。
+- **這一輪沒讀到的**：`FrameCamera` 之後改焦點與距離的寫入者；坐著狀態下的整片牆。
