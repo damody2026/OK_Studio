@@ -400,8 +400,14 @@ pub(crate) fn resolve_head_detail_texture(
     // making it transparent here changed the part count on 8 of the 12 cards in a way no picture explains yet. So
     // this prints what the original takes off and leaves the drawing alone until B 線 shoots it.
     if crate::face_texture::texture_id_taken_off(vanilla, mod_catalog, card, guid_index, cat, id, property) {
-        eprintln!("ok-extract: head detail {ln} cat={cat} id={id}: the mod is not installed, so the original has \
-            99999999 here and its texture is null; we keep the prefab's own (not yet changed)");
+        // The shader name is part of the question, not decoration: what a null `_MainTex` draws is whatever that
+        // shader **declares** as the property's default (Unity substitutes it), and the declarations differ --
+        // `--oklib shader-prop _MainTex <bundle>` reads them (`deftex=white` on the alpha and skin families,
+        // `black` on nose / brow / eye-white). So the family decides whether the original shows a solid block of
+        // eyeline colour or nothing at all, and those two need opposite fixes.
+        eprintln!("ok-extract: head detail {ln} cat={cat} id={id} shader={}: the mod is not installed, so the \
+            original has 99999999 here and its texture is null; we keep the prefab's own (not yet changed)",
+            mesh.mat.as_ref().map_or("-", |m| m.shader.as_str()));
     }
     let Some(entry) = face_detail_entry_for_property(vanilla, mod_catalog, card, guid_index, cat, id, property) else {
         return;

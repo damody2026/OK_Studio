@@ -891,17 +891,28 @@ pub(crate) fn extract_session_from_info(
             // to the draw material after CreateBodyTexture. They use separate
             // authored UV channels and must not be baked into its MainTex.
             // `load_catalog_display_texture` asks the catalogue by id and never looks at the card's KKEx resolves, so
-            // a nipple texture from a mod this installation lacks comes out as the same-numbered vanilla one, while
-            // the original has 99999999 here and a null texture. **Said, not acted on yet** -- see the same note in
-            // `head_body.rs`: what a null sampler draws has not been shot.
+            // a nipple texture from a mod this installation lacks used to come out as the same-numbered vanilla one,
+            // while the original has 99999999 in that field and a null texture.
+            //
+            // **The project already ruled on this shape**: an id whose mod is missing does not get a same-numbered
+            // stand-in, because the number is a collision and not the thing (`69d6bb886` and the cross-category cut
+            // at `push.rs`'s `lookup_entry`). This is the same rule reaching a texture id. The decision rests on two
+            // measured things, not on a picture: the original's field holds `99999999` (`UniversalAutoResolver`'s
+            // three branches, replayed by `texture_id_taken_off`), and `nipId` is a registered property
+            // (`StructReference.cs:104`, category 423). `OK_NIP_SAME_NUMBER=1` restores the stand-in for an A/B.
             crate::face_texture::note_registered_texture_ids(&vanilla, &mod_catalog, card, &guid_index);
-            if crate::face_texture::texture_id_taken_off(&vanilla, &mod_catalog, card, &guid_index, 423, card.nip_id, None) {
+            let nip_taken_off = crate::face_texture::texture_id_taken_off(&vanilla, &mod_catalog, card, &guid_index,
+                423, card.nip_id, None);
+            let keep_stand_in = std::env::var("OK_NIP_SAME_NUMBER").as_deref() == Ok("1");
+            if nip_taken_off {
                 eprintln!("ok-extract: body nip id={}: the mod is not installed, so the original has 99999999 here \
-                    and its texture is null; we use the same-numbered catalogue row (not yet changed)", card.nip_id);
+                    and its texture is null; {}", card.nip_id,
+                    if keep_stand_in { "OK_NIP_SAME_NUMBER=1: keeping the same-numbered catalogue row" }
+                    else { "we draw none either" });
             }
-            if let Some((png, settings)) = load_catalog_display_texture(
+            if let Some((png, settings)) = (!nip_taken_off || keep_stand_in).then(|| load_catalog_display_texture(
                 game_root, &vanilla, &mod_catalog, 423, card.nip_id, "NipTex",
-            ) {
+            )).flatten() {
                 part.overtex_png = Some(png);
                 assign_display_texture_settings(part, "_overtex1", settings);
             }

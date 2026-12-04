@@ -2804,7 +2804,15 @@ pub(crate) fn shader_property_declarations(&self, filter: &str) -> Vec<String> {
                         .unwrap_or_else(|| (0..4).map(|i| entry.get(&format!("m_DefValue[{i}]"))
                             .and_then(|v| v.as_f64()).map_or_else(|| "-".to_owned(), |x| format!("{x}")))
                             .collect::<Vec<_>>().join(","));
-                    out.push(format!("shader={shader}\tproperty={name}\ttype={}\tflags={}\tdef={def}\tdesc={}",
+                    // **What a `SetTexture(prop, null)` draws.** The original assigns null unconditionally when the
+                    // list has no row for an id (`ChaControl.cs:3494` returns null, `:3457` sets it anyway), and
+                    // Unity then substitutes the property's *declared* default texture -- so the picture is decided
+                    // by this field, not by anything in the card. `m_DefTexture.m_DefaultName` holds it ("white",
+                    // "bump", "black", "gray", or empty for none).
+                    let deftex = entry.get("m_DefTexture").and_then(|v| v.as_object())
+                        .and_then(|t| t.get("m_DefaultName")).and_then(|v| v.as_str())
+                        .map_or_else(|| "-".to_owned(), |s| if s.is_empty() { "(empty)".to_owned() } else { s.to_owned() });
+                    out.push(format!("shader={shader}\tproperty={name}\ttype={}\tflags={}\tdef={def}\tdeftex={deftex}\tdesc={}",
                         num("m_Type"), num("m_Flags"),
                         entry.get("m_Description").and_then(|v| v.as_str()).unwrap_or("-")));
                 }
