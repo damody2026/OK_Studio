@@ -4042,7 +4042,11 @@ void AOKStreetSocialScene::TickPhoto(double Now){
  // she sat back with nothing to eat), nothing is lost either.
  auto Switching=[&](const FOKRuntimeActionStreamStatus& X){return P.Meal&&(X.Pending||X.Preparing||X.Ready||X.Transitioning);};
  const bool LostA=!(A.Playing&&Theirs(A,P.MaleClip,0))&&!Switching(A),LostB=!(B.Playing&&Theirs(B,P.FemaleClip,1))&&!Switching(B);
- if(LostA||LostB||(!P.Conversation()&&Now-P.PlayingAt>30)){UE_LOG(LogTemp,Display,TEXT("Street pair: ended, %s (%s playing=%d %s playing=%d)"),LostA||LostB?TEXT("its clips are gone"):TEXT("its 30 s pose is over"),*A.ClipId,A.Playing?1:0,*B.ClipId,B.Playing?1:0);FinishPhoto();}
+ if(LostA||LostB||(!P.Conversation()&&Now-P.PlayingAt>30)){
+  // 攻略 R2 #42: how she was being moved when her clip went (a walk shown on her lets the clip go)
+  const auto* Her=S.Agents.IsValidIndex(P.Partner-1)?&S.Agents[P.Partner-1]:nullptr;
+  UE_LOG(LogTemp,Display,TEXT("Street pair: ended, %s (%s playing=%d %s playing=%d) %.2f s after it began; her mode=%d held=%d commute=%d commute_shown=%d lift_walk=%d"),LostA||LostB?TEXT("its clips are gone"):TEXT("its 30 s pose is over"),*A.ClipId,A.Playing?1:0,*B.ClipId,B.Playing?1:0,Now-P.PlayingAt,
+   Her?int32(Her->Mode):-1,Her&&Her->Held?1:0,S.Commutes.Contains(P.Partner)?1:0,S.CommuteShown.Contains(P.Partner)?1:0,S.LiftWalks.Contains(P.Partner)?1:0);FinishPhoto();}
 }
 void AOKStreetSocialScene::RunWatermelonProbe(double Now){
  auto& S=*State;auto Fail=[&](const TCHAR* Why){FinishPhoto();S.Errors.Add(Why);WriteReport(false);};
