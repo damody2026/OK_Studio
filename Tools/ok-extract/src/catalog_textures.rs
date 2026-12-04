@@ -169,7 +169,28 @@ pub(crate) fn bake_clothes_create_textures(
             // back its own rows and skips a flip of the raw readback, instead of flipping it here only for
             // `finalize_clothes_texture` to flip it back through a PNG decode and encode.
             let blit = blit_order_bake();
-            match crate::clothes_texture::clothes_gpu_bake_rows(game_root,entry,mt,mc,cols,pats,!blit) {
+            // What the CPU fallback replays, printed next to the branch it took. The replay is written against the
+            // KKS create shader, and Koikatsu 1's `Shader Forge/create_topN` is a different ABI: **it has no
+            // `_PatternRotator*` at all** (six `_PatternScale{1,2,3}{u,v}` scalars and three `_Pattern{1,2,3}Mask_ST`
+            // float4s instead; re-read off the installed game 2026-12-04 with `unity::dump_create_shader_layout`).
+            // So a KK garment whose card stores `rotate != 0.5` is one we rotate and the original cannot --
+            // `clothes_texture.rs` turns it into `(rotate - 0.5) * TAU`. Printing the values is how that stops being
+            // a guess: `rot=0.5` everywhere means the replay agrees with KK on this point, anything else names the
+            // garment and channel to shoot. `has_png` is there so a channel with no pattern at all is not read as
+            // "no rotation" (an absent pattern and an unrotated one are different facts).
+            for (c, p) in pats.iter().enumerate().take(3) {
+                eprintln!("ok-extract: clothes pattern key={mt} channel={c} has_png={} tiling={:?} offset={:?} \
+                    rot={} color={:?}", p.png.is_some(), p.tiling, p.offset, p.rotate, p.color);
+            }
+            // `OK_CLOTHES_CPU=1` takes the CPU branch on an installation where the GPU branch works, so the replay
+            // can be calibrated against the shader it is a replay OF. Koikatsu 1 refuses the GPU branch for its own
+            // reason (`Shader Forge/create_topN` is another ABI), so there the two branches cannot be compared at
+            // all -- the sample that can be compared is a KKS garment, and the result transfers to the KK cards
+            // only because the replay is the same code on both. **Default off, and it must stay off**: it is the
+            // slow branch, and on an installation whose GPU branch works it would be a silent downgrade.
+            let force_cpu = std::env::var("OK_CLOTHES_CPU").as_deref() == Ok("1");
+            match if force_cpu { Err("OK_CLOTHES_CPU=1: taking the CPU branch on purpose".to_owned()) }
+                else { crate::clothes_texture::clothes_gpu_bake_rows(game_root,entry,mt,mc,cols,pats,!blit) } {
                 Ok(png)=>{eprintln!("ok-extract: native clothes GPU bake key={mt} adapter={}",clothes_gpu::identity());
                     BAKE_BRANCH.0.fetch_add(1,std::sync::atomic::Ordering::Relaxed);png},
                 Err(error)=>{eprintln!("ok-extract: clothes CPU fallback key={mt}: {error}");
