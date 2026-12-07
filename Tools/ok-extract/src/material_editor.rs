@@ -180,7 +180,18 @@ pub(crate) fn me_texture<'a>(
     let by_role = role.contains("hair");
     let by_hint = mesh.hair_shader_hint;
     let by_shader = mesh.mat.as_ref().is_some_and(|m| is_native_hair_shader(&m.shader));
-    let hairish = by_role || by_hint || by_shader;
+    // A clothes slot is not accessory hair, and this fallback's whole population is accessory hair. Taking it
+    // there applied an override named for ANOTHER material: on the 101 OK cards, 8 of its 275 firings were a
+    // `clothes_gloves` part (C057/C063/C064/C065, mesh `coats`) reached only `by_shader`, every one with
+    // `want=coat have=metal` -- two different material names. The original sets nothing when no material
+    // carries the name (`MaterialAPI.SetTexture` -> `GetObjectMaterials`, KK
+    // `MaterialEditorAPI\MaterialAPI.cs:519` then `:96`), and its own search is already slot-scoped
+    // (`MaterialEditorCharaController.cs:2252`), so the divergence was only the dropped name match.
+    // The other 267 firings (acc/accessory) are left exactly as they are: whether their own want/have
+    // mismatch is this same defect or the repair this fallback was written for is UNREAD -- its own row in
+    // `Docs/ERROR_LOG.md`, and it needs a reading of why the two names differ on the original's side.
+    let clothes_slot = role.starts_with("clothes");
+    let hairish = (by_role || by_hint || by_shader) && !clothes_slot;
     let mut found: Option<&std::sync::Arc<Vec<u8>>> = None;
     let mut found_mat: Option<&str> = None;
     let mut multi = false;
@@ -577,6 +588,69 @@ pub(crate) fn first_load_option(name: &str) -> bool {
     VALUE.get_or_init(|| std::env::var("OK_FIRSTLOAD").ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| "A2,A3".into()).split(',')
         .map(|v| v.trim().to_ascii_uppercase()).filter(|v| !v.is_empty()).collect())
         .iter().any(|v| v == "ALL" || v == name)
+}
+
+#[cfg(test)]
+mod me_maintex_fallback_tests {
+    /// Both sides of the 2026-12-07 cut, each with its population named, and the counts asserted together so
+    /// a failure says which side moved.
+    ///
+    /// The fixture is the shape measured on the 101 OK cards: the slot carries exactly one MainTex override,
+    /// named for material `coat`, while the mesh's own material is `metal` -- so the per-material lookup
+    /// cannot match and only the slot-wide fallback can answer. `multi` is false by construction (one
+    /// override), which is the state all 275 measured firings were in.
+    ///
+    /// The keys are built from `me_object_type`/`me_slot` themselves rather than written out, so this gate
+    /// cannot pass by agreeing with a key spelling that the lookup does not use.
+    #[test]
+    fn the_slot_wide_maintex_fallback_serves_accessory_hair_and_not_a_clothes_slot() {
+        let png = std::sync::Arc::new(b"identity is all this asserts".to_vec());
+        let answered = |role: &str, property: Option<&str>, shader: &str| -> bool {
+            let mesh = crate::unity::ExtractedMesh {
+                mat: Some(crate::unity::MeshMaterial {
+                    name: "metal (Instance)".into(),
+                    shader: shader.into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let ot = super::me_object_type(role).expect("this role must have an ME object type");
+            let slot = super::me_slot(role, property).expect("this role must have an ME slot");
+            let coord = 0; // outfit 0 here, and the lookup forces 0 for ot == 4 anyway
+            let mut map = crate::card::MeTexMap::new();
+            map.insert((ot, coord, slot, "coat".to_string(), "maintex".to_string()), png.clone());
+            // The per-material lookup must not be the one answering, or this gate tests nothing.
+            assert_ne!(crate::card::me_mat_key("metal (Instance)"), "coat",
+                "the fixture's two material names must differ, else the name match answers");
+            super::me_maintex(Some(&map), 0, role, property, &mesh).is_some()
+        };
+
+        let hair = "Shader Forge/main_hair";
+        // The property spellings are the ones the cards actually carry (`outfit0.clothes<N>`,
+        // `outfit0.accessory<N>`, read off the measured rows), because `me_slot` parses the digits out of
+        // them: an invented spelling makes it answer None, and then this gate would panic rather than
+        // measure -- which is how the first version of it was caught.
+        let cases = [
+            // (what it is, role, property, shader, must the fallback answer?)
+            ("a clothes slot reached only by the shader name -- the cut", "clothes_gloves",
+                Some("outfit0.clothes4"), hair, false),
+            ("accessory hair, this fallback's own population", "acc", Some("outfit0.accessory2"), hair, true),
+            ("a hair slot, reached by role (its slot comes from the role, not the property)", "hair_f",
+                None, hair, true),
+            ("a clothes slot with no hair shader -- unchanged by the cut", "clothes_gloves",
+                Some("outfit0.clothes4"), "Shader Forge/main_opaque", false),
+        ];
+        let mut kept = 0;
+        let mut refused = 0;
+        for (what, role, property, shader, want) in cases {
+            let got = answered(role, property, shader);
+            assert_eq!(got, want, "{what}: role={role} shader={shader}");
+            if got { kept += 1 } else { refused += 1 }
+        }
+        // Both denominators, so neither side can move unnoticed: the cut refuses 2 and keeps 2.
+        assert_eq!((refused, kept), (2, 2),
+            "the cut must refuse exactly the two clothes cases and keep the accessory and hair ones");
+    }
 }
 
 #[cfg(test)]

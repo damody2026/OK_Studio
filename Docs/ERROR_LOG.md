@@ -15797,3 +15797,28 @@ C057／C063／C064／C065 的 `coats`（`clothes_gloves` 槽，`Shader Forge/mai
 而 **`fired=275` 与那 8 列（卡名、材质、want/have）逐字相同**。
 成因未读（候选：三张失败卡在不同点失败／8 个 worker 的处理量不同）——**现在不追**，
 它只是不能当守门的键；守门键在发火的那几列上。
+### 六、(a) 落刀，而守门第一版红在它自己的 fixture 上——那是对的红法
+`clothes*` 槽不再走那个整槽 fallback。守门四个案例、两个分母一起断言（`(refused, kept) == (2, 2)`），
+两条反面臂各守一侧（拿掉 `!clothes_slot` ⇒ clothes 那一句红；把 `acc` 也排掉 ⇒ accessory 那一句红），
+而每条臂**检查讯息里出现的是它自己那一侧的名字**，不只检查结束码。
+
+第一版守门是**红的**，而红的方式是对的：fixture 的 property 我自己拼了
+`outfit0.clothesGloves`，而 `me_slot`（`material_editor.rs:21-31`）是**从字串里 parse 出
+`clothes` 之后的数字**⇒ 回 `None` ⇒ `expect` panic
+⇒ **它拒绝在一个被测函式不认识的输入上通过**。真正的拼法从量到的那几列读出来
+（`outfit0.clothes1`／`clothes2`／`clothes3`／`clothes6` ⇒ 手套 `clothes4`；配件 `outfit0.accessory2`）。
+⇒ 这是今天第三次「**我的断言或 fixture 写错而程式对**」（前两次：`^0 of` 的 regex 比一个以
+`verify: ` 开头的字串、断言「截断行数 == 段落数」而 3 个段落正好不超额度）。三次都是假红。
+把那条规矩推进一格：**一条臂的断言本身是未经量测的假设，而它的 fixture 也是**
+——拿量到的值当 fixture 比自己拼一个便宜得多，而自己拼的那个会在「被测函式不认识它」时
+**要么 panic（好），要么安静地走另一条分支（坏）**。
+
+而上一趟那两条反面臂**无效**：`EXIT=101` 是真的，但基线本来就红，所以它们证明的不是各自那一侧
+——`message_names_its_side=False` 当场把这件事讲出来了。**一条反面臂要在绿的基线上跑才有意义。**
+
+读数（verify121，HEAD=2a5fe6187）：`cargo check` 两种 feature EXIT=0；
+`cargo test --release --lib` **658 passed / 0 failed**（+1 是这道守门）；
+`GATE maintex_fallback ok passed=1`；两条反面臂 EXIT=101 且各自 `message_names_its_side=True`；
+`GATE_FAILURES=0`；101 张卡 `fired 275 → 267`、`clothes* 8 → 0`、`acc 258` 与 `accessory 9`
+**一列没动**、`TRUNCATED_SECTIONS=0`，`verify: 101 cards, 3 failed, 73 outfits lack items (26 severe)`
+逐字不变；`GAME_EXIT=0`、`EDITOR_EXIT=0`。
