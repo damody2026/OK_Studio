@@ -41,10 +41,11 @@ local PINNED_CARD = "TestCards-20261118/crowd_C001.png"
 -- ("0 left out" alone also passes a build of three). The table is the only way to set it for an integration run: a new
 -- card gets one measured run and its number written here, where the diff shows it. A card not in it FAILs that step.
 -- crowd_C001: 83 parts on its first open, 82 after the walk turns its top to the next state (o_top_ponc_b replaces
--- o_top_ponc_a + o_inner_a; the same on all 5 logs of 2026-12-08), so the floor is under 82; 83 was the negative arm.
+-- o_top_ponc_a + o_inner_a; the same on all 5 logs of 2026-12-08). Both are determined, not noise, so the floor is the
+-- smaller one exactly: 82 (it once was 80, for a "varies by 1 across runs" that was this state change). 83 FAILs.
 -- --min-parts N overrides the table for local debugging only: the step says so, and an integration run that passes
 -- with it has NOT passed -- a number picked on the spot to make the step go green is the guard switched off.
-local PART_FLOORS = { ["crowd_c001.png"] = 80 }
+local PART_FLOORS = { ["crowd_c001.png"] = 82 }
 local min_parts = nil
 if args.min_parts ~= "" then
   min_parts = tonumber(args.min_parts)
