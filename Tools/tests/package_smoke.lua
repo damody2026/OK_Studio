@@ -42,7 +42,8 @@ end
 -- call(tool, payload) -> output, the command that repeats it.
 function M.caller(pkg, mcp)
   return function(tool, payload)
-    local body = json.encode(payload or {})
+    -- An empty Lua table encodes as [], and ok-game-mcp takes only an object (1d4411988, 2026-12-02): "{}" then.
+    local body = (payload == nil or next(payload) == nil) and "{}" or json.encode(payload)
     local r = proc.run({ mcp, "call", tool, body }, { capture = true, env = { OK_ROOT = pkg } })
     local out = (r.stdout or "") .. (r.ok and "" or (r.stderr or ""))
     return out, ("set OK_ROOT=%s && %s call %s %s"):format(M.win(pkg), mcp, tool, body)
