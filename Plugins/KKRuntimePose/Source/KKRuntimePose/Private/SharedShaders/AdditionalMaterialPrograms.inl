@@ -81,6 +81,8 @@
 #include "KKUSSProgram.inl"
 #include "ForgeEyeWhiteLodBindings.inl"
 #include "ForgeEyeWhiteLodProgram.inl"
+#include "XukmiEyeWhiteBindings.inl"
+#include "XukmiEyeWhiteProgram.inl"
 #include "OilPaintingBindings.inl"
 #include "OilPaintingProgram.inl"
 #include "BetterMatcapBindings.inl"

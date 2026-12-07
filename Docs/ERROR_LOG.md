@@ -16283,3 +16283,89 @@ d = dist(改前) − dist(改后)，负 = 改后更远。数字是 raw，括号�
   - 差 Forge 的两处：`_CustomAmbient` uniform、输出 alpha=1／One-Zero。
 - 未量的残余两条：参考场景的点光源；`_CustomAmbient` 在我们管线里的转换是否该做。
 - 没改任何程序。
+
+## 2026-12-08　xukmi/EyeWPlus 配方（1.3.1）落地但不可选：三条守门各带反面臂；「先配方」不是 no-op 的那一半留给协调者（F 组 f-yvonne）
+
+### 做了什么
+
+**生成器** `Tools/generate_runtime_xukmi_eyew.lua`
+- 来源：KK Vanilla Plus 1.3.1 的 FORWARD blob 2。
+- 断言（任一项对不上就停）：
+  - bundle sha `42158af2…` 与 DXBC sha `5804b301…`；
+  - 按 `m_GpuProgramType==17` 取 blob，不按出现顺序；
+  - pass 状态是 One/Zero、ZWrite Off、Cull Back。
+- 产物：`SharedShaders/XukmiEyeWhite{Bindings,Program}.inl`，cb `{18,1}`，31 条语句。
+- `--check` 只比对、不写档。
+
+**recipe** `XukmiEyeWhite=71`（`KKRuntimeSharedMaterial.h`）：
+- layout／program 进 `AdditionalLayout`／`AdditionalProgram`；
+- 归为 translucent：program 写死 `o0.w=1`，半透明＋不透明度 1 就等于 One/Zero，也不写深度。不是 Forge 眼白那样的 AlphaComposite；
+- 单面；
+- varyings：`v3=wp`、`v4=wn`。
+
+**故意没做的**：
+- 不进 `OKRuntimeSharedMaterialRecipes()`；
+- 没有 parent 名；
+- 不按 shader 名派发（`:268` 那一族）；
+- `accessories.rs` 的放行是 A 线的，也没动。
+
+### 为什么「先配方」不能一步到位（协调者的前提有一半不成立）
+
+- 协调者的前提是「配方放在那里没人用 ⇒ no-op」。但 `OKCrowdRuntimeScene.cpp:1520-1521` 会逐个检查 `OKRuntimeSharedMaterialRecipes()` 里每个 recipe 在现用根的 parent。
+  - 缺任一个就报 `Common runtime material root %s lacks N of M recipe parents`，街区和人群直接失败。
+- parent 是 `Tools/prepare_runtime_shared_material.lua` 在烘焙 host 里按根烘出来的 `.uasset`。
+  - 现用根有 StreetDisplay27、StreetHG06、StudioDisplay31，外加 `_Fg`、`_Flat`、`_Bias`、`_Wrap`、`_Lit` 这些变体根。
+  - 这些根三组共用。
+- ⇒ 进目录要和烘新根同一刀，那是协调者的范围。这一刀把 recipe 放在目录外：
+  - 它能被测；
+  - 任何卡都选不到它；
+  - 人群／街区的 parent 检查也看不到它。
+
+### 守门（每条都有反面臂）
+
+1. **生成的程序逐行对上 1.3.1 的 asm**：`Tools/tests/test_xukmi_eyew_recipe.lua --zipmod <1.3.1>`。
+   - 检查：重新生成必须逐字等于已提交的档；语句数 == 指令数（31 == 31）；档头钉 sha。
+   - 正面：2/2 OK。
+   - 反面臂（档都还原过，hash 相同）：
+
+     | 臂 | 结果 |
+     |---|---|
+     | 改一个常数（`0x3f19999a`→`…9b`） | 重新生成那条 FAIL |
+     | 删一条语句 | 两条都 FAIL，`statements vs instructions: 30 != 31` |
+     | 不给 zipmod | FAIL，不是 skip |
+
+   - 删语句那一臂第一次没套上：档是 CRLF，我的字串只吃 LF，那一趟作废。
+
+2. **`_CustomAmbient` 送进去的值 == 0.4019778**：automation `OpenKoikatsu.Runtime.XukmiEyeWhite.CustomAmbient`。
+   - 读的是 `OKRuntimeSharedMaterialLayout` 实际产生的 uniform：cb0 偏移 208、Gamma=true、三个分量都 ±2e-6。
+   - 同时断言程序在环境项读的是 cb0[13]。
+   - 反面臂（bindings 改成 type 2、不转换、0.4）：`Expected '_CustomAmbient sent 0.4000000,…, want 0.4019778'` FAIL。
+
+3. **混合是 One/Zero，不是 AlphaComposite**：automation `…XukmiEyeWhite.BlendOneZero`。
+   - 断言：`BLEND_Translucent`；不是 AlphaComposite；对照 ForgeEyeWhiteLod 仍是 AlphaComposite；`o0.w` 只写一次、写的是常数 1；单面；不在目录里、没有 parent 名。
+   - 反面臂（加进 AlphaComposite 名单）：`Expected … to be 2, but it was 5` FAIL。
+
+**回归**：`OpenKoikatsu.RuntimeMaterial.*` 7/7、`OpenKoikatsu.Runtime.ShadowSubmit.*` 3/3 通过。
+
+**建置**：
+- `cargo check --release` 与 `--no-default-features` 都 EXIT=0（这一刀没动 Rust）；
+- `OpenKoikatsuEditor`、`OpenKoikatsu` Development 都 `Result: Succeeded`；
+- 先单独跑 `may-build` 得 `go`；slot 握约 12 分钟，Unreal 已关、已 release。
+
+### 这一趟自己踩到的两件
+
+- **还原后的档带着备份的旧修改时间，UBT 不重编**：`Copy-Item` 还原两个档之后重建（`Result: Succeeded`，38 秒），测试**仍是两条红**。
+  - DLL 还是变异版。那一趟作废。
+  - 把修改时间设成现在再重建（log 有 `Compile KKRuntimeSharedMaterial.cpp`），才变回绿。
+  - ⇒ 反面臂还原之后，**要有一行「这个档真的被重编了」**当凭据，不能只看建置成功。
+- **automation 失败时 `UnrealEditor-Cmd` 的结束码仍是 0**：两条红的那一趟 `UE_EXIT=0`。
+  - ⇒ 凭据是 log 里每条 `Test Completed. Result={…}`，而且要数行数（这一趟 2 行、回归 5＋7 行）。
+
+### 还没做的（有顺序）
+
+1. 进 `OKRuntimeSharedMaterialRecipes()`，同时把上界 70 那几处（`:473`、`:660`、`KKRuntimeShadowSubmit.cpp:20` 与它的 spec）改成 71；加 parent 名；在全部现用根烘 parent。要先裁新 tag 与烘哪些根。
+2. 按 `xukmi/EyeWPlus` 派发。
+3. A 线 `accessories.rs:395-400` 放行。
+
+- 1 与 2 必须同一刀；3 在它们之后。
+- 读卡器今天画面上没有任何变化，按设计如此。
