@@ -113,6 +113,7 @@ local function main()
 p:flag("--coord-swap", { help = "after the load, change the outfit once (ChangeCoordinateTypeAndReload to 1) and write Card<i>.coordswap.tsv: the saved outfit index, sex, exType, the card's shapeValueBody[0], cf_n_height's local scale before and after" })
 p:flag("--shadow-ab", { help = "also shoot head and torso with the character light's shadows off (Card<i>.shot-<view>.noshadow.png) and list the renderers' layers in shots.tsv" })
   p:flag("--maker", { help = "Koikatu.exe instead of CharaStudio: the title's male maker, then each (male) card loaded with the maker's own load; writes <list>.maker.log, <first>.maker_default.sh.tsv / .uncensor.tsv and per card .parts.tsv, .sh.tsv, .uncensor.tsv (no shots)" })
+  p:opt("--dump-props", { help = "with --tex-info: comma-separated texture properties dumped as PNG after the fixed ones, each with a dumpstats line (per-channel min/max/mean), e.g. _NormalMapDetail" })
   p:opt("--mat-floats", { help = "comma-separated float properties: Card<i>.matfloats.tsv lists them for every material of the character (absent = the shader has no such property)" })
   p:flag("--kks", { help = "with --maker: a KKS install's KoikatsuSunshine.exe and OpenKoikatsu.KKSCardShot.dll (build_kk.lua --kks)" })
   local a = p:parse(arg)
@@ -155,6 +156,10 @@ p:flag("--shadow-ab", { help = "also shoot head and torso with the character lig
   fs.setenv("OK_KK_SHOT_LIST", list)
   -- --tex-info: Card<i>.texinfo.tsv, the body material's textures as the sampler sees them (KKCardShot.cs WriteTexInfo).
   if a.tex_info then fs.setenv("OK_KK_TEX_INFO", "1") end
+  if a.dump_props then
+    if not a.tex_info then p:fail("--dump-props only with --tex-info") end
+    fs.setenv("OK_KK_DUMP_EXTRA", a.dump_props)
+  end
   -- --bones: Card<i>.bones.tsv, the arm chain and landmarks' world positions (KKCardShot.cs WriteBones).
   if a.bones then fs.setenv("OK_KK_BONES", "1") end
   -- --maker-limbs / --no-expression: each card writes Card<i>.flags.tsv with the flags it was actually read under.

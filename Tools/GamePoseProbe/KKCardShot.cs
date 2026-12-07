@@ -401,6 +401,16 @@ public sealed class KKCardShot : BaseUnityPlugin {
     // _MainTex (2048簡, known different content) sits between the two normal maps: the positive control that a
     // same-size dump right after another one reads its own texture.
     private static readonly string[] DumpProps = { "_MatCap_Sampler", "_Set_MatcapMask", "_NormalMap", "_MainTex", "_NormalMapForMatCap", "_NormalMap" };
+    // OK_KK_DUMP_EXTRA=<prop>,<prop>: more texture properties dumped after the fixed list (run_kk_card_shot.lua
+    // --dump-props), e.g. _NormalMapDetail (2026-12-08: c08's body holds an 8x8 cf_body_00_n there and whether it is a
+    // flat normal decides if we miss a layer). Each dump also gets a dumpstats line, so "flat" is a reading, not a look.
+    private static string[] DumpList() {
+        string extra = Environment.GetEnvironmentVariable("OK_KK_DUMP_EXTRA");
+        if (string.IsNullOrEmpty(extra)) return DumpProps;
+        var list = new List<string>(DumpProps);
+        foreach (string p in extra.Split(',')) { string q = p.Trim(); if (q.Length > 0) list.Add(q); }
+        return list.ToArray();
+    }
     private static void WriteTexInfo(ChaControl cha, string output) {
         using (var w = new StreamWriter(output + ".texinfo.tsv")) {
             w.WriteLine("colorSpace\t" + QualitySettings.activeColorSpace);
@@ -430,7 +440,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     catch (Exception e) { w.WriteLine("color\t" + m + "\t_MatCapColor\tERROR " + e.GetType().Name + ": " + e.Message); }
                     // The matcap texture's content as the sampler reads it (sRGB-decoded into a linear target, then
                     // written as stored bytes of an sRGB PNG): to compare with the texture we bind.
-                    foreach (string p in DumpProps) {
+                    foreach (string p in DumpList()) {
                         try {
                             Texture t = mat.HasProperty(p) ? mat.GetTexture(p) : null;
                             if (t == null) { w.WriteLine("dump\t" + m + "\t" + p + "\tnull"); continue; }
@@ -451,6 +461,13 @@ public sealed class KKCardShot : BaseUnityPlugin {
                             for (int i = 0; i + 3 < px.Length; i += 4) if (px[i] == 255 && px[i + 1] == 0 && px[i + 2] == 255) magenta++;
                             File.WriteAllBytes(file, read.EncodeToPNG()); UnityEngine.Object.Destroy(read);
                             w.WriteLine("dump\t" + m + "\t" + p + "\t" + file + "\tid=" + t.GetInstanceID() + "\tpixfnv=" + h.ToString("x16") + "\tmagenta_px=" + magenta + "/" + (px.Length / 4));
+                            // Per channel (RGBA, the stored bytes as read back): min / max / mean, with the pixel count.
+                            int n = px.Length / 4; var mn = new int[] { 255, 255, 255, 255 }; var mx = new int[4]; var sum = new long[4];
+                            for (int i = 0; i + 3 < px.Length; i += 4) for (int c = 0; c < 4; c++) { int v = px[i + c]; if (v < mn[c]) mn[c] = v; if (v > mx[c]) mx[c] = v; sum[c] += v; }
+                            var sb = new System.Text.StringBuilder("dumpstats\t" + m + "\t" + p + "\t" + t.width + "x" + t.height + "\tpx=" + n);
+                            string[] ch = { "R", "G", "B", "A" };
+                            for (int c = 0; c < 4; c++) sb.Append("\t" + ch[c] + "=" + mn[c] + ".." + mx[c] + " mean " + (n > 0 ? (sum[c] / (double)n).ToString("0.00") : "-"));
+                            w.WriteLine(sb.ToString());
                         } catch (Exception e) { w.WriteLine("dump\t" + m + "\t" + p + "\tERROR " + e.GetType().Name + ": " + e.Message); }
                     }
                     try {

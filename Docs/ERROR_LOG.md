@@ -16524,3 +16524,27 @@ d = dist(改前) − dist(改后)，负 = 改后更远。数字是 raw，括号�
 - 我们送出的 56,973,485 bytes，超过任何 ≤2048² 图未压缩 RGBA 的大小，所以只能是那一张。
 - 原作那一格也是 4096²。
 - 卡内 1.35 MB，我们送出 57 MB，约 42 倍。UE 端怎么建这张图、VRAM 占多少，没读。
+
+## 2026-12-08　原作 c08 身体那张 8×8 `cf_body_00_n` 是平的法线：两侧在画面上等价，关；探针能导出任意贴图属性（F 组 f-yvonne）
+
+### 探针
+
+- 新开关 `run_kk_card_shot.lua --tex-info --dump-props <prop,...>`（KKCardShot.cs，环境变数 `OK_KK_DUMP_EXTRA`）。
+- 作用：在固定的导出清单之后，再导出指定的贴图属性；每张导出的图多印一行 `dumpstats`，内容是各通道（RGBA 读回位元组）的 min／max／mean 和像素数。
+- 所以「平不平」现在是一笔读数，不是看图判断。
+- 读法沿用原有那条：Blit 进先清成洋红的 sRGB RT 再读回，所以读到的是「取样后再 sRGB 编码」的位元组。
+- 只读，没改任何程序。
+
+### 读数（`Saved/Tests/KKTexInfo1208b/`，Card01=c08、Card02=c06，按该目录 cards.tsv）
+
+- **c08** `_NormalMapDetail` = `cf_body_00_n`（Texture2D 8×8 DXT5）：
+  - 64/64 像素逐值相同：**R=186 G=187 B=186 A=127**，洋红 0/64。
+  - 0.5^(1/2.2)×255 = 186.1；alpha 不做 sRGB 编码，所以是 127。
+  - DXT5nm 下 x 从 A、y 从 G 取值，都是 0.5，即法线 (0,0,1)。
+  - ⇒ **这是一张平的法线**。我们这侧什么都不送，原作送一张平的，两侧在画面上等价 ⇒ c08 这一格关掉。
+- **对照：同一条导出路径对有内容的图是灵敏的**：
+  - c06 `_NormalMapDetail`（4096² RT，ME 覆写）：G 125..223、A 77..167。
+  - c08 `_NormalMap`：G 79..252、A 17..251。
+  - c06 `_NormalMap`：G 105..252、A 0..255。
+- 附带：c06 那张 4096² 的 PNG 在 `KKTexInfo1208b\Card02.tex0_NormalMapDetail.png`，之后 E2 的方向读数可以直接用。
+- BepInEx config 3315 个档、plugins 510 个档，跑前跑后 0 差。
