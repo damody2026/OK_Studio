@@ -15822,3 +15822,119 @@ C057／C063／C064／C065 的 `coats`（`clothes_gloves` 槽，`Shader Forge/mai
 `GATE_FAILURES=0`；101 张卡 `fired 275 → 267`、`clothes* 8 → 0`、`acc 258` 与 `accessory 9`
 **一列没动**、`TRUNCATED_SECTIONS=0`，`verify: 101 cards, 3 failed, 73 outfits lack items (26 severe)`
 逐字不变；`GAME_EXIT=0`、`EDITOR_EXIT=0`。
+
+## 2026-12-08 E 树 A 线：一个「不需要参考背书」的理由，只支撑那一刀的一半
+
+(A) 里 `xukmi/SkinPlus` 那一列的理由是「AGENTS 记着它是刻意 gate out 的未整合 shader，而我们把名字
+原样写进材质 ⇒ **与参考无关，今天就是错的**」。那句话是真的，而它支撑的只有
+**(i)「写一个没有配方认得的名字是错的」**；它**不支撑 (ii)「退回 `Shader Forge/toon_eyew_lod0`
+是对的」**。我把它当成整刀的理由，还在 `tests.rs` 写了一道**断言它不可以被扣住**的守门
+⇒ 一个只成立一半的理由被钉成了不变式。
+
+B 线读出参考那台 KK **载进去了**（c08 的 `cf_m_eyeline_00_up` ＝ `xukmi/SkinPlus`，log 里没有这个
+shader 的载入失败；`cf_m_mayuge_00`／`cf_m_sirome_00`／`cf_m_eyeline_kage` 的 `xukmi/EyeWPlus` 同样
+0 行）⇒ (ii) 被推翻。
+
+⇒ 做法：写「这一列不需要参考背书」时，**把它支撑的那一半写出来**，另一半（我选的替代品是对的）
+标成**等参考值**。而**不要把只成立一半的理由写成守门的断言**：那道守门会在半边为假之后照样是绿的，
+而它的名字宣告的是整件事。
+
+⇒ 那一列真正的身分也换了：不是「fallback 选哪一个」，是**我们缺 `xukmi/EyeWPlus` 与
+`xukmi/SkinPlus`，而参考画得出来**。尺寸一出生就量了（101 张 OK 卡）：`SkinPlus` **28 个部件／28 张**
+（全部 `role=head material=cf_m_face_00`，`was=Shader Forge/main_skin → became=xukmi/SkinPlus`）、
+`EyeWPlus` **6 个部件／2 张**，分母 1564 个 distinct (card,material,role)、84/101 张有 ME shader 切换。
+**而这同时说出一件协调者的裁决没有涵盖的事**：那 28 张脸从一个我们**有**的皮肤配方
+（`Shader Forge/main_skin`）变成一个我们**没有**配方的名字（`skin_source.rs:1` 自写 Not yet selected）
+⇒ 在这个族群上「扣住」很可能比「拒绝」更糟。范围已量、判断交协调者，写在 commit 里不藏起来。
+
+## 2026-12-08 E 树 A 线：一个跑完才写的输出，路径错了会把整趟吞掉
+
+101 张卡的捕获跑了约 20 分钟、101 张全部开完、每一行都印了，然后 `report(opts.report, …)`
+（`ok_cards.lua:241`）因为 `--report` 的**父目录不存在**而 error ⇒ `path.write_text` 抛出
+⇒ 行程死在最后一行 ⇒ 连两行之后才写的 `--stderr-log`（它自己**有** `path.mkdir`，`:246`）
+也没写出来 ⇒ **那一趟的读数全没了。**
+
+它不是安静失败，它大声失败——**只是失败在一个无法补救的位置**。
+⇒ 做法：**凡是跑完才写的输出，开跑前就要验它写得进去**：`ensure_writable` 在任何 command 分派之前
+对 `--report` 与 `--stderr-log` 建父目录并试开，不行就 `exit 2`；`report()` 自己也建父目录。
+反面臂三条：A 指向不存在的深层目录 ⇒ 两个档都落地（EXIT=0）；B 指向 `Q:\nope\r.tsv`
+⇒ **EXIT=2、0 秒、`card lines printed: 0`**；C 不给 `--report` ⇒ 预设那条路照旧。
+
+## 2026-12-08 E 树 A 线：问「库里有没有这份资料」时，提供者可能不是库——而我据此把一句假话写进了程式注解
+
+我扫库的 `sources.okidx` 找 ME 的 `KK_Plugins.Resources.default.xml`，0 笔，于是写下「基础库两代的
+清单都没有 ⇒ **开 OK 卡不带游戏走的正是那条「接受任何 shader」的路**，那是出货路径」，放进
+`outfit_gaps.rs` 的 reporter doc、它守门的 doc、`accessories.rs` 的 `no-list` 注解，并当成读数回报。
+
+量下来是**反的**：101 张 OK 卡（`X:/NoGame` ＋ 基础库）里 **84 张解析到清单**
+（`me shader list generation=KKS names=41 from=<库>\kks_decomp\plugins\KKS_Plugins\KKS_MaterialEditor`），
+`why=no-list` **0 行**、`report_me_shader_list_unavailable` **0 行**，其余 17 张根本没问。
+而那个档**不在库的磁碟上**（核过）、**也不在 `sources.okidx`**（我扫的就是它）⇒ 排除法剩下
+**卡片自己的 pack**：转换时读过它、录了进去，清单**跟着卡走**。
+
+⇒ 两条：
+1. **一个「库里没有」不等于「开卡时拿不到」**——问之前先列出那条路上**所有的提供者**
+   （卡 pack／库磁碟／库索引／游戏根），一个 0 要写成「我问的是哪一个提供者，那里 0 笔」。
+   这和「原版目录没有 ≠ 原作拿不到」同一条，而这次犯在**我们这一侧**。
+2. 它是**逐卡的性质**不是库的性质：在有 decomp 树的机器上转的卡带着清单，没有的才走那条路
+   ⇒ 那一列仍然要存在（那张卡的闸门真的是空的），只是「出货路径」三个字是错的。
+顺带量到：那 84 张是 KKS 卡、用 KKS 的 **41** 条答；而**一张 KK 卡在这座库上也会被那 41 条答**，
+不是 KK 自己的 23 条 —— `Docs/GENERATION_SPLIT_PATHS.md` §4 的耦合，现在在出货路径上量到了。
+
+## 2026-12-08 E 树 A 线：`9af22bc0d` 的成因是旗标说 sRGB 而位元不是 gamma 编码的——两个槽，一个没人取样
+
+B 线量到那一刀在 15 格上是回归，而且整片前景 R 0.897／G 0.858／B 0.864（整体变暗偏粉）。
+成因不在那两支候选（强度、转换取哪一支），而是**那一槽的宣告与位元不符**，逐环读出来：
+
+1. `extract.rs:1056` 把身体的 detail normal 塞进 `part.shader_textures["_NormalMapDetail"]`
+   （条件：身体材质是 KKUSS／KKUTS），`:1059` **同一份位元**又塞进 `part.normal_detail`。
+2. **没有任何地方替 `_NormalMapDetail` 写 `runtime_textures` 纪录**：扫 58 个写入点，涵盖
+   `_MainTex`／`_NormalMap`／`_AlphaMask`／`_DetailMask`／`_LineMask`／`_ColorMask`／`_HairGloss`／
+   `_GlassRamp`／matcap 那一族／`_RoughnessMap`／`_MetallicMap` ⇒ 它 **0 个**。近似命中
+   `unity.rs:5688` 的 `_OKSourceNormalMapDetail` 是 Rust 内部来源纪录、按设计不跨 ABI。
+3. UE：`shader_textures` 泛用回圈 `KKRuntimeMaterial.cpp:321` 呼叫 `Add(Property,Bytes,Length)`
+   **只三个参数** ⇒ lambda 的 `bool Linear=false`（`:284`）⇒ `S.SRGB=!Linear`＝**true**（`:287`）；
+   `:292` 的 `ok_part_texture_settings` 本来会覆盖它，而第 2 点说了没有纪录。
+4. 专用栏位在 `:325` 绑的名字是 **`_NormalDetail`**（`Linear=true`），而**没有任何 binding 表宣告
+   这个名字**；每一支皮肤 shader 取样的都是 `_NormalMapDetail`（`KKUTSBindings.inl:167`、
+   `KKUSSBindings.inl:80`、`ForgeSkinBindings.inl:54`、`KoikanoSkinBindings.inl:70`）
+   ⇒ **shader 取样的就是被宣告成 sRGB 的那一个**；线性那一份绑在没人取样的名字上。
+   （`KKRuntimeSharedMaterial.cpp:350-351` 只把 `_NormalDetail_ST`／`_NormalDetailScale` 对应过去，
+   **不含贴图**。）
+5. 我们存的不是 gamma 编码：`convert_runtime_normal_map_me_override` 预设走
+   `convert_runtime_normal_map_rows_uncached(png,**false**,flip)`（`clothes_texture.rs:927-928`）。
+6. **而这个组合我们自己早就写下来是错的**：`clothes_texture.rs:1045-1053`——「缺纪录在泛用回圈上
+   就是 sRGB，UE 会对一份已经不是 gamma 编码的位元再 de-gamma 一次，**比改之前更错**」。
+
+⇒ 它预测的事资料已经证实：新受影响的六张是 c01／c03／c05／**c06**／c10／c11，而 B 线量到回归的是
+**扣掉 c06 的那五张**，因为 **c06 身体走 ForgeSkin** ⇒ `:1055` 的条件不成立 ⇒ 只进
+`part.normal_detail` ⇒ 绑成没人取样的名字 ⇒ **按构造没有变化**；c07／c08 身体没有任何 ME 贴图、
+c09 的 detail 两臂都有 ⇒ 0.00。而「一张 detail normal 怎么会改整体色调」：de-gamma 把 0.5 变 0.2176
+⇒ 每个 texel 一个固定偏向的法线 ⇒ 全身受光变，被扰动的法线接着喂 matcap／ramp 这些**有颜色**的
+查找 ⇒ 逐通道比值不同。**不是被当成颜色贴图乘进去。**
+
+⇒ 两条要记的：
+- **一份位元送出两次、而两个名字的旗标相反时，决定画面的是 shader 取样的那一个**——两个槽都读出来
+  才算读完；只读专用栏位那一侧会得到「我们宣告它是线性的」这个**正确而无用**的答案。
+- 「成对改」那条规矩（存的位元／旗标／呼叫点的预设）**在新增一个槽的时候也适用**，而 `9af22bc0d`
+  的提交讯息里**已经写下了这个疑虑**（「两条路都没有写 `runtime_textures`…到的是哪个呼叫点要在
+  UE 侧读回来」），却记成「既有的潜伏、刻意不折进这一刀」——而那一刀正是把它从 4 张卡扩大到 10 张的
+  那一刀 ⇒ **一个被写下来的疑虑不等于一个被量过的范围。**
+
+## 2026-12-08 E 树 A 线：我自己的 tally 印 `lines=0`，而那是闸门关着；而 `why=` 跨开卡会留上一个呼叫者的值
+
+`me maintex fallback reached`（`material_editor.rs:216`）被 `OK_HAIR_PREDICATE=1` 闸着。verify121 设了
+那个变数、量到 **73171 行**；verify122 没设 ⇒ tally 印 **0 行** ⇒「那三个数（`clothes* 0`／`acc 258`／
+`accessory 9`）」在那一趟**没有量到**，而我的 tally 没有「这一列的印出点有没有闸门」那一栏
+⇒ 它长得和「不再发火」一模一样。
+⇒ **一张按字串数行的表，每一列要带它那个印出点的闸门**；闸门没开就印「未量」，不要印 0。
+
+同一趟还量到：`why=` 跨开卡会留上一个呼叫者的值——同一张卡同一个材质，第一次
+`why=held-pending-reference`、后来 `why=empty`（而 shader 非空）⇒ **还有一条提早 return 没标自己**
+（和 `tree-cached` 同族）⇒ `why=` 只在第一次出现时可信。
+
+而这一天第三次「反面臂跑在红的基线上」：rim 那一刀第一趟 `cargo check` 就 101
+（我在 `unity.rs` 用了一个在那个 scope 不存在的名字 `UnityValue`）⇒ 三道守门、一条 oracle、
+两条臂全部 EXIT=101，而**抓到这件事的是臂自己多检查的那一栏**（`message_names_its_side=False`
+三条全是 False）⇒ 作废重跑。**臂的判准是「结束码非零 ＋ 讯息指名它自己那一侧」，缺后者就分不开
+「它守住了」与「整棵树编不过」。**

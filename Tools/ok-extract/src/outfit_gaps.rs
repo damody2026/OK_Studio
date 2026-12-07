@@ -187,11 +187,17 @@ pub(crate) fn report_missing_mod_texture(category: i32, id: i32, guid: &str) {
 }
 
 /// **The ME shader gate is empty, and the player's own list says so.** `me_shader_registration`
-/// accepts any shader name when no MaterialEditor registration list resolves, and that is not a
-/// rare arm: the base library holds neither generation's list (scan of `sources.okidx`,
-/// 2026-12-07), so **opening an OK card with no game installed takes it** -- the shipping path.
-/// An empty gate and a working gate look the same from outside, which is the shape `79b437ae4`
-/// already cost us once, so the one line the player gets has to say which it is.
+/// accepts any shader name when no MaterialEditor registration list resolves. An empty gate and a
+/// working gate look the same from outside, which is the shape `79b437ae4` already cost us once, so
+/// the one line the player gets has to say which it is.
+///
+/// How often that arm is taken was **wrong here for a day**: this said the base library holds
+/// neither generation's list, so an OK card opened with no game takes it -- the shipping path. The
+/// measurement refutes it: on the 101 OK cards (`X:/NoGame` + the base library) **84 resolve a list**
+/// and this function fires **0 times**; the other 17 ask nothing. The xml is neither on the library's
+/// disk nor in its index, so the **card's own pack** serves it -- the conversion read it and recorded
+/// it. So this is the arm for a card converted on a machine that had no decomp tree, which is a
+/// per-card property, and the row still has to exist: that card's gate really is empty.
 ///
 /// Keyed by shader, and `remember`'s store is cleared per card, so this is once per card per
 /// shader -- not once per process, which would print for the first card and then look exactly
@@ -327,9 +333,10 @@ mod tests {
 
     /// **The empty ME shader gate is in the report the player gets, and the wiring is asserted too.**
     /// `me_shader_registration` accepts any shader name when no MaterialEditor registration list
-    /// resolves, and that arm is the shipping path: the base library holds neither generation's list
-    /// (scan of `sources.okidx`, 2026-12-07), so an OK card opened with no game takes it. An empty
-    /// gate and a working gate look the same from outside -- the shape `79b437ae4` already cost once.
+    /// resolves. An empty gate and a working gate look the same from outside -- the shape `79b437ae4`
+    /// already cost once. (This doc claimed that arm is the shipping path; measured, it is not --
+    /// 84 of the 101 OK cards resolve a list out of their own pack and this reporter fires 0 times.
+    /// It is the arm for a card converted where no decomp tree was, and the row still has to exist.)
     ///
     /// The end-to-end (open an OK card with no game and read `ok-extract`'s stderr) is **not** run
     /// here; it is written as a bounded residual risk in the test body below. What is asserted is
