@@ -17387,3 +17387,42 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - `_MatCap` 那个乘数：`KKUTSItemProgram.inl:660` 是 `r0.xyz = saturate(mad(cb0[28].yyy, r0 - r4, r4))`，`cb0[28].y` 就是 `_MatCap`（offset 452）⇒ **`_MatCap`=0 时 matcap 那一整段被 lerp 掉，输出是 r4**。两侧都是 0，所以那一格读成「两侧 matcap 都不进画面」。
 
 **R5**：照收，用 C026。
+### 帐本 一之二百五十六：那 43 个按形状分组；`_LineMask` 的三读
+
+**R2 那 43 个：`src=` 那一栏答不了「材质上有没有这个属性」**
+- 43/43 都是 `src=material`。而探针的 `src` 是 `mat.HasProperty(u)`：问的是 **shader 宣告了没有**，不是材质上有没有存值。⇒ 这一栏对那一问是瞎的，不能拿它分组。
+- 改用一个已经在手上、而且分得开的东西分组：「**原作身体的原材质 main_skin 宣告不宣告这个名字**」（我们的 `ForgeSkinBindings.inl` 属性表，40 个，来源是同一个 `Shader Forge/main_skin`）。`uniform_groups.tsv`：
+
+| 组 | 条件 | 数 | 参考读数 | 我们的预设 |
+|---|---|---|---|---|
+| **甲** | main_skin 不宣告，Float／Range | 31 不同 + 27 相同 = **58** | **58/58 全是 0** | 31 个非零（不同）、27 个本来就是 0（相同） |
+| 甲′ | main_skin 不宣告，Color | 11 | 11/11 等于宣告预设、非零 | 相同 |
+| **乙** | main_skin 宣告 | 12 不同 + 14 相同 | 不是一个常数：`_overcolor2` 0.4286、`_LiquidTiling` (0,0,3.5,3.5)，其余 0 | 用的是 main_skin 的宣告预设 |
+
+- ⇒ **甲是一个类别，不是 31 件**：KKUTS 独有的 Float／Range 在参考上**全部**是 0（58/58，含 27 个预设本来就是 0 的），Color 全部是宣告预设（11/11）。机制（为什么换 shader 后 float 是 0、color 是预设）**没读，不配**。
+- 乙那 12 个参考带的是 `cf_m_body` 自己存的值，我们那一栏只是 main_skin 的宣告预设，**中间少一层来源材质的值** ⇒ 乙只能等我们实际送出的值。
+- 候选 ①：`_HighColor_Power` 参考 0、Item 预设 0 ⇒ **不是分歧**；`_Is_SpecularToHighColor` 参考 0、Item 预设 0.1 ⇒ 属于甲类。它会不会被来源材质覆写：main_skin 不宣告它 ⇒ 来源材质那一层没有它，只剩卡片 ME 那一层，**未读**。
+- 限定照旧：这一张是「参考 vs 我们的预设」，不是「参考 vs 我们送出的值」。
+
+**R3 `_LineMask`：是第一候选，因为它是一张封闭表上唯一的槽分歧，不是因为它的名字**
+1. **ForgeSkin 有没有它：有**。`ForgeSkinBindings.inl:66`：`{_LineMask,13,5,2}`（自有 sampler），程式 `ForgeSkinProgram.inl:197` 取样。⇒ **「⑤ 给了它第一个消费者」不成立**：⑤ 之前 ForgeSkin 就在取样这张图。
+   - 两支程式用它的方式相同：
+     - `.zx` 进 `1 - LineMask.zx × _DetailNormalMapScale`：KKUTSItem `cb0[67].z`（`:201`），ForgeSkin `cb0[19].x`（`:198`）。
+     - `.y` 进线稿项 `pow(0.2 + 0.8·(1 − c), G)`，再由 `_linetexon` 混入：KKUTSItem `:305-309` 用 `cb0[53].y`，ForgeSkin `:302-306` 用 `cb0[19].y`。
+2. **我们那张 31,985 B 从哪来**：`extract.rs:735`，`mesh.line_mask_png = mat.slot("_LineMask")` —— **body bundle 材质 `cf_m_body` 自己的那个槽**（`body draw mat=cf_m_body shader=Shader Forge/main_skin … line=31985`）。
+   - 不是卡片给的：ME 身体只带 detailmask、normalmap、normalmapdetail。
+   - 同一份 log 里：`catalog resolve cat=420 id=7427 guid=com.Blanketman.AdditionalSkinMod … that archive is not installed`，`missing mod texture … so nothing is drawn (as the game does)`，以及 `catalog miss cat=420 id=7427 key=LineMask`。
+   - ⇒ **卡片的身体细节要的那张 LineMask 来自一个没装的 mod，我们说了「什么都不画」，而 bundle 材质原本那张照样送出**。参考那一格是 null。这一句是两行 log 并排，不配机制。
+3. **它的内容**（`Saved/Tests/R5_LineMask/parts/body__o_body_a___LineMask.png`，用 `OK_PART_TEX_SAVE` 落档，见下）：1024²，`R=0..0`、`B=0..0`、`A=255..255`，**`G=0..255 mean 0.33，>8 的 3,250/1,048,576`**。
+   - `.zx` 那一项：R、B 全 0 ⇒ `1 − 0 = 1`，**与参考的 black 等价**。
+   - `.y` 线稿那一项：G 有稀疏结构。参考是 G=0（black ⇒ `pow(x, 0)=1` ⇒ 没有线）**而且** `_linetexon`=0（乙类）。我们是 G 稀疏、`_linetexon` 送出值未读。
+   - ⇒ **这一格不能关**：`.zx` 等价，`.y` 是否等价取决于我们送出的 `_linetexon`（预设 1、来源 `cf_m_body` 的值未读）。
+   - G>8 的分布：bbox x=58..1015、y=1..685，按 128² 分格多在上排与第 4、5 排。这些格子落在身体哪里，没有 UV 对应，**未读**。
+- 仪器：`clothes_texture.rs` 的 `note_part_textures` 加了 `OK_PART_TEX_SAVE=<dir>` 落档，**只在 detached worktree（HEAD 735560a87）里建、跑完即移除，没有进主树**。主树不必为它建 UE 两个目标。cargo EXIT=0，c06 EXIT=0，8 张都落了档，大小与 log 的 bytes 逐个相符。
+
+**剩下的候选**
+- 甲类（含 `_Is_SpecularToHighColor`）：形状已定，要我们送出的值。
+- 乙类（含 `_linetexon`、`_ShadowExtend`、`_SpeclarHeight`）：要我们送出的值。`_ShadowExtend` 在两支程式里都进阴影那一段（KKUTSItem `cb0[79].z`，`:196`），参考是 0，我们的 log 印 `shadow_extend=Some(0.66)`，那是 bundle 材质的值，送出值未读。
+- `_LineMask` 的 `.y`：同上，取决于 `_linetexon`。
+- t17、t19、t20 的 sRGB：要并排 dump。
+- ⇒ 甲、乙、`_LineMask.y` 三格**都卡在同一个读数上：我们 c06 实际送出的 uniform 值**（`OK_SHARED_DUMP`，⑤ 状态的读卡器）。
