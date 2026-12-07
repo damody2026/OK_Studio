@@ -2235,6 +2235,45 @@ pub(crate) fn shader_bundle_container_shaders(bytes: &[u8]) -> Vec<(String, Stri
     out
 }
 
+/// **The declared default of one property of one shader in a MaterialEditor shader bundle**: the value
+/// Unity uses when a material saves none. `shader_bundle_declares_property` below answers only
+/// "declared?", which is what `Material.HasProperty` needs and all this pipeline keeps
+/// (`MeshMaterial::shader_has_rim: Option<bool>`); the reference side reports a **value** -- c06's
+/// `Shader Forge/main_alpha` declares `_rimV = 0.75` (B line, 2026-12-07) -- and a boolean cannot be
+/// compared against that. `None`: this bundle has no such shader, or that shader no such property.
+///
+/// Both spellings of the field are read, as `shader_property_declarations` does: newer forms keep
+/// `m_DefValue` as an array, older ones as `m_DefValue[0..3]`. A missing component reads as 0.0, and a
+/// missing property as `None` -- never a zeroed array, or "not declared" and "declared 0" would look alike.
+pub fn shader_bundle_property_default(bytes: &[u8], shader_name: &str, property: &str) -> Option<[f32; 4]> {
+    let bundle = load_bundle_unbounded(bytes.to_vec()).ok()?;
+    let _ = bundle.data_checked();
+    for file in &bundle.files {
+        let Ok(fb) = bundle.extract_file_data(file) else { continue; };
+        let Ok(serialized) = parse_serialized_file(fb) else { continue; };
+        for info in serialized.objects_of_type(48) {
+            let Ok(object) = serialized.scene_object(info) else { continue; };
+            if shader_runtime_name(&object) != shader_name { continue; }
+            let props = object.class.properties().get("m_ParsedForm").and_then(|v| v.as_object())
+                .and_then(|p| p.get("m_PropInfo")).and_then(|v| v.as_object()).and_then(|p| p.get("m_Props"))?;
+            for prop in uv_arr(props) {
+                let Some(entry) = prop.as_object() else { continue };
+                if entry.get("m_Name").and_then(|v| v.as_str()) != Some(property) { continue }
+                if let Some(array) = entry.get("m_DefValue") {
+                    let values = uv_arr(array);
+                    if !values.is_empty() {
+                        return Some(std::array::from_fn(|i| values.get(i).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32));
+                    }
+                }
+                return Some(std::array::from_fn(|i| entry.get(&format!("m_DefValue[{i}]"))
+                    .and_then(|v| v.as_f64()).unwrap_or(0.0) as f32));
+            }
+            return None;
+        }
+    }
+    None
+}
+
 /// The declaration used by Material.HasProperty for a shader loaded from a
 /// MaterialEditor mod bundle. None means the named Shader was not readable.
 pub fn shader_bundle_declares_property(bytes: &[u8], shader_name: &str, property: &str) -> Option<bool> {

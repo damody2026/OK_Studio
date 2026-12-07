@@ -282,6 +282,15 @@ pub(crate) fn select_card_top_subparts(
 pub(crate) fn me_shader_registration(game_root: &Path, shader: &str) -> (bool, Option<bool>) {
     // Asked for every MaterialEditor shader override of every mesh in every open (~2500 times a card conversion):
     // once per view (crate::view_memo), whose tree and card answers it depends on.
+    //
+    // **The memo is an early return, so it labels itself.** The label is a thread-local the log reads
+    // after the call; a memo hit does not run the body, so `me_shader_why` was never reached and the
+    // line printed whatever the *previous* shader's call had set -- measured on the 101 OK cards, where
+    // the same card and material printed `why=held-pending-reference` on its first open and `why=empty`
+    // later, with a shader that is not empty (2026-12-08). Third time in this family (`tree`, then
+    // `tree-cached`), so it is set **before** the call: the body overwrites it when it runs, and a hit
+    // leaves `memo-hit` -- which is the truth, and distinguishable from every rule's own label.
+    me_shader_why("memo-hit");
     crate::pack_memo(format!("me_shader_registration|{}|{shader}", game_root.display()), || me_shader_registration_now(game_root, shader))
 }
 
@@ -347,9 +356,34 @@ fn me_shader_why(label: &'static str) -> &'static str {
 }
 pub(crate) fn me_shader_last_reason() -> &'static str { ME_SHADER_WHY.with(std::cell::Cell::get) }
 
-/// ME shaders kept at the behaviour that stood before the registration list was read, because the
-/// reference side's material for them has not been read yet (see the use site). Lowercase.
-pub(crate) const ME_SHADER_HELD: [&str; 2] = ["xukmi/eyewplus", "xukmi/skinplus"];
+/// ME shaders kept at the behaviour that stood before the registration list was read. **Empty, and
+/// the principle is why:** a recipe we can draw beats a name we cannot. Lowercase if ever refilled.
+///
+/// It held `xukmi/eyewplus` and `xukmi/skinplus` for a few hours on 2026-12-07, because B line read
+/// the reference's KK loading both for c08 -- so refusing them is "leaving the reference". The
+/// measurement took that back: **we have no recipe for either** (`skin_source.rs:1`, the SkinPlus
+/// adapter, says "Not yet selected"), so writing the name reproduces nothing and only loses the
+/// recipe we do have. On the 101 OK cards, holding `SkinPlus` moved **28 cards' faces**
+/// (`material=cf_m_face_00`) from `Shader Forge/main_skin` to `xukmi/SkinPlus`, and B line measured
+/// c08's four `EyeWPlus` parts coming out as the generic `Material_N` -- further from the reference
+/// than a Forge recipe, not closer. Sizes: `SkinPlus` 28 parts / 28 cards, `EyeWPlus` 6 parts / 2
+/// cards (C021 five, C037 one), out of 1564 distinct (card, material, role) and 84/101 cards with any
+/// ME shader switch (2026-12-08).
+///
+/// What is left is the real row, and it is not about fallbacks: **we lack `xukmi/EyeWPlus` and
+/// `xukmi/SkinPlus` while the reference draws them.** The numbers above are its size.
+pub(crate) const ME_SHADER_HELD: [&str; 0] = [];
+
+/// The MaterialEditor shader bundles the `_rimV` read opens, per generation: KKS ships two spellings
+/// (`EC_Shaders` for the EC build, `KKS_Shaders`), KK one. A **named** list because a missing name is
+/// silent: with only the KKS two, a KK tree opened no bundle, `rim` stayed `None`, and `None` means
+/// "declares no `_rimV`" downstream -- so the gap read as a reading. Asserted by
+/// `the_rim_read_opens_all_three_generations_shader_bundles`.
+pub(crate) const ME_SHADER_RIM_BUNDLES: [&str; 3] = [
+    "KK_Plugins.Resources.EC_Shaders.unity3d",
+    "KK_Plugins.Resources.KKS_Shaders.unity3d",
+    "KK_Plugins.Resources.KK_Shaders.unity3d",
+];
 thread_local! {
     static ME_SHADER_WHY: std::cell::Cell<&'static str> = const { std::cell::Cell::new("-") };
 }
@@ -362,9 +396,20 @@ fn me_shader_registration_derive(game_root: &Path, shader: &str) -> (bool, Optio
     static MOD_RESULTS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (bool, Option<bool>)>>> = std::sync::OnceLock::new();
     let defaults = DEFAULT.get_or_init(|| me_shader_default_list(game_root));
     // The exit that accepts **any** shader name because no registration list resolved. Before
-    // 2026-12-07 only the KKS path was built, so this was every KK card (47/47 switches); it is
-    // still what opening an OK card without a game takes, because the base library holds neither
-    // list (scan of `sources.okidx`) -- that is its own row, not fixed here.
+    // 2026-12-07 only the KKS path was built, so this was every KK card (47/47 switches).
+    //
+    // **It is NOT what opening an OK card without a game takes** -- this comment said so for a day,
+    // on a scan of the library's `sources.okidx` that found no `default.xml`, and the measurement
+    // refutes it: of the 101 OK cards opened against `X:/NoGame` + the base library, **84 resolve a
+    // list** (`me shader list generation=KKS names=41 from=<library>\kks_decomp\plugins\
+    // KKS_Plugins\KKS_MaterialEditor`), `why=no-list` **0 lines**, `report_me_shader_list_unavailable`
+    // **0 lines**; the other 17 ask nothing. The xml is not on the library's disk and not in its
+    // index (both checked), so what serves it is the **card's own pack**: the conversion read it and
+    // recorded it, and the list travels with the card. Which makes it a **per-card** property -- a
+    // card converted on a machine without the decomp tree does take this exit -- not a library one.
+    // Note also that those 84 are KKS cards answered by KKS's 41 entries, and a **KK** card opened
+    // against a KKS-built library is gated by those same 41 rather than KK's 23
+    // (`Docs/GENERATION_SPLIT_PATHS.md` §4, now measured on the shipping path).
     let Some((me_dir, defaults)) = defaults else {
         me_shader_why("no-list");
         crate::outfit_gaps::report_me_shader_list_unavailable(shader);
@@ -381,19 +426,28 @@ fn me_shader_registration_derive(game_root: &Path, shader: &str) -> (bool, Optio
         let mut rim = None;
         // KK's name for this bundle is `KK_Plugins.Resources.KK_Shaders.unity3d` (its ME directory
         // holds `DefaultResources`, `KK_Shaders`, `normal_convert`), and with only the two KKS names
-        // here a KK tree opens no bundle at all, so `rim` stays None -- which downstream means "this
+        // here a KK tree opened no bundle at all, so `rim` stayed None -- which downstream means "this
         // shader declares no `_rimV`", a different claim from "we never opened a bundle".
         //
-        // **Adding KK's name is held, not landed.** It is a change to shading, measured at one part
-        // on the twelve cards: c06's `cf_m_eyeline_kage` (`Shader Forge/main_alpha`, the only
-        // `in-list` row) goes `None` -> `Some(true)`; rim_non_null 31 -> 32, rim_unknown 1 -> 0.
-        // Nobody has read whether the reference's c06 eyeline declares `_rimV`, so it has no
-        // reference value, exactly like c08's `xukmi/EyeWPlus` -- and a shading change with no
-        // reference value, landed next to six verified rows, would be attributed to them.
-        // What is kept is the loud line below: today's shading stands, and the silence is gone.
+        // **KK's name is landed now that the reference value exists.** It was held for a day because
+        // the one part it changes had none: c06's `cf_m_eyeline_kage` (`Shader Forge/main_alpha`, the
+        // only `in-list` row of the twelve cards) goes `None` -> `Some(true)`, rim_non_null 31 -> 32,
+        // rim_unknown 1 -> 0 -- a shading change landing next to six verified rows would have been
+        // attributed to them. B line then read the reference: that shader **declares `_rimV = 0.75`**,
+        // with the same column read as a value on `main_skin` (0, 0.4), `main_hair` (0.5) and
+        // `main_item` (0) and as absent on `toon_eye*` / `Standard`, 35/35 rows identical to
+        // `KKGI1204` (2026-12-07). So the reference agrees that it is declared.
+        //
+        // **What we carry is the declaration, not the value.** `shader_has_rim: Option<bool>` is all
+        // that crosses, and its only consumer wants exactly that: `material_has_rim_property`
+        // (`clothes_texture.rs:1118`) feeds `apply_material_editor_remove_rim`, which mirrors ME's
+        // RemoveRim -- "does this material declare `_rimV`", then zero it unless the card saved one.
+        // The 0.75 itself reaches nothing here, and whether UE's recipes use 0.75 for a material that
+        // saved no `_rimV` is a UE-side reading nobody has taken. Its own row, not fixed here;
+        // `unity::shader_bundle_property_default` exists so the gate can assert the value we read
+        // against the reference's, which a boolean cannot be compared with.
         let mut opened = 0_usize;
-        for bundle_name in ["KK_Plugins.Resources.EC_Shaders.unity3d",
-                            "KK_Plugins.Resources.KKS_Shaders.unity3d"] {
+        for bundle_name in ME_SHADER_RIM_BUNDLES {
             let Ok(bytes) = crate::gamefs::read(directory.join(bundle_name)) else { continue; };
             opened += 1;
             if let Some(value) = crate::unity::shader_bundle_declares_property(&bytes, shader, "_rimV") {
@@ -440,25 +494,22 @@ fn me_shader_registration_derive(game_root: &Path, shader: &str) -> (bool, Optio
         me_shader_why("xukmi-standin");
         return (true, None);
     }
-    // **Held at the pre-2026-12-07 behaviour, because the reference drew these shaders and we have
-    // not got them.** Reading the generation's list refuses eleven switches on the twelve cards.
-    // Six are verified: B line measured the reference's KK failing to load the shader for c03/c09's
-    // teeth and c05/c11's eyeline, so those keep the prefab Forge recipe and match. The other five
-    // are c08's -- four `xukmi/EyeWPlus` (`cf_m_mayuge_00`, `cf_m_sirome_00`, `cf_m_eyeline_kage`)
-    // and one `xukmi/SkinPlus` (`cf_m_eyeline_00_up`) -- and the reference's log has **zero** load
-    // failures for either, which is a reading and says it loaded them. Refusing them would be a
-    // *new* divergence dressed as a fix, printed in the same `became=` column as the six verified.
+    // **The hold list, empty by decision.** Reading the generation's list refuses eleven switches on
+    // the twelve KK cards. Six are verified: B line measured the reference's KK failing to load the
+    // shader for c03/c09's teeth and c05/c11's eyeline, so those keep the prefab Forge recipe and
+    // match. The other five are c08's -- four `xukmi/EyeWPlus` and one `xukmi/SkinPlus` -- and the
+    // reference's log has **zero** load failures for either, so the reference drew them and refusing
+    // them is "leaving the reference". Both were held for that reason, for a few hours.
     //
-    // `xukmi/SkinPlus` was refused here until 2026-12-07 on the reason "AGENTS records it as the
-    // unintegrated shader we gate out, so writing its name into the material is wrong whatever the
-    // reference did". That reason holds up **only for half the cut**: it says writing a name no
-    // recipe knows is wrong, and it says nothing about `Shader Forge/toon_eyew_lod0` being the
-    // right thing to fall back to -- which the reference reading above refutes. So it is held with
-    // the other four, and the real row is elsewhere: **we lack these two shaders and the reference
-    // draws them** (a functional gap, not a choice of fallback).
+    // The measurement took it back, and the principle it leaves is at `ME_SHADER_HELD`: **a recipe we
+    // can draw beats a name we cannot.** We have neither shader, so writing its name reproduces
+    // nothing and loses the recipe we have -- 28 of the 101 OK cards' faces left
+    // `Shader Forge/main_skin` for it, and c08's four `EyeWPlus` parts came out as the generic
+    // `Material_N` (B line). The row that remains is the functional gap, with its size, not a choice
+    // of fallback.
     //
-    // A named list, not a predicate: taking an entry out has to be a decision, and the gate asserts
-    // its exact contents.
+    // Still a named list rather than a predicate, so refilling it has to be a decision; the gate
+    // asserts it is empty and says why.
     if ME_SHADER_HELD.contains(&shader.to_ascii_lowercase().as_str()) {
         me_shader_why("held-pending-reference");
         crate::profile::line(format!("ok-extract: me shader held shader={shader} \

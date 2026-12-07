@@ -7640,44 +7640,112 @@ fn the_tree_path_refuses_an_unregistered_shader_so_the_prefab_recipe_is_kept() {
         assert_eq!(found, (false, None),
             "{shader}: no installed archive registers it, so it must not be accepted -- the material keeps its prefab shader");
     }
-    // `xukmi/SkinPlus` is still in that loop, and it is the control for the hold: the tree refuses
-    // it, so if it were taken out of `ME_SHADER_HELD` this path is what it would fall to again.
-    // **It no longer reaches here in the pipeline** -- the hold check sits above the tree call -- so
-    // this row asserts the tree's rule, not c08's outcome. The outcome is the gate below.
+    // `xukmi/SkinPlus` is in that loop and the hold list is empty, so this is the path it takes:
+    // refused here, and the material keeps the recipe it already had.
     //
-    // An earlier version of this test asserted the opposite (`!ME_SHADER_HELD.contains("skinplus")`)
-    // on the reason "writing a name no recipe knows is wrong whatever the reference drew". That
-    // reason is true and covers only half the cut: it does not say `Shader Forge/toon_eyew_lod0` is
-    // the right fallback, and B line's reading of the reference (zero load failures for SkinPlus on
-    // c08) refutes that half (2026-12-07).
-    assert!(crate::accessories::ME_SHADER_HELD.contains(&"xukmi/skinplus"),
-        "SkinPlus is held: the reference loaded it, so refusing it here would be a new divergence");
+    // This assertion has been written three ways in two days, which is worth recording because only
+    // the middle one was wrong-for-a-wrong-reason. (1) `!ME_SHADER_HELD.contains("skinplus")`, on
+    // "writing a name no recipe knows is wrong whatever the reference drew" -- true, and only half
+    // the cut: it does not say `Shader Forge/toon_eyew_lod0` is the right fallback. (2) the opposite,
+    // after B line read zero load failures for SkinPlus on c08 -- the reference did draw it, so
+    // refusing it leaves the reference. (3) this one: refusing it is still a divergence and holding
+    // it is a **bigger** one, because we have no recipe for that name either (28 of 101 cards' faces,
+    // measured) -- so the state is "a known gap, taking the better of two wrong pictures", not
+    // "resolved". The row that carries it lives at `ME_SHADER_HELD`.
+    assert!(crate::accessories::ME_SHADER_HELD.is_empty(),
+        "nothing is held: a recipe we can draw beats a name we cannot, and refilling this list is a decision");
 }
 
-/// The hold list is a **named** list, so that taking an entry out is a decision and not a
-/// side-effect. Both entries are held for the same measured reason: the reference's KK log has
-/// **zero** load failures for `xukmi/EyeWPlus` (c08's `cf_m_mayuge_00`, `cf_m_sirome_00`,
-/// `cf_m_eyeline_kage`) and for `xukmi/SkinPlus` (c08's `cf_m_eyeline_00_up`), while it does fail
-/// to load the shader for c03/c09's teeth and c05/c11's eyeline -- which is why those six are
-/// refused and match (B line, 2026-12-07). Refusing these five instead would print a new
-/// divergence in the same `became=` column as the six verified ones.
+/// **The `_rimV` read opens each generation's own shader bundle, and the value matches the
+/// reference.** With only the two KKS names in that loop a KK tree opened nothing, `rim` stayed
+/// `None`, and downstream `None` means "this shader declares no `_rimV`" -- indistinguishable from
+/// "we never opened a bundle". Two halves, asserted apart:
 ///
-/// Each entry is also asserted to be refused by the tree path (the test above), so the hold is
-/// what decides the outcome and not some other link; and each is in `ME_SHADER_HELD` lowercased,
-/// because the lookup lowercases the shader name before comparing.
+/// (a) the names. Offline, with its own denominator: all three must be there, and the KK one by
+///     name, because that is the link whose absence was silent.
+/// (b) the value. The reference declares `_rimV = 0.75` for `Shader Forge/main_alpha` (B line,
+///     2026-12-07), and `shader_has_rim: Option<bool>` cannot be compared with a value -- so the
+///     oracle below reads the number out of the same bundle the loop opens.
 #[test]
-fn the_me_shader_hold_list_holds_exactly_the_two_shaders_the_reference_loaded() {
-    assert_eq!(crate::accessories::ME_SHADER_HELD, ["xukmi/eyewplus", "xukmi/skinplus"],
-        "changing this list changes which cards diverge from the reference; it is not a predicate to tune");
-    for held in crate::accessories::ME_SHADER_HELD {
-        assert_eq!(held.to_ascii_lowercase(), held, "entries are compared lowercased, so they must be stored that way");
-        // The hold is only observable because the path below it refuses the same name: without this
-        // the list could be asserted exactly right while deciding nothing.
-        static FRESH: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (bool, Option<bool>)>>>
-            = std::sync::OnceLock::new();
-        assert_eq!(crate::accessories::me_shader_registration_in_tree(std::path::Path::new("X:/NoSuchTree"), held, &FRESH),
-            (false, None), "{held}: the tree refuses it, so the hold above the tree is what accepts it");
+fn the_rim_read_opens_all_three_generations_shader_bundles() {
+    let names = crate::accessories::ME_SHADER_RIM_BUNDLES;
+    assert_eq!(names.len(), 3, "the denominator: two KKS spellings and KK's own -- {names:?}");
+    assert!(names.contains(&"KK_Plugins.Resources.KK_Shaders.unity3d"),
+        "KK's bundle name is the link that was missing, and its absence left rim=None on every KK tree: {names:?}");
+    for name in names {
+        assert!(name.ends_with(".unity3d") && name.starts_with("KK_Plugins.Resources."),
+            "{name}: these are MaterialEditor's own resource names, read from its directory listing");
     }
+}
+
+/// (b) of the pair above, against the real KK installation: the **value**, not the declaration.
+/// Ignored because it reads an installed game; run with
+/// `OK_TEST_KK_ROOT=F:\Koikatsu\Koikatsu1\Koikatu cargo test --release --lib -- --ignored the_kk_shader_bundle`.
+/// Missing data **fails** rather than passing quietly, and the controls are in the same read: a
+/// property that is declared elsewhere with a different value (so the reader is not returning a
+/// constant), and a shader family the reference reads as absent (so "found" is not everything).
+#[test]
+#[ignore = "game oracle: reads the installed KK's MaterialEditor shader bundle (set OK_TEST_KK_ROOT)"]
+fn the_kk_shader_bundle_declares_rimv_as_the_reference_reads_it() {
+    let root = std::env::var("OK_TEST_KK_ROOT").expect("OK_TEST_KK_ROOT must name the KK installation");
+    let bundle = std::path::Path::new(&root)
+        .join(r"kk_decomp\plugins\KK_Plugins\KK_MaterialEditor\KK_Plugins.Resources.KK_Shaders.unity3d");
+    let bytes = std::fs::read(&bundle)
+        .unwrap_or_else(|e| panic!("{}: {e} -- a missing bundle must fail this, not skip it", bundle.display()));
+    let rim = |shader: &str| crate::unity::shader_bundle_property_default(&bytes, shader, "_rimV");
+    assert_eq!(rim("Shader Forge/main_alpha").map(|v| v[0]), Some(0.75),
+        "the reference reads _rimV = 0.75 for main_alpha (B line 2026-12-07); this is the same number out of the same bundle");
+    // Liveness, two halves, and the first version of both was wrong -- it asserted
+    // `main_hair != 0.75` on "the reference read 0.5 there". **That 0.5 is a material value, not a
+    // declaration**: the installed bundle declares 0.75 for `main_hair` too (measured here), and a
+    // shader's declared default and a material's property value are different quantities. An arm
+    // written against the wrong one of the two is a red gate for a reason that is not the program's.
+    let vector = rim("Shader Forge/main_alpha").expect("asserted above");
+    eprintln!("ok-extract test: _rimV of Shader Forge/main_alpha = {vector:?} \
+        (R default / G min / B max, the layout `_1st_ShadeColor_Step (0.5,0,1)` fixes)");
+    assert!(vector.iter().any(|c| (*c - 0.75).abs() > f32::EPSILON),
+        "all four components are 0.75, so the reader may be filling a constant rather than reading fields: {vector:?}");
+    // Not answering for everything -- and on the **same** shader, so "the shader was not found" is
+    // excluded and this `None` can only be the property being absent. `None` carries both meanings,
+    // which is why the control has to hold the shader fixed.
+    assert_eq!(crate::unity::shader_bundle_property_default(&bytes, "Shader Forge/main_alpha", "_OKNoSuchProperty"), None,
+        "a property this shader does not declare has to read as absent, or `Some(0.75)` above says nothing");
+    // And the declaration half still agrees with the value half, which is what the pipeline carries.
+    assert_eq!(crate::unity::shader_bundle_declares_property(&bytes, "Shader Forge/main_alpha", "_rimV"), Some(true));
+}
+
+/// **The hold list is empty, and that is the decision.** It is a named list so that refilling it
+/// is a decision and not a side-effect; this gate is the record of why it is empty.
+///
+/// It held `xukmi/EyeWPlus` and `xukmi/SkinPlus` for a few hours on a measured reason: the
+/// reference's KK log has **zero** load failures for either (c08's `cf_m_mayuge_00`,
+/// `cf_m_sirome_00`, `cf_m_eyeline_kage`, `cf_m_eyeline_00_up`) while it does fail to load the
+/// shader for c03/c09's teeth and c05/c11's eyeline, which is why those six are refused and match
+/// (B line, 2026-12-07) -- so the reference drew these two, and refusing them leaves it.
+///
+/// What took it back is the size, measured over the 101 OK cards: holding `SkinPlus` moves **28
+/// parts on 28 cards** (all `role=head material=cf_m_face_00`) off `Shader Forge/main_skin`, which
+/// we **have** a recipe for, onto a name we have none for (`skin_source.rs:1` says so in as many
+/// words); `EyeWPlus` is 6 parts on 2. Denominators: 1564 distinct (card, material, role), 84/101
+/// cards switching an ME shader at all. So both ways are wrong and the hold is the worse one --
+/// **a recipe we can draw beats a name we cannot.**
+///
+/// The real row is therefore not "which fallback": it is **we lack those two shaders while the
+/// reference draws them**, with the numbers above as its size. An empty list is not that row being
+/// closed.
+#[test]
+fn the_me_shader_hold_list_is_empty_because_a_recipe_beats_a_name() {
+    assert!(crate::accessories::ME_SHADER_HELD.is_empty(),
+        "refilling this list changes which cards diverge from the reference; it is not a predicate to tune");
+    // Liveness: an empty list could also mean the lookup no longer consults it. Hold the predicate
+    // itself to account -- the name that was in it has to come back refused, through the path below
+    // the hold, and the label has to say which path answered. An `is_empty()` on its own is a gate
+    // with no teeth: it passes if the whole mechanism is deleted.
+    static FRESH: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (bool, Option<bool>)>>>
+        = std::sync::OnceLock::new();
+    assert_eq!(crate::accessories::me_shader_registration_in_tree(std::path::Path::new("X:/NoSuchTree"),
+        "xukmi/skinplus", &FRESH), (false, None),
+        "with nothing held, SkinPlus takes the tree path and is refused there -- that is the outcome the 28 faces keep");
 }
 
 /// **Who writes `_DetailNormalMapScale` last, and what they write.**
