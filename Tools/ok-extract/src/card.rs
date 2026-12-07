@@ -1036,12 +1036,44 @@ fn parse_material_editor_shaders(plugin: &Value, out: &mut MeShaderMap) {
         let material = map_get(item, "MaterialName").and_then(Value::as_str).unwrap_or("");
         let shader = map_get(item, "ShaderName").and_then(Value::as_str).unwrap_or("");
         let queue = map_get(item, "RenderQueue").and_then(Value::as_i64).map(|x| x as i32);
-        // An entry may change only the render queue (ShaderName nil): extra.png's tights at 3200, drawn after the
-        // skin-tight suit under them; skipped, they drew first and their depth hid the suit's lower half (2026-11-12).
-        if material.is_empty() || (shader.is_empty() && queue.is_none()) { continue; }
         let ot = map_get(item, "ObjectType").and_then(Value::as_i64).unwrap_or(0) as i32;
         let coord = map_get(item, "CoordinateIndex").and_then(Value::as_i64).unwrap_or(0) as i32;
         let slot = map_get(item, "Slot").and_then(Value::as_i64).unwrap_or(0) as i32;
+        // **`OK_ME_SHADER_RAW=1`: the three states `unwrap_or("")` folds into one.** "the key is absent",
+        // "it is nil" and "it is an empty string" all arrive downstream as `""`, and so does "it is some
+        // value that is not a string" -- four different cards' worth of meaning in one reading. That
+        // mattered the moment a figure was built on it: of 4242 body asks over the 101 OK cards, 42 carried
+        // an empty name and were counted as *refusals*, while an entry with no name is not a request at
+        // all (B line hit the same fold reading c06's own ask, 2026-12-08).
+        //
+        // Printed **before** the `continue` below, for the same reason the body's ask line is printed
+        // before its branch: the dropped entries are precisely the ones this question is about, and a line
+        // on the far side of the filter cannot be asked about them. The `unwrap_or` above is left alone --
+        // what it answers may well be right; what was missing is a way to see which state it answered for.
+        if std::env::var_os("OK_ME_SHADER_RAW").is_some() {
+            let state = |v: Option<&Value>| match v {
+                None => "absent".to_owned(),
+                Some(Value::Nil) => "nil".to_owned(),
+                Some(v) => match v.as_str() {
+                    Some("") => "empty".to_owned(),
+                    Some(s) => format!("str={s}"),
+                    // `RenderQueue` is an integer, so "not a string" is its normal state and has to read
+                    // as one: `nonstr=2350` for a field that is supposed to be a number invites the same
+                    // misreading this line exists to prevent.
+                    None => match v.as_i64() {
+                        Some(i) => format!("i={i}"),
+                        None => format!("other={v}"),
+                    },
+                },
+            };
+            crate::profile::line(format!(
+                "ok-extract: me shader raw ot={ot} coord={coord} slot={slot} material={} name={} queue={}",
+                state(map_get(item, "MaterialName")), state(map_get(item, "ShaderName")),
+                state(map_get(item, "RenderQueue"))));
+        }
+        // An entry may change only the render queue (ShaderName nil): extra.png's tights at 3200, drawn after the
+        // skin-tight suit under them; skipped, they drew first and their depth hid the suit's lower half (2026-11-12).
+        if material.is_empty() || (shader.is_empty() && queue.is_none()) { continue; }
         out.insert((ot, coord, slot, me_mat_key(material)), (shader.to_string(), queue));
     }
 }

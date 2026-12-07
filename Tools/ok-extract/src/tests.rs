@@ -8082,6 +8082,57 @@ fn the_copy_body_material_lines_reach_the_cli() {
         "stripping comments took the lines with it, so this scan judged nothing:\n{code}");
 }
 
+/// **The raw ME shader entry prints before the filter drops it, and it keeps the four states apart.**
+///
+/// `parse_material_editor_shaders` reads `ShaderName` with `unwrap_or("")`, which folds **absent / nil /
+/// empty string / not-a-string** into one `""`. The fold is not itself wrong -- what it answers may well
+/// be right -- but a figure got built on it: of 4242 body asks over the 101 OK cards, 42 carried an empty
+/// name and were written down as *refusals*, while an entry with no name is not a request at all. Read
+/// apart, those 42 are **one card's one entry** (C015, `cf_m_body`): `name=nil`, `queue=i=2350`, a
+/// render-queue-only entry, which is the state the parser's own comment describes.
+///
+/// Two things guarded, and the first is the one a value cannot show: the line is printed **before** the
+/// `continue` that drops exactly the entries this question is about -- a line on the far side of the
+/// filter cannot be asked about them (the same shape as the body ask's print, below). And the states have
+/// to stay four, not three: a `nonstr=` catch-all made `RenderQueue`'s integer read as an anomaly.
+///
+/// A source scan: `profile::line` writes to stderr and a unit test has no sink for it. Unresolvable is a
+/// failure, not a pass.
+///
+/// Reverse arms (2026-12-08): move the print below the `continue` => FAILED with both offsets; delete the
+/// `nil` arm of the state helper => FAILED naming it (`EXIT=101` each).
+#[test]
+fn the_me_shader_raw_line_prints_before_the_filter() {
+    let src = std::fs::read_to_string("src/card.rs")
+        .expect("the scan must read its own source, else its silence means nothing");
+    // Comments stripped before the anchors are looked up: this window explains the fold by quoting the
+    // very terms it checks, and `rfind`/`find` search the raw text.
+    let code: String = src.lines()
+        .map(|l| l.split("//").next().unwrap_or(""))
+        .collect::<Vec<_>>().join("\n");
+    let start = code.find("fn parse_material_editor_shaders")
+        .expect("unresolvable: parse_material_editor_shaders was renamed -- re-anchor this scan");
+    let end = code[start..].find("\n}").map(|i| i + start)
+        .unwrap_or(code.len());
+    let window = &code[start..end];
+    let print_at = window.find("ok-extract: me shader raw")
+        .expect("unresolvable: the raw line is gone, so the four states cannot be told apart at all -- \
+                 put it back or look by hand");
+    let filter_at = window.find("if material.is_empty()")
+        .expect("unresolvable: the filter this line has to precede moved -- re-anchor this scan");
+    assert!(print_at < filter_at,
+        "the raw line must print BEFORE the filter: the entries it is asked about are exactly the ones \
+         the filter drops -- print at {print_at}, filter at {filter_at}");
+    for state in ["\"absent\"", "\"nil\"", "\"empty\"", "str={s}"] {
+        assert!(window.contains(state),
+            "the four states `unwrap_or(\"\")` folds have to stay apart: `{state}` is not in this \
+             helper any more\n{window}");
+    }
+    // The window's own denominator: it has to span the function, not a fragment of it.
+    assert!(window.len() > 600,
+        "the scanned window is only {} bytes, so these assertions prove nothing -- re-anchor", window.len());
+}
+
 /// **The body's ME shader ask prints in all three states, and the refusal prints before the branch.**
 ///
 /// What this guards is a measurement, not a behaviour: `apply_native_skin_draw_settings` is the only site
