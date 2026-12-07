@@ -51,14 +51,31 @@ fn inventory(game: &Path) -> Vec<Source> {
     let mut files = Vec::new();
     // Root-level markers (require_complete_mods, ...): the listing proves absence.
     let _ = crate::gamefs::read_dir(game).map(|it| it.count());
-    for dir in ["abdata", "BepInEx/plugins", "BepInEx/config", "UserData/config", "kks_decomp/plugins"] { walk(&game.join(dir), &mut files); }
+    // `kk_decomp/plugins` alongside the KKS one: only the Sunshine spelling was walked, so a KK
+    // tree's plugin resources could never be recorded whatever the tree held -- the same shape as
+    // the MaterialEditor registration list being looked for under the KKS path only, and as the
+    // `_rimV` bundle names (`Docs/GENERATION_SPLIT_PATHS.md`). The rule at `:57` already reads every
+    // `.xml` outside `abdata/`, so nothing else needs changing for the list to be recorded.
+    //
+    // **This has no observable effect today.** It only applies to the *next* conversion, and that
+    // conversion must have the decomp tree under the game root -- on this machine it is not
+    // (`D:\KoikatuSunshinezz\kks_decomp`, beside the game, not inside it). It fixes the half that
+    // was unreachable by construction, not a symptom, which is why there is no gate asserting it:
+    // a green gate here would say this was finished.
+    for dir in ["abdata", "BepInEx/plugins", "BepInEx/config", "UserData/config",
+                "kks_decomp/plugins", "kk_decomp/plugins"] { walk(&game.join(dir), &mut files); }
     for file in &files {
         let r = rel(game, file);
         let text = [".cfg", ".xml", ".csv", ".txt", ".png"].iter().any(|e| r.ends_with(e));
         if text && !r.starts_with("abdata/") || r.starts_with("abdata/") && r.ends_with(".png") { let _ = crate::gamefs::read(file); }
         let bundle = r.ends_with(".unity3d") || (r.starts_with("abdata/") && !r.contains('.'));
         let studio = r.starts_with(STUDIO_PREFIX) && !STUDIO_SKIP.iter().any(|p| r.starts_with(p));
-        let character = CHARACTER_PREFIXES.iter().any(|p| r.starts_with(p)) || r.starts_with("kks_decomp/plugins/") || studio;
+        // Both generations' decomp plugin trees: this is the other half of the walk list above. The xml the ME
+        // registration list lives in is not a bundle, so it goes through the text read above and needs only the
+        // walk; a `.unity3d` under that tree (the `_rimV` shader package) needs this line too, or it is walked
+        // and can never become a source (`Docs/GENERATION_SPLIT_PATHS.md`).
+        let decomp_plugins = ["kks_decomp/plugins/", "kk_decomp/plugins/"].iter().any(|p| r.starts_with(p));
+        let character = CHARACTER_PREFIXES.iter().any(|p| r.starts_with(p)) || decomp_plugins || studio;
         if bundle && character { sources.push(Source { label: r, path: file.clone(), entry: None }); }
     }
     let managers = game.join("CharaStudio_Data/globalgamemanagers");
