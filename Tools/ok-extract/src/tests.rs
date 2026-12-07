@@ -8633,3 +8633,23 @@ fn card_clothes_colors() {
         println!("CLOTHES kind={kind} id={id} colors={cols:?}");
     }
 }
+
+/// Diagnostic: the names `prefab_node_names` answers with, **in iteration order** (OK_DIAG_BUNDLE = a Unity bundle
+/// file, OK_DIAG_PREFAB = the prefab name, default `sos_dick`):
+/// `cargo test --release --lib diag_prefab_node_names_order -- --ignored --nocapture`.
+/// It takes no library, so the query is computed, not replayed. Its value is a `std::collections::HashSet<String>`
+/// whose `RandomState` seed is **per process**, so one run cannot show the variation: run it twice and diff the two
+/// outputs for the three things that have different fixes -- the count, the set, and the order (2026-12-08: the same
+/// exe converting the same bundle seven times wrote seven different `prefab_node_names` records).
+#[test]
+#[ignore]
+fn diag_prefab_node_names_order() {
+    let Some(path) = std::env::var_os("OK_DIAG_BUNDLE") else { return };
+    let prefab = std::env::var("OK_DIAG_PREFAB").unwrap_or_else(|_| "sos_dick".to_owned());
+    let bytes = std::fs::read(std::path::Path::new(&path)).unwrap();
+    let names = crate::unity::prefab_node_names(&bytes, &prefab);
+    println!("DIAGCOUNT {} prefab={prefab} bytes={}", names.len(), bytes.len());
+    for (i, name) in names.iter().enumerate() {
+        println!("DIAGNAME {i} {name}");
+    }
+}
