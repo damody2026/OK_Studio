@@ -15690,3 +15690,101 @@ KKS (D:\KoikatuSunshinezz\kks_decomp)
 - ⇒ 写成「无参考值」，不归任何一支。不从 shader 名推。
 - 要拿到它：参考探针 `Tools/GamePoseProbe/KKCardShot.cs` 的 matfloats 加一栏 `_rimV`（先 `HasProperty`，再取值），对 c06 跑一趟 KK。
   - 「不宣告」要有活性对照：同一趟里一个已知宣告 `_rimV` 的材质必须读出值，否则 `absent` 分不开「没宣告」和「没读」。
+
+## 2026-12-07　c08 眼部四个部件我们画成 `Material_N`；参考 c06 的 `cf_m_eyeline_kage` 宣告 `_rimV`＝0.75；「载不进」表补上「卡片要求了吗」；重拍报告的差异格清单，并更正一格正控（F 组 f-yvonne）
+
+### 1. 我们这侧 c08 眼部画成什么
+
+- 读法：`ok.Debug.DumpParts live`，读卡器只开 c08 一张，没有分段问题。
+  - 建置：F 树 735be849a 那一版，没重建。
+  - 游戏根目录临时指向 KK，跑完已还原成 `D:/KoikatuSunshinezz`。
+  - log：`Saved/Logs/CardReader/20261207-234338-0fd845ef.log`。
+- 读数（我们这侧／参考侧）：
+
+| 参考材质 | 参考 shader | 我们的部件 | 我们画成 |
+|---|---|---|---|
+| `cf_m_mayuge_00` | xukmi/EyeWPlus | `cf_O_mayuge` | `base=Material_2` blend=2，visible=1 |
+| `cf_m_eyeline_kage` | xukmi/EyeWPlus | `cf_O_eyeline_kage`（我们把第 1 槽拆成独立部件） | `base=Material_4` blend=2 |
+| `cf_m_eyeline_00_up` | xukmi/SkinPlus | `cf_O_eyeline` | `base=Material_6` blend=2 |
+| `cf_m_sirome_00` | xukmi/EyeWPlus | `cf_Ohitomi_L`／`_R` | `base=Material_8` blend=2 |
+
+- 对照（同一份 dump）：没被 ME 换 shader 的部件是 Forge 配方。
+  - `cf_O_eyeline_low` → `M_ForgeEyeWhiteLod_Fg_Flat`。
+  - `cf_Ohitomi_L02`／`R02` → `M_ForgeEye_Fg_Flat`。
+  - ⇒ 这份 dump 分得开「配方」与「`Material_N`」。
+- ⇒ 这四个部件和 c05／c11 的眼线同一类：
+  - 一个程序临时建的 `UMaterial`，不属于任何共用配方，既不是参考的 xukmi，也不是 Forge。
+  - 分歧的量级：参考画 EyeWPlus／SkinPlus，我们画成通用材质。不是「两个配方之间的差别」。
+- log 的 `part png ... shader=0` 分不开这一类：同卡的 `cf_O_eyeline_low`（Forge）也印 `shader=0`。所以不拿它当判据。
+- A 线 6ac052473（眼线回到 Forge）不在 F 树，这一趟量的是没有它的树。
+
+### 2. 参考 c06 的 `cf_m_eyeline_kage` 宣不宣告 `_rimV`：宣告，值 0.75
+
+- 拍前登记：`Saved/Tests/KKRimV1207.prereg.txt`。
+- 第一趟 `KKRimV1207` 作废，不算读数：
+  - 我用环境变量 `OK_KK_MAT_FLOATS` 传开关。
+  - 而 `run_kk_card_shot.lua:153` 启动前会清掉所有 `OK_` 开头的环境变量，要用它自己的 `--mat-floats`（`:116`、`:167`）。
+  - 结果那一趟没有产生 matfloats 档。
+- 第二趟 `KKRimV1207b`：
+  - 指令：`--mat-floats _rimV,_GI_Intensity,_DetailNormalMapScale`，结束码 0。
+  - config 与 plugins 都是 0 differ（第一趟 config 有 3 档被游戏改写：`CheatTools.cfg`、`com.jim60105.kk.coordinateloadoption.cfg`、`marco.kkapi.cfg`；备份在 `Saved/Tests/KKRimV1207/bepinex_config_backup`）。
+- 读数：`Saved/Tests/KKRimV1207b/Card01.matfloats.tsv`，`cf_O_eyeline` 第 1 槽，`cf_m_eyeline_kage (Instance) (Instance)`，`Shader Forge/main_alpha`，**`_rimV` = 0.75**。
+- 活性：同一栏在 35 行里两种结果都有成员。
+  - 读出数值：main_skin（0、0.4）、main_hair（0.5）、main_item（0）、KKUTSitem（0）。
+  - 读出 absent：toon_eyew_lod0、toon_eye_lod0、toon_glasses_lod0、Standard、Custom/Silhouette 等。
+  - 登记的预测「main_skin 读出数值」兑现。
+- 可重现：35/35 行的 shader、`_GI_Intensity`、`_DetailNormalMapScale` 与 `KKGI1204/Card06.matfloats.tsv` 逐值相同。
+- 旁读（第 3 节那张表）：参考的 kage 是 `main_alpha`，是因为**卡片 ME 要求换成** `Shader Forge/main_alpha`（c06 那一行，1 个槽，画成 main_alpha）。
+  - kage 原本的 shader 是 `toon_eyew_lod0`（c01 的 ME 行 `ShaderNameOriginal`）。
+- ⇒ 按登记：宣告 ⇒ A 线把 bundle 名加回来，这一列有参考值 0.75。
+- 上一条（a52752e29）写的「无参考值」是当时手上 dump 的状态，现在由这一趟取代。
+- 上一条说要给 `KKCardShot.cs` 加一栏：其实不必改程序。`WriteMatFloats`（`:147-165`）本来就按 `--mat-floats` 给的名字逐个印 `HasProperty ? 值 : absent`，这一趟只是多传了 `_rimV`。
+
+### 3. 「载不进」表补第三栏：卡片要求了吗
+
+- 表：`Saved/Tests/MECards1204/requested_table.tsv`，脚本 scratchpad `requested.lua`。
+- 每张卡列出打开那一套里卡片 ME 要求的**每一个** shader，不只列载不进的：
+  - 要求了几行。
+  - 参考 log 有几行载入失败。
+  - 参考 active renderer 上挂着那些材质的槽，有几个真的画成那个 shader。
+- 于是一个 0 有了可读的意思：
+  - c07：要求 xukmi/MainAlphaPlus 1 行，失败 0，2/2 画成它。
+  - c08：要求 EyePlus 2、EyeWPlus 3、HairPlus 3、MainAlphaPlus 1、MainOpaquePlus 6、SkinPlus 2 行，失败全 0；EyeWPlus 4/4、SkinPlus 1/1 画成它。
+  - ⇒ 那两张的「载不进 0 行」是「要求了、载进去了」。
+- **这一栏有一个已知的洞，不拿它当读数**：配对只按材质名，不分 ObjectType 与槽。
+  - c01～c11 的 `KKUTShair` 21 行都是 `ObjectType=2`（配件）的槽。
+  - 名字配到的 5 个却是主头发 `ct_hairB/cf_hair_idol_b_*`（参考画成 `Shader Forge/main_hair`）。
+  - ⇒ 「0/5 画成 KKUTShair」不说明 KKUTShair 载不进，只说明那 5 个不是 ME 指的对象。
+  - 同类的还有 KKUTS／KKUTSitem 等「槽数 0」的行。
+
+### 4. 重拍报告（0241c33ce）的差异格清单
+
+- 表：`Saved/Tests/Reshoot1207.cmp.tsv`。改前 vs 改后，每格自己的 A-vs-B 底。
+- 36 格里落在本格底内的 9 格：c06 head、c07 full／torso、c08 三格、c09 三格。
+- **更正正控**：0241c33ce 写「c07／c08／c09 九格都在底内」，不成立。
+  - c07 head 的 A、B 两张逐位相同（sha 前缀 `3C58F234F3A9`），本格底是 0。
+  - 而改前 vs 改后是 mean 0.096、worst 0.30。
+  - 量级等于其他格的跨启动底（0.082～0.097）。按判准它在本格底外，不当变化报。
+  - 正控写成「8/9 在本格底内，1 格本格底为 0、无法判」。
+  - 同形的还有 c04 head（底 0.000／0.29）与 c12 full（底 0.000／0.00）：A、B 不同档但几乎相同。
+
+**其余差异格**，各归在哪（推 = 没拍归属臂，或没看图）：
+
+| 卡 | 视角 | mean／worst（底） | 归属 |
+|---|---|---|---|
+| c01 | full／head／torso | 3.69／7.87／18.85，worst 125～129（底 ≤0.10） | 推 9af22bc0d：外观与 c10／c11 同形，归属臂没拍 c01 |
+| c02 | full／head／torso | 0.27／1.39／1.27，worst 46～100 | 未归属、未看图。c02 改前就是暗色身体 |
+| c03 | full／head／torso | 1.51／2.35／7.02，worst 50～61，changed>80 = 0 | 未归属、未看图（登记预测 9af22bc0d scale 1） |
+| c04 | full／head／torso | 0.29／1.63／1.45，worst 48～101 | 未归属、未看图。改前就暗 |
+| c05 | full／head／torso | 4.15／7.88／20.57，worst 126～129 | 推 9af22bc0d：同形，归属臂没拍 c05 |
+| c06 | full | 0.103（底 0.087），worst 25.1 @ (792,528) | 未看图 |
+| c06 | torso | 0.208（底 0.086），worst 96.2 @ (792,936) | 未看图；73ce98d9a 在这个取景不可观测 |
+| c10 | full／head／torso | 2.80／9.45／15.09，worst 121～146 | **9af22bc0d**（归属臂确认） |
+| c11 | full／head／torso | 5.69／9.32／28.29，worst 125～130 | **9af22bc0d**（归属臂确认）；torso (792,792) 那一格是 73ce98d9a（阴毛取下） |
+| c12 | full | 0.137（底 0），worst 12.2 @ (792,408) | 推 c21485054（身体 6823→8302），未看图 |
+| c12 | head | 0.081（底 0），worst 2.15 | 推 c21485054，未看图 |
+| c12 | torso | 0.320，worst 42.8 @ (792,528) | c21485054：外套前那团形状略变、仍在 |
+
+**对参考的差异**，不是改前 vs 改后，另两列：
+- c12 外套前的肉色圆块：成因未判（身体换对之后仍在）。
+- c12 外套下摆下：参考是深色衬衫下摆 `o_inner_a`，我们是皮肤。未归因。
