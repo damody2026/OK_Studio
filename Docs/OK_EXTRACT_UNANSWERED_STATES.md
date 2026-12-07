@@ -150,10 +150,20 @@ B15 是这条规矩自己咬人的例子：同一个仪器在 verify121（设了
 而我们保留的那个型别装不下它 ⇒ 下游永远答不出那个数。这一类**在任何「答不出来」的扫描上
 都看不见**，因为它一行 log 都不该有：程式照自己的型别正确地做完了。
 
-| # | 状态 | 第 2 栏 | 第 3 栏 |
-|---|---|---|---|
-| E1 | `_rimV` 只带宣告，不带值 | 两份都不是（不进清单，也不印） | 每次 ME shader 换成一个宣告 `_rimV` 的 shader 时 |
-| E2 | `_NormalDetail`：送给一个没人取样的槽 | 两份都不是 | 每一张有 detail normal 的卡（T1，见下） |
+这一组有**两个子形状**，分开记，因为修法不同：
+
+- **(i) 读到了而没带走**：来源有一个值，我们保留的型别只装得下它的一部分（E1）。
+- **(ii) 带走了而没人读**：值一路送到底，而终点没有任何消费者（E2、E3）。
+
+| # | 子形状 | 状态 | 消费者 | 装不下／到不了什么 |
+|---|---|---|---|---|
+| E1 | (i) | `_rimV` 只带宣告，不带值 | `material_has_rim_property` → `apply_material_editor_remove_rim` | `Option<bool>` 装不下 `0.75`；只问「有没有」 |
+| E2 | (ii) | `_NormalDetail`：绑给一个没人取样的槽 | **没有**（量到） | 整份线性的 detail normal 位元 |
+| E3 | (ii) | `_EyeRotations`：绑给一个没人取样的参数 | **没有**（量到）——而同一份资料另有一条到得了的路 | 那个**参数绑定**到不了画面；资料本身不丢 |
+
+第 3 栏（在 101 张 OK 卡上几次）：E1 跟着 ME shader 切换走（`L3 me shader switch` 56944 行／84 张
+是它的上界，而其中宣告 `_rimV` 的那几支没有逐支数）；E2 跟着「身体有 detail normal」走；
+E3 **每一个部件一次**（无条件绑）。这三列都不是缺陷，所以没有为它们落刀。
 
 `shader_has_rim: Option<bool>`（`accessories.rs` 的 `_rimV` 读）是一个**宣告**：
 `Some(true)`＝「这支 shader 有这个 property」。消费者只有
@@ -185,6 +195,57 @@ UE 那一侧 `KKRuntimeMaterial.cpp:325` 把专用栏位绑成 **`_NormalDetail`
 而 `_NormalDetail` 这一份仍然绑在没人取样的名字上。
 ⇒ 立成一列的理由：**「我们有送线性的那一份」这句话是真的，而它没有用**，
 而一个槽名要能指回「哪一支 shader 的哪一行取样它」——指不回去的，和没送一样。
+
+### E3：`_EyeRotations`
+
+`KKRuntimeMaterial.cpp:262` 把 `V.eye_rotations[0..2]`（ABI 的 `float eye_rotations[3]`，
+`ffi.rs:1439`／`ok_extract.h:370`，来源是 `eye_draw.rotations`）绑成材质参数 `_EyeRotations`
+⇒ **没有任何东西取样这个名字**（量到，范围见下；而 `Bindings.inl` 里连一个带 `rot` 的宣告都没有）。
+
+**而这一列比 E2 弱，要写清楚**：同一份三个浮点数**另有一条到得了画面的路** ——
+`KKPreviewActor.cpp:6658` 把它抄进 `ShadowParams.EyeRotations`（眼睛贴图那条）
+⇒ **资料没有丢**，死掉的只是那个参数绑定。它今天的成本和 E2 一样：
+让「我们把眼睛的旋转送给材质了」这句话成立而无用。
+
+### 这一组是怎么扫出来的（范围，以及它抓不到的）
+
+**问题**：我们送出去的每一个槽名／参数名，能不能指回一个取样它的地方。三个族群，逐个扫：
+
+1. **OURS**＝`ok-extract` 写进 `shader_textures`／`shader_extra_textures`／`runtime_textures` 的名字
+   —— 220 个 `.rs`、**59 个字面量命中、21 个相异名字**。
+   **这个扫描按构造看不见用变数当键的写入**（`push.rs:518` 的 `for name in [...]`
+   ⇒ `mark_native_runtime_normal_texture(&mut mesh, name)`）⇒ 它要配一份**执行期的写入者标签**
+   （`OK_TEXSET` 的 `at=档:行`），而那正是同日纠正一句错话的东西（ERROR_LOG）。
+2. **UEBIND**＝`KKRuntimeMaterial.cpp`／`KKRuntimeSharedMaterial.cpp` 的 `Add(TEXT("…"))`
+   —— **23 个相异名字**。
+3. **DECL**＝任何 `*Bindings.inl` 宣告的名字 —— 65 个档、**375 个相异名字**。
+
+OURS 有 9 个、UEBIND 有 5 个不在 DECL 里。**而 DECL 只涵盖移植过来的 KK shader 家族**
+⇒ 对我们自己的 UE 材质（`M_Forge*`、okmodel 那条）来说那是**错的族群**，它的 0 不是证据
+⇒ 再扫两层：**6741 个 UE 侧文字档**（`.cpp .h .hpp .inl .usf .ush .cs .ini .json .lua .txt`
+—— 副档名列白咬过人，`.inl` 一定要在里面）与 **85614 个 `.uasset`／`.umap`（34.3 GiB，
+参数名在二进位档里是明文 FName）**。
+
+`.uasset` 那一层的**正控是决定性的**：`_AlphaMask` 在 **2024** 个档里、`_MainTex` **3764**、
+`_NormalMapDetail` **251**（`M_ForgeSkin`、`M_KKUSS`、`M_KoikanoSkin`、`M_XukmiItem`…）
+⇒ **材质图确实是这些名字的消费者族群** ⇒ 候选在那里的 0 才算一笔读数。
+而 `_NormalDetail` **0 个档**、`_EyeRotations` **0 个档** ⇒ E2、E3 成立。
+
+**近似命中，逐笔写明为什么不算**（都有具名消费者，只是不在 `Bindings.inl` 那个族群里）：
+`_DetailAlbedoMap`（`KKPreviewActor.cpp:6603`）、`_OKLightmap`（`:6475`）、
+`_OKLightmapDirection`（`:6483`）、`_OKReflection`（`:6573`）、`_OKSkyCube`（`:4828`）、
+`_RoughnessMap`／`_MetallicMap`（`:6763`，PBR 头发那条）
+⇒ 它们走的是我们自己的 UE 材质，不是移植的 shader 家族。
+`__OK_RuntimeMaterialSchema`／`__OK_RuntimeMaterialFamily`／`__OK_OutlineApprox` 是我们自己的记帐
+参数，由 `GetScalarParameterValue` 读回（`KKRuntimeSharedMaterial.cpp:435/446`、
+`OKCrowdRuntimeShadow.inl:20`）。`_OKSourceNormalMap`／`_OKSourceNormalMapDetail` 在 UE 侧
+**0 个出现点而那是按设计如此**（Rust 内部的来源纪录，本来就不跨 ABI）——
+**一个按设计如此的键，它的 0 命中和一个悬空的键长得一模一样**，所以这两笔要写出来。
+
+**(i) 那个子形状目前只有 E1**：扫 13 个 `Option<bool>` 栏位，其余 12 个在来源那一侧本来就是
+布尔（`display_penis`／`visible`／`light_enable`／`renderer_skinned`…），
+而 `unity.rs:4063` 的 `srgb = tex.color_space != 0` 对一个 enum 来说装得下
+⇒ **在我扫过的这个范围里，(i) 只有一列**。没有为了凑数去立第二列。
 
 ---
 

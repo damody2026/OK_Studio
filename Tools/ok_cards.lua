@@ -6,6 +6,7 @@
 --     card, okstrict.rs). Zipmods come from DIR only (default D:/KoikatuSunshine/mods), never from a game.
 --   Tools\lua\lua.exe Tools\ok_cards.lua verify <card dir|list> [--jobs N] [--report FILE] [--sample N]
 --     [--stderr-log FILE] [--stderr-lines N] [--stderr-grep TEXT | --stderr-regex PATTERN]
+--     [--stderr-prefix TEXT[,TEXT...]]
 --     Keeps the `ok-extract:` lines the children print, per card and per phase, in --stderr-log (default
 --     Saved/Logs/ok_cards_verify_stderr.log, or FILE.stderr.log beside --report). --stderr-grep (plain substring;
 --     --stderr-regex for a Lua pattern) picks the lines being looked for -- plain is the default because `-` is a
@@ -15,6 +16,11 @@
 --     alike: nothing captured at all (what this runner did until 2026-12-07, stderr to NUL), captured but none
 --     matched (a zero WITH its denominator), and matched. One card prints thousands of lines, so without a
 --     pattern the quota leaves out the very line somebody came for -- say what you are looking for.
+--     WHICH lines are captured at all is a white-list of prefixes, `ok-extract:` plus any --stderr-prefix,
+--     and the summary prints how many non-empty stderr lines carried none of them: a needle spelled
+--     otherwise cannot be found here however the grep is written, and until 2026-12-08 the summary's own
+--     denominator ("N of N captured ok-extract lines") could not say so -- `OKTEXSET-WRITE` counted 0 over
+--     101 cards and was read as "that write never happens".
 --     Every card in a new process with an empty temporary folder and no disk cache: every outfit must open strictly
 --     (okLc/okLt and shared resources only). A gap is a conversion bug. Do not run conversions meanwhile. Also lists the
 --     outfits that name items nothing provides (outfit_gaps.rs: severe or minor); those do not fail it.
@@ -195,7 +201,7 @@ elseif cmd == "verify" and pos[1] then
   -- looking for among the unshown ones -- and "not in the file" would again be unreadable. --stderr-grep narrows
   -- to the lines being looked for FIRST and the quota applies to those, so a zero comes with its denominator:
   -- "0 of 27748 captured lines matched" is a reading; "not found" on its own never was.
-  local diag = { sections = {}, lines = 0, matched = 0, parts = 0, scanned = 0, suppressed = 0 }
+  local diag = { sections = {}, lines = 0, matched = 0, parts = 0, scanned = 0, suppressed = 0, outside = 0 }
   local per_card = tonumber(opts["stderr-lines"]) or 20
   -- --stderr-grep is a PLAIN substring, --stderr-regex a Lua pattern. The split is not taste: the first version
   -- of this took a pattern, and `--stderr-grep "ok-extract: "` then matched 0 of 14935 lines, because `-` is a
@@ -203,20 +209,43 @@ elseif cmd == "verify" and pos[1] then
   -- The one kind of line anybody greps for here is spelled with a hyphen.
   local grep, grep_is_pattern = opts["stderr-regex"], true
   if not grep then grep, grep_is_pattern = opts["stderr-grep"], false end
+  -- **Which lines are captured at all is a white-list, and a white-list's misses look like absence.**
+  -- Everything here used to be keyed on `ok-extract:`, and `--stderr-grep` applies only to what got
+  -- through that -- so a needle spelled any other way could not be found however the grep was written,
+  -- and the summary said "N of N captured ok-extract line(s)", a denominator that is already filtered
+  -- and therefore can never disclose the hole. 2026-12-08: `OKTEXSET-WRITE …` (every
+  -- `runtime_textures` write, printed through `profile::line`, which prefixes nothing) was counted as
+  -- **0 over 101 cards** and read as "the record is never written" -- about a line that had just been
+  -- added and does fire. Two changes, and the second is the one that matters:
+  --   * `--stderr-prefix` widens the white-list (comma-separated; repeat to add).
+  --   * the lines carrying none of the prefixes are **counted and printed**, so a zero can be told
+  --     apart from a zero the capture made.
+  local prefixes = { "ok-extract:" }
+  for token in tostring(opts["stderr-prefix"] or ""):gmatch("[^,]+") do
+    token = token:gsub("^%s+", ""):gsub("%s+$", "")
+    if token ~= "" then prefixes[#prefixes + 1] = token end
+  end
+  local function captured_line(line)
+    for _, p in ipairs(prefixes) do if line:find(p, 1, true) then return true end end
+    return false
+  end
   local results = {}
   local function keep(card, phase, errtext)
-    local kept, total, hits = {}, 0, 0
+    local kept, total, hits, outside = {}, 0, 0, 0
     for line in (errtext or ""):gmatch("[^\r\n]+") do
-      if line:find("ok-extract:", 1, true) then
+      if captured_line(line) then
         total = total + 1
         if not grep or line:find(grep, 1, not grep_is_pattern) then
           hits = hits + 1
           if #kept < per_card then kept[#kept + 1] = line end
         end
+      elseif line:find("%S") then
+        outside = outside + 1
       end
     end
     diag.lines = diag.lines + total
     diag.matched = diag.matched + hits
+    diag.outside = (diag.outside or 0) + outside
     if total > 0 then diag.scanned = diag.scanned + 1 end
     if hits == 0 then return end
     diag.parts = diag.parts + 1
@@ -284,10 +313,15 @@ elseif cmd == "verify" and pos[1] then
         .. " lazy quantifier, so a literal hyphen matches nothing) -- use --stderr-grep for a plain substring."):format(grep)
     end
   else
-    note = ("verify: %d of %d captured ok-extract line(s) matched%s, in %d card-phase section(s)%s"):format(
+    note = ("verify: %d of %d captured line(s) matched%s, in %d card-phase section(s)%s"):format(
       diag.matched, diag.lines, grep and (" %q"):format(grep) or " (no --stderr-grep, so all of them)", diag.parts,
       diag.suppressed > 0 and (", %d over the %d-per-card quota not shown"):format(diag.suppressed, per_card) or "")
   end
+  -- The capture's own range, printed whether or not anything matched: a needle not spelled with one of
+  -- these prefixes cannot be found in this file, and this is the only number that says so.
+  note = note .. ("\nverify: captured prefixes %s; %d further non-empty stderr line(s) carried none of them"
+    .. " and are NOT in this file -- a zero for a line spelled otherwise is this filter, not the cards.")
+    :format(table.concat(prefixes, ", "), diag.outside)
   table.sort(diag.sections)
   path.write_text(diag_file, note .. "\n\n" .. table.concat(diag.sections, "\n\n") .. "\n")
   print(note .. " -> " .. diag_file)
