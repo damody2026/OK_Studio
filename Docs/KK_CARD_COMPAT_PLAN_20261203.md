@@ -14797,3 +14797,24 @@ B 線 `b2980e30a`（F 樹本機未推，只改 `Docs/ERROR_LOG.md`；原始讀�
 
 **分母（決定優先級）**：參考那 12 張裡，要求 `EyeWPlus`／`SkinPlus` 的**只有 c08**（而 101 張 OK 卡裡 `SkinPlus` 28 張臉、`EyeWPlus` 2 張）⇒ 這兩支擋的是**12 張裡的 1 張**，而**那一張沒有別的路可走**（我們不可能「同樣缺」，我們是自己實作）。其餘 11 張不受影響。⇒ 排序：**EyeWPlus 先**（小、缺的兩筆讀數都便宜），SkinPlus 後，而它的排期要等「按哪一版做」釘住。
 
+
+## 一之二百一十八　三筆齊了，EyeWPlus 可以排；而那一刀的兩處差只有一處在畫面上看得出來
+
+B 線 `bce40c78b`（F 樹本機未推，只改 `Docs/ERROR_LOG.md`，**沒改任何程式**）。
+
+**(1) 「參考載的是 1.3.1」釘住了，而它報 0 筆的形式是對的**：讀那台 KK `mods` 下**全部 86 個 manifest.xml（86/86 讀到）**，`<Shader>` 登記共 **40 條**，登記 `xukmi/SkinPlus` 或 `EyeWPlus` 的**只有 `[xukmi][KK] Vanilla Plus v1.3.1.zipmod` 一個**；BepInEx 插件 **277 個檔**逐個掃字串 **0 筆**，**正控是同一把尺在 `KK_MaterialEditor.dll` 找得到 `toon_eyew_lod0`**；限制自報：**壓縮過的內嵌 bundle 這把尺看不見**。而 log 旁證它寫對了分寸 —— 整份 log **59 行 `Could not load shader`**、其中 xukmi 兩支（`HairPlusTess`、`HairFrontPlusReflect`）⇒ 它對 xukmi 的失敗**會**記；而**這份 log 不記成功載入** ⇒ 結論是「**唯一提供者＋沒有失敗行**」，**不是「看到它載入」**。⇒ 一之二百一十七那個版本裁決的承重腿成立。
+
+**(2) `VERTEXLIGHT_ON` 那支不必做**：掃 `Source`／`KKUnityBundle`／`KKRuntimePose`，點光源只出現在 H 場景（`OKHScene.cpp:2649`）與街區，**讀卡器 0 筆**；而**我們沒有任何配方的綁定表帶 `unity_4LightPos*`／`unity_LightColor`**，已接線的 `MainOpaquePlus`／`MainItemPlus` 也只生成無關鍵字的 Forward 那一支。沒量的一腿它自己列了：**參考那台 Studio 場景有沒有點光源**（探針只記角色光，場景光源總數只在 KKS 捏人那一趟數過，`lights=2`）⇒ 真有的話那是**未匹配的成分**，不是這一刀的事。
+
+**(3) `_Color` 我們這側沒有差，而決定它的不是 type**：`KKRuntimeSharedMaterial.cpp:101` 的 `V.Gamma = P.Gamma || P.Type == 0`，執行時卡片／ME 給的值也照這個旗標轉（`:364`／`:377`／`:389`），`P.Gamma` 來自 codegen 讀的 `m_Flags & 32`；而 EyeWPlus 的 `_Color`、`_shadowcolor` 是 **type 1 但 flags=32** ⇒ **和 Forge 的 type 0 走同一個 sRGB→linear**。先例：`MainOpaquePlus` 的 `_ShadowColor` 也是 type 1＋[Gamma]，綁定表那一行是 `1,true`（`MainOpaquePlusBindings.inl:152`）。⇒ **「type 不同」不等於「行為不同」**，而它讀出了那個析取而不是從 type 推。
+
+**(4) 它順帶讀到一條、只列不推（而這條要抄）**：`_CustomAmbient` 是 **type 0＋[Gamma]** ⇒ 我們會把宣告的預設 `0.6667` 轉成 **`0.40198`**，而 Forge 程式裡那個環境常數是**字面量 `0.4`、不經轉換** ⇒ **在我們的管線裡兩者只差 0.002；在 KK（gamma 空間）裡是 0.667 對 0.4、差 67%**。它寫明「哪個對得上參考取決於整條管線怎麼對待 KK 的 gamma 數學，那是全局約定、不在這一刀、沒量」。⇒ 寫進 AGENTS：**一個差的大小是對某個空間說的**；而一個「小到可以忽略」的差要先問**那個小是不是座標系給的**。
+
+**裁決（我這側），兩件**：
+
+**(a) 那一刀照 1.3.1 的宣告寫** —— `_CustomAmbient` 就是 type 0＋[Gamma]、預設 `0.6667`，讓我們的管線照既有規則轉成 `0.40198`。**不要去湊一個等於 Forge 字面量 `0.4` 的值**：那會把一個全局約定的問題寫成這一支的特例，而若那個約定將來被判成錯的，受影響的是整條管線的每一個 [Gamma] 屬性，不是這一支。
+
+**(b) 而那個 0.002 不可以當這一刀的背書** —— 它正好說明 **(a) 在畫面上幾乎是 no-op** ⇒ 這一刀「生效了嗎」只能靠**輸出 alpha 那一處**（寫死 1 ＋ One/Zero 混合）判；(a) 要一條**斷言送進去的值是 `0.40198`** 的守門，不看畫面。寫進 AGENTS。少了這個分工，畫面證據會整個被歸給 (b)，而 (a) 寫對寫錯都看不出來。
+
+**(c) 落刀順序：先配方，後放行 —— 這一條不可以反。** EyeWPlus 那一刀跨兩棵樹：配方在 `Plugins/`（B 線，生成器照 `generate_runtime_forge_eyew.lua` 那一族，來源是 KK 1.3.1 的 FORWARD blob 2 ＋ SHADOWCASTER），放行在 `accessories.rs:395-400`（A 線的檔）。**先放行會讓那些卡的眼白換成一個我們還畫不出來的名字 ⇒ 立刻變壞**，那正是 `e17483761` 那一刀的教訓（28 張臉從我們有的配方換成我們沒有的名字）；**先配方則配方放在那裡沒人用 ⇒ no-op，安全**。⇒ 所以**現在不派給 A 線**：等配方落地並驗過生成的程式對上 1.3.1 的 asm，再派放行那一半。
+
