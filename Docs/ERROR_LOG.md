@@ -16773,3 +16773,43 @@ d = dist(改前) − dist(改后)，负 = 改后更远。数字是 raw，括号�
 | StreetLit01 | 71 | 70 | 7 |
 | StreetLit03 | 71 | 70 | 41 |
 | StreetWrap01 | 71 | 70 | 9 |
+
+## 2026-12-08　R6：12 张 KK 卡的 MaterialEditor shader 要求逐条原值读出；c06 的卡片**确实要求**身体 `KKUTSitem`（F 组 f-yvonne）
+
+### 量法
+
+- 新增 `#[ignore]` 诊断 `card.rs` `diag_me_shader_list_raw`（`OK_CARDS=<png>;...`）。
+  - 直接解 KKEx 里 `com.deathweasel.bepinex.materialeditor` 的 `MaterialShaderList`，**不经过** `parse_material_editor_shaders`。
+  - 那个函数用 `unwrap_or("")`，会把 `ShaderName` 为 nil、空字串、没有这个键三种情况折成同一个 `""`。
+  - 每笔印 `str "<名字>"`／`str ""`／`nil`／`absent`／`other`。
+  - 每张卡另印 `materialeditor_plugins`／`shader_lists`：插件与清单都在，某个材质没有那一笔，才算一个真的「没要求」。
+- 卡：`F:\OpenKoikatsu\Saved\KKCompatCards\c01..c12.png`。原始输出：`Saved/Tests/R6_me_shader_raw.txt`。
+
+### 读数
+
+- 12 张卡都有一个 ME 插件、一份清单。共 **1640 笔**，**1640 笔都是有名字的字串**：nil／空字串／absent 都是 0。
+  - ⇒ 「要求了而名字是空的」那一态**在这 12 张上分母是 0**，这把尺没有在真资料上练到那一支。
+  - A 线在 E 侧 101 张 OK 卡上量到的 42 行空 `want=`，不在这组里。
+- 身体：
+  - 9 张要求 `KKUTS`：c01-c05、c09-c12（c12 的 `cf_m_body`、`cm_m_body` 都是）；
+  - **c06 要求 `cf_m_body → KKUTSitem`**（脸 `cf_m_face_00` 也是 `KKUTSitem`）；
+  - c07、c08：插件与清单都在（各 1 笔、23 笔），**身体没有这一笔**，是真的「没要求」。
+- ⇒ 「c06 的身体走 KKUTSitem」从「执行时读出来的结果 ＋ 机制预测」升成**卡片本身的要求**。
+  - 而在这 12 张里，会被 8 名白名单丢掉的身体要求只有这一张。
+
+### 逐张（只列 ObjectType 4，也就是身体与头那一类；「→」左边是材质，右边是要求的 shader）
+
+| 卡 | 清单笔数 | 身体 | 其他 ot=4 |
+|---|---|---|---|
+| c01 | 164 | cf_m_body→KKUTS | cf_m_face_00→KKUTS、cf_m_eyeline_kage→KKUTS |
+| c02 | 163 | cf_m_body→KKUTS | cf_m_face_00→KKUTS、cf_m_eyeline_kage→KKUTS |
+| c03 | 164 | cf_m_body→KKUTS | cf_m_face_00→KKUTS、cf_m_tooth→xukmi/HairPlusTess、cf_m_eyeline_00_up→KKUSS |
+| c04 | 162 | cf_m_body→KKUTS | cf_m_face_00→KKUTS |
+| c05 | 163 | cf_m_body→KKUTS | cf_m_face_00→KKUTS、cf_m_eyeline_00_up→Az/StandardAlphaAlt |
+| c06 | 163 | cf_m_body→KKUTSitem | cf_m_eyeline_kage→Shader Forge/main_alpha、cf_m_face_00→KKUTSitem |
+| c07 | 1 | （没有这一笔） | cf_m_sirome_00→xukmi/MainAlphaPlus |
+| c08 | 23 | （没有这一笔） | cf_m_sirome_00→xukmi/EyeWPlus、cf_hm_sirome_00→xukmi/SkinPlus、face_ex_alpha→xukmi/MainAlphaPlus、cf_m_mayuge_00→xukmi/EyeWPlus、cf_m_eyeline_00_up→xukmi/SkinPlus、cf_m_eyeline_kage→xukmi/EyeWPlus、cf_m_hitomi_L_00→xukmi/EyePlus、cf_m_hitomi_R_00→xukmi/EyePlus |
+| c09 | 163 | cf_m_body→KKUTS | cf_m_face_00→KKUTS、cf_m_tooth→xukmi/HairPlusTess |
+| c10 | 164 | cf_m_body→KKUTS | cf_m_face_00→KKUTS、cf_m_eyeline_kage→KKUTS |
+| c11 | 163 | cf_m_body→KKUTS | cf_m_face_00→KKUTS、cf_m_eyeline_00_up→Az/StandardAlphaAlt |
+| c12 | 147 | cf_m_body→KKUTS、cm_m_body→KKUTS | cf_m_hitomi_00→KKUTSeye、cf_m_eyeline_00_up→KKUTSeyew、cf_m_eyeline_kage→KKUTSeyew、cf_m_face_00→KKUTS、cf_m_tang→KKUTS、Face_Main→KKUTS |
