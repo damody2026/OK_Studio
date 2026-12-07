@@ -16460,3 +16460,41 @@ d = dist(改前) − dist(改后)，负 = 改后更远。数字是 raw，括号�
   - 两者离参考都一样远（眼线约 46–47、眼白约 36／50）⇒ c08 的缺口只有 EyeWPlus／SkinPlus 的配方本身能关上，不是选 Forge 或 Material_N 的问题。
   - 限定：这一臂跨版本（今天 F 树对 `4e811c3c2`，之间不止一个变因），不是单变因的 A/B。
 - 没改任何程序；这一趟只动了 `Docs/ERROR_LOG.md` 与 `Saved/Tests/FlagFix.prereg.txt`（后者不进版控）。
+
+## 2026-12-08　打包版缺共享母材质会静默拿掉部件，现在 package smoke 会挡（F 组 f-yvonne）
+
+### 缺口
+
+- 打包版（`!WITH_EDITOR`）里，部件的共享母材质若不在它用的根里，`KKPreviewRuntimeMaterials.inl:262` 只印一行 `Part <n> (<名>) left out: …`，那个部件不画。外框是 `:283` 的 `Outline of part … left out`。
+- editor 在 `:260` 改用部件自己的 graph，看起来一切正常 ⇒ checkout 里永远是绿的。
+- 对全部 70 个 recipe 都成立，不只新加的 71（XukmiEyeWhite）。
+- 这一刀之前没有任何东西守这一行。
+- 这一趟还看到：整个根都缺时，「opens an OK card」照样 ok，`OK load3d result ok=1`。所以这个错在原有的每一步里都长得像成功。
+
+### 守门
+
+- `package_smoke.no_part_left_out`：只认上面两种行。同一个字眼在别处还有：`Runtime tear renderer … left out`、`HairDeck reference: N accessory parts left out` 等，这些不算。
+- 凭据：必须读到 `High model cooked shared materials root=… parts=N own_graph=M`。
+  - 读卡器 smoke 开了卡却读不到这一行 ⇒ FAIL（建都没建，0 个 left out 不说明任何事）。
+  - Studio smoke 的流程只加一个 folder、不建部件 ⇒ 照实印「skipped: … the guard was not exercised」。
+- 反面专用 `--material-root </Game/…>`：
+  - 启动器会先把套件 `Launch/materials.json` 的 root 当 `-RuntimeMaterialRoot=` 传进去，而引擎取第一个出现的值。所以接在 `--` 后面的同名参数无效。
+  - 第一趟反面就这样画了 StreetDisplay27 而通过：开关根本没到。
+  - 改成：第一次启动前临时改写那个档，读卡器起来后立刻还原；守门再断言实际用的根就是指定的那个，不是就 FAIL「the root switch did not reach the reader」。
+- 离线：`leftout_unit.lua`（scratchpad）8/8 —— 通过、有 left out、缺凭据行（必须／可选）、诱饵行、指定根不符、符合且干净、符合且有 left out。
+
+### 套件上跑（`E:\OKPackage\overlay-test-1124f`，E 组的，这台机器上唯一带 base_v1 的读卡器套件，2026-11-30 那次 commit 打的）
+
+| 趟 | 设定 | 守门那一步 | 判 |
+|---|---|---|---|
+| 0 | 原样 | skipped：资源门挡下开卡（mod 索引 schema 1，程序要 2） | 这个套件不关门就开不了卡 |
+| 1 正面 | `OK_RESOURCES_CHECK=off` | ok：1 次建置，84 个部件，own_graph 0，根 StreetDisplay27 | 通过 |
+| 2 反面（作废） | 附加 `-RuntimeMaterialRoot=StudioDisplay26` | ok，根 StreetDisplay27 | 开关没到，见上 |
+| 3 反面 | `--material-root StudioDisplay26` | ok：2 次建置，167 个部件，根 StudioDisplay26 | 开关到了；这个根有 crowd_C001 要的全部 parent，所以不是反面 |
+| 4 反面 | `--material-root StreetDisplay23` | **FAIL**：83 个部件 left out，`Shared cooked material parent missing` | 守门响了 |
+
+- 每趟跑完 `materials.json` 的 hash 不变（`D9CEA8E7…`）。
+- 限定：第 4 趟是「整个根都缺」那一端，不是「只缺一个 parent」。只缺一个的形状要等 ② 漏烘一个既有 parent 那一臂。
+- Studio smoke（同一个套件）：all steps passed，守门那一步照实印 skipped。
+- 读卡器 smoke 的「changes one piece of clothing」在 4 趟里有 2 趟报 `busy`：开卡后读卡器还在忙就送出指令。原有的时序问题，与这一刀无关，没修，另立一列。
+- 关资源门只为让这个旧套件开得了卡；开着门的套件不需要。

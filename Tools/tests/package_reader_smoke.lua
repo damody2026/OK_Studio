@@ -29,7 +29,29 @@ local smoke = require "package_smoke"
 local win, step = smoke.win, smoke.step
 
 local pkg, args = smoke.start(arg, "package_reader_smoke.lua",
-  { card = "", original_card = "", lane = "smoke", no_restart = false, keep = false })
+  { card = "", original_card = "", lane = "smoke", no_restart = false, keep = false, material_root = "" })
+-- --material-root </Game/...>: draw with that shared-material root instead of the package's own. Only for the
+-- negative test of "draws every part": a root that lacks a parent the card needs must make that step FAIL.
+-- The packaged launcher passes -RuntimeMaterialRoot= from the package's Launch/materials.json BEFORE anything
+-- given after "--", and the engine takes the first one -- so an extra argument does nothing (2026-12-08: the
+-- first negative run drew with StreetDisplay27 and passed). The file itself is swapped for the first launch
+-- and put back as soon as the reader has started, and the step checks the root the reader really drew with.
+local materials_json = path.join(pkg, "Content/IndependentResources/StreetSocialData/Launch/materials.json")
+local materials_saved = nil
+local function swap_material_root()
+  if args.material_root == "" then return end
+  local f = assert(io.open(materials_json, "rb"), "no " .. win(materials_json))
+  materials_saved = f:read("a"); f:close()
+  local swapped, n = materials_saved:gsub('("root"%s*:%s*")[^"]*(")', "%1" .. args.material_root .. "%2", 1)
+  if n ~= 1 then error("could not find \"root\" in " .. win(materials_json), 0) end
+  local w = assert(io.open(materials_json, "wb")); w:write(swapped); w:close()
+end
+local function restore_material_root()
+  if not materials_saved then return end
+  local w = assert(io.open(materials_json, "wb")); w:write(materials_saved); w:close()
+  materials_saved = nil
+end
+local walk_started = os.time()
 -- --set may be given more than once; without any, every set the reader lists.
 local want_sets = {}
 for i, v in ipairs(arg) do if v == "--set" and arg[i + 1] then want_sets[#want_sets + 1] = arg[i + 1] end end
@@ -147,7 +169,10 @@ io.write(("package %s\n  reader driven with OK_ROOT + %s\n  resources: %s\n\n"):
 
 -- 1. It starts, and registers its channels under its own root.
 step("starts and answers", function()
-  local found, out, repro = launch()
+  swap_material_root()
+  local good, found, out, repro = pcall(launch)
+  restore_material_root()
+  if not good then error(found, 0) end
   pid = found
   if not pid then return false, (out:gsub("%s+", " "):sub(1, 200)), repro end
   return true, "pid " .. pid
@@ -220,6 +245,14 @@ if pid then
       if out:find('"error"', 1, true) or out:find("^Error", 1, false) then return false, out:gsub("%s+", " "):sub(1, 200), repro end
       local states = out:match('"clothing_states"%s*:%s*%[(.-)%]')
       return true, states and ("states " .. (states:gsub("%s+", ""))) or ""
+    end)
+    -- A part whose shared parent is not in the root the package draws with is dropped in a cooked build, with one
+    -- log line and nothing on the screen; the checkout's editor draws it with its own graph instead. So only a
+    -- package can show it, and only its log says it (package_smoke.no_part_left_out).
+    step("draws every part (none left out)", function()
+      if not opened then return true, "skipped: no card is open" end
+      local logs = smoke.logs_since({ path.join(pkg, "Saved/Logs") }, walk_started)
+      return smoke.no_part_left_out(logs, true, args.material_root ~= "" and args.material_root or nil)
     end)
 
   end

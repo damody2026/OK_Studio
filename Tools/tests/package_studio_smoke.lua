@@ -23,6 +23,7 @@ local pkg, args = smoke.start(arg, "package_studio_smoke.lua", { scene = "", kee
 local mcp = smoke.mcp(pkg)
 local call = smoke.caller(pkg, mcp)
 local step = smoke.step
+local walk_started = os.time()
 
 -- OK Studio reads these with ordinary file IO, not out of the pak. Missing, the studio still starts: the
 -- effect library just has nothing in it and the interface falls back to its ids. That is what makes them worth
@@ -103,6 +104,14 @@ if started then
     local shot = out:match('([%a]:[^"]-%.png)') or out:match('(%S+%.png)')
     if not shot then return false, out:gsub("%s+", " "):sub(1, 200), repro end
     return true, shot
+  end)
+
+  -- A part whose shared parent is not in the studio's root (StudioDisplay31) is dropped in a cooked build with one
+  -- log line; the checkout's editor draws it with its own graph and looks fine (package_smoke.no_part_left_out).
+  -- This walk only adds a folder, so it usually builds no part and says the guard was not exercised.
+  step("draws every part (none left out)", function()
+    local logs = smoke.logs_since({ path.join(pkg, "Saved/Logs"), path.join(pkg, "Saved/Studio") }, walk_started)
+    return smoke.no_part_left_out(logs, false)
   end)
 
   if not args.keep then
