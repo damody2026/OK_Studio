@@ -356,6 +356,29 @@ fn me_shader_why(label: &'static str) -> &'static str {
 }
 pub(crate) fn me_shader_last_reason() -> &'static str { ME_SHADER_WHY.with(std::cell::Cell::get) }
 
+/// **May the shared skin renderer be switched to this name: do we have a program that draws it.**
+///
+/// Not a third family list. The two families are the tree's own answer to "do we have this program"
+/// (`is_kkuts_shader`, `is_kkuss_shader`), so adding a recipe cannot leave this behind, which is how
+/// `kkutsitem` came to be refused for months by the hand-written 8-name list this replaced -- a list
+/// written to keep `xukmi/SkinPlus` out, i.e. a black list's intent, so it also refused every name
+/// nobody had thought of. The two `main_skin` spellings are named because they are the native skin
+/// recipe `apply_native_skin_draw_settings` implements, not a family of ours; on the 101 OK cards no
+/// card asks for either on body or head (`supported=true` 0 of 4242), so they neither add nor remove
+/// behaviour there and keeping them is only "unchanged from before this cut".
+///
+/// It is deliberately **query-free**: this predicate is what keeps a card that names a shader we do
+/// not have from turning `apply_me_shader`'s tree read into a question its own strict open needs
+/// (C035, `okLt me-shader xukmi/skinplus`, 2026-12-08). A name that passes here is answered inside
+/// `me_shader_registration` by the `kkuss`/`kkuts` branches, which record nothing new for an existing
+/// card (`accessories.rs`, the strict guard before the game-loads read).
+pub(crate) fn me_shader_skin_recipe_is_ours(shader: &str) -> bool {
+    crate::is_kkuts_shader(shader)
+        || crate::is_kkuss_shader(shader)
+        || shader.eq_ignore_ascii_case("Koikano/main_skin")
+        || shader.eq_ignore_ascii_case("Shader Forge/main_skin")
+}
+
 /// ME shaders kept at the behaviour that stood before the registration list was read. **Empty, and
 /// the principle is why:** a recipe we can draw beats a name we cannot. Lowercase if ever refilled.
 ///
@@ -963,34 +986,46 @@ pub(crate) fn apply_native_skin_draw_settings(
             set_f(mat, "_SpecularPowerNail", card.lip_gloss_power);
         }
     }
-    // Replay supported shared-renderer skin shader switches (Koikano/main_skin,
-    // Shader Forge/main_skin, KKUSS); keep unintegrated xukmi/SkinPlus gated out.
+    // **Who may switch the shared skin renderer's shader: the names a recipe of ours draws.**
     //
-    // **This is the only site that asks Material Editor for the body's shader**, and until 2026-12-08 the
-    // refusal below printed nothing, which made one question unanswerable rather than merely unanswered:
-    // over 101 OK cards `me shader switch role=body` was **0** while `role=head` was 16446, and that 0 was
-    // equally compatible with "no card asks for a body switch" and "every ask was dropped by the list" --
-    // there was nothing on the dropped path to print. The line below is one per body/head part per outfit
-    // and makes all three states readable: `want=-` (the card asks nothing), `supported=false` (we dropped
-    // it), and `supported=true` (`apply_me_shader` then prints its own switch line). Reading the role out
-    // keeps `body` countable apart from `head`, because they are different questions.
+    // This held its own list of 8 names, written to keep unintegrated `xukmi/SkinPlus` out -- **a black
+    // list's intent written as a white list**, so every name nobody thought of went out with it,
+    // `kkutsitem` among them, which we do have a program for (`KKUTSItemBindings.inl`), and the reference
+    // KK draws c06's body as `KKUTSitem` while we drew Forge. That list was a strict subset of the two
+    // helpers next door, so it is gone: the families come from `is_kkuts_shader` (`lib.rs:291`, which
+    // already has `kkutsitem`, `kkutsitem_tess`, `kkutshair`, `kkutseye`, `kkutseyew`) and
+    // `is_kkuss_shader` (`:320`, `kkussitem`, `kkusshair`) -- the same answer the rest of the tree uses
+    // for "do we have this program" -- and the two `main_skin` names are the native skin recipe this
+    // function *is*. See `me_shader_skin_recipe_is_ours`.
+    //
+    // **Why a test here at all, rather than letting `apply_me_shader` decide:** handing it every entry
+    // was measured and it breaks an existing card. `me_shader_registration`'s last exit reads the tree
+    // (`me_shader_registration_in_tree`) through `okstrict::scanning`, so for a name that is in no
+    // generation list and in neither family the ask becomes a **recorded question**; an OK card converted
+    // before anything asked it has no answer, and a strict open then fails on the gap. Over the 101 OK
+    // cards that took **C035** from `ok` to `FAIL` -- `okLt me-shader xukmi/skinplus`, 3 failed -> 4
+    // failed (verify135, 2026-12-08) -- for a name we refuse either way. A new query has to be optional
+    // on assets that already exist; refusing before the ask is how this one stays optional, and it is
+    // also the cheaper answer (no query at all for a name no recipe covers).
+    //
+    // Measured on the 101 OK cards (`me shader ask role=body`, the instrument added for exactly this
+    // question): 4242 asks = 4110 with no entry + **132 refused** (90 `xukmi/SkinPlus` + 42 an empty
+    // name), and **`supported=true` 0** -- no card in that population asks for a name we can draw, so
+    // this cut is a no-op there and its subject is the other population (KK source cards, `KKUTSitem`).
     let asked = mesh
         .mat
         .as_ref()
         .and_then(|mat| card.me_shader.get(&(4, 0, 0, crate::card::me_mat_key(&mat.name))).cloned());
     if asked.is_none() {
-        // The third state, and the one that absence alone cannot establish: this site ran and the card
-        // named no shader for this material. Without it, "neither line" would still conflate "asked
-        // nothing" with "this site never ran", which is the same shape as the 0 it replaces.
+        // "This site ran and the card named no shader for this material" has to be its own reading:
+        // without it, the absence of a switch line still conflates that with "this site never ran",
+        // which is the shape of the unanswerable 0 this instrument replaced.
         crate::profile::line(format!("ok-extract: me shader ask role={role} material={} want=- supported=-",
             mesh.mat.as_ref().map_or("-", |m| m.name.as_str())));
     }
     let switched_to_forge_skin = asked
         .is_some_and(|(target, queue)| {
-            let supported = matches!(
-                target.to_ascii_lowercase().as_str(),
-                "koikano/main_skin" | "shader forge/main_skin" | "kkuss" | "kkussalpha" | "kkuts" | "kkuts_tess" | "kkutsalpha" | "kkutsalpha_tess"
-            );
+            let supported = me_shader_skin_recipe_is_ours(&target);
             // Printed before the branch, so a `supported=false` line exists whether or not the queue is
             // copied -- the refusal is the reading, not its side effect.
             crate::profile::line(format!("ok-extract: me shader ask role={role} material={} want={target} \

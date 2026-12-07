@@ -8043,7 +8043,9 @@ fn the_copy_body_material_lines_reach_the_cli() {
 /// `supported=false`, `supported=true` (which hands over to `apply_me_shader`'s own line).
 ///
 /// A source scan, because `profile::line` writes to stderr and a unit test has no sink for it. It fails
-/// loudly when it cannot find what it parses rather than passing quietly.
+/// loudly when it cannot find what it parses rather than passing quietly. The anchor is `let supported =`
+/// rather than the old `matches!`: the test moved to a helper on 2026-12-08, and an anchor spelled after
+/// one implementation of the gate is how a scan comes to check a window that no longer holds it.
 ///
 /// Reverse arms (2026-12-08): delete either print => FAILED on the count; move the asked print inside
 /// `if supported {` => FAILED on the ordering, which is the half that makes the refusal readable.
@@ -8057,9 +8059,9 @@ fn the_body_me_shader_ask_prints_in_every_state() {
     // 6000 bytes because the function opens with the float/colour block: the two denominators below say
     // whether the window still spans what this scan claims to check.
     let window = &src[anchor..src.len().min(anchor + 6000)];
-    // Its own denominator: the window has to reach the list whose refusal is being made readable.
-    let list_at = window.find("let supported = matches!")
-        .expect("unresolvable: the supported-name list is not in this scan's window, so what it checks is \
+    // Its own denominator: the window has to reach the test whose refusal is being made readable.
+    let gate_at = window.find("let supported = ")
+        .expect("unresolvable: the supported test is not in this scan's window, so what it checks is \
                  not the refusal any more -- widen the window");
     // Two prints cover the three states: one for "the card named nothing" and one that carries
     // `supported=` for both of the other two (a `true` then hands over to `apply_me_shader`'s own line).
@@ -8071,11 +8073,105 @@ fn the_body_me_shader_ask_prints_in_every_state() {
     let asked_print = window.find("want={target}")
         .expect("unresolvable: the asked print no longer names the requested shader, so a refusal cannot be \
                  told from a switch -- look by hand");
-    let branch = window[list_at..].find("if supported {").map(|i| i + list_at)
+    let branch = window[gate_at..].find("if supported {").map(|i| i + gate_at)
         .expect("unresolvable: the `if supported` branch moved out of this window -- re-anchor the scan");
     assert!(asked_print < branch,
         "the ask must print BEFORE the branch, or the refusal's line rides on whichever side of it someone \
          later edits -- print at {asked_print}, branch at {branch}\n{window}");
+}
+
+/// **The body's skin shader gate is the tree's own "do we have this program" answer, not a list of its
+/// own -- and it refuses, without asking, every name no recipe covers.**
+///
+/// Two halves, and the second is why the gate exists at all:
+/// - **the families come from the shared predicates.** The 8-name list that sat at this site was a strict
+///   subset of `is_kkuts_shader` (`lib.rs:291`, which already had `kkutsitem`) and `is_kkuss_shader`
+///   (`:320`), written to keep unintegrated `xukmi/SkinPlus` out -- a black list's intent as a white
+///   list, so `kkutsitem` was refused for months although `KKUTSItemBindings.inl` draws it. Asserted as
+///   a superset of those 8 (the intent survives) plus the family members the list omitted (the point of
+///   the cut), with a scan that the helper really defers to both predicates: a copy of the family names
+///   here would pass the value assertions today and drift the moment a recipe is added.
+/// - **it is query-free, and that is load-bearing.** Handing every entry to `apply_me_shader` was
+///   measured: `me_shader_registration`'s last exit reads the tree under `okstrict::scanning`, so for a
+///   name in no generation list and in neither family the ask becomes a recorded question, and an OK card
+///   converted before anything asked it fails its own strict open on the gap. **C035 went `ok` ->
+///   `FAIL`** (`okLt me-shader xukmi/skinplus`; 101 cards 3 failed -> 4 failed, verify135) for a name we
+///   refuse either way. So the refusal has to happen before the ask.
+///
+/// - **and the refused path still copies the render queue.** A bit-identity baseline on the card payloads
+///   cannot say this (a difference set answers "is it there", not "did this path do it"), so it is asserted
+///   directly, on the shape a card really has: C015's `cf_m_body ("", Some(2350))`.
+///
+/// Reverse arms (2026-12-08, all EXIT=101 and each naming its own side): drop `is_kkuts_shader` from the
+/// helper => FAILED on **`KKUTS`**, the superset claim, which is the earlier loop -- so the second loop
+/// needs its own arm or that failure masks it: remove `kkutsitem` from `is_kkuts_shader` itself => FAILED
+/// on `KKUTSitem`. Add `xukmi/skinplus` to the helper => FAILED on the refusal, naming the card that stops
+/// opening. The scan's two halves are covered by the window denominator below.
+#[test]
+fn the_body_skin_shader_gate_is_the_recipe_predicates_not_its_own_list() {
+    use crate::accessories::me_shader_skin_recipe_is_ours as ours;
+    // The eight the old list named: whatever else changes, none of them may start being refused.
+    for name in ["Koikano/main_skin", "Shader Forge/main_skin", "KKUSS", "KKUSSalpha",
+                 "KKUTS", "KKUTS_tess", "KKUTSalpha", "KKUTSalpha_tess"] {
+        assert!(ours(name), "`{name}` was accepted before this cut and must still be: the gate replaced a \
+                             list with the family predicates, it did not narrow what may be drawn");
+    }
+    // What the list omitted although we have the program -- the cut's whole subject (c06's body is
+    // `KKUTSitem` in the reference).
+    for name in ["KKUTSitem", "KKUTSitem_tess", "KKUTShair", "KKUTShair_tess", "KKUTSeye", "KKUTSeyew",
+                 "KKUSSitem", "KKUSShair"] {
+        assert!(ours(name), "`{name}` is in `is_kkuts_shader`/`is_kkuss_shader`, so a recipe of ours draws \
+                             it and the body may be switched to it: found refused");
+    }
+    // The two measured refusal classes (90 + 42 of 4242 body asks). Refusing them *here* is what keeps
+    // `apply_me_shader`'s tree read from becoming a question an existing card cannot answer.
+    for name in ["xukmi/SkinPlus", "xukmi/EyeWPlus", "", "Shader Forge/main_alpha", "Standard"] {
+        assert!(!ours(name), "`{name}` must be refused before the ask: no recipe of ours draws it, and \
+                              asking turns `okLt me-shader` into a question C035 and its like have no \
+                              answer for (3 failed -> 4 failed on the 101 OK cards)");
+    }
+    // **The refused path still copies the render queue**, which is the half a bit-identity baseline on the
+    // card payloads cannot speak for. The shape is read from a card, not invented: C015's only `t=4` entry
+    // is `cf_m_body ("", Some(2350))` -- all **42** of the empty-name body refusals on the 101 OK cards are
+    // that one card's one entry, and `card.rs:1041` drops an empty name that has no queue, so an entry like
+    // this exists *because* its purpose is the queue (the parser's own comment: "ShaderName nil").
+    let mut card = crate::card::CardInfo::default();
+    card.me_shader.insert((4, 0, 0, "cf_m_body".into()), (String::new(), Some(2350)));
+    let mut body = ExtractedMesh {
+        name: "o_body_a".into(),
+        mat: Some(crate::unity::MeshMaterial {
+            name: "cf_m_body".into(),
+            shader: "Koikano/main_skin".into(),
+            render_queue: 2000,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    crate::apply_native_skin_draw_settings(std::path::Path::new("X:/NoSuchGameRoot"), &mut body, &card, 0, true);
+    let mat = body.mat.as_ref().expect("the body keeps its material");
+    assert_eq!(mat.shader, "Koikano/main_skin",
+        "an empty shader name must not move the body's shader -- the entry asks for a queue, not a recipe");
+    assert_eq!(mat.render_queue, 2350,
+        "the refused path must still copy the render queue: that is what the branch this cut removed did by \
+         hand, and C015's body entry is nothing but a queue (2350)");
+    // The scan: the two families must be *the predicates*, not a copy of their contents. Comments are
+    // stripped first -- this doc and the helper's own explain the rejected design by name.
+    let src = std::fs::read_to_string("src/accessories.rs")
+        .expect("the scan must read its own source, else its silence means nothing");
+    let anchor = src.find("pub(crate) fn me_shader_skin_recipe_is_ours")
+        .expect("unresolvable: me_shader_skin_recipe_is_ours was renamed, so this scan cannot say whether \
+                 the gate still defers to the shared predicates -- re-anchor it or look by hand");
+    let body: String = src[anchor..src.len().min(anchor + 400)].lines()
+        .map(|l| l.split("//").next().unwrap_or(""))
+        .collect::<Vec<_>>().join("\n");
+    for term in ["is_kkuts_shader", "is_kkuss_shader"] {
+        assert!(body.contains(term),
+            "the gate must defer to `{term}`: spelling the family out here is the defect this cut removed \
+             one size down, and it would pass the value assertions above until a recipe is added\n{body}");
+    }
+    // The scan's denominator: the window has to hold the whole helper, or its silence means nothing.
+    assert!(body.contains("main_skin"),
+        "the window stops before the helper's `main_skin` names, so it judged only part of the gate\n{body}");
 }
 
 #[test]
