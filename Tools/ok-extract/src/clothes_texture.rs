@@ -720,8 +720,15 @@ pub(crate) fn dump_runtime_texture_settings(parts: &[crate::session::SessionPart
         };
         // `color_mask` is deliberately absent: the field at `session.rs:735` of that name belongs to a
         // different struct, so naming it here would describe a field this part does not have.
+        // `_NormalMapDetail`, the name UE binds this field under since the detail-normal cut: with the old
+        // label (`_NormalDetail`, which no binding table declared) this table's `both=` could not see the
+        // very duplication it was built to count -- the two name sets never intersected, so for this
+        // property it was **0 by construction**, while another line said it was happening on every card
+        // (`part texture role=body property=_NormalMapDetail` 6864 = 2 x 3432 over the 101 OK cards: one
+        // line for the field, one for the `shader_textures` copy). A table mapping a dedicated field to a
+        // property name has to use the name the consumer samples, or its intersection is empty for free.
         let dedicated: [(&str, &Option<Vec<u8>>); 9] = [
-            ("_MainTex", &p.png), ("_NormalMap", &p.normal_map), ("_NormalDetail", &p.normal_detail),
+            ("_MainTex", &p.png), ("_NormalMap", &p.normal_map), ("_NormalMapDetail", &p.normal_detail),
             ("_AlphaMask", &p.alpha_mask), ("_DetailMask", &p.detail_mask), ("_NormalMask", &p.normal_mask),
             ("_LineMask", &p.line_mask), ("_HairGloss", &p.hair_gloss), ("_overtex1", &p.overtex_png),
         ];
@@ -1065,79 +1072,6 @@ pub(crate) fn mark_native_runtime_normal_texture(mesh:&mut ExtractedMesh,propert
 pub(crate) fn runtime_texture_wrap(mesh: &ExtractedMesh, property: &str) -> i32 {
     mesh.runtime_textures.get(property).map(|s| s[1])
         .or_else(|| mesh.mat.as_ref().and_then(|m| m.tex_wraps.get(property).copied())).unwrap_or(0)
-}
-
-/// A slot whose stored bytes are **not** gamma-encoded: `srgb=0`, and `mip_policy=0` so UE averages the mips
-/// in the space the bytes are in.
-///
-/// **Decided by what the producer stored, not by the slot's name family.** `mark_native_runtime_normal_texture`
-/// above is the family rule (matcap normals raw, everything else sRGB+encoded mips), and for
-/// `_NormalMapDetail` it would answer `[1,wrap,wrap,1,1]` -- exactly the wrong one, because both producers of
-/// the body's detail normal (`extract.rs:878`'s catalogue `convert_runtime_normal_map`, `:1011`'s
-/// `convert_runtime_normal_map_me_override`) leave the bytes un-encoded. So the two cannot share a rule: one
-/// keys on the name, this one on the bytes.
-///
-/// Why an explicit record rather than none, which is how the body `_NormalMap` ends up linear: the two reach UE
-/// through different call sites with different pre-query defaults. The body's dedicated field arrives at
-/// `KKRuntimeMaterial.cpp:306` with `Linear=true`, so a missing record leaves it linear; a `shader_textures`
-/// entry arrives through `:321`'s generic loop, whose lambda defaults `Linear=false` (`:284`) and sets
-/// `S.SRGB=!Linear` (`:287`), so a missing record leaves it **sRGB** and UE de-gammas bytes that were never
-/// gamma-encoded. That is `9af22bc0d`: the slot every skin shader samples (`KKUTSBindings.inl:167`,
-/// `KKUSSBindings.inl:80`, `ForgeSkinBindings.inl:54`, `KoikanoSkinBindings.inl:70`) had no record, while the
-/// linear copy went to `part.normal_detail`, which `:325` binds as **`_NormalDetail`** -- a name no binding
-/// table declares. One payload, two names, opposite flags: the picture is decided by the one the shader
-/// samples, and the dedicated field's correct `Linear=true` was the right answer to the wrong slot.
-#[track_caller]
-pub(crate) fn mark_linear_runtime_normal_texture(
-    map: &mut std::collections::BTreeMap<String, [i32; 5]>, property: &str, wrap: i32) {
-    set_runtime_texture(map, property, [1, wrap, wrap, 0, 0]);
-}
-
-/// **The slot and its record, or neither** -- the whole of `9af22bc0d` was those two statements written
-/// apart, so they live in one function that cannot be half-called.
-///
-/// **There is no shader test here, and that is the original's own rule.**
-/// `ChaControl.ChangeSettingBodyDetail` (KK `ChaControl.cs:4892`, KKS `:4807`) sets `_NormalMapDetail` on
-/// the body's draw material unconditionally -- `ChangeTexture` (KK `:3452-3459`) is plain
-/// `mat.SetTexture(propertyID, texture)`, with no `HasProperty` and no shader check -- and Unity drops the
-/// call silently where the shader does not declare the property. UE does the same thing from the other
-/// side: a recipe that does not bind the name ignores the parameter. So "send it and let the consumer
-/// drop it" is observationally the original's behaviour, and it needs no list on this side of the ABI.
-///
-/// It used to be gated on `is_kkuss_shader || is_kkuts_shader`, a hand-written family list -- 2 of the 12
-/// binding tables that carry a sampler row for this slot (`KKUTSBindings.inl:167`, `KKUTSAlpha:167`,
-/// `KKUTSItem:167`, `KKUSSBindings.inl:80`, `KKUSSAlpha:54`, `KKUSSHair:47`, `KKUSSItem:54`,
-/// `ForgeSkinBindings.inl:54`, `KoikanoSkinBindings.inl:70`, and `XukmiItem:85` / `MainItemPlus:85` /
-/// `MainOpaquePlus:94`, whose `-1` means "borrows another slot's sampler", not "unsampled").
-/// Every one of those also declares the parameter with the default `bump`.
-///
-/// **And asking the material instead does not work, which is measured, not assumed.** `tex_slots` is
-/// `m_SavedProperties.m_TexEnvs` filtered to the entries whose `m_Texture` resolved to a known name
-/// (`unity.rs:4026`), so it means "declared **and assigned and resolvable**". The property we are asking
-/// about is by construction unassigned in the authored material: the original assigns it at runtime, in
-/// the very function above. Measured on the 101 OK cards: 4242 body landings carry a detail normal
-/// (3432 from the catalogue value, 810 unavailable, 1056 of the 3432 overridden by Material Editor) and a
-/// `tex_slots` gate admitted **0 of 4242**, while their body shader is `Koikano/main_skin`, which samples
-/// this slot at `KoikanoSkinBindings.inl:70`. A gate that answers "no" for a shader that demonstrably
-/// samples it is not reading the declaration.
-///
-/// **`png: Option` on purpose: "no image" is the other half of the invariant, and it belongs in here
-/// rather than in an `if let` at the call site.** The domain is a conjunction -- the consumer samples the
-/// property *and* upstream produced the image -- and of the 12 KK reference cards c07 and c08 fail the
-/// second conjunct (not one `_NormalMapDetail` line in their whole log), so a universal "every body gets
-/// the slot" would be red for a reason that is not the program's. With the `Option` inside, both halves
-/// are assertable on this function instead of one of them living in a source scan.
-///
-/// Takes the two maps rather than the part so the invariant is testable without building a `SessionPart`:
-/// a gate that can only run through a card open is a gate nobody runs.
-#[track_caller]
-pub(crate) fn attach_detail_normal(
-    shader_textures: &mut std::collections::BTreeMap<String, Vec<u8>>,
-    runtime_textures: &mut std::collections::BTreeMap<String, [i32; 5]>,
-    property: &str, png: Option<&[u8]>, wrap: i32) {
-    let Some(png) = png else { return };
-    shader_textures.insert(property.to_owned(), png.to_vec());
-    mark_linear_runtime_normal_texture(runtime_textures, property, wrap);
 }
 
 pub(crate) fn material_editor_converts_normals(game_root: &Path) -> bool {

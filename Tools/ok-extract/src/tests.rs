@@ -7755,11 +7755,13 @@ fn the_me_shader_hold_list_is_empty_because_a_recipe_beats_a_name() {
 /// under `_NormalDetail`, a name no binding table declares, while every skin shader samples
 /// `_NormalMapDetail`.
 ///
-/// Reverse arms, each one flipping exactly one half (2026-12-08):
-/// - the flag: `[1,wrap,wrap,0,0]` -> `[1,wrap,wrap,1,1]` in `mark_linear_runtime_normal_texture`
-///   => FAILED naming the slot and both vectors.
-/// - the bytes: `convert_runtime_normal_map` made to pass `source_srgb=true` => FAILED on green,
-///   128 -> 55, which is the de-gamma this flag would otherwise ask UE to repeat.
+/// Since the detail-normal cut the flag itself is UE's (`Linear=true` at the binding, with no record of
+/// ours), so it is asserted in `the_body_detail_normal_crosses_once_under_the_sampled_name` below; what is
+/// left here is the premise that assertion rests on -- **these bytes are not gamma-encoded** -- and the
+/// reason the name-family rule must not be the one deciding.
+///
+/// Reverse arm (2026-12-08): `convert_runtime_normal_map` made to pass `source_srgb=true` => FAILED on
+/// green, 128 -> 55, which is the de-gamma a `Linear=false` binding would ask UE to repeat.
 #[test]
 fn the_body_detail_normal_slot_is_flagged_for_the_bytes_the_producer_stores() {
     // (1) **The bytes.** A neutral normal (128,128,255,255) through the producer the catalogue path
@@ -7773,13 +7775,7 @@ fn the_body_detail_normal_slot_is_flagged_for_the_bytes_the_producer_stores() {
     assert_eq!(px[1], 128,
         "the stored green is the source's, so these bytes are not gamma-encoded: got {px:?} (55 would mean linearised)");
     assert_eq!((px[0], px[3]), (255, 128), "x moves to alpha and red is filled: {px:?}");
-    // (2) **The flag**, for the same slot, with a wrap that is neither of the defaults so a dropped
-    // argument cannot pass.
-    let mut map = std::collections::BTreeMap::new();
-    crate::clothes_texture::mark_linear_runtime_normal_texture(&mut map, "_NormalMapDetail", 2);
-    assert_eq!(map["_NormalMapDetail"], [1, 2, 2, 0, 0],
-        "srgb=0 because (1) says the bytes are not encoded, and mip_policy=0 so UE averages in that same space");
-    // (3) **And the family rule would answer the other one.** `mark_native_runtime_normal_texture`
+    // (2) **And the family rule would answer the other one.** `mark_native_runtime_normal_texture`
     // branches on `is_matcap_normal_slot`, so for this slot it writes `[1,wrap,wrap,1,1]` -- sRGB,
     // the wrong one. The two therefore cannot share a rule: that one keys on the name, this one on
     // the bytes. If this line ever starts failing, the family rule has grown to cover this slot and
@@ -7788,39 +7784,86 @@ fn the_body_detail_normal_slot_is_flagged_for_the_bytes_the_producer_stores() {
         "the name-family rule does not claim this slot, which is why it must not decide its flag");
 }
 
-/// **The body detail normal's slot and its record go in together, or neither.** All of `9af22bc0d` was
-/// those two statements written apart: the slot reached UE through `KKRuntimeMaterial.cpp:321`'s generic
-/// loop, whose default is `Linear=false`, so a missing record declared un-encoded bytes as sRGB.
+/// **The body's detail normal crosses once, under the name a shader samples, and linear.** Three things
+/// decide what UE ends up with for this texture -- the bytes, the property name they are bound under, and
+/// the sampler settings -- and this cut moved the name while holding the other two fixed.
 ///
-/// Asserted on the function the landing calls, and on the two maps rather than a `SessionPart`, so the
-/// invariant does not depend on anyone remembering to write two statements, and the gate runs in the
-/// ordinary test pass instead of only through a card open.
+/// The name is the whole defect: the dedicated field was bound as `_NormalDetail`, which **no binding
+/// table declares**, while twelve tables carry a sampler row for `_NormalMapDetail`
+/// (`KKUTSBindings.inl:167` and its Alpha/Item siblings, `KKUSSBindings.inl:80` and Alpha/Hair/Item,
+/// `ForgeSkinBindings.inl:54`, `KoikanoSkinBindings.inl:70`; `XukmiItem:85`, `MainItemPlus:85`,
+/// `MainOpaquePlus:94` carry `-1` there, which means "borrows another slot's sampler", not "unsampled").
+/// So the linear copy did arrive and reached nothing, and the Rust side had been patched to insert the
+/// same bytes a second time into `shader_textures` -- the slot that *is* sampled -- which fixed the
+/// picture and left one payload crossing twice.
 ///
-/// **And the other half of the conjunction: no image, neither of them.** Not a universal "every body
-/// gets the slot" -- the domain is "the consumer samples it *and* upstream produced the image", and c07 /
-/// c08 of the 12 KK references fail the second conjunct (no `_NormalMapDetail` line anywhere in their
-/// log). A universal assertion would be red there for a reason that is not the program's.
+/// **Why the settings are unchanged, and why that is a measurement rather than an argument.** The record
+/// that insert wrote was `[1,wrap,wrap,0,0]`, and over the 101 OK cards it had exactly one writer and one
+/// tuple: `OKTEXSET-WRITE at=extract.rs` **3432** times, all `filter=1 wrap=0,0 srgb=0 mip_policy=0`
+/// (`push.rs:527`'s 568 are clothes parts, a different path and a different tuple). With no record at all,
+/// UE reaches the same triple: the struct defaults are `Filter=1,WrapU=0,WrapV=0,SRGB=true,
+/// EncodedMips=false`, the binding passes `Linear=true` and `S.SRGB=!Linear`, and `:291` fills the wrap
+/// from the material's `tex_wraps` -- the same source `runtime_texture_wrap` read. 3432, not 0: a card
+/// with no detail normal would make this an empty truth (19 of the 101 have none).
 ///
-/// Reverse arms (2026-12-08): delete either statement in `attach_detail_normal` => FAILED naming the
-/// missing half; drop its `let Some(png) = png else { return }` => the no-image case writes a slot and
-/// the second half goes red (`EXIT=101` each).
+/// A source scan on both sides of the ABI, because the property name is a literal and no value on either
+/// side shows it. It fails loudly when it cannot read or parse what it claims to check.
+///
+/// Reverse arms (2026-12-08): bind the field back to `_NormalDetail`, or to any other name no table
+/// declares => FAILED naming it; drop the binding's `true` => FAILED on the flag; put the
+/// `shader_textures` insert back at the landing => FAILED on "crosses once" (`EXIT=101` each).
 #[test]
-fn the_body_detail_normal_slot_and_its_record_go_in_together() {
-    let attach = |png: Option<&[u8]>| {
-        let (mut slots, mut rec) = (std::collections::BTreeMap::new(), std::collections::BTreeMap::new());
-        crate::clothes_texture::attach_detail_normal(&mut slots, &mut rec, "_NormalMapDetail", png, 2);
-        (slots.get("_NormalMapDetail").cloned(), rec.get("_NormalMapDetail").copied())
-    };
-    let (slot, record) = attach(Some(b"png"));
-    assert_eq!(slot.as_deref(), Some(&b"png"[..]),
-        "with an image: the bytes must reach the slot every skin recipe samples, not only the dedicated \
-         field that UE binds as `_NormalDetail`, a name no binding table declares");
-    assert_eq!(record, Some([1, 2, 2, 0, 0]),
-        "and its record must say linear (srgb=0) with mip_policy=0: these bytes were never gamma-encoded, \
-         and without a record the generic loop at KKRuntimeMaterial.cpp:321 calls them sRGB");
-    assert_eq!(attach(None), (None, None),
-        "with no image: neither the slot nor a record -- a record for bytes that were never sent is the \
-         same half-written pair as `9af22bc0d`, pointing the other way");
+fn the_body_detail_normal_crosses_once_under_the_sampled_name() {
+    // (1) **UE binds the dedicated field under the sampled name, and linear.** Read across the tree: the
+    // crate root is `Tools/ok-extract`. Unreadable is a failure, not a skip -- a scan that cannot find its
+    // file is silent in exactly the way a passing one is.
+    let ue_path = "../../Plugins/KKRuntimePose/Source/KKRuntimePose/Private/KKRuntimeMaterial.cpp";
+    let ue = std::fs::read_to_string(ue_path).unwrap_or_else(|e| panic!(
+        "unresolvable: cannot read {ue_path} ({e}), so this scan cannot say which name the detail normal \
+         is bound under -- re-point it or look by hand"));
+    let code: String = ue.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+    // The scan's denominator: the window has to hold the binding block at all.
+    assert!(code.contains("V.normal_detail,V.normal_detail_len"),
+        "unresolvable: the dedicated detail-normal binding is not in this file any more -- re-anchor");
+    assert!(code.contains(r#"Add(TEXT("_NormalMapDetail"),V.normal_detail,V.normal_detail_len,true)"#),
+        "UE must bind this field as `_NormalMapDetail` **and** pass Linear=true: twelve binding tables \
+         sample that name, and the bytes are not gamma-encoded (see the test above)");
+    // And the dead name must be gone as a *texture* property. `_NormalDetailScale` / `_NormalDetail_ST`
+    // are value names and keep theirs -- they are not this slot.
+    let dead = code.matches(r#"TEXT("_NormalDetail")"#).count();
+    assert_eq!(dead, 0,
+        "`_NormalDetail` is declared by no binding table, so binding anything to it reaches no shader: \
+         found {dead} such binding(s)");
+    // (2) **Rust sends it once.** The landing may not also insert the same payload into `shader_textures`,
+    // and may not leave a record behind for a map it no longer travels in (`record_without_bytes`).
+    let src = std::fs::read_to_string("src/extract.rs")
+        .expect("the scan must read its own source, else its silence means nothing");
+    // **Comments stripped before the anchors are looked up**, not after: `rfind` searches the raw text, so
+    // a comment that happens to quote the block head would move `open` and shrink the window to nothing --
+    // a scan collapsed by a comment, with every `contains` below passing on an empty string.
+    let code_src: String = src.lines()
+        .map(|l| l.split("//").next().unwrap_or(""))
+        .collect::<Vec<_>>().join("\n");
+    let at = code_src.find("part.normal_detail = body_normal_detail_png;")
+        .expect("unresolvable: the body's detail-normal landing moved -- re-anchor this scan");
+    let open = code_src[..at].rfind("if let Some(part) = session_parts.last_mut() {")
+        .expect("unresolvable: the landing's block head moved -- re-anchor this scan");
+    // Including the statement, not stopping in front of it: a window that ends at the anchor holds only
+    // the block head, and every `contains` below passes on it.
+    let window = &code_src[open..at + "part.normal_detail = body_normal_detail_png;".len()];
+    let raw = window;
+    for term in ["shader_textures", "runtime_textures", "attach_detail_normal", "mark_linear"] {
+        assert!(!window.contains(term),
+            "the payload must cross once, through the dedicated field only: found `{term}` at the landing. \
+             A second copy is decoded and mipped by UE for nothing, and a record left behind shows up as \
+             `record_without_bytes`.\n{window}");
+    }
+    // The strip's own denominator: it must leave the statement being judged, and the raw window has to
+    // have held the comments it stripped (an anchor pair that collapsed would pass everything above).
+    assert!(window.contains("part.normal_detail"),
+        "stripping comments took the statement with it, so this scan judged nothing:\n{window}");
+    assert!(raw.len() > 200,
+        "the landing's window is only {} bytes, so these assertions prove nothing -- re-anchor", raw.len());
 }
 
 /// **No shader-family gate at the body landing, and no `tex_slots` gate either.** Both were tried and
@@ -7843,15 +7886,21 @@ fn the_body_detail_normal_slot_and_its_record_go_in_together() {
 fn the_body_detail_normal_landing_has_no_shader_family_gate() {
     let src = std::fs::read_to_string("src/extract.rs")
         .expect("the scan must read its own source, else its silence means nothing");
-    let anchor = src.find("attach_detail_normal(")
-        .expect("unresolvable: the body landing no longer calls attach_detail_normal, so this scan cannot \
-                 say whether a gate came back -- widen it or look by hand");
-    // The call's own statement plus everything back to where the landing starts preparing it: a gate
-    // would have to live in there to narrow this landing.
-    let open = src[..anchor].rfind("let detail_wrap =")
-        .expect("unresolvable: the landing's `let detail_wrap` moved, so the window this scan checks is \
-                 not the gate's window any more -- re-anchor it");
-    let window = &src[open..anchor];
+    let anchor = src.find("part.normal_detail = body_normal_detail_png;")
+        .expect("unresolvable: the body landing's detail-normal statement moved, so this scan cannot say \
+                 whether a gate came back -- re-anchor it or look by hand");
+    // The statement plus everything back to the block it sits in: a gate would have to live in there to
+    // narrow this landing. (It used to anchor on `attach_detail_normal` / `let detail_wrap`, both of which
+    // the detail-normal cut removed -- an anchor spelled after one implementation is how a scan comes to
+    // check a window that no longer holds what it claims to.)
+    let open = src[..anchor].rfind("if let Some(part) = session_parts.last_mut() {")
+        .expect("unresolvable: the landing's block head moved, so the window this scan checks is not the \
+                 gate's window any more -- re-anchor it");
+    // The window has to *include* the statement, not stop in front of it: ending at the anchor leaves only
+    // the block head and the comments, and after the strip below there is nothing left to judge -- which
+    // every `contains` assertion passes. (That is how this scan first came back green after the
+    // detail-normal cut, and the denominator at the bottom is what said so.)
+    let window = &src[open..anchor + "part.normal_detail = body_normal_detail_png;".len()];
     // Comments are stripped first: this window *explains* both rejected gates by name, and a scan that
     // read its own explanation as the thing it forbids would be red for the wrong reason -- which costs
     // exactly as much as being green for the wrong reason.
@@ -7870,7 +7919,7 @@ fn the_body_detail_normal_landing_has_no_shader_family_gate() {
     assert!(window.len() > 200,
         "the window between the `if let` and the attach is only {} bytes, so these assertions prove \
          nothing -- re-anchor the scan", window.len());
-    assert!(code.contains("detail_wrap"),
+    assert!(code.contains("part.normal_detail"),
         "stripping comments left no code to scan, so a gate could hide in what was removed:\n{code}");
 }
 

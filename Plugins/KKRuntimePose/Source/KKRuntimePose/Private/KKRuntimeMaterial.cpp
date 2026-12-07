@@ -1,4 +1,4 @@
-﻿#include "KKRuntimeMaterial.h"
+#include "KKRuntimeMaterial.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/UObjectIterator.h"
@@ -322,7 +322,15 @@ static bool CaptureRuntimeMaterials(OkSession* Session,TConstArrayView<FKKRuntim
   // Item programs (Forge opaque/item/alpha, MainItemPlus: the editor's native item draw) sample their own _MainTex; the
   // part png can be another image (a hair accessory's came out black-purple). Theirs first, the png only without one.
   if(P.ShaderKind==2||P.ShaderKind==8||P.ShaderKind==9||P.ShaderKind==11){const uint8* ItemBytes=nullptr;int32 ItemLength=0;if(ok_part_shader_texture(Session,Part.NativePart,"_MainTex",&ItemBytes,&ItemLength)==0&&ItemBytes&&ItemLength>0&&!Add(TEXT("_MainTex"),ItemBytes,ItemLength))return false;}
-  if(!Add(TEXT("_MainTex"),V.png,V.png_len)||!Add(TEXT("_AlphaMask"),V.alpha_mask,V.alpha_mask_len,true)||!Add(TEXT("_HairGloss"),V.hair_gloss,V.hair_gloss_len,true)||!Add(TEXT("_DetailMask"),V.detail_mask,V.detail_mask_len,true)||!Add(TEXT("_LineMask"),V.line_mask,V.line_mask_len,true)||!Add(TEXT("_NormalMap"),V.normal_map,V.normal_map_len,true)||!Add(TEXT("_NormalMask"),V.normal_mask,V.normal_mask_len,true)||!Add(TEXT("_RampG"),V.ramp_png,V.ramp_png_len,true,true)||!Add(TEXT("_overtex1"),V.overtex_png,V.overtex_png_len)||!Add(TEXT("_overtex2"),V.overtex2_png,V.overtex2_png_len)||!Add(TEXT("_NormalDetail"),V.normal_detail,V.normal_detail_len,true)||!Add(TEXT("_ColorMask"),V.color_mask,V.color_mask_len,true))return false;
+  // `_NormalMapDetail`, not `_NormalDetail`: the detail normal's dedicated field was bound under a name
+  // **no binding table declares**, while every skin program samples `_NormalMapDetail`
+  // (`KKUTSBindings.inl:167`, `KKUSSBindings.inl:80`, `ForgeSkinBindings.inl:54`,
+  // `KoikanoSkinBindings.inl:70`). So the linear copy did arrive, and reached no shader.
+  // This is half of one cut: the other half drops the duplicate the Rust side inserted into
+  // `shader_textures` to work around it (`extract.rs`, the body landing). They cannot land apart --
+  // `Add` is first-writer-wins (`:286`) and the `shader_textures` loop runs first (`:321`), so with only
+  // the Rust half these bytes would travel under the dead name alone again, on every card.
+  if(!Add(TEXT("_MainTex"),V.png,V.png_len)||!Add(TEXT("_AlphaMask"),V.alpha_mask,V.alpha_mask_len,true)||!Add(TEXT("_HairGloss"),V.hair_gloss,V.hair_gloss_len,true)||!Add(TEXT("_DetailMask"),V.detail_mask,V.detail_mask_len,true)||!Add(TEXT("_LineMask"),V.line_mask,V.line_mask_len,true)||!Add(TEXT("_NormalMap"),V.normal_map,V.normal_map_len,true)||!Add(TEXT("_NormalMask"),V.normal_mask,V.normal_mask_len,true)||!Add(TEXT("_RampG"),V.ramp_png,V.ramp_png_len,true,true)||!Add(TEXT("_overtex1"),V.overtex_png,V.overtex_png_len)||!Add(TEXT("_overtex2"),V.overtex2_png,V.overtex2_png_len)||!Add(TEXT("_NormalMapDetail"),V.normal_detail,V.normal_detail_len,true)||!Add(TEXT("_ColorMask"),V.color_mask,V.color_mask_len,true))return false;
   for(int32 I=0;I<2;++I)if(!Add(FString::Printf(TEXT("_EyeLayer%d"),I),V.eye_textures[I],V.eye_texture_lens[I],false,true))return false;
   for(const auto& Value:P.Values)if(Value.Value.ContainsNaN())return Fail(TEXT("Runtime material resolved value nonfinite"));D.Parts.Add(MoveTemp(P));
  }
