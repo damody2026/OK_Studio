@@ -15642,3 +15642,35 @@ KKS (D:\KoikatuSunshinezz\kks_decomp)
   - 活性：两种结果在这 12 张里各有成员（9 张无上衣、3 张 `top_jacket`），这把尺分得开。
 - 为什么按 `:8605` 该退回而没退回，有两支，都没读：这个安装上 id 2 的 `Sex` 栏不是 3，或者有外挂跳过了那段（同族先例：`KK_ExpandMaleMaker` 跳过身高锁）。
 - 场景只覆盖 CharaStudio，Maker 没量。
+
+## 2026-12-07　更正：「参考载不进的 shader」那张表里 c07／c08 的 0 行，意思是「要求了、参考载进去了」，不是「没要求」；c08 的眼部参考值（F 组 f-yvonne）
+
+**原来的写法**：「c07／c08 是 0……而这两张卡的 ME 也没有要求换任何载不进的 shader ⇒ 那 0 行是『没有要求』」。
+- 字面上是对的（没要求换「载不进的」那几个），但这句读起来像「没要求换 shader」。
+- 而 c07 有 1 行、c08 有 23 行 ME shader 要求。
+
+**读数**（参考侧，KK CharaStudio，`F:\Koikatsu\Koikatsu1\Koikatu`；`Saved/Tests/KKShotCoord12/CardNN.parts.tsv` 的材质|shader 栏，那是 renderer 当下的 shader）：
+
+| 卡 | 部件 | 卡片 ME 要求（`me_shader_all.txt`，ObjectType 4） | 参考实际 |
+|---|---|---|---|
+| c08 | cf_O_mayuge `cf_m_mayuge_00` | xukmi/EyeWPlus | **xukmi/EyeWPlus** |
+| c08 | cf_Ohitomi_L／R `cf_m_sirome_00` | xukmi/EyeWPlus | **xukmi/EyeWPlus** |
+| c08 | cf_O_eyeline `cf_m_eyeline_00_up` | xukmi/SkinPlus | **xukmi/SkinPlus** |
+| c08 | cf_O_eyeline `cf_m_eyeline_kage` | xukmi/EyeWPlus | **xukmi/EyeWPlus** |
+| c08 | cf_O_eyeline_low `cf_m_eyeline_down` | （无） | Shader Forge/toon_eyew_lod0 |
+| c08 | cf_Ohitomi_L02／R02 `cf_m_hitomi_00` | 卡片要求的是 `cf_m_hitomi_L_00`／`_R_00` → xukmi/EyePlus | Shader Forge/toon_eye_lod0（材质名对不上，没换） |
+| c07 | cf_Ohitomi_L／R `cf_m_sirome_00` | xukmi/MainAlphaPlus | **xukmi/MainAlphaPlus** |
+| c07 | 眉、眼线 | （无） | Shader Forge/toon_eyew_lod0 |
+
+- `KKGI1204/output_log.txt` 里没有一行 `Could not load shader:xukmi/EyeWPlus` 或 `xukmi/SkinPlus`。
+- 分母与活性：
+  - 同一份 log 对 c03、c09 报过 `xukmi/HairPlusTess` 载不进 ⇒ 那条 log 会记 xukmi 的失败。
+  - 同一份部件表在没要求的部件上读出 Forge ⇒ 那一栏分得开两种值。
+  - 最后一行（hitomi）是「要求了、但材质名对不上所以没换」的自然对照。
+
+**结论**：
+- c07／c08 的 0 行 ＝ **卡片要求了，参考载进去了**。
+- 参考 c08 的眉、眼白、眼线阴影是 `xukmi/EyeWPlus`，眼线上缘是 `xukmi/SkinPlus`。
+  - ⇒ 把这几列拒绝、退回 Forge，是**离开**参考，不是对上。
+- c07 的眼白参考是 `xukmi/MainAlphaPlus`。
+- 我们这侧 c08 那几个部件现在画成什么：`reader_dump_parts_1207.txt` 没有按卡分段，读不出归属 ⇒ 这里不报。
