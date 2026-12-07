@@ -3999,8 +3999,13 @@ F:\OpenKoikatsu\Saved\Tests\KKMatcapCtl1204\CardNN.texinfo.tsv
   material 0 cf_m_body KKUTS          ← 七張卡，印的是 mat.shader.name（KKCardShot.cs:115）
 ```
 
-⇒ **原作 body 走 KKUTS ⇒ E 樹對、F 樹錯 ⇒ E 樹做的斑塊比對基礎不變，不必重做。**
+⇒ **原作 body 走 KKUTS（**這七張**：c01–c05、c10、c11）⇒ E 樹對、F 樹錯 ⇒ E 樹做的斑塊比對基礎不變，不必重做。**
 事先登記的另一種結果（整批比對基礎換掉、第一刀範圍重劃）**沒有發生**。
+
+**2026-12-08 補範圍（B 線 `KKTexInfo1208`）**：上面那一句當時寫成沒有範圍的「原作 body 走 KKUTS」，
+**那個推廣不成立** —— 原作 **c06 是 `KKUTSitem`**、**c07／c08 是 `Shader Forge/main_skin`**
+⇒ **「原作 body 走什麼」是逐卡的**；而「F 樹錯」那一刀的範圍只對 KKUTS 那幾張成立，
+**c07／c08 上走 Forge 恰好是對的**。所以任何「我們身體配方錯」的說法都要帶卡號。
 
 ### 成因：F 樹少了 E 樹的一個 commit
 
@@ -15033,4 +15038,37 @@ B 線兩筆只讀都讀完（原作側是新跑的 KK CharaStudio，`Saved/Tests
 **(R4) c08 那 8×8 照它的計畫排在 ② 之後**（給 `KKCardShot.cs` 的導出加 `_NormalMapDetail` 的像素、重建探針、只跑 c08，約 15 分鐘）。而那個能力**一般化**：E2 將來的方向讀數、以及原作 c06 那張 4096² 的內容，都要它 ⇒ 它不只關一列。
 
 **(R5) 一條成本列（不擋刀）**：卡內 1.35 MB 的 PNG 被我們重新編碼成 **57 MB**（約 42 倍），而 UE 端建出來多大、VRAM 佔多少**沒讀**；目標機 8 GB VRAM ⇒ 記著，等 E2 之後那張圖真的進畫面再量。
+
+
+## 一之二百二十八　標籤稽核：沒有污染，但帳上一句沒有範圍的話被推翻；而 ② 走 `-MissingOnly`，不開新 tag
+
+### 一、稽核（B 線，掃全倉庫 `*.md/.lua/.rs/.cpp/.txt/.tsv` 找那四個目錄名，11 處命中；共享筆記夾與 `Saved` 下的報告沒掃）
+
+**編號不對應的目錄有四個**：`KKMatcapCtl1204` Card01..07 = c01–c05、**c10、c11**；`KKMatcap1204` Card01..04 = c01、**c05、c11、c03**；`KKTexInfo1204`／`1204b` Card01..02 = c01、**c10**；而 `KKGI1204`、`KKShotCoord12` 是 `CardNN = cNN`。**而當時寫進帳本的每一條都用卡名、而且明寫了對應關係**（`ERROR_LOG:402`、`:390`、計劃 14179）⇒ **逐條對過，沒有一條把 Card06／07 當成 c06／c07** ⇒ 沒有污染，不必作廢。它自己還補了範圍：**「原作側之前沒讀過 c06–c08」只對 texinfo 成立** —— `KKGI1204`（matfloats）與 `KKShotCoord12`（parts、shots）**讀過** c06–c08。
+
+**而被今天讀數改變的只有一條**：計劃 4002 把它寫成**沒有範圍**的「原作 body 走 KKUTS」⇒ 那個推廣不成立（c06 `KKUTSitem`、c07／c08 `Shader Forge/main_skin`）⇒ **「原作 body 走什麼」是逐卡的**，而「F 樹錯」那一刀的範圍只對 KKUTS 那幾張成立 —— **c07／c08 上走 Forge 恰好是對的**。**已就地改帳**（計劃 4002 加範圍「（c01–c05、c10、c11）」＋補一行 12-08 的讀數），而其餘六條（`_Set_MatcapMask` 4096²／1024²、兩張法線逐位相同的正控、c03 與 c10 同一張 4096² RT、渗色那兩節、`KKTexInfo1204b` 是 c10、原作 c10 的 `_NormalMapDetail` 是 RT 1024²）**全部成立、不受影響**。寫進 AGENTS：**每一條結論要帶族群；而這一類更正是就地加範圍，不是作廢。**
+
+### 二、`_NormalMapDetail` 的上限（它答完了）
+
+**Rust 這側沒有**（`convert_runtime_normal_map_me_override`，`clothes_texture.rs:925`，逐像素轉換不縮放）⇒ c06 送出的就是 4096²／56,973,485 bytes。**UE 這側按程式有**：`OKBuildRuntimeTextureMips`（`KKRuntimeMaterial.cpp:152`）對半縮到最大邊 ≤ `OKRuntimeTextureMaxSide()`，預設 `OKRuntimeTextureMaxDimension = 1024`（`KKRuntimeMaterial.h:4`），`:686` 也拒收超過上限的 mip 鏈 ⇒ **c06 那張在 UE 裡是 1024²、帶 mips、約 5.6 MB VRAM**，和 `_Set_MatcapMask` **同族**（原作 4096²／我們 1024²）。限定：**讀程式得到的**，而那張圖今天不在 `shader_textures` 裡 ⇒ **E2 落刀後要讀一次「UE 建出來的尺寸」**。
+
+⇒ **那一列拆成兩列**：**(a) 解析度差異**（和 `_Set_MatcapMask` 同族，忠實性問題，不是 VRAM 成本）；**(b) 開卡成本** —— 每次開卡解碼、逐像素轉換、**重新編碼一張 57 MB 的 4096² PNG** 再傳給 UE 縮小，而在 `952ba2471` 之前那一份進的是 `_NormalDetail`、**一個沒有任何 shader 取樣的名字** ⇒ **那個成本今天就在付，而產物不進畫面**。耗時沒量 ⇒ 用冷開基準量那一步。**(b) 不是 E2 造成的，不擋 E2。** 寫進 AGENTS。
+
+### 三、② 卡住：烘焙工具拒絕寫進已存在的根 —— 裁 **B（`-MissingOnly`）**
+
+B 線已做完備份：`F:\OpenKoikatsu\Saved\Backups\RuntimeMaterials-20261208\`，StreetDisplay27 **280**、StreetHG06 **280**、StudioDisplay31 **104** 檔，逐檔 SHA-256 **0 差**，清單在 `<根名>.sha256.tsv`。卡住的點是 `Tools/GpuPoseAudit/Source/GpuPoseAudit/PrepareRuntimeSharedMaterial.cpp:174`：根目錄已存在就 `return false`。
+
+**裁 B。** 理由：**A（開新 tag）會把 70 個既有 parent 全部用今天的程式重烘** ⇒ 那一刀不是 no-op（而現用根是不同時期的程式烘的 ⇒ 位元會變，沒有人有預期），還要連帶改 `materials.json`、`DefaultGame.ini` 的 alwayscook、四處寫死的預設、spec、patch 改名，並通知會打包街區的 session —— **為了加一個 recipe 而改 70 個東西**。B 只補不存在的 package，`prepare_face_materials.lua` 本來就是這個語義（有先例），而**備份的逐檔 hash 讓「對別的 recipe 是 no-op」變成量到的、不是宣告的**；它只動 `Tools/GpuPoseAudit`（不連結進遊戲與編輯器目標）。
+
+**而那個旗標要這樣做**：**預設關閉**，原本的拒絕**保持原樣**（它是守門，不要拿掉）；反面測試兩條 —— **不給旗標時仍然拒絕**（守門還有牙）、**給了旗標而那個 package 已存在時不可以改寫它**（用 hash 證明）。寫進 AGENTS。
+
+**(R1) 提交分兩筆、仍然是一刀**：(i) `-MissingOnly` ＋ 它的反面測試（只動工具、不碰任何根、不進目錄 ⇒ 自己編得過、而且是 no-op）；(ii) ② 本體（進目錄 ＋ 上界 70→71 ＋ parent 名 ＋ 烘三個現用根 ＋ 下面那兩件）。(i) 不加目錄條目，所以不破壞 ② 的原子性。
+
+**(R2) 它新讀到的兩件都進 ② 本體**（它原本的清單沒有，而兩件都是「不一致」而非「不畫」）：
+1. **`OKHGSurfaceOf`**（`Plugins/OKHGShading/.../OKHGShading.cpp:21-37`）：其他眼白都列在 `None`，**71 沒列 ⇒ 落到預設的 `Surface`** ⇒ HG 風格下眼白會被重新打光、和其他眼白不一致 ⇒ 同一刀加進 `None`。這是 `Plugins/` 共用程式 ⇒ 要建兩個 UE 目標。
+2. **`_Fg`／`_Flat` 變體**：眼白部件 `cf_Ohitomi_L/R` 在讀卡器裡走 `<Parent>_Fg`（`KKPreviewRuntimeMaterials.inl:29/250`）、頭部還走 `_Flat` ⇒ 每個根除了 `M_<XukmiEyeWhite>` 還要用 `prepare_face_materials.lua` 補 `_Fg`、`_Flat`（它本來就是補缺的語義）。缺這些**不會被拿掉部件**（退回一般 parent），而會和別的眼白不一致 ⇒ **那種不一致會被歸給配方本身**，所以同一刀。
+
+**(R3) 證據的形式**：烘完 `git status` 應當**只有新檔**，而那 70 個既有 parent 對備份的 SHA-256 清單**逐檔 0 差** ⇒ 那才是「對別的 recipe 是 no-op」。再跑三支 smoke ＋ 漏烘一個既有 parent 的反面臂（＝`left out` 守門的第二個反面臂）。
+
+**(R4) 一條新的潛伏列**：**現用根不可從今天的程式重現**（27 是更早烘的）⇒ 哪天真的要重烘（引擎升級、格式變更），那一刀會改到 70 個 parent 而沒有人有預期。立成一列，現在不做。
 
