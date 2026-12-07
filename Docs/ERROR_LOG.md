@@ -15603,3 +15603,58 @@ c12            2.000             1.000000               1
   `Cannot overwrite variable PID`，`REFUSES_MALE` 旗标整栏没算。换成 `$rid` 重跑。
 - 同一个脚本用 `(if(...){...}else{...})` 当内联运算式，那是 PowerShell 7 的写法；
   这里是 5.1，要写 `$(if(...){...}else{...})`，否则是解析错误。
+
+## 2026-12-07 E 树 A 线：一个自己合成的 needle、一个同名的档案、一个什么都没量的具名 filter
+
+写「按代分叉的清单」（`Docs/GENERATION_SPLIT_PATHS.md`）时，为了答「还有几处只建了一代」而写了一个
+扫描。三件。
+
+### 一、我的扫描自己合成 needle ⇒ 两代都建的那一处被报成单代
+第一版的规则是「把字面量里的 `KKS` 换成 `KK`，到同一个档案里搜那个字串」。
+而 `kks_decomp\plugins\KKS_Plugins\KKS_MaterialEditor` 经那个规则变成
+`kks_decomp\plugins\KK_Plugins\KK_MaterialEditor`（`gsub('KKS','KK')` 不会动 `kks`）
+⇒ **一个按构造永远不会命中的 needle** ⇒ 那一处（`accessories.rs:318-319`，其实两代都建）
+被报成「只有一代」。
+这是「一个拼错的 needle 和一个不存在的东西长得一模一样」的第四个实例，
+**而这一次是在我自己为了找这一族而写的工具里** —— 它差点把今天唯一已经修好的那一处列成待修。
+⇒ 做法：**不要合成 needle**。改成把代字样抹掉当 key（长的先抹，`KKS` 绝不会被读成 `KK`），
+在档案内分组，一个 key 两种拼法都有 ⇒ 两代都建。这样每一个成员都是**档案里真的有的字串**，
+而分组规则的活性证明是「两代都建的 key 有 15 个」（若是 0，就该怀疑分组而不是怀疑程式）。
+
+### 二、两份 `default.xml` **同名** ⇒ 一个按档名去找的扫描会输出「没有分叉」
+两代的 MaterialEditor 注册清单都叫 `KK_Plugins.Resources.default.xml`
+（KK 那一份在 `kk_decomp\plugins\KK_Plugins\KK_MaterialEditor`，
+KKS 那一份在 `kks_decomp\plugins\KKS_Plugins\KKS_MaterialEditor`，两边磁碟上各核过一次）
+⇒ **分叉在目录，不在档名**，而连 KKS 那一份的档名都带着 `KK_`。
+按档名找的人会得到「两边一样，没有分叉」，而那是错的。
+⇒ 立案进那张表的第一节，并明写「档名两代相同」这一列。
+
+### 三、一个具名的 test filter 结束码 0，而它跑了 0 个测试
+verify116 印 `GATE oklib_convert EXIT=0`，而同一行底下是
+`0 passed; 0 failed; 3 ignored; 1223 filtered out` —— 那三个是 `#[ignore]` 的 game oracle，
+这一跑**一个都没跑**。一个「我为这一刀跑了它自己的守门，EXIT=0」的句子，
+和一个真的跑过的守门长得一模一样。
+⇒ 做法：具名 filter 的憑據是 `test result:` 那一行的 **passed 数**，不是结束码；
+passed=0 要当场写成「这个 filter 什么都没量」，并说出这一刀的证据实际上是哪几行。
+（这一刀**刻意没有守门**：它只在下一次转换生效，而裁定是不重新转换基础库，
+一个会绿的守门会说这件事已经完成了。）
+
+### 四、而那张表让我找到同一刀的另一半
+`oklib_convert.rs:54` 的走访清单加上 `kk_decomp/plugins` 之后，`:73` 的**来源分类**
+仍然只认 `starts_with("kks_decomp/plugins/")` ⇒ 一个 `.unity3d`（`_rimV` 要的 shader 包）
+会被走访、却按构造永远不会变成 library source ⇒ **只改 `:54` 是半刀**。
+（那份 xml 不是 `.unity3d`，走的是「`abdata/` 之外的 `.xml` 一律读一次」那条，所以对它 `:54` 就够。）
+⇒ 「换掉一个来源目录的那一刀，要把跟著那个目录走的每一张名字表一起换」这条规矩，
+**它要的清单就是这张表**；而这一次是表自己找出了漏掉的那一张。
+
+### 五、而同一天第四件：我的分母漏掉了正好最要紧的那两种角色
+量「有没有卡片把 `main_hair` 的 shader 放到非头发部件上」，第一个儀器加在
+`push::push_meshes` 的述词处 ⇒ 93 列，角色是 accessory 13／clothes_* 19／hair_b 60／hair_f 1
+—— **没有 body、没有 head**（那两类从头／身体那条路出来，不经 `push_meshes`）。
+而「非头发部件」就是 body／head／clothes 三种 ⇒ **分母漏掉其中两种**，
+而那份输出的「0 个反例」长得和一个完整的答案一模一样。
+⇒ 做法：换到 `SessionPart` 那一层（每个部件都经过它），并让脚本印
+**「body+head 列数」当那个落点自己的活性证明**（196 列、body 2 种 shader／head 12 种）。
+分母从 93 变 289，而结论不变（0 列）—— 变的是那个 0 现在覆盖了它该覆盖的族群。
+这是「一个比较要先印出它比的是哪些对象」的同一条，而这一次**第一趟的输出很丰富**
+（93 列、61 列命中、两种 shader），所以它不像一个 null 结果，更不像一个族群错了的结果。

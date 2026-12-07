@@ -969,6 +969,15 @@ impl SessionPart {
         let hair_shader_name = mesh.mat.as_ref().map(|m| m.shader.to_ascii_lowercase()).unwrap_or_default();
         let is_hair_shader = crate::is_native_hair_shader(&hair_shader_name) || (hair_shader_name.is_empty() && mesh.hair_shader_hint);
         let is_hair_front = hair_shader_name.contains("main_hair_front") || hair_shader_name=="koikano/hair_main_sun_front";
+        // `OK_HAIR_PREDICATE=1`: the same instrument as in `push::push_meshes`, but here. Every part
+        // crosses this function, body and head included, while `push_meshes` never sees those two
+        // (they are emitted from the head/body path) -- so the push-side log alone has a denominator
+        // that leaves out exactly the roles a hair shader on a non-hair part would be worst on.
+        if crate::push::hair_predicate_log() {
+            crate::profile::line(format!("ok-extract: hair predicate stage=session role={role} name={} shader={} native_hair={} hint={} decided_hair={is_hair_shader}",
+                mesh.name, if hair_shader_name.is_empty() { "(empty)" } else { hair_shader_name.as_str() },
+                crate::is_native_hair_shader(&hair_shader_name), mesh.hair_shader_hint));
+        }
         // Studio items (Shader Forge/main_item_studio and _alpha) mix their three colours, and the Studio patterns,
         // through the ColorMask like the game. The light effects (_add) have no ColorMask: texture times colour, added.
         // A Studio item part, also after Material Editor gave it another shader (okmodel_view: _OKStudioItemColors).

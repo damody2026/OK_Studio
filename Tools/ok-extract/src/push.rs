@@ -689,6 +689,12 @@ impl<'a, 's> PushCtx<'a, 's> {
     }
 }
 
+/// `OK_HAIR_PREDICATE=1` turns on the per-part hair-shader predicate log in `push_meshes`.
+pub(crate) fn hair_predicate_log() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("OK_HAIR_PREDICATE").as_deref() == Ok("1"))
+}
+
 pub(crate) fn push_meshes<'a>(
     parts: &mut Vec<ManifestPart>,
     session_parts: &mut Vec<crate::session::SessionPart>,
@@ -746,6 +752,19 @@ pub(crate) fn push_meshes<'a>(
         let source_program=mesh.mat.as_ref().is_some_and(|m|crate::is_kkuts_surface_shader(&m.shader)||crate::is_kkuts_hair_shader(&m.shader)||crate::is_kkuss_item_shader(&m.shader)||crate::is_kkuss_hair_shader(&m.shader)||matches!(m.shader.to_ascii_lowercase().as_str(),"xukmi/mainitemplus"|"shader forge/main_item"|"shader forge/main_alpha"|"shader forge/main_opaque"));
         let native_hair_color=mesh.mat.as_ref().is_some_and(|m|
             is_native_hair_shader(&m.shader)||crate::is_kkuts_hair_shader(&m.shader)||crate::is_kkuss_hair_shader(&m.shader)) || mesh.hair_shader_hint;
+        // `OK_HAIR_PREDICATE=1`: one line per part that reaches here, so the denominator of
+        // "does any card put a hair shader on a non-hair part" is in the output and not counted by
+        // hand. A part with no material says so, because an absent row must not read as an absent
+        // shader name. Off by default: this is an instrument, not a diagnostic anyone needs daily.
+        if hair_predicate_log() {
+            let (shader, native) = match mesh.mat.as_ref() {
+                Some(m) => (m.shader.clone(), is_native_hair_shader(&m.shader)),
+                None => ("(no material)".to_string(), false),
+            };
+            crate::profile::line(format!("ok-extract: hair predicate role={role} name={} cat={} slot={} property={} guid={} shader={shader} native_hair={native} hint={} decided_hair={native_hair_color}",
+                mesh.name, category_no.map_or(-1, |c| c), slot.map_or(-1, |s| s),
+                property.as_deref().unwrap_or("-"), guid.as_deref().unwrap_or("-"), mesh.hair_shader_hint));
+        }
         // Head/face renderers are emitted from the head prefab. An accessory
         // or a second SMR with the same name (head mod + vanilla, or a
         // disabled colour variant that slipped through) must not be drawn again.
