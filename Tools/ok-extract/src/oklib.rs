@@ -4897,6 +4897,14 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 for row in crate::outfit_gaps::empty_slots().into_iter().filter(|r| r.starts_with("part=stand-in")) {
                     println!("OKSTANDIN\t{}\t{row}", card.display());
                 }
+                // The denominator of every count below, printed for every card whether or not anything is lacking:
+                // `scan` returns one entry an outfit it could parse (0..7, stopping at the first that will not), so
+                // this is what "N outfits lack items" is N of. Without it the runner's summary was a bare count:
+                // `73 outfits lack items` with no total anywhere -- and measured on the hundred crowd cards the
+                // total is **707** (101 x 7), so that 73 was 10.3%, not the list of 73 problems it read like.
+                // Its own liveness is that it is never 0 for a card that opened: a card with no parseable outfit
+                // would say so here instead of saying nothing.
+                println!("OKGAPS outfits\t{}\t{}", card.display(), outfits.len());
                 let lacking: Vec<_> = outfits.iter().filter(|o| !o.gaps.is_empty()).collect();
                 if lacking.is_empty() { println!("OKGAPS ok\t{}", card.display()); }
                 for o in lacking {

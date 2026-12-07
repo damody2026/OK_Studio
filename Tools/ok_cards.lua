@@ -279,11 +279,17 @@ elseif cmd == "verify" and pos[1] then
   end, true)
   table.sort(rows)
   -- What an outfit names and nothing provides: it opens all the same, so it is reported and fails nothing.
-  local lacking, severe = 0, 0
+  -- `scanned` is the denominator of `lacking`: outfit-gaps prints one `OKGAPS outfits` line a card with how many
+  -- outfits it looked at, so "73 outfits lack items" cannot be read without the number it is 73 of. Until
+  -- 2026-12-08 that number was nowhere -- not truncated, not zero, absent, because a card whose every outfit is
+  -- fine prints one `ok` line and no count. Measured on the hundred crowd cards: 73 of **707**, i.e. 10.3%.
+  local lacking, severe, scanned = 0, 0, 0
   each(cards, jobs, function(card) return { opts.exe, "X:/NoGame", "--oklib", "outfit-gaps", lib, card } end, function(card, text, errtext)
     keep(card, "outfit-gaps", errtext)
     for kind, line in text:gmatch("OKGAPS (%a+)\t([^\r\n]*)") do
-      if kind ~= "ok" then
+      if kind == "outfits" then
+        scanned = scanned + (tonumber(line:match("\t(%d+)%s*$")) or 0)
+      elseif kind ~= "ok" then
         lacking = lacking + 1
         if kind == "severe" then severe = severe + 1 end
         rows[#rows + 1] = kind .. "\t" .. path.name(card) .. "\t" .. line:gsub("^[^\t]*\t", "")
@@ -326,7 +332,21 @@ elseif cmd == "verify" and pos[1] then
   path.write_text(diag_file, note .. "\n\n" .. table.concat(diag.sections, "\n\n") .. "\n")
   print(note .. " -> " .. diag_file)
   io.stdout:flush()
-  print(("verify: %d cards, %d failed, %d outfits lack items (%d severe)"):format(#cards, failed, lacking, severe))
+  -- A count with no denominator is the shape this runner has been printing since it was written. Two guards, because
+  -- a missing denominator and a denominator of nothing look alike: no `OKGAPS outfits` line at all is an absent
+  -- instrument (an older ok-extract, or a renamed line), not "no outfits"; and `lacking > scanned` cannot happen,
+  -- so it means the two numbers are not counting the same thing.
+  local denom = ("%d of %d outfits lack items"):format(lacking, scanned)
+  if scanned == 0 then
+    denom = ("%d outfits lack items, OF AN UNMEASURED TOTAL -- no `OKGAPS outfits` line came back from %d card(s):"
+      .. " this ok-extract does not print it (rebuild it), so the %d has no denominator"):format(lacking, #cards, lacking)
+    failed = failed + 1
+  elseif lacking > scanned then
+    denom = denom .. (" -- IMPOSSIBLE: more lacking outfits than outfits scanned, so these two do not count the"
+      .. " same thing"):format()
+    failed = failed + 1
+  end
+  print(("verify: %d cards, %d failed, %s (%d severe)"):format(#cards, failed, denom, severe))
   os.exit(failed == 0 and 0 or 1)
 elseif cmd == "reseal" and pos[1] then
   -- The repair for a card older than the code: the questions an open asks are not fixed for all time (a new

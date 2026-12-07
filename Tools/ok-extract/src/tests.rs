@@ -7866,6 +7866,57 @@ fn the_body_detail_normal_crosses_once_under_the_sampled_name() {
         "the landing's window is only {} bytes, so these assertions prove nothing -- re-anchor", raw.len());
 }
 
+/// **`N outfits lack items` carries the number it is N of, and a missing denominator is loud.**
+///
+/// The runner printed a bare count from the day it was written: `73 outfits lack items (26 severe)` with
+/// nothing saying 73 of what, and the report has no line for a card whose every outfit is fine, so the
+/// total was nowhere -- not truncated, not zero, absent. Measured, it is 73 of **707** (101 crowd cards x
+/// 7 outfits): 10.3%, where the bare count read like a list of 73 problems.
+///
+/// Two halves, in two languages, so one scan over both: ok-extract prints `OKGAPS outfits <card> <n>` for
+/// every card, and `ok_cards.lua` sums those into the summary **and fails when the sum is 0**. That last
+/// clause is the point: an older ok-extract, or a renamed line, gives a runner that prints `0` -- which is
+/// what "nothing lacks anything" would look like if the count were a fraction of it. A scan, because what
+/// is guarded is that a print exists outside a conditional, which no value of this crate can show.
+#[test]
+fn the_lacking_outfit_count_is_printed_with_its_denominator() {
+    // (1) **ok-extract prints it for every card, before the filter that drops the clean ones.**
+    let src = std::fs::read_to_string("src/oklib.rs")
+        .expect("unresolvable: cannot read src/oklib.rs, so this scan cannot say whether the denominator \
+                 is printed -- a scan that cannot find its file is silent exactly like a passing one");
+    // Comments stripped before the anchors are looked up: this very doc comment quotes the needles.
+    let code: String = src.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+    let print_at = code.find(r#"println!("OKGAPS outfits\t{}\t{}", card.display(), outfits.len())"#)
+        .expect("the outfit-gaps subcommand must print `OKGAPS outfits <card> <n>` -- without it the \
+                 runner's `N outfits lack items` has no denominator and `ok_cards.lua` fails loudly");
+    let filter_at = code.find("let lacking: Vec<_> = outfits.iter().filter(|o| !o.gaps.is_empty())")
+        .expect("unresolvable: the outfit-gaps subcommand's `lacking` filter moved -- re-anchor this scan");
+    assert!(print_at < filter_at,
+        "the denominator is printed at {print_at} and the clean-card filter is at {filter_at}: it has to come \
+         first, and outside any `if`, or the cards with nothing lacking contribute no total -- which is the \
+         absence this gate exists for");
+    // (2) **The runner sums them, and says so when it cannot.** The guard is the half that can rot quietly:
+    // without it a stale exe yields `0 of 0`, and nobody re-reads a green line.
+    let lua_path = "../ok_cards.lua";
+    let lua = std::fs::read_to_string(lua_path).unwrap_or_else(|e| panic!(
+        "unresolvable: cannot read {lua_path} ({e}) -- re-point this scan or check the summary by hand"));
+    let lua_code: String = lua.lines().map(|l| l.split("--").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+    assert!(lua_code.contains(r#"if kind == "outfits" then"#) && lua_code.contains("scanned = scanned +"),
+        "{lua_path} must sum the `OKGAPS outfits` lines, else the number it prints is still a bare count");
+    assert!(lua_code.contains("if scanned == 0 then"),
+        "{lua_path} must fail when no `OKGAPS outfits` line came back: an absent instrument and a measured \
+         zero print the same `0`, and only this clause tells them apart");
+    assert!(lua_code.contains("elseif lacking > scanned then"),
+        "{lua_path} must reject `lacking > scanned`: it cannot happen, so it means the two numbers are not \
+         counting the same thing (the one check that catches a per-card/per-outfit mix-up)");
+    assert!(lua_code.contains("of %d outfits lack items"),
+        "{lua_path} must print the denominator next to the count, not in a separate line nobody reads with it");
+    // The strip's own denominator, both files: stripping comments must not have taken the code with it.
+    assert!(code.len() > 50_000 && lua_code.len() > 10_000,
+        "a comment strip collapsed one of the two files ({} and {} bytes left), so every assertion above \
+         passed on nothing", code.len(), lua_code.len());
+}
+
 /// **No shader-family gate at the body landing, and no `tex_slots` gate either.** Both were tried and
 /// both are wrong, so this guards the call site where either would drift back in.
 ///
