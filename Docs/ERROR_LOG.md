@@ -17629,3 +17629,36 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - **脸的 ME `detailmask`**：`extract.rs`「face/me masks」那一段同样是 `runtime_textures.remove("_DetailMask")`。⑤ 与 HEAD＋刀的 audit 都读到 `cf_O_face _DetailMask srgb=0 bytes=193891`，那正是卡片 TexID 100。**12/12 张卡都持有脸的 ME `DetailMask`**（`all12_me.txt`）。修法同一个呼叫，等放行。
 - **身体的 ME `linemask`、`alphamask`**：同一个回圈的 `1`、`3` 分支只换 PNG、不动纪录，所以沿用 bundle 那张的纪录。原作 ME 贴图是 sRGB。持有身体 ME `LineMask` 的：c03、c09、c10、c12（4 张）；`AlphaMask` 0 张。实际送出的旗标**没量**。
 - **XML 预设那一刀**：还没落。这一刀量到的值里，`:321` 那一项还开着（`_DetailMaskScale` 0.5，参考是 0）。
+
+### 帐本 一之二百六十四之三：XML 预设那一刀 (a) 的拍前登记（落刀前提交）
+
+- **来源（KK）**：`MaterialAPI.cs:604-671`（KK，`SetShader`）。`val.shader = value.Shader` 之后，对 `XMLShaderProperties[shaderName]` 每个 `DefaultValue` 非空的项按 Float／Color／Texture／Keyword 调 `SetFloat`／`SetColor`／`SetTexture`／`SetKeyword`。**每一次成功的 `SetShader` 都套**，不管换之前是不是同一个 shader。卡片 ME 的 float／color 在那之后再套。
+- **刀**：`accessories.rs`
+  - 新增 `me_shader_xml_defaults`：取那个 shader 的最后一笔注册的 `<Shader>` 那一段。注册的收集、排序与去重从 `me_shader_game_loads` 抽出来共用，不另写一份。
+  - 只套 Float 与 Color；Texture、Keyword 印一行后略过（不套，也不当成套了）。
+  - 落点在 `apply_native_skin_draw_settings` 的身体分支：`apply_me_shader` 换成功之后、`apply_me_floats` 之前。顺序照原作：draw 设定 → 换 shader ＋ XML 预设 → 卡片 ME。
+- **范围**：只有身体，因为只有身体在三张卡上量过 72/72（c12、c01 KKUTS，c06 KKUTSitem）。
+  - 脸、衣服、配件、头发的 ME 换 shader 这一刀不套，每次跳过印一行带计数。原作那几条路也会套，所以这是一列已知缺口，不是排除。
+- **(b) OK 卡**：问题 `me-shader-defaults`（键是 shader 名小写）做成可选答案。
+  - OK 卡严格开卡、又没有纪录时，回今天的行为（不套），不报缺口。
+  - 守门：今天的一张 OK 卡改完照样开得起来（`--oklib strict-check`）。
+  - 反面臂：把它改成必答，那张卡就要打不开，报 `okLt me-shader-defaults`。
+- **守门（值）**：CLI 开 c12、c01（KK 游戏目录），用临时仪器印身体材质最后的 float／color，和参考 `texinfo` 按「卡片 ME 有就用 ME，否则 XML 预设」的规则比。
+  - 预期改后：两侧都量得到的 XML 键**全部相同**。
+  - 改前：至少 `_1st_ShadeColor`、`_2nd_ShadeColor`、`HighColor_Power` 等几个不同（逐张列）。
+  - c12 的 `_SpecularPower` 预期变成 **0**：卡片没有 ME 值，XML 预设盖掉 draw 设定，参考读数就是 0。
+- **单元守门**：一份最小 manifest 套到身体材质上，断言 float、color 的值与 key 的大小写；卡片 ME 后套、会盖掉预设。
+  - 反面臂：把套预设那一行拿掉，测试必须 FAILED。
+- **(H) HEAD 对 HEAD＋刀，12 张**：同 264-2 的框、位移、`kk_reader_shots --views full,head,torso --k 1000`。
+  - **c06、c07、c08 在底内**（区域 raw 差 ≤0.015）。
+    - c06 在 F 树 HEAD 没有换成 KKUTSitem：`kkutsitem` 不在身体的支持清单，那是 babfb12a8（⑤）那一格，⑤ 不在 F 树。
+    - c07、c08 没有身体 ME shader。
+    - 不在底内，就是这一刀碰到了身体以外的东西。
+  - **c01 c02 c03 c04 c05 c09 c10 c11 c12（KKUTS，9 张）超出底**，而且**每一张的目标框 raw 都离参考变近**（方向登记）。理由：那 11～12 个值改后等于参考值。有一张变远，就照实写成反例，不找理由。
+  - **过曝白斑**：同一个方向（变近），不另立数字。
+  - **硬边**：没有候选，不认领。
+  - **乳晕明暗**：会变，方向不登记。
+- **R4，同一把尺量**：
+  - 「10/12 换成 KKUTS 家族」：在 F 树 HEAD 上，按改后那一趟 log 里身体的 `became=` 行数。预期是 **9/12**，因为 c06 没换。
+  - `HighColor_Power`：值守门那一趟读我们最后的值。预期改后 0.1 ＝ 参考。
+- **null 预期**：mip>0 不量。Texture、Keyword 预设没套，它们若有影响，这一刀之后仍然留着差。
