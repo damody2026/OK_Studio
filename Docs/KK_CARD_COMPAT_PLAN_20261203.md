@@ -14841,3 +14841,31 @@ A 線在 E 樹本機落了三刀（未推），我逐筆看了 diff：
 
 **(R5) EyeWPlus 的放行仍然不派給 A 線** —— 順序是先配方（B 線，`Plugins/`）後放行（`accessories.rs`）。扣住清單剛清空，而清空＝回到拒絕，那是今天對的狀態；放行要等配方驗過生成的程式對上 1.3.1 的 asm。
 
+
+## 一之二百二十　EyeWPlus 的配方落地；而我的「先配方＝no-op」只對「不進目錄」那一半成立
+
+B 線 `e1abdab82`（F 樹本機未推）。**它更正了我的裁決，而它停的地方是對的。**
+
+**更正**：`OKCrowdRuntimeScene.cpp:1520-1521` 會**逐個**檢查 `OKRuntimeSharedMaterialRecipes()` 裡每個 recipe 在**現用根**裡有沒有 parent，缺一個就報 `root lacks N of M recipe parents`（現用根：`StreetDisplay27`／`StreetHG06`／`StudioDisplay31` ＋ `_Fg`／`_Flat`／`_Bias`／`_Wrap`／`_Lit` 變體，由 `prepare_runtime_shared_material.lua` 烘，三組共用）⇒ **把新 recipe 放進那張目錄而沒烘 parent，街區與人群會直接失敗**。所以「先配方」安全的是**停在目錄之前**那一半，不是「配方這一刀」整體。寫進 AGENTS：**裁一個「先做安全的那一半」之前，先列出會掃那張表的每一個消費者。**
+
+**它這一刀做到的**：生成器 `Tools/generate_runtime_xukmi_eyew.lua`（釘 1.3.1 的 bundle sha 與 blob 2 的 sha，只取 type 17）、`XukmiEyeWhite=71`（layout／program、Translucent 因為程式寫死 alpha=1 等效 One/Zero、單面、varyings）；**故意不做**：不進目錄、沒有 parent 名、不按 shader 名派發 ⇒ 測得到它，卡選不到它。
+
+**三條守門各帶反面臂，而兩條反面臂的設計值得抄**：(1) 程式對上 1.3.1 的 asm，**語句數 31 == 指令數 31**（刪一條語句**兩條都紅**），而**不給 zipmod 是 FAIL 不是跳過**；(2) `CustomAmbient` 讀**實際 layout**，送出 `0.4019778`、`Gamma=true`、cb0 偏移 208，反面（改成不轉換的 `0.4`）紅且訊息指名（`sent 0.4000000 … want 0.4019778`）；(3) `BlendOneZero`：Translucent、不是 AlphaComposite（**而對照 `ForgeEyeWhiteLod` 仍是** —— 一個同族的通過例當活性）、`o0.w` 只寫一次常數 1、單面、**不在目錄裡**。回歸 RuntimeMaterial 7/7、ShadowSubmit 3/3；`cargo check` 兩種 EXIT=0，Editor 與 Game 兩個目標 Succeeded，slot 握約 12 分鐘、Unreal 已關已 release。
+
+**它自報兩個踩坑，兩條都進 AGENTS**：(i) **用 `Copy-Item` 還原的檔帶著備份的舊修改時間 ⇒ UBT 不重編** ⇒ 還原後「建置成功」而測試仍然兩條紅，把 mtime 設成現在重建才綠 ⇒ 反面臂還原後要有一行**「真的重編了」**當憑據；(ii) **automation 失敗時 `UnrealEditor-Cmd` 的結束碼仍是 0** ⇒ 憑據只能看 log 的 `Test Completed. Result=` 行並**數行數**。
+
+**裁決**：
+
+**(R1) 分四刀，而只有最後一刀改畫面。** ① 配方（已落地）→ ② 進目錄 ＋ 上界 70→71（`KKRuntimeSharedMaterial.cpp:473`／`:660`、`KKRuntimeShadowSubmit.cpp:20` 與它的 spec）＋ parent 名 ＋ 烘全部現用根 → ③ 按 `xukmi/EyeWPlus` 派發 → ④ A 線放行 `accessories.rs:395-400`。
+**② 必須是原子的一刀**（進表與補齊它要求的東西之間的狀態是壞的）；**而 ③ 不必和 ② 同一刀** —— B 線提議合併，而 ③ 今天**也是 no-op**：沒有任何材質叫得出 `xukmi/EyeWPlus`，因為 `accessories.rs` 還在拒絕（扣住清單清空＝回到拒絕）⇒ **畫面變化整個落在 ④ 上** ⇒ **拍前登記屬於 ④，不屬於 ①②③**，而 ③ 單獨一刀讓「派發對不對」與「根烘對不對」分得開。B 線不要把畫面證據期待放在自己這幾刀上。
+
+**(R2) ② 落刀之前先答三件（只讀、便宜），在那之前不要烘。** 因為它動到**別組正在用的資產**，而我們有三棵樹：
+(a) parent 資產**住在哪、進不進版控**；
+(b)「現用根」的清單**是誰決定的**，三棵樹各自有沒有自己的一份；
+(c) 那個檢查**在哪些情境跑**（街區、人群、Studio、讀卡器各是不是）。
+—— 若 parent **進版控**，重烘跟著 commit 走 ⇒ 一刀解決；若**不進版控**（像 `base_v1` 那一族），那另外兩棵樹各自要烘 ⇒ **那一刀的範圍是三棵樹**，而新 checkout 在烘之前是壞的 ⇒ 提交要帶那條指令，而且要寫進 `Docs`。這個分叉決定 ② 是一刀還是一刀加一份說明，不要猜。
+
+**(R3) 根：重烘全部現用根，不開新 tag。** 理由：**目錄在程式裡（三組共用），而檢查是對現用根跑的** ⇒ 加一個 recipe 之後，任何沒有那個 parent 的現用根都會失敗 ⇒ **新 tag 不解決問題**（舊根照樣失敗），除非三組同時切根 —— 那是更高的協調成本，而且把三組綁在一起。而因為它改別組在用的東西：**烘之前把現有根逐位元備份**（路徑寫進報告）、烘完跑三支 smoke（`package_street_smoke.lua`／`package_studio_smoke.lua`／`package_reader_smoke.lua`）、**而且做一次反面測試**：故意漏烘一個根的 parent ⇒ 那個檢查必須報 `root lacks 1 of 71`。沒做過反面測試的檢查不知道它測不測得出來。並照規矩給 C／F 兩組一行時間窗。
+
+**(R4) 優先級不變**：A 線的 commit 已經在 E 樹（`4e811c3c2`／`952ba2471`）⇒ B 線**先跑那兩趟**（一之二百一十九 的 R1～R4），② 等那兩趟之後。
+
