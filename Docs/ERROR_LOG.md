@@ -17027,3 +17027,24 @@ d = dist(改前) − dist(改后)，负 = 改后更远。数字是 raw，括号�
 - ⑤ 后若**变远**，第一问是 KKUTSitem 这支 recipe 的移植对不对（`KKUTSItemBindings.inl` 与程序），不回头怀疑 detail normal。
 - c08 的眉毛与眼线阴影维持方向未知。
 - 上面 R2 那一句「c06 身体（⑤＋④）方向未判」被这一列取代：同一张卡在不同提交点有不同强度的预期，合写成一句会丢掉能被否证的那一半。
+**补登（帐本 一之二百四十四）：套件第一张 png 与 `PART_FLOORS`；puddle 那一列的修法**
+
+reader smoke 取卡的规则：`Content/CharacterCards` 下按名字排序，第一个含 png 的子资料夹里排第一的那张。用同一规则在手上的套件读：
+
+| 套件 | 第一张 png | 有没有已录的部件数 | `PART_FLOORS` |
+|---|---|---|---|
+| Studio 全套件 `E:\OKPackage\overlay-test-1124f`（programs-only 套件的资源来源） | `TestCards-20261118/crowd_C001.png` | 有：当天 5 份 log，smallest 82 | 80（已在表里） |
+| Studio 运行目录 `F:\OKPackage\Studio-20261208-xukmi-run` | 同上（卡库 junction 到上一行） | 同上 | 80 |
+| `F:\OKPackage\Studio-20261128-*-run` 三个 | 没有：卡库 junction 指向已删的 `E:\OKPackage\Studio-20261124-release-e` | — | 不涉及（没卡 ⇒ 那一步是 skipped） |
+| 街区私有套件 `F:\Packages\OK_RefChars_20261112` | `StreetHeroines/klara.png` | **没有**：它的 log 早于 `High model cooked shared materials … parts=` 那一行（0 份 log 有它） | **填不了** |
+
+- **Studio 套件不会被这一刀弄红**：第一张就是已校准的 crowd_C001。
+- **街区私有套件会红**：
+  - 卡库是 `package_street_social.lua --cards <folder> --private` 每次给的名单（第一张按名字排序），不固定；
+  - 手上唯一一份的第一张是 klara，离线取不到它的部件数。
+  - ⇒ 下一次整合若对街区私有套件跑 `package_reader_smoke.lua`，"draws every part" 会 FAIL，讯息是「no part floor for …klara.png: pass --min-parts N」。
+  - 这是这一刀**已知会造成的红**：那一次要么先跑一次读出那张卡的部件数填进表，要么给 `--min-parts`。
+  - 公开街区套件不带卡 ⇒ 那一步是 skipped，不受影响。
+- `package_studio_smoke.lua` 调 `no_part_left_out(logs, false)` 不带下限，不受这一刀影响。
+
+**puddle 那一列补一句修法**：`M_OKPuddleMirror` 就在现用的 StreetDisplay27 里（同一份 base pak 有 2 个项目）。所以把 `OKHScene.cpp:2697` 的退路改成指向现用根就够了，接手的人不必再量一次。
