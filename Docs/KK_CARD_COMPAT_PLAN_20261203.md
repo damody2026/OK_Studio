@@ -14984,3 +14984,26 @@ B 線用**對照底那一趟本來就有的 log**（`Saved/Tests/TexSet1208\cNN.
 
 **(R4) 優先級**：E2 與 EyeWPlus **在 12 張上都是 1 張**（c06／c08），不互相壓倒。E2 更便宜（一個條件的修正、兩筆讀數都已到手、沒有跨樹依賴）⇒ 先做，而它卡在 (R2) 那一讀；EyeWPlus 卡在 ②③ 與整合。兩者都不擋別的工作。
 
+
+## 一之二百二十六　`left out` 守門落地；而它順手證明了既有 smoke 對「整個根都缺」完全盲
+
+B 線 `b1a1634aa`（F 樹本機未推）。**它不是多一條守門，是既有的 smoke 對這一類完全盲**：整個材質根都缺 parent 時，打包讀卡器的「opens an OK card」仍報 ok、`load3d result ok=1`，而**既有每一步都把這種情況當成功** —— 83/84 個部件不畫，沒有一步會紅。寫進 AGENTS：**一個步驟的通過判准要說出它檢查了什麼**；「開得了卡」不含「畫出了東西」。
+
+**守門本體 `package_smoke.no_part_left_out`**：只認兩種行（`Part <n> (…) left out`、`Outline of part … left out`，`KKPreviewRuntimeMaterials.inl:262/283`），**近似命中逐筆寫明為什麼不算**（tear renderer、HairDeck 的同字串行不算）；**自帶活性** —— log 要有 `High model cooked shared materials … parts=N own_graph=M`，**開了卡卻沒有這一行 ⇒ FAIL**；Studio smoke 的流程只加一個 folder、不建部件 ⇒ **照實印 skipped，不當通過**。離線 8/8。
+
+**而它第一趟反面臂作廢，原因是開關送不到 —— 第三種方式**：套件啟動器先從套件自己的 `Launch/materials.json` 放一個 `-RuntimeMaterialRoot=`，**而引擎取第一個** ⇒ 附加在後面的被蓋掉、**仍然畫 StreetDisplay27 而且通過**。它改成啟動前臨時改寫 `materials.json`、起來後立刻還原，並**加一條斷言「實際用的根就是指定的根」**（不是就 FAIL `switch did not reach`）；**每趟跑完 `materials.json` 的 hash 都和跑前相同**。⇒ 寫進 AGENTS，和 runner 清環境變數、開關不在那條路徑上並列成三種。
+
+**套件上實跑**（`E:\OKPackage\overlay-test-1124f`，11-30 打的，這台唯一帶 base_v1 的讀卡器套件）：正面 **0 個 left out、84 個部件、根 StreetDisplay27**；反面 **StudioDisplay26 開關到了而那個根有全部需要的 parent ⇒ 通過，它判「不算反面」**（對）；反面 **StreetDisplay23 FAIL、83 個部件 left out**。
+
+**裁決**：
+
+**(R1) 那條守門的反面測試只蓋了「整個根都缺」那一端** —— 它自己寫了。「只缺一個 parent」那一端**就是 ② 漏烘一個既有 parent 的那一臂** ⇒ 兩者綁在一起，② 的驗證清單裡那一條同時是這條守門的第二個反面臂，不要重複做兩次。
+
+**(R2) 新開一列（便宜）：那個套件的 mod 索引 schema 1 而程式要 2** ⇒ 原樣跑開不了卡，要 `OK_RESOURCES_CHECK=off` 才開得了。**執行時的門響了（好事）**，而**打包自檢是綠的** ⇒ 缺的是一條「mod 索引的 schema 與程式要的相符」的打包自檢。這正是「打完包要走一輪／自檢只看檔案在不在」那一條的又一個實例，而它今天只是被一個執行時的門擋住。
+
+**(R3) 而那個限定要寫進守門的報告**：這一趟的正面臂是在 `OK_RESOURCES_CHECK=off` 下跑的 ⇒ 它建立的是「left out 守門在那個組態下有牙」，**不是「那個套件是好的」**。② 的漏烘臂要在一個**正面臂綠的基線**上跑，而這個套件的正面臂需要關資源門 ⇒ 要麼用一個新打的套件，要麼把那個限定逐字寫進那一臂的報告。
+
+**(R4) 讀卡器 smoke 的「changes one piece of clothing」4 趟裡 2 趟報 `busy`（開卡後還在忙就送指令）⇒ 立成一列、要修，不要留在驗證行裡。** 它是既有的時序問題、與這一刀無關（B 線沒修，對），**而一個 50% 的步驟在真的壞掉時會放行** —— 那和一個會說謊的守門是同一種東西。修法：那一步要等一個**可讀的狀態**（不是 sleep），而不是把它從 smoke 拿掉；修之前它的結果不可以算進任何「全過」。
+
+**(R5) ② 照它的順序做**：逐位元備份三個現用根 → 給 C／F 一行時間窗 → 烘 → 三支 smoke → 漏烘一個既有 parent 的反面臂（＝R1）。
+

@@ -205,6 +205,27 @@
   ——在有 decomp 樹的機器上轉的卡帶著清單，沒有的就會走 no-list）
   ⇒ 而那 84 張是 KKS 卡、用 KKS 的 41 條答，**一張 KK 卡在這座庫上也會被 KKS 的 41 條答**
   ⇒ `GENERATION_SPLIT_PATHS.md` §4 那條耦合**現在在出貨路徑上量到了**。
+  **一個開關送不到被測路徑有三種方式，而三者都長成「畫面沒變／照樣通過」 ——
+  所以每一個開關都要一條「它真的到了」的斷言**
+  （三個已經發生過的：① runner 清掉所有 `OK_` 環境變數（`run_kk_card_shot.lua:153`，2026-12-07）；
+  ② 開關加在一條那個部件不走的路徑上（`KKForgeAlpha.cpp`，12-02）；
+  ③ **2026-12-08**：套件啟動器先從套件自己的 `Launch/materials.json` 放一個 `-RuntimeMaterialRoot=`，
+  **而引擎取第一個** ⇒ B 線附加在後面的那個被蓋掉、仍然畫 StreetDisplay27 **而且通過**
+  —— 它自己作廢那一趟，改成啟動前臨時改寫 `materials.json`、起來後立刻還原，
+  並**加一條斷言「實際用的根就是指定的根」**，不是就 FAIL `switch did not reach`）
+  ⇒ 做法：**旗標不要只「附加」**（同名的旗標有優先順序，而那個順序通常沒有人讀過）；
+  而一條反面臂的第一個斷言是**開關到了**，第二個才是它造成的效果。
+  **而還原要用 hash 驗**（那一趟每次跑完 `materials.json` 的 hash 都和跑前相同），不要靠記得。
+
+  **而一個「成功」的回報可以在幾乎什麼都沒畫的時候成立**
+  （同日：整個材質根都缺 parent 時，打包讀卡器的「opens an OK card」仍報 ok、`load3d result ok=1`，
+  **而既有 smoke 的每一步都把這種情況當成功** —— 83/84 個部件不畫，沒有一步會紅
+  ⇒ 新守門 `package_smoke.no_part_left_out` 補的正是這個洞）
+  ⇒ 做法：**一個步驟的通過判准要說出它檢查了什麼**；「開得了卡」不含「畫出了東西」，
+  而兩者在那一行回報上長得一模一樣。
+  而那條守門自己要帶活性（它要求 log 有 `High model cooked shared materials … parts=N own_graph=M`
+  ——**開了卡卻沒有這一行就 FAIL**），並且**近似命中要逐筆寫明為什麼不算**
+  （別處同樣含 `left out` 的行：tear renderer、HairDeck，不算）。
   **一個差集答不了「屬於」—— 而一個空的差集在「不屬於」與「屬於而且已經有紀錄」兩種情況下都成立**
   （2026-12-08 的正面例子：B 線要答「這張卡的身體有沒有把 `_NormalMapDetail` 放進 `shader_textures`」，
   而那一行 log 能給的是**兩個差集** —— `bytes_without_record` ＝ shader_textures − runtime、
