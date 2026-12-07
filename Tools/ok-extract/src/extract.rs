@@ -2231,9 +2231,26 @@ pub(crate) fn extract_session_from_info(
             }
             // 105..=111 for parts[0..6]; both shoe slots are category 112.
             let cat = if kind < 7 { 105 + kind as i32 } else { 112 };
-            let Some((entry, guid, zip_path)) = selected_clothes.as_ref()
+            // **Every kind prints its stored id here, before any test can drop it.** The
+            // `clothes kind=` line further down prints only when that kind produced meshes, so
+            // its *absence* says nothing: a kind the card never wore, a row this installation
+            // has no catalogue entry for, a kind hidden by the clothes state, a dummy part and
+            // an archive that yielded no mesh all look the same there -- and that is the shape
+            // where a silence gets read as "this card has no such garment". 2026-12-05: reading
+            // the Sex column's denominator (cat 105/107, 68/91 vanilla tops refuse a male)
+            // needed the one thing that line could not give, **which id the card stores**, and
+            // c12's missing `kind=0` row could not answer it either way.
+            let picked = selected_clothes.as_ref()
                 .and_then(|slots| slots.get(kind))
-                .and_then(|slot| slot.as_ref()).cloned() else {
+                .and_then(|slot| slot.as_ref());
+            crate::profile::line(format!(
+                "ok-extract: card clothes slot kind={kind} cat={cat} card_id={cid} picked={}",
+                picked.map_or_else(
+                    || "-".to_owned(),
+                    |(e, _, _)| format!("id={} name={}", e.id, e.name),
+                )
+            ));
+            let Some((entry, guid, zip_path)) = picked.cloned() else {
                 continue;
             };
             let active_shoe_kind = if manifest.shoes_type == 0 || card.clothes_ids.len() <= 8 { 7 } else { 8 };
