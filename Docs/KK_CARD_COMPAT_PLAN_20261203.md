@@ -14631,3 +14631,20 @@ A 線（儀器為純 log ＋ env 開關，`want`／`have` 兩欄）。
 
 **(a) 的前置（便宜、必要）**：「原作在名字對不上時什麼都不畫」目前是**從 ME 的鍵含材質名推的** ⇒ 貼出 ME 套用覆寫那一段的行號（KK 的 `MaterialEditorCharaController` 那一路），讀不到就寫「未讀」並把 (a) 的理由改寫成「我們套了一張**指名給別的材質**的貼圖」——那一句不需要原作背書也成立。**守門兩側帶分母**：那 8 列不再發火、而 267 列一列都不可以變（兩個數都印），反面臂把條件反過來 ⇒ 兩邊都要響；讀數用 101 張那支工具的輸出。
 
+
+## 一之二百零八　(a) 落地：`clothes* 8 → 0`、267 一列沒動；而反面臂要在綠基線上跑
+
+A 線 `6abad6e8d`（本機；本輪共六筆 `296ae12de`／`c79a6c79a`／`c2d07cc22`／`c4aef8823`／`2a5fe6187`／`6abad6e8d`）。
+
+**讀數正好落在登記的預期上**：`fired 275 → 267`、`clothes* 8 → 0`、`acc 258` 與 `accessory 9` 一列沒動、`hair* 0`、`TRUNCATED_SECTIONS=0`；`verify: 101 cards, 3 failed, 73 outfits lack items (26 severe)` 逐字不變。
+
+**前置讀到了，而且比預期強**：`MaterialAPI.SetTexture`（KK，`MaterialAPI.cs:508-560`）取 `GetObjectMaterials`（`:85-100`）**只收 `NameFormatted() == materialName` 的材質**（`:96`）⇒ 清單空就什麼都不設、回 `false`；套用點 `MaterialEditorCharaController.cs:2257-2273`，衣服那一路 `:2252` 帶 `FindGameObject(ObjectType.Clothing, slot)` ⇒ **原作的搜尋範圍也是按槽** ⇒ 分歧**只在我們把名字比對丟了**，不是「按槽 vs 按材質」。(a) 因此有兩條互不依賴的腿，而不需要原作背書的那一條寫在第一位（我們套了一張指名給 `coat` 的貼圖到 `metal` 上）。
+
+**守門**：四個案例（clothes 只由 shader 名命中／`acc`／`hair_f` 按 role／clothes 非頭髮 shader），斷言 `(refused, kept) == (2, 2)`；fixture 的鍵從 `me_object_type`／`me_slot` 自己算出來，並**先斷言 `me_mat_key("metal (Instance)") != "coat"`**（否則回答的是按材質名那一支，這道守門什麼都沒測）。兩條反面臂各守一側，**而且檢查訊息裡出現的是它自己那一側的名字**。`GATE_FAILURES=0`、`658 passed / 0 failed`、UE 兩目標 0。
+
+**兩件自我抓捕（同一族的第三、第四次）**：(1) 守門第一版紅在**它自己的 fixture** 上——property 拼成 `outfit0.clothesGloves`，而 `me_slot` parse 的是 `clothes` 之後的數字 ⇒ `None` ⇒ panic；真拼法從量到的那幾列讀出來（`outfit0.clothes1/2/3/6`、手套 `clothes4`、配件 `outfit0.accessory2`）。今天四次假紅（另兩次：`^0 of` 的 regex 比一個以 `verify: ` 開頭的字串／斷言「截斷行數 == 段落數」而 3 個段落正好 1 行＝額度）⇒ **拿量到的值當 fixture**。(2) **上一趟兩條反面臂無效**：`EXIT=101` 是真的，而基線本來就紅 ⇒ 它們證明的不是各自那一側；**抓到它的是臂自己多檢查的那一欄**（`message_names_its_side=False`，重跑後都是 `True`）⇒ 反面臂的判准是「結束碼非零 ＋ 訊息指名它自己那一側」，而紅基線上的臂一律作廢重跑。兩條寫進 AGENTS。
+
+**(b) 原樣留在帳上、未判**，連它要的讀數一起（原作那一側為什麼 `want` 與 `have` 會是兩個不同的名字）；(b) 的族群 267 次這一刀一列沒動，上面的讀數就是它的證據。
+
+**下一件（A 線手上空了，c08 四列與 c06 一列等 B 線）**：**把 ok-extract 這一側所有「我們答不出來／我們少問了一次」的狀態走一遍，確認每一種都進得了使用者看得到的那份清單，帶分母。** 這直接服務結案條件的另一半（「讀卡器有把缺的 GUID 列出來」），而今天這一輪自己又加了至少三種新狀態（`was accepted without checking`、扣住清單、目錄 miss）；而最早那一條規矩的來由正是「一條『我們少問了一次』的缺陷，在缺 GUID 清單上和一個完好的開卡長得一模一樣」。
+
