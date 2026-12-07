@@ -14597,3 +14597,20 @@ A 線，`c2d07cc22`（本機）：`ok_cards.lua verify` 的 stderr 不再丟進 
 
 **裁決**：那 12 列要修，**而落刀前先讀兩件**——(1) 那 13 個呼叫點（跨 9 個檔）**各自**用這個述詞決定什麼：若不是每一處都該按槽判，這一刀是**把述詞拆開**，不是把它改成按槽；(2) 原作那一路按槽判的範圍到哪（哪些槽算頭髮），貼行號。守門兩側＋分母：那 12 列必須不再被當頭髮，**而 31518 列真的頭髮一列都不可以變**；反面臂把條件反過來 ⇒ 兩邊都要響。
 
+
+## 一之二百零六　⑤ 那 12 列的「要修」撤回：我們本來就按槽判，而那個分歧是從一筆真讀數推出來的
+
+A 線 `c4aef8823`（本機）。讀完 13 個呼叫點之後它撤回自己上一則。
+
+**三層分開**：**(a)** 原作按槽判混色是讀出來的（`ChaControl.cs:4380-4415`，KK 主副本）—— 成立；**(b)** 「所以我們與它相左」**不成立** —— 它沒去讀我們這一側的混色按什麼判，而是從述詞是 shader 名推的；**(c)** 那個推論已經進帳、也回報了，而**我據此排了「那 12 列要修」**。讀下去：真正帶角色頭髮資料的只有 `set_hair_part_materials` 與 `set_selected_hair_gloss` 兩支，而它們的**呼叫點本身就按槽閘門住**（`extract.rs:1911/1980/1995` 的 `role.contains("hair") && !role.contains("acc")` ＋ `(101..=104).contains(&category_no)`）；`push.rs:314` 那一支的條件是 `hair_like`，而 `push.rs:288` 的 `hair_like` 也是按 role，`hair_color` 參數本身也只在同一條件下才是 `Some` ⇒ **我們本來就按槽判，與原作一致**，那 12 列按構造拿不到。
+
+**13 處各自決定什麼：沒有一處該按槽判，而該按槽的兩處已經按槽了（由呼叫點）⇒ 既不是拆述詞、也不是改判准：沒有刀。** 那 12 列到得了的每一處，決定的都是**那支 shader 自己的性質**：`lib.rs:423` pass 狀態與混合（原作也是 shader 自己的 Blend／ZWrite 決定）、`push.rs:570` `_AnotherRamp` 的取樣來歷、`push.rs:617` `MainTex × AlphaMask` 怎麼合、`session.rs:1279` `shader_kind`、`accessories.rs:1273/1335` ColorMask 怎麼烘與怎麼合（`:1335` 的注解自己就把兩件分開）、`compat_audit.rs:136` 與 `placement.rs:54`（與畫面無關）。而 `accessories.rs:141-142`／`session.rs:1129-1130` 的 `_Color2=0.784`、`_Color3=0.5` 是 **`main_hair` 宣告的 property 預設，不是角色的頭髮顏色** —— 它差點把兩件讀成同一件。
+
+**原作按槽的範圍**：`ChangeSettingHairColor(parts)` → `GetCustomHairComponent(parts)` → `objHair[parts]`，`parts ∈ 0..3`（`ChaControl.cs:3178`，載入 `:7005-7031`）；同族 `:4417` outline、`:4455` acs color、`:4488` length、`:4532` gloss mask。四個槽＝我們的 cat 101..104，**我們的閘門用的正是這個範圍**。
+
+**⑤ 的狀態**：不是「沒對上一個細節」，也不是「按 shader 名猜槽」——**我們按 shader 名判 shader 自己的性質（對），按 role 判槽的性質（也對）**；那 12 列是「5 張卡的手套槽裡放了帶原版頭髮 shader 的部件」，**按構造今天沒有後果**。「頭髮混色套到手套上會怎樣」那一問**不存在**。**剩下唯一候選（未量）**：`material_editor.rs:175-177` 的 `hairish` 用 `role.contains("hair") || hint || is_native_hair_shader(...)` 決定 MainTex 的 ME 覆寫要不要整槽套（配件頭髮的 fallback），而它被 `!multi` 守著 ⇒ 要兩件同時成立。
+
+**`passed=N` 鏈全綠而反面臂有牙**：四道具名守門各 `passed=1`，`typo_on_purpose FAILED passed=0 -- the filter matched no test`，`GATE_FAILURES=1`（登記的預期正好 1）；657 passed、UE 兩目標 0。它住在 A 線自己的 scratchpad 鏈裡（repo 不新增 `.ps1`）⇒ 只保護那一條鏈，**保護所有人的是 AGENTS 那一條（已寫，`0d82cfcd7`）**。
+
+**裁決**：量那唯一的候選（一行＋用新的 stderr 捕捉在 101 張上跑一趟，它自己說很便宜）。0 命中 ⇒ ⑤ 結案為「按構造沒有後果 ＋ 那個 fallback 在 101 張上 0 命中（帶分母）」；有命中 ⇒ 那才是這一條真正的缺陷，而範圍是 ME 覆寫整槽套，不是混色。
+
