@@ -16498,3 +16498,29 @@ d = dist(改前) − dist(改后)，负 = 改后更远。数字是 raw，括号�
 - Studio smoke（同一个套件）：all steps passed，守门那一步照实印 skipped。
 - 读卡器 smoke 的「changes one piece of clothing」在 4 趟里有 2 趟报 `busy`：开卡后读卡器还在忙就送出指令。原有的时序问题，与这一刀无关，没修，另立一列。
 - 关资源门只为让这个旧套件开得了卡；开着门的套件不需要。
+
+## 2026-12-08　c06／c07／c08 身体的 `_NormalMapDetail` 两侧逐张读：c07 一致；c08 原作多一张 8×8；c06 是 4096² 的 ME 图，而且原作身体是 KKUTSitem（F 组 f-yvonne）
+
+### 读法
+
+- **原作侧**：`run_kk_card_shot.lua --tex-info --tag KKTexInfo1208`，只跑 c06、c07、c08。
+  - 按 cards.tsv：Card01=c06、Card02=c07、Card03=c08。
+  - BepInEx config 3315 个档、plugins 510 个档，跑前跑后 0 差。
+- **我方侧**：`4e811c3c2` 的 CLI 加 `OK_TEXSET=1`，`Saved/Tests/TexSet1208/cNN.log`。
+- **作废一笔旧读数的适用范围**：`KKMatcapCtl1204` 的 Card06/Card07 按它自己的 cards.tsv 是 **c10/c11**。原作侧在这一天之前从来没有读过 c06、c07、c08。
+  - 同目录的 CardNN 编号不等于 cNN 编号，要先读 cards.tsv。
+
+### 读数
+
+| 卡 | 原作 body shader | 原作 `_NormalMapDetail` | 我方 | 判 |
+|---|---|---|---|---|
+| c06 | **KKUTSitem** | RenderTexture 4096×4096, rt_sRGB, ARGB32, mips | ME 覆写 56,973,485 bytes，在专用栏位、不在 shader_textures；scale 被 ME 改成 0.05；身体 shader 是 Forge main_skin | 尺寸两侧一致；**身体配方不一致**（我方只有脸切到 KKUTSitem，身体没有切换行）——原因未查，另立一列 |
+| c07 | Forge main_skin | null | 没有（cat 420 id=7427 的 mod 没装） | 两侧一致，关 |
+| c08 | Forge main_skin | `cf_body_00_n` Texture2D **8×8** DXT5 mips=1 | 没有（`detailId=0`，`unavailable stage=card_value id=0`） | 原作多一张；那张是不是平的法线**未读**（探针不导出 `_NormalMapDetail` 的像素），影响未判 |
+
+### c06 那张 4096² 是怎么认出来的
+
+- c06 卡内嵌 20 张 PNG，只有一张是 4096²（卡内 1,346,749 bytes）。
+- 我们送出的 56,973,485 bytes，超过任何 ≤2048² 图未压缩 RGBA 的大小，所以只能是那一张。
+- 原作那一格也是 4096²。
+- 卡内 1.35 MB，我们送出 57 MB，约 42 倍。UE 端怎么建这张图、VRAM 占多少，没读。
