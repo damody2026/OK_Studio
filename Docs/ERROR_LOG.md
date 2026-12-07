@@ -16137,3 +16137,120 @@ Unity 对 shader 宣告的每一个 property 都会序列化一条）**就是原
 
 **而这一笔不落刀**（协调者 R3：B 线那两趟跑完之前不可以落，它会让走 ForgeSkin 的身体第一次
 拿到 detail normal ⇒ c06 会变，而 c06 是那个 A/B 里唯一按构造安全的对照卡）。
+
+## 2026-12-08 E 树 A 线：闸门的域读对了来源，而我们这侧那个看起来正好能回答它的栏位，按构造答不了
+
+协调者撤回它自己的 R1（「闸门的域从 UE 的绑定表推导」）并采用我提的判准：
+原作的域是**「那个材质自己宣不宣告这个 property」**（KK `ChaControl.cs:4892`／KKS `:4807`
+无条件 `mat.SetTexture`，Unity 对未宣告的 property 静默 no-op）。**那一半是对的。**
+而我接着写的实作去问 `MeshMaterial::tex_slots`，并拿 `eye_overlay.rs:120` 把它当 declared
+在用当先例 —— **那一半是错的，而它错在一个按构造不可能对的地方**：
+
+- `tex_slots` 是 `m_SavedProperties.m_TexEnvs` **过滤掉 `m_Texture` 解析不到名字的那些**
+  （`unity.rs:4026` 的 `if let Some(name) = …`）⇒ 它的意思是
+  **「宣告 ＋ 已指派 ＋ 解析得到名字」**，不是「宣告」。
+- **而我们要问的正是一个在作者材质里必然没有指派的 property** ——
+  原作是在**执行时**（就是上面那个函式里）才指派它 ⇒ 作者材质那一格是空的
+  ⇒ 这把尺对这个问题**永远**回答「没有宣告」。
+
+量到的（101 张 OK 卡）：4242 次身体落点带着 detail normal
+（`stage=card_value` 3432、`unavailable` 810、其中 1056 被 ME 覆写），
+那个闸门**放行 0 / 4242**；而同一份 log 里身体的 shader 是 **`Koikano/main_skin`**，
+`KoikanoSkinBindings.inl:70` **就是取样这一槽的那一行**
+⇒ **一个对着「明明在取样它的 shader」回答「没有宣告」的闸门，不是在读宣告。**
+
+⇒ 两件分开记：**域读对了（来源那一侧）／我们这侧没有能回答它的栏位（实作那一侧）**。
+第二件最难发现，因为那个栏位的名字（`tex_slots`）与树里已有的用法
+（`eye_overlay.rs:120` 的 `declared`）**看起来正好就是答案**，而它的过滤条件写在另一个档案里。
+⇒ 做法：**一个栏位的意思要去读它的生产者，不要读它的名字，也不要读别处怎么用它** ——
+而一个用错的栏位若刚好对所有输入回答同一个值，它的 0 看起来就是一个乾净的 0。
+
+⇒ 修法：**没有闸门** —— 送，让消费者丢掉，那就是原作的行为
+（Unity 对未宣告的 property 静默 no-op；UE 对没绑那个名字的 recipe 忽略该参数）。
+旧的 `is_kkuss_shader || is_kkuts_shader` 覆盖**12 张带取样列的绑定表里的 2 张**
+（KKUTS／KKUTSAlpha／KKUTSItem `:167`、KKUSS `:80`、KKUSSAlpha `:54`、KKUSSHair `:47`、
+KKUSSItem `:54`、ForgeSkin `:54`、KoikanoSkin `:70`，以及 XukmiItem `:85`／MainItemPlus `:85`／
+MainOpaquePlus `:94` 那三张第三栏是 `-1`＝借别的槽的 sampler），而它漏掉的正是这些卡的身体。
+**而「宣告」那个合项因此是未判的，不是成立的**：守门不断言它，拍前登记也不拿它说话。
+
+⇒ 「送」要配一条守门守**没有条件**这件事（没有任何数值能显示一个条件不存在）：
+一个源码扫描，窗口是「`let detail_wrap`」到「attach 的呼叫」之间，禁止
+`is_kkuss_shader`／`is_kkuts_shader`／`material_declares_texture`／`tex_slots`。
+**而那个窗口里正好有一段逐字解释这两个被否决的闸门的注解**
+⇒ 扫描前先剥掉 `//` ——
+**一个把自己的解释读成它所禁止的东西的扫描，红得和绿得一样没有价值**；
+它自带两个分母（原始窗口 > 200 bytes、剥完还留著它锚定的 `detail_wrap`）。
+反面五臂全部 EXIT=101 且各自指名自己那一侧：删掉槽那一句／删掉纪录那一句／
+拿掉 `None` 的提早 return（无图那一臂就会写出一个槽）／把家族闸门放回来
+（报 `found \`is_kkuts_shader\``）／把扫描窗口压到 89 bytes（报「只有 89 bytes」）。
+
+⇒ 而**域是一个合取**（协调者 R1）：消费者取样它 **而且** 上游产出了那张图。
+12 张参考里 c07／c08 第二个合项不成立（整份 log 0 行）⇒ 守门**不可以**写成
+「所有身体都拿到槽」，而「无图」那一半要放进同一个函式（`png: Option`），
+不要留在呼叫点的 `if let` 里 —— 否则两个合项一个在守门里、一个在源码扫描里。
+
+## 2026-12-08 E 树 A 线：两趟逐字相同的读数，一趟什么都没量到——分开它们的是另一个栏位
+
+verify126（旧的家族闸门）与 verify129（宣告闸门）两趟：那三个「不可以动」的数
+（`me maintex fallback` 的 `clothes*` fired 0／reached 9672、`acc` 258／43272、
+`accessory` 9／4767）与缺件基线（`101 cards, 3 failed, 73 outfits lack items (26 severe)`）
+**逐字相同**，而**两趟 `OKTEXSET-WRITE at=src\extract.rs` 都是 0**。
+⇒ 那个 0 同时和「闸门挡住了」与「这把尺看不到这条路」相容
+⇒ 我当时差一点把它读成「OK 卡的开卡路径不跑这条」。
+**分开它们的是另一个栏位**：`ok-extract: body normal detail stage=card_value` **3432 行**
+⇒ 位元确实在手上、那个呼叫确实到达 ⇒ 那个 0 是闸门的 0。
+⇒ 做法：**一个为 0 的写入计数旁边，要有一个「输入到达了」的非零计数** ——
+它和「这条路不跑」长得一模一样，而两者的下一步完全不同。
+
+而落刀后（verify130，同一组旗标）：`extract.rs` 写入 **3432**（全部 `srgb=0 mip_policy=0`）、
+`push.rs:527` 仍是 568（衣服那条路没动）、受影响 **82 / 101 张卡**；
+`part texture role=body property=_NormalMapDetail` **3432 → 6864**（正好加倍）
+⇒ 每个身体现在**两边都有**（专用栏位与 shader_textures），而那正是
+「同一个 property 出现两行＝两边都有」那条读法；
+三个数与缺件基线逐字不动，失败的仍是 C011／C032／C071、`okLt` 理由逐字相同
+⇒ **没有新增 `okLt` 问题**。
+
+⇒ 另记一条**免费的身分证**：那一趟的 exe 建在 `Option` 重构之前。
+重构后重建、拿**一张有写入的卡**（C021）单卡重跑 ⇒ **48 = 48，逐行相同**
+（只有源码行号 1070 → 1073）⇒ 重构是行为保持的，verify130 的数字对最终位元成立。
+而第一次我挑的是 C000 —— 它两趟都是 **0 = 0** ⇒ **什么都没证明**；
+**一个等式要先确认它的两边不是零。**
+
+## 2026-12-08 E 树 A 线：一个白名单的拒绝不印任何东西——于是「卡片没要求」和「我们丢掉了它」长得一模一样
+
+问题是「为什么 c06 的身体没有 ME 切换行」（原作 c06 身体是 `KKUTSitem`、我们是
+`Shader Forge/main_skin`，而我方 log 只有脸那一行）。一个族群一行，读出来的控制流：
+
+- `push.rs:744` 那个 asker：**身体不走 `push_meshes`**（它由 `extract.rs` 的 `emit_part` 送出）
+  ⇒ 这个 asker 按构造看不到身体（先前在 `push::push_meshes` 装的仪器 0 行 body／head，同一件事）。
+- `head_body.rs:22`／`:196`：role 写死 `"head"` ⇒ 不是身体。
+- `accessories.rs:1147`：role 写死 `"accessory"`。
+- **`accessories.rs:968-989`（`apply_native_skin_draw_settings`，`body=true`）：身体唯一的 asker。**
+  它用对的键去查（`(4, 0, 0, me_mat_key(name))`，而 `me_object_type("body")=4`、
+  `me_slot("body",None)=0`，所以提早 return 不是原因），**然后把请求的目标名字拿去过一个
+  手写的 8 名白名单**（`:973-976`：`koikano/main_skin`、`shader forge/main_skin`、`kkuss`、
+  `kkussalpha`、`kkuts`、`kkuts_tess`、`kkutsalpha`、`kkutsalpha_tess`）。
+  **`kkutsitem` 不在里面** ⇒ 走 `else`：只抄 render queue、**不呼叫 `apply_me_shader`**
+  ⇒ 不切换、而且**一行都不印**。
+
+⇒ **那个白名单就住在一个已经能回答这件事的 helper 旁边**：`lib.rs:291 is_kkuts_shader`
+**本来就含 `kkutsitem`**（还有 `kkutsitem_tess`／`kkutshair`／`kkutseye`／`kkutseyew`），
+`lib.rs:320 is_kkuss_shader` 含 `kkussitem`／`kkusshair`
+⇒ 那 8 个名字是这两个 helper 的**真子集**，而漏掉的 `kkutsitem` 我们**画得出来**
+（`KKUTSItemBindings.inl` 在树上）。注解写的目的是「把未整合的 xukmi/SkinPlus 挡在外面」
+—— 用白名单实作一个黑名单的意图，于是它把所有没想到的名字一起挡掉了。
+**这是「一个手写的家族列举」在同一天的第二个实例**（第一个是 `_NormalMapDetail` 的闸门）。
+
+⇒ 而最要紧的是量测那一面：**那个 `else` 不印任何东西**
+⇒ 101 张 OK 卡的 `me shader switch` 行按 role 统计：
+`accessory` 35958、`head` 16446、`clothes_top` 2048 …… **而 `body` 是 0**
+（同一行 log、同一趟，`head` 的 16446 就是这把尺活著的证明）
+⇒ 那个 0 同时和「没有一张卡要求切身体」与「每一次要求都被白名单丢掉」相容
+⇒ **问题问不出答案，不是因为读得不够仔细，是因为被丢掉的那条路上没有东西会印。**
+⇒ 做法：**一个白名单（或任何拒绝）的 else 分支要印一行说它拒绝了什么**，
+否则「没有人要求」与「我们丢掉了它」在同一个 0 上；
+而这一行只要一行，它同时就能在有那张卡的机器上答出 c06 的那一问。
+
+**而我这台机器读不到 c06 自己的 ME 清单**（12 张 KK 参考卡不在 E 这台机器上，
+`UserData\chara` 0 个档）⇒ 「c06 的卡片到底有没有要求把身体切成 `KKUTSitem`」
+要在有那份资料的那棵树上读；机制预测它有，而那是预测，不是读数。

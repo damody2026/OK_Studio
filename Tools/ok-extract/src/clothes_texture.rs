@@ -1093,6 +1093,53 @@ pub(crate) fn mark_linear_runtime_normal_texture(
     set_runtime_texture(map, property, [1, wrap, wrap, 0, 0]);
 }
 
+/// **The slot and its record, or neither** -- the whole of `9af22bc0d` was those two statements written
+/// apart, so they live in one function that cannot be half-called.
+///
+/// **There is no shader test here, and that is the original's own rule.**
+/// `ChaControl.ChangeSettingBodyDetail` (KK `ChaControl.cs:4892`, KKS `:4807`) sets `_NormalMapDetail` on
+/// the body's draw material unconditionally -- `ChangeTexture` (KK `:3452-3459`) is plain
+/// `mat.SetTexture(propertyID, texture)`, with no `HasProperty` and no shader check -- and Unity drops the
+/// call silently where the shader does not declare the property. UE does the same thing from the other
+/// side: a recipe that does not bind the name ignores the parameter. So "send it and let the consumer
+/// drop it" is observationally the original's behaviour, and it needs no list on this side of the ABI.
+///
+/// It used to be gated on `is_kkuss_shader || is_kkuts_shader`, a hand-written family list -- 2 of the 12
+/// binding tables that carry a sampler row for this slot (`KKUTSBindings.inl:167`, `KKUTSAlpha:167`,
+/// `KKUTSItem:167`, `KKUSSBindings.inl:80`, `KKUSSAlpha:54`, `KKUSSHair:47`, `KKUSSItem:54`,
+/// `ForgeSkinBindings.inl:54`, `KoikanoSkinBindings.inl:70`, and `XukmiItem:85` / `MainItemPlus:85` /
+/// `MainOpaquePlus:94`, whose `-1` means "borrows another slot's sampler", not "unsampled").
+/// Every one of those also declares the parameter with the default `bump`.
+///
+/// **And asking the material instead does not work, which is measured, not assumed.** `tex_slots` is
+/// `m_SavedProperties.m_TexEnvs` filtered to the entries whose `m_Texture` resolved to a known name
+/// (`unity.rs:4026`), so it means "declared **and assigned and resolvable**". The property we are asking
+/// about is by construction unassigned in the authored material: the original assigns it at runtime, in
+/// the very function above. Measured on the 101 OK cards: 4242 body landings carry a detail normal
+/// (3432 from the catalogue value, 810 unavailable, 1056 of the 3432 overridden by Material Editor) and a
+/// `tex_slots` gate admitted **0 of 4242**, while their body shader is `Koikano/main_skin`, which samples
+/// this slot at `KoikanoSkinBindings.inl:70`. A gate that answers "no" for a shader that demonstrably
+/// samples it is not reading the declaration.
+///
+/// **`png: Option` on purpose: "no image" is the other half of the invariant, and it belongs in here
+/// rather than in an `if let` at the call site.** The domain is a conjunction -- the consumer samples the
+/// property *and* upstream produced the image -- and of the 12 KK reference cards c07 and c08 fail the
+/// second conjunct (not one `_NormalMapDetail` line in their whole log), so a universal "every body gets
+/// the slot" would be red for a reason that is not the program's. With the `Option` inside, both halves
+/// are assertable on this function instead of one of them living in a source scan.
+///
+/// Takes the two maps rather than the part so the invariant is testable without building a `SessionPart`:
+/// a gate that can only run through a card open is a gate nobody runs.
+#[track_caller]
+pub(crate) fn attach_detail_normal(
+    shader_textures: &mut std::collections::BTreeMap<String, Vec<u8>>,
+    runtime_textures: &mut std::collections::BTreeMap<String, [i32; 5]>,
+    property: &str, png: Option<&[u8]>, wrap: i32) {
+    let Some(png) = png else { return };
+    shader_textures.insert(property.to_owned(), png.to_vec());
+    mark_linear_runtime_normal_texture(runtime_textures, property, wrap);
+}
+
 pub(crate) fn material_editor_converts_normals(game_root: &Path) -> bool {
     let path = game_root.join("BepInEx/config/com.deathweasel.bepinex.materialeditor.cfg");
     crate::gamefs::read_to_string(path).ok().map(|cfg| {

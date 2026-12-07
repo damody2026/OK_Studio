@@ -1052,18 +1052,27 @@ pub(crate) fn extract_session_from_info(
         check_preempted()?; // a background warm gives way to the card the user opens
         let detail_wrap = crate::clothes_texture::runtime_texture_wrap(mesh, "_NormalMapDetail");
         if let Some(part) = session_parts.last_mut() {
-            if let Some(ref det) = body_normal_detail_png {
-                if part.source_material.as_ref().is_some_and(|m| crate::is_kkuss_shader(&m.shader) || crate::is_kkuts_shader(&m.shader)) {
-                    part.shader_textures.insert("_NormalMapDetail".into(), det.clone());
-                    // **The record goes in beside the slot, not beside the bytes.** Both writers above store
-                    // un-encoded bytes, and the generic `shader_textures` loop in UE defaults the missing
-                    // record to sRGB -- so the slot and its record are one thing, and writing them two
-                    // statements apart is the whole of `9af22bc0d`. Paired here, "the slot exists" and "its
-                    // record says linear" cannot come apart, and the condition is the same condition.
-                    crate::clothes_texture::mark_linear_runtime_normal_texture(
-                        &mut part.runtime_textures, "_NormalMapDetail", detail_wrap);
-                }
-            }
+                // **No shader test: the original has none.** This used to read
+                // `is_kkuss_shader || is_kkuts_shader` -- a hand-written family list, and ours. KK
+                // `ChaControl.cs:4892` / KKS `:4807` set this slot unconditionally and let Unity drop the
+                // call where the shader does not declare the property; UE ignores an unbound parameter the
+                // same way. The old list covered 2 of the 12 binding tables with a sampler row for it, and
+                // the body on these cards is `Koikano/main_skin` (`KoikanoSkinBindings.inl:70`), so the
+                // slot stayed empty and the shader fell back to its `bump` default -- measured as 82 of
+                // 101 OK cards taking only the dead `_NormalDetail` name.
+                //
+                // Asking the material's own declaration instead was the next thing tried, and it does not
+                // work: `tex_slots` keeps only the `m_TexEnvs` entries whose texture resolved
+                // (`unity.rs:4026`), and this property is unassigned in the authored material **because**
+                // the original assigns it at runtime -- it admitted 0 of 4242 body landings. The reasoning
+                // and the numbers are in `attach_detail_normal`; do not reintroduce either gate here.
+                //
+                // "No image" is the other conjunct and it is passed in as `None`, not written as an
+                // `if let` here: c07 and c08 of the 12 KK references have no such image at all, and the
+                // invariant has to be assertable on both halves in one place.
+                crate::clothes_texture::attach_detail_normal(
+                    &mut part.shader_textures, &mut part.runtime_textures,
+                    "_NormalMapDetail", body_normal_detail_png.as_deref(), detail_wrap);
             part.normal_detail = body_normal_detail_png;
         }
         if let (Some(card), Some(part)) = (parsed_card.as_ref(), session_parts.last_mut()) {

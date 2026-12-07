@@ -7788,6 +7788,92 @@ fn the_body_detail_normal_slot_is_flagged_for_the_bytes_the_producer_stores() {
         "the name-family rule does not claim this slot, which is why it must not decide its flag");
 }
 
+/// **The body detail normal's slot and its record go in together, or neither.** All of `9af22bc0d` was
+/// those two statements written apart: the slot reached UE through `KKRuntimeMaterial.cpp:321`'s generic
+/// loop, whose default is `Linear=false`, so a missing record declared un-encoded bytes as sRGB.
+///
+/// Asserted on the function the landing calls, and on the two maps rather than a `SessionPart`, so the
+/// invariant does not depend on anyone remembering to write two statements, and the gate runs in the
+/// ordinary test pass instead of only through a card open.
+///
+/// **And the other half of the conjunction: no image, neither of them.** Not a universal "every body
+/// gets the slot" -- the domain is "the consumer samples it *and* upstream produced the image", and c07 /
+/// c08 of the 12 KK references fail the second conjunct (no `_NormalMapDetail` line anywhere in their
+/// log). A universal assertion would be red there for a reason that is not the program's.
+///
+/// Reverse arms (2026-12-08): delete either statement in `attach_detail_normal` => FAILED naming the
+/// missing half; drop its `let Some(png) = png else { return }` => the no-image case writes a slot and
+/// the second half goes red (`EXIT=101` each).
+#[test]
+fn the_body_detail_normal_slot_and_its_record_go_in_together() {
+    let attach = |png: Option<&[u8]>| {
+        let (mut slots, mut rec) = (std::collections::BTreeMap::new(), std::collections::BTreeMap::new());
+        crate::clothes_texture::attach_detail_normal(&mut slots, &mut rec, "_NormalMapDetail", png, 2);
+        (slots.get("_NormalMapDetail").cloned(), rec.get("_NormalMapDetail").copied())
+    };
+    let (slot, record) = attach(Some(b"png"));
+    assert_eq!(slot.as_deref(), Some(&b"png"[..]),
+        "with an image: the bytes must reach the slot every skin recipe samples, not only the dedicated \
+         field that UE binds as `_NormalDetail`, a name no binding table declares");
+    assert_eq!(record, Some([1, 2, 2, 0, 0]),
+        "and its record must say linear (srgb=0) with mip_policy=0: these bytes were never gamma-encoded, \
+         and without a record the generic loop at KKRuntimeMaterial.cpp:321 calls them sRGB");
+    assert_eq!(attach(None), (None, None),
+        "with no image: neither the slot nor a record -- a record for bytes that were never sent is the \
+         same half-written pair as `9af22bc0d`, pointing the other way");
+}
+
+/// **No shader-family gate at the body landing, and no `tex_slots` gate either.** Both were tried and
+/// both are wrong, so this guards the call site where either would drift back in.
+///
+/// - `is_kkuss_shader || is_kkuts_shader` was ours, not the original's: KK `ChaControl.cs:4892` / KKS
+///   `:4807` set this slot unconditionally (`ChangeTexture` is plain `mat.SetTexture`) and let Unity drop
+///   it where the shader has no such property. The list covered 2 of the 12 binding tables with a sampler
+///   row for the slot, and missed `KoikanoSkinBindings.inl:70`, which is the body on these cards.
+/// - asking the material's own declaration reads `tex_slots`, which keeps only the `m_TexEnvs` entries
+///   whose texture resolved (`unity.rs:4026`) -- and this property is unassigned in the authored material
+///   precisely because the original assigns it at runtime. Measured: 0 of 4242 body landings admitted.
+///
+/// A source scan, because what is being guarded is the absence of a condition, which no value can show.
+/// It fails loudly when it cannot find what it parses rather than passing quietly.
+///
+/// Reverse arms (2026-12-08): put either gate back around the call => FAILED naming the term it found
+/// (`EXIT=101` each).
+#[test]
+fn the_body_detail_normal_landing_has_no_shader_family_gate() {
+    let src = std::fs::read_to_string("src/extract.rs")
+        .expect("the scan must read its own source, else its silence means nothing");
+    let anchor = src.find("attach_detail_normal(")
+        .expect("unresolvable: the body landing no longer calls attach_detail_normal, so this scan cannot \
+                 say whether a gate came back -- widen it or look by hand");
+    // The call's own statement plus everything back to where the landing starts preparing it: a gate
+    // would have to live in there to narrow this landing.
+    let open = src[..anchor].rfind("let detail_wrap =")
+        .expect("unresolvable: the landing's `let detail_wrap` moved, so the window this scan checks is \
+                 not the gate's window any more -- re-anchor it");
+    let window = &src[open..anchor];
+    // Comments are stripped first: this window *explains* both rejected gates by name, and a scan that
+    // read its own explanation as the thing it forbids would be red for the wrong reason -- which costs
+    // exactly as much as being green for the wrong reason.
+    let code: String = window.lines()
+        .map(|l| l.split("//").next().unwrap_or(""))
+        .collect::<Vec<_>>().join("\n");
+    for term in ["is_kkuss_shader", "is_kkuts_shader", "material_declares_texture", "tex_slots"] {
+        assert!(!code.contains(term),
+            "the body detail normal landing must not be gated: found `{term}` in the code between the \
+             bytes and the attach. The original has no such test, and both gates tried here were measured \
+             wrong.\n{code}");
+    }
+    // The scan's own denominator, twice: the raw window has to span the landing (an anchor pair that
+    // collapsed would pass every assertion above), and the stripped code has to still hold the `if let`
+    // it anchored on (a strip that ate everything would too).
+    assert!(window.len() > 200,
+        "the window between the `if let` and the attach is only {} bytes, so these assertions prove \
+         nothing -- re-anchor the scan", window.len());
+    assert!(code.contains("detail_wrap"),
+        "stripping comments left no code to scan, so a gate could hide in what was removed:\n{code}");
+}
+
 /// **Who writes `_DetailNormalMapScale` last, and what they write.**
 ///
 /// This test was first written claiming the delivered value is the card's own
