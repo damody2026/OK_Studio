@@ -14551,3 +14551,23 @@ A 線，`c4fd786d8`／`4ce3a35cc`（本機，未 push）。
 
 **裁決**：⑥(a) 放行。而它順帶答出一半的那一句——索引裡是 `kks_decomp/*` ⇒ 那座庫從 KKS 樹轉的（**推**），而 `oklib.json` 只有 `{format, version}`、**不記來源樹** —— 很可能就是 (a) 的一部分：逐代查找需要知道「這座庫是哪一代」，而今天只能從內容推。若要補來源代進 `oklib.json`，條件是**可選欄位＋今天的推法當 fallback＋舊庫不必重建**（三棵樹的庫都是本機轉的，強制重建會同時打到別組）。
 
+
+## 一之二百零三　⑥(a)：那個子樹在轉換時不在那棵樹裡；而 `game` 欄位早就存在，我那個 fallback 條件被撤回
+
+A 線讀完兩件，**沒落刀**。
+
+**① 為什麼同一次轉換沒記下 `default.xml` —— 不是規則排掉的。** `oklib_convert.rs:35-41` 的 `walk` 對**每一個**走到的檔案都 `gamefs::metadata`（Record 模式留一筆 `Present(len)`）；`:57-58` 另外把**所有 `abdata/` 以外的 `.xml`／`.cfg`／`.csv`／`.txt`／`.png`** 整個 `gamefs::read` 讀進來；`:54` 的走訪清單裡**有** `kks_decomp/plugins` ⇒ 那個檔本來就落在讀取規則裡。而索引裡 `kks_decomp/plugins/...` 有 **60 筆**（走訪確實跑過那棵樹），`kks_plugins`／`kks_materialeditor`／`default.xml` **一筆都沒有、連 metadata 都沒有**；再加上 Record 模式連**不存在**的檔都會記一筆 `Entry::Missing`（`gamefs.rs:1200-1207`）⇒ **不是「讀了沒記」，是那個子樹在轉換時不在那棵樹裡**。
+
+⇒ **(a) 的答案：不必動 manifest、不必改規則，重轉一次就有 —— 條件是轉換用的那棵樹底下 `kks_decomp/plugins/KKS_Plugins/` 存在。** 而這台機器上那個檔在 `D:\KoikatuSunshinezz\kks_decomp\...`，**不在遊戲根目錄底下**，而轉換走的是 `game.join("kks_decomp/plugins")` ⇒ **就算現在重轉也不會有**。而 **KK 那一代按構造拿不到**：`:54` 的清單**沒有 `kk_decomp/plugins`** ⇒ 那一半要改程式。**今天第三個同形**（ME 清單只建 KKS 路徑／`_rimV` 只找 KKS bundle 名／轉換只走 `kks_decomp`）⇒ 寫進 AGENTS：維護一張「按代分叉的清單」，修一處時整張表走一遍。
+
+**② `game` 欄位早就存在，而「推」是被明文禁止的 fallback。** `oklib.rs:2217 library_game()` 讀 `oklib.json` 的 `game`（`"kk"`／`"kks"`），由 **`convert`** 寫（`note_library_game()`，`:2226`），doc 明寫「a library built before it existed has no field, so the answer is None — **undeterminable, never a guess**」。⇒ 我給的三個條件裡，**可選欄位**與**舊庫不必重建**本來就已經滿足（`None` 就是答案，不是錯誤），而**第三個「今天那個推法當 fallback」正是那個設計刻意拒絕的事** —— A 線撤回它自己的提法，而我那個條件跟著撤回。我們這座庫沒有 `game` ⇒ 它建在那個欄位之前 ⇒ 它的代是 **None（未定）**，不是 KKS。**也不要手寫那一行 json 補上**：消費者是「外來卡」判定（`:2237`，一座庫只裝一個遊戲的原版資料）⇒ **寫錯一個代比沒有更糟**，它會開始拒對的卡或收錯的卡；它應該由 `convert` 寫，跟著重轉一起來。
+
+**③ 把 1 與 2 綁在一起的後果（最要緊的一句）**：就算把 KKS 的 `default.xml` 記進庫，一座 **KKS** 庫回答的是 KKS 那 **41** 條，而一張 **KK** 卡要的是 KK 那 **23** 條（`Koikano/main_skin` 在 KKS 清單裡、KK 清單裡沒有）⇒ **「補進庫」本身不足以讓出貨路徑上的閘門正確**：還要知道這張卡和這座庫是不是同一代，而那正是 `game` 欄位（今天 None）⇒ 兩件要一起排，否則閘門從「空的」變成「**用另一代的清單作答**」，而後者更難發現。
+
+**裁決（⑥ 停在這裡，寫成有界的殘餘風險）**：
+
+- **不重轉基礎庫**。三棵樹各自本機轉，重轉打到 C 與 F 兩組，而換來的是一座仍然缺條件的庫（這台機器上 decomp 樹不在遊戲根底下）⇒ 成本與收益不成比例。
+- **落那一行**（`oklib_convert.rs:54` 加 `kk_decomp/plugins`），而**提交訊息要明寫它今天沒有效果**：只在下一次轉換生效，而且還要那棵 decomp 樹在遊戲根底下。它修的是「按構造拿不到」那一半，不是症狀。
+- **出貨路徑那個閘門今天是空的，寫成有界的殘餘風險，三個條件並列**：①基礎庫沒有任一代的 `default.xml`（量到）②庫的 `game` 是 None（量到）③這台機器上 decomp 樹不在遊戲根底下（量到）⇒ 而 (b) 已經讓它**出聲**（進使用者看得到的那份清單，說「was accepted without checking」）⇒ 從「安靜地接受任何 shader」變成「說出來的接受任何 shader」，那是今天可以停的地方。
+- `SESSION_CACHE_REVISION` 照 A 線初判**不動**（清單只決定接不接受 ME 換 shader，而那個答案錄在卡內 pack）；既有 OK 卡不受影響、不必 remake。
+
