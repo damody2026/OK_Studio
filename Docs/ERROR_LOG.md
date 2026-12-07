@@ -17243,3 +17243,98 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
   - 12-04 的仪器 `OK_KKUTS_DEBUG`（`KKRuntimeSharedMaterial.cpp:523-542`，`OKKKUTSDebugParent`）**只替换 `M_KKUTS`**，不替换 KKUTSItem 的 parent ⇒ 半径图那一套目前到不了 c06 的新 recipe。
   - c06 的 ME 身体只带 `detailmask`、`normalmap`、`normalmapdetail` 三张（`not_asked_for=normalmapdetail`），**没有 `normalmapformatcap`**。所以 12-04 那个推手（ME 的 ForMatCap）在 c06 上不一定存在。
 - 机制未配。
+### 帐本 一之二百五十二：袜子卡的筛，以及 KKUTSItem 逐槽表（第 3 步，纯读，F 树 HEAD 263871693）
+
+**R5 袜子卡的筛**
+- 筛法：对那 25 张，HEAD 的 ok-extract `--oklib strict-check` 加 `OK_TEXSET=1`，只读 **第一次打开那一段**（outfit 0 全穿着，在第一行 `OKPROGRESS` 之前；依据 `oklib.rs:3313-3323` 的回圈顺序）。
+- 三个条件：
+  - 那一段有 `OKTEXSET-SLOTS … name=o_thihisocks_thigh_L` 或 `_R`；
+  - 身体的 `OKTEXSET-FIELDS 0 role=body` 里 `_NormalDetail` 不是 `none`；
+  - 结束码 0。
+- 结果（`Saved/Tests/R5_SockFilter.tsv`，log 在 `Saved/Tests/R5_SockFilter/`）：25 张结束码都是 0。
+  - **2 张通过**：C026（L、R 各 1）、C055（只有 L）。
+  - 其余 23 张的 thigh 部件只出现在别套服装。
+  - 第三个条件 25/25 成立：身体都有 detail normal（C073 只有 175 bytes）。所以真正筛掉卡的只有 outfit 0 那一条。
+- 活性：C026 的第一段同时印出了 L、R 两行；全服装扫描里有 thigh 的卡，在这一段印出 0 行。两种结果都出现了。
+- 拍：按裁决延到下一次本来就要建置的那一轮，用 C026。
+
+**第 3 步：KKUTSItem 读到的版本**
+- 产生器：`Tools/generate_runtime_kkuts.lua:12` 是 `abdata/chara/kkutsitem.unity3d`、pass 2、blob 12。它从 `<game>/mods` 下第一个 `*KKUTS*.zipmod` 读（`:57-69`）。`.inl` 只写 shader 名，没写是哪一个 zipmod。
+- 参考那台：`F:\Koikatsu\Koikatsu1\Koikatu\mods`。扫了 86 个 zipmod 的 `manifest.xml`，**只有一个**注册 `KKUTSitem`：`[nHaruka] KKUTS v2.3.zipmod`（830,538 bytes，sha256 前缀 B177E95766223044，`chara/kkutsitem.unity3d`）。
+- KKS 那台：`[Pizdatyi] KKUTS 2.5.1B.zipmod`（535,940 bytes，A9F8AA8502F89865）。
+- 用产生器同一套读法（scratch 脚本，不写 Source）从两个 zipmod 各取 pass 2 blob 12 的像素 DXBC：
+
+| 来源 | KKUTSitem sha256 | KKUTS sha256 |
+|---|---|---|
+| nHaruka v2.3（参考那台） | a22134dd80658a60… | a22134dd80658a60… |
+| Pizdatyi 2.5.1B（KKS） | a22134dd80658a60… | a22134dd80658a60… |
+| 我们 `KKUTSItemProgram.inl:1` | a22134dd80658a60… | `KKUTSProgram.inl:1` 相同 |
+
+- 正控：同一支读法给 KKUTSalpha、hair、eye、eyew 的 sha 各不相同（9d05…／82ad…／dda2…／ac30…）。
+- ⇒ **不是「我们手上是另一版」**：两代 zipmod、两个 shader 名的这个 blob 逐位相同，和我们移植的相同。两份 `.inl` 程式本体 688 行、0 行不同。
+- **KKUTS 与 KKUTSItem 在我们这侧的差别只在属性表**（Bindings 逐行比，CBSize、Uniforms、Textures 都相同）：
+  - `_HighColor_Power`：KKUTS 0.2，Item **0.0**（`KKUTSItemBindings.inl:213`）；
+  - `_Is_SpecularToHighColor`：0.2 → **0.1**（`:214`）。两者都在 uniform 表里（`:30`、`:31`）；
+  - Item 另外多出 AngelRing 那 7 个属性，不在 uniform 表、不进这个 blob。
+- 版本限定：参考那台**跑的是哪一个 keyword 变体，没读**。这个 pass 有 4 个 ForwardBase 变体：
+  - blob 12（DIRECTIONAL）——我们移植的这个；
+  - blob 13（加 `SHADOWS_SCREEN`，sha 32b5…）；
+  - blob 14、15（`_EMISSIVE_ANIMATION`）。
+  - 参考开着阴影时预期走 13，与无阴影画风那个排除项同一件，没量。
+
+**第 3 步：逐槽表**（槽表逐字取自 `KKUTSItemBindings.inl:146-173`，与上面两个 zipmod 用同一读法读出的那张逐字相同）
+
+读法：
+- 第三栏是 sampler。`-1` 不是「没绑 sampler」：程式里那个槽的取样借别人的 sampler（下表「借」栏，从 `KKUTSItemProgram.inl` 的 `TextureN.Sample(SamplerM` 逐个读出）。`KKNativeSkin.cpp:97` 只替换 ≥0 的，借用的照原样留着。
+- 26 个槽在程式里**全部被取样**（26 个 `Sample`／`SampleLevel` 调用加上 t19 的另外两次，共 28 次）。
+- 未绑的槽：`KKNativeSkin.cpp:81-90` 用 `Slot.Default` 造 1×1。
+  - `white` → 白，`bump` → (128,128,255,128)，`gray` → 灰，**其余（含 `black`、空字串）→ 全 0**；Dim 3 → 全 0 的 volume。
+  - `Slot.Default` 来自 `KKRuntimeSharedMaterial.cpp:103`：先设 `white`，**同一行就被属性表的 `DefaultTexture` 覆写**；只有属性表里没有的槽才留 `white`。
+- c06 的绑定是 **⑤ 那一组图的状态**：
+  - Rust 用 E2 那支 CLI 的 log（`Saved/Tests/R5_E2cli/f95631f2a/c06.log`）；⑤ 的 diff 只改 `accessories.rs` 的 shader 闸门，不动贴图集合（**读 diff 推的，没在 ⑤ 上量**）。
+  - UE 端是 F 树 HEAD：④ 的 UE 那一半不在 F 树。
+  - 槽名对应走 `KKRuntimeSharedMaterial.cpp:396`：只收名字在 layout 里的。所以 field `_NormalDetail`（`KKRuntimeMaterial.cpp:325`）是死名字、被丢掉；`_RampG` 也不在这张表。
+- 参考栏来自 `Saved/Tests/KKTexInfo1208/Card01.texinfo.tsv`（= c06，`cards.tsv` 第 1 行）与 `KKTexInfo1208b/Card02.texinfo.tsv`（也是 c06）。那个探针**只读了 7 个槽**；其余写「未读」。
+
+| 槽 | 名字 | sampler | c06 在我们这侧 | 未绑时的预设（行号） | 参考（c06，KKUTSitem） |
+|---|---|---|---|---|---|
+| t0 | `_1st_ShadeMap` | s1 | 未绑 | white（Bindings:183） | 未读 |
+| t1 | `_ShadingGradeMap` | s3 | 未绑 | white（:206） | 未读 |
+| t2 | `_2nd_ShadeMap` | s2 | 未绑 | white（:187） | 未读 |
+| t3 | `_Set_HighColorMask` | s5 | 未绑 | white（:218） | 未读 |
+| t4 | `_HighColor_Tex` | s4 | 未绑 | white（:210） | 未读 |
+| t5 | `_Set_RimLightMask` | s6 | 未绑 | white（:234） | 未读 |
+| t6 | `_NormalMapForMatCap` | s8 | 未绑（CLI：`_NormalMapForMatCap MISS`） | bump（:246） | null |
+| t7 | `_MatCap_Sampler` | s7 | 未绑 | black ⇒ 全 0（:237） | null |
+| t8 | `_Set_MatcapMask` | s9 | 未绑 | white（:251） | null |
+| t9 | `_Emissive_Tex` | s10 | 未绑 | white（:263） | 未读 |
+| t10 | `unity_ProbeVolumeSH` | s0 | 未绑 | Dim 3 ⇒ 全 0 volume（KKNativeSkin:84/88） | 未读 |
+| t11 | `_overtex1` | s11 | 未绑 | black（:297） | 未读 |
+| t12 | `_overtex2` | **-1 借 s12**（`_overtex3` 的） | 未绑 | black（:299） | 未读 |
+| t13 | `_overtex3` | s12 | 未绑 | black（:301） | 未读 |
+| t14 | `_Texture2` | **-1 借 s14** | 绑：shader_textures 132,690 B，512²，srgb=1 | black（:322） | 未读 |
+| t15 | `_Texture3` | **-1 借 s14** | 绑：shader_textures 448,389 B，512²，srgb=0，filter=2 | bump（:323） | 未读 |
+| t16 | `_MainTex` | s13 | 绑：part png 504,551 B，2048²，srgb=1 | white（:179） | RT 2048² rt_sRGB=True |
+| t17 | `_NormalMap` | **-1 借 s14**（`_NormalMapDetail` 的） | 绑：field，ME override（卡内 492,396 B → 送出 551,546 B，1024²）；**无纪录 ⇒ Linear ⇒ srgb=0**；身体这个落点没有 sRGB 决定（`clothes_texture.rs:914-918`） | bump（:191） | **RT 1024² rt_sRGB=True**（ME；R=255、G 均值 187.5） |
+| t18 | `_AlphaMask` | **-1 借 s14** | 未绑 | white（:305） | 未读 |
+| t19 | `_DetailMask` | **-1 借 s13**（`_MainTex` 的，3 次取样） | 绑：field，ME 84,239 B；无纪录 ⇒ srgb=0 | black（:303） | **RT 512² rt_sRGB=True**（ME） |
+| t20 | `_NormalMapDetail` | s14 | 绑：shader_textures 56,973,485 B，4096²，srgb=0（E2 的那份；field `_NormalDetail` 是死名字） | bump（:302） | **RT 4096² rt_sRGB=True**（ME） |
+| t21 | `_ColorMask` | **-1 借 s13** | 未绑 | black（:336） | 未读 |
+| t22 | `_liquidmask` | **-1 借 s13** | 绑：shader_textures 75,232 B，512²，srgb=1 | black（:321） | 未读 |
+| t23 | `_LineMask` | **-1 借 s13** | 绑：field 31,985 B，Linear | black（:304） | 未读 |
+| t24 | `_RampGx` | **-1 借 s13** | 未绑 | white（:295） | 未读 |
+| t25 | `_NormalMask` | **-1 借 s13** | 未绑 | black（:332） | 未读 |
+
+- 分母：26 槽 = 8 绑 + 18 未绑；sampler 15 个自有、11 个借（借 s12 一个、s13 七个、s14 四个），与 12-04 的「26 槽里 11 个」一致。
+- **matcap 那一族在两侧都关着**（读到的，不是推的）：
+  - 参考 c06：`_MatCap`=0、`_Is_NormalMapForMatCap`=0、`_BumpScaleMatcap`=1、`_BlurLevelMatcap`=0、`_Is_BlendAddToMatCap`=1、`_Is_LightColor_MatCap`=1、`_Tweak_MatcapMaskLevel`=0、`_Inverse_MatcapMask`=0、`_Rotate_MatCapUV`=0、`_MatCapColor`=(1,1,1,1)。
+  - 我们的属性表预设逐个相同（Bindings:236-253），CLI 对 `_MatCap`／`_Is_NormalMapForMatCap`／`_Rotate_MatCapUV` 印 `(absent)` ⇒ 用预设。
+  - 「`_MatCap`=0 是不是在这个程式里把 matcap 项整个乘掉」**没读程式，未判**。
+- **跨实作的比法**：参考栏是 Unity 材质上那个物件的旗标（RenderTexture 的 rt_sRGB），我们这栏是送给 UE 的槽旗标加位元。
+  - 两边**不能逐值比**；要比的是 shader 拿到的值，那需要参考侧把 RT 读回来（`dumpstats` 只有 `_NormalMap`、`_MainTex`、`_NormalMapDetail` 三张）。
+  - 跨实作的 fnv 不比。
+- 只列、不配机制的几格：t17、t19、t20 三张 ME 贴图，参考是 sRGB 的 RT，我们送 srgb=0、位元未解码（t17 按 `clothes_texture.rs:914-918` 读；t19、t20 照旗标）。这几格在 ⑤ 之前（Forge main_skin）也是同一批位元，⑤ 换掉的是程式。
+
+**这张表的封闭性**
+- 我们这侧是封闭的：26 槽全列，加上 uniform 表 105+5+46+3+12+7 个 vec4，加上卡片的 ME float。
+- 参考栏 26 槽里只读了 7 个，**表没有封闭**。要封闭，下一步是参考探针把 26 个槽都读出来。不必建置我们这侧，要跑一次参考 KK。
