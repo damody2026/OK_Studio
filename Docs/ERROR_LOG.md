@@ -17575,3 +17575,22 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - ⇒ 这一格同时碰到阴影与高光两类项。**三个症状照旧不配归属**：强度没量，`:321` 那一项还和 XML 预设那一格叠在一起。
 
 **R3 替换实验：这一趟没做，按裁决排最后。** 现在可以把两个成因各当一臂：XML 预设一臂（11 个值一起），`_DetailMask` sRGB 一臂。登记要先写 null 预期：高光与边缘光那三个、`_rimpower`、`_rimV` 被闸门乘掉。
+
+### 帐本 一之二百六十四之一：`_DetailMask` 那一刀的拍前登记（落刀前提交）
+
+- **刀**：`extract.rs` 身体 ME 贴图回圈（`ME_BODY_SLOTS` 的 `detailmask` 那一支）。原本是 `runtime_textures.remove("_DetailMask")`，改成 `mark_material_editor_texture(mesh, "_DetailMask")`（同族已经做对的那一支）。`linemask`、`alphamask` 不在这一刀。
+- **守门**：
+  ① 带 ME `detailmask` 的身体，那个槽有纪录且 srgb=1；
+  ② shader 看到的值与参考一致（`OK_MATERIAL_BINDING_AUDIT` ＋ `srgbcmp.lua`，c06，旗标 1 时 decode 后比，预期差 ≤1/255）；
+  ③ 反面臂：把标记改回 `remove` ⇒ ① 必须 FAILED。
+- **两个量测组态**：
+  - (H) F 树 HEAD 对 HEAD＋刀：12 张，`kk_reader_shots --views full,head,torso --k 1000`，用 `r5.lua regions` 的登记框，位移写定在 `R5_Before1` 上；
+  - (P) ⑤（babfb12a8）对 ⑤＋刀：只拍 c06，`r5.lua c06split` 的胸部框 `{690,380,910,560}` 与框的其余部分，dy=−134。改前用现成的 `R5_P5`。
+- **逐症状预期（P，c06，胸部框）**：
+  - **过曝白斑**：`DM.x` 进高光项，而我们送的是没 decode 的、偏亮的值 ⇒ 预期胸部框**离参考变近**：raw 与 hp 都比 `R5_P5` 的 7.006／2.663 小，而且超过底（B1 对 B2 的 0.001）。不变 ⇒ 这一刀不碰白斑。
+  - **硬边**：**没有候选，不认领**。不论变不变，都不拿这一刀解释硬边。
+  - **乳晕明暗**：`1 − DM.y/z/w` 进阴影项 ⇒ 预期会变，**方向不登记**。
+- **对照（H）**：
+  - c07、c08、c12 没有身体 ME `DetailMask` ⇒ 预期**在底内**（区域 raw 差 ≤0.015），不在底内就是这一刀碰到了不该碰的东西。
+  - c01–c06、c09–c11 这 9 张有 ⇒ 预期**超出底**；方向不登记，因为 HEAD 的身体配方各不相同。
+- **null 预期**：mip>0 不量；`:321` 那一项在 (H)（ForgeSkin／KKUTS）与 (P) 都被 `_DetailMaskScale`=0.5 打开，它的贡献和高光、阴影两项分不开，**不单独认领**。
