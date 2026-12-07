@@ -14648,3 +14648,18 @@ A 線 `6abad6e8d`（本機；本輪共六筆 `296ae12de`／`c79a6c79a`／`c2d07c
 
 **下一件（A 線手上空了，c08 四列與 c06 一列等 B 線）**：**把 ok-extract 這一側所有「我們答不出來／我們少問了一次」的狀態走一遍，確認每一種都進得了使用者看得到的那份清單，帶分母。** 這直接服務結案條件的另一半（「讀卡器有把缺的 GUID 列出來」），而今天這一輪自己又加了至少三種新狀態（`was accepted without checking`、扣住清單、目錄 miss）；而最早那一條規矩的來由正是「一條『我們少問了一次』的缺陷，在缺 GUID 清單上和一個完好的開卡長得一模一樣」。
 
+
+## 一之二百零九　c08 的參考載進去了 ⇒ `SkinPlus` 那一列要改扣住；c06 無參考值；重拍釘在 `735be849a`
+
+B 線（F 樹本機未推）：`004d84613`（c08）、`a52752e29`（c06）、`a53e14184`＋`0241c33ce`（重拍與報告）。
+
+**① c08：參考 KK **載進去了**。** `cf_m_mayuge_00`／`cf_m_sirome_00`／`cf_m_eyeline_kage` ＝ `xukmi/EyeWPlus`，`cf_m_eyeline_00_up` ＝ `xukmi/SkinPlus`，而 `KKGI1204` log 裡**沒有這兩個 shader 的載入失敗** ⇒ 落在登記的第二支：**我們退回 Forge 是離開參考**。A 線那 4 列 `EyeWPlus` **維持扣住**。旁註：`cf_m_eyeline_down` 沒有 ME 行、留在 Forge `toon_eyew_lod0`；`hitomi` 因材質名不符（卡片 `cf_m_hitomi_L_00` 對 renderer `cf_m_hitomi_00`）沒換。B 線同時更正自己：c07／c08 那「0 行」的意思是**「卡片要求了、參考載進去了」**，不是「沒有要求」。
+
+**⇒ 而這一筆同時推翻 (A) 裡已經落地的一列。** `xukmi/SkinPlus` 當時的理由是「它是刻意 gate out 的未整合 shader，我們把名字原樣寫進材質 ⇒ 與參考無關，今天就是錯的」——那句話只支撐 **(i) 寫一個沒有配方認得的名字是錯的**，**不支撐 (ii) 退回 `toon_eyew_lod0` 是對的**，而 (ii) 現在被推翻 ⇒ **那一列要從「已拒絕」改成「扣住」**（refusals 7 → 6），並和 `EyeWPlus` 併成同一條：**我們缺 `xukmi/EyeWPlus` 與 `xukmi/SkinPlus`，而參考畫得出來**——那是一條真缺口，不是 fallback 選哪一個的問題。寫進 AGENTS：一個「不需要參考背書」的理由通常只支撐那一刀的一半。
+
+**② c06 的 `_rimV`：無參考值，三支都不歸。** 參考 `matfloats` 只錄 `_GI_Intensity`、`_DetailNormalMapScale`，**整份 0 個 rim**；`cf_m_eyeline_kage` 是 `cf_O_eyeline` 第 1 槽、`Shader Forge/main_alpha`（只讀到名字，沒從它推）。要拿到值：`KKCardShot.cs` 的 `matfloats` 加 `_rimV` 欄（**帶一個已知宣告 `_rimV` 的材質當活性對照**），對 c06 跑一趟 KK —— 沒做。A 線那一列照舊退出來、只留出聲的線。
+
+**③ 重拍釘在 `735be849a`**，而 F 樹**沒有** A 線這三刀（`git log -S "KK_Shaders.unity3d" -- Tools/ok-extract` 0 筆；`735be849a..HEAD` 只有 Docs）⇒ `6ac052473`／`c4fd786d8`／`6abad6e8d` 都不在那一趟裡；報告把眼線／牙那 6 個部件列為「不可比」、不歸到任何一刀。**釘 commit 這件事做對了**，否則那幾張的差異會被歸錯。
+
+**未讀**：我們這一側 c08 那幾個部件畫成什麼（那份 dump 沒按卡分段）——而它決定那條缺口的大小。
+
