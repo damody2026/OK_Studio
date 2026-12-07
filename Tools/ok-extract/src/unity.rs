@@ -1435,17 +1435,24 @@ fn clothes_blend_shape_defs_unity<B: BundleInput + ?Sized>(
     Vec::new()
 }
 
-pub fn prefab_node_names(bytes: &[u8], prefab_name: &str) -> std::collections::HashSet<String> {
+/// The value is a `BTreeSet`, not a `HashSet`: it is **recorded** (`memo_bytes`), and a `HashSet`'s iteration order
+/// comes from a `RandomState` seeded once per process, so the same exe converting the same bundle wrote a different
+/// record every time -- seven converts, seven lengths and seven hashes (2026-12-08). The set's members were identical
+/// every time (568, set difference 0 over four processes) and both callers ask it with `contains`, so no answer ever
+/// changed; what varied was the bytes, and that is enough to make a library product unusable as an identity (each
+/// record is LZ4-compressed on its own, `Store::put_raw`, so a different order is a different compressed length).
+/// `TexDirectory`/`PrefabDirectory` already use `BTree*` for this reason.
+pub fn prefab_node_names(bytes: &[u8], prefab_name: &str) -> std::collections::BTreeSet<String> {
     crate::oklib::memo_bytes(bytes,"prefab_node_names",prefab_name,||prefab_node_names_unity(bytes,prefab_name))
 }
 /// [`prefab_node_names`] for a caller that must not guess: the same query and key, `None` when the model was recorded
 /// without it (accessory models before 2026-11-19 only had it for clothes). The property editor asks this for an
 /// accessory's `N_move2` (`ChaControl` `objAcsMove[slot,1] = FindLoop("N_move2")`).
-pub fn prefab_node_names_recorded(bytes: &[u8], prefab_name: &str) -> Option<std::collections::HashSet<String>> {
+pub fn prefab_node_names_recorded(bytes: &[u8], prefab_name: &str) -> Option<std::collections::BTreeSet<String>> {
     crate::oklib::memo_bytes_recorded(bytes,"prefab_node_names",prefab_name,||prefab_node_names_unity(bytes,prefab_name))
 }
-fn prefab_node_names_unity(bytes: &[u8], prefab_name: &str) -> std::collections::HashSet<String> {
-    let mut names = std::collections::HashSet::new();
+fn prefab_node_names_unity(bytes: &[u8], prefab_name: &str) -> std::collections::BTreeSet<String> {
+    let mut names = std::collections::BTreeSet::new();
     let Ok(bundle) = load_bundle_unbounded(bytes.to_vec()) else { return names; };
     let want = prefab_name.to_ascii_lowercase();
     let want_trim = prefab_name.trim_start_matches("p_").to_ascii_lowercase();

@@ -8653,3 +8653,36 @@ fn diag_prefab_node_names_order() {
         println!("DIAGNAME {i} {name}");
     }
 }
+
+/// A **recorded** query must answer with an ordered set. `prefab_node_names` answered with a `HashSet`, whose
+/// iteration order comes from a `RandomState` seeded once per process, and every record is LZ4-compressed on its own
+/// (`Store::put_raw`) ⇒ the same exe converting the same bundle wrote a different length and a different hash every
+/// time (2026-12-08: seven converts, seven of each; the members were identical every time, 568 with set difference 0
+/// over four processes). This is a source scan on purpose: inside one process the seed is fixed, so **no value
+/// assertion can see this defect** -- the thing that is wrong is the declared container.
+#[test]
+fn the_recorded_prefab_node_names_answers_with_an_ordered_set() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/unity.rs");
+    let src = std::fs::read_to_string(path).unwrap();
+    // Comments are stripped first: the paragraph above explains the very thing this scan forbids, and a scan that
+    // reads its own explanation as the defect is as worthless red as it is green.
+    let code: String = src.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+    let mut checked = 0;
+    for sig in ["fn prefab_node_names(", "fn prefab_node_names_recorded(", "fn prefab_node_names_unity("] {
+        let at = code.find(sig).unwrap_or_else(|| panic!("the scan did not find `{sig}` -- its silence means nothing"));
+        let head = &code[at..code[at..].find('{').map(|o| at + o).unwrap_or(code.len())];
+        assert!(head.contains("BTreeSet"),
+            "`{sig}` must answer with a BTreeSet: a HashSet's order is per-process and every record is compressed on \
+             its own, so the same input wrote a different record every convert\n{head}");
+        assert!(!head.contains("HashSet"), "`{sig}` still names HashSet in its signature\n{head}");
+        checked += 1;
+    }
+    assert_eq!(checked, 3, "all three (the two wrappers and the one that computes it) have to be checked");
+    // The set the body builds, not just the signature. `seen` stays a HashSet on purpose (it is never serialized),
+    // so this anchors on the binding that is returned.
+    assert!(code.contains("let mut names = std::collections::BTreeSet::new();"),
+        "the set `prefab_node_names_unity` fills has to be the ordered one");
+    // The scan's denominator: the file it read has to be the one with that walk in it.
+    assert!(code.contains("load_bundle_unbounded") && code.len() > 100_000,
+        "the scan read {} bytes of {path} -- too little to hold the walk, so its silence means nothing", code.len());
+}
