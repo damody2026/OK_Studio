@@ -266,6 +266,9 @@ EKKRuntimeMaterialRecipe OKRuntimeSharedMaterialRecipe(const FKKRuntimeMaterialP
   if(AdditionalShader.Equals(TEXT("KKUSSalpha"),ESearchCase::IgnoreCase))return EKKRuntimeMaterialRecipe::KKUSSAlpha;
   if(AdditionalShader.Equals(TEXT("KKUSShair"),ESearchCase::IgnoreCase))return EKKRuntimeMaterialRecipe::KKUSSHair;
   if(AdditionalShader==TEXT("Shader Forge/toon_eyew_lod0"))return EKKRuntimeMaterialRecipe::ForgeEyeWhiteLod;
+  // Material Editor's xukmi/EyeWPlus (Vanilla Plus 1.3.1) by its own program, not the Forge eye white it replaces
+  // (ambient _CustomAmbient, One/Zero). Only that name: EyewPlusTess also displaces and is not this program.
+  if(AdditionalShader.Equals(TEXT("xukmi/EyeWPlus"),ESearchCase::IgnoreCase))return EKKRuntimeMaterialRecipe::XukmiEyeWhite;
   if(AdditionalShader==TEXT("DA/Chara/Oil Painting"))return EKKRuntimeMaterialRecipe::OilPainting;
   if(AdditionalShader==TEXT("BetterMatcap"))return EKKRuntimeMaterialRecipe::BetterMatcap;
   if(AdditionalShader.Equals(TEXT("KKUTS"),ESearchCase::IgnoreCase)||AdditionalShader.Equals(TEXT("KKUTS_Tess"),ESearchCase::IgnoreCase))return EKKRuntimeMaterialRecipe::KKUTS;

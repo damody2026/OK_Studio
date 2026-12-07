@@ -16628,3 +16628,44 @@ d = dist(改前) − dist(改后)，负 = 改后更远。数字是 raw，括号�
   - 编辑器行程的结束码是 0，所以判读靠那一行，不靠结束码。
 - 这一臂量的是编辑器（未 cook）路径的检查；cook 过的街区套件上没跑，手上没有街区 stage。
 - 临时根已删。
+## 2026-12-08　③ 按 shader 名派发 `xukmi/EyeWPlus` → XukmiEyeWhite；今天没有卡走得到（读，未量）；R3：`OK_RESOURCES_CHECK=off` 守什么（F 组 f-yvonne）
+
+### 做了什么
+
+- `OKRuntimeSharedMaterialRecipe`：在 `Shader Forge/toon_eyew_lod0` 那一行后面加一行，`xukmi/EyeWPlus`（不分大小写）→ `XukmiEyeWhite`。
+  - 只认这个名字。`xukmi/EyewPlusTess` 另外有顶点位移，不是这支 1.3.1 程序，所以不收。
+- `OKCrowdRuntimeScene.cpp:838`：把眼白排到瞳下面的那份 recipe 名单加上 `XukmiEyeWhite`。不加的话，街区／人群里这种眼白会压在瞳上面。
+- 读卡器（KKUnityBundle）与 OK Studio 没有按眼白 recipe 分流的地方：我 grep 了这两个插件的 Source，那三个眼白 recipe 都是 0 笔。
+- 计数器（`EyeWhiteInstances` 那一族）只是统计，没有动。
+
+### 守门
+
+- 新增 automation `OpenKoikatsu.Runtime.XukmiEyeWhite.Dispatch`：
+  - `xukmi/EyeWPlus` 与 `xukmi/eyewplus` 都要派发到 71；
+  - 对照一：`Shader Forge/toon_eyew_lod0` 仍是 ForgeEyeWhiteLod；
+  - 对照二：`xukmi/EyewPlusTess` 不派发到 71。
+- 反面臂：删掉派发那一行重建（log 有 `Compile KKRuntimeSharedMaterial.cpp`）⇒ `Fail Dispatch`，两条都报 `to be 71, but it was 0`。
+  - 也就是说，没有这一行时这个名字是 None。
+- 档案按备份还原，并把修改时间设为现在（hash 相同、log 有重编那一行）⇒ 变回绿。
+- 回归：`XukmiEyeWhite`／`RuntimeMaterial`／`ShadowSubmit` 共 14/14 Success（数的是 `Result=` 行）。
+- 建置：两个 UE 目标都 `Result: Succeeded`，log 里两个改到的 .cpp 都重编了。
+
+### 画面上今天不会变（读，未量）
+
+- ok-extract 的 `apply_me_shader` 只有在 `me_shader_registration` 回 true 时才把材质的 shader 换成 ME 指定的那支。
+- `xukmi/EyeWPlus` 没有 Forge stand-in（`xukmi_forge_stand_in` 只有 main_alpha／main_opaque），所以会走到 `me_shader_registration_in_tree`。
+  - 而 `accessories.rs:398-400` 对 `xukmi/` 开头、又不是 MainItemPlus 的一律回 false。
+  - ⇒ 材质留着 prefab 的 `Shader Forge/toon_eyew_lod0`，UE 永远收不到这个名字。
+- 打开那道门是 A 线的第 3 步。门开之前这一刀在画面上是 no-op，这是按设计的。
+- 画面 A/B 留到门打开那一刀一起拍（R5 那一趟），拍前登记 c08 的眼白。
+
+### R3：`OK_RESOURCES_CHECK=off` 守的是什么、关掉会不会盖住一个 `left out`
+
+- 这道闸（`Tools/ok-extract/src/resources.rs`）在开卡前检查：
+  - 资源包与程序是否相容：`RESOURCES.json` 的版本范围、`mods_index.db` 的 schema、`oklib.json` 版本、几个关键档、一个已知查询的自检；
+  - 起因是 2026-11-24：schema 1 的索引被读成 0 个 GUID，而原作卡照样开了，报成缺 42 个 mod。
+- 关掉它，盖住的是**「部件根本没被建出来」**（mod 解析错 ⇒ 卡少件），不是 `left out`：
+  - `left out` 是 UE 那一侧对**已经建出来的部件**找不到 parent；
+  - 它的分母（`165 parts`）与 `0 left out` 是同一趟实际读到的活性读数。
+- ⇒ 在闸关着时，`EXIT=0` 的意思只有：「建出来的部件没有一个缺 parent」。它**不代表**「这张卡的部件是齐的」。
+- 而 smoke 用的是 OK 卡（`crowd_C001`），资源在卡自己的 pack 里，mod 索引主要影响原作卡。

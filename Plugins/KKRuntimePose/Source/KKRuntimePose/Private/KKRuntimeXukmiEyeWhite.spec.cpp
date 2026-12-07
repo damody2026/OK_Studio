@@ -3,7 +3,7 @@
 #include "Misc/AutomationTest.h"
 #include "Materials/MaterialInterface.h"
 
-// xukmi/EyeWPlus (Vanilla Plus 1.3.1) recipe, before it is catalogued and selectable (Docs/ERROR_LOG.md 2026-12-08).
+// xukmi/EyeWPlus (Vanilla Plus 1.3.1) recipe: catalogued, parents baked, selected by shader name (Docs/ERROR_LOG.md 2026-12-08).
 // Its two differences from Shader Forge/toon_eyew_lod0 are guarded separately, because on screen (a) is ~0.002:
 //  (a) the ambient is the property _CustomAmbient (Color, [Gamma], 0.6667), converted by the shared rule
 //      (Gamma || Type==0 -> sRGB to linear) to 0.40198 -- asserted as the value sent, never judged from a picture;
@@ -44,6 +44,20 @@ bool FKKRuntimeXukmiEyeWhiteBlendTest::RunTest(const FString&){
  // Catalogued with its parent (baked into the current roots with -MissingOnly, Docs/ERROR_LOG.md 2026-12-08).
  TestTrue(TEXT("in OKRuntimeSharedMaterialRecipes()"),OKRuntimeSharedMaterialRecipes().Contains(R));
  TestEqual(TEXT("parent name"),OKRuntimeSharedMaterialParentName(R),FString(TEXT("M_XukmiEyeWhite")));
+ return !HasAnyErrors();
+}
+
+// Selected by the material's shader name: xukmi/EyeWPlus (any case) -> XukmiEyeWhite. Controls: the Forge eye white
+// keeps its own recipe, and EyewPlusTess (also a vertex displacement, another program) is not taken for it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKRuntimeXukmiEyeWhiteDispatchTest,"OpenKoikatsu.Runtime.XukmiEyeWhite.Dispatch",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FKKRuntimeXukmiEyeWhiteDispatchTest::RunTest(const FString&){
+ auto RecipeOf=[](const TCHAR* Shader){FKKRuntimeMaterialPart P;P.ShaderKind=0;P.Unlit=1;P.EyeDraw=0;P.Blend=TEXT("translucent");P.Role=TEXT("head");
+  P.SourceMetadataJson=FString::Printf(TEXT("{\"schema\":1,\"material\":{\"shader\":\"%s\"}}"),Shader);return int32(OKRuntimeSharedMaterialRecipe(P));};
+ const int32 X=int32(EKKRuntimeMaterialRecipe::XukmiEyeWhite);
+ TestEqual(TEXT("xukmi/EyeWPlus"),RecipeOf(TEXT("xukmi/EyeWPlus")),X);
+ TestEqual(TEXT("xukmi/eyewplus (case)"),RecipeOf(TEXT("xukmi/eyewplus")),X);
+ TestEqual(TEXT("control: Shader Forge/toon_eyew_lod0 stays ForgeEyeWhiteLod"),RecipeOf(TEXT("Shader Forge/toon_eyew_lod0")),int32(EKKRuntimeMaterialRecipe::ForgeEyeWhiteLod));
+ TestNotEqual(TEXT("control: xukmi/EyewPlusTess is not this program"),RecipeOf(TEXT("xukmi/EyewPlusTess")),X);
  return !HasAnyErrors();
 }
 
