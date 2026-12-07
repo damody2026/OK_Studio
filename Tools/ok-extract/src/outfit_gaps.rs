@@ -325,6 +325,54 @@ mod tests {
         clear_empty_slots();
     }
 
+    /// **The empty ME shader gate is in the report the player gets, and the wiring is asserted too.**
+    /// `me_shader_registration` accepts any shader name when no MaterialEditor registration list
+    /// resolves, and that arm is the shipping path: the base library holds neither generation's list
+    /// (scan of `sources.okidx`, 2026-12-07), so an OK card opened with no game takes it. An empty
+    /// gate and a working gate look the same from outside -- the shape `79b437ae4` already cost once.
+    ///
+    /// The end-to-end (open an OK card with no game and read `ok-extract`'s stderr) is **not** run
+    /// here; it is written as a bounded residual risk in the test body below. What is asserted is
+    /// the part this tree can assert: the row reaches `empty_slots`, which is what the card's
+    /// `missing=` field and the reader's log read, so the reader side can observe it.
+    #[test]
+    fn the_me_shader_list_being_unavailable_reaches_the_report_the_player_sees() {
+        begin_card(0x5eed_5ade);
+        clear_empty_slots();
+        let rows = || -> Vec<String> { empty_slots().into_iter().filter(|r| r.contains("part=me-shader-list")).collect() };
+        // Reverse arm first, so a row left over from elsewhere cannot pass for this one.
+        assert!(rows().is_empty(), "nothing reported yet: {:?}", rows());
+
+        report_me_shader_list_unavailable("xukmi/EyeWPlus");
+        let after = rows();
+        assert_eq!(after.len(), 1, "one row per shader: {after:?}");
+        assert!(after[0].contains("xukmi/EyeWPlus"), "the row names the shader that was accepted unchecked: {}", after[0]);
+        assert!(after[0].contains("was accepted without checking"), "and says the gate was empty, not that a mod is missing: {}", after[0]);
+
+        // Said once per shader, and a different shader is its own row: the key is the shader, and
+        // `remember`'s store is cleared per card, so this is once per card -- not once per process,
+        // which would print for the first card and then look exactly like "nothing more to report".
+        report_me_shader_list_unavailable("xukmi/EyeWPlus");
+        report_me_shader_list_unavailable("Az/StandardAlphaAlt");
+        assert_eq!(rows().len(), 2, "deduped by shader, not collapsed to one: {:?}", rows());
+        begin_card(0x5eed_5adf);
+        assert!(rows().is_empty(), "a new card starts with an empty report: {:?}", rows());
+        clear_empty_slots();
+
+        // **Residual risk, bounded.** To reach the call site itself three things must hold at once:
+        // no MaterialEditor registration list resolves (no decomp tree under the root, which is what
+        // a base-library open has), the card carries a ME shader override, and the host surfaces
+        // `ffi_log`/stderr. The first is the shipping path, so the risk is not that the arm is
+        // unreachable -- it is that this gate does not cover the reaching. The scan below covers
+        // the one link that could silently disappear: the call itself.
+        let src = std::fs::read_to_string("src/accessories.rs").expect("the scan must read its own source, else its silence means nothing");
+        let anchor = src.find(r#"me_shader_why("no-list")"#)
+            .expect("unresolvable: the no-list exit was renamed, so this scan cannot say whether it still reports -- widen it or look by hand");
+        let window = &src[anchor..src.len().min(anchor + 400)];
+        assert!(window.contains("report_me_shader_list_unavailable"),
+            "the no-list exit must report into the player's list; it is the only place that knows the gate was empty:\n{window}");
+    }
+
     /// A KK card asked for head-side accessory `cat 123 id 216` from a mod it lacks. Only the **top** list has an id
     /// 216 (チャイナドレス), and that answer was being worn: 8 china meshes with blank textures, on 9 of 12 cards.
     /// Nothing of another category is ever worn, and the refusal says what it refused and what it found.
