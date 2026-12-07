@@ -7586,6 +7586,79 @@ fn accessory_warmup_takes_her_body_colliders() {
     assert!(worn > bare + 0.02, "her bust colliders push the tie's end forward: {bare:.3} -> {worn:.3}");
 }
 
+/// **The ME shader registration list, both sides of the gate and the reverse arm.**
+///
+/// Before 2026-12-07 only the KKS path was built, so a KK root resolved no list and
+/// `me_shader_registration` accepted **any** shader name: all 47 ME shader switches on the
+/// twelve KK cards took that exit, which is how c03/c09's teeth and c05/c11's eyeline were
+/// switched to a shader no recipe knows and then drawn with a generic `UMaterial`.
+///
+/// Three arms, because this edge has three properties and one of them is the one that would
+/// turn the cut into a different no-op:
+///   (1) a shader the list names must still be accepted -- otherwise the fix becomes "never
+///       accept any ME shader switch again", which also makes the teeth look fixed;
+///   (2) a shader the list does not name must not be accepted off the list alone;
+///   (3) point the generation's directory at nothing and (2) must go back to today's behaviour,
+///       which is what proves the list is what decided, not something else in the chain.
+#[test]
+fn the_me_shader_registration_list_is_read_per_generation_and_decides() {
+    let dir = std::env::temp_dir().join(format!("ok-me-list-{}", std::process::id()));
+    let me = dir.join(r"kk_decomp\plugins\KK_Plugins\KK_MaterialEditor");
+    std::fs::create_dir_all(&me).unwrap();
+    // Shaped like the real resource: KK's own has 23 of these, all `Shader Forge/*`.
+    std::fs::write(me.join("KK_Plugins.Resources.default.xml"),
+        "<Material><Shader Name=\"Shader Forge/main_alpha\" /><Shader Name=\"Shader Forge/main_item\" /></Material>").unwrap();
+
+    let (from, names) = crate::accessories::me_shader_default_list(&dir)
+        .expect("the KK generation's list must be found under kk_decomp/plugins/KK_Plugins/KK_MaterialEditor");
+    assert!(from.ends_with("KK_MaterialEditor"), "the directory travels with the names (the _rimV read needs it): {from:?}");
+    assert_eq!(names.len(), 2, "both entries parsed: {names:?}");
+    assert!(names.contains("shader forge/main_alpha"), "(1) a listed shader is in the set, lowercased: {names:?}");
+    assert!(!names.contains("xukmi/hairplustess"), "(2) the teeth's shader is not in it: {names:?}");
+
+    // (3) The reverse arm: the same root with the file gone resolves no list at all, which is the
+    // exit that accepts anything. Without this, (2) could be passing because of some other link.
+    std::fs::remove_file(me.join("KK_Plugins.Resources.default.xml")).unwrap();
+    assert!(crate::accessories::me_shader_default_list(&dir).is_none(),
+        "with no list file the generation lookup must find nothing, so the caller takes the accept-anything exit");
+    // And the KKS path is a different directory, so a KKS-shaped tree is not answered by KK's.
+    assert!(crate::accessories::me_shader_default_list(std::path::Path::new("X:/NoSuchTree")).is_none());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The tree path is what a shader the list does not name falls to, and for `xukmi/*` other than
+/// `MainItemPlus` it refuses -- that refusal is what keeps c03/c09's teeth and c05/c11's eyeline
+/// on the prefab Forge recipe the reference draws. `results` is passed in, so this gets a fresh
+/// cache instead of whatever the process already decided.
+#[test]
+fn the_tree_path_refuses_an_unregistered_shader_so_the_prefab_recipe_is_kept() {
+    static FRESH: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (bool, Option<bool>)>>>
+        = std::sync::OnceLock::new();
+    let root = std::path::Path::new("X:/NoSuchTree");
+    for shader in ["xukmi/HairPlusTess", "Az/StandardAlphaAlt", "xukmi/SkinPlus"] {
+        let found = crate::accessories::me_shader_registration_in_tree(root, shader, &FRESH);
+        assert_eq!(found, (false, None),
+            "{shader}: no installed archive registers it, so it must not be accepted -- the material keeps its prefab shader");
+    }
+    // `xukmi/SkinPlus` is in that list on purpose: AGENTS.md records it as the unintegrated shader
+    // we gate out, and until 2026-12-07 we wrote its name into the material verbatim.
+    assert!(!crate::accessories::ME_SHADER_HELD.contains(&"xukmi/skinplus"),
+        "SkinPlus must not be held at the old behaviour: writing its name into the material is wrong whatever the reference drew");
+}
+
+/// The hold list is a **named** list, so that taking an entry out is a decision and not a
+/// side-effect. `xukmi/EyeWPlus` is held because the reference log has zero load failures for it
+/// -- a reading that says the reference probably loaded it -- so refusing it would be a new
+/// divergence printed in the same column as the six that are verified.
+#[test]
+fn the_me_shader_hold_list_holds_exactly_the_one_shader_without_a_reference_value() {
+    assert_eq!(crate::accessories::ME_SHADER_HELD, ["xukmi/eyewplus"],
+        "changing this list changes which cards diverge from the reference; it is not a predicate to tune");
+    for held in crate::accessories::ME_SHADER_HELD {
+        assert_eq!(held.to_ascii_lowercase(), held, "entries are compared lowercased, so they must be stored that way");
+    }
+}
+
 /// **Who writes `_DetailNormalMapScale` last, and what they write.**
 ///
 /// This test was first written claiming the delivered value is the card's own

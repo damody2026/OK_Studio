@@ -304,33 +304,100 @@ fn me_shader_registration_now(game_root: &Path, shader: &str) -> (bool, Option<b
     found
 }
 
-fn me_shader_registration_derive(game_root: &Path, shader: &str) -> (bool, Option<bool>) {
-    static DEFAULT: std::sync::OnceLock<Option<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
-    static DEFAULT_RIM: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Option<bool>>>> = std::sync::OnceLock::new();
-    static MOD_RESULTS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (bool, Option<bool>)>>> = std::sync::OnceLock::new();
-    let defaults = DEFAULT.get_or_init(|| {
-        let default_xml = game_root.join(r"kks_decomp\plugins\KKS_Plugins\KKS_MaterialEditor\KK_Plugins.Resources.default.xml");
-        let xml = crate::gamefs::read_to_string(default_xml).ok()?;
+/// **Both generations' MaterialEditor registration lists, not just KKS's.** Only the KKS path was
+/// built before 2026-12-07, so on a KK root nothing resolved and `me_shader_registration_derive`
+/// accepted *any* shader name -- all 47 ME shader switches on the twelve KK cards took that exit.
+/// KK's own list is in its decomp tree, 23 entries, all `Shader Forge/*`; KKS's has 41. A tree
+/// carries one or the other, so trying both in order is enough, and the order only decides for a
+/// tree holding both, which is why the line below says which one answered.
+///
+/// Split out of the `OnceLock` so it is testable: that lock freezes on the first call of the
+/// process, so a gate that wanted two different roots could never get a second answer out of it.
+pub(crate) fn me_shader_default_list(game_root: &Path) -> Option<(PathBuf, std::collections::HashSet<String>)> {
+    const LISTS: [(&str, &str); 2] = [
+        (r"kks_decomp\plugins\KKS_Plugins\KKS_MaterialEditor", "KKS"),
+        (r"kk_decomp\plugins\KK_Plugins\KK_MaterialEditor", "KK"),
+    ];
+    for (dir, generation) in LISTS {
+        let dir = game_root.join(dir);
+        let Ok(xml) = crate::gamefs::read_to_string(dir.join("KK_Plugins.Resources.default.xml")) else { continue };
         let mut names = std::collections::HashSet::new();
         for tag in xml.split('<').filter(|s| s.starts_with("Shader ")) {
             if let Some((_, rest)) = tag.split_once("Name=\"") {
                 if let Some((name, _)) = rest.split_once('"') { names.insert(name.to_ascii_lowercase()); }
             }
         }
-        Some(names)
-    });
-    let Some(defaults) = defaults else { return (true, None); };
+        crate::profile::line(format!("ok-extract: me shader list generation={generation} names={} from={}",
+            names.len(), dir.display()));
+        return Some((dir, names));
+    }
+    None
+}
+
+/// **Which branch decided a ME shader switch.** `me_shader_registration` has eight exits and the
+/// caller only sees `(bool, Option<bool>)`, so "we accepted it because the registration list says
+/// so" and "we accepted it because we could not find any list" were the same reading -- and the
+/// second one is how c05/c11's eyeline and c03/c09's teeth got switched to a shader no recipe
+/// knows, then drew with a generic `UMaterial` (B line, `ok.Debug.DumpParts live`, 2026-12-05).
+/// A label, not a `#[track_caller]` station: the branches are all in one function, so what is
+/// wanted is which *rule* fired, not which line called it.
+fn me_shader_why(label: &'static str) -> &'static str {
+    ME_SHADER_WHY.with(|c| c.set(label));
+    label
+}
+pub(crate) fn me_shader_last_reason() -> &'static str { ME_SHADER_WHY.with(std::cell::Cell::get) }
+
+/// ME shaders kept at the behaviour that stood before the registration list was read, because the
+/// reference side's material for them has not been read yet (see the use site). Lowercase.
+pub(crate) const ME_SHADER_HELD: [&str; 1] = ["xukmi/eyewplus"];
+thread_local! {
+    static ME_SHADER_WHY: std::cell::Cell<&'static str> = const { std::cell::Cell::new("-") };
+}
+
+fn me_shader_registration_derive(game_root: &Path, shader: &str) -> (bool, Option<bool>) {
+    // The directory travels with the names: the `_rimV` read needs the same generation's bundles,
+    // and deriving it again at the use site is how it came to be hardcoded to KKS in the first place.
+    static DEFAULT: std::sync::OnceLock<Option<(PathBuf, std::collections::HashSet<String>)>> = std::sync::OnceLock::new();
+    static DEFAULT_RIM: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Option<bool>>>> = std::sync::OnceLock::new();
+    static MOD_RESULTS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (bool, Option<bool>)>>> = std::sync::OnceLock::new();
+    let defaults = DEFAULT.get_or_init(|| me_shader_default_list(game_root));
+    // The exit that accepts **any** shader name because no registration list resolved. Before
+    // 2026-12-07 only the KKS path was built, so this was every KK card (47/47 switches); it is
+    // still what opening an OK card without a game takes, because the base library holds neither
+    // list (scan of `sources.okidx`) -- that is its own row, not fixed here.
+    let Some((me_dir, defaults)) = defaults else {
+        me_shader_why("no-list");
+        crate::outfit_gaps::report_me_shader_list_unavailable(shader);
+        return (true, None);
+    };
     if defaults.contains(&shader.to_ascii_lowercase()) {
+        me_shader_why("in-list");
         let cache = DEFAULT_RIM.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
         if let Some(&value) = cache.lock().unwrap().get(&shader.to_ascii_lowercase()) { return (true, value); }
-        let directory = game_root.join(r"kks_decomp\plugins\KKS_Plugins\KKS_MaterialEditor");
+        // The rim read follows whichever generation's list answered, not a hardcoded KKS directory:
+        // reading KKS's bundles for a KK tree would leave `rim=None` and look like "this shader
+        // declares no `_rimV`", which is a different claim from "we looked in the wrong tree".
+        let directory = me_dir.clone();
         let mut rim = None;
-        for bundle_name in ["KK_Plugins.Resources.EC_Shaders.unity3d", "KK_Plugins.Resources.KKS_Shaders.unity3d"] {
+        // `KK_Shaders` is KK's name for this bundle (its ME directory holds `DefaultResources`,
+        // `KK_Shaders`, `normal_convert`); with only the two KKS names here a KK tree read no bundle
+        // at all and `rim` stayed None, which reads as "this shader declares no `_rimV`" and is a
+        // different claim from "we never opened a bundle".
+        let mut opened = 0_usize;
+        for bundle_name in ["KK_Plugins.Resources.EC_Shaders.unity3d",
+                            "KK_Plugins.Resources.KKS_Shaders.unity3d",
+                            "KK_Plugins.Resources.KK_Shaders.unity3d"] {
             let Ok(bytes) = crate::gamefs::read(directory.join(bundle_name)) else { continue; };
+            opened += 1;
             if let Some(value) = crate::unity::shader_bundle_declares_property(&bytes, shader, "_rimV") {
                 rim = Some(value);
                 break;
             }
+        }
+        if opened == 0 {
+            crate::profile::line(format!("ok-extract: me shader rim unknown shader={shader} \
+                (no shader bundle opened under {}) -- rim is None because nothing was read, \
+                not because the shader declares no _rimV", directory.display()));
         }
         cache.lock().unwrap().insert(shader.to_ascii_lowercase(), rim);
         return (true, rim);
@@ -338,10 +405,16 @@ fn me_shader_registration_derive(game_root: &Path, shader: &str) -> (bool, Optio
     // xukmi's studio item shaders are drawn as the Shader Forge family they replace (translucent, `_alpha`, see
     // `shader_family`): no Vanilla+ program or zipmod is needed. An OK card opens with only the zipmods its items use,
     // so the shader mod was never found and a 0.6 hair-shadow overlay stayed on the opaque item shader (black forehead).
+    // This branch sits **after** the list check and **before** the tree path, so a registration list
+    // that does not name `KKUSS` cannot refuse it: our own program draws it, which is why c03's
+    // eyeline and c12's shoes are a stated exclusion (we are more complete than the reference, whose
+    // KK could not load the package) and not a defect.
     if crate::is_kkuss_shader(shader) {
+        me_shader_why("kkuss");
         return (true, Some(shader.eq_ignore_ascii_case("kkuss")));
     }
     if crate::is_kkuts_shader(shader) {
+        me_shader_why("kkuts");
         // KKUTS is drawn by our own program, but only where the game's MaterialEditor really loaded it
         // (me_shader_game_loads: in a tree carrying both KKSUTS and the KK-era KKUTS it does not, and the materials keep
         // their prefab shaders; C054's shoes, C037's coat, C040's hair, 2026-12-01).
@@ -357,12 +430,31 @@ fn me_shader_registration_derive(game_root: &Path, shader: &str) -> (bool, Optio
         return found;
     }
     if shader.to_ascii_lowercase().starts_with("xukmi/") && (shader_family(shader).contains("main_item_studio") || xukmi_forge_stand_in(shader).is_some()) {
+        me_shader_why("xukmi-standin");
+        return (true, None);
+    }
+    // **Held at the pre-2026-12-07 behaviour until the reference says what it drew.** Reading the
+    // generation's list refuses eleven switches on the twelve cards, and only six of them have a
+    // reference value: B line measured the reference's KK failing to load the shader for c03/c09's
+    // teeth and c05/c11's eyeline, which is why those keep the prefab Forge recipe and match. For
+    // c08's `xukmi/EyeWPlus` the reference log has **zero** load failures -- itself a reading, and
+    // it says the reference probably loaded it -- so refusing it would be a *new* divergence
+    // dressed as a fix, printed in the same `became=` column as the six that are verified.
+    // A named list, not a predicate: removing this entry has to be a decision, and the gate below
+    // asserts its exact contents. `xukmi/SkinPlus` is deliberately **not** here -- it is the
+    // unintegrated shader we are supposed to gate out, so writing its name into the material is
+    // wrong whatever the reference did.
+    if ME_SHADER_HELD.contains(&shader.to_ascii_lowercase().as_str()) {
+        me_shader_why("held-pending-reference");
+        crate::profile::line(format!("ok-extract: me shader held shader={shader} \
+            (accepted as before 2026-12-07; the reference side's material for it is not read yet)"));
         return (true, None);
     }
     // An OK card's answer (tree_answers.rs): no manifest of the tree is read.
     let question = shader.to_ascii_lowercase();
-    if let Some(found) = crate::tree_answers::lookup::<(bool, Option<bool>)>("me-shader", question.as_bytes()) { return found; }
-    if crate::tree_answers::unanswered("me-shader", question.as_bytes()) { return (false, None); }
+    if let Some(found) = crate::tree_answers::lookup::<(bool, Option<bool>)>("me-shader", question.as_bytes()) { me_shader_why("card-answer"); return found; }
+    if crate::tree_answers::unanswered("me-shader", question.as_bytes()) { me_shader_why("unanswered"); return (false, None); }
+    me_shader_why("tree");
     crate::okstrict::scanning(|| me_shader_registration_in_tree(game_root, shader, &MOD_RESULTS))
 }
 
@@ -373,9 +465,13 @@ pub(crate) fn me_shader_registration_in_tree(game_root: &Path, shader: &str,
     // Which mods are readable depends on the root and on the zipmods the fallback serves (an OK card conversion adds
     // the ones the card uses unnamed and retries): a result found for one view is not an answer for another.
     let key = format!("{}\n{}\n{}", crate::gamefs::normalize(game_root), crate::gamefs::fallback_identity(), shader.to_ascii_lowercase());
-    if let Some(&found) = results.lock().unwrap().get(&key) { return found; }
+    // A cache hit used to return without touching the label, leaving whatever the caller set
+    // (`tree`) -- so three of the eleven refusals read `why=tree` and could not be told from a
+    // first-time tree read that fell through every branch without labelling itself.
+    if let Some(&found) = results.lock().unwrap().get(&key) { me_shader_why("tree-cached"); return found; }
     // A registration the game's MaterialEditor cannot load leaves the prefab shader (me_shader_game_loads).
     if std::env::var("OK_ME_SHADER_LOADS").ok().as_deref() != Some("0") && me_shader_game_loads(game_root, shader) == Some(false) {
+        me_shader_why("tree-game-loads-false");
         results.lock().unwrap().insert(key, (false, None));
         return (false, None);
     }
@@ -399,11 +495,15 @@ pub(crate) fn me_shader_registration_in_tree(game_root: &Path, shader: &str,
             crate::unity::shader_bundle_has_dxbc(&bundle,shader)
         } else if shader.to_ascii_lowercase().starts_with("xukmi/") { false } else {crate::unity::shader_bundle_has_legacy_dxbc(&bundle,shader)};
         if usable {
+            me_shader_why("tree-usable");
             let found = (true, crate::unity::shader_bundle_declares_property(&bundle, shader, "_rimV"));
             results.lock().unwrap().insert(key, found);
             return found;
         }
     }
+    // Every `xukmi/*` but MainItemPlus is refused here (`usable=false` above), and anything no
+    // installed zipmod registers with a legacy DXBC falls out here too: the prefab shader is kept.
+    me_shader_why("tree-no-usable-registration");
     results.lock().unwrap().insert(key, (false, None));
     (false, None)
 }
@@ -592,13 +692,23 @@ pub(crate) fn apply_me_shader(
     if let Some((shader, queue)) = overrides.and_then(|map| map.get(&key)) {
         // MaterialAPI.SetShader returns false when the requested shader is not
         // in LoadedShaders. Its subsequent SetRenderQueue still runs.
-        let (registered, has_rim) = if shader.is_empty() { (false, None) } else { me_shader_registration(game_root, shader) };
+        let was = material.shader.clone();
+        let (registered, has_rim) = if shader.is_empty() { me_shader_why("empty"); (false, None) }
+            else { me_shader_registration(game_root, shader) };
         if registered {
             material.shader = xukmi_forge_stand_in(shader).map_or_else(|| shader.clone(), str::to_owned);
             // The previous Shader declaration no longer applies after
             // MaterialAPI.SetShader, including when its answer was false.
             material.shader_has_rim = has_rim;
         }
+        // **Every ME shader switch, with the rule that decided it.** `registered` alone cannot tell
+        // "the list named this shader" from "no list resolved, so anything goes" -- and the second is
+        // what assigns a name no recipe knows, which UE then draws with a generic material. `became=`
+        // is read after the assignment, so a switch that was accepted but mapped to a Forge stand-in
+        // is distinguishable from one that kept the requested name verbatim.
+        crate::profile::line(format!("ok-extract: me shader switch role={role} material={} \
+            want={shader} registered={registered} why={} was={was} became={}",
+            key.3, me_shader_last_reason(), material.shader));
         if let Some(queue) = queue { material.render_queue = *queue; }
     }
 }

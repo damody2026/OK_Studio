@@ -186,6 +186,28 @@ pub(crate) fn report_missing_mod_texture(category: i32, id: i32, guid: &str) {
     crate::ffi::ffi_log(0, &line);
 }
 
+/// **The ME shader gate is empty, and the player's own list says so.** `me_shader_registration`
+/// accepts any shader name when no MaterialEditor registration list resolves, and that is not a
+/// rare arm: the base library holds neither generation's list (scan of `sources.okidx`,
+/// 2026-12-07), so **opening an OK card with no game installed takes it** -- the shipping path.
+/// An empty gate and a working gate look the same from outside, which is the shape `79b437ae4`
+/// already cost us once, so the one line the player gets has to say which it is.
+///
+/// Keyed by shader, and `remember`'s store is cleared per card, so this is once per card per
+/// shader -- not once per process, which would print for the first card and then look exactly
+/// like "nothing else to report". `OK_SILENT_STAND_IN=1` keeps it quiet.
+pub(crate) fn report_me_shader_list_unavailable(shader: &str) {
+    static QUIET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *QUIET.get_or_init(|| std::env::var("OK_SILENT_STAND_IN").as_deref() == Ok("1")) { return; }
+    let row = format!("part=me-shader-list cat=0 id=0 guid= source= \
+        why=this generation's MaterialEditor registration list is not available, so the card's \
+        shader switch to {shader} was accepted without checking it");
+    if !remember(format!("me-shader-list|{}", shader.to_ascii_lowercase()), row.clone()) { return; }
+    let line = format!("ok-extract: me shader list unavailable {row}");
+    eprintln!("{line}");
+    crate::ffi::ffi_log(0, &line);
+}
+
 /// The list holds no row of **this** category with that id, and the only row of that id anywhere belongs to another
 /// category -- so it is not the item, it is a number collision, and it is never worn.
 ///
