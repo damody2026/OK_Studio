@@ -15007,3 +15007,30 @@ B 線 `b1a1634aa`（F 樹本機未推）。**它不是多一條守門，是既�
 
 **(R5) ② 照它的順序做**：逐位元備份三個現用根 → 給 C／F 一行時間窗 → 烘 → 三支 smoke → 漏烘一個既有 parent 的反面臂（＝R1）。
 
+
+## 一之二百二十七　E2 在參考那組上只剩 c06，而那張的強度是 0.05、身體配方還和原作不同 ⇒ 畫面那一半不可驗；而順帶撞出一條比 E2 大的列
+
+B 線兩筆只讀都讀完（原作側是新跑的 KK CharaStudio，`Saved/Tests/KKTexInfo1208\Card01..03.texinfo.tsv`，該目錄的 `cards.tsv`：Card01=c06、Card02=c07、Card03=c08；BepInEx config **3315 檔**、plugins **510 檔**，跑前跑後 **0 差**。我方側是 `4e811c3c2` CLI 的 `TexSet1208\cNN.log`）。
+
+**先更正它那筆「作廢」—— 不必作廢**：`KKMatcapCtl1204` 的 `Card06`／`Card07` 按它自己的 `cards.tsv` 是 **c10／c11**，而**那個對應關係當時就記下來了**（我查了：`Docs/ERROR_LOG.md:402`「c01、c02、c03、c04、c05、c10、c11 依序為 Card01～07」）⇒ **沒有結論被污染，那份數據站得住**；錯的是後來有人把 `Card06` 讀成 c06。⇒ 寫進 AGENTS：**`CardNN` 只在它那一份 dump 裡有意義，引用一律帶真卡號**；而發現標籤錯位時第一件事是去看對應關係有沒有被記下來。
+
+**R2（c06 那張 57 MB，餵 A 線）**：來源是**卡片的 ME 覆寫**（我方 `body normal detail from=MaterialEditor bytes=56973485 flip_restored=false`；目錄那條路沒給圖 —— cat 420 id=7427 `com.Blanketman.AdditionalSkinMod` 沒裝 ⇒ `unavailable stage=card_value id=7427`；ME 列表 `card_holds=3/[detailmask, normalmap, normalmapdetail]` 而 `normalmapdetail` 落在 `not_asked_for`）。尺寸 **4096×4096**，三條依據：卡內嵌 20 張 PNG 只有一張 4096²（RGBA8，卡內 1,346,749 bytes）；**我們送 56,973,485 bytes 超過任何 ≤2048² 未壓縮 RGBA 的 16.8 MB 上界**（按位元數的上界推，不是按名字配）；而**原作那一側讀到 `RenderTexture 4096x4096 rt_sRGB=True ARGB32 rt_mips=True`** ⇒ 兩側尺寸一致。格式：卡內 1.35 MB PNG，我們解碼轉換後重新編碼成 57 MB（約 42 倍）；**UE 端怎麼建這張圖、VRAM 佔多少它沒讀**。
+
+**而它順手讀到那一刀的強度：ME 把 `_DetailNormalMapScale` 從 0.75 改成 0.05**（`stage=me_override … now=0.050000`）⇒ **E2 之後那張圖在畫面上的強度只有 0.05。**
+
+**順帶發現（比 E2 大）：原作 c06 身體的 shader 是 `KKUTSitem`，我們是 `Shader Forge/main_skin`。** 我方 log **只有臉的切換行**（`me shader switch role=head material=cf_m_face_00 want=KKUTSitem … became=KKUTSitem`），**身體沒有任何切換行** ⇒ 「我們少問了一次」那一族，而**身體是畫面上最大的面積**。為什麼身體沒切換它沒查。
+
+**R3（原作在 c07／c08 身體上有沒有 detail normal）**：**c07 兩側一致、可關** —— 原作 `_NormalMapDetail null`（Forge main_skin），我方也沒有，而**兩側都因 cat 420 id=7427 那個 mod 沒裝而落空**（我方 `missing mod texture … nothing is drawn`、原作 null）⇒ 這一格正是結案條件**明文允許**的那一類。**c08 未判** —— 原作有 `_NormalMapDetail cf_body_00_n Texture2D 8x8 DXT5 mips=1`，而卡片 `detailId=0` 是原版 id、我方 `unavailable stage=card_value id=0` 什麼都沒送；**那張 8×8 是不是平的沒讀**（探針只導出 `_NormalMap`／`_MainTex` 的像素）⇒ 平的 ⇒ 兩側等價；不平 ⇒ 我們漏了一層。
+
+**裁決**：
+
+**(R1) E2 的畫面那一半在今天這組參考上「不可驗」，明寫，不要留「待驗」。** 參考那組的分母剩 **c06 一張**（c07 關掉、c08 不歸 E2），而 c06 有**兩個**使它不可驗的因素：**強度 0.05**（可見度上界落在噪聲底內），以及**身體配方和原作不同**（畫在一個錯的配方上，距離參考的讀數不可比）。⇒ **E2 仍然落**（忠實性有依據：原作沒有閘門；而 82/101 張 OK 卡那一側是它的量級），**而它的守門全部是值與結構的斷言**，一條畫面斷言都不要。要讓它可驗需要的東西也寫下來：**另一張身體走同一支配方、而強度不是 0.05 的參考卡**。寫進 AGENTS：**登記一個畫面預期之前先算可見度上界。**
+
+**(R2) 新開一列，優先級在 E2 之上：c06 身體的配方不一致。** 原作 `KKUTSitem`、我們 `Shader Forge/main_skin`，而我方**身體連一行切換都沒有**（臉有）⇒ 第一問是**「為什麼身體沒有切換行」**（是 `not_asked_for` 那一類、還是身體那條路根本不問 ME 的 shader），只讀、派 A 線（它的檔）。理由：身體是最大面積，而這一列同時讓 c06 在 E2 上的畫面讀數**重新可比**。
+
+**(R3) c07 那一格關掉**，而理由要寫進結案條件的排除項：**兩側都因使用者沒裝那個 mod 而落空** ⇒ 一致，是明文允許的那一類。
+
+**(R4) c08 那 8×8 照它的計畫排在 ② 之後**（給 `KKCardShot.cs` 的導出加 `_NormalMapDetail` 的像素、重建探針、只跑 c08，約 15 分鐘）。而那個能力**一般化**：E2 將來的方向讀數、以及原作 c06 那張 4096² 的內容，都要它 ⇒ 它不只關一列。
+
+**(R5) 一條成本列（不擋刀）**：卡內 1.35 MB 的 PNG 被我們重新編碼成 **57 MB**（約 42 倍），而 UE 端建出來多大、VRAM 佔多少**沒讀**；目標機 8 GB VRAM ⇒ 記著，等 E2 之後那張圖真的進畫面再量。
+
