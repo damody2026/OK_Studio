@@ -379,14 +379,21 @@ fn me_shader_registration_derive(game_root: &Path, shader: &str) -> (bool, Optio
         // declares no `_rimV`", which is a different claim from "we looked in the wrong tree".
         let directory = me_dir.clone();
         let mut rim = None;
-        // `KK_Shaders` is KK's name for this bundle (its ME directory holds `DefaultResources`,
-        // `KK_Shaders`, `normal_convert`); with only the two KKS names here a KK tree read no bundle
-        // at all and `rim` stayed None, which reads as "this shader declares no `_rimV`" and is a
-        // different claim from "we never opened a bundle".
+        // KK's name for this bundle is `KK_Plugins.Resources.KK_Shaders.unity3d` (its ME directory
+        // holds `DefaultResources`, `KK_Shaders`, `normal_convert`), and with only the two KKS names
+        // here a KK tree opens no bundle at all, so `rim` stays None -- which downstream means "this
+        // shader declares no `_rimV`", a different claim from "we never opened a bundle".
+        //
+        // **Adding KK's name is held, not landed.** It is a change to shading, measured at one part
+        // on the twelve cards: c06's `cf_m_eyeline_kage` (`Shader Forge/main_alpha`, the only
+        // `in-list` row) goes `None` -> `Some(true)`; rim_non_null 31 -> 32, rim_unknown 1 -> 0.
+        // Nobody has read whether the reference's c06 eyeline declares `_rimV`, so it has no
+        // reference value, exactly like c08's `xukmi/EyeWPlus` -- and a shading change with no
+        // reference value, landed next to six verified rows, would be attributed to them.
+        // What is kept is the loud line below: today's shading stands, and the silence is gone.
         let mut opened = 0_usize;
         for bundle_name in ["KK_Plugins.Resources.EC_Shaders.unity3d",
-                            "KK_Plugins.Resources.KKS_Shaders.unity3d",
-                            "KK_Plugins.Resources.KK_Shaders.unity3d"] {
+                            "KK_Plugins.Resources.KKS_Shaders.unity3d"] {
             let Ok(bytes) = crate::gamefs::read(directory.join(bundle_name)) else { continue; };
             opened += 1;
             if let Some(value) = crate::unity::shader_bundle_declares_property(&bytes, shader, "_rimV") {
@@ -706,8 +713,12 @@ pub(crate) fn apply_me_shader(
         // what assigns a name no recipe knows, which UE then draws with a generic material. `became=`
         // is read after the assignment, so a switch that was accepted but mapped to a Forge stand-in
         // is distinguishable from one that kept the requested name verbatim.
+        // `rim=` is here because it is a **second** decision riding on the same call: `_rimV` is
+        // only read in the `in-list` branch, so before the generation's list was read on a KK root
+        // nothing reached it and every part had `rim=None`. It changes shading, so it needs its own
+        // count and its own before/after, not a ride on this cut (2026-12-07).
         crate::profile::line(format!("ok-extract: me shader switch role={role} material={} \
-            want={shader} registered={registered} why={} was={was} became={}",
+            want={shader} registered={registered} why={} rim={has_rim:?} was={was} became={}",
             key.3, me_shader_last_reason(), material.shader));
         if let Some(queue) = queue { material.render_queue = *queue; }
     }
