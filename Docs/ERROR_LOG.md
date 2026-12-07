@@ -16833,6 +16833,52 @@ A/A（跑之前登记三支判别式）：同一个来源（KK 版 SoS `sos_dick
 用整个产物的 A/A 守门」**不冲突**：那里找的是**产物里的行为**（含没被命名的路径），
 这里找的是**源码里的字面** ⇒ **先问要找的东西住在产物里还是源码里，再选 grep 或输出比较。**
 
+### 那条潜伏的三件（读消费者／登记第一次生效／问分母）—— 2026-12-08，needle **没有改**
+
+**① 消费者**：`model_flags.rs:104` 的 `move2` 闸住的是**配件第二个移动群组那三列在属性编辑器里给不给编**
+（`accessory.parts.<slot>.addMove.2.3.` ～ `.5.`，`L109-111`；对应原作
+`CvsAccessory.ChangeParentAndMoveSettingVisible`，模组注解 `L90-93` 自己写着
+「the second move group only when the model has an `N_move2` node」）。
+而那个 flag 的语义由模组注解界定（`L7-10`）：**`available:false` 只是捏人不显示那一列，
+它从来不是写入限制**（编辑照收、值留在卡里）⇒ **这条缺陷的影响面是显示层，不动画面、不动卡片、不动可写的值。**
+（依据是模组自己宣告的契约，**不是端到端量到的**。）
+而那个谓词有**三态**：`None`（这个模型没录节点名 ⇒ 那三列**原样不动**，`L111`）、
+`Some(false)`（设成不给编）、`Some(true)`（给编）⇒ **`Some(true)` 这一态按构造从来没出现过**
+⇒ 「不生效的东西没有人检查它对不对」在这里是字面成立的：**今天没有人见过那三列被提供。**
+
+**② 修法第一次生效会改什么**（登记，**还没落**）：把 `"N_move2"` 改成 `"n_move2"` 之后，
+凡是**录了节点名**而且 prefab 真的有 `n_move2` 的配件，`move2` 从 `Some(false)` 翻成 `Some(true)`
+⇒ `L110` 把那三列设成 `parent_editable && true` 而不是 `&& false`
+⇒ **属性编辑器开始提供那三列**，而回传 JSON 的 `accessories.<slot>.move2` 也从 false 变 true
+（读那个栏位的消费者会看到值变了）。
+⇒ 所以那一刀的守门要**覆盖三态**，而 `Some(true)` 是今天按构造到不了的那一态；
+反面臂是把 needle 换回大写 ⇒ 必须响。
+**它不是一个小修**：那是让一条从来没跑过的路第一次跑。
+
+**③ 分母**：
+- **库的纪录那一层已经有了**：帐上 `L7807`（2026-11-19）把值真的解开再数，
+  **84 个 prefab、24 个 bundle** 有 `n_move2` ⇒ 那是「应该为 true 而按构造是 false」的上界。
+- **卡片那一层未量**：101 张卡实际穿到的配件里有几个解析到这样的 prefab，没有人数过。
+- **「还有哪些带大写的 needle 去问这些被小写化的集合」**：
+  范围是 `Tools/ok-extract/src` 下 220 个 `.rs`（排除 `tests.rs`），
+  `\.(contains|starts_with|ends_with)\("[^"]*[A-Z]` 命中 **903 处**（去重后约 155 个落点）。
+  逐个读**接收者**（而不是读 needle）之后：
+  - **`prefab_node_names` 是这一族里唯一把成员小写化的集合**（`unity.rs:1468`），
+    而它在测试之外只有三个消费者 —— `entries.rs:260`（问 `n_bot_a`／`n_top_a`，**小写**✓）、
+    `oklib_convert.rs:245`（`let _ =`，只为了录那个查询，**没有 needle**）、
+    `model_flags.rs:104`（**大写**✗）⇒ **就这一个。**
+  - 其余带大写的 bone／node needle 读的都是**原样**的名字集合，所以**是对的**
+    —— KK 真正的骨名本来就带大写：`rig.rs:387 N_move`（`sk.tfs.values().name`，同一个 filter 里
+    还问小写的 `joint`／`nc`／`slot`）、`rig.rs:558 Mayu`（`sk.names`）、
+    `dbone.rs:2442 cf_J_Vagina`／`cf_J_Belly`（`source.tfs[].name`）、
+    `belly_bulge.rs:459 cm_J_dan`（`sk.tfs[].name`）、`extract.rs:527 cf_J_`（`OK_DIAG` 里，raw）、
+    `shape.rs:308-311 cf_s_Mune` 等（`row.name` → `get_info(name)` → `skip_unlocker_rotation(name)`，
+    这条链上没有任何一处小写化）；`session.rs:8254`、`appearance.rs:1029` 在测试里。
+  - 其余命中是 JSON 键、shader 名、class 名、环境变数与 log 前缀，不属这一族。
+
+⇒ 所以这一族**今天只有一个成员**，而它的分母、影响层与守门形状都写下来了；
+**needle 没有改**（那一刀要带 ② 的登记另外落）。
+
 ## 2026-12-08 E 树的 C032／C071 结清了，而结清它的那一半不进版控 —— 所以帐上要有这一行（e-cardload）
 
 `ffa2520ef`（12-01）早就记了成因、修法与「全量 101 张 0 失败」的验证，**而那是在 F 树上**；
