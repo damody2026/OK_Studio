@@ -15658,3 +15658,57 @@ passed=0 要当场写成「这个 filter 什么都没量」，并说出这一刀
 分母从 93 变 289，而结论不变（0 列）—— 变的是那个 0 现在覆盖了它该覆盖的族群。
 这是「一个比较要先印出它比的是哪些对象」的同一条，而这一次**第一趟的输出很丰富**
 （93 列、61 列命中、两种 shader），所以它不像一个 null 结果，更不像一个族群错了的结果。
+## 2026-12-07 E 树 A 线：`ok_cards.lua verify` 把 ok-extract 的 stderr 丢进 NUL；而修它的第一版自己又造了一个不会命中的 needle
+
+`Tools/ok_cards.lua` 的 `start()` 一直写着 `stderr = "NUL"` ⇒ **101 张 OK 卡的开卡诊断全部被丢掉**。
+后果不是「少了一份 log」，而是：**在这个 runner 的输出里找一行 `ok-extract:` 得到 0，
+而那个 0 不管卡片印了没有都一样** ⇒ 12-07 一天内三次被读成「卡片没有那种行」
+（`OKMODS unanswered`／ME 清单不可得那一行／头发述词的 OK 卡那一半）。
+每一次都要临时去找一个活性探针才发现，而探针本身也错过一次。
+
+### 一、修法要分开三种状态，它们过去长得一样
+摘要现在三句话，互不冒充：**完全没捕捉到**（旧行为，按构造）／**捕捉到而没命中**
+（`0 of 14935 captured ok-extract line(s) matched "X" ... that zero has a denominator`）／**命中**。
+归属按卡＋按阶段，段落标头带卡名、阶段、`N matching of M captured` 与**那张卡自己的 verify 结果**。
+额度**按卡**（不是行程级：一个行程级的上限会让第一张卡之后每张都长得像「没有别的要报」，
+AGENTS 的 `OKMODS` 那一条），而且在那张卡自己的段落里印 `-- only N of M ... the other K are counted, not shown`。
+
+### 二、而第一版的 `--stderr-grep` 是 Lua pattern ⇒ `-` 是懒惰量词 ⇒ 0 命中
+`--stderr-grep "ok-extract: "` 匹配 **0 / 14935**：Lua pattern 里 `-` 是懒惰量词，
+那个样式实际在问「`o` ＋ 零或多个 `k` ＋ `extract: `」⇒ **按构造永远不会命中**，
+而它的 0 长得和「不存在」一模一样 —— **同一天同一族的第四次，而这一次住在我为了修这一族而写的工具里**，
+而这里要找的那一类行名字就带连字号。
+⇒ 改成 `--stderr-grep` 预设**纯字串**、`--stderr-regex` 才是 pattern；
+而 0 命中且样式带 pattern 运算子时，摘要多印一句点名那个陷阱与两个旗标。
+**抓到它的是反面臂 ④**（`--stderr-lines 1` ＋ 一个「一定会命中」的样式），不是我重读程式。
+
+### 三、一轮里两次**断言写错而程式对**
+- 臂 ② 的检查拿 `^0 of` 去比一个以 `verify: ` 开头的字串 ⇒ 假红。
+- 臂 ④ 断言「截断行数 == 段落数」⇒ 假红：6 个段落里 3 个是 `outfit-gaps`，
+  它们**正好 1 行 ＝ 额度**，本来就不该有截断行。
+  换成真正的性质（超额度的段落才有截断行、且数字对上标头）重验：
+  `sections_checked=6 truncated_as_required=3 mismatches=0`。
+⇒ **一条臂的断言本身也是一个未经量测的假设**。两次方向都是假红（还好不是假绿），
+而一条假红会让人去「修」一支没坏的程式。
+
+### 四、这一刀第一个真实用途，第一次用就是它在挡住我
+拿 101 张卡量头发述词（⑤），第一趟 `--stderr-lines 400`：
+`TRUNCATED_SECTIONS=101` ⇒ **每一张卡都撞到额度**、114977 列没显示
+⇒ 那一趟的 `SESSION_ROWS=40115` 不是族群、`COUNT=12` 只是下界。
+拿掉额度重跑：`TRUNCATED_SECTIONS=0`、`SESSION_ROWS=153825`。
+**若额度是静默的，那个 12 会被当成完整的答案**（而它恰好和截断后的数字相同，所以更不会被怀疑）。
+同一趟也暴露我上一版统计把**卡名丢了** ⇒ 分不开「一张卡 × 12 套服装」与「12 张不同的卡」。
+
+### 五、⑤ 的结论：有反例，而那是一个旋钮管两件事
+`is_native_hair_shader` 在 101 张 OK 卡、**153825 个部件**上命中 31530 列，其中
+**12 列落在 `clothes_gloves` 槽**（5 张卡／101：C035 的 `gloves.001` ×4，
+C057／C063／C064／C065 的 `coats` ×2），shader 是 `Shader Forge/main_hair`。
+而原作 `ChangeSettingHairColor`（`kk_decomp\Assembly-CSharp\ChaControl.cs:4380-4415`，KK 的主副本）
+只碰 `GetCustomHairComponent(parts).rendHair[i]` —— **按头发槽，不按 shader**；
+衣服部件没有 `ChaCustomHairComponent` ⇒ **原作永远不会给它上头发颜色，不管它用什么 shader**。
+⇒ 分歧是量到的，而要紧的是形状：**这个述词同时管两件事**，
+**混色按槽（原作如此）／混合与深度按 shader（原作也按 shader，因为那是 shader 自己的 pass 状态）**
+⇒ 只有前者在这 12 列上错。把述词整个改成按槽会**同时弄坏后者**，
+而「配件头发」正是它当初做成按 shader 的理由（原作另有 `ChangeSettingHairAcsColor`）。
+**未读**：我们的头发路径实际往那 12 列上画什么（所以画面上看不看得出来是下一步，参考值在 B 线）
+⇒ 不落刀，只立案。

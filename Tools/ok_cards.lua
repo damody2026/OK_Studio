@@ -5,6 +5,16 @@
 --     ok-extract --oklib cards: worker processes each set up the library once, then convert their share (one pass per
 --     card, okstrict.rs). Zipmods come from DIR only (default D:/KoikatuSunshine/mods), never from a game.
 --   Tools\lua\lua.exe Tools\ok_cards.lua verify <card dir|list> [--jobs N] [--report FILE] [--sample N]
+--     [--stderr-log FILE] [--stderr-lines N] [--stderr-grep TEXT | --stderr-regex PATTERN]
+--     Keeps the `ok-extract:` lines the children print, per card and per phase, in --stderr-log (default
+--     Saved/Logs/ok_cards_verify_stderr.log, or FILE.stderr.log beside --report). --stderr-grep (plain substring;
+--     --stderr-regex for a Lua pattern) picks the lines being looked for -- plain is the default because `-` is a
+--     lazy quantifier in Lua patterns, and `--stderr-grep "ok-extract: "` as a pattern matched 0 of 14935 lines
+--     while looking exactly like absence. --stderr-lines caps how many are listed PER CARD (default 20) and the
+--     rest are counted in that card's own section. The summary distinguishes three states that used to look
+--     alike: nothing captured at all (what this runner did until 2026-12-07, stderr to NUL), captured but none
+--     matched (a zero WITH its denominator), and matched. One card prints thousands of lines, so without a
+--     pattern the quota leaves out the very line somebody came for -- say what you are looking for.
 --     Every card in a new process with an empty temporary folder and no disk cache: every outfit must open strictly
 --     (okLc/okLt and shared resources only). A gap is a conversion bug. Do not run conversions meanwhile. Also lists the
 --     outfits that name items nothing provides (outfit_gaps.rs: severe or minor); those do not fail it.
@@ -67,31 +77,38 @@ local function cards_of(input)
 end
 
 -- A new process for `args` with its own empty temporary folder and no disk cache; returns a handle to poll.
-local function start(args, out)
+-- `err` is a file for the child's stderr. Before 2026-12-07 this was always "NUL", and that discarded every
+-- `ok-extract:` diagnostic: a search of this runner's output for one of those lines then returned 0 whether the
+-- card printed nothing or the runner threw it away, and the 0 read as the card's silence (three times in one day
+-- -- `OKMODS unanswered`, the empty-ME-shader-list row, the hair-shader predicate).
+local function start(args, out, err)
   local tmp = path.temp("")
   path.remove(tmp, true)
   path.mkdir(tmp, true)
   local saved = {}
   for k, v in pairs({ TMP = tmp, TEMP = tmp, OK_LIBRARY_CACHE = false, OK_NOCACHE = "1" }) do saved[k] = fs.getenv(k) or false; fs.setenv(k, v or nil) end
-  local p = proc.popen(args, { stdout = out, stderr = "NUL", hide = true })
+  local p = proc.popen(args, { stdout = out, stderr = err or "NUL", hide = true })
   for k, v in pairs(saved) do fs.setenv(k, v or nil) end
-  return { p = p, tmp = tmp, out = out }
+  return { p = p, tmp = tmp, out = out, err = err }
 end
 local function finish(job)
   job.p:wait()
   local text = path.is_file(job.out) and path.read_text(job.out) or ""
+  local errtext = job.err and path.is_file(job.err) and path.read_text(job.err) or ""
   path.remove(job.out, true)
+  if job.err then path.remove(job.err, true) end
   path.rmtree(job.tmp)
-  return text
+  return text, errtext
 end
 
--- Runs `make(card)` for every card, `jobs` at a time; `done(card, text)` gets each one's output.
-local function each(cards, jobs, make, done)
+-- Runs `make(card)` for every card, `jobs` at a time; `done(card, text, errtext)` gets each one's output.
+-- `errtext` is the empty string unless `keep_stderr` is true (a caller that does not ask still pays nothing).
+local function each(cards, jobs, make, done, keep_stderr)
   local running, next_card = {}, 1
   while next_card <= #cards or #running > 0 do
     while #running < jobs and next_card <= #cards do
       local card = cards[next_card]; next_card = next_card + 1
-      running[#running + 1] = { card = card, job = start(make(card), path.temp(".out")) }
+      running[#running + 1] = { card = card, job = start(make(card), path.temp(".out"), keep_stderr and path.temp(".err") or nil) }
     end
     local finished = false
     for k = #running, 1, -1 do
@@ -145,7 +162,49 @@ elseif cmd == "verify" and pos[1] then
     print(("verify: --sample %d, %d of %d cards"):format(sample, #picked, #cards))
     cards = picked
   end
-  each(cards, jobs, function(card) return { opts.exe, "X:/NoGame", "--oklib", "strict-check", lib, card } end, function(card, text)
+  -- Every `ok-extract:` line the children print, attributed to the card and the phase it came from, so a search
+  -- for one of them has a card to point at and a zero has a denominator. The quota is PER CARD: a process-wide cap
+  -- makes every card after the first look exactly like "nothing more to report" (the OKMODS rule in AGENTS.md),
+  -- and where it bites, the count of what was left out is printed in that card's own section.
+  -- A card prints thousands of these lines, so a bare 20-per-card quota would leave the one line somebody is
+  -- looking for among the unshown ones -- and "not in the file" would again be unreadable. --stderr-grep narrows
+  -- to the lines being looked for FIRST and the quota applies to those, so a zero comes with its denominator:
+  -- "0 of 27748 captured lines matched" is a reading; "not found" on its own never was.
+  local diag = { sections = {}, lines = 0, matched = 0, parts = 0, scanned = 0, suppressed = 0 }
+  local per_card = tonumber(opts["stderr-lines"]) or 20
+  -- --stderr-grep is a PLAIN substring, --stderr-regex a Lua pattern. The split is not taste: the first version
+  -- of this took a pattern, and `--stderr-grep "ok-extract: "` then matched 0 of 14935 lines, because `-` is a
+  -- lazy quantifier in Lua patterns -- so that needle could never hit, and its zero looked exactly like absence.
+  -- The one kind of line anybody greps for here is spelled with a hyphen.
+  local grep, grep_is_pattern = opts["stderr-regex"], true
+  if not grep then grep, grep_is_pattern = opts["stderr-grep"], false end
+  local results = {}
+  local function keep(card, phase, errtext)
+    local kept, total, hits = {}, 0, 0
+    for line in (errtext or ""):gmatch("[^\r\n]+") do
+      if line:find("ok-extract:", 1, true) then
+        total = total + 1
+        if not grep or line:find(grep, 1, not grep_is_pattern) then
+          hits = hits + 1
+          if #kept < per_card then kept[#kept + 1] = line end
+        end
+      end
+    end
+    diag.lines = diag.lines + total
+    diag.matched = diag.matched + hits
+    if total > 0 then diag.scanned = diag.scanned + 1 end
+    if hits == 0 then return end
+    diag.parts = diag.parts + 1
+    diag.suppressed = diag.suppressed + (hits - #kept)
+    local body = table.concat(kept, "\n")
+    if hits > #kept then
+      body = body .. ("\n-- only %d of %d matching lines listed; the other %d are counted, not shown (raise --stderr-lines)")
+        :format(#kept, hits, hits - #kept)
+    end
+    diag.sections[#diag.sections + 1] = ("== %s [%s] %d matching of %d captured line(s)  %s\n%s")
+      :format(path.name(card), phase, hits, total, results[path.name(card)] or "(no verify result yet)", body)
+  end
+  each(cards, jobs, function(card) return { opts.exe, "X:/NoGame", "--oklib", "strict-check", lib, card } end, function(card, text, errtext)
     local line = text:match("OKSTRICT [^\n]*") or ("OKSTRICT error\t" .. card .. "\tno result")
     local passed = line:find("^OKSTRICT ok") ~= nil
     -- A card converted without parts (okAb) opens strictly, since its strict open accepts exactly those gaps, but
@@ -160,12 +219,15 @@ elseif cmd == "verify" and pos[1] then
       if not passed then failed = failed + 1 end
       rows[#rows + 1] = (passed and "ok\t" or "FAIL\t") .. path.name(card) .. "\t" .. (passed and (gone and absent.describe(gone) or "") or line:gsub("\t", " "):sub(1, 4000))
     end
+    results[path.name(card)] = rows[#rows]:gsub("\t", " "):sub(1, 200)
+    keep(card, "strict-check", errtext)
     print(rows[#rows]:sub(1, 300)); io.stdout:flush()
-  end)
+  end, true)
   table.sort(rows)
   -- What an outfit names and nothing provides: it opens all the same, so it is reported and fails nothing.
   local lacking, severe = 0, 0
-  each(cards, jobs, function(card) return { opts.exe, "X:/NoGame", "--oklib", "outfit-gaps", lib, card } end, function(card, text)
+  each(cards, jobs, function(card) return { opts.exe, "X:/NoGame", "--oklib", "outfit-gaps", lib, card } end, function(card, text, errtext)
+    keep(card, "outfit-gaps", errtext)
     for kind, line in text:gmatch("OKGAPS (%a+)\t([^\r\n]*)") do
       if kind ~= "ok" then
         lacking = lacking + 1
@@ -174,9 +236,37 @@ elseif cmd == "verify" and pos[1] then
         print(rows[#rows]:sub(1, 300)); io.stdout:flush()
       end
     end
-  end)
+  end, true)
   table.sort(rows)
   report(opts.report, "result\tcard\tgaps", rows)
+  -- Where the children's diagnostics went, said out loud. Zero lines is its own sentence: this runner discarded
+  -- them until 2026-12-07, so "no line matched" and "nothing was captured" have to stop looking alike.
+  local diag_file = opts["stderr-log"] or (opts.report and (opts.report .. ".stderr.log"))
+    or path.join(root, "Saved/Logs/ok_cards_verify_stderr.log")
+  path.mkdir(path.parent(diag_file), true)
+  local note
+  if diag.lines == 0 then
+    -- Not "nothing matched": nothing was captured. The two have to read differently, because for a year this
+    -- runner produced the second one by construction and it was read as the first.
+    note = ("verify: captured no ok-extract output at all -- 0 lines from %d cards x 2 phases. A search of this"
+      .. " file for a line it does not contain proves nothing about the cards."):format(#cards)
+  elseif diag.matched == 0 then
+    note = ("verify: 0 of %d captured ok-extract line(s) matched %q, across %d card-phase section(s) -- that zero"
+      .. " has a denominator: the lines were captured and none of them matched."):format(diag.lines, grep, diag.scanned)
+    -- A Lua pattern that was meant literally is the one way to get this zero without it meaning anything.
+    if grep_is_pattern and grep:find("[%^%$%(%)%%%.%[%]%*%+%-%?]") then
+      note = note .. (" NOTE: --stderr-regex is a Lua pattern and %q contains pattern operators (a bare `-` is a"
+        .. " lazy quantifier, so a literal hyphen matches nothing) -- use --stderr-grep for a plain substring."):format(grep)
+    end
+  else
+    note = ("verify: %d of %d captured ok-extract line(s) matched%s, in %d card-phase section(s)%s"):format(
+      diag.matched, diag.lines, grep and (" %q"):format(grep) or " (no --stderr-grep, so all of them)", diag.parts,
+      diag.suppressed > 0 and (", %d over the %d-per-card quota not shown"):format(diag.suppressed, per_card) or "")
+  end
+  table.sort(diag.sections)
+  path.write_text(diag_file, note .. "\n\n" .. table.concat(diag.sections, "\n\n") .. "\n")
+  print(note .. " -> " .. diag_file)
+  io.stdout:flush()
   print(("verify: %d cards, %d failed, %d outfits lack items (%d severe)"):format(#cards, failed, lacking, severe))
   os.exit(failed == 0 and 0 or 1)
 elseif cmd == "reseal" and pos[1] then
