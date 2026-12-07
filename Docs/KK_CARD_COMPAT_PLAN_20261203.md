@@ -14499,3 +14499,22 @@ A 線（E 樹，`735be849a`＋它那 4 個檔，`39042a981` 本機）。
 
 **⑤ A 線自查出一個 substring 分類器**：`is_native_hair_shader` ＝ `shader.contains("main_hair")`，餵 `accessories.rs:1152` 與 `push.rs:748` 的「當成頭髮」判定 ⇒ 名字裡帶 `main_hair` 的 shader 掛在**任何**部件上都會被當頭髮；而 `is_kkuts_hair_shader` 是精確 allow-list（只認 `kkutshair`／`kkutshair_tess`，所以 `xukmi/HairPlusTess` 在那裡回 false——安全的那種形狀）。**有沒有卡片真的把帶 `main_hair` 的 shader 放到非頭髮部件上，未量** ⇒ 分母未讀，自己一列。
 
+
+## 一之二百　四個家族的謂詞：`KKUTS` 不走 tree path ⇒ (A) 的域比我擔心的小，而「對上參考」只有 6/11 列有參考值
+
+A 線（E 樹，**未提交**）。
+
+**① 謂詞（讀碼，不是從 AFTER 推）**：`KKUTS*` 不命中清單，**但不到 tree path** —— `accessories.rs:365` 的 `is_kkuts_shader` 先攔下，`drawn`＝接受，**除非** `me_shader_game_loads == Some(false)`（那正是 12-02 那一刀）；`KKUSS` 同樣被 `:362` 先攔下、**一律接受，按構造不會翻**；`xukmi/*` 由 `:380` 的 stand-in（family 為 `main_alpha`／`main_opaque`／`main_item_studio`）接受，其餘落 tree path ⇒ `usable=false` 拒（`MainItemPlus` 另判 `shader_bundle_has_dxbc`）；`Az/*` 走 tree path，要已裝 zipmod 的 ME manifest 註冊它＋bundle 帶 legacy DXBC。
+
+⇒ **我擔心的那 29 列身體與臉，生死不在那份清單上**。我是從「`KKUTS` 不在 23 條裡」推出它走 tree path —— 擔心得對（那是最大面積），**推論錯**（從清單推控制流，而前面有 early return）。規矩寫進 AGENTS。A 線同時更正自己：是 **29** 列不是 30，第 30 列是 c06 的 `Shader Forge/main_alpha`，**而那恰好是唯一在清單裡的一列**。
+
+**② AFTER（本機已改、未提交，當讀數報）**：`me shader list generation=KK names=23 from=...kk_decomp\...\KK_MaterialEditor`；`why` 直方圖（47）＝`kkuts` 29／`tree-no-usable-registration` 8／`xukmi-standin` 4／`tree` 3／`kkuss` 2／`in-list` 1。**`kkuts` 29 列全部 `reg=true` ⇒ 身體與臉一列都沒翻**（落在我那個二分的第一支）；`kkuss` 2 列接受 ⇒ 明寫排除項完好。11 列被拒，`became=` 落在 `Shader Forge/main_item`（牙）與 `toon_eyew_lod0`（眼線）。
+
+**③ 而「落在參考那一側的配方」只對 6 列成立。** 牙（c03／c09，4 列）與眼線（c05／c11，2 列）有參考值：B 線量到參考那台 KK **載不進**那個 shader、停在 `M_ForgeItem`／`M_ForgeEyeWhiteLod_Fg`。而 **c08 那 5 列（`xukmi/EyeWPlus`／`SkinPlus`）在參考側的 log 裡是 0 行載入失敗** ⇒ 參考很可能**成功載入**了它 ⇒ 我們改成退回 Forge 是**離開**參考。而那 5 列與已驗的 6 列印在同一個 `became=` 欄位裡，看起來一樣對 ⇒ 這是「對上參考的分母只有那幾列有參考值」那一條，寫進 AGENTS。
+
+**裁決**：(A) **落，而且只落有參考值的那 6 列的範圍**；**c08 那 5 列扣住**，先讓 B 線從它已有的 dump 讀出 c08 的 `sirome`／`mayuge`／`eyeline` 在參考側實際拿到哪一個材質（免費）。兩支：也是 Forge 配方 ⇒ 併進這一刀；是 `xukmi/EyeWPlus` ⇒ 我們的拒絕會造成一條**新的**分歧，那一列要重新設計（而「把一個畫不出來的名字原樣寫進材質」仍然是錯的，只是退回 Forge 不自動是對的）。`xukmi/SkinPlus` 另算：AGENTS 記著它是**刻意 gate out 的未整合 shader**，而我們今天把名字原樣寫進材質 ⇒ 那一列今天就是錯的，與參考無關。
+
+守門照前一輪（清單裡的照樣接受／不在清單的保留 prefab shader／反面臂把那一代的路徑指到不存在的檔），而 §5 的儀器洞（快取命中提早 return、標籤留著呼叫者的 `tree`，已改 `tree-cached`）**要在被提交的那一跑裡**，否則那三列的歸因不算讀數。
+
+**④ 出貨路徑那一列（自己一列，不在 (A) 裡）**：`base_library_shared_mods.txt:42` 的是 ME 的 **zipmod**，不是外掛內嵌的 `default.xml`（它住在 decomp 樹的 `plugins/` 下）；而 `sources.okidx` **確實**記著 60 個 `kks_decomp/plugins/...` ⇒ 機制存在，缺的是那一個檔，而且逐代。`oklib.json` 只有 `{format, version}`、**不記來源樹**（索引裡是 `kks_decomp/*` ⇒ 那座庫是從 KKS 樹轉的，**推**）⇒ 「為什麼同一次轉換沒記下 KKS 的 default.xml」沒讀到，而那一問決定「補進庫」是重轉一次還是要動 manifest。並加一道門：**兩份都不可得時印一行說「這一代的 ME 清單不可得 ⇒ 接受任何 ME shader」，並進使用者看得到的那份清單**（和「我們解析不了要讓使用者看得到」同一條）——否則出貨路徑上那個閘門是空的，而它和一個生效的閘門長得一樣。
+
