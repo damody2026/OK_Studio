@@ -16230,3 +16230,56 @@ d = dist(改前) − dist(改后)，负 = 改后更远。数字是 raw，括号�
     - 当年 GPU oracle 对的是 KKS 1.7.2，驱动 `.py` 已删；要对 KK 1.3.1，得重写驱动，或在 KK 原作里拍。
   - `SHADOWS_SCREEN` 那两支，按无阴影画风那条排除项可以不做，那是有文件的决定。
 - 没改任何程序。
+
+## 2026-12-08　EyeWPlus 前的三笔只读：参考那台 KK 只有 Vanilla Plus 1.3.1 提供这两支；读卡器没有点光源、没有配方消费 vertex light；`_Color` type 1 在我们这侧没有差（F 组 f-yvonne）
+
+### 1. 参考载的是哪一版（承重腿）
+
+- 读的是 `F:\Koikatsu\Koikatsu1\Koikatu\mods` 下全部 86 个 zipmod 的 `manifest.xml`：86/86 读到，`<Shader>` 登记总计 40 条（活性：非零）。
+- 登记 `xukmi/SkinPlus` 或 `xukmi/EyeWPlus` 的 **只有一个**：`[xukmi][KK] Vanilla Plus v1.3.1.zipmod`。
+  - 同一份还登记了 `SkinPlusReflect`、`SkinPlusTess`、`SkinPlusTessReflect`，`AssetBundle="chara/xukmi/shaders/vanillaplus.unity3d"`。
+- 插件侧：`BepInEx` 下 277 个 `*.dll,*.unity3d` 逐档找字串 `xukmi/SkinPlus|xukmi/EyeWPlus`，0 笔。
+  - 正控：同一把尺在 `KK_MaterialEditor.dll` 找得到 `toon_eyew_lod0`。
+  - 限制：压缩过的内嵌 bundle 这把尺看不见。
+- log 旁证：`Saved/Tests/KKBones1204/output_log.txt` 载过 c08。
+  - c08 那一段（第 1679577～1887089 行）`shader|MaterialEditor|xukmi` 0 行。
+  - 整份 log 的 `Could not load shader` 有 59 行，其中 xukmi 两支（`HairPlusTess` ×4、`HairFrontPlusReflect` ×3）⇒ 这份 log 对 xukmi 载入失败是会记的。
+  - 这份 log 不记成功载入，所以「实际载的就是它」靠的是「唯一提供者 ＋ 没有失败行」。
+- ⇒ **钉住：参考载的是 1.3.1。**
+
+### 2. 读卡器有没有点光源
+
+- 我扫过的范围是 `Source/`、`Plugins/KKUnityBundle`、`Plugins/KKRuntimePose` 的 `*.cpp,*.h,*.inl`，找 `UPointLightComponent|USpotLightComponent|URectLightComponent|APointLight|ASpotLight|ULocalLightComponent`。
+  - 命中只在 H 场景（`OKHScene.cpp:2649-2660` 皮肤主光／补光）和街区（`OKStreetSocialScene.cpp`、`OKStreetSocialPhotos.inl`）。
+  - 读卡器／`KKPreviewActor` 里 0 笔。
+- 消费端：同范围里没有任何配方的绑定表带 `unity_4LightPos*`、`unity_4LightAtten0`、`unity_LightColor`。
+  - 已接线的两个 xukmi 配方只生成 Forward 无关键字那一支（`generate_mainopaqueplus.lua` 的 `PASSES = {{2,6,"Forward"}}`），`_DisablePointLights` 只是被录成属性。
+- ⇒ **`VERTEXLIGHT_ON` 那支不必做**，和既有 xukmi 配方同一个处理。
+- 没量的一腿：参考那台 Studio 场景有没有非重要点光源（会让 Unity 选 `VERTEXLIGHT_ON` 那支）。
+  - 探针的 `light` 行只记角色光（`StudioScene/Light Chara/Directional Chara`）。
+  - 场景光源总数只有 KKS 捏人那一趟数过（`KKSSHRender1204`：`lights=2`）。
+  - 若参考有点光源，那是一个未匹配的成分，不是这一刀要做的。
+
+### 3. `_Color` type 1 对 Forge type 0：我们这侧没有差
+
+- 我们怎么用属性型别：`KKRuntimeSharedMaterial.cpp:101`
+  - `V.Gamma=P.Gamma||P.Type==0`，再 `Convert(...,V.Gamma)`（`:97`，sRGB→linear，alpha 不动）。
+  - 执行时卡片／ME 值也走同一个旗标：`:364`、`:377`、`:389`。
+- `P.Gamma` 由 codegen 从 `m_Flags & 32`（[Gamma]）来：`shader_program_codegen.lua` `property_line`。
+- EyeWPlus（KK 1.3.1）的 `m_Flags`：
+  - `_Color` type 1 flags 32；`_shadowcolor` type 1 flags 32 ⇒ `Gamma=true`，和 Forge 的 type 0 走同一个转换。
+  - ⇒ **型别差在我们这侧不产生任何差。**
+- 先例：xukmi 在 MainOpaquePlus 也是这样声明颜色：`_ShadowColor` type 1 flags 32、`_ReflectCol` type 0 flags 32。我们生成的表里 `MainOpaquePlusBindings.inl:152` 是 `1,true`。
+- 顺带读到、**不判对错**：`_CustomAmbient` type 0 flags 32 ⇒ 我们会把默认值 0.6667 转成 `Linear(0.6667)=0.40198`。
+  - Forge 程序里那个环境常数是**字面量** 0.4（`ForgeEyeWhiteLodProgram.inl:43`），不经 `Convert`。
+  - ⇒ 在我们的管线里，EyeWPlus 的默认环境与 Forge 的字面量只差 0.002；KK（gamma 色彩空间）里 Unity 不转换，是 0.667 对 0.4。
+  - 哪一个是「对上参考」的那个，取决于我们整条管线把 KK 的 gamma 数学当成什么。那是全局约定，不在这一刀，也没量。
+
+### 判
+
+- 三笔都有了：版本钉在 1.3.1；`VERTEXLIGHT_ON` 不做；`_Color` 型别无差。
+- EyeWPlus 那一刀可以排：
+  - 来源：KK Vanilla Plus 1.3.1 FORWARD blob 2 ＋ SHADOWCASTER；
+  - 差 Forge 的两处：`_CustomAmbient` uniform、输出 alpha=1／One-Zero。
+- 未量的残余两条：参考场景的点光源；`_CustomAmbient` 在我们管线里的转换是否该做。
+- 没改任何程序。
