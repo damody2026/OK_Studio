@@ -114,6 +114,8 @@ p:flag("--coord-swap", { help = "after the load, change the outfit once (ChangeC
 p:flag("--shadow-ab", { help = "also shoot head and torso with the character light's shadows off (Card<i>.shot-<view>.noshadow.png) and list the renderers' layers in shots.tsv" })
   p:flag("--maker", { help = "Koikatu.exe instead of CharaStudio: the title's male maker, then each (male) card loaded with the maker's own load; writes <list>.maker.log, <first>.maker_default.sh.tsv / .uncensor.tsv and per card .parts.tsv, .sh.tsv, .uncensor.tsv (no shots)" })
   p:opt("--dump-props", { help = "with --tex-info: comma-separated texture properties dumped as PNG after the fixed ones, each with a dumpstats line (per-channel min/max/mean), e.g. _NormalMapDetail" })
+  p:opt("--tex-props", { help = "with --tex-info: comma-separated texture properties for the tex lines instead of the fixed seven (e.g. a recipe's whole slot table)" })
+  p:opt("--uniforms", { help = "with --tex-info: comma-separated uniform names; one line each with the material value (or the shader global, marked src=global), plus the material's keywords, the quality shadow setting and every light's shadows" })
   p:opt("--mat-floats", { help = "comma-separated float properties: Card<i>.matfloats.tsv lists them for every material of the character (absent = the shader has no such property)" })
   p:flag("--kks", { help = "with --maker: a KKS install's KoikatsuSunshine.exe and OpenKoikatsu.KKSCardShot.dll (build_kk.lua --kks)" })
   local a = p:parse(arg)
@@ -159,6 +161,12 @@ p:flag("--shadow-ab", { help = "also shoot head and torso with the character lig
   if a.dump_props then
     if not a.tex_info then p:fail("--dump-props only with --tex-info") end
     fs.setenv("OK_KK_DUMP_EXTRA", a.dump_props)
+  end
+  for _, o in ipairs({ { a.tex_props, "--tex-props", "OK_KK_TEX_PROPS" }, { a.uniforms, "--uniforms", "OK_KK_UNIFORMS" } }) do
+    if o[1] then
+      if not a.tex_info then p:fail(o[2] .. " only with --tex-info") end
+      fs.setenv(o[3], o[1])
+    end
   end
   -- --bones: Card<i>.bones.tsv, the arm chain and landmarks' world positions (KKCardShot.cs WriteBones).
   if a.bones then fs.setenv("OK_KK_BONES", "1") end

@@ -17338,3 +17338,52 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 **这张表的封闭性**
 - 我们这侧是封闭的：26 槽全列，加上 uniform 表 105+5+46+3+12+7 个 vec4，加上卡片的 ME float。
 - 参考栏 26 槽里只读了 7 个，**表没有封闭**。要封闭，下一步是参考探针把 26 个槽都读出来。不必建置我们这侧，要跑一次参考 KK。
+### 帐本 一之二百五十四：参考探针封闭逐槽表；blob 12 vs 13；⑤ 上的 c06 CLI
+
+**R2 参考探针**（KK `CharaStudio`，`Saved/Tests/KKUTSItemSlots1208/`，c06，BepInEx config／plugins 前后 0 差异）
+- 探针加了两个开关（`run_kk_card_shot.lua --tex-props`、`--uniforms`）：`tex` 行改读任意清单；每个 uniform 印一行，材质有就读材质（`src=material`），没有就读 shader 全域（`src=global`），另印材质 keyword、`QualitySettings.shadows` 与每盏灯的阴影。不给这两个开关时行为不变。
+- 清单逐字取自 `KKUTSItemBindings.inl`：26 个贴图槽，138 个非矩阵 uniform（矩阵另有 Rows>0 的不读）。
+- 活性：`tex` 26 行、`uniforms count=138`、26 个 dump 中有图的都带 `dumpstats`。
+
+**贴图栏（26 槽全读到）**：参考绑了 7 个，我们绑了 8 个。
+
+| 槽 | 参考 c06 | 我们（⑤，量到） |
+|---|---|---|
+| `_Texture2` | `liquid01_t` Texture2D 512² DXT1 | 绑，512²，srgb=1 |
+| `_Texture3` | `liquid01_n` Texture2D 512² DXT5 | 绑，512²，srgb=0 |
+| `_MainTex` | RT 2048² rt_sRGB=True | 绑，2048²，srgb=1 |
+| `_NormalMap` | RT 1024² rt_sRGB=True（ME） | 绑，1024²，srgb=0、位元未解码 |
+| `_DetailMask` | RT 512² rt_sRGB=True（ME） | 绑，srgb=0 |
+| `_NormalMapDetail` | RT 4096² rt_sRGB=True（ME） | 绑，4096²，srgb=0 |
+| `_liquidmask` | `cf_body_01_ml` Texture2D 512² DXT1 | 绑，512²，srgb=1 |
+| **`_LineMask`** | **null**（⇒ 宣告预设 `black`） | **绑 31,985 B**（field `_LineMask`） |
+| 其余 18 槽 | null（`unity_ProbeVolumeSH` 是 no-property） | 未绑，拿 1×1 预设 |
+
+- **分歧 1（真的）：`_LineMask`**。参考 null，我们送一张图。只列、不配机制；这一格是参考探针第一次读到的。
+- 其余 18 格两侧都没绑。我们拿的预设与参考宣告相同（同一份属性表），所以这 18 格两侧一致。
+- t17、t19、t20 的 sRGB 那一格没变：参考 rt_sRGB=True，我们 srgb=0。比 shader 拿到的值，要用 dump 的读回，这一趟各有一张 dump（`Card01.tex0*.png` 与 `dumpstats`），还没和我们的位元并排。
+
+**uniform 栏（138 个）**（`uniform_vs_ourdefault.tsv`）
+- 43 个是参考侧的全域量或 `_ST`：没有属性表可比。
+- 52 个与我们属性表的预设相同。
+- **43 个不同**，几乎全部是「参考读出 0、我们的预设非零」。例：`_Use_BaseAs1st`、`_Use_1stAs2nd`、`_Is_LightColor_Base` 0 对 1；`_1st_ShadeColor_Step` 0 对 0.5；`_1st_ShadeColor_Feather` 0 对 0.04；`_2nd_ShadeColor_Step` 0 对 0.8；`_Unlit_Intensity` 0 对 1；`_Is_SpecularToHighColor` 0 对 0.1；`_RimLight_Power` 0 对 0.1；`_Set_SystemShadowsToBase` 0 对 1。少数不是 0：`_overcolor2` 0.4286 对 1、`_LiquidTiling` (0,0,3.5,3.5) 对 (0,0,2,2)。
+  - **我们这一栏只到属性表预设那一层**。c06 的身体还会被来源材质（`cf_m_body`，main_skin）的值与卡片 ME float 覆写；这两层的实际值要 `OK_SHARED_DUMP`（⑤ 状态的读卡器，要建置），**未读**。所以这 43 格目前是「参考 vs 我们的预设」，不是「参考 vs 我们送出的值」。
+  - 候选 ① 那两个：参考 `_HighColor_Power`=0（与 Item 预设 0 相同）、`_Is_SpecularToHighColor`=0（Item 预设 0.1，KKUTS 预设 0.2）。
+- 参考侧状态：`QualitySettings.shadows=All`，`Directional Chara` shadows=Soft、strength 0.8；身体材质的 keyword 是 `_ALPHA_A_ON _ALPHA_B_ON _LINETEXON_ON _NIP_ON _OUTLINE_ON`（main_skin 留下的）。
+
+**R3 blob 12 vs 13（纯读，`Saved/Tests/KKUTSItemBlob12v13/`）**
+- 13 多一个 `_ShadowMapTexture`（t0／s1），之后每个贴图与 sampler 编号加 1；多一个 CB（`[26]`，插在第 3 个），uniform 141 → 143。
+- 把编号按名字对齐（t、s、CB 都改回 12 的编号）后：730 对 746 条指令，`Compare-Object` 52 行差异，**全部落在阴影衰减那一段**：
+  - 多出 `v13` 的 screen pos 输入；
+  - 用 `cbshadow[24]`／`[25]` 算阴影淡出；
+  - 取样 `_ShadowMapTexture`，与 probe occlusion 取 min；
+  - 其余是因此产生的暂存寄存器改名（r7 → r8）。
+- ⇒ **这一格关掉，归无阴影画风那个排除项**。判别式成立在「指令流」这一层；参考侧开着阴影，按上面那几行，预期跑的是 13。
+
+**R4 ⑤ 上的 c06 CLI**（`F:\okwt\ok-extract-babfb12a8.exe`，detached worktree 建完即移除，`Saved/Tests/R5_E2cli/babfb12a8/c06.log`，EXIT=0）
+- `me shader ask role=body … want=KKUTSitem supported=true`，以及 `switch … was=Shader Forge/main_skin became=KKUTSitem`：开关到达。
+- 贴图集合与 E2 那份逐项相同（8 个，同样的位元组数、同样的 fnv、同样的 srgb／size）。
+- ⇒ 逐槽表的 Rust 栏从「推」改成「**量到**」。
+- `_MatCap` 那个乘数：`KKUTSItemProgram.inl:660` 是 `r0.xyz = saturate(mad(cb0[28].yyy, r0 - r4, r4))`，`cb0[28].y` 就是 `_MatCap`（offset 452）⇒ **`_MatCap`=0 时 matcap 那一整段被 lerp 掉，输出是 r4**。两侧都是 0，所以那一格读成「两侧 matcap 都不进画面」。
+
+**R5**：照收，用 C026。

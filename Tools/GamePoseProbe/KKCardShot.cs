@@ -411,8 +411,52 @@ public sealed class KKCardShot : BaseUnityPlugin {
         foreach (string p in extra.Split(',')) { string q = p.Trim(); if (q.Length > 0) list.Add(q); }
         return list.ToArray();
     }
+    // OK_KK_TEX_PROPS=<prop>,<prop>: the texture properties the "tex" lines read, instead of the fixed seven
+    // (run_kk_card_shot.lua --tex-props). 2026-12-08: a recipe's full slot table (KKUTSItemBindings.inl, 26 slots) is
+    // what closes a per-slot comparison; the fixed seven left 19 slots unread.
+    private static string[] EnvList(string name, string[] fallback) {
+        string v = Environment.GetEnvironmentVariable(name);
+        if (string.IsNullOrEmpty(v)) return fallback;
+        var list = new List<string>();
+        foreach (string p in v.Split(',')) { string q = p.Trim(); if (q.Length > 0) list.Add(q); }
+        return list.ToArray();
+    }
+    // OK_KK_UNIFORMS=<name>,<name>: one "uniform" line per name with the value as a Vector4 (GetVector covers float,
+    // range, color and vector properties). A name the material does not have is read as a shader global and marked
+    // so; a name neither holds prints the global's value with src=global (Unity returns zero for an unset global, so
+    // the line says which source it came from rather than guessing). Colors are the material's stored (gamma) values:
+    // in Linear space the shader receives them linearised, so a comparison applies that conversion, not this line.
+    private static void WriteUniforms(StreamWriter w, int m, Material mat) {
+        string[] names = EnvList("OK_KK_UNIFORMS", null);
+        if (names == null) return;
+        w.WriteLine("uniforms\t" + m + "\tcount=" + names.Length);
+        foreach (string u in names) {
+            try {
+                if (mat.HasProperty(u)) {
+                    Vector4 v = mat.GetVector(u);
+                    w.WriteLine("uniform\t" + m + "\t" + u + "\tsrc=material\t" + R(v.x) + "," + R(v.y) + "," + R(v.z) + "," + R(v.w));
+                } else {
+                    Vector4 v = Shader.GetGlobalVector(u);
+                    w.WriteLine("uniform\t" + m + "\t" + u + "\tsrc=global\t" + R(v.x) + "," + R(v.y) + "," + R(v.z) + "," + R(v.w));
+                }
+            } catch (Exception e) { w.WriteLine("uniform\t" + m + "\t" + u + "\tERROR " + e.GetType().Name + ": " + e.Message); }
+        }
+        try { w.WriteLine("keywords\t" + m + "\t" + string.Join(" ", mat.shaderKeywords ?? new string[0])); }
+        catch (Exception e) { w.WriteLine("keywords\t" + m + "\tERROR " + e.GetType().Name + ": " + e.Message); }
+    }
+    // Which ForwardBase variant the body can draw with depends on whether the main directional light casts shadows
+    // (SHADOWS_SCREEN): the quality level's shadow setting and every directional light's own shadows.
+    private static void WriteShadowState(StreamWriter w) {
+        try { w.WriteLine("quality\tshadows=" + QualitySettings.shadows + "\tshadowDistance=" + R(QualitySettings.shadowDistance) + "\tlevel=" + QualitySettings.GetQualityLevel()); }
+        catch (Exception e) { w.WriteLine("quality\tERROR " + e.GetType().Name + ": " + e.Message); }
+        try {
+            foreach (var l in UnityEngine.Object.FindObjectsOfType<Light>())
+                w.WriteLine("light\t" + PathOf(l.transform) + "\ttype=" + l.type + "\tenabled=" + (l.enabled && l.gameObject.activeInHierarchy) + "\tshadows=" + l.shadows + "\tstrength=" + R(l.shadowStrength) + "\tcullingMask=" + l.cullingMask);
+        } catch (Exception e) { w.WriteLine("light\tERROR " + e.GetType().Name + ": " + e.Message); }
+    }
     private static void WriteTexInfo(ChaControl cha, string output) {
         using (var w = new StreamWriter(output + ".texinfo.tsv")) {
+            if (Environment.GetEnvironmentVariable("OK_KK_UNIFORMS") != null) WriteShadowState(w);
             w.WriteLine("colorSpace\t" + QualitySettings.activeColorSpace);
             Renderer body = null;
             try { body = cha.rendBody; } catch (Exception e) { w.WriteLine("rendBody\tERROR " + e.GetType().Name + ": " + e.Message); }
@@ -424,7 +468,8 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     var mat = mats[m];
                     if (mat == null) { w.WriteLine("material\t" + m + "\tnull"); continue; }
                     w.WriteLine("material\t" + m + "\t" + mat.name + "\t" + (mat.shader == null ? "" : mat.shader.name));
-                    foreach (string p in TexProps) {
+                    WriteUniforms(w, m, mat);
+                    foreach (string p in EnvList("OK_KK_TEX_PROPS", TexProps)) {
                         string info;
                         try { info = mat.HasProperty(p) ? TexInfo(mat.GetTexture(p)) : "no-property"; }
                         catch (Exception e) { info = "ERROR " + e.GetType().Name + ": " + e.Message; }
