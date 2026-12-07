@@ -16714,3 +16714,42 @@ C071 的 4 笔 minor 也和基线那四笔相同。
 **顺带更正一句帐上的话**：F 的 `converted.tsv` 里 SoS 有 6 行——**KKS 版 5 行**（id `5ce10e…`）
 ＋ **KK 版 1 行**（id `6f5a11…`，`textures=10`）⇒ 「F 的庫卻只轉過 KKS 版」是 12-01 当时的状态，
 它那一刀补上之后就不成立了。
+
+## 2026-12-08 同一棵树、同一支 exe、同一份输入，转两次产出的模型不一样——而变的是同一笔纪录的长度
+
+A/A（跑之前登记三支判别式）：同一个来源（KK 版 SoS `sos_dick.unity3d`，id `6f5a11…ac1ee345…`
+＝ `id_of(len 1,137,263, crc32 0x45e31eac)`）在 **E 这棵树、05:35 那支 exe** 上 `convert` 两次：
+
+| | bytes | SHA-256 | 长度栏位 @1,410,640 |
+|---|---|---|---|
+| F（12-01 06:38 写的） | 1,420,460 | `A940C8DE…EDA9FC` | **5046** |
+| E 第一次 | 1,420,492 | `7829368D…6369D9` | **5078** |
+| E 第二次 | 1,420,512 | `E055F5E0…92A19D61` | **5098** |
+
+⇒ 落在登记的 **(乙)**：**连长度都不同** ⇒ 有东西**非决定地选了要记哪些名字**。
+而它被定位到同一笔纪录：**三两两比，第一个不同的位元组都在 1,410,640**（紧接着的键是 `prefab_node_names`），
+而两趟 convert 都印 **`stored=79`** ⇒ **纪录数相同，差在某一笔的 payload**，不是多一笔。
+
+**这不只是「hash 比不了」**：`prefab_node_names` 的消费者是
+`appearance/model_flags.rs:104`（配件的 `N_move2`，`ChaControl` 的 `objAcsMove[slot,1]`）
+与 `entries.rs:260`（穿着状态要找 `n_bot_a`）⇒ **一个非决定的答案会改变一个部件怎么被处理**，
+而它**被录进库／卡**（`memo_bytes`）⇒ **每一次转换把一个随机结果冻起来**，而之后每一次开卡都重播它。
+
+**机制没有指认**。读到两个候选（**不是量到的**）：
+(i) 那个值是 `std::collections::HashSet<String>`、默认 `RandomState` ⇒ 迭代顺序每个行程不同
+——**而顺序只改顺序不改长度**，所以它单独解释不了这三个长度；
+(ii) `unity.rs:1476` 的 `let go_tf: HashMap<i64,i64> = tf_go.iter().map(|(tf, go)| (*go, *tf)).collect();`
+是一次**反向映射**，而 `collect` 对重复的 key 是**后到的赢**，顺序来自 HashMap 的迭代
+⇒ 一个 GameObject 若被两个 Transform 指到，走访跟谁的 children 走就是随机的 ⇒ 可达集合会变。
+下一步的量法：`OK_DUMP_LIB=<lib> OK_DUMP_OUT=<file> cargo test --release --lib dump_library -- --ignored`
+对两趟各一份，或在那个函式里把集合印出来 —— **在那之前不要写修法**。
+
+**而「等于 F 的位元」这个判准按构造做不到**（任何两趟都不同），
+所以「F 那支 exe 是哪个 commit 建的」对这个断言已经不决定任何事。顺带两笔读数：
+`OKExtractBuildStamp.h` **只记一个时间戳，不记 commit、也不记树乾不乾净**
+（E 的写 `2026/11/12 14:20`、F 的写 `2026/12/08 上午 06:30`）⇒ F 12-01 那支的出处**不可追**（已被重建覆盖）；
+而 F 树的 HEAD（直接读 `.git/refs/heads/master`，**没有在那棵树跑任何东西**）是
+`9a228ea92bb248bfdf1fc72ebb5b926468aa8917`，**E 的 git 不认得这个 commit** ⇒ 两棵树的历史确实分叉。
+
+还原（第二趟）照旧用 hash 核：`sources.okidx` 回到 `ECADF919…`、models **4543** 逐个名字相同、
+`6f5a11*` 0 命中、库里 06:25 之后写入的档 0（活性：递归 141,077 档）、`work/model-index` 无孤儿。
