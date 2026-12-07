@@ -1215,7 +1215,28 @@ impl SessionPart {
                 let defaults = [1.0, 1.0, 0.0, 0.0];
                 std::array::from_fn(|i| mesh.mat.as_ref().and_then(|m| m.float(keys[i])).unwrap_or(defaults[i]))
             },
-            normal_detail_scale: mesh.mat.as_ref().and_then(|m| m.float("_DetailNormalMapScale")).unwrap_or(0.0),
+            // **The value as delivered, read at the consumer and self-reporting its stage.**
+            // `_DetailNormalMapScale` has **four** writers on the body material -- `extract.rs`'s
+            // unconditional write, `accessories::apply_native_skin_draw_settings`,
+            // `accessories::apply_me_floats` (only when the card's ME float map names the key) and
+            // `skin_source.rs` -- so no one of them prints the final value, and the `body normal
+            // detail unavailable` miss log least of all: it runs before three of the others.
+            // 2026-12-04 a reading from that miss log (c03 = 1.534) was set against the original's
+            // **material-final** 1 and written down as "the two sides differ"; the two numbers were
+            // never the same stage, so that divergence was never measured. This line is the one
+            // place every writer, named or not, has already run -- it is what crosses the ABI.
+            // `role` and `mesh` are both in the key, because a value with no owner is not a reading:
+            // this function builds every part, not just the body.
+            normal_detail_scale: {
+                let v = mesh.mat.as_ref().and_then(|m| m.float("_DetailNormalMapScale"));
+                // Absence is the interesting case on skin, so those two roles print either way;
+                // other parts print only when they carry the key, or this would be ~100 lines an open.
+                if role == "body" || role == "head" || v.is_some() {
+                    crate::profile::line(format!("ok-extract: normal detail scale stage=as_delivered \
+                        role={role} mesh={} present={} value={:.6}", mesh.name, v.is_some(), v.unwrap_or(0.0)));
+                }
+                v.unwrap_or(0.0)
+            },
             face_normal: mesh.mat.as_ref().and_then(|m| m.float("_FaceNormalG")).unwrap_or(0.0),
             face_shadow: mesh.mat.as_ref().and_then(|m| m.float("_FaceShadowG")).unwrap_or(0.0),
             line_tex_on: mesh.mat.as_ref().and_then(|m| m.float("_linetexon")).unwrap_or(1.0),

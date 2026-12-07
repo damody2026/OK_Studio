@@ -865,7 +865,12 @@ pub(crate) fn extract_session_from_info(
                 game_root, &vanilla, &mod_catalog, Some(card), &guid_index, 420, card.body_detail_id,
                 "NormallMapDetail", &head_texs, &body_texs,
             ) {
-                eprintln!("ok-extract: body normal detail id={} scale={:.3} bytes={}",
+                // `stage=card_value`: this is the card's `detailPower`, not the material's final
+                // value -- three more writers run after this block, so a reading taken here cannot
+                // be set against the original's material-final number (2026-12-04 one was, and the
+                // "two sides differ" that came out of it was never measured). The final value
+                // prints as `stage=as_delivered` at the consumer, in `session::from_mesh`.
+                eprintln!("ok-extract: body normal detail stage=card_value id={} scale={:.3} bytes={}",
                     card.body_detail_id, card.body_detail_power, detail.len());
                 // Koikano/main_skin samples _NormalMap and _NormalMapDetail
                 // independently (0072.asm.txt t7/t8). Keep the detail map
@@ -878,7 +883,9 @@ pub(crate) fn extract_session_from_info(
                 // the detail normal is applied at -- is absent from exactly the cards that are
                 // missing them. A strength that never got applied and a texture that is not there
                 // look the same on screen. (2026-12-04, c10/c03 abs.)
-                eprintln!("ok-extract: body normal detail unavailable id={} scale={:.3}",
+                // Same stage name for the same reason: `scale=` here is the card's value with three
+                // writers still to come, and it looks exactly like a final one.
+                eprintln!("ok-extract: body normal detail unavailable stage=card_value id={} scale={:.3}",
                     card.body_detail_id, card.body_detail_power);
             }
         }

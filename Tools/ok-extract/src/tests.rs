@@ -7586,6 +7586,72 @@ fn accessory_warmup_takes_her_body_colliders() {
     assert!(worn > bare + 0.02, "her bust colliders push the tie's end forward: {bare:.3} -> {worn:.3}");
 }
 
+/// **Who writes `_DetailNormalMapScale` last, and what they write.**
+///
+/// This test was first written claiming the delivered value is the card's own
+/// `detailPower`, on the strength of reading `extract::extract_session_from_info`, where
+/// `apply_me_floats` is called **before** `apply_native_skin_draw_settings`. That reading
+/// is right and the inference from it was wrong: `apply_me_floats` has six call sites, and
+/// the deciding one is `accessories.rs:838` -- **inside `apply_native_skin_draw_settings`
+/// itself**, after its own `_DetailNormalMapScale` write, with the card's full ME float map.
+/// So the card's value goes in and the card's ME override replaces it, and the end-to-end
+/// reading says so: of the twelve KK cards ten deliver the ME value (c03 `was=1.5342743`
+/// -> `now=1.0`) and only c07/c08, the two with no ME override at all, deliver the card's
+/// own 0.750 (2026-12-07, `stage=as_delivered` in `session::from_mesh`).
+///
+/// The name and the doc are what was wrong here, not the assertion: with an empty
+/// `me_float` the card value does survive, so this stayed green while claiming something
+/// false about the pipeline. Both halves are now asserted, each with the other as its
+/// negative arm, and the pre-set value differs from both so that a writer doing nothing
+/// cannot pass.
+#[test]
+fn the_cards_me_override_of_detail_normal_map_scale_outlives_the_native_draw_write() {
+    let mut card = crate::card::CardInfo::default();
+    card.body_detail_power = 0.25;
+    card.face_detail_power = 0.75;
+    let skin = |name: &str| ExtractedMesh {
+        name: name.into(),
+        mat: Some(crate::unity::MeshMaterial {
+            name: format!("{name}_m (Instance)"),
+            shader: "Koikano/main_skin".into(),
+            // What an earlier writer, or an ME override, could have left here. It is neither
+            // card value, so each arm's assertion can only pass by this writer running.
+            floats: [("_DetailNormalMapScale".to_owned(), 1.534_f32)].into_iter().collect(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let mut body = skin("o_body_a");
+    crate::apply_native_skin_draw_settings(std::path::Path::new("X:/NoSuchGameRoot"), &mut body, &card, 0, true);
+    assert_eq!(body.mat.as_ref().unwrap().float("_DetailNormalMapScale"), Some(0.25),
+        "the body arm must replace what stood there with card.body_detail_power");
+    let part = crate::session::SessionPart::from_mesh("body", &body, "opaque", false);
+    assert!((part.normal_detail_scale - 0.25).abs() < 1e-6,
+        "and that is the value that crosses the ABI: {}", part.normal_detail_scale);
+
+    // The other arm: the same writer on the head takes the *face* number, so a test that
+    // only ever saw one of the two could not tell this writer from one that hardcoded a field.
+    let mut head = skin("cf_O_face");
+    crate::apply_native_skin_draw_settings(std::path::Path::new("X:/NoSuchGameRoot"), &mut head, &card, 0, false);
+    assert_eq!(head.mat.as_ref().unwrap().float("_DetailNormalMapScale"), Some(0.75),
+        "the head arm must take card.face_detail_power");
+
+    // And the half the name used to deny: the card's own ME override for this key is applied
+    // by this same function at its end, so it is what survives -- 0.4 is neither card number,
+    // so only the ME path can produce it. This is the arm the twelve cards measure.
+    let mut me = card.clone();
+    me.me_float.insert((4, 0, 0, "cf_m_body".into(), "detailnormalmapscale".into()), 0.4);
+    let mut body_me = skin("o_body_a");
+    body_me.mat.as_mut().unwrap().name = "cf_m_body (Instance)".into();
+    crate::apply_native_skin_draw_settings(std::path::Path::new("X:/NoSuchGameRoot"), &mut body_me, &me, 0, true);
+    assert_eq!(body_me.mat.as_ref().unwrap().float("_DetailNormalMapScale"), Some(0.4),
+        "the card's ME override is applied after this function's own write, so it wins");
+    let part_me = crate::session::SessionPart::from_mesh("body", &body_me, "opaque", false);
+    assert!((part_me.normal_detail_scale - 0.4).abs() < 1e-6,
+        "and the ME value is what crosses the ABI: {}", part_me.normal_detail_scale);
+}
+
 #[test]
 fn skin_material_editor_replays_supported_forge_skin_and_gates_unsupported_skinplus() {
     let mut card = crate::card::CardInfo::default();

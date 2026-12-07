@@ -726,8 +726,18 @@ pub(crate) fn apply_me_floats(
             let authored_key = mat.floats.keys()
                 .find(|existing| existing.eq_ignore_ascii_case(&key))
                 .cloned().unwrap_or_else(|| key.clone());
+            let was = mat.floats.iter().find(|(k, _)| k.eq_ignore_ascii_case(&key)).map(|(_, v)| *v);
             mat.floats.retain(|existing, _| !existing.eq_ignore_ascii_case(&key));
             mat.floats.insert(authored_key, *value);
+            // **Which writer the delivered value came from.** The `stage=as_delivered` line in
+            // `session::from_mesh` says what crosses the ABI but not who wrote it last, and of the
+            // four writers of `_DetailNormalMapScale` this is the only one that can write anything
+            // other than the card's own `detailPower`. Without this line, "the card's ME overrode
+            // it" and "we computed detailPower wrong" give the same reading.
+            if key.eq_ignore_ascii_case("_DetailNormalMapScale") {
+                crate::profile::line(format!("ok-extract: normal detail scale stage=me_override \
+                    role={role} material={name} was={:?} now={value:.6}", was));
+            }
         }
     }
 }

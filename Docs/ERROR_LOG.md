@@ -15483,3 +15483,82 @@ KKS (D:\KoikatuSunshinezz\kks_decomp)
 ⇒ 「`Reload` 是不是另一支不走 `:6741` 的实作」这个明显的出口**不成立**：它就是转呼叫 `ReloadAsync`。
 而这条潜伏在这台机器上仍然不可达 —— `KK_ExpandMaleMaker 1.3.0.0` 的 transpiler 把那一段无条件跳过
 （B 线 12-04 实测 `sibBody` 一直是卡片值 1.024）⇒ **程式路径成立、这个安装上不可达**，两件分开写。
+## 2026-12-07　把一个「阶段不同」的更正做成了一个「写入者顺序」的错误推论，而那条守门照样是绿的（A 线 e-cardload，E 树 735be849a ＋ 本轮，12 张 KK 卡 `C:\Users\Damody\AppData\Local\Temp\mixed-202223`）
+
+协调者要一笔 `_DetailNormalMapScale` 的**同阶段**读数，并自己更正了先前那笔
+「我们这侧 c03 = 1.534、原作 = 1 ⇒ 两侧不同」（1.534 是 miss log 印的卡片值，原作那个 1 是材质最终值，
+两个数从来不是同一阶段）。他给的前提是「我们这侧 `apply_me_floats` **最后才跑**」。
+
+**我更正了那个前提，而我才是错的。** 依据是按符号读 `extract.rs`：
+`apply_me_floats`（`:935`）在 `apply_native_skin_draw_settings`（`:1043`）**之前**，
+而后者无条件写 `card.body_detail_power` ⇒ 我推出「最后一个写入者写的是卡片自己的值」，
+并据此登记了预测（见 `prereg-after-me.md`）：**12/12 张卡的 `as_delivered` 等于卡片的 `detailPower`、
+`stage=me_override role=body` 出现 0 次**。
+
+读数（`stage=as_delivered`，印在消费者 `session::from_mesh`）**否证了它**：
+
+```
+          card detailPower   as_delivered(body)   me_override_body
+c01            1.058             1.500000               1
+c03            1.534             1.000000               1     ← 协调者问的那一格
+c07            0.750             0.750000               0
+c08            0.750             0.750000               0
+c10            2.000             2.000000               1
+c12            2.000             1.000000               1
+```
+
+10/12 张交付的是 **ME 值**；只有 c07／c08（`me_override_any=0`，整张卡没有 ME 覆写）等于卡片值。
+`was=` 那一栏直接说出顺序：c03 `was=Some(1.5342743) now=1.000000`。
+
+**成因：`apply_me_floats` 有六个呼叫点，我列了六个，却只用 `extract.rs` 那两个推顺序。**
+决定性的那一个是 `accessories.rs:838` ——**在 `apply_native_skin_draw_settings` 自己里面**，
+在它 `:755` 写完卡片值之后，带着**完整**的 `card.me_float`（`extract.rs:935` 那一个喂的是只过滤出
+`_ST_x/y/z/w` 的 map，所以我以为 body 的 ME 覆写按构造到不了）。
+
+分层写：
+- `extract.rs` 那两个呼叫点的先后，我**读对了**。
+- 用它去推「最后的写入者写什么」，**错**——那不是一个完整的枚举，而我手上就有完整的那张清单。
+- 协调者原本的前提**成立**，经由 `accessories.rs:838`。
+- 而 (iii) 那一格由我们这侧**独立**落在他登记的第二支：c03 最终 **1.000000**、c10 **2.000000**，
+  和 B 线在读卡器里读到的 1 与 2 一致（两条不共用儀器的路径落在同一个数）。
+
+### 被否证之后，那条守门照样是绿的
+
+我同一轮加的守门 `the_last_writer_of_detail_normal_map_scale_writes_the_cards_own_power`
+在这笔读数之后**仍然 EXIT=0**：它直接呼叫 `apply_native_skin_draw_settings`，而测试里的
+`card.me_float` 是空的 ⇒ 卡片值当然活下来。**断言为真，而名字与注解宣告了一件 pipeline 上为假的事。**
+这是「一个守门的比较对象可能是一个代理」同族，而这次错的是**名字**——
+一条绿的守门把一个假的一般性主张写进了树里，下一个人会拿它当依据。
+
+改法：改名成它名义上那件事本身
+（`the_cards_me_override_of_detail_normal_map_scale_outlives_the_native_draw_write`），
+把两半都断言、互为反面臂，并用 **0.4**（两个卡片值都不是的值）当 ME 覆写值，
+反面测试是把它改成 `0.25` ⇒ 必须 FAILED。
+
+**所以「阶段标签」那一刀本身仍然成立，而理由换成协调者给的那个**：
+`body normal detail unavailable` 印的不是最终值，而它看起来像——它已经咬过一次。
+那一刀是 `stage=card_value`（两条 miss／hit log）、`stage=as_delivered`（消费者）、
+`stage=me_override`（唯一能写出非卡片值的那个写入者，带 `was=`／`now=`）。
+
+## 2026-12-07　一个按字串扫描的「0 筆」，错的是**拼法**，而活性 needle 证明不了拼法（A 线 e-cardload）
+
+要答「基础库有没有 MaterialEditor 的 `default.xml`」（它决定我们会不会接受任何一个 ME 换 shader），
+连踩三层：
+
+1. **扫错档**：先扫 `.ok_serialized_index_v1.bin`（1.3 MB）得到三个 0，而 `gamefs::index_path`
+   读的是 **`sources.okidx`**（1 GB）⇒ 那个 0 覆盖的是一份 gamefs 不查的索引。
+2. **扫对档，拼法错**：`KK_Plugins.Resources.default.xml` 仍是 0，而 `kks_decomp` 60、`plugins` 61
+   ⇒ 看起来是一笔读数。**印出命中前后的上下文**才看到索引里的路径**一律小写、用正斜线**
+   （`kks_decomp/plugins/kks_bettercolorpicker/...`）⇒ 一个混大小写的 needle **不管在不在都不会命中**。
+3. 换成索引自己的拼法重扫（活性 `abdata` 14023／`.unity3d` 14489／`chara` 25788）：
+   `kks_plugins` 0、`kks_materialeditor` 0、`default.xml` 0、两个 shader bundle 0 ⇒ **这才是读数。**
+
+⇒ **一个字串扫描有三个都会给出 0 的假设：档案、范围、拼法。活性 needle 只证明前两个。**
+要印出命中前后的上下文，确认自己的 needle 和档案里的写法是同一种拼法。
+
+顺带：**活性 needle 自己也会选错。** 我拿 `105:210` 当「拒男集合」的活性检查，
+而那一列是 `Sex=2`（拒**女**，⑦ 那笔自己写过）⇒ 回 `False` 是对的，
+真正的活性是那个集合的大小 **98 = 68 + 30**。
+
+而「`Get-Content -Tail` 印出来像乱码」也是同族的一个显示层版本：
+用 Read 逐行读同一段是干净的 UTF-8 ⇒ **一个终端的编码失配，和一个被写坏的档案长得一模一样。**
