@@ -14959,3 +14959,28 @@ B 線只讀答完（沒動任何檔，行號都是 F 樹 HEAD）。
 
 **(R4) ② 的驗證**（它改別組在用的資產，而三組共用這份設定）：烘之前逐位元備份現有三個根並把路徑寫進報告；烘完跑三支 smoke（street／studio／reader）；**反面測試用 R2 那一條**（故意漏烘一個現用根的既有 parent ⇒ street／crowd 報 `lacks`，而打包讀卡器的 smoke 也要 FAIL —— 兩個不同的消費者各一條）；照規矩給 C／F 兩組一行時間窗。
 
+
+## 一之二百二十五　E2 的分母是三族不是兩族：12 張裡只有 1 張（c06）；而那張的 detail normal 是 57 MB
+
+B 線用**對照底那一趟本來就有的 log**（`Saved/Tests/TexSet1208\cNN.log`，`4e811c3c2` 的 CLI ＋ `OK_TEXSET=1`，KK 安裝為根）讀完，**沒另跑**。
+
+**它先更正一處讀法，而那處更正本身是一條規矩**：`OKTEXSET-SLOTS` 的 `shader_textures=` 後面**是個數，不是名單**；能給名單的只有兩個差集（`bytes_without_record` ＝ shader_textures − runtime、`record_without_bytes` ＝ runtime − shader_textures，`clothes_texture.rs:696-700`）⇒ **空的差集在「不屬於」與「屬於而且已有紀錄」兩種情況下都成立**。它改用 `note_part_textures` 的 `part texture … property=` 行（`:539-546`，先印專用欄位、再逐個印 shader_textures）⇒ **同一個 property 出現兩行＝兩邊都有**。寫進 AGENTS：**一個差集答不了「屬於」。**
+
+**身體 `o_body_a`，12/12 都有 SLOTS 行（活性），分三族**：
+
+1. **放進 `shader_textures`、沒有 sampler 紀錄：9 張**（c01 c02 c03 c04 c05 c09 c10 c11 c12）—— 每張 `bytes_without_record` 都是 `["_NormalMapDetail"]`、`part texture` 各 2 行 ⇒ **這就是 `952ba2471` 改到的那一族**，改後各多 1 行 `WRITE at=extract.rs:1063`、已逐張對上。
+2. **有這張圖，但不在 `shader_textures`：c06，1 張** —— 只有 1 行 `part texture role=body name=o_body_a property=_NormalMapDetail bytes=56973485 fnv=c520a856b31de003`（專用欄位那一行），shader_textures 共 3 個、不含它，`bytes_without_record` 空 ⇒ **旗標那一刀碰不到它，而 E2 正是讓這一族第一次送出 detail normal。**
+3. **兩樣都沒有：c07、c08，2 張** —— 整份 log **0 行** `_NormalMapDetail`，shader_textures 3 個，`record_without_bytes` 含 `_DetailMask`／`_overtex1`／`_overtex2` ⇒ **改閘門的域也給不了它們任何東西：上游沒產出這張圖。**
+
+⇒ **E2 在 12 張參考上的分母：可能會變 1 張（c06）、按構造不變 2 張（c07／c08）、其餘 9 張已被旗標那一刀拿到。** 限定它自己寫了：這是 `4e811c3c2` 的分組，不是 HEAD 的；E2 改到產出那一層時要重讀。
+
+**裁決**：
+
+**(R1) E2 的守門不可以斷言「所有身體都拿到槽」。** 它的域是**合取**：材質宣告那個 property **而且**上游產出了那張圖 —— c07／c08 第二個合項不成立。守門寫成「**宣告且有圖 ⇒ 槽＋紀錄都在；缺任一個 ⇒ 兩者都不在**」，反面臂各翻一半。
+
+**(R2) 那個 57 MB 從雜項提升成 E2 的前置條件。** c06 的 detail normal 是 **56,973,485 bytes，c01 那張（566,621）的 100 倍**，而 B 線明寫「這張圖是什麼我沒查，只記下來、不推」—— 那個分寸對，**而 E2 正是讓它第一次進畫面的那一刀**，目標機是 16 GB／8 GB VRAM ⇒ **落 E2 之前先讀那張圖是什麼（尺寸、格式、來源是目錄還是 ME 覆寫）**。今天它不進畫面所以沒有人檢查它對不對；若它本身異常，那是另一條缺陷，而 E2 會讓它變得可見。寫進 AGENTS：**落一刀之前把「這一刀會讓哪些今天不生效的東西第一次生效」列出來。**
+
+**(R3) 新開一列（只讀，派 B 線）：原作在 c07／c08 的身體上有沒有 detail normal。** 有 ⇒ 那是**「我們沒產出」**那一條缺口，和閘門無關、要自己一列（B 線先前讀過原作 c10 的 `_NormalMapDetail` 是 RenderTexture 1024²，所以這一讀有先例、便宜）；沒有 ⇒ 那兩張在這一格上**兩側一致**，可以關掉。不要讓它折進 E2。
+
+**(R4) 優先級**：E2 與 EyeWPlus **在 12 張上都是 1 張**（c06／c08），不互相壓倒。E2 更便宜（一個條件的修正、兩筆讀數都已到手、沒有跨樹依賴）⇒ 先做，而它卡在 (R2) 那一讀；EyeWPlus 卡在 ②③ 與整合。兩者都不擋別的工作。
+
