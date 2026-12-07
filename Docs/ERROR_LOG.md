@@ -16813,3 +16813,12 @@ d = dist(改前) − dist(改后)，负 = 改后更远。数字是 raw，括号�
 | c10 | 164 | cf_m_body→KKUTS | cf_m_face_00→KKUTS、cf_m_eyeline_kage→KKUTS |
 | c11 | 163 | cf_m_body→KKUTS | cf_m_face_00→KKUTS、cf_m_eyeline_00_up→Az/StandardAlphaAlt |
 | c12 | 147 | cf_m_body→KKUTS、cm_m_body→KKUTS | cf_m_hitomi_00→KKUTSeye、cf_m_eyeline_00_up→KKUTSeyew、cf_m_eyeline_kage→KKUTSeyew、cf_m_face_00→KKUTS、cf_m_tang→KKUTS、Face_Main→KKUTS |
+
+## 2026-12-08　② 的 cook 那一问：三个活根都在 `DirectoriesToAlwaysCook`，新 parent 由一般流程收进套件（F 组 f-yvonne）
+
+- `Config/DefaultGame.ini:32/37/38` 把 StreetDisplay27、StudioDisplay31、StreetHG06 都列在 `+DirectoriesToAlwaysCook`。
+- 量到的有两处：
+  - **StudioDisplay31**：一般 cook 出来的 base pak（`Saved/StreetSocial/BaseStudioXukmi1208/.../OpenKoikatsu-Windows.pak`，`UnrealPak -List`）里有 `StudioDisplay31/M_XukmiEyeWhite.uasset`／`.uexp`；对照是同一个 pak 里的 `M_KKUTS`。
+  - **StreetDisplay27／StreetHG06**：读卡器正面臂那个 patch pak 不是手打的。它是 `package_studio_release.lua` 的 stage 步骤跑 `rebuild_street_social_patch.lua` 产生的，`UnrealPak -List` 列出 16 个新档。
+- 手打的只有反面臂那一个 `RuntimeMaterialPatch-ZzLeftOut01_9_P.pak`。
+- ⇒ 「一般打包会不会收到 `M_XukmiEyeWhite`」这一格关掉。
