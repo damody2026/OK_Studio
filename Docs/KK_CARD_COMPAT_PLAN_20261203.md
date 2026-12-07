@@ -14938,3 +14938,24 @@ B 線 `b843c9ad3`（F 樹本機未推，只改 `Docs/ERROR_LOG.md`）。資料�
 
 **(R5) B 線接著做 ② 之前的三問（只讀）**：parent 資產住哪／進不進版控、現用根清單誰決定（三棵樹各自有沒有一份）、那個檢查在哪些情境跑。烘根要等那三問。
 
+
+## 一之二百二十四　三問答完：parent 進版控 ⇒ ② 是一刀；而 ④ 不可以先落，另加一道今天就能反面測試的守門
+
+B 線只讀答完（沒動任何檔，行號都是 F 樹 HEAD）。
+
+**(a) parent 進版控** ⇒ 存在 `Content/IndependentResources/RuntimeMaterials/<tag>/M_*.uasset`，由 `Tools/prepare_runtime_shared_material.lua` 烘、`prepare_face_materials.lua` 補 `_Fg` 與 `M_OKTearLit`；`git ls-files` 列出 **64 個根、沒有被 ignore 的**；現用根檔數 StreetDisplay27 **280**、StreetHG06 **280**、StudioDisplay31 **104**。⇒ **② 是一刀**，烘出來的 parent 跟著 commit 走，不必帶「另外兩棵樹各自要烘」那份說明（它們 merge 就拿到）。
+
+**(b) 現用根只有一份設定、三棵樹逐值相同**（不是三套各自的根）：`StreetSocialData/Launch/materials.json`（root／hg_root／wrap_root／lit_root／bias_root，街區 `prepare_street_social_selection.lua:420-427`、百人房間 `run_crowd_room100.lua:293/304`、patch `rebuild_street_social_patch.lua:46-58` 都讀它）、`Config/DefaultGame.ini:32-38` 的 `DirectoriesToAlwaysCook`（27、Studio26/28/29/30/31、HG06）、寫死的預設（讀卡器 `KKPreviewRuntimeMaterials.inl:159/185`＋`OKGalleryWidget.cpp:1174` 用 27 與 HG06；OK Studio `OKSceneActor.cpp:451` 用 Studio31）、spec `KKRuntimeStudioMaterial.spec.cpp:160` 也寫死那三個。
+
+**(c) 整根檢查的域比我以為的小，而讀卡器那條路更危險**：整根檢查（`OKCrowdRuntimeScene.cpp:1520-1521`）只在 `OKStartCrowdRuntimeScene` 裡，呼叫者是街區（`OKStreetSocialScene.cpp:911`／`:1073`）、百人房間（`OKCrowdRoom.cpp:227`、`OKCrowdScene.cpp:374`，失敗直接 `RequestExitWithStatus`）、RenderStudio（`OKRenderStudio.cpp:55`）；它**只檢查 root，HG 風格時檢查 hg_root（`:1484`），不檢查 wrap／lit／bias**（那三個只放皮膚 parent、按 cvar 換）。**而讀卡器與 OK Studio 不走整根檢查**，是逐部件 `OKLoadRuntimeSharedMaterialParent`（`KKRuntimeSharedMaterial.cpp:602`，只有 ForgeStudioOpaque 有 fallback `:475-477`）⇒ **editor 退回部件自己的 graph、照樣畫；打包版印 `Part … left out`、那個部件不畫**；開機預載（`:629`）缺的就不預載、不報錯。
+
+**裁決**：
+
+**(R1) ② 只烘三個現用根：StreetDisplay27、StreetHG06、StudioDisplay31。** `alwayscook` 裡的 StudioDisplay26/28/29/30 是舊根、不在任何呼叫點的現用路徑上 ⇒ **不烘**，而它立成一條**有界的殘餘風險並帶觸發條件**：哪天有人把某個根切回 26/28/29/30，街區／人群會大聲報 `lacks 1 of 71`，而**讀卡器／Studio 的打包版不會報，部件直接消失**。（真正的收尾是把那四個從 `alwayscook` 拿掉 —— 那動到別組的打包，另立一列、現在不做。）wrap／lit／bias 不烘，理由是讀出來的（只放皮膚 parent，而 `XukmiEyeWhite` 不是皮膚）。
+
+**(R2) 把 B 線提的那一臂升級成永久守門，而且今天就反面測試。** 它想在 ④ 之後打包讀卡器、不烘 StudioDisplay31、開 c08、抓 `left out … cf_m_sirome` —— 方向對，而**那一行今天已經印了、卻沒有任何東西守它** ⇒ 改成：`package_reader_smoke.lua`／`package_studio_smoke.lua` 加一條「開卡後 log **不得出現 `left out`**」。**而它的反面測試不必等 ④**：故意不烘**既有任一個** parent ⇒ 那條 smoke 必須 FAIL。⇒ 造出可測狀態的成本接近零時就先造；而這一條守的是**整個這一類**，不只 recipe 71。寫進 AGENTS。
+
+**(R3) ④（A 線放行）不可以先落，而它不是 no-op。** parent 是**版控資產**，而 ②③ 在 F 樹、④ 在 E 樹 ⇒ **先落 ④ 的那棵樹會進入「打包會靜默少部件」的狀態**（editor 看起來正常，正是 R2 守的那一類）⇒ **④ 等 ②③ 到同一棵樹**：下一次整合，或我安排一次定向的搬。在那之前 ④ 的價值是零，而風險不是零。已告知 A 線不要落它。寫進 AGENTS：**刀序跨樹時，把「哪一刀需要哪一刀的產物、那個產物在不在版控裡」寫成一欄。**
+
+**(R4) ② 的驗證**（它改別組在用的資產，而三組共用這份設定）：烘之前逐位元備份現有三個根並把路徑寫進報告；烘完跑三支 smoke（street／studio／reader）；**反面測試用 R2 那一條**（故意漏烘一個現用根的既有 parent ⇒ street／crowd 報 `lacks`，而打包讀卡器的 smoke 也要 FAIL —— 兩個不同的消費者各一條）；照規矩給 C／F 兩組一行時間窗。
+
