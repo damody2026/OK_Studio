@@ -7748,6 +7748,46 @@ fn the_me_shader_hold_list_is_empty_because_a_recipe_beats_a_name() {
         "with nothing held, SkinPlus takes the tree path and is refused there -- that is the outcome the 28 faces keep");
 }
 
+/// **The body detail normal's slot record says what its bytes are** -- both halves in one test,
+/// because the pairing is the invariant and either half alone passes while the picture is wrong.
+/// This is `9af22bc0d`'s gate, and it sits at the layer that writes the bytes on purpose: a UE-layer
+/// assertion ("the texture arrives linear") passes today, because the linear copy does arrive --
+/// under `_NormalDetail`, a name no binding table declares, while every skin shader samples
+/// `_NormalMapDetail`.
+///
+/// Reverse arms, each one flipping exactly one half (2026-12-08):
+/// - the flag: `[1,wrap,wrap,0,0]` -> `[1,wrap,wrap,1,1]` in `mark_linear_runtime_normal_texture`
+///   => FAILED naming the slot and both vectors.
+/// - the bytes: `convert_runtime_normal_map` made to pass `source_srgb=true` => FAILED on green,
+///   128 -> 55, which is the de-gamma this flag would otherwise ask UE to repeat.
+#[test]
+fn the_body_detail_normal_slot_is_flagged_for_the_bytes_the_producer_stores() {
+    // (1) **The bytes.** A neutral normal (128,128,255,255) through the producer the catalogue path
+    // uses (`extract.rs:878`) keeps its green: nothing here gamma-encodes, so the sampler must not
+    // de-gamma. Red becomes 255 and alpha takes the old red -- that is DXT5nm packing, measured
+    // alongside so the assertion is not reading a channel the conversion ignores.
+    let png = crate::unity::solid_png([128.0 / 255.0, 128.0 / 255.0, 1.0, 1.0], 4, 4).expect("a 4x4 source normal");
+    let stored = crate::clothes_texture::convert_runtime_normal_map(png);
+    let image = crate::teximg::load_from_memory(&stored).expect("the producer returns a PNG").into_rgba8();
+    let px = *image.get_pixel(1, 1);
+    assert_eq!(px[1], 128,
+        "the stored green is the source's, so these bytes are not gamma-encoded: got {px:?} (55 would mean linearised)");
+    assert_eq!((px[0], px[3]), (255, 128), "x moves to alpha and red is filled: {px:?}");
+    // (2) **The flag**, for the same slot, with a wrap that is neither of the defaults so a dropped
+    // argument cannot pass.
+    let mut map = std::collections::BTreeMap::new();
+    crate::clothes_texture::mark_linear_runtime_normal_texture(&mut map, "_NormalMapDetail", 2);
+    assert_eq!(map["_NormalMapDetail"], [1, 2, 2, 0, 0],
+        "srgb=0 because (1) says the bytes are not encoded, and mip_policy=0 so UE averages in that same space");
+    // (3) **And the family rule would answer the other one.** `mark_native_runtime_normal_texture`
+    // branches on `is_matcap_normal_slot`, so for this slot it writes `[1,wrap,wrap,1,1]` -- sRGB,
+    // the wrong one. The two therefore cannot share a rule: that one keys on the name, this one on
+    // the bytes. If this line ever starts failing, the family rule has grown to cover this slot and
+    // the two writers have to be reconciled rather than left to race.
+    assert!(!crate::clothes_texture::is_matcap_normal_slot("_NormalMapDetail"),
+        "the name-family rule does not claim this slot, which is why it must not decide its flag");
+}
+
 /// **Who writes `_DetailNormalMapScale` last, and what they write.**
 ///
 /// This test was first written claiming the delivered value is the card's own

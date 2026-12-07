@@ -1040,8 +1040,7 @@ pub(crate) fn convert_runtime_normal_map_rows_effective(png: Vec<u8>,source_srgb
 /// label stops at the nearest frame, which is this function.
 #[track_caller]
 pub(crate) fn mark_native_runtime_normal_texture(mesh:&mut ExtractedMesh,property:&str) {
-    let wrap=mesh.runtime_textures.get(property).map(|s|s[1])
-        .or_else(||mesh.mat.as_ref().and_then(|m|m.tex_wraps.get(property).copied())).unwrap_or(0);
+    let wrap=runtime_texture_wrap(mesh,property);
     // The matcap normal family stores raw bytes (`normal_map_stored_png_from`'s `store_srgb`), so its slot must
     // say `srgb=0`, and `mip_policy=0` so UE averages mips in the same space the body landing does.
     //
@@ -1057,6 +1056,41 @@ pub(crate) fn mark_native_runtime_normal_texture(mesh:&mut ExtractedMesh,propert
     // already treats the two together — not by its own measurement.
     let v = if is_matcap_normal_slot(property) { [1,wrap,wrap,0,0] } else { [1,wrap,wrap,1,1] };
     set_runtime_texture(&mut mesh.runtime_textures, property, v);
+}
+
+/// The wrap a slot's record carries: an existing record's, else the material's authored `tex_wraps`, else 0.
+/// Factored out because two writers need the same answer and a copy would drift. 0 is Unity's
+/// `TextureWrapMode::Repeat` (0=Repeat, 1=Clamp -- 2026-12-04 a `wrap=1` was read off the wrong table and
+/// called Repeat, and a candidate lived two extra rounds on it).
+pub(crate) fn runtime_texture_wrap(mesh: &ExtractedMesh, property: &str) -> i32 {
+    mesh.runtime_textures.get(property).map(|s| s[1])
+        .or_else(|| mesh.mat.as_ref().and_then(|m| m.tex_wraps.get(property).copied())).unwrap_or(0)
+}
+
+/// A slot whose stored bytes are **not** gamma-encoded: `srgb=0`, and `mip_policy=0` so UE averages the mips
+/// in the space the bytes are in.
+///
+/// **Decided by what the producer stored, not by the slot's name family.** `mark_native_runtime_normal_texture`
+/// above is the family rule (matcap normals raw, everything else sRGB+encoded mips), and for
+/// `_NormalMapDetail` it would answer `[1,wrap,wrap,1,1]` -- exactly the wrong one, because both producers of
+/// the body's detail normal (`extract.rs:878`'s catalogue `convert_runtime_normal_map`, `:1011`'s
+/// `convert_runtime_normal_map_me_override`) leave the bytes un-encoded. So the two cannot share a rule: one
+/// keys on the name, this one on the bytes.
+///
+/// Why an explicit record rather than none, which is how the body `_NormalMap` ends up linear: the two reach UE
+/// through different call sites with different pre-query defaults. The body's dedicated field arrives at
+/// `KKRuntimeMaterial.cpp:306` with `Linear=true`, so a missing record leaves it linear; a `shader_textures`
+/// entry arrives through `:321`'s generic loop, whose lambda defaults `Linear=false` (`:284`) and sets
+/// `S.SRGB=!Linear` (`:287`), so a missing record leaves it **sRGB** and UE de-gammas bytes that were never
+/// gamma-encoded. That is `9af22bc0d`: the slot every skin shader samples (`KKUTSBindings.inl:167`,
+/// `KKUSSBindings.inl:80`, `ForgeSkinBindings.inl:54`, `KoikanoSkinBindings.inl:70`) had no record, while the
+/// linear copy went to `part.normal_detail`, which `:325` binds as **`_NormalDetail`** -- a name no binding
+/// table declares. One payload, two names, opposite flags: the picture is decided by the one the shader
+/// samples, and the dedicated field's correct `Linear=true` was the right answer to the wrong slot.
+#[track_caller]
+pub(crate) fn mark_linear_runtime_normal_texture(
+    map: &mut std::collections::BTreeMap<String, [i32; 5]>, property: &str, wrap: i32) {
+    set_runtime_texture(map, property, [1, wrap, wrap, 0, 0]);
 }
 
 pub(crate) fn material_editor_converts_normals(game_root: &Path) -> bool {

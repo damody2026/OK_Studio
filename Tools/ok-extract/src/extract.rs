@@ -1050,10 +1050,18 @@ pub(crate) fn extract_session_from_info(
         let (p, tex) = emit_part(out_dir, &mut session_parts, "body", "body", mesh, body_blend, false)?;
         profile_tick("body draw+emit", t_mark); t_mark = Instant::now();
         check_preempted()?; // a background warm gives way to the card the user opens
+        let detail_wrap = crate::clothes_texture::runtime_texture_wrap(mesh, "_NormalMapDetail");
         if let Some(part) = session_parts.last_mut() {
             if let Some(ref det) = body_normal_detail_png {
                 if part.source_material.as_ref().is_some_and(|m| crate::is_kkuss_shader(&m.shader) || crate::is_kkuts_shader(&m.shader)) {
                     part.shader_textures.insert("_NormalMapDetail".into(), det.clone());
+                    // **The record goes in beside the slot, not beside the bytes.** Both writers above store
+                    // un-encoded bytes, and the generic `shader_textures` loop in UE defaults the missing
+                    // record to sRGB -- so the slot and its record are one thing, and writing them two
+                    // statements apart is the whole of `9af22bc0d`. Paired here, "the slot exists" and "its
+                    // record says linear" cannot come apart, and the condition is the same condition.
+                    crate::clothes_texture::mark_linear_runtime_normal_texture(
+                        &mut part.runtime_textures, "_NormalMapDetail", detail_wrap);
                 }
             }
             part.normal_detail = body_normal_detail_png;
