@@ -14476,3 +14476,26 @@ B 線（F 樹，`735be849a` 重建後 `EDITOR_EXIT=0`）交了表：`F:\OpenKoik
 
 **④ (iii) 關掉。** 讀卡器 c03 的 `_DetailNormalMapScale` 最終值是 **1**，活性對照 c10 是 **2**，和原作一致 ⇒ 那一格不是分歧。這正好落在我派給 A 線的那三支判別式的第二支上（「變成 1 ⇒ 沒有分歧、這一格關掉」），而**答它的是讀卡器側的最終值讀回，不是 A 線要加的那個階段 log** ⇒ 階段標籤那一刀仍然要做，理由換成「那個 miss log 印的不是最終值，而它看起來像」，不再是為了答這一格。
 
+
+## 一之一百九十九　混合樹全鏈綠；接受那次換 shader 的是 `accessories.rs:322`，而那份清單我們有、只是從不去問
+
+A 線（E 樹，`735be849a`＋它那 4 個檔，`39042a981` 本機）。
+
+**① 混合樹重跑（verify112）每一步自己印的那一行**：`cargo check` 兩種 feature EXIT=0；`cargo test --release --lib` **653 passed, 0 failed**；六個守門各 EXIT=0（含 `catalogue_resolve_tests` 6 passed，arm B 的 `UNCOVERED` 行照舊）；12 張卡 EXIT=0 `nonzero_exits=0`；`ok_cards.lua verify CrowdAPNG` ＝ `101 cards, 3 failed, 73 outfits lack items (26 severe)`，**與基線逐字相同**；`may-build` 0 ⇒ `GAME_EXIT=0`、`EDITOR_EXIT=0`。沒有紅的。（`0ab145e21` 在它跑的中途進了那棵樹，只有 AGENTS.md ＋計畫文檔、不含程式 ⇒ 那一跑仍然覆蓋它提交的那份程式——這一句是它自己補的，形式對。）
+
+**② (iii) 由我們這側獨立落定，而 A 線對我的更正是錯的。** 三處階段標籤：`stage=card_value`（兩條 miss／hit log）、`stage=as_delivered`（**消費者** `session::from_mesh`，帶 role／mesh，`present=` 另印）、`stage=me_override`（帶 `was=`／`now=`）。讀數：c01 卡片 1.058 → as_delivered **1.5**、c03 1.534 → **1.000000**、c07／c08 0.750 → 0.750（`me_override` 0 次）、c10 2.000 → **2.000000**、c12 2.000 → **1.000000** ⇒ c03 的 1 與 c10 的 2 **和 B 線在讀卡器讀到的一致**（兩條不共用儀器的路徑落在同一個數，那是最強的狀態）。
+
+而它更正我「`apply_me_floats` 最後才跑」是錯的：它按符號讀 `extract.rs`（`:935` 在 `:1043` 之前、後者無條件寫卡片值），據此登記「12/12 的 `as_delivered` ＝ 卡片 `detailPower`」—— 10/12 否證。成因是**它列了六個呼叫點、卻只拿 `extract.rs` 那兩個推順序**；決定性的是 `accessories.rs:838`，在 `apply_native_skin_draw_settings` **自己裡面**、在它 `:755` 寫完卡片值之後，帶**完整**的 `card.me_float`。**我的前提成立。**
+
+**而它那道守門在預測被否證之後照樣是綠的**：它直接呼叫那個函式，而測試裡 `me_float` 是空的 ⇒ 斷言為真，而名字與注解宣告了一件 pipeline 上為假的事。它改名成它名義上那件事本身、兩半互為反面臂、ME 值用兩個卡片值都不是的 `0.4` ⇒ `NEG_ARM_EXIT=101`、訊息對、跑完還原。兩筆都進 `Docs/ERROR_LOG.md`。兩個形狀都寫進 AGENTS。
+
+**③ 新那條的第一問讀出來了，而我的二分落在一個更尖的第三形。** 程式只建**一條** KKS 路徑的 `default.xml`；KK 根沒有那個檔 ⇒ `defaults=None` ⇒ `accessories.rs:322` 對**任何** shader 回 `(true, None)`，**在其他每一個檢查之前** ⇒ `apply_me_shader:597` 對 `xukmi/HairPlusTess` 找不到 Forge stand-in ⇒ 把那個名字原樣寫進材質 ⇒ 沒有配方認得 ⇒ UE 落到通用 `UMaterial` ⇒ **那就是 `Material_2／10／16`**。而 KK 自己那一份**存在**（`kk_decomp\...\KK_MaterialEditor\...default.xml`，23 條全是 `Shader Forge/*`；KKS 那份 41 條），活性是 KKS 根有那個檔、機制在那邊是活的。基礎庫**兩份都沒有**（掃 `sources.okidx`，用索引自己的拼法——**一律小寫＋正斜線**，混大小寫的 needle 不管在不在都不會命中；活性 `abdata` 14023／`.unity3d` 14489）。
+
+⇒ 不是「少一份清單」，是**清單在手上而我們只建了另一代的那條路徑**。而它還有一個更大的後果：**那份清單住在 decomp 樹裡，而基礎庫兩份都沒有 ⇒ 不帶遊戲開 OK 卡走的正是那條「接受任何 shader」的路** ⇒ 那不是邊角，是出貨路徑。
+
+**裁決（(A) 落刀，而預測要補齊兩支）**：A 線登記的事前預測只覆蓋 `xukmi/*`（兩顆牙），而那 4 個部件的另一半是 **c05／c11 的眼線 `Az/StandardAlphaAlt`**，而 23 條清單全是 `Shader Forge/*` ⇒ `Az/*` 也落到 tree path，**而 tree path 對 `Az/*` 怎麼判沒讀** ⇒ 只登記 xukmi 的話，牙對了會讓整刀看起來成功，而眼線那一半沒有預測。同理 **`KKUSS` 也不在那 23 條裡** ⇒ (A) 之後它可能不再被接受，而 `KKUSS` 的眼線與鞋**正是我們今天那條「明寫排除項」的理由**（我們比參考完整）⇒ blast radius 要指名它。守門兩側：清單裡的 shader 必須**照樣接受**、不在清單的必須**保留 prefab shader**，形式是「那個部件拿到哪一個配方」的讀數（牙 `hidden_in_game=1`，截圖守不住）。舊 OK 卡＝今天的行為（降級）、新轉的卡才是對的，不必 remake。
+
+**④ 與 B 線一笔讀數衝突（兩筆都照實放著）**：c12（`sex=0`）穿的上衣是 **cat 105 id=2**，而它正是 ⑦ 那 68 條 `Sex=3`（拒男）之一 ⇒ 原作會拒絕它並退回 `defaultId`／0，而我們照穿；而 B 線先前量到「c12 12/12 逐件相同」。判別式：**`parts.tsv` 記的是節點路徑／mesh 名／材質名，不記部件 id** ⇒ 若 `id=2` 與退回的那一列同名，那把尺**按構造分不開**它們 —— 這正是 12-04 已經記過的那個盲點 ⇒ 要讀的是**參考側那件上衣的 id**（或退回那一列的 mesh 名和 `id=2` 的 mesh 名差在哪），不是部件清單。歸 B 線。
+
+**⑤ A 線自查出一個 substring 分類器**：`is_native_hair_shader` ＝ `shader.contains("main_hair")`，餵 `accessories.rs:1152` 與 `push.rs:748` 的「當成頭髮」判定 ⇒ 名字裡帶 `main_hair` 的 shader 掛在**任何**部件上都會被當頭髮；而 `is_kkuts_hair_shader` 是精確 allow-list（只認 `kkutshair`／`kkutshair_tess`，所以 `xukmi/HairPlusTess` 在那裡回 false——安全的那種形狀）。**有沒有卡片真的把帶 `main_hair` 的 shader 放到非頭髮部件上，未量** ⇒ 分母未讀，自己一列。
+
