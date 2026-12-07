@@ -16615,3 +16615,16 @@ d = dist(改前) − dist(改后)，负 = 改后更远。数字是 raw，括号�
   - **只有身体**，其余步骤全 ok。
   - 其余部件都从同一个临时 pak 画出来 ⇒ pak 有挂上，缺的确实只有那一个 parent。
 - 跑完：`materials.json` 按 hash 还原；`ZzLeftOut01`（Content 与 bake host）、搬走的档、临时 pak 都删掉。
+
+### 补：街区／人群那一半的 `lacks`（同一天稍晚）
+
+- 套件是 Studio 套件、没有街区，所以改在 F 树用人群房间的 `--editor` 模式跑：未 cook，`editor_common_materials`，走的是同一个 `OKStartCrowdRuntimeScene`，街区与 RenderStudio 也走它。
+- 正面臂：`run_crowd_room100.lua --editor --count 1 --benchmark 5 --no-card-check`，root StreetDisplay27。
+  - 结果：`drawn 1 / failed 0`，game.log 里 `lacks` 0 行（`Saved/Crowd/Room100-20261208T030850`）。
+  - 这代表 `:1520-1522` 的检查过了，包括新 parent 要带 `__OK_RuntimeRevealStart` 那一条。
+- 反面臂：临时根 `ZzLeftOut02` 完整烘后删掉 `M_KoikanoSkin`；用同一份 selection.json，只改 `material_root`，同一条命令行。
+  - game.log：`Common runtime material root …/ZzLeftOut02 lacks 1 of 71 recipe parents: M_KoikanoSkin`（`Saved/Crowd/Room100-neg-ZzLeftOut02`）。
+  - 「71」同时证明目录已经含 XukmiEyeWhite。
+  - 编辑器行程的结束码是 0，所以判读靠那一行，不靠结束码。
+- 这一臂量的是编辑器（未 cook）路径的检查；cook 过的街区套件上没跑，手上没有街区 stage。
+- 临时根已删。
