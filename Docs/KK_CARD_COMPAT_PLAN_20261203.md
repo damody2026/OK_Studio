@@ -14663,3 +14663,16 @@ B 線（F 樹本機未推）：`004d84613`（c08）、`a52752e29`（c06）、`a5
 
 **未讀**：我們這一側 c08 那幾個部件畫成什麼（那份 dump 沒按卡分段）——而它決定那條缺口的大小。
 
+
+## 一之二百一十　c08 那條缺口兩側都量到了；`_rimV` 翻成「參考宣告，0.75」；重拍那張表自己更正一格
+
+B 線 `eeac58e17`（F 樹本機未推）。
+
+**① 我們這側 c08：四個部件全是程式臨時建的 `Material_N`**（`cf_O_mayuge→Material_2`、`cf_O_eyeline_kage`（我們把第 1 槽拆成獨立部件）`→Material_4`、`cf_O_eyeline→Material_6`、`cf_Ohitomi_L/R`（sirome）`→Material_8`），而**同一份 dump 裡沒被 ME 換 shader 的 `cf_O_eyeline_low`、`cf_Ohitomi_L02/R02` 是 Forge 配方** ⇒ 這份 dump 分得開（活性證明）。⇒ 和 c05／c11 眼線同一類：**參考畫 `xukmi/EyeWPlus`／`SkinPlus`，我們畫通用材質**，不是兩個配方之間的差別。它也明寫 `log 的 shader=0 分不開這一類`（Forge 的 `eyeline_low` 也印 0）⇒ 不拿它當判據。
+
+**② c06 的 `_rimV` 翻了：參考宣告，值 `0.75`。** `cf_m_eyeline_kage`、`Shader Forge/main_alpha`、`_rimV = 0.75`；活性是同一欄在 `main_skin`（0、0.4）、`main_hair`（0.5）、`main_item`（0）讀出值，在 `toon_eye*`／`Standard` 讀出 absent，35/35 行與 `KKGI1204` 逐值相同。旁讀：kage 是 `main_alpha` 是因為卡片 ME 要求把 `toon_eyew_lod0` 換成它。**這一筆取代 `a52752e29` 的「無參考值」** ⇒ A 線把那個 KK bundle 名**加回去**。第一趟作廢的原因也記：用環境變數傳開關而 runner（`run_kk_card_shot.lua:153`）**清掉所有 `OK_` 變數** ⇒ 沒產生檔，改用它自己的 `--mat-floats`。
+
+**③ 重拍那張差異表（36 格）自己更正一格**：它先前寫「九格都在底內」，而 **c07 head 那一格的 A、B 逐位相同 ⇒ 本格底 0、正控沒發火 ⇒ 那一格是「無法判」**，`0241c33ce` 那句話不成立。其餘逐格寫「確認／推／未歸屬」：`9af22bc0d` 的 c10／c11 歸屬臂確認，c01／c05 同形但只是推（臂沒拍）；c02／c03／c04 未歸屬未看圖；c06 full／torso 各一格 worst 偏大、未看圖；c12 三格推 `c21485054`，而對參考的兩列（外套前的圓塊、襯衫下擺）仍未判。兩條寫進 AGENTS。
+
+**④ 第三欄補上了**（`requested_table.tsv`，每個被要求的 shader 列「要求行數／參考載入失敗行數／畫成它的槽數」）：c07 的 `MainAlphaPlus` 要求 1 行、失敗 0、2/2 畫成它；c08 六個 xukmi shader 失敗全 0，`EyeWPlus` 4/4、`SkinPlus` 1/1 畫成它。**已知的洞它自己注明**：「畫成它的槽數」只按材質名配、不分 `ObjectType`，而 `KKUTShair` 21 行是配件槽、配到的卻是主頭髮 ⇒ 那個 0/5 **不是讀數**。
+
