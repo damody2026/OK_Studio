@@ -16369,3 +16369,94 @@ d = dist(改前) − dist(改后)，负 = 改后更远。数字是 raw，括号�
 
 - 1 与 2 必须同一刀；3 在它们之后。
 - 读卡器今天画面上没有任何变化，按设计如此。
+
+## 2026-12-08　A 线旗标那一刀（952ba2471）的 A/B：9 张预测会变的卡每一格都离参考更近，3 张对照逐像素在噪声里；c08 的 Forge 臂与 Material_N 几乎一样远（F 组 f-yvonne）
+
+### 怎么拍的（依协调者 R1～R4）
+
+- **两趟，F 树**：`Tools/ok-extract` 用 `git checkout <sha> -- Tools/ok-extract` 取成整个目录，再验 `git diff <sha> -- Tools/ok-extract` 为空（两趟都是 0 行）。
+  - 改前：`4e811c3c2`（撤回扣住；`952ba2471` 的 parent）→ `Saved/Tests/FlagFix_Before/`。
+  - 改后：`952ba2471` → `Saved/Tests/FlagFix_After/`。
+  - 两趟之间只差 `952ba2471` 一笔（3 档，+84/−2）。`a2b02cc25` 两趟都没进。
+  - 取之前 F 树的 `Tools/ok-extract` 是干净的：`git status` 空，`735be849a..HEAD` 0 笔。
+  - `mb..4e811c3c2` 在 ok-extract 与 Docs 之外只动了 `AGENTS.md`、`Tools/ok_cards.lua`，不影响画面。
+- **每趟的建置**：先单独 `may-build` 得 `go`，Editor 与 Game Development 都 `Result: Succeeded`。
+  - 两个目标的 log 都有 `Invalidating makefile … (ok_extract.lib modified)`，这就是「真的换了库」的凭据。
+- **拍摄**：`kk_reader_shots --views full,head,torso`，两趟都 `cards: 0 failed / 12 tried`，各 36 张，游戏根已还原。
+- **收尾**：`git checkout HEAD -- Tools/ok-extract`，diff 0 行；两个 UE 目标在 HEAD 重建并重新连结。
+- slot 两次各约 13 分钟、9 分钟，加上收尾一次，都已 release。
+- 拍前登记：`Saved/Tests/FlagFix.prereg.txt` 末节「补登」，写在拍任何一张之前。
+
+### 对照底由仪器读出，不按构造推（R2）
+
+- 仪器：`4e811c3c2` 的 CLI，`OK_TEXSET=1`，以 KK 安装为根逐张开卡（`Saved/Tests/TexSet1208/`）。
+- 读的是身体 `o_body_a` 那一行 `OKTEXSET-SLOTS` 的 `bytes_without_record`（有位元组、没有 sampler 纪录）：
+  - 含 `_NormalMapDetail` 的：c01 c02 c03 c04 c05 c09 c10 c11 c12，9 张，预测会变；
+  - 不含的：c06 c07 c08，3 张，这就是对照底。
+- c07／c08 的身体 `shader_textures` 只有 3 个、没有这个槽 ⇒ 目录那条路在这两张上也没有生产者。
+- **限定词**：c06 是「**对旗标那一刀**」读出不变。A 线下一刀（`extract.rs:1055` 的闸门加上 ForgeSkin／KoikanoSkin）会让 ForgeSkin 身体第一次拿到 detail normal ⇒ c06 对那一刀会变。
+- **改后的仪器对账**（`952ba2471` 的 CLI，`Saved/Tests/TexSet1208After/`），和拍前登记逐张对上：
+  - 9 张各 1 行 `OKTEXSET-WRITE at=src\extract.rs:1063 _NormalMapDetail filter=1 wrap=0,0 srgb=0 mip_policy=0`，`entries` 各 +1，身体的 `bytes_without_record` 由 1 变 0；
+  - c06/c07/c08 各 0 行，`entries` 不变（45／99／74）。
+  - 活性：12 张都印出 `OKTEXSET parts=` 总数行，EXIT=0。
+
+### 改前 vs 改后，直接比（不经参考）
+
+- 表：`Saved/Tests/FlagFix_DirectDiff.tsv`，分母 1,600,000 px／张。
+- 对照 c06/c07/c08 九张图：平均亮度差 ≤0.097，差 >8 的像素 ≤19 ⇒ **都在跨启动的噪声里，没有一块出底**。
+- 预测会变的 9 张：
+  - 躯干差 >8 的像素占 18–29%（c12 是 6.7%，身体被外套盖住）；
+  - 目标框内几乎全部超过 8，例如 c01 躯干 48479/48600。
+
+### 离参考的距离（登记的尺）
+
+- 表：`Saved/Tests/FlagFix_RefDist.tsv`。
+- 度量：d = dist(改前,参考) − dist(改后,参考)；对照底 = c06/c07/c08 同一矩形的 max|d_raw|，0.000～0.022。
+- 结果：
+  - c01 c02 c03 c04 c05 c09 c10 c11：full／head／torso × png／graded × 目标区／其余前景，**每一格都 closer**，raw 与 hp 同号，d_raw 远大于底。
+  - 目标区 raw 例：
+
+    | 卡 | 改前 → 改后 |
+    |---|---|
+    | c01 躯干 | 110.6 → 7.9 |
+    | c05 躯干 | 109.9 → 6.2 |
+    | c11 躯干 | 105.8 → 10.3 |
+    | c02 head | 54.0 → 7.0 |
+
+  - c12（只量整片）：graded 三格 closer；png 的 full 与 torso 两格 raw +24.0／+15.2 而 hp −0.13／−0.23，**异号 ⇒ undecided**；head ≈ +0.6，closer。
+- 自洽检查：c01 head 的改前距离 55.156，与 12-07 量的 Reshoot1207A（F 树今天）**逐位相同** ⇒ 改前就是 9af22bc0d 那个缺陷的状态。
+- 原尺寸裁图（改前｜改后｜参考，同对位、不缩放）：`Saved/Tests/FlagFix_Crops/Card01-torso-…png`、`Card11-…`、`Card02-…`。
+  - 改前：整片暗褐。
+  - 改后：肤色、明暗都接近参考；c01 腹部的细线淡淡出现，参考上也有。
+- 判：**按登记 1、2、3 全部成立**。修好的是「改前那个缺陷」。
+
+### 旁证：改后 vs 9af22bc0d 之前（KeyShadow1204），不判
+
+- 对比来源：`RegionDist1208.tsv` 的 raw_before。两者之间隔了很多 commit、多次启动，对照底不适用，只当旁证。
+- c02、c04：9af22bc0d 之前就已经很远（目标区 49／39），那是目录那条路的老缺陷；改后 4～9 ⇒ 大幅靠近。
+- c01 c03 c05 c10 c11：改后与 9af22bc0d 之前相差 ±1～5，有近有远。
+  - 目标区：c05、c11 较近；c01、c03、c10 较远。
+- ⇒ 「正确套上 detail normal 是否比从前没套更像参考」在这把尺上没有一致的方向，未判。
+
+### c08 的 Forge 臂（R1 的第二个问题）
+
+- **先证明那一臂真的是 Forge**（不从「回到拒绝」推）：`4e811c3c2` 的 CLI 对 c08 印
+  `me shader switch role=head material=cf_m_sirome_00 want=xukmi/EyeWPlus registered=false why=tree-no-usable-registration … became=Shader Forge/toon_eyew_lod0`。
+  - 眉（`cf_m_mayuge_00`）、眼线影（`cf_m_eyeline_kage`）同样是 EyeWPlus → Forge；上眼线（`cf_m_eyeline_00_up`）是 SkinPlus → Forge。
+  - HEAD 的 CLI 没有这一行（那个仪器是这一串才加的），提到 xukmi 的行 0/165 ⇒ 今天 F 树那一侧沿用 eeac58e17 在读卡器读到的 `Material_N`。
+- 用 EyeGap1208 的部件遮罩量离参考的距离（`Saved/Tests/FlagFix_C08ForgeArm.tsv`）：
+
+  | 部件 | Material_N − Forge（png／graded） | 判 |
+  |---|---|---|
+  | 眉 | +0.91／−1.13 | 方向随参考版本翻转 ⇒ 无法判 |
+  | 眼白 | +0.03／+0.01 | 在底内 ⇒ 无法判 |
+  | 眼线 | −0.76／−0.28 | Forge 略远 |
+
+  - 对照瞳：−0.01，在底内。
+  - 底：同组态（Forge 对 Forge，改前对改后）0.000；Material_N 对 Material_N 跨启动 ≤0.06。
+- 直接比较：两张 c08 head 差 >8 的像素 1723/1.6M，同组态底是 16。
+- 判：
+  - **撤回扣住在 c08 眼部近乎 no-op**：眼线略远（按登记是「回归」那一支，量级 <1 luma），其余无法判。
+  - 两者离参考都一样远（眼线约 46–47、眼白约 36／50）⇒ c08 的缺口只有 EyeWPlus／SkinPlus 的配方本身能关上，不是选 Forge 或 Material_N 的问题。
+  - 限定：这一臂跨版本（今天 F 树对 `4e811c3c2`，之间不止一个变因），不是单变因的 A/B。
+- 没改任何程序；这一趟只动了 `Docs/ERROR_LOG.md` 与 `Saved/Tests/FlagFix.prereg.txt`（后者不进版控）。
