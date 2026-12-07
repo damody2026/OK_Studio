@@ -15483,3 +15483,93 @@ KKS (D:\KoikatuSunshinezz\kks_decomp)
 ⇒ 「`Reload` 是不是另一支不走 `:6741` 的实作」这个明显的出口**不成立**：它就是转呼叫 `ReloadAsync`。
 而这条潜伏在这台机器上仍然不可达 —— `KK_ExpandMaleMaker 1.3.0.0` 的 transpiler 把那一段无条件跳过
 （B 线 12-04 实测 `sibBody` 一直是卡片值 1.024）⇒ **程式路径成立、这个安装上不可达**，两件分开写。
+## 2026-12-07　c03 的 `_DetailNormalMapScale` 我们这侧最终值是 1，与原作相同 ⇒ 那一列关掉；1.534 是 miss log 那一阶段的值（F 组 f-yvonne）
+
+**读数**（四栏）：
+- 量的是什么：读卡器身体材质上的 `_DetailNormalMapScale`，`ok.Mat show Skel_0 DetailNormalMapScale`。
+- 哪一侧：我们。
+- 哪一阶段：UE 侧 MID 上的最终值，在 `apply_me_floats`（`accessories.rs:828`）之后。
+- 哪棵树：F 树，整合前那一版建置（HEAD `aba289171` 一带），读卡器游戏根目录临时指向 KK `F:/Koikatsu/Koikatsu1/Koikatu`，跑完已还原成 `D:/KoikatuSunshinezz`。
+
+**结果**：
+- c03：`Skel_0` 两个槽（`MID_M_KKUTS_0`、`MID_M_KKUTS_1`）都是 **1.000000**。
+- c10（活性对照）：`MID_M_KKUTS_3` 是 **2.000000**。
+- 和原作执行期读数逐值相同：c03 1、c10 2（`KKGI1204`），也和卡片的 ME float 覆写相同。
+
+**判定**（照上一条登记的三支）：
+- 读到 1 ⇒ 没有分歧，那一列关掉。
+- 1.534 来自协调者转述的 E 树计划文档 12600 行（引入提交 `da979b9f2`），是 `extract.rs:828` 的 `body normal detail unavailable` 那行 miss log 印的值。那一行在 `:806` 无条件写入 `body.detailPower` 之后、`apply_me_floats` 之前。
+  - ⇒ 它和原作的「材质最终值」不是同一阶段，从来不构成分歧。
+  - 1.534 也不等于卡片 ME 的 `ValueOriginal 1.129032`。这个第三个值是 `detailPower` 在那个阶段的值，没追，不影响这一列。
+- 活性：c10 读到 2，不是 1 ⇒ 这把尺分得开不同的值。
+
+## 2026-12-07　参考侧（KK CharaStudio）载不进的 shader：逐卡逐 shader 的表。真正落在画面部件上的只有 6 个；其中 c05／c11 的眼线我们画成一个不属于任何配方的材质（F 组 f-yvonne）
+
+**为什么要先有这张表**：
+- 参考那台 KK 的 MaterialEditor 载不进某个 shader 时，会保留原 shader；我们把那些 shader 编译进了读卡器。
+- 所以这类差异**不能**靠「同样缺 mod 时一致」结案。
+- 没有这张表，每一处这样的差异都会被当成缺陷回报。
+
+**读法**：
+- 第 1 栏：`Saved/Tests/KKGI1204/output_log.txt` 的 `[Material Editor] Could not load shader:X`。每一行按它前面最近的 `Sideloader Loading card [cNN.png]` 归卡。
+  - 脚本：scratchpad `unloadable.lua`。卡名缺失时直接报错，不归到「无」。
+- 第 3 栏：
+  1. 卡片 ME `MaterialShaderList` 里 `ShaderName` 等于那个 shader 的行（`F:\OpenKoikatsu\Saved\Tests\MECards1204\me_shader_all.txt`）。
+  2. 只取打开的那一套：`ObjectType` 1（Clothing）、2（Accessory）要 `CoordinateIndex=0`；3（Hair）、4（Character）不分服装。宣告见 KK `kk_decomp\...\KK_MaterialEditor\...\MaterialEditorCharaController.cs:25-32`。
+     - 我第一版把 2 当成头发，按宣告改正后重跑。
+  3. 再到参考的部件表 `CardNN.parts.tsv` 里找挂着那个材质的 active renderer。
+- 第 2 栏：读卡器实测，`ok.Debug.DumpParts live`（`KKPreviewDebug.cpp:97-134`）。
+  - 输出：`F:\OpenKoikatsu\Saved\Tests\MECards1204\reader_dump_parts_1207.txt`（c03 那一张另由 `ui_exec` 读出，内容记在下表）。
+  - 条件：F 树 `735be849a` 重建后（`EDITOR_EXIT=0`、`Result: Succeeded`），游戏根目录临时指向 KK，跑完已还原 `D:/KoikatuSunshinezz`。
+- 表：`F:\OpenKoikatsu\Saved\Tests\MECards1204\unloadable_table.txt`。
+
+**活性**：
+- 同一台 KK 载得进 KKUTS 系列：参考部件表里每张卡有 2～6 个 renderer 的材质是 `KKUTS*`。
+  - c07／c08 是 0，而这两张卡的 ME 也没有要求换任何载不进的 shader（c07 只有 1 行 ME shader，c08 有 23 行）。
+  - ⇒ 那 0 行是「没有要求」，不是「没录」。
+- 比对脚本命中了 KKUSS 与牙那几个部件 ⇒ 名字对得上。
+- 0 命中的那些行另用宽松子串在整份部件表（不限 active）再搜一次，仍是 0。
+
+**表**（分母：参考那张卡 active renderer 数）：
+
+| 卡 | 参考载不进 | log 行 | ME 行（全部服装／打开那套） | 参考画面上受影响的部件 | 我们这侧（实测） |
+|---|---|---|---|---|---|
+| c01 | Az/StandardCutoff | 4 | 14／2 | 0/19 | — |
+| c02 | Az/StandardCutoff | 2 | 13／1 | 0/19 | — |
+| c03 | Az/StandardCutoff | 2 | 13／1 | 0/19 | — |
+| c03 | **KKUSS** | 2 | 1／1 | **1/19** `cf_O_eyeline`（原 `toon_eyew_lod0`） | **`M_KKUSS_Flat`**，照卡片换了 |
+| c03 | **xukmi/HairPlusTess** | 2 | 1／1 | **1/19** `cf_O_tooth`（原 `main_item`） | **`base=Material_2` blend=0**，不属于任何配方 |
+| c04 | Az/StandardCutoff | 2 | 13／1 | 0/19 | — |
+| c05 | **Az/StandardAlphaAlt** | 2 | 1／1 | **1/19** `cf_O_eyeline`（原 `toon_eyew_lod0`） | **`base=Material_10` blend=2，visible=1**，不属于任何配方 |
+| c05 | Az/StandardCutoff | 2 | 13／1 | 0/19 | — |
+| c06 | Az/StandardCutoff | 2 | 13／1 | 0/20 | — |
+| c07 | （无） | 0 | — | 0/32 | 对照：眼线 `M_ForgeEyeWhiteLod_Fg_Flat`、牙 `M_ForgeItem_Flat` |
+| c08 | （无） | 0 | — | 0/24 | — |
+| c09 | Az/StandardCutoff | 2 | 13／1 | 0/19 | — |
+| c09 | **xukmi/HairPlusTess** | 2 | 1／1 | **1/19** `cf_O_tooth` | **`base=Material_2` blend=0**（对照：c09 眼线是 `M_ForgeEyeWhiteLod_Fg_Flat`） |
+| c10 | Az/StandardCutoff | 4 | 14／2 | 0/19 | — |
+| c11 | **Az/StandardAlphaAlt** | 2 | 1／1 | **1/19** `cf_O_eyeline` | **`base=Material_16` blend=2，visible=1** |
+| c11 | Az/StandardCutoff | 2 | 13／1 | 0/19 | — |
+| c12 | Az/StandardAlpha | 12 | 43／4 | 0/24 | — |
+| c12 | Az/StandardCutoff | 6 | 9／2 | 0/24 | — |
+| c12 | IBL_Shader_alpha | 3 | 8／1 | 0/24 | — |
+| c12 | **KKUSS** | 3 | 6／1 | **1/24** `cf_shoes_o_baseball`（原 `main_opaque`） | **`M_KKUSS`**，照卡片换了 |
+| c12 | xukmi/HairFrontPlusReflect | 3 | 7／1 | 0/24（那个材质 `[OoOoO]HAIR2` 挂在**配件**上，不在参考画面里） | — |
+
+**结论**：
+- 参考载不进、而且真的落在参考画面部件上的：**6 个部件**（c03 眼线＋牙、c05 眼线、c09 牙、c11 眼线、c12 鞋）。其余 `Az/*`、`IBL_Shader_alpha`、`HairFrontPlusReflect` 的行，要换的材质都不在参考打开那一套的画面里。
+- **更正一个前提**：`xukmi/HairPlusTess` 挂在 `cf_m_tooth`（牙），**不是头发**。「头发命中 c03／c09／c12、是大面积部件」不成立。
+  - c12 的 `HairFrontPlusReflect` 挂在一个配件材质上，参考画面里没有那个部件。
+- 这 6 个部件在这组参考里**不可比**：参考停在原 shader 是因为缺 shader 包。写成**明写的排除项**，和无阴影画风并列。
+
+**另立两列（第 2 栏顺带量到的）**：
+1. **c05／c11 的眼线（visible=1）与 c03／c09 的牙（目前 hidden）我们画成 `Material_N`**：一个由程序临时建的 `UMaterial`，不是任何共用配方。
+   - 对照：没换 shader 的卡，眼线是 `M_ForgeEyeWhiteLod_Fg_Flat`、牙是 `M_ForgeItem_Flat`。
+   - 读卡器 log：c03 的牙 `shader=0`（`session.rs:811-813`：0 = other）；同一趟 c07 的牙 `shader_kind=8`。
+   - ⇒ 我们**接受了**换到一个没有对应程序的 shader，然后退回一个通用材质。
+   - 和参考、也和「我们没换」都不同。这不是排除项，是**我们这侧的一条缺陷候选**：载得进但画不出来时，应该和原作一样保留原 shader。
+   - 哪一行接受了它**没读定**（推）：
+     - KK 根目录下没有 `kks_decomp\...\KK_Plugins.Resources.default.xml`，`accessories.rs:322` 在读不到那份 xml 时对**任何** shader 回 `(true, None)`。
+     - 而 `gamefs` 会不会从基础库提供那份 xml，没读。
+   - 范围：A 线（`Tools/ok-extract`），我没动。
+2. **牙目前 `hidden_in_game=1`**（5 张卡都是，含对照 c07），要嘴张开才看得到。同一个缺陷候选，在牙上今天量不出画面差。
