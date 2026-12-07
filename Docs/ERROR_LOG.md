@@ -17048,3 +17048,46 @@ reader smoke 取卡的规则：`Content/CharacterCards` 下按名字排序，第
 - `package_studio_smoke.lua` 调 `no_part_left_out(logs, false)` 不带下限，不受这一刀影响。
 
 **puddle 那一列补一句修法**：`M_OKPuddleMirror` 就在现用的 StreetDisplay27 里（同一份 base pak 有 2 个项目）。所以把 `OKHScene.cpp:2697` 的退路改成指向现用根就够了，接手的人不必再量一次。
+**补登（帐本 一之二百四十五）：reader smoke 的被测卡钉住；「应该有几个」那一问；更正「跨趟变异 1」**
+
+(R3) **有没有一个「应该有几个」的数**——读到的：
+- `parts=N` 不是建出来的数。它是 `To.Materials.SetNum(To.Source.PartCount())` 的长度，也就是 **loader 要建的数**（`KKPreviewRuntimeMaterials.inl:206`、`:303`）。
+  - 每一个没建成的部件都会印一行 `left out`（cooked）或计进 `own_graph`（editor）。
+  - ⇒ 「建出来的 == 要建的」**已经是现有的守门**（`left out` 0 且 cooked 下 `own_graph` 0），不需要表。
+- 再往上一层，「卡片要了几个」**没有一个数**。现有的只有零散的几行：
+  - 衣服每个槽的 `card clothes slot kind=K card_id=X picked=…`；
+  - `OK absent mods: N`；
+  - `OKMODS unanswered …`。
+  - 饰品、头发没有同形的那一行，所以「Rust 交付的部件数 == 卡片要的」这个不变式没法写。
+- 那个下限守的正是这一层：**交付少了**（例如一个 mod 没解析到，整件没进 `PartCount`）。
+  - 要换成自我校准的不变式，得先在 ok-extract 补一行「这个 outfit 每个槽：卡片要的 id／交付的部件数」。那一行不改行为。
+  - 它是跨树的 Rust 改动，这一轮没做，交协调者排。在那之前，下限表照旧是这一层唯一的守门。
+
+**更正：crowd_C001 的 83／82 不是「跨趟变异 1」**
+- 5 份 log 全是同一个顺序：第一次开卡 83；walk 的 "changes one piece of clothing"（`clothing_kind=0`）把上衣换到下一个状态再建一次，得到 82。
+- 用 `OK part png name=` 逐个比两次建置：
+  - 第二次少了 `o_top_ponc_a`、`o_inner_a`，多了 `o_top_ponc_b`；
+  - `OK part png` 那一行两次分别是 82／81 行，比 `parts=` 少 1，这一行不是逐部件都印。
+- 当中那行 `OKMODS unanswered override: abdata/chara/co_bra_00.unity3d` 只是时间上挨着；`o_bra_a` 两次都在。
+- ⇒ 82 是换过衣服状态之后的正确数，**不是噪声，也不是缺件**。下限 80 低于两种状态的数。
+- 先前写的「smallest 82 over the runs, varying by 1」把一个确定的状态差写成了变异，已在 smoke 注解里改掉。
+
+(R1) **被测卡钉住**
+- `package_reader_smoke.lua` 不再取「排第一的那张 png」。预设 `PINNED_CARD = TestCards-20261118/crowd_C001.png`（相对于套件的 `Content/CharacterCards`）；`--card` 可以给相对路径或完整路径。
+- 套件里没有那张卡 ⇒ "opens an OK card" FAIL，讯息写明「我们拿来验的那张卡不在套件里」。
+- 两个调用点写明 `--card`：
+  - `package_studio_release.lua` 打完包印出的那一行指令；
+  - `package_street_social.lua` 的用法注解（`--cards` 私有套件没有那张卡 ⇒ 先 FAIL，直到给一张已校准的卡）。
+- 离线核：
+  - `Studio-20261208-xukmi-run` 解析到 crowd_C001，档案存在；
+  - `OK_RefChars_20261112` 解析到同一路径，档案不存在 ⇒ 会 FAIL；
+  - 给 `StreetHeroines/klara.png` 或完整路径都能解析到。
+
+(R2) **`--min-parts` 只限本机除错**
+- 整合那一轮唯一正当的解除方式，是把期望值写进版控里的 `PART_FLOORS`，有人会在 diff 里看到那个数。
+- 用 `--min-parts` 通过的那一步，结果行会附上「floor from --min-parts: local debugging only, not an integration pass」。
+- 当场挑一个数让它变绿，就是替守门找一个听得通的理由把它关掉。
+
+(R4) **klara**
+- 不给 `--min-parts`。街区私有套件那一趟：要么用 `--card` 钉到一张已校准的卡（那个套件里要有它），要么先跑一次读出 klara 的 `parts=`，把数字写进 `PART_FLOORS`。
+- 这一轮两条都没做：手上没有现成的街区私有套件要验，klara 的数要开 Unreal 跑一次才拿得到。

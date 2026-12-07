@@ -682,7 +682,9 @@ local function main()
   -- in a package (Docs/READER_UI_SETS.md). One command walks it:
   say("self-check passed. Now walk the package once (each prints ok/FAIL per step):")
   for _, t in ipairs({ "package_reader_smoke.lua", "package_studio_smoke.lua", "package_street_smoke.lua" }) do
-    say(("  %s %s %s"):format(win(path.join(root, "Tools/lua/lua.exe")), win(path.join(root, "Tools/tests", t)), win(out)))
+    -- The reader walk names the card it measures (its part floor is that card's, Tools/tests/package_reader_smoke.lua).
+    local card = t == "package_reader_smoke.lua" and " --card TestCards-20261118/crowd_C001.png" or ""
+    say(("  %s %s %s%s"):format(win(path.join(root, "Tools/lua/lua.exe")), win(path.join(root, "Tools/tests", t)), win(out), card))
   end
   if not a.check_only and (a.zip_only or (a.program_only and a.zip)) then
     -- What packaging put in the folder: the files PACKAGE.json lists, PACKAGE.json itself and the stage's stage.json

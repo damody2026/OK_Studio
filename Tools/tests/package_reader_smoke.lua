@@ -1,6 +1,7 @@
 -- Does the card reader in a PACKAGE still work? One shortest round trip, driven the way a person would drive it.
 --
 --   Tools\lua\lua.exe Tools\tests\package_reader_smoke.lua <package folder> [--card <png>] [--lane smoke]
+--     (--card default TestCards-20261118/crowd_C001.png under the package's Content/CharacterCards; see PINNED_CARD)
 --                                                          [--set <name>]... [--no-restart] [--keep]
 --                                                          [--original-card <png>]
 --
@@ -30,11 +31,19 @@ local win, step = smoke.win, smoke.step
 
 local pkg, args = smoke.start(arg, "package_reader_smoke.lua",
   { card = "", original_card = "", lane = "smoke", no_restart = false, keep = false, material_root = "", min_parts = "" })
--- --min-parts N: every part build must make at least N parts, or "draws every part" FAILs; "0 left out" alone also
--- passes a build of three. The floor belongs to the card, and the card is not fixed (the first .png of whatever package
--- is tested, or --card): without --min-parts it comes from PART_FLOORS by the card's file name, and a card not there
--- FAILs that step saying so -- a floor read from another card would pass a broken one or fail a good one.
--- crowd_C001: 82-83 parts per build (2026-12-08, smallest 82 over the runs, varying by 1; 83 was its negative arm).
+-- The card the walk measures is pinned, not "whatever .png sorts first" (that one changed with every --cards a
+-- package was made with, and each new one came with no calibration). Default PINNED_CARD, under the package's
+-- Content/CharacterCards; --card <png> (relative to that folder, or a full path) for another one. A package without
+-- the pinned card FAILs "opens an OK card": the card we check with is not in it, which is a real problem, not one to
+-- step round.
+local PINNED_CARD = "TestCards-20261118/crowd_C001.png"
+-- "draws every part": every part build must make at least the card's floor, read from PART_FLOORS by its file name
+-- ("0 left out" alone also passes a build of three). The table is the only way to set it for an integration run: a new
+-- card gets one measured run and its number written here, where the diff shows it. A card not in it FAILs that step.
+-- crowd_C001: 83 parts on its first open, 82 after the walk turns its top to the next state (o_top_ponc_b replaces
+-- o_top_ponc_a + o_inner_a; the same on all 5 logs of 2026-12-08), so the floor is under 82; 83 was the negative arm.
+-- --min-parts N overrides the table for local debugging only: the step says so, and an integration run that passes
+-- with it has NOT passed -- a number picked on the spot to make the step go green is the guard switched off.
 local PART_FLOORS = { ["crowd_c001.png"] = 80 }
 local min_parts = nil
 if args.min_parts ~= "" then
@@ -82,20 +91,10 @@ local pid = nil
 -- The card the walk uses, chosen before the reader starts: reader_launch opens it and loads it in 3D, and every
 -- reader_call that edits anything needs that (without it they all answer "Open character edit mode and load a 3D
 -- character first" -- 2026-11-29, the first time this ran against a package that HAS a library).
-local card = args.card
-if has_library and card == "" then
-  local dir = path.join(pkg, "Content/CharacterCards")
-  for _, name in ipairs(path.is_dir(dir) and path.list(dir) or {}) do
-    local full = path.join(dir, name)
-    if path.is_dir(full) then
-      for _, n in ipairs(path.list(full)) do
-        if n:lower():match("%.png$") then card = path.join(full, n); break end
-      end
-    end
-    if card ~= "" then break end
-  end
-end
-if card ~= "" then card = path.abs(card) end
+local card = args.card ~= "" and args.card or PINNED_CARD
+if not card:match("^%a:[/\\]") and not card:match("^[/\\]") then card = path.join(pkg, "Content/CharacterCards", card) end
+card = path.abs(card)
+local card_present = path.is_file(card)
 
 -- The module's caller already builds the repeat-command; these keep the old two-value shape.
 local function call(tool, payload)
@@ -164,7 +163,7 @@ local function launch(extra, card_override)
   if extra then payload.extra = extra end
   -- reader_launch with a card opens it AND loads it in 3D, which is what the original-card step wants: the
   -- refusal it is after happens at that open.
-  local open_this = card_override or (card ~= "" and card or nil)
+  local open_this = card_override or (card_present and card or nil)
   if open_this then payload.card = open_this; payload.card_directory = path.parent(open_this) end
   local out, repro = call("reader_launch", payload)
   return tonumber(out:match('"pid"%s*:%s*(%d+)')), out, repro
@@ -224,7 +223,9 @@ if pid then
   local opened = false
   if has_library then
     step("opens an OK card", function()
-      if card == "" then return false, "no .png under " .. win(path.join(pkg, "Content/CharacterCards")), "" end
+      if not card_present then
+        return false, "the pinned card " .. win(card) .. " is not in this package: the walk checks with that card (--card <png> names another, which needs its own PART_FLOORS entry)", ""
+      end
       local out, repro = call("reader_call", { action = "state" })
       local has = out:match('"card"%s*:%s*"(.-)"') or ""
       if has == "" then return false, out:gsub("%s+", " "):sub(1, 200), repro end
@@ -265,9 +266,11 @@ if pid then
       local logs = smoke.logs_since({ path.join(pkg, "Saved/Logs") }, walk_started)
       local floor = min_parts or PART_FLOORS[(card:match("[^/\\]+$") or ""):lower()]
       if not floor then
-        return false, "no part floor for " .. win(card) .. ": pass --min-parts N, read from one run of this card (PART_FLOORS knows only crowd_C001)"
+        return false, "no part floor for " .. win(card) .. ": measure one run of this card and write its number into PART_FLOORS (Tools/tests/package_reader_smoke.lua)"
       end
-      return smoke.no_part_left_out(logs, true, args.material_root ~= "" and args.material_root or nil, floor)
+      local passed, said = smoke.no_part_left_out(logs, true, args.material_root ~= "" and args.material_root or nil, floor)
+      if min_parts then said = said .. " -- floor from --min-parts: local debugging only, not an integration pass" end
+      return passed, said
     end)
 
   end
