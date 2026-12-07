@@ -16068,3 +16068,28 @@ tests.rs 取 HEAD 版 ＋ 只插 (a) 的守门 ⇒ `error[E0277]: can't compare 
 对 `_NormalMapDetail` 是 **true** ⇒ **位元是 gamma 编码过的** ⇒ `srgb=1`／`mip_policy=1` 配得上。
 身体那一支存 raw ⇒ `srgb=0`／`mip_policy=0`。**同一个槽名、两个生产者、两种配对，各自自洽**
 —— 这正是「按生产者存的是什么决定，不按槽名族群」那一条，而它第一次有了两个并存的实例。
+
+## 2026-12-08 E 树 A 线：`Copy-Item` 还原的档带着旧的修改时间 ⇒ 那一趟全量测试少跑了我刚加的那条守门，而它印「659 passed」
+
+(a) 落地前的验证链印 **659 passed; 0 failed**，当成憑據写进了 `952ba2471`。
+把三个档的修改时间设成现在、重跑之后是 **660 passed** ——而**这个 +1 是可以归属的**：
+从那一笔的 parent 到现在我只多了**一条**非 ignored 的测试（(a) 自己那条守门；
+rim 的 oracle 是 `#[ignore]`、hold 那条只是改名）
+⇒ **659 那一趟没有跑 (a) 的守门** ⇒ 它编的是还原之前的位元。
+
+成因是 B 线同日记下的那一条的 cargo 版本：我用 `Copy-Item` 从备份还原
+`clothes_texture.rs`／`extract.rs`／`tests.rs`，而 `Copy-Item` **沿用来源的修改时间**
+（00:34／00:36，比上一次建置还早）⇒ cargo 的 fingerprint 判定不必重编
+⇒ 测试跑在上一个版本的 crate 上，而它**照样印出一个绿的 `test result: ok`**。
+
+⇒ 两条：
+1. **还原或覆写一个被建置系统追蹤的档之后，把修改时间设成现在**（B 线那条，这里是 cargo）。
+2. **一个测试数要能被归属**：`N passed` 变成 `N+1 passed` 时要答得出那个 +1 是哪一条；
+   答不出就是「这两趟编的不是同一份原始码」的讯号。而这一次正是那个 +1 把问题指出来的
+   —— 两趟都是绿的，差别只有一个数字。
+
+同一天同一族的第三个：**`ok_cards.lua` 跑的 `target/release/ok-extract.exe` 由
+`cargo check`／`cargo test --lib`／两个 UE 目标（建的是 Rust 的 lib）**都不产生**
+⇒ 那一趟影响面量在 (a) 落地前的程序上。三者合起来是一条规矩：
+**每一趟量测要先答「我量的是哪一份位元」**，而答案要是一个印出来的东西
+（exe 的 mtime、`Compiling` 那一行、`passed=N` 的归属），不是「我刚刚编过」。

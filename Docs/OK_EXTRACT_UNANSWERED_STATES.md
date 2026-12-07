@@ -158,7 +158,7 @@ B15 是这条规矩自己咬人的例子：同一个仪器在 verify121（设了
 | # | 子形状 | 状态 | 消费者 | 装不下／到不了什么 |
 |---|---|---|---|---|
 | E1 | (i) | `_rimV` 只带宣告，不带值 | `material_has_rim_property` → `apply_material_editor_remove_rim` | `Option<bool>` 装不下 `0.75`；只问「有没有」 |
-| E2 | (ii) | `_NormalDetail`：绑给一个没人取样的槽 | **没有**（量到） | 整份线性的 detail normal 位元 |
+| E2 | (ii) | `_NormalDetail`：绑给一个没人取样的槽 | **没有**（量到） | 整份 detail normal；**在 82/101 张上它是唯一的路 ⇒ 那一层没被套上**（已升级成缺陷） |
 | E3 | (ii) | `_EyeRotations`：绑给一个没人取样的参数 | **没有**（量到）——而同一份资料另有一条到得了的路 | 那个**参数绑定**到不了画面；资料本身不丢 |
 
 第 3 栏（在 101 张 OK 卡上几次）：E1 跟着 ME shader 切换走（`L3 me shader switch` 56944 行／84 张
@@ -195,6 +195,39 @@ UE 那一侧 `KKRuntimeMaterial.cpp:325` 把专用栏位绑成 **`_NormalDetail`
 而 `_NormalDetail` 这一份仍然绑在没人取样的名字上。
 ⇒ 立成一列的理由：**「我们有送线性的那一份」这句话是真的，而它没有用**，
 而一个槽名要能指回「哪一支 shader 的哪一行取样它」——指不回去的，和没送一样。
+
+**而「无害」那两个字在 2026-12-08 当天就被量掉了（更正，这一列升级成缺陷）：**
+
+机制是一张**名字对应表**，`KKRuntimeSharedMaterial.cpp:350-351`：
+`Keys[]` 是我们 ABI 的名字、`Targets[]` 是 shader 的名字，
+而 `_NormalDetailScale → _DetailNormalMapScale`、`_NormalDetail_ST → _NormalMapDetail_ST`
+**两个同伴都在表上，贴图自己不在** ⇒ 比例与 ST 翻译得过去，贴图翻不过去。
+
+身体的 detail normal 有**两个落点**，而一张卡走哪一个由身体的 shader 家族决定：
+- `shader_textures["_NormalMapDetail"]`（`extract.rs:1056`，**条件是身体材质是 KKUSS／KKUTS**）
+  ⇒ shader 真的取样的那个名字 ⇒ (a) 那一刀修的是它的旗标。
+- `part.normal_detail`（`:1065`，**无条件**）⇒ 绑成 `_NormalDetail` ⇒ 没有人取样。
+
+101 张 OK 卡（KKS crowd）上量到：`part.normal_detail` 有值的 **3432 个身体部件／82 个段落**，
+而 **`_NormalMapDetail` 纪录 0 个身体部件、`extract.rs` 的写入 0 行**
+（同趟 `push.rs:527` 写了 568 次给衣服／配件 ⇒ needle 与仪器都是活的，1150050 行 OKTEXSET）
+⇒ **这个族群的身体一个都不走第一个落点**，只走那个死掉的名字
+⇒ 而 shader 那一侧 `_NormalMapDetail` 宣告的预设是 **`bump`**（平坦法线，
+`ForgeSkinBindings.inl:77`、`KKUSSBindings.inl:104`、`KKUTSBindings.inl:294` 都是）
+⇒ **我们有那张图、而身体的 detail normal 根本没有被套上**，在 82/101 张上。
+
+**而来源那一侧也要有一笔，否则这只是「我们和自己不一致」**：
+`ChaControl.ChangeSettingBodyDetail` 把清单的 normal／line detail 指给 draw 材质、接着设
+`DetailNormalMapScale`（`extract.rs:846-847` 的注解记着这条，而那是移植它的时候读的），
+而 `ForgeSkinBindings.inl:54` 宣告 `_NormalMapDetail`、`:77` 给它预设 `bump`
+—— **那张宣告是从原作 shader 抽出来的** ⇒ 原作那一侧取样它、也会被指定一张
+⇒ 我们这一侧有图而槽是空的，**是分歧，不是口味**。
+
+**分层写**：「表上没有贴图」「两个落点」「3432／0」「预设是 bump」都是**量到的**；
+而「所以画面上那一层不见了」是**推论**——`_NormalDetail` 在 6741 个文字档里 1 个出现点
+（就是它自己那行 `Add`）、85614 个 `.uasset` 里 0 个，所以推论很强，
+**而画面那一半要 B 线确认**。修法在 UE 侧（把贴图加进那张对应表，或让两个落点都写取样的那个名字）
+⇒ 不是我这条线的刀，交协调者。
 
 ### E3：`_EyeRotations`
 
