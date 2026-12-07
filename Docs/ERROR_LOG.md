@@ -15679,3 +15679,14 @@ KKS (D:\KoikatuSunshinezz\kks_decomp)
 - F 树没有 E 树的 `6ac052473`（`git cat-file` 回 `Not a valid object name`）。
 - `git log -S "KK_Shaders.unity3d" -- Tools/ok-extract` 是 0 笔 ⇒ `_rimV` 找 KK bundle 名那一笔不在这棵树上。
 - ⇒ 这一轮的任何差异都**不含**那 6 列 shader 拒绝，也**不含** `_rimV` 的宣告改动。
+**c06 `cf_m_eyeline_kage` 在参考侧宣不宣告 `_rimV`：无参考值**（F 组 f-yvonne，2026-12-07）
+- 读到的只有：参考 c06 的 `cf_O_eyeline` 第 1 槽材质 `cf_m_eyeline_kage`，shader 是 `Shader Forge/main_alpha`。
+  - 来源：`KKGI1204/Card06.matfloats.tsv`、`Card06.parts.tsv`，与 A 线说的 in-list 那一列对得上。
+- **`_rimV` 不在任何已有的参考 dump 里**：
+  - `CardNN.matfloats.tsv` 的表头只有两栏 property：`_GI_Intensity`、`_DetailNormalMapScale`。
+  - c06 整份 matfloats 没有一个 `rim`。
+  - `parts.tsv`／`coord.tsv` 不录 property。
+  - 我掃过的范围：`Saved/Tests` 下所有 `.tsv`／`.txt`。含 `_rimV` 的只有 KKS 的 `material-props.tsv`（`Alice*`、`Grade*`），以及 `Accept80da1204/kkroot/c01.exec1.txt`，都不是这张 KK 参考卡。
+- ⇒ 写成「无参考值」，不归任何一支。不从 shader 名推。
+- 要拿到它：参考探针 `Tools/GamePoseProbe/KKCardShot.cs` 的 matfloats 加一栏 `_rimV`（先 `HasProperty`，再取值），对 c06 跑一趟 KK。
+  - 「不宣告」要有活性对照：同一趟里一个已知宣告 `_rimV` 的材质必须读出值，否则 `absent` 分不开「没宣告」和「没读」。
