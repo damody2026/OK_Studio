@@ -17594,3 +17594,38 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
   - c07、c08、c12 没有身体 ME `DetailMask` ⇒ 预期**在底内**（区域 raw 差 ≤0.015），不在底内就是这一刀碰到了不该碰的东西。
   - c01–c06、c09–c11 这 9 张有 ⇒ 预期**超出底**；方向不登记，因为 HEAD 的身体配方各不相同。
 - **null 预期**：mip>0 不量；`:321` 那一项在 (H)（ForgeSkin／KKUTS）与 (P) 都被 `_DetailMaskScale`=0.5 打开，它的贡献和高光、阴影两项分不开，**不单独认领**。
+
+### 帐本 一之二百六十四之二：`_DetailMask` 那一刀落地，照 53e02f80e 的登记判
+
+- **落点（按符号）**：`extract.rs` 新增 `apply_me_body_detail_mask`，身体 ME 贴图回圈 `ME_BODY_SLOTS` 的 `detailmask` 分支改成调它。它调的是同族已经做对的 `catalog_textures::mark_material_editor_texture`，没有另写分支。`oklib.rs` 的 `SESSION_CACHE_REVISION` 56 → 57，变更清单第 57 条。
+- **守门**：
+  - ① `tests::me_body_detail_mask_is_recorded_as_srgb`：带 bundle 纪录 `[1,0,0,0,11]` 与不带纪录两种情况，槽都要有纪录且 srgb=1。ok。
+    - 反面臂：把那一行改回 `runtime_textures.remove("_DetailMask")` ⇒ FAILED（EXIT 101，`tests.rs:7911`），已改回。
+  - ② c06（HEAD＋刀，ForgeSkin）的 `OK_MATERIAL_BINDING_AUDIT`：`o_body_a _DetailMask srgb=1 bytes=84239`。`srgbcmp`：shader 看到的值与参考 decode 后差 **0.00/0.00/0.00**（改前 1.0/32.0/25.9）。`audit_H_after\`。
+  - ③ 全量 `cargo test --lib` 653 passed／0 failed；`cargo check --no-default-features` EXIT 0；两个 UE 目标在 HEAD＋刀都 `Result: Succeeded`（log 有 `ok_extract.lib modified`）。
+- **(H) HEAD 对 HEAD＋刀，12 张**（`dm_H_regions.tsv`、`dm_H_direct.tsv`；框与位移照 `r5.lua regions`）：
+
+| 卡 | 登记 | 区域 raw 改前 → 改后 | 判 |
+|---|---|---|---|
+| c07（三视角整张）、c08（身体框、头、眼白、眉、眼线）、c12（躯干整张） | 在底内 | 差 ≤0.007（c12 0.005，底 0.015）；直接差整图 ≤0.097、差 >8 的 ≤41 | **成立** |
+| c01 c02 c03 c04 c05 c09 c10 c11（目标框） | 超出底，方向不登记 | 110.585→104.202、55.834→54.055、40.917→33.682、53.718→52.210、109.936→103.492、48.303→43.189、46.754→44.584、105.924→99.082 | **成立**；8 张 raw 都变近（未登记的方向） |
+| c06（HEAD 是 ForgeSkin） | 超出底 | 4.683→4.700（底 0.001），hp 0.946→0.961 | **成立**；稍远 |
+
+- **(P) ⑤ 对 ⑤＋刀，c06**（`dm_P_c06split.tsv`，dy=−134）：
+  - 重拍的 ⑤ 改前（PB）与早上的 `R5_P5` 逐位相同（7.006／2.663、3.094／0.926），⑤ 状态的重现成立。
+
+| 区域 | raw PB → PA | hp PB → PA | 登记 | 判 |
+|---|---|---|---|---|
+| 胸部 `{690,380,910,560}` | 7.006 → **6.138** | 2.663 → **2.183** | 过曝白斑：两者都变近、超出底 | **成立** |
+| 框的其余部分 | 3.094 → 3.862 | 0.926 → 0.443 | 没登记方向 | 异号，未判 |
+
+- **饱和计数**（`dm_P_chest_saturation.txt`，胸部框 39,600 px，三通道都 ≥253）：⑤ 改前 **6195**、⑤＋刀 **1879**、参考 **0**。白斑少了约七成，**没有清零**。
+- **原尺寸裁图**（`dm_P_chest_before_after_ref.png`，左改前／中改后／右参考）：改前胸部有锯齿边的过曝白块，改后成了柔和的亮区；肚脐周围的亮晕也弱了。
+  - **硬边**：登记写的是「不认领」，这一条不改。读数照记：这张图上的锯齿硬边就是饱和区的边界，饱和像素从 6195 降到 1879 时，锯齿边跟着不见了。所以「硬边」在 c06 胸部是不是独立的症状，**回到未判**。剩下的 1879 个饱和像素没有归属。
+  - **乳晕明暗**：裁图上有变化，方向没登记，不判。
+- **只比了 mip 0**（R4 那一格照旧未判）。
+
+**同一族、不在这一刀里的三列**
+- **脸的 ME `detailmask`**：`extract.rs`「face/me masks」那一段同样是 `runtime_textures.remove("_DetailMask")`。⑤ 与 HEAD＋刀的 audit 都读到 `cf_O_face _DetailMask srgb=0 bytes=193891`，那正是卡片 TexID 100。**12/12 张卡都持有脸的 ME `DetailMask`**（`all12_me.txt`）。修法同一个呼叫，等放行。
+- **身体的 ME `linemask`、`alphamask`**：同一个回圈的 `1`、`3` 分支只换 PNG、不动纪录，所以沿用 bundle 那张的纪录。原作 ME 贴图是 sRGB。持有身体 ME `LineMask` 的：c03、c09、c10、c12（4 张）；`AlphaMask` 0 张。实际送出的旗标**没量**。
+- **XML 预设那一刀**：还没落。这一刀量到的值里，`:321` 那一项还开着（`_DetailMaskScale` 0.5，参考是 0）。

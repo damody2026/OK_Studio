@@ -22,6 +22,16 @@ pub(crate) fn body_normal_flip_rows(from_material_editor: bool) -> bool {
     !from_material_editor || std::env::var("OK_ME_BODY_NORMAL_NOFLIP").is_ok_and(|v| v == "0")
 }
 
+/// The card's MaterialEditor `DetailMask` for the body. MaterialEditor holds a card texture as sRGB (it loads it into a
+/// `Texture2D` without `linear`, `ImageHelper.cs:83` (KK)), so the sampler decodes it once, as the head's ME masks
+/// already were (`head_body.rs`, `mark_material_editor_texture`). Until 2026-12-08 this slot's record was removed
+/// instead, and a slot with no record takes the UE call site's default, which is linear: c06's mask reached the shader
+/// undecoded, G/B 32/26 of 255 brighter than the original's (9 of the 12 KK reference cards hold this override).
+pub(crate) fn apply_me_body_detail_mask(mesh: &mut ExtractedMesh, png: Vec<u8>) {
+    mesh.detail_mask_png = Some(png);
+    crate::catalog_textures::mark_material_editor_texture(mesh, "_DetailMask");
+}
+
 /// **The door on an `exType` we do not support** -- a separate function so its firing can be gated: a
 /// door whose opening was never tested is a door nobody has opened. See the call site in
 /// `extract_session_from_info` for why a risk with denominator 0 gets one at all.
@@ -967,10 +977,7 @@ pub(crate) fn extract_session_from_info(
                 if let Some(png) = me_texture(Some(&card.me_tex), outfit, "body", None, mesh, slot) {
                     eprintln!("ok-extract: ME body {slot} bytes={}", png.len());
                     match setter {
-                        0 => {
-                            mesh.detail_mask_png = Some(png.to_vec());
-                            mesh.runtime_textures.remove("_DetailMask");
-                        },
+                        0 => apply_me_body_detail_mask(mesh, png.to_vec()),
                         1 => mesh.line_mask_png = Some(png.to_vec()),
                         // `OK_NO_ME_BODY_NORMAL` takes the override away here too, or the body would get it back
                         // after `start_normal_job` left it out and the conversion arm would be shot by mistake.

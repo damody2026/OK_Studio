@@ -7897,3 +7897,21 @@ fn card_clothes_colors() {
         println!("CLOTHES kind={kind} id={id} colors={cols:?}");
     }
 }
+
+/// Guard for `apply_me_body_detail_mask` (2026-12-08): a body's MaterialEditor `DetailMask` keeps a record, and that
+/// record says sRGB. The bundle's own mask is linear (`[1,0,0,0,11]`), so a record left alone or removed both fail here:
+/// the removed one is what the body path did before (no record -> the UE call site's linear default).
+#[test]
+fn me_body_detail_mask_is_recorded_as_srgb() {
+    let mut mesh = ExtractedMesh::default();
+    mesh.runtime_textures.insert("_DetailMask".into(), [1, 0, 0, 0, 11]);
+    crate::extract::apply_me_body_detail_mask(&mut mesh, vec![1, 2, 3]);
+    assert_eq!(mesh.detail_mask_png.as_deref(), Some(&[1u8, 2, 3][..]));
+    let record = mesh.runtime_textures.get("_DetailMask").copied();
+    assert!(record.is_some(), "the ME DetailMask slot has no record: UE would take its call site's linear default");
+    assert_eq!(record.unwrap()[3], 1, "the ME DetailMask slot is not marked sRGB: {record:?}");
+    // No bundle record at all (a body whose material had no mask): the slot still gets one.
+    let mut bare = ExtractedMesh::default();
+    crate::extract::apply_me_body_detail_mask(&mut bare, vec![9]);
+    assert_eq!(bare.runtime_textures.get("_DetailMask").map(|s| s[3]), Some(1));
+}

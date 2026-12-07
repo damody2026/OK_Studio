@@ -1658,7 +1658,13 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// (`mods::find_guids_inner`, the `modsindex::serves` branch). So in the reader those two are **not** examples of
 /// this rule, and which ids it reaches there is unmeasured: only one whose archive is in neither the installation
 /// nor the library index (2026-12-05).
-const SESSION_CACHE_REVISION: u32 = 56;
+/// 57: the body's MaterialEditor `DetailMask` keeps a record that says sRGB (extract::apply_me_body_detail_mask, the
+/// same `mark_material_editor_texture` the head's ME masks take). The record used to be removed, and a slot with no
+/// record takes the UE call site's linear default: the shader read the card's mask undecoded where the original's
+/// MaterialEditor texture is sRGB (c06: stored bytes identical to the reference's, seen values G/B 32/26 of 255 apart).
+/// 9 of the 12 KK reference cards hold this override (c01-c06, c09-c11). The body's ME `linemask`/`alphamask` take the
+/// same branch shape and are not part of this (2026-12-08).
+const SESSION_CACHE_REVISION: u32 = 57;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {
