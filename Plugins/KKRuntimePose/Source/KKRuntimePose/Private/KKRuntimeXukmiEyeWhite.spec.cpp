@@ -1,6 +1,7 @@
 #include "KKRuntimeSharedMaterial.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "Materials/MaterialInterface.h"
 
 // xukmi/EyeWPlus (Vanilla Plus 1.3.1) recipe, before it is catalogued and selectable (Docs/ERROR_LOG.md 2026-12-08).
 // Its two differences from Shader Forge/toon_eyew_lod0 are guarded separately, because on screen (a) is ~0.002:
@@ -40,9 +41,21 @@ bool FKKRuntimeXukmiEyeWhiteBlendTest::RunTest(const FString&){
  TestEqual(TEXT("o0.w is written once"),AlphaWrites,1);
  TestFalse(TEXT("Cull Back: one-sided"),OKRuntimeSharedMaterialTwoSided(R));
  TestTrue(TEXT("varyings give v4 (world normal)"),OKRuntimeSharedMaterialVaryings(R).Contains(TEXT("v4=float4(wn,0);")));
- // Not selectable yet: kept out of the catalogue the crowd/street parent check walks.
- TestFalse(TEXT("not in OKRuntimeSharedMaterialRecipes() until its parents are baked"),OKRuntimeSharedMaterialRecipes().Contains(R));
- TestTrue(TEXT("no parent name until its parents are baked"),OKRuntimeSharedMaterialParentName(R).IsEmpty());
+ // Catalogued with its parent (baked into the current roots with -MissingOnly, Docs/ERROR_LOG.md 2026-12-08).
+ TestTrue(TEXT("in OKRuntimeSharedMaterialRecipes()"),OKRuntimeSharedMaterialRecipes().Contains(R));
+ TestEqual(TEXT("parent name"),OKRuntimeSharedMaterialParentName(R),FString(TEXT("M_XukmiEyeWhite")));
+ return !HasAnyErrors();
+}
+
+// The parent is baked into every root that draws now (street, HG, Studio). Asserted by name: the loader walks the
+// recipe's fallback chain, so a missing M_XukmiEyeWhite could come back as another parent. Control: a root that does
+// not exist gives none, so a pass is not the loader answering for any root.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKRuntimeXukmiEyeWhiteParentsTest,"OpenKoikatsu.Runtime.XukmiEyeWhite.ParentsBaked",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FKKRuntimeXukmiEyeWhiteParentsTest::RunTest(const FString&){
+ const auto R=EKKRuntimeMaterialRecipe::XukmiEyeWhite;
+ for(const TCHAR* Root:{TEXT("/Game/IndependentResources/RuntimeMaterials/StreetDisplay27"),TEXT("/Game/IndependentResources/RuntimeMaterials/StreetHG06"),TEXT("/Game/IndependentResources/RuntimeMaterials/StudioDisplay31")})
+{UMaterialInterface* P=OKLoadRuntimeSharedMaterialParent(Root,R,false);TestEqual(*FString::Printf(TEXT("%s parent"),Root),P?P->GetName():FString(TEXT("(none)")),FString(TEXT("M_XukmiEyeWhite")));}
+ TestNull(TEXT("control: no parent under a root that does not exist"),OKLoadRuntimeSharedMaterialParent(TEXT("/Game/IndependentResources/RuntimeMaterials/ZzNoSuchRoot"),R,false));
  return !HasAnyErrors();
 }
 #endif

@@ -16548,3 +16548,70 @@ d = dist(改前) − dist(改后)，负 = 改后更远。数字是 raw，括号�
   - c06 `_NormalMap`：G 105..252、A 0..255。
 - 附带：c06 那张 4096² 的 PNG 在 `KKTexInfo1208b\Card02.tex0_NormalMapDetail.png`，之后 E2 的方向读数可以直接用。
 - BepInEx config 3315 个档、plugins 510 个档，跑前跑后 0 差。
+
+## 2026-12-08　xukmi/EyeWPlus 进目录：三个现用根只补缺、既有 664 档逐档 0 差；HG 风格眼白不重新打光；守门按名字断言（F 组 f-yvonne）
+
+### 做了什么
+
+- 程序（14e110c1c 之后那一刀）：
+  - `XukmiEyeWhite=71` 进 `OKRuntimeSharedMaterialRecipes()`（上界 70→71），parent 名 `M_XukmiEyeWhite`（名字表加 `static_assert`：一个 recipe 一个名字）；varyings 上界与 `KKRuntimeShadowSubmit` 上界同步改到 71。
+  - `OKHGSurfaceOf`：71 加进 `None`。不加就落到预设的 `Surface`，HG 风格下眼白被重新打光。
+  - 还**不按 shader 名选它**（那是 ③）。
+- 烘焙：`prepare_runtime_shared_material.lua --missing-only`，三个根各「1 added, 98 kept as they were」：StreetDisplay27、StreetHG06（`--hg-shading`）、StudioDisplay31。之后 `prepare_face_materials.lua` 对 root／hg_root 各补 `_Fg` 1 个、`_Flat` 2 个（`M_XukmiEyeWhite_Flat`、`M_XukmiEyeWhite_Fg_Flat`）。
+  - StudioDisplay31 本来就没有任何 `_Fg`／`_Flat`（只有 `_Depth`），这次也没加。
+- 备份：`F:\OpenKoikatsu\Saved\Backups\RuntimeMaterials-20261208\`（三个根各一份，加 `<root>.sha256.tsv`）。
+
+### 「对既有 parent 是 no-op」是量到的
+
+- 用备份清单逐档对比：StreetDisplay27 280/280 相同、StreetHG06 280/280、StudioDisplay31 104/104；diff 0、missing 0。
+- 新档 9 个：两个街区根各 4 个（`M_XukmiEyeWhite` ＋ `_Fg` ＋ `_Flat` ＋ `_Fg_Flat`），Studio 根 1 个。
+- `git status`：Content 下只有这 9 个 `??`。
+- **第一趟比对是空的，当场作废重比**：TSV 里的路径已经带根名，我又 `Join-Path` 一次，结果 `missing=280`，`diff=0` 什么都没比到。missing 那一栏是印出来的，才看得出来。所以比对一律带 `same／diff／missing` 三栏。
+
+### 守门
+
+- `OpenKoikatsu.Runtime.XukmiEyeWhite.BlendOneZero`：改成断言「在目录里、parent 名是 `M_XukmiEyeWhite`」。
+- 新增 `…XukmiEyeWhite.ParentsBaked`：三个根载入的 parent **按名字**比。
+  - `OKLoadRuntimeSharedMaterialParent` 会沿 fallback 链往下找，所以只断言「非 null」在缺档时也可能通过。
+  - 对照：一个不存在的根必须回 null。
+  - 反面臂：把 `StudioDisplay31/M_XukmiEyeWhite.uasset` 搬走 ⇒ `Fail ParentsBaked`，报错 `…StudioDisplay31 parent … but it was "(none)"`；放回后 hash 相同。
+  - 两趟编辑器结束码都是 0，判读靠 `Result=` 行。
+- `OpenKoikatsu.Runtime.XukmiEyeWhite`、`OpenKoikatsu.RuntimeMaterial`、`OpenKoikatsu.Runtime.ShadowSubmit`：12/12 Success（Coverage 的回圈也跑到 71）。
+- 两个 UE 目标（`OpenKoikatsuEditor`、`OpenKoikatsu` Development）都是 `Result: Succeeded`。
+
+### 套件上
+
+- 新打的 program-only 套件：`F:\OKPackage\Studio-20261208-program-xukmi`（`package_studio_release.lua --tag Xukmi1208 --program-only`；stage `StudioXukmi1208`，commit 14e110c1c 加本机改动）。
+  - patch pak 里有那 16 个新档（`UnrealPak -List`）。
+  - 自检在资源那几条 FAIL：舊资源包 mods index 是 schema 1、没有 `RESOURCES.json`，10/10 张卡打不开。这是已知的资源闸门，和 ② 无关。
+- 跑的目录：`F:\OKPackage\Studio-20261208-xukmi-run`。
+  - 内容是套件的 1653 个档（逐个计数相同）。
+  - 资源（`base_v1`、BodyInteractions、MotionCatalogue、CharacterCards、KKPreview、Koikatsu、Scenes、HairDeckData）用 junction 指到 `E:\OKPackage\overlay-test-1124f`。
+  - `F:\OKPackage\Studio-20261128-regress2-run` 不能用：它的 `base_v1` junction 指向已删掉的 `E:\OKPackage\Studio-20261124-release-e`，0 个项目。
+- **以下正面臂都是在 `OK_RESOURCES_CHECK=off` 下跑的**（资源包是 schema 1，程序要 2）。
+- 读卡器（`Saved/Tests/Xukmi2_reader_pos.txt`）：EXIT=0，全部 ok。
+  - draws every part：`0 left out across 2 build(s), 165 parts, own_graph 0, root StreetDisplay27`。
+- OK Studio（`Xukmi2_studio_pos.txt`）：EXIT=0。
+  - 部件那一步是 skip：这趟走法不建部件，守门没被练到。
+- 街区（`Xukmi2_street_pos.txt`）：EXIT=0，整支 skip：Studio 套件按设计没有街区。
+  - ⇒ **街区／crowd 那条 `lacks` 检查（`OKCrowdRuntimeScene.cpp:1520-1522`，还会检查 `__OK_RuntimeRevealStart`）这一轮没在套件上跑到。**
+  - 要跑需要一个街区 stage；RenderStudio 也走这条，但它要 crowd selection。
+- 修了 smoke 自己的一个错（另一笔提交）：
+  - `package_smoke.lua` 的 `call(tool, {})` 把空表编成 `[]`。
+  - ok-game-mcp 自 `1d4411988`（12-02）起只收 object。
+  - 所以新套件上「switches through every language」与「takes a screenshot」两步 FAIL。
+  - 旧套件的 ok-game-mcp 比那笔早，所以没发作。
+  - 现在空表送 `"{}"`；同一个套件重跑全部 ok。
+
+### 漏烘一个既有 parent 的反面臂（＝`left out` 守门的第二个反面臂，「只缺一个」那一端）
+
+- 做法：
+  - 临时根 `ZzLeftOut01` 完整烘一次，加 `-PrepareForegroundMaterials` 补 `_Fg`（made 39）；
+  - 删掉 `M_KoikanoSkin` 一个（`_Outline` 留着）；
+  - 只 cook 这个根，打成 `RuntimeMaterialPatch-ZzLeftOut01_9_P.pak` 放进跑的目录的 stage Patch；
+  - `--material-root /Game/IndependentResources/RuntimeMaterials/ZzLeftOut01` 换根。
+  - KoikanoSkin 没有 fallback，`OKRuntimeSharedMaterialFallback` 只有 ForgeStudioOpaque→ForgeStudio 一条。
+- 读数（`Xukmi2_reader_neg.txt`）：EXIT=1，`draws every part` FAIL：`2 part(s) left out across 2 build(s) (root ZzLeftOut01): Part 0 (o_body_a) left out: Shared cooked material parent missing` ×2。
+  - **只有身体**，其余步骤全 ok。
+  - 其余部件都从同一个临时 pak 画出来 ⇒ pak 有挂上，缺的确实只有那一个 parent。
+- 跑完：`materials.json` 按 hash 还原；`ZzLeftOut01`（Content 与 bake host）、搬走的档、临时 pak 都删掉。
