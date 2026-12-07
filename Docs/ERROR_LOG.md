@@ -15674,3 +15674,8 @@ KKS (D:\KoikatuSunshinezz\kks_decomp)
   - ⇒ 把这几列拒绝、退回 Forge，是**离开**参考，不是对上。
 - c07 的眼白参考是 `xukmi/MainAlphaPlus`。
 - 我们这侧 c08 那几个部件现在画成什么：`reader_dump_parts_1207.txt` 没有按卡分段，读不出归属 ⇒ 这里不报。
+**补记（钉住建置）**：上面「12 张对照在 F 树 735be849a 上重拍」那一轮，A、B 两趟和归属臂都拍在同一个读卡器建置上。
+- 建置的程序码就是 `735be849a`：之后 F 树只多了三笔 Docs 提交（`f2b9f09b8`、`0241c33ce`、`004d84613`）。
+- F 树没有 E 树的 `6ac052473`（`git cat-file` 回 `Not a valid object name`）。
+- `git log -S "KK_Shaders.unity3d" -- Tools/ok-extract` 是 0 笔 ⇒ `_rimV` 找 KK bundle 名那一笔不在这棵树上。
+- ⇒ 这一轮的任何差异都**不含**那 6 列 shader 拒绝，也**不含** `_rimV` 的宣告改动。
