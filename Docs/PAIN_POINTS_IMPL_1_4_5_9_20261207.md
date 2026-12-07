@@ -95,6 +95,11 @@ void AKKPreviewActor::ApplyDisplayFilter(const FString& LutPath, float Intensity
   `reader.light.filter_none`、`reader.light.filter_default`、`reader.light.filter_custom`，
   组合框建一次，`RefreshLightingLabels()` 要补上它们）。
 - **A3（目录）**：接上工作室的 `filters`，含「解不出 LUT」的那一行与计数。
+  **⚠ 这一刀的形状已经换了，以 §H.1 为准**：工作室的滤镜是 **1024×32 的 strip LUT**、
+  经自建后制材质 `M_SourceGrade32` 套上，**不是** UE 的 `ColorGradingLUT` 图集
+  ⇒ 建议直接重用 `OKStudioApplySourceGrade` 与 `FOKStudioCatalog::SourceFilterLut`
+  （`OpenKoikatsu.Build.cs:45` 已经相依 `OKStudio`），**而选了滤镜就要把现行的 `ColorGradingLUT` 关掉**。
+  成本从 S 变 M。
 
 ### A.4 守门（每一刀各自）
 - **A1**：同一张卡、同一机位，改动前后各拍一张 ⇒ **落在同组态 A-vs-A 的噪声底内**
@@ -102,6 +107,9 @@ void AKKPreviewActor::ApplyDisplayFilter(const FString& LutPath, float Intensity
   **反面测试**：把其中一处（`PreserveWorld` 那一支）故意不改成呼叫新函式、而把新函式的预设路径改成空 ⇒
   那个模式的画面必须**变**（证明两条路都真的被这一刀接上了）；没有这一臂，A1 只证明了一般那一支。
 - **A2**：三张图 —— 「無」／「原作預設」／强度 0.5。
+  - **先把这三个词定死**（见 §H.1）：「無」＝**不选任何滤镜**（走工作室那条路的话是 `ColorFilter < 0`），
+    **不是强度 0** —— 工作室的 `Strength` 在 0 时是「`Lut_Amount` 本身」而不是没调色
+    （`OKStudioGrade.cpp:104` 逐字写着）。按「强度 0 ＝ 没有滤镜」写的守门，会在一个正确的实作上红掉。
   - 「原作預設」vs 今天 ⇒ 噪声底内；
   - 「無」vs「原作預設」⇒ **mean 明显超过噪声底**（两个数都印）；
   - 0.5 ⇒ 逐通道落在前两者之间（**不是** mean 落在之间：mean 可以在中间而通道不单调）。
@@ -293,9 +301,11 @@ pub fn reindex(lib: &Path, mods_dir: &Path) -> Result<(usize, usize), String>
 ### D.3 分刀
 - **D1**：`reindex()` ＋ 三层快取失效 ＋ 离线测试。**不碰 UE。**
 - **D2**：C ABI ＋ 读卡器按钮 ＋ 进度条 ＋ 「上次索引于」。
-- **D3（只有在 D1 量到太慢时才做）**：跳过没变的档 —— **不是增量写**，
+- **D3 —— 已砍掉，见 §H.3**（量到冷 21.2 s／暖 0.6 s，不值得加一层会说谎的「没变」判断）。
+  以下保留原文只为留痕，**不要实作**：
+- ~~**D3（只有在 D1 量到太慢时才做）**：跳过没变的档 —— **不是增量写**，
   是「这棵树的档名＋大小＋mtime 和上次一样 ⇒ 整个跳过不重建」。
-  走访顺序不变，所以不碰上面那个名次的坑。
+  走访顺序不变，所以不碰上面那个名次的坑。~~
 
 ### D.4 守门
 - **D1**：一条 Rust 测试，临时 `mods/` 两包 → `reindex` → GUID A 命中、B 不命中 →
@@ -434,18 +444,17 @@ pub fn reindex(lib: &Path, mods_dir: &Path) -> Result<(usize, usize), String>
 
 ---
 
-## F. 这份计画里仍然标「未读」的格子
+## F. 原本标「未读」的五格 —— **已补，见 §H**
 
-| 刀 | 哪一格 | 挡什么 |
+| 刀 | 哪一格 | 补完之后 |
 |---|---|---|
-| A3 | 工作室 `filters` 里那些 LUT 的实际格式（`studio-mods` 写下来的 `file` 是什么） | 只挡 A3 |
-| B2 | `BodyCollider::direction` 的轴对应、`height` 是全长还是半长、`inside` 的意思 | 挡 B2，**必读** |
-| D1 | 整库重建在这台机器上要多久（冷／暖） | 决定 D 的形状，**先做** |
-| E1 | `appearance` 的写入对 OK 卡成不成立（工作室这一侧没人验过） | 挡 E1，第一个量测就验 |
-| E2 | 没有游戏目录时「换件」这一列怎么办（要裁决） | 只挡 E2 的一列 |
+| A3 | 工作室 `filters` 里那些 LUT 的实际格式 | **读到了，而且 A 这一刀整个换形状**（§H.1） |
+| B2 | `BodyCollider::direction` 的轴、`height` 是不是半长、`inside` 的意思 | **读到了，形状不变**（§H.2） |
+| D1 | 整库重建要多久 | **量到了：21.2 s／0.6 s，D3 可以砍掉**（§H.3） |
+| E1 | `appearance` 的写入对 OK 卡成不成立 | **读到了，成立；而多出一个重新封卡的步骤**（§H.4） |
+| E2 | 没有游戏目录时「换件」怎么办 | **读到了今天的行为；要不要那样做仍待裁**（§H.5） |
 
-**这五格都很便宜**（四个是读、一个是计时），而且每一格都会改掉它那一刀的形状。
-**排工时先把它们做完，再开第一刀。**
+§H 是这五格的答案，**以 §H 为准**：A 节与 D 节里被它改掉的地方，在 §H 的那一条写明了。
 
 ---
 
@@ -462,3 +471,205 @@ pub fn reindex(lib: &Path, mods_dir: &Path) -> Result<(usize, usize), String>
 - 提交讯息写「驗證：」那一行（`cargo check` × 2 ＋ 两个 UE 目标的结果），
   **每一步的憑據是它自己印出来的那一行**（`test result:`、`GAME_EXIT=`、`EDITOR_EXIT=`），
   不是包装指令的结束码。
+
+---
+
+## H. 五格的补读（2026-12-07 晚）
+
+规矩：每一格要嘛指回 `档:行`／一笔读数，要嘛**仍然标「未读」并说清怎么读**。
+每一格末尾写「**这一刀的形状**」，没变的也写一句。
+
+### H.1 A3：工作室 `filters` 的 LUT 是什么 —— **读到了，而 A 这一刀整个换形状**
+
+**读到的：**
+- 一个 Studio 滤镜是 `{no, name, bundle, file}`（`Tools/ok-extract/src/studio_items.rs:213`），
+  `file` 是**某个 Unity bundle 里的贴图名**，由 `texture_png`（`studio_items.rs:258-263`）→
+  `crate::png_from_bundle` 解出来；`record_mod_filters`（`:268-285`）只是把它录进库，**没有转格式**。
+- UE 侧解出来之后**要求正好 1024×32**：`Plugins/OKStudio/.../OKStudioCatalog.cpp:409`
+  的 `Source.SizeX == 1024 && Source.SizeY == 32`，否则 `Lut` 留 `nullptr`（`:402`、`:420`）。
+  ⇒ 那是一张 **32³ 的 strip LUT（32 片 32×32）**，`SRGB=false`、`TF_Bilinear`、`TA_Clamp`（`:416-417`）。
+- **Studio 根本不用 UE 的 `ColorGradingLUT`。** 它用一支自建的后制材质
+  `/Game/OKStudio/Post/SourceGrade3/M_SourceGrade32`（`OKStudioGrade.cpp:29`，资产在
+  `Content/OKStudio/Post/SourceGrade3/M_SourceGrade32.uasset`），HLSL 在 `OKStudioGrade.cpp:40-51`：
+  把场景 sRGB 编码 → 取 32 立方 → 两片蓝之间线性内插 → `lerp(blend, sel, Strength)` → 转回线性 → 暗角；
+  经 `WeightedBlendables` 挂上去（`OKStudioApplySourceGrade`，`:105-130`）。
+- **`Strength` 的语义不是「强度 0＝没有滤镜」**：`OKStudioGrade.cpp:104` 自己写着
+  「`Strength = 1 - aceBlend`: **0 is Lut_Amount alone (Studio's blend target), not an ungraded picture**;
+  −1 filter is none」⇒ **「没有滤镜」是 `ColorFilter = -1`，不是强度 0。**
+- 另外两件现成的：`OKStudioIdentityGradeLut()`（`OKStudioGrade.cpp:~99`）已经会造一张 **256×16 的 UE 单位图集**；
+  `OKStudioGrade.cpp:152-182` 已经有一支逐 texel 的自检（印 mean |err|、mean signed、max）。
+- **读卡器已经依赖 OKStudio 模组**：`Source/OpenKoikatsu/OpenKoikatsu.Build.cs:45` 的
+  `PrivateDependencyModuleNames` 里有 `"OKStudio"` ⇒ 直接呼叫 `FOKStudioCatalog::SourceFilterLut`
+  与 `OKStudioApplySourceGrade`，**不必新增相依**。
+- 还有一笔已经量过的对照：`Docs/ERROR_LOG.md:1122` ——
+  「Studio 調色後的顏色對 `KKSDefaultSaturationLUT16.png`，12288 個通道平均差 0.87，p95 為 3，最大 15」，
+  结论那一句是「**讀卡器的 LUT 就是 Studio 的 `Lut_Amount`**」。
+  同档 `:1154`：「原作 CharaStudio 的 display LUT 是 blend 0，等於沒有套」，而 `OK_NO_LUT=1` 时
+  丝袜／发色／外套都回到和原作一致。
+
+**这一刀的形状：从 S 变 M，而且做法换了。**
+原本写的是「把那两处硬编码的路径换成可选的 PNG，仍然走 `ColorGradingLUT`」。
+现在要改成**两条路二选一**：
+
+- **(i) 建议：用 Studio 那一支**（`OKStudioApplySourceGrade` 的材质与 `SourceFilterLut`）。
+  好处：mod 的滤镜全部免费拿到、和工作室逐 texel 一致（上面那笔对照已经量过）、强度语义和工作室同一套。
+  代价：**选了滤镜就要把读卡器现行的 `ColorGradingLUT` 关掉**（两者是同一件事的两种做法，
+  叠起来等于调两次）；而且那个材质资产要进读卡器的打包清单
+  （`Tools/package_studio_release.lua` 要确认收了 `Content/OKStudio/Post/SourceGrade3/`——**未读**，
+  要读它一次；没收的话在套件里会静静地没有滤镜）。
+- **(ii) 把 1024×32 重采样成 256×16**，继续走 `ColorGradingLUT`。
+  代价：32³ → 16³ 是有损的，而且丢掉「对 filter 0 做 blend」这个语义 ⇒ 和工作室不会一致。
+  **不建议**，除非 (i) 的打包那一问答不出来。
+
+**连带在 A.4 补了一条**：A2 的三张图里那个「無」原本没有定义，而**走 (i) 的话它必须是
+`ColorFilter < 0`，不可以用强度 0 代表它** —— 工作室的 `Strength` 在 0 时是「`Lut_Amount` 本身」，
+不是没调色（`OKStudioGrade.cpp:104`）。A.4 的 A2 已经加上这一句。
+（更正一句：A.4 原文并没有写「强度 0 ⇒ 和『無』落在噪声底内」，我先前那样转述是错的；
+缺的是**那三个词没有定义**，而按直觉去定会定错。）
+
+**仍然未读**：`package_studio_release.lua` 有没有收那个材质资产与 `studio_items.json` 的 `filters`。
+怎么读：看 `Tools/package_studio_release.lua` 的清单，或打一次包再 grep。**不要先假设它收了。**
+
+### H.2 B2：`direction`／`height`／`inside` —— **读到了，形状不变**
+
+出处是 `Tools/ok-extract/src/dbone.rs` 的 `collide_particle_world`（`:903-934`）与
+`PreparedCollision::new`（`:946-958`），两处逐字相同：
+
+```
+let half = (collider.height - collider.radius) * 0.5;
+let mut lo = collider.center; let mut hi = collider.center;
+if half > 0.0 { lo[collider.direction] -= half; hi[collider.direction] += half; }
+let a = mat_vec_local(world, lo); let b = mat_vec_local(world, hi);
+let reach = collider.radius * scale_z + radius;
+```
+
+- **`direction` 直接当成 `[f32;3]` 的索引**（`dbone.rs:911-912`）⇒ **0=x、1=y、2=z，在 collider 的局部空间**
+  （`center` 也是局部的，之后才乘 `world`）。
+- **`height` 不是半长，也不是「全长」那个直觉的意思**：半长是 `(height − radius) / 2`。
+  ⇒ 两个端球心在 `center ± half·axis`，各带半径 `radius`；沿轴的总长 `= height + radius`。
+  **`half <= 0`（即 `height <= radius`）就是一颗球**（`:910` 的 `if half > 0.0`，以及 `:916`／`:920`
+  在 `half <= 0` 时两端都用 `a`）。
+- **`inside`**：`:928` 的谓词翻过来 —— `inside` 为真时在 `distance² > reach²` 才推，
+  并且 `:964` 的注解写「Inside colliders intentionally push particles from outside inward」
+  ⇒ **它是一个「把粒子关在里面」的碰撞体**。画的时候要用**另一种颜色或虚线**，
+  因为形状一样而意思相反。
+- **半径的缩放只用 `scale_z`**：`radius * scale_z`，而 `scale_z` 来自
+  `transform_lossy_scale(transform, tfs, world)[2].abs()`（`dbone.rs:899`、`:2411` 的 `collider_pose_cached`）
+  —— **是 lossy scale 的 z 分量，不是矩阵三个轴各自的长度**。
+  端点 `lo/hi` 则是整个走 `mat_vec_local(world, …)`（`:1329-1335`，普通的 3×4 乘加），
+  **所以端点吃矩阵的缩放、半径吃 `scale_z`，两者不是同一个量**。照抄这个不对称，不要自己统一。
+
+**这一刀的形状：不变。** B1／B2 的分法、JSON 的栏位、守门都照原样；
+只是 B.5 那一问现在有答案，B.2 的「要读 `:903` 怎么用它」可以直接写成上面这一段。
+`world` 要跟着 `ColliderPose` 一起送出去（原本就写了），因为端点必须用它算。
+
+### H.3 D1：整库重建要多久 —— **量到了，D3 可以砍掉**
+
+这一趟是实际跑的，不是估的。树是 `D:/KoikatuSunshinezz`（`mods/` 下 **7,351** 个 `.zipmod`），
+**写到 scratch 的一个空目录**，没有碰 `Content/IndependentResources/base_v1`：
+
+```
+RAYON_NUM_THREADS=8 ok-extract.exe D:/KoikatuSunshinezz --oklib mods-index <scratch>
+第一趟 RUN1_EXIT=0  21.2 s
+第二趟 RUN2_EXIT=0   0.6 s     （紧接着再跑一次）
+两趟都印：OKLIB MODS INDEX mods_index.db guids=7351 overrides=23951 archives=7351
+产出：mods_index.db 4,141,056 bytes
+```
+
+**憑據是那一行 `OKLIB MODS INDEX`，不是结束码**：第一次尝试用 `/usr/bin/time` 包起来，
+那支程式在这台机器上**不存在**，包装的 bash 照样回 exit 0、而 ok-extract **一次都没跑**，
+scratch 目录是空的 —— 正是「一个串起来的包装指令，它的结束码是最后一步的」那一条。
+（第二趟的外层 bash 回 exit 2 也是同一回事：最后一个 `ls` 在两个已被删掉的旧档上失败。）
+
+**21.2 → 0.6 的原因是推**：这两趟之间**什么都没写进游戏树**
+（`D:/KoikatuSunshinezz/.ok_cache.sqlite` 的 mtime 还是 12-04 18:09，没变），
+所以最可能是**作业系统的档案快取**。**未证明**；要证明得清一次 page cache 再跑。
+**两个数字是读数，这个原因是推。**
+
+**副作用（照实记）**：`write_mods_index`（`oklib.rs:3894`）会删掉游戏树里两个旧档
+`mods/.ok_tree_guid_index.bin` 与 `mods/.ok_override_index.tsv`（现在的程式已经不读它们）。
+它们在这台机器上**存在**，所以跑之前先备份、跑完复原，两个档的大小逐位对回
+（3,160,551 与 1,234,592）。**这是共用的游戏树，这类量测一律先备份再跑。**
+
+**这一刀的形状：**
+- **D3 砍掉。** 原本是「太慢就加一个『树没变就整个跳过』」。暖的那一趟 0.6 s，
+  而使用者刚装完 mod 的那一趟最多就是 21 s 量级 ⇒ 不值得为它加一层会说谎的「没变」判断。
+- **D2 的进度条留着**，而且**必须是 marquee 不是百分比**：`build()` 没有回报进度
+  （`modsindex.rs:137-167` 是一个 rayon `par_iter().map().collect()`），
+  21 s 会发生（第一次、重开机后、刚装一大包之后）。
+- 顺手多一条：按钮按完要印 `archives/guids/overrides` 三个数，**那三个数就是分母**。
+
+### H.4 E1：`appearance` 的写入对 OK 卡成不成立 —— **成立，而且多一个步骤**
+
+**读到的：**
+- `appearance.rs:487-492` 的 `export_edited` 有一支**专门给 OK 卡的分支**，注解逐字：
+  「An OK card is edited as the original card data it carries: the preview opens it from the OK base library
+  plus the installation's zipmods (no legacy okPv snapshot is built), and saving makes it an OK card again
+  (`ok_okcard_make`)」。条件是
+  `png_has_chunk(raw, CARD_CHUNK) && oklib::configured_library().is_some()`。
+- 同一段 `:500-502` 还记了一笔量过的事：「**measured 2026-11-28: an OK card edits and saves fine with no v1
+  anywhere**」（原作卡才需要 `Content/IndependentResources/v1`）。
+- **既有的 appearance 测试本来就跑在 OK 卡上**：`appearance.rs:676` 的 `c001()` 与
+  `:922`／`:968`／`:1033` 用的 `Content/CharacterCards/CrowdAPNG/C000.png`、`C001.png`。
+  我核过 C000 是 OK 卡：它带 `okId`（offset 114538）、`okLt`（114614）、`okLc`（119343），
+  **没有** `okPv`、**没有** `acTL`，而 `KoiKatuChar` 的原作卡酬载在 28,327,855 ——
+  `blocks_from_card` 读的就是后面那一段。
+- 顺带答掉一个会咬人的：`original_metadata`（`appearance.rs:228-242`）里那段会走
+  `root/UserData/chara` 整棵树的昂贵路径，**只对 legacy `okPv` 独立卡成立**
+  （`:229` 的 `portable` 来自 `png_snapshot(bytes).1.is_some()`，`:233` 对非 portable 的卡当场 return）
+  ⇒ **OK 卡不需要游戏目录就能走 properties／textures。**
+- 重新封卡那一步是一个现成的呼叫：`ok_okcard_make`（`Tools/ok-extract/src/ffi.rs:174`），
+  UE 侧 `Plugins/KKUnityBundle/.../KKRustExtract.cpp:1876` 已经在用。
+
+**这一刀的形状：E1 多一步，而且那一步给了一条必须写下来的限制。**
+- 多的那一步：`export_edited` 对 OK 卡回的是**剥掉 ok 区块**的卡（`:490` 的 `strip_ok_chunks`），
+  要再 `ok_okcard_make` 封回去才是一张 OK 卡。
+- **限制**：重新 make 出来的是一张**新的 OK 卡，`okId` 是它自己的雜湊**
+  （AGENTS.md 记过：「全新轉換的 `okId` 是新卡自身的雜湊，名字、存檔、語音全部對不上」）。
+  ⇒ **那张工作卡是抛弃式的：绝对不要存回使用者的卡，场景也绝对不要指向它。**
+  这正好**加强**了 E.2 已经做的那个裁定（**存 ops、不存改好的卡**）——
+  现在它不只是「场景要可携」，而是「指过去就会把 `okId` 换掉」。
+- E1 的第一个量测**不必**再验「OK 卡行不行」（已经有测试在跑），改成验那一步：
+  一张 OK 卡 → 一笔 op → `export_edited` → `ok_okcard_make` → **开得了，而且 `okId` 和原卡不同**
+  （两个 id 都印出来）。**反面测试**：跳过 `ok_okcard_make` 直接用那张剥过的卡 ⇒ 开卡必须失败或报缺，
+  不可以静静地开出一张少东西的角色。
+
+### H.5 E2：没有游戏目录时「换件」怎么办 —— **今天的行为读到了；要不要那样做仍待裁**
+
+**读到的：**
+- `catalog`／`thumbnails` 这两个动作**在分派之前**就要目录：
+  `appearance.rs:645` 的 `let items = catalog(root, cache)?;` 在 `match` 之上，
+  而 `catalog()`（`:172-182`）第一件事是 `root.canonicalize()?` ⇒ **游戏目录是空的就直接错**，
+  不是回一个空清单。清单本体是 `catalog_disk`（`:158-170`）：
+  `root.join("abdata/list/characustom")` ＋ `root.join("mods")` 的每一包。
+- **`properties`／`properties_apply`／`textures`／`overlays`／`accessory_slot_add` 都不经过它**
+  （`:615` 起那一段在 `:645` 之前就 return 了）⇒ **挂点、位移、颜色、贴图，没有游戏目录也能改。**
+- 读卡器那边 `AppearanceRoot` 就是游戏根目录，可能是空的
+  （`Source/OpenKoikatsu/OKGalleryProperties.cpp:266` 一带）。
+
+**这一刀的形状：E2 拆成两半，而「换件」那一半要裁。**
+- 不必裁的那一半：**挂点／位移／颜色那几列，没有游戏目录照常可用** —— 按构造成立，不是选择。
+- 要裁的那一半：没有游戏目录时「换件」这一列
+  **(a) 停用并说明「要设游戏目录才能换件」**（我的建议，最便宜、不会骗人）；
+  **(b)** 想办法只列原版 —— `catalog_disk` 的第一行 `load_characustom_dir(root.join("abdata/list/characustom"))`
+  走的是 `crate::gamefs`，而 `list/catalog_cache.rs:725-726` 的注解写着
+  「**a library's list folder is not a real one**」，**暗示库挂上去之后那个目录读得到** ——
+  **但我没有量**，而且 `catalog()` 更早的 `root.canonicalize()` 一定会先挡下来。
+  **要读它需要跑什么**：挂一个基础库、把 `root` 指到库（或一个不存在的游戏根）跑一次 `catalog`，
+  看 `items` 是不是只剩原版那几千项。**在那之前这一格仍然标「未读」，不要写成「可以只列原版」。**
+- **优先序不变**：这一问只挡 E2 的一列，E1 照跑。
+
+### H.6 补完之后，优先序变了吗
+
+**变一格，其余不变。**
+
+| 排 | 原本 | 现在 | 为什么 |
+|---|---|---|---|
+| 1 | A 滤镜（S）与 B1 碰撞叠加层 并列 | **B1 单独第一** | A 从 S 变 M（要接 Studio 的材质路径、要关掉现行 LUT、还有一个打包未读）；B 的那一问读完**形状没变**，而且它的资料是现成的 |
+| 2 | D 装 mod | **A 滤镜** | 还是便宜，而且 (i) 这条路把 mod 滤镜一起拿到 |
+| 3 | E 工作室饰品 | **D 装 mod** | D3 砍掉之后 D 变小了（只剩 D1＋D2） |
+| 4 | — | **E 工作室饰品** | E1 的前提验过了，但多一个封卡步骤与一个待裁的 UI 问题 |
+
+剩下的「未读」只有两格，都**不挡开工**：
+A3 的打包清单（挡的是「套件里有没有滤镜」，不是能不能做）、
+E2 的「库能不能只答原版列」（挡 E2 的一列）。
