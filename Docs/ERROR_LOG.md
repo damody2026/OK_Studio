@@ -15573,3 +15573,72 @@ KKS (D:\KoikatuSunshinezz\kks_decomp)
      - 而 `gamefs` 会不会从基础库提供那份 xml，没读。
    - 范围：A 线（`Tools/ok-extract`），我没动。
 2. **牙目前 `hidden_in_game=1`**（5 张卡都是，含对照 c07），要嘴张开才看得到。同一个缺陷候选，在牙上今天量不出画面差。
+
+## 2026-12-07　12 张对照在 F 树 735be849a 上重拍：正控成立；9af22bc0d 让 c01/c05/c10/c11 整个身体变暗、出硬边色块（归属臂确认）；c21485054 读回 8302 而 c12 的画面症状还在（F 组 f-yvonne）
+
+**组态**（拍前登记：`Saved/Tests/Reshoot1207.prereg.txt`，只在本机；看完 A/B 之后、拍归属臂之前追加了一段。各刀的预测与兑现情况都写在本条，作为它进版控的落点）：
+- 我们这侧：F 树 `735be849a` 重建后的读卡器，`Tools/kk_reader_shots.lua --ref Saved/Tests/KKShotCoord12 --cards F:/OpenKoikatsu/Saved/KKCompatCards --game F:/Koikatsu/Koikatsu1/Koikatu --views full,head,torso`，k=1000。
+- 两趟：`Saved/Tests/Reshoot1207A`、`Saved/Tests/Reshoot1207B`。两趟都是 `cards: 0 failed / 12 tried`（A 的 c12 full 第一次 `stale revision`，用 `--only 12` 重拍，结束码 0）。
+- 改前基线：`Saved/Tests/KeyShadow1204/CardNN.shot-<view>.off.png`（整合前、产品默认）。
+- 读法：scratchpad `reshoot_cmp.lua`，按亮度、24 px 格，统计 mean、worstTile、changed>80。缺图印 MISSING，尺寸不符印 FAIL，不产生数字。
+- 表：`Saved/Tests/Reshoot1207.cmp.tsv`。噪声底取 A_vs_B，每张卡每个视角各一个。
+- 游戏根目录跑完已还原成 `D:/KoikatuSunshinezz`。
+
+**正控**：c07、c08、c09 三刀都不碰，九格改前 vs 改后 mean 0.081～0.097，对应的底 0.082～0.097，全部在底内 ⇒ 整合没带进别的画面改动，基线可比。
+
+**逐刀**：
+
+1. **9af22bc0d（身体 `_NormalMapDetail` 读卡片 ME 覆写）：画面变了，但方向远离原作。**
+   - torso 改前 vs 改后：c11 28.3、c05 20.6、c01 18.8、c10 15.1。head 视角 7.9～9.5（变化在颈肩与手臂）。底都约 0.09。
+   - 看原尺寸图：整个身体从浅肤色变成暗棕或粉棕，皮肤上有硬边色块。c10 出现了腹肌图样，但是一块块硬边的暗斑。
+   - 参考（`KKShotCoord12` 的 c10、c11 torso）是浅肤色，c10 的腹肌是干净的明暗。
+   - **归属臂**：同一个建置，`OK_NO_ME_BODY_NORMAL_DETAIL=1`（这一刀自带的反面开关），只拍 c10、c11（`Saved/Tests/Reshoot1207NoDetail`）。
+     - 臂 vs 改前：六格 mean 0.081～0.107，全在底内。
+       - c11 torso 剩一格 worst 36.3，在 (792,792)，是阴毛被取下，属于 73ce98d9a。
+     - 臂 vs 改后：mean 2.9～28.3，与改前 vs 改后相同。
+     - 正控：c10 的腹肌图样（目录不给 c10，只能来自 ME 覆写）在臂里消失 ⇒ 开关确实到了这条路径。
+     - ⇒ **变暗与硬边色块完全归属于 9af22bc0d 那个 ME detail 覆写。**
+   - 这不是「腹肌修好了」。图样进来了，而整个身体的受光变错。
+   - 成因没量（推，未验）：硬边色块像 toon 阶梯被大幅偏转的法线跨过，指向那张 ME 图的转换或编码与身体的取样器不配。
+   - 范围在 A 线（`Tools/ok-extract`），我没动。
+   - c06（scale 0.05）torso 1 格 worst 96.2，mean 0.208，没看图。c03（scale 1）torso mean 7.0、changed>80 为 0，没看图。
+   - c02、c04 改前 vs 改后很小（1.3～1.6），而它们**改前就已经是暗色身体**：A 的 c02 torso 和改前一样暗。这两张的目录本来就给 detail（commit 里写的 4/12：c02 c04 c09 c12）。
+     - 「目录那条路给的 detail 也会让身体变暗」**没量**：c09 目录也给，而 c09 是浅色、也没变。另立一列。
+
+2. **c21485054（卡片明写的 `Default.Body.*` 照用）：读回过了，画面预测没兑现。**
+   - 读回：
+     - 重建后的 CLI 印出 `card names body guid Default.Body.Female ... verts=8302 (was 6823)`、`skinned o_body_a nv=8302`。
+     - 读卡器那一趟（`Saved/Logs/CardReader/20261207-203537-49002896.log`）的第一个 `OK skel build verts=8302 ... boneMap=100`，与 CLI 的 `bones=100` 对得上。
+     - 参考 `Card12.parts.tsv` 的 o_body_a 也是 8302。
+   - 画面：c12 torso 改前 vs 改后 mean 0.32，worst 42.8 在 (792,528)。**外套前面那团圆形肉色还在**，只是形状略变。
+   - ⇒ 「身体从外套前面穿出来，是因为挂错了男体」这个归因**不成立**：身体换对了，症状照样在。成因回到未判。
+   - 同一张图的另一个差别（没有归因）：参考在外套下摆下面露出深色衬衫下摆（`o_inner_a`，参考 visible=True）；我们那里是皮肤。
+
+3. **73ce98d9a（被点名的 mod 不在时与原作一致）**：c11 torso 的阴毛不见了，参考也没有 ⇒ 预测兑现。c06 这一个取景看不到下体，写成「在这个取景不可观测」。
+
+**不可比，原因**（这几个部件出现差异时不当缺陷报；表见上一条「参考侧载不进的 shader」）：
+
+| 卡 | 部件 | 参考载不进 | 我们画成 | 栏 |
+|---|---|---|---|---|
+| c03 | cf_O_eyeline | KKUSS | M_KKUSS_Flat | 排除项（我们照卡片换了） |
+| c03 | cf_O_tooth | xukmi/HairPlusTess | Material_2 | 不可比／我们这侧已立案；今天 hidden，不可观测 |
+| c05 | cf_O_eyeline | Az/StandardAlphaAlt | Material_10 | 不可比／我们这侧已立案（A 线，`accessories.rs:322`） |
+| c09 | cf_O_tooth | xukmi/HairPlusTess | Material_2 | 不可比／我们这侧已立案；今天 hidden，不可观测 |
+| c11 | cf_O_eyeline | Az/StandardAlphaAlt | Material_16 | 不可比／我们这侧已立案（A 线） |
+| c12 | cf_shoes_o_baseball | KKUSS | M_KKUSS | 排除项（我们照卡片换了） |
+
+**旁问：参考侧 c12 上衣的 id**：
+- 读到的：`KKShotCoord12` 与 `KKGI1204` 两份 `Card12.coord.tsv` 都是 `clothes 0 now=2 card0=2`。
+- **这把尺答不了这一问**：`now=` 是 `nowCoordinate.clothes.parts[0].id`（`Tools/GamePoseProbe/KKCardShot.cs:482-485`）。
+  - 而 KK CharaStudio 那一份 `ChaControl.cs:8605-8616` 拒男时只把 `lib` 换成 defaultId 那一列，不写回 `parts.id`。
+  - 那份 decomp 在 `kk_decomp\Managed\CharaStudio_Data\Assembly-CSharp`。
+  - `ChangeClothesTopAsync`（同档 `:7164`）传的 defaultId 是 0。
+  - ⇒ 退回与不退回，这一栏都读成 2。
+- **答得了的尺是「载入的网格」**：
+  - 参考 12 张里，上衣 id 0 的 9 张在 `ct_clothesTop/.../clothes_00` 下一个 renderer 都没有。
+  - id 2 的 c07、c08（女卡，不会被拒）与 c12 都画出 `top_jacket/jacket01`＋`inner01`。
+  - 我们这侧把 id 2 解析为「ジャケットタイプ」，同一个 prefab 根。
+  - ⇒ 退回 id 0 会是「没有上衣」，而 c12 画的是 id 2 的 prefab ⇒ **原作在这个场景、这个安装上没有退回**。
+  - 活性：两种结果在这 12 张里各有成员（9 张无上衣、3 张 `top_jacket`），这把尺分得开。
+- 为什么按 `:8605` 该退回而没退回，有两支，都没读：这个安装上 id 2 的 `Sex` 栏不是 3，或者有外挂跳过了那段（同族先例：`KK_ExpandMaleMaker` 跳过身高锁）。
+- 场景只覆盖 CharaStudio，Maker 没量。
