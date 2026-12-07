@@ -14719,3 +14719,20 @@ B 線 `19a57e223`（F 樹本機未推）。資料 `RegionDist1208.tsv`、登記 
 
 **裁決**：時間盒不變、而門檻收緊——**第二支成立 ⇒ 這一刀今天沒有任何一格是「對了」**。A 線那一輪若答不出「它進 shader 的是哪一個 slot、被乘在哪一項上」，就 **revert `9af22bc0d`**，把這兩份讀數（`RefDist1207`、`RegionDist1208`）附在那一列上重新設計；修完重量用同一把尺（同一組矩形、`regiondist.lua`、同一個對照底）。
 
+
+## 一之二百一十四　`9af22bc0d` 的成因：槽宣告 sRGB 而位元不是 gamma 編碼的——而這條規矩我們自己早就寫下來了
+
+A 線把整條鏈讀出來、逐環貼行號，**成因不是那兩支候選裡的任何一支**。
+
+**鏈**：`extract.rs:1056` 把身體的 detail normal 塞進 `shader_textures["_NormalMapDetail"]`（條件是身體材質是 KKUSS／KKUTS），`:1059` **同一份位元**又塞進專用欄位 `part.normal_detail`；而**沒有任何地方替 `_NormalMapDetail` 寫 `runtime_textures` 紀錄**（掃 58 個寫入點，涵蓋 `_MainTex`／`_NormalMap`／`_AlphaMask`／matcap 那一族等，`_NormalMapDetail` **0 個**；唯一近似命中 `unity.rs:5688` 的 `_OKSourceNormalMapDetail` 是 Rust 內部紀錄、按設計不跨 ABI）；UE 那側 `KKRuntimeMaterial.cpp:321` 的泛用回圈只帶三個參數 ⇒ lambda 的 `Linear=false`（`:284`）⇒ `S.SRGB = !Linear` = **true**（`:287`），而 `:292` 的覆蓋需要紀錄、**沒有** ⇒ 那一槽就是 sRGB。而我們存的位元 `convert_runtime_normal_map_me_override` 預設走 `source_srgb=false`（`clothes_texture.rs:927-928`）⇒ **不做線性化** ⇒ **UE 對一份不是 gamma 編碼的位元再 de-gamma 一次**。**這個組合我們自己早就寫下來是錯的**（`clothes_texture.rs:1045-1053`，matcap 那一族的注解：「比改之前更錯」）—— `9af22bc0d` 正是把這條通道對**多 6 張卡**打開。
+
+**而專用欄位那一份綁在沒人取樣的名字上**：`:325` 綁 `_NormalDetail`（帶 `Linear=true`），**沒有任何 binding 表宣告它**，每一支皮膚 shader 取樣的都是 `_NormalMapDetail` ⇒ 線性那一份不進畫面。另立一列。寫進 AGENTS。
+
+**它預測的事，B 線的資料全部對上**：改前這六張（c01／c03／c05／c06／c10／c11）目錄一張都沒給 ⇒ 新受影響；B 線量到回歸的是 **c01／c03／c05／c10／c11**，**正好是六張扣掉 c06**，而 **c06 的身體走 ForgeSkin** ⇒ `extract.rs:1055` 的 KKUSS／KKUTS 條件不成立 ⇒ 只進專用欄位 ⇒ **按構造沒有變化**；c07／c08 身體沒有 ME 貼圖 ⇒ 0.00；**c09 的 detail 來自目錄那條路、兩臂都有 ⇒ 差值 0.00 —— 它身上這個缺陷是既有的**。色相的機制也解釋了：de-gamma 把 0.5 變 0.2176 ⇒ 整張 detail normal 給出固定偏向的法線 ⇒ 全身受光改變，而被擾動的法線接著餵 matcap／ramp 這些**有顏色**的查找 ⇒ 逐通道比值不同（R 0.897／G 0.858／B 0.864）。**不是被當成顏色貼圖乘進去**——直覺對、機制是這一條。
+
+**裁決：落 (a) 的旗標修法，不 revert。** 成因讀到底、修法對上我們自己寫過的規矩，而 revert 會把目錄那條路的 4 張（c02／c04／c09／c12）留在同樣錯的狀態（c09 已經證明那是既有缺陷）⇒ **「只修 6 張的版本不存在」，連那 4 張一起**。做法：替 `_NormalMapDetail` 寫紀錄 `[1,wrap,wrap,0,0]`（srgb=0、mip_policy=0）；**不可以用 `mark_native_runtime_normal_texture`**（它寫 `[1,wrap,wrap,1,1]`＝sRGB，正好是錯的那一個，而 `clothes_texture.rs:1789` 的斷言說明 `_NormalMapDetail` 不是 matcap 槽）⇒ **按「生產者存的是什麼」決定，不按槽名族群**。守門放在寫出位元的那一層（位元是線性的 ⇒ 旗標必須是 false），反面臂把旗標改回去；畫面那一半由 B 線用同一把尺（同一組矩形、`regiondist.lua`、同一個對照底）重量，而**目標區與其餘前景都要靠近**。
+
+**而 `e17483761`（SkinPlus 改扣住）要 revert ——  A 線量到它在 101 張上不是 no-op**：28 張卡的臉（`cf_m_face_00`）從 `Shader Forge/main_skin`（**我們有**的皮膚配方）變成 `xukmi/SkinPlus`（**我們沒有**，`skin_source.rs:1` 自己寫著 Not yet selected）⇒ 寫一個畫不出來的名字只會丟掉皮膚配方 ⇒ **扣住比拒絕更糟**。原則因此定下來：**一個我們畫得出來的配方，勝過一個我們畫不出來的名字**——`EyeWPlus` 那 4 列同理，扣住清單清空、兩者都回到拒絕，而**真缺口那一列帶著量到的尺寸**：`xukmi/SkinPlus` 28 個部件／28 張卡、`xukmi/EyeWPlus` 6 個部件／2 張（C021 五個、C037 一個），分母 1564 個 distinct (card, material, role)、84/101 張有 ME shader 切換。
+
+**三筆要更正的讀數（A 線自己提）**：(1)「基礎庫兩代的 ME 清單都沒有 ⇒ 出貨路徑走 no-list」**是假的**——84/101 張 OK 卡解析到清單，而那個檔不在庫裡 ⇒ 清單**跟著卡走**（轉換時錄進 pack），是**逐卡的性質**；一之二百零三那一段的「出貨路徑那個閘門是空的」要改成「**在有 decomp 樹的機器上轉的卡帶著清單；沒有的才走 no-list**」，而 KK 卡在這座 KKS 庫上會被 41 條答——那條耦合現在在出貨路徑上量到了。(2) **`why=` 跨開卡會留上一個呼叫者的值**（同卡同材質先 `held-pending-reference` 後 `empty` 而 shader 非空）⇒ 還有一條提早 return 的路徑沒標自己，**`why=` 只在第一次出現時可信**。(3) **一之二百零八引用的 `clothes* 0`／`acc 258`／`accessory 9` 那一趟沒有量到**——那個儀器被 `OK_HAIR_PREDICATE=1` 閘著而沒設 ⇒ 印的 0 是閘門關著，要重量。
+
