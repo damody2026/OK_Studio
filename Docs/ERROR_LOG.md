@@ -17099,3 +17099,27 @@ reader smoke 取卡的规则：`Content/CharacterCards` 下按名字排序，第
   - ZzLeftOut01 那份：两个下限都 FAIL。
 - **街区私有套件的钉卡留给下一个真要验那个套件的人**。它的卡库每次由 `--cards` 给，所以那个调用点要一次自己定好两件：一张卡，以及那张卡在 `PART_FLOORS` 里的下限（量一次后写进表）。
 - 「卡片要了几个」那一行新仪器：协调者已排在主线之后，不给 A 线。
+**登记修改（帐本 一之二百四十八，取提交之前进帐）**
+
+A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44ae2212` → ① `4423b57c1`。
+
+1. **EyeWPlus 那一列这一轮拿掉。**
+   - A 线没落那一刀：`accessories.rs:586-588` 的闸门问的是「卡片那个 mod 的 bundle 带不带 DXBC」，不是「我们有没有那支 recipe」。
+   - ⇒ 这一趟 c08 的眼白、眉毛、眼线阴影都**预测不变**。「眼白缺口缩小」那一条是整合之后的事，这一趟不适用。
+   - 眉毛被当眼白排序的那一列潜伏照旧，触发条件没变。
+2. **新增一列：④ 让 `copy_body_material` 的目标第一次拿到 detail normal（例如 `o_thihisocks_thigh_L/R`）。** 12 张逐张读：
+   - 读的是 `952ba2471` CLI 的 `OK_TEXSET=1` log（`Saved/Tests/TexSet1208After/cNN.log`），outfit 0。
+   - 分母：每张的 `OKTEXSET-SLOTS` 部件数是 22／22／23／22／22／23／35／27／22／22／22／27。
+   - 名字含 thihi／thigh 的部件：**12 张都没有**。
+   - 带 `_NormalMapDetail` 的 `part texture` 行：10 张只出现在 `body/o_body_a`，c07、c08 0 行。这一行同时印 `shader_textures` 与 `normal_detail` 两处（A 线读数：一个部件一行），所以 copy target 若带着它也会出现。
+   - ⇒ **④ 在这 12 张上没有会变的 copy target**。整趟预测：落在底内（身体自 `952ba2471` 起已走取样的名字）。
+   - 活性：同一份 log 里 `o_body_a` 那一行有印，这把尺读得到这个属性。
+3. **c06 按 git 顺序三个点**：
+
+   | 提交点 | 预期 |
+   |---|---|
+   | E2 `f95631f2a` 后 | 方向未知 |
+   | ⑤ `babfb12a8` 后 | 更靠近原作（recipe、4096² 那张图、scale 0.05 三个成分同时对上） |
+   | ④ `d44ae2212` 后 | 落在底内 |
+
+- **底**：c07 全身，加上 c08 全部。c08 回到对照组：第 1 项拿掉了它会变的那一列，第 2 项读出它没有 copy target，身体也没有 detail normal。
