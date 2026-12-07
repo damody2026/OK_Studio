@@ -14458,3 +14458,21 @@ B 線：① **那張表**（逐卡逐 shader 的「參考側載不進」＋ 我�
 結案條件：**加一條明寫的排除項** —— 參考側載不進某個 shader 而我們載得進所造成的差異
           （與「使用者沒裝的 mod」並列，理由：那個 shader 編譯進讀卡器，我們不可能同樣缺）
 ```
+
+## 一之一百九十八　「參考側載不進」表回來了：6 個部件，而我排的優先序是從 shader 名字推的
+
+B 線（F 樹，`735be849a` 重建後 `EDITOR_EXIT=0`）交了表：`F:\OpenKoikatsu\Saved\Tests\MECards1204\unloadable_table.txt`，提交 `f2b9f09b8`（本機）。
+
+**① 真的落在參考畫面部件上的只有 6 個**（分母＝每張卡的 active renderer 數 19～24）：c03 眼線（`KKUSS`）、c03 牙（`xukmi/HairPlusTess`）、c05／c11 眼線（`Az/StandardAlphaAlt`）、c09 牙（`HairPlusTess`）、c12 鞋（`KKUSS`）。其餘被卡片要求換的（`Az/StandardCutoff`、`Az/StandardAlpha`、`IBL_Shader_alpha`、c12 的 `HairFrontPlusReflect`）**要換的材質都不在參考打開的那一套畫面裡**，0 命中，另用寬鬆子串在整份部件表重搜過仍是 0。活性證明：同一台 KK 每張卡有 2～6 個 renderer 在用 `KKUTS*`；c07／c08 的 0 行是卡片的 ME 本來就沒要求換，不是沒錄到。
+
+**② 它更正了我的前提，而那個前提決定了優先序。** 我寫「頭髮那兩個尤其要緊，而頭髮是面積大的部件」——而 `HairPlusTess` 掛在 **`cf_m_tooth`（牙）**、c12 的 `HairFrontPlusReflect` 掛在配件材質 `[OoOoO]HAIR2` 而那個配件不在參考畫面裡。我是從 **shader 的名字**推出它掛在哪個部件，然後拿那個推論排優先序 ⇒ 排到最前面的其實是**最小面積、而且今天不可觀測**的那一格（牙在五張卡上含對照 c07 都是 `hidden_in_game=1`）。規矩寫進 AGENTS：表的每一列要帶「它掛在哪個部件」那一欄，讀出來，優先序按那一欄排。另外它自己改正了 `ObjectType`（`MaterialEditorCharaController.cs:25-32`（KK）是 2＝配件、3＝頭髮，它第一版按 2＝頭髮算 ⇒ 整張表的分組鍵錯了，已重跑）。
+
+**③ 我們這側（`ok.Debug.DumpParts live` 實測，不是從行為推）分成兩類，而只有一類是排除項：**
+
+- `KKUSS` 的眼線與鞋：我們照卡片換了，畫成 `M_KKUSS`；參考停在 Forge 是因為它缺那個 shader 包 ⇒ **明寫的排除項**（和無陰影畫風並列）。
+- c05／c11 的眼線（`visible=1`）與 c03／c09 的牙：我們畫成 `Material_10／16／2` —— **程式臨時建的通用 `UMaterial`，不屬於任何配方**（對照組眼線是 `M_ForgeEyeWhiteLod_Fg`、牙是 `M_ForgeItem`；c03 的牙 `shader_kind=0`（other），c07 是 8）⇒ **我們接受了換到一個畫不出來的 shader，再退回通用材質**。這和參考不同，**也和「不換」不同** ⇒ 不是排除項，是我們這側的一條缺陷候選，歸 A 線。
+  而「哪一行接受了這次換 shader」**未讀定（推）**：KK 根目錄下沒有那份 `default.xml`，而 `accessories.rs:322` 讀不到它時會對**任何** shader 回 `(true, None)`；gamefs 會不會從基礎庫提供那份 xml，沒讀。
+  **這一條是「一個 fallback 的成功要問它產生的結果對不對」的又一例**：它沒有 crash，而它產生的是一個不屬於任何配方的通用材質 —— 而因為牙今天藏著，它在畫面上**量不出來** ⇒ 記成潛伏，不要等它有畫面證據才立案。
+
+**④ (iii) 關掉。** 讀卡器 c03 的 `_DetailNormalMapScale` 最終值是 **1**，活性對照 c10 是 **2**，和原作一致 ⇒ 那一格不是分歧。這正好落在我派給 A 線的那三支判別式的第二支上（「變成 1 ⇒ 沒有分歧、這一格關掉」），而**答它的是讀卡器側的最終值讀回，不是 A 線要加的那個階段 log** ⇒ 階段標籤那一刀仍然要做，理由換成「那個 miss log 印的不是最終值，而它看起來像」，不再是為了答這一格。
+
