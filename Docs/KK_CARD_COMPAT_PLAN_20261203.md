@@ -14766,3 +14766,34 @@ B 線寫在 `F:\OpenKoikatsu\Saved\Tests\FlagFix.prereg.txt`（F 樹 HEAD `699e0
 
 **狀態（我這側查的）**：E 樹 HEAD `d85c4a91f`，`git log -S "_NormalMapDetail" -- Tools/ok-extract Plugins` 在 12-07 之後 **0 筆** ⇒ **A 線那一刀還沒落地**，B 線等是對的。它不空等：估那兩支 shader 成本的那塊已經派下去（只讀不寫）。
 
+
+## 一之二百一十七　兩支的成本估完；而 SkinPlus 的第一問不是等價性，是**按哪一版做**
+
+B 線 `b2980e30a`（F 樹本機未推，只改 `Docs/ERROR_LOG.md`；原始讀數 `F:\OpenKoikatsu\Saved\Tests\XukmiCost1208.*.txt`，asm 在 `XukmiCost1208\cmp\`、`KK131\blobs\`、`KKS\blobs\`）。**沒改任何程式**。
+
+**它兩支分開答，而答案不同（對的做法）**：`SkinPlus` **有但沒接線** —— `Shaders/` 裡 14 個 KKS **1.7.2** 程式，bindings 自註「renderer integration remains separate」，而掃 `Plugins` 的 cpp／h／inl／cs／usf／ush／ini **0 筆引用**；`EyeWPlus` **完全沒有**，同一範圍 0 筆。兩者沒有被合成一句「我們缺那兩支」。
+
+**它自報一個踩坑，而抓到它的是正控**：KK 1.3.1 的 ParsedForm 片段清單裡**混進了 type 12 的頂點 blob** ⇒ 第一趟按掃描順序取 blob、**KK 側整列錯位**、作廢；改用 `sub_program_at`（stride 8）只取 type 17。正控是 KKS 側 Forward blob 6 的 sha 與我們 `SkinPlusBindings.json` 記的一致。⇒ 寫進 AGENTS：**按 type 取，不要按出現順序取**，而這種表要一個能指回已記錄值的 sha 正控 —— 一張錯位的表**每一列都有內容**，比 0 筆難發現。
+
+**EyeWPlus（小）**：blob 2（42 條）對 Forge `eyew_lod0` blob 8（48 條），**骨架逐條相同**，差三處 ——
+(a) 環境常數：Forge 是字面量 `0.4`（`ForgeEyeWhiteLodProgram.inl:43`），EyeWPlus 換成 `_CustomAmbient` uniform、預設 `0.6667`；
+(b) 輸出 alpha：EyeWPlus 寫死 `o0.w=1` ＋ blend One/Zero（alpha≥0.5 處不透明覆蓋），而我們的 `ForgeEyeWhiteLod` 走 AlphaComposite ⇒ **要改混合模式**；
+(c) 像素裡少了法線的再歸一化（預期很小，**沒量**）。
+⇒ **不是純參數差，要另做一支配方**；而槽都指回採樣的 asm 行（`_MainTex` 第 37 行、`_RampG` 第 61 行）。`VERTEXLIGHT_ON` 那支：讀卡器給不給點光源**沒讀，未判**。
+成本：生成器約 70 行（照 `generate_runtime_forge_eyew.lua`）、生成約 45 行程式、`KKRuntimeSharedMaterial.cpp` 約 6 處單行、`accessories.rs:395-400` 一個放行分支（A 線的檔）。缺的讀數兩筆：**讀卡器有沒有點光源**、**`_Color` 是 type 1 而 Forge 是 type 0，我們這側有沒有差**。
+
+**SkinPlus（大）**：KK 1.3.1 的 16 個槽、70 個 uniform、60 個屬性，**名字全在 KKS 1.7.2 的綁定表裡**；三個既有配方都沒有的 uniform 24 個、屬性 21 個（`KKPRim`、`Emission`、`UseRampFor*` 等）；槽 **16/16 都有 asm 採樣行、0 個 NOT SAMPLED**。成本量級**大於 `f1efbd11f`**（MainOpaquePlus 那一刀）：生成器約 120 行、生成程式約 600～700 行、整合約 300 行 C++，再加 `head_body.rs`／`accessories.rs` 放行（A 線）。`SHADOWS_SCREEN` 那兩支按無陰影畫風的排除項可以不做。
+
+**而它點出的那件事比成本更要緊**：**移植不是同一個程式** —— Forward KK **332 條／`cb0[46]`** 對 KKS **442 條／`cb0[55]`**，**所有 blob 的 sha 都不同**；KK 的名字是 KKS 的**嚴格子集**（KKS 多 `_ColMask` 與 13 個 uniform，如 `_Saturation`、`_ShadowHSV`）。它把「1.7.2 配中性參數 ≡ 1.3.1」標成**未判**（今天沒有驅動餵兩份 DXBC 比輸出，當年的 oracle `.py` 已刪）。
+
+**裁決（我這側）：那個等價性不要去量，因為它不該承重。** 第一問不是「1.7.2 能不能等價於 1.3.1」，是**「我們要對上的是哪一版」**——
+結案條件是在讀卡器對上**那台 KK**，而**那台 KK 裝的是 1.3.1**（B 線剛從它的 `mods` 讀出來）⇒ **照 1.3.1 做**。三個理由：
+(i) 它是參考那台實際載的那一支；
+(ii) 它**更小**（332 對 442 條）⇒ 生成的程式更少；
+(iii) 它**不需要那個今天拿不到的讀數** —— 按 1.3.1 做，等價性問題按構造不存在。
+⇒ **「我們手上已經有 1.7.2」不是接它的理由**：那會把一個未判的版本差藏進實作，而它的症狀會長得像「我們的 SkinPlus 不對」。寫進 AGENTS。
+⇒ 而我們是**自己實作配方、不載包** ⇒ 版本由我們選，卡片只記 shader 名、不帶版本 ⇒ 這個選擇乾淨，沒有被卡片綁住。
+⇒ **要先釘一筆（便宜）**：那台 KK 的 `mods` 裡**有幾個 zipmod 提供 `xukmi/SkinPlus`**；只有一個 ⇒「參考載的是 1.3.1」釘住；多於一個 ⇒ 要讀 log 裡實際載的是哪一個。
+
+**分母（決定優先級）**：參考那 12 張裡，要求 `EyeWPlus`／`SkinPlus` 的**只有 c08**（而 101 張 OK 卡裡 `SkinPlus` 28 張臉、`EyeWPlus` 2 張）⇒ 這兩支擋的是**12 張裡的 1 張**，而**那一張沒有別的路可走**（我們不可能「同樣缺」，我們是自己實作）。其餘 11 張不受影響。⇒ 排序：**EyeWPlus 先**（小、缺的兩筆讀數都便宜），SkinPlus 後，而它的排期要等「按哪一版做」釘住。
+
