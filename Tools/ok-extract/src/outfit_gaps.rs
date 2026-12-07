@@ -367,11 +367,22 @@ mod tests {
         clear_empty_slots();
 
         // **Residual risk, bounded.** To reach the call site itself three things must hold at once:
-        // no MaterialEditor registration list resolves (no decomp tree under the root, which is what
-        // a base-library open has), the card carries a ME shader override, and the host surfaces
-        // `ffi_log`/stderr. The first is the shipping path, so the risk is not that the arm is
-        // unreachable -- it is that this gate does not cover the reaching. The scan below covers
-        // the one link that could silently disappear: the call itself.
+        // no MaterialEditor registration list resolves, the card carries a ME shader override, and
+        // the host surfaces `ffi_log`/stderr.
+        //
+        // The first was written here as "the shipping path"; **measured, it is the opposite** --
+        // over the 101 OK cards (`X:/NoGame` + base library, which is the shipping path) **84
+        // resolve a list** out of the card's own pack (`names=41 from=<lib>\kks_decomp\…`), and
+        // `why=no-list` prints **0 times**. The xml is neither on the library's disk nor in its
+        // `sources.okidx`, so what carries it is the card: the list is a **per-card** property, and
+        // this arm belongs to a card converted on a machine with no decomp tree. So the risk is not
+        // "the arm is unreachable" and not "the gate misses the shipping path" either -- it is that
+        // **this gate does not cover the reaching, on a population we have not got**. The scan
+        // below covers the one link that could silently disappear: the call itself.
+        //
+        // (And the 84 answer with KKS's 41 entries. A **KK** card opened against this library would
+        // be answered by those same 41 rather than KK's own 23 -- `GENERATION_SPLIT_PATHS.md` §4's
+        // coupling, now measured on the shipping path, not inferred.)
         let src = std::fs::read_to_string("src/accessories.rs").expect("the scan must read its own source, else its silence means nothing");
         let anchor = src.find(r#"me_shader_why("no-list")"#)
             .expect("unresolvable: the no-list exit was renamed, so this scan cannot say whether it still reports -- widen it or look by hand");

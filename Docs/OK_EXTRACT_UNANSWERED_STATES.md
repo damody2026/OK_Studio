@@ -144,6 +144,50 @@ B15 是这条规矩自己咬人的例子：同一个仪器在 verify121（设了
 
 ---
 
+## E. 读到了而丢掉：我们带走的比来源说的少
+
+和 D 组不同——这里**没有缺口、没有 fallback、没有一个 `None`**。来源答得出来，我们问到了，
+而我们保留的那个型别装不下它 ⇒ 下游永远答不出那个数。这一类**在任何「答不出来」的扫描上
+都看不见**，因为它一行 log 都不该有：程式照自己的型别正确地做完了。
+
+| # | 状态 | 第 2 栏 | 第 3 栏 |
+|---|---|---|---|
+| E1 | `_rimV` 只带宣告，不带值 | 两份都不是（不进清单，也不印） | 每次 ME shader 换成一个宣告 `_rimV` 的 shader 时 |
+| E2 | `_NormalDetail`：送给一个没人取样的槽 | 两份都不是 | 每一张有 detail normal 的卡（T1，见下） |
+
+`shader_has_rim: Option<bool>`（`accessories.rs` 的 `_rimV` 读）是一个**宣告**：
+`Some(true)`＝「这支 shader 有这个 property」。消费者只有
+`clothes_texture.rs:1118 material_has_rim_property` → `:1078` `apply_material_editor_remove_rim`
+（照 ME 的 RemoveRim），它只问有没有 ⇒ **值一路到不了任何地方**。
+而来源那一侧是有值的：装好的 KK bundle 替 `Shader Forge/main_alpha` 宣告 **`_rimV = 0.75`**
+（2026-12-08 oracle `the_kk_shader_bundle_declares_rimv_as_the_reference_reads_it` 从同一份 bundle
+读出同一个数；读的是 `m_ParsedForm.m_PropInfo.m_Props` 的 `m_DefValue`，R=预设／G=最小／B=最大）。
+
+**今天这一列不是缺陷，是一个有界的损失**：没有人用那个数，所以没有画面会因此错。
+它要立成一列的理由是另一个——哪天有人要「照来源的 rim 强度画」，
+他会看到我们「已经在读 `_rimV`」而据此以为资料在手上，**而我们手上只有一个 bool**。
+（同一天的教训：B 线读到 `main_hair = 0.5` 是**材质值**，而装好的 bundle 在 `main_hair` 上
+宣告的是 0.75 ⇒ **宣告预设与材质值是两个量**，这一列只说宣告那一个。）
+
+### E2：`_NormalDetail`
+
+身体的 detail normal 在 `extract.rs` 同时进两个地方：`shader_textures["_NormalMapDetail"]`
+（`:1056`，shader 真正取样的那个名字）与专用栏位 `part.normal_detail`（`:1065`）。
+UE 那一侧 `KKRuntimeMaterial.cpp:325` 把专用栏位绑成 **`_NormalDetail`**（带 `Linear=true`），
+而**没有任何 binding 表宣告这个名字**——每一支皮肤 shader 取样的都是 `_NormalMapDetail`
+（`KKUTSBindings.inl:167`、`KKUSSBindings.inl:80`、`ForgeSkinBindings.inl:54`、
+`KoikanoSkinBindings.inl:70`；`KKRuntimeSharedMaterial.cpp:350-351` 只把 `_NormalDetail_ST`／
+`_NormalDetailScale` 对应过去，**不含贴图**）⇒ 那一份线性的位元**不进画面**。
+
+**它今天无害，而它曾经有害过一次**：直到 2026-12-08，shader 取样的那个槽**没有纪录**
+⇒ 泛用回圈的预设把它当 sRGB ⇒ UE 对一份不是 gamma 编码的位元再 de-gamma 一次
+（`9af22bc0d` 的回归）。补纪录那一刀（`952ba2471`）修的是取样的那一个，
+而 `_NormalDetail` 这一份仍然绑在没人取样的名字上。
+⇒ 立成一列的理由：**「我们有送线性的那一份」这句话是真的，而它没有用**，
+而一个槽名要能指回「哪一支 shader 的哪一行取样它」——指不回去的，和没送一样。
+
+---
+
 ## 扫描的范围，与它抓不到的
 
 范围：`Tools/ok-extract/src`，**220 个 `.rs`、16 个目录、162740 行**（Lua 递归走访）
