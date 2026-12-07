@@ -17493,3 +17493,31 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - 下一步要量的是这 8 个各自的影响：在读卡器里把它们逐个设成参考值，看哪一个碰到哪一个症状。
 
 **t17／t19／t20 的 sRGB 并排 dump**：这一趟没做，还排着。
+
+### 帐本 一之二百六十（续）：一之二百五十九 —— F 树的「共用清单对库」盘点
+
+- 用 F 树自己的 `Tools\lua\lua.exe Tools\oklib_missing_shared.lua`，库是 F 的 `base_v1`。KK、KKS 各跑一次，两次 EXIT=0。
+- 清单：`F:\OpenKoikatsu\Saved\Tests\OklibMissingShared1208\kks_missing.txt`（66 行）、`kk_missing.txt`（0 行）。
+
+**「缺」指的是哪一层**
+- 这支脚本只看 `converted.tsv`：共用 zipmod 里的 `.unity3d`，在 `converted.tsv` 没有那一列（label 小写比对），就算缺。
+- 模型档、`sources.okidx` 的纪录**没有看**。所以这里的「缺」是「没有转换纪录」，不是「模型档不在」。
+
+**KKS（`D:/KoikatuSunshinezz`）：共用 zipmod 81 个，库缺 66 个 bundle（15 个 zipmod）**
+- E 是 67，F 是 66，量级相同。
+- 66 个**全部在另一代的资料夹**：`sideloader modpack - kk_materialeditor` 46 个、`sideloader modpack - kk_uncensorselector` 20 个。KKS 自己那一代（`kks_*`、`exclusive kks`、`betterpenetration`）缺 0 个。
+- 81 个共用 zipmod 的组成：KK 那一代（装在 KKS 里的 `kk_*`）49 个 = `kk_materialeditor` 32 ＋ `kk_uncensorselector` 17；KKS 那一代 32 个。
+
+**KK（`F:/Koikatsu/Koikatsu1/Koikatu`）：共用 zipmod 0 个，库缺 0 个 —— 分母是 0，这个 0 不是读数**
+- 共用清单写的全是 KKS 安装的路径（`mods/sideloader modpack - …/`）。KK 安装的 mods 在 `mods/KK_-ExclusivesAndUncensors/…` 底下（86 个 zipmod），按路径一个都对不上。
+- 而 KK 安装里其实有同一族的 mod：`KK Uncensors/[KK_UncensorSelector]…` 33 个、`[nHaruka] KKUTS v2.3`、`[xukmi][KK] …` 两个、`[stinger722][KK]unc outline v1.1`。
+- ⇒ 这就是「按名字抓的扫描，按构造抓不到代的分叉」：清单在 KK 上什么都不问，所以 0 缺。
+
+**那 12 张参考卡：用到库缺的那几个的有 0 张，依据是开卡路径，不是比对清单**
+- 12 张都以 KK 根目录开卡。最近 15 份读卡器 log 里，`KKCompatCards/cNN.png: Koikatsu 1 card from the installation at F:/Koikatsu/Koikatsu1/Koikatu (not the OK base library …, which does not say which game it holds …)` 一共 258 行，**c01～c12 每张都有**；走基础库的行 0 行。
+- 那一行报的是一个判断（「库没说它装的是哪一代，所以不用它答 KK 的 id」）。判断的输入（库没有标代）**没有另外读**，也没做反面测试。
+- ⇒ 在这条开卡路径上，**库缺的 66 个碰不到这 12 张**；KK 那一侧库根本不被问。这 12 张的对照不受这一格影响。
+- 范围：这只对「原作卡 ＋ KK 根目录」这条路成立。把这 12 张转成 OK 卡、靠库作答时，KK 那一代的共用 mod 在清单里没有名字，会被当成非共用、录进卡内 —— **推**，没转卡验。
+
+**缺件三类（AGENTS e17d94386）在这里的位置**
+- KKS 那 66 个属于「我们的库没转进来」那一类。它们全在 `kk_*` 资料夹，影响的是在 KKS 里穿 KK 那一代 MaterialEditor 或 UncensorSelector 资源的 OK 卡。F 树上有几张这样的卡，**没量**。
