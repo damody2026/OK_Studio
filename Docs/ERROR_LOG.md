@@ -17123,3 +17123,59 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
    | ④ `d44ae2212` 后 | 落在底内 |
 
 - **底**：c07 全身，加上 c08 全部。c08 回到对照组：第 1 项拿掉了它会变的那一列，第 2 项读出它没有 copy target，身体也没有 detail normal。
+## 2026-12-08　A 线 ④⑤ 的 A/B（照拍前登记 54a0c9a46…3b2e372a7 判）：11 张在底内；c06 在 E2 后在底附近、⑤ 后变远（硬边白斑）、④ 后在底内（F 组 f-yvonne）
+
+### 怎么拍的
+
+- **改前与身分证**：
+  - F 树 `git checkout 952ba2471 -- Tools/ok-extract`，两个 UE 目标都 `Result: Succeeded`，log 有 `ok_extract.lib modified`。
+  - `kk_reader_shots --views full,head,torso` 12 张 → `Saved/Tests/R5_Before1/`。
+  - 身分证（对 `FlagFix_After`，同一个状态在 01:26 拍的）：
+    - 36 张直接比，平均亮度差 0.077～0.097，差 >8 的像素 ≤41，最差 24×24 格 ≤1.00 ⇒ 落在同组态底内；
+    - c01 躯干目标区离参考 **7.883 = 7.883**；
+    - c11 **10.260 对 10.261**（用旧那一趟的对位位移 dy=0）。
+  - **对位器自己挑的位移会跳 1 px**：c11 那张它挑了 dy=1，读数变成 10.069。所以改后与改前一律用同一个、在改前图上定的位移（`R5_Regions_*.tsv` 的 dx／dy 栏）。
+- **跨启动的底**：同组态再启动一次 → `R5_Before2/`。
+  - 拍到 c11 时读卡器 GPU hang（`DXGI_ERROR_DEVICE_HUNG`），c11、c12 由第三次启动补拍，原因未查。
+  - 结果：
+    - 整图平均差 ≤0.097、差 >8 的像素 ≤18、最差格 ≤0.42；
+    - 每个登记区域离参考的 raw 跨启动差 ≤0.015（c12 整片），其余 ≤0.009；
+    - 有几张跨启动逐位元相同（c03 torso、c07 full、c08 full、c11 torso）。
+- **三个提交点**：A 线提交用 `git fetch e master` 取进物件库，`git checkout <sha> -- Tools/ok-extract`。
+  - ④ 另外 `git apply` 了 `d44ae2212` 在 `KKRuntimeMaterial.cpp` 的那一个 hunk（`--check` 先过，+10/−2）。
+  - 每个点两个目标都建过、确认重新连结：
+    - E2 `f95631f2a` → `R5_E2/`（只拍 c06）
+    - ⑤ `babfb12a8` → `R5_P5/`（只拍 c06）
+    - ④ `d44ae2212` → `R5_P4/`（12 张）
+  - `4423b57c1` 只加仪器，没拍。
+  - 收尾：`git apply -R`、`git checkout HEAD -- Tools/ok-extract`，`git diff HEAD` 0 行，两个目标在 HEAD 重建（05:09）。
+- 区域照登记，框在改前图上（1600×1000）：
+  - c06 躯干 `{690,380,910,900}`；
+  - c08 身体 `{700,260,890,870}`（full 视角）、head 整张、眼白左右（按 x=800 切）、眉毛、上眼线（`EyeGap1208` 的 HideParts 部件遮罩；遮罩与今天的 head 图平均差 0.146，几何可用）；
+  - KKUTS 九张沿用 FlagFix 的目标框；c12 躯干整张；c07 三个视角整张。
+
+### 判（逐条对登记）
+
+| 登记 | 结果 | 判 |
+|---|---|---|
+| ⑤：只有 c06 会变 | c06 的 log 出现 `me shader switch role=body … want=KKUTSitem … became=KKUTSitem`（改前没有这一行） | 开关到达 |
+| c06 E2 后：方向未知 | 躯干框 raw 4.683 → 4.678、hp 0.946 → 0.943；直接差 box mean 0.096、差 >8 的 0/114400（底 0.088、0） | **在底附近，未判**。scale 0.05，按登记不判「没生效」；这张卡在 E2 点的活性**没有证明**（读卡器 log 没开 OK_TEXSET） |
+| c06 ⑤ 后：预期更靠近 | raw 4.678 → **4.448**（近）、hp 0.943 → **1.590**（远），异号 ⇒ 按规矩 undecided；原尺寸裁图（`R5_Crops/Card06-torso-B1-P5-ref.png`）：⑤ 后胸部出现**硬边、过曝的白斑**与乳晕明暗，参考上是平滑的 | **登记的「更靠近」不成立**：画面上多了参考没有的结构。按登记，第一问是 KKUTSitem 这支 recipe 的移植，未查，不配机制 |
+| c06 ④ 后：落在底内 | ⑤→④ 直接差 full 0.087／head 0.084／torso 0.089，差 >8 的 ≤6 | **成立** |
+| 9 张 KKUTS 身体：不变 | ④ 后对改前，整图 ≤0.090、区域 raw 差 ≤0.001 | **成立**（E2「同一份位元、同一个旗标」那个前提由此间接成立） |
+| c08（拿掉 EyeWPlus 后回到对照）、c07：不变 | 整图 ≤0.097；区域差 ≤0.003，只有 c08 眉毛 0.024（n=128，底 0.005） | 在底内；眉毛那一格分母小，记着不判 |
+| 襪子／copy target：12 张为 0 | — | 没有对象，无从判 |
+
+### 我自己犯的两笔
+
+- **`git checkout <sha> -- <dir>` 会把那个目录放进 index**，之后 `git add <别的档>; git commit` 会把它一起提交。
+  - 4fc353651 就这样把 952ba2471 的整个 `Tools/ok-extract`（12 档 +843/−91）带进一个只该改 ERROR_LOG 的提交。
+  - 当场 `git restore --staged --source=HEAD~1 -- Tools/ok-extract` 后 amend 成 3b2e372a7（只剩 ERROR_LOG）。本机、未推。
+  - 之后每次 checkout 紧接 `git restore --staged -- <dir>`，并印 `staged=0` 当凭据。
+- **对位器的位移不是读数的一部分，但会改读数**（c11 上 0.19）。A/B 比的两边一律用同一个位移，位移写进表。
+
+### 档案
+
+- 拍摄：`R5_Before1`、`R5_Before2`、`R5_E2`、`R5_P5`、`R5_P4`（都在 `Saved/Tests/`）。
+- 表：`R5_Identity.tsv`、`R5_Floor.tsv`、`R5_Regions_Before.tsv`、`R5_Regions_P4.tsv`、`R5_c06_points.tsv`、`R5_c06_P5_vs_P4.tsv`、`R5_P4_vs_Before1.tsv`。
+- 裁图：`R5_Crops/`。
