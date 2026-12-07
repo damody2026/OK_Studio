@@ -3717,7 +3717,7 @@ fn apply_copy_body_material(parts: &mut [crate::session::SessionPart], targets: 
     // Diagnostic only: OK_SKIP_COPY_BODY_MATERIAL=1 leaves the targets as the prefab draws them, so the same build can
     // show the broken thighs (white faces between skin squares) next to the fixed ones.
     if std::env::var_os("OK_SKIP_COPY_BODY_MATERIAL").is_some() {
-        crate::ffi::ffi_log(0, &format!("ok-extract: copy body material skipped (OK_SKIP_COPY_BODY_MATERIAL) targets={}", targets.len()));
+        crate::profile::line(format!("ok-extract: copy body material skipped (OK_SKIP_COPY_BODY_MATERIAL) targets={}", targets.len()));
         return;
     }
     // The body renderer is emitted first among the "body" parts (genitals follow it).
@@ -3726,7 +3726,14 @@ fn apply_copy_body_material(parts: &mut [crate::session::SessionPart], targets: 
     for part in parts.iter_mut() {
         let Some((_, _, queue)) = targets.iter().find(|(prop, names, _)| part.source_property.as_deref() == Some(prop.as_str())
             && part.source_renderer_names == *names) else { continue };
-        crate::ffi::ffi_log(0, &format!("ok-extract: copy body material -> {} ({:?}) queue={queue}", part.name, part.source_property));
+        // **`profile::line`, not `ffi_log`: the channel decides which process the line exists in.**
+        // `ffi_log` only calls a registered host callback (`ffi.rs:1569-1577`), so in `ok-extract.exe`
+        // these two lines were never emitted at all -- and when this population had to be counted for the
+        // `_NormalMapDetail` work, "0 lines over 101 OK cards" was an instrument that does not exist,
+        // indistinguishable from "it never fires" (the liveness that caught it: another `ffi_log` line in
+        // the same log, "OK card from OK data only", was also 0). `profile::line` is both channels at
+        // once, so the host keeps its line and the CLI gains one.
+        crate::profile::line(format!("ok-extract: copy body material -> {} ({:?}) queue={queue}", part.name, part.source_property));
         part.copy_body_material(&body, *queue);
     }
 }

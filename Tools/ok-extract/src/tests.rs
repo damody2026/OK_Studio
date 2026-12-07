@@ -7995,6 +7995,89 @@ fn skin_material_editor_replays_supported_forge_skin_and_gates_unsupported_skinp
     assert_eq!(body.mat.as_ref().unwrap().render_queue, 2455);
 }
 
+/// **`apply_copy_body_material`'s lines go through `profile::line`, so they exist in the CLI too.**
+///
+/// Same defect class as the one below, found while trying to count this very population: `ffi_log` calls
+/// only a registered host callback (`ffi.rs:1569-1577`), so in `ok-extract.exe` these lines were never
+/// emitted -- "0 over 101 OK cards" was an instrument that does not exist, which reads exactly like "it
+/// never fires". `profile::line` is `eprintln!` **and** `ffi_log`, so the host keeps its line.
+///
+/// A source scan: what is guarded is which channel a line goes to, and no value shows that.
+///
+/// Reverse arm (2026-12-08): put either line back on `ffi_log` => FAILED naming the count it found.
+#[test]
+fn the_copy_body_material_lines_reach_the_cli() {
+    let src = std::fs::read_to_string("src/extract.rs")
+        .expect("the scan must read its own source, else its silence means nothing");
+    let anchor = src.find("fn apply_copy_body_material")
+        .expect("unresolvable: apply_copy_body_material was renamed, so this scan cannot say which channel \
+                 its lines use -- re-anchor it or look by hand");
+    let window = &src[anchor..src.len().min(anchor + 2000)];
+    // Its own denominator: both lines have to be in the window, or their channel is not what was checked.
+    let lines = window.matches("ok-extract: copy body material").count();
+    assert_eq!(lines, 2,
+        "expected both lines (the skip and the per-target one) in this window, found {lines} -- widen it\n{window}");
+    // Comments stripped first, for the same reason as the gate below: this window explains the defect by
+    // naming `ffi_log` three times, and a scan that reads its own explanation as the thing it forbids is
+    // red for the wrong reason -- which costs exactly as much as being green for the wrong one. (It fired
+    // here the first time it ran, which is the second time today that rule earned itself.)
+    let code: String = window.lines()
+        .map(|l| l.split("//").next().unwrap_or(""))
+        .collect::<Vec<_>>().join("\n");
+    let via_ffi = code.matches("ffi_log").count();
+    assert_eq!(via_ffi, 0,
+        "a line on `ffi_log` does not exist in the CLI, so counting it there yields a 0 that looks like \
+         absence: found {via_ffi} such call(s) in this window\n{code}");
+    // The strip's own denominator: it must leave the calls it is judging.
+    assert_eq!(code.matches("ok-extract: copy body material").count(), 2,
+        "stripping comments took the lines with it, so this scan judged nothing:\n{code}");
+}
+
+/// **The body's ME shader ask prints in all three states, and the refusal prints before the branch.**
+///
+/// What this guards is a measurement, not a behaviour: `apply_native_skin_draw_settings` is the only site
+/// that asks Material Editor for the body's shader, and while its refusal printed nothing, `me shader
+/// switch role=body` was **0** over 101 OK cards (`role=head` 16446 in the same log, so the instrument was
+/// live) and that 0 was equally compatible with "no card asks" and "every ask was dropped" -- the question
+/// could not be answered, rather than being merely unanswered. Three states, three readings: `want=-`,
+/// `supported=false`, `supported=true` (which hands over to `apply_me_shader`'s own line).
+///
+/// A source scan, because `profile::line` writes to stderr and a unit test has no sink for it. It fails
+/// loudly when it cannot find what it parses rather than passing quietly.
+///
+/// Reverse arms (2026-12-08): delete either print => FAILED on the count; move the asked print inside
+/// `if supported {` => FAILED on the ordering, which is the half that makes the refusal readable.
+#[test]
+fn the_body_me_shader_ask_prints_in_every_state() {
+    let src = std::fs::read_to_string("src/accessories.rs")
+        .expect("the scan must read its own source, else its silence means nothing");
+    let anchor = src.find("pub(crate) fn apply_native_skin_draw_settings")
+        .expect("unresolvable: apply_native_skin_draw_settings was renamed, so this scan cannot say \
+                 whether the body's ME shader ask still prints -- re-anchor it or look by hand");
+    // 6000 bytes because the function opens with the float/colour block: the two denominators below say
+    // whether the window still spans what this scan claims to check.
+    let window = &src[anchor..src.len().min(anchor + 6000)];
+    // Its own denominator: the window has to reach the list whose refusal is being made readable.
+    let list_at = window.find("let supported = matches!")
+        .expect("unresolvable: the supported-name list is not in this scan's window, so what it checks is \
+                 not the refusal any more -- widen the window");
+    // Two prints cover the three states: one for "the card named nothing" and one that carries
+    // `supported=` for both of the other two (a `true` then hands over to `apply_me_shader`'s own line).
+    let prints = window.matches("ok-extract: me shader ask role=").count();
+    assert_eq!(prints, 2,
+        "both prints must be here: `want=-` (the card named nothing) and the one carrying `supported=` \
+         (false = we dropped it, true = switched); found {prints}. The `role=` is in each because `body` \
+         and `head` are different questions and have to be countable apart.\n{window}");
+    let asked_print = window.find("want={target}")
+        .expect("unresolvable: the asked print no longer names the requested shader, so a refusal cannot be \
+                 told from a switch -- look by hand");
+    let branch = window[list_at..].find("if supported {").map(|i| i + list_at)
+        .expect("unresolvable: the `if supported` branch moved out of this window -- re-anchor the scan");
+    assert!(asked_print < branch,
+        "the ask must print BEFORE the branch, or the refusal's line rides on whichever side of it someone \
+         later edits -- print at {asked_print}, branch at {branch}\n{window}");
+}
+
 #[test]
 fn head_detail_material_editor_glasses_preserves_unbaked_textures_and_color4() {
     let mut raw_img = image::RgbaImage::new(1, 2);

@@ -965,15 +965,36 @@ pub(crate) fn apply_native_skin_draw_settings(
     }
     // Replay supported shared-renderer skin shader switches (Koikano/main_skin,
     // Shader Forge/main_skin, KKUSS); keep unintegrated xukmi/SkinPlus gated out.
-    let switched_to_forge_skin = mesh
+    //
+    // **This is the only site that asks Material Editor for the body's shader**, and until 2026-12-08 the
+    // refusal below printed nothing, which made one question unanswerable rather than merely unanswered:
+    // over 101 OK cards `me shader switch role=body` was **0** while `role=head` was 16446, and that 0 was
+    // equally compatible with "no card asks for a body switch" and "every ask was dropped by the list" --
+    // there was nothing on the dropped path to print. The line below is one per body/head part per outfit
+    // and makes all three states readable: `want=-` (the card asks nothing), `supported=false` (we dropped
+    // it), and `supported=true` (`apply_me_shader` then prints its own switch line). Reading the role out
+    // keeps `body` countable apart from `head`, because they are different questions.
+    let asked = mesh
         .mat
         .as_ref()
-        .and_then(|mat| card.me_shader.get(&(4, 0, 0, crate::card::me_mat_key(&mat.name))).cloned())
+        .and_then(|mat| card.me_shader.get(&(4, 0, 0, crate::card::me_mat_key(&mat.name))).cloned());
+    if asked.is_none() {
+        // The third state, and the one that absence alone cannot establish: this site ran and the card
+        // named no shader for this material. Without it, "neither line" would still conflate "asked
+        // nothing" with "this site never ran", which is the same shape as the 0 it replaces.
+        crate::profile::line(format!("ok-extract: me shader ask role={role} material={} want=- supported=-",
+            mesh.mat.as_ref().map_or("-", |m| m.name.as_str())));
+    }
+    let switched_to_forge_skin = asked
         .is_some_and(|(target, queue)| {
             let supported = matches!(
                 target.to_ascii_lowercase().as_str(),
                 "koikano/main_skin" | "shader forge/main_skin" | "kkuss" | "kkussalpha" | "kkuts" | "kkuts_tess" | "kkutsalpha" | "kkutsalpha_tess"
             );
+            // Printed before the branch, so a `supported=false` line exists whether or not the queue is
+            // copied -- the refusal is the reading, not its side effect.
+            crate::profile::line(format!("ok-extract: me shader ask role={role} material={} want={target} \
+                supported={supported}", mesh.mat.as_ref().map_or("-", |m| m.name.as_str())));
             if supported {
                 let prev = mesh.mat.as_ref().map(|m| m.shader.clone()).unwrap_or_default();
                 apply_me_shader(game_root, Some(&card.me_shader), 0, role, None, mesh);
