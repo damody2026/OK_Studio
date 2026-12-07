@@ -17179,3 +17179,67 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - 拍摄：`R5_Before1`、`R5_Before2`、`R5_E2`、`R5_P5`、`R5_P4`（都在 `Saved/Tests/`）。
 - 表：`R5_Identity.tsv`、`R5_Floor.tsv`、`R5_Regions_Before.tsv`、`R5_Regions_P4.tsv`、`R5_c06_points.tsv`、`R5_c06_P5_vs_P4.tsv`、`R5_P4_vs_Before1.tsv`。
 - 裁图：`R5_Crops/`。
+### 补登（帐本 一之二百五十／一之二百五十一）
+
+**(R1) 对位位移：R5 的表都用写定的位移；对位器自己的抖动量进来了**
+- `R5_Regions_*.tsv`、`R5_c06_points.tsv`、`R5_c06_split.tsv` 都在 `R5_Before1` 对参考的图上定一次位移（dx／dy 栏），所有组（B1／B2／E2／P5／P4）共用。**没有混用。**
+- 只有身分证那一格是各自对位的：c11 读成 10.069，固定位移是 10.260。
+- 对位器抖动（`R5_AlignJitter.tsv`）：10 个框 × 4 组（B1、B2、P4、FlagFix_After）各自重新对位，共 40 次。
+  - 38 次与写定位移相同；c03 两次跳 1 px（Δ0.017），c11 两次跳 1 px（Δ0.192）。
+  - 同一张图重跑对位结果相同（确定性）。抖动出在几乎相同的两张图之间。
+  - ⇒ **让对位器自己选时，底要加上 0.192**；写定位移时，这一项是 0。
+
+**(R2) ④ 那一趟改写**：12 张全部在底内（预期如此：12 张按构造没有会变的 copy target）。**画面那一半在这 12 张上不可验**；机制那一半见 A 线读数（`part texture` 6864 → 3432、`at=extract.rs` 3432 → 0）。
+
+**(R3) c06 的 E2 活性**（不开 Unreal，两支 CLI 在 `F:\okwt` 的 detached worktree 里建，用完 `git worktree remove`）
+
+| CLI | `part texture role=body … _NormalMapDetail` | `OKTEXSET-WRITE … _NormalMapDetail` | body 的 `shader_textures` | 结束码 |
+|---|---|---|---|---|
+| `952ba2471` | 1 行 | 0 | 3 | 0 |
+| `f95631f2a` | 2 行（同一份 56,973,485 bytes，fnv c520a856…） | 1 | 4 | 0 |
+
+- 改前那 1 行是没人取样的那个 `normal_detail` 落点（这一行两个落点都印），不是 0。
+- ⇒ **活性成立**：E2 之后 c06 的身体第一次在取样的槽拿到这张图。
+- 画面上在底附近（4.683 → 4.678，box mean 0.096 对底 0.088），写成「**在量到的动态范围内不可判**」，与 scale 0.05 的可见度上界一致，不写成「没有效果」。
+- 档案：`Saved/Tests/R5_E2cli/<sha>/c06.log`。
+
+**(R4) c06 ⑤：目标区与其余分开量**（`R5_c06_split.tsv`，固定位移 dy=−134）
+- 胸部框 `{690,380,910,560}` 是**看过 ⑤ 的图之后才定的**（白斑所在），不是拍前登记。
+
+| 区域 | n | raw 改前 → ⑤ | hp 改前 → ⑤ | 判 |
+|---|---|---|---|---|
+| 胸部 | 39,600 | 5.124 → 7.006 | 1.782 → 2.663 | 两者同号变远，远大于底 |
+| 框的其余部分 | 74,800 | 4.449 → 3.093 | 0.426 → 0.927 | 异号，未判 |
+
+- E2 与 ④ 在两个区域都在底上（≤0.008）。
+- 登记的「更靠近」不成立；胸部那块是可见的回归。
+- 帐上两列：
+  - (a) **⑤ 忠实、已结**：卡片自己的 ME 清单要 KKUTSitem。
+  - (b) **我们 KKUTSItem 的移植是一条可见的回归**：修好之前，c06 的身体比改前差。
+
+**(R5) F 树有袜子卡**
+- 扫法：`CrowdAPNG` 101 张，HEAD 的 ok-extract `--oklib strict-check` 加 `OK_TEXSET=1`，看所有服装的 `OKTEXSET-SLOTS`（`R5_SockScan.tsv`）。
+- 结果：
+  - C011 打不开（本来就在那三张里）；
+  - **25 张**有 `o_thihisocks*` 部件：C026 C032 C037 C038 C039 C040 C041 C042 C045 C046 C047 C048 C049 C051 C052 C053 C055 C056 C057 C058 C060 C063 C064 C065 C073。
+- 那 25 张没有再筛「outfit 0 有 `thigh_L/R`、而且身体有 detail normal」，所以和 A 线的 14 张没对过。补那一格时要先这样筛，再选一张拍 ④ 前后。
+
+**(R6) c11、c12 的第二次启动是重拍**
+- `R5_Before2` 的 c11、c12 是第三次启动拍的：第二次启动在 c11 GPU hang。
+- 标签：**拍了两次，留第二次**。丢弃的理由与被量的量无关。
+- 它支撑的读数：底表里 c11、c12 的六格，以及 c11 躯干、c12 躯干两个区域的 B2 栏。
+
+**R2 第 1 步：读过的 12-04 斑块帐，以及适用到哪里**
+
+| 条目（行号） | 内容 | 适用 |
+|---|---|---|
+| 12680 暗斑的成因 | 半径图读出 matcap UV 被推出球外，取到 `_MatCap_Sampler` 的白角；推手是 `_NormalMapForMatCap` 被当成未解码的 sRGB 读，经 `_Is_NormalMapForMatCap`=2 外推 | **最相关的同族先例**：⑤ 后 c06 的是过曝的白块 |
+| 12722、12762 | 值控（取样后强制平坦 ⇒ 黄色 → 0）；双重编码的数字 | 方法可照抄 |
+| 12481 饱和检查 | 在被削平到 253 的区域里，「没有边界」与「有边界」长得一样 | 直接适用：白斑是过曝的 ⇒ 下一步 |
+| 295／12321 毒化 mip≥1、never_stream 正控 | 量法 | 需要毒化时照抄 |
+| 348／492 | `_Is_NormalMapForMatCap` 的键名误读 | 读 KKUTSItem 槽表时防同一个误读 |
+
+- 先记下的限制：
+  - 12-04 的仪器 `OK_KKUTS_DEBUG`（`KKRuntimeSharedMaterial.cpp:523-542`，`OKKKUTSDebugParent`）**只替换 `M_KKUTS`**，不替换 KKUTSItem 的 parent ⇒ 半径图那一套目前到不了 c06 的新 recipe。
+  - c06 的 ME 身体只带 `detailmask`、`normalmap`、`normalmapdetail` 三张（`not_asked_for=normalmapdetail`），**没有 `normalmapformatcap`**。所以 12-04 那个推手（ME 的 ForMatCap）在 c06 上不一定存在。
+- 机制未配。
