@@ -7640,22 +7640,43 @@ fn the_tree_path_refuses_an_unregistered_shader_so_the_prefab_recipe_is_kept() {
         assert_eq!(found, (false, None),
             "{shader}: no installed archive registers it, so it must not be accepted -- the material keeps its prefab shader");
     }
-    // `xukmi/SkinPlus` is in that list on purpose: AGENTS.md records it as the unintegrated shader
-    // we gate out, and until 2026-12-07 we wrote its name into the material verbatim.
-    assert!(!crate::accessories::ME_SHADER_HELD.contains(&"xukmi/skinplus"),
-        "SkinPlus must not be held at the old behaviour: writing its name into the material is wrong whatever the reference drew");
+    // `xukmi/SkinPlus` is still in that loop, and it is the control for the hold: the tree refuses
+    // it, so if it were taken out of `ME_SHADER_HELD` this path is what it would fall to again.
+    // **It no longer reaches here in the pipeline** -- the hold check sits above the tree call -- so
+    // this row asserts the tree's rule, not c08's outcome. The outcome is the gate below.
+    //
+    // An earlier version of this test asserted the opposite (`!ME_SHADER_HELD.contains("skinplus")`)
+    // on the reason "writing a name no recipe knows is wrong whatever the reference drew". That
+    // reason is true and covers only half the cut: it does not say `Shader Forge/toon_eyew_lod0` is
+    // the right fallback, and B line's reading of the reference (zero load failures for SkinPlus on
+    // c08) refutes that half (2026-12-07).
+    assert!(crate::accessories::ME_SHADER_HELD.contains(&"xukmi/skinplus"),
+        "SkinPlus is held: the reference loaded it, so refusing it here would be a new divergence");
 }
 
 /// The hold list is a **named** list, so that taking an entry out is a decision and not a
-/// side-effect. `xukmi/EyeWPlus` is held because the reference log has zero load failures for it
-/// -- a reading that says the reference probably loaded it -- so refusing it would be a new
-/// divergence printed in the same column as the six that are verified.
+/// side-effect. Both entries are held for the same measured reason: the reference's KK log has
+/// **zero** load failures for `xukmi/EyeWPlus` (c08's `cf_m_mayuge_00`, `cf_m_sirome_00`,
+/// `cf_m_eyeline_kage`) and for `xukmi/SkinPlus` (c08's `cf_m_eyeline_00_up`), while it does fail
+/// to load the shader for c03/c09's teeth and c05/c11's eyeline -- which is why those six are
+/// refused and match (B line, 2026-12-07). Refusing these five instead would print a new
+/// divergence in the same `became=` column as the six verified ones.
+///
+/// Each entry is also asserted to be refused by the tree path (the test above), so the hold is
+/// what decides the outcome and not some other link; and each is in `ME_SHADER_HELD` lowercased,
+/// because the lookup lowercases the shader name before comparing.
 #[test]
-fn the_me_shader_hold_list_holds_exactly_the_one_shader_without_a_reference_value() {
-    assert_eq!(crate::accessories::ME_SHADER_HELD, ["xukmi/eyewplus"],
+fn the_me_shader_hold_list_holds_exactly_the_two_shaders_the_reference_loaded() {
+    assert_eq!(crate::accessories::ME_SHADER_HELD, ["xukmi/eyewplus", "xukmi/skinplus"],
         "changing this list changes which cards diverge from the reference; it is not a predicate to tune");
     for held in crate::accessories::ME_SHADER_HELD {
         assert_eq!(held.to_ascii_lowercase(), held, "entries are compared lowercased, so they must be stored that way");
+        // The hold is only observable because the path below it refuses the same name: without this
+        // the list could be asserted exactly right while deciding nothing.
+        static FRESH: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (bool, Option<bool>)>>>
+            = std::sync::OnceLock::new();
+        assert_eq!(crate::accessories::me_shader_registration_in_tree(std::path::Path::new("X:/NoSuchTree"), held, &FRESH),
+            (false, None), "{held}: the tree refuses it, so the hold above the tree is what accepts it");
     }
 }
 

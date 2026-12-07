@@ -349,7 +349,7 @@ pub(crate) fn me_shader_last_reason() -> &'static str { ME_SHADER_WHY.with(std::
 
 /// ME shaders kept at the behaviour that stood before the registration list was read, because the
 /// reference side's material for them has not been read yet (see the use site). Lowercase.
-pub(crate) const ME_SHADER_HELD: [&str; 1] = ["xukmi/eyewplus"];
+pub(crate) const ME_SHADER_HELD: [&str; 2] = ["xukmi/eyewplus", "xukmi/skinplus"];
 thread_local! {
     static ME_SHADER_WHY: std::cell::Cell<&'static str> = const { std::cell::Cell::new("-") };
 }
@@ -440,17 +440,25 @@ fn me_shader_registration_derive(game_root: &Path, shader: &str) -> (bool, Optio
         me_shader_why("xukmi-standin");
         return (true, None);
     }
-    // **Held at the pre-2026-12-07 behaviour until the reference says what it drew.** Reading the
-    // generation's list refuses eleven switches on the twelve cards, and only six of them have a
-    // reference value: B line measured the reference's KK failing to load the shader for c03/c09's
-    // teeth and c05/c11's eyeline, which is why those keep the prefab Forge recipe and match. For
-    // c08's `xukmi/EyeWPlus` the reference log has **zero** load failures -- itself a reading, and
-    // it says the reference probably loaded it -- so refusing it would be a *new* divergence
-    // dressed as a fix, printed in the same `became=` column as the six that are verified.
-    // A named list, not a predicate: removing this entry has to be a decision, and the gate below
-    // asserts its exact contents. `xukmi/SkinPlus` is deliberately **not** here -- it is the
-    // unintegrated shader we are supposed to gate out, so writing its name into the material is
-    // wrong whatever the reference did.
+    // **Held at the pre-2026-12-07 behaviour, because the reference drew these shaders and we have
+    // not got them.** Reading the generation's list refuses eleven switches on the twelve cards.
+    // Six are verified: B line measured the reference's KK failing to load the shader for c03/c09's
+    // teeth and c05/c11's eyeline, so those keep the prefab Forge recipe and match. The other five
+    // are c08's -- four `xukmi/EyeWPlus` (`cf_m_mayuge_00`, `cf_m_sirome_00`, `cf_m_eyeline_kage`)
+    // and one `xukmi/SkinPlus` (`cf_m_eyeline_00_up`) -- and the reference's log has **zero** load
+    // failures for either, which is a reading and says it loaded them. Refusing them would be a
+    // *new* divergence dressed as a fix, printed in the same `became=` column as the six verified.
+    //
+    // `xukmi/SkinPlus` was refused here until 2026-12-07 on the reason "AGENTS records it as the
+    // unintegrated shader we gate out, so writing its name into the material is wrong whatever the
+    // reference did". That reason holds up **only for half the cut**: it says writing a name no
+    // recipe knows is wrong, and it says nothing about `Shader Forge/toon_eyew_lod0` being the
+    // right thing to fall back to -- which the reference reading above refutes. So it is held with
+    // the other four, and the real row is elsewhere: **we lack these two shaders and the reference
+    // draws them** (a functional gap, not a choice of fallback).
+    //
+    // A named list, not a predicate: taking an entry out has to be a decision, and the gate asserts
+    // its exact contents.
     if ME_SHADER_HELD.contains(&shader.to_ascii_lowercase().as_str()) {
         me_shader_why("held-pending-reference");
         crate::profile::line(format!("ok-extract: me shader held shader={shader} \
@@ -474,7 +482,10 @@ pub(crate) fn me_shader_registration_in_tree(game_root: &Path, shader: &str,
     let key = format!("{}\n{}\n{}", crate::gamefs::normalize(game_root), crate::gamefs::fallback_identity(), shader.to_ascii_lowercase());
     // A cache hit used to return without touching the label, leaving whatever the caller set
     // (`tree`) -- so three of the eleven refusals read `why=tree` and could not be told from a
-    // first-time tree read that fell through every branch without labelling itself.
+    // first-time tree read that fell through every branch without labelling itself. (Those eleven
+    // are the 2026-12-07 reading of the twelve cards, when all eleven were refused; five of them
+    // are held above since the reference reading, so the refusals are six. The three is a record of
+    // what the unlabelled cache hit looked like, not a current count.)
     if let Some(&found) = results.lock().unwrap().get(&key) { me_shader_why("tree-cached"); return found; }
     // A registration the game's MaterialEditor cannot load leaves the prefab shader (me_shader_game_loads).
     if std::env::var("OK_ME_SHADER_LOADS").ok().as_deref() != Some("0") && me_shader_game_loads(game_root, shader) == Some(false) {
