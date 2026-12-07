@@ -29,13 +29,18 @@ local smoke = require "package_smoke"
 local win, step = smoke.win, smoke.step
 
 local pkg, args = smoke.start(arg, "package_reader_smoke.lua",
-  { card = "", original_card = "", lane = "smoke", no_restart = false, keep = false, material_root = "", min_parts = "80" })
--- --min-parts N (default 80): every part build must make at least N parts, or "draws every part" FAILs; "0 left out"
--- alone also passes a build of three. 80 sits just under what the default card measures: crowd_C001 builds 82-83
--- parts (2026-12-08, smallest 82 over the runs, varying by 1), and 83 was its negative arm. Another card has another
--- count: give it its own --min-parts, read from one run of that card.
-local min_parts = tonumber(args.min_parts)
-if not min_parts or min_parts < 0 then error("--min-parts takes a whole number >= 0, got " .. tostring(args.min_parts), 0) end
+  { card = "", original_card = "", lane = "smoke", no_restart = false, keep = false, material_root = "", min_parts = "" })
+-- --min-parts N: every part build must make at least N parts, or "draws every part" FAILs; "0 left out" alone also
+-- passes a build of three. The floor belongs to the card, and the card is not fixed (the first .png of whatever package
+-- is tested, or --card): without --min-parts it comes from PART_FLOORS by the card's file name, and a card not there
+-- FAILs that step saying so -- a floor read from another card would pass a broken one or fail a good one.
+-- crowd_C001: 82-83 parts per build (2026-12-08, smallest 82 over the runs, varying by 1; 83 was its negative arm).
+local PART_FLOORS = { ["crowd_c001.png"] = 80 }
+local min_parts = nil
+if args.min_parts ~= "" then
+  min_parts = tonumber(args.min_parts)
+  if not min_parts or min_parts < 0 then error("--min-parts takes a whole number >= 0, got " .. tostring(args.min_parts), 0) end
+end
 -- --material-root </Game/...>: draw with that shared-material root instead of the package's own. Only for the
 -- negative test of "draws every part": a root that lacks a parent the card needs must make that step FAIL.
 -- The packaged launcher passes -RuntimeMaterialRoot= from the package's Launch/materials.json BEFORE anything
@@ -258,7 +263,11 @@ if pid then
     step("draws every part (none left out)", function()
       if not opened then return true, "skipped: no card is open" end
       local logs = smoke.logs_since({ path.join(pkg, "Saved/Logs") }, walk_started)
-      return smoke.no_part_left_out(logs, true, args.material_root ~= "" and args.material_root or nil, min_parts)
+      local floor = min_parts or PART_FLOORS[(card:match("[^/\\]+$") or ""):lower()]
+      if not floor then
+        return false, "no part floor for " .. win(card) .. ": pass --min-parts N, read from one run of this card (PART_FLOORS knows only crowd_C001)"
+      end
+      return smoke.no_part_left_out(logs, true, args.material_root ~= "" and args.material_root or nil, floor)
     end)
 
   end

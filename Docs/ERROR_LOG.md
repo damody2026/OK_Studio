@@ -16976,3 +16976,43 @@ d = dist(改前) − dist(改后)，负 = 改后更远。数字是 raw，括号�
   - 4 份正常的：floor 80 全 PASS（smallest 82）、floor 83 全 FAIL；
   - ZzLeftOut01 那份：两个下限都 FAIL（4 个 `o_body_a` left out）。
 - 别的卡部件数不同，用 `--min-parts` 给它自己的数。
+### 补登（帐本 一之二百四十二之后）
+
+**潜伏：c08 的眉毛和眼线阴影可能被街区／人群当成眼白排序（这一轮不修）**
+- `OKRuntimeSharedMaterialIsEyeWhite` 问的是「这个 recipe 是不是眼白」，键在 recipe 上；它其实该问「这个部件是不是眼白」。
+- c08 把 `xukmi/EyeWPlus` 指给眼白、眉毛 `cf_m_mayuge_00`、眼线阴影 `cf_m_eyeline_kage` 三个材质。③ 按 shader 名选 recipe，所以三个都拿 71。
+- 后果：街区／人群的「眼白排在瞳前一位」（`OKCrowdRuntimeScene.cpp:838`）会把眉毛、眼线阴影也排进去，**眉毛可能被排到瞳下面**。
+- 触发条件：一张卡把 EyeWPlus 指给非眼白材质，而且在人群／街区里画。
+- 今天是潜伏的：EyeWPlus 在 ok-extract 还没放行，没有卡真的拿到 71。
+- 12 张读卡器对照**拍不到**它：读卡器与 OK Studio 没有按眼白 recipe 分流。这一趟全绿也不涵盖这一格。
+- 修法（另一刀）：身分谓词改成按材质槽／部件判断，不按 recipe。
+
+**c06 在三个提交点各拍一张（只这一张）**
+
+| 提交点 | 量的是什么 |
+|---|---|
+| E2 后 | detail normal 那一刀：c06 第一次在取样的槽拿到它 |
+| ④ 后 | 位元不变的预期：要落在同组态噪声底内。这是 4096² 那张卡，101 张 OK 卡那一族里没有这个尺寸，所以这是这条预期在真实卡上唯一的一次检查 |
+| ⑤ 后 | recipe 换成 KKUTSitem 那一刀 |
+
+- ④ 动 UE，那一次要建两个目标。最少也要把 E2 与 ⑤ 分开拍。
+- 三个点各是哪一笔提交，等协调者给。
+
+**`M_OKPuddleMirror` 退路：打包后不可达，而且 pak 里确实没有（潜伏，归街区组）**
+- `OKHScene.cpp:2697` 只在 manifest 没有 `material_root` 时退回 StreetDisplay26，出货的 `materials.json` 一定有，所以出货路径走不到这条退路。
+- 已量：`UnrealPak -List` 读 `Saved/StreetSocial/BaseStudioXukmi1208/.../OpenKoikatsu-Windows.pak`（4992 个档）：
+  - `RuntimeMaterials/StreetDisplay26/` 0 个；
+  - 对照：`StreetDisplay27/` 568 个，其中 `M_OKPuddleMirror` 2 个（.uasset ＋ .uexp）。
+- 触发条件：打包版 ＋ manifest 没有 root ⇒ 水洼材质载入失败。这条不在 KK 卡相容这条线修。
+
+**两份 `TestFixtures/*/selection.json`（这一轮不动）**
+- 没有程序读它们，按构造不会失败，看起来却像有覆盖。
+- 要删得动三组共用的 `Tools/original_data_manifest.json`（`:9618`、`:9642`），收益是零。等下次有人本来就要动那份 manifest 时一起删。
+
+**smoke 下限改成按卡给**
+- 这支 smoke 用的卡**不固定**：它取所测套件 `Content/CharacterCards` 里第一张 `.png`，或 `--card` 指定的卡。所以同一个下限不能套到所有卡上。
+- `package_reader_smoke.lua` 改成：
+  - 没给 `--min-parts` 时，按卡名查 `PART_FLOORS`（目前只有 `crowd_C001` = 80）；
+  - 查不到就让 "draws every part" 那一步 FAIL，并说明要给 `--min-parts`。
+  - 不退回一个别张卡的数。
+- 检查：解析过；查表规则对 `crowd_C001.png`（含大小写不同的写法）给 80，对 `c06.png` 给 nil（那一步会 FAIL）。没重跑套件。
