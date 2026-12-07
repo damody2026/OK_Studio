@@ -16061,3 +16061,172 @@ d = dist(改前) − dist(改后)，负 = 改后更远。数字是 raw，括号�
   - c08 这张卡的眼部是极端的 ME 改造（面具状），所以这里的「大」是这张卡的大，不能外推成「每张用 EyeWPlus 的卡都差这么多」。
 - 排序建议照协调者给的二分：差很大 ⇒ 排进主线，「我们缺 xukmi EyeWPlus／SkinPlus（以及 MainAlphaPlus 待量）」。
 - 没修。
+
+## 2026-12-08　xukmi `EyeWPlus`／`SkinPlus` 相对既有配方差多少（只读估成本，F 组 f-yvonne）
+
+结论：
+- EyeWPlus 和 Forge `toon_eyew_lod0` 是同一个程序骨架，差两处代码级的差别，加一处可忽略的差别，**不是纯参数差**。新做一个配方最便宜（codegen 生成）。
+- SkinPlus 我们手上有一份 KKS 1.7.2 的移植，但**不是 KK 卡要的那个版本**。KK 1.3.1 的程序少约 25% 指令，名字是 1.7.2 的严格子集。
+- 两者都没接线，读卡器今天一个都画不出来。
+
+### 0. 编进去了吗（读树，不从名字推）
+
+- **SkinPlus：有但没接线。**
+  - `Plugins/KKUnityBundle/Source/KKUnityBundle/Private/Shaders/` 有 14 个程序：`SkinPlusForward*.hlsl` ×8、`SkinPlusOutline*`、`SkinPlusShadowCaster*`，以及三份 `SkinPlus*Bindings.json`。
+  - `SkinPlusBindings.json` 自己写明 `scope = "Native pixel instructions and binding schema only; renderer integration remains separate"`。
+  - 我扫过的范围是 `Plugins/` 下的 `*.cpp,*.h,*.inl,*.cs,*.usf,*.ush,*.ini`：这个范围里引用 SkinPlus 的 0 笔。
+  - `Tools/ok-extract/src/accessories.rs:773-774` 注解写明「keep unintegrated xukmi/SkinPlus gated out」。
+  - 那份移植来自 KKS 1.7.2（`Docs/SKINPLUS_PROGRAMS327.md` 等），当时的 `.py` 生成器与 oracle 驱动已不在树里。只剩 `Tools/skinplus_oracle.cpp`。
+- **EyeWPlus：完全没有。**
+  - 我扫过的范围同上，再加 `Shaders/` 与 `SharedShaders/` 的档名：0 笔。
+  - `accessories.rs:395-400`：xukmi 家族只有 `MainItemPlus`（以及 `MainOpaquePlus`）可用，其余 `starts_with("xukmi/") ⇒ false`。
+
+### 1. 读的是哪一份
+
+- KK：`F:\Koikatsu\Koikatsu1\Koikatu\mods\KK_-ExclusivesAndUncensors\KK Exclusives\[xukmi][KK] Vanilla Plus v1.3.1.zipmod`。
+  - member `abdata/chara/xukmi/shaders/vanillaplus.unity3d`，sha256 `42158af2…976586`。
+  - Unity 5.6，sub-program 表 stride 8。
+- KKS：`D:\KoikatuSunshinezz\mods\Sideloader Modpack - Exclusive KKS\xukmi\[xukmi][KKS] Vanilla Plus v1.7.2.zipmod`，stride 12。
+- Forge 对照：`D:/KoikatuSunshinezz/kks_decomp/plugins/KKS_Plugins/KKS_MaterialEditor/KK_Plugins.Resources.EC_Shaders.unity3d`，sha256 `b16f172f…647f10`。
+  - 这就是 `Tools/generate_runtime_forge_eyew.lua` 生成 `ForgeEyeWhite*` 的来源。
+  - blob 8 的 sha256 `62324871…eba956`，与该生成器断言的值相同。
+- **踩到的坑**：KK 1.3.1 的 ParsedForm 里，`progFragment.m_SubPrograms` 混着 `m_GpuProgramType=12` 的项（顶点程序的 blob）。
+  - 第一趟用 `scan_dxbc` 顺序取 blob，KK 侧整列错位：同一 blob 号出现两次，片段指令数是顶点的。
+  - 这趟作废，改用 `cg.sub_program_at(raw, idx, 8)` 加上「只取 type 17」。
+  - KKS 侧用 scan 与 `sub_program_at` 两种取法，sha 相同。KKS Forward blob 6 的 sha `120e1410…` 与 `SkinPlusBindings.json` 记的一致，这就是正控。
+  - 用 ParsedForm 未过滤的并集做的槽表，和 type 17 过滤后的并集比：SkinPlus Forward 都是 16 贴图／70 uniform，一致。
+- 产物：
+  - `Saved/Tests/XukmiCost1208.{KK131,slots,diff,skindiff,blobs.KK131,blobs.KKS,cmp,cb,samplelines}.txt`
+  - asm 在 `Saved/Tests/XukmiCost1208/cmp/` 与 `…/{KK131,KKS}/blobs/`。
+
+### 2. EyeWPlus（KK 1.3.1）
+
+**属性表**（6 项，逐行，`m_Type`／默认值）：
+
+| 属性 | type | 默认值 |
+|---|---|---|
+| `_Color` | 1 | (0.5,0.5,0.5,1) |
+| `_MainTex` | 4 | white |
+| `_shadowcolor` | 1 | (0.6298,0.6403,0.7470,1) |
+| `_Cutoff` | 3 | 0.5 (0..1) |
+| `_CustomAmbient` | 0 | (0.6667,0.6667,0.6667,1) |
+| `_UseRampForLights` | 2 | 1 |
+
+- Forge `toon_eyew_lod0` 的 `_Color`／`_shadowcolor` 是 type 0，这里是 type 1。
+- 这个型别差在我们这侧有没有影响：未判，没读 ME 值的转换路径。
+
+**Pass 结构**：
+- pass 1 FORWARD
+  - tags：`IGNOREPROJECTOR=true, LIGHTMODE=FORWARDBASE, QUEUE=Transparent-1, RenderType=Transparent, SHADOWSUPPORT=true`。
+  - 混合与深度：blend `One/Zero`（常数，`<noninit>`），zwrite 0，ztest 4，cull 2。
+  - 片段：blob 2（无关键字，42 条指令）、blob 3（`VERTEXLIGHT_ON`，150 条）。
+- pass 2 SHADOWCASTER：blob 6／7。
+- 没有 outline pass。
+
+**槽**（每个都指回采样它的 asm 行）：
+- blob 2：`_MainTex[t0 s0]` 在 asm 第 37 行；`_RampG[t1 s1]` 在第 61 行。
+- blob 3：`_MainTex` 在第 38 行；`_RampG` 在第 126,128,136,146,155,168 行。
+
+**cbuffer**（blob 2）：`cb0[2]=_LightColor0 [5]=_MainTex_ST [9]=_RampG_ST [12]=_Color [13]=_CustomAmbient [14]=_shadowcolor [17]=_ambientshadowG`，`cb1[0]=_WorldSpaceLightPos0`。
+
+**对照三张表**（`Saved/Tests/XukmiCost1208.diff.txt`；列：ForgeEyeWLod／ForgeEyeW／KKUTSEyeW）：
+- 贴图：`_MainTex` 三者都有；`_RampG` 两个 Forge 有、KKUTSEyeW 没有。
+- uniform：三者都没有的 7 个是 `_CustomAmbient _UseRampForLights unity_4LightAtten0 unity_4LightPosX0/Y0/Z0 unity_LightColor`。
+  - 后 6 个只在 `VERTEXLIGHT_ON` 那支。
+- 属性：三者都没有的 2 个是 `_CustomAmbient _UseRampForLights`。
+
+**程序本体逐条对比**：blob 2 对 Forge blob 8 的 48 条（`cmp/xukmi_EyeWPlus.p1.b2.dxbc.asm.txt` 对 `cmp/ForgeEyeWLod0.p1.b8.dxbc.asm.txt`）。
+- 骨架逐条相同：
+  - `_MainTex` 采样；
+  - `alpha−0.5<0 ⇒ discard`；
+  - `_ambientshadowG` 混色；
+  - `_shadowcolor` overlay；
+  - `N·L` 查 `_RampG`；
+  - 最后 `max(...,_ambientshadowG)` 相乘。
+  - 只差 cb 偏移。
+- 差别 (a) **环境常数**：
+  - Forge：`_LightColor0*0.6 + 0.4`。`0.4` 是字面量，在我们 `SharedShaders/ForgeEyeWhiteLodProgram.inl:43`（`0x3ecccccd`）。
+  - EyeWPlus：`_LightColor0*0.6 + _CustomAmbient`，默认 0.6667。
+  - ⇒ 默认值下比 Forge 亮。字面量要换成 uniform。
+- 差别 (b) **输出 alpha 与混合**：
+  - Forge：`o0.w = 贴图 alpha`。我们的 `ForgeEyeWhiteLod` 走 `BLEND_AlphaComposite`（`KKRuntimeSharedMaterial.cpp:698`）。
+  - EyeWPlus：`o0.w = 1`，blend `One/Zero` ⇒ alpha ≥0.5 的地方**不透明**覆盖。
+  - 混合模式要换，这是配方层的改动，不是参数。
+  - 这和 12-08 在 c08 看到的「参考上那层膜盖住瞳」有没有关系：未判，没量。
+- 差别 (c) 像素里不再把内插后的法线归一化：
+  - Forge 有 `dp3/rsq/mul`；两边的顶点程序都在顶点里归一化过。
+  - ⇒ 只差三角形内的内插长度，预期很小，没量。
+- `VERTEXLIGHT_ON`（点光源 ×4 ＋ `_UseRampForLights`）：读卡器给不给点光源，没读，未判。
+  - 我们的 `ForgeEyeWhiteLod` 也只有 DIRECTIONAL 那支，处理方式可以一样。
+
+**判**：
+- 不是「既有配方＋参数差」：(a) 是字面量换 uniform，(b) 是混合模式。
+- 照 `generate_runtime_forge_eyew.lua`（71 行）的形式，另生成一个 EyeWPlus 配方（来源换成 KK Vanilla Plus blob 2）最省事：
+  - 程序由 `cg.translate` 生成，约 45 行；
+  - `KKRuntimeSharedMaterial.cpp` 加一个 recipe：enum、layout、program、名字、blend、单面，约 6 处单行；`:268` 按 AdditionalShader 名派发。
+  - 再加 `accessories.rs:395-400` 放行（A 线的档）。
+
+### 3. SkinPlus
+
+**KK 1.3.1 属性表**：60 项，逐行在 `Saved/Tests/XukmiCost1208.KK131.txt`。
+- 三个既有配方都没有的：`_CustomAmbient _EmissionColor _EmissionIntensity _EmissionMask _KKPRim{AsDiffuse,Color,Intensity,RotateX,RotateY,Soft} _LineWidthS _NormalMapScale _OutlineColor _OutlineOn _UseDetailRAsSpecularMap _UseKKPRim _UseLightColorSpecular _UseRampFor{Lights,Shadows,Specular}`。
+- 其余 39 项在 ForgeSkin／KKUTS 都有，KKUSS 少 `_ShadowColor _SpeclarHeight _linetexon`。
+
+**Pass 结构**：
+- pass 1 OUTLINE：queue AlphaTest-100，blend One/Zero，cull 1；片段 blob 1（127 条）。
+- pass 2 FORWARD：blend One/OneMinusSrcAlpha，zwrite 1，cull 0；片段 blob 6／7／8／9，即无关键字／`SHADOWS_SCREEN`／`VERTEXLIGHT_ON`／两者，各 378／384／598／604 条。
+- pass 3 SHADOWCASTER：blob 12／13。
+
+**槽**：
+- blob 7 的 16 个，每个都指回 asm 行（全表在 `XukmiCost1208.samplelines.txt`）：
+
+  | 槽 | asm 行 | 槽 | asm 行 |
+  |---|---|---|---|
+  | `_AlphaMask` | 80 | `_liquidmask` | 195 |
+  | `_overtex1` | 106 | `_Texture3` | 214 |
+  | `_MainTex` | 114 | `_DetailMask` | 233,290 |
+  | `_overtex2` | 119 | `_LineMask` | 238 |
+  | `_overtex3` | 124 | `_NormalMask` | 267 |
+  | `_NormalMapDetail` | 165 | `_ShadowMapTexture` | 270 |
+  | `_NormalMap` | 173 | `_RampG` | 279,322 |
+  | `_Texture2` | 188 | `_EmissionMask` | 405 |
+
+- 0 个「NOT SAMPLED」。
+
+**对照三张表**（`XukmiCost1208.skindiff.txt`；列：SkinPlusKKS172 移植／ForgeSkin／KKUTS／KKUSS）：
+- **贴图**：16 个里 `_EmissionMask`、`_ShadowMapTexture` 只有 KKS 移植有；`_RampG` 只有 Forge 有；其余 13 个四者都有。
+- **uniform**：70 个里三个既有配方都没有的 24 个：
+  - `_CustomAmbient`
+  - `_EmissionColor _EmissionIntensity _EmissionMask_ST`
+  - `_KKPRim*` ×6
+  - `_NormalMapScale _ShadowColor`
+  - `_UseDetailRAsSpecularMap _UseKKPRim _UseLightColorSpecular _UseRampFor{Lights,Shadows,Specular}`
+  - `unity_4Light*` ×4、`unity_LightColor`、`unity_WorldTransformParams`
+- **三张表里「四者都没有」都是 0**：KK 1.3.1 每个名字，KKS 1.7.2 的移植都有。
+
+**但移植不是同一个程序**：
+- KK 1.3.1 Forward blob 6：332 条运算、cb0[46]、15 贴图。
+- KKS 1.7.2 blob 6：442 条、cb0[55]、16 贴图。
+- 所有 blob 的 sha 都不相同。
+- KKS 多出来的是 `_ColMask`（贴图）、`_Saturation _ShadowHSV _SpecularNormalScale _SpecularDetailNormalScale _AdjustBackfaceNormals _rimReflectMode _ColMask_ST _Col0..3 Epsilon _EmissionMaskMode _EmissionKeepCol`（uniform），以及属性 `_DisablePointLights`。
+- ⇒ KK 1.3.1 的名字是 1.7.2 的**严格子集**。
+- 「1.7.2 的程序把这 14 个参数设成中性值，等不等于 1.3.1」：**未判**。名字是子集，不代表算法相同；要两份 DXBC 喂同样的输入比输出，今天没有现成驱动。
+
+**判**：需要新配方，量级像 `MainOpaquePlus` 那一刀（f1efbd11f），而且更大。
+- 两条路：
+  1. 照 `generate_mainopaqueplus.lua`（115 行）写一支 KK 1.3.1 SkinPlus 生成器（Forward 4 支 ＋ Outline），生成 Program／Bindings；
+  2. 接 KKS 1.7.2 那份现成移植，再补中性值，前提是上面那条未判先成立。
+- 不管哪条，都要做 f1efbd11f 那份整合：`KKMainOpaquePlus.cpp` 264 行、`KKPreviewActor.cpp` 22、`KKPreviewRuntimeMaterials.inl` 6、`accessories.rs` 57、`oklib.rs` 4、`push.rs` 1。
+  - SkinPlus 是脸／身体的 shader，走的是 `head_body.rs` 那条，不只 accessories。这几个都是 A 线的档。
+
+### 4. 一行成本
+
+- **EyeWPlus**：
+  - 一支约 70 行的生成器 ＋ 生成的约 45 行程序 ＋ `KKRuntimeSharedMaterial.cpp` 约 6 处单行 ＋ `accessories.rs` 一个放行分支。
+  - 缺的读数：读卡器有没有点光源（决定 `VERTEXLIGHT_ON` 那支要不要），以及 `_Color` type 1 对 type 0 在我们这侧有没有差。
+- **SkinPlus**：
+  - 新配方：生成器约 120 行、生成的程序约 600～700 行、整合约 300 行 C++，再加 `head_body.rs`／`accessories.rs` 放行。
+  - 今天拿不到的读数：「KKS 1.7.2 程序＋中性参数 ≡ KK 1.3.1 程序」的程序级等价。
+    - 当年 GPU oracle 对的是 KKS 1.7.2，驱动 `.py` 已删；要对 KK 1.3.1，得重写驱动，或在 KK 原作里拍。
+  - `SHADOWS_SCREEN` 那两支，按无阴影画风那条排除项可以不做，那是有文件的决定。
+- 没改任何程序。
