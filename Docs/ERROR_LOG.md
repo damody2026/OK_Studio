@@ -15788,3 +15788,46 @@ KKS (D:\KoikatuSunshinezz\kks_decomp)
 **对参考的差异**，不是改前 vs 改后，另两列：
 - c12 外套前的肉色圆块：成因未判（身体换对之后仍在）。
 - c12 外套下摆下：参考是深色衬衫下摆 `o_inner_a`，我们是皮肤。未归因。
+
+## 2026-12-07　重拍差异表里「未看图」的 11 格看完：c02／c03／c04 全是身体部件上的真差异，c06 两格是阴毛取下（与参考一致，更正「不可观测」）；requested_table 补上 ObjectType 配对（F 组 f-yvonne）
+
+### 1. 原尺寸裁图
+
+- 读法：每格以 worstTile 为中心，裁 192×192 原尺寸，不缩放。左：改前 `KeyShadow1204/*.off.png`；中：改后 `Reshoot1207A`；右：|差|×4。
+- 图：`Saved/Tests/Reshoot1207Crops/`，脚本 scratchpad `crop_worst.lua`。
+- 范围：c02、c03、c04 各三个视角（9 格），c06 full、torso（2 格），共 11 格。
+
+| 卡 | 视角 | worstTile 位置 | 那一格是什么 | 判 |
+|---|---|---|---|---|
+| c02 | full／head／torso | 胸骨上窝与锁骨（(792,288)／(840,936)／(792,240)） | 改前锁骨中间是一块暗色硬边斑；改后锁骨与颈根的明暗起伏变清楚，斑没了 | 真差异，`o_body_a` 的身体明暗。脸、头发、介面不在格内 |
+| c03 | full | 腹部 (816,408) | 改后出现腹肌图样，整个身体偏粉、偏暗 | 真差异，`o_body_a` |
+| c03 | head | 颈根 (816,840) | 改后颈根出现暗粉色斑块 | 真差异，`o_body_a` |
+| c03 | torso | 肩到上臂 (936,216) | 改后肩部的明暗起伏更深 | 真差异，`o_body_a` |
+| c04 | full／head／torso | 胸骨上窝与锁骨（(792,264)／(744,888)／(768,192)） | 与 c02 同形：改前锁骨中间的暗斑没了，锁骨起伏变清楚 | 真差异，`o_body_a` |
+| c06 | full／torso | 下腹 (792,528)／(792,936) | 改前有阴毛，改后没有。同位置参考也没有（`KKShotCoord12/Card06.shot-torso.png`） | 73ce98d9a，预测兑现、与参考一致 |
+
+- 没有一格是眼睛、头发、介面或载入中的画面。
+- 归属：
+  - c02／c03／c04 都是身体法线明暗那一类，而 prereg 列这三张都有 body `NormalMapDetail` 覆写 ⇒ **推** 9af22bc0d。
+  - 归属臂只拍了 c10、c11，这三张没拍，所以不写「确认」。
+  - 方向（靠近还是远离参考）没量。
+- **更正 eeac58e17 那张表与 0241c33ce**：c06 torso 我写过「73ce98d9a 在这个取景不可观测」。实际 c06 的 full 与 torso 都看得到阴毛被取下，worstTile 就落在那里。
+  - 当时我没看图就照 prereg 的保留句写了，那一句不成立。
+
+### 2. requested_table 补 ObjectType 配对
+
+- 配对规则：ME 行按 `ObjectType`＋`Slot` 指定 renderer 必须在哪个容器下。
+  - 1 衣服：`ct_clothesTop`…`ct_shoes_outer`，按 Slot。
+  - 2 配件：`ca_slotNN`。
+  - 3 头发：`ct_hairB/F/S/O`。
+  - 4 角色：不在以上任何一个容器下。
+- 新增两栏 `typed_slots`、`typed_drawn_with_asked`，旧的只按名字配的两栏保留并列。
+- 活性：
+  - 原本就对的行全部不变：c01/c02/c10/c12 的 KKUTS 1/1，c06 main_alpha 1/1，c07 MainAlphaPlus 2/2，c08 EyeWPlus 4/4、SkinPlus 1/1，c12 KKUTSeye 2/2、KKUTSeyew 2/2。
+  - 载不进的 6 行仍是 1/0。
+  - ⇒ 过滤没有误伤正确配对。
+- 读数：c01～c11 的 `KKUTShair` 从名字配的 5 槽变成 **0 槽**。
+  - 那 21 行指的是配件槽 `ca_slot00..22`，那些槽在参考打开那一套的画面里一个 active renderer 都没有。
+  - ⇒ 「0/5」不再出现。这一列现在读作「对象不在参考画面」，不读作「载不进」。
+- 已知限制：容器名的 Slot 对照（衣服 9 个、头发 4 个）是照 KK 的命名写的。参考部件表里实际出现过的只有 `ct_clothesTop`、`ct_bra`、`ct_shorts`、`ct_socks`、`ct_shoes_inner`、`ct_shoes_outer`、`ct_hairB`、`ca_slot02`。
+  - 其余容器名在这 12 张里没有成员，对它们的配对未验。
