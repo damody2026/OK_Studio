@@ -172,12 +172,19 @@ pub(crate) fn me_texture<'a>(
     // Accessory hair often has one MainTex override for the slot and a material
     // name the bundle did not keep. Use it only when the slot has a single
     // distinct override, so a clothes slot with body/body_1 stays per-material.
-    let hairish = role.contains("hair")
-        || mesh.hair_shader_hint
-        || mesh.mat.as_ref().is_some_and(|m| is_native_hair_shader(&m.shader));
+    // The three reasons are kept apart, not folded into one bool: only `by_shader` alone is the class
+    // measured on 2026-12-07 (a part in a non-hair slot carrying a vanilla hair shader -- 12 rows over 5 of
+    // the 101 OK cards). `OK_HAIR_PREDICATE=1` prints one line per call that gets this far, so a zero here
+    // comes with the count of how often the fallback was even reached: without that denominator, "it never
+    // fires for them" and "this line is not installed" read the same.
+    let by_role = role.contains("hair");
+    let by_hint = mesh.hair_shader_hint;
+    let by_shader = mesh.mat.as_ref().is_some_and(|m| is_native_hair_shader(&m.shader));
+    let hairish = by_role || by_hint || by_shader;
+    let mut found: Option<&std::sync::Arc<Vec<u8>>> = None;
+    let mut found_mat: Option<&str> = None;
+    let mut multi = false;
     if hairish {
-        let mut found: Option<&std::sync::Arc<Vec<u8>>> = None;
-        let mut multi = false;
         for ((t, c, s, mat, prop), png) in map.iter() {
             if *t != ot || *c != coord || *s != slot || prop != "maintex" || mat.contains(".mecopy")
             {
@@ -190,12 +197,25 @@ pub(crate) fn me_texture<'a>(
                 }
             } else {
                 found = Some(png);
+                found_mat = Some(mat.as_str());
             }
         }
-        if !multi {
-            if let Some(png) = found {
-                return Some(png.as_slice());
-            }
+    }
+    let fired = hairish && !multi && found.is_some();
+    if crate::push::hair_predicate_log() {
+        // `want` is the material the card's override names, `have` this mesh's own key. The per-material
+        // lookup above already failed, so they differ -- and WHICH way they differ decides whether this
+        // fallback repairs a name the bundle dropped or paints an override meant for another material.
+        let have = mesh.mat.as_ref().map(|m| crate::card::me_mat_key(&m.name)).unwrap_or_default();
+        crate::profile::line(format!("ok-extract: me maintex fallback reached role={role} name={} shader={} \
+            ot={ot} slot={slot} coord={coord} hairish={hairish} by_role={by_role} by_hint={by_hint} \
+            by_shader={by_shader} found={} multi={multi} fired={fired} want={} have={}",
+            mesh.name, mesh.mat.as_ref().map_or("(no material)", |m| m.shader.as_str()), found.is_some(),
+            found_mat.unwrap_or("-"), if have.is_empty() { "(empty)" } else { have.as_str() }));
+    }
+    if fired {
+        if let Some(png) = found {
+            return Some(png.as_slice());
         }
     }
     None

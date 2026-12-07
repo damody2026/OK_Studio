@@ -15743,3 +15743,57 @@ pass 状态与混合（`lib.rs:423`）、`_AnotherRamp` 的取样来历（`push.
 （给配件头发用的 fallback，因为 bundle 常没留材质名）。那 12 列会落进它，
 **而它被 `!multi` 守着**（整槽只有一个相异覆写时才套）⇒ 触发要两个条件同时成立：
 那个槽正好一个 maintex 覆写、而材质名对不上。**未量**（可以用新的 stderr 捕捉在 101 张上量，便宜）。
+## 2026-12-07 E 树 A 线：ME 的 MainTex 整槽 fallback——越界的 8 列是缺陷，而它的前提对自己那 267 列也不成立
+
+`material_editor.rs` 的 `hairish` fallback（`role.contains("hair") || hint || is_native_hair_shader(...)`）
+在按材质名查找失败之后，若那个槽**只有一个相异的 maintex 覆写**就整槽套上。
+拿 101 张 OK 卡量（`OK_HAIR_PREDICATE=1` ＋ 新的 stderr 捕捉）：
+
+```
+REACHED=72099（走到那一行的呼叫＝按材质名没命中的子集）  CARDS_WITH_ROWS=91/101
+hairish 30427／非 42026    by_role 1662  by_hint 0  by_shader 30223
+fired=275  found=275  multi=0
+fired 按角色：acc 258 ／ accessory 9 ／ clothes_gloves 8 ／ hair* 0
+```
+
+### 一、那 8 列：我们套了一张指名给别的材质的贴图
+C057／C063／C064／C065 的 `coats`（`clothes_gloves` 槽，`Shader Forge/main_hair`），
+每一次 **`want=coat`、`have=metal`** ⇒ 卡片的覆写指名材质 `coat`，这个 mesh 自己的键是 `metal`
+—— **两个不同的材质，不是同一个名字的另一种拼法**。
+而原作那一侧是**读到的**，不是推的：`MaterialAPI.SetTexture`
+（KK，`kk_decomp\plugins\KK_Plugins\KK_MaterialEditor\MaterialEditorAPI\MaterialAPI.cs:508-560`）
+先取 `GetObjectMaterials(gameObject, materialName)`（`:519`），而那支（`:85-100`）只收
+`material.NameFormatted() == materialName` 的材质（`:96`）⇒ **清单空的就什么都不设、回 false**；
+套用点在 `MaterialEditorCharaController.cs:2257-2273`，衣服那一路 `:2252` 带
+`FindGameObject(ObjectType.Clothing, slot)` ⇒ **原作的范围也是按槽**，分歧只在我们把名字比对丢了。
+
+### 二、而同一个欄位把一件更大的翻出来（另立一列，未判）
+那个 fallback 的注解写「材质名是 bundle 没留下的」⇒ 该长成 `have` 空的或泛名；
+而 267 次 `acc`／`accessory` 的发火里，**7 个相异 want/have 配对两边都有名字而且不同**：
+`minus_screw → cf_m_hair_b_01_00`(49)、`cf_m_hair_f_08 → cf_m_hair_f_10`(42)／`_08_3`(42)、
+`hair_f203_mugenf → hair_f203_mugens`(42)／`hair_f203_mugen`(42)、`top → 头发`(36)、
+`acs_m_hand_cuffs_r → hair`(14)。
+那几组姊妹材质很可能正是这个 fallback 存在的理由，而 `minus_screw → cf_m_hair_b_01_00`、
+`acs_m_hand_cuffs_r → hair`、`top → 头发` 看起来是**不同的材质** ⇒ **未判，不拿它推任何东西**。
+⇒ 一条规矩：**一个 fallback 的前提，对它自己要服务的那个族群也可能不成立；
+而只报「越界的那几笔」会把它藏起来** —— 它们是同一个机制在同一种状态下发火。
+(b) 要的读数：**原作那一侧为什么 want 与 have 会是两个不同的名字**
+（mod 版本不同？材质被改名？覆写是对着一个执行时会被解成别的名字的材质存的？）。
+
+### 三、我的判别式第一版用述词的否定去圈族群，而那个否定排掉了配件头发
+第一版圈「`by_shader` 为真而 `by_role`、`by_hint` 为假」当问题族群，
+而 `by_role = role.contains("hair")` 对 **`role=accessory`** 是 false
+⇒ 配件头发整批被圈进来（28765 reached／275 fired，看起来全是问题）。
+真正的判别式是 **`role` 是不是 `clothes*`** ⇒ 8。
+⇒ **用一个述词的否定去圈族群时，先问那个否定排掉了什么。**
+
+### 四、两个分母不是同一个计数单位
+先前 `SessionPart` 普查的「12 列」是**部件 × 服装**，这里的「8」是**那一行被走到的次数**；
+而 C035 的 `gloves.001` 在这里**一次都没到**（材质名对上了，或那个槽没有 maintex 覆写）
+⇒ 12 列里只有 8 个呼叫到得了这里。两个分母分开写，不要相减也不要当成同一个数。
+
+### 五、`reached` 跨趟不决定 ⇒ 不可以当守门的键
+同一个量测跑两趟：`REACHED` 72453 对 72099（差 0.5%），
+而 **`fired=275` 与那 8 列（卡名、材质、want/have）逐字相同**。
+成因未读（候选：三张失败卡在不同点失败／8 个 worker 的处理量不同）——**现在不追**，
+它只是不能当守门的键；守门键在发火的那几列上。
