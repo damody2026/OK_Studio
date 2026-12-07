@@ -16877,3 +16877,102 @@ d = dist(改前) − dist(改后)，负 = 改后更远。数字是 raw，括号�
 - 项目数正好是 Content 里那个根的档案数 × 2 ⇒ 整个根都被收进去了，不只新档。
 - 两个街区根的收录**已经量到**：Studio 的一般 cook 也会把 always-cook 的街区根收进 base pak，它们不只是在 patch 里。
 - ⇒ 剩下没验的只有 cook 过的**街区** stage 上 `OKCrowdRuntimeScene.cpp:1508` 那一段（街区自己的 shader library 路径）。照协调者裁决，搭下一次整合打包一起验。
+## 2026-12-08　A 线 ④⑤ 取提交前的拍前登记：12 张卡逐张读出谁会变、往哪个方向变、拿什么当底（F 组 f-yvonne）
+
+这一节在取提交之前写好，拍完照这里判，不事后改。读数来源：
+- `Saved/Tests/R6_me_shader_raw.txt`：卡片 ME `MaterialShaderList` 的逐条原值。
+- `Saved/Tests/TexSet1208/cNN.log`：`4e811c3c2` 的 CLI 加 `OK_TEXSET=1`，即改前。
+- A 线两份登记（协调者 notes 目录：`A-line-20261208-detailnormal-gate-registration.md`、`A-line-20261208-normalmapdetail-flag-registration.md`）。
+
+### R1 表一　⑤（ME shader 闸门：白名单改成按注册）
+
+| 卡 | 改前读到的（body 的 `me shader switch`） | 这一刀会不会改 |
+|---|---|---|
+| c06 | **没有 body 那一行**（卡片要 KKUTSitem，只有脸切过去） | **会**：body 切到 KKUTSitem |
+| 其余 11 张 | body 切到 KKUTS（c01–c05、c09–c12）；或卡片没要求换（c07、c08） | 不会，body 已经是卡片要的那支 |
+
+- 范围：只读 body。head 与衣服上 `registered=false` 的 xukmi 请求列在表二。
+
+### R1 表二　EyeWPlus：卡片要 `xukmi/EyeWPlus` 的材质
+
+12 张里只有 **c08**，三个材质（ot=4 coord=0），改前全是 `registered=false … became=Shader Forge/toon_eyew_lod0`：
+
+| 材质 | 部位 | 注 |
+|---|---|---|
+| `cf_m_sirome_00` | 眼白 | 本来就是目标 |
+| `cf_m_mayuge_00` | **眉毛** | ③ 按 shader 名选 recipe ⇒ 也会画成 `XukmiEyeWhite` |
+| `cf_m_eyeline_kage` | 眼线阴影 | 同上 |
+
+- 眉毛与眼线阴影跟着改，是照卡片要的 shader；原作那台 KK 装了 Vanilla Plus 1.3.1，所以画的也是同一支。
+- ⇒ c08 的「眼白缺口」与「眉毛／眼线阴影」是**同一刀里的三个对象，分区判，不合成一格**。
+- 不在这一表的 xukmi 请求（改前 `registered=false`，这一刀不动，记下分母）：
+  - c08：`cf_m_eyeline_00_up`、`cf_hm_sirome_00` 是 SkinPlus；`cf_m_hitomi_L/R_00` 是 EyePlus；HairPlus／MainOpaquePlus 若干。
+  - c03、c09：`cf_m_tooth` 是 HairPlusTess。
+  - c07：`cf_m_sirome_00` 是 MainAlphaPlus，改前已经 `registered=true why=xukmi-standin`。
+  - c12：coord 0 只有 `HairFrontPlusReflect`，其余在 coord 1/3/4/6，读卡器开 outfit 0 碰不到。
+
+### R1 表三　detail normal（④ 送不送 ＋ E2 死名字）
+
+| 卡 | body 改前 | detail normal 来源 | ME scale（送出值） | 这一刀 |
+|---|---|---|---|---|
+| c01 | KKUTS | ME 覆写 566,621 B（目录 id=4 没装） | 1.5 | ④ no-op（已经在取样的槽）；E2 预测不变 |
+| c02 | KKUTS | 目录 id=2 463,952 B，ME 覆写 566,621 B | 1.5 | 同 c01 |
+| c03 | KKUTS | ME 612,431 B（目录 id=400 没装） | 1.0 | 同 c01 |
+| c04 | KKUTS | 目录 id=2，ME 566,621 B | 1.5 | 同 c01 |
+| c05 | KKUTS | ME 566,621 B（目录 id=7427 没装） | 1.5 | 同 c01 |
+| **c06** | **Forge main_skin** | **ME 56,973,485 B（4096²）** | **0.05** | **第一次拿到**：改前只进 `_NormalDetail`（没人取样） |
+| c07 | Forge main_skin | 没有（id=7427 没装，ME 没给） | 0.75 | 不会 |
+| c08 | Forge main_skin | 没有（id=0；原作是 8×8 平法线，已关） | 0.75 | 不会 |
+| c09 | KKUTS | 目录 id=3 484,402 B | 1.2 | 同 c01 |
+| c10 | KKUTS | ME 626,051 B（目录 id=400 没装） | 2.0 | 同 c01 |
+| c11 | KKUTS | ME 566,621 B（目录 id=7426 没装） | 1.5 | 同 c01 |
+| c12 | KKUTS | 目录 id=3，ME 616,029 B | 1.0 | 同 c01 |
+
+- 「E2 预测不变」的依据：KKUTS 身体在 (a) `952ba2471` 之后，取样的槽已经拿到同一份位元且是线性的。E2 只是让死名字那一份也绑到取样的名字，**前提是 E2 绑的是同一份位元、同一个旗标**。
+  - 这个前提要从 E2 的提交读出来，**取提交时先读**。读不出来就不登记「不变」，那 9 张改成「方向未判」。
+- **c06 同时被 ⑤ 和 ④ 改到**：一张图分不开两刀。若 ⑤ 与 ④ 是分开的提交，c06 在两个提交点各拍一次（单卡，成本小）；若是同一个提交，c06 只判整体，归因写「未分」。
+
+### R2 方向（逐项分开）
+
+- **c08 眼白**：目标区内的缺口约 38,000 px ≈ 头框的 2.4%（协调者那一笔），**预测缩小**。
+  - 若缺口不变：先查 c08 的 `me shader switch … cf_m_sirome_00` 有没有变成 `registered=true`，确认开关到得了，再谈 recipe。
+- **c08 眉毛、眼线阴影**：**方向未判**，这一趟收方向。依据：没有原作对照的分区读数。
+- **c06 身体（⑤＋④）**：**方向未判**，这一趟收方向。
+  - 变远也是一笔读数。第一问是**来源 bundle** 里 KKUTSitem 宣不宣告 `_NormalMapDetail`，读 bundle 的 property 表，不读我们的绑定表。
+  - c06 的 scale 是 0.05，预期量级小，**落在底内不判「没生效」**。活性要另一笔证据：OK_TEXSET 看到 `OKTEXSET-WRITE … _NormalMapDetail` 出现，且送出两份变一份。
+- **9 张 KKUTS 身体**：登记成「落在底内」（条件见表三）；超出底 ⇒ E2 绑的不是同一份位元或旗标，去读那一行。
+
+### R3 底与对照
+
+- **跨启动噪声底**用三张表都说不会变的卡：
+  - **c07** 全身（三张表都没有它）；
+  - **c08 的身体框**（头框外，表三说不会变）。
+  - 每张同组态启动两次（A-vs-A），报 mean／worstTile／`changed_px`，`changed_px` 只当旁证。
+- 9 张 KKUTS 卡**不当底**（它们是被测的「预测不变」），c06 也不当底。
+- **区域**：在**改前图**上画框，座标写进这一节**之后**再拍改后。
+  - c08：头框、眼白框（左右各一）、眉毛框、身体框。
+  - c06：躯干框（锁骨到大腿）。
+  - 9 张 KKUTS：躯干框。
+  - c07：整个 3D 视窗。
+- **取图**：不用 `reader_call screenshot` 的裁切，那个矩形每轮会变。用固定机位整窗截图，只比 3D 视窗区域。
+- 每张 `worstTile` 最大那一格先裁原尺寸看是什么，再算不算读数。
+- 判断看原尺寸图，不看缩图。
+
+### R4 两行读
+
+1. `M_OKPuddleMirror` 在 StreetDisplay26：**档案在、进了版控**（`git ls-files` 列得到）。但 StreetDisplay26 **不在** `DirectoriesToAlwaysCook`（`Config/DefaultGame.ini:32-38` 只列 StreetDisplay27、StudioDisplay30/31、StreetHG06）。
+   - `OKHScene.cpp:2697` 只在命令列没有 `StreetSocialManifest=` 或 manifest 没有 `material_root` 时才用 StreetDisplay26。
+   - ⇒ 那条退路在 cook 过的套件里**很可能**拿不到（未量：没去 pak 里找）。退路的根也比现用的 27 旧一代。
+2. 两个 `TestFixtures/*/selection.json`（Integration01、IntegrationCompletion02）：
+   - **不进版控**，列在 `Tools/original_data_manifest.json:9618/:9642`，`original_data.lua restore` 会还原它们；
+   - `check_no_cards.lua:20` 把整个 TestFixtures 挡在提交外；
+   - 读取点：扫 `*.lua,cpp,h,inl,rs,ini,cs,json,cmd`，**0 个读 selection.json**。同目录的 `dialogue.runtime.json` 有人读（`OKStreetSocialRules.spec.cpp:34`、`ok-rules/tests/talk_data.rs:97`）。
+   - ⇒ 「删」要动跨树共用的 manifest 两条。这一轮**没动**，交协调者裁。
+
+### smoke 下限
+
+- `package_reader_smoke.lua` 的 `--min-parts` 预设 40 改成 **80**。
+- 不重跑套件，拿当天 5 份已录的 CardReader log 离线重判：
+  - 4 份正常的：floor 80 全 PASS（smallest 82）、floor 83 全 FAIL；
+  - ZzLeftOut01 那份：两个下限都 FAIL（4 个 `o_body_a` left out）。
+- 别的卡部件数不同，用 `--min-parts` 给它自己的数。

@@ -29,9 +29,11 @@ local smoke = require "package_smoke"
 local win, step = smoke.win, smoke.step
 
 local pkg, args = smoke.start(arg, "package_reader_smoke.lua",
-  { card = "", original_card = "", lane = "smoke", no_restart = false, keep = false, material_root = "", min_parts = "40" })
--- --min-parts N (default 40): every part build must make at least N parts, or "draws every part" FAILs. A full
--- character is about 80 (crowd_C001: 82-83 per build, 2026-12-08); "0 left out" alone also passes a build of three.
+  { card = "", original_card = "", lane = "smoke", no_restart = false, keep = false, material_root = "", min_parts = "80" })
+-- --min-parts N (default 80): every part build must make at least N parts, or "draws every part" FAILs; "0 left out"
+-- alone also passes a build of three. 80 sits just under what the default card measures: crowd_C001 builds 82-83
+-- parts (2026-12-08, smallest 82 over the runs, varying by 1), and 83 was its negative arm. Another card has another
+-- count: give it its own --min-parts, read from one run of that card.
 local min_parts = tonumber(args.min_parts)
 if not min_parts or min_parts < 0 then error("--min-parts takes a whole number >= 0, got " .. tostring(args.min_parts), 0) end
 -- --material-root </Game/...>: draw with that shared-material root instead of the package's own. Only for the
