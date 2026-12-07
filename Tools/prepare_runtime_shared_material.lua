@@ -79,11 +79,16 @@ local function main()
   p:flag("--wrap-only")
   p:flag("--lit-only")
   p:flag("--bias-only")
+  -- --missing-only: into an EXISTING root, only the parents it lacks (a recipe added later); every package already
+  -- there is kept as it is, never rebaked. Without it an existing root is refused, as always.
+  p:flag("--missing-only")
   local a = p:parse(arg)
   if not a.tag:match("^[%w_%-]+$") then error("--tag must match ^[A-Za-z0-9_-]+$", 0) end
   local engine = path.norm(a.engine)
   local root = ok.root
-  local base = path.join(root, "Saved/Crowd/RuntimeSharedMaterial-" .. a.tag)
+  -- The root's own evidence is from its first bake; an addition gets its own, next to it.
+  local base = path.join(root, "Saved/Crowd/RuntimeSharedMaterial-" .. a.tag
+    .. (a.missing_only and ("-missing-" .. os.date("%Y%m%d-%H%M%S")) or ""))
   for _, suffix in ipairs({ ".json", ".log", ".build.log", ".pid" }) do
     if path.exists(base .. suffix) then error("Fresh material evidence tag required", 0) end
   end
@@ -99,6 +104,7 @@ local function main()
   if a.wrap_only then args[#args + 1] = "-WrapOnly" end
   if a.lit_only then args[#args + 1] = "-LitOnly" end
   if a.bias_only then args[#args + 1] = "-BiasOnly" end
+  if a.missing_only then args[#args + 1] = "-MissingOnly" end
   local line = '"' .. win(path.join(engine, "Engine/Binaries/Win64/UnrealEditor-Cmd.exe")) .. '"' .. " " .. table.concat(args, " ")
   local child = proc.popen(line, { shell = false, hide = true, stdout = "NUL", stderr = "NUL" })
   path.write_text(base .. ".pid", tostring(child:pid()) .. "\n")
@@ -110,6 +116,9 @@ local function main()
   if not t(result.passed) or not t(result.source_mesh_shader_permutations_verified) or t(result.per_card_input_used)
     or t(result.runtime_compilation_required) or result.schema ~= 1 then
     error("Shared material generation or exact source mesh shader gates failed", 0)
+  end
+  if a.missing_only then
+    io.write(("missing-only: %d added, %d kept as they were\n"):format(#(result.assets or {}), #(result.kept or {})))
   end
   io.write(win(base) .. ".json", "\n")
 end

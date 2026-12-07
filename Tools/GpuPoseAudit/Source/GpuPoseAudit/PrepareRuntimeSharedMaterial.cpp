@@ -151,7 +151,7 @@ static bool OKShadowInjection(EKKRuntimeMaterialRecipe Recipe, const TCHAR*& Out
 // original's own toon). Eyes, brows, the nose line, glasses and effects stay as drawn. The family program runs with its light along each pixel's normal and no toon self-shadow, so its
 // result is her skin fully lit; that is the base colour of a DefaultLit material, which Unreal's lights then shade. The
 // wrap offset is in it too (no _Wrap swap needed while it is shown). Outlines keep their own parents.
-bool PrepareRuntimeSharedMaterial(const FString& AssetRoot,const FString& Root,const FString& Output,bool HGShading,bool WrapOnly,bool LitOnly,bool BiasOnly){
+bool PrepareRuntimeSharedMaterial(const FString& AssetRoot,const FString& Root,const FString& Output,bool HGShading,bool WrapOnly,bool LitOnly,bool BiasOnly,bool MissingOnly){
  if(LitOnly){if(HGShading||WrapOnly){UE_LOG(LogTemp,Error,TEXT("-LitOnly is its own set of parents"));return false;}}
  if(BiasOnly&&(HGShading||WrapOnly||LitOnly)){UE_LOG(LogTemp,Error,TEXT("-BiasOnly is its own set of parents"));return false;}
  auto IsSkin=[](EKKRuntimeMaterialRecipe R){return R==EKKRuntimeMaterialRecipe::ForgeSkin||R==EKKRuntimeMaterialRecipe::KoikanoSkin;};
@@ -171,11 +171,21 @@ bool PrepareRuntimeSharedMaterial(const FString& AssetRoot,const FString& Root,c
  FString HGRelight;if(HGShading){FString HGError;if(!OKHGRelightSource(HGRelight,HGError)){UE_LOG(LogTemp,Error,TEXT("%s"),*HGError);return false;}}
 #endif
  if(!Root.StartsWith(TEXT("/Game/IndependentResources/RuntimeMaterials/"))||!FPackageName::IsValidLongPackageName(Root))return false;
- FPackageName::RegisterMountPoint(TEXT("/Game/"),FPaths::ConvertRelativePathToFull(AssetRoot)/TEXT(""));if(IFileManager::Get().DirectoryExists(*FPackageName::LongPackageNameToFilename(Root)))return false;
+ FPackageName::RegisterMountPoint(TEXT("/Game/"),FPaths::ConvertRelativePathToFull(AssetRoot)/TEXT(""));
+ // A root that exists is refused: a parent baked once is never baked over (the guard). -MissingOnly (off by default) is
+ // the one exception and the reverse of it: it requires the root to exist, adds only the packages that do not, and
+ // never saves over one that does (2026-12-08: a recipe added later reaches the current roots without the other
+ // parents being rebaked by today's code, so it stays a no-op for every other recipe, hash for hash).
+ const bool RootExists=IFileManager::Get().DirectoryExists(*FPackageName::LongPackageNameToFilename(Root));
+ if(!MissingOnly&&RootExists){UE_LOG(LogTemp,Error,TEXT("Material root %s exists; refusing to bake over it (-MissingOnly adds only what it lacks)"),*Root);return false;}
+ if(MissingOnly&&!RootExists){UE_LOG(LogTemp,Error,TEXT("-MissingOnly needs an existing root: %s"),*Root);return false;}
+ TArray<FString> Kept;
  TArray<TStrongObjectPtr<UObject>> Keep;TArray<UObject*> Assets;TMap<FString,UTexture*> Defaults;
  auto Default=[&](const FKKRuntimeShaderTexture& Slot)->UTexture*{
   const FString Key=Slot.Dim==4?TEXT("cube"):Slot.Dim==3?TEXT("volume"):Slot.Default;if(auto** Hit=Defaults.Find(Key))return *Hit;
-  const FString Name=TEXT("T_")+Key;auto* Package=CreatePackage(*(Root/Name));UTexture* Texture=nullptr;
+  const FString Name=TEXT("T_")+Key;
+  if(MissingOnly&&FPackageName::DoesPackageExist(Root/Name)){auto* Existing=LoadObject<UTexture>(nullptr,*(Root/Name+TEXT(".")+Name));if(Existing){Keep.Emplace(Existing);Defaults.Add(Key,Existing);Kept.AddUnique(Root/Name);return Existing;}}
+  auto* Package=CreatePackage(*(Root/Name));UTexture* Texture=nullptr;
   if(Slot.Dim==4){auto* T=NewObject<UTextureCube>(Package,*Name,RF_Public|RF_Standalone);uint8 Zero[24]={};T->Source.Init(1,1,6,1,TSF_BGRA8,Zero);Texture=T;}
   else if(Slot.Dim==3){auto* T=NewObject<UVolumeTexture>(Package,*Name,RF_Public|RF_Standalone);uint8 Zero[4]={};T->Source.Init(1,1,1,1,TSF_BGRA8,Zero);Texture=T;}
   else{auto* T=NewObject<UTexture2D>(Package,*Name,RF_Public|RF_Standalone);FColor Color=Key==TEXT("white")?FColor::White:Key==TEXT("bump")?FColor(255,128,255,128):Key==TEXT("gray")?FColor(128,128,128,128):Key==TEXT("red")?FColor(255,0,0,0):FColor(0,0,0,0);T->Source.Init(1,1,1,1,TSF_BGRA8,reinterpret_cast<uint8*>(&Color));Texture=T;}
@@ -189,7 +199,9 @@ bool PrepareRuntimeSharedMaterial(const FString& AssetRoot,const FString& Root,c
  // -BiasOnly: every family but her skin, as <name>_Bias (the 1-on-1 scene's clothes drawn toward the camera, below).
  if(BiasOnly&&IsSkin(Recipe))continue;
  const bool Translucent=!Outline&&OKRuntimeSharedMaterialTranslucent(Recipe);
- const FString Name=OKRuntimeSharedMaterialParentName(Recipe)+(Outline?TEXT("_Outline"):TEXT(""))+(LitOnly?TEXT("_Lit"):WrapOnly?TEXT("_Wrap"):BiasOnly?TEXT("_Bias"):TEXT(""));auto* Mat=NewObject<UMaterial>(CreatePackage(*(Root/Name)),*Name,RF_Public|RF_Standalone);Keep.Emplace(Mat);Assets.Add(Mat);
+ const FString Name=OKRuntimeSharedMaterialParentName(Recipe)+(Outline?TEXT("_Outline"):TEXT(""))+(LitOnly?TEXT("_Lit"):WrapOnly?TEXT("_Wrap"):BiasOnly?TEXT("_Bias"):TEXT(""));
+ if(MissingOnly&&FPackageName::DoesPackageExist(Root/Name)){Kept.Add(Root/Name);continue;}
+ auto* Mat=NewObject<UMaterial>(CreatePackage(*(Root/Name)),*Name,RF_Public|RF_Standalone);Keep.Emplace(Mat);Assets.Add(Mat);
  Mat->MaterialDomain=MD_Surface;Mat->BlendMode=Outline?BLEND_Masked:OKRuntimeSharedMaterialBlendMode(Recipe);Mat->SetShadingModel(LitOnly?MSM_DefaultLit:MSM_Unlit);Mat->TwoSided=Outline||OKRuntimeSharedMaterialTwoSided(Recipe);Mat->OpacityMaskClipValue=.5f;
  // The native vertex recipes consume independent UV0..UV3. Declare their
  // vertex pass-through explicitly; pixel custom inputs alone are insufficient
@@ -417,9 +429,13 @@ bool PrepareRuntimeSharedMaterial(const FString& AssetRoot,const FString& Root,c
  // Lit parents are drawn by Unreal's own passes, not the source mesh pass (its shaders are for unlit families).
  if(!MeshShadersReady&&!LitOnly){UE_LOG(LogTemp,Error,TEXT("Source material mesh shader pair missing: %s"),*Name);return false;}
  }
+ // Never over an existing file: in a fresh root nothing exists, and -MissingOnly skipped every existing package above,
+ // so a file here means one of those two went wrong.
+ for(auto* A:Assets){const FString File=FPackageName::LongPackageNameToFilename(A->GetOutermost()->GetName(),FPackageName::GetAssetPackageExtension());if(IFileManager::Get().FileExists(*File)){UE_LOG(LogTemp,Error,TEXT("Refusing to save over an existing package: %s"),*File);return false;}}
  TArray<TSharedPtr<FJsonValue>> Saved;for(auto* A:Assets){const FString File=FPackageName::LongPackageNameToFilename(A->GetOutermost()->GetName(),FPackageName::GetAssetPackageExtension());IFileManager::Get().MakeDirectory(*FPaths::GetPath(File),true);FSavePackageArgs Args;Args.TopLevelFlags=RF_Public|RF_Standalone;if(!UPackage::SavePackage(A->GetOutermost(),A,*File,Args))return false;Saved.Add(MakeShared<FJsonValueString>(A->GetPathName()));}
  auto Report=MakeShared<FJsonObject>();Report->SetBoolField(TEXT("passed"),true);Report->SetBoolField(TEXT("source_mesh_shader_permutations_verified"),true);Report->SetNumberField(TEXT("schema"),1);Report->SetStringField(TEXT("root"),Root);Report->SetStringField(TEXT("parent"),Root/TEXT("M_ForgeOpaque.M_ForgeOpaque"));Report->SetStringField(TEXT("alpha_masked_parent"),Root/TEXT("M_ForgeAlphaMasked.M_ForgeAlphaMasked"));Report->SetStringField(TEXT("alpha_translucent_parent"),Root/TEXT("M_ForgeAlphaTranslucent.M_ForgeAlphaTranslucent"));Report->SetStringField(TEXT("item_parent"),Root/TEXT("M_ForgeItem.M_ForgeItem"));Report->SetStringField(TEXT("hair_parent"),Root/TEXT("M_ForgeHair.M_ForgeHair"));Report->SetStringField(TEXT("hair_front_parent"),Root/TEXT("M_ForgeHairFront.M_ForgeHairFront"));Report->SetStringField(TEXT("studio_alpha_parent"),Root/TEXT("M_ForgeStudioAlpha.M_ForgeStudioAlpha"));Report->SetArrayField(TEXT("assets"),Saved);Report->SetBoolField(TEXT("per_card_input_used"),false);Report->SetBoolField(TEXT("runtime_compilation_required"),false);
  Report->SetBoolField(TEXT("runtime_reveal_supported"),true);Report->SetBoolField(TEXT("wrap_only"),WrapOnly);Report->SetBoolField(TEXT("lit_only"),LitOnly);Report->SetBoolField(TEXT("bias_only"),BiasOnly);Report->SetStringField(TEXT("render_style"),HGShading?TEXT("hg"):TEXT("koikatsu"));Report->SetNumberField(TEXT("runtime_reveal_duration_seconds"),3);
+ Report->SetBoolField(TEXT("missing_only"),MissingOnly);{TArray<TSharedPtr<FJsonValue>> KeptJson;for(const FString& K:Kept)KeptJson.Add(MakeShared<FJsonValueString>(K));Report->SetArrayField(TEXT("kept"),KeptJson);}
  FString Text;FJsonSerializer::Serialize(Report,TJsonWriterFactory<>::Create(&Text));return FFileHelper::SaveStringToFile(Text,*Output);
 }
 
