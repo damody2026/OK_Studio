@@ -3280,6 +3280,41 @@ mod trim_note_tests {
     }
 }
 
+#[cfg(test)]
+mod strict_key_only_gap_tests {
+    use super::*;
+
+    /// **A card whose only unanswered question fed a cache key still opens.** The rule it serves: a query added
+    /// after a card was converted has to be optional on that card, falling back to what it did before. This one
+    /// was not -- `entry_sql_key_view` asks which archive overrides a bundle only to key the entry, the answer is
+    /// `None` either way for a card that has no answer for it, and the gap that ask raised failed the open.
+    ///
+    /// Measured on the hundred crowd cards (2026-11-04 vintage): **C011** asked exactly one question and it came
+    /// from that key, so it went from `the OK card has 1 unanswered question(s)` to `OKSTRICT ok`. Its reverse arm
+    /// is the predicate itself: with `okstrict::keying()` forced to `false` this card fails again (performed by
+    /// hand on the way in, and the scan below keeps the two call sites together).
+    ///
+    /// **It does not cover C032 or C071**: their questions are raised by drawing paths as well
+    /// (`catalog_textures::apply_clothes_emblems`, `clothes_texture::composite_overlay_rgba`,
+    /// `entries::meshes_for_entry_inner`), and a gap is a set, so silencing one asker of the same text leaves the
+    /// others. Whether those should fall back is a product decision, not this cut.
+    #[test]
+    #[ignore = "local OK card (OK_STRICT_CARD, default Content/CharacterCards/CrowdAPNG/C011.png) and OK_BASE_LIBRARY=<base_v1>"]
+    fn a_card_whose_only_gap_fed_a_cache_key_still_opens() {
+        let lib = PathBuf::from(std::env::var("OK_BASE_LIBRARY")
+            .expect("set OK_BASE_LIBRARY to the base library, or this oracle has nothing to open against"));
+        let card = std::env::var("OK_STRICT_CARD")
+            .unwrap_or_else(|_| "../../Content/CharacterCards/CrowdAPNG/C011.png".to_owned());
+        let bytes = std::fs::read(&card).unwrap_or_else(|e| panic!("cannot read {card} ({e}) -- an oracle that \
+            cannot read its card is silent in exactly the way a passing one is"));
+        match open_outfits_reporting(&lib, &bytes, "strict", false) {
+            Ok(_) => {}
+            Err(e) => panic!("{card} must open strictly: a question asked only to build a cache key may not fail \
+                an open, because the answer it gets is the same one it got before. {e}"),
+        }
+    }
+}
+
 /// `open_outfits`, and with `digest` the hash of **the open it already makes** of outfit 0 with every garment worn --
 /// the same open `session_hash_outfit` would make, so the digest costs nothing extra. Returns it with the models the
 /// opens read from the library, which is everything `okLb` needs; the digest is None when outfit 0 was not opened

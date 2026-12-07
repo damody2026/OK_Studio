@@ -147,7 +147,10 @@ pub(crate) fn pack_memo<T: Clone + Send + Sync + 'static>(key: String, make: imp
 }
 
 fn entry_sql_key_view(game_root: &Path, zip: Option<&Path>, entry: &ListEntry) -> String {
-    match accessory_bundle_source(game_root, zip, entry).and_then(|(_,source)|source) {
+    // Everything asked here goes into a key, so a strict open charges no gap for it (`okstrict::for_key` says why).
+    // The answer does not change: the override lookup already returns `None` to an OK card that has no answer for
+    // it, and the key then comes from the vanilla path -- which is what it came from before.
+    match crate::okstrict::for_key(|| accessory_bundle_source(game_root, zip, entry)).and_then(|(_,source)|source) {
         Some(source) => crate::sqlcache::zip_key(&source, &entry.main_ab),
         None => crate::sqlcache::file_key(&game_root.join("abdata").join(&entry.main_ab)),
     }

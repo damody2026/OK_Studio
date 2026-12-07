@@ -101,7 +101,35 @@ pub fn scanning<R: Send>(scan: impl FnOnce() -> R + Send) -> R {
 
 thread_local! {
     static GAPS_ON_THREAD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static KEYING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+
+/// A question asked **only to build a cache or memo key** (`entries::entry_sql_key_view`): under a strict open it is
+/// answered as nothing and **charges no gap**, because a key that degrades is a cache miss, never a wrong picture.
+///
+/// This is not a loosening of the strict open. The answer is the same either way: `tree_answers::unanswered` already
+/// returns `None` to the caller, so the key already comes out of the vanilla path -- all the gap did was report a
+/// card as unsealed over a question whose answer never reached the image. Two of the hundred crowd cards failed on
+/// exactly this and nothing else (C011, C071, 2026-11-04 vintage): one `okLt override abdata/chara/...unity3d`
+/// raised from `entry_sql_key_view` while keying an accessory entry, and the reader therefore refused the card.
+///
+/// It stays narrow on purpose: a question the **picture** asks is raised from its own call site and still charges a
+/// gap (C032's `okLt cat 431 9` comes from `catalog_textures::apply_clothes_emblems`, its `override
+/// mt_mask_inner_00` from `clothes_texture::composite_overlay_rgba`, and those are the image). Nesting restores the
+/// previous value, so a drawing step inside a keyed one is not silenced by accident -- there is none today, and the
+/// guard costs one `Cell`.
+pub fn for_key<R>(ask: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) { KEYING.with(|k| k.set(self.0)); }
+    }
+    let _restore = Restore(KEYING.with(std::cell::Cell::get));
+    KEYING.with(|k| k.set(true));
+    ask()
+}
+
+/// This thread is inside `for_key`: the answer being computed goes into a key, not into the image.
+pub fn keying() -> bool { KEYING.with(std::cell::Cell::get) }
 
 /// How many gaps this thread has met: a memo (entries.rs `pack_memo`) keeps nothing made while one was met, or the
 /// next open of the card reused the stand-in answer and opened without the gap (C050..C060 2026-11-15).

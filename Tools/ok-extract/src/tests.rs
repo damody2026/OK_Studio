@@ -7866,6 +7866,58 @@ fn the_body_detail_normal_crosses_once_under_the_sampled_name() {
         "the landing's window is only {} bytes, so these assertions prove nothing -- re-anchor", raw.len());
 }
 
+/// **The key-only scope: it is on inside, off outside, and nesting restores what it found.**
+///
+/// `okstrict::for_key` is read by one early return (`mods::override_lookup`), so a leak out of the closure would
+/// silence a gap the image asked for -- the one thing this cut must not do. A `Cell` and a drop guard, tested
+/// directly because no value of the crate shows a thread-local that stayed set.
+#[test]
+fn the_cache_key_scope_is_off_outside_and_restores_on_the_way_out() {
+    assert!(!crate::okstrict::keying(), "a thread that asked for nothing may not be keying");
+    let inner = crate::okstrict::for_key(|| {
+        assert!(crate::okstrict::keying(), "inside the scope it has to be on, or the early return never fires");
+        // Nested: the inner scope must not switch it off for the rest of the outer one.
+        crate::okstrict::for_key(|| crate::okstrict::keying()) && crate::okstrict::keying()
+    });
+    assert!(inner, "a nested scope must restore `true`, not reset to the default");
+    assert!(!crate::okstrict::keying(), "the scope leaked past its closure: every later ask on this thread would \
+        be silenced, including the ones the picture makes");
+    // And a panic through it still restores (the drop guard, not an assignment after the call).
+    let caught = std::panic::catch_unwind(|| crate::okstrict::for_key(|| panic!("through the scope")));
+    assert!(caught.is_err(), "the panic has to reach the caller, or this arm proves nothing");
+    assert!(!crate::okstrict::keying(), "a panic through the scope left it set");
+}
+
+/// **The two halves of the key-only cut stay together.** One is where the ask is wrapped
+/// (`entries::entry_sql_key_view`), the other is the early return that reads it (`mods::override_lookup`), and
+/// that return has to sit **above** `unanswered` -- `unanswered` is what raises the gap, so a return below it is
+/// a no-op that looks exactly like this cut. A source scan, because what is guarded is where a call sits.
+#[test]
+fn the_cache_key_ask_is_wrapped_and_the_early_return_comes_before_the_gap() {
+    let entries = std::fs::read_to_string("src/entries.rs")
+        .expect("unresolvable: cannot read src/entries.rs -- a scan that cannot find its file is silent like a \
+                 passing one");
+    let code: String = entries.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+    let at = code.find("fn entry_sql_key_view(")
+        .expect("unresolvable: `entry_sql_key_view` moved -- re-anchor this scan");
+    let window = &code[at..(at + 400).min(code.len())];
+    assert!(window.contains("crate::okstrict::for_key(|| accessory_bundle_source("),
+        "the key's ask must be inside `okstrict::for_key`, or an OK card is refused over an answer that never \
+         reached the image:\n{window}");
+    assert!(window.len() > 150, "the window is {} bytes, so this proves nothing -- re-anchor", window.len());
+
+    let mods = std::fs::read_to_string("src/mods.rs").expect("unresolvable: cannot read src/mods.rs");
+    let mcode: String = mods.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
+    let ret = mcode.find("crate::okstrict::keying() { return None; }")
+        .expect("`override_lookup` must answer a key-only ask as None without a gap -- that early return is the \
+                 whole cut");
+    let gap = mcode.find(r#"unanswered("override",want.as_bytes())"#)
+        .expect("unresolvable: the override question's `unanswered` call moved -- re-anchor this scan");
+    assert!(ret < gap, "the key-only return is at {ret} and the gap-raising `unanswered` at {gap}: below it the \
+        return is never reached, and a no-op here looks exactly like the fix");
+    assert!(mcode.len() > 20_000, "a comment strip collapsed src/mods.rs ({} bytes left)", mcode.len());
+}
+
 /// **`N outfits lack items` carries the number it is N of, and a missing denominator is loud.**
 ///
 /// The runner printed a bare count from the day it was written: `73 outfits lack items (26 severe)` with

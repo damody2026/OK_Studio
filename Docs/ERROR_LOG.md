@@ -16535,3 +16535,46 @@ filter **之前**，否则干净的卡不贡献总数 —— 那正是这个缺�
 `okLt override abdata/chara/bo_hair_b_00.unity3d`，而 `bo_hair_b` 就是后发那个 bundle
 ⇒ 「开不了卡」与「头发不见」同一个成因（树上 `outfit_gaps.rs:289` 2026-11-23 已经记着这张卡的后发）
 ⇒ **两条分开回报的缺陷可以是同一条**，而把它们接起来的是那个 bundle 的名字。
+
+## 2026-12-08 一个 gap 是一个集合 ⇒ 追到「第一笔发射」只告诉你一个询问者，不是全部
+
+`okstrict` 把 gap 存进 `HashSet`（`okstrict.rs:123`）⇒ **同一段文字不管被几条路径举起来，都只出现一次**。
+`OK_STRICT_TRACE` 印的是**第一笔**发射的堆叠 ⇒ 拿它当「这一问是谁问的」会少报其余的询问者。
+
+**它当场咬了一次**：C071 唯一那一问 `okLt override abdata/chara/cpo_jacket_a_00.unity3d`，
+trace 落在 `entries::entry_sql_key_view`（**快取键**）⇒ 我据此写下「C071 那一问是 key 路径」；
+把 key 路径的 gap 关掉之后**它还在**，而这一次的堆叠是
+`entries::meshes_for_entry_inner`（取网格）与 `clothes_texture::named_texture_sampling` ← `clothes_mask_sampling`
+← `catalog_textures::bake_clothes_create_textures`（烘贴图）—— **两条画面路径**。
+⇒ 做法：**要列出一问的全部询问者，就把它关掉再看它还在不在**（或让 trace 印每一笔，不只第一笔）；
+在那之前「这一问来自 X」要写成「**第一笔**来自 X」。
+
+而同一天另一条被这件事推翻的是我自己接起来的因果：我把 C011 的 strict gap 与它的 severe
+（后发缺件）写成「同一个成因」，依据只有 bundle 名字 `bo_hair_b_00` 两边都出现；
+trace 出来那个 gap 来自**配件 entry 的快取键**，而 severe 来自 `of_outfit` 的清单查找
+⇒ **两个不同的询问共用一个 bundle 名字**，不是一个成因。
+⇒ 「一个名字是线索，不是证据」在**两条独立回报之间**也成立，而把它们接起来的说法比各自的回报更难验。
+
+## 2026-12-08 一个 ask 只为了算快取键，而它的 gap 让一张卡被拒绝
+
+OK 卡的严格开卡把「卡片答不出的问题」记成 gap，非空就判这张卡没封好。而 101 张里 **C011** 唯一那一问
+是 `entries::entry_sql_key_view` 为了**给 entry 算快取键**去问「哪个压缩档覆写了这个 bundle」。
+那个答案**两边都是 `None`**（`tree_answers::unanswered` 本来就回 `None`，键照旧从原版那条路取）
+⇒ **gap 唯一的作用是把一张画面正确的卡报成没封好，而读卡器因此拒绝它**。
+
+修法：`okstrict::for_key` —— 一个「这一问只进键、不进画面」的作用域（`Cell` ＋ drop guard，嵌套会还原），
+`mods::override_lookup` 在 **`unanswered` 之前**早退回 `None`（`unanswered` 才是举 gap 的那一个
+⇒ 放在它之后是一个 no-op，而 no-op 和这个修法长得一模一样 ⇒ 守门断言两个 offset 的先后）。
+量到：C011 `1 unanswered → OKSTRICT ok`，101 张的 report **175 行里 174 行逐字相同、唯一的差是 C011 那一行**，
+`73 of 707 (26 severe)` 一个数都没动。反面臂（卡片层）把谓词改成恒 `false` ⇒ C011 又打不开。
+
+**而它只修得了 C011**：C032／C071 的问题由**画面路径**问（`catalog_textures::apply_clothes_emblems` 的
+`okLt cat 431 9`、`clothes_texture::composite_overlay_rgba` 的 `override mt_mask_inner_00`、
+`entries::resolve_clothes_states` 的 `bone_implants`）⇒ 让那几问「可选」等于
+**让卡片开起来而画面可能和转卡当时不同**，那正是严格开卡存在的理由 ⇒ 不做，等裁决。
+⇒ 分寸：**「让一个新查询变成可选的」要先读那一问进不进画面**；
+进画面的那几问，可选化是一个产品决定（AGENTS 写的修法是 `remake`），不是一刀程式。
+
+顺带两笔读数：`sqlcache::disabled()` 在基础库开卡时**恒真**（`sqlcache.rs:143-145`：`oklib::active().is_some()`）
+⇒ 那个磁碟键在库卡开卡时**没有消费者**；而它同时是**行程内 memo 键的第一段**
+（`entries::entry_state_base` 用它开头）⇒ 不能直接不算，所以这一刀只拿掉它的 gap，不拿掉它本身。
