@@ -123,8 +123,33 @@ end
 
 local function report(file, header, rows)
   if not file then return end
+  path.mkdir(path.parent(file), true)
   path.write_text(file, header .. "\n" .. table.concat(rows, "\n") .. "\n")
 end
+
+-- **An output path that cannot be written has to fail BEFORE the cards run.** `--report` was written in
+-- `verify`'s last lines, so a parent directory that did not exist threw there -- after all 101 cards had
+-- opened -- and took the pass with it, the stderr log (written two lines later) included: twenty minutes
+-- of measurement for a missing `mkdir`, and the failure arrives where it cannot be acted on (2026-12-07).
+-- Checked here, before any command dispatches, and `report` creates the directory as well so the default
+-- paths under `Saved/Logs` work in a fresh checkout.
+local function ensure_writable(file, what)
+  if not file then return end
+  local made, err = pcall(path.mkdir, path.parent(file), true)
+  if not made then
+    io.stderr:write(("ok_cards: %s %s -- its directory cannot be made: %s\n"):format(what, file, tostring(err)))
+    os.exit(2)
+  end
+  local handle = io.open(file, "ab")
+  if not handle then
+    io.stderr:write(("ok_cards: %s %s cannot be opened for writing (checked before the run, not after it)\n")
+      :format(what, file))
+    os.exit(2)
+  end
+  handle:close()
+end
+ensure_writable(opts.report, "--report")
+ensure_writable(opts["stderr-log"], "--stderr-log")
 
 if cmd == "convert" and pos[2] then
   local function run(list, workers)
