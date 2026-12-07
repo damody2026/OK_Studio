@@ -15712,3 +15712,34 @@ C057／C063／C064／C065 的 `coats` ×2），shader 是 `Shader Forge/main_hai
 而「配件头发」正是它当初做成按 shader 的理由（原作另有 `ChangeSettingHairAcsColor`）。
 **未读**：我们的头发路径实际往那 12 列上画什么（所以画面上看不看得出来是下一步，参考值在 B 线）
 ⇒ 不落刀，只立案。
+
+### 六、更正第五节：那 12 列拿不到头发上色，而我已经把「会」写进帐并回报过
+第五节写「我们按 shader 判混色 ⇒ 与原作按槽相左」。读完 13 个呼叫点之后，**那一句是错的**：
+
+- 真正带**角色头发资料**的只有两支 —— `set_hair_part_materials`（`_GlossColor` 等）与
+  `set_selected_hair_gloss`（选取的光泽遮罩）—— 而它们的**呼叫点本身就按槽闸门住了**：
+  `extract.rs:1911/1980/1995` 的 `role.contains("hair") && !role.contains("acc")` 与
+  `(101..=104).contains(&resolve.category_no)`。
+- `push.rs:314` 那个闸门里套卡片头发颜色的那一支，条件是 **`hair_like`**，而
+  `push.rs:288` 的 `hair_like = role.contains("hair") && !role.contains("acc")` ——
+  **也是按 role**；而 `hair_color` 参数本身只在同一个条件下才是 `Some`（`extract.rs:1990/1934/2148`）。
+
+⇒ **混色我们本来就按槽（role）判**，与原作一致；那 12 列按构造拿不到。
+而它们到得了的每一处，决定的都是**那支 shader 自己的性质**：
+pass 状态与混合（`lib.rs:423`）、`_AnotherRamp` 的取样来历（`push.rs:570`）、
+`MainTex × AlphaMask` 怎么合（`push.rs:617`）、`shader_kind`（`session.rs:1279`）、
+以及 `main_hair` **宣告的 property 预设**（`_Color2`=0.784、`_Color3`=0.5；
+`accessories.rs:141-142`、`session.rs:1129-1130`）——
+**那组数字是 shader 的预设，不是角色的头发颜色**，我差点把这两件读成同一件。
+
+三层分开写：
+**(a) 原作按槽判混色是读出来的**（`ChaControl.cs:4380-4415`，KK 主副本）——那一句成立；
+**(b) 「所以我们与它相左」不成立**——我没有去读我们这一侧的混色是按什么判，就从述词是 shader 名推了出来；
+**(c) 而那个推论已经进了帐、也回报给协调者了**（他据此排了「那 12 列要修」）——
+一个从「读对了来源」推出来的「所以我们错了」，比单纯读错更难发现，因为前半是真的读数。
+
+⇒ 剩下的唯一候选是 `material_editor.rs:175-177` 的 `hairish`：它用
+`role.contains("hair") || hint || is_native_hair_shader(...)` 决定 MainTex 的 ME 覆写要不要**整槽套**
+（给配件头发用的 fallback，因为 bundle 常没留材质名）。那 12 列会落进它，
+**而它被 `!multi` 守着**（整槽只有一个相异覆写时才套）⇒ 触发要两个条件同时成立：
+那个槽正好一个 maintex 覆写、而材质名对不上。**未量**（可以用新的 stderr 捕捉在 101 张上量，便宜）。
