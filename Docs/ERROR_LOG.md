@@ -16866,3 +16866,14 @@ d = dist(改前) − dist(改后)，负 = 改后更远。数字是 raw，括号�
   - 扫的是 `Plugins/KKUnityBundle/Source` 与 `Plugins/OKStudio/Source` 下全部档案（没有限副档名）；
   - 字串 `EKKRuntimeMaterialRecipe::(KKUTSEyeWhite|ForgeEyeWhite\b|KoikanoEyeWhite)`；
   - 另外对 `Plugins` 与 `Source` 下的 `*.cpp/h/inl` 用 `ForgeEyeWhiteLod|KKUTSEyeWhite|KoikanoEyeWhite` 扫了一次，在那两个插件里只命中 `OKStudioTransparencyTest.cpp` 的 `M_*` 材质名字串，不是按 recipe 分流。
+### 补：cook 那一问的表，分「在清单里（读到）」与「在 pak 里（量到）」两栏
+
+| 根 | `DirectoriesToAlwaysCook`（读，`DefaultGame.ini`） | 一般 cook 的 base pak（量，`BaseStudioXukmi1208/.../OpenKoikatsu-Windows.pak`） | patch pak（量，`rebuild_street_social_patch.lua` 产生的 `RuntimeMaterialPatch-StreetDisplay27_P.pak`） |
+|---|---|---|---|
+| StreetDisplay27 | 是（`:32`） | 568 个项目 ＝ 284 档 × (.uasset＋.uexp)，含 `M_XukmiEyeWhite`／`_Fg`／`_Flat`／`_Fg_Flat` 共 8 个 | 8 个 Xukmi 项目 |
+| StreetHG06 | 是（`:38`） | 568 ＝ 284 × 2，Xukmi 8 个 | 8 个 |
+| StudioDisplay31 | 是（`:37`） | 210 ＝ 105 × 2，Xukmi 2 个（这个根没有 `_Fg`／`_Flat`） | 0（不在 patch 的根清单里，按设计） |
+
+- 项目数正好是 Content 里那个根的档案数 × 2 ⇒ 整个根都被收进去了，不只新档。
+- 两个街区根的收录**已经量到**：Studio 的一般 cook 也会把 always-cook 的街区根收进 base pak，它们不只是在 patch 里。
+- ⇒ 剩下没验的只有 cook 过的**街区** stage 上 `OKCrowdRuntimeScene.cpp:1508` 那一段（街区自己的 shader library 路径）。照协调者裁决，搭下一次整合打包一起验。
