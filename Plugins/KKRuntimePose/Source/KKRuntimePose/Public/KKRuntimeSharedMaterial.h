@@ -101,6 +101,10 @@ KKRUNTIMEPOSE_API bool OKFaceFlattenChanged(FKKFaceFlattenState& State,const FVe
 KKRUNTIMEPOSE_API void OKApplyFaceFlatten(UMaterialInstanceDynamic* Material,const FKKFaceFlattenState& State);
 
 KKRUNTIMEPOSE_API bool OKRuntimeSharedMaterialTranslucent(EKKRuntimeMaterialRecipe);
+// The eye recipes the crowd/street draw order singles out (OKCrowdRuntimeScene: the eyeball's white just before the
+// iris). One list, not one per caller; KKRuntimeXukmiEyeWhite.spec.cpp checks it against every catalogued parent name.
+KKRUNTIMEPOSE_API bool OKRuntimeSharedMaterialIsEyeWhite(EKKRuntimeMaterialRecipe);
+KKRUNTIMEPOSE_API bool OKRuntimeSharedMaterialIsIris(EKKRuntimeMaterialRecipe);
 KKRUNTIMEPOSE_API bool OKRuntimeSharedMaterialTwoSided(EKKRuntimeMaterialRecipe);
 // Additional installed shader families construct their own native varyings.
 KKRUNTIMEPOSE_API FString OKRuntimeSharedMaterialVaryings(EKKRuntimeMaterialRecipe);

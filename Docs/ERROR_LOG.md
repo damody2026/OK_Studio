@@ -16822,3 +16822,47 @@ d = dist(改前) − dist(改后)，负 = 改后更远。数字是 raw，括号�
   - **StreetDisplay27／StreetHG06**：读卡器正面臂那个 patch pak 不是手打的。它是 `package_studio_release.lua` 的 stage 步骤跑 `rebuild_street_social_patch.lua` 产生的，`UnrealPak -List` 列出 16 个新档。
 - 手打的只有反面臂那一个 `RuntimeMaterialPatch-ZzLeftOut01_9_P.pak`。
 - ⇒ 「一般打包会不会收到 `M_XukmiEyeWhite`」这一格关掉。
+## 2026-12-08　材质根的可达性分母；smoke 加部件数下限；眼白／瞳名单改成一个函数并加守门（F 组 f-yvonne）
+
+### 61 个非活根有几个选得到 `material_root`（不是 ② 造成的，单独一列）
+
+- 扫描范围：
+  - `Source`、`Plugins`、`Config`、`Tools` 下的 `*.cpp/h/inl/ini/lua/rs/json/toml/cs`；
+  - `Content` 下的 `*.json/toml/ini/txt`；
+  - 字串 `RuntimeMaterials/<名字>`，以及 `RuntimeMaterialRoot=`／`"material_root"`／`hg_material_root`／`SharedMaterialRootOverride`。
+- **会被当成 `material_root` 的来源**：
+  - `Launch/materials.json` 的 `root`／`hg_root`：StreetDisplay27、StreetHG06。打包启动器、`street_stage.lua`、`prepare_street_social_selection.lua`、`run_crowd_room100.lua` 都读这一份。
+  - OK Studio 写死 StudioDisplay31（`OKSceneActor.cpp:451`）。
+  - 编辑器里没给的时候，预设是 StreetDisplay27／StreetHG06（`KKPreviewRuntimeMaterials.inl:159/185`、`OKGalleryWidget.cpp:1174`）。
+  - 命令列 `-RuntimeMaterialRoot=`：可以指向任何一个根，属于开发用。
+- **出现了、但不是 `material_root`** 的：
+  - Wrap／Lit／Bias 三个变体根（materials.json 另外三个栏位，`OKHScene.cpp`、`OKLitSwap.cpp`）；
+  - `OKHScene.cpp:2697`：没有 manifest 时的 **StreetDisplay26**，只用来取 `M_OKPuddleMirror`，不过 `:1520` 那个检查；
+  - `KKRuntimeStudioMaterial.spec.cpp` 拿 StreetDisplay26／StudioDisplay28／30 当测试素材，各取一个 parent；
+  - `DefaultGame.ini:33-36`：StudioDisplay26/28/29/30 只是被 cook，没有任何地方把它们选成根；
+  - `TestFixtures/Integration01`、`IntegrationCompletion02` 的 `selection.json` 写着 R1145，**而没有任何程式读那两份 selection**（唯一的引用 `OKStreetSocialRules.spec.cpp:34` 读的是同目录的 `dialogue.runtime.json`）。
+- ⇒ **按出货的设定，61 个里能被选成 `material_root` 的是 0 个**；只有手动给 `-RuntimeMaterialRoot=` 才选得到。
+
+### smoke 的部件数下限（`package_reader_smoke.lua --min-parts N`，预设 40）
+
+- `no_part_left_out` 现在会检查**最小的那一次 build** 的部件数是否 ≥ N。
+  - 原因：「0 left out」只说明建出来的部件都有 parent；一次只建出 3 个部件的 build 也会过（R3 那一句）。
+- `crowd_C001` 每次 build 是 82～83 个部件，预设 40 大约是一半。
+- 量到的：
+  - 正面（预设 40）：EXIT=0，`165 parts (smallest build 82, floor 40)`；
+  - 反面（`--min-parts 83`，比最小的 build 多一个）：EXIT=1，`the smallest of 2 build(s) made only 82 part(s), under the floor 83`。
+- 两趟都是 `OK_RESOURCES_CHECK=off`，套件是 `F:\OKPackage\Studio-20261208-xukmi-run`。
+
+### 眼白／瞳的名单
+
+- `OKCrowdRuntimeScene.cpp:837-838` 原本各有一份手写的 recipe 名单：瞳 3 个、眼白 5 个，而 ③ 时第一次就漏了 71。
+- 现在改成 `OKRuntimeSharedMaterialIsEyeWhite`／`IsIris`（`KKRuntimeSharedMaterial`），只有一份。
+- 守门 automation `XukmiEyeWhite.EyeRecipeLists`：
+  - 对目录里每个 recipe 的 parent 名比对：名字是 `M_*EyeWhite`／`M_*EyeWhiteLod` ⇔ 眼白，`M_*Eye` ⇔ 瞳；
+  - 另外断言找到的数目是 5／3：名字规则如果哪天一个都对不上，不会空洞地通过。
+- 反面臂：从 `IsEyeWhite` 拿掉 71 后重建 ⇒ `Fail EyeRecipeLists`：`M_XukmiEyeWhite is an eye white: The two values are not equal`。还原后 hash 相同、有重编，变回绿。
+- 回归 15/15；两个 UE 目标都 `Result: Succeeded`。
+- 我上一则说「读卡器与 OK Studio 没有按眼白 recipe 分流的地方（grep 0 笔）」，补上范围：
+  - 扫的是 `Plugins/KKUnityBundle/Source` 与 `Plugins/OKStudio/Source` 下全部档案（没有限副档名）；
+  - 字串 `EKKRuntimeMaterialRecipe::(KKUTSEyeWhite|ForgeEyeWhite\b|KoikanoEyeWhite)`；
+  - 另外对 `Plugins` 与 `Source` 下的 `*.cpp/h/inl` 用 `ForgeEyeWhiteLod|KKUTSEyeWhite|KoikanoEyeWhite` 扫了一次，在那两个插件里只命中 `OKStudioTransparencyTest.cpp` 的 `M_*` 材质名字串，不是按 recipe 分流。

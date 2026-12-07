@@ -61,6 +61,25 @@ bool FKKRuntimeXukmiEyeWhiteDispatchTest::RunTest(const FString&){
  return !HasAnyErrors();
 }
 
+// The crowd/street order (eyeball white just before the iris) asks OKRuntimeSharedMaterialIsEyeWhite/IsIris. Checked
+// against every catalogued recipe's parent name, so the next eye-white or iris recipe cannot be left out of them the way
+// XukmiEyeWhite first was: a parent named M_*EyeWhite or M_*EyeWhiteLod is an eye white, M_*Eye an iris, and nothing
+// else is either. Control: the rule finds some of each (a name change that matched nothing would pass otherwise).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKKRuntimeEyeRecipeListsTest,"OpenKoikatsu.Runtime.XukmiEyeWhite.EyeRecipeLists",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FKKRuntimeEyeRecipeListsTest::RunTest(const FString&){
+ int32 Whites=0,Irises=0;
+ for(const auto R:OKRuntimeSharedMaterialRecipes()){
+  const FString Name=OKRuntimeSharedMaterialParentName(R);
+  const bool White=Name.EndsWith(TEXT("EyeWhite"))||Name.EndsWith(TEXT("EyeWhiteLod")),Iris=Name.EndsWith(TEXT("Eye"));
+  Whites+=White;Irises+=Iris;
+  TestEqual(*FString::Printf(TEXT("%s is an eye white"),*Name),OKRuntimeSharedMaterialIsEyeWhite(R),White);
+  TestEqual(*FString::Printf(TEXT("%s is an iris"),*Name),OKRuntimeSharedMaterialIsIris(R),Iris);
+ }
+ TestEqual(TEXT("eye-white parents found"),Whites,5);
+ TestEqual(TEXT("iris parents found"),Irises,3);
+ return !HasAnyErrors();
+}
+
 // The parent is baked into every root that draws now (street, HG, Studio). Asserted by name: the loader walks the
 // recipe's fallback chain, so a missing M_XukmiEyeWhite could come back as another parent. Control: a root that does
 // not exist gives none, so a pass is not the loader answering for any root.

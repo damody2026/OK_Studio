@@ -88,12 +88,17 @@ end
 --
 -- `expected_root` (a negative test that swapped the root): every build must have drawn with that root, or the
 -- switch never reached the reader and a clean result would say nothing about it.
-function M.no_part_left_out(files, required, expected_root)
-  local builds, parts, own, left, roots = 0, 0, 0, {}, {}
+--
+-- `min_parts` (> 0): the smallest build must have at least that many parts. "0 left out" only says that every part
+-- that WAS built found its parent; a build that made three parts (a card missing most of its pieces, e.g. with the
+-- resource gate off) passes it just the same (2026-12-08).
+function M.no_part_left_out(files, required, expected_root, min_parts)
+  local builds, parts, own, left, roots, smallest = 0, 0, 0, {}, {}, nil
   for _, file in ipairs(files) do
     local f = io.open(file, "rb"); local text = f and f:read("a") or ""; if f then f:close() end
     for root, p, o in text:gmatch("High model cooked shared materials root=(%S+) style=%S+ parts=(%d+) own_graph=(%d+)") do
       builds, parts, own = builds + 1, parts + tonumber(p), own + tonumber(o)
+      smallest = math.min(smallest or math.huge, tonumber(p))
       roots[root] = true
     end
     for line in text:gmatch("[^\r\n]+") do
@@ -122,7 +127,11 @@ function M.no_part_left_out(files, required, expected_root)
     end
     return true, ("skipped: this walk built no part (%d log(s) read), the guard was not exercised"):format(#files)
   end
-  return true, ("0 left out across %d build(s), %d parts, own_graph %d, root %s"):format(builds, parts, own, table.concat(names, ","))
+  if min_parts and min_parts > 0 and smallest < min_parts then
+    return false, ("0 left out, but the smallest of %d build(s) made only %d part(s), under the floor %d: a card missing its pieces passes 'none left out' too"):format(builds, smallest, min_parts)
+  end
+  return true, ("0 left out across %d build(s), %d parts (smallest build %d, floor %s), own_graph %d, root %s"):format(builds, parts, smallest,
+    (min_parts and min_parts > 0) and tostring(min_parts) or "none", own, table.concat(names, ","))
 end
 
 function M.finish()

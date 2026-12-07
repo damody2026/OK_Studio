@@ -29,7 +29,11 @@ local smoke = require "package_smoke"
 local win, step = smoke.win, smoke.step
 
 local pkg, args = smoke.start(arg, "package_reader_smoke.lua",
-  { card = "", original_card = "", lane = "smoke", no_restart = false, keep = false, material_root = "" })
+  { card = "", original_card = "", lane = "smoke", no_restart = false, keep = false, material_root = "", min_parts = "40" })
+-- --min-parts N (default 40): every part build must make at least N parts, or "draws every part" FAILs. A full
+-- character is about 80 (crowd_C001: 82-83 per build, 2026-12-08); "0 left out" alone also passes a build of three.
+local min_parts = tonumber(args.min_parts)
+if not min_parts or min_parts < 0 then error("--min-parts takes a whole number >= 0, got " .. tostring(args.min_parts), 0) end
 -- --material-root </Game/...>: draw with that shared-material root instead of the package's own. Only for the
 -- negative test of "draws every part": a root that lacks a parent the card needs must make that step FAIL.
 -- The packaged launcher passes -RuntimeMaterialRoot= from the package's Launch/materials.json BEFORE anything
@@ -252,7 +256,7 @@ if pid then
     step("draws every part (none left out)", function()
       if not opened then return true, "skipped: no card is open" end
       local logs = smoke.logs_since({ path.join(pkg, "Saved/Logs") }, walk_started)
-      return smoke.no_part_left_out(logs, true, args.material_root ~= "" and args.material_root or nil)
+      return smoke.no_part_left_out(logs, true, args.material_root ~= "" and args.material_root or nil, min_parts)
     end)
 
   end
