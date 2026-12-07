@@ -16669,3 +16669,107 @@ d = dist(改前) − dist(改后)，负 = 改后更远。数字是 raw，括号�
   - 它的分母（`165 parts`）与 `0 left out` 是同一趟实际读到的活性读数。
 - ⇒ 在闸关着时，`EXIT=0` 的意思只有：「建出来的部件没有一个缺 parent」。它**不代表**「这张卡的部件是齐的」。
 - 而 smoke 用的是 OK 卡（`crowd_C001`），资源在卡自己的 pack 里，mod 索引主要影响原作卡。
+## 2026-12-08　R1：版控里 64 个材质根逐根 `lacks N of 71`：② 没有让任何一个根第一次变成无效（F 组 f-yvonne）
+
+### 量法
+
+- 对 `git ls-files Content/IndependentResources/RuntimeMaterials` 列出的 64 个根，逐根检查目录的 71 个 parent 名（`OKRuntimeSharedMaterialParentName` 1..71，名字从源码抽出，71 个都不重复）有没有 `<root>/<name>.uasset`。
+  - 这是 `OKCrowdRuntimeScene.cpp:1520` 那个 `StaticLoadObject` 的**代理**。
+- 代理用真的检查（人群房间 `--editor`，同一份 selection 只换 `material_root`）对过三点，三点都对上：
+
+  | 根 | 文件扫描 | 真检查 |
+  |---|---|---|
+  | StreetDisplay27 | 0 | lacks 0 行 |
+  | ZzLeftOut02（删了 `M_KoikanoSkin`） | — | `lacks 1 of 71: M_KoikanoSkin` |
+  | StudioDisplay30 | 9 | `lacks 9 of 71`，名字逐个相同 |
+
+- 「Lacks70」= 拿掉 `M_XukmiEyeWhite` 之后的缺口数，也就是 ② 之前的目录（1..70）下的读数。
+- 原始表：`Saved/Tests/R1_root_lacks.csv`（不进版控），全表见下。
+
+### 结论
+
+- **完整的只有三个活根**（StreetDisplay27、StreetHG06、StudioDisplay31，71/71）。其余 61 个在 ② 之前就已经缺至少 8 个（Lacks70 ≥ 8）。
+  - ⇒ **没有一个根是 ② 第一次弄成无效的**。协调者那条「四个旧 `StudioDisplay26/28/29/30` 没烘」属于「本来就 lacks」那一支（8 of 70：KKUTS 六个 ＋ KKUSSAlpha／KKUSSHair），照旧那一列。
+- 最接近完整的分三组：
+  - **9 个根，缺 9 个**：StreetDisplay25／26、StreetHG04／05、StudioDisplay25／26／28／29／30。缺的是 KKUTS 系 6 个、KKUSSAlpha、KKUSSHair，加 Xukmi。
+  - **15 个根，缺 10 个**：上面那 9 个再加 `M_ForgeStudioOpaque`。包括 StreetDisplay19／20／23／24、StreetHG01-03、StreetOutline09／10、R803…R1145。
+  - **R789／R794 缺 11 个，R777 缺 13 个**。
+  - R516…R758 是更早的根，缺 20～70 个。
+- **StreetWrap01、StreetLit01／03、StreetBias01-03 缺 71/71**：这是按设计的变体根（只含 `_Wrap`／`_Lit`／`_Bias`），不会被当成 `material_root` 走 `:1520`。
+
+### R2（街区那一臂）的状态
+
+- 「那条 `lacks` 线会响」已经在**同一个函数**上量到：人群房间 `--editor` 走的就是 `OKStartCrowdRuntimeScene`，街区与 RenderStudio 也走它。读数是上表那三点。
+- **cook 过的街区 stage 上没跑**：F 树没有街区 base（只有两个 Studio base）。
+  - 要跑得先完整 cook 一次 StreetSocial 地图（约一小时）。
+  - 新 stage 还会变成 `StreetSocial.cmd` 挑的最新那个，要把 `staged_at` 改早。
+  - 它多验的只有 cook 路径那一段（`:1508` 的 shader library），交协调者决定要不要做。
+
+### 全表
+
+| 根 | Lacks71 | Lacks70 | .uasset 数 |
+|---|---|---|---|
+| StreetDisplay27 | 0 | 0 | 284 |
+| StreetHG06 | 0 | 0 | 284 |
+| StudioDisplay31 | 0 | 0 | 105 |
+| StreetDisplay25 | 9 | 8 | 113 |
+| StreetDisplay26 | 9 | 8 | 245 |
+| StreetHG04 | 9 | 8 | 113 |
+| StreetHG05 | 9 | 8 | 245 |
+| StudioDisplay25 | 9 | 8 | 90 |
+| StudioDisplay26 | 9 | 8 | 90 |
+| StudioDisplay28 | 9 | 8 | 90 |
+| StudioDisplay29 | 9 | 8 | 90 |
+| StudioDisplay30 | 9 | 8 | 90 |
+| R1145 | 10 | 9 | 67 |
+| R803 | 10 | 9 | 67 |
+| R835 | 10 | 9 | 67 |
+| R843 | 10 | 9 | 67 |
+| R851 | 10 | 9 | 67 |
+| R895 | 10 | 9 | 67 |
+| StreetDisplay19 | 10 | 9 | 89 |
+| StreetDisplay20 | 10 | 9 | 89 |
+| StreetDisplay23 | 10 | 9 | 112 |
+| StreetDisplay24 | 10 | 9 | 112 |
+| StreetHG01 | 10 | 9 | 89 |
+| StreetHG02 | 10 | 9 | 112 |
+| StreetHG03 | 10 | 9 | 112 |
+| StreetOutline09 | 10 | 9 | 89 |
+| StreetOutline10 | 10 | 9 | 89 |
+| R789 | 11 | 10 | 66 |
+| R794 | 11 | 10 | 66 |
+| R777 | 13 | 12 | 64 |
+| R758 | 20 | 19 | 57 |
+| R733 | 25 | 24 | 51 |
+| R737 | 25 | 24 | 51 |
+| R740 | 25 | 24 | 51 |
+| R705 | 45 | 44 | 31 |
+| R714 | 45 | 44 | 31 |
+| R686 | 46 | 45 | 30 |
+| R599 | 59 | 58 | 17 |
+| R607 | 59 | 58 | 17 |
+| R608 | 59 | 58 | 17 |
+| R617 | 59 | 58 | 17 |
+| R626 | 59 | 58 | 17 |
+| R631 | 59 | 58 | 17 |
+| R632 | 59 | 58 | 17 |
+| R638 | 59 | 58 | 17 |
+| R647 | 59 | 58 | 17 |
+| R653 | 59 | 58 | 17 |
+| R659 | 59 | 58 | 17 |
+| R666 | 59 | 58 | 17 |
+| R590 | 60 | 59 | 16 |
+| R581 | 61 | 60 | 14 |
+| R571 | 62 | 61 | 12 |
+| R562 | 63 | 62 | 11 |
+| R554 | 64 | 63 | 10 |
+| R543 | 65 | 64 | 9 |
+| R536 | 67 | 66 | 7 |
+| R528 | 68 | 67 | 6 |
+| R516 | 70 | 69 | 4 |
+| StreetBias01 | 71 | 70 | 86 |
+| StreetBias02 | 71 | 70 | 86 |
+| StreetBias03 | 71 | 70 | 87 |
+| StreetLit01 | 71 | 70 | 7 |
+| StreetLit03 | 71 | 70 | 41 |
+| StreetWrap01 | 71 | 70 | 9 |
