@@ -14571,3 +14571,18 @@ A 線讀完兩件，**沒落刀**。
 - **出貨路徑那個閘門今天是空的，寫成有界的殘餘風險，三個條件並列**：①基礎庫沒有任一代的 `default.xml`（量到）②庫的 `game` 是 None（量到）③這台機器上 decomp 樹不在遊戲根底下（量到）⇒ 而 (b) 已經讓它**出聲**（進使用者看得到的那份清單，說「was accepted without checking」）⇒ 從「安靜地接受任何 shader」變成「說出來的接受任何 shader」，那是今天可以停的地方。
 - `SESSION_CACHE_REVISION` 照 A 線初判**不動**（清單只決定接不接受 ME 換 shader，而那個答案錄在卡內 pack）；既有 OK 卡不受影響、不必 remake。
 
+
+## 一之二百零四　按代分叉的表落地；⑤ 的 0 個反例帶了分母；而兩個「長得像通過」的被自己抓出來
+
+A 線，`296ae12de`（表＋`oklib_convert` 兩行）、`c79a6c79a`（⑤ 的儀器與讀數），本機未 push。
+
+**① 偏離（它先說）：我裁一行，它落兩行 —— 接受。** `:54` 只讓那棵樹被走訪；而 `.unity3d`（`_rimV` 要的 shader 包）還要 `:73` 把它歸類成 `character` 才會 `push` 進 `sources`，而 `:73` 也只認 `starts_with("kks_decomp/plugins/")` ⇒ **只改 `:54` 是半刀**：那個 bundle 會被走訪、卻按構造永遠不會變成 library source——**正是它在立案的那個形狀本身**。那份 `default.xml` 不是 `.unity3d`、走 `:70`「`abdata/` 之外的 `.xml` 一律讀一次」⇒ 對它 `:54` 就夠。兩行「今天沒有效果」的理由相同，兩行都沒有會綠的守門。
+
+**② 表：`Docs/GENERATION_SPLIT_PATHS.md`。** 掃描 `src/**/*.rs` 192 檔 16 目錄、含代字樣的字串字面量 241 筆；抹掉代字樣當 key 分組 ⇒ 兩代都建 15（**分組規則的活性證明**）、單代 126，逐個讀過留四節。兩件要記：**兩代的 xml 同名**（都叫 `KK_Plugins.Resources.default.xml`，兩邊磁碟各核過，分叉只在目錄，連 KKS 那一份的檔名都帶 `KK_`）⇒ 一個按檔名找的掃描會輸出「沒有分叉」；而這個掃描**按構造抓不到**不靠字面量的分叉（旗標／enum／呼叫者傳進來的代，例如 `section(zip, kk)` 用 `kk: bool` 分流 manifest 的 tag，KK 三個／KKS 兩個，那一處兩代都建而不在 241 筆裡）⇒ 表上寫明範圍。正面例子：`saturation_lut.rs:86-89` 的 BetterColorPicker dll 三個候選兩代都列了。兩條寫進 AGENTS。
+
+**③ ⑤（`is_native_hair_shader` ＝ `contains("main_hair")` 的分母）**：12 張 KK 卡、**289 個部件**，頭髮 shader 落在非 `hair*` 且非 `accessory` 的角色上 **0 列**。分母組成：body 12／head 184／accessory 13／clothes_* 19／hair_b 60／hair_f 1；命中述詞 61 列全是 hair（`Shader Forge/main_hair` 60 ＋ `main_hair_front` 1）。判別用 **`role`** 當獨立事實、不用述詞自己判；`accessory` ＋ 命中按設計不是反例（述詞注解自己寫著配件頭髮也要保留 draw inputs），而那一組今天 0 個成員。**沒涵蓋的四件**（所以不寫成「不會發生」）：只有 outfit 0；只有 KK 卡 ⇒ `koikano/hair_main_sun{,_front}` 那一半 0 個成員；`hint` 那一半 0 個成員（OR 的另一支從來沒發火）；**OK 卡那條路量不到**（`ok_cards.lua verify` 不轉發 ok-extract 的 stderr，`okcards.txt` 裡 `ok-extract:` 整個 0 行）。另：呼叫點是 **13 個、跨 9 個檔**，不是兩個——我給的 `accessories.rs:1152` 在這棵樹上不是它，**按符號報**。
+
+**④ 兩個「長得像通過」的，都是它自己抓的**：(i) `verify116` 印 `GATE oklib_convert EXIT=0`，而那一跑是 **0 passed / 3 ignored** ⇒ 那個具名 filter 什麼都沒量；(ii) ⑤ 的第一個儀器落在 `push::push_meshes`，93 列裡**沒有 body、沒有 head**（不經那條路）⇒ 三種非頭髮角色漏掉兩種，而「0 個反例」在那份輸出裡長得像完整的答案；換到 `SessionPart` 那一層並印「body+head 列數」當活性（196 列）之後分母才成立。兩件都進 `Docs/ERROR_LOG.md`，兩條寫進 AGENTS。
+
+**裁決（下一件）**：**把那條一再咬人的量測缺口修掉——`ok_cards.lua verify` 不轉發 ok-extract 的 stderr。** 今天它第三次讓一個 0 行變成「什麼都沒說」（`OKMODS`／(b) 那一行／⑤ 的 OK 卡那一半）。修它會把 101 張卡從「量不到」變成一個可用的分母，而它是工具層、不改開卡行為。同一刀帶一個小的：**verify 鏈裡每一條具名守門要印 `passed=N`，而 `N==0` 必須 FAILED**（filter 打錯字、被 `#[ignore]`、檔名改過，三種都長成 `EXIT=0`）。c08 四列與 c06 一列仍等 B 線。
+
