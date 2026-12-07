@@ -10,6 +10,25 @@ use std::sync::Mutex;
 
 const CLOTHES_PART: [&str; 9] = ["top", "bottom", "bra", "shorts", "gloves", "pantyhose", "socks", "shoes_inner", "shoes_outer"];
 
+/// The id the **original** writes into the card when it cannot resolve a GUID: the part comes off.
+///
+/// Read verbatim from KK's `UniversalAutoResolver.cs` (`F:\Koikatsu\Koikatsu1\Koikatu\kk_decomp`), both branches
+/// of `ResolveStructure`: `:1040` (the stored id parses as a plain int, i.e. it is a vanilla row the card never
+/// asked for) and `:1057` (no `ResolveInfo` at all) are each `item.Value.SetMethod(structure, 99999999);`.
+/// So a card whose field holds it is a card the game itself stripped that slot on, and the original opening the
+/// same card draws nothing there: `ChaControl.cs:7247` loads category 105 with the id, no list row has it, and the
+/// `if ((bool)base.objClothes[kindNo])` at `:7258` leaves the slot destroyed (`:7214-7228` already released it).
+///
+/// **Therefore it is not a gap.** An outfit that "names an item nothing provides" has to name one; this names the
+/// absence of one, and reporting it made 19 of the hundred crowd cards' 73 lacking outfits (one of them severe --
+/// C031 outfit 5, `top` and `pantyhose` both stripped) a count of something the player cannot act on and we did
+/// not get wrong.
+///
+/// **Known blind spot, by construction**: `:1034`/`:1051` write **1** instead, for a `PartsInfo` (an accessory)
+/// in the maker with `Sideloader.KeepMissingAccessories` on. Id 1 is a real vanilla row, so such a slot is worn
+/// as that row and is indistinguishable here from a card that asked for it. Not counted, not detectable.
+pub(crate) const TAKEN_OFF: i32 = 99_999_999;
+
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Gap {
     /// A slot of `CLOTHES_PART`, or "top_sub", "hair", "hair_accessory", "accessory".
@@ -39,28 +58,43 @@ fn gap(part: &str, category: i32, id: i32, guid: &str) -> Gap { Gap { part: part
 /// The same lookups the open makes for this outfit (`lists_stage`, the hair and accessory passes).
 pub(crate) fn of_outfit(card: &CardInfo, outfit: i32, vanilla: &ChaListCatalog, mods: &ChaListCatalog,
     index: &HashMap<String, PathBuf>) -> Vec<Gap> {
-    let mut gaps = Vec::new();
+    // Annotated: the shoes check below reads this list before anything is pushed into it.
+    let mut gaps: Vec<Gap> = Vec::new();
     let slots = crate::select_card_clothes(card, outfit, vanilla, mods, index);
     for (kind, name) in crate::CLOTHES_PROP.iter().enumerate() {
         if slots.get(kind).is_some_and(Option::is_some) { continue; }
         let prop = format!("outfit{outfit}.ChaFileClothes.{name}");
         let resolve = card.resolves.iter().find(|r| r.property == prop);
         let id = card.clothes_ids.get(kind).copied().unwrap_or(0);
-        if resolve.is_none() && id == 0 { continue; }
+        // `TAKEN_OFF`: the card itself records this slot as stripped, so the original draws nothing there either.
+        if resolve.is_none() && (id == 0 || id == TAKEN_OFF) { continue; }
         let category = if kind < 7 { 105 + kind as i32 } else { 112 };
-        gaps.push(gap(CLOTHES_PART[kind], category, resolve.map_or(id, |r| r.slot), resolve.map_or("", |r| r.mod_id.as_str())));
+        let (id, guid) = (resolve.map_or(id, |r| r.slot), resolve.map_or("", |r| r.mod_id.as_str()));
+        // **KK has one shoes slot, not two.** `category` above is 112 for both kind 7 and kind 8, because the
+        // original keeps inner and outer shoes in the same category and `shoesType` picks which one is worn
+        // (2026-12-04, Docs/ERROR_LOG.md: "两个槽都是 cat 112" was read as two slots once already). So when both
+        // halves name the same missing item, that is one missing item said twice: on the hundred crowd cards 24 of
+        // the 27 shoe cases were an exact `(112, id, guid)` pair, and all 24 were counted twice. The outer half is
+        // dropped only when the inner one is already in the list -- three outfits of C071 lack only the outer, and
+        // those keep their row.
+        let shoes_said = kind == 8
+            && gaps.iter().any(|g| g.part == CLOTHES_PART[7] && g.category == category && g.id == id && g.guid == guid);
+        if shoes_said { continue; }
+        gaps.push(gap(CLOTHES_PART[kind], category, id, guid));
     }
     let top_type = slots.first().and_then(Option::as_ref).and_then(|(entry, _, _)| entry.info("Kind").parse().ok()).unwrap_or(0);
     if top_type == 1 || top_type == 2 {
         let subparts = crate::select_card_top_subparts(card, outfit, top_type, vanilla, mods, index);
         for (kind, sub) in subparts.iter().enumerate() {
             let id = card.sub_parts_id.get(kind).copied().unwrap_or(0);
-            if sub.is_none() && id != 0 { gaps.push(gap("top_sub", (if top_type == 1 { 200 } else { 210 }) + kind as i32, id, "")); }
+            if sub.is_none() && id != 0 && id != TAKEN_OFF {
+                gaps.push(gap("top_sub", (if top_type == 1 { 200 } else { 210 }) + kind as i32, id, ""));
+            }
         }
     }
     let mut lists = HashMap::new();
     for (i, &id) in card.hair_ids.iter().enumerate() {
-        if id == 0 { continue; }
+        if id == 0 || id == TAKEN_OFF { continue; }
         let category = 101 + i as i32;
         let resolve = card.resolves.iter().find(|r| (r.slot == id || r.local_slot == id) && (101..=104).contains(&r.category_no));
         let guid = resolve.map_or("", |r| r.mod_id.as_str());
@@ -86,7 +120,7 @@ pub(crate) fn of_outfit(card: &CardInfo, outfit: i32, vanilla: &ChaListCatalog, 
         }
     }
     for (slot, a) in card.accessory.iter().enumerate() {
-        if a.type_id == 120 || !crate::is_mesh_category(a.type_id) || resolved.contains(&slot) { continue; }
+        if a.type_id == 120 || a.id == TAKEN_OFF || !crate::is_mesh_category(a.type_id) || resolved.contains(&slot) { continue; }
         if !crate::role_for_category(a.type_id, "").starts_with("acc") { continue; }
         if vanilla.get(a.type_id, a.id).is_none() && mods.get(a.type_id, a.id).is_none() {
             gaps.push(gap(part(Some(slot), ""), a.type_id, a.id, ""));
@@ -311,6 +345,35 @@ pub fn hairstyle_gaps(game: &Path, card: &Path) -> Result<Vec<Gap>, String> {
 mod tests {
     use super::*;
     fn gaps(parts: &[&str]) -> Vec<Gap> { parts.iter().map(|p| gap(p, 0, 1, "")).collect() }
+
+    /// **A slot the card itself records as stripped is not a gap, and one pair of shoes is one item.**
+    ///
+    /// Both halves inflated a published number: on the hundred crowd cards 19 of the 73 lacking outfits were
+    /// nothing but `TAKEN_OFF` slots (one of them severe) and 24 of the 27 shoe cases were the same `(112, id,
+    /// guid)` counted as `shoes_inner` and again as `shoes_outer`.
+    #[test]
+    fn a_stripped_slot_is_no_gap_and_a_pair_of_shoes_is_one_item() {
+        let (vanilla, mods, index) = (ChaListCatalog::default(), ChaListCatalog::default(), HashMap::new());
+        let with = |ids: Vec<i32>| {
+            let card = CardInfo { clothes_ids: ids, ..Default::default() };
+            of_outfit(&card, 0, &vanilla, &mods, &index)
+        };
+        // The liveness of this fixture: an ordinary missing id *is* a gap, so an empty answer below means the
+        // rule fired and not that `of_outfit` reports nothing with empty catalogues.
+        let one = with(vec![7, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(one.len(), 1, "an id no catalogue has must still be a gap: {one:?}");
+        assert!(with(vec![TAKEN_OFF; 9]).is_empty(),
+            "every slot stripped by the original is no gap at all: {:?}", with(vec![TAKEN_OFF; 9]));
+        // Shoes: the same item in both halves is one gap, a different one in each is two, and the outer half
+        // alone keeps its own row (three outfits of C071 are exactly that).
+        let pair = with(vec![0, 0, 0, 0, 0, 0, 0, 42, 42]);
+        assert_eq!(pair.len(), 1, "one pair of shoes, one missing item: {pair:?}");
+        assert_eq!(pair[0].part, "shoes_inner", "the half that is kept is the one asked first: {pair:?}");
+        assert_eq!(with(vec![0, 0, 0, 0, 0, 0, 0, 42, 43]).len(), 2, "two different shoes are two items");
+        let outer = with(vec![0, 0, 0, 0, 0, 0, 0, 0, 42]);
+        assert_eq!(outer.len(), 1, "the outer half alone is still a gap: {outer:?}");
+        assert_eq!(outer[0].part, "shoes_outer", "{outer:?}");
+    }
     /// C065: a skirt GUID that no archive declares fell back to vanilla skirt 5 and nothing said so. The stand-in is
     /// reported (once, of the asked category only); a plain id without a GUID is not. Reverse: `OK_SILENT_STAND_IN=1`.
     #[test]
