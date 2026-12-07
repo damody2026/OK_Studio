@@ -17521,3 +17521,57 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 
 **缺件三类（AGENTS e17d94386）在这里的位置**
 - KKS 那 66 个属于「我们的库没转进来」那一类。它们全在 `kk_*` 资料夹，影响的是在 KKS 里穿 KK 那一代 MaterialEditor 或 UncensorSelector 资源的 OK 卡。F 树上有几张这样的卡，**没量**。
+
+### 帐本 一之二百六十二：参考那 11 个值的来源是 MaterialEditor 的 XML 预设；`_DetailMask` 少一次 sRGB decode（9/12 张卡）
+
+**R1：参考 shader 的 Properties（纯读）—— 和我们的 `.inl` 一样，「另一个 variant」不成立**
+- 读法：从 `[nHaruka] KKUTS v2.3.zipmod` 取 `abdata/chara/kkutsitem.unity3d`，读 `m_ParsedForm.m_PropInfo`（167 个属性）。清单在 `F:\OpenKoikatsu\Saved\Tests\KKUTSItemProps1208\nharuka_props.tsv`。
+- 那 9 个的宣告预设：0.75／0.6／0.04／0.8／0.1／0.1／0／0.1／0.5。和我们 `KKUTSItemBindings.inl` **逐个相同**，所以「我们的属性表移植自另一个 variant」不成立。
+- 另外两层也排除了：
+  - 卡片 ME：c06 的 `cf_m_body` 只有 5 个 float（`SpecularPowerNail`、`SpecularPower`、`notusetexspecular`、`DetailNormalMapScale`、`ShadowExtend`）和 1 个颜色（`SpecularColor`），和我们 ME 层逐个相同。没有那 9 个。
+  - 来源材质：KK 的 `abdata/chara/mm_base.unity3d` 里的 `cf_m_body`（原版，以及两个带 `mm_base` 的 override：`[stinger722][KK]unc outline v1.1`、`[KK_UncensorSelector][Pussy] Highpoly`，三份相同）存了 67 个属性，没有那 9 个。`_rimV` 0.4、`_rimpower` 0.1，和我们来源层一样。读法是临时改 `tests.rs` 的 `probe_mat`（多读 pair 形状与 `m_Colors`），跑完已拿回 HEAD，patch 在 `temp_probe_mat.patch`。
+
+**来源找到了：zipmod `manifest.xml` 里 MaterialEditor 的 `<Shader Name="KKUTSitem">` 那一段 `DefaultValue`**
+- 那一段写的是 `1st_ShadeColor` 0.85、`2nd_ShadeColor` 0.75、`1st_ShadeColor_Feather` 0.01、`2nd_ShadeColor_Step` 0、`2nd_ShadeColor_Feather` 0.01、`Is_SpecularToHighColor` 0、`Is_UseTweakHighColorOnShadow` 1、`RimLight_Power` 0.2、`DetailMaskScale` 0、`rimV` 0、`rimpower` 0。**和参考那 11 个读数逐个相同。**
+- 机制（KK）：`kk_decomp\plugins\KK_Plugins\KK_MaterialEditor\MaterialEditorAPI\MaterialAPI.cs:626-666`（KK）。`val.shader = value.Shader` 之后，对 `XMLShaderProperties[shaderName]` 里每个有 `DefaultValue` 的项调 `SetFloat`／`SetColor`／`SetTexture`／`SetKeyword`。
+- 全表对照（`xml_vs_ref_vs_ours.tsv`）：那一段 93 个有 `DefaultValue`，两侧都量得到的 72 个。
+  - 参考等于 XML 预设：67 个。
+  - 参考不等于 XML 预设：5 个，正好是卡片 ME 后面覆盖的那 5 个（`DetailNormalMapScale`、`SpecularColor`、`SpecularPower`、`ShadowExtend`、`notusetexspecular`）。顺序对得上：先 XML 预设，再卡片 ME。
+  - 我们不等于 XML 预设：**11 个，就是那 11 个差异**。
+- ⇒ **11 个收敛成一个成因**：我们的 ME 换 shader（`apply_me_shader`）没有套 MaterialEditor XML 的 `DefaultValue`。
+- 影响面（按构造，推）：12 张卡里 10 张把身体换成 KKUTS 家族（9 张 KKUTS、c06 KKUTSitem；c07、c08 没换）。
+  - 同一份 manifest 里 `<Shader Name="KKUTS">` 那一段和我们 `KKUTSBindings.inl` 有 12 个不同：KKUTSitem 那 11 个，加上 `HighColor_Power`（XML 0.1，我们 0.2；它不是 0，不会被闸门乘掉）。`xml_vs_inl.txt`。
+  - 每张卡实际送出的值还要看来源材质与 ME 层盖掉哪几个（例如 c06 的 `_ShadowExtend`、`_rimpower`），**逐卡没量**。
+- 这一格是「我们的程式没做」那一类（规矩是卡片在原作里怎么换 shader），不是排除项。**修法没落刀**，等裁决。
+
+**R2：t17／t19／t20 并排 dump（⑤ 状态，纯读仪器）**
+- 组态：`Tools/ok-extract` 临时切到 babfb12a8（⑤），UE 是 HEAD；`OK_MATERIAL_BINDING_AUDIT=1`（`KKRuntimeMaterial.cpp:294-301`，印每张贴图最终的 sRGB 旗标，并落送进 UE 的位元组）。
+  - 状态断言：log 里 `became=KKUTSitem` 3 行，`OK material binding part=o_body_a recipe=64`。
+  - 先跑的那一趟是 HEAD 状态（`recipe=14` ForgeSkin，因为主树已经拿回 HEAD）。只作为 HEAD 的读数，留在 `audit_HEAD_forgeskin\`。两趟的贴图旗标相同。
+  - 跑完 `Tools/ok-extract` 拿回 HEAD，两个 UE 目标在 HEAD 上重建。
+- 参考那张 PNG 的读法：源 RT（sRGB）Blit 到 sRGB 暂存 RT，再 `ReadPixels`（`KKCardShot.cs:497-511`）。在 Linear 色彩空间下这一来一回是恒等的，所以 PNG 就是源 RT 的存储位元，shader 看到的是 decode 之后的值。
+  - 这个读法有正控：在它之下，`_NormalMap`、`_NormalMapDetail` 两张和我们对到 ≤0.28/255；`_MainTex` 在另一种组合下对到 0.02。
+- 结果（`audit_p5\srgb_compare.txt`，mip 0，每 4 像素取一个）：
+
+| 槽 | 我们存的位元 | 我们旗标 | 参考 | shader 看到的值 |
+|---|---|---|---|---|
+| t16 `_MainTex` | 等于参考存储位元 | 1 | sRGB RT | 一致（差 0.02/255） |
+| t17 `_NormalMap` | 等于 decode(参考) | 0 | sRGB RT | 一致（差 ≤0.28） |
+| t20 `_NormalMapDetail` | 等于 decode(参考) | 0 | sRGB RT | 一致（差 0.24） |
+| **t19 `_DetailMask`** | **等于参考存储位元**（差 0.00） | **0** | sRGB RT | **不一致**：差 R 1.0／G 32.0／B 25.9（/255），我们偏亮 |
+
+- 只比了 mip 0。mip>0 没比。
+- `_DetailMask` 的成因（读码）：`extract.rs:977-979`（HEAD 与 babfb12a8 同一段），身体的 ME `detailmask` 换上之后紧接着 `runtime_textures.remove("_DetailMask")`。那个槽变成「没有纪录」，UE 那一侧对它的预设是线性（实测 srgb=0）。
+  - 对照：头部同一个 ME 槽走 `head_body.rs:227-229` 的 `mark_material_editor_texture`（`catalog_textures.rs:246`），会标 srgb=1。
+  - 和「无纪录不是中性」同一族；ME 覆盖原作持有为 sRGB（`ImageHelper.cs:83`（KK））。12-04 那一刀改了 ME 法线，没有改 `_DetailMask`。
+  - 我们送出的这张就是卡片 TexID 126，原样，84239 位元组。
+- 影响面：12 张里 **9 张**带身体 ME `DetailMask`（c01–c06、c09–c11；`all12_me.txt`）。
+  - ForgeSkin 那一趟也是 srgb=0，所以这一格不是 ⑤ 带进来的，HEAD 就有。
+- `_DetailMask` 在 KKUTSItem 程式里的读取点（`KKUTSItemProgram.inl`，Texture19）：
+  - `:202-205`：`1 − DM.y/z/w` 进阴影与遮蔽；
+  - `:219` 之后：`DM.x` 进高光（`saturate(x·1.667)` 再三次方，乘 `cb0[73]`）；
+  - `:226` 附近：`DM.w`、`DM.y` 各乘一个常数；
+  - `:321-323`：`(cb0[82].y·DM.x − DM.y) × _DetailMaskScale`。这一项在参考上被 `_DetailMaskScale`=0（XML 预设）乘掉，我们是 0.5。
+- ⇒ 这一格同时碰到阴影与高光两类项。**三个症状照旧不配归属**：强度没量，`:321` 那一项还和 XML 预设那一格叠在一起。
+
+**R3 替换实验：这一趟没做，按裁决排最后。** 现在可以把两个成因各当一臂：XML 预设一臂（11 个值一起），`_DetailMask` sRGB 一臂。登记要先写 null 预期：高光与边缘光那三个、`_rimpower`、`_rimV` 被闸门乘掉。
