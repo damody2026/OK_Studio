@@ -216,6 +216,17 @@ UE 那一侧 `KKRuntimeMaterial.cpp:325` 把专用栏位绑成 **`_NormalDetail`
 `ForgeSkinBindings.inl:77`、`KKUSSBindings.inl:104`、`KKUTSBindings.inl:294` 都是）
 ⇒ **我们有那张图、而身体的 detail normal 根本没有被套上**，在 82/101 张上。
 
+**三个交叉检查**（量到的，不是推的）：
+1. **帐对得上**：身体部件 **4242** 个，其中 `_NormalMapDetail` **3432** ＋
+   `body normal detail unavailable` **810** ＝ **4242** ⇒ 每一个身体部件要么有那张图、
+   要么印了「拿不到」，没有第三种。
+2. **一个部件只有一条线**：`note_part_textures` 把专用栏位（`:540`）与 `shader_textures`
+   （`:546`）**印成同一个格式** ⇒ 那 3432 行本身说不出来自哪一个集合。而 3432 < 4242
+   （不是 2×）⇒ **一个部件只有一条**；再加上「`_NormalMapDetail` 纪录 0 个身体部件」而
+   (a) 之后那个 insert 与它的纪录是**同一个条件、同一段** ⇒ 来自专用栏位。
+3. **张数是逐卡数的，不是段落数**：82 张有、19 张印「拿不到」、82 ＋ 19 ＝ 101、**没有重叠**
+   （`sections=` 那一栏是按卡名分组的，但这一笔是另外逐卡数出来的）。
+
 **而来源那一侧也要有一笔，否则这只是「我们和自己不一致」**：
 `ChaControl.ChangeSettingBodyDetail` 把清单的 normal／line detail 指给 draw 材质、接着设
 `DetailNormalMapScale`（`extract.rs:846-847` 的注解记着这条，而那是移植它的时候读的），
