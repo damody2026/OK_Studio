@@ -433,8 +433,12 @@ public sealed class KKCardShot : BaseUnityPlugin {
         foreach (string u in names) {
             try {
                 if (mat.HasProperty(u)) {
+                    // Unity keeps float and vector/color properties in separate tables: GetVector on a Float/Range
+                    // property answers 0,0,0,0 without any error (2026-12-08: every float of c06's body read 0 that
+                    // way, _Cutoff and _alpha_a included). So print GetFloat too; the reader picks the column by kind.
                     Vector4 v = mat.GetVector(u);
-                    w.WriteLine("uniform\t" + m + "\t" + u + "\tsrc=material\t" + R(v.x) + "," + R(v.y) + "," + R(v.z) + "," + R(v.w));
+                    float f = mat.GetFloat(u);
+                    w.WriteLine("uniform\t" + m + "\t" + u + "\tsrc=material\t" + R(v.x) + "," + R(v.y) + "," + R(v.z) + "," + R(v.w) + "\tfloat=" + R(f));
                 } else {
                     Vector4 v = Shader.GetGlobalVector(u);
                     w.WriteLine("uniform\t" + m + "\t" + u + "\tsrc=global\t" + R(v.x) + "," + R(v.y) + "," + R(v.z) + "," + R(v.w));

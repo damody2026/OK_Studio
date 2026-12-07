@@ -17426,3 +17426,70 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - `_LineMask` 的 `.y`：同上，取决于 `_linetexon`。
 - t17、t19、t20 的 sRGB：要并排 dump。
 - ⇒ 甲、乙、`_LineMask.y` 三格**都卡在同一个读数上：我们 c06 实际送出的 uniform 值**（`OK_SHARED_DUMP`，⑤ 状态的读卡器）。
+
+### 帐本 一之二百六十：c06 逐 uniform 的来源层；参考探针那一栏 Float 是瞎的（254／256 的甲、乙两组作废）
+
+**这一趟的组态（状态断言）**
+- Rust：babfb12a8（⑤）的 `Tools/ok-extract` ＋ 临时仪器 `OKMATLAYER`（`accessories.rs`，`OK_MATLAYER=1`，只看身体）。
+- UE：HEAD 661f9985a ＋ 临时仪器 `OKUNIFORMLAYER`（`KKRuntimeSharedMaterial.cpp`，`OK_UNIFORM_LAYER=o_body_a`）。
+- 两个仪器都没进主树：patch 留在 `Saved/Tests/R5_MatLayer/temp_*.patch`；跑完 `git checkout HEAD` 拿回，两个 UE 目标在 HEAD 上重建，`EDITOR_EXIT=0`、`GAME_EXIT=0`。
+- 读卡器（F 树编辑器，游戏目录临时指 `F:/Koikatsu/Koikatsu1/Koikatu`，跑完改回 `D:/KoikatuSunshinezz`）开 c06。log 里有 `me shader switch role=body material=cf_m_body … became=KKUTSitem`，`OKUNIFORMLAYER part=o_body_a recipe=64`（64＝`KKUTSItem`）。
+- CLI 同一份 Rust 跑 c06 也印出 `became=KKUTSitem`，EXIT=0。
+
+**逐 uniform 的来源（137 个，`uniform_layers.tsv`）**
+- Rust 一侧每个键印四层：来源 bundle 材质 → 卡片 draw 设定 → `apply_me_shader` → `apply_me_floats`，并标出最后改它的是哪一层。
+- UE 一侧每个 uniform 印分支：配方宣告预设／来源 JSON／skin 映射，以及是否被场景写过。
+
+| 最后一层 | 个数 |
+|---|---|
+| 配方宣告预设 | 100 |
+| 来源材质 `cf_m_body` | 20 |
+| 场景写入（光、SH、`*G` 全域） | 8 |
+| 卡片 ME float | 5（`_DetailNormalMapScale` 0.05、`_SpecularPower` 0.1、`_SpecularPowerNail` 0、`_ShadowExtend` 1、`_notusetexspecular` 1） |
+| 卡片 draw 设定 | 4（`_nipsize`、`_nip_specular`、`_overcolor1`、`_overcolor2`） |
+
+- 活性：ME 层 5 个、来源材质层 20 个，两层都有实例。
+- `_ShadowExtend`：来源 0.66，被 ME 改成 1。256 写的「我们的 log 印 0.66」是来源那一层，送出的是 1。
+
+**参考那一栏是瞎的，这一条是我自己的探针（735560a87）**
+- `KKCardShot.cs` 的 `WriteUniforms` 对每个 property 都调 `mat.GetVector(u)`。Unity 的 float 与 vector／color 分表存，对 Float／Range 调 `GetVector` 回 `0,0,0,0`，不报错。
+- 所以 254／256 里参考那一栏：**所有 Float 都读成 0**（含 `_Cutoff`、`_alpha_a`），Color／Vector 才是真值。
+- ⇒ 256 的「甲：58/58 全是 0」、「乙：12 个不同」**作废**：那是读法给的，不是参考的值。和「对 float 调 `GetTexture` 拿到 null」同一族，这次犯在我自己写的仪器上。
+- 修法：探针每个 property 多印一栏 `float=`（`GetFloat`）。重跑 c06（tag `KKUTSItemFloats1208`，plugins／config 跑前跑后 0 差异）。
+- 正控：`_Cutoff` 0.5、`_alpha_a` 1、`_nip` 1、`_SpeclarHeight` 0.985、`_Use_BaseAs1st` 1，都不再是 0。ME 那 5 个和我们逐值相同（0.05／0.1／0／1／1）。
+
+**用新的参考重比（`uniform_vs_ref_fixed.tsv`）**
+- 参考是 `colorSpace=Linear`，Color 送进 shader 前做 sRGB 解码，所以比的时候参考值也先解码。
+- 结果：相同 103，解码后相同 5（`_Color`、`_Color2`、`_Color3`、`_overcolor1`、`_overcolor2`），没有参考 18（场景全域），**不同 11**。
+
+| uniform | 我们这一层 | 我们 | 参考 |
+|---|---|---|---|
+| `_1st_ShadeColor` | 配方预设 | 0.75（解码 0.5225） | 0.85 |
+| `_2nd_ShadeColor` | 配方预设 | 0.6（解码 0.3185） | 0.75 |
+| `_1st_ShadeColor_Feather` | 配方预设 | 0.04 | 0.01 |
+| `_2nd_ShadeColor_Step` | 配方预设 | 0.8 | 0 |
+| `_2nd_ShadeColor_Feather` | 配方预设 | 0.1 | 0.01 |
+| `_Is_SpecularToHighColor` | 配方预设 | 0.1 | 0 |
+| `_Is_UseTweakHighColorOnShadow` | 配方预设 | 0 | 1 |
+| `_RimLight_Power` | 配方预设 | 0.1 | 0.2 |
+| `_DetailMaskScale` | 配方预设 | 0.5 | 0 |
+| `_rimpower` | 来源材质 | 0.1 | 0 |
+| `_rimV` | 来源材质 | 0.4 | 0 |
+
+- 9 个不同来自配方宣告预设，2 个来自来源材质。ME 层与 draw 设定层的 9 个**全部相同**。
+- 参考那 9 个值从哪来**没读**。两个候选：(a) 参考的 KKUTSitem（`[nHaruka] KKUTS v2.3`）宣告的预设和我们 `.inl` 那一份不同；(b) 卡片 ME 带着这些，而我们的 ME 层没读到。判别是读参考 shader 资产的 Properties 预设。
+- 11 个在 `KKUTSItemBindings.inl` 都有绑定，在 `KKUTSItemProgram.inl` 里按偏移 grep 都出现（例如 `_1st_ShadeColor` 在 `cb0[8]`、`_rimpower` 在 `cb0[55].x`）。这只说明**有读取点**，强度没量。
+
+**256 那几格现在的状态**
+- `_linetexon`：我们送出 0（来源材质），参考 0。按 256 登记的条件（`.y` 线稿项由 `_linetexon` 混入），`_LineMask` 的 `.y` 那一项也等价，**这一格关**。依据是程式读法（推）：混入权重是 `cb0[53].y`。
+- `_ShadowExtend`、`_SpeclarHeight`：两侧相同，关。
+- 高光与边缘光的闸门两侧相同：`_HighColor_Power` 0／0，`_RimLight` 0／0。所以 `_Is_SpecularToHighColor`、`_Is_UseTweakHighColorOnShadow`、`_RimLight_Power` 三个不同**可能被闸门乘掉**（推，没做毒化）。
+- 剩下有可能进画面的：阴影色、阶、羽化那 5 个，以及 `_DetailMaskScale`、`_rimpower`、`_rimV`。
+
+**三个症状（R3）**
+- 这一趟没有量强度，**不配归属**。只写方向：
+  - 我们的两个羽化（0.04／0.1）比参考（0.01／0.01）**软**。所以羽化本身不能让我们这一侧边更硬（推，方向论证）。
+  - 我们的两个阴影色比参考**暗**。这是整片阴影的色调，不是稀疏硬边，也不是过曝白斑。
+- 下一步要量的是这 8 个各自的影响：在读卡器里把它们逐个设成参考值，看哪一个碰到哪一个症状。
+
+**t17／t19／t20 的 sRGB 并排 dump**：这一趟没做，还排着。
