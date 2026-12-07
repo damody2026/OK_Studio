@@ -16093,3 +16093,47 @@ rim 的 oracle 是 `#[ignore]`、hold 那条只是改名）
 ⇒ 那一趟影响面量在 (a) 落地前的程序上。三者合起来是一条规矩：
 **每一趟量测要先答「我量的是哪一份位元」**，而答案要是一个印出来的东西
 （exe 的 mtime、`Compiling` 那一行、`passed=N` 的归属），不是「我刚刚编过」。
+
+## 2026-12-08 E 树 A 线：那三个数本身没动，动的是它们的身分——上一趟的 0 是闸门关着，这一趟是量到的
+
+`clothes*` fired **0**／`acc` **258**／`accessory` **9** 这三个数，落刀前后一样。
+**而那不表示先前那一趟白跑了**：verify122 印的 `0` 是 `OK_HAIR_PREDICATE` 没设、
+印出点根本没跑；verify126 印的 `0` 是**设了闸门、仪器 1150050 行为活性、八个 `clothes_*` role
+共 reached 9672 而 fired 一个都没有**。
+⇒ 同一个数字，一次是「未量」，一次是「量到的 0」。
+
+⇒ 做法：帐上写一个数的时候，把**它的身分**一起写（未量／量到的 0／量到的非零），
+不要只写那个数 —— 否则下一个人会以为重跑是白费的，或者更糟，
+拿「上一趟也是 0」当成这一趟的旁证。
+
+## 2026-12-08 E 树 A 线：原作设 `_NormalMapDetail` 没有 shader 闸门——我们那个闸门是自己发明的
+
+读两份 decomp，一边一笔（协调者 R2）：
+
+- **KK**：`ChaControl.cs:4892`（`ChangeSettingBodyDetail`）
+  `ChangeTexture(customTexCtrlBody.matDraw, mt_body_detail, body.detailId, MainAB,
+  NormallMapDetail, ChaShader._NormalMapDetail, string.Empty)`
+  —— 函式里**唯一**的条件是 `sex == 0 && exType == 1` 的提早 return（ex 男）。
+- **KKS**：`ChaControl.cs:4807` 同一句（`1 == base.exType` 的 Yoda 写法，同一个差异又出现一次）。
+- 而 `ChangeTexture`（KK `:3452-3459`）是 `mat.SetTexture(propertyID, texture)`，
+  **没有 `HasProperty`、没有 shader 检查**。
+
+⇒ **原作的「闸门」是 shader 自己的 property 清单**：Unity 对一个 shader 没宣告的 property
+`SetTexture` 是静默 no-op。而我们在 `extract.rs:1055` 写的是
+`is_kkuss_shader(…) || is_kkuts_shader(…)` —— **一个手写的家族列举** ⇒ 这是我们发明的闸门，是分歧。
+而取样 `_NormalMapDetail` 的不只那两支（`ForgeSkinBindings.inl:54`、`KoikanoSkinBindings.inl:70`
+也取样它，我自己在 `952ba2471` 的注解里列过这四行）⇒ 走 ForgeSkin／KoikanoSkin 的身体
+会取样那个槽而我们不给它。
+
+⇒ 而「`matDraw` 是不是身体的显示材质」要另外读一笔，否则这整段读的可能是合成用的材质：
+同一个 `matDraw` 还收 `_overtex1`／`_overtex2`／`_nipsize`／`_overcolor1`／`_overcolor2`／
+`_nip_specular`／`_DetailNormalMapScale`／`_SpecularPower`（`ChaControl.cs:4803-4904`），
+而**这些名字全部在皮肤 shader 的绑定表里** ⇒ 它就是身体的显示材质（`clone: true` 从 bundle 载入）。
+
+⇒ 修法的形状跟着变：闸门的域不该是手写的家族列举，也不必把 UE 的绑定表搬进 ok-extract
+—— **问材质自己宣告了没有**（`MeshMaterial::tex_slots`，即 `m_SavedProperties.m_TexEnvs`，
+Unity 对 shader 宣告的每一个 property 都会序列化一条）**就是原作的判准本身**。
+`eye_overlay.rs:120` 已经把 `tex_slots` 当成「declared」在用，所以这个意思在树里有先例。
+
+**而这一笔不落刀**（协调者 R3：B 线那两趟跑完之前不可以落，它会让走 ForgeSkin 的身体第一次
+拿到 detail normal ⇒ c06 会变，而 c06 是那个 A/B 里唯一按构造安全的对照卡）。
