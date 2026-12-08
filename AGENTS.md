@@ -4624,7 +4624,7 @@
   同族的還有「查索引檔的內容」被說成「執行時用它回答了」）。
   推論也一樣：**`active` 不等於畫得出東西**（原作 07／08 號的 `ct_shoes_inner` 是 active 但底下
   一個 renderer 都沒有），**判顏色一律看原尺寸圖，而且要先知道那張圖有沒有過調色**。
-- **共用工作樹**：其他 session 可能同時改同一批檔案，只提交自己的 hunk。
+- **共用工作樹**：其他 session 可能同時改同一批檔案，只提交自己的 hunk。**而壞掉的那一步不在 `git add`，在 `add` 與裸的 `git commit` 之間**：裸的 `commit` 提交的是**整個 index**，而一個被別人 stage 的檔和一個我自己剛 stage 的檔在它眼裡長得一模一樣（2026-12-08：一筆具名 `add` 十個檔的提交吞了另一條線同時在寫的兩個檔）⇒ 一律 `git commit -o <我的檔…> -F <訊息檔>`（`--only` 在提交時才決定範圍），**連 `git add` 都不要做**（沒有 `add` 就沒有那個窗口）；要分 hunk 才 `git add -p`，而那之後仍然要 `-o`。附帶：pre-commit hook 只看得到你這幾個檔，而別人那個生成的 `OKExtractBuildStamp.h` 根本不在 pathspec 裡、不必 `checkout --`。
 - **不能讓別組編譯失敗**：C／E／F 三組共用 `Tools/ok-extract`、`Tools/ok-rules`、`Plugins/`、`Source/`，任何一組的改動讓另一組編譯或連結失敗都是重大 bug，最優先修。改到這些共用程式碼（含 `Cargo.toml`／`Cargo.lock`、`.Build.cs`）的提交，提交前除了 `cargo check`（Rust 另跑 `--no-default-features`，那是 `build-release.cmd` 給 Unreal 的版本），還要實際建置會連結它的 Unreal 目標（遊戲 `OpenKoikatsu` Development 與編輯器）並確認連結成功。
 - **開卡不做每張卡的快取、不讀整棵 mods 樹**（使用者的硬規定，[Docs/CARD_OPEN_PERF_20261117.md](Docs/CARD_OPEN_PERF_20261117.md) 第十節）：開卡永遠是冷讀取，效能要從冷讀取本身省；卡片沒錄到的 mod 答案走基礎庫的 `mods_index.db` 點查詢，不去掃全部 zipmod。共用資源的快取可以，不行的是針對每張卡的快取。
 - **只停自己啟動的程式**：記下自己啟動時的 PID，或比對命令列裡自己的 port 再停；不要照 exe 名字、路徑或啟動時間停（同一個 exe 常同時被好幾個遊戲用，2026-10-25 這樣停掉了 C 遊戲的 ok-tts，見 Docs/ERROR_LOG.md）。
