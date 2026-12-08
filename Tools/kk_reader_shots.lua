@@ -92,6 +92,7 @@ local function main()
   p:flag("--no-freeze-blink", { help = "leave the reader's automatic blink on (the reverse test of the blink freeze)" })
   p:flag("--no-warmup", { help = "do not open the first card once before shooting (the reverse test of the warm-up rule)" })
   p:opt("--check", { nargs = "+", help = "only test these PNGs with the bare-view guard and exit" })
+  p:opt("--bg-hi", { default = "155", help = "the bare-view guard's upper bound per channel; the background is brighter with the display LUT off (OK_NO_LUT=1: 154,162,158), so those runs pass 170" })
   p:opt("--launch-env", { help = "NAME=VALUE[;NAME=VALUE...] set for the reader only (e.g. OK_BASE_LIBRARY=X:/none: no base library, so an original card opens from the game folder as the CLI does)" })
   p:opt("--launch-extra", { help = "';;'-separated arguments for the reader itself (reader_launch extra), e.g. -ini:Game:[OpenKoikatsu.CharacterDisplay]:EnableShadows=True" })
   local a = p:parse(arg)
@@ -146,12 +147,16 @@ local function main()
   -- The 3D view's background is the flat gray the camera clears to; a corner that is not means a panel, a progress
   -- bar or another screen is in the picture (2026-12-04, E's reader: 5 of 12 `ui:false` shots had the UI or the
   -- street-heroine list in them).
+  -- 2026-12-08 (ledger 264-20): with the display LUT off the clear color is 154,162,158, so g>155 rejected all 7 clean
+  -- shots of every OK_NO_LUT=1 run as "ui-visible" -- the bound was calibrated on the LUT-on gray only. It is raised only
+  -- when asked (--bg-hi), so a default run still guards the same band.
+  local BG_HI = tonumber(a.bg_hi) or 155
   local function bare_view(file)
     local img = image.load(file, "RGB")
     -- Only the top corners: the panels reach them in every layout, and a close-up's bottom corners can be her arms.
     for _, c in ipairs({ { 2, 2 }, { img.width - 3, 2 } }) do
       local r, g, b = img:get(c[1], c[2])
-      if r < 120 or r > 155 or g < 120 or g > 155 or b < 120 or b > 155 or math.abs(r - b) > 12 then return false, ("%d,%d,%d"):format(r, g, b) end
+      if r < 120 or r > BG_HI or g < 120 or g > BG_HI or b < 120 or b > BG_HI or math.abs(r - b) > 12 then return false, ("%d,%d,%d"):format(r, g, b) end
     end
     return true
   end
