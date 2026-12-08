@@ -17000,9 +17000,10 @@ xml 在而读不出来（不是 UTF-8）／**xml 读到了而解析出零条**�
 照字面做：`cargo check --release` EXIT=0 ＋ `Build.bat OpenKoikatsu Win64 Development` ⇒ `Result: Succeeded`。
 而同一份 log 里写着 **`Target is up to date`、`Using Unreal Build Accelerator local executor to run 0 action(s)`**
 ⇒ **那一趟一个 action 都没跑，连结的是上一次的 `ok_extract.lib`**，而我改的那几行从来没进那个 exe。
-成因是两件各自合理的事相乘：**`cargo check` 不产出 `.lib`**（它只做型别检查），而
-**`build-release.cmd` 挂在 Editor 目标的 PreBuildSteps 上** —— 只建 game 目标时没有人去重建那个 lib，
-UBT 也因此看不到任何过期的输入。
+成因的第一半是 **`cargo check` 不产出 `.lib`**（它只做型别检查）。
+**第二半我当天写错了，隔一则就自己更正（见本则末尾「更正」）**：我写的是
+「`build-release.cmd` 挂在 Editor 目标的 PreBuildSteps 上 ⇒ 只建 game 目标时没有人去重建那个 lib」
+—— 那是**假的**，而它读起来完全成立，因为 PreBuildSteps 那一半是真的。
 
 `cargo build --release --lib -j 8`（`Finished in 24.32s`，`ok_extract.lib` 的 mtime 变了）之后重建同一个目标
 ⇒ `run 2 action(s)`、`[1/2] Link [x64] OpenKoikatsu.exe`、`Result: Succeeded` ⇒ 那一趟才是凭据。
@@ -17025,10 +17026,6 @@ UBT 也因此看不到任何过期的输入。
 产出**第三份** `…-e2a654125877b761.lib`（01:31:03）
 ⇒ 要复现脚本建的那一份，RUSTFLAGS 要一起带；而三份 artifact 并存时，
 「`target/release/ok_extract.lib` 现在是哪一份」只能从 mtime 对 `deps/` 逐份比出来。
-⇒ **而它还有一个后果：game 目标不跑那个 PreBuildSteps，所以它连结的是「谁最后跑过 cargo」留下的那一份**
-—— 这一趟 game 的那次 Link 吃到的是**预设 features** 的 lib，而出货的组态是 `--no-default-features`
-⇒ 要让磁碟上的 exe 是意图中的那个组态，得先跑一次 `--no-default-features` 再重建 game。
-（这一格自己一列：game 目标与 editor 目标在「谁负责把那个 lib 建成对的组态」上不对称，未修。）
 ⇒ 做法：**改 Rust 之后要验 UE 这一侧，先跑 `build-release.cmd` 自己那一行
 （`cargo build --release --lib --no-default-features -j 8`），不要用 `cargo check`、
 也不要用不带旗标的 `cargo build` 当它的替代**；
@@ -17036,6 +17033,35 @@ UBT 也因此看不到任何过期的输入。
 ——「`compiled=0` 只有在你指名那几个位元是哪一趟建置编的时候才算凭据」这条，在这里的形式是
 **`run 0 action(s)` 与一个真的连结长得一模一样，而两者都印 Succeeded**。
 （C++ `compiled=0` 本身是对的：只动 Rust 时没有 .cpp 要重编，要看的是**连结有没有发生**。）
+
+**更正（同日，我自己的：一个真的子句撑起一个假的结论）** —— 上面那句「game 目标不跑那个
+`build-release.cmd`，所以它连结的是『谁最后跑过 cargo』留下的那一份」**是假的**，而据此写在
+`8568660ce` 提交讯息里的 follow-up 2（「两个目标在谁把 lib 建成对的组态上不对称」）跟着作废。
+真的那一半是：**`PreBuildSteps` 只在三个 editor 目标**（`OpenKoikatsuEditor`、`OpenKoikatsuCrowdEditor`、
+`OpenKoikatsuCrowdPackedEditor` 的 `.Target.cs`）—— 而那**不是唯一的呼叫点**：
+**`KKUnityBundle.Build.cs:62 EnsureRustLib`**（`:96-115` 用 `ProcessStartInfo` 跑它）与
+**`KKRuntimePose.Build.cs:33-35`** 对**每一个 Win64 目标**都跑它，game 目标也跑
+（而两者 `RedirectStandardOutput=true`、**只有结束码非零时才把输出丢出来** ⇒ 平常一行都看不到）。
+量到的证据三笔：① 两趟 game 的 log 各有 **4 行 `[ok-extract]`**（第一趟 0 行，因为 UBT 没有重新
+评估 Build.cs）；② exe 连结在 **01:31:51**，而我在 **01:31:03** 建出第三份 artifact 之后，
+`target/release/ok_extract.lib` 现在读回来是 **01:16:34** ＝ **脚本那一份**
+⇒ 那一趟在连结之前把 lib 换回了出货组态 ⇒ **game exe 连结的一直是 `--no-default-features` 那一份**；
+③ 那两个 `.Build.cs` 另外把 lib 本身与 `src/**.rs` 全部列进 `ExternalDependencies`，
+而 `KKRuntimePose.Build.cs:39-41` 把**lib 的 SHA-256** 塞进一个 `PrivateDefinitions`
+⇒ 内容变了就会重编，比那个时间戳的 stamp 强。
+⇒ 教训：**「PreBuildSteps 只在 editor」是一笔读数，「所以 game 不建那个 lib」是一个推论，
+而我把它们写成了一句话** —— 和「一个来源论证只支撑那一刀的一半」同一族；
+要答「这个目标会不会建那个 lib」，**要数那个脚本的全部呼叫点**（`.Target.cs` 的 PreBuildSteps、
+每一个 `.Build.cs`），而不是只看 PreBuildSteps。
+⇒ 而那两个呼叫点**吞掉输出**正是它难发现的原因：一个「平常不印、只在失败时印」的呼叫点，
+在 log 上和「根本没有这个呼叫点」长得一模一样。
+⇒ 顺带把 feature set 的差异读完（它决定要不要通知各线重读验证行）：`Cargo.toml` 的
+`default = ["studio-sounds"]`、`studio-sounds = ["dep:fsbex"]`，而 `studio-sounds` 只闸住
+`lib.rs:96-97` 那一个模组与 `oklib.rs:5267-5289` 的四个 CLI 子指令
+（`studio-sounds`／`studio-voices`／`h-sounds`／`h-voices`）
+⇒ **两个组态在 ABI 与开卡路径上没有差别**，差的只是那四个子指令在不在
+（脚本注解写的理由：fsbex 自带第二份 libvorbis／libogg，game 连结会 LNK2005）
+⇒ **没有任何一线的验证行需要重读。**
 
 ## 2026-12-08 身分也不可以当参数穿过文字表 —— 一个按键名触发的转换
 
