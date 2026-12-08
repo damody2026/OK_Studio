@@ -18142,3 +18142,58 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 **R5、R10 照裁记**
 - (P) 改成「等整合」：未锚定的 1929 → 0 原样留着、标未判。整合后在同一棵树上，全套 XML 与单键臂各量一次饱和像素。单值臂的 100% 是在距离那把尺上成立的，饱和那把尺没被它量过。
 - c06 的脸在 ⑤ 之下也换成 `KKUTSitem`（`gate_p_c06.txt` 的 shader 栏），一之二百八十 R4 那一列关掉，标「待整合后确认」。
+
+### 帐本 一之二百六十四之十二：裁决 8d714799a —— `_LineColor` 在产品那条路上是确定的、而且脸与 KKUTS 身体没有人读；底都是跨启动量的；脸的分组臂：变远全在「XML 值 ≠ 我们配方预设」那 12 个键，没有交互作用
+
+**R3 `_LineColor`：两个读，取代「N 次开卡」**
+- **底是怎么量的**：264 之十一 R8 用的两个底，`|B1−B2|`（`R5_Before1` 对 `R5_Before2`）与 `|HEAD−XB|`（`DM_H_After` 对 `XF_Before`），都是**两次启动之间**量的。这一轮分组臂的底（改前两次、同一臂两次）也是跨启动。⇒ 不管它抖不抖，抖动都已经在底里，R8 的「5 张超出底」不必重读。
+- **产品那条路上它不抖（读出来的）**：
+  - 材质送进 UE 用 `ok_part_material_metadata`（`ffi.rs:2512`，`serde_json::json!({"material": p.source_material, …})`）。`colors` 在那里被转成 `serde_json::Map`。
+  - `Cargo.lock` 里 serde_json 1.0.151 的依赖只有 `itoa`／`memchr`／`serde`／`serde_core`／`zmij`，**没有 `indexmap`**，所以 `preserve_order` 没开（Cargo feature 合并之后也一样），Map 是 BTreeMap、按键的字节序排。
+  - ⇒ JSON 里 `_LineColor` 固定排在 `_linecolor` 前面（`L`=0x4C < `l`=0x6C）。UE 的 `FJsonObject::Values` 是不分大小写的 TMap，后出现的盖掉前面的。⇒ **UE 固定拿到 `_linecolor` 的值**（body alpha 0.125）。
+  - 「log 里顺序每次不同」来自**我的临时仪器**：它直接迭代 Rust 的 `HashMap` 来印。不是产品那条路，和 264 之十一写的「每次开卡可能都不同」相反，那一句更正。
+  - Rust 那侧算 `line_color` 栏位（`session.rs:1165`）用 `MeshMaterial::color`（`unity.rs:617-624`）：先找完全同名，找不到才按名字排序取最小 ⇒ 也是确定的，取到的是 `_LineColor`（alpha 0.251）。
+  - ⇒ 两条路**各自确定，但取到的是两个不同的值**：共用材质那条 JSON 路取 `_linecolor`，`line_color` 栏位那条取 `_LineColor`。这一点是读出来的，没量。
+- **谁读它**：
+  - `_LineColor` 是 uniform 的只有 `ForgeEmission`、`ForgeStudio`，以及 `ForgeHairFront`／`ForgeHair`／`KoikanoHairSun*` 的描边（`OutlinePrograms.inl:239/371/1663`）。
+  - **KKUTS、ForgeSkin 的 forward 与描边 uniform 表里都没有它。**
+  - ⇒ 这 12 张卡的身体与脸，没有程式读它；它不是脸那个结论的闸门。
+- 剩下的一列（立案，没量）：同一个材质的 `_LineColor` 在两条路上取到不同的值；头发、Studio、Emission 那几支会读它的配方，用的是哪一条路，没查。
+- 264 之九集合差里那一行是我的仪器顺序造出来的，照 R4 撤回。差集以后在同一组态跑两次、只留两次都出现的列。
+
+**R5 分层**：脸那个结论站得住，理由是**方向在 `raw` 与 `hp` 两把尺上一致**，加上**新尺张得开**（身体 XML 在同一区域让 `hp` 动 −2.1～−2.7）。不是那两句事后写的判准。
+
+**R6 脸的分组臂**（`fg_eval.txt`、`fg_regions.tsv`）
+- 临时开关 `OK_ARM_FACEGROUP=all|a|b`，只在脸的换 shader 那一支套 XML 的一部分，不进主树：`facegroup_instr.patch`。
+  - a：XML 值和我们 KKUTS 配方预设不同的 12 个键（`xml_vs_inl.txt`）。
+  - b：其余 81 个。
+  - CLI 读回 c01：a `written=12`、b `written=81`、all `written=93`。12＋81＝93，没有重叠也没有遗漏。
+- 拍法：HEAD（身体 XML 已落）上同一个建置，改前（不开）、全套、a、b 四臂**各两次启动**。只拍脸有变化的 7 张（c01 c02 c04 c05 c10 c11 c12）的 head 视角，共 8 趟。
+  - `FG_Base1` 那一趟 c12 相机失败（`stale revision`），脚本照规矩回了 EXIT=1；同一个建置补拍 c12 进同一个资料夹，EXIT=0。
+- 量：head 整格对参考的 `hp`／`raw`。
+  - 效果 ＝ 臂（两次平均）− 改前（两次平均）。
+  - 底 ＝ 改前两次、全套两次、a 两次、b 两次之间的最大差。
+- 读数（`hp`）：
+
+| 卡 | 底 | 全套 | a（12 键） | b（81 键） | a＋b − 全套 |
+|---|---|---|---|---|---|
+| c01 | 0.009 | +0.104 | +0.096 | +0.003 | −0.005 |
+| c02 | 0.032 | +0.145 | +0.128 | +0.033 | +0.015 |
+| c04 | 0.028 | +0.161 | +0.158 | +0.003 | 0.000 |
+| c05 | 0.001 | +0.041 | +0.039 | +0.004 | +0.001 |
+| c10 | 0.001 | +0.035 | +0.035 | −0.001 | −0.001 |
+| c11 | 0.006 | +0.043 | +0.045 | 0.000 | +0.001 |
+| c12 | 0.009 | +0.001 | 0.000 | −0.003 | −0.002 |
+
+  - `raw` 同形：a 占全套的 94～100%，b ≤ +0.022（c02，底 0.019），残差 ≤ 0.009。
+- 判：
+  - ① **一致性检查过**：a＋b 与全套的差，7/7 在底内 ⇒ 没有量到交互作用。
+  - ② **变远全在 a 组**。b 组 6/7 在底内，c02 的 +0.033 贴着底（0.032），不认领。
+  - ③ c12 三臂都在底内：它的脸在全套下本来就几乎不动（264 之十，53 个像素）。
+  - ④ 本轮的改前（HEAD）对 264 之十那一趟的「只套身体」：c01 `hp` 10.942 对 10.941 ⇒ 两趟可以并排。
+- 下一步候选（没做）：a 组 12 个键再切。其中 `_2nd_ShadeColor` 在脸上是**变近**的（264 之十），所以变远在其余 11 个里。按变化量大的可以先单独一臂：`_ShadowExtend` 0.66→0.5（脸原本由来源材质给值）；`_1st_ShadeColor` 0.75→0.85、`_1st/2nd_ShadeColor_Feather`、`_2nd_ShadeColor_Step`、`_HighColor_Power`、`_Is_SpecularToHighColor`、`_RimLight_Power`、`_Is_UseTweakHighColorOnShadow`、`_DetailMaskScale`（原本取配方预设）。
+- 一笔要放在帐上的读数：a 组正是「我们配方预设」（`KKUTSBindings.inl` 抄的是 shader `Properties` 区块自己的预设）与 MaterialEditor XML 预设**不同**的那 12 个。参考读到的是 XML 的值，而换成 XML 的值让脸离参考变远。值对上、画面变远，这个冲突收窄到了 12 个键，但**没有解释**。
+
+**R7、R8 照裁记**：R6（眼线 `_rimV`）跟着 A 线那一刀、在有那一刀的那棵树落；整合时谁落都要带「眼线那一侧的画面效果未量」。
+
+**树与 DLL**：临时开关 `git checkout HEAD` 拿回；`cargo build` 与两个 UE 目标在 HEAD 上重建。
