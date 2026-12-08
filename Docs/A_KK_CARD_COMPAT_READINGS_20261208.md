@@ -103,6 +103,33 @@ Az 这一族在这 101 张上的总请求是 `131 + 23 = 154`，其中 23 笔今
 **而关掉其中一个不关掉另一个** ⇒ 先前那句「补那一维会同时关掉两列」要改写成
 「**同一个判准，两处各落一次**」。
 
+## 更正一个归属：那个坏掉的 regex 住在**第二栏**的采集脚本里，第一栏一个 regex 都没经过
+
+协调者读成「131／24／4 是用坏的 regex 解出来的 ⇒ 要重报」。**不是**：
+
+- **第一栏走的是 `--compat-audit` 的 JSON**（Rust 那一侧算的 `total_entries`／`active_files`），
+  PowerShell 只做 `ConvertFrom-Json` 与字典查找 ⇒ **那三个数没有经过任何 regex**。
+  重新从 JSON 直接取一次（不经我先前任何脚本）：`StandardAlpha 5 张／13 笔`、
+  `StandardAlphaAlt 11／34`、`StandardCutoff 20／83`、`StandardEye 1／1`
+  ⇒ **4 个名字、131 笔**，全语料 `4832`、`cards=101`；逐卡那份 TSV 不用 regex 重算一次
+  ⇒ `rows=101 unparsable=0`、**24 张卡、131 笔** ⇒ 两条路一致。
+- **那个 `(\S*)` 只在第二栏**（解 `me shader switch` 那 56 950 行）⇒ 已经作废重解，
+  而第二栏报出来的 0 是改正后那一趟的。
+
+**而那剩下的 1 笔 nomatch 逐行核了，照它的原文**：
+
+```
+verify: 56950 of 1265875 captured line(s) matched "me shader switch", in 84 card-phase section(s)
+```
+
+⇒ 它是 **`verify` 自己的彙总行**：我的子串筛子命中它，是因为**那一行把 filter 的文字
+`"me shader switch"` 引在里面**；它没有 `want=`／`registered=` ⇒ 不是一笔读数，正确地被排除。
+
+**而「nomatch 变小了」不是判准**（照「一个落在量化以下的擾动不是弱臂，是没有臂」的同一个分寸）：
+改正后那一趟另外量了一个**构造性的**检查 —— 56 950 行 `ok-extract:` 的 switch 行里，
+**`不是恰好一个 ` want=`` 的 0 行、`不是恰好一个 ` registered=`` 的 0 行、顺序颠倒的 0 行**
+⇒ 「取 ` want=` 到 ` registered=` 之间」这个切法**在这份输出上没有歧义**，不只是「比较少出错」。
+
 ## 登记：`babfb12a8` 整合到 F 之后，c06 的身体预期仍然不换，而拒绝点搬到 `kkuts` 出口
 
 协调者问的是「`babfb12a8` 之后那一层还有别的分支吗 —— `:544` 的卡片答案、`:546` 的 okstrict
