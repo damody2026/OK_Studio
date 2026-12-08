@@ -304,6 +304,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
             try {
                 WriteParts(cha, output); WriteCoord(cha, output);
                 if (Environment.GetEnvironmentVariable("OK_KK_TEX_INFO") == "1") WriteTexInfo(cha, output);
+                if (Environment.GetEnvironmentVariable("OK_KK_FACE_CREATE") == "1") WriteFaceCreate(cha, output);
                 if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OK_KK_MAT_FLOATS"))) WriteMatFloats(cha, output, Environment.GetEnvironmentVariable("OK_KK_MAT_FLOATS"));
                 if (Environment.GetEnvironmentVariable("OK_KK_BONES") == "1") WriteBones(cha, output);
                 WriteLights(output);
@@ -539,6 +540,69 @@ public sealed class KKCardShot : BaseUnityPlugin {
             }
         }
     }
+    // OK_KK_FACE_CREATE=1: <prefix>.facecreate.tsv, the face compose's inputs (Koikano/create_skinface, ChaControl
+    // .CreateFaceTexture, ChaControl.cs:3572-3770 (KK CharaStudio)): _Color (skinMainColor) and _Color2 (skinSubColor)
+    // from the live matCreate, read with GetColor and GetVector (the getter is a column), the card's own values beside
+    // them; and the two textures it samples (_ColorMask, texMain), dumped the KKCardShot way (Blit into an sRGB RT, so
+    // sampled = srgb_decode(stored)). CreateFaceTexture can release its inputs right after the build
+    // (releaseCustomInputTexture -> ReleaseFaceCustomTexture, :3765-3767), so a texture that is no longer bound is loaded
+    // again through the same list keys and _low rule the build used (:3586-3603, :3625-3642), and the line says
+    // src=live or src=reloaded.
+    private static void WriteFaceCreate(ChaControl cha, string output) {
+        using (var w = new StreamWriter(output + ".facecreate.tsv")) {
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var create = cha.customTexCtrlFace;
+            if (create == null) { w.WriteLine("create\tnull"); return; }
+            var mat = (Material)typeof(CustomTextureCreate).GetField("matCreate", flags).GetValue(create);
+            var main = (Texture)typeof(CustomTextureCreate).GetField("texMain", flags).GetValue(create);
+            w.WriteLine("shader\t" + (mat == null ? "null" : mat.shader.name) + "\tbase=" + create.baseW + "x" + create.baseH + "\thiPoly=" + cha.hiPoly + "\tsex=" + cha.sex + "\texType=" + cha.exType + "\treleaseInput=" + cha.releaseCustomInputTexture);
+            if (mat == null) return;
+            foreach (string p in new[] { "_Color", "_Color2" }) {
+                Color c = mat.GetColor(p); Vector4 v = mat.GetVector(p);
+                w.WriteLine("color\t" + p + "\tgetter=GetColor\t" + R(c.r) + "," + R(c.g) + "," + R(c.b) + "," + R(c.a) + "\tgetter=GetVector\t" + R(v.x) + "," + R(v.y) + "," + R(v.z) + "," + R(v.w));
+            }
+            Color sm = cha.fileBody.skinMainColor, ss = cha.fileBody.skinSubColor;
+            w.WriteLine("card\tskinMainColor\t" + R(sm.r) + "," + R(sm.g) + "," + R(sm.b) + "," + R(sm.a));
+            w.WriteLine("card\tskinSubColor\t" + R(ss.r) + "," + R(ss.g) + "," + R(ss.b) + "," + R(ss.a));
+            ListInfoBase info = null;
+            try { var comp = cha.objHead == null ? null : cha.objHead.GetComponent<ListInfoComponent>(); info = comp == null ? null : comp.data; } catch (Exception) { }
+            if (cha.sex == 0 && cha.exType == 1) { try { info = cha.lstCtrl.GetListInfo(ChaListDefine.CategoryNo.ex_bo_head, 0); } catch (Exception) { } }
+            Func<ChaListDefine.KeyType, ChaListDefine.KeyType, Texture> reload = (abKey, texKey) => {
+                if (info == null) return null;
+                string ab = info.GetInfo(abKey), name = info.GetInfo(texKey), man = info.GetInfo(ChaListDefine.KeyType.MainManifest);
+                if ("0" != name && !cha.hiPoly) name += "_low";
+                w.WriteLine("reload\t" + texKey + "\tab=" + ab + "\tname=" + name + "\tmanifest=" + man);
+                return CommonLib.LoadAsset<Texture2D>(ab, name, false, man);
+            };
+            Texture mask = mat.GetTexture("_ColorMask");
+            string maskSrc = "live";
+            if (mask == null) { mask = reload(ChaListDefine.KeyType.ColorMaskAB, ChaListDefine.KeyType.ColorMaskTex); maskSrc = "reloaded"; }
+            string mainSrc = "live";
+            if (main == null) { main = reload(ChaListDefine.KeyType.MainTexAB, ChaListDefine.KeyType.MainTex); mainSrc = "reloaded"; }
+            foreach (var e in new[] { new KeyValuePair<string, Texture>("_ColorMask", mask), new KeyValuePair<string, Texture>("texMain", main) }) {
+                string src = e.Key == "_ColorMask" ? maskSrc : mainSrc;
+                Texture t = e.Value;
+                if (t == null) { w.WriteLine("dump\t" + e.Key + "\tsrc=" + src + "\tnull"); continue; }
+                w.WriteLine("tex\t" + e.Key + "\tsrc=" + src + "\t" + TexInfo(t) + "\tst=" + (e.Key == "_ColorMask" ? (mat.GetTextureScale("_ColorMask").ToString("R") + mat.GetTextureOffset("_ColorMask").ToString("R")) : "-"));
+                string png = output + ".facecreate" + e.Key + ".png";
+                var rt = RenderTexture.GetTemporary(t.width, t.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+                var prev = RenderTexture.active;
+                RenderTexture.active = rt; GL.Clear(true, true, new Color(1f, 0f, 1f, 1f));
+                Graphics.Blit(t, rt);
+                RenderTexture.active = rt;
+                var read = new Texture2D(t.width, t.height, TextureFormat.RGBA32, false);
+                read.ReadPixels(new Rect(0, 0, t.width, t.height), 0, 0); read.Apply();
+                RenderTexture.active = prev; RenderTexture.ReleaseTemporary(rt);
+                byte[] px = read.GetRawTextureData();
+                ulong h = 14695981039346656037UL; int magenta = 0;
+                for (int i = 0; i < px.Length; i++) { h ^= px[i]; unchecked { h *= 1099511628211UL; } }
+                for (int i = 0; i + 3 < px.Length; i += 4) if (px[i] == 255 && px[i + 1] == 0 && px[i + 2] == 255) magenta++;
+                File.WriteAllBytes(png, read.EncodeToPNG()); UnityEngine.Object.Destroy(read);
+                w.WriteLine("dump\t" + e.Key + "\tsrc=" + src + "\t" + png + "\tpixfnv=" + h.ToString("x16") + "\tmagenta_px=" + magenta + "/" + (px.Length / 4));
+            }
+        }
+    }
+
     private static string TexInfo(Texture tex) {
         if (tex == null) return "null";
         string s = tex.name + "\ttype=" + tex.GetType().Name + "\tid=" + tex.GetInstanceID() + "\tsize=" + tex.width + "x" + tex.height;

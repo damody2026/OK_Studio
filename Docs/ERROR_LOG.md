@@ -18939,3 +18939,40 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - **`_LineColorG` 升成读数**：`OK_OUTLINE_DUMP` 那行加印 `_LineColorG`（向量，`GetVectorParameterValue`；纯仪器，`KKRuntimeSharedMaterial.cpp`）。读卡器（F 树，game KK，c01、c12，log `20261208-175753-637e38e5.log`）脸与身体的描边 MID 都是 **`_LineColorG=0.5,0.5,0.5,0`** ⇒ 与参考逐值相同。
 - **但这只钉住一个端点，写成有界潜伏**：`_LineColorG.a = 1 − lineDepth`，而这台的 `lineDepth=1` 正是端点 ⇒ `1−d`、`d−1`、`(1−d)²`、恒 0 在这一点全是 0，两侧相同分不开那一族公式。判别式是第二个 `lineDepth` 值（换一个安装或覆写 `system.xml`）；今天没症状、分母是这一个安装，**不现在取**。宽度那一格不同：`_linewidthG` 0.3025641 不是端点，逐值相同有判别力。
 - **合成值那一件**：两个输入（`_linewidthG`、`_OutlineAdjust`）都对上 ⇒ 分歧只可能在合成形式（我们 `×_OutlineAdjust/3`，`:385`；原作顶点程式里怎么用这两个量）。那是一次**读**，不是量测；今天没症状，排在主线之后。
+
+### 帐本 一之二百六十四之二十九：脸 `_MainTex` 的三个合成输入——这 7 张卡在我们这侧走 legacy、没有遮罩也没有 skin_sub；原作退回 bo_head_00 的遮罩与主图、两个颜色都套
+
+**我们这侧**（F 树 a9b0ef898 加临时仪器，量完已 `git checkout HEAD` 拿掉；`cargo test` 的 `face_create_inputs_dump`，game `F:/Koikatsu/Koikatsu1/Koikatu`；阶段＝合成之前的输入）
+- 7/7（c01/02/04/05/10/11/12）的 cat100 `headId` 都 resolve 到**没装**的 mod：`HeadMod`、`HeadMod_SharpTeeth`、`MrDelegado.Headmod01`，`guid_path` 都是 false。`resolve_face_entry`（`face_texture.rs:8-35`）的 resolve 分支直接回 `lookup_entry` 的 None，**没有** vanilla 分支那种 row 0 回退 ⇒ `face_create_source::compose` 拿到 `entry=false` 就退出 ⇒ 7/7 走 `compose_face_texture_legacy`。
+- legacy 拿到 entry=None 时：
+  - base＝`cf_face_00_t`（77384 bytes，colorSpace 0，先做 linear→sRGB）；
+  - `maskname` 从 entry 取，所以**没有遮罩**；
+  - 走 `None` 分支（`:393-397`）：`tint_png(base, skin)`，用卡片的 sRGB 值逐字节乘存储的 sRGB 字节；
+  - **`skin_sub` 没用到**，`mask.b` 的钳制也没有。
+- **A 线 264-26 那个对称分析读的是 GPU replay**，这 7 张卡一张都没走那条路。
+
+**原作那一侧**（KK CharaStudio 探针 `--face-create`，`Saved/Tests/KKFaceCreateB1208`；runner 跑前逐档备份 config，3315 档 0 differ；跑后 plugins 510／config 3315 都 0 differ）
+- shader `Shader Forge/create_head`，base 1024²。
+- 7/7 的 `_ColorMask`＝`chara/bo_head_00.unity3d` 的 `cf_face_00_mc`（reloaded，BC7、11 层，pixfnv `201bcb01dfdd1806`）；texMain＝`cf_face_00_t`（live，pixfnv `2aaf94d7b6b78a20`）⇒ **head mod 缺席时，原作退回原版 head 的那一列**，遮罩照样在。
+- `_Color`／`_Color2`：GetColor 与 GetVector 两个 getter 给出同一个值，**且与卡片的 skinMainColor／skinSubColor 逐值相同**（7/7）。
+- 主图两侧对上：参考 texMain 全图均值 R 249.35／G 245.94／B 245.92；我们的 raw 做 sRGB 编码后是 249.34／245.84／245.82（c01，每 4 像素取样）。
+- 遮罩的分布（每 4 像素取样，65536 个）：r≈1 且 g≈0 有 34333 个；g 渐变（1/8～7/8）约 19k；r=g=1 的黄区 8335；b=1 的嘴部矩形 3872。
+
+**登记的预测**（推，量之前写下；已先发给协调者）：原作在 g>0 的地方乘了 skin_sub、我们没乘 ⇒ 我们只在 skin_sub<1 的通道偏高。
+- G/B：7/7 偏高。
+- R：c05、c11 偏高；c01、c02、c04、c10、c12 相等（skin_sub.R＝1）。
+- 按遮罩换算（γ 2.2 近似；平均范围是 r>.5、b<.125 的全部像素，含 g=1 的黄区，所以量级偏大），我们÷原作：
+
+| 卡 | R | G | B |
+|---|---|---|---|
+| c01 | 1.000 | 1.134 | 1.224 |
+| c02 | 1.000 | 1.118 | 1.118 |
+| c04 | 1.000 | 1.118 | 1.118 |
+| c05 | 1.027 | 1.128 | 1.229 |
+| c10 | 1.000 | 1.058 | 1.077 |
+| c11 | 1.053 | 1.053 | 1.053 |
+| c12 | 1.000 | 1.069 | 1.087 |
+
+- 这个形状正好是「G/B 7/7 偏高、R 5/7 相等」。**那 5 张 R 相等的卡是不是这 5 张，要 A 线的逐卡表来核**：对上，候选变强；对不上，候选死。
+
+**判**：三个输入里，主图与两个颜色两侧逐值相同（主图在编码误差内），**差在遮罩**：原作有，我们这 7 张没有。成因是 resolve 分支缺了原版回退，legacy 合成只是它的下游。修法候选（**未落刀，等裁决**）：resolve 分支在 mod 缺席时照原作退回原版 head 的列，于是这些卡会改走 GPU replay、带着遮罩。
