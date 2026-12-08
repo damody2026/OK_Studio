@@ -20650,3 +20650,58 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - **8.2% 在 full／torso 占多少可见像素：不拍。** 两种结果都不改变下一步：不管那个比例多少，胸以外的覆盖都是 0（不可能是大片成因）；以后有一列集中在胸时，要量的是量级（dump），不是像素比例。⇒ 这一格没有消费者，不留成未判。
 - **范围**：支撑集只看网格权重与 bindposes、不看卡片（c01／c03 逐值相同就是证据）⇒ 2080/9048、8.2% 是 **9048 顶点那一份女体网格**的性质，涵盖共用这份网格的卡，不是 12 张。12 张挂着几种不同的身体网格（9048／8681／8954／9007／8302，一之三百九十七）；量到的只有 9048（c01、c03）与 8302（c12，0）。其余网格没量。
 - 那一列（两跳合成不是 Unity 做的那件事）照登记：开着、带数字、不关；范围只到 `clip=""`，有姿态的组态（街区、1 对 1、Studio）没量，自己一列。
+
+### 帐本 一之二百六十四之七十：补集表重写成三栏（读数／边／两个端点）；264-51 的基底由那一趟自己的日志补上读回；`_ambientshadowG` 两侧同一时段读回对上——协调者 一之四百零九 (3)(4)
+
+**264-51 的基底（补一行读回）**
+- 帐上那一则（264-51，`4f99ac15b` 提交）的「量法」写的是组态参数。这里补的是**那一趟自己的日志**（`Saved/Logs/CardReader/20261208-233434-3a8dd571.log`）：
+  - `OK arm OK_ARM_AMBSHADOW=studio`、`OK arm OK_NO_BLOOM=1` 两行都在；
+  - 命令列有 `-ini:Game:[OpenKoikatsu.CharacterDisplay]:EnableShadows=True`；
+  - `OK_NO_LUT=1` 那时还没有自己的一行（264-67 才补）。它生效的证据是旧 else 分支印的 `OK default KKS saturation LUT missing`：LUT 档在，那一行只在 `OK_NO_LUT=1` 时出现。
+  - 另：那一则里写的「log 确认臂上了」指的是除错 hook（`OK_KKUTS_DEBUG`），不是基底那三个臂。
+
+**`_ambientshadowG` 两侧同一时段**
+- 参考：KK 一趟 `KKAmbG1209`（c01、c03，`--tex-info --uniforms`），`colorSpace Linear`，`_ambientshadowG src=global 0.5019608×3, 0.7820513`（两张相同）。`_LightColor0` 为 `1,1,1,1`，`_WorldSpaceLightPos0` 为 `0,0.6427876,0.7660446,0`。config 3315 档、plugins 510 档 0 differ。
+- 我方：`AmbG1209`（同一小时，D1 基底）读到 `0.215861×3, 0.782051`；arm 那一行印 `rgb=0.2158605 a=0.7820513`。
+- alpha 逐值相同。rgb：Linear(0.5019608)＝0.2158605，对上。依据是 SetGlobalColor 加上线性色彩空间（读码）。GPU 端拿到的值没有读数。
+
+**补集表**（D1，KKUTS 身体，c01 为主）
+- 边：**两侧**＝原作对我方；**我方**＝我方对我方（传输链的两节）；**读码**＝读来源程式，没有执行期值。
+- 两个端点：比的是哪一个函式的输出、哪一个结构的栏位。
+
+| 量 | 读数 | 边 | 端点 A ↔ 端点 B |
+|---|---|---|---|
+| 程式本体 | 264-48 | 我方 | 翻译器 `M.translate` 的输出 ↔ `KKUTSProgram.inl` 字串（681 行，0 处不同） |
+| 　〃 指令语义 | 264-62 | 读码 | DXBC opcode 语义 ↔ `shader_program_codegen.lua:273-459` 的规则 |
+| 　〃 编译器层 | 264-65 | 读码＋量级 | 程式里每个除法／rsq／log／比较的自变量值域 |
+| 执行期注入 30 行 | 264-48 枚举、264-52、264-65 | 我方＋读码 | `.inl` 字串 ↔ `PrepareRuntimeSharedMaterial.cpp` 产出的 Custom 节点字串 |
+| `ok_atten` | 264-65 | 我方（执行期值） | `__OK_ShadowStrength` MID 参数（SmpOurs1208 读回 0）→ 合成式字面 1.0 |
+| 贴图位元 | 264-25／26／45 | 两侧 | 原作 `Texture` 物件 dump ↔ 我方送给 UE 的贴图 |
+| 取样器 | 264-50／52 | 两侧＋读码 | 原作 `Texture` 的 filter／wrap ↔ 我方执行期绑定那一张的设定 |
+| 材质 uniform 130 个 | 264-37 | 两侧 | 原作 `Material.GetFloat/GetColor`（gamma 值换线性）↔ 我方 `ok.Mat show` 读回的 MID |
+| 光两个 | 264-37、这一节 | 两侧 | 原作 `Shader.GetGlobalVector` ↔ 我方 MID |
+| `_ambientshadowG` | 这一节 | 两侧（alpha）＋读码（rgb 的色彩空间） | 原作 `Shader.GetGlobalVector` ↔ 我方 MID（`ok.Mat show`） |
+| SH | 264-37 | 两侧（权重）＋读码 | `_GI_Intensity` 两侧都是 0 ↔ 程式 `:679` 乘 `cb0[104].z` |
+| probe volume、`v9` | 264-37 | 两侧＋读码 | `unity_ProbeVolumeParams.x` 两侧都是 0 ↔ 程式 `:338` 的 if |
+| 阴影（参考侧变体） | 264-41 | 读码（方向） | blob 13 的 SHADOWS_SCREEN 项 ↔ 只会让参考更暗 |
+| render state／pass／keyword | 264-47、264-37 | 两侧 | 原作材质 keyword／`_CullMode` ↔ 我方 parent 的设定 |
+| `v1`／`v2`（uv0–3） | 264-68 | 两侧 | 原作 `sharedMesh.uv..uv4` ↔ 我方 `SessionPart.uvs..uv4`（bake 前）；按**索引**配对，身体 9048／9048、脸 2695／2695 |
+| 　〃 UV 翻转规则 | 264-62 | 读码 | 我方插值 `v1=(u,1−v)` ↔ 取样时 `lerp(y,1−y,UVFlip)` |
+| `v8` 顶点色 | 264-68 | 两侧（网格）；UE 解码未读 | `colors32` ↔ `vertex_colors`；按索引，9048／9048 |
+| `v3` 世界位置／`cb1[4]` 镜头位置 | 264-48 臂 | 我方（扰动） | `:176` 的视线原点平移 1.14 m ↔ 身体逐部件亮度 \|Δ\|≤0.03 阶 |
+| 法线、切线（网格） | 264-60、264-63 | 两侧 | 原作 `sharedMesh.normals/tangents` ↔ 我方 `rest_normals/rest_tangents`（bake 前）；按索引 |
+| 　〃 bake 那一跳 | 264-64／66 | 我方（算） | `rest_normals` ↔ `bake_part_dirs` 的输出，再经 GPU 姿态；形状关掉 |
+| 　〃 传输到 VB | 264-57 | 我方 | ABI 送出的 `reference_normals/rest_tangents` ↔ UE `StaticMeshVertexBuffer` 读回 |
+| 　〃 Gram-Schmidt 的消费者 | 264-59／61 | 读码＋量级 | `v5`／`v11` 的 4 个读取点 |
+| `v13` 正反面 | 264-48 §3 | 两侧 | 原作 `_CullMode`＝0 ↔ 我方两面 |
+| 输出（`o0`→PNG），灰轴 | 264-51 | 我方 | Custom 节点 `o0`（注入的阶梯）↔ 截图 PNG |
+| 　〃 肤色射线 | 264-67 | 我方 | 同上，彩度 1:0.75:0.6 |
+| 　〃 参考侧 | 264-54 | 原作对原作 | 探针注入的 unlit 阶梯 ↔ 参考 PNG |
+| **`cb4` 视角矩阵（matcap 那一段）** | 无 | — | 原作 `UNITY_MATRIX_V` ↔ 我方 cb4：**没有读数** |
+
+**这张表真正的产物**（照协调者 一之四百零九 (4)）
+- 若每一格都关掉而 D1 仍在，那不是「没东西可查」，而是某一笔「已关闭」的读数端点配错、或边标错。看这张表，最可疑的是边写着「我方」或「读码」、却被当成两侧关掉的格子：
+  - 输出转换：我方两格都是「我方对我方」。参考侧有 264-54，但两侧的阶梯不是同一个注入点（参考是 unlit patch，我方是 KKUTS 的 `o0`）⇒ 两边的端点不对称。
+  - 编译器层、指令语义：只有读码与量级。
+  - 剩一格没有读数：`cb4`。
+- 建议的下一步顺序：先补 `cb4`（两侧读回视角矩阵逐值比，便宜）；若关掉，就回头看上面三格里端点不对称的那一格（输出转换），然后才是三臂。
