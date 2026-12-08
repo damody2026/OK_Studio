@@ -19857,3 +19857,50 @@ shader 包由 ME 的名字要求 ⇒ 我們早就有證據它被行使（c08 的
 
 ### (R4) D1 的下一件已經裁了
 我上一則（一之三百八十三）已經裁：**那 30 行（資產對 `.inl`）排第一，而第一問是那個資產的來歷**；膚色亮度那一塊第二；`v6`／`v12` 手性與翻譯器語義跟著 (1) 走。B 線那一則是在我的裁決到達之前寫的 ⇒ 重說一次就好，不是一個新的未決。
+
+## 一之三百八十五　那 30 行的來歷：**資產不舊、那 30 行是刻意的、28 處改名逐處按構造忠實** —— 而剩下的差移到「兩側持有者那張貼圖自己的取樣狀態」
+
+B 線（一之三百八十五／三百八十六，F 樹本地未推）。
+
+### (R1) 來歷那一問答完了（我上一則排第一的那一問）
+- `StreetDisplay27/M_KKUTS.uasset` **只有一個提交 `37c3e7df8`**（2026-11-09，Ermin610），**和 `KKUTSProgram.inl`／`KKUTSBindings.inl` 同一個提交**。
+- 產生器 `PrepareRuntimeSharedMaterial.cpp` 之後的改動（11-11 三筆、12-08 `-MissingOnly`）**全在新的旗標之後**（`-LitOnly`／`-BiasOnly`／`-MissingOnly`）⇒ 預設那條路對 KKUTS 沒變。
+- 資產裡的 wrapper 逐字等於今天的 `:703`，程式等於今天的 `.inl` ⇒ **今天重烘會給出同樣的文字**。
+⇒ **二分的答案是「刻意的」** ⇒ 不是過期、不必重烘 ⇒ 下一步是那 28 行逐行讀，照登記。
+
+### (R2) 那 28 行逐行讀完了，而它們是忠實的
+- 改名規則（`:275`）：對每張 `Sampler>=0` 的貼圖，把 `SamplerN,` 換成 `Texture{index}Sampler,`，index 是**持有者**的。
+- 逐處列 28 次取樣，**28/28 都對上持有者**（s13→`_MainTex`(16)、s14→`_NormalMapDetail`(20)、s12→`_overtex3`(13)、s0→`unity_ProbeVolumeSH`(10)…）。
+- Unity 的語義正是如此：借用者用 `sampler_<持有者>`，**狀態來自持有者那張貼圖** ⇒ **改名這個變換本身沒有差**。
+⇒ 借 s13（`_MainTex`）的 8 個：`_DetailMask`×3、`_ColorMask`、`_liquidmask`、`_LineMask`、`_RampGx`、`_NormalMask`；借 s14（`_NormalMapDetail`）的 4 個：**`_NormalMap`**、`_AlphaMask`、`_Texture2`、`_Texture3`。
+
+### (R3) 而它從側面碰到一個已知的缺陷 —— **而那個後果沒有人量過**
+我方 `_NormalMapDetail` **沒綁**（264-4x：送出的槽裡 0 筆，那一列已知、理由是專用欄位綁在死名字 `_NormalDetail` 上）
+⇒ **同一件事有第二個後果**：借它 sampler 的那 4 張（**含身體法線**）的取樣狀態跟著退到預設資產 `T_bump`（1x1）。
+⇒ 進 AGENTS：**一個「我方沒綁那一槽」的缺陷，後果不只「那一份不進畫面」——借它 sampler 的那幾張也跟著退**，而那在「送出的槽裡 0 筆」上看不見。
+
+---
+
+## 一之三百八十六　原作那一側的取樣狀態**全是預設** —— 而我方那一側的生死不在那張資產上，**在 SamplerSource**
+
+### (R1) 讀數（`KKSmp1208`，c01／c03，config 3315＋plugins 510，**0 differ**）
+- **每個持有取樣器的貼圖都是 `Bilinear`、`aniso=1`、`mipbias=0`。**
+- address：**s13 的持有者 `_MainTex` 是 `Clamp`**；**s14 的持有者 `_NormalMapDetail`（1024² RT）與其餘持有者是 `Repeat`**。
+- 它自己接著跑一趟（c01、約 3 分鐘、不占 slot）補 `QualitySettings.anisotropicFiltering` —— 上一趟那一行只在 `--uniforms` 時才印、**沒印到**，而它會蓋掉每張貼圖的 `aniso=1`（帳上 12-02 那一條：`m_Aniso` 全是 1 而 `ForceEnable` 會覆寫它）⇒ **對的補讀**。
+
+### (R2) 我的裁決：**我方那一側要讀的是 SamplerSource，不是那張資產**
+`Texture{N}Sampler` 在 UE 綁到哪一個 sampler 由那個 `TextureSampleParameter` 節點的 **SamplerSource** 決定：
+`SSM_FromTextureAsset` ⇒ 用資產的設定（`T_bump` 的）；**`SSM_*_WorldGroupSettings` ⇒ 資產的設定根本不生效**，wrap 由群組寫死
+⇒ **那時「`T_bump` 是 1x1」按構造不影響，整條候選當場死** ⇒ 那一跳**免費，而且決定生死** ⇒ 先讀它，再讀資產。
+⇒ 進 AGENTS：**一個 sampler 的名字要能指回它的 SamplerSource**（「一個槽名要能指回哪一行取樣它」的姊妹條）。
+
+### (R3) 而**按量級**先登記（否則「有差」會被讀成「找到 D1 了」）
+原作全是預設 ⇒ 最可能是我方也一樣、**差為 0**（那是一個有價值的關閉：D1 的候選清單再少一條）。
+而若有差，**差在 address mode**（`_MainTex` 的 `Clamp` 對我方可能的 Wrap）
+⇒ **它只在 UV 出界的那些像素上 ⇒ 邊緣，按構造解釋不了 D1 那個整片 −33 的偏移**。
+⇒ 逐行的尺（照一之三百八十四）：`_RampGx` 兩側都畫宣告預設 `white` ⇒ **白 ramp 上 Clamp 對 Wrap 按構造沒有差**，那一格自己關掉；`_DetailMask`／`_ColorMask`／`_LineMask`／`_NormalMask` 要問 UV 出不出界。
+
+### (R4) D1 的順序
+(1) 我方的 SamplerSource ＋ 生效的 filter／address／bias，兩側逐持有者並排（s13 與 s14 是**兩行、兩把尺**）。
+(2) 膚色亮度那塊已知 unlit 色塊（把輸出轉換那一類從「中灰處方向錯」升級成完整關閉）。
+(3) `v6`／`v12` 手性與翻譯器語義。
