@@ -1233,6 +1233,16 @@ mod tests {
         // because an incoming TexID always got a fresh id and its PNG was pushed unconditionally. The relative
         // size rule is blind to it (its denominator is the input card, which already grew), so the gate here is
         // the ABSOLUTE count across repeats: round 2..N must equal round 1 (2026-12-08).
+        // TWO failure modes, one reverse arm each -- `distinct` (the count of distinct textures) is NOT a gate on
+        // this leak: it stayed 49 through the whole of it, because duplicating a texture does not change how
+        // many distinct ones there are. So:
+        //   * the leak (a texture appended again) is caught by the ABSOLUTE total across repeats, below:
+        //     `rounds[i] == rounds[0]`. Arm: drop the dedupe -> rounds become (2,2),(4,2),(6,2),(8,2),(10,2).
+        //   * the opposite failure (a dedupe that drops or misroutes a texture) is caught by `list.len()` plus
+        //     every entry's `TexID` still being in the dictionary. Arm: make the dedupe always answer the first
+        //     id -> the dictionary is a texture short and an entry points at nothing.
+        // Asking both to fire on one arm is impossible by construction; a reverse arm answers to a failure
+        // mode, not to a gate (2026-12-08).
         let png = Value::Binary(b"not really a png, but the same bytes twice".to_vec());
         let other = Value::Binary(b"a second texture, different bytes".to_vec());
         // ME list elements are plain maps (the code reads `ObjectType`/`TexID` off them directly); the
