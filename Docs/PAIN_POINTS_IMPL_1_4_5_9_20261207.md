@@ -348,6 +348,95 @@ pub fn reindex(lib: &Path, mods_dir: &Path) -> Result<(usize, usize), String>
   - 几十秒以上 ⇒ D3 要做，而且按钮要能取消。
   **这一问很便宜，而且它决定 D 这条刀的形状，所以先做它。**
 
+### D.1a 落刀前先搜（2026-12-08，照协调者 R3）
+照「派工之前拿那个题目的具名识别字在帳本與 `Docs/ERROR_LOG.md` 各搜一次」，搜 `mods_index`／
+`write_mods_index`／`reindex`／`FALLBACK_GENERATION`／`tree_scan_forbidden`：**`reindex` 这件事没有人做过**
+（五个识别字里只有 `mods_index` 有命中），而命中的那些给出四条要对的规矩：
+
+| 帳上 | 这一刀怎么对它 |
+|---|---|
+| 11-27「用过期的 release 执行档重建，弄掉了两张表」（`ERROR_LOG:9738`） | 先 `cargo build --release` 再重建、重建后比 `sqlite_master`。**而这一刀本身把这一族关掉了一半**：在读卡器里重建时，**写它的那支程式与读它的那支是同一个二进位** ⇒ schema 按构造对得上。只对那个行程成立；另一个 build 读同一座库还是会不对。 |
+| 11-27「重建成 schema 2，C 的 UE 建置（schema 1）整个拒绝它」（`:9757`） | 同上。`Db::open` 的讯息已经写了要重建 UE 两个目标。 |
+| `write_mods_index` 会删掉游戏树的 `.ok_tree_guid_index.bin`／`.ok_override_index.tsv`（`KK_CARD_COMPAT_PLAN:16245`） | **`reindex` 照样删**（那两个档正是这个资料库取代掉的）⇒ D2 的按钮也会删使用者游戏树里这两个档。要在别人的游戏树上量它，跑前**用档案复制**备份、跑后逐位元对回大小。 |
+| 「建索引必须在庫还没 activate 之前」（`oklib::write_mods_index` 的 `debug_assert`，`CARD_OPEN_PERF:1159`） | 见 §D.1b —— 这一条是这一刀最要紧的一格，**而读卡器按构造做不到它**。 |
+
+**这一刀碰不碰 `sources.okidx`：不碰**（协调者点名要明写的那一句）。它只写 `<lib>/mods_index.db`，
+删游戏树那两个旧快取档，别的一个档都不动 ⇒ 不是「在这棵树重建一次索引」那一族，不必备份 `base_v1`、
+不必 `verify --sample N` 对照、不必重建 UE 两个目标（但**改到共用程式**仍然要建两个目标，那是另一条规矩）。
+
+### D.1b 那个 `debug_assert` 读下去：条件是什么、读卡器满不满足
+`debug_assert!(active().is_none())` 的理由在 `oklib.rs:5030-5033` 的注解：庫的 replay 会把 zip 读接走，
+而那一次产出的是一个**坏掉的索引**（GUID 被截断、卡片自己的 GUID 整个不见，读卡器照着报缺）。
+读卡器开过一张 OK 卡之后 `ACTIVE` 就是真的、而且**一直是真的**（`okmodel_view::with_library` 的注解：
+「The library stays active afterwards」，重开一次要载它整份来源索引、约一分钟）⇒ **读卡器不可能满足那个前提**。
+
+所以逐层读下去「接走」到底要什么条件（全部纯读）：
+
+- `gamefs::open_zip`（`:1459`）→ `logical(&st, path)`（`:851`）**先把 `st.root` 当前缀剥掉**，剥不掉就回 `None`
+  ⇒ 走 `open_real`，真的从磁碟读。而 replay 的 `st.root` 是**庫的目录**（`ensure_library` 传 `activate(Replay, game=lib, lib)`）
+  ⇒ 真游戏的 `mods/` 不在庫里面 ⇒ **读的是磁碟**。
+- `gamefs::zip_memo`（`:1910`）同一个判断；落到真档那一支时 key 是 **路径＋长度＋mtime**
+  ⇒ 新装的包是新 key、改过的包是新 key ⇒ 四个逐包读取（manifests／override keys／migrations／uncensor）
+  **自己就会失效**，不在要丢的快取清单里。
+- `mods::collect_zipmods` 的 memo（`mods.rs:1055`）**只对走不进 `canonicalize()` 的根生效**（庫那棵合成的树）
+  ⇒ **真的 `mods/` 从来不走那个 memo** ⇒ §D.1 把它列成「reindex 自己读的那条路上要失效的一层」是错的；
+  它要失效是为了**之后**的开卡（它们走庫那棵合成树），而那由世代加一一起解决。
+- `tree_scan_forbidden`（`modsindex.rs:590`）守的是 `tree_guid_index`／`build_override_index`／override 查询
+  三处（`mods.rs:518/549/1036`），**不守 `all_zipmods`** ⇒ `build()` 的走访本来就放行，没有碰那条硬规定。
+
+⇒ 结论：**庫活着的时候，在真的 `mods/` 上重建，读的是磁碟**，而唯一会让它不是的条件是
+「这个 `mods/` 在活着那座庫的 root 里面」。那个条件**查得出来**，所以不假设它不成立：
+新增 `gamefs::replay_serves(path)`（`logical` 在 Replay 下给不给得出 key），`reindex` 遇到就**拒绝并说明**。
+`write_mods_index` 的 `debug_assert` 原样留着：CLI 付得起那条更严的规矩，读卡器付不起。
+
+**而 11-27 那次坏索引的成因没有读**（帳上同时有一条 XML 反转义的缺陷也会产生截断的 GUID，`ERROR_LOG:1183/1207`）
+⇒ 不写成「那次是 replay 造成的」，也不写成不是。能盖住它的是 §D.4 那道「庫活着重建 vs 庫没活重建逐列相同」
+的守门，而那道守门做不出来（要一座真的庫，见 §D.4a）。
+
+### D.1c 落刀时量到的那一条（Windows 不让你替换自己开着的档）
+**`os error 5`（存取被拒）**：`write` 是先删旧档再 rename，而 Windows 不让删一个**这个行程自己开着**的档。
+SQLite 的 handle 一活着，整次重建就以「存取被拒」结束 —— **大声，而重建一次都没发生**。
+所以 `reindex` 的顺序是 **走访 → 丢 handle → 写**，不是写完再丢：
+- 丢在走访**后面**，是为了把那个空隙从「整趟走访」（这台机器 21 s）缩成几毫秒；
+  空隙里若有一次开卡问索引，它会把档重开、handle 又回来。
+- `forget` 回传「这是不是最后一个参照」（`Arc::strong_count == 1`）⇒ 写失败时讯息分得开
+  「档被别人占着」与「别的 IO 错」，而不是只把作业系统那句话转出去。
+- **这给 D2 一条硬约束**：按钮不可以在开卡途中跑（那时有别人的 `Arc<Db>`）。要支援「开卡途中也能重建」
+  得把 `Db` 的连线改成可关可重开（`Mutex<Option<Connection>>` ＋ 延迟重开，锁跨整个替换以免中间有人读到空答案）
+  —— 那是另一刀，触发条件写在这里：**D2 的 game oracle 若量到按钮在开卡途中回「存取被拒」，就做那一刀。**
+
+### D.4a 守门：四道，五条反面臂，逐条跑过并读了输出
+在 `modsindex.rs` 的 `reindex_tests`（`cargo test --lib -- modsindex::reindex_tests`，4 passed）。
+
+| 守门 | 它守什么 | 反面臂（都真的跑过） |
+|---|---|---|
+| `reindex_finds_a_mod_installed_while_the_process_runs` | 行程不重启也能找到刚装的包；**臂 1 内建**（不重建 ⇒ 仍然找不到） | **臂 B**：把 `forget` 搬到 `write` 后面 ⇒ 这条与下一条**两条一起** FAILED（`os error 5`） |
+| `a_held_handle_makes_the_rebuild_fail_and_say_so` | handle 活着时重建必须**失败而且讯息指名 handle** | **臂 E**：把讯息里那句提示拿掉 ⇒ FAILED，印出只剩作业系统那句话的原文 |
+| `the_rebuilt_rows_keep_the_walk_order` | 列的顺序＝走访顺序（`archive.id` 就是名次） | **臂 A**：在 `build()` 里 `zips.sort()` ⇒ FAILED |
+| `the_cli_route_and_the_in_process_route_share_one_body` | 源码扫描：CLI 的 `mods-index` 走同一段，没有第二次走访（剥注解，自带分母） | **臂 C**：在 `write_mods_index` 里再呼叫一次 `modsindex::build` ⇒ FAILED；**臂 D**：把分母门槛改成 10 MB ⇒ FAILED 并印出 `268831 bytes of code` |
+
+**两件照实写下来：**
+
+1. **§D.4 的臂 ②（「只重建写档、不丢快取 ⇒ B 仍然不命中」）在这个平台上做不出来，不是弱。**
+   被 Windows 拒绝的正是**写**那一步 ⇒ 「写好了新档而没丢 handle」这个状态不存在，那一趟在写之前就
+   以 `os error 5` 结束（2026-12-08 实际试过，所以这句话是量到的）。它要保护的性质由上表第二道守门
+   以更强的形式守着：handle 活着时**根本没有重建**，所以它的答案不可能是旧的。已写进那条测试的注解。
+2. **臂 A 第一次没响，而我的编辑确实套上了** —— 四个小写名字（`m/a/z/b`）在 NTFS 上**本来就是排序过的**
+   ⇒ 排序是 no-op，那道守门按构造分不开。改成 `m/a/Z/B`（目录列举不分大小写，而 `sort()` 按位元把大写排前面）
+   ⇒ 夹具的走访顺序不等于排序顺序，臂 A 才 FAILED。
+   **而两个性质要分清哪条断言守哪一半**：`stored == walked` 守的是**写**（照 `build` 给的顺序放下去），
+   它**按构造守不住 `build` 自己**（顺序就是从 `build` 读来的，排了两边一起排）；
+   守后者的是 `walked != sorted` 那两条。两句都写进注解了。
+3. **做不出来的那一格**：「庫活着重建 vs 庫没活重建，三张表逐列相同」—— 要一座真的庫（`activate(Replay)`
+   要读得了 `sources.okidx`），离线夹具做不起来 ⇒ **这一格未覆盖**，顶替它的是 §D.1b 那个会拒绝的闸
+   ＋ D2 的 game oracle（真庫、真 `mods/`）。不写成已验。
+
+### D.5a 整库重建耗时（已量，2026-12-07）
+冷 **21.2 s**／暖 **0.6 s**，`mods_index.db` **4,141,056 bytes**（读程式自己印的 `OKLIB MODS INDEX` 那一行，
+不靠包装指令的结束码）⇒ 照 §D.5 的判准是「几十秒」那一支的边上：**D3 仍然砍掉**（§H.3），
+而 **D2 的按钮要上进度条**（`Docs/READER_BUSY_PROGRESS.md`：超过 0.5 秒的动作都要）。
+**而「21.2 → 0.6 是暖快取」仍然是推、未判**，这里只引用那两个数字。
+
 ### D.6 不做什么
 - **不做增量写列**（上面那个名次的坑）。
 - 不自动监看 `mods/`。

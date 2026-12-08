@@ -391,10 +391,14 @@ impl Db {
     }
 }
 
+/// Opened databases by library path. A module static, not a local one, because `reindex` has to drop the entry it
+/// replaced: the handle is kept for the life of the process and would keep answering out of the file it opened.
+static OPEN: OnceLock<RwLock<Vec<(PathBuf, Option<Arc<Db>>)>>> = OnceLock::new();
+fn open_slot() -> &'static RwLock<Vec<(PathBuf, Option<Arc<Db>>)>> { OPEN.get_or_init(|| RwLock::new(Vec::new())) }
+
 /// The database of a library by path, whether or not it is the active one (the reader asks by path).
 pub fn open(lib: &Path) -> Option<Arc<Db>> {
-    static OPEN: OnceLock<RwLock<Vec<(PathBuf, Option<Arc<Db>>)>>> = OnceLock::new();
-    let slot = OPEN.get_or_init(|| RwLock::new(Vec::new()));
+    let slot = open_slot();
     if let Some((_, hit)) = slot.read().unwrap_or_else(|e| e.into_inner()).iter().find(|(p, _)| p == lib) {
         return hit.clone();
     }
@@ -583,6 +587,78 @@ pub fn serves(mods_dir: &Path) -> bool {
     answer
 }
 
+/// What a rebuild did. `seconds` is the walk and the write, not the caller's own work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Report {
+    pub archives: usize,
+    pub guid_rows: usize,
+    pub override_rows: usize,
+    pub millis: u64,
+}
+
+/// Rebuild `<lib>/mods_index.db` from the installation's `mods/` **while the process keeps running**, so that a mod
+/// installed just now can be used without restarting: the one thing the CLI route cannot do for a reader that is
+/// already open.
+///
+/// The whole tree, never part of it. `archive.id` IS the walk position and every query ranks candidates by it
+/// (`write`), so a row cannot be inserted in the middle: that would push every later archive's rank along, and rank
+/// decides which archive serves a bundle two of them ship (keeping only the global winner changed six outfits,
+/// 2026-11-24). This is the "an index keyed on position" family, and the answer is to rebuild, not to patch.
+///
+/// Three things in this process remember the old answer, and all three are dropped here:
+///   * this module's `OPEN` handle on that library's file (`forget`);
+///   * the view listing (`view`) and the synthesized tree's walk memo (`mods::collect_zipmods`), both keyed on the
+///     fallback generation, so one bump settles both;
+///   * nothing for the four per-archive readers: `gamefs::zip_memo` keys a real file on its path, length and
+///     modification time, so a new or changed archive has a new key already.
+/// Writing is unchanged and was already atomic (`write` builds `.new` and renames over), so a reader holding the old
+/// handle keeps reading the old file until it is dropped -- which is what `forget` is for.
+pub fn reindex(lib: &Path, mods_dir: &Path) -> Result<Report, String> {
+    if !mods_dir.is_dir() { return Err(format!("{} is not a directory", mods_dir.display())); }
+    if !lib.join("oklib.json").is_file() { return Err(format!("{} is not an OK base library", lib.display())); }
+    // The reads have to come off the disk. With a library active the file gateway is replaying, and for a path inside
+    // its root it would answer from the records -- rebuilding the index out of the very file it is replacing, with a
+    // result that looks entirely normal. A real installation's `mods/` is outside the library, so this refuses only
+    // the case that would be wrong. (`write_mods_index`'s debug_assert says "no library active", which is the
+    // stricter rule the CLI can afford; a reader cannot, because reopening a library costs its whole source index.)
+    if crate::gamefs::replay_serves(mods_dir) {
+        return Err(format!("{} is inside the active library's root: a rebuild there would read the library's own \
+            records instead of the installation", mods_dir.display()));
+    }
+    let started = std::time::Instant::now();
+    let index = build(mods_dir);
+    // The walk first, the handle let go second, and in this order for a measured reason: Windows refuses to replace a
+    // file this process still has open (`write` deletes the old one, then renames `.new` over it), so with the handle
+    // alive the rebuild ends in `os error 5` -- loud, but the rebuild has not happened. Letting go after the walk
+    // instead of before it keeps that gap at a few milliseconds rather than the whole walk (21 s on this machine),
+    // during which an open asking the index would reopen the file and put the handle back.
+    let sole = forget(lib);
+    let (guid_rows, override_rows) = write(lib, mods_dir, &index).map_err(|e| if sole { e } else {
+        format!("{e} -- and this process was still holding the database open when it tried to replace it, so that is             the first thing to look at: a rebuild has to happen between card opens, not during one")
+    })?;
+    // The two per-installation caches the database replaced, if an older build left them behind.
+    for stale in [".ok_tree_guid_index.bin", ".ok_override_index.tsv"] { let _ = std::fs::remove_file(mods_dir.join(stale)); }
+    crate::gamefs::bump_generation("mods index rebuilt");
+    let report = Report { archives: index.archives.len(), guid_rows, override_rows, millis: started.elapsed().as_millis() as u64 };
+    crate::profile::line(format!(
+        "OKMODS reindex {} archives={} guids={guid_rows} overrides={override_rows} in {}ms from {}",
+        DB_FILE, report.archives, report.millis, mods_dir.display()));
+    Ok(report)
+}
+
+/// Drop the handle on a library's database so the next ask opens the file that is there now. Called by `reindex`; on
+/// its own it is how a test shows the handle is what was stale.
+///
+/// Returns whether this was the last reference to it. False means somebody is holding an `Arc<Db>` of their own -- a
+/// card open in flight -- and the file cannot be replaced while they do, so the caller can say which of the two
+/// things went wrong instead of only passing on "access denied". Callers normally hold one for the length of one
+/// query (`active()` clones and drops), so between opens this is true.
+pub fn forget(lib: &Path) -> bool {
+    let mut slot = open_slot().write().unwrap_or_else(|e| e.into_inner());
+    let taken: Vec<_> = slot.iter().position(|(p, _)| p == lib).map(|i| slot.remove(i)).into_iter().collect();
+    taken.into_iter().all(|(_, db)| db.is_none_or(|db| Arc::strong_count(&db) == 1))
+}
+
 /// An open must never read the whole mods tree: true while a library is active and this tree is the one its index is
 /// about -- the reader, the packaged game and the benches -- or while a library is active and carries no index at
 /// all, which is the case the user has to fix (`mods-index`) and must not be papered over by a walk. The
@@ -672,6 +748,145 @@ pub fn report_unplaced(mods_dir: &Path, guid: &str) -> bool {
     }
 }
 
+
+#[cfg(test)]
+mod reindex_tests {
+    use super::*;
+    use std::io::Write;
+
+    fn package(path: &Path, guid: &str) {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        zip.start_file("manifest.xml", zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).unwrap();
+        write!(zip, "<manifest schema-ver='1'><guid>{guid}</guid><game>Koikatsu Sunshine</game></manifest>").unwrap();
+        zip.finish().unwrap();
+    }
+
+    fn fixture(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("ok-reindex-{name}-{stamp}"));
+        let (lib, mods) = (root.join("lib"), root.join("mods"));
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::write(lib.join("oklib.json"), "{\"game\":\"kks\"}").unwrap();
+        (root, lib, mods)
+    }
+
+    fn finds(lib: &Path, guid: &str) -> bool {
+        open(lib).is_some_and(|db| !db.guid_rows(guid).is_empty())
+    }
+
+    /// A mod installed while the process is running is findable after a rebuild, and not before: the whole point of
+    /// the knife. Arm 1 is in here rather than in an edit of the code, because it is reachable from outside: with no
+    /// rebuild at all the new archive stays unknown, so it is not that it would have been found anyway.
+    ///
+    /// The plan's arm 2 -- rebuild the file but keep the handle, and watch the answer stay no -- is **not here, and
+    /// not because it is weak: it cannot be built on this platform**. Writing is the very step Windows refuses while
+    /// the handle is alive, so "wrote the new file without dropping the handle" is not a state that exists; the
+    /// attempt ends in `os error 5` having written nothing. Tried on 2026-12-08, which is how that is known. What it
+    /// was meant to protect -- that letting go of the handle is load-bearing -- is in
+    /// `a_held_handle_makes_the_rebuild_fail_and_say_so` in a stronger form: with the handle held there is no
+    /// rebuild at all, so no answer of it can be stale.
+    #[test]
+    fn reindex_finds_a_mod_installed_while_the_process_runs() {
+        let (root, lib, mods) = fixture("finds");
+        package(&mods.join("a.zipmod"), "test.a");
+        let first = reindex(&lib, &mods).expect("the first rebuild");
+        assert_eq!((first.archives, first.guid_rows), (1, 1), "one archive, one GUID");
+        assert!(finds(&lib, "test.a"), "the archive the library was built with");
+        assert!(!finds(&lib, "test.b"), "and nothing else");
+
+        crate::appearance::catalog_watch::settle(&mods, || package(&mods.join("b.zipmod"), "test.b"));
+        assert!(!finds(&lib, "test.b"), "arm 1: with no rebuild the new archive is still unknown");
+
+        let second = reindex(&lib, &mods).expect("the rebuild");
+        assert_eq!((second.archives, second.guid_rows), (2, 2));
+        assert!(finds(&lib, "test.b"), "found, and only now");
+        assert!(finds(&lib, "test.a"), "and the first one did not go away");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// Arm 3, and the reason `reindex` lets go of the handle before it writes rather than after: Windows refuses to
+    /// replace a file this process has open, so a rebuild during a card open fails outright (`os error 5`). Measured
+    /// 2026-12-08; the design depends on it, so it is asserted rather than remembered. Failing loudly is the right
+    /// behaviour -- the wrong one would be reporting a rebuild that did not happen -- and the message has to say
+    /// which of the two things went wrong, so that is checked too.
+    #[test]
+    fn a_held_handle_makes_the_rebuild_fail_and_say_so() {
+        let (root, lib, mods) = fixture("held");
+        package(&mods.join("a.zipmod"), "test.a");
+        reindex(&lib, &mods).expect("the first rebuild");
+        let held = open(&lib).expect("a handle of our own, as a card open in flight has");
+        assert_eq!(held.guid_rows("test.a").len(), 1, "and it answers, so it is a live handle");
+        package(&mods.join("b.zipmod"), "test.b");
+        let failure = reindex(&lib, &mods).expect_err("the file cannot be replaced while that handle is alive");
+        assert!(failure.contains("holding the database open"),
+            "the message names the handle rather than only passing on the operating system's error: {failure}");
+        drop(held);
+        reindex(&lib, &mods).expect("and with the handle gone the same rebuild goes through");
+        assert!(finds(&lib, "test.b"));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// `archive.id` IS the walk position and every query ranks candidates by it, so the rebuild has to lay the rows
+    /// down in exactly the order `build` walked -- sorting them handed a bundle two archives ship to a different one
+    /// and six original-card outfits came out different (2026-11-24). Read back with a denominator, and compared with
+    /// `build`'s own list rather than with a list this test writes down, which would be a second copy of the order.
+    ///
+    /// Which assertion carries which half, because they are not the same thing. `stored == walked` guards the write:
+    /// the rows go down in the order `build` handed over. It cannot guard `build` itself -- it reads the order from
+    /// `build`, so a sort in there sorts both sides and the comparison still holds. That half is carried by the two
+    /// assertions about `sorted`: a sort anywhere on the way makes the fixture's walk order equal its sorted order,
+    /// and `walked != sorted` is what then fails. Checked both ways on 2026-12-08 (sorting `zips` in `build`: with
+    /// four lower-case names nothing fired, with these four it does).
+    #[test]
+    fn the_rebuilt_rows_keep_the_walk_order() {
+        let (root, lib, mods) = fixture("order");
+        // Mixed case on purpose. The directory is enumerated case-insensitively, while sorting the list would be by
+        // byte, which puts every capital first -- so these four names are a tree whose walk order and sorted order
+        // are not the same, and the gate can tell them apart. Four lower-case names cannot: NTFS hands those back in
+        // sorted order already, and a sort inside `build` is then a no-op the gate passes (tried, 2026-12-08).
+        for name in ["m.zipmod", "a.zipmod", "Z.zipmod", "B.zipmod"] {
+            package(&mods.join(name), &format!("test.{}", name.trim_end_matches(".zipmod")));
+        }
+        let walked: Vec<String> = build(&mods).archives;
+        assert_eq!(walked.len(), 4, "four archives walked");
+        let mut sorted = walked.clone();
+        sorted.sort();
+        assert_ne!(walked, sorted, "the fixture is a tree whose walk order is not its sorted order: {walked:?}");
+        let report = reindex(&lib, &mods).expect("rebuilt");
+        assert_eq!(report.archives, walked.len(), "as many rows as archives walked");
+        let db = open(&lib).expect("opened");
+        let conn = db.conn.lock().unwrap();
+        let stored: Vec<String> = conn.prepare("SELECT path FROM archive ORDER BY id").unwrap()
+            .query_map([], |r| r.get::<_, String>(0)).unwrap().filter_map(Result::ok).collect();
+        drop(conn);
+        assert_eq!(stored, walked, "row order is walk order, position for position");
+        assert_ne!(stored, sorted, "and not the sorted order, which is what a sort anywhere on the way would give");
+        drop(db);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// One walk order, in one place. The CLI's `mods-index` and the in-process rebuild answer the same question, and
+    /// the way that could go wrong is quiet: a second body that walks the tree itself and drifts a line at a time,
+    /// while both still look right. The compiler cannot see that, so it is scanned for, with comments stripped --
+    /// this very paragraph names both functions, and a scan that reads its own explanation as the thing it forbids
+    /// is as worthless red as it is green. Denominators first, so a scan that found nothing cannot pass.
+    #[test]
+    fn the_cli_route_and_the_in_process_route_share_one_body() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/oklib.rs");
+        let text = std::fs::read_to_string(&path).expect("oklib.rs");
+        let code: String = text.lines().map(|l| match l.find("//") { Some(i) => &l[..i], None => l })
+            .collect::<Vec<_>>().join("\n");
+        assert!(code.len() > 100_000, "the scan read the file: {} bytes of code", code.len());
+        let body = code.split("fn write_mods_index").nth(1).expect("write_mods_index is still there");
+        let body = &body[..body.find("\npub fn ").unwrap_or(body.len())];
+        assert!(body.contains("modsindex::reindex"), "the CLI command goes through the shared body");
+        for second in ["modsindex::build", "modsindex::write"] {
+            assert!(!body.contains(second),
+                "{second} is called here as well, so there are two walks again: {body}");
+        }
+    }
+}
 
 #[cfg(test)]
 mod migration_resolution_tests {

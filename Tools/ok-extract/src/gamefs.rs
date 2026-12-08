@@ -405,6 +405,25 @@ pub fn fallback_summary() -> (usize, usize) {
 }
 /// Changes whenever the fallback or the overlay does (a key part of memos of the tree it serves).
 pub fn fallback_generation() -> u64 { FALLBACK_GENERATION.load(std::sync::atomic::Ordering::Relaxed) }
+/// Declare that what the fallback can serve has changed, when nothing in this module changed it: the user installed
+/// a mod and asked for the index to be rebuilt (`modsindex::reindex`). Everything keyed on the generation -- the
+/// synthesized tree's walk memo (`mods::collect_zipmods`), `fallback_identity`, the library memos, the index's own
+/// view listing (`modsindex::view`) -- then answers again instead of handing back what it worked out before the mod
+/// was there. It prints, because a generation bump throws work away and a silent one reads like nothing happened.
+pub fn bump_generation(why: &str) {
+    let to = FALLBACK_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    crate::profile::line(format!("OKFS fallback generation -> {to} ({why})"));
+}
+
+/// Whether a replaying gateway would answer reads of this path from the library's records instead of the disk.
+/// `modsindex::reindex` must read the real tree -- seeing a mod installed after the library was built is the whole
+/// point -- and this is the one condition under which it would not: the path lies inside the active library's root,
+/// so `logical` gives it a key and `open_zip`/`zip_memo` hand back the recorded answer. A real installation's
+/// `mods/` is not inside the library, which is what makes an in-process rebuild sound; it is checked rather than
+/// assumed, because that failure would be silent and its result would look right.
+pub fn replay_serves(path: &Path) -> bool {
+    state().filter(|st| st.mode == Mode::Replay).and_then(|st| logical(&st, path)).is_some()
+}
 /// Identity of what the fallback can serve (each archive's path, size and time; the card directory's
 /// archives): part of the cache key of sessions built with it. Worked out once per fallback generation: in-process
 /// memos key on it (MaterialEditor shader registrations, library memos), ~1000 times a card conversion at ~1 ms each

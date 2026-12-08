@@ -3924,11 +3924,12 @@ fn write_mods_index(game: &Path, lib: &Path) -> Result<(), String> {
         println!("OKLIB MODS INDEX skipped: {} is not a directory (an original card's open needs it: rerun with the game)", mods_dir.display());
         return Ok(());
     }
-    let index = crate::modsindex::build(&mods_dir);
-    let (guids, overrides) = crate::modsindex::write(lib, &mods_dir, &index)?;
-    for stale in [".ok_tree_guid_index.bin", ".ok_override_index.tsv"] { let _ = std::fs::remove_file(mods_dir.join(stale)); }
-    println!("OKLIB MODS INDEX {} guids={guids} overrides={overrides} archives={} from {}",
-        crate::modsindex::DB_FILE, index.archives.len(), mods_dir.display());
+    // One body with the in-process rebuild the reader asks for (`modsindex::reindex`): the walk, the atomic write,
+    // the two stale per-installation caches, and dropping what this process remembers. The CLI exits straight after,
+    // so the dropping costs it nothing -- and a second body would be a second place for the walk order to drift.
+    let r = crate::modsindex::reindex(lib, &mods_dir)?;
+    println!("OKLIB MODS INDEX {} guids={} overrides={} archives={} from {}",
+        crate::modsindex::DB_FILE, r.guid_rows, r.override_rows, r.archives, mods_dir.display());
     Ok(())
 }
 
