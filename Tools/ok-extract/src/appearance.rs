@@ -484,6 +484,22 @@ fn export_edited(root:&Path,r:&J,raw:&[u8],output:&Path)->Result<J,String>{
    // independent contexts must never restore one another's environment.
    static EXPORT_LOCK:std::sync::Mutex<()>=std::sync::Mutex::new(());
    let _export=EXPORT_LOCK.lock().map_err(|_|"appearance export lock poisoned".to_string())?;
+   // `raw_card`: write the patched card exactly as it is -- strip nothing, build no preview snapshot. OK Studio's
+   // work card for a character with appearance edits (Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md §E.1a): the scene
+   // keeps pointing at the person's own card and carries the edits as ops, and the build applies them to a throwaway
+   // card it opens instead. The branch below is the reader's SAVE path, which strips the OK chunks so the card can be
+   // made again (`ok_okcard_make`) -- measured 2026-12-08 on C001 with one accessory parent edit: stripping and
+   // remaking costs 16.2 s, grows the card 51.8 -> 71.3 MB, breaks the size rule (137.7%) and **drops the two
+   // accessories whose zipmods this machine lacks**, because the pack it threw away was what carried them. Writing
+   // the patched bytes as they are costs 0.30 s and loses nothing: the patch keeps every PNG chunk before IEND
+   // (only a legacy `okPv` snapshot is dropped), so an OK card stays one -- pack, tree answers and `okId` included.
+   // Its recorded session digest (`okLb`) goes stale by construction, and nothing on the open path reads it (only
+   // `--oklib okcard-check` and a test do), so a work card must never be saved as the person's card.
+   if r["raw_card"]==true {
+       fs::write(output,raw).map_err(|e|e.to_string())?;
+       return Ok(json!({"valid":true,"output":output,"raw_card":true,"bytes":raw.len(),
+           "ok_card":crate::oklib::png_has_chunk(raw,crate::oklib::CARD_CHUNK)}));
+   }
    // An OK card is edited as the original card data it carries: the preview opens it from the OK base library plus the
    // installation's zipmods (no legacy okPv snapshot is built), and saving makes it an OK card again (ok_okcard_make).
    if crate::oklib::png_has_chunk(raw,crate::oklib::CARD_CHUNK)&&crate::oklib::configured_library().is_some(){
@@ -673,6 +689,119 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
 
 #[cfg(test)]mod tests{
  use super::*;
+ /// **OK Studio's work card: the patched card written as it is keeps the whole OK card.** The scene points at the
+ /// person's own card and carries their accessory edits as ops; the build applies the ops to a throwaway card and
+ /// opens that (§E.1a). This pins the premise the whole shape rests on -- that patching the card's blocks leaves
+ /// every OK chunk in place, so no conversion is needed and nothing the pack carried is lost. The alternative the
+ /// plan first wrote down (strip the OK chunks, then make the card again) was measured on this same card and this
+ /// same edit on 2026-12-08: **16.2 s instead of 0.30 s, and two accessories gone**, because the pack it stripped
+ /// was what held the zipmods this machine lacks.
+ ///
+ /// It needs no base library: the `raw_card` branch returns before the one that asks for one, which is itself the
+ /// point -- a work card is written on a machine with no game folder and no split pack as well.
+ ///
+ /// Which assertion guards which half: `written == raw` guards the product branch (arm 2026-12-08: write
+ /// `strip_ok_chunks(raw)` there and it fires). The `ok_card` report field and the three per-chunk assertions
+ /// guard the premise instead -- that patching the blocks keeps the OK chunks (arm: strip the test's own input
+ /// and `ok_card` fires first; the three per-chunk ones sit behind it and would catch a partial loss, which no
+ /// arm here constructs). Neither guards the other.
+ ///
+ /// Each assertion carries its own liveness, because this test has two ways of passing while measuring nothing: an
+ /// edit that changes no value (so `parentKey` reads the same before and after and the card would be identical
+ /// whatever `raw_card` did), and a card that is not an OK card (so "the chunks survive" is a statement about
+ /// chunks that were never there). Both are asserted, with the values printed.
+ #[test]
+ fn the_studio_work_card_keeps_the_ok_card_whole(){
+  let base=c001();
+  let original=crate::gamefs::read(&base).unwrap();
+  // Liveness of the fixture: it IS an OK card, so "the chunks survive" is about chunks that exist.
+  assert!(crate::oklib::png_has_chunk(&original,crate::oklib::CARD_CHUNK),"C001 is not an OK card; this test would be about chunks that are not there");
+  assert!(crate::oklib::png_has_chunk(&original,crate::oklib::PACK_CHUNK),"C001 carries no pack");
+  let identity=crate::oklib::card_identity(&original).expect("C001 has an identity");
+  let key="accessory.parts.0.parentKey";
+  let before=properties::catalog_properties(&original,0).unwrap().into_iter()
+   .find(|p|p["key"]==key).expect("C001 has accessory slot 0").get("value").cloned().unwrap_or(J::Null);
+  // Liveness of the edit: the value it sets is not the value that is there.
+  let want="a_n_hand_L";
+  assert_ne!(before.as_str(),Some(want),"the edit sets the value the card already has, so nothing would move");
+  let blocks=blocks_from_card(&original).unwrap();
+  let whole=write_blocks(&original,blocks).unwrap();
+  let raw=properties::patch_properties(&whole,0,&[json!({"key":key,"value":want})]).unwrap();
+  let dir=Path::new(crate::test_support::project_path!("")).join("Saved/Tests/StudioWorkCard")
+   .join(format!("{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+  fs::create_dir_all(&dir).unwrap();
+  let output=dir.join("work.png");
+  let request=json!({"action":"properties_apply","card":base,"outfit":0,"raw_card":true});
+  let report=export_edited(Path::new("X:/NoGame"),&request,&raw,&output).unwrap();
+  assert_eq!(report["raw_card"],json!(true));
+  assert_eq!(report["ok_card"],json!(true),"the work card is not an OK card any more");
+  let written=std::fs::read(&output).unwrap();
+  assert_eq!(written,raw,"the work card is not the patched bytes");
+  // The three that decide whether it opens from its own data: the library record, the pack, and the identity.
+  for (name,chunk) in [("okLb",crate::oklib::CARD_CHUNK),("okLc",crate::oklib::PACK_CHUNK),("okId",crate::oklib::IDENTITY_CHUNK)] {
+   assert!(crate::oklib::png_has_chunk(&written,chunk),"the work card lost {name}");
+  }
+  assert_eq!(crate::oklib::card_identity(&written).as_deref(),Some(identity.as_str()),"the work card is a different character");
+  let after=properties::catalog_properties(&written,0).unwrap().into_iter()
+   .find(|p|p["key"]==key).unwrap().get("value").cloned().unwrap_or(J::Null);
+  assert_eq!(after.as_str(),Some(want),"the edit is not in the work card");
+  println!("STUDIO WORK CARD key={key} before={before} after={after} original_bytes={} work_bytes={} identity={identity} valid=1",
+   original.len(),written.len());
+  let _=std::fs::remove_dir_all(&dir);
+ }
+ /// Does an accessory-parent edit reach the model an OK card opens? A diagnostic, not a gate. Set
+ /// `OK_DIAG_WORK_CARD` to the work card the studio wrote (or any patched copy) and it prints, for both it and
+ /// C001, every accessory part with its `parent_bone` and the centroid of its vertices. 2026-12-08: the Studio
+ /// oracle edited slot 0 (worn: `type_id=122 id=28 parent="a_n_headside"`) and no part moved more than 0.53 cm,
+ /// with every one of the 83 parts in the comparison -- so either the edit does not reach the opened model, or
+ /// the placement an OK card replays was baked when the card was made. This read is what separates those.
+ #[test]
+ #[ignore="diagnostic: needs OK_DIAG_WORK_CARD"]
+ fn diag_accessory_parent_reaches_the_model(){
+  let Ok(work)=std::env::var("OK_DIAG_WORK_CARD") else {eprintln!("DIAGSKIP set OK_DIAG_WORK_CARD");return;};
+  for (label,path) in [("own",c001()),("work",std::path::PathBuf::from(&work))]{
+   // The door the reader uses for an OK card (ffi.rs session_open): root_for_card maps a game root that is
+   // not there onto the base library, then session::open. `portable::load_outfit` is the legacy okPv door and
+   // errors with "PNG has no portable snapshot" on an OK card -- a wrong door, not a broken card.
+   // The studio opens through ok_session_open_status, which wraps the open in a clothes-state scope (all nine
+   // states zero) -- the one structural difference left between this read and the studio's, now that the actor,
+   // the wait, the card, the hair deck and the slot are all ruled out. OK_DIAG_STATES=1 puts this read in the
+   // same scope, so the two doors differ in nothing else.
+   let _states=std::env::var("OK_DIAG_STATES").is_ok().then(||crate::unity::request_clothes_states([0;9]));
+   let root=crate::oklib::root_for_card(std::path::Path::new("X:/NoGame"),Some(&path));
+   let s=crate::session::open(&root,Some(&path),0).unwrap();
+   let mut accs=0;
+   for part in s.parts.iter(){
+    if part.role!="accessory" {continue;}
+    accs+=1;
+    let n=part.positions.len().max(1) as f64;
+    let mut c=[0f64;3];
+    for v in &part.positions {for k in 0..3 {c[k]+=f64::from(v[k]);}}
+    let m=part.rest_positions.len().max(1) as f64;
+    let mut r=[0f64;3];
+    for v in &part.rest_positions {for k in 0..3 {r[k]+=f64::from(v[k]);}}
+    eprintln!("DIAGPART {label} name={} parent={:?} verts={} centroid=({:.3},{:.3},{:.3}) rest=({:.3},{:.3},{:.3})",
+     part.name,part.parent_bone,part.positions.len(),c[0]/n,c[1]/n,c[2]/n,r[0]/m,r[1]/m,r[2]/m);
+   }
+   eprintln!("DIAGPARTS {label} parts={} accessory={}",s.parts.len(),accs);
+  }
+ }
+ /// Which accessory slots C001 outfit 0 actually wears, and what each one hangs from. A diagnostic, not a gate:
+ /// the `properties` report lists an editable row for every slot (51 of them) whether or not it is worn, and it
+ /// carries no `type`, so "slot 0 has a parentKey" does not say an accessory is there. `type_id == 120` is none
+ /// (`appearance.rs:277` writes 120 to clear a slot). 2026-12-08: the Studio oracle edited slot 0 and nothing in
+ /// the opened character moved; this read says whether that slot is worn at all -- the input, before the pipeline.
+ #[test]
+ #[ignore="diagnostic: prints C001's worn accessory slots"]
+ fn diag_c001_worn_accessory_slots(){
+  let info=crate::card::parse_card(&c001()).unwrap();
+  let mut worn=0;
+  for (i,a) in info.accessory.iter().enumerate(){
+   if a.type_id!=120 {worn+=1;}
+   eprintln!("ACCSLOT {i} type_id={} id={} parent={:?} worn={}",a.type_id,a.id,a.parent_key,a.type_id!=120);
+  }
+  eprintln!("ACCSLOTS slots={} worn={}",info.accessory.len(),worn);
+ }
  fn c001()->std::path::PathBuf{Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/CharacterCards/CrowdAPNG/C001.png")}
  /// **The card layer's denominator for `N_move2`, and the fixture for its end-to-end check.** The library
  /// layer is known (2026-11-19: 84 prefabs / 24 bundles hold `n_move2`, an upper bound on "should be true

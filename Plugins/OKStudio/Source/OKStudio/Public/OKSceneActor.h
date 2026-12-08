@@ -53,6 +53,10 @@ public:
 
 	/** Whether some document objects are not built yet (a large scene being built over several frames). */
 	bool HasPendingBuilds() const { return bBuildsPending; }
+	/** Of the prepared characters, those whose worker has not finished. Public beside HasPendingBuilds because
+	 *  waiting for a character to be rebuilt needs BOTH: that flag does not cover a session still opening on a
+	 *  worker, so a wait on it alone returns while the old character is still the one in the scene. */
+	int32 OpeningCharacters() const;
 	/** Builds map No over the next frames, hidden, with the shown map still up; SyncMap then shows it at once (U258). */
 	void PrepareMap(int32 No);
 	/** A slice of that; true when the map is ready for Document->Map. */
@@ -406,8 +410,6 @@ private:
 	/** Objects one Sync may build (ok.Studio.BuildsPerFrame; 0 keeps BuildsPerFrame) and how long it may take. */
 	static int32 ObjectBuildBudget();
 	static double BuildSliceSeconds();
-	/** Of the prepared characters, those whose worker has not finished. */
-	int32 OpeningCharacters() const;
 	/** An item whose session opens on a worker while the frames build the ones already open (F-sceneload: 634 items
 	 *  cost a 21-character scene 9 of its 37 seconds in OpenOkModelFk on the game thread). */
 	struct FPreparedItem;

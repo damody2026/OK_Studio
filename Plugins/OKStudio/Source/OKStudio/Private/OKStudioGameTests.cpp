@@ -1057,6 +1057,160 @@ void UOKStudioGame::RunSelfTest(bool bExit)
 		Document->NotifyChanged();
 		SyncNow();
 	}
+	// Appearance edits (E1, Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md §E.1a): the scene points at her own card and
+	// carries the edits; the build applies them to a throwaway work card and opens that. This is the only gate with
+	// the character actually standing there -- the offline ones hold the plumbing (the field is part of the rebuild
+	// state, it survives the scene, every open goes through the work card), and none of them can say the accessory
+	// moved.
+	//
+	// C001, slot 0, parent `a_n_headside` -> `a_n_hand_L`: read off the card on 2026-12-08, so the edit is known to
+	// change a value that is there (an edit that set the value the card already has would move nothing and this step
+	// would pass while measuring nothing). The accessory's placement is baked into its vertices
+	// (placement.rs `snap_under_parent`), so a part's centroid is what moves.
+	Step(TEXT("appearance ops"));
+	{
+		const int32 E = Add(EOKSceneObjectKind::Character);
+		Document->Find(E)->Character.Card = TEXT("Content/CharacterCards/CrowdAPNG/C001.png");
+		Document->NotifyChanged();
+		SyncNow();
+		auto Centroids = [&](TMap<FString, FVector>& Out, int32& OutParts)
+		{
+			Out.Reset();
+			OutParts = 0;
+			TMap<FString, int32> Repeats;
+			const AKKPreviewActor* P = SceneActor->PreviewOf(E);
+			// Identity before geometry: if the three snapshots are the same actor, the comparison is one actor against
+			// itself and every "same" below is vacuous. 2026-12-08: the wait is satisfied (settle 1.99 s) and the work
+			// card is what the open reads, yet nothing moved -- so what this line answers is whether the rebuilt
+			// character is the one being measured at all.
+			UE_LOG(LogTemp, Display, TEXT("OK studio appearance ops snapshot actor=%llu name=%s"),
+				(unsigned long long)(UPTRINT)P, P ? *P->GetName() : TEXT("(none)"));
+			for (int32 Part = 0; P && Part < P->Session.PartCount(); ++Part)
+			{
+				OkMeshView V;
+				if (!P->Session.PartAt(Part, V) || !V.positions || V.n_verts <= 0) continue;
+				FVector Sum(0.);
+				for (int32 I = 0; I < V.n_verts; ++I) Sum += FVector(V.positions[I * 3], V.positions[I * 3 + 1], V.positions[I * 3 + 2]);
+				// One name can be two parts (the same mesh in two slots), so the key carries which occurrence this
+				// is. Keying by name alone dropped 31 of 83 parts on C001 -- and the edited accessory can be one of
+				// them, so "nothing moved" would be the instrument, not the character (2026-12-08). Compared is
+				// asserted equal to the part count below, which is what keeps that hole shut.
+				const FString Name = FString::Printf(TEXT("%s|%s"), UTF8_TO_TCHAR(V.role ? V.role : ""), UTF8_TO_TCHAR(V.name ? V.name : ""));
+				int32& Seen = Repeats.FindOrAdd(Name);
+				// OkMeshView.positions are the Rust session's vertices, and those are in METRES (Unity units), not UE
+				// centimetres: offline the same work card moves this very part 0.515 m, and this instrument printed
+				// "0.528 cm" for it -- the same number with a wrong unit on it, which read as "nothing moved" against a
+				// 10 cm threshold and cost five runs (2026-12-08). Converted here, once, so every number below is cm.
+				Out.Add(FString::Printf(TEXT("%s|#%d"), *Name, Seen++), Sum / double(V.n_verts) * 100.);
+				++OutParts;
+			}
+		};
+		// SyncNow() loops while HasPendingBuilds() (bSyncBuildsAll is on here), and that flag does not cover a
+		// character whose session is still opening on a worker -- a work card costs ~8 s to open, so the snapshot
+		// below would read the OLD session and every part would sit still. 2026-12-08: that is exactly what it did,
+		// and offline the same work card moves the edited accessory 51.5 cm, so "nothing moved" was this wait, not
+		// the pipeline. Settle means both: no worker still opening, and no build left.
+		auto Settle = [&]() -> double
+		{
+			const double Start = FPlatformTime::Seconds();
+			for (int32 Round = 0; Round < 6000; ++Round)
+			{
+				SyncNow();
+				if (SceneActor && SceneActor->OpeningCharacters() == 0 && !SceneActor->HasPendingBuilds()) break;
+				FPlatformProcess::Sleep(.01f);
+			}
+			return FPlatformTime::Seconds() - Start;
+		};
+		TMap<FString, FVector> Before, After;
+		int32 BeforeParts = 0, AfterParts = 0;
+		const double SettleOwn = Settle();
+		Centroids(Before, BeforeParts);
+		Document->Find(E)->Character.AppearanceOps = TEXT("[{\"key\":\"accessory.parts.0.parentKey\",\"value\":\"a_n_hand_L\"}]");
+		Document->NotifyChanged();
+		const double SettleWork = Settle();
+		Centroids(After, AfterParts);
+		// Both sides have parts, and the same ones: an empty or disjoint comparison is the way this step passes
+		// while measuring nothing, and it is also what a failed work card looks like (she would not open at all).
+		int32 Compared = 0;
+		double Worst = 0.;
+		FString WorstName;
+		TMap<FString, double> Delta;
+		for (const TPair<FString, FVector>& Row : Before)
+		{
+			const FVector* Now = After.Find(Row.Key);
+			if (!Now) continue;
+			++Compared;
+			const double D = FVector::Dist(Row.Value, *Now);
+			Delta.Add(Row.Key, D);
+			if (D > Worst) { Worst = D; WorstName = Row.Key; }
+		}
+		// Whatever the verdict, name the five biggest movers: a bare "0 moved" says nothing about which parts
+		// were even in the comparison, and that is what cost a whole run on 2026-12-08.
+		{
+			TArray<TPair<FString, double>> Dist;
+			for (const TPair<FString, FVector>& Row : Before)
+				if (const FVector* Now = After.Find(Row.Key)) Dist.Add({ Row.Key, FVector::Dist(Row.Value, *Now) });
+			Dist.Sort([](const TPair<FString, double>& A, const TPair<FString, double>& B) { return A.Value > B.Value; });
+			for (int32 I = 0; I < Dist.Num() && I < 5; ++I)
+				UE_LOG(LogTemp, Display, TEXT("OK studio appearance ops mover %d: %s %.3f cm"), I, *Dist[I].Key, Dist[I].Value);
+		}
+		// The settle time is a guard, not proof of a rebuild: it only says this comparison was not taken instantly,
+		// which is how the wait hole produced a vacuous pass (the same actor compared with itself). What proves the
+		// rebuild carried the edit is the movement below, and the "appearance ops applied" line in the log. Naming
+		// it after what it measures and not after what the step claims is the point (2026-12-08).
+		UE_LOG(LogTemp, Display, TEXT("OK studio appearance ops settle own=%.2f s work=%.2f s"), SettleOwn, SettleWork);
+		Check(SettleWork > .2, FString::Printf(TEXT("the comparison waited for something (settle %.2f s, hers %.2f s; a settle near zero makes the two snapshots the same actor)"), SettleWork, SettleOwn));
+		Check(BeforeParts > 0 && AfterParts > 0, FString::Printf(TEXT("the character opens with and without appearance edits (%d -> %d parts)"), BeforeParts, AfterParts));
+		Check(Compared == BeforeParts && BeforeParts == AfterParts, FString::Printf(TEXT("every part is on both sides (%d compared of %d / %d)"), Compared, BeforeParts, AfterParts));
+		Check(SceneActor->Errors.Num() == 0, FString::Printf(TEXT("no object errors with appearance edits (%d)"), SceneActor->Errors.Num()));
+		// Back to her own card: the path that must be the one it was before this field existed.
+		Document->Find(E)->Character.AppearanceOps.Reset();
+		Document->NotifyChanged();
+		const double SettleBack = Settle();
+		UE_LOG(LogTemp, Display, TEXT("OK studio appearance ops settle back=%.2f s"), SettleBack);
+		TMap<FString, FVector> Reverted;
+		int32 RevertedParts = 0;
+		Centroids(Reverted, RevertedParts);
+		// Before and Reverted are two opens of HER OWN card, so the largest distance between them is this
+		// measurement's noise floor -- rebuilding the same card does not give the same vertices to the micron
+		// (dynamic bone starts where it starts). A 0.01 cm threshold here read 18 of 83 parts as "different" and
+		// that red was the threshold, not the character (2026-12-08). The floor is measured, reported, and used.
+		//
+		// And the floor HAS ITS OWN SPREAD: two runs of this same step measured 0.13 cm and 2.43 cm, a factor of
+		// 19, because it is hair with dynamic bone. So nothing here puts an absolute bound on the floor either --
+		// one reading of a noisy quantity cannot bound it, which is the same mistake one level down. Everything
+		// below is a RATIO to the measured floor, and the gate for "this part moved" is derived from it too.
+		int32 Compared2 = 0;
+		double Floor = 0.;
+		FString FloorName;
+		for (const TPair<FString, FVector>& Row : Before)
+			if (const FVector* Now = Reverted.Find(Row.Key))
+			{
+				++Compared2;
+				const double D = FVector::Dist(Row.Value, *Now);
+				if (D > Floor) { Floor = D; FloorName = Row.Key; }
+			}
+		UE_LOG(LogTemp, Display, TEXT("OK studio appearance ops noise floor %.4f cm on %s (%d parts, two opens of her own card)"), Floor, *FloorName, Compared2);
+		// The gate sits between the two measured quantities -- the geometric mean of this run's floor and this
+		// run's largest movement -- so there is no constant to pick at all. A fixed multiple of the floor is not
+		// good enough: 10x the floor was 27.6 cm against an edit of 53.0 cm, only 1.9x of headroom, and the floor
+		// has ranged over an order of magnitude between runs (0.13 to 2.76 cm on 2026-12-08), so one noisier
+		// rebuild would have put a fixed multiple of it ABOVE the edit, and this cell would have gone red for
+		// the threshold a third time. The geometric mean cannot do that: it is below Worst whenever Worst
+		// exceeds the floor at all. What carries the claim
+		// is the separation itself, asserted on its own below (the edit clears drift by an order of magnitude).
+		const double Gate = FMath::Sqrt(FMath::Max(Floor, KINDA_SMALL_NUMBER) * Worst);
+		int32 Moved = 0, MovedBody = 0;
+		for (const TPair<FString, double>& Row : Delta)
+			if (Row.Value > Gate) { ++Moved; if (Row.Key.StartsWith(TEXT("body|")) || Row.Key.StartsWith(TEXT("head|"))) ++MovedBody; }
+		Check(Compared2 == BeforeParts, FString::Printf(TEXT("clearing the edits compares every part (%d of %d; worst %.4f cm on %s)"), Compared2, BeforeParts, Floor, *FloorName));
+		Check(Moved >= 1, FString::Printf(TEXT("the edited accessory moved (%d of %d parts past %.2f cm, the mean of floor %.2f and worst %.1f; worst on %s)"), Moved, Compared, Gate, Floor, Worst, *WorstName));
+		Check(MovedBody == 0, FString::Printf(TEXT("and nothing else did: %d body or head part(s) moved"), MovedBody));
+		Check(Worst > 10. * Floor, FString::Printf(TEXT("and clearing the edits goes back to her own card: the residue is %.1fx below the edit (worst %.3f cm vs floor %.4f cm over %d parts)"), Floor > 0. ? Worst / Floor : 0., Worst, Floor, Compared2));
+		Document->RemoveObject(E);
+		Document->NotifyChanged();
+		SyncNow();
+	}
 	// Undo history: each committed change is one step; undo restores the document, redo brings it back, and a new change
 	// drops the redo steps.
 	Step(TEXT("undo"));

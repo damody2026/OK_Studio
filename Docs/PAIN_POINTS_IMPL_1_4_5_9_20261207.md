@@ -584,6 +584,274 @@ SQLite 的 handle 一活着，整次重建就以「存取被拒」结束 —— 
   `appearance` 的写入对 OK 卡成不成立 —— **未读**。读卡器那边是对原作卡与 OK 卡都做
   （`bIndependentCards` 两条路都走），但工作室这一侧没有人验过。**E1 的第一个量测就验它。**
 
+### E.1a E1 落地（2026-12-08）：**§E.2 的「剥掉再封回去」是错的，量下去它慢 54 倍而且会掉件**
+
+**范围**：`Tools/ok-extract/src/appearance.rs`（一个可选的请求栏位 ＋ 一条守门）、
+`Plugins/OKStudio`（栏位、重建键、两个开卡处、两处文档层的复制、四条守门）。
+**UI 一行都没动**（E2）；**VNGE 的 patch 语言也没动**，理由见下。
+
+#### 一、§E.2 第 2 步照字面做，量出来是另一回事
+
+计划写的是「`AppearanceOps` 非空 ⇒ 先用 `AppearanceRequest` 把原卡 ＋ ops 套成一张暂存卡，再开它」，
+而 §H.4 把那一步定成「`export_edited` → `ok_okcard_make`」（剥掉 ok 区块、再封回去）。
+**拿 C001 ＋ 一笔 `accessory.parts.0.parentKey = a_n_hand_L` 实测**（`OK_BASE_LIBRARY` 指基础库，游戏根 `X:/NoGame`）：
+
+| 步骤 | 耗时 | 结果 |
+|---|---|---|
+| `properties_apply`（套 ops ＋ 剥 ok 区块） | **0.30 s** | 78,636,898 → **51,772,934** bytes（剥掉约 26.9 MB 的 pack） |
+| `--oklib card`（再封回去） | **15.5 s**（整趟 16.2 s） | 51.8 MB → **71,303,765** bytes；**`parts=81`** |
+
+而那一趟自己印出来的三行，比耗时要紧：
+
+```
+converted without 2 part(s) whose zipmods this machine lacks: [nep] hibari stuff v1.0 | [nep] klee stuff v1.0
+OKCARD size OK card is 137.7% of the original card plus its zipmods (limit 100%)
+OKCARD missing part=accessory cat=124 id=28720103 guid=com.nep.hibaristuff ... why=its archive is not on this machine
+```
+
+⇒ **剥掉 pack 之后再封，封得到的只有「这台机器 ＋ 库」有的东西** ——
+而那两个饰品的资料本来就在卡自己的 `okLc` 里，**是被剥掉的那一半带着的**。
+**OK 卡存在的理由正是这件事**（自足、不依赖安装），所以这条路对 OK 卡**按构造会掉件**：
+改一个饰品的挂点，会让另外两个饰品消失。
+而体积规则不通过 ⇒ CLI 以非零结束，**档案照样写出去了**（`:4040` 先写、`:4046` 才算规则
+—— 帐上「做了然后回非零」那一条）。
+
+**这不是那一刀的缺陷，是那条路的性质。** 读卡器的**存档**路径就是这样做的（`OKGalleryWidget.cpp:1991`），
+在那里是合理的：人按了存档、而且他那台机器装着那些 mod。**Studio 的建角色路径不是。**
+
+#### 二、正确的那一刀：**什么都不要剥**（`raw_card`）
+
+而这个premise**不必再跑任何东西就能从上面那一趟读出来**：`export_edited` 的 OK 卡分支
+问的是 `png_has_chunk(raw, CARD_CHUNK)`，而 `raw` **是 `patch_properties` 的输出** ——
+那一趟走进了那个分支（报告 `ok_card_source:true`），而剥掉之后少了 26.9 MB
+⇒ **套完 ops 的位元仍然带着 `okLb` 与 `okLc`**。
+原因在 `write_blocks`：它留着 `original[..iend+12]`（IEND 之前的每一个 PNG chunk），只拿掉 legacy 的 `okPv` 快照。
+
+所以 `appearance` 多一个可选栏位 **`raw_card`**：套完 ops 就**原样写出去**，不剥、不建预览快照。
+它放在 OK 卡那个分支**之前**，所以：
+- OK 卡**还是 OK 卡**（pack、目录答案、`okId` 都在）⇒ 开卡自足，一件都不少；
+- 原作卡**还是原作卡** ⇒ Studio 照它今天开原作卡的方式开它；
+- **不要 `resources`**（`Content/IndependentResources/v1`，4.8 GB，套件不带 —— §H.4 记过）。
+
+**而 `okId` 原样留着是对的，不是偷懒**：`okId` 是一个**带过来的标签**，不是内容的摘要
+（`oklib.rs:918-930`：`card_identity` 读它，`keep_identity` 带它），
+所以工作卡**是同一个角色** —— 名字、存档、语音都对得上。
+`--oklib card` 那条路会给一张**新 okId** 的卡（AGENTS.md 记过那是什么代价），
+这正好**再一次加强** §E.2 已经裁好的「存 ops、不存改好的卡」。
+
+**而它有一个按构造的代价，要写下来**：工作卡录在 `okLb` 里的那个 session digest
+**成了旧的**（它描述的是改之前那次开卡）。读下去 —— 读那一笔的只有
+`--oklib okcard-check` 与 `oklib.rs:5390` 的一条测试，**开卡路径一行都不读**
+⇒ 工作卡开得了，而 **`okcard-check` 的 digest 比对对工作卡不是一道可用的守门**
+（它会对一张正确的工作卡报不符）。**那也是「工作卡绝对不能存成使用者的卡」的第三个理由。**
+
+#### 三、UE 那一半
+
+- `FOKSceneCharacter::AppearanceOps`（`FString`，一个 JSON 阵列）＋ 进 `SameState()`
+  ＋ 进 `PrepareKey`（**放雜湊，不放全文** —— 那个键会被印进 log、也当快取键用）。
+- `OKSceneActor.cpp` 一个 `CardToOpen(ObjectId, C, OutError)`：空就回她自己的卡（**什么都不读、不写**），
+  非空就套 ops 写一张工作卡。元素带 `"op"` 的进 `ops`、其余进 `edits`
+  （ok-extract 会把 action 展开、并让 staged 的栏位赢；把 action 当 edit 送只会得到「找不到可編輯欄位」）。
+- **开卡处是「数出来的两个」，不是记得的**：`Session.Open(FString()` 在
+  `OKSceneActor.cpp` 只有两处 —— 预取那条 worker（`StartCharacterOpen`）与同步的 `Build`；
+  `OKControl.cpp` 的 `S.Open(...)` 是连接埠，`OKStoryPlayer` 只解析路径。两处都接上。
+- **工作卡在 worker 上做**，不在 game thread（它是「开在画面之前」那条路）。
+- 档名 `Saved/OKStudio/AppearanceWork/<物件 id>-<雜湊>.png`：
+  **按物件 id**，所以两个带同一组编辑的角色不会共用一个档（一个 worker 删掉另一个正在读的）；
+  **写之前先删掉这个物件的旧工作卡**（调一个饰品会每改一次就换一个键，而每个档是一张卡的大小，
+  C001 是 78 MB），而且 `export_edited` 本来就拒绝写到一个已经存在的输出上，所以那一删不是可选的。
+- **不重用**（同一个键也重写）：套一次 0.30 s，而「開卡不做每張卡的快取」是硬规定。
+  不重用就没有旧答案这一类，也没有那条规矩的问题。
+- `DropPrepared` 在 `Opening.Wait()` **之后**删它（worker 可能还在读）。
+
+**MCP 那一半是免费的，而我差点去加一个动作**：`studio_patch` 走的是
+`FJsonObjectConverter::UStructToJsonObject` / `JsonObjectToUStruct`（`OKStudioControl.cpp:296-306`）
+—— **整个 USTRUCT 的反射** ⇒ 一个 `UPROPERTY` 的 `FString` 已经读得到也改得到：
+
+```
+studio_patch {"id":7,"fields":{"Character":{"AppearanceOps":"[{\"key\":\"accessory.parts.0.parentKey\",\"value\":\"a_n_hand_L\"}]"}}}
+```
+
+（JSON 字串里装 JSON，难看而不必新增任何东西；`studio_inspect` 读得回来。）
+场景存读也是反射（`OKSceneDocument.cpp:273` 的 `UStructToJsonObject`）⇒ 也是免费的，而守门照样断言它。
+—— **「报『我们缺某个机制』之前，先读我们是不是已经有一个」第 N 次付钱。**
+
+#### 四、文档层的复制：两处接上，而 VNGE 的 patch 语言**刻意不接**
+
+- `OKStudioVnge.cpp:2604`（`BatchReplaceCharacterCards`）：**清掉**。
+  ops 指名的是**这张卡**的饰品栏与栏位，新卡的 slot 3 不是她的那一个
+  ⇒ 带过去只会「找不到可編輯欄位」或者落在别的东西上。**出声清掉，不是静静带走。**
+- `OKStudioVnge.cpp:2779`（`PasteCharacterStatus`）：**带过去**，和 `AccessoriesShown` 同一个条件
+  （`!Mask.bKeepAccessories`）—— 留着这个角色的饰品，就是留着移动它、给它上色的那几笔编辑。
+- **不接的那一族，附理由**：VNGE patch（`:291`、`:434` 的两个 JSON 解析，`:1353` 套用，`:1508` 擷取）
+  —— 一个时间轴关键帧改外观会在动画中途重建角色，**那是产品决定，不是接线**；
+  而 `OKSceneDocument.cpp:666` 那个手写的 `KeyedState` **本来就不含 `AccessoriesShown`**
+  ⇒ 这个栏位待在它该待的那一群里。守门的注解逐字写了这一段，不是留白。
+
+#### 五、守门四道（三道源码／状态，一道 Rust），反面臂五条，每一条都真的跑过并读了输出
+
+| 守门 | 它名义上那件事 | 反面臂 | 原文 |
+|---|---|---|---|
+| `appearance::tests::the_studio_work_card_keeps_the_ok_card_whole` | 套完 ops 的位元原样写出去 ⇒ 还是一张完整的 OK 卡、同一个 `okId`、编辑在里面 | 产品那一支改写 `strip_ok_chunks(raw)` | FAILED `the work card is not the patched bytes` |
+| 同上（premise 那一半） | `patch_properties` 不会掉 ok chunk | 把测试自己的输入剥掉 | FAILED `the work card is not an OK card any more` |
+| `Studio.AppearanceOpsIsPartOfTheState` | 编辑是会让她重建的状态 | 从 `SameState` 拿掉那一项 | FAILED `Expected 'an appearance edit is a different state' to be false` |
+| `Studio.AppearanceOpsReachesEveryOpen` | 两个开卡处都走工作卡（**带分母**：`opens=2 through=3`） | 同步那一处改回 `CardPath` | FAILED `expected 3, but it was 2` |
+| `Studio.AppearanceOpsIsNamedAtEveryCopy` | 两处文档层的复制各自说了它怎么办 | 拿掉 `AppearanceOps.Reset()` | FAILED，两条断言一起响 |
+| `Studio.AppearanceOpsSurvivesTheScene` | 场景文字里有它、读回来逐字相同 | （见下，它的分母是另一条） | `chars=1 json=3767 ops=114` |
+
+**而这一套差点整个是空洞的，抓到它的是印出来的那个数字。**
+三道源码扫描用一个 `OKFunctionBody` 取函式本体，而第一版的终止符写成 `"\n}\n"` ——
+**这几个档是 CRLF，那个样式一个都不匹配** ⇒ 本体一路跑到档尾
+⇒ 一个「这个函式里有没有提到 X」的断言，变成「这个档里有没有提到 X」。
+第一趟是**绿的**，而它印出 **`key=145465`**（`PrepareKey` 的「本体」145,465 字元，整个档 170,962）。
+修法：终止符四种都试（CRLF／LF × 第 0 栏／缩一个 tab），**而且每一个呼叫点都断言本体长度对档长的比例**
+（`key < code/8`、两个 VNGE 本体 `< code/20`）。
+**第四条反面臂**（把 `End = At` 那一行拿掉 ⇒ 本体又跑到档尾）印的正是
+`and it is one function, not the rest of the file (145465 of 170962)` ⇒ 那个分母真的抓得到它。
+⇒ **帐上「一个按某一种实作拼出来的锚点」那一条，这次的形状是「锚点按错的行尾惯例拼」**，
+而唯一会响的是**把本体长度连同档长一起印出来**。
+
+**两条反面臂的还原失败了，而我是看 `git diff` 才发现的**：臂 A 与臂 C 的还原锚点是 `;` 与空字串
+（我的 `arm.py` 用「把 new 换回 old」还原）⇒ 分别数到 544 与 115,254 个命中、**拒绝套用**。
+工具大声说了（`NOT APPLIED`），而若它静静换掉第一个命中，树上会留下一个被改坏的 `SameState`。
+⇒ **一个「套用／还原」的臂，还原那一侧的锚点要和套用那一侧一样独特**；
+而最后那一趟的正面必须在**还原之后**重跑（已做：两个目标各 58／54 action(s) ＋ Link，四条全绿）。
+
+**第五条臂（E）第一次是绿的，而它绿的理由是第四种**：那条断言是 `Drop < Write`
+（`OKStudioAppearanceOpsTest.cpp:149`），而第一版的臂把 `DropAppearanceWork(ObjectId);`
+搬到**紧接在 `SaveStringToFile` 那一行之前** ⇒ `Drop < Write` 照样成立
+⇒ **那个扰动沿路到被断言的那个性质，权重是零**。
+编辑套上了（印了 `removals=1 insertions=1`）、编得过、断言也有牙 —— 它不是
+「斷言沒牙」、不是「我那个编辑没套上」、也不是「臂编不过」，是**第四种：扰动按构造看不见**。
+⇒ **一条顺序断言的反面臂，扰动必须跨过那个顺序**：在满足区内搬动它什么都不验。
+改成搬到 `AppearanceRequest(` 那一行**之前**（即 write **之后**）⇒ `Drop > Write`
+⇒ FAILED，原文 `Expected 'dropped before the request is written (2355 < 2149)' to be true`。
+顺带一个成本的读数：**这条臂不需要建置** —— 那三道扫描是执行时读 `OKSceneActor.cpp` 的
+（`OKReadSource`），所以第一版那趟臂建置是纯成本；而还原改成 `cp <备份>` ＋ `cmp -s`
+（`identical to backup`），套用与还原各印它改了几处。
+
+**而那一趟的 log 让「这个绿取自哪一次建置」按构造不可答**：脚本三次建置写**同一个** log 档
+⇒ 正面 automation 跑在第一次建置之后，而那次的 `action(s)` 被后两次覆写掉
+⇒ 我手上只剩「它 exit 0，因为脚本在 `|| exit 1` 没停」—— **那是推论不是读数**。
+修法是每次建置一个档名（`v3_b<N>_<target>.log`）并在每一行印出用的是哪个档，
+而正面重跑一次、排在最后两趟绿建置之后。
+
+**而 §E.4 那趟自测从来没跑，`SELFTEST_FAILS=0` 是一个儀器不存在的 0**：
+我用的是独立的 `OpenKoikatsu.exe`，而这棵树**没有 cooked 的 global shader library**
+⇒ 它 `Failed to initialize ShaderCodeLibrary` 之后**卡住**（背景工作因此一直不回来），
+67 KB 的 log 里连一行 selftest 都没有，而 `grep -c 'FAIL  '` 回 0。
+正确的启法是 `Tools/run_scene_editor.lua:117` 那条：**`UnrealEditor.exe <project> <map> -game`**
+（编辑器二进位的 `-game`，shader 当场编）。
+⇒ 所以那个 oracle 的输出**先印活性**（`steps=`／`checks=`）并注明「0 代表自测没跑，不是没有失败」。
+
+#### 六、验证（取自同一趟绿的建置）
+
+`cargo check` exit 0、`cargo check --no-default-features` exit 0；
+`OpenKoikatsuEditor` exit 0 / **58 action(s)**、`OpenKoikatsu` Development exit 0 / **54 action(s)** ＋
+`[53/54] Link [x64] OpenKoikatsu.exe`；
+automation `OpenKoikatsu.Studio.AppearanceOps` ＋ `OpenKoikatsu.Reader` **15 条全 Success、0 Fail**
+（含先前 11 条，所以这一刀没碰坏它们）。
+Rust：`appearance::tests::the_studio_work_card_keeps_the_ok_card_whole` 在 **debug** 下 passed
+（`--release` 关掉算术溢出检查那一条，所以这一趟是 debug）。
+**树上另外四条红不是这一刀的**，归属与名字见 2026-12-08 的那一则（`clothes_texture.rs:1723` 的溢出 ＋ `unity::bc7` 一条）。
+
+**而提交那一趟是重跑的**（那两个 automation 跑过之后我又改了同一个 DLL 里的 `OKStudioGameTests.cpp`
+⇒ 先前那份绿不是这一份源码的）：automation 仍是 **15 条 `{Success}`、0 `{Fail}`**
+（而 `UnrealEditor-Cmd` 失败时结束码仍是 0 ⇒ 凭据是那 15 行、不是 rc）；
+`cargo test --lib appearance`（**debug**）**61 passed / 0 failed / 26 ignored / 1177 filtered out**
+（`passed` 非零且那条守门逐名出现 ⇒ 那个 filter 不是空的）。
+
+**而最后两趟建置印的是「Target is up to date / `run 0 action(s)`」—— 那是量到的最新状态，不是假设的。**
+照帐上那条「一个产物的 mtime 可以往回走 ⇒ `0 action(s)` 就是它的签名」，这里**不是**，
+而分辨它们只要一个比较：**obj 比源码新**。出处链逐个量出来 ——
+源码最后写入 **17:47:35** → editor obj **18:06:20** → `UnrealEditor-OKStudio.dll` **18:06:21**
+→ game obj **18:07:02** → `OpenKoikatsu.exe` **18:07:47**，
+而两个绿都跑在那个 DLL 上（自测 log **18:12:44**、automation log **18:13:22**），
+且源码的 sha256 与最后那一趟开跑时记下的**逐字相同**。
+⇒ 一般形状：**`0 action(s)` 要么配一个强迫重连，要么配这条量到的出处链**；
+而「它应该有编到」是一个推论，不是凭据。
+
+#### 六之二、§E.4 的 game oracle：那一格的红是儀器的单位（2026-12-08）
+
+正确的启法是 `Tools/run_scene_editor.lua:117` 那条（`UnrealEditor.exe <project> <map> -game`）；
+自测真的跑了（`steps=25 checks=116`、`PASS=110`、`RESULT FAIL (5)`，其中 4 条是别人的既有红）。
+而饰品那一格 **`0 of 83 parts moved more than 10 cm`**，于是去问「我送的那个输入到不到得了画面」，
+而不是停在「我的输入没用」。**三个独立的读把那个 0 的归属一步步缩小，而四个候选死了三个：**
+
+| 候选 | 读到的 | 死没死 |
+|---|---|---|
+| 我改到一个空槽 | `ACCSLOT 0 type_id=122 id=28 parent="a_n_headside" worn=true`（`type_id==120` 才是空的，`appearance.rs:277` 清槽写 120） | **死** |
+| 管线不把编辑带进模型 | 走产品自己那条门（`oklib::root_for_card` → `session::open`）比工作卡与 C001：**`cf_hair_07_00_a` 移动 51.529 cm、其余 57 个饰品部件 0.000、>10 cm 恰好 1 个** | **死** |
+| 儀器读错了数组 | 同一趟 `positions` 与 `rest_positions` **一起**移动（centroid 与 rest 逐值相同） | **死** |
+| 按名字去重丢掉了部件 | 83 个部件按 `role\|name` 只剩 **52** 个键 ⇒ 31 个没进比较；改成带出现次序并断言 `Compared == BeforeParts` ⇒ **83 compared of 83** | **死（而那一格照样红）** |
+| 等太早（`SyncNow` 不涵盖 worker） | `SyncNow()` 的回圈条件是 `HasPendingBuilds()`，而 `AOKSceneActor::OpeningCharacters()` 的注解逐字是「those whose worker has not finished」；加 settle 之后 **`own=0.00 s work=1.99 s back=1.11 s`**，而那一格**还是红的** | **死（等到了，结果没变）** |
+| 开的不是工作卡 | log：`appearance ops applied in 0.32 s (0 op(s), 1 edit(s))`、`ok_card:true`、`OK card from OK data only (card pack mounted…)`；而两个开卡处**都**走 `CardToOpen`（`:1029` 的同步那一处与 `:928` 的 worker），且整趟只有**一行** apply ⇒ 用的是预取那一条 | **死** |
+| 这个快照读的是哪一个 actor | 三个快照 `KKPreviewActor_5 / _6 / _7`，指标三个都不同 | **死** |
+| hair deck／status override 盖掉它 | 两者都空 | **死** |
+| 穿着状态 scope 吃掉它 | `request_clothes_states([0;9])` 两臂同值（而第一版两臂是同一臂：`env::var` 对空值回 `Ok`，已用 `env -u` 重做） | **死** |
+| **儀器把米印成厘米** | 底 **0.0013** 而被测 **0.528** ⇒ **406 倍**；离线同一个档案同一个部件 **0.515**；`51.5 / 0.528 ≈ 100` | **成立** |
+
+**而两件要分开记**：我加的 settle 是对的（它关掉了一个真的洞，而那个洞会让
+「改前改后相同」那两格**按构造通过** —— `83 -> 83` 与 `83 same, 0 different` 当时正是同一个 actor
+自己对自己），**而它没有修好这一格** —— 「这一刀修好了某个东西」与「它让那一格变绿」是两回事。
+而 settle 那一格的斷言照「欄位名要说这把尺张不张得开」改过措辞：
+`the comparison waited for something (… a settle near zero makes the two snapshots the same actor)`
+—— settle 非零**不是重建的证明**，真正证明编辑被带进去的是位移本身与那行 apply log。
+
+**而那个「差 100 倍」从头到尾不存在。** `OkMeshView.positions` 是 Rust session 的顶点，
+单位是**米**（Unity 单位），不是 UE 的厘米 ⇒ 那个部件真的移动了 **0.528 m ＝ 52.8 cm**，
+而守门把它印成「0.5 cm」、拿 10 cm 判否。两笔独立读数钉住单位：**离线质心 y=1.403**
+（一个挂在头上的饰品在 1.4 **米**高）与那个 **10 的幂的比值**。质心现在**在源头乘一次 100**，
+不在每个门槛上各乘一次 —— 乘在门槛上，下一个加门槛的人会静默地差 100 倍。
+
+**抓到它的是噪声底，而那个底是上一格的修法顺手带来的**：「这个量没动」与
+「这个量动了 406 倍底」不可能同时成立；而在那个底之前，守门只会印「worst 0.5 cm」，
+而 0.5 cm 读起来就是抖动。**代价**：我为这个不存在的分歧杀掉了**九个**候选，
+每一个都是真的读数 —— 「并排两笔读数之前先确认它们量的是同一个量」的单位版，
+而**不同的那一步正是我自己把离线那笔换算成「51.5 cm」的时候**。
+
+**而那个底自己也有散布**：换算修好之后主格绿了（**1 of 83、53.1 cm、其他 0**），
+而底四趟是 **0.13／0.23／2.43／2.76 cm** ⇒ **21 倍**（它是带动态骨的头发）
+⇒ 我顺手写的 `Floor < 1 cm` **又是一个在量到散布之前挑的门槛**。
+「还原回她自己的卡」那一格改成**比值**（残余比那笔编辑低几倍，带分母）。
+
+**而「从底导出」还不够。** 第一版的 gate 是 `max(1 cm, 10 × 这一趟的底)`，实测
+**27.6 cm 对编辑 53.0 cm ⇒ 余裕只有 1.9 倍**，而底四趟是 **0.13／0.23／2.43／2.76 cm（21 倍）**
+⇒ 再吵一点 gate 就会**高过被测的编辑**，而那一格会**第三次为门槛变红**。
+最后一版的 gate 是**两个量到的量的几何平均**（这一趟的底 × 这一趟最大的位移）
+⇒ **一个常数都不必挑**，而且只要位移大于底，gate 按构造落在两者之间；
+承重的主张**单独断言**：那笔编辑要比抖动高一个数量级（这一趟 19 倍）。
+⇒ **门槛不要从一个量导出，要从两个量之间导出** —— 一个「10 倍底」只知道底，
+不知道被测的量有多大，于是它可以静默地长到被测量之上。
+
+**顺带两条门的读数**（都写进帐了）：`portable::load_outfit` 是 legacy `okPv` 那条门，
+对 OK 卡回 `PNG has no portable snapshot` —— **门错了，不是卡坏了**；
+而 `oklib::configured_library()` 只认 `OK_BASE_LIBRARY`，不设它 OK 卡会被当成原作卡而要 abdata。
+以及那份 `properties` 报告**对 51 个槽每一个**都给一行 `parentKey`、整份 `.type` 与 `.id` 各 **0 筆**
+⇒ 它**按构造答不了**「这个槽是空的吗」。
+
+#### 七、残余，不当成已覆盖
+
+- **§E.4 的正面 game oracle 没做**（送一笔挂点改动 ⇒ 那个部件动 > N cm、其他部件一个都没动，带分母）：
+  它要 Studio 真的跑起来 ＋ 一个 slot ＋ 一张带饰品的卡，**要排一次**。
+  今天拿到的是它上游的那一半：**工作卡开得了、是同一个角色、编辑在里面**（Rust 那道守门）。
+- **「换件」那一列仍然待裁**（§H.5）：`catalog` 在分派之前就要游戏目录，没有就直接错；
+  挂点／位移／颜色**不经过它**，所以 E1 这一刀与它无关。
+- **工作卡的残留：刻意留着，而它的上界说出来了（照协调者 R2-2）。**
+  **不做「启动时清掉整个 `AppearanceWork/`」** —— 另一个 Studio 行程可能正在用它
+  （「只停自己啟動的程式」同一条）；也不做「结束时清掉」——它要一个可靠的结束钩，
+  而行程被杀掉时那一步不跑，所以那条路会给出一个守得住的假象。
+  **上界**：档名是 `<物件 id>-<雜湊>.png`，而写之前先删掉这个物件的旧档
+  ⇒ **同一个角色不管重建几次都只有一个档** ⇒ 上界是**场景里改过外观的角色数**，
+  **不随开卡次数长**。这正是「`wrote=N of M` 这种分母要跨重复读几次，`M` 在长就是洩漏」那一条
+  要求的那个区别：这里 `M` 按构造是常数，而它是常数的理由是那两件事（按物件 id 命名 ＋ 写前先删），
+  所以守门断言的就是那两件（`DropAppearanceWork` 在写请求之前、档名里有物件 id），
+  **不是断言某个档数** —— 一个档数的断言在一个只有一个角色的场景上恒真。
+  `Saved/` 按政策可丢弃，而这一列留在帐上。
+- **E2（面板）、E3（VNGE patch 语言）照旧是各自的刀。** E3 的两处文档层复制已经在这一刀里了，
+  所以 E1 落地之后**没有一个会静静掉掉编辑的窗口**；剩下的 E3 是时间轴那个产品决定。
+
+
 ### E.6 不做什么
 - **不做「对已开的 session 就地换件」**。那是一条新能力（今天任何角色状态改动都是重建），
   而且它会让 Studio 和读卡器两条路漂开。重建慢的话，另立一条效能的工作。
@@ -806,6 +1074,31 @@ scratch 目录是空的 —— 正是「一个串起来的包装指令，它的�
   **要读它需要跑什么**：挂一个基础库、把 `root` 指到库（或一个不存在的游戏根）跑一次 `catalog`，
   看 `items` 是不是只剩原版那几千项。**在那之前这一格仍然标「未读」，不要写成「可以只列原版」。**
 - **优先序不变**：这一问只挡 E2 的一列，E1 照跑。
+
+#### H.5a 「换件之后 `okLc` 里那几个部件的资料还在不在」—— **在，而且 pack 只会长**（2026-12-08 读）
+
+协调者把 E2「换件」那一列的裁决押在这一问上（「在」与「不在」各自让那一列变成完全不同的工作）。
+读的是**卡片层的穿衣路径**，三个落点：
+
+1. `okclothes.rs:870 wear_scoped` 只改角色的 blocks，出口是 `crate::appearance::write_blocks`
+   ⇒ 它留着 IEND 之前的每一个 PNG chunk（只拿掉 legacy `okPv`，和 §E.1a 的 `raw_card` 同一条）
+   ⇒ **被换下来的那几个部件的记录原样留在 `okLc` 里**。
+2. CLI 那一层再把**新**那套的 pack 合进来：`crate::oklib::merge_card_pack`（`oklib.rs:1134`）——
+   逐个 `entry().or_insert()`（自己的优先）＋ records 去重后排序，**严格并集、没有任何删除**；
+   answers 同样合并（注解明写「从共用库重录会掉掉那套自己的答案」）。
+   而 `needs_ok = ok_card || clothes.pack.is_some()` 说明：带 pack 的那套要先把她做成 OK 卡才穿。
+3. **唯一会减的呼叫者要指名**：`breed.rs:1208` 的 `pack_delta`（繁殖时只存对双亲 pack 的差）
+   —— 另一条路、另一个呼叫者，**不在穿衣路径上**。
+
+⇒ 这一列的工作因此是另一个形状：**不是「换件会丢资料」，是「换上来那一件的资料只能从
+它自己的 pack 或这台机器的 zipmod 来」**。一张原版 `【KoiKatuClothes】` 坐标卡**按构造不带 pack**
+（`okclothes.rs` 的注解逐字：「A coordinate card carries no pack (its third-party models come from
+the installation's zipmods, as always)」）⇒ 对一台没装那些 mod 的机器，换上原版坐标卡只有原版画得出来
+⇒ **上面 (b)「只列原版」很可能是 pack 的性质，不是面板的缺陷。**
+
+**而最后那一句是推，不是读数**：面板实际拿什么清单作答**没有读**（E2 未做），这里读到的只有卡片层；
+也**没有量过**「穿一次之后 `okLc` 的 record 数」—— 要量就是 `--oklib` 那一族跑一次 wear 前后数 records。
+所以 (b) 那一格仍然标「未读」，这一笔只把「资料会不会掉」那一半关掉。
 
 ### H.6 补完之后，优先序变了吗
 

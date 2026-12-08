@@ -2598,6 +2598,10 @@ int32 FOKStudioVngeRuntime::BatchReplaceCharacterCards(const FString& NewCardPat
 		const TArray<uint8> KeptClothes = O.Character.ClothesStates;
 		const TArray<uint8> KeptAcc = O.Character.AccessoriesShown;
 		O.Character.Card = NewCardPath;
+		// Her appearance edits do not come with her: they name this card's accessory slots and fields, and the new
+		// card's slot 3 is not hers. Cleared out loud rather than carried, because carried they would either be
+		// refused ("no such editable field") or land on something else entirely.
+		O.Character.AppearanceOps.Reset();
 		if (bKeepOutfitAndClothes)
 		{
 			O.Character.Outfit = KeptOutfit;
@@ -2770,7 +2774,9 @@ int32 FOKStudioVngeRuntime::PasteCharacterStatus(const TArray<int32>& TargetIds,
 		{
 			Dst.Outfit = Src.Outfit;
 			Dst.ClothesStates = Src.ClothesStates;
-			if (!Mask.bKeepAccessories) Dst.AccessoriesShown = Src.AccessoriesShown;
+			// The appearance edits travel with the accessories they are mostly about, under the same condition:
+			// keeping this character's accessories means keeping the edits that move and colour them.
+			if (!Mask.bKeepAccessories) { Dst.AccessoriesShown = Src.AccessoriesShown; Dst.AppearanceOps = Src.AppearanceOps; }
 		}
 		if (Mask.bState)
 		{

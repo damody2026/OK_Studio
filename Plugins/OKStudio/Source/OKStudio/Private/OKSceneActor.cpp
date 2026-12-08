@@ -242,6 +242,93 @@ namespace
 		return FPaths::IsRelative(Card) ? FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / Card) : Card;
 	}
 
+	FString AppearanceWorkDirectory()
+	{
+		return FPaths::ProjectSavedDir() / TEXT("OKStudio/AppearanceWork");
+	}
+
+	/** Every work card this scene object left behind. A person tuning one accessory makes a new key with every
+	 *  change and each file is the size of her card (78 MB for C001), so the old ones go before a new one is
+	 *  written -- and ok-extract refuses to write over an output that is already there, so this is not optional.
+	 *  Named by object id, not only by the edits: two characters with the same card and the same edits must not
+	 *  share one file, or one worker would delete what the other is reading. */
+	void DropAppearanceWork(int32 ObjectId)
+	{
+		const FString Dir = AppearanceWorkDirectory();
+		TArray<FString> Files;
+		IFileManager::Get().FindFiles(Files, *(Dir / FString::Printf(TEXT("%d-*.png"), ObjectId)), true, false);
+		for (const FString& File : Files) IFileManager::Get().Delete(*(Dir / File), false, true, true);
+	}
+
+	/** The card a character opens from: her own, or -- when she carries appearance edits -- a throwaway work card
+	 *  those edits are applied to. Empty on failure, with the reason in `OutError`.
+	 *
+	 *  Empty `AppearanceOps` returns her own path and reads and writes nothing, which is what every open did before
+	 *  this field existed. The edits are applied with `raw_card`, which writes the patched card as it is: an OK card
+	 *  stays one, pack and `okId` included, so the work card is the same character and costs one patch instead of a
+	 *  conversion (measured 2026-12-08 on C001 with one accessory parent edit: 0.30 s; stripping the OK chunks and
+	 *  making the card again -- the reader's save path -- costs 16.2 s and drops the two accessories whose zipmods
+	 *  this machine lacks, because the pack it strips is what carried them. Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md
+	 *  §E.1a). The work card's recorded session digest goes stale by construction, and nothing on the open path reads
+	 *  it -- so a work card is never the person's card and the scene never points at one.
+	 *
+	 *  The game root is empty, as the open below is: `properties_apply` asks for one only through the metadata of a
+	 *  legacy portable card, and returns before it for an OK card and for an original card alike. */
+	FString CardToOpen(int32 ObjectId, const FOKSceneCharacter& C, FString& OutError)
+	{
+		const FString Card = CardPath(C.Card);
+		if (C.AppearanceOps.IsEmpty()) return Card;
+		TArray<TSharedPtr<FJsonValue>> List;
+		const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(C.AppearanceOps);
+		if (!FJsonSerializer::Deserialize(Reader, List)) { OutError = TEXT("appearance ops is not a JSON array: ") + C.AppearanceOps.Left(200); return FString(); }
+		if (List.Num() == 0) { OutError = TEXT("appearance ops is an empty array; leave the field empty for the card's own appearance"); return FString(); }
+		// Editor actions (`op`) and plain field edits go in their own lists: ok-extract expands an action into the
+		// fields it writes and lets a staged field win (appearance.rs), and an action sent as an edit is simply not
+		// a field, so it would come back "no such editable field" instead of doing anything.
+		TArray<TSharedPtr<FJsonValue>> Ops, Edits;
+		for (const TSharedPtr<FJsonValue>& Value : List)
+		{
+			const TSharedPtr<FJsonObject>* Object = nullptr;
+			if (!Value.IsValid() || !Value->TryGetObject(Object) || !Object) { OutError = TEXT("appearance ops has an element that is not an object"); return FString(); }
+			((*Object)->HasField(TEXT("op")) ? Ops : Edits).Add(Value);
+		}
+		const FString Dir = AppearanceWorkDirectory();
+		IFileManager::Get().MakeDirectory(*Dir, true);
+		DropAppearanceWork(ObjectId);
+		const FString Work = Dir / FString::Printf(TEXT("%d-%s.png"), ObjectId,
+			*FMD5::HashAnsiString(*FString::Printf(TEXT("%s|%d|%s"), *Card, C.Outfit, *C.AppearanceOps)));
+		const TSharedRef<FJsonObject> Request = MakeShared<FJsonObject>();
+		Request->SetStringField(TEXT("action"), TEXT("properties_apply"));
+		Request->SetStringField(TEXT("card"), Card);
+		Request->SetNumberField(TEXT("outfit"), C.Outfit);
+		Request->SetStringField(TEXT("cache"), FPaths::ProjectSavedDir() / TEXT("OKStudio/AppearanceCache"));
+		Request->SetStringField(TEXT("output"), Work);
+		Request->SetBoolField(TEXT("raw_card"), true);
+		if (Ops.Num()) Request->SetArrayField(TEXT("ops"), Ops);
+		if (Edits.Num()) Request->SetArrayField(TEXT("edits"), Edits);
+		FString Json;
+		const auto Writer = TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Json);
+		FJsonSerializer::Serialize(Request, Writer);
+		const FString RequestPath = Work + TEXT(".request.json"), ReportPath = Work + TEXT(".report.json");
+		if (!FFileHelper::SaveStringToFile(Json, *RequestPath)) { OutError = TEXT("appearance request not written: ") + RequestPath; return FString(); }
+		const double Start = FPlatformTime::Seconds();
+		FString Error, Report;
+		const bool bApplied = FOkSession::AppearanceRequest(FString(), RequestPath, ReportPath, Error);
+		FFileHelper::LoadFileToString(Report, *ReportPath);
+		IFileManager::Get().Delete(*RequestPath, false, true, true);
+		IFileManager::Get().Delete(*ReportPath, false, true, true);
+		// The call says whether it ran; the report says what went wrong. Both go in the message, because one of them
+		// alone turns "this edit is not a field of this card" into a bare false.
+		if (!bApplied || !FPaths::FileExists(Work))
+		{
+			OutError = FString::Printf(TEXT("appearance ops not applied (%d op(s), %d edit(s)): %s %s"), Ops.Num(), Edits.Num(), *Error, *Report.Left(400));
+			return FString();
+		}
+		UE_LOG(LogTemp, Display, TEXT("OK studio: appearance ops applied in %.2f s (%d op(s), %d edit(s)): %s"),
+			FPlatformTime::Seconds() - Start, Ops.Num(), Edits.Num(), *Report.Left(300));
+		return Work;
+	}
+
 	FString FirstPrefab(const FString& Library, const FString& Model)
 	{
 		FString Prefab, Error;
@@ -508,7 +595,10 @@ namespace
 {
 	FString PrepareKey(const FOKSceneCharacter& C)
 	{
-		return FString::Printf(TEXT("%s|%d|%s|%s|%s|%s"), *C.Card, C.Outfit, *BytesToHex(C.ClothesStates.GetData(), C.ClothesStates.Num()), *StatusJson(C), *C.HairDeck, *C.HairDeckOpts);
+		// The appearance edits as a hash, not as their text: this key is printed into the log and used as a cache
+		// key, and the edits are a JSON array that grows with every change the person makes.
+		return FString::Printf(TEXT("%s|%d|%s|%s|%s|%s|%s"), *C.Card, C.Outfit, *BytesToHex(C.ClothesStates.GetData(), C.ClothesStates.Num()), *StatusJson(C), *C.HairDeck, *C.HairDeckOpts,
+			C.AppearanceOps.IsEmpty() ? TEXT("") : *FMD5::HashAnsiString(*C.AppearanceOps));
 	}
 
 	/** The character's HairDeck hair in place of the card's (before the session's meshes are made). */
@@ -828,9 +918,13 @@ void AOKSceneActor::StartCharacterOpen(const FOKSceneObject& Object)
 	P->Key = PrepareKey(C);
 	TArray<uint8> States = C.ClothesStates;
 	States.SetNumZeroed(9);
-	P->Opening = AsyncThread([P, Card = CardPath(C.Card), Outfit = C.Outfit, States = MoveTemp(States), Status = StatusJson(C)]
+	// The work card for a character who carries appearance edits is made on this worker too: it is one patch of her
+	// card (0.30 s), and this is the path that opens ahead of the frame, so the game thread must not pay for it.
+	P->Opening = AsyncThread([P, Id = Object.Id, Character = Object.Character, Outfit = C.Outfit, States = MoveTemp(States), Status = StatusJson(C)]
 	{
 		const double OpenStart = FPlatformTime::Seconds();
+		const FString Card = CardToOpen(Id, Character, P->Error);
+		if (Card.IsEmpty()) { P->bOpened = false; P->OpenSeconds = FPlatformTime::Seconds() - OpenStart; P->bDone = true; return; }
 		P->bOpened = P->Session.Open(FString(), Card, Outfit, P->Error, States.GetData(), Status);
 		// The material bytes as well, as the one-to-one scene does: on the game thread this was the 1 to 6 s frame left.
 		FString MaterialError;
@@ -847,6 +941,8 @@ void AOKSceneActor::DropPrepared(int32 Id)
 	if (!Prepared.RemoveAndCopyValue(Id, P)) return;
 	if (P->Opening.IsValid()) P->Opening.Wait();
 	if (AKKPreviewActor* Actor = P->Actor.Get()) Actor->Destroy();
+	// After the wait, never before it: the worker above may still be reading the work card it wrote.
+	DropAppearanceWork(Id);
 }
 
 bool AOKSceneActor::PrepareCharacter(const FOKSceneObject& Object)
@@ -928,7 +1024,9 @@ bool AOKSceneActor::Build(const FOKSceneObject& Object, FShown& Out, FString& Ou
 			FOkSession Session;
 			// An OK card opens from the OK base library and its pack; an original KKS card from the library plus its zipmods.
 			const double OpenStart = FPlatformTime::Seconds();
-			if (!Session.Open(FString(), CardPath(Object.Character.Card), Object.Character.Outfit, OutError, States.GetData(), StatusJson(Object.Character))) return false;
+			const FString Card = CardToOpen(Object.Id, Object.Character, OutError);
+			if (Card.IsEmpty()) return false;
+			if (!Session.Open(FString(), Card, Object.Character.Outfit, OutError, States.GetData(), StatusJson(Object.Character))) return false;
 			UE_LOG(LogTemp, Display, TEXT("OK studio: %s session opened in %.2f s"), *Object.Name, FPlatformTime::Seconds() - OpenStart);
 			ApplyHairDeck(Session, Object.Character, Object.Name);
 			Actor = SpawnPreview(World, MoveTemp(Session), OutError, {}, {}, nullptr, false,

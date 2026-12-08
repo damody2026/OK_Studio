@@ -452,6 +452,17 @@ struct OKSTUDIO_API FOKSceneCharacter
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "State")
 	TArray<uint8> AccessoriesShown;
 
+	/** This character's appearance edits (a JSON array of appearance ops: `{"key","value"}` fields, or `{"op":...}`
+	 *  editor actions; empty: the card's own). Changing it rebuilds the character, as every state field here does.
+	 *
+	 *  The scene keeps pointing at the person's own card and carries the edits: a scene that pointed at an edited copy
+	 *  under `Saved/` would not open on another machine, and `Saved/` is disposable (Docs/STREET_SAVED_DISPOSABLE.md).
+	 *  For an OK card there is a second reason, and it is the stronger one: a card made again gets a NEW `okId`, so
+	 *  names, saves and voices would all stop matching (AGENTS.md). The build applies these to a throwaway work card
+	 *  instead, which keeps the identity (Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md §E.1a). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "State")
+	FString AppearanceOps;
+
 	/** Style of the character's body: -1 realistic, 0 the card's, 1 chibi. Changes the shown character without a rebuild. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "State")
 	float Style = 0.f;
@@ -469,7 +480,7 @@ struct OKSTUDIO_API FOKSceneCharacter
 	bool SameState(const FOKSceneCharacter& O) const
 	{
 		return TearsLevel == O.TearsLevel && Blush == O.Blush && NipStand == O.NipStand && SkinGloss == O.SkinGloss && Fluids == O.Fluids && AccessoriesShown == O.AccessoriesShown
-			&& InvisibleBody == O.InvisibleBody;
+			&& InvisibleBody == O.InvisibleBody && AppearanceOps == O.AppearanceOps;
 	}
 
 	bool SameContent(const FOKSceneCharacter& O) const
