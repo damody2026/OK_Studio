@@ -745,15 +745,112 @@ BASELINE_EXIT=0   test result: ok. 6 passed; 0 failed; 1 ignored
 **`unscaled_detected` 是 18 不是 54**，因为只有 `inside=false` 且两个半径差得够开的格子才分得开 ——
 那是这把尺的范围，不是它失灵。
 
-### I.4 我没量的那几格
+### I.4 我没量的那几格（**三条已更正／已关掉，见 §I.5、§I.6**）
 
 - **UE 侧一行都没有**（按 §B.3，B2 才做）⇒ **「画在对的位置」完全没量**。
   §B.4 的 B2 守门（骨骼偏移 ＋ 「把 Unity→UE 的变换拿掉必须 FAILED」）还在那里等着，
-  而这一刀的绿**不涵盖**它。
-- **没有一条开真卡的测试**。三条守门用的是合成骨架 ⇒ 它们证明的是
-  「这条查询对一个给定的骨架与旗标答得对」，**不是**「在真卡上这四组的数是合理的」。
-  那一格要 B2 的 game oracle 一起做（开一张卡、印四个数、和画出来的形状数比）。
-- `ordinary0` 与 `ordinary1` 的**语义**（为什么 i==1 才给 skirt）照 `ver02` 的两版粒子走，
-  我**没有**回去读它为什么分两版 ⇒ 叠加层会把两组都画出来，而「哪一组对应画面上的哪一件衣服」未读。
+  而这一刀的绿**不涵盖**它。**这一格仍然开着。**
+- ~~**没有一条开真卡的测试**~~ ⇒ **已关掉，见 §I.6**（101 张 OK 卡，0 开卡失败）。
+- ~~`ordinary0` 与 `ordinary1` 的语义照 `ver02` 的两版粒子走，我没有回去读它为什么分两版~~
+  ⇒ **那一句是错的，而它是从名字推的**：`ver01`／`ver02` 是 DynamicBone **元件类别**（`dbone.rs:553`），
+  和这两组**没有关系**。真正的键在 §I.5，而栏位已经照谓词改名。
 - `status` 目前只有 `posed` 与 `no_body_skeleton` 两个值。**没有**「读到了而旗标来源不明」那一类，
   因为旗标永远 resolve 得出来（`installed=false` 时是全 false，不是「未知」）。
+
+### I.5 分组的键读出来了，而栏位按索引取名是错的（2026-12-08）
+
+**键**：`dbone.rs` 三个消费者都写着 `let bottom = ordinary_set_is_bottom(&chain.db.component_name)`
+（原本是三份 `== "ct_clothesBot"` 的字面量），接着 `frame.ordinary[usize::from(bottom)]`。
+`ct_clothesBot` 是**下装槽的节点**（`breed.rs:396`），`component_name` 是那个 DynamicBone 元件
+所在节点的名字（`dbone.rs:2772-2774`）。所以：
+
+| 组（新名） | 原本叫 | 谁看得到它 | 内容 |
+|---|---|---|---|
+| `ordinary_bottom` | `ordinary1` | **下装**那一件的链（`ct_clothesBot`） | floor ＋ 腿部 6 颗（`flags.skirt` 开着才有） |
+| `ordinary_other` | `ordinary0` | **其余**所有普通链（头发、上衣、配件的协调链…） | 只有 floor（`flags.floor` 开着才有） |
+| `native` | 同 | 上面两类**都**给（`clone_from(&frame.native)`） | 卡片授权的身体碰撞 |
+| `breast` | 同 | 只有身体 Ver02 的胸链（kind 0\|1，`ver02.rs:313-330`） | floor ＋ 手臂 6 颗 |
+
+而 **`ver01` 的链**（`DynamicBone_Ver01`，`dbone.rs:553`）与**身体元件那种链**
+（`component_name` 空 ＋ 无 ancestry ＋ 无 overlay binding，`dbone.rs:3118-3128`）
+**一颗角色碰撞都拿不到**，只有自己的 implanted。
+
+⇒ **组的意思是「谁看得到它」，不是「它在身体哪里」**，而且 `ordinary_bottom ⊇ ordinary_other`
+（floor 在两组里都有）⇒ B2 拿两个颜色各画一组，会把地板那一颗画两次，
+并暗示那是两套不同的身体碰撞。**要画就画「下装多出来的那 6 颗」。**
+
+**而 `ordinary0`／`ordinary1` 这个取名本身是一个误读被封进我们自己刚做的仪器里**：
+`usize::from(bool)` 的索引读起来像版本号，而我**原样当成了栏位名**，然后在下一则讯息里
+用它误导了取名的人自己（上面那条划掉的「两版粒子」）。同一族：`mip_count`／`wrap=1`／
+绑定表第三栏的 `-1`／`ObjectType 2=配件` —— **而以前那个名字是别人的，这一次是我们自己取的。**
+趁 UE 侧还没有呼叫者改掉（成本零）；B2 一接上去就变成「跨 ABI 的终态不可以分两笔提交」那一类。
+
+**守门 `the_bottom_garment_group_is_the_one_its_predicate_selects`**（两个断言、三条反面臂）：
+计数守不住分组的键（`ordinary_other=1 ordinary_bottom=7` 不管谓词哪一边都是同一对数字），
+所以它断言**成员资格** —— 名为 `ordinary_bottom` 的那一组就是谓词选的那一组、
+而且是带腿部胶囊的那一组（`legs=6/0`）—— 加上**接线**那一半（源码扫描）：
+没有任何消费者拿 component name 去比字面量（那个形状合计 **0**），
+而字面量只在 `const BOTTOM_SLOT_NODE` 定义 **1** 次，三个消费者都问那个谓词（`consumers=3`）。
+
+```
+OK bottom group legs=6/0 counts=7/1 consumers=3 literal=1 test_mods_dropped=6 code_bytes=167582
+arm4 谓词反过来            EXIT=101
+arm5 把字面量贴回一个消费者  EXIT=101
+arm6 名字定义两次（函式体内再写一次同样的 const，合法 Rust）EXIT=101
+```
+
+**那条扫描自己咬了我两次，形状一层比一层深**：
+① 剥了注解还不够 —— **范围里有它自己的测试，而那几行是合法的**
+（`ordinary_set_is_bottom("ct_clothesBot")` 在测试里正是行使那个谓词的正确方式）
+⇒ 数字面量出现几次，**分不开「一个消费者写死了它」与「一条测试正用它」**；
+改成「那个不该存在的比较形状合计 0 ＋ 字面量只定义一次」之后，量的才是不变式。
+② 换成不变式之后**还是红** —— 这个测试把每一个 needle 都写成字串字面量，
+所以扫描把**自己的断言**数成了消费者（源码里真的只有 2 处索引、3 处谓词，扫出 3 和 4）
+⇒ 范围要用括号配对把 `#[cfg(test)] mod …` 整块剔掉，并带分母 `test_mods_dropped >= 3`。
+⇒ **一个计数式的守门红掉时，第一问照旧是「红的是程式，还是我写的那个输入」——
+而这两次都不是，是那个计数量的不是那个性质。**
+
+### I.6 真卡读（101 张 OK 卡，2026-12-08）
+
+`#[ignore]` 诊断 `diag_collider_report_on_ok_cards`：从 OK 基础库开（`session::open(&lib, card, 0)`
+—— **库本身就是那条可携路径的「游戏根」**，`open_unconfigured` → `oklib::ensure_library`；
+第一版传 `X:/NoGame` 走的是原作卡那条，被 abdata 那道闸挡下来，而它印 `read=0` 并
+`assert!(read>0)` 变成红的，不是一份看起来跑完的空报告），每张 `apply_anim_frame(0.15,0.15)` 之后读。
+
+```
+read=101 open_failed=0 zero_native=0/101 nonfinite=0 zero_draw_radius=114
+spheres=808 capsules=3131 distinct_native_bones=24      （耗时 996 s）
+每一张都是：declared=24 native=24 ordinary_other=1 ordinary_bottom=7 breast=7 rows=39
+           flags=Flags{installed:true,breast:true,floor:true,skirt:true}
+```
+
+- **`native_declared == counts.native`（24＝24）在 101/101 上成立** ⇒ 这一族没有一颗绑不上的
+  native collider。那条分母存在的理由（「有两颗、一颗都没绑上」）在这一族上影响面是 **0**，是潜伏的。
+- `rows = 24 + 1 + 7 + 7 = 39`，四组的数在 101 张上**完全一致** ⇒ 这些 OK 卡的碰撞布局是同一套。
+- **旗标 101 张全是 true**。那是 `collider_settings.resolve` 在这条路上算出来的值，
+  **我没有去读它为什么全 true**（OK 卡把转卡时的遊戲设定录在卡内，所以这**可能**就是录下来的值）
+  ⇒ 一笔读数，不是结论。
+
+**而这个仪器的第一个用途就抓到一件事：`draw_radius == 0` 在真卡上会发生，114 行。**
+我原本把它和「端点非有限」折成一个 `bad` 数字，那是错的 —— 两件不同的事，而只有一件会是我们的缺陷：
+
+| 形状 | 行数 | 分母 | 是什么 |
+|---|---:|---|---|
+| 端点非有限 | **0** | 3939 行 | 会是我们的缺陷；没有 |
+| `radius == 0`（`cf_hit_spine02_L`，`h=0.17`，scale_z 正常 0.72~0.79） | **101** | 101/101 张卡，每张一颗 | **原作授权的半径就是 0** —— solver 的 `reach = 0 + 粒子半径`，照样会碰（一条线段） |
+| `scale_z == 0`（半径 > 0 而那根骨的 lossy z-scale 是 0） | **13** | **7/101 张卡** | **未解释**，见下 |
+
+`101 + 13 = 114` 对上汇总那一行（分组和 ＝ 独立数到的总数）。
+
+那 13 行（`cf_hit_siri_L/R`：C004 C005 C016 C069；`cf_hit_berry`＋`cf_hit_waist_L`：C016；
+`cf_hit_head`：C031；`cf_hit_bust02_L/R`：C095）**reach 是 0 ⇒ 那几颗碰撞什么都不做**。
+**原作在那根骨上的 `lossyScale.z` 是不是也 0，没有人读过** ⇒ 写成潜伏，不配机制：
+- 是 ⇒ 忠实，那几颗在原作里也不生效；
+- 不是 ⇒ 我们的 shape／ABMX 把那根骨的 z 缩成 0 了，而 `cf_hit_*` 是**只拿来碰撞、不蒙皮**的骨
+  ⇒ **画面上没有症状**，所以不会有人回报它。
+判别式（便宜，纯读）：那几张卡在那根骨上的 `transform_lossy_scale` 来自卡片的 shape／ABMX 还是
+基础 rest；以及原作同一根骨的 `lossyScale.z`。
+
+**而我那条合成骨架守门里的 `draw_radius > 0` 只对那个 fixture 成立**（它的半径与 scale 都非 0），
+真卡上不成立 ⇒ 注解已写明，不要把它读成「每一颗的 draw_radius 都 > 0」这条不变式。
+**B2 要知道的**：叠加层会被要求画半径 0 的胶囊，**不能当成坏资料丢掉**（101 张每张一颗）。

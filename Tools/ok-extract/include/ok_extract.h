@@ -590,7 +590,8 @@ int32_t ok_session_install_shared_clip(OkSession* s,const uint8_t* bytes,int32_t
 int32_t ok_session_install_video_clip(OkSession* s,const uint8_t* bytes,int32_t len);
 /* Her posed colliders as JSON, for a read-only overlay: per collider the authored fields and the capsule the
    solver collides against (a, b, draw_radius, sphere) in her Unity space, plus counts for all four groups
-   (native, ordinary0, ordinary1, breast) and native_declared. out NULL with cap 0 gives the length needed. */
+   (native, ordinary_other, ordinary_bottom, breast -- the group is who sees the collider, not where on the
+   body it sits) and native_declared. out NULL with cap 0 gives the length needed. */
 int32_t ok_session_body_colliders(OkSession* s,uint8_t* out,int32_t cap);
 /* Immutable catalogue preparation, safe without a live session on a worker. */
 int32_t ok_session_animation_names(OkSession* s,const char* source,int32_t sources,uint8_t* out,int32_t cap);

@@ -2368,6 +2368,15 @@ fn collider_pose_cached(c:BodyCollider,skel:&Skeleton,worlds:&mut HashMap<i64,Ma
     (c,world,scale_z)
 }
 
+/// The node of the bottom coordinate slot (`breed.rs:396`): the one garment whose chains get the leg capsules.
+const BOTTOM_SLOT_NODE:&str="ct_clothesBot";
+/// Which of the two ordinary collider sets a chain sees. `CharacterColliderFrame::ordinary` is indexed by
+/// **this predicate**, not by a version number (`DynamicBone_Ver01`/`Ver02` is a different axis entirely):
+/// `ordinary[1]` is "the bottom garment's set", which carries the legs, and `ordinary[0]` is every other
+/// ordinary chain's. Reading that index as a version is what named the report's groups wrong once already
+/// (2026-12-08) -- so the name lives here, and every consumer asks this function instead of the literal.
+pub(crate) fn ordinary_set_is_bottom(component_name:&str)->bool {component_name==BOTTOM_SLOT_NODE}
+
 // Immutable and local to one refresh. Body and coordinated-clothes rigs get
 // separate frames; no particle state, private rig or character is shared.
 pub(crate) struct CharacterColliderFrame {
@@ -2384,7 +2393,7 @@ impl CharacterColliderFrame {
     /// frame was built on: it resolves the bone names, which `BodyColliderSet::bound` replaced by
     /// transform ids. Read-only; nothing here configures a solver.
     pub(crate) fn rows(&self,skel:&Skeleton)->Vec<ColliderRow> {
-        [("native",&self.native),("ordinary0",&self.ordinary[0]),("ordinary1",&self.ordinary[1])]
+        [("native",&self.native),("ordinary_other",&self.ordinary[0]),("ordinary_bottom",&self.ordinary[1])]
             .into_iter().flat_map(|(group,poses)|poses.iter().map(move|p|collider_row(group,p,skel))).collect()
     }
     /// The flags this frame was built with, not the configured defaults.
@@ -2427,8 +2436,10 @@ pub(crate) struct ColliderRow {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct ColliderCounts {
     pub native: usize,
-    pub ordinary0: usize,
-    pub ordinary1: usize,
+    /// Every ordinary chain that is not the bottom garment's (`ordinary_set_is_bottom`).
+    pub ordinary_other: usize,
+    /// The bottom garment's chains (`ct_clothesBot`), the set that carries the leg capsules.
+    pub ordinary_bottom: usize,
     pub breast: usize,
 }
 
@@ -2477,8 +2488,8 @@ pub(crate) fn collider_report(body: Option<&Skeleton>, native: &BodyColliderSet,
     for c in breast {
         colliders.push(collider_row("breast", &collider_pose_cached(c, body, &mut worlds), body));
     }
-    let counts = ColliderCounts { native: frame.native.len(), ordinary0: frame.ordinary[0].len(),
-        ordinary1: frame.ordinary[1].len(), breast: breast_count };
+    let counts = ColliderCounts { native: frame.native.len(), ordinary_other: frame.ordinary[0].len(),
+        ordinary_bottom: frame.ordinary[1].len(), breast: breast_count };
     ColliderReport { status: "posed", colliders, flags: frame.flags(), counts,
         native_declared: native.count() }
 }
@@ -2513,7 +2524,7 @@ mod collider_frame_tests {
                 let world=trs([0.1,0.3,-0.4],[0.0,0.6,0.0,0.8],scale);
                 let scale_z=scale[2].abs();
                 let row=collider_row("t",&(c.clone(),world,scale_z),&skel);
-                assert!(row.draw_radius>0.0);
+                assert!(row.draw_radius>0.0,"this grid's radii and scales are all non-zero (real cards have zeros, §I.6)");
                 assert_eq!(row.sphere,row.a==row.b,"a sphere is exactly a==b");
                 assert_eq!(row.sphere,(height-0.2)*0.5<=0.0,"sphere follows the solver's own half-length");
                 let perp={let ab=vsub(row.b,row.a);
@@ -2589,23 +2600,140 @@ mod collider_frame_tests {
         let all=game_colliders::Flags{installed:true,breast:true,floor:true,skirt:true};
         let counts=|f|collider_report(Some(&skel),&native,f).counts;
         // floor(1) ; floor(1)+LEGS(6) ; floor(1)+ARMS(6)
-        assert_eq!(counts(all),ColliderCounts{native:2,ordinary0:1,ordinary1:7,breast:7});
-        assert_eq!(counts(game_colliders::Flags{floor:false,..all}),ColliderCounts{native:2,ordinary0:0,ordinary1:6,breast:6});
-        assert_eq!(counts(game_colliders::Flags{skirt:false,..all}),ColliderCounts{native:2,ordinary0:1,ordinary1:1,breast:7});
-        assert_eq!(counts(game_colliders::Flags{breast:false,..all}),ColliderCounts{native:2,ordinary0:1,ordinary1:7,breast:0},
+        assert_eq!(counts(all),ColliderCounts{native:2,ordinary_other:1,ordinary_bottom:7,breast:7});
+        assert_eq!(counts(game_colliders::Flags{floor:false,..all}),ColliderCounts{native:2,ordinary_other:0,ordinary_bottom:6,breast:6});
+        assert_eq!(counts(game_colliders::Flags{skirt:false,..all}),ColliderCounts{native:2,ordinary_other:1,ordinary_bottom:1,breast:7});
+        assert_eq!(counts(game_colliders::Flags{breast:false,..all}),ColliderCounts{native:2,ordinary_other:1,ordinary_bottom:7,breast:0},
             "breast changes its own group only; the plan's gate named the wrong one");
-        assert_eq!(counts(game_colliders::Flags{installed:false,..all}),ColliderCounts{native:2,ordinary0:0,ordinary1:0,breast:0});
+        assert_eq!(counts(game_colliders::Flags{installed:false,..all}),ColliderCounts{native:2,ordinary_other:0,ordinary_bottom:0,breast:0});
         // The flags travel with the report, so a reader is not left guessing which ones it was built with.
         let report=collider_report(Some(&skel),&native,all);
         assert_eq!(report.flags,all);
         assert_eq!(report.colliders.len(),17);
         for row in &report.colliders {
-            assert!(row.a.iter().chain(&row.b).all(|v|v.is_finite())&&row.draw_radius>0.0,"{row:?}");
+            // Finite endpoints are the invariant; `draw_radius > 0` is this fixture's (every radius and
+            // scale here is non-zero). On real cards it is not: 114 rows of 101 OK cards draw a zero
+            // radius -- an authored radius of 0 (every card has one on `cf_hit_spine02_L`) or a bone whose
+            // lossy z-scale is 0 (§I.6). An overlay must draw those, not discard them as bad data.
+            assert!(row.a.iter().chain(&row.b).all(|v|v.is_finite()),"{row:?}");
+            assert!(row.draw_radius>0.0,"this fixture's radii and scales are all non-zero: {row:?}");
             assert!(!row.bone.is_empty(),"every posed collider names its bone: {row:?}");
         }
         assert_eq!(report.colliders.iter().filter(|r|r.inside).count(),1,"`inside` survives into the row");
-        eprintln!("OK collider report groups native=2 ordinary0=1 ordinary1=7 breast=7 rows=17");
+        eprintln!("OK collider report groups native=2 ordinary_other=1 ordinary_bottom=7 breast=7 rows=17");
     }
+    /// Counts cannot hold the grouping key: `ordinary_other=1 ordinary_bottom=7` is the same pair of numbers
+    /// whichever way round the predicate runs, so the meaning would rest on the two names alone — and a name
+    /// does not go red. This asserts **membership**: the group named `ordinary_bottom` is the one the bottom
+    /// garment's chains see (`ordinary_set_is_bottom`) and the one carrying the leg capsules, and the other
+    /// group carries none of them. The source scan is the wiring half: every consumer asks that predicate
+    /// instead of comparing the literal itself.
+    #[test]
+    fn the_bottom_garment_group_is_the_one_its_predicate_selects() {
+        let skel=posed_skeleton(&["cf_j_root","cf_s_thigh01_L","cf_s_thigh01_R","cf_s_thigh02_L","cf_s_thigh02_R"]);
+        let flags=game_colliders::Flags{installed:true,breast:false,floor:true,skirt:true};
+        let report=collider_report(Some(&skel),&BodyColliderSet::default(),flags);
+        let legs=|group:&str|report.colliders.iter().filter(|r|r.group==group&&r.bone.starts_with("cf_s_thigh")).count();
+        // The predicate itself, on the names the original uses. Inverted, the first of these fails.
+        assert!(ordinary_set_is_bottom("ct_clothesBot"),"the bottom slot's node must select the bottom set");
+        for other in ["ct_clothesTop","ct_bra","","cf_j_root"] {assert!(!ordinary_set_is_bottom(other),"{other}");}
+        // And the group that predicate indexes is the one with the legs.
+        assert_eq!(usize::from(ordinary_set_is_bottom("ct_clothesBot")),1,"it indexes `ordinary[1]`");
+        assert_eq!((legs("ordinary_bottom"),legs("ordinary_other")),(6,0),
+            "the leg capsules belong to the bottom garment's set only");
+        assert_eq!((report.counts.ordinary_bottom,report.counts.ordinary_other),(7,1));
+        // Wiring: the literal lives in one place and every consumer asks the predicate. Comments are stripped
+        // first -- this very doc comment names the literal, and a scan that reads its own explanation as the
+        // thing it forbids is as worthless red as it is green.
+        let src=std::fs::read_to_string(std::path::Path::new(file!())).or_else(|_|
+            std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/dbone.rs"))).unwrap();
+        // Comments go, and so do the `#[cfg(test)]` modules: this test writes every one of those needles as a
+        // string literal of its own, so a scan whose range includes itself counts its own assertions as
+        // consumers (measured: 3 index sites read as 4, 3 consumers as 4). Stripping comments is not enough --
+        // the range has to exclude the tests too.
+        let mut code=String::new();let mut lines=src.lines().peekable();let mut dropped=0;
+        while let Some(line)=lines.next() {
+            if line.trim_start().starts_with("//") {continue;}
+            if line.trim()=="#[cfg(test)]"&&lines.peek().is_some_and(|l|l.trim_start().starts_with("mod ")) {
+                let mut depth=0i32;dropped+=1;
+                for inner in lines.by_ref() {
+                    depth+=inner.matches('{').count() as i32-inner.matches('}').count() as i32;
+                    if depth<=0 {break;}
+                }
+                continue;
+            }
+            code.push_str(line);code.push('\n');
+        }
+        assert!(dropped>=3,"the scan dropped only {dropped} test module(s): its range may still include itself");
+        assert!(code.len()>100_000,"the scan read {} bytes of code: too little to mean anything",code.len());
+        // What the property actually is: no consumer compares the literal itself. (Counting the literal
+        // outright fails on this test's own calls to the predicate, which are the right way to use it --
+        // a scan whose range includes the test asserting the predicate reads those as violations.)
+        assert_eq!(code.matches("component_name==\"").count()+code.matches("component_name == \"").count(),0,
+            "a consumer is comparing a component name against a literal instead of asking the predicate");
+        assert_eq!(code.matches("const BOTTOM_SLOT_NODE:&str=\"ct_clothesBot\";").count(),1,
+            "the bottom slot's node name is defined in exactly one place");
+        let asks=code.matches("ordinary_set_is_bottom(&chain.db.component_name)").count();
+        assert!(asks>=3,"only {asks} consumer(s) ask the predicate; the others compare something of their own");
+        assert_eq!(code.matches("frame.ordinary[usize::from(bottom)]").count(),2);
+        eprintln!("OK bottom group legs=6/0 counts=7/1 consumers={asks} literal=1 test_mods_dropped={dropped} code_bytes={}",code.len());
+    }
+
+    /// Diagnostic (no assertions beyond its own activity): the four groups on real OK cards, which the
+    /// synthetic-skeleton gates cannot answer — they say "this query answers correctly for a given skeleton
+    /// and flags", not "are these numbers sensible on a real card". Opens from the OK base library with no
+    /// game installed, the shipping path. `OK_COLLIDER_CARDS` limits how many.
+    #[test]
+    #[ignore="diagnostic: reads real OK cards from the base library"]
+    fn diag_collider_report_on_ok_cards() {
+        let lib=crate::test_support::library();
+        if !lib.is_dir() {eprintln!("skip: no base library at {}",lib.display());return;}
+        let dir=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/CharacterCards/CrowdAPNG");
+        if !dir.is_dir() {eprintln!("skip: no CrowdAPNG at {}",dir.display());return;}
+        let mut cards:Vec<_>=std::fs::read_dir(&dir).unwrap().filter_map(|e|e.ok().map(|e|e.path()))
+            .filter(|p|p.extension().is_some_and(|e|e.eq_ignore_ascii_case("png"))).collect();
+        cards.sort();
+        let limit=std::env::var("OK_COLLIDER_CARDS").ok().and_then(|v|v.parse().ok()).unwrap_or(usize::MAX);
+        let (mut read,mut failed,mut zero_native,mut nonfinite,mut zero_radius)=(0,0,0,0,0);
+        let mut bones=std::collections::BTreeMap::new();
+        let mut shapes=(0,0);
+        for card in cards.iter().take(limit) {
+            let name=card.file_stem().unwrap().to_string_lossy().to_string();
+            // The base library *is* the game root on the portable path (`session::open_unconfigured` ->
+            // `oklib::ensure_library`); "X:/NoGame" takes the original-card path and is refused for no abdata.
+            let mut s=match crate::session::open(&lib,Some(card),0) {
+                Ok(s)=>s,Err(e)=>{failed+=1;eprintln!("CARD {name} open failed: {e}");continue;}};
+            s.apply_anim_frame(0.15,0.15);
+            let r=s.body_collider_report();
+            // Two different things, counted apart: a non-finite endpoint would be a defect of ours, while a
+            // zero draw radius is the original's own data (an authored radius of 0, or a bone whose lossy
+            // z-scale is 0). Folding them into one "bad" number says a defect where there is none.
+            let bad_rows:Vec<_>=r.colliders.iter()
+                .filter(|w|!w.a.iter().chain(&w.b).all(|v|v.is_finite())).collect();
+            let zero_rows:Vec<_>=r.colliders.iter().filter(|w|w.draw_radius==0.0).collect();
+            nonfinite+=bad_rows.len();zero_radius+=zero_rows.len();
+            for w in bad_rows.iter().chain(zero_rows.iter()) {
+                eprintln!("SUSPECT {name} {}/{} r={} scale_z={} draw={} h={} finite={} a={:?}",
+                    w.group,w.bone,w.radius,w.scale_z,w.draw_radius,w.height,
+                    w.a.iter().chain(&w.b).all(|v|v.is_finite()),w.a);
+            }
+            let bad=bad_rows.len()+zero_rows.len();
+            if r.counts.native==0 {zero_native+=1;}
+            for w in &r.colliders {
+                if w.group=="native" {*bones.entry(w.bone.clone()).or_insert(0usize)+=1;}
+                if w.sphere {shapes.0+=1;} else {shapes.1+=1;}
+            }
+            eprintln!("CARD {name} status={} declared={} native={} ordinary_other={} ordinary_bottom={} breast={} rows={} flags={:?} bad={bad}",
+                r.status,r.native_declared,r.counts.native,r.counts.ordinary_other,r.counts.ordinary_bottom,r.counts.breast,r.colliders.len(),r.flags);
+            read+=1;
+        }
+        eprintln!("OK collider report on OK cards read={read} open_failed={failed} zero_native={zero_native}/{read} \
+            nonfinite={nonfinite} zero_draw_radius={zero_radius} spheres={} capsules={} distinct_native_bones={}",shapes.0,shapes.1,bones.len());
+        let mut top:Vec<_>=bones.into_iter().collect();top.sort_by(|a,b|b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        for (bone,n) in top.iter().take(40) {eprintln!("NATIVE BONE {bone} {n}");}
+        assert!(read>0,"no OK card could be read: this diagnostic measured nothing");
+    }
+
     #[test]
     fn prepared_contacts_match_original_sphere_capsule_and_boundaries() {
         let mut checked=0;
@@ -3128,12 +3256,12 @@ impl AttachedDynamicSet {
                 continue;
             }
             chain.colliders.clear();
-            let skirt=chain.db.component_name=="ct_clothesBot";
+            let bottom=ordinary_set_is_bottom(&chain.db.component_name);
             chain.external_colliders.clone_from(&frame.native);
             chain.implanted_collider_offset=chain.external_colliders.len();
             chain.external_colliders.extend(chain.implanted_colliders.iter().cloned().map(|c|collider_pose_cached(c,&self.skel,&mut worlds)));
-            chain.external_colliders.extend(frame.ordinary[usize::from(skirt)].iter().cloned());
-            chain.db.freeze_axis=if flags.installed&&skirt
+            chain.external_colliders.extend(frame.ordinary[usize::from(bottom)].iter().cloned());
+            chain.db.freeze_axis=if flags.installed&&bottom
                 &&chain.db.source_root_name.as_deref().or_else(||self.skel.tfs.get(&chain.db.root).map(|tf|tf.name.as_str()))
                     .is_some_and(|name|name.split('_').nth(3).and_then(|s|s.parse::<i32>().ok())==Some(0)) {
                 usize::from(flags.skirt)
@@ -3147,12 +3275,12 @@ impl AttachedDynamicSet {
         for chain in &mut self.chains {
             if chain.db.ver01 {continue;}
             chain.colliders.clear();
-            let skirt=chain.db.component_name=="ct_clothesBot";
+            let bottom=ordinary_set_is_bottom(&chain.db.component_name);
             chain.external_colliders.clone_from(&frame.native);
             chain.implanted_collider_offset=chain.external_colliders.len();
             chain.external_colliders.extend(chain.implanted_colliders.iter().cloned().map(|c|collider_pose_cached(c,&self.skel,&mut worlds)));
-            chain.external_colliders.extend(frame.ordinary[usize::from(skirt)].iter().cloned());
-            chain.db.freeze_axis=if flags.installed&&skirt
+            chain.external_colliders.extend(frame.ordinary[usize::from(bottom)].iter().cloned());
+            chain.db.freeze_axis=if flags.installed&&bottom
                 &&chain.db.source_root_name.as_deref().or_else(||self.skel.tfs.get(&chain.db.root).map(|tf|tf.name.as_str()))
                     .is_some_and(|name|name.split('_').nth(3).and_then(|s|s.parse::<i32>().ok())==Some(0)) {
                 usize::from(flags.skirt)
@@ -3168,7 +3296,7 @@ impl AttachedDynamicSet {
         for chain in &mut self.chains {
             if chain.db.ver01 { continue; } // ChaControl and KKS_Colliders target ordinary DynamicBone only.
             chain.colliders.clear(); // LoadCharaFbxData clears authored ordinary collider refs.
-            let skirt = chain.db.component_name == "ct_clothesBot";
+            let bottom = ordinary_set_is_bottom(&chain.db.component_name);
             chain.external_colliders = native.iter().cloned().map(|c| {
                 let world = world_of(c.transform, &body.tfs, &mut HashMap::new());
                 let scale_z=transform_lossy_scale(c.transform,&body.tfs,&world)[2].abs(); (c, world, scale_z)
@@ -3178,11 +3306,11 @@ impl AttachedDynamicSet {
                 let world=world_of(c.transform,&self.skel.tfs,&mut HashMap::new());
                 let scale_z=transform_lossy_scale(c.transform,&self.skel.tfs,&world)[2].abs();(c,world,scale_z)
             }));
-            chain.external_colliders.extend(game_colliders::ordinary_colliders(body, flags, skirt).into_iter().map(|c| {
+            chain.external_colliders.extend(game_colliders::ordinary_colliders(body, flags, bottom).into_iter().map(|c| {
                 let world=world_of(c.transform,&body.tfs,&mut HashMap::new());
                 let scale_z=transform_lossy_scale(c.transform,&body.tfs,&world)[2].abs();(c,world,scale_z)
             }));
-            chain.db.freeze_axis = if flags.installed && skirt
+            chain.db.freeze_axis = if flags.installed && bottom
                 && chain.db.source_root_name.as_deref().or_else(||self.skel.tfs.get(&chain.db.root).map(|tf|tf.name.as_str()))
                     .is_some_and(|name| name.split('_').nth(3).and_then(|s| s.parse::<i32>().ok()) == Some(0)) {
                 usize::from(flags.skirt)
