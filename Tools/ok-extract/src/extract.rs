@@ -3064,23 +3064,14 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
     // mm_base, independently of the body mesh bundle (ChaControl.cs:10709).
     let skin_material_bundle = crate::gamefs::read_source(game_root.join("abdata/chara/mm_base.unity3d"))
         .ok().map(crate::unity::parse_bundle_cached);
-    let vanilla_head_bundle = game_root.join("abdata/chara/bo_head_00.unity3d");
-    let mut head_bundle = vanilla_head_bundle.clone();
-    // Sideloader lets mods replace vanilla assetbundles. `[DeathWeasel][KKS]
-    // Face Fixes` ships `chara/bo_head_00.unity3d` with the fixed face/eye
-    // meshes, skeleton and shape animation the game actually loads. Opt in with
-    // OK_FACE_FIXES so the vanilla pipeline stays available for comparison.
-    if std::env::var("OK_FACE_FIXES").is_ok() {
-        if let Some(b) = crate::mods::override_bundle(&mods_dir, "chara/bo_head_00.unity3d") {
-            let tmp = std::env::temp_dir().join("ok_bo_head_00.unity3d");
-            if std::fs::write(&tmp, &b).is_ok() {
-                eprintln!("ok-extract: FACE_FIXES override bytes={} -> {}", b.len(), tmp.display());
-                head_bundle = tmp;
-            }
-        } else {
-            eprintln!("ok-extract: FACE_FIXES requested but no override found");
-        }
-    }
+    let head_bundle = game_root.join("abdata/chara/bo_head_00.unity3d");
+    // Sideloader lets a mod replace a vanilla assetbundle, and the reference KK installation has one for
+    // `bo_head_00` (`[stinger722][KK]Face Fixes v2.0`, the only archive here holding that path): the game draws
+    // the mod's head. The bytes are adopted below, next to the list head's, from memory -- writing them to one
+    // fixed temp file name (`%TEMP%/ok_bo_head_00.unity3d`) was the defect the list-head path already fixed for
+    // itself (`accessory_bundle_bytes` below): cards opening at once overwrote it for each other, and
+    // `sqlcache::file_key` then stamped that shared path.
+    let head_override = crate::mods::override_bundle_with_source_optional(mods_dir, "chara/bo_head_00.unity3d");
     let t_body = Instant::now();
     let (mut body_meshes, mut body_skel, body_texs) = load_base_bundle(&body_bundle);
     profile_tick("load_base_bundle body", t_body);
@@ -3141,18 +3132,6 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
     if let (Some(c),Some(rig))=(&mut eye_look_config,&prefab_head_skel) {
         c.init=crate::eye_look::Runtime::init_from_skeleton(rig,c);
     }
-    // `[DeathWeasel][KKS] Face Fixes` overrides chara/bo_head_00.unity3d and is
-    // what the game actually loads: its face skeleton places the eyes/nose
-    // correctly and its meshes are the fixed ones. Its bundle omits
-    // cf_face_00_t/_mc, so the custom face texture keeps using the vanilla
-    // bundle's textures (composite is built from head_texs).
-    // NOTE: the game loads `[DeathWeasel][KKS] Face Fixes` over
-    // abdata/chara/bo_head_00.unity3d. Its skeleton places the eyes/nose
-    // correctly (verified against the mesh dump face bones), but its meshes
-    // ship changed UVs and its detail maps are not provided, so rendering the
-    // override against the vanilla textures (which this pipeline uses) is
-    // worse than the vanilla meshes. Keep vanilla until the override's own
-    // textures + cf_m_face shader can be reproduced.
     let t_head = Instant::now();
     let head_bundle_bytes = crate::gamefs::read_source(&head_bundle).unwrap_or_default();
     // The bytes the head prefab is read from: the list head's own bundle once one is adopted below, else these.
@@ -3163,20 +3142,6 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
     profile_tick("load_base_bundle head", t_head);
     let t_base_seg = Instant::now();
     let mut head_texs = parsed_head.textures_keep_base();
-    // The Face Fixes bundle omits `cf_face_00_t`/`_mc`, so borrow the vanilla
-    // bundle's textures for anything the override does not ship.
-    if head_bundle != vanilla_head_bundle {
-        let vb = crate::gamefs::read_source(&vanilla_head_bundle).unwrap_or_default();
-        let vanilla_head = crate::unity::parse_bundle_cached(vb);
-        let have: std::collections::HashSet<String> =
-            head_texs.iter().map(|(n, _)| n.to_ascii_lowercase()).collect();
-        for (n, b) in vanilla_head.textures_keep_base() {
-            if !have.contains(&n.to_ascii_lowercase()) {
-                head_texs.push((n, b));
-            }
-        }
-        eprintln!("ok-extract: FACE_FIXES merged textures={}", head_texs.len());
-    }
     // The game instantiates the list entry's `MainData` prefab; the bundle holds
     // several prefabs that reuse mesh names with different SMR bone lists. Only
     // the active prefab's meshes have the SMR the live game uses (e.g. the iris
@@ -3212,15 +3177,74 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
         head_main,
         face_entry.as_ref().map(|e| e.main_ab.as_str()).unwrap_or("")
     );
+    // The `bo_head_00` override, adopted here so the list head below still wins over it (the game instantiates the
+    // list entry's own `MainAB`; a replaced vanilla file is only what a miss falls back to).
+    //
+    // It is adopted only when it ships the face's own two textures. The objection this code carried until
+    // 2026-12-09 -- "its bundle omits cf_face_00_t/_mc, so the custom face texture keeps using the vanilla
+    // bundle's textures", and "its detail maps are not provided, so rendering the override against the vanilla
+    // textures is worse than the vanilla meshes" -- is a statement about mixing the override's meshes with
+    // vanilla textures, and whether it holds is per archive, not per generation: `[stinger722][KK]Face Fixes
+    // v2.0` ships 18 textures including `cf_face_00_t`, `cf_face_00_t_low`, `cf_face_00_mc` and
+    // `cf_face_00_mc_low` (so there is no mixing), while `[DeathWeasel][KKS] Face Fixes v2.0` ships 14 and
+    // neither name (so there is, and vanilla stays). Measured 2026-12-09 on both archives' own bundles.
+    // `OK_FACE_FIXES=1` adopts whatever the installation holds, `=0` keeps vanilla.
+    //
+    // What adopting changes, measured on the two assets by the B line (2026-12-08, `0373b9ebf`): the face's
+    // tangents, 124 of them. Nothing else -- the two assets' normals agree to 1.5e-7 and their positions to
+    // 7.5e-8. The 8.2 mm over 1112 vertices that the original's face differs from *both* assets by has another
+    // rewriter, which is not this: that difference is still there after this change, and that is not this change
+    // failing to take.
+    let mut override_shape_keys = None;
+    let mut override_head_key = None;
+    let forced = std::env::var("OK_FACE_FIXES").ok();
+    if let Some((archive, bytes)) = head_override.filter(|_| forced.as_deref() != Some("0")) {
+        let src = crate::unity::SourceBytes::from(bytes.clone());
+        let parsed = crate::unity::parse_bundle_cached(src.clone());
+        let dir = parsed.texture_directory();
+        let face_texs = ["cf_face_00_t", "cf_face_00_mc"];
+        let ships = face_texs.iter().filter(|n| dir.names.contains_key(**n)).count();
+        if forced.is_some() || (ships == face_texs.len() && dir.complete) {
+            let (ms, _) = parsed.meshes_for_maindata(&head_main);
+            if pick_named(&ms, "cf_O_face").is_some() {
+                let mut texs = parsed.textures_keep_base();
+                let have: std::collections::HashSet<String> =
+                    texs.iter().map(|(n, _)| n.to_ascii_lowercase()).collect();
+                let own = texs.len();
+                for (n, b) in std::mem::take(&mut head_texs) {
+                    if !have.contains(&n.to_ascii_lowercase()) { texs.push((n, b)); }
+                }
+                eprintln!("ok-extract: bo_head_00 override adopted from {} meshes={} textures={} \
+                    (+{} kept from vanilla)", archive.display(), ms.len(), own, texs.len() - own);
+                head_texs = texs;
+                let trial = crate::shape::load_head_keys_named_bytes(&bytes, &head_shape_asset);
+                if trial.is_empty() {
+                    eprintln!("ok-extract: bo_head_00 override has no {head_shape_asset}; vanilla shape keys");
+                } else {
+                    override_shape_keys = Some(trial);
+                }
+                override_head_key = Some(crate::sqlcache::zip_key(&archive, "chara/bo_head_00.unity3d"));
+                parsed_head = parsed;
+                head_prefab_src = src;
+            } else {
+                eprintln!("ok-extract: bo_head_00 override has no cf_O_face for main={head_main}, keeping vanilla");
+            }
+        } else {
+            eprintln!("ok-extract: bo_head_00 override from {} not adopted: it ships {ships} of \
+                cf_face_00_t/cf_face_00_mc (directory complete={}), so its meshes would draw against vanilla \
+                face textures. OK_FACE_FIXES=1 adopts it anyway", archive.display(), dir.complete);
+        }
+    }
     // ChaControl.LoadCharaFbxData (ChaControl.cs:10596-10607) instantiates
     // `GetInfo(MainAB)` / `GetInfo(MainData)`, not always vanilla bo_head_00.
     // A sideloader head (KK_384283 Head Mod) ships its own mesh and eye textures.
     // Shape curves live in the same bundle as the head prefab (`ShapeAnime` =
     // `cf_anmShapeHead_00`). A sideloader head's curves are the mod's face
     // algorithm; vanilla keys are only the fallback when that asset is absent.
-    let shape_bundle = head_bundle.clone();
     let mut mod_shape_keys = None;
-    let mut head_key = crate::sqlcache::file_key(&head_bundle);
+    // `head_bundle` is the installation's own file, so `file_key` stamps it; the override's bytes are keyed by the
+    // archive that holds them, the same way the list head below keys a zipmod's.
+    let mut head_key = override_head_key.unwrap_or_else(|| crate::sqlcache::file_key(&head_bundle));
     if let Some(entry) = face_entry.as_ref() {
         let ab = entry.main_ab.as_str();
         if !ab.is_empty()
@@ -3272,10 +3296,11 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
     let foreground_queues = foreground_queues_of_head(&head_prefab_src, &head_main, &head_bundle, parsed_card.as_ref());
     profile_tick("base: head textures", t_base_seg);
     let t_base_seg = Instant::now();
-    let mut head_shape_keys = mod_shape_keys.unwrap_or_else(|| crate::shape::load_head_keys_named(&shape_bundle, &head_shape_asset));
-    if head_shape_keys.is_empty() && shape_bundle != vanilla_head_bundle {
-        head_shape_keys = crate::shape::load_head_keys_named(&vanilla_head_bundle, &head_shape_asset);
-    }
+    // The list head's own curves, else the adopted override's, else the installation's file. (Until 2026-12-09 the
+    // override's came from a temp copy, so this had a second branch reading the vanilla bundle when the override
+    // had no such asset; `override_shape_keys` stays None in that case, so the `unwrap_or_else` is that branch.)
+    let head_shape_keys = mod_shape_keys.or(override_shape_keys)
+        .unwrap_or_else(|| crate::shape::load_head_keys_named(&head_bundle, &head_shape_asset));
     if head_shape_keys.is_empty() {
         eprintln!("ok-extract: head ShapeAnime asset missing: {head_shape_asset}");
     }
@@ -3391,7 +3416,7 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
     let clothes_dynamics = crate::dbone::DBoneSet::default();
     eprintln!("ok-extract: body Ver02 components={}", body_dynamics.len());
     let head_rest = head_skel.clone();
-    Ok(BaseStage { body_bundle, skin_material_bundle, vanilla_head_bundle, body_meshes, body_skel, body_texs,
+    Ok(BaseStage { body_bundle, skin_material_bundle, vanilla_head_bundle: head_bundle, body_meshes, body_skel, body_texs,
         pv_config, eye_look_config, parsed_head, head_texs, head_main, head_shape_keys, head_skel,
         head_meshes, head_mouth_patterns, head_eye_patterns, head_eyebrow_patterns, head_face_settings,
         foreground_queues, head_eye_materials, head_fbs_sources, body_rest, body_dynamics, body_colliders, clothes_dynamics, head_rest, })

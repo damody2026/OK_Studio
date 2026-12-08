@@ -1037,6 +1037,20 @@ pub(crate) fn override_bundle_with_source(mods_dir:&Path,ab:&str)->Option<(PathB
     let fname = want.rsplit('/').next().unwrap_or(&want).to_string();
     collect_zipmod_bundle(&zip, &want, &fname).map(|bytes|(zip,bytes.to_vec()))
 }
+/// `override_bundle_with_source` for a bundle this pipeline started asking about after cards were already
+/// converted. A strict open replays the card's own recorded answers, and a card sealed before the question has
+/// none: asking raises an `okLt override abdata/<path>` gap (`override_lookup` -> `tree_answers::unanswered`) and
+/// the card stops opening. Answer `None` there instead -- which is the behaviour those cards were converted
+/// under -- so the new question is optional on existing assets (AGENTS). A conversion (recording) and a
+/// non-strict open ask it for real, so cards converted from now on carry the answer and get the override.
+pub(crate) fn override_bundle_with_source_optional(mods_dir:&Path,ab:&str)->Option<(PathBuf,Vec<u8>)> {
+    let want = format!("abdata/{}", ab.replace('\\', "/")).to_ascii_lowercase();
+    if crate::okstrict::active().is_some() && !crate::tree_answers::recording()
+        && crate::tree_answers::lookup::<Option<String>>("override", want.as_bytes()).is_none() {
+        return None;
+    }
+    override_bundle_with_source(mods_dir,ab)
+}
 pub(crate) fn override_bundle_source(mods_dir:&Path,ab:&str)->Option<PathBuf> {
     let want = format!("abdata/{}", ab.replace('\\', "/")).to_ascii_lowercase();
     Some(match crate::sqlcache::override_source(mods_dir,&want) {

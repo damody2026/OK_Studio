@@ -684,3 +684,151 @@ xElement2.Element("mm_base")?.Value; BodyMaterial = xElement2.Element("material"
 **范围**：E 树 `master`（`c3a47faa7` 当时）；KK 安装 `mods/` 唯读（86 个 zipmod 的 zip 条目扫描、
 一个 entry 解到 scratchpad）；一趟 `--bundle-textures` EXIT=0；KK decomp
 `F:\Koikatsu\Koikatsu1\Koikatu\kk_decomp`。纯读，没有改程式、没有开卡、没有重建索引。
+
+## `bo_head_00` 那一刀落了 —— 而覆盖主张要逐半写：wrapper 那一半有行为臂，adoption 那一半在这棵树上行使不到
+
+### 那一刀是三处改动
+
+1. **`extract.rs`：套上那个 override，而且从位元套，不经暂存档。** 旧版把 override 写进
+   **一个固定的暂存档名** `%TEMP%\ok_bo_head_00.unity3d` 再从那条路径重读
+   ⇒ 同时开卡的两个行程会互相覆盖那个档，而 `sqlcache::file_key` 盖的章就是那条共用路径
+   ⇒ prefab 快取可能被钉在**另一张卡的位元**上。
+   **而这个缺陷四十几行之下已经被修过一次**：list head 那条路自己的注解逐字写着
+   「Read from the bundle in memory (it was written to one temporary file name that cards opening at once
+   overwrote for each other)」—— 照「一条写在原地的注解不会修它的兄弟」，那条注解没有修它的兄弟。
+   新版 adoption 落在 list head 之前（游戏的顺序：list entry 自己的 `MainAB` 赢过一个被替换的原版档），
+   形状与 list head 那条路逐字相同：parse → 要求 `cf_O_face` → 贴图名单合并（override 优先、原版补缺）→
+   `zip_key(archive, …)` 当快取键 → `load_head_keys_named_bytes` 取 shape 曲线。
+   **顺带省掉一次读**：旧版的合并会**再读一次**原版 head bundle（19 MiB）来补贴图，新版的 `head_texs`
+   本来就是原版那一份 ⇒ 少一次 `read_source` ＋ 一次 parse。
+2. **`mods.rs`：`override_bundle_with_source_optional`。** 严格开卡重放卡片自己录好的答案，而
+   **2026-12-09 之前转的卡从来没有被问过「哪个 archive 覆写 `bo_head_00`」**
+   ⇒ 直接问会走到 `override_lookup` 的 `tree_answers::unanswered` ⇒ 举一个
+   `okLt override abdata/chara/bo_head_00.unity3d` 的缺口 ⇒ **那张卡打不开**。
+   照「一个新查询在既有资产上必须是可选的」：严格 ＋ 不在录 ＋ 卡里没有这条答案 ⇒ 回 `None`
+   （＝那些卡当初转出来时的行为）；**录制与非严格开卡照问** ⇒ 从现在起转的卡带着答案、吃得到 override。
+3. **把那段注解换成量到的。** 旧注解的反对意见（「它的 bundle 省略 `cf_face_00_t`/`_mc`」、
+   「它的 detail map 没有提供，所以拿它的网格去配原版贴图比原版网格更差」）**是逐 archive 的，不是逐代的**，
+   而它对参考那一份不成立，见下。
+
+### 预设可以打开的依据：那个反对意见我两份都量了
+
+`--bundle-textures`（`RAYON_NUM_THREADS=8`、EXIT=0 两趟，2026-12-09）：
+
+| archive | 贴图数 | `cf_face_00_t` | `cf_face_00_mc` |
+|---|---:|---|---|
+| **`[stinger722][KK]Face Fixes v2.0`**（参考那座 KK 安装那一份） | **18** | **有**（1024²，另有 `_t_low`） | **有**（1024²，另有 `_mc_low`） |
+| `[DeathWeasel][KKS] Face Fixes v2.0` | **14** | 没有 | 没有 |
+
+⇒ 旧注解那句话**对 KKS 那一份成立、对 KK 那一份不成立** ⇒ 判准不是「哪一代」，是
+**「这一份 archive 有没有带脸自己的那两张贴图」**：带 ⇒ 套（没有混搭）；不带 ⇒ 留原版（会混搭，而混搭
+正是那句话对的地方）。`OK_FACE_FIXES=1` 照旧强制套、`=0` 强制留原版。
+而那个判准是**免费的**：`texture_directory()` 只读 metadata、不解码（`unity.rs:2474`），
+而 `dir.complete` 为假时不判（「一个缺席的主张要带它的分母」）。
+
+### 逐栏的方向预期（协调者 2026-12-09 的要求，照抄进注解里）
+
+B 线 264-63（`0373b9ebf`）两份资产逐栏并排 ⇒ 套上覆写之後：
+
+| 栏 | 预期 | 依据 |
+|---|---|---|
+| **切线** | **会动，124 笔** | 原版对 mod 资产 3e-8／0 个不同 ⇒ 那 124 笔来自 Face Fixes |
+| **法线** | **不动** | 两份资产 1.48e-7 ⇒ 执行期法线就是资产的法线 |
+| **位置** | **按构造不动**（1112 笔、最大 **8.2 mm** 还在） | 两份资产彼此 7.5e-8，而原版对**两者都**差 8.2 mm ⇒ **那个差不来自这个 mod**，它有另一个还没有名字的改写者 |
+
+⇒ **「套上覆写之後位置还差 8.2 mm」不是这一刀没生效**，那一句进了程式注解（不只帐本），
+因为下一个读那段程式的人正是会那样读它的人。
+**而方向（D3 的 −8 会不会变近）不登记** —— 那个覆写改切线框架、不改法线，修完再量，而量它的是 B 线。
+
+### 覆盖主张逐半（协调者 2026-12-09 的要求：指名走过那个函式的那一条，不要指名模组）
+
+照「一个 `N>0 passed` 而没有一条经过被改的路，和 `0 passed` 长得一模一样」：
+
+- **`mods.rs` 那一半（override 的套用与那个 optional wrapper）：那 27 条 `mods::` 测试里零条走过它。**
+  `override_bundle_with_source`／`_optional` 在 `mods.rs` 的命中只有 **1031–1104 行的实作本体**，
+  一条测试都没有 ⇒ **按模组报的 `mods:: passed=27` 对这一半是空的**。
+  **而走过它的是那 101 张 OK 卡自己**，所以这一半的行为凭据是下面那条**行为层**的反面臂，
+  不是扫描层的。
+- **`extract.rs` 那一半（adoption 分支）：今天的凭据只有那道源码扫描 ＋ 四条反面臂。**
+  这棵树上 **adoption 一次都不进**（下面的分母）⇒ **行为与画面那一半要等 B 线那 12 张 KK 卡**
+  （照「一个 no-op 的理由是逐族群的 —— 能当验证的只有『被行使而且良性』那个族群」）。
+
+### 行为层的反面臂：那个 wrapper 是承重的，而且是量到的
+
+同一份建置、只换那一个呼叫点（`_optional` → `override_bundle_with_source`），
+`ok_cards.lua verify Content\CharacterCards\CrowdAPNG --jobs 8 --sample 10`（11 张）：
+
+| 臂 | 结果 |
+|---|---|
+| **raw ask**（把 wrapper 换掉） | **`11 cards, 9 failed`**，`EXIT=1`；九张（C000/C020/C030/C040/C050/C060/C070/C080/C090）逐张
+「the OK card has 1 unanswered question(s) its open needs」，原文 **`okLt override abdata/chara/bo_head_00.unity3d`** |
+| **还原**（`_optional`，同一组 11 张） | **`11 cards, 0 failed`**，`EXIT=0` |
+
+⇒ 「既有卡会打不开」从**标著的推论**升级成**读数**（上一笔写的是「我没有开卡验过，标著」）。
+而那九张之外的两张（C010、C100）**为什麼不举那个缺口没有读** —— 标著，不拿它推任何东西。
+
+### adoption 分支在这棵树上行使不到 —— 而那个计数是下界，不是分母
+
+- **判准那一支确实被行使了**：同一趟的 stderr 里有
+  `bo_head_00 override from …\base_v1\mods\Sideloader Modpack - KKS_Fixes\[DeathWeasel][KKS] Face Fixes v2.0.zipmod
+  not adopted: it ships 0 of cf_face_00_t/cf_face_00_mc (directory complete=true)`
+  ⇒ 那个 override **从基础库的共用 mod 解得到**（它在 `Tools/base_library_shared_mods.txt` 里）
+  ⇒ 判准说「不套」⇒ **`adopted` 0 行、`has no cf_O_face` 0 行、缺口 0、`0 failed`**。
+- **而那个 `not adopted` 的行数不是分母**：① `verify` 每卡每 phase 只印 **20 行**
+  （那一趟自己印「70060 over the 20-per-card quota not shown」）⇒ 被截断；
+  ② 它**混了不只一趟开卡** —— C010 印了它而 C010 在反面臂上**通过**（＝它那条答案在），
+  **而 C090 也印了它而 C090 在反面臂上失败** ⇒ 至少有一行不是来自严格那一趟
+  ⇒ 照「一个会安静停止输出的上限，和一个说谎的守门是同一种东西」，
+  **这里只写下界：这条路上至少有两趟走到判准**，不写 `N/101`。
+- **adoption（真的套上）一次都没有**：它需要一份**带那两张贴图**的 archive（＝那座 KK 安装那一份），
+  **而那座安装没有卡**（`UserData\chara` 与 `chara\female` png 各 0 个）
+  ⇒ 这台机器上开不出一张会走到 adoption 的卡。
+- 带游戏那条路（本机唯一的游戏根 `D:\KoikatuSunshinezz`，KKS）：`.ok_override_index.tsv` 22702 行，
+  `bo_head_00`／`mm_base`／`oo_base.unity3d` 命中 **0** 行（7351 个 zipmod）⇒ `head_override` 是 `None`。
+
+### 给 B 线那一趟的一行判别式（这一侧给不出来的那一半）
+
+那段程式**自己会说它走了哪一支**，所以那一趟不必另外加仪器 —— 三行互斥：
+
+- `bo_head_00 override adopted from <archive> meshes=19 textures=18 (+0 kept from vanilla)` ⇒ **套上了**
+  （而 `+0` 本身是一个读数：18 张全带 ⇒ 原版一张都不必补）；
+- `bo_head_00 override has no cf_O_face for main=p_cf_head_00, keeping vanilla` ⇒ 那一份**没有那个 prefab**
+  ⇒ 我这一侧没有卡可以先验这一点，**标著**（而它退回原版，不会把头弄掉）；
+- `bo_head_00 override from <archive> not adopted: it ships N of …` ⇒ 判准说不套（KK 那一份 N 应该是 2）。
+
+拿不到这三行里的任何一行 ⇒ 那座安装的 `mods/` 没有那个 override，或者那张卡走的是 list head 那条路。
+
+### 守门与四条扫描层的反面臂
+
+`tests::the_head_override_is_adopted_from_memory_and_asked_optionally`（源码扫描，剥注解、两个窗口
+各带量到的分母：`base_bundles_stage` 15950 bytes / 剥完的 `extract.rs` 167327 bytes、wrapper 742 bytes；
+窗口丢了主题就 FAILED 而不是通过）。守四件：**没有 `temp_dir()`／`fs::write`**、
+**那个 ask 走 optional wrapper**、**判准同时点名两张贴图**、**wrapper 真的测那三个合项**。
+
+四条反面臂（2026-12-09，**每一条都编得过而且跑起来**，各 `EXIT=101`）：
+
+| 臂 | 结果（原文） |
+|---|---|
+| 把位元再写回 `temp_dir()` | `base_bundles_stage uses `temp_dir()` again: …` |
+| 把 ask 换回 `override_bundle_with_source`（同型别 ⇒ 编得过） | `the `bo_head_00` override is asked for without the optional wrapper: …` |
+| 判准砍成一张贴图 | `the adopt-or-not predicate no longer names `cf_face_00_mc`: …` |
+| 从 wrapper 删掉 `tree_answers::recording()` | ``override_bundle_with_source_optional` no longer tests `tree_answers::recording()`: …` |
+
+还原後同一条 `test result: ok. 1 passed`。
+
+### 未量的（标著，不要读成「没事」）
+
+- **那两张没举缺口的卡（C010、C100）为什麼不举**：未读。
+- **新转的卡会多录一笔 override 的位元**（那条 `zip-entry <archive>|<bundle>` 的 gamefs 纪录）
+  ⇒ 体积影响**未量**。那个相对上限的分母含「它需要的 zipmod」，所以很可能吸收得掉 —— **那是推的**。
+- **`foreground_queues_of_head` 的 installation fallback**：它拿的是 `head_bundle`（原版那条路径），
+  所以 adoption 之下那个 fallback 读的是**原版 prefab 的 queue**。
+  **而那正是 list head 那条路今天的形状**（它也只换 `head_prefab_src`，不换 `head_bundle`）
+  ⇒ 一致、不是这一刀引入的；而它只在「卡片要求 foreground eyes ＋ 那笔答案没录到」时才走。
+- 那两份 archive 的 18／14 是 `--bundle-textures` 量的，**没有落成 oracle**：它要一台有那座 KK 安装的机器，
+  而本机那座没有卡；而那个名单是 **archive 的性质，不是我们的**。
+- **全量 `verify` 的两个数跨日不可比**：今天 101 张是 `0 failed`、`53 of 707 lack`（25 severe），
+  而 12-08 我量到的是 `2 failed`（C032／C071）、`73 of 707`（26 severe）
+  ⇒ **C032／C071 今天开得了**（有人把那个库里缺的模型搬进 E 的基础库），而那不是这一刀做的
+  （一张缺基础库模型的卡，不会因为 head override 而变得开得了）
+  ⇒ 两笔读数**资产状态不同、不可比**；这一刀的不回归靠的是 **`0 failed` 这个地板**，不是那个差。

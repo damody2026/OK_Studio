@@ -9207,3 +9207,80 @@ fn which_audited_colour_key_carries_a_readable_case_only_pair() {
     assert!(ok>0,"no card opened: every count above is the instrument");
     assert!(mats>0,"no part carried a source material: the pair counts say nothing");
 }
+
+/// A source scan: what is guarded is where bytes come from and which call site asks a question -- a path and a
+/// call, neither of which any value in one process shows. Unresolvable is a failure, not a pass.
+///
+/// **The `bo_head_00` override is adopted from memory, and asking for it stays optional on existing cards.**
+///
+/// Until 2026-12-09 the override was written to one fixed temp file name (`%TEMP%/ok_bo_head_00.unity3d`) and
+/// re-read from there, so cards opening at once overwrote it for each other and `sqlcache::file_key` stamped
+/// that shared path -- the prefab cache could be keyed to another card's bytes. The list-head path four dozen
+/// lines below had already fixed exactly this for itself, in a comment that did not fix its sibling.
+///
+/// The second half is the one this tree can exercise: a strict open replays the card's own recorded answers,
+/// and no card converted before 2026-12-09 was ever asked which archive overrides `bo_head_00`. Asking raises
+/// an `okLt override abdata/chara/bo_head_00.unity3d` gap and the card stops opening, so the wrapper answers
+/// `None` for exactly that case (AGENTS: a new query has to be optional on existing assets). The 101 OK cards
+/// here are the value gate for it (`ok_cards.lua verify`); this scan guards the call site it rests on.
+///
+/// The two texture names are asserted because the decision to adopt is measured, not generational:
+/// `[stinger722][KK]Face Fixes v2.0` ships 18 textures with `cf_face_00_t` and `cf_face_00_mc`,
+/// `[DeathWeasel][KKS] Face Fixes v2.0` ships 14 with neither. A predicate that quietly became a one-texture
+/// test would adopt an archive whose meshes then draw against vanilla face textures, which is the thing the
+/// old comment was right about.
+///
+/// Reverse arms (2026-12-09, `EXIT=101` each, every arm compiled): write the bytes to `temp_dir()` again =>
+/// FAILED naming `temp_dir()`; swap the call for `override_bundle_with_source_optional` back to
+/// `override_bundle_with_source` (same type, so it compiles) => FAILED; drop `cf_face_00_mc` from the
+/// predicate => FAILED; delete the `tree_answers::recording()` conjunct from the wrapper => FAILED.
+#[test]
+fn the_head_override_is_adopted_from_memory_and_asked_optionally() {
+    let strip = |src: &str| src.lines().map(|l| l.split("//").next().unwrap_or(""))
+        .collect::<Vec<_>>().join("\n");
+    let extract = strip(&std::fs::read_to_string("src/extract.rs")
+        .expect("the scan must read its own source, else its silence means nothing"));
+    let mods = strip(&std::fs::read_to_string("src/mods.rs")
+        .expect("the scan must read its own source, else its silence means nothing"));
+    let window = |src: &str, anchor: &str| -> String {
+        let at = src.find(anchor)
+            .unwrap_or_else(|| panic!("unresolvable: `{anchor}` was renamed -- re-anchor this scan"));
+        let rest = &src[at..];
+        let end = rest[1..].find("\nfn ").map(|i| i + 1).unwrap_or(rest.len());
+        rest[..end].to_string()
+    };
+    let body = window(&extract, "fn base_bundles_stage");
+    // The window's denominators, measured 2026-12-09 and not guessed: 15950 bytes of a 167327-byte stripped
+    // file. Both ends matter -- a window that ran to the end of the file would turn "this function writes no
+    // file" into "the file writes none", which is false and would pass.
+    assert!(body.contains("\"chara/bo_head_00.unity3d\""),
+        "unresolvable: the window ({} bytes) lost its subject, so its silence means nothing", body.len());
+    assert!(body.len() > 10_000 && body.len() < 30_000,
+        "the window is {} of {} bytes, so it is not one function -- re-anchor",
+        body.len(), extract.len());
+    for detour in ["temp_dir()", "fs::write"] {
+        assert!(!body.contains(detour),
+            "base_bundles_stage uses `{detour}` again: the head override has to be adopted from the bytes, \
+             because a fixed temp file name is shared by every process opening a card at the same time and \
+             `sqlcache::file_key` then keys the prefab cache to whichever card wrote it last");
+    }
+    assert!(body.contains("override_bundle_with_source_optional(mods_dir, \"chara/bo_head_00.unity3d\")"),
+        "the `bo_head_00` override is asked for without the optional wrapper: a strict open of any card \
+         converted before 2026-12-09 has no recorded answer for it, and the raw ask raises an \
+         `okLt override` gap that stops the card opening");
+    for name in ["cf_face_00_t", "cf_face_00_mc"] {
+        assert!(body.contains(&format!("\"{name}\"")),
+            "the adopt-or-not predicate no longer names `{name}`: with only one of the two it would adopt an \
+             archive that ships no face textures, whose meshes then draw against the vanilla ones");
+    }
+    let wrapper = window(&mods, "fn override_bundle_with_source_optional");
+    assert!(wrapper.len() > 300 && wrapper.len() < 2_000,
+        "the wrapper window is {} bytes, so it is not one function -- re-anchor", wrapper.len());
+    for conjunct in ["okstrict::active()", "tree_answers::recording()",
+                     "tree_answers::lookup::<Option<String>>(\"override\"", "return None;"] {
+        assert!(wrapper.contains(conjunct),
+            "`override_bundle_with_source_optional` no longer tests `{conjunct}`, so it is not the thing its \
+             name says: it has to answer `None` before `override_lookup` can call `unanswered` on a card that \
+             was sealed before this question existed");
+    }
+}
