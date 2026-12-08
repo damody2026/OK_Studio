@@ -18512,3 +18512,63 @@ SHADER xukmi/HairPlusTess   ours=false
 **成本合计（估，没有落刀）**：A 层约五行 ＋ 一道守门 ＋ **22 支 `Az/...` 的行为改动要自己的画面读数**；
 B1 约十行 ＋ 一道守门（反面臂＝那个侦测）。两者都是 Rust、**不碰 UE**，
 而它们在共用程式码里 ⇒ 提交要带两个 UE 目标的连结确认。
+
+## 2026-12-08 c06 的身体不是 `tree` 答的，是 `kkuts` 出口答的 —— 而同一份区段清单的两个消费者里，一个已经有 `<game>` 那一维，另一个没有，而那个分歧就是 (R2)
+
+要的是「c06 的身体要求 `KKUTSitem`，而我们从哪一个出口回了 `(false, …)`」。
+
+**先说范围：那张卡与那座 KK 安装都不在这棵树上**（12 张 KK 卡在 F 那一侧，这台机器
+`UserData\chara` 0 个档）⇒ **我量不到 c06 自己那一行**。能量的是**那个名字在这棵树上走哪一个出口**，
+而出口的归属按构造可以转移（下面第三段）。
+
+**候选两支都错，而「这是整合」那一支也错**：`KKUTSitem` 在 `is_kkuts_shader` 的**完全相等列举**里
+（`lib.rs:291-297`，十个名字含 `kkutsitem`），而那个分支（`accessories.rs:537`）
+**坐在清单检查之後、`tree` 之前** ⇒ **它永远到不了 `no-list` 也到不了 `tree`**
+⇒ 和那份两代清单（`6ac052473`／`296ae12de`）**无关** ⇒ **不是整合，也不是一刀**，
+而是 `kkuts` 出口自己那一个条件。
+
+**这棵树上量到的（纯读，既有儀器，没有补任何东西）**：
+`OK_ME_LOADS_TRACE=1`（`:685-688`，**那条路上的儀器早就有，所以这一问不必先补儀器**）：
+
+```
+me_shader_game_loads KKUTSitem:      sections=37  registrations=[("KKSUTS", …[nHaruka] KKSUTS v2.2.zipmod),
+                                                                 ("KKUTS",  …[Pizdatyi] KKUTS 2.5.1B.zipmod)]
+me_shader_game_loads KKUTSclothes:   sections=37  registrations=[("KKSUTS", …[nHaruka] KKSUTS v2.2.zipmod)]
+```
+⇒ `KKUTSitem` **两个 guid 都活下来**（`[Pizdatyi] KKUTS 2.5.1B` 的 `<game>` 是**空的** ⇒ 任何游戏
+⇒ 不跳过），两份都把同一个名字注册在同一个 bundle 路径（`chara/kkutsitem.unity3d`，
+`unity=5.6.2f1` 对 `2019.4.9f1`）⇒ `:725-727` 命中 ⇒ **`Some(false)`**
+⇒ `:548` 回 `(false, None)` ⇒ **`why=kkuts`**，而 `ours=false` 量到了。
+（`:544` 的 `me-shader` 卡片答案与 `:546` 的 okstrict 这一趟都不适用 ⇒ `:548` 是唯一的那条路。）
+而那个条件**就是程式自己注解写的那一句**（`:540-541`：
+「in a tree carrying both KKSUTS and the KK-era KKUTS it does not」）—— 这棵树正是那个状态。
+
+**⇒ 归属（分两句，第二句是 F 那一侧要取的一笔读数）**：
+① **出口是 `kkuts`，判它的是 `me_shader_game_loads`**，按构造对任何树成立（那个列举在清单与 tree 之前）；
+② **那座 KK 安装上它答什么，只有那一侧量得到** —— 做法是同一个儀器：
+`OK_ME_LOADS_TRACE=1` 读 `KKUTSitem` 的 `registrations=[...]`。
+而**在 KK 安装上它更容易答 `Some(false)`**：`:676` 的 `skipped` 是 `!kk && …`
+⇒ **`kk=true` 时一个都不跳过** ⇒ 连只宣告 KKS 的 archive 也算进去
+⇒ 那座安装只要有两份注册 `KKUTSitem` 的 archive，就是同一个 `Some(false)`。
+
+**而这一趟顺手量到的那一件，比上面这一问要紧，它改写 (R2) 的 A 层**：
+`me_shader_game_loads` 的 `:673-676` **已经有 `<game>` 那一维**（注解逐字写着
+PlatformNotSupportedException），而 `me_shader_registration_in_tree` 的 `usable` 回圈（`:611`）
+走的是同一份 `me_manifest_sections`、**没有那一维**。两个消费者对同一个名字看到的不是同一组 archive：
+
+```
+Az/StandardAlphaAlt   me_shader_game_loads: registrations=[("Az.Shader.StandardMigrationToV5", …[Acezen][KKS]…)]   ← KK 那一份被跳过了
+                      in_tree 的 usable 回圈:  两个区段都看得到，而 [Acezen][KK] 的 legacy_dxbc=true  ⇒ ours=true
+Az/StandardSkin       同一个形状（registrations 只有 KKS，而 KK 那一份 5.6.2f1 legacy_dxbc=true）
+```
+⇒ **(R2) 不是「要加一个维度」，是「那个维度已经在，而第二个消费者没有套上」**
+⇒ A 层的成本从「约五行新逻辑」变成**「把 `:673-676` 那个判断搬到那份清单（或那个回圈）上」**，
+**而它必须走 `manifest_games_allow`**：`:675` 那三个字面量是这个档里的**第五份**拼法清单，
+而它只有 KKS 那半边（`kk=true` 时整个不生效）⇒ 不走那个谓词就是第六份。
+⇒ **而影响面不变**（这棵树 22 支 `Az/...` 会从「换」翻成「不换」），所以它仍然要自己的画面读数。
+
+**顺带一个我自己的 0**：第一趟我拿 `OK_PROFILE=1` 去要那条 `me_shader_game_loads` 的行，
+**一行都没有** —— 那条线的闸是 `OK_ME_LOADS_TRACE`，不是 `OK_PROFILE`（`:685`）
+⇒ 又一次「一个 0 是儀器没有被打开」，而**分开它的是去读那个闸**，不是再跑一趟。
+而第一次落档用 PowerShell 的 `*>`，那几行**被 console 按视窗宽度折断**（`registrations=[...]` 只剩前半）
+⇒ 改用 `cmd /c ... > file 2>&1` 才拿到整行 —— 照「一行 log 被折成两半时，前半自己读起来是完整合法的」。
