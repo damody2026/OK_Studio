@@ -19726,3 +19726,25 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 
 
 **264-40 补记**：协调者要的是逐格比序（卡×视角），合并 26 格算一次：Spearman(|D1|, 臂的逐格效果) = **−0.50** ⇒ 仍然不同序。照协调者 一之三百七十一 的分流：D1 住在**受光那条路**，不在暗部那条路 ⇒ _RampGx 不是第一候选。受光那条路上 264-41 已按读关掉变体与多一个 pass ⇒ 剩下的那一类是受光项取样的贴图（_MainTex 一路），其次是程式本身的受光。
+
+
+### 帐本 一之二百六十四之四十二：KKUTS 身体的 slot 24 `_RampGx` 实际绑到的是 `T_white(1x1)`——三张卡都是——协调者 一之三百七十二 (3)
+
+**条件**：纯读手上的输出，没跑新的量。读的是 `ok.Mat show o_body_a` 的贴图行（`t`）：c01 在 `Saved/Tests/Uni1208ours/Card01.exec2.txt`，c03／c12 在 `Uni1208src2/Card03.exec2.txt`、`Card12.exec2.txt`。组态是 264-37 那一组；`a7580ec48` 之后的建置。
+
+**读数**（`MID_M_KKUTS_*`，parent `M_KKUTS`）
+
+| 槽 | c01 | c03 | c12 |
+|---|---|---|---|
+| **`_RampGx`** | **`T_white(1x1)`** | **`T_white(1x1)`** | **`T_white(1x1)`** |
+| `_MainTex`（活性） | Texture2D 1024² sRGB | Texture2D 1024² sRGB | Texture2D 1024² sRGB |
+| `_LineMask`（活性） | Texture2D 1024² | Texture2D 1024² | Texture2D 1024² |
+| `_NormalMap`（活性） | Texture2D 1024² | Texture2D 1024² | Texture2D 1024² |
+
+- 活性：同一块列表里，有来源的槽都绑到真的贴图（c01 有 11 张 Texture2D）⇒ 这把尺看得见「绑到了」。`_RampGx` 那一格是宣告预设 `white`（`KKUTSBindings.inl:327`），不是一张角色的 ramp。
+- ⇒ 照协调者登记的那一支：「是 `white` 或空 ⇒ **一条具名缺陷**」。
+  - 机制（协调者的 grep，这一趟没重读）：`KKRuntimeMaterial.cpp:318/:333` 把 `ramp_png` 送进 `_RampG`，而 KKUTS 取样的是 `_RampGx`，全树没有任何一处设它。
+  - 而这一读量到的是结果端：KKUTS 程式那一格拿到的是白图。
+- **原作那一侧绑的是什么，没读。** 「原作在执行时才指派角色的 ramp」是协调者的推论。修法要照抄的那个值（哪一张 ramp、全域还是材质、srgb／wrap），要从参考探针读：`--tex-props _RampGx`；若材质上是 null，再读全域。贴图那一趟可以顺手带上。
+- 符号未判：白 ramp ⇒ `r2.w` 偏大 ⇒ 暗部权重 `1−r2.w` 偏小。这和「臂在 KKUTS 身体上只有 +0.25」相容，可以对帐。但它让我方更暗还是更亮没读，不拿来推 D1 的方向。
+- 影响面：KKUTS 家族的其他配方（KKUTSAlpha／Hair／Item／Eye）有没有同一个槽、是不是也是白的，没读。
