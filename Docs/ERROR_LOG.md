@@ -19843,3 +19843,29 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - **`_Texture2`**：我方 512² Texture2D，参考 RT 2048²；位元平均差 25／44，是这几张里唯一真的不同的一张。
   - 取样在 `:126`，液体颜色那一段。液体那一项有没有被遮罩或强度乘进画面，没读。
   - 自成一列，不进 D1：D1 是整片偏暗，液体遮罩 `_liquidmask` 平均只有 22～33／255。
+
+
+### 帐本 一之二百六十四之四十六（读，未量）：法线输入从 ABI 到 UE vertex buffer 那一段——画身体的那一支不重算法线；它是一次可逆的换空间，加上 8 位打包——协调者 一之三百七十六 (2)
+
+**这一节是读码，不是读回**。协调者要的是「读回 UE vertex buffer 的法线／切线，和送出的值并排」，那一读还没做；成本在最后。F 树 HEAD。
+
+**哪一支在画身体**（读数，Parts1208dump c01）：`o_body_a` 有两个元件。
+- `Mouth_0`，`class=KKRuntimeSkeletalMeshComponent`，`visible=1` ⇒ **画面上是它**。
+- `Skel_0`，`KKRuntimePoseableMeshComponent`，`visible=0`、`hidden_in_game=1`。
+
+**那一支的法线路径**（读）
+- 来源：`KKRuntimeMesh.cpp:137`，`Vertex.Normal = Inverse.TransformVector(Direction(V.normals))`。
+  - `V.normals` 是 ABI 送的；`Direction` 是换轴 `(−x, z, y)`。
+  - `Inverse = Blend.Inverse()`（`:126`），`Blend` 是这个顶点按权重混合的蒙皮 palette 矩阵（`:118-121`）。
+  - 位置走同一个 `Inverse.TransformPosition`（`:136`）⇒ 位置与法线一起被移进参考空间，GPU 蒙皮再乘回 `Blend`。在静止姿态 `Blend·Blend⁻¹ = I`，不管缩放是不是等向 ⇒ **这一段不改方向**。
+  - 姿态下与 Unity 的蒙皮法线是不是同一个近似（两边都是直接乘矩阵、不用逆转置），没读 Unity 那一侧。
+- 写进 vertex buffer：`KKRuntimeRenderMesh.cpp:309`。
+  - N 取单位向量；T 对 N 做 Gram-Schmidt；B = N×T·sign。**没有按三角形重算、没有逐顶点平均**。协调者说的「UE 按三角形算再平均」不在这一支上：它不调用 UE 的 build，直接 `SetVertexTangents`。
+  - `StaticMeshVertexBuffer.Init(n, 4, CPU)` 没设高精度切线 ⇒ UE 预设的 8 位打包法线，每分量约 1/127 的量化。
+
+**对 D1 的量级**（推）：8 位量化让 N·L 的误差在 1% 量级以内，造不出整片 −33（约 15%）；而且方向没有偏，它不会只往暗的那边偏。可逆换空间在静止姿态下不改方向。⇒ 按读，这一段不像 D1 的成因。但这是推，**协调者要的读回仍然开着**。
+
+**读回的成本**
+- 要加一个主控台指令：读 `Mouth_0` 那个 `USkeletalMesh` 的 LOD0 `StaticMeshVertexBuffer`。前提是 CPU 副本还在：`Init(…, CPU)` 的 `CPU` 旗标在这一支是不是 true，没读。不在就得在建 mesh 时留一份。
+- 印每个顶点的 N（解包后）对 ABI 的 N（同一个换轴、同一个 `Inverse`）的最大夹角与分布，加上 `OKTBN-OUT` 已有的切线那一半（`OK_UVSEAM=1`，`skel_export.rs:241`）。
+- 要建两个 UE 目标并占一个 slot 开读卡器。**协调者说的「不占 slot」在这一读不成立**：UE vertex buffer 只在读卡器里有。
