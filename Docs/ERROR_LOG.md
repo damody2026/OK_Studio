@@ -18394,3 +18394,121 @@ SHADER xukmi/HairPlusTess   ours=false
 **而我那四行填充里有一个顺手的控制**：`Az/Standard` **没有人注册**（Standard 包注册的是
 `Az/StandardSkin` 那十二个，不是裸的 `Az/Standard`）⇒ 它印 **0 个区段、`ours=false`**
 ⇒ 「一个没有人注册的名字」与「一个注册了而不 usable 的名字」在这份输出上**分得开**。
+
+## 2026-12-08 「只有 KKS 版的 ME shader 我们一律不换」的分母是 4，而我那条「在 KKS 安装上只有 KK 时代的那一份能满足 `usable`」的构造是错的 —— AIT 用一个 2018 的 bundle 反掉了它
+
+(R3) 要的分母。做法：先扫出**这棵树的 manifest 到底注册了哪些 ME shader 名字**
+（按 `me_manifest_sections` 在 KKS 安装上的取法：`<MaterialEditor>`、`<KKS_MaterialEditor>` 取第一个，
+`KK_MaterialEditor` 不在 KKS 的标签表里 ⇒ 只带那一个的 archive 一支都不贡献），
+再把那份名单整个喂给树里既有的 `#[ignore]` 诊断 `me_shader_table_vs_game`。
+
+**7351 个 zipmod 里只有 37 个带这样一个区段，一共注册 172 个相异名字**（270 个区段）
+⇒ `ours=true` **129**、`ours=false` **43**。
+
+**而「不换」那 43 个拆成四类，相加等于 43**（照「一个 `bad` 的合并计数要拆成具名的类别」）：
+
+| 为什么不换 | 几支 | 成员 |
+|---|---|---|
+| **游戏自己载不进它**（`kkuts` 出口 `:548` 的 `game_loads==Some(false)`，10 支；`Unlit/SpecialFX/Liquid` 在 `tree` 那一侧的 `:602`） | **11** | `KKUTS`、`KKUTS_Tess`、`KKUTSalpha`、`KKUTSalpha_Tess`、`KKUTSeye`、`KKUTSeyew`、`KKUTShair`、`KKUTShair_Tess`、`KKUTSitem`、`KKUTSitem_Tess`、`Unlit/SpecialFX/Liquid` |
+| **`starts_with("xukmi/")` 那道闸**（`:625`） | **22** | `xukmi/*`（其中有的 KK 副本 `legacy_dxbc=true`，照样被拒） |
+| **注册的 bundle 或那个 shader 物件根本不在**（`unity=None`、`found=false`） | **6** | `FXHologram`、`HarvexARC-Gem`、`HarvexARC-XRay`、`MatCap_Bumped_Texture_Add`、`MatCap_Bumped_Texture_Multiply`、`Swirl` |
+| **注册了、bundle 在、而它只有 2019 的位元** ⇒ `legacy_dxbc=false` ⇒ `tree-no-usable-registration` | **4** | **`KKUTSalpha2`、`KKUTSalpha2_Tess`、`KKUTSclothes`、`KKUTSclothes_Tess`**（各 1 个区段、`Koikatsu Sunshine`、`unity=2019.4.9f1`） |
+
+⇒ **(R3) 要的那一族是最後那 4 支，而不是一个大数**。而它们恰好是 **KKSUTS** 那一家，
+而树里既有的守门 `me_shader_the_game_cannot_load_is_not_switched`（`tests.rs:8706`）
+**逐字断言 `me_shader_game_loads(&game,"KKUTSclothes") == Some(true)`**（注册一次、载得进）
+⇒ **游戏载得进它们，而我们一律不换。**
+
+**而「它们该不该换」答出来是「今天不该，而理由是错的」** —— 照「两个理由在同一个
+`ours=false` 上长得一模一样」：
+我们**没有**画它们的程式（`Plugins/` 底下 `KKUTSclothes`／`KKUTSalpha2` **0 命中**，
+而同一次扫描 `KKUTSBindings` 在 `Plugins/` 有命中 ⇒ 那个 0 是量到的，不是扫描坏了
+—— 第一版 `Get-ChildItem -Path Plugins,Source -Include ...` 连控制都回 0，那一趟作废）
+⇒ 不换是今天对的产品行为；**而让它发生的是一个 Unity 版本测试，不是「我们画不出来」**
+⇒ **哪天有人补上 `KKUTSclothes` 的程式，这四支照样不会换，而没有任何东西会说**。
+那一格要写成「**已量、4 支、今天结果对而理由错**」，不是「那一格关掉」。
+
+**而这一趟顺手推翻我自己上一则那条构造**：我写过「`legacy_dxbc` 只对 2019 前为真
+⇒ 在一座 KKS 安装上唯一能满足 `usable` 的就是 KK 时代的那一份」——
+**前半成立，後半是错的**：`AIT/*` **24 支**的 archive 宣告 `Koikatsu Sunshine`
+（这座安装载得进）**而它的 bundle 是 `2018.2.21f1`** ⇒ `legacy_dxbc=true`
+⇒ **一个这座安装载得进的 archive 照样可以满足 `usable`**。
+⇒ 正确的说法只有前半：**`usable` 要的是一份 2019 之前的 bundle**；
+**而那份 bundle 在不在一个这座安装载得进的 archive 里，是另一个问题** ——
+而那第二问才是 (R2)。两件被我合成一句，写下来的时候它读起来像一条构造。
+
+**⇒ 於是 (R2) 的分母也跟着量到了，而它不是 2 支，是 22 支**：`ours=true` 的 129 支里
+**29 支的「唯一那份 legacy bundle」只住在宣告 `Koikatsu` 的 archive 里**，
+而其中 **7 支是 `xukmi/...`**（`MainItemPlus` 走 `:623` 的非 legacy 那一支、
+`MainAlphaPlus`／`MainOpaquePlus`／`MainItemStudio*` 走 `:553` 的 `xukmi-standin`
+⇒ **在 `tree` 之前就定了，那 7 支的 `legacy_from_kk_only` 不是读数**）
+⇒ **真正由 `tree` 决定、而决定它的是那个载不进的 KK 副本的，是 22 支 `Az/...`**
+（全部 `Az/` 名字，`sections=2`、`unity=2019.4.9f1,5.6.2f1`、`games=Koikatsu Sunshine,Koikatsu`）。
+
+**而「它们都落到 `tree`」这一句是读出来的，不是推的**：那份清单
+（`D:\KoikatuSunshinezz\kks_decomp\plugins\KKS_Plugins\KKS_MaterialEditor\KK_Plugins.Resources.default.xml`，
+**41 支**）**全部是 `Koikano/*` 与 `Shader Forge/*`**，`Az/` 0 支、`xukmi/` 0 支、`AIT/` 0 支、`KKUTS*` 0 支
+⇒ **那 172 支一个都不在 `in-list` 里**；而 `is_kkuts_shader` 是 10 个名字的完全相等列举
+（`lib.rs:291-297`）、`is_kkuss_shader` 是 4 个（`:320-325`）
+⇒ `Az/...` 既不在清单、也不是 kkuts／kkuss、也不是 `xukmi/` ⇒ **只剩 `tree`**。
+
+**而那 129 支里「哪些是 `tree` 决定的」这份输出答不了**（它不印 `why=`）：
+`kkuss` 那 4 个名字是无条件换的（`:533-536`），它们也有 legacy 区段
+⇒ 我第一版那个 `switches_without_the_tree` 桶**按构造恆为 0**，它量的不是那个性质。
+能指名为 `tree` 决定的只有那 22 支 `Az/...`（上一段那三个否定）；其余的要 `why=` 才分得开。
+
+**而那份诊断的 `game=` 栏与 `TOTAL same=43 differ=129` 仍然不是读数**：第二栏是我写的
+`unknown`（解析成 `false`）⇒ `same` 恰好等於 `ours=false` 的支数、`differ` 等於 `ours=true` 的
+—— **那两个数是我传进去的那一栏的函数**，不是任何比较的结果。
+
+## 2026-12-08 `<game>` 那一维的方案与成本（只出方案，没有落刀）：候选早就都在表里，缺的只是「谁答了它」那个判准
+
+两层，而**它们是两个不同的问题**，不要写成一刀。
+
+**A 层 ＝ `me_manifest_sections`（(R2) 那一列）**
+- 谓词**已经有了**：`mods::manifest_games_allow(&games, kk)`（今天落的那一支，Sideloader 的规则：
+  空清单 ⇒ 任何游戏 ⇒ 永不跳过）；而**那个函式自己已经在算那一代**
+  （`accessories.rs:737` 的 `let kk = crate::is_kk_installation(game_root)`，memo 键 `:739` 也带了它）。
+- **成本是零额外 IO**：`section()`（`:745-757`）**已经读了那个 archive 的 `manifest.xml` 位元**，
+  `<game>` 就在同一份位元里 ⇒ 在 `section()` 里多解一次、不通过就回 `None`，约五行。
+- **没有任何资产被动到，没有东西要重建** ⇒ 「不重建」这个硬条件**按构造满足**。
+- **而它不是免费的**：它会**拿掉**一些注册 ⇒ 今天会换的名字会变成不换。
+  **已量的影响面：这棵树上 22 支 `Az/...` 会从「换」翻成「不换」**
+  ⇒ 那是一个要自己的画面读数的行为改动，**那才是这一刀的内容**，不是顺手。
+- 判不出代的时候（库供应的根，没有安装）⇒ **不过滤**（照 `library_game()` 的
+  「undeterminable, never a guess」）⇒ 退回今天的行为。
+
+**B 层 ＝ guid 索引（第四类那一列）**
+- **候选早就全在表里**：`guid` 表是 `(guid, version, archive)`、**guid 上没有 unique**，
+  而 `guid_rows`（`modsindex.rs:315-323`）**回传每一列**；`guid_archive`（`:480-488`）
+  按 (backed, 宣告版本) 排名、archive id 顺序破平手
+  ⇒ **这个过滤是那个排名回圈里多一个条件，不是一个新的查询，也不是一张新的表。**
+- 要知道一个 archive 的代，两条路：
+  - **B1（完全不动 schema）**：在选的时候读那个候选 archive 的 `<game>`
+    —— `mods::archive_games(zip)`（今天落的，经 `zipmod_manifests` 的 per-archive memo）。
+    成本：**只对这张卡那几个 guid 的候选 archive** 各读一次 manifest（不是走树，而那几个
+    archive 後面本来就会被打开）⇒ **不必重建、每一座既有的库立刻生效。**
+  - **B2（加一张附加表，不升 SCHEMA）**：`archive_game(archive, game)` ＋ 索引，由 `write()` 写。
+    先例逐字就在那个档里：**`uncensor` 是 2026-11-25 加的，没有升 schema**（`modsindex.rs:16`）
+    ⇒ 之前建的库没有那几列 ⇒ 过滤无话可说 ⇒ 退回今天的行为。查询成本约 0。
+    **而它的失效模式正好相反**：**每一座既有的库上它都是静默的**，看起来落地了而什么都没做
+    ⇒ **B2 不可以是唯一的路**；B1 先，B2 当以後的优化。
+- **绝对不可以升 `SCHEMA`**：一升，每一座既有库的索引整个被忽略、读成 0 个 GUID
+  （11-24 那次，`modsindex.rs:289`）。
+- **判准是「安装」那一代，不是卡片那一代**：Sideloader 是按**正在跑的游戏**跳过的
+  （PlatformNotSupportedException）⇒ `is_kk_installation(game_root)`；
+  而库供应的开卡没有安装 ⇒ 不过滤。**所以这一刀碰不到 OK 卡的开卡**（OK 卡重放录好的答案），
+  它改的是**录制那一侧**（转卡）⇒ 也就是「写进卡里的是哪一个 archive」。
+- **它怎么关掉第四类**：有了这个条件，`guid_archive` **不可能再交回一个游戏永远不会载入的 archive**
+  ⇒ 「同一个 GUID、两代的位元、而索引没有代那一栏」在**选的那一点**被关掉；
+  而今天落的 `OK_GUID_GEN=1` 侦测**就是它的守门**（录制开卡上 `other-generation` 必须是 0），
+  反面臂是把那个条件拿掉。
+
+**而「补那一维会同时关掉两列」要加一个范围**：它只在 `<game>` **被宣告**的 archive 上有话说
+—— 这棵树 **7351 个里 6476 个（88.1%）一个都不宣告** ⇒ 过滤在它们身上静默，
+而那个侦测的分母仍然是 875/7351。**两列各自那几个 archive 都宣告了**
+（`Az` 两份、四对跨代同名的那四对）⇒ **那两列确实会关掉**，而这一句不是普遍的。
+
+**成本合计（估，没有落刀）**：A 层约五行 ＋ 一道守门 ＋ **22 支 `Az/...` 的行为改动要自己的画面读数**；
+B1 约十行 ＋ 一道守门（反面臂＝那个侦测）。两者都是 Rust、**不碰 UE**，
+而它们在共用程式码里 ⇒ 提交要带两个 UE 目标的连结确认。
