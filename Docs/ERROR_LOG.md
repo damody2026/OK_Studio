@@ -20244,3 +20244,37 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - 主控台指令：取指定部件 `Mouth_N` 的 LOD0，逐顶点解出 TangentX／TangentZ／sign，与同一 session 的 View（`reference_normals`、`rest_tangents`，同一个 `OkSkelToUeDir`）比，印最大夹角与分布、sign 与 w 一致的个数。
 - 同一趟印来源的 |t·n|（Gram-Schmidt 前），再先算它对 N·L 的上界（它只碰 `v11`／`v5`）。
 - 正控：168 个 w=+1 的顶点读回的 sign 必须是 +1、其余 8880 个是 −1；对不上就是读错阵列。
+
+### 帐本 一之二百六十四之五十七：身体顶点法线／切线读回——vertex buffer 对 ABI 送出值：N、T 最大 0.37°（8 位打包量级）、sign 9048/9048 一致；来源 |t·n| 最大 0.0083 ⇒ Gram-Schmidt 那一格按上界关掉 ⇒ 静止姿态的几何输入对 D1 关掉——协调者 一之三百九十六 (5)
+
+**仪器**（拍前登记在 scratchpad `pred264_57.md`）
+- 新主控台指令 `ok.Debug.TbnReadback <part>`（`KKPreviewDebug.cpp`）：取该部件骨架元件的 LOD0 `StaticMeshVertexBuffer` CPU 副本（264-56 读到 `Init(…, true)`），逐顶点解出 TangentZ／TangentX／sign，和同一 session 的 `OkMeshView`（`reference_normals`、`rest_tangents`，同一个换轴 `(−x,z,y)`）比。
+  - T 比的是来源经 Gram-Schmidt 之后（builder 写进去的就是那个）。
+  - 另印来源在正交化之前的 |t·n|。
+- 两个 UE 目标都建过（Succeeded）。读卡器一趟 `TbnRb1209`，c01、c03，合成基底，`--exec 'ok.Debug.TbnReadback o_body_a'`。
+
+**正控**（先判）
+- `component=Mouth_0 class=KKRuntimeSkeletalMeshComponent visible=1`：读到的是画面上那一个元件。
+- `buffer_verts=9048` 等于 `n_verts=9048`，`cpu_copy=1` ⇒ 一对一。
+- sign：来源 `(+168,-8880)`，读回 `(+168,-8880)`，`agree=9048 differ=0` ⇒ 读的是对的阵列（168 个 w=+1 的顶点逐一对上），建造时没有丢号。
+
+**读数**（c01、c03 两个 actor、两份 mesh 物件，逐值相同，因为是同一份身体网格）
+
+| 量 | 最大 | 平均 | 其他 |
+|---|---|---|---|
+| N 夹角（读回 vs ABI） | 0.3747° | 0.1692° | 非单位长度 0/9048 |
+| T 夹角（读回 vs 来源 Gram-Schmidt） | 0.3756° | 0.1699° | 9048 个都比了 |
+| 来源 |t·n|（正交化前） | 0.008327 | 0.000163 | >0.1 的 0/9048 |
+
+- `high_precision=0`：8 位打包，每分量量化 1/127 ⇒ 最大夹角约 0.45° 量级；读到的 0.37° 落在里面，平均 0.17° 没有偏向 ⇒ 照登记，没有系统性的建造偏差。
+- **Gram-Schmidt 那一格**（先算上界）：法线贴图扰动对 T 的依赖是 x·T，正交化改的 T 量级 ≤ |t·n| ⇒ |Δ(N·L)| ≤ |x|·|t·n| ≤ 0.0083（取 |x|≤1 的最坏情况）。D1 是 −13～−37 阶（约 5～15%），这个上界小一个数量级以上 ⇒ **当场关掉**，不占画面。它只碰 `v11`／`v5`。
+
+**链条现在的状态**
+- 来源 bundle → ABI：264-46 `OKTBN-SRC`＝`OKTBN-OUT` 逐位相同。
+- ABI → UE vertex buffer：这一节，只差 8 位打包。
+- ⇒ **静止姿态下送进 GPU 的法线与切线就是原作网格的值**。
+- 没量的一段：姿态下的蒙皮。UE 的 GPU 蒙皮与 Unity 的蒙皮都直接用骨骼矩阵转法线（不用逆转置），读码一致，读回未做。两张参考都是 T-pose 附近的站姿，躯干骨骼几乎不转，这一段对 torso 的影响按构造很小，但未量。
+
+**D1 现在的状态**
+- 关掉：输入（uniform、贴图、变体、pass、render state）、程式本体、取样器、`v3`、两侧输出路、colorSpace、手性、静止姿态的法线与切线。
+- 剩下：翻译器逐指令语义；以及没量的姿态蒙皮法线（可以用同一个仪器在 GPU 蒙皮之后的位置读，成本另估）。

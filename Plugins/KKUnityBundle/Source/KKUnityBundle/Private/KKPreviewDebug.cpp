@@ -16,6 +16,11 @@
 #include "DeviceProfiles/DeviceProfile.h"
 #include "DeviceProfiles/DeviceProfileManager.h"
 #include "Engine/TextureLODSettings.h"
+#include "Engine/SkeletalMesh.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Rendering/SkeletalMeshRenderData.h"
+#include "Rendering/SkeletalMeshLODRenderData.h"
+#include "ok_extract.h"
 
 namespace
 {
@@ -254,6 +259,90 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKDumpPartDrawnCommand(T
 			}
 		}
 		Ar.Logf(TEXT("OK drawn part %s: none"), *Wanted);
+	}));
+
+// The tangent basis a part's skeletal mesh actually holds (its LOD0 StaticMeshVertexBuffer, CPU copy) beside what the
+// builder was handed across the ABI (OkMeshView reference_normals / rest_tangents, the same axis change as
+// KKSkeletalBuilder.cpp OkSkelToUeDir): max / mean angle of N and of T (T against the Gram-Schmidt of the source, as the
+// builder writes it), how many signs agree with the source w (w<0 => -1), and the source's own |t.n| before
+// Gram-Schmidt -- the one place our tangent differs from the original's o11, which is not orthogonalised. 2026-12-09,
+// ERROR_LOG 264-56: a readback of the buffer the body is drawn from, not of the code that fills it.
+static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKTbnReadbackCommand(TEXT("ok.Debug.TbnReadback"),
+	TEXT("ok.Debug.TbnReadback <part>: for each live character's skeletal component of that part, the vertex buffer's N / T / sign against the source the builder was given."),
+	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
+	{
+		const FString Wanted = FString::Join(Args, TEXT(" "));
+		if (Wanted.IsEmpty()) { Ar.Logf(TEXT("ok.Debug.TbnReadback <part>")); return; }
+		int32 Reported = 0;
+		for (TObjectIterator<AKKPreviewActor> It; It; ++It)
+		{
+			if (It->HasAnyFlags(RF_ClassDefaultObject) || (World && It->GetWorld() != World) || !It->Session.IsOpen()) continue;
+			if (!IsValid(*It) || It->IsActorBeingDestroyed() || It->IsHidden()) continue;
+			OkMeshView View; FMemory::Memzero(View); int32 SessionIndex = -1;
+			for (int32 I = 0; I < It->Session.PartCount(); ++I)
+			{
+				OkMeshView Candidate; FMemory::Memzero(Candidate);
+				if (It->Session.PartAt(I, Candidate) && Candidate.name && Wanted == UTF8_TO_TCHAR(Candidate.name)) { View = Candidate; SessionIndex = I; break; }
+			}
+			if (SessionIndex < 0) { Ar.Logf(TEXT("OK tbn %s actor=%s FAILED no session part of that name"), *Wanted, *It->GetName()); continue; }
+			const float* SrcN = View.reference_normals ? View.reference_normals : View.normals;
+			const float* SrcT = View.rest_tangents;
+			Ar.Logf(TEXT("OK tbn %s actor=%s session_part=%d n_verts=%d ref_normals=%d normals=%d rest_tangents=%d"), *Wanted, *It->GetName(), SessionIndex,
+				View.n_verts, View.reference_normals ? 1 : 0, View.normals ? 1 : 0, SrcT ? 1 : 0);
+			TInlineComponentArray<USkeletalMeshComponent*> Components(*It);
+			for (USkeletalMeshComponent* Component : Components)
+			{
+				if (PartName(Component) != Wanted || Component->ComponentHasTag(TEXT("KKPreviewOutline"))) continue;
+				const USkeletalMesh* Mesh = Component->GetSkeletalMeshAsset();
+				const FSkeletalMeshRenderData* Render = Mesh ? Mesh->GetResourceForRendering() : nullptr;
+				if (!Render || Render->LODRenderData.IsEmpty()) { Ar.Logf(TEXT("OK tbn %s component=%s FAILED no render data"), *Wanted, *Component->GetName()); continue; }
+				const FStaticMeshVertexBuffer& Buffer = Render->LODRenderData[0].StaticVertexBuffers.StaticMeshVertexBuffer;
+				const int32 NV = int32(Buffer.GetNumVertices());
+				const bool bCpu = Buffer.GetTangentData() != nullptr;
+				Ar.Logf(TEXT("OK tbn %s component=%s class=%s visible=%d mesh=%s buffer_verts=%d cpu_copy=%d high_precision=%d"), *Wanted, *Component->GetName(),
+					*Component->GetClass()->GetName(), int32(Component->IsVisible()), *Mesh->GetName(), NV, int32(bCpu), int32(Buffer.GetUseHighPrecisionTangentBasis()));
+				if (!bCpu) { Ar.Logf(TEXT("OK tbn %s component=%s FAILED no CPU copy of the tangent buffer"), *Wanted, *Component->GetName()); continue; }
+				if (NV != View.n_verts || !SrcN) { Ar.Logf(TEXT("OK tbn %s component=%s FAILED buffer_verts=%d source n_verts=%d normals=%d: not one-to-one, not compared"), *Wanted, *Component->GetName(), NV, View.n_verts, SrcN ? 1 : 0); continue; }
+				double NMax = 0, NSum = 0, TMax = 0, TSum = 0, TnMax = 0, TnSum = 0; int32 TnOver01 = 0, TCount = 0;
+				int32 SignAgree = 0, SignDiffer = 0, SrcPos = 0, SrcNeg = 0, ReadPos = 0, ReadNeg = 0, NonUnit = 0;
+				for (int32 V = 0; V < NV; ++V)
+				{
+					const FVector4f RX = Buffer.VertexTangentX(V), RZ = Buffer.VertexTangentZ(V);
+					const FVector RN = FVector(RZ.X, RZ.Y, RZ.Z), RT = FVector(RX.X, RX.Y, RX.Z);
+					const float ReadSign = RZ.W < 0.f ? -1.f : 1.f;
+					(ReadSign < 0.f ? ReadNeg : ReadPos)++;
+					if (FMath::Abs(RN.Size() - 1.0) > 0.02) ++NonUnit;
+					const float* Ns = SrcN + V * 3;
+					FVector EN = FVector(-Ns[0], Ns[2], Ns[1]).GetSafeNormal();
+					if (EN.IsNearlyZero()) EN = FVector(0, 0, 1);
+					const double NAngle = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(EN | RN.GetSafeNormal(), -1.0, 1.0)));
+					NMax = FMath::Max(NMax, NAngle); NSum += NAngle;
+					if (!SrcT) continue;
+					const float* Ts = SrcT + V * 4;
+					const FVector Raw = FVector(-Ts[0], Ts[2], Ts[1]).GetSafeNormal();
+					const double Tn = FMath::Abs(Raw | EN);
+					TnMax = FMath::Max(TnMax, Tn); TnSum += Tn; TnOver01 += Tn > 0.1 ? 1 : 0;
+					FVector ET = Raw - EN * (EN | Raw);
+					if (ET.SizeSquared() < 1e-8) continue;
+					ET.Normalize();
+					const double TAngle = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(ET | RT.GetSafeNormal(), -1.0, 1.0)));
+					TMax = FMath::Max(TMax, TAngle); TSum += TAngle; ++TCount;
+					const float SrcSign = Ts[3] < 0.f ? -1.f : 1.f;
+					(SrcSign < 0.f ? SrcNeg : SrcPos)++;
+					(SrcSign == ReadSign ? SignAgree : SignDiffer)++;
+				}
+				Ar.Logf(TEXT("OK tbn %s component=%s N_angle_deg max=%.4f mean=%.4f non_unit=%d/%d"), *Wanted, *Component->GetName(), NMax, NV ? NSum / NV : 0.0, NonUnit, NV);
+				if (SrcT)
+				{
+					Ar.Logf(TEXT("OK tbn %s component=%s T_angle_deg(vs Gram-Schmidt of source) max=%.4f mean=%.4f over=%d"), *Wanted, *Component->GetName(), TMax, TCount ? TSum / TCount : 0.0, TCount);
+					Ar.Logf(TEXT("OK tbn %s component=%s sign source(+%d,-%d) read(+%d,-%d) agree=%d differ=%d"), *Wanted, *Component->GetName(), SrcPos, SrcNeg, ReadPos, ReadNeg, SignAgree, SignDiffer);
+					Ar.Logf(TEXT("OK tbn %s component=%s source |t.n| before Gram-Schmidt max=%.6f mean=%.6f over_0.1=%d/%d"), *Wanted, *Component->GetName(), TnMax, NV ? TnSum / NV : 0.0, TnOver01, NV);
+				}
+				else Ar.Logf(TEXT("OK tbn %s component=%s no rest_tangents: T and sign not compared"), *Wanted, *Component->GetName());
+				++Reported;
+			}
+		}
+		Ar.Logf(TEXT("OK tbn %s reported=%d"), *Wanted, Reported);
 	}));
 
 // Her body bones' local rotations in the current pose (Unity Euler degrees), from the session: a shape-driven helper
