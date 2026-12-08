@@ -16952,3 +16952,33 @@ B 線的完整報告和我的裁決交叉。身體那一半的裁決不變（落
 **(R7) 圖例和面板重疊：除錯輸出，不修，而要記一行** —— 否則下一個人會把它回報成缺陷（和「判成不是缺陷時要附預期」同一條）。
 
 **(R8) 那之後照原順序開 A。** 兩條潛伏（缺 `enabled`、短陣列）留在帳上、分母各自未量，不擋 A。
+
+## 一之二百八十九　B2 結清（`874fdcc7e`）：洋红那一支 `0/101`，而那個 0 **在 OK 卡那條路上是真的、在來源那一側未讀**（兩個成因長得一樣）。而 J.2 量到**三個寫入者** ⇒ **A1 的範圍（計畫寫「兩處」）不夠**
+
+`874fdcc7e`，3 檔、+97 行。
+
+### 收到的讀數
+
+- **R6 分母**：`read=101 open_failed=0 cards_with_inside=0/101 inside_rows=0`；活性與前一趟**逐字相同**（`zero_native=0/101 nonfinite=0 zero_draw_radius=114 spheres=808 capsules=3131 distinct_native_bones=24`）⇒ 101 張、3939 行裡沒有一顆 Inside。
+- **而查那一欄的讀法時，它第三次踩到同一個形狀**：`inside` 在 report 那一層有正控，解析 `m_Bound`（`dbone.rs:649`）那一層沒有 ⇒ 加了 `m_bound_seen`／`m_bound_inside`，量到 `m_bound_seen=0`，**看起來正是「我們沒讀到那個鍵」**；再一讀：`OK_DBKEYS` 的鍵名 dump **一行都沒印**，而同一趟報了 39 顆碰撞體 ⇒ **`parse_colliders` 在這條路上根本沒跑**（OK 卡重放錄好的 `BodyColliderSet`）⇒ **那個 0 是儀器不在那條路上**。診斷補了一行 `NOTE` 讓那個 0 自己說它是哪一種；**「原作卡那一側有沒有人宣告 Inside」未讀**（要帶遊戲開原作卡）。
+- **R7**：圖例重疊的注解寫在 `AddOnScreenDebugMessage` 旁邊（不只寫在文檔裡），附辨認方法。
+- **J.1**：`package_studio_release.lua` 裡 `SourceGrade` **0 筆**（它收散檔），`.uasset` 走 cook、`DefaultGame.ini:28` 有 `+DirectoriesToAlwaysCook=(Path="/Game/OKStudio/Post/SourceGrade3")`、目錄裡確實有 `M_SourceGrade32.uasset` ⇒ **「在清單裡」讀到了，「在 pak 裡」沒量。**
+- **J.2：關不掉。** `OKSceneDocument.cpp:2458-2461` 的注解已寫明 null／zero 的 LUT **清不掉** volume 先前那一張（`IF_PP` 拒絕 null、`LerpTo(...,0)` 留著先前的 blend）⇒ 要換成 **identity LUT**（Studio 已有 `OKStudioIdentityGradeLut()`）。範圍是讀卡器這條路上的**三個寫入者**，都無條件寫同一張 `KKSDefaultSaturationLUT16.png`：`KKPreviewActor.cpp:13316`、`:13397`（已有 `OK_NO_LUT=1` 逃生口，那個 `else` 分支**未讀**）、`KKRuntimeDisplayProfile.cpp:58`。
+
+### 裁決
+
+**(R1) 收下 `874fdcc7e`，B2 這一條結清。**
+
+**(R2) 那個 0 要分成兩句寫，而第二句是一條可能的缺陷。** **在 OK 卡那條路上 0 是真的讀數** —— 那正是送到 solver 的東西 ⇒ 洋红那一支對 OK 卡不可達、spec 的斷言是唯一憑據、**有界的殘餘**。**而「原作卡那一側有沒有人宣告 Inside」未讀** ⇒ 原作有而我們 0 ⇒ 那個 0 就是一條**轉卡丟資料**的缺陷，不是「不存在」—— 兩個成因在 `0/101` 這個數字上長得一模一樣。
+⇒ 那一讀便宜而且分得開：**帶遊戲開一張原作卡，讀 `m_bound_seen`／`m_bound_inside`**（那條路上解析真的會跑）。**一張卡、一個數字，不管結果都接著開 A** —— `m_bound_seen>0 且 inside=0` ⇒ 不存在確認、這一列關；`inside>0` ⇒ 新立一列（轉卡丟資料），而它不擋 A。
+
+**(R3) 第三個形狀寫進 AGENTS。** 儀器裝在對的檔案、對的函式，**而這條路跳過了那一層**（OK 卡重放紀錄、不重新解析）⇒ 這個專案按構造會一再發作；抓到它的照舊是同一份輸出裡另一個已知非零的量（39 顆碰撞體對 0 行鍵名）。
+
+**(R4) J.2 把 A1 的範圍改掉了 —— 計畫寫「兩處」，量到是三個寫入者。** A1 自己宣告的目的就是「把兩處合成一條路」，而照兩處落刀**那個目的沒達成**；漏掉的第三處會在 **A2**（UI 那一刀）上表現成「選了濾鏡有時不生效」，**並被歸給 A2**。
+⇒ **A1 的範圍改成三個寫入者**，而 A.4 那條反面臂改成**一個寫入者一條**（計畫原本只有 `PreserveWorld` 那一支）—— 少一條，A1 只證明了被接上的那幾處。
+
+**(R5) `:13397` 的 `else` 分支未讀 ⇒ A1 落刀前讀它。** 它是現有的 `OK_NO_LUT=1` 逃生口 ⇒ 兩種可能都要答：它是**第四條路**，或它正是 identity LUT 那個修法的樣板。
+
+**(R6) A2 的登記多一個同族的陷阱。** 計畫已經寫了「**強度 0 ≠ 沒有濾鏡**」（`OKStudioGrade.cpp:104`），而 J.2 給了第二個：**null／zero 的 LUT 清不掉先前那一張** ⇒ 「無」要實作成 **identity LUT**。兩個是同一族：**照字面寫出來的那個實作是一個 no-op**，而 no-op 在畫面上和「改了沒用」長得一樣 ⇒ A2 的守門要有一張「無」vs「原作預設」**mean 明顯超過噪聲底**（計畫已登記），那一條正是這兩個陷阱的判別式。
+
+**(R7) 順序：那一讀（一張卡、一個數字）→ A1（三個寫入者）→ A2 → A3。** A3 仍押在 A.5 那一問（Studio `filters` 的 LUT 格式）之後，而它的形狀照 §H.1（1024×32 strip LUT ＋ `M_SourceGrade32`，不是 UE 的 `ColorGradingLUT` 圖集）。J.1 那一格（pak 裡在不在）留著未量，不擋 A1／A2。
