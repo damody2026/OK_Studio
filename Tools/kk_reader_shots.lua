@@ -82,6 +82,7 @@ local function main()
   p:opt("--root-after", { help = "the reader's game folder to set back at the end (a folder or 'default'); without it, the one read at start" })
   p:opt("--out", { required = true })
   p:opt("--views", { default = "full,head,torso,back" })
+  p:opt("--yaw-sign", { default = "1", help = "sign applied to a probe view's turn (not 0/180) when it becomes the reader's yaw" })
   p:opt("--scale", { default = "100" })
   p:opt("--offset", { default = "0" })
   p:opt("--offset-x", { default = "0" })
@@ -482,7 +483,10 @@ local function main()
               else
                 z = scale * v.y + offset + run.dz
                 w = K * scale * v.size / 500 * run.wk
-                cam = { action = "camera", focus = { -scale * v.x + offx, fy, z }, distance = 300, pitch = 0, yaw = v.pitch == 180 and 180 or 0,
+                -- Probe views turned about the vertical (KKCardShot OK_KK_YAW, 264-86) keep their angle; --yaw-sign maps
+                -- the probe's turn onto the reader's yaw (Unity x and UE x are opposite), checked by the silhouette fit.
+                local yaw = (v.pitch == 180 or v.pitch == 0) and v.pitch or (v.pitch or 0) * tonumber(a.yaw_sign)
+                cam = { action = "camera", focus = { -scale * v.x + offx, fy, z }, distance = 300, pitch = 0, yaw = yaw,
                   projection = "orthographic", ortho_width = w }
               end
               local c, good = call("reader_call", cam)

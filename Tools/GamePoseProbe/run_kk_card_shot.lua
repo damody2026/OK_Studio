@@ -122,6 +122,7 @@ p:flag("--shadow-ab", { help = "also shoot head and torso with the character lig
   p:opt("--tex-props", { help = "with --tex-info: comma-separated texture properties for the tex lines instead of the fixed seven (e.g. a recipe's whole slot table)" })
   p:opt("--uniforms", { help = "with --tex-info: comma-separated uniform names; one line each with the material value (or the shader global, marked src=global), plus the material's keywords, the quality shadow setting and every light's shadows" })
   p:opt("--mat-floats", { help = "comma-separated float properties: Card<i>.matfloats.tsv lists them for every material of the character (absent = the shader has no such property)" })
+  p:opt("--yaw", { help = "comma-separated degrees: full-y<deg> and torso-y<deg> views with the camera turned about the vertical (the Studio light stays put)" })
   p:flag("--kks", { help = "with --maker: a KKS install's KoikatsuSunshine.exe and OpenKoikatsu.KKSCardShot.dll (build_kk.lua --kks)" })
   local a = p:parse(arg)
   if a.kks and not a.maker then p:fail("--kks only with --maker") end
@@ -181,6 +182,8 @@ p:flag("--shadow-ab", { help = "also shoot head and torso with the character lig
   if a.bones then fs.setenv("OK_KK_BONES", "1") end
   if a.render_matrix then fs.setenv("OK_KK_RENDER_MATRIX", "1") end
   if a.ladder then fs.setenv("OK_KK_LADDER", "1") end
+  -- --yaw 35[,..]: full-y<deg> / torso-y<deg> views, the camera turned about the vertical (KKCardShot OK_KK_YAW).
+  if a.yaw then fs.setenv("OK_KK_YAW", a.yaw) end
   if a.mesh_dump then fs.setenv("OK_KK_MESH_DUMP", a.mesh_dump) end
   -- --face-create: Card<i>.facecreate.tsv and .facecreate_ColorMask/texMain.png, the face compose's inputs.
   if a.face_create then fs.setenv("OK_KK_FACE_CREATE", "1") end

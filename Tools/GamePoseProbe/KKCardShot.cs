@@ -924,6 +924,15 @@ public sealed class KKCardShot : BaseUnityPlugin {
             new object[] { "head", new Vector3(b.center.x, b.min.y + h * 0.86f, b.center.z), h * 0.15f, 0f },
             new object[] { "torso", new Vector3(b.center.x, b.min.y + h * 0.62f, b.center.z), h * 0.2f, 0f },
             new object[] { "back", b.center, h * 0.55f, 180f } };
+        // OK_KK_YAW=<deg>,<deg>: the full and torso views again with the camera turned <deg> about the vertical axis
+        // through the same centre, named full-y<deg> / torso-y<deg> (2026-12-09, ERROR_LOG 264-86). Studio's character
+        // light is fixed in the scene (264 of 12-04: under_main_camera=False), so n.v turns with the camera and n.l does not.
+        foreach (string s in EnvList("OK_KK_YAW", new string[0])) {
+            float deg;
+            if (!float.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out deg)) continue;
+            views.Add(new object[] { "full-y" + s, b.center, h * 0.55f, deg });
+            views.Add(new object[] { "torso-y" + s, new Vector3(b.center.x, b.min.y + h * 0.62f, b.center.z), h * 0.2f, deg });
+        }
         Component grade = null;
         if (Camera.main != null) foreach (Component c in Camera.main.GetComponents<Component>())
             if (c != null && c.GetType().Name == "AmplifyColorEffect" || c != null && c.GetType().BaseType != null && c.GetType().BaseType.Name == "AmplifyColorBase") { grade = c; break; }
