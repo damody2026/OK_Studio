@@ -18067,3 +18067,78 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - 「值对上了、画面变远」是第二次在脸上出现（264 之六是 DM，这里是 XML）。这两次共同的是：参考的脸整体比我们暗，让我们的脸变亮的改动都会量成变远。
   - 那是一条线索，**不是**拿来关掉守门的理由：两次的值都是照来源改的，变远的原因没有量。
   - 能分开它的是一个读数：参考脸那一侧的光照／环境光／`_ambientshadowG` 和我们的是不是同一组。那是成分清单上「受光与阴影」那一格，264 之前已标为未匹配。
+
+### 帐本 一之二百六十四之十一：裁决 606b190ee／cf19ceba9 —— 身体的 XML 预设落地；表的大小写分母；脸改用 `hp` 仍变远；`_OUTLINE` 三读；R6 在 F 树单独落不了
+
+**R1 身体落地**（`ff393aefb`）
+- 机制：我们没套 zipmod `manifest.xml` 的 `DefaultValue`（KK `MaterialAPI.cs:626-666`），这一刀照来源补上，范围是**身体**。
+- 画面：在这 12 张卡的身体上，效果 100% 是 `_2nd_ShadeColor`（UE 配方预设 0.6 → XML 0.75）。依据是 264 之十的单值臂：c01／c05 胸部框和全套逐值相同。XML 其余的身体键，在这一族上是**量到的 no-op**。
+- c08 眼线 0.018（底 0.009）没有候选，照实记，自成一列，不折进别的列。
+
+**R7 值守门那张表的大小写分母**（`casepairs.txt`，12 张 × 改前改后 × 每个材质）
+- **改后**：每个 KKUTS 材质两侧拼法逐字相同 113 个，只差大小写 **1 对**：`_outline~_OUTLINE`。
+- **改前**：KKUTS 材质只差大小写 **10～19 对**，例如我们来源材质的 `_highcolor_power` 对参考的 `_HighColor_Power`。原因是 Forge `main_skin` 来源材质的键是小写。
+- ⇒ 多于一对，照裁决用**大小写敏感**重跑（`MATCMP_CASE=1`，`gate_full_cs.txt`）：
+  - KKUTS 身体与脸「原本相同 → 不同」**0**、「仍然不同」**0**。
+  - c12 身体：仍然不同 2、从未比过 → 不同 3，全是身体选错 `cm_m_body` 那一列。
+  - c06 原样（R3／R10）；c07、c08 27/27。
+  - ⇒ 「原本相同 → 不同 0 个」这一句在大小写敏感下成立。
+- 两种比法各自对应的现实：
+  - Unity 区分大小写。Forge 来源材质的小写键，在换成 KKUTS 之后不会被 KKUTS 读到。
+  - 我们的 UE 把 float／color 放进 `TMap<FString>`（`KKRuntimeSharedMaterial.cpp:326`），`FString` 预设**不分大小写**，所以我们送进 KKUTS 的确实是那个小写键的值。
+  - ⇒ 「改前」那一侧，大小写不分的比法描述的是**我们实际送了什么**，大小写敏感的比法描述的是**原作的 KKUTS 会不会读到它**。两者都记，不合成一句。
+- **新立一列：我们每个材质同时带着 `_LineColor` 与 `_linecolor` 两个键**（12 张、身体与脸都是）。
+  - body 两个值不同：`_linecolor` alpha 0.125，`_LineColor` alpha 0.251（c12 0.502）。脸两个都是 0.251。
+  - 两次执行之间，log 里两者的先后顺序会变（Rust `HashMap` 的迭代顺序是随机的）。
+  - UE 那一侧它们撞进同一个不分大小写的键，**谁赢取决于顺序**。所以 body 的 `_LineColor` alpha 可能每次开卡都不同。**没量**。
+  - 264 之九集合差里「`_LineColor` c05、c03 改了、c09 没改」很可能就是这个翻转，不是 XML 改的：XML 不写 `_LineColor`，那一行的两个值正是这一对的两个值。那一行撤回，不当读数。
+  - 参考那侧没有 `_LineColor` 这个 uniform，所以它不影响值守门那张表。KKUTS／Forge 的程式读不读它，没查。
+
+**R8 脸改用 `hp`**（`face_hp.txt`；`xf_faces.tsv` 的 head 视角整格，只套身体 → 身体＋脸，两组之间只差脸的 XML）
+- **登记的问题**：这份 `hp` 在 264 之十那一趟的表里已经印出来了（我当时只读了 `raw`）。所以下面这两句**不是拍前登记**，是事后写的判准，照实标。
+  - ① 若 `hp` 也变远，这一刀在脸上照样有问题。
+  - ② 新尺要有活性：同一个区域上，身体 XML（HEAD → 只套身体）让 `hp` 动了 −2.1～−2.7（c01 −2.256、c02 −2.649、c04 −2.146、c05 −2.120、c10 −2.652、c11 −2.157）。⇒ 这把尺在这个区域上张得开。
+- 底：取 `|B1−B2|` 与 `|HEAD−XB|`（同组态两次启动）里较大的那个。
+- 结果：
+
+| 卡 | `hp` 只套身体 → 身体＋脸 | 底 | 判 |
+|---|---|---|---|
+| c01 | 10.941 → 11.051（+0.110） | 0.009 | **变远** |
+| c02 | 12.389 → 12.494（+0.105） | 0.037 | **变远** |
+| c04 | 10.273 → 10.437（+0.164） | 0.000 | **变远** |
+| c05 | 11.163 → 11.205（+0.042） | 0.001 | **变远** |
+| c11 | 9.889 → 9.931（+0.042） | 0.003 | **变远** |
+| c10 | +0.035 | 0.076 | 底内 |
+| c12 | +0.002 | 0.007 | 底内 |
+| c03 | 0.000 | 0.025 | 底内（脸 XML 只改 `_rimV`／`_rimpower`） |
+| c09 | −0.003 | 0.002 | 底内 |
+
+- ⇒ 换成对全域亮度偏移免疫的尺，**脸仍然变远**（5 张超出底，0 张变近），照 ①，这一刀在脸上仍有问题。
+
+**R9 `_OUTLINE` 三读**（读宣告与绑定表，没跑画面）
+- **① 是不是同一个参数：不是。**
+  - KKUTS 的 `_OUTLINE` 是 `KeywordEnum(NML,POS)`，float，预设 0，驱动 keyword `_OUTLINE_NML`／`_OUTLINE_POS`。读的是 `kkutsver\z1_kkuts.unity3d`、`z2_kkuts.unity3d` 两份 bundle 的 `m_PropInfo`，两份相同。
+  - 我们那个小写 `_outline`=1 来自 Forge `main_skin` 来源材质。KKUTS 的属性表里**没有**小写 `_outline`，只有 `_OUTLINE`、`_Outline_Width`、`_Outline_Sampler`、`_Is_LightColor_Outline`、`_Is_OutlineTex`、`_OutlineTex`、`_OutlineAdjust`、`_OutlineColor_Adjust`。
+- **② `_OUTLINE_ON` 闸不闸住一个会画在脸上的 pass：KKUTS 里它不闸任何 pass。**
+  - KKUTS 四个 pass（OUTLINE cull=1、FORWARD、FORWARD_DELTA、SHADOWCASTER），合计 46 个子程式，**没有一个**的 keyword 是 `_OUTLINE_ON`。
+  - OUTLINE pass 的变体只按 `_OUTLINE_NML`／`_OUTLINE_POS`、`_IS_OUTLINE_CLIPPING_NO` 分。
+  - 参考 12 张脸都带 `_OUTLINE_ON`（包括 Forge 的 c07、c08），它是 Forge `main_skin` 那个 toggle 的 keyword，换 shader 后留在材质上。
+  - OUTLINE pass 是 cull front 的外扩壳，宽度由 `_Outline_Width` 决定，而参考 9 张 KKUTS 脸的 `_Outline_Width` 全是 **0**。
+- **③ 我们这侧有没有它：有，宽度也是 0。**
+  - 我们有 KKUTS 的 OUTLINE 程式（`KKUTSOutlinePrograms.inl`，由 `OutlinePrograms.inl:1955/1972` 接上）。
+  - `_Outline_Width` 不在我们的 Rust 材质里，取配方预设 0（`KKUTSBindings.inl:270`）。
+  - `_OUTLINE` 只出现在各配方的**属性宣告表**里，不在任何一张 uniform（cbuffer）表里。所以我们的 `_outline`=1 就算在 UE 的不分大小写 TMap 里和它撞名，也送不进任何程式。
+- ⇒ 这一格在**成分**上也封闭：OUTLINE pass 两侧都在、宽度两侧都是 0，`_OUTLINE_ON` 在 KKUTS 里不闸任何东西。
+  - 没量的：宽度 0 的外扩壳在两侧是否都完全被正面盖住（推，没拍）。
+- ⇒ 照 R9 的顺序，`hp` 仍变远、`_OUTLINE` 也过了，**分组臂现在有决策价值**。还没做。
+
+**R6 眼线 `_rimV`：在 F 树单独落不了**
+- 那一刀是 E 树 A 线 `6ac052473` 里的一段：`_rimV` 宣告查找的 bundle 名加上 KK 的 `KK_Plugins.Resources.KK_Shaders.unity3d`，并数 `opened`。
+- 在 F 树，那段查找（`accessories.rs:323-335`）只在 KKS `default.xml` 清单读得到之后才走到。KK 根目录没有那个档，函数在 `:321` 就回 `(true, None)`。
+- ⇒ 只补 KK 的 bundle 名，在 KK 树上**按构造走不到**，是一个 no-op。它依赖 `6ac052473` 的主体（逐代读 ME 注册清单，11 列会翻、5 列扣住），那是 A 线一整刀，属于整合。
+- 参考值留在帐上：c06 `cf_m_eyeline_kage`（`Shader Forge/main_alpha`）宣告 `_rimV` 0.75、`_rimpower` 0.5。
+- 落它的那一天，登记要写「眼线那一侧的画面效果未量」：身体 KKUTS 上 `_rimV` 不动画面那一笔，不能替眼线背书。
+
+**R5、R10 照裁记**
+- (P) 改成「等整合」：未锚定的 1929 → 0 原样留着、标未判。整合后在同一棵树上，全套 XML 与单键臂各量一次饱和像素。单值臂的 100% 是在距离那把尺上成立的，饱和那把尺没被它量过。
+- c06 的脸在 ⑤ 之下也换成 `KKUTSitem`（`gate_p_c06.txt` 的 shader 栏），一之二百八十 R4 那一列关掉，标「待整合后确认」。
