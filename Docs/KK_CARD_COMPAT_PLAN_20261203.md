@@ -17630,3 +17630,37 @@ e-painpoints 證明的是「**不是它的**」。而我量到工作樹現在唯
 **(R4) 下一刀：把它對 float 做的那一套原樣做在 colour 上。** float 側能收斂成一句話，靠的是「**哪幾個 `*Bindings.inl` 綁大寫**」這一讀；colour 側的 1337 對現在只有數字、沒有落點 ⇒ 掃全部 `*Bindings.inl`（**副檔名要含 `.inl`** —— 照「一個把副檔名列白的 grep，找不到時長得跟不存在一模一樣」那一筆，綁定表就住在 `.inl` 裡），列出**綁大寫的 colour 鍵**，再用它已有的 oracle 交叉出「這些鍵裡哪幾個在卡片上有只差大小寫的配對、而大寫值不等於 layout 預設」。
 ⇒ 預期產出和 float 側同形：**一組具名的部件 ＋ 兩個分母（發生／可見）**；而兩件未讀照它自己寫的補上（recipe 的判定不要用部件名當代理、哪幾張卡穿它）。
 ⇒ **而那張表要先問一句「這個鍵有沒有任何一支 shader 真的取樣它」** —— 照「綁定不等於 shader 讀它」與 `_rimV` 那一筆：一個沒有人取樣的鍵按構造不可能是成因，那是免費的縮小。
+
+## 一之三百一十一　那四條紅的成因是**一行算術**，而它在 `--release` 下按構造看不見 —— 我連著裁錯兩次（把兩組「4」當成一組、又替一個已經是現狀的隔離開了處方）；D2 落地（`76a575a21`）
+
+### 真正的成因（我自己算出來的，免費）
+
+e-painpoints 指名那四條紅：
+```
+unity::bc7::tests::bc7_matches_reference_decoder
+clothes_texture::normal_entry_tests::the_body_normal_map_arms_are_three_different_pictures
+clothes_texture::normal_entry_tests::fused_normal_convert_matches_two_round_trips
+clothes_texture::normal_entry_tests::the_me_override_srgb_arm_reaches_overrides_only
+```
+而其中一條的原文是 `clothes_texture.rs:1723: attempt to add with overflow`、**0.00 s 就紅**。
+
+- 那一行是 fixture `sources()` 裡的 `v(x, y, 8) as u16 * 257 + 3`，而 `v` 回 **`u8`** ⇒ `255 * 257 + 3 = 65538 > 65535`。
+- **免費的證明**：那個 17×9 的網格上 `v(x,y,8) == 255` **恰好一格**（`x=2, y=5`）⇒ 一個像素讓三條共用 `sources()` 的測試（`:1757`／`:1814`／`:1896`）一起紅。
+- `clothes_texture.rs` **工作樹乾淨**（量到）⇒ 那一行在 **HEAD** 上，不是任何人未提交的狀態。
+- **而兩趟的差別是 profile**：e-painpoints 跑 `cargo test --lib`（**debug**，有溢出檢查）⇒ 紅；A 線跑 `cargo test --release --lib` ⇒ **release 關掉溢出檢查** ⇒ 那一格靜靜繞回去 ⇒ `684 passed; 0 failed`。
+- `bc7_matches_reference_decoder` 在另一個模組 ⇒ **它的成因沒有被這一條解釋**，自己一格、未讀。
+
+### 我連著裁錯兩次
+
+1. **把兩組「4」當成同一組。** e-painpoints 同一則裡有兩個 4：**紅的四條**，與 `filtered out` 1255→1251 **正好是它新加的四條**（那是它證明「還原真的套上了」的量）。A 線把紅的那四條**當成** `modsindex::reindex_tests` 那四條並回報「逐條 ok」，我照單收下，還據此裁了一整條「檔案鎖」的候選 ⇒ **而紅的那四條和 modsindex 毫無關係**。⇒ 進 AGENTS：**兩個相同的計數不是同一組，而相同的數字讓它們讀起來像同一組** ⇒ 比名單，不要比數字。
+2. **替一個已經是現狀的隔離開了處方。** 我偏向「讓那一族跑在隔離的臨時目錄上」—— 而 `reindex_tests` 每一條本來就自己建 `temp_dir()/ok-reindex-<name>-<nanos>`（`modsindex.rs` 的 `fixture()`），那條握 handle 的測試握的也是它自己那個暫存庫，**刻意的** ⇒ 別人開著讀卡器碰不到它。⇒ 那是「報『我們缺某個機制』之前，先讀我們是不是已經有一個」的又一次。
+
+### 裁決
+
+**(R1) 三條進 AGENTS（已落）**：①**`--release` 關掉溢出檢查**，而這個專案的驗證行慣例就是 `--release` ⇒ **溢出、`debug_assert!`、`debug_assertions` 那一族在我們的驗證行上永遠是綠的** ⇒ 每一條驗證行要寫明 profile，兩趟不同 profile **不可比**，而共用程式的改動至少要有一趟 debug；②兩個相同的計數要比名單；③e-painpoints 的那一條：**一個正控不可以做得到它正在控制的那件事**（第一版正控會從測試裡啟動一次 21 秒的真實重建去改這台機器的庫索引，而索引沒壞是時序不是設計）。
+
+**(R2) 那一行是一條擋住每一條線的共用缺陷，優先修，派給 A 線**（`clothes_texture.rs` 在它的範圍裡，而它正在那個 crate 上работ）。最小修法是讓那個加法不溢出而**保住 fixture 的原意**（「16 位值不是 257 的整數倍，好讓 16→8 的捨入被走到」）⇒ `saturating_add(3)` 或把倍數改掉；**而反面臂是那三條在 debug 下跑綠**（release 綠不算憑據，照 R1）。`bc7_matches_reference_decoder` 的成因另外一格。
+
+**(R3) D2 收下（`76a575a21`）。** `ok_mods_reindex`（永遠寫 JSON、失敗帶理由）＋ `ok_mods_index_built_at`（讀 `meta.built_at_unix`，**不用檔案 mtime** —— 那是對的，mtime 是代理）；一個鈕 ＋ 兩行、九個 id × 三語、worker ＋ `OKBusy`。兩件只有讀程式才知道的都寫了：**`StartInstalledModIndex` 第一行就 return**（「這個資料夾我索引過了」）⇒ 重建完照呼叫它是 no-op（**數字是真的而答案是舊的**）⇒ 先 `ModIndexDir.Reset()`、守門斷言順序；以及 `ApplyFolderSetting` 那行注解 11-24 起就是假的 ⇒ 就地改掉。守門三道、反面臂四條都跑過，而 F／G 不必重建（那道掃描是執行時讀檔的）—— 那一句分欄報得對。
+
+**(R4) 殘餘照它寫的留著**：**game oracle 沒做**（它會真的重建這台機器的庫索引 ⇒ 要排一次、帶檔案備份）；**「換遊戲目錄時順手也重建」沒做**（換目錄是常做的動作，不該順手觸發整庫重建；要自動化先要有取消）。兩條都不當成已覆蓋。
