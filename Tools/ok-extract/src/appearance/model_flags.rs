@@ -16,6 +16,23 @@ struct Garment {groups:ClothesOptionGroups,top_kind:i32}
 fn worn_item<'a>(selection:&J,items:&'a [Item],key:&str)->Option<&'a Item>{
  let item=selection.get(key)?.get("item")?.as_str()?;items.iter().find(|i|i.key==item)
 }
+/// The accessory node the second move group needs, **lowercase because that is how the query stores it**:
+/// `prefab_node_names_unity` lowercases every name it keeps (`unity.rs:1468`, inserted into the returned set
+/// at `:1490`), so a needle spelled the way the game spells the node can never match. `.contains("N_move2")`
+/// was therefore **false for every model from the day it was written** -- 2026-11-19 recorded that the store
+/// is lowercase, and the predicate kept asking in capitals for nineteen days, which is why nobody has ever
+/// seen those rows offered. Asserted by `the_second_move_needle_matches_the_stored_spelling`.
+const SECOND_MOVE_NODE:&str="n_move2";
+
+/// Whether the second move group's rows (`addMove.2.{3..5}`) are offered. `None` means **leave them as they
+/// were**: the model was recorded before node names were kept, so "has the node" is unknown, and writing
+/// `false` would hide rows whose value the card may legitimately hold (the module comment: `available` is
+/// never a write limit). The one exception is a slot whose parent/move rows are not offered at all -- then
+/// the whole group is off for a reason that does not depend on the model.
+fn second_move_available(move2:Option<bool>,parent_editable:bool)->Option<bool>{
+ match move2 {Some(m)=>Some(parent_editable&&m),None=>(!parent_editable).then_some(false)}
+}
+
 fn source(root:&Path,item:&Item)->Option<std::sync::Arc<(crate::unity::SourceBytes,Option<PathBuf>)>>{
  let zip=(!item.source.is_empty()).then(||PathBuf::from(&item.source));
  crate::accessories::accessory_bundle_shared(root,zip.as_deref(),&item.entry)
@@ -101,14 +118,13 @@ pub(super) fn annotate(root:&Path,cache:&Path,original:&[u8],outfit:usize,props:
   let use_color=shared.as_ref().and_then(|s|crate::unity::parse_bundle_ref(&s.0).accessory_color_use(&item.entry.main_data)).map(|u|[u.use01,u.use02,u.use03,!u.alpha.is_empty()]);
   if let Some(use_color)=use_color {for (c,on) in use_color.iter().enumerate(){set(&format!("accessory.parts.{slot}.color.{c}."),*on,None);}}
   // None: the model was recorded before node names were kept for accessories; the second group's rows stay as they were.
-  let move2=shared.as_ref().and_then(|s|crate::unity::prefab_node_names_recorded(&s.0,&item.entry.main_data)).map(|n|n.contains("N_move2"));
+  let move2=shared.as_ref().and_then(|s|crate::unity::prefab_node_names_recorded(&s.0,&item.entry.main_data)).map(|n|n.contains(SECOND_MOVE_NODE));
   // `defColor01..04` for the colour reset button only (`CvsAccessory.btnInitColor`). Not put on the rows as `default`:
   // reading a card never falls back to it. null: not recorded for this model, or the model has no ChaAccessoryComponent.
   let default_colors=shared.as_ref().and_then(|s|crate::unity::accessory_default_colors_recorded(&s.0,&item.entry.main_data)).flatten();
   set(&format!("accessory.parts.{slot}.parentKey"),parent_editable,None);
   for i in 0..3 {set(&format!("accessory.parts.{slot}.addMove.2.{i}."),parent_editable,None);}
-  if let Some(m)=move2 {for i in 3..6 {set(&format!("accessory.parts.{slot}.addMove.2.{i}."),parent_editable&&m,None);}}
-  else if !parent_editable {for i in 3..6 {set(&format!("accessory.parts.{slot}.addMove.2.{i}."),false,None);}}
+  if let Some(a)=second_move_available(move2,parent_editable){for i in 3..6 {set(&format!("accessory.parts.{slot}.addMove.2.{i}."),a,None);}}
   accessories.insert(slot.to_string(),json!({"use_color":use_color,"parent_editable":parent_editable,"move2":move2,"default_colors":default_colors}));
  }
  Ok(json!({"clothes":summary,"accessories":accessories,"pages":pages(&selection,&items)}))
@@ -142,5 +158,32 @@ mod tests {
   let mut more=items.clone();more.push(item("male",107,&[("Sex","0")]));
   assert_eq!(pages(&wear(&[]),&more)["male_bra"],true);
   assert_eq!(pages(&wear(&[]),&more)["shorts"],true);
+ }
+
+ /// The needle has to agree with **two** things, and the defect was that it agreed with only one of them: it must be
+ /// the node the game looks for, and it must be spelled the way the query stores it. Asserting one alone is hollow --
+ /// `"N_move2"` names the right node and never matches, `"n_move3"` is spelled right and names nothing. There is no
+ /// producer to call here (`prefab_node_names_unity` needs a bundle), so the second half asserts the one line of it
+ /// the needle must survive: `to_ascii_lowercase` at `unity.rs:1468`, whose output is what `:1490` inserts.
+ #[test]
+ fn the_second_move_needle_matches_the_stored_spelling(){
+  // `ChaControl`: `objAcsMove[slot,1] = ... FindLoop("N_move2")` (KK `ChaControl.cs`, KKS the same name).
+  assert!(SECOND_MOVE_NODE.eq_ignore_ascii_case("N_move2"),"the needle does not name the game's node: {SECOND_MOVE_NODE}");
+  assert_eq!(SECOND_MOVE_NODE,SECOND_MOVE_NODE.to_ascii_lowercase(),
+   "the stored set holds names put through to_ascii_lowercase (unity.rs:1468), so this needle can never match: {SECOND_MOVE_NODE}");
+ }
+
+ /// All three states of the recorded answer, `Some(true)` included -- it has never occurred on this tree (the needle
+ /// asked in capitals, so every model answered `Some(false)`), which is exactly why the table is asserted here rather
+ /// than from a sample. `None` must leave the rows alone (`available` is never a write limit, see the module comment);
+ /// the one exception is a slot whose parent/move rows are off anyway, which does not depend on the model.
+ #[test]
+ fn the_second_move_group_follows_the_three_states_of_the_recorded_answer(){
+  assert_eq!(second_move_available(Some(true),true),Some(true));
+  assert_eq!(second_move_available(Some(true),false),Some(false));
+  assert_eq!(second_move_available(Some(false),true),Some(false));
+  assert_eq!(second_move_available(Some(false),false),Some(false));
+  assert_eq!(second_move_available(None,true),None,"unknown must not hide rows the card may hold a value for");
+  assert_eq!(second_move_available(None,false),Some(false));
  }
 }

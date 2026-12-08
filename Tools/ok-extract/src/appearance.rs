@@ -674,6 +674,95 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
 #[cfg(test)]mod tests{
  use super::*;
  fn c001()->std::path::PathBuf{Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/CharacterCards/CrowdAPNG/C001.png")}
+ /// **The card layer's denominator for `N_move2`, and the fixture for its end-to-end check.** The library
+ /// layer is known (2026-11-19: 84 prefabs / 24 bundles hold `n_move2`, an upper bound on "should be true
+ /// and is false by construction"); **how many of the 101 OK cards wear such an accessory was never counted**,
+ /// and that count is what decides whether the needle fix has an observable arm on this family or is a
+ /// measured no-op.
+ ///
+ /// Every count it prints carries its own liveness, because each one has a way of being zero for a reason
+ /// that is not the data: no catalogue (the item lists did not resolve for this root), no worn accessory,
+ /// no bundle, or the model recorded before node names were kept (`move2` null). A bare `move2_true=0`
+ /// would be indistinguishable from all four.
+ ///
+ /// It also writes the whole report per card (`props` plus the model summary) to `OK_MOVE2_DUMP`, so the
+ /// needle change can be compared as a file diff: the claim to check is that **only `available` on
+ /// `accessory.parts.<slot>.addMove.2.{3..5}.` and `accessories.<slot>.move2` move**, which is stronger
+ /// than the three-state unit gate and turns "display only" from the module's documented contract into a
+ /// measurement.
+ #[test]
+ #[ignore="card oracle: 101 OK cards + the base library (set OK_MOVE2_DUMP to keep the reports)"]
+ fn how_many_cards_wear_an_accessory_whose_prefab_has_the_second_move_node(){
+  let dir=Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/CharacterCards/CrowdAPNG");
+  if !dir.ok_exists(){eprintln!("MOVE2 SKIPPED: no CrowdAPNG");return;}
+  if std::env::var_os("OK_BASE_LIBRARY").is_none(){
+   std::env::set_var("OK_BASE_LIBRARY",Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/IndependentResources/base_v1"));
+  }
+  let dump=std::env::var_os("OK_MOVE2_DUMP").map(std::path::PathBuf::from);
+  if let Some(d)=&dump{std::fs::create_dir_all(d).unwrap();}
+  let cache=Path::new(crate::test_support::project_path!("Saved/AppearanceEditor/cache"));
+  let mut cards:Vec<std::path::PathBuf>=std::fs::read_dir(&dir).unwrap().flatten().map(|e|e.path())
+   .filter(|p|p.extension().and_then(|x|x.to_str())==Some("png")).collect();
+  cards.sort();
+  // **The root decides whether anything resolves at all, and the first version of this got it wrong.**
+  // An OK card's own root is the base library (`oklib::root_for_card`, `oklib.rs:3425`), and the item
+  // catalogue is built from `root/abdata/list/characustom` plus `root/mods` (`catalog_disk`, `:165-167`)
+  // -- neither of which a library has. So with that root the catalogue is empty, nothing is worn, and
+  // every count below is zero for a reason that has nothing to do with `n_move2`. The installed game
+  // tree is what the property editor actually runs against, so that is the root; `OK_TEST_GAME_ROOT`
+  // names it and this prints which one was used.
+  let game=crate::test_support::game_path("");
+  let root=if game.ok_exists(){game}else{crate::oklib::root_for_card(Path::new(""),Some(&cards[0]))};
+  let items=catalog(&root,cache).map(|i|i.len()).unwrap_or(0);
+  eprintln!("MOVE2 root={} catalog_items={items}",root.display());
+  let (mut ok,mut err)=(0usize,0usize);
+  let (mut slots,mut editable,mut empty,mut null,mut f,mut t)=(0usize,0usize,0usize,0usize,0usize,0usize);
+  let mut worn=0usize;
+  let mut with_true=Vec::new();
+  for card in &cards {
+   let Ok(raw)=std::fs::read(card) else {err+=1;continue};
+   let props=properties::catalog_properties_with_unknown(&raw,0);
+   let Ok((mut props,_))=props else {err+=1;continue};
+   match model_flags::annotate(&root,cache,&raw,0,&mut props){
+    Err(e)=>{err+=1;eprintln!("MOVE2 {} annotate error: {e}",card.file_name().unwrap().to_string_lossy());}
+    Ok(model)=>{
+     ok+=1;
+     let mut card_true=0usize;
+     if let Some(map)=model["accessories"].as_object(){
+      for (_slot,v) in map {
+       slots+=1;
+       // An empty slot gets `{"parent_editable":false}` and nothing else (`model_flags.rs:96-98`), so
+       // `use_color` being present is what says a worn item resolved -- `slots` counts the loop, not the data.
+       let has=v.get("move2").is_some();
+       if !v["use_color"].is_null()||has{worn+=1;}
+       if v["parent_editable"].as_bool()==Some(true){editable+=1;}
+       // **Named categories, not one `null`.** "no key at all" (empty slot) and "key present, no record"
+       // (worn, but the model was recorded before node names were kept) are different findings with
+       // different fixes, and a single `move2_null` is the same shape as any merged count: it can say
+       // neither how many nor which. The four sum to `slots`, which is the free check on the split.
+       match (has,v["move2"].as_bool()){
+        (false,_)=>empty+=1,(true,None)=>null+=1,(true,Some(false))=>f+=1,(true,Some(true))=>{t+=1;card_true+=1;}}
+      }
+     }
+     if card_true>0 {with_true.push(format!("{}:{card_true}",card.file_name().unwrap().to_string_lossy()));}
+     if let Some(d)=&dump{
+      let name=card.file_stem().unwrap().to_string_lossy().to_string();
+      std::fs::write(d.join(format!("{name}.json")),serde_json::to_vec_pretty(&json!({"props":props,"model":model})).unwrap()).unwrap();
+     }
+    }
+   }
+  }
+  eprintln!("MOVE2 cards={} ok={ok} err={err} slots={slots} worn={worn} parent_editable={editable} empty={empty} worn_null={null} move2_false={f} move2_true={t}",cards.len());
+  eprintln!("MOVE2 cards_with_true={} [{}]",with_true.len(),with_true.join(" "));
+  // Liveness, so that each zero above says which zero it is. **`slots` is not one of them**: it counts
+  // the 0..20 loop, which runs whatever the catalogue holds, so `slots=2020` is true even when nothing
+  // resolved (measured, first version of this gate, 2026-12-08). `worn` is the one with teeth.
+  assert!(ok>0,"no card annotated: every count above would be the instrument, not the data");
+  assert!(items>0,"the item catalogue is empty for root {}: nothing can be worn, so move2_* says nothing",root.display());
+  assert!(worn>0,"no slot resolved a worn accessory (catalog_items={items}): move2_* is the instrument, not the data");
+  assert_eq!(empty+null+f+t,slots,"the four categories must account for every slot, or they are not a split of it");
+  assert_eq!(null+f+t,worn,"a slot carries the move2 key exactly when a worn item resolved (model_flags.rs:96-98)");
+ }
  #[test]
  fn head_texture_commit_preserves_live_state_and_rejects_geometry(){
   let path=c001();let path=path.as_path();if !path.ok_exists(){return;}

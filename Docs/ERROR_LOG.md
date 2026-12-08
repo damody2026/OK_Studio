@@ -16964,3 +16964,75 @@ xml 在而读不出来（不是 UTF-8）／**xml 读到了而解析出零条**�
 2 笔已在表上（两代同名的 xml；我们专案自己的 cfg）、2 笔 skip 讯息、1 笔已知精度缺口、1 笔提取器误配
 ⇒ **这个范围、这个提取器，0 笔新的分叉**；而不靠字面量的分叉（旗标、`enum`、呼叫者传进来的代）
 按构造仍然不在那 171 笔里。
+
+## 2026-12-08 一个诊断的 root 决定它量不量得到任何东西 —— 而我自己给它配的那条活性断言是空洞的（e-cardload）
+
+要答「101 张 OK 卡里有几张穿着 prefab 真有 `n_move2` 的配件」（`N_move2` 那条潜伏的卡片层分母），
+写了一个 `#[ignore]` 诊断走 `model_flags::annotate`，root 用 `oklib::root_for_card(Path::new(""), Some(card))`
+—— 而**一张 OK 卡自己的 root 就是基础库**（`oklib.rs:3425`），
+而配件目录是从 **`root/abdata/list/characustom` ＋ `root/mods`** 建的（`catalog_disk`，`appearance.rs:165-167`）
+⇒ 库两样都没有 ⇒ 目录是空的 ⇒ 没有一个槽解析到穿着的东西
+⇒ 第一趟印出 `cards=101 ok=101 err=0 slots=2020 parent_editable=0 move2_null=2020 move2_false=0 move2_true=0`。
+**那个 `move2_true=0` 是儀器，不是资料**，而它和「这个族群上一个都没有」长得一模一样。
+
+**而我自己替它写的活性断言 `slots>0` 是空洞的**：`slots` 数的是 `for slot in 0..20` 这个回圈跑了几次，
+**那个回圈不管目录里有什么都会跑** ⇒ `slots=2020`（101×20）按构造恒为真。
+我在那条断言的注解里还写了「它在目录解析到任何东西的时候就非零」—— **那句话是假的**，
+而它正是我这几天一直在记的那个形状（「一条没有牙的断言和一条通过的断言长得一样」），**犯在自己的守门上**。
+抓到它的是**两个数并排**：`parent_editable=0` 与 `slots=2020` 太整齐 —— 101×20 一个不少。
+⇒ 改成三条各自有牙的：`ok>0`（有卡被 annotate 过）、**`catalog_items>0`**（目录真的建起来了，带 root 的路径）、
+**`worn>0`**（有槽真的解析到穿着的配件 —— 空槽只拿到 `{"parent_editable":false}`、没有 `move2` 这个键，
+所以「`move2` 键在不在」才是「这个槽穿了东西」的判别式，`model_flags.rs:96-98`）。
+⇒ 做法：**一个诊断的每一个计数，要问它在「什么都没解析到」时是多少**；
+是「照样非零」的那种，就不能当活性 —— 而回圈计数几乎总是这一种。
+
+**而 root 那一半要写成一句可引用的事实**：这条路上「目录」与「纪录」来自**两个不同的地方** ——
+目录只能从**游戏树**建（它是属性编辑器实际在跑的组态），而 `prefab_node_names_recorded` 的答案来自
+**卡片自己的 pack／基础库的纪录**（键是 bundle 的位元，不是路径）
+⇒ 要量这一格，两者**都要在场**：真的游戏根 ＋ 库是活的。
+`cargo test` 预设两样都没有（root 给了库、而库的 root 没有 list）
+⇒ 这一格的儀器是一个**游戏 oracle**（`OK_TEST_GAME_ROOT`），不是一个离线测试，而它要印出
+`root=` 与 `catalog_items=` 让下一个人看得出它跑在哪个组态上。
+
+## 2026-12-08 `cargo check` ＋ 建 game 目标，按构造建的是**旧的** `ok_extract.lib` —— 而那一趟是绿的（e-cardload）
+
+专案规矩是「改到共用程式码的提交，提交前除了 `cargo check` 还要实际建置会连结它的 Unreal 目标」。
+照字面做：`cargo check --release` EXIT=0 ＋ `Build.bat OpenKoikatsu Win64 Development` ⇒ `Result: Succeeded`。
+而同一份 log 里写着 **`Target is up to date`、`Using Unreal Build Accelerator local executor to run 0 action(s)`**
+⇒ **那一趟一个 action 都没跑，连结的是上一次的 `ok_extract.lib`**，而我改的那几行从来没进那个 exe。
+成因是两件各自合理的事相乘：**`cargo check` 不产出 `.lib`**（它只做型别检查），而
+**`build-release.cmd` 挂在 Editor 目标的 PreBuildSteps 上** —— 只建 game 目标时没有人去重建那个 lib，
+UBT 也因此看不到任何过期的输入。
+
+`cargo build --release --lib -j 8`（`Finished in 24.32s`，`ok_extract.lib` 的 mtime 变了）之后重建同一个目标
+⇒ `run 2 action(s)`、`[1/2] Link [x64] OpenKoikatsu.exe`、`Result: Succeeded` ⇒ 那一趟才是凭据。
+
+**而同一天的下一层更尖：`cargo build --release --lib` 建的根本不是 UE 连结的那一份** ——
+`build-release.cmd` 实际跑的是 **`--no-default-features`**（它的 echo 那一行只写 `cargo build --release --lib`，
+没写这个旗标；理由在脚本注解里：预设 features 的 Studio 音讯转换会带进第二份 libvorbis／libogg）
+⇒ 两个 feature set 各有自己的 `deps/ok_extract-<fingerprint>.lib`，而 `target/release/ok_extract.lib`
+是对其中一份的硬连结 ⇒ **切 feature set 时那个路径的 mtime 会往回走**
+（实测：预设那份 `deps/ok_extract-3daf89b421823707.lib` 是 `01:22:30`，
+`--no-default-features` 那份 `…-5c4ce9d021d51439.lib` 是 `01:16:34`，
+而 editor 那一趟跑完之后 `target/release/ok_extract.lib` 读回来是 **01:16:34**）。
+⇒ 一个时间戳往回走，看起来就是「它建的是我改之前的 lib」，**而那是 feature set 换了**；
+要分开这两件，看的是 `deps/` 里各份自己的 mtime 与自己那几个源码档的 mtime
+（这一笔：源码 01:14:50／01:11:27）。
+**而「照着脚本那一行自己跑一次」还不等于同一个 fingerprint**：脚本在跑 cargo 之前设
+`RUSTFLAGS=... -C linker-flavor=lld-link --cap-lints allow`，而一个裸的
+`cargo build --release --lib --no-default-features -j 8` 没有它们
+⇒ 实测它**没有**沿用 `…-5c4ce9d0…`（脚本那一趟判它 fresh、没重建），而是**重建了 1m26s**、
+产出**第三份** `…-e2a654125877b761.lib`（01:31:03）
+⇒ 要复现脚本建的那一份，RUSTFLAGS 要一起带；而三份 artifact 并存时，
+「`target/release/ok_extract.lib` 现在是哪一份」只能从 mtime 对 `deps/` 逐份比出来。
+⇒ **而它还有一个后果：game 目标不跑那个 PreBuildSteps，所以它连结的是「谁最后跑过 cargo」留下的那一份**
+—— 这一趟 game 的那次 Link 吃到的是**预设 features** 的 lib，而出货的组态是 `--no-default-features`
+⇒ 要让磁碟上的 exe 是意图中的那个组态，得先跑一次 `--no-default-features` 再重建 game。
+（这一格自己一列：game 目标与 editor 目标在「谁负责把那个 lib 建成对的组态」上不对称，未修。）
+⇒ 做法：**改 Rust 之后要验 UE 这一侧，先跑 `build-release.cmd` 自己那一行
+（`cargo build --release --lib --no-default-features -j 8`），不要用 `cargo check`、
+也不要用不带旗标的 `cargo build` 当它的替代**；
+而那一趟的凭据要带 **action 数与 `Link` 那一行**，不要只带 `Result: Succeeded`
+——「`compiled=0` 只有在你指名那几个位元是哪一趟建置编的时候才算凭据」这条，在这里的形式是
+**`run 0 action(s)` 与一个真的连结长得一模一样，而两者都印 Succeeded**。
+（C++ `compiled=0` 本身是对的：只动 Rust 时没有 .cpp 要重编，要看的是**连结有没有发生**。）
