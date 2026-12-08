@@ -20114,3 +20114,27 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - s13、s14 两行的 address 两侧逐值相同，过滤两侧都是各向性 ⇒ 这一格按读数关掉；协调者 (4) 问的「UV 出不出界」因此不必问（address 相同）。
 - s12 那一行只碰 c03 的 overlay，不是整片身体；原作那一侧未读，留一列。
 - 加上 264-51（输出转换精确）⇒ D1 剩下的：顶点法线／切线读回、`v6`／`v12` 手性、翻译器语义、参考那一侧的输出路。
+
+
+### 帐本 一之二百六十四之五十三：两侧的 colorSpace——都是 Linear，颜色 uniform 在 264-37 已按线性化比过而相同 ⇒ 登记的第 3 支，不是成分；另：264-50／52「不改平均值」那句理由作废、依据换成 12-04 的 mip 0 读数——协调者 一之三百九十一
+
+**1. colorSpace**（读数，没有新跑）
+- 原作：`QualitySettings.activeColorSpace` = **Linear**（KK 探针 texinfo 第一行，`Saved/Tests/KKUni1208/Card01.texinfo.tsv`、`Saved/Tests/KKSmp1208/Card01.texinfo.tsv`）。
+- 我方：UE 线性渲染；264-51 在身体那条路上量到着色器输出到 PNG 是精确的 sRGB 编码（8/8 级）。
+- 输入那一端：
+  - 颜色 uniform：`D1Uniforms1208.tsv` 有 `linearised` 一栏。原作的颜色是材质存的 gamma 值（探针注解 `KKCardShot.cs:467-468`），比较时先线性化再比。`_Color`、`_1st_ShadeColor`、`_2nd_ShadeColor`、`_HighColor`、`_MatCapColor` 等全部 `same`（maxdiff ≤5.1e-7）。
+  - 贴图：原作 `_MainTex` 等是 `rt_sRGB=True` 的 RT（取样时解码），我方 `_MainTex` 是 sRGB 旗标（`ok.Mat show`，264-52）⇒ 两侧都在线性空间运算。
+- ⇒ 协调者登记的**第 3 支**：两侧相同，colorSpace 不是 D1 的成分。
+- 第 1 支（原作 Gamma）按读数不成立；第 2 支（我方在已编码位元上乘）在身体这条路上，按上面输入与输出两端的读数也不成立。
+
+**2. 参考那一侧的输出路**（协调者 (4) 后半）
+- 已有一个点：参考的截图相机清成 `Color.gray`（gamma 0.5），`shot-head.png` 背景逐点 (128,128,128)（264 之二十补二）⇒ Linear 模式下从 gamma 0.5 到 PNG 128，那一级是纯编码。
+- 那一点是清除色，不是着色过的像素；要像 264-51 那样逐级量，原作那侧要放一个已知输出：探针在拍之前在相机前摆 8 块 unlit 方块（gamma 0、1/8……7/8 的灰）。要改 C#、建探针、跑一趟 KK，没做，等协调者决定。
+
+**3. 取样状态那一格的理由更正**（协调者 一之三百九十一 (1)(2)）
+- 264-50 §5 与 264-52 写的「filter、wrap、aniso 只改取样核的形状，不改平均值」**作废**。法线的消费链是 `normalize → max(0,N·L) → ramp`，三步都非线性 ⇒ 核变宽可以造成单向的亮度偏移。两侧各向性的强制级数都没读，「两边都开」只说明方向相同，不说明宽度相同。
+- 新的依据（量到的）：12-04 毒化 `_NormalMap` mip ≥1，差异全在轮廓的掠射角 ⇒ 这个取景上身体正面只採 mip 0 ⇒ 核宽度（mip、aniso）按构造只碰轮廓。**结论（不是 D1 的系统性成分）留着，依据换成这一笔。**
+- 残余，不排队：
+  - mip 0 上的 filter（阶梯化同样过那三步非线性）；
+  - address（只碰 UV 出界的边缘）；
+  - SamplerSource 在 264-52 已经读码（`SSM_FromTextureAsset`，`MaterialExpressions.cpp:4134`、`MaterialCompiler.h:348`），我方的状态来自执行期绑的那一张，已逐张印出。这一格可以从残余里拿掉；协调者那一则写在 264-52 之前。
