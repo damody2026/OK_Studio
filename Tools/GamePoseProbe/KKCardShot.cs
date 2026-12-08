@@ -997,6 +997,9 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     RenderTexture.ReleaseTemporary(g);
                 }
                 w.WriteLine("view\t" + name + "\t" + V(c) + "\t" + R(size) + "\t" + R((float)v[3]));
+                // The view matrix this view rendered with (UNITY_MATRIX_V = worldToCameraMatrix, row-major r0c0..r3c3),
+                // so ours (cb4[9..12], built from UE's ResolvedView) can be compared value by value (ERROR_LOG 264-72).
+                w.WriteLine("view_matrix\t" + name + "\t" + M(camera.worldToCameraMatrix));
                 // Where Studio's character light is while this view renders: its parent chain, its world forward and
                 // Studio's main camera forward (2026-12-04: is charaLight on the camera? CameraLightCtrl.cs:148 only
                 // sets a local rotation). The shot camera above is this probe's own, so the main camera never moves here.
