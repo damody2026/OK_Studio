@@ -19483,5 +19483,7 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
   - ⇒ **D1 不是「家族不同」**：那 9 张卡两侧都是 KKUTS，而我们暗 −10～−38。D1 是**我们的 KKUTS 对原作的 KKUTS**，钉在 KKUTS 那条路上，而且不需要同卡换家族。
   - 对照组：c08 两侧都是 main_skin，偏移 −1.5～−4.6。
   - 「换家族」那一臂若做了，量到的会是「我们的 ForgeSkin 对原作的 KKUTS」，那是另一件事。
-  - **c06 是一列新的**：参考是 `KKUTSitem`，我们是 ForgeSkin ⇒ **我们这一侧没有照卡片换成 KKUTSitem**。我们有 `KKUSSItem` 配方（`:247`），但没有 `KKUTSitem` 那一支。c06 的 body 偏移只有 −2～−3，所以这一列对亮度的影响小，它是一个**配方没对上**。
+  - **c06 是一列新的**：参考是 `KKUTSitem`，我们是 ForgeSkin ⇒ **我们这一侧没有照卡片换成 KKUTSitem**。
+    - 更正同日初稿：配方本身是有的——`KKRuntimeSharedMaterial.cpp:275` 把 `KKUTSitem`／`KKUTSitem_Tess` 映射到 `KKUTSItem`，绑定表也在（`KKUTSItemBindings.inl`）。所以缺的不是配方，而是上游没把这个 shader 名字交下来：Rust 侧对 c06 这个 ME 切换答了「不换」。是哪一个出口答的，没读；候选是 ME 闸门的 `tree`／`no-list` 出口，那正是 A 线在 E 树读的那一条。
+    - c06 的 body 偏移只有 −2～−3，所以这一列对亮度的影响小，它是一个**配方没对上**。
 - D1 的下一步，是 KKUTS 那条路上逐项对一次 uniform：卡片值、ramp、阴影色、`_ambientshadowG`、光的颜色与强度，取 c01 身体，两侧各读一次。范围交协调者。
