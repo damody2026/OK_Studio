@@ -942,6 +942,28 @@ pub(crate) fn convert_runtime_normal_map_me_override(png: Vec<u8>, flip_rows: bo
         || Some(convert_runtime_normal_map_rows_effective(png.clone(), true, flip_rows))).unwrap_or(png)
 }
 
+/// The body's MaterialEditor `_NormalMapDetail` as it is stored: the override conversion above (the `_NormalMap`
+/// landing's rows and sRGB decision, unchanged), then its RGB gamma-encoded again -- the head family's stored form
+/// (`normal_map_stored_png_from`'s `store_srgb`), paired with the `[1,w,w,1,1]` record its caller writes
+/// (`mark_native_runtime_normal_texture`). Alpha (the x the shader reads through `.wy`) is not touched: the sampler
+/// never de-gammas alpha, and x was measured right.
+///
+/// Why (ledger 264-87/88): the slot is sampled as sRGB -- the record was missing and the generic `shader_textures`
+/// call site defaults to sRGB, the same flag the original's slot has (the ME override is an sRGB RenderTexture,
+/// `rt_sRGB=True`) -- while the bytes were linear, so a flat detail normal (G 127) reached the shader as
+/// y = 2·0.212−1 = −0.57 (measured −0.571/−0.563 on c01/c03) and tilted the base-shade normal of the whole body.
+/// The flag side has no disagreement with the original, the bytes side does, so the bytes change. That the
+/// original's bytes are encoded is **by construction** from its slot flag, not a read of its bytes.
+pub(crate) fn body_me_detail_normal_stored_png(png: Vec<u8>, flip_rows: bool) -> Vec<u8> {
+    let linear = convert_runtime_normal_map_me_override(png, flip_rows);
+    if crate::texture_bake::skip_transforms_for_measurement() { return linear; }
+    png_transform_cache::transform("body_me_detail_normal_store_srgb_v1", &linear, &[], || {
+        let mut im = crate::teximg::load_from_memory(&linear).ok()?.to_rgba8();
+        for pixel in im.pixels_mut() { for c in 0..3 { pixel[c] = linear_to_srgb_u8(pixel[c]); } }
+        encode_png(&im)
+    }).unwrap_or(linear)
+}
+
 pub(crate) fn normal_map_stored_png(png: Vec<u8>, source_srgb: bool, flip_rows: bool) -> Vec<u8> {
     normal_map_stored_png_from(png, source_srgb, flip_rows, false, "")
 }
@@ -1903,5 +1925,39 @@ mod normal_entry_tests {
             }
         }
         assert_eq!(checked, 28);
+    }
+}
+#[cfg(test)]
+mod body_me_detail_normal_tests {
+    // 2026-12-09 (ledger 264-87/88): the body's ME `_NormalMapDetail` is sampled through an sRGB slot ([1,w,w,1,1]),
+    // so the guard is on **what the shader receives** -- y from the sRGB-decoded G, x from the raw alpha (`.wy`) --
+    // not on the stored bytes. A flat detail normal must reach the shader flat.
+    fn flat_me_override_png() -> Vec<u8> {
+        // A card's ME normal is an sRGB picture: the flat normal (0.5, 0.5, 1) linear is stored as encode(0.5) = 188.
+        let im = image::RgbaImage::from_pixel(8, 8, image::Rgba([188, 188, 255, 255]));
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(im).write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+    fn srgb_decode(b: u8) -> f32 { let c = b as f32 / 255.; if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) } }
+    /// (x, y) as the KKUTS program decodes them from an sRGB-flagged sample: `.wy * 2 - 1`.
+    fn shader_xy(png: &[u8]) -> (f32, f32) {
+        let im = image::load_from_memory(png).unwrap().to_rgba8();
+        let p = im.get_pixel(3, 3);
+        (2. * (p[3] as f32 / 255.) - 1., 2. * srgb_decode(p[1]) - 1.)
+    }
+    #[test]
+    fn a_flat_body_me_detail_normal_reaches_the_shader_flat() {
+        let (x, y) = shader_xy(&super::body_me_detail_normal_stored_png(flat_me_override_png(), false));
+        assert!(x.abs() < 0.02 && y.abs() < 0.02, "shader sees ({x}, {y}) for a flat detail normal");
+    }
+    /// The negative arm: the override conversion alone (linear bytes, the pre-2026-12-09 store) in the same sRGB slot
+    /// gives the measured tilt (264-88: y −0.571/−0.563). If this stops failing the way it should, the guard above
+    /// is no longer telling the two stores apart.
+    #[test]
+    fn the_linear_store_in_an_srgb_slot_is_the_measured_tilt() {
+        let (x, y) = shader_xy(&super::convert_runtime_normal_map_me_override(flat_me_override_png(), false));
+        assert!(x.abs() < 0.02, "x moved: {x}");
+        assert!((y + 0.568).abs() < 0.02, "linear store read as sRGB should give y = -0.568, got {y}");
     }
 }

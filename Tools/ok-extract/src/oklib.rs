@@ -1681,7 +1681,11 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// (their head row always resolves, so the fallback never runs there). Who it protects: OK cards converted from KK
 /// cards whose head mod was absent at conversion -- a family that does not exist today; unmeasured, bounded
 /// (2026-12-08).
-const SESSION_CACHE_REVISION: u32 = 61;
+/// 62: the body's MaterialEditor `_NormalMapDetail` is stored gamma-encoded with an explicit `[1,w,w,1,1]` record
+/// (clothes_texture::body_me_detail_normal_stored_png, the head family's form). It was linear bytes in a slot sampled
+/// as sRGB: a flat detail normal reached the shader as y −0.57 and tilted every such body's base-shade normal (ledger
+/// 264-87/88; c01/c03 D1 −37.7/−21.5 came from it). Only bodies holding this ME override change (2026-12-09).
+const SESSION_CACHE_REVISION: u32 = 62;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {

@@ -1020,8 +1020,10 @@ pub(crate) fn extract_session_from_info(
             if std::env::var_os("OK_NO_ME_BODY_NORMAL_DETAIL").is_none() {
                 if let Some(png) = me_texture(Some(&card.me_tex), outfit, "body", None, mesh, "normalmapdetail") {
                     let flip_restored = body_normal_flip_rows(true);
+                    // Stored sRGB-encoded with an explicit sRGB record (2026-12-09, ledger 264-87/88): the bytes used to be
+                    // linear in a slot sampled as sRGB, which tilted the whole body's base-shade normal to y −0.57.
                     body_normal_detail_png = Some(
-                        crate::clothes_texture::convert_runtime_normal_map_me_override(png.to_vec(), flip_restored));
+                        crate::clothes_texture::body_me_detail_normal_stored_png(png.to_vec(), flip_restored));
                     // **The source label gate asks for this line.** "The catalogue happened to give a
                     // detail normal too" and "the card's own override is in that slot" are not the
                     // same answer, and a byte count cannot tell them apart.
@@ -1060,6 +1062,13 @@ pub(crate) fn extract_session_from_info(
         }
         // Mods' texture post-processing (material.post_texture) on her skin, as push.rs does for the other parts.
         crate::mod_forward::post_texture("body", &mesh.name, outfit, &mut mesh.texture_png);
+        // The record that pairs with `body_me_detail_normal_stored_png`'s encoded bytes: written, not left to the UE
+        // call site's default (a missing record inherits whichever default that call site has). Same condition as the
+        // `_NormalMapDetail` insertion below, after the draw settings above may have switched the shader.
+        if body_normal_detail_png.is_some()
+            && mesh.mat.as_ref().is_some_and(|m| crate::is_kkuss_shader(&m.shader) || crate::is_kkuts_shader(&m.shader)) {
+            crate::clothes_texture::mark_native_runtime_normal_texture(mesh, "_NormalMapDetail");
+        }
         let (p, tex) = emit_part(out_dir, &mut session_parts, "body", "body", mesh, body_blend, false)?;
         profile_tick("body draw+emit", t_mark); t_mark = Instant::now();
         check_preempted()?; // a background warm gives way to the card the user opens

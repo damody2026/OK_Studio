@@ -21199,3 +21199,45 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
   - R19-3（分母扫描）没做。
   - R19-4（落刀）等协调者排。
   - 修法要照帐上的规矩：位元与旗标成对改，守门断言送到著色器的值（`r4.y` 在平坦处 ≈ 0），三个呼叫点各一道守门与反面臂。
+## 264-89（2026-12-09，F 树，f-yvonne）：R20——R20-0 答了（188 是除错截取图的位元，不是贴图的 alpha；贴图 A≈127）；R20-1 落刀：身体 ME `_NormalMapDetail` 改存 sRGB 编码位元 ＋ 明写 `[1,w,w,1,1]` 纪录，旗标不动；D1 −37.70／−21.46 → +0.44／+0.62，η² 0.003～0.009
+
+**R20-0**：264-88 写的「众数位元 alpha 188／G 128」是**除错截取图**的位元——截取写的是 `encode(x·0.5+0.5)`，`encode(0.5)`＝188、`encode(0.216)`＝128——不是贴图的通道。我写成「位元」是把截取图当成了贴图，层次错。
+- 贴图自己（`Saved/Tests/OursTex1208/<卡>/o_body_a_NormalMapDetail.png`；c01 566621 bytes，就是这一趟 log 里 `property=_NormalMapDetail bytes=566621` 那一份）：
+  - c01：R 255、G 众数 127（48 %）、B 127、**A 众数 127（45 %）**，平均 127.35。
+  - c03：G 130、**A 129**。
+- ⇒ alpha 是中灰，x ≈ 0 与它相容（协调者的第②支）。只有 G/B 被取样器 de-gamma。
+
+**R20-1 落刀**：
+- `clothes_texture::body_me_detail_normal_stored_png`：沿用 override 那一支的转换（列序与 sRGB 判断不变），之后把 RGB 再编码回 sRGB（与 `normal_map_stored_png_from` 的 `store_srgb` 同一个式子），alpha 不动。
+- `extract.rs` 在 emit 前对 KKUTS／KKUSS 身体写 `mark_native_runtime_normal_texture(_NormalMapDetail)`，即 `[1,w,w,1,1]`，头部家族那一种。
+- `SESSION_CACHE_REVISION` 61 → 62。
+- 一个更正：`OK_ME_NORMAL_SRGB` 的预设是 `All` ⇒ 原本卡片 ME 那张 sRGB 图被我们**解成线性**存下、再被 sRGB 槽解一次（双重解码）。不是「原本就是线性的位元」。修法相同。
+- 参考那一侧的位元「已编码」是由它的 `rt_sRGB=True` **构造**出来的，不是读数。
+
+**验证**：
+- 守门（Rust）`a_flat_body_me_detail_normal_reaches_the_shader_flat`：断言的是**送到著色器的值**——平坦 ME 图经存储后，按 sRGB 槽解码的 (x, y) 两者都在 0.02 内。
+  - 反面臂：把编码那一行拿掉，同一个测试 FAILED，`shader sees (0.0039, −0.5683)`，之后还原。
+  - 另一条测试钉住旧路径在 sRGB 槽里就是 −0.568。
+- `cargo check --no-default-features` 通过；全量 `cargo test --lib` 657 passed、0 failed。
+- `may-build` 回 go；`OpenKoikatsuEditor` 与 `OpenKoikatsu` Development 都 Succeeded。
+- 读卡器（D1 基底，`OK_TEXSET=1`，输出 `Saved/Tests/DetFix1209`）：
+  - `OKTEXSET-WRITE at=src\extract.rs:1070 _NormalMapDetail filter=1 wrap=0,0 srgb=1 mip_policy=1`。
+  - `ok.Mat show` 仍是 `Texture2D_32(1024x1024 sRGB)` ⇒ 旗标没变。
+- 送到著色器的值（`DetFixNm1209`，at :99）：c01 (−0.006, **−0.001**)、c03 (0.000, **0.002**)。原本是 −0.571／−0.563。
+  - 这一趟是在 DetFix1209 之后另起行程开同一张卡 ⇒ 快取版本升级后的暖读也是新输出。
+- **D1**（尺 A，264-81 同一套对位与遮罩）：
+
+| | 修前 | `r12:=r3` 臂 | 修后 | η²（n·v／n·l）修后 |
+|---|---|---|---|---|
+| c01 torso | −37.70 | +2.19 | **+0.44** | 0.003／0.007 |
+| c01 full | −33.23 | +3.74 | **+0.34** | 0.007／0.006 |
+| c03 torso | −21.46 | +2.41 | **+0.62** | 0.006／0.005 |
+| c03 full | −21.21 | +1.87 | **+0.66** | 0.009／0.006 |
+
+- 箱内 sd 从约 12～16 降到 6～8（臂只到 10～12）⇒ 逐像素也比臂更靠近参考。
+- 按协调者的登记读：修对之后 D1 应在 +2 附近。实测 +0.3～+0.7，比臂更近 0，没有远过 +2 ⇒ **是它，而且没有第二项的迹象**。
+  - 落点比预期的 +2 更低：法线贴图的法线比 r3 更像参考，而参考本来就用法线贴图。
+- **没做**：
+  - UE 那一侧 `:302`／`:306`／`:325` 三个呼叫点各一道守门与反面臂（这一刀只动 Rust 的位元与纪录，三个呼叫点的预设都没碰）。
+  - R20-2 分母扫描：哪些卡身体走这一槽。
+  - 参考那张 RT 的位元 dump。
