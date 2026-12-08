@@ -3457,6 +3457,15 @@ public:
 		}
 		return Root;
 	}
+	/** 場景存的卡片路徑可以是相對專案的，而每一個消費者都自己解析它（`OKSceneActor.cpp:240` 的
+	 *  `CardPath`，那是檔案內的靜態、這裡拿不到；面板自己也已經這樣寫過兩次，:2578 與 :3817）。
+	 *
+	 *  2026-12-08：這一頁第一次按下去就失敗，訊息是「系統找不到指定的路徑。(os error 3)」—— 兩道守門
+	 *  （純函數 ＋ 源碼掃描）全綠，而它們按構造都碰不到輸入的那一跳。 */
+	static FString AppearanceCardPath(const FString& Card)
+	{
+		return FPaths::IsRelative(Card) ? FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / Card) : Card;
+	}
 	TMap<FString, TSharedPtr<FJsonObject>> AccRows;   // 可編輯欄位：key → 那一列（kind／min／max／decimals／value）
 	TArray<TSharedPtr<FJsonObject>> AccParents;       // 掛點清單（ok-extract 的 data/editor_accessory_parents.json）
 	FString AccRowsFor;                               // 這一份是誰的：`<卡>|<服裝>`（身分是卡＋服裝，不是物件指標）
@@ -3491,8 +3500,12 @@ public:
 	 *  少的只有 `model.accessories.<槽>`（`parent_editable`／`use_color`／`available`）⇒ 那時這一頁說不出
 	 *  哪幾個槽有東西，也會給出一個原作鉤住的掛點與一個那個模型不用的第 4 個顏色 —— 寫在頁面上的限制。
 	 *  成本（CLI，每趟一個新行程）：真 root 冷 18.956 秒／暖 7.295、6.977 秒，空 root 0.400 秒
-	 *  ⇒ 多的那 ~6.6 秒是 `model_flags::annotate`；**行程內它是不是只付一次沒有人量過**，所以把那一趟
-	 *  自己報的 `elapsed_seconds` 印出來，不要用估的。 */
+	 *  ⇒ 多的那 ~6.6 秒是 `model_flags::annotate`；**行程內它是不是只付一次沒有人量過**，所以把這一趟
+	 *  真的花了多久印出來，不要用估的。
+	 *
+	 *  **那個秒數要自己量，不可以讀報告的 `elapsed_seconds`**：那個欄位是 CLI 的 `main` 加上去的
+	 *  （`bin/ok-appearance.rs:28-29`），`appearance::request` 自己不寫 ⇒ 走 FFI 這條路它**根本不存在**
+	 *  ⇒ `TryGetNumberField` 留下 0，而頁面會印出一個看起來是讀數的「0.0 秒」（2026-12-08 量到）。 */
 	void ReadAccessoryRows(int32 Id, const FString& Card, int32 Outfit)
 	{
 		if (bAccBusy || Card.IsEmpty()) return;
@@ -3501,7 +3514,7 @@ public:
 		const FString Stem = Dir / FString::Printf(TEXT("props-%d"), Id);
 		const TSharedRef<FJsonObject> R = MakeShared<FJsonObject>();
 		R->SetStringField(TEXT("action"), TEXT("properties"));
-		R->SetStringField(TEXT("card"), Card);
+		R->SetStringField(TEXT("card"), AppearanceCardPath(Card));
 		R->SetNumberField(TEXT("outfit"), Outfit);
 		R->SetBoolField(TEXT("raw_card"), true);
 		R->SetStringField(TEXT("cache"), Dir / TEXT("cache"));
@@ -3517,9 +3530,11 @@ public:
 		Async(EAsyncExecution::Thread, [Weak, Stem, Who, Root]
 		{
 			FString Error, Report;
+			const double Began = FPlatformTime::Seconds();
 			const bool bOk = FOkSession::AppearanceRequest(Root, Stem + TEXT(".json"), Stem + TEXT(".report.json"), Error);
+			const double Took = FPlatformTime::Seconds() - Began;
 			FFileHelper::LoadFileToString(Report, *(Stem + TEXT(".report.json")));
-			AsyncTask(ENamedThreads::GameThread, [Weak, Who, Root, bOk, Error, Report]
+			AsyncTask(ENamedThreads::GameThread, [Weak, Who, Root, bOk, Error, Report, Took]
 			{
 				const TSharedPtr<SOKStudioPanel> Self = Weak.Pin();
 				if (!Self) return;
@@ -3544,9 +3559,7 @@ public:
 					for (const TSharedPtr<FJsonValue>& V : *Parents)
 					{ const TSharedPtr<FJsonObject>* P = nullptr; if (V.IsValid() && V->TryGetObject(P) && P) Self->AccParents.Add(*P); }
 				Self->AccRowsFor = Self->AccRows.IsEmpty() ? FString() : Who;
-				double Seconds = 0.0;
-				Data->TryGetNumberField(TEXT("elapsed_seconds"), Seconds);
-				Self->AccReadNote = FString::Printf(TEXT("%d 列／%.1f 秒／%s"), Self->AccRows.Num(), Seconds,
+				Self->AccReadNote = FString::Printf(TEXT("%d 列／%.2f 秒／%s"), Self->AccRows.Num(), Took,
 					Root.IsEmpty() ? TEXT("沒有遊戲目錄：說不出哪些槽有東西") : TEXT("有遊戲目錄"));
 				Self->SetStatus(Self->AccRows.IsEmpty() ? FString(TEXT("這張卡沒有飾品的可編輯欄位")) : TEXT("飾品欄位：") + Self->AccReadNote);
 				Self->RebuildProperties();

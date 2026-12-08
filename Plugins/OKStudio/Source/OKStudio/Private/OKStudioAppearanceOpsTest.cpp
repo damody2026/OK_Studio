@@ -291,4 +291,51 @@ bool FOKAppearanceEditsStagedOnlyTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKAppearanceCardPathTest, "OpenKoikatsu.Studio.AppearanceCardPathIsResolved",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKAppearanceCardPathTest::RunTest(const FString&)
+{
+	// 場景存的卡片路徑可以是相對專案的 ⇒ 不解析就送出去，請求在 Rust 那一側以
+	// 「系統找不到指定的路徑。(os error 3)」失敗，而 FFI 那一支在 Err 時**不寫報告**
+	// （ffi.rs:207 的 `?`；CLI 的 main 會寫一份 valid:false 的）⇒ 面板只拿得到一句話。
+	// 2026-12-08 這一頁第一次按下去就是這樣，而兩道守門（純函數 ＋ 源碼掃描）全綠。
+	const FString Relative = SOKStudioPanel::AppearanceCardPath(TEXT("Content/CharacterCards/CrowdAPNG/C001.png"));
+	TestFalse(TEXT("a relative card path is resolved"), FPaths::IsRelative(Relative));
+	TestTrue(TEXT("and it is resolved against the project"), Relative.EndsWith(TEXT("Content/CharacterCards/CrowdAPNG/C001.png")));
+	// 正控：已經是絕對路徑的那一個原樣留著（照 OKSceneActor.cpp:240 的 CardPath）。
+	const FString Absolute = TEXT("E:/OpenKoikatsu/Content/CharacterCards/CrowdAPNG/C001.png");
+	TestEqual(TEXT("an absolute one is left alone"), SOKStudioPanel::AppearanceCardPath(Absolute), Absolute);
+	// 而那一跳真的在請求的路上：這一段裡送出去的 card 欄位是解析過的那一個。
+	FString Why, Source;
+	if (!OKReadSource(TEXT("Plugins/OKStudio/Source/OKStudio/Private/SOKStudioPanel.h"), Source, Why)) { AddError(Why); return false; }
+	const FString Read = OKFunctionBody(OKStripComments(Source), TEXT("void ReadAccessoryRows(int32 Id, const FString& Card, int32 Outfit)"));
+	TestTrue(TEXT("the read body is one function"), Read.Len() > 1500 && Read.Len() < Source.Len() / 20);
+	TestEqual(TEXT("and the card it sends is the resolved one"), OKCount(Read, TEXT("AppearanceCardPath(Card)")), 1);
+	UE_LOG(LogTemp, Display, TEXT("OK studio appearance card path read=%d valid=1"), Read.Len());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKAppearanceReadSecondsTest, "OpenKoikatsu.Studio.AppearanceReadSecondsAreMeasured",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKAppearanceReadSecondsTest::RunTest(const FString&)
+{
+	// 那一頁印的秒數要是量到的。報告裡的 `elapsed_seconds` 是 CLI 的 main 加的
+	// （bin/ok-appearance.rs:28-29），`appearance::request` 自己不寫 ⇒ 走 FFI 這條路它不存在
+	// ⇒ 讀它只會拿到 TryGetNumberField 留下的 0，而頁面會印出一個看起來是讀數的「0.0 秒」
+	// （2026-12-08 真的印出來過）。這道門守的是「它不再讀那個欄位，而且自己量了」。
+	FString Why, Source;
+	if (!OKReadSource(TEXT("Plugins/OKStudio/Source/OKStudio/Private/SOKStudioPanel.h"), Source, Why)) { AddError(Why); return false; }
+	const FString Stripped = OKStripComments(Source);
+	TestTrue(TEXT("stripping comments removed something"), Source.Len() - Stripped.Len() > 20000);
+	const FString Read = OKFunctionBody(Stripped, TEXT("void ReadAccessoryRows(int32 Id, const FString& Card, int32 Outfit)"));
+	TestTrue(TEXT("the read body is one function"), Read.Len() > 1500 && Read.Len() < Source.Len() / 20);
+	TestEqual(TEXT("the report's elapsed_seconds is not read"), OKCount(Read, TEXT("elapsed_seconds")), 0);
+	TestEqual(TEXT("the span is measured on both ends"), OKCount(Read, TEXT("FPlatformTime::Seconds()")), 2);
+	// 量到的那個值要真的走到那一行字：算出來、帶過執行緒、印出來。
+	TestTrue(TEXT("and the measured value reaches the note"), OKCount(Read, TEXT("Took")) >= 3);
+	UE_LOG(LogTemp, Display, TEXT("OK studio appearance seconds read=%d took=%d valid=1"),
+		Read.Len(), OKCount(Read, TEXT("Took")));
+	return true;
+}
+
 #endif
