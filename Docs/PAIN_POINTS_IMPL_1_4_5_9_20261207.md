@@ -2439,3 +2439,35 @@ category 100..111 的 总数/其中原版：
 而它仍然要那两个前提（`canonicalize()` 不能对不存在的根呼叫、
 `active_catalog` 的 `find_guids(root/mods)` 要容许 `mods/` 不在），
 **而且它只给「这台机器曾经建过的那一份」** —— 不是库。
+
+## §J　九条的现状（2026-12-08，三欄：落地 commit ／ 守门 ／ 反面测试）
+
+关掉的那几格写明**关它的那一笔读数**；而「落地未验」不写成「已结」。
+
+| # | 条目 | 落地 commit | 守门 | 反面测试 |
+|---|---|---|---|---|
+| 1 | 装 mod 要开关游戏 | D1 `c91485325`、D2 `76a575a21` | Rust 7 条（`a_held_handle_makes_the_rebuild_fail_and_say_so`、`reindex_finds_a_mod_installed_while_the_process_runs`、`the_rebuilt_rows_keep_the_walk_order`、`the_cli_route_and_the_in_process_route_share_one_body`、`the_refusal_budget_is_per_card_and_says_how_many_it_swallowed`…）＋ UE 3 条（`ModsReindexWords`／`ModsReindexRefusesBeforeItWorks`／`ModsReindexRefusesDuringACardOpen`） | **有**：§D.4a 四道守门、**五条反面臂逐条跑过并读了输出** |
+| 2 | ME 重置贴图不即时 | **未开工**（计画 `1e228cb80` 判「不做，只补一条守门钉住它」） | 无 | 无 |
+| 3 | ME 复制贴上是添加 | **未开工**（我们没有这个动作） | — | — |
+| 4 | 工作室控制饰品 | E1 `a0c481c64`；洩漏修 `8d7e5fd94` ＋ `53d903b4e` | UE 4 条（`AppearanceOpsIsPartOfTheState`／`ReachesEveryOpen`／`SurvivesTheScene`／`IsNamedAtEveryCopy`）＋ §E.4 那道几何平均门槛；Rust `wearing_the_same_outfit_twice_does_not_add_the_same_texture_twice` | **有**（含那条「在满足区内移动」要重做的顺序臂、洩漏的两条臂各守一个失效模式）。**E2 面板未做**；**E3 是有文件的产品决定**（见下） |
+| 5 | 碰撞可视化 | B1 `b5cd25e4b`、按谓词命名 `24ea5ac39`、B2 `9aa0c0744`、`ecc0cc05c` | UE `ColliderOverlay`；Rust `collider_rows_match_the_authored_gizmo`、`collider_rows_draw_the_surface_the_solver_collides_against`、`collider_report_counts_follow_the_flags_that_path_actually_reads`、`collider_report_separates_unbound_colliders_from_a_card_without_any`、`m_bound_counts` | **有**（逐条 `EXIT=101` 读过输出） |
+| 6 | 舌头骨 | **未开工**；`§12` 那一格（舌头网格的顶点权重挂在哪几根骨）**仍未读**，而它决定做不做 | — | — |
+| 7 | 怀孕＋饰品化衣服 | **未开工**（计画说是一支 `continue`） | — | — |
+| 8 | 饰品绑定／多服装槽／叠穿 | **未开工**（8a／8b／8c 三件） | — | — |
+| 9 | 滤镜可选 | A1 `f77879c01`、A2 `f3e67496d`、A3 `b2afdf520`、拆 `FilterLut` `058077dc1`、post process 洩漏守门 `f398b1d16` | UE 7 条（`DisplayFilterPanel`／`DisplayFilterOnePath`／`StudioFilterKeys`／`StudioFilterLutIdentity`／`StudioFilterReachesPostProcess`／`StudioPostProcessDenominator`／`StudioStripConverter`） | **有**（三条臂，含那条讯息与条件把同一个数字写两次的；`FilterLut` 的两条各守一半） |
+
+**关掉的那几格，与关它的那一笔读数**
+
+| 格 | 关它的读数 |
+|---|---|
+| E2「换件只列原版」 | `ok-appearance` 对 `D:/KoikatuSunshinezz`：`items=39133 vanilla=1708 from_mods=37425 distinct_zipmods=5982` ⇒ **95.6% 是 mod 项** ⇒ 症状只剩「那台机器没装那张卡要的 zipmod」，是结案条件写明的排除项 |
+| 「在 `catalog()` 挂库 ⇒ 原版清单从库来」 | `dump_library`：目录列举**在**（`D abdata/list/characustom` 1 笔）、档案条目**在**（18 笔 `F`）、**内容不在**（全库 `data unity3d` 3 笔、该目录 `F …csv` 2 笔、`text_assets` 查询 27 笔）⇒ 第一个前提就不成立 |
+| 「没有游戏目录时 `items` 静默是 0」那道新守门 | 那个状态按构造不存在（`canonicalize()` 回错误）＋ 已经被守了四层（四句具名文字、三个表面、`OKEditorAppearanceAudit` 的 items/targets/缩图门槛、stage 3／5 的原版与 mod 组成断言） |
+| **E3（VNGE 带不带 `AppearanceOps`）** | **有文件的产品决定，不是缺口**：`AppearanceOpsIsNamedAtEveryCopy` 的注解写明「关键帧改外观会在动画中途重建角色，那是产品决定不是接线」，而 `OKSceneDocument.cpp` 的 `KeyedState` **两个栏位都不带**（核过：那一段 `AccessoriesShown`／`AppearanceOps` 命中 0）⇒ 这个栏位在它该在的伴里。而**两个真的复制点各一条断言**（`BatchReplaceCharacterCards` 清掉并说出来、`PasteCharacterStatus` 带着走），各带「它是一个函式不是整个档」的比例断言 |
+
+**两欄还缺的那一欄**：#1 与 #9 都碰读卡器的出货路径，而**在真套件上跑过没有** ——
+**不可做（这棵树 `Saved/StudioRelease` 下 0 个 `.exe`、0 个 `PACKAGE.json`）**，
+要可填得先打一次完整的包（cook ＋ UAT），那是一刀、要排。
+
+**分母最大的下一件：#4 的 E2（工作室的饰品面板）** —— E1 把管线与存读都落了，
+而**今天只有 MCP 送得出一笔 ops，面板没有** ⇒ 那条工作流对使用者仍然是不可达的。
