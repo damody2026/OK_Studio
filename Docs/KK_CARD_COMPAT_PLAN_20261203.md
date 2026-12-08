@@ -18877,3 +18877,30 @@ archive 那一代索引裡沒有（`modsindex.rs:192-199` 五張表都沒有 `<g
 ⇒ **「被卡片點名」要對那 26 個問，不是對 55 個**（另外 25 個點名了也有人答，只是可能答成另一代）。
 ⇒ **而三個 `Az.Shader.*` 在那 26 裡，而 B 線同一天量到 `bodytights`（Az）出現在 11/12 張、參考那台載不進它** ⇒ **兩條線各量到同一個事實的一半**：我們的索引對 Az 一列都沒有、參考那台也載不進 ⇒ 兩側都停在原 shader 的可能性大增（而那會讓那 11 格**可比，不是排除項**）—— 接起來是協調者的工作，兩邊都已通知。
 ⇒ 那一扫在背景跑（101 張 6.6 GB，一輪一個 compiled 正則、兩個正控 ＋ 一個負控；第一版 30 個 needle 逐個 `IndexOf` 太慢，已停掉重寫）。**不重建索引。**
+
+## 一之三百四十八　Az 那一欄：**不是場景差，而它也不是一條要落的刀 —— E 樹已經是兩代都走的，那是一次整合**；而那個 11/12 的分母裡 10 張的部件不在
+
+B 線（`d2c90ca3a`，264-31 補記二，只在本機）。
+
+### (R1) 我那個「11/12 ⇒ 這一讀決定 11 張」的槓桿大半是假的
+
+B 線先問**對象在不在**：`bodytights` 掛在 slot 5 的連褲襪上，而那件連褲襪的 mod（[Frostation] Skin Tight Suit Pack）**沒裝** ⇒ **10/11 張兩側都把它摘掉**；`air_D`（c01／c10 的內鞋）一樣。
+⇒ 那些 ME 指令**兩側都沒有對象 ⇒ 不是成分，也不是排除項**；**而參考 log 照樣印 `Could not load shader`** —— 那一行是為一個**不存在的部件**印的。
+⇒ 真正有對象的只剩 **6 個部件／4 張卡**：c05／c11 的 `cf_O_eyeline`＝`Az/StandardAlphaAlt`、c03 的 `cf_O_eyeline`＝KKUSS ＋ `cf_O_tooth`／`cf_O_canine`＝`xukmi/HairPlusTess`、c12 的 `cf_shoes_o_baseball`＝KKUSS（對照：c05／c11／c12 的牙齒是 `Shader Forge/main_item`，卡片沒要求換）。
+⇒ 已就地補進 AGENTS：**一個「對某個部件做某事」的紀錄，分母要先問那個部件在不在；而來源那一側的「載不進」log 不是那個部件存在的證據。**
+
+### (R2) 成因是我們的閘門短路 —— 而那一刀**不要落**，E 樹已經有了
+
+F 樹的 `me_shader_registration_derive`（`accessories.rs:311-322`）只讀 `kks_decomp\plugins\KKS_Plugins\KKS_MaterialEditor` 的 `default.xml`；KK 安裝沒有那個 KKS 路徑 ⇒ `:322` 直接回 `(true, None)` ⇒ `:690-692` 換掉 shader（臨時測試讀回：三個 Az、KKUSS、IBL、兩個 xukmi 在 KK 安裝上**全部 `(true, None)`**、0.01 s、樹沒讀、`me_shader_game_loads` 也沒被問到）⇒ 它判成我們的缺陷（**和 `Convert Normal Maps` 同一族**，對）。
+**而我在 E 樹核了**：`me_shader_default_list`（`accessories.rs:325-329`）的 `LISTS` **兩代都在** —— `kks_decomp\…\KKS_MaterialEditor` ＋ **`kk_decomp\plugins\KK_Plugins\KK_MaterialEditor`**；而**函式的名字都不一樣了**（E 是 `me_shader_registration_now`，F 是 `…_derive`）⇒ **F 那一份是舊的，而 A 線 12-07 那一刀（`6ac052473`／`296ae12de`）正是這件事**。
+⇒ **裁決：F 不落刀**，先核 F 有沒有那兩筆；沒有 ⇒ 這是一次**整合**，不是一刀。已補進 AGENTS：**報一處「只建了一代」之前在另一棵樹讀一次那個函式，而按路徑字面量搜、不要按函式名**。
+⇒ **而這一格是主線的**：那 6 個部件從「排除項」移到「我們的程式」，**而整合之後它們可能直接就對了** ⇒ **F 同步 E 的 `ok-extract` 之後要重拍那 12 張**（而那也會一併帶進 `a518cc6aa` 以外的東西，順序交給整合）。
+
+### (R3) 後處理逐項讀完了 —— 參考那一側**一個後處理都沒有**
+
+參考（`KKCardShot.cs:842-861`）：探針新建相機、`camera.CopyFrom(Camera.main)`，而 **`CopyFrom` 不複製相機上的 image effect 元件**；RT 是 `RenderTexture(W,H,24)`、沒有 MSAA；調色只套在另存的 `.graded.png` ⇒ **比對用的 `.png` 是 shader 原始輸出。**
+我方：global 全 0／關（曝光 Manual bias 0、ToneCurve 0、ExpandGamut 0、LUT 關）⇒ **hp 對這幾項免疫**；動態模糊、晕影 0；邊緣是 SMAA ＋ 200% 超採樣（**已歸過渡帶**）；**bloom 這條路徑沒有覆寫 ⇒ 推測是引擎預設、開著** ⇒ local、大核，hp 的 24 px 高通拿得掉大部分而小 mip 那一層留得下來 ⇒ **內部唯一的 local 候選**；tonemapper 的量化抖動 ±0.5 階（推）⇒ **推測就是那層鋪滿整圖的跨啟動底，按帧序號決定，正好對上 c11 那一格**。
+哪一個 volume 生效不影響讀數（每次開卡都對所有既有 volume 重套 `ApplyStudioExposure`，LUT 只看行程級常數）—— 推，靠讀碼。
+⇒ **裁決：下一步只讀生效的 bloom 強度，不拍。** 而因為**參考那側一個後處理都沒有**，bloom 非 0 就**自動**是「我們有、它們沒有」—— 不需要 A/B 去建立不對稱，A/B 只用來給它在 hp 上的量級定界。
+
+### (R4) 帧序號那一行收下，排在 bloom 那一讀之後。
