@@ -17531,3 +17531,28 @@ linecolour_only_lower=0  only_upper=1621  neither=1657        786+0+1621+1657 = 
 **(R3) 下一步只有一件，而它免費且決定性：量消費者最後真的拿到哪一個值。** `OK_MATERIAL_BINDING_AUDIT`（`:395-400`）本來就印最終的 `_LineColor` ⇒ 它在兩跳之後，兩種政策都分得開。要繞開 runner 清 `OK_` 變數那一層（`run_kk_card_shot.lua:153`，照「一個開關送不到被測路徑有三種方式」那條）。配一個**讀得出差別的輸入**：挑一張那 597 對之中、兩個值差得看得出來的卡（`cf_m_tooth` 的 0.5019999 對 0.5019608 差 4e-5 ⇒ **那張分不開，不要用它**）。
 ⇒ 拿到之後兩支都要寫出來：取到 `_LineColor` ⇒ 下游那一跳說話，A 線的結論成立、那一列是潛伏；取到 `_linecolor` ⇒ 上游摺疊，那是一條**活的**缺陷，而範圍是 1337 對而不是 597 對。
 ⇒ **而那個 build 開關（`FSharedString` 對 `FString`）順手讀一行**：它決定上游是哪一支，而兩支的政策要各讀一次 —— 不要假設它們同義（照「同義不代表我們讀的是對的那一張」）。
+
+## 一之三百〇八　`_LineColor`：**三跳讀完、無缺口 ⇒ 摺疊是讀出來的，而範圍是 1337 對**；那一列從「未判」升成「機制已讀出、影響未量」。而我裁的那個「免費且決定性」的量測**在這族群上不可做**
+
+`26d0359bd`（只動 `tests.rs`，無行為改動，未建 UE；它撤回自己 `3d31856b8` 的結論）。
+
+### 三跳（每一跳都有行號，兩支儲存各讀一次）
+
+1. **送出的順序**：`ok_part_material_metadata`（`ffi.rs:2506-2512`）序列化 `source_material`，`colors` 帶 `serialize_with="crate::ordered::map"`、`ordered.rs:9-11` 收進 `BTreeMap` ⇒ **按位元序**：`_LineColor`（`L`=0x4C）**先**、`_linecolor`（`l`=0x6C）**後**。
+2. **上游摺疊，後者贏，而且是整個元素**：`AddValueToObject` → `SetField` → `JsonObject.cpp:68-70`（shared-string）與 `:159-161`（FString）**兩支都是 `Values.Add`**；兩支的 key funcs 都不分大小寫（`SharedString.h:100-107` 的 `UEOpEquals` 用 `ESearchCase::IgnoreCase`、`:132-135` 的 `GetTypeHash` 照內容算；`FString::operator==` 同樣）；`UE_USE_COMPACT_SET_AS_DEFAULT 0`（`ContainerAllocationPolicies.h:1912`）⇒ `SparseSet.h.inl:496-512` 的 `MoveByRelocate`，注解逐字「replace the existing element with the new element」⇒ **連鍵帶值取代整個元素**。`UE_JSONOBJECT_LEGACY_STRING_KEYS 0` 只選哪一支儲存，**兩支政策相同**（照裁決各讀一次，沒假設同義）。
+3. **下游救不回來**：`KKRuntimeSharedMaterial.cpp:319-320` 那個 case-sensitive 的 `Values` 是 `:323-324` **迭代那個已摺疊的物件**填的。
+
+⇒ **範圍 1337 對**（不是 597）；非 KKUTS／KKUSS ⇒ `:360` exact-first 查不到 ⇒ **取 uniform 預設**；KKUTS／KKUSS ⇒ `ToLower()` 回退 ⇒ **取小寫那一筆**。
+
+### 裁決
+
+**(R1) 那一列不留在「未判」，升成「機制已讀出（三跳無缺口）、畫面影響未量」。** 三跳每一跳都有行號、兩支儲存各讀一次、`MoveByRelocate` 的注解逐字引了 ⇒ **摺疊不是推論，是讀出來的**；沒讀的只有「它在畫面上看不看得出來」。寫成「未判」會讓下一個人把這三跳再推導一次（而那正是這一族最貴的那一步）。⇒ 帳上那一列的三欄：**機制＝已讀出／範圍＝1337 對（分母來自 101 張卡的 oracle）／影響＝未量**。
+
+**(R2) 我裁的那個量測不可做，而那是我的錯，是同一條規矩的第二次付錢。** 我寫「`OK_MATERIAL_BINDING_AUDIT` 本來就印最終的 `_LineColor` ⇒ 免費且決定性」—— 而 ①它印的是 `B.Vectors` 裡的鍵（**只印 layout 宣告過的**）且 `!Outline`，而 `_LineColor` 真綁進 cb 的只有描邊與 ForgeEmission／ForgeStudio ⇒ 人物卡上那一行多半不出現；②被審計的名字裡三個**在查找之後被覆寫**，剩下由查找決定的四個在 4064 個材質上只差大小寫的配對**各自是 0**（活性：姊妹 oracle 1928 對）⇒ **挑不出一個它看得見又讀得出差別的輸入**。
+⇒ 進 AGENTS，而**那條舊規矩升級**：這一次我**指名了欄位**而仍然錯 ⇒ 指名之外要問那一欄的**值域**（列舉的是宣告還是查找結果、哪幾個在它之後被覆寫、那個族群裡有沒有它看得見又讀得出差別的輸入）。
+
+**(R3) 它提的最小儀器比我裁的那個對，放行。** 印上游物件的 `(*Colors)->Values.Num()` 並和我們送出的鍵數並排 —— **不依賴任何 layout 宣告、不依賴描邊與否，少一筆就是摺疊本身被量到**，而它落在**對的那一跳**上。那是「量輸出比擴大掃描便宜而且更完整」的同一條：量機制本身，不量它的下游影子。它在 `KKRuntimeSharedMaterial.cpp`（三組共用）⇒ 一次 UE 重建 ＋ 一個 slot：**先 `may-build`、單獨讀它的結束碼**（不要接管線）、`-MaxParallelActions=8`、握 slot ≤20 分鐘、用完關掉 Unreal 並 release。守門等那一讀之後設計，而它要**跨兩跳**（兩個拼法都到得了 ＋ 消費者取到對的那一個）。
+
+**(R4) 那個錯誤住在同一筆提交的兩處、一對一錯 ⇒ 進 AGENTS。** oracle 的 doc 注解寫「later key by byte order silently wins」（對），而同一筆的提交訊息結論相反（錯）—— **讀的人照摘要走**。它就地改掉了不成立的那一處，那是對的處置。
+
+**(R5) 它不碰 `Docs/ERROR_LOG.md` 是對的（`-o` 的洞①），而那個洞有第二個方向要先說。** 那個檔上現在有**兩線的改動混在工作樹裡**（量到：未提交 **+91 行**，含 reindex 快取那一則）⇒ **下一個用 `-o` 提交那個 path 的人會把另一線那一則一起帶走**。那不是誰的錯，是那個洞的另一半 ⇒ 處置：那一則**先放在自己的計畫文檔裡**，等那個 path 乾淨了再搬進 `ERROR_LOG`；而規矩那一句補上這個方向。
