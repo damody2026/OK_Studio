@@ -21300,3 +21300,52 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - ④ 全槽谓词扫描（「位元已解码而旗标 sRGB／纪录与位元相反」）——这一条只扫了身体 `_NormalMapDetail` 这一槽（分母 12 张：ME＋KKUTS 8、catalog＋KKUTS 1、ME＋ForgeSkin 1、无来源 2）。
 - debug profile 那 4 条溢位夹具的修法。
 - c07 −6.80、c11 +4.85 两个残差。
+- **更正（R22，协调者）**：那 4 条 debug 红**不修**——E 树 `1c5a6aeee` 已修（`clothes_texture.rs` 的 `saturating_add(3)`、`bc7.rs` 的 `1u16 << (mode + 1)`），F 树缺那一笔，是**整合缺口**，等整合。
+
+## 264-91（2026-12-09，F 树，f-yvonne）：R22-② 全槽谓词扫描（键＝组合，不是来源路径）——12 张 × 856 个槽 × 86 个法线槽；P1「位元是值而槽是 sRGB」11 个（全是舌头 `o_tang` `_NormalMap`，ForgeItem 取样，y −0.568）、P2「位元已编码而槽是线性」9 个（全是身体 `_NormalDetail` 专用栏位，无取样者）；两把尺 20/20 对上；③ c07／c11 纯读；④ c06 那一列登记
+
+**仪器（`OK_TEXSEEN=1`，只在开关下跑）**：
+- 来源标签：每个法线转换器把输出的 fnv 登记成含义——`values:*`＝位元就是著色器要读的数（线性槽读回）、`encoded:*`＝编码过的值（sRGB 槽解回）；后缀写来源路径：`rows(raw-source)`／`rows(srgb-source)`（`convert_runtime_normal_map_rows`，bundle／catalog）、`me-override`、`stored(bundle)`／`stored(me)`／`stored-raw(*)`（`normal_map_stored_png_from`）、`body-detail`（264-90 的编码）。没登记的印 `untagged`，不猜。
+- 每个 (部件, 槽) 一行 `OKSEEN`：UE 会拿到的位元、会用的 sRGB 旗标、旗标来源（`record`／`default:shader_textures`／`default:field`）。旗标照 `KKRuntimeMaterial.cpp` CaptureRuntimeMaterials 镜像：同一 property 第一个 `Add` 赢（`shader_textures` 全部 `Linear=false` 在前，专用栏位各自的 `Linear` 在后），有纪录就盖过呼叫点（`S.SRGB=Raw.srgb!=0`）。
+- 法线槽另一把尺（位元本身）：平坦区（alpha 120..136）G 中位数按那个旗标解码 ⇒ `seen_y`；平坦区不到 0.5 % 就写 TOO-THIN、改报全图，不给平坦区的数。
+- 身体材质的最终 float／color 逐行 `OKSEEN-VAL`（③ 的纯读用）。
+- 跑法：CLI（`lib.rs:1018` 是 CLI 与读卡器共用的那一点，不必开 Unreal），`Saved/Tests/TexSeen1209/cNN.log`，12 张全部 exit 0。
+
+**分母**：856 个槽（法线 86、其他 770）。法线槽的来源标签：`encoded:stored(bundle)` 26、`encoded:body-detail` 18、`values:me-override` 16、`values:rows(raw-source)` 14、`values:stored-raw(me)` 13、`untagged` 9 ⇒ **涵盖 5 条已登记的来源路径**（bundle 的 stored、bundle／catalog 的 rows、ME override、ME 的 stored-raw、身体细节编码）＋1 类未登记（脸 `cf_O_face` `_NormalMap`，9 张）。catalog 与 bundle 共用 `rows(raw-source)` 这个标签，标签分不开它们（c09 的 catalog 细节在 264-90 后走 `body-detail`）。
+
+| 判定 | 个数 | 是谁 | 位元那把尺 |
+|---|---|---|---|
+| consistent | 57 | — | 全部 \|y\|<0.1 |
+| **P1 值在 sRGB 槽** | **11** | `head/o_tang/_NormalMap`，c01-c11（c12 没有） | c01-c03、c05-c11 y **−0.568**；c04 平坦区 TOO-THIN、全图 +0.303 |
+| **P2 编码在线性槽** | **9** | `body/o_body_a/_NormalDetail` 专用栏位，c01-c05、c09-c12 | y +0.467／+0.482 |
+| untagged | 9 | `head/cf_O_face/_NormalMap`，有纪录 srgb=1 | y −0.018／−0.006（平） |
+
+- **两把尺对上**：\|seen_y\|>0.25 的槽正好是标签判 P1／P2 的那 20 个，一个不多一个不少。
+- **P1（舌头）**：`head_body.rs:346` 的 item-draw 分支（`head_uses_item_draw`）只做 `convert_runtime_normal_map`（值，生 bundle 位元）、**不写纪录**；位元同时在 `shader_textures` 与专用栏位、无纪录 ⇒ UE 第一个 `Add`（`shader_textures`，sRGB）赢，专用栏位那一份的 `Linear=true` 根本没轮到。`shader_kind=8` ⇒ `ForgeItem`，`ForgeItemBindings.inl:35/76/88` **取样 `_NormalMap`**（宣告预设 `bump`）⇒ **活的**。原作舌头的 bundle 法线是线性 ⇒ 原作读平；我们读 y −0.568。c12（男）的舌头走另一支（专用栏位＋纪录 srgb=1＋`encoded:stored(bundle)`），平。
+  - 可见度：舌头在口内，12 张 D1 拍摄都闭口 ⇒ **这一组对照看不到它**，影响面未量（不是 0）。
+  - 修法候选（未落刀，等排序）：同 264-90 的形——item-draw 分支在写位元的地方明写纪录（线性 `[1,w,w,0,1]`，或编码＋`[1,w,w,1,1]`），反面测试是拿掉纪录 ⇒ 守门量到 −0.568。
+- **P2（身体 `_NormalDetail`）**：264-90 的编码也到了 `part.normal_detail`，UE `:325` 以 `Linear=true` 加成 `_NormalDetail` ⇒ 编码位元在线性槽。**影响面 0，理由是「按构造没有取样者」**：
+  - 全部 binding 表（`Plugins/**/*Bindings.inl`）**没有一个**取样 `_NormalDetail`（grep 0 笔，范围 `Plugins` 全部 `.inl/.cpp/.h/.usf/.ush` 与 `Source`）；
+  - 旧 `KKPreviewActor` 那条（`:6768-6775` 读 `normal_detail` 成线性、`:6901` 绑成 `_NormalMapDetail`）只在 `ShaderKind==5||7`、`WITH_EDITOR`、无共用 parent 时；KKUTS 身体是 **`shader_kind=0`**（`OKSEEN … shader_kind=0`）⇒ 到不了。
+  - ⇒ 哪天有人把 `_NormalDetail` 接给一个取样者（或让 KKUTS 身体走 kind 5／7 那条旧路），P2 会醒。
+
+**「纪录与位元矛盾」那一类**（`OKTEXSET-FIELDS both_without_record`，同一 property 两处都有、无纪录 ⇒ `shader_textures` 的 sRGB 赢）：100 个。
+- `_MainTex` 两边预设都是 sRGB ⇒ 无冲突。
+- `_NormalMap` 11 个＝上面的舌头 P1（同一个机制）。
+- **遮罩冲突**（`shader_textures` sRGB 赢、专用栏位本来要线性）：`_DetailMask` 舌头 c03／c04／c09；`_AlphaMask` c07 `o_bra_a`、c07 `o_inner_a`、c08 `o_bra_a`、c08 `o_inner_a`、c12 `o_inner_a`；`_LineMask` c07 `o_socks_high01`。遮罩的位元**判不了**（值域本来就是任意数），原作这些槽的旗标没读 ⇒ **未判**，列作 D4（衣服 −1.6／−1.8）与 c07 的候选。
+- `bytes_without_record` 100、`record_without_bytes` 346（多是 `_MainTex`、`_ColorMask/_DetailMask/_HairGloss` 的纪录先写、位元没来；`_OKSourceNormalMap` 36 是 Rust 内部的来源纪录，不跨 ABI，按设计）——只计数，没逐个判。
+- 其他 770 个非法线槽：旗标来源 record 539、default:field 142、default:shader_textures 89；**位元判不了含义**（颜色／遮罩），这一轮的扫描对它们**没有覆盖**。
+
+**正控**：这一刀没有一个能把 264-90 拿回去的开关；它的活性证明是**同一趟扫出 P1、P2 各一族、而位元那把尺在同一批槽上独立给出 −0.568／+0.47**（两把尺互不依赖：一把看生产者、一把看位元）。
+
+**③ 纯读（不配机制）**：
+- **c11（+4.85）**：槽集合与来源标签和 c01／c02／c04／c05 **逐项相同**（KKUTS，同样 8 个 ME 持有）。身体材质最终值（208 个）跟 c01／c02／c04／c05／c10 **全部都不同**的只有 `_nipsize` 0.92、`_overcolor1` (0.70,0.568,0.511,1)、`_overcolor2` (0.45,0.45,0.45,1)——乳头与 overlay，局部。其余差别在材质之外：`shapeBody0` 0.6、`detailPower` 2.000（c10 也是 2.000，D1 −0.95）、肤色合成的 `_MainTex`（394261 bytes）。⇒ **在槽、来源、材质值三层上没有 c11 独有的全身项**；下一层是 `_MainTex` 的肤色合成，未读。
+- **c07（−6.80，9535 像素）**：与 c08（−2.26）槽集合、来源标签、身体材质 124 个值**逐项相同**（都是 `Shader Forge/main_skin`、bundle `_NormalMap`、无细节法线）。不同处：`detailId` 7427 vs 0（两张都 unavailable）、`shapeBody0` −1.0 vs −1.5、肤色 `_MainTex` 112695 vs 426729 bytes、c07 衣服多（35 个部件对 27），身体可见像素只有 9.5k；c07 另有上面那三个遮罩冲突（bra／inner `_AlphaMask`、socks `_LineMask`）。⇒ c07 与 c08 **在身体材质上没有差别**，差别在肤色贴图、体型、遮盖。**两列都没配机制**。
+
+**④ c06 那一列（登记）**：c06 的 ME 细节法线（53,561,917 bytes）在 264-90 之后是**值**、只到 `_NormalDetail`（无取样者），而 ForgeSkin 取样的 `_NormalMapDetail` 读回 `T_bump`（AGENTS A315 的量到实例）。
+- 它的影响面 0 属于「**被另一个缺陷遮住**」：原作 c06 那一槽有没有东西**没读**，若有，那是一条「我们没送」的缺陷。
+- **顺序**：哪天把 ForgeSkin 的 `_NormalMapDetail` 接上（送 `shader_textures`），这份位元是值、而 `shader_textures` 无纪录时预设 sRGB ⇒ **会长出和 264-89／264-90 同一个 −0.57 倾斜**。接线那一刀必须同时决定编码＋纪录（264-90 的闸今天只对 KKUTS／KKUSS），守门照 `a_flat_*_reaches_the_shader_flat` 的形。
+
+**验证**：release `cargo test --lib` 659 passed、0 failed；`cargo check --no-default-features` 通过；`may-build` go；UE Editor `run 16 action(s)` 含 `Link UnrealEditor-KKUnityBundle.dll`、Game `run 4 action(s)` 含 `Link OpenKoikatsu.exe`，皆 Succeeded。仪器只在 `OK_TEXSEEN` 下登记／印，关着不改任何输出。
+
+**没做**：舌头 P1 的修法；遮罩冲突的原作旗标；770 个非法线槽的含义；c11 的 `_MainTex` 肤色合成；参考 RT dump。
