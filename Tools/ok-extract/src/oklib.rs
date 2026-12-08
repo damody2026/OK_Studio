@@ -1664,7 +1664,13 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// MaterialEditor texture is sRGB (c06: stored bytes identical to the reference's, seen values G/B 32/26 of 255 apart).
 /// 9 of the 12 KK reference cards hold this override (c01-c06, c09-c11). The body's ME `linemask`/`alphamask` take the
 /// same branch shape and are not part of this (2026-12-08).
-const SESSION_CACHE_REVISION: u32 = 57;
+/// 58: the body's MaterialEditor shader switch also writes the shader's MaterialEditor XML `DefaultValue`s (Float and
+/// Color) after the card's draw settings and before its ME floats and colours, as KK `MaterialAPI.SetShader` does
+/// (accessories::apply_me_body_xml_defaults). KKUTS bodies gain about 93 values; c12 `_SpecularPower` -1 -> 0 (the
+/// reference reads 0), c01 `_rimV`/`_rimpower` 0.4/0.1 -> 0/0. On screen the body moves by one of them,
+/// `_2nd_ShadeColor` 0.6 -> 0.75 (ledger 264-10). Only the body; the face's switch is logged and left as it was. An OK
+/// card carries the answer as `me-shader-defaults`, optional (2026-12-08).
+const SESSION_CACHE_REVISION: u32 = 58;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {

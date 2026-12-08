@@ -7915,3 +7915,46 @@ fn me_body_detail_mask_is_recorded_as_srgb() {
     crate::extract::apply_me_body_detail_mask(&mut bare, vec![9]);
     assert_eq!(bare.runtime_textures.get("_DetailMask").map(|s| s[3]), Some(1));
 }
+
+/// Guard for the MaterialEditor XML defaults (`me_shader_defaults_from_block`, `apply_me_shader_xml_defaults`,
+/// 2026-12-08): KK `MaterialAPI.SetShader` writes every non-empty Float/Color `DefaultValue` after the switch, over a
+/// value the card's draw settings wrote (any key case), and the card's ME floats come after and win. Colours parse as
+/// `Extensions.ToColor` (KK): alpha 1 when not given, white when they do not parse. Texture and Keyword are counted, not
+/// applied.
+#[test]
+fn me_shader_xml_defaults_override_draw_settings_and_yield_to_card_me() {
+    let block = r#"<Shader Name="KKUTS" AssetBundle="chara/kkuts.unity3d">
+      <Property Name="HighColor_Power" Type="Float" Range="0,1" DefaultValue="0.1" />
+      <Property Name="1st_ShadeColor" Type="Color" DefaultValue="0.85,0.85,0.85" />
+      <Property Name="Odd" Type="Color" DefaultValue="x" />
+      <Property Name="SpecularPower" Type="Float" DefaultValue="0" />
+      <Property Name="NormalMap" Type="Texture" DefaultValue="tex" DefaultValueAssetBundle="b.unity3d" />
+      <Property Name="KW" Type="Keyword" DefaultValue="true" />
+      <Property Name="Empty" Type="Float" DefaultValue="" />
+      <Property Name="NoDefault" Type="Float" />
+    </Shader>"#;
+    let defaults = crate::accessories::me_shader_defaults_from_block(block);
+    assert_eq!(defaults.0, vec![("_HighColor_Power".to_string(), 0.1), ("_SpecularPower".to_string(), 0.0)]);
+    assert_eq!(defaults.1, vec![("_1st_ShadeColor".to_string(), [0.85, 0.85, 0.85, 1.0]), ("_Odd".to_string(), [1.0; 4])]);
+    assert_eq!(defaults.2, 2, "the Texture and the Keyword default are counted as not modelled");
+    let mut mesh = ExtractedMesh::default();
+    let mut mat = crate::unity::MeshMaterial { name: "cf_m_body".into(), shader: "KKUTS".into(), ..Default::default() };
+    // The card's draw setting, lowercase as some prefabs keep it, and our recipe's own value.
+    mat.floats.insert("_specularpower".into(), 0.7);
+    mat.floats.insert("_HighColor_Power".into(), 0.2);
+    mesh.mat = Some(mat);
+    let written = crate::accessories::apply_me_shader_xml_defaults(&defaults, mesh.mat.as_mut().unwrap());
+    assert_eq!(written, 4);
+    let mat = mesh.mat.as_ref().unwrap();
+    assert!(!mat.floats.contains_key("_specularpower"), "the draw setting's key survived next to the XML's: {:?}", mat.floats);
+    assert_eq!(mat.floats.get("_SpecularPower"), Some(&0.0), "the XML default did not replace the draw setting (c12 reads 0)");
+    assert_eq!(mat.floats.get("_HighColor_Power"), Some(&0.1));
+    assert_eq!(mat.colors.get("_1st_ShadeColor"), Some(&[0.85, 0.85, 0.85, 1.0]));
+    // The card's ME float, applied after (apply_native_skin_draw_settings' order), wins over the default.
+    let mut card_me: crate::card::MeFloatMap = Default::default();
+    card_me.insert((4, 0, 0, crate::card::me_mat_key("cf_m_body"), "specularpower".into()), 0.3);
+    crate::accessories::apply_me_floats(&card_me, 0, "body", None, &mut mesh);
+    let mat = mesh.mat.as_ref().unwrap();
+    let specular: Vec<_> = mat.floats.iter().filter(|(k, _)| k.eq_ignore_ascii_case("_SpecularPower")).collect();
+    assert_eq!(specular, vec![(&"_SpecularPower".to_string(), &0.3)], "the card's ME value must win over the XML default");
+}
