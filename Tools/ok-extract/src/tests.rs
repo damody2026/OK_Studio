@@ -7855,6 +7855,17 @@ fn the_kk_shader_bundle_declares_rimv_as_the_reference_reads_it() {
 /// So `face_texture.rs` is not to be touched before the source-side read of what the original falls back
 /// to when a head mod is absent (B line holds that one).
 ///
+/// **Scope of that "has none", because it is per tree and not per project (2026-12-08):** it is this tree
+/// (E, `master` at `820599316`) -- `resolve_face_entry` returns `lookup_entry(..)` with no `or_else`, and
+/// the only row0 fallback the whole checkout holds is the `vanilla` arm's, which came in with the
+/// `lib.rs` -> `face_texture.rs` refactor `ee2ca7e0e` (`git log -S "vanilla.get(100, 0)"` hits that one
+/// commit and nothing after it). **On the F tree it is already fixed** -- `a518cc6aa` gives the `resolve`
+/// arm the same `vanilla.get(100, 0)` and prints `... no list row; default head row 0 like the original`,
+/// and B line measured it there: the fallback fires on 10 of its 12 KK cards and row 0 resolves 10/10.
+/// So whoever reads this comment on a tree that has `a518cc6aa` is reading a fixed defect; this file's
+/// cut belongs to the tree that holds the deciding population (B line's), not to this one, where the
+/// group that would exercise it is empty (`resolve_face_entry == None` 0 times over 101 OK cards).
+///
 /// Ignored because it reads an installed game; run with
 /// `OK_TEST_KK_ROOT=F:\Koikatsu\Koikatsu1\Koikatu cargo test --release --lib -- --ignored the_vanilla_face`.
 /// A missing bundle fails rather than passing quietly.
