@@ -17036,3 +17036,38 @@ UBT 也因此看不到任何过期的输入。
 ——「`compiled=0` 只有在你指名那几个位元是哪一趟建置编的时候才算凭据」这条，在这里的形式是
 **`run 0 action(s)` 与一个真的连结长得一模一样，而两者都印 Succeeded**。
 （C++ `compiled=0` 本身是对的：只动 Rust 时没有 .cpp 要重编，要看的是**连结有没有发生**。）
+
+## 2026-12-08 身分也不可以当参数穿过文字表 —— 一个按键名触发的转换
+
+**症状**：读卡器 光影 › 畫面濾鏡 那一列接上原作的 17 条之后，组合框读回来是
+**「原作濾鏡 · 晝」**，而目录（`base_v1/studio_items.json` 的 `filters`）写的是 **`昼`**。
+
+**成因**：`Tools/ok-rules/src/locale.rs:434`（2026-12-08 时的行号，符号是 `icu_args` 那一段）
+
+```rust
+Value::String(s) if k.contains("name") => crate::icu::Arg::Str(crate::tr::script_name(s, l)),
+```
+
+`tr::script_name` 对 zh-TW 套 `zhconv::Variant::ZhTW`。**这不是 bug，是刻意的**：卡片的名字写在一个
+字体里、UI 在另一个字体时要读得顺。而第一版把滤镜名当成 ICU 参数 `{name}` 交给文字表
+⇒ **一个身分正好撞上那个会触发转换的键名**，于是画面上出现一个原作从来没有的名字，
+而**拿 `昼` 去搜也搜不到它**。
+
+**这一条比「值（身分）永远不是那个字」多一层**：那一条讲的是「不要把身分写进文字表」，
+而这里身分**没有**写进表 —— 它是当成参数穿过去的，而转换发生在穿过去的那一刻。
+⇒ **身分不可以当参数穿过文字表**，要在表外面组：
+`OKReaderT("reader.light.filter_studio_group") + " · " + F.Name`（`OKGalleryLightingControls.cpp`）。
+
+**转头咬人的那一半**：缺键的两句原本也用 `{name}` 带出那个键 ——
+而那个键可以是一个**自订 PNG 的路径**，里面有中文就同样会被转
+⇒ 两句的参数一起改名成 `{which}`（`filter_missing`／`filter_bad_size`，三语各一笔）。
+
+**守门**（`OpenKoikatsu.Reader.DisplayFilterPanel` 第 4 节，三条都是编译器看不见的性质）：
+这个面板里**没有一个参数叫 "name"**、那个 group 字是 `OKReaderT` 的纯查找、
+**没有人用它建 message**。反面臂：把 group 字改成 `OKReaderMsg` ⇒ 响；任一个参数改名回 `name` ⇒ 响。
+
+**提交**：`b2afdf520`（计画文档 `Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md` §I.18.2）。
+
+**抓到它的是什么**：不是图 —— 是**把那个控制读回来**（`ui_widgets` 的
+`OKGalleryWidget/LightingFilterCombo` 的 `choices`）。一张画着「原作濾鏡 · 晝」的截图，
+和一张画着「原作濾鏡 · 昼」的截图，在缩图上长得一模一样。
