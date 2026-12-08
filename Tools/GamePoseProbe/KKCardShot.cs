@@ -494,7 +494,8 @@ public sealed class KKCardShot : BaseUnityPlugin {
     // Which ForwardBase variant the body can draw with depends on whether the main directional light casts shadows
     // (SHADOWS_SCREEN): the quality level's shadow setting and every directional light's own shadows.
     private static void WriteShadowState(StreamWriter w) {
-        try { w.WriteLine("quality\tshadows=" + QualitySettings.shadows + "\tshadowDistance=" + R(QualitySettings.shadowDistance) + "\tlevel=" + QualitySettings.GetQualityLevel()); }
+        try { w.WriteLine("quality\tshadows=" + QualitySettings.shadows + "\tshadowDistance=" + R(QualitySettings.shadowDistance) + "\tlevel=" + QualitySettings.GetQualityLevel() +
+            "\tanisotropicFiltering=" + QualitySettings.anisotropicFiltering + "\tmasterTextureLimit=" + QualitySettings.masterTextureLimit); }
         catch (Exception e) { w.WriteLine("quality\tERROR " + e.GetType().Name + ": " + e.Message); }
         try {
             foreach (var l in UnityEngine.Object.FindObjectsOfType<Light>())
@@ -649,6 +650,9 @@ public sealed class KKCardShot : BaseUnityPlugin {
         if (rt != null) s += "\trt_sRGB=" + rt.sRGB + "\trt_format=" + rt.format + "\trt_mips=" + rt.useMipMap;
         var t2 = tex as Texture2D;
         if (t2 != null) s += "\tt2d_format=" + t2.format + "\tt2d_mips=" + t2.mipmapCount;
+        // The sampler state Unity draws this texture with, and every texture whose sampler register it owns (a KKUTS slot
+        // with no sampler of its own borrows the owner's: ERROR_LOG 264-50). Unity 5.6 has one wrapMode for both axes.
+        s += "\tfilter=" + tex.filterMode + "\twrap=" + tex.wrapMode + "\taniso=" + tex.anisoLevel + "\tmipbias=" + R(tex.mipMapBias);
         return s;
     }
 

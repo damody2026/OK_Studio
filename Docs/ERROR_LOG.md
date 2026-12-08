@@ -20003,3 +20003,46 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 
 - ⇒ 那四行在这 12 张卡上**按点名**不会被走到。第 2 行（`oo_base` 的跨代位元差）照协调者的安排等 A 线的读数，这边没有动。
 - 限定：只搜卡片点名（resolve 与 UncensorSelector 的栏位）。zipmod 若以覆写原版路径的方式生效（像第 2 行那样），点名的 0 不代表不生效；那四个 package 有没有覆写原版路径，是 A 线那张表的栏位，这一节没读。
+
+
+### 帐本 一之二百六十四之五十：264-48 那 30 行的来历——资产不旧、改名是刻意的，而且 28/28 按构造忠实；原作持有者的取样状态读出来了——协调者 一之三百八十三 (2)
+
+**1. 来历**（读数，git）
+- `Content/IndependentResources/RuntimeMaterials/StreetDisplay27/M_KKUTS.uasset` 只有一个提交 `37c3e7df8`（2026-11-09，Ermin610），和 `KKUTSProgram.inl`、`KKUTSBindings.inl` 是同一个提交，两者之后都没再改。
+- 产生器 `Tools/GpuPoseAudit/Source/GpuPoseAudit/PrepareRuntimeSharedMaterial.cpp` 在那之后有改动（11-11 `53c29df53`／`7ea1be001`／`0c73d286e`，12-08 `14e110c1c`）。`git diff 37c3e7df8 HEAD` 读过，每一处都在新的旗标之后（`-LitOnly`／`-BiasOnly`／`-MissingOnly`，预设关），预设那条路对 KKUTS 的文字没变。
+- 资产里的 wrapper 逐字等于今天的 `KKRuntimeSharedMaterial.cpp:703`，程式等于今天的 `.inl`（264-48）。
+- ⇒ **资产不旧**：今天用预设旗标重烘，KKUTS 会得到同样的文字（按读码，没重烘）。
+
+**2. 那 28 处改名是什么**（读码＋读数）
+- 规则 `PrepareRuntimeSharedMaterial.cpp:275`：对绑定表里每张 `Sampler>=0` 的贴图，把程式里所有的 `SamplerN,` 换成 `Texture{该贴图 index}Sampler,`。
+  - 绑定表第三栏是「这张贴图持有的 Unity 取样器暂存器」；`-1` 表示没有自己的、借别人的。
+  - UE 的 `TextureNSampler` 取自绑在那个参数上的贴图自己的设定（SSM_FromTextureAsset）。
+- 逐处列出 28 次取样（scratchpad `smptally.lua`），每一处都换到持有那个暂存器的贴图，**28/28**：
+  - s13 → `_MainTex`(16)：借用者 `_DetailMask`(19)×3、`_ColorMask`(21)、`_liquidmask`(22)、`_LineMask`(23)、`_RampGx`(24)、`_NormalMask`(25)；
+  - s14 → `_NormalMapDetail`(20)：借用者 `_Texture2`(14)、`_Texture3`(15)、`_NormalMap`(17)、`_AlphaMask`(18)；
+  - s12 → `_overtex3`(13)：借用者 `_overtex2`(12)；
+  - 其余 s0～s11 各回到持有者自己。
+- Unity 的语义：借用者用 `sampler_<持有者>`，状态来自持有者那张贴图的 filter／wrap／aniso。
+- ⇒ **这个变换本身没有差**。剩下要比的是两侧持有者贴图自己的状态。
+
+**3. 原作持有者的状态**（读数，KK 两趟 `KKSmp1208`（c01、c03）、`KKSmp1208b`（c01）；探针 `TexInfo` 新加 `filter`／`wrap`／`aniso`／`mipbias`，quality 那一行新加 `anisotropicFiltering`／`masterTextureLimit`）
+
+| 贴图（持有） | c01 | c03 |
+|---|---|---|
+| `_MainTex`（s13） | RT 2048²，Bilinear，**Clamp**，aniso 1，bias 0 | 同左 |
+| `_NormalMapDetail`（s14） | RT 1024²，Bilinear，Repeat，aniso 1，bias 0 | 同左 |
+| `_NormalMap`、`_NormalMapForMatCap`、`_MatCap_Sampler`、`_Set_MatcapMask`、`_DetailMask` | Bilinear，Repeat，aniso 1，bias 0 | 同左（`_NormalMap` 是 4096²） |
+
+- quality：`anisotropicFiltering=ForceEnable`、`masterTextureLimit=0`、level 2。
+  - ⇒ 每张贴图的 `aniso=1` 会被品质设定盖掉。被强制到哪一级没读，Unity 预设的强制下限是推的，不是读数。
+- config 逐字比：两趟都是 config 3315、plugins 510，0 differ。
+
+**4. 我方那一侧**（读码，没跑）
+- 执行期贴图的 filter／wrap 来自 ok-extract 送来的来源设定（`KKRuntimeMaterial.cpp:701`）。filter 经 `OKRuntimeSourceFilter`，`ok.Texture.ForceAniso` 预设 1 ⇒ 强制各向性（`:662`），和原作的 ForceEnable 同方向。
+- 我方身体 `_NormalMapDetail` 那一槽没绑（264-4x），s14 的状态因此来自预设贴图 `T_bump`（产生器的 1x1 资产）。它的 Address 预设是 Wrap，和原作的 Repeat 一致；它的 filter 没读。
+- 我方 `_MainTex` 的 wrap：原作是 Clamp，我方送的是哪一个，**没读**（ok-extract 的来源设定取自哪一张贴图未读）。
+
+**5. 对 D1 的量级**（推）
+- filter、wrap、aniso 都是取样核的形状，不改贴图的平均值。差别只在 UV 边界（Clamp 对 Repeat）、接缝与 mip 过渡带，造不出整片身体 −13～−37。
+- ⇒ 按量级关掉的是系统性那一份；局部那一份（边缘、接缝）仍开着，它是噪声，不是 D1 被问的那个偏移。
+- 留着的两格：我方 `_MainTex` 的 wrap（原作 Clamp）；`T_bump` 的 filter。
