@@ -1611,10 +1611,14 @@ automation 里（没有遊戲根目录），17/17 都给出 mip 0 的 SHA-1。**
 
 **没量的，一格**：**一个真的打出来的套件自己跑一趟**。那个自检是**存在性**的
 （AGENTS.md 自己那条：「打包腳本的自檢只看檔案在不在……而且**在 checkout 裡永遠是綠的**」）
-⇒ 「清单里有」与「套件画得出这 17 条」是两种强度。量它的东西是
-`Tools/tests/package_studio_smoke.lua`，而**它今天没有任何一条断言提到滤镜** ——
-一条滤镜的断言（套件里开一张卡、设 `studio:13`、读回那个控制的值与送到 post process 的 LUT hash）
-是这一格的修法。立一列，不在这一刀里。
+⇒ 「清单里有」与「套件画得出这 17 条」是两种强度。
+
+**就地更正（2026-12-08，这一段第一版写错了落点）**：我写的是
+`Tools/tests/package_studio_smoke.lua` 没有滤镜断言 —— **两支都没有**，而**这一刀欠的是读卡器那一支**：
+畫面濾鏡那一列是**读卡器的面板**，所以断言属于 `package_reader_smoke.lua`。
+Studio 自己那条滤镜路径（`OKSceneDocument.cpp:2449`）**早于这一刀**，给它补断言守的是既有行为，**是另一格**。
+
+那一步已经加进 `package_reader_smoke.lua`（`ships the 原作 screen filters`），见 §I.18.6。
 
 ## I.18 A3 落地（目录与呼叫，2026-12-08）
 
@@ -1732,3 +1736,66 @@ Value::String(s) if k.contains("name") => crate::icu::Arg::Str(crate::tr::script
   不要先 `git add` 再裸 `commit` —— 中間那段時間別人可以往 index 裡放東西，
   而**一個被別人 stage 的檔，和一個我自己剛 stage 的檔，在 `git commit` 眼裡長得一模一樣**。
 - `Docs/ERROR_LOG.md` 這一條還欠著：那個檔現在有別的 session 在改，我不去動它的 hunk。
+
+### I.18.6 `package_reader_smoke` 的濾鏡那一步（2026-12-08）
+
+**它守什麼**：套件裡那 17 條在不在。走的是自我校準的不變式，不是一個門檻 ——
+組合框的列數必須等於 **3（無／原作預設／自訂 PNG…）＋ 套件自己 `studio_items.json` 宣告的濾鏡數**，
+所以沒有人需要把一個數字留在腳本裡跟著庫走。再挑最後一列、`ui_set` 之後把那個控制**讀回來**、
+並要求 `filter_status` 是空的。
+
+**判別式（「只有三列」有兩個意思）**：套件的文字表沒有 `reader.light.filter_studio_group`
+⇒ 那是一個早於 2026-12-08 的建置，skip 並**說出是哪一種**；有那個 id 而列數不對 ⇒ 才是資料沒進套件。
+少了這一條，一個舊套件會報一個看起來像「資料掉了」的紅。
+
+**反面臂，三條（每一條跑一趟完整的 smoke，跑完還原，最後 `git diff --stat` 核還原）**
+
+| 臂 | 做了什麼 | 結果 |
+|---|---|---|
+| 1 | 期望值改成 `4 + declared` | `FAIL the filter list has 20 rows; studio_items.json declares 17 filters…` |
+| 2 | `studio_items.json` 指到一個不存在的檔 | `FAIL no base_v1/studio_items.json in this package` |
+| 3 | 判別式的 id 改成不存在的 | `ok skipped: this build predates the 原作 filter rows…`（skip 路徑真的走得到） |
+
+**而臂 1 順手暴露了我自己的一個小問題**：它印出 `has 20 rows … so it should have 20` ——
+因為條件用 `4 + declared` 而訊息寫死 `3 + declared`，**同一個數字寫了兩次**。
+已收成一個 `want`，兩邊共用。一條反面臂印出自相矛盾的訊息，是「第二份清單」在守門裡的樣子。
+
+**正面那一趟（修掉下面那個缺陷之後）**：
+`ships the 原作 screen filters ok 20 rows (3 + 17); picked 原作濾鏡 · グリーンアクセント`，整趟 `all steps passed`。
+
+**範圍，明寫**：這幾趟是**拿這個 checkout 當套件**跑的 —— 這台機器上沒有任何真的套件
+（`Saved/StudioRelease/*` 只有 modkit 與 `.okmod`，沒有 `PACKAGE.json`）。
+照 AGENTS 那一句，套件腳本的自檢在 checkout 裡永遠是綠的
+⇒ 這幾趟能答的只有**這一步本身走得通**（指令送得出去、讀回拿得到值、不會因為路徑假設而炸），
+**答不了**「濾鏡在一個真的打出來的套件裡生效」。那一格的狀態是
+**「新增的斷言已自測、在真套件上未跑」**，不是通過。
+
+### I.18.7 一個記下來而沒有修的腳本缺陷，今天又咬了一次
+
+`Tools/tests/package_smoke.lua` 的 `call(tool, payload)` 把空表 `json.encode` 成 **`[]`**，
+而 ok-game-mcp 自 `1d4411988`（2026-12-02）起**只收 object**
+⇒ `call(tool, {})` 在任何比它新的套件上都失敗。
+
+這一條 12-08 就寫進 AGENTS 了（「一個測試腳本自己的缺陷，可以被『被測對象的版本比它舊』掩蓋」），
+**而它沒有被修**。今天它一次打中三步：`takes a screenshot`、`switches through every language`
+（它內部也呼叫 `ui_widgets {}`）與我新加的那一步 —— 三個 FAIL 訊息逐字相同
+（`the arguments must be a JSON object, got []`）。
+
+修法在共用 helper（空表送 `{}`），而**那三步一起變綠** ⇒ **相異成因數是 1，不是三件修好的事**；
+而先前那個「換語言」的紅在這之前看起來像另一件事。
+
+**而處方升級成「不可能」，不是「下次注意」** —— 這是同一條的第二次發作，
+一條註解擋不住第四步：那一行收成一個具名的 `package_smoke.M.body(payload)`，
+並給它自己的反面臂 `Tools/tests/test_package_smoke_body.lua`（純 Lua，不必套件、不必開卡）：
+
+| | 讀數 |
+|---|---|
+| 正面 | `body({})` 與 `body(nil)` 都是 `"{}"`；帶參數的原樣送出（`Ran 2 tests … OK`） |
+| 反面臂 | 把那一行改回 `json.encode(payload or {})` ⇒ `FAIL: no arguments is an object, not an array`（`[]` 不等於 `{}`），還原後再綠 |
+
+（那一趟我用管線接了 `tail`，所以印出來的 `ARM_EXIT=0` 是 `tail` 的結束碼、不是 lua 的 ——
+憑據是那行 `FAILED (failures=1)`，不是那個 0。這一族已經咬過一次：一個包裝指令的結束碼是最後一步的。）
+
+**立成自己一列（不折進 A3 的結案）**：**在一個真的打出來的套件上跑那條濾鏡斷言**。
+今天那三條臂與正面那一趟都是拿 checkout 當套件跑的，而套件腳本的自檢在 checkout 裡永遠是綠的
+⇒ 狀態是「**新增的斷言已自測、在真套件上未跑**」。

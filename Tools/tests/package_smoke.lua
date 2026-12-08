@@ -39,10 +39,22 @@ function M.mcp(pkg)
   error("no ok-game-mcp.exe in the package or this checkout; cargo build --release -j 8", 0)
 end
 
+-- The arguments as ok-game-mcp wants them. Its own function, with a test, because the obvious spelling is
+-- wrong in a way nothing notices: `json.encode({})` is `[]`, and the CLI has refused anything but an object
+-- since 1d4411988 (2026-12-02) -- so `call(tool, {})` fails against any package newer than that, while it
+-- stayed green for months against older ones that did not check. That was written into AGENTS.md on
+-- 2026-12-08 and NOT fixed, and on the same day it took out three steps at once (截圖, 換語言 and a new one
+-- that takes no arguments) -- one cause, three red lines, each looking like its own package fault. So it is
+-- made impossible here rather than remembered: Tools/tests/test_package_smoke_body.lua is its reverse arm.
+function M.body(payload)
+  if payload == nil or next(payload) == nil then return "{}" end
+  return json.encode(payload)
+end
+
 -- call(tool, payload) -> output, the command that repeats it.
 function M.caller(pkg, mcp)
   return function(tool, payload)
-    local body = json.encode(payload or {})
+    local body = M.body(payload)
     local r = proc.run({ mcp, "call", tool, body }, { capture = true, env = { OK_ROOT = pkg } })
     local out = (r.stdout or "") .. (r.ok and "" or (r.stderr or ""))
     return out, ("set OK_ROOT=%s && %s call %s %s"):format(M.win(pkg), mcp, tool, body)

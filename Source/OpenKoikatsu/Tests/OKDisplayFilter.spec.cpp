@@ -424,6 +424,12 @@ bool FOKStudioFilterKeys::RunTest(const FString&)
 // where a defect would live -- the panel resolving one filter and the actor writing another, or the write going
 // to the camera and not to the volume. Seventeen pictures would also answer it; seventeen hashes answer it
 // without a renderer, and a picture of two similar LUTs is the same picture.
+// The boundary, because it is the kind that gets forgotten: this hash guards THE TABLE HANDED IN, not what
+// the picture looks like. Anything after the write -- a recipe that does not read ColorGradingLUT, a second
+// post process blended over this one, an intensity somewhere else -- passes this gate untouched. Same family
+// as "bound into a cbuffer is not the same as the shader reading it". The picture half is two shots and a
+// diff, and it was measured by hand on 2026-12-08 for two of the seventeen (Lut_Invert mean 71.960 against a
+// floor of 0.089, Lut_Flat 1.762); nothing here re-measures it.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStudioFilterReachesPostProcess, "OpenKoikatsu.Reader.StudioFilterReachesPostProcess",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FOKStudioFilterReachesPostProcess::RunTest(const FString&)

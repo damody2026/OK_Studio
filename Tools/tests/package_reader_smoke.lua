@@ -421,6 +421,66 @@ if pid then
     return true, notice:gsub("%s+", " "):sub(1, 120)
   end)
 
+  -- 6. The 原作 screen filters (光影 › 畫面濾鏡). The reader resolves them through the base library, with
+  --    ordinary file IO and not out of the pak: ok_studio_texture_png -> studio_items::texture_png -> gamefs
+  --    REPLAY, so the bytes come from base_v1/sources.okidx (Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md I.17).
+  --    Nothing fails loudly when that data is not staged: the rows simply are not there and the list looks like
+  --    a reader that never had the feature. The count is the gate, and it calibrates itself -- the rows must be
+  --    the three built-in ones plus exactly as many as the package's own studio_items.json declares, so nobody
+  --    has to keep a number here in step with the library.
+  --    What this does NOT cover: whether the chosen LUT reaches the picture. That half wants two shots and a
+  --    diff; it is owed, and it is named in the plan document rather than half-done here.
+  step("ships the 原作 screen filters", function()
+    local lang = (console("ok.ReaderLang state"):match("lang=(%S+)")) or "zh-TW"
+    -- Does this package even have the feature? A build older than 2026-12-08 has no group word in its table,
+    -- and then "three rows" means "an older reader", not "the data is missing". Saying which is the point.
+    if not caption("reader.light.filter_studio_group", lang) then
+      return true, "skipped: this build predates the 原作 filter rows (no reader.light.filter_studio_group)"
+    end
+    local items = path.join(pkg, "Content/IndependentResources/base_v1/studio_items.json")
+    local f = io.open(items, "rb")
+    if not f then return false, "no base_v1/studio_items.json in this package", "" end
+    local text = f:read("a"); f:close()
+    local list = text:match('"filters"%s*:%s*%[(.-)%]')
+    local declared = list and select(2, list:gsub('"no"%s*:', "")) or 0
+    if declared == 0 then return false, "studio_items.json declares no filters", "" end
+    -- The panel is on 設定／介面 › 光影, and both words are translated, so they come from the table.
+    for _, id in ipairs({ "reader.page.settings", "reader.page.lighting" }) do
+      local label = caption(id, lang)
+      if not label then return false, "no " .. id .. " in the " .. lang .. " table", "" end
+      local out, repro = call("ui_press", { label = label })
+      if not out:find('"ok"', 1, true) then return false, "could not press " .. label .. ": " .. out:sub(1, 120), repro end
+    end
+    -- Decode rather than pattern-match: the lighting page has several combos, and "the choices nearest the
+    -- key" is a rule that breaks the first time the page is reordered. (The CLI prints a line after the JSON,
+    -- so the object ends at the last brace.)
+    local widgets, repro = call("ui_widgets", {})
+    local body = widgets:sub(1, (widgets:find("}[^}]*$")))
+    local okj, decoded = pcall(json.decode, body)
+    if not okj or type(decoded) ~= "table" then return false, "could not read ui_widgets: " .. widgets:sub(1, 160), repro end
+    local combo
+    for _, c in ipairs(decoded.controls or {}) do if c.key == "OKGalleryWidget/LightingFilterCombo" then combo = c end end
+    if not combo then return false, "no LightingFilterCombo on the lighting page", repro end
+    local rows = #(combo.choices or {})
+    -- One expression for the expected number, used by both the test and its message: writing it twice is how
+    -- a reverse arm ends up printing "has 20, should have 20" (which is what the first version of arm 1 did).
+    local want = 3 + declared
+    if rows ~= want then
+      return false, ("the filter list has %d rows; studio_items.json declares %d filters, so it should have %d")
+        :format(rows, declared, want), repro
+    end
+    -- And one of them can actually be chosen: read the control back, and no dropped-key line. The last row,
+    -- because the three built-in ones are first and a package with the data has at least one after them.
+    local last = combo.choices[rows]
+    local set, srepro = call("ui_set", { key = "OKGalleryWidget/LightingFilterCombo", value = last })
+    local now = set:match('"value"%s*:%s*"(.-)"')
+    if now ~= last then return false, ("asked for %s, the control reads %s"):format(last, tostring(now)), srepro end
+    local state = call("reader_call", { action = "state" })
+    local status = state:match('"filter_status"%s*:%s*"(.-)"') or ""
+    if status ~= "" then return false, "it dropped the key: " .. status, "" end
+    return true, ("%d rows (3 + %d); picked %s"):format(rows, declared, last)
+  end)
+
   step("takes a screenshot", function()
     local out, repro = call("ui_screenshot", {})
     local shot = out:match("(%S+%.png)")
