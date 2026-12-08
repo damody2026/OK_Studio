@@ -17651,3 +17651,79 @@ E2 押在「面板实际拿什么清单作答」这一读上。读到的：`cata
 —— 给错误、给空、给原版，是三件不同的事，而回报里都会写成「只列原版」；
 **②一个空清单要是一个说出来的数**：`items: []` 今天是静默的，
 而它和「这台机器真的只有原版」长得一模一样。
+
+## 2026-12-08 一个在「解析」那一层的分支，对 OK 卡要先问它跑不跑 —— 而这一次它跑了，是另一层没跑（回退修法的影响面：101 张上量到 0）
+
+B 线那一刀（`face_texture.rs:14-26` 的 resolve 支 `return lookup_entry(...)` **没有**
+`:30` 那个 `or_else(|| vanilla.get(100, 0))`）的影响面，101 张那一半。
+**先问哪一支跑** —— 照「逐段读一条路之前先印每个样本实际走哪一支」。
+
+**第一次的尺是空的，而它的沉默是「这一层没跑」**：`face_texture.rs:245` 那行
+`face tex headId=… entry=…`（**无条件、逐卡、不去重**，`entry=vanilla-fallback` 正是
+`resolve_face_entry` 回 `None`）在 101 张上 **0 行**，而同一趟 `cf_O_face` 部件 **101** 个
+⇒ 那是 legacy 合成器那一层，而它没跑。
+
+**真正的分支分布（两趟独立的输出逐数相同）**：
+- `extract.rs:1448` **ME 覆写**：`face Material Editor MainTex applied` **8**（写入者标签
+  `extract.rs:1452`／`:1453` 各 **8**）⇒ 这 8 张的脸贴图被卡片的 ME 换掉，**那条路一次都没问**；
+- `extract.rs:1455` **compose（GPU create／replay）成功**：写入者标签 `extract.rs:1469` **93**；
+- `extract.rs:1474` **compose 失败 ⇒ 皮肤色回退**：`face compose failed` **0**；
+- legacy：**0**（上面那一行）。
+⇒ **8 ＋ 93 ＋ 0 ＋ 0 ＝ 101**，等于那支 oracle 自己的卡数（活性：三组里两组非零）。
+
+**结论（量到的，不是推的）**：`compose` 的第一行就是 `resolve_face_entry(vanilla, card, guids, …)?`
+⇒ **93 次成功每一次都要求它回 `Some`**；另外 8 张根本不问
+⇒ **`resolve_face_entry == None` 在这 101 张上是 0** ⇒ 那一刀在这个族群上是**量到的 no-op**，
+而「拿不到 `bo_head_00` 那一列」那一群**是空的 —— 而它空的理由是前一支从来不失败，
+不是因为 row 0 拿得到**。两者在「那一群是 0」这句话上长得一模一样。
+（旁证：`face create main texture … is in neither … nor the vanilla head bundle` 与同族的 colour mask
+行各 **0** ⇒ compose 连 `bo_head_00` 那个救援都没用到。）
+
+**而「是 resolve 支还是 vanilla 支给出那个 `Some`」在这里答不出来** ——
+分开它们要的正是那行 `branch=` print，而它在这棵树上不存在
+⇒ 那一半属于 B 线那一刀的前置，不是这个族群答得了的。
+
+## 2026-12-08 「缺」要先定义，而一个 shader 包按设计就没有模型列 —— 那个「67」是错的
+
+帐上立着的「E 的库缺 67 个共用 bundle（分母 81）」三件未答，逐件答（都在这棵树上量的）。
+
+**(1) 「缺」是哪一样不在。** 三样产物不是同一个问题：
+- **`converted.tsv` 的列 ＝ 一次模型转换**（38411 列、1754 个相异来源、1566 个相异档名，活性）；
+- **`sources.okidx` 的 gamefs 纪录 ＝ 那些位元重放得出来**，而一个 **shader 包要的是这一样**；
+- `models/` 的档 ＝ 转换出来的产物。
+⇒ 用 `converted.tsv` 判一个 shader 包，按构造会判它「缺」。
+而库自己的 **`missing.txt`** 正是那个对的尺的输出：它逐行写 `GAMEFS zip-entry <archive>|<bundle>`。
+
+**(2) 分母（重算，而「81」与「67」都不成立）。** 那份清单（`Tools/base_library_shared_mods.txt`）
+去掉注解是 **27 行**：8 个资料夹行（含 2026-11-24 的 `mods/` 全包行）、12 个单一 bundle 行、
+7 个整包行。对这个安装（`D:\KoikatuSunshinezz`，`oklib.json` = `{"game":"kks"}`）展开：
+- **68** 个相异 archive 在这个安装里；
+- **13** 个被点名的 archive **这个安装没有**（7 个 ramp ＋ 6 个覆盖原版 bundle 的载体）
+  ⇒ 它们按构造转不进来，而那是**这个安装的事实，不是库的缺口**。
+68 个里 **53** 个有 ≥1 列 `converted.tsv`，**15** 个没有，而那 15 分三类：
+- **3 个是同名档在另一个路径下已经转过**（`[xukmi][kks] vanilla plus`、
+  `[deathweasel] color matching balls`、`[sac] uncensor selector pack v0.9.2`）
+  ⇒ **不是缺口**，照 11-19 那条「两代的档案可以同名」；
+- **8 个是 shader-only**（每一个 bundle 都住在 `shaders/` 底下）⇒ **按设计没有模型列**，
+  而它们要的是 gamefs 纪录 —— **而 `missing.txt` 正好点名其中两个**
+  （`[xukmi][kk]`／`[xukmi][kks] vanilla plus` 的 `abdata/chara/xukmi/shaders/vanillaplus.unity3d`）
+  ⇒ 那两个是**对的那一种缺口**，而 `[xukmi][kks]` 同时出现在两边（两个路径、一个档名）；
+- **剩下 5 个有非 shader 的 bundle 而任何路径下都没有列** ⇒ 候选真缺口：
+  `[harvexarc]matcap shader v1.0.1`（25 个 bundle）、`[kks_materialeditor]ai shaders v1.0`（1）、
+  `[pizdatyi] kkuts 2.5.1b`（10）、`[kk][female]ev_musclebody`（4）、
+  `kk_uncensorselector base`（1）。
+
+**(3) 那 68 个里有几个是另一代。** 照「一个像代的前缀不是代的标记，要按它住在哪棵树／哪个目录判」：
+**68 个全部住在这个 KKS 安装的 `mods/` 底下** ⇒ 按树判**一个都不是另一代**；
+而按资料夹名数会得到 `kk_materialeditor` 32 ＋ `kk_uncensorselector` 17 ＝ **49 个「看起来是 KK」**
+—— 那是名字。**而那 5 个候选里有两个正是 KK 代的 uncensor（`kk_uncensorselector base`、
+`[kk][female]ev_musclebody`）** ⇒ 一张用 KK uncensor 身体的 KK 卡在这座库上拿不到它，
+而那一格直接碰主线。
+
+**(4) 今天的影响面，带分母。** 101 张 OK 卡：`open error` **0**；
+`missing mod part` **4 行**（而那行是**逐卡清一次**的去重，所以 4 是「卡 × 三元组」不是卡数），
+三个相异三元组 `cat=105 id=307 guid=kks.trial.clothes`、`cat=106 id=5 guid=n3x7xp.bottom&pantiesg02`、
+`cat=107 id=302 guid=co_bra_00`，**没有一个属于那 5 个候选**；
+`vanilla stand-in`／`other category`／`OKMODS unanswered` 各 **0**
+⇒ **那 5 个在这个族群上今天的影响是 0**。
+而**结案条件那个族群（12 张 KK 卡，在另一棵树）未量** —— 照「一个分母要在有那份资料的那棵树上数」。
