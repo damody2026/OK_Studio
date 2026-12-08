@@ -20383,3 +20383,35 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - ⇒ 乘数 c01 是 −0.012，c03 是 −0.0169，两侧相同。
 - Gram-Schmidt 对这一项的影响：`r11.x = dot(v5, 视线)` 的改变 ≤ |ΔT| ≤ 0.0083（264-57 的 |t·n| 最大）⇒ UV 位移的改变 ≤ 0.0169 × 0.0083 ≈ 1.4e-4 UV ⇒ 1024² 贴图上约 0.14 texel。
 - ⇒ 第四个消费者带数字关掉。264-59 写的「次像素级」是断言，这一节换成读数（0.14 texel 上界）。
+
+### 帐本 一之二百六十四之六十二：翻译器逐指令语义（读）——blob 12 的 37 种 opcode 全部有规则、读码与 DXBC 语义相符；读码排除不了的只剩「编译器层」，要排除就得用同一组输入执行两支程式——协调者 一之三百九十九 R5 第 3 件
+
+**分母**（纯读，`kkuts.unity3d` pass 2 FORWARD 的 PS blob 12，scratchpad `kkutsvs/ps12.asm.txt`）
+- 665 条指令、37 种 opcode：mad 201、mul 109、add 89、mov 31、dp3 27、sample 26、min 21、max 18、dp2 15、rsq 13、div 11、add_sat 10、exp 10、sqrt 9、lt 8、mad_sat 8、movc 8、ge 6、and 6、dp4 6、log 5、mov_sat 5、movc_sat 3、eq 2、max_sat 2、sincos 2、sample_l 2、mul_sat 2、frc 2、min_sat 1、else 1、ne 1、if_nz 1、endif 1、dp4_sat 1、ret 1、discard_nz 1。
+- 运算元修饰：取负 106 处、绝对值 8 处。
+
+**逐种对规则**（`Tools/shader_program_codegen.lua` 的 `M.translate`，`:273-459`）
+| opcode | 翻成 | DXBC 语义 | 判 |
+|---|---|---|---|
+| add／mul／mad／div／min／max | `+`、`*`、`mad()`、`/`、`min()`、`max()` | 逐分量 | 相符 |
+| dp2／dp3／dp4 | `dot()`，取来源前 2/3/4 个分量（`:420-422`） | 结果广播到目的遮罩 | 相符 |
+| rsq／sqrt／log／exp／frc | `rsqrt`／`sqrt`／`log2`／`exp2`／`frac`（`:269-270`） | DXBC 的 log、exp 是以 2 为底 | 相符 |
+| lt／ge／eq／ne | `asfloat((a op b)?0xffffffffu:0u)` 逐分量（`:425-433`） | 写全 1 位元遮罩，不是 1.0 | 相符 |
+| and | `asuint(a)&asuint(b)`（`:434`） | 位元 AND（这里用来把遮罩变 1.0） | 相符 |
+| movc | `asuint(c)!=0u ? a : b` 逐分量（`:443-448`） | 按 32 位元非零选（−0.0 也算非零） | 相符 |
+| `_sat` | 整个式子包 `saturate()`（`:365`、`:452`） | 夹到 [0,1]，NaN→0 | 相符 |
+| 取负／绝对值 | `-abs(x)` 顺序（`:232-235`、`:263`） | 先绝对值、再取负 | 相符 |
+| 来源 swizzle | 按目的分量的位置取（`:257-260`） | 同 | 相符 |
+| sample／sample_l | `Texture.Sample(Level)`，v 座标 `lerp(y,1−y,UVFlip)`（`:385-413`） | 我方插值 `v1=(u,1−v)`、再翻一次 ⇒ 取到原 v | 相符；贴图两侧位元已比（264-25／26／45） |
+| sincos | 两个目的各一行，来源被覆写时调换顺序（`:372-383`） | 两处实例 `sincos r7.x, r10.x, r4.w`、`sincos r3.x, r5.x, r3.w` 来源都不是目的 ⇒ 顺序无关；`.inl:580-581`、`:619-620` | 相符 |
+| if_nz／else／endif | `if(asuint(x)!=0u){…}else{…}` | 同 | 相符 |
+| discard_nz | `if(asuint(x)!=0u) clip(-1.0)` | 同 | 相符 |
+| ret | `return o0;`，再由 parent builder 换成 `return float4(o0.rgb,1.0)` | alpha 由剪裁另外处理（264-47） | 相符 |
+- 立即值：`precise_lines` 把每个 `l(...)` 换成 DXBC 里的原始位元（`:137-199`），并断言印出值与位元一致 ⇒ 常数没有印刷误差。
+- 暂存器全部宣告为 `precise`（`:285`、`:309`）⇒ 编译器不得重排结合律。
+- 264-48 已量到 `.inl` 等于翻译器对来源 681 行的输出、0 处不同 ⇒ 这一节读的规则就是画面上那一份程式的规则。
+
+**读码排除不了的**
+- 编译器层：原作是 FXC 编出的 DXBC，我方是 UE 材质编译器把 Custom 节点编成自己的程式（DXC／SM6）。`precise` 管得住重排结合律，管不住 `mad` 融合与否、`rsqrt`／`log2`／`exp2` 的近似精度。这些各自是 ulp 级的差，要累积到 D1 的 −13～−37 阶（5～15%）不合理，**但这是推，没有读数**。
+- 要量就得**同一组输入执行两支程式**：把原作的 DXBC 原样建成 D3D11 像素着色器，把 `.inl` 用同样的 cbuffer／贴图／插值值执行，逐像素比 `o0`。这排除翻译器加编译器；若要连 UE 那一层也涵盖，第三臂是读卡器用 `OK_KKUTS_PATCH` 把插值钉成同一组常数。
+- 成本：一支 D3D11 小工具（Rust，ok-extract 已有 D3D11 装置的程式可参考）、一份从 c01 量到的输入组（cbuffer 值已在 D1Uniforms1208、贴图位元已在 FaceTex／BodyTex 那几趟）。没开始，等协调者排。
