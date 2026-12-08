@@ -20893,3 +20893,17 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - 同一个框改对 graded 参考：c01 −42.22、c03 −19.61 ⇒ 参考档的选择本身就动 4～7 阶。
 - ⇒ 264-73～75 那几个「≪ D1」的判断两把尺下都成立，但**跨则引用 D1 数字时要带尺名**；尺 B 的框没有对位，它含不含非身体像素没量。
 - 「有多少笔读数的参考侧档名没被记下来」这个分母，这一则没做完：只核了 264-48、Close1208、264-73～75 这几笔都是 ungraded。
+## 264-78（2026-12-09，F 树，f-yvonne）：CharaStudio 新场景的灯从哪里来——写死的预设，不从磁碟载 ⇒ ForwardAdd 那一格按构造关闭——协调者 一之四百二十三 ③
+
+**纯读**（KK decomp，`F:\Koikatsu\Koikatsu1\Koikatu\kk_decomp\Managed\CharaStudio_Data\Assembly-CSharp`，CharaStudio 那一份；没跑游戏）：
+- `Studio/Studio.cs:890-893` `Studio.Init()`：`sceneInfo = new SceneInfo(); cameraLightCtrl.Init(); …`。
+- `Studio/SceneInfo.cs:115-128` 建构子最后呼叫 `Init()`；`:131-177` `Init()` 里 `map = -1`（不载地图）、`charaLight.Init()`、`mapLight.Init()`。
+- `Studio/CameraLightCtrl.cs:20-26` `LightInfo.Init()`：`color = ConvertColor(255,255,255)`、`intensity = 1`、`rot = 0,0`、`shadow = true`；`:52-55` `MapLightInfo.Init()` 另设 `type = Directional`。**全是写死的常数。**
+- 从磁碟读灯的只有 `LightInfo.Load(BinaryReader)`（`CameraLightCtrl.cs:40-44`），由 `SceneInfo.Load(_path)`（`SceneInfo.cs:439-440`）呼叫；`SceneInfo.Load` 的呼叫者只有 `Studio.LoadScene`／`LoadSceneCoroutine`（`Studio.cs:515`、`:554`），而 `LoadSceneCoroutine` 在这一份 Assembly-CSharp 里唯一的呼叫者是 UI 的读场景（`Studio/SceneLoadScene.cs:97`）。扫过的范围：CharaStudio_Data 的 Assembly-CSharp 整份，`.LoadScene(`／`LoadSceneCoroutine(`／`sceneInfo.Load(` 共 7 笔，其余 3 笔是 Unity 的 `SceneManager.LoadScene`（关卡，不是 Studio 场景档）。
+- 探针不按那个按钮、也不载场景（协调者读的 E 树 `KKCardShot.cs:229-248`；F 树同一支），只读灯。
+- 同一个 `Init()` 里**从设定档来的**只有 `lineColorG`、`lineWidthG`、`rampG`、`ambientShadowG`（`Manager.Config.EtcData`，即 `UserData/config/system.xml`）——都不是灯。
+
+**判**：12-04 那一趟（KKShotCoord12）的灯＝CharaStudio 新场景写死的预设 ＋ 场景 prefab 里的 `Directional Chara` ＋ 灯外挂；前两者是程式常数，外挂集三趟逐项相同（169/169，264-76），而 12-09 两趟量到那几个灯外挂没有多出灯。⇒ ForwardAdd 那一格从「继承」升成**按构造关闭**，具名的洞只剩「同一组外挂在 12-04 那天的执行期行为」，不需要 KK 时间窗、不需要重拍。
+- 范围：读的是 CharaStudio_Data 那一份 Assembly-CSharp（Koikatu_Data 那一份没读，探针跑的是 CharaStudio）；BepInEx 外挂会不会自动载场景，不在这次读的范围（由外挂集逐项相同＋12-09 读数间接覆盖）。
+
+**ColorMask 范围补一句**（264-76）：量到的是 **RGB** 三个通道都有写；alpha 在 PNG 这条路看不见，**没读**。这一项按构造不承重（`Blend One Zero`，下游没有东西读那个 RT 的 alpha），所以不记成「ColorMask 是 RGBA，量到的」。
