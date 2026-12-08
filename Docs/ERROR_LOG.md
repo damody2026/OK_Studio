@@ -19260,3 +19260,34 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 **⑤ 单代资产标记（协调者 一之三百四十九 (2)）**
 - 264-31 补记二那一栏（Az／ME shader 闸门）是在 **F 树的单代 ok-extract** 上量的（开卡当下的闸门，不是转换）⇒ 标「旧程式」，整合之后重量。
 - 264-29／264-30 的 OK 卡 fallback 读数（`okcards_fallback.csv`）用的是既有 OK 卡，量的是 head 回退那一条，不在「按代分叉」那一族；标出来，不作废。
+
+### 帐本 一之二百六十四之三十三：带帧号的 A-vs-A 新一对（OFF 基底）——`GFrameCounter` 的 mod 8 钉住了底；OFF 组对参考的新基线——协调者 一之三百五十二
+
+**条件**：F 树 efcf27ddf 的建置，合成基底 `OK_NO_LUT=1;OK_ARM_AMBSHADOW=studio;OK_NO_BLOOM=1`＋`EnableShadows=True`，KK 安装。
+- `Saved/Tests/Bloom1208off` 与 `Saved/Tests/Bloom1208off2` 是两次启动，各 12×3，c06/c07 head 照旧 noshot ⇒ 34 格。
+- 两趟 bloom 读回都是 90/90 `override=True 0`，帧号都是 40/40 读到。
+- 分析：`Saved/Tests/Baseline1208off.tsv`（scratchpad `baseline.lua`）。
+
+**① 底与帧号（登记过的否证：两张逐位元相同而 frame 不同，或 frame 相同而图不同）**
+- **mod 8 相同的 6 格**：c02 full 7/7、c02 head 4/4、c03 head 2/2、c06 torso 1/1、c08 torso 4/4、c12 head 1/1。`floor_mean` 全部 ≤0.0002，worst24 ≤0.15。
+  - 其中 c06 torso 逐位元相同，而绝对帧号是 27889 对 28657，**不同**。
+- **mod 8 不同的 28 格**：`floor_mean` 0.0524～0.0674，没有一格例外。
+- **判**：「同一帧」那个候选，照登记的否证被否掉了一半——逐位元相同而 frame 不同（c06 torso），所以**键不是绝对帧号**。
+  - 而 `GFrameCounter mod 8` 在 34/34 格上把底分成两群（≤0.0002 对 ≥0.0524），所以**底由帧号 mod 8 决定**，这一点钉住了。
+  - 和 tonemapper 抖动按 8 帧循环的模式相容，这是推；视图的 `StateFrameIndex` 没读回。
+  - 「同 mod 8 ⇒ 近乎相同」不是「逐位元相同」：6 格里只有 1 格逐位元相同，其余差 ≤0.0002。
+- **旧的两格 0 的底**：c11 torso 现在 0.0641（mod8 0/4），c05 head 0.0594（7/4），都回到群内。
+  - ⇒ 264-31 那两格「借的」可以换成这一对量到的值。旧那两趟没有帧号，但按这条规律，它们几乎一定是同 mod 8。
+- **从此**：一对 A-vs-A 要先看 mod 8。相同的那一格**不是底**，要标出来、借邻格或重拍。`kk_reader_shots` 每张都印 mod8，所以拍完当场就能分类。
+
+**② OFF 组对参考的新基线（主线那一栏，ON 并列）**
+- whole 的 hp：OFF 对 ON 差 `d_hp` 0.005～2.07。最大几格是 c07 full 2.07、c07 torso 1.71、c06 full 1.67、c08 full 1.66。
+  - `d_hp` 是 bloom 在那一格的贡献（已量），**不是误差棒**，不和对位 ±1 的误差棒（0.07～4.48）相加。
+- int 的 hp：OFF 1.73～15.99，`d_hp` 0.013～0.97。
+- raw（不是 hp，含全局偏移）：OFF 对参考比 ON 对参考远的有 29 格（例 c01 full 32.13 对 27.63）；近的 5 格是 c06 full、c06 torso、c08 full、c08 torso、c12 head（c08 head 是远的，15.08 对 15.00）。
+  - 这只是 raw 的读数，**不写方向、不配机制**。hp 那一栏对全局偏移免疫，不受这一条影响。
+- 每一格的四类（whole／band／out／int）都在 tsv 里，ON、OFF 两栏并列。之后主线那张表就用这一份当基线。
+
+**③ `kk_reader_shots --root-after`（帐本 264-32 收尾那一条的第二次付钱）**
+- 开跑前就指定收尾时要还原成什么；读到的 before 已经等于 `--game` 时印 WARN。
+- 反面测试：手动把 ini 改成 KK 再跑一张，结果印了 `WARN game root before is already --game`，收尾仍然还原成 `D:/KoikatuSunshinezz`。

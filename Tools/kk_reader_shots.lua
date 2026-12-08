@@ -78,6 +78,7 @@ local function main()
   p:flag("--widgets", { help = "after each open, write reader_call controls and ui_widgets whole to <tag>.controls.txt / .widgets.txt" })
   p:opt("--control", { help = "'key=value;;key=value': reader controls set after each open (e.g. the outfit), read back before shooting" })
   p:opt("--game", { required = true })
+  p:opt("--root-after", { help = "the reader's game folder to set back at the end (a folder or 'default'); without it, the one read at start" })
   p:opt("--out", { required = true })
   p:opt("--views", { default = "full,head,torso,back" })
   p:opt("--scale", { default = "100" })
@@ -299,6 +300,13 @@ local function main()
     if not root then error("cannot read the reader's game folder: " .. g, 0) end
     before = user == "yes" and root or "default"
     print("game root before: " .. root .. " user=" .. user)
+    -- A run stopped from outside (2026-12-08: TaskStop on the lua process) never reaches the restore below, and the
+    -- next run then reads the KK folder as "before" and restores to it. --root-after names the value to go back to
+    -- before the run starts, whatever the reader holds now; without it, a "before" equal to --game is called out.
+    if root:gsub("\\", "/"):lower() == a.game:gsub("\\", "/"):lower() then
+      print("WARN game root before is already --game: an earlier run did not restore it" .. (a.root_after and "" or "; pass --root-after"))
+    end
+    if a.root_after then before = a.root_after; print("game root after the run: " .. before .. " (--root-after)") end
     local s = call("ui_exec", { command = "ok.ReaderScreen gameroot " .. a.game })
     local now = s:match("gameroot=(.-) user=")
     if not now or now:gsub("\\", "/"):lower() ~= a.game:gsub("\\", "/"):lower() then error("game folder not set: " .. s, 0) end
