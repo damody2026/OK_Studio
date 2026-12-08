@@ -8782,6 +8782,13 @@ fn how_many_materials_ship_two_spellings_of_the_same_colour_key() {
     // landing place until each pair can be crossed with "which `*Bindings.inl` binds the upper spelling".
     let mut cnames:std::collections::BTreeMap<String,(usize,usize,std::collections::BTreeSet<String>)>=Default::default();
     let mut cupper:std::collections::BTreeMap<String,usize>=Default::default();
+    let mut cshader:std::collections::BTreeMap<String,usize>=Default::default();
+    // Option 2's prerequisite: which cards wear the one glasses lens whose `_RimPower` is not the layout
+    // default (9, the top of the declared range), so a picture of it can be taken at all.
+    let mut rim_cards:std::collections::BTreeSet<String>=Default::default();
+    let mut hair_cards:std::collections::BTreeSet<String>=Default::default();
+    let mut hair_vals:std::collections::BTreeSet<String>=Default::default();
+    let mut hair_rows:std::collections::BTreeSet<String>=Default::default();
     // 2026-12-08, corrected in place: the case-sensitive `Values` at `KKRuntimeSharedMaterial.cpp:319`
     // does **not** make a pair harmless -- it is filled by iterating the parsed JSON object (`:323-324`),
     // and that object already folded case (`JsonObject.cpp:68-70`/`:159-161`, `SparseSet.h.inl:496-512`
@@ -8816,6 +8823,7 @@ fn how_many_materials_ship_two_spellings_of_the_same_colour_key() {
                             let up=mat.floats[if a.as_str()=="_RimPower"{a.as_str()}else{b.as_str()}];
                             if up!=1.0 {glasses_not_one+=1;}
                             glasses_values.insert(format!("{} upper={up}",p.name));
+                            if up!=1.0 {rim_cards.insert(format!("{} {}",card.file_stem().unwrap().to_string_lossy(),p.name));}
                         }
                     }
                 }
@@ -8835,6 +8843,27 @@ fn how_many_materials_ship_two_spellings_of_the_same_colour_key() {
                         let e=cnames.entry(format!("{a} vs {b}")).or_default();
                         e.0+=1;if differ {e.1+=1;}
                         if e.2.len()<10 {e.2.insert(format!("{} {}={:?} {}={:?}",p.name,a,va,b,vb));}
+                    }
+                    // Which recipe the part takes decides whether anything reads the upper spelling at all, and
+                    // that decision is UE's (`OKRuntimeSharedMaterialRecipe`, keyed on this very shader name)
+                    // -- so the shader name is the join key, not a third copy of the mapping.
+                    if a.eq_ignore_ascii_case("_LineColor") {
+                        *cshader.entry(mat.shader.clone()).or_default()+=1;
+                        // Of the five rows that bind the upper spelling, only ForgeHair and ForgeHairFront are
+                        // reachable here (`OutlinePrograms.inl:371`/`:239`; the other three recipes draw 0
+                        // materials in this family, and every other outline binds `_LineColorG`, which
+                        // `KKRuntimeSharedMaterial.cpp:397` *computes* and never reads the card's key). So the
+                        // visible set is these two shaders -- deduped by value and by card, not by material.
+                        // And the alpha is not a filter: the hair outline program reads only `cb0[4].xyz`
+                        // (`OutlinePrograms.inl:427`/`:429`/`:432`), so `.w` is unread and RGB is what differs.
+                        if mat.shader=="Shader Forge/main_hair" || mat.shader=="Shader Forge/main_hair_front" {
+                            let upper=if a.chars().any(|c|c.is_ascii_uppercase()){va}else{vb};
+                            let lower=if a.chars().any(|c|c.is_ascii_uppercase()){vb}else{va};
+                            hair_cards.insert(card.file_stem().unwrap().to_string_lossy().to_string());
+                            hair_vals.insert(format!("upper={upper:?} lower={lower:?}"));
+                            if hair_rows.len()<40 {hair_rows.insert(format!("{} {} {} upper={upper:?} lower={lower:?}",
+                                card.file_stem().unwrap().to_string_lossy(),mat.shader,mat.name));}
+                        }
                     }
                     // The visible denominator: after the fold the upper spelling is gone, so a family that
                     // binds it takes the layout default instead. Both declared `_LineColor` defaults and the
@@ -8873,6 +8902,12 @@ fn how_many_materials_ship_two_spellings_of_the_same_colour_key() {
         for s in parts_seen {eprintln!("LC colour_pair_example {s}");}
     }
     for (k,n) in &cupper {eprintln!("LC colour_upper_value {k} materials={n}");}
+    eprintln!("LC linecolour_pair_by_shader distinct_shaders={}",cshader.len());
+    for (k,n) in &cshader {eprintln!("LC linecolour_shader {k} materials={n}");}
+    eprintln!("LC rim_cards={} [{}]",rim_cards.len(),rim_cards.iter().cloned().collect::<Vec<_>>().join(" | "));
+    eprintln!("LC hair_linecolour distinct_cards={} distinct_value_pairs={} rows_listed={}",hair_cards.len(),hair_vals.len(),hair_rows.len());
+    for s in &hair_vals {eprintln!("LC hair_linecolour_value {s}");}
+    for s in &hair_rows {eprintln!("LC hair_linecolour_row {s}");}
     eprintln!("LC float_case_pairs={fpairs} of_which_values_differ={fpairs_diff} distinct_key_pairs={}",fnames.len());
     for (k,(n,d,parts_seen)) in &fnames {
         eprintln!("LC float_pair {k} materials={n} differ={d} (the examples below are capped at 10: a sample, not the denominator)");
