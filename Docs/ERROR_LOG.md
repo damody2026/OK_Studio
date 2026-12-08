@@ -21241,3 +21241,62 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
   - UE 那一侧 `:302`／`:306`／`:325` 三个呼叫点各一道守门与反面臂（这一刀只动 Rust 的位元与纪录，三个呼叫点的预设都没碰）。
   - R20-2 分母扫描：哪些卡身体走这一槽。
   - 参考那张 RT 的位元 dump。
+
+## 264-90（2026-12-09，F 树，f-yvonne）：R21——①闸的域：位元那一半原本**没有**闸，纪录那一半有 KKUTS／KKUSS 闸；差集只有 c06（ME，ForgeSkin，槽是 `T_bump`、位元不被取样）；顺手量到 catalog 来源（c09，cat 420）是同一个 y −0.553 倾斜、D1 −27.86 ⇒ 落刀：编码移进同一个闸、两个来源都走；c09 → +0.15，其余 11 张逐像素不变；③ debug profile 与 UE 链接证据
+
+**R21-① (a) 位元那一半的域（读码，264-89 落刀时）**：
+- `extract.rs` ME 分支无条件调用 `body_me_detail_normal_stored_png` ⇒ **凡有 ME `normalmapdetail` 的身体都编码**，不看着色器。
+- 纪录（`mark_native_runtime_normal_texture`，`:1068-1071`）与 `shader_textures` 插入（`:1076-1079`）**只在 KKUTS／KKUSS**。
+- ⇒ 两个半边的域不同。
+
+**R21-① (b) 差集上实际是什么**（`Saved/Tests/DetFix12`，12 张，`OK_TEXSET=1`，`ok.Mat show o_body_a _NormalMapDetail`；读卡器 log `Saved/Logs/CardReader/20261209-052234-65389e1f.log`）：
+
+| 卡 | 来源（log） | `OKTEXSET-WRITE :1070` | 槽读回 |
+|---|---|---|---|
+| c01-c05、c10-c12 | `from=MaterialEditor` | 有，`srgb=1` | `Texture2D(1024² sRGB)` |
+| **c06** | `from=MaterialEditor`（53,561,917 bytes） | **无**（ForgeSkin） | **`T_bump(1x1)`** |
+| c07、c08 | **没有** ME 也没有 catalog 那一行 | 无 | `T_bump(1x1)` |
+| **c09** | **catalog** `cat=420 id=3 asset=cf_body_03_n`（不是 ME） | **有**，`srgb=1` | `Texture2D_266(1024² sRGB)` |
+
+- ⇒ 差集（有编码位元、无纪录）= **{c06}**，分母 12。c07／c08 不在位元的域里（它们根本没有细节法线来源），协调者点名的三张里只有 c06 是差集。
+- c06 上编码的位元只到了 `part.normal_detail` → UE `KKRuntimeMaterial.cpp:325` 的 `_NormalDetail`（`Linear=true`），**ForgeSkin／KoikanoSkin 取样的是 `_NormalMapDetail`**（`ForgeSkinBindings.inl:54/77`、`KoikanoSkinBindings.inl:70/102`），读回是宣告预设 `T_bump` ⇒ 位元**不被取样**。
+- 画面：修前（`Parts1208arm`）对修后（`DetFix12`）身体像素 c06／c07／c08 平均差 +0.00、|d|>8 为 0 像素 ⇒ 差集上无可见行为。
+
+**顺手量到（④ 的第一个命中）**：c09 修前修后像素**完全不变**（平均 −0.00），而它的槽是 sRGB、有纪录 ⇒ 位元从 catalog 来，没被 264-89 动到。
+- 预测（拍前登记）：bundle 法线的生位元（G≈128）在 sRGB 槽里 ⇒ y ≈ −0.57。
+- 读数（`Saved/Tests/DetNmC09`，at `r4.xy=mad(r4.wy,`，同 264-88 的式子）：**c09 (0.001, −0.553)**；对照 c01 (−0.006, −0.001)。
+- D1（尺 A，同 264-81 对位，`KKShotCoord12` torso，12 张，修 264-89 之后）：c01 +0.53、c02 +1.40、c03 +0.72、c04 +1.71、c05 +1.65、c06 +0.06、c07 −6.80、c08 −2.26、**c09 −27.86**、c10 −0.95、c11 +4.85、c12 −1.89。
+  - ⇒ 12 张里经 264-89 的 8 张都到 ±5 内；c09 是**唯一**剩下的同族大缺口。c07 −6.80（9.5k 像素，几乎全被衣服盖住）、c11 +4.85 另列，未判。
+- 这一条**早于 264-89**（264-89 没改它的位元，像素 0 差），不是那一刀引入的；但 264-89 在 `:1070` 明写的 `srgb=1` 也盖到它。
+
+**落刀（R21-① 选「把闸对齐」）**：
+- `clothes_texture::body_detail_normal_for_srgb_slot(values)`：把「着色器该读到的值」的 RGB 编成 sRGB，alpha（x）不动。
+- `extract.rs`：ME 分支只存值（`convert_runtime_normal_map_me_override`），catalog 分支照旧（`convert_runtime_normal_map`）；**编码搬进写纪录的那个 KKUTS／KKUSS 闸里，两个来源都过** ⇒ 编码位元与 sRGB 纪录**同一个域**。非 KKUTS 身体（c06）的位元回到不编码（本来就不被取样）。
+- 这个闸是不是「取样者」：在**这个分支**里，送进 `_NormalMapDetail` 这个槽的唯一一处就是同一个条件下的 `shader_textures` 插入（`:1077`）⇒ 写进槽的就是被取样的那一份；ForgeSkin／KoikanoSkin 这个槽在我们这边从来没被送过位元（读回 `T_bump`）⇒ 它们不在域里是**我们没送**，不是闸漏了。ForgeSkin 要不要也送 ME 细节法线是另一件事（原作 c06 那一槽有没有东西没读），另列，未判。
+- `SESSION_CACHE_REVISION` 62 → 63。
+
+**验证**：
+- 守门（Rust，`body_me_detail_normal_tests`）：新增 `a_flat_catalogue_detail_normal_reaches_the_shader_flat`（断言送到著色器的 (x, y) 都 < 0.02）与反面钉子 `the_raw_catalogue_store_in_an_srgb_slot_is_the_measured_tilt`（y ≈ −0.57）。
+  - 反面臂：把编码那一行改成恒等，`body_me_detail_normal_tests` 两条「flat」都 FAILED，`shader sees (0.003921628, -0.5682789)`（ME 与 catalog 各一行），结束码 101；还原后 4 passed、结束码 0，grep 无 `NEGARM`。
+- release profile 全量 `cargo test --lib`：**659 passed、0 failed、572 ignored**（= 264-89 的 657 ＋ 2 条新的）。264-89 写的「657 passed」也是 **release profile**。
+- **debug profile** 全量（`cargo test --lib`，`Saved/Tests/cargo264_90_debug.log`）：**655 passed、4 failed、572 ignored**。
+  - 4 条失败都是 debug 才开的溢位检查，在测试夹具里，不是这一刀：
+    - `clothes_texture.rs:1745`（`v(..) as u16 * 257 + 3`，255·257+3 溢出 u16；`d5cb96b904`，2026-11-30）⇒ `normal_entry_tests` 三条；
+    - `unity/bc7.rs:286`（`1 << (mode + 1)`，mode=7 时 u8 左移 8；`51126e0b82`，2026-11-19）⇒ `bc7_matches_reference_decoder`。
+  - ⇒ 这四条在 debug profile 下**从来没有守过东西**，另列一条修。
+  - 每模组 passed=N（102 个模组）：tests 82、appearance 58、dbone 38、anim 37、session 33、unity 31、pose 24、mods 21、okanim 20、card 18 ……（全表在 log）。**N=0（未涵盖，只有 ignored）**：body_articulation_audit(3)、crowd_native_tests(20)、dump_outfit_audit(5)、eye_look(2)、gpu_rig(11)、head_body(1)、multi_character_tests(1)、oklib_convert(3)、paired_library(1)、pv(1)、skinned_item(5)、studio_child_animation(1)。
+- `cargo check --no-default-features` 通过。
+- UE（`may-build` 回 go）：
+  - `OpenKoikatsuEditor`：`run 16 action(s)`，含 `[13/16] Link [x64] UnrealEditor-KKUnityBundle.dll`、`[15/16] Link [x64] UnrealEditor-OpenKoikatsu.dll`，Result: Succeeded，48.84 s。
+  - `OpenKoikatsu`：`run 4 action(s)`，`[3/4] Link [x64] OpenKoikatsu.exe`，Succeeded，30.07 s。
+- 读卡器 12 张（`Saved/Tests/DetFix12b`，D1 基底，`OK_TEXSET=1`）：
+  - 第一趟在 c10 中途 **D3D12 PageFault**（`Saved/Logs/CardReader/20261209-060700-6281b11b.log` 尾段，DRED 无 breadcrumb），c10-c12 FAIL；c10-c12 另起一趟重跑 0 failed / 3。PageFault 是否与这一刀有关**未判**（同一张 c10 在 DetFix12 那一趟走同样的 ME 编码位元没出事）。
+  - 槽读回与 DetFix12 相同（c06／c07／c08 `T_bump`，其余 `1024² sRGB`）；`OKTEXSET-WRITE …_NormalMapDetail` 两趟共 10＋22 行。
+  - 对 DetFix12 的身体像素差：**只有 c09 变**（平均 +27.99、89.1 % 像素 |d|>8）；其余 11 张平均 ±0.00、|d|>8 为 0 像素（剪影不一致 0～90／约 40 万像素）。⇒ 拍前登记「只有 c09 变」成立。
+  - D1：**c09 −27.86 → +0.15**；其余与上表逐位相同到小数两位。
+- 三次 ini hash 皆 `CB93…EDB6`。
+
+**没做**：
+- ④ 全槽谓词扫描（「位元已解码而旗标 sRGB／纪录与位元相反」）——这一条只扫了身体 `_NormalMapDetail` 这一槽（分母 12 张：ME＋KKUTS 8、catalog＋KKUTS 1、ME＋ForgeSkin 1、无来源 2）。
+- debug profile 那 4 条溢位夹具的修法。
+- c07 −6.80、c11 +4.85 两个残差。

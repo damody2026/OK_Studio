@@ -954,14 +954,23 @@ pub(crate) fn convert_runtime_normal_map_me_override(png: Vec<u8>, flip_rows: bo
 /// y = 2·0.212−1 = −0.57 (measured −0.571/−0.563 on c01/c03) and tilted the base-shade normal of the whole body.
 /// The flag side has no disagreement with the original, the bytes side does, so the bytes change. That the
 /// original's bytes are encoded is **by construction** from its slot flag, not a read of its bytes.
+#[cfg(test)]
 pub(crate) fn body_me_detail_normal_stored_png(png: Vec<u8>, flip_rows: bool) -> Vec<u8> {
-    let linear = convert_runtime_normal_map_me_override(png, flip_rows);
-    if crate::texture_bake::skip_transforms_for_measurement() { return linear; }
-    png_transform_cache::transform("body_me_detail_normal_store_srgb_v1", &linear, &[], || {
-        let mut im = crate::teximg::load_from_memory(&linear).ok()?.to_rgba8();
+    body_detail_normal_for_srgb_slot(convert_runtime_normal_map_me_override(png, flip_rows))
+}
+
+/// The body's `_NormalMapDetail` for its sRGB slot (`[1,w,w,1,1]`): `values` is what the shader must read (the ME
+/// override after its conversion, or the catalogue's bundle normal after `convert_runtime_normal_map`, both the
+/// values the original's shader reads), and its RGB is gamma-encoded so the sRGB sample gives those values back.
+/// Alpha is x (`.wy`) and is never de-gammaed, so it stays. extract.rs calls this exactly where it writes the record,
+/// under the same KKUTS/KKUSS condition: the encoded bytes and the sRGB record have one domain (2026-12-09, 264-90).
+pub(crate) fn body_detail_normal_for_srgb_slot(values: Vec<u8>) -> Vec<u8> {
+    if crate::texture_bake::skip_transforms_for_measurement() { return values; }
+    png_transform_cache::transform("body_detail_normal_srgb_slot_v1", &values, &[], || {
+        let mut im = crate::teximg::load_from_memory(&values).ok()?.to_rgba8();
         for pixel in im.pixels_mut() { for c in 0..3 { pixel[c] = linear_to_srgb_u8(pixel[c]); } }
         encode_png(&im)
-    }).unwrap_or(linear)
+    }).unwrap_or(values)
 }
 
 pub(crate) fn normal_map_stored_png(png: Vec<u8>, source_srgb: bool, flip_rows: bool) -> Vec<u8> {
@@ -1959,5 +1968,27 @@ mod body_me_detail_normal_tests {
         let (x, y) = shader_xy(&super::convert_runtime_normal_map_me_override(flat_me_override_png(), false));
         assert!(x.abs() < 0.02, "x moved: {x}");
         assert!((y + 0.568).abs() < 0.02, "linear store read as sRGB should give y = -0.568, got {y}");
+    }
+    /// A bundle (catalogue cat 420) normal is linear: its flat pixel is G 128, x in alpha 128.
+    fn flat_bundle_png() -> Vec<u8> {
+        let im = image::RgbaImage::from_pixel(8, 8, image::Rgba([128, 128, 128, 128]));
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(im).write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+    /// 264-90: the catalogue's detail normal goes through the same encode for the same sRGB slot (c09 measured
+    /// y −0.553 before).
+    #[test]
+    fn a_flat_catalogue_detail_normal_reaches_the_shader_flat() {
+        let (x, y) = shader_xy(&super::body_detail_normal_for_srgb_slot(
+            super::convert_runtime_normal_map(flat_bundle_png())));
+        assert!(x.abs() < 0.02 && y.abs() < 0.02, "shader sees ({x}, {y}) for a flat catalogue detail normal");
+    }
+    /// Its negative arm: the bundle conversion alone (the store before 264-90) in the sRGB slot is the c09 tilt.
+    #[test]
+    fn the_raw_catalogue_store_in_an_srgb_slot_is_the_measured_tilt() {
+        let (x, y) = shader_xy(&super::convert_runtime_normal_map(flat_bundle_png()));
+        assert!(x.abs() < 0.02, "x moved: {x}");
+        assert!((y + 0.57).abs() < 0.03, "raw bundle bytes read as sRGB should give y about -0.57, got {y}");
     }
 }

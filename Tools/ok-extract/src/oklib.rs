@@ -1685,7 +1685,11 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// (clothes_texture::body_me_detail_normal_stored_png, the head family's form). It was linear bytes in a slot sampled
 /// as sRGB: a flat detail normal reached the shader as y −0.57 and tilted every such body's base-shade normal (ledger
 /// 264-87/88; c01/c03 D1 −37.7/−21.5 came from it). Only bodies holding this ME override change (2026-12-09).
-const SESSION_CACHE_REVISION: u32 = 62;
+/// 63: the same encode now also covers the catalogue's (cat 420) bundle detail normal, and both are encoded only under
+/// the KKUTS/KKUSS condition that writes the record (clothes_texture::body_detail_normal_for_srgb_slot). The bundle's
+/// raw bytes sat in that sRGB slot too: c09 shader-seen y −0.553, D1 −27.9 (ledger 264-90). Changes KKUTS/KKUSS bodies
+/// with a catalogue detail normal; a non-KKUTS body's ME detail goes back to its unencoded (never sampled) form.
+const SESSION_CACHE_REVISION: u32 = 63;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {
