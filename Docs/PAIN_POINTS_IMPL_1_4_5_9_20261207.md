@@ -2451,7 +2451,7 @@ category 100..111 的 总数/其中原版：
 | 3 | ME 复制贴上是添加 | **未开工**（我们没有这个动作） | — | — |
 | 4 | 工作室控制饰品 | E1 `a0c481c64`；洩漏修 `8d7e5fd94` ＋ `53d903b4e` | UE 4 条（`AppearanceOpsIsPartOfTheState`／`ReachesEveryOpen`／`SurvivesTheScene`／`IsNamedAtEveryCopy`）＋ §E.4 那道几何平均门槛；Rust `wearing_the_same_outfit_twice_does_not_add_the_same_texture_twice` | **有**（含那条「在满足区内移动」要重做的顺序臂、洩漏的两条臂各守一个失效模式、E2a 的四道各自的臂）。**E2a 已做**（`3079a5ed5`／`a28c4a84f`，四列 ＋ 画面上走过四步）；**E2b 换件已落**（`accessory_change`，三道守门 ＋ 四条反面臂；画面上是 no-op，挑素材那一步＝E2c 另算）；**E3 是有文件的产品决定**（见下） |
 | 5 | 碰撞可视化 | B1 `b5cd25e4b`、按谓词命名 `24ea5ac39`、B2 `9aa0c0744`、`ecc0cc05c` | UE `ColliderOverlay`；Rust `collider_rows_match_the_authored_gizmo`、`collider_rows_draw_the_surface_the_solver_collides_against`、`collider_report_counts_follow_the_flags_that_path_actually_reads`、`collider_report_separates_unbound_colliders_from_a_card_without_any`、`m_bound_counts` | **有**（逐条 `EXIT=101` 读过输出） |
-| 6 | 舌头骨 | **未开工，而那一笔读数的儀器有了**：`tests.rs::diag_tongue_mesh_bone_weights`（`#[ignore]`，读原作 `bo_head_00.unity3d` 的 `p_cf_head_00`，逐顶点按 `bone_idx`／`weights` 数到 `bone_names`，带分母与活性）。**那一格今天仍然是「未读」，不是「要做」** —— 读数写进这一列之後才谈做不做 | — | — |
+| 6 | 舌头骨 | **未开工，而那一笔决定做不做的读数读到了**（`tests.rs::diag_tongue_mesh_bone_weights`，见 §K）：**原版头的 `o_tang` 只挂一根骨 `cf_J_MouthCavity`，246 个顶点全是权重 1.0** ⇒ 落在计画 §6 写的「便宜的那一支」（不必重新蒙皮）。做不做仍然未定，**而它现在是一个有数字的决定，不是一格未读** | — | — |
 | 7 | 怀孕＋饰品化衣服 | **未开工**（计画说是一支 `continue`） | — | — |
 | 8 | 饰品绑定／多服装槽／叠穿 | **未开工**（8a／8b／8c 三件） | — | — |
 | 9 | 滤镜可选 | A1 `f77879c01`、A2 `f3e67496d`、A3 `b2afdf520`、拆 `FilterLut` `058077dc1`、post process 洩漏守门 `f398b1d16` | UE 7 条（`DisplayFilterPanel`／`DisplayFilterOnePath`／`StudioFilterKeys`／`StudioFilterLutIdentity`／`StudioFilterReachesPostProcess`／`StudioPostProcessDenominator`／`StudioStripConverter`） | **有**（三条臂，含那条讯息与条件把同一个数字写两次的；`FilterLut` 的两条各守一半） |
@@ -2619,3 +2619,49 @@ op 本身与重放不需要。落刀的范围因此小得多：`accessory_ops::N
 ⇒ 那是 **E2c**，而它是面板那一侧的一刀（成本未量：`catalog` 在这台机器上 items=39133／5982 个 zipmod）。
 ⇒ **所以这一刀在画面上是 no-op**：它的证据是机制层的（空 root 上跑得过、槽真的变了、resolve 列在），
 **不是画面** —— 照「一刀若在被拍的那个族群上预期『全部不变』，它的画面证据就和一个 no-op 长得一模一样」。
+
+## §K　#6 那一笔决定做不做的读数（2026-12-08，E 树，原样贴）
+
+计画 `Docs/PAIN_POINTS_PLAN_20261207.md` §6 写明这一问决定做不做：
+「**舌头网格的顶点权重现在挂在哪几根骨上？** 挂在 `cf_J_MouthCavity` 一根上才好加链；
+挂在一堆嘴部骨上就要先做一次重新蒙皮，那是另一个量级。**这一问未读。**」
+
+儀器：`Tools/ok-extract/src/tests.rs::diag_tongue_mesh_bone_weights`（`#[ignore]`），
+读**原作**的 `abdata/chara/bo_head_00.unity3d` 的 `p_cf_head_00`，
+逐顶点按 `bone_idx`／`weights` 数到 `bone_names`。跑法（这台机器）：
+
+```
+OK_TEST_GAME_ROOT=D:/KoikatuSunshinezz cargo test -j 8 --release --manifest-path Tools/ok-extract/Cargo.toml \
+  --lib -- --ignored --exact --nocapture tests::diag_tongue_mesh_bone_weights
+```
+
+输出原样：
+
+```
+TONGUE head_meshes=18 names=["cf_O_noseline", "cf_O_mayuge", "cf_O_namida_S", "cf_O_namida_M", "cf_O_eyeline", "cf_O_gag_eye_01", "cf_Ohitomi_L02", "cf_O_canine", "cf_O_gag_eye_00", "cf_O_namida_L", "cf_Ohitomi_R02", "cf_O_gag_eye_02", "cf_O_tooth", "cf_Ohitomi_R", "cf_O_face", "cf_Ohitomi_L", "cf_O_eyeline_low", "o_tang"]
+TONGUE verts=246 bone_list=1 influences=984 nonzero=246 out_of_range=0 distinct_bones=1
+TONGUE bone=cf_J_MouthCavity nonzero_influences=246 max_weight=1.0000
+TONGUE bone_list_names=["cf_J_MouthCavity"]
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1270 filtered out; finished in 0.65s
+```
+
+**答案**：`o_tang` 的 **bone list 只有一个成员** `cf_J_MouthCavity`，
+**246 个顶点每一个都只有一个非零影响、权重 1.0**（984 个影响位里 246 个非零、**0 个越界**）
+⇒ 它按构造就是**刚体挂在一根骨上**，这也正是 `OKHScene.cpp:2492` 的 `TickTongue()`
+能整块搬它的原因。⇒ **落在计画 §6 写的便宜那一支：加链不必先重新蒙皮。**
+
+**而要写清它答的不是什么：**
+- 这是**原版头**（`bo_head_00`）的读数。**换头的 mod 未读** —— 一个 head mod 的 `o_tang` 可以不一样，
+  而「我们这台机器上的原版头」和「每一颗头」在这一行输出上长得一模一样。
+- 「不必重新蒙皮」不等于「便宜」：来源**一个权重梯度都没有**（全部 1.0）⇒ 加一条链要**从零算权重**，
+  那是**造一个原作没有的东西**，不是移植。计画 §6 的成本评估（**L**，碰 `Tools/ok-extract`
+  ＋ 动 `SESSION_CACHE_REVISION`、既有 OK 卡的开卡答案要对一次）**不因为这一读变小**。
+- 所以这一读把那一格从「**未读**」换成「**一个有数字的决定**」，
+  **它不是「可以做了」** —— 计画自己的建议仍然是「很可能不做，刚体搬动够用，
+  而不做就要明写成一条排除项，不要留成待办」。
+
+**顺带一笔关于儀器的**：第一趟它 `panicked`，原文
+`this read needs OK_TEST_GAME_ROOT is not set (needed only by ignored game-oracle tests)\abdata/chara/bo_head_00.unity3d`
+—— **它照实喊出缺什么，而不是回一个 0 个骨头的「通过」**。
+照「量测的解析失败绝对不能产生一个通过的值」：一个 `distinct_bones=0` 会和
+「这个网格没有蒙皮」长得一模一样，而那正好是这一问的答案之一。

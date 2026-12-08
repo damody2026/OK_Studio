@@ -334,6 +334,50 @@ fn selected_head_neutral_controllers_use_source_indices() {
     }
 }
 
+/// **#6 的那一问，纯读：舌头网格的顶点权重挂在哪几根骨上。**
+///
+/// `Docs/PAIN_POINTS_PLAN_20261207.md` §6 写明这一问决定做不做 -- 挂在 `cf_J_MouthCavity` 一根上才好加链；
+/// 挂在一堆嘴部骨上就要先重新蒙皮，那是另一个量级。读的是**原作的头 bundle**，不是我们的输出：这一问问的
+/// 是来源那一侧的网格怎么蒙皮的。
+///
+/// 每一个数字带分母（顶点／骨清单长度／影响数／非零数／越界数／相异骨数，每根骨另带非零影响数与最大权重），
+/// 而活性是同一趟印出这颗头的全部网格名 -- 这样一个「只挂一根骨」的结果不会和「走访器什么都没读到」长得一样。
+#[test]
+#[ignore = "reads the game's head bundle (#6): which bones the tongue mesh is weighted to"]
+fn diag_tongue_mesh_bone_weights() {
+    let path = crate::test_support::game_path("abdata/chara/bo_head_00.unity3d");
+    if !path.is_file() { panic!("this read needs {}", path.display()); }
+    let parsed = crate::unity::parse_bundle_cached(crate::gamefs::read(&path).unwrap());
+    let (meshes, _) = parsed.meshes_for_maindata("p_cf_head_00");
+    eprintln!("TONGUE head_meshes={} names={:?}", meshes.len(),
+              meshes.iter().map(|m| m.name.as_str()).collect::<Vec<_>>());
+    let t = meshes.iter().find(|m| m.name == "o_tang").expect("o_tang is in this head");
+    let (nv, nb) = (t.positions.len(), t.bone_names.len());
+    let mut per: std::collections::BTreeMap<String, (usize, f32)> = Default::default();
+    let (mut influences, mut nonzero, mut out_of_range) = (0usize, 0usize, 0usize);
+    for (i, w) in t.weights.iter().enumerate() {
+        let idx = t.bone_idx.get(i).copied().unwrap_or([0; 4]);
+        for k in 0..4 {
+            influences += 1;
+            if w[k] <= 0.0 { continue; }
+            nonzero += 1;
+            match t.bone_names.get(idx[k] as usize) {
+                None => out_of_range += 1,
+                Some(name) => {
+                    let e = per.entry(name.clone()).or_insert((0, 0.0));
+                    e.0 += 1;
+                    if w[k] > e.1 { e.1 = w[k]; }
+                }
+            }
+        }
+    }
+    eprintln!("TONGUE verts={nv} bone_list={nb} influences={influences} nonzero={nonzero} out_of_range={out_of_range} distinct_bones={}", per.len());
+    for (name, (count, max)) in &per {
+        eprintln!("TONGUE bone={name} nonzero_influences={count} max_weight={max:.4}");
+    }
+    eprintln!("TONGUE bone_list_names={:?}", t.bone_names);
+}
+
 #[test]
 #[ignore = "manual source material audit against installed cards"]
 fn mouth_material_source_audit() {
