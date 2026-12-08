@@ -13426,6 +13426,18 @@ void AKKPreviewActor::SetupStudioView(bool PreserveWorld)
 		GEngine->Exec(World, TEXT("show SkyAtmosphere 0"));
 		GEngine->Exec(World, TEXT("show VolumetricCloud 0"));
 	}
+	// Take our own volume from the last call down before spawning the next one (2026-12-08). This used to spawn one
+	// every time and destroy none: SetDisplayFilter counted 2 -> 3 -> 4 -> 5 post processes over four card opens, with
+	// no bound. The cleanup loop above does not cover it -- it only hides and disables collision, and an
+	// APostProcessVolume has no primitive to hide: a hidden one keeps grading (that run wrote to all five). It stayed
+	// invisible only because every volume carried identical settings; the tonemapper blends at most four user LUTs
+	// (PostProcessCombineLUTs.usf:208/212/216/220), so once they differ the picture is undefined and the fifth onwards
+	// cannot blend at all. By tag, not by a member: the ones already leaked in this session outlive an actor reload.
+	TArray<APostProcessVolume*> Ours;
+	for (TActorIterator<APostProcessVolume> It(World); It; ++It)
+		if (It->ActorHasTag(TEXT("OKStudioPostProcess"))) Ours.Add(*It);
+	for (APostProcessVolume* V : Ours) V->Destroy();   // gathered first: Destroy() takes the actor out from under the iterator
+	const int32 TakenDown = Ours.Num();
 	for (TActorIterator<APostProcessVolume> It(World); It; ++It)
 	{
 		ApplyStudioExposure(It->Settings);
@@ -13434,6 +13446,7 @@ void AKKPreviewActor::SetupStudioView(bool PreserveWorld)
 	}
 	if (APostProcessVolume* StudioPP = World->SpawnActor<APostProcessVolume>(Rig.BodyCenter, FRotator::ZeroRotator))
 	{
+		StudioPP->Tags.Add(TEXT("OKStudioPostProcess"));
 		StudioPP->bUnbound = true;
 		StudioPP->Priority = 100.f;
 		StudioPP->BlendWeight = 1.f;
@@ -13443,6 +13456,7 @@ void AKKPreviewActor::SetupStudioView(bool PreserveWorld)
 		// affects every card and the live viewport without per-material tuning.
 		ApplyDisplayFilter(StudioPP->Settings, DisplayFilterLutPath, DisplayFilterIntensity);
 	}
+	UE_LOG(LogTemp, Display, TEXT("OK studio post process: took down %d, spawned 1"), TakenDown);
 	{
 		auto AddDir = [World](const FVector& Dir, float Intensity, const FLinearColor& Color) -> ADirectionalLight*
 		{

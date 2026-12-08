@@ -1,6 +1,11 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "KKPreviewActor.h"
+#include "Engine/PostProcessVolume.h"
+#include "EngineUtils.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
 #if WITH_DEV_AUTOMATION_TESTS
 
 // A1's property is one the compiler cannot see: that the reader's two post-process branches both go through
@@ -150,6 +155,53 @@ bool FOKDisplayFilterPanelTest::RunTest(const FString&)
 	UE_LOG(LogTemp, Display, TEXT("OK display filter panel grades=%d hands=%d generators=%d ids=%d of 21 panel_bytes=%d code_bytes=%d valid=%d"),
 		Count(PanelCode, TEXT("bOverride_ColorGrading")), Count(PanelCode, TEXT("SetDisplayFilter(")), Generators, Found,
 		Panel.Len(), PanelCode.Len(), HasAnyErrors() ? 0 : 1);
+	return !HasAnyErrors();
+}
+
+// The denominator is the gate (2026-12-08): SetupStudioView used to spawn an APostProcessVolume on every call and
+// destroy none, so SetDisplayFilter counted 2 -> 3 -> 4 -> 5 post processes over four card opens with no bound. Four
+// calls, because that is the growth that was measured. Asserting "one of ours" rather than a total: the map's own
+// volumes are not ours and must be left alone, and a total would also pass if we destroyed theirs instead.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStudioPostProcessDenominator, "OpenKoikatsu.Reader.StudioPostProcessDenominator",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStudioPostProcessDenominator::RunTest(const FString&)
+{
+	const auto Values = UWorld::InitializationValues().AllowAudioPlayback(false).CreateNavigation(false).CreateAISystem(false);
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false, NAME_None, nullptr, true, ERHIFeatureLevel::Num, &Values);
+	GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+	AKKPreviewActor* Actor = World->SpawnActor<AKKPreviewActor>();
+	if (!Actor) { AddError(TEXT("no preview actor")); return false; }
+
+	auto CountOurs = [World]
+	{
+		int32 Ours = 0, All = 0;
+		for (TActorIterator<APostProcessVolume> It(World); It; ++It)
+		{
+			++All;
+			if (It->ActorHasTag(TEXT("OKStudioPostProcess"))) ++Ours;
+		}
+		return TPair<int32, int32>(Ours, All);
+	};
+
+	TArray<int32> OursPerCall, AllPerCall;
+	for (int32 Call = 1; Call <= 4; ++Call)
+	{
+		Actor->SetupStudioView();
+		const TPair<int32, int32> N = CountOurs();   // TActorIterator skips actors Destroy() has marked
+		OursPerCall.Add(N.Key);
+		AllPerCall.Add(N.Value);
+		TestEqual(FString::Printf(TEXT("one of our post processes after call %d"), Call), N.Key, 1);
+	}
+	// Not "the first equals the last": that passes if it dips and comes back. Every call, against the first.
+	for (int32 Call = 1; Call < AllPerCall.Num(); ++Call)
+		TestEqual(FString::Printf(TEXT("post processes constant at call %d"), Call + 1), AllPerCall[Call], AllPerCall[0]);
+
+	UE_LOG(LogTemp, Display, TEXT("OK studio post process denominator calls=%d ours=%s all=%s valid=%d"),
+		OursPerCall.Num(), *FString::JoinBy(OursPerCall, TEXT(","), [](int32 N) { return FString::FromInt(N); }),
+		*FString::JoinBy(AllPerCall, TEXT(","), [](int32 N) { return FString::FromInt(N); }), HasAnyErrors() ? 0 : 1);
+
+	GEngine->DestroyWorldContext(World);
+	World->DestroyWorld(false);
 	return !HasAnyErrors();
 }
 #endif

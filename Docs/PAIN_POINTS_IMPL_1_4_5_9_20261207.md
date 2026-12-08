@@ -1455,3 +1455,64 @@ log `filter=(none) strength=0.35 posts=2`；**接着载入第二张卡**（C002�
   `grep abdata/studio/filter` 得到 **0**（活性：`abdata/studio/` 425、`abdata` 14063、`.unity3d` 14657），
   读起来正是「这棵树的库里没有这个 bundle」；**而 17/17 解码成功** ⇒ **那个 0 是尺，不是资料**。
   以后不要拿对那个索引的字面 grep 去判一条路径不在。
+
+---
+
+## I.15 那条泄漏（R6，A3 之前的前置，2026-12-08）
+
+### 成因（读出来的）
+`SetupStudioView`（`KKPreviewActor.cpp:13267`）每一次都
+`World->SpawnActor<APostProcessVolume>(...)`（`:13444`）而**从来不销毁上一个**。
+**而上面那个「清场」回圈盖不住它**：`:13293-13309` 只做
+`SetActorHiddenInGame(true)` ＋ `SetActorEnableCollision(false)`，**一个都不 `Destroy`**；
+而 `APostProcessVolume` 没有 primitive 可以藏 ⇒ **藏起来的那几个照样调色**
+（R7 那一趟 `wrote=5 of 5` 就是这个 —— 五个都被写了）。
+`StudioCam` 是同一个函式里**唯一**先 `Destroy()` 再 spawn 的（`:13319-13322`）。
+
+**而理由不是画面**：tonemapper 最多混四张使用者 LUT
+（`PostProcessCombineLUTs.usf:208/212/216/220` 四个槽）⇒ 两个 volume 带**不同**的 LUT 之后
+语义变成未定，第五个以后**连混都进不去**。今天看不见只因为每个 volume 带的设定都一样
+—— **而 A3 正是会让它们开始不一样的那一刀。**
+
+### 修法
+按 **tag**（`OKStudioPostProcess`）先收再 spawn，而且**先收集再销毁**
+（`Destroy()` 会把 actor 从 `TActorIterator` 底下抽走）。
+按 tag 不按成员：这一轮之前已经漏掉的那几个**活得比 actor 重载久**，而成员那时是 null。
+地图自己的 volume **不带那个 tag ⇒ 不碰**（上面那个曝光回圈照旧套在它们身上）。
+
+### 守门就是那个分母
+`OpenKoikatsu.Reader.StudioPostProcessDenominator`：建一个世界、spawn 一个 `AKKPreviewActor`、
+**呼叫 `SetupStudioView()` 四次**（四次，因为量到的增长就是 2→3→4→5），
+每一次都断言**「我们的」那一个恰好 1 个**，并且**每一次**的总数都等于第一次的
+（不是「第一次等于最后一次」—— 那在中间掉下去又回来时会通过）。
+断言「我们的」而不是总数：地图自己的 volume 不是我们的、不可以动，
+而一个总数的断言在我们**销毁了别人的**时候也会通过。
+
+```
+正面  ours=1,1,1,1  all=1,1,1,1  valid=1     {Success}
+反面  把 Destroy 拿掉（`for (...) (void)V;`）⇒ ours=1,2,3,4 all=1,2,3,4 valid=0  {Fail}
+      「Expected 'one of our post processes after call 2' to be 1, but it was 2.」
+      那一臂**编得过**（exit 0、compiled=1、0 个 error）⇒ 它的红是断言的，不是编译器的。
+```
+
+### 真路径上的读数（不是只有自动化）
+读卡器一次启动、依序开 C001～C004：
+`OK studio post process: took down 0 / 1 / 1 / 1, spawned 1`，
+而 `OK display filter set ... wrote=` 整份 log **71 行全部是 `2 of 2`、只有一个相异值**。
+改前（R7 同一把尺）是 `2 of 2` 95 行、`3 of 3` 89 行、`4 of 4` 26 行、`5 of 5` 2 行。
+⇒ **分母在真路径上也变成常数了。**
+
+### 顺手量到的同族，未修，自己一列
+`SetupStudioView` 里有**四个** spawner，**只有一个会先销毁**：
+
+| spawner | 行 | 先销毁？ | 收在哪 |
+|---|---|---|---|
+| `ACameraActor`（StudioCam） | `:13319-13326` | **会** | 成员 `StudioCam` |
+| `APostProcessVolume` | `:13444` | **会了**（这一刀） | tag `OKStudioPostProcess` |
+| `ADirectionalLight` ×3 | `:13455` | 不会 | 只有 key 存进 `StudioKeyLight`（弱指标，旧的直接漏），两盏补光**哪里都没存** |
+| `AActor`（背景 `OKStudioBackdrop`） | `:13478` | 不会 | tag 有人**读**（`:13041`、`OKCardPreviewCapture.cpp:243`）而没有人销毁 |
+
+灯与背景在 `PreserveWorld=false`（开卡那条路）会被那个回圈**藏起来**
+⇒ 画面上没有症状（灯被藏就不亮），而 actor 一直累积；
+**而 `PreserveWorld=true` 那条路（`OKInteractionMode.cpp:580`）连藏都不藏** ⇒ 旧的灯还亮着。
+两者都没量过影响面，所以是一列**潜伏**，不是这一刀。
