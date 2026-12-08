@@ -449,3 +449,103 @@ header 里的 `CAB-` 字串）—— **未读，不拿它当结论**。
 
 **范围**：E 树 `master`（`6e81c6398` 当时）；两座安装的 `abdata` 与 `mods` 为唯读；
 纯读 ＋ 两趟 `--bundle-textures`（EXIT=0），没有建置、没有开卡、没有重建索引。
+
+## (2)(4a)(4b)：两件标签、三份 override 的宣告与贴图层、而帐上「Face Fixes 省略脸贴图」那一句的范围是 KKS
+
+### (2) 两件标签
+
+**「我方三个都读原版」是按构造，而那个构造的两条腿都是量到的** ——
+(i) `override_bundle*` 的 13 个呼叫点里传那三个路径的 **0 个**；
+(ii) 读它们的那几行是 `game_root.join("abdata/chara/…")`（`extract.rs:3062`／`:3065`、
+`shape.rs:1493`、`unity.rs:566`…）。**逐个量的版本需要一个会印「我开了哪个档」的 gamefs 读 log，
+今天没有**（照「先补儀器，再谈分母」—— 而这里不必补，因为那个构造已经封闭）。
+**而 `bo_head_00` 多一个条件**：它**有**呼叫点（`extract.rs:3074`），所以「读原版」还取决于
+`OK_FACE_FIXES` 没设 ⇒ **预设关 ⇒ 预设读原版**，而一趟设了它的量测会得到相反的答案。
+
+**我方读的「原版」是哪一份，逐条路不同**：那几行走 `crate::gamefs::read_source(game_root.join(…))`
+⇒ **带游戏那条路是游戏树磁碟上那一份**；而 OK 卡那条路（`X:/NoGame` ＋ 基础库）
+gamefs 走 **replay**（`oklib.rs:8` 的模组注解逐字：「replaying answers it from the model」；
+进入点 `oklib::ensure_library`）⇒ **是库里录好的那一份**（`sources.okidx`）。
+⇒ **同一行程式在两条路上读的是两个来源**，而那正是它和「67 → 2 ＋ 5」那条库缺口互相牵动的地方：
+库缺一笔 ⇒ OK 卡那条路少那个位元；而带游戏那条路不受它影响。
+
+### (4a) 那三个 archive 的 manifest **什么资产都没宣告** —— 宣告只在档案清单里
+
+逐 archive 读（`<game>` 三个都是 `Koikatsu`）：
+
+| archive | 条目 | manifest 宣告了什么 |
+|---|---|---|
+| `[KK_UncensorSelector][Base] Nude.zipmod` | manifest.xml 2813 B ＋ 两个目录 ＋ **`abdata/chara/oo_base.unity3d` 918 158 B** | guid／name／version 1.1／author DeathWeasel／`<game>`，**＋ 16 组 `<migration>`**（`guidUncensor`→`guidBody`／`guidPenis`／`guidBalls`）；**没有任何 `<body>`／`<oo_base>`／`<asset>` 区段** |
+| `[stinger722][KK]unc outline v1.1.zipmod` | manifest.xml 346 B ＋ **`abdata/chara/mm_base.unity3d` 1 598 405 B** | 只有 guid `[stinger722]unc_outline`／version／author／`<game>`，描述空白 |
+| `[stinger722][KK]Face Fixes v2.0.zipmod` | manifest.xml 400 B ＋ **`abdata/chara/bo_head_00.unity3d` 3 358 025 B** | guid `Face Fixes`／2.0／authors stinger722, Anon11, enimaroah；描述逐字「Face outline fix by stinger722, **mesh fix for lower right eye** by Anon11 and enimaroah」 |
+
+⇒ **派工那一问（「各宣告替换哪些资产路徑」）在这一层没有答案**：Sideloader 的替换是**隐含的**
+（zip 里任何 `abdata/…` 档），而三份**各只 ship 一个 bundle** ⇒ 宣告层给的就是那三个路径本身。
+而「只替换贴图／也替换网格」要看**bundle 内容**，所以这一问落回那个未读的一半。
+
+**贴图层我用既有的尺量到了**（三趟 `--bundle-textures`，EXIT=0）：
+
+- `oo_base` 的 override：**6 张**（`Ramp_Bell` 1024／`gomu_t`／`gomu_n` 131072／`cf_dummy_mc` 4096／
+  `cf_tang_md`／`cf_tang_n` 65536）—— 而**我方生产程式一个都不按名字读**（先前量到 0/8）。
+- `mm_base` 的 override：**10 张**，而其中有**身体那几张**：`cf_body_00_base_n` **1 048 576**（1024²）、
+  `cf_body_00_line` 1 048 576、`cf_body_00_md` 262 144、`cm_body_00_md` 262 144、
+  `cm_body_00_n` 1 048 576、`cf_face_00_mp` 1 048 576、`cf_body_01_ml` 262 144、
+  `cf_body_01_mp` 1 048 576、`liquid01_t`／`liquid01_n` 262 144。
+  按名字读到的：`cm_body_00_n` 2 笔（`extract.rs:366`、`pose.rs:846`）；
+  `cf_body_00_base_n`／`cf_body_00_md`／`cm_body_00_md` **只在 `tests.rs` 命中**（生产程式不按名字读它们
+  ⇒ 有界的尾巴：它们仍可能由材质按参照到我们手上）。
+- `bo_head_00` 的 override（**KK 那一份**）：**18 张**，含 **`cf_face_00_t` 1 048 576 与
+  `cf_face_00_t_low` 1 048 576**、`cw_t_sirome` 262 144、`cf_namida_00_t`、`cf_t_tooth_00`、
+  `cf_face_00_ml`／`_md2`、`Ramp_StateLine60`、`blue180`、`liquid01_*`、`cf_tang_*`、`cf_dummy_mc`。
+  按名字读到的：**`cf_face_00_t` 22 笔**（`extract.rs:1310/3147/3166`、`face_create_source.rs:18`…）、
+  `cw_t_sirome` 7 笔（`head_body.rs:498`、`session.rs:7613-7615`）。
+
+**而「有没有也替换网格」这把尺答不了，而我原本想用的那个量级论证按构造不成立**：
+bundle 是压缩的 —— `mm_base` 的 override 里贴图的 raw 量约 **6 400 KiB**，而档案只有 **1 561 KiB**
+⇒ 「贴图占满了整个档 ⇒ 只有贴图」这个推法在这里直接死（照「量测的解析失败绝对不能产生一个
+通过的值」的同一个分寸，一个按构造不成立的论证不要拿来当结论）。
+Face Fixes 的 description 自己写着 mesh fix ⇒ **线索，不是证据**（它是一个人写的字串）。
+
+### 而 (4a) 的红利：帐上「Face Fixes 省略 `cf_face_00_t`」那一句的范围是 **KKS**，而参考那一代**有**它
+
+`extract.rs:3144-3155` 的注解逐字写着两件：
+「`[DeathWeasel][KKS] Face Fixes` overrides chara/bo_head_00.unity3d and **is what the game actually
+loads**」、「Its bundle **omits cf_face_00_t/_mc**, so the custom face texture keeps using the vanilla
+bundle's textures」，以及那个决定的理由：「its meshes ship **changed UVs** and its detail maps are not
+provided, so rendering the override against the vanilla textures (which this pipeline uses) is worse
+than the vanilla meshes. **Keep vanilla** until the override's own textures + cf_m_face shader can be
+reproduced.」
+
+两份各量一次（同一把尺、同一个指令）：
+
+| 那一份 | 贴图数 | `cf_face_00_t` | `cf_face_00_t_low` | 独有的 |
+|---|---:|---|---|---|
+| **KKS** `[DeathWeasel][KKS] Face Fixes v2.0`（2 851 568 B） | 14 | **没有** | **没有** | `cf_face_00_md` 1024²、`idol_khohoaka` 1024²、`blue128` |
+| **KK** `[stinger722][KK]Face Fixes v2.0`（3 358 025 B，**不同作者、guid `Face Fixes`**） | 18 | **有**（1024²） | **有**（1024²） | `cf_face_00_t`／`_t_low`、`blue180`、`cf_face_00_mp` 那一族 |
+
+⇒ **那一句注解在 KKS 上成立（控制过了），而在参考那一代上不成立** ——
+「override 自己的贴图没提供」正是「keep vanilla」那个决定的依据，
+而 **KK 那一份提供了脸的主贴图** ⇒ 那个决定在 KK 卡这条线上**要重读**（照「一句写进帐上而没有
+范围的结论，会在它的族群之外被当成普遍规则」，而这里缺的范围是**那个 archive 的代**）。
+而今天两代都一样不套（`OK_FACE_FIXES` 预设关）⇒ 参考画 Face Fixes 的头（修过的眼睛网格、
+脸的描边、**而在 KK 上还有它自己的脸贴图**），我方画原版的头。
+
+### 对派工第 3 点的一个限定：那个上界是**身体**那两槽的，脸那一格不在它里面
+
+「`_MainTex` ≤0.27、`_NormalMap` ≤0.0020 ⇒ 那个 override 不可能在改这两张」成立**对身体**；
+而 `bo_head_00` 的 override 改的是**脸**那一族（`cf_face_00_t` 我方按名字读、22 个落点），
+**而脸那一格另有一列开着的偏差** ⇒ 身体那个上界对它什么都没说。
+两件分开写：**身体** ⇒ 效果限在网格／shape key／配方指派／没比过的槽（照派工）；
+**脸** ⇒ 多一个具名的贴图层未匹配输入（只在 KK 那一代）。
+
+### (4b) 顶点数：**这棵树上做不了，两端都在 B 线那一侧**
+
+我方的 `o_body_a nv=9048` 是 **B 线**用 `OK_UVSEAM` 在 c01 上量的（不是这棵树的读数），
+而参考那侧的 `parts.tsv` **不在这台机器上**（`E:\OpenKoikatsu\Saved` 底下 `parts.tsv` **0 个**、
+`*UVSEAM*` **0 个**）；而我也产不出我方那一端：**那 12 张 KK 卡不在这台机器上**，
+连参考那座 KK 安装的 `UserData\chara`（与 `chara\female`）里 **png 都是 0 个**
+⇒ 照「派一个量之前，先问那份资料在哪一棵树」，(4b) 要 B 线做。
+
+**范围**：E 树 `master`（`0c3dec409` 当时）；两座安装的 `mods`／`abdata`／`UserData` 唯读；
+五趟 `ok-extract --bundle-textures`（EXIT=0，`RAYON_NUM_THREADS=8`）；
+纯读，没有建置、没有开卡、没有重建索引。
