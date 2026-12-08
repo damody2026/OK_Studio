@@ -384,3 +384,68 @@ KKS `D:\KoikatuSunshinezz\abdata` **1106** 个（两份不同的清单，不是�
 **范围**：E 树 `master`（`274e4f393` 当时）；两座安装的 `abdata` 为唯读递归列举；
 库是 `Content/IndependentResources/base_v1`（`oklib.json` ＝ `{"format":"oklib","game":"kks","version":2}`）。
 纯读，没有建置、没有开卡、没有重建索引。
+
+## (1) 已经答了（`274e4f393`），而照它自己的二分那一列降级成潜伏 —— **而参考那一侧把那一列换了身分**
+
+派工说「(1) 还没回报」—— 它在 `274e4f393` 的读数 ①：**我方开卡对 `oo_base.unity3d` 的 override
+一个呼叫点都没有**（13 个 `override_bundle*` 呼叫点逐个列出，没有一个传它；读 `oo_base` 的十几处
+一律是磁碟路径；活性是**同一个档** `extract.rs:3074` 对 `bo_head_00` 有一个），
+而 `<game>` 那一维无从谈起**因为那条路不存在** ⇒ 落在它二分的第二支
+（「我方根本不走那个 override」）⇒ **那一列降级成潜伏、诊断不必按原目标做**。
+
+### 潜伏那一列的分母（这座 KKS 安装）
+
+`D:\KoikatuSunshinezz\mods\.ok_override_index.tsv` **22 702 列**，
+而其中**覆写原版路径的只有 25 列**（对 1106 个原版 `.unity3d` 取交集；其余 22 677 列是 mod
+自己的名字）。那 25 列里**两个是 base bundle**，而它们正是我方从磁碟读的那两个：
+`chara/oo_base.unity3d`（`extract.rs:3062`，永远磁碟）与 `chara/bo_head_00.unity3d`
+（`extract.rs:3074` 有 override 呼叫点，**而它在 `OK_FACE_FIXES` 底下、预设关**）。
+剩下 23 列是 `mt_*`／`co_*`／`thumb/*` 那一族，而它们的消费者（`catalog_textures.rs:593`、
+`clothes_texture.rs:35/57/98`、`face_texture.rs:69/107/171`）**确实**会问 override
+—— **这一句是读碼，不是量到的**（逐路径哪一个消费者读它没有逐个验）。
+
+### 而真正碰主线的那一读：**参考那一座 KK 安装上，同样三个人物 bundle 被覆写，而我方三个都不套**
+
+`F:\Koikatsu\Koikatsu1\Koikatu\mods\.ok_override_index.tsv` **978 列**，
+覆写原版路径的 **16 列**（对 1954 个 KK 原版 `.unity3d`）—— **而 16 里有 13 是地图与 h 场景**
+（`[katarsys][KK]kPlug Maps v3`：`h/common/8x_00`、`map/list/mapinfo`、`map/scene/*`、
+`map/thumbnail`）⇒ **碰到人物的只有 3 个**，而三个 archive 的 manifest 都宣告 `<game>=Koikatsu`
+（⇒ Sideloader 在那座安装上会载入它们）：
+
+| 原版路径 | 覆写它的 archive | manifest guid ／ 版本 | 那一笔 entry |
+|---|---|---|---|
+| `abdata/chara/oo_base.unity3d` | `KK_-ExclusivesAndUncensors\KK Uncensors\[KK_UncensorSelector][Base] Nude.zipmod` | `KK_UncensorSelector.Base` ／ 1.1 | 918 158 B |
+| `abdata/chara/mm_base.unity3d` | `KK_-ExclusivesAndUncensors\KK Exclusives\[stinger722][KK]unc outline v1.1.zipmod` | `[stinger722]unc_outline` ／ 1.0 | 1 598 405 B |
+| `abdata/chara/bo_head_00.unity3d` | `KK_-ExclusivesAndUncensors\KK Exclusives\[stinger722][KK]Face Fixes v2.0.zipmod` | `Face Fixes` ／ 2.0 | 3 358 025 B |
+
+而我方那三条路：`oo_base` 磁碟（`extract.rs:3062`）、**`mm_base` 磁碟**
+（`extract.rs:3065` 的 `gamefs::read_source`，而 `:3063-3064` 的注解写明那一份带的是
+**身体的 draw material**：`ChaControl.InitBaseCustomTextureBody`）、
+`bo_head_00` 只在 `OK_FACE_FIXES` 底下（预设关，而它带的是**脸的网格／骨架／shape 动画**）
+⇒ **三个具名的未匹配输入，而它们在 bundle 层** —— 不在 uniform／贴图／keyword／变体／pass 数／
+render state 那六类里（那六类都是材质层）。
+而照 Sideloader 的逐物件语义，那个差是「**原版** 对 **原版 ＋ 那三个 archive 里有的那几个物件**」。
+
+（**范围**：这座 KK 安装的 `mods/` 底下有 `.ok_override_index.tsv` ⇒ 有人拿 ok-extract 指过它；
+而「B 线的参考图就是在这座安装上拍的」**我没有独立读到**，那一句要 B 线或协调者确认。）
+
+### 而 KK／KKS 那一对**按构造不是主线那个差** —— 而「长度相等」差点让我把它当成同一份
+
+参考那一侧用的那个 override 是**第三份 bundle**：
+它的 `oo_base` entry **918 158 B，和这座 KKS 安装里 KK-only 那一份逐字同长**，
+**而 sha256 不同** —— `FBB72EF5…`（参考）对 `4B55B7C9…`（KKS 安装里的 KK 版）
+⇒ 照「一个用长度相等挑出来的正控，可能只是长度相等」，这里它当场咬人。
+而两份的**贴图清单逐行相同**（6 张、px 逐个相同：`Ramp_Bell` 1024／`gomu_t` 131072／
+`gomu_n` 131072／`cf_dummy_mc` 4096／`cf_tang_md` 65536／`cf_tang_n` 65536，两趟 EXIT=0）
+⇒ **内容层对得上，而位元不同**；候选是 CAB 名（`BundleManager.cs:21-39 RandomizeCAB` 会改写
+header 里的 `CAB-` 字串）—— **未读，不拿它当结论**。
+对照第三角：KK 的**原版** `oo_base` 是 **35 110 210 B**（`F345D16D…`）⇒ override 是一个
+小的逐物件补丁，不是整包替换（和 `Sideloader.cs:837` 那个挂钩的语义一致）。
+
+⇒ **那条 15 行诊断的目标因此换了**：不是比这座 KKS 安装的那两份（它们对主线按构造不相干），
+而是比 **KK 原版 `oo_base`（35 110 210 B）对参考那座安装的 918 158 B override**，
+而**同一个形状在 `mm_base` 与 `bo_head_00` 上各一个** ⇒ 三个 bundle，不是一个。
+所以我**没有落它**：放行的条件是 (1) 先答，而 (1) 的答案把它的目标换掉了 ⇒ 新目标要它裁。
+
+**范围**：E 树 `master`（`6e81c6398` 当时）；两座安装的 `abdata` 与 `mods` 为唯读；
+纯读 ＋ 两趟 `--bundle-textures`（EXIT=0），没有建置、没有开卡、没有重建索引。
