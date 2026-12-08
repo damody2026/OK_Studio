@@ -19758,3 +19758,38 @@ B 線（時間窗：KK CharaStudio 5～10 分鐘，不占 Unreal slot；跑前�
 
 ### (R6) 撞檔與驗證
 那一刀的落點是 `KKRuntimeSharedMaterial.cpp`／`KKUTSProgram.inl`（**共用程式**）⇒ 整條驗證行（`cargo check --release` ＋ `--no-default-features` ＋ `OpenKoikatsu` Development ＋ `OpenKoikatsuEditor`，**至少一趟 debug**），而 A 線已被告知不碰這兩個檔。
+
+## 一之三百八十二　跨代同名那張表落了（`820599316`，5 行、5/5 索引那側是 KKS）—— **而第 2 行覆寫的是原版的 `oo_base.unity3d` ⇒ 它的歧義碰到每一張卡的 base**；而「19 個判不出來」形狀一模一樣
+
+A 線（`820599316`、`e18750cd5`，E 樹本地未推）。e-painpoints（五條反面臂全部跑過、讀了輸出）。
+
+### (R1) 我差點記下第五次重複派工，而那是誤讀
+A 線回「那張表**上一輪就落完了**」，而 `git log` 的順序是 **`696b71ebb`（我派工）→ `dbdfb244f` → `820599316`** ⇒ **它落在派工之後**，是照派工做的。
+⇒ 已進 AGENTS：**帳本永遠落後子線一輪**（子線先落 commit、才落我帳本的散文 ⇒ 散文搜尋在「它剛做完」那個窗口上按構造有盲區，`git log --oneline -15` 一次涵蓋它）；**而「上一輪就做完了」是相對於它收到的那則訊息，不是相對於我派工的那一刻** ⇒ 兩個方向都用 commit 順序核，而後者防的是**一個假的自我批評**（一條記錯的「我又重派了」會讓下一輪的派工過度保守）。
+
+### (R2) 那張表（結束條件達成）
+分母自己對帳：55 個 archive 的 package guid 去重 **51 ＝ 26 索引裡一列都沒有 ＋ 25 也被某個在索引裡的 archive 宣告**（工具自己斷言三數相加）；25 逐個分桶 **5（跨代同名）＋1（同一代幾個 archive）＋19（`<game>` 判不出來）＋0 ＝ 25** ✓。掃描範圍：`D:\KoikatuSunshinezz\mods` **7351 個 zipmod／7350 份 manifest 讀到／zip 開啟失敗 0**；索引那側是 `mods_index.db` 的 7296 個 archive 相對路徑。
+**5/5 的 `in_index` 全部落在 KKS-only 那一份，KK-only 一個都不在。**
+1. `balls.color_match`（部件 guid 0）— 同一個 bundle 路徑逐字相同，222,022 B 對 539,849 B
+2. **`KK_UncensorSelector.Base`（部件 guid 0）— `abdata/chara/oo_base.unity3d`，921,531 B 對 1,174,602 B ⚠ 覆寫的是原版的那一個名字 ⇒ 歧義碰到每一張卡的 base**
+3. `ucs.evaan_musclebody` — 4 個部件 guid 兩代逐字相同；歧義的是那 4 個同名 bundle，KKS 多出的 2 個不歧義
+4. `uncensor.SoS`（部件 guid `SoS`）— 同路徑同檔名，1,138,848 B 對 976,993 B
+5. `xukmi.Shaders.VanillaPlus` — **3 個 archive**，而其中一份住在 `…KK_MaterialEditor` 底下卻宣告 KKS ⇒ **按資料夾判代在這一行會判錯**（「一個像代的前綴不是代的標記」）；而 12 個資料夾全部住在這一座 KKS 安裝的 `mods/` 底下 ⇒ **「哪棵樹」在這裡分不開任何一對，分得開的只有 `<game>`**
+**控制**：帳上 18115-18118 獨立點名過三對（EV_MuscleBody／UncensorSelector Base／SoS），三對都落在 cross-generation 那一桶；18121-18125 的 `SAC.ucspack`＝`both`、`HarvexARC.MatCapShader`＝兩份都不宣告也逐字落在「判不出來」那一桶 ⇒ 五個桶沒有折成一個。
+
+### (R3) 而「19 個判不出來」不是「19 個沒事」
+它們**每一個也是兩個 archive 宣告同一個 package guid、而且只有其中一個在索引裡**，形狀和那 5 個一模一樣 —— 只是 `<game>` 在它們身上是空的（這把尺的分母 **875/7351 ＝ 11.9%**）⇒ 自己一列：**那一維在 11.9% 的 zipmod 上是空的，所以「補 `<game>` 那一欄」只關得掉 5，關不掉 19。**
+
+### (R4) 第 2 行直接碰主線，而它不需要卡片的 resolve
+`oo_base.unity3d` 是**原版的**名字 ⇒ 那個 override 對**每一張**卡生效，與卡片有沒有點名那個 package 無關。而參考那一側跑在 **KK 安裝**上（KK 的 Base override 存在）、我方這一側索引裡只有 **KKS** 那一份
+⇒ **我方與參考在那個 bundle 上拿到的是不同的位元（921,531 B 對 1,174,602 B）**，而它**不在 uniform／貼圖／keyword／變體／pass／render state 任何一類裡**（那是 bundle 層，不是材質層）⇒ 它是一個**新的未匹配輸入**，而且照「換代替換」那條它**不是結案條件允許的排除項**。
+⇒ 派 A 線三件純讀（E 樹，兩份 zipmod 都在這座安裝的 `mods/` 底下）：
+1. 我方開卡時那個 override **實際套不套用**（哪一行、`<game>` 有沒有閘）；
+2. 兩份 `oo_base.unity3d` 在**我們消費的那幾樣**上差什麼（bundle 內物件名、身體網格頂點數、貼圖清單）；
+3. 若差的是身體網格或它的法線 ⇒ **登記方向**，而那和 D1 的尺（逐部件亮度偏移）對不對得上要先算，不要先拍。
+⇒ B 線那半（12 張的 resolve 對那 5 個）**只對第 1、3、4、5 行需要**，排在它的逐指令比之後。
+
+### (R5) e-painpoints
+五條反面臂全部跑過**並讀了輸出**，各自 `EXIT=101`、各自的訊息；注解裡那句**未經執行的「臂跑過了」已就地換成實際印出來的那幾句** ⇒ 照「一條只被寫下來、沒有被讀過輸出的臂，和一條訊息自相矛盾的臂長得一模一樣」。`cargo check --release --lib --tests` 與 `--no-default-features` 都 0。
+**而它自己抓到一個錯**：那三個具名測試只 `1 passed` —— 另外兩條住在 `appearance::accessory_ops::tests::`，它給的是 `appearance::tests::` ⇒ **那兩個名字按構造一條都選不到** ⇒ 這是「一道具名守門印的 `passed=N`，非零也可能小於滤器數 ⇒ 斷言 `passed == 預期條數`」那一條的**第二次付錢**，而這一次抓到它的是它自己。
+⇒ 要它用更正後的路徑重跑並報 **`passed=3`**；而那個數字要寫進驗證行，不要只寫「三道守門綠」。
