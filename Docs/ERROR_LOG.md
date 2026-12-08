@@ -21459,3 +21459,28 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 ② KKUTS 卡上，我方原生外壳的 `_OutlineAdjust`、`_Farthest_Distance`、`_Nearest_Distance`、`_Offset_Z` 和参考对照（参考侧后三个没读）；
 ③ 遮罩外那一圈（3.5k～5.2k px）在参考侧在不在、有多宽，自成一列；
 ④ c11、c12 在 OlBodyOff1209 那一趟失败（只列）。
+
+## 264-94（2026-12-09，F 树，f-yvonne）：我方 KKUTS 身体根本没有描边外壳——`shader_kind=0` 不过 `bSkinOutline` 那道闸；更正 264-93／R24-① 的「建了、也画了」——协调者 R26 ②③
+
+**更正**：264-93 与 R24-① 写的「KKUTS 身体的描边实例 9/9 张卡都建了、也画了」**后半句是错的**。`OK_OUTLINE_DUMP` 印的是材质实例建立的那一刻（`KKRuntimeSharedMaterial.cpp:483`），不是有组件在画它。
+**读法**：OlUniforms1209 这一趟（c01／c07／c09／c12，`OK_OUTLINE_DUMP=1`）跑了 `ok.Mat list`，并对 `Outline` 过滤 show 了 `_linewidthG`、`_OutlineAdjust`、`_Farthest_Distance`、`_Nearest_Distance`、`_Offset_Z`、`__OK_OutlineApprox`。
+- **c07（ForgeSkin，正控）**：身体外壳 `SkinOutline_0` 挂着 `MID_M_ForgeSkin_Outline_0/1` ⇒ 这份清单抓得到身体外壳。
+- **c01／c09／c12（KKUTS）**：所有组件上**没有任何非 Flat 的 `MID_M_KKUTS_Outline_*`**（描边 MID 共 28／21／29 个，全是头发、道具、脸）。同一趟 log 里 `OK outline instance o_body_a … M_KKUTS_Outline` 出现了 13 次 ⇒ **实例建了，没有组件挂它**。
+- KKUTS 卡上唯一的 KKUTS 外壳是 `SkinOutline_1`（`M_KKUTS_Outline_Flat`），也就是部件 1＝`cf_O_face`。
+
+**成因（读码）**：
+- 外壳的闸是 `bSkinOutline = ShaderKind == 5 || ShaderKind == 7`（`KKPreviewActor.cpp:7102`、`:7171`；身体有 morph，所以走 Mouth 那条路）。
+- `shader_kind` 在 `Tools/ok-extract/src/session.rs:1237-1268` 按 shader 名决定，身体只有两种情况能拿到 5 或 7：shader 名是 `main_skin`，或者 shader 名为空而角色是 body。卡片明写 KKUTS 的身体两样都不是 ⇒ 落到 0。
+- 脸走 `cf_O_face`＋材质名 `cf_m_face_00` 那一支 ⇒ 5 ⇒ 有外壳。
+- OKSEEN 读数（TexSeen1209）：c01 身体 `shader_kind=0`、脸 5；c07 身体 7。
+
+**于是 R25／R26 那条二分换了样子**：
+- 「我方 KKUTS 卡的 `_linewidthG`」问的是身体外壳，**而那个外壳不存在**，所以两支都不适用。
+- c12 那个「天然对照」（同宽度 0.302564、遮罩内只有 626 px）比的是一个不画的实例的记账值 ⇒ **作废**。
+- 「KKUTS 描边落在遮罩外」也要改写：遮罩外那 3.5k～5.2k px 是**脸、头发、衣服的描边**，身体在我方根本没有一圈。
+- 参考侧 c01 的 KKUTS 有 OUTLINE pass（264-93），`_OutlineAdjust`=1.5 ⇒ **参考有一圈身体描边，我方没有** ⇒ KKUTS 过渡带的正号（+2.35～+18.05，我方偏亮）在机制上对得上。**这一句是登记，没有量**：要量参考 KKUTS 身体那一圈在不在遮罩内，或者给我方加上外壳之后过渡带往哪个方向走。
+- 我方其余的 KKUTS 外壳（脸）：`_linewidthG` 0.302564；`_OutlineAdjust` c01／c09 是 2.0、c12 是 3.0；`_Farthest_Distance` 100、`_Nearest_Distance` 0.5、`_Offset_Z` 0、`__OK_OutlineApprox` 0。**这些是脸的值，参考侧的脸没读，不能拿来比。**
+
+**R26 ③ forward blend（纯读）**：`KKRuntimeSharedMaterial.cpp:691`（`OKRuntimeSharedMaterialTranslucent`）与 `:727`（`OKRuntimeSharedMaterialBlendMode`）里，ForgeSkin 与 KKUTS 都落到 `BLEND_Masked`（不透明写入加二值 alpha 裁切）。参考侧 main_skin FORWARD 是 `One OneMinusSrcAlpha`、KKUTS 是 `One Zero`。KKUTS 两侧在通过裁切的像素上等价；main_skin 只在参考输出 alpha<1 的像素上不同，而参考有没有输出 alpha<1 **没读**，只列。
+
+**没做**：给 KKUTS 身体补外壳（`session.rs` 的 `shader_kind` 闸或外壳那道闸）——等协调者裁决；那一刀改 `Tools/ok-extract`，两个 UE 目标都要建。
