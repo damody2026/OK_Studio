@@ -18210,3 +18210,41 @@ KKS 兄弟 ⇒ 这正是第四类的土壤：**同一个 GUID、两份位元、�
 ⇒ 而那两张清单现在仍有**两份**（`manifest_games_allow` 与 `accessories.rs:675` 的 `ours`）：
 `me_shader_game_loads` 那一份只有 KKS 那半边、而且它同一行还在算 `skipped`
 ⇒ **没有并进来**，而那是一条有界的残余：它少了任何拼法的症状是「这个 shader 注册被跳过」。
+
+## 2026-12-08 两代清单把那四格从「换」翻成「不换」—— 而 `HairPlusTess` 关了两道，`Az/...` 只关了一道，差别就是一个 `starts_with("xukmi/")`
+
+纯读（E 树，`accessories.rs`，行号是今天的）。问的是：带两代清单之后，在一个**那支 shader 的包
+根本不存在**的安装上（B 线量到的那台 KK：86 个 manifest 没有一个宣告 `Az/...`，
+`[xukmi][KK] Vanilla Plus v1.3.1` 宣告 15 支而**没有** `HairPlusTess`），
+`me_shader_registration_now` 落到 `tree` 出口答什么。
+
+**逐个出口（两支一样）**：`memo-hit`（标签在呼叫前设，命中就留着它）→ 清单**解析得到**
+（KK 那份 23 条，全是 `Shader Forge/*`）⇒ 既不是 `no-list` 也不是 `in-list` →
+`is_kkuss_shader`／`is_kkuts_shader` 都是**完全相等**的列举（`lib.rs:291`／`:320`）⇒ 不中 →
+`:553` 的 `xukmi-standin` 要「`xukmi/` 开头 **且**（family 含 `main_item_studio` **或**
+`xukmi_forge_stand_in` 非 None）」，而 `shader_family("xukmi/HairPlusTess")` ＝
+**`shader forge/hair_plus_tess`**（`lib.rs:259-269`：`HairPlusTess` 小写后以 `tess` 结尾、
+**不触发剥 `plus`** 那一支），`xukmi_forge_stand_in` 只认 `main_alpha`／`main_opaque` ⇒ **None**
+⇒ 不中 → `ME_SHADER_HELD` 空 ⇒ 不中 → `card-answer`／`unanswered` 只在有卡片答案表时问
+（录制开卡没有）⇒ **`why=tree`** → `me_shader_registration_in_tree`：
+`me_shader_game_loads` 找不到任何 archive 注册这个名字 ⇒ `regs.is_empty()` ⇒ **回 `None`**
+⇒ `== Some(false)` 为假 ⇒ **不走 `tree-game-loads-false`** → manifest 回圈找不到
+`Name="<shader>"` → **`why=tree-no-usable-registration`** ⇒ **`(false, None)`**。
+
+⇒ **两支都答「不换」** ⇒ **那四格（c05／c11 眼线 `Az/StandardAlphaAlt`、c03 牙／犬齿
+`xukmi/HairPlusTess`）整合之后对得上参考**，而**对上的理由正是那份两代清单**：
+在它之前 KK 根拿不到清单 ⇒ 走 `no-list` 那个「接受任何名字」的出口 ⇒ **换**；
+有了它 ⇒ 落到 `tree` ⇒ **不换**。（重复呼叫印 `tree-cached`。）
+
+**而两支的余量不一样，这是这一读真正的产出**：`:623-625` 的 `usable` 对
+**`xukmi/*` 除了 `MainItemPlus` 一律 `false`** ⇒ `xukmi/HairPlusTess` **关了两道**
+（没有注册，而且就算有注册也会被这一行拒掉）；
+而 `Az/StandardAlphaAlt` 不是 `xukmi/` 开头 ⇒ 走 `shader_bundle_has_legacy_dxbc`
+⇒ **在一个真的注册了 `Az/...` 而且带 legacy DXBC 的安装上，它会走 `tree-usable` ⇒ `(true, …)` ⇒ 换**
+⇒ 那是 12-02 那一刀同一个形状（写一个我们不一定画得出来的名字），**只关了一道**。
+而**这棵树上 `[Acezen][KKS] Az.Shader.*` 是装着的**（同日的 `<game>` 那一读）
+⇒ 「它有没有一个 MaterialEditor manifest 区段注册 `Az/...`」**我没读** ⇒ 那一格是开着的，
+分母就是这棵树；而 B 线那台 KK 上那个包不存在，所以**那四格的结论不受它影响**。
+
+⇒ 所以这一问的答案要分两句写：**在包不存在的安装上，不换（量到的，逐出口读出来）**；
+**而 `Az/...` 这一族在包存在的安装上会不会换，没读** —— 两句合成一句会把一条潜伏说没了。
