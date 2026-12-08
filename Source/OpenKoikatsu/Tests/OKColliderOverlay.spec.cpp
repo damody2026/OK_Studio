@@ -16,10 +16,12 @@ FString Row(const TCHAR* Group, int64 Transform, const TCHAR* Bone, const FVecto
 {
 	return FString::Printf(TEXT("{\"group\":\"%s\",\"bone\":\"%s\",\"transform\":%lld,")
 		TEXT("\"center\":[%.9g,%.9g,%.9g],\"radius\":%.9g,\"height\":%.9g,\"direction\":%d,\"inside\":%s,")
-		TEXT("\"world\":[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],\"scale_z\":1,")
+		TEXT("\"world\":[[1,0,0,%.9g],[0,1,0,%.9g],[0,0,1,%.9g],[0,0,0,1]],\"scale_z\":1,")
 		TEXT("\"a\":[%.9g,%.9g,%.9g],\"b\":[%.9g,%.9g,%.9g],\"draw_radius\":%.9g,\"sphere\":%s}"),
 		Group, Bone, (long long)Transform, Center.X, Center.Y, Center.Z, Radius, Height, Direction,
-		bInside ? TEXT("true") : TEXT("false"), A.X, A.Y, A.Z, B.X, B.Y, B.Z, DrawRadius,
+		bInside ? TEXT("true") : TEXT("false"),
+		A.X, A.Y, A.Z,   // world: the bone's own origin, which here is a
+		A.X, A.Y, A.Z, B.X, B.Y, B.Z, DrawRadius,
 		bSphere ? TEXT("true") : TEXT("false"));
 }
 
@@ -123,6 +125,11 @@ bool FOKColliderOverlayTest::RunTest(const FString&)
 	// The radius goes through the same transform: metres become centimetres there too.
 	TestEqual(TEXT("the radius is carried by the same transform"), Head->Spheres[0].Radius, 10.0, 0.01);
 	TestEqual(TEXT("Outside is the gizmo's yellow"), Head->Color(), FLinearColor(1.f, 1.f, 0.f));
+	// UnityBone comes out of the row's world matrix (its translation column), not out of a/b: it is the one
+	// quantity the posed skeleton also has, and a calibration that compares the sphere centre instead has
+	// the authored center offset inside it (the floor collider's is 100 m by design).
+	TestEqual(TEXT("the bone origin is read from the world matrix"), Head->UnityA, Head->UnityBone);
+	TestTrue(TEXT("and it is not left at zero"), Head->UnityBone.Length() > 0.1);
 
 	const FKKColliderShape* Berry = Overlay.Shapes.FindByPredicate(
 		[](const FKKColliderShape& S) { return S.Bone == TEXT("cf_hit_berry"); });

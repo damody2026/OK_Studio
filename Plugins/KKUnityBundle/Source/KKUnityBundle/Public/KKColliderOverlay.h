@@ -5,6 +5,11 @@
 // (pain point 5, "collisions have no visualisation"). The shape comes from FOkSession::BodyCollidersJson,
 // which hands over the capsule the solver itself collides against -- so this file never computes geometry
 // of its own, and the overlay cannot drift away from the collision.
+//
+// A development tool, not a product feature: the drawing lives behind ENABLE_DRAW_DEBUG, which is 0 in
+// Shipping and in Test. There the cvar is still accepted and nothing is ever drawn -- so "the overlay does
+// nothing in the package" is the build, not a defect, and no packaged smoke may assert the overlay (that
+// gate would be green in the checkout and red in the package forever).
 
 /** One wire sphere, in world space. The original's gizmo draws one or two of these per collider; it never
  *  draws a capsule's outline (DynamicBoneCollider.cs:186-226, KK), so neither do we. */
@@ -21,6 +26,14 @@ struct FKKColliderShape
 	FString Group;
 	FString Bone;
 	TArray<FKKColliderSphere, TInlineAllocator<2>> Spheres;
+	/** The first centre before any of it: the row's `a`, in her Unity space. Kept so a calibration can ask
+	 *  the same question with the Unity->UE conversion left out, which is that comparison's negative control. */
+	FVector UnityA = FVector::ZeroVector;
+	/** Her bone's own origin in that space (the row's world matrix translation). The sphere centre is that
+	 *  plus an authored offset, and the floor collider's offset is 100 m by design -- so a calibration that
+	 *  compares the *centre* against the bone has the authored offset inside it and reads like a failure.
+	 *  This is the quantity both paths actually share. */
+	FVector UnityBone = FVector::ZeroVector;
 	bool bInside = false;
 	FLinearColor Color() const { return bInside ? FLinearColor(1.f, 0.f, 1.f) : FLinearColor(1.f, 1.f, 0.f); }
 };

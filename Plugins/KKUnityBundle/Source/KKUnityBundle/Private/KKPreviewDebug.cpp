@@ -1,5 +1,7 @@
 #include "KKPreviewDebug.h"
 #include "KKPreviewActor.h"
+#include "KKColliderOverlay.h"
+#include "Components/PoseableMeshComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "ProceduralMeshComponent.h"
 #include "Materials/MaterialInterface.h"
@@ -295,6 +297,75 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKDynamicChainsCommand(T
 // asset says -0.765" is not "the shader gets -0.765"). Per texture parameter: the object's unique id (two parameters
 // bound to one object print the same uid), size, SRGB, compression, and the FNV-1a of mip 0's bytes when the CPU copy
 // is still resident -- "cpu=gone" when it is not, never a made-up value.
+// Whether what the collider overlay draws is where that collider actually is. The two numbers come down
+// two independent paths that meet only in world space: the overlay's (the collider's a/b in her Unity space
+// -> UnityToActorLocal -> the actor transform) and the body's posed skeleton (UPoseableMeshComponent's own
+// world transform for that bone, which never sees that conversion). A per-collider delta between them is
+// the calibration; d_raw on the same line is the free negative control -- the same comparison with the
+// Unity->UE conversion left out, which must be metres off. Nothing is read from pixels.
+static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKCollidersCommand(TEXT("ok.Debug.Colliders"),
+	TEXT("ok.Debug.Colliders: each character's posed colliders as the overlay draws them -- group, bone, the drawn world centre, and against the body skeleton's own world position of that bone (d_cm), plus d_raw_cm for the same comparison without the Unity->UE conversion."),
+	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>&, UWorld* World, FOutputDevice& Ar)
+	{
+		int32 Actors = 0;
+		for (TObjectIterator<AKKPreviewActor> It; It; ++It)
+		{
+			if (It->HasAnyFlags(RF_ClassDefaultObject) || (World && It->GetWorld() != World) || !It->Session.IsOpen()) continue;
+			++Actors;
+			FKKColliderOverlay Overlay;
+			FString Error;
+			if (!KKParseColliderOverlay(It->Session.BodyCollidersJson(), It->GetActorTransform(), Overlay, Error))
+			{ Ar.Logf(TEXT("OK colliders actor=%s FAILED: %s"), *It->GetName(), *Error); continue; }
+			Ar.Logf(TEXT("%s actor=%s"), *Overlay.CountLine(), *It->GetName());
+			for (const FString& Line : Overlay.Dropped) Ar.Logf(TEXT("  not drawn: %s"), *Line);
+			const UPoseableMeshComponent* Body = It->BodySkel;
+			int32 Compared = 0, NoBone = 0, Worst = 0, RawAtOrigin = 0;
+			double WorstDelta = 0.0, WorstRaw = TNumericLimits<double>::Max();
+			for (int32 I = 0; I < Overlay.Shapes.Num(); ++I)
+			{
+				const FKKColliderShape& Shape = Overlay.Shapes[I];
+				const FVector Drawn = Shape.Spheres[0].Center;
+				// A collider hangs on a cf_hit_* node, which is collision-only on many cards and then is not
+				// a bone of the drawn mesh at all. Those say so instead of being left out of the count.
+				const int32 Bone = Body && !Shape.Bone.IsEmpty() ? Body->GetBoneIndex(FName(*Shape.Bone)) : INDEX_NONE;
+				if (Bone == INDEX_NONE)
+				{
+					++NoBone;
+					Ar.Logf(TEXT("  %s %s drawn=(%.2f, %.2f, %.2f) r=%.2f spheres=%d no_ue_bone"),
+						*Shape.Group, *Shape.Bone, Drawn.X, Drawn.Y, Drawn.Z, Shape.Spheres[0].Radius, Shape.Spheres.Num());
+					continue;
+				}
+				const FVector Posed = Body->GetBoneTransform(Bone).GetLocation();
+				// The calibration is on the bone's own origin, the one quantity both paths share. Comparing
+				// the sphere *centre* instead puts the authored center offset inside the reading, and the
+				// floor collider's offset is 100 m by design -- that version printed worst=10001 cm and read
+				// like a catastrophe (2026-12-08: two readings have to measure the same quantity).
+				const FVector BoneDrawn = It->GetActorTransform().TransformPosition(
+					AKKPreviewActor::UnityToActorLocal(Shape.UnityBone));
+				const double Delta = (BoneDrawn - Posed).Length();
+				// The same question with the Unity->UE conversion left out: the free negative control, on the
+				// same line as the reading it controls.
+				const double Raw = (It->GetActorTransform().TransformPosition(Shape.UnityBone) - Posed).Length();
+				const double CentreOffset = (Drawn - Posed).Length();
+				++Compared;
+				if (Delta > WorstDelta) { WorstDelta = Delta; Worst = I; }
+				// A bone sitting at her Unity origin (cf_j_root) is a fixed point of the conversion, so the
+				// control cannot fire there and its 0 is not a failed control. Those are counted out of the
+				// minimum and said, rather than dragging it to 0.
+				if (Shape.UnityBone.Length() > 0.01) WorstRaw = FMath::Min(WorstRaw, Raw);
+				else ++RawAtOrigin;
+				Ar.Logf(TEXT("  %s %s bone_drawn=(%.2f, %.2f, %.2f) posed=(%.2f, %.2f, %.2f) d_bone_cm=%.4f d_raw_cm=%.3f centre_off_cm=%.2f r=%.2f spheres=%d"),
+					*Shape.Group, *Shape.Bone, BoneDrawn.X, BoneDrawn.Y, BoneDrawn.Z, Posed.X, Posed.Y, Posed.Z,
+					Delta, Raw, CentreOffset, Shape.Spheres[0].Radius, Shape.Spheres.Num());
+			}
+			Ar.Logf(TEXT("OK colliders actor=%s compared=%d no_ue_bone=%d of %d worst_d_bone_cm=%.4f worst=%s min_d_raw_cm=%.3f over=%d at_origin=%d"),
+				*It->GetName(), Compared, NoBone, Overlay.Shapes.Num(), WorstDelta,
+				Overlay.Shapes.IsValidIndex(Worst) ? *Overlay.Shapes[Worst].Bone : TEXT("-"),
+				Compared > RawAtOrigin ? WorstRaw : 0.0, Compared - RawAtOrigin, RawAtOrigin);
+		}
+		if (Actors == 0) Ar.Logf(TEXT("OK colliders: no character with an open session"));
+	}));
+
 static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKDumpPartMaterialCommand(TEXT("ok.Debug.DumpPartMaterial"),
 	TEXT("ok.Debug.DumpPartMaterial <part>: every material slot of each character's part of that name: each texture parameter (object uid, size, SRGB, compression, mip-0 FNV when resident) and each scalar parameter."),
 	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)

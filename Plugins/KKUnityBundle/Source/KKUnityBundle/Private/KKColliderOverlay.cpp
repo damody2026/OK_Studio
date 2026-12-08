@@ -109,6 +109,21 @@ bool KKParseColliderOverlay(const FString& Json, const FTransform& ActorToWorld,
 		Shape.Group = Group;
 		Row->TryGetStringField(TEXT("bone"), Shape.Bone);
 		Shape.bInside = Row->GetBoolField(TEXT("inside"));
+		Shape.UnityA = A;
+		// The world matrix's translation column: rows of four, so [r][3].
+		if (const TArray<TSharedPtr<FJsonValue>>* Mat; Row->TryGetArrayField(TEXT("world"), Mat) && Mat->Num() == 4)
+		{
+			double Xyz[3] = { 0, 0, 0 };
+			bool bGood = true;
+			for (int32 R = 0; R < 3 && bGood; ++R)
+			{
+				const TArray<TSharedPtr<FJsonValue>>* MatRow = nullptr;
+				if ((*Mat)[R]->TryGetArray(MatRow) && MatRow->Num() == 4) Xyz[R] = (*MatRow)[3]->AsNumber();
+				else bGood = false;
+			}
+			if (bGood) Shape.UnityBone = FVector(Xyz[0], Xyz[1], Xyz[2]);
+			else { Error = FString::Printf(TEXT("collider row of %s has a malformed world matrix"), *Group); return false; }
+		}
 		const double Radius = Row->GetNumberField(TEXT("draw_radius"));
 		// The same transform carries the radius, measured along her Unity x. Under a non-uniform actor scale
 		// the real surface is an ellipsoid and the wire sphere approximates it; nothing scales the radius by

@@ -2588,6 +2588,13 @@ mod collider_frame_tests {
         // construction -- a fixed axis only shows when the capsule has length, and num == 0 is when it has none.
         assert!(scale_axis>0&&scale_zero>0,"these three are overlapping sets, not a partition");
         assert_eq!(axis_zero,0,"axis_detectable and num_zero cannot both hold: one needs half > 0");
+        // 10 of the 72 cases detect none of the three (direction 0 with an unmirrored unit scale_z): those
+        // pass whether the code is right or wrong, so the coverage is worth a number. Measured, this floor
+        // has NO negative arm of its own on this grid -- growing the grid trips `cases == 72` first (tried:
+        // a fourth scale with scale_z == 1 gives 96 vs 72), and shrinking the detectable share trips one of
+        // the three floors above. It is implied by them here; it is kept because the next person who edits
+        // the grid will update `cases` to match, and then this is the one that still says coverage fell.
+        assert!(any>=62,"only {any} of {cases} cases can detect any of the three; the rest pass either way");
         println!("OK authored gizmo cases={cases} scale_detectable={scale_detectable}/{cases} axis_detectable={axis_detectable}/{cases} num_zero={num_zero}/{cases} inter scale*axis={scale_axis} scale*zero={scale_zero} axis*zero={axis_zero} union={any}/{cases}");
     }
 
