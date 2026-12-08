@@ -283,7 +283,21 @@ mod tests {
             }
             // Spread the modes evenly instead of leaving it to chance (mode = leading zeros of byte 0).
             let mode = round % 9; // 8 = the reserved block
-            data[0] = if mode == 8 { 0 } else { (data[0] & !((1 << (mode + 1)) - 1)) | (1 << mode) };
+            // The mask has to be computed wider than the byte it is applied to: `1` here infers u8 from
+            // `data[0]`, and at mode 7 `1u8 << 8` is a shift overflow -- debug panics (it did), while
+            // `--release` does not check it and the mask comes out `0xff`, keeping every random low bit. Not
+            // inferred from the instruction: with the old spelling the assertion below fails in release at
+            // `round 7` with mode byte `0xc7`, which spells mode **0**. So the even spread this loop claims
+            // was never even in the one profile we run. 2026-12-08, `Docs/ERROR_LOG.md`.
+            data[0] = if mode == 8 { 0 } else { (data[0] & !(((1u16 << (mode + 1)) - 1) as u8)) | (1u8 << mode) };
+            // And the spread is asserted, not just intended: BC7's mode is the number of low zero bits, so
+            // this must hold in **both** profiles. With the old `1 << (mode + 1)` it fails in release at the
+            // first mode 7 round (round 7, `data[0]` keeping its random low bits), which is how we know the
+            // release behaviour instead of inferring it from the instruction.
+            if mode != 8 {
+                assert_eq!(data[0].trailing_zeros(), mode as u32,
+                    "round {round}: the mode byte {:#04x} does not spell mode {mode}",data[0]);
+            }
             let (mut ours, mut theirs) = ([0u32; 16], [0u32; 16]);
             super::decode_bc7(&data, 4, 4, &mut ours).unwrap();
             texture2ddecoder::decode_bc7(&data, 4, 4, &mut theirs).unwrap();

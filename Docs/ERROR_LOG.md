@@ -17268,3 +17268,40 @@ R3 的产出，和 float 侧同形。两侧各一读：**卡片侧**（姊妹 or
 按构造不可能是成因（`_linecolor`、`_OverColor3` 都是 0），那是免费的缩小；
 而一个有绑定列的 uniform，**那一列说的是那支程式的 cbuffer 在那个 offset 宣告了它**，
 **它的 DXBC 指令有没有真的读那个 offset 没有读** —— 那一句要照实写，不要当成「shader 读它」。
+
+## 2026-12-08 一个在 `--release` 上按构造看不见的算术缺陷，而我们每一条验证行都写着 `--release`
+
+协调者算出那四条红的成因（`d982746`），而落下去之后它是**一族两个成员，两个的后果不同**。
+
+**成员一（值被绕回去）**：`clothes_texture.rs:1723` 的 `v(x, y, 8) as u16 * 257 + 3`，`v` 回 `u8`
+⇒ `255 * 257 + 3 = 65538 > 65535`。那个 17×9 的网格上 `v(x,y,8) == 255` **恰好一格**（`x=2, y=5`）
+⇒ 三条共用 `sources()` 的测试一起红，而红的是**一个像素**。
+改前（debug）：三条 `0 passed; 3 failed`、全部 `panicked at src\clothes_texture.rs:1723:26:
+attempt to add with overflow`、**0.00s**；改后（debug）三条逐条 `ok`。
+修法 `.saturating_add(3)` 只动那一格（其余 152 格逐字不变），而那一格变成 65535
+——**它自己不再行使 16→8 的捨入**，那一句写进注解，否则下一个人会以为 fixture 的原意没变。
+
+**成员二（覆盖被绕掉，而这个更糟）**：`unity/bc7.rs:286` 的
+`data[0] = (data[0] & !((1 << (mode + 1)) - 1)) | (1 << mode)` —— 那个 `1` 从 `data[0]` 推成 **u8**，
+而 `mode` 最大 7 ⇒ **`1u8 << 8`**。debug `attempt to shift left with overflow`；
+而 release 不检查它、遮罩算出 `0xff` ⇒ 留下每一个随机低位
+⇒ **那一轮的 block 根本不是 mode 7**，是「最低的那个 1 位」决定的随机 mode
+⇒ 那个迴圈自己宣告的「把 modes 平均分散」，**在我们唯一会跑的那个 profile 里从来没有平均**。
+⇒ 而这一句**不是从指令语义推的，是量到的**：补一条「mode byte 的 trailing_zeros 必须等于 mode」的
+断言（两个 profile 都要成立），拿旧的那一行在 **release** 下跑 ⇒
+`ARM_EXIT=101`、`round 7: the mode byte 0xc7 does not spell mode 7`（`0xc7` 的最低 1 位在 bit 0 ⇒ 它拼的是 **mode 0**）。
+修法是把遮罩算在更宽的型别上（`(1u16 << (mode + 1)) - 1`），mode 7 得到 `0x80`，正是它本来要的。
+
+**而那个分母要一趟 debug 全量才问得出来，而在成员一绿之前它 0.00s 就停在那里**：
+修完两处之后 **debug 全量 `684 passed; 0 failed; 576 ignored`、1402.85s**
+⇒ **这一族在这个 crate 里就这两个成员**。
+顺带一个数字值得记：**debug 全量 1402.85s 对 release 全量 142.60s ＝ 9.8 倍**
+—— 那就是「验证行一律写 `--release`」这个习惯的成本与它为什么会养成。
+
+⇒ 三条做法：
+**①每一条验证行写明 profile**，而两趟不同 profile 的数字**不可比**（我这两趟连树的状态都不同：
+debug 那一趟在 `249f942f5` ＋ 我两处修法上，release 那一趟之后又进了别线三笔 ⇒ 测试数 684 对 685）；
+**②`--release` 关掉的那一族**（整数溢出、`debug_assert!`、`debug_assertions`）
+**在我们的验证行上按构造永远是绿的** ⇒ 要动到这一族的东西，debug 那一趟才是凭据；
+**③一个 fixture 的算术也要算一次上界** —— 这两处都是 fixture，不是产品程式，
+而它们一个绕掉了值、一个绕掉了覆盖主张。

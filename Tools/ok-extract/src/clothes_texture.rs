@@ -1719,8 +1719,15 @@ mod normal_entry_tests {
         let rgba_alpha = image::RgbaImage::from_fn(w, h, |x, y| image::Rgba([v(x, y, 0), v(x, y, 1), v(x, y, 2), v(x, y, 3)]));
         let rgb = image::RgbImage::from_fn(w, h, |x, y| image::Rgb([v(x, y, 4), v(x, y, 5), v(x, y, 6)]));
         let gray = image::GrayImage::from_fn(w, h, |x, y| image::Luma([v(x, y, 7)]));
+        // The `+ 3` keeps the 16-bit red off a multiple of 257, so the 16 -> 8 rounding is exercised instead of
+        // being exact. It has to saturate: `v` returns u8, and on this 17x9 grid `v(x, y, 8) == 255` at exactly
+        // one pixel (x=2, y=5), where `255 * 257 + 3 = 65538` overflows u16 -- in debug that panics (it did:
+        // these three tests failed at 0.00s, `attempt to add with overflow`), and `--release` quietly wraps it,
+        // so our `cargo test --release` verification lines were green for weeks. That one pixel saturates to
+        // 65535, which *is* a multiple of 257 and so does not exercise the rounding; the other 152 keep their
+        // values byte for byte. 2026-12-08, `Docs/ERROR_LOG.md`.
         let rgba16 = image::ImageBuffer::<image::Rgba<u16>, Vec<u16>>::from_fn(w, h, |x, y|
-            image::Rgba([v(x, y, 8) as u16 * 257 + 3, v(x, y, 9) as u16 * 257, v(x, y, 10) as u16 * 255, if x % 3 == 0 { 65535 } else { 40000 }]));
+            image::Rgba([(v(x, y, 8) as u16 * 257).saturating_add(3), v(x, y, 9) as u16 * 257, v(x, y, 10) as u16 * 255, if x % 3 == 0 { 65535 } else { 40000 }]));
         // every value 0..255 in each channel at least once (the sRGB tables are per value)
         let ramp = image::RgbaImage::from_fn(256, 4, |x, y| image::Rgba([x as u8, (x as u8).wrapping_add(y as u8 * 64), 255 - x as u8, if y == 3 { x as u8 } else { 255 }]));
         let ramp_opaque = image::RgbaImage::from_fn(256, 3, |x, y| image::Rgba([x as u8, (x as u8).wrapping_add(y as u8 * 80), 255 - x as u8, 255]));
