@@ -18,6 +18,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Styling/CoreStyle.h"
+#include "OKReaderScreen.h"
 
 // 光影風格 in the card reader's right panel: the shown character's shadow ramp (the game's graphics-setting ramps and
 // mods', live through _RampG), the camera key light's direction, its brightness and the ambient. Plain UMG controls held
@@ -46,6 +47,13 @@ namespace
 		/* OK_IDENTITY */ { TEXT("flat"), TEXT("無陰影（平光）"), TEXT("reader.light.p_flat"), TEXT("kk_6"), 0.f, 40.f, 1.f, 0.f },
 	};
 	constexpr const TCHAR* CustomPresetKey = TEXT("custom");
+	// 畫面濾鏡 rows. The key is what the ini keeps; the word comes from the text table (READER_I18N.md).
+	// "" is no filter -- and that is an identity LUT, not "write nothing" and not strength 0
+	// (AKKPreviewActor::ApplyDisplayFilter says why). "custom" stands for whatever PNG the player picked.
+	constexpr const TCHAR* FilterNoneKey = TEXT("");
+	constexpr const TCHAR* FilterDefaultKey = TEXT("default");
+	constexpr const TCHAR* FilterCustomKey = TEXT("custom");
+	const TCHAR* const FilterLabelIds[] = { TEXT("reader.light.filter_none"), TEXT("reader.light.filter_default"), TEXT("reader.light.filter_custom") };
 	constexpr const TCHAR* CustomPresetOldName = TEXT("自訂");	// OK_IDENTITY: the older ini's value
 	// The render style options, in ok.RenderStyle order (0 Koikatsu, 1 HG). Ids, not words: the combo is built
 	// once, so RefreshLightingLabels() writes them again on a language change (Docs/READER_I18N.md). The row the
@@ -194,6 +202,26 @@ void UOKCharacterController::BuildLightingControls(UVerticalBox* Parent)
 	LightingRampCombo->OnSelectionChanged.AddDynamic(this, &UOKCharacterController::OnLightingRamp);
 	Labeled(OKReaderT(TEXT("reader.light.ramp_style")), LightingRampCombo, nullptr, TEXT("reader.light.ramp_style"));
 
+	// 畫面濾鏡: the colour LUT the reader's own post processes use. The ini keeps a key, not the word; a key that
+	// is neither "" nor "default" is the custom PNG's path, and the row shown for it is 自訂.
+	// No Filter key yet means an ini written before this row existed: it has to land on 原作預設, which is what
+	// the reader applied unconditionally until now. Starting at 無 would quietly change the default picture --
+	// A.0 says 預設值不動, and the first run of this row did exactly that (caught by reading the control back).
+	FString Filter = FilterDefaultKey;
+	if (GConfig) GConfig->GetString(LightingSection, TEXT("Filter"), Filter, GGameUserSettingsIni);
+	LightingFilterCustomPath = (Filter != FilterNoneKey && Filter != FilterDefaultKey) ? Filter : FString();
+	LightingFilterCombo = WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(), TEXT("LightingFilterCombo"));
+	LightingFilterKeys.Reset();
+	for (const TCHAR* Id : FilterLabelIds) LightingFilterCombo->AddOption(OKReaderT(Id));
+	LightingFilterKeys.Append({ FString(FilterNoneKey), FString(FilterDefaultKey), FString(FilterCustomKey) });
+	LightingFilterCombo->SetSelectedIndex(LightingFilterCustomPath.IsEmpty() ? (Filter == FilterDefaultKey ? 1 : 0) : 2);
+	LightingFilterCombo->OnSelectionChanged.AddDynamic(this, &UOKCharacterController::OnLightingFilter);
+	Labeled(OKReaderT(TEXT("reader.light.filter")), LightingFilterCombo, nullptr, TEXT("reader.light.filter"));
+	// What it does NOT reach is product-visible, so it is a sentence on screen, not only a comment
+	// (measured 2026-12-08: the crowd, street and Studio scenes write their own grading).
+	LightingFilterCombo->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.light.filter_tip"))));
+	LightingFilterIntensitySlider = Slider(TEXT("reader.light.filter_intensity"), TEXT("LightingFilterIntensity"), 0.f, 1.f, 0.01f, Float(TEXT("FilterIntensity"), 1.f));
+
 	LightingYawSlider = Slider(TEXT("reader.light.yaw"), TEXT("LightingYaw"), -180.f, 180.f, 1.f, Float(TEXT("Yaw"), 0.f));
 	LightingPitchSlider = Slider(TEXT("reader.light.pitch"), TEXT("LightingPitch"), -30.f, 89.f, 1.f, Float(TEXT("Pitch"), 40.f));
 	LightingIntensitySlider = Slider(TEXT("reader.light.intensity"), TEXT("LightingIntensity"), 0.f, 2.f, 0.01f, Float(TEXT("Intensity"), 1.f));
@@ -246,6 +274,17 @@ void UOKCharacterController::RefreshLightingLabels()
 		LightingStyleCombo->SetSelectedIndex(Style);
 		LightingStyleCombo->OnSelectionChanged = StyleChanged;
 	}
+	if (LightingFilterCombo && LightingFilterCombo->GetOptionCount() > 0)
+	{
+		const int32 Row = FMath::Max(LightingFilterCombo->GetSelectedIndex(), 0);
+		auto FilterChanged = LightingFilterCombo->OnSelectionChanged;
+		LightingFilterCombo->OnSelectionChanged.Clear();
+		LightingFilterCombo->ClearOptions();
+		for (const TCHAR* Id : FilterLabelIds) LightingFilterCombo->AddOption(OKReaderT(Id));
+		LightingFilterCombo->SetSelectedIndex(Row);
+		LightingFilterCombo->OnSelectionChanged = FilterChanged;
+		LightingFilterCombo->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.light.filter_tip"))));
+	}
 	if (!LightingPresetCombo || LightingPresetKeys.IsEmpty()) return;
 	const int32 Row = FMath::Max(LightingPresetCombo->GetSelectedIndex(), 0);
 	auto Changed = LightingPresetCombo->OnSelectionChanged;
@@ -283,6 +322,11 @@ void UOKCharacterController::SyncLightingWidgets()
 	if (!bLightingStyleFromCommandLine)
 		GConfig->SetString(LightingSection, TEXT("Style"), OKRenderStyle() == 1 ? TEXT("hg") : TEXT("koikatsu"), GGameUserSettingsIni);
 	GConfig->SetFloat(LightingSection, TEXT("Shade"), LightingShadeSlider->GetValue(), GGameUserSettingsIni);
+	// The filter's key, and the custom row's own PNG path as that key: nothing on screen, so a language change
+	// cannot lose it (the same reason Preset keeps a key, see LightingPresetKey).
+	GConfig->SetString(LightingSection, TEXT("Filter"), *SelectedLightingFilter(), GGameUserSettingsIni);
+	if (LightingFilterIntensitySlider)
+		GConfig->SetFloat(LightingSection, TEXT("FilterIntensity"), LightingFilterIntensitySlider->GetValue(), GGameUserSettingsIni);
 	GConfig->Flush(false, GGameUserSettingsIni);
 }
 
@@ -342,6 +386,49 @@ void UOKCharacterController::OnLightingSlider(float Value)
 	SyncLightingWidgets();
 }
 
+// The chosen row's key: "" / "default" / the custom PNG's own path. The path itself is the key for the 自訂
+// row, so the ini needs no second field and reading it back needs no guess about which row it meant.
+FString UOKCharacterController::SelectedLightingFilter() const
+{
+	const int32 Row = LightingFilterCombo ? LightingFilterCombo->GetSelectedIndex() : INDEX_NONE;
+	if (!LightingFilterKeys.IsValidIndex(Row)) return FString();
+	return LightingFilterKeys[Row] == FilterCustomKey ? LightingFilterCustomPath : LightingFilterKeys[Row];
+}
+// The PNG a key means. Empty for 無 -- and that is not "write nothing": ApplyDisplayFilter turns it into the
+// neutral table, because a null or zero LUT leaves an earlier grade standing.
+FString UOKCharacterController::LightingFilterPath(const FString& Key) const
+{
+	if (Key == FilterDefaultKey) return AKKPreviewActor::DefaultDisplayFilterPath();
+	if (Key == FilterNoneKey) return FString();
+	return Key;	// a custom PNG's absolute path
+}
+
+void UOKCharacterController::OnLightingFilter(FString Value, ESelectInfo::Type Type)
+{
+	const int32 Row = LightingFilterCombo ? LightingFilterCombo->GetSelectedIndex() : INDEX_NONE;
+	if (LightingFilterKeys.IsValidIndex(Row) && LightingFilterKeys[Row] == FilterCustomKey)
+	{
+		// Picking 自訂 with nothing chosen yet asks for the file; going back to it keeps the one from before,
+		// so the dialog does not reopen every time the row is touched.
+		if (LightingFilterCustomPath.IsEmpty())
+		{
+			const FString Chosen = UOKReaderScreen::PickFile(OKReaderT(TEXT("reader.light.filter_pick")), LightingFilterCustomPath);
+			if (Chosen.IsEmpty())
+			{
+				// Cancelled: go back to the row that was on before, quietly (this callback must not re-enter).
+				auto Changed = LightingFilterCombo->OnSelectionChanged;
+				LightingFilterCombo->OnSelectionChanged.Clear();
+				LightingFilterCombo->SetSelectedIndex(0);
+				LightingFilterCombo->OnSelectionChanged = Changed;
+				return;
+			}
+			LightingFilterCustomPath = Chosen;
+		}
+	}
+	ApplyLighting(true);
+	SyncLightingWidgets();
+}
+
 void UOKCharacterController::ApplyLighting(bool bForce)
 {
 	if (!IsValid(PreviewActor) || !LightingRampCombo) return;
@@ -371,9 +458,15 @@ void UOKCharacterController::ApplyLighting(bool bForce)
 	if (Ramp || A->ProductCardRamps.Num() > 0) A->SetDisplayRamp(Ramp);
 	const int32 Scaled = A->ApplyLightingScales();
 	A->UpdateCameraKeyLight();
+	// The colour filter goes to every post process this reader owns, and SetDisplayFilter remembers the pair so
+	// the next SetupStudioView does not write the default back over the player's choice.
+	const FString FilterKey = SelectedLightingFilter();
+	const int32 Filtered = A->SetDisplayFilter(LightingFilterPath(FilterKey),
+		LightingFilterIntensitySlider ? LightingFilterIntensitySlider->GetValue() : 1.f);
 	if (bNewActor || bForce)
-		UE_LOG(LogTemp, Display, TEXT("OK reader lighting style=%s preset=%s ramp=%s yaw=%.0f pitch=%.0f light=%.2f shade=%.2f scaled=%d"),
+		UE_LOG(LogTemp, Display, TEXT("OK reader lighting style=%s preset=%s ramp=%s yaw=%.0f pitch=%.0f light=%.2f shade=%.2f scaled=%d filter=%s strength=%.2f posts=%d"),
 			OKRenderStyle() == 1 ? TEXT("hg") : TEXT("koikatsu"), *LightingPresetCombo->GetSelectedOption(), Key.IsEmpty() ? TEXT("card") : *Key,
-			A->KeyLightYaw, A->KeyLightPitch, A->KeyLightIntensity, A->CardShaderShade, Scaled);
+			A->KeyLightYaw, A->KeyLightPitch, A->KeyLightIntensity, A->CardShaderShade, Scaled,
+			FilterKey.IsEmpty() ? TEXT("(none)") : *FilterKey, A->DisplayFilterIntensity, Filtered);
 	LitActor = PreviewActor;
 }

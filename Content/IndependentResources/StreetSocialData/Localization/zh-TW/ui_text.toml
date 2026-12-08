@@ -3708,6 +3708,13 @@ p_side = "側光"
 p_back = "逆光"
 p_flat = "無陰影（平光）"
 p_custom = "自訂"
+filter = "畫面濾鏡"
+filter_intensity = "濾鏡強度"
+filter_none = "無"
+filter_default = "原作預設"
+filter_custom = "自訂 PNG…"
+filter_tip = "畫面濾鏡只影響讀卡器的預覽畫面。街區、1 對 1 與 OK Studio 各自有自己的調色，不受這裡影響。"
+filter_pick = "選擇濾鏡 LUT 的 PNG"
 
 [reader.phys]
 per_component = "物理：依元件（卡片／預設）"

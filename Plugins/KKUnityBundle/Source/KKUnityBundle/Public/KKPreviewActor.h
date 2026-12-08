@@ -541,14 +541,29 @@ public:
 	 *  Scope, measured 2026-12-08: the crowd and street scenes do NOT come through here -- they write their
 	 *  own grading in OKApplyRuntimeDisplayProfile (KKRuntimeDisplayProfile.cpp:58, two callers, both in
 	 *  OKCrowdRuntimeScene.cpp) -- so a reader filter does not reach them.
-	 *  An empty LutPath is not implemented yet: writing nothing would leave whatever a volume set before,
-	 *  and a null LUT does not clear it either (OKSceneDocument.cpp:2458-2461), so "none" has to become an
-	 *  identity LUT. Until then it logs and changes nothing.
-	 *  It writes the settings it is handed and iterates nothing: this knife keeps what the two branches did
-	 *  byte for byte (each wrote one object), and "reach every post process" belongs to the knife that adds
-	 *  the setting, where it can be measured. One intended difference: OK_NO_LUT=1 used to be read at the
-	 *  general branch only and now silences both -- that asymmetry is the thing this knife exists to remove. */
-	void ApplyDisplayFilter(FPostProcessSettings& Settings, const FString& LutPath, float Intensity);
+	 *  An empty LutPath, and a strength of 0, both write OKNeutralGradeLut() at full strength -- the same
+	 *  shape OKSceneDocument.cpp:2452-2453 uses, and for the same two reasons: writing nothing would leave
+	 *  whatever was set before, and strength 0 is not "no filter" (it blends THIS post process out and leaves
+	 *  any other one's blend standing, OKStudioGrade.cpp:104). If even that table cannot be made it writes
+	 *  nothing and says so, rather than reporting that it cleared one.
+	 *  It writes the settings it is handed and iterates nothing; SetDisplayFilter below is the one that reaches
+	 *  every post process. Returns whether it wrote, so a caller can count instead of assuming.
+	 *  OK_NO_LUT=1 is read here, in one place, and so it wins over the panel's choice: it is a debug master
+	 *  switch. A2's plan had it merely default the setting to "none" instead, which would need reading in two
+	 *  places (this actor's bootstrap and the panel's ini read) -- two switches is the next "I changed it and
+	 *  nothing happened". Intended difference since A1: it used to be read at the general branch only. */
+	bool ApplyDisplayFilter(FPostProcessSettings& Settings, const FString& LutPath, float Intensity);
+	/** The filter on every post process this reader owns: its StudioCam's own settings and every unbound
+	 *  APostProcessVolume in the world (SetupStudioView spawns one, and it can spawn another). Returns how
+	 *  many it actually wrote -- not how many it visited, so OK_NO_LUT=1 or a missing LUT reads as 0 instead
+	 *  of a denominator that lies. It also remembers the pair, so the next SetupStudioView applies the
+	 *  player's choice instead of writing the default back over it.
+	 *  "No filter" writes OKNeutralGradeLut() (KKRuntimePose), the one generator Studio also forwards to. */
+	int32 SetDisplayFilter(const FString& LutPath, float Intensity);
+	/** The pair SetupStudioView applies. Defaults to the reader's own grade at full strength, which is what
+	 *  the two branches wrote before A2; the panel overwrites it with the player's choice. */
+	FString DisplayFilterLutPath = DefaultDisplayFilterPath();
+	float DisplayFilterIntensity = 1.f;
 	/** Where the reader's own default grade lives. One name for the two call sites in this actor's .cpp that
 	 *  used to spell it (counted 2026-12-08; the packaging and selection scripts in Tools/ spell it too, and
 	 *  they are a different list -- what to stage, not what to grade with). */

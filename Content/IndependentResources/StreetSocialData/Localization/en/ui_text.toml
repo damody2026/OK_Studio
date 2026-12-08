@@ -3707,6 +3707,13 @@ p_side = "Side light"
 p_back = "Back light"
 p_flat = "No shading (flat)"
 p_custom = "Custom"
+filter = "Display filter"
+filter_intensity = "Filter strength"
+filter_none = "None"
+filter_default = "Game default"
+filter_custom = "Custom PNG..."
+filter_tip = "The display filter changes the card reader's preview only. The street, the 1-on-1 scene and OK Studio each grade their own picture and are not affected by this."
+filter_pick = "Pick the filter LUT PNG"
 
 [reader.phys]
 per_component = "Physics: per component (card / default)"

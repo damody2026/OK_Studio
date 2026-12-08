@@ -452,10 +452,14 @@ private:
 	void BuildUiSetPage(UDreamWidget* Page);
 	void CheckGameRoot(const FString& Root);
 	void CheckLocalLibrary(const FString& Library);
+public:
+	// The system dialogs, public since 2026-12-08: 光影風格 › 畫面濾鏡 (OKGalleryLightingControls.cpp) picks its
+	// own PNG with this one instead of this module growing a second picker. They touch nothing on this screen.
 	static FString PickFolder(const FString& Title,const FString& Start);
 	// 同一个系统对话框，挑一个 PNG（材質貼圖那页用）。
 	static FString PickFile(const FString& Title,const FString& Start);
 	static FString PickPath(const FString& Title,const FString& Start,bool bFolder,const TCHAR* TypeName=TEXT("PNG"),const TCHAR* TypePattern=TEXT("*.png"));
+private:
 	// 頭髮 › HairDeck 生成: a reference picture to generate hair from, a HairDeck hair file, keeping it in the card
 	// (HairDeckLabel says what the last step did, kept current by SyncAll).
 	void BuildHairDeckPage(UDreamWidget* Page);

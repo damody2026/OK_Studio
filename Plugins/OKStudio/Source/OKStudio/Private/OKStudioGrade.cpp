@@ -1,4 +1,5 @@
 #include "OKStudioPost.h"
+#include "KKRuntimeDisplayProfile.h"
 #include "OKStudioCatalog.h"
 #include "Misc/FileHelper.h"
 #include "OKSceneDocument.h"
@@ -91,11 +92,10 @@ FAutoConsoleCommand BuildGradeCommand(TEXT("OKStudio.BuildSourceGrade"),TEXT("Sa
 }
 
 UTexture* OKStudioIdentityGradeLut() {
- static TStrongObjectPtr<UTexture2D> Identity;
- if(!Identity){auto* T=UTexture2D::CreateTransient(256,16,PF_B8G8R8A8);auto* P=static_cast<FColor*>(T->GetPlatformData()->Mips[0].BulkData.Lock(LOCK_READ_WRITE));
- for(int G=0;G<16;++G)for(int B=0;B<16;++B)for(int R=0;R<16;++R)P[G*256+B*16+R]=FColor(R*17,G*17,B*17,255);
- T->GetPlatformData()->Mips[0].BulkData.Unlock();T->SRGB=false;T->LODGroup=TEXTUREGROUP_ColorLookupTable;T->NeverStream=true;T->Filter=TF_Bilinear;T->AddressX=T->AddressY=TA_Clamp;T->UpdateResource();Identity.Reset(T);}
- return Identity.Get();
+ // One generator for every module (2026-12-08): the table moved to KKRuntimePose, next to the other writer of
+ // ColorGradingLUT (OKApplyRuntimeDisplayProfile), so the reader's 畫面濾鏡 can reach it too -- OKStudio depends
+ // on KKUnityBundle, so the reader could not depend back on this. The three call sites here are unchanged.
+ return OKNeutralGradeLut();
 }
 
 bool OKStudioApplySourceGrade(const FOKScenePost& Post,FPostProcessSettings& Settings) {

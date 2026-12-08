@@ -12481,29 +12481,55 @@ void AKKPreviewActor::Tick(float DeltaSeconds)
  if(Profile)UE_LOG(LogTemp,Display,TEXT("OK animation tick pose_ms=%.3f face_ms=%.3f shadow_ms=%.3f"),(PoseDone-Begin)*1000.,(FaceDone-PoseDone)*1000.,(FPlatformTime::Seconds()-FaceDone)*1000.);
 }
 
-void AKKPreviewActor::ApplyDisplayFilter(FPostProcessSettings& Settings, const FString& LutPath, float Intensity)
+bool AKKPreviewActor::ApplyDisplayFilter(FPostProcessSettings& Settings, const FString& LutPath, float Intensity)
 {
 	// OK_NO_LUT=1 used to be read at one of the two call sites only, so turning it on changed one branch
-	// and left the other graded. It is read here, where both branches now come through.
-	if (FPlatformMisc::GetEnvironmentVariable(TEXT("OK_NO_LUT")) == TEXT("1")) return;
-	if (LutPath.IsEmpty())
-	{
-		// Not implemented: see the header. Writing nothing, or a null LUT, does not clear an earlier one.
-		UE_LOG(LogTemp, Warning, TEXT("OK display filter: an empty LUT path is not implemented yet (it has to become an identity LUT); nothing changed"));
-		return;
-	}
-	UTexture2D* Lut = ColorLookupTextureFromPngFile(FPaths::IsRelative(LutPath) ? FPaths::ProjectContentDir() / LutPath : LutPath);
+	// and left the other graded. It is read here, where every path now comes through.
+	if (FPlatformMisc::GetEnvironmentVariable(TEXT("OK_NO_LUT")) == TEXT("1")) return false;
+	// "No filter" and "strength 0" are the same write, and it is NOT "leave the settings alone": a null or
+	// zero LUT leaves a post process's earlier LUT standing (OKSceneDocument.cpp:2458-2461), and a strength
+	// of 0 blends this one out while any other one's blend stays (OKStudioGrade.cpp:104). So both write an
+	// identity LUT at full strength -- the shape OKSceneDocument.cpp:2452-2453 already uses.
+	const float Asked = FMath::Clamp(Intensity, 0.f, 1.f);
+	const bool bNeutral = LutPath.IsEmpty() || Asked <= 0.f;
+	UTexture* Lut = bNeutral ? static_cast<UTexture*>(OKNeutralGradeLut())
+		: static_cast<UTexture*>(ColorLookupTextureFromPngFile(FPaths::IsRelative(LutPath) ? FPaths::ProjectContentDir() / LutPath : LutPath));
 	if (!Lut)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("OK display filter: no LUT at %s; nothing changed"), *LutPath);
-		return;
+		// Not "cleared": nothing was written, and whatever was there is still there.
+		UE_LOG(LogTemp, Warning, TEXT("OK display filter: %s; nothing written, the earlier grade still stands"),
+			bNeutral ? TEXT("no filter asked for and the neutral table could not be made") : *FString::Printf(TEXT("no LUT at %s"), *LutPath));
+		return false;
 	}
-	const float Strength = FMath::Clamp(Intensity, 0.f, 1.f);
 	Settings.bOverride_ColorGradingLUT = true;
 	Settings.ColorGradingLUT = Lut;
 	Settings.bOverride_ColorGradingIntensity = true;
-	Settings.ColorGradingIntensity = Strength;
-	UE_LOG(LogTemp, Display, TEXT("OK display filter lut=%s strength=%.3f"), *LutPath, Strength);
+	Settings.ColorGradingIntensity = bNeutral ? 1.f : Asked;
+	UE_LOG(LogTemp, Verbose, TEXT("OK display filter lut=%s strength=%.3f neutral=%d"), *LutPath, Settings.ColorGradingIntensity, bNeutral ? 1 : 0);
+	return true;
+}
+
+int32 AKKPreviewActor::SetDisplayFilter(const FString& LutPath, float Intensity)
+{
+	DisplayFilterLutPath = LutPath;
+	DisplayFilterIntensity = Intensity;
+	int32 Wrote = 0, Visited = 0;
+	if (IsValid(StudioCam) && StudioCam->GetCameraComponent())
+	{
+		++Visited;
+		if (ApplyDisplayFilter(StudioCam->GetCameraComponent()->PostProcessSettings, LutPath, Intensity)) ++Wrote;
+	}
+	if (UWorld* World = GetWorld())
+		for (TActorIterator<APostProcessVolume> It(World); It; ++It)
+		{
+			++Visited;
+			if (ApplyDisplayFilter((*It)->Settings, LutPath, Intensity)) ++Wrote;
+		}
+	// Two numbers, because "wrote 0 of 3" and "there was nothing to write to" are different answers and a
+	// single count cannot tell them apart.
+	UE_LOG(LogTemp, Display, TEXT("OK display filter set lut=%s strength=%.3f wrote=%d of %d post processes"),
+		LutPath.IsEmpty() ? TEXT("(none)") : *LutPath, Intensity, Wrote, Visited);
+	return Wrote;
 }
 
 void AKKPreviewActor::SetToonShadowLight(const FVector& WorldTowardsLight, float ShadowStrength)
@@ -13337,7 +13363,7 @@ void AKKPreviewActor::SetupStudioView(bool PreserveWorld)
             // the fixed exposure, and the world's bloom spread them over half the screen and her in white whenever one came
             // into the frame (1-on-1 on the street background, 11-14).
             Settings.bOverride_BloomIntensity=true;Settings.BloomIntensity=0.f;
-            ApplyDisplayFilter(Settings,DefaultDisplayFilterPath(),1.f);
+            ApplyDisplayFilter(Settings,DisplayFilterLutPath,DisplayFilterIntensity);
             if(auto* PC=World->GetFirstPlayerController())PC->SetViewTarget(StudioCam);
         }
         return;
@@ -13415,7 +13441,7 @@ void AKKPreviewActor::SetupStudioView(bool PreserveWorld)
 		// UE's own color-grading LUT runs at the tonemapper's color stage. The
 		// table is generated from KKS BetterColorPicker's inverse filter, so it
 		// affects every card and the live viewport without per-material tuning.
-		ApplyDisplayFilter(StudioPP->Settings, DefaultDisplayFilterPath(), 1.f);
+		ApplyDisplayFilter(StudioPP->Settings, DisplayFilterLutPath, DisplayFilterIntensity);
 	}
 	{
 		auto AddDir = [World](const FVector& Dir, float Intensity, const FLinearColor& Color) -> ADirectionalLight*

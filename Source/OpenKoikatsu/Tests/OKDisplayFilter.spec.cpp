@@ -56,8 +56,9 @@ bool FOKDisplayFilterOnePathTest::RunTest(const FString&)
 	const int32 Writes = Count(Code, TEXT("bOverride_ColorGradingLUT"));
 	TestEqual(TEXT("the grade is written in exactly one place in this file"), Writes, 1);
 	const int32 Calls = Count(Code, TEXT("ApplyDisplayFilter("));
-	// Two call sites plus the definition.
-	TestEqual(TEXT("both branches call it, and it is defined once"), Calls, 3);
+	// SetupStudioView's two branches, SetDisplayFilter's two (the camera and the volumes), plus the definition.
+	// It was 3 until A2 added SetDisplayFilter -- the iterating entry point A1's header deferred.
+	TestEqual(TEXT("every branch calls it, and it is defined once"), Calls, 5);
 
 	// 2. The filename is spelled once, in DefaultDisplayFilterPath, and not in the .cpp's code at all.
 	TestEqual(TEXT("the .cpp's code does not spell the LUT path"), Count(Code, TEXT("KKSDefaultSaturationLUT16")), 0);
@@ -70,6 +71,85 @@ bool FOKDisplayFilterOnePathTest::RunTest(const FString&)
 
 	UE_LOG(LogTemp, Display, TEXT("OK display filter one path writes=%d calls=%d cpp_bytes=%d code_bytes=%d valid=%d"),
 		Writes, Calls, Cpp.Len(), Code.Len(), HasAnyErrors() ? 0 : 1);
+	return !HasAnyErrors();
+}
+
+// A2's own two properties, and both are ones the compiler cannot see:
+//  * the panel does not grade anything itself -- it hands a key and a strength to SetDisplayFilter;
+//  * "none" and "strength 0" are the neutral table, from the one generator, not a second copy of it.
+// Plus the words: every id the panel draws has to exist in all three text tables, or the row shows its id
+// (Docs/READER_I18N.md). That half is a value gate, not a scan -- it reads the tables.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKDisplayFilterPanelTest, "OpenKoikatsu.Reader.DisplayFilterPanel",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKDisplayFilterPanelTest::RunTest(const FString&)
+{
+	FString Panel;
+	if (!FFileHelper::LoadFileToString(Panel, *(FPaths::ProjectDir() / TEXT("Source/OpenKoikatsu/OKGalleryLightingControls.cpp"))))
+	{ AddError(TEXT("could not read OKGalleryLightingControls.cpp; this scan's silence would mean nothing")); return false; }
+	TestTrue(TEXT("the panel was read whole"), Panel.Len() > 10000);
+	const FString PanelCode = StripComments(Panel);
+	TestTrue(TEXT("stripping comments removed something"), PanelCode.Len() < Panel.Len() - 1000);
+
+	// 1. The panel asks; it does not grade. (A second writer here is how the two would drift apart again.)
+	TestEqual(TEXT("the panel writes no grade of its own"), Count(PanelCode, TEXT("bOverride_ColorGrading")), 0);
+	TestEqual(TEXT("it hands the pair to the actor, once"), Count(PanelCode, TEXT("SetDisplayFilter(")), 1);
+
+	// 2. One neutral table for every module: the panel must not make its own, and the only generator is
+	// KKRuntimePose's. Studio's old name has to forward, not generate (OKStudioGrade.cpp).
+	TestEqual(TEXT("the panel makes no LUT of its own"), Count(PanelCode, TEXT("CreateTransient")), 0);
+	FString Grade;
+	if (FFileHelper::LoadFileToString(Grade, *(FPaths::ProjectDir() / TEXT("Plugins/OKStudio/Source/OKStudio/Private/OKStudioGrade.cpp"))))
+	{
+		const FString GradeCode = StripComments(Grade);
+		const int32 At = GradeCode.Find(TEXT("OKStudioIdentityGradeLut()"));
+		TestTrue(TEXT("Studio's identity LUT is still there"), At != INDEX_NONE);
+		if (At != INDEX_NONE)
+		{
+			// Its body, to the next closing brace at the line start: it must forward and not fill a table.
+			const FString Body = GradeCode.Mid(At, 400);
+			TestTrue(TEXT("Studio's identity LUT forwards to the shared one"), Body.Contains(TEXT("OKNeutralGradeLut()")));
+			TestFalse(TEXT("and does not fill a second table"), Body.Contains(TEXT("CreateTransient")));
+		}
+	}
+	else AddError(TEXT("could not read OKStudioGrade.cpp"));
+	FString Profile;
+	int32 Generators = 0;
+	if (FFileHelper::LoadFileToString(Profile, *(FPaths::ProjectDir() / TEXT("Plugins/KKRuntimePose/Source/KKRuntimePose/Private/KKRuntimeDisplayProfile.cpp"))))
+		Generators = Count(StripComments(Profile), TEXT("CreateTransient(256,16"));
+	else AddError(TEXT("could not read KKRuntimeDisplayProfile.cpp"));
+	// 2: the display LUT loader's table and the neutral one (moved here 2026-12-08 from OKStudioGrade.cpp).
+	// A third 256x16 table in this module would be the copy this knife exists to avoid.
+	TestEqual(TEXT("the shared module makes the two tables and no third"), Generators, 2);
+
+	// 3. Every word the panel draws exists in all three text tables.
+	const TCHAR* const Ids[] = { TEXT("filter"), TEXT("filter_intensity"), TEXT("filter_none"),
+		TEXT("filter_default"), TEXT("filter_custom"), TEXT("filter_tip"), TEXT("filter_pick") };
+	const TCHAR* const Langs[] = { TEXT("zh-TW"), TEXT("zh-CN"), TEXT("en") };
+	int32 Found = 0;
+	for (const TCHAR* Lang : Langs)
+	{
+		FString Table;
+		const FString At = FPaths::ProjectContentDir() / TEXT("IndependentResources/StreetSocialData/Localization/") / Lang / TEXT("ui_text.toml");
+		if (!FFileHelper::LoadFileToString(Table, *At)) { AddError(FString::Printf(TEXT("could not read %s"), *At)); continue; }
+		// Only inside [reader.light]: the same key exists in other sections (reader.clothes has filter_ok).
+		const int32 Section = Table.Find(TEXT("[reader.light]"));
+		TestTrue(TEXT("the table has a [reader.light] section"), Section != INDEX_NONE);
+		if (Section == INDEX_NONE) continue;
+		int32 End = Table.Find(TEXT("\n["), ESearchCase::CaseSensitive, ESearchDir::FromStart, Section + 1);
+		if (End == INDEX_NONE) End = Table.Len();
+		const FString Light = Table.Mid(Section, End - Section);
+		for (const TCHAR* Id : Ids)
+		{
+			const FString Line = FString::Printf(TEXT("%s = \""), Id);
+			if (Count(Light, Line) == 1) ++Found;
+			else AddError(FString::Printf(TEXT("%s: [reader.light] %s is not there exactly once"), Lang, Id));
+		}
+	}
+	TestEqual(TEXT("seven ids in three languages"), Found, 21);
+
+	UE_LOG(LogTemp, Display, TEXT("OK display filter panel grades=%d hands=%d generators=%d ids=%d of 21 panel_bytes=%d code_bytes=%d valid=%d"),
+		Count(PanelCode, TEXT("bOverride_ColorGrading")), Count(PanelCode, TEXT("SetDisplayFilter(")), Generators, Found,
+		Panel.Len(), PanelCode.Len(), HasAnyErrors() ? 0 : 1);
 	return !HasAnyErrors();
 }
 #endif

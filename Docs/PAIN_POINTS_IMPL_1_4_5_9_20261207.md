@@ -1193,3 +1193,151 @@ OKApplyRuntimeDisplayProfile 的呼叫者：2 个，都在 OKCrowdRuntimeScene.c
 （两个呼叫点写的还是各自那一个对象、同一张 LUT、同一个强度 1.0），
 而「纯重构」这句话的凭据是那张 diff 与 `writes=1 calls=3`，不是一张图。
 `OK_NO_LUT=1` 那个明写的差也没拍（它是除错用的逃生口，不是产品路径）。
+### I.13 A2 落地（2026-12-08）：濾鏡那一列、它的範圍，與 identity LUT 收成一份
+
+**改了什麼（按符號）**
+
+| 檔 | 改動 |
+|---|---|
+| `KKRuntimeDisplayProfile.h/.cpp`（KKRuntimePose） | 新增 `OKNeutralGradeLut()`：256×16 的 identity LUT，**從 `OKStudioGrade.cpp` 搬過來** |
+| `OKStudioGrade.cpp` | `OKStudioIdentityGradeLut()` 改成一行 `return OKNeutralGradeLut();`，**三個呼叫點不動** |
+| `KKPreviewActor.h/.cpp` | `ApplyDisplayFilter` 改回傳 `bool`；新增 `SetDisplayFilter(LutPath, Intensity)` 走遍讀卡器自己的每一個 post process；新增記住的 `DisplayFilterLutPath`／`DisplayFilterIntensity`，`SetupStudioView` 兩支改用它 |
+| `OKGalleryLightingControls.cpp`、`OKCharacterController.h` | 「畫面濾鏡」下拉（無／原作預設／自訂 PNG…）＋「濾鏡強度」滑桿＋`[OpenKoikatsu.ReaderLighting]` 的 `Filter`／`FilterIntensity`＋`RefreshLightingLabels()` 補上它們 |
+| 三份 `ui_text.toml` | `[reader.light]` 加 7 個 id |
+
+**為什麼 identity LUT 要搬，而不是在讀卡器再寫一份**
+`OKStudio` **相依 `KKUnityBundle`** ⇒ 讀卡器不可能反向相依它、拿不到 `OKStudioIdentityGradeLut()`；
+而 `OKStudioPost.h` 住在 `Private/`、那支函式也沒有 `OKSTUDIO_API` ⇒ **連宣告都看不到**。
+三個選項裡：在讀卡器再寫一份（**第二份清單**）／把它 export（要改 OKStudio 的公開面）／
+**搬到兩邊都相依的 `KKRuntimePose`**（而 `OKApplyRuntimeDisplayProfile` —— 另一個寫
+`ColorGradingLUT` 的人 —— 本來就住在那裡）⇒ 選第三個，而舊名字**轉呼叫**，所以 Studio 那三個呼叫點
+一個字都沒改。⇒ **一個產生器，而守門數它**（見下）。
+
+**R7 的三件，各自落在哪裡**
+
+1. **「強度 0 ≠ 沒有濾鏡」與「null／zero 的 LUT 清不掉先前那一張」折成同一個分支**：
+   ```cpp
+   const bool bNeutral = LutPath.IsEmpty() || Asked <= 0.f;
+   UTexture* Lut = bNeutral ? OKNeutralGradeLut() : Load(LutPath);
+   Settings.ColorGradingIntensity = bNeutral ? 1.f : Asked;
+   ```
+   —— 和 `OKSceneDocument.cpp:2452-2453` **逐字同形**，而那兩個陷阱各自的出處寫在注解裡
+   （`OKStudioGrade.cpp:104`、`OKSceneDocument.cpp:2458-2461`）。
+   連 LUT 都做不出來時**印一行說「什麼都沒寫，先前那一張還在」**，不報成「清掉了」。
+2. **R3 那句範圍進了使用者看得到的地方**，而且是**文字表 id**（`reader.light.filter_tip`，三語各一筆）：
+   「畫面濾鏡只影響讀卡器的預覽畫面。街區、1 對 1 與 OK Studio 各自有自己的調色，不受這裡影響。」
+   —— 它掛在那一列的 tooltip，`RefreshLightingLabels()` 換語言時重寫。
+3. **守門與反面臂**：見下。
+
+**一個明寫的偏離（A.2 的設計這一句沒照做，而理由是它自己那條規矩）**
+A.2 寫「`OK_NO_LUT=1` 保留，但改成只是把預設值設成『無』」。照那樣做要**讀在兩個地方**
+（actor 的 bootstrap 與面板的 ini 讀）⇒ 正是它下一句警告的「留兩套開關是下一次『改了沒反應』的來源」。
+⇒ 實作成**一處的總開關**：`ApplyDisplayFilter` 讀它、回 `false`、`SetDisplayFilter` 因此 `wrote=0`，
+而它**贏過面板的選擇**（它是除錯開關）。那一行 log 把 `wrote` 與 `visited` 兩個數都印：
+**「0 of 3」和「沒有東西可寫」是兩個不同的答案，一個計數分不開。**
+
+**守門**
+
+- `OpenKoikatsu.Reader.DisplayFilterOnePath`（A1 那一條）：`calls` 從 3 改成 **5**
+  （`SetupStudioView` 兩支 ＋ `SetDisplayFilter` 兩處 ＋ 定義一次），而 `writes=1` 不變
+  —— **那一條才是承重的**：這個檔裡寫 grade 的地方仍然只有一處。
+- `OpenKoikatsu.Reader.DisplayFilterPanel`（新）：
+  | 斷言 | 值 |
+  |---|---|
+  | 面板自己不寫任何 grade | `bOverride_ColorGrading` **0** |
+  | 它把那一對交給 actor，一次 | `SetDisplayFilter(` **1** |
+  | 面板不自己做 LUT | `CreateTransient` **0** |
+  | Studio 的 identity LUT **轉呼叫**、不自己填表 | 含 `OKNeutralGradeLut()`、不含 `CreateTransient` |
+  | 共用模組只有兩張 256×16 的表，沒有第三張 | **2** |
+  | 七個 id × 三個語言，各恰好一筆，而且在 `[reader.light]` 裡面 | **21 / 21** |
+  （最後一條刻意只在那一節裡找：`reader.clothes` 也有 `filter_ok`，整份檔找會誤命中。）
+
+**R7.3 的畫面守門（讀數見下一節）**
+一次啟動、一張卡（`Content/CharacterCards/CrowdAPNG/C001.png`）、同一個機位、動畫先暫停，
+整窗截圖，只比 3D 視窗那個矩形（`Tools/image_region_diff.lua`，它存在的理由就是整窗會被載入提示與
+FPS 讀數決定）。**不用 `changed_px`**：它只數亮度差 > 80 的像素，而調色是全域小位移
+（`Tools/ok-game-mcp/src/main.rs:579`）⇒ 判有沒有變一律看 `mean`／`worstTile`。
+噪聲底是**同一趟、同組態、什麼都不改拍兩張**（這一刀的三個臂都在同一個行程裡換設定，
+所以底和被比的那兩張是同一種關係）。
+而「0.5 逐通道落在兩端之間」**不是 luma 的事**：`image_region_diff` 只給一個 luma 數字，
+mean 可以落在中間而某個通道不單調 ⇒ 另量逐通道（同一個矩形的 R／G／B 平均）。
+
+**一個被讀回來的控制抓到的預設改變（2026-12-08）**
+第一版把 `Filter` 的初值寫成空字串 ⇒ **ini 還沒有那個鍵的機器（也就是今天每一台）會落在「無」**
+⇒ 預設畫面從「套原作預設的調色」變成「不調色」，而 A.0 寫的是**預設值不動**。
+抓到它的不是圖，是**把那個控制讀回來**：`reader_call action=controls` 的
+`control.LightingFilterCombo` 印 `value: "無"` ⇒ 一眼就看出初值錯了。
+⇒ 初值改成 `FilterDefaultKey`，而注解寫明理由。
+**一個「預設值不動」的主張，憑據是把那個控制讀回來，不是看起來一樣**
+—— 而若先拍圖再讀控制，那三張圖的「無 vs 今天 ⇒ 相同」會把這個改變讀成「對的」。
+
+**讀數（一次啟動、C001、同一機位、`preview_ticking=false`、矩形 530,130–1190,940，534600 px）**
+
+| 比較 | mean | worstTile | `changed>80` |
+|---|---|---|---|
+| **噪聲底**：同組態、什麼都不改，拍兩張 | **0.088** | 0.30 | 0 |
+| 「無」對今天（＝原作預設） | **21.044** | 38.19 | **0** |
+| 「原作預設」對今天（切走再切回來） | **0.089** | 0.28 | 0 |
+| 強度 0.5 對原作預設 | 5.256 | 9.34 | 0 |
+| 強度 0.5 對「無」 | 15.790 | 28.86 | 0 |
+
+⇒ 「無」vs「原作預設」是底的 **239 倍**；而切走再切回來落在**底內**（0.089 對 0.088）。
+
+**逐通道（同一個矩形的平均；0.5 必須每一個通道都落在兩端之間）**
+
+| | R | G | B |
+|---|---|---|---|
+| 無 | 177.809 | 172.553 | 172.374 |
+| **0.5** | **166.973** | **153.594** | **159.915** |
+| 原作預設 | 163.347 | 147.291 | 155.794 |
+
+⇒ 三個通道都嚴格落在兩端之間。而 `A1`／`A2`／`D2` 三張的逐通道平均**到小數第三位相同**。
+
+**而 `changed>80` 在每一筆都是 0，連那個 239 倍的也是**
+—— R7.4 那一條在這一趟**量到了**：一個鍵在 `changed_px` 上的守門，會對這一刀最大的那個變化印 0。
+
+**重開還在**（純值，不看圖）：設成「無」＋0.35 ⇒ ini 寫 `Filter=`／`FilterIntensity=0.349999994`
+⇒ 停、重開、讀回：`LightingFilterCombo` **row 0 of 3**、`LightingFilterIntensitySlider` **0.35**，
+log `filter=(none) strength=0.35 posts=2`。
+—— **空字串那一態真的存活**（`Filter=` 讀回來是 ""，不是「鍵不存在」）那一半，是這一條順手證明的。
+
+**反面臂（R7 登記的那一條：把「改了就重套」拿掉 ⇒ 三張圖一樣）**
+把 `ApplyLighting` 裡那一次 `SetDisplayFilter` 換成 `const int32 Filtered = 0;`（設定照寫、什麼都不套），
+**編得過**（`build=0 compiled=1`），重拍三張：
+
+```
+JN vs JD : mean 0.000 worstTile 0.00   ← 「無」和「原作預設」逐位元相同
+JH vs JD : mean 0.089 worstTile 0.29   ← 強度 0.5 也只落在底內
+逐通道    JD 163.346/147.292/155.794   JN 163.346/147.292/155.794（到小數第三位相同）
+```
+對照正面那一趟的 **21.044**／R 177.809 ⇒ **那個畫面守門有牙**。
+（`JD`／`JN` 的 R 是 163.346 而正面那一趟是 163.347 —— 跨啟動的 0.001，不是這一刀的事。）
+
+**沒量的**
+- 只有**一張卡、一個機位、一個姿勢**（C001，正面，動畫暫停）。濾鏡是全域調色，所以換卡換機位
+  **按構造**不改變它是不是生效；而「它在別的卡上好不好看」不是這一刀答得了的。
+- 「自訂 PNG…」那一列**沒拍**：它開一個系統檔案對話框，自動化點不到。它的鍵路徑有驗（ini 把那個
+  PNG 的路徑當成 `Filter` 的值存，重開讀回來落在自訂那一列），而**挑檔那一步是手動的**。
+- `OK_NO_LUT=1` 現在贏過面板的選擇，**沒拍**（除錯開關，不是產品路徑）。
+- A3（接工作室目錄）仍押在 §A.5 那一問之後。
+
+**順手記一條潛伏（不是這一刀的，沒修）**
+`KKRuntimeDisplayProfile.cpp` 的 `OKApplyRuntimeDisplayProfile` 寫
+`S.bOverride_ColorGradingLUT=true; S.ColorGradingLUT=LUT; S.ColorGradingIntensity=LUT?1:0;`
+⇒ `LUT` 是 null 時它寫的正是**這一刀證明清不掉東西的那個組合**（null ＋ 強度 0）。
+人群／街區／render studio 走它（`OKCrowdRoom.cpp:244`、`OKRenderStudio.cpp:80`、
+`OKStreetSocialScene.cpp:1081`，都經 `OKApplyCrowdRuntimeDisplayProfile`）。
+今天它們**總是**帶著一張 LUT（`State->DisplayLUT.IsValid()` 是那個 wrapper 的前置條件）
+⇒ **分母 0、潛伏**；而它現在有一張 identity 表可用（`OKNeutralGradeLut()`，同一個模組）。
+
+**驗證（同一趟）**
+```
+cargo check                      0
+cargo check --no-default-features 0
+OpenKoikatsuEditor Development   exit 0  compiled=0   ← 已經是最新（臂 J 的還原建置建的就是這幾個位元）
+OpenKoikatsu      Development    exit 0  compiled=53
+automation OpenKoikatsu.Reader   ColliderOverlay / DisplayFilterOnePath / DisplayFilterPanel 三條 {Success}
+```
+`compiled=0` 那一行照實寫：它不是「沒建」，是 UBT 看不到過期的檔
+—— 而**那兩條源碼掃描是在執行時讀檔的**，`panel_bytes=26471`／`cpp_bytes=824924`
+和要提交的那兩個檔在磁碟上的長度逐字相同 ⇒ 它們掃的就是提交的位元，比 `compiled=` 更直接。

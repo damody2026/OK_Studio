@@ -8,6 +8,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/Paths.h"
+#include "UObject/StrongObjectPtr.h"
 
 bool OKCharacterDisplayShadowsEnabled(){
  bool Enabled=true;if(GConfig)GConfig->GetBool(TEXT("OpenKoikatsu.CharacterDisplay"),TEXT("EnableShadows"),Enabled,GGameIni);return Enabled;
@@ -41,6 +42,22 @@ UTexture2D* OKLoadRuntimeDisplayLUT(const FString& Path,FString& Error){
  if(!LUT){Error=TEXT("Display LUT texture allocation failed");return nullptr;}
  LUT->SRGB=false;LUT->LODGroup=TEXTUREGROUP_ColorLookupTable;LUT->Filter=TF_Bilinear;LUT->AddressX=LUT->AddressY=TA_Clamp;LUT->NeverStream=true;
  auto& Mip=LUT->GetPlatformData()->Mips[0];void* Data=Mip.BulkData.Lock(LOCK_READ_WRITE);FMemory::Memcpy(Data,Pixels.GetData(),Pixels.Num());Mip.BulkData.Unlock();LUT->UpdateResource();Error.Reset();return LUT;
+}
+
+UTexture2D* OKNeutralGradeLut(){
+ // Moved here from OKStudioGrade.cpp (2026-12-08) so the reader, the crowd/street profile and Studio share
+ // one table instead of each growing its own; OKStudioIdentityGradeLut() now forwards to this.
+ static TStrongObjectPtr<UTexture2D> Identity;
+ if(!Identity){
+  UTexture2D* T=UTexture2D::CreateTransient(256,16,PF_B8G8R8A8);
+  if(!T)return nullptr;
+  auto* P=static_cast<FColor*>(T->GetPlatformData()->Mips[0].BulkData.Lock(LOCK_READ_WRITE));
+  for(int G=0;G<16;++G)for(int B=0;B<16;++B)for(int R=0;R<16;++R)P[G*256+B*16+R]=FColor(R*17,G*17,B*17,255);
+  T->GetPlatformData()->Mips[0].BulkData.Unlock();
+  T->SRGB=false;T->LODGroup=TEXTUREGROUP_ColorLookupTable;T->NeverStream=true;T->Filter=TF_Bilinear;T->AddressX=T->AddressY=TA_Clamp;T->UpdateResource();
+  Identity.Reset(T);
+ }
+ return Identity.Get();
 }
 
 void OKApplyRuntimeDisplayProfile(FPostProcessSettings& S,UTexture2D* LUT){

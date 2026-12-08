@@ -423,6 +423,12 @@ public:
  UFUNCTION() void OnLightingRamp(FString Value,ESelectInfo::Type Type);
  UFUNCTION() void OnLightingStyle(FString Value,ESelectInfo::Type Type);
  UFUNCTION() void OnLightingSlider(float Value);
+ // 畫面濾鏡: the colour LUT the reader's own post processes use. The row's key is what the ini keeps ("" = none,
+ // "default" = the reader's own grade, anything else = a PNG path the player picked), never the word on screen.
+ UFUNCTION() void OnLightingFilter(FString Value,ESelectInfo::Type Type);
+ /** The PNG for a row's key; empty for "none". Keyed on the key, so a language change cannot move it. */
+ FString LightingFilterPath(const FString& Key) const;
+ FString SelectedLightingFilter() const;
  // 渲染風格: the shared render style (ok.RenderStyle, OKHGShading), 原作 or HG. HG has its own cooked parents, so a
  // change reloads the shown card; the ramp below is the same ok.RenderRamp the street and the render studio use.
  UPROPERTY() TObjectPtr<class UComboBoxString> LightingStyleCombo;
@@ -434,6 +440,12 @@ public:
  UPROPERTY() TObjectPtr<class USlider> LightingPitchSlider;
  UPROPERTY() TObjectPtr<class USlider> LightingIntensitySlider;
  UPROPERTY() TObjectPtr<class USlider> LightingShadeSlider;
+ UPROPERTY() TObjectPtr<class UComboBoxString> LightingFilterCombo;
+ UPROPERTY() TObjectPtr<class USlider> LightingFilterIntensitySlider;
+ TArray<FString> LightingFilterKeys;	// parallel to LightingFilterCombo's options; "" = no filter
+ // The PNG behind the 自訂 row. Kept even while another row is picked, so going back to 自訂 does not reopen
+ // the file dialog; the ini keeps it as the Filter value whenever that row is the chosen one.
+ FString LightingFilterCustomPath;
  TArray<TPair<class USlider*,class UOKValueField*>> LightingValueLabels;
  TArray<FString> LightingRampKeys;	// parallel to LightingRampCombo's options; "" = the card's own ramp
  UPROPERTY() TObjectPtr<AKKPreviewActor> LitActor;
