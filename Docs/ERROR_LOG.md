@@ -20278,3 +20278,32 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 **D1 现在的状态**
 - 关掉：输入（uniform、贴图、变体、pass、render state）、程式本体、取样器、`v3`、两侧输出路、colorSpace、手性、静止姿态的法线与切线。
 - 剩下：翻译器逐指令语义；以及没量的姿态蒙皮法线（可以用同一个仪器在 GPU 蒙皮之后的位置读，成本另估）。
+
+### 帐本 一之二百六十四之五十八：几何那一栏两侧并排——身体顶点数 12/12 相同；而 12 张卡的身体网格没有一个来自 `oo_base`（都是 uncensor 的 bundle）⇒ 参考那座安装覆写 `oo_base` 碰不到身体网格——协调者 一之三百九十七（`975fa755e`）
+
+**读法**（纯读，不占 slot）
+- 参考：`Saved/Tests/KKShotCoord12/CardNN.parts.tsv` 的 `…/n_body/o_body_a` 那一行（`vertices` 栏）。
+- 我方：ok-extract CLI（F 树 release，`OK_UVSEAM=1`，`F:/Koikatsu/Koikatsu1/Koikatu`），每张卡一次，log 在 `Saved/Tests/TbnW1209all/cNN.log`，取 `OKTBN-OUT-W 0 name=o_body_a … total=`。同一份 log 里 `uncensor body guid=… <- <bundle> asset=p_cf_body_00 verts=…` 是网格来源。
+
+| 卡 | 参考 | 我方 | 我方身体网格来源 |
+|---|---|---|---|
+| c01 c05 c07 c08 c11 | 9048 | 9048 | `chara/oo_base_bp_sacinnie.unity3d`（bp.sac_innie） |
+| c03 c09 | 9048 | 9048 | `chara/oo_base_bp_sacinnie_nt.unity3d` |
+| c02 | 8681 | 8681 | `chara/oo_base_sacpuffy.unity3d`（SAC.puffy） |
+| c04 c06 | 8954 | 8954 | `chara/oo_base_KK_LO.unity3d`（KK_LO） |
+| c10 | 9007 | 9007 | `chara/oo_base_bp_sacclit2_nt.unity3d` |
+| c12 | 8302 | 8302 | `Default.Body.Female`（264 之前那一刀；log 第一行） |
+
+- 12/12 相同，含四种不同的顶点数 ⇒ 每张卡两侧挂的是同一个 uncensor 身体（照协调者：相同只收窄、不关掉；同一个数字 ≠ 同一个网格）。
+
+**对 `oo_base` 覆写那一腿**
+- 原版 `oo_base` 的 `p_cf_body_00` 是 6823 个顶点（log 每一行都印 `was 6823`）；12 张卡没有一张用它，身体全部来自各自的 uncensor bundle（另外的档案）⇒ 参考那座安装覆写 `oo_base`，**按构造碰不到这 12 张卡的身体网格**。
+- D1 出现在挂四种不同 uncensor 身体的卡上（c01/c03/c05/c09/c11 sac_innie 系、c02 sacpuffy、c04 KK_LO、c10 sacclit2）⇒ D1 不跟着某一个身体网格走。
+- `oo_base` 覆写仍可能碰到身体以外的东西（贴图那几栏已两侧量到：`_MainTex` ≤0.27、`_NormalMap` ≤0.0020，交付的位元），那一列留给 A 线。
+
+**两栏分开写**（协调者 (3)）
+- 贴图那几栏：两侧量到，封闭（264-25、264-26、264-45 等）。
+- 几何那一栏：
+  - 顶点数两侧 12/12 相同（这一节）；
+  - 我方 ABI → vertex buffer 只差 8 位打包（264-57）；bundle → ABI 逐位相同（264-46）；
+  - **两侧网格内容（法线／切线的值）没有直接比过**：同一个 uncensor bundle 两侧各自读，我方读的是 ok-extract 的解码。要直接比，得让 KK 探针印出 `o_body_a.sharedMesh` 的原始法线／切线（前几个顶点的原值＋全体统计），和 `OKTBN-OUT` 同一批顶点对原值（不比 hash）。成本：改探针、跑一趟 KK。
