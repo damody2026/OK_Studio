@@ -19869,3 +19869,47 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - 要加一个主控台指令：读 `Mouth_0` 那个 `USkeletalMesh` 的 LOD0 `StaticMeshVertexBuffer`。前提是 CPU 副本还在：`Init(…, CPU)` 的 `CPU` 旗标在这一支是不是 true，没读。不在就得在建 mesh 时留一份。
 - 印每个顶点的 N（解包后）对 ABI 的 N（同一个换轴、同一个 `Inverse`）的最大夹角与分布，加上 `OKTBN-OUT` 已有的切线那一半（`OK_UVSEAM=1`，`skel_export.rs:241`）。
 - 要建两个 UE 目标并占一个 slot 开读卡器。**协调者说的「不占 slot」在这一读不成立**：UE vertex buffer 只在读卡器里有。
+
+
+### 帐本 一之二百六十四之四十七：KKUTS 身体主 pass 的 render state 两侧并排——原作 FORWARD pass 是不透明、写深度、Cull 由 `_CullMode`；我方 `BLEND_Masked`＋两面 ⇒ 输入类最后一项关掉，D1 按排除法落在我们移植的那一段——协调者 一之三百七十八 (1)
+
+**原作那侧（读数，F 树 HEAD，纯读）**
+- 来源：KK 安装的 `F:\Koikatsu\Koikatsu1\Koikatu\mods\KK_-ExclusivesAndUncensors\KK Exclusives\[nHaruka] KKUTS v2.3.zipmod`，成员 `abdata/chara/kkuts.unity3d`，shader `KKUTS` 的 `m_ParsedForm`。
+  - 用的是生成器 `Tools/generate_runtime_kkuts.lua` 那一套解析（`cg.shader_tree`）。脚本在 scratchpad `kkuts_state.lua`，全文输出在 `kkuts_state.txt`。
+  - 这就是 `KKUTSBindings.inl` 第 1 行写的那一份（`Installed KKUTS: pass 2, blob 12`），也是 264-41 读变体的那一份。
+- SubShader 1 个，tags `Queue=AlphaTest`、`RenderType=TransparentCutout`。pass 4 个：`OUTLINE`、`FORWARD`（`LightMode=ForwardBase`）、`FORWARD_DELTA`（`ForwardAdd`）、`SHADOWCASTER`。
+- 身体画面那一 pass 是 pass 2 `FORWARD`，它的 `m_State`：
+
+| 栏 | 值 | 意义 |
+|---|---|---|
+| `rtBlend0` | src 1、dst 0、op 0、colMask 15 | `Blend One Zero`、`BlendOp Add`、`ColorMask RGBA` ⇒ 不透明，不混合 |
+| `rtSeparateBlend` | false | 8 个 RT 都同上 |
+| `zWrite` | 1 | `ZWrite On` |
+| `zTest` | 4 | `LEqual` |
+| `culling` | 名 `_CullMode`，内建值 0 | 由材质属性决定；宣告预设 0＝`Cull Off` |
+| `stencil*` | comp 8（Always）、pass/fail/zFail 0（Keep）、ref 0、read/write 255 | 不起作用 |
+| `alphaToMask` | 0 | 关 |
+| `offsetFactor`／`offsetUnits` | 0／0 | 没有深度偏移 |
+
+- 剪裁（`_Cutoff` 0.5）在程式里做，不在 render state 里；两侧 `_Cutoff` 都是 0.5（D1Uniforms1208，same）。
+
+**我方那侧（读码，读数）**
+- 身体是 `MID_M_KKUTS`，配方 `KKUTS`。
+- `OKRuntimeSharedMaterialBlendMode(KKUTS)` 回 `BLEND_Masked`（`KKRuntimeSharedMaterial.cpp:716`；KKUTS 不在 `:680` 那张 translucent 名单里）。UE 的 Masked 就是不透明＋剪裁、写深度，对应 `Blend One Zero`／`ZWrite On`。
+- `OKRuntimeSharedMaterialTwoSided(KKUTS)` 回 true（`:681`，KKUTS 不在排除名单里）⇒ `Cull Off`。
+- 这两项不是只读程式：`:458` 每次建材质都拿 parent 资产的 `GetBlendMode()`／`IsTwoSided()` 对这两个函数，不符就 `Fail("Shared material parent schema/render state differs")`。那个 `Fail`（`:445`）回 nullptr，这一份 MID 就建不出来。
+  - Uni1208ours `Card01.exec1.txt`（`ok.Mat show`）读到 `Mouth_0[0] MID_M_KKUTS_0 parent=M_KKUTS` ⇒ MID 建出来了 ⇒ 那个守门过了 ⇒ **资产上的 blend／两面就是上面两个值**。
+- 我方送出的材质键 `_CullMode=0`（Uni1208src `reader.log`，`OKUKEY part=o_body_a key=_CullMode`）。UE 的两面不读这个键，是上面那个函数定的。
+- ZTest 是 UE 的预设（reversed-Z 下的 GreaterEqual，对应 LEqual）；ColorMask 全开；没有 stencil 测试、没有深度偏移。
+
+**并排**
+- blend、ZWrite、ZTest、ColorMask、stencil、alphaToMask、offset：**两侧相同**。
+- Cull：我方两面（Off）。**原作材质上 `_CullMode` 的执行值没读**：探针只印 cbuffer 的 uniform，而 `_CullMode` 不进 cbuffer；`OK_KK_MAT_FLOATS=_CullMode` 能读，这一趟没跑。宣告预设是 0（Off），和我方一样。
+- 即使原作是 `Cull Back`，对 D1 也不成候选：身体是不透明、写深度的闭合网格，从外面看，背面在正面之后、过不了 LEqual，画面上的每个身体像素都来自正面。Cull 只会改轮廓、开口处与 OUTLINE 那一 pass，造不出整片 −33。
+- `FORWARD_DELTA`（只在有额外的像素光时才跑）、`SHADOWCASTER`（只画进阴影图）：264-41 已按「一盏光」关掉；这一读确认它们是独立的 pass，不改 FORWARD 的 render state。
+
+**合起来**
+- D1 的输入类全部量到相同：uniform（264-37）、keyword／变体与 pass 数（264-41）、受光项与 ramp 的贴图（264-43／44）、法线贴图（264-45）、render state（这一节）。
+- 顶点法线与切线：264-46 读码，按量级关掉系统性那一半；读回降级、不作废（协调者 一之三百七十八 (2)）。
+- ⇒ 按排除法，D1 落在**我们移植的那一段程式本身**（消费者那一类）。下一步是协调者定的：把我们的 KKUTS 受光段（`KKUTSProgram.inl`）和来源 blob 12 的同一段逐指令比，形式照 254 R3。
+- 第三类「输出后处理」：合成基底已经关 LUT 与 bloom（`OK_NO_LUT=1;OK_NO_BLOOM=1`），D2／D4 在同一基底下几乎被 `_ambientshadowG` 一项解释掉。若逐指令比完程式也相同，下一个就是它（曝光与 tonemapper），不是再找输入。
