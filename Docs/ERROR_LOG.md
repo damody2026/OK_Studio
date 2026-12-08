@@ -20799,3 +20799,21 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 
 **更正 264-72 的一句**：撤回「输出转换」时我写了「载入的 asset 与 `.inl` 还差 30 行」当理由之一。那 30 行（264-48：28 行取样器改名、`ok_atten`、`return`）已在 264-50／264-52／264-65 逐行关掉，而且**没有一行带 `cb4` 的索引**；它不是那一格的理由。那一格真正的残余是一个具名代换：「参考那一段与哪一个材质写的像素无关」在参考侧成不成立（我方已量到不成立：unlit 板 +3～4 阶对身体材质 0 阶）。
 **KK 那一趟的 config 三个数**（264-72 补）：备份 3315 个档／现在 3315 个档／只在备份 0、只在现在 0（新增 0）、内容不同 0。
+## 264-74（2026-12-09，F 树，f-yvonne）：输出转换那一格的纯读——原作 KKUTS 各 pass 的逐材质状态对 unlit 色块；顺带读到 ForwardAdd 是 `Blend One One`，而参考场景只有一盏灯——协调者 一之四百一十七 ③
+
+**读法**：`shader_program_codegen.shader_tree` 读 KK 安装 `mods/KK_-ExclusivesAndUncensors/KK Exclusives/[nHaruka] KKUTS v2.3.zipmod` 的 `abdata/chara/kkuts.unity3d`，逐 pass 印 `m_ParsedForm.m_SubShaders[1].m_Passes[i].m_State`（scratchpad `passstate.lua`，输出 `kkuts_state.txt`）。
+| pass | tags | rtBlend0 | colMask | zWrite | zTest | cull |
+|---|---|---|---|---|---|---|
+| 1 OUTLINE | QUEUE=AlphaTest | One Zero | 15（RGBA） | On | 4（LEqual） | 1（Front） |
+| 2 FORWARD | LIGHTMODE=FORWARDBASE | **One Zero** | **15** | **On** | 4 | `[_CullMode]` |
+| 3 FORWARD_DELTA | LIGHTMODE=FORWARDADD | **One One** | 15 | On | 4 | `[_CullMode]` |
+| 4 SHADOWCASTER | — | One Zero | 15 | On | 4 | Off |
+
+**unlit 色块那一侧**（探针 `KKCardShot.cs:956-962`，Hidden/Internal-Colored）：`_SrcBlend=One`、`_DstBlend=Zero`、`_ZWrite=1`、`_ZTest=Always` 是探针**显式设的**；ColorMask 探针没设，按 Unity 内建着色器源码那支 shader 不宣告 ColorMask ⇒ RGBA。**限定**：这一半是读码（探针）＋ Unity 内建源码，不是从安装读出的——KK 安装的 `unity_builtin_extra`（28 个 Shader）与 `unity default resources`（5 个）没有 typetree，`unity_objects` 读不出它们的 `m_ParsedForm`。
+**sRGB write**：按 render target，不是按材质；色块与身体画在**同一台相机、同一个 RT、同一次 `camera.Render()`** 里（`KKCardShot.cs:937`、`:989`）⇒ 两者按构造相同。
+
+**判**：会打破「那一段与哪一个材质写的像素无关」的逐材质状态里，blend（One Zero 对 One Zero）、colour mask（RGBA 对 RGBA，后者读码）、ZWrite（On 对 On）两侧相同；ZTest 不同（LEqual 对 Always）只决定画不画，不改写入的值。⇒ 代换在参考侧成立 ⇒ **输出转换那一格用既有的 unlit 阶梯读数关闭**（264-54／264-67：参考与我方各自对纯 sRGB 编码在 ±1 阶内），不需要注入臂。残余：色块的 colour mask 是读码不是读数。
+
+**顺带：ForwardAdd（`Blend One One`）**：每一盏额外的逐像素灯会在 ForwardBase 之上再加一层，而我方只实作 ForwardBase 那支程式（`generate_runtime_kkuts.lua` 的 `pass = 2`）。若参考场景有第二盏灯，那就是一个近乎均匀的加亮，正合 D1 的方向与形状。读数：KKAmbG1209 与 ViewMat1209 两趟的 `Card0N.lights.tsv`（`FindObjectsOfType<Light>`，启用中的）都**只有一盏** `StudioScene/Light Chara/Directional Chara`（Directional，白，强度 1，cullingMask 1024）；`sceneInfo.mapLight` 有设定但场景里没有对应的启用灯物件。⇒ 唯一一盏方向光走 ForwardBase，FORWARD_DELTA 不会被画 ⇒ **按构造不是成分**（分母：一盏灯，两趟、两张卡相同）。
+
+**我方 `cb4` 另外两个取景**：264-72 只读回 c01 torso；参考侧三个取景旋转相同是量到的，我方 full／head 相同是推论（押在我方三个取景的 V 是同一种建构）。随下一趟读卡器补，不必 KK 时间窗。
