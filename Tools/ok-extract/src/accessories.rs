@@ -327,21 +327,56 @@ pub(crate) fn me_shader_default_list(game_root: &Path) -> Option<(PathBuf, std::
         (r"kks_decomp\plugins\KKS_Plugins\KKS_MaterialEditor", "KKS"),
         (r"kk_decomp\plugins\KK_Plugins\KK_MaterialEditor", "KK"),
     ];
+    let mut tried = Vec::new();
     for (dir, generation) in LISTS {
         let dir = game_root.join(dir);
-        let Ok(xml) = crate::gamefs::read_to_string(dir.join("KK_Plugins.Resources.default.xml")) else { continue };
+        let path = dir.join("KK_Plugins.Resources.default.xml");
+        let xml = match crate::gamefs::read_to_string(&path) {
+            Ok(xml) => xml,
+            // The read's **own** error kind, and no second query to tell "no directory" from "no
+            // file": a new tree read on this path is a new *recorded* question, and an existing OK
+            // card has no answer for one (`okLt`, which `reseal` cannot close). `NotFound` and
+            // `InvalidData` (an xml that is there and is not UTF-8) are the split that matters here
+            // and this gets it for free.
+            Err(e) => { tried.push(format!("[{generation} {:?} {}]", e.kind(), path.display())); continue }
+        };
         let mut names = std::collections::HashSet::new();
         for tag in xml.split('<').filter(|s| s.starts_with("Shader ")) {
             if let Some((_, rest)) = tag.split_once("Name=\"") {
                 if let Some((name, _)) = rest.split_once('"') { names.insert(name.to_ascii_lowercase()); }
             }
         }
-        crate::profile::line(format!("ok-extract: me shader list generation={generation} names={} from={}",
-            names.len(), dir.display()));
+        // `names=0` **keeps returning `Some`**, and says so loudly. An xml that parsed to nothing is
+        // a parse failure wearing a passing value: with an empty set every ME shader fails the
+        // `in-list` test and falls to the tree path, which refuses what it does not find -- and
+        // turning it into `None` instead would take the accept-anything exit, i.e. exactly how
+        // c03/c09's teeth were switched to a shader no recipe knows. So the behaviour is the safer
+        // of the two and the *reading* is what gets fixed.
+        let zero = if names.is_empty() { " parse=zero-shader-entries" } else { "" };
+        me_shader_list_why(format!("generation={generation} names={} from={}{zero}", names.len(), dir.display()));
+        crate::profile::line(format!("ok-extract: me shader list {}", me_shader_list_last_reason()));
         return Some((dir, names));
     }
+    me_shader_list_why(format!("no-list tried={} {}", tried.len(), tried.join(" ")));
+    crate::profile::line(format!("ok-extract: me shader list {}", me_shader_list_last_reason()));
     None
 }
+
+/// **Which generation answered, or which kind of nothing** -- the lookup's own read-out.
+///
+/// The success side has printed `generation=`/`names=`/`from=<dir>` since `6ac052473`; the failure
+/// side printed **nothing**, and `why=no-list` at the call site says only that the caller took the
+/// accept-anything exit, not why the lookup came back empty. The kinds need different work: no
+/// decomp tree at all, a tree whose xml is missing, an xml that is there and unreadable, and an xml
+/// that parsed to zero entries. On the 101 OK cards that exit fires **0 times** (2026-12-08), so
+/// this is instrument-first: a 0 that says which kind of 0, before anyone has to ask.
+///
+/// A label and not a bare `profile::line`, because a line on stderr cannot be asserted in-process;
+/// and the line prints *this* string rather than its own copy, so the gate cannot pass while the
+/// log says something else. Set by every call of `me_shader_default_list` -- the derive path calls
+/// it once per process (its `OnceLock`), so inside an extraction it describes that first call.
+fn me_shader_list_why(reason: String) { ME_SHADER_LIST_WHY.with(|c| *c.borrow_mut() = reason); }
+pub(crate) fn me_shader_list_last_reason() -> String { ME_SHADER_LIST_WHY.with(|c| c.borrow().clone()) }
 
 /// **Which branch decided a ME shader switch.** `me_shader_registration` has eight exits and the
 /// caller only sees `(bool, Option<bool>)`, so "we accepted it because the registration list says
@@ -409,6 +444,8 @@ pub(crate) const ME_SHADER_RIM_BUNDLES: [&str; 3] = [
 ];
 thread_local! {
     static ME_SHADER_WHY: std::cell::Cell<&'static str> = const { std::cell::Cell::new("-") };
+    /// Owned, not `&'static str` like the one above: this one carries the paths that were tried.
+    static ME_SHADER_LIST_WHY: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
 fn me_shader_registration_derive(game_root: &Path, shader: &str) -> (bool, Option<bool>) {

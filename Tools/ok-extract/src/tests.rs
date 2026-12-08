@@ -7626,6 +7626,66 @@ fn the_me_shader_registration_list_is_read_per_generation_and_decides() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// **The lookup's read-out: which generation answered, or which kind of nothing.** The success side
+/// has printed `generation=`/`names=`/`from=` since `6ac052473`; the failure side printed nothing,
+/// and `why=no-list` at the call site says only that the caller took the accept-anything exit. Four
+/// states, and the one that would otherwise be invisible is the fourth: an xml that parsed to **zero**
+/// entries still returns `Some`, which refuses every ME shader through the `in-list` test -- a parse
+/// failure wearing a passing value, and the only reading that separates it from a tree that holds no
+/// list at all is this label.
+///
+/// The reverse arm is a constant label (`me_shader_list_why` ignoring its argument): FAILED, exit
+/// 101, on the first per-state assertion. The last assertion -- three states, three *different*
+/// labels -- is **implied** by the three `contains` groups as they stand (`names=2` / `names=0` /
+/// `no-list` cannot be the same string), so it guards nothing new today; it is kept because it is the
+/// property this gate exists for, and it is what still fires if someone later weakens the per-state
+/// `contains` checks into something a single label could satisfy.
+///
+/// The label is a thread-local and each test runs on its own thread, so this does not race the gate
+/// above even though both call `me_shader_default_list`.
+#[test]
+fn the_list_lookup_says_which_generation_answered_or_which_kind_of_nothing() {
+    let dir = std::env::temp_dir().join(format!("ok-me-list-why-{}", std::process::id()));
+    let me = dir.join(r"kk_decomp\plugins\KK_Plugins\KK_MaterialEditor");
+    let xml = me.join("KK_Plugins.Resources.default.xml");
+    std::fs::create_dir_all(&me).unwrap();
+
+    // (1) found.
+    std::fs::write(&xml, "<Material><Shader Name=\"Shader Forge/main_alpha\" /><Shader Name=\"Shader Forge/main_item\" /></Material>").unwrap();
+    assert!(crate::accessories::me_shader_default_list(&dir).is_some());
+    let found = crate::accessories::me_shader_list_last_reason();
+    assert!(found.contains("generation=KK") && found.contains("names=2") && found.contains("KK_MaterialEditor"),
+        "the generation, the count and the directory it came from: {found}");
+    assert!(!found.contains("parse="), "a list with entries is not a parse failure: {found}");
+
+    // (2) an xml that parsed to nothing. It must still be `Some` -- turning it into `None` is the
+    // accept-anything exit, which is how c03/c09's teeth got a shader no recipe knows.
+    std::fs::write(&xml, "<Material></Material>").unwrap();
+    let (_, names) = crate::accessories::me_shader_default_list(&dir).expect("a zero-entry list stays Some: None is the accept-anything exit");
+    assert!(names.is_empty(), "nothing parsed out of it: {names:?}");
+    let zero = crate::accessories::me_shader_list_last_reason();
+    assert!(zero.contains("names=0") && zero.contains("parse=zero-shader-entries"),
+        "a parse that produced nothing must say so, not read as a list that registers nothing: {zero}");
+
+    // (3) no list at all: both candidates named, with each read's own error kind and absolute path.
+    std::fs::remove_file(&xml).unwrap();
+    assert!(crate::accessories::me_shader_default_list(&dir).is_none());
+    let none = crate::accessories::me_shader_list_last_reason();
+    assert!(none.starts_with("no-list tried=2"), "both generations were tried, with the denominator: {none}");
+    assert!(none.contains("[KKS ") && none.contains("[KK "), "each candidate is named, so 'we looked in the wrong tree' is readable: {none}");
+    assert!(none.matches("NotFound").count() == 2, "each one carries its own read's error kind: {none}");
+    assert!(none.contains(&xml.display().to_string()), "the absolute path of the file that was not there: {none}");
+
+    // (4) and a root with neither tree reaches the same exit.
+    assert!(crate::accessories::me_shader_default_list(std::path::Path::new("X:/NoSuchTree")).is_none());
+    assert!(crate::accessories::me_shader_list_last_reason().starts_with("no-list tried=2"));
+
+    // The teeth: a constant label passes every `contains` above and dies here.
+    assert!(found != zero && zero != none && found != none,
+        "three states must be three readings:\n(1) {found}\n(2) {zero}\n(3) {none}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// The tree path is what a shader the list does not name falls to, and for `xukmi/*` other than
 /// `MainItemPlus` it refuses -- that refusal is what keeps c03/c09's teeth and c05/c11's eyeline
 /// on the prefab Forge recipe the reference draws. `results` is passed in, so this gets a fresh
