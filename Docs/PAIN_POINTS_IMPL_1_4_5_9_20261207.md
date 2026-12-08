@@ -2287,3 +2287,36 @@ OK 卡的大部分住在 **IEND 之后**（`card.rs:18`）—— 而我第一支
 **(a) 没有游戏目录时停用并说明**（小，而今天是**静默**的空清单或一个 os error）；
 **(b) 在 `catalog()` 挂库 ⇒ 原版列从库来**（大，而它让没有游戏目录的工作室也能换原版件）。
 两者都要一道守门：**没有游戏目录时 `items` 的数目要是一个说出来的数，不是静默的 0。**
+
+## §H.5d　R3 那条洩漏的修法（已落地，未提交时量到）
+
+**落点**：`Tools/ok-extract/src/okclothes.rs` 的 `material_editor`。`wear` 那一支原本
+无条件 `next_id += 1` 再 push，而 `out.retain(...)` 只丢她那几列 ⇒ 每穿一次字典多 17 张
+逐位元相同的 PNG。改成**按内容（SHA-256）去重**：落刀前先把目的字典里既有的
+`id → sha256(payload)` 建成 `by_content`，新的一张先查这张表，命中就复用那个 id、不 push。
+`!wear`（展示）那一支一行都不动。
+
+**守门**（`okclothes.rs` 的 `tests`）
+`wearing_the_same_outfit_twice_does_not_add_the_same_texture_twice`：两张 `Value::Binary`、
+`material_editor(..., wear=true, Accessories::Outfit)` 跑五次，断言 `rounds[0] == (2,2)`、
+每一轮和第 1 轮相同、`list.len() == 2`，且每一列的 `TexID` 都还在字典里。
+**两条反面臂各守一半**（因为两件按构造不可能同时响，见 `Docs/ERROR_LOG.md` 今日那则）：
+- 臂 1 把按内容去重拿掉 ⇒ `rounds: [(2,2),(4,2),(6,2),(8,2),(10,2)]`，FAILED。
+- 臂 2 把去重做成「永远回第一个 id」⇒ 字典少一张 ⇒ 那条 `TexID` 还在而字典里没有，FAILED。
+
+**真卡读数**（C001，`clothes-export` outfit 0 ＋ `clothes-wear` 五次，scope keep-hair）
+
+| 轮 | 改前 bytes | 改后 bytes |
+|---|---:|---:|
+| 0（她自己的卡） | 78,636,898 | 78,636,898 |
+| 1 | 104,591,937 | **78,628,569** |
+| 2 | 130,555,305 | **78,628,569** |
+| 3 | 156,518,673 | **78,628,569** |
+| 4 | 182,482,041 | **78,628,569** |
+| 5 | 208,445,421 | **78,628,569** |
+
+五轮 `okLc` 的 `records/files/entries/answers/lines` 两边都是 `486/28/133/35/709`（常数，
+所以这条洩漏不在 pack 里）；`okId` 六轮逐值相同（直接读 chunk，不经那个从来没命中的 grep）。
+PNG 重数：`w0`／`w1`／`w5` 三者逐值相同 `blobs=50 distinct=49`、重数 `{1:48, 2:1}`
+（改前 `w5` 是那 17 张各 6 份）。
+**正面控制**：这张卡每轮真的有 17 张 ME 贴图 —— 改前同一个量测每轮 +25,963,368 就是它的活性。

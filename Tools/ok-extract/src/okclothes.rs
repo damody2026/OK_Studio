@@ -330,6 +330,21 @@ fn material_editor(from: &Value, to: &mut Value, outfit: usize, wear: bool, acc:
     if !dst_tex.is_map() { dst_tex = Value::Map(Vec::new()); }
     let mut next_id = dst_tex.as_map().map(|m| m.iter().filter_map(|(k, _)| int_key(k)).max().unwrap_or(-1) + 1).unwrap_or(0);
     let mut tex_map: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
+    // Wearing the same outfit twice used to append the SAME textures again: an incoming id always got a fresh id
+    // and its PNG was pushed unconditionally, while the `retain` above only drops her list ENTRIES, never the
+    // textures those entries referenced. Measured on C001 wearing its own outfit 0 five times: +17 byte-identical
+    // PNGs and +25,963,368 bytes a round, 78.6 -> 208.4 MB, with nothing referencing the copies (the ME structure
+    // key counts never moved: ObjectType=2004, CoordinateIndex=2004). The relative size rule cannot see it,
+    // because its denominator is the input card and that already carries the previous rounds, so every round is
+    // only a little larger than its own input; the absolute `portable::MAX_BYTES` is what stops it, at the 18th
+    // wear (2026-12-08). So: dedupe by content. A texture already in the dictionary keeps the id it has.
+    let content_key = |v: &Value| -> Option<Vec<u8>> {
+        match v { Value::Binary(b) => Some(<sha2::Sha256 as sha2::Digest>::digest(b).to_vec()), _ => None }
+    };
+    let mut by_content: std::collections::HashMap<Vec<u8>, i64> = std::collections::HashMap::new();
+    if let Some(m) = dst_tex.as_map() {
+        for (k, v) in m { if let (Some(id), Some(key)) = (int_key(k), content_key(v)) { by_content.entry(key).or_insert(id); } }
+    }
     let outfit = outfit as i64;
     let names = |v: &Value| -> Vec<String> { v.as_map().map(|m| m.iter().filter_map(|(k, _)| k.as_str().filter(|k| k.ends_with("List")).map(str::to_owned)).collect()).unwrap_or_default() };
     let mut lists = names(&src);
@@ -358,9 +373,17 @@ fn material_editor(from: &Value, to: &mut Value, outfit: usize, wear: bool, acc:
             if let Some(id) = map_get(&e, "TexID").and_then(int_key) {
                 let new = *tex_map.entry(id).or_insert_with(|| {
                     let png = src_tex.as_map().and_then(|m| m.iter().find(|(k, _)| int_key(k) == Some(id)).map(|(_, v)| v.clone()));
-                    let new = if wear { let n = next_id; next_id += 1; n } else { id };
-                    if let (Some(png), Value::Map(m)) = (png, &mut dst_tex) { m.push((Value::from(new), png)); }
-                    new
+                    if !wear {
+                        if let (Some(png), Value::Map(m)) = (png, &mut dst_tex) { m.push((Value::from(id), png)); }
+                        return id;
+                    }
+                    let key = png.as_ref().and_then(&content_key);
+                    if let Some(existing) = key.as_ref().and_then(|k| by_content.get(k).copied()) { return existing; }
+                    let n = next_id;
+                    next_id += 1;
+                    if let (Some(png), Value::Map(m)) = (png, &mut dst_tex) { m.push((Value::from(n), png)); }
+                    if let Some(k) = key { by_content.insert(k, n); }
+                    n
                 });
                 map_set(&mut e, "TexID", Value::from(new));
             }
@@ -1200,6 +1223,65 @@ mod tests {
         let table = plugin_data(&character, OVERLAYS).and_then(|(_, d)| map_get(d, "Overlays").map(unbin)).expect("KCOX kept");
         let outfits: Vec<i64> = table.as_map().expect("overlay table").iter().filter_map(|(k, _)| int_key(k)).collect();
         assert_eq!(outfits, vec![3], "outfit 0's overlay goes with her old clothes; her other outfits stay");
+    }
+
+    #[test]
+    fn wearing_the_same_outfit_twice_does_not_add_the_same_texture_twice() {
+        use super::*;
+        // The leak this guards: wearing the same outfit N times appended the SAME textures again every round
+        // (C001 wearing its own outfit 0: +17 byte-identical PNGs, +25,963,368 bytes a round, 78.6 -> 208.4 MB),
+        // because an incoming TexID always got a fresh id and its PNG was pushed unconditionally. The relative
+        // size rule is blind to it (its denominator is the input card, which already grew), so the gate here is
+        // the ABSOLUTE count across repeats: round 2..N must equal round 1 (2026-12-08).
+        let png = Value::Binary(b"not really a png, but the same bytes twice".to_vec());
+        let other = Value::Binary(b"a second texture, different bytes".to_vec());
+        // ME list elements are plain maps (the code reads `ObjectType`/`TexID` off them directly); the
+        // Sideloader list is the one holding bin-encoded structs. Wrapping these in `bin` made every entry
+        // skip the `object(&e)` match, and the test then measured an empty dictionary (0, 0) -- a fixture that
+        // the function under test does not accept, not a defect in it (2026-12-08).
+        let entry = |tex: i64| Value::Map(vec![
+            ("ObjectType".into(), Value::from(1)),
+            ("CoordinateIndex".into(), Value::from(0)),
+            ("Slot".into(), Value::from(0)),
+            ("TexID".into(), Value::from(tex)),
+        ]);
+        // The outfit: two textures, two entries that reference them.
+        let mut outfit_me = Value::Map(Vec::new());
+        map_set(&mut outfit_me, "TextureDictionary", bin(&Value::Map(vec![(0.into(), png.clone()), (1.into(), other.clone())])));
+        map_set(&mut outfit_me, "MaterialTexturePropertyList", bin(&Value::Array(vec![entry(0), entry(1)])));
+        let mut outfit = Value::Map(Vec::new());
+        set_plugin(&mut outfit, MATERIAL_EDITOR, Value::from(1), outfit_me);
+        let mut character = Value::Map(Vec::new());
+
+        let count = |c: &Value| -> (usize, usize) {
+            let me = plugin_data(c, MATERIAL_EDITOR).map(|(_, d)| d.clone()).unwrap_or(Value::Map(Vec::new()));
+            let tex = map_get(&me, "TextureDictionary").map(unbin).unwrap_or(Value::Map(Vec::new()));
+            let all = tex.as_map().map(|m| m.len()).unwrap_or(0);
+            let mut seen: Vec<&Value> = Vec::new();
+            if let Some(m) = tex.as_map() { for (_, v) in m { if !seen.contains(&v) { seen.push(v); } } }
+            (all, seen.len())
+        };
+
+        let mut rounds = Vec::new();
+        for _ in 0..5 {
+            super::material_editor(&outfit, &mut character, 0, true, Accessories::Outfit);
+            rounds.push(count(&character));
+        }
+        // Distinct never moves, and neither does the total: the second wear finds both textures already there.
+        assert_eq!(rounds[0], (2, 2), "the first wear brings both textures (total, distinct)");
+        for (n, r) in rounds.iter().enumerate() {
+            assert_eq!(*r, rounds[0], "wear {} changed the dictionary: {:?} vs {:?} (rounds: {:?})", n + 1, r, rounds[0], rounds);
+        }
+        // And the entries still point at textures that exist: a dedupe that drops a reference is worse than the leak.
+        let me = plugin_data(&character, MATERIAL_EDITOR).map(|(_, d)| d.clone()).expect("ME data");
+        let list = map_get(&me, "MaterialTexturePropertyList").map(unbin).and_then(|v| v.as_array().cloned()).expect("list");
+        let tex = map_get(&me, "TextureDictionary").map(unbin).expect("dictionary");
+        let ids: Vec<i64> = tex.as_map().expect("dictionary map").iter().filter_map(|(k, _)| int_key(k)).collect();
+        assert_eq!(list.len(), 2, "her two entries, once (not five times)");
+        for e in &list {
+            let id = map_get(e, "TexID").and_then(int_key).expect("TexID");
+            assert!(ids.contains(&id), "entry points at texture {id}, which the dictionary {ids:?} does not have");
+        }
     }
 
     /// R3-10: March 7th and Alice keep the template uniform (no shoes) in outfit 0 and their own outfit in 4.
