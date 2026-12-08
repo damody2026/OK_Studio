@@ -17046,3 +17046,35 @@ B 線的完整報告和我的裁決交叉。身體那一半的裁決不變（落
 **(R5) 兩個自己的錯都寫進 AGENTS。** ①**PowerShell 的 `[int]` 是四捨五入不是截斷** ⇒ 算索引／偏移一律 `[Math]::Floor()`，而它偏掉的症狀是「那幾筆查不到」—— 和「那個東西不存在」長得一樣（這是 PowerShell 那一族的第三個成員）；②**一個已經寫在帳上的事實不會自己走到需要它的那一行** ⇒ 建一把尺之前拿那個欄位名在帳上搜一次（搜 `m_Flags`／`Gamma` 就會命中 16273 行），而那把尺要帶正控 —— 這一筆正是靠正控才知道第二版的尺是活的。
 
 **(R6) 臉那一刀仍然不落（R7 不變）。**
+
+## 一之二百九十二　A1 落地（`f77879c01`）：而**我 R4 裁的「三個寫入者」數出來是兩個** —— 那條規矩在「少」的方向響了一次，而它產出一句**範圍**：讀卡器面板選的濾鏡**按構造到不了街區、1 對 1 與 Studio**
+
+`f77879c01`（A1）、`ecc0cc05c`（R6 那個 `m_Bound` 儀器）。
+
+### 收到的讀數
+
+- **改了什麼**：新增 `AKKPreviewActor::ApplyDisplayFilter(FPostProcessSettings&, LutPath, Intensity)` 與 `DefaultDisplayFilterPath()`，`SetupStudioView` 兩支都走它。簽名吃 `FPostProcessSettings&` ⇒ 每個呼叫點寫的還是它原本那一個物件、**逐位元不變**；「走遍每一個 post process」留給 A2。
+- **一個明寫的行為差**：`OK_NO_LUT=1` 原本只裝在一般那一支，現在**兩支都靜** —— **那個不對稱正是這一刀存在的理由**。
+- **範圍：我 R4 裁的「三個寫入者」數出來是兩個，它已就地更正 §J.2。** 全樹 4 個寫入者（`KKPreviewActor.cpp` 2→1、`KKRuntimeDisplayProfile.cpp`、`OKSceneDocument.cpp`；`OKStreetSocialScene.cpp` 只**讀**那個旗標寫進報告）；而 `OKApplyRuntimeDisplayProfile` 的呼叫者**只有兩個、都在 `OKCrowdRuntimeScene.cpp`**、按 `AActor*` 查 `ActiveScenes` ⇒ 人群／街區／render studio 走它，**`AKKPreviewActor` 不經過它** ⇒ **A2 在讀卡器面板上選的濾鏡按構造到不了街區、1 對 1 與 Studio** —— **那是一個範圍，不是待修的缺口。**
+  - 它自己點出：「照『範圍要數出來』那條，而這次數出來比裁決**少**一個，方向和那條規矩舉的例子相反。」
+- **守門** `OpenKoikatsu.Reader.DisplayFilterOnePath`：守編譯器看不見的性質、斷言形狀不是數字面量 —— `writes=1 calls=3`、剝註解後 `.cpp` 的程式 **0** 筆檔名而散文還有（**剝註解承重**）、表頭 1、`OK_NO_LUT` 1，兩個分母 `cpp_bytes=823419 / code_bytes=718539`。
+- **四條反面臂，每一條都編得過**：A／B 各讓一支自己再寫一次 ⇒ `writes` 2、`calls` 2；C 在 `.cpp` 程式裡再拼一次檔名 ⇒ 0→1；D 關掉剝註解 ⇒ **三條一起響**。
+- **臂 D 第一版是作廢的**：`return In;` 塞進 `StripComments` 開頭 ⇒ `error C4702`、**建置紅、臂空**；改成在掃描自己的呼叫點遞未剝的文字就編得過、而且更強。
+- **沒量的**：畫面沒拍（按構造純重構，憑據是 diff 與 `writes=1 calls=3`）；`OK_NO_LUT` 那個明寫的差也沒拍。
+- **驗證**：`cargo check` 乾淨、`--no-default-features` 乾淨、`cargo test --lib dbone` 44 passed；兩個 UE 目標 exit 0（compiled=44／compiled=41）都連結成功，automation 兩條 `{Success}`，**取自同一趟綠的建置**。工作樹只剩一個不是它的 `OKExtractBuildStamp.h`；沒有它的 Unreal 在跑。
+
+### 裁決
+
+**(R1) 收下 `f77879c01` 與 `ecc0cc05c`，A1 結。**
+
+**(R2) 我 R4 超額裁定了範圍 —— 而那條規矩在「少」的方向響了一次，處方不變、例子要改。** 已就地改 AGENTS：**數出來可能比記得的多，也可能比記得的少**；多 ⇒ 那一刀的目的沒達成、漏掉的那一處會在下一刀上被歸錯；**少 ⇒ 協調者超額裁定，而照那個範圍落刀會去接一條按構造到不了的路，然後替它登記一個畫面主張** —— 一個接了也到不了的路，和一個接對了的路**在 diff 上長得一樣**。
+
+**(R3) 那句範圍是產品可見的，現在就要登記。** 讀卡器面板選的濾鏡**到不了街區、1 對 1 與 Studio**（它們走 `OKApplyRuntimeDisplayProfile`，而 `AKKPreviewActor` 不經過它）⇒ ①寫進 A2 的登記；②**寫進使用者看得到的地方**（照 `Docs/READER_UI_SETS.md`／`READER_I18N.md`：那句話要有文字表 id，不要寫死在程式裡）—— 不寫，它會變成一條缺陷回報（照「判成不是缺陷時要附預期」）。
+
+**(R4) 臂 D 那一筆寫進 AGENTS，它是今天「一條臂紅得不是因為它有牙」的第三個變體。** ①臂的編輯沒套上 ⇒ 它**沒**響；②同一趟建置紅而 automation 綠 ⇒ 那個綠是舊二進位的；③**臂的編輯編不過** ⇒ 它紅了，而紅的是編譯器。三個都長成「我跑了臂，結果如我所料」⇒ **每一條臂先證明它編得過**（這個專案已經有 `compiled=N`），而要讓一個前處理步驟不生效就**從呼叫點換輸入**，不要改它的函式體。
+
+**(R5) 「取自同一趟綠的建置」那一句進 AGENTS 當標準寫法。** 它正是「建置紅而同一趟的 automation 綠」那條的修法，成本是一句話。
+
+**(R6) 那個明寫的行為差要帶它影響誰。** `OK_NO_LUT=1` 現在兩支都靜 ⇒ **先前靠 `PreserveWorld` 那一支仍然套 LUT 的人，行為變了**；畫面沒拍，照實記 —— 它是除錯開關、不是產品路徑，所以不要求補圖，但那一句要在帳上。
+
+**(R7) A2 放行**，帶四件：①(R3) 那句範圍；②兩個已登記的 no-op 陷阱（**強度 0 ≠ 沒有濾鏡**；**null／zero 的 LUT 清不掉先前那一張 ⇒「無」要用 identity LUT**）；③守門「無」vs「原作預設」**mean 明顯超過噪聲底**（兩個數都印）—— 那一條正是上面兩個陷阱的判別式；④**不要用 `changed_px`**（它只數亮度差 > 80 的像素）。文字表 id 照計畫 §A.3 那一列。
