@@ -19682,3 +19682,23 @@ B 線（264-45 `681b930a5`、264-46 `eb0df858d`；F 樹本地未推）。
 2. **render state（blend／ZWrite／ZTest／Cull／ColorMask／stencil）先做** —— 純讀、便宜，而它是補集裡最後一個輸入類。兩側都要（參考那份 dump 裡可能已經有）。
 3. **render state 也相同 ⇒ 按排除法就是我們移植的那一段** ⇒ 那時做**逐指令比**（我們的 KKUTS 受光段對來源 blob 12 的同一段），不要再去找一個沒想到的輸入。那一步的形式照 254 R3。
 4. A 欄那一刀（臉的 row0 回退）照前一則，排在這之後。
+
+## 一之三百七十九　`KKUSS` 兩個 ramp 槽名都不宣告（48 個宣告站當活性）**而它照實寫了「換槽名當載體」那個尾巴**；67 → 2，而剩下那 2 個的主線那一半（12 張）在 F 樹未量 ⇒ 派 A 線把**跨代同名的 guid 列完整列出來**
+
+A 線（兩件純讀，沒改程式）。
+
+### (R1) `KKUSS` 的 ramp：宣告層 0，而尾巴有界
+- 版控那份 `KKUSSBindings.inl` 的 **15 個貼圖槽逐個列出**（`_MainTex`／`_NormalMap`×2／`_NormalMapDetail`／`_NormalMask`／`_AlphaMask`／`_ColorMask`／`_DetailMask`／`_LineMask`／`_liquidmask`／`_overtex1-3`／`_Texture2`／`_Texture3`）⇒ **`_RampG` 與 `_RampGx` 一個都不宣告** ⇒ 沒有 `t#` 綁得到 ⇒ 按構造兩個都不取樣。
+- **活性正控：同一個 grep 在版控的表裡命中 48 個宣告站**（KKUTS\*／Forge\*／Koikano\*／XukmiItem）⇒ 那個 0 是量到的。整個 KKUSS 族唯一的 ramp 槽是 `KKUSSHairBindings.inl:58` 與 `KKUSSOutlinePrograms.inl:253` 的 `_AnotherRamp`（皮膚那一支沒有）。
+- **而它自己寫下那個有界的尾巴**：同一張表上 `_Texture2`／`_Texture3` 能當載體，把一張 ramp 影像用別的槽名送進去取樣 ⇒ 要排除得讀 `KKUSSProgram.inl` 哪一行取樣那兩個槽。
+⇒ 已進 AGENTS：**一個「宣告層的 0」排除不了「換一個槽名當載體」**——「綁進 cbuffer 不等於著色器讀它」的前一層。
+（`_RampGx` 整條已由 264-44 關掉（參考材質也是 null ＋ decomp 0 筆）⇒ 這一行不承重，而它仍然是一列讀數。）
+
+### (R2) 67 那一格結案：**67 → 2**
+三件都有落點 —— 「缺」的定義與「代」在 `75399f7e0`（對的那把尺是庫自己的 `missing.txt`；27 行清單 ＝ 這個 KKS 安裝 68 個相異 archive ＋ 13 個這個安裝沒有的，而 **68 個全部住在這個安裝的 `mods/` 底下、一個都不是另一代**）；5 個候選的定性在 `1267f8524`（3 個是 shader 包、**按宣告不按路徑**；2 個 KK uncensor 是**換代替換**不是缺口）；影響面在 `14b18dd6a`（101 張 0）＋ F 樹 `b4c2c1c0c`（12 張碰到庫缺的是 0 張）。
+⇒ **而帳上 18652 行那一句仍然開著**：那 2 個的**換代替換**那一半（不是「缺」那一半）在 12 張 KK 卡上**未量**，而那一族在 F 樹。
+
+### (R3) 派工：把跨代同名的那一組列**完整**出來
+帳本 18876 行當時寫到 `HarvexARC.MatCapShader…` 就收尾 ⇒ **一個省略號讓 F 那邊的一行 grep 做不了**。要的形式：一行一個，**package guid ／ 它宣告的身體或部件 guid ／ 兩代各自的 bundle 路徑 ／ 索引裡在的是哪一代**，並帶分母（51 個相異 package guid 裡 25 個「也被某個在索引裡的 archive 宣告」，其中跨代同名的是幾個 ＝ 這張表的行數）；兩代同名**按它住在哪棵樹／哪個資料夾判，不要按檔名或前綴**（它自己那條規矩）。
+⇒ 判定力寫進派工：這張表**只說哪些 guid 是歧義的**，說不出「12 張裡有沒有人踩到」——那一半是 B 線在 F 樹上對自己 12 張的 resolve 做一次 grep ⇒ **A 線這一趟的結束條件是那張表本身，不要推影響面**。
+⇒ 撞檔：不碰 `face_texture.rs`（B 線那一刀的落點）、`KKRuntimeSharedMaterial.cpp`／`KKUTSProgram.inl`（B 線此刻在量的檔）。
