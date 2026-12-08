@@ -619,3 +619,68 @@ release profile 的 `--lib` 测试二进位（`cargo test --release -j 8 --lib -
 `tests::list_bundle` 四趟各 `1 passed`／EXIT=0；五趟 `--bundle-textures` EXIT=0；
 `OK_DUMP_DIR` 指到 scratchpad ⇒ 专案里没有产物。
 纯读：没有开卡、没有重建索引、没有改任何一行程式。
+
+## 那个 override 索引数不出「有几个 archive 覆写同一条路径」—— 它只报赢的那一个；而第二个持有者的 manifest 把一整个 body 宣告出来了
+
+### 量到的：86 个 zipmod 里有 **4 个**命中，而 `mm_base` 有**两个**持有者
+
+直接扫 KK 安装 `mods/` 底下**全部 86 个 zipmod 的 zip 条目**（找那三条原版路径）：
+
+| 原版路径 | archive | entry |
+|---|---|---|
+| `abdata/chara/bo_head_00.unity3d` | `[stinger722][KK]Face Fixes v2.0` | 3 358 025 |
+| `abdata/chara/oo_base.unity3d` | `[KK_UncensorSelector][Base] Nude` | 918 158 |
+| `abdata/chara/mm_base.unity3d` | `[stinger722][KK]unc outline v1.1` | 1 598 405 |
+| `abdata/chara/mm_base.unity3d` | **`[KK_UncensorSelector][Pussy] Highpoly`** | **1 622 024** |
+
+**而 `.ok_override_index.tsv` 对 `mm_base` 只列一行**（`unc outline`）
+⇒ `build_override_index`（`mods.rs:996-1008`）是 `or_insert` 的**先到先留**
+⇒ **那个索引答不了「有几个 archive 覆写这条路径」，它只答「谁赢」**
+⇒ 我上一笔写的「覆写原版路径 16 列」是**路径数，不是 archive 数**，而它对第二个持有者**按构造是瞎的**
+（照「一个清点工具的范围也是量到的东西」）。要那个分母只能扫 zip 条目（这一笔：4/86）。
+
+### 而「谁赢」在我方是**非决定的** —— 落刀之前要先定它
+
+两份 `mm_base` 的**贴图名单完全相同**（各 10 张，两个方向差集各 0），**而位元不同**（1 598 405 对 1 622 024）
+⇒ 「谁赢」改的是**内容，不是名单** ⇒ 一个按名单的检查看不出来。
+而我方 `collect_zipmods_walk_stat`（`mods.rs:1162-1204`）**不排序**（它的注解写着 sorted walk，而程式没有排）
+⇒ 先到先留 ＋ 未排序的 `read_dir` ⇒ **我方的赢家逐机器、逐趟可能不同**
+⇒ **这一刀不可以继承它**：要和参考一致，得先读 Sideloader 自己的载入顺序（`Sideloader.cs:702`
+那一族的 `AddBundleLoader` 顺序）—— **未读**，而它是这一刀的前置。
+
+### 第二个持有者的 manifest **不是**裸的：它宣告了一整个 UncensorSelector body
+
+`[KK_UncensorSelector][Pussy] Highpoly` 的 manifest（guid `uncensor.highpoly`、author haruka、`<game>Koikatsu`）
+有完整的 `<KK_UncensorSelector><body>`：`<oo_base><file>chara/oo_base_highpoly.unity3d</file>
+<asset>p_cf_body_00</asset><mainTex>cf_body_00_t</mainTex><colorMask>cf_body_00_mc</colorMask></oo_base>`，
+**而紧接着一个 `<oo_base>` 的兄弟节点** `<mm_base><file>chara/mm_base.unity3d</file>
+<material>cf_m_body_Copy</material></mm_base>`
+⇒ 所以它那个 `abdata/chara/mm_base.unity3d` **是一个路径碰撞，不是一个想当 Sideloader override 的档**
+（作者的意思是「这个 body 的材质从这个档读」）。
+
+**而那个兄弟节点在两侧都是死的 —— 原作自己也不读它。** 权威逐字：
+`UncensorSelector.cs:994-1000`（**KK**）是
+`XElement xElement2 = bodyXMLData.Element("oo_base"); if (xElement2 != null) { MMBase =
+xElement2.Element("mm_base")?.Value; BodyMaterial = xElement2.Element("material")?.Value; … }`
+⇒ 它把 `mm_base`／`material` 一律**从 `<oo_base>` 里面**取（看起来是上游自己的笔误，第二个 `if`
+再查了一次 `oo_base`）⇒ 对这份 manifest 两者都取不到
+⇒ `:1001`／`:1009` 退回 `Defaults.MMBase` 与 `Defaults.BodyMaterialFemale`。
+**而我方 `mods.rs:1375-1376` 的取法逐字相同**（`extract_tag(block,"oo_base").and_then(|b|extract_tag(&b,"mm_base"))`
+／`…,"material")`，缺就退回 `chara/mm_base.unity3d` 与 `cf_m_body`）
+⇒ **我方与原作一致，这里没有缺陷** —— 照「一条『我方缺某个值』的缺陷，落刀之前要有参考那一侧
+同一个槽的读数」：那一侧读完了，所以这一列**关掉，不立案**。
+（而 `highpoly` 不在那 12 张卡的身体名单里 ⇒ 就算它活着，今天影响面也是 0。）
+
+### 落刀之前的一个硬约束：套 override 会产生一笔既有 OK 卡没有的 gamefs 纪录
+
+带游戏那条路读 `chara/bo_head_00.unity3d` 今天的来源是**游戏树磁碟**；改成从 zipmod 读
+⇒ 那笔 gamefs 纪录的 label 从档案路径变成 **`zip-entry <archive>|<bundle>`**
+（label 格式是量到的：`base_v1/missing.txt` 逐字如此）
+⇒ **既有的 OK 卡没有录过那一条** ⇒ 严格开卡会在那个缺口上失败（`okLt` 答不出）
+⇒ 照「一个新查询在既有资产上必须是可选的」：这一刀要**答不出就退回今天的行为**，
+而守门是「**拿一张今天的 OK 卡，改完之後还是开得了**」，反面臂是把它做成必答 ⇒ 那张卡打不开。
+（机制是读碼 ＋ 量到的 label 格式；**「既有卡会打不开」本身我没有开卡验过**，标著。）
+
+**范围**：E 树 `master`（`c3a47faa7` 当时）；KK 安装 `mods/` 唯读（86 个 zipmod 的 zip 条目扫描、
+一个 entry 解到 scratchpad）；一趟 `--bundle-textures` EXIT=0；KK decomp
+`F:\Koikatsu\Koikatsu1\Koikatu\kk_decomp`。纯读，没有改程式、没有开卡、没有重建索引。
