@@ -19487,3 +19487,61 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
     - 更正同日初稿：配方本身是有的——`KKRuntimeSharedMaterial.cpp:275` 把 `KKUTSitem`／`KKUTSitem_Tess` 映射到 `KKUTSItem`，绑定表也在（`KKUTSItemBindings.inl`）。所以缺的不是配方，而是上游没把这个 shader 名字交下来：Rust 侧对 c06 这个 ME 切换答了「不换」。是哪一个出口答的，没读；候选是 ME 闸门的 `tree`／`no-list` 出口，那正是 A 线在 E 树读的那一条。
     - c06 的 body 偏移只有 −2～−3，所以这一列对亮度的影响小，它是一个**配方没对上**。
 - D1 的下一步，是 KKUTS 那条路上逐项对一次 uniform：卡片值、ramp、阴影色、`_ambientshadowG`、光的颜色与强度，取 c01 身体，两侧各读一次。范围交协调者。
+
+### 帐本 一之二百六十四之三十七：D1 的 KKUTS uniform 两侧逐项对——材质值 130/137 两侧相同；而前提检查挡下来了：`OK_ARM_AMBSHADOW` 那条臂从 264-2x 起就不在树上，「OFF 基底的环境阴影是 Studio」那半句从那时起都没生效——协调者 一之三百六十一 (6)、三百六十二
+
+**条件**：F 树 efcf27ddf 之后的建置，加一个临时 log（`OK_UNIFORM_SOURCE`，只在 `KKRuntimeSharedMaterial.cpp`，已拿回 HEAD、`git diff` 为空、未提交）。KK 安装 `F:/Koikatsu/Koikatsu1/Koikatu`。我们的组态写的是 OFF 基底（`OK_NO_LUT=1;OK_ARM_AMBSHADOW=studio;OK_NO_BLOOM=1`＋`EnableShadows=True`），但下面第 ② 节说明，其中 `OK_ARM_AMBSHADOW` 没有作用。
+- 我方：c01、c08 取 `Saved/Tests/Uni1208ours`；c03、c12 取 `Uni1208src2`；来源 log 在 `Uni1208src/reader.log`、`Uni1208src2/reader.log`。
+- 参考：`Saved/Tests/KKUni1208`，KK CharaStudio，`--tex-info --uniforms <141 个名字>`，Card01..04 依序是 c01、c03、c08、c12。BepInEx config 3315 档、plugins 510 档，跑前跑后都是 0 differ。
+- 每一趟之后 `Config/DefaultGame.ini` 的 hash 都是 `CB93319E…EEDB6`；读卡器的 root 回到 `D:/KoikatuSunshinezz`。
+- 表：`Saved/Tests/D1Uniforms1208.tsv`（scratchpad `d1cmp.lua`）。
+
+**范围与分母**
+- 程式实际读的 uniform：`GKKUTSUniforms` 141 个。这张表由产生器只列被读的，所以 141 个全在范围内。
+- 宣告层的大小写（读 `KKUTSBindings.inl`；两侧是同一个 zipmod 的同一个 shader）：
+  - 95 个与属性表逐字同名；只差大小写的 0 个；没有属性的 46 个（全域、`_ST`、引擎量）。95＋46＝141。
+  - uniform 表内的大小写对 0 个，属性表 160 个属性之内也是 0 个。
+  - ⇒ 跨侧那一半关掉了：原作按大小写敏感绑定，而这个 shader 没有任何一对只差大小写的名字。
+- 我方的大小写（临时 log，每个 uniform 印三样：卡片的 key 怎么拼、查找用的 key、值最后从哪里来）：
+  - c01 身体的来源 key 有 210 个，c03 有 214 个，c12 有 208 个。三张卡里「同一个 key 有两种拼法」都是 0 个。
+  - c01 每块 137 行：95 个 exact（卡片 key 与 uniform 逐字相同）、34 个是宣告预设、8 个是宣告预设再被场景覆写；lowercase 回退用到 0 次。c01 的 4 块逐字相同。
+  - 场景覆写那 8 个：`_LightColor0`、`_WorldSpaceLightPos0`、`_ambientshadowG`、`_linewidthG`、`_LineColorG`、`unity_SHAr/g/b`。`unity_OcclusionMaskSelector` 是呼叫点写死的 `(1,0,0,0)`，列为 (const)；log 里把它记成 default，是我那个旗标漏列了它。
+  - `_ST` 那一类记成 default，意思只是「没有同名 key」；`_ST_x` 那条按轴的回退没有进 log，读数全是 `1,1,0,0`。
+  - ⇒ 「大小写不敏感（我们送的）」与「大小写敏感（原作读的）」在这 4 张卡上没有任何一个 uniform 不同。
+
+**空间**：type 0（Color）在 Unity 线性空间由引擎转成线性，我们的 `Convert` 也转（`KKRuntimeSharedMaterial.cpp:101`，`Gamma = P.Gamma || Type==0`）。属性表里带 `[Gamma]` 的有 0 个。参考探针印的是材质存的 gamma 值，比对时把 type 0 换成线性；全域量照原值比。
+
+**读数（c01，137＋4）**：same 130、DIFF 7、我方没有的 4（`_WorldSpaceCameraPos` 与三个矩阵，是引擎量）。
+- 材质值（95 个 exact 加 34 个预设）两侧逐值相同，容差 1e-3，包括 ramp／阴影色／step／feather、`_MainTex` 色、`_GI_Intensity`。
+- 那 7 个全是全域量：
+
+| uniform | 我方 c01 | 参考（全域 getter） | 判 |
+|---|---|---|---|
+| `_ambientshadowG` | `0.019,0.027,0.039,0.218` | `0.502,0.502,0.502,0.782` | **前提检查失败**，见 ② |
+| `unity_SHAr/g/b`、`unity_SHC` | 捏人 trilight | 0 | getter 读不到 renderer 实际拿到的那一份（帐上已知）；`_GI_Intensity=0` 两侧相同 ⇒ 按构造不是成分 |
+| `unity_ProbeVolumeParams`、`SizeInv` | 0 | `0,1,1,0`／`1,1,1` | x＝0 ⇒ 两侧都没开 probe volume ⇒ 不是成分 |
+
+**① 光（前提检查）**：`_LightColor0` 都是 `1,1,1,1`；`_WorldSpaceLightPos0` 都是 `0,0.643,0.766,0` ⇒ 对上。
+
+**② `_ambientshadowG`——登记的前提这一次没有成立**
+- 帐上写它「已匹配」，依据是 264-18 那条临时臂 `OK_ARM_AMBSHADOW=studio`（rgb 0.2158645，alpha＝1−shadowDepth）。
+- 而 18865 行记着：那条臂和 `KKRuntimeSharedMaterial.cpp` 的改动一起「已 `git checkout HEAD`」。今天在整棵树的 `*.cpp/h/inl/rs/lua` 里 grep `ARM_AMBSHADOW`，0 笔。
+- ⇒ 从那一刻起，每一趟在组态里写 `OK_ARM_AMBSHADOW=studio` 的，那个变数都没有作用。受影响的是 264-31 的 Close1208a/b、bloom 那几趟、264-32～36 的 OFF 基底，以及今天这几趟。
+- 我方实际送出的是 Scene.Ambient `0.019/0.027/0.039`，alpha＝`1−_ShadowDepth`＝0.218。参考的 alpha 是 0.782（正好是我们的 1−x），rgb 是 128/255。
+- 参考 rgb 的空间未判：这是 `Shader.GetGlobalVector` 的原值；全域是用 SetGlobalColor 还是 SetGlobalVector 写进去的，没读。264-18 的臂当时按 gamma 解成了 0.2159。
+- 对照（照登记的规则）：
+  - c03、c12 我方送出的值与 c01 相同 ⇒ 解释不了卡之间 −10 到 −38 的散布，只可能是共同的那一份偏移。
+  - c08 我方也是这个值、参考也是 0.502/0.782，两侧也不同，而 c08 的偏移只有 −1.5～−4.6。照登记的规则，它不能单独解释 D1。但限定一句：c08 两侧是 main_skin／ForgeSkin，这个量在那两支程式里的权重和在 KKUTS 里一不一样，没量。所以 c08 只说明「这个差异不必然产生大偏移」，不说明「在 KKUTS 里也小」。
+- 不写成因。要判它是不是 D1 的成分，需要一条值的臂：把那条臂恢复，在 KKUTS 卡上 A/B。
+- 而这一笔本身就是一列：**OFF 基底的成分表从 264-2x 起就少了一项**。264-31 到 264-36 那些读数是在环境阴影没匹配的情况下量的，而那几节写的都是「环境阴影 Studio」。
+
+**③ c12 自己的一列（不进 D1）**：除了上面 7 个，还多 6 个材质值不同——`_1st_ShadeColor`（我方灰 0.692，参考偏肤色 0.791/0.644/0.624，a 0.804）、`_2nd_ShadeColor`（差 0.0015）、`_1st_ShadeColor_Step` 0.96 对 0.86、`_2nd_ShadeColor_Step` 0.88 对 1、`_Color3`、`_LiquidTiling` 2 对 3.5。
+- c12 的 D1（full/torso −34）和 c01 一样，而 c01 没有这 6 个差异 ⇒ 这 6 个解释不了 D1。来源（男卡的 ME，还是 KKUTS 换 shader 时的值）没读。
+
+**对照卡各自答哪一问**
+- c03：KKUTS 身体，逐卡偏移最小（−22.6／−15.2／−22.7）。答「哪些差异跟着量级走」——没有：c01 有差异的 key，c03 我方的值都与 c01 相同。
+- c12：协调者指定的 −10.33 那一格是 c12 **head**，那一格的身体只有 4364 px（衣服占大头）；c12 的 full/torso 是 −34.1／−34.5。所以 c12 不是「偏移小的卡」，这里照样列出。
+- c08：只对两个家族都读的 key（光、`_ambientshadowG`）。141 个里 c08 我方有值的 45 个；DIFF 只有 `_ambientshadowG` 1 个。
+- 没有一张对照卡回答「这个 key 是不是成因」。
+
+**keyword 状态**：参考身体材质的 keyword 是 `_ALPHA_A_ON _ALPHA_B_ON _LINETEXON_ON _NIP_ON _OUTLINE_ON`，四张卡相同，没有任何一个 KKUTS 的 shader_feature keyword ⇒ Unity 按每组的第一个选 variant。我方是 blob 12（`_IS_TRANSCLIPPING_OFF … _IS_ALPHA_OFF`，没有 `SHADOWS_SCREEN`）。参考侧这一 pass 的光有阴影（quality `shadows=All`、Directional Chara `Soft`），那里会不会选到带 `SHADOWS_SCREEN` 的 blob 13，没读（探针没有 variant 读回）。这一格写「未判」。
