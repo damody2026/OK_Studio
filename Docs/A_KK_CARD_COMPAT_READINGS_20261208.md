@@ -166,3 +166,64 @@ verify: 56950 of 1265875 captured line(s) matched "me shader switch", in 84 card
 正是「一个新查询在既有资产上必须是可选的」那一条，而犯在一个只该印东西的闸上。
 影响面：只在 `OK_DIAG=1` ＋ 严格开卡时；那一趟的 `acc slot` 与 switch 行照样印了，
 所以上面那几笔读数不受它影响。未修，自己一列。
+
+## 跨代同名的那一组 package guid：完整的表（没有省略号），而「代」只有 `<game>` 读得出来
+
+派工要的是「哪些 guid 是歧义的」，**说不出「12 张里有没有人踩到」** —— 那一半要 B 线在 F 树上
+grep 它自己那 12 张的 resolve。这一趟的结束条件就是这张表。
+
+**分母（相加对上，不是从各组加起来推的）**：那 55 个 archive 的 package guid 去重 **51**，
+其中 **26 个索引里一列都没有**（`guids_only55.txt`）、**25 个也被某个在索引里的 archive 宣告**
+（51 − 26 = 25，工具自己断言这三个数相加）。那 25 个逐个分桶：
+
+| 桶 | 数目 | 成员 |
+|---|---|---|
+| **跨代同名（`<game>` 判得出来）** | **5** | 下面那张表的 5 行 |
+| 几个 archive 同一代 | 1 | `WW_Familiars`（`both` ＋ `universal`） |
+| **`<game>` 判不出来** | **19** | `SAC.ucspack`（`both`，一个正当的双代 archive）、`HarvexARC.MatCapShader`（两份都不宣告）、`Cetol` 那一族 11 个、`*.mod` 那一族 5 个、`Arknights_Surtr_123` |
+| 只有一个 archive | 0 | — |
+
+`5 + 1 + 19 + 0 = 25` ✓。扫描范围：`D:\KoikatuSunshinezz\mods` **7351 个 zipmod**、
+**7350 份 manifest 读到**、**zip 开启失败 0**、5 秒；索引那一侧是 `mods_index.db` 的
+**7296 个 archive 相对路径**（`in_index` ＝ 那个相对路径在不在这份清单里）。
+
+**而那 19 个「判不出来」不可以读成「19 个没事」**：它们**每一个也是两个 archive 宣告同一个
+package guid、而且只有其中一个在索引里**，形状和那 5 个一模一样 —— 只是
+`<game>` 在它们身上是空的（这把尺的分母是 875/7351 ＝ 11.9%，2026-12-08 量的）。
+
+### 那 5 行（package guid ／ 它宣告的部件 guid ／ 两代各自的 bundle 路径 ／ 索引里在的是哪一代）
+
+**五行的索引那一侧全部是 KKS** —— 5/5 `in_index` 落在 KKS-only 那一份，KK-only 那一份一个都不在。
+
+1. **`balls.color_match`** ｜ 部件 guid：**0 个**（manifest 不宣告部件）
+   - `[KK-only]` **不在索引** `Sideloader Modpack - KK_UncensorSelector/[DeathWeasel] Color Matching Balls v1.0.zipmod`，1 个 bundle `abdata/chara/balls_color_match.unity3d`，222,022 B
+   - `[KKS-only]` **在索引** `Sideloader Modpack - KKS_UncensorSelector/[DeathWeasel] Color matching balls v1.0.zipmod`，同一个 bundle 路径**逐字相同**，539,849 B
+2. **`KK_UncensorSelector.Base`** ｜ 部件 guid：**0 个**
+   - `[KK-only]` **不在索引** `Sideloader Modpack - KK_UncensorSelector/KK_UncensorSelector Base.zipmod`，`abdata/chara/oo_base.unity3d`，921,531 B
+   - `[KKS-only]` **在索引** `Sideloader Modpack - KKS_UncensorSelector/KKS_UncensorSelector_Base.zipmod`，**同一个路径**，1,174,602 B
+   - ⚠ 这一个覆写的是**原版的** `oo_base.unity3d`（不是一个自己的名字）⇒ 它的歧义会碰到每一张卡的 base
+3. **`ucs.evaan_musclebody`** ｜ 部件 guid：**4 个，两代逐字相同** —— `Evaan_Fmusclebody`、`Evaan_Fmusclebody2`、`Evaan_Mmusclebody`、`Evaan_SFFmusclebody`
+   - `[KK-only]` **不在索引** `Sideloader Modpack - KK_UncensorSelector/[KK][Female]EV_MuscleBody.zipmod`，**4** 个 bundle：`oo_base_musclef`／`oo_base_musclef2`／`oo_base_muscleM`／`oo_base_muscleSFF`（都在 `abdata/chara/`），18,849,332 B
+   - `[KKS-only]` **在索引** `Sideloader Modpack - KKS_UncensorSelector/[KKS][Female]EV_MuscleBody.zipmod`，**6** 个 bundle：上面那 4 个**逐字相同** ＋ `CHAD_Clothes.unity3d`、`mt_mask_chad.unity3d`，25,505,631 B
+   - ⇒ **歧义的是那 4 个同名 bundle**，KKS 那两个多出来的不歧义
+4. **`uncensor.SoS`** ｜ 部件 guid：**1 个 `SoS`（两代相同）**
+   - `[KK-only]` **不在索引** `Sideloader Modpack - KK_UncensorSelector/[DeathWeasel] SoS Uncensor v1.3.zipmod`，`abdata/chara/deathweasel/sos_dick.unity3d`，1,138,848 B
+   - `[KKS-only]` **在索引** `Sideloader Modpack - KKS_UncensorSelector/[DeathWeasel] SoS Uncensor v1.3.zipmod`，**同一个路径、同一个档名**，976,993 B
+5. **`xukmi.Shaders.VanillaPlus`** ｜ 部件 guid：**0 个** ｜ **3 个 archive**，三份的 bundle 路径都是 `abdata/chara/xukmi/shaders/vanillaplus.unity3d`
+   - `[KK-only]` **不在索引** `Sideloader Modpack - KK_MaterialEditor/[xukmi][KK] Vanilla Plus v1.7.2.zipmod`，687,135 B
+   - `[KKS-only]` **在索引** `Sideloader Modpack - Exclusive KKS/xukmi/[xukmi][KKS] Vanilla Plus v1.7.2.zipmod`，744,637 B
+   - `[KKS-only]` **不在索引** `Sideloader Modpack - KK_MaterialEditor/[xukmi][KKS] Vanilla Plus v1.7.2.zipmod`，618,374 B
+
+### 而「按资料夹判代」在第 5 行上会判错 —— 那正是「一个像代的前缀不是代的标记」
+
+4/5 行的资料夹名和 `<game>` 一致（`Sideloader Modpack - KK_UncensorSelector`
+对 `…KKS_UncensorSelector`）；**而第 5 行有一份住在 `Sideloader Modpack - KK_MaterialEditor`
+底下、而它自己的 manifest 宣告 KKS** ⇒ 按资料夹会把它判成 KK。
+而这 12 个资料夹**全部住在这一座 KKS 安装的 `mods/` 底下**（`KKSImportedMods/…`、
+`Sideloader Modpack…` 各几个）⇒ **「哪棵树」在这里分不开任何一对**，分得开的只有 `<game>`。
+
+**控制**：帐上 18115-18118 行**独立**点名过三对（EV_MuscleBody／UncensorSelector Base／SoS），
+这一趟三对都落在 cross-generation 那一桶 ⇒ 两笔读数对上；而 18121-18125 行写的
+`SAC.ucspack`＝`both`、`HarvexARC.MatCapShader`＝两份都不宣告，也逐字落在「判不出来」那一桶
+⇒ 那五个桶没有折成一个。
+工具与原始输出：`crossgen.ps1`／`crossgen.tsv`／`crossgen.out.txt`（scratchpad，不进版控）。
