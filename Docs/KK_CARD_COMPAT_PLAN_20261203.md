@@ -19337,3 +19337,32 @@ c01：**130 個 same、7 個 DIFF、4 個是我方沒有的引擎矩陣**。
 3. **尺要和 D1 同一把**：逐部件的 fg 偏移（我方減參考）、逐格一個位移、範圍 fg∩fg —— **不要用 hp 的那個數去比**（264-18 的 1.5～2.9 是臉的 hp，另一把尺）。
 4. **分兩類報**：共同偏移那一份（c01／c03 都該往同一個方向走）與卡之間的散布（它按構造解釋不了 ⇒ 若散布也跟著變，那是第二個機制）。
 登記：**若偏移幾乎不動，那不是「這一刀沒用」** —— 它把 D1 的候選從 uniform 表趕出去，而那是這一輪要的結果。
+
+## 一之三百六十五　c06 的身體**根本沒人問** —— 比出口更上游還有一份手寫允許清單，而**E 早就換掉它了（`babfb12a8`）** ⇒ 我那句「不是整合」是錯的；Az 的分母是**主線 2 筆**
+
+B 線（`7ca2077fd`，F 樹本地未推；帳本 ERROR_LOG 264-38）。純 CLI，沒開讀卡器、沒拿 slot；臨時追蹤已拿回 HEAD（`git diff --quiet` 0）並重建。
+
+### (R1) 出口那一問的問法本身就錯了：**沒有任何出口答它**
+F 樹上 c06 的身體**沒進入 `apply_me_shader`** —— 入口那一行 **c06 是 0 行、c01 是 1 行**（c01 接著就有 `me_shader_game_loads KKUTS`）。成因是**另一份更上游的手寫允許清單**：`switched_to_forge_skin`（F 的 HEAD `accessories.rs:894`，清單在 `:901`，八個名字 `koikano/main_skin | shader forge/main_skin | kkuss | kkussalpha | kkuts | kkuts_tess | kkutsalpha | kkutsalpha_tess`）**沒有 `kkutsitem`** ⇒ 身體留在 prefab 的 `main_skin` ⇒ 讀卡器那側就是 ForgeSkin ⇒ `KKUTSitem` 的 `registrations=[...]` 一行都沒印：**沒人問**。
+⇒ 已進 AGENTS（**同一天第四次**）：**問「哪一個出口答的」之前，先數那個對象的入口那一行**（0 對非零）—— 「沒有任何出口答它」和「某個出口答了不換」在輸出上都是「沒有切換」。
+⇒ **而那兩筆讀數不矛盾，它們是兩個不同問題的答案**：A 線答「**這個名字**被問到時走哪一個出口」（`kkuts`，按構造），B 線答「**這個對象**問不問」（不問）—— **兩個都成立，而我問的是錯的那一個。**
+
+### (R2) **「兩樹這一段是否相同沒比」—— 協調者比了，一次 grep 就結掉**
+B 線照實寫了未比（對的分寸）；而**E 早就把那份清單換掉了**：`me_shader_skin_recipe_is_ours`（走 `is_kkuts_shader`／`is_kkuss_shader`，`lib.rs:291` 含 `kkutsitem`、`kkutsitem_tess`、`kkutshair`、`kkutseye`、`kkutseyew`），提交 **`babfb12a8`**，注解逐字寫著「the reference KK draws c06's body as `KKUTSitem` while we drew Forge」，並記著它為什麼必須在問之前拒絕（交給註冊自己答會讓 **C035** 從 `ok` 變 `FAIL`）。
+⇒ **所以 c06 那一層是整合，而我那句「不是整合」是錯的** —— 對的那一半只是「不是 12-07 那一支」。
+⇒ 已進 AGENTS：**一個跨樹的不一致，落點已經被報出來時，比較它是協調者的工作**（`git log -S <那一則點名的謂詞或字面量>`）；而**「不是整合」要寫成「不是某一筆的整合」**。
+⇒ **而整合是把拒絕往下搬，不是把它移走** ⇒ 登記：**整合之後 c06 的身體預期仍然是 ForgeSkin**，而拒絕點從允許清單搬到 `kkuts` 出口（同一個名字兩份註冊挂在同一個 bundle 路徑 ⇒ `Some(false)`）；**真的切過去了 ⇒ 還有一層沒讀。**
+
+### (R3) 第三層，而它讓 F 樹整個 ME shader 族的讀數失效
+在 KK 根上 `me_shader_registration_derive` 讀不到 `<root>\kks_decomp\…default.xml` ⇒ F 的 HEAD `:322` 直接回 `(true, None)` ⇒ **任何名字都答「已註冊」**，KKUTS 分支與 `me_shader_game_loads` 都走不到（帶不帶基礎庫都一樣）。c06 的臉（`cf_m_face_00 → KKUTSitem`）就是這樣被答「已註冊」的。**影響面沒量。**
+⇒ 這正是「缺的那幾半若含轉換側，那棵樹上這一族的讀數說的是舊程式」**在主線上付錢**：
+⇒ **成分表的 M 欄（「照卡片換了 ME shader 的部件」，c03／c05／c09／c11／c12）是在舊程式上量的** ⇒ 標成「**待整合後重量**」，不要當成今天的狀態。
+
+### (R4) Az 的分母：**主線 2 筆**（12 張 KK 卡，按名字，outfit 0）
+outfit 0 請求 **19 筆**，其中**部件真的在**的 **2 筆**：**c05 與 c11 的 `cf_m_eyeline_00_up → Az/StandardAlphaAlt`**。全部服裝合計 **183 筆**（CLI 只開 outfit 0 ⇒ 那 166 筆沒判部件在不在）。22 個名字裡出現 **3 個**（`Az/StandardCutoff`、`Az/StandardAlphaAlt`、`Az/StandardAlpha`）。沒 hit 的 17 筆都指向 outfit 0 沒穿的部件。
+⇒ 裁：**(R2) 那一刀排在主線之後，寫成帶範圍的潛伏** —— 它移動主線 **2 格的眼線**，而那兩格的 M 欄本來就要整合後重量。
+⇒ **而它會自己長大**，兩個方向都寫下來：**換一套服裝**（183 對 19，約十倍）、**多一支綁 `Az/...` 名字的 mod**。
+
+### (R5) 量測工具的一條：`(\S*)` 在含空白的名字上也不匹配
+`Shader Forge/main_alpha` 與 `MatCap/Bumped/Textured Multiply` 各 1 行被丟掉，**抓到它的是照印的 nomatch 行數**，核過不是 Az，計數改用 `(.*)$`。
+⇒ 已進 AGENTS：那一族**三個成員** —— `(\S+)` 丟空欄位／`(\S*)` 丟含空白的欄位／兩者都讓計數偏低；**最後一欄用 `(.*)$`，而 nomatch 行數照印並逐行核一次。**
