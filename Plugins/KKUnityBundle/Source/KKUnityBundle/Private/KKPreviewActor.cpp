@@ -13388,7 +13388,13 @@ void AKKPreviewActor::SetupStudioView(bool PreserveWorld)
 		// table is generated from KKS BetterColorPicker's inverse filter, so it
 		// affects every card and the live viewport without per-material tuning.
 		UTexture2D* Lut = ColorLookupTextureFromPngFile(FPaths::ProjectContentDir() / TEXT("KKPreview/KKSDefaultSaturationLUT16.png"));
-		if (Lut && FPlatformMisc::GetEnvironmentVariable(TEXT("OK_NO_LUT")) != TEXT("1"))
+		if (FPlatformMisc::GetEnvironmentVariable(TEXT("OK_NO_LUT")) == TEXT("1"))
+		{
+			// The arm says so in the log ("OK arm NAME=VALUE", read back by kk_reader_shots); before 2026-12-09 it fell
+			// into the branch below and logged "LUT missing", which read like a broken install.
+			UE_LOG(LogTemp, Display, TEXT("OK arm OK_NO_LUT=1: ColorGradingLUT not applied"));
+		}
+		else if (Lut)
 		{
 			StudioPP->Settings.bOverride_ColorGradingLUT = true;
 			StudioPP->Settings.ColorGradingLUT = Lut;

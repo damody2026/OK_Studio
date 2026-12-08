@@ -289,6 +289,7 @@ local function main()
   pid = r:match('"pid":%s*(%d+)')
   if not pid then error("reader_launch: " .. r, 0) end
   print("reader pid " .. pid)
+  local reader_log = (r:match('"log":%s*"(.-)"') or ""):gsub("\\\\", "/")
   -- Which experiment these pictures belong to stays in the run's own output, not in anyone's memory.
   print("launch env: " .. (a.launch_env or "<none>") .. "  launch extra: " .. (a.launch_extra or "<none>")
     .. "  warmup: " .. (a.no_warmup and "off" or "on"))
@@ -636,6 +637,31 @@ local function main()
     end
   else
     print("game root NOT restored: the previous value was not read")
+  end
+  -- Which arms this run actually ran on, read back from the reader's own log rather than taken from --launch-env
+  -- (ERROR_LOG 264-67: an arm that silently drops out leaves every table of that run claiming a matched component it
+  -- did not have). Every arm (an OK_NO_* / OK_ARM_* variable) logs "OK arm NAME=VALUE" when it takes effect; a
+  -- requested arm with no such line is a FAIL, and the lines found are printed whether or not they were requested.
+  do
+    local text
+    if reader_log ~= "" then local f = io.open(reader_log, "rb"); if f then text = f:read("a"); f:close() end end
+    if not text then
+      print("FAIL arms: cannot read the reader log '" .. reader_log .. "'")
+    else
+      local seen, list = {}, {}
+      for name, value in text:gmatch("OK arm (OK_[%w_]+)=([^%s:]+)") do
+        local k = name .. "=" .. value
+        if not seen[k] then seen[k] = true; list[#list + 1] = k end
+      end
+      print("arms in the reader log: " .. (#list > 0 and table.concat(list, " ") or "<none>") .. "  (" .. reader_log .. ")")
+      for pair in (a.launch_env or ""):gmatch("[^;]+") do
+        local name, value = pair:match("^(OK_[%w_]+)=(.*)$")
+        if name and (name:match("^OK_NO_") or name:match("^OK_ARM_")) then
+          if seen[name .. "=" .. value] then print("arm confirmed: " .. name .. "=" .. value)
+          else print("FAIL arm " .. name .. "=" .. value .. " requested but no 'OK arm " .. name .. "=" .. value .. "' line in the reader log") end
+        end
+      end
+    end
   end
   -- By pid: reader_stop with neither pid nor lane stops nothing (2026-12-04, the first run left its reader running).
   local stopped = call("reader_stop", { pid = tonumber(pid) })
