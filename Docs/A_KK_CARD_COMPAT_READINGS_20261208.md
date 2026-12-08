@@ -1,0 +1,113 @@
+# A 线（KK 卡相容／`Tools/ok-extract`）的读数，2026-12-08
+
+这些条目本来要写进 [Docs/ERROR_LOG.md](ERROR_LOG.md)，而取样时那个 path 上有**另一条线未提交的
+28 行**（标题「一个 `cmd | grep > file` 的空档案，和『还在编译』『在跑那个慢的』『grep 还没 flush』
+长得一模一样」，不是我的）⇒ 照「一个共用档上有别人未提交的改动时不要碰它」，这一则落在这里，
+那个 path 乾净之后再并回 `ERROR_LOG.md`。判「谁还占着」看的是 `+## ` 的标题，不是行数。
+
+## (R2) 的影响面：那 22 支 `Az/...` 里只有 4 支真的被要求，131 笔／24 张卡；而这 131 笔**一个都没有到达任何部件**，因为它们指的是一个这些卡上不存在的材质名
+
+要的是那一刀（把 `<game>` 那一维套到 `in_tree` 的 `usable` 回圈上）移动主线多少。
+键是**「ME 有没有要求那 22 个名字」**，不是 guid —— 那三个 `Az.Shader.*` 是 shader-only 包、
+`abdata/list/` 0 列 ⇒ 卡片的 resolve 按构造不会点名它们。
+
+### 第一栏：ME 有没有要求（卡片自己的宣告）
+
+**儀器是树里既有的 `--compat-audit`**（`compat_audit.rs:460 collect_me_shaders`，走
+`blocks_from_card` 读卡片自己的 `MaterialShaderList` 的 `ShaderName`）—— 不必补，也不必写 regex：
+它逐个名字给 `total_files`／`active_files`／`total_entries`。它那个 `continue`
+（`:473` 的 `filter(|s| !s.is_empty())`）在这个语料上丢不掉东西：**它整个语料的
+`total_entries` ＝ 4832，和先前三态诊断的 `str=4832` 逐字相同**（`nil=198` 正是它跳过的那些）
+⇒ 两把尺的分母是同一个语料，免费的对帐。
+
+101 张 OK 卡、52 个相异 ME shader 名字、4832 笔。其中 `Az/` 开头的有 **5 个**名字，
+而**只有 4 个在那 22 支里**：
+
+| 名字 | 几张卡 | 几笔 |
+|---|---:|---:|
+| `Az/StandardCutoff` | 20 | 83 |
+| `Az/StandardAlphaAlt` | 11 | 34 |
+| `Az/StandardAlpha` | 5 | 13 |
+| `Az/StandardEye` | 1 | 1 |
+| **合计（22 支里的）** | **24 张（并集）** | **131** |
+
+（整目录一趟与逐卡 101 趟两种跑法都给 131 ⇒ 对帐过；逐卡那趟 `failed_cards=0`。
+24 张是 C037…C065 的一段连续编号。）
+
+**而第五个名字 `Az/StandardDebug`（6 张卡、23 笔）不在那 22 支里** —— 它在这棵树上
+**一个 manifest 区段都没有注册**（`me_classified.tsv` 查不到它，而同一份表里
+`xukmi/Debug/WireframeTess` 查得到 ⇒ 那个「查不到」是量到的）⇒ 它今天就落到 `tree` 的
+无可用注册、本来就不换 ⇒ **(R2) 那一刀碰不到它**，自己一列。
+Az 这一族在这 101 张上的总请求是 `131 + 23 = 154`，其中 23 笔今天已经是不换。
+
+### 第二栏：其中几笔部件真的在 —— **0**
+
+做法：101 张 OK 卡全部开一遍（`ok_cards.lua verify --jobs 8 --stderr-grep "me shader switch"
+--stderr-lines 100000`，`101 cards, 0 failed`），而 `apply_me_shader` 那一行
+（`accessories.rs:842`）**只在 override 查找命中时才印** ⇒ 它印出来就代表那个部件在。
+（那一行走 `profile::line`，而 `profile::line` **没有闸**、一律印 stderr ⇒ 这一栏不会是
+「儀器没被打开」的 0。）
+
+- `me shader switch` **56 950 行**，43 个相异 `want=`，**`want=Az/` 0 行**。
+- 控制（同一份输出里已知非零的量）：`want=xukmi/*` **10 465** 行、`want=KKUTS` **8 865** 行
+  ⇒ 那个 0 是量到的。
+- 覆盖：那 24 张宣告卡**每一张都有自己的区段**（0 张缺），每张 850～1 340 行
+  ⇒ 不是「那几张没被开到」。（84/101 张有区段 —— 另外 17 张一行都没印，
+  因为它们一个 ME shader 条目都没有；那 17 张不含任何宣告卡。）
+- 解析：`want=` 的值**含空白**（`Shader Forge/main_alpha`）⇒ 第一版 `want=(\S*)` 把
+  22 640 行判成不匹配，改成「`want=` 取到 ` registered=` 为止」之后 `UNPARSED=1`
+  （那 1 行是 verify 自己的彙总行）⇒ 照「量测的解析失败绝对不能产生一个通过的值」，
+  第一版那一趟作废。
+
+**为什么 0** —— 用树里既有的 `OK_ME_SHADER_RAW=1`（`card.rs:1053`，印在 `continue` **之前**）
+把那 24 张的 ME 条目整个 dump 出来（`37 516` 行，`UNPARSED=1`）：
+
+- 那些 Az 条目**全部 `ot=2`（配件）**，散在 `coord=0..6`、`slot=1..7`；
+- **材质名只有一个**：`str=Bonelyfans`，**2205 行全部是它**（相异成因 **1 个**，
+  不是 131 个）—— 照「一组同方向的差异很可能是一个类别，不是 N 件」。
+- 而 C037 整趟开卡里**一个材质都不叫 `Bonelyfans`**（0 行），
+  同一趟 `role=accessory` 的 switch 行读到 **8 个**别的材质名
+  （`acc`／`acs_m_watch01`／`earring`／`hair`／`hairpin`／`hairpin_gem`／
+  `mf_m_primmaterial`／`rin murasame outfit material accessory`）⇒ 那个 0 是量到的；
+- 而那几个 `(coord, slot)` **在卡片里真的有配件**（`OK_DIAG=1` 的 `acc slot`：
+  coord 0 slot 1 是 `type=121 id=47593364`…）。
+
+⇒ **那 131 笔指的是一个这些卡上不存在的材质名**。两个成因在这一趟上**分不开**：
+**(a)** 那个配件在转卡时被摘掉（而 `verify` 的「outfits lack items」没点名 C037）、
+**(b)** ME 条目是旧的 —— Material Editor 按 `(coord, slot)` 留着条目，作者後来换了那个配件
+⇒ 一个指向不存在材质的残留条目。**两者都意味着原作也不会套上它**，所以对
+「我们和原作一致吗」这一问同一个答案；要分开它们要去读那个 slot 的 id 在卡片的 pack 里有没有资料。
+
+### ⇒ 结论：(R2) 那一刀对主线移动 0（在这 101 张上量到），而 12 张 KK 卡那一问在 B 线那一侧
+
+- **范围**：OK 卡开卡**重放卡内录好的答案**（`accessories.rs:544` 的 `card-answer`／`okLt me-shader`），
+  **不问这棵树** ⇒ (R2) 按构造不改今天这 101 张的开卡，它改的是**录制那一侧**（带游戏转卡）。
+  所以第一栏的 131 说的是「当年转这几张卡时那个答案由这棵树给」，而第二栏的 0 说的是
+  **那些指令今天一笔都到不了任何部件** ⇒ 两条路上它都移动 0。
+- **12 张 KK 卡**：那张卡与那座安装都不在这棵树上 ⇒ **要 B 线那一侧量**（同样两栏：
+  `--compat-audit` 数宣告，`me shader switch` 的 `want=Az/` 数到达部件的）。
+- ⇒ 那一刀是**一条带范围的潜伏**，而**它会自己长大**：任何一张新卡只要把 `Az/...`
+  指给一个真的存在的材质，它就立刻生效。而那时它会往哪一边动是量到的前提：
+  **UE 这侧没有任何 `Az` 配方** —— `Plugins`／`Source` 底下 `Az/Standard`／`Az/Unlit`／
+  `Az/Emission`／`Az/ShadowCaster` **0 个命中**，而**同一个 glob 下
+  `KKUTSBindings`／`MID_M_KKUTS` 有 3 个命中** ⇒ 那个 0 是量到的
+  ⇒ 今天那条路会把材质名换成一个没有任何配方认得的名字（UE 用通用材质画它）
+  ⇒ 翻成「不换」**可能是变好**，而那是一个画面主张 ⇒ **未判**。
+
+### 索引那一层是不是同一个判断 —— 同一个谓词，两个落点，互不覆盖
+
+搬 `in_tree`（或 `me_manifest_sections`）只关掉「**按区段标籤挑 archive 来答『这支 shader
+注册了没有』**」那一层。第四类（跨代替换）住在 `guid_archive` 的排名回圈里，答的是**另一个问题**
+（「这个 GUID 由哪一个 archive 提供」）⇒ 它要自己那一个条件（B1／B2）。
+两处用的**判准**是同一个（`manifest_games_allow` 对 archive 的 `<game>`），
+**而关掉其中一个不关掉另一个** ⇒ 先前那句「补那一维会同时关掉两列」要改写成
+「**同一个判准，两处各落一次**」。
+
+### 顺带：`OK_DIAG=1` 让一张 OK 卡的严格开卡失败
+
+直接跑 `ok-extract X:/NoGame --oklib strict-check <lib> C037.png` 带 `OK_DIAG=1`
+⇒ `EXIT=1`、`okLt cat: every entry` 一个未答的问题；而同一张卡在 `verify`（只带
+`OK_PROFILE=1`）那一趟是 `ok`。⇒ **那个诊断在严格模式下问了一个既有资产答不出的问题**，
+正是「一个新查询在既有资产上必须是可选的」那一条，而犯在一个只该印东西的闸上。
+影响面：只在 `OK_DIAG=1` ＋ 严格开卡时；那一趟的 `acc slot` 与 switch 行照样印了，
+所以上面那几笔读数不受它影响。未修，自己一列。
