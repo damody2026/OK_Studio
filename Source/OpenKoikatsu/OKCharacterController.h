@@ -1040,6 +1040,13 @@ public:
 	 *  Nothing on the game thread may scan mods/ itself: it holds thousands of packages. */
 	FKKModIndex ModIndex;
 	void StartInstalledModIndex(const FString& Mods);
+	/** Rebuilds the library's mods index from the installation on a worker, then re-reads it, so a mod installed
+	 *  while the reader is open can be used without restarting it (痛点 1). Hands `OnDone` the line to show.
+	 *  Refuses, and says why, while a card open is in flight: the database cannot be replaced while this process is
+	 *  reading it (Windows gives "access denied" and nothing is rebuilt), so this is a refusal and not a failure. */
+	void ReindexInstalledMods(TFunction<void(const FString&)> OnDone);
+	/** True between the worker starting and its answer: a second press must not start a second walk. */
+	bool bModReindexInFlight = false;
 	/** The mods/ folder the index is for, or is being built for. */
 	FString ModIndexDir;
 	int32 SelectedIndex = INDEX_NONE;

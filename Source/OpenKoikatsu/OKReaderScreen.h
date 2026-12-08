@@ -392,6 +392,10 @@ private:
 	class UTexture2D* PutThumb(int32 Width,int32 Height,const TArray<uint8>& Bgra);
 	// The 遊戲目錄 page's fields and what they report (the folder count runs on a worker).
 	TWeakObjectPtr<UOKDreamControl> RootInput,RootStatus,LibraryInput,LibraryStatus;
+	/** 設定 › 遊戲目錄: what the last mods-index rebuild said, and when the index was last built. */
+	TWeakObjectPtr<UOKDreamControl> ModReindexStatus,ModReindexBuilt;
+	/** Redraws those two. `Line` non-empty replaces the first; the second is read from the database either way. */
+	void RefreshModReindexStatus(const FString& Line);
 	int32 RootCheckGeneration=0;
 	// Whether the hidden UMG layer held the keyboard focus last frame (it is logged when it starts to).
 	bool bUmgHadFocus=false;

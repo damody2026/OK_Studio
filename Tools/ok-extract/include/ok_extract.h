@@ -774,6 +774,14 @@ int32_t ok_studio_timeline_write_xml(const char* path, const char* json, int32_t
 int32_t ok_studio_vnge_pose_read(const char* path, char* out, int32_t cap);
 int32_t ok_studio_vnge_pose_write(const char* path, const char* category, const char* json, const uint8_t* png_bytes, int32_t png_len, char* err, int32_t cap);
 
+/* Rebuild <library>/mods_index.db from <mods_dir> in this process (a mod installed while the reader runs).
+   Size-then-copy as ok_library_mod_guids; always JSON, so a failure carries its reason:
+   {"archives":N,"guid_rows":G,"override_rows":O,"millis":T} or {"error":"..."}. Slow; never on the game thread,
+   and never while a card open holds the database open (Windows refuses to replace it then). */
+int32_t ok_mods_reindex(const char* library, const char* mods_dir, char* out, int32_t cap);
+/* When that index was built (meta.built_at_unix, seconds); 0 when it does not say, -1 when there is no database. */
+int64_t ok_mods_index_built_at(const char* library);
+
 #ifdef __cplusplus
 }
 #endif

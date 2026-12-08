@@ -207,6 +207,24 @@ FString FOkSession::LibraryModGuids(const FString& Library){
  if(ok_library_mod_guids(Lib.Get(),Bytes.GetData(),Size)!=0)return FString();return UTF8_TO_TCHAR(Bytes.GetData());
 }
 
+// Rebuild that index from the installation, in this process: what makes a mod installed while the reader is open
+// usable without restarting it. Minutes-scale work on a big installation (21 s on 7,296 packages), so a worker; and
+// the database cannot be replaced while this process is reading it, so the caller keeps it off a card open.
+// Always JSON, the error carried inside it, because "it failed" without the reason is the one answer nobody can act on.
+// When that index was built, as the database records it: what the screen shows beside the button.
+int64 FOkSession::ModsIndexBuiltAt(const FString& Library){
+ if(Library.IsEmpty())return -1;return ok_mods_index_built_at(TCHAR_TO_UTF8(*Library));
+}
+
+FString FOkSession::ReindexMods(const FString& Library,const FString& Mods){
+ if(Library.IsEmpty()||Mods.IsEmpty())return TEXT("{\"error\":\"no library or no mods folder\"}");
+ const FTCHARToUTF8 Lib(*Library),Dir(*Mods);const int32 Size=ok_mods_reindex(Lib.Get(),Dir.Get(),nullptr,0);
+ if(Size<=0||Size>1024*1024)return TEXT("{\"error\":\"the rebuild said nothing at all\"}");
+ TArray<ANSICHAR> Bytes;Bytes.SetNumZeroed(Size);
+ if(ok_mods_reindex(Lib.Get(),Dir.Get(),Bytes.GetData(),Size)!=0)return TEXT("{\"error\":\"the rebuild would not fit its own answer\"}");
+ return UTF8_TO_TCHAR(Bytes.GetData());
+}
+
 FString FOkSession::PairClipForRoot(const FString& Root,const FString& Key,int32 Layer){
  if(Root.IsEmpty())return FString();const int32 Size=ok_common_animation_pair_clip(TCHAR_TO_UTF8(*Root),TCHAR_TO_UTF8(*Key),Layer,nullptr,0);
  if(Size<=0||Size>1024*1024)return FString();TArray<ANSICHAR> Bytes;Bytes.SetNumZeroed(Size);

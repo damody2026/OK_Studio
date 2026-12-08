@@ -437,6 +437,50 @@ SQLite 的 handle 一活着，整次重建就以「存取被拒」结束 —— 
 而 **D2 的按钮要上进度条**（`Docs/READER_BUSY_PROGRESS.md`：超过 0.5 秒的动作都要）。
 **而「21.2 → 0.6 是暖快取」仍然是推、未判**，这里只引用那两个数字。
 
+### D.2a D2 落地（2026-12-08）
+**Rust／ABI**（两支，`include/ok_extract.h` 同步）：
+- `ok_mods_reindex(lib, mods_dir, out, cap)` —— **永远写 JSON**，成功
+  `{"archives","guid_rows","override_rows","millis"}`、失败 `{"error":"…"}`
+  ⇒ 失败带着理由到使用者面前，而不是只有一个码（「它失败了」而没有理由是唯一没有人能据以行动的答案）。
+- `ok_mods_index_built_at(lib) -> i64` —— `meta.built_at_unix`（0 没记、-1 没有资料库）。
+  **不用档案的 mtime**：那是「这个档上次被搬动」，不是「那趟走访发生在何时」。
+
+**UE**：`FOkSession::ReindexMods`／`ModsIndexBuiltAt`；
+`UOKCharacterController::ReindexInstalledMods(OnDone)` 走 worker ＋ `OKBusy::FScope`（21 s ⇒ 要进度条）；
+設定 › 遊戲目錄 多一个「重新索引 mods」钮 ＋ 两行（这次说了什么／索引上次建于 …），九个 id × 三语。
+
+**两件只有读了程式才知道的**：
+1. **`StartInstalledModIndex` 的第一行就是「这个资料夹我已经索引过了」⇒ 直接 return。**
+   所以重建完照呼叫它是一个 no-op：**画面上的数字会是真的，而读卡器照旧答开机时读的那张表** ——
+   「一个 no-op 和一个改了但没用长得一模一样」。修法是先 `ModIndexDir.Reset()`，而守门断言它在重读之前。
+2. **`ApplyFolderSetting` 那行注解写着「on a worker, with the progress bar」，而那条路 11-24 起既没有 worker
+   也没有进度条**（变成一次毫秒级的资料库查询）—— 一行会说谎的注解，就地改掉，并写明换了一个没索引过的
+   资料夹时答案是空的、而这个钮是修它的方式。
+
+**守门三道（`Source/OpenKoikatsu/Tests/OKModsReindex.spec.cpp`），反面臂四条、都跑过并读了输出**：
+
+| 守门 | 它守什么 | 反面臂 |
+|---|---|---|
+| `ModsReindexRefusesDuringACardOpen` | 开卡途中**拒绝而且说出来**（不是失败、不是沉默），而且 `built_at_unix` 前后不变 ⇒ 真的什么都没建 | **臂 J**：把那个拒绝改成沉默 return ⇒ FAILED（`it answered, once` 期望 1 得到 0） |
+| `ModsReindexWords` | 九个 id × 三语都有行（27/27，带分母） | 拿掉任一行 ⇒ 读回 id 本身 ⇒ FAILED（构造上必然，未另跑） |
+| `ModsReindexRefusesBeforeItWorks` | 源码扫描（剥注解、带分母）：两个拒绝都在 worker **之前**，而 `ModIndexDir.Reset()` 在重读之前 | **臂 F**：把拒绝搬到 worker 之后 ⇒ FAILED（`2205 < 854`）；**臂 G**：拿掉 `ModIndexDir.Reset()` ⇒ FAILED（`forget=-1`）。两条**不必重建**：那道扫描是执行时读档的 |
+
+**而那道行为守门的正控换过一次，这件事要记**：第一版的正控是「没有卡在开 ⇒ 同一个呼叫不该给出那个答案」，
+而那条路**会进到真的 worker** —— 在一台设了游戏目录的机器上（这台）它会从一个测试里启动一次 21 s 的
+真实重建。实测索引没坏（写是原子的，而行程在它写完之前就离开了）⇒ **那是运气，不是设计**。
+改成用「已经在建」那个旗标：另一个理由、另一句话，而它**按构造做不了它要控制的那件事**。
+⇒ **一个正控不可以做得到它正在控制的那件事。**
+
+**殘餘（写下来，不当成已覆盖）**：
+- **game oracle 没做**（§D.4 要的「按一下按钮 ⇒ `built_at_unix` 变新、GUID 表笔数变了」）：
+  它会真的重建这台机器的库索引（21 s，而且改到 `base_v1`）⇒ 要排一次，带跑前的档案备份。
+  今天的三道守门守的是**拒绝、措辞与顺序**，不是「按下去真的会建」。
+- 「换游戏目录时顺手也重建」**没做**：换目录仍然只重读（§D.2 原本写了这一条）。
+  一个没索引过的目录现在的答案是「上面那行说它没有索引」＋一个按钮，而不是自动开始 21 s 的工作
+  —— 换目录是一个常做的动作，不该顺手触发整库重建；要自动化就要先有取消。
+- **开卡途中不能建**这件事使用者会遇到（拒绝时说了原因）；要让它在开卡途中也能建，
+  就是 §D.1c 那条 `Mutex<Option<Connection>>` 的刀，触发条件照旧。
+
 ### D.6 不做什么
 - **不做增量写列**（上面那个名次的坑）。
 - 不自动监看 `mods/`。

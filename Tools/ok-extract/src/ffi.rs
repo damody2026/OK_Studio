@@ -1676,6 +1676,37 @@ pub unsafe extern "C" fn ok_library_mod_guids(lib:*const c_char,out:*mut c_char,
     for (guid,version,path) in db.guid_table() { text.push_str(&guid);text.push('\t');text.push_str(&version);text.push('\t');text.push_str(&path);text.push('\n'); }
     if out.is_null()||cap<=0{return text.len()as i32+1;}if cap as usize<=text.len(){return -1;}write_err(out,cap,&text);0
 }
+/// Rebuild the library's mods index from an installation's `mods/`, in this process (痛点 1: a mod installed while
+/// the reader is open should be usable without restarting it). The whole library is rebuilt -- `archive.id` is the
+/// walk position and every query ranks by it, so rows cannot be inserted -- and what this process remembered of the
+/// old answer is dropped (`modsindex::reindex`).
+///
+/// Always writes JSON, so a failure arrives with its reason instead of only a code: on success
+/// `{"archives":N,"guid_rows":G,"override_rows":O,"millis":T}`, otherwise `{"error":"..."}`. The capacity convention
+/// of `ok_library_mod_guids` (`out` null or `cap<=0`: the size to allocate; 0 written; -1 only when there is nothing
+/// to say at all). Slow -- 21 s on a 7,296-package installation -- so never on the game thread, and never while a
+/// card open is in flight: Windows will not let the database be replaced while this process is reading it, which is
+/// the caller's job to prevent (`UOKCharacterController::ReindexInstalledMods`).
+#[no_mangle]
+pub unsafe extern "C" fn ok_mods_reindex(lib: *const c_char, mods_dir: *const c_char, out: *mut c_char, cap: i32) -> i32 {
+    let (Some(lib), Some(mods)) = (cstr_opt(lib), cstr_opt(mods_dir)) else { return -1; };
+    let text = match crate::run_no_panic(|| crate::modsindex::reindex(std::path::Path::new(&lib), std::path::Path::new(&mods))) {
+        Ok(r) => serde_json::json!({"archives": r.archives, "guid_rows": r.guid_rows, "override_rows": r.override_rows, "millis": r.millis}),
+        Err(e) => serde_json::json!({"error": e}),
+    }.to_string();
+    if out.is_null() || cap <= 0 { return text.len() as i32 + 1; }
+    if cap as usize <= text.len() { return -1; }
+    write_err(out, cap, &text);
+    0
+}
+/// When the library's mods index was built (`meta.built_at_unix`, seconds since the epoch), 0 when it has none and
+/// -1 when there is no database at all: the reader shows it beside the rebuild button, because "when did this last
+/// happen" is the one thing needed to decide whether to do it again.
+#[no_mangle]
+pub unsafe extern "C" fn ok_mods_index_built_at(lib: *const c_char) -> i64 {
+    let Some(lib) = cstr_opt(lib) else { return -1; };
+    match crate::modsindex::open(std::path::Path::new(&lib)) { Some(db) => db.built_at_unix(), None => -1 }
+}
 /// The resource pack / program compatibility gate as JSON (Tools/ok-extract/src/resources.rs §3.2): what the screen
 /// has to say about this installation. `lib` null or empty: the configured base library. The gate itself is applied in
 /// Rust when a library is activated -- this call exists only so the UE side can show *why*. `out` null or `cap<=0`:

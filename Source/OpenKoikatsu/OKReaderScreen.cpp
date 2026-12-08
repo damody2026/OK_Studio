@@ -3082,8 +3082,46 @@ void UOKReaderScreen::BuildGameRootPage(UDreamWidget* Page)
 		[this](){return PickFolder(OKReaderT(TEXT("reader.settings.pick_library_title")),UKKGameRoot::ResolvedLocalLibrary());},
 		[](){UKKGameRoot::ClearUserLocalLibrary();return UKKGameRoot::Get()->LocalLibrary;});
 	LibraryStatus=Text(Page,FString());
+	// 痛点 1: install a mod, press this, open its card -- without restarting. The index is the library's, and only a
+	// library build used to write it, so until now a mod installed after that build was invisible to every open.
+	// The button refuses while a card is loading and says so (the database cannot be replaced while this process is
+	// reading it): the refusal is in the controller, because it is about the state of the reader, not of this page.
+	MakeOwnButton(Page,OKReaderT(TEXT("reader.settings.mods_reindex")),[this]()
+	{
+		const TWeakObjectPtr<UOKReaderScreen> Weak(this);
+		if(UOKCharacterController* G=GetController())
+			G->ReindexInstalledMods([Weak](const FString& Line)
+			{
+				// Both lines: what it said, and the "last built" time, which is the thing that just changed.
+				if(UOKReaderScreen* S=Weak.Get())S->RefreshModReindexStatus(Line);
+			});
+	});
+	ModReindexStatus=Text(Page,FString());
+	ModReindexBuilt=Text(Page,FString());
+	RefreshModReindexStatus(FString());
 	Text(Page,OKReaderT(TEXT("reader.settings.root_footer")));
 	CheckGameRoot(Root);CheckLocalLibrary(Library);
+}
+
+// When the library's mods index was last built, beside the button that rebuilds it: the one fact needed to decide
+// whether to press it. Read from the database itself (`meta.built_at_unix`), not from the file's timestamp, so it
+// says when the walk happened and not when the file was last copied about.
+void UOKReaderScreen::RefreshModReindexStatus(const FString& Line)
+{
+	if(UOKDreamControl* C=ModReindexStatus.Get();C&&!Line.IsEmpty()){C->FixedText=Line;C->SetText(Line);}
+	UOKDreamControl* Built=ModReindexBuilt.Get();
+	if(!Built)return;
+	const int64 At=FOkSession::ModsIndexBuiltAt(FKKModIndex::DefaultLibraryDir());
+	FString Text;
+	if(At<=0)Text=OKReaderT(TEXT("reader.settings.mods_reindex_never"));
+	else
+	{
+		// FromUnixTimestamp is UTC; shown in the person's own time, which is what a date on a screen means to them.
+		const FDateTime When=FDateTime::FromUnixTimestamp(At)+(FDateTime::Now()-FDateTime::UtcNow());
+		auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("when"),When.ToString(TEXT("%Y-%m-%d %H:%M")));
+		Text=OKReaderMsg(TEXT("reader.settings.mods_reindex_at"),Args);
+	}
+	Built->FixedText=Text;Built->SetText(Text);
 }
 
 void UOKReaderScreen::RefreshGameRootPage()
@@ -3148,7 +3186,10 @@ void UOKReaderScreen::ApplyFolderSetting(bool bLibrary,const FString& Folder,boo
 		if(UOKCharacterController* G=GetController())
 		{
 			G->AppearanceCatalogPath.Reset();
-			// And a new mods/ to index (on a worker, with the progress bar): the old folder's GUIDs answer nothing here.
+			// And a new mods/ to read the index for: the old folder's GUIDs answer nothing here. Not a worker and not
+			// on the progress bar, whatever this line used to say -- since 2026-11-24 it is one query against the
+			// library's database, in milliseconds. A folder whose mods were never indexed answers nothing at all, and
+			// 重新索引 mods on this page is what fixes that.
 			if(const UKKGameRoot* R=UKKGameRoot::Get();R&&!R->Root.IsEmpty())G->StartInstalledModIndex(R->Mods());
 		}
 		if(RootStatus.IsValid())CheckGameRoot(Now);

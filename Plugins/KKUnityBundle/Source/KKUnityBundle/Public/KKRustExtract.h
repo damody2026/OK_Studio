@@ -163,6 +163,13 @@ public:
  // The base library's mods index as guid<TAB>version<TAB>path lines (<library>/mods_index.db): what the reader's own
  // installed-mods index is built from, instead of the installation's 7,296 manifests.
  static FString LibraryModGuids(const FString& Library);
+ // Rebuilds <Library>/mods_index.db from <Mods> in this process, so a mod installed while the reader is open can
+ // be used without restarting it. Returns JSON: {"archives","guid_rows","override_rows","millis"} or {"error"}.
+ // Slow (21 s on 7,296 packages): a worker, never the game thread. The database cannot be replaced while this
+ // process reads it, so the caller must not run it during a card open (UOKCharacterController::ReindexInstalledMods).
+ static FString ReindexMods(const FString& Library,const FString& Mods);
+ // When that index was built (seconds since the epoch); 0 when it does not say, -1 when there is no database.
+ static int64 ModsIndexBuiltAt(const FString& Library);
  // bAhead: by the thread that opened the session; the next call (not ahead) takes what it made as it is, once.
  bool PrepareBodyReaction(const TArray<uint8>& Definition,FString& Error,bool bAhead=false);
  bool BodyReactionHit(int32 Id,TConstArrayView<FVector3f> Forces,float Weight,uint8 ReleaseMask=0);

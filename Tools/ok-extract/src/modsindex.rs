@@ -301,6 +301,15 @@ impl Db {
         Some(Db { conn: Mutex::new(conn), rows, built_from })
     }
 
+    /// When this database was built, as `write` recorded it (`meta.built_at_unix`), or 0 when it does not say.
+    /// Shown by the reader beside its rebuild button: a rebuild is a thing the user does, and the one thing they
+    /// need to decide whether to do it is when it last happened.
+    pub fn built_at_unix(&self) -> i64 {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.query_row("SELECT value FROM meta WHERE key='built_at_unix'", [], |r| r.get::<_, String>(0))
+            .ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+    }
+
     // A database built before manifests were XML-unescaped stores `a&amp;b` for the GUID cards name `a&b`
     // (`mods::xml_unescape`): the stored form is asked too, so such a database keeps answering without a rebuild.
     fn guid_rows(&self, guid: &str) -> Vec<(String, String)> {

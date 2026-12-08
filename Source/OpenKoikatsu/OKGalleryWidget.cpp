@@ -1327,6 +1327,59 @@ void UOKCharacterController::StartInstalledModIndex(const FString& Mods)
 	ModIndex = MoveTemp(Index);
 }
 
+// Rebuild that index from the installation, here, while the reader is open: pain point 1 -- install a mod, press
+// this, open its card, without restarting.
+//
+// Two refusals before any work, both spoken rather than silent. A card open in flight is the important one: this
+// process holds the database open while it answers that card's GUIDs, and Windows will not let a file be replaced
+// while the process reading it has it open -- the rebuild would end in "access denied" having done nothing
+// (measured 2026-12-08). That is a refusal, not a failure, so it says what to do instead of reporting a fault.
+//
+// The rebuild itself is slow (21 s on this machine's 7,296 packages) and so goes on a worker with the progress bar,
+// and it ends by making the reader read the new file: `StartInstalledModIndex` returns at once when the folder it is
+// given is the one it already indexed, so the folder has to be forgotten first or the whole thing would look as if
+// it had worked while the reader kept answering out of the table it read at startup.
+void UOKCharacterController::ReindexInstalledMods(TFunction<void(const FString&)> OnDone)
+{
+	const auto Say=[&OnDone](const FString& Line){ UE_LOG(LogTemp,Display,TEXT("OK mods reindex: %s"),*Line); if(OnDone)OnDone(Line); };
+	if(bModReindexInFlight){Say(OKReaderT(TEXT("reader.settings.mods_reindex_running")));return;}
+	if(bLoadInFlight){Say(OKReaderT(TEXT("reader.settings.mods_reindex_busy_card")));return;}
+	const UKKGameRoot* Root=UKKGameRoot::Get();
+	const FString Mods=(Root&&!Root->Root.IsEmpty())?Root->Mods():FString();
+	const FString Library=FKKModIndex::DefaultLibraryDir();
+	if(Mods.IsEmpty()||!FPaths::DirectoryExists(Mods)||Library.IsEmpty()){Say(OKReaderT(TEXT("reader.settings.mods_reindex_no_game")));return;}
+	bModReindexInFlight=true;
+	const TWeakObjectPtr<UOKCharacterController> Weak(this);
+	const auto Busy=MakeShared<OKBusy::FScope,ESPMode::ThreadSafe>(OKReaderT(TEXT("reader.settings.busy_mods_reindex")));
+	Async(EAsyncExecution::ThreadPool,[Weak,Mods,Library,Busy,OnDone](){
+		const FString Json=FOkSession::ReindexMods(Library,Mods);
+		AsyncTask(ENamedThreads::GameThread,[Weak,Mods,Json,Busy,OnDone](){
+			UOKCharacterController* G=Weak.Get();
+			if(!G){if(OnDone)OnDone(FString());return;}
+			G->bModReindexInFlight=false;
+			TSharedPtr<FJsonObject> Obj;const TSharedRef<TJsonReader<>> Reader=TJsonReaderFactory<>::Create(Json);
+			FString Error;int32 Archives=0,Guids=0;
+			if(!FJsonSerializer::Deserialize(Reader,Obj)||!Obj.IsValid())Error=Json;
+			else if(Obj->TryGetStringField(TEXT("error"),Error)){}
+			else{Obj->TryGetNumberField(TEXT("archives"),Archives);Obj->TryGetNumberField(TEXT("guid_rows"),Guids);}
+			FString Line;
+			if(!Error.IsEmpty()){auto Args=MakeShared<FJsonObject>();Args->SetStringField(TEXT("reason"),Error);Line=OKReaderMsg(TEXT("reader.settings.mods_reindex_failed"),Args);}
+			else
+			{
+				// The index is new; the reader is still answering from the table it read before. Forget the folder so
+				// the re-read actually happens -- without this the numbers below would be true and the answers stale.
+				G->ModIndexDir.Reset();
+				G->StartInstalledModIndex(Mods);
+				auto Args=MakeShared<FJsonObject>();
+				Args->SetNumberField(TEXT("archives"),Archives);Args->SetNumberField(TEXT("guids"),G->ModIndex.Num());
+				Line=OKReaderMsg(TEXT("reader.settings.mods_reindex_done"),Args);
+			}
+			UE_LOG(LogTemp,Display,TEXT("OK mods reindex: %s | %s"),*Line,*Json);
+			if(OnDone)OnDone(Line);
+		});
+	});
+}
+
 void UOKCharacterController::ScanAndShow()
 {
 	if (bLoadInFlight) return;
