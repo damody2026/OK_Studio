@@ -18197,3 +18197,46 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 **R7、R8 照裁记**：R6（眼线 `_rimV`）跟着 A 线那一刀、在有那一刀的那棵树落；整合时谁落都要带「眼线那一侧的画面效果未量」。
 
 **树与 DLL**：临时开关 `git checkout HEAD` 拿回；`cargo build` 与两个 UE 目标在 HEAD 上重建。
+
+### 帐本 一之二百六十四之十三：裁决 dc2f13a9f —— a 组 12 个键的宣告三栏：没有一个 `[Gamma]`、12/12 都被 forward 程式读到 ⇒ 读法没有缩小范围，`[Gamma]` 那个机制在这 12 个键上死了
+
+**读法**（纯读，没跑画面；`groupa_reads.txt`）
+- 宣告：`kkutsver\z1_kkuts.unity3d`、`z2_kkuts.unity3d` 的 KKUTS `m_PropInfo`，两份逐项相同。
+- 「哪张表读」：先查 `KKUTSBindings.inl`（forward 的 uniform 表，141 条）与 `KKUTSOutlinePrograms.inl`（描边，93 条）里有没有这个键的 uniform 条目；再把偏移换成 `cb0[偏移/16]` 的分量，到 `KKUTSProgram.inl` 里找取值。
+
+**三栏**
+
+| 键 | 型别 | flags（Gamma＝32） | forward 读的位置 | 描边 |
+|---|---|---|---|---|
+| `_1st_ShadeColor` | Color | 0 | `cb0[8].xyz` | 无 |
+| `_2nd_ShadeColor` | Color | 0 | `cb0[11].xyz` | 无 |
+| `_1st_ShadeColor_Feather` | Range | 0 | `cb0[14].w` | 无 |
+| `_2nd_ShadeColor_Step` | Range | 0 | `cb0[15].x` | 无 |
+| `_2nd_ShadeColor_Feather` | Range | 0 | `cb0[15].y` | 无 |
+| `_HighColor_Power` | Range | 0 | `cb0[18].z` | 无 |
+| `_Is_SpecularToHighColor` | Float `Toggle(_)` | 0 | `cb0[18].w` | 无 |
+| `_Is_UseTweakHighColorOnShadow` | Float `Toggle(_)` | 0 | `cb0[19].y` | 无 |
+| `_RimLight_Power` | Range | 0 | `cb0[23].z` | 无 |
+| `_rimpower` | Range | 0 | `cb0[55].x` | 无 |
+| `_ShadowExtend` | Range | 0 | `cb0[79].z` | 无 |
+| `_DetailMaskScale` | Range | 0 | `cb0[82].x` | 无 |
+
+- **`[Gamma]`：0/12。** 整个 KKUTS 160 个属性里 Gamma 位元也是 0。
+  - flags 这一栏是活的：KKUTS 有 `flags=1` 9 个、`flags=16`（HDR）3 个。
+  - **正控**：同一支脚本读 KK 的 `[xukmi][KK] Vanilla Plus v1.3.1.zipmod` 里的 `xukmi/EyeWPlus`，读到 Gamma 3/6（`_Color`、`_shadowcolor`、`_CustomAmbient`），和帐上 16270～16273 行一致。
+  - ⇒ 「套上参考宣告的值、其实套了另一个值」的 `[Gamma]` 机制，**在这 12 个键上按构造不成立**。
+- **我们这侧的转换**：`KKRuntimeSharedMaterial.cpp:101` 是 `V.Gamma=P.Gamma||P.Type==0`。所以两个 Color（type 0）会做 sRGB→linear，其余 10 个纯量不转换。
+  - 参考 texinfo 写 `colorSpace Linear`，Unity 在线性空间也会把 Color 属性转成 linear。⇒ 两个 Color 的转换两侧一致（这一句是推论，没量）。
+- **哪张表读：12/12 都被 forward 程式读到**，描边 0 个。⇒ 「没有表读 ⇒ 按构造不是成因」这一刀缩不掉任何一个。
+  - 对照：`_rimV` 也在 `cb0[55].y` 被读（`mad(r2.www, cb0[55].yyy, r5.xyz)`），而 264 之八的单值臂量到它不动画面。所以「被读到」也不等于进得了画面，被乘成 0 那种情况这里分不开。
+- ⇒ 这一读**没有解释**，也**没有缩小**。三栏能给的分组只有「2 个 Color（有转换）」对「10 个纯量（无转换）」。其中 `_2nd_ShadeColor` 在脸上已知是变近的（264 之十）。
+
+**R5 写下来：一个按构造被排除的候选**
+- 「我们套 XML 预设的位置在卡片 ME 之后，把卡片自己的值盖掉了」：值守门的「原本相同 → 不同 0 个」（大小写不分与大小写敏感两种比法都是 0）按构造排除了它。
+- 落点本身也是读得到的：`apply_me_body_xml_defaults` 在 `apply_me_shader` 之后、`accessories.rs` 的 `apply_me_floats` 之前。
+
+**我这一轮的两个错（都在用之前作废）**
+- 第一版查 `[Gamma]` 是去 `m_Attributes` 里找字串，得到「0 个」。而 Unity 把 `[Gamma]` 编进 `m_Flags` 的 32 那一位，不放在 attributes 里 ⇒ **那把尺按构造恒为 0**。帐上 16273 行早就写着「flags 32」。改看 flags 并做正控之后才算数。
+- 第一版把偏移换成暂存器时，用了 PowerShell 的 `[int]`。它是四舍五入，不是取整（236/16 ＝ 14.75 被算成 15），三个键因此报了 `hits=0`。改用 `[math]::Floor` 重算，那张表作废。
+
+**R7 照裁**：脸那一刀不落。状态：值对上；成分封闭（`_OUTLINE` 三读）；两把尺同方向变远；收窄到 a 组 12 个键（`_2nd_ShadeColor` 变近，所以是其余 11 个）；顺序那个候选已排除；`[Gamma]` 那个机制在这 12 个键上排除。
