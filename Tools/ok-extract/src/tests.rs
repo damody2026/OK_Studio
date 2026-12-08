@@ -8847,6 +8847,8 @@ fn how_many_materials_ship_two_spellings_of_the_same_colour_key() {
     let mut hair_rows:std::collections::BTreeSet<String>=Default::default();
     let (mut hair_outline_on,mut hair_outline_off)=(0usize,0usize);
     let (mut kw_any,mut kw_outline_on)=(0usize,0usize);
+    let (mut face_parts,mut face_no_main)=(0usize,0usize);
+    let (mut main_any,mut main_none,mut main_mip0)=(0usize,0usize,0usize);
     // 2026-12-08, corrected in place: the case-sensitive `Values` at `KKRuntimeSharedMaterial.cpp:319`
     // does **not** make a pair harmless -- it is filled by iterating the parsed JSON object (`:323-324`),
     // and that object already folded case (`JsonObject.cpp:68-70`/`:159-161`, `SparseSet.h.inl:496-512`
@@ -8860,6 +8862,28 @@ fn how_many_materials_ship_two_spellings_of_the_same_colour_key() {
         ok+=1;parts+=session.parts.len();
         let mut card_lc=0usize;
         for p in &session.parts {
+            // Two denominators for the pair of rows read out of the face path, both off this same walk
+            // (the records are what `ok_part_texture_settings` answers, `ffi.rs:2600-2601`:
+            // `[filter, wrap_u, wrap_v, srgb, mip_policy]` -- read, not counted off the literal's 1s).
+            //
+            // (1) `extract.rs:1471-1478`: when `compose_face_texture` returns `None` that branch sets
+            //     `texture_png` and does **not** call `mark_runtime_main_texture`, so the slot ends with no
+            //     record and inherits the call site's default -- and the three call sites differ
+            //     (`KKRuntimeMaterial.cpp:302` `Linear=false`, `:306` `Linear=true`, `:325` `Add(..,true)`).
+            //     The frequency is what makes it latent or live.
+            // (2) `head_body.rs:387` writes `_MainTex` with `mip_policy` **0** while every other writer
+            //     writes 1 -- but `:389`'s `mark_material_editor_main_texture` overwrites it one line later
+            //     (unconditionally, before the `return`), copying only the wrap across. So that insert is a
+            //     *wrap carrier* and its 0 should never reach the ABI. `main_mip0` is the falsifier: a
+            //     non-zero count means that reading is wrong.
+            if p.name=="cf_O_face" {
+                face_parts+=1;
+                if !p.runtime_textures.contains_key("_MainTex") {face_no_main+=1;}
+            }
+            match p.runtime_textures.get("_MainTex") {
+                Some(v)=>{main_any+=1; if v[4]==0 {main_mip0+=1;}},
+                None=>main_none+=1,
+            }
             let Some(mat)=p.source_material.as_ref() else{continue};
             mats+=1;colors+=mat.colors.len();
             // Liveness for the `_OUTLINE_ON` read below: on its own a count of 0 is also what an always
@@ -8975,6 +8999,10 @@ fn how_many_materials_ship_two_spellings_of_the_same_colour_key() {
     eprintln!("LC rim_cards={} [{}]",rim_cards.len(),rim_cards.iter().cloned().collect::<Vec<_>>().join(" | "));
     eprintln!("LC hair_linecolour distinct_cards={} distinct_value_pairs={} rows_listed={} outline_on={hair_outline_on} outline_off={hair_outline_off} (on+off must equal the two hair shaders' material count)",hair_cards.len(),hair_vals.len(),hair_rows.len());
     eprintln!("LC keyword_liveness materials_with_any_keyword={kw_any} materials_with_OUTLINE_ON={kw_outline_on} (the second is the positive control for the hair outline_on=0)");
+    eprintln!("LC face_maintex_record cf_O_face_parts={face_parts} of_which_no_MainTex_record={face_no_main} \
+        (the second is extract.rs:1471-1478's no-record branch; the first is its denominator)");
+    eprintln!("LC maintex_records with_record={main_any} without_record={main_none} with_mip_policy_0={main_mip0} \
+        (the third falsifies 'head_body.rs:387's 0 never survives :389'; the first is the liveness total)");
     for s in &hair_vals {eprintln!("LC hair_linecolour_value {s}");}
     for s in &hair_rows {eprintln!("LC hair_linecolour_row {s}");}
     eprintln!("LC float_case_pairs={fpairs} of_which_values_differ={fpairs_diff} distinct_key_pairs={}",fnames.len());
