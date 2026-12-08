@@ -1675,7 +1675,11 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// 60: the face's main mesh `_NormalMap` carries an explicit runtime record `[1,w,w,1,1]` (extract::mark_face_normal_srgb,
 /// the head family's): it had no normal landing and sampled the author's sRGB bytes raw (y +0.46 on a flat normal,
 /// ledger 264-25/27). Bytes unchanged; only the record is new (2026-12-08).
-const SESSION_CACHE_REVISION: u32 = 60;
+/// 61: a head pinned to a mod with no list row falls back to vanilla row 0 like the original (face_texture::
+/// resolve_face_entry), so the face is composed with that row's colour mask and both skin colours instead of the skin
+/// colour alone (ledger 264-29/30). Only cards whose head mod was absent change; 0 of the 101 crowd OK cards do
+/// (2026-12-08).
+const SESSION_CACHE_REVISION: u32 = 61;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {

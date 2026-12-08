@@ -18985,3 +18985,57 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
   - **但位元组域那一项是真的**：线性对照臂的量表÷模型是 .574～.689（±9%），比位元组模型的 ±4% 差 ⇒ 它贡献的是**逐卡的散布**，不是 B<G 的方向。
 - **R4 已读**：原作在 head mod 缺席时退回 `bo_head_00` 那一列（`cf_face_00_mc`／`cf_face_00_t`，见上面那一节）⇒ 上游的成因是 resolve 分支没有回退，不必单独补 skin_sub。按三类分属**第三类：我们的程式没画**，不是排除项（原作同样没装，照样画得出脸）。
 - **R5**：五个检出的档已把修改时间设成现在，Rust 重建 `ok_extract.lib`（18:14），UE game（Link `OpenKoikatsu.exe`）与 editor（Link `KKUnityBundle`／`KKRuntimePose`）都重新连结、Succeeded。
+### 帐本 一之二百六十四之三十：head mod 缺席时照原作退回 row 0——脸带回遮罩与 skin_sub（协调者 一之三百三十五放行）
+
+**原作的规则（读码，KK `kk_decomp/Managed/CharaStudio_Data/Assembly-CSharp/ChaControl.cs`）**
+- `ChangeHeadAsync` 用 `LoadCharaFbxDataAsync(..., 100, _headId, ..., defaultId 0)` 载 head（`:6721`）。
+- id 不在清单里时，先取 `defaultId`，再取 row 0（`:8576-8591`）。
+- `CreateFaceTexture` 读的是**载进来的那个 head** 的 `MainTex`／`ColorMaskTex`（`:3582-3588`）。
+- 264-29 的参考读数（7/7 是 `bo_head_00` 的 `cf_face_00_mc`）与这条规则一致。
+
+**落刀**（`face_texture.rs` `resolve_face_entry`）
+- resolve 分支在 `lookup_entry` 回 None 时，退回 `vanilla.get(100, 0)`，并印一行 `face head guid=… has no list row; default head row 0 like the original (<row>)`。
+- `compose_face_texture` 加印 `face compose path=create_skinface|legacy`，作行为层的读数。
+- `SESSION_CACHE_REVISION` 60→61：只有 head mod 缺席的卡输出会变。
+
+**一个更正（对协调者的守门 ①）**：在 KK 安装下，这 7 张卡修完**仍走 legacy**，不是 GPU replay。
+- 原因：KK 的 `mm_base` 里 `cf_m_face_create` 的 shader 是 `Shader Forge/create_head`，不是 `Koikano/create_skinface`，`face_create_source::compose` 在 shader 检查那里就回 None（`:121`/`:125`）。所以 GPU replay 是 KKS 专用的，修法前后都一样。
+- 修后变的是 legacy 内部的分支：entry 有了，就走 `ColorMaskTex` 那一支（`:366-391`），遮罩、skin、skin_sub、mask.b 都套上；不再走 `tint_png` 整脸那一支。
+- 守门 ① 因此改成「解析出 row 0、且遮罩名对上」，`path=` 那一行照实记 legacy。
+
+**影响面（量到，两群分开）**
+- 12 张 KK compat 卡（CLI，game `F:/Koikatsu/Koikatsu1/Koikatu`，修后对负臂，负臂＝临时开关拿掉回退，量完已删）：
+  - fallback 触发 10 张：c01/02/03/04/05/09/10/11/12，加 c08。
+  - 9 张只有 `head.png` 变了（47～57 个输出档里只差这一档）。
+  - c08：脸用的是卡片 Material Editor 的 MainTex，不经合成，所有输出逐位元不变。
+  - c06、c07：head mod 装着（`Modified headmod`）＝正控，**所有输出逐位元不变**。
+  - 「拿不到原版列」那一群：0（10/10 都解析到 row 0 `タイプ０１`）。
+- 101 张 crowd OK 卡（`strict-check`，基础库 base_v1，各自的空 TMP，`OK_NOCACHE=1`）：
+  - fallback 触发 **0/101**；脸的路径 create_skinface 93、Material Editor 8 ⇒ 这一刀碰不到它们。
+  - strict 结果 100 ok／1 error。那 1 张是 C011：`okLt override abdata/chara/bo_hair_b_00.unity3d`，是头发不是脸。**在同一棵树只把 `face_texture.rs` 换回 HEAD、重建后照样失败（同一句）**⇒ 既有问题，不归这一刀。
+
+**画面（对参考输入算出的期望，纹理空间，岛内 246919 个样本）**：我们÷期望（线性均值）与 sRGB 平均绝对差，修前 → 修后：
+
+| 卡 | G | B | sRGB 平均绝对差 |
+|---|---|---|---|
+| c01 | 1.181 → 1.039 | 1.223 → 1.043 | 15.3 → 3.0 |
+| c02 | 1.171 → 1.038 | 1.165 → 1.035 | 12.5 → 2.6 |
+| c04 | 1.122 → 0.998 | 1.127 → 1.001 | 15.2 → 6.1 |
+| c05 | 1.135 → 1.002 | 1.182 → 1.009 | 19.9 → 6.7（R 1.031 → 0.991） |
+| c10 | 1.078 → 1.003 | 1.104 → 1.009 | 9.9 → 4.0 |
+| c11 | 1.054 → 0.985 | 1.057 → 0.988 | 12.6 → 5.7（R 1.068 → 0.999） |
+| c12 | 1.088 → 1.003 | 1.105 → 1.004 | 11.6 → 4.6 |
+
+- skin_sub.R＝1 的 5 张，R 修前修后都不动 ✓。
+- 剩下约 ±4% 的来源（未拆）：legacy 的遮罩公式在存储位元组上算、取最近邻，而原作在线性空间算；我们的输出还叠了腮红、唇线，期望里没有。
+
+**守门**：`tests.rs` 的 `missing_head_mod_falls_back_to_row_zero_like_the_original`（ignored game oracle，需要 `OK_TEST_GAME_ROOT`＋`c01`/`c06`，缺了就印 SKIPPED）。
+- 三层都检查、一次报完：
+  - 行为：row 是 0；
+  - 身分：`cf_face_00_mc`／`cf_face_00_t`／`chara/bo_head_00.unity3d`；
+  - 画面：c01 脸全图均值 R 249.28±0.5、G 211.00±1.5、B 199.66±1.5（负臂是 249.28／225.54／218.78）。
+- 正控：c06 的 row 不是 0。
+- 反面臂（临时开关拿掉回退，量完已删）：行为、身分、画面 G、画面 B **四行都响**，R 照预期不响。
+- 身分层用名字与 bundle，不用 pixfnv：探针的 fnv 是 Unity 读回 RT 的位元组，我们这边解码的是 BC7，两支实现的 hash 不可比。
+
+**AGENTS 那条更正（协调者 R5）**：`_NormalMapForMatCap` 两个写入者那句旧注解，留到改 matcap 那一族时一起改，这一刀没碰。- **没量的那一群**：KKS 安装下、head mod 缺席的**原作卡**。它们修后会走 GPU replay（`Koikano/create_skinface`，带遮罩），修前走 legacy 的 `tint_png`。这一刀在那一群上的画面没有读数；101 张 crowd OK 卡（KKS 来源）fallback 0 次，所以碰不到它们。

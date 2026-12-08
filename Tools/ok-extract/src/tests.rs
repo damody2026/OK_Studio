@@ -8017,3 +8017,64 @@ fn face_normal_samples_like_the_original_at_the_abi() {
     assert!((g - 0.4914).abs() < 0.0005, "face _NormalMap sampled mean G {g:.4} (srgb={}), the original samples 0.4914", rec[3]);
     assert!((a - 0.4970).abs() < 0.0005, "face _NormalMap sampled mean A {a:.4}, the original samples 0.4970 (alpha is never decoded)");
 }
+/// ERROR_LOG 264-29／一之三百三十五: a head pinned to a mod with no row (not installed) falls back to row 0 like the
+/// original's `LoadCharaFbxDataAsync(..., defaultId 0)` (KK `CharaStudio_Data/Assembly-CSharp/ChaControl.cs:6721`,
+/// `:8576-8591`), so the face keeps `bo_head_00`'s colour mask and both skin colours. Three layers, each with its
+/// own failure message: the row (behaviour), the mask and main names (identity, the reference read
+/// `cf_face_00_mc`/`cf_face_00_t` from `chara/bo_head_00.unity3d` on all seven KK cards), and the composed face
+/// (pixels: c01's `skin_sub` is (1, .586, .435), so G and B drop and R does not). Without the fallback the face
+/// came out of the legacy compositor tinted by `skin` alone: full-image mean R 249.28 / G 225.54 / B 218.78
+/// against 249.28 / 211.00 / 199.66 with it. Positive control: c06's head mod is installed and must keep its own row.
+/// Needs `OK_TEST_GAME_ROOT` (KK) and this checkout's `Saved/KKCompatCards/c01.png`, `c06.png`; prints SKIPPED otherwise.
+#[test]
+#[ignore = "game oracle: a KK installation in OK_TEST_GAME_ROOT and Saved/KKCompatCards/c01.png, c06.png"]
+fn missing_head_mod_falls_back_to_row_zero_like_the_original() {
+    let dir = std::path::Path::new(crate::test_support::project_path!("Saved/KKCompatCards"));
+    let game = crate::test_support::game();
+    let (c01, c06) = (dir.join("c01.png"), dir.join("c06.png"));
+    if !c01.is_file() || !c06.is_file() || !game.join("abdata").is_dir() {
+        eprintln!("SKIPPED: cards present={} {} game {} present={}", c01.is_file(), c06.is_file(), game.display(), game.join("abdata").is_dir());
+        return;
+    }
+    let vanilla = crate::list::load_characustom_dir(&game.join("abdata/list/characustom"));
+    let index = crate::mods::find_guids(&game.join("mods"), None);
+    let mut lists = std::collections::HashMap::new();
+    // Behaviour: c01's HeadMod is not installed; the row is vanilla row 0, not none.
+    let card = crate::card::parse_card(&c01).unwrap();
+    // Every layer is checked and reported, so a broken fallback names all three, not the first.
+    let mut fail: Vec<String> = Vec::new();
+    let entry = crate::resolve_face_entry(&vanilla, &card, &index, &mut lists);
+    match &entry {
+        None => fail.push("behaviour: c01's head mod is not installed and resolve_face_entry gave no row (the face goes to the legacy compositor with no colour mask)".into()),
+        Some(e) if e.id != 0 => fail.push(format!("behaviour: fallback row id {} (want 0, the original's defaultId)", e.id)),
+        _ => {}
+    }
+    // Identity: the row's mask and main are what the reference read.
+    let ident = entry.as_ref().map(|e| (e.info("ColorMaskTex"), e.main_tex.clone(), e.main_ab.clone()));
+    if ident.as_ref().map(|(m, t, ab)| (m.as_str(), t.as_str(), ab.as_str())) != Some(("cf_face_00_mc", "cf_face_00_t", "chara/bo_head_00.unity3d")) {
+        fail.push(format!("identity: colour mask / main / bundle {ident:?} (want cf_face_00_mc / cf_face_00_t / chara/bo_head_00.unity3d)"));
+    }
+    // Pixels: skin_sub reaches G and B, R stays.
+    let card_c = std::ffi::CString::new(c01.to_string_lossy().as_bytes()).unwrap();
+    let game_c = std::ffi::CString::new(game.to_string_lossy().as_bytes()).unwrap();
+    let mut raw: *mut crate::session::OkSession = std::ptr::null_mut();
+    let mut err = [0i8; 2048];
+    let status = unsafe { crate::ffi::session_open(game_c.as_ptr(), card_c.as_ptr(), 0, &mut raw, err.as_mut_ptr(), err.len() as i32) };
+    assert!(status == 0 && !raw.is_null(), "open failed: {}", unsafe { std::ffi::CStr::from_ptr(err.as_ptr()) }.to_string_lossy());
+    let s = unsafe { &mut *raw };
+    let face = s.parts.iter().find(|p| p.name == "cf_O_face").expect("c01 has cf_O_face");
+    let img = crate::teximg::load_from_memory(face.png.as_ref().expect("c01 face texture")).unwrap().to_rgba8();
+    let n = f64::from(img.width() * img.height());
+    let mut m = [0f64; 3];
+    for px in img.pixels() { for c in 0..3 { m[c] += f64::from(px[c]); } }
+    let m = m.map(|v| v / n);
+    eprintln!("c01 face mean R {:.3} G {:.3} B {:.3}", m[0], m[1], m[2]);
+    if (m[0] - 249.28).abs() >= 0.5 { fail.push(format!("pixels: face mean R {:.3}: skin_sub.R is 1, R must stay 249.28", m[0])); }
+    if (m[1] - 211.00).abs() >= 1.5 { fail.push(format!("pixels: face mean G {:.3} (want 211.00; 225.54 = no colour mask, skin only)", m[1])); }
+    if (m[2] - 199.66).abs() >= 1.5 { fail.push(format!("pixels: face mean B {:.3} (want 199.66; 218.78 = no colour mask, skin only)", m[2])); }
+    assert!(fail.is_empty(), "c01 head fallback:\n  {}", fail.join("\n  "));
+    // Positive control: an installed head mod keeps its own row.
+    let card6 = crate::card::parse_card(&c06).unwrap();
+    let e6 = crate::resolve_face_entry(&vanilla, &card6, &index, &mut lists).expect("c06: its head mod row");
+    assert_ne!(e6.id, 0, "c06: an installed head mod fell back to row 0 ({}): the fallback is wider than declared", e6.name);
+}
