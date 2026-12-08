@@ -458,16 +458,24 @@ public sealed class KKCardShot : BaseUnityPlugin {
                 w.WriteLine("light\t" + PathOf(l.transform) + "\ttype=" + l.type + "\tenabled=" + (l.enabled && l.gameObject.activeInHierarchy) + "\tshadows=" + l.shadows + "\tstrength=" + R(l.shadowStrength) + "\tcullingMask=" + l.cullingMask);
         } catch (Exception e) { w.WriteLine("light\tERROR " + e.GetType().Name + ": " + e.Message); }
     }
+    // OK_KK_TEXINFO_FACE=1: the same lines for the face renderer (ChaInfo.rendFace, KK `ChaInfo.cs:122`) in
+    // <tag>.texinfo_face.tsv, the body's file unchanged. 2026-12-08: whether the reference's face `_DetailMask` is an sRGB
+    // texture decides if our face ME mask flag (srgb=1) is right; the body's answer cannot stand in for the face's.
     private static void WriteTexInfo(ChaControl cha, string output) {
-        using (var w = new StreamWriter(output + ".texinfo.tsv")) {
+        WriteTexInfoFor(cha, output, output + ".texinfo.tsv", false);
+        if (Environment.GetEnvironmentVariable("OK_KK_TEXINFO_FACE") == "1") WriteTexInfoFor(cha, output, output + ".texinfo_face.tsv", true);
+    }
+    private static void WriteTexInfoFor(ChaControl cha, string output, string file, bool face) {
+        string label = face ? "rendFace" : "rendBody";
+        using (var w = new StreamWriter(file)) {
             if (Environment.GetEnvironmentVariable("OK_KK_UNIFORMS") != null) WriteShadowState(w);
             w.WriteLine("colorSpace\t" + QualitySettings.activeColorSpace);
             Renderer body = null;
-            try { body = cha.rendBody; } catch (Exception e) { w.WriteLine("rendBody\tERROR " + e.GetType().Name + ": " + e.Message); }
-            if (body == null) { w.WriteLine("rendBody\tnull"); }
+            try { body = face ? cha.rendFace : cha.rendBody; } catch (Exception e) { w.WriteLine(label + "\tERROR " + e.GetType().Name + ": " + e.Message); }
+            if (body == null) { w.WriteLine(label + "\tnull"); }
             else {
                 var mats = body.sharedMaterials;
-                w.WriteLine("rendBody\t" + PathOf(body.transform) + "\tmaterials=" + mats.Length);
+                w.WriteLine(label + "\t" + PathOf(body.transform) + "\tmaterials=" + mats.Length);
                 for (int m = 0; m < mats.Length; m++) {
                     var mat = mats[m];
                     if (mat == null) { w.WriteLine("material\t" + m + "\tnull"); continue; }
@@ -493,7 +501,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
                         try {
                             Texture t = mat.HasProperty(p) ? mat.GetTexture(p) : null;
                             if (t == null) { w.WriteLine("dump\t" + m + "\t" + p + "\tnull"); continue; }
-                            string file = output + ".tex" + m + p + ".png";
+                            string png = output + (face ? ".face" : "") + ".tex" + m + p + ".png";
                             var rt = RenderTexture.GetTemporary(t.width, t.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
                             var prev = RenderTexture.active;
                             // GetTemporary hands back the RT the previous same-size dump used: clear it to magenta
@@ -508,8 +516,8 @@ public sealed class KKCardShot : BaseUnityPlugin {
                             ulong h = 14695981039346656037UL; int magenta = 0;
                             for (int i = 0; i < px.Length; i++) { h ^= px[i]; unchecked { h *= 1099511628211UL; } }
                             for (int i = 0; i + 3 < px.Length; i += 4) if (px[i] == 255 && px[i + 1] == 0 && px[i + 2] == 255) magenta++;
-                            File.WriteAllBytes(file, read.EncodeToPNG()); UnityEngine.Object.Destroy(read);
-                            w.WriteLine("dump\t" + m + "\t" + p + "\t" + file + "\tid=" + t.GetInstanceID() + "\tpixfnv=" + h.ToString("x16") + "\tmagenta_px=" + magenta + "/" + (px.Length / 4));
+                            File.WriteAllBytes(png, read.EncodeToPNG()); UnityEngine.Object.Destroy(read);
+                            w.WriteLine("dump\t" + m + "\t" + p + "\t" + png + "\tid=" + t.GetInstanceID() + "\tpixfnv=" + h.ToString("x16") + "\tmagenta_px=" + magenta + "/" + (px.Length / 4));
                             // Per channel (RGBA, the stored bytes as read back): min / max / mean, with the pixel count.
                             int n = px.Length / 4; var mn = new int[] { 255, 255, 255, 255 }; var mx = new int[4]; var sum = new long[4];
                             for (int i = 0; i + 3 < px.Length; i += 4) for (int c = 0; c < 4; c++) { int v = px[i + c]; if (v < mn[c]) mn[c] = v; if (v > mx[c]) mx[c] = v; sum[c] += v; }

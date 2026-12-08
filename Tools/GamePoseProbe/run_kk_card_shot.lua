@@ -113,6 +113,7 @@ local function main()
 p:flag("--coord-swap", { help = "after the load, change the outfit once (ChangeCoordinateTypeAndReload to 1) and write Card<i>.coordswap.tsv: the saved outfit index, sex, exType, the card's shapeValueBody[0], cf_n_height's local scale before and after" })
 p:flag("--shadow-ab", { help = "also shoot head and torso with the character light's shadows off (Card<i>.shot-<view>.noshadow.png) and list the renderers' layers in shots.tsv" })
   p:flag("--maker", { help = "Koikatu.exe instead of CharaStudio: the title's male maker, then each (male) card loaded with the maker's own load; writes <list>.maker.log, <first>.maker_default.sh.tsv / .uncensor.tsv and per card .parts.tsv, .sh.tsv, .uncensor.tsv (no shots)" })
+  p:flag("--tex-info-face", { help = "with --tex-info: the same lines for the face renderer (rendFace) in Card<i>.texinfo_face.tsv, its dumps as Card<i>.face.tex*.png" })
   p:opt("--dump-props", { help = "with --tex-info: comma-separated texture properties dumped as PNG after the fixed ones, each with a dumpstats line (per-channel min/max/mean), e.g. _NormalMapDetail" })
   p:opt("--tex-props", { help = "with --tex-info: comma-separated texture properties for the tex lines instead of the fixed seven (e.g. a recipe's whole slot table)" })
   p:opt("--uniforms", { help = "with --tex-info: comma-separated uniform names; one line each with the material value (or the shader global, marked src=global), plus the material's keywords, the quality shadow setting and every light's shadows" })
@@ -158,6 +159,10 @@ p:flag("--shadow-ab", { help = "also shoot head and torso with the character lig
   fs.setenv("OK_KK_SHOT_LIST", list)
   -- --tex-info: Card<i>.texinfo.tsv, the body material's textures as the sampler sees them (KKCardShot.cs WriteTexInfo).
   if a.tex_info then fs.setenv("OK_KK_TEX_INFO", "1") end
+  if a.tex_info_face then
+    if not a.tex_info then p:fail("--tex-info-face only with --tex-info") end
+    fs.setenv("OK_KK_TEXINFO_FACE", "1")
+  end
   if a.dump_props then
     if not a.tex_info then p:fail("--dump-props only with --tex-info") end
     fs.setenv("OK_KK_DUMP_EXTRA", a.dump_props)

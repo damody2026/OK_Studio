@@ -17782,3 +17782,55 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
   - ⇒ 「改成必答 ⇒ 打不开」那条反面臂在本机**做不出来**。
   - 另立一列：**同一张 KK 卡直接开时身体是 KKUTS，经基础库转 OK 卡时是 `Koikano/main_skin`**（库那棵树载不进 KKUTS）。
 - 程式在 `F:\OpenKoikatsu\Saved\Tests\XmlDefaults1208\xml_cut.nobom.patch`（HEAD 上 `git apply --check` EXIT 0）。
+
+### 帐本 一之二百六十四之七：裁决 f289a5432 的 (a) —— 参考那一侧脸的 `_DetailMask` 是 sRGB、位元相同、KKUTS 脸的闸门不是 0 ⇒ 冲突仍然活着；c03／c09 在 XML 下没动的分母
+
+**仪器**：参考探针加了一个开关。
+- `KKCardShot.cs` 的 `WriteTexInfo`：`OK_KK_TEXINFO_FACE=1` 时，对 `rendFace`（`ChaInfo.cs:122`（KK））也写一份 `Card<i>.texinfo_face.tsv`，dump 档名带 `.face`。身体那份的输出不变。
+- `run_kk_card_shot.lua` 加 `--tex-info-face`。
+- 两趟（`FaceDMRef1208`：tex＋dump；`FaceDMRefU1208`：167 个 uniform）都在 CharaStudio、KK 游戏目录、12 张卡上跑。BepInEx 的 plugins（510 个档）与 config（3315 个档）跑前跑后各 0 差异。
+
+**① 旗标**：12/12 张脸的 `_DetailMask` 都是 `type=RenderTexture rt_sRGB=True`，`colorSpace Linear`。
+- c08 那张是 16×16，其余 1024×1024。
+- 身体那一刀的旗标比对，在脸上两侧一致。
+
+**③ 位元**：我们送出的脸遮罩（读卡器 HEAD、`OK_MATERIAL_BINDING_AUDIT=1`、`Saved/MaterialAudit/cf_O_face___DetailMask.png`）对参考 dump，`bitcmp.txt`：
+
+| 卡 | 原样 | 上下翻转（活性臂） |
+|---|---|---|
+| c06 | 1048576/1048576 逐位相同 | 202862 相同，G 差 31.9、B 差 89.8 |
+| c07 | 1048576/1048576 | 207324 |
+| c03 | 1048576/1048576 | 87990 |
+| c09 | 1048576/1048576 | 87990 |
+| 正控：c06 身体 | 262144/262144 | 66124 |
+
+- **限定**：c03 与 c09 送出的是**同一份档案**（SHA256 相同，616132 bytes），所以 KKUTS 那一族真正独立的位元样本只有 **1 份**。c01、c02、c04、c05、c10、c11、c12 没比。
+
+**② 闸门／乘数**：参考那一侧脸材质的值，`FaceDMRefU1208\Card<i>.texinfo_face.tsv` 的 `uniform` 行（float 栏）。
+
+| 族 | 卡 | `_DetailMaskScale` | `_SpecularPower` | `_HighColor_Power` |
+|---|---|---|---|---|
+| KKUTS | c01–c05、c09–c11 | **0.36** | 0.092 | 0 |
+| KKUTS | c12 | **0.72** | 0 | 0 |
+| KKUTSitem | c06 | **0** | 0 | 0 |
+| Forge `main_skin` | c07、c08 | 这支没有这个属性 | **0** | 这支没有这个属性 |
+
+- **KKUTS 脸（9 张）**：`_DetailMaskScale` 不是 0，所以那一项在参考那侧是开的 ⇒ 这个对照**适用**。旗标 sRGB、位元相同（1 份样本）、闸非 0 ⇒ **冲突仍然活着**：照来源做，这些脸离参考变远（c03 25.2→31.8、c09 25.0→34.0）。照裁决，下一步是 (b)：读 KKUTS 脸那支程式的 `_DetailMask` 读取点。
+- **c06（KKUTSitem 脸）**：`_DetailMaskScale`=0、`_SpecularPower`=0，所以经这两个乘数的那几项在参考那侧都是关的，这个对照**对那几项不适用**。`1−DM.y/z/w` 进阴影那几项（身体那支是 `KKUTSItemProgram.inl:202-205`）不经这两个乘数，脸那支有没有一样的结构没读。要让 c06 可验，需要读出脸那支程式里不经乘数的那几项。
+- **c07、c08（Forge `main_skin` 脸）**：`_SpecularPower`=0。若那支程式的 `_DetailMask` 只经 `_SpecularPower` 进画面，它在参考那侧一点都不贡献。**我们这一侧 c07 改到的像素是 0 个**，和「按构造不贡献」相容，但「只经 `_SpecularPower`」是**推的**（Forge 那支程式没读）。
+
+**R3：c07 那张遮罩不是中性的**
+- 参考 dump 的逐通道统计（1048576 px）：R 0..184、平均 0.08；G 0..255、平均 15.68；B 0..255、平均 124.46；A 0..255、平均 254.87。
+- ⇒ 「遮罩是常数，所以不会变」那个候选**不成立**。c07 的 0 像素现在的候选是上面那一条（`_SpecularPower`=0，推的）。
+
+**XML 那份读数的分母：c03／c09 为什么没动**（`matdiff_c03_c09_c05.txt`）
+- CLI（KK 目录，XML 版本＋临时仪器 `OK_MATDUMP`，仪器不在主树）比改前／改后的身体材质最终值：c03 改了 70 个键、c09 69 个、c05 73 个。三张都印 `me xml defaults role=body … shader=KKUTS … written=93`。⇒ 不是「没套上」。
+- 差别在 `_rimV`：
+  - c03、c09 的卡片 ME 自己就写了 `cf_m_body rimV=0.6420063`（`all12_me.txt`），XML 预设的 0 被卡片 ME 盖回，改前改后都是 0.642。
+  - c05、c01 的 `_rimV` 从 0.4（来源材质）变成 0。
+- ⇒ 胸部框掉一半的**第一候选**是边缘光那一项被 `_rimV`=0 关掉。c03、c09 的 `_rimpower` 也从 0.1 变 0，画面没动，这和「边缘光由 `_rimV` 闸住」相容。**这还是读数，没有单独的臂。**
+
+**(b) OK 卡那一格在本机不可建**（照 R7 明写）
+- 原因：转卡那条路不支援 KK 卡。KK 的 12 张经库转 OK 卡全部 EXIT 1，身体停在 `Koikano/main_skin`。
+- 和 A 线那一列是同一条：外来卡的闸 `card_is_foreign_to_library` 只在 `open_original_card`／`card_absent_mods`，不在转卡路上；`remake_ok_card` 的 doc 写的是 KKS 原作卡。
+- 它不在结案条件的路上（结案用直接开卡），但它正是那条反面臂做不出来的原因。
