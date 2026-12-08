@@ -19261,3 +19261,34 @@ c01 對 最小那張 ⇒ 跟著量級走 vs 共同偏移（兩類分開）
 
 ### (R4) 那一趟的收尾照既有規矩
 跑前先把那一趟要的值設上（不依賴上一趟有還原）、收尾的還原**不管成不成功都要跑**；備份是**檔案複製**不是記憶體快照；跑後逐字比的結果寫進輸出資料夾。
+
+## 一之三百六十三　c06 的出口是 **`kkuts`** —— **我派下去的兩個候選與「這是整合」一次全錯**（它們都在一個更早的 early return 下游）；而順帶量到 **(R2) 那一維已經在，只是第二個消費者沒套上**
+
+A 線（`d71bfa95b`，只動 `Docs/ERROR_LOG.md` 60 行；E 樹本地未推）。**純讀，儀器早就有（`OK_ME_LOADS_TRACE`），一行都沒補。**
+**範圍**：那張卡與那座 KK 安裝**都不在這棵樹上**（12 張 KK 卡在 F 那一側，這台 `UserData\chara` 0 個檔）⇒ **它量不到 c06 自己那一行**；能量的是那個**名字**走哪一個出口。
+
+### (R1) 出口是 `kkuts`，而我三個主張一次全錯
+`KKUTSitem` 在 **`is_kkuts_shader` 的完全相等列舉**裡（`lib.rs:291-297`，十個名字含 `kkutsitem`），而那個分支（`accessories.rs:537`）**坐在清單檢查之後、`tree` 之前** ⇒ **它永遠到不了 `no-list`，也到不了 `tree`** ⇒ 和那份兩代清單（`6ac052473`／`296ae12de`）無關 ⇒ **不是整合、不是一刀。**
+這棵樹上量到的（`OK_ME_LOADS_TRACE=1`）：
+```
+KKUTSitem:    registrations=[("KKSUTS",…[nHaruka] KKSUTS v2.2), ("KKUTS",…[Pizdatyi] KKUTS 2.5.1B)]
+KKUTSclothes: registrations=[("KKSUTS",…[nHaruka] KKSUTS v2.2)]
+```
+兩個 guid 都活下來（`[Pizdatyi] KKUTS 2.5.1B` 的 `<game>` **是空的** ⇒ 任何遊戲 ⇒ 不跳過），兩份把同一個名字註冊在**同一個 bundle 路徑**（`chara/kkutsitem.unity3d`，`5.6.2f1` 對 `2019.4.9f1`）⇒ `:725-727` 命中 ⇒ **`Some(false)`** ⇒ `:548` 回 `(false, None)` ⇒ **`why=kkuts`**（`ours=false` 量到了；`:544` 的卡片答案與 `:546` 的 okstrict 這一趟都不適用 ⇒ `:548` 是唯一那條路）。對照 `KKUTSclothes` 只有一個註冊 ⇒ `Some(true)`，和既有守門一致。
+⇒ 已進 AGENTS（接在那條清單閘門規矩底下，**同一天第三次**）：**派一個「哪一個出口答的」之前，先讀那個名字在出口順序裡的位置** —— 那幾個完全相等的列舉坐在清單與 `tree` 之前，**名字在列舉裡 ⇒ 它按構造到不了後面任何一個出口**，一次 grep。而**協調者寫進派工的候選是一個未經量測的假設，而它讀起來像一條線索**。
+⇒ **歸屬分兩句**（它的形式照抄進規矩）：**①出口是 `kkuts`，判它的是 `me_shader_game_loads`，按構造對任何樹成立**；**②那座 KK 安裝上它答什麼只有 F 那一側量得到** —— 同一個儀器，讀 `KKUTSitem` 的 `registrations=[...]`；**而那一側更容易答 `Some(false)`**，因為 `:676` 的 `skipped` 是 `!kk && …` ⇒ **`kk=true` 時一個都不跳過**，連只宣告 KKS 的 archive 也算進去。
+
+### (R2) 那一維**已經在**，只是第二個消費者沒套上 ⇒ A 層的成本整個換掉
+`me_shader_game_loads` 的 `:673-676` **已經有 `<game>` 那一維**（注解逐字寫著 PlatformNotSupportedException），而 `me_shader_registration_in_tree` 的 `usable` 回圈（`:611`）走**同一份** `me_manifest_sections`、**沒有那一維**：
+```
+Az/StandardAlphaAlt / Az/StandardSkin
+  game_loads 的 registrations：只有 [Acezen][KKS]        ← KK 那一份被跳過了
+  in_tree 的 usable 回圈：兩個區段都看得到，[Acezen][KK] legacy_dxbc=true ⇒ ours=true
+```
+⇒ **不是「要加一個維度」，是「那個維度已經在，而第二個消費者沒有套上」** ⇒ 成本從「約五行新邏輯」變成**「把 `:673-676` 那個判斷搬到那份清單（或那個回圈）上」**。
+⇒ **而它必須走 `manifest_games_allow`**：`:675` 那三個字面量是這個檔裡的**第五份**拼法清單，而它**只有 KKS 那半邊**（`kk=true` 時整個不生效）⇒ 不走那個謂詞就是**第六份**。
+⇒ **影響面不變**（這棵樹 22 支 `Az/...` 從「換」翻成「不換」）⇒ **它仍要自己的畫面讀數** —— 一個維度從「要新增」降級成「要套上」，**不降級它的畫面主張**。已進 AGENTS。
+
+### (R3) A 線自己抓到的兩個錯，兩條都記
+- 第一趟拿 `OK_PROFILE=1` 去要那條行、**一行都沒有** —— 閘是 `OK_ME_LOADS_TRACE`（`:685`）⇒ **「一個 0 是儀器不存在」的第四個形狀：儀器裝了、在路徑上、而我打開的是另一個閘**（分開它的是去讀那個閘）。已進 AGENTS。
+- 第一次落檔用 PowerShell 的 `*>`，`registrations=[...]` **被 console 按視窗寬度折斷、只剩前半**，改用 `cmd /c ... > file 2>&1` 才拿到整行 ⇒ **那條規矩第二次付錢**（已在帳上，不重複立）。
