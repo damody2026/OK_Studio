@@ -188,6 +188,9 @@ void KKDrawColliderOverlay(const AKKPreviewActor& Actor, const FKKColliderOverla
 	}
 	if (GEngine)
 	{
+		// The on-screen lines are AddOnScreenDebugMessage's, which draws over the whole viewport: at
+		// 1600x1000 they run across the reader's left panel. Expected, not a defect -- this is debug output
+		// and the legend moves into the text table if a reader checkbox is ever added (Docs/READER_I18N.md).
 		GEngine->AddOnScreenDebugMessage(MessageKey, 0.f, FColor::White, Overlay.CountLine());
 		int32 Key = MessageKey + 1;
 		for (const FString& Line : Overlay.Dropped)

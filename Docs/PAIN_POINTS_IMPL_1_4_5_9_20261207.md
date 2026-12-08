@@ -1063,3 +1063,56 @@ min_d_raw_cm=71.646 over=36 at_origin=2
 ⇒ 和「一个没有重编的建置会回报成功」同一族，**而这一次是建置真的红了、测试却绿**
 ⇒ 做法：automation 的结果只有在**同一趟的建置 `Result: Succeeded`** 时才算数，
 两个数要印在一起读（这一趟补了 `compiled=`）。
+
+### I.10 R7：图例和面板重叠是预期的（判成不是缺陷，所以要附预期）
+
+叠图的那几行走 `AddOnScreenDebugMessage`，它画在整个 viewport 上 ⇒ 1600×1000 下横过读卡器的左侧面板。
+**预期，不是缺陷**：这是除错输出（和 `ok.Debug.*` 那一族同一种）。
+辨认方法：那几行是白／银／黄的等宽文字，从画面左上角起，和 `ok.Debug.Colliders` 印的内容逐字相同。
+哪天读卡器真的加勾选框，图例要搬进文字表（`Docs/READER_I18N.md`），那时才谈版面。
+注解写在 `KKColliderOverlay.cpp` 的 `AddOnScreenDebugMessage` 旁边，不只写在这里。
+
+## J. A（第 9 条，画面滤镜）落地前的两格未读 —— 已读（2026-12-08）
+
+**J.1「`package_studio_release.lua` 收不收 `Content/OKStudio/Post/SourceGrade3/`」**
+—— 那支脚本里 **`SourceGrade` 0 笔**，而它那张清单收的是**散档（NonUFS）**，不是 `.uasset`。
+`.uasset` 走 cook：`Config/DefaultGame.ini:28` 有
+`+DirectoriesToAlwaysCook=(Path="/Game/OKStudio/Post/SourceGrade3")`（`:27` 还有 `SourceBloom1`），
+而那个目录里确实有 `M_SourceGrade32.uasset`
+⇒ **「在清单里」是读到的**。**「在 pak 里」没量** —— 照 12-08 那条，两者是两种强度，这里只有前者。
+
+**J.2「选一个滤镜要把现用的 `ColorGradingLUT` 关掉」的范围**
+—— **关不掉**：`OKSceneDocument.cpp:2458-2461` 的注解已经写明
+「a null/zero LUT does not clear a volume's earlier LUT in SceneView：`IF_PP` 拒绝 null，
+而 `LerpTo(...,0)` 会把先前的 blend 原样留着」⇒ 正确的做法是**换成一张 identity LUT**
+（Studio 已经有 `OKStudioIdentityGradeLut()`，而且 `:2452` 就是
+`FilterStrength > 0 ? Lut : OKStudioIdentityGradeLut()` 这个形状）。
+范围是读卡器这条路上的**三个写入者**，每一个都无条件写同一张 `KKPreview/KKSDefaultSaturationLUT16.png`：
+1. `KKPreviewActor.cpp:13316` —— `PreserveWorld` 那一支，写 `StudioCam` 自己的 camera component；
+2. `KKPreviewActor.cpp:13397` —— `StudioPP` 这个 post-process component，**而它已经有一个
+   `OK_NO_LUT=1` 的逃生口**（那个 `else` 分支做什么**未读**）；
+3. `KKRuntimePose/KKRuntimeDisplayProfile.cpp:58` —— `OKApplyRuntimeDisplayProfile`，街区与 1 对 1 走它。
+⇒ A 的滤镜要接在这三个之后（或含它们），照「落点要在最后一个写入者之后」；
+而把它写成「关掉 LUT」会是一个 no-op，要写成「换成 identity」。
+
+### I.11 R6：洋红那一支的分母 —— 0/101，而它差一点被读成另一件事
+
+```
+read=101 open_failed=0 cards_with_inside=0/101 inside_rows=0
+（同一趟的活性：zero_native=0/101 nonfinite=0 zero_draw_radius=114 spheres=808 capsules=3131
+  distinct_native_bones=24，和 §I.6 那一趟逐字相同）
+```
+
+⇒ 101 张 OK 卡、3939 行里**没有一颗 Inside 的碰撞体** ⇒ 洋红那一支在今天的资料上**不可达**，
+spec 的断言是唯一的凭据 —— **一个有界的残余，不是「没测」**。
+
+**而一栏全是同一个值，先查那一栏的读法**：`inside` 在 report 那一层有正控
+（`collider_report_separates_unbound_colliders_from_a_card_without_any` 的 fixture 里有一颗 `inside:true`，
+断言它活到 row），**而解析 `m_Bound`（`dbone.rs:649`）那一层没有正控** ⇒ 我加了
+`m_bound_seen`／`m_bound_inside` 两个计数去分开「资料没有 Inside」与「我们没读到那个键」。
+量到 `m_bound_seen=0`，看起来正是后者 —— **而再往下一读，`OK_DBKEYS` 的键名 dump 一行都没印，
+同一趟却报了 39 颗碰撞体** ⇒ **`parse_colliders` 在这条路上根本没跑**：OK 卡重放录好的
+`BodyColliderSet`，不重新解析 ⇒ **那个 0 是仪器不在那条路上**，不是关于 `m_Bound` 的读数。
+⇒ 诊断补了一行 `NOTE`，让那个 0 自己说它是哪一种 0；而「原作卡那一侧有没有人宣告 Inside」
+**未读**（要带游戏开一张原作卡，那条路才会跑 `parse_colliders`）。
+今天这一条同族第三次：**一个 0 要先问它是「量到的 0」还是「仪器不存在」。**

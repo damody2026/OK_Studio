@@ -640,13 +640,26 @@ fn parse_colliders_resolved(serialized: &SerializedFile, body: Option<&Skeleton>
             .and_then(|go| go_to_tf.get(&go).copied()) else { continue };
         transform_hits += 1;
         if body.is_some_and(|b| !b.tfs.contains_key(&transform)) { continue; }
+        // Which keys a DynamicBoneCollider actually carries here. A field read by a name this data does not
+        // use is indistinguishable from a field whose value is the default, so the names get printed once.
+        if std::env::var_os("OK_DBKEYS").is_some() && class_hits<=1 {
+            let mut keys:Vec<_>=props.keys().map(|k|k.to_string()).collect();keys.sort();
+            eprintln!("ok-extract: DynamicBoneCollider keys = {}",keys.join(" "));
+        }
         out.push((info.path_id, BodyCollider {
             transform,
             center: props.get("m_Center").map(vec3).unwrap_or([0.0; 3]),
             radius: props.get("m_Radius").map(as_f32).unwrap_or(0.0).max(0.0),
             height: props.get("m_Height").map(as_f32).unwrap_or(0.0).max(0.0),
             direction: props.get("m_Direction").and_then(|v| v.as_i64()).unwrap_or(1).clamp(0, 2) as usize,
-            inside: props.get("m_Bound").and_then(|v| v.as_i64()) == Some(1),
+            inside: {
+                // `inside` coming out false for every collider of every card is also what a key that is
+                // never there looks like, so the two states are counted apart here (M_BOUND_SEEN/_INSIDE).
+                let bound=props.get("m_Bound").and_then(|v| v.as_i64());
+                if bound.is_some() {M_BOUND_SEEN.fetch_add(1,std::sync::atomic::Ordering::Relaxed);}
+                if bound==Some(1) {M_BOUND_INSIDE.fetch_add(1,std::sync::atomic::Ordering::Relaxed);}
+                bound == Some(1)
+            },
         }));
     }
     if std::env::var("OK_DBDIAG").is_ok() {
@@ -1324,6 +1337,18 @@ fn cached_parts_pos(tfs:&HashMap<i64,Tf>,id:i64,cache:&mut HashMap<i64,Mat4>)->[
     #[cfg(test)]
     assert_eq!(value,parts_pos(tfs,id),"root query must observe the current transform tree");
     value
+}
+
+/// How many authored colliders carried an `m_Bound` key at all, and how many of those said Inside. Without
+/// the first number, "no card has an Inside collider" and "we never read that key" are the same reading.
+/// Measured 2026-12-08: on the OK-card path both stay 0 because `parse_colliders` never runs there -- the
+/// card replays a recorded `BodyColliderSet` instead -- so a 0 here is the instrument being absent, not a
+/// reading about `m_Bound`. It only says anything on a path that opens an original card with the game.
+static M_BOUND_SEEN:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
+static M_BOUND_INSIDE:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
+pub(crate) fn m_bound_counts()->(usize,usize) {
+    (M_BOUND_SEEN.load(std::sync::atomic::Ordering::Relaxed),
+     M_BOUND_INSIDE.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 fn mat_vec_local(m: &Mat4, p: [f32; 3]) -> [f32; 3] {
@@ -2828,6 +2853,10 @@ mod collider_frame_tests {
         eprintln!("FALLBACK installation={:?} project_cfg_exists={}",crate::gamefs::fallback_installation(),
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Config/KKS_Colliders.cfg").is_file());
         let (mut read,mut failed,mut zero_native,mut nonfinite,mut zero_radius)=(0,0,0,0,0);
+        // How many cards declare any Inside collider (`Bound::Inside`, DynamicBoneCollider.cs:6-16): the
+        // overlay colours those magenta, and C001 has none, so that branch was never walked on screen.
+        // This is that branch's denominator -- 0 would make it unreachable on today's data, not untested.
+        let (mut cards_with_inside,mut inside_rows)=(0,0);
         let mut bones=std::collections::BTreeMap::new();
         let mut shapes=(0,0);
         for card in cards.iter().take(limit) {
@@ -2862,16 +2891,25 @@ mod collider_frame_tests {
             }
             let bad=bad_rows.len()+zero_rows.len();
             if r.counts.native==0 {zero_native+=1;}
+            let mut inside_here=0;
             for w in &r.colliders {
                 if w.group=="native" {*bones.entry(w.bone.clone()).or_insert(0usize)+=1;}
                 if w.sphere {shapes.0+=1;} else {shapes.1+=1;}
+                if w.inside {inside_here+=1;}
             }
-            eprintln!("CARD {name} status={} declared={} native={} ordinary_other={} ordinary_bottom={} breast={} rows={} flags={:?} bad={bad}",
+            inside_rows+=inside_here;
+            if inside_here>0 {cards_with_inside+=1;}
+            eprintln!("CARD {name} status={} declared={} native={} ordinary_other={} ordinary_bottom={} breast={} rows={} flags={:?} bad={bad} inside={inside_here}",
                 r.status,r.native_declared,r.counts.native,r.counts.ordinary_other,r.counts.ordinary_bottom,r.counts.breast,r.colliders.len(),r.flags);
             read+=1;
         }
         eprintln!("OK collider report on OK cards read={read} open_failed={failed} zero_native={zero_native}/{read} \
-            nonfinite={nonfinite} zero_draw_radius={zero_radius} spheres={} capsules={} distinct_native_bones={}",shapes.0,shapes.1,bones.len());
+            nonfinite={nonfinite} zero_draw_radius={zero_radius} spheres={} capsules={} distinct_native_bones={} \n            cards_with_inside={cards_with_inside}/{read} inside_rows={inside_rows} m_bound_seen={} m_bound_inside={}",
+            shapes.0,shapes.1,bones.len(),m_bound_counts().0,m_bound_counts().1);
+        // A zero that has to say which kind of zero it is.
+        if m_bound_counts().0==0&&shapes.0+shapes.1>0 {
+            eprintln!("NOTE m_bound_seen=0 with {} collider rows read: `parse_colliders` did not run on this path (an OK card replays a recorded BodyColliderSet), so that 0 is the instrument being absent. `cards_with_inside` is still a reading -- it comes from the recorded set, whose `inside` the report carries (gate: collider_report_separates_unbound_colliders_from_a_card_without_any).",shapes.0+shapes.1);
+        }
         let mut top:Vec<_>=bones.into_iter().collect();top.sort_by(|a,b|b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         for (bone,n) in top.iter().take(40) {eprintln!("NATIVE BONE {bone} {n}");}
         assert!(read>0,"no OK card could be read: this diagnostic measured nothing");
