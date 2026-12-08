@@ -19545,3 +19545,40 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - 没有一张对照卡回答「这个 key 是不是成因」。
 
 **keyword 状态**：参考身体材质的 keyword 是 `_ALPHA_A_ON _ALPHA_B_ON _LINETEXON_ON _NIP_ON _OUTLINE_ON`，四张卡相同，没有任何一个 KKUTS 的 shader_feature keyword ⇒ Unity 按每组的第一个选 variant。我方是 blob 12（`_IS_TRANSCLIPPING_OFF … _IS_ALPHA_OFF`，没有 `SHADOWS_SCREEN`）。参考侧这一 pass 的光有阴影（quality `shadows=All`、Directional Chara `Soft`），那里会不会选到带 `SHADOWS_SCREEN` 的 blob 13，没读（探针没有 variant 读回）。这一格写「未判」。
+
+
+### 帐本 一之二百六十四之三十八：两件 piggyback——c06 身体的出口是 skin 切换的允许清单（不含 `kkutsitem`），连 `me_shader_game_loads` 都没走到；Az 名字在 12 张 KK 卡上 outfit 0 请求 19 笔、部件在的 2 笔——协调者 一之三百六十二
+
+**条件**：F 树 HEAD 的 `ok-extract` CLI，KK 安装 `F:/Koikatsu/Koikatsu1/Koikatu`，每张卡开 outfit 0，`cmd /c … > file 2>&1`（不经 console 折行）。临时追踪印在 `apply_me_shader`／`me_shader_registration_derive` 里，用 `OK_ME_LOADS_TRACE` 开；已拿回 HEAD，`git diff --quiet` 结束码 0，再在 HEAD 重建一次。没开读卡器，没拿 slot。产出：`Saved/Tests/C06Trace1208/`、`Saved/Tests/AzMe1208/c01..c12.txt`。
+
+**(1) c06**
+- 卡片的 ME 表有 `(4,0,0,"cf_m_body") → KKUTSitem` 与 `(4,0,0,"cf_m_face_00") → KKUTSitem`。
+- 身体：`apply_me_shader` **从来没以 role=body 进入过**。函数顶上那一行入口印在 c06 是 0 行，c01 是 1 行（`bodyenter … overrides=164`），接着是 `hit role=body … want=KKUTS` 与 `me_shader_game_loads KKUTS: registrations=[("KKUTS", "…[nHaruka] KKUTS v2.3.zipmod")]`。
+- 原因读出来了：身体／脸的 skin 切换走 `switched_to_forge_skin`（HEAD `accessories.rs:894`），它只在目标属于允许清单时才呼叫 `apply_me_shader`。清单在 `:901`：`koikano/main_skin | shader forge/main_skin | kkuss | kkussalpha | kkuts | kkuts_tess | kkutsalpha | kkutsalpha_tess`，**没有 `kkutsitem`** ⇒ c06 的身体留在 prefab 的 `Shader Forge/main_skin`（CLI `body draw … shader=Shader Forge/main_skin`），读卡器那一侧就是 ForgeSkin。
+- ⇒ 在 F 树上，c06 身体的出口**不是** `why=kkuts`，也不是 `tree`／`no-list`：那几个出口都在 `me_shader_registration` 里，而这张卡的身体走不到那里。`KKUTSitem` 的 `registrations=[...]` 一行都没有印，因为没有被问到。
+- A 线在 E 树读到的 `why=kkuts` 与这里不一致。两棵树的这一段是不是同一份，没比。下一步是在 E 树跑同一个 CLI，或贴出 E 树那一行的位置；在那之前写「两树读数不一致、未解」。
+- 顺带读到的另一条（脸，不是这一问）：`cf_m_face_00 → KKUTSitem` 走 `head_body.rs` 直接呼叫 `apply_me_shader`。在这个 KK 根上，`me_shader_registration_derive` 读不到 `<root>\kks_decomp\plugins\KKS_Plugins\KKS_MaterialEditor\KK_Plugins.Resources.default.xml`（`defaults_read=false`），于是在 HEAD `:322` 直接回 `(true, None)` ⇒ **任何名字都答「已注册」**，KKUTS 分支与 `me_shader_game_loads` 都走不到。不管带不带基础库（`OK_BASE_LIBRARY=X:/none`）都一样。c01 的 log 里确实有 `me_shader_game_loads KKUTS` 那一行；在这个根上它不可能来自 derive，所以是从别的呼叫点来的（HEAD 里另有 `:773` 等呼叫点，具体是哪一个没读）。
+  - 影响面没量：KK 根上每一个 ME shader 切换都会从这个出口拿到 true。这是自己的一列。
+
+**(2) `Az/...` 在 12 张 KK 卡上的分母**（按名字；只数 ME 表，不看 guid）
+- 每张卡的 ME 表全数印出（`map` 行），看 outfit 0 的 key 在开卡时有没有被问到（`hit` 行 ＝ 那个部件真的在、而且走到了 `apply_me_shader`）。
+- `want=` 的正则：协调者给的 `(\S*)` 在含空白的 shader 名上**不匹配**（c06 的 `Shader Forge/main_alpha`、c12 的 `MatCap/Bumped/Textured Multiply`，各 1 行，`nomatch` 照印），所以计数改用 `(.*)$`，那两行不是 Az。
+
+| 卡 | ME 表条目 | Az 条目（全部服装） | 其中 outfit 0 | outfit 0 部件在（hit） | 名字 |
+|---|---|---|---|---|---|
+| c01 | 164 | 14 | 2 | 0 | StandardCutoff |
+| c02 | 163 | 13 | 1 | 0 | StandardCutoff |
+| c03 | 164 | 13 | 1 | 0 | StandardCutoff |
+| c04 | 162 | 13 | 1 | 0 | StandardCutoff |
+| c05 | 163 | 14 | 2 | **1**（`cf_m_eyeline_00_up` → `Az/StandardAlphaAlt`） | StandardAlphaAlt、StandardCutoff |
+| c06 | 163 | 13 | 1 | 0 | StandardCutoff |
+| c07 | 1 | 0 | 0 | 0 | — |
+| c08 | 23 | 0 | 0 | 0 | — |
+| c09 | 163 | 13 | 1 | 0 | StandardCutoff |
+| c10 | 164 | 14 | 2 | 0 | StandardCutoff |
+| c11 | 163 | 14 | 2 | **1**（`cf_m_eyeline_00_up` → `Az/StandardAlphaAlt`） | StandardAlphaAlt、StandardCutoff |
+| c12 | 147 | 52 | 6 | 0 | StandardAlpha、StandardCutoff |
+| **合计** | | **183** | **19** | **2** | 22 个名字里出现 3 个 |
+
+- 没 hit 的那 17 笔 outfit 0 条目，指向的是这张卡 outfit 0 没穿的部件（`cf_m_bodytights.003`、`air_d`、c12 的 `c1-1`／`c1-3`／`mf_m_primmaterial`）。
+- 范围：CLI 只开 outfit 0，其他服装的 166 笔没有判部件在不在。分母说的是「读卡器预设的那套服装」。
