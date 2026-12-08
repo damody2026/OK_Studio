@@ -18039,3 +18039,49 @@ package guid 去重 **51** 个，拿去问索引 ⇒ **25 个也被某个在索�
 
 **第一个用途不在这棵树**：那 12 张 KK 卡在另一棵树（这棵树 `UserData\chara` 0 个档，
 2026-12-04 已记），而「有几张卡点名了一个两代同名的 guid」要在**有那份资料的那棵树**上数。
+
+## 2026-12-08 一个计划里写好的「列」，可能在那条传输上按构造表达不了 —— 而它和一个还没做的列长得一模一样
+
+`Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md` §E.2 第 3 项把工作室饰品子页写成
+「一列一个槽（件／挂点／位移／颜色），每次改动往 `AppearanceOps` 追加或替换一列」，
+而 `AppearanceOps` 只喂一个动作（`OKSceneActor.cpp:301` 的 `properties_apply`）
+⇒ **「件」那一列今天送出去会被拒**：`properties.rs:130` 的注解逐字写着
+「Others (ids, `type`) go through the appearance pickers」。
+
+两臂都量了（`ok-appearance`，`D:/KoikatuSunshinezz`，C001，outfit 0）：
+- **臂 A**：`edits=[{"key":"accessory.parts.3.type","value":121}]`
+  ⇒ `EXIT=1`、报告逐字 `"error":"找不到可編輯欄位"`、**一个产出档都没有**。
+- **臂 B（正控）**：同一条路、同一个槽、`accessory.parts.3.parentKey = "a_n_hand_L"`
+  ⇒ `EXIT=0`、`valid=true`、产出 78,637,007 bytes。
+
+而那一份 `properties` 报告自己就说得出范围（C001、outfit 0）：
+6134 列、其中 accessory **1887** 列 ＝ `parentKey` 51 ＋ `hideCategory` 51 ＋ `noShake` 51
+＋ `addMove` **918（＝51×18）** ＋ `color` **816（＝51×16）**，
+而 **`.type` 0 列、`.id` 0 列**（活性：同一份报告 6134 列、`parentKey` 51 列非零）。
+
+⇒ 做法：**写一个 UI 列之前，先把那一列的最小请求送到它将来要走的那条传输上，两臂都送**
+（该过的要过、该拒的要拒）—— 成本两次 CLI，而它分开
+「这一列还没做」与「这一列按构造做不到」。
+照字面写下去，使用者会看到一句「找不到可編輯欄位」，
+而下一个人会去找一个**不存在的属性**，不是去加一个缺的 op
+（件要的是一个新的 op：`super::patch(&original,&target,item,outfit)`，而那需要目录、因此需要遊戲目錄）。
+
+## 2026-12-08 一个「免费的读」的成本要分开冷快取与每趟 —— 第一趟量到的倍数一半是冷快取
+
+要让面板显示范围与现值，就要读 `properties`。同一张卡、同一个请求：
+- 真 root（`D:/KoikatuSunshinezz`）**第一趟 18.956 s**；
+- **同一个快取第二、三趟 7.295 s／6.977 s**；
+- **空 root（`X:/NoGameHere`）0.400 s**。
+
+⇒ 那 ~6.6 s 是**每趟**的，不是冷快取；而第一趟算出来的「47×」里一半是冷快取，真正的常态比是 ~17×。
+差的那一项是 `model_flags::annotate`（空 root 那趟唯一报错的就是它，`model` 只剩
+`{"error":"系統找不到指定的路徑。 (os error 3)"}`），而两趟的**列数逐字相同**
+（6134／1887／918／816／51／51／51）⇒ 列的清单与范围不靠 root。
+
+⇒ 做法两条：
+**①量一个读的成本要跑第二、三趟并报分布**，不要拿第一趟的数字去定设计；
+**②据此挑一个更便宜的组态时，要写明它放弃了哪一栏与那个放弃的后果** ——
+空 root 放弃的是 `model.accessories.<槽>` 的 `parent_editable`／`use_color`／`default_colors`
+⇒ 面板会提供一个原作编辑器**钉住**的挂点、以及一个那个模型**不用**的第 4 个颜色，
+而那是一句写出来的限制，不是一个静默的缺陷
+（`OKSceneActor.cpp:275-316` 的套用那一侧本来就传空 root，理由同一条）。

@@ -2471,3 +2471,43 @@ category 100..111 的 总数/其中原版：
 
 **分母最大的下一件：#4 的 E2（工作室的饰品面板）** —— E1 把管线与存读都落了，
 而**今天只有 MCP 送得出一笔 ops，面板没有** ⇒ 那条工作流对使用者仍然是不可达的。
+
+### E.2a E2 落刀前的量测（2026-12-08）：**「件」那一列按构造送不出去，而其余四列不需要遊戲目錄**
+
+§E.2 第 3 项写的是「每一栏一列（件、挂点、位移、颜色），改了就往 `AppearanceOps` 追加／取代一笔 op」，
+而 `AppearanceOps` 只喂一个动作（`OKSceneActor.cpp:301` 的 `properties_apply`）。
+两臂量下去（`ok-appearance`，`D:/KoikatuSunshinezz`，C001，outfit 0）：
+
+| 臂 | 请求 | 结果 |
+|---|---|---|
+| A | `edits=[{"key":"accessory.parts.3.type","value":121}]` | `EXIT=1`、`"error":"找不到可編輯欄位"`、**无产出档** |
+| B（正控） | `accessory.parts.3.parentKey = "a_n_hand_L"` | `EXIT=0`、`valid=true`、78,637,007 bytes |
+
+成因是读出来的，不是推的：`properties.rs:130` 的注解逐字写
+「Others (ids, `type`) go through the appearance pickers」。
+而那一份 `properties` 报告自己给出范围 —— 6134 列、accessory **1887** 列 ＝
+`parentKey` 51 ＋ `hideCategory` 51 ＋ `noShake` 51 ＋ `addMove` **918（51×18）** ＋ `color` **816（51×16）**，
+**`.type` 0 列、`.id` 0 列**（活性：同一份报告 6134 列、`parentKey` 51 列非零）。
+
+**而「不需要遊戲目錄」也是量到的**：同一个 `properties` 请求配 `X:/NoGameHere`
+⇒ `valid=true`，而**列数与真 root 逐字相同**（6134／1887／918／816／51／51／51）。
+成本（同一张卡、同一个请求）：真 root **冷 18.956 s／暖 7.295 s／6.977 s**、空 root **0.400 s**
+⇒ 那 ~6.6 s 是**每趟**的（`model_flags::annotate`，也正是空 root 唯一报错的那一项），
+第一趟那个「47×」有一半是冷快取，常态比 ~17×。
+
+#### 分刀改成两刀
+
+- **E2a（这一刀，不需要遊戲目錄）**：子页只放 `edits` 表达得了的四列 ——
+  **挂点**（`parentKey`，`kind:parent`，走 `Cycle` 配 `data/editor_accessory_parents.json`）、
+  **位移／旋转／缩放**（`addMove.2.*`，`kind:number`，范围与小数位从报告来，**不要在 C++ 写第二份**）、
+  **颜色**（`color.<c>.<rgba>`，`kind:color`，0..1）、
+  **停止摆动**（`noShake`，`bool`）。读用**空 root**（0.4 s，从 worker 走）。
+  **写出来的限制**（不是静默的）：空 root 拿不到 `model.accessories.<槽>` 的
+  `parent_editable`／`use_color`／`default_colors` ⇒ 这一页会提供一个原作编辑器**钉住**的挂点、
+  以及那个模型**不用**的第 4 个颜色。要补就是每趟多 ~6.6 s 并要求遊戲目錄 ⇒ 排到 E2b。
+- **E2b（换件）**：**它缺的不是遊戲目錄，是一个 op**（`accessory_ops::NAMES` 今天只有
+  `accessory_transfer`／`accessory_copy`）⇒ 要在 `appearance/ops.rs` 加一个
+  走 `super::patch(&original,&target,item,outfit)` 的动作，而那需要目录、因此需要遊戲目錄
+  ⇒ §E.5 写的「没有遊戲目錄时这一列停用并说明」仍然成立，**而理由多一条，而且是更硬的那一条**。
+
+⇒ 这一节推翻的是 §E.2 第 3 项的列表，不是它的设计（存 ops、不存改好的卡，照旧）。
