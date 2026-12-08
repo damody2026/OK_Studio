@@ -18797,3 +18797,33 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - 两侧都有的槽全部落在量化误差内 ⇒ 这两个槽结掉；剩下的是「参考未读」的 23 个槽、著色程式与几何法线，以及 `_OUTLINE_ON`。
 
 **`_OUTLINE_ON`**（纯读）：参考那侧开着吗（`texinfo_face.tsv` 的 keywords 行）／我方脸的配方有没有描边 pass／那个 pass 画在剪影内还是只在边缘（读程式）。
+**264 之二十五 结果**（数据 `Saved/Tests/FaceTex1208/c<NN>/`（我方 ABI 交付的位元）、`facetexcmp.tsv`；读回 `Saved/Logs/CardReader/20261208-161608-7fdf26ce.log`；临时测试 `face_texture_abi_dump` 已 `git checkout HEAD` 拿回）
+
+**三态**（26 槽）
+- 两侧都有像素：`_MainTex`、`_NormalMap`。
+- 我方有、参考只有元资料：`_DetailMask`。我方 srgb=0（读回），参考 RenderTexture `rt_sRGB=True`。表示法不同，按条件 2 不宣告相同或不同，另立一列。
+- 我方有、参考未读：`_RampG`、`_Texture2`、`_Texture3`、`_liquidmask`、`_overtex2`、`_NormalMask`，c10 另有 `_MatCap_Sampler`。
+- 其余：两侧都没读到。
+
+**`_NormalMap`：一份独立样本（6 张卡同一个杂凑），一个确定的输入错误**
+- 我方交付的位元与参考 dump 的位元**逐位相同**（`a24c3690da9758ba`，c01 c02 c04 c05 c10 c11；c12 两侧都没有）。
+- 参考的 dump ＝ sRGB-encode(取样值) ⇒ 参考取样器读到 G=B=0.4914（平坦）。
+- 我方 UE **读回** `cf_O_face property=_NormalMap srgb=0 bytes=85412`（`OK_MATERIAL_BINDING_AUDIT`；没有 runtime 纪录，落到 `KKRuntimeMaterial.cpp:325` 的 `Add(…,true)` ⇒ `:287` 的 `SRGB=!Linear`）⇒ 我方取样值 G=B=0.7295。
+- KKUTS 解法线用 `.wy`（`KKUTSProgram.inl:106-107`，y＝G×2−1）⇒ 参考 y≈−0.017，我方 **y≈+0.459**：整张脸的切线空间法线往一个方向倾约 0.46。
+- 参考脸的 `_Is_NormalMapToBase／HighColor／RimLight` 都是 1、`_BumpScale`=1 ⇒ 这个法线进底色、高光与边缘光。
+- ⇒ 我们存的是 encode 过的位元，却按线性取样。和 AGENTS 记过的 matcap 落点「多做一次 encode」同形；它是一个**忠实性错误**，不依赖画面距离就成立。
+- 修法要成对：拿掉 encode，或旗标改 srgb=1，两者择一，并断言「送到著色器的值」。**未改，交协调者裁。**
+- 它是内部偏差的强候选，因为法线倾斜改的是 tile 内的明暗结构。但量级还没量：下一步是差分臂（只改这一槽、钉同一位移、带 264-24 的误差棒）。
+
+**`_MainTex`：6 份独立样本，一致偏亮偏淡**（取样值，我方减参考，RGBA 均值）
+- c01 (−0.000, +0.086, +0.092)；c02 (−0.000, +0.087, +0.080)；c04 (−0.000, +0.074, +0.072)；c05 (+0.033, +0.080, +0.090)；c10 (+0.000, +0.049, +0.055)；c11 (+0.047, +0.040, +0.038)；c12 (+0.000, +0.058, +0.068)。
+- G、B 7/7 为正（+0.04～+0.09），远大于 8 bit 量化（暗端 <0.005）；R 5/7 逐位相同到 4 位。⇒ 我方的脸底色在 G、B 偏高：肤色较淡、较不红。
+- 方法正控：两侧 R 与 A 逐值相同（c01、c02 的 R 0.9612／0.9612），说明两侧的转换（解码）一致。
+- 尺寸：c04 c05 c10 c11 c12 参考是 2048²、我方 1024²，另立一列（逐像素差只对同尺寸的 c01、c02 算：mean|ΔG| 0.089／0.090，mean|ΔB| 0.104／0.083）。
+- 它也是内部偏差的候选，但均匀的偏移大部分会被 hp 的 tile 平均拿掉，主要进 raw。⇒ 它更像 raw 那一列（16～30）的成分；对 hp 的贡献要看偏移在 tile 内是否均匀，未量。
+- 成因未查（肤色合成、妆容层、`_Texture2`／`_overtex2` 的叠法）。
+
+**`_OUTLINE_ON`**（纯读）
+- 参考：keywords 有 `_OUTLINE_ON`。
+- 我方：KKUTS 脸（shader_kind 5）不看 keyword、一律画描边 pass（`KKRuntimeMaterial.cpp:238-248`），只有 `_OutlineAdjust<=0` 或 `line_width<=0` 才关 ⇒ 两侧都画。
+- 描边是外扩的背面壳，主要落在剪影边缘与五官的折线；是否画进内部（鼻、下巴的折线）未量，记成「两侧都有，内部份额未判」。
