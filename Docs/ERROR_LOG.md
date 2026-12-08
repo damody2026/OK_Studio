@@ -20138,3 +20138,40 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
   - mip 0 上的 filter（阶梯化同样过那三步非线性）；
   - address（只碰 UV 出界的边缘）；
   - SamplerSource 在 264-52 已经读码（`SSM_FromTextureAsset`，`MaterialExpressions.cpp:4134`、`MaterialCompiler.h:348`），我方的状态来自执行期绑的那一张，已逐张印出。这一格可以从残余里拿掉；协调者那一则写在 264-52 之前。
+
+
+### 帐本 一之二百六十四之五十四：原作那一侧的输出路逐级量——原图 `.shot-*.png` 8/8 精确等于 sRGB 编码、四个视角相同 ⇒ 两侧输出路相同，第四类关掉；`.graded.png` 那条路是强烈的非线性调色（另记一列）——协调者「若读出 Linear 就逐级量原作那一侧」那一则
+
+**量法**（KK 本体一趟 `KKLadder1208`，c01；拍前登记在 scratchpad `pred264_54.md`）
+- 探针新增 `--ladder`（`OK_KK_LADDER=1`，`Tools/GamePoseProbe/KKCardShot.cs` 的 `Shoot`）：截图相机前、画面上缘 10% 摆 8 块方块。shader 是 `Hidden/Internal-Colored`，层 10，ZTest Always，Blend One Zero。
+  - `_Color` 设成 k/8 的 gamma 值。Linear 模式下颜色 property 上传时会线性化，所以着色器拿到的正好是 k/8。
+  - 正控：`Card01.shots.tsv` 第一行是 `ladder Hidden/Internal-Colored 0/8 gamma=0 … 7/8 gamma=0.9429 cullingMask=536874000`。cullingMask 含层 10，shader 找到了，8 个上传值都印出来了。
+- 读法：按位置读，每块中心取 21×21（n=441），记中位数、最小、最大，不靠直方图。脚本是 scratchpad `patchread.lua`。
+- config：`3315 files before, 0 differ`；plugins：`510 files before, 0 differ`。
+
+**读数**
+
+| 输入（线性） | 0 | 1/8 | 2/8 | 3/8 | 4/8 | 5/8 | 6/8 | 7/8 |
+|---|---|---|---|---|---|---|---|---|
+| 纯 sRGB 编码的期望 | 0.0 | 99.1 | 137.0 | 164.7 | 187.5 | 207.2 | 224.6 | 240.4 |
+| 原作 `.shot-*.png`（full／head／torso／back 四个视角） | 0 | 99 | 137 | 165 | 188 | 207 | 225 | 241 |
+| 我方（264-51，full／torso 的峰） | 0 | 99 | 137 | 165 | 188 | 208 | 225 | 241 |
+| 原作 `.shot-*.graded.png`（full、torso） | 0 | 32 | 94 | 137 | 171 | 198 | 222 | 244 |
+
+- 原图那一行：每块 441 个像素都同值（min=max），R=G=B（spread 0），四个视角逐值相同。同一张图角落的清除色是 (128,128,128)，264 之二十补二那一点还在。
+- 照登记的**第 1 支**：原作从着色器输出到 `.shot-*.png` 是精确的 sRGB 编码。
+- 和 264-51 并排：8 级里 7 级逐值相同。5/8 差 1 阶（207 对 208），两边都在期望 207.2 的 ±1 内，只是四舍五入落点不同。
+- ⇒ **第四类（参考那一侧的输出路）对 D1 关掉**。
+
+**`.graded.png` 那一行另记一列，不折进这一格**
+- 那是同一帧交给主相机的 AmplifyColorEffect（`KKCardShot.cs` 的 `Shoot`）。量到的是一条强烈的非线性调色：
+  - 暗部与中间调大幅压暗：1/8 从 99 到 32，4/8 从 188 到 171；
+  - 亮端略提：7/8 从 240 到 244；
+  - 带色偏：中间调 RGB spread 最多 20，角落清除色变成 (100,80,94)。
+- 合成基底（`OK_NO_LUT=1`）是拿掉我方 LUT 的版本，对照的是原图 `.png`。
+- 若 D1 有哪一笔是拿 `.graded.png` 比的，那个调色只会让参考**更暗**，方向和 D1（我方更暗）相反 ⇒ 解释不了 D1。
+- 这一列关系到「产品画面要不要对 AmplifyColor」，不是 D1 的成分，留给协调者归类。
+
+**D1 现在的状态**
+- 输出转换两侧都量到纯编码（264-51 我方、264-54 原作）⇒ 差只能在 `o0` 本身。
+- 剩下的，照协调者的顺序：顶点法线／切线读回 → `v6`／`v12` 手性 → 翻译器每种指令的语义。

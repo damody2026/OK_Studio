@@ -890,13 +890,53 @@ public sealed class KKCardShot : BaseUnityPlugin {
         var rt = new RenderTexture(W, H, 24); camera.targetTexture = rt;
         var capture = new Texture2D(W, H, TextureFormat.RGB24, false);
         var previous = RenderTexture.active;
+        // OK_KK_LADDER=1: eight unlit patches along the top 10% of every shot, linear 0, 1/8 .. 7/8, so the original's
+        // output path (shader output -> this camera's RT -> ReadPixels -> PNG) is read level by level the same way
+        // ours was (ERROR_LOG 264-51, 264-54). Hidden/Internal-Colored outputs vertex colour * _Color; _Color is a
+        // colour property, linearised on upload in Linear space, so it is given the gamma value of k/8.
+        string ladder = null;
+        var ladderParts = new List<GameObject>();
+        if (Environment.GetEnvironmentVariable("OK_KK_LADDER") == "1") {
+            var shader = Shader.Find("Hidden/Internal-Colored");
+            if (shader == null) ladder = "FAILED no Hidden/Internal-Colored";
+            else {
+                ladder = shader.name;
+                for (int k = 0; k < 8; ++k) {
+                    var m = new Mesh();
+                    m.vertices = new[] { new Vector3(-0.5f, -0.5f, 0f), new Vector3(0.5f, -0.5f, 0f), new Vector3(0.5f, 0.5f, 0f), new Vector3(-0.5f, 0.5f, 0f) };
+                    m.colors = new[] { Color.white, Color.white, Color.white, Color.white };
+                    m.triangles = new[] { 0, 2, 1, 0, 3, 2 };
+                    var mat = new Material(shader);
+                    float lin = k / 8f;
+                    mat.SetColor("_Color", new Color(lin, lin, lin, 1f).gamma);
+                    mat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.One);
+                    mat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.Zero);
+                    mat.SetInt("_ZWrite", 1); mat.SetInt("_ZTest", (int)UnityEngine.Rendering.CompareFunction.Always);
+                    mat.SetInt("_Cull", 0);
+                    var go = new GameObject("OpenKoikatsu KK ladder " + k);
+                    go.layer = 10;
+                    go.AddComponent<MeshFilter>().sharedMesh = m;
+                    go.AddComponent<MeshRenderer>().sharedMaterial = mat;
+                    go.transform.SetParent(cameraObject.transform, false);
+                    ladderParts.Add(go);
+                    ladder += "\t" + k + "/8 gamma=" + R(mat.GetColor("_Color").r);
+                }
+            }
+        }
         using (var w = new StreamWriter(output + ".shots.tsv")) {
+            if (ladder != null) w.WriteLine("ladder\t" + ladder + "\tcullingMask=" + camera.cullingMask);
             w.WriteLine("bounds_min\t" + V(b.min)); w.WriteLine("bounds_max\t" + V(b.max)); w.WriteLine("height\t" + R(h));
             w.WriteLine("graded\t" + graded + "\t" + (grade == null ? "none" : grade.GetType().Name));
             w.WriteLine("colorSpace\t" + QualitySettings.activeColorSpace);
             foreach (var v in views) {
                 string name = (string)v[0]; Vector3 c = (Vector3)v[1]; float size = (float)v[2], pitch = (float)v[3] * Mathf.Deg2Rad;
                 camera.orthographicSize = size;
+                for (int k = 0; k < ladderParts.Count; ++k) {
+                    float width = 2f * size * W / H / 8f;
+                    ladderParts[k].transform.localPosition = new Vector3(-size * W / H + width * (k + 0.5f), size * 0.9f, 0.5f);
+                    ladderParts[k].transform.localRotation = Quaternion.identity;
+                    ladderParts[k].transform.localScale = new Vector3(width, size * 0.2f, 1f);
+                }
                 camera.transform.position = c + new Vector3(0f, 0f, 3f * Mathf.Cos(pitch)) + new Vector3(3f * Mathf.Sin(pitch), 0f, 0f);
                 camera.transform.LookAt(c);
                 camera.Render();
@@ -947,6 +987,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
             }
         }
         RenderTexture.active = previous; camera.targetTexture = null;
+        foreach (var go in ladderParts) UnityEngine.Object.Destroy(go);
         UnityEngine.Object.Destroy(capture); UnityEngine.Object.Destroy(rt); UnityEngine.Object.Destroy(cameraObject);
     }
 }

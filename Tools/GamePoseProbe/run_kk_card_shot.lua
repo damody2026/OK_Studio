@@ -108,6 +108,7 @@ local function main()
   p:flag("--tex-info", { help = "also write Card<i>.texinfo.tsv: colorSpace, the body's texture objects (type, id, RenderTexture sRGB, format) and whether _NormalMap and _NormalMapForMatCap are one object" })
   p:flag("--face-create", { help = "also write Card<i>.facecreate.tsv: the face compose's _Color/_Color2 (GetColor and GetVector), the card's skin colours, and _ColorMask / texMain dumped (live, or reloaded through the same list keys when the build released them)" })
   p:flag("--bones", { help = "also write Card<i>.bones.tsv: world / local position and scale of the arm chain and a few landmarks" })
+  p:flag("--ladder", { help = "eight unlit patches (linear 0..7/8) along the top 10% of every shot, to read the output path level by level (ERROR_LOG 264-54)" })
   p:flag("--render-matrix", { help = "also write Card<i>.rmatrix.tsv: renderer / transform / rootBone localToWorldMatrix of every KKUTS renderer, and how far each 3x3 is from symmetric (asym)" })
   p:flag("--maker-limbs", { help = "CharaStudio with the maker's limb corrections on (enableCorrectArmSize/HandSize = true): a synthetic reference for the card reader's clip=\"\" (Maker) state" })
   p:flag("--no-expression", { help = "turn Studio's ExpressionBone off after the load (the maker never adds one)" })
@@ -178,6 +179,7 @@ p:flag("--shadow-ab", { help = "also shoot head and torso with the character lig
   -- --bones: Card<i>.bones.tsv, the arm chain and landmarks' world positions (KKCardShot.cs WriteBones).
   if a.bones then fs.setenv("OK_KK_BONES", "1") end
   if a.render_matrix then fs.setenv("OK_KK_RENDER_MATRIX", "1") end
+  if a.ladder then fs.setenv("OK_KK_LADDER", "1") end
   -- --face-create: Card<i>.facecreate.tsv and .facecreate_ColorMask/texMain.png, the face compose's inputs.
   if a.face_create then fs.setenv("OK_KK_FACE_CREATE", "1") end
   -- --maker-limbs / --no-expression: each card writes Card<i>.flags.tsv with the flags it was actually read under.
