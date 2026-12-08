@@ -670,7 +670,7 @@ local function main()
       print("arms in the reader log: " .. (#list > 0 and table.concat(list, " ") or "<none>") .. "  (" .. reader_log .. ")")
       -- The ambient-shadow arm's "set" value against what landed in each card's MIDs (above).
       if #ambg_landed > 0 then
-        local sr, sg, sb, sa = text:match("OK arm OK_ARM_AMBSHADOW=studio: _ambientshadowG [^\n]-set rgb=([%d%.%-]+),([%d%.%-]+),([%d%.%-]+) a=([%d%.%-]+)")
+        local sr, sg, sb, sa = text:match("OK arm OK_ARM_AMBSHADOW=[%w_]+: _ambientshadowG [^\n]-set rgb=([%d%.%-]+),([%d%.%-]+),([%d%.%-]+) a=([%d%.%-]+)")
         if not sr then print("FAIL arm landed: the reader log has no 'set rgb=' value for OK_ARM_AMBSHADOW") else
           local want = { tonumber(sr), tonumber(sg), tonumber(sb), tonumber(sa) }
           for _, l in ipairs(ambg_landed) do

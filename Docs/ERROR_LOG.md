@@ -20764,3 +20764,38 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 
 **更正 264-70**：「输出转换那一格关掉」是**错的**，撤回。两个端点不对称：我方测的是 KKUTS 的 `o0`，参考侧是一块 Hidden/Internal-Colored 的 unlit 色块；载入的 asset 与 `.inl` 还差 30 行。这一格回到**未判**，要等对称端点（参考侧在 KKUTS 身体材质输出处注入同一组阶梯）。
 **更正 Ladder1208 的 `OK_NO_LUT` 论证强度**：「那一趟 LUT 文件存在」是排除式论证，不是那一趟自己的读数。依据只有一条：「LUT missing」那一行只会在 `Lut` 非空、且 `OK_NO_LUT=1` 时出现。12-09 臂 B 套用了 LUT，只证明今天文件存在，不能替那一趟作证。从 264-67 起 `OK_NO_LUT=1` 自己印一行，往后的趟由那一行作证。
+## 264-73（2026-12-09，F 树，f-yvonne）：全域 uniform 枚举（纯读）、`_WorldSpaceCameraPos` 补读、raw 0.502 一发、读回守门的反面臂、matcap 全幅上限——协调者 一之四百一十四／四百一十五
+
+**① 全域枚举（读 `KKUTSBindings.inl`，F 树）**：程式读的 uniform 141 个＋贴图 26 个，属性表 160 个。去掉 `_ST` 后**不在属性表里的有 23 个**：`_LightColor0`、`_linewidthG`、`_ambientshadowG`、`_LineColorG`、`_FaceShadowG`、`_FaceNormalG`、`_WorldSpaceCameraPos`、`_WorldSpaceLightPos0`、`unity_SHAr/g/b`、`unity_SHBr/g/b`、`unity_SHC`、`unity_OcclusionMaskSelector`、`unity_ObjectToWorld`、`unity_MatrixV`、`unity_ProbeVolumeParams/SizeInv/Min/WorldToObject`、`unity_ProbeVolumeSH`（贴图）。
+- 来源的 `Shader.SetGlobal*` 呼叫点（KK `kk_decomp`，KK 本体与 CharaStudio_Data 两份相同）：`_ambientshadowG`（`ChaShader.cs:254`、`Studio/SystemButtonCtrl.cs:1143`）、`_LineColorG`（`ChaShader.cs:259`、`SystemButtonCtrl.cs:1131`）、`_linewidthG`（`ChaShader.cs:264`、`SystemButtonCtrl.cs:1136`）。`_FaceShadowG`／`_FaceNormalG` 在 `ItemShader.cs:93-94` 只有 `PropertyToID`，Assembly-CSharp 里**没有任何设置点**（扫过的范围：整个 `kk_decomp`，0 笔 SetGlobal）。其余是 Unity 引擎按 draw 设的内建量。
+- **这张表不是第一次比**：264-37 的 D1Uniforms1208 对这 23 个都有一行（参考侧 `HasProperty` 为假时探针改用全域 getter 读，`KKCardShot.cs:529-535`）。所以「材质那张表按构造看不见全域」对 264-37 不成立：那 7 个 DIFF 全是全域行。逐个状态（c01 身体）：
+| 全域 | 两侧 | 状态 |
+|---|---|---|
+| `_LightColor0`、`_WorldSpaceLightPos0` | 1,1,1,1／0,0.643,0.766,0 两侧相同 | 关（264-37） |
+| `_linewidthG`、`_LineColorG` | 0.30256／0.5,0.5,0.5,0 两侧相同；`_LineColorG.a` 落在端点（264-28 那条的有界潜伏） | 关 |
+| `_FaceShadowG`、`_FaceNormalG` | 我方取卡片 key（exact）0、参考 getter 0 | 关；程式 `:183` 用它们乘 `_NormalMask`（Texture25）的 .yz |
+| `unity_SH*` | getter 读不到 renderer 那一份；`_GI_Intensity=0` 两侧相同，毒化 SH 不变、GI 0→1 才变 | 按构造不是成分（带正控） |
+| `unity_ProbeVolume*` | `Params.x` 两侧 0 ⇒ `:337` 那支不走 | 关 |
+| `unity_OcclusionMaskSelector` | 1,0,0,0 两侧相同 | 关 |
+| `unity_MatrixV` | 264-72 两侧逐值 diag(−1,1,1) | 关 |
+| `unity_ObjectToWorld` | 我方未直接读；264-72 的 `nrm` 臂读到世界法线朝 +z，与参考一致（间接） | 间接 |
+| `_WorldSpaceCameraPos` | **264-37 我方 unread** ⇒ 这一趟补读，见下 | 关（分辨率内） |
+| `_ambientshadowG` | DIFF ⇒ 见 ③ | 关（量到的界） |
+
+**② `_WorldSpaceCameraPos` 补读**：我方由 UE `CameraPosition` 换轴乘 0.01（`Tools/GpuPoseAudit/Source/GpuPoseAudit/PrepareRuntimeSharedMaterial.cpp:241`）。`OK_KKUTS_DEBUG=at`，AFTER `r6.xyz=(-v3.xyz+cb1[4].xyz)`（`KKUTSProgram.inl:176`，相机减表面位置），EXPR `r6.xyz*0.05+0.5`，c01 torso，D1 基底，reader log 有注入行。胸前七个点都是 (±0.06, ±0.06, **2.89**) m（x、y 在 0.5 附近一阶约 0.12 m，z 一阶约 0.09 m）。参考：264-72 的矩阵解出相机在 (0, cy, 3)，胸前表面 z≈0.1 ⇒ 约 2.9 m。⇒ 分辨率内对上。
+
+**③ raw 0.502 一发**（`OK_ARM_AMBSHADOW=studio_raw`，新增，rgb＝128/255 不转换，a＝`_ShadowDepth`；对照 Mcap1209base＝studio 0.2159；c01、c03 三视角）。量前登记在先：读码预测变亮、只在暗部权重的像素起作用（`:286` 的 max 因 `_LightColor0=1` 仍是 no-op；`:257-262` a=0.782 ⇒ r7＝1−0.218(1−rgb)：0.829→0.891）。
+- 守门：两张卡 set＝landed，max diff 3e-7；log 有 `OK arm OK_ARM_AMBSHADOW=studio_raw`。
+- 读数（我方对我方，B−A，luma 阶）：身体框 c01 **+0.011**（|Δ| 0.104，|Δ|>2 的像素 4 个）、c03 **+0.175**（0 个）；整帧 +0.10～+0.38。同框我方对参考（ungraded 参考，同一把尺）c01 −45.84 → −45.83、c03 −26.74 → −26.56。
+- 判：方向如登记（变亮），量级比 D1 小两个数量级以上 ⇒ `_ambientshadowG` 的「来源不转换」那一支**按量到的界关掉**（一之四百一十五 ① 的外插撤回，这里换成读数）。
+
+**④ 读回守门的反面臂**（`OK_ARM_AMBSHADOW_POISON=1`：log 印 set 之后 rgb 再 +0.01）：c01 torso，`arm set 0.5019608… vs landed 0.511961…: max diff 0.01 FAIL arm landed differs from set`，`cards: 1 failed`，**结束码 1**。⇒ 守门有牙。
+
+**⑤ matcap 全幅上限**（`OK_KKUTS_DEBUG=keep`，PATCH_AFTER `r3.xyzw=(Texture7.SampleLevel(`，PATCH `r3.xyz=float3(1,1,1)`：`_MatCap_Sampler` 取样推到白；对照 Mcap1209arm＝遮罩 0、matcap 项为零；c01、c03 三视角，D1 基底；log 有注入行）。量前登记：|白−零| 是这一项在任何查找位置下的上限。
+- 读数（B−A）：身体框 c01 **+30.76**（p95 31.58，48600/48600 像素 >2）、c03 **+29.69**（p95 30.82）；整帧 torso +28.8／+26.2。
+- 判：照登记第 2 支：上限与 D1 同量级（D1 同框 c01 −45.8、c03 −26.7，ungraded 参考）⇒ **matcap 的量级论证不再成立，这条路回到候选**。264-71 的「按量级关掉」只说我方这一项在目前查找位置是 3.35／0.38 阶，不是这条路的上限。
+- 形状：框内 p95 与平均几乎相等 ⇒ 这一项若偏，给的是**近乎均匀**的偏移，正合 D1 约 90% 在低频的形状。
+- 已关的输入：`cb4`（264-72）、`_MatCap_Sampler` 位元（264-25）、材质值（264-37）。没量的是**取样到的 matcap 颜色本身**两侧是不是一样（查找 UV ＝ 视空间法线经 `:601-607`，含法线图与切线框架）。
+
+**更正 264-72 的一句**：撤回「输出转换」时我写了「载入的 asset 与 `.inl` 还差 30 行」当理由之一。那 30 行（264-48：28 行取样器改名、`ok_atten`、`return`）已在 264-50／264-52／264-65 逐行关掉，而且**没有一行带 `cb4` 的索引**；它不是那一格的理由。那一格真正的残余是一个具名代换：「参考那一段与哪一个材质写的像素无关」在参考侧成不成立（我方已量到不成立：unlit 板 +3～4 阶对身体材质 0 阶）。
+**KK 那一趟的 config 三个数**（264-72 补）：备份 3315 个档／现在 3315 个档／只在备份 0、只在现在 0（新增 0）、内容不同 0。
