@@ -19076,3 +19076,34 @@ B 線改成兩個範圍：**fg**（兩側都是前景，用 OFF 對參考的輪�
 ### (R4) 裁：**接著把 D 拆到部件層**（身體／臉／衣服各自的 fg 偏移，分開 ForgeSkin 與 KKUTS）
 登記兩支：**按家族分開 ⇒ D 拆成兩列具名的**（而那同時把 (R2) 那個第一候選釘住或殺掉）；**不分開 ⇒ 那個分群不是 shader 家族**，D 仍是一列而它的成因未知。
 要求：**同一把尺**（同一個對位位移、同一個 fg∩fg 遮罩）才可比；而**部件遮罩用部件身分取**（讀卡器同一次啟動逐個 `HideParts` 再拍，負控是藏一個不存在的名字）——不要用座標畫框。
+
+## 一之三百五十五　A 線：**兩支都答「不換」⇒ 那四格整合之後對得上，而對上的理由正是那份兩代清單**；而兩支的餘量不一樣，`Az/...` 只關了一道
+
+A 線（`dc31beef5`，38/0，純讀、沒碰程式、未推）。**第四類偵測先前已落地**（`7e050238f`）—— 我那句優先序和它的回報交錯了。
+
+### (R1) 逐個出口寫出來了（E 樹，行號今天的）
+`memo-hit`（標籤在呼叫**前**設，命中就留著）→ **清單解析得到**（KK 那份 23 條，全是 `Shader Forge/*`）⇒ 既不是 `no-list` 也不是 `in-list` → `is_kkuss_shader`／`is_kkuts_shader` 都是**完全相等的列舉**（`lib.rs:291`／`:320`）⇒ 不中 → `:553` 的 `xukmi-standin` 要「`xukmi/` 開頭 **且**（family 含 `main_item_studio` 或 `xukmi_forge_stand_in` 非 `None`）」，而 `shader_family("xukmi/HairPlusTess")` ＝ **`shader forge/hair_plus_tess`**（小寫後以 `tess` 結尾 ⇒ **不觸發剝 `plus`**），`xukmi_forge_stand_in` 只認 `main_alpha`／`main_opaque` ⇒ `None` ⇒ 不中 → `ME_SHADER_HELD` 空 → `card-answer`／`unanswered` 只在有卡片答案表時問（錄製開卡沒有）→ **`why=tree`** → `in_tree`：`me_shader_game_loads` 找不到任何 archive 註冊這個名字 ⇒ `regs.is_empty()` ⇒ 回 `None` ⇒ `== Some(false)` 為假 ⇒ **不走 `tree-game-loads-false`** → manifest 回圈找不到 ⇒ **`why=tree-no-usable-registration` ⇒ `(false, None)`**（重複呼叫印 `tree-cached`）。
+⇒ **那四格（c05／c11 眼線、c03 牙／犬齒）整合之後對得上參考** —— 而對上的理由是那份兩代清單：**在它之前 KK 根拿不到清單 ⇒ 走 `no-list` 那個「接受任何名字」的出口 ⇒ 換；有了它 ⇒ 落到 `tree` ⇒ 不換。**
+
+### (R2) 而這一讀真正的產出：**兩支的餘量不一樣**
+`:623-625` 的 `usable` 對 **`xukmi/*` 除了 `MainItemPlus` 一律 `false`** ⇒ **`HairPlusTess` 關了兩道**（沒註冊，就算註冊了也會被那一行拒掉）。
+而 **`Az/StandardAlphaAlt` 不是 `xukmi/` 開頭** ⇒ 走 `shader_bundle_has_legacy_dxbc` ⇒ **在一個真的註冊了 `Az/...` 且帶 legacy DXBC 的安裝上，它會走 `tree-usable` ⇒ 換** —— 12-02 那一刀同一個形狀，**只關了一道**。
+⇒ 而**這棵樹上 `[Acezen][KKS] Az.Shader.*` 是裝著的**，它有沒有一個 MaterialEditor manifest 區段註冊 `Az/...` **沒讀** ⇒ 那一格開著，**分母是這棵樹**；而 **B 線那台 KK 上那個包不存在 ⇒ 那四格的結論不受它影響**。
+⇒ A 線明寫兩句要分開（**在包不存在的安裝上不換＝量到的／`Az/...` 在包存在的安裝上會不會換＝沒讀**）—— 對：**合成一句會把一條潛伏說沒了**。
+⇒ 裁：**核准它那一次純讀**（這棵樹的 `[Acezen][KKS]` 有沒有註冊 `Az/...`），它把那條潛伏的分母關掉。
+
+## 一之三百五十六　e-painpoints：E2a 落地並在真的 Studio 走過一遍 —— 而**兩道全綠的守門碰不到輸入的那一跳**
+
+e-painpoints（`a28c4a84f` 面板 ＋ 四道守門、`f42ffd0fd` 帳上兩條）。畫面四步各走過一次：讀 1887 列 → 掛點改「帽子」→ 套用（**貓耳真的搬到帽子**）→ 清掉還原（貓耳回來）。驗證取自同一趟綠的建置：editor exit 0／13 action(s)／Link `.lib`＋`.dll`；game Development exit 0／12 action(s)／`[11/12] Link OpenKoikatsu.exe`；automation `OpenKoikatsu.Studio.Appearance` **8/8 `Result={Success}`**。
+
+### (R1) 那兩道守門綠，而第一次按下去就失敗
+`AppearanceEditsMerge`（純函數）＋ `AppearanceEditsAreStagedOnly`（源碼掃描）**兩道都綠**，而按下去是「讀飾品欄位失敗：系統找不到指定的路徑。(os error 3)」—— **場景存的卡片路徑可以是相對專案的**，每個消費者自己解析（`OKSceneActor.cpp:240` 的 `CardPath` 是檔案內靜態、面板拿不到，**而面板自己已經這樣寫過兩次**）⇒ 補第三道 `AppearanceCardPathIsResolved`。
+⇒ 已進 AGENTS：**一個 op 的輸入是一個要解析的外部參照時，要有一道守門落在「解析」那一跳**；而同一個解析寫過兩次以上，就是一個共用解析點該出現的訊號。
+
+### (R2) 而同一趟量到第二條：**「0.0 秒」是一個預設值，不是讀數**
+`elapsed_seconds` 是 **CLI 的 `main` 加的**（`bin/ok-appearance.rs:28-29`）⇒ **走 FFI 它根本不存在** ⇒ `TryGetNumberField` 留下 0 ⇒ 頁面印一個看起來像讀數的 0.0；同族的還有**報告本身** —— FFI 在 `ffi.rs:207` 用 `?` 直接回去、**一個字都不寫**，而 CLI 的 `main` 會寫一份 `valid:false` ⇒ **「`Report` 欄是空的」＝報告從來沒被寫出來**。
+⇒ 已進 AGENTS（和「一行 log 的某個欄位可能是呼叫點傳進來的常數」**互為反面**）；修法是**在消費者自己量**（面板兩端 ⇒ **4.37 秒／1887 列**，對照 CLI 冷 18.956／暖 ~7），守門兩臂都響。
+⇒ 而它自己留了一格開著：**「`annotate` 在行程內是不是只付一次」只量過一次** —— 照記。
+
+### (R3) E2b「換件」缺的是一個新的 op，不是遊戲目錄
+`accessory_ops::NAMES` 今天只有 `accessory_transfer`／`accessory_copy`；要在 `appearance/ops.rs` 走 `super::patch(...)`，**而那條需要目錄、因此需要遊戲目錄** —— 兩件分開寫。
