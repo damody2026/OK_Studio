@@ -19787,3 +19787,32 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 **③ c01 `_LineMask`**：参考 null、我方绑一张 31985 B 的线条遮罩；c03 两侧逐像素相同。自成一列，不进 D1（D1 是整片偏暗，线条遮罩只影响线条那几处）。来源没读。
 
 **剩下的 D1 候选**：uniform（264-37）、变体与 pass（264-41）、受光项的贴图（这一节）都已关 ⇒ 剩 **render state**（blend／ZWrite 等）与**程式本身的受光**（同一份程式、同样的输入，给出不同的结果 ⇒ 要么移植那一段有差，要么输入在别处，例如顶点法线／切线）。
+
+
+### 帐本 一之二百六十四之四十四：「原作执行时才指派 ramp」读出来了——指派的是全域 `_RampG`，**没有任何一处设 `_RampGx`** ⇒ 264-42 那条缺陷不成立（两侧的 KKUTS 都画宣告预设 white）——协调者 一之三百七十四
+
+**读的是哪一份**：KK decomp `F:/Koikatsu/Koikatsu1/Koikatu/kk_decomp`，纯读。
+- 扫描范围：全部 `*.cs`，**15194 个档**——`Assembly-CSharp` 2026、`Managed`（CharaStudio_Data／KoikatuVR_Data 等）6663、`plugins`（反编译出来的 BepInEx 外挂，含 KKAPI、KKUS、KK_* 等）6505。
+- 样式 `_RampG|RampG\b|rampG`（`_RampG` 也会当子字串命中 `_RampGx`），另用 `RampGx` 单独扫一次。
+
+**读数**
+- 设 ramp 的只有两处，两处都是**全域的 `_RampG`**：
+  - `Assembly-CSharp/ChaShader.cs:247`（KK）：`Shader.SetGlobalTexture(_RampG, texRamp)`，名字来自 `:237` 的 `Shader.PropertyToID("_RampG")`。
+  - `Assembly-CSharp/Studio/SystemButtonCtrl.cs:1124`（KK CharaStudio）：`Shader.SetGlobalTexture(ChaShader._RampG, texRamp)`，ramp 由 `sceneInfo.rampG` 查 `mt_ramp` 清单得到（`:1113`）。
+  - `CharaStudio_Data`、`KoikatuVR_Data` 两份副本是同样的两行。
+- **`RampGx`：15194 个档里 0 笔**。这个 0 的范围就是上面那个范围：zipmod 里的 shader 不在 decomp 里，没有 C# 可扫；而 KKUTS 那个 zipmod 只带 shader 资产（264-37）。
+- 参考侧读到的另一半（264-43）：KKUTS 身体材质上的 `_RampGx` 是 **null**。
+
+**合起来**
+- 「原作在执行时才指派 ramp」**是真的，但指派的是 `_RampG`**。KKUTS 的贴图表里没有 `_RampG`（26 槽，264-43），它取样的是 `_RampGx`，而没有任何东西设它。
+- ⇒ 原作的 KKUTS 身体拿到的是 `_RampGx` 的宣告预设 **white**。按 Unity「宣告过而材质是 null ⇒ 用宣告预设」的规则推，这一项没有读回 GPU。我方同样是 `T_white`（264-42）。
+- ⇒ **264-42 那条「具名缺陷」不成立**：两侧都是 white，我方忠实。264-43 的「两侧可能都是 white」升成「白，两侧相同」；依据是读出来的「没有设定者」，加上那条规则。
+- 「我方送进 `_RampG` 的 ramp 在 KKUTS 上没有落点」也和原作一致：原作的全域 `_RampG` 对 KKUTS 同样没有落点。
+- 协调者量到的影响面（宣告 `_RampGx` 的 5 张绑定表）因此不需要修法。宣告 `_RampG` 的三十几张（Forge*／Koikano*／Xukmi*）照旧吃我方那一份，那是对的。`KKUSS` 取样什么，仍然未读。
+- 修法登记的方向判（修了 D1 变大还是变小）不用落了：没有要修的东西。
+
+**全域 API 那一读**：没有改探针。decomp 已经给出读数（没有设定者），而按同一条规则，全域不会进一个宣告过的材质属性。`Shader.GetGlobalTexture` 在 Unity 5.6 有没有，没读、不假设。
+
+**config 逐字比**（KKTex1208 那一趟，`bepinex_compare.txt`）：config 3315 档 0 differ、plugins 510 档 0 differ ⇒ 没有档被改写，不需要还原。备份目录 `Saved/Tests/KKTex1208/bepinex_config_backup` 是档案复制。
+
+**D1 的候选清单**（按栏位种类取补集）：uniform（264-37）、keyword／变体与 pass 数（264-41）、受光项与 ramp 的贴图（264-43／44）已关 ⇒ 剩 **render state**、**程式本身的受光／输入**（顶点法线、切线）。
