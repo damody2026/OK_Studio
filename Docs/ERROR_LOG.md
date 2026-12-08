@@ -17367,3 +17367,80 @@ E1 的三道源码守门用一个 `OKFunctionBody(Code, Signature)` 取函式本
 而一组臂跑完之后，**最后那一趟正面必须在还原之后重跑**（这一次重跑了：两个目标各 58／54 action(s) ＋ Link、四条全绿）
 —— 不重跑，「臂都响了」和「树上还留着其中一条臂」长得一模一样。
 
+## 2026-12-08：一个摺叠的两侧各有合法的消费者 ⇒ 挑一个赢家会打掉另一侧今天是对的那一整批（潜伏，带范围）
+
+**这一则是一条潜伏，不是一个修好。** 今天不生效，而它会自己长大。
+
+**机制（三跳读完，没有缺口）**：Rust 把 `MeshMaterial.colors`／`floats` 按位元序送出
+（`ordered.rs` 的 `BTreeMap` ⇒ `_LineColor` 排在 `_linecolor` 前面）；UE 那侧
+`FJsonObject::Values` 是**不分大小写**的 `TMap`（两种 storage 都是），而
+`SparseSet.h.inl:496-512` 的 `MoveByRelocate` **换掉整个元素**
+⇒ **后出现的键与值一起赢** ⇒ 小写那个拼法一律留下；
+`KKRuntimeSharedMaterial.cpp:319-320` 那张**刻意大小写敏感**的 `Values` 是靠迭代那个
+**已经摺叠过**的物件填的（`:323-324`）⇒ 它救不回来。
+
+**范围（卡片侧，101 张 OK 卡／4064 个材质）**：相异键对 3 个（colour）＋1 个（float），
+`597 + 740 = 1337` 逐字对上彙总那一行。
+
+| 键对 | 绑定列 大写／小写 | 发生 | 值不同 | 摺叠留下 |
+|---|---|---|---|---|
+| `_LineColor`／`_linecolor` | 5 / 0 | 786 | 597 | `_linecolor` |
+| `_ShadowColor`／`_shadowcolor` | 56 / 8 | 764 | 740 | `_shadowcolor` |
+| `_OverColor3`／`_overcolor3` | 0 / 13 | 378 | 0 | `_overcolor3` |
+| `_RimPower`／`_rimpower` | 1 / 49 | 338 | 338 | `_rimpower` |
+
+**今天为什么不生效**（`_LineColor` 那一格，收敛到 0）：
+`786 → 到得了的 32 → 去重 16（6 张卡）→ 真的进画面 0`。
+- 五个绑大写 `_LineColor` 的落点里只有两个这一族到得了：`OutlinePrograms.inl:371`（ForgeHair）、
+  `:239`（ForgeHairFront）；`ForgeEmissionBindings.inl:27` 与 `ForgeStudioBindings.inl:43` 这一族
+  **0 个材质**；`OutlinePrograms.inl:1663`（KoikanoHairSun0）**配方决定从来不回它**
+  （全树 `KoikanoHairSun*` 的引用都是消费者，没有一处 `return`）。
+- **其余每一支描边绑的是另一个名字 `_LineColorG`**，而 `KKRuntimeSharedMaterial.cpp:397`
+  把它**算出来**（`(.5,.5,.5,1-_LineDepth)`）、一次都不读卡片的 `_LineColor`
+  ⇒ 那一族按构造移出分母。**一个被算出来的 uniform 把一整族移出分母，是「名字相邻的栏位」的正面用法。**
+- 而那 32 个的描边那一趟 **0 个会画**：两支 Shader Forge 头发走 `session.rs:1186-1190` 的 else 支
+  ⇒ 闸门是 keyword `_OUTLINE_ON`，而那 32 个一个都没有 ⇒ `Part.Outline` 假
+  ⇒ `KKPreviewRuntimeMaterials.inl:273` 从来不建那个描边材质。
+  **活性正控**（同趟同语料同谓词）：`materials_with_any_keyword=3582`、
+  **`materials_with_OUTLINE_ON=1758`**（共 4064）⇒ 那个 0 是量到的。
+- 唯一**真的进画面**的一格是 float 侧：**C069 的 `o_glasses_typeF22_lens`**，`_RimPower=9`
+  而摺叠让它画成 **1.0** —— `ForgeGlassesBindings.inl:13` offset 168
+  ⇒ `cb0[10].z`（`floor(168/16)=10`），而 `ForgeGlassesProgram.inl:38` 的
+  `r1.w=(r1.w*cb0[10].z)` **真的取样它**（从绑定升级成取样）；
+  同表 `:32` 的属性列 `type=3 (1.0, 1.0, 9.0, 0.0)` ⇒ 预设 1.0、范围 1..9
+  ⇒ **卡片要的是范围的上限，而摺叠画成下限**。那张卡不在 12 张参考卡里 ⇒ 画面那一半没有参考。
+- 两个分母都报：**发生 2／可见 1**（另一个 `o_glasses_typeF2_lens` 的大写值正好是 1 ⇒ 被咬得看不出来）。
+- 一个筛子要用**被消费的维度**：alpha 看起来可以整批排除那 16 个（两侧 alpha 多数都 0），
+  而头发描边程式**只读 `cb0[4].xyz`**（`:427`／`:429`／`:432`）、`.w` 一次都没读
+  ⇒ 差的是 RGB，**16 个全部不同**。
+- `32 / 16 = 2` 整 ⇒ 每个材质被数了两次（**一个分母刚好是另一个的整数倍是重复计数的签名**）；
+  原因未读，不配解释。
+
+**为什么「挑一个赢家」是错的（三个数字）**：`FindValue`（`KKRuntimeSharedMaterial.cpp:374`）
+**刻意大小写敏感**，`ToLower()` 退路只给 `_Color`、或 KKUTS/KKUSS 配方且不是 `_ShadowColor`
+（`:316-319` 的注解写明那张敏感 map 是为了挡 `_shadowcolor` 才加的，C024 头发近黑；
+`:369-371` 写明只有 `_color` 会取代真的 property）。而小写拼法被绑在 **KKUTS/KKUSS 以外**的表里：
+`_rimpower` **35** 处（Forge\*／IBL\*／KoikanoGlasses0-11／KoikanoHairSun0-7／XukmiItem）、
+`_shadowcolor` **13** 处、`_overcolor3` **14** 处（`KKRuntimePose/.../SharedShaders` 的 `.inl`，
+大小写敏感扫描）⇒ 那些查找**没有退路**，只送大写就一起掉进预设
+⇒ **两个拼法各有合法的消费者，而那一刀会把今天是对的那一整批打掉，而那在今天的样本上看不见。**
+
+**终态（设计，已认可、排在主线之后）**：让**传输不摺叠** ——
+`colors`／`floats` 改成 `[{name,value}]` 阵列、UE 那侧不经 `FJsonObject` 的 map，
+两个拼法都到得了那张大小写敏感的 `Values`。
+跨 ABI ⇒ **一笔提交两侧同改**（照「一个跨 ABI 的终态不可以分两笔提交」），
+守门四件：①送到著色器的值等于卡片宣告的（不是 stored bytes）②范围（1337 对里真的被消费的只有
+上面那几格）③**负控：12 张参考卡按构造一格都不变，要量出来不要宣告**
+④画面只有 C069 那一格可做，而那张卡没有参考 ⇒ 写成忠实性的画面证据。
+
+**它会自己长大**：多一支绑大写名字的配方（或哪天头发的 `_OUTLINE_ON` 被打开）
+⇒ 它**静默**拿到小写的值。所以这一则的状态是「潜伏、今天分母 0（除 C069 一格）」，不是已结。
+
+**顺带两条各自的列**：
+- `unity.rs:620-626` 的 `color()` 是「完全同名优先、否则位元序最小」⇒ **Rust 自己的读者拿大写**，
+  而我们送出去的摺成小写 ⇒ 「两条路各自决定而值不同」的成因就在这里；
+  而 `Part.LineColor`（`KKPreviewActor.cpp:6242`）带的是大写那一份，**只有旧的
+  `MakeOutlineMaterial` 那条路在用**，共用材质那条路不读它。
+- 一条被量到「真的进画面 0 个」的缺陷，**优先序由主线决定，不是由它的机制多确定决定**
+  —— 对机制的确定感不是报酬。
+
