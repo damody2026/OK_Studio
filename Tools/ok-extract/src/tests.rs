@@ -8778,6 +8778,10 @@ fn how_many_materials_ship_two_spellings_of_the_same_colour_key() {
     let (mut glasses,mut glasses_not_one)=(0usize,0usize);
     let mut glasses_values:std::collections::BTreeSet<String>=Default::default();
     let mut fnames:std::collections::BTreeMap<String,(usize,usize,std::collections::BTreeSet<String>)>=Default::default();
+    // The colour side by name, same shape as the float side: 1337 differing pairs is a number without a
+    // landing place until each pair can be crossed with "which `*Bindings.inl` binds the upper spelling".
+    let mut cnames:std::collections::BTreeMap<String,(usize,usize,std::collections::BTreeSet<String>)>=Default::default();
+    let mut cupper:std::collections::BTreeMap<String,usize>=Default::default();
     // 2026-12-08, corrected in place: the case-sensitive `Values` at `KKRuntimeSharedMaterial.cpp:319`
     // does **not** make a pair harmless -- it is filled by iterating the parsed JSON object (`:323-324`),
     // and that object already folded case (`JsonObject.cpp:68-70`/`:159-161`, `SparseSet.h.inl:496-512`
@@ -8827,6 +8831,20 @@ fn how_many_materials_ship_two_spellings_of_the_same_colour_key() {
                     let (va,vb)=(mat.colors[a.as_str()],mat.colors[b.as_str()]);
                     let differ=va!=vb;
                     if differ {pairs_diff+=1;}
+                    {
+                        let e=cnames.entry(format!("{a} vs {b}")).or_default();
+                        e.0+=1;if differ {e.1+=1;}
+                        if e.2.len()<10 {e.2.insert(format!("{} {}={:?} {}={:?}",p.name,a,va,b,vb));}
+                    }
+                    // The visible denominator: after the fold the upper spelling is gone, so a family that
+                    // binds it takes the layout default instead. Both declared `_LineColor` defaults and the
+                    // `_ShadowColor` one have alpha 1, so "upper alpha != 1" is a lower bound on what a
+                    // consumer of the upper spelling would draw differently. Counted by the upper value, so
+                    // one histogram answers "how many of the N occurrences are even visible".
+                    {
+                        let upper=if a.chars().any(|c|c.is_ascii_uppercase()){va}else{vb};
+                        *cupper.entry(format!("{} upper={:?}",a.to_ascii_lowercase(),upper)).or_default()+=1;
+                    }
                     if a.eq_ignore_ascii_case("_LineColor") {
                         lc_both+=1;card_lc+=1;
                         if differ {lc_diff+=1;}
@@ -8849,6 +8867,12 @@ fn how_many_materials_ship_two_spellings_of_the_same_colour_key() {
     assert_eq!(lc_both+lc_only_lower+lc_only_upper+lc_none,mats,
         "pairs {lc_both} + only_lower {lc_only_lower} + only_upper {lc_only_upper} + neither {lc_none} != {mats} materials: a third spelling exists");
     eprintln!("LC cards_with_linecolour_pair={} [{}]",lc_cards.len(),lc_cards.join(" "));
+    eprintln!("LC colour_distinct_key_pairs={}",cnames.len());
+    for (k,(n,d,parts_seen)) in &cnames {
+        eprintln!("LC colour_pair {k} materials={n} differ={d} (examples capped at 10: a sample, not the denominator)");
+        for s in parts_seen {eprintln!("LC colour_pair_example {s}");}
+    }
+    for (k,n) in &cupper {eprintln!("LC colour_upper_value {k} materials={n}");}
     eprintln!("LC float_case_pairs={fpairs} of_which_values_differ={fpairs_diff} distinct_key_pairs={}",fnames.len());
     for (k,(n,d,parts_seen)) in &fnames {
         eprintln!("LC float_pair {k} materials={n} differ={d} (the examples below are capped at 10: a sample, not the denominator)");
