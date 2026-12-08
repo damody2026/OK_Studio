@@ -18287,3 +18287,28 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - ⇒ 脸那一刀继续不落。结案要先把光匹配（喂同一组光、搬对照、不改产品），那一笔早就在帐上。
 
 **树与 DLL**：临时开关 `git checkout HEAD` 拿回；`cargo build` 与两个 UE 目标在 HEAD 上重建。
+
+### 帐本 一之二百六十四之十五（登记，先于量）：开阴影那一趟当 `_1st_ShadeColor` 的判别式（裁决：协调者 R4，「0.75 在补偿偏亮的受光」）
+
+**派之前读的闸**（读码；`KKUTSBindings.inl`、`KKUTSProgram.inl`、`KKRuntimeSharedMaterial.cpp:377/381`、`KKPreviewActor.cpp:12448-12572`）
+- `EnableShadows` 在共用材质上管两件：`_ambientshadowG` 的 alpha（关 ⇒ 1，开 ⇒ `1−_ShadowDepth`）与 `_ShadowColor`（关 ⇒ 白）。
+  - KKUTS forward 的 uniform 表**有** `_ambientshadowG`（偏移 864 ⇒ `cb0[54]`，程式 257-263、286 行读它），**没有** `_ShadowColor`（它只在 property 预设表 298 行）⇒ 对 KKUTS 的脸，第二件按构造不进画面。
+- 投影（toon shadow capture）：强度 `__OK_ShadowStrength` 只由 `UpdateToonShadowProjection` 写，而它在 `bExplicitToonShadowLight` 为假时第一行就 return；HEAD 的读卡器**没有任何地方呼叫** `SetToonShadowLight` ⇒ 材质预设 0（`KKRuntimeStudioMaterial.spec.cpp:101` 守的就是这个预设）。
+  - ⇒ **只开 `-ini … EnableShadows=True` 而不套 12-04 的 key light 补丁，投影那一半按构造是 no-op**。这一趟套 `Saved/Tests/KeyShadowOn1204/keylight_shadow.patch`（`git apply --check` 结束码 0），和 12-04 决策包同一份；只在临时树，拍完拿回。
+- 还没读到的一格：脸的共用 MID 有没有 `KKShadowDepth` 这个参数（`KKPreviewRuntimeMaterials.inl:297` 只收有它的 MID）。读码定不了（参数在 parent 资产里）⇒ 拍之前开卡读回（`ok.Mat show`）：脸 MID 的 `KKShadowDepth`、`__OK_ShadowStrength`、`_ambientshadowG`、`_1st_ShadeColor`。
+  - 读回两件都不动（没有 `KKShadowDepth`，`_ambientshadowG` 开关前后相同）⇒ 这一臂对脸按构造是 no-op，**不拍、照实报**，不写成「抵销那个解释死」。
+
+**臂**（2×2，每格两次启动，7 张卡 c01 c02 c04 c05 c10 c11 c12，head 视角，hp／raw 对参考）
+- 阴影：关（HEAD 产品组态）／开（`EnableShadows=True` ＋ key light 0.8）。
+- 脸：不套 XML（`_1st_ShadeColor` 取配方 0.75）／只套这一个键（临时开关 `OK_ARM_FACEGROUP=1st`，0.85）。
+- 噪声底：每格两次启动之间的最大差。
+
+**预测**
+- 正控（必须先过）：阴影开对关（脸不套），head 整格的 hp 差要在多数卡上超出底；过不了 ⇒ 这把尺看不见开阴影，下面的判定不做。
+- 阴影关：只套 `_1st` ⇒ **变远**，量级接近 264 之十四的 c 臂（这一格直接量到「免费那一刀」原本是推出来的那一句）。
+- 阴影开：只套 `_1st` ⇒ **变近**（协调者的方向预期）。
+  - 变近 ⇒ 抵销那个解释确认：「忠实性成立；在无阴影的产品组态下这一格不可比」。
+  - 仍然变远 ⇒ 抵销那个解释死。
+  - 逐卡方向不一 ⇒ 记成「混合」，不判。
+- c12：卡片 ME 自己写 `_1st_ShadeColor`，两个阴影态下脸这一臂都在底内（对照）。
+- 这是**合成的对照**，不对应任何产品画面：读卡器的光仍是随相机转的 key light 加捏人 trilight，参考是 CharaStudio 固定场景光；hp 对光的方向不免疫这一条照旧。
