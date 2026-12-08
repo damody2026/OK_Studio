@@ -827,27 +827,27 @@ pub(crate) fn apply_me_floats(
     }
 }
 
-/// The XML defaults MaterialAPI.SetShader writes after the switch (`me_shader_xml_defaults`), on the body's material
-/// when the switch to `target` took (the material's shader is now `target`): after the card's draw settings, before
-/// its ME floats and colours, the game's order. Body only (12 KK cards, ledger 一之二百六十四之十: every KKUTS body's
-/// values match the reference after it). What it changes on screen there is one key: `_2nd_ShadeColor` 0.6 (our
+/// The XML defaults MaterialAPI.SetShader writes after the switch (`me_shader_xml_defaults`), on the body's and the
+/// face's material when the switch to `target` took (the material's shader is now `target`): after the card's draw
+/// settings, before its ME floats and colours, the game's order. Body (12 KK cards, ledger 一之二百六十四之十: every
+/// KKUTS body's values match the reference after it). What it changes on screen there is one key: `_2nd_ShadeColor` 0.6 (our
 /// recipe default) -> 0.75; a single-key arm moved the body exactly as far as all the defaults did, so the other body
-/// keys are a measured no-op on those cards. The face's switch also runs SetShader in the game, but is withheld: its
-/// values match too, yet the picture moved away from the reference on 7/7 cards while a keyword-driven pass
-/// (`_OUTLINE_ON`) is not matched on that side; the face is left as it was and says so.
+/// keys are a measured no-op on those cards. The face's switch runs the same SetShader in the game and takes the same
+/// defaults (ledger 264-20). Its values match the reference after it, yet the picture moves AWAY from the reference on
+/// 6/6 cards (`_1st_ShadeColor` 0.75 -> 0.85 lightens the face's shade). That held after the light (key light,
+/// cast shadow, ambient), the display LUT and both candidate `_ambientshadowG` rgb values were matched or removed
+/// (ledgers 264-16, -18, -20); no credible component was left. So this follows the source, and the direction of the
+/// remaining difference is unknown: distance to the reference is not this cut's closing condition.
 pub(crate) fn apply_me_body_xml_defaults(game_root: &Path, target: &str, body: bool, mesh: &mut ExtractedMesh) {
     let Some(mat) = mesh.mat.as_mut() else { return; };
     if !mat.shader.eq_ignore_ascii_case(target) { return; }
-    if !body {
-        eprintln!("ok-extract: me xml defaults not applied role=head material={} shader={target} (face withheld, ledger 264-10)", mat.name);
-        return;
-    }
+    let role = if body { "body" } else { "head" };
     let Some(defaults) = me_shader_xml_defaults(game_root, target) else {
-        eprintln!("ok-extract: me xml defaults none role=body material={} shader={target}", mat.name);
+        eprintln!("ok-extract: me xml defaults none role={role} material={} shader={target}", mat.name);
         return;
     };
     let written = apply_me_shader_xml_defaults(&defaults, mat);
-    eprintln!("ok-extract: me xml defaults role=body material={} shader={target} floats={} colors={} written={written} not_modelled={}",
+    eprintln!("ok-extract: me xml defaults role={role} material={} shader={target} floats={} colors={} written={written} not_modelled={}",
         mat.name, defaults.0.len(), defaults.1.len(), defaults.2);
 }
 

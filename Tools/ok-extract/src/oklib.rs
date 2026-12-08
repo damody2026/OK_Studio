@@ -1670,7 +1670,9 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// reference reads 0), c01 `_rimV`/`_rimpower` 0.4/0.1 -> 0/0. On screen the body moves by one of them,
 /// `_2nd_ShadeColor` 0.6 -> 0.75 (ledger 264-10). Only the body; the face's switch is logged and left as it was. An OK
 /// card carries the answer as `me-shader-defaults`, optional (2026-12-08).
-const SESSION_CACHE_REVISION: u32 = 58;
+/// 59: the face's MaterialEditor shader switch takes the same XML defaults (the 58 hold-back is gone, ledger 264-20):
+/// on the KKUTS face `_1st_ShadeColor` 0.75 -> 0.85 among them, lightening the face's shade on 7 cards (2026-12-08).
+const SESSION_CACHE_REVISION: u32 = 59;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {
