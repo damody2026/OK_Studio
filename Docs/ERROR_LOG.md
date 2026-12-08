@@ -18315,3 +18315,82 @@ KKS 兄弟 ⇒ 这正是第四类的土壤：**同一个 GUID、两份位元、�
 量的是**跨行程**，和这一组不是同一个问题。
 ⇒ 做法：**一个「第二趟比较快」的主张，两趟的工作量要逐字相同**（这里是列数），
 而它只说「有东西暖了」—— 要说是哪一样，得有一条只动那一样的臂。
+
+## 2026-12-08 一个按 manifest 区段找注册的回圈没有 `<game>` 那一栏 —— 而让我们换 shader 的那一份位元，正是这座安装永远不会载入的那一份
+
+核准的那一次纯读（E 树，分母是这棵树的 `D:\KoikatuSunshinezz\mods`）：
+**这棵树的 `[Acezen] Az.Shader.*` 有没有一个 MaterialEditor manifest 区段注册 `Az/...`。**
+
+**有，而且六个 archive 每一个都有，用的是 `<MaterialEditor>` 这个标签**（不是 `KK_MaterialEditor`）：
+
+| archive | `<game>` | 区段标签 | 注册几支 |
+|---|---|---|---|
+| `[Acezen][KK] Az.Shader.Standard v5.6.0` | `Koikatsu` | `MaterialEditor` | 12 |
+| `[Acezen][KK] Az.Shader.StandardMigrationToV5 v0.0.0` | `Koikatsu` | `MaterialEditor` | 3（`Az/StandardCutoff`、`Az/StandardAlpha`、**`Az/StandardAlphaAlt`**） |
+| `[Acezen][KK] Az.Shader.Unlit v2.1.0` | `Koikatsu` | `MaterialEditor` | 7 |
+| `[Acezen][KKS]` 同三个 | `Koikatsu Sunshine` | `MaterialEditor` | 12／3／7 |
+
+⇒ 22 个 `Az/...` 的名字，**每一个被注册两次** ⇒ 登记的「**有**」那一支成立，那一格**不能关掉**。
+
+**而「注册存在」不等于「会换」，两句要分开写**（协调者抄进帐的那一条）——
+用树里既有的 `#[ignore]` 诊断 `me_shader_table_vs_game`（`tests.rs:8656`，每个区段印
+`legacy_dxbc=`／`dxbc=`／`unity=`／`zip=`，而 `ours=` 就是 `me_shader_registration(...).0`）量到：
+
+```
+SHADER Az/StandardAlphaAlt  ours=true
+  SECTION game=Koikatsu Sunshine  unity=2019.4.9f1  legacy_dxbc=false dxbc=true  [Acezen][KKS] …MigrationToV5
+  SECTION game=Koikatsu          unity=5.6.2f1    legacy_dxbc=true  dxbc=true  [Acezen][KK]  …MigrationToV5
+SHADER Az/StandardAlpha     ours=true     （同样两个区段、同样两个 legacy_dxbc）
+SHADER Az/Standard          ours=false    （0 个区段）
+SHADER xukmi/HairPlusTess   ours=false
+  SECTION game=Koikatsu Sunshine  unity=2019.4.9f1  legacy_dxbc=false  [xukmi][KKS] Vanilla Plus v1.7.2（两份）
+  SECTION game=Koikatsu          unity=5.6.2f1    legacy_dxbc=true   [xukmi][KK]  Vanilla Plus v1.7.2
+```
+
+⇒ **这棵树上 `Az/StandardAlphaAlt` 与 `Az/StandardAlpha` 是「换」的** ⇒ 照登记：
+**一条现行缺陷，分母是这棵树**，形状和 12-02 那一刀同一个，修法另排。
+
+**而它为什么换，这一趟连机制一起量到了**：`me_shader_registration_in_tree` 的回圈
+（`accessories.rs:611`，行号是今天的）走 `me_manifest_sections(game_root)` 的**每一个** archive，
+**而 `me_manifest_sections` 只按区段标签挑，没有 `<game>` 那一栏**
+（`:745-757`：KKS 安装取 `["MaterialEditor","KKS_MaterialEditor"]` 的第一个，`KK_MaterialEditor` 只有 KK 安装才取）
+⇒ 一个 Sideloader 因为 `<game>` 永远不会载入的 KK-only archive，它的 `<MaterialEditor>` 区段照样在清单里
+⇒ 它可以回答 `usable`（`:623-625`），也可以回答 `_rimV`（`:628`）。
+而那两份的 bundle **路径逐字相同、位元不同**：`abdata/shader/az/standard_migration_to_v5.unity3d`
+—— `[Acezen][KK]` **4,427,176** bytes 对 `[Acezen][KKS]` **1,127,167** bytes（**3.9 倍**），
+两份都住在 `Sideloader Modpack - KK_MaterialEditor\`（**目录名说 KK，而它装着两代**
+⇒ 照「一个像代的前缀不是代的标记」，目录名不是那一栏）。
+**清单的顺序是 KKS 先、KK 後**（上面两行区段的印出顺序，而诊断与 `me_shader_registration` 走同一个清单）
+⇒ KKS 那一份 `legacy_dxbc=false` 不 usable、回圈继续 ⇒ **KK 那一份把它变成 `true`**
+⇒ **让我们换的那一份位元，正是这座安装永远不会载入的那一份。**
+
+⇒ **两件要分开**：**结果**（换）可能恰好和原作一致（KKS 那一份是 2019 的 bundle，游戏自己载得进它），
+**而身份是错的** —— 照「一个正确的结果可以由一个缺陷产生」；
+**而 `_rimV` 是从那份错的 bundle 读的**（`:628`），那一格不是「恰好对」，它是一笔从错的位元取的读数。
+
+**而机制再往外一层（按构造，分母未量）**：`shader_bundle_has_legacy_dxbc` 问的是**非嵌套**那种 blob
+（`unity.rs:224/239`，`shader_blob_lengths` 对 `shader_nested_blob_lengths`）⇒ 它只对 **2019 之前的 bundle** 为真
+（这一趟量到的四个区段逐一吻合：`5.6.2f1 ⇒ true`、`2019.4.9f1 ⇒ false`，三个 2019 的全 false）
+⇒ **在一座 KKS 安装上，唯一能满足 `usable` 的就是 KK 时代的那一份**
+⇒ 反面也跟着成立：**一个只有 KKS 版的 ME shader，我们按构造一律答「不换」**
+—— 那一句的分母（这棵树有几支这样的 shader）没量。
+
+**而两支的不对称，这一趟从「读程式得到」升级成「量到」**：`xukmi/HairPlusTess` 的
+`[xukmi][KK] Vanilla Plus v1.7.2` **也是 `legacy_dxbc=true`**，而 `ours=false`
+⇒ **拦住它的就是 `:625` 那个 `starts_with("xukmi/")`，不是「没有可用的注册」**
+⇒ 「`HairPlusTess` 关了两道、`Az/...` 只关了一道」从一条读程式的推论变成一笔读数。
+
+**范围（三句，不可合成一句）**：
+① 这是**这棵树**（KKS 安装）的读数；
+② **B 线那台 KK 安装上没有任何 manifest 宣告 `Az/...`**（它量的），而那台的 Vanilla Plus 是
+**v1.3.1**、不宣告 `HairPlusTess` ⇒ **那四格「整合之後对得上参考」的结论不受这一读影响**；
+③ 而这一读顺手说明**同一个名字注册与否是逐安装的**：`xukmi/HairPlusTess` 在**这棵树**上
+（v1.7.2）**是被注册的、三个区段**，在那台 KK（v1.3.1）上一个都没有。
+
+**而那个诊断的 `game=` 那一栏在这一趟不是读数**：它来自 `OK_ME_TRUTH` 那份 TSV 的第二栏，
+而这一趟那份 TSV 是我自己写的（四行、第二栏一律 `unknown` ⇒ 解析成 `false`）
+—— 照「一行 log 的某个欄位可能是呼叫点传进来的常数」，那一栏是**我传进去的**，
+`TOTAL same=2 differ=2` 跟着它一起不可读；可读的是 `ours=`、`legacy_dxbc=`、`dxbc=`、`unity=`、`zip=`。
+**而我那四行填充里有一个顺手的控制**：`Az/Standard` **没有人注册**（Standard 包注册的是
+`Az/StandardSkin` 那十二个，不是裸的 `Az/Standard`）⇒ 它印 **0 个区段、`ours=false`**
+⇒ 「一个没有人注册的名字」与「一个注册了而不 usable 的名字」在这份输出上**分得开**。
