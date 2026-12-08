@@ -18364,3 +18364,36 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - 不写成「这一刀错」：忠实性那一半（参考 0.85、我们改前根本没在设它）不受这一趟影响。脸那一刀继续不落。
 
 **树与 DLL**：三个临时档 `git checkout HEAD` 拿回；`cargo build` 与两个 UE 目标在 HEAD 上重建。
+
+### 帐本 一之二百六十四之十七（登记，先于量）：喂同一组光——光的三个成分各自的状态，剩下的那一项（`_ambientshadowG`）做匹配臂，方向不预测（裁决：协调者 R4）
+
+**光的三个成分，在 head 视角（正面、pitch 0、正交）下的状态**
+- ① 主光方向／颜色／强度：**按构造已经匹配**（读码，拍时再读回）。
+  - 参考：`StudioScene/Light Chara/Directional Chara` 固定在场景里，forward `(0,-0.643,-0.766)`，白、强度 1（`Lights1204/Card01.lights.tsv`）。
+  - 读卡器：光是相机的子物件，`UpdateCameraKeyLight`（`KKPreviewActor.cpp:12223-12236`）取 `−Forward·cos40 + Up·sin40`。head 视角的相机 pitch 0、yaw 0（`kk_reader_shots.lua:424`），换成 Unity 正是 `(0,0.643,0.766)`。264 之十五读回的投影方向 UE `(0,0.766,0.643)` 和它一致。
+  - `_LightColor0` 取 `Scene.Light`，预设白（`KKRuntimeSharedMaterial.h:8`、`.cpp:370`）。
+  - ⇒ 「光随相机转」只在非正面视角才是分歧；head 这一格没有。
+- ③ 投影：264 之十五／十六已做（Soft 0.8、key light 补丁）。这一趟四臂都开着。
+- ② 环境光分两件：
+  - SH（`unity_SHA*`）：参考脸 `_GI_Intensity=0`（`FaceDMRefU1208/Card01.texinfo_face.tsv`）。我们这侧拍时读回；若也是 0，对 KKUTS 脸按构造不是成分，打包那一笔欠着也不挡这一格。
+  - **`_ambientshadowG`：没匹配，这一趟要补的就是它。**
+    - 参考 CharaStudio 是全局量（`SystemButtonCtrl.cs:1143`，KK CharaStudio）：rgb 取 `sceneInfo.ambientShadow`，预设 128 灰（`SceneInfo.cs:163`）；alpha 取 `1 − ambientShadowG`，而 `ambientShadowG = EtcData.shadowDepth`（`SceneInfo.cs:166`）。这个安装的 `UserData/config/system.xml` 是 `shadowDepth=0.2179487` ⇒ alpha 0.782。
+    - 我们是捏人公式（`KKRuntimeDisplayProfile.cpp:17-19`）：rgb `(0.019,0.027,0.039)`，alpha 0.218（264 之十五读回）。
+    - KKUTS 在 257-263 行读它，算 `1−(1−a)(1−rgb)` 那一支：我们约 0.23～0.25，参考约 0.83（rgb 取线性 0.216 时）。这里只写量级，不预测方向。
+    - 一件推的：rgb 用线性 0.2158645（Linear 空间下 `Shader.SetGlobalColor` 会把颜色转线性）。没读回参考那侧的值；若其实是 0.502，上式变 0.891，差 0.06。
+- 还有一件没匹配、也不在这一趟里：参考图带 AmplifyColor 调色（`shots.tsv` 写 `graded True`）。比对用哪一张，沿用 264 之十二起的同一套 r5 区域。
+
+**臂**（四臂都是阴影开＋key light 0.8；2×2，每格两次启动；7 张卡、head 视角；拍时有取景守门 1df1e7968）
+- 环境阴影：捏人（今天）／Studio（临时开关 `OK_ARM_AMBSHADOW=studio`：rgb 0.2158645，alpha＝session 的 `_ShadowDepth`，即 1−shadowDepth；只在阴影开时作用）。
+- 脸 `_1st_ShadeColor`：0.75／0.85（`OK_ARM_FACEGROUP=1st`）。
+
+**拍前读回**（c01，Studio 臂＋0.85，`ok.Mat show`）：脸 MID 的 `_ambientshadowG`＝`(0.2159×3, 0.782)`、`_GI_Intensity`、`_LightColor0`、`_WorldSpaceLightPos0`、`_1st_ShadeColor`。对不上就不拍。
+
+**要报的三个数**（照 R3）
+- 讯号：Studio 臂下的 `_1st` 效果。
+- 剩下那一项自己的扰动：环境阴影 Studio 对捏人（`_1st`=0.75）。
+- 交互。
+- 判法：
+  - 扰动／讯号 ≫1 ⇒ 写「按量级不可解读」。
+  - 若这一项匹配之后，在 head 这一格已经没有已知未匹配的光照成分（除了调色），Studio 臂下 `_1st` 的方向就是要收的那个方向。**不预测它。**
+- 这是合成的对照，不对应读卡器任何产品画面；产品预设不动（拍后 hash 验 `DefaultGame.ini`），临时档拍完拿回并重建。
