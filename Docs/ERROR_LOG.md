@@ -20334,3 +20334,42 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - 264-55 的「画身体那一支（264-46：…`KKRuntimeRenderMesh.cpp:309`…）」——已由 264-56 更正。
 - 264-57、264-58 的「bundle → ABI 逐位相同（264-46）」——更正如上 2。
 - 其余没有引用 264-46 的格子（`Docs/` 全文 grep，264-46 字样出现 10 处，上面逐一点到）。
+
+### 帐本 一之二百六十四之六十：两侧网格内容逐值比（c01）——身体 `o_body_a` 相同；脸 `cf_O_face` 不同：位置差到 8.2 mm、124 个切线不同，而参考那座安装有 `[stinger722][KK]Face Fixes v2.0` 覆写 `bo_head_00`，我方读原版——协调者 一之三百九十九
+
+**仪器**（拍前登记在 scratchpad `pred264_60.md`）
+- 原作：探针新增 `--mesh-dump <名字,…>`（`OK_KK_MESH_DUMP`，`KKCardShot.cs` 的 `WriteMeshDump`），写出该 renderer 执行期 `sharedMesh` 的 vertices／normals／tangents，以及 readable 与各阵列长度。
+- 我方：ok-extract 新开关 `OK_TBN_FULL=<dir>`（`skel_export.rs` 的 `dump_tbn_full`，`lib.rs` 在 `dump_uv_seams` 旁边呼叫），写出每个部件解码后的 `rest_positions`／`rest_normals`／`rest_tangents`（`bake_part_dirs` 之前）。
+- `cargo check` 两种 feature 都过；release 建过；两个 UE 目标都 Succeeded（Rust 共用程式改动的规矩）。
+- KK 一趟 `KKMesh1209`（c01）：config 3315 / plugins 510，0 differ。我方 CLI 一趟 `TbnFull1209`（c01）。
+- 比对：scratchpad `meshcmp.lua`（按索引配对，加上按位置 1e-5 m 配对）、`facediff.lua`（分区）。
+
+**正控**
+- 两侧 readable=True，顶点数 9048／2695，各阵列长度齐。
+- 身体按索引配对：max|Δp| = 5.9e-8 ⇒ 两侧同一个空间、同一个顶点顺序，配对成立。
+- 按位置配对时，身体有 62 个顶点落在 1e-5 量化键的边界上没配到；两种配对给同一个结论。
+
+**读数**
+
+| 部件 | 位置 max|Δ| | 法线 max|Δ|（>1e-6 的个数） | 切线 max|Δ|（>1e-6 的个数） | w 不同 |
+|---|---|---|---|---|
+| `o_body_a` | 5.9e-8 | 6.3e-4（942/9048），平均 Δn ≈ (2e-7, 2e-7, −6e-8) | 3e-8（0） | 0 |
+| `cf_O_face` | **8.2e-3**（1112/2695 个 >1e-5 m） | 1.5e-7（0） | **2.0**（124） | 2 |
+
+- **身体**：位置、切线逐值相同；法线有 942 个差在 1e-6～6.3e-4，平均差约 0、没有方向 ⇒ 量级对 D1 无力（N·L 的改变 ≤ 6.3e-4）⇒ **身体网格内容这一腿关掉**。加上 264-57（我方传输只差 8 位打包）⇒ 静止姿态下 GPU 拿到的身体法线／切线就是原作执行期的值。bake 那一步按构造在静止姿态相等（264-59 读码），非静止姿态的跨骨混合未量。
+- **脸**：
+  - 位置：1112 个顶点差超过 1e-5 m，最大 8.2 mm（1 mm 级 217、2 mm 级 200、3～8 mm 共 178）。范围在脸的前下半部：y −0.030～0.111（整张脸 −0.030～0.210），z 0.047～0.105。
+  - 法线：两侧相同（max 1.5e-7）。
+  - 切线：124 个不同，其中 62 个同时位置也不同。中线（x=0）上数个顶点是 ty、tz 反号（例 i=322 原作 (0.150, 0.852, 0.502) 我方 (0.150, −0.852, −0.502)）。
+- **对上的来源**：在 KK 的 `mods/` 86 个 zipmod 里扫 `abdata/chara/{bo_head_00,oo_base,mm_base}.unity3d`：
+  - `bo_head_00` ← `KK Exclusives\[stinger722][KK]Face Fixes v2.0.zipmod`（3358025 bytes）
+  - `mm_base` ← `[stinger722][KK]unc outline v1.1.zipmod`、`KK Uncensors\[KK_UncensorSelector][Pussy] Highpoly.zipmod`
+  - `oo_base` ← `KK Uncensors\[KK_UncensorSelector][Base] Nude.zipmod`
+  - 我方 CLI log：10/12 张卡的头是 `ab=chara/bo_head_00.unity3d`，读原版（协调者 397：我方对这类 bundle 覆写没有呼叫点）。
+- ⇒ 推（未量）：脸网格的差就是 Face Fixes 覆写的内容。要升成读数：用我方解码器读那个 zipmod 里的 `bo_head_00.unity3d`，对原作 `sharedMesh` 再比一次；相同 ⇒ 差完全来自「我方没套 bundle 覆写」。
+
+**对 D 系列**
+- 这是一条**真的输入差**，属于「我方没对上使用者的安装」（覆写 mod 已安装），按结案条件在范围内。
+- D1（身体）：身体网格相同 ⇒ 这一条不是 D1 的成分。
+- D3（脸 −8）：脸的几何与 24 个以上切线不同 ⇒ **D3 的候选**。法线相同，所以它不是改法线方向；它改的是位置与切线框架（法线贴图的 TBN）。方向与量级没量。
+- `mm_base` 的两个覆写（描边、高面数阴部）与 `oo_base` 的覆写碰到什么，没读；身体网格来自 uncensor bundle，不受它们影响（264-58）。

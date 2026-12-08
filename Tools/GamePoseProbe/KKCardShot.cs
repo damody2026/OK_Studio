@@ -308,6 +308,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
                 if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OK_KK_MAT_FLOATS"))) WriteMatFloats(cha, output, Environment.GetEnvironmentVariable("OK_KK_MAT_FLOATS"));
                 if (Environment.GetEnvironmentVariable("OK_KK_BONES") == "1") WriteBones(cha, output);
                 if (Environment.GetEnvironmentVariable("OK_KK_RENDER_MATRIX") == "1") WriteRenderMatrices(cha, output);
+                if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OK_KK_MESH_DUMP"))) WriteMeshDump(cha, output, Environment.GetEnvironmentVariable("OK_KK_MESH_DUMP"));
                 WriteLights(output);
                 if (Environment.GetEnvironmentVariable("OK_KK_SH") == "1") WriteSH(cha, output);
                 Shoot(cha, output);
@@ -402,6 +403,36 @@ public sealed class KKCardShot : BaseUnityPlugin {
             }
             w.WriteLine("rows\t" + rows);
         }
+    }
+
+    // OK_KK_MESH_DUMP=<name,name>: <prefix>.mesh-<name>.tsv for each renderer of that name, every vertex of its sharedMesh as
+    // the original holds it (vertices, normals, tangents, mesh space), so ok-extract's decode of the same bundle
+    // (OK_TBN_FULL) can be compared value by value, paired by position (ERROR_LOG 264-60). The header row says whether
+    // the mesh is readable and how long each array is; an unreadable mesh or a short array is a header, never zeros.
+    private static void WriteMeshDump(ChaControl cha, string output, string names) {
+        var wanted = new HashSet<string>(names.Split(','));
+        int written = 0;
+        foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) {
+            if (!wanted.Contains(r.name)) continue;
+            var skin = r as SkinnedMeshRenderer; var filter = r.GetComponent<MeshFilter>();
+            var mesh = skin != null ? skin.sharedMesh : filter != null ? filter.sharedMesh : null;
+            using (var w = new StreamWriter(output + ".mesh-" + r.name + (written > 0 ? "-" + written : "") + ".tsv")) {
+                if (mesh == null) { w.WriteLine("# path=" + PathOf(r.transform) + " mesh=none"); written++; continue; }
+                Vector3[] p = mesh.isReadable ? mesh.vertices : new Vector3[0];
+                Vector3[] n = mesh.isReadable ? mesh.normals : new Vector3[0];
+                Vector4[] t = mesh.isReadable ? mesh.tangents : new Vector4[0];
+                w.WriteLine("# path=" + PathOf(r.transform) + " mesh=" + mesh.name + " readable=" + mesh.isReadable + " vertexCount=" + mesh.vertexCount +
+                    " vertices=" + p.Length + " normals=" + n.Length + " tangents=" + t.Length + " active=" + r.gameObject.activeInHierarchy);
+                w.WriteLine("i\tpx\tpy\tpz\tnx\tny\tnz\ttx\tty\ttz\ttw");
+                for (int i = 0; i < p.Length; i++) {
+                    string nn = i < n.Length ? R(n[i].x) + "\t" + R(n[i].y) + "\t" + R(n[i].z) : "nan\tnan\tnan";
+                    string tt = i < t.Length ? R(t[i].x) + "\t" + R(t[i].y) + "\t" + R(t[i].z) + "\t" + R(t[i].w) : "nan\tnan\tnan\tnan";
+                    w.WriteLine(i + "\t" + R(p[i].x) + "\t" + R(p[i].y) + "\t" + R(p[i].z) + "\t" + nn + "\t" + tt);
+                }
+            }
+            written++;
+        }
+        File.WriteAllText(output + ".mesh-dump.txt", "wanted\t" + names + "\nwritten\t" + written + "\n");
     }
 
     // OK_KK_BONES=1: <prefix>.bones.tsv, the arm chain and a few landmarks as the shot sees them (same pose, same frame),

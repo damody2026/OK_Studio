@@ -197,6 +197,39 @@ fn lbs_dirs(
 ///
 /// Totals are printed first so a part with no seams is distinguishable from an instrument that never ran, and a
 /// part whose data is missing says `SKIP` with the lengths rather than silently contributing zero seams.
+/// `OK_TBN_FULL=<dir>`: every vertex of every part as decoded from its bundle (`rest_positions`, `rest_normals`,
+/// `rest_tangents`, before `bake_part_dirs` re-binds them), one `<index>_<name>.tbn.tsv` per part, so the decode can
+/// be set beside the original's own `sharedMesh` (GamePoseProbe `--mesh-dump`) value by value. Values, not a hash:
+/// the two sides are two implementations (ERROR_LOG 264-60). A part whose arrays are not one per vertex says so in
+/// its header row instead of writing a shorter table.
+pub(crate) fn dump_tbn_full(parts: &[SessionPart]) {
+    let Ok(dir) = crate::profile::var("OK_TBN_FULL") else { return; };
+    let dir = std::path::PathBuf::from(dir);
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        crate::profile::line(format!("OKTBNFULL FAILED create {}: {e}", dir.display()));
+        return;
+    }
+    for (index, part) in parts.iter().enumerate() {
+        let n = part.rest_positions.len();
+        let (has_n, has_t) = (part.rest_normals.len() == n, part.rest_tangents.len() == n);
+        let safe: String = part.name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '-' }).collect();
+        let path = dir.join(format!("{index:02}_{safe}.tbn.tsv"));
+        let mut text = format!("# part={} role={} verts={n} normals={} tangents={}\ni\tpx\tpy\tpz\tnx\tny\tnz\ttx\tty\ttz\ttw\n",
+            part.name, part.role, part.rest_normals.len(), part.rest_tangents.len());
+        for i in 0..n {
+            let p = part.rest_positions[i];
+            let nn = if has_n { part.rest_normals[i] } else { [f32::NAN; 3] };
+            let t = if has_t { part.rest_tangents[i] } else { [f32::NAN; 4] };
+            text += &format!("{i}\t{:.9}\t{:.9}\t{:.9}\t{:.9}\t{:.9}\t{:.9}\t{:.9}\t{:.9}\t{:.9}\t{}\n",
+                p[0], p[1], p[2], nn[0], nn[1], nn[2], t[0], t[1], t[2], t[3]);
+        }
+        match std::fs::write(&path, text) {
+            Ok(()) => crate::profile::line(format!("OKTBNFULL {index} name={} verts={n} file={}", part.name, path.display())),
+            Err(e) => crate::profile::line(format!("OKTBNFULL {index} name={} FAILED {}: {e}", part.name, path.display())),
+        }
+    }
+}
+
 pub(crate) fn dump_uv_seams(parts: &[SessionPart]) {
     if crate::profile::var("OK_UVSEAM").is_err() { return; }
     crate::profile::line(format!("OKUVSEAM parts={}", parts.len()));
