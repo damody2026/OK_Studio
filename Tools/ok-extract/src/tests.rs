@@ -8789,6 +8789,8 @@ fn how_many_materials_ship_two_spellings_of_the_same_colour_key() {
     let mut hair_cards:std::collections::BTreeSet<String>=Default::default();
     let mut hair_vals:std::collections::BTreeSet<String>=Default::default();
     let mut hair_rows:std::collections::BTreeSet<String>=Default::default();
+    let (mut hair_outline_on,mut hair_outline_off)=(0usize,0usize);
+    let (mut kw_any,mut kw_outline_on)=(0usize,0usize);
     // 2026-12-08, corrected in place: the case-sensitive `Values` at `KKRuntimeSharedMaterial.cpp:319`
     // does **not** make a pair harmless -- it is filled by iterating the parsed JSON object (`:323-324`),
     // and that object already folded case (`JsonObject.cpp:68-70`/`:159-161`, `SparseSet.h.inl:496-512`
@@ -8804,6 +8806,10 @@ fn how_many_materials_ship_two_spellings_of_the_same_colour_key() {
         for p in &session.parts {
             let Some(mat)=p.source_material.as_ref() else{continue};
             mats+=1;colors+=mat.colors.len();
+            // Liveness for the `_OUTLINE_ON` read below: on its own a count of 0 is also what an always
+            // empty keyword list looks like, so the whole corpus gets a denominator here.
+            if !mat.keywords.is_empty() {kw_any+=1;}
+            if mat.keywords.iter().any(|k|k.eq_ignore_ascii_case("_OUTLINE_ON")) {kw_outline_on+=1;}
             {
                 let mut fk:Vec<&String>=mat.floats.keys().collect();fk.sort();
                 for (i,a) in fk.iter().enumerate() {
@@ -8861,7 +8867,13 @@ fn how_many_materials_ship_two_spellings_of_the_same_colour_key() {
                             let lower=if a.chars().any(|c|c.is_ascii_uppercase()){vb}else{va};
                             hair_cards.insert(card.file_stem().unwrap().to_string_lossy().to_string());
                             hair_vals.insert(format!("upper={upper:?} lower={lower:?}"));
-                            if hair_rows.len()<40 {hair_rows.insert(format!("{} {} {} upper={upper:?} lower={lower:?}",
+                            // (a), the conjunct that separates "16 upper bound" from "N actually drawn":
+                            // for a Shader Forge hair the outline pass is gated on the keyword list
+                            // (`session.rs:1190` `_OUTLINE_ON`), and the part flag crosses the ABI as
+                            // `ok_part_outline_enabled`, which `KKPreviewRuntimeMaterials.inl:273` requires.
+                            let on=mat.keywords.iter().any(|k|k.eq_ignore_ascii_case("_OUTLINE_ON"));
+                            if on {hair_outline_on+=1;} else {hair_outline_off+=1;}
+                            if hair_rows.len()<40 {hair_rows.insert(format!("{} {} {} outline_on={on} upper={upper:?} lower={lower:?}",
                                 card.file_stem().unwrap().to_string_lossy(),mat.shader,mat.name));}
                         }
                     }
@@ -8905,7 +8917,8 @@ fn how_many_materials_ship_two_spellings_of_the_same_colour_key() {
     eprintln!("LC linecolour_pair_by_shader distinct_shaders={}",cshader.len());
     for (k,n) in &cshader {eprintln!("LC linecolour_shader {k} materials={n}");}
     eprintln!("LC rim_cards={} [{}]",rim_cards.len(),rim_cards.iter().cloned().collect::<Vec<_>>().join(" | "));
-    eprintln!("LC hair_linecolour distinct_cards={} distinct_value_pairs={} rows_listed={}",hair_cards.len(),hair_vals.len(),hair_rows.len());
+    eprintln!("LC hair_linecolour distinct_cards={} distinct_value_pairs={} rows_listed={} outline_on={hair_outline_on} outline_off={hair_outline_off} (on+off must equal the two hair shaders' material count)",hair_cards.len(),hair_vals.len(),hair_rows.len());
+    eprintln!("LC keyword_liveness materials_with_any_keyword={kw_any} materials_with_OUTLINE_ON={kw_outline_on} (the second is the positive control for the hair outline_on=0)");
     for s in &hair_vals {eprintln!("LC hair_linecolour_value {s}");}
     for s in &hair_rows {eprintln!("LC hair_linecolour_row {s}");}
     eprintln!("LC float_case_pairs={fpairs} of_which_values_differ={fpairs_diff} distinct_key_pairs={}",fnames.len());
