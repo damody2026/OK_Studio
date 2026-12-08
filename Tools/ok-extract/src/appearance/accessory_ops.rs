@@ -166,6 +166,9 @@ pub(super) fn changes(ops: &[J]) -> Result<Vec<(String, Option<Item>)>, String> 
     Ok(out)
 }
 
+// These tests live at `appearance::accessory_ops::tests::`, not `appearance::tests::` -- the module is a file of
+// its own. A `--exact` filter written from memory as `appearance::tests::a_change_op_...` selects nothing, and the
+// run still goes green beside the tests that did match (`passed=1` where three were asked for, 2026-12-08).
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -181,6 +181,39 @@ fn catalog(root:&Path,cache:&Path)->Result<std::sync::Arc<Vec<Item>>,String>{
  }
  Err("素材目錄持續變更，請等檔案更新完成後再試".into())
 }
+/// The page size the picker asks for, capped. Same 48 as `thumbnails`, and for the same reason: the panel shows a
+/// page at a time, and a page is what crosses the ABI.
+pub(crate) const ITEM_PAGE_MAX:usize=48;
+
+/// **One category, one page, and only the fields the change op needs.** Measured on 2026-12-08 against
+/// `D:/KoikatuSunshinezz` (39133 items, 53 categories): the `catalog` action hands back the whole `Vec<Item>` --
+/// **45,564,490 bytes** -- every time it is called, while the panel shows 48 rows. One category of full `Item`s is
+/// 6,609,861 (cat 122, n=8052); the same category with only four of these fields is 1,192,432. The cost is not
+/// `catalog()` (a process pays it once: 7.44 s cold, 1.94 s warm-on-disk, then an `Arc` clone) -- it is that
+/// payload.
+///
+/// **One page, measured after landing: 10,452 bytes** -- the gate below prints it (worst of ten categories x four
+/// pages, the whole report, this action's wrapper included). The 6,076 that the pre-landing note predicted was a
+/// different quantity: four fields, rows only, one page of one category. Both are real; only the first is this
+/// shape's, and only the first is reproducible by running the gate.
+///
+/// **Which six, and why those**: exactly what `accessory_ops::changes` reads out of an op, plus `key` for
+/// `thumbnails`. So the panel can build the op from one row with no second round trip, and nothing here is
+/// decided by taste. What it leaves out is what made the payload large: `source` (the zipmod's full path) and
+/// `entry`'s `extra` map, `main_ab`, `main_data`, `main_tex` -- the picker needs none of them.
+///
+/// Returns `(total in this category, the rows of this page)`.
+fn accessory_item_rows(items:&[Item],category:i32,page:usize,page_size:usize)->(usize,Vec<J>){
+ let page_size=page_size.clamp(1,ITEM_PAGE_MAX);
+ let of_category=||items.iter().filter(|i|i.entry.category_no==category);
+ let total=of_category().count();
+ let rows=of_category().skip(page.saturating_mul(page_size)).take(page_size)
+  .map(|i|json!({"key":i.key,"id":i.entry.id,"name":i.entry.name,"guid":i.guid,
+                 "parent":i.entry.info("Parent"),"hide_hair":i.entry.info("HideHair").trim()=="1"}))
+  .collect();
+ (total,rows)
+}
+
 fn thumb(root:&Path,cache:&Path,item:&Item)->Result<Option<PathBuf>,String>{
  let folder=cache.join("thumbnails");fs::create_dir_all(&folder).map_err(|e|e.to_string())?;let path=folder.join(format!("{}.png",item.key));if path.ok_exists(){return Ok(Some(path));}
  let ab=item.entry.info("ThumbAB");let tex=item.entry.info("ThumbTex");if ab.is_empty()||tex.is_empty()||ab=="0"||tex=="0"{return Ok(None);}
@@ -675,6 +708,17 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
   "catalog"=>{let t=if let Some(card)=r["card"].as_str(){let original=crate::gamefs::read(card).map_err(|e|e.to_string())?;let mut blocks=blocks_from_card(&original)?;if let Some(metadata)=original_metadata(root,cache,&original)?{blocks.insert("KKEx".into(),metadata);}extra::targets_for(&blocks,r["outfit"].as_u64().unwrap_or(0) as usize)?}else{targets()};
    let current=if let Some(card)=r["card"].as_str(){let original=crate::gamefs::read(card).map_err(|e|e.to_string())?;current_selection(&original,r["outfit"].as_u64().unwrap_or(0) as usize,&t,&items)?}else{J::Object(serde_json::Map::new())};
    Ok(json!({"valid":true,"targets":t,"items":items.as_ref(),"current":current}))},
+  // The picker half of the accessory panel (plan §L). `catalog(root,cache)` above is the shared-resource cache a
+  // process pays once -- not a per-card cache, which this project forbids: it is keyed by the game root and a file
+  // watch, and the disk half is one `catalog-v1-<sig>.json` for that root.
+  "accessory_items"=>{
+   let category=r["category"].as_i64().map(|n|n as i32).ok_or("缺少飾品分類")?;
+   if !ACCESSORY_CATEGORY_IDS.iter().any(|(c,_)|*c==category){return Err(format!("不是飾品分類：{category}"));}
+   let page=r["page"].as_u64().unwrap_or(0) as usize;
+   let page_size=r["page_size"].as_u64().unwrap_or(ITEM_PAGE_MAX as u64) as usize;
+   let (total,rows)=accessory_item_rows(&items,category,page,page_size);
+   Ok(json!({"valid":true,"category":category,"total":total,"page":page,
+             "page_size":page_size.clamp(1,ITEM_PAGE_MAX),"items":rows}))},
   "thumbnails"=>{let keys=r["keys"].as_array().ok_or("缺少縮圖清單")?;if keys.len()>48{return Err("縮圖分頁超過上限".into());}let mut out=Vec::new();for k in keys {let key=k.as_str().ok_or("縮圖識別碼錯誤")?;if let Some(i)=items.iter().find(|i|i.key==key){out.push(json!({"key":key,"path":thumb(root,cache,i)?}));}}Ok(json!({"valid":true,"thumbnails":out}))},
   "verify"=>{
    let original=crate::gamefs::read(text(&r,"card")?).map_err(|e|e.to_string())?;
@@ -703,6 +747,110 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
  use super::*;
 
  /// **`accessory_change` reaches `patch` without a catalogue, so it needs no game folder.** That is the whole point
+ /// **The picker's row carries only what the op needs, and a page is a page.** This is the payload gate's pure
+ /// half: the `catalog` action's 45,564,490 bytes are large because every row is a whole `Item` -- `source` (the
+ /// zipmod's full path) and `entry`'s `extra`/`main_ab`/`main_data`/`main_tex`. Pinning the key set is what keeps
+ /// them out; the measured bytes live in the oracle below, which needs a game folder, so this one has to hold the
+ /// shape on a machine without one.
+ ///
+ /// Arms (2026-12-08, each one run and its output read, `EXIT=101` with its own message): add `"source"` to the
+ /// row -> `the row carries only what the op needs`, with `left` gaining `"source"`; drop the `clamp` in
+ /// `accessory_item_rows` -> `an unbounded page_size is clamped, not honoured`, left 201 right 48; drop the
+ /// `.skip().take()` -> `a page is a page`, left 201 right 48.
+ #[test]
+ fn an_accessory_item_row_carries_only_what_the_op_needs(){
+  let item=|cat:i32,id:i32,name:&str,guid:&str,parent:&str,hide:bool|{
+   let mut extra=std::collections::HashMap::new();
+   if hide{extra.insert("HideHair".to_string(),"1".to_string());}
+   Item{key:format!("k{cat}-{id}"),guid:guid.into(),source:"C:/some/very/long/path/to/a.zipmod".into(),
+    entry:crate::list::ListEntry{category_no:cat,id,name:name.into(),parent:parent.into(),extra,..Default::default()}}};
+  let mut items=vec![item(122,1,"Hat","a.mod","a_n_headtop",true),item(123,2,"Mask","b.mod","a_n_head",false)];
+  for i in 3..203 {items.push(item(122,i,"Filler","c.mod","a_n_headtop",false));}
+  // The six fields are exactly what `accessory_ops::changes` reads out of an op, plus `key` for `thumbnails`.
+  let (total,rows)=accessory_item_rows(&items,122,0,ITEM_PAGE_MAX);
+  assert_eq!(total,201,"every row of this category counts, not just the page");
+  assert_eq!(rows.len(),ITEM_PAGE_MAX,"a page is a page");
+  let keys:Vec<&str>=rows[0].as_object().unwrap().keys().map(String::as_str).collect();
+  assert_eq!(keys,["guid","hide_hair","id","key","name","parent"],
+   "the row carries only what the op needs; `source` and the `extra` map are what made the catalog payload large");
+  assert_eq!(rows[0]["id"],json!(1));
+  assert_eq!(rows[0]["name"],json!("Hat"));
+  assert_eq!(rows[0]["guid"],json!("a.mod"));
+  assert_eq!(rows[0]["parent"],json!("a_n_headtop"),"`info(\"Parent\")` falls back to the entry's own parent");
+  assert_eq!(rows[0]["hide_hair"],json!(true));
+  assert_eq!(rows[1]["hide_hair"],json!(false),"only the HideHair=1 rows say true");
+  // A page is capped whatever the caller asks for, and paging really pages.
+  let (_,big)=accessory_item_rows(&items,122,0,10_000);
+  assert_eq!(big.len(),ITEM_PAGE_MAX,"an unbounded page_size is clamped, not honoured");
+  let (_,p1)=accessory_item_rows(&items,122,1,ITEM_PAGE_MAX);
+  assert_ne!(rows[0]["key"],p1[0]["key"],"page 1 is not page 0");
+  let (_,last)=accessory_item_rows(&items,122,4,ITEM_PAGE_MAX);
+  assert_eq!(last.len(),201-4*ITEM_PAGE_MAX,"the last page is short, and it is not empty");
+  let (other,_)=accessory_item_rows(&items,123,0,ITEM_PAGE_MAX);
+  assert_eq!(other,1,"a category is a category");
+ }
+
+ /// **The measured bound on one page's payload, and it must not grow across repeated calls.** The second half is
+ /// the one this project has already been bitten by: a count that creeps with each open (`posts` grew 2->3->4->5
+ /// because every `SetupStudioView` spawned a volume and destroyed none). A single call cannot see that.
+ ///
+ /// The numbers, measured 2026-12-08 against `D:/KoikatuSunshinezz` (39,133 items, 53 categories, 17,595 of them
+ /// in the ten accessory categories): the worst 48-row report over every accessory category and page is
+ /// **10,452 bytes** (category 129, page 3; that is the whole report, this action's wrapper included), while the
+ /// same page built from whole `Item`s is **51,534** -- arm D below, same ruler, same page -- and the whole
+ /// `catalog` action is **45,564,490**. So the cap sits between the lean shape and the full one: **1.57x** above
+ /// what this gate measures, **3.14x** under what the regression costs. It is not a round number picked by hand.
+ ///
+ /// A standalone script written while drafting this reported **11,038** for the same category and page. That
+ /// script is gone; the two differ by 586 bytes and the difference is unread. The cap is set against the number
+ /// this gate prints, because that one comes out of the shipped path and `cargo test` reproduces it.
+ ///
+ /// Arms (2026-12-08, each one run and its output read, `EXIT=101` with its own message): put `source` and the
+ /// whole `entry` in the row -> `the worst page was 51534 bytes (cat 129 page 3), over the 16384-byte cap`; make
+ /// the row carry a pad that grows a byte per call -> `round 1: cat=121 page=0 payload grew 8400 -> 10320 bytes
+ /// across calls in one process`. Paging is `accessory_item_rows`, so the page cap's own arms are the pure gate's
+ /// above, not this one's. A first attempt at the pad arm left the pad out of the row and so did not fire -- that
+ /// is the no-op it was by construction, not a gate without teeth.
+ #[test]
+ #[ignore = "needs a game installation (OK_TEST_GAME_ROOT): the measured payload bound"]
+ fn one_page_of_accessory_items_stays_under_the_measured_bound_across_repeats(){
+  const CAP:usize=16*1024;
+  let root=crate::test_support::game_path("");
+  if !root.join("mods").is_dir(){panic!("this oracle needs a game root with mods/, got {}",root.display());}
+  let dir=std::env::temp_dir().join(format!("ok-accessory-items-{}",std::process::id()));
+  let _=fs::remove_dir_all(&dir);fs::create_dir_all(&dir).unwrap();
+  let mut worst=(0usize,0i32,0usize);let mut totals=0usize;
+  let mut first:std::collections::BTreeMap<(i32,usize),usize>=Default::default();
+  // Four rounds in one process, which is how the panel calls it: round 1 fills the catalogue, 2..4 must cost the
+  // same bytes. A leak would make the later rounds bigger.
+  for round in 0..4 {
+   for (category,_) in ACCESSORY_CATEGORY_IDS {
+    for page in 0..4 {
+     let body=json!({"action":"accessory_items","cache":dir.join("cache"),"category":category,"page":page});
+     let path=dir.join("request.json");fs::write(&path,serde_json::to_vec(&body).unwrap()).unwrap();
+     let report=request(&root,&path).unwrap_or_else(|e|panic!("accessory_items cat={category} page={page}: {e}"));
+     let bytes=serde_json::to_vec(&report).unwrap().len();
+     let rows=report["items"].as_array().map(Vec::len).unwrap_or(0);
+     if round==0 {
+      totals+=report["total"].as_u64().unwrap_or(0) as usize;
+      assert!(rows<=ITEM_PAGE_MAX,"cat={category} page={page} returned {rows} rows");
+      if bytes>worst.0 {worst=(bytes,category,page);}
+      first.insert((category,page),bytes);
+     } else {
+      assert_eq!(first[&(category,page)],bytes,
+       "round {round}: cat={category} page={page} payload grew {} -> {bytes} bytes across calls in one process",
+       first[&(category,page)]);
+     }
+    }
+   }
+  }
+  // Activity: a bound on empty pages is an empty truth. These ten categories really hold items on this machine.
+  assert!(totals>1000,"the ten accessory categories reported only {totals} items in total");
+  assert!(worst.0<=CAP,"the worst page was {} bytes (cat {} page {}), over the {CAP}-byte cap",worst.0,worst.1,worst.2);
+  eprintln!("ACCITEMS worst_page_bytes={} cat={} page={} accessory_items_total={} cap={CAP}",worst.0,worst.1,worst.2,totals);
+  let _=fs::remove_dir_all(&dir);
+ }
+
  /// of writing the item's five fields into the op (`accessory_ops::CHANGE`): only *choosing* the item needs
  /// `catalog()`. The arm that proves this gate has teeth is to move the branch below the `catalog(root,cache)?`
  /// line -- then this empty root makes the request fail instead.

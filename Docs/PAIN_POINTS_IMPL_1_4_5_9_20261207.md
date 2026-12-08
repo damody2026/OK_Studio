@@ -2449,7 +2449,7 @@ category 100..111 的 总数/其中原版：
 | 1 | 装 mod 要开关游戏 | D1 `c91485325`、D2 `76a575a21` | Rust 7 条（`a_held_handle_makes_the_rebuild_fail_and_say_so`、`reindex_finds_a_mod_installed_while_the_process_runs`、`the_rebuilt_rows_keep_the_walk_order`、`the_cli_route_and_the_in_process_route_share_one_body`、`the_refusal_budget_is_per_card_and_says_how_many_it_swallowed`…）＋ UE 3 条（`ModsReindexWords`／`ModsReindexRefusesBeforeItWorks`／`ModsReindexRefusesDuringACardOpen`） | **有**：§D.4a 四道守门、**五条反面臂逐条跑过并读了输出** |
 | 2 | ME 重置贴图不即时 | **未开工**（计画 `1e228cb80` 判「不做，只补一条守门钉住它」） | 无 | 无 |
 | 3 | ME 复制贴上是添加 | **未开工**（我们没有这个动作） | — | — |
-| 4 | 工作室控制饰品 | E1 `a0c481c64`；洩漏修 `8d7e5fd94` ＋ `53d903b4e` | UE 4 条（`AppearanceOpsIsPartOfTheState`／`ReachesEveryOpen`／`SurvivesTheScene`／`IsNamedAtEveryCopy`）＋ §E.4 那道几何平均门槛；Rust `wearing_the_same_outfit_twice_does_not_add_the_same_texture_twice` | **有**（含那条「在满足区内移动」要重做的顺序臂、洩漏的两条臂各守一个失效模式、E2a 的四道各自的臂）。**E2a 已做**（`3079a5ed5`／`a28c4a84f`，四列 ＋ 画面上走过四步）；**E2b 换件已落**（`accessory_change`，三道守门 ＋ 四条反面臂；画面上是 no-op，挑素材那一步＝E2c 另算）；**E3 是有文件的产品决定**（见下） |
+| 4 | 工作室控制饰品 | E1 `a0c481c64`；洩漏修 `8d7e5fd94` ＋ `53d903b4e` | UE 4 条（`AppearanceOpsIsPartOfTheState`／`ReachesEveryOpen`／`SurvivesTheScene`／`IsNamedAtEveryCopy`）＋ §E.4 那道几何平均门槛；Rust `wearing_the_same_outfit_twice_does_not_add_the_same_texture_twice` | **有**（含那条「在满足区内移动」要重做的顺序臂、洩漏的两条臂各守一个失效模式、E2a 的四道各自的臂）。**E2a 已做**（`3079a5ed5`／`a28c4a84f`，四列 ＋ 画面上走过四步）；**E2b 换件已落**（`accessory_change`，三道守门 ＋ 四条反面臂；画面上是 no-op）；**E2c-a 挑素材的 Rust 那一半已落**（`accessory_items`：按分类 ＋ 分页 48 ＋ 精简六栏，两道守门各守一半 ＋ **五条反面臂逐条跑过并读了输出**，量到的一页 10,452 bytes 对完整 `Item` 的 51,534，§L.1）；**E2c-b 面板那一半未做**；**E3 是有文件的产品决定**（见下） |
 | 5 | 碰撞可视化 | B1 `b5cd25e4b`、按谓词命名 `24ea5ac39`、B2 `9aa0c0744`、`ecc0cc05c` | UE `ColliderOverlay`；Rust `collider_rows_match_the_authored_gizmo`、`collider_rows_draw_the_surface_the_solver_collides_against`、`collider_report_counts_follow_the_flags_that_path_actually_reads`、`collider_report_separates_unbound_colliders_from_a_card_without_any`、`m_bound_counts` | **有**（逐条 `EXIT=101` 读过输出） |
 | 6 | 舌头骨 | **不做（排除项，不是待办）** —— 判定与三栏在 §K.1，读数在 §K（`tests.rs::diag_tongue_mesh_bone_weights`：原版头的 `o_tang` 只挂一根骨 `cf_J_MouthCavity`、246/246 顶点权重 1.0 ⇒ 来源没有权重梯度，加链是从零造一个原作没有的东西）。**会翻掉它的那一格：head mod 的 `o_tang` 带不带链，未读** | — | — |
 | 7 | 怀孕＋饰品化衣服 | **未开工**（计画说是一支 `continue`） | — | — |
@@ -2729,3 +2729,63 @@ Rust 那一侧的目录成本仍在（第一次呼叫 7.44 s 冷／1.94 s 暖磁
 - **UE 那一侧解析 43.5 MiB 要多久没有量**（`FJsonSerializer` 的时间与配置）
   ⇒ 「payload 主导成本」这句话今天**只对 Rust 那一侧的序列化成立**；
   面板那一侧是推的，而它正是这一刀要省掉的那一段。
+
+### §L.1　E2c-a 落地（2026-12-08，Rust 那一半）：`accessory_items`，按分类 ＋ 分页 ＋ 精简
+
+**那一刀在哪里**：`appearance.rs` 新增 `ITEM_PAGE_MAX=48`（和既有 `thumbnails` 的 `keys.len()>48`
+同一个分页上限，`appearance.rs:717`）、`fn accessory_item_rows`、以及 `"accessory_items"` 这个 action。
+行的六个栏位**正好是 `accessory_ops::changes` 会从一个 op 读出来的那几个**（`id`／`name`／`guid`／
+`parent`／`hide_hair`），加上 `key` 给 `thumbnails` 用 —— 不是「挑几个看起来够用的」。
+
+**§L 那张表欠的那一列已经补上，而它不是同一个量**：§L 自己写了「落刀之后要用同一把尺重量一次」。
+量到的是 **10,452 bytes**（cat 129 page 3，**整份 report、含这个 action 的外层**），
+而 §L 预测的 **6,076** 是**四个栏位、只算 rows、而且是另一个 (分类, 页)** ⇒ **两个数量的不是同一个量**，
+差额由两个多出来的栏位（`parent`／`hide_hair`）＋ 外层 ＋ 取的是**十个分类 × 四页里最差的那一页**构成。
+
+| 形状 | bytes | 怎么量到的 |
+|---|---|---|
+| 今天的 `catalog` action（整个目录、完整 `Item`） | **45,564,490** | §L，那一份 report 自己 |
+| 一页 48 项、**完整 `Item`** | **51,534** | **反面臂 D**（同一把尺、同一个 cat 129 page 3） |
+| 上限 `CAP` | 16,384 | 比量到的高 **1.57×**、比回归低 **3.14×** |
+| 一页 48 项、**精简**（出货的形状） | **10,452** | 守门自己印的 `ACCITEMS worst_page_bytes=` |
+
+**而有一个数要就地更正**：落刀时注解里写的 **11,038**（同一个 cat 129 page 3）来自一支起草时写的
+临时脚本，**那支脚本已经不在手上**；两者差 **586 bytes**、**差在哪没读**。
+上限钉的是**守门自己印的那个数**，因为它出自出货那条路、而 `cargo test` 重现得出来
+（照「一份已经取回来的输出，通常还能回答下一个问题」的反面：一个取不回来的输出不能当并排的读数）。
+
+**两道守门，各守一半**
+
+| 守门 | 它守什么 | 它按构造守不住什么 |
+|---|---|---|
+| `an_accessory_item_row_carries_only_what_the_op_needs`（纯函数） | 行的**键集合**逐字是那六个、分页真的分页、最后一页短而非空、分类隔离 | **bytes**（没有游戏目录，量不到真语料） |
+| `one_page_of_accessory_items_stays_under_the_measured_bound_across_repeats`（`#[ignore]`，要 `OK_TEST_GAME_ROOT`） | 一页的**实际 bytes** ≤ 16,384，**而且跨四趟呼叫逐字不变** | 键集合（它只看 bytes） |
+
+跨四趟那一半守的是这个专案已经付过一次的那个形状：`posts` 跟着开卡次数长 2→3→4→5
+（照「`wrote=N of M` 这种分母要跨重复读几次」）—— **一次呼叫看不见它**。
+活性：`accessory_items_total=70380`（十个分类 × 四趟），一个空页上的上限是空洞真理。
+
+**五条反面臂，逐条跑过并读了输出（各自 `EXIT=101`、各自的讯息）**
+
+| 臂 | 改什么 | 它印出来的 |
+|---|---|---|
+| A | 行里加 `source` | `the row carries only what the op needs…`，`left` 多了 `"source"` |
+| B | 拿掉 `page_size` 的 `clamp` | `an unbounded page_size is clamped, not honoured`，left 201 right 48 |
+| C | 拿掉 `.skip().take()` | `a page is a page`，left 201 right 48 |
+| D | 行里放 `source` ＋ 整个 `entry` | `the worst page was 51534 bytes (cat 129 page 3), over the 16384-byte cap` |
+| E | 行里带一个每次呼叫长一 byte 的 pad | `round 1: cat=121 page=0 payload grew 8400 -> 10320 bytes across calls in one process` |
+
+**而臂 E 的第一版没有响，而那是对的**：它只写了 `let pad=…`、**没有把 pad 放进行里**
+⇒ 那个扰动按构造到不了输出，**它是一个 no-op，不是一道没有牙的守门**
+（照「一条效果落在量化以下的反面臂不是弱臂，是没有臂」—— 这一次落在零）。
+**而臂 D 的第一版 `EDIT_HITS=0`**：多行的 old 文字少打了一个空格的缩排
+⇒ 工具**大声拒绝**而不是静默什么都没改，而这一次它被读了
+（照「一条没响的反面臂，第一问是我那个编辑真的套上了吗」）。
+
+**这一刀答不了什么**
+- **面板那一半没做**（E2c-b）：UE 那侧的挑素材 UI，连同那条既有的 busy／进度条
+  （读卡器裡任何超过 0.5 秒的 UI 动作都要上进度条）—— 目录第一次呼叫 7.44 s 冷／1.94 s 暖磁碟。
+- **UE 解析 10 KB 对 43.5 MiB 各要多久仍然没有量**：§L 那一句「payload 主导成本」
+  今天**只对 Rust 那一侧的序列化成立**。
+- **`catalog()` 是共用资源那一类的快取，不是逐卡快取**：它的键是**正规化后的游戏根 ＋ 一个档案 watch**，
+  磁碟那一半是那个根的一份 `catalog-v1-<sig>.json` ⇒ 不碰「开卡不做每张卡的快取」那条硬规定。
