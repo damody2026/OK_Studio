@@ -861,3 +861,142 @@ B 线 264-63（`0373b9ebf`）两份资产逐栏并排 ⇒ 套上覆写之後：
   ⇒ **C032／C071 今天开得了**（有人把那个库里缺的模型搬进 E 的基础库），而那不是这一刀做的
   （一张缺基础库模型的卡，不会因为 head override 而变得开得了）
   ⇒ 两笔读数**资产状态不同、不可比**；这一刀的不回归靠的是 **`0 failed` 这个地板**，不是那个差。
+
+## 2026-12-09 我方这一侧的「全域 uniform」枚举 —— 两侧并排的另一半（纯读，不建置、不占 slot）
+
+### 0. 先报命中（派工要的那一步：搜 `SetGlobal`／`ShaderGlobals`／`_LineColorG`，命中就报而不重做）
+
+| 落点 | 已经在帐上的那一句 |
+|---|---|
+| `Docs/ERROR_LOG.md:14026` | 16 个 `Forge*Bindings.inl` 只读 `_LightColor0`、`_WorldSpaceLightPos0` 与**材质的** `_ambientshadowG`；没有 `unity_SH*`、没有 `glstate_lightmodel_ambient`（`ForgeMDK` 是例外）。活性：同一份抽取在 KKUTS 上记到了 `unity_SHAr..SHC` |
+| `Docs/ERROR_LOG.md:8370` | `ApplyLightingScales` 在 MID 上写 `_ambientshadowG`／`unity_AmbientSky`／`unity_SHA*`，而那两支图不读 ⇒ **写了而到不了** |
+| `Docs/ERROR_LOG.md:17182` | `OK_MATERIAL_BINDING_AUDIT` 的 `_ambientshadowG`／`_LightColor0`／`_ShadowColor` 在查找**之後**被覆写 ⇒ 对「哪一个拼法赢」是瞎的 |
+| `Docs/ERROR_LOG.md:17398` | 其餘描边绑 `_LineColorG`，而它是**算出来**的（今天 `KKRuntimeSharedMaterial.cpp:397`） |
+| `Docs/ERROR_LOG.md:9936`／`:9938` | `_ambientshadowG` 的 alpha 在皮肤是 0、其餘是 1 |
+| `Docs/ERROR_LOG.md:14559` | 无阴影画风（`a4f2c5fd1`，有文件）同时把 alpha 设 1、`_ShadowColor` 设白（今天 `:392`） |
+| `Docs/CARD_READER_DEVELOPMENT.md:384-389` | `_linewidthG`／`_LineWidthS` 进 `OKRuntimeOutlineLayout`，`OK_OUTLINE_DUMP=1` 读得回来 |
+| 计划文档 `:17237` | `__OK_ShadowStrength=0.8`、`_ambientshadowG.a=0.218`、KKUTS forward 的 uniform 表裡**没有** `_ShadowColor` |
+
+⇒ 这一则不重复以上任何一笔；下面是那张完整的表。
+
+### 1. 第一个结构性读数 —— 它决定第④欄能答什麼
+
+**`KKUTSBindings.inl` 按构造分不开「全域」与「材质」**：Unity 把没有具名 cbuffer 的全域**一起折进 cb0**。
+141 列 uniform 的分布是 **cb0 125／cb1 1／cb2 9／cb3 1／cb4 1／cb5 4**，而
+`_LightColor0`（cb0 off=32）、`_linewidthG`（856）、`_ambientshadowG`（864）、`_LineColorG`（896）、
+`_GI_Intensity`（1672）**全部在 cb0**，和材质属性混在一起；只有 cb1..cb5 那 16 列是 Unity 自己的
+per-view／per-draw 区块（`_WorldSpaceCameraPos`／`_WorldSpaceLightPos0`＋7 个 SH＋
+`unity_OcclusionMaskSelector`／`unity_ObjectToWorld`／`unity_MatrixV`／4 个 `unity_ProbeVolume*`）。
+
+⇒ **第④欄答的是「宣告了」，不是「宣告成全域」** —— 那个分界住在 **setter 那一侧**（B 线那一半），
+**不可以从 cb 索引推**。照「一个索引的数值也是一个要读宣告的东西」。
+（顺带：`_RampGx` 在这张表裡是**贴图槽**（`:171` slot 24、sampler `-1` ＝借槽），不是 uniform 列；
+uniform 列裡有的是 `_RampGx_ST`（`:97`）。所以下面「absent」那一欄的 `_RampGx` 与帐上
+`:171` 那一笔不矛盾 —— 两者说的是两种列。）
+
+### 2. 我方这一侧：全域怎麼进到 KKUTS（整条包装链，逐跳）
+
+消费端只有一处：`OKPrepareRuntimeSharedMaterialBinding`（`KKRuntimeSharedMaterial.cpp:313`）的
+uniform 回圈（`:375-406`）。全域有**三条**互不相同的通道，而它们的优先序是写死的（後面的赢）：
+
+| 通道 | 落点 | 范围 | 读卡器那条路上有什麼 |
+|---|---|---|---|
+| (A) 按名字写死的赋值 | `:381-400`，14 处 | 逐名、所有家族共用 | **生效**（见下表） |
+| (B) `Scene.Uniforms`（`TMap<FName,FLinearColor>`） | `:401`（只对 `unity_*`）、`:376`（probe 矩阵列）、`:431`（SHB/SHC，且要 `UsesVertexAmbient`） | 只有 `unity_` 前缀 | 只有 `unity_SHAr/g/b` 三个 |
+| (C) `Scene.Globals`（`TMap<FName,FLinearColor>`，`:403`，`Convert(…,U.Gamma)`） | 宿主的 `Shader.SetGlobal*` 对应物 | 任意名字 | **空的** |
+
+(C) 空是**读到的**，不是推的：`FKKRuntimeMaterialScene::Globals` 的 doc 逐字写着
+「Empty for cards.」（`KKRuntimeSharedMaterial.h:9-11`），而全树写 `Actor->StudioShaderGlobals` 的
+**只有两处、都在 `Plugins/OKStudio`**（`OKSceneActor.cpp:541`／`:3060`）；读卡器那一行
+（`KKPreviewRuntimeMaterials.inl:189`）把它原样接进 `Scene.Globals`，所以读卡器开卡时它是空 map。
+⇒ **`FOKScenePost::ShaderGlobals()`（`OKSceneDocument.cpp:2383-2391`）在读卡器这条路上按构造不生效**，
+它的四条公式（`_ambientshadowG` ＝ `(AmbientShadow.rgb, 1−AmbientShadowG)`、
+`_LineColorG` ＝ `(.5,.5,.5,1−LineColorG)`、`_linewidthG` ＝ `(LineWidthG,0,0,0)`、
+`_KanoVerShift` ＝ `ShaderType==0?0:1`）只在 OK Studio 那一侧产生值 —— 列在这裡是为了把那一欄填满，
+**而 D1 的那 12 张不走它**。
+
+逐 uniform 的四欄（① 绑定表的拼法／② 谁写的／③ 值怎麼来的／④ KKUTS 宣告不宣告）：
+
+| ① 名字 | ② 写入者（整条链） | ③ 值怎麼来的 | ④ KKUTS 宣告 |
+|---|---|---|---|
+| `_LightColor0` | `:381` `V=Scene.Light` ← 预设 `FLinearColor::White`（`KKRuntimeSharedMaterial.h:8`）；读卡器那条路**没有任何一处写它**（全树 `.Light=` 只有 `OKSceneActor.cpp:1002`，Studio） | 常数（白） | **宣告** cb0 off=32 |
+| `_WorldSpaceLightPos0` | `:382` ← `Scene.LightDirectionUnity`，预设 `(0, .6427876, .7660446)`（同上，40°）；读卡器不覆写 | 常数（**算式**：`−Forward·cos40 + Up·sin40` 的 Unity 对应值，帐上 264-15 已读回世界空间） | **宣告** cb2 off=0 |
+| `_ambientshadowG` | `:388` ← `Scene.Ambient`，**由 `OKApplyCharacterMakerLighting`（`KKRuntimeDisplayProfile.cpp:18`）写成 `(0.019, 0.027, 0.039, 0)`**；呼叫链：`KKPreviewRuntimeMaterials.inl:189` 与 `KKPreviewActor.cpp:6930`（後者 `bStudioCompare` 时跳过） | rgb 常数（捏人 trilight，`ChaShader.ChangeAmbientShaodwColor`）；**alpha 是算出来的**：`StudioShadowGlobals?_ShadowDepth:1−_ShadowDepth`，而 `OKApplyCharacterMakerLighting` 把 `StudioShadowGlobals=false`（`:20`）⇒ 取 `1−_ShadowDepth`；再被 `!EnableShadows ⇒ A=1` 覆盖（非 KoikanoSkin） | **宣告** cb0 off=864 |
+| `_linewidthG` | `:396` | 读卡（`P.Values["_LineWidth"]`） | **宣告** cb0 off=856（dim 1） |
+| `_LineColorG` | `:397` | **算出来**：`(.5,.5,.5,1−_LineDepth)`，`_LineDepth` 读卡 | **宣告** cb0 off=896 |
+| `unity_SHAr`／`SHAg`／`SHAb` | `:401`（`unity_` ⇒ 查 `Scene.Uniforms`）← `KKRuntimeDisplayProfile.cpp:27-29`，**无条件**写 | 常数表（9+9+3 个字面量，`:23-25`）＋**算式** `Pack(C)=(C[3],C[1],C[2],C[0]−C[6])`；来源注解指 `Saved/ShaderDxbc/runtime_maker_lighting.txt`（**那个档三棵树都不存在**，帐上已记） | **宣告** cb2 off=608/624/640 |
+| `unity_OcclusionMaskSelector` | `:399` | 常数 `(1,0,0,0)` | **宣告** cb2 off=720 |
+| `unity_AmbientSky` | `:400` ← `Scene.Ambient` | 同 `_ambientshadowG` 的 rgb | **absent** ⇒ 这条路在 KKUTS 上是 no-op |
+| `unity_WorldTransformParams` | `:400` | 常数 `(0,0,0,1)` | **absent** |
+| `unity_SpecCube0_HDR`／`SpecCube1_HDR` | `:400` | 常数 `(1,1,0,1)` | **absent** |
+| `_ShadowColor` | `:391`（读卡值，非 KoikanoSkin）＋`:392`（`!EnableShadows ⇒ 白`） | 读卡／常数白 | **absent**（帐上 `:17237` 已记） |
+| `_KanoVerShift` | `:398` | 读卡（`_VerticalShift`） | **absent** |
+| `__OK_OutlineWidth`／`__OK_OutlineSkinWidth` | `:394`／`:395` | 读卡＋**算式**（`_LineWidth × _LineWidthS × _OutlineAdjust/3`） | **absent**（它们是**我们自己**加的描边参数，走 `OKRuntimeOutlineLayout`） |
+| `__OK_ShadowStrength` | **不经这条路**：`KKPreviewActor.cpp:12674` 直接 `SetScalarParameterValue` 到 MID | 设定（`ToonShadowStrength`，预设 0）× `bCharacterDisplayShadows` | **absent**（我们自己的图参数，不是 Unity 全域） |
+| `unity_ProbeVolumeParams`／`SizeInv`／`Min` | `:401`（`Scene.Uniforms`，读卡器**没有**加）⇒ 取 layout 预设 | 预设 | **宣告** cb5 |
+| `unity_ProbeVolumeWorldToObject` | `:376` 特例（逐列 `_Row%d`，`Scene.Uniforms` 没有 ⇒ 单位矩阵） | 单位矩阵 | **宣告** cb5 off=16（Rows=4） |
+| `unity_ObjectToWorld`／`unity_MatrixV` | **跳过**（`Automatic(U)`：`Rows!=0`，`:93`／`:377`）⇒ 由材质图自己从 UE 的 view 取 | 引擎 | **宣告** cb3／cb4（Rows=4） |
+| `_WorldSpaceCameraPos` | **跳过**（`Automatic` 具名，`:93`） | 引擎 | **宣告** cb1 off=64 |
+| `unity_SHBr`／`SHBg`／`SHBb`／`SHC` | **两条路都不给值**：① `:401`（`unity_` ⇒ 查 `Scene.Uniforms`）查不到 —— `OKApplyCharacterMakerLighting` **只写 SHA 三个**（`KKRuntimeDisplayProfile.cpp:27-29`，注解逐字「main_skin has no SHB/SHC」）；② `:431` 那条另外的补写对 KKUTS **按构造不跑** —— `OKRuntimeSharedMaterialUsesVertexAmbient`（`KKRuntimeVertexAmbient.cpp:20-27`）只含 Koikano 那一族（13、17–22、24、25、27–34），**而 KKUTS=63** | 取 layout 预设 **0** | **宣告** cb2 off=656/672/688/704 ⇒ **这就是缺口** |
+
+### 3. 三个分母
+
+- **我方送出的全域（KKUTS 这一支实际会落值的）＝ 12**：
+  `_LightColor0`、`_WorldSpaceLightPos0`、`_ambientshadowG`、`_linewidthG`、`_LineColorG`、
+  `unity_SHAr/g/b`、`unity_OcclusionMaskSelector`、`unity_ProbeVolume{Params,SizeInv,Min}`（取预设）。
+  另有 **3** 由材质图自取（`unity_ObjectToWorld`、`unity_MatrixV`、`_WorldSpaceCameraPos`）、
+  **1** 取单位矩阵（`unity_ProbeVolumeWorldToObject`）。
+  而我方按名字写死、**而 KKUTS 不宣告**的有 **8** 个（`unity_AmbientSky`、`unity_WorldTransformParams`、
+  `unity_SpecCube0_HDR`、`unity_SpecCube1_HDR`、`_ShadowColor`、`_KanoVerShift`、
+  `__OK_OutlineWidth`、`__OK_OutlineSkinWidth`）⇒ 在这一支上**按构造是 no-op**（它们是别的家族的）。
+- **KKUTS 宣告的全域族 ＝ 20**（逐个列出，依 cb／offset）：
+  cb0 `_LightColor0`(32)、`_linewidthG`(856)、`_ambientshadowG`(864)、`_LineColorG`(896)；
+  cb1 `_WorldSpaceCameraPos`(64)；
+  cb2 `_WorldSpaceLightPos0`(0)、`unity_SHAr`(608)、`unity_SHAg`(624)、`unity_SHAb`(640)、
+  `unity_SHBr`(656)、`unity_SHBg`(672)、`unity_SHBb`(688)、`unity_SHC`(704)、
+  `unity_OcclusionMaskSelector`(720)；cb3 `unity_ObjectToWorld`(0)；cb4 `unity_MatrixV`(144)；
+  cb5 `unity_ProbeVolumeParams`(0)、`unity_ProbeVolumeWorldToObject`(16)、
+  `unity_ProbeVolumeSizeInv`(80)、`unity_ProbeVolumeMin`(96)。
+  （筛法：`unity_`／`glstate_` 前缀、`_WorldSpace*`、`_LightColor0`，加帐上已具名的 Koikatsu `*G`
+  三个；**`_FaceShadowG`／`_FaceNormalG` 不算** —— 它们是卡片的 `_FaceShadow`／`_FaceNormal`
+  在 `:365` 被改名过去的材质值，照「一个名字的切法本身就是一个未经量测的假设」。）
+- **它宣告而我方没送 ＝ 4**：`unity_SHBr`、`unity_SHBg`、`unity_SHBb`、`unity_SHC`
+  （取 layout 预设，而那是 0）。**那一欄就是缺口**，而它**按构造**如此、不是一次组态意外：
+  那张 SH 表是**为 `main_skin` 写的**（它只有 L0/L1），而 **KKUTS 比它多宣告这四列**
+  ⇒ 照「一个成分的来源是为另一个家族写的」，这个缺口跟着「读卡器的捏人光只有一份」那一列走。
+  ⇒ 形状上它合 D1（L2 带是低频、近乎均匀），而**方向不登记**：这一则是纯读，
+  原作那一侧那四个的值是多少**由 B 线的 `Shader.SetGlobal*` 枚举答**，没有它这四个只能写成
+  「我方是 0，而对面是多少未读」。而帐上 `:14026` 的 `Forge*` 不读 SH 是**另一个家族**，
+  对 KKUTS 什麼都没说。
+
+### 4. 大小写政策（两种比法，两个问题，两个都记）
+
+- **我方的全域通道是 `TMap<FName,FLinearColor>`**（`Scene.Globals`／`Scene.Uniforms`，
+  `KKRuntimeSharedMaterial.h:8-11`）⇒ `FName` 查找**不分大小写** ⇒ 一个全域不管用什麼拼法送，
+  只要字母相同就绑得上那一列。这一句描述的是**我方实际送了什麼**。
+- **原作那一侧 shader 的读是分大小写的** ⇒ 「那支程式会不会读到它」要用分大小写比。
+- 而**材质值那条路和全域这条路政策相反**：`Values` 是刻意**分大小写**的
+  （`:319-320` 的 `FCaseSensitiveKeys`，注解写明它是为了挡 `_shadowcolor`），
+  **而它的上游 `FJsonObject::Values` 不分大小写、会摺叠**（`:325-328` 的注解逐字写着这一层，
+  并有 `OK_MATERIAL_KEY_FOLD` 量它、缺计数印 `?` 不印 0）。
+  ⇒ 照「一个值要经过两个容器，而两个容器的大小写政策相反」：**全域走 `FName`（不分），
+  材质走 JSON（不分）→`Values`（分）**，两条路不可混谈。
+- **可疑列的分母：这张表自己的 141 个名字里，只差大小写的配对 ＝ 0**
+  （活性：同一支腳本从同一个档解出 141 列 ⇒ 那个 0 是量到的）。
+  ⇒ 全域这一欄**没有**「两个拼法撞在一起」的列；而**两侧**的配对数要等 B 线那张表才算得出来。
+
+### 5. 活性与范围
+
+- 每一个「absent」旁边的非零总数：**同一支腳本从 `KKUTSBindings.inl` 解出 141 列 uniform**
+  （cb0 125／cb1 1／cb2 9／cb3 1／cb4 1／cb5 4，矩阵列 3），
+  而 `_RampG`／`_RampGx`／`__OK_ShadowStrength`／`_ShadowColor`／`unity_AmbientSky`／
+  `unity_WorldTransformParams`／`unity_SpecCube0_HDR`／`glstate_lightmodel_ambient`／
+  `_LineWidthS`／`_KanoVerShift`／`_Time` 一个都不在那 141 裡
+  ⇒ 那几个 absent 是量到的，不是「我掃的范围不对」。
+- 这个档在树上有三份（`Plugins/KKRuntimePose/.../SharedShaders/` 这一份是被建置的，
+  另两份在 `Saved/Crowd/RuntimeMaterialBakeHost/` 与 `Saved/Interaction/FreeTalk01Host/` 底下）
+  —— 上面的数字取自**被建置的那一份**。照「逐指令比要比实际被跑的那一份」：
+  读卡器实际载入的是 `StreetDisplay27/M_KKUTS.uasset` 的 Custom 节点，而**它和 `.inl` 差 30 行**
+  （帐上已记，28 行取样器改名）⇒ 本则只主张 `.inl` 的宣告，不主张那个资产的。
+- **范围**：只读。没有改任何档、没有建置、没有占 slot、没有跑游戏。
+  不含来源那一侧的 `Shader.SetGlobal*` 枚举（**B 线**），也不含那 4 个 SH 缺口的方向。
