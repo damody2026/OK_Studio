@@ -18827,3 +18827,31 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - 参考：keywords 有 `_OUTLINE_ON`。
 - 我方：KKUTS 脸（shader_kind 5）不看 keyword、一律画描边 pass（`KKRuntimeMaterial.cpp:238-248`），只有 `_OutlineAdjust<=0` 或 `line_width<=0` 才关 ⇒ 两侧都画。
 - 描边是外扩的背面壳，主要落在剪影边缘与五官的折线；是否画进内部（鼻、下巴的折线）未量，记成「两侧都有，内部份额未判」。
+
+### 帐本 一之二百六十四之二十六（登记）：脸 `_NormalMap` 给 srgb=1 的差分臂；同一趟先做 body 那一读（R3，已量）
+
+**body 那一读**（R3；量在登记之前，因为它不是这一臂的预测，是决定这一臂的范围）
+- 量法：临时 ignored 测试在 ABI 取 `o_body_a` 的 `normal_map` 与 `_NormalMapForMatCap`（F 树，game `F:/Koikatsu/Koikatsu1/Koikatu`，测试已 `git checkout HEAD` 拿回），和参考 `FaceDMRefU1208/Card<NN>.tex0_{NormalMap,NormalMapForMatCap}.png` 在**取样值**上比：参考取样＝`decode(stored)`（Blit 进 sRGB RT），我们取样＝stored（audit 读回 `srgb=0`，runtime 纪录 `_NormalMapForMatCap [1,0,0,0,0]`）。
+- 按杂凑去重后三对：c01/02/04/05/11 同一张（我们 fnv `9b87abe9…`、2048²）、c10（4096²）、c12（2048²，无 ForMatCap，两侧都无）。
+- **位元不同、取样值相同**：三对的字节都不相同（pixfnv 不等），而逐像素取样差 mean|d| G 0.0006／0.0009／0.0011、max 0.0020（＝一阶量化）。分母：每对全部像素（4,194,304／16,777,216／4,194,304）。
+- 对照（同一份我们的字节若当 srgb=1 取样）：G 的 mean|d| 0.169／0.283／0.277 ⇒ 这把尺分得开两种表示。
+- ⇒ **body 的字节已经是线性化过的，按 srgb=0 取样是对的**。R3 那一支（「body 字节也是作者的 sRGB 字节 ⇒ 同一缺陷也在 body 上」）**不成立**；「良性」那一笔的结论成立，**理由换成这一筆**：不是巧合相消，是 body 那条路先解了码。
+- 由此多一件读数，不在这一刀里：**同一种槽（KKUTS 的 `_NormalMap`）两个部件走两种表示** —— body 送线性化的字节＋srgb=0，脸送作者的 sRGB 字节＋srgb=0（264 之二十五）。脸那一条是哪一层少解了码、body 那一条在哪一层解的，没读；裁决给的修法（脸加 srgb=1 的 runtime 纪录）与之不冲突，记成一列。
+
+**差分臂**（只动这一个槽）
+- 临时开关 `OK_ARM_FACENM_SRGB=1`：`KKRuntimeMaterial.cpp` 的 `Add` 里，`part=cf_O_face` 且 `property=_NormalMap` 时 `S.SRGB=true`，其余一律不动；不进主树，拍完拿回并重建。
+- 基底：HEAD（含 39f06105b 那一刀）＋关 LUT（`OK_NO_LUT=1`、`--bg-hi 170`）＋阴影开＋key light 0.8＋环境阴影 Studio（临时 `OK_ARM_AMBSHADOW=studio`，同 264 之十八）＋ audit（`OK_MATERIAL_BINDING_AUDIT=1`）。
+- 两臂 N0（今天）／N1（srgb=1），每臂两次启动（a/b），7 张卡，head 视角，取景守门＋尺寸守门。合成的对照，不对应产品画面；产品预设不动，每批后验 `DefaultGame.ini` hash＋`git diff --quiet`。
+- 两臂钉在同一个位移（r5 align，`R5_Before1` 对参考，每卡一次）。
+
+**活性与控制**（先于读数判）
+- 臂的活性：N1 的 audit 要有 `part=cf_O_face property=_NormalMap srgb=1`，N0 要是 `srgb=0`；同趟 body `_NormalMap` 两臂都要是 `srgb=0`（范围只到脸）。对不上整趟作废。
+- 负控：c12 脸没有 `_NormalMap`（264 之二十五）⇒ 它的 Δ 必须落在自己的底内；不在 ⇒ 开关作用过宽，整趟作废。
+- 底：同臂两次启动之差（每卡每臂各一个，取大者）。
+
+**判**（量的是内部格 hp，钉住位移；整格／过渡带／带外照列，不判）
+- Δ ＝ N1 均值 − N0 均值（负 ＝ 离参考变近）。
+- |Δ| ≤ 底，或 |Δ| 小于该卡 264 之二十四内部误差棒的较大一侧（c01 0.53、c02 0.57、c04 0.43、c05 0.73、c10 0.56、c11 0.63）⇒ 那张卡**未判**，不写「没效果」。误差棒量在 `LT_G0_0a`（`_1st` 0.75，那一刀之前）；这一趟基底已含那一刀，误差棒照用，这个差别写明。
+- **变近** ⇒ 内部那一格第一个具名成因（只说这一格的一部分，量级照列）。
+- **变远 ⇒ 不回退**：输入表示法错是确定的（我们的位元＝作者的 sRGB 位元，按线性取样，264 之二十五），忠实性成立。**第一候选是它在补偿 `_MainTex` 那个偏亮**（更斜的法线压暗受光区，正好抵掉我们 `_MainTex` G/B 偏高 +0.04～0.09 的那一部分）。这一支只登记候选，不配机制；要分开它得等 ② 的成因。
+- 卡与卡方向不一 ⇒ 照卡列，不合成一句。
