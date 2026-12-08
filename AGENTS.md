@@ -3218,6 +3218,20 @@
   ⇒ 和「一個背景工作的 exit 0 配空輸出」同族，**而這一次連輸出都不是空的**：它印了一個綠的結束碼
   ⇒ 做法：**每一條具名守門要印 `passed=N`，而 `N==0` 必須是 FAILED**
   （filter 打錯字、測試被 `#[ignore]`、檔名改過，三種都長成這個樣子）。
+  ⇒ **而它可以是永久的：一個只含 `#[ignore]` 測試的模組，它的 filter 永遠回一個 0 passed 的綠**
+  （2026-12-08：對改到的三個模組各跑一趟 debug ——
+  `catalog_textures::` **10 passed**、`clothes_texture::` **5 passed**、
+  而 **`head_body::` `EXIT=0` 而 0 passed / 1 ignored**（那個模組唯一的測試是 `#[ignore]` 的 game oracle）
+  ⇒ **「我對改到的模組跑過 debug 了」按構造不涵蓋它**，那個綠不算；
+  帶 `OK_TEST_GAME_ROOT` 補跑才是 `head_body::runtime_texture_catalog_wrap_matches_native` **1 passed、112.64s**）
+  ⇒ 和前一句的差別是**週期**：打錯字那一種下一次改對就好，
+  **這一種每一次都綠，而它綠的理由是那個模組沒有一條跑得起來的測試。**
+  ⇒ 做法：**報「我對改到的模組跑了測試」時逐模組印 `passed=N`**，而 `N==0` 一律寫成**未涵蓋**；
+  接著問一句「這個模組是不是只有 `#[ignore]`」—— 是 ⇒ 那一趟要帶它需要的環境
+  （這個專案是 `OK_TEST_GAME_ROOT`），**而那條路上的遊戲根是逐機器的**：
+  同日量到 `D:\KoikatuSunshine` 與 `D:\XKoikatuSunshine` **兩個都不存在**，
+  真正的是 **`D:\KoikatuSunshinezz`** —— 而版控的 `Config/DefaultGame.ini` 還寫著一個不存在的路徑，
+  照「遊戲根目錄是本機設定」**不要為自己的機器去改那一行**。
   **而儀器的落點決定分母 —— 落錯一層時，「0 個反例」看起來就是完整的答案**
   （同日：⑤ 的第一個儀器落在 `push::push_meshes`，93 列裡**沒有 body、沒有 head**（它們不經那條路）
   ⇒ 三種非頭髮角色漏掉兩種，而那正是被測述詞要判的那幾類；
