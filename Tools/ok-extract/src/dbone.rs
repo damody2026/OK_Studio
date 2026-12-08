@@ -2679,6 +2679,46 @@ mod collider_frame_tests {
         eprintln!("OK bottom group legs=6/0 counts=7/1 consumers={asks} literal=1 test_mods_dropped={dropped} code_bytes={}",code.len());
     }
 
+    /// Positive control for the flags column. The 101-card read came out `installed/breast/floor/skirt` all
+    /// true on every card, and the first suspicion for a column that is one value throughout is the column's
+    /// reading, not the data: `Settings::load` hard-codes `installed = true` on its project-config branch
+    /// (`game_colliders.rs:38`, with its own documented reason) and `parse` defaults all three to true
+    /// (`:48`). So this shows the column moves: an installation without the plugin reads all-false, and one
+    /// whose config turns two off reads those two off. It also pins what that read did **not** exercise --
+    /// `resolve` consults the card's overrides only on the Studio branch, so with `studio == false` the
+    /// card's values cannot have influenced a single one of those 101 lines.
+    #[test]
+    fn the_collider_flags_column_moves_with_both_of_its_inputs() {
+        let base=std::env::temp_dir().join(format!("ok_collider_flags_{}",std::process::id()));
+        let _=std::fs::remove_dir_all(&base);
+        let off=base.join("off");std::fs::create_dir_all(off.join("BepInEx/plugins")).unwrap();
+        let on=base.join("on");std::fs::create_dir_all(on.join("BepInEx/plugins")).unwrap();
+        std::fs::create_dir_all(on.join("BepInEx/config")).unwrap();
+        std::fs::write(on.join("BepInEx/plugins/KKS_Colliders.dll"),b"").unwrap();
+        std::fs::write(on.join("BepInEx/config/com.deathweasel.bepinex.colliders.cfg"),
+            "[Config]\nBreast Colliders = false\nFloor Collider = true\nSkirt Colliders = false\n").unwrap();
+        let every=game_colliders::CardOverrides{breast:Some(true),floor:Some(true),skirt:Some(true)};
+        let settings_off=game_colliders::Settings::load(&off);
+        let settings_on=game_colliders::Settings::load(&on);
+        // No plugin: all-false, and the card's overrides cannot put any of it back.
+        for studio in [false,true] {
+            assert_eq!(settings_off.resolve(studio,every),game_colliders::Flags::default(),
+                "an installation without the plugin must read all-false, card overrides and all (studio={studio})");
+        }
+        // Plugin plus a config that turns two off: those two are off, the third is not.
+        assert_eq!(settings_on.resolve(false,Default::default()),
+            game_colliders::Flags{installed:true,breast:false,floor:true,skirt:false},
+            "the config's own values must reach the flags");
+        // And what the 101-card read did not touch: off the Studio branch the card is not consulted.
+        assert_eq!(settings_on.resolve(false,every),settings_on.resolve(false,Default::default()),
+            "`studio == false` ignores the card's overrides, so those 101 lines say nothing about them");
+        assert_ne!(settings_on.resolve(true,every),settings_on.resolve(true,Default::default()),
+            "on the Studio branch they do matter -- otherwise this control would be empty");
+        let _=std::fs::remove_dir_all(&base);
+        eprintln!("OK collider flags control off={:?} on={:?}",
+            settings_off.resolve(false,every),settings_on.resolve(false,Default::default()));
+    }
+
     /// Diagnostic (no assertions beyond its own activity): the four groups on real OK cards, which the
     /// synthetic-skeleton gates cannot answer — they say "this query answers correctly for a given skeleton
     /// and flags", not "are these numbers sensible on a real card". Opens from the OK base library with no
@@ -2694,11 +2734,16 @@ mod collider_frame_tests {
             .filter(|p|p.extension().is_some_and(|e|e.eq_ignore_ascii_case("png"))).collect();
         cards.sort();
         let limit=std::env::var("OK_COLLIDER_CARDS").ok().and_then(|v|v.parse().ok()).unwrap_or(usize::MAX);
+        let only=std::env::var("OK_COLLIDER_ONLY").unwrap_or_default();
+        let only:Vec<&str>=only.split(',').filter(|s|!s.is_empty()).collect();
+        eprintln!("FALLBACK installation={:?} project_cfg_exists={}",crate::gamefs::fallback_installation(),
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Config/KKS_Colliders.cfg").is_file());
         let (mut read,mut failed,mut zero_native,mut nonfinite,mut zero_radius)=(0,0,0,0,0);
         let mut bones=std::collections::BTreeMap::new();
         let mut shapes=(0,0);
         for card in cards.iter().take(limit) {
             let name=card.file_stem().unwrap().to_string_lossy().to_string();
+            if !only.is_empty()&&!only.contains(&name.as_str()) {continue;}
             // The base library *is* the game root on the portable path (`session::open_unconfigured` ->
             // `oklib::ensure_library`); "X:/NoGame" takes the original-card path and is refused for no abdata.
             let mut s=match crate::session::open(&lib,Some(card),0) {
@@ -2712,10 +2757,19 @@ mod collider_frame_tests {
                 .filter(|w|!w.a.iter().chain(&w.b).all(|v|v.is_finite())).collect();
             let zero_rows:Vec<_>=r.colliders.iter().filter(|w|w.draw_radius==0.0).collect();
             nonfinite+=bad_rows.len();zero_radius+=zero_rows.len();
+            let skel=s.body_skel.as_ref();
             for w in bad_rows.iter().chain(zero_rows.iter()) {
-                eprintln!("SUSPECT {name} {}/{} r={} scale_z={} draw={} h={} finite={} a={:?}",
+                let colz=vlen([w.world[0][2],w.world[1][2],w.world[2][2]]);
+                let own=skel.and_then(|sk|sk.tfs.get(&w.transform)).map(|t|t.scale);
+                let mut chain=String::new();let mut id=Some(w.transform);let mut hops=0;
+                while let (Some(cur),Some(sk))=(id,skel) {
+                    let Some(tf)=sk.tfs.get(&cur) else {break;};
+                    chain.push_str(&format!("{}{:?} ",tf.name,tf.scale));
+                    id=tf.parent;hops+=1;if hops>12 {break;}
+                }
+                eprintln!("SUSPECT {name} {}/{} r={} scale_z={} colz={colz} draw={} h={} finite={} own_scale={own:?} chain={chain}",
                     w.group,w.bone,w.radius,w.scale_z,w.draw_radius,w.height,
-                    w.a.iter().chain(&w.b).all(|v|v.is_finite()),w.a);
+                    w.a.iter().chain(&w.b).all(|v|v.is_finite()));
             }
             let bad=bad_rows.len()+zero_rows.len();
             if r.counts.native==0 {zero_native+=1;}

@@ -854,3 +854,96 @@ spheres=808 capsules=3131 distinct_native_bones=24      （耗时 996 s）
 **而我那条合成骨架守门里的 `draw_radius > 0` 只对那个 fixture 成立**（它的半径与 scale 都非 0），
 真卡上不成立 ⇒ 注解已写明，不要把它读成「每一颗的 draw_radius 都 > 0」这条不变式。
 **B2 要知道的**：叠加层会被要求画半径 0 的胶囊，**不能当成坏资料丢掉**（101 张每张一颗）。
+
+### I.7 那两读做完了：旗标那一栏会动，而 `scale_z == 0` 是忠实的（2026-12-08）
+
+#### I.7.1 旗标全 true —— 正控用**读**答，不是用样本答
+
+那一栏在 101 张上同一个值 ⇒ 第一嫌疑是**那一栏的读法**。而「找一张那个旗标应该为 false 的卡」
+**按构造找不到样本**：`resolve`（`game_colliders.rs:66-76`）只有 **Studio 那一支**才看卡片的
+overrides，而那一趟 `anim_clip` 是空的 ⇒ `clip_expression_bone_mode` 回 false
+⇒ **卡片的 overrides 一条都没被问过**。所以正控换成「**那一栏跟着它每一个真正的输入动**」：
+
+```
+OK collider flags control
+  off = Flags{installed:false, breast:false, floor:false, skirt:false}   有 BepInEx、没有外挂
+  on  = Flags{installed:true,  breast:false, floor:true,  skirt:false}   有外挂 ＋ cfg 关掉两个
+```
+守门 `the_collider_flags_column_moves_with_both_of_its_inputs`，而它的**非空性**是最后那两句：
+`studio=false` 必须忽略卡片、`studio=true` 必须不忽略 —— 少了后者，这个正控自己是空的。
+
+而那 101 行的值**读出来是哪里来的**：`Settings::load`（`:34-41`）三支 —— ①root 底下有 `BepInEx/`
+⇒ 读那个安装；②`gamefs::fallback_installation()`；③否则 `project_config()`，**那一支把
+`installed` 写死成 `true`**（`:38`，注解写了理由）。而 `parse` 的预设本来就是三个全 true（`:48`）。
+实测那一趟印 `FALLBACK installation=None project_cfg_exists=true`
+⇒ 走的是第③支，值来自**进版控的 `Config/KKS_Colliders.cfg`**（三个明写 true、`Default Studio Settings = Off`）。
+
+⇒ **B2 的图例不可以说「这张卡的旗标」，要说「这份安装的设定」。**
+而「卡片的 overrides 在非 Studio 的路上从来没被问过」自己一列：那是按构造的，不是缺陷，
+而它让「卡片能不能关掉某一类碰撞」在读卡器里**按构造不可达** —— 授权如此还是我们漏了，**未读**。
+
+#### I.7.2 `scale_z == 0`：**不是**投影抵销，而且原作也是 0 ⇒ 忠实，那一列关掉
+
+先更正一句：那 13 行量到的是 **`colz = 0`**（world 矩阵 z 栏的长度），**不只是 `scale_z = 0`**
+⇒ **不是「投影抵销」那一种**（我上一则把那两支并列写在实测回来之前，容易被读成结论）。
+那颗骨自己的 `Tf.scale` 里就有一个字面的 0，父链一路上去全是 1：
+
+```
+C004/C005 cf_hit_siri_L/R   own=[0.994,0.994,0.0]    C016 cf_hit_berry  own=[0.0,0.589,0.0]
+C016      cf_hit_waist_L    own=[0.0,0.760,0.0]      C016 cf_hit_siri_*  own=[0.530,0.530,0.0]
+C031      cf_hit_head       own=[1.2,0.0,0.0]        C069 cf_hit_siri_*  own=[1.071,1.071,0.0]
+C095      cf_hit_bust02_L/R own=[0.744,0.744,0.0]
+```
+
+**那个 0 是卡片授权的，不是我们补的。** 我原本的候选是 `abmx.rs:65-73` 的 `arr3`
+（每一个缺少的分量回 `0.0`，而 `scale` 的中性值是 1；键缺席时 `:107` 才回 `[1,1,1]`）
+⇒ 阵列比 3 短就会把轴归零。读 C031 的原始 `boneData`：
+
+```
+ABMDUMP entry=["cf_hit_head", [[ [F32(1.0),F32(0.0),F32(0.0)], 1.0, [0,0,0], [0,0,0] ]], 1]
+ABMDUMP printed=1 of 31 filter=Some("cf_hit_head")
+```
+**那个阵列是满的三个元素**，零是字面写在卡里的 ⇒ **`arr3` 那个候选在这一笔上死**。
+它仍然是一条**独立的潜伏**（短阵列会把轴归零），但**没有已知实例、分母未量**。
+
+而来源那一侧（原本标「未读」的那一腿）读完了，三处：
+- `KKABMX.Core/BoneModifier.cs:187`：`localScale = new Vector3(base.x*mod.x, base.y*mod.y, base.z*mod.z)`
+  —— **逐分量相乘，没有「0 当成未设定」那种处理**；
+- `BoneModifierData.cs:91-93 IsEmpty()` 要三个都 ==1 才算空、`:63-70 HasScale()` 对 `[1,0,0]` 回 true
+  ⇒ `CanApply`（`BoneModifier.cs:412-421`）放行 ⇒ 那一笔**真的会被套上**；
+- `Assembly-CSharp/DynamicBoneCollider.cs:37`：
+  `float num = m_Radius * Mathf.Abs(transform.lossyScale.z);  num2 = (m_Height - m_Radius) * 0.5f;`
+  —— **我们的 `reach`／`half` 就是它逐字的形状**。
+
+⇒ `localScale.z = base.z × 0 = 0` ⇒ `lossyScale.z = 0` ⇒ **原作那几颗的半径也是 0**
+⇒ **那 13 颗在原作里也什么都不碰** ⇒ **忠实，没有东西要修**，B2 照画（零半径，看不见）。
+那一列从「未解释的潜伏」关成「忠实」，依据是两侧各一笔读数。
+
+**顺带把两个 enum 从「我们的索引」升级成「来源的宣告」**：`DynamicBoneCollider.Direction`
+是 **X=0 / Y=1 / Z=2**，`Bound` 是 **Outside=0 / Inside=1**（同档 `:6-16`）
+—— 先前只从 `collide_particle_world` 拿 `[f32;3]` 的索引推，现在是读宣告。
+
+#### I.7.3 **原作自己有一个 gizmo，B2 照抄它，不要自己设计**
+
+`DynamicBoneCollider.cs:186-226` 的 `OnDrawGizmosSelected`：
+
+```
+if (!enabled) return;                                  // 关掉的碰撞体不画
+Gizmos.color = (m_Bound == Bound.Outside) ? yellow : magenta;
+radius = m_Radius * |lossyScale.z|;  num = (m_Height - m_Radius) * 0.5f;
+if (num <= 0) { DrawWireSphere(TransformPoint(m_Center), radius); return; }   // 一颗球
+center  = m_Center;  center[m_Direction] -= num;
+center2 = m_Center;  center2[m_Direction] += num;
+DrawWireSphere(TransformPoint(center),  radius);                              // 两颗球
+DrawWireSphere(TransformPoint(center2), radius);
+```
+
+⇒ 三件直接落进 B2：
+1. **画法是授权的，不是设计决定**：两颗线框球（或一颗），**不是胶囊外框**；
+   而 `ColliderRow` 的 `a`／`b`／`draw_radius`／`sphere` 正好就是它要的那四个量
+   （`sphere` ＝ 它的 `num <= 0`）⇒ B2 不必再算任何几何。
+2. **颜色按 `inside` 分**（Outside 黄／Inside 洋红），**不是按组分** —— 和 §I.5 的差集上色不冲突：
+   组用线型或图例，`inside` 用颜色。
+3. **我们没有 `enabled` 这个栏位**：`BodyCollider` 只有 transform／center／radius／height／
+   direction／inside（`dbone.rs:509-516`）⇒ 原作的 gizmo 会跳过关掉的碰撞体，**我们不知道哪些关着**
+   ⇒ 自己一列：**有没有卡片带着 disabled 的碰撞体，未读**（分母未量）。

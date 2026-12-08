@@ -163,11 +163,21 @@ pub fn decode(binary: &[u8]) -> Vec<AbmBone> {
     let Some(arr) = v.as_array() else {
         return Vec::new();
     };
-    if std::env::var("OK_ABM_DUMP").is_ok() {
+    // `OK_ABM_DUMP=1` prints the first three entries, `OK_ABM_DUMP=<text>` every entry whose debug form
+    // contains that text (one bone, without reading past a cap). The last line carries the denominator:
+    // a cap that just stops printing reads the same as "there was nothing else".
+    if let Ok(filter) = std::env::var("OK_ABM_DUMP") {
+        let want = if filter.is_empty() || filter == "1" { None } else { Some(filter) };
+        let mut printed = 0usize;
         eprintln!("ok-extract: ABMDUMP ulen={ulen} entries={}", arr.len());
-        for e in arr.iter().take(3) {
-            eprintln!("ok-extract: ABMDUMP entry={:?}", e);
+        for e in arr.iter() {
+            let text = format!("{e:?}");
+            if want.as_deref().is_some_and(|w| !text.contains(w)) { continue; }
+            if want.is_none() && printed >= 3 { continue; }
+            eprintln!("ok-extract: ABMDUMP entry={text}");
+            printed += 1;
         }
+        eprintln!("ok-extract: ABMDUMP printed={printed} of {} filter={want:?}", arr.len());
     }
     let mut res = Vec::new();
     for bm in arr {
