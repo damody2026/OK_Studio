@@ -19132,3 +19132,40 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
   - (3) 其实 KKUTS 身体与脸的 `_GI_Intensity=0`、Forge* 家族不绑 `unity_SH*` ⇒ (2) 对画面几乎是 no-op（264-1x 量过 GI=1 时 SHB/SHC 在底内）⇒ **主成分是 (1)**。
 - 趟数：一个 env 开关的临时臂（不改产品光），一次 UE 重建，两次启动当底，约 30 分钟；参考侧先跑一趟探针，读 charaLight 的强度与颜色（约 15 分钟、要时间窗）。
 - 产出：**一份合成对照**（「读卡器＋喂 Studio 的光」，不对应读卡器的任何产品画面），带成分清单；产品光照不动。
+**264-31 补记**（协调者 一之三百四十五）
+- **更正：「整套光横跨每一格、未匹配」是错的，那一节的「喂同一组光」成本估计跟着作废。**
+  - 帐本 264-17/18 已在**同一个合成基底**上把光的三个成分对过：
+    - ① 主光：正面视角（pitch 0、yaw 0）按构造已匹配。读卡器的光是相机子物件，取 `−Forward·cos40 + Up·sin40` ⇒ Unity `(0,0.643,0.766)`，与参考 charaLight forward `(0,−0.643,−0.766)` 一致；白、强度 1，`_LightColor0` 预设白；264-15 读回的投影方向也一致。
+    - ② 环境：`_ambientshadowG` 由 `OK_ARM_AMBSHADOW=studio` 匹配，264-18 拍前读回 `(0.2159×3, 0.782)` 全对上。SH 那一半：KKUTS 脸与身体 `_GI_Intensity=0`、Forge* 不绑 SH ⇒ 按构造不是成分。
+    - ③ 阴影：开（Soft 0.8）。
+  - 264-31 的 `Close1208a/b` 用的正是这个基底（`OK_NO_LUT=1;OK_ARM_AMBSHADOW=studio`＋`EnableShadows=True`），而 full／head／torso 三个视角都是正面。
+  - 我写 264-31 时沿用了「读卡器用捏人 trilight、参考在 Studio」那句话，那句说的是**产品组态**，不是这个合成基底，而我没回头读 264-17。
+  - 调色：参考的 `CardNN.shot-<view>.png` 是**未调色**那一张（`shots.tsv` 记 `graded True` 的是另存的 `.graded.png`），我们这边关 LUT ⇒ 也对上。
+  - ⇒ **协调者裁决要做的「喂同一组光」那一臂，在这三个视角上是 no-op**（主光已经是世界空间里同一个方向）。没有建，理由见「毒化／开关量出没变时，先证明开关在被跑的路径上」的反面：这里先证明了那个路径**本来就是对的**。
+  - **还开着的**：后处理链（UE tonemapper／曝光对 Unity 的输出）帐上没有两侧读数 ⇒ 「还有没有一个横跨每一格的成分」写成**未判**，不是「光照未匹配」。
+  - 34 格「一格都不能结」那句照旧成立；而「绝对距离只能排序」降为「绝对距离可解读，前提是后处理链两侧等价，那一项未判」。
+- **c11 torso 底 0.0000 的查证**：
+  - 不是档名碰撞：两个档路径不同、写入时间相差 8 分钟（19:05:41 对 19:13:36），在 `Saved/Tests` 下也没有第三个同大小的档。
+  - c11 另外两格不同：full 底 0.046（307115 像素变）、head 0.049（314359 像素变）。
+  - 常态的跨启动差**铺满整张图**，背景也有：c11 full 2/10 行十分位都有，c10、c01 torso 约 23% 像素变。所以 torso 那张连背景的抖动都逐位元相同，是两次启动在**同一组抖动**上取的图。
+  - 候选（推，未量）：那个抖动是帧序号的函数，两次刚好在同一个帧序号截图。没有读回帧序号。
+  - 处置：这一格的底**不可用**；在查清之前，借邻格的 torso 底（0.058～0.069）当它的底，并标「借的」。
+- **「参考那台载不进」的分母**：读的是卡片 ME 的 `MaterialShaderList`（`card.rs` `diag_me_shader_list_raw`），只取拍的那一套（coord 0）与角色本身（ot 4）。和参考 log `Could not load shader:` 的行数逐卡对得上（每个部件 2 行）。
+
+| 卡 | 参考载不进的部件（outfit 0＋角色） | 件数 |
+|---|---|---|
+| c01 | `cf_m_bodytights.003`、`air_D`（Az/StandardCutoff） | 2 |
+| c02 | `cf_m_bodytights.003`（Az/StandardCutoff） | 1 |
+| c03 | `cf_m_bodytights.003`（Az）、`cf_m_eyeline_00_up`（KKUSS）、`cf_m_tooth`（xukmi/HairPlusTess） | 3 |
+| c04 | `cf_m_bodytights.003`（Az） | 1 |
+| c05 | `cf_m_bodytights.003`（Az）、`cf_m_eyeline_00_up`（Az/StandardAlphaAlt） | 2 |
+| c06 | `cf_m_bodytights.003`（Az） | 1 |
+| c07 | — | 0 |
+| c08 | — | 0 |
+| c09 | `cf_m_bodytights.003`（Az）、`cf_m_tooth`（xukmi/HairPlusTess） | 2 |
+| c10 | `cf_m_bodytights.003`、`air_D`（Az） | 2 |
+| c11 | `cf_m_bodytights.003`（Az）、`cf_m_eyeline_00_up`（Az/StandardAlphaAlt） | 2 |
+| c12 | `C1-1`、`C1-3`（Az/StandardCutoff）、`cf_m_panst_01`（IBL_Shader_alpha）、`cf_m_shoes_baseball`（KKUSS）、`[OoOoO]HAIR2`（xukmi/HairFrontPlusReflect）、4 个 `mf_m_primmaterial`（Az/StandardAlpha） | 9 |
+
+  - 更正 264-31 的一行：c03、c09 的 xukmi 是**牙齿**（`cf_m_tooth`），不是头发。
+  - **我们这一侧怎么处理那些 Az 部件：未读。** 推测是「ME shader 载不进就不换」（12-02 那一刀），若成立就和参考一样停在原 shader，那几个部件**可比**；KKUSS、xukmi、IBL 那几个是我们照卡片换了、参考没换 ⇒ 不可比、要写成排除项。Az 那一栏要先读出来，才能定它属于哪一类。
