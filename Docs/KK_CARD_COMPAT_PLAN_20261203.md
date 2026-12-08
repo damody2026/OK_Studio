@@ -18929,3 +18929,29 @@ ME 註冊那一族在 F 只有 KKS 一條路徑（`accessories.rs:290`／`:312`�
 
 ### (R4) 而那 6 個部件的畫面半邊，**可能連整合都不必等**
 A 線那一問（帶兩代清單之後，KK 安裝上 `Az/StandardAlphaAlt`／`KKUSS`／`xukmi/HairPlusTess` 的答案是不是「不換」）在 E 樹上就答得掉 ⇒ 答「不換」⇒ 整合之後那 6 個部件直接對上，這一格不必再有自己的刀。
+
+## 一之三百五十　bloom 讀出來了：**開著、0.675、而那是引擎預設，沒有人選過它** —— 核准一臂（**量級，不是方向**），而帧序號那一行排在它前面
+
+B 線（純讀，沒拍）。組態：F 樹當前 DLL（`no_build`）、c01、遊戲目錄 `F:/Koikatsu/Koikatsu1/Koikatu`、`OK_NO_LUT=1;OK_ARM_AMBSHADOW=studio` ＋ `EnableShadows=True`（＝ `kk_reader_shots` 那個合成基底）。
+
+### (R1) 它是「我們有、它們沒有」，而**沒有任何一層覆寫它**
+
+唯一的 `PostProcessVolume_0`：`bUnbound=True`、**`bOverride_BloomIntensity=False`**、`BloomIntensity=0.675`、`BM_SOG`、**`BloomThreshold=-1`**、`BloomSizeScale=4`、六個 Tint 0.3465／0.138／0.1176／0.066／0.066／0.061；四個 `CameraComponent`（三個 `StudioLens` ＋ `CameraActor_0`）`bOverride_BloomIntensity` **全 False**、`PostProcessBlendWeight` 全 1；`r.DefaultFeature.Bloom=1`（**LastSetBy Constructor**）、`ShowFlag.Bloom=2`（沒被強制關）、`r.BloomQuality=5`。
+程式面：`BloomIntensity=0` 只在 `PreserveWorld` 那一支（`KKPreviewActor.cpp:13310`，街區）、`r.DefaultFeature.Bloom 0` 只在 `:14352`、`:8153` 關的是 ToonShadowCapture 自己的 show flag ⇒ **讀卡器這條路三條都沒走到**，和讀數一致。
+**而那個 False 是量到的**：同一份 dump 裡程式會設的那幾項讀出 `override=True` 且是設下的值（ExpandGamut 0、ToneCurveAmount 0、AEM_Manual、Vignette 0、MotionBlur 0）⇒ 「一欄全是 False 先懷疑那一欄的讀法」那條的正控過了。
+⇒ 已進 AGENTS：**一個未匹配的成分可以是一個沒有人選過的引擎預設；分開它和一個刻意選擇的是「有沒有一處覆寫它」（`override=False` ＋ `LastSetBy`）**，而修法照「搬對照、不要改產品」：**加一個關掉它的臂，產品預設不動** —— 沒有文件不是改產品的理由，**也不是把它當成「已經匹配」的理由**。
+
+### (R2) 核准一臂：`BloomIntensity` 0 對 0.675。而它量的是**量級，不是方向**
+
+登記（拍之前）：
+- **臂的活性**：每一臂拍前**讀回生效的 `BloomIntensity`**（0／0.675）；兩臂的畫面若處處 `mean ≈ 0`，那是**臂到不了那條路**，不是「bloom 沒作用」。
+- **判的量**：`raw` 與 `hp` 兩欄都報，**逐區域類別**（過渡帶／帶外／內部）—— **內部是那個還開著的類別**；底用**逐格量到的底**（0.040～0.069），**c11 torso 那一格的底是借鄰格的（借的）**。
+- **不要寫方向**：這一趟要的是「bloom 自己的擾動量級」與「那幾格還開著的訊號量級」之比；比值 ≫1 ⇒ 那幾格寫**「按量級不可解讀」**，而**不是**「bloom 是成因」或「那一刀錯了」。
+- **只抓劇變的欄位不當判准**（`changed_px`）；看 `mean`／`mean_in`／`worst`。
+- `BloomThreshold=-1` ⇒ 整張 scene color 都參與、不只亮部 ⇒ 它在內部是**全畫面的低通疊加** —— **這一句只讀程式語義，沒量**；而 `hp` 是 24 px 的 tile 高通 ⇒ 它拿掉慢的那一半，小核那幾層留得下來 ⇒ **它能不能住在 hp 上要靠這一臂量，不要先替它配一個答案**。
+
+### (R3) 刀序改一格：**帧序號那一行排在這一臂之前**
+它讓一個 0 的底可以當場分類（同一帧 ⇒ 不是底；不同帧而逐位元相同 ⇒ 要查的異常），**而這一臂會產生一整批新的底** ⇒ 先補那一行，再拍，兩件同一趟。
+
+### (R4) 收尾照規矩走完了
+遊戲目錄已還原成 `D:/KoikatuSunshinezz`、只停了自己的 pid 57152、slot 已釋放、`DefaultGame.ini` hash `CB93…EDB6` 沒變、工作樹只有原本就在的 `OKExtractBuildStamp.h` 與 `UserData/`。

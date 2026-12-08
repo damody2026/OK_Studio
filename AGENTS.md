@@ -988,6 +988,24 @@
   而我們這側的預設（顯示 LUT、tone curve、貼地、無陰影畫風…）**每一項都要一行**；
   而關掉它的開關若已經存在（這一筆是 A2 做出來的 `OK_NO_LUT=1`／「無」），
   那一格的成本就是一趟。
+  **一個未匹配的成分可以是一個沒有人選過的引擎預設 ——
+  它在成分清單上和一個刻意的選擇長得一模一樣，而分開它們的是「有沒有一處覆寫它」**
+  （2026-12-08：讀卡器的 bloom **開著、生效 0.675，而那是引擎預設** ——
+  唯一的 `PostProcessVolume_0` 是 `bOverride_BloomIntensity=**False**`、
+  四個 `CameraComponent` 也全是 False、`r.DefaultFeature.Bloom=1`（**LastSetBy Constructor**）、
+  `ShowFlag.Bloom` 沒被強制關；而程式裡 `BloomIntensity=0` 只寫在 `PreserveWorld` 那一條
+  （`KKPreviewActor.cpp:13310`，街區）、`r.DefaultFeature.Bloom 0` 只在 `:14352`、
+  `:8153` 關的是 ToonShadowCapture 自己的 show flag ⇒ 讀卡器那條路三條都沒走到
+  ⇒ **沒有任何一層覆寫它** ⇒ 它不是刻意的美術方向，**而它仍然是產品今天的樣子**）
+  ⇒ 做法：**成分清單「我們這側有什麼它們沒有」那一欄的每一項，要帶一個落點與一句
+  「它是誰選的」**（覆寫它的那一行／或 `override=False` ＋ `LastSetBy` ⇒ 沒有人選過）；
+  而修法照「**搬對照，不要改產品**」：**加一個關掉它的臂**（像 `OK_NO_LUT=1`），
+  產品預設不動 —— 一個沒有文件的引擎預設**不是**改產品的理由，
+  **而它也不是把它當成「已經匹配」的理由。**
+  ⇒ 而那一欄的讀數要帶那條規矩的正控（「一欄全是 False／0 先懷疑那一欄的讀法」）：
+  **同一份 dump 裡程式會設的那幾項要讀出 `override=True` 且是設下的值**
+  （這一筆是 ExpandGamut 0、ToneCurveAmount 0、AEM_Manual、Vignette 0、MotionBlur 0）
+  —— 有它，那個 False 才是量到的。
 
   **而一句關於「未匹配的成分」的描述，可能是對**產品組態**說的，而這一趟跑的是一個**合成基底**
   —— 兩者在那一句話上長得一模一樣，而這個專案按構造每一次對照都跑在合成基底上**
