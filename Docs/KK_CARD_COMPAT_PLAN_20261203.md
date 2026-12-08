@@ -18209,3 +18209,33 @@ B 線（264-27，純讀）。
 ⇒ 而它指出一個更尖的不對稱：**body 的 ME override 走轉換器，臉的 ME override 不走** —— 兩個都是 ME override。那一列立案（「兩個 ME override 的消費者為什麼路不同」），**而我明寫它不承重**：(A′) 的四個理由一條都不依賴它。
 
 **(R7) (R4) 描邊全域那一讀照舊排在這一刀之後**（它照我的順序沒動，對）。
+
+## 一之三百二十七　那個 `0 of 83 parts moved` 是**等待不足**（`SyncNow()` 不涵蓋「worker 還在開」）⇒ 旁邊那兩格的「通過」是同一個 actor 自己對自己；而這一條**每一個 Studio oracle 都會踩到**
+
+e-painpoints（§E.4 第二趟：儀器的洞已關上，`83 compared of 83`，一個部件都沒丟）。
+
+### ① 輸入是對的（量到）
+
+`#[ignore]` 診斷讀 C001 自己的槽：`ACCSLOT 0 type_id=122 id=28 parent="a_n_headside" worn=true`，而**空槽是 `type_id==120`**（`appearance.rs:277` 清槽寫的就是 120）⇒ 「我改到一個空槽」那一支死了。
+⇒ 而一個儀器的形狀要記：那份 `properties` 報告**對 51 個槽每一個都給一行可編輯的 `parentKey`**（不管穿沒穿），整份報告 `.type` 與 `.id` 行**各 0 筆** ⇒ **「slot 0 有 parentKey」說不出那裡有沒有飾品。**
+
+### ② 管線是對的（量到，而且是最強的那種對照）
+
+走**讀卡器自己那條門**（`oklib::root_for_card` 把不存在的遊戲根映到基礎庫 → `session::open`，`ffi.rs session_open` 就是這條），把 Studio 寫出來的工作卡並排 C001：**`cf_hair_07_00_a` 移動 51.529 cm，其餘 57 個部件全部 0.000，>10 cm 的恰好 1 個**；而 `positions` 與 `rest_positions` **一起**移動（centroid 與 rest 逐值相同）⇒ 「讀錯陣列」那一支也死了。
+⇒ 附帶一個門的讀數：`portable::load_outfit` 是 legacy `okPv` 那條門，對 OK 卡回 `PNG has no portable snapshot` —— **門錯了，不是卡壞了**；而 `configured_library()` **只認 `OK_BASE_LIBRARY`**，不設它 OK 卡會被當成原作卡而要 abdata。
+
+### ③ 那個 0 是等待
+
+`UOKStudioGame::SyncNow()`（`OKStudioGame.cpp:1706`）的迴圈條件是 `HasPendingBuilds()`，**而它不涵蓋「角色的 session 還在 worker 上開」**（`AOKSceneActor::OpeningCharacters()` 的注解逐字）；開一張 78 MB 的工作卡約 **8 s** ⇒ `After` 讀到**舊 session**。
+⇒ **而它同時解釋旁邊那兩格為什麼「通過」**：`83 -> 83 parts` 與 `83 same, 0 different` 都是**同一個 actor 自己對自己**，而那 0.016～0.53 cm 是兩次讀之間**動態骨的漂移**（最大的正好是頂點最多的長髮）。
+⇒ 修法三件（已落、重跑中）：`Settle()` 等到 `OpeningCharacters()==0 && !HasPendingBuilds()`（上限 60 s）；**把三次 settle 的秒數印出來**；加一格 **`Check(SettleWork > .2)`**。
+
+### 裁決
+
+**(R1) 兩條進 AGENTS（已落），而第一條照它自己的措辭寫：** ①**在 Studio 裡量任何東西之前，等的條件要是「沒有 worker 還在開 ＋ 沒有建置剩下」兩件，不是 `SyncNow()`；而等了多久要印出來並斷言它非零** —— 一個秒數接近零的 settle，和一個真的沒有變化長得一模一樣；而**一個「改前改後相同」的守門，在等待不足時按構造會通過**。②**一個錯的門會回報成「卡壞了」，而錯誤訊息描述的是那扇門的期望、不是卡的狀態**（附帶：對照最強的版本是**走產品自己那條門**；以及那份列舉 51 個槽的報告按構造答不了「這個槽是空的嗎」）。
+
+**(R2) 它說「這一條不只是我這一刀的」—— 對，而傳播的管道就是 AGENTS 那一則，不必逐個通知。** 這個專案現在同時有幾條線在 Studio 裡量東西，而那一則是下一個人落第一道 Studio 守門之前會先讀到的地方。我不去動別組的樹。
+
+**(R3) 而這一輪它自己抓到的那個形狀是這一刀裡最值錢的：** 它沒有在「`0 of 83` ⇒ 我的輸入沒用」停下來，而是去問「**我送的那個輸入到不到得了畫面**」，然後用**三個獨立的讀**（輸入／管線／等待）把 0 的歸屬釘住。那正是「一個 0 是儀器不存在」那一族的正確查法，**而這一次第三種形狀是「儀器在對的地方、而我讀得太早」。**
+
+**(R4) 其餘照舊：** oracle 第三趟（建置 ＋ settle）與 debug 全量跑完 → **E1 提交**（驗證行四件：profile、HEAD、未提交清單、時間）→ R3 那個分母（穿同一套 N 次之後 `okLc` 的 record 數）→ E2。那三件跟著 `raw_card` 落。slot ≤20 分鐘、跑完關掉並 release。
