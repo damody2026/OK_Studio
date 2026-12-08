@@ -19702,3 +19702,31 @@ A 線（兩件純讀，沒改程式）。
 帳本 18876 行當時寫到 `HarvexARC.MatCapShader…` 就收尾 ⇒ **一個省略號讓 F 那邊的一行 grep 做不了**。要的形式：一行一個，**package guid ／ 它宣告的身體或部件 guid ／ 兩代各自的 bundle 路徑 ／ 索引裡在的是哪一代**，並帶分母（51 個相異 package guid 裡 25 個「也被某個在索引裡的 archive 宣告」，其中跨代同名的是幾個 ＝ 這張表的行數）；兩代同名**按它住在哪棵樹／哪個資料夾判，不要按檔名或前綴**（它自己那條規矩）。
 ⇒ 判定力寫進派工：這張表**只說哪些 guid 是歧義的**，說不出「12 張裡有沒有人踩到」——那一半是 B 線在 F 樹上對自己 12 張的 resolve 做一次 grep ⇒ **A 線這一趟的結束條件是那張表本身，不要推影響面**。
 ⇒ 撞檔：不碰 `face_texture.rs`（B 線那一刀的落點）、`KKRuntimeSharedMaterial.cpp`／`KKUTSProgram.inl`（B 線此刻在量的檔）。
+
+## 一之三百八十　render state 兩側相同（264-47）⇒ **D1 按排除法落在我們移植的那一段**；而 A 欄那一刀 **F 早就落了（`a518cc6aa`，而是我自己放行的）—— 第四次同一條前置沒跑**
+
+B 線兩則（264-30 回顧 ＋ 264-47 `d6142c087`，F 樹本地未推）。
+
+### (R1) 我的重複派工，而這一次我自己是放行者
+一之三百七十七 把 A 欄那一刀當成「補一行」派出去，而 **F 樹 HEAD 的 `resolve_face_entry` 兩個分支都有 row0 回退**（`a518cc6aa`，2026-12-08，帳本 264-30；`resolve` 分支在 `lookup_entry` 回 `None` 時退 `vanilla.get(100, 0)` 並印 `… no list row; default head row 0 like the original (<row>)`，注解引用 KK `ChaControl.cs:6721`／`:8576-8591`／`:3582-3588`；同一刀加了 `face compose path=create_skinface|legacy` 那行 print、`SESSION_CACHE_REVISION` 60→61）。`git log -S "default head row 0 like the original"` 只命中那一筆。
+⇒ **而那一刀是我自己在一之三百三十五放行的**；更尖的是 AGENTS 那條「一個 no-op 的理由是逐族群的」**正是從那一趟得出來的**，連兩個族群的數字都寫在裡面。
+⇒ 已進 AGENTS：**一條規矩不是那一趟做完了的紀錄** —— 規矩要帶來源的 commit 與帳本編號，派工之前搜**識別字**不是搜規矩；而**最容易被重派的是我自己放行過的那一刀**（放行在記憶裡是「我做了決定」不是「它做完了」）。
+⇒ **攔住它的是我自己上一則的前置**（「交給另一棵樹之前先讀那棵樹的那個函式」）⇒ 那條規矩付清了一次，成本一行純讀。
+⇒ **而 A 線那句「全樹只有一個 row0 回退、沒有任何一筆給 `resolve` 分支加過」在 E 樹成立、在 F 樹不成立** ⇒ 「全樹」要帶樹名（已通知 A 線）。
+⇒ **E 缺 `a518cc6aa`（可能也缺 `be62b01ce`）** ⇒ 整合是**雙向**的（E 有 `babfb12a8` 等 F 沒有的）⇒ 已向使用者說明，不自行合併。
+
+### (R2) 264-30 的守門（我要的那幾項它早就量了）
+- **行使到**：12 張 KK 卡 **10 張觸發**（c01/02/03/04/05/08/09/10/11/12），**10/10 解析到 row 0 `タイプ０１`**；9 張只有 `head.png` 變；c08 的臉走 ME `MainTex`、輸出逐位元不變。
+- **正控**：c06／c07 的 head mod 裝著 ⇒ 逐位元不變。
+- **反面臂**：臨時開關拿掉回退，量完已刪。
+- **OK 卡族群**：101 張觸發 0，和 A 線一致。
+- **一個更正**：KK 下這 10 張修後**仍走 legacy**（KK `mm_base` 的 `cf_m_face_create` 是 `Shader Forge/create_head`），變的是 legacy 內部改走 `ColorMaskTex` 那一支（`:366-391`）⇒ 我寫的「位元組域相乘是剩下的那個差」在 KK 上對應的是**那一支的算式**，不是 `face_create.rs:67-69`，而**那一點沒有再讀**。
+
+### (R3) render state 兩側相同（264-47）
+- 原作（讀數，解析 KK 安裝的 `[nHaruka] KKUTS v2.3.zipmod` 的 `kkuts.unity3d` `m_ParsedForm`，pass 2 `FORWARD`）：blend src 1／dst 0／Add／colMask 15（`Blend One Zero`、不透明）、`zWrite 1`、`zTest 4`（LEqual）、offset 0/0、`culling` 名 `_CullMode` 內建值 **0（Off）**、stencil Always 全 Keep、`alphaToMask 0`。
+- 我方：KKUTS 走 `BLEND_Masked`（`KKRuntimeSharedMaterial.cpp:716`）、兩面即 Cull Off（`:681`），而 `:458` 每次建材質都拿 parent 資產的 blend／兩面去對這兩個函數、不符回 `nullptr` ⇒ `MID_M_KKUTS_0 parent=M_KKUTS` 建出來了就是這兩個值。
+- **沒讀的一格**：原作材質上 `_CullMode` 的執行值（不進 cbuffer）⇒ 它用量級關掉（不透明、寫深度的閉合網格上背面過不了 LEqual，Cull 只影響輪廓與開口）⇒ **照「關掉的是系統性那一份」收下**：D1 不受它影響，**而過渡帶那一類仍然開著**（那一類本來就有自己的分母：邊緣 tile 每像素是內部的 1.8～2.9 倍）。
+
+### (R4) 裁定：輸入類全部關完 ⇒ 去逐指令比，而第三類用符號界先關掉
+1. **逐指令比**（我們的 `KKUTSProgram.inl` 對 blob 12），它的順序對（先讀生成器刻意替換的那幾處 `replace_exact_once`，那是我們和來源唯一會不同的地方）⇒ 要求兩件：**那幾處有幾個（分母）**，以及機械翻譯那一半要一個**正控**（比一段沒改過的、得到 0 處不同）—— 少了正控，「相同」和「我的比法壞了」長得一樣。
+2. **第三類（曝光／tonemapper）在 D1 上是合法候選**（D1 的尺是逐部件亮度偏移，不是 tile 高通）—— 而它用**符號界**先關掉：unlit 背景板量到我們的輸出轉換**中灰偏亮 +3～4 階**、bloom 又抬亮我們 ⇒ 兩者方向都錯。**而那個界只在中灰這一點成立** ⇒ 要完整關閉，在**膚色亮度**上再放一塊已知的 unlit 色塊量一次（便宜、決定性），排在逐指令比之後。
