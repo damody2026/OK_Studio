@@ -549,3 +549,73 @@ reproduced.」
 **范围**：E 树 `master`（`0c3dec409` 当时）；两座安装的 `mods`／`abdata`／`UserData` 唯读；
 五趟 `ok-extract --bundle-textures`（EXIT=0，`RAYON_NUM_THREADS=8`）；
 纯读，没有建置、没有开卡、没有重建索引。
+
+## (a) 那三个 override 各替换什么 —— 而仪器已经有了，那条 15 行诊断不必写
+
+**仪器**：`tests::list_bundle`（`tests.rs:1433`，吃 `OK_LIST_BUNDLE`，**不是 `#[ignore]`**，没设环境变数就早退 ⇒ 全量跑它是 no-op）
+＋ 既有的 `--bundle-textures`。⇒ 照「先搜有没有现成的仪器」：**协调者放行的那条诊断不必写**。
+
+逐 bundle，**原版 对 override**（名单差集，不是数目）：
+
+| bundle | 原版 | override | 网格 | 贴图名差集 |
+|---|---|---|---|---|
+| `bo_head_00`（KK） | 19 网格／18 贴图（19 191 442 B） | **19／18**（3 358 025 B） | 名单相同，`cf_O_face` **两侧都是 2695 verts** | **18 对 18，两个方向各 0** |
+| `mm_base`（KK） | **0 网格**／10 贴图（5 865 110 B） | **0／10**（1 598 405 B） | 两侧都没有网格 | **10 对 10，两个方向各 0** |
+| `oo_base`（KK） | 44 网格／12 贴图（35 110 210 B） | **8／6**（918 158 B） | **严格子集** | **严格子集 6/12，一张新的都没有** |
+
+**活性**：同一支二进位、同一趟，四个 bundle 报 **19／0／8／44** ⇒ `mm_base` 的 0 是量到的，不是仪器不在；
+而**原版 `mm_base` 也是 0** ⇒ 那是**这个 bundle 家族的性质**，不是那个 override 的。
+
+### 2（派工的优先）`bo_head_00`：它替换**整套头部网格 ＋ 全部 18 张贴图**
+
+19 个网格逐个（verts）：`cf_O_face` **2695**、`cf_O_face_atari` 2397、`cf_O_eyeline` 364、
+`cf_O_eyeline_low` 364、`cf_O_mayuge` 298、`cf_Ohitomi_L`／`_R` 107、`cf_Ohitomi_L02`／`_R02` 179、
+`cf_O_tooth` 242、`cf_O_canine` 42、`o_tang` 246、`cf_O_namida_S`／`_M`／`_L` 304／364／494、
+`cf_O_noseline` 90、`cf_O_gag_eye_00`／`_01`／`_02` 240。
+⇒ **D3（脸 −8）那一格它活着，而且是网格与贴图两层都换掉**（而贴图那一层我昨天已经量到它含
+`cf_face_00_t`／`_t_low`，而我方按名字读 `cf_face_00_t` 22 笔）。
+
+**而要先登记一个预期给 B 线正在跑的那一读**：两侧 `cf_O_face` **都是 2695 verts**
+⇒ 「有没有任何一张卡的头部网格来自原版 `bo_head_00`」**若用顶点数判，按构造会回「相同」而关不掉这一格** ——
+和「一个用长度相等挑出来的正控，可能只是长度相等」同一条，**而这一次那个量是顶点数**。
+分得开它的是 **UV 与顶点位置**，而**那个仪器也已经有了**：`okmodel_view.rs:946` 的
+`OK_SOURCE_BUNDLE` ＋ `OK_SOURCE_PREFAB`（直接从 game bundle 解 UV）。
+而帐上 `extract.rs:3150` 那一句正是「its meshes ship **changed UVs**」⇒ **同拓扑、不同 UV 是预期的形状**。
+
+### 1 `oo_base`：它**替换身体网格**，而顶点数在这里也是瞎的 —— **原版自己就有一个 8302 的 `o_body_a`**
+
+原版 `oo_base` 里叫 `o_body_a` 的网格**有四个**：**2501／8302／2479／6823**（同名不同物件）；
+override 只 ship 一个，而它是 **8302**（另外七个：`o_dankon` 257、`o_gomu` 361、`o_mnpa` 48、
+`o_mnpb` 69、`o_dan_f` 131、`o_tang` 246、`o_shadowcaster` 1360）。
+⇒ B 线量到的「12/12 顶点数相同、c12 ＝ 8302」**和两种状态都相容**：
+**我方读原版的 8302** 与 **参考读 override 的 8302**
+⇒ **那一腿对 c12（`Default.Body.Female`）关不掉**；
+对其余 11 张关掉，**而理由不是顶点数**，是「**它们的身体来自各自的 uncensor bundle，按构造不经 `oo_base`**」。
+（协调者引的「原版 `p_cf_body_00` 是 6823」成立 —— 6823 是那四个里的另一个。）
+而 override 的**贴图是严格子集、没有一张新的，而且身体那几张不在里面**
+（原版有 `cf_body_00_t`／`_t_low`／`_mc`／`_mc_low`／`cm_body_00_mc`／`_mc_low`，override 只有
+`cf_dummy_mc`／`cf_tang_md`／`cf_tang_n`／`gomu_t`／`gomu_n`／`Ramp_Bell`）
+⇒ **`oo_base` 这一列剩下的只有那一个身体网格（只对 c12）加上共用的 tang／gomu／`cf_dummy_mc`／`Ramp_Bell`**。
+
+### 3 `mm_base`：**0 网格、10 张贴图 1:1 换掉**（名单两侧完全相同）
+
+⇒ 照协调者的上界（身体 `_MainTex` ≤0.27、`_NormalMap` ≤0.0020，**两侧量到的交付位元**），
+**它不可能在改那两槽**；剩下的是那 10 张里**没比过的**那几张
+（`cf_body_00_line`／`_md`／`cm_body_00_md`／`cf_face_00_mp`／`cf_body_01_ml`／`_mp`／`liquid01_*`）。
+而 `cm_body_00_n` 是**男**体法线 ⇒ 这 12 张女卡上按构造不消费 —— **未量，标著**。
+
+### 边界：B 线那一读只杀资产特异的候选，不杀那条共用的程式路
+
+「**我方不套 override**」那条缺陷**本身还在**（13 个 `override_bundle*` 呼叫点里传那三个路径的 0 个）。
+它今天的影响面逐格：
+
+- **身体网格**：11 张 **0**（按构造不经 `oo_base`）／**c12 未判**（顶点数碰撞，见上）；
+- **身体贴图**：**0**（override 根本不 ship 它们）；
+- **`mm_base` 的 10 张**：已比过的两槽 **0**（上界）／其余**未比**；
+- **头部网格与 18 张头部贴图**：**整个开着**，而它正对着 D3。
+
+**范围**：E 树 `master`（`15c529866` 当时）；两座安装 `abdata`／`mods` 唯读；
+release profile 的 `--lib` 测试二进位（`cargo test --release -j 8 --lib --no-run` EXIT=0、1m12s），
+`tests::list_bundle` 四趟各 `1 passed`／EXIT=0；五趟 `--bundle-textures` EXIT=0；
+`OK_DUMP_DIR` 指到 scratchpad ⇒ 专案里没有产物。
+纯读：没有开卡、没有重建索引、没有改任何一行程式。
