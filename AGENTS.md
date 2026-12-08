@@ -878,6 +878,25 @@
   而關掉它的開關若已經存在（這一筆是 A2 做出來的 `OK_NO_LUT=1`／「無」），
   那一格的成本就是一趟。
 
+  **一個「它在不在打包出來的套件裡」的問題，要先問那個東西是不是 cooked 資產 ——
+  對一個用普通檔案 IO 讀的 NonUFS 檔問「在不在 pak 裡」是一個範疇錯誤，
+  而它讀起來正是那個對的問題**
+  （2026-12-08：協調者對讀卡器那 17 條原作濾鏡下了「『在清單裡』是讀到的，『在 pak 裡』要量」，
+  **而那個框本身是錯的** —— 那 17 條**不是 cooked uasset**，沒有一個 pak 會含它們：
+  鏈是 `studio_items.json` 的 `filters` → `FilterLut` → `ok_studio_texture_png` →
+  `studio_items::texture_png` → `png_from_bundle`，而 `with_library` 把 gamefs 掛成 **replay**
+  ⇒ 位元來自庫裡錄好的 gamefs 紀錄，那個檔是 **`base_v1/sources.okidx`**（約 1.08 GB），
+  **用普通檔案 IO 讀**；而這個專案本來就有這一層（`v1` 的 catalog／`.okasset`
+  是宣告成 NonUFS runtime dependency 的，因為 Rust 用普通檔案 IO 讀，不能只放在 pak 裡））
+  ⇒ 做法：問「在不在套件裡」之前先答**它是誰讀的、怎麼讀的** ——
+  UE 讀的 cooked 資產 ⇒ 問 pak（而「在 `DirectoriesToAlwaysCook` 裡」只是讀到的，在 pak 裡要量）；
+  **Rust／普通檔案 IO 讀的 ⇒ 問 manifest、打包腳本的自檢、以及那個套件帶不帶資源檔**
+  （這一筆：兩個檔都在 `original_data_manifest.json`、完整套件的自檢明確要求前者、
+  而 **program-only 套件一個資源檔都不帶**，由它疊上去的那個安裝回答）。
+  ⇒ 而兩種情形**共有的那一格仍然沒被答掉**：**一個真的打出來的套件自己跑一趟** ——
+  自檢是**存在性**的，而那支 smoke 今天**沒有任何一條斷言提到這個功能**
+  ⇒ 「打完包要走一輪」在這裡的具體形式是補那一條斷言，而**不是**去 pak 裡找一個不在那裡的檔。
+
   **而一個二分法告訴你「是哪一個」，一份宣告的讀可能告訴你「為什麼」——
   在同一天已經有一個現成機制的時候，後者先做**
   （2026-12-08：臉的分組臂把衝突收窄到 **12 個鍵**（a 組佔全套效果的 94～100%、
@@ -4624,7 +4643,7 @@
   同族的還有「查索引檔的內容」被說成「執行時用它回答了」）。
   推論也一樣：**`active` 不等於畫得出東西**（原作 07／08 號的 `ct_shoes_inner` 是 active 但底下
   一個 renderer 都沒有），**判顏色一律看原尺寸圖，而且要先知道那張圖有沒有過調色**。
-- **共用工作樹**：其他 session 可能同時改同一批檔案，只提交自己的 hunk。**而壞掉的那一步不在 `git add`，在 `add` 與裸的 `git commit` 之間**：裸的 `commit` 提交的是**整個 index**，而一個被別人 stage 的檔和一個我自己剛 stage 的檔在它眼裡長得一模一樣（2026-12-08：一筆具名 `add` 十個檔的提交吞了另一條線同時在寫的兩個檔）⇒ 一律 `git commit -o <我的檔…> -F <訊息檔>`（`--only` 在提交時才決定範圍），**連 `git add` 都不要做**（沒有 `add` 就沒有那個窗口）；要分 hunk 才 `git add -p`，而那之後仍然要 `-o`。附帶：pre-commit hook 只看得到你這幾個檔，而別人那個生成的 `OKExtractBuildStamp.h` 根本不在 pathspec 裡、不必 `checkout --`。
+- **共用工作樹**：其他 session 可能同時改同一批檔案，只提交自己的 hunk。**而壞掉的那一步不在 `git add`，在 `add` 與裸的 `git commit` 之間**：裸的 `commit` 提交的是**整個 index**，而一個被別人 stage 的檔和一個我自己剛 stage 的檔在它眼裡長得一模一樣（2026-12-08：一筆具名 `add` 十個檔的提交吞了另一條線同時在寫的兩個檔）⇒ 一律 `git commit -o <我的檔…> -F <訊息檔>`（`--only` 在提交時才決定範圍，不看別人往 index 放了什麼），**連 `git add` 都不要做**（沒有 `add` 就沒有那個窗口）。**而 `-o` 有兩個洞，第二個和前半相反**：①它取的是**那個 path 整個工作樹的內容** ⇒ 一個檔上有別人**未提交**的改動時**不要碰它**（`-o` 會把他們的改動一起提交），先 `git status --short -- <檔>` 看一眼，不乾淨就等他們提交、或把那段話先寫在自己的文檔裡；②**`-o` 與 `git add -p` 互斥** —— `-o` 拿不到你挑的 hunk。附帶一個成本面：那個窗口還會讓**你的**提交替別人付 hook 的錢（同日：一條線的 `git commit` 因為另一條線 stage 的 `ui_text.toml` 跑了整套 ok-rules 測試 —— **hook 的判斷是對的，那個檔真的被 stage 了，付錢的人不對**）；而別人那個生成的 `OKExtractBuildStamp.h` 根本不在 pathspec 裡、不必 `checkout --`。
 - **不能讓別組編譯失敗**：C／E／F 三組共用 `Tools/ok-extract`、`Tools/ok-rules`、`Plugins/`、`Source/`，任何一組的改動讓另一組編譯或連結失敗都是重大 bug，最優先修。改到這些共用程式碼（含 `Cargo.toml`／`Cargo.lock`、`.Build.cs`）的提交，提交前除了 `cargo check`（Rust 另跑 `--no-default-features`，那是 `build-release.cmd` 給 Unreal 的版本），還要實際建置會連結它的 Unreal 目標（遊戲 `OpenKoikatsu` Development 與編輯器）並確認連結成功。
 - **開卡不做每張卡的快取、不讀整棵 mods 樹**（使用者的硬規定，[Docs/CARD_OPEN_PERF_20261117.md](Docs/CARD_OPEN_PERF_20261117.md) 第十節）：開卡永遠是冷讀取，效能要從冷讀取本身省；卡片沒錄到的 mod 答案走基礎庫的 `mods_index.db` 點查詢，不去掃全部 zipmod。共用資源的快取可以，不行的是針對每張卡的快取。
 - **只停自己啟動的程式**：記下自己啟動時的 PID，或比對命令列裡自己的 port 再停；不要照 exe 名字、路徑或啟動時間停（同一個 exe 常同時被好幾個遊戲用，2026-10-25 這樣停掉了 C 遊戲的 ok-tts，見 Docs/ERROR_LOG.md）。
