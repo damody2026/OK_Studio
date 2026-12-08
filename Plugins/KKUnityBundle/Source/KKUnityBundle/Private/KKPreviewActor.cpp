@@ -1,4 +1,5 @@
 #include "KKPreviewActor.h"
+#include "KKColliderOverlay.h"
 #include "HAL/PlatformStackWalk.h"
 #include "KKPreviewLoadProfile.h"
 #include "KKModMaterials.h"
@@ -12471,6 +12472,9 @@ void AKKPreviewActor::Tick(float DeltaSeconds)
             ToonShadowReadIndex = WriteIndex;
         }
 	}
+	// Her colliders, as the original's gizmo draws them (ok.Reader.ShowColliders). After the pose, so what is
+	// drawn is the frame the solver just collided against. Read-only.
+	KKTickColliderOverlay(*this);
  if(bLaunchAsyncPose){bLaunchAsyncPose=false;if(PoseMode==2&&Session.IsOpen())Session.LaunchAsyncAnimFrame(float(FMath::Min(double(AnimPhase)+double(AsyncPoseDelta)*double(AnimationPlaybackSpeed),double(MAX_flt))),AsyncPoseDelta);}
  const double TickMs=(FPlatformTime::Seconds()-Begin)*1000.;
  if(bNeedPose){AnimationTickTotalMs+=TickMs;++AnimationTickSamples;AnimationTickMaxMs=FMath::Max(AnimationTickMaxMs,TickMs);++AnimationTickHistogram[FMath::Clamp(int32(TickMs),0,255)];}

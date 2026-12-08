@@ -947,3 +947,75 @@ DrawWireSphere(TransformPoint(center2), radius);
 3. **我们没有 `enabled` 这个栏位**：`BodyCollider` 只有 transform／center／radius／height／
    direction／inside（`dbone.rs:509-516`）⇒ 原作的 gizmo 会跳过关掉的碰撞体，**我们不知道哪些关着**
    ⇒ 自己一列：**有没有卡片带着 disabled 的碰撞体，未读**（分母未量）。
+
+### I.8 B2 落地（2026-12-08）：叠图照原作的 gizmo 画
+
+**改了什么**（按符号）
+
+| 落点 | 改动 |
+|---|---|
+| `dbone.rs` `authored_gizmo` ＋ `collider_rows_match_the_authored_gizmo` | 把 `DynamicBoneCollider.cs:186-226`（KK）的 gizmo 公式**另抄一份**，和 `ColliderRow` 的四个量逐个对 |
+| `KKRustExtract.{h,cpp}` `FOkSession::BodyCollidersJson()` | 照 `DynamicChainsJson` 的尺寸探测形状读那支 FFI |
+| `KKColliderOverlay.{h,cpp}`（新） | JSON → 世界空间的线框球；差集；颜色按 `inside`；计数行；图例；`ok.Reader.ShowColliders` cvar；`KKTickColliderOverlay` |
+| `KKPreviewActor.cpp` Tick | 一行呼叫，落在姿势与脸套完之后、`bLaunchAsyncPose` 之前 |
+| `Tests/OKColliderOverlay.spec.cpp`（新） | 叠图形状的守门，不需要载卡 |
+
+**守门与反面臂**
+
+1. `collider_rows_match_the_authored_gizmo`（Rust，72 格）——
+   `sphere`／`a`／`b`／`draw_radius` 各自对上 gizmo 用的那一个量，而**比较对象是另抄的公式，
+   不是 `PreparedCollision`**（产生它的那支程式）。格子里含 `height == radius` ⇒ `num == 0`
+   走原作的 `<= 0` 那一支（18/72），含镜像 scale ⇒ 少一个 `abs()` 会露。
+   读数：`cases=72 unscaled=48/72 fixed_axis=24/72 num_zero=18/72`（每个臂自带分母）。
+   三条反面臂各 `EXIT=101`：半径丢掉 scale／位移恒走 x 轴而不看 `m_Direction`／`num < 0` 取代 `num <= 0`。
+2. `OpenKoikatsu.Reader.ColliderOverlay`（UE）——
+   `rows=12 drawn=11 bottom_extra=6 floor_once=1 legend=7`。
+   断言里把 Unity→UE 转换**另写一遍**（`(-x, z, y) × 100`）而不是呼叫 `UnityToActorLocal`，
+   并且**顺手断言那个转换不是恒等**（两者差 > 10 cm）—— 否则这条守门按构造没有牙。
+   三条反面臂各 `Result={Fail}`：**拿掉 Unity→UE 转换**／拿掉差集（地板那颗被画两次）／
+   颜色不再跟着 `m_Bound`。
+3. 负控：没有碰撞的卡 ⇒ `drawn=0`；而 `declared=24 native=0`（绑定失败）与
+   `declared=0`（卡里本来就没有）在同一个空清单上是**两个状态**，各自断言。
+   解析失败回 `false` ＋ 原文，**不回一个读起来像「她没有碰撞」的空叠图**。
+
+**画法照授权的那一份**：一颗或两颗线框球（`num <= 0` 一颗），**不画胶囊外框**；
+Outside 黄、Inside 洋红；组用线宽分（native 0.4／ordinary_other 1.2／bottom_extra 2.0／breast 2.8）。
+差集：`ordinary_bottom ⊇ ordinary_other` ⇒ 只画「下装多出来的那 6 颗」，地板那颗一次。
+
+**我们比原作多画的一样，明写**：授权半径 0 的那几颗（`cf_hit_spine02_L`，101/101），
+原作的 gizmo 画一颗半径 0 的球 ＝ 什么都没有 ⇒ 我们画成一条线段／一个点，**那是我们加的，不是原作的画法**。
+
+**还开着的**
+
+- **「画在对的位置」没量**：§B.4 登记的那条（骨骼偏移比对）要一张载进读卡器的卡，
+  这个 spec 答不了它，也没有宣称答得了。cvar 开着跑过一张卡的截图／读数，B2 没有。
+- **`ENABLE_DRAW_DEBUG` 那一段没有守门**：`KKDrawColliderOverlay` 的线宽、`DrawDebugSphere`
+  的呼叫、萤幕上的那几行，都只有「编得过」。
+- **读卡器的勾选框不在这一刀**：那是产品 UI，照 `Docs/READER_I18N.md` 要进文字表（每个语言一份 id），
+  而叠图本身的图例现在是 `ok.Debug.*` 那一族的英文除错输出。勾选框落地时图例要搬进文字表。
+- **`enabled` 栏位我们没有** ⇒ 叠图会画出原作会跳过的碰撞体（图例已明写）；
+  有没有卡片带 disabled 的碰撞体，未读。
+- **短阵列那条潜伏**（`abmx.rs:65-73` 的 `arr3` 把缺少的分量补 `0.0`）没有已知实例、分母未量。
+- 非均匀的 actor scale 下真正的面是椭球，而线框球是它的近似（半径沿她的 Unity x 量）。
+
+#### I.8.1 协调者的两问（2026-12-08，落地之前补的）
+
+**Q1「`rows=12 drawn=11`，少的那一行是哪一行」** —— 少的是**那一组差集里重复的那一颗**
+（`ordinary_bottom cf_j_root`，和 `ordinary_other` 是同一颗地板碰撞体），不是半径 0 那一类。
+读程式确认了三件：解析不丢 `draw_radius==0` 的行（它们留在 `Shapes` 里），
+画的时候也不丢（`bDegenerate` 那一支画一条线段或一个点之后才 `continue`）。
+**而协调者的理由成立**：「画了 11 颗」和「我们只有 11 颗」长得一模一样 ⇒ 改成
+① `Dropped` 逐行列出掉出去的那几行**并写原因**（`CountLine` 带 `dropped=N`，萤幕上黄字另印）；
+② `ZeroRadius` 单独一个数（`zero_radius=N`），图例明写那一类在原作的 gizmo 上**什么都看不见**、
+我们画成线段／点是我们加的；③ 守门断言 `drawn + dropped == rows in`、
+`Dropped[0]` 含骨名与原因、`zero_radius=1` 那一颗**被计数而不是被丢掉**。
+
+**Q2「那三个计数是分割还是重叠」** —— **重叠，`48+24=72` 是巧合**（量到的，不是从加总推的）：
+`inter scale*axis=16`、`scale*zero=12`、`axis*zero=0`、`union=62/72`
+⇒ 10 格三个都测不出（`direction=0` 且 `scale_z=1` 的那些）。
+`axis*zero=0` 是**按构造**的：一个固定轴只在胶囊有长度时看得出来，而 `num == 0` 正是它没有长度的时候
+⇒ 守门把这两件各自断言（`scale_axis>0&&scale_zero>0` 说它不是分割、`axis_zero==0` 说那一格是空的）。
+名字也跟着换成说得出它量什么的：
+`scale_detectable`（算出来的半径和授权的不同 ⇒ 一个忘了 `|lossyScale.z|` 的叠图会被抓到）、
+`axis_detectable`（位移恒走 x 而不看 `m_Direction` 会移动圆心）、
+`num_zero`（`height == radius`，原作 `num <= 0` 那一支）。

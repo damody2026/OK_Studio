@@ -2509,6 +2509,88 @@ mod collider_frame_tests {
         skel
     }
 
+    /// The authored overlay, transcribed from `DynamicBoneCollider.cs:186-226` (KK) and taking nothing from
+    /// `PreparedCollision`: `radius = m_Radius * |lossyScale.z|`, `num = (m_Height - m_Radius) * 0.5`,
+    /// `num <= 0` draws one wire sphere at `TransformPoint(m_Center)` and otherwise two at `m_Center`
+    /// offset by ∓num along `m_Direction`. Note the asymmetry the original has and we keep: the centres go
+    /// through the whole matrix, the radius takes `lossyScale.z` alone.
+    fn authored_gizmo(c:&BodyCollider,world:&Mat4,lossy_scale_z:f32)->(Vec<[f32;3]>,f32) {
+        let point=|p:[f32;3]|->[f32;3] {std::array::from_fn(|r|
+            world[r][0]*p[0]+world[r][1]*p[1]+world[r][2]*p[2]+world[r][3])};
+        let radius=c.radius*lossy_scale_z.abs();
+        let num=(c.height-c.radius)*0.5;
+        if num<=0.0 {return (vec![point(c.center)],radius);}
+        let (mut lo,mut hi)=(c.center,c.center);
+        match c.direction {
+            0=>{lo[0]-=num;hi[0]+=num;}
+            1=>{lo[1]-=num;hi[1]+=num;}
+            _=>{lo[2]-=num;hi[2]+=num;}
+        }
+        (vec![point(lo),point(hi)],radius)
+    }
+
+    /// An overlay gate has to compare against an authored drawing, not against the geometry we computed
+    /// ourselves (2026-12-08 ruling): the four quantities the row hands the overlay -- `sphere`, `a`, `b`,
+    /// `draw_radius` -- are each set against the quantity `OnDrawGizmosSelected` uses. The grid includes
+    /// `height == radius` so `num == 0` exercises the original's `<= 0` branch, and a mirrored scale so a
+    /// missing `abs()` would show. Three negative arms, each with its own denominator: the authored radius
+    /// in place of the scaled one, a fixed axis in place of `m_Direction`, and `num < 0` in place of
+    /// `num <= 0`.
+    #[test]
+    fn collider_rows_match_the_authored_gizmo() {
+        let skel=bare_skeleton();
+        // Three per-case denominators plus the pairwise intersections. scale_detectable: the scaled radius
+        // differs from the authored one, so an overlay that forgot |lossyScale.z| is caught here.
+        // axis_detectable: offsetting along a fixed x instead of m_Direction moves the centres. num_zero:
+        // height == radius, the original's `num <= 0` branch.
+        let (mut cases,mut scale_detectable,mut axis_detectable,mut num_zero)=(0,0,0,0);
+        let (mut scale_axis,mut scale_zero,mut axis_zero,mut any)=(0,0,0,0);
+        for inside in [false,true] {for direction in 0..3 {for height in [0.0,0.2,0.7,1.3] {
+            for scale in [[1.0;3],[-1.2,0.7,1.4],[0.5,0.5,-0.5]] {
+                let c=BodyCollider{transform:1,center:[0.1,-0.2,0.3],radius:0.2,height,direction,inside};
+                let world=trs([0.1,0.3,-0.4],[0.0,0.6,0.0,0.8],scale);
+                let scale_z=scale[2].abs();
+                let row=collider_row("t",&(c.clone(),world,scale_z),&skel);
+                let (spheres,radius)=authored_gizmo(&c,&world,scale[2]);
+                cases+=1;
+                assert_eq!(row.sphere,spheres.len()==1,"sphere follows the gizmo's num <= 0 branch");
+                assert!((row.draw_radius-radius).abs()<=1e-6,"draw_radius {} vs gizmo {radius}",row.draw_radius);
+                for (ours,theirs) in [(row.a,spheres[0]),(row.b,*spheres.last().unwrap())] {
+                    for i in 0..3 {assert!((ours[i]-theirs[i]).abs()<=1e-5,
+                        "sphere centre {ours:?} vs gizmo {theirs:?} height={height} dir={direction}");}
+                }
+                // Arm 1: the authored radius, as an overlay that forgot the scale would draw it.
+                let scale_d=(c.radius-radius).abs()>1e-6;if scale_d {scale_detectable+=1;}
+                // Arm 2: always offsetting along x -- detected whenever the authored axis is not x and
+                // the offset is non-zero.
+                let mut axis_d=false;
+                if direction!=0&&!row.sphere {
+                    let mut wrong=c.clone();wrong.direction=0;
+                    let (other,_)=authored_gizmo(&wrong,&world,scale[2]);
+                    if (0..3).any(|i|(other[0][i]-spheres[0][i]).abs()>1e-5) {axis_d=true;axis_detectable+=1;}
+                }
+                // Arm 3: `num < 0` would make the num == 0 case draw two coincident spheres instead of
+                // one. The row says sphere there, so the strict form is detectable.
+                let zero_d=(height-c.radius).abs()<=f32::EPSILON;
+                if zero_d {assert!(row.sphere);num_zero+=1;}
+                if scale_d&&axis_d {scale_axis+=1;}
+                if scale_d&&zero_d {scale_zero+=1;}
+                if axis_d&&zero_d {axis_zero+=1;}
+                if scale_d||axis_d||zero_d {any+=1;}
+            }
+        }}}
+        assert_eq!(cases,72);
+        assert!(scale_detectable>=48,"the scaled radius differs from the authored one in {scale_detectable} of {cases}");
+        assert!(axis_detectable>=16,"a fixed axis is detected in {axis_detectable} of {cases}");
+        assert!(num_zero>=6,"num == 0 occurs in {num_zero} of {cases}");
+        // Not a partition: scale_detectable overlaps both the others, and 48+24=72 is a coincidence. A set
+        // of groups is asked for its intersection, never inferred from the sum. axis*zero is empty by
+        // construction -- a fixed axis only shows when the capsule has length, and num == 0 is when it has none.
+        assert!(scale_axis>0&&scale_zero>0,"these three are overlapping sets, not a partition");
+        assert_eq!(axis_zero,0,"axis_detectable and num_zero cannot both hold: one needs half > 0");
+        println!("OK authored gizmo cases={cases} scale_detectable={scale_detectable}/{cases} axis_detectable={axis_detectable}/{cases} num_zero={num_zero}/{cases} inter scale*axis={scale_axis} scale*zero={scale_zero} axis*zero={axis_zero} union={any}/{cases}");
+    }
+
     /// The row is what the overlay draws, so it is checked against `collide_particle_world` — the other
     /// implementation — not against `PreparedCollision`, which produced it (that comparison is empty).
     /// A particle half a `draw_radius` off `a` must be in contact and one and a half out of it must not,
