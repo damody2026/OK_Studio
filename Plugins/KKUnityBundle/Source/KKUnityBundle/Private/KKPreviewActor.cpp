@@ -664,6 +664,17 @@ static UTexture2D* ColorLookupTextureFromPngFile(const FString& Path)
 	if (!Wrapper.IsValid() || !Wrapper->SetCompressed(Png.GetData(), Png.Num()) || !Wrapper->GetRaw(ERGBFormat::BGRA, 8, Raw)) return nullptr;
 	const int32 W = Wrapper->GetWidth(), H = Wrapper->GetHeight();
 	if (W <= 0 || H <= 0 || Raw.Num() != W * H * 4) return nullptr;
+	// A wrong size is refused loudly rather than read as if it were right (2026-12-08). Nothing in the engine
+	// complains: the tonemapper samples a user LUT with 16 written into the shader, so a 1024x32 Amplify strip
+	// handed in here just comes out as wrong colours -- "the colours look off" and "we loaded the wrong table"
+	// would be the same symptom. The words a player sees come from the panel; this says it in the log.
+	if (W != AKKPreviewActor::DisplayFilterLutWidth || H != AKKPreviewActor::DisplayFilterLutHeight)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("OK display filter: %s is %dx%d, not %dx%d; refused (a user colour-grading LUT")
+			TEXT(" is sampled as 16 slices whatever its own size is, so a wrong one would only look wrong)"),
+			*Path, W, H, AKKPreviewActor::DisplayFilterLutWidth, AKKPreviewActor::DisplayFilterLutHeight);
+		return nullptr;
+	}
 	UTexture2D* Tex = UTexture2D::CreateTransient(W, H, PF_B8G8R8A8);
 	if (!Tex || !Tex->GetPlatformData() || Tex->GetPlatformData()->Mips.IsEmpty()) return nullptr;
 	OKLogRuntimeTextureLife(TEXT("created(png)"), Tex, Raw.Num());
@@ -12483,35 +12494,65 @@ void AKKPreviewActor::Tick(float DeltaSeconds)
 
 bool AKKPreviewActor::ApplyDisplayFilter(FPostProcessSettings& Settings, const FString& LutPath, float Intensity)
 {
-	// OK_NO_LUT=1 used to be read at one of the two call sites only, so turning it on changed one branch
-	// and left the other graded. It is read here, where every path now comes through.
+	// OK_NO_LUT is read in ApplyDisplayFilterTexture, which every path reaches, and only there: A1 moved it to
+	// one place for a reason, and A3 briefly put a second read back here -- caught by the count in
+	// DisplayFilterOnePath. One consequence, written down rather than coded around: with OK_NO_LUT=1 AND an
+	// unloadable path this warns before finding out the switch is on, which it did not do before.
+	UTexture* Lut = LutPath.IsEmpty() ? nullptr
+		: static_cast<UTexture*>(ColorLookupTextureFromPngFile(FPaths::IsRelative(LutPath) ? FPaths::ProjectContentDir() / LutPath : LutPath));
+	if (!LutPath.IsEmpty() && !Lut)
+	{
+		// Not "cleared": nothing was written, and whatever was there is still there.
+		UE_LOG(LogTemp, Warning, TEXT("OK display filter: no usable LUT at %s; nothing written, the earlier grade still stands"), *LutPath);
+		return false;
+	}
+	return ApplyDisplayFilterTexture(Settings, Lut, LutPath, Intensity);
+}
+
+bool AKKPreviewActor::ApplyDisplayFilterTexture(FPostProcessSettings& Settings, UTexture* Lut, const FString& Label, float Intensity)
+{
 	if (FPlatformMisc::GetEnvironmentVariable(TEXT("OK_NO_LUT")) == TEXT("1")) return false;
 	// "No filter" and "strength 0" are the same write, and it is NOT "leave the settings alone": a null or
 	// zero LUT leaves a post process's earlier LUT standing (OKSceneDocument.cpp:2458-2461), and a strength
 	// of 0 blends this one out while any other one's blend stays (OKStudioGrade.cpp:104). So both write an
 	// identity LUT at full strength -- the shape OKSceneDocument.cpp:2452-2453 already uses.
 	const float Asked = FMath::Clamp(Intensity, 0.f, 1.f);
-	const bool bNeutral = LutPath.IsEmpty() || Asked <= 0.f;
-	UTexture* Lut = bNeutral ? static_cast<UTexture*>(OKNeutralGradeLut())
-		: static_cast<UTexture*>(ColorLookupTextureFromPngFile(FPaths::IsRelative(LutPath) ? FPaths::ProjectContentDir() / LutPath : LutPath));
+	const bool bNeutral = Lut == nullptr || Asked <= 0.f;
+	if (bNeutral) Lut = OKNeutralGradeLut();
 	if (!Lut)
 	{
-		// Not "cleared": nothing was written, and whatever was there is still there.
-		UE_LOG(LogTemp, Warning, TEXT("OK display filter: %s; nothing written, the earlier grade still stands"),
-			bNeutral ? TEXT("no filter asked for and the neutral table could not be made") : *FString::Printf(TEXT("no LUT at %s"), *LutPath));
+		UE_LOG(LogTemp, Warning, TEXT("OK display filter: no filter asked for and the neutral table could not be made;")
+			TEXT(" nothing written, the earlier grade still stands"));
 		return false;
 	}
 	Settings.bOverride_ColorGradingLUT = true;
 	Settings.ColorGradingLUT = Lut;
 	Settings.bOverride_ColorGradingIntensity = true;
 	Settings.ColorGradingIntensity = bNeutral ? 1.f : Asked;
-	UE_LOG(LogTemp, Verbose, TEXT("OK display filter lut=%s strength=%.3f neutral=%d"), *LutPath, Settings.ColorGradingIntensity, bNeutral ? 1 : 0);
+	UE_LOG(LogTemp, Verbose, TEXT("OK display filter lut=%s strength=%.3f neutral=%d"), *Label, Settings.ColorGradingIntensity, bNeutral ? 1 : 0);
 	return true;
+}
+
+FString AKKPreviewActor::DisplayFilterLutProblem(const FString& Path, int32& OutWidth, int32& OutHeight)
+{
+	OutWidth = OutHeight = 0;
+	const FString Full = FPaths::IsRelative(Path) ? FPaths::ProjectContentDir() / Path : Path;
+	TArray<uint8> Png;
+	if (!FFileHelper::LoadFileToArray(Png, *Full) || Png.Num() < 16) return TEXT("missing");
+	IImageWrapperModule& Module = FModuleManager::LoadModuleChecked<IImageWrapperModule>(TEXT("ImageWrapper"));
+	TSharedPtr<IImageWrapper> Wrapper = Module.CreateImageWrapper(EImageFormat::PNG);
+	if (!Wrapper.IsValid() || !Wrapper->SetCompressed(Png.GetData(), Png.Num())) return TEXT("missing");
+	OutWidth = Wrapper->GetWidth();
+	OutHeight = Wrapper->GetHeight();
+	if (OutWidth != DisplayFilterLutWidth || OutHeight != DisplayFilterLutHeight) return TEXT("size");
+	return FString();
 }
 
 int32 AKKPreviewActor::SetDisplayFilter(const FString& LutPath, float Intensity)
 {
 	DisplayFilterLutPath = LutPath;
+	DisplayFilterTexture = nullptr;
+	DisplayFilterLabel = LutPath;
 	DisplayFilterIntensity = Intensity;
 	int32 Wrote = 0, Visited = 0;
 	if (IsValid(StudioCam) && StudioCam->GetCameraComponent())
@@ -12530,6 +12571,38 @@ int32 AKKPreviewActor::SetDisplayFilter(const FString& LutPath, float Intensity)
 	UE_LOG(LogTemp, Display, TEXT("OK display filter set lut=%s strength=%.3f wrote=%d of %d post processes"),
 		LutPath.IsEmpty() ? TEXT("(none)") : *LutPath, Intensity, Wrote, Visited);
 	return Wrote;
+}
+
+int32 AKKPreviewActor::SetDisplayFilterTexture(UTexture* Lut, const FString& Label, float Intensity)
+{
+	DisplayFilterLutPath.Empty();
+	DisplayFilterTexture = Lut;
+	DisplayFilterLabel = Label;
+	DisplayFilterIntensity = Intensity;
+	int32 Wrote = 0, Visited = 0;
+	if (IsValid(StudioCam) && StudioCam->GetCameraComponent())
+	{
+		++Visited;
+		if (ApplyDisplayFilterTexture(StudioCam->GetCameraComponent()->PostProcessSettings, Lut, Label, Intensity)) ++Wrote;
+	}
+	if (UWorld* World = GetWorld())
+		for (TActorIterator<APostProcessVolume> It(World); It; ++It)
+		{
+			++Visited;
+			if (ApplyDisplayFilterTexture((*It)->Settings, Lut, Label, Intensity)) ++Wrote;
+		}
+	UE_LOG(LogTemp, Display, TEXT("OK display filter set lut=%s strength=%.3f wrote=%d of %d post processes"),
+		Label.IsEmpty() ? TEXT("(none)") : *Label, Intensity, Wrote, Visited);
+	return Wrote;
+}
+
+// What SetupStudioView re-applies: whichever of the two the panel last set. One helper, so the two branches stay
+// one path (that is what DisplayFilterOnePath guards) and neither can forget the texture form.
+bool AKKPreviewActor::ApplyRememberedDisplayFilter(FPostProcessSettings& Settings)
+{
+	if (UTexture* Lut = DisplayFilterTexture.Get())
+		return ApplyDisplayFilterTexture(Settings, Lut, DisplayFilterLabel, DisplayFilterIntensity);
+	return ApplyDisplayFilter(Settings, DisplayFilterLutPath, DisplayFilterIntensity);
 }
 
 void AKKPreviewActor::SetToonShadowLight(const FVector& WorldTowardsLight, float ShadowStrength)
@@ -13363,7 +13436,7 @@ void AKKPreviewActor::SetupStudioView(bool PreserveWorld)
             // the fixed exposure, and the world's bloom spread them over half the screen and her in white whenever one came
             // into the frame (1-on-1 on the street background, 11-14).
             Settings.bOverride_BloomIntensity=true;Settings.BloomIntensity=0.f;
-            ApplyDisplayFilter(Settings,DisplayFilterLutPath,DisplayFilterIntensity);
+            ApplyRememberedDisplayFilter(Settings);
             if(auto* PC=World->GetFirstPlayerController())PC->SetViewTarget(StudioCam);
         }
         return;
@@ -13454,7 +13527,7 @@ void AKKPreviewActor::SetupStudioView(bool PreserveWorld)
 		// UE's own color-grading LUT runs at the tonemapper's color stage. The
 		// table is generated from KKS BetterColorPicker's inverse filter, so it
 		// affects every card and the live viewport without per-material tuning.
-		ApplyDisplayFilter(StudioPP->Settings, DisplayFilterLutPath, DisplayFilterIntensity);
+		ApplyRememberedDisplayFilter(StudioPP->Settings);
 	}
 	UE_LOG(LogTemp, Display, TEXT("OK studio post process: took down %d, spawned 1"), TakenDown);
 	{

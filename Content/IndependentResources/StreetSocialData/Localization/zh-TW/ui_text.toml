@@ -3715,6 +3715,9 @@ filter_default = "原作預設"
 filter_custom = "自訂 PNG…"
 filter_tip = "畫面濾鏡只影響讀卡器的預覽畫面。街區、1 對 1 與 OK Studio 各自有自己的調色，不受這裡影響。"
 filter_pick = "選擇濾鏡 LUT 的 PNG"
+filter_studio_group = "原作濾鏡"
+filter_missing = "設定裡的畫面濾鏡「{which}」在這份資料裡找不到，已回到原作預設。"
+filter_bad_size = "畫面濾鏡「{which}」是 {width}×{height}，不是 {want_width}×{want_height}，用不了，已回到原作預設。"
 
 [reader.phys]
 per_component = "物理：依元件（卡片／預設）"

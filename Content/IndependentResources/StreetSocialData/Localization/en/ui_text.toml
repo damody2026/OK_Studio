@@ -3714,6 +3714,9 @@ filter_default = "Game default"
 filter_custom = "Custom PNG..."
 filter_tip = "The display filter changes the card reader's preview only. The street, the 1-on-1 scene and OK Studio each grade their own picture and are not affected by this."
 filter_pick = "Pick the filter LUT PNG"
+filter_studio_group = "Original filter"
+filter_missing = "The display filter '{which}' in the settings is not in this data; back to the original default."
+filter_bad_size = "The display filter '{which}' is {width}x{height}, not {want_width}x{want_height}, so it cannot be used; back to the original default."
 
 [reader.phys]
 per_component = "Physics: per component (card / default)"

@@ -11,6 +11,7 @@
 #include "Engine/Texture2D.h"
 #include "Misc/SecureHash.h"
 #include "ImageCore.h"
+#include "../OKCharacterController.h"
 #if WITH_DEV_AUTOMATION_TESTS
 
 // A1's property is one the compiler cannot see: that the reader's two post-process branches both go through
@@ -65,10 +66,16 @@ bool FOKDisplayFilterOnePathTest::RunTest(const FString&)
 	// 1. The write happens in one place. Every other site must go through the function.
 	const int32 Writes = Count(Code, TEXT("bOverride_ColorGradingLUT"));
 	TestEqual(TEXT("the grade is written in exactly one place in this file"), Writes, 1);
-	const int32 Calls = Count(Code, TEXT("ApplyDisplayFilter("));
-	// SetupStudioView's two branches, SetDisplayFilter's two (the camera and the volumes), plus the definition.
-	// It was 3 until A2 added SetDisplayFilter -- the iterating entry point A1's header deferred.
-	TestEqual(TEXT("every branch calls it, and it is defined once"), Calls, 5);
+	// Named, not one magic total: three functions, and which number moved says which one drifted. A3 split the
+	// writer in two (a LUT can now arrive as a texture, because the Studio filters are converted by OKStudio
+	// and this module cannot call it), and SetupStudioView calls neither directly any more -- it calls the
+	// helper that re-applies whichever was remembered, so the texture form cannot be forgotten in one branch.
+	const int32 Calls = Count(Code, TEXT("ApplyDisplayFilter("));				// definition + SetDisplayFilter x2 + the helper
+	const int32 TextureCalls = Count(Code, TEXT("ApplyDisplayFilterTexture("));	// definition + the path form + SetDisplayFilterTexture x2 + the helper
+	const int32 RememberedCalls = Count(Code, TEXT("ApplyRememberedDisplayFilter("));	// definition + SetupStudioView x2
+	TestEqual(TEXT("the path form: defined once, called by SetDisplayFilter and the helper"), Calls, 4);
+	TestEqual(TEXT("the texture form: defined once, called by the path form, SetDisplayFilterTexture and the helper"), TextureCalls, 5);
+	TestEqual(TEXT("SetupStudioView goes through the remembered-filter helper, both branches"), RememberedCalls, 3);
 
 	// 2. The filename is spelled once, in DefaultDisplayFilterPath, and not in the .cpp's code at all.
 	TestEqual(TEXT("the .cpp's code does not spell the LUT path"), Count(Code, TEXT("KKSDefaultSaturationLUT16")), 0);
@@ -79,8 +86,8 @@ bool FOKDisplayFilterOnePathTest::RunTest(const FString&)
 	// 3. OK_NO_LUT is read once, inside the function, not per branch.
 	TestEqual(TEXT("the escape hatch is read once"), Count(Code, TEXT("OK_NO_LUT")), 1);
 
-	UE_LOG(LogTemp, Display, TEXT("OK display filter one path writes=%d calls=%d cpp_bytes=%d code_bytes=%d valid=%d"),
-		Writes, Calls, Cpp.Len(), Code.Len(), HasAnyErrors() ? 0 : 1);
+	UE_LOG(LogTemp, Display, TEXT("OK display filter one path writes=%d calls=%d texture=%d remembered=%d cpp_bytes=%d code_bytes=%d valid=%d"),
+		Writes, Calls, TextureCalls, RememberedCalls, Cpp.Len(), Code.Len(), HasAnyErrors() ? 0 : 1);
 	return !HasAnyErrors();
 }
 
@@ -133,7 +140,11 @@ bool FOKDisplayFilterPanelTest::RunTest(const FString&)
 
 	// 3. Every word the panel draws exists in all three text tables.
 	const TCHAR* const Ids[] = { TEXT("filter"), TEXT("filter_intensity"), TEXT("filter_none"),
-		TEXT("filter_default"), TEXT("filter_custom"), TEXT("filter_tip"), TEXT("filter_pick") };
+		TEXT("filter_default"), TEXT("filter_custom"), TEXT("filter_tip"), TEXT("filter_pick"),
+		// A3: the group word in front of the 原作 names -- the names themselves are identity, composed outside the
+		// message (see 4 below); and the two sentences a dropped key shows, because a fallback nobody can read is a
+		// fallback nobody knows about.
+		TEXT("filter_studio_group"), TEXT("filter_missing"), TEXT("filter_bad_size") };
 	const TCHAR* const Langs[] = { TEXT("zh-TW"), TEXT("zh-CN"), TEXT("en") };
 	int32 Found = 0;
 	for (const TCHAR* Lang : Langs)
@@ -155,9 +166,19 @@ bool FOKDisplayFilterPanelTest::RunTest(const FString&)
 			else AddError(FString::Printf(TEXT("%s: [reader.light] %s is not there exactly once"), Lang, Id));
 		}
 	}
-	TestEqual(TEXT("seven ids in three languages"), Found, 21);
+	TestEqual(TEXT("ten ids in three languages"), Found, 30);
 
-	UE_LOG(LogTemp, Display, TEXT("OK display filter panel grades=%d hands=%d generators=%d ids=%d of 21 panel_bytes=%d code_bytes=%d valid=%d"),
+	// 4. Identity does not go through the words layer. Measured 2026-12-08, and the reason this is a gate and not a
+	// comment: ok-rules locale.rs:434 passes any ICU argument whose KEY CONTAINS "name" through tr::script_name
+	// (zhconv), on purpose, so a card named in one script reads naturally on a UI in the other. The first A3 draft
+	// handed the filter name in as {name}; zh-TW then drew 「原作濾鏡 · 晝」 for a filter the 原作 calls 昼 -- a name it
+	// never had, and one a search for 昼 does not find. So the row is composed as OKReaderT(group) + name, and no
+	// argument in this panel is called "name". The compiler cannot see either property.
+	TestEqual(TEXT("no ICU argument here is called \"name\""), Count(PanelCode, TEXT("OKReaderArgs(TEXT(\"name\")")), 0);
+	TestEqual(TEXT("the group word is a plain lookup"), Count(PanelCode, TEXT("OKReaderT(TEXT(\"reader.light.filter_studio_group\"))")), 1);
+	TestEqual(TEXT("and no message is built from it"), Count(PanelCode, TEXT("OKReaderMsg(TEXT(\"reader.light.filter_studio_group\")")), 0);
+
+	UE_LOG(LogTemp, Display, TEXT("OK display filter panel grades=%d hands=%d generators=%d ids=%d of 30 panel_bytes=%d code_bytes=%d valid=%d"),
 		Count(PanelCode, TEXT("bOverride_ColorGrading")), Count(PanelCode, TEXT("SetDisplayFilter(")), Generators, Found,
 		Panel.Len(), PanelCode.Len(), HasAnyErrors() ? 0 : 1);
 	return !HasAnyErrors();
@@ -212,6 +233,27 @@ bool FOKStudioPostProcessDenominator::RunTest(const FString&)
 
 namespace
 {
+/** One table for both tests below (the hashes, in filter-number order). */
+const TCHAR* const ExpectedFilterSha[] = {
+	TEXT("256x16:b320ec57c8716054de7237c6e957ce6c0385c751"),   // 0  Lut_Amount
+	TEXT("256x16:56b9138600d02c20af0f2edcfd6a8a0aac6c6802"),   // 1  Lut_TimeSunset1
+	TEXT("256x16:22e8170a29ed1aec62667ac08885e11b59201658"),   // 2  Lut_TimeNight1
+	TEXT("256x16:45279f38b63db33b03df44570249612eb6ce2279"),   // 3  Lut_Live_st
+	TEXT("256x16:564efcc2b042fc674149fe270f311d64d36754df"),   // 4  Lut_Vibrance_D
+	TEXT("256x16:85b3bfc430c8b7be65f18d7625266c2c85d10dff"),   // 5  Lut_OldPoster2
+	TEXT("256x16:bdf701f491fad6bcbea6c500520a5556d5143fb0"),   // 6  Lut_Retro
+	TEXT("256x16:3835412c004f68e7f14fc40722e2a4d75a0558b7"),   // 7  Lut_Flat
+	TEXT("256x16:97ae9a409d59861e83b86ee33a89c54155a21d49"),   // 8  Lut_Illust2
+	TEXT("256x16:a7a3077e0a2814b1596d1bdab31e17c549219f98"),   // 9  Lut_Comic
+	TEXT("256x16:ae2a469f25686b3582f0efcb8b78ea6350333bf6"),   // 10 Lut_Mono
+	TEXT("256x16:abc278c092e0ecdfa142d66889f667f579df83af"),   // 11 Lut_Sepia
+	TEXT("256x16:90d4477cd7b7329623f75dd3620cb9c8c94d5455"),   // 12 Lut_MonoReverse
+	TEXT("256x16:be97624c2b2e76fed3ab75d69309108210789d3d"),   // 13 Lut_Invert
+	TEXT("256x16:ced62a14c377f20bccf40a3d6a711661a0c46243"),   // 14 Lut_MonoRed
+	TEXT("256x16:4e61278f6675400894e65921b69fe6ceff6ae92c"),   // 15 Lut_MonoBlue
+	TEXT("256x16:78f90985b24890f4d79f4b4a667f818f46613eb9"),   // 16 Lut_MonoGreen
+};
+
 /** SHA-1 of a transient texture's mip 0, so "the same LUT" is an identity and not "a LUT came back". */
 FString Mip0Sha(UTexture* Tex)
 {
@@ -240,25 +282,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStudioFilterLutIdentity, "OpenKoikatsu.Reade
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FOKStudioFilterLutIdentity::RunTest(const FString&)
 {
-	static const TCHAR* Expected[] = {
-		TEXT("256x16:b320ec57c8716054de7237c6e957ce6c0385c751"),   // 0  Lut_Amount
-		TEXT("256x16:56b9138600d02c20af0f2edcfd6a8a0aac6c6802"),   // 1  Lut_TimeSunset1
-		TEXT("256x16:22e8170a29ed1aec62667ac08885e11b59201658"),   // 2  Lut_TimeNight1
-		TEXT("256x16:45279f38b63db33b03df44570249612eb6ce2279"),   // 3  Lut_Live_st
-		TEXT("256x16:564efcc2b042fc674149fe270f311d64d36754df"),   // 4  Lut_Vibrance_D
-		TEXT("256x16:85b3bfc430c8b7be65f18d7625266c2c85d10dff"),   // 5  Lut_OldPoster2
-		TEXT("256x16:bdf701f491fad6bcbea6c500520a5556d5143fb0"),   // 6  Lut_Retro
-		TEXT("256x16:3835412c004f68e7f14fc40722e2a4d75a0558b7"),   // 7  Lut_Flat
-		TEXT("256x16:97ae9a409d59861e83b86ee33a89c54155a21d49"),   // 8  Lut_Illust2
-		TEXT("256x16:a7a3077e0a2814b1596d1bdab31e17c549219f98"),   // 9  Lut_Comic
-		TEXT("256x16:ae2a469f25686b3582f0efcb8b78ea6350333bf6"),   // 10 Lut_Mono
-		TEXT("256x16:abc278c092e0ecdfa142d66889f667f579df83af"),   // 11 Lut_Sepia
-		TEXT("256x16:90d4477cd7b7329623f75dd3620cb9c8c94d5455"),   // 12 Lut_MonoReverse
-		TEXT("256x16:be97624c2b2e76fed3ab75d69309108210789d3d"),   // 13 Lut_Invert
-		TEXT("256x16:ced62a14c377f20bccf40a3d6a711661a0c46243"),   // 14 Lut_MonoRed
-		TEXT("256x16:4e61278f6675400894e65921b69fe6ceff6ae92c"),   // 15 Lut_MonoBlue
-		TEXT("256x16:78f90985b24890f4d79f4b4a667f818f46613eb9"),   // 16 Lut_MonoGreen
-	};
 	const FOKStudioCatalog& Catalog = FOKStudioCatalog::Get();
 	if (Catalog.Filters.Num() == 0)
 	{
@@ -272,10 +295,10 @@ bool FOKStudioFilterLutIdentity::RunTest(const FString&)
 		UE_LOG(LogTemp, Display, TEXT("OK studio filter lut no=%d file=%s sha=%s"), F.No, *F.File, *Sha);
 		if (Sha == TEXT("(none)")) continue;
 		++Hashed;
-		if (F.No >= 0 && F.No < int32(UE_ARRAY_COUNT(Expected)))
-			TestEqual(FString::Printf(TEXT("filter %d (%s) unchanged"), F.No, *F.File), Sha, FString(Expected[F.No]));
+		if (F.No >= 0 && F.No < int32(UE_ARRAY_COUNT(ExpectedFilterSha)))
+			TestEqual(FString::Printf(TEXT("filter %d (%s) unchanged"), F.No, *F.File), Sha, FString(ExpectedFilterSha[F.No]));
 		else
-			AddError(FString::Printf(TEXT("filter %d is outside the recorded table (%d entries): record it"), F.No, int32(UE_ARRAY_COUNT(Expected))));
+			AddError(FString::Printf(TEXT("filter %d is outside the recorded table (%d entries): record it"), F.No, int32(UE_ARRAY_COUNT(ExpectedFilterSha))));
 	}
 	if (Hashed == 0)
 	{
@@ -349,6 +372,111 @@ bool FOKStudioStripConverter::RunTest(const FString&)
 
 	UE_LOG(LogTemp, Display, TEXT("OK studio strip converter neutral=%s identity=%s armA=%s armB=%s valid=%d"),
 		*Neutral, *Converted, *NudgedCorner, *NudgedInner, HasAnyErrors() ? 0 : 1);
+	return !HasAnyErrors();
+}
+
+// The key the panel keeps is studio:<no>, and the row the player sees is a different thing entirely. What has to
+// hold is the pairing: the LUT a key resolves to must be the one recorded for that number -- an off-by-one in the
+// parsing, or a row list and a key list that drifted apart, both come out as "a filter, just not that one", and no
+// screenshot of seventeen pictures would say which. So this is seventeen hashes and two pictures (the pictures are
+// taken by hand: Lut_Invert as the activity control, Lut_Flat as the subtle one).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStudioFilterKeys, "OpenKoikatsu.Reader.StudioFilterKeys",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStudioFilterKeys::RunTest(const FString&)
+{
+	// Not a Studio key at all: these must not resolve to filter 0 (昼). "studio:" on its own would, if the
+	// parsing used Atoi without asking whether there were digits.
+	for (const TCHAR* Key : { TEXT(""), TEXT("default"), TEXT("custom"), TEXT("C:/x.png"), TEXT("studio:"), TEXT("studio:x"), TEXT("studio:-1x") })
+	{
+		TestEqual(FString::Printf(TEXT("%s is not a studio filter key"), Key), UOKCharacterController::StudioFilterNoForKey(Key), int32(INDEX_NONE));
+		TestNull(FString::Printf(TEXT("%s resolves to no LUT"), Key), UOKCharacterController::StudioFilterLutForKey(Key));
+	}
+
+	const FOKStudioCatalog& Catalog = FOKStudioCatalog::Get();
+	if (Catalog.Filters.Num() == 0)
+	{
+		UE_LOG(LogTemp, Display, TEXT("OK studio filter keys SKIPPED: no filters in the studio catalogue"));
+		return !HasAnyErrors();
+	}
+	int32 Paired = 0;
+	for (const FOKStudioFilter& F : Catalog.Filters)
+	{
+		const FString Key = FString(UOKCharacterController::StudioFilterKeyPrefix) + FString::FromInt(F.No);
+		TestEqual(FString::Printf(TEXT("%s parses back to %d"), *Key, F.No), UOKCharacterController::StudioFilterNoForKey(Key), F.No);
+		UTexture* Lut = UOKCharacterController::StudioFilterLutForKey(Key);
+		const FString Sha = Mip0Sha(Lut);
+		if (Sha == TEXT("(none)")) continue;
+		++Paired;
+		if (F.No >= 0 && F.No < int32(UE_ARRAY_COUNT(ExpectedFilterSha)))
+			TestEqual(FString::Printf(TEXT("%s resolves to filter %d (%s)"), *Key, F.No, *F.File), Sha, FString(ExpectedFilterSha[F.No]));
+	}
+	if (Paired == 0)
+	{
+		UE_LOG(LogTemp, Display, TEXT("OK studio filter keys SKIPPED: the library served no filter LUT"));
+		return !HasAnyErrors();
+	}
+	UE_LOG(LogTemp, Display, TEXT("OK studio filter keys paired=%d of %d valid=%d"),
+		Paired, Catalog.Filters.Num(), HasAnyErrors() ? 0 : 1);
+	return !HasAnyErrors();
+}
+// What the coordinator actually asked for, and it is not the same assertion as the one above: not "the key
+// resolves to the catalogue's LUT" but "the LUT THE POST PROCESS GOT is the catalogue's". Those differ exactly
+// where a defect would live -- the panel resolving one filter and the actor writing another, or the write going
+// to the camera and not to the volume. Seventeen pictures would also answer it; seventeen hashes answer it
+// without a renderer, and a picture of two similar LUTs is the same picture.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStudioFilterReachesPostProcess, "OpenKoikatsu.Reader.StudioFilterReachesPostProcess",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStudioFilterReachesPostProcess::RunTest(const FString&)
+{
+	// The seventeen hashes must be seventeen, or "every post process got filter 0" would pass row by row.
+	TSet<FString> Distinct;
+	for (const TCHAR* Sha : ExpectedFilterSha) Distinct.Add(Sha);
+	TestEqual(TEXT("the expected hashes are all different"), Distinct.Num(), int32(UE_ARRAY_COUNT(ExpectedFilterSha)));
+
+	const auto Values = UWorld::InitializationValues().AllowAudioPlayback(false).CreateNavigation(false).CreateAISystem(false);
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false, NAME_None, nullptr, true, ERHIFeatureLevel::Num, &Values);
+	GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
+	AKKPreviewActor* Actor = World->SpawnActor<AKKPreviewActor>();
+	if (!Actor) { AddError(TEXT("no preview actor")); return false; }
+	Actor->SetupStudioView();   // this is what makes the post processes there is anything to write to
+
+	const FOKStudioCatalog& Catalog = FOKStudioCatalog::Get();
+	int32 Checked = 0, Wrote = 0;
+	for (const FOKStudioFilter& F : Catalog.Filters)
+	{
+		if (F.No < 0 || F.No >= int32(UE_ARRAY_COUNT(ExpectedFilterSha))) continue;
+		const FString Key = FString(UOKCharacterController::StudioFilterKeyPrefix) + FString::FromInt(F.No);
+		UTexture* Lut = UOKCharacterController::StudioFilterLutForKey(Key);
+		if (!Lut) continue;   // no library on this machine: the SKIPPED line below says so
+		const int32 N = Actor->SetDisplayFilterTexture(Lut, Key, 1.f);
+		Wrote += N;
+		TestTrue(FString::Printf(TEXT("%s was written to at least one post process"), *Key), N > 0);
+		int32 Seen = 0;
+		for (TActorIterator<APostProcessVolume> It(World); It; ++It)
+		{
+			if (!It->ActorHasTag(TEXT("OKStudioPostProcess"))) continue;   // the map's own volumes are not ours
+			++Seen;
+			TestTrue(FString::Printf(TEXT("%s: the volume overrides the LUT"), *Key), It->Settings.bOverride_ColorGradingLUT);
+			TestEqual(FString::Printf(TEXT("%s: the volume got filter %d (%s)"), *Key, F.No, *F.File),
+				Mip0Sha(It->Settings.ColorGradingLUT), FString(ExpectedFilterSha[F.No]));
+			TestEqual(FString::Printf(TEXT("%s: at full strength"), *Key), It->Settings.ColorGradingIntensity, 1.f);
+		}
+		TestEqual(FString::Printf(TEXT("%s: one of our volumes to check"), *Key), Seen, 1);
+		++Checked;
+	}
+	// Braces, because UE_LOG is a block: an if/else over two of them does not compile (C2181).
+	if (Checked == 0)
+	{
+		UE_LOG(LogTemp, Display, TEXT("OK studio filter reach SKIPPED: the library served no filter LUT"));
+	}
+	else
+	{
+		UE_LOG(LogTemp, Display, TEXT("OK studio filter reach checked=%d of %d wrote=%d distinct=%d valid=%d"),
+			Checked, Catalog.Filters.Num(), Wrote, Distinct.Num(), HasAnyErrors() ? 0 : 1);
+	}
+
+	GEngine->DestroyWorldContext(World);
+	World->DestroyWorld(false);
 	return !HasAnyErrors();
 }
 #endif

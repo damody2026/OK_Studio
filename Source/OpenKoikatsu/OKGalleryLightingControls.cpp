@@ -19,6 +19,7 @@
 #include "Misc/Paths.h"
 #include "Styling/CoreStyle.h"
 #include "OKReaderScreen.h"
+#include "OKStudioCatalog.h"
 
 // 光影風格 in the card reader's right panel: the shown character's shadow ramp (the game's graphics-setting ramps and
 // mods', live through _RampG), the camera key light's direction, its brightness and the ambient. Plain UMG controls held
@@ -54,6 +55,19 @@ namespace
 	constexpr const TCHAR* FilterDefaultKey = TEXT("default");
 	constexpr const TCHAR* FilterCustomKey = TEXT("custom");
 	const TCHAR* const FilterLabelIds[] = { TEXT("reader.light.filter_none"), TEXT("reader.light.filter_default"), TEXT("reader.light.filter_custom") };
+	// The 原作 Studio screen filters, appended after those three. Their key is studio:<no> -- the number the
+	// scenes save -- and their drawn name is the catalogue's own Japanese name: identity, so it is not in the text
+	// table (Docs/READER_I18N.md). The group word in front of it is, since UOKComboBoxString has no group headers.
+	/** The row text: the group word from the table, then the name AS IT IS.
+	 *  Composed here instead of as an ICU argument, and that is the whole point (measured 2026-12-08): an argument
+	 *  whose key contains "name" is script-converted on purpose (ok-rules locale.rs:434 -> tr::script_name), for
+	 *  cards named in one script shown on a UI in the other. The first version passed the filter name as {name}
+	 *  and zh-TW drew 「原作濾鏡 · 晝」 for 昼 -- a name the original never had, and one a search for 昼 misses.
+	 *  Identity does not go through the words layer. */
+	FString StudioFilterRow(const FString& Name)
+	{
+		return OKReaderT(TEXT("reader.light.filter_studio_group")) + TEXT(" · ") + Name;
+	}
 	constexpr const TCHAR* CustomPresetOldName = TEXT("自訂");	// OK_IDENTITY: the older ini's value
 	// The render style options, in ok.RenderStyle order (0 Koikatsu, 1 HG). Ids, not words: the combo is built
 	// once, so RefreshLightingLabels() writes them again on a language change (Docs/READER_I18N.md). The row the
@@ -209,18 +223,54 @@ void UOKCharacterController::BuildLightingControls(UVerticalBox* Parent)
 	// A.0 says 預設值不動, and the first run of this row did exactly that (caught by reading the control back).
 	FString Filter = FilterDefaultKey;
 	if (GConfig) GConfig->GetString(LightingSection, TEXT("Filter"), Filter, GGameUserSettingsIni);
-	LightingFilterCustomPath = (Filter != FilterNoneKey && Filter != FilterDefaultKey) ? Filter : FString();
 	LightingFilterCombo = WidgetTree->ConstructWidget<UOKMotionComboBox>(UOKMotionComboBox::StaticClass(), TEXT("LightingFilterCombo"));
 	LightingFilterKeys.Reset();
 	for (const TCHAR* Id : FilterLabelIds) LightingFilterCombo->AddOption(OKReaderT(Id));
 	LightingFilterKeys.Append({ FString(FilterNoneKey), FString(FilterDefaultKey), FString(FilterCustomKey) });
-	LightingFilterCombo->SetSelectedIndex(LightingFilterCustomPath.IsEmpty() ? (Filter == FilterDefaultKey ? 1 : 0) : 2);
+	for (const FOKStudioFilter& F : FOKStudioCatalog::Get().Filters)
+	{
+		FString Row = StudioFilterRow(F.Name);
+		while (LightingFilterCombo->FindOptionIndex(Row) >= 0) Row += TEXT(" ");	// options are matched by text
+		LightingFilterCombo->AddOption(Row);
+		LightingFilterKeys.Add(FString(UOKCharacterController::StudioFilterKeyPrefix) + FString::FromInt(F.No));
+	}
+	// A key the ini holds but this build cannot honour (a filter renamed or gone from the library, a custom PNG
+	// deleted or the wrong size, or a hand-edited line) falls back to 原作預設 -- NOT to 無, which would quietly
+	// turn the grading off and read as "we never did this" -- and says which one it dropped. Silently landing on
+	// a different row is the same trap as the default value this row started with.
+	FString Dropped;
+	if (const int32 No = StudioFilterNoForKey(Filter); No != INDEX_NONE)
+	{
+		if (!FOKStudioCatalog::Get().FindFilter(No)) { Dropped = Filter; Filter = FilterDefaultKey; }
+	}
+	else if (Filter != FilterNoneKey && Filter != FilterDefaultKey)
+	{
+		int32 W = 0, H = 0;
+		const FString Problem = AKKPreviewActor::DisplayFilterLutProblem(Filter, W, H);
+		if (Problem == TEXT("missing")) { Dropped = Filter; Filter = FilterDefaultKey; }
+		else if (Problem == TEXT("size"))
+		{
+			LightingFilterDroppedSize = FIntPoint(W, H);
+			Dropped = Filter;
+			Filter = FilterDefaultKey;
+		}
+	}
+	LightingFilterDropped = Dropped;
+	LightingFilterCustomPath = (Filter != FilterNoneKey && Filter != FilterDefaultKey && StudioFilterNoForKey(Filter) == INDEX_NONE) ? Filter : FString();
+	const int32 FilterRow = FMath::Max(0, LightingFilterKeys.IndexOfByKey(LightingFilterCustomPath.IsEmpty() ? Filter : FString(FilterCustomKey)));
+	LightingFilterCombo->SetSelectedIndex(FilterRow);
 	LightingFilterCombo->OnSelectionChanged.AddDynamic(this, &UOKCharacterController::OnLightingFilter);
 	Labeled(OKReaderT(TEXT("reader.light.filter")), LightingFilterCombo, nullptr, TEXT("reader.light.filter"));
 	// What it does NOT reach is product-visible, so it is a sentence on screen, not only a comment
 	// (measured 2026-12-08: the crowd, street and Studio scenes write their own grading).
 	LightingFilterCombo->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.light.filter_tip"))));
 	LightingFilterIntensitySlider = Slider(TEXT("reader.light.filter_intensity"), TEXT("LightingFilterIntensity"), 0.f, 1.f, 0.01f, Float(TEXT("FilterIntensity"), 1.f));
+	// Empty unless a key was dropped: a line the player can read, not only a log line they never see.
+	LightingFilterStatus = WidgetTree->ConstructWidget<UTextBlock>();
+	LightingFilterStatus->SetAutoWrapText(true);
+	LightingFilterStatus->SetFont(FCoreStyle::GetDefaultFontStyle("Regular", 14));
+	Parent->AddChildToVerticalBox(LightingFilterStatus);
+	RefreshLightingFilterStatus();
 
 	LightingYawSlider = Slider(TEXT("reader.light.yaw"), TEXT("LightingYaw"), -180.f, 180.f, 1.f, Float(TEXT("Yaw"), 0.f));
 	LightingPitchSlider = Slider(TEXT("reader.light.pitch"), TEXT("LightingPitch"), -30.f, 89.f, 1.f, Float(TEXT("Pitch"), 40.f));
@@ -281,9 +331,18 @@ void UOKCharacterController::RefreshLightingLabels()
 		LightingFilterCombo->OnSelectionChanged.Clear();
 		LightingFilterCombo->ClearOptions();
 		for (const TCHAR* Id : FilterLabelIds) LightingFilterCombo->AddOption(OKReaderT(Id));
+		// The Studio names themselves are identity and do not change with the language; the group word in front
+		// of them comes from the table, so the rows are rebuilt too and the keys stay as they were.
+		for (const FOKStudioFilter& F : FOKStudioCatalog::Get().Filters)
+		{
+			FString Studio = StudioFilterRow(F.Name);
+			while (LightingFilterCombo->FindOptionIndex(Studio) >= 0) Studio += TEXT(" ");
+			LightingFilterCombo->AddOption(Studio);
+		}
 		LightingFilterCombo->SetSelectedIndex(Row);
 		LightingFilterCombo->OnSelectionChanged = FilterChanged;
 		LightingFilterCombo->SetToolTipText(FText::FromString(OKReaderT(TEXT("reader.light.filter_tip"))));
+		RefreshLightingFilterStatus();
 	}
 	if (!LightingPresetCombo || LightingPresetKeys.IsEmpty()) return;
 	const int32 Row = FMath::Max(LightingPresetCombo->GetSelectedIndex(), 0);
@@ -307,6 +366,38 @@ void UOKCharacterController::RefreshLightingLabels()
 		LightingRampCombo->SetSelectedIndex(Ramp);
 		LightingRampCombo->OnSelectionChanged = RampChanged;
 	}
+}
+
+int32 UOKCharacterController::StudioFilterNoForKey(const FString& Key)
+{
+	if (!Key.StartsWith(StudioFilterKeyPrefix)) return INDEX_NONE;
+	const FString Digits = Key.RightChop(FCString::Strlen(StudioFilterKeyPrefix));
+	// "studio:" with nothing after it, or with something that is not a number, is not a filter number: Atoi
+	// would answer 0 and quietly mean 昼.
+	if (Digits.IsEmpty() || !Digits.IsNumeric()) return INDEX_NONE;
+	return FCString::Atoi(*Digits);
+}
+
+UTexture* UOKCharacterController::StudioFilterLutForKey(const FString& Key)
+{
+	const int32 No = StudioFilterNoForKey(Key);
+	return No == INDEX_NONE ? nullptr : FOKStudioCatalog::Get().FilterLut(No);
+}
+
+// The dropped-key line. Empty is the normal state; when it is not empty the row on screen is 原作預設 and this
+// says which key was dropped and why, in words from the table (the reason code comes from KKUnityBundle, which
+// has no table of its own). reader_call reads it back as filter_status: that read, not a screenshot, is what the
+// fallback is measured by -- a picture of 原作預設 and a picture of "it was always 原作預設" are the same picture.
+void UOKCharacterController::RefreshLightingFilterStatus()
+{
+	if (!LightingFilterStatus) return;
+	if (LightingFilterDropped.IsEmpty()) { LightingFilterStatus->SetText(FText::GetEmpty()); return; }
+	const bool bSize = LightingFilterDroppedSize.X > 0 || LightingFilterDroppedSize.Y > 0;
+	LightingFilterStatus->SetText(FText::FromString(bSize
+		? OKReaderMsg(TEXT("reader.light.filter_bad_size"), OKReaderArgs(TEXT("which"), LightingFilterDropped,
+			TEXT("width"), LightingFilterDroppedSize.X, TEXT("height"), LightingFilterDroppedSize.Y,
+			TEXT("want_width"), AKKPreviewActor::DisplayFilterLutWidth, TEXT("want_height"), AKKPreviewActor::DisplayFilterLutHeight))
+		: OKReaderMsg(TEXT("reader.light.filter_missing"), OKReaderArgs(TEXT("which"), LightingFilterDropped))));
 }
 
 void UOKCharacterController::SyncLightingWidgets()
@@ -422,9 +513,31 @@ void UOKCharacterController::OnLightingFilter(FString Value, ESelectInfo::Type T
 				LightingFilterCombo->OnSelectionChanged = Changed;
 				return;
 			}
+			// Checked here, not after it is already graded with: a PNG of the wrong size is not an error the
+			// engine reports -- a user LUT is sampled as 16 slices whatever its own size is, so a 1024x32 strip
+			// would just come out as wrong colours.
+			int32 W = 0, H = 0;
+			const FString Problem = AKKPreviewActor::DisplayFilterLutProblem(Chosen, W, H);
+			if (!Problem.IsEmpty())
+			{
+				LightingFilterDropped = Chosen;
+				LightingFilterDroppedSize = Problem == TEXT("size") ? FIntPoint(W, H) : FIntPoint::ZeroValue;
+				auto Changed = LightingFilterCombo->OnSelectionChanged;
+				LightingFilterCombo->OnSelectionChanged.Clear();
+				LightingFilterCombo->SetSelectedIndex(1);	// 原作預設, not 無
+				LightingFilterCombo->OnSelectionChanged = Changed;
+				RefreshLightingFilterStatus();
+				ApplyLighting(true);
+				SyncLightingWidgets();
+				return;
+			}
 			LightingFilterCustomPath = Chosen;
 		}
 	}
+	// Picking any row the panel can honour clears the notice.
+	LightingFilterDropped.Empty();
+	LightingFilterDroppedSize = FIntPoint::ZeroValue;
+	RefreshLightingFilterStatus();
 	ApplyLighting(true);
 	SyncLightingWidgets();
 }
@@ -461,8 +574,22 @@ void UOKCharacterController::ApplyLighting(bool bForce)
 	// The colour filter goes to every post process this reader owns, and SetDisplayFilter remembers the pair so
 	// the next SetupStudioView does not write the default back over the player's choice.
 	const FString FilterKey = SelectedLightingFilter();
-	const int32 Filtered = A->SetDisplayFilter(LightingFilterPath(FilterKey),
-		LightingFilterIntensitySlider ? LightingFilterIntensitySlider->GetValue() : 1.f);
+	const float FilterStrength = LightingFilterIntensitySlider ? LightingFilterIntensitySlider->GetValue() : 1.f;
+	// A Studio screen filter arrives as a texture, not a path: the library holds it as a 1024x32 Amplify Color
+	// strip and FOKStudioCatalog converts it to the 256x16 UE wants. That converter is OKStudio's, and
+	// KKUnityBundle cannot call it (OKStudio depends on it, not the other way round), so this panel -- the one
+	// place that reaches both -- resolves and hands the result over. Not a second copy of the arithmetic.
+	int32 Filtered = 0;
+	if (StudioFilterNoForKey(FilterKey) != INDEX_NONE)
+	{
+		UTexture* Lut = StudioFilterLutForKey(FilterKey);
+		if (!Lut) UE_LOG(LogTemp, Warning, TEXT("OK reader lighting: %s has no LUT in the library"), *FilterKey);
+		Filtered = A->SetDisplayFilterTexture(Lut, FilterKey, FilterStrength);
+	}
+	else
+	{
+		Filtered = A->SetDisplayFilter(LightingFilterPath(FilterKey), FilterStrength);
+	}
 	if (bNewActor || bForce)
 		UE_LOG(LogTemp, Display, TEXT("OK reader lighting style=%s preset=%s ramp=%s yaw=%.0f pitch=%.0f light=%.2f shade=%.2f scaled=%d filter=%s strength=%.2f posts=%d"),
 			OKRenderStyle() == 1 ? TEXT("hg") : TEXT("koikatsu"), *LightingPresetCombo->GetSelectedOption(), Key.IsEmpty() ? TEXT("card") : *Key,

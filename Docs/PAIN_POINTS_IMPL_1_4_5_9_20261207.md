@@ -1581,3 +1581,139 @@ automation OpenKoikatsu.Reader   六條 {Success}：ColliderOverlay／DisplayFil
                                  DisplayFilterPanel／StudioFilterLutIdentity（hashed=17 of 17）／
                                  StudioPostProcessDenominator（ours=1,1,1,1）／StudioStripConverter
 ```
+
+## I.17 R4 那一读：这 17 条在出货路径上从哪里来（2026-12-08）
+
+协调者要的那一问是「**它在不在正常打包出来的套件里** ——『在清单里』是读到的，『在 pak 里』要量」。
+**而「在 pak 里」这个框本身是错的，这一读把它换掉了**：这 17 条**不是 cooked uasset**，
+所以没有一个 pak 会含它们。
+
+**那条链（逐段读出来，不推）**：
+
+| 段 | 读到的 |
+|---|---|
+| 那 17 行 | `base_v1/studio_items.json` 的 `filters`（`no`／`name`／`bundle`／`file`），1,243,573 bytes |
+| 取 LUT 的位元 | `FOKStudioCatalog::FilterLut`（`OKStudioCatalog.cpp:456`）→ `ok_studio_texture_png(LibraryDirectory(), bundle, file)` |
+| 那支 FFI | `ffi.rs:3519` → `okmodel_view::with_library(lib, …)` → `studio_items::texture_png`（`studio_items.rs:259`）→ `png_from_bundle` |
+| 位元实际来自 | `with_library` 把 gamefs 挂成 **replay** ⇒ 答案是**库里录好的** gamefs 纪录，而那个档就是 `gamefs::index_path`＝**`base_v1/sources.okidx`**（`gamefs.rs:864`），1,080,060,308 bytes |
+| 读档方式 | 普通档案 IO，不是 uasset（`package_studio_release.lua:362` 自己的注解：「Loose data the reader reads with ordinary file IO, not as a cooked uasset」，`Docs/READER_LOOSE_FILES_IN_PACKAGE.md`） |
+
+**量到的**：那 17 条在**没有遊戲**的组态下全部解析得出来 —— `StudioFilterLutIdentity` 跑在
+automation 里（没有遊戲根目录），17/17 都给出 mip 0 的 SHA-1。**那正是出货的组态**（库 ＋ 没有遊戲）。
+
+**读到的（出货）**：
+
+- `Content/IndependentResources/base_v1/sources.okidx` 与 `base_v1/studio_items.json`
+  **两个都在 `Tools/original_data_manifest.json` 里**（157,697 个档案里有它们）⇒ 一个完整套件的资源带着它们。
+- `package_studio_release.lua:373` 的完整套件自检**明确要求** `base_v1/sources.okidx` 存在。
+- **program-only 套件一个资源档都不带**（`:388`，`Docs/PROGRAM_ONLY_UPDATE_PLAN.md`），
+  它们由它叠上去的那个安装提供 ⇒ 那种套件上这 17 条由底下那个安装的库回答。
+
+**没量的，一格**：**一个真的打出来的套件自己跑一趟**。那个自检是**存在性**的
+（AGENTS.md 自己那条：「打包腳本的自檢只看檔案在不在……而且**在 checkout 裡永遠是綠的**」）
+⇒ 「清单里有」与「套件画得出这 17 条」是两种强度。量它的东西是
+`Tools/tests/package_studio_smoke.lua`，而**它今天没有任何一条断言提到滤镜** ——
+一条滤镜的断言（套件里开一张卡、设 `studio:13`、读回那个控制的值与送到 post process 的 LUT hash）
+是这一格的修法。立一列，不在这一刀里。
+
+## I.18 A3 落地（目录与呼叫，2026-12-08）
+
+### I.18.1 改了什么（按符号）
+
+| 落点 | 改动 |
+|---|---|
+| `OKGalleryLightingControls.cpp` 的濾鏡那一列 | 三行（無／原作預設／自訂 PNG…）之后接上**目录的 17 条**，键 `studio:<no>`（`UOKCharacterController::StudioFilterKeyPrefix`） |
+| `UOKCharacterController::StudioFilterNoForKey`（新，static） | `studio:<数字>` → `no`，**而 `studio:`、`studio:x` 回 `INDEX_NONE`**：`Atoi` 会答 0 而那正好是「昼」 |
+| `UOKCharacterController::StudioFilterLutForKey`（新，static） | 那个 `no` → `FOKStudioCatalog::Get().FilterLut(no)`。面板、ini 检查与守门**问同一支函式** |
+| `ApplyLighting` | 键是 studio 的 ⇒ `SetDisplayFilterTexture(Lut, 键, 强度)`；不是 ⇒ 照旧 `SetDisplayFilter(路径, 强度)` |
+| `AKKPreviewActor::SetDisplayFilterTexture`／`ApplyDisplayFilterTexture`／`ApplyRememberedDisplayFilter`（新） | 文字路径那一支现在**也经过** `ApplyDisplayFilterTexture`：它是唯一写 grade 的地方，也是**唯一**读 `OK_NO_LUT` 的地方 |
+| `AKKPreviewActor::DisplayFilterLutProblem`（新，static） | 一个自订 PNG 的三态：`""`（可用）／`missing`／`size`（并回传量到的宽高） |
+| `ColorLookupTextureFromPngFile` | 尺寸不对**大声拒绝**并印出量到的尺寸，不再默默做出一张用不了的表 |
+| `RefreshLightingFilterStatus`（新） | ini 里那个键这个 build 认不出来 ⇒ 落回**原作預設**（不是「無」）＋一行说掉了哪一个、为什么 |
+
+**为什么解析放在面板**：`OKStudio` 相依 `KKUnityBundle`（private），所以 KKUnityBundle 呼叫不到 OKStudio；
+而 `OpenKoikatsu` private 相依 `OKStudio`、public 相依 `KKUnityBundle` ⇒ **面板是唯一同时到得了两边的地方**
+（读出来的模组方向，不是品味）。而**两支 `Set…` 都留着**，不是重复：
+文字那一支记**路径**（重新载得回来），texture 那一支记一个**别人持有**的贴图
+（`FOKStudioCatalog` 的 `TStrongObjectPtr` 快取 ⇒ 所以这边是 weak handle）
+—— 把它们合成一支会让自订 PNG 那张 transient 贴图没有主人而被回收。
+
+### I.18.2 一个被「把控制读回来」抓到的身分转换（2026-12-08）
+
+第一版把滤镜名当成 ICU 参数 `{name}` 交给文字表，而读回来是 **「原作濾鏡 · 晝」** ——
+目录写的是 **`昼`**。成因是 `Tools/ok-rules/src/locale.rs:434`：
+
+```rust
+Value::String(s) if k.contains("name") => crate::icu::Arg::Str(crate::tr::script_name(s, l)),
+```
+
+**键名里含 "name" 的参数会被 `zhconv` 转换，而那是刻意的**（卡片的名字在另一个字体的 UI 上要读得顺）。
+⇒ 「值（身分）永遠不是那個字」这条规矩有一层我没想到的：**身分也不可以当参数穿过文字表**。
+修法：那一列在**文字表外面**组起来（`OKReaderT(group) + " · " + F.Name`），
+而缺键的两句把 `{name}` 改名成 `{which}`（一个带中文的自订 PNG 路径同样会被转换）。
+守门是 `DisplayFilterPanel` 的第 4 节：**这个面板里没有一个参数叫 "name"**、
+那个 group 字是 `OKReaderT` 的纯查找、没有人用它建 message —— 三条都是编译器看不见的性质。
+
+### I.18.3 守门
+
+| 守门 | 守的是 | 反面臂 |
+|---|---|---|
+| `DisplayFilterOnePath` | `ApplyDisplayFilter` 4／`ApplyDisplayFilterTexture` 5／`ApplyRememberedDisplayFilter` 3／`bOverride_ColorGradingLUT` 1／**`OK_NO_LUT` 恰好 1 处** | 它**当场抓到我自己**：A3 第一版在 `ApplyDisplayFilter` 留了一个 `OK_NO_LUT` 的读、又在 texture 那一支加了一个 ⇒ `calls=4`（预期 5）、`OK_NO_LUT` 2 ⇒ 正是 A1 存在要防的「两个开关」 |
+| `DisplayFilterPanel` | 面板不 grade（0）、只交一次、不自己做表；10 个 id × 三语 = 30；**身分不穿过文字表**（上一节三条） | 把 group 字改成 `OKReaderMsg` ⇒ 响；把任一个参数改名回 `name` ⇒ 响 |
+| `StudioFilterKeys` | `""`／`default`／`custom`／一个路径／`studio:`／`studio:x`／`studio:-1x` **都不是** filter 0；17 个键各自 parse 回自己的 `no` 并解析到表上那个 hash | 把 `Digits.IsNumeric()` 那道拿掉 ⇒ `studio:` 变成 0（昼）⇒ 响 |
+| `StudioFilterReachesPostProcess` | **送到 post process 的那张 LUT** 的 mip 0 SHA-1 等于目录那一张（17 笔）＋ `bOverride` 为真 ＋ 强度 1 ＋ 我们的 volume 恰好 1 个 ＋ **那 17 个 hash 互不相同** | 最后那一条是它的正控：少了它，「每一个都拿到 filter 0」会逐列通过 |
+| `StudioFilterLutIdentity`、`StudioStripConverter`、`StudioPostProcessDenominator` | 见 §I.15、§I.16 | 同上 |
+
+`StudioFilterKeys` 与 `StudioFilterReachesPostProcess` **不是同一个断言**：前者是「键解析到目录的 LUT」，
+后者是「**post process 实际拿到**的是目录那一张」—— 缺陷正好住在两者之间
+（面板解析了一张、actor 写了另一张；或者写到了相机而没写到 volume）。
+
+### I.18.4 读数（2026-12-08，E 树）
+
+**Automation，七条全绿（取自同一趟绿的建置）**
+
+| 测 | 那一行 |
+|---|---|
+| `ColliderOverlay` | `rows=12 drawn=11 dropped=1 zero_radius=1 bottom_extra=6 floor_once=1 legend=9` |
+| `DisplayFilterOnePath` | `writes=1 calls=4 texture=5 remembered=3 cpp_bytes=829815 code_bytes=722721` |
+| `DisplayFilterPanel` | `grades=0 hands=1 generators=2 ids=30 of 30 panel_bytes=33600 code_bytes=24852` |
+| `StudioFilterKeys` | `paired=17 of 17` |
+| `StudioFilterLutIdentity` | `hashed=17 of 17`，17 个 hash **逐笔等于 `f398b1d16` 那一趟记下来的表** ⇒ 拆 `FilterLut` 是纯重构 |
+| `StudioFilterReachesPostProcess` | `checked=17 of 17 wrote=34 distinct=17`；每一笔 `wrote=2 of 2`（StudioCam 自己的 ＋ 我们那一个 volume），我们的 volume 恰好 1 个 |
+| `StudioPostProcessDenominator` | `calls=4 ours=1,1,1,1 all=1,1,1,1`，而那一行泄漏守门印的是 `took down 0, spawned 1` 之后三次 `took down 1, spawned 1` |
+| `StudioStripConverter` | `neutral=…2270437f… identity=…2270437f…`（逐位元相同）、`armA=…efced513…`、`armB=…aa01c86b…` |
+
+**面板读回来（这一格是读数，不是图）**：`LightingFilterCombo` 有 **20 列 ＝ 3 ＋ 17**，
+第四列是 **「原作濾鏡 · 昼」** —— **`昼`，不是 `晝`** ⇒ §I.18.2 那个转换真的关掉了。
+
+**两张图（一次启动、C001、同机位、`preview_ticking=false`、矩形 530,130–1190,940）**
+
+| 组态 | mean | worstTile | changed>80 |
+|---|---|---|---|
+| 同组态两张（噪声底） | **0.089** | 0.28 | 0 |
+| `Lut_Invert`（リバースカラー，`studio:13`）对原作預設 | **71.960** | 226.77 | 124664 |
+| `Lut_Flat`（フラットカラー，`studio:7`）对原作預設 | **1.762** | 9.37 | 0 |
+
+底 0.089 和 A2 那一趟的 0.088 对得上 ⇒ 那把尺跨趟稳定。
+极端那一张是 **底的 808 倍**，而原尺寸看是真的反色（粉→青、白发→黑）⇒ 活性正控成立；
+细微那一张是 **底的 20 倍** ⇒ 一个小的滤镜也量得出来，而 `changed>80` 在它身上是 0
+——又一次说明那一栏只抓剧变（12-04 那条）。
+
+**三种坏掉的键，各读一笔（读回来的，不是图）**
+
+| ini 里的 `Filter` | `filter_status` | 那一列 |
+|---|---|---|
+| `studio:999`（目录里没有这个号） | 「設定裡的畫面濾鏡「studio:999」在這份資料裡找不到，已回到原作預設。」 | 原作預設 |
+| `E:/…/no_such_lut.png`（档案不在） | 同上那一句，带那个路径 | 原作預設 |
+| `E:/…/C001.png`（档案在，**尺寸不对**） | 「畫面濾鏡「…C001.png」是 **528×720**，不是 **256×16**，用不了，已回到原作預設。」 | 原作預設 |
+
+**重开还在**：选了フラットカラー之后 ini 写 `Filter=studio:7`／`FilterIntensity=1`。
+
+**没量的**
+- **一张卡、一个机位、一个姿势**（C001 正面，动作暂停）。滤镜是全域调色，所以这不是严重的限制，
+  而它仍然只对这一格成立。
+- **17 条里只有 2 条拍了图**；其余 15 条由 hash 守门涵盖（§I.18.3），**而 hash 守的是送进去的那张表，
+  不是画面上的样子** —— 一个 recipe 以外的东西把它吃掉，hash 照样会过。
+- **「自訂 PNG…」那一列的挑档对话框是手动的**（系统对话框，自动化点不到）；
+  这一轮量的是 ini 那一侧的三种坏键，不是那个对话框。
+- **一个真的打出来的套件**：见 §I.17 最后一段。

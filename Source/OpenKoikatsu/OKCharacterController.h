@@ -339,6 +339,7 @@ public:
  FString SelectedLightingPreset() const;
  void SetLightingPresetQuietly(const FString& Key);
  void RefreshLightingLabels();
+ void RefreshLightingFilterStatus();
  // The legacy UMG panel's words: every one is built once in RebuildWidget, so each is remembered with its id
  // and written again when the language changes (Docs/READER_I18N.md).
  class UTextBlock* OKSay(class UTextBlock* Which,const TCHAR* Id);
@@ -429,6 +430,16 @@ public:
  /** The PNG for a row's key; empty for "none". Keyed on the key, so a language change cannot move it. */
  FString LightingFilterPath(const FString& Key) const;
  FString SelectedLightingFilter() const;
+ // A 畫面濾鏡 key that names an 原作 Studio screen filter: "studio:<no>", the number the scenes save. Parsed in
+ // one place and static, so the panel, the ini check and the test all ask the same function instead of three
+ // copies of a prefix comparison.
+ static constexpr const TCHAR* StudioFilterKeyPrefix = TEXT("studio:");
+ /** The filter number a key names, or INDEX_NONE when the key is not a Studio one. Does not say whether this
+  *  library has that filter -- FOKStudioCatalog::FindFilter answers that. */
+ static int32 StudioFilterNoForKey(const FString& Key);
+ /** The LUT that key means (256x16, converted by OKStudio from the library's 1024x32 Amplify strip), or null
+  *  when the key is not a Studio one or this library has no such filter. */
+ static class UTexture* StudioFilterLutForKey(const FString& Key);
  // 渲染風格: the shared render style (ok.RenderStyle, OKHGShading), 原作 or HG. HG has its own cooked parents, so a
  // change reloads the shown card; the ramp below is the same ok.RenderRamp the street and the render studio use.
  UPROPERTY() TObjectPtr<class UComboBoxString> LightingStyleCombo;
@@ -446,6 +457,12 @@ public:
  // The PNG behind the 自訂 row. Kept even while another row is picked, so going back to 自訂 does not reopen
  // the file dialog; the ini keeps it as the Filter value whenever that row is the chosen one.
  FString LightingFilterCustomPath;
+ // Shown only when a key from the ini had to be dropped (a Studio filter that is not in this library, a custom
+ // PNG that is gone or is not 256x16): the row falls back to 原作預設 and this says which one and why. Empty
+ // otherwise. Read back by reader_call as filter_status, which is how the fallback is measured.
+ UPROPERTY() TObjectPtr<class UTextBlock> LightingFilterStatus;
+ FString LightingFilterDropped;
+ FIntPoint LightingFilterDroppedSize = FIntPoint::ZeroValue;
  TArray<TPair<class USlider*,class UOKValueField*>> LightingValueLabels;
  TArray<FString> LightingRampKeys;	// parallel to LightingRampCombo's options; "" = the card's own ramp
  UPROPERTY() TObjectPtr<AKKPreviewActor> LitActor;

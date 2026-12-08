@@ -553,6 +553,12 @@ public:
 	 *  places (this actor's bootstrap and the panel's ini read) -- two switches is the next "I changed it and
 	 *  nothing happened". Intended difference since A1: it used to be read at the general branch only. */
 	bool ApplyDisplayFilter(FPostProcessSettings& Settings, const FString& LutPath, float Intensity);
+	/** The same write, given a LUT that is already a texture: the Studio screen filters come from the library as
+	 *  an Amplify Color strip and are converted by OKColorGradingLutFromSourceStrip (OKStudio), which this module
+	 *  cannot call -- OKStudio depends on KKUnityBundle, not the other way round. So the panel resolves and this
+	 *  takes the result. Label is for the log only. This is the one place that writes the grade; the path form
+	 *  above loads a PNG and comes here. */
+	bool ApplyDisplayFilterTexture(FPostProcessSettings& Settings, UTexture* Lut, const FString& Label, float Intensity);
 	/** The filter on every post process this reader owns: its StudioCam's own settings and every unbound
 	 *  APostProcessVolume in the world (SetupStudioView spawns one, and it can spawn another). Returns how
 	 *  many it actually wrote -- not how many it visited, so OK_NO_LUT=1 or a missing LUT reads as 0 instead
@@ -560,14 +566,36 @@ public:
 	 *  player's choice instead of writing the default back over it.
 	 *  "No filter" writes OKNeutralGradeLut() (KKRuntimePose), the one generator Studio also forwards to. */
 	int32 SetDisplayFilter(const FString& LutPath, float Intensity);
+	/** The texture form of the above (a Studio screen filter). Remembers the texture instead of a path, and
+	 *  clears the path, so SetupStudioView re-applies the same one; a null Lut means no filter, same as an empty
+	 *  path. The texture is FOKStudioCatalog's, which keeps it alive in a strong pointer, hence the weak handle. */
+	int32 SetDisplayFilterTexture(UTexture* Lut, const FString& Label, float Intensity);
+	/** Whichever of the two the panel last set, re-applied: SetupStudioView's two branches both call this, so
+	 *  neither can forget the texture form. */
+	bool ApplyRememberedDisplayFilter(FPostProcessSettings& Settings);
 	/** The pair SetupStudioView applies. Defaults to the reader's own grade at full strength, which is what
 	 *  the two branches wrote before A2; the panel overwrites it with the player's choice. */
 	FString DisplayFilterLutPath = DefaultDisplayFilterPath();
 	float DisplayFilterIntensity = 1.f;
+	/** Set instead of the path when the chosen filter is already a texture (a Studio screen filter). When it is
+	 *  valid it wins, and DisplayFilterLutPath is empty. */
+	TWeakObjectPtr<UTexture> DisplayFilterTexture;
+	FString DisplayFilterLabel;
 	/** Where the reader's own default grade lives. One name for the two call sites in this actor's .cpp that
 	 *  used to spell it (counted 2026-12-08; the packaging and selection scripts in Tools/ spell it too, and
 	 *  they are a different list -- what to stage, not what to grade with). */
 	static const TCHAR* DefaultDisplayFilterPath() { return TEXT("KKPreview/KKSDefaultSaturationLUT16.png"); }
+	/** 256x16 is not a choice and not a convention: PostProcessCombineLUTs.usf samples a user LUT with 16
+	 *  written into it (:208/212/216/220, the four blend slots), whatever r.LUT.Size says -- that cvar (default
+	 *  32) sizes the combined output render target, a different quantity. A 1024x32 strip handed in instead is
+	 *  not an error the engine reports: it reads it as if it were 16 and the colours come out wrong. Named once,
+	 *  so the loader and the panel's check cannot drift. */
+	static constexpr int32 DisplayFilterLutWidth = 256;
+	static constexpr int32 DisplayFilterLutHeight = 16;
+	/** Empty when the PNG at Path can be a colour-grading LUT; else a reason code the caller turns into words:
+	 *  "missing" (no readable PNG) or "size" (OutWidth x OutHeight is not 256x16). A code, not a sentence --
+	 *  this module has no text table, and the words belong to whoever is showing them. */
+	static FString DisplayFilterLutProblem(const FString& Path, int32& OutWidth, int32& OutHeight);
 	UFUNCTION(BlueprintCallable, Category = "OpenKoikatsu")
 	void FrameCurrentPose();
 	// The same framing from the current pose's joints and the meshes' bounds, without reading the skinned vertices back
