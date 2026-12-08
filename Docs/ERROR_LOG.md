@@ -20221,3 +20221,26 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 **D1 现在的状态**
 - 关掉：输入（uniform、贴图、变体、pass、render state）、程式本体、取样器、`v3`、两侧输出路、colorSpace、手性。
 - 剩下：顶点法线／切线读回（主控台指令＋两个目标＋slot）→ 翻译器逐指令语义。另有 `v11` 的正交化差（量级未量）可在读回那一趟一起量。
+
+
+### 帐本 一之二百六十四之五十六（更正 264-46、264-55 的引用）：读卡器画身体的是 `OKBuildSkeletalMesh`，不是 `KKRuntimeRenderMesh`；那一支的 CPU 副本在——读回前的纯读，协调者 一之三百九十六 (5)
+
+**哪一支在画身体**（读）
+- `Mouth_0`（264-46 读出它是画面上那一个）建在 `KKPreviewActor.cpp:7144`，挂的 mesh 是 `:7049` 的 `SkMesh = OKBuildSkeletalMesh(Source, View, …)`（`KKSkeletalBuilder.cpp:972`）。
+- 264-46 引的 `KKRuntimeMesh.cpp:137`（`Inverse.TransformVector`）与 `KKRuntimeRenderMesh.cpp:309` 属于 `OKCreateRuntimeRenderMesh`，它的呼叫者只有 `OKCrowdRuntimeScene.cpp:921/939` 与 `OKCrowdRuntimeGpuProbe.cpp:86`（人群），读卡器不走。
+- ⇒ 264-46「那一支的法线路径」整段与「可逆换空间在静止姿态不改方向」那一推**作废**（它讲的是人群那一支）；「8 位打包」那一句在新的那一支同样成立（`StaticMeshVertexBuffer` 没设高精度切线，未改）。
+- ⇒ 264-55 写的「画身体那一支 `KKRuntimeRenderMesh.cpp:309`」改成 **`KKSkeletalBuilder.cpp:889-895`**（`w<0 ⇒ Bv=-Bv`）。公式层仍与原作一致；GPU 读数（98.1% 黑、0 白）本来就不依赖是哪一支 ⇒ 手性关掉照旧。
+
+**那一支吃什么**（读）
+- `ffi.rs:1955-1972`：`skel_export` 的 `part_rest`／`part_ref_normals`／`part_ref_tangents` 交成 `rest_positions`／`reference_normals`／`rest_tangents` ⇒ 正是 `OKTBN-OUT` 打印的那一份。
+- 法线 `KKSkeletalBuilder.cpp:859-863`：`N = OkSkelToUeDir(reference_normals)` 再正规化，没有蒙皮逆矩阵、没有重算。
+- 切线 `:877-888`：`rest_tangents` 换轴后对 N 做 Gram-Schmidt 再正规化。`:837-855` 的按三角形 UV 切线只在 `rest_tangents` 为空时用；身体有 9048 个切线 ⇒ 不走。
+
+**CPU 副本**（读，协调者 (5) 第一件）
+- `PositionVertexBuffer.Init(Positions, true)`、`StaticMeshVertexBuffer.Init(NV, NumUV, true)`（`:815-816`），`SkinWeightVertexBuffer.SetNeedsCPUAccess(true)`（`:935`）⇒ CPU 副本在，读回不需要先改建 mesh 的程式。
+- `OKBuildSkeletalMesh` 有 mesh 快取（`:975-983`，键 `OKMeshKey`）⇒ 读回要从 `Mouth_0` 实际挂的 asset 读，不是另建一份。
+
+**读回的设计**（登记，未实作）
+- 主控台指令：取指定部件 `Mouth_N` 的 LOD0，逐顶点解出 TangentX／TangentZ／sign，与同一 session 的 View（`reference_normals`、`rest_tangents`，同一个 `OkSkelToUeDir`）比，印最大夹角与分布、sign 与 w 一致的个数。
+- 同一趟印来源的 |t·n|（Gram-Schmidt 前），再先算它对 N·L 的上界（它只碰 `v11`／`v5`）。
+- 正控：168 个 w=+1 的顶点读回的 sign 必须是 +1、其余 8880 个是 −1；对不上就是读错阵列。
