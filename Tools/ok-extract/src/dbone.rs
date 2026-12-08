@@ -663,8 +663,10 @@ fn parse_colliders_resolved(serialized: &SerializedFile, body: Option<&Skeleton>
         }));
     }
     if std::env::var("OK_DBDIAG").is_ok() {
-        eprintln!("ok-extract: collider probe transforms={} class_hits={} transform_hits={} body_hits={}",
-            go_to_tf.len(), class_hits, transform_hits, out.len());
+        // m_bound_seen is the denominator for "no card declares an Inside collider": on the OK-card path
+        // it stays 0 because this function never runs there, so it only says anything here.
+        eprintln!("ok-extract: collider probe transforms={} class_hits={} transform_hits={} body_hits={} m_bound_seen={} m_bound_inside={}",
+            go_to_tf.len(), class_hits, transform_hits, out.len(), m_bound_counts().0, m_bound_counts().1);
     }
     out
 }
