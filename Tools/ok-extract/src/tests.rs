@@ -8766,10 +8766,11 @@ fn how_many_materials_ship_two_spellings_of_the_same_colour_key() {
     cards.sort();
     let (mut ok,mut err,mut parts,mut mats,mut colors)=(0usize,0usize,0usize,0usize,0usize);
     let (mut pairs,mut pairs_diff,mut lc_both,mut lc_diff)=(0usize,0usize,0usize,0usize);
-    // The only hazard left once the consumer is read: UE's `Values` is case-sensitive and `FindValue`
-    // (`KKRuntimeSharedMaterial.cpp:360`) tries the exact spelling first, so a pair is harmless -- what
-    // bites is a material that carries **only** the lowercase one (then a non-KKUTS/KKUSS recipe takes the
-    // uniform's default, and a KKUTS/KKUSS one takes the lowercase value through that lambda's fallback).
+    // 2026-12-08, corrected in place: the case-sensitive `Values` at `KKRuntimeSharedMaterial.cpp:319`
+    // does **not** make a pair harmless -- it is filled by iterating the parsed JSON object (`:323-324`),
+    // and that object already folded case (`JsonObject.cpp:68-70`/`:159-161`, `SparseSet.h.inl:496-512`
+    // replaces the whole element, so the later key *and* value win). So the pair itself is the hazard, and
+    // `only_lower` below is not the only count that bites: see `Docs/ERROR_LOG.md` 2026-12-08.
     let (mut lc_only_lower,mut lc_only_upper,mut lc_none)=(0usize,0usize,0usize);
     let mut examples=Vec::new();
     let mut lc_cards=Vec::new();
@@ -8818,4 +8819,62 @@ fn how_many_materials_ship_two_spellings_of_the_same_colour_key() {
     assert!(ok>0,"no card opened: every count above is the instrument");
     assert!(mats>0,"no part carried a source material: the colour counts say nothing");
     assert!(colors>0,"no colour key was read at all");
+}
+/// **Which case-only pair is measurable at the consumer.** The retraction behind this oracle: UE's
+/// `FJsonObject` folds case (`JsonObject.cpp:68-70`/`:159-161` both do `Values.Add`, whose key funcs
+/// compare case-insensitively), and `SparseSet.h.inl:496-512` replaces the whole element on a key
+/// match, so the later key *and* value win -- the case-sensitive map at `KKRuntimeSharedMaterial.cpp:319`
+/// is filled by iterating that already-folded object (`:323-324`) and cannot undo it.
+///
+/// Measuring it needs an input the existing instrument can see: `OK_MATERIAL_BINDING_AUDIT`
+/// (`:395-400`) prints from `B.Vectors`, so only a key the recipe's layout declares, and never in the
+/// outline pass (`!Outline`). Of the audited names, `_ambientshadowG`, `_ShadowColor` and
+/// `_LightColor0` are overwritten after the lookup (`:367`,`:374`,`:377`) ⇒ blind to this question;
+/// `_LineColor` is bound only by the outline programs plus ForgeEmission/ForgeStudio ⇒ for most parts
+/// the audit prints no such line at all, which is an instrument-not-on-the-path zero.
+/// That leaves `_Color`, `_GlossColor`, `_Color2`, `_Color3`: this prints every case-only pair of
+/// those with how far the two values are apart, so the measurement can be aimed at one that is
+/// readable rather than at `cf_m_tooth`'s 4e-5.
+#[test]
+#[ignore="card oracle: 101 OK cards + the base library"]
+fn which_audited_colour_key_carries_a_readable_case_only_pair() {
+    let dir=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/CharacterCards/CrowdAPNG");
+    if !crate::gamefs::exists(dir.as_path()) {eprintln!("AUD SKIPPED: no CrowdAPNG");return;}
+    let mut cards:Vec<std::path::PathBuf>=std::fs::read_dir(&dir).unwrap().flatten().map(|e|e.path())
+        .filter(|p|p.extension().and_then(|x|x.to_str())==Some("png")).collect();
+    cards.sort();
+    const AUDITED:[&str;4]=["_Color","_GlossColor","_Color2","_Color3"];
+    let (mut ok,mut err,mut mats)=(0usize,0usize,0usize);
+    // Per audited name: materials carrying the pair, and of those how many differ by >= 1/255 in any channel.
+    let mut both=[0usize;4];let mut differ=[0usize;4];let mut readable=[0usize;4];
+    let mut best:Vec<(f32,String)>=Vec::new();
+    for card in &cards {
+        let session=match crate::oklib::open_test_card(card,0){Ok(s)=>s,Err(e)=>{err+=1;eprintln!("AUD {} open error: {e}",card.file_name().unwrap().to_string_lossy());continue}};
+        ok+=1;
+        for p in &session.parts {
+            let Some(mat)=p.source_material.as_ref() else{continue};
+            mats+=1;
+            for (i,name) in AUDITED.iter().enumerate() {
+                let lower=name.to_ascii_lowercase();
+                let (Some(u),Some(l))=(mat.colors.get(*name),mat.colors.get(&lower)) else{continue};
+                both[i]+=1;
+                let gap=(0..4).map(|c|(u[c]-l[c]).abs()).fold(0f32,f32::max);
+                if gap>0. {differ[i]+=1;}
+                if gap>=1./255. {
+                    readable[i]+=1;
+                    best.push((gap,format!("{} role={} mat={} {name}={:?} {lower}={:?} gap={gap:.4}",
+                        card.file_stem().unwrap().to_string_lossy(),p.role,mat.name,u,l)));
+                }
+            }
+        }
+    }
+    eprintln!("AUD cards={} ok={ok} err={err} materials={mats}",cards.len());
+    for (i,name) in AUDITED.iter().enumerate() {
+        eprintln!("AUD {name} pair={} differ={} readable_gap_ge_1_255={}",both[i],differ[i],readable[i]);
+    }
+    best.sort_by(|a,b|b.0.partial_cmp(&a.0).unwrap());
+    for e in best.iter().take(10) {eprintln!("AUD best {}",e.1);}
+    // Liveness: both zeroes above have a way of being the instrument.
+    assert!(ok>0,"no card opened: every count above is the instrument");
+    assert!(mats>0,"no part carried a source material: the pair counts say nothing");
 }
