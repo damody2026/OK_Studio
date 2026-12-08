@@ -2511,3 +2511,33 @@ category 100..111 的 总数/其中原版：
   ⇒ §E.5 写的「没有遊戲目錄时这一列停用并说明」仍然成立，**而理由多一条，而且是更硬的那一条**。
 
 ⇒ 这一节推翻的是 §E.2 第 3 项的列表，不是它的设计（存 ops、不存改好的卡，照旧）。
+
+### E.2a 落地（2026-12-08，commit `3079a5ed5` ＋ `a28c4a84f`）
+
+**改了什么（按符号，`SOKStudioPanel.h`）**：`AppearanceGameRoot()`（`OK_GAME_ROOT` → ini 的
+`KKGameRoot.Root`，而且只在 `<root>/mods` 在的时候才算）、`AppearanceCardPath()`、
+`ReadAccessoryRows()`（一趟 `properties` 请求，worker 上跑，回来在 game thread 解析
+`accessory.parts.*` 与 `parents`）、`MergeAppearanceEdits()`（纯函数：同 key 取代、
+别的含 `op` 原样留着 ⇒ **套用两次是累积不是覆盖**；空的暂存与非阵列的既有文字一律**不写**）、
+`ApplyStagedAccessoryEdits()`、`CharacterAccessoryEdits()`（页面本体），
+呼叫点在 `ModRows(EOKStudioModPanel::CurrentState, …)` 之前。
+
+**守门（四道，automation `OpenKoikatsu.Studio.Appearance*`）**
+| 守门 | 它守的那个失效 | 反面臂 |
+|---|---|---|
+| `AppearanceEditsMerge` | 合并把别人的列弄丢／空的暂存写出 `[]`／非阵列被覆盖 | 六个断言各自的输入 |
+| `AppearanceEditsAreStagedOnly` | 页面偷偷写了 `AppearanceOps` 以外的东西、或改一个欄位就重建 | 源码扫描的四个计数 |
+| `AppearanceCardPathIsResolved` | **送出去的 `card` 没有解析过**（这一页第一次按就是它） | 相对／绝对两臂 ＋ 本体里必须出现一次 |
+| `AppearanceReadSecondsAreMeasured` | 那个秒数是读来的预设值而不是量到的 | 读回 `elapsed_seconds` ⇒ Fail；`Took = 0.0` ⇒ Fail |
+
+**画面那一格（这一次它是唯一抓得到两条缺陷的那一格）**：开 C001 → 按一下讀取
+⇒ `飾品欄位：1887 列 / 4.37 秒 / 有遊戲目錄`（51 槽 × 37 列）；掛點 改「帽子」
+⇒ 槽变成 `＊飾品 1`、`暫存 1 筆` ⇒ 套用（重建）⇒ **猫耳真的搬到帽子那一点**、
+`角色 #2 : loaded`、`暫存 0 筆` ⇒ 清掉全部外觀編輯 ⇒ 猫耳回来。
+⇒ 读 → 暂存 → 套用 → 清掉，四步在画面上各走过一次。
+
+**这一刀留下的两条**（细节在 `Docs/ERROR_LOG.md` 2026-12-08）：
+① 两道全绿的守门按构造碰不到输入的那一跳；
+② 一个只由 CLI 的 `main` 填的栏位（`elapsed_seconds`）在 FFI 这条路上不存在，
+而它留下的 0 长得像读数。
+**而「`model_flags::annotate` 在行程内是不是只付一次」仍然没量**（4.37 秒只有一次）。
