@@ -2403,6 +2403,14 @@ impl OkSession {
         if let Ok(mut c) = cache.lock() { c.insert(key, (signature, thickness.clone(), if unready { 30 } else { 0 })); }
         thickness
     }
+    /// Her posed colliders, for the read-only overlay. The flags are resolved the way the dynamics pass
+    /// resolves them every frame (`update_dynamic_accessories_pass`), not read off the configured defaults:
+    /// the overlay has to draw what the solver is colliding against. Reads nothing else and writes nothing.
+    pub(crate) fn body_collider_report(&self) -> crate::dbone::ColliderReport {
+        let studio = crate::anim::clip_expression_bone_mode(&self.game_root, &self.anim_clip, self.anim_scene_mode);
+        let flags = self.collider_settings.resolve(studio, self.collider_overrides);
+        crate::dbone::collider_report(self.body_skel.as_ref(), &self.body_colliders, flags)
+    }
     fn update_clothes_dynamics(&mut self, dt: f32) {
         if std::env::var("OK_NODB").is_ok() || std::env::var("OK_NO_CLOTH_DYNAMICS").ok().as_deref()==Some("1") || self.clothes_dynamics.is_empty() { return; }
         let studio = crate::anim::clip_expression_bone_mode(&self.game_root, &self.anim_clip, self.anim_scene_mode);

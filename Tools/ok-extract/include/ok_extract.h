@@ -588,6 +588,10 @@ int32_t ok_session_apply_contact_frame(OkSession* s,float t,float dt,const uint8
 int32_t ok_session_install_shared_clip(OkSession* s,const uint8_t* bytes,int32_t len);
 /* Game sessions: play OKCLIP01 bytes keeping the session's game root. */
 int32_t ok_session_install_video_clip(OkSession* s,const uint8_t* bytes,int32_t len);
+/* Her posed colliders as JSON, for a read-only overlay: per collider the authored fields and the capsule the
+   solver collides against (a, b, draw_radius, sphere) in her Unity space, plus counts for all four groups
+   (native, ordinary0, ordinary1, breast) and native_declared. out NULL with cap 0 gives the length needed. */
+int32_t ok_session_body_colliders(OkSession* s,uint8_t* out,int32_t cap);
 /* Immutable catalogue preparation, safe without a live session on a worker. */
 int32_t ok_session_animation_names(OkSession* s,const char* source,int32_t sources,uint8_t* out,int32_t cap);
 int32_t ok_animation_source_labels(const char* root,const char* source,uint8_t* out,int32_t cap);

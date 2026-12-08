@@ -2669,6 +2669,17 @@ pub unsafe extern "C" fn ok_session_animation_names(session:*mut OkSession,sourc
         match serde_json::to_vec(&names){Ok(bytes)=>copy_resource(&bytes,out,cap),Err(_)=>-1}
     }).unwrap_or(-1)
 }
+/// Her posed colliders as JSON, for the read-only overlay: one row per collider with the capsule the solver
+/// collides against (`a`, `b`, `draw_radius`, `sphere`) in her Unity space, plus `counts` for all four groups
+/// and `native_declared`. Read-only: it configures no solver and changes no collision. `out` null with `cap`
+/// 0 returns the length needed, like the other JSON readers here.
+#[no_mangle]
+pub unsafe extern "C" fn ok_session_body_colliders(session:*mut OkSession,out:*mut u8,cap:i32)->i32 {
+    let Some(session)=sess_ref(session) else {return -1;};
+    std::panic::catch_unwind(||{
+        match serde_json::to_vec(&session.body_collider_report()){Ok(bytes)=>copy_resource(&bytes,out,cap),Err(_)=>-1}
+    }).unwrap_or(-1)
+}
 // Bulk labels for workers: no live session pointer and no indexed FFI loop.
 #[no_mangle]
 pub unsafe extern "C" fn ok_animation_source_labels(root:*const c_char,source:*const c_char,out:*mut u8,cap:i32)->i32 {

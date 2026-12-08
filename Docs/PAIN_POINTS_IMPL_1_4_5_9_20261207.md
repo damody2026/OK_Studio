@@ -217,13 +217,25 @@ ok_session_body_colliders(s: *mut OkSession, out: *mut u8, cap: i32) -> i32
 - **C2**：拖动改值。
 
 ### B.4 守门
-- **B1**：离线测试，开一张已知的卡 ⇒ `counts` 三个数都 > 0（**带分母**，数字逐字写进断言）；
-  每一颗的 `world` 是有限值、`radius > 0`。
-  **反面测试（两臂，这条边界上有两个性质）**：
-  ① 把 `BodyColliderSet` 换成空的 ⇒ `counts.native == 0` **而且**回传里有一行说它是空的
-     （不可以回一个空阵列就算了：「没有碰撞」和「读不到碰撞」长得一样）；
-  ② 把 `flags.breast` 关掉 ⇒ `counts.ordinary*` 必须**变小**（证明旗标真的到得了这条路，
-     而不是我们读到一份与旗标无关的固定清单）。
+- **B1**：**离线**守门（不必开卡、不必游戏目录，用合成骨架；见 §I 的落地纪录）——
+  四组各自的 `counts` 与**逐字写进断言的那个数**（`native=2 ordinary0=1 ordinary1=7 breast=7`，
+  共 17 列），每一颗的 `a`／`b` 是有限值、`draw_radius > 0`、`bone` 非空。
+  **原本写的「`counts` 三个数都 > 0」不要照抄**：组是**四**个不是三个，而 `ordinary0` 只有
+  `flags.floor` 开着才非 0 ⇒ 一个「都 > 0」的断言会在一个正确的实作上红掉（见 §I.2）。
+  **反面测试（三臂，这条边界上有三个性质）**：
+  ① 把 `BodyColliderSet` 换成空的 ⇒ `counts.native == 0`，**而且**与「有两颗但一颗都绑不上」
+     分得开（`native_declared`）—— 不可以回一个空阵列就算了：「没有碰撞」和「读不到碰撞」长得一样；
+  ② **旗标真的到得了这条路**：`installed`／`floor`／`skirt` 各关一次 ⇒ 对应那几组的数必须变，
+     **而 `flags.breast` 只动它自己那一组**。
+     **原本那一臂（「把 `breast` 关掉 ⇒ `ordinary*` 变小」）按构造不成立，不要照抄**：
+     `ordinary_colliders`（`dbone/game_colliders.rs:113-129`）从头到尾不读 `flags.breast`，
+     胸部那一组是另一支 `breast_colliders`（`:131-146`），挂在身体 Ver02 的链上
+     （`dbone/ver02.rs:324` `configure_colliders`）⇒ 照原本那个臂写，会在一个正确的实作上红掉（§I.2）；
+  ③ **画出来的形状就是碰撞的那个形状**：`draw_radius` 换成未经 `scale_z` 缩放的 `radius`、
+     或 `a` 换成未经世界矩阵的 `center` ⇒ 必须 FAILED。
+     判准不可以拿 `PreparedCollision` 自己的栏位去比（那是**产生它的**那支程式，比较是空洞的），
+     要拿**另一支** `collide_particle_world` 判：离 `a` 半个 `draw_radius` 的粒子必须被推到
+     正好 `draw_radius`，一个半 `draw_radius` 远的必须不动，而 `inside` 把两者对调。
 - **B2**：game oracle —— 开启 ⇒ 画出来的形状数 **== FFI 回报的总数**（两个数都印）；
   关掉 ⇒ 0。
   **位置正确性**用**骨骼偏移**判，不要用截图：取一颗挂在 `cf_hit_head` 上的，
@@ -469,7 +481,7 @@ pub fn reindex(lib: &Path, mods_dir: &Path) -> Result<(usize, usize), String>
   `changed_px` 只能当旁证（它只数亮度差 > 80 的像素）。
 - **一刀落完就量，不要把两刀的改动堆在一次量测里**（尤其 A 与 B 都动 `KKPreviewActor.cpp`）。
 - 提交讯息写「驗證：」那一行（`cargo check` × 2 ＋ 两个 UE 目标的结果），
-  **每一步的憑據是它自己印出来的那一行**（`test result:`、`GAME_EXIT=`、`EDITOR_EXIT=`），
+  **每一步的凭据是它自己印出来的那一行**（`test result:`、`GAME_EXIT=`、`EDITOR_EXIT=`），
   不是包装指令的结束码。
 
 ---
@@ -576,7 +588,7 @@ RAYON_NUM_THREADS=8 ok-extract.exe D:/KoikatuSunshinezz --oklib mods-index <scra
 产出：mods_index.db 4,141,056 bytes
 ```
 
-**憑據是那一行 `OKLIB MODS INDEX`，不是结束码**：第一次尝试用 `/usr/bin/time` 包起来，
+**凭据是那一行 `OKLIB MODS INDEX`，不是结束码**：第一次尝试用 `/usr/bin/time` 包起来，
 那支程式在这台机器上**不存在**，包装的 bash 照样回 exit 0、而 ok-extract **一次都没跑**，
 scratch 目录是空的 —— 正是「一个串起来的包装指令，它的结束码是最后一步的」那一条。
 （第二趟的外层 bash 回 exit 2 也是同一回事：最后一个 `ls` 在两个已被删掉的旧档上失败。）
@@ -673,3 +685,75 @@ scratch 目录是空的 —— 正是「一个串起来的包装指令，它的�
 剩下的「未读」只有两格，都**不挡开工**：
 A3 的打包清单（挡的是「套件里有没有滤镜」，不是能不能做）、
 E2 的「库能不能只答原版列」（挡 E2 的一列）。
+
+---
+
+## I. B1 落地（2026-12-08）
+
+**范围**：只有 Rust。`Plugins/` 与 `Source/` 一行都没动，碰撞的**行为**一点都没改
+（§B.6）——这一刀只多一条只读的查询。**不碰 `extract.rs`**（B 线正在 F 树改它）。
+
+### I.1 改了什么（按符号，不按行号）
+
+| 落点 | 做了什么 |
+|---|---|
+| `dbone.rs` `CharacterColliderFrame::rows(&Skeleton)` | 把这一帧的 `native`／`ordinary0`／`ordinary1` 摊平成 `ColliderRow`；`skel` 只用来把 `BodyColliderSet::bound` 换掉的 transform id 还原成骨名 |
+| `dbone.rs` `CharacterColliderFrame::flags()` | 这一帧**实际**用的旗标（不是设定档的预设值） |
+| `dbone.rs` `struct ColliderRow` | 原始栏位 ＋ **solver 真正碰的那个胶囊**：`a`／`b`（世界空间的两颗端球心）、`draw_radius`、`sphere`（＝`a == b`）。全部由 `PreparedCollision::new` 产出 ⇒ 画出来的形状**不可能**和碰撞漂掉 |
+| `dbone.rs` `struct ColliderCounts`／`ColliderReport` | 四组各一个数 ＋ `native_declared` ＋ `status` |
+| `dbone.rs` `collider_report(body, native, flags)` | 照 `session.rs` `update_dynamic_accessories_pass` 每帧建帧的那一行建，**再加上胸部那一组** |
+| `dbone.rs` `BodyColliderSet::count` | 原本 `#[cfg(test)]`，现在是 `native_declared` 的分母 |
+| `session.rs` `OkSession::body_collider_report()` | 旗标照 `update_dynamic_accessories_pass` 那条路 resolve（`clip_expression_bone_mode` ＋ `collider_settings.resolve`），不是读设定档：叠加层要画 solver 正在碰的那一套 |
+| `ffi.rs` `ok_session_body_colliders(session, out, cap)` | JSON，照既有约定（`copy_resource`；`out` null ＋ `cap` 0 回所需长度） |
+| `include/ok_extract.h` | 上面那一支的宣告（UE 侧还没有任何呼叫者，B2 才接） |
+
+**胸部那一组是这一刀读出来才补的**：`CharacterColliderFrame` 不带它 ——
+`breast_colliders`（`game_colliders.rs:131-146`）由 `ver02.rs:324` `configure_colliders` 挂到
+身体 Ver02 的胸链上。只照那个 frame 做报告，会漏掉**一整组 solver 真的在用的碰撞，而且不会说**
+⇒ 报告把它当第四组 `breast` 带着，用的是同一支函式（没有第二份实作）。
+`floor` 那一颗同时出现在 `ordinary*` 与 `breast` 里，**那是原作的行为**，不是重复列。
+
+### I.2 §B.4 的 B1 守门，两处照抄会红的地方（已就地更正）
+
+- 「`counts` 三个数都 > 0」：组是**四**个；而 `ordinary0` 只有 `flags.floor` 开着才非 0
+  （`ordinary_colliders(skel, flags, false)` 的 skirt 参数是 false ⇒ 只剩地板那一颗）。
+- 「把 `flags.breast` 关掉 ⇒ `counts.ordinary*` 必须变小」：**按构造不成立**，
+  `ordinary_colliders` 不读 `flags.breast`。那条路读的是 `installed`／`floor`／`skirt`。
+  这是「一道守门的 fixture 也是一个未经量测的假设」—— 它会在一个**正确**的实作上红掉，
+  而一个为错理由红的测试和一个为错理由绿的一样坏。
+
+### I.3 守门与它们的反面臂（全部离线，不必开卡）
+
+三条都在 `dbone::collider_frame_tests`：
+
+```
+BASELINE_EXIT=0   test result: ok. 6 passed; 0 failed; 1 ignored
+  OK collider rows cases=54 unscaled_detected=18/54 untransformed_detected=54/54
+  OK collider report declared=2 bound=0 status=no_body_skeleton
+  OK collider report groups native=2 ordinary0=1 ordinary1=7 breast=7 rows=17
+```
+
+| 守门 | 它名义上那件事 | 反面臂 | 结果 |
+|---|---|---|---|
+| `collider_rows_draw_the_surface_the_solver_collides_against` | 画出来的面就是 `collide_particle_world` 碰的那个面（54 格：`inside` × `direction` × `height` × `scale`） | `draw_radius` 换成未缩放的 `radius` | **EXIT=101**，`dbone.rs:2531` 的「pushed onto the drawn surface」 |
+| `collider_report_separates_unbound_colliders_from_a_card_without_any` | 「没有授权任何碰撞」与「有两颗、一颗都没绑上」分得开 | `native_declared` 改成等于已绑定数 | **EXIT=101**，`:2563`「an unbound collider must not read as a card that authored none」 |
+| `collider_report_counts_follow_the_flags_that_path_actually_reads` | 四组的数逐字对上，且每个旗标只动它该动的那几组 | 砍掉 `breast` 那一组 | **EXIT=101**，`:2592` 那一行逐字断言 |
+
+**第一条的判准刻意不拿 `PreparedCollision` 自己的栏位比**（那是产生它的那支程式，比较是空洞的），
+而是拿**另一支** `collide_particle_world` 判接触；它自己的两个分母就是那两个
+`*_detected` 计数（18/54 与 54/54，非 0 才代表这把尺分得开）。
+**`unscaled_detected` 是 18 不是 54**，因为只有 `inside=false` 且两个半径差得够开的格子才分得开 ——
+那是这把尺的范围，不是它失灵。
+
+### I.4 我没量的那几格
+
+- **UE 侧一行都没有**（按 §B.3，B2 才做）⇒ **「画在对的位置」完全没量**。
+  §B.4 的 B2 守门（骨骼偏移 ＋ 「把 Unity→UE 的变换拿掉必须 FAILED」）还在那里等着，
+  而这一刀的绿**不涵盖**它。
+- **没有一条开真卡的测试**。三条守门用的是合成骨架 ⇒ 它们证明的是
+  「这条查询对一个给定的骨架与旗标答得对」，**不是**「在真卡上这四组的数是合理的」。
+  那一格要 B2 的 game oracle 一起做（开一张卡、印四个数、和画出来的形状数比）。
+- `ordinary0` 与 `ordinary1` 的**语义**（为什么 i==1 才给 skirt）照 `ver02` 的两版粒子走，
+  我**没有**回去读它为什么分两版 ⇒ 叠加层会把两组都画出来，而「哪一组对应画面上的哪一件衣服」未读。
+- `status` 目前只有 `posed` 与 `no_body_skeleton` 两个值。**没有**「读到了而旗标来源不明」那一类，
+  因为旗标永远 resolve 得出来（`installed=false` 时是全 false，不是「未知」）。

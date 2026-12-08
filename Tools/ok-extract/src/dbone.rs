@@ -2316,7 +2316,8 @@ impl DBoneSet {
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct BodyColliderSet { colliders: Vec<(String, BodyCollider)> }
 impl BodyColliderSet {
-    #[cfg(test)]
+    /// How many colliders she brought, before any of them is bound to a skeleton's bones: the denominator
+    /// `collider_report` needs to tell "none authored" from "none bound".
     pub(crate) fn count(&self)->usize {self.colliders.len()}
     /// Which colliders she has (names and bones), not where they are: for caches of what depends on them.
     pub(crate) fn layout_hash(&self, h:&mut impl std::hash::Hasher) {
@@ -2379,15 +2380,232 @@ impl CharacterColliderFrame {
         let ordinary=std::array::from_fn(|i|game_colliders::ordinary_colliders(body,flags,i==1).into_iter().map(|c|collider_pose_cached(c,body,&mut worlds)).collect());
         Self {native,ordinary,flags}
     }
+    /// Every posed collider of this frame, as the read-only overlay draws it. `skel` is the skeleton the
+    /// frame was built on: it resolves the bone names, which `BodyColliderSet::bound` replaced by
+    /// transform ids. Read-only; nothing here configures a solver.
+    pub(crate) fn rows(&self,skel:&Skeleton)->Vec<ColliderRow> {
+        [("native",&self.native),("ordinary0",&self.ordinary[0]),("ordinary1",&self.ordinary[1])]
+            .into_iter().flat_map(|(group,poses)|poses.iter().map(move|p|collider_row(group,p,skel))).collect()
+    }
+    /// The flags this frame was built with, not the configured defaults.
+    pub(crate) fn flags(&self)->game_colliders::Flags {self.flags}
+
     /// The bones the colliders hang on.
     pub(crate) fn bone_ids(&self)->Vec<i64> {
         self.native.iter().chain(self.ordinary.iter().flatten()).map(|(c,_,_)|c.transform).collect()
     }
 }
 
+/// One posed collider for the read-only overlay: the authored fields, and the capsule the solver actually
+/// collides against — its two end-sphere centres in the skeleton's world space (`a`, `b`) and the radius
+/// after scaling (`draw_radius`). `sphere` means `a == b`: one sphere, not a capsule. All of it comes out of
+/// `PreparedCollision`, the code the solver itself runs, so the drawn shape cannot drift from the collision
+/// (`collide_particle_world` keeps the asymmetry on purpose: the endpoints go through the whole matrix while
+/// the radius takes `scale_z` alone; a consumer must not "tidy" that up). `a`/`b` are in the skeleton's
+/// Unity space — a consumer still has to put them in its own.
+#[derive(Clone, Debug, serde::Serialize)]
+pub(crate) struct ColliderRow {
+    pub group: &'static str,
+    pub bone: String,
+    pub transform: i64,
+    pub center: [f32; 3],
+    pub radius: f32,
+    pub height: f32,
+    pub direction: usize,
+    pub inside: bool,
+    pub world: Mat4,
+    pub scale_z: f32,
+    pub a: [f32; 3],
+    pub b: [f32; 3],
+    pub draw_radius: f32,
+    pub sphere: bool,
+}
+
+/// How many colliders each group has. Every group reports a number even when it is empty: `native` 0 while
+/// `ordinary*` is not reads exactly like a card that authored none, and without the four numbers side by
+/// side "she has no native colliders" and "we could not read them" are the same output.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct ColliderCounts {
+    pub native: usize,
+    pub ordinary0: usize,
+    pub ordinary1: usize,
+    pub breast: usize,
+}
+
+/// What the overlay draws, with its own denominators.
+#[derive(Clone, Debug, serde::Serialize)]
+pub(crate) struct ColliderReport {
+    /// `posed`, or why there was nothing to pose. A caller must not read an empty `colliders` as "none".
+    pub status: &'static str,
+    pub colliders: Vec<ColliderRow>,
+    pub flags: game_colliders::Flags,
+    pub counts: ColliderCounts,
+    /// How many native colliders the card brought, before they were bound to this skeleton's bones
+    /// (`BodyColliderSet::bound`). `native_declared > 0` with `counts.native == 0` is a binding failure,
+    /// not a card without colliders — the two are one and the same in `colliders` alone.
+    pub native_declared: usize,
+}
+
+fn collider_row(group: &'static str, pose: &ColliderPose, skel: &Skeleton) -> ColliderRow {
+    let (c, world, scale_z) = pose;
+    let prepared = PreparedCollision::new(c, world, *scale_z);
+    ColliderRow {
+        group,
+        bone: skel.tfs.get(&c.transform).map(|t| t.name.clone()).unwrap_or_default(),
+        transform: c.transform, center: c.center, radius: c.radius, height: c.height,
+        direction: c.direction, inside: c.inside, world: *world, scale_z: *scale_z,
+        a: prepared.a, b: prepared.b, draw_radius: prepared.scaled_radius, sphere: prepared.half <= 0.0,
+    }
+}
+
+/// The posed colliders for the overlay. Built the way the dynamics pass builds its own frame every frame
+/// (`CharacterColliderFrame::new`, `session.rs` `update_dynamic_accessories_pass`), plus the breast chains'
+/// plugin colliders: those hang on the body Ver02 runtime instead of that frame (`dbone/ver02.rs`
+/// `configure_colliders`), so a report made from the frame alone omits a whole group the solver uses and
+/// says nothing about it. Read-only: this configures nothing and changes no collision.
+pub(crate) fn collider_report(body: Option<&Skeleton>, native: &BodyColliderSet,
+    flags: game_colliders::Flags) -> ColliderReport {
+    let Some(body) = body else {
+        return ColliderReport { status: "no_body_skeleton", colliders: Vec::new(), flags,
+            counts: ColliderCounts::default(), native_declared: native.count() };
+    };
+    let frame = CharacterColliderFrame::new(body, native, flags);
+    let mut colliders = frame.rows(body);
+    let mut worlds = HashMap::new();
+    let breast = game_colliders::breast_colliders(body, flags);
+    let breast_count = breast.len();
+    for c in breast {
+        colliders.push(collider_row("breast", &collider_pose_cached(c, body, &mut worlds), body));
+    }
+    let counts = ColliderCounts { native: frame.native.len(), ordinary0: frame.ordinary[0].len(),
+        ordinary1: frame.ordinary[1].len(), breast: breast_count };
+    ColliderReport { status: "posed", colliders, flags: frame.flags(), counts,
+        native_declared: native.count() }
+}
+
 #[cfg(test)]
 mod collider_frame_tests {
     use super::*;
+    fn bare_skeleton()->Skeleton {
+        Skeleton {names:Vec::new(),worlds:Vec::new(),rest:Vec::new(),smr_count:0,bone_ids:Vec::new(),source_mesh:0,tfs:HashMap::new().into()}
+    }
+    fn posed_skeleton(bones:&[&str])->Skeleton {
+        let mut skel=bare_skeleton();
+        for (i,name) in bones.iter().enumerate() {
+            skel.tfs.insert(i as i64+1,Tf{name:(*name).into(),parent:None,sibling_index:None,
+                pos:[i as f32*0.1,0.3,0.4],rot:[0.0,0.6,0.0,0.8],scale:[-1.2,0.7,1.4]});
+        }
+        skel
+    }
+
+    /// The row is what the overlay draws, so it is checked against `collide_particle_world` — the other
+    /// implementation — not against `PreparedCollision`, which produced it (that comparison is empty).
+    /// A particle half a `draw_radius` off `a` must be in contact and one and a half out of it must not,
+    /// and `inside` flips both. Two negative arms carry their own denominators: an overlay drawing the
+    /// authored radius instead of the scaled one, or `center` without the world matrix, is detected.
+    #[test]
+    fn collider_rows_draw_the_surface_the_solver_collides_against() {
+        let skel=bare_skeleton();
+        let (mut cases,mut unscaled_detected,mut untransformed_detected)=(0,0,0);
+        for inside in [false,true] {for direction in 0..3 {for height in [0.0,0.2,0.7] {
+            for scale in [[1.0;3],[-1.2,0.7,1.4],[0.5,0.5,0.5]] {
+                let c=BodyCollider{transform:1,center:[0.1,-0.2,0.3],radius:0.2,height,direction,inside};
+                let world=trs([0.1,0.3,-0.4],[0.0,0.6,0.0,0.8],scale);
+                let scale_z=scale[2].abs();
+                let row=collider_row("t",&(c.clone(),world,scale_z),&skel);
+                assert!(row.draw_radius>0.0);
+                assert_eq!(row.sphere,row.a==row.b,"a sphere is exactly a==b");
+                assert_eq!(row.sphere,(height-0.2)*0.5<=0.0,"sphere follows the solver's own half-length");
+                let perp={let ab=vsub(row.b,row.a);
+                    if vlen(ab)>1e-6 {let u=vnorm(ab);vnorm(vcross(u,if u[0].abs()<0.9{[1.,0.,0.]}else{[0.,1.,0.]}))}
+                    else {[1.,0.,0.]}};
+                let moved=|p:[f32;3]|{let mut q=p;collide_particle_world(&mut q,0.0,&c,&world,scale_z);
+                    (vlen(vsub(q,p))>1e-6).then_some(q)};
+                let at=|d:f32|vadd(row.a,vscale(perp,d));
+                let (near,far)=(at(row.draw_radius*0.5),at(row.draw_radius*1.5));
+                if inside {
+                    assert!(moved(near).is_none(),"inside: within the drawn surface is not pushed");
+                    assert!(moved(far).is_some(),"inside: outside the drawn surface is pushed inward");
+                } else {
+                    let pushed=moved(near).expect("within the drawn surface must be in contact");
+                    assert!((vlen(vsub(pushed,row.a))-row.draw_radius).abs()<1e-4,
+                        "pushed onto the drawn surface: {} vs {}",vlen(vsub(pushed,row.a)),row.draw_radius);
+                    assert!(moved(far).is_none(),"outside the drawn surface must not be in contact");
+                }
+                // Negative arm: the authored radius in place of the scaled one. Midway between the two
+                // radii, contact against the real collider and "inside the authored radius" disagree.
+                if !inside&&(c.radius-row.draw_radius).abs()>1e-3 {
+                    let mid=(c.radius+row.draw_radius)*0.5;
+                    if moved(at(mid)).is_some()!=(mid<c.radius) {unscaled_detected+=1;}
+                }
+                // Negative arm: `center` without the world matrix.
+                if moved(vadd(c.center,vscale(perp,row.draw_radius*0.5))).is_some()!=moved(near).is_some() {untransformed_detected+=1;}
+                cases+=1;
+            }
+        }}}
+        assert_eq!(cases,54);
+        assert!(unscaled_detected>0,"the gate cannot tell the authored radius from the scaled one (0/{cases})");
+        assert!(untransformed_detected>0,"the gate cannot tell a transformed centre from a raw one (0/{cases})");
+        eprintln!("OK collider rows cases={cases} unscaled_detected={unscaled_detected}/{cases} untransformed_detected={untransformed_detected}/{cases}");
+    }
+
+    /// Gate ①: "she authored no native colliders" and "we have them and none bound to a bone" are the same
+    /// empty array. The report has to separate them, so `native_declared` is asserted beside `counts`.
+    #[test]
+    fn collider_report_separates_unbound_colliders_from_a_card_without_any() {
+        let skel=posed_skeleton(&["cf_j_root","Root"]);
+        let flags=game_colliders::Flags{installed:true,breast:false,floor:true,skirt:false};
+        let collider=|id|BodyCollider{transform:id,center:[0.1,0.2,0.3],radius:0.2,height:0.7,direction:1,inside:false};
+        let none=collider_report(Some(&skel),&BodyColliderSet::default(),flags);
+        assert_eq!((none.counts.native,none.native_declared),(0,0));
+        let unbound=BodyColliderSet{colliders:vec![("nowhere".into(),collider(9)),("elsewhere".into(),collider(8))]};
+        let unbound=collider_report(Some(&skel),&unbound,flags);
+        assert_eq!((unbound.counts.native,unbound.native_declared),(0,2),
+            "an unbound collider must not read as a card that authored none");
+        // Negative arm: `colliders` alone, which is what an overlay would draw, cannot tell them apart.
+        assert_eq!(none.colliders.iter().filter(|r|r.group=="native").count(),
+            unbound.colliders.iter().filter(|r|r.group=="native").count());
+        // And nothing to pose is not an empty character either.
+        let nobody=collider_report(None,&BodyColliderSet{colliders:vec![("nowhere".into(),collider(9))]},flags);
+        assert_eq!((nobody.status,nobody.counts,nobody.native_declared),
+            ("no_body_skeleton",ColliderCounts::default(),1));
+        assert_eq!(none.status,"posed");
+        eprintln!("OK collider report declared=2 bound=0 status={}",nobody.status);
+    }
+
+    /// Gate ②, corrected. The plan asked for "turn `breast` off ⇒ `ordinary*` must get smaller", and that is
+    /// false by construction: `ordinary_colliders` never reads `flags.breast` (`game_colliders.rs:113-129`) —
+    /// the breast colliders are a separate list on the body Ver02 chains (`ver02.rs` `configure_colliders`),
+    /// which is why the report carries them as their own group. The flags that path does read are `installed`,
+    /// `floor` and `skirt`, and each is asserted with the literal count it produces.
+    #[test]
+    fn collider_report_counts_follow_the_flags_that_path_actually_reads() {
+        let skel=posed_skeleton(&["cf_j_root","cf_s_hand_L","cf_s_hand_R","cf_s_forearm02_L","cf_s_forearm02_R",
+            "cf_s_arm02_L","cf_s_arm02_R","cf_s_thigh01_L","cf_s_thigh01_R","cf_s_thigh02_L","cf_s_thigh02_R"]);
+        let native=BodyColliderSet{colliders:vec![
+            ("cf_j_root".into(),BodyCollider{transform:0,center:[0.0;3],radius:0.1,height:0.0,direction:0,inside:false}),
+            ("cf_s_hand_L".into(),BodyCollider{transform:0,center:[0.0;3],radius:0.1,height:0.3,direction:1,inside:true}),
+            ("nowhere".into(),BodyCollider{transform:0,center:[0.0;3],radius:0.1,height:0.0,direction:0,inside:false})]};
+        let all=game_colliders::Flags{installed:true,breast:true,floor:true,skirt:true};
+        let counts=|f|collider_report(Some(&skel),&native,f).counts;
+        // floor(1) ; floor(1)+LEGS(6) ; floor(1)+ARMS(6)
+        assert_eq!(counts(all),ColliderCounts{native:2,ordinary0:1,ordinary1:7,breast:7});
+        assert_eq!(counts(game_colliders::Flags{floor:false,..all}),ColliderCounts{native:2,ordinary0:0,ordinary1:6,breast:6});
+        assert_eq!(counts(game_colliders::Flags{skirt:false,..all}),ColliderCounts{native:2,ordinary0:1,ordinary1:1,breast:7});
+        assert_eq!(counts(game_colliders::Flags{breast:false,..all}),ColliderCounts{native:2,ordinary0:1,ordinary1:7,breast:0},
+            "breast changes its own group only; the plan's gate named the wrong one");
+        assert_eq!(counts(game_colliders::Flags{installed:false,..all}),ColliderCounts{native:2,ordinary0:0,ordinary1:0,breast:0});
+        // The flags travel with the report, so a reader is not left guessing which ones it was built with.
+        let report=collider_report(Some(&skel),&native,all);
+        assert_eq!(report.flags,all);
+        assert_eq!(report.colliders.len(),17);
+        for row in &report.colliders {
+            assert!(row.a.iter().chain(&row.b).all(|v|v.is_finite())&&row.draw_radius>0.0,"{row:?}");
+            assert!(!row.bone.is_empty(),"every posed collider names its bone: {row:?}");
+        }
+        assert_eq!(report.colliders.iter().filter(|r|r.inside).count(),1,"`inside` survives into the row");
+        eprintln!("OK collider report groups native=2 ordinary0=1 ordinary1=7 breast=7 rows=17");
+    }
     #[test]
     fn prepared_contacts_match_original_sphere_capsule_and_boundaries() {
         let mut checked=0;
