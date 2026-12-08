@@ -19039,3 +19039,26 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - 身分层用名字与 bundle，不用 pixfnv：探针的 fnv 是 Unity 读回 RT 的位元组，我们这边解码的是 BC7，两支实现的 hash 不可比。
 
 **AGENTS 那条更正（协调者 R5）**：`_NormalMapForMatCap` 两个写入者那句旧注解，留到改 matcap 那一族时一起改，这一刀没碰。- **没量的那一群**：KKS 安装下、head mod 缺席的**原作卡**。它们修后会走 GPU replay（`Koikano/create_skinface`，带遮罩），修前走 legacy 的 `tint_png`。这一刀在那一群上的画面没有读数；101 张 crowd OK 卡（KKS 来源）fallback 0 次，所以碰不到它们。
+**264-30 补记**（协调者 一之三百四十一）
+- **debug 那一笔**：`cargo test --lib -j 8 face_texture::`（debug）结果 **passed=1／ignored=1**。
+  - 那 1 个通过的是 `taken_off_tests`，**不经过 `resolve_face_entry`** ⇒ 按模组名过滤，涵盖不到这一刀。
+  - 真正涵盖它的是 game oracle 的 **debug 跑**：`missing_head_mod_falls_back_to_row_zero_like_the_original` 通过（22.03 s，开着溢位检查）。它走过回退那一支，也走过 c01、c11 的 legacy 遮罩合成。
+  - F 树的 debug 全量**在同步 E 树的溢位修正（`clothes_texture.rs:1723`、`unity/bc7.rs:286`）之前不可能全绿**。那 4 个失败与任何一刀无关（见 264-28 补记）。
+- **画面层的 R**：c01 的 `skin_sub.R`＝1，R 那一行在 c01 上**守不住回退**（反面臂不响，按构造）⇒ 改标成 `control:`，并在注解写明它只抓「遮罩路径动到不该动的通道」。
+  - 新增 **c11 的 R** 当 R 守门（skin_sub＝.8,.8,.8）：修后 229.83，负臂 237.07，容差 ±1.5。
+  - 反面臂再跑一次（临时开关，已删）：行为、身分、c01 G、c01 B、**c11 R** 五行都响；c01 R（control）不响。
+  - c11 缺档时 FAILED，不 SKIPPED（R 守门不能悄悄消失）。
+- **`SESSION_CACHE_REVISION` 61 保护谁**：101 张 OK 卡 fallback 0/101（它们的 head row 总是解析得到）⇒ 61 保护的是**以后从 KK 卡转出来、转换时 head mod 缺席的 OK 卡**。那一族今天不存在 ⇒ 未量、有界（注解已补）。
+- **没量的那一群立成一列**：KKS 安装下 head mod 缺席的**原作卡**。
+  - 触发条件：KKS 的 `mm_base` 有 `Koikano/create_skinface`，加上卡片 cat100 headId 的 resolve 指向没装的 mod。
+  - 修前走 legacy 的 `tint_png`，修后走 GPU replay，带 row 0 的遮罩与 skin_sub。
+  - 画面没有读数；判准是拿一张这样的卡，量修前修后的 `path=`，再对 KKS 参考。
+- **±4% 的成分清单（两栏）**：
+
+| 成分 | 我们这侧 | 期望（参考输入算的）那侧 |
+|---|---|---|
+| 遮罩合成的空间 | 存储 sRGB 位元组、遮罩取最近邻 | 线性空间、双线性 |
+| 腮红、唇线、痣、彩妆 | **有**（卡片的值） | **没有**（只算主图×颜色） |
+| KSOX 覆盖层 | 有就叠 | 没有 |
+
+  ⇒ 剩下的 ±4% 不可以整笔记成「我们错了 4%」：其中「我们有、期望没有」那几项按构造就会让两边不同。

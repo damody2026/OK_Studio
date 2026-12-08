@@ -1678,6 +1678,8 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// 61: a head pinned to a mod with no list row falls back to vanilla row 0 like the original (face_texture::
 /// resolve_face_entry), so the face is composed with that row's colour mask and both skin colours instead of the skin
 /// colour alone (ledger 264-29/30). Only cards whose head mod was absent change; 0 of the 101 crowd OK cards do
+/// (their head row always resolves, so the fallback never runs there). Who it protects: OK cards converted from KK
+/// cards whose head mod was absent at conversion -- a family that does not exist today; unmeasured, bounded
 /// (2026-12-08).
 const SESSION_CACHE_REVISION: u32 = 61;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a

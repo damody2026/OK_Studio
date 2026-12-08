@@ -8022,10 +8022,12 @@ fn face_normal_samples_like_the_original_at_the_abi() {
 /// `:8576-8591`), so the face keeps `bo_head_00`'s colour mask and both skin colours. Three layers, each with its
 /// own failure message: the row (behaviour), the mask and main names (identity, the reference read
 /// `cf_face_00_mc`/`cf_face_00_t` from `chara/bo_head_00.unity3d` on all seven KK cards), and the composed face
-/// (pixels: c01's `skin_sub` is (1, .586, .435), so G and B drop and R does not). Without the fallback the face
-/// came out of the legacy compositor tinted by `skin` alone: full-image mean R 249.28 / G 225.54 / B 218.78
-/// against 249.28 / 211.00 / 199.66 with it. Positive control: c06's head mod is installed and must keep its own row.
-/// Needs `OK_TEST_GAME_ROOT` (KK) and this checkout's `Saved/KKCompatCards/c01.png`, `c06.png`; prints SKIPPED otherwise.
+/// (pixels: c01's `skin_sub` is (1, .586, .435), so G and B drop and R does not; c11's is (.8, .8, .8), so its R
+/// guards the R channel). Without the fallback the face came out of the legacy compositor tinted by `skin` alone:
+/// c01 full-image mean R 249.28 / G 225.54 / B 218.78 against 249.28 / 211.00 / 199.66 with it, c11 R 237.07
+/// against 229.83. Positive control: c06's head mod is installed and must keep its own row.
+/// Needs `OK_TEST_GAME_ROOT` (KK) and this checkout's `Saved/KKCompatCards/c01.png`, `c06.png`, `c11.png`; prints
+/// SKIPPED without c01/c06 or the game, and fails without c11 (the R guard would be gone).
 #[test]
 #[ignore = "game oracle: a KK installation in OK_TEST_GAME_ROOT and Saved/KKCompatCards/c01.png, c06.png"]
 fn missing_head_mod_falls_back_to_row_zero_like_the_original() {
@@ -8054,25 +8056,39 @@ fn missing_head_mod_falls_back_to_row_zero_like_the_original() {
     if ident.as_ref().map(|(m, t, ab)| (m.as_str(), t.as_str(), ab.as_str())) != Some(("cf_face_00_mc", "cf_face_00_t", "chara/bo_head_00.unity3d")) {
         fail.push(format!("identity: colour mask / main / bundle {ident:?} (want cf_face_00_mc / cf_face_00_t / chara/bo_head_00.unity3d)"));
     }
-    // Pixels: skin_sub reaches G and B, R stays.
-    let card_c = std::ffi::CString::new(c01.to_string_lossy().as_bytes()).unwrap();
-    let game_c = std::ffi::CString::new(game.to_string_lossy().as_bytes()).unwrap();
-    let mut raw: *mut crate::session::OkSession = std::ptr::null_mut();
-    let mut err = [0i8; 2048];
-    let status = unsafe { crate::ffi::session_open(game_c.as_ptr(), card_c.as_ptr(), 0, &mut raw, err.as_mut_ptr(), err.len() as i32) };
-    assert!(status == 0 && !raw.is_null(), "open failed: {}", unsafe { std::ffi::CStr::from_ptr(err.as_ptr()) }.to_string_lossy());
-    let s = unsafe { &mut *raw };
-    let face = s.parts.iter().find(|p| p.name == "cf_O_face").expect("c01 has cf_O_face");
-    let img = crate::teximg::load_from_memory(face.png.as_ref().expect("c01 face texture")).unwrap().to_rgba8();
-    let n = f64::from(img.width() * img.height());
-    let mut m = [0f64; 3];
-    for px in img.pixels() { for c in 0..3 { m[c] += f64::from(px[c]); } }
-    let m = m.map(|v| v / n);
+    // Pixels: skin_sub reaches the channels where it is below 1.
+    let face_mean = |card: &std::path::Path| -> [f64; 3] {
+        let card_c = std::ffi::CString::new(card.to_string_lossy().as_bytes()).unwrap();
+        let game_c = std::ffi::CString::new(game.to_string_lossy().as_bytes()).unwrap();
+        let mut raw: *mut crate::session::OkSession = std::ptr::null_mut();
+        let mut err = [0i8; 2048];
+        let status = unsafe { crate::ffi::session_open(game_c.as_ptr(), card_c.as_ptr(), 0, &mut raw, err.as_mut_ptr(), err.len() as i32) };
+        assert!(status == 0 && !raw.is_null(), "open {} failed: {}", card.display(), unsafe { std::ffi::CStr::from_ptr(err.as_ptr()) }.to_string_lossy());
+        let s = unsafe { &mut *raw };
+        let face = s.parts.iter().find(|p| p.name == "cf_O_face").expect("cf_O_face");
+        let img = crate::teximg::load_from_memory(face.png.as_ref().expect("face texture")).unwrap().to_rgba8();
+        let n = f64::from(img.width() * img.height());
+        let mut m = [0f64; 3];
+        for px in img.pixels() { for c in 0..3 { m[c] += f64::from(px[c]); } }
+        m.map(|v| v / n)
+    };
+    let m = face_mean(&c01);
     eprintln!("c01 face mean R {:.3} G {:.3} B {:.3}", m[0], m[1], m[2]);
-    if (m[0] - 249.28).abs() >= 0.5 { fail.push(format!("pixels: face mean R {:.3}: skin_sub.R is 1, R must stay 249.28", m[0])); }
-    if (m[1] - 211.00).abs() >= 1.5 { fail.push(format!("pixels: face mean G {:.3} (want 211.00; 225.54 = no colour mask, skin only)", m[1])); }
-    if (m[2] - 199.66).abs() >= 1.5 { fail.push(format!("pixels: face mean B {:.3} (want 199.66; 218.78 = no colour mask, skin only)", m[2])); }
-    assert!(fail.is_empty(), "c01 head fallback:\n  {}", fail.join("\n  "));
+    // c01's R is a control, not a guard: skin_sub.R is 1 there, so R is the same with or without the mask and this
+    // line cannot fire on a missing fallback (the negative arm leaves it silent). It fires only if the mask path
+    // moved a channel it must not. The R guard is c11's below, where skin_sub.R is 0.8.
+    if (m[0] - 249.28).abs() >= 0.5 { fail.push(format!("control: c01 face mean R {:.3}: skin_sub.R is 1, R must stay 249.28", m[0])); }
+    if (m[1] - 211.00).abs() >= 1.5 { fail.push(format!("pixels: c01 face mean G {:.3} (want 211.00; 225.54 = no colour mask, skin only)", m[1])); }
+    if (m[2] - 199.66).abs() >= 1.5 { fail.push(format!("pixels: c01 face mean B {:.3} (want 199.66; 218.78 = no colour mask, skin only)", m[2])); }
+    let c11 = dir.join("c11.png");
+    if c11.is_file() {
+        let m = face_mean(&c11);
+        eprintln!("c11 face mean R {:.3} G {:.3} B {:.3}", m[0], m[1], m[2]);
+        if (m[0] - 229.83).abs() >= 1.5 { fail.push(format!("pixels: c11 face mean R {:.3} (want 229.83; 237.07 = no colour mask, skin only)", m[0])); }
+    } else {
+        fail.push(format!("pixels: {} is missing, so no channel guards R", c11.display()));
+    }
+    assert!(fail.is_empty(), "head fallback:\n  {}", fail.join("\n  "));
     // Positive control: an installed head mod keeps its own row.
     let card6 = crate::card::parse_card(&c06).unwrap();
     let e6 = crate::resolve_face_entry(&vanilla, &card6, &index, &mut lists).expect("c06: its head mod row");
