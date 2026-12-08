@@ -19913,3 +19913,73 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - 顶点法线与切线：264-46 读码，按量级关掉系统性那一半；读回降级、不作废（协调者 一之三百七十八 (2)）。
 - ⇒ 按排除法，D1 落在**我们移植的那一段程式本身**（消费者那一类）。下一步是协调者定的：把我们的 KKUTS 受光段（`KKUTSProgram.inl`）和来源 blob 12 的同一段逐指令比，形式照 254 R3。
 - 第三类「输出后处理」：合成基底已经关 LUT 与 bloom（`OK_NO_LUT=1;OK_NO_BLOOM=1`），D2／D4 在同一基底下几乎被 `_ambientshadowG` 一项解释掉。若逐指令比完程式也相同，下一个就是它（曝光与 tonemapper），不是再找输入。
+
+
+### 帐本 一之二百六十四之四十八：KKUTS 移植段逐指令比（分母与正控）——程式本体与来源逐行相同；唯一的输入差是 `v3`（原作是不带平移的转置位置），臂量到它对 D1 身体 ≤0.03 阶 ⇒ 不是 D1 的成分——协调者 一之三百七十八 (2)、一之三百八十、一之三百八十一
+
+**1. 我方程式本体（分母、正控）**
+- 产生器 `Tools/generate_runtime_kkuts.lua` 的刻意替换（`replace_exact_once`）全档 **2 处**（`:235`、`:241`），**两处都在 outline 的 VS**（摄影机距离、`_Offset_Z`）。ForwardBase 的 PS 是 `cg.translate(cg.precise_lines(blob, asm))` 直出（`:147`），替换 **0 处**。
+- 正控（纯读，scratchpad `retrans.lua`）：
+  - 从 KK 安装的 `[nHaruka] KKUTS v2.3.zipmod` 重新取 pass 2／blob 12，SHA256 `a22134dd…a53e` 与 `KKUTSProgram.inl` 第 1 行相同。
+  - 重新翻译得 681 行，`.inl` 681 行，**0 行不同**。
+  - 反面臂：把重新翻译的一行 `-v3` 改成 `-v9`，比对报 **1 行不同**（第 172 行）⇒ 这把尺抓得到单行差。
+  - blob 12 非 dcl 指令 665 条；681 行＝665 条＋寄存器宣告与 return。
+- 资产那一层（读卡器实际用的 parent，`Content/IndependentResources/RuntimeMaterials/StreetDisplay27/M_KKUTS.uasset`，Custom 节点的文字直接从档案取出，scratchpad `assetcode.lua`／`assetdiff.lua`）：程式段 681 行里 **30 行**和 `.inl` 不同，逐行分类：
+  - **28 行**：取样器改名。`.inl` 借别的槽的取样器（`SamplerN`），资产里每张贴图用自己的（`TextureNSampler`）。这是 parent 建造器刻意做的，取样器状态（过滤、wrap、mip）可能和原作不同；量级上不改整片亮度，**未量**，自成一列。
+  - **1 行**：`:349` `r2.w=saturate(dot(r7.xyzw,cb2[45].xyzw));r2.w*=ok_atten;`，即我方阴影衰减，合成基底 EnableShadows 的那一项。
+  - **1 行**：最后 `return o0;` → `return float4(o0.rgb,1.0);`（Masked）。
+  - wrapper（`v1`～`v13` 的填法）逐字等于 `KKRuntimeSharedMaterial.cpp:703`。
+
+**2. 输入那一层：原作 VS 写什么、我方填什么**（读数，scratchpad `kkuts_vs.lua`，原作 VS blob 4＝PS blob 12 同一组 keyword `DIRECTIONAL _IS_TRANSCLIPPING_OFF _IS_ANGELRING_OFF _IS_PASS_FWDBASE _EMISSIVE_SIMPLE _IS_ALPHA_OFF`）
+- PS 的输入有 17 个寄存器。原作 VS 用两套矩阵写世界向量：
+  - o9～o12 用正确的 `O2W·p`、`n·W2O`、`O2W·t`、`cross(n,t)·w`；
+  - o3～o6 用**转置**：`o3.xyz = O2W^T·p`（**不带平移**）、`o4 = normalize(W2O·n)`、`o5 = normalize(O2W^T·t)`、`o6 = cross(o4,o5)·w`；
+  - `o4.w`（TEXCOORD13）是镜像旗标，由 view 矩阵的行列式定，一般摄影机给 1（推：Unity view 矩阵行列式为负）。
+- PS 读 o3～o6 的是 KK 皮肤受光段（`KKUTSProgram.inl:165-323`：`_rimpower`／`_rimV`、`_SpecularColor`、`_ambientshadowG`、`_ShadowExtend`、随 N·L 的暖色系数 `r9`）；读 o9～o12 的是 UTS 主受光段（`:324` 起）。
+- 我方 wrapper 两组都填正确的世界值。
+
+**3. 原作那个矩阵**（读数，KK 跑一趟 `KKRMat1208`，新探针栏位 `--render-matrix`；c01、c03、c12，每个 KKUTS renderer 一行，分母 rows 2／2／8）
+- 身体 `o_body_a`：renderer 与 transform 的 `localToWorldMatrix` **旋转是单位、缩放 1、平移 (0, 1.1435, 0)**，三张卡相同（c12 缩放 0.9999999）。
+- rootBone 是 `cf_j_hips`，等向缩放（c01 0.888、c03 1.072、c12 1.024），平移 y 0.987～1.226 m。
+- 两者的 3x3 去缩放后 **asym＝0**。反面：`n_tang` 的 root `cf_j_tang_01` asym＝0.676 ⇒ 这把尺会报非零。
+- ⇒ **法线框架两组相同**（旋转对称），o4～o6 等于 o10～o12，我方填法在这几个寄存器上正确。
+- ⇒ **o3 与 o9 不同**：原作 `v3` = 世界位置减 (0, 1.1435, 0)（若 GPU 用 renderer 矩阵）或减 hips 位置（若用 rootBone；等向缩放，o3 = p_world − T_root）。两种都是「世界减约 1 m 的偏移」。GPU 拿到哪一个，未判。
+- `v3` 只有一个读取点：`:176` `r6 = camPos − v3`，即视线向量，再进 rim、高光半向量、视差 UV 偏移。
+- 同一趟 `_CullMode`（`OK_KK_MAT_FLOATS`）：c01 `o_body_a` `cf_m_body` 是 **0**（Off），和我方两面一致 ⇒ 264-47 那一格补上了。
+- config 逐字比：config 3315 档、plugins 510 档，**0 differ**；备份是档案复制（`Saved/Tests/KKRMat1208/bepinex_config_backup`）。
+
+**4. 臂**（`Parts1208v3`，c01、c03，合成基底 `OK_NO_LUT=1;OK_ARM_AMBSHADOW=studio;OK_NO_BLOOM=1`＋EnableShadows=True，基线 `Parts1208arm` 同卡同视角）
+- 臂：在 `:176` 之后插 `r6.xyz=(-(v3.xyz-float3(0,1.1435,0))+cb1[4].xyz)`，用的是 `OK_KKUTS_DEBUG=keep`＋`OK_KKUTS_PATCH_AFTER`／`OK_KKUTS_PATCH`。
+- 正控：reader log `Saved/Logs/CardReader/20261208-231450-28c5de1d.log` 有 `OK kkuts debug parent: …/StreetDisplay27/M_KKUTS.M_KKUTS -> transient copy, mode=keep … patch after 'r6.xyz=(-v3.xyz+cb1[4].xyz)'` ⇒ 补丁上了。
+- 读数（逐部件亮度偏移，同一把尺，scratchpad `partsplit2.lua`；这一趟没有 hair／clothes 变体，那两格退到 face、计进 rest，身体那一格不受影响）：
+
+| 卡 视角 | 身体 基线 → 臂 | Δ | 脸 基线 → 臂 | Δ |
+|---|---|---|---|---|
+| c01 full | −32.97 → −32.98 | −0.01 | −10.12 → −10.41 | −0.29 |
+| c01 head | −30.29 → −30.32 | −0.03 | −9.93 → −10.05 | −0.12 |
+| c01 torso | −37.51 → −37.54 | −0.03 | −3.38 → −3.50 | −0.12 |
+| c03 full | −21.17 → −21.17 | 0.00 | −1.56 → −1.77 | −0.21 |
+| c03 head | −13.70 → −13.70 | 0.00 | −1.90 → −2.04 | −0.14 |
+| c03 torso | −21.31 → −21.31 | 0.00 | +2.35 → +2.22 | −0.13 |
+
+- 照登记落在**第 3 支**：身体 |Δ| ≤0.03 阶，在跨趟底内（整帧底 0.04～0.07）⇒ **`v3` 这一项不是 D1 的成分**。
+- 脸（同一个 `M_KKUTS`）动了 −0.1～−0.3 阶，往离参考的方向，也在 1 阶内 ⇒ 补丁到得了这个材质；身体不动，是皮肤受光段在身体上被遮罩或强度压掉，不是臂没上。
+- 登记里我推的第 1 支（rim 变大、原作更亮）没有发生。
+- **方向与量级没有先算**：协调者 一之三百八十一 (3) 要「带旋转或平移 ⇒ 先算再拍」，这一趟在那一则到之前就已经开跑。结果是第 3 支，没有因此多占画面。
+
+**5. 影响面（按来源数，协调者 一之三百八十一 (4)）**（纯读，scratchpad `vsscan.lua`）
+- 签名：转置那一组会把 O2W 的一行连同平移收进一个暂存（`mov rN.w, cb1[3].x|y|z`），并收 W2O 的行（`mov rN.x, cb1[4..6].x`）。
+- 扫描范围：KKUTS zipmod 的 6 个 bundle 与 KK 的 `abdata/chara/mm_base.unity3d`，共 22 个 shader、60 个带 VS 的 pass，每个 pass 取第一个 DX11 VS。
+- 命中 **6**：KKUTS、KKUTSitem、KKUTSalpha 的 FORWARD；KKUTShair、KKUTSeye、KKUTSeyew 的 FORWARD_DELTA。
+- `Shader Forge/main_skin` 等 mm_base 里的 Forge：**0**。
+- **D2（头发）／D4（衣服）用的 Forge main_hair／main_item 不在这个范围里**（它们在各部件的 bundle），所以「Forge 有没有同样写法」在这个范围之外，**未判**。
+- KKUTShair 的 FORWARD 第一个 VS 没命中、它的 FORWARD_DELTA 命中；「每个 pass 只取第一个 VS」可能漏掉同一 pass 的其他变体 ⇒ 这一栏是下限。
+
+**6. D1 现在的状态**
+- 输入类全部关完（264-37／41／43／44／45／47）。
+- 消费者类：程式本体与来源逐行相同（只差取样器、阴影衰减、alpha）；输入填法只有 `v3` 一处不同，而它量到不是成分。
+- 还开着的：
+  - 28 行取样器改名，未量；
+  - `v6`／`v12` 我方 binormal 的手性没在这一节读；
+  - 翻译器 `cg.translate` 对每一种指令的语义正确性：这一节只证明「`.inl` 等于翻译器输出」，没证明翻译器本身对；
+  - 第三类（输出转换在肤色亮度那一点，协调者 一之三百八十 (3b)）。

@@ -307,6 +307,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
                 if (Environment.GetEnvironmentVariable("OK_KK_FACE_CREATE") == "1") WriteFaceCreate(cha, output);
                 if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OK_KK_MAT_FLOATS"))) WriteMatFloats(cha, output, Environment.GetEnvironmentVariable("OK_KK_MAT_FLOATS"));
                 if (Environment.GetEnvironmentVariable("OK_KK_BONES") == "1") WriteBones(cha, output);
+                if (Environment.GetEnvironmentVariable("OK_KK_RENDER_MATRIX") == "1") WriteRenderMatrices(cha, output);
                 WriteLights(output);
                 if (Environment.GetEnvironmentVariable("OK_KK_SH") == "1") WriteSH(cha, output);
                 Shoot(cha, output);
@@ -362,6 +363,44 @@ public sealed class KKCardShot : BaseUnityPlugin {
                 w.WriteLine(PathOf(r.transform) + "\t" + (mesh == null ? "" : mesh.name) + "\t" + (mesh == null ? 0 : mesh.vertexCount) + "\t" +
                     r.enabled + "\t" + r.gameObject.activeInHierarchy + "\t" + string.Join(";", mats.ToArray()));
             }
+        }
+    }
+
+    // OK_KK_RENDER_MATRIX=1: <prefix>.rmatrix.tsv, one row per renderer under the character whose first material's shader
+    // name starts with "KKUTS" (active or not): the renderer's localToWorldMatrix (what Unity documents as the drawn
+    // object-to-world), its transform's, and for a SkinnedMeshRenderer the rootBone's, each as 16 values in row-major
+    // order (m00 m01 m02 m03 m10 ...). asym = max |Rn - Rn^T| over the 3x3 with its columns normalised: the KKUTS
+    // ForwardBase VS (pass 2, blob 4) writes o3..o6 through the transposed object matrix and o9..o12 through the matrix
+    // itself (2026-12-08, ERROR_LOG 264-48), so the two frames agree only when asym is 0 and, for o3, the translation is 0.
+    // A renderer with no rootBone prints "none", never an identity.
+    private static string M(Matrix4x4 m) {
+        var v = new List<string>();
+        for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) v.Add(R(m[r, c]));
+        return string.Join(" ", v.ToArray());
+    }
+    private static float Asym(Matrix4x4 m) {
+        var col = new Vector3[3];
+        for (int c = 0; c < 3; c++) { col[c] = new Vector3(m[0, c], m[1, c], m[2, c]); float l = col[c].magnitude; if (l > 0) col[c] /= l; }
+        float worst = 0;
+        for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) worst = Mathf.Max(worst, Mathf.Abs(col[c][r] - col[r][c]));
+        return worst;
+    }
+    private static void WriteRenderMatrices(ChaControl cha, string output) {
+        using (var w = new StreamWriter(output + ".rmatrix.tsv")) {
+            w.WriteLine("path\tkind\tshader\tactive\troot_bone\tasym_renderer\tasym_root\trenderer_l2w\ttransform_l2w\troot_l2w");
+            int rows = 0;
+            foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) {
+                Material m = r.sharedMaterial;
+                string shader = m == null || m.shader == null ? "" : m.shader.name;
+                if (!shader.StartsWith("KKUTS")) continue;
+                var skin = r as SkinnedMeshRenderer;
+                Transform root = skin != null ? skin.rootBone : null;
+                w.WriteLine(PathOf(r.transform) + "\t" + (skin != null ? "skinned" : "mesh") + "\t" + shader + "\t" + r.gameObject.activeInHierarchy + "\t" +
+                    (root == null ? "none" : PathOf(root)) + "\t" + R(Asym(r.localToWorldMatrix)) + "\t" + (root == null ? "none" : R(Asym(root.localToWorldMatrix))) + "\t" +
+                    M(r.localToWorldMatrix) + "\t" + M(r.transform.localToWorldMatrix) + "\t" + (root == null ? "none" : M(root.localToWorldMatrix)));
+                rows++;
+            }
+            w.WriteLine("rows\t" + rows);
         }
     }
 
