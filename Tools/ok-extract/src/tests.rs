@@ -8746,3 +8746,76 @@ fn the_recorded_prefab_node_names_answers_with_an_ordered_set() {
     assert!(code.contains("load_bundle_unbounded") && code.len() > 100_000,
         "the scan read {} bytes of {path} -- too little to hold the walk, so its silence means nothing", code.len());
 }
+
+/// **The denominator for `_LineColor` vs `_linecolor`**: how many materials we ship carry both spellings,
+/// and in how many of those the two values differ. It reads the shipped material (`SessionPart::source_material`,
+/// the very map `ok_part_material_metadata` serialises for UE) over the 101 OK cards, so it measures what UE
+/// is handed, not what any one writer intended.
+///
+/// Why it is not keyed on `_linecolor` alone: a pair of keys differing only in case is a hazard for **every**
+/// property, because `MeshMaterial::colors` is serialised sorted (`crate::ordered::map`) and UE parses it into
+/// a case-insensitive `TMap` -- so for every such pair the later key by byte order silently wins. The counts
+/// below therefore report all pairs, then the line-colour pair on its own.
+#[test]
+#[ignore="card oracle: 101 OK cards + the base library"]
+fn how_many_materials_ship_two_spellings_of_the_same_colour_key() {
+    let dir=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/CharacterCards/CrowdAPNG");
+    if !crate::gamefs::exists(dir.as_path()) {eprintln!("LC SKIPPED: no CrowdAPNG");return;}
+    let mut cards:Vec<std::path::PathBuf>=std::fs::read_dir(&dir).unwrap().flatten().map(|e|e.path())
+        .filter(|p|p.extension().and_then(|x|x.to_str())==Some("png")).collect();
+    cards.sort();
+    let (mut ok,mut err,mut parts,mut mats,mut colors)=(0usize,0usize,0usize,0usize,0usize);
+    let (mut pairs,mut pairs_diff,mut lc_both,mut lc_diff)=(0usize,0usize,0usize,0usize);
+    // The only hazard left once the consumer is read: UE's `Values` is case-sensitive and `FindValue`
+    // (`KKRuntimeSharedMaterial.cpp:360`) tries the exact spelling first, so a pair is harmless -- what
+    // bites is a material that carries **only** the lowercase one (then a non-KKUTS/KKUSS recipe takes the
+    // uniform's default, and a KKUTS/KKUSS one takes the lowercase value through that lambda's fallback).
+    let (mut lc_only_lower,mut lc_only_upper,mut lc_none)=(0usize,0usize,0usize);
+    let mut examples=Vec::new();
+    let mut lc_cards=Vec::new();
+    for card in &cards {
+        let session=match crate::oklib::open_test_card(card,0){Ok(s)=>s,Err(e)=>{err+=1;eprintln!("LC {} open error: {e}",card.file_name().unwrap().to_string_lossy());continue}};
+        ok+=1;parts+=session.parts.len();
+        let mut card_lc=0usize;
+        for p in &session.parts {
+            let Some(mat)=p.source_material.as_ref() else{continue};
+            mats+=1;colors+=mat.colors.len();
+            match (mat.colors.contains_key("_LineColor"),mat.colors.contains_key("_linecolor")) {
+                (true,true)=>{},(false,true)=>lc_only_lower+=1,(true,false)=>lc_only_upper+=1,(false,false)=>lc_none+=1}
+            // Every unordered pair of keys that differ only in case, counted once.
+            let mut keys:Vec<&String>=mat.colors.keys().collect();keys.sort();
+            for (i,a) in keys.iter().enumerate() {
+                for b in keys.iter().skip(i+1) {
+                    if a.as_str()==b.as_str() || !a.eq_ignore_ascii_case(b) {continue}
+                    pairs+=1;
+                    let (va,vb)=(mat.colors[a.as_str()],mat.colors[b.as_str()]);
+                    let differ=va!=vb;
+                    if differ {pairs_diff+=1;}
+                    if a.eq_ignore_ascii_case("_LineColor") {
+                        lc_both+=1;card_lc+=1;
+                        if differ {lc_diff+=1;}
+                        if examples.len()<8 {examples.push(format!("{} role={} mat={} {a}={:?} {b}={:?}",
+                            card.file_stem().unwrap().to_string_lossy(),p.role,mat.name,va,vb));}
+                    } else if examples.len()<8 {
+                        examples.push(format!("{} role={} mat={} OTHER {a} vs {b}",
+                            card.file_stem().unwrap().to_string_lossy(),p.role,mat.name));
+                    }
+                }
+            }
+        }
+        if card_lc>0 {lc_cards.push(format!("{}:{card_lc}",card.file_stem().unwrap().to_string_lossy()));}
+    }
+    eprintln!("LC cards={} ok={ok} err={err} parts={parts} materials={mats} colour_keys={colors}",cards.len());
+    eprintln!("LC case_pairs={pairs} of_which_values_differ={pairs_diff} linecolour_pairs={lc_both} linecolour_differ={lc_diff}");
+    eprintln!("LC linecolour_only_lower={lc_only_lower} only_upper={lc_only_upper} neither={lc_none} (sum+pairs must equal materials)");
+    // If this fails, some material carries a **third** spelling of the key (the pair counter counts
+    // pairs, so three spellings make three pairs in one material): that is itself the finding.
+    assert_eq!(lc_both+lc_only_lower+lc_only_upper+lc_none,mats,
+        "pairs {lc_both} + only_lower {lc_only_lower} + only_upper {lc_only_upper} + neither {lc_none} != {mats} materials: a third spelling exists");
+    eprintln!("LC cards_with_linecolour_pair={} [{}]",lc_cards.len(),lc_cards.join(" "));
+    for e in &examples {eprintln!("LC example {e}");}
+    // Liveness: each count above has a way of being zero that is not the data.
+    assert!(ok>0,"no card opened: every count above is the instrument");
+    assert!(mats>0,"no part carried a source material: the colour counts say nothing");
+    assert!(colors>0,"no colour key was read at all");
+}
