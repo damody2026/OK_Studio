@@ -2509,7 +2509,15 @@ pub unsafe extern "C" fn ok_part_material_metadata(s:*mut OkSession,index:i32,ou
     let Some(s)=sess_ref(s) else{return -1;};
     let Some(p)=s.parts.get(index as usize) else{return -1;};
     // source_property names the card slot an accessory came from (UE material overrides match on it).
+    // The counts we hand over, so the host can measure its own parse. UE's `FJsonObject::Values` is a
+    // case-insensitive map (`JsonObject.cpp:68-70`/`:159-161`, and `SparseSet.h.inl:496-512` replaces the
+    // whole element), so two keys differing only in case arrive as **one** entry and the later one by byte
+    // order wins -- `crate::ordered::map` sorts, so `_LineColor` loses to `_linecolor`. These two numbers
+    // are the only way the host can see that from its side: `sent` minus its own `Values.Num()` is the
+    // number of keys it folded away. 2026-12-08, `Docs/ERROR_LOG.md`.
+    let (colors_n,floats_n)=p.source_material.as_ref().map_or((0,0),|m|(m.colors.len(),m.floats.len()));
     let value=serde_json::json!({"schema":1,"material":p.source_material,
+        "colors_n":colors_n,"floats_n":floats_n,
         "shader_textures":p.shader_textures.keys().collect::<Vec<_>>(),"runtime_textures":p.runtime_textures,
         "source_property":p.source_property});
     let Ok(bytes)=serde_json::to_vec(&value) else{return -1;};

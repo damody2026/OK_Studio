@@ -322,6 +322,20 @@ bool OKPrepareRuntimeSharedMaterialBinding(const FKKRuntimeMaterialPart& P,const
  if(Root->TryGetObjectField(TEXT("material"),Mat)){
   if((*Mat)->TryGetObjectField(TEXT("floats"),Floats))for(const auto& F:(*Floats)->Values){double X;if(!F.Value->TryGetNumber(X)||!FMath::IsFinite(X))return Fail(TEXT("Shared material scalar nonfinite"));Values.Add(FString(F.Key),FLinearColor(X,0,0,0));}
   if((*Mat)->TryGetObjectField(TEXT("colors"),Colors))for(const auto& F:(*Colors)->Values){const TArray<TSharedPtr<FJsonValue>>* A=nullptr;if(!F.Value->TryGetArray(A)||A->Num()!=4)return Fail(TEXT("Shared material color invalid"));FLinearColor V;for(int32 C=0;C<4;++C){double X;if(!(*A)[C]->TryGetNumber(X)||!FMath::IsFinite(X))return Fail(TEXT("Shared material color nonfinite"));(&V.R)[C]=X;}Values.Add(FString(F.Key),V);}
+  // Measures this hop, not its shadow downstream: FJsonObject's `Values` compares keys case-insensitively
+  // (`JsonObject.cpp:68-70`/`:159-161`, and `SparseSet.h.inl:496-512` replaces the whole element, so the
+  // later key *and* value win), and the case-sensitive map above is filled by iterating that already-folded
+  // object -- it cannot undo it. `sent` is what the extractor put in (`ffi.rs`), `folded` is what we got.
+  // Unlike OK_MATERIAL_BINDING_AUDIT this needs no layout to declare the key and runs in the outline pass
+  // too. A missing count prints `?`, never 0: a parse failure must not read as "nothing was folded".
+  if(!FPlatformMisc::GetEnvironmentVariable(TEXT("OK_MATERIAL_KEY_FOLD")).IsEmpty()){
+   double SentC=-1,SentF=-1;const bool bHasC=Root->TryGetNumberField(TEXT("colors_n"),SentC),bHasF=Root->TryGetNumberField(TEXT("floats_n"),SentF);
+   const int32 GotC=Colors?(*Colors)->Values.Num():0,GotF=Floats?(*Floats)->Values.Num():0;
+   auto Num=[](bool bHas,int32 N){return bHas?FString::Printf(TEXT("%d"),N):FString(TEXT("?"));};
+   UE_LOG(LogTemp,Display,TEXT("OK key fold part=%s role=%s outline=%d colors sent=%s folded=%d lost=%s floats sent=%s folded=%d lost=%s"),
+    *P.Name,*P.Role,Outline?1:0,*Num(bHasC,int32(SentC)),GotC,*Num(bHasC,int32(SentC)-GotC),
+    *Num(bHasF,int32(SentF)),GotF,*Num(bHasF,int32(SentF)-GotF));
+  }
  }
  // Koikatsu's ChaControl writes the liquid amounts (_liquid*, the character's siru state) over every material each
  // frame, so the values saved in a material asset never show in the game. A host passes them as overrides when it has
