@@ -215,8 +215,11 @@ pub(crate) fn bake_clothes_create_textures(
 /// CustomTextureCreate allocates a default Bilinear, Clamp, sRGB RenderTexture
 /// with automatic mips. Mark only successful RT writes;
 /// ordinary hair/asset PNGs retain their authored Texture2D provenance.
+/// `#[track_caller]` so the `OK_TEXSET` label names the *caller*, not this line: which of the
+/// several sites marked a create RT is the question, and this function is the same line for all of them.
+#[track_caller]
 pub(crate) fn mark_runtime_main_texture(mesh: &mut ExtractedMesh) {
-    mesh.runtime_textures.insert("_MainTex".into(), [1, 1, 1, 1, 1]);
+    crate::clothes_texture::set_runtime_texture(&mut mesh.runtime_textures, "_MainTex", [1, 1, 1, 1, 1]);
 }
 
 /// These draw shaders declare _MainTex = "white" in ShaderLab. Null is a
@@ -239,14 +242,18 @@ pub(crate) fn clear_unbound_normal_map(mesh: &mut ExtractedMesh) {let _spot=crat
     }
 }
 
+/// Both carry `#[track_caller]`: this one is a wrapper, so without it every label would read
+/// `catalog_textures.rs:<this line>` and the dump could not say which site wrote the entry.
+#[track_caller]
 pub(crate) fn mark_material_editor_main_texture(mesh: &mut ExtractedMesh) {
     mark_material_editor_texture(mesh,"_MainTex");
 }
 
+#[track_caller]
 pub(crate) fn mark_material_editor_texture(mesh: &mut ExtractedMesh, property: &str) {
     let wrap = mesh.runtime_textures.get(property).map(|s|s[1])
         .or_else(||mesh.mat.as_ref().and_then(|m|m.tex_wraps.get(property).copied())).unwrap_or(0);
-    mesh.runtime_textures.insert(property.into(), [1,wrap,wrap,1,1]);
+    crate::clothes_texture::set_runtime_texture(&mut mesh.runtime_textures, property, [1,wrap,wrap,1,1]);
 }
 
 #[cfg(test)]

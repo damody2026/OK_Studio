@@ -384,7 +384,13 @@ pub(crate) fn resolve_head_detail_texture(
         if let Some(wrap)=head_detail_original_wrap(game_root,vanilla,mod_catalog,card,guid_index,&ln) {
             // ChaControl's catalog ChangeTexture precedes MaterialEditor;
             // the prefab's texture is no longer the replaced source.
-            mesh.runtime_textures.insert("_MainTex".into(),[1,wrap,wrap,1,0]);
+            // This entry is a *wrap carrier*: `:389` below overwrites it unconditionally before the
+            // `return`, so its `mip_policy` 0 never reaches the ABI (measured 2026-12-08: of 2149 parts
+            // shipping a `_MainTex` record, 0 carry `mip_policy=0`). It goes through `set_runtime_texture`
+            // anyway, because the day someone moves that overwrite or adds an early return above it, the 0
+            // starts shipping -- and a write that bypasses the instrument is diagnosed with no instrument.
+            crate::clothes_texture::set_runtime_texture(
+                &mut mesh.runtime_textures,"_MainTex",[1,wrap,wrap,1,0]);
         }
         mark_material_editor_main_texture(mesh);
         return;

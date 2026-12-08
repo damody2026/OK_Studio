@@ -8318,6 +8318,60 @@ fn the_copy_body_material_lines_reach_the_cli() {
 /// A source scan: `profile::line` writes to stderr and a unit test has no sink for it. Unresolvable is a
 /// failure, not a pass.
 ///
+/// **The three `_MainTex` head-path writes go through the instrumented setter.**
+///
+/// `OK_TEXSET`'s own doc says "the last line printed for a key is the writer that won". On the head's ME
+/// `_MainTex` that was false: `head_body.rs:387` wrote a wrap carrier with a bare `insert`, and
+/// `mark_material_editor_main_texture` one line below overwrote it -- also with a bare `insert`. Wiring only
+/// the first would have made the dump **name the loser**, which is worse than the silence it replaced, so
+/// all three sites on that path go through `set_runtime_texture` together.
+///
+/// Both helpers also need `#[track_caller]`, and that is the half a value cannot show: without it every
+/// label reads `catalog_textures.rs:<the helper>` and the dump still cannot say which site wrote the entry
+/// -- the nominal claim ("the dump names the winner") fails while the scan below still passes.
+///
+/// Scope, measured 2026-12-08: `runtime_textures.insert` outside this path still has **23** bare sites
+/// (`portable_*`, `okchara`, `okmodel_view`, `unity.rs`'s extra-slot loop, `extract.rs`, `push.rs`,
+/// `session.rs`). This gate is pinned to the three, not to "no bare insert anywhere", because the latter
+/// would be red today and a red gate is not a gate.
+///
+/// Reverse arms (2026-12-08): put the bare `insert` back at `head_body.rs:387` => FAILED naming that file;
+/// drop `#[track_caller]` from `mark_material_editor_texture` => FAILED naming it (`EXIT=101` each).
+#[test]
+fn the_head_main_texture_writes_are_instrumented() {
+    let strip = |src: &str| src.lines().map(|l| l.split("//").next().unwrap_or(""))
+        .collect::<Vec<_>>().join("\n");
+    let head = strip(&std::fs::read_to_string("src/head_body.rs")
+        .expect("the scan must read its own source, else its silence means nothing"));
+    let cat = strip(&std::fs::read_to_string("src/catalog_textures.rs")
+        .expect("the scan must read its own source, else its silence means nothing"));
+    // The window denominators: a stripped scan that lost its subject looks exactly like a clean one.
+    // Measured 2026-12-08, not guessed: 45841 and 60617 bytes after stripping (the first guess was
+    // `head > 100_000`, which failed -- a denominator picked before it is measured is itself a reading
+    // nobody took).
+    assert!(head.len() > 30_000 && cat.len() > 40_000,
+        "the stripped sources are {} and {} bytes, so these assertions prove nothing -- re-anchor",
+        head.len(), cat.len());
+    for (what, src) in [("head_body.rs", &head), ("catalog_textures.rs", &cat)] {
+        assert!(!src.contains("runtime_textures.insert(\"_MainTex\"")
+                && !src.contains("runtime_textures.insert(property.into(), [1,wrap")
+                && !src.contains("runtime_textures.insert(property.into(), [1, 1, 1, 1, 1]"),
+            "{what} writes a `_MainTex` runtime record with a bare `insert`: the OK_TEXSET dump then \
+             cannot say which of the writers on this path won, and on this path one overwrites the other");
+    }
+    let wired = cat.matches("set_runtime_texture(").count() + head.matches("set_runtime_texture(").count();
+    assert!(wired >= 3, "only {wired} of the three head `_MainTex` writes go through the setter");
+    for helper in ["mark_runtime_main_texture", "mark_material_editor_main_texture",
+                   "mark_material_editor_texture"] {
+        let at = cat.find(&format!("fn {helper}"))
+            .unwrap_or_else(|| panic!("unresolvable: {helper} was renamed -- re-anchor this scan"));
+        let before = &cat[at.saturating_sub(120)..at];
+        assert!(before.contains("#[track_caller]"),
+            "{helper} is a write site (or a wrapper over one) without `#[track_caller]`, so the \
+             OK_TEXSET label names this helper instead of the caller that wrote the entry:\n{before}");
+    }
+}
+
 /// Reverse arms (2026-12-08): move the print below the `continue` => FAILED with both offsets; delete the
 /// `nil` arm of the state helper => FAILED naming it (`EXIT=101` each).
 #[test]
