@@ -374,7 +374,16 @@ bool OKPrepareRuntimeSharedMaterialBinding(const FKKRuntimeMaterialPart& P,const
   // into a white indirect, so it keeps that raw depth while cast shadows are
   // off. Other families still use alpha 1 in that mode; their self-shadow is
   // removed with _ShadowColor, and alpha 0 would darken them anyway.
-  if(U.Name==TEXT("_ambientshadowG")){V=Scene.Ambient;if(const auto* X=P.Values.Find(TEXT("_ShadowDepth")))V.A=Scene.StudioShadowGlobals?X->X:1-X->X;if(!Scene.EnableShadows&&Recipe!=EKKRuntimeMaterialRecipe::KoikanoSkin)V.A=1;}
+  if(U.Name==TEXT("_ambientshadowG")){V=Scene.Ambient;if(const auto* X=P.Values.Find(TEXT("_ShadowDepth")))V.A=Scene.StudioShadowGlobals?X->X:1-X->X;if(!Scene.EnableShadows&&Recipe!=EKKRuntimeMaterialRecipe::KoikanoSkin)V.A=1;
+   // Measurement arm, off unless OK_ARM_AMBSHADOW=studio; the product default does not change. It feeds CharaStudio's
+   // global instead of the maker's: KK Studio/SystemButtonCtrl.cs:1143 SetGlobalColor(_ambientshadowG, ambientShadow
+   // with a = 1 - ambientShadowG), rgb the 128 grey default (SceneInfo.cs:163) taken linear as Unity binds a Color, alpha
+   // the session's _ShadowDepth (= 1 - shadowDepth). Only with cast shadows on, as Studio draws. A temporary copy of this
+   // arm was reverted after ledger 264-18 while six later entries still named it in their base (264-37): it lives here so
+   // it cannot vanish silently again.
+   static const bool bArmStudio=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_ARM_AMBSHADOW"))==TEXT("studio");
+   if(bArmStudio&&Scene.EnableShadows){const float G=Linear(128.f/255.f);V.R=V.G=V.B=G;if(const auto* X=P.Values.Find(TEXT("_ShadowDepth")))V.A=X->X;
+    static bool bSaid=false;if(!bSaid){bSaid=true;UE_LOG(LogTemp,Display,TEXT("OK arm OK_ARM_AMBSHADOW=studio: _ambientshadowG rgb=%.7f a=_ShadowDepth"),G);}}}
   // The card-resolved _ShadowColor (ME overrides, the 0.628 shader default)
   // is what the character renderer uses; the prefab value is only its seed.
   if(U.Name==TEXT("_ShadowColor")&&Recipe!=EKKRuntimeMaterialRecipe::KoikanoSkin)if(const auto* X=P.Values.Find(TEXT("_ShadowColor")))if(!X->ContainsNaN())V=Convert(FLinearColor(X->X,X->Y,X->Z,X->W),U.Gamma);
