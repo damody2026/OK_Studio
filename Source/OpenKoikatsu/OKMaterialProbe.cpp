@@ -33,7 +33,16 @@ void ForEachMaterial(UWorld* World, const FString& Filter,
 	{
 		UMeshComponent* Component = *It;
 		if (!IsValid(Component) || (World && Component->GetWorld() != World)) continue;
-		if (!Filter.IsEmpty() && !Component->GetName().Contains(Filter, ESearchCase::IgnoreCase)) continue;
+		// The filter also matches a part's name tag (OKPart=<name>, KKPreviewDebug.cpp): the reader's components are
+		// named Part_<n>, so `ok.Mat show o_body_a` found nothing by component name alone (2026-12-08).
+		bool bTagged = false;
+		if (!Filter.IsEmpty())
+			for (const FName& Tag : Component->ComponentTags)
+			{
+				const FString Text = Tag.ToString();
+				if (Text.StartsWith(TEXT("OKPart=")) && Text.Mid(7).Contains(Filter, ESearchCase::IgnoreCase)) { bTagged = true; break; }
+			}
+		if (!Filter.IsEmpty() && !bTagged && !Component->GetName().Contains(Filter, ESearchCase::IgnoreCase)) continue;
 		for (int32 Slot = 0; Slot < Component->GetNumMaterials(); ++Slot)
 			if (UMaterialInterface* Material = Component->GetMaterial(Slot)) Fn(*Component, Slot, *Material);
 	}
