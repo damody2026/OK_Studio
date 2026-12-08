@@ -2449,9 +2449,9 @@ category 100..111 的 总数/其中原版：
 | 1 | 装 mod 要开关游戏 | D1 `c91485325`、D2 `76a575a21` | Rust 7 条（`a_held_handle_makes_the_rebuild_fail_and_say_so`、`reindex_finds_a_mod_installed_while_the_process_runs`、`the_rebuilt_rows_keep_the_walk_order`、`the_cli_route_and_the_in_process_route_share_one_body`、`the_refusal_budget_is_per_card_and_says_how_many_it_swallowed`…）＋ UE 3 条（`ModsReindexWords`／`ModsReindexRefusesBeforeItWorks`／`ModsReindexRefusesDuringACardOpen`） | **有**：§D.4a 四道守门、**五条反面臂逐条跑过并读了输出** |
 | 2 | ME 重置贴图不即时 | **未开工**（计画 `1e228cb80` 判「不做，只补一条守门钉住它」） | 无 | 无 |
 | 3 | ME 复制贴上是添加 | **未开工**（我们没有这个动作） | — | — |
-| 4 | 工作室控制饰品 | E1 `a0c481c64`；洩漏修 `8d7e5fd94` ＋ `53d903b4e` | UE 4 条（`AppearanceOpsIsPartOfTheState`／`ReachesEveryOpen`／`SurvivesTheScene`／`IsNamedAtEveryCopy`）＋ §E.4 那道几何平均门槛；Rust `wearing_the_same_outfit_twice_does_not_add_the_same_texture_twice` | **有**（含那条「在满足区内移动」要重做的顺序臂、洩漏的两条臂各守一个失效模式、E2a 的四道各自的臂）。**E2a 已做**（`3079a5ed5`／`a28c4a84f`，四列 ＋ 画面上走过四步）；**E2b 换件未做**（见 §E.2b：它要的是一个自足的 op，不是遊戲目錄）；**E3 是有文件的产品决定**（见下） |
+| 4 | 工作室控制饰品 | E1 `a0c481c64`；洩漏修 `8d7e5fd94` ＋ `53d903b4e` | UE 4 条（`AppearanceOpsIsPartOfTheState`／`ReachesEveryOpen`／`SurvivesTheScene`／`IsNamedAtEveryCopy`）＋ §E.4 那道几何平均门槛；Rust `wearing_the_same_outfit_twice_does_not_add_the_same_texture_twice` | **有**（含那条「在满足区内移动」要重做的顺序臂、洩漏的两条臂各守一个失效模式、E2a 的四道各自的臂）。**E2a 已做**（`3079a5ed5`／`a28c4a84f`，四列 ＋ 画面上走过四步）；**E2b 换件已落**（`accessory_change`，三道守门 ＋ 四条反面臂；画面上是 no-op，挑素材那一步＝E2c 另算）；**E3 是有文件的产品决定**（见下） |
 | 5 | 碰撞可视化 | B1 `b5cd25e4b`、按谓词命名 `24ea5ac39`、B2 `9aa0c0744`、`ecc0cc05c` | UE `ColliderOverlay`；Rust `collider_rows_match_the_authored_gizmo`、`collider_rows_draw_the_surface_the_solver_collides_against`、`collider_report_counts_follow_the_flags_that_path_actually_reads`、`collider_report_separates_unbound_colliders_from_a_card_without_any`、`m_bound_counts` | **有**（逐条 `EXIT=101` 读过输出） |
-| 6 | 舌头骨 | **未开工**；`§12` 那一格（舌头网格的顶点权重挂在哪几根骨）**仍未读**，而它决定做不做 | — | — |
+| 6 | 舌头骨 | **未开工，而那一笔读数的儀器有了**：`tests.rs::diag_tongue_mesh_bone_weights`（`#[ignore]`，读原作 `bo_head_00.unity3d` 的 `p_cf_head_00`，逐顶点按 `bone_idx`／`weights` 数到 `bone_names`，带分母与活性）。**那一格今天仍然是「未读」，不是「要做」** —— 读数写进这一列之後才谈做不做 | — | — |
 | 7 | 怀孕＋饰品化衣服 | **未开工**（计画说是一支 `continue`） | — | — |
 | 8 | 饰品绑定／多服装槽／叠穿 | **未开工**（8a／8b／8c 三件） | — | — |
 | 9 | 滤镜可选 | A1 `f77879c01`、A2 `f3e67496d`、A3 `b2afdf520`、拆 `FilterLut` `058077dc1`、post process 洩漏守门 `f398b1d16` | UE 7 条（`DisplayFilterPanel`／`DisplayFilterOnePath`／`StudioFilterKeys`／`StudioFilterLutIdentity`／`StudioFilterReachesPostProcess`／`StudioPostProcessDenominator`／`StudioStripConverter`） | **有**（三条臂，含那条讯息与条件把同一个数字写两次的；`FilterLut` 的两条各守一半） |
@@ -2471,7 +2471,9 @@ category 100..111 的 总数/其中原版：
 
 **分母最大的下一件：#4 的 E2（工作室的饰品面板）** —— E1 把管线与存读都落了，
 而**今天只有 MCP 送得出一笔 ops，面板没有** ⇒ 那条工作流对使用者仍然是不可达的。
-**（2026-12-08 已落：E2a 四列 ＋ 画面上走过四步，见 §E.2a 落地；剩 E2b 换件，见 §E.2b。）**
+**（2026-12-08 已落：E2a 四列 ＋ 画面上走过四步，见 §E.2a 落地；E2b 的 op 也落了，见 §E.2b 落地。
+剩 **E2c**：挑素材那一步要 `catalog()` ⇒ 要遊戲目錄，而它才是让这条工作流对使用者可达的那一半；
+以及 §E.2 第 4 件：一个列槽位、送一批 ops 的 `studio_*` MCP 动作。）**
 
 ### E.2a E2 落刀前的量测（2026-12-08）：**「件」那一列按构造送不出去，而其余四列不需要遊戲目錄**
 
@@ -2575,3 +2577,45 @@ op 本身与重放不需要。落刀的范围因此小得多：`accessory_ops::N
 一支从 op 自己的欄位组出 `Item` 的建构、**不碰 `catalog()`**。
 守门要两道：**(a)** 同一笔 op 在**空 root** 上重放，产出的卡与带 root 时**逐位元相同**；
 **(b)** 一张今天的 OK 卡在加了这个 op 的提取器上**照样开得了**（反面臂：把 op 做成必须问目录 ⇒ 空 root 必须失败）。
+
+### E.2b 落地（2026-12-08）：`accessory_change` 是一个自足的 op，不碰 `catalog()`
+
+**改了什么（按符号）**
+- `appearance/accessory_ops.rs`：`CHANGE`（`"accessory_change"`）＋ `changes(ops) -> Vec<(target key, Option<Item>)>`。
+  它**只读 op 自己**，不要 root、不要 cache、不要目录；`Item` 从 op 的欄位组出来。
+- `appearance.rs` 的 `properties_apply` 分支里加一支，**在 `let items=catalog(root,cache)?` 那一行之上**：
+  逐个 op 取 `extra::targets_for(...)` 里 key 为 `accessory<slot>_<category>` 的 target，呼叫既有的 `patch`。
+
+**那五个欄位各自从哪里来、`patch` 拿它做什么**（这是这一刀的全部内容）
+
+| op 欄位 | 面板从哪里拿 | `patch` 拿它做什么 |
+|---|---|---|
+| `slot` | 使用者正在编辑的那一槽（页面的「槽」combo） | 选 target `accessory<slot>_<category>` |
+| `category` | 选中素材的 `category_no`（121..130） | 槽的 `type`，以及 target |
+| `id` | 选中素材的 `entry.id`（`null` ＝ 脱下） | 槽的 `id` |
+| `guid` | 选中素材的 zipmod GUID（原版素材是空的） | sideloader 的 resolve 列（`resolver_value`，`appearance.rs:305`） |
+| `name` | 素材的清单名字 | 那一列的 `Name` |
+| `parent` | 素材作者写的挂点 | 额外槽（20 以上）在还没有挂点时的 `parentKey` |
+| `hide_hair` | 素材的 `HideHair` 清单旗标 | 头饰底下的头发要不要藏 |
+
+**守门（三道）**
+
+| 守门 | 它守的那个失效 | 反面臂（逐条跑过、读了输出） |
+|---|---|---|
+| `a_change_op_carries_everything_patch_needs` | 那五个欄位有一个没走到 `Item`／target key 算错 | — |
+| `a_change_op_is_checked_before_anything_is_written` | 坏的槽／分类／id 被放行（120 不是分类，是空欄） | 把分类检查关掉 ⇒ FAILED |
+| `a_change_op_applies_with_no_game_folder`（`#[ignore]`，要 C000.png） | **这一支跑去问目录** | 在分支开头加 `catalog(root,cache)?` ⇒ FAILED，原文 `系統找不到指定的路徑。 (os error 3)` |
+
+第三道还断言那一槽**真的变了**（`assert_ne!`，反面臂：不呼叫 `patch` ⇒ FAILED
+「the slot must have changed」）、`id`／`type` 是送进去的值，以及**那一列 resolve 真的被写进去**
+（逐列解码比对 `("outfit0.accessory3.ChaFileAccessory.PartsInfo.id","test.mod")`，
+而且**改前没有、改後有**；旁边带一句活性：这张卡本来就有 resolve 列，所以「改前没有」不是空洞真理）。
+而那一条断言自己的反面臂是**把 op 的 `guid` 换成空字串** ⇒ `ARM_EXIT=101`，原文
+「the resolve row must name the zipmod」，而它印出来的 53 列里**一列都不是** `outfit0.accessory3`
+⇒ 那一臂同时是那个走访器的活性证明（它读得出这张卡真实的 resolve 列）。
+第一版那条断言写的是「KKEx 里有 resolver 区段」—— **那张卡本来就有，是空洞的**，已换掉。
+
+**这一刀不做什么**：**挑素材的那一步**（把清单给使用者看）仍然要 `catalog()` ⇒ 要游戏目录
+⇒ 那是 **E2c**，而它是面板那一侧的一刀（成本未量：`catalog` 在这台机器上 items=39133／5982 个 zipmod）。
+⇒ **所以这一刀在画面上是 no-op**：它的证据是机制层的（空 root 上跑得过、槽真的变了、resolve 列在），
+**不是画面** —— 照「一刀若在被拍的那个族群上预期『全部不变』，它的画面证据就和一个 no-op 长得一模一样」。

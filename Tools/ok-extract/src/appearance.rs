@@ -646,6 +646,18 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
   // button, copying one eye to the other) expanded into the fields it writes, then patched in ONE call -- so the
   // card never holds a half-applied action and the open happens once. `edits` is still the plain per-field list.
   let raw=if text(&r,"action")?=="accessory_slot_add"{original}
+   // Picking another accessory for a slot (appearance/accessory_ops.rs `CHANGE`): the op carries the five things
+   // `patch` needs, so this runs above the `catalog(root,cache)?` below and asks for no game folder. Alone in the
+   // list, like the copy/transfer windows, because each one rewrites a whole slot.
+   else if let Some(list)=r["ops"].as_array().filter(|l|l.iter().any(|o|o["op"].as_str()==Some(accessory_ops::CHANGE))){
+    if r["edits"].as_array().is_some_and(|e|!e.is_empty()){return Err("換飾品要單獨送出".into());}
+    let changes=accessory_ops::changes(list)?;
+    let mut raw=original;
+    for (key,item) in &changes {
+     let t=extra::targets_for(&blocks_from_card(&raw)?,outfit)?.into_iter().find(|t|&t.key==key).ok_or_else(||format!("找不到飾品欄：{key}"))?;
+     raw=patch(&raw,&t,item.as_ref(),outfit)?;
+    }
+    raw}
    // The accessory copy and transfer windows: whole slots, not fields (appearance/accessory_ops.rs); alone in the list.
    else if let Some(list)=r["ops"].as_array().filter(|l|l.iter().any(|o|o["op"].as_str().is_some_and(|n|accessory_ops::NAMES.contains(&n)))){
     if r["edits"].as_array().is_some_and(|e|!e.is_empty())||!list.iter().all(|o|o["op"].as_str().is_some_and(|n|accessory_ops::NAMES.contains(&n))){return Err("飾品複製／轉移要單獨送出".into());}
@@ -689,6 +701,57 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
 
 #[cfg(test)]mod tests{
  use super::*;
+
+ /// **`accessory_change` reaches `patch` without a catalogue, so it needs no game folder.** That is the whole point
+ /// of writing the item's five fields into the op (`accessory_ops::CHANGE`): only *choosing* the item needs
+ /// `catalog()`. The arm that proves this gate has teeth is to move the branch below the `catalog(root,cache)?`
+ /// line -- then this empty root makes the request fail instead.
+ #[test]
+ #[ignore = "needs Content/CharacterCards/CrowdAPNG/C000.png"]
+ fn a_change_op_applies_with_no_game_folder(){
+  let card=Path::new(crate::test_support::project_path!("Content/CharacterCards/CrowdAPNG/C000.png"));
+  if !card.ok_exists(){panic!("this oracle needs {}", card.display());}
+  let dir=std::env::temp_dir().join(format!("ok-accessory-change-{}",std::process::id()));
+  let _=fs::remove_dir_all(&dir);fs::create_dir_all(&dir).unwrap();
+  let out=dir.join("out.png");
+  let body=json!({"action":"properties_apply","card":card,"outfit":0,"raw_card":true,
+   "cache":dir.join("cache"),"output":&out,
+   "ops":[{"op":"accessory_change","slot":3,"category":122,"id":77,"guid":"test.mod","name":"Test Hat"}]});
+  let path=dir.join("request.json");fs::write(&path,serde_json::to_vec(&body).unwrap()).unwrap();
+  // An empty root: the folder does not exist, so nothing can come from a game installation.
+  let report=request(Path::new("X:/NoGameHere"),&path).expect("the change op must apply with no game folder");
+  assert_eq!(report["valid"],json!(true),"{report}");
+  let after=blocks_from_card(&crate::gamefs::read(&out).unwrap()).unwrap();
+  let before=blocks_from_card(&crate::gamefs::read(card).unwrap()).unwrap();
+  let slot=|b:&BTreeMap<String,Vec<u8>>|{let mut c=b.clone();let mut got=None;
+   properties::sections(&mut c,0,|name,v|{if name=="accessory"{got=Some(at(v,"parts.3")?.clone());}Ok(())}).unwrap();got.unwrap()};
+  let (b,a)=(slot(&before),slot(&after));
+  assert_ne!(b,a,"the slot must have changed");
+  let field=|v:&Value,k:&str|{let mut v=v.clone();at(&mut v,k).unwrap().clone()};
+  assert_eq!(field(&a,"id"),Value::from(77));
+  assert_eq!(field(&a,"type"),Value::from(122));
+  // And the resolve row that says which zipmod that id is, without which another mod's id 77 would open as
+  // whatever another mod numbers 77. The card already has a resolver section, so "a section exists" would be an
+  // empty assertion: look for this row, and check it was not there before.
+  fn rows(v:&Value,out:&mut Vec<(String,String)>){
+   match v{
+    Value::Binary(b)=>{if let Ok(d)=decode(b){let mut d=d;
+     if let (Ok(p),Ok(m))=(at(&mut d,"Property").map(|v|v.as_str().unwrap_or("").to_string()),
+                           at(&mut d,"ModID").map(|v|v.as_str().unwrap_or("").to_string())){out.push((p,m));}}}
+    Value::Array(a)=>for v in a{rows(v,out)},
+    Value::Map(m)=>for (_,v) in m{rows(v,out)},
+    _=>{}
+   }
+  }
+  let resolve=|b:&BTreeMap<String,Vec<u8>>|{let mut out=Vec::new();if let Some(k)=b.get("KKEx"){rows(&decode(k).unwrap(),&mut out);}out};
+  let want=("outfit0.accessory3.ChaFileAccessory.PartsInfo.id".to_string(),"test.mod".to_string());
+  let (rb,ra)=(resolve(&before),resolve(&after));
+  assert!(!rb.contains(&want),"the row must not be there before");
+  assert!(ra.contains(&want),"the resolve row must name the zipmod; rows after = {ra:?}");
+  // Activity: the walker really reads this card's rows, so the "not before" above is not an empty truth.
+  assert!(!rb.is_empty(),"this card has resolver rows to begin with");
+  let _=fs::remove_dir_all(&dir);
+ }
  /// **OK Studio's work card: the patched card written as it is keeps the whole OK card.** The scene points at the
  /// person's own card and carries their accessory edits as ops; the build applies the ops to a throwaway card and
  /// opens that (§E.1a). This pins the premise the whole shape rests on -- that patching the card's blocks leaves

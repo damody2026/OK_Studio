@@ -112,6 +112,60 @@ pub(super) fn apply(original: &[u8], outfit: usize, ops: &[J]) -> Result<Vec<u8>
     write_blocks(original, blocks)
 }
 
+/// `{"op":"accessory_change","slot":s,"category":c,"id":n,"guid":"…","name":"…","parent":"…","hide_hair":b}`:
+/// the original editor's "pick another accessory for this slot" (`CvsAccessory.cs`), as one self-describing op.
+///
+/// **Self-describing on purpose.** `patch` takes exactly five things out of an `Item`
+/// (`appearance.rs`: `entry.id`, `entry.info("HideHair")`, and the resolve row's `guid` / `entry.category_no` /
+/// `entry.name`; the extra slots also read `entry.parent`), and all of them fit in the op:
+///
+/// | op field | where the panel gets it | what `patch` does with it |
+/// |---|---|---|
+/// | `slot` | the slot the person is editing (the page's 槽 combo) | picks the target `accessory<slot>_<category>` |
+/// | `category` | the chosen item's `category_no` (121..130) | the slot's `type`, and the target |
+/// | `id` | the chosen item's `entry.id` | the slot's `id` |
+/// | `guid` | the chosen item's zipmod GUID, empty for an original item | the sideloader resolve row (`resolver_value`) |
+/// | `name` | the chosen item's list name | that row's `Name` |
+/// | `parent` | the item's authored attach point | the extra slots' `parentKey`, when the slot has none yet |
+/// | `hide_hair` | the item's `HideHair` list flag | hides the hair under a head accessory |
+///
+/// So **replaying one of these needs no catalogue and therefore no game folder**, exactly like
+/// `accessory_transfer` / `accessory_copy` above, which carry the resolve row with them. Only *choosing* the item
+/// (showing the person a list) needs `catalog()`; that is the editor, not the asset. An op that names a zipmod this
+/// machine does not have opens like any card that names a missing zipmod: the part is not drawn and the GUID is
+/// listed -- not an open failure.
+pub(super) const CHANGE: &str = "accessory_change";
+
+/// `(target key, item)` for each change op, checked before anything is written. `id: null` (or no `id`) takes the
+/// slot off; the target key is still needed then, so `category` is required either way.
+pub(super) fn changes(ops: &[J]) -> Result<Vec<(String, Option<Item>)>, String> {
+    if ops.is_empty() || ops.len() > 64 { return Err("動作清單數量錯誤".into()); }
+    let mut out = Vec::new();
+    for op in ops {
+        if op["op"].as_str() != Some(CHANGE) { return Err(format!("不支援的動作：{}", op["op"].as_str().unwrap_or(""))); }
+        // 20 original slots plus the MoreAccessories ones, whose upper bound `extra` already guards (4096).
+        let slot = op["slot"].as_u64().map(|n| n as usize).filter(|n| *n < 20 + 4096).ok_or("飾品欄錯誤")?;
+        // 120 is "the slot is empty", not a category you can select: taking the slot off is `id: null` with the
+        // category whose target does the clearing (`coordinate` writes `type = 120` when the item is None).
+        let category = op["category"].as_i64().map(|n| n as i32).ok_or("缺少飾品分類")?;
+        if !super::ACCESSORY_CATEGORY_IDS.iter().any(|(c, _)| *c == category) { return Err(format!("不是飾品分類：{category}")); }
+        let item = match op["id"].as_i64() {
+            None => None,
+            Some(id) => {
+                let id = i32::try_from(id).map_err(|_| "飾品編號超出範圍".to_string())?;
+                let guid = op["guid"].as_str().unwrap_or("").to_string();
+                let mut extra = std::collections::HashMap::new();
+                if op["hide_hair"].as_bool() == Some(true) { extra.insert("HideHair".to_string(), "1".to_string()); }
+                Some(Item { key: String::new(), guid, source: String::new(), entry: crate::list::ListEntry {
+                    category_no: category, id, name: op["name"].as_str().unwrap_or("").to_string(),
+                    parent: op["parent"].as_str().unwrap_or("").to_string(), extra, ..Default::default() } })
+            }
+        };
+        out.push((format!("accessory{slot}_{category}"), item));
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +189,46 @@ mod tests {
         let rows = resolver_rows(&mut kkex).unwrap();
         assert_eq!(rows.len(), 3);
         assert_eq!(row_property(&rows[1]).as_deref(), Some(resolve_property(1, 3).as_str()));
+    }
+
+    #[test]
+    fn a_change_op_carries_everything_patch_needs() {
+        let op = json!({"op": "accessory_change", "slot": 3, "category": 122, "id": 77,
+            "guid": "test.mod", "name": "Test Hat", "parent": "a_n_headtop", "hide_hair": true});
+        let got = changes(&[op]).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].0, "accessory3_122", "the slot and category pick the target");
+        let item = got[0].1.as_ref().expect("an item");
+        // The five things `patch` reads, each from the op and not from a catalogue.
+        assert_eq!(item.entry.id, 77);
+        assert_eq!(item.entry.category_no, 122);
+        assert_eq!(item.guid, "test.mod");
+        assert_eq!(item.entry.name, "Test Hat");
+        assert_eq!(item.entry.parent, "a_n_headtop");
+        assert_eq!(item.entry.info("HideHair"), "1");
+        // Taking the slot off: no id, and the category is still what names the target that clears it.
+        let off = changes(&[json!({"op": "accessory_change", "slot": 0, "category": 121})]).unwrap();
+        assert_eq!(off[0].0, "accessory0_121");
+        assert!(off[0].1.is_none());
+        // An original item has no GUID, and then `resolver_value` writes no resolve row -- that is the vanilla case.
+        let vanilla = changes(&[json!({"op": "accessory_change", "slot": 1, "category": 125, "id": 2})]).unwrap();
+        assert_eq!(vanilla[0].1.as_ref().unwrap().guid, "");
+        assert_eq!(vanilla[0].1.as_ref().unwrap().entry.info("HideHair"), "");
+    }
+
+    #[test]
+    fn a_change_op_is_checked_before_anything_is_written() {
+        let ok = |v: J| changes(&[v]).is_ok();
+        assert!(!ok(json!({"op": "accessory_change", "slot": 0, "id": 1})), "no category");
+        assert!(!ok(json!({"op": "accessory_change", "slot": 0, "category": 120, "id": 1})), "120 is the empty slot, not a category");
+        assert!(!ok(json!({"op": "accessory_change", "slot": 0, "category": 105, "id": 1})), "a clothes category is not an accessory one");
+        assert!(!ok(json!({"op": "accessory_change", "slot": 20 + 4096, "category": 121, "id": 1})), "past the extra-slot bound");
+        assert!(!ok(json!({"op": "accessory_change", "slot": 0, "category": 121, "id": 5_000_000_000i64})), "an id that is not an i32");
+        assert!(!ok(json!({"op": "accessory_transfer", "from": 0, "to": 1})), "changes() takes only its own op");
+        assert!(changes(&[]).is_err(), "an empty list");
+        assert!(changes(&vec![json!({"op": "accessory_change", "slot": 0, "category": 121, "id": 1}); 65]).is_err(), "over the list bound");
+        // And the extra slots are in range, where transfer/copy refuse them (they are not in the card's 20).
+        assert!(ok(json!({"op": "accessory_change", "slot": 20, "category": 121, "id": 1})));
     }
 
     #[test]
