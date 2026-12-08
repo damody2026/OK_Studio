@@ -18844,3 +18844,36 @@ B 線（`0393958e9`，264-31 補記，只在本機）。**它沒有照核准去�
 讀卡片 ME 的 `MaterialShaderList`（只取 outfit 0 ＋角色本身），和參考 log 的 `Could not load shader` **逐卡對得上**（每件 2 行）：c01 2 件、c02／c04／c06 各 1、c03 3、c05／c11 各 2、c09 2、c10 2、**c12 9 件**、**c07／c08 0 件**。
 **更正：c03／c09 的 xukmi 是牙齒（`cf_m_tooth`），不是頭髮** —— 而**那正是我在上一則寫的「頭髮 xukmi」** ⇒ 「一個 shader 的名字不等於它掛在哪個部件上」這一條**我自己又犯了一次**（同一個例子 12-07 就更正過）⇒ 帳本那一列要帶**部件名**，不要帶 shader 名。
 ⇒ **而 `bodytights`（Az）出現在 11/12 張** ⇒ **「我們對一個載不進的 Az shader 怎麼處理」這一讀決定 11 張那一格是排除項還是可比**：若是「ME shader 載不進就不換」（12-02）⇒ 兩側都停在原 shader ⇒ **可比，不是排除項**；而 KKUSS／xukmi／IBL 是我們照卡片換了、參考沒換 ⇒ 不可比 ⇒ 排除項。**那一讀先做。**
+
+## 一之三百四十七　洩漏修好了（`8d7e5fd94`）；而我那兩道裁決各錯一個：**「兩道都要響」按構造做不到**、**那道 `items` 守門會是第四份副本**；而第四類的偵測一處、不必重建，**但它在 OK 卡上判的是轉卡那一刻**
+
+e-painpoints（`8d7e5fd94`、`19e685cd7`）＋ A 線（第 2 件答完、第 1 件在量）。
+
+### (R1) 洩漏結案 —— 守門正是那個相對上限抓不到的那一樣
+
+`okclothes.rs` 的 `material_editor` 在 `wear` 那一支按內容（SHA-256）去重 ⇒ 真卡 C001 五輪從 **104.6／130.6／156.5／182.5／208.4 MB** 變成**第 1～5 輪全部 78,628,569 bytes 逐值相同**（第 1 輪還比她自己的卡小 8,329 bytes），PNG 重數 `w0`／`w1`／`w5` 三者相同（`blobs=50 distinct=49`）。
+**而我那句「兩道都要響」按構造做不到**：`distinct=49` 在洩漏發生的整個過程中**都是 49** —— 那個欄位的名字正好對得上，**而它守的是反面那個失效**（「永遠回第一個 id」⇒ 字典少一張）⇒ 它寫成**兩條臂各守一半**。已就地補進 AGENTS：**一條反面臂對應一個失效模式，不是對應一道守門。**
+
+### (R2) 而那道 `items` 守門我裁錯了：它要守的狀態按構造不存在，而且已經被守了四層
+
+`catalog()` 第一行 `root.canonicalize()` 回的是**錯誤不是空清單**；`GameRootProblem()` 檢查四件、每件一句具名文字（六個 id 在 zh-CN／zh-TW 都有真句子）；命中時三個表面說 ＋ 露出按鈕；而 **`OKEditorAppearanceAudit` 的 stage 3／5 分別要一個原版項與一個 mod 項 ⇒「只列原版」會讓它紅** ⇒ 那道守門會是**第四份副本**。
+⇒ 已補進 AGENTS：**裁一道新守門之前，先找「已經在斷言這件事的那個 audit 的哪一個 stage」。**
+
+### (R3) E2 從排除法升級成量到的，並關掉
+
+`ok-appearance` 對這台機器的真樹（`D:/KoikatuSunshinezz`，不開 UE、不要 slot）：**`items=39133 vanilla=1708 from_mods=37425 distinct_zipmods=5982` ⇒ 95.6% 是 mod 項** ⇒ 症狀只剩「那台機器沒裝那張卡要的 zipmod」，**正是結案條件的排除項** ⇒ E2 關掉。
+而第 2 件是**一個有文件的設計**（`READER_UI_APPEARANCE_API.md` §0 逐字寫「不是 bug」）⇒ 掛庫是功能、不修 E2，而它四個前提裡決定性的那一個**未讀**（庫裡 `dir` 910 筆、`csv` 23,661 筆，而 `abdata/list/characustom` 的列舉在不在那 910 筆裡要一個會印 dir 鍵的診斷）。
+順手一則進 AGENTS：**按完整點號 id 去搜 TOML 文字表按構造 0 命中**（表是區段 ＋ 裸鍵）。
+
+### (R4) 第四類的偵測：一處、純儀器、不必重建 —— 而兩種開卡要分開報
+
+卡片那一代**免費**（`card.rs:2334 card_is_kk()` 已存在、有測試，判准是 `marker.trim() == "【KoiKatuChara】"` **完全相等** —— Sunshine 與 Special Patch 的 marker 都**含** `KoiKatuChara` ⇒ **不可用子串**）。
+archive 那一代索引裡沒有（`modsindex.rs:192-199` 五張表都沒有 `<game>` 欄 —— **那正是第四類按構造偵測不到的原因**），**而不必加欄**：`mods.rs:1480` 已經有「每個 archive 讀一次、快取的 manifest 解碼」，而**開卡路徑本來就在用它**（`accessories.rs:671`／`:746`）⇒ **不必重建索引**。落點一處：`extract.rs:3447-3453`（開卡**唯一**建 `guid_index` 的地方，卡片在 scope；`mods.rs:532-548` 那個漏斗裡卡片不在 scope，不要落那裡）。
+⇒ **而它對 OK 卡判定的是轉卡那一刻**（`mods.rs:525` 的 `tree_answers::lookup_covered("guids", …)` ⇒ OK 卡重放錄好的 guid→archive，**開卡根本不問索引**）⇒ 已補進 AGENTS：**同一行儀器在兩種開卡上報的是兩個不同時刻**，而一條在 OK 卡上「沒事」的讀數說的是**轉卡那天沒事**。
+
+### (R5) 那 55 個的第一層分層，而它和 B 線的 Az 那一欄是同一個事實的兩半
+
+51 個相異 package guid ⇒ **25 個也被某個在索引裡的 archive 宣告**（答得出來，而其中跨代同名的那幾對正是第四類：`ucs.evaan_musclebody`、`KK_UncensorSelector.Base`、`xukmi.Shaders.VanillaPlus`、`SAC.ucspack`、`balls.color_match`、`uncensor.SoS`、`HarvexARC.MatCapShader`…）、**26 個索引裡一列都沒有**（真的答不出來：`KKUTS`（pizdatyi）、**三個 `Az.Shader.*`**、`MaterialEditor.AI Shaders`、`LIIAC_01/02`、GF、Syzyx、KG SquirrelGirl…）
+⇒ **「被卡片點名」要對那 26 個問，不是對 55 個**（另外 25 個點名了也有人答，只是可能答成另一代）。
+⇒ **而三個 `Az.Shader.*` 在那 26 裡，而 B 線同一天量到 `bodytights`（Az）出現在 11/12 張、參考那台載不進它** ⇒ **兩條線各量到同一個事實的一半**：我們的索引對 Az 一列都沒有、參考那台也載不進 ⇒ 兩側都停在原 shader 的可能性大增（而那會讓那 11 格**可比，不是排除項**）—— 接起來是協調者的工作，兩邊都已通知。
+⇒ 那一扫在背景跑（101 張 6.6 GB，一輪一個 compiled 正則、兩個正控 ＋ 一個負控；第一版 30 個 needle 逐個 `IndexOf` 太慢，已停掉重寫）。**不重建索引。**
