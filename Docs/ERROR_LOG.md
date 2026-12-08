@@ -19169,3 +19169,39 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 
   - 更正 264-31 的一行：c03、c09 的 xukmi 是**牙齿**（`cf_m_tooth`），不是头发。
   - **我们这一侧怎么处理那些 Az 部件：未读。** 推测是「ME shader 载不进就不换」（12-02 那一刀），若成立就和参考一样停在原 shader，那几个部件**可比**；KKUSS、xukmi、IBL 那几个是我们照卡片换了、参考没换 ⇒ 不可比、要写成排除项。Az 那一栏要先读出来，才能定它属于哪一类。
+**264-31 补记二**（协调者 一之三百四十六 ③⑤，只读不拍）
+
+**⑤ Az 那一栏：读码＋活性**
+- **对象先问在不在**：`cf_m_bodytights.003`（slot 5）挂在连裤袜上，而那件连裤袜的 mod `[Frostation] Skin Tight Suit Pack` 没装。我们这侧在 10/11 张卡上照原作把它摘掉（`card opening outfit 0 item missing part=pantyhose cat=110 id=2`，c01～c06、c09～c11）。`air_D`（slot 7 内鞋，`pandaman_snekers` 没装）在 c01、c10 也一样摘掉。
+  - ⇒ 这几条 ME shader 指令**两侧都没有对象**（参考 log 照样印 `Could not load shader`，但那件部件不在）⇒ **不是成分、也不是排除项**。
+- **真有对象的 Az／换 shader 部件（活性，session 的 `source_material.shader`，KK 安装）**：
+  - c05、c11 `cf_O_eyeline`（`cf_m_eyeline_00_up`）＝**`Az/StandardAlphaAlt`**
+  - c03 `cf_O_eyeline`＝**`KKUSS`**；c03 `cf_O_tooth`／`cf_O_canine`（`cf_m_tooth`）＝**`xukmi/HairPlusTess`**
+  - c12 `cf_shoes_o_baseball`＝**`KKUSS`**
+  - 对照：c05、c11、c12 的 `cf_O_tooth` 是 `Shader Forge/main_item`（卡片没要求换）。
+- **码（为什么会换）**：`me_shader_registration_derive`（`accessories.rs:311-322`）先读 `game_root\kks_decomp\plugins\KKS_Plugins\KKS_MaterialEditor\KK_Plugins.Resources.default.xml`。**KK 安装没有这个路径**（它是 KKS 那一侧的 decomp 目录）⇒ `defaults` 是 None ⇒ **第 322 行直接回 `(true, None)`**。
+  - 临时测试读回（KK 安装，已 checkout 拿掉）：`Az/StandardCutoff`、`Az/StandardAlphaAlt`、`Az/StandardAlpha`、`KKUSS`、`IBL_Shader_alpha`、`xukmi/HairPlusTess`、`xukmi/HairFrontPlusReflect` **全部是 `(true, None)`，耗时 0.01 s**（树没读，`me_shader_game_loads` 也没被问到）。
+  - 于是 `accessories.rs:690-692` 把材质的 shader 换掉，而参考的 MaterialEditor 载不进、留在 prefab 的 shader。
+- **判**：这一类**不是「参考那台装的东西载不进」的场景差**，而是**我们在 KK 安装上的一道闸门短路**。和 `Convert Normal Maps`（KK 没有那个设定、我们 `unwrap_or(true)`）同一族：**一个 KKS 专用的来源，在 KK 上缺席时被读成「可以」**。
+  - 所以 c03、c05、c11、c12 那几个部件的「我们有、它们没有」要从排除项移到**我们的缺陷**那一栏：照原作，这些部件该停在 prefab 的 shader。
+  - 修法（未落刀，等裁决）：KK 安装上，这道闸门要问 KK 的 MaterialEditor 实际能载什么（KK 的资源与 manifest），不能因为 KKS 路径不在就回 true。最小形式是：缺 default.xml 时不短路，往下走 `me_shader_registration_in_tree`，它会问 `me_shader_game_loads`。
+  - 影响面要量：KK 安装上所有带 ME shader 切换的卡。
+
+**③ 后处理，两侧逐项（读码；读卡器的运行时值没读回）**
+- **参考侧**（`KKCardShot.cs:842-861`）：探针新建一台相机，`camera.CopyFrom(Camera.main)`。**CopyFrom 只复制相机设定，不复制相机上的 image effect 元件**；渲染目标是 `new RenderTexture(W,H,24)`，没有 MSAA。调色只在另存的 `.graded.png` 里套。⇒ 比对用的 `.png` 是 **shader 的原始输出：没有 AA、没有 bloom、没有任何后处理**。
+- **读卡器侧**（`KKPreviewActor.cpp:13341-13402`、`ApplyStudioExposure:12814-12839`）：
+
+| 项目 | 状态 | global／local |
+|---|---|---|
+| 曝光 | Manual、bias 0、min/max 1（`ApplyStudioExposure`），`r.DefaultFeature.AutoExposure 0` | global |
+| tone curve | `ToneCurveAmount 0`、`ExpandGamut 0` | global |
+| LUT | `OK_NO_LUT=1` 时不设 | global（这一趟关） |
+| 动态模糊、晕影 | 0 | 晕影是 local 但强度 0 |
+| AA | `r.AntiAliasingMethod` 跟 `ok.Viewport.AntiAliasing`，预设 **5 = SMAA**（`r.SMAA.Quality 3`） | **local（边缘）** |
+| 超采样 | `r.ScreenPercentage` 跟 `ok.Viewport.ScreenPercentage`，预设 **200**，降采样回视窗 | **local（高频）** |
+| **bloom** | 这条路径**没有覆写**（只有 `PreserveWorld` 那一支设 0，`:13310`；`r.DefaultFeature.Bloom 0` 在另一条路，`:14352`）⇒ 引擎预设强度，**推测开着** | **local（大核、低频为主）** |
+| tonemapper 量化抖动 | 引擎预设（推，未读回） | local，±0.5 阶；推测就是跨启动那层铺满整图的底，帧序号决定（c11 那一格） |
+
+- **哪一个 volume 生效**：每次开卡 spawn 一个 `StudioPP`（priority 100、unbound、不销毁），而且每次都对**所有**既有 volume 套一遍 `ApplyStudioExposure`。LUT 只看 `OK_NO_LUT`，那是行程级的常数 ⇒ **同一行程里所有 volume 的设定逐项相同**，所以生效的是哪一个不影响读数（推，靠读码；没有运行时逐 volume 的读回）。
+- **按 hp 的构造筛**：global 那几项（曝光、tone curve、LUT）hp 免疫。AA 与超采样落在边缘，已归给过渡带。**内部那一类唯一的 local 候选是 bloom**（核大，hp 的 24 px tile 高通会拿掉大部分，但小 mip 那一层的分量留得下来），其次是量化抖动（量级在底内）。
+- **下一步只要一读**（不拍）：读卡器运行时读回生效的 bloom 强度（`r.Bloom.*`／show flag `Bloom`／PPV 的 `BloomIntensity`）。是 0 ⇒ 内部没有 local 后处理成分，「后处理两侧等价」在 hp 上成立；非 0 ⇒ 立成一个**我们有、它们没有**的成分，再决定要不要做 A/B。
