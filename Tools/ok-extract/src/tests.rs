@@ -7790,6 +7790,27 @@ fn the_kk_shader_bundle_declares_rimv_as_the_reference_reads_it() {
 ///     every channel, and a channel already at the top clips instead of moving, which is what
 ///     "R is bit-identical" would look like (2026-12-04's saturation rule).
 ///
+/// **Scope (added 2026-12-08, and it is a branch, not a set of cards): all of the above is the GPU
+/// create / replay branch.** The 7 reference cards' faces take **none** of it: their `cat100` headId
+/// resolves 7/7 to an uninstalled mod (`HeadMod`, `HeadMod_SharpTeeth`, `MrDelegado.Headmod01`, every
+/// `guid_path` false) => `lookup_entry` returns `None` => `face_create_source::compose` leaves at
+/// `entry=false` => `branch=legacy` 7/7 (B line, 2026-12-08, with an instrument of its own: there is no
+/// `branch=` print in this tree, so that count is not reproducible here).
+///
+/// What transfers to that branch and what does not, read here rather than assumed: the **arithmetic** is
+/// the same expression -- `face_texture.rs:379` is `t * (1 + (skin_sub-1)*mg)` clamped up to `mask.b`,
+/// i.e. `face_create.rs:67-69` again -- so "only three inputs can tilt one channel" holds on legacy's
+/// `Some(mask)` arm too. What does **not** transfer is the mask's availability and the three colour-space
+/// stages: with `mask == None` legacy takes `:388-392`, `tint_png(base, skin)`, and **`skin_sub` is then
+/// not used at all**. A branch does not appear in the sentence "I read this path segment by segment" --
+/// hence the habit: **print which branch each sample actually takes before reading a path segment by
+/// segment.**
+///
+/// Ordering that follows from it: "we do not apply `skin_sub`" may be only the downstream symptom, with
+/// the upstream being that the `vanilla` branch has a row0 fallback and the `resolve` branch has none.
+/// So `face_texture.rs` is not to be touched before the source-side read of what the original falls back
+/// to when a head mod is absent (B line holds that one).
+///
 /// Ignored because it reads an installed game; run with
 /// `OK_TEST_KK_ROOT=F:\Koikatsu\Koikatsu1\Koikatu cargo test --release --lib -- --ignored the_vanilla_face`.
 /// A missing bundle fails rather than passing quietly.
