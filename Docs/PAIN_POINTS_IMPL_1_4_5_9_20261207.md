@@ -2320,3 +2320,59 @@ OK 卡的大部分住在 **IEND 之后**（`card.rs:18`）—— 而我第一支
 PNG 重数：`w0`／`w1`／`w5` 三者逐值相同 `blobs=50 distinct=49`、重数 `{1:48, 2:1}`
 （改前 `w5` 是那 17 张各 6 份）。
 **正面控制**：这张卡每轮真的有 17 张 ME 贴图 —— 改前同一个量测每轮 +25,963,368 就是它的活性。
+
+## §H.5e　协调者那两件的读（第 1 件已经被守了四层；第 2 件是一个有文件的设计）
+
+### 1. 「没有游戏目录时 `items` 要是一个说出来的数，不是静默的 0」：那个状态按构造不存在
+
+- `appearance::catalog`（`appearance.rs:172`）**第一行是 `root.canonicalize()`** ⇒ 根不在时回
+  `Err(os error)`，**不是空清单**。
+- 读卡器那一侧 `GameRootProblem()`（`OKGalleryAppearance.cpp:292-301`）检查**四件、每件一句具名文字**：
+  `no_game_folder`／`game_folder_missing`／`no_abdata`／`no_mods`，六个 id 在 zh-CN 与 zh-TW 的
+  `ui_text.toml` 都有真的句子（`[reader.appearance]` 区段 2980-2985 行）。
+  （先前用完整点号 id 去 grep 得到 0 份 —— 那是 **needle 错了**：表用 TOML 区段 ＋ 裸键。）
+- 命中时 `RefreshAppearanceCatalog`（`:306-320`）在**三个表面**说：`UE_LOG` Warning、
+  红色 `ScreenNote(7, 20 秒)`、状态列，并露出「设游戏目录」按钮；注解逐字写着为什么加
+  （「a Root that was set but is not there used to leave every picker page blank with nothing said」）。
+- **成功那一侧也已经有门槛与组成的断言**：`OKEditorAppearanceAudit.cpp:34` 要
+  `AppearanceItems.Num() >= 100`、`AppearanceTargets.Num() >= 100`、缩图 ≥16；而
+  stage 3 要一个 `source` 为空的**原版**项，stage 5 要 category 412 有一个 `guid` 非空的 **mod** 项
+  （否则 `Stop("Mod eyeline coverage missing")`）⇒ **「只列原版」会让那个 audit 红。**
+
+⇒ 那道守门会是**第四份副本**，而它守的状态按构造不会发生。这是「派工之前拿那个题目的具名
+识别字在帐本与 `Docs/` 各搜一次」**第四次付钱**（前三次：ME 清单按代查、`N_move2`、
+game 目标的 PreBuildSteps）—— 而这一次最便宜的那一搜是**文件第 0 节 ＋ 一次 grep**。
+
+### 2. E2「换件只列原版」：这台机器上量到的组成
+
+ini `Root=` 是空的，而 `D:/KoikatuSunshinezz`（`abdata`／`mods` 都在）存在
+⇒ 面板现在显示的是上面那句具名文字，**不是一张只有原版的清单**。
+拿那棵真树直接问 Rust（`ok-appearance <root> <req> <report>`，**不开 UE、不要 slot**）：
+
+```
+items=39133  vanilla=1708  from_mods=37425  distinct_zipmods=5982  targets=300
+category 100..111 的 总数/其中原版：
+  (100,478,3) (101,306,78) (102,174,79) (103,22,8) (104,18,11) (105,3546,136)
+  (106,1947,80) (107,1035,43) (108,663,31) (109,1517,29) (110,658,20) (111,758,30)
+```
+
+⇒ 根有效而且 mod 装着时，那张清单**压倒性地是 mod 项（95.6%）**。
+所以 E2 的症状只剩一个来源：**那台机器的 `mods/` 里没有那张卡要的 zipmod**
+—— 正是结案条件写明的排除项（使用者没装的 mod）。那一列**关掉**，不是潜伏。
+
+### 3. 第 2 件（在 `catalog()` 挂库）的影响面
+
+**它是一个有文件的设计，不是缺陷**：`Docs/READER_UI_APPEARANCE_API.md` 第 0 节逐字写
+「外观目录是从**游戏的 `abdata` 与 `mods/`** 建出来的……目录无效时……**不是 bug**」
+⇒ 挂库是一个**功能**（让没有游戏目录的机器也能换原版件），不是修一条缺陷。
+
+- **有游戏目录时不会不同**：原版两条路都从 `abdata` 来。
+- **没有游戏目录时要四个前提同时成立，而它们各自独立**：
+  1. 库的 gamefs 重放要答得出 `abdata/list/characustom` 的**目录列举**
+     （`catalog_disk` 走 `list::load_characustom_dir` → `gamefs::read_dir`，而它有 Replay 那一支，
+     `gamefs.rs:1377`）—— **库里有 `dir` 910 笔、`data csv` 23,661 笔**（`--oklib sources`），
+     **而那一个目录的列举在不在这 910 笔里未读**（要一个会印 dir 键的诊断）；
+  2. 那些项目的缩图（`ThumbAB`／`ThumbTex`）要在库里；
+  3. `catalog()` 的 `root.canonicalize()` 不能对一个不存在的根呼叫；
+  4. `active_catalog` 的 `find_guids(root/mods)` 要容许 `mods/` 不存在。
+- **而它不修 E2**：mod 项按构造仍然要那台机器装着那些 zipmod（这棵树上那是 95.6%）。
