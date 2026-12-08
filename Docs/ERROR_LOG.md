@@ -20175,3 +20175,49 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 **D1 现在的状态**
 - 输出转换两侧都量到纯编码（264-51 我方、264-54 原作）⇒ 差只能在 `o0` 本身。
 - 剩下的，照协调者的顺序：顶点法线／切线读回 → `v6`／`v12` 手性 → 翻译器每种指令的语义。
+
+
+### 帐本 一之二百六十四之五十五：`v6`／`v12` 手性——读码两侧同式，GPU 上身体 98% 与原作同手性、0 个像素反号 ⇒ 对 D1 关掉；另：`.graded` 那一格的纯读——c09 脸、c12 头发那两笔比的是原图 `.png`——协调者 一之三百九十五前后两则
+
+**0. 协调者登记的判别式分不开手性**（先写，因为它决定这一格怎么量）
+- 「脸切线 y 参考 −0.017 对我方 +0.459」是 `_NormalMap` 取样值的 G 通道（`KKUTSProgram.inl:106-107`，y＝G×2−1）。它只由贴图位元与 sRGB 旗标决定，与 `v6`／`v12` 无关。
+- ⇒ A′ 落地后它对上是按构造（同位元＋srgb=1），手性正或反都会对上 ⇒「对上 ⇒ 手性没问题」那一支不成立。另外那是脸，D1 在身体；身体那一槽 264-26 已量到对上。
+- 换成直接读手性本身（下面 2、3）。
+
+**1. 原作的公式**（读，`kkuts.unity3d` pass 2 FORWARD 的 VS，scratchpad `kkutsvs/vs10.asm.txt`）
+- `o12 = normalize(cross(o10, o11) * v2.w)`，`o6 = normalize(cross(o4, o5) * v2.w)`；`v2.w` 是网格切线的 w。
+- `o4.w` 是视图矩阵 3×3 行列式的符号（`movc o4.w, r0.w, 1, -1`，算的是 cb2[9..11]），即镜像相机旗标，不是切线 w。我方 `v4=float4(wn,1)`，对一般相机相符。
+- ⇒ `dot(cross(n,t), b)` 的符号＝w（t 与 n 不正交也一样，因为 cross(n, t+αn)=cross(n,t)）。
+
+**2. 我方的公式**（读）
+- 画身体那一支（264-46：`Mouth_0`，`KKRuntimeSkeletalMeshComponent`）：`KKRuntimeRenderMesh.cpp:309`，`SetVertexTangents(T, cross(N,T)*TangentSign, N)`，`TangentSign = rest_tangents.w`（`KKRuntimeMesh.cpp:139`）。
+- 另两支同式：`KKSkeletalBuilder.cpp:889-895`（`w<0 ⇒ Bv=-Bv`），`KKStreamMeshProxy.cpp:110`（`bFlipTangentY ? -127 : 127`，`bFlipTangentY = w<0`）。
+- UE 用 `cross(Z,X)*sign` 重建 TangentY；材质的 `Bitangent` 是 `Transform(Tangent→World, (0,1,0))`（`PrepareRuntimeSharedMaterial.cpp:217`），换轴 `(−x,z,y)` det=+1 ⇒ 公式层与原作一致。
+- 唯一的公式差：我方 T 对 N 做 Gram-Schmidt（`KKRuntimeRenderMesh.cpp:309`），原作 `o11` 没有。它不碰 `v12`，只碰 `v11`（与 `v5`），量级未量，另立一列。
+
+**3. 读数**
+- CLI（`OK_UVSEAM=1`，c01，F 树 release，`Saved/Tests/TbnW1209/run.log`）：`OKTBN-OUT-W 0 name=o_body_a w_pos=168 w_neg=8880 w_zero=0 total=9048` ⇒ 身体 98% 的顶点 w=−1，没有 w=0。若哪一层把符号丢掉或反掉，正是整片的单向错。
+- GPU（读卡器 c01，合成基底，拍前登记 scratchpad `pred264_55.md`）：
+  - 臂 H12：`OK_KKUTS_DEBUG=o0.xyz=dot(cross(v10.xyz,v11.xyz),v12.xyz)*0.5+0.5`；臂 H6：同式换 `v4/v5/v6`。
+  - 正控：两趟 reader log 各有一行 `OK kkuts debug parent: …/M_KKUTS -> transient copy, mode=<该臂>`（`20261209-000131-1193cccb.log`、`20261209-000303-2b53b915.log`）。
+  - 读法：前景里 R=G=B（±2）的像素按值分三类，黑 ≤8（dot=−1）、白 ≥247（dot=+1）、中间。脚本 scratchpad `handcount.lua`；图在 `Saved/Tests/Hand1209H12`、`Hand1209H6`。
+
+| 臂／视角 | 中性前景 | 黑（−1） | 白（+1） | 中间 |
+|---|---|---|---|---|
+| H12 torso | 357905 | 351146（98.1%） | 0 | 6759（几乎全在 0..63） |
+| H12 head | 237569 | 222109（93.5%） | 0 | 15460 |
+| H6 torso | 357910 | 351156（98.1%） | 0 | 6754 |
+| H6 head | 237570 | 222125（93.5%） | 0 | 15445 |
+
+- ⇒ 照登记的**第 1 支**：身体（与脸）在 GPU 上 `dot(cross(n,t),b)` 是 −1，与 w=−1 的原作公式同号；没有白，也没有中间灰的大片（中间值几乎都在 0..63，是轮廓与描边的边缘）⇒ **手性对 D1 关掉**。
+- 残余，不排队：168 个 w=+1 的顶点在这两个视角里没有出现任何白像素。可能是它们不在取景里（位置没读），也可能是那一小撮的符号被统一成 −1。即使是后者，也只碰 2% 的顶点，造不出整片的 D1。要分开就得读出那 168 个顶点的位置再取一个看得到它们的视角，另立一列。
+
+**4. `.graded` 那一格的纯读**（协调者「c09 臉、c12 头发比的是哪一个档名」）
+- c09 face +31～+35、c12 hair +19～+25 出自 264-35 的 `partsplit.lua`／`partsplit2.lua`：参考载入 `("%s/Card%02d.shot-%s.png"):format(REF, ci, view)`（`:83`），对位用 `r5.lua`（同样是 `.png`）⇒ **两笔都是原图，不是 `.graded.png`** ⇒ `.graded` 按构造解释不了它们。
+- 那两笔在 264-36 已各有归因：c09 是参考那侧眼部的实心黑框（污损不复制）；c12 是我方黑发上多一层浅蓝光泽（观察，光泽值未读）。
+- 分母（粗）：264 号的 55 节（按 `### 帐本 一之二百六十四之` 标题切，粗扫关键词）里，正文写明参考档名是 `.png`／原图的有 8 节，写到 `.graded` 的有 4 节；其余没写。scratchpad 的比对脚本里，同时载入 `.graded` 的有 eyegap、eyegap_forge、fgmean、fixdist、refdist、regiondist、bgprobe（两份都量），D 那把尺（partsplit、r5、d1 系列）只载原图。
+- 那条曲线本身（低端 99→32、137→94）是「单调而非线性的输出路径会在低端把跳变压平」的量到实例，已在 264-54 记下读数。
+
+**D1 现在的状态**
+- 关掉：输入（uniform、贴图、变体、pass、render state）、程式本体、取样器、`v3`、两侧输出路、colorSpace、手性。
+- 剩下：顶点法线／切线读回（主控台指令＋两个目标＋slot）→ 翻译器逐指令语义。另有 `v11` 的正交化差（量级未量）可在读回那一趟一起量。
