@@ -227,3 +227,110 @@ package guid、而且只有其中一个在索引里**，形状和那 5 个一模
 `SAC.ucspack`＝`both`、`HarvexARC.MatCapShader`＝两份都不宣告，也逐字落在「判不出来」那一桶
 ⇒ 那五个桶没有折成一个。
 工具与原始输出：`crossgen.ps1`／`crossgen.tsv`／`crossgen.out.txt`（scratchpad，不进版控）。
+
+## 第 2 行（`KK_UncensorSelector.Base` 覆写原版 `oo_base.unity3d`）的三个读数
+
+派工说这一行「不需要 B 线那半的 grep」，因为它覆写的是**原版那个名字**。读下去那一句成立，
+**而「两侧拿到不同的位元」的理由和派工写的不一样** —— 下面第 1 个读数把它换掉了。
+这一节只有读数，没有影响面、没有落刀。
+
+### ① 我方开卡**根本不套用**那个 override —— 对 `oo_base.unity3d` 一个呼叫点都没有
+
+全树 `override_bundle`／`_with_source`／`_source` 的呼叫点逐个列出（`Tools/ok-extract/src`，
+非测试）：`accessories.rs:123`（`entry.main_ab`）、`catalog_textures.rs:593`、
+`clothes_texture.rs:35/57/98/1316/1364/1368`、`extract.rs:3074`（字面
+`"chara/bo_head_00.unity3d"`）、`extract.rs:3125`（`"studio/base/00.unity3d"`）、
+`face_create_source.rs:124`、`face_texture.rs:69/107/171`、`h_playback.rs:223/271`
+⇒ **没有一个传 `chara/oo_base.unity3d`**。
+
+而读 `oo_base` 的那几处一律是**磁碟路径**，不经那一层：
+- `extract.rs:3062` `let body_bundle = game_root.join("abdata/chara/oo_base.unity3d");`
+  （`base_bundles_stage`，身体网格与骨架）
+- `shape.rs:1493` → `load_keys_named` 的 `game_root.join("abdata").join(bundle)`（`cf_anmShapeBody`）
+- `unity.rs:566`（`FullBodyBipedIK` 设定）、`anim.rs:391`、`anim.rs:3159`、`lib.rs:690`（预取）、
+  `h_playback.rs:327/798/820`、`mmdd.rs:1548/1604/1616`
+- 连**原版身体描述子**都是磁碟那一份：`mods.rs:1732/1738`
+  `file: "chara/oo_base.unity3d"` ＋ `zipmod: game_root.join("abdata/chara/oo_base.unity3d")`
+
+`gamefs.rs` 里 `override` 只出现在注解（`:308/:1772/:1842/:1927`），**没有一层在 `read`／
+`read_source` 底下偷偷套 override** ⇒ 那几个磁碟读就是磁碟读。
+
+**活性（这是一个缺席的主张，所以它需要）**：同一个档 `extract.rs:3074` 对
+`chara/bo_head_00.unity3d` **有**一个 override 呼叫点（在 `OK_FACE_FIXES` 底下，预设关）
+⇒ 那个 grep 抓得到这种呼叫，而它在 `oo_base` 上 0 笔。
+
+⇒ **`<game>` 那一维在这里无从谈起，因为那条路不存在。** 而若哪天有人把它接上去：
+`build_override_index`（`mods.rs:996-1008`）是 `m.entry(n).or_insert_with(..)`、**没有任何
+`<game>` 过滤**，而走访（`collect_zipmods_walk_stat`，`:1162-1204`）**不排序**（注解 `:995` 写
+「sorted walk」而程式没有；`:701/:1704/:2012` 是刻意排的）⇒ 赢家由 `read_dir` 顺序决定；
+而今天磁碟上 `D:\KoikatuSunshinezz\mods\.ok_override_index.tsv` 那一列的赢家是
+`Sideloader Modpack - KKS_UncensorSelector\KKS_UncensorSelector_Base.zipmod`。
+`manifest_games_allow`（`mods.rs:47-54`）存在，而它的消费者只有 StripAll `:62`、migrate `:197`
+与 `extract.rs:3460-3463` ⇒ **override 那条路上一个都没有**。
+
+**分母**：这座安装 7351 个 zipmod 里**恰好 2 个**带 `abdata/chara/oo_base.unity3d`，
+而**两个宣告同一个 package guid `KK_UncensorSelector.Base`**：
+`[KK-only]` entry 918,158 B／zip 921,531 B，`[KKS-only]` entry 1,171,219 B／zip 1,174,602 B；
+zip 开启失败 0；活性控制：带 `abdata/chara/bo_head_00.unity3d` 的 archive 1 个（非零）。
+
+### ② 两份在**我们消费的那几样**上差什么：贴图清单量到了，物件名与网格顶点数**未读**
+
+两份都从 zip 取出来（sha256 `4B55B7C9…`（KK）对 `312564E4…`（KKS）⇒ **不是逐位元相同**），
+各跑一次 `ok-extract X:/NoGame --bundle-textures <档>`（EXIT=0）：
+
+| 贴图 | KK 那一份 | KKS 那一份 |
+|---|---|---|
+| `gomu_t` | 131072 px | 131072 px |
+| `gomu_n` | 131072 | 131072 |
+| `cf_dummy_mc` | 4096 | 4096 |
+| `cf_tang_md` | 65536 | 65536 |
+| `cf_tang_n` | 65536 | 65536 |
+| `Ramp_Bell` | 1024 | — |
+| `matcap_gomu` | — | 262144 |
+| `blue128` | — | 4096 |
+
+⇒ 共有 5 张（px 逐个相同）、KK 独有 1 张、KKS 独有 2 张。
+而**我方程式一个都不按名字读这 8 张**：八个名字在 `Tools/ok-extract/src`（含 `unity/`）与
+`Private/*.cpp` 里各 **0 笔**；活性控制是我们确实按名字读的那几个
+（`p_cf_body_00` 10 笔、`cf_anmShapeBody` 8、`FullBodyBipedIK` 14、`p_cf_head_bone` 38）
+⇒ 那个 0 是量到的。**有界的尾巴**：一张贴图仍可能由 bundle 内的材质／prefab **按参照**到我们
+手上（不经名字）—— 而那正好是下面那个未读的一半。
+
+**未读的那一半要照实写**：`--bundle-textures` 是这棵树 CLI 上**唯一**读得到 bundle 内容的入口
+（`lib.rs:1429 bundle_texture_report` 是唯一导出的那一支）⇒ **物件名与身体网格顶点数今天拿不到**，
+而「贴图清单」这把尺按构造看不见 Mesh／GameObject／TextAsset ⇒ 不可以从它推「这个 override
+没有身体网格」（那是「一个把副档名列白的 grep，找不到时长得跟不存在一模一样」）。
+要拿到它需要一条 `#[ignore]` 诊断（`parse_bundle_cached` ＋ 列出物件名与 class id ＋
+`mesh_decode` 的顶点数，约 15 行，纯新增）—— 派工说**不要落任何刀**，所以这里只写它的成本。
+
+### ③ 方向：触发条件**未判**，不是「不是它」
+
+派工的触发是「**若差的是身体网格或它的法线**」，而那正是 ② 未读的那一半 ⇒ 这一格
+**按构造今天做不了**。两件先算得出来的：
+
+- 那 8 张贴图**按我们这条路进不了身体的受光**（0 笔按名字读 ＋ 名字本身是舌头／胶／dummy 遮罩
+  ⇒ 不是身体 forward 那一段取样的槽）⇒ 它们解释不了 D1 那个**整片** −33/255（≈ −13%）的偏移。
+- 而「网格或法线」那一支仍然开着，所以那一句要写成**未判**；落在 D1 还是自成一列，等 ② 的
+  物件清单读出来再说。
+
+### 而派工那一句要改一个字：差的不是「KK 的位元对 KKS 的位元」
+
+Sideloader 的覆写是**逐物件、第一个含那个名字的 bundle 赢**（KK decomp
+`plugins/KK_BepisPlugins/Sideloader/Sideloader/BundleManager.cs:58-91`：`Bundles` 以**原版
+bundle 路径**为键、值是一个 **List** 的 loader，`val.Contains(name)` ⇒ `val.LoadAsset(name, type)`
+就回传；回圈继续只为了在 debug logging 开着时印「被多个 zipmod 覆写」的警告），
+而 `Bundles` **只装 zipmod 的 bundle、不装原版那一份**（`Sideloader.cs:702`
+`AddBundleLoader(bundleInfo.LoadBundle, bundleInfo.BundleTrimmedPath)` —— 键是**原版**路径）
+⇒ override 没有的名字仍然落回原版：挂钩在**载入某个 asset** 那一刻
+（`Sideloader.cs:837`，`else if (BundleManager.TryGetObjectFromName(...))` ⇒ 真才
+`context.Complete(...)`），**回 false 时它什么都不做** ⇒ 原本那次载入照旧跑完。
+
+⇒ 两侧的差是「**原版** 对 **原版 ＋ override 里有的那几个物件**」，
+**不是**「KK 那一份的位元对 KKS 那一份的位元」。
+索引里那一份是 KKS 的（上面那张跨代表的第 2 行）**只有在哪天我们开始套这个 override 时**才会
+变成一个「代」的问题 —— 而那一刀在 `oklib`／索引那一层，不在这里。
+
+**控制与范围**：这一节的读数全部在 E 树（`master`，`db5c2f942` 当时）、遊戲根
+`D:\KoikatuSunshinezz`、KK decomp `F:\Koikatsu\Koikatsu1\Koikatu\kk_decomp`；
+纯读，没有建置、没有开卡、没有重建索引。
+工具与原始输出：`oobase.ps1`／`oobase.out.txt`、两份取出来的 bundle（scratchpad，不进版控）。
