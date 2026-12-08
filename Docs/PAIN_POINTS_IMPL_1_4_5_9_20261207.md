@@ -123,7 +123,10 @@ void AKKPreviewActor::ApplyDisplayFilter(const FString& LutPath, float Intensity
 
 ### A.5 先答的问题
 - 工作室的 `filters` 里那些 LUT 的**格式**是什么（Unity 的 3D LUT？已经转成 256×16 了吗）——
-  **未读**。A3 落刀前要读一次 `studio-mods` 写下来的 `file` 到底是什么；不是 256×16 就要先转。
+  **2026-12-08 读完了，见 §I.14**。答案是登记的两支都不是：来源是 **1024×32 的 strip**、
+  目标是 **256×16**（shader 写死 16），格式**不同**；**而 strip→256×16 的转换器已经存在、已经导出、
+  而且已经在出货路径上**（`FOKStudioCatalog::FilterLut`）⇒ A3 是「一列目录 ＋ 一次呼叫」，
+  不是一个新仪器。那个正控的成本是把 `FilterLut` 拆成两半（§I.14 五）。
   **这一问只挡 A3，不挡 A1／A2。**
 
 ### A.6 不做什么
@@ -1338,6 +1341,117 @@ OpenKoikatsuEditor Development   exit 0  compiled=0   ← 已經是最新（臂 
 OpenKoikatsu      Development    exit 0  compiled=53
 automation OpenKoikatsu.Reader   ColliderOverlay / DisplayFilterOnePath / DisplayFilterPanel 三條 {Success}
 ```
-`compiled=0` 那一行照實寫：它不是「沒建」，是 UBT 看不到過期的檔
-—— 而**那兩條源碼掃描是在執行時讀檔的**，`panel_bytes=26471`／`cpp_bytes=824924`
-和要提交的那兩個檔在磁碟上的長度逐字相同 ⇒ 它們掃的就是提交的位元，比 `compiled=` 更直接。
+`compiled=0` 那一行照實寫：它不是「沒建」，是 UBT 看不到過期的檔。
+**而一个 `compiled=0` 只有指名前一趟才算凭据**（R6）：那几个位元是
+**臂 J 的还原建置**编的 —— `OpenKoikatsuEditor Development exit 0 compiled=55`
+（同一趟还顺手抓到 `error C2248: UOKReaderScreen::PickFile 无法存取 private 成员`，
+改成 public 之后才绿）。两趟写在一起，下一个读的人才分得出那个绿是哪一次建置跑的。
+
+**而这一趟的绿要分两栏（R6），因为两栏的背书来源不同：**
+
+| 守门 | 它跑的是什么 | 背书 |
+|---|---|---|
+| `DisplayFilterOnePath`／`DisplayFilterPanel` | **执行时读磁碟上的 .cpp／.h／.toml** | `panel_bytes=26471`／`cpp_bytes=824924` 和要提交的那两个档逐字相同 ⇒ 它们扫的就是提交的位元，**不经 DLL** |
+| `ColliderOverlay`、画面那一组、actor 的行为 | **跑编译结果（DLL）** | 只能靠那个非零的 `compiled=`（这里是臂 J 那趟的 55 ／ game 的 53） |
+
+⇒ 档案长度只背书上面那一栏；下面那一栏一个 `compiled=0` 背书不了，要指名前一趟。
+
+---
+
+## I.13 追记（R7：换一张卡之后把那个控制读回来，2026-12-08）
+
+A2 宣称「它记住那一对，所以下一次 `SetupStudioView` 不会把预设写回去」。**那一句现在是量到的，不是按构造的**：
+一次启动、设成「無」＋0.35（`control_set` 要给**选项文字**不是索引），读回
+`LightingFilterCombo = row 0 of 3`／`LightingFilterIntensitySlider = 0.3499999940395355`、
+log `filter=(none) strength=0.35 posts=2`；**接着载入第二张卡**（C002）⇒ 读回**同一对**
+（row 0／0.35），log `wrote=3 of 3`。**纯值，没拍图。**
+
+**而这一读的分母顺手量到一条既有的漏**（不是这一刀的，没修）：
+`posts` 跟着开卡次数长 —— C001 `2 of 2`、C002 `3 of 3`、C003 `4 of 4`、C004 `5 of 5`
+（那一趟的相异值：95×`2 of 2`、89×`3 of 3`、26×`4 of 4`、2×`5 of 5`）。
+读 `KKPreviewActor.cpp:13429-13445`：`SetupStudioView` **每次**都
+`World->SpawnActor<APostProcessVolume>(...)`，**而从来不销毁上一个** ⇒ **一个没有上界的泄漏**，
+每开一张卡多一个 volume。它今天看不见，因为每一个 volume 带的设定都一样
+⇒ **是 `SetDisplayFilter` 的分母把它照出来的**。自己一列，未修。
+
+量完把 `Saved/Config/WindowsEditor/GameUserSettings.ini` 里的 `Filter=`／`FilterIntensity=`
+删掉，回到量测前的状态；读卡器（pid 46660）已停。
+
+---
+
+## I.14 §A.5 那一读（A3 之前，2026-12-08）
+
+**只读，一行程序都没改。** 登记的两支里哪一支成立，答案是**第三支**：
+格式**不同**，而**转换器已经存在、已经导出、而且已经在出货路径上**。
+
+### 一、来源的格式
+- 17 条，全部在同一个原作 bundle `abdata/studio/filter/00.unity3d`
+  （`studio_items.json` 的 `filters`：`no`／`name`／`bundle`／`file`，
+  `OKStudioCatalog.cpp:94-99` 读它，`:333 FindFilter`）。
+- 每一张是 **1024×32 的 Amplify Color strip**：32 个 blue 切片、每片 32×32，
+  `x = r + 32·b`、`y = g`（`OKStudioCatalog.cpp:440-441` 的 `At` 就是这个索引）。
+- 名字是日文（昼／夕／夜／ビビッド…）⇒ 照 `Docs/READER_I18N.md`，**那是身分，不进文字表**；
+  要进表的只有那一列自己的标签，而它已经是 `reader.light.filter`。
+- **这 17 张在这棵树的库里取得到**：跑既有的 `#[ignore]`
+  `studio_items::filter_tests::filter_luts_from_the_library`（0.11s）⇒ **17/17 解码成功、每一张都是 1024×32**。
+
+### 二、目标的格式：256×16，而那是引擎写死的
+`FPostProcessSettings::ColorGradingLUT` 这一张**必须是 256×16**：
+`Engine/Shaders/Private/PostProcessCombineLUTs.usf:208`（以及 212／216／220 四个混合槽）是
+`UnwrappedTexture3DSample( Textures_1, Samplers_1, UVW, **16**, 1/16.0 )` —— **16 写死在 shader 里**。
+而 `r.LUT.Size` 的预设 **32**（`PostProcessCombineLUTs.cpp:39-43`）量的是**合出来那张 RT**，不是这一张输入
+⇒ **两个 32 不是同一个量**，不要拿 `r.LUT.Size=32` 推「可以直接喂 1024×32 的 strip」。
+这也解释了为什么 `OKNeutralGradeLut()` 是 256×16。
+
+⚠️ 而 `ColorLookupTextureFromPngFile`（`KKPreviewActor.cpp:650-680`）**不检查尺寸**，
+任何 W×H 的 PNG 都载得进来 ⇒ 喂一张 1024×32 进去**不会报错，只会把颜色算错**
+（shader 照 16 去解一张 32 的表）。A3 要加一道尺寸检查，而它自己要有反面臂。
+
+### 三、转换器已经在了，而且就是我这一刀要的那个形状
+`FOKStudioCatalog::FilterLut(int32 No)`（`OKStudioCatalog.cpp:423-466`）：
+读同一张 strip ⇒ 三线性取样（`Sample(R*31/15, G*31/15, B*31/15)`）⇒ 写出
+**256×16 `PF_B8G8R8A8`**，并设 `SRGB=false`／`LODGroup=TEXTUREGROUP_ColorLookupTable`／
+`Filter=TF_Bilinear`／`AddressX=AddressY=TA_Clamp` —— 和 `ApplyDisplayFilter` 要的旗标**逐项相同**，
+而 `OKSceneDocument.cpp:2449` **已经**把它交给 `ColorGradingLUT`（出货路径，不是测试）。
+另一支 `SourceFilterLut`（`:398-420`）把 strip **原样**留成 1024×32 给 Studio 自己的
+`M_SourceGrade32`（`OKStudioGrade.cpp:57,107,153,172` 的 `ReadGradeLut`）⇒ **两支各有用途，都不要动**。
+
+可达性（读出来的，不是推的）：
+- `FOKStudioCatalog` 是 `OKSTUDIO_API`、住在 `Public/OKStudioCatalog.h:158`；
+- `OpenKoikatsu` 已经私有相依 `OKStudio`（`OpenKoikatsu.Build.cs:45`），
+  活性：读卡器那个模组已经含了 5 个不同的 OKStudio 标头
+  （`OKStudioMod.h`／`OKStudioGame.h`／`OKStudioCharacterStyle.h`／`OKSceneActor.h`／`OKStudioGameMode.h`）；
+- 库目录是 `AOKSceneActor::LibraryDirectory()` ＝ `Content/IndependentResources/base_v1`（`OKSceneActor.cpp:74-78`），
+  **读卡器本来就有这一座库** ⇒ 不必多一个资料来源。
+- `FilterLut` 自己按 `No` 快取（`static TMap<int32, TStrongObjectPtr<UTexture2D>>`）⇒ 不会每次开卡重做。
+
+### 四、所以 A3 是什么（两支都不是，而它的量级接近 A2）
+**一列目录 ＋ 一次呼叫**，不是一个新仪器：
+- 面板（`OpenKoikatsu`，唯一同时够得到两边的模组）把 `studio:<no>` 解成
+  `FOKStudioCatalog::Get().FilterLut(No)` 的那张 `UTexture*`，往下交；
+- `KKUnityBundle` **不可以**反向相依 `OKStudio`（和 A2 那次 identity LUT 同一个方向问题）
+  ⇒ `SetDisplayFilter` 要多一个吃 `UTexture*` 的多载，解析留在面板。
+- 照「不要写第三张清单」：**用 `FilterLut`**，不在读卡器这边再写一份 strip→256×16 的数学。
+
+### 五、协调者要的那个正控，它的成本在哪
+「一张已知 identity 的 strip 转出来必须和 `OKNeutralGradeLut()` 逐位元相同」——
+**这个正控今天跑不了**，因为 `FilterLut` 只吃一个目录编号、不吃 bytes，
+而它的 strip 只能来自那个 bundle，**而 17 条里没有一条是 identity**。
+要让那个正控存在，得把 `FilterLut` 拆成两半：**「载入 strip」＋「strip→256×16」**，
+后者吃 bytes、可以喂一张合成的 identity strip。
+⇒ **登记：那个正控的成本就是这个拆分**（小，在 `OKStudioCatalog.cpp`，11-27 之后没有人动过它）；
+不拆，那个正控**按构造不存在**，而「我没跑它」和「它跑过了」在验证行上长得一样。
+拆完之后 Studio 那三个呼叫点与 `OKSceneDocument:2449` 的行为要**逐位元不变**（同一张 LUT 的 hash）。
+
+### 六、还没量的，各自一行
+- **读卡器今天付不付那个目录的钱**：`FOKStudioCatalog::Get()` 第一次被问的时候载六个 JSON（约 8 MB，
+  它自己的注解就指着 `Docs/READER_BUSY_PROGRESS.md`）。
+  `FOKStudioCatalog` 在 `Source/OpenKoikatsu/` 里出现 **0 个档**（活性：上面那 5 个标头已经含了）
+  ⇒ 读卡器**没有指名**它；**而它已经呼叫的某个东西会不会间接载它，没量**。
+  量法是 Verbose 的那一行 `Studio catalogue load: %.2fs`。
+  最坏的情况是第一次展开那个组合框要等 ⇒ 包进 `OKBusy`，不要自己写一个更窄的目录读取器（那是第二份清单）。
+- **这 17 张在画面上对不对**：没拍。A2 那套量测装置（同机位、同矩形、噪声底 0.088）可以直接用。
+- **`sources.okidx` 的字面 grep 在这一格是一把坏尺**：我第一趟拿
+  `grep abdata/studio/filter` 得到 **0**（活性：`abdata/studio/` 425、`abdata` 14063、`.unity3d` 14657），
+  读起来正是「这棵树的库里没有这个 bundle」；**而 17/17 解码成功** ⇒ **那个 0 是尺，不是资料**。
+  以后不要拿对那个索引的字面 grep 去判一条路径不在。
