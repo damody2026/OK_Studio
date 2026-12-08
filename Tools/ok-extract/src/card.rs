@@ -2328,10 +2328,15 @@ pub fn card_marker(data: &[u8]) -> Option<String> {
     read_dotnet_string(&mut cur).ok()
 }
 
-/// A **Koikatsu 1** card, which is a different game from Sunshine with its own vanilla id lists; the Sunshine
+/// A **Koikatsu 1** marker, which is a different game from Sunshine with its own vanilla id lists; the Sunshine
 /// and Special Patch markers both say "CharaSun"/"CharaSP", so this is exact equality, not a substring.
+/// One place for the literal: three asked it separately (this, `shoes_type_default`, and since 2026-12-08 the
+/// open's cross-generation line), and a substring reading of any of them calls every Sunshine card a KK card.
+pub(crate) fn marker_is_kk(marker: &str) -> bool { marker.trim() == "【KoiKatuChara】" }
+
+/// A **Koikatsu 1** card. `CardInfo::marker` is the same answer without the bytes (`marker_is_kk`).
 pub fn card_is_kk(data: &[u8]) -> bool {
-    card_marker(data).is_some_and(|m| m.trim() == "【KoiKatuChara】")
+    card_marker(data).is_some_and(|m| marker_is_kk(&m))
 }
 
 /// `ChaFileStatus.shoesType` when the card's Status block does not carry it: **the card's own game's** default.
@@ -2339,7 +2344,7 @@ pub fn card_is_kk(data: &[u8]) -> bool {
 /// sets 1 and forces 1 again at the end of its load (kks_decomp `ChaFileStatus.cs:112`, `:231`). Both shoe slots
 /// are category 112 and only the selected one is drawn (`ChaControl:1575`), so this decides which shoe is worn.
 pub(crate) fn shoes_type_default(marker: &str) -> u8 {
-    if marker.trim() == "【KoiKatuChara】" { 0 } else { 1 }
+    if marker_is_kk(marker) { 0 } else { 1 }
 }
 
 /// Which shoe slot an open draws (`ChaControl:1575`: slot 7 while `shoesType == 0`, slot 8 while it is 1).

@@ -18085,3 +18085,128 @@ package guid 去重 **51** 个，拿去问索引 ⇒ **25 个也被某个在索�
 ⇒ 面板会提供一个原作编辑器**钉住**的挂点、以及一个那个模型**不用**的第 4 个颜色，
 而那是一句写出来的限制，不是一个静默的缺陷
 （`OKSceneActor.cpp:275-316` 的套用那一侧本来就传空 root，理由同一条）。
+
+## 2026-12-08 第四类（换代替换）的侦测落地 —— 而建一把尺之前要先量它的鍵在不在：`<game>` 在这棵树上 88% 的 zipmod 根本不写
+
+落地：`extract.rs` 的 `report_guid_generations`，开卡**唯一**建 `guid_index` 的地方之后
+（`OK_GUID_GEN=1`、纯仪器、**不加索引栏也不重建**）。它对每个 GUID 印「我们取到的那个 archive
+宣告的 `<game>` 是不是卡片自己那一代」，五个具名的桶（`same`／`other-generation`／`universal`／
+`both-generations`／`unknown-game`）＋ `unread`，而**六个相加必定等于 `guids`**。
+
+**而落完的第一件事不是报它抓到什么，是量它的鍵有多常存在** ——
+这棵树 **7351 个 zipmod**（读每个 zip 的 `manifest.xml`，3 秒）：
+
+| `<game>` | 数目 |
+|---|---|
+| **一个都不宣告** | **6476**（88.1%） |
+| 只宣告 KK | **10** |
+| 只宣告 KKS | 70 |
+| 两代都宣告 | 795 |
+| 宣告了别的游戏 | **0** |
+| 读不出来 | **0** |
+
+`6476+10+70+795+0+0 = 7351` 对上总数；而「宣告了别的游戏 0」是**那两张名字清单自己的控制**
+（有一个拼法两张清单都不认，它就会落在那一栏 —— 落在那一栏的是 0）。
+
+⇒ **这把尺的分母是 875/7351（11.9%）**：一张原作卡实测 26 个 GUID 里 **25 个 `universal`、1 个 `same`**
+⇒ 「某个部件取到了另一代的那一份」这件事，**在 88% 的 archive 上按构造判不出来**。
+那一句要跟着这个仪器走，否则下一个人会把一片 `universal` 读成「都对」。
+
+**而它判得出它当初要判的那一格** —— 四对跨代同名的 archive **每一对都宣告，而且宣告的不同**：
+`[KK][Female]EV_MuscleBody`（`Koikatsu`，18408 KB）对 `[KKS][Female]EV_MuscleBody`（`Koikatsu Sunshine`，24908 KB）、
+`KK_UncensorSelector Base`（`Koikatsu`）对 `KKS_UncensorSelector_Base`（`Koikatsu Sunshine`）、
+两份 `[DeathWeasel] SoS Uncensor v1.3`（1112 KB `Koikatsu` 对 954 KB `Koikatsu Sunshine`）
+⇒ 一张 KK 卡在这座库上取到 KKS 那一份，这一行会印 `verdict=other-generation`
+⇒ **那条潜伏从「按构造侦测不到」变成「有一行会说」**，而第一个用途在那 12 张 KK 卡（另一棵树）。
+反面：`[HarvexARC]MatCap Shader` 两份**都不宣告** ⇒ 那一对这把尺**判不了**，照实写 `universal`。
+
+**而五个桶不可以折成一个**：`[SAC] Uncensor Selector Pack v0.9.2` 宣告**两代都要**
+（一个正当的双代 archive，没有东西要报），而 `[HarvexARC]` 一代都不宣告
+—— 折进同一个 `unknown` 会把一个授权的 archive 摆在一条真缺陷旁边。
+
+**两种开卡分开报，而 OK 卡那一侧按构造什么都说不出来**：OK 卡重放转卡时录好的 guid→archive
+（`mods.rs` 的 `tree_answers::lookup_covered("guids", …)`）⇒ 开卡**不读任何 archive**
+⇒ 每一笔都是 `unread`、**一行 row 都不印**（而不是印一片 `(not read)`：一个读的人看到没有 row，
+不可以读成「每个 archive 都对上了」，所以那一句写在摘要里）。
+**101 张全量实测**（`ok_cards.lua verify --jobs 8 --stderr-grep OKGUIDGEN`）：
+**101 张各一行、101/101 `replay=1`、`unread=guids`、`rows=none`，而相异的行型只有一种**
+（`guids` 从 19 到 28 不等）；采集那一侧的分母也乾淨 ——
+runner 自己报「**0 further non-empty stderr line(s) carried none of them**」
+⇒ 不是「有 row 而我的前缀漏掉了它」。
+⇒ **第四类对 OK 卡是在转卡那一刻定下来的**，要量它得在**带遊戲的那条路**（录制开卡）上，
+而那一问在 101 张 OK 卡上**按构造问不出来**，不是「量到 0」。
+
+**而同一趟顺手结掉今天早上那一列**：`verify` 这次是 **101 张 0 failed**，
+`C032.png`／`C071.png` 两张都 `ok`（只剩 `minor` 的缺件）—— 而今天早上它们是 `2 failed`。
+两张卡自己的 mtime 还是 **12-02**（没有人 remake 它们），
+而 `converted.tsv` 与 `sources.okidx` 是**今天 07:17／07:18**、`converted.tsv` 里
+**`SoS Uncensor` 有 6 列** ⇒ **是这棵树今天早上那次 convert 把那个模型补进库里了**
+⇒ 今天早上那一笔的结论（「那是这棵树的资产状态，不是一条开着的程式缺陷」）**成立，而状态已经变了**
+—— 而它能这样对接上，正是因为那一笔**写了它成立的那棵树与资产状态**；
+少了那一句，这一读会读起来像和它矛盾。
+
+**顺带一个要给排程的读数**：一次 `--oklib strict-check`（C001）里这个 stage 跑了 **42 次**
+（每次都建一次 `guid_index`），所以那一行加了「每个相异的报告只印一次」的去重
+—— 42 次的成因没读，不配机制，只记下来。
+
+## 2026-12-08 一个 `<game>` 的读数救不了那 55 个的分母 —— 它解释了 26 个里的 1 个，而它顺手露出索引漏掉的是「可载入的那一份」
+
+`<game>` 那一读本来有一个很好的候选解释：那 26 个索引答不出的 package GUID，**也许它们的 archive
+是 KK-only 的** ⇒ 这座 KKS 安装按 Sideloader 的规则本来就不可以载入它们
+⇒ 索引的沉默不是缺口，是载入器自己的规则。量下去（26 个 needle 对 7351 个 zipmod，3 秒）：
+
+- **KK-only 的只有 1 个**：`Animation_demo`（`[[ΩMEGA]] Demo_H_Animations v1.0.8`）
+  ⇒ 这一个确实不是缺口；
+- **其余 25 个在这座安装上都载得进**（`universal` 17／`KKS-only` 4／`both` 1／两代各一份 3）
+  ⇒ **那个候选解释了 1/26，索引的那 25 个仍然是缺口**（索引 11-25、那批 archive 11-27 的时间差）；
+- `kk_only_every_archive=1  loadable_here=25  no_archive=0`，三个相加 26 对上 needle 数。
+
+**而最值钱的一条是顺手露出来的**：三个 `Az.Shader.*` 各有**两个** archive ——
+`[Acezen][KK] …`（KK-only）**与** `[Acezen][KKS] …`（KKS-only）
+⇒ 这座安装可以载 KKS 那一份，**而索引对那三个 GUID 一列都没有**
+⇒ **索引漏掉的不是那个载不进的，是可以载入的那一份**。
+**而 `missing.txt` 那两行逐字说的正是这件事**：它点名的是**同一个 bundle 路径的两代副本** ——
+`mods/sideloader modpack - kk_materialeditor/[xukmi][**kk**] vanilla plus v1.7.2.zipmod|abdata/chara/xukmi/shaders/vanillaplus.unity3d`
+与同一行的 `[xukmi][**kks**]` 版本，各 1 笔
+⇒ 配上这一读（KK 那份 KK-only、KKS 那份 KKS-only）⇒ **库里两代的 xukmi 着色器包都缺**，
+而**一张 KK 卡要的正是 KK 那一份** ⇒ 这一格直接碰主线，而它不是「索引旧了」那一类
+（`missing.txt` 是 gamefs 纪录那把尺，和索引是两回事）。
+⇒ 对 B 线那一问（那台 KK 安装上 `Az/StandardAlphaAlt`、`xukmi/HairPlusTess` 换不换）这给出的是
+**结构**，不是答案：**那两家的包两代都出**，所以在一台 KK 安装上 KK 那一份是载得进的那一份；
+**而那台安装装了什么我没读** —— 这是**这棵树的 `mods/`**，不是 B 线那一棵。
+
+**而那 10 个 KK-only 的名字值得抄下来**，因为它们正是这几轮一直在绕的那几个：
+`Kirara_body`、`[[ΩMEGA]] Demo_H_Animations`、三个 `[Acezen][KK] Az.Shader.*`、
+`[xukmi][KK] Vanilla Plus v1.7.2`、`[DeathWeasel] Color Matching Balls`、
+`[DeathWeasel] SoS Uncensor v1.3`、`[KK][Female]EV_MuscleBody`、`KK_UncensorSelector Base`
+⇒ **一座 KKS 安装里躺着 10 个它永远不会载入的 KK archive**，而它们每一个都有一个同名或同 GUID 的
+KKS 兄弟 ⇒ 这正是第四类的土壤：**同一个 GUID、两份位元、而索引没有代那一栏。**
+
+**另记（未查）**：`[SAC] Uncensor Selector Pack v0.9.2.zipmod` 在树里**有两份，长度逐字节相同
+（64395 KB）**，两份都宣告两代 —— 一份重复的 archive，今天看不出症状，没查。
+
+## 2026-12-08 一份手写的名字清单，第四份副本写错了而每一个别的断言照样过 —— 而「少一个拼法」读起来是「这个 archive 属于另一代」
+
+写 `<game>` 那把尺的时候我新写了两个谓词（`games_name_kk`／`games_name_kks`），而这个档里
+**已经有两份那两张拼法清单**（`strip_all_manifest_for_game` 与 `migrate_all_manifest_for_game`
+各一份，`accessories::me_shader_game_loads` 第三份）⇒ 我那两个是**第四份**，
+**而它写错了**：我写了 `こいかつ`（两份既有清单都没有这个拼法），**漏了 `koikatsu party` 与
+`koikatu party`**。
+
+⇒ 后果不是「少认一个名字」：**一个 `koikatu party` 的 archive 会被判成 `unknown-game`**，
+而在最初的四桶版本里 `unknown` 和「我读不出来」是同一个桶 ⇒ 它会安静地离开分母。
+
+做法照「不要写第三份清单」：**抽成一个谓词** `mods::manifest_games_allow(games, kk)`
+（Sideloader 自己那条规则：空的清单一个游戏都没点名 ⇒ **永不跳过**，所以空是「任何游戏」不是
+「没有游戏」），两个既有的呼叫点改成呼叫它，第四份删掉。
+
+**而这一条的守门要能抓到我犯的那个错**：新测试
+`an_archives_declared_games_decide_which_generation_may_load_it` 三件各一条反面臂 ——
+① 拿掉那两个 `party` 拼法 ⇒ `EXIT=101`，逐字 `the spelling a fourth hand-written list dropped`；
+② `archive_games` 不丢空值 ⇒ `EXIT=101`，`left: ["", "Koikatsu Sunshine"]`；
+③ 一个 zipmod 几份 manifest 的并集与去重，以及「两代都点名」「一代都不点名」「第三个游戏」
+三种都断言。两条臂都**编得过**（臂跑起来了，红的不是编译器）。
+
+⇒ 而那两张清单现在仍有**两份**（`manifest_games_allow` 与 `accessories.rs:675` 的 `ours`）：
+`me_shader_game_loads` 那一份只有 KKS 那半边、而且它同一行还在算 `skipped`
+⇒ **没有并进来**，而那是一条有界的残余：它少了任何拼法的症状是「这个 shader 注册被跳过」。

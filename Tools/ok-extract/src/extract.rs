@@ -3417,6 +3417,85 @@ struct ListsStage {
     prefetch_guard: PrefetchGuard,
 }
 
+/// `OK_GUID_GEN=1`: for each GUID the card names, whether the archive we took declares the card's own game.
+///
+/// The fourth kind of gap. Three are known and each looks different on screen -- a missing part, a fall back to
+/// the vanilla mesh, a failed open -- and this one looks like **none** of them: a body (or any part) that is
+/// drawn, and is not the one the card asked for, because two generations' archives can carry the same package
+/// GUID, the same body GUIDs and the same bundle paths, and `mods_index.db` has **no generation column**
+/// (`modsindex.rs` schema) so it answers with whichever one it indexed. Every "missing" ruler says nothing:
+/// `open error` 0, `missing mod part` no hit, `OKMODS unanswered` 0 (2026-12-08, the two KK `UncensorSelector`
+/// archives of this tree). So the instrument has to be this line; nothing below reads it.
+///
+/// **It does not report the same moment for the two kinds of open**, and the fields say which:
+/// - `replay=1` -- an OK card: `guid_index` came from the answers its conversion recorded
+///   (`mods.rs` `tree_answers::lookup_covered("guids", ...)`), so the archive named here is the one chosen **on
+///   conversion day**, not today's. Its manifest is **not read** (an OK card's open reads nothing of the tree),
+///   so every row is `games=(not read)` and the generation question is open for that card.
+/// - `replay=0` -- an original card with the game, which is also what a conversion records: today's state.
+///
+/// `same + other + universal + both + unknown + unread == guids` always, and the non-`same` rows are listed in
+/// full (a card names tens of GUIDs, not thousands, so there is no cap to lie about).
+///
+/// **Its key is `<game>`, and the key is often absent**: of the 26 GUIDs of one original card here, 25 archives
+/// declare no game at all (`universal`), so the line can only ever judge the archives that declare one. What it
+/// does judge is the case it was built for: `[KK]`/`[KKS] [Female]EV_MuscleBody`, `KK_`/`KKS_UncensorSelector
+/// Base` and the two `[DeathWeasel] SoS Uncensor v1.3` copies each declare `Koikatsu` vs `Koikatsu Sunshine`,
+/// so a card taking the wrong one of those reads `other-generation` (2026-12-08).
+fn report_guid_generations(card: Option<&CardInfo>, guid_index: &std::collections::HashMap<String, PathBuf>) {
+    if std::env::var("OK_GUID_GEN").as_deref() != Ok("1") { return; }
+    let Some(card) = card else { return };
+    let card_kk = crate::card::marker_is_kk(&card.marker);
+    // Replaying a card's recorded answers: reading an archive here would be the tree read an OK card may never do.
+    let replay = crate::tree_answers::table().is_some();
+    let (mut same, mut other, mut universal, mut both, mut unknown, mut unread) = (0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+    let mut rows: Vec<String> = Vec::new();
+    let mut guids: Vec<&String> = guid_index.keys().collect();
+    guids.sort();
+    for guid in guids {
+        let zip = &guid_index[guid];
+        if replay { unread += 1; continue; }
+        let games = crate::mods::archive_games(zip);
+        let names: Vec<&str> = games.iter().map(String::as_str).collect();
+        // `manifest_games_allow` is Sideloader's own test, and an empty list passes both, so ask it twice and
+        // let the empty case fall out as `universal` rather than guessing a generation for it.
+        let (ours, theirs) = (crate::mods::manifest_games_allow(&names, card_kk),
+            crate::mods::manifest_games_allow(&names, !card_kk));
+        // Five named buckets, not one `bad`: `[SAC] Uncensor Selector Pack` names BOTH generations (a legitimate
+        // dual-generation archive, nothing to report) and `[HarvexARC]MatCap Shader` names NONE, so folding
+        // either into "unknown" would put an authorised archive next to a real one (2026-12-08).
+        let verdict = if games.is_empty() { universal += 1; "universal" }
+            else if ours && !theirs { same += 1; "same" }
+            else if theirs && !ours { other += 1; "other-generation" }
+            else if ours && theirs { both += 1; "both-generations" }
+            // A spelling neither list knows, or a third game's archive.
+            else { unknown += 1; "unknown-game" };
+        if verdict != "same" {
+            // Every line carries the `ok-extract:` prefix: the bulk runner's capture is a white-list of prefixes
+            // and counts the rest only as "carried none of them" (`ok_cards.lua verify --stderr-prefix`).
+            rows.push(format!("ok-extract: OKGUIDGEN guid={guid} archive={} games=[{}] verdict={verdict}",
+                zip.display(), games.join(",")));
+        }
+    }
+    let summary = format!("ok-extract: OKGUIDGEN card={} replay={} recording={} guids={} same={same} other={other} universal={universal} both={both} unknown={unknown} unread={unread} rows={}",
+        if card_kk { "kk" } else { "kks" }, u8::from(replay), u8::from(crate::tree_answers::recording()), guid_index.len(),
+        // Under replay there is nothing per GUID to judge, so there are no rows at all rather than a wall of
+        // `(not read)`: a reader who sees none must not read that as "every archive matched".
+        if replay { "none (replaying: no archive read)".to_owned() } else { rows.len().to_string() });
+    // This stage runs once per outfit opened (42 times in one `--oklib strict-check` of C001), and the card's
+    // resolve list does not vary by outfit, so the same report would be printed 42 times and a bulk runner's
+    // per-card line cap would then truncate it. Each DISTINCT report is printed once per process; silence after
+    // the first means "nothing new", and the suffix says so, so nobody reads one line as "only one outfit asked".
+    static SEEN: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+    let report = std::iter::once(summary.clone()).chain(rows.iter().cloned()).collect::<Vec<_>>().join("\n");
+    {
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        if !seen.get_or_insert_with(Default::default).insert(report) { return; }
+    }
+    eprintln!("{summary} (distinct reports only; this stage runs once per outfit)");
+    for row in rows { eprintln!("{row}"); }
+}
+
 /// The lists, the mods catalogue and the card's GUIDs; the worn clothes and their states; the entry prefetch.
 fn lists_stage(game_root: &Path, parsed_card: &Option<CardInfo>, outfit: i32, out_dir: Option<&Path>,
     manifest: &mut Manifest) -> Result<ListsStage, String> {
@@ -3451,6 +3530,7 @@ fn lists_stage(game_root: &Path, parsed_card: &Option<CardInfo>, outfit: i32, ou
             }
         })
         .unwrap_or_default();
+    report_guid_generations(parsed_card.as_ref(), &guid_index);
     // Resolve the list entries before creating body masks or reading prefab
     // variants. The game derives state availability and linked clothing from
     // these entries before DrawClothes, including for clothes later hidden.

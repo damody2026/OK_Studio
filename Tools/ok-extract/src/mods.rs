@@ -36,18 +36,30 @@ fn strip_all_manifest(xml:&str)->Vec<String> {
     strip_all_manifest_for_game(xml,false)
 }
 
+/// Whether a manifest's `<game>` list lets a generation load the archive. Sideloader skips an archive whose list
+/// names none of its games (PlatformNotSupportedException, `me_shader_game_loads`); an **empty** list names no
+/// game and is never skipped, so empty means "any", not "none".
+///
+/// One place for the two spelling lists. Three sites held their own copy (`strip_all_manifest_for_game`,
+/// `migrate_all_manifest_for_game`, `accessories::me_shader_game_loads`) and a fourth was about to be written
+/// with `こいかつ` for `koikatu party` -- a hand-written name list drifts, and a missing spelling here reads as
+/// "this archive is for the other game" (2026-12-08).
+pub(crate) fn manifest_games_allow(games: &[&str], kk: bool) -> bool {
+    let allowed: &[&str] = if kk {
+        &["koikatsu", "koikatu", "コイカツ", "koikatsu party", "koikatu party"]
+    } else {
+        &["koikatsu sunshine", "koikatu sunshine", "コイカツ sunshine"]
+    };
+    games.is_empty() || games.iter().any(|s| allowed.iter().any(|g| s.eq_ignore_ascii_case(g)))
+}
+
 fn strip_all_manifest_for_game(xml:&str,kk:bool)->Vec<String> {
     let Ok(doc)=roxmltree::Document::parse(xml) else{return vec![]};
     let root=doc.root_element();
     if root.tag_name().name()!="manifest"||root.attribute("schema-ver")!=Some("1"){return vec![];}
     let games:Vec<_>=root.children().filter(|n|n.has_tag_name("game"))
         .filter_map(|n|n.text()).map(str::trim).filter(|s|!s.is_empty()).collect();
-    let allowed:&[&str]=if kk {
-        &["koikatsu","koikatu","コイカツ","koikatsu party","koikatu party"]
-    } else {
-        &["koikatsu sunshine","koikatu sunshine","コイカツ sunshine"]
-    };
-    if !games.is_empty()&&!games.iter().any(|s|allowed.iter().any(|g|s.eq_ignore_ascii_case(g))){return vec![];}
+    if !manifest_games_allow(&games,kk){return vec![];}
     root.children().filter(|n|n.has_tag_name("migrationInfo")).flat_map(|n|n.children())
         .filter(|n|n.has_tag_name("info")&&n.attribute("migrationType")==Some("StripAll"))
         .filter_map(|n|n.attribute("guidOld")).map(str::trim).filter(|s|!s.is_empty()).map(str::to_owned).collect()
@@ -182,8 +194,7 @@ fn migrate_all_manifest_for_game(xml:&str,kk:bool)->Vec<String> {
     if root.tag_name().name()!="manifest"||root.attribute("schema-ver")!=Some("1"){return vec![];}
     let games:Vec<_>=root.children().filter(|n|n.has_tag_name("game"))
         .filter_map(|n|n.text()).map(str::trim).filter(|s|!s.is_empty()).collect();
-    let allowed:&[&str]=if kk {&["koikatsu","koikatu","コイカツ","koikatsu party","koikatu party"]} else {&["koikatsu sunshine","koikatu sunshine","コイカツ sunshine"]};
-    if !games.is_empty()&&!games.iter().any(|s|allowed.iter().any(|g|s.eq_ignore_ascii_case(g))){return vec![];}
+    if !manifest_games_allow(&games,kk){return vec![];}
     root.children().filter(|n|n.has_tag_name("migrationInfo")).flat_map(|n|n.children())
         .filter(|n|n.has_tag_name("info")&&n.attribute("migrationType")==Some("MigrateAll"))
         .filter_map(|n|n.attribute("guidOld")).map(str::trim).filter(|s|!s.is_empty()).map(str::to_owned).collect()
@@ -312,6 +323,44 @@ mod migration_tests {
         let other=root.join("other");std::fs::create_dir(&other).unwrap();assert!(super::strip_all_guids(&other).is_empty());
         assert!(super::strip_all_guids(&root).contains("replacement_longer"));
         std::fs::remove_file(first).unwrap();std::fs::remove_dir(other).unwrap();std::fs::remove_dir(root).unwrap();
+    }
+    /// The generation an archive declares, which `mods_index.db` has no column for: the open's cross-generation
+    /// line reads it per archive (`extract::report_guid_generations`). Three things each have a reverse arm here:
+    /// the union over a zipmod's several manifests, the empty `<game>` value that must not become a name, and
+    /// `koikatu party` -- the spelling a fourth hand-written copy of the list dropped, which would have read a
+    /// KK archive as `unknown-game` while every assertion about the other spellings still passed (2026-12-08).
+    #[test]fn an_archives_declared_games_decide_which_generation_may_load_it() {
+        use std::io::Write;
+        let unique=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root=std::env::temp_dir().join(format!("ok-archive-games-{unique}"));std::fs::create_dir_all(&root).unwrap();
+        let package=|name:&str,manifests:&[&str]| {
+            let path=root.join(name);
+            let mut zip=zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            for (index,xml) in manifests.iter().enumerate() {
+                let entry=if index==0 {"manifest.xml".to_owned()} else {format!("abdata/{index}/manifest.xml")};
+                zip.start_file(entry,zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).unwrap();
+                write!(zip,"{xml}").unwrap();
+            }
+            zip.finish().unwrap();
+            path
+        };
+        let wrap=|games:&str| format!("<manifest schema-ver=\"1\">{games}<guid>test.guid</guid></manifest>");
+        // An empty value is not a name, and two manifests are one union without duplicates.
+        let kks=package("kks.zipmod",&[&wrap("<game> </game><game>Koikatsu Sunshine</game>"),&wrap("<game>Koikatsu Sunshine</game>")]);
+        assert_eq!(super::archive_games(&kks),vec!["Koikatsu Sunshine".to_owned()],"the empty value dropped, the duplicate merged");
+        let both=package("both.zipmod",&[&wrap("<game>Koikatu</game>"),&wrap("<game>Koikatsu Sunshine</game>")]);
+        assert_eq!(super::archive_games(&both),vec!["Koikatu".to_owned(),"Koikatsu Sunshine".to_owned()],"the union, in archive order");
+        let silent=package("silent.zipmod",&[&wrap("")]);
+        assert!(super::archive_games(&silent).is_empty(),"no <game> at all");
+        // Sideloader's own test: an empty list is never skipped, so it passes for both generations.
+        assert!(super::manifest_games_allow(&[],true)&&super::manifest_games_allow(&[],false),"empty means any game");
+        assert!(super::manifest_games_allow(&["Koikatsu Sunshine"],false)&&!super::manifest_games_allow(&["Koikatsu Sunshine"],true));
+        assert!(super::manifest_games_allow(&["koikatu"],true)&&!super::manifest_games_allow(&["koikatu"],false));
+        assert!(super::manifest_games_allow(&["Koikatu Party"],true),"the spelling a fourth hand-written list dropped");
+        assert!(super::manifest_games_allow(&["Koikatsu Party"],true),"the other party spelling");
+        assert!(!super::manifest_games_allow(&["AI Girl"],true)&&!super::manifest_games_allow(&["AI Girl"],false),
+            "a third game's archive is neither generation's");
+        let _=std::fs::remove_dir_all(&root);
     }
     #[test]fn strip_all_obeys_native_manifest_and_game_scope() {
         let xml=r#"<manifest schema-ver="1"><game> </game><game>Koikatsu Sunshine</game><migrationInfo><info migrationType='StripAll' guidOld='old'/><info migrationType="MigrateAll" guidOld="old"/><info migrationType="StripAll" guidOld="other"/></migrationInfo><!-- <info migrationType="StripAll" guidOld="comment"/> --></manifest>"#;
@@ -1490,6 +1539,30 @@ fn zipmod_manifests(path: &Path) -> Arc<Vec<String>> {
         }
         Arc::new(out)
     })
+}
+
+/// The games an archive's manifests declare (`<game>`), as written, in archive order without duplicates.
+/// **Empty means it declares none**, and Sideloader then never skips it, so empty is "any game", not "no game"
+/// (`manifest_games_allow`, which is what decides whether a generation may load it).
+///
+/// The union over the zipmod's manifests, because a zipmod may carry several. No `schema-ver` filter: this
+/// reports what an archive says, and a manifest the loader would reject still says which game it is for.
+///
+/// Reads through `zipmod_manifests`, the per-archive memo an open already uses, so this costs one decode per
+/// archive and never walks the tree. It is still a read of that archive: an OK card's open must not call it
+/// (the card carries no answer for it), which is why its one caller asks only when nothing is being replayed.
+pub(crate) fn archive_games(zip: &Path) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for xml in zipmod_manifests(zip).iter() {
+        let Ok(doc) = roxmltree::Document::parse(xml) else { continue };
+        let root = doc.root_element();
+        if root.tag_name().name() != "manifest" { continue; }
+        for game in root.children().filter(|n| n.has_tag_name("game")) {
+            let value = game.text().unwrap_or_default().trim();
+            if !value.is_empty() && !out.iter().any(|g| g == value) { out.push(value.to_owned()); }
+        }
+    }
+    out
 }
 
 fn uncensor_config_default(text:&str,sex:i32)->Option<String> {
