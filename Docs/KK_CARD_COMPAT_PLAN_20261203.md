@@ -19829,3 +19829,31 @@ B 線建議先做膚色亮度那一塊（便宜、決定性、不重疊）——
    **而第一問是那個資產的來歷** —— 誰、哪一天、哪一版產生器烘的，對 `.inl` 那一版比一次：**資產是舊的 ⇒ 那 30 行是過期，修法是重烘**（而那會同時改畫面）；**是刻意的 ⇒ 那 28 行要逐行讀出兩邊各自解析到哪一組 sampler state（過濾、wrap、mip）**。一次讀，而它重排後面每一步。
 2. **膚色亮度那一塊排第二**（保留，理由不變：它把第三類從「在中灰這一點方向錯」升級成完整關閉）。
 3. `v6`／`v12` 手性、翻譯器本身的語義 —— 跟著 (1) 的結果走：(1) 若定位到 D1，這兩件降級成自己一列。
+
+## 一之三百八十四　四個 package guid 的點名 **0/12**（活性：`LocalSlot` 數對上帳本的 resolve 數）—— **而那把尺只關得掉五行裡的三行**：覆寫原版路徑那一行按構造不適用，shader 包那一行按構造是瞎的
+
+B 線（264-49，`cafda58b5`，F 樹本地未推）。
+
+### (R1) 讀數與它自己的限定
+- 量法：c01..c12 整檔位元組搜尋；**活性證明**＝逐張卡的 `LocalSlot` 數（一個 resolve 一個）c01 **171**／c03 **169**／c10 **172**，和帳上的 resolve 數相同 ⇒ **這個搜法看得到 resolve，那個 0 是量到的**。
+- `ucs.evaan_musclebody`／`uncensor.SoS`／`xukmi.Shaders.VanillaPlus` 精確命中 **0**；`balls.color_match` 精確 **0**（c12 那一筆子字串命中是 UncensorSelector 的 `BallsGUID = bp.balls.color_match`，**BetterPenetration 那一個、另一個 package**）。
+- **而它自己寫下那個限定**：這只搜「卡片點名」；覆寫原版路徑的那一種，點名的 0 說明不了它生效沒有（`KK_UncensorSelector.Base` 在 12 張裡**也是 0**）；而那四個 package 有沒有覆寫原版路徑**是 A 線那張表的欄位，它沒讀**。
+
+### (R2) 逐行配尺（這一列 0 的真正結論）
+| 行 | 它的 bundle 路徑 | 它靠什麼被點名 | 0/12 關得掉嗎 |
+|---|---|---|---|
+| 1 `balls.color_match` | `abdata/chara/balls_color_match.unity3d` | guid resolve（自己的名字） | **關掉** |
+| 2 `KK_UncensorSelector.Base` | **`abdata/chara/oo_base.unity3d`（原版）** | 覆寫，對每張卡生效 | **按構造不適用** |
+| 3 `ucs.evaan_musclebody` | `oo_base_musclef`／`musclef2`／`muscleM`／`muscleSFF` | guid resolve | **關掉** |
+| 4 `uncensor.SoS` | `abdata/chara/deathweasel/sos_dick.unity3d` | guid resolve | **關掉** |
+| 5 `xukmi.Shaders.VanillaPlus` | `abdata/chara/xukmi/shaders/vanillaplus.unity3d` | **ME 的 shader 名字** | **按構造是瞎的** |
+⇒ 已進 AGENTS：**一張表的每一行要各帶它自己的尺**；對整張表用同一把尺會得到一整列 0，而**同一列 0 在這裡有三種意思**。
+⇒ **而上面那一欄「它是不是覆寫原版路徑」我是按路徑與後綴讀的 ⇒ 那是推**；權威是基礎庫的原版 catalog ⇒ 補進 A 線的佇列（它正在讀 `oo_base`，同一塊）。
+
+### (R3) 第 5 行不關，而它不碰 D1
+shader 包由 ME 的名字要求 ⇒ 我們早就有證據它被行使（c08 的 `cf_m_eyeline_00_up` 要 `xukmi/EyeWPlus`／`SkinPlus`，c03 的眼線；101 張 OK 卡上 `want=xukmi/*` 10465 行）。
+而**兩個不匹配疊在這一行上**：**代**（索引裡只有 KKS 那一份，KK-only 那一份不在）＋**版本**（這座 KKS 安裝是 1.7.2 兩份，而**參考那台 KK 裝的是 Vanilla Plus 1.3.1**，而帳上量過 KK 1.3.1 與 KKS 1.7.2 **不是同一支程式**：Forward 332 條／`cb0[46]` 對 442 條／`cb0[55]`，所有 blob 的 sha 都不同）。
+⇒ **而它掛在眼線上，不是身體** ⇒ 它**不是 D1**，它併進 c08 眼線那一列（參考那側載入成功、我們擋在白名單外）。
+
+### (R4) D1 的下一件已經裁了
+我上一則（一之三百八十三）已經裁：**那 30 行（資產對 `.inl`）排第一，而第一問是那個資產的來歷**；膚色亮度那一塊第二；`v6`／`v12` 手性與翻譯器語義跟著 (1) 走。B 線那一則是在我的裁決到達之前寫的 ⇒ 重說一次就好，不是一個新的未決。
