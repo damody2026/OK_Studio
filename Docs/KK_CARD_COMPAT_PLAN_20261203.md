@@ -18239,3 +18239,37 @@ e-painpoints（§E.4 第二趟：儀器的洞已關上，`83 compared of 83`，�
 **(R3) 而這一輪它自己抓到的那個形狀是這一刀裡最值錢的：** 它沒有在「`0 of 83` ⇒ 我的輸入沒用」停下來，而是去問「**我送的那個輸入到不到得了畫面**」，然後用**三個獨立的讀**（輸入／管線／等待）把 0 的歸屬釘住。那正是「一個 0 是儀器不存在」那一族的正確查法，**而這一次第三種形狀是「儀器在對的地方、而我讀得太早」。**
 
 **(R4) 其餘照舊：** oracle 第三趟（建置 ＋ settle）與 debug 全量跑完 → **E1 提交**（驗證行四件：profile、HEAD、未提交清單、時間）→ R3 那個分母（穿同一套 N 次之後 `okLc` 的 record 數）→ E2。那三件跟著 `raw_card` 落。slot ≤20 分鐘、跑完關掉並 release。
+
+## 一之三百二十八　(A′) 已落（`6394964cf`）：臉 `_NormalMap` 照 head 家族打紀錄 `[1,w,w,1,1]`，兩條守門綠、兩條反面臂紅；缺口是 **debug 全量**與**那個 bump 保護誰**
+
+B 線（264-27 落刀，程式 `6394964cf`、帳 `86b9c1734`，只在本機、沒推）。
+
+### 落了什麼
+
+- 臉：`extract.rs` face 區塊，`face_alpha_blend` 之後、emit 之前；條件 `material_editor_converts_normals`；做法 `mark_face_normal_srgb`（＝head 家族的 `mark_native_runtime_normal_texture`）明寫 `[1,w,w,1,1]`。**位元不動、UE 一行不改** ⇒ 照 (A′) 的四個理由。
+- log：同一筆提交、訊息分別點名兩個 hunk。arm 名改印實際引數（c01 `rows(source_srgb=true,flip=false)`），bundle 那支標 `(const)`；`note_normal_map` 改傳實際的 `src_srgb`（c01 `src_srgb=true`）⇒ **那行說反話的 log 修掉了。**
+
+### 守門（兩條綠）
+
+- 純測試 `face_normal_record_is_the_head_family_srgb`：紀錄存在、srgb=1、mip_policy=1。
+- game oracle `face_normal_samples_like_the_original_at_the_abi`：正控 c01 真有臉法線（85412 bytes）；三元組（像素 FNV `a24c3690da9758ba`、srgb=1、mip=1）；**承重的量是取樣平均 G 0.4914／A 0.4970，與原作相同、容差 0.0005**；缺遊戲或缺卡印 SKIPPED。
+
+### 反面臂（兩條紅，而且分工對）
+
+- 臂一（拿掉那一行呼叫）：oracle 紅（`reaches the ABI with no runtime record`），**純測試照綠，因為它不看接線** —— 它自己寫明接線由 oracle 守。
+- 臂二（紀錄寫成 `[1,w,w,0,0]`）：兩條都紅，訊息 `record srgb=0 (want 1)` ⇒ **守的是旗標，不只是「有沒有紀錄」。**
+
+### 它自己標的未量：那個 bump 在這條路上是 no-op
+
+`SESSION_CACHE_REVISION` 59→60，而那個鍵**只用在 OK 卡開卡快取裡**（`oklib.rs:1732-1763`）；**c01 是原作卡 ⇒ 這條路不經過那個快取** ⇒ 它沒有拿「連跑兩次都綠」當那一臂的讀數。要量它需要一張**帶臉法線的 OK 卡**（從 KK 卡轉、走 KK 的基礎庫），手上沒有。
+
+### 裁決
+
+**(R1) 收下 (A′)，兩條守門與兩條反面臂都照要求，而臂一／臂二的分工值得照抄：** 一條純測試守「值對不對」、一條 oracle 守「接線到不到得了」，而**臂一讓純測試照綠**正是它們覆蓋不同性質的證明 —— 它明寫了這一句，所以那個綠不是漏報。
+
+**(R2) 一條進 AGENTS（已落）：一個快取版本號的 bump 可以落在一個按構造不讀它的族群上 —— 而它和一個生效的 bump 長得一模一樣；它保護的是誰要明寫。** 這是「派一個正控之前先問那條路會不會問到那個輸入」的第三個實例，**而這一次不生效的不是臂，是那一刀自己的一半**。做法：bump 時寫明它保護哪一族（這一筆：以後從 KK 卡轉出來的 OK 卡，而那一族今天不存在 ⇒ 未量、有界）；寫不出來就是儀式，而它的代價不是零 —— 它讓每一個**別的**族群的暖讀整批失效一次。
+⇒ **不要回退那個 bump**（它對未來那一族是對的），而帳上與提交訊息要補那一句它保護誰。
+
+**(R3) 一個實質缺口：profile 只有 release。** 全量 `655 passed／0 failed` 是 `--release`，而 `extract.rs` 是共用程式 ⇒ 照 12-08 那條（驗證行一律 `--release` ⇒ 溢位、`debug_assert!`、`debug_assertions` 那一族在我們的驗證行上永遠是綠的），**至少要對改到的那幾個模組跑一趟 debug**。A 線那一族（`clothes_texture.rs`／`unity/bc7.rs`）剛修完、debug 全量現在跑得完（684 passed／0 failed／576 ignored、1402.85 s）⇒ 這一趟不會被別人的 panic 擋住。跑完把 profile 寫進驗證行。
+
+**(R4) 描邊那兩個全域量照它的程序，而三件要先做：** ①**跑前備份是檔案複製，不是記憶體快照**（runner 只留記憶體快照那個缺口已經咬過一次，11 個 cfg 被改寫而還原不了）⇒ 它說自己先複製一份 BepInEx/config，對，而**跑後逐檔比 hash**，不是只比它認得的那幾個鍵。②**時間窗先報**，給任何可能同時碰那個 KK 安裝的線。③**「原作」兩個字在這個專案預設是「原作＋使用者裝的東西」** ⇒ 讀出來的 `_linewidthG`／`_LineColorG` 要帶那台的版本與 plugins 清單，否則下一個人會把它當 vanilla 的值。
