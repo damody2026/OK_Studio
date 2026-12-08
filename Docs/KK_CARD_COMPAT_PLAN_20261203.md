@@ -16438,3 +16438,46 @@ A 線三個讀做完，**沒有落刀、沒有改那張清單**，樹乾淨、sl
 **(R1) A 線結案停手。** 未讀格一個、不擋任何事：那 101 張的 `OKCARD size` 比例。
 **(R2) 痛點九條照跑，等反面臂的結果再裁。** 提醒已給過的兩條照舊：三組共用的 Rust 要兩個 UE 目標都建過；`may-build` 單獨跑、讀結束碼。
 **(R3) 開卡那條線整條走 B 線**：臉的 `detailmask` → XML(a)/(b) → **轉卡那條路的外來卡閘**（新立，驗它要 F 那套安裝的 KK 卡）。
+
+## 一之二百七十三　（側線）B1 的 Rust 那半落了（`b5cd25e4b`）：三條守門＋三條反面臂、兩個 UE 目標都連結。而它**讀出第四組碰撞**、**拒絕拿生產者當比較對象**、**就地更正計畫自己寫錯的一條臂**
+
+5 個檔、+335／−10，**只有 Rust**，`Plugins/` 與 `Source/` 一行未動，碰撞的**行為**一點沒改，沒碰 `extract.rs`（B 線在用）。
+
+### 收到的讀數
+
+落點按符號：`dbone.rs` 的 `CharacterColliderFrame::rows()`／`flags()`、`ColliderRow`／`ColliderCounts`／`ColliderReport`（原始欄位 ＋ **solver 真正碰的那個膠囊** `a`／`b`／`draw_radius`／`sphere`，四組各一個數 ＋ `native_declared` ＋ `status`）、`collider_report()`、`BodyColliderSet::count`（從 `#[cfg(test)]` 解禁當分母）；`session.rs` 的 `body_collider_report()`（旗標照**動態那條路**resolve，不是讀設定檔預設）；`ffi.rs` 的 `ok_session_body_colliders` ＋ 標頭（**UE 側還沒有呼叫者**，B2 才接）。
+
+守門（全部離線，不必開卡、不必遊戲目錄）：
+```
+BASELINE_EXIT=0   test result: ok. 6 passed; 0 failed
+OK collider rows cases=54 unscaled_detected=18/54 untransformed_detected=54/54
+OK collider report declared=2 bound=0 status=no_body_skeleton
+OK collider report groups native=2 ordinary0=1 ordinary1=7 breast=7 rows=17
+arm1 draw_radius 換成未縮放的 radius  EXIT=101（dbone.rs:2531）
+arm2 native_declared 改成等於已綁定數 EXIT=101（:2563）
+arm3 砍掉 breast 那一組               EXIT=101（:2592 逐字斷言）
+```
+驗證：`cargo check --lib` 0、`--no-default-features` 0、`collider_` 10 passed 0 failed、`may-build → go`、`OpenKoikatsuEditor` **Succeeded**、`OpenKoikatsu` **Succeeded**，全部 8 條執行緒，`OKExtractBuildStamp.h` 沒提交。
+
+**三件做得對、各自成一條規矩：**
+1. **第四組是讀出來的**：`CharacterColliderFrame` **不帶胸部那一組**（`breast_colliders` 由 `ver02.rs:324 configure_colliders` 掛到身體 Ver02 的胸鏈上）⇒ 只照那個 frame 做報告會漏掉**一整組 solver 真的在用的碰撞，而且不會說**。
+2. **拒絕拿生產者當比較對象**：那些幾何由 `PreparedCollision::new` 產出 ⇒ 拿它自己的欄位比**按構造空洞** ⇒ 改拿**另一支** `collide_particle_world` 判接觸。並記下一條**不可以被「整理」掉的不對稱**（端點過整個矩陣、半徑只吃 `scale_z`）。
+3. **就地更正計畫自己寫錯的一條臂**：§B.4 的「關掉 `flags.breast` ⇒ `counts.ordinary*` 必須變小」**按構造不成立**（`ordinary_colliders`／`game_colliders.rs:113-129` 不讀 `flags.breast`，它讀 `installed`／`floor`／`skirt`）⇒ 照它寫會在一個**正確**的實作上紅掉；同格的「三個數都 > 0」也不對（組是**四**個，`ordinary0` 只有 `floor` 開著才非 0）。
+
+**它自己寫出的未量格**：
+- **UE 側一行都沒有 ⇒「畫在對的位置」完全沒量**；§B.4 的 B2 守門（骨骼偏移 ＋「把 Unity→UE 的變換拿掉必須 FAILED」）還在等，**這一刀的綠不涵蓋它**。
+- **沒有一條開真卡的測試** ⇒ 合成骨架只證明「這條查詢對一個給定的骨架與旗標答得對」，不是「真卡上這四組的數合理」。
+- `ordinary0`／`ordinary1` 為什麼分兩版、哪一組對應畫面上哪一件衣服，**未讀**。
+- `unscaled_detected` **18/54 不是 54/54** —— 只有 `inside=false` 且兩個半徑差得夠開的格子分得開 ⇒ **那是這把尺的範圍，不是它失靈**（帶分母的靈敏度，寫法對）。
+
+### 裁決
+
+**(R1) 接受這一刀。** 行為沒改、兩個 UE 目標都連結、反面臂三條各自落在不同的性質上（縮放／分母／整組缺席）。
+
+**(R2) 三條規矩寫進 AGENTS**，其中兩條是新的形狀：①**守門的比較對象要是那個值的另一個消費者，不是它的生產者** —— 拿生產者比按構造空洞，而它和一條通過的守門長得一樣；②**計畫文檔裡預先寫好的反面臂本身是未經量測的假設** —— 寫錯了它會在一個**正確**的實作上紅掉，而那種紅會讓人去「修」對的程式，比沒有臂更糟；③「一整組 solver 真的在用的東西而儀器不會說」是這個專案最常見的缺口形狀 ⇒ 做「列出全部 X」的報告之前，先問那條路上有幾個地方會掛 X。
+
+**(R3) 下一步兩件，照這個順序。**
+1. **一個真卡讀（便宜，不碰 UE）**：開一張卡，報那四組的數與分母（`native_declared`／`bound`／`status`），並同時答掉 `ordinary0`／`ordinary1` 為什麼分兩版、哪一組對應哪一件衣服。理由：**合成骨架答不出「真卡上這些數合理嗎」**，而那正是這個報告唯一會被人拿去用的方式；順手把那一格未讀的分組語義關掉。
+2. **B2（UE 疊加層）** —— 「畫在對的位置」在那裡才第一次可驗，照 §B.4 已登記的守門：骨骼偏移比對 ＋ **把 Unity→UE 的變換拿掉必須 FAILED**（那一臂是它的正控：證明那個變換真的在被測路徑上）。而拍圖之前先確認疊加層**只畫碰撞**（負控：一張沒有任何碰撞的卡要畫不出東西）。
+
+**(R4) 兩個「推」照舊未判**（「21.2→0.6 是暖快取」、E2 的「換件只列原版」），沒有跟著變綠。
