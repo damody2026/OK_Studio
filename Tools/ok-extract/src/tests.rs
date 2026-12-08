@@ -7958,3 +7958,62 @@ fn me_shader_xml_defaults_override_draw_settings_and_yield_to_card_me() {
     let specular: Vec<_> = mat.floats.iter().filter(|(k, _)| k.eq_ignore_ascii_case("_SpecularPower")).collect();
     assert_eq!(specular, vec![(&"_SpecularPower".to_string(), &0.3)], "the card's ME value must win over the XML default");
 }
+
+/// The face's main mesh `_NormalMap` (ledger 264-25/27): the record that makes UE sample the author's sRGB bytes as
+/// sRGB. Pure: what `mark_face_normal_srgb` writes. The flag is the thing the 264-27 cut changed, so it is asserted by
+/// name; `[1,w,w,0,0]` (the matcap family's) must fail here and say srgb.
+#[test]
+fn face_normal_record_is_the_head_family_srgb() {
+    let mut mesh = ExtractedMesh::default();
+    crate::extract::mark_face_normal_srgb(&mut mesh);
+    let rec = mesh.runtime_textures.get("_NormalMap").copied();
+    assert!(rec.is_some(), "the face _NormalMap has no runtime record: UE's Linear=true default samples it raw");
+    let rec = rec.unwrap();
+    assert_eq!(rec[3], 1, "face _NormalMap record srgb={} (want 1): the bytes are the author's sRGB picture", rec[3]);
+    assert_eq!(rec[4], 1, "face _NormalMap record mip_policy={} (want 1, the head family's encoded mips)", rec[4]);
+}
+
+/// Game oracle for the same cut, at the ABI of a real open: the face's `_NormalMap` bytes, the record UE reads for
+/// them, and the value the shader then samples, against the original's (KKCardShot dump, 264-25: pixel FNV
+/// `a24c3690da9758ba`, sampled mean G 0.4914, A 0.4970, identical on c01/c02/c04/c05/c10/c11). The card is c01, which
+/// does carry a face normal (a card without one would make "equal" vacuous). Needs a KK installation in
+/// `OK_TEST_GAME_ROOT` and this checkout's `Saved/KKCompatCards/c01.png`; prints SKIPPED otherwise.
+#[test]
+#[ignore = "game oracle: a KK installation in OK_TEST_GAME_ROOT and Saved/KKCompatCards/c01.png"]
+fn face_normal_samples_like_the_original_at_the_abi() {
+    let card = std::path::Path::new(crate::test_support::project_path!("Saved/KKCompatCards/c01.png"));
+    let game = crate::test_support::game();
+    if !card.is_file() || !game.join("abdata").is_dir() {
+        eprintln!("SKIPPED: card {} present={} game {} present={}", card.display(), card.is_file(), game.display(), game.join("abdata").is_dir());
+        return;
+    }
+    let card_c = std::ffi::CString::new(card.to_string_lossy().as_bytes()).unwrap();
+    let game_c = std::ffi::CString::new(game.to_string_lossy().as_bytes()).unwrap();
+    let mut raw: *mut crate::session::OkSession = std::ptr::null_mut();
+    let mut err = [0i8; 2048];
+    let status = unsafe { crate::ffi::session_open(game_c.as_ptr(), card_c.as_ptr(), 0, &mut raw, err.as_mut_ptr(), err.len() as i32) };
+    assert!(status == 0 && !raw.is_null(), "open failed: {}", unsafe { std::ffi::CStr::from_ptr(err.as_ptr()) }.to_string_lossy());
+    let s = unsafe { &mut *raw };
+    let faces: Vec<_> = s.parts.iter().filter(|p| p.name == "cf_O_face").collect();
+    assert_eq!(faces.len(), 1, "cf_O_face parts: {}", faces.len());
+    let p = faces[0];
+    let png = p.normal_map.as_ref().expect("c01's face carries a normal map (the positive control): it is absent");
+    let img = crate::teximg::load_from_memory(png).expect("face normal decodes").to_rgba8();
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in img.as_raw() { h = (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3); }
+    let rec = p.runtime_textures.get("_NormalMap").copied();
+    assert!(rec.is_some(), "the face _NormalMap reaches the ABI with no runtime record: UE's Linear=true default samples it raw");
+    let rec = rec.unwrap();
+    // The triple: the bytes (the original's, bit for bit), the flag, the mip policy.
+    assert_eq!(format!("{h:016x}"), "a24c3690da9758ba", "face _NormalMap pixels are no longer the original's");
+    assert_eq!(rec[3], 1, "face _NormalMap record srgb={} (want 1): the shader would read a flat normal's 186 as 0.73", rec[3]);
+    assert_eq!(rec[4], 1, "face _NormalMap record mip_policy={} (want 1)", rec[4]);
+    // The load-bearing quantity: what the shader samples, mip 0, under that flag.
+    let dec = |v: u8| { let c = f64::from(v) / 255.0; if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) } };
+    let n = (img.width() * img.height()) as f64;
+    let (mut g, mut a) = (0.0, 0.0);
+    for px in img.pixels() { g += if rec[3] == 1 { dec(px[1]) } else { f64::from(px[1]) / 255.0 }; a += f64::from(px[3]) / 255.0; }
+    let (g, a) = (g / n, a / n);
+    assert!((g - 0.4914).abs() < 0.0005, "face _NormalMap sampled mean G {g:.4} (srgb={}), the original samples 0.4914", rec[3]);
+    assert!((a - 0.4970).abs() < 0.0005, "face _NormalMap sampled mean A {a:.4}, the original samples 0.4970 (alpha is never decoded)");
+}

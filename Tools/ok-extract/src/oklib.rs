@@ -1672,7 +1672,10 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// card carries the answer as `me-shader-defaults`, optional (2026-12-08).
 /// 59: the face's MaterialEditor shader switch takes the same XML defaults (the 58 hold-back is gone, ledger 264-20):
 /// on the KKUTS face `_1st_ShadeColor` 0.75 -> 0.85 among them, lightening the face's shade on 7 cards (2026-12-08).
-const SESSION_CACHE_REVISION: u32 = 59;
+/// 60: the face's main mesh `_NormalMap` carries an explicit runtime record `[1,w,w,1,1]` (extract::mark_face_normal_srgb,
+/// the head family's): it had no normal landing and sampled the author's sRGB bytes raw (y +0.46 on a flat normal,
+/// ledger 264-25/27). Bytes unchanged; only the record is new (2026-12-08).
+const SESSION_CACHE_REVISION: u32 = 60;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {

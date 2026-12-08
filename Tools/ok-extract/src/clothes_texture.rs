@@ -922,6 +922,12 @@ pub(crate) fn normal_source_srgb(source_srgb: bool, me_override: bool, matcap_sl
 /// (F group, `cf10e0390`). That also answers the question
 /// `the_two_normal_landings_differ_by_exactly_one_row_flip` left open: it was **the body that had one flip too
 /// many**, not the matcap that lacked one.
+/// The `source_srgb` that `convert_runtime_normal_map_me_override` actually passes, for its caller's log line: that
+/// line used to print the literal `rows(false,…)` while this function ran the `true` arm (ledger 264-27).
+pub(crate) fn me_override_body_source_srgb() -> bool {
+    me_normal_srgb() == MeNormalSrgb::All && !crate::texture_bake::skip_transforms_for_measurement()
+}
+
 pub(crate) fn convert_runtime_normal_map_me_override(png: Vec<u8>, flip_rows: bool) -> Vec<u8> {
     // The body `_NormalMap` landing is not the matcap one, so only the `all` reach includes it.
     if me_normal_srgb() != MeNormalSrgb::All {

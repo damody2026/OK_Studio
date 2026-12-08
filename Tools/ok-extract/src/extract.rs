@@ -2,6 +2,14 @@
 //! per-stage functions (Docs/OK_EXTRACT_REFACTOR_PLAN.md); the items it uses live in the crate root.
 use super::*;
 
+/// The face's main mesh `_NormalMap` record (ledger 264-27). The head family's (`mark_native_runtime_normal_texture`
+/// for a non-matcap slot: `[1,w,w,1,1]`), because the face's bytes are the same kind: the author's sRGB picture,
+/// bit-identical to the original's RT dump. `#[track_caller]` so the writer label names this call site's caller.
+#[track_caller]
+pub(crate) fn mark_face_normal_srgb(mesh: &mut ExtractedMesh) {
+    mark_native_runtime_normal_texture(mesh, "_NormalMap");
+}
+
 /// Whether the body's normal map rows are flipped before upload. Its own bundle map: **yes** (`Graphics.Blit`
 /// reverses our decoder's row direction). A card's MaterialEditor override: **no**, the same
 /// `flip_rows = !overridden` as every other MaterialEditor override path (`head_body.rs`, `push.rs`,
@@ -822,8 +830,12 @@ pub(crate) fn extract_session_from_info(
                     // `accessories.rs:847`, which hashes ITS output) is what this landing finally stores. Until
                     // now only one of the two landings was instrumented, so "the same payload is treated two
                     // ways" could not be read off a log at all -- the half-installed-instrument shape.
-                    let (arm_name, out) =
-                        if me_override && raw { ("me_override+raw: passthrough, NO conversion", png) }
+                    // The arm name prints the arguments that actually ran (2026-12-08, ledger 264-27): it used to be
+                    // the literal `rows(false,false)` while the default `OK_ME_NORMAL_SRGB` ran the `true` arm, a log
+                    // line that read like this open's reading and said the opposite of it.
+                    let me_srgb = crate::clothes_texture::me_override_body_source_srgb();
+                    let (arm_name, src_srgb, out): (String, bool, Vec<u8>) =
+                        if me_override && raw { ("me_override+raw: passthrough, NO conversion".into(), false, png) }
                         // `OK_ME_NORMAL_SRGB=1` reaches this landing too (2026-12-04): the same override also lands as
                         // `_NormalMapForMatCap`, which takes an sRGB decision in `accessories.rs`, so leaving this one
                         // out would give one run of bytes two treatments. With the switch off it is the same call as
@@ -831,12 +843,13 @@ pub(crate) fn extract_session_from_info(
                         // `flip_rows` comes from `body_normal_flip_rows(true)`, so the default keeps the override's
                         // own rows and `OK_ME_BODY_NORMAL_NOFLIP=0` restores the old flip. The three arms stay
                         // three different outputs (RAW / old flip / default), which is what the arms gate asserts.
-                        else if me_override { (if flip_restored { "me_override: rows(false,true), old flip restored" }
-                                               else { "me_override: rows(false,false), the override's own rows" },
+                        else if me_override { (format!("me_override: rows(source_srgb={me_srgb},flip={flip_restored}){}",
+                                if flip_restored { ", old flip restored" } else { ", the override's own rows" }), me_srgb,
                             crate::clothes_texture::convert_runtime_normal_map_me_override(png, flip_restored)) }
-                        else { ("bundle: convert_runtime_normal_map", convert_runtime_normal_map(png)) };
+                        else { ("bundle: convert_runtime_normal_map(source_srgb=false (const))".into(), false,
+                            convert_runtime_normal_map(png)) };
                     crate::profile::line(format!("ok-extract: body normal map OUT arm={arm_name}"));
-                    crate::clothes_texture::note_normal_map("body", "_NormalMap", &out, false);
+                    crate::clothes_texture::note_normal_map("body", "_NormalMap", &out, src_srgb);
                     out
                 })
             });
@@ -1497,6 +1510,14 @@ pub(crate) fn extract_session_from_info(
         // (Material Editor) cuts the scalp that would show through its hair. Disabled channels are whitened as for
         // the body, and the face draws masked like the body.
         let face_blend = { let _seg = crate::unity::segment("face/alpha blend"); face_alpha_blend(&mut mesh) };
+        // The face's main mesh had no normal-map landing at all (ledger 264-27): its `_NormalMap` reached UE with no
+        // record, and `KKRuntimeMaterial.cpp:325`'s `Linear=true` default sampled the bytes raw. Those bytes are the
+        // author's sRGB picture -- bit-identical to the original's RT dump (264-25) -- so the shader read a flat
+        // normal's 186 as 0.73 (y +0.46). It joins the head family (`head_body.rs:219-225`): bytes unchanged, the
+        // record written explicitly as `[1,w,w,1,1]` (srgb, encoded mips), not left to a call-site default.
+        if mesh.normal_map_png.is_some() && material_editor_converts_normals(game_root) {
+            mark_face_normal_srgb(&mut mesh);
+        }
         crate::mod_forward::post_texture("head", &mesh.name, outfit, &mut mesh.texture_png);
         let _seg_emit = crate::unity::segment("face/emit");
         let (p, tex) =
