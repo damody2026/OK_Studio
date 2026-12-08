@@ -1516,3 +1516,68 @@ log `filter=(none) strength=0.35 posts=2`；**接着载入第二张卡**（C002�
 ⇒ 画面上没有症状（灯被藏就不亮），而 actor 一直累积；
 **而 `PreserveWorld=true` 那条路（`OKInteractionMode.cpp:580`）连藏都不藏** ⇒ 旧的灯还亮着。
 两者都没量过影响面，所以是一列**潜伏**，不是这一刀。
+
+---
+
+## I.16 拆 `FilterLut`（A3 的前半，2026-12-08）
+
+### 这一刀
+`FOKStudioCatalog::FilterLut` 拆成两半：**「载入 strip」**（它自己，照旧按 `No` 查目录、
+`ok_studio_texture_png`、`DecompressImage`）＋**「strip→256×16」**
+（`OKColorGradingLutFromSourceStrip(const FImage&)`，`OKSTUDIO_API`，宣告在 `Public/OKStudioCatalog.h`）。
+数学一个字没改，连注解都搬过去。原本内嵌的 1024×32 尺寸检查移进新函式。
+
+**为什么要拆**：那个正控按构造需要它 —— 目录编号那个形式**喂不进任何东西**，
+而 17 条里没有一条是 identity（§I.14 五）。
+
+### 守门一：那 17 张逐位元不变（`StudioFilterLutIdentity`）
+对 17 条各做一次 `FilterLut`、取 mip 0 的 **SHA-1**、和一张**写死的 17 笔表**比。
+**17 笔不是 1 笔**：一笔会在「新路径刚好对那一张是对的」时通过。
+那张表的来源写在注解里（这个测试自己产的，2026-12-08，`f398b1d16` 的 `FilterLut`，E 树的 `base_v1`）
+—— 一个 hash 身分断言的比较对象没有日期，就是「拿旧版本产的东西当正确的那一份」那个陷阱。
+库里没有那些 LUT 的机器**印 SKIPPED 并说出是哪一种**，而这个测试跑过的凭据是**它没有印 SKIPPED**。
+
+```
+正面  hashed=17 of 17  valid=1   {Success}
+反面  把 `R * 31.f / 15.f` 改成 `/ 16.f` ⇒ **17 笔全部不同**、identity 也不同
+      （exit 0、compiled=1、0 个 error ⇒ 那一臂编得过，它的红是断言的）
+```
+
+### 守门二：那个正控（`StudioStripConverter`）
+合成一张 identity strip（`v(r) = round(255r/31)`，1024×32、BGRA8、sRGB）⇒ 转出来必须和
+`OKNeutralGradeLut()` **逐位元相同**（两边都是 `256x16:2270437f…`）。
+
+**落刀前先算过**：32 级的 ramp 量化成 8 bit **不是精确线性**的
+⇒ 这个相等不是免费的：插值出来的值离精确的 `17R` 最差 **0.4/255**，而 16 级全部 round 回去。
+（先算、再设计实验：算不出来就不该把「逐位元相同」登记成预期。）
+
+**而第一版的反面臂没响，而它的编辑确实套上了** —— 它扰动的那个 tap `(r,g,b)=(5,9,7)`
+只在小数位置被读到，总权重 `0.1333 × 0.2667 × 0.2 = 0.0071`
+⇒ 一步 `1/255` 只让输出动 `0.007/255`，`QuantizeRound` 把它吃掉了。
+**一条效果落在量化以下的臂不是弱，是没有臂**：它分不开一个坏掉的转换器和一个好的。
+改成两条：
+
+| 臂 | 扰动 | 为什么会响 |
+|---|---|---|
+| A | `(0,0,0)` 的 R ＋1 步 | 那个 tap 在 `(R,G,B)=(0,0,0)` 这一格的权重是 **1** |
+| B | `(15,15,15)` 的 R ＋8 步 | 那个 tap 只在 `f=0.4667` 被读，权重 `0.4667³=0.102` ⇒ 8 步动 `0.8/255`，够过 round |
+
+两条都响（`armA=efced513…`、`armB=aa01c86b…`，都不等于 `2270437f…`）。
+另外断言一张 **256×16 的输入必须回 null**（读卡器那个 PNG 载入器不检查尺寸，所以这是唯一检查的地方）。
+
+### 这个正控**守不住**什么（写下来，不要让它看起来是全覆盖）
+**一条 identity 的 ramp 对任何凸组合的重取样都是不变量** ⇒ 「和 `OKNeutralGradeLut()` 逐位元相同」
+钉住的是**索引、尺寸、旗标与 round**，**对插值权重什么都没说**。
+权重是由**守门一**钉的：它那 17 个输入不是线性的，而它的比较对象是**拆之前**那份程式产出的东西。
+两条守门各守一半，缺一条都不够。
+
+**驗證（同一趟）**
+```
+cargo check                      0
+cargo check --no-default-features 0
+OpenKoikatsuEditor Development   exit 0  compiled=1
+OpenKoikatsu      Development    exit 0  compiled=23
+automation OpenKoikatsu.Reader   六條 {Success}：ColliderOverlay／DisplayFilterOnePath／
+                                 DisplayFilterPanel／StudioFilterLutIdentity（hashed=17 of 17）／
+                                 StudioPostProcessDenominator（ours=1,1,1,1）／StudioStripConverter
+```

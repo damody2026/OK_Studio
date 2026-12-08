@@ -65,6 +65,15 @@ struct FOKStudioFkBone
 };
 
 /** Studio screen filter (Filter sheet): an Amplify Color LUT (1024x32) in a game bundle; scenes pick one by number. */
+/** The Studio screen filters' Amplify Color strip (1024x32: 32 blue slices of 32x32, x = r + 32b, y = g, Unity's
+ *  row order and encoded texels preserved) as an Unreal colour-grading LUT: **256x16**, because
+ *  PostProcessCombineLUTs.usf samples a user LUT with 16 written into it (:208/212/216/220, the four blend slots)
+ *  whatever r.LUT.Size says -- that cvar sizes the combined output render target, a different quantity. Null unless
+ *  Strip is 1024x32. Exported (2026-12-08) so the card reader's display filter uses this one converter instead of a
+ *  second copy of the arithmetic, and so a synthesised identity strip can be put through it: that is the only
+ *  positive control it can have, since none of the catalogue's filters is an identity. */
+OKSTUDIO_API class UTexture2D* OKColorGradingLutFromSourceStrip(const struct FImage& Strip);
+
 struct FOKStudioFilter
 {
 	int32 No = 0;

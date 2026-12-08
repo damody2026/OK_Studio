@@ -420,6 +420,39 @@ UTexture* FOKStudioCatalog::SourceFilterLut(int32 No) const
 	Cache.Add(No, TStrongObjectPtr<UTexture2D>(Lut)); return Lut;
 }
 
+UTexture2D* OKColorGradingLutFromSourceStrip(const FImage& Strip)
+{
+	if (Strip.SizeX != 1024 || Strip.SizeY != 32) return nullptr;
+	// Amplify Color: 32 blue slices of 32x32 side by side (x = r + 32 b, y = g from the top). Unreal: 16 slices of 16x16.
+	FImage Src;
+	Strip.CopyTo(Src, ERawImageFormat::BGRA8, EGammaSpace::sRGB);
+	const TArrayView64<FColor> In = Src.AsBGRA8();
+	auto At = [&In](int32 R, int32 G, int32 B) { return FLinearColor(In[int64(G) * 1024 + B * 32 + R].ReinterpretAsLinear()); };
+	auto Sample = [&At](float R, float G, float B)
+	{
+		const int32 R0 = FMath::FloorToInt(R), G0 = FMath::FloorToInt(G), B0 = FMath::FloorToInt(B);
+		const int32 R1 = FMath::Min(R0 + 1, 31), G1 = FMath::Min(G0 + 1, 31), B1 = FMath::Min(B0 + 1, 31);
+		const float Fr = R - R0, Fg = G - G0, Fb = B - B0;
+		auto Plane = [&](int32 Bi) { return FMath::Lerp(FMath::Lerp(At(R0, G0, Bi), At(R1, G0, Bi), Fr), FMath::Lerp(At(R0, G1, Bi), At(R1, G1, Bi), Fr), Fg); };
+		return FMath::Lerp(Plane(B0), Plane(B1), Fb);
+	};
+	UTexture2D* Lut = UTexture2D::CreateTransient(256, 16, PF_B8G8R8A8);
+	if (!Lut || !Lut->GetPlatformData() || Lut->GetPlatformData()->Mips.IsEmpty()) return nullptr;
+	FColor* Out = static_cast<FColor*>(Lut->GetPlatformData()->Mips[0].BulkData.Lock(LOCK_READ_WRITE));
+	for (int32 G = 0; G < 16; ++G)
+		for (int32 B = 0; B < 16; ++B)
+			for (int32 R = 0; R < 16; ++R)
+				Out[G * 256 + B * 16 + R] = Sample(R * 31.f / 15.f, G * 31.f / 15.f, B * 31.f / 15.f).QuantizeRound();
+	Lut->GetPlatformData()->Mips[0].BulkData.Unlock();
+	// The LUT holds display-encoded colours indexed by display-encoded colours: sampled as stored, not linearised.
+	Lut->SRGB = false;
+	Lut->LODGroup = TEXTUREGROUP_ColorLookupTable;
+	Lut->Filter = TF_Bilinear;
+	Lut->AddressX = Lut->AddressY = TA_Clamp;
+	Lut->UpdateResource();
+	return Lut;
+}
+
 UTexture* FOKStudioCatalog::FilterLut(int32 No) const
 {
 	static TMap<int32, TStrongObjectPtr<UTexture2D>> Cache;
@@ -432,35 +465,8 @@ UTexture* FOKStudioCatalog::FilterLut(int32 No) const
 		TArray<uint8> Png;
 		FImage Source;
 		if (Size > 0) { Png.SetNumUninitialized(Size); ok_studio_texture_png(Lib.Get(), Bundle.Get(), File.Get(), Png.GetData(), Size); }
-		if (Size > 0 && FImageUtils::DecompressImage(Png.GetData(), Png.Num(), Source) && Source.SizeX == 1024 && Source.SizeY == 32)
-		{
-			// Amplify Color: 32 blue slices of 32x32 side by side (x = r + 32 b, y = g from the top). Unreal: 16 slices of 16x16.
-			FImage Src;
-			Source.CopyTo(Src, ERawImageFormat::BGRA8, EGammaSpace::sRGB);
-			const TArrayView64<FColor> In = Src.AsBGRA8();
-			auto At = [&In](int32 R, int32 G, int32 B) { return FLinearColor(In[int64(G) * 1024 + B * 32 + R].ReinterpretAsLinear()); };
-			auto Sample = [&At](float R, float G, float B)
-			{
-				const int32 R0 = FMath::FloorToInt(R), G0 = FMath::FloorToInt(G), B0 = FMath::FloorToInt(B);
-				const int32 R1 = FMath::Min(R0 + 1, 31), G1 = FMath::Min(G0 + 1, 31), B1 = FMath::Min(B0 + 1, 31);
-				const float Fr = R - R0, Fg = G - G0, Fb = B - B0;
-				auto Plane = [&](int32 Bi) { return FMath::Lerp(FMath::Lerp(At(R0, G0, Bi), At(R1, G0, Bi), Fr), FMath::Lerp(At(R0, G1, Bi), At(R1, G1, Bi), Fr), Fg); };
-				return FMath::Lerp(Plane(B0), Plane(B1), Fb);
-			};
-			Lut = UTexture2D::CreateTransient(256, 16, PF_B8G8R8A8);
-			FColor* Out = static_cast<FColor*>(Lut->GetPlatformData()->Mips[0].BulkData.Lock(LOCK_READ_WRITE));
-			for (int32 G = 0; G < 16; ++G)
-				for (int32 B = 0; B < 16; ++B)
-					for (int32 R = 0; R < 16; ++R)
-						Out[G * 256 + B * 16 + R] = Sample(R * 31.f / 15.f, G * 31.f / 15.f, B * 31.f / 15.f).QuantizeRound();
-			Lut->GetPlatformData()->Mips[0].BulkData.Unlock();
-			// The LUT holds display-encoded colours indexed by display-encoded colours: sampled as stored, not linearised.
-			Lut->SRGB = false;
-			Lut->LODGroup = TEXTUREGROUP_ColorLookupTable;
-			Lut->Filter = TF_Bilinear;
-			Lut->AddressX = Lut->AddressY = TA_Clamp;
-			Lut->UpdateResource();
-		}
+		if (Size > 0 && FImageUtils::DecompressImage(Png.GetData(), Png.Num(), Source))
+			Lut = OKColorGradingLutFromSourceStrip(Source);
 	}
 	Cache.Add(No, TStrongObjectPtr<UTexture2D>(Lut));
 	return Lut;

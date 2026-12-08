@@ -6,6 +6,11 @@
 #include "EngineUtils.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "OKStudioCatalog.h"
+#include "KKRuntimeDisplayProfile.h"
+#include "Engine/Texture2D.h"
+#include "Misc/SecureHash.h"
+#include "ImageCore.h"
 #if WITH_DEV_AUTOMATION_TESTS
 
 // A1's property is one the compiler cannot see: that the reader's two post-process branches both go through
@@ -202,6 +207,148 @@ bool FOKStudioPostProcessDenominator::RunTest(const FString&)
 
 	GEngine->DestroyWorldContext(World);
 	World->DestroyWorld(false);
+	return !HasAnyErrors();
+}
+
+namespace
+{
+/** SHA-1 of a transient texture's mip 0, so "the same LUT" is an identity and not "a LUT came back". */
+FString Mip0Sha(UTexture* Tex)
+{
+	UTexture2D* T = Cast<UTexture2D>(Tex);
+	if (!T || !T->GetPlatformData() || T->GetPlatformData()->Mips.IsEmpty()) return TEXT("(none)");
+	FTexture2DMipMap& Mip = T->GetPlatformData()->Mips[0];
+	const int64 Bytes = Mip.BulkData.GetBulkDataSize();
+	const void* Data = Mip.BulkData.LockReadOnly();
+	uint8 Digest[20] = {};
+	FSHA1::HashBuffer(Data, Bytes, Digest);
+	Mip.BulkData.Unlock();
+	FString Hex;
+	for (uint8 B : Digest) Hex += FString::Printf(TEXT("%02x"), B);
+	return FString::Printf(TEXT("%dx%d:%s"), T->GetSizeX(), T->GetSizeY(), *Hex);
+}
+}
+
+// The split of FilterLut into "load the strip" + "strip -> 256x16" has to be a pure refactor, and the comparison
+// object is seventeen hashes, not one: a single LUT would also pass when the new path happens to be right for that
+// one. The table below was produced by this very test on 2026-12-08 against FilterLut as it stood at f398b1d16
+// (E tree, Content/IndependentResources/base_v1) -- that provenance is the point, since a hash identity assertion
+// whose comparison object has no date is the trap of comparing against something an older build wrote.
+// A machine without the library has no LUTs to hash: that prints SKIPPED and says so, and the evidence that this
+// test ran is that it did NOT print it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStudioFilterLutIdentity, "OpenKoikatsu.Reader.StudioFilterLutIdentity",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStudioFilterLutIdentity::RunTest(const FString&)
+{
+	static const TCHAR* Expected[] = {
+		TEXT("256x16:b320ec57c8716054de7237c6e957ce6c0385c751"),   // 0  Lut_Amount
+		TEXT("256x16:56b9138600d02c20af0f2edcfd6a8a0aac6c6802"),   // 1  Lut_TimeSunset1
+		TEXT("256x16:22e8170a29ed1aec62667ac08885e11b59201658"),   // 2  Lut_TimeNight1
+		TEXT("256x16:45279f38b63db33b03df44570249612eb6ce2279"),   // 3  Lut_Live_st
+		TEXT("256x16:564efcc2b042fc674149fe270f311d64d36754df"),   // 4  Lut_Vibrance_D
+		TEXT("256x16:85b3bfc430c8b7be65f18d7625266c2c85d10dff"),   // 5  Lut_OldPoster2
+		TEXT("256x16:bdf701f491fad6bcbea6c500520a5556d5143fb0"),   // 6  Lut_Retro
+		TEXT("256x16:3835412c004f68e7f14fc40722e2a4d75a0558b7"),   // 7  Lut_Flat
+		TEXT("256x16:97ae9a409d59861e83b86ee33a89c54155a21d49"),   // 8  Lut_Illust2
+		TEXT("256x16:a7a3077e0a2814b1596d1bdab31e17c549219f98"),   // 9  Lut_Comic
+		TEXT("256x16:ae2a469f25686b3582f0efcb8b78ea6350333bf6"),   // 10 Lut_Mono
+		TEXT("256x16:abc278c092e0ecdfa142d66889f667f579df83af"),   // 11 Lut_Sepia
+		TEXT("256x16:90d4477cd7b7329623f75dd3620cb9c8c94d5455"),   // 12 Lut_MonoReverse
+		TEXT("256x16:be97624c2b2e76fed3ab75d69309108210789d3d"),   // 13 Lut_Invert
+		TEXT("256x16:ced62a14c377f20bccf40a3d6a711661a0c46243"),   // 14 Lut_MonoRed
+		TEXT("256x16:4e61278f6675400894e65921b69fe6ceff6ae92c"),   // 15 Lut_MonoBlue
+		TEXT("256x16:78f90985b24890f4d79f4b4a667f818f46613eb9"),   // 16 Lut_MonoGreen
+	};
+	const FOKStudioCatalog& Catalog = FOKStudioCatalog::Get();
+	if (Catalog.Filters.Num() == 0)
+	{
+		UE_LOG(LogTemp, Display, TEXT("OK studio filter lut identity SKIPPED: no filters in the studio catalogue"));
+		return true;
+	}
+	int32 Hashed = 0;
+	for (const FOKStudioFilter& F : Catalog.Filters)
+	{
+		const FString Sha = Mip0Sha(Catalog.FilterLut(F.No));
+		UE_LOG(LogTemp, Display, TEXT("OK studio filter lut no=%d file=%s sha=%s"), F.No, *F.File, *Sha);
+		if (Sha == TEXT("(none)")) continue;
+		++Hashed;
+		if (F.No >= 0 && F.No < int32(UE_ARRAY_COUNT(Expected)))
+			TestEqual(FString::Printf(TEXT("filter %d (%s) unchanged"), F.No, *F.File), Sha, FString(Expected[F.No]));
+		else
+			AddError(FString::Printf(TEXT("filter %d is outside the recorded table (%d entries): record it"), F.No, int32(UE_ARRAY_COUNT(Expected))));
+	}
+	if (Hashed == 0)
+	{
+		UE_LOG(LogTemp, Display, TEXT("OK studio filter lut identity SKIPPED: the library served no filter LUT"));
+		return true;
+	}
+	UE_LOG(LogTemp, Display, TEXT("OK studio filter lut identity hashed=%d of %d valid=%d"),
+		Hashed, Catalog.Filters.Num(), HasAnyErrors() ? 0 : 1);
+	return !HasAnyErrors();
+}
+
+// The positive control for the converter the display filter borrows (2026-12-08): an identity strip has to come out
+// bit-identical to OKNeutralGradeLut(), the table the reader already writes for "no filter". Synthesised, because
+// none of the 17 catalogue filters is an identity -- and that is exactly why the split of FilterLut into "load the
+// strip" + "strip -> 256x16" was needed: the catalogue-number form cannot be fed anything.
+// The arm is in the test rather than beside it: one tap nudged by one step must change the result. Without it,
+// "bit-identical" would also pass when both sides are empty, and the arithmetic in between would be unguarded.
+// Worked out before building: a 32-step ramp quantised to 8 bits is not exactly linear, so this is not free --
+// the interpolated value lands 0.4/255 at worst from the exact 17*R, which rounds to it on all 16 steps.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKStudioStripConverter, "OpenKoikatsu.Reader.StudioStripConverter",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKStudioStripConverter::RunTest(const FString&)
+{
+	auto IdentityStrip = []
+	{
+		FImage Strip;
+		Strip.Init(1024, 32, ERawImageFormat::BGRA8, EGammaSpace::sRGB);
+		TArrayView64<FColor> Px = Strip.AsBGRA8();
+		for (int32 B = 0; B < 32; ++B)
+			for (int32 G = 0; G < 32; ++G)
+				for (int32 R = 0; R < 32; ++R)
+					Px[int64(G) * 1024 + B * 32 + R] = FColor(
+						uint8(FMath::RoundToInt(R * 255.f / 31.f)),
+						uint8(FMath::RoundToInt(G * 255.f / 31.f)),
+						uint8(FMath::RoundToInt(B * 255.f / 31.f)), 255);
+		return Strip;
+	};
+
+	const FString Neutral = Mip0Sha(OKNeutralGradeLut());
+	FImage Strip = IdentityStrip();
+	const FString Converted = Mip0Sha(OKColorGradingLutFromSourceStrip(Strip));
+	TestEqual(TEXT("an identity strip converts to the neutral LUT, bit for bit"), Converted, Neutral);
+	TestNotEqual(TEXT("the neutral LUT is not an empty hash"), Neutral, FString(TEXT("(none)")));
+
+	// Two arms, and the first draft of the first one did not fire -- worth writing down, because the edit had applied:
+	// the tap it nudged, (r,g,b) = (5,9,7), is read only at fractional positions, with total weight
+	// 0.1333 * 0.2667 * 0.2 = 0.0071, so one step of 1/255 moves the output by 0.007/255 and QuantizeRound eats it.
+	// An arm whose effect is below the quantisation is not a weak arm, it is no arm: it cannot tell a broken
+	// converter from a working one. So arm A nudges a tap the sampler reads with weight 1 (an exact grid corner,
+	// R*31/15 = 0 at R = 0), and arm B nudges a tap that is only ever read fractionally, by enough to clear the
+	// rounding (weight 0.4667^3 = 0.102, so 8 steps move it 0.8/255).
+	Strip.AsBGRA8()[0].R += 1;   // arm A: (r,g,b) = (0,0,0), weight 1 in the sample at (0,0,0)
+	const FString NudgedCorner = Mip0Sha(OKColorGradingLutFromSourceStrip(Strip));
+	TestNotEqual(TEXT("arm A: one step at a tap read with weight 1 changes the result"), NudgedCorner, Neutral);
+
+	Strip = IdentityStrip();
+	Strip.AsBGRA8()[int64(15) * 1024 + 15 * 32 + 15].R += 8;   // arm B: read only at f = 0.4667 on all three axes
+	const FString NudgedInner = Mip0Sha(OKColorGradingLutFromSourceStrip(Strip));
+	TestNotEqual(TEXT("arm B: eight steps at an interpolated tap changes the result"), NudgedInner, Neutral);
+
+	// What this control does NOT pin: an identity ramp is invariant under any convex resampling, so matching
+	// OKNeutralGradeLut() bit for bit says the indexing, the size, the flags and the rounding are right -- it says
+	// nothing about the interpolation weights. Those are guarded by StudioFilterLutIdentity instead: its seventeen
+	// inputs are not linear, and its comparison object is what the pre-split code produced.
+
+	// A strip that is not 1024x32 must come back null rather than be read as if it were (the reader's PNG loader
+	// does not check the size, so this is the one place that does).
+	FImage Wrong;
+	Wrong.Init(256, 16, ERawImageFormat::BGRA8, EGammaSpace::sRGB);
+	TestNull(TEXT("a 256x16 input is refused"), OKColorGradingLutFromSourceStrip(Wrong));
+
+	UE_LOG(LogTemp, Display, TEXT("OK studio strip converter neutral=%s identity=%s armA=%s armB=%s valid=%d"),
+		*Neutral, *Converted, *NudgedCorner, *NudgedInner, HasAnyErrors() ? 0 : 1);
 	return !HasAnyErrors();
 }
 #endif
