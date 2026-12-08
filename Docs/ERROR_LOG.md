@@ -17834,3 +17834,57 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - 原因：转卡那条路不支援 KK 卡。KK 的 12 张经库转 OK 卡全部 EXIT 1，身体停在 `Koikano/main_skin`。
 - 和 A 线那一列是同一条：外来卡的闸 `card_is_foreign_to_library` 只在 `open_original_card`／`card_absent_mods`，不在转卡路上；`remake_ok_card` 的 doc 写的是 KKS 原作卡。
 - 它不在结案条件的路上（结案用直接开卡），但它正是那条反面臂做不出来的原因。
+
+### 帐本 一之二百六十四之八：裁决 376ca03d7 —— 脸的 uniform 两侧不封闭（全是 XML 预设那一族）；`_rimV` 单值臂归属不了；「c01 只差 2 个值」那个前提是比对范围给的
+
+**R1 脸的 uniform 并排**（`F:\OpenKoikatsu\Saved\Tests\FaceDM1208\facepair\face_matcmp.txt`）
+- 参考那一侧：`FaceDMRefU1208\Card<i>.texinfo_face.tsv`（167 个 uniform 的 float 栏）。
+- 我们这一侧：MaterialAudit 只存贴图、没有 uniform，所以**并排不是现成的**。加了临时仪器 `OK_MATDUMP`（`extract.rs` 脸的 `apply_native_skin_draw_settings` 之后印最终 float／color，已拿回 HEAD），CLI 在 KK 目录、HEAD 程式开 12 张。
+- 比对脚本 `matcmp.lua` 第一版用 `%S+` 切 shader 名，`Shader Forge/main_skin` 带空格，所以 c06／c07／c08 读成 0 个、**作废**。改成 `[^\t]+` 重跑。
+- **范围限定**：只比我们 Rust 材质里**有**的键。我们这侧缺的键会由 UE 配方预设补，那一部分没比。
+
+| 卡 | 两侧都有、相同 | 不同 | 不同的键 |
+|---|---|---|---|
+| c01 c02 c04 c05 c11（KKUTS） | 35～37 | 6 | `_outline` 1/0、`_rimV` 0.4/0、`_rimpower` 0.1/0、`_ShadowExtend` 0.66/0.5、`_SpecularPowerNail` ~0.6/0、`_DetailNormalMapScale` −1/0 |
+| c03 c09 c10（KKUTS） | 40～42 | 3 | `_outline`、`_rimV`、`_rimpower` |
+| c12（KKUTS） | 34 | 8 | 上面 6 个，加 `_SpecularPower` 0.242/0、`_SpecularColor` 0.784/1 |
+| c06（参考 KKUTSitem，我们 Forge `main_skin`：`kkutsitem` 不在支持清单） | 26 | 7 | 同族，加 `_SpecularColor` |
+| c07 c08（两侧都是 Forge `main_skin`，没换 shader） | 27 | **0** | — |
+
+- ⇒ **不封闭**。KKUTS 脸 9/9 都有分歧，而且每一个不同都是 **XML 预设那一族**：参考那侧是 manifest `DefaultValue`（0／0.5），我们是 draw 设定或来源材质的值。
+- ⇒ 照裁决的第二支：脸那一刀的「变远」**不能当表示法的证据**；**刀序翻过来，先落 XML，再在 XML 之上重量脸这一刀。**
+- 而 XML 那份 patch 只套身体，**脸的换 shader 也要套**（264 之三写的「只有身体」那条范围要改）。
+
+**R3 位元的独立样本**
+- 参考那一侧每张 dump 的 `pixfnv`：KKUTS 脸 c01–c05、c09、c11 是**同一张遮罩**（`e0bfad7248a0299d`），c10、c12 各自不同；c06、c07、c08 各自不同。
+- 我们送出的 c01 也是那一份（SHA256 同 c03／c09，`5D6FB800…`）。补 **c10**（SHA256 `E62B8108…`，独立的一份）：1048576/1048576 逐位相同，翻转臂 202728。
+- ⇒ 逐位相同的**独立档案共 4 份**（KKUTS 族的共用那份、c10、c06、c07），不是「5 张卡」。
+
+**R4 `_rimV` 单值臂：归属不了**（`rimv0_regions.tsv`）
+- 臂：临时在身体换 shader 之后只写 `_rimV`（在卡片 ME 之前，和 XML 预设同一个位置），其余 XML 不套；开关 `OK_ARM_RIMV0`，已拿回 HEAD。
+- CLI 证明这条 Rust 路走得到：`ARM rimV0 role=body material=cf_m_body shader=KKUTS`。读卡器的 log 不收 `eprintln`，那一行在读卡器里看不到。
+
+| 组 | c01 胸部框 raw | c05 胸部框 raw |
+|---|---|---|
+| HEAD（`DM_H_After`） | 104.202 | 103.492 |
+| 同建置、不开开关（`RimV0_Ctl`） | 104.201 | 103.492 |
+| `_rimV`=0（`RimV0_Arm`） | 104.201 | 103.492 |
+| `_rimV`=5，正控（`RimV5_Arm`，只拍 c01） | 104.202 | — |
+| XML 全套（`XML_H_After`，读数） | 56.199 | 53.658 |
+
+- 正控 `_rimV`=5 对同建置对照：full 0 个像素差 >2、torso 5 个、head 22 个。XML 全套对同建置对照：torso **338812** 个。
+- ⇒ **正控失败，这一臂归属不了**。CLI 那一行证明 Rust 那条路走得到，KKUTS 的 cbuffer 也绑了 `_rimV`（`KKUTSBindings.inl:90`，偏移 884），但**绑进 cbuffer 不等于 shader 读它**：可能程式不读那个位置，也可能读了而被别的东西乘掉。**没有候选，未判。**
+- ⇒ 胸部框掉一半的「第一候选是 `_rimV`」**撤回**。依据（R3 的 `rimV` 差别）是真的读数，但那条臂量出它在 UE 那一侧对画面没有作用（正控也一样）。c03／c09 不动的那个分母现在**回到未解释**：它们和 c01／c05 在 Rust 材质上的差别不只 `_rimV`（各 69～73 个键改动的组成不同），没有逐键排除。
+
+**「c01 改前只差 2 个值」这个前提是比对范围给的，不是读数**
+- 264 之三那次值守门（`matcmp.txt`）只比我们 Rust 材质里有的键：c01 是 40 相同、2 不同，**共 42 个，而参考有 119 个**。
+- 其余 77 个参考 uniform 在我们这一侧取 UE 配方预设（`KKUTSBindings.inl` 的宣告预设），**从来没比过**。
+- XML 预设正是把那一批键写进 Rust 材质（c01 改后 92 个相同、0 个不同：多出来的 50 个就是它们）。
+- ⇒ 「那一半的功劳落在至多两个值上」**不成立**。XML 写进的约 50 个原本走配方预设的键都是候选，其中 `KKUTSBindings.inl` 与 manifest 不同的有 12 个（264-262 `xml_vs_inl.txt`：`1st_ShadeColor`、`2nd_ShadeColor`、`HighColor_Power`、`RimLight_Power`…）。这一项归属要换成按组分臂（那 12 个一组、其余一组），**没做**。
+
+**R5 KK 眼线的 `_rimV`**（`EyelineRimV1208\Card<i>.matfloats.tsv`，`--mat-floats _rimV,_rimpower`，plugins／config 跑前跑后 0 差异）
+- c06：`cf_O_eyeline` slot 1 `cf_m_eyeline_kage`，shader `Shader Forge/main_alpha`，**宣告** `_rimV` = **0.75**，`_rimpower` 0.5。另外两个眼线材质（`cf_m_eyeline_00_up`、`cf_m_eyeline_down`，`toon_eyew_lod0`）没有这个属性（absent）。
+- c01：同一个材质被卡片 ME 换成 KKUTS，`_rimV` 0、`_rimpower` 0。
+- 这一栏就是 A 线 12-07 退出来那一刀要的参考侧读数。
+
+**树与 DLL**：两个临时仪器（`OK_MATDUMP` 脸、`OK_ARM_RIMV0`）都已 `git checkout HEAD` 拿回。`cargo build` lib＋bin 与两个 UE 目标都在 HEAD 上重建，`Result: Succeeded`。
