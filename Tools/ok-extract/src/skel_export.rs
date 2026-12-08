@@ -230,6 +230,103 @@ pub(crate) fn dump_tbn_full(parts: &[SessionPart]) {
     }
 }
 
+/// `OK_TBN_FULL`: the bake hop (`bake_part_dirs`) set against a one-hop skin, for every body part, at the pose
+/// this session holds (shape + ABMX + neutral pose; a CLI open runs no dynamic bones). Ours is two hops:
+/// `baked = normalize(Σw R·B·n)` with `R` the bind-tree worlds, then the GPU's `normalize(Σw P·R⁻¹·baked)` with `P`
+/// the posed worlds (by bone name). The one-hop form is Unity's `normalize(Σw P·B·n)` (matrix, not inverse
+/// transpose, as 264-57 read it). Single-bone vertices are equal for any `R·B` by algebra, so they are this
+/// instrument's control; the multi-bone vertices are the denominator (ERROR_LOG 264-64).
+pub(crate) fn dump_bake_hop(sess: &OkSession) {
+    if crate::profile::var("OK_TBN_FULL").is_err() { return; }
+    let (Some(rest), Some(posed)) = (bind_body(sess), sess.body_skel.as_ref()) else {
+        crate::profile::line(format!("OKBAKEHOP SKIP bind_body={} body_skel={}", bind_body(sess).is_some(), sess.body_skel.is_some()));
+        return;
+    };
+    let posed_by_name: HashMap<&str, &Mat4> = posed.names.iter().map(|n| n.as_str()).zip(posed.worlds.iter()).collect();
+    let angle = |a: [f32; 3], b: [f32; 3]| -> f64 {
+        let (a, b) = (a.map(f64::from), b.map(f64::from));
+        let cross = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let c = (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
+        c.atan2(a[0] * b[0] + a[1] * b[1] + a[2] * b[2]).to_degrees()
+    };
+    let parts: Vec<(usize, &SessionPart)> = sess.parts.iter().enumerate().filter(|(_, p)| p.skel_kind == 1).collect();
+    crate::profile::line(format!("OKBAKEHOP body_parts={} posed_bones={} bind_bones={}", parts.len(), posed.names.len(), rest.names.len()));
+    for (index, part) in parts {
+        let n = part.rest_positions.len();
+        let (worlds, binds) = palettes(&rest, part);
+        if part.rest_normals.len() != n || part.weights.len() != n || part.bone_idx.len() != n || worlds.is_empty() || binds.len() != worlds.len() {
+            crate::profile::line(format!("OKBAKEHOP {index} name={} SKIP verts={n} normals={} weights={} bone_idx={} worlds={} binds={}",
+                part.name, part.rest_normals.len(), part.weights.len(), part.bone_idx.len(), worlds.len(), binds.len()));
+            continue;
+        }
+        let nb = worlds.len();
+        let skin_mats: Vec<Option<(Mat4, Mat4)>> = (0..nb).map(|bi| {
+            let p = posed_by_name.get(rest.names.get(bi)?.as_str())?;
+            Some((pose::mat_mul_pub(p, &pose::mat_inv_pub(&worlds[bi])), pose::mat_mul_pub(p, &binds[bi])))
+        }).collect();
+        let mut used = vec![false; nb];
+        let baked = lbs_dirs(&part.rest_normals, &part.weights, &part.bone_idx, &worlds, &binds);
+        let (mut single, mut multi, mut unmatched) = (0usize, 0usize, 0usize);
+        let (mut single_max, mut multi_max, mut multi_sum, mut multi_over) = (0f64, 0f64, 0f64, 0usize);
+        let mut bake_max = 0f64;
+        for i in 0..n {
+            let (w, b) = (part.weights[i], part.bone_idx[i]);
+            let influences: Vec<usize> = (0..4).filter(|&k| w[k].abs() >= 1e-6 && (b[k] as usize) < nb).collect();
+            bake_max = bake_max.max(angle(baked[i], normalize_dir(part.rest_normals[i])));
+            if influences.iter().any(|&k| skin_mats[b[k] as usize].is_none()) { unmatched += 1; continue; }
+            let (mut ours, mut unity) = ([0f32; 3], [0f32; 3]);
+            for &k in &influences {
+                let bi = b[k] as usize;
+                used[bi] = true;
+                let (two, one) = skin_mats[bi].unwrap();
+                let (o, u) = (mat_dir(&two, baked[i]), mat_dir(&one, part.rest_normals[i]));
+                for c in 0..3 { ours[c] += o[c] * w[k]; unity[c] += u[c] * w[k]; }
+            }
+            let deg = angle(normalize_dir(ours), normalize_dir(unity));
+            if influences.len() <= 1 { single += 1; single_max = single_max.max(deg); } else {
+                multi += 1; multi_max = multi_max.max(deg); multi_sum += deg; if deg >= 0.39 { multi_over += 1; }
+            }
+        }
+        // Directions see only the 3x3 of R·B (the translation column moves positions, not normals), so the
+        // deviation is taken there; the bones over 1e-3 are listed by name, largest first.
+        let mut rb_max = 0f32;
+        let mut rb_bones: Vec<(f32, &str)> = Vec::new();
+        for bi in (0..nb).filter(|&bi| used[bi]) {
+            let m = pose::mat_mul_pub(&worlds[bi], &binds[bi]);
+            let mut d = 0f32;
+            for r in 0..3 { for c in 0..3 { d = d.max((m[r][c] - if r == c { 1.0 } else { 0.0 }).abs()); } }
+            rb_max = rb_max.max(d);
+            if d > 1e-3 { rb_bones.push((d, rest.names.get(bi).map(|s| s.as_str()).unwrap_or("?"))); }
+        }
+        rb_bones.sort_by(|a, b| b.0.total_cmp(&a.0));
+        crate::profile::line(format!("OKBAKEHOP-RB {index} name={} bones_over_1e-3={} top={}", part.name, rb_bones.len(),
+            rb_bones.iter().take(12).map(|(d, n)| format!("{n}:{d:.3}")).collect::<Vec<_>>().join(",")));
+        let mut over_bones: HashMap<&str, usize> = HashMap::new();
+        for i in 0..n {
+            let (w, b) = (part.weights[i], part.bone_idx[i]);
+            let influences: Vec<usize> = (0..4).filter(|&k| w[k].abs() >= 1e-6 && (b[k] as usize) < nb).collect();
+            if influences.len() <= 1 || influences.iter().any(|&k| skin_mats[b[k] as usize].is_none()) { continue; }
+            let (mut ours, mut unity) = ([0f32; 3], [0f32; 3]);
+            for &k in &influences {
+                let (two, one) = skin_mats[b[k] as usize].unwrap();
+                let (o, u) = (mat_dir(&two, baked[i]), mat_dir(&one, part.rest_normals[i]));
+                for c in 0..3 { ours[c] += o[c] * w[k]; unity[c] += u[c] * w[k]; }
+            }
+            if angle(normalize_dir(ours), normalize_dir(unity)) >= 0.39 {
+                let k = influences.iter().copied().max_by(|&a, &c| w[a].total_cmp(&w[c])).unwrap();
+                *over_bones.entry(rest.names.get(b[k] as usize).map(|s| s.as_str()).unwrap_or("?")).or_default() += 1;
+            }
+        }
+        let mut over_list: Vec<(&str, usize)> = over_bones.into_iter().collect();
+        over_list.sort_by(|a, b| b.1.cmp(&a.1));
+        crate::profile::line(format!("OKBAKEHOP-OVER {index} name={} by_dominant_bone={}", part.name,
+            over_list.iter().take(12).map(|(n, c)| format!("{n}:{c}")).collect::<Vec<_>>().join(",")));
+        crate::profile::line(format!(
+            "OKBAKEHOP {index} name={} verts={n} single={single} multi={multi} unmatched={unmatched} used_bones={} rb_minus_i_max={rb_max:.3e} bake_vs_n_max_deg={bake_max:.6} single_max_deg={single_max:.6} multi_max_deg={multi_max:.6} multi_mean_deg={:.6} multi_over_0.39deg={multi_over}",
+            part.name, used.iter().filter(|u| **u).count(), if multi > 0 { multi_sum / multi as f64 } else { 0.0 }));
+    }
+}
+
 pub(crate) fn dump_uv_seams(parts: &[SessionPart]) {
     if crate::profile::var("OK_UVSEAM").is_err() { return; }
     crate::profile::line(format!("OKUVSEAM parts={}", parts.len()));
