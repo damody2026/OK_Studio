@@ -765,21 +765,35 @@ B 线 264-63（`0373b9ebf`）两份资产逐栏并排 ⇒ 套上覆写之後：
 | **还原**（`_optional`，同一组 11 张） | **`11 cards, 0 failed`**，`EXIT=0` |
 
 ⇒ 「既有卡会打不开」从**标著的推论**升级成**读数**（上一笔写的是「我没有开卡验过，标著」）。
-而那九张之外的两张（C010、C100）**为什麼不举那个缺口没有读** —— 标著，不拿它推任何东西。
+而那九张之外的两张是 **C010 与 `nun_angel.png`**（这一组的第 11 张不是 C100），
+**而它们正是下面那 18 张里的两张** —— 它们答得出那个问题，所以不举缺口：**9 ＋ 2 ＝ 11，逐张对上**。
 
-### adoption 分支在这棵树上行使不到 —— 而那个计数是下界，不是分母
+### 活性与分母（2026-12-09 两趟全量，都用 `--stderr-grep` 所以零带分母、计数不被额度截断）
 
-- **判准那一支确实被行使了**：同一趟的 stderr 里有
-  `bo_head_00 override from …\base_v1\mods\Sideloader Modpack - KKS_Fixes\[DeathWeasel][KKS] Face Fixes v2.0.zipmod
-  not adopted: it ships 0 of cf_face_00_t/cf_face_00_mc (directory complete=true)`
-  ⇒ 那个 override **从基础库的共用 mod 解得到**（它在 `Tools/base_library_shared_mods.txt` 里）
-  ⇒ 判准说「不套」⇒ **`adopted` 0 行、`has no cf_O_face` 0 行、缺口 0、`0 failed`**。
-- **而那个 `not adopted` 的行数不是分母**：① `verify` 每卡每 phase 只印 **20 行**
-  （那一趟自己印「70060 over the 20-per-card quota not shown」）⇒ 被截断；
-  ② 它**混了不只一趟开卡** —— C010 印了它而 C010 在反面臂上**通过**（＝它那条答案在），
-  **而 C090 也印了它而 C090 在反面臂上失败** ⇒ 至少有一行不是来自严格那一趟
-  ⇒ 照「一个会安静停止输出的上限，和一个说谎的守门是同一种东西」，
-  **这里只写下界：这条路上至少有两趟走到判准**，不写 `N/101`。
+- **那个 ask 被问到 101 次，逐卡恰好一次。** 数的是 `base_bundles_stage` 里那条**无条件**的
+  `ok-extract: head FaceBlendShape mouth targets=`（ask 在 `extract.rs:3074`、它在 `:3342`，
+  **两者之间没有任何 early return**，而那一趟 `0 failed` ⇒ 没有卡从中间出去）
+  ⇒ **101 个 section × 1 ＝ 101，全部在 `strict-check` phase**
+  ⇒ 「`base_bundles_stage` 无条件问它」从**读碼**升成**读数**
+  （照「一个通过的 verify 和一个从来没被问到的 ask 长得一模一样」）。
+- **那个判准被行使 18 次，而 18 是精确数不是下界**：`--stderr-grep "bo_head_00 override"`
+  ⇒ **18 个 section × 1 ＝ 18 of 101，全部在 `strict-check`**，原文是
+  `… \[DeathWeasel][KKS] Face Fixes v2.0.zipmod not adopted: it ships 0 of cf_face_00_t/cf_face_00_mc
+  (directory complete=true)` ⇒ 那个 override **从基础库的共用 mod 解得到**
+  （它在 `Tools/base_library_shared_mods.txt` 里）⇒ 判准说「不套」
+  ⇒ **`adopted` 0 行、`has no cf_O_face` 0 行、缺口 0、`0 failed`**。
+  那 18 张：C006/C007/C008/C009/C010/C011/C013/C014/C022/C023/C033/C036/C066/C067/C083/C095/C096/`nun_angel`
+  —— **它们是答得出那个 override 问题的那一群**（而**为什麼是这 18 张没读**：一个候选是转卡那天
+  别的呼叫点问过同一个 key，标著，不拿它推东西）。
+  ⇒ 於是那条反面臂的预测**精确化**：raw ask 会让 **101 − 18 ＝ 83 张**打不开，不是 101 张
+  （样本里不属於那 18 张的 9 张**全部**失败、属於的 2 张**全部**通过，n=11 完全一致）。
+- **就地更正我上一笔**（同一份文档）：我把那个 18 写成「下界」，理由是「额度截断 ＋ 混了不只一趟开卡」，
+  **两个理由都是假的** —— `--stderr-grep` 先筛再套额度（每卡 1 行，远在 20 之下）⇒ 没有截断；
+  而「混了不只一趟」是**我自己的归属脚本错**：它的 header regex 只拼 `C\d{3}\.png`，
+  而这一组第 11 张卡叫 `nun_angel.png` ⇒ 落在它 section 里的那一行被归给了前一个 header `C090`
+  ⇒ 於是「C090 印了它而它在臂上失败」这个矛盾是脚本造出来的。
+  （照「一个按名字猜出来的范围，和一个完整的扫描，在输出上长得一样」——
+  而这一次那个 needle 不是用来找东西，是用来**归属**，所以它没有 0 命中可以露馅。）
 - **adoption（真的套上）一次都没有**：它需要一份**带那两张贴图**的 archive（＝那座 KK 安装那一份），
   **而那座安装没有卡**（`UserData\chara` 与 `chara\female` png 各 0 个）
   ⇒ 这台机器上开不出一张会走到 adoption 的卡。
@@ -818,7 +832,8 @@ B 线 264-63（`0373b9ebf`）两份资产逐栏并排 ⇒ 套上覆写之後：
 
 ### 未量的（标著，不要读成「没事」）
 
-- **那两张没举缺口的卡（C010、C100）为什麼不举**：未读。
+- **那两张没举缺口的卡**：已答（是 C010 与 `nun_angel`，它们在那 18 张里）。
+  **而「为什麼是那 18 张」未读** —— 那个问题今天才加，所以它们的答案不是这一刀录的。
 - **新转的卡会多录一笔 override 的位元**（那条 `zip-entry <archive>|<bundle>` 的 gamefs 纪录）
   ⇒ 体积影响**未量**。那个相对上限的分母含「它需要的 zipmod」，所以很可能吸收得掉 —— **那是推的**。
 - **`foreground_queues_of_head` 的 installation fallback**：它拿的是 `head_bundle`（原版那条路径），
