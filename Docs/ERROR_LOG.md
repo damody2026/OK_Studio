@@ -18575,3 +18575,26 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
   - 动态模糊、暗角已关：不是成分。
   - 参考那侧 KK CharaStudio 自己有没有后处理（色彩校正曲线、bloom）：**没盘点**。
 - 关 LUT 会搬动的东西（拍前问）：角落守门已用 `--bg-hi 170` 处理；身分检查（目视）会受颜色变淡影响 ⇒ 下一趟要比卡，拿同组态（关 LUT）的同一张卡比，不跨组态比。
+**264 之二十 补二（协调者 R3 ①②）：两侧背景不是同一个东西；参考那一侧的后处理栏按构造是空的；hp 按构造量不到全域偏移 ⇒ 7～11 hp 是脸这一格自己的**
+- ① 背景这把尺不成立：
+  - 参考：`KKCardShot.cs:775-794`，另开一台相机 `CopyFrom(Camera.main)`，清成 `Color.gray`，`shot-head.png` 的背景逐点 (128,128,128)。
+  - 我们：一块 unlit 背景网格（`KKPreviewActor.cpp:13438-13440`），输入刻意偏绿，线性 (0.31,0.347,0.331)，注解写「the game's neutral-gray background is also behind the color filter」，是为了过 LUT 之后成灰。
+  - ⇒ 两侧不是同一个东西，不能拿来比。
+- 但我们那块网格是一个**已知输入**的点（`MakeSolidMaterial` 是 `MSM_Unlit`，`:812-823`）：
+  - 线性 (0.31,0.347,0.331) 按 sRGB 换算应为 (151.1,159.1,155.7)。
+  - 关 LUT 量到 (155,163,159) ⇒ **我们的输出转换（tonemapper `ToneCurveAmount=0`＋手动曝光）在中灰处全域偏亮约 +3～4 阶**。
+  - 开 LUT 量到 (133,134,137)。
+- **hp 是 tile 高通**：`r5.lua:74-89` 两侧各减自己 tile 的平均再比 ⇒ 全域或缓变的亮度偏移按构造被拿掉。
+  - ⇒ 一个全域输出转换（tonemapper）按构造产生不了 7～11 hp，**降级**。
+  - 它对 raw 有份：关 LUT 后 raw 仍是 16～30（开 LUT 时 27～41，LUT 占 raw 的 27～40%）。
+- ② 参考那一侧的后处理清单：
+  - `KKCardShot.cs:777` 的 `CopyFrom` 不复制元件，所以 `shot-*.png` 没有 AmplifyColorEffect、没有 bloom、没有任何 OnRenderImage。
+  - Studio 的显示调色（`shots.tsv`：`graded True AmplifyColorEffect`、`colorSpace Linear`）只在 `.graded.png`；那张的背景是 (100,80,94)。
+  - ⇒ 参考那一侧的后处理栏**按构造是空的**，偏差不在那一侧。
+- 连带一件要照实记：264 之十六、十八用的是「LUT 开的读卡器 对 没调色的参考」，**LUT 是一个只在我们这侧的未匹配成分**。
+  - 那两帐的**方向**读数不受影响：同组态内的 2×2，而本帐已量到关 LUT 方向不翻。
+  - 那两帐的**绝对距离**含 LUT。
+  - 公平的配对是「关 LUT 对 `shot-*.png`」（本帐 G0），或「开 LUT 对 `.graded.png`」；后者不成立，因为我们的 LUT（KKS BetterColorPicker 的逆滤镜）不是 KK Studio 的 AmplifyColor。
+- ⇒ hp 偏差 7.2～11.4 是**脸这一格自己的**（tile 内的结构：受光与明暗交界、材质、轮廓线、边缘），不是全域色彩管理。
+  - 我们这侧在 tile 内有结构、对方没有的候选：TAA（`r.TemporalAA.Quality 2`）＋ `r.ScreenPercentage 200` 的边缘与轮廓线粗细，未量。
+  - 参考那侧的 AA：相机 `CopyFrom` 主相机的设定、RT `new RenderTexture(W,H,24)` 没设 antiAliasing ⇒ 推：无 MSAA，**未读回**。
