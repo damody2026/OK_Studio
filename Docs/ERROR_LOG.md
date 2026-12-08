@@ -21413,3 +21413,49 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 **仪器**：`OK_TEXSEEN_DIR=<dir>` 把每个 (部件, 槽) 交给 UE 的位元落档（只在 `OK_TEXSEEN` 下）。release `clothes_texture` 测试 9 passed、`cargo check --no-default-features` 通过；UE 两个目标重建（见提交）。
 
 **没做**：参考 `main_skin` 有没有描边 pass／宽度；c06 两侧 shader 不同那一列；内部那一栏的散布（−4.33～+4.73）未归因；舌头 P1。
+
+## 264-93（2026-12-09，F 树，f-yvonne）：描边——ForgeSkin 过渡带的负号就是我方身体描边（只关身体那条臂，正控在手）；参考侧宽度统一读回；第一条只关身体臂作废（开关没接到那条路径）——协调者 R24-①②／R25
+
+**R24-① 纯读**：KKUTS 身体的描边实例 9/9 张卡都建了、也画了（`OK_OUTLINE_DUMP=1`）。`__OK_OutlineWidth`：c01～c05、c11 是 0.151282，c09／c10 是 0.201709，c12 是 0.302564；ForgeSkin 身体是 0.302564。比值 1 : 4/3 : 2，所以它是一个乘积。
+**全关臂 `OK_OUTLINE=0`（OlOff1209）对 OlBase1209 的像素差**：KKUTS 卡变化 3.5k～5.2k px，几乎全在身体遮罩外（遮罩内 123～196）；ForgeSkin 遮罩内 c06 11515、c07 1181（遮罩共 9709）、c08 5772。c12 是 KKUTS、宽度同为 0.302564，遮罩内只有 626 ⇒ 决定落点的是家族，不是宽度。这一臂连衣服描边一起关，所以当时只是暂定。
+
+**第一条只关身体臂（OlBodyOff1209，`ok.Mat set o_body_a __OK_OutlineWidth 0`）作废**：读回在 c06／c07／c08 的 `SkinOutline_0` 上确实是 0，D1 的过渡带却没有动（c07 −45.85 → −46.14）。正控（OlBodyPC1209，宽度改成 1.5，约 5 倍）也只改了 16～73 px ⇒ 开关没接到那条路径。原因：外壳默认由安装的原作描边顶点程序挤出（`__OK_OutlineApprox=0`，`Tools/GpuPoseAudit/Source/GpuPoseAudit/PrepareRuntimeSharedMaterial.cpp:325-370`），那支程序不读 `__OK_OutlineWidth`，只有近似路径（`OutlineApprox>.5`）才读。**`__OK_OutlineWidth` 在默认组态下只是记账值，不是宽度。**
+**原生描边顶点程序读的是**（`SharedShaders/OutlinePrograms.inl:1093-1100`、`KKUTSOutlinePrograms.inl:252-265`）：
+- main_skin 只读 `_linewidthG`，挤出量 `(dist×0.1+0.3)×_linewidthG×0.005×(1−_DetailMask.b)`（:1129-1135）；
+- KKUTS／KKUTSitem／KKUTSHair 读 `_linewidthG`、`_OutlineAdjust`、`_Farthest_Distance`、`_Nearest_Distance`、`_Offset_Z`。
+**而 ForgeSkin 的表面程序也读 `_linewidthG`**（`ForgeSkinProgram.inl` 的 `cb0[30].x`，绑定偏移 480，`(1−w)·0.8+0.2` 之后取 `log2`）⇒ 按 `o_body_a` 过滤去改它，会连表面一起改；只能按组件名 `SkinOutline_0` 过滤。
+
+**重做（OlBodyLw1209，c06／c07／c08；变体 `l0`＝`ok.Mat set SkinOutline_0 _linewidthG 0`，`l5`＝改成 5）**：
+- 读回：每个 `SkinOutline_0` 实例的 `_linewidthG` 都是 0.302564。
+- 正控 `l5`：改了 41k～92k px（c07 41157、c08 71253、c06 91807）⇒ 开关接到了外壳。
+- `l0` 遮罩内改变的像素：c06 11383／c07 1195／c08 5230，全关臂是 11515／1181／5772 ⇒ 遮罩内的效应几乎全是身体描边。
+
+| 卡 | 过渡带 D1：基线 | 只关身体描边 | 全关（OlOff1209） | 内部 D1：基线 → 只关身体 |
+|---|---|---|---|---|
+| c06 | −17.96 | **+26.41**（±11.57） | +27.82 | +1.11 → +1.19 |
+| c07 | −45.85 | **+0.92**（±1.03） | +4.47 | +4.73 → +4.90 |
+| c08 | −32.64 | **+1.95**（±4.37） | +5.48 | +0.70 → +1.30 |
+
+⇒ **ForgeSkin 过渡带的负号是我方身体描边造成的，衣服描边那一支死了**（c07 的 bra／inner 也排除）。c06 关掉之后冲到 +26，和 KKUTS 那几张同号。
+
+**R24-② KK 本体一趟（KKOutline1209，CharaStudio，c01／c06／c07／c08，`--tex-info --uniforms --mat-floats`，加上新的 `passes` 行）**，按身体材质读：
+
+| 卡 | 参考身体 shader（passes 行） | pass | `_linewidthG`（global） | `_OutlineAdjust`（材质） | `_Outline_Width` | `_LineColorG`（global） |
+|---|---|---|---|---|---|---|
+| c01 | KKUTS | 4：OUTLINE FORWARD FORWARD_DELTA SHADOWCASTER | 0.3025641 | **1.5** | 0（材质） | 0.5,0.5,0.5 |
+| c06 | **KKUTSitem** | 4：同上 | 0.3025641 | **3** | 0（材质） | 0.5,0.5,0.5 |
+| c07 | Shader Forge/main_skin | 3：OUTLINE FORWARD SHADOWCASTER | 0.3025641 | —（global 0） | — | 0.5,0.5,0.5 |
+| c08 | Shader Forge/main_skin | 3：同上 | 0.3025641 | — | — | 0.5,0.5,0.5 |
+
+- **c07／c08 两侧的 `_linewidthG` 相同**（参考 0.3025641，我方 0.302564），而且两侧跑的是同一支程序（我方的是从参考的 DXBC 翻译的）⇒ **ForgeSkin 那一圈太强，原因不是宽度这个 uniform**。
+- 挤出量里还有一个距离项 `(dist×0.1+0.3)`，两侧的标称距离都是 3（参考 `view_matrix` 的 z 平移 −3；我方 `kk_reader_shots.lua:489` 设 distance=300 cm）。**UE 正交相机交给材质的 `CameraPosition` 是不是就是那个 300 cm 没读**（UE 正交相机可能自动推远视点）⇒ 那是下一条候选，要先读回。
+- c01 的 `_OutlineAdjust`=1.5 与我方 0.151282＝0.302564×1.5/3 对上 ⇒ **`/3` 从推升为读数**（KKUTS 的乘法因子；它只进了 `__OK_OutlineWidth` 这个记账值，原生程序直接读 `_OutlineAdjust`）。
+- **c06 的参考身体是 KKUTSitem，我方是 ForgeSkin**（A 线那一列），由 `passes` 行读出。
+- `m_State`（纯读，不占 KK 时间窗）：KK 原版 `abdata/chara/mm_base.unity3d` 里 `Shader Forge/main_skin` 的 OUTLINE pass 是 Cull Front（1）、ZWrite On、ZTest LEqual、Offset 0,0，和 264-74 读到的 KKUTS OUTLINE pass 相同 ⇒ 参考侧两个家族的 Cull／Offset 没有差别。附带一条只列不推：main_skin 的 FORWARD pass 是 `Blend One OneMinusSrcAlpha`（KKUTS 是 `One Zero`）。
+- KK config：备份 3315 个档／现在 3315 个档／内容不同 0；plugins 510 个档／内容不同 0。`DefaultGame.ini` 每一趟的 hash 都是 CB93…EDB6。
+
+**残余**：
+① 我方材质看到的 `CameraPosition` 和参考 `_WorldSpaceCameraPos` 的距离对照（第一候选：宽度 uniform 相同而那一圈更强）；
+② KKUTS 卡上，我方原生外壳的 `_OutlineAdjust`、`_Farthest_Distance`、`_Nearest_Distance`、`_Offset_Z` 和参考对照（参考侧后三个没读）；
+③ 遮罩外那一圈（3.5k～5.2k px）在参考侧在不在、有多宽，自成一列；
+④ c11、c12 在 OlBodyOff1209 那一趟失败（只列）。

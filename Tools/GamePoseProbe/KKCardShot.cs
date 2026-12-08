@@ -537,6 +537,19 @@ public sealed class KKCardShot : BaseUnityPlugin {
         }
         try { w.WriteLine("keywords\t" + m + "\t" + string.Join(" ", mat.shaderKeywords ?? new string[0])); }
         catch (Exception e) { w.WriteLine("keywords\t" + m + "\tERROR " + e.GetType().Name + ": " + e.Message); }
+        // The material's shader passes (264-93): a keyword such as _OUTLINE_ON on the material does not say the shader
+        // has a pass that uses it. passCount always; the names through Material.GetPassName when this Unity has it
+        // (reflection, so an older runtime prints names=unavailable instead of failing to load the plugin).
+        try {
+            var sb = new System.Text.StringBuilder();
+            var getName = typeof(Material).GetMethod("GetPassName", new[] { typeof(int) });
+            for (int i = 0; i < mat.passCount; i++) {
+                if (i > 0) sb.Append(' ');
+                sb.Append(getName != null ? (string)getName.Invoke(mat, new object[] { i }) : "?");
+            }
+            w.WriteLine("passes\t" + m + "\tshader=" + (mat.shader != null ? mat.shader.name : "null") + "\tcount=" + mat.passCount +
+                "\tnames=" + (getName != null ? sb.ToString() : "unavailable"));
+        } catch (Exception e) { w.WriteLine("passes\t" + m + "\tERROR " + e.GetType().Name + ": " + e.Message); }
     }
     // Which ForwardBase variant the body can draw with depends on whether the main directional light casts shadows
     // (SHADOWS_SCREEN): the quality level's shadow setting and every directional light's own shadows.
