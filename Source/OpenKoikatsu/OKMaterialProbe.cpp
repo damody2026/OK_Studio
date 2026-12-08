@@ -17,6 +17,9 @@
 #include "Engine/Engine.h"
 #include "Engine/Texture.h"
 #include "Engine/Texture2D.h"
+#include "Engine/TextureLODSettings.h"
+#include "DeviceProfiles/DeviceProfile.h"
+#include "DeviceProfiles/DeviceProfileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
@@ -48,12 +51,38 @@ void ForEachMaterial(UWorld* World, const FString& Filter,
 	}
 }
 
+// The sampler state a Custom node's `<param>Sampler` gets for this texture: a TextureObjectParameter compiles with
+// SSM_FromTextureAsset (MaterialExpressions.cpp UMaterialExpressionTextureObjectParameter::Compile, the default of
+// FMaterialCompiler::TextureParameter), so the bound texture's own Filter / Address / LODBias are the state, and the
+// device profile resolves Filter to the sampler filter it actually builds (Default -> the LOD group's, which is where
+// anisotropy comes from). 2026-12-08, ERROR_LOG 264-52.
+FString SamplerState(const UTexture* Texture)
+{
+	static const TCHAR* Filters[] = { TEXT("Nearest"), TEXT("Bilinear"), TEXT("Trilinear"), TEXT("Default") };
+	static const TCHAR* Addresses[] = { TEXT("Wrap"), TEXT("Clamp"), TEXT("Mirror") };
+	static const TCHAR* Resolved[] = { TEXT("Point"), TEXT("Bilinear"), TEXT("Trilinear"), TEXT("AnisotropicPoint"), TEXT("AnisotropicLinear") };
+	FString Out = FString::Printf(TEXT(" filter=%s lodbias=%d group=%d"),
+		Filters[FMath::Clamp(int32(Texture->Filter), 0, 3)], Texture->LODBias, int32(Texture->LODGroup));
+	if (const UTexture2D* Tex2D = Cast<UTexture2D>(Texture))
+		Out += FString::Printf(TEXT(" address=%s,%s"), Addresses[FMath::Clamp(int32(Tex2D->AddressX), 0, 2)],
+			Addresses[FMath::Clamp(int32(Tex2D->AddressY), 0, 2)]);
+	if (UDeviceProfile* Profile = UDeviceProfileManager::Get().GetActiveProfile())
+	{
+		const UTextureLODSettings* Lod = Profile->GetTextureLODSettings();
+		if (!Lod) Lod = Profile;
+		Out += FString::Printf(TEXT(" resolved=%s groupMaxAniso=%d"),
+			Resolved[FMath::Clamp(int32(Lod->GetSamplerFilter(Texture)), 0, 4)], Lod->GetTextureLODGroup(Texture->LODGroup).MaxAniso);
+	}
+	else Out += TEXT(" resolved=unread(no device profile)");
+	return Out;
+}
+
 FString TextureName(UTexture* Texture)
 {
 	if (!Texture) return TEXT("null");
 	const UTexture2D* Tex2D = Cast<UTexture2D>(Texture);
-	return Tex2D ? FString::Printf(TEXT("%s(%dx%d%s)"), *Tex2D->GetName(), Tex2D->GetSizeX(), Tex2D->GetSizeY(),
-		Tex2D->SRGB ? TEXT(" sRGB") : TEXT("")) : Texture->GetName();
+	return (Tex2D ? FString::Printf(TEXT("%s(%dx%d%s)"), *Tex2D->GetName(), Tex2D->GetSizeX(), Tex2D->GetSizeY(),
+		Tex2D->SRGB ? TEXT(" sRGB") : TEXT("")) : Texture->GetName()) + SamplerState(Texture);
 }
 
 void Show(FOutputDevice& Out, UMeshComponent& Component, int32 Slot, UMaterialInterface& Material,

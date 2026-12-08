@@ -20081,3 +20081,36 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
   - 翻译器每种指令的语义（264-48 只证明 `.inl` 等于翻译器输出）；
   - 阴影：参考那一侧若走 SHADOWS_SCREEN（blob 13），264-41 判它只会让参考更暗，不是我方更暗的方向；
   - 参考那一侧的输出路（`KKCardShot.cs` 另开相机、线性色彩空间写进 sRGB）：按读码是纯编码，没有像这一节一样逐级量过。
+
+
+### 帐本 一之二百六十四之五十二：我方取样状态——SamplerSource 是 FromTextureAsset；两个有借用者的持有者（s13、s14）两侧 address 相同、过滤都是各向性 ⇒ 这一格关掉；s14 在我方是绑着的（更正）——协调者 一之三百八十九
+
+**1. SamplerSource**（读码，UE 5.8 源码，F:\UE5.8）
+- 产生器给 Custom 节点的是 `UMaterialExpressionTextureObjectParameter`（`PrepareRuntimeSharedMaterial.cpp:275`），不是 `TextureSampleParameter`。
+- 它的 `Compile`（`Engine/Private/Materials/MaterialExpressions.cpp:4134-4148`）呼叫 `Compiler->TextureParameter(ParameterName, Texture, SamplerType)`，不带 SamplerSource。预设是 **`SSM_FromTextureAsset`**（`Engine/Public/MaterialCompiler.h:348`）。
+- Custom 节点把每个贴图输入连同 `<ParamCode>Sampler` 一起传进去（`HLSLMaterialTranslator.cpp:14401-14406`），那一处没有共用取样器的替换。
+- ⇒ `TextureNSampler` 的状态就是**执行期绑在那个参数上的那张贴图**自己的 Filter／Address／LODBias。264-50 那一句「用资产的设定」成立，而且是执行期绑的那一张，不是 parent 里的预设资产。
+
+**2. 量法**（读卡器一趟 `SmpOurs1208`，c01、c03 torso，合成基底；`ok.Mat show o_body_a`）
+- 仪器：`Source/OpenKoikatsu/OKMaterialProbe.cpp` 的 `TextureName` 加印 `filter`／`lodbias`／`group`／`address`，以及 device profile 解析出来的 `resolved` 与 `groupMaxAniso`。
+- 两个 UE 目标都建过（`OpenKoikatsu`、`OpenKoikatsuEditor` Development，Succeeded）。
+
+**3. 逐持有者并排**（只列有借用者的三个；其余持有者只给自己用，状态不外溢）
+
+| 暂存器／持有者 | 借用者 | 原作（KKSmp1208，c01／c03） | 我方 c01 | 我方 c03 | 判 |
+|---|---|---|---|---|---|
+| s13 `_MainTex` | `_DetailMask`×3、`_ColorMask`、`_liquidmask`、`_LineMask`、`_RampGx`、`_NormalMask` | RT 2048²，Bilinear，**Clamp**，aniso 1＋品质 ForceEnable | `Texture2D_39` 1024²，filter Default → **AnisotropicPoint**，**Clamp,Clamp**，lodbias 0 | `Texture2D_84`，同左 | address 相同；过滤两侧都是各向性 |
+| s14 `_NormalMapDetail` | `_NormalMap`、`_AlphaMask`、`_Texture2`、`_Texture3` | RT 1024²，Bilinear，**Repeat**，aniso 1＋ForceEnable | `Texture2D_32` 1024² sRGB，AnisotropicPoint，**Wrap,Wrap**，lodbias 0 | `Texture2D_83`，同左 | address 相同；过滤两侧都是各向性 |
+| s12 `_overtex3` | `_overtex2` | 没读（探针预设清单不含它） | `T_black` 1x1，Bilinear，Wrap | `T_black` 1x1，Bilinear，Wrap（而 c03 的 `_overtex2` 是一张 512² 贴图） | **原作那一侧未判**；只在 c03 有实际的借用者 |
+
+- 「AnisotropicPoint」这个名字照帐上 12-02 那条：`D3D12State.cpp:262` 把它和 AnisotropicLinear 放在同一个 case，开了各向性就是 `FILTER_ANISOTROPIC` ⇒ 这一栏量的是「开没开各向性」，答案是开。两侧被强制到几级，都没读。
+- `groupMaxAniso=0` 表示该群组不另设上限，走 `r.MaxAnisotropy`（那个值这一趟没印）。
+
+**4. 更正与分母**
+- **更正**：协调者 (2) 的前提「我方 `_NormalMapDetail` 没绑、借它的 4 张跟着退」在 c01、c03 **不成立**：两张卡上那一槽都绑着一张 1024² 贴图。帐上那一句（264-4x）当时量的是 c10，或是这之后有一刀补上了，未判。
+- 分母：有借用者的持有者 3 个（s12、s13、s14），我方没绑的是 1 个（s12 `_overtex3`）。它的借用者 `_overtex2` 只在 c03 上有实际贴图。
+
+**5. 对 D1**
+- s13、s14 两行的 address 两侧逐值相同，过滤两侧都是各向性 ⇒ 这一格按读数关掉；协调者 (4) 问的「UV 出不出界」因此不必问（address 相同）。
+- s12 那一行只碰 c03 的 overlay，不是整片身体；原作那一侧未读，留一列。
+- 加上 264-51（输出转换精确）⇒ D1 剩下的：顶点法线／切线读回、`v6`／`v12` 手性、翻译器语义、参考那一侧的输出路。
