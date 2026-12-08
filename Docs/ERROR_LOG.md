@@ -19205,3 +19205,58 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - **哪一个 volume 生效**：每次开卡 spawn 一个 `StudioPP`（priority 100、unbound、不销毁），而且每次都对**所有**既有 volume 套一遍 `ApplyStudioExposure`。LUT 只看 `OK_NO_LUT`，那是行程级的常数 ⇒ **同一行程里所有 volume 的设定逐项相同**，所以生效的是哪一个不影响读数（推，靠读码；没有运行时逐 volume 的读回）。
 - **按 hp 的构造筛**：global 那几项（曝光、tone curve、LUT）hp 免疫。AA 与超采样落在边缘，已归给过渡带。**内部那一类唯一的 local 候选是 bloom**（核大，hp 的 24 px tile 高通会拿掉大部分，但小 mip 那一层的分量留得下来），其次是量化抖动（量级在底内）。
 - **下一步只要一读**（不拍）：读卡器运行时读回生效的 bloom 强度（`r.Bloom.*`／show flag `Bloom`／PPV 的 `BloomIntensity`）。是 0 ⇒ 内部没有 local 后处理成分，「后处理两侧等价」在 hp 上成立；非 0 ⇒ 立成一个**我们有、它们没有**的成分，再决定要不要做 A/B。
+
+### 帐本 一之二百六十四之三十二：读卡器的 bloom（生效值读回、关掉的那一臂）与截图帧序号读回——协调者 一之三百四十九／三百五十
+
+**① 生效的 bloom 强度（只读，2026-12-08，F 树，KK 安装 `F:/Koikatsu/Koikatsu1/Koikatu`，合成基底 `OK_NO_LUT=1;OK_ARM_AMBSHADOW=studio`＋`EnableShadows=True`，c01）**
+- 唯一的 `PostProcessVolume_0`（unbound）：`bOverride_BloomIntensity=False`、`BloomIntensity=0.675`、`BloomMethod=BM_SOG`、`BloomThreshold=-1`、`BloomSizeScale=4`。
+- 4 个 `CameraComponent`（三个 `KKPreviewActor_n.StudioLens`、`CameraActor_0`）的 `bOverride_BloomIntensity` 全是 False，`PostProcessBlendWeight` 都是 1。
+- 其他：`r.DefaultFeature.Bloom=1`（LastSetBy Constructor）、`ShowFlag.Bloom=2`（默认）、`r.BloomQuality=5`（Scalability）。
+- 活性证明：同一份 PPV dump 里，程式会设的五项读出来是 `override=True` 加上设下的值（ExpandGamut 0、ToneCurveAmount 0、AEM_Manual、Vignette 0、MotionBlur 0），所以 bloom 那一栏的 False 是量到的。
+- **判**：bloom 开着，**没有任何一层选过它**，是引擎预设。它是「我们有、参考没有」的成分（参考探针的 RT 不带 image effect，264-31 补记二 ③）。产品预设不动。
+
+**② 关掉它的那一臂：`OK_NO_BLOOM=1`**（`KKPreviewActor.cpp`，接在 `OK_NO_LUT` 后面，只设 `StudioPP` 的 `BloomIntensity=0`，开着时 log 印 `OK arm OK_NO_BLOOM=1`）
+- `kk_reader_shots.lua` 每张卡开卡后读回每个 PPV 的 `bOverride_BloomIntensity` 与 `BloomIntensity`，解析不到就印 `unread`。
+- 臂的活性：ON 那一趟 90/90 行是 `override=False intensity=0.675000`，OFF 那一趟 90/90 行是 `override=True intensity=0.000000`。PPV 会每张卡累加一个，所以是 90 行，每个都同值。
+- 拍了 `Saved/Tests/Bloom1208on` 与 `Saved/Tests/Bloom1208off`，同一个建置，各 12 张 × full/head/torso。c06/c07 的 head 两趟都过不了取景守门（dy 178／244），和 `Close1208` 一样是 noshot ⇒ 34 格。
+- 分析：`Saved/Tests/Bloom1208.tsv`（scratchpad `bloomarm.lua`），分区类别照 264-22（band＝离任一侧轮廓 ≤2 px／out＝边缘 tile 的其余部分／int＝两侧都全是前景的 tile），对位用 ON 那张对参考的轮廓。
+  - `pert_*`：ON 对 OFF，同一像素、同一组 tile。
+  - `sig_*`：ON 对参考（r5 refdist）。
+  - `d_hp`：|hp(ON,ref) − hp(OFF,ref)|。
+  - 底：`Close1208.tsv` 的 `floor_mean`；c11 torso 标「借的」。
+
+**读数**（34 格；比值＝`pert_hp / sig_hp`，没写方向）
+- **整图 direct**：mean 5.89～6.54、mean_in 6.58～8.01、worst24 8.06～23.53，对照底 0.040～0.069 ⇒ **每一格都远在底外**。所以这一臂到得了那条路，bloom 在画面上不是 0。
+  - 这主要是一个近乎全画面的抬亮：`pert_raw` 约 6.1～7.1 阶，而 `pert_hp` 小一个量级。这和 `BloomThreshold=-1`（整张 scene color 都参与）一致；「为什么」只读程式语义，没量。
+  - `changed_px` 只当旁证：1950～82469。
+- **hp 分区**：
+
+| 类别 | `pert_hp` 范围 | 比值 min／中位数／max | `d_hp` 范围 |
+|---|---|---|---|
+| band | 0.80～9.98 | 0.034／0.086／0.431 | 0.33～5.34 |
+| out | 0.40～3.15 | 0.033／0.077／0.366 | 0.10～1.92 |
+| **int** | 0.26～1.47 | **0.025／0.076／0.268** | 0.003～1.09 |
+
+  - int 比值最高的几格：c06 full 0.268（`sig_hp` 只有 1.34）、c08 full 0.249（1.85）、c06 torso 0.215、c07 full 0.198、c12 head 0.152、c08 torso 0.147。
+- **判**（照登记）：没有一格的比值 ≫1。bloom 在 hp 上的扰动比那几格还开着的讯号小一个量级左右（int 中位数 0.076）⇒ 那几格**按量级仍可解读**。
+  - 这不是「bloom 不是成分」：它在 raw 上是 6 阶的全画面抬亮，hp 上也不是 0。
+  - 也不是「bloom 是成因」：比值最大的几格（c06、c08 的 full／torso）正是 `sig_hp` 本身最小的几格。
+  - 要比较 hp 的那一栏（逐格对参考的数字），之后用 OFF 那一组做，或至少并列 ON／OFF 两栏；`d_hp` 就是两者的差。
+
+**③ 截图帧序号读回**
+- `OKGameControl.cpp` 的 `/screenshot` 挂一次性 `FScreenshotRequest::OnScreenshotRequestProcessed`，在截图那一帧写 `<png>.frame`：`frame=<GFrameCounter> asked=<请求那帧> file=<名字>`。这是**引擎帧计数器，不是视图的 StateFrameIndex**。
+- `kk_reader_shots.lua` 每张读回、复制成 `<输出>.frame`，印 `frame=… mod8=…`；5 秒内读不到就印 `frame=unread`，不印数字。
+- **自己踩的错**：第一版在 lambda 里先 `Remove(*Handle)` 再写档。在广播中移除自己会把 lambda 的 capture（`File`、`Handle`）销毁，结果一个档都没写。
+  - 那一趟每张都印出 `frame=unread (no …png.frame)` ⇒ **读回那一侧的反面测试就是这一趟**：没有 sidecar 时它没编数字。
+  - 改成先把要用的复制成局部变数、`Remove` 放最后、写失败印 Warning。重建之后两趟 40/40 读到、0 unread，帧号逐张递增（c01 full／head／torso＝14271／14744／15250，mod8 7／0／2）。
+- **新发现，未判**：`Close1208.tsv` 里 **c05 head 的 `floor_mean` 是 0.0001**，和 c11 torso 的 0 同一类（跨启动 A-vs-A 几乎逐位相同）。那两趟没有帧序号可读，所以这一格也标「借的」，要用有帧序号的新一对来重量。
+
+**④ 那台 KK 安装的 shader 包（只读，给 一之三百五十一）**
+- `F:/Koikatsu/Koikatsu1/Koikatu/mods` 下 86 个 zipmod 全部读得开；读不开的 4 个是我们自己的快取档（`.ok_*`）。
+- `[xukmi][KK] Vanilla Plus v1.3.1` 的 manifest 宣告 15 个 shader，**有 `xukmi/HairPlus`，没有 `xukmi/HairPlusTess`**；`[xukmi][KK] FX Shaders v1.0` 只有 `xukmi/Effects/*`。
+- 86 个 manifest 里**没有任何一个宣告 `Az/...`**。BepInEx/plugins 下也没有 xukmi／Az 的包（只有 `KK_ShaderSwapper`、`MassShaderEditor` 等工具）。
+- 和参考 log 的 `Could not load shader:xukmi/HairPlusTess` 一致 ⇒ 这一台上，那两支在原作侧按构造载不进。我们这侧落到 `tree` 那个出口时答什么，要 A 线读完（E 树）。
+
+**⑤ 单代资产标记（协调者 一之三百四十九 (2)）**
+- 264-31 补记二那一栏（Az／ME shader 闸门）是在 **F 树的单代 ok-extract** 上量的（开卡当下的闸门，不是转换）⇒ 标「旧程式」，整合之后重量。
+- 264-29／264-30 的 OK 卡 fallback 读数（`okcards_fallback.csv`）用的是既有 OK 卡，量的是 head 回退那一条，不在「按代分叉」那一族；标出来，不作废。

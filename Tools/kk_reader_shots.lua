@@ -185,7 +185,26 @@ local function main()
       local png = t:match("([A-Za-z]:/[^\"%s]+%.png)")
       if png then
         local ok_, corner = bare_view(png)
-        if ok_ then path.copy(png, file); return true end
+        if ok_ then
+          path.copy(png, file)
+          -- The frame the picture was read back on (OKGameControl /screenshot writes <png>.frame in that frame). Two
+          -- shots byte-identical from the same frame index read as a floor of 0 (2026-12-08, c11 torso, ERROR_LOG
+          -- 264-31): printed per shot so a pair can be told apart. Not there within 5 s: "unread", never a number.
+          local frame, t1 = nil, ok.time.time()
+          repeat
+            local h = io.open(png .. ".frame", "r")
+            if h then frame = h:read("l"); h:close() end
+            if not frame then ok.time.sleep(0.2) end
+          until frame or ok.time.time() > t1 + 5
+          if frame then
+            local fh = io.open(file .. ".frame", "w"); fh:write(frame, "\n"); fh:close()
+            local n = tonumber(frame:match("^frame=(%d+)"))
+            print(("  %s %s mod8=%s"):format(file, frame, n and tostring(n % 8) or "?"))
+          else
+            print(("  %s frame=unread (no %s.frame)"):format(file, png))
+          end
+          return true
+        end
         why = "ui-visible corner " .. corner .. " busy=" .. (screen_busy() or "-")
         -- Kept, not thrown away: a frame the guard rejected while the reader was idle (2026-12-04, 3 of them) is either
         -- a real short-lived overlay or a misjudging guard, and only the picture tells which.
@@ -323,6 +342,20 @@ local function main()
         if not s then print(tag .. "\tFAIL open: still busy " .. o:sub(1, 200)) goto continue end
         call("reader_call", { action = "control_set", key = "control.LightingPresetCombo", value = "原作預設" })
         wait_idle(60)
+        -- Bloom as it stands, per card, so an arm (OK_NO_BLOOM=1) is read back rather than assumed (ledger 一之三百五十):
+        -- every post-process volume's bOverride_BloomIntensity and BloomIntensity. A volume the answer cannot be parsed
+        -- for prints "unread", never a value.
+        do
+          local pp = call("ui_exec", { command = "getall PostProcessVolume Settings" })
+          local n = 0
+          for vol, body in pp:gmatch("PostProcessVolume ([^%s]-)%.Settings = (.-)\\r\\n") do
+            n = n + 1
+            local ov = body:match("bOverride_BloomIntensity=(%a+)")
+            local bi = body:match("[,(]BloomIntensity=([%d.%-]+)")
+            print(("%s\tbloom %s override=%s intensity=%s"):format(tag, vol:match("[^.:]+$") or vol, ov or "unread", bi or "unread"))
+          end
+          if n == 0 then print(tag .. "\tbloom unread: " .. pp:gsub("%s+", " "):sub(1, 200)) end
+        end
         -- --widgets: the reader's controls (reader_call controls) and everything on screen (ui_widgets), whole, to files,
         -- to find a control's key before driving it.
         if a.widgets then

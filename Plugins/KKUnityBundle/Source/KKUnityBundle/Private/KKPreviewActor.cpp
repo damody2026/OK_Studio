@@ -13399,6 +13399,16 @@ void AKKPreviewActor::SetupStudioView(bool PreserveWorld)
 		{
 			UE_LOG(LogTemp, Warning, TEXT("OK default KKS saturation LUT missing"));
 		}
+		// OK_NO_BLOOM=1: a comparison arm, like OK_NO_LUT. Nobody chose the reader's bloom -- no layer overrides it, so the
+		// engine default 0.675 (threshold -1) applies (read back 2026-12-08, ERROR_LOG ledger 一之三百四十九) -- and the
+		// KK reference probe renders without image effects. The product keeps its default; this only lets a
+		// comparison take bloom out on our side.
+		if (FPlatformMisc::GetEnvironmentVariable(TEXT("OK_NO_BLOOM")) == TEXT("1"))
+		{
+			StudioPP->Settings.bOverride_BloomIntensity = true;
+			StudioPP->Settings.BloomIntensity = 0.f;
+			UE_LOG(LogTemp, Display, TEXT("OK arm OK_NO_BLOOM=1: StudioPP BloomIntensity=0"));
+		}
 	}
 	{
 		auto AddDir = [World](const FVector& Dir, float Intensity, const FLinearColor& Color) -> ADirectionalLight*
