@@ -17727,3 +17727,28 @@ B 线那一刀（`face_texture.rs:14-26` 的 resolve 支 `return lookup_entry(..
 `vanilla stand-in`／`other category`／`OKMODS unanswered` 各 **0**
 ⇒ **那 5 个在这个族群上今天的影响是 0**。
 而**结案条件那个族群（12 张 KK 卡，在另一棵树）未量** —— 照「一个分母要在有那份资料的那棵树上数」。
+
+## 2026-12-08 一把尺的正控里有一个失败，整把尺就不可用 —— 而另外两个正控非零会让它看起来活着
+
+接上一则 ② 的尾巴：`missing.txt` 点名的 4 个 gamefs 缺口里，**两个正是 xukmi vanilla plus 的
+shader bundle**（`abdata/chara/xukmi/shaders/vanillaplus.unity3d`，`[xukmi][kk]` 与 `[xukmi][kks]`
+两个 `kk_materialeditor` 路径下的副本），而那正是主线此刻在读的那支 shader
+⇒ 想问「这座库到底有没有那几个位元」。
+
+**第一把尺（对 1.08 GB 的 `sources.okidx` 做字节扫描）带了三个正控，而其中一个失败**：
+`'abdata/chara'` **3448**、`'xukmi'` **8**（两个非零 ⇒ 看起来这把尺活着），
+**而 `'oo_base.unity3d'` 是 0** —— 而 `converted.tsv` 的**第一列**就是
+`…kks_uncensorselector_base.zipmod|abdata/chara/oo_base.unity3d`
+⇒ **这个索引并不是把每一个 bundle 路径都以明文存着** ⇒ 那把尺看不到全部路径
+⇒ **`'vanillaplus' = 0` 不是读数，是仪器在这一类输入上张不开。**
+照「量测在某些输入上明显坏掉，就要怀疑它在其他输入上也坏」——
+而这一次**坏掉的证据就在同一趟的正控里**，只是另外两个非零把它盖住了：
+**一把尺的正控是合取，不是择一。**
+
+**量到的那一半**：`converted.tsv` 有 **9 列** 来源是
+`mods/sideloader modpack - exclusive kks/xukmi/[xukmi][kks] vanilla plus v1.7.2.zipmod|abdata/chara/xukmi/shaders/vanillaplus.unity3d`
+⇒ **KKS 那个副本的 shader bundle 转换时真的被读过**；而 `missing.txt` 点名的是
+`kk_materialeditor` 路径下的那两个副本（两个路径、一个档名，照 11-19 那条）。
+**没量到的那一半**：「开卡时这座库能不能重放那几个位元」—— 对的仪器是
+**产品自己那条门**（`with_library` ＋ gamefs 重放，或直接开一张要那支 shader 的卡），
+不是对索引做字节扫描。那一格留给有参考值的那条线（主线的 `xukmi` 在 B 线手上）。
