@@ -433,6 +433,39 @@ local function main()
                 print(("%s\t%s%s\tFAIL camera (asked w=%.3f, state %s) %s"):format(tag, v.name, run.suffix, w, tostring(cw), c:gsub("%s+", " "):sub(1, 160)))
               elseif not (function() local good, why = shot(file); if not good then print(("%s\t%s%s\tnoshot %s"):format(tag, v.name, run.suffix, tostring(why))) end; return good end)() then
                 -- printed above
+              elseif not (function()
+                -- Framing guard (2026-12-08, ledger 264-16): a shot can pass the camera read-back and the corner guard
+                -- and still be framed wrong (SH_On1a c01: EXIT=0, the camera stopped on the torso, head cut off, top y 0
+                -- against the probe's 392; only that cell's launch-to-launch floor caught it). The silhouette's top y is
+                -- compared with the probe picture of the same view: the normal gap on 7 cards was -38..+62 px, the bad
+                -- frame -354, so more than FRAME_DY px is a misframe. The camera is sent again and the view retaken, at
+                -- most twice; each rejected frame is kept as <file>.badframe-<n>.png. No probe picture of the same size
+                -- prints that the guard did not run, it never passes silently.
+                if v.auto_w then return true end
+                local FRAME_DY = 150
+                local ref = path.join(a.ref, tag .. ".shot-" .. v.name .. ".png")
+                local ob = path.exists(ref) and box(ref)
+                if not ob then print(("%s\t%s%s\tframe guard not run: no probe picture %s"):format(tag, v.name, run.suffix, ref)); return true end
+                for try = 0, 2 do
+                  local rb = box(file)
+                  local dy = rb and (rb[2] - ob[2])
+                  if rb and math.abs(dy) <= FRAME_DY then
+                    print(("%s\t%s%s\tframe ok dy=%d (probe top %d, reader top %d, tries %d)"):format(tag, v.name, run.suffix, dy, ob[2], rb[2], try))
+                    return true
+                  end
+                  local kept = file:gsub("%.png$", "") .. ".badframe-" .. (try + 1) .. ".png"
+                  path.copy(file, kept)
+                  print(("%s\t%s%s\tframe off dy=%s (probe top %d, reader top %s), kept %s"):format(tag, v.name, run.suffix, tostring(dy), ob[2], rb and tostring(rb[2]) or "none", kept))
+                  if try == 2 then break end
+                  call("reader_call", cam)
+                  ok.time.sleep(2)
+                  if not shot(file) then break end
+                end
+                print(("%s\t%s%s\tFAIL frame: still off after 2 retakes"):format(tag, v.name, run.suffix))
+                os.remove(file)
+                return false
+              end)() then
+                -- printed above
               else
                 local line = ("%s\t%s%s\tz=%.2f\tw=%.3f\t%s"):format(tag, v.name, run.suffix, z, w, file)
                 if a.calibrate and v.name == "full" then
