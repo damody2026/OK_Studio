@@ -334,3 +334,53 @@ bundle 路径**为键、值是一个 **List** 的 loader，`val.Contains(name)` 
 `D:\KoikatuSunshinezz`、KK decomp `F:\Koikatsu\Koikatsu1\Koikatu\kk_decomp`；
 纯读，没有建置、没有开卡、没有重建索引。
 工具与原始输出：`oobase.ps1`／`oobase.out.txt`、两份取出来的 bundle（scratchpad，不进版控）。
+
+## 补那张表的一欄：每一行的 bundle 路径是不是「覆写原版路径」—— 按**原版那一侧**查，不按名字
+
+派工照路径与後缀推得「只有第 2 行是原版」，并自己标明那是推。量下去**那个推成立**，
+而第 3 行正是它最该被量的那一个：那四个 bundle 叫 `oo_base_musclef` 等等，
+**和原版的 `oo_base` 共用前缀而它们不是原版** —— 照名字判两边都讲得通。
+
+**这把尺**：两座安装自己的 `abdata` 树底下的 `.unity3d` 递归清单（存在性，不是名字）——
+KK `F:\Koikatsu\Koikatsu1\Koikatu\abdata` **1954** 个、
+KKS `D:\KoikatuSunshinezz\abdata` **1106** 个（两份不同的清单，不是同一个）。
+**两代各查一次**，因为「原版」是逐代的：一个路径可以在 KK 是原版而 KKS 没有。
+**控制（两个方向都张得开）**：已知原版 `chara/bo_head_00.unity3d`、`chara/mm_base.unity3d`、
+`studio/base/00.unity3d` 两代都 `True`；一个捏造的 `chara/zzz_not_real.unity3d` 两代都 `False`。
+
+**为什么不用 `base_v1/sources.okidx` 当这把尺**：它的 label 形如
+`zip-entry <archive>|<bundle>`（`missing.txt` 里逐字如此）⇒ **mod 的 bundle 路径就嵌在 label 里**
+⇒ 一个路径命中**分不开**「原版纪录」与「zip-entry 纪录」⇒ 那把尺按构造打不开。
+（照「一个 needle 可以同时是两种东西的名字 —— 分开它的不是调 needle」。）
+
+| 行 | bundle 路径 | KK 原版 | KKS 原版 | 这一欄 | B 线 0/12 关得掉吗 |
+|---|---|---|---|---|---|
+| 1 `balls.color_match` | `chara/balls_color_match.unity3d` | False | False | **自己的名字** | **关得掉** |
+| 2 `KK_UncensorSelector.Base` | `chara/oo_base.unity3d` | **True** | **True** | **覆写原版路径** | **关不掉**（对每张卡生效） |
+| 3 `ucs.evaan_musclebody` | `chara/oo_base_musclef.unity3d`／`…f2`／`…M`／`…SFF`（4 个，两代逐字相同） | False ×4 | False ×4 | **自己的名字** | **关得掉** |
+| 3（KKS 多出来的两个） | `chara/CHAD_Clothes.unity3d`／`chara/mt_mask_chad.unity3d` | False | False | 自己的名字 | （本来就不歧义） |
+| 4 `uncensor.SoS` | `chara/deathweasel/sos_dick.unity3d` | False | False | **自己的名字** | **关得掉** |
+| 5 `xukmi.Shaders.VanillaPlus` | `chara/xukmi/shaders/vanillaplus.unity3d` | False | False | **自己的名字** | **关不掉** —— 理由不是路径（见下） |
+
+⇒ **0/12 关掉的是 3 行（1、3、4），量到的**；帐上那句「按命名推得关掉 3 行」里的**成员与数目
+都对**，而依据从推换成了量 —— 而**第 5 行关不掉的理由和第 2 行不同**：
+
+- **第 2 行**：路径是原版 ⇒ 任何卡都会读那个名字，「卡片点名」那把尺对它什么都没说。
+- **第 5 行**：路径是它自己的名字，**而那把尺对它按构造仍然是瞎的** —— shader 包由 ME 的
+  **shader 名字**要求、不经 guid resolve（B 线自己点出的）⇒
+  **「路径不是原版」关掉的是「覆写原版路径」这个理由，不等于关掉那一行。**
+
+⇒ 所以这一欄的正确读法要分两件：**「是不是原版路径」决定「它会不会在没有人点名时被读到」的
+其中一条路，而不是全部**。一个有自己名字的 bundle 照样可以被每一张卡读到，只要**别的东西**
+参照它（第 5 行就是：一个共用的 shader 包）—— 两件不要折成一句。
+
+**顺带一个从库自己来的读数（同一份 `missing.txt`，全 6 行）**：第 5 行那两份住在
+`Sideloader Modpack - KK_MaterialEditor` 底下的副本（KK 与 KKS）**逐字出现在 missing 里**，各 1 次：
+`GAMEFS zip-entry mods/sideloader modpack - kk_materialeditor/[xukmi][kk] vanilla plus v1.7.2.zipmod|abdata/chara/xukmi/shaders/vanillaplus.unity3d`
+（KKS 那一份同形）⇒ **这座库录过对它们的读、而库里没有那个位元**；
+而在索引里的那一份（`Exclusive KKS/xukmi/…`）**不在** missing ⇒ 和先前那张表的 `in_index` 对上
+（两笔独立的读数指向同一个结论）。
+
+**范围**：E 树 `master`（`274e4f393` 当时）；两座安装的 `abdata` 为唯读递归列举；
+库是 `Content/IndependentResources/base_v1`（`oklib.json` ＝ `{"format":"oklib","game":"kks","version":2}`）。
+纯读，没有建置、没有开卡、没有重建索引。
