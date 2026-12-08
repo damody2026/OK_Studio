@@ -2451,7 +2451,7 @@ category 100..111 的 总数/其中原版：
 | 3 | ME 复制贴上是添加 | **未开工**（我们没有这个动作） | — | — |
 | 4 | 工作室控制饰品 | E1 `a0c481c64`；洩漏修 `8d7e5fd94` ＋ `53d903b4e` | UE 4 条（`AppearanceOpsIsPartOfTheState`／`ReachesEveryOpen`／`SurvivesTheScene`／`IsNamedAtEveryCopy`）＋ §E.4 那道几何平均门槛；Rust `wearing_the_same_outfit_twice_does_not_add_the_same_texture_twice` | **有**（含那条「在满足区内移动」要重做的顺序臂、洩漏的两条臂各守一个失效模式、E2a 的四道各自的臂）。**E2a 已做**（`3079a5ed5`／`a28c4a84f`，四列 ＋ 画面上走过四步）；**E2b 换件已落**（`accessory_change`，三道守门 ＋ 四条反面臂；画面上是 no-op，挑素材那一步＝E2c 另算）；**E3 是有文件的产品决定**（见下） |
 | 5 | 碰撞可视化 | B1 `b5cd25e4b`、按谓词命名 `24ea5ac39`、B2 `9aa0c0744`、`ecc0cc05c` | UE `ColliderOverlay`；Rust `collider_rows_match_the_authored_gizmo`、`collider_rows_draw_the_surface_the_solver_collides_against`、`collider_report_counts_follow_the_flags_that_path_actually_reads`、`collider_report_separates_unbound_colliders_from_a_card_without_any`、`m_bound_counts` | **有**（逐条 `EXIT=101` 读过输出） |
-| 6 | 舌头骨 | **未开工，而那一笔决定做不做的读数读到了**（`tests.rs::diag_tongue_mesh_bone_weights`，见 §K）：**原版头的 `o_tang` 只挂一根骨 `cf_J_MouthCavity`，246 个顶点全是权重 1.0** ⇒ 落在计画 §6 写的「便宜的那一支」（不必重新蒙皮）。做不做仍然未定，**而它现在是一个有数字的决定，不是一格未读** | — | — |
+| 6 | 舌头骨 | **不做（排除项，不是待办）** —— 判定与三栏在 §K.1，读数在 §K（`tests.rs::diag_tongue_mesh_bone_weights`：原版头的 `o_tang` 只挂一根骨 `cf_J_MouthCavity`、246/246 顶点权重 1.0 ⇒ 来源没有权重梯度，加链是从零造一个原作没有的东西）。**会翻掉它的那一格：head mod 的 `o_tang` 带不带链，未读** | — | — |
 | 7 | 怀孕＋饰品化衣服 | **未开工**（计画说是一支 `continue`） | — | — |
 | 8 | 饰品绑定／多服装槽／叠穿 | **未开工**（8a／8b／8c 三件） | — | — |
 | 9 | 滤镜可选 | A1 `f77879c01`、A2 `f3e67496d`、A3 `b2afdf520`、拆 `FilterLut` `058077dc1`、post process 洩漏守门 `f398b1d16` | UE 7 条（`DisplayFilterPanel`／`DisplayFilterOnePath`／`StudioFilterKeys`／`StudioFilterLutIdentity`／`StudioFilterReachesPostProcess`／`StudioPostProcessDenominator`／`StudioStripConverter`） | **有**（三条臂，含那条讯息与条件把同一个数字写两次的；`FilterLut` 的两条各守一半） |
@@ -2667,6 +2667,16 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1270 filtered out; f
 —— **它照实喊出缺什么，而不是回一个 0 个骨头的「通过」**。
 照「量测的解析失败绝对不能产生一个通过的值」：一个 `distinct_bones=0` 会和
 「这个网格没有蒙皮」长得一模一样，而那正好是这一问的答案之一。
+
+### §K.1　判定：**不做**（2026-12-08，三栏）
+
+| 判定 | 依据（§K 那一读） | **会翻掉它的那一格** |
+|---|---|---|
+| **不做。** 写成一条排除项，不是待办 | 原版头的 `o_tang` **只挂一根骨** `cf_J_MouthCavity`，**246/246 个顶点权重全 1.0** ⇒ 来源**一个权重梯度都没有** ⇒ 加链不是移植，是**从零算权重造一个原作没有的东西**；而计画 §6 的成本（**L**：碰 `Tools/ok-extract` ＋ 动 `SESSION_CACHE_REVISION` ⇒ 既有 OK 卡的开卡答案与快取都要对一次）**不因为「不必重新蒙皮」变小**。同一读还说明**今天那条路是忠实的**：单骨刚体挂载正是 `OKHScene.cpp:2492` 的 `TickTongue()` 能整块搬它的原因，不是一个绕路。收益只在一对一的几个镜头上 | **head mod 的 `o_tang` 带不带一条链 —— 未读。** §K 那一读是**原版头**（`bo_head_00`）的。若某颗 head mod 的 `o_tang` 本来就带骨链，那就不是「造一个原作没有的东西」，而是「**我们驱动不了一条已经存在的链**」—— 便宜得多，而且是另一个问题。⇒ **要翻这个判定，先读那一格，不要先改程式**；读法是同一支儀器换一个 `MainData`（head mod 的 bundle 与它的 prefab 名），输出的 `bone_list`／`distinct_bones` 大于 1 就是那一支 |
+
+**为什么第三栏要写出来**：照「一个 0 写成潜伏时，要问它的触发条件分不分得开」——
+一个「不做」没有触发条件的话，这一格**会在某天被重新提一次，而那时没有人知道要去读哪里**。
+
 
 ## §L　E2c 落刀前的量测（2026-12-08，E 树）：那一刀的形状由一个 payload 大小决定，不是由走访 zipmod 决定
 
