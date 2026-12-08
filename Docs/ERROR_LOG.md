@@ -17145,3 +17145,89 @@ Value::String(s) if k.contains("name") => crate::icu::Arg::Str(crate::tr::script
 ⇒ 做法：**一张「要失效哪几层快取」的清单，逐层去读它的 key 与它的生效条件**；
 一层「列在清单上而按构造不适用」和一层「真的要丢」在清单上长得一模一样，
 而前者会让人以为那条路已经处理过了。
+
+## 2026-12-08 撤回：`_LineColor` 对 `_linecolor` 那一列的结论（协调者与我各读了一跳，而两个答案相反）
+
+`3d31856b8` 的提交讯息写「`_LineColor` 在场时 UE 拿的就是它 ⇒ 那一列是潜伏、分母 0」。**那是错的。**
+三跳读完（每一跳带行号）：
+
+1. **我们送出的顺序**：`ok_part_material_metadata`（`ffi.rs:2506-2512`）用 `serde_json` 序列化
+   `SessionPart::source_material`，而 `MeshMaterial::colors` 带 `#[serde(serialize_with="crate::ordered::map")]`，
+   `ordered.rs:9-11` 收进 `BTreeMap` ⇒ **按位元序**。`_LineColor` 的 `L`=0x4C < `_linecolor` 的 `l`=0x6C
+   ⇒ **大写那一笔先出现，小写那一笔后出现。**
+2. **UE 解析那一跳会摺叠，而且后者赢**：`JsonSerializer.cpp AddValueToObject` → `FJsonObject::SetField`
+   → `JsonObject.cpp:68-70`（shared-string 储存）与 `:159-161`（FString 储存）**两支都是 `Values.Add(key,value)`**，
+   而两支的 key funcs 都不分大小写（`SharedString.h:100-107` 的 `UEOpEquals` 用 `ESearchCase::IgnoreCase`、
+   `:132-135` 的 `GetTypeHash` 照字串内容算；`FString::operator==` 同样不分）；
+   `ContainerAllocationPolicies.h:1912` 的 `UE_USE_COMPACT_SET_AS_DEFAULT 0` ⇒ 走
+   `SparseSet.h.inl:496-512` 的 `MoveByRelocate(Elements[ExistingIndex].Value, Element.Value)`
+   （注解逐字写「replace the existing element with the new element」）⇒ **后插入的那一笔连键带值取代整个元素。**
+   `UE_JSONOBJECT_LEGACY_STRING_KEYS 0`（`Dom/JsonObject.h:45-47`）只决定走哪一支储存，**两支政策相同**。
+3. **下游救不回来**：`KKRuntimeSharedMaterial.cpp:319-320` 那个明写 case-sensitive 的 `Values`，
+   是靠 `:323-324` **迭代上游那个已经摺叠过的物件**填的 ⇒ 它只会收到其中一个拼法。
+
+⇒ 所以范围不是 597（line colour 那一族值不同的对数），是 **1337 对**（全部只差大小写而值不同的键对）；
+而它们的下游结果分两类：非 KKUTS／KKUSS 的配方走 `:360` 的 exact-first ⇒ 查不到 ⇒ **取 uniform 预设**；
+KKUTS／KKUSS 走那条 `ToLower()` 回退 ⇒ **取小写那一笔**。**那一列回到未判**（既不是潜伏、也还不是量到的缺陷）。
+
+**而那个错误住在同一笔提交的两个地方，一个对一个错**：那条 oracle 的 doc 注解自己写着
+「UE parses it into a case-insensitive `TMap` -- so for every such pair the later key by byte order silently wins」
+（对），而提交讯息的结论写成相反的（错）。⇒ **一笔提交里的注解与讯息要指同一个结论**；
+两者相反时，读的人会照讯息走，因为那是摘要。
+
+**而那个「免费且决定性」的量测在这个族群上不可做（两个结构性的理由，各自读到／量到）：**
+- `OK_MATERIAL_BINDING_AUDIT`（`:395-400`）印的是 `B.Vectors` 里的键 ⇒ **只印那个配方的 layout 宣告过的**，
+  而且 `!Outline` ⇒ **描边那一趟永远不印**；`_LineColor` 真的绑进 cb 的只有描边程式与
+  ForgeEmission／ForgeStudio ⇒ 对读卡器的人物卡，那一行**多半根本不出现**，而那是「儀器不在那条路上」的 0。
+- 被审计的名字里，`_ambientshadowG`（`:374`）、`_LightColor0`（`:367`）、`_ShadowColor`（`:377`）
+  **在查找之后被覆写** ⇒ 对这一问是瞎的；剩下由查找决定的只有 `_Color`、`_GlossColor`、`_Color2`、`_Color3`，
+  而新的 oracle 在 101 张卡／**4064 个材质**上量到这四个的只差大小写配对
+  **各自是 0**（活性：同一支走访、同一份 map，姊妹 oracle 数到 1928 对）
+  ⇒ **挑不出一个「审计看得见而且读得出差别」的输入。**
+
+⇒ 所以这一格的下一步是「先补儀器，再谈分母」，而最小的那一个在对的那一跳上：
+印 `(*Colors)->Values.Num()`（摺叠后的大小）并和我们送出的键数并排
+—— 它不依赖任何 layout 宣告那个键，也不依赖描边与否，而**少一笔就是摺叠本身被量到**。
+
+## 2026-12-08 摺叠量到了（对的那一跳），而唯一的 float 配对是**一个键名在多个部件上重复**，不是多件事
+
+接着上一则。儀器：`ffi.rs` 的 `ok_part_material_metadata` 多送 `colors_n`／`floats_n`（我们送出的键数），
+`KKRuntimeSharedMaterial.cpp`（`:324` 之后）在 `OK_MATERIAL_KEY_FOLD` 非空时印 `sent / folded / lost`
+—— **不依赖任何 layout 宣告那个键、也不依赖描边与否**（`OK_MATERIAL_BINDING_AUDIT` 两者都依赖），
+而缺了那个栏位印 `?` **不是 0**。一张卡（`CrowdAPNG/C000.png`，读卡器 editor `-game`）：
+
+```
+rows=149  unparsed=0        （regex 覆盖每一行：那个 0 是免费的检查）
+outline0=101 outline1=48    （描边那一趟也印 ⇒ 审计看不到的那一半这里看得到）
+colors '?'=0 floats '?'=0   （两个新栏位都到了，没有解析失败）
+colors: lost>0 的绑定 30 个、摺叠掉 42 个键   （o_body_a 16→15、cf_O_face 13→12）
+floats: lost>0 的绑定  9 个、摺叠掉  9 个键   （cf_O_namida_S/_M/_L 各 39→38）
+两边都 0 的绑定 110 个      （负面臂：没有配对的材质读出 0）
+```
+
+⇒ 正负两臂在同一趟里；而「开关到了」的凭据是那 149 行**只有带着那个环境变数才出现**。
+
+**而那三个 namida 同时各掉一个，第一候选是「同一个键名在三个部件上重复」而不是三件事**
+（照「一个以 X 为单位的计数会把一个成因乘上 X」）—— 量下去正是如此：
+101 张卡／4064 个材质上 **float 的只差大小写配对共 338 个，而相异的键对只有 1 个**：
+**`_RimPower` vs `_rimpower`，338 个材质全部值不同**。
+
+⇒ 而**谁被咬要看哪一支绑哪一个拼法**（照「一个槽名要能指回哪一支 shader 的哪一行取样它」）：
+`_RimPower`（`R`=0x52）按位元序在 `_rimpower`（`r`=0x72）之前 ⇒ **摺叠留下小写那一笔**；
+而 Forge 那一族绑的都是**小写**（`ForgeAlphaBindings.inl:7`、`ForgeOpaqueBindings.inl:7`、
+`ForgeSkinBindings.inl:11`、`ForgeHairBindings.inl:6`、`ForgeItemBindings.inl:10`…）⇒ 它们照样找得到；
+**只有 `ForgeGlassesBindings.inl:13` 绑大写 `_RimPower`** ⇒ 摺叠之后那个键不在 ⇒ `:360` exact-first 查不到、
+而它不是 KKUTS／KKUSS ⇒ 没有 `ToLower()` 回退 ⇒ **取 layout 预设 1.0**（`:32` 的 `FLinearColor(1,1,9,0)`，
+R＝预设／G＝最小／B＝最大）。
+
+⇒ 带分母的读数：**眼镜那一族带着这个配对的材质 2 个，其中大写值不是 1 的 1 个**
+—— `o_glasses_typeF22_lens` 的 `_RimPower=9`（**宣告范围的上限**），而摺叠之后它会以 **1.0** 画出来；
+`o_glasses_typeF2_lens` 的大写值正好是 1 ⇒ **那一个被咬得看不出来**（和预设逐字相同）。
+未读的两件照实写：**「部件名含 glasses」是 `ForgeGlasses` 这一族的代理，不是读出来的配方**
+（Rust 这侧不知道 recipe）；**哪几张卡穿 `o_glasses_typeF22_lens` 也没读**。
+
+⇒ 教训两条：
+**①一个「N 个部件同时少一个」的读数，先问那 N 个是不是同一个键名重复** —— 那支 oracle 扩到 `floats`
+之后一行就答了（相异键对 1 个），而按部件去查会得到三件事；
+**②而那个儀器的样本是截断的**（每个键对最多印 10 个部件）⇒ 那张部件清单是样本不是分母，
+已在输出里逐字写明（「the examples below are capped at 10: a sample, not the denominator」）。

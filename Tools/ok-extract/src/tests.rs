@@ -8766,6 +8766,18 @@ fn how_many_materials_ship_two_spellings_of_the_same_colour_key() {
     cards.sort();
     let (mut ok,mut err,mut parts,mut mats,mut colors)=(0usize,0usize,0usize,0usize,0usize);
     let (mut pairs,mut pairs_diff,mut lc_both,mut lc_diff)=(0usize,0usize,0usize,0usize);
+    // 2026-12-08: `OK_MATERIAL_KEY_FOLD` measured the fold on the **float** side too (`cf_O_namida_S/_M/_L`
+    // each 39 -> 38 on C000), and the three losing at once says one key name repeated across three parts
+    // rather than three separate findings -- so count the float pairs by name, with the parts that carry them.
+    let (mut fpairs,mut fpairs_diff)=(0usize,0usize);
+    // Which family binds which spelling decides who is hurt: the Forge* tables bind the lower `_rimpower`
+    // (so they still find it after the fold), and only `ForgeGlassesBindings.inl:13` binds `_RimPower` --
+    // whose layout default is 1.0. So a glasses part whose card value is exactly 1 is hurt invisibly, and
+    // the count that matters is "glasses parts whose upper value is not 1". `glasses` in the part name is a
+    // proxy for that family (Rust does not know the recipe); it is named as a proxy, not read as the family.
+    let (mut glasses,mut glasses_not_one)=(0usize,0usize);
+    let mut glasses_values:std::collections::BTreeSet<String>=Default::default();
+    let mut fnames:std::collections::BTreeMap<String,(usize,usize,std::collections::BTreeSet<String>)>=Default::default();
     // 2026-12-08, corrected in place: the case-sensitive `Values` at `KKRuntimeSharedMaterial.cpp:319`
     // does **not** make a pair harmless -- it is filled by iterating the parsed JSON object (`:323-324`),
     // and that object already folded case (`JsonObject.cpp:68-70`/`:159-161`, `SparseSet.h.inl:496-512`
@@ -8781,6 +8793,29 @@ fn how_many_materials_ship_two_spellings_of_the_same_colour_key() {
         for p in &session.parts {
             let Some(mat)=p.source_material.as_ref() else{continue};
             mats+=1;colors+=mat.colors.len();
+            {
+                let mut fk:Vec<&String>=mat.floats.keys().collect();fk.sort();
+                for (i,a) in fk.iter().enumerate() {
+                    for b in fk.iter().skip(i+1) {
+                        if a.as_str()==b.as_str() || !a.eq_ignore_ascii_case(b) {continue}
+                        fpairs+=1;
+                        let differ=mat.floats[a.as_str()]!=mat.floats[b.as_str()];
+                        if differ {fpairs_diff+=1;}
+                        let e=fnames.entry(format!("{a} vs {b}")).or_default();
+                        e.0+=1;if differ {e.1+=1;}
+                        // The part name and both values: which family binds which spelling decides who takes
+                        // the card's value and who falls back to the uniform default, so the gap is the
+                        // reading that matters (`o_glasses_*` binds the upper spelling, Forge* the lower).
+                        if e.2.len()<10 {e.2.insert(format!("{} {}={} {}={}",p.name,a,mat.floats[a.as_str()],b,mat.floats[b.as_str()]));}
+                        if a.eq_ignore_ascii_case("_RimPower") && p.name.to_ascii_lowercase().contains("glasses") {
+                            glasses+=1;
+                            let up=mat.floats[if a.as_str()=="_RimPower"{a.as_str()}else{b.as_str()}];
+                            if up!=1.0 {glasses_not_one+=1;}
+                            glasses_values.insert(format!("{} upper={up}",p.name));
+                        }
+                    }
+                }
+            }
             match (mat.colors.contains_key("_LineColor"),mat.colors.contains_key("_linecolor")) {
                 (true,true)=>{},(false,true)=>lc_only_lower+=1,(true,false)=>lc_only_upper+=1,(false,false)=>lc_none+=1}
             // Every unordered pair of keys that differ only in case, counted once.
@@ -8814,6 +8849,14 @@ fn how_many_materials_ship_two_spellings_of_the_same_colour_key() {
     assert_eq!(lc_both+lc_only_lower+lc_only_upper+lc_none,mats,
         "pairs {lc_both} + only_lower {lc_only_lower} + only_upper {lc_only_upper} + neither {lc_none} != {mats} materials: a third spelling exists");
     eprintln!("LC cards_with_linecolour_pair={} [{}]",lc_cards.len(),lc_cards.join(" "));
+    eprintln!("LC float_case_pairs={fpairs} of_which_values_differ={fpairs_diff} distinct_key_pairs={}",fnames.len());
+    for (k,(n,d,parts_seen)) in &fnames {
+        eprintln!("LC float_pair {k} materials={n} differ={d} (the examples below are capped at 10: a sample, not the denominator)");
+        for s in parts_seen {eprintln!("LC float_pair_example {s}");}
+    }
+    eprintln!("LC glasses_materials_with_the_rimpower_pair={glasses} of_which_upper_is_not_1={glasses_not_one} distinct={}",glasses_values.len());
+    for s in &glasses_values {eprintln!("LC glasses {s}");
+    }
     for e in &examples {eprintln!("LC example {e}");}
     // Liveness: each count above has a way of being zero that is not the data.
     assert!(ok>0,"no card opened: every count above is the instrument");
