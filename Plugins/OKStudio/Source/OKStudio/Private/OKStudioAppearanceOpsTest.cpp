@@ -2,6 +2,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "OKSceneDocument.h"
+#include "SOKStudioPanel.h"
 #if WITH_DEV_AUTOMATION_TESTS
 
 // E1 (Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md §E.1a): a scene character carries her appearance edits, and the build
@@ -190,6 +191,103 @@ bool FOKAppearanceOpsCopiesTest::RunTest(const FString&)
 	TestTrue(TEXT("pasting a status carries the edits"), Paste.Contains(TEXT("Dst.AppearanceOps = Src.AppearanceOps")));
 	TestTrue(TEXT("under the accessory condition"), Paste.Contains(TEXT("bKeepAccessories")));
 	UE_LOG(LogTemp, Display, TEXT("OK studio appearance ops copies replace=%d paste=%d valid=1"), Replace.Len(), Paste.Len());
+	return true;
+}
+
+// E2a (§E.2a): the Studio panel's accessory edit rows. Four columns stage into `AccStaged`, and ONE apply writes
+// them into `AppearanceOps`. The two gates below hold the two things nothing else would notice.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKAppearanceEditsMergeTest, "OpenKoikatsu.Studio.AppearanceEditsMerge",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKAppearanceEditsMergeTest::RunTest(const FString&)
+{
+	// 套用一批暫存的 edits 是這一段裡唯一會動到別人資料的地方。失效模式有四個，而每一個在「單獨套用一次」
+	// 上都看起來完全正常：①覆蓋而不是累積 ②同 key 留下兩列（舊的那一列可能贏）③把 `op` 列一起丟掉
+	// ④既有的文字不是陣列時照樣寫出去（那會把別人的東西換成我們的）。
+	const FString Existing = TEXT("[{\"key\":\"accessory.parts.0.parentKey\",\"value\":\"a_n_head\"},")
+		TEXT("{\"op\":\"accessory_copy\",\"from\":1,\"to\":2},{\"key\":\"accessory.parts.5.noShake\",\"value\":true}]");
+	TMap<FString, TSharedPtr<FJsonValue>> Staged;
+	Staged.Add(TEXT("accessory.parts.0.parentKey"), MakeShared<FJsonValueString>(TEXT("a_n_hand_L")));
+	Staged.Add(TEXT("accessory.parts.0.addMove.2.0.0"), MakeShared<FJsonValueNumber>(3.5));
+	FString Out;
+	if (!SOKStudioPanel::MergeAppearanceEdits(Existing, Staged, Out)) { AddError(TEXT("the merge refused a good input")); return false; }
+	TArray<TSharedPtr<FJsonValue>> Rows;
+	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Out), Rows)) { AddError(TEXT("the merge did not write a JSON array: ") + Out.Left(200)); return false; }
+	// 一列一個 key（`op` 列沒有 key），所以這張表同時答「幾列」與「同 key 有沒有留下兩列」。
+	auto Keyed = [&Rows](const FString& Key)
+	{
+		TArray<TSharedPtr<FJsonObject>> Found;
+		for (const TSharedPtr<FJsonValue>& V : Rows)
+		{
+			const TSharedPtr<FJsonObject>* O = nullptr;
+			FString K;
+			if (V.IsValid() && V->TryGetObject(O) && O && (*O)->TryGetStringField(TEXT("key"), K) && K == Key) Found.Add(*O);
+		}
+		return Found;
+	};
+	TestEqual(TEXT("two kept, one replaced, one new"), Rows.Num(), 4);
+	TestEqual(TEXT("the replaced key is there once, not twice"), Keyed(TEXT("accessory.parts.0.parentKey")).Num(), 1);
+	const TArray<TSharedPtr<FJsonObject>> Parent = Keyed(TEXT("accessory.parts.0.parentKey"));
+	FString Bone;
+	if (Parent.Num() == 1 && Parent[0]->TryGetStringField(TEXT("value"), Bone)) TestEqual(TEXT("and it holds the new value"), Bone, FString(TEXT("a_n_hand_L")));
+	else AddError(TEXT("the replaced row has no value"));
+	TestEqual(TEXT("the untouched row is kept"), Keyed(TEXT("accessory.parts.5.noShake")).Num(), 1);
+	TestEqual(TEXT("the new row is there"), Keyed(TEXT("accessory.parts.0.addMove.2.0.0")).Num(), 1);
+	TestTrue(TEXT("and the op row survives verbatim"), Out.Contains(TEXT("accessory_copy")));
+	// 累積：第二次套用別的 key，前一次的那兩列要還在。
+	TMap<FString, TSharedPtr<FJsonValue>> Again;
+	Again.Add(TEXT("accessory.parts.5.noShake"), MakeShared<FJsonValueBoolean>(false));
+	FString Twice;
+	if (!SOKStudioPanel::MergeAppearanceEdits(Out, Again, Twice)) { AddError(TEXT("the second merge refused")); return false; }
+	TArray<TSharedPtr<FJsonValue>> Rows2;
+	FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Twice), Rows2);
+	TestEqual(TEXT("applying twice accumulates, it does not cover"), Rows2.Num(), 4);
+	TestTrue(TEXT("the first apply's new row is still there"), Twice.Contains(TEXT("addMove.2.0.0")));
+	TestTrue(TEXT("and the op row still is"), Twice.Contains(TEXT("accessory_copy")));
+	// 空的暫存集：那會寫出 `[]`，而消費者正是拒絕它的（OKSceneActor.cpp:284）⇒ 這一支不可以做得出那個值。
+	FString Empty = TEXT("untouched");
+	const TMap<FString, TSharedPtr<FJsonValue>> None;
+	TestFalse(TEXT("an empty staged set is refused"), SOKStudioPanel::MergeAppearanceEdits(Existing, None, Empty));
+	TestEqual(TEXT("and it did not write anything"), Empty, FString(TEXT("untouched")));
+	// 既有的文字壞掉時：回 false，而且一個字都不動（呼叫端據此不碰 `AppearanceOps`）。
+	FString Kept = TEXT("untouched");
+	TestFalse(TEXT("a non-array existing value is refused"), SOKStudioPanel::MergeAppearanceEdits(TEXT("not an array"), Staged, Kept));
+	TestEqual(TEXT("and that one is not written either"), Kept, FString(TEXT("untouched")));
+	UE_LOG(LogTemp, Display, TEXT("OK studio appearance edits merge rows=%d twice=%d valid=1"), Rows.Num(), Rows2.Num());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKAppearanceEditsStagedOnlyTest, "OpenKoikatsu.Studio.AppearanceEditsAreStagedOnly",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKAppearanceEditsStagedOnlyTest::RunTest(const FString&)
+{
+	// 這一頁的兩條不變式，編譯器兩條都看不見：
+	//  ① 四列（掛點／位移／顏色／停止擺動）都**暫存**，沒有一列直接寫 `AppearanceOps` —— 直接寫的那一列
+	//     會在每拖一下滑桿時重建一次角色（套用 0.3 秒 ＋ 一次完整開卡），而它在畫面上只是「比較慢」。
+	//  ② 件（`type`／`id`）不在這裡 —— 那是外觀挑選器，送進 `edits` 會被逐字拒絕（`找不到可編輯欄位`，
+	//     2026-12-08 兩臂量過）⇒ 它會長成一句使用者看不懂的錯誤訊息，而下一個人會去找一個不存在的屬性。
+	FString Why, Source;
+	if (!OKReadSource(TEXT("Plugins/OKStudio/Source/OKStudio/Private/SOKStudioPanel.h"), Source, Why)) { AddError(Why); return false; }
+	const FString Code = OKStripComments(Source);
+	// 剝註解要證明它真的剝掉了東西（一個把自己的解釋讀成它所禁止的東西的掃描，紅得和綠得一樣沒有價值）。
+	TestTrue(TEXT("the source was read whole"), Source.Len() > 100000);
+	TestTrue(TEXT("and stripping comments took something out"), Code.Len() < Source.Len() - 20000);
+	const FString Rows = OKFunctionBody(Code, TEXT("void CharacterAccessoryEdits(FOKSceneObject* O)"));
+	const FString Apply = OKFunctionBody(Code, TEXT("void ApplyStagedAccessoryEdits(FOKSceneObject& X)"));
+	// 兩個本體都要是一個函式，不是檔案的其餘部分（2026-12-08：CRLF 讓 "\n}\n" 一個都不匹配，
+	// 於是一個 300 字元的函式被讀成 145,465 字元而掃描是綠的）。量到的是 6,121 與 354，檔案 263,557。
+	TestTrue(TEXT("the rows body is one function, not the rest of the file"), Rows.Len() > 3000 && Rows.Len() < Code.Len() / 20);
+	TestTrue(TEXT("the apply body is one function too"), Apply.Len() > 150 && Apply.Len() < 2000);
+	// 量到的數字（2026-12-08，剝註解之後）：四列各一次 `AccStaged.Add(`，而那一頁裡 `AppearanceOps`
+	// 只出現在「清掉全部外觀編輯」那個按鈕的兩處。加了第五個暫存欄位、或讓某一列直接寫 `AppearanceOps`，
+	// 這兩個數就對不上 —— 而那正是要有人回來看一眼的時候。
+	TestEqual(TEXT("exactly four columns stage"), OKCount(Rows, TEXT("AccStaged.Add(")), 4);
+	TestEqual(TEXT("and the rows touch AppearanceOps only in the clear button"), OKCount(Rows, TEXT("AppearanceOps")), 2);
+	TestEqual(TEXT("one apply writes it, through the merge"), OKCount(Apply, TEXT("MergeAppearanceEdits")), 1);
+	TestEqual(TEXT("and one rebuild per apply"), OKCount(Apply, TEXT("Changed()")), 1);
+	// 件不在這裡：這一段裡沒有任何 type／id 的欄位名。`"id"` 帶引號，因為 `Id`（物件編號）到處都是。
+	TestEqual(TEXT("no accessory type is staged"), OKCount(Rows, TEXT("type")), 0);
+	TestEqual(TEXT("no accessory id is staged"), OKCount(Rows, TEXT("\"id\"")), 0);
+	UE_LOG(LogTemp, Display, TEXT("OK studio appearance edits staged rows=%d apply=%d code=%d valid=1"), Rows.Len(), Apply.Len(), Code.Len());
 	return true;
 }
 
