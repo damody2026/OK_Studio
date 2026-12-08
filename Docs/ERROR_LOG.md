@@ -17662,3 +17662,44 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
   - 「10/12 换成 KKUTS 家族」：在 F 树 HEAD 上，按改后那一趟 log 里身体的 `became=` 行数。预期是 **9/12**，因为 c06 没换。
   - `HighColor_Power`：值守门那一趟读我们最后的值。预期改后 0.1 ＝ 参考。
 - **null 预期**：mip>0 不量。Texture、Keyword 预设没套，它们若有影响，这一刀之后仍然留着差。
+
+### 帐本 一之二百六十四之五：裁决 4adf1e3 之后的顺序；脸的 ME `detailmask` 那一刀的拍前登记（落刀前提交）
+
+**顺序照裁决改**
+- XML (a) 的程式先前已写好，没有提交。改动整份存成 `F:\OpenKoikatsu\Saved\Tests\XmlDefaults1208\xml_cut.patch`，三个档拿回 HEAD（那三个档只有我的改动）。脸这一刀落地之后再套回来。
+- 264 之三登记的值守门读数（c01 改前 2 个不同 → 改后 0 个；c12 改前 10 个 → 改后 5 个，剩下 5 个全是身体选错 `cm_m_body`／`cf_m_body` 那一列）是在「HEAD＋XML、没有脸那一刀」上量的。XML 重新落刀时要在新的 HEAD 上重量，不沿用。
+- 那一趟 (H) 的 12 张（`XML_H_After`）同理，只当作「HEAD＋XML」的一笔读数，不拿来判 264 之三的登记。
+- XML 的登记会补一份（264 之六）：照裁决加上 1879 个饱和像素那一条。
+
+**暖读那条反面臂（R2）的分母先量了**
+- session 快取只在经基础库开卡时才用：`session.rs` 的 `open` 只在 `oklib::ensure_library(game)` 为真时算键、读快取；`ensure_library` 要游戏目录里有 `oklib.json`（`oklib.rs:891-892`）。
+- 那 12 张参考卡在 KK 游戏目录 `F:/Koikatsu/Koikatsu1/Koikatu` 下开，**从来不走快取**。所以「c06 开两次」在那个组态下量不到暖读，分母是 0。
+- 改用一张 OK 卡，经基础库开。`CrowdAPNG\C001.png` 的身体和脸都持有 ME `DetailMask`，按原始位元组搜 `MaterialName` 后面跟 `Property` `DetailMask` 找到的。
+- 冷读、暖读的判别：冷读会跑提取，印 `ok-extract: body draw mat=…`；暖读从 `session_cache_load` 直接拿 session（`session.rs:5014-5017`），那几行不会印。
+- 另一个事实：快取的键除了 `SESSION_CACHE_REVISION` 还含提取器自己的原始码（`oklib.rs:1749-1751`）。所以在本机，「bump 有没有生效」和「改了原始码」分不开，这一条反面臂量的是「暖读拿到的也是新输出」。
+
+**刀**
+- 落点：`extract.rs`「face/me masks」那一段的 `detailmask` 分支，原本是 `runtime_textures.remove("_DetailMask")`。改成调身体那一刀的同一个 helper。
+- helper 从 `apply_me_body_detail_mask` 改名 `apply_me_detail_mask`，因为它不再只给身体用。
+- `linemask`、`normalmap`、`alphamask` 那几支不在这一刀。
+- `SESSION_CACHE_REVISION` 57 → 58。
+
+**守门**
+- ① 单元：沿用 `me_body_detail_mask_is_recorded_as_srgb`（helper 改名，断言不变）。反面臂照旧：改回 `remove` ⇒ FAILED。
+- ② audit：c06 在 KK 游戏目录下开，`OK_MATERIAL_BINDING_AUDIT=1`。
+  - 预期 `cf_O_face _DetailMask srgb=1 bytes=193891`，位元组就是卡片 TexID 100。
+  - 「shader 看到的值和参考比」**这一趟做不到**：参考探针只 dump 身体材质（`o_body_a`），没有脸的 RT。依据只能写在来源那一侧：ME 贴图原作持有为 sRGB（`ImageHelper.cs:83`（KK））。
+- ③ 暖读（R2）：C001 经基础库在读卡器连开两次，都带 `OK_MATERIAL_BINDING_AUDIT=1`。
+  - 第一次必须是冷读（印 `body draw mat=`）。
+  - 第二次必须是暖读（不印），而且身体与脸的 `_DetailMask` 都还是 srgb=1。
+  - 第二次若印出 srgb=0，就是快取把旧输出交了出来。
+- ④ `cargo test --lib` 全量、`cargo check --no-default-features`、两个 UE 目标。
+
+**逐症状预期 (H)：HEAD 对 HEAD＋刀，12 张**
+- 12/12 张都持有脸的 ME `DetailMask`，所以预期 **12 张的 head 视角整张都超出底**。
+- **方向：未知**。脸的 `_DetailMask` 在脸那支程式（ForgeSkin／KKUTS）里喂哪几项我没读，这一趟要收的就是那个方向，不借身体那一刀的方向。
+- 底：c07、c08、c12 的 head 视角在 `DM_H_Before` 对 `DM_H_After` 之间的差（那一刀不碰脸，是跨启动的底），取最大值。
+- 对照：c01–c11 的 torso 目标框（胸部）预期**在底内**（区域 raw 差 ≤0.015）。不在底内，就是这一刀碰到了脸以外的东西。
+- c12 的 torso 框是整张、含下巴，不当对照。
+- 这一刀之后 12/12 张的脸都动了，所以之后所有 (H) 的底要重取。
+- 只比 mip 0。
