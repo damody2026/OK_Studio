@@ -1717,3 +1717,18 @@ Value::String(s) if k.contains("name") => crate::icu::Arg::Str(crate::tr::script
 - **「自訂 PNG…」那一列的挑档对话框是手动的**（系统对话框，自动化点不到）；
   这一轮量的是 ini 那一侧的三种坏键，不是那个对话框。
 - **一个真的打出来的套件**：见 §I.17 最后一段。
+
+### I.18.5 我在這一刀上犯的一件事：`git commit` 吃掉了別人剛 stage 的兩個檔（2026-12-08）
+
+`b2afdf520` 裡多了 **`AGENTS.md`（+27）與 `Docs/KK_CARD_COMPAT_PLAN_20261203.md`（+47）**，
+兩個都不是我改的。成因：這是共用工作樹，而我 `git add` 我那十個檔之後、`git commit` 之前，
+**別的 session 把這兩個檔 stage 了**；`git commit` 不帶 pathspec 提交的是**整個 index**，不是我剛加的那幾個。
+
+- **沒有東西遺失**：那兩個檔的內容原樣進了版控，工作樹乾淨。壞掉的只有歸屬（它們掛在我的訊息底下）。
+- **我沒有改寫歷史**：`master` 是三組共用的，而規矩寫著不要 reset／stash；
+  把它拆開要 `reset --soft`，而那會把那兩個檔從「已 stage」退回「只是改過」，
+  **那不是它們原本的狀態**，別的 session 可能正靠著那個 stage。
+- **下次**：共用工作樹上一律 `git commit -o <我的檔…> -F <訊息>`（`--only`），
+  不要先 `git add` 再裸 `commit` —— 中間那段時間別人可以往 index 裡放東西，
+  而**一個被別人 stage 的檔，和一個我自己剛 stage 的檔，在 `git commit` 眼裡長得一模一樣**。
+- `Docs/ERROR_LOG.md` 這一條還欠著：那個檔現在有別的 session 在改，我不去動它的 hunk。
