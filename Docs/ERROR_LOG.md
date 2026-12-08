@@ -18452,3 +18452,40 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - 这一列只记读数：读卡器用的是捏人模式（产品的选择），这一格是合成的。
 
 **树与 DLL**：四个临时档 `git checkout HEAD` 拿回；`cargo build` 与两个 UE 目标在 HEAD 上重建。
+
+### 帐本 一之二百六十四之十九（登记，先于量）：后处理（显示 LUT）× `_1st`，加上 `_ambientshadowG` rgb 的两个候选值（裁决：协调者 R4、R5）
+
+**R4 那一读做不到，改成量**
+- 我掃過的範圍是 `F:\Koikatsu\Koikatsu1\Koikatu\kk_decomp` 的 Assembly-CSharp／Managed／plugins（15194 个 `.cs`），这个范围里没有 UnityEngine 的 `Shader.cs`，`SetGlobalColor` 0 笔。
+- 而且 `SetGlobalColor` 在 C# 一侧是进原生层的 extern，转不转线性在原生层 ⇒ 读 decomp 答不了。
+- ⇒ 两个候选值各做一臂：线性 0.2158645 对 0.501961（128/255 不转换）。
+- 写法照 R4：**①③ 匹配、② 的 alpha 匹配，rgb 是两个候选之一**，直到这一趟量出它影不影响方向。
+
+**F 树的 LUT 开关**（读码）
+- 读卡器（非 `PreserveWorld`）那条路只有一张 LUT：`KKPreviewActor.cpp:13390-13401` 的 StudioPP，`KKSDefaultSaturationLUT16`。`OK_NO_LUT=1` 时它不设，走 else 印 `OK default KKS saturation LUT missing`（字面是「missing」，其实是开关关掉 ⇒ 当活性行用，照实记它的字面）。
+- `:13311-13312`（`PreserveWorld`，街区／一对一）那一支不看 `OK_NO_LUT`；读卡器不走那一支。
+- A2 那一笔（「一处总开关、两支都静」、「無」走 identity LUT）不在 F 树：`git log --all --grep LUT` 前 8 笔没有它；`OKGalleryLightingControls.cpp:41` 的「原作預設」是光的预设，不是 LUT。
+- ⇒ 这一趟用 F 树现有的 `OK_NO_LUT=1`，只关 StudioPP 那一张。
+
+**活性**
+- LUT：每一趟 log 里要有或没有那一行 warning（关 LUT 的趟要有、开的要没有）。另外看图左上角背景色：HANDOFF2:759 记过「无 LUT 背景约 (151,159,156)、有 LUT 约 (128,128,131)」。两件都要和臂对上，对不上那一趟作废。
+- rgb：拍前在 c01 上 `ok.Mat show` 读回 0.502 那一臂的脸 `_ambientshadowG`。
+- 光：同 264 之十八（key light 行、读回五个量）。
+- 取景守门照开。
+
+**臂**（全部阴影开＋key light 0.8＋环境阴影 Studio alpha 0.782；三个组态 × `_1st` 0.75／0.85，每格两次启动，共 12 趟；7 张卡、head 视角）
+- G1：LUT 开、rgb 0.2159（＝264 之十八的 Studio 臂，同一批重拍）。
+- G0：LUT 关、rgb 0.2159。
+- H0：LUT 关、rgb 0.502（临时开关 `OK_ARM_AMBRGB=0.502`）。
+
+**要报的数**（照 R3）
+- LUT：关 LUT 自己的扰动（G0−G1，`_1st`=0.75）、G0 下 `_1st` 的讯号、交互。
+- rgb：0.502 自己的扰动（H0−G0）、H0 下 `_1st` 的讯号、交互。
+
+**预先登记的两支**（照 R5，两边都可行动）
+- LUT 关掉（G0）之下 `_1st` 变近：那个不对称就是成因，脸那两刀（XML 与 `_DetailMask`）一起结；以后这条线每次画面比对都在 LUT 关掉的组态下做，这是方法上的改动，影响已经量过的每一格。
+- 不翻：所有可信的成分都匹配过了 ⇒ 真的冲突，由忠实性单独决定：落它，那一列写「方向未知」，并明写它让 7 张卡的脸阴影区变亮，「距离参考」从此不当这一格的结案条件。
+- rgb 两个候选下的方向一致 ⇒ rgb 那一件不影响方向；不一致 ⇒ 方向依赖一个没读到的值，写「未判」。
+- 混合（逐卡方向不一）⇒ 写「混合」，不判。
+- c12 对照在底内。
+- 合成的对照，不对应读卡器任何产品画面；产品预设不动（hash 验 `DefaultGame.ini`）；临时档拍完拿回并重建。
