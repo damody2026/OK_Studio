@@ -17495,3 +17495,98 @@ E1 的三道源码守门用一个 `OKFunctionBody(Code, Signature)` 取函式本
 而承重的主张**单独断言**：那笔编辑要比抖动高一个数量级（`worst > 10 × floor`，这一趟 19 倍）。
 ⇒ 一般形状：**门槛不要从一个量导出，要从两个量之间导出** —— 一个「10 倍底」只知道底，
 而它不知道被测的量有多大，于是它可以静默地长到被测量之上。
+
+## 2026-12-08 把一半的写入点接回仪器，会让它指名输家 —— 而那比沉默更糟（＋两条列的分母，两个 0 各带非零活性）
+
+**仪器那一半。** `OK_TEXSET` 自己的注解写着「一个键最后印出来的那一行就是赢的那个写入者」，
+而头部 ME 的 `_MainTex` 上这句是假的：`head_body.rs` 的 wrap 载体与下一行的
+`mark_material_editor_main_texture` **两处都是裸 `insert`**
+⇒ 只把载体接回 `set_runtime_texture`，dump 会把那个**会被盖掉**的 `mip_policy=0` 印成最后一笔
+⇒ **它指名的是输家**。所以三处一起接（载体、覆写者、`mark_runtime_main_texture`）。
+这和「一个 0 是仪器不存在」**互为反面**：那里仪器沉默，**这里仪器说话而它说错**。
+
+**两个 helper 还要 `#[track_caller]`**，而这是一个值看不出来的那一半：少了它，每个标签都读成
+`catalog_textures.rs:<helper 自己那一行>`，dump 仍然说不出是哪一个呼叫点写的
+—— 名义上那件事（「dump 指名赢家」）失效，而扫描照样会过。`mark_material_editor_main_texture`
+是 wrapper，所以它也要带。
+
+**活性（101 张 OK 卡、`OK_TEXSET=1`，同一趟）**：`head_body.rs:392` **375** 笔、
+`:395` **386** 笔、`:383` **84** 笔 ⇒ 每一笔载体后面都跟着那个覆写（多出的 11 笔是没找到 wrap
+时仍然跑的那一支）⇒ **dump 现在指名的赢家是 `:395`**，那正是上面那句话量到的形式。
+
+**范围（量到的，不要读成已关闭）**：`runtime_textures.insert` 在这条路之外**还有 23 个裸写入点**
+（`portable_*`、`okchara`、`okmodel_view`、`unity.rs` 的 extra-slot 回圈、`extract.rs`、`push.rs`、
+`session.rs`）⇒ 守门钉在那三处，不是「全树不准裸 insert」：后者今天会红，**而一道红的守门不是守门**。
+
+**而守门自己的分母我第一版是猜的**：写了 `head > 100_000` ⇒ FAILED（实际剥注解后 **45841／60617**）
+⇒ 照量到的改成 30_000／40_000，并把那两个数写进注解。
+**一个在量到之前就挑好的分母，本身是一笔没有人取的读数** ——
+它和「门槛挑在量噪声底之前」是同一个形状的两个位置，而一个没有来源的数字和一个验过的数字长得一模一样。
+
+**两条列的分母（R4，两个 0 各带自己的非零活性）**：
+- **脸的无纪录分支**（`extract.rs` 的 `compose_face_texture` 回 `None` 那一支）：
+  `cf_O_face_parts=101`、`of_which_no_MainTex_record=0` ⇒ **潜伏，不是现行**
+  ⇒「今天继承哪一个呼叫点的预设」（`KKRuntimeMaterial.cpp:302`／`:306`／`:325` 三个不同）
+  **今天没有实例**。分母 101 是活性。
+  **限制**：这个计数量的是 ABI 可见的症状（槽上有没有纪录），它同时和「那个 `None` 从来不发生」
+  与「发生了而后面有人补了一笔纪录」相容 —— 两者对这一问给同一个答案，所以没有再分开；
+  **而那一列的「触发条件」那一栏分得开**：前者的触发是一张会走那个分支的卡，
+  后者的触发是有人搬走那个补纪录的写入点。
+- **`head_body.rs:387`（今 `:392`）的 `mip_policy 0`**：`with_record=2149`、`with_mip_policy_0=0`
+  ⇒ **那个 0 从来不到 ABI**：`:395` 的 `mark_material_editor_main_texture` **无条件**在 `return`
+  之前跑，`catalog_textures.rs` 只沿用既有纪录的 wrap、写回 `[1,wrap,wrap,1,1]`
+  ⇒ 载体的 `mip_policy` 一行之后就被盖掉 ⇒ 「单层 mip 是那条路刻意的」**按构造不成立**，不是缺陷。
+  分母 2149 是活性（另外 1915 个部件根本没有这一槽）。
+  ⇒ **而「值活不过下一行」让「绕过仪器」看起来无害，于是仪器的盲区正好盖在那条潜伏上**：
+  两件同一条成因链，而搬走那个覆写（或在它之前加一个早退）的人会同时启动那个缺陷，
+  **而仪器在那之前是瞎的** —— 这就是为什么趁它不承重的时候接回去。
+
+## 2026-12-08 一个摺叠造成的可以是帐目错误而不是行为错误 —— 而一个标错的栏位和一个有已知大小的缺陷长得一模一样
+
+`132 = 90 + 42` 那个分法建立在 `card.rs` 的 `unwrap_or("")` 上。语料级重读（101 张卡、
+**5030** 笔 ME shader 条目，分类和等于 5030）：**`str=4832 / nil=198 / absent=0 / empty=0`**
+⇒ 那个折叠的四态在整个语料上**只解出一态：nil**。
+body 桶（`ot=4 coord=0 slot=0`）404 笔 ＝ `str` 254 ＋ `nil` 150，而那 150 笔**全部带整数 queue**
+（`queue_nil=0 queue_absent=0`）⇒ 它们活过 `card.rs:1076` 正是因为 `queue.is_some()`，
+**是「只改 render queue」的条目**，而 `:1078` 照样把那个 queue 抄过去
+⇒ **行为本来就对，错的只是那一栏的标签** ⇒ 改写成「**90 拒绝 ＋ 42 只改 queue**」。
+`cf_m_body` 在那个桶里只有 **3 笔 ＝ 1 nil ＋ 2 `xukmi/SkinPlus`**，和同一趟 ask log 的 3 笔拒绝
+逐笔对上（这一趟 101 asks，不是 4242 那一趟 ⇒ **两组分母不可比**）。
+
+**而这一刀的前置步骤我漏了**：那个三态诊断（`OK_ME_SHADER_RAW` ＋ 守门
+`the_me_shader_raw_line_prints_before_the_filter`）**早就在树上**，而我没拿那个具名识别字在帐上搜一次
+—— 照「派工之前拿那个题目的具名识别字在帐本与 ERROR_LOG 各搜一次」。
+**补做的那一趟不是白做**：它把一个「一张卡一笔」的守门升级成整个语料的读数。
+
+## 2026-12-08 一个分支不会出现在「我逐段读了这条路」这句话里 —— 而缺的范围可以不是卡的集合，是输入走哪一支
+
+脸 `_MainTex` 那三段（输入 raw 取样／输出 `GL.sRGBWrite=true`／纪录 `srgb=1`）读的是
+**GPU create／replay** 那一支；而那 7 张参考卡的脸 **7/7 走 `branch=legacy`**
+（`cat100` 的 headId resolve 到没装的 mod、`guid_path` 全 false ⇒ `lookup_entry` 回 `None`
+⇒ `face_create_source::compose` 在 `entry=false` 退出；B 线的仪器，**这棵树上没有 `branch=` 的
+print，所以那个计数在这里不可重现**）
+⇒ 那一则**不作废，加一句范围**。做法：**逐段读一条路之前，先印每个样本实际走哪一支。**
+
+**而「都不转移」是错的（核过才写，纯读）**：
+- **算式转移** —— legacy 的 `Some(mask)` 臂 `face_texture.rs:379` 是
+  `t * (1 + (skin_sub-1)*mg)` 再 `.max(mask.b)`，就是 `face_create.rs:67-69` 那个式子
+  ⇒ 「能歪一个通道的只有三个输入」在 legacy 上照样成立。
+- **不转移的是 mask 的可得性与色彩空间那三段** —— `mask == None` 时 legacy 走 `:388-392` 的
+  `tint_png(base, skin)`，`skin_sub` **完全没用到**。
+⇒ 所以范围句不可以写成「这三段对那 7 张都不适用」：那会把一个两支共用的结论一起丢掉。
+⇒ 成因定案在**我们的 resolve 分支少了 `vanilla` 分支那个 row0 回退**（原作在 head mod 缺席时
+退回原版 head 并带遮罩，B 线读的参考侧）⇒「我们没套 `skin_sub`」只是**下游症状**，
+**修法顺序不可以倒过来**。
+
+## 2026-12-08 一个具名 filter 的 `EXIT=0` 可以是「0 passed」，而那一格的 debug 什么都没跑
+
+照「共用程式至少要有一趟 debug」对改到的三个模组各跑一趟（profile **debug**）：
+`catalog_textures::` 10 passed、`clothes_texture::` 5 passed、
+**`head_body::` 0 passed / 1 ignored** —— `EXIT=0`，而**那一格一条都没跑**：
+那个模组唯一的测试是 `#[ignore]` 的 game oracle。
+⇒ 照「每一条具名守门要印 `passed=N`，而 `N==0` 必须是 FAILED」，那个绿不算；
+真的跑它要 `OK_TEST_GAME_ROOT`（这台机器上是 `D:\KoikatuSunshinezz`，而
+`D:\KoikatuSunshine`／`D:\XKoikatuSunshine` 都不存在 —— 那张卡 `KK_346095.png` 只在前者）
+⇒ `head_body::runtime_texture_catalog_wrap_matches_native` debug **1 passed、112.64s**。
+⇒ **一个只含 `#[ignore]` 测试的模组，它的 filter 永远回 0 passed 的绿**，
+而「我对改到的模组跑过 debug 了」这句话按构造不涵盖它。
