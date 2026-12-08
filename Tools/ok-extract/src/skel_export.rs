@@ -299,6 +299,29 @@ pub(crate) fn dump_bake_hop(sess: &OkSession) {
             if d > 1e-3 { rb_bones.push((d, rest.names.get(bi).map(|s| s.as_str()).unwrap_or("?"))); }
         }
         rb_bones.sort_by(|a, b| b.0.total_cmp(&a.0));
+        // Support set: a vertex with no weight on a bone whose R·B is off has zero bake-hop error under any pose,
+        // however far that bone turns. Counted by vertex and by rest-space triangle area (a triangle counts when
+        // any corner is in the set), so "how much of the surface can this ever touch" has a bound.
+        let off: Vec<bool> = (0..nb).map(|bi| {
+            let m = pose::mat_mul_pub(&worlds[bi], &binds[bi]);
+            (0..3).any(|r| (0..3).any(|c| (m[r][c] - if r == c { 1.0 } else { 0.0 }).abs() > 1e-3))
+        }).collect();
+        let in_set: Vec<bool> = (0..n).map(|i| (0..4).any(|k| part.weights[i][k].abs() >= 1e-6
+            && off.get(part.bone_idx[i][k] as usize).copied().unwrap_or(false))).collect();
+        let (mut area_all, mut area_set) = (0f64, 0f64);
+        for t in part.indices.chunks_exact(3) {
+            let (a, b, c) = (t[0] as usize, t[1] as usize, t[2] as usize);
+            if a >= n || b >= n || c >= n { continue; }
+            let (p, q, r) = (part.rest_positions[a].map(f64::from), part.rest_positions[b].map(f64::from), part.rest_positions[c].map(f64::from));
+            let (u, v) = ([q[0]-p[0], q[1]-p[1], q[2]-p[2]], [r[0]-p[0], r[1]-p[1], r[2]-p[2]]);
+            let x = [u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0]];
+            let area = 0.5 * (x[0]*x[0] + x[1]*x[1] + x[2]*x[2]).sqrt();
+            area_all += area;
+            if in_set[a] || in_set[b] || in_set[c] { area_set += area; }
+        }
+        crate::profile::line(format!("OKBAKEHOP-SUPPORT {index} name={} verts_in_set={}/{n} tris={} area_in_set={:.6}/{:.6} ({:.4})",
+            part.name, in_set.iter().filter(|s| **s).count(), part.indices.len() / 3, area_set, area_all,
+            if area_all > 0.0 { area_set / area_all } else { 0.0 }));
         crate::profile::line(format!("OKBAKEHOP-RB {index} name={} bones_over_1e-3={} top={}", part.name, rb_bones.len(),
             rb_bones.iter().take(12).map(|(d, n)| format!("{n}:{d:.3}")).collect::<Vec<_>>().join(",")));
         let mut over_bones: HashMap<&str, usize> = HashMap::new();
