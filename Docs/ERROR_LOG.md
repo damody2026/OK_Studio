@@ -21164,3 +21164,38 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
   - ⇒ 原作 KKUTS 宣告的就是 `_RampGx`，名字没有移植错。
   - 那一槽在 GPU 上绑的是什么，仍然是推。
   - 而 R18-1 的结果让它不再承重。
+## 264-88（2026-12-09，F 树，f-yvonne）：R19-1——:311-336 吃三张法线，只有细节法线 `_NormalMapDetail` 在我方是「线性位元 ＋ sRGB」，解出来 y＝−0.571／−0.563（预测 −0.568）、x≈0；主法线与 `_Texture3` 是平的；逐卡大小由我方的 `_DetailNormalMapScale` 1.5／1.0 排序——协调者 R19
+
+**:311-336 吃哪几张**（读程式，`KKUTSProgram.inl:97-131`，槽号对 `KKUTSBindings.inl` 的贴图表）：
+- Texture17＝`_NormalMap`（:106-108，`.wy` 解码）。
+- Texture20＝`_NormalMapDetail`（:98-99，`.wy`），两者以 reoriented 方式合成，细节那一份乘 `_DetailNormalMapScale`（cb0[67].z，:120）。
+- Texture15＝`_Texture3`（:127-128，liquid 法线）。
+
+**我方：送到著色器的值**（读卡器，c01、c03 torso，D1 基底；`OK_KKUTS_DEBUG=at` 各一趟，log 有注入行，0 失败；输出 `Saved/Tests/NmDet1209`、`NmMain1209`、`NmTex3`；身体像素平均，按 lin 解回）：
+
+| 槽 | 落点 | c01 | c03 | 众数位元 |
+|---|---|---|---|---|
+| `_NormalMapDetail` 解码后 (x, y) | :99 之后 r4.xy | (−0.005, **−0.571**) | (0.002, **−0.563**) | alpha 188／G 128 |
+| `_NormalMap` 取样原值 (w, y, x) | :108 之后 r6 | (0.498, 0.488, 0.997) ⇒ 平 | (0.497, 0.487, 0.998) ⇒ 平 | 188／187 |
+| `_Texture3` 解码后 (x, y) | :128 之后 r9.xy | (−0.006, 0.043) | (−0.005, 0.044) | 188／188 |
+
+**旗标**（同一趟 `--exec ok.Mat show`，`Saved/Tests/NmMain1209/CardNN.exec*.txt`）：
+- `_NormalMapDetail = Texture2D_32(1024x1024 sRGB)`（c01）、`Texture2D_83(1024x1024 sRGB)`（c03）。
+- `_NormalMap = Texture2D_33／_86(1024x1024)`，无 sRGB。
+- `_Texture3 = Texture2D_37(512x512)`，无 sRGB。
+- `_Is_NormalMapToBase = 1`（两卡）；`_DetailNormalMapScale` c01 **1.5**、c03 **1.0**。
+
+- **判**：协调者 (i) 的预测成立。
+  - G 的位元是中灰 128（线性的平坦值），而槽旗标成 sRGB ⇒ 取样器把 G 解成 0.216 ⇒ y＝−0.568；alpha 不经 sRGB ⇒ x 不动。
+  - 量到 −0.571／−0.563，x 平均 ≤ 0.005，正是那个型态。
+  - (ii) 主法线：关着，与帐上读数一致（这一趟两卡都是平的）。
+  - 逐卡大小 (v)：c01 的 r12 歪得多（−0.758 对 −0.471），而我方 c01 的 scale 是 1.5、c03 是 1.0 ⇒ **同序**。帐上 1.058／1.534 是 miss log 那一阶段的数，不是最终值（264-87 之前的那种「阶段不同」）。
+- **参考侧**（已有 dump，`KKTex1208` Card01＝c01，`cards.tsv` 对过）：
+  - `_NormalMapDetail` 是 RenderTexture 1024² `rt_sRGB=True`（ME 那一份）；同一 tag 的 `_NormalMap` RT dump G 平均 214.73（gamma 位元，lin 后约中灰）。
+  - ⇒ 参考那一侧是「sRGB 编码的位元 ＋ sRGB 槽」，取样后是线性中灰、平坦。
+  - 参考 `_NormalMapDetail` 自己的 dumpstats 这个 tag 没有（`KKUTSItemSlots1208` 是另一张卡、4096²、G 平均 184.39）⇒ 这一格写成「旗标读到 sRGB，位元未逐卡读」。
+- **未做**：
+  - R19-2（`v11`／`v12` 的来源），在这个结果下不再承重，没做。
+  - R19-3（分母扫描）没做。
+  - R19-4（落刀）等协调者排。
+  - 修法要照帐上的规矩：位元与旗标成对改，守门断言送到著色器的值（`r4.y` 在平坦处 ≈ 0），三个呼叫点各一道守门与反面臂。
