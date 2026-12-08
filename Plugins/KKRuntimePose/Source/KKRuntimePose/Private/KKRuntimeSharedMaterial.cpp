@@ -461,6 +461,8 @@ UMaterialInstanceDynamic* OKCreateRuntimeSharedMaterial(const FKKRuntimeMaterial
  // OK_OUTLINE_DUMP=1: each outline instance's width inputs (diagnostic).
  static const bool OutlineDump=!FPlatformMisc::GetEnvironmentVariable(TEXT("OK_OUTLINE_DUMP")).IsEmpty();
  if(Outline&&OutlineDump){FString S;for(const TCHAR* N:{TEXT("__OK_OutlineApprox"),TEXT("_linewidthG"),TEXT("_LineWidthS"),TEXT("__OK_OutlineWidth"),TEXT("__OK_OutlineSkinWidth")}){float X=0;S+=FString::Printf(TEXT(" %s=%s"),N,M->GetScalarParameterValue(FMaterialParameterInfo(N),X)?*FString::SanitizeFloat(X):TEXT("-"));}
+  // _LineColorG is a vector (:388), so a scalar read would answer nothing for it (ledger 264-29).
+  {FLinearColor C;S+=FString::Printf(TEXT(" _LineColorG=%s"),M->GetVectorParameterValue(FMaterialParameterInfo(TEXT("_LineColorG")),C)?*FString::Printf(TEXT("%g,%g,%g,%g"),C.R,C.G,C.B,C.A):TEXT("-"));}
   UE_LOG(LogTemp,Display,TEXT("OK outline instance %s recipe=%d parent=%s%s"),*P.Name,int32(Recipe),*Parent->GetPathName(),*S);}
  Error.Reset();return M;
 }
