@@ -7774,6 +7774,62 @@ fn the_kk_shader_bundle_declares_rimv_as_the_reference_reads_it() {
     assert_eq!(crate::unity::shader_bundle_declares_property(&bytes, "Shader Forge/main_alpha", "_rimV"), Some(true));
 }
 
+/// Which layer of our face `_MainTex` composition can move G/B independently of R, read off the
+/// **source** side so it needs no reference card (B line has those; this machine has none).
+///
+/// For a face with no cheek/lipline/paint/mole the whole bake is one expression
+/// (`face_create.rs:67-69`): `source * ((1 + mask.r*(skin-1)) * (1 + mask.g*(sub-1))).max(mask.b)`,
+/// then `linear -> sRGB` at `:76-77`. So exactly three inputs can tilt one channel against another:
+///   - `mask.r` / `mask.g` / `mask.b` -- the vanilla colour mask's channels. `mask.g == 0` collapses
+///     the *sub* colour's term to 1 (it then cannot tilt anything), and `mask.b == 1` clamps the
+///     whole factor back to 1 (no tint at all, the 2026-11-30 white-face case).
+///   - `skin` / `skin_sub`, converted sRGB -> linear at `:61-62`.
+///   - and **one bit that is not a colour at all**: the main atlas's `sampling.srgb`
+///     (`clothes_texture.rs:142` only decodes when it is set). False with perceptually encoded bytes
+///     means we multiply an *encoded* source by a *linear* factor and encode again -- brighter in
+///     every channel, and a channel already at the top clips instead of moving, which is what
+///     "R is bit-identical" would look like (2026-12-04's saturation rule).
+///
+/// Ignored because it reads an installed game; run with
+/// `OK_TEST_KK_ROOT=F:\Koikatsu\Koikatsu1\Koikatu cargo test --release --lib -- --ignored the_vanilla_face`.
+/// A missing bundle fails rather than passing quietly.
+#[test]
+#[ignore = "game oracle: reads the installed KK's vanilla head bundle (set OK_TEST_KK_ROOT)"]
+fn the_vanilla_face_atlas_and_colour_mask_say_which_layer_can_tilt_a_channel() {
+    let root = std::env::var("OK_TEST_KK_ROOT").expect("OK_TEST_KK_ROOT must name the KK installation");
+    let path = std::path::Path::new(&root).join("abdata").join("chara").join("bo_head_00.unity3d");
+    let bytes = crate::gamefs::read_source(&path)
+        .unwrap_or_else(|e| panic!("{}: {e} -- a missing bundle must fail this, not skip it", path.display()));
+    let bundle = crate::unity::parse_bundle_ref(&bytes);
+    let mut seen = 0usize;
+    for name in ["cf_face_00_t", "cf_face_00_mc"] {
+        let sampling = bundle.texture_sampling_named(name);
+        let png = crate::unity::named_png_from_bytes(bytes.clone(), &[name]).map(|(_, p)| p);
+        let stats = png.as_ref().and_then(|p| crate::teximg::load_from_memory(p).ok()).map(|img| {
+            let img = img.into_rgba8();
+            let n = img.pixels().len().max(1) as f64;
+            let mut mean = [0f64; 4];
+            let mut min = [255u8; 4];
+            let mut max = [0u8; 4];
+            let mut sat = [0usize; 4];
+            for p in img.pixels() {
+                for c in 0..4 {
+                    mean[c] += p.0[c] as f64;
+                    min[c] = min[c].min(p.0[c]);
+                    max[c] = max[c].max(p.0[c]);
+                    if p.0[c] >= 253 { sat[c] += 1; }
+                }
+            }
+            (img.dimensions(), mean.map(|v| (v / n * 100.).round() / 100.), min, max,
+             sat.map(|v| (v as f64 / n * 1000.).round() / 10.))
+        });
+        eprintln!("FACETILT {name} sampling={sampling:?} stats={stats:?} (mean/min/max per channel, then % of pixels >= 253)");
+        if stats.is_some() { seen += 1; }
+    }
+    // Liveness: a `None` for both would read exactly like "the vanilla head has no such textures".
+    assert_eq!(seen, 2, "both vanilla textures have to decode, or the lines above say nothing");
+}
+
 /// **The hold list is empty, and that is the decision.** It is a named list so that refilling it
 /// is a decision and not a side-effect; this gate is the record of why it is empty.
 ///
