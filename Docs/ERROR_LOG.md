@@ -18914,3 +18914,18 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - 反面臂二（纪录写成 `[1,w,w,0,0]`）：两条都 FAILED，讯息 `record srgb=0 (want 1)`。
 - 全量 655 passed／0 failed；`cargo check --no-default-features` 过；两个 UE 目标 `Result: Succeeded`（提交前最后一次在 HEAD 重建）。
 - **快取那一臂没量**：`SESSION_CACHE_REVISION` 是 OK 卡开卡快取的键（`oklib.rs:1732-1763`），而 c01 是原作卡、这条开卡路径不经那个快取 ⇒ oracle 连跑两次都绿，**不构成「暖读也拿到新输出」的读数**。要量它需要一张带脸法线的 OK 卡（从 KK 卡转、走 KK 的基础库），手上没有，记成未量。
+### 帐本 一之二百六十四之二十八：(R4) 描边的两个全域量——参考侧读到了，宽度两侧逐值相同、颜色两侧同值（我方那一半是读码＋同一份设定，未从 MID 读回）
+
+**参考侧**（KK CharaStudio 探针，`Saved/Tests/OutlineG1208`，c01、c12，`--tex-info --tex-info-face --uniforms _linewidthG,_LineColorG,_ambientshadowG,_LineWidthS,_OutlineAdjust`）
+- 探针先修了一行（`KKCardShot.cs` `WriteUniforms` 的全域分支）：原本只用 `Shader.GetGlobalVector` 读，而全域量和材质属性一样分 float／vector 两张表，float 全域用 vector 读会读成 0。改成两个都印（`float=`）。这一趟就是它的读数：`_linewidthG` 的 vector 读 `0,0,0,0`、float 读 **0.3025641**。
+- 正控：`_ambientshadowG` 读到 `0.5019608×3, 0.7820513`，就是 264 之十八已知的 Studio 值。
+- 读数（两张卡、身体与脸四份都相同）：`_linewidthG` float **0.3025641**；`_LineColorG` **`0.5,0.5,0.5,0`**；`_LineWidthS` 不是这两个材质的属性、全域也没设（0）。`_OutlineAdjust` 材质值：c01 身体 1.5、脸 2；c12 身体与脸 3。
+- 来源：这个安装的 `UserData/config/system.xml` 是 `lineWidth=0.3025641`、`lineDepth=1`；`_LineColorG.a = 1 − lineDepth = 0`，对上。
+- BepInEx：runner 开跑前把 config 逐档备份（3315 档，0 differ），跑后 config 3315 档 0 differ、plugins 510 档 0 differ。
+
+**我方**（读卡器，F 树，game `F:/Koikatsu/Koikatsu1/Koikatu`，c01、c12，`OK_OUTLINE_DUMP=1`，log `20261208-172645-78331b62.log`；拍完 root 回到 `D:/KoikatuSunshinezz`，`DefaultGame.ini` diff 0）
+- `_linewidthG` 从 MID 读回 **0.302564**（脸与身体都是）⇒ 和参考逐值相同。来源是同一份 `system.xml`（`material_editor.rs:475-483`）。
+- `_LineColorG`：**没有从 MID 读回**（那行 dump 只印宽度那一族）。按码（`KKRuntimeSharedMaterial.cpp:388`）是 `(.5,.5,.5,1−_LineDepth)`，`_LineDepth` 是 session 的 `configured_line_depth`，读同一份 `system.xml` 的 `lineDepth=1`（`material_editor.rs:487-495`）⇒ `0.5,0.5,0.5,0`，和参考同值。这一半标「读码＋同一份设定」，不是读数。
+- 我们的描边程式另有一个合成值 `__OK_OutlineWidth`（c01 脸 0.2017＝0.3026×2/3、c12 0.3026），是 `_linewidthG × _OutlineAdjust/3` 的近似（`:385`）；原作顶点程式直接读 `_linewidthG` 与 `_OutlineAdjust`，两个输入都已对上（`_OutlineAdjust` 见 264-26 结果那一节）。近似本身是不是和原作公式等价，不在这一读里。
+
+**判**：描边宽度那一格**关**（两个输入两侧逐值相同）；颜色那一格**同值、我方未读回**——要升成读数，只需把 `_LineColorG` 加进那行 dump。没有理由把描边列成内部格偏差的候选。

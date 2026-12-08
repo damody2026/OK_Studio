@@ -440,8 +440,11 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     float f = mat.GetFloat(u);
                     w.WriteLine("uniform\t" + m + "\t" + u + "\tsrc=material\t" + R(v.x) + "," + R(v.y) + "," + R(v.z) + "," + R(v.w) + "\tfloat=" + R(f));
                 } else {
+                    // Globals have the same float/vector table split as material properties: GetGlobalVector on a float
+                    // global (_linewidthG) answers 0,0,0,0. So print GetGlobalFloat too (2026-12-08, ledger 264-28).
                     Vector4 v = Shader.GetGlobalVector(u);
-                    w.WriteLine("uniform\t" + m + "\t" + u + "\tsrc=global\t" + R(v.x) + "," + R(v.y) + "," + R(v.z) + "," + R(v.w));
+                    float f = Shader.GetGlobalFloat(u);
+                    w.WriteLine("uniform\t" + m + "\t" + u + "\tsrc=global\t" + R(v.x) + "," + R(v.y) + "," + R(v.z) + "," + R(v.w) + "\tfloat=" + R(f));
                 }
             } catch (Exception e) { w.WriteLine("uniform\t" + m + "\t" + u + "\tERROR " + e.GetType().Name + ": " + e.Message); }
         }
