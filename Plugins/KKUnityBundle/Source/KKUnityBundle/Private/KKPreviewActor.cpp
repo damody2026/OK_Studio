@@ -12481,6 +12481,31 @@ void AKKPreviewActor::Tick(float DeltaSeconds)
  if(Profile)UE_LOG(LogTemp,Display,TEXT("OK animation tick pose_ms=%.3f face_ms=%.3f shadow_ms=%.3f"),(PoseDone-Begin)*1000.,(FaceDone-PoseDone)*1000.,(FPlatformTime::Seconds()-FaceDone)*1000.);
 }
 
+void AKKPreviewActor::ApplyDisplayFilter(FPostProcessSettings& Settings, const FString& LutPath, float Intensity)
+{
+	// OK_NO_LUT=1 used to be read at one of the two call sites only, so turning it on changed one branch
+	// and left the other graded. It is read here, where both branches now come through.
+	if (FPlatformMisc::GetEnvironmentVariable(TEXT("OK_NO_LUT")) == TEXT("1")) return;
+	if (LutPath.IsEmpty())
+	{
+		// Not implemented: see the header. Writing nothing, or a null LUT, does not clear an earlier one.
+		UE_LOG(LogTemp, Warning, TEXT("OK display filter: an empty LUT path is not implemented yet (it has to become an identity LUT); nothing changed"));
+		return;
+	}
+	UTexture2D* Lut = ColorLookupTextureFromPngFile(FPaths::IsRelative(LutPath) ? FPaths::ProjectContentDir() / LutPath : LutPath);
+	if (!Lut)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("OK display filter: no LUT at %s; nothing changed"), *LutPath);
+		return;
+	}
+	const float Strength = FMath::Clamp(Intensity, 0.f, 1.f);
+	Settings.bOverride_ColorGradingLUT = true;
+	Settings.ColorGradingLUT = Lut;
+	Settings.bOverride_ColorGradingIntensity = true;
+	Settings.ColorGradingIntensity = Strength;
+	UE_LOG(LogTemp, Display, TEXT("OK display filter lut=%s strength=%.3f"), *LutPath, Strength);
+}
+
 void AKKPreviewActor::SetToonShadowLight(const FVector& WorldTowardsLight, float ShadowStrength)
 {
     bExplicitToonShadowLight = true;
@@ -13312,8 +13337,7 @@ void AKKPreviewActor::SetupStudioView(bool PreserveWorld)
             // the fixed exposure, and the world's bloom spread them over half the screen and her in white whenever one came
             // into the frame (1-on-1 on the street background, 11-14).
             Settings.bOverride_BloomIntensity=true;Settings.BloomIntensity=0.f;
-            UTexture2D* Lut=ColorLookupTextureFromPngFile(FPaths::ProjectContentDir()/TEXT("KKPreview/KKSDefaultSaturationLUT16.png"));
-            if(Lut){Settings.bOverride_ColorGradingLUT=true;Settings.ColorGradingLUT=Lut;Settings.bOverride_ColorGradingIntensity=true;Settings.ColorGradingIntensity=1.f;}
+            ApplyDisplayFilter(Settings,DefaultDisplayFilterPath(),1.f);
             if(auto* PC=World->GetFirstPlayerController())PC->SetViewTarget(StudioCam);
         }
         return;
@@ -13391,18 +13415,7 @@ void AKKPreviewActor::SetupStudioView(bool PreserveWorld)
 		// UE's own color-grading LUT runs at the tonemapper's color stage. The
 		// table is generated from KKS BetterColorPicker's inverse filter, so it
 		// affects every card and the live viewport without per-material tuning.
-		UTexture2D* Lut = ColorLookupTextureFromPngFile(FPaths::ProjectContentDir() / TEXT("KKPreview/KKSDefaultSaturationLUT16.png"));
-		if (Lut && FPlatformMisc::GetEnvironmentVariable(TEXT("OK_NO_LUT")) != TEXT("1"))
-		{
-			StudioPP->Settings.bOverride_ColorGradingLUT = true;
-			StudioPP->Settings.ColorGradingLUT = Lut;
-			StudioPP->Settings.bOverride_ColorGradingIntensity = true;
-			StudioPP->Settings.ColorGradingIntensity = 1.f;
-		}
-		else
-		{
-			UE_LOG(LogTemp, Warning, TEXT("OK default KKS saturation LUT missing"));
-		}
+		ApplyDisplayFilter(StudioPP->Settings, DefaultDisplayFilterPath(), 1.f);
 	}
 	{
 		auto AddDir = [World](const FVector& Dir, float Intensity, const FLinearColor& Color) -> ADirectionalLight*

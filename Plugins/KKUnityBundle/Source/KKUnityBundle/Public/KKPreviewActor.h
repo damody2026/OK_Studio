@@ -535,6 +535,24 @@ public:
 	void StartAnimLoop();
 
 	void SetupStudioView(bool PreserveWorld=false);
+	/** The display colour filter: one LUT and one strength, applied to every post process this reader owns
+	 *  (its StudioCam's own settings and the unbound volume SetupStudioView spawns). SetupStudioView's two
+	 *  branches both go through here, so there is one path instead of two that drift apart.
+	 *  Scope, measured 2026-12-08: the crowd and street scenes do NOT come through here -- they write their
+	 *  own grading in OKApplyRuntimeDisplayProfile (KKRuntimeDisplayProfile.cpp:58, two callers, both in
+	 *  OKCrowdRuntimeScene.cpp) -- so a reader filter does not reach them.
+	 *  An empty LutPath is not implemented yet: writing nothing would leave whatever a volume set before,
+	 *  and a null LUT does not clear it either (OKSceneDocument.cpp:2458-2461), so "none" has to become an
+	 *  identity LUT. Until then it logs and changes nothing.
+	 *  It writes the settings it is handed and iterates nothing: this knife keeps what the two branches did
+	 *  byte for byte (each wrote one object), and "reach every post process" belongs to the knife that adds
+	 *  the setting, where it can be measured. One intended difference: OK_NO_LUT=1 used to be read at the
+	 *  general branch only and now silences both -- that asymmetry is the thing this knife exists to remove. */
+	void ApplyDisplayFilter(FPostProcessSettings& Settings, const FString& LutPath, float Intensity);
+	/** Where the reader's own default grade lives. One name for the two call sites in this actor's .cpp that
+	 *  used to spell it (counted 2026-12-08; the packaging and selection scripts in Tools/ spell it too, and
+	 *  they are a different list -- what to stage, not what to grade with). */
+	static const TCHAR* DefaultDisplayFilterPath() { return TEXT("KKPreview/KKSDefaultSaturationLUT16.png"); }
 	UFUNCTION(BlueprintCallable, Category = "OpenKoikatsu")
 	void FrameCurrentPose();
 	// The same framing from the current pose's joints and the meshes' bounds, without reading the skinned vertices back

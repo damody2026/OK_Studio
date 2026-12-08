@@ -1087,13 +1087,19 @@ min_d_raw_cm=71.646 over=36 at_origin=2
 而 `LerpTo(...,0)` 会把先前的 blend 原样留着」⇒ 正确的做法是**换成一张 identity LUT**
 （Studio 已经有 `OKStudioIdentityGradeLut()`，而且 `:2452` 就是
 `FilterStrength > 0 ? Lut : OKStudioIdentityGradeLut()` 这个形状）。
-范围是读卡器这条路上的**三个写入者**，每一个都无条件写同一张 `KKPreview/KKSDefaultSaturationLUT16.png`：
+范围当时写成**读卡器这条路上的三个写入者**，每一个都无条件写同一张
+`KKPreview/KKSDefaultSaturationLUT16.png`：
 1. `KKPreviewActor.cpp:13316` —— `PreserveWorld` 那一支，写 `StudioCam` 自己的 camera component；
 2. `KKPreviewActor.cpp:13397` —— `StudioPP` 这个 post-process component，**而它已经有一个
-   `OK_NO_LUT=1` 的逃生口**（那个 `else` 分支做什么**未读**）；
-3. `KKRuntimePose/KKRuntimeDisplayProfile.cpp:58` —— `OKApplyRuntimeDisplayProfile`，街区与 1 对 1 走它。
-⇒ A 的滤镜要接在这三个之后（或含它们），照「落点要在最后一个写入者之后」；
-而把它写成「关掉 LUT」会是一个 no-op，要写成「换成 identity」。
+   `OK_NO_LUT=1` 的逃生口**（那个 `else` 分支只印一行 warning，A1 读了）；
+3. `KKRuntimePose/KKRuntimeDisplayProfile.cpp:58` —— `OKApplyRuntimeDisplayProfile`。
+
+**就地更正（2026-12-08，依据见 §I.12 的 grep）：第 3 个不在读卡器那条路上。**
+`OKApplyRuntimeDisplayProfile` 的呼叫者只有两个，都在 `OKCrowdRuntimeScene.cpp`，而它们按
+`AActor*` 查 `ActiveScenes`（人群场景）⇒ 人群／街区／render studio 走它，`AKKPreviewActor` 不经过它。
+⇒ **读卡器是两个写入者**，A1 合的就是那两个；而「读卡器选的滤镜会不会到街区与 1 对 1」的答案是
+**不会，按构造** —— 那是一个范围，要写进文档，不是一个待修的缺口。
+⇒ 而「关掉 LUT」仍然是一个 no-op，要写成「换成 identity」（这一半没变）。
 
 ### I.11 R6：洋红那一支的分母 —— 0/101，而它差一点被读成另一件事
 
@@ -1116,3 +1122,74 @@ spec 的断言是唯一的凭据 —— **一个有界的残余，不是「没�
 ⇒ 诊断补了一行 `NOTE`，让那个 0 自己说它是哪一种 0；而「原作卡那一侧有没有人宣告 Inside」
 **未读**（要带游戏开一张原作卡，那条路才会跑 `parse_colliders`）。
 今天这一条同族第三次：**一个 0 要先问它是「量到的 0」还是「仪器不存在」。**
+
+### I.12 A1 落地（2026-12-08）：两处合成一条路，而 §J.2 的「三个写入者」要就地更正
+
+**改了什么（按符号）**
+- 新增 `AKKPreviewActor::ApplyDisplayFilter(FPostProcessSettings&, const FString& LutPath, float Intensity)`
+  与 `AKKPreviewActor::DefaultDisplayFilterPath()`（一个名字，取代 `.cpp` 里原本两处各自拼的档名）。
+- `SetupStudioView` 的两支都改成呼叫它：`PreserveWorld` 那一支写 `StudioCam` 自己的 `Settings`，
+  一般那一支写 `StudioPP->Settings`。**签名吃 `FPostProcessSettings&`，所以每个呼叫点写的还是它原本
+  写的那一个对象，逐位元不变** ——「走遍每一个 post process」留给加设定那一刀（A2），在那里量得到。
+
+**一个明写的行为差**：`OK_NO_LUT=1` 原本**只装在一般那一支**，打开它只让其中一支不上色、另一支照上
+⇒ 现在读在函式里、两支都静 —— **那个不对称正是这一刀存在的理由**，不是副作用。
+
+**范围（量到的，而它和 §J.2 写的不同）**
+
+```
+bOverride_ColorGradingLUT 全树写入者（grep，4 处）：
+  KKPreviewActor.cpp            ← 读卡器，原本 2 处，这一刀之后 1 处（就是这个函式）
+  KKRuntimeDisplayProfile.cpp   ← OKApplyRuntimeDisplayProfile
+  OKSceneDocument.cpp           ← OK Studio
+  （OKStreetSocialScene.cpp 只「读」bOverride_ColorGradingIntensity 写进报告，不是写入者）
+
+OKApplyRuntimeDisplayProfile 的呼叫者：2 个，都在 OKCrowdRuntimeScene.cpp
+  :1556 人群场景自己的相机
+  :1564 OKApplyCrowdRuntimeDisplayProfile（它的呼叫者：OKCrowdRoom.cpp:244、
+        OKRenderStudio.cpp:80、OKStreetSocialScene.cpp:1081 —— 都按 AActor* 查 ActiveScenes）
+```
+
+⇒ **读卡器这条路上是两个写入者，不是三个**：§J.2 把 `KKRuntimeDisplayProfile.cpp:58` 算进读卡器，
+而它住在人群／街区／render studio 那条路上（`AKKPreviewActor` 不经过它）。
+⇒ A1 合的是读卡器那两处；**A2 在读卡器面板上选的滤镜，按构造到不了街区与 1 对 1，也到不了 Studio**
+—— 那是一个要写进文档的范围，不是一个待修的缺口。
+（照「落刀前先数出写入者，不要按记得的处数写」—— 而这一次数出来比裁决写的**少**一个，
+方向和那条规矩举的例子相反，同一个检查两边都抓得到。）
+
+**守门：`OpenKoikatsu.Reader.DisplayFilterOnePath`（`Source/OpenKoikatsu/Tests/OKDisplayFilter.spec.cpp`）**
+
+它守的是**编译器看不见的那个性质**：两支都走同一条路。所以它是一个源码扫描，而它断言**形状**：
+
+| 断言 | 值 |
+|---|---|
+| `.cpp` 被整份读到（分母） | `cpp_bytes=823419 > 100000` |
+| 剥注解真的剥掉了东西（分母） | `code_bytes=718539 < cpp_bytes-1000` |
+| 这个档里写 grade 的地方只有一处 | `writes=1` |
+| 两支都呼叫它、而它定义一次 | `calls=3` |
+| `.cpp` 的**程式**不再拼那个档名 | `0` |
+| 而它的**散文**还拼着（所以剥注解是承重的） | `>0` |
+| 表头拼它一次 | `1` |
+| 逃生口 `OK_NO_LUT` 只读一次 | `1` |
+
+**四条反面臂（每一条都编得过，而每一条都指名自己那一侧）**
+
+| 臂 | 建置 | 结果 |
+|---|---|---|
+| A：`PreserveWorld` 那一支自己再写一次 grade | `build=1 compiled=1` | `{Fail}`：`writes` 要 1 而是 2、`calls` 要 3 而是 2 |
+| B：一般那一支自己再写一次 grade | `build=1 compiled=2` | `{Fail}`：同两条 |
+| C：`.cpp` 的程式里再拼一次档名 | `build=1 compiled=1` | `{Fail}`：「`.cpp` 的程式不拼那个档名」要 0 而是 1 |
+| D：把剥注解关掉（扫描读到自己与别人的散文） | `build=1 compiled=1` | `{Fail}` **三条**：剥掉了东西／档名 0→1／`OK_NO_LUT` 1→2 |
+
+**臂 D 第一版是作废的**：我把 `return In;` 塞进 `StripComments` 的开头
+⇒ `error C4702: 有不可能执行到的程式码`（警告当错误）⇒ **建置红，臂空** ——
+照「反面臂必须编译得过才算有牙」。改成在**扫描自己的呼叫点**把未剥的文字递进去
+（`const FString Code = Cpp;`）就编得过，而且比原本设计的更强：三条断言一起响。
+⇒ 做法记一笔：**要证明一个前处理步骤是承重的，改它的呼叫点，不要在它体内塞 early return**
+—— 后者在一个「未使用的程式码是错误」的树上会把臂变成一次建置失败，
+**而建置失败和一条有牙的臂在「它红了」这件事上长得一模一样。**
+
+**没量的**：这一刀只动了写入的那一条路，**画面没拍** —— 按构造它是纯重构
+（两个呼叫点写的还是各自那一个对象、同一张 LUT、同一个强度 1.0），
+而「纯重构」这句话的凭据是那张 diff 与 `writes=1 calls=3`，不是一张图。
+`OK_NO_LUT=1` 那个明写的差也没拍（它是除错用的逃生口，不是产品路径）。
