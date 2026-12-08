@@ -17752,3 +17752,105 @@ shader bundle**（`abdata/chara/xukmi/shaders/vanillaplus.unity3d`，`[xukmi][kk
 **没量到的那一半**：「开卡时这座库能不能重放那几个位元」—— 对的仪器是
 **产品自己那条门**（`with_library` ＋ gamefs 重放，或直接开一张要那支 shader 的卡），
 不是对索引做字节扫描。那一格留给有参考值的那条线（主线的 `xukmi` 在 B 线手上）。
+
+## 2026-12-08 「是不是 shader-only」按路径判是一个约定，按宣告判是一笔读数 —— 那 5 个候选里 3 个是 shader 包，而 5 个全部落在一个索引比它们旧的族群里
+
+承上一则 ②：那 5 个「候选真缺口」逐个定性（都在 E 这棵树、这个 KKS 安装上量的）。
+**而第一件事就把分母改小了：我上一则的 shader-only 判准是「每一个 bundle 都住在 `shaders/` 底下」
+—— 那是一个路径约定**；按 `manifest.xml` 自己的宣告（`<Shader Name="…">`）数：
+
+| 候选 | bundles | `<Shader Name=>` | `<body>`／其他 | 判定 |
+|---|---|---|---|---|
+| `[harvexarc]matcap shader v1.0.1` | 25（全在 `abdata/chara/`） | **25** | 0 | **shader 包** |
+| `[kks_materialeditor]ai shaders v1.0` | 1 | **36** | 0 | **shader 包** |
+| `[pizdatyi] kkuts 2.5.1b` | 10 | **10**（`KKUTS`／`KKUTSitem`／`KKUTSalpha`／`KKUTShair`／`KKUTSeye`／`KKUTSeyew` ＋ 四个 `_Tess`） | 0 | **shader 包** |
+| `[kk][female]ev_musclebody` | 4 | 0 | 4 个 `<body>` | 身体 |
+| `kk_uncensorselector base` | 1（`abdata/chara/oo_base.unity3d`） | 0 | 16 个 `<migration>` | 迁移表 |
+
+⇒ **三个 shader 包的 bundle 一个都不住在 `shaders/` 底下，而它们就是 shader 包**
+⇒ 按路径判会把它们算进「真缺口」，按宣告判它们和上一则那 8 个同一类（**按设计没有模型列**）
+⇒ `5 → 2`，而那 2 个正是 KK 代的 uncensor。
+（而 `[pizdatyi] kkuts 2.5.1b` 宣告的正是主线那支 KKUTS 家族；这座库里
+`abdata/chara/kkuts.unity3d` 有 **9** 列 `converted.tsv`，而**来源是
+`[nharuka] kksuts v2.2.zipmod`，不是 pizdatyi** —— 同名档、不同 archive、不同位元。）
+
+**三栏（逐个量到的）**：`converted.tsv` 列 **5 个全部 0**（对它们自己那个 archive 路径）；
+`models/` 产物 **没有**（由没有列推得，不是另外量的）；
+`missing.txt` **一个都没点名**（那份档 6 行：4 行 `GAMEFS zip-entry` ＋ 2 行 `UNMEMOIZED`，
+而 4 行里 2 行是 `[xukmi][kk]`／`[xukmi][kks] vanilla plus`、2 行是 `[nep] hibari`／`[nep] klee`）
+⇒ **那 4 行是两种缺口**：xukmi 两个的 archive **也在下面那 55 个里**，
+而 nep 两个的 archive **在索引里**（是「archive 在、那个 bundle 的位元没录到」）。
+
+**而 5 个全部落在同一个族群里，那个族群是量到的**：
+`mods_index.db` 的 `archive` 表 **7296** 列，而这个安装的 `mods/` 底下有 **7351** 个 zipmod
+⇒ **55 个在磁碟上而不在索引里**，而 `meta.built_at_unix` ＝ **2026-11-25 09:28**
+⇒ **那 55 个的 mtime 全部是 2026-11-27**（00:08～02:38，**55/55**），
+而**索引里那 7296 个没有一个比索引新（0/7296）** ⇒ 一刀两断的分裂，不是零星。
+而**那 55 个 zip 我全部开过，没有一个开失败** ⇒ 那不是读取失败，是日期。
+那 55 个里还有 6 个 Acezen `Az.Shader.*`、`[DeathWeasel] SoS Uncensor v1.3`、
+`[SAC] Uncensor Selector Pack v0.9.2`、`[DeathWeasel] Color Matching Balls`，
+以及约 35 个普通内容 mod（cetol／Noble_Kale／N3x7xp／Syzyx…）。
+
+**而这里有两个不同的日期，不要折成一句**：`mods_index.db` 是 **11-25**，
+而 `converted.tsv`／`sources.okidx`／`models/` 是 **今天 07:17-07:18**
+⇒ **索引过期解释不了「今天的 convert 为什么没录那 5 个」**。
+量到的是：那 55 个里 **54 个在 `converted.tsv` 里没有任何一列、1 个有**
+⇒ 「今天的 convert 是不是按那个过期的索引枚举共用 archive」**未读、未断言**（follow-up）。
+
+**而我上一则那个「68 个相异 archive ／ 13 个被点名而这个安装没有」要加一句限定**：
+那是**只展开清单里具名的那几行**（资料夹行 ＋ archive 行）得到的数；
+而清单 2026-11-24 起有一行 `mods/`（整棵树）⇒ 照它展开是 7351 个，
+而 `converted.tsv` 里相异 archive 是 **1285** 个 ⇒ **68 是「具名行的展开」，不是共用集合**。
+
+## 2026-12-08 那两个 KK 代的 uncensor 不是缺口，是换代替换 —— 而「缺一样东西」与「拿到另一代的位元」在三栏表上长得一模一样
+
+那 2 个剩下的候选（协调者点名「先做，它碰主线」）逐个读完，而**结论和「缺口」相反**。
+
+**`[kk][female]ev_musclebody`**（package `ucs.evaan_musclebody`、`<game>Koikatsu`、18,849,332 bytes）
+宣告 4 个身体：`Evaan_Fmusclebody`／`Evaan_Fmusclebody2`／`Evaan_Mmusclebody`／`Evaan_SFFmusclebody`，
+4 个 bundle `oo_base_musclef／musclef2／muscleM／muscleSFF.unity3d`。
+**而 KKS 那个 sibling（`[kks][female]ev_musclebody`，25,505,631 bytes、`<game>Koikatsu Sunshine`）
+宣告的 package guid、4 个身体 guid、4 个 bundle 路径逐字相同**，
+而它**在索引里、也有 9 列 `converted.tsv`**（另外还多带 clothes／mask／5 张 thumb ＋ 4 个 csv，共 15 个 entry）。
+`kk_uncensorselector base` 同理：`<body>` **0** 个、`<migration>` **16** 个，
+而 KKS 那份 `KK_UncensorSelector.Base` 的两个数一样、在索引里。
+
+**索引侧量到的**：`uncensor` 表 **25** 列，而 EV_MuscleBody 只有 **KKS 那一列**（xml 1942 bytes）；
+`Sideloader Modpack - KK_UncensorSelector/` 底下**有 12 个 archive 在索引里，而这两个候选都不在**；
+`oo_base.unity3d` 的 `override` 列**只有 KKS 那个 base**。
+而 schema 是 `guid(guid, version, archive)`／`override(bundle, archive)`
+—— **没有代（game）那一栏** ⇒ 那个键按构造分不开两代。
+
+⇒ **触发条件与症状**：一张用 KK uncensor 身体的 KK 卡，在这座库上
+**每一个 guid 与每一个 bundle 路径都答得出来 —— 答出来的是 KKS 那个副本的位元**
+⇒ 症状**不是缺件、不是退回原版身体、也不是开不了卡**（协调者列的三种严重度都不是），
+是**换代替换**：同名同 guid 而位元不同（18.8 MB 对 25.5 MB）
+⇒ **三种之外的第四种，而它最轻也最难发现：画面上有一个身体，而它不是那张卡要的那一个。**
+**未在画面上量**（要一张用 `Evaan_*` 身体的 KK 卡，而手上那 12 张在另一棵树）。
+而它和 `GENERATION_SPLIT_PATHS.md` §4 那条耦合（「一张 KK 卡会被 KKS 的 41 条答」）**是同一条，
+这一次量在 uncensor 身体这条路上**。
+
+**影响面两栏**：101 张 OK 卡 **0**（`open error` 0；3 个相异 `missing mod part` 三元组
+`kks.trial.clothes`／`n3x7xp.bottom&pantiesg02`／`co_bra_00` 没有一个属于那 5 个，
+**也没有一个属于那 55 个** —— 逐个核过：前者的 declarer 在索引里（`KKSImportedMods/…G-02 v1.4`）、
+后两个在 `guid` 表 0 列而在 `migration`／`override` 里有列（1／14），
+而**那 55 个的 manifest 我全部扫过，宣告这两个 id 的 0 个**）；
+12 张 KK 卡那一族 **未量**（在另一棵树）。
+
+**而这一趟的四个仪器失败值得各记一笔，它们是同一族的四个变体**：
+① **`Test-Path`／`Join-Path` 把 `[...]` 当通配符** ⇒ 6 个 archive 里 5 个报 `MISSING ARCHIVE`，
+而我几秒前才用 `Get-ChildItem` 列出过它们 —— 这个专案的 mod 档名**全是方括号**
+⇒ **一律 `-LiteralPath`**（PowerShell 这一族的第四个成员，前三个是 `[int]` 四舍五入、
+`Where-Object` 回纯量、`Sort-Object` 文化相关）；
+② **`[System.Text.Encoding]::Latin1` 在 PS 5.1 不存在**（是 .NET Core 的）⇒ `$txt` 是 `$null`
+⇒ **16 个计数全部 0，连正控一起** —— 换 `GetEncoding(28591)` 才量得到
+（「一把尺的正控是合取」同一天的第二次）；
+③ **一次字节扫描说不出命中落在哪一张表**：扫 `mods_index.db` 找到 `Evaan_Fmusclebody` **2** 次，
+我读成「`guid` 表答得出来」；而 SQL 说 `guid` 表存的是 **package** guid（7296 列对 7296 个 archive，1:1），
+身体 guid 住在 `uncensor(xml)` 那个 blob 里 ⇒ **那 2 次都在 XML 里**；
+④ **一个已经修好的缺陷，和一个新发现的缺陷，在一次查询回 0 的时候长得一模一样**：
+索引里有 **4** 列 guid 带 XML 实体（3 个 `&amp;`、1 个 `&lt;`），而卡片带的是解码后的字元
+⇒ 我据此写下「所以 `n3x7xp.bottom&pantiesg02` 永远查不到」；
+而 `modsindex.rs:313-321`（2026-12-08 的行号）的注解逐字写着这件事、
+`guid_rows` 的 SQL 是 `WHERE g.guid IN (?1, ?2)`、第二个参数是 `xml_escaped_form(guid)`
+⇒ **两种拼法都问**，那条缺陷早就修了，而**我第一次用裸 `&` 查到的那个 0 是索引的拼法，不是缺席**。
