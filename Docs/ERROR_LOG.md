@@ -17888,3 +17888,83 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - 这一栏就是 A 线 12-07 退出来那一刀要的参考侧读数。
 
 **树与 DLL**：两个临时仪器（`OK_MATDUMP` 脸、`OK_ARM_RIMV0`）都已 `git checkout HEAD` 拿回。`cargo build` lib＋bin 与两个 UE 目标都在 HEAD 上重建，`Result: Succeeded`。
+
+### 帐本 一之二百六十四之九：裁决 64d1f8684 —— R2 集合差只剩一个具名候选 `_2nd_ShadeColor`；XML 预设那一刀（身体＋脸）的拍前登记（落刀前提交）
+
+**R2 集合差**（纯读，`F:\OpenKoikatsu\Saved\Tests\XmlDefaults1208\matdiff_c03_c09_c05.txt`，264 之七那一趟 CLI 的 `before_*`／`after_*` 身体材质最终值）
+- 改动键数：c03 70、c09 69、c05 73。
+- **c05 改了、c03 或 c09 没改的键**（6 个），各自先对一次「那个键在 UE 那一侧本来是多少」（`KKUTSBindings.inl` 的宣告预设，`F:\OpenKoikatsu\Plugins\KKRuntimePose\Source\KKRuntimePose\Private\SharedShaders\KKUTSBindings.inl`）：
+
+| 键 | c05（c01 同） | c03／c09 | UE 配方预设 | 实际有没有变 |
+|---|---|---|---|---|
+| `_2nd_ShadeColor` | 缺 → 0.75 | 卡片 ME 自己写（c03 0.749、c09 0.8,0.712,0.68），改前改后相同 | **0.6**（`:189`） | c01／c05 **0.6 → 0.75**；c03／c09 不变 |
+| `_Unlit_Intensity` | 缺 → 1 | 卡片 ME 4／20，不变 | 1（`:282`） | 都不变 |
+| `_Is_BLD` | 缺 → 0 | c03 卡片 0.15 不变；c09 缺 → 0 | 0（`:284`） | 都不变 |
+| `_SpecularPowerNail` | c05 1.044 → 0；**c01 0 → 0** | 卡片值，不变 | — | 只有 c05 变；c01 也掉一半 ⇒ 解释不了 c01 |
+| `_LineColor` | a 0.125 → 0.251 | c03 也改了 | — | 不是判别键 |
+| `_rimV` | 0.4 → 0 | 卡片 ME 0.642，不变 | — | 单值臂 264 之八：0 与 0.4 逐值相同，正控也不动 ⇒ **未判**，不当候选 |
+
+- c03／c09 改了、c05 没改的：`_Rotate_MatCapUV` 缺 → 0、c03 `_SpecularColor` 0.882 → 1。三张都改、但改成不同值的：**0 个**。
+- ⇒ **在「哪些键实际改了」这一层，c01／c05 与 c03／c09 只差一个键：`_2nd_ShadeColor` 0.6 → 0.75。**
+- **范围限定**：这是按键的集合差。其余约 65 个键三张都改、改成同一个值，它们的效果可能被 c03／c09 各自的卡片值调大或压小（例如 `_Unlit_Intensity` 4／20 对 1）。集合差排除不了这种交互，所以它给的是一个候选，不是归属。
+- **验它的臂登记在下面「单值臂」那一节**，和这一刀同一趟量。
+
+**刀**（范围改成身体＋脸，264 之三的「只有身体」那条作废）
+- `accessories.rs`：`apply_me_body_xml_defaults` 改名 `apply_me_xml_defaults(game_root, target, role, mesh)`，拿掉 `if !body { 印一行; return }`。脸的换 shader（`apply_native_skin_draw_settings` 的 `role=head`）也套 XML 预设。
+- 顺序不变：draw 设定 → `apply_me_shader` → XML 预设 → 卡片 ME（`accessories.rs:945` 的 `apply_me_floats`，身体和脸都在这之后）。
+- 原作的依据：`MaterialAPI.SetShader`（KK `MaterialAPI.cs:604-671`）不问是哪个 renderer。
+- 其余照 264 之三：`me_shader_registrations` 抽出共用；只套 Float／Color；`SESSION_CACHE_REVISION` 57 → 58；OK 卡的问题 `me-shader-defaults` 可选。
+- 衣服、配件、头发的 ME 换 shader 仍然不套，是一列已知缺口，不是排除。
+- 程式草稿：`F:\OpenKoikatsu\Saved\Tests\XmlDefaults1208\xml_cut_face.patch`（在 HEAD d0932b7e6 上重新产生）。
+
+**守门（值）—— 第一条，先判它再看图**
+- CLI 开 12 张（KK 游戏目录），用临时仪器 `OK_MATDUMP`（不进主树）印身体与脸材质最终的 float／color，`matcmp.lua` 对参考的 `texinfo`／`texinfo_face`。
+- 每一行都报「比了几个键／参考那一侧共几个」。改前改后按三种状态分开数：**原本不同 → 相同**、**从未比过 → 相同**、**仍然不同**。
+- **身体**：
+  - c01 预期 92/92 相同（264 之三那一趟的读数，在新 HEAD 上重量，不沿用）。
+  - c12 预期只剩身体选错 `cm_m_body`／`cf_m_body` 那一列的 5 个。
+- **脸**（264 之八的分歧表）：
+  - 9 张 KKUTS 脸（c01–c05、c09–c12）：`_outline`、`_rimV`、`_rimpower`、`_ShadowExtend`、`_SpecularPowerNail`、`_DetailNormalMapScale`，c12 再加 `_SpecularPower`、`_SpecularColor`。预期**全部落进「原本不同 → 相同」**，「仍然不同」为 **0**。
+  - 每张 KKUTS 脸 log 一行 `me xml defaults role=head … shader=KKUTS … written=93` 左右。
+  - c06：脸没换（参考是 KKUTSitem，我们 Forge，`kkutsitem` 不在 HEAD 的支持清单）。预期**不印** `me xml defaults role=head`，那 7 个分歧原样（R3 那一列）。
+  - c07、c08：没有脸的 ME 换 shader。预期 27 相同／0 不同，原样。
+- **反面臂（值）**：把 `role=head` 的提早 return 放回去 ⇒ KKUTS 脸那 6～8 个分歧要回来。不回来就是仪器读的不是脸。
+
+**单元守门**
+- 沿用 `me_shader_xml_defaults_override_draw_settings_and_yield_to_card_me`。反面臂：拿掉套预设那一行 ⇒ FAILED。
+- 脸那一侧没有单元守门：会不会走到，要看 tree 里有没有注册，单元测试里造不出来。它的守门是上面的值守门和它的反面臂，这里明写。
+
+**(H) HEAD 对 HEAD＋刀，12 张**（`kk_reader_shots --views full,head,torso --k 1000`，框与位移照 `r5.lua regions`；脸用 `R5_FACES=1`，只算参考不是近黑的已改像素）
+- **c06、c07、c08 在底内**（区域 raw 差 ≤0.015）。c06 的身体与脸在 HEAD 都没换成 KKUTSitem，c07／c08 没有 ME 换 shader。
+- **9 张 KKUTS**：身体目标框与脸框都超出底。
+  - 身体框：c01、c05、c12 等离参考变近（`XML_H_After` 那一趟的 c01 104.2 → 56.2、c05 103.5 → 53.7 是旧 HEAD 上的读数，这一趟重量）。
+  - **c03、c09 的身体框预期仍然几乎不动**，理由是上面集合差那一节。
+  - 脸框：方向登记为**变近**，理由是值守门预期脸的那几个值改后等于参考。有一张变远，就照实写成反例。
+- 硬边、乳晕明暗：不认领、方向不登记。
+
+**单值臂：只写 `_2nd_ShadeColor`**（临时开关，不进主树；落点和 XML 预设同一个位置，其余 XML 不套）
+- c01、c05：预期身体胸部框的 raw 掉到全套 XML 那一趟的附近。判准：「改前 → 全套 XML」那段差的 **≥70%**。
+- 活性：CLI 那一行 `ARM 2nd role=body … shader=KKUTS`，加上值读回 0.75。
+- 结果分三支：
+  - ≥70%：`_2nd_ShadeColor` 是那一半的主体，c03／c09 不动由它解释（它们的卡片 ME 自己写了这个键）。
+  - 10%～70%：部分，剩下的做分组臂。
+  - <10%：候选死，回 264 之八说的分组臂（`xml_vs_inl` 那 12 个一组、其余一组，带「两臂合计对不对得上全套」的一致性检查）。
+
+**(P) 1879 个饱和像素**（HEAD＋⑤ babfb12a8 当 patch 套上，量完拿回）
+- **改前锚点**：HEAD 已经含身体 DM 那一刀，所以 (P) 的改前等于 264 之二的 **⑤＋刀**（`F:\OpenKoikatsu\Saved\Tests\DM_P_After`），不是 `R5_P5`（那是 DM 之前）。
+  - 预期 c06 三视角逐位相同；不相同就先查两趟差了什么，不判。
+- **改后**：HEAD＋⑤＋XML。c06 身体走 KKUTSitem 并套 XML 预设，其中 `_DetailMaskScale` 0.5 → 0（`:321` 那一项关掉）。
+  - 胸部框 39,600 px、三通道都 ≥253 的像素：预期从 **1879 往 0 降**（严格少于 1879）。数字不登记，参考是 0。
+- **⑤ 也作用在脸上**（它换的是 `apply_native_skin_draw_settings` 里身体与脸共用的那道闸门）。所以 (P) 里 c06 的脸很可能也换成 KKUTSitem 并套 XML。
+  - 预期 log 有 `role=head … shader=KKUTSitem`。没有就照实写。
+  - 脸框会变，方向不登记。这是 R3 那一列在 ⑤ 之下的读数，不算这一刀的功劳。
+
+**(b) OK 卡**：照 264 之七的写法，本机不可建，原因是转卡那条路不支援 KK 卡（和 A 线那一列合并）。可选答案的守门照 264 之三（今天的 OK 卡 `strict-check` 照样开得起来）。
+
+**新立一列（R3）**：c06 的脸在参考那侧是 `KKUTSitem`，我们 HEAD 没换。
+- 那是 ⑤ 那一族的另一半，按构造解释 c06 脸的 7 个分歧，不必动用 sRGB。
+- 不折进 XML。
+
+**押到 XML 之后**
+- 脸的 sRGB `_DetailMask` 那一刀：XML 落地后，在「其余都对上」的前提下重量。
+- 眼线 `_rimV`（R6）：参考 `cf_m_eyeline_kage` 宣告 `_rimV` 0.75、`_rimpower` 0.5。由 B 线在 XML 之后落；登记会写「眼线那一侧的画面效果未量」，身体 KKUTS 上 `_rimV` 不动画面那一笔不能替眼线背书。
