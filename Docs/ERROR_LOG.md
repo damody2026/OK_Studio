@@ -19701,3 +19701,25 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
   - (a) 臂灵敏度的逐卡三群：+0.2／+1.4／+3～7。
   - (b) D1 的散布：c03、c10 偏小，其余约 −33。
 - 限定：n＝8～9，且有同值。torso 那个 −0.72 主要来自 c10、c03 的位置。这里只用到「没有正相关」，不拿负相关推任何东西。
+
+
+### 帐本 一之二百六十四之四十一：变体与「多一个 pass」两个 D1 候选，按读可以先关掉——blob 13 只会让参考更暗（符号相反）；参考角色层只有一盏方向光（ForwardAdd 不画）——协调者 一之三百七十 (2)
+
+全部纯读，没跑新的量。
+
+**① 要比的是 pass 选中的 blob，不是 keyword 个数**（协调者换的那个键）
+- 264-37 那句「参考材质没有任何 KKUTS 的 shader_feature keyword」，数的是**材质的 keyword 清单**，也就是 `shader_feature` 那一族。`SHADOWS_SCREEN` 是 `multi_compile`，由管线逐 pass 设，不住在材质清单里 ⇒ 那一读对这个候选什么都没说。这里写明。
+- 我方：移植的是 blob 12（ForwardBase、无 `SHADOWS_SCREEN`），这是产生器的固定选择。
+- 参考：选中的 blob 没有读回，Unity 5.6 没有 API 读出 draw 时用的变体。条件读到了：quality `shadows=All`；角色光 `shadows=Soft`、strength 0.8。按 Unity 的规则推，预期跑 blob 13（帐 17381 同一句）。这一项是推。
+- **符号判别**（读，不依赖参考到底选哪个 blob）：帐 17374-17381（254 R3）已逐指令比过 blob 12 对 13——名字对齐之后 52 行差异**全部在阴影衰减那一段**：多读 screen pos、取样 `_ShadowMapTexture`、与 probe occlusion 取 min、加阴影淡出。衰减 ∈ [0,1]，乘进受光项 ⇒ 13 相对 12 **只会更暗或不变**。
+  - D1 是「我方比参考暗」。参考就算跑 13，也只会让参考更暗 ⇒ D1 变小，不会变大。
+  - ⇒ **变体这一个候选按符号解释不了 D1**。它只可能让真实的 D1 比量到的更大。
+
+**② 「多一个 pass」**
+- 能多一个加亮 pass 的路径，是额外的光触发 ForwardAdd。参考 `Card01.lights.tsv` 列出的场景灯**只有一盏**：`StudioScene/Light Chara/Directional Chara`，Directional，强度 1，Soft 0.8，cullingMask 1024（角色层）。`sceneInfo.mapLight` 有设定值，但场景灯清单里没有它的灯物件。
+- 只有一盏方向光 ⇒ 只有 ForwardBase 画，ForwardAdd 不画 ⇒ **这一个候选也关掉**。
+- 限定：这只看灯。环境光是 Skybox 1.5，那一项走 SH；`_GI_Intensity=0` ⇒ 按构造不是成分（264-37）。
+
+**剩下的 D1 候选**
+- **贴图**：264-37 只封闭了 uniform 表，没有比贴图。`_RampGx`（决定受光与暗部的分界，264-39 补记）、`_MainTex`、shade map 那几张两侧没并排过。下一步可以用参考探针的 `--tex-props <KKUTS 26 槽>` 加 dump，与我方送出的贴图并排；不需要读卡器的 slot。
+- 程式本身的受光：排在贴图之后。
