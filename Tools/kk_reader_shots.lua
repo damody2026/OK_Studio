@@ -451,9 +451,20 @@ local function main()
                 local ref = path.join(a.ref, tag .. ".shot-" .. v.name .. ".png")
                 local ob = path.exists(ref) and box(ref)
                 if not ob then print(("%s\t%s%s\tframe guard not run: no probe picture %s"):format(tag, v.name, run.suffix, ref)); return true end
+                -- Size guard (2026-12-08, ledger 264-20): the reader's view changed size inside a run (LT_G1_1a and LT_G0_0a:
+                -- c10..c12 came out 1136x696, an earlier LT_G0_1a frame 2247 wide, against the probe's 1600x1000) and the
+                -- top-y test passed some of them, the floors then jumping to 20 hp. A shot whose size is not the probe's is a
+                -- misframe too.
+                local function dims(f) local im = image.load(f, "RGB"); return im.width, im.height end
+                local pw, ph = dims(ref)
                 for try = 0, 2 do
                   local rb = box(file)
                   local dy = rb and (rb[2] - ob[2])
+                  local sw, sh = dims(file)
+                  if sw ~= pw or sh ~= ph then
+                    print(("%s\t%s%s\tframe size %dx%d, probe %dx%d"):format(tag, v.name, run.suffix, sw, sh, pw, ph))
+                    rb = nil
+                  end
                   if rb and math.abs(dy) <= FRAME_DY then
                     print(("%s\t%s%s\tframe ok dy=%d (probe top %d, reader top %d, tries %d)"):format(tag, v.name, run.suffix, dy, ob[2], rb[2], try))
                     return true
