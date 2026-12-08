@@ -698,6 +698,13 @@ fn dump_texseen(parts: &[crate::session::SessionPart]) {
         }
         for (k, b, default_srgb, from) in order {
             slots += 1;
+            // `OK_TEXSEEN_DIR=<dir>`: the bytes UE is handed for this slot, one file per (part, slot) -- the side of a
+            // two-side texture comparison that is ours (2026-12-09, R23-4).
+            if let Ok(dir) = crate::profile::var("OK_TEXSEEN_DIR") {
+                let safe = |s: &str| s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '-' }).collect::<String>();
+                let path = std::path::Path::new(&dir).join(format!("p{i:02}_{}_{}.png", safe(&p.name), safe(k.trim_start_matches('_'))));
+                if let Err(e) = std::fs::write(&path, b) { crate::profile::line(format!("OKSEEN-DUMP-FAILED {} {e}", path.display())); }
+            }
             let rec = p.runtime_textures.get(&k);
             let srgb = rec.map_or(default_srgb, |v| v[3] != 0);
             let flag_from = if rec.is_some() { "record" } else if from == "field" { "default:field" } else { "default:shader_textures" };
