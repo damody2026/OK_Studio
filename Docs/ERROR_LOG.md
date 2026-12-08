@@ -19748,3 +19748,42 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - **原作那一侧绑的是什么，没读。** 「原作在执行时才指派角色的 ramp」是协调者的推论。修法要照抄的那个值（哪一张 ramp、全域还是材质、srgb／wrap），要从参考探针读：`--tex-props _RampGx`；若材质上是 null，再读全域。贴图那一趟可以顺手带上。
 - 符号未判：白 ramp ⇒ `r2.w` 偏大 ⇒ 暗部权重 `1−r2.w` 偏小。这和「臂在 KKUTS 身体上只有 +0.25」相容，可以对帐。但它让我方更暗还是更亮没读，不拿来推 D1 的方向。
 - 影响面：KKUTS 家族的其他配方（KKUTSAlpha／Hair／Item／Eye）有没有同一个槽、是不是也是白的，没读。
+
+
+### 帐本 一之二百六十四之四十三：贴图两侧并排——`_MainTex` 两侧几乎逐位相同（受光那一路的贴图候选死）；参考 `_RampGx` 在材质上也是 null ⇒ 264-42 的「具名缺陷」降成「可能两侧都是 white」；c01 `_LineMask` 参考 null、我方绑一张——协调者 一之三百七十三 (2)
+
+**条件**
+- 参考：`Saved/Tests/KKTex1208`，KK CharaStudio，c01、c03。开关 `--tex-info --tex-props <KKUTS 26 槽>`，dump 8 张。BepInEx config 3315 档、plugins 510 档：runner 跑前档案复制、跑后逐字比，0 differ。
+- 我方：F 树 HEAD 的 `ok-extract` CLI 在 KK 根上开卡（`Saved/Tests/OursTex1208/<卡>/o_body_a_*.png`）。导出用的是一个临时 dump（`OK_PART_TEX_DUMP`，写在 `clothes_texture.rs` `note_part_textures` 里），已拿回 HEAD、`git diff --quiet` 0，并在 HEAD 重建。
+- 比法：两侧都解码成 RGBA 像素；尺寸不同就把大的一侧按整数比做 box 缩小。表在 `Saved/Tests/TexCmp1208.tsv`（scratchpad `texcmp.lua`）。
+- 比的是**送出的位元**对**参考 RT 的读回**，不是着色器拿到的值。旗标与取样那一行另列在下面。
+
+**正控**（照协调者：逐像素挑，不靠长度）：c01、c03 的 `_DetailMask`、`_MatCap_Sampler`、`_Set_MatcapMask`、`_Set_HighColorMask` 两侧**逐像素相同**（0/262144、0/16777216、0/4194304），c03 的 `_LineMask` 也是 ⇒ 这把尺在相同的贴图上给 0。
+
+**读数**
+
+| 槽 | c01 我方／参考 | 平均 \|差\|（RGBA） | 判 |
+|---|---|---|---|
+| `_MainTex` | 2048²／RT 2048² sRGB | 0.04, 0.27, 0.08, 0.02（c03 ≤0.02） | **几乎相同** ⇒ D1（−33）不可能来自它 |
+| `_RampGx` | 没有送（MID 上是 `T_white` 预设）／**材质上 null** | — | 见下 |
+| `_LineMask` | 绑一张 1024²／**null**（c03 两侧逐像素相同） | — | c01 一列分歧，同 c06 那一格的形状（254 R2） |
+| `_NormalMap` | 平坦区 G 179／214（c03 125／186） | 35.6（c03 60.4） | 已知的编码差（帐上 gamma 那几节），不是新的 |
+| `_Texture3`（liquid 法线） | 133／189 | 56 | 同上那一族（法线类编码），只列 |
+| `_Texture2` | 512²／RT 2048² | 25／44 | 来源不同（参考是 RT），只列 |
+| `_liquidmask` | 512² | 0.03～0.10 | 几乎相同 |
+
+**① 受光那一路的贴图（`_MainTex`）候选死**：两侧平均每通道差 <0.3 阶，D1 是 −33。
+
+**② `_RampGx`：264-42 降级**
+- 参考材质上的 `_RampGx` 是 **null**。dump 那一行是 `null`，`tex` 那一行也是 `null`。
+- Unity 对一个 Properties 区块里宣告过、材质上是 null 的贴图属性，画的时候用宣告的预设贴图。KKUTS 宣告的是 `white`（`KKUTSBindings.inl:327`，同一个 shader）⇒ 参考那侧很可能也是**白的**。这是按 Unity 的规则推的，没读回 GPU，也没读全域；按同一条规则，宣告过的属性不吃全域。
+- ⇒ 264-42 写的「一条具名缺陷」**降成「两侧可能都是 white，未判」**：
+  - 我方送进 `_RampG` 的那份 ramp 在 KKUTS 上没有落点——这是真的。
+  - 但「我方该把它放进 `_RampGx`」不成立，原作那侧也没放。
+  - 要把「可能」拿掉，需要一次 GPU 层的读回，或在参考侧读 `Shader.GetGlobalTexture("_RampGx")` 做旁证。
+- 分层：264-42 当时那样判，依据是「我方是白、而原作在执行时指派 ramp」，后半是推的；依据作废的原因是参考材质读到 null；现在的状态是未判（可能两侧相同）。
+- 和臂的 +0.25 对帐那一句照旧成立，它说的是我方。
+
+**③ c01 `_LineMask`**：参考 null、我方绑一张 31985 B 的线条遮罩；c03 两侧逐像素相同。自成一列，不进 D1（D1 是整片偏暗，线条遮罩只影响线条那几处）。来源没读。
+
+**剩下的 D1 候选**：uniform（264-37）、变体与 pass（264-41）、受光项的贴图（这一节）都已关 ⇒ 剩 **render state**（blend／ZWrite 等）与**程式本身的受光**（同一份程式、同样的输入，给出不同的结果 ⇒ 要么移植那一段有差，要么输入在别处，例如顶点法线／切线）。
