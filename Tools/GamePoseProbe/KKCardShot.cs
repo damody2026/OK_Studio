@@ -430,6 +430,22 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     w.WriteLine(i + "\t" + R(p[i].x) + "\t" + R(p[i].y) + "\t" + R(p[i].z) + "\t" + nn + "\t" + tt);
                 }
             }
+            // The other per-vertex inputs the pixel program reads (uv0..3, vertex colour), same rows (264-68): a sibling
+            // file so the position/normal/tangent file keeps its columns. Short or absent arrays say so in the header.
+            if (mesh != null) using (var w = new StreamWriter(output + ".meshuv-" + r.name + (written > 0 ? "-" + written : "") + ".tsv")) {
+                Vector3[] p = mesh.isReadable ? mesh.vertices : new Vector3[0];
+                Vector2[] u0 = mesh.isReadable ? mesh.uv : new Vector2[0], u1 = mesh.isReadable ? mesh.uv2 : new Vector2[0];
+                Vector2[] u2 = mesh.isReadable ? mesh.uv3 : new Vector2[0], u3 = mesh.isReadable ? mesh.uv4 : new Vector2[0];
+                Color32[] c = mesh.isReadable ? mesh.colors32 : new Color32[0];
+                w.WriteLine("# mesh=" + mesh.name + " readable=" + mesh.isReadable + " vertices=" + p.Length + " uv=" + u0.Length + " uv2=" + u1.Length +
+                    " uv3=" + u2.Length + " uv4=" + u3.Length + " colors32=" + c.Length);
+                w.WriteLine("i\tpx\tpy\tpz\tu0\tv0\tu1\tv1\tu2\tv2\tu3\tv3\tcr\tcg\tcb\tca");
+                Func<Vector2[], int, string> uv = (a, i) => i < a.Length ? R(a[i].x) + "\t" + R(a[i].y) : "nan\tnan";
+                for (int i = 0; i < p.Length; i++) {
+                    string cc = i < c.Length ? c[i].r + "\t" + c[i].g + "\t" + c[i].b + "\t" + c[i].a : "nan\tnan\tnan\tnan";
+                    w.WriteLine(i + "\t" + R(p[i].x) + "\t" + R(p[i].y) + "\t" + R(p[i].z) + "\t" + uv(u0, i) + "\t" + uv(u1, i) + "\t" + uv(u2, i) + "\t" + uv(u3, i) + "\t" + cc);
+                }
+            }
             written++;
         }
         File.WriteAllText(output + ".mesh-dump.txt", "wanted\t" + names + "\nwritten\t" + written + "\n");

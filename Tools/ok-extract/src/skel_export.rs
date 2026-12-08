@@ -227,6 +227,20 @@ pub(crate) fn dump_tbn_full(parts: &[SessionPart]) {
             Ok(()) => crate::profile::line(format!("OKTBNFULL {index} name={} verts={n} file={}", part.name, path.display())),
             Err(e) => crate::profile::line(format!("OKTBNFULL {index} name={} FAILED {}: {e}", part.name, path.display())),
         }
+        // The other per-vertex inputs (uv0..3, vertex colour) as this side holds them, against GamePoseProbe's
+        // `.meshuv-<name>.tsv` (ERROR_LOG 264-68). An array that is not one per vertex prints nan and says its length.
+        let uv_path = dir.join(format!("{index:02}_{safe}.uv.tsv"));
+        let mut text = format!("# part={} verts={n} uv={} uv2={} uv3={} uv4={} colors={}\ni\tpx\tpy\tpz\tu0\tv0\tu1\tv1\tu2\tv2\tu3\tv3\tcr\tcg\tcb\tca\n",
+            part.name, part.uvs.len(), part.uv2.len(), part.uv3.len(), part.uv4.len(), part.vertex_colors.len());
+        let uv = |a: &Vec<[f32; 2]>, i: usize| if a.len() == n { format!("{:.9}\t{:.9}", a[i][0], a[i][1]) } else { "nan\tnan".to_string() };
+        for i in 0..n {
+            let p = part.rest_positions[i];
+            let c = if part.vertex_colors.len() == n { let c = part.vertex_colors[i]; format!("{}\t{}\t{}\t{}", c[0], c[1], c[2], c[3]) } else { "nan\tnan\tnan\tnan".to_string() };
+            text += &format!("{i}\t{:.9}\t{:.9}\t{:.9}\t{}\t{}\t{}\t{}\t{c}\n", p[0], p[1], p[2], uv(&part.uvs, i), uv(&part.uv2, i), uv(&part.uv3, i), uv(&part.uv4, i));
+        }
+        if let Err(e) = std::fs::write(&uv_path, text) {
+            crate::profile::line(format!("OKTBNFULL {index} name={} FAILED {}: {e}", part.name, uv_path.display()));
+        }
     }
 }
 

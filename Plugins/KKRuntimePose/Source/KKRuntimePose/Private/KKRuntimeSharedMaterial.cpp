@@ -383,7 +383,7 @@ bool OKPrepareRuntimeSharedMaterialBinding(const FKKRuntimeMaterialPart& P,const
    // it cannot vanish silently again.
    static const bool bArmStudio=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_ARM_AMBSHADOW"))==TEXT("studio");
    if(bArmStudio&&Scene.EnableShadows){const float G=Linear(128.f/255.f);V.R=V.G=V.B=G;if(const auto* X=P.Values.Find(TEXT("_ShadowDepth")))V.A=X->X;
-    static bool bSaid=false;if(!bSaid){bSaid=true;UE_LOG(LogTemp,Display,TEXT("OK arm OK_ARM_AMBSHADOW=studio: _ambientshadowG rgb=%.7f a=_ShadowDepth"),G);}}}
+    static bool bSaid=false;if(!bSaid){bSaid=true;UE_LOG(LogTemp,Display,TEXT("OK arm OK_ARM_AMBSHADOW=studio: _ambientshadowG rgb=%.7f a=%.7f (_ShadowDepth %s)"),G,V.A,P.Values.Find(TEXT("_ShadowDepth"))?TEXT("found"):TEXT("absent, alpha kept"));}}}
   // The card-resolved _ShadowColor (ME overrides, the 0.628 shader default)
   // is what the character renderer uses; the prefab value is only its seed.
   if(U.Name==TEXT("_ShadowColor")&&Recipe!=EKKRuntimeMaterialRecipe::KoikanoSkin)if(const auto* X=P.Values.Find(TEXT("_ShadowColor")))if(!X->ContainsNaN())V=Convert(FLinearColor(X->X,X->Y,X->Z,X->W),U.Gamma);
