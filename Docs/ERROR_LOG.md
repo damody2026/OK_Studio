@@ -18893,3 +18893,24 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
    - **没读的两个**：宽度与颜色走全域 `_linewidthG`（我们＝session `_LineWidth`，`KKRuntimeSharedMaterial.cpp:387`）与 `_LineColorG`（我们＝`(.5,.5,.5,1−_LineDepth)`，`:388`）。参考的 dump 只记材质 uniform，这两个全域值**参考那侧未读** ⇒ 描边宽度／颜色是否对上，未判。
    - 「`line_width`／`_LineWidth`」在参考材质上没有这个 uniform（它在 KK 是全域）；我们 dump 的 `_linewidth` 0.5 是 session 值，不在比对里。
 2. 脸的描边 pass 读不读 `_LineColor`：**不读**。KKUTS 描边像素程式的 uniform 只有 `_LineColorG`（`KKUTSOutlinePrograms.inl:17`），主程式也只有 `_LineColorG`（`KKUTSBindings.inl:91`），整个 KKUTS 家族的绑定表没有 `_LineColor`。⇒ A 线那个 `_LineColor`／`_linecolor` 折叠（alpha 0.251 对 0.125）**落不到 KKUTS 脸上**，不是这一格的候选。读 `_LineColor` 的是 Forge 系（`ForgeEmissionBindings.inl:27`、`ForgeStudioBindings.inl:43`）与几个 Hair／KKUSS 的 property 预设。
+### 帐本 一之二百六十四之二十七：R3 那一读（body 在哪一层解码、脸漏在哪）＋照裁决落 (A′)——脸主网格 `_NormalMap` 照 head 家族明写纪录 `[1,w,w,1,1]`；body 法线那行 log 改印实际引数
+
+**那一读**（F 树，game `F:/Koikatsu/Koikatsu1/Koikatu`，c01；临时 ignored 测试读 ABI，已 `git checkout HEAD` 拿回）
+- body：`extract.rs` 的 body 落点调 `convert_runtime_normal_map_me_override`（`clothes_texture.rs:925-937`）。预设 `MeNormalSrgb::All` ⇒ `rows_effective(png, true, …)`，在 Rust 里线性化 G/B。不写纪录，UE 侧 `KKRuntimeMaterial.cpp:325` 的 `Linear=true` ⇒ srgb=0。来源是卡片 ME 的 override（`cf_body_00_base_n`，3539051 bytes）。
+- 脸：ABI 上 `cf_O_face normal_map` 85412 bytes，和参考 `Card01.face.tex0_NormalMap.png` 同大小、位元相同（264-25），runtime 纪录里**没有** `_NormalMap`，也没有 `_OKSourceNormalMap`。读码：脸主网格在 `extract.rs` 的 face 区块（合成 → `face/me masks` → overlays → emit），整条路**没有任何法线落点**；head 那边的转换（`head_body.rs:219-225`）在 `resolve_head_detail_texture` 里，脸主网格不是 head detail（`head_detail_source_spec` 对 `cf_o_face` 回 None），而且那个回圈在 face emit 之后。
+- 法线槽的约定是**按家族的三种**，不是一种：body `_NormalMap`（线性位元、无纪录、UE 预设线性）；matcap 族（线性位元、纪录 `[1,w,w,0,0]`）；head detail、配件、`push.rs` 的 `source_program||is_glasses` 那一支（`normal_map_stored_png_from` 的 `store_srgb=true` ⇒ sRGB 位元、纪录 `[1,w,w,1,1]`）。**缺陷是那个没有家族的对象**：脸主网格。
+- 一件仪器：body 那行 `body normal map OUT arm=me_override: rows(false,false)` 是写死的字面字串，而预设跑的是 `true` 那一支；`note_normal_map(…, false)` 是呼叫点的常数。两者读起来像那一趟的读数。
+- 立案、不承重：脸的位元为什么已经是 ME 转换后的形式（R=255、x 在 A）没追（`unity.rs:5730` 的 GPU readback 是候选）。而 body 的 ME override 走转换器、脸的 ME override 不走，两个都是 ME override——这个不对称自成一列。
+
+**落刀**（`6394964cf`，裁决 (A′)）
+- 脸：face 区块 `face_alpha_blend` 之后、emit 之前，`material_editor_converts_normals` 为真时 `mark_face_normal_srgb`（＝head 家族的 `mark_native_runtime_normal_texture`）明写 `[1,w,w,1,1]`。位元不动；UE 一行不改（纪录在 `:292` 盖掉预设，那三个 `Linear` 呼叫点不碰）。`SESSION_CACHE_REVISION` 59→60。
+- log：arm 名改印实际引数（`rows(source_srgb=true,flip=false)`），bundle 那支标 `(const)`；`note_normal_map` 传实际的 `src_srgb`。量到：改后 c01 印 `rows(source_srgb=true,flip=false)` 与 `src_srgb=true`。
+- 画面证据沿用 264-26（同值的 UE 侧开关，6/6 变近，裁决换判准后）；不重拍。
+
+**守门与反面臂**（`cargo test --release --lib`，F 树）
+- `face_normal_record_is_the_head_family_srgb`（纯，预设就跑）：纪录存在、srgb=1、mip_policy=1。
+- `face_normal_samples_like_the_original_at_the_abi`（game oracle，`OK_TEST_GAME_ROOT`＝KK、本机 `Saved/KKCompatCards/c01.png`；缺任一就印 SKIPPED）：正控是 c01 真有脸法线（85412 bytes）；三元组＝像素 FNV `a24c3690da9758ba`（原作那份）、srgb=1、mip_policy=1；承重的量＝取样平均 G 0.4914、A 0.4970（原作），容差 0.0005。两条都绿。
+- 反面臂一（拿掉那一行呼叫）：oracle FAILED「the face _NormalMap reaches the ABI with no runtime record」；纯测试照绿——它不看接线，接线由 oracle 守。
+- 反面臂二（纪录写成 `[1,w,w,0,0]`）：两条都 FAILED，讯息 `record srgb=0 (want 1)`。
+- 全量 655 passed／0 failed；`cargo check --no-default-features` 过；两个 UE 目标 `Result: Succeeded`（提交前最后一次在 HEAD 重建）。
+- **快取那一臂没量**：`SESSION_CACHE_REVISION` 是 OK 卡开卡快取的键（`oklib.rs:1732-1763`），而 c01 是原作卡、这条开卡路径不经那个快取 ⇒ oracle 连跑两次都绿，**不构成「暖读也拿到新输出」的读数**。要量它需要一张带脸法线的 OK 卡（从 KK 卡转、走 KK 的基础库），手上没有，记成未量。
