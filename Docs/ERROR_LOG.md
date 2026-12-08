@@ -17929,3 +17929,113 @@ PNG 重数 `w0`／`w1`／`w5` 三者逐值相同（`blobs=50 distinct=49`，重�
 而原始 `+` 行 11（10 行新增 ＋ 一行 `+++` 表头）就是它的分母。
 ⇒ 做法：**一个计数式的证明要印它自己的分母**（读到几行）—— `END` 里算出来的差在空输入下恆为 0，
 和「每一个『全部』旁边要带分母」同一条，**而这一次那个 0 是我自己的证明。**
+
+## 2026-12-08 一个 guid 是另一个 guid 的前缀时，子串扫描会多算 —— 而分开它们的不是更长的 needle，是「那个 archive 有没有 list 列」
+
+那 55 个（索引比它们旧的那一族）在 101 张 OK 卡上的点名分母。**先收窄**：55 个 archive 的
+package guid 去重 **51** 个，拿去问索引 ⇒ **25 个也被某个在索引里的 archive 宣告**
+（⇒ 答得出来，而跨代同名的那几对正是第四类：`ucs.evaan_musclebody`、`KK_UncensorSelector.Base`、
+`xukmi.Shaders.VanillaPlus`、`SAC.ucspack`、`balls.color_match`、`uncensor.SoS`、`HarvexARC.MatCapShader`），
+**26 个索引里一列都没有** ⇒ 要问的是这 26 个，不是 55 个。
+
+**而一次子串扫描在这个语料上多算了两个，两个都是前缀**（101 张、6.6 GB、一轮一个 compiled 正则）：
+- **`KKUTS` loose 32／exact 28**：上下文逐字是
+  `MaterialName.cf_shoes_animaja_m.ShaderName.**KKUTSitem**.ShaderNameOriginal`（C002／C032）
+  —— 而 **exact 28 不是 resolve 的 guid**，见下一段的构造性论证：`KKUTS` **同时是** pizdatyi 那个包的
+  package guid **和一支 ME shader 的名字**，而卡里两者都是明文 ⇒ **加长 needle 分不开它们**；
+- **`com.gf.clothes+` loose 7／exact 0**：上下文是 `…ModID.**com.gf.clothes++**.Slot…`，
+  而索引里有 `com.gf.clothes++`（在索引里的 `[GF] GF mods micro bikini panty++.zipmod`）
+  与 `com.gf.clothes`，**就是没有 `com.gf.clothes+`** ⇒ 卡片点名的是 `++` 那一个、**答得出来**
+  ⇒ **两个 mod 差一个字元，而一次子串扫描把它们算成同一个。**
+
+**分开它们的是一个构造性的问题：那个 archive 有没有 `abdata/list/` 列。**
+宣告那 26 个 guid 的 **29** 个 archive（26 个 guid，因为 Az 等跨代同名各两个）里：
+- **16 个有 `abdata/list/` 列**（1～13 列）⇒ **一张卡的 resolve 清单有机会点名它们**；
+- **13 个一列都没有**（三个 `Az.Shader.*` 的 KK/KKS 各一份、`KKUTS`、`MaterialEditor.AI Shaders`、
+  `Animation_demo`、三个 `DS27.*`、`Ruine02.*`）⇒ **按构造没有任何卡的 resolve 能点名它们**
+  ⇒ 它们的 exact 必然是 0，**而 `KKUTS` 的 28 就是那支 ME shader 的名字。**
+（控制：KKS 那个 `[KKS][Female]EV_MuscleBody` 有 7 列 ⇒ 这把尺张得开。）
+
+⇒ **读数：那 16 个「有机会被点名」的 guid，101 张里 exact `0/101`**
+（活性：我们自己 log 印过的 `n3x7xp.bottom&pantiesg02` **exact 1 / loose 1**，和那份独立读数对上；
+`SAC.innie` **exact 22 / loose 79** —— 57 张带着 `SAC.innie` 后面还有识别字元的那一种
+⇒ 那条尾巴测试真的有牙；负控 0）
+⇒ **今天在这个族群上影响 0，而那个 0 不是空洞的**：26 个里有 16 个真的有机会出现而没有出现。
+而**12 张 KK 卡那个族群在另一棵树、未量**。
+
+**而我那四个「正控」里有两个不是控制**：`ucs.evaan_musclebody` 与 `Default.Body.Female` 回 0/101
+—— 它们是我**假设**为正，不是已知为正 ⇒ 那两个 0 是读数，不是控制失败；这把尺的活性由另外两个撑着。
+**一个假设为正的控制，和一个真的控制，在它回非零的时候长得一模一样** —— 回 0 的时候才分得开，
+而那时已经太晚：它会被读成「这把尺坏了」。所以控制要挑**已经有独立读数**的那一个。
+
+**顺带三个仪器失败各一笔**（都在这一趟）：`Test-Path`／`Join-Path` 把 `[...]` 当通配符
+⇒ 6 个 archive 里 5 个报 `MISSING ARCHIVE`，而我几秒前才列出过它们（这个专案的 mod 档名全是方括号
+⇒ **一律 `-LiteralPath`**，PowerShell 那一族的第四个成员）；`[System.Text.Encoding]::Latin1`
+在 PS 5.1 不存在 ⇒ `$txt` 是 `$null` ⇒ **16 个计数连正控一起全 0**；
+而 `git cat-file -e <sha>^{commit}` 在 PowerShell 里被吃掉参数而失败，
+**那个失败的 `$?` 让我的 fallback 分支印出一个很有信心的「NOT in this tree」**
+⇒ 换 `git rev-parse --verify --quiet` 重问才是读数（答案一样，而第一次那个不是）。
+
+## 2026-12-08 那三个 `Az.Shader.*` 按构造不会被 resolve 点名 —— 而 Az 那一格要问的是 ME shader，不是 guid 索引
+
+协调者要「Az 那三个先报」，而报的第一句是**那一问问不出东西**：
+它们是 shader-only 包（`<Shader Name=>` 12／7／3，`abdata/shader/az/` 底下，**0 列 `abdata/list/`**）
+⇒ **卡片的 resolve 清单按构造不会点名它们** ⇒ 那个 0 不是证据。
+
+量到的两件（都带活性控制）：
+- **库的 `shader_states.json` 里没有任何 `Az/` 的 shader**：`Az.Shader` 0、`Az/` 0、
+  `Standard_culloff` 0，而同一把尺上 `KKUTS` 15、`xukmi` 32、`MatCap` 11、`AIT/` 12、负控 0
+  ⇒ 那个 0 是量到的。**而那个档的 mtime 是 2026-11-03** —— 第三个日期（索引 11-25、convert 今天 07:17），
+  比那 55 个早 24 天。
+- **索引里那三个 package guid 的 `guid`／`migration` 都是 0 列**（控制：`ucs.evaan_musclebody` 1）。
+
+**而「我们的索引对 Az 一列都没有 ⇒ 两侧都停在原 shader」不成立**：guid 索引答的是**部件查找**，
+不是 shader 注册。换不换由 `me_shader_registration_derive`（`accessories.rs:451`）决定，
+而它在清单解析得到之后还有好几个**按名字**的出口 ⇒ **清单只关掉 `no-list` 那个「接受任何名字」的出口**：
+- **`KKUSS`** ⇒ `:533` 的 `kkuss` 出口 ⇒ `(true, Some(true))` ⇒ **换，与清单无关**，
+  而 `:530-532` 的注解明写那是**既定的排除项**（我们画得出、参考那台载不进 ⇒ 我们更完整，不是缺陷）
+  ⇒ c03 的 `cf_O_eyeline` 与 c12 的 `cf_shoes_o_baseball` **整合之后不会「直接就对了」**；
+- **`xukmi/HairPlusTess`** ⇒ `shader_family`（`lib.rs:259-269`）算出 `shader forge/hair_plus_tess`
+  （`PlusTess` 结尾不触发剥 `plus` 那一支）⇒ `xukmi_forge_stand_in`（`:800-807`）回 `None`
+  ⇒ **走不到 `xukmi-standin`** ⇒ 落到 `tree`；
+- **`Az/StandardAlphaAlt`** ⇒ 也落到 **`tree`**（`:583-584`）。
+⇒ 那两个由 `me_shader_registration_in_tree` 答，而那道闸门问的是**那台安装的 manifest／bundle**
+（照同日那条：它问「卡片那个 mod 的 bundle 带不带 DXBC」，不是「我们有没有配方」）
+⇒ **逐安装，而那台 KK 装了没有 Acezen／xukmi 的包我没读** ⇒ 这一格要两边读完才定类。
+这是「一个清单式的闸门，『不在清单里』不等于走 fallback 那一条」同一条，
+**而这一次 early return 在清单测试之后、树那一支之前。**
+
+## 2026-12-08 第四类（换代替换）的侦测那一行：一处、纯仪器、不必重建索引 —— 而它对 OK 卡判定的是转卡那一刻，不是开卡
+
+协调者要一行成本。逐件读出来（行号是 2026-12-08 当时的）：
+
+**卡片那一代：免费。** `card.rs:2334 card_is_kk(data)` 已经存在、有测试，判准是
+`marker.trim() == "【KoiKatuChara】"` 的**完全相等**（注解明写 Sunshine 与 Special Patch
+的 marker 都含 `KoiKatuChara` ⇒ 不可以用子串）。
+
+**archive 那一代：索引里没有。** `modsindex.rs:192-199` 的 schema 是
+`archive(path)`／`guid(guid,version,archive)`／`override(bundle,archive)`／
+`migration(guid_old,kind,archive)`／`uncensor(archive,xml)` —— **没有 `<game>` 那一栏**
+（这正是第四类按构造侦测不到的原因）。
+**而它不必加栏**：`mods.rs:1480` 已经有一个「这个 zipmod 里每一份 manifest.xml（解码后），
+每个 archive 读一次」的快取读法，而**开卡路径本来就在用它**
+（`accessories.rs:671`／`:746` 的 ME `DefaultValue` 那条路）
+⇒ 读那个 archive 的 `<game>` 是**既有的快取操作**，不是走整棵树，也不是新机制
+⇒ **不必重建索引**（而重建是另一刀，照协调者写的那一套）。
+
+**落点：一处。** `extract.rs:3447-3453` 是开卡**唯一**建 `guid_index` 的地方
+（`c.resolves` → `find_guids(&mods_dir, Some(&wanted))`），而**卡片 `c` 就在 scope 里**
+⇒ 那一行印在它后面，`guid_index` 的每一项一行（或只印两代不同的那几项）。
+`mods.rs:532-548` 那个漏斗里卡片**不在 scope**，所以不要落在那里。
+
+**纯仪器：是**（只印，不改任何行为）。
+
+**而它对 OK 卡判定的不是开卡，是转卡那一刻**：`mods.rs:525` 那一支
+（`tree_answers::lookup_covered("guids", …)`）⇒ 一张 OK 卡的 guid→archive **重放转卡时录好的答案**，
+开卡**根本不问索引** ⇒ 那一行在一张 OK 卡上印的是**转卡那天选中的那个 archive**
+⇒ **第四类对 OK 卡是在转卡时定下来的**，而那一行的判定力在**录制开卡**（带遊戲那条路）上。
+两种开卡要分开报，否则「印出来两代一致」会被读成「这张卡没事」，
+而它说的是「转卡那天选的那一个和卡片同代」。
+
+**第一个用途不在这棵树**：那 12 张 KK 卡在另一棵树（这棵树 `UserData\chara` 0 个档，
+2026-12-04 已记），而「有几张卡点名了一个两代同名的 guid」要在**有那份资料的那棵树**上数。
