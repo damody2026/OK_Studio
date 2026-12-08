@@ -19107,3 +19107,39 @@ e-painpoints（`a28c4a84f` 面板 ＋ 四道守門、`f42ffd0fd` 帳上兩條）
 
 ### (R3) E2b「換件」缺的是一個新的 op，不是遊戲目錄
 `accessory_ops::NAMES` 今天只有 `accessory_transfer`／`accessory_copy`；要在 `appearance/ops.rs` 走 `super::patch(...)`，**而那條需要目錄、因此需要遊戲目錄** —— 兩件分開寫。
+
+## 一之三百五十七　Acezen 那一讀：**「有」那一支成立 ⇒ 一條現行缺陷（分母＝這棵樹）**；而機制比那一支更要緊 —— **讓我們換的那一份位元，正是這座安裝永遠不會載入的那一份**
+
+A 線（`f0a24fcfa`，只動 `Docs/ERROR_LOG.md` 79 行，**沒有改任何程式**）。
+
+### (R1) 登記的「有」那一支成立
+六個 `[Acezen] Az.Shader.*` **每一個都有 `<MaterialEditor>` 區段**（不是 `KK_MaterialEditor`）：Standard v5.6.0 註冊 12 支、**StandardMigrationToV5 v0.0.0 註冊 3 支（含 `Az/StandardAlphaAlt`）**、Unlit v2.1.0 註冊 7 支，KK 與 KKS 各一份 ⇒ **22 個名字每一個被註冊兩次**。
+而它**沒有停在「註冊存在」**（照「註冊存在 ≠ 會換」）⇒ 用樹裡既有的 `#[ignore]` 診斷 `me_shader_table_vs_game`（**不是新落的刀**）量第二句：**`Az/StandardAlphaAlt` 與 `Az/StandardAlpha` 在這棵樹上 `ours=true` ⇒ 換** ⇒ **一條現行缺陷，分母是這棵樹**，修法另排。
+
+### (R2) 而機制一起量到了，它比那一支更要緊
+`me_shader_registration_in_tree`（`accessories.rs:611`）走 `me_manifest_sections` 的每一個 archive，**而那份清單只按區段標籤挑、沒有 `<game>` 那一欄**（`:745-757`）⇒ 一個 Sideloader **永遠不會載入**的 KK-only archive，它的區段照樣在清單裡。
+兩份的 bundle **路徑逐字相同、位元不同**（KK **4,427,176** 對 KKS **1,127,167**，3.9 倍，**兩份都住在名字寫著 KK 的同一個目錄裡**）；清單順序 KKS 先、KK 後，而 KKS 那一份 `legacy_dxbc=false` 不 usable、回圈繼續 ⇒ **KK 那一份把它變成 `true`**
+⇒ **讓我們換的那一份位元，正是這座安裝永遠不會載入的那一份**；而 **`_rimV`（`:628`）也從它讀**。
+⇒ **兩件分開：結果（換）可能恰好對，而身分是錯的。** 已進 AGENTS，**並寫明它和第四類（索引沒有 `<game>` 欄）同一個根 ⇒ 補那一維會同時關掉兩列。**
+
+### (R3) 再往外一層（按構造、分母未量）
+`shader_bundle_has_legacy_dxbc` 問的是**非嵌套**那種 blob ⇒ 只對 2019 之前的 bundle 為真（四個區段逐一吻合：`5.6.2f1` true、`2019.4.9f1` false）⇒ **在 KKS 安裝上唯一能滿足 `usable` 的就是 KK 時代的那一份**；反面是 **一個只有 KKS 版的 ME shader，我們按構造一律答「不換」**。
+⇒ 已進 AGENTS（**一個謂詞的真假由資產年代決定時，要問那個年代之外的整個族群得到什麼答案，而分母要量**）。
+
+### (R4) 不對稱從讀程式升級成量到
+`xukmi/HairPlusTess` 的 KK 副本**也是** `legacy_dxbc=true` 而 `ours=false` ⇒ **攔住它的是 `:625` 的 `starts_with("xukmi/")`，不是「沒有可用的註冊」** —— 兩個理由在 `ours=false` 這個讀數上長得一模一樣。
+
+### (R5) 範圍三句與一句分寸
+範圍：**這是這棵樹（KKS）的讀數**／**那四格的結論不受影響**（B 線那台 KK 沒有任何 manifest 宣告 `Az/...`，Vanilla Plus v1.3.1 不宣告 `HairPlusTess`）／**註冊與否是逐安裝的**（`HairPlusTess` 在這棵樹上 v1.7.2 被註冊、三個區段）。
+分寸：那個診斷的 **`game=` 欄不是讀數**（它自己寫的 TSV 第二欄）⇒ `TOTAL same=2 differ=2` 跟著不可讀；可讀的是 `ours=`／`legacy_dxbc=`／`dxbc=`／`unity=`／`zip=`。而它那四行填充**順手當了控制**：`Az/Standard` 沒有人註冊 ⇒ 0 區段、`ours=false` ⇒ **「沒人註冊」與「註冊了而不 usable」在這份輸出上分得開。**
+
+### (R6) 101 張那一件已經報過（`7e050238f` 的帳本那一則）
+101/101 `replay=1`、`unread=guids`、`rows=none`、相異行型只有一種，採集端 0 條漏掉的 stderr；**帶遊戲那一側同趟一張原作卡是 `guids=26 same=1 universal=25`** ⇒ 兩種開卡分開報，照裁。
+
+## 一之三百五十八　e-painpoints：**E2b 不必要遊戲目錄**；而 `annotate` 那一格跨次數量到了（4.48 → 2.72 秒）
+
+e-painpoints（`947df70fb`、`3f273f189`，**都只動文檔**；E2b 的 op 還沒落刀）。
+- **E2b 那一問答掉了，而答案是「它根本不必要目錄」**：既有的 `accessory_transfer`／`accessory_copy` 是**卡內搬運**，連 sideloader 的 resolve 列一起原樣搬（`accessory_ops.rs:1-14`、`:56`）⇒ 一個字都不問目錄；「換件」要的是**把五個欄位寫進 op**。
+⇒ 那正是「落刀前先答『這個修法需要的資料存在嗎』」的收穫：**答案把那一刀的形狀換掉了**（從「需要目錄」變成「加五個欄位」）。
+- **`annotate` 那一格跨次數量到**：同一張卡 **4.48 → 2.72 秒** ⇒ **它不是只付一次**（會掉但不會消失）⇒ 那一格從「只量過一次」升級成一個帶數字的讀數，而「只付一次」那個說法**被否證**。
+- §J 的 #4 那一列已刷新。
