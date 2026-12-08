@@ -54,6 +54,7 @@ local function main()
   -- Every FAIL / noshot line is counted and any of them makes the exit code non-zero (2026-12-04: a run whose reader
   -- died printed FAIL for 11 of 12 cards and still exited 0, so anything reading the exit code saw a pass).
   local real_print, failed, failed_n, other_fails, tried = print, {}, 0, 0, 0
+  local ambg_landed = {}
   print = function(...)
     local parts = {}
     for i = 1, select("#", ...) do parts[i] = tostring((select(i, ...))) end
@@ -445,6 +446,19 @@ local function main()
             end
           end
         end
+        -- OK_ARM_AMBSHADOW: what landed at the downstream end (every body MID), not only what the arm says it set
+        -- (ERROR_LOG 264-71: a guard that reads one end is consistent with "set" and "landed" disagreeing). Checked
+        -- against the arm's own "set" values from the reader log at the end of the run.
+        if (a.launch_env or ""):match("OK_ARM_AMBSHADOW=") then
+          local mat = call("ui_exec", { command = "ok.Mat show o_body_a" })
+          local seen, list = {}, {}
+          for v in mat:gmatch("v _ambientshadowG = ([%d%.%-]+ [%d%.%-]+ [%d%.%-]+ [%d%.%-]+)") do
+            if not seen[v] then seen[v] = true; list[#list + 1] = v end
+          end
+          print(("%s\tarm landed (MID) _ambientshadowG: %s"):format(tag, #list > 0 and table.concat(list, " | ") or "unread"))
+          if #list == 0 then print(tag .. "\tFAIL arm landed: no _ambientshadowG in ok.Mat show o_body_a") end
+          for _, v in ipairs(list) do ambg_landed[#ambg_landed + 1] = { tag = tag, v = v } end
+        end
         local st = state()
         local loaded = st and (st.card or st.card_path or st.path) or "?"
         print(("%s\t%s\tloaded=%s\tticking=%s"):format(tag, name, tostring(loaded), tostring(st and st.preview_ticking)))
@@ -654,6 +668,20 @@ local function main()
         if not seen[k] then seen[k] = true; list[#list + 1] = k end
       end
       print("arms in the reader log: " .. (#list > 0 and table.concat(list, " ") or "<none>") .. "  (" .. reader_log .. ")")
+      -- The ambient-shadow arm's "set" value against what landed in each card's MIDs (above).
+      if #ambg_landed > 0 then
+        local sr, sg, sb, sa = text:match("OK arm OK_ARM_AMBSHADOW=studio: _ambientshadowG [^\n]-set rgb=([%d%.%-]+),([%d%.%-]+),([%d%.%-]+) a=([%d%.%-]+)")
+        if not sr then print("FAIL arm landed: the reader log has no 'set rgb=' value for OK_ARM_AMBSHADOW") else
+          local want = { tonumber(sr), tonumber(sg), tonumber(sb), tonumber(sa) }
+          for _, l in ipairs(ambg_landed) do
+            local got, k, worst = {}, 0, 0
+            for x in l.v:gmatch("[%d%.%-]+") do k = k + 1; got[k] = tonumber(x) end
+            for c = 1, 4 do worst = math.max(worst, math.abs((got[c] or 1e9) - want[c])) end
+            print(("%s\tarm set %s,%s,%s,%s vs landed %s: max diff %.2g %s"):format(l.tag, sr, sg, sb, sa, l.v, worst,
+              worst <= 1e-5 and "ok" or "FAIL arm landed differs from set"))
+          end
+        end
+      end
       for pair in (a.launch_env or ""):gmatch("[^;]+") do
         local name, value = pair:match("^(OK_[%w_]+)=(.*)$")
         if name and (name:match("^OK_NO_") or name:match("^OK_ARM_")) then

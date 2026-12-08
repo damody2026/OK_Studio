@@ -382,8 +382,11 @@ bool OKPrepareRuntimeSharedMaterialBinding(const FKKRuntimeMaterialPart& P,const
    // arm was reverted after ledger 264-18 while six later entries still named it in their base (264-37): it lives here so
    // it cannot vanish silently again.
    static const bool bArmStudio=FPlatformMisc::GetEnvironmentVariable(TEXT("OK_ARM_AMBSHADOW"))==TEXT("studio");
-   if(bArmStudio&&Scene.EnableShadows){const float G=Linear(128.f/255.f);V.R=V.G=V.B=G;if(const auto* X=P.Values.Find(TEXT("_ShadowDepth")))V.A=X->X;
-    static bool bSaid=false;if(!bSaid){bSaid=true;UE_LOG(LogTemp,Display,TEXT("OK arm OK_ARM_AMBSHADOW=studio: _ambientshadowG rgb=%.7f a=%.7f (_ShadowDepth %s)"),G,V.A,P.Values.Find(TEXT("_ShadowDepth"))?TEXT("found"):TEXT("absent, alpha kept"));}}}
+   if(bArmStudio&&Scene.EnableShadows){const FLinearColor Before=V;const float G=Linear(128.f/255.f);V.R=V.G=V.B=G;const auto* Depth=P.Values.Find(TEXT("_ShadowDepth"));if(Depth)V.A=Depth->X;
+    // Requested (what the arm asks for), before (what this uniform held without it) and set (what goes into the
+    // parameter): kk_reader_shots checks "set" against the MID read back on every card (ERROR_LOG 264-71).
+    static bool bSaid=false;if(!bSaid){bSaid=true;UE_LOG(LogTemp,Display,TEXT("OK arm OK_ARM_AMBSHADOW=studio: _ambientshadowG requested rgb=Linear(128/255)=%.7f a=_ShadowDepth=%s; before rgb=%.7f,%.7f,%.7f a=%.7f; set rgb=%.7f,%.7f,%.7f a=%.7f"),
+     G,Depth?*FString::Printf(TEXT("%.7f"),Depth->X):TEXT("absent (alpha kept)"),Before.R,Before.G,Before.B,Before.A,V.R,V.G,V.B,V.A);}}}
   // The card-resolved _ShadowColor (ME overrides, the 0.628 shader default)
   // is what the character renderer uses; the prefab value is only its seed.
   if(U.Name==TEXT("_ShadowColor")&&Recipe!=EKKRuntimeMaterialRecipe::KoikanoSkin)if(const auto* X=P.Values.Find(TEXT("_ShadowColor")))if(!X->ContainsNaN())V=Convert(FLinearColor(X->X,X->Y,X->Z,X->W),U.Gamma);
