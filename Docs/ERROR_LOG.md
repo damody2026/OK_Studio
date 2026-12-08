@@ -19983,3 +19983,23 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
   - `v6`／`v12` 我方 binormal 的手性没在这一节读；
   - 翻译器 `cg.translate` 对每一种指令的语义正确性：这一节只证明「`.inl` 等于翻译器输出」，没证明翻译器本身对；
   - 第三类（输出转换在肤色亮度那一点，协调者 一之三百八十 (3b)）。
+
+
+### 帐本 一之二百六十四之四十九：12 张 KK 卡有没有点名那四个跨代同名 package guid——0／12（c12 那一笔命中是 `bp.balls.color_match`，另一个 package）——协调者 一之三百八十三（A 线 `820599316` 那张表的另外四行）
+
+**量法**（纯读，scratchpad `guidgrep.lua`、`guidctl.lua`）
+- 对 `F:/OpenKoikatsu/Saved/KKCompatCards/c01..c12.png` 整档做位元组搜寻（ExtendedSave 的 msgpack 字串是明文）。
+- 活性证明：每张卡数 `LocalSlot` 栏位（一个 resolve 一个）。c01 171、c03 169、c10 172，和帐上 `resolves=171／169／172` 相同；其余：c02 169、c04 169、c05 170、c06 171、c07 6、c08 12、c09 168、c11 171、c12 117。⇒ 这个搜法看得到 resolve 里的字串，0 是量到的。
+
+**读数**
+
+| guid | 命中的卡 |
+|---|---|
+| `balls.color_match` | 子字串命中 1：c12，是 UncensorSelector 的 `BallsGUID` 栏位（上下文：`PenisGUID..BallsGUID.bp.balls.color_match.DisplayPenis`）⇒ 值是 **`bp.balls.color_match`**（BetterPenetration 那一个），不是这个 guid。**精确命中 0** |
+| `ucs.evaan_musclebody` | 0 |
+| `uncensor.SoS` | 0 |
+| `xukmi.Shaders.VanillaPlus` | 0 |
+| `KK_UncensorSelector.Base`（第 2 行，对照） | 0。如协调者所说，它是对原版 `oo_base` 的 override，生效与卡片点不点名无关；这一格的 0 不说明它不生效 |
+
+- ⇒ 那四行在这 12 张卡上**按点名**不会被走到。第 2 行（`oo_base` 的跨代位元差）照协调者的安排等 A 线的读数，这边没有动。
+- 限定：只搜卡片点名（resolve 与 UncensorSelector 的栏位）。zipmod 若以覆写原版路径的方式生效（像第 2 行那样），点名的 0 不代表不生效；那四个 package 有没有覆写原版路径，是 A 线那张表的栏位，这一节没读。
