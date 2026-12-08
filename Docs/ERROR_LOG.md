@@ -18855,3 +18855,41 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - **变近** ⇒ 内部那一格第一个具名成因（只说这一格的一部分，量级照列）。
 - **变远 ⇒ 不回退**：输入表示法错是确定的（我们的位元＝作者的 sRGB 位元，按线性取样，264 之二十五），忠实性成立。**第一候选是它在补偿 `_MainTex` 那个偏亮**（更斜的法线压暗受光区，正好抵掉我们 `_MainTex` G/B 偏高 +0.04～0.09 的那一部分）。这一支只登记候选，不配机制；要分开它得等 ② 的成因。
 - 卡与卡方向不一 ⇒ 照卡列，不合成一句。
+### 帐本 一之二百六十四之二十六（结果）：脸 `_NormalMap` srgb=1 —— 照登记 6/6 未判（|Δ| 在内部误差棒之内），但 6/6 同向变近、五个位移上不翻号；c12 负控在底内；③ 两件纯读：描边那一族已对上或按预设相同，KKUTS 描边不读 `_LineColor`
+
+**组态与活性**（F 树；读卡器 game `F:/Koikatsu/Koikatsu1/Koikatu`，拍完 root 回到 `D:/KoikatuSunshinezz`）
+- 四趟 NM_N0a／N1a／N0b／N1b，阴影开、key light 0.8、关 LUT、环境阴影 Studio、audit 开。每趟后 `git diff --quiet -- Config/DefaultGame.ini` 结束码 0，hash `CB93319E…EEDB6` 不变。
+- audit（每张卡 4 行，7 张＋暖机）：N1a、N1b 是 `cf_O_face _NormalMap srgb=1`×28，N0a、N0b 与重拍是 `srgb=0`；body `o_body_a _NormalMap` 在全部五份 log 都是 `srgb=0`（×37／×7）⇒ 开关到得了脸、没碰到 body。
+- 关 LUT 的 warning 每趟都有（13 行／重拍 3 行）。
+- 取景：c06、c07 每趟都 frame off（不在这 7 张里，tool 结束码 1 是因为它们）。N0b 的 c01、c02 `reader top none`，单张重拍（`--only 1,2`）`frame ok`，dy 与其他三趟相同（−38／62）。
+- 临时档（`KKRuntimeMaterial.cpp` 的臂、`KKRuntimeSharedMaterial.cpp` 的 `OK_ARM_AMBSHADOW`）已 `git checkout HEAD`，两个 UE 目标在 HEAD 重建 `Result: Succeeded`。
+
+**读数**（内部格 hp，钉住位移；`Saved/Tests/XmlFace1208/nm_eval.tsv`）
+
+| 卡 | N0 a/b | N1 a/b | 底 | Δ内部 | 误差棒 | 判 | Δ 在 x±1、y±1 | Δ整格 | Δ过渡带 | Δ带外 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| c01 | 6.533／6.533 | 6.406／6.406 | 0.000 | −0.127 | 0.531 | 未判 | −0.119 −0.096 −0.111 −0.139 | −0.347 | −0.950 | −0.885 |
+| c02 | 6.352／6.351 | 6.184／6.185 | 0.001 | −0.167 | 0.568 | 未判 | −0.190 −0.150 −0.153 −0.198 | −0.399 | −1.661 | −0.796 |
+| c04 | 6.737／6.682 | 6.325／6.269 | 0.056 | −0.413 | 0.432 | 未判 | −0.417 −0.387 −0.138 −0.419 | −0.384 | −0.620 | −0.442 |
+| c05 | 6.895／6.895 | 6.694／6.730 | 0.036 | −0.183 | 0.729 | 未判 | −0.193 −0.181 −0.156 −0.190 | −0.334 | −0.943 | −0.802 |
+| c10 | 9.661／9.661 | 9.568／9.569 | 0.001 | −0.092 | 0.564 | 未判 | −0.092 −0.089 −0.087 −0.111 | −0.299 | −0.849 | −1.030 |
+| c11 | 5.677／5.677 | 5.524／5.524 | 0.000 | −0.153 | 0.626 | 未判 | −0.149 −0.147 −0.160 −0.146 | −0.347 | −0.937 | −0.806 |
+| c12 | 2.865／2.864 | 2.866／2.865 | 0.001 | +0.001 | 0.782 | 负控 ✓ | +0.001 +0.001 +0.001 +0.000 | +0.001 | −0.023 | +0.001 |
+
+**判**（照登记）
+- 6/6 **未判**：|Δ| 都在该卡内部误差棒较大一侧之内（c04 −0.413 对 0.432 最接近）。不写「没效果」，也不写「变近」。
+- c12 负控在底内 ⇒ 开关没作用过宽。
+
+**照列、不改判的两件**（给裁决用）
+- Δ 的符号：6/6 是负（离参考变近），而且在五个位移（钉住＋四个邻点）上**一个都不翻号**；底（同臂两次启动）0.000～0.056，Δ 是底的 3～∞ 倍。整格、过渡带、带外三栏也是 6/6 负。
+- 误差棒量的是「钉住位移对不对」造成的**绝对值**不确定（264 之二十四）；两臂钉在同一个位移，那个不确定在 Δ 里大半相消 —— 量得到的是 Δ 自己随位移的变化：最大是 c04 的 y+1（−0.138 对钉住 −0.413），其余 ≤0.05。登记写的是拿绝对值的误差棒判 Δ，照登记判；换不换判准是裁决的事，我不在这一帐换。
+- 变远那一支没有出现，所以「补偿 `_MainTex` 偏亮」那个候选这一帐没有用到。
+
+**③ 两件纯读**
+1. 描边 uniform 在不在 264 之十／十一已比对的键里（KKUTS 描边程式的 uniform 清单 `KKUTSOutlinePrograms.inl:4-21`（像素）、`:252-261`（顶点），对 c01 脸，我们 `full_c01.log`、参考 `Card01.texinfo_face.tsv`）：
+   - 已比对且相同：`_OutlineAdjust` 2／2、`_OutlineColor_Adjust` 1,1,1,1、`_Is_LightColor_Outline` 1、`_Is_OutlineTex` 0、`_Is_BlendBaseColor` 1、`_BaseColor`、`_Color2`、`_Color3`、`_Unlit_Intensity` 1。
+   - 没进比对（我们的材质 dump 没有这个键）但走程式预设、预设等于参考：`_Farthest_Distance` 100、`_Nearest_Distance` 0.5、`_Offset_Z` 0（`KKUTSOutlinePrograms.inl:130/131/137`）。
+   - `_Outline_Width`：参考 0；我们的描边程式只把它当 property 宣告（`:129`），uniform 清单里没有 ⇒ 程式不读，不是成分。
+   - **没读的两个**：宽度与颜色走全域 `_linewidthG`（我们＝session `_LineWidth`，`KKRuntimeSharedMaterial.cpp:387`）与 `_LineColorG`（我们＝`(.5,.5,.5,1−_LineDepth)`，`:388`）。参考的 dump 只记材质 uniform，这两个全域值**参考那侧未读** ⇒ 描边宽度／颜色是否对上，未判。
+   - 「`line_width`／`_LineWidth`」在参考材质上没有这个 uniform（它在 KK 是全域）；我们 dump 的 `_linewidth` 0.5 是 session 值，不在比对里。
+2. 脸的描边 pass 读不读 `_LineColor`：**不读**。KKUTS 描边像素程式的 uniform 只有 `_LineColorG`（`KKUTSOutlinePrograms.inl:17`），主程式也只有 `_LineColorG`（`KKUTSBindings.inl:91`），整个 KKUTS 家族的绑定表没有 `_LineColor`。⇒ A 线那个 `_LineColor`／`_linecolor` 折叠（alpha 0.251 对 0.125）**落不到 KKUTS 脸上**，不是这一格的候选。读 `_LineColor` 的是 Forge 系（`ForgeEmissionBindings.inl:27`、`ForgeStudioBindings.inl:43`）与几个 Hair／KKUSS 的 property 预设。
