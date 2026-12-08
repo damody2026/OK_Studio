@@ -18562,3 +18562,16 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - cargo test 654 passed／0 failed；`--no-default-features` check EXIT 0；UE 两个目标 Succeeded；ok_cards verify --sample 10：11 cards, 0 failed。
 
 **树与 DLL**：四个临时档已 `git checkout HEAD` 拿回；UE 两个目标在 39f06105b 的程式上建置（含这一刀）。
+
+**264 之二十 补（协调者 R3／R4 之后）：「KKS 饱和度 LUT」与「显示 LUT」是同一个成分，R4 那一趟已经在 G0 臂里**
+- 读码：读卡器那条路只有一张 LUT，`KKPreviewActor.cpp:13390-13401` StudioPP 的 `KKSDefaultSaturationLUT16`，`OK_NO_LUT=1` 关的就是它。我上面另立那一列的措辞把同一件写成两个名字，更正：**不是两个大成分，是一个。**
+- 所以「两个大成分都关的 2×2」＝本帐 G0 臂，不必重拍。用已有读数答 R4 的两支：脸整格的绝对距离（hp，`_1st`=0.75，LUT 开 → 关）
+  - c01 10.95→8.82；c02 12.51→9.88；c04 10.33→8.25；c05 11.36→9.30；c10 13.56→11.37；c11 10.06→8.16；c12 7.48→7.18
+  - LUT 只解释偏差的约 15～21%（c12 4%），关掉之后仍剩 7.2～11.4 hp ⇒ 照 R4 第二支算「**没掉下来**」：偏差那一列还有我方的成分没盘点。
+- 「我们这侧有什么、它们没有」重新逐项列（同一个 PostProcess 的 `ApplyStudioExposure`，`:12814-12839`，加上 viewport 设定 `:13360-13373`）：
+  - UE tonemapper：`ToneCurveAmount=0`、`ExpandGamut=0`，**tonemapper 本身仍在跑**（输出转换／白点），未量。
+  - 曝光手动 bias 0、min/max 1：意图上是中性，未量。
+  - TAA（`r.TemporalAA.Quality 2`）＋ `r.ScreenPercentage 200` 的 2×2 超采样：边缘会不同，参考那侧的 AA 没读。
+  - 动态模糊、暗角已关：不是成分。
+  - 参考那侧 KK CharaStudio 自己有没有后处理（色彩校正曲线、bloom）：**没盘点**。
+- 关 LUT 会搬动的东西（拍前问）：角落守门已用 `--bg-hi 170` 处理；身分检查（目视）会受颜色变淡影响 ⇒ 下一趟要比卡，拿同组态（关 LUT）的同一张卡比，不跨组态比。
