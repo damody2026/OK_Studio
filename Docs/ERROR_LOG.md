@@ -21484,3 +21484,61 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 **R26 ③ forward blend（纯读）**：`KKRuntimeSharedMaterial.cpp:691`（`OKRuntimeSharedMaterialTranslucent`）与 `:727`（`OKRuntimeSharedMaterialBlendMode`）里，ForgeSkin 与 KKUTS 都落到 `BLEND_Masked`（不透明写入加二值 alpha 裁切）。参考侧 main_skin FORWARD 是 `One OneMinusSrcAlpha`、KKUTS 是 `One Zero`。KKUTS 两侧在通过裁切的像素上等价；main_skin 只在参考输出 alpha<1 的像素上不同，而参考有没有输出 alpha<1 **没读**，只列。
 
 **没做**：给 KKUTS 身体补外壳（`session.rs` 的 `shader_kind` 闸或外壳那道闸）——等协调者裁决；那一刀改 `Tools/ok-extract`，两个 UE 目标都要建。
+
+## 264-95（2026-12-09，F 树，f-yvonne）：给 KKUTS 身体加外壳（实验臂）⇒ 过渡带从 +2.35～+8.74 拉到约 0；修掉 `SetupStudioView` 的 PPV／灯／背板洩漏，c11／c12 不再在第 11、12 位崩；ForgeSkin 的环宽度与参考相同、而暗度是参考的 2～10 倍 ⇒ 第一候选移到描边的颜色——协调者 R27～R31
+
+**`dist` 候选按构造死（R27-①）**：UE 的正交视图会移动 `ViewOrigin`。`r.Ortho.AllowNearPlaneCorrection` 默认 true，`SceneView.cpp:594/609` 做 `ViewOrigin += CameraToViewTarget + ViewForward×NearPlane`，材质的 `CameraPosition` 取自 `GetViewOrigin()`（`:2767`）。实际偏移多少读码读不出来，所以做成一条臂（OlOrtho1209，变体 `r.Ortho.AllowNearPlaneCorrection 0` ⇒ 距离强制为 3）：
+- c06 同趟：−17.96 → −16.07；
+- c07／c08 关掉修正对照 OlBase1209：−45.85 → −45.01、−32.64 → −31.14（跨趟噪声底 0.29）。
+⇒ 环几乎不变，三个登记的区间都没中。
+**仪器缺陷**：变体的 cvar 漏到了下一张卡（c07／c08 的 exec1 在变体之前就读到 `"false" LastSetBy: Console`），所以那一趟只有 c06 是有效的配对。此后每张卡开头重设并读回（`ok.Debug.HideParts none` → 读回）。
+
+**`_Offset_Z`／深度状态（R29-(1)，纯读）**：
+- main_skin 的描边顶点程序根本不读 `_Offset_Z`（`OutlinePrograms.inl:1093-1100`）。
+- 我方描边材质（`PrepareRuntimeSharedMaterial.cpp:205`、`:272`）：`BLEND_Masked`、TwoSided，像素程序 `clip(-FaceSign)` 只留背面，等于 Cull Front；深度写入、ZTest LEqual、无深度偏移；cooked 路径不反转绕序（`KKSkeletalBuilder.cpp:779`）。
+- ⇒ 和参考的 OUTLINE pass 一致。**限定**：这是读的建图代码，不是从资产读回。
+**遮罩含环（R29-(0)）**：`ok.Debug.HideParts` 按 `OKPart=` 标签或元件名匹配（`KKPreviewDebug.cpp:67-72`），外壳挂的是身体的部件名 ⇒ `HideParts o_body_a` 会连 `SkinOutline_0` 一起藏，Parts1208arm 的身体遮罩因此含环。
+**forward blend（R26 ③，纯读）**：ForgeSkin 与 KKUTS 在我方都落到 `BLEND_Masked`（`KKRuntimeSharedMaterial.cpp:691/727`）。
+
+**KKUTS 身体外壳臂**：`OK_KKUTS_BODY_OUTLINE=1`，`KKPreviewActor.cpp` 在 `:7171` 那道闸上开窄分支（`!bSkinOutline && o_body_a && CookedOutline`，默认关；不动 `shader_kind`——它有 250 个引用：C++ 20 个文件 128 处、Rust 21 个文件 122 处）。
+- 活性：8 张卡的 `SkinOutline_0` 都挂上非 Flat 的 `MID_M_KKUTS_Outline_N`，log 有 `OK kkuts body outline arm: shell for o_body_a`。
+- **c12 不生效**：男体没有 morph，走 `:7105` 的 SkelOutline 那条路，这个臂只开了 `:7171`。
+- 过渡带 D1，基线 → 臂（`hs`＝臂上再藏外壳）：
+
+| 卡 | 基线 | 臂 | hs |
+|---|---|---|---|
+| c01 | +2.76 | **−1.46** | +2.76 |
+| c02 | +5.04 | **−1.36** | +5.04 |
+| c03 | +5.51 | **−0.14** | +5.51 |
+| c04 | +2.35 | **−2.57** | +2.35 |
+| c05 | +2.54 | **−2.06** | +2.54 |
+| c09 | +8.74 | **+1.07** | +8.74 |
+| c10 | +3.04 | **−3.86** | +3.04 |
+| c11 | +7.06 | **+3.55** | +7.06 |
+
+  `hs` 逐张等于基线（负控）。内部几乎不动（±0.6 内）。⇒ 落在登记的分支 (a)：**外壳就是 KKUTS 那一半的全部**。移动量（8/8 同号，2.4～8.7）是读数；剩下的距离（平均 −0.85）落在对位误差 ±2.4～±12.5 内，不读。
+- **产品刀**还没落：要两道闸（`:7105`、`:7171`）都涵盖，并带分母（多少个身体走哪一条）。终态应该改成按「来源 shader 有没有 OUTLINE pass」判断，不按 `ShaderKind 5||7`。
+
+**PPV 洩漏修法（R30-(0)／R31-(0)）**：
+- 成因：`SetupStudioView`（`KKPreviewActor.cpp:13218`）每次开卡都跑，旧 actor 只被 `SetActorHiddenInGame` 藏起来（`:13245-13261`），**一个都不销毁**，然后又生一个 PPV、3 盏 `ADirectionalLight`、一块背板。unbound 的 PPV 藏起来也照样生效。
+- 修法：自己生的 actor 加标签（`OKStudioPP`／`OKStudioLight`，背板原本就有 `OKStudioBackdrop`），先收集、再销毁；每次开卡印 `OK studio scene actors ppv=N (ours n) dirlights=M (ours m) backdrops=K`。
+- 守门（OlLeakFix1209，12 张同一个行程）：13 次 setup 全是 `ppv=1 (ours 1) dirlights=4 (ours 3) backdrops=1`，和第一次相同；**12/12 成功，c11、c12 在第 11、12 位都没有 PageFault**。
+- 反面臂 `OK_STUDIO_KEEP_OLD=1`（OlLeakNeg1209）：ppv 1→2→3→4，自己的灯 3→6→9→12，背板 1→2→3→4 ⇒ 守门有牙。
+- c11 那个二分（修之前）：OlSplitB1209 里 c11 在第 5 位照样 PageFault（`Found 0 active tracked resources`）；c11、c12 单独开（第 1 位）都 EXIT=0 ⇒ 是「累积开卡 ≥4 次」加「最重的那张卡」同时成立才发生。
+
+**`_DetailMask` 身体那一槽（R30-(1)）**：着色器看到的 b 两侧相同。
+- c07／c08（ForgeSkin）：存原始位元，众数 5（41%），旗标 `srgb=0` ⇒ 平均 0.0507；
+- c01（KKUTS）：存的众数是 38（5 的 sRGB 编码），旗标 `srgb=1` ⇒ 解码后 0.0506；
+- 参考 c01 的 `tex0_DetailMask`（sRGB RT）：位元和我方 c01 **逐位相同** ⇒ 0.0506。
+⇒ `1−b` ≈ 0.95 ⇒ 这一列对宽度没有作用。**限定**：c07／c08 参考侧没有 dump，是按同源推的。
+
+**环的位置、宽度、暗度（R31-(1)，OlRingPos1209，c06／c07／c08，同一趟里拍 base／`hs`／`hb`＝外壳加身体都藏）**：真剪影 S＝|hs−hb|>4，环 R＝|base−hs|>2。
+| 卡 | 环像素 | 在剪影内／外 | 到剪影边界的距离 | 我方环的暗度 base−hs | 参考在同一批像素 ref−hs |
+|---|---|---|---|---|---|
+| c06 | 13452 | 50%／50% | 内 1～2（另有 566 个 >8 的内部折线），外 1～2 | **−64** | **−22** |
+| c07 | 1230 | 28%／72% | 内 1～2，外 1～3 | **−96** | **−47** |
+| c08 | 6027 | 47%／53% | 内 1～2，外 1～2 | **−78** | **−8** |
+⇒ 环跨在剪影上、宽 2～3 px，和按参考公式算的约 2.8 px 一致（`(3×0.1+0.3)×0.3026×0.005` m × 约 3064 px/m）⇒ **宽度对得上**。我方环把像素压暗的量是参考同一批像素的 2～10 倍 ⇒ **第一候选移到描边的颜色**（R30-(5)：我方描边像素程序输出的颜色没读回）。
+**限定**：ref−hs 没做 ±1 px 对位搜索，含几何对位误差；c06 的参考是 KKUTSitem（家族不符，另计）。
+
+**没做**：描边颜色的读回（两侧）；`_DetailMask_ST` 两侧并排；逐指令比对实际载入的描边程序与来源 blob；产品刀（两道闸）。

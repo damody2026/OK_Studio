@@ -7168,7 +7168,13 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 					Slot.SessionPartIndex = Published;
 					Slot.bHideWhenClosed = bHideClosed;
 					Slot.InsideBit = LowName == TEXT("cf_o_tooth") ? 1 : LowName == TEXT("cf_o_canine") ? 2 : LowName == TEXT("o_tang") ? 4 : 0;
-					if (!bNoSharedOutline && bOutlinable && bSkinOutline && View.normals)
+					// OK_KKUTS_BODY_OUTLINE=1 (experiment arm, ledger 264-95): a body the card draws with KKUTS has
+					// shader_kind 0 (session.rs:1237-1268), so bSkinOutline keeps its shell off although the source KKUTS
+					// has an OUTLINE pass and the cooked outline instance exists. The arm gives that body the same shell.
+					static const bool bKkutsBodyOutlineArm=!FPlatformMisc::GetEnvironmentVariable(TEXT("OK_KKUTS_BODY_OUTLINE")).IsEmpty();
+					const bool bKkutsBodyShell=bKkutsBodyOutlineArm&&!bSkinOutline&&LowName==TEXT("o_body_a")&&ShadowParams.CookedOutline!=nullptr;
+					if (bKkutsBodyShell) UE_LOG(LogTemp, Display, TEXT("OK kkuts body outline arm: shell for %s outline=%s"), *Name, *ShadowParams.CookedOutline->GetName());
+					if (!bNoSharedOutline && bOutlinable && (bSkinOutline || bKkutsBodyShell) && View.normals)
 					{
 						// The face shell needs its own morph buffer, with exactly the
 						// surface's local pose and expression weights. Do not freeze it
@@ -13372,6 +13378,30 @@ void AKKPreviewActor::SetupStudioView(bool PreserveWorld)
 		GEngine->Exec(World, TEXT("show SkyAtmosphere 0"));
 		GEngine->Exec(World, TEXT("show VolumetricCloud 0"));
 	}
+	// Each card open calls this again. The studio's own post-process volume, lights and backdrop from the previous
+	// open were only hidden by the loop above, and an unbound volume applies while hidden: they piled up one set per
+	// card (ledger 264-95: 6 volumes by the fifth card, a D3D12 PageFault on the heaviest card after four opens).
+	// Collect the ones this code spawned (by tag) first, then destroy them. OK_STUDIO_KEEP_OLD=1 keeps them (the
+	// negative arm of the guard below).
+	{
+		static const bool bKeepOld = !FPlatformMisc::GetEnvironmentVariable(TEXT("OK_STUDIO_KEEP_OLD")).IsEmpty();
+		TArray<AActor*> Old;
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			if (It->ActorHasTag(TEXT("OKStudioPP")) || It->ActorHasTag(TEXT("OKStudioLight")) || It->ActorHasTag(TEXT("OKStudioBackdrop")))
+			{
+				Old.Add(*It);
+			}
+		}
+		if (!bKeepOld)
+		{
+			for (AActor* A : Old)
+			{
+				A->Destroy();
+			}
+		}
+		UE_LOG(LogTemp, Display, TEXT("OK studio scene cleanup: %d old studio actor(s) %s"), Old.Num(), bKeepOld ? TEXT("kept (OK_STUDIO_KEEP_OLD)") : TEXT("destroyed"));
+	}
 	for (TActorIterator<APostProcessVolume> It(World); It; ++It)
 	{
 		ApplyStudioExposure(It->Settings);
@@ -13380,6 +13410,7 @@ void AKKPreviewActor::SetupStudioView(bool PreserveWorld)
 	}
 	if (APostProcessVolume* StudioPP = World->SpawnActor<APostProcessVolume>(Rig.BodyCenter, FRotator::ZeroRotator))
 	{
+		StudioPP->Tags.Add(TEXT("OKStudioPP"));
 		StudioPP->bUnbound = true;
 		StudioPP->Priority = 100.f;
 		StudioPP->BlendWeight = 1.f;
@@ -13424,6 +13455,7 @@ void AKKPreviewActor::SetupStudioView(bool PreserveWorld)
 			{
 				return nullptr;
 			}
+			L->Tags.Add(TEXT("OKStudioLight"));
 			if (UDirectionalLightComponent* C = Cast<UDirectionalLightComponent>(L->GetLightComponent()))
 			{
 				C->SetMobility(EComponentMobility::Movable);
@@ -13456,7 +13488,19 @@ void AKKPreviewActor::SetupStudioView(bool PreserveWorld)
 		for(int32 Section=0;Section<6;++Section) Shell->SetMaterial(Section,Gray);
 		OkUpdateStudioBackdrop(World,GetComponentsBoundingBox(true),{Rig.BodyLoc,Rig.FaceLoc,Rig.SideLoc});
 	}
-
+	// The guard's reading (ledger 264-95): after N opens, ours must be exactly 1 / 3 / 1 and every total equal to the
+	// first open's; with OK_STUDIO_KEEP_OLD=1 the totals grow by one set per open.
+	{
+		int32 Ppv = 0, OurPpv = 0, Dir = 0, OurDir = 0, Backdrops = 0;
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			if (It->IsActorBeingDestroyed()) continue;
+			if (Cast<APostProcessVolume>(*It)) { ++Ppv; OurPpv += It->ActorHasTag(TEXT("OKStudioPP")) ? 1 : 0; }
+			if (Cast<ADirectionalLight>(*It)) { ++Dir; OurDir += It->ActorHasTag(TEXT("OKStudioLight")) ? 1 : 0; }
+			Backdrops += It->ActorHasTag(TEXT("OKStudioBackdrop")) ? 1 : 0;
+		}
+		UE_LOG(LogTemp, Display, TEXT("OK studio scene actors ppv=%d (ours %d) dirlights=%d (ours %d) backdrops=%d"), Ppv, OurPpv, Dir, OurDir, Backdrops);
+	}
 }
 
 // ---------------------------------------------------------------------------
