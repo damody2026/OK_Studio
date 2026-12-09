@@ -1092,6 +1092,19 @@ public sealed class KKCardShot : BaseUnityPlugin {
                         Array.Sort(lens);
                         Func<float, string> q = p => lens.Length == 0 ? "-" : R(lens[Math.Min(lens.Length - 1, (int)(lens.Length * p))]);
                         w.WriteLine("normal_len\t" + r.name + "\t" + which + "\tn=" + lens.Length + "\tmin=" + q(0f) + "\tp10=" + q(.1f) + "\tp50=" + q(.5f) + "\tp90=" + q(.9f) + "\tmax=" + q(.9999f));
+                        // The vertices the torso view sees edge-on (|unit normal . view| < 0.2, the torso camera looks along
+                        // world -Z), selected on the normalised direction so the length is not part of the selection key
+                        // (coordinator R44-2); their raw lengths, and how many normals are too short to have a direction.
+                        var sil = new List<float>(); int zero = 0;
+                        for (int j = 0; j < ns.Length; ++j) {
+                            float len = ns[j].magnitude;
+                            if (len < 1e-4f) { ++zero; continue; }
+                            Vector3 nw = r.transform.TransformDirection(ns[j] / len);
+                            if (Mathf.Abs(Vector3.Dot(nw, new Vector3(0f, 0f, -1f))) < 0.2f) sil.Add(len);
+                        }
+                        sil.Sort();
+                        Func<float, string> sq = p => sil.Count == 0 ? "-" : R(sil[Math.Min(sil.Count - 1, (int)(sil.Count * p))]);
+                        w.WriteLine("normal_len_silhouette\t" + r.name + "\t" + which + "\tselected=" + sil.Count + "\tzero_len=" + zero + "\tp10=" + sq(.1f) + "\tp50=" + sq(.5f) + "\tp90=" + sq(.9f));
                         if (which == "baked") UnityEngine.Object.Destroy(mesh);
                     }
                 }
@@ -1137,8 +1150,13 @@ public sealed class KKCardShot : BaseUnityPlugin {
                         File.WriteAllBytes(output + ".shot-torso.ns." + arm + ".png", capture.EncodeToPNG());
                     }
                     foreach (var r in off) r.enabled = true;
+                    // Read back what the arm put on each renderer before restoring, and after (the arm must not leak into the next card).
+                    var during = new List<string>();
+                    foreach (var kv in passOff) { var now = new MaterialPropertyBlock(); kv.Key.GetPropertyBlock(now); during.Add(R(now.GetFloat("_linewidthG"))); }
                     foreach (var kv in passOff) kv.Key.SetPropertyBlock(kv.Value.isEmpty ? null : kv.Value);
-                    if (arm == "nool") w.WriteLine("nool_pass_off\t" + passOff.Count);
+                    var after = new List<string>();
+                    foreach (var kv in passOff) { var now = new MaterialPropertyBlock(); kv.Key.GetPropertyBlock(now); after.Add((now.isEmpty ? "empty" : R(now.GetFloat("_linewidthG")))); }
+                    if (arm == "nool") w.WriteLine("nool_pass_off\t" + passOff.Count + "\tduring=" + string.Join(",", during.ToArray()) + "\tafter=" + string.Join(",", after.ToArray()));
                 }
                 Shader.SetGlobalFloat("_linewidthG", lwWas);
                 foreach (var kv in shadowed) kv.Key.shadows = kv.Value;
