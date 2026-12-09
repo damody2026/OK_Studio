@@ -21,6 +21,8 @@
 #include "Rendering/SkeletalMeshRenderData.h"
 #include "Rendering/SkeletalMeshLODRenderData.h"
 #include "ok_extract.h"
+#include "GameFramework/PlayerController.h"
+#include "Camera/PlayerCameraManager.h"
 
 namespace
 {
@@ -138,6 +140,43 @@ FAutoConsoleCommandWithWorldArgsAndOutputDevice DumpPartsCommand(TEXT("ok.Debug.
 		Ar.Logf(TEXT("OK parts listed=%d actors=%d live=%d%s"), Count, Actors, LiveActors, bLiveOnly ? TEXT(" (live only)") : TEXT(""));
 	}));
 }
+
+// ok.Debug.ShellPush <cm> [prefix]: moves every live character's outline shell components whose name starts with prefix
+// (default SkinOutline_) <cm> back along the player camera's forward; under the reader's orthographic camera that changes
+// only their depth, not where they land on screen (ERROR_LOG 264-103: does our body shell win the depth tie at the
+// silhouette and eat inward?). 0 puts them back. Prints the camera forward and each shell's location before and after.
+static TMap<TWeakObjectPtr<USceneComponent>, FVector> GOKShellPushOriginal;
+static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKShellPushCommand(TEXT("ok.Debug.ShellPush"),
+	TEXT("ok.Debug.ShellPush <cm> [prefix]: move the outline shells named <prefix>* (default SkinOutline_) <cm> back along the camera forward (depth only under an orthographic camera); 0 restores."),
+	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
+	{
+		if (Args.Num() < 1) { Ar.Logf(TEXT("ok.Debug.ShellPush <cm> [prefix]")); return; }
+		const double Cm = FCString::Atod(*Args[0]);
+		const FString Prefix = Args.Num() > 1 ? Args[1] : FString(TEXT("SkinOutline_"));
+		APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+		if (!PC || !PC->PlayerCameraManager) { Ar.Logf(TEXT("OK shellpush FAILED no player camera")); return; }
+		const FVector Forward = PC->PlayerCameraManager->GetCameraRotation().Vector();
+		int32 Moved = 0;
+		for (TObjectIterator<AKKPreviewActor> It; It; ++It)
+		{
+			if (It->HasAnyFlags(RF_ClassDefaultObject) || It->GetWorld() != World || !IsValid(*It) || It->IsActorBeingDestroyed()) continue;
+			TInlineComponentArray<UPrimitiveComponent*> Components(*It);
+			for (UPrimitiveComponent* Component : Components)
+			{
+				if (!Component->ComponentHasTag(TEXT("KKPreviewOutline")) || !Component->GetName().StartsWith(Prefix)) continue;
+				const FVector* Was = GOKShellPushOriginal.Find(Component);
+				const FVector Origin = Was ? *Was : Component->GetComponentLocation();
+				if (!Was) GOKShellPushOriginal.Add(Component, Origin);
+				const FVector Before = Component->GetComponentLocation();
+				Component->SetWorldLocation(Origin + Forward * Cm);
+				if (Cm == 0.0) GOKShellPushOriginal.Remove(Component);
+				Ar.Logf(TEXT("OK shellpush %s before=(%.3f,%.3f,%.3f) after=(%.3f,%.3f,%.3f)"), *Component->GetName(), Before.X, Before.Y, Before.Z,
+					Component->GetComponentLocation().X, Component->GetComponentLocation().Y, Component->GetComponentLocation().Z);
+				++Moved;
+			}
+		}
+		Ar.Logf(TEXT("OK shellpush cm=%.3f prefix=%s forward=(%.4f,%.4f,%.4f) moved=%d"), Cm, *Prefix, Forward.X, Forward.Y, Forward.Z, Moved);
+	}));
 
 // Whether a part's vertex normals still agree with its triangles' own facing as it moves: the outline shell is pushed out
 // along the vertex normals and drawn on the faces turned away, so where the two disagree the shell comes out in front.
