@@ -7099,12 +7099,30 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 				Output.Followers.Add(Follow);
 				bGpu = true;
 				if (OKIsGenitalMesh(Lower)) Output.GenitalPrimitives.Add(Follow);
-				const bool bSkinOutline = Part.ShaderKind == 5 || Part.ShaderKind == 7;
+				// A body skin gets the outline shell when its source shader has an OUTLINE pass (PassState, the same
+				// source test bOutlinable reads), not only when the session tags it shader_kind 5/7: a body the card
+				// draws with KKUTS is shader_kind 0 and its source OUTLINE pass was dropped (ERROR_LOG 264-95, 264-101).
+				// OK_SKIN_SHELL_LEGACY=7105|7171|all puts one gate (or both) back on shader_kind, the negative arm.
+				static const FString SkinShellLegacy = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_SKIN_SHELL_LEGACY"));
+				const bool bSkinKind = Part.ShaderKind == 5 || Part.ShaderKind == 7;
+				const bool bSourceOutlinePass = PassState.bKnown ? PassState.bOutline : !OKShaderHasNoOutlinePass(ShaderName.Get(Source, i));
+				// Off by default until the coordinator rules (264-101: on 9/12 cards the shell moves the edge's signed
+				// mean toward the reference but the per-pixel distance on the changed pixels grows, 43 -> 68); OK_SKIN_SHELL_SOURCE=1 turns it on.
+				static const bool bSkinShellSourceOn = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_SKIN_SHELL_SOURCE")) == TEXT("1");
+				const bool bSourceSkinShell = bSkinShellSourceOn && bBody && bSourceOutlinePass;
+				if (Lower.StartsWith(TEXT("o_body")))
+					UE_LOG(LogTemp, Display, TEXT("OK skin shell inputs part=%s on=%d body=%d pass_known=%d pass_outline=%d source_outline=%d shader_kind=%d outlinable=%d"),
+						*Name, bSkinShellSourceOn ? 1 : 0, bBody ? 1 : 0, PassState.bKnown ? 1 : 0, PassState.bOutline ? 1 : 0, bSourceOutlinePass ? 1 : 0, Part.ShaderKind, bOutlinable ? 1 : 0);
+				const bool bSkinOutline = bSkinKind || bSourceSkinShell;
+				const bool bSkinOutline7105 = (SkinShellLegacy == TEXT("7105") || SkinShellLegacy == TEXT("all")) ? bSkinKind : bSkinOutline;
+				const bool bSkinOutline7171 = (SkinShellLegacy == TEXT("7171") || SkinShellLegacy == TEXT("all")) ? bSkinKind : bSkinOutline;
 				// A part on a shared parent whose family has no _Outline gets no shell (it would draw the default material).
 				const bool bNoSharedOutline = ShadowParams.CookedMaterial && OKSharedParents() && !ShadowParams.CookedOutline;
 				if (!bNoSharedOutline && bOutlinable && (Part.ShaderKind == 3 || Part.ShaderKind == 9 ||
-					(bSkinOutline && !bFaceSkin && Source.MorphCount(i) == 0)) && View.normals)
+					(bSkinOutline7105 && !bFaceSkin && Source.MorphCount(i) == 0)) && View.normals)
 				{
+					if (bSkinOutline7105 && !bSkinKind && !bFaceSkin && Source.MorphCount(i) == 0)
+						UE_LOG(LogTemp, Display, TEXT("OK skin shell gate=7105 source-outline part=%s shader_kind=%d"), *Name, Part.ShaderKind);
 					// Koikano/main_clothes_opaque has a separate outward Outline
 					// pass. Its reverse winding and original skin weights keep fold
 					// seams attached to the deforming garment.
@@ -7168,14 +7186,9 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 					Slot.SessionPartIndex = Published;
 					Slot.bHideWhenClosed = bHideClosed;
 					Slot.InsideBit = LowName == TEXT("cf_o_tooth") ? 1 : LowName == TEXT("cf_o_canine") ? 2 : LowName == TEXT("o_tang") ? 4 : 0;
-					// OK_KKUTS_BODY_OUTLINE=1 (experiment arm, ledger 264-95): a body the card draws with KKUTS has
-					// shader_kind 0 (session.rs:1237-1268), so bSkinOutline keeps its shell off although the source KKUTS
-					// has an OUTLINE pass and the cooked outline instance exists. The arm gives that body the same shell.
-					static const bool bKkutsBodyOutlineArm=!FPlatformMisc::GetEnvironmentVariable(TEXT("OK_KKUTS_BODY_OUTLINE")).IsEmpty();
-					const bool bKkutsBodyShell=bKkutsBodyOutlineArm&&!bSkinOutline&&LowName==TEXT("o_body_a")&&ShadowParams.CookedOutline!=nullptr;
-					if (bKkutsBodyShell) UE_LOG(LogTemp, Display, TEXT("OK kkuts body outline arm: shell for %s outline=%s"), *Name, *ShadowParams.CookedOutline->GetName());
-					if (!bNoSharedOutline && bOutlinable && (bSkinOutline || bKkutsBodyShell) && View.normals)
+					if (!bNoSharedOutline && bOutlinable && bSkinOutline7171 && View.normals)
 					{
+						if (!bSkinKind) UE_LOG(LogTemp, Display, TEXT("OK skin shell gate=7171 source-outline part=%s shader_kind=%d"), *Name, Part.ShaderKind);
 						// The face shell needs its own morph buffer, with exactly the
 						// surface's local pose and expression weights. Do not freeze it
 						// in reference pose or suppress the source alpha/detail mask.
