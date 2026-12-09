@@ -442,8 +442,14 @@ local function main()
               local exfile = path.join(out, ("%s.exec%d.txt"):format(tag, n))
               path.write_text(exfile, cmd .. "\n" .. (ex:gsub("\\r\\n", "\n")))
               local last = ex:match("(ok %d+ [%w%s()]+)") or ex:match("(OK parts listed=%d+)") or ex:match("(failed[^\\\"]*)")
-              print(("%s\texec %s -> %s%d chars, end: %s -> %s"):format(tag, cmd, exgood and "" or "FAILED ", #ex,
-                last or "NO closing line (cut or failed)", exfile))
+              -- A cvar or command this build does not have is a reading ("absent"), not a failed arm: it used to print
+              -- FAILED and turn every card of the run into a failure (R41-5, 2026-12-09 r.PostProcessAAQuality 6/6).
+              if ex:find("not a known command", 1, true) then
+                print(("%s\texec %s -> absent (not a command or cvar in this build) -> %s"):format(tag, cmd, exfile))
+              else
+                print(("%s\texec %s -> %s%d chars, end: %s -> %s"):format(tag, cmd, exgood and "" or "FAILED ", #ex,
+                  last or "NO closing line (cut or failed)", exfile))
+              end
             end
           end
         end
@@ -568,6 +574,12 @@ local function main()
                   end
                   for spec in (a.variants .. ";;"):gmatch("(.-);;") do
                     local label, cmd = spec:match("^%s*([%w_%-]+)%s*=%s*(.-)%s*$")
+                    -- A piece with no "label=" is not a variant: it is almost always a second command written inside a
+                    -- variant, which ";;" cut off and which used to be dropped without a word (2026-12-09: a hide arm
+                    -- never ran and its shot equalled the base). Say so; one variant is one command.
+                    if not label and spec:match("%S") then
+                      print(("%s\t%s\tFAIL variant: '%s' has no label= (one command per variant; ';;' separates variants), not run"):format(tag, v.name, spec:sub(1, 120)))
+                    end
                     if label then
                       if cmd:find("{GONE}", 1, true) then
                         local names, seen = {}, {}
