@@ -22008,3 +22008,16 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 **R55-⑤ 我方描边 pass 的深度状态（纯读）**：`PrepareRuntimeSharedMaterial.cpp:205` 外壳是 `BLEND_Masked`、`TwoSided`、`OpacityMaskClipValue 0.5`，没有设 depth test／depth write／depth offset ⇒ 用 Masked 的预设：深度测试、深度写入都开，走 prepass（`r.EarlyZPass=3`、`EarlyZPassOnlyMaterialMasking=1`）。prepass 有没有算 WPO **没读**（UE 的 depth-only 顶点着色器会跑 WPO，这是推的）。
 
 **下一步的意义改了**：「画到的位置数相同、每个位置多暗」⇒ 我方 200%＋SMAA 缩回去之后，一个被外壳盖住一部分的像素会得到部分暗度，这和参考单次采样的「全有或全无」不是同一种量。要比的那一臂（我方 `r.ScreenPercentage 100`＋`r.AntiAliasingMethod 0`）现在**最直接**：它让我方也变成单次采样。照 R55-④ 先登记：积分可能上升、分布会变锐；判准是 bin 0／+1 的「全黑」比例与均值是否靠近参考，不是积分。
+
+## 264-117（2026-12-09，F 树，f-yvonne）：KKUTS 描边的颜色与混合两侧都读到了——**w=0 时线色是黑的，不是 0.5 灰**；参考 KKUTS 的 OUTLINE pass 是 `One Zero`、ZWrite On、LEqual、Cull Front、Offset 0（不透明）；PS 在两侧都写 `o0.w=1` ⇒ 「步长不同」那个候选两侧都死——协调者 R56
+
+**纯读，KKUTS 描边像素程式**（`KKUTSOutlinePrograms.inl`，`GKKUTSOutlineProgram`，cb0 的位移按 `GKKUTSOutlineUniforms` 换成名字）：
+- `r0.xyz = mad(_LineColorG.rgb, _LineColorG.w, _LineColorG.w)` ⇒ **线色＝rgb×w＋w**；两侧 `_LineColorG=(0.5,0.5,0.5,0)` ⇒ **线色＝0（黑）**。R56-② 的「0.5 灰」漏了这一行：rgb 0.5 只有在 w>0 时才进得了颜色。
+- 之后乘 `_OutlineColor_Adjust`（1）。最终 `o0.xyz = mad(_Is_OutlineTex, …, r1)`，`r1 = mad(_Is_BlendBaseColor, …, r0×光照项)` ⇒ 两个开关都是 0 时（帐上两侧已比过相同），**输出就是黑**。
+- `o0.w = 1.0`（常数）。
+**纯读，参考 KKUTS shader 的 pass 状态**（`[nHaruka] KKUTS v2.3.zipmod` 的 `abdata/chara/kkuts.unity3d`，用 264-96 那支读法）：第一个 pass（没有 LightMode，即 OUTLINE）`rtBlend0 src=1 dst=0`（One Zero）、colMask 15、`zWrite=1`、`zTest=4`（LEqual）、`culling=1`（Front）、`offset=0,0`。FORWARDBASE 也是 One Zero。
+**我方**：外壳 `BLEND_Masked`、不透明、PS 输出 `float4(o0.rgb,1.0)`（264-105）。
+⇒ **两侧都是不透明的黑色写入** ⇒ R56-④ 的机制（参考在 w=0 是最浅的一端、我方忽略 alpha 按全强度写）**按读数不成立**：参考 w=0 写的是全黑，不是最浅。R56-② 的后半句（「c09／c08 的 +1 全黑像素，一个 0.5 灰的写入产生不了」）也跟着撤回：那些全黑正是黑色描边盖住像素中心的样子，和单次采样一致。
+⇒ **那么 264-116 的形状要重新读**：参考单次采样、描边是不透明的黑 ⇒ 一个被描边盖住像素中心的参考像素应该全黑。而参考 KKUTS 卡的边界像素几乎没有全黑（c01 bin 0 只有 4 个）⇒ **参考在 KKUTS 卡上几乎没有盖住任何边界像素的中心**；那 47%～75% 被压暗 13%～24% 的像素来源不明，不是描边覆盖。而我方 200%＋SMAA 下，次像素的外壳会摊成部分暗度（均值 0.43）。
+⇒ 剩下最直接的问题：**参考的 KKUTS 外壳在剪影上到底有没有露出来**。几乎没有全黑像素，说明它的外扩在这个取景下大多不到半个像素，或者被身体挡住。这又回到宽度，不过是在「是否越过像素中心」这个尺度上，而不是环宽的尺度。
+**没做**：R56-⑥ 的两个参考 base 对照（手上没有同组态的第二张 base）；我方 `_LineColorG.w` 的恒等臂（两侧都是不透明，那一臂按构造不动，已不必跑）。
