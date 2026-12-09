@@ -1081,6 +1081,22 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     if (m != null && m.HasProperty("_DetailMask"))
                         w.WriteLine("detailmask_st\t" + r.name + "\tscale=" + R(m.GetTextureScale("_DetailMask").x) + "," + R(m.GetTextureScale("_DetailMask").y) + "\toffset=" + R(m.GetTextureOffset("_DetailMask").x) + "," + R(m.GetTextureOffset("_DetailMask").y) + "\twrap=" + (m.GetTexture("_DetailMask") == null ? "none" : m.GetTexture("_DetailMask").wrapMode.ToString()));
                     w.WriteLine("renderer_scale\t" + r.name + "\tlossy=" + V(r.transform.lossyScale));
+                    // 264-111: the KKUTS outline vertex program's own inputs (coordinator R46/R48), as the material holds them;
+                    // a property the shader does not declare prints "absent", not 0.
+                    if (m != null) {
+                        var ins = new List<string>();
+                        foreach (string f in new[] { "_OutlineAdjust", "_Farthest_Distance", "_Nearest_Distance", "_Is_BakedNormal", "_Offset_Z", "_linewidthG" })
+                            ins.Add(f + "=" + (m.HasProperty(f) ? R(m.GetFloat(f)) : "absent"));
+                        foreach (string t in new[] { "_Outline_Sampler", "_BakedNormal", "_OutlineTex" }) {
+                            if (!m.HasProperty(t)) { ins.Add(t + "=absent"); continue; }
+                            var tex = m.GetTexture(t);
+                            ins.Add(t + "=" + (tex == null ? "null" : tex.name + "(" + tex.width + "x" + tex.height + ")") + " st=" + R(m.GetTextureScale(t).x) + "," + R(m.GetTextureScale(t).y) + "," + R(m.GetTextureOffset(t).x) + "," + R(m.GetTextureOffset(t).y));
+                        }
+                        var gs = Shader.GetGlobalTexture("_Outline_Sampler");
+                        ins.Add("global_Outline_Sampler=" + (gs == null ? "null" : gs.name));
+                        w.WriteLine("outline_inputs\t" + r.name + "\tshader=" + m.shader.name + "\t" + string.Join("\t", ins.ToArray()));
+                    }
+                    w.WriteLine("aa_state\tcamera_rt_aa=" + (camera.targetTexture == null ? "none" : camera.targetTexture.antiAliasing.ToString()) + "\tquality_aa=" + QualitySettings.antiAliasing + "\tallowMSAA=" + camera.allowMSAA);
                     var smr = r as SkinnedMeshRenderer;
                     if (smr == null) continue;
                     w.WriteLine("root_bone\t" + r.name + "\t" + (smr.rootBone == null ? "none" : smr.rootBone.name + "\tlossy=" + V(smr.rootBone.lossyScale)));

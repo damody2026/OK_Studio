@@ -21882,3 +21882,30 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 **这不能读成「宽度对、颜色不对」**：两侧的环都只有 1～2 px，比一个像素窄的几何宽度只会表现成覆盖率，也就是强度（每个像素被盖住的比例），不会表现成像素数。而颜色两侧都已经关掉：内部像素两侧都全黑（264-105），alpha 两侧都不透明（264-105）。⇒ 强度差＝**亚像素级的几何宽度差**，量级只当方向（环那一栏有门槛）。264-108 那个约 1.9 倍的残差，主要住在这一半。
 
 **R47-② 按名字藏的那一臂藏到几个**（纯读，没量）：`ok.Debug.HideParts` 的 `ApplyAll`（`KKPreviewDebug.cpp`）对 `TObjectIterator<AKKPreviewActor>` 的**每一个** actor、每一个元件，按元件名或部件名**精确比对** ⇒ 名字叫 `SkinOutline_0` 的元件不管有几个都会被藏。`ok.Mat` 同样按迭代器列 ⇒ 那两个同名元件最可能是两个 actor（一个是还没被回收的旧 actor），各一个。⇒ **hs 臂按构造两个都藏到**，264-108 的量级不受这一条影响。没有用画面去证（例如藏完之后再列一次）；c12 的 `SkelOutline_N` 那一族仍然是那一臂的盲点。
+
+## 264-111（2026-12-09，F 树，f-yvonne）：参考的 KKUTS 描边输入逐卡等于我方（落在 R48 的 (a) 支）；参考的拍摄 RT 没有 MSAA，我方是 AA 方法 5 加 200% 屏幕百分比；我方宽度下扫：KKUTS 卡变暗量随宽度掉得比线性快（3.5～4.0），c08 第二步不掉——协调者 R48
+
+**参考侧**（KKOlIn12_1209，12 张，config 备份 3315／现在 3315／0 个不同，plugins 510／0；ini hash 没变）。`o_body_a` 材质：
+- KKUTS 卡（c01～c05、c11）：`_OutlineAdjust 1.5`；**c09、c10 是 2**；c12 是 3；c06（KKUTSitem）是 3。`_Farthest_Distance 100`、`_Nearest_Distance 0.5`、`_Is_BakedNormal 0`、`_Offset_Z 0`。`_Outline_Sampler`／`_BakedNormal`／`_OutlineTex` 都是 **null**（ST 1,1,0,0），全域 `_Outline_Sampler` 也是 null ⇒ 绘制时取 shader 宣告的预设。`_linewidthG` 在材质上 absent（它是全域值）。
+- c07／c08（main_skin）：这些属性全部 absent，符合「那支程序不读它们」。
+- **我方**（OlMat1209）：c01 `_OutlineAdjust 1.5`、c09 **2.0**，Far／Near／BakedNormal／Offset_Z 同上，三个贴图槽是 `T_white` ⇒ 和参考的 null＋宣告预设 white 等价（推：没有读参考 shader 宣告的预设字串）。
+⇒ **R48 的 (a) 支**：两侧同一支程序、同一组输入（c01、c09 已逐卡对上，其余 KKUTS 卡我方没逐卡读）⇒ 几何宽度按构造相同（|n| 那一份除外）⇒ 那个 1.5～2.9 倍的强度差**不是**输入造成的。
+
+**AA 状态**：
+- **参考**：拍摄 RT `antiAliasing=1`（没有 MSAA），`QualitySettings.antiAliasing=4` 对一张 aa=1 的 RT 不起作用；相机上的影像特效（FXAA／SMAA）**没读**。
+- **我方**（OlSweep1209 exec）：`r.AntiAliasingMethod = 5`（LastSetBy Console，读卡器设的），`r.ScreenPercentage = 200`（Console），`r.MSAACount = 4`（Constructor，方法不是 MSAA 时不用）。
+⇒ 我方有超采样，参考的拍摄 RT 没有 MSAA。这和「我方二元、参考部分覆盖」那个形状**方向相反**；R48 的「我方没有 AA、参考有」那个机制，在 RT 那一层**不成立**。参考相机后处理那一层没读，所以不能整个关掉。
+
+**我方宽度下扫**（OlSweep1209，同一行程，`ok.Mat set SkinOutline_0 _linewidthG` 设为 ×1／×0.5／×0.25）：
+| 卡 | D(1)−D(.5) | D(.5)−D(.25) | 比值 |
+|---|---|---|---|
+| c01 | 2160 | 596 | 3.63 |
+| c02 | 1897 | 530 | 3.58 |
+| c04 | 2038 | 509 | 4.01 |
+| c07 | 418 | 235 | 1.78 |
+| c08 | 1040 | 1005 | **1.03** |
+| c09 | 2827 | 804 | 3.52 |
+（D＝带号的 Σ(n−b)/n，较亮的那张当 n；变暗量和宽度成正比时，比值应是 2。）
+⇒ **KKUTS 卡变暗量掉得比宽度快**（3.5～4.0）：外壳越窄，被身体挡住的比例越大，所以不是一个「光栅化地板」（地板会让第二步趋近 0，比值趋向无穷，而不是稳定在 3.5～4）。**c08 的第二步和第一步一样大**，没有解释。
+**这一趟的缺陷**：`--variants` 用 `;;` 分隔变体，我在 hs 变体里写的第二条命令（`ok.Debug.HideParts SkinOutline_0`）被拆掉、没有执行 ⇒ hs 只是把宽度设回原值，等于 base（逐像素相同）⇒ 这一趟**没有「拿掉描边」的那一臂**，上面只用了相邻两档的差。6/6 张标 FAIL 是因为 exec 里的 `r.PostProcessAAQuality` 不是这个建置的 cvar（R41-⑤ 那一条还没修）。
+**没做**：R48 的「每张卡两侧内部有没有全黑像素」逐卡清单（只有 c07／c08 有，264-105）。
