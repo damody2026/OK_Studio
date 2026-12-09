@@ -21937,3 +21937,16 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 **kk_reader_shots.lua 两处修正**（这一刀只动工具，**反面测试还没跑**）：
 - `--variants` 里不带 `label=` 的那一段（几乎都是写在同一个变体里的第二条命令，被 `;;` 拆掉）以前**安静地丢掉**，现在印 `FAIL variant: ... has no label=`。264-111 那个 hs 臂就是这样没跑的。
 - `--exec` 的回答含 `not a known command` 时，印 `absent`，不再印 `FAILED`（R41-⑤）。以前一个这个建置没有的 cvar 会让整趟每一张卡都变成 FAIL，那道守门每趟都红，等于没有守门。
+
+## 264-113（2026-12-09，F 树，f-yvonne）：参考的拍摄相机上**只有 Transform 与 Camera**，0 个 command buffer，RT 没有 MSAA ⇒ 参考像素是未经任何平滑的单次采样光栅化；我方是 SMAA（`r.AntiAliasingMethod=5`）＋200% 屏幕百分比——协调者 R51
+
+**参考**（KKCamFx1209，c01／c07，config 备份 3315／现在 3315／0 个不同，plugins 510／0；ini hash 没变；探针 DLL `fnv1a32=3d81a55f`、79360 bytes）：
+- 拍摄相机 `OpenKoikatsu KK shot camera`：`components=Transform,Camera`，`cmdbufs=0`，`hdr=True`，Forward。RT `antiAliasing=1`。
+- `Camera.main`（探针只从它 `CopyFrom` 设定）挂着一串影像特效（AmplifyOcclusion、BloomAndFlares、AmplifyColor、Vignette、CrossFade 等，几个是关着的）和 1 个 command buffer。这些都是**元件**，`CopyFrom` 不会带过来 ⇒ 拍摄相机上一个都没有（**量到**，不是推的）。
+⇒ **参考那一侧的拆分栏没有被模糊**：每个像素是单次采样。R51-② 担心的「参考被平滑，所以环像素多、逐像素浅」**在参考侧不成立**。
+⇒ 那它边界上那些 0.4～0.95 的部分值（264-104／105）**不是**抗锯齿造成的。来源没读（候选：环边界像素里，身体在 nool 那张和 base 那张的明暗差）。
+**我方**：`r.AntiAliasingMethod = 5`＝**SMAA**（`SceneView.cpp:236-244` 的枚举：0 off／1 FXAA／2 TAA／3 MSAA／4 TSR／5 SMAA），`r.ScreenPercentage = 200`。⇒ **只有我方被平滑**：先在两倍解析度渲染，再缩回去，加上 SMAA。
+⇒ 拆分栏的混淆只在我方一侧，方向是：我方的环像素被摊开（延伸变大、逐像素变浅）⇒ ours/ref 的延伸比**偏高**、强度比**偏低**；和门槛偏向（延伸偏高）同号 ⇒ **对「延伸」栏，两个偏向同号，去偏之后的延伸比只会更低** ⇒ R51-③ 撤回的那一句在参考没有模糊之后**又成立**：「我方的环不比较宽」得到一个单向的界（延伸比 ≤ 量到的 0.80～1.35）。强度比也一样，去偏后**只会更高**。
+**积分**（R51-⑤）：对模糊免疫，264-112 的结论（|n| 之外缺 0.5～0.7 倍宽度）不受这一条影响。
+
+**264-108／111 那几趟的 AA 归属（R51-①）**：以前的趟没有留下 DLL 的 hash，KKSil12_1209 与 KKOlIn12_1209 之间我改过探针（加了 `outline_inputs` 那几行）⇒ **两趟的 DLL 按构造不同，hash 比对答不了**。拍摄相机与 RT 那几行（`KKCardShot.cs:955-959`）在两份源码里相同 ⇒ RT aa=1、无元件对 KKSil12_1209 仍然是「按构造」，没有升成「量到」。`run_kk_card_shot.lua` 从这一趟起把 DLL 的 fnv1a32 写进 `probe_dll.txt`，以后可以比。

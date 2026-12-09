@@ -1096,7 +1096,16 @@ public sealed class KKCardShot : BaseUnityPlugin {
                         ins.Add("global_Outline_Sampler=" + (gs == null ? "null" : gs.name));
                         w.WriteLine("outline_inputs\t" + r.name + "\tshader=" + m.shader.name + "\t" + string.Join("\t", ins.ToArray()));
                     }
-                    w.WriteLine("aa_state\tcamera_rt_aa=" + (camera.targetTexture == null ? "none" : camera.targetTexture.antiAliasing.ToString()) + "\tquality_aa=" + QualitySettings.antiAliasing + "\tallowMSAA=" + camera.allowMSAA);
+                    // What else runs on the shot camera (image effects are components on its GameObject; command buffers
+                    // ride on the camera itself) next to Camera.main's, which CopyFrom took its settings from (R51-1).
+                    Func<Camera, string> camInfo = cam => {
+                        if (cam == null) return "none";
+                        var names = new List<string>();
+                        foreach (var co in cam.gameObject.GetComponents<Component>()) names.Add(co.GetType().Name + ((co is Behaviour) ? ((((Behaviour)co).enabled) ? "" : "(off)") : ""));
+                        return cam.name + " components=" + string.Join(",", names.ToArray()) + " cmdbufs=" + cam.commandBufferCount + " hdr=" + cam.allowHDR + " path=" + cam.actualRenderingPath;
+                    };
+                    w.WriteLine("camera_effects\tshot=" + camInfo(camera) + "\tmain=" + camInfo(Camera.main));
+                    w.WriteLine("aa_state\tcamera_rt_aa="+ (camera.targetTexture == null ? "none" : camera.targetTexture.antiAliasing.ToString()) + "\tquality_aa=" + QualitySettings.antiAliasing + "\tallowMSAA=" + camera.allowMSAA);
                     var smr = r as SkinnedMeshRenderer;
                     if (smr == null) continue;
                     w.WriteLine("root_bone\t" + r.name + "\t" + (smr.rootBone == null ? "none" : smr.rootBone.name + "\tlossy=" + V(smr.rootBone.lossyScale)));

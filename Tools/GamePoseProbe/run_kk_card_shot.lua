@@ -225,6 +225,15 @@ if a.sh then fs.setenv("OK_KK_SH", "1") end
   end
   local owned
   path.copy(dll, installed)
+  -- Which probe build made this run's pixels: a reading about the probe in one run can only carry over to another run
+  -- with the same build (R51-1, 2026-12-09: no run before this kept its DLL's hash).
+  do
+    local fh = assert(io.open(dll, "rb")); local bytes = fh:read("a"); fh:close()
+    local h = 2166136261
+    for i = 1, #bytes do h = ((h ~ bytes:byte(i)) * 16777619) & 0xffffffff end
+    path.write_text(output .. "\\probe_dll.txt", ("fnv1a32=%08x bytes=%d path=%s\n"):format(h, #bytes, dll))
+    print(("probe dll fnv1a32=%08x bytes=%d"):format(h, #bytes))
+  end
   local okv, err = xpcall(function()
     owned = ok.proc.popen('"' .. exe .. '"', { shell = false, cwd = game, hide = true, stdout = "NUL", stderr = "NUL" })
     print(("CharaStudio PID=%d cards=%d"):format(owned:pid(), #lines))
