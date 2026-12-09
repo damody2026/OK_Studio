@@ -17,7 +17,11 @@ using UnityEngine;
 // Only reads: no card, scene or configuration is saved. <list>.done is written when every card is finished.
 [BepInPlugin("openkoikatsu.kk-card-shot", "OpenKoikatsu KK Card Shot", "1.0.0")]
 public sealed class KKCardShot : BaseUnityPlugin {
-    private const int W = 1600, H = 1000;
+    // OK_KK_SCALE=<n>: shoot every view at n× the pixels (same framing), so a feature narrower than a 1× pixel shows as
+    // whole pixels (264-117: the reference KKUTS shell almost never covers a 1× pixel centre). Default 1.
+    private static int ReadShotScale() { int s; return int.TryParse(Environment.GetEnvironmentVariable("OK_KK_SCALE"), out s) ? Math.Max(1, Math.Min(4, s)) : 1; }
+    private static readonly int ShotScale = ReadShotScale();
+    private static readonly int W = 1600 * ShotScale, H = 1000 * ShotScale;
 
     private void Start() {
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OK_KK_SHOT_LIST"))) return;
