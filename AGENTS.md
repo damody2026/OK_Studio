@@ -2299,6 +2299,36 @@
   只有輸入清單時寫成「**輸入已匹配，輸出未量**」——
   而這一筆的代價是兩輪：位置那一半被宣告匹配之後，
   **那個寬度從來沒有兩側並排過，而它正是那個症狀。**
+  ⇒ **而同一張表的第四個錯，而它比前三個大：那張閉包枚舉的是另一支程式 ——
+  「哪一支」是逐材質的，不是逐症狀的，而一個橫跨十二張卡的症狀可以橫跨三支程式**
+  （2026-12-09：那張表是從 **ForgeSkin** 的描邊頂點程式建的，而我據此派了
+  「我方那九張 KKUTS 卡的環」與一個 `0.6×0.3026×0.005 = 0.91 mm` 的目標；
+  而 `OutlinePrograms.inl:1942` `#include "KKUTSOutlinePrograms.inl"`、
+  而那個 switch 的 `:2006 case KKUTS: return GKKUTSOutlineVertexProgram`
+  ⇒ **KKUTS 有它自己的描邊頂點程式**（`KKUTSOutlinePrograms.inl:272`），
+  `KKUTSItem`（`:631`）／`KKUTSHair`（`:991`）／`KKUSS`／`KKUSSHair` 各一支
+  ⇒ **十二張裡至少三支**（c07／c08 的 main_skin-ForgeSkin、九張 KKUTS、c06 的 KKUTSitem）；
+  而那支程式和 ForgeSkin **七處不同，每一處都承重** ——
+  距離律是**兩端夾值的 smoothstep**（`_Farthest_Distance`／`_Nearest_Distance`）不是仿射、
+  **讀 `_OutlineAdjust`**（ForgeSkin 按構造不讀）、係數 **0.001 對 0.005**、
+  多一個遮罩 **`_Outline_Sampler.r`**、**沒有**那個逐軸補償
+  （⇒ 寬度是**物件空間**常數、跟著物件矩陣的 scale 走，而 ForgeSkin 是世界空間常數）、
+  一個 `lerp(原始長度, 單位長度, _Is_BakedNormal)`（⇒ |n| 的權重是 `1−_Is_BakedNormal`）、
+  以及 **`:350` 讀 `_Offset_Z`**（⇒ 我先前「`_Offset_Z` 按構造死」只對 ForgeSkin 成立，
+  那一列的範圍要就地改）
+  ⇒ 算一次：dist=3、宣告預設 far 100／near 0.5 ⇒ smoothstep **0.998**、`_OutlineAdjust` 1.5
+  ⇒ KKUTS **0.430 mm** 對 ForgeSkin **0.862 mm**，**正好 2 倍**
+  ⇒ 照那個目標去比那九張，會讀出一個**純單位的約 2 倍差，而被量到的殘差是 1.9**）
+  ⇒ 和前三條同一條（「一張閉包要寫明它封閉哪一支程式」），**而這一次缺的維度不是 VS 對 PS，
+  是哪一支 VS** ⇒ 做法：**那個「哪一支」要去讀 recipe→程式的那張 switch，不要從症狀推** ——
+  一次 grep，而它同時報出那個症狀橫跨幾支；
+  而**逐家族對各寫一張表** —— 一張從其中一支建的表，讀起來就是整個症狀的閉包。
+  ⇒ 而紅利是它當場解釋了那張殘差表的形狀：**c07／c08（兩側同一支）的殘差 1.488／1.507，
+  差 1.3% 以內，而九張 KKUTS 散在 1.25～2.57** —— 而那個散正是第五處不同的預測
+  （沒有逐軸補償 ⇒ 跟著逐卡不同的物件 scale 走），**而那是登記，不是讀數。**
+  ⇒ 而那張 uniform 表的 byte offset 要自己換成暫存器編號才讀得出名字
+  （`GKKUTSOutlineVertexUniforms`：116⇒`cb0[7].y`、304⇒`cb0[19].x`…，照「算索引一律用 floor」）
+  —— 不換，那支程式讀起來就是一串匿名的 `cb0[N]`，而每一個都像一個候選。
 
   ⇒ **而「按量級造不出那麼大的差」關掉的是系統性那一半，不是全部**
   （同日：法線往外推一層那一讀 —— 畫身體的那一支**不重算法線**

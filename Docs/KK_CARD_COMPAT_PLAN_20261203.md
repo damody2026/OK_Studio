@@ -23952,3 +23952,129 @@ c07 的 `zero_len`／p10=0.0001／min 0 正是那條尾巴，而它的參考環�
 ③ 同序 ⇒ 重新設計那個臂（烘長度進頂點通道），不同序 ⇒ 先讀 Unity 執行期蒙皮；
 ④ R41-④ 的標籤 ＋「4 px 之外 560 px」；⑤ cvar。
 **而「刪掉 `:332`」從排序裡拿掉了 —— 它按構造是 no-op。**
+
+## 帳本 一之四百六十一（R46 的核心讀：`KKUTS` 有它自己的描邊頂點程式 ⇒ 那張閉包表只封閉 ForgeSkin）
+
+**(讀數，純讀，零成本)** 上一則我寫「`OutlinePrograms.inl` 沒有宣告任何 KKUTS 描邊程式」——
+**那一句錯了**，而它錯的方式正是我自己那條規矩：**我掃過的範圍是「我讀過的那幾行」，
+而那兩個 `#include` 坐在那幾行之後。**
+
+- `OutlinePrograms.inl:1942` `#include "KKUTSOutlinePrograms.inl"`、`:1943` KKUSS
+  —— 兩個都在它自己全部程式宣告**之後**、選擇器**之前**。
+- 選擇器 `:1995 static FString OutlineVertexProgram(EKKRuntimeMaterialRecipe Recipe){switch(Recipe){`：
+  `:2001 ForgeSkin → GForgeSkinOutlineVertexProgram`、
+  **`:2006 KKUTS → GKKUTSOutlineVertexProgram`**（`KKUTSOutlinePrograms.inl:272`）、
+  `:2007 KKUTSItem`（`:631`）、`:2008 KKUTSHair`（`:991`）、`:2009 KKUSS`、`:2010 KKUSSHair`。
+- 像素那一支另外選：`:1972 KKUTS → GKKUTSOutlineProgram`（`:195`）、`:1975 KKUSS`（`:79`）。
+- recipe→程式是**多對一**（`:1999` 兩個 ForgeAlpha*、`:2003` 四個 Koikano*、`:2004` 八個 HairSun*）
+  ⇒ **「同一個 recipe」不等於「同一支程式」，而分群要鍵在回傳的那支程式上。**
+
+⇒ **十二張裡至少三支描邊頂點程式**：c07／c08（兩側 main_skin／我方 ForgeSkin）、
+九張 KKUTS、c06（參考 KKUTSitem）。
+⇒ **我上一輪那張「封閉而且短的表」是從 ForgeSkin 的輸入清單建的 ⇒ 它從頭沒有涵蓋那九張。**
+
+### KKUTS 的寬度公式（`cb0[N]` 已按 `GKKUTSOutlineVertexUniforms`（`:252-266`）的 byte offset 換成名字）
+
+```
+116⇒cb0[7].y=_Farthest_Distance   120⇒cb0[7].z=_Nearest_Distance
+128⇒cb0[8]=_Outline_Sampler_ST    164⇒cb0[10].y=_Offset_Z
+208⇒cb0[13]=_BakedNormal_ST       224⇒cb0[14].x=_Is_BakedNormal
+240⇒cb0[15]=_DetailMask_ST        272⇒cb0[17].x=_linewidthG
+304⇒cb0[19].x=_OutlineAdjust
+Texture0=_Outline_Sampler  Texture1=_BakedNormal  Texture2=_DetailMask
+```
+```
+:288-290  dist = |v0 - _WorldSpaceCameraPos|
+:291-294  t = saturate((dist-_Farthest)/(_Nearest-_Farthest))     // 近=1 遠=0，兩端夾值
+:295-297  s = t*t*(3-2t)                                          // smoothstep
+:298-300  * (1 - _DetailMask.b)
+:301-303  * _linewidthG * _OutlineAdjust * 0.001
+:305-307  * _Outline_Sampler.r
+:338      shellB = v0 + normalize(TBN·unpack(_BakedNormal)) * w   // 單位長度
+:339      shellA = v0 + v1 * w                                    // 原始長度
+:341      shell  = lerp(shellA, shellB, _Is_BakedNormal)
+:342-349  o0 = unity_MatrixVP · (unity_ObjectToWorld · shell)
+:350      o0.xyz += normalize(v0-cam) * (-_Offset_Z * 0.0005)
+```
+
+**對 ForgeSkin 七處不同，每一處都承重：**
+
+| | ForgeSkin | KKUTS |
+|---|---|---|
+| 距離律 | `dist*0.1+0.3`，仿射、無界 | **兩端夾值的 smoothstep** |
+| `_OutlineAdjust` | **按構造不讀** | **讀** |
+| 係數 | 0.005 | **0.001** |
+| 額外遮罩 | 無 | **`_Outline_Sampler.r`** |
+| 物件 scale | 先除 `1/|axis_k(W2O)|` ⇒ **世界空間常數** | **沒有補償** ⇒ **物件空間常數** |
+| 法線長度 | 全用原始 `v1` | `lerp(原始, 單位, _Is_BakedNormal)` |
+| `_Offset_Z` | 不讀 | **`:350` 讀**（深度，不是寬度） |
+
+⇒ **我先前「`_Offset_Z` 按構造死」只對 ForgeSkin 成立**，那一列的範圍就地改。
+
+**算一次（dist=3、宣告預設 `_Farthest`=100／`_Nearest`=0.5（`KKUTSBindings.inl:271-272`）、
+`(1-b)`≈0.95、`_OutlineAdjust`=1.5、sampler=1）：**
+`t = 0.974874`、`s = 0.998135`（smoothstep 幾乎是 1）
+⇒ `w = 0.998135 × 0.95 × 0.302564 × 1.5 × 0.001 = 4.303e-4 m = **0.430 mm**`
+對 ForgeSkin 的 `0.6 × 0.302564 × 0.005 × 0.95 = 8.623e-4 = **0.862 mm**` ⇒ **正好 2 倍**
+⇒ **B 線提的目標 `0.6×0.3026×0.005 = 0.91 mm` 對那九張按構造錯**（它是 ForgeSkin 的常數，還漏了 `(1-b)`）
+⇒ 照它去比會讀出一個**純單位的約 2 倍差，而被量到的殘差是 1.9**。
+
+### 兩個宣告預設（`KKUTSBindings.inl`，每個 KKUTS 變體都一樣）
+
+- **`_Outline_Sampler` 預設 `white`**（`:273`）⇒ 不綁就是 1、不收窄。
+  全樹**沒有任何一處寫它**（只有 `lib.rs:288` 的 extra-slot 名字清單）
+  ⇒ 它只能從卡片材質的 `m_TexEnvs` 被泛用回圈帶過來 —— **`_RampGx` 的同一個形狀**。
+- **`_Is_BakedNormal` 預設 0**（`:279`）⇒ 原始 `v1` 那一支是活的
+  ⇒ |n| 那個機制在我方滿權重作用（B 線 ④ 的同序不是空的），**而權重是 `1-_Is_BakedNormal`，要逐卡讀**。
+
+### 我對 264-108 那張表的四點審核（算術逐列核過）
+
+1. **r250 的規矩在承重的那張卡上發火**：`1/|n|` 用的是 p50，而統計量是自由選的；
+   c07 的分布 min 0／p10 0.0001 ⇒ 預測從 `1/p90 = 3.06` 到發散 ⇒ **它的殘差在 1.0～2.2 之間擺**。
+   其餘九張 |n|≈1、對統計量不敏感 ⇒ **殘差在那九張上的存在是穩健的**。
+2. **按家族對拆開**：c07／c08 兩側都是 main_skin，殘差 **1.488／1.507（差 1.3% 以內）**；
+   其餘散在 1.25～2.57。「中位數 1.9」把那個緊的對藏起來了。
+3. **去一留一（我自己算的）**：拿掉 c07，ρ ≈ **0.612**（Σd²=64, n=10）⇒ **同序不是一張卡造成的**；
+   **而那十張裡殘差的散布（2.06×）大於預測的散布（1.59×）⇒ 它不是一個共同的常數。**
+4. **第五處不同給出一個逐卡、可否證的預測，而它正好對上 2 的形狀**：
+   ForgeSkin 補償掉物件 scale、KKUTS 沒有 ⇒ **九張的殘差該跟著它們物件矩陣的 scale 走、
+   而 c07／c08 不該** ⇒ 一緊一散。參考那側 renderer 的 lossyScale 量到 (1,1,1)
+   ⇒ 它那邊等於世界空間；**我方餵進 `unity_ObjectToWorld` 的是什麼沒讀過**（免費的讀）。
+
+### 強度那一半：uniform 已經封閉 ⇒ 剩下的是貼圖那一欄
+
+描邊**像素**程式的 uniform（`GKKUTSOutlineUniforms`，`:4-23`）裡，帳上 18141 已比過且**相同**的有
+`_OutlineColor_Adjust`／`_Is_LightColor_Outline`／`_Is_OutlineTex`／`_Is_BlendBaseColor`／
+`_BaseColor`／`_Color2`／`_Color3`／`_Unlit_Intensity`；
+**而它不讀卡片的 `_LineColor`，讀的是全域 `_LineColorG`**
+⇒ **那條大小寫摺疊（alpha 0.251 對 0.125）按構造不在這一支上** —— 我上一輪想拿它解釋強度是錯的；
+而 `_LineColorG` 兩側都是 `(0.5,0.5,0.5,0)`，**而那是端點**（我方是算出來的 `(.5,.5,.5,1-_LineDepth)`，
+這座安裝 `lineDepth=1`）⇒ 照「一個比較通過時，問那個相同發生在哪一點」，它只釘住一個點。
+⇒ 剩下的是 **PS 的貼圖那一欄**（`_AlphaMask`／`_MainTex`／`_ColorMask`／`_OutlineTex`／
+`_Outline_Sampler`／`_BakedNormal`／`_DetailMask`）**＋ `unity_AmbientSky`**。
+
+**而 `_Outline_Sampler` 一個人同時解釋量到的三件**（量級約 2×、近乎共同、
+二元對部分覆蓋那個分布差：c07 我方 48% 全黑／0.1–0.95 只 2%，參考**一個全黑都沒有**／0.4–0.95 占 28%）
+—— 一個遮罩會**同時**讓寬度變窄並讓覆蓋處處變成部分的。
+**而 `_RampGx` 是同一個讀，而它上一次的答案是「兩側相同、我方忠實」** ⇒ 這是候選不是結論。
+
+### R46 送出的排序
+
+**0.（一行，能作廢那張表的九行）** ④ 的「我方」環在九張 KKUTS 卡上是**哪一個部件畫的**
+—— R28 那個謂詞 default off，而帳上量過「我方 KKUTS 身體根本沒有描邊外殼」
+⇒ 那一趟闸開著嗎？沒有 ⇒ 那九行量到的不是身體外殼。判別式 `ok.Mat list`（從消費者那側數）。
+1. 把那個積分拆成 **延伸 × 強度**（手上的資料、帶乘回去的對帳）——
+   強度那一半兩側**已經量到了**，所以不要先去讀寬度。
+2. `_Outline_Sampler` 三個讀（decomp 有沒有設定點／參考材質那一槽是不是 null／我方送出的槽）。
+3. 我方 `unity_ObjectToWorld` 的 scale 逐卡（第五處不同的那個預測）。
+4. `_Is_BakedNormal` 逐卡的值。
+5. c07 的 p10/p50/p90 三個預測；④ 的參考側檔名與尺名。
+
+**兩件立案（不排進這一輪）：**
+- **c12 的外殼叫 `SkelOutline_N` 不是 `SkinOutline_0`** ⇒ 一個鍵在實例名字上的臂在它身上按構造不作用。
+- **我方 KKUTS 描邊那一支對來源 blob 的逐指令比沒有做過**（264-48 比的是 forward blob 12）
+  ⇒ 「兩側同一支程式」對描邊那一支在 KKUTS 上**沒有讀過**，而 `.inl` 對實際載入的資產也差過 30 行。
+
+**AGENTS 新規矩（已落）**：一張閉包要寫明它封閉哪一支程式，**而「哪一支」是逐材質的，不是逐症狀的**
+—— 那個「哪一支」要去讀 recipe→程式的那張 switch，而那張 switch 可以不在宣告它們的那個檔案裡，
+於是一次只讀那個檔的掃描會報「這一族不存在」。
