@@ -1093,8 +1093,15 @@ public sealed class KKCardShot : BaseUnityPlugin {
                 foreach (Light l in Resources.FindObjectsOfTypeAll<Light>())
                     if (l != null && l.gameObject.scene.name != null && l.shadows != LightShadows.None) { shadowed.Add(new KeyValuePair<Light, LightShadows>(l, l.shadows)); l.shadows = LightShadows.None; }
                 float lwWas = Shader.GetGlobalFloat("_linewidthG");
-                foreach (string arm in new[] { "base", "lw0", "hide" }) {
+                // "nool": only the hidden renderers' own OUTLINE pass off (Material.SetShaderPassEnabled), every other
+                // part keeps its outline; _linewidthG is global and takes every part's outline with it (264-100).
+                foreach (string arm in new[] { "base", "lw0", "nool", "hide" }) {
                     Shader.SetGlobalFloat("_linewidthG", arm == "lw0" ? 0f : lwWas);
+                    // SetShaderPassEnabled goes by the LightMode tag and the OUTLINE pass has none, so it was a no-op (264-100);
+                    // a MaterialPropertyBlock with _linewidthG=0 on just those renderers overrides the global for them only.
+                    var passOff = new List<KeyValuePair<Renderer, MaterialPropertyBlock>>();
+                    if (arm == "nool") foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true))
+                        if (r.enabled && hideNames.Contains(r.name)) { var was = new MaterialPropertyBlock(); r.GetPropertyBlock(was); var mpb = new MaterialPropertyBlock(); r.GetPropertyBlock(mpb); mpb.SetFloat("_linewidthG", 0f); r.SetPropertyBlock(mpb); passOff.Add(new KeyValuePair<Renderer, MaterialPropertyBlock>(r, was)); }
                     var off = new List<Renderer>();
                     if (arm == "hide") foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) if (r.enabled && hideNames.Contains(r.name)) { r.enabled = false; off.Add(r); }
                     foreach (var v in views) {
@@ -1107,6 +1114,8 @@ public sealed class KKCardShot : BaseUnityPlugin {
                         File.WriteAllBytes(output + ".shot-torso.ns." + arm + ".png", capture.EncodeToPNG());
                     }
                     foreach (var r in off) r.enabled = true;
+                    foreach (var kv in passOff) kv.Key.SetPropertyBlock(kv.Value.isEmpty ? null : kv.Value);
+                    if (arm == "nool") w.WriteLine("nool_pass_off\t" + passOff.Count);
                 }
                 Shader.SetGlobalFloat("_linewidthG", lwWas);
                 foreach (var kv in shadowed) kv.Key.shadows = kv.Value;
