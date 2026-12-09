@@ -1177,6 +1177,16 @@ public sealed class KKCardShot : BaseUnityPlugin {
                         camera.Render();
                         RenderTexture.active = rt; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
                         File.WriteAllBytes(output + ".shot-torso.ns." + arm + ".png", capture.EncodeToPNG());
+                        // OK_KK_ALSO_SCALE=<n>: the same arm again at n x the 1x pixels in this same run and state
+                        // (264-124: the 1x and 4x references came from different runs).
+                        int also; if (int.TryParse(Environment.GetEnvironmentVariable("OK_KK_ALSO_SCALE"), out also) && also >= 1 && also <= 4) {
+                            int w2 = 1600 * also, h2 = 1000 * also;
+                            var rt2 = new RenderTexture(w2, h2, 24); camera.targetTexture = rt2; camera.Render();
+                            RenderTexture.active = rt2; var cap2 = new Texture2D(w2, h2, TextureFormat.RGB24, false);
+                            cap2.ReadPixels(new Rect(0, 0, w2, h2), 0, 0); cap2.Apply();
+                            File.WriteAllBytes(output + ".shot-torso.ns." + arm + ".x" + also + ".png", cap2.EncodeToPNG());
+                            camera.targetTexture = rt; RenderTexture.active = rt; UnityEngine.Object.Destroy(cap2); rt2.Release(); UnityEngine.Object.Destroy(rt2);
+                        }
                     }
                     foreach (var r in off) r.enabled = true;
                     // Read back what the arm put on each renderer before restoring, and after (the arm must not leak into the next card).

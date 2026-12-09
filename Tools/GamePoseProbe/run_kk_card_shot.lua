@@ -122,6 +122,7 @@ p:flag("--shadow-ab", { help = "also shoot head and torso with the character lig
   p:opt("--tex-props", { help = "with --tex-info: comma-separated texture properties for the tex lines instead of the fixed seven (e.g. a recipe's whole slot table)" })
   p:opt("--uniforms", { help = "with --tex-info: comma-separated uniform names; one line each with the material value (or the shader global, marked src=global), plus the material's keywords, the quality shadow setting and every light's shadows" })
   p:opt("--scale", { help = "1..4: every shot at that many times the pixels, same framing (KKCardShot OK_KK_SCALE, 264-118)" })
+  p:opt("--also-scale", { help = "1..4: in --hide-ab, each no-shadow arm also shot at that many times the 1x pixels in the same run (KKCardShot OK_KK_ALSO_SCALE, 264-124)" })
   p:opt("--hide-ab", { help = "comma-separated renderer names: shot-torso.hide.png with them disabled, plus each renderer's shader, pass count, OUTLINE enabled and keywords (264-98)" })
   p:opt("--global-ab", { help = "label:global=value[;..]: the torso view again with that shader global set (float, or x,y,z,w for a vector), shot-torso.<label>.png (264-96)" })
   p:opt("--mat-floats", { help = "comma-separated float properties: Card<i>.matfloats.tsv lists them for every material of the character (absent = the shader has no such property)" })
@@ -203,6 +204,7 @@ if a.sh then fs.setenv("OK_KK_SH", "1") end
   -- --hide-ab o_body_a: shot-torso.hide.png with those renderers off, plus renderer_pass lines (KKCardShot OK_KK_HIDE_AB).
   if a.hide_ab then fs.setenv("OK_KK_HIDE_AB", a.hide_ab) end
   if a.scale then fs.setenv("OK_KK_SCALE", a.scale) end
+  if a.also_scale then fs.setenv("OK_KK_ALSO_SCALE", a.also_scale) end
   -- Starting KK rewrites BepInEx/config (every cfg, every start) and may touch plugins: both are read by other lines'
   -- measurements of this install (2026-12-04, cfgs rewritten at 09:23 with no copy to compare). Snapshot both before,
   -- compare byte for byte after, and write the result into the run's folder.
