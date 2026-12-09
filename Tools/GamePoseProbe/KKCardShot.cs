@@ -1089,7 +1089,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     // a property the shader does not declare prints "absent", not 0.
                     if (m != null) {
                         var ins = new List<string>();
-                        foreach (string f in new[] { "_OutlineAdjust", "_Farthest_Distance", "_Nearest_Distance", "_Is_BakedNormal", "_Offset_Z", "_linewidthG" })
+                        foreach (string f in new[] { "_Cutoff", "_alpha_a", "_alpha_b", "_linetexon", "_OutlineAdjust", "_Farthest_Distance", "_Nearest_Distance", "_Is_BakedNormal", "_Offset_Z", "_linewidthG" })
                             ins.Add(f + "=" + (m.HasProperty(f) ? R(m.GetFloat(f)) : "absent"));
                         foreach (string t in new[] { "_Outline_Sampler", "_BakedNormal", "_OutlineTex" }) {
                             if (!m.HasProperty(t)) { ins.Add(t + "=absent"); continue; }
@@ -1099,6 +1099,27 @@ public sealed class KKCardShot : BaseUnityPlugin {
                         var gs = Shader.GetGlobalTexture("_Outline_Sampler");
                         ins.Add("global_Outline_Sampler=" + (gs == null ? "null" : gs.name));
                         w.WriteLine("outline_inputs\t" + r.name + "\tshader=" + m.shader.name + "\t" + string.Join("\t", ins.ToArray()));
+                        // 264-129: the alpha the outline PS tests against _Cutoff comes from these two textures through an
+                        // implicit-derivative Sample; per mip level, the alpha min/mean/share below 0.5 (a GPU copy per level
+                        // into a readable texture; a level that cannot be copied prints why).
+                        foreach (string t in new[] { "_MainTex", "_AlphaMask" }) {
+                            if (!m.HasProperty(t)) { w.WriteLine("alpha_mips\t" + r.name + "\t" + t + "\tabsent"); continue; }
+                            var tx = m.GetTexture(t) as Texture2D;
+                            if (tx == null) { w.WriteLine("alpha_mips\t" + r.name + "\t" + t + "\t" + (m.GetTexture(t) == null ? "null" : "not2D:" + m.GetTexture(t).GetType().Name)); continue; }
+                            var lv = new List<string>();
+                            for (int mip = 0; mip < tx.mipmapCount; ++mip) {
+                                int mw = Math.Max(1, tx.width >> mip), mh = Math.Max(1, tx.height >> mip);
+                                try {
+                                    var dst = new Texture2D(mw, mh, tx.format, false);
+                                    Graphics.CopyTexture(tx, 0, mip, dst, 0, 0);
+                                    var px = dst.GetPixels(); float mn = 1f, sum = 0f; int lo = 0;
+                                    foreach (var p in px) { if (p.a < mn) mn = p.a; sum += p.a; if (p.a < 0.5f) ++lo; }
+                                    lv.Add(mip + ":" + mw + "x" + mh + " min=" + R(mn) + " mean=" + R(sum / px.Length) + " lt.5=" + R((float)lo / px.Length));
+                                    UnityEngine.Object.Destroy(dst);
+                                } catch (Exception e) { lv.Add(mip + ":" + mw + "x" + mh + " fail=" + e.GetType().Name); }
+                            }
+                            w.WriteLine("alpha_mips\t" + r.name + "\t" + t + "\t" + tx.name + "\tfmt=" + tx.format + "\tmips=" + tx.mipmapCount + "\tfilter=" + tx.filterMode + "\taniso=" + tx.anisoLevel + "\tbias=" + R(tx.mipMapBias) + "\t" + string.Join(" | ", lv.ToArray()));
+                        }
                     }
                     // What else runs on the shot camera (image effects are components on its GameObject; command buffers
                     // ride on the camera itself) next to Camera.main's, which CopyFrom took its settings from (R51-1).
@@ -1160,13 +1181,16 @@ public sealed class KKCardShot : BaseUnityPlugin {
                 float lwWas = Shader.GetGlobalFloat("_linewidthG");
                 // "nool": only the hidden renderers' own OUTLINE pass off (Material.SetShaderPassEnabled), every other
                 // part keeps its outline; _linewidthG is global and takes every part's outline with it (264-100).
-                foreach (string arm in new[] { "base", "lw0", "nool", "hide" }) {
+                // 264-129: oa0 (_OutlineAdjust=0, only the outline cbuffer has it), lineoff (_linetexon=0, only the surface cbuffer),
+                // cut0 (_Cutoff=0, both): each as a MaterialPropertyBlock on the hidden renderers only, like nool.
+                var mpbArms = new Dictionary<string, KeyValuePair<string, float>> { { "nool", new KeyValuePair<string, float>("_linewidthG", 0f) }, { "oa0", new KeyValuePair<string, float>("_OutlineAdjust", 0f) }, { "lineoff", new KeyValuePair<string, float>("_linetexon", 0f) }, { "cut0", new KeyValuePair<string, float>("_Cutoff", 0f) } };
+                foreach (string arm in new[] { "base", "lw0", "nool", "oa0", "lineoff", "cut0", "hide" }) {
                     Shader.SetGlobalFloat("_linewidthG", arm == "lw0" ? 0f : lwWas);
                     // SetShaderPassEnabled goes by the LightMode tag and the OUTLINE pass has none, so it was a no-op (264-100);
                     // a MaterialPropertyBlock with _linewidthG=0 on just those renderers overrides the global for them only.
                     var passOff = new List<KeyValuePair<Renderer, MaterialPropertyBlock>>();
-                    if (arm == "nool") foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true))
-                        if (r.enabled && hideNames.Contains(r.name)) { var was = new MaterialPropertyBlock(); r.GetPropertyBlock(was); var mpb = new MaterialPropertyBlock(); r.GetPropertyBlock(mpb); mpb.SetFloat("_linewidthG", 0f); r.SetPropertyBlock(mpb); passOff.Add(new KeyValuePair<Renderer, MaterialPropertyBlock>(r, was)); }
+                    if (mpbArms.ContainsKey(arm)) foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true))
+                        if (r.enabled && hideNames.Contains(r.name)) { var was = new MaterialPropertyBlock(); r.GetPropertyBlock(was); var mpb = new MaterialPropertyBlock(); r.GetPropertyBlock(mpb); mpb.SetFloat(mpbArms[arm].Key, mpbArms[arm].Value); r.SetPropertyBlock(mpb); passOff.Add(new KeyValuePair<Renderer, MaterialPropertyBlock>(r, was)); }
                     var off = new List<Renderer>();
                     if (arm == "hide") foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) if (r.enabled && hideNames.Contains(r.name)) { r.enabled = false; off.Add(r); }
                     foreach (var v in views) {
@@ -1179,7 +1203,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
                         File.WriteAllBytes(output + ".shot-torso.ns." + arm + ".png", capture.EncodeToPNG());
                         // OK_KK_ALSO_SCALE=<n>: the same arm again at n x the 1x pixels in this same run and state
                         // (264-124: the 1x and 4x references came from different runs).
-                        int also; if (int.TryParse(Environment.GetEnvironmentVariable("OK_KK_ALSO_SCALE"), out also) && also >= 1 && also <= 4) {
+                        foreach (string alsoS in (Environment.GetEnvironmentVariable("OK_KK_ALSO_SCALE") ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)) { int also; if (!int.TryParse(alsoS, out also) || also < 1 || also > 4) { w.WriteLine("also_scale_bad\t" + alsoS); continue; }
                             int w2 = 1600 * also, h2 = 1000 * also;
                             var rt2 = new RenderTexture(w2, h2, 24); camera.targetTexture = rt2; camera.Render();
                             RenderTexture.active = rt2; var cap2 = new Texture2D(w2, h2, TextureFormat.RGB24, false);
@@ -1191,11 +1215,11 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     foreach (var r in off) r.enabled = true;
                     // Read back what the arm put on each renderer before restoring, and after (the arm must not leak into the next card).
                     var during = new List<string>();
-                    foreach (var kv in passOff) { var now = new MaterialPropertyBlock(); kv.Key.GetPropertyBlock(now); during.Add(R(now.GetFloat("_linewidthG"))); }
+                    foreach (var kv in passOff) { var now = new MaterialPropertyBlock(); kv.Key.GetPropertyBlock(now); during.Add(R(now.GetFloat(mpbArms[arm].Key))); }
                     foreach (var kv in passOff) kv.Key.SetPropertyBlock(kv.Value.isEmpty ? null : kv.Value);
                     var after = new List<string>();
-                    foreach (var kv in passOff) { var now = new MaterialPropertyBlock(); kv.Key.GetPropertyBlock(now); after.Add((now.isEmpty ? "empty" : R(now.GetFloat("_linewidthG")))); }
-                    if (arm == "nool") w.WriteLine("nool_pass_off\t" + passOff.Count + "\tduring=" + string.Join(",", during.ToArray()) + "\tafter=" + string.Join(",", after.ToArray()));
+                    foreach (var kv in passOff) { var now = new MaterialPropertyBlock(); kv.Key.GetPropertyBlock(now); after.Add((now.isEmpty ? "empty" : R(now.GetFloat(mpbArms[arm].Key)))); }
+                    if (mpbArms.ContainsKey(arm)) w.WriteLine(arm + "_mpb\t" + mpbArms[arm].Key + "=" + R(mpbArms[arm].Value) + "\t" + passOff.Count + "\tduring=" + string.Join(",", during.ToArray()) + "\tafter=" + string.Join(",", after.ToArray()));
                 }
                 Shader.SetGlobalFloat("_linewidthG", lwWas);
                 foreach (var kv in shadowed) kv.Key.shadows = kv.Value;
