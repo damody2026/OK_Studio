@@ -7106,8 +7106,12 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 				static const FString SkinShellLegacy = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_SKIN_SHELL_LEGACY"));
 				const bool bSkinKind = Part.ShaderKind == 5 || Part.ShaderKind == 7;
 				const bool bSourceOutlinePass = PassState.bKnown ? PassState.bOutline : !OKShaderHasNoOutlinePass(ShaderName.Get(Source, i));
-				// Off by default until the coordinator rules (264-101: on 9/12 cards the shell moves the edge's signed
-				// mean toward the reference but the per-pixel distance on the changed pixels grows, 43 -> 68); OK_SKIN_SHELL_SOURCE=1 turns it on.
+				// Off by default as a scheduling decision, not a revert (264-101, coordinator R38): the source says these bodies
+				// have a shell (12/12 reference bodies _OUTLINE_ON), but our shell is still wider and darker than the source's
+				// (264-100: equivalent black width 1.09/0.69 px vs 0.15/0.31), so turning it on now moves the 9 cards' changed
+				// pixels away from the reference (mean|x-ref| 43 -> 68). Turn it on once the shell's width/darkness is at the
+				// reference's scale; the registered direction is that those 9 cards then come CLOSER. If they do not, that fix
+				// is incomplete; it does not mean this gate is wrong. OK_SKIN_SHELL_SOURCE=1 turns it on.
 				static const bool bSkinShellSourceOn = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_SKIN_SHELL_SOURCE")) == TEXT("1");
 				const bool bSourceSkinShell = bSkinShellSourceOn && bBody && bSourceOutlinePass;
 				if (Lower.StartsWith(TEXT("o_body")))
