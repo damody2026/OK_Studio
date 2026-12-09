@@ -339,6 +339,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
 
     private static string R(float v) { return v.ToString("R", CultureInfo.InvariantCulture); }
     private static string V(Vector3 v) { return R(v.x) + "," + R(v.y) + "," + R(v.z); }
+    private static string V4(Vector4 v) { return R(v.x) + "," + R(v.y) + "," + R(v.z) + "," + R(v.w); }
 
     private static Transform FindDeep(Transform root, string name) {
         if (root.name == name) return root;
@@ -1055,6 +1056,43 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     }
                     w.WriteLine("shadow_ab\twas=" + was + "\tset=" + key.shadows);
                     key.shadows = was;
+                }
+            }
+            // OK_KK_GLOBAL_AB=<label>:<global>=<value>[;...]: the torso view again with one shader global float set
+            // (Shader.SetGlobalFloat), named shot-torso.<label>.png; the value is read back before the shot and the
+            // global put back after it (ERROR_LOG 264-96: is the reference's body outline drawn at all? _linewidthG is a
+            // global, the body material has no property of that name, 264-93).
+            string globalAb = Environment.GetEnvironmentVariable("OK_KK_GLOBAL_AB");
+            if (!string.IsNullOrEmpty(globalAb)) {
+                foreach (string item in globalAb.Split(';')) {
+                    int colon = item.IndexOf(':'), eq = item.IndexOf('=');
+                    if (colon <= 0 || eq <= colon + 1) { w.WriteLine("global_ab\tFAILED unparsed " + item); continue; }
+                    string label = item.Substring(0, colon), global = item.Substring(colon + 1, eq - colon - 1);
+                    // A value with commas is a vector (Shader.SetGlobalVector, x,y,z,w), otherwise a float.
+                    string[] parts = item.Substring(eq + 1).Split(',');
+                    var vals = new float[parts.Length];
+                    bool parsed = parts.Length == 1 || parts.Length == 4;
+                    for (int j = 0; parsed && j < parts.Length; ++j)
+                        parsed = float.TryParse(parts[j], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out vals[j]);
+                    if (!parsed) { w.WriteLine("global_ab\tFAILED unparsed " + item); continue; }
+                    bool vec = parts.Length == 4;
+                    Vector4 wasV = Shader.GetGlobalVector(global);
+                    float wasF = Shader.GetGlobalFloat(global);
+                    if (vec) Shader.SetGlobalVector(global, new Vector4(vals[0], vals[1], vals[2], vals[3])); else Shader.SetGlobalFloat(global, vals[0]);
+                    string was = vec ? V4(wasV) : R(wasF);
+                    string now = vec ? V4(Shader.GetGlobalVector(global)) : R(Shader.GetGlobalFloat(global));
+                    foreach (var v in views) {
+                        if ((string)v[0] != "torso") continue;
+                        Vector3 c = (Vector3)v[1]; float size = (float)v[2];
+                        camera.orthographicSize = size;
+                        camera.transform.position = c + new Vector3(0f, 0f, 3f); camera.transform.LookAt(c);
+                        camera.Render();
+                        RenderTexture.active = rt; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
+                        File.WriteAllBytes(output + ".shot-torso." + label + ".png", capture.EncodeToPNG());
+                    }
+                    if (vec) Shader.SetGlobalVector(global, wasV); else Shader.SetGlobalFloat(global, wasF);
+                    string restored = vec ? V4(Shader.GetGlobalVector(global)) : R(Shader.GetGlobalFloat(global));
+                    w.WriteLine("global_ab\t" + label + "\t" + global + "\twas=" + was + "\tset=" + now + "\trestored=" + restored + "\trt_aa=" + rt.antiAliasing);
                 }
             }
         }

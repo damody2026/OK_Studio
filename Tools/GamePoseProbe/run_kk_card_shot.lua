@@ -121,6 +121,7 @@ p:flag("--shadow-ab", { help = "also shoot head and torso with the character lig
   p:opt("--dump-props", { help = "with --tex-info: comma-separated texture properties dumped as PNG after the fixed ones, each with a dumpstats line (per-channel min/max/mean), e.g. _NormalMapDetail" })
   p:opt("--tex-props", { help = "with --tex-info: comma-separated texture properties for the tex lines instead of the fixed seven (e.g. a recipe's whole slot table)" })
   p:opt("--uniforms", { help = "with --tex-info: comma-separated uniform names; one line each with the material value (or the shader global, marked src=global), plus the material's keywords, the quality shadow setting and every light's shadows" })
+  p:opt("--global-ab", { help = "label:global=value[;..]: the torso view again with that shader global set (float, or x,y,z,w for a vector), shot-torso.<label>.png (264-96)" })
   p:opt("--mat-floats", { help = "comma-separated float properties: Card<i>.matfloats.tsv lists them for every material of the character (absent = the shader has no such property)" })
   p:opt("--yaw", { help = "comma-separated degrees: full-y<deg> and torso-y<deg> views with the camera turned about the vertical (the Studio light stays put)" })
   p:flag("--kks", { help = "with --maker: a KKS install's KoikatsuSunshine.exe and OpenKoikatsu.KKSCardShot.dll (build_kk.lua --kks)" })
@@ -195,6 +196,8 @@ if a.coord_swap then fs.setenv("OK_KK_COORD_SWAP", "1") end
 if a.sh then fs.setenv("OK_KK_SH", "1") end
   if a.maker then fs.setenv("OK_KK_MAKER", "1") end
   if a.mat_floats then fs.setenv("OK_KK_MAT_FLOATS", a.mat_floats) end
+  -- --global-ab lw0:_linewidthG=0;lw3:_linewidthG=0.9: shot-torso.<label>.png with one shader global set (KKCardShot OK_KK_GLOBAL_AB).
+  if a.global_ab then fs.setenv("OK_KK_GLOBAL_AB", a.global_ab) end
   -- Starting KK rewrites BepInEx/config (every cfg, every start) and may touch plugins: both are read by other lines'
   -- measurements of this install (2026-12-04, cfgs rewritten at 09:23 with no copy to compare). Snapshot both before,
   -- compare byte for byte after, and write the result into the run's folder.

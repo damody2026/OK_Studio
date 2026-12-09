@@ -21542,3 +21542,38 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 **限定**：ref−hs 没做 ±1 px 对位搜索，含几何对位误差；c06 的参考是 KKUTSitem（家族不符，另计）。
 
 **没做**：描边颜色的读回（两侧）；`_DetailMask_ST` 两侧并排；逐指令比对实际载入的描边程序与来源 blob；产品刀（两道闸）。
+
+## 264-96（2026-12-09，F 树，f-yvonne）：参考侧 main_skin 的描边颜色是黑色，而且「这一帧拿到的值等于读回值」量到了；剩下来的是**参考环在剪影内被 FORWARD 的 alpha 混合盖掉多少**——协调者 R32
+
+**探针加 `OK_KK_GLOBAL_AB`**（`KKCardShot.cs`，`run_kk_card_shot.lua --global-ab label:global=value[;...]`）：只设一个 shader 全域量（float 或 4 分量向量）再拍一次 torso，拍之前读回、拍完还原，`shots.tsv` 写 `was／set／restored／rt_aa`。KK 跑了两趟（KKOutlineAB1209、KKLineColor1209），config 3315 个档、plugins 510 个档都是 0 个不同；ini hash 没变。
+
+**全域量就是参考侧的宽度来源**：
+- c07 `lw0`（`_linewidthG=0`）改了 37674 个像素，`lw3`（0.9077）改了 65119 个；
+- c08 分别是 40570／56633；
+- `restored=0.3025641` ⇒ 参考环确实画了，`_linewidthG` 也确实控制它。
+- 基线和 KKShotCoord12 比：c08 0 个像素不同，c07 138 个 ⇒ 跨趟可以重现。
+
+**颜色（R32-(1)）**：
+- **程序相同**：KK `mm_base` 的 main_skin OUTLINE pass 有两个 DX11 像素变体（`SHADOWS_DEPTH`／`SHADOWS_CUBE`），两者的 DXBC sha256 都是 `fe9cc410…c9`，等于 `OutlinePrograms.inl` 的来源（stride 8 与 12 结果相同）。
+- **输出是黑色**：输出 `o0.rgb = r0.rgb × (_LightColor0.rgb×0.6+0.4)`（`OutlinePrograms.inl:1086-1087`）。在那之前，`_LineColorG.w` 的叠加（`:1079-1085`）在 w=0 时把 r0 乘以 0，条件也是假 ⇒ **输出正好是黑色**，`_MainTex`／overtex／`_ambientshadowG`／`_DetailMask.g` 全部被乘掉。
+- **我方读回**：c07／c08 的 `SkinOutline_0` 是 `_LightColor0=1,1,1,1`、`_LineColorG=0.5,0.5,0.5,0`。
+- **参考侧这一帧拿到的 `_LineColorG`**（这是正控）：臂 `lc0`（设成读回值 0.5,0.5,0.5,0）改了 **0** 个像素；臂 `lc5`（w=0.5）改了 **35958** 个，环的核心从比值中位数 0.54 变成 1.12 ⇒ 这一帧用的就是读回值，而且这条路有牙。
+⇒ **两侧的颜色按构造相同（黑）**。
+
+**pass 状态（参考 main_skin，passstate.lua）**：
+- OUTLINE：`One Zero`、ZWrite On、LEqual、Cull Front、Offset 0,0；
+- FORWARD：`One OneMinusSrcAlpha`（rtBlend0 dst=10）、Cull Off、ZWrite On、LEqual。
+⇒ 剪影内那一半的参考环，是身体 FORWARD 以 alpha 混合画在黑壳上面，透出来的量取决于身体输出的 alpha；我方身体是 `BLEND_Masked`（264-95）。**这一列没量**（身体 FORWARD 在环上的 alpha 两侧都没读回）。
+
+**暗度重做（R32-(2)，纯计算，`ringratio.lua`／`kkring.lua`／`kkbody.lua`，c08 为主）**：
+- **重做那一节的数作废**：在我方环的像素上比，参考的 out/in 是 0.974／1.058（扣掉环外一圈的局部差）或 0.936／0.904（参考自己 base÷lw0）。那是因为**两侧的环不在同一批像素上**（参考环在剪影边界 3 px 以内：内侧 2019 个、外侧 5288 个；我方环内侧 2852 个、外侧 3175 个；c06／c07 内侧那一圈的局部差是 −74／−107，判不了）。
+- **两侧各自在自己的环核心上比**（下降 >30，剪影 ±3 px 内）：
+
+| c08 | 像素数 | luma p10／p50／p90 | 比值 p10／p50／p90 |
+|---|---|---|---|
+| 我方 | 3477 | 0／33／128 | 0.00／**0.21**／0.73 |
+| 参考 | 1548 | 0／92／125 | 0.00／**0.54**／0.77 |
+
+⇒ 两侧都有纯黑像素（p10=0），**我方的中位数比参考暗 2.6 倍**。比值（不是差值）不受底下像素亮度影响，回应 R32 限制 1；但「参考在自己的环上」与「我方在自己的环上」是两个不同的像素族群，分母 n=1 张卡。
+
+**下一个候选**：剪影内，参考的身体 FORWARD 以 `One OneMinusSrcAlpha` 盖在黑壳上，我方用 Masked 盖。这一条要先读两侧身体在边缘的 alpha 输出，才能当成因。**没做**：那个读回；`_DetailMask_ST`（R32-(3) 已关）；产品刀。
