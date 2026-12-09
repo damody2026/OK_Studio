@@ -1058,6 +1058,35 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     key.shadows = was;
                 }
             }
+            // OK_KK_HIDE_AB=<renderer name>[,...]: the torso view again with those renderers disabled (shot-torso.hide.png),
+            // so a profile can be taken along the reference's own silhouette; and one line per enabled renderer with its
+            // material's shader, pass count, whether the OUTLINE pass is enabled and the keywords (264-98: is the outline
+            // pass drawn, read directly rather than inferred from a perturbation).
+            string hideAb = Environment.GetEnvironmentVariable("OK_KK_HIDE_AB");
+            if (!string.IsNullOrEmpty(hideAb)) {
+                var hideNames = new HashSet<string>(hideAb.Split(','));
+                foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) {
+                    if (!r.enabled || !r.gameObject.activeInHierarchy) continue;
+                    foreach (Material m in r.sharedMaterials) {
+                        if (m == null || m.shader == null) continue;
+                        w.WriteLine("renderer_pass\t" + r.name + "\t" + m.shader.name + "\tpassCount=" + m.passCount + "\toutline_enabled=" + m.GetShaderPassEnabled("OUTLINE") + "\tqueue=" + m.renderQueue + "\tkeywords=" + string.Join(" ", m.shaderKeywords));
+                    }
+                }
+                var hidden = new List<Renderer>();
+                foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true))
+                    if (r.enabled && hideNames.Contains(r.name)) { r.enabled = false; hidden.Add(r); }
+                foreach (var v in views) {
+                    if ((string)v[0] != "torso") continue;
+                    Vector3 c = (Vector3)v[1]; float size = (float)v[2];
+                    camera.orthographicSize = size;
+                    camera.transform.position = c + new Vector3(0f, 0f, 3f); camera.transform.LookAt(c);
+                    camera.Render();
+                    RenderTexture.active = rt; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
+                    File.WriteAllBytes(output + ".shot-torso.hide.png", capture.EncodeToPNG());
+                }
+                foreach (var r in hidden) r.enabled = true;
+                w.WriteLine("hide_ab\t" + hideAb + "\thidden=" + hidden.Count);
+            }
             // OK_KK_GLOBAL_AB=<label>:<global>=<value>[;...]: the torso view again with one shader global float set
             // (Shader.SetGlobalFloat), named shot-torso.<label>.png; the value is read back before the shot and the
             // global put back after it (ERROR_LOG 264-96: is the reference's body outline drawn at all? _linewidthG is a
