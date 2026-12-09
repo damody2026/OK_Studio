@@ -21782,3 +21782,23 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 **几何宽度候选（纯读，没量）**：参考的顶点程序（`GForgeSkinOutlineVertexProgram`）是 `宽度 = (dist×0.1+0.3) × _linewidthG(cb0[14].z) × 0.005 × (1−_DetailMask.b)`，按 `unity_WorldToObject` 各轴长度做物体缩放补偿，再沿 **`v1`（skinned 之后的法线）** 外推。我方在 Unity 世界空间、矩阵恒等地执行同一支程式，法线用我们送的 `OKNormal`。⇒ 两侧能不同的，是**法线的长度**（参考 skinned 法线带骨骼 scale、没有重新归一化的话，会是 ≠1 的长度）和**物体缩放**。
 
 **下一步（要一个 KK 窗口）**：在参考侧读 `o_body_a` 的 `rootBone.lossyScale`，以及 `BakeMesh` 之后法线长度的分布（p10／p50／p90）。我方读 `OKNormal` 的长度。登记：参考法线长度约 0.3～0.5 ⇒ 参考的环按构造比我方窄，那一刀就是归一化；≈1 ⇒ 这个候选死，回到距离与 `_DetailMask.b` 的执行时读回。
+
+## 264-106（2026-12-09，F 树，f-yvonne）：参考身体 skinned 之后的法线**长度远小于 1**（c07 p50 0.22、c08 p50 0.64）⇒ 参考的外扩按构造只有公式值的那个分数——「参考的环比较窄」的第一候选，量级对得上——协调者 R42
+
+**探针**：`--hide-ab` 对指定的 renderer 再印 `detailmask_st`（`_DetailMask` 的 scale／offset／wrap）、`renderer_scale`（renderer 的 lossyScale）、`root_bone`（rootBone 名称与 lossyScale），以及 `normal_len`：sharedMesh 与 `BakeMesh` 之后法线长度的 min／p10／p50／p90／max。KKNormLen1209（c07、c08）：config 备份 3315／现在 3315／0 个不同，plugins 510／0；ini hash 没变。
+
+**参考侧读数**（`o_body_a`）：
+
+| | `_DetailMask` ST／wrap | renderer lossy | rootBone lossy | sharedMesh 法线长度 p10／p50／p90 | BakeMesh 法线长度 min／p10／p50／p90／max |
+|---|---|---|---|---|---|
+| c07 | 1,1／0,0／Repeat | 1,1,1 | cf_j_hips 0.408 | 0.995／1.000／1.000 | 0／0.0001／**0.223**／0.327／0.664 |
+| c08 | 1,1／0,0／Repeat | 1,1,1 | cf_j_hips 0.600 | 0.996／1.000／1.000 | 0.302／0.415／**0.643**／1.020／1.294 |
+
+- **`_DetailMask_ST`**：参考是 1,1／0,0、Repeat；我方 `SkinOutline_0` 读回也是 `_DetailMask_ST = 1 1 0 0`（OlColor1209，264-96）⇒ **两侧相同，这一格关掉**。连同内容那一半（264-95），`(1−_DetailMask.b)` 整个关掉。
+- **按轴除法**：吃的是 renderer 的变换（`unity_WorldToObject`），参考 renderer 的 lossyScale 是 1,1,1 ⇒ 那个除法是恒等的，**不抵销任何东西**。
+- **法线长度**：sharedMesh 是单位长度（p50 1.000），BakeMesh 之后**有散布、远小于 1**（c07 p50 0.22、c08 p50 0.64）⇒ 这一读**有效**（登记的作废条件是「全部约 1.000」）。BakeMesh 是绘制时 `v1` 的代理：Unity 的蒙皮把骨骼 scale 带进法线而不重新归一化，绘制时的 `v1` 很可能也是这个长度（推，没有读到 GPU 的 `v1`）。
+- **我方**：外扩沿 `OKNormal` 走，那是 UE 打包后的切线基底，按构造是单位长度（**推，没有读回**）。
+
+⇒ **预测**：参考的外扩约为我方的 |v1| 倍 ⇒ 以全网格 p50 算，我方宽 1/0.22 ≈ **4.5 倍**（c07）、1/0.64 ≈ **1.6 倍**（c08）。量到的等效黑宽比是 **7×／2.2×**（264-100，含门槛那一半，量级只当方向）⇒ **方向与量级都对得上**，而且 c07（Q 版、hips 0.408）比 c08 大，这一点也对上。
+**限定**：全网格分布，环住在剪影那一圈，**没有按外扩的那几个顶点拆**（协调者 R42 补充③）；c07 有长度为 0 的法线（被缩成 0 的骨骼）。
+**判别臂**（只动我方）：让我方的外扩乘以 skinned 法线的长度（等于在蒙皮时不归一化外扩方向）。登记：c07／c08 的等效黑宽回到参考的量级 ⇒ 成立，这就是那一刀；不变 ⇒ 这个候选死。

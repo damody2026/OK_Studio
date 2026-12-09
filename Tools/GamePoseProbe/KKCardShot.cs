@@ -1072,6 +1072,29 @@ public sealed class KKCardShot : BaseUnityPlugin {
                         w.WriteLine("renderer_pass\t" + r.name + "\t" + m.shader.name + "\tpassCount=" + m.passCount + "\toutline_enabled=" + m.GetShaderPassEnabled("OUTLINE") + "\tqueue=" + m.renderQueue + "\tkeywords=" + string.Join(" ", m.shaderKeywords));
                     }
                 }
+                // 264-106: the outline width's per-vertex inputs on those renderers: _DetailMask's _ST, the root bone's and
+                // the renderer's lossy scale, and the normal lengths of the shared mesh and of a BakeMesh (a proxy for the
+                // skinned v1 the outline vertex program reads; BakeMesh may renormalise, so all ~1.000 says nothing).
+                foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) {
+                    if (!r.enabled || !hideNames.Contains(r.name)) continue;
+                    var m = r.sharedMaterial;
+                    if (m != null && m.HasProperty("_DetailMask"))
+                        w.WriteLine("detailmask_st\t" + r.name + "\tscale=" + R(m.GetTextureScale("_DetailMask").x) + "," + R(m.GetTextureScale("_DetailMask").y) + "\toffset=" + R(m.GetTextureOffset("_DetailMask").x) + "," + R(m.GetTextureOffset("_DetailMask").y) + "\twrap=" + (m.GetTexture("_DetailMask") == null ? "none" : m.GetTexture("_DetailMask").wrapMode.ToString()));
+                    w.WriteLine("renderer_scale\t" + r.name + "\tlossy=" + V(r.transform.lossyScale));
+                    var smr = r as SkinnedMeshRenderer;
+                    if (smr == null) continue;
+                    w.WriteLine("root_bone\t" + r.name + "\t" + (smr.rootBone == null ? "none" : smr.rootBone.name + "\tlossy=" + V(smr.rootBone.lossyScale)));
+                    foreach (string which in new[] { "shared", "baked" }) {
+                        Mesh mesh = smr.sharedMesh;
+                        if (which == "baked") { mesh = new Mesh(); smr.BakeMesh(mesh); }
+                        var ns = mesh.normals; var lens = new float[ns.Length];
+                        for (int j = 0; j < ns.Length; ++j) lens[j] = ns[j].magnitude;
+                        Array.Sort(lens);
+                        Func<float, string> q = p => lens.Length == 0 ? "-" : R(lens[Math.Min(lens.Length - 1, (int)(lens.Length * p))]);
+                        w.WriteLine("normal_len\t" + r.name + "\t" + which + "\tn=" + lens.Length + "\tmin=" + q(0f) + "\tp10=" + q(.1f) + "\tp50=" + q(.5f) + "\tp90=" + q(.9f) + "\tmax=" + q(.9999f));
+                        if (which == "baked") UnityEngine.Object.Destroy(mesh);
+                    }
+                }
                 var hidden = new List<Renderer>();
                 foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true))
                     if (r.enabled && hideNames.Contains(r.name)) { r.enabled = false; hidden.Add(r); }
