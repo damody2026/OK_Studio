@@ -1086,6 +1086,31 @@ public sealed class KKCardShot : BaseUnityPlugin {
                 }
                 foreach (var r in hidden) r.enabled = true;
                 w.WriteLine("hide_ab\t" + hideAb + "\thidden=" + hidden.Count);
+                // The same triplet with every light's shadows off (shot-torso.ns.base / .ns.lw0 / .ns.hide): hiding the
+                // body also removes the shadow it casts on the clothes, so "no outline vs no body" outlines the body plus
+                // its shadow (264-99). Lights and _linewidthG are put back.
+                var shadowed = new List<KeyValuePair<Light, LightShadows>>();
+                foreach (Light l in Resources.FindObjectsOfTypeAll<Light>())
+                    if (l != null && l.gameObject.scene.name != null && l.shadows != LightShadows.None) { shadowed.Add(new KeyValuePair<Light, LightShadows>(l, l.shadows)); l.shadows = LightShadows.None; }
+                float lwWas = Shader.GetGlobalFloat("_linewidthG");
+                foreach (string arm in new[] { "base", "lw0", "hide" }) {
+                    Shader.SetGlobalFloat("_linewidthG", arm == "lw0" ? 0f : lwWas);
+                    var off = new List<Renderer>();
+                    if (arm == "hide") foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) if (r.enabled && hideNames.Contains(r.name)) { r.enabled = false; off.Add(r); }
+                    foreach (var v in views) {
+                        if ((string)v[0] != "torso") continue;
+                        Vector3 c = (Vector3)v[1]; float size = (float)v[2];
+                        camera.orthographicSize = size;
+                        camera.transform.position = c + new Vector3(0f, 0f, 3f); camera.transform.LookAt(c);
+                        camera.Render();
+                        RenderTexture.active = rt; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
+                        File.WriteAllBytes(output + ".shot-torso.ns." + arm + ".png", capture.EncodeToPNG());
+                    }
+                    foreach (var r in off) r.enabled = true;
+                }
+                Shader.SetGlobalFloat("_linewidthG", lwWas);
+                foreach (var kv in shadowed) kv.Key.shadows = kv.Value;
+                w.WriteLine("hide_ab_noshadow\tlights_off=" + shadowed.Count + "\tlinewidth_restored=" + R(Shader.GetGlobalFloat("_linewidthG")));
             }
             // OK_KK_GLOBAL_AB=<label>:<global>=<value>[;...]: the torso view again with one shader global float set
             // (Shader.SetGlobalFloat), named shot-torso.<label>.png; the value is read back before the shot and the
