@@ -21844,3 +21844,14 @@ A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44a
 - (a) |n| 那一份对得上 c07／c08 多出来的部分；
 - (b) **扣掉 |n| 之后每一张都还剩 1.25～2.57 倍**（中位数约 1.9），KKUTS 九张也一样，而那几张的 |n|≈1。⇒ |n| **不是**唯一的成因，还有一个和 |n| 无关、全部卡都有的宽度因子，没有归因。候选（没量）：KKUTS 与 main_skin 两支程序各自的输入（KKUTS 有 `_OutlineAdjust`、`_Farthest_Distance`／`_Nearest_Distance`），或我方送的 dist／`_linewidthG` 在绘制时与读回值不同。
 **限定**：这个等效黑宽量的是积分出来的暗度；剪影内边带的那一份（264-104，+1 跨界像素）也算在里面。BakeMesh 仍然是 `v1` 的代理，排序只能间接支持「两者成正比」。c12 排除。
+
+## 264-109（2026-12-09，F 树，f-yvonne）：R28 闸在 264-108 那一趟是开的（KKUTS 九张走 `:7171`，c12 走 `:7105`）；从消费者那一侧读：KKUTS 卡的外壳是 `M_KKUTS_Outline`，参数等于宣告预设；**而它的 `_DetailMask` 被标成 sRGB**，ForgeSkin 那一支不是——协调者 R46
+
+**闸（建立处的 log，Our12AB 那一趟）**：c01～c05、c09～c11 每次开卡都印 `OK skin shell gate=7171 source-outline part=o_body_a`，c12 印 `gate=7105`。c06／c07／c08 不印，因为它们本来就是 skin 种类，不走这个谓词。
+**消费者那一侧**（OlMat1209，c01／c07／c09，`ok.Mat show SkinOutline_0`）：
+- **c01**（KKUTS）：`MID_M_KKUTS_Outline_*`，parent `M_KKUTS_Outline` ⇒ 跑的是 `GKKUTSOutlineVertexProgram`，**不是** ForgeSkin 那一支。参数：`_linewidthG 0.302564`、`_OutlineAdjust 1.5`、`_Farthest_Distance 100`、`_Nearest_Distance 0.5`、`_Is_BakedNormal 0`、`_Offset_Z 0`，`_Outline_Sampler`／`_BakedNormal`＝`T_white`，ST 都是 1,1,0,0。**`_DetailMask = Texture2D_40(512x512 sRGB)`**。
+- **c07**（ForgeSkin）：`MID_M_ForgeSkin_Outline_*`，`_linewidthG 0.302564`，**`_DetailMask = Texture2D_85(512x512)`，线性**。
+- 两张卡都列出**两个**叫 `SkinOutline_0` 的元件，各一个材质（`_0`／`_1`），没查是不是同一个 actor（不透明重叠在同一处不会加深，但会影响 hs 臂藏的是哪一个）。
+
+⇒ **一个新的候选，只在 KKUTS 那一支上**：`(1−_DetailMask.b)` 在 VS 里逐顶点取样，sRGB 标记会把 b 先解码（数值变小）⇒ `(1−b)` 变大 ⇒ 我方外扩变宽。例如原始 b＝0.5 ⇒ 线性 (1−b)＝0.5、sRGB 解码后 (1−b)≈0.79 ⇒ **1.57 倍**。参考那侧 bundle 遮罩是线性（264-95 的内容比较是在 ForgeSkin 那张上做的）。**没量**：身体剪影那一带 b 的实际值；c09 的读数没逐行列出。
+**参考侧那几个 KKUTS 输入**（`_OutlineAdjust`、`_Farthest`／`_Nearest`、`_Is_BakedNormal`、`_Outline_Sampler`）**还没读** ⇒ 「我方等于宣告预设」只是一半，两侧相同要等参考侧读到才成立。
