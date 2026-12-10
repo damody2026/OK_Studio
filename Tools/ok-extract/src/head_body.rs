@@ -421,6 +421,20 @@ pub(crate) fn resolve_head_detail_texture(
         eprintln!("ok-extract: head detail {ln} cat={cat} id={id} shader={}: the mod is not installed, so the \
             original has 99999999 here and its texture is null; we keep the prefab's own (not yet changed)",
             mesh.mat.as_ref().map_or("-", |m| m.shader.as_str()));
+        // `OK_HEAD_DETAIL_TAKEN_OFF=1`: the measuring arm, **default off** (nothing changes without it).
+        // It substitutes what the shader *declares*, which for this family is an OPAQUE WHITE texture
+        // (`deftex=white`, read above) -- the same thing Unity hands a null property. An earlier arm made it
+        // TRANSPARENT instead; that is a third behaviour, neither the original's nor ours, and it is the
+        // likely reason the part count moved on 8 of the 12 cards (a fully transparent texel is clipped by
+        // `_Cutoff`, so the whole part disappears). That reading is the product of a mis-set experiment, not
+        // a mystery; this arm is the one worth shooting. Same shape as the nose's explicit zero selection
+        // below, which already substitutes the declared default rather than keeping the prefab's texture.
+        if std::env::var("OK_HEAD_DETAIL_TAKEN_OFF").as_deref() == Ok("1") {
+            mesh.texture_png = crate::unity::solid_png([1.; 4], 8, 8);
+            eprintln!("ok-extract: head detail {ln} cat={cat} id={id}: arm on, substituted the shader's \
+                declared default (opaque white)");
+            return;
+        }
     }
     let Some(entry) = face_detail_entry_for_property(vanilla, mod_catalog, card, guid_index, cat, id, property) else {
         return;
