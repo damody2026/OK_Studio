@@ -22519,3 +22519,13 @@ c06 我方身体走哪一个配方（R75-一-③(c)）**没读**。
 **参考 ↔ session**（参考 `parts.tsv` enabled＋active，两侧同名加总）：**206 相同**（含每张卡的 `o_body_a`、`cf_O_face`、眼、眉、眼线、鼻线、牙、舌，`O_nosetama` 4×290 也相同）；**5 不同**：c07 `o_inner_a` 3434→3912、`o_bot_skirt01_a` 979→2591、`o_top_jacket06_a` 3914→5593，c08 `o_inner_a` 3434→3912、`o_top_jacket01_a` 3599→4842 ⇒ 就是 264-146 那几件，**session 交出的 `n_verts` 本身就多**，读卡器没改过（协调者已归 A 线）；只在参考：c08 `o_emblem_01_a`（264-145，A 线）。
 **session ↔ 画出（骨架那一节）**：非描边的骨架元件 147 个，`lod0_verts` 与同名 session part 的 `n_verts` **全部相同**，每个 `sections=1` ⇒ `OKBuildSkeletalMesh` 在这 11 张卡上**没有在接缝拆点**。
 ⇒ **(d) 的链**：参考 parts.tsv ↔ CLI OBJ（264-145 相同）↔ session `n_verts`（相同，除那 5 件衣服）↔ 画出的骨架 LOD0（147／147 相同）；程序化那一节由码保证（`BaseVertices` 一对一取 `n_verts`）。剩下的只有那 5 件衣服（A 线）与 c12（没量）。
+
+## 264-148（2026-12-11，F 树，f-yvonne）：那 5 件衣服的顶点数差 **是读卡器的布料细分**（`cloth_px::refine_mesh`）——两向都量到：CLI 强制开 `OK_CLOTH_PX_REFINE=1` 逐个重现读卡器的数，读卡器关掉 `OK_CLOTH_PX_REFINE=0` 逐个回到参考的数 ⇒ 不是 outfit 混淆、也不在 `entries.rs` ⇒ (d) 整条链除 c12 外结案——协调者 R83 续
+
+**先排除 outfit 混淆**（协调者提的候选）：三端各自的 outfit 都是 0 —— 参考 `KKShotCoord12/Card07.coord.tsv` `coordinateType 0`；CLI manifest `"outfit": 0`；读卡器 log `OK load3d card=.../c07.png ... outfit=0`。再用 CLI（`OK_OUTFIT=0..6`，KK 安装，全部 exit=0）把 c07／c08 每一套都转一次：c07 outfit 0／1 = `o_inner_a` 3434、`o_bot_skirt01_a` 979、`o_top_jacket06_a` 3914，outfit 2／4 `o_inner_a` 2489，其余套没有这几个 mesh；c08 outfit 0／1 = `o_inner_a` 3434、`o_top_jacket01_a` 3599 ⇒ **没有任何一套给出 3912／2591／5593／4842** ⇒ 不是 outfit 混淆。
+**成因**：`cloth_px.rs` 的 `refine_mesh`（`push.rs` 建 rig 之后呼叫）在「这台有 PhysX／FleX 布料 host（`host().is_some()`），或 `OK_CLOTH_PX_REFINE=1`」时，用 `cloth_refine::refine` 把会当布料模拟的区域（裙、袖）加三角形；`OK_CLOTH_PX_REFINE=0` 关掉。读卡器注册了 host（读卡器 UI 有「FleX 布料」那一栏，`OKGalleryWidget.cpp:2989` 注解「PhysX and FleX cut the cloth to different sizes as it loads (cloth_refine)」），CLI 没有 ⇒ 只有读卡器那一次开卡会细分。
+**两向量测**：
+- 正控（只动 CLI）：`OK_CLOTH_PX_REFINE=1` ⇒ c07 `o_inner_a` **3912**、`o_bot_skirt01_a` **2591**、`o_top_jacket06_a` **5593**；c08 `o_inner_a` **3912**、`o_top_jacket01_a` **4842** —— 与读卡器 264-147 的 5 笔**逐个相同**。
+- 负控（只动读卡器，SessVertsR0_1211，c07／c08，`--launch-env OK_CLOTH_PX_REFINE=0`，0 failed / 2 tried，slot 用完即还）：`ok.Debug.SessionVerts` ⇒ c07 979／3434／3914、c08 3434／3599 —— 与参考与 CLI **逐个相同**。
+⇒ 那 5 笔是**设计内的布料细分**（为物理布料加密网格），不是汇入缺陷，也不是 ok-extract 两条路径不一致；协调者先前的「`entries.rs` 穿着状态规则」与「ok-extract 内部两条路径」两个候选都死。它对忠实性的含义另算：画出来的布料比原作密，**轮廓在不模拟时应与原作重合**（新顶点是在原三角形内插的）—— 这一句是推，没量。
+⇒ **(d) 链**：参考 parts.tsv ＝ CLI OBJ ＝ session `n_verts`（细分关掉时；开着时差额全部由 `refine_mesh` 解释）＝ 画出的骨架 LOD0（147／147）。**只剩 c12 没量**（264-147，开卡时 GPU hang）。
