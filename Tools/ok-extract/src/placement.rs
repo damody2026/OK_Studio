@@ -867,3 +867,68 @@ pub(crate) fn attachment_chain_preserves_body_shear_and_prefers_live_head() {
         assert!(actual[0][3].abs()<99.,"unparented body copy of head socket must not win");
     }
 }
+
+#[cfg(test)]
+mod parent_tests {
+    /// **Does a body joint (`cf_j_*`) resolve as an accessory attach point at all?** (痛点 §8a(i):
+    /// "一个 `cf_j_*` 的名字在结构上有机会直接解析得到 -- **未量**，一张卡就能试出来".)
+    ///
+    /// `KK_MoreAccessoryParents` adds body joints to the original's fixed `a_n_*` list; our list
+    /// (`data/editor_accessory_parents.json`) has only the 54 `a_n_*`. But our resolution is by name against
+    /// the body and head skeletons (`attachment_transform_chain`), not against that list -- so the question is
+    /// whether the names are in the skeleton, and this prints the answer instead of guessing it.
+    #[test]
+    #[ignore = "diagnostic: which cf_j_* joints resolve as attach points (prints a table)"]
+    fn diag_body_joints_resolve_as_attach_points() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/CharacterCards/CrowdAPNG/C001.png");
+        let session = crate::oklib::open_test_card(&path, 0).unwrap();
+        let body = crate::skel_export::bind_body(&session).expect("body skeleton");
+        let head = session.head_rest.clone();
+        let joints: Vec<&String> = body.names.iter().filter(|n| n.starts_with("cf_j_")).collect();
+        eprintln!("JOINTS body_bones={} cf_j={} a_n={}", body.names.len(), joints.len(),
+            body.names.iter().filter(|n| n.starts_with("a_n_")).count());
+        // The ones KK_MoreAccessoryParents names first: the fingers, plus a few trunk joints to compare against.
+        let wanted = ["cf_j_index01_L", "cf_j_thumb01_L", "cf_j_little03_R", "cf_j_hand_L", "cf_j_head",
+            "cf_j_spine02", "cf_j_waist01", "cf_j_foot_L", "a_n_hair_pony", "cf_j_not_a_bone"];
+        let mut resolved = 0usize;
+        for name in wanted {
+            let world = super::bone_world(Some(&body), head.as_ref(), name);
+            let chain = super::attachment_transform_chain(Some(&body), head.as_ref(), name, &crate::pose::ident());
+            if world.is_some() { resolved += 1; }
+            eprintln!("JOINTS name={name} in_names={} world={} chain={}",
+                body.names.iter().any(|n| n == name), world.is_some(), chain.is_some());
+        }
+        eprintln!("JOINTS wanted={} resolved={}", wanted.len(), resolved);
+        assert!(body.names.len() > 100, "this card's body skeleton is too small to prove anything: {}", body.names.len());
+    }
+
+    /// **Every attach point the editor offers must actually resolve** -- and the list is now 91 entries, because
+    /// 痛点 §8a(i) added the 36 body joints KK_MoreAccessoryParents offers (15 finger joints x L/R, the two
+    /// buttock bones, two spine bones and the two toe bones; `InterfaceEntries.cs:57-83`, its own order).
+    ///
+    /// The measurement that made this safe to add is above: this card's body skeleton carries 604 bones, 163 of
+    /// them `cf_j_*`, and `bone_world` / `attachment_transform_chain` find them by name -- so the names were
+    /// already resolvable, what was missing was that the editor never offered them.
+    ///
+    /// A name nobody can resolve is the failure this gate exists for: the picker would offer it, the card would
+    /// keep it, and the part would hang at the character's origin with nothing said.
+    #[test]
+    fn every_offered_attach_point_resolves_on_a_real_card() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/CharacterCards/CrowdAPNG/C001.png");
+        let session = crate::oklib::open_test_card(&path, 0).unwrap();
+        let body = crate::skel_export::bind_body(&session).expect("body skeleton");
+        let head = session.head_rest.clone();
+        let parents: serde_json::Value = serde_json::from_str(include_str!("../data/editor_accessory_parents.json")).unwrap();
+        let rows = parents.as_array().unwrap();
+        let keys: Vec<&str> = rows.iter().filter_map(|r| r["key"].as_str()).filter(|k| !k.is_empty()).collect();
+        let joints = keys.iter().filter(|k| !k.starts_with("a_n_")).count();
+        let missing: Vec<&&str> = keys.iter().filter(|k| super::bone_world(Some(&body), head.as_ref(), k).is_none()).collect();
+        eprintln!("PARENTS offered={} body_joints={joints} unresolved={} missing={missing:?}", keys.len(), missing.len());
+        assert_eq!(keys.len(), 90, "the list is 90 attach points plus the material default");
+        assert_eq!(joints, 36, "36 of them are the body joints KK_MoreAccessoryParents offers");
+        assert!(missing.is_empty(), "the editor offers attach points this card cannot resolve: {missing:?}");
+        // Activity: a card whose skeleton answered nothing would also report "none missing".
+        assert!(super::bone_world(Some(&body), head.as_ref(), "cf_j_index01_L").is_some(), "the finger joints are the point of this gate");
+        assert!(super::bone_world(Some(&body), head.as_ref(), "cf_j_not_a_bone").is_none(), "a name nobody has must not resolve");
+    }
+}

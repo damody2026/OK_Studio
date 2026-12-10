@@ -3028,3 +3028,63 @@ rows=[("o_normal_a",384),("o_normal_a",358),("o_normal_a",384)]`
   （例如腰骨带但不该动的东西）**没有扫**。
 - **原作那支 PregnancyPlus 为什么会「时不时失效」仍然未读**（计画 §7 自己写的）：
   我们这边的原因是一条明写的规则，和插件之间的时序竞争不是同一回事。
+
+## §N　痛点 #8a(i) 落地（2026-12-11）：身体关节可以当饰品挂点了 —— 而那一问是量出来的
+
+计画 `Docs/PAIN_POINTS_PLAN_20261207.md` §8a 把这一步钉在一个未读的格子上：
+「一个 `cf_j_*` 的名字在结构上**有机会**直接解析得到 —— **未量**，一张卡就能试出来」。
+
+**先量**（`placement::parent_tests::diag_body_joints_resolve_as_attach_points`，`#[ignore]`，C001）：
+
+```
+JOINTS body_bones=604 cf_j=163 a_n=40
+JOINTS name=cf_j_index01_L in_names=true world=true chain=true
+JOINTS name=cf_j_thumb01_L in_names=true world=true chain=true
+JOINTS name=cf_j_little03_R in_names=true world=true chain=true
+JOINTS name=cf_j_hand_L    in_names=true world=true chain=true
+JOINTS name=cf_j_head / cf_j_spine02 / cf_j_waist01 / cf_j_foot_L  world=true chain=true
+JOINTS name=a_n_hair_pony  in_names=false world=true chain=true
+JOINTS name=cf_j_not_a_bone in_names=false world=false chain=false
+JOINTS wanted=10 resolved=9
+```
+
+⇒ **答案是「本来就解析得到」**：这张卡的身体骨架有 604 根骨、其中 **163 根 `cf_j_*`**，
+而 `bone_world`／`attachment_transform_chain` 是**按名字**找的（`placement.rs:443`），
+不是按那张 `a_n_*` 清单找的。缺的从来不是能力，是**编辑器没有把这些名字端出来**
+（文字框一直收得下，只有下拉没有）。注意 `a_n_hair_pony` 的 `in_names=false／world=true`：
+`a_n_*` 不在 `names` 里但在 `tfs` 里，两条路都要走才看得全 —— 这也是这个量测要印三栏的原因。
+
+**落刀**：`Tools/ok-extract/data/editor_accessory_parents.json` 从 **55 笔加到 91 笔**
+（`""` ＋ 54 个 `a_n_*` ＋ **36 个身体关节**）。那 36 个取的是
+`KK_MoreAccessoryParents/InterfaceEntries.cs:57-83` **它自己的两组、它自己的顺序**：
+15 个手指关节 × 左右（小指／无名指／中指／食指／拇指 的 根部／中节／指尖）、
+`cf_s_siri_L`／`_R`、`cf_s_spine01`、`cf_s_spine02`、`cf_j_toes_L`／`_R`。
+`reverse` 跟着补（34 个成对，两根脊椎骨没有左右）⇒ 既有那条对称守门的 36 对变成 **70 对**。
+
+**守门**：`placement::parent_tests::every_offered_attach_point_resolves_on_a_real_card`
+—— **编辑器端出来的每一个挂点，都要在一张真卡上解析得到**（90 个非空的键，0 个解析不到），
+外加两条活性断言（`cf_j_index01_L` 解析得到、`cf_j_not_a_bone` 解析不到）。
+它守的那个失效是：下拉里端出一个没人解析得到的名字 ⇒ 卡片照收、部件挂回原点、**画面上什么都没说**。
+
+**两条反面臂，各自跑过并读了输出**
+
+| 臂 | 改什么 | 它印出来的 |
+|---|---|---|
+| 1b | 把 `cf_j_index01_L` **换成**一个不存在的名字（笔数不变 ⇒ 考的是 `missing` 那一条） | `the editor offers attach points this card cannot resolve: ["cf_j_ghost_bone"]` |
+| 2 | 把新加的 36 个拿掉（刀没落的样子） | `the list is 90 attach points plus the material default, left: 54 right: 90` |
+
+**而第一次的臂 1 打偏了**：原本是「**多加**一个鬼名字」，而它先撞到的是笔数那一条断言
+（`left: 91 right: 90`）—— 那条臂测的是「有没有多一笔」，不是「端出来的名字解不解析得到」。
+改成**替换**（笔数不变）之后才打中。照「一条反面臂要打在它想守的那条断言上」。
+
+**这一刀没做什么**
+- **挂点解析不到时，执行期是静默退回的**：`session.rs:536-539` 在 `attachment_transform_chain`
+  回 `None` 时走 `set_placement_for_step(&placement)`，而那个 `placement` 是从父矩阵算的
+  ⇒ 画面上是「挂回角色原点」，没有一行字。编辑器那一侧有 `mark_unknown_parents`
+  （清单外的值标 `out_of_range`，已有守门），但**清单内、这张卡却没有的骨**（例如只有男角有的）
+  仍然是静默的。这一刀用「清单里不许有解析不到的名字」把前半挡住了，**后半没做**。
+- **画面上没有走过**：没有在读卡器或 Studio 里把一个饰品挂到手指上拍下来。
+  按 §8a 的守门设计，那一步要「转 30° ⇒ 位移 > N cm」，**没做**。
+- **只量了一张卡**（C001，女角）。男角骨架、以及换头 mod 的卡会不会少掉其中几根，**没扫**。
+- 8a 的 (ii)(iii)（挂到别的饰品的骨／衣服的骨）**仍然不行**，原因在计画里写过：
+  衣服与饰品的骨不在共用 rig 上。

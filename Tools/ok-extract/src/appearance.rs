@@ -1500,7 +1500,8 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
   let parents:J=serde_json::from_str(include_str!("../data/editor_accessory_parents.json")).unwrap();
   let rows=parents.as_array().unwrap();let rev=|k:&str|rows.iter().find(|r|r["key"]==k).and_then(|r|r["reverse"].as_str()).map(str::to_string);
   let pairs:Vec<_>=rows.iter().filter_map(|r|Some((r["key"].as_str()?.to_string(),r["reverse"].as_str()?.to_string()))).collect();
-  assert_eq!(pairs.len(),36);
+  // 36 before the body joints of 痛点 §8a(i) (34 of the 36 added names come in L/R pairs: the two spine bones do not).
+  assert_eq!(pairs.len(),70);
   for (k,r) in &pairs {assert_eq!(rev(r).as_deref(),Some(k.as_str()),"{k} -> {r}");}
   assert_eq!(rev("a_n_hair_pin").as_deref(),Some("a_n_hair_pin_R"));assert_eq!(rev("a_n_hair_pin_R").as_deref(),Some("a_n_hair_pin"));assert_eq!(rev("a_n_head"),None);
   // Swapping `_L`／`_R` in the string is not the mapping: it leaves the left hair pin (no `_L`) unchanged.
