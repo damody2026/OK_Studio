@@ -25872,3 +25872,31 @@ c06 我方身体走哪一个配方（R75-一-③(c)）**没读**。
 - 负控（只动读卡器，SessVertsR0_1211，c07／c08，`--launch-env OK_CLOTH_PX_REFINE=0`，0 failed / 2 tried，slot 用完即还）：`ok.Debug.SessionVerts` ⇒ c07 979／3434／3914、c08 3434／3599 —— 与参考与 CLI **逐个相同**。
 ⇒ 那 5 笔是**设计内的布料细分**（为物理布料加密网格），不是汇入缺陷，也不是 ok-extract 两条路径不一致；协调者先前的「`entries.rs` 穿着状态规则」与「ok-extract 内部两条路径」两个候选都死。它对忠实性的含义另算：画出来的布料比原作密，**轮廓在不模拟时应与原作重合**（新顶点是在原三角形内插的）—— 这一句是推，没量。
 ⇒ **(d) 链**：参考 parts.tsv ＝ CLI OBJ ＝ session `n_verts`（细分关掉时；开着时差额全部由 `refine_mesh` 解释）＝ 画出的骨架 LOD0（147／147）。**只剩 c12 没量**（264-147，开卡时 GPU hang）。**方法面的后果（协调者 R83 续，补进 264-148）**：读卡器注册 cloth host、CLI 不注册 ⇒ **凡是落在会被当布料模拟的区域（裙、袖）上的顶点级或三角级对照，两端不把 `refine_mesh` 钉住就不是读数**。12 张卡那整套逐部件对照（264-144～264-147）里，非布料部件不进 refine，所以那 206 笔相符不受影响；但**那 206 笔的「相符」只在 refine 关着时成立**，以后每一次这种对照都要写明 refine 的状态（`OK_CLOTH_PX_REFINE`、有没有 host）。上面那句「未模拟时轮廓应与原作重合」**维持推论**：新顶点插在原三角形内部只保证不超出原三角形，不保证曲面轮廓重合；要变读数得拍一张未模拟的同机位对照，现在不做。
+
+## 2026-12-11（五）　一个按内容自己挑编码的写档，和一个纯函数守不住的失效模式
+
+E2c-b 的面板在 Studio 里第一次真的换一件饰品，角色**整个不出现**，`studio_report`：
+
+```
+appearance ops not applied (pass 1 of 1, 1 op(s), 0 edit(s)): expected value at line 1 column 1
+```
+
+那是 serde_json 读到一份它看不懂的档。原因：**`FFileHelper::SaveStringToFile` 按内容自己挑编码** ——
+纯 ASCII 写 ANSI，带非 ASCII 就写 **UTF-16**。而这一笔 op 里有素材的日文名字（「大きなリボン」）
+⇒ 整份请求以 UTF-16 写出去，ok-extract 那边一个字都读不懂。
+修：`OKSceneActor.cpp` 与 `SOKStudioPanel.h` 三处写请求全部带
+`FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM`（读卡器那一侧本来就带，
+`OKGalleryAppearance.cpp` 的 `RunAppearanceRequest`）。
+
+**而这一笔真正要记的是它为什么躲过了那一整套守门**：E2c-b 落地时有三道纯函数守门与七条反面臂，
+**全绿**。它们守的是「op 的内容对不对」「切成几趟对不对」「併进去会不会弄坏别人的列」——
+**没有一道碰得到「这份请求是怎么写到磁碟上的」那一跳**。在这之前每一个外观请求刚好都是纯 ASCII，
+所以这条路上的编码从来没有被试过；第一笔带日文名字的请求就是第一次试。
+
+这和 2026-12-08 那笔「两道守门（纯函数 ＋ 源码扫描）按构造都碰不到输入的那一跳」是同一个洞：
+**跨进程的边界（写档、编码、路径、参数）不在纯函数守门的范围里，而它们失败时的样子
+和「这个功能没做」一模一样**。补法有两种，这次两种都做了：
+① 加一道数得出来的门（`AppearanceRequestsAreUtf8`：这两个档里每个 `SaveStringToFile` 都要带
+`ForceUTF8WithoutBOM`，反面臂拿掉一处 ⇒ FAIL，原文 `every write names the encoding (1 writes)
+to be 1, but it was 0`）；② **真的在画面上走一轮** —— 这个 bug 是走那一轮才出现的，
+而不是任何一道门先说的。

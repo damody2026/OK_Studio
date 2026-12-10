@@ -2449,7 +2449,7 @@ category 100..111 的 总数/其中原版：
 | 1 | 装 mod 要开关游戏 | D1 `c91485325`、D2 `76a575a21` | Rust 7 条（`a_held_handle_makes_the_rebuild_fail_and_say_so`、`reindex_finds_a_mod_installed_while_the_process_runs`、`the_rebuilt_rows_keep_the_walk_order`、`the_cli_route_and_the_in_process_route_share_one_body`、`the_refusal_budget_is_per_card_and_says_how_many_it_swallowed`…）＋ UE 3 条（`ModsReindexWords`／`ModsReindexRefusesBeforeItWorks`／`ModsReindexRefusesDuringACardOpen`） | **有**：§D.4a 四道守门、**五条反面臂逐条跑过并读了输出** |
 | 2 | ME 重置贴图不即时 | **未开工**（计画 `1e228cb80` 判「不做，只补一条守门钉住它」） | 无 | 无 |
 | 3 | ME 复制贴上是添加 | **未开工**（我们没有这个动作） | — | — |
-| 4 | 工作室控制饰品 | E1 `a0c481c64`；洩漏修 `8d7e5fd94` ＋ `53d903b4e` | UE 4 条（`AppearanceOpsIsPartOfTheState`／`ReachesEveryOpen`／`SurvivesTheScene`／`IsNamedAtEveryCopy`）＋ §E.4 那道几何平均门槛；Rust `wearing_the_same_outfit_twice_does_not_add_the_same_texture_twice` | **有**（含那条「在满足区内移动」要重做的顺序臂、洩漏的两条臂各守一个失效模式、E2a 的四道各自的臂）。**E2a 已做**（`3079a5ed5`／`a28c4a84f`，四列 ＋ 画面上走过四步）；**E2b 换件已落**（`accessory_change`，三道守门 ＋ 四条反面臂；画面上是 no-op）；**E2c-a 挑素材的 Rust 那一半已落**（`accessory_items`：按分类 ＋ 分页 48 ＋ 精简六栏，两道守门各守一半 ＋ **五条反面臂逐条跑过并读了输出**，量到的一页 10,452 bytes 对完整 `Item` 的 51,534，§L.1）；**E2c-b 面板那一半已落**（OK Studio 的挑素材：分类 ＋ 一页 48 ＋ 换上／脱下，`AppearanceOpGroups` 把换件与逐欄 edits 切成 ok-extract 收得下的几趟 —— 不切那个角色整个开不起来；三道守门 ＋ **七条反面臂逐条跑过并读了输出**，一页 11,203 bytes，**画面上没有走过**，§L.2）；**E3 是有文件的产品决定**（见下） |
+| 4 | 工作室控制饰品 | E1 `a0c481c64`；洩漏修 `8d7e5fd94` ＋ `53d903b4e` | UE 4 条（`AppearanceOpsIsPartOfTheState`／`ReachesEveryOpen`／`SurvivesTheScene`／`IsNamedAtEveryCopy`）＋ §E.4 那道几何平均门槛；Rust `wearing_the_same_outfit_twice_does_not_add_the_same_texture_twice` | **有**（含那条「在满足区内移动」要重做的顺序臂、洩漏的两条臂各守一个失效模式、E2a 的四道各自的臂）。**E2a 已做**（`3079a5ed5`／`a28c4a84f`，四列 ＋ 画面上走过四步）；**E2b 换件已落**（`accessory_change`，三道守门 ＋ 四条反面臂；画面上是 no-op）；**E2c-a 挑素材的 Rust 那一半已落**（`accessory_items`：按分类 ＋ 分页 48 ＋ 精简六栏，两道守门各守一半 ＋ **五条反面臂逐条跑过并读了输出**，量到的一页 10,452 bytes 对完整 `Item` 的 51,534，§L.1）；**E2c-b 面板那一半已落**（OK Studio 的挑素材：分类 ＋ 一页 48 ＋ 换上／脱下，`AppearanceOpGroups` 把换件与逐欄 edits 切成 ok-extract 收得下的几趟 —— 不切那个角色整个开不起来；三道守门 ＋ **七条反面臂逐条跑过并读了输出**，一页 11,203 bytes，**画面上没有走过**，§L.2）；**实机走过一轮**（§L.3：读栏位 7.61／4.28 秒、素材 1819 件 38 页、脱下成功；**修掉一个只有实机看得到的 bug** —— 请求档被写成 UTF-16；**换上卡片没带过的素材开不了卡**，那是 OK 卡 `okLt` 的边界，不是这一刀的洞）；**E3 是有文件的产品决定**（见下） |
 | 5 | 碰撞可视化 | B1 `b5cd25e4b`、按谓词命名 `24ea5ac39`、B2 `9aa0c0744`、`ecc0cc05c` | UE `ColliderOverlay`；Rust `collider_rows_match_the_authored_gizmo`、`collider_rows_draw_the_surface_the_solver_collides_against`、`collider_report_counts_follow_the_flags_that_path_actually_reads`、`collider_report_separates_unbound_colliders_from_a_card_without_any`、`m_bound_counts` | **有**（逐条 `EXIT=101` 读过输出） |
 | 6 | 舌头骨 | **不做（排除项，不是待办）** —— 判定与三栏在 §K.1，读数在 §K（`tests.rs::diag_tongue_mesh_bone_weights`：原版头的 `o_tang` 只挂一根骨 `cf_J_MouthCavity`、246/246 顶点权重 1.0 ⇒ 来源没有权重梯度，加链是从零造一个原作没有的东西）。**会翻掉它的那一格：head mod 的 `o_tang` 带不带链，未读** | — | — |
 | 7 | 怀孕＋饰品化衣服 | **未开工**（计画说是一支 `continue`） | — | — |
@@ -2869,3 +2869,63 @@ mtime，被还原的档案看起来比臂编出来的 `.obj` 还旧，UBT 整个
   而「挑了件 ＋ 调了位移」现在是两趟 ⇒ 按那个读数推是 0.6 秒，**那是推的，不是量的**。
 - **搜寻没有做**：一个分类 8052 件要翻 168 页。读卡器那一侧的挑选器有搜寻框，
   这里没有 —— `accessory_items` 也还不收一个 `search` 参数。
+
+### §L.3　E2c-b 实机：在 Studio 里真的挑一件换上去（2026-12-11，整合后的 `992115d8a` ＋ 本刀）
+
+§L.2 自己写的那一条「画面上没有走过」，这一轮走了：`studio_launch` → spawn `C001.png` →
+屬性 → 狀態 → 飾品的外觀編輯 → 讀取 → 讀素材 → 挑 → 換上／脫下 → 套用。三个结果，两个是新的。
+
+**① 面板那一条路通了，而且读数和预测的形状一致**
+
+| 这一步 | 画面上印的 |
+|---|---|
+| 讀可編輯欄位 | `1887 列／7.61 秒／有遊戲目錄`（第二次开同一张卡 `4.28 秒`） |
+| 讀素材（分类 髮飾） | `1819 件／第 1 頁／0.00 秒`，分页 `第 1／38 頁` |
+| 挑一件 | 素材下拉列出 `星のバレッタ（0）`…`大きなリボン（8）`…，选了之后那一列变成 `＊換上 大きなリボン` |
+| 套用 | `暫存 0 筆／換件 1` → 重建 |
+
+**`0.00 秒` 不是量错**：`1819` 正好是分类 121 的件数（§L 量过），所以它真的列出来了；
+会是 0.00 是因为**同一个行程里上一步的 `properties`（那 7.61 秒）已经把目录建好了**
+（`model_flags::annotate` 要目录）⇒ 面板第一次按「讀素材」时目录通常已经暖了，
+那条 busy 的担子落在**讀欄位**那一步，不在挑素材这一步。这是这一轮才知道的。
+
+**② 一个只有实机看得到的 bug，已修：请求档被写成 UTF-16**
+
+换上「大きなリボン」之后角色**整个不出现**，`studio_report` 说
+`appearance ops not applied (pass 1 of 1, 1 op(s), 0 edit(s)): expected value at line 1 column 1`。
+那是 serde_json 在读一份它看不懂的档：`FFileHelper::SaveStringToFile` **按内容自己挑编码**，
+而这一笔 op 带着日文名字 ⇒ 整份请求以 UTF-16 写出去。
+在这之前每一个外观请求刚好都是纯 ASCII，所以**三道纯函数守门、七条反面臂全绿**——
+这个失效模式按构造不在它们守的范围里（它在「写出去那一跳」上，和 2026-12-08 那笔
+「两道守门都碰不到输入的那一跳」是同一个洞）。修法是三处写请求都带 `ForceUTF8WithoutBOM`，
+并加第四道守门 `AppearanceRequestsAreUtf8`（数这两个档里每个 `SaveStringToFile` 都带它），
+反面臂：把 `OKSceneActor.cpp` 那一处的参数拿掉 ⇒ FAIL，原文
+`'…OKSceneActor.cpp: every write names the encoding (1 writes)' to be 1, but it was 0`。
+
+**③ 而「换上一件这张 OK 卡从来没带过的素材」开不了卡 —— 那不是这一刀的洞，是 OK 卡的边界**
+
+修好编码之后，同一笔换上回的是另一句：
+
+```
+the OK card has 1 unanswered question(s) its open needs
+(neither in its okLc/okLt nor shared resources of the base library):
+okLt override abdata/chara/ao_hair_00.unity3d
+```
+
+工作卡是 `raw_card` 的**一次 patch**（§E.1a 量过 0.30 秒，而整张重做要 16.2 秒并丢掉这台机器没有的
+zipmod），**patch 加不了资源**：卡内的 `okLc`／`okLt` 录的是转卡当时用到的那些答案，
+而新挑的那一件要一条这张卡没录、基础库也答不出的目录答案（AGENTS.md：`seal` 补不了 `okLt` 的缺口）。
+⇒ **目前这个面板的换件，对 OK 卡只在「卡片或基础库已经答得出那一件」时开得起来**；
+脱下与换成卡内已有的件不受影响。要让任意一件都能换，得让工作卡那一趟带着游戏目录开
+（那是另一刀，而且会把「开卡不读整棵 mods 树」那条规矩牵进来），或者接受整张重做的 16.2 秒。
+**这一条今天只验了一个方向**：一件卡片没带过的髮飾 ⇒ 失败。卡内已有的件换成彼此没有试。
+
+**④ 脱下这一槽：成功，画面上有变化**
+
+同一张卡、同一槽，`脫下這一槽` → `套用` ⇒ 角色重建完成、`studio_report` 的 `load` 是空的，
+而画面在头顶那一小块变了（`image_diff` 夹到人物那一段：最差 tile 在 `(792,120)`、`15.4`，
+`changed_px=211`，`mean=0.09`）—— 小而且**位置对**，因为那一槽放的是两只耳朵之间的小饰品。
+换上与脱下走的是同一个 op、同一条路，差别只在 `id` 是不是 `null`。
+
+**这一轮的 slot**：握了约 30 分钟，超过 20 分钟的上限（期间没有人排队，但规矩是规矩）。
+下一次把「实机走一轮」拆成两段，中间 release。
