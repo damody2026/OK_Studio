@@ -428,6 +428,8 @@ KK 的 CharaStudio 对角色饰品**只有显示／隐藏**：
 
 **1. 原作**
 原版的饰品挂点是一张固定的 `a_n_*` 清单（54 个）。
+**那个 54 从 2026-12-11 起是量过的，不是沿用的**：原作 `ChaReference.cs` 的 `enum RefObjKey` 共 138 个名字，其中 `a_n_*` **恰好 54**（`acc_parent_ext.rs` 逐字抄了那份名单，
+并有一条守门断言它 54 条、全 `a_n_*`、无重复）。
 `KK_MoreAccessoryParents`（`kk_decomp/plugins/KK_MoreAccessoryParents`）把**身体关节**补进那张清单
 （`KK_MoreAccessoryParents/InterfaceEntries.cs:58-74` 一带列了 `cf_j_thumb01_L` … `cf_j_little03_R` 等手指骨）。
 **它补的是身体骨，不是衣服骨或别的饰品的骨** —— 所以使用者要的那一步，连这支外挂也没到。

@@ -4019,3 +4019,30 @@ InterfaceData 没有、我们按原作的另一条路补的。所以这一刀是
   `cf_s_hand_*`、`cf_s_thigh01/02_*` —— 衣物／裙子／胸部链挂在一般骨上）。
   **点到那 15 颗不能静默没反应**：UI 要讲得出「这颗原作也不是用滑桿改的」。
 - **没有实机点过那 7 根滑桿**（守门验的是表与套用，不是画面上拖了有没有反应）。
+
+## §Z.2　`okAp` 的键缺了一栏：套号（2026-12-11，协调者在任何生产者之前抓到）
+
+**协调者问对了，而这正是先做存法要买的那个保险。** 量：
+
+卡片的 **`"Coordinate"` 是一个阵列、每套一份**（`card.rs:2729` 一带：`info.coordinate_count = arr.len()`，
+再 `arr.get(outfit)` → `parse_coordinate_bytes` → `apply_coordinate_slot(clothes, accessory, …)`），
+而 **`accessory.parts` 就在那份位元组里** ⇒ **饰品槽按套各自一份**。
+配上 #8b／#8c 量过的数字（C001 七套里 **outfit 0 有 31 个 MoreAccessories 槽、其余各 6 个**）
+⇒ **第 3 套的 slot 2 与第 0 套的 slot 2 是不同的饰品** ⇒ **只以 `slot` 为键会跨套歧义。**
+
+**加了一栏，键变成 `(outfit, slot)`**，`okAp` 的行格式变成
+`outfit<TAB>slot<TAB>target_slot<TAB>bone`，`nearest_original_parent(outfit, slot, …)`
+**只看同一套的条目**。
+
+**而 `target_slot` 不另外带套号，这是一个写进档头的前提**：挂点限定在**同一套之内** ——
+一个饰品只在它那一套里存在，挂到别套的饰品没有意义（原作连「挂到饰品骨」都没有，
+所以这是我们的设计决定，而同套是最保守也唯一讲得通的那个）。
+⇒ `nearest_original_parent` 的 `parents` 是**那一套**的 `parentKey` 阵列。
+
+**守门两条跟着改，并加了一条新的**：第 0 套看不见第 3 套的条目、第 3 套看得见自己的；
+套号真的走过一轮编解码（`outfit: 5` 原样回来），`x<TAB>…` 这种坏套号**报错**。
+**反面臂**：把 `find` 的 `e.outfit == outfit` 拿掉 ⇒
+`第 0 套看见了第 3 套的条目 —— 键少了套号  left: Some("a_n_head") right: None`。
+
+**代价确认**：格式**还没有任何生产者**（没有地方写或读 `okAp`）⇒ 这一改是零迁移成本。
+**几何那一半在键定下来之后才开始**（协调者的要求），而现在键定了。
