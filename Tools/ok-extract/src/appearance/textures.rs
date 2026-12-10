@@ -48,7 +48,7 @@ impl Row {
 pub(super) fn mget<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
     v.as_map()?.iter().find(|(key, _)| key.as_str() == Some(k)).map(|(_, v)| v)
 }
-fn mset(v: &mut Value, k: &str, val: Value) -> Result<(), String> {
+pub(super) fn mset(v: &mut Value, k: &str, val: Value) -> Result<(), String> {
     let Value::Map(m) = v else { return Err("贴图列格式错误".into()) };
     if let Some((_, slot)) = m.iter_mut().find(|(key, _)| key.as_str() == Some(k)) { *slot = val; }
     else { m.push((k.into(), val)); }

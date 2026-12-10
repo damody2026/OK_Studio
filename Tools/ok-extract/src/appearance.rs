@@ -662,6 +662,17 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
   let raw=textures::apply(&original,outfit,r["changes"].as_array().ok_or("缺少修改清单")?)?;
   return export_edited(root,&r,&raw,output);
  }
+ // 把一个材质的 ME 编辑整组贴到另一个材质上（痛点 #3）。身分是材质的 4 栏位，不是列号。
+ // 语意、以及「为什么非得是就地 upsert 而不是附加一列」写在 `material_ops.rs` 的 `paste` 上。
+ if text(&r,"action")?=="material_paste"{
+  let original=crate::gamefs::read(text(&r,"card")?).map_err(|e|e.to_string())?;let outfit=r["outfit"].as_u64().unwrap_or(0) as usize;
+  let cache=Path::new(text(&r,"cache")?);let metadata=original_metadata(root,cache,&original)?;
+  let mut blocks=blocks_from_card(&original)?;if let Some(metadata)=metadata{blocks.insert("KKEx".into(),metadata);}
+  let original=write_blocks(&original,blocks)?;
+  let output=Path::new(text(&r,"output")?);if output.ok_exists(){return Err("外觀輸出已存在".into());}
+  let raw=material_ops::apply(&original,outfit,&r)?;
+  return export_edited(root,&r,&raw,output);
+ }
  // KoiSkinOverlayX／KoiClothesOverlayX 的覆盖图：和 MaterialEditor 贴图同一个形状（读一支、写一支），身分是
  // （外挂, 服装号, 覆盖种类／物件名），不是列号。语意与体积见 `overlays.rs`。
  if matches!(text(&r,"action")?,"overlays"|"overlays_apply"){
