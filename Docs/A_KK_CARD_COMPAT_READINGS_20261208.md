@@ -2132,3 +2132,29 @@ bbox（x=332..692、y=6..178，1024²，每 2 px 取样 ⇒ n=15747），三轮�
 c01 c02 c10 上是 `(1,1,1,1)`**（其余五张 `(0.941,0.855,0.830)` 暖）⇒ 3/3 对上白族。
 下一刀最便宜的是**把那个巧合的分母撑大**：在更多卡上量「kage 的 authored `_Color` 是白」与
 「kage 被 ME 切成 KKUTS」这两件的共现率；共现 ⇒ 机制在那条路上，不共现 ⇒ 巧合，另找。
+
+## 2026-12-11（十四）`fb4063ac9`（折叠改 first-wins）之后，**分族原样成立**
+
+痛点线把 `card.rs` 四个折叠点从 last-wins 改成 first-wins（原作读取端取第一列）。
+那一刀会动摇我这一格的**分族依据**（kage 的 shader 是 KKUTS 还是 `toon_eyew_lod0`），
+因为同身分重复正是「shader 名字取错」的形状（它的实例：C092 原作 `KKUTS`／我们 `main_opaque`）。
+⇒ 用含那一刀的 exe（05:50:51，规矩三的那条检查）**只重量这一件**，其余旧读数不重取：
+
+| 卡 | 眼线相关的 ME 切换 | kage 实际 shader |
+|---|---|---|
+| c01 c02 c10 | kage → **`KKUTS`**，`registered=true` | **KKUTS**（与修前相同） |
+| c04 | **没有**眼线 ME 切换 | prefab `toon_eyew_lod0` |
+| c05 c11 | 只有 slot 0 → `Az/StandardAlphaAlt`，**`registered=false`**（被拒） | kage 仍是 prefab |
+| c07 c09 | **没有**眼线 ME 切换 | prefab（黑族吃 slot 0 的 `eyelineColor`） |
+| 其他 | c03 slot0→`KKUSS`、c06 kage→`Shader Forge/main_alpha`、c08 两槽皆被拒、c12 两槽→`KKUTSeyew` | — |
+
+⇒ **白／淡紫／黑三族的分界不是 last-wins 取错的产物。**
+
+### 规矩五：从权威来源正确读出的推论，也还是推论
+
+`fb4063ac9` 是**从反编译逐字读出碰撞规则**、据以推论「同身分重复按构造不可能」，**然后被真卡推翻**
+（CrowdAPNG 71577 列里同身分重复 304、真冲突 38；本机原作卡 378／69）。
+⇒ 这是「我们自己文档里的否定都只是断言」那条的第四个实例，而且来源是反编译、不是我们的注解。
+我这一格压着的两个同类推论：**「ME 换 shader 会重建材质」已被读数否掉**
+（`GetMaterials` 回 `renderer.materials`，与 `ChaControl` 同一批实例）；
+**「执行期代入等于宣告」仍未量**，而上一节正是用「量它的后果链」绕过它。
