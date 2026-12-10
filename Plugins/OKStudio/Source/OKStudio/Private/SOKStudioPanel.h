@@ -3783,7 +3783,7 @@ public:
 	/** 套用暫存的那幾列與那幾筆換件：一次寫進 `AppearanceOps`、一次 `Changed()`、一次重建。 */
 	void ApplyStagedAccessoryEdits(FOKSceneObject& X)
 	{
-		if (AccStaged.IsEmpty() && AccChangeStaged.IsEmpty()) return;
+		if (AccStaged.IsEmpty() && AccChangeStaged.IsEmpty() && AccMoveStaged.IsEmpty()) return;
 		FString Json = X.Character.AppearanceOps;
 		if (!AccChangeStaged.IsEmpty())
 		{

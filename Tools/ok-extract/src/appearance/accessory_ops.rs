@@ -322,7 +322,11 @@ mod tests {
         assert_eq!(moves(1, &[json!({"op": "accessory_transfer", "from": 2, "to": 5})]).unwrap(), vec![(1, 2, 5)]);
         assert_eq!(moves(1, &[json!({"op": "accessory_copy", "from_outfit": 0, "slots": [3, 4]})]).unwrap(), vec![(0, 3, 3), (0, 4, 4)]);
         assert!(moves(1, &[json!({"op": "accessory_transfer", "from": 2, "to": 2})]).is_err());
-        assert!(moves(1, &[json!({"op": "accessory_transfer", "from": 2, "to": 20})]).is_err(), "extra slots are refused");
+        // 痛点 §8c 之前這一行是 `is_err()`（「20 以上一律拒絕」）。現在額外飾品槽是收的，而**混著**才拒絕，
+        // 那道拒絕在 `apply` 裡（它要看卡片才知道哪些槽存在）⇒ 這裡只管語法：20 以上是合法的槽號。
+        assert_eq!(moves(1, &[json!({"op": "accessory_transfer", "from": 22, "to": 20})]).unwrap(), vec![(1, 22, 20)],
+            "an extra slot is a slot now (痛点 §8c)");
+        assert!(moves(1, &[json!({"op": "accessory_transfer", "from": 2, "to": 20 + 4096})]).is_err(), "and the syntactic bound still holds");
         assert!(moves(1, &[json!({"op": "accessory_copy", "from_outfit": 1, "slots": [0]})]).is_err());
         assert!(moves(1, &[json!({"op": "accessory_copy", "from_outfit": 0, "slots": []})]).is_err());
     }

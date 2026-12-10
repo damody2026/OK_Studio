@@ -353,6 +353,13 @@ bool FOKAppearanceOutfitCountTest::RunTest(const FString&)
 		OKCount(Stripped, TEXT("AccChangeStaged.Reset()")), OKCount(Stripped, TEXT("AccMoveStaged.Reset()")));
 	// 一槽只排一件事：排複製的那兩個按鈕都在 `bChangeHere` 的否定下面。
 	TestEqual(TEXT("a slot that already has a staged change is not offered a copy"), OKCount(Rows, TEXT("!bChangeHere")), 2);
+	// **這一條是畫面上抓到的**（2026-12-11，§Q 的實機那一趟）：三個暫存集，而「套用」的早退只問了兩個
+	// ⇒ 只排了複製時按套用**什麼都不會發生**，而那時這一檔的另外兩道門全是綠的（它們考的是純函數與
+	// 原始碼計數，不是那一條 return）。所以這裡數的是「早退問到幾個暫存集」。
+	const FString Apply = OKFunctionBody(Stripped, TEXT("void ApplyStagedAccessoryEdits(FOKSceneObject& X)"));
+	TestTrue(TEXT("the apply body is one function"), Apply.Len() > 400 && Apply.Len() < 3000);
+	TestEqual(TEXT("the early return asks about every staged set"), OKCount(Apply, TEXT(".IsEmpty()) return;")), 1);
+	TestEqual(TEXT("and the copy/transfer set is one of them"), OKCount(Apply, TEXT("AccMoveStaged.IsEmpty()")), 2);
 	UE_LOG(LogTemp, Display, TEXT("OK studio appearance outfits rows=%d resets=%d valid=1"),
 		Rows.Len(), OKCount(Stripped, TEXT("AccMoveStaged.Reset()")));
 	return true;
