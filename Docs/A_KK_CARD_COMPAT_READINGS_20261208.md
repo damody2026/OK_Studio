@@ -2339,3 +2339,33 @@ B＝kage 的 `_Cutoff` 与 stroke 相同 ⇒ 这条死。**结果是 B。**
 5. **而淡紫仍未解释完**：`toon_eyew_lod0` 宣告的是 `_MainTex deftex=white`（已量）⇒ 代入白 ⇒ `a=1` ⇒ 画得出来 ⇒ 暖环，与淡紫矛盾；
    而白族要的是 `_MainTex=1 且遮罩=1`（KKUTS 的代数）⇒ **两族要求的代入互相反向** ⇒ 「A = B」那个等号错在哪，仍没定。
 6. 一个单卡离群值记下来：**c07 的 slot 0 `_alphaTest=0`**（其余七张 0.5），而 c07 正是黑族。
+
+### 规矩七：**「我们没解析到那张贴图」≠「那个属性上没有绑贴图」**
+
+前者是我们这侧的结果，后者是游戏那侧的状态。把两者当同一件，推导会**凭空多出一个反例**
+（12-11：c07 c09 的 slot 0 在我们这侧落空，被当成「游戏那侧也是 null 却画得出来」，
+于是得出「落空代入不阻止绘制」—— 而游戏那侧 slot 0 始终有它自己的眼线 RT）。
+这与规矩「宣告 ≠ 执行期代入」是同一个混淆的另一面。
+
+## 2026-12-11（二十二）那句「空槽采样为 0／新材质吃新预设」的两半，**各自死在一个读数上**
+
+| 半 | 读数 | 结果 |
+|---|---|---|
+| 「ME 新造的材质吃 KKUTS 宣告的预设」⇒ 纯白 | KKUTS 宣告：`_MainTex deftex=white`、**`_ColorMask deftex=black`**、`_Color def=1,1,1,1`、`_BaseColor def=1,1,1,1`（`--oklib shader-prop … KKUTS`，覆盖率 `bundles=1`，就是那个 KKUTS zipmod）⇒ 代进 `KKUTSProgram.inl:403-412`：`rgb = 1 × ((1−1) + 0) × 1 = 0`，而 `o0.w = 1.0` 是常数（`:687`）⇒ **不透明的黑** | **死**（与量到的纯白矛盾） |
+| 「ME 换 shader 是从新 shader 造一个新材质」 | `MaterialAPI.cs:626`：`Material val = objectMaterials[i]; int renderQueue = val.renderQueue; val.shader = value.Shader;` —— 作用在**既有**材质上；该档里的 `new Material(` 只有 `:68`（**Projector** 专用）与 `Export.cs:149`（导出） | **死**（没有新材质） |
+
+⇒ 两半都不成立 ⇒ 「序列化材质的空贴图槽采样为 0、而新材质吃新预设」这句话**不能解释白族**。
+（它的淡紫那一半仍然只需要「空槽贡献为零」，但那是前提 A≠B 的一个未量取值，不是已量事实。）
+
+### 顺带：ME 的切换会**保留 render queue**
+
+`:628-633`：`value.RenderQueue` 没给而 `preserveRenderQueue` 成立时 `val.renderQueue = renderQueue`
+⇒ 被换成 KKUTS 的 kage **很可能仍是 2902** ⇒ 仍先画、stroke（2903）后画
+⇒ 与 B 线看到的「白环 ＋ 压在上面的深色细带」一致。
+
+### 白族现在缺的那个数字，讲得更紧了
+
+KKUTS 的代数要 **`_MainTex = 1` 且 `((_Color−1)+_ColorMask) = 1`**；
+已量：`_Color` 由游戏写成 `skinMainColor`（暖，而 ME 不写 `_Color`）、`_ColorMask` 宣告是**黑**、ME 不写它
+⇒ **没有任何已量来源给得出那个 1** ⇒ 白族的输入来源仍未定，而唯一还站着的候选是
+「kage 的 prefab authored `_Color` 恰好在 c01 c02 c10 是 `(1,1,1,1)`」这个 3/3 的巧合（分母还没撑大）。
