@@ -101,6 +101,44 @@ void ApplyAll(IConsoleVariable*)
 	}
 }
 
+// ok.Debug.SessionVerts: for each LIVE preview actor (valid, not being destroyed, not hidden), every part the session
+// delivered with its vertex count (`OK session part`), and every skeletal mesh component's LOD 0 vertex count as built
+// (`OK drawn skel`). Unlike ok.Debug.DumpPartObj it does not walk AKKPreviewActor::Parts (body and head are not in that
+// table) and it never picks a stale actor whose session is still open (ERROR_LOG 264-146).
+static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOKSessionVertsCommand(TEXT("ok.Debug.SessionVerts"),
+	TEXT("ok.Debug.SessionVerts: per live preview actor, each session part's n_verts and each skeletal component's LOD0 vertex count."),
+	FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
+	{
+		int32 Actors = 0, SessionParts = 0, Skel = 0;
+		for (TObjectIterator<AKKPreviewActor> It; It; ++It)
+		{
+			if (It->HasAnyFlags(RF_ClassDefaultObject) || (World && It->GetWorld() != World)) continue;
+			if (!IsValid(*It) || It->IsActorBeingDestroyed() || It->IsHidden() || !It->Session.IsOpen()) continue;
+			++Actors;
+			for (int32 Index = 0; Index < It->Session.PartCount(); ++Index)
+			{
+				OkMeshView View{};
+				if (!It->Session.PartAt(Index, View)) { Ar.Logf(TEXT("OK session part %d actor=%s unreadable"), Index, *It->GetName()); continue; }
+				Ar.Logf(TEXT("OK session part %d actor=%s name=%s role=%s n_verts=%d n_idx=%d skel_kind=%d render_visible=%d"), Index, *It->GetName(),
+					View.name ? UTF8_TO_TCHAR(View.name) : TEXT(""), View.role ? UTF8_TO_TCHAR(View.role) : TEXT(""), View.n_verts, View.n_idx, View.skel_kind, View.render_visible);
+				++SessionParts;
+			}
+			TInlineComponentArray<USkeletalMeshComponent*> Components(*It);
+			for (USkeletalMeshComponent* Component : Components)
+			{
+				const FString Name = PartName(Component);
+				const USkeletalMesh* Mesh = Component ? Component->GetSkeletalMeshAsset() : nullptr;
+				const FSkeletalMeshRenderData* Render = Mesh ? Mesh->GetResourceForRendering() : nullptr;
+				if (Name.IsEmpty() || !Render || Render->LODRenderData.IsEmpty()) continue;
+				const FSkeletalMeshLODRenderData& Lod = Render->LODRenderData[0];
+				Ar.Logf(TEXT("OK drawn skel actor=%s name=%s component=%s lod0_verts=%d sections=%d"), *It->GetName(), *Name, *Component->GetName(),
+					int32(Lod.GetNumVertices()), Lod.RenderSections.Num());
+				++Skel;
+			}
+		}
+		Ar.Logf(TEXT("OK session verts live_actors=%d session_parts=%d skel_components=%d"), Actors, SessionParts, Skel);
+	}));
+
 FAutoConsoleCommandWithWorldArgsAndOutputDevice DumpPartsCommand(TEXT("ok.Debug.DumpParts"),
 	TEXT("Lists every character part (OKPart= tag): its name, component, visibility, and each material slot with its blend mode. "
 		"Each preview actor first gets an `OK actor` line saying whether it is live (valid, not being destroyed, not hidden); "
