@@ -3088,3 +3088,71 @@ JOINTS wanted=10 resolved=9
 - **只量了一张卡**（C001，女角）。男角骨架、以及换头 mod 的卡会不会少掉其中几根，**没扫**。
 - 8a 的 (ii)(iii)（挂到别的饰品的骨／衣服的骨）**仍然不行**，原因在计画里写过：
   衣服与饰品的骨不在共用 rig 上。
+
+## §O　痛点 #8b 落地（2026-12-11）：可以新增服装槽了 —— 而「抄一套服装」不是抄那一个 blob
+
+计画 `Docs/PAIN_POINTS_PLAN_20261207.md` §8b 的读数是：**我们这边没有上限**
+（`card.rs:2730` 是 `info.coordinate_count = arr.len();`，读卡器用 `Selected.Outfits.Num()`）
+⇒ 少的是「新增一套」这个动作，不是格式上的限制。它同时点名一个陷阱：
+`coordinate` 是好几处的身分栏位的一部分，**插入／删除一套会让后面那几套的号码整个位移**。
+
+**先量分母**（`diag_rows_that_key_on_the_outfit_number`，`#[ignore]`，C001）：
+
+```
+COORD outfits=7
+COORD outfit=0 me_texture_rows=55 more_accessory_slots=31
+COORD outfit=1..6 me_texture_rows=27 more_accessory_slots=6
+```
+
+**落刀**：新模组 `Tools/ok-extract/src/appearance/coordinate_ops.rs`
+（`count`／`append`）＋新动作 `coordinate_add`（走 `properties_apply` 那条，`raw_card` 也能用，
+不需要遊戲目錄）。**只准末尾新增**：`from` 预设最后一套，复制它。
+删除**没做**，而那是刻意的——删一套要搬动所有以 coordinate 为键的列，是另一把刀。
+文件里写了那句必须写的话：**超过 7 套的卡原作读不了**（它的阵列是固定长度），所以这是我们自己的卡。
+
+**这一刀中途改过一次形状，是守门改的**：第一版只抄 `Coordinate` 那个 blob，
+守门把新那一套和它的来源一比就印出来：
+
+```
+the new outfit is not a copy of the one it was taken from
+left: ([2, 5, 0, 2, 0, 0, 14, 0, 30], 26, 9, 0)    ← 新的那一套
+                                      ↑   ↑        9 列 ME、0 个额外饰品槽
+right: (…同样的衣服, 26, 27, 6)                     ← 来源那一套
+```
+
+⇒ **MaterialEditor 的列与 MoreAccessories 的额外槽不在那个 blob 里**：
+前者在 KKEx 自己那一节、以 `CoordinateIndex` 为键，后者是每套一个 `<accessorySet type="N">`。
+抄漏了的那一套会穿着同样的衣服、但贴图是预设的、额外槽整个不见 —— 看起来就是 bug，而它是。
+所以补了 `copy_sidecars`：
+- ME：**不按名字清单走**，而是走那一节里**每一个** packed 清单，抄 `ObjectType∈{1,2}`
+  且 `CoordinateIndex==来源` 的列（名字清单会在外挂加新家族时过期；
+  「一个 map 同时有 `ObjectType` 与 `CoordinateIndex`」才是这些列真正的共同形状）。
+- MoreAccessories：`extra::clone_set` 用**文字**复制那些 `<accessory .../>` 节点（原样，连不认识的属性一起），
+  并且**拒绝**已经有 set 的 outfit（外挂只读第一个同 type 的 set，第二个会是静默的死槽）。
+
+**守门三道**
+1. `adding_an_outfit_appends_and_leaves_every_existing_outfit_alone`（C001）：
+   7→8 套；**既有每一套的四项读数逐项相同**（衣服 id、饰品数、ME 列的内容、worn 的额外槽），
+   除 `Coordinate` 与 `KKEx` 以外每个区块逐位元相同、`KKEx` 必须变大、
+   既有每一套的 blob 逐位元相同、新那一套对得上来源。印 `COORDADD outfits 7->8 source=… new=…`。
+2. `the_action_writes_a_card_with_one_more_outfit`：整个动作端到端，`raw_card`、`X:/NoGame`，
+   写出来的卡真的多一套。
+3. `cloning_an_outfits_extra_slots_copies_unknown_attributes_and_refuses_an_occupied_outfit`：
+   纯测试，`unknown="keep"` 要跟着过去、空槽也算、已占用的 outfit 要拒绝、没有 set 的来源抄 0 个。
+
+**三条反面臂，各自跑过并读了输出**
+
+| 臂 | 改什么 | 它印出来的 |
+|---|---|---|
+| A | `push` 换成 `insert(1, …)`（插在中间） | `outfit 1 changed: before ([0, 0, 2, 1, …], 26, 27, 2) after ([2, 5, 0, 2, …], 26, 27, 2)` |
+| B | `copy_sidecars` 直接回 `(0,0)`（第一版的样子） | `the new outfit has 9 MaterialEditor rows, the one it was copied from has 27` |
+| C | `clone_set` 不挡已占用的 outfit | `called Result::unwrap_err() on an Ok value: 2` |
+
+**这一刀没做什么**
+- **UI 没做**：服装那一页还没有「新增一套」的按钮，今天只有 Rust 这一侧的动作（计画 §8b 的落点是两边）。
+- **删除／插入没做**，上面写了原因。
+- **只量了一张卡**（C001，7 套）；1 套的卡、`Coordinate` 不是阵列的卡走的是**拒绝**那条
+  （「這張卡的服裝區塊不是陣列」），没有实卡验过那条。
+- **ME 以外、MoreAccessories 以外**还有没有别的外挂以 coordinate 为键，**没有扫**；
+  守门的四项读数只看得到这两家。
+- 画面上没有开过这张 8 套的卡。

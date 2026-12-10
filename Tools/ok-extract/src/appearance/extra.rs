@@ -10,6 +10,35 @@ pub(super) fn append(blocks:&mut BTreeMap<String,Vec<u8>>,outfit:usize)->Result<
  let mut s=s.to_string();if let Some(n)=set{if n.children().filter(|n|n.has_tag_name("accessory")).count()>=4096{return Err("額外飾品欄位超過安全上限".into())}let range=n.range();let raw=&s[range.clone()];if raw.trim_end().ends_with("/>"){let end=range.end-raw.len()+raw.rfind("/>").ok_or("服裝節點格式錯誤")?;s.replace_range(end..range.end,"><accessory type=\"120\" /></accessorySet>");}else{let pos=range.start+raw.rfind("</").ok_or("服裝節點格式錯誤")?;s.insert_str(pos,"<accessory type=\"120\" />");}}else{let root=doc.root_element();let range=root.range();let raw=&s[range.clone()];let node=format!("<accessorySet type=\"{outfit}\"><accessory type=\"120\" /></accessorySet>");if raw.trim_end().ends_with("/>"){let end=range.start+raw.rfind("/>").ok_or("額外飾品根節點格式錯誤")?;s.replace_range(end..range.end,&format!(">{node}</additionalAccessories>"));}else{let pos=range.start+raw.rfind("</").ok_or("額外飾品根節點格式錯誤")?;s.insert_str(pos,&node);}}
  *value=s.into();blocks.insert("KKEx".into(),encode(&v)?);Ok(())
 }
+/// Copy one outfit's extra slots to another outfit number (for `coordinate_ops::append`): a new
+/// `<accessorySet type="dst">` holding the source set's `<accessory .../>` nodes **verbatim**, so every attribute --
+/// including ones this build does not know -- comes along. Returns how many slots were copied.
+///
+/// `dst` must not have a set yet (appending a new outfit is the only caller): if it does, this refuses rather than
+/// merging two sets, because MoreAccessories reads the first match and the second would be silently dead.
+pub(super) fn clone_set(kkex:&mut Value,src:usize,dst:usize)->Result<usize,String>{
+ let Some(value)=xml(kkex) else{return Ok(0)};
+ let Some(s)=value.as_str() else{return Ok(0)};
+ let doc=roxmltree::Document::parse(s).map_err(|e|e.to_string())?;
+ let set=|n:usize,doc:&roxmltree::Document|doc.descendants().find(|d|d.has_tag_name("accessorySet")&&d.attribute("type").and_then(|v|v.parse::<usize>().ok())==Some(n)).map(|d|d.range());
+ if set(dst,&doc).is_some(){return Err(format!("服裝 {dst} 已經有額外飾品資料"))}
+ let Some(range)=set(src,&doc) else{return Ok(0)};
+ let source=&s[range.clone()];
+ let inner=match (source.find('>'),source.rfind("</")) {
+  (Some(open),Some(close)) if close>open => source[open+1..close].to_string(),
+  _=>String::new(), // `<accessorySet type="N" />`: an outfit with no extra slots
+ };
+ let count=roxmltree::Document::parse(&format!("<r>{inner}</r>")).map_err(|e|e.to_string())?
+  .root_element().children().filter(|n|n.has_tag_name("accessory")).count();
+ if count==0 {return Ok(0)}
+ let node=format!("<accessorySet type=\"{dst}\">{inner}</accessorySet>");
+ let root=doc.root_element().range();let raw=&s[root.clone()];
+ let mut s=s.to_string();
+ if raw.trim_end().ends_with("/>"){let end=root.start+raw.rfind("/>").ok_or("額外飾品根節點格式錯誤")?;s.replace_range(end..root.end,&format!(">{node}</additionalAccessories>"));}
+ else{let pos=root.start+raw.rfind("</").ok_or("額外飾品根節點格式錯誤")?;s.insert_str(pos,&node);}
+ *xml(kkex).ok_or("無法寫回額外飾品資料")?=s.into();
+ Ok(count)
+}
 pub(super) fn targets_for(blocks:&BTreeMap<String,Vec<u8>>,outfit:usize)->Result<Vec<Target>,String>{
  let mut out=targets();let Some(b)=blocks.get("KKEx")else{return Ok(out)};let mut v=decode(b)?;let Some(s)=xml(&mut v).and_then(|v|v.as_str())else{return Ok(out)};
  let doc=roxmltree::Document::parse(s).map_err(|e|e.to_string())?;let count=doc.descendants().filter(|n|n.has_tag_name("accessorySet")&&n.attribute("type").and_then(|v|v.parse::<usize>().ok())==Some(outfit)).flat_map(|n|n.children().filter(|n|n.has_tag_name("accessory"))).count();
@@ -48,6 +77,18 @@ pub(super) fn set(bytes:&[u8],slot:usize,outfit:usize,values:&[(String,String)])
 pub(super) fn count(blocks:&BTreeMap<String,Vec<u8>>,outfit:usize)->Result<usize,String>{Ok(targets_for(blocks,outfit)?.iter().filter(|t|t.section=="accessory_extra").count()/10)}
 #[cfg(test)]mod tests{use super::*;
  #[test]fn new_extra_slots_preserve_order_and_other_outfits(){let mut b=BTreeMap::new();append(&mut b,0).unwrap();append(&mut b,1).unwrap();append(&mut b,0).unwrap();assert_eq!(targets_for(&b,0).unwrap().len(),targets().len()+20);assert_eq!(targets_for(&b,1).unwrap().len(),targets().len()+10);assert_eq!(targets_for(&b,2).unwrap().len(),targets().len());}
+ /// `clone_set` copies the nodes verbatim, and refuses an outfit that already has a set -- MoreAccessories reads the
+ /// first `accessorySet` of a type, so a second one would be silently dead slots.
+ #[test]fn cloning_an_outfits_extra_slots_copies_unknown_attributes_and_refuses_an_occupied_outfit(){
+  let fixture="<additionalAccessories><accessorySet type=\"0\"><accessory type=\"122\" id=\"7\" unknown=\"keep\" /><accessory type=\"120\" /></accessorySet></additionalAccessories>";
+  let mut v=Value::Map(vec![("moreAccessories".into(),Value::Array(vec![1.into(),Value::Map(vec![("additionalAccessories".into(),fixture.into())])]))]);
+  assert_eq!(clone_set(&mut v,0,3).unwrap(),2,"both slots of outfit 0, the empty one included");
+  let text=xml(&mut v).unwrap().as_str().unwrap().to_string();
+  assert!(text.contains("<accessorySet type=\"3\"><accessory type=\"122\" id=\"7\" unknown=\"keep\" /><accessory type=\"120\" /></accessorySet>"),"{text}");
+  assert!(text.contains("<accessorySet type=\"0\">"),"the source set is gone: {text}");
+  assert_eq!(clone_set(&mut v,0,3).unwrap_err(),"服裝 3 已經有額外飾品資料");
+  assert_eq!(clone_set(&mut v,9,4).unwrap(),0,"an outfit with no set copies nothing");
+ }
  #[test]fn extra_slot_selection_keeps_outfits_unknown_fields_and_stable_indices(){
  let fixture="<additionalAccessories><accessorySet type=\"0\"><accessory type=\"120\" unknown=\"keep\" /></accessorySet><accessorySet type=\"1\"><accessory type=\"120\" /></accessorySet></additionalAccessories>";
  let raw=encode(&Value::Map(vec![("moreAccessories".into(),Value::Array(vec![1.into(),Value::Map(vec![("additionalAccessories".into(),fixture.into())])]))])).unwrap();let blocks=BTreeMap::from([("KKEx".into(),raw.clone())]);let all=targets_for(&blocks,0).unwrap();assert_eq!(all.len(),targets().len()+10);let t=all.iter().find(|t|t.key=="accessory20_122").unwrap();let item=Item{key:"fixture".into(),guid:"test.mod".into(),source:"test.zipmod".into(),entry:crate::list::ListEntry{category_no:122,id:123,parent:"a_n_headtop".into(),..Default::default()}};let changed=patch(&raw,t,Some(&item),0).unwrap();let mut v=decode(&changed).unwrap();let text=xml(&mut v).unwrap().as_str().unwrap();assert!(text.contains("unknown=\"keep\""));assert!(text.contains("addMove02x=\"1\""));assert!(text.contains("type=\"122\""));assert!(text.contains("id=\"123\""));assert!(text.contains("parentKey=\"a_n_headtop\""));assert!(text.contains("<accessorySet type=\"1\"><accessory type=\"120\" /></accessorySet>"));assert_eq!(targets_for(&BTreeMap::from([("KKEx".into(),changed)]),0).unwrap().len(),all.len());

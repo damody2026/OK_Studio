@@ -11,6 +11,7 @@ mod extra;
 mod eye_overlay;
 mod ops;
 mod accessory_ops;
+mod coordinate_ops;
 mod textures;
 mod overlays;
 mod model_flags;
@@ -672,7 +673,7 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
   let raw=overlays::apply(&original,outfit,r["changes"].as_array().ok_or("缺少修改清单")?)?;
   return export_edited(root,&r,&raw,output);
  }
- if matches!(text(&r,"action")?,"properties"|"properties_apply"|"accessory_slot_add"){
+ if matches!(text(&r,"action")?,"properties"|"properties_apply"|"accessory_slot_add"|"coordinate_add"){
   let original=crate::gamefs::read(text(&r,"card")?).map_err(|e|e.to_string())?;let outfit=r["outfit"].as_u64().unwrap_or(0) as usize;
   let cache=Path::new(text(&r,"cache")?);let metadata=original_metadata(root,cache,&original)?;let mut blocks=blocks_from_card(&original)?;if let Some(metadata)=metadata{blocks.insert("KKEx".into(),metadata);}
   if text(&r,"action")?=="accessory_slot_add"{extra::append(&mut blocks,outfit)?;}
@@ -691,6 +692,12 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
   // button, copying one eye to the other) expanded into the fields it writes, then patched in ONE call -- so the
   // card never holds a half-applied action and the open happens once. `edits` is still the plain per-field list.
   let raw=if text(&r,"action")?=="accessory_slot_add"{original}
+   // Adding a wardrobe slot (appearance/coordinate_ops.rs): one more entry at the END of the `Coordinate` array,
+   // copied from `from` (default: the last outfit). Append only -- the outfit number is the key MaterialEditor's
+   // texture rows and MoreAccessories' extra slots are kept under, so inserting would renumber them. It is not in
+   // the snapshot-reuse list above on purpose: the new outfit needs its own entries in the portable pack, so this
+   // takes the ordinary conversion rather than reusing the old card's snapshot.
+   else if text(&r,"action")?=="coordinate_add"{coordinate_ops::append(&original,r["from"].as_u64().map(|n|n as usize))?}
    // Picking another accessory for a slot (appearance/accessory_ops.rs `CHANGE`): the op carries the five things
    // `patch` needs, so this runs above the `catalog(root,cache)?` below and asks for no game folder. Alone in the
    // list, like the copy/transfer windows, because each one rewrites a whole slot.
