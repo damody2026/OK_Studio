@@ -1634,3 +1634,32 @@ r10.xyz = r0.xyz   * r10.xyz               // r0 = _MainTex 的取样（:20）
 下一步是**我方在一张 KKUTS-kage 上送出的 `_Color`／`_BaseColor`／`_ColorMask` 三个值**
 （前两个现成，遮罩那一张要看送没送）——那是这三张「原作纯白」唯一还没读的入口。
 而 c04 c05 c11 的淡紫**照协调者的交代不动**（两版都错、来源不明，去拟合它是往错模型上拟合）。
+
+### 五、那一类的分母：**49 笔切换 → 38 笔真的换成了 → 9 笔目标不宣告 `_Color`（＋2 笔未量）→ 而只有 1～2 笔真的属于这一类**
+
+协调者把形状写成一句与部位无关的话：**游戏往属性 X 写颜色；mod 把那个材质切成一个不宣告 X 的
+shader ⇒ 那一写是 no-op，生效的是新 shader 自己宣告的预设。**分母两半我手上都有
+（`apply_me_shader` 的切换行 ＋ `shader-prop` 的宣告），交集量出来：
+
+| 目标 shader | 宣告 `_Color`？ | 笔数（registered=true） | 落在哪 |
+|---|---|---:|---|
+| KKUTS | **yes**（而且 `KKUTSProgram.inl:403-412` 真的采样它） | 22 | body／head |
+| KKUTSeyew | yes | 2 | head |
+| KKUTSitem | yes | 3 | body／head |
+| **KKUTSeye** | **no**（40 笔 color 类宣告里没有它） | 4 | c12 `cf_m_hitomi_00` |
+| **xukmi/MainAlphaPlus** | **no**（6 笔） | 4 | c07 `cf_m_sirome_00` |
+| **Shader Forge/main_alpha** | **no**（2 笔，而且只扫了 3 个 bundle ⇒ 信心较低） | 1 | c06 `cf_m_eyeline_kage` |
+| KKUSS | **未量** —— `shader-prop … kkuss` 回 `bundles=0`（过滤没匹配到，**仪器没装上**） | 2 | c03 `cf_m_eyeline_00_up`、c12 `cf_m_shoes_baseball` |
+
+**而「目标不宣告 `_Color`」还不等于这一类**：这一类要求**游戏往那个部位写的就是 `_Color`**。
+`ChangeSetting{Eyeline,Eyebrow}Color` 那一族是 `_Color`；而**眼珠与眼白的颜色是经 RT 写进贴图的**
+（`CreateEyeTexture`／`CreateEyeWhiteTexture`），不走 `_Color` ⇒ **KKUTSeye 的 4 笔与
+MainAlphaPlus 的 4 笔按构造不在这一类里**（它们少的是别的东西，不是这一写）。
+⇒ 这个族群里真正属于这一类的是 **c06 的 `cf_m_eyeline_kage`（1 笔，Forge/main_alpha）**
+与 **c03 的 `cf_m_eyeline_00_up`（1 笔，KKUSS，宣告未量）** ⇒ **1～2 笔 / 38**。
+
+⇒ **所以这不是一类大洞，而刀的范围也不该落在「是不是 KKUTS」上**：
+KKUTS 是这 38 笔里最大的一族（22 笔）而它**宣告且采样 `_Color`** ⇒ c01 c02 c10 的纯白
+**不是 no-op 造成的**，那三张的成因仍然开着，唯一还没读的入口是
+我方在 KKUTS-kage 上送出的 `_BaseColor` 与 `_ColorMask`（见上一节的算式）。
+而 c06 那 1 笔要真的确认，还缺「Forge/main_alpha 的完整属性表」（本次只扫了 3 个 bundle）。
