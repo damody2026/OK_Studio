@@ -397,6 +397,22 @@ pub(crate) fn resolve_head_detail_texture(
     }
     // ChaListDefine.CategoryNo values from ChaListDefine.cs.
     let Some((cat,id,keys,tint))=head_detail_source_spec(card,&ln) else {return;};
+    // **Which colour we actually give which slot**, unconditional. `rendEyelineUp` carries two materials on one
+    // id: slot 0 is `EyelineUpTex * eyelineColor` (the stroke) and slot 1 is `EyelineShadowTex * skinMainColor`
+    // (the kage; `ChaControl.cs:4046/4073`, `Docs/ERROR_LOG.md` E-196). A reading of the *picture* cannot tell
+    // "we drew the wrong slot" from "we drew the right slot in the wrong colour", and those two have different
+    // fixes -- so the pairing is printed from this side: the key names the slot, `tint=` is the colour this part
+    // actually gets, and the card's own two colours stand beside it so both ends are comparable without a shoot.
+    // `me_color=` is the mirror on our side of "did the card's MaterialEditor override this material's
+    // `_Color`": `None` means the card carries no override for it, so a difference in the picture cannot be
+    // blamed on one. Read through `material_editor::me_material_color`, the same lookup the face's overcolours
+    // use, so this is not a second spelling of the key.
+    let me_color = crate::material_editor::me_material_color(Some(&card.me_color), 0, "head", None, mesh, "color");
+    crate::profile::line(format!("ok-extract: head detail slot part={ln} cat={cat} id={id} keys={keys:?} \
+        material={} tint={tint:?} me_color={me_color:?} card.eyelineColor={:?} card.skinMainColor={:?} \
+        card.eyeshadowColor={:?}",
+        mesh.mat.as_ref().map_or("-", |m| m.name.as_str()), card.eyeline_color, card.skin_color,
+        card.eyeshadow_color));
     let pupil_property=if ln.contains("_r") {"ChaFileFace.Pupil2"}else{"ChaFileFace.Pupil1"};
     let property = (cat==408).then_some(pupil_property);
     // **Said, not acted on yet.** The id field itself is settled: the original puts 99999999 there and
