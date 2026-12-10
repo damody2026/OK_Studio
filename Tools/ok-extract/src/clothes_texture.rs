@@ -493,7 +493,9 @@ pub(crate) fn convert_runtime_normal_map_sampled(png: Vec<u8>,source_srgb:bool) 
 pub(crate) fn convert_runtime_normal_map_rows(png: Vec<u8>,source_srgb:bool,flip_rows:bool) -> Vec<u8> {let _spot=crate::profile::spot("convert_runtime_normal_map_rows");
     if crate::texture_bake::skip_transforms_for_measurement() { return png; }   // OK_NOTRANSFORM: wrong output, an upper bound
     // Same source and switches, same output: outfit switches and shared base normals reuse it (~0.1 s per map).
-    png_transform_cache::transform("runtime_normal_v1",&png,&[source_srgb as u8,flip_rows as u8,normal_x_from_red() as u8,normal_raw() as u8],||Some(convert_runtime_normal_map_rows_uncached(png.clone(),source_srgb,flip_rows))).unwrap_or(png)
+    let out = png_transform_cache::transform("runtime_normal_v1",&png,&[source_srgb as u8,flip_rows as u8,normal_x_from_red() as u8,normal_raw() as u8],||Some(convert_runtime_normal_map_rows_uncached(png.clone(),source_srgb,flip_rows))).unwrap_or(png);
+    tag_provenance(&out, if source_srgb { "values:rows(srgb-source)" } else { "values:rows(raw-source)" });
+    out
 }
 /// An opaque source keeps its red as the x the DXT5nm sampling reads from alpha (2026-11-28, deliberately brighter than
 /// the game). MaterialEditor's normal_convert passes alpha on, so an opaque RGB normal map there gives x = +1: every
@@ -645,7 +647,107 @@ pub(crate) fn set_runtime_texture(map: &mut std::collections::BTreeMap<String, [
     map.insert(key.to_owned(), v);
 }
 
+/// `OK_TEXSEEN=1` (264-91, the R22 predicate scan): what each normal converter's output **means**, keyed by the
+/// output bytes' FNV. "values" = the bytes are the numbers the shader must read (a linear slot reads them back);
+/// "encoded" = gamma-encoded values (an sRGB slot decodes them back). The suffix names the source path the
+/// converter was called for. Registered only under the switch; untagged bytes print `prov=untagged`, never a guess.
+static PROVENANCE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u64, std::collections::BTreeSet<&'static str>>>> =
+    std::sync::OnceLock::new();
+fn texseen_on() -> bool { crate::profile::var("OK_TEXSEEN").is_ok() }
+fn bytes_fnv(p: &[u8]) -> u64 { p.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x1000_0000_01b3)) }
+pub(crate) fn tag_provenance(out: &[u8], label: &'static str) {
+    if !texseen_on() { return; }
+    PROVENANCE.get_or_init(Default::default).lock().unwrap().entry(bytes_fnv(out)).or_default().insert(label);
+}
+fn provenance_of(b: &[u8]) -> String {
+    PROVENANCE.get().and_then(|m| m.lock().unwrap().get(&bytes_fnv(b)).map(|s| s.iter().copied().collect::<Vec<_>>().join("+")))
+        .unwrap_or_else(|| "untagged".to_owned())
+}
+
+/// The R22 scan, one line per (part, slot): the bytes UE will be handed for that property, the sRGB flag it will
+/// sample them with, and for normal slots the y the shader reads on the flat region. Mirrors
+/// `KKRuntimeMaterial.cpp` CaptureRuntimeMaterials: the first `Add` of a property wins (`_RampG`, then every
+/// `shader_textures` entry with `Linear=false`, then the dedicated fields with their own `Linear`), and a sampler
+/// record, when present, overrides the call site's flag (`S.SRGB=Raw.srgb!=0`).
+fn dump_texseen(parts: &[crate::session::SessionPart]) {
+    let decode = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+    let (mut slots, mut normals, mut p1, mut p2, mut untagged_normals) = (0usize, 0usize, 0usize, 0usize, 0usize);
+    for (i, p) in parts.iter().enumerate() {
+        // The body material's final values, one line each, so two cards can be diffed by value (R22-③ pure reads).
+        if p.role == "body" {
+            if let Some(m) = p.source_material.as_ref() {
+                let mut f: Vec<_> = m.floats.iter().collect(); f.sort_by(|a, b| a.0.cmp(b.0));
+                for (k, v) in f { crate::profile::line(format!("OKSEEN-VAL {i} {} shader={} float {k}={v:.6}", p.name, m.shader)); }
+                let mut c: Vec<_> = m.colors.iter().collect(); c.sort_by(|a, b| a.0.cmp(b.0));
+                for (k, v) in c { crate::profile::line(format!("OKSEEN-VAL {i} {} shader={} color {k}=({:.5},{:.5},{:.5},{:.5})", p.name, m.shader, v[0], v[1], v[2], v[3])); }
+            }
+        }
+        // (property, bytes, call-site srgb default, where from), in UE's Add order.
+        type Slot<'a> = (String, &'a Vec<u8>, bool, &'static str);
+        fn push<'a>(k: &str, b: Option<&'a Vec<u8>>, srgb: bool, from: &'static str, order: &mut Vec<Slot<'a>>) {
+            if let Some(b) = b { if !b.is_empty() && !order.iter().any(|(n, ..)| n == k) { order.push((k.to_owned(), b, srgb, from)); } }
+        }
+        let mut order: Vec<Slot> = Vec::new();
+        // `_RampG` (session-level, `Linear=true`, Add'ed first) is not a part field and is not listed.
+        for (k, b) in &p.shader_textures { push(k, Some(b), true, "shader_textures", &mut order); }
+        for (k, b, srgb) in [("_MainTex", &p.png, true), ("_AlphaMask", &p.alpha_mask, false), ("_HairGloss", &p.hair_gloss, false),
+            ("_DetailMask", &p.detail_mask, false), ("_LineMask", &p.line_mask, false), ("_NormalMap", &p.normal_map, false),
+            ("_NormalMask", &p.normal_mask, false), ("_overtex1", &p.overtex_png, true), ("_overtex2", &p.overtex2_png, true),
+            ("_NormalDetail", &p.normal_detail, false)] {
+            push(k, b.as_ref(), srgb, "field", &mut order);
+        }
+        for (k, b, default_srgb, from) in order {
+            slots += 1;
+            // `OK_TEXSEEN_DIR=<dir>`: the bytes UE is handed for this slot, one file per (part, slot) -- the side of a
+            // two-side texture comparison that is ours (2026-12-09, R23-4).
+            if let Ok(dir) = crate::profile::var("OK_TEXSEEN_DIR") {
+                let safe = |s: &str| s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '-' }).collect::<String>();
+                let path = std::path::Path::new(&dir).join(format!("p{i:02}_{}_{}.png", safe(&p.name), safe(k.trim_start_matches('_'))));
+                if let Err(e) = std::fs::write(&path, b) { crate::profile::line(format!("OKSEEN-DUMP-FAILED {} {e}", path.display())); }
+            }
+            let rec = p.runtime_textures.get(&k);
+            let srgb = rec.map_or(default_srgb, |v| v[3] != 0);
+            let flag_from = if rec.is_some() { "record" } else if from == "field" { "default:field" } else { "default:shader_textures" };
+            let prov = provenance_of(b);
+            let is_normal = (k.contains("Normal") || k.contains("Bump")) && !k.contains("Mask") && !k.ends_with("Scale");
+            if !is_normal {
+                crate::profile::line(format!("OKSEEN {i} role={} name={} {k} from={from} srgb={} flag_from={flag_from} prov={prov} kind=other",
+                    p.role, p.name, srgb as u8));
+                continue;
+            }
+            normals += 1;
+            if prov == "untagged" { untagged_normals += 1; }
+            let seen = match crate::teximg::load_from_memory(b) {
+                Err(e) => format!("DECODE-FAILED {e}"),
+                Ok(img) => {
+                    let im = img.to_rgba8();
+                    let mut gf = [0u64; 256]; let mut ga = [0u64; 256];
+                    for px in im.pixels() { if (120..=136).contains(&px[3]) { gf[px[1] as usize] += 1; } if px[3] > 0 { ga[px[1] as usize] += 1; } }
+                    let med = |h: &[u64; 256]| { let n: u64 = h.iter().sum(); if n == 0 { return None; }
+                        let mut s = 0u64; h.iter().enumerate().find(|(_, c)| { s += **c; s * 2 >= n }).map(|(v, _)| (v, n)) };
+                    let total = (im.width() as u64) * (im.height() as u64);
+                    let y = |g: usize| { let c = g as f32 / 255.0; 2.0 * (if srgb { decode(c) } else { c }) - 1.0 };
+                    match (med(&gf), med(&ga)) {
+                        (Some((g, n)), _) if n * 200 >= total => format!("flatG={g} flat_n={n}/{total} seen_y={:+.3}", y(g)),
+                        (_, Some((g, n))) => format!("flat TOO-THIN; allG={g} n={n}/{total} seen_y_all={:+.3}", y(g)),
+                        _ => format!("no pixels with alpha>0 ({total})"),
+                    }
+                }
+            };
+            let values = prov.split('+').any(|l| l.starts_with("values"));
+            let encoded = prov.split('+').any(|l| l.starts_with("encoded"));
+            let verdict = if values && !encoded && srgb { p1 += 1; "P1:values-in-sRGB-slot" }
+                else if encoded && !values && !srgb { p2 += 1; "P2:encoded-in-linear-slot" }
+                else if values && encoded { "ambiguous-prov" } else if prov == "untagged" { "untagged" } else { "consistent" };
+            crate::profile::line(format!("OKSEEN {i} role={} name={} {k} from={from} srgb={} flag_from={flag_from} prov={prov} kind=normal {seen} verdict={verdict} shader_kind={}",
+                p.role, p.name, srgb as u8, p.shader_kind));
+        }
+    }
+    crate::profile::line(format!("OKSEEN-TOTAL parts={} slots={slots} normal_slots={normals} P1={p1} P2={p2} untagged_normals={untagged_normals}", parts.len()));
+}
+
 pub(crate) fn dump_runtime_texture_settings(parts: &[crate::session::SessionPart]) {
+    if texseen_on() { dump_texseen(parts); }
     if crate::profile::var("OK_TEXSET").is_err() { return; }
     let shown = |v: &[i32; 5]| format!("filter={} wrap={},{} srgb={} mip_policy={}", v[0], v[1], v[2], v[3], v[4]);
     let entries: usize = parts.iter().map(|p| p.runtime_textures.len()).sum();
@@ -929,6 +1031,12 @@ pub(crate) fn normal_source_srgb(source_srgb: bool, me_override: bool, matcap_sl
 /// (F group, `cf10e0390`). That also answers the question
 /// `the_two_normal_landings_differ_by_exactly_one_row_flip` left open: it was **the body that had one flip too
 /// many**, not the matcap that lacked one.
+/// The `source_srgb` that `convert_runtime_normal_map_me_override` actually passes, for its caller's log line: that
+/// line used to print the literal `rows(false,…)` while this function ran the `true` arm (ledger 264-27).
+pub(crate) fn me_override_body_source_srgb() -> bool {
+    me_normal_srgb() == MeNormalSrgb::All && !crate::texture_bake::skip_transforms_for_measurement()
+}
+
 pub(crate) fn convert_runtime_normal_map_me_override(png: Vec<u8>, flip_rows: bool) -> Vec<u8> {
     // The body `_NormalMap` landing is not the matcap one, so only the `all` reach includes it.
     if me_normal_srgb() != MeNormalSrgb::All {
@@ -938,9 +1046,44 @@ pub(crate) fn convert_runtime_normal_map_me_override(png: Vec<u8>, flip_rows: bo
     // `normal_raw()` is bypassed on purpose: this switch exists to restore exactly the linearisation it turns off,
     // and only for a picture the original holds as an sRGB texture. Its own cache key, so neither arm reads the
     // other's entry -- and `flip_rows` joins it, or the two row orders would share one entry.
-    png_transform_cache::transform("runtime_normal_me_srgb_v2", &png,
+    let out = png_transform_cache::transform("runtime_normal_me_srgb_v2", &png,
         &[normal_x_from_red() as u8, flip_rows as u8],
-        || Some(convert_runtime_normal_map_rows_effective(png.clone(), true, flip_rows))).unwrap_or(png)
+        || Some(convert_runtime_normal_map_rows_effective(png.clone(), true, flip_rows))).unwrap_or(png);
+    tag_provenance(&out, "values:me-override");
+    out
+}
+
+/// The body's MaterialEditor `_NormalMapDetail` as it is stored: the override conversion above (the `_NormalMap`
+/// landing's rows and sRGB decision, unchanged), then its RGB gamma-encoded again -- the head family's stored form
+/// (`normal_map_stored_png_from`'s `store_srgb`), paired with the `[1,w,w,1,1]` record its caller writes
+/// (`mark_native_runtime_normal_texture`). Alpha (the x the shader reads through `.wy`) is not touched: the sampler
+/// never de-gammas alpha, and x was measured right.
+///
+/// Why (ledger 264-87/88): the slot is sampled as sRGB -- the record was missing and the generic `shader_textures`
+/// call site defaults to sRGB, the same flag the original's slot has (the ME override is an sRGB RenderTexture,
+/// `rt_sRGB=True`) -- while the bytes were linear, so a flat detail normal (G 127) reached the shader as
+/// y = 2·0.212−1 = −0.57 (measured −0.571/−0.563 on c01/c03) and tilted the base-shade normal of the whole body.
+/// The flag side has no disagreement with the original, the bytes side does, so the bytes change. That the
+/// original's bytes are encoded is **by construction** from its slot flag, not a read of its bytes.
+#[cfg(test)]
+pub(crate) fn body_me_detail_normal_stored_png(png: Vec<u8>, flip_rows: bool) -> Vec<u8> {
+    body_detail_normal_for_srgb_slot(convert_runtime_normal_map_me_override(png, flip_rows))
+}
+
+/// The body's `_NormalMapDetail` for its sRGB slot (`[1,w,w,1,1]`): `values` is what the shader must read (the ME
+/// override after its conversion, or the catalogue's bundle normal after `convert_runtime_normal_map`, both the
+/// values the original's shader reads), and its RGB is gamma-encoded so the sRGB sample gives those values back.
+/// Alpha is x (`.wy`) and is never de-gammaed, so it stays. extract.rs calls this exactly where it writes the record,
+/// under the same KKUTS/KKUSS condition: the encoded bytes and the sRGB record have one domain (2026-12-09, 264-90).
+pub(crate) fn body_detail_normal_for_srgb_slot(values: Vec<u8>) -> Vec<u8> {
+    if crate::texture_bake::skip_transforms_for_measurement() { return values; }
+    let out = png_transform_cache::transform("body_detail_normal_srgb_slot_v1", &values, &[], || {
+        let mut im = crate::teximg::load_from_memory(&values).ok()?.to_rgba8();
+        for pixel in im.pixels_mut() { for c in 0..3 { pixel[c] = linear_to_srgb_u8(pixel[c]); } }
+        encode_png(&im)
+    }).unwrap_or(values);
+    tag_provenance(&out, "encoded:body-detail");
+    out
 }
 
 pub(crate) fn normal_map_stored_png(png: Vec<u8>, source_srgb: bool, flip_rows: bool) -> Vec<u8> {
@@ -982,7 +1125,7 @@ pub(crate) fn normal_map_stored_png_from(png: Vec<u8>, source_srgb: bool, flip_r
     // (`png_transform_cache.rs:31-37`, `memosnap::TEX`). Without it an already-converted card would replay its
     // old gamma-encoded bytes and this change would read as a no-op on every existing card — the same shape as
     // a stale `ok-extract.exe` making a switch look inert.
-    png_transform_cache::transform("runtime_normal_srgb_v2", &png,
+    let out = png_transform_cache::transform("runtime_normal_srgb_v2", &png,
         &[source_srgb as u8, flip_rows as u8, normal_x_from_red() as u8, normal_raw() as u8,
           store_srgb as u8], || {
         let t_decode = crate::profile::spot("normal+srgb: decode");
@@ -1004,7 +1147,12 @@ pub(crate) fn normal_map_stored_png_from(png: Vec<u8>, source_srgb: bool, flip_r
         drop(t_rows);
         let _t_encode = crate::profile::spot("normal+srgb: encode");
         encode_png(&im)
-    }).unwrap_or(png)
+    }).unwrap_or(png);
+    tag_provenance(&out, match (store_srgb, me_override) {
+        (true, true) => "encoded:stored(me)", (true, false) => "encoded:stored(bundle)",
+        (false, true) => "values:stored-raw(me)", (false, false) => "values:stored-raw(bundle)",
+    });
+    out
 }
 
 pub(crate) fn convert_runtime_normal_map_rows_uncached(png: Vec<u8>,source_srgb:bool,flip_rows:bool) -> Vec<u8> {
@@ -1919,5 +2067,61 @@ mod normal_entry_tests {
             }
         }
         assert_eq!(checked, 28);
+    }
+}
+#[cfg(test)]
+mod body_me_detail_normal_tests {
+    // 2026-12-09 (ledger 264-87/88): the body's ME `_NormalMapDetail` is sampled through an sRGB slot ([1,w,w,1,1]),
+    // so the guard is on **what the shader receives** -- y from the sRGB-decoded G, x from the raw alpha (`.wy`) --
+    // not on the stored bytes. A flat detail normal must reach the shader flat.
+    fn flat_me_override_png() -> Vec<u8> {
+        // A card's ME normal is an sRGB picture: the flat normal (0.5, 0.5, 1) linear is stored as encode(0.5) = 188.
+        let im = image::RgbaImage::from_pixel(8, 8, image::Rgba([188, 188, 255, 255]));
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(im).write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+    fn srgb_decode(b: u8) -> f32 { let c = b as f32 / 255.; if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) } }
+    /// (x, y) as the KKUTS program decodes them from an sRGB-flagged sample: `.wy * 2 - 1`.
+    fn shader_xy(png: &[u8]) -> (f32, f32) {
+        let im = image::load_from_memory(png).unwrap().to_rgba8();
+        let p = im.get_pixel(3, 3);
+        (2. * (p[3] as f32 / 255.) - 1., 2. * srgb_decode(p[1]) - 1.)
+    }
+    #[test]
+    fn a_flat_body_me_detail_normal_reaches_the_shader_flat() {
+        let (x, y) = shader_xy(&super::body_me_detail_normal_stored_png(flat_me_override_png(), false));
+        assert!(x.abs() < 0.02 && y.abs() < 0.02, "shader sees ({x}, {y}) for a flat detail normal");
+    }
+    /// The negative arm: the override conversion alone (linear bytes, the pre-2026-12-09 store) in the same sRGB slot
+    /// gives the measured tilt (264-88: y −0.571/−0.563). If this stops failing the way it should, the guard above
+    /// is no longer telling the two stores apart.
+    #[test]
+    fn the_linear_store_in_an_srgb_slot_is_the_measured_tilt() {
+        let (x, y) = shader_xy(&super::convert_runtime_normal_map_me_override(flat_me_override_png(), false));
+        assert!(x.abs() < 0.02, "x moved: {x}");
+        assert!((y + 0.568).abs() < 0.02, "linear store read as sRGB should give y = -0.568, got {y}");
+    }
+    /// A bundle (catalogue cat 420) normal is linear: its flat pixel is G 128, x in alpha 128.
+    fn flat_bundle_png() -> Vec<u8> {
+        let im = image::RgbaImage::from_pixel(8, 8, image::Rgba([128, 128, 128, 128]));
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(im).write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+    /// 264-90: the catalogue's detail normal goes through the same encode for the same sRGB slot (c09 measured
+    /// y −0.553 before).
+    #[test]
+    fn a_flat_catalogue_detail_normal_reaches_the_shader_flat() {
+        let (x, y) = shader_xy(&super::body_detail_normal_for_srgb_slot(
+            super::convert_runtime_normal_map(flat_bundle_png())));
+        assert!(x.abs() < 0.02 && y.abs() < 0.02, "shader sees ({x}, {y}) for a flat catalogue detail normal");
+    }
+    /// Its negative arm: the bundle conversion alone (the store before 264-90) in the sRGB slot is the c09 tilt.
+    #[test]
+    fn the_raw_catalogue_store_in_an_srgb_slot_is_the_measured_tilt() {
+        let (x, y) = shader_xy(&super::convert_runtime_normal_map(flat_bundle_png()));
+        assert!(x.abs() < 0.02, "x moved: {x}");
+        assert!((y + 0.57).abs() < 0.03, "raw bundle bytes read as sRGB should give y about -0.57, got {y}");
     }
 }

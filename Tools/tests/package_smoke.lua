@@ -70,6 +70,81 @@ function M.step(name, run)
   return good
 end
 
+-- The .log files under `dirs` (recursively) written at or after `since` (os.time()), newest first.
+function M.logs_since(dirs, since)
+  local found = {}
+  for _, dir in ipairs(dirs) do
+    for _, f in ipairs(path.is_dir(dir) and path.rglob(dir, "*.log") or {}) do
+      local at = path.mtime and path.mtime(f) or 0
+      if at >= since then found[#found + 1] = { file = f, at = at } end
+    end
+  end
+  table.sort(found, function(a, b) return a.at > b.at end)
+  local out = {}
+  for _, f in ipairs(found) do out[#out + 1] = f.file end
+  return out
+end
+
+-- No part a package drew was left out. A cooked build that cannot load a part's shared parent (a recipe whose
+-- parent was never baked into the root it draws with) drops the part and says only
+--   "Part <n> (<name>) left out: ..." / "Outline of part <n> (<name>) left out: ..."
+-- (KKPreviewRuntimeMaterials.inl). The editor falls back to the part's own graph instead and looks fine, so this
+-- is exactly the fault that is always green in the checkout (2026-12-08, the XukmiEyeWhite parent: AGENTS.md
+-- 「打完包要走一輪」).
+--
+-- Its own denominator: a part build finishing prints "High model cooked shared materials root=... parts=N
+-- own_graph=M". No such line means nothing was built, and then "no left out" says nothing -- `required` turns
+-- that into a FAIL (the walk opened a card, so there must be one); otherwise it is said to be skipped.
+-- Returns ok, detail (the smoke.step shape).
+--
+-- `expected_root` (a negative test that swapped the root): every build must have drawn with that root, or the
+-- switch never reached the reader and a clean result would say nothing about it.
+--
+-- `min_parts` (> 0): the smallest build must have at least that many parts. "0 left out" only says that every part
+-- that WAS built found its parent; a build that made three parts (a card missing most of its pieces, e.g. with the
+-- resource gate off) passes it just the same (2026-12-08).
+function M.no_part_left_out(files, required, expected_root, min_parts)
+  local builds, parts, own, left, roots, smallest = 0, 0, 0, {}, {}, nil
+  for _, file in ipairs(files) do
+    local f = io.open(file, "rb"); local text = f and f:read("a") or ""; if f then f:close() end
+    for root, p, o in text:gmatch("High model cooked shared materials root=(%S+) style=%S+ parts=(%d+) own_graph=(%d+)") do
+      builds, parts, own = builds + 1, parts + tonumber(p), own + tonumber(o)
+      smallest = math.min(smallest or math.huge, tonumber(p))
+      roots[root] = true
+    end
+    for line in text:gmatch("[^\r\n]+") do
+      if line:find("Part %d+ %b() left out") or line:find("Outline of part %d+ %b() left out") then
+        left[#left + 1] = line:match("(Outline of part %d+ %b() left out:.*)$") or line:match("(Part %d+ %b() left out:.*)$") or line
+      end
+    end
+  end
+  local names = {}
+  for r in pairs(roots) do names[#names + 1] = r:match("([^/]+)$") or r end
+  table.sort(names)
+  if expected_root and builds > 0 then
+    for r in pairs(roots) do
+      if r ~= expected_root then
+        return false, ("drew with %s, not the asked-for %s: the root switch did not reach the reader, so this run tests nothing"):format(r, expected_root)
+      end
+    end
+  end
+  if #left > 0 then
+    return false, ("%d part(s) left out across %d build(s) (root %s): %s"):format(#left, builds,
+      table.concat(names, ","), table.concat(left, " | "):sub(1, 300))
+  end
+  if builds == 0 then
+    if required then
+      return false, ("no 'High model cooked shared materials' line in %d log(s): the parts were never built, so no 'left out' means nothing"):format(#files)
+    end
+    return true, ("skipped: this walk built no part (%d log(s) read), the guard was not exercised"):format(#files)
+  end
+  if min_parts and min_parts > 0 and smallest < min_parts then
+    return false, ("0 left out, but the smallest of %d build(s) made only %d part(s), under the floor %d: a card missing its pieces passes 'none left out' too"):format(builds, smallest, min_parts)
+  end
+  return true, ("0 left out across %d build(s), %d parts (smallest build %d, floor %s), own_graph %d, root %s"):format(builds, parts, smallest,
+    (min_parts and min_parts > 0) and tostring(min_parts) or "none", own, table.concat(names, ","))
+end
+
 function M.finish()
   io.write("\n")
   if #M.failures == 0 then

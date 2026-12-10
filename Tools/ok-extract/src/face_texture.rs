@@ -15,6 +15,13 @@ pub(crate) fn resolve_face_entry(
         r.category_no == 100 && r.property.to_ascii_lowercase().contains("headid")
     }) {
         let zip = guid_path(guid_index, &r.mod_id);
+        // A head pinned to a mod with no row here (the usual case: the mod is not installed) is not "no head".
+        // The original loads the head through `LoadCharaFbxDataAsync(..., category 100, _headId, ..., defaultId 0)`
+        // (KK `CharaStudio_Data/Assembly-CSharp/ChaControl.cs:6721`), and a missing id falls back to `defaultId`,
+        // then to row 0 (`:8576-8591`). `CreateFaceTexture` then reads that head's `MainTex`/`ColorMaskTex`
+        // (`:3582-3588`), so the face keeps its colour mask and both skin colours. Without this row the face went
+        // to the legacy compositor with no mask and no `skin_sub` (ERROR_LOG 264-29: 7/7 KK cards, the reference
+        // read `bo_head_00`'s `cf_face_00_mc` on all seven).
         return lookup_entry(
             vanilla,
             zip_lists,
@@ -23,7 +30,15 @@ pub(crate) fn resolve_face_entry(
             100,
             r.slot,
             r.local_slot,
-        );
+        )
+        .or_else(|| {
+            let row = vanilla.get(100, 0).cloned();
+            eprintln!(
+                "ok-extract: face head guid={} slot={} has no list row; default head row 0 like the original ({})",
+                r.mod_id, r.slot, row.as_ref().map(|e| e.name.as_str()).unwrap_or("missing")
+            );
+            row
+        });
     }
     vanilla
         .get(100, card.head_id)
@@ -205,7 +220,11 @@ pub(crate) fn compose_face_texture(
         });
         crate::view_memo(format!("compose_face|{:016x}|{skin:?}|{skin_sub:?}|{overlays:?}", card.source_digest),
             || face_create_source::compose(game_root, vanilla, mod_catalog, card, skin, skin_sub, outfit, guid_index)
-                .or_else(|| compose_face_texture_legacy(game_root, vanilla, mod_catalog, card, head_texs, body_texs, skin, skin_sub, outfit, guid_index)))
+                .map(|png| { eprintln!("ok-extract: face compose path=create_skinface"); png })
+                .or_else(|| {
+                    eprintln!("ok-extract: face compose path=legacy");
+                    compose_face_texture_legacy(game_root, vanilla, mod_catalog, card, head_texs, body_texs, skin, skin_sub, outfit, guid_index)
+                }))
     }
 }
 

@@ -834,8 +834,8 @@ struct FScene : TSharedFromThis<FScene> {
    // below the eye white's (C049/C051: iris 2451, eye white 2901, so a hair shadow at 2500 darkens it); a translucent
    // section here writes no depth and that eye white covered the iris (white eyes). The eyeball's white
    // (cf_Ohitomi_L/R; the eyelines share its shader and keep their queues) then draws just before the iris instead.
-   int32 Iris=MAX_int32;for(int32 I=0;I<Queues.Num();++I){const auto R=OKRuntimeSharedMaterialRecipe(E.Material.Parts[I]);if(R==EKKRuntimeMaterialRecipe::KoikanoEye||R==EKKRuntimeMaterialRecipe::ForgeEye||R==EKKRuntimeMaterialRecipe::KKUTSEye)Iris=FMath::Min(Iris,Queues[I]);}
-   if(Iris!=MAX_int32)for(int32 I=0;I<Queues.Num();++I){const auto& P=E.Material.Parts[I];const auto R=OKRuntimeSharedMaterialRecipe(P);if((R==EKKRuntimeMaterialRecipe::KoikanoEyeWhite||R==EKKRuntimeMaterialRecipe::ForgeEyeWhite||R==EKKRuntimeMaterialRecipe::ForgeEyeWhiteLod||R==EKKRuntimeMaterialRecipe::KKUTSEyeWhite)&&(P.Name.Equals(TEXT("cf_Ohitomi_L"),ESearchCase::IgnoreCase)||P.Name.Equals(TEXT("cf_Ohitomi_R"),ESearchCase::IgnoreCase)))Queues[I]=FMath::Min(Queues[I],Iris-1);}
+   int32 Iris=MAX_int32;for(int32 I=0;I<Queues.Num();++I){if(OKRuntimeSharedMaterialIsIris(OKRuntimeSharedMaterialRecipe(E.Material.Parts[I])))Iris=FMath::Min(Iris,Queues[I]);}
+   if(Iris!=MAX_int32)for(int32 I=0;I<Queues.Num();++I){const auto& P=E.Material.Parts[I];if(OKRuntimeSharedMaterialIsEyeWhite(OKRuntimeSharedMaterialRecipe(P))&&(P.Name.Equals(TEXT("cf_Ohitomi_L"),ESearchCase::IgnoreCase)||P.Name.Equals(TEXT("cf_Ohitomi_R"),ESearchCase::IgnoreCase)))Queues[I]=FMath::Min(Queues[I],Iris-1);}
    D.Sections.StableSort([&](const auto& A,const auto& B){return Queues[A.Material]<Queues[B.Material];});
   }
   TArray<UTexture2D*> Textures;for(auto& T:E.Textures)Textures.Add(T.Get());

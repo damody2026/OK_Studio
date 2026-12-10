@@ -49,7 +49,9 @@
 --
 -- After packaging, walk the package once: a file list cannot say whether the thing starts, opens a card or keeps a
 -- setting across a restart, and those are the faults that only appear once it is packaged.
---   Tools/lua/lua.exe Tools/tests/package_reader_smoke.lua <out>
+--   Tools/lua/lua.exe Tools/tests/package_reader_smoke.lua <out> --card <png>
+--     (the card it measures, with a part floor in its PART_FLOORS; a --cards package without the default
+--      TestCards-20261118/crowd_C001.png FAILs "opens an OK card" until a calibrated card is named here)
 --   Tools/lua/lua.exe Tools/tests/package_studio_smoke.lua <out>
 --   Tools/lua/lua.exe Tools/tests/package_street_smoke.lua <out>
 local ok = require "ok"

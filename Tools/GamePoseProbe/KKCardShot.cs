@@ -17,7 +17,11 @@ using UnityEngine;
 // Only reads: no card, scene or configuration is saved. <list>.done is written when every card is finished.
 [BepInPlugin("openkoikatsu.kk-card-shot", "OpenKoikatsu KK Card Shot", "1.0.0")]
 public sealed class KKCardShot : BaseUnityPlugin {
-    private const int W = 1600, H = 1000;
+    // OK_KK_SCALE=<n>: shoot every view at n× the pixels (same framing), so a feature narrower than a 1× pixel shows as
+    // whole pixels (264-117: the reference KKUTS shell almost never covers a 1× pixel centre). Default 1.
+    private static int ReadShotScale() { int s; return int.TryParse(Environment.GetEnvironmentVariable("OK_KK_SCALE"), out s) ? Math.Max(1, Math.Min(4, s)) : 1; }
+    private static readonly int ShotScale = ReadShotScale();
+    private static readonly int W = 1600 * ShotScale, H = 1000 * ShotScale;
 
     private void Start() {
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OK_KK_SHOT_LIST"))) return;
@@ -304,8 +308,11 @@ public sealed class KKCardShot : BaseUnityPlugin {
             try {
                 WriteParts(cha, output); WriteCoord(cha, output);
                 if (Environment.GetEnvironmentVariable("OK_KK_TEX_INFO") == "1") WriteTexInfo(cha, output);
+                if (Environment.GetEnvironmentVariable("OK_KK_FACE_CREATE") == "1") WriteFaceCreate(cha, output);
                 if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OK_KK_MAT_FLOATS"))) WriteMatFloats(cha, output, Environment.GetEnvironmentVariable("OK_KK_MAT_FLOATS"));
                 if (Environment.GetEnvironmentVariable("OK_KK_BONES") == "1") WriteBones(cha, output);
+                if (Environment.GetEnvironmentVariable("OK_KK_RENDER_MATRIX") == "1") WriteRenderMatrices(cha, output);
+                if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OK_KK_MESH_DUMP"))) WriteMeshDump(cha, output, Environment.GetEnvironmentVariable("OK_KK_MESH_DUMP"));
                 WriteLights(output);
                 if (Environment.GetEnvironmentVariable("OK_KK_SH") == "1") WriteSH(cha, output);
                 Shoot(cha, output);
@@ -336,6 +343,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
 
     private static string R(float v) { return v.ToString("R", CultureInfo.InvariantCulture); }
     private static string V(Vector3 v) { return R(v.x) + "," + R(v.y) + "," + R(v.z); }
+    private static string V4(Vector4 v) { return R(v.x) + "," + R(v.y) + "," + R(v.z) + "," + R(v.w); }
 
     private static Transform FindDeep(Transform root, string name) {
         if (root.name == name) return root;
@@ -362,6 +370,90 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     r.enabled + "\t" + r.gameObject.activeInHierarchy + "\t" + string.Join(";", mats.ToArray()));
             }
         }
+    }
+
+    // OK_KK_RENDER_MATRIX=1: <prefix>.rmatrix.tsv, one row per renderer under the character whose first material's shader
+    // name starts with "KKUTS" (active or not): the renderer's localToWorldMatrix (what Unity documents as the drawn
+    // object-to-world), its transform's, and for a SkinnedMeshRenderer the rootBone's, each as 16 values in row-major
+    // order (m00 m01 m02 m03 m10 ...). asym = max |Rn - Rn^T| over the 3x3 with its columns normalised: the KKUTS
+    // ForwardBase VS (pass 2, blob 4) writes o3..o6 through the transposed object matrix and o9..o12 through the matrix
+    // itself (2026-12-08, ERROR_LOG 264-48), so the two frames agree only when asym is 0 and, for o3, the translation is 0.
+    // A renderer with no rootBone prints "none", never an identity.
+    private static string M(Matrix4x4 m) {
+        var v = new List<string>();
+        for (int r = 0; r < 4; r++) for (int c = 0; c < 4; c++) v.Add(R(m[r, c]));
+        return string.Join(" ", v.ToArray());
+    }
+    private static float Asym(Matrix4x4 m) {
+        var col = new Vector3[3];
+        for (int c = 0; c < 3; c++) { col[c] = new Vector3(m[0, c], m[1, c], m[2, c]); float l = col[c].magnitude; if (l > 0) col[c] /= l; }
+        float worst = 0;
+        for (int r = 0; r < 3; r++) for (int c = 0; c < 3; c++) worst = Mathf.Max(worst, Mathf.Abs(col[c][r] - col[r][c]));
+        return worst;
+    }
+    private static void WriteRenderMatrices(ChaControl cha, string output) {
+        using (var w = new StreamWriter(output + ".rmatrix.tsv")) {
+            w.WriteLine("path\tkind\tshader\tactive\troot_bone\tasym_renderer\tasym_root\trenderer_l2w\ttransform_l2w\troot_l2w");
+            int rows = 0;
+            foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) {
+                Material m = r.sharedMaterial;
+                string shader = m == null || m.shader == null ? "" : m.shader.name;
+                if (!shader.StartsWith("KKUTS")) continue;
+                var skin = r as SkinnedMeshRenderer;
+                Transform root = skin != null ? skin.rootBone : null;
+                w.WriteLine(PathOf(r.transform) + "\t" + (skin != null ? "skinned" : "mesh") + "\t" + shader + "\t" + r.gameObject.activeInHierarchy + "\t" +
+                    (root == null ? "none" : PathOf(root)) + "\t" + R(Asym(r.localToWorldMatrix)) + "\t" + (root == null ? "none" : R(Asym(root.localToWorldMatrix))) + "\t" +
+                    M(r.localToWorldMatrix) + "\t" + M(r.transform.localToWorldMatrix) + "\t" + (root == null ? "none" : M(root.localToWorldMatrix)));
+                rows++;
+            }
+            w.WriteLine("rows\t" + rows);
+        }
+    }
+
+    // OK_KK_MESH_DUMP=<name,name>: <prefix>.mesh-<name>.tsv for each renderer of that name, every vertex of its sharedMesh as
+    // the original holds it (vertices, normals, tangents, mesh space), so ok-extract's decode of the same bundle
+    // (OK_TBN_FULL) can be compared value by value, paired by position (ERROR_LOG 264-60). The header row says whether
+    // the mesh is readable and how long each array is; an unreadable mesh or a short array is a header, never zeros.
+    private static void WriteMeshDump(ChaControl cha, string output, string names) {
+        var wanted = new HashSet<string>(names.Split(','));
+        int written = 0;
+        foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) {
+            if (!wanted.Contains(r.name)) continue;
+            var skin = r as SkinnedMeshRenderer; var filter = r.GetComponent<MeshFilter>();
+            var mesh = skin != null ? skin.sharedMesh : filter != null ? filter.sharedMesh : null;
+            using (var w = new StreamWriter(output + ".mesh-" + r.name + (written > 0 ? "-" + written : "") + ".tsv")) {
+                if (mesh == null) { w.WriteLine("# path=" + PathOf(r.transform) + " mesh=none"); written++; continue; }
+                Vector3[] p = mesh.isReadable ? mesh.vertices : new Vector3[0];
+                Vector3[] n = mesh.isReadable ? mesh.normals : new Vector3[0];
+                Vector4[] t = mesh.isReadable ? mesh.tangents : new Vector4[0];
+                w.WriteLine("# path=" + PathOf(r.transform) + " mesh=" + mesh.name + " readable=" + mesh.isReadable + " vertexCount=" + mesh.vertexCount +
+                    " vertices=" + p.Length + " normals=" + n.Length + " tangents=" + t.Length + " active=" + r.gameObject.activeInHierarchy);
+                w.WriteLine("i\tpx\tpy\tpz\tnx\tny\tnz\ttx\tty\ttz\ttw");
+                for (int i = 0; i < p.Length; i++) {
+                    string nn = i < n.Length ? R(n[i].x) + "\t" + R(n[i].y) + "\t" + R(n[i].z) : "nan\tnan\tnan";
+                    string tt = i < t.Length ? R(t[i].x) + "\t" + R(t[i].y) + "\t" + R(t[i].z) + "\t" + R(t[i].w) : "nan\tnan\tnan\tnan";
+                    w.WriteLine(i + "\t" + R(p[i].x) + "\t" + R(p[i].y) + "\t" + R(p[i].z) + "\t" + nn + "\t" + tt);
+                }
+            }
+            // The other per-vertex inputs the pixel program reads (uv0..3, vertex colour), same rows (264-68): a sibling
+            // file so the position/normal/tangent file keeps its columns. Short or absent arrays say so in the header.
+            if (mesh != null) using (var w = new StreamWriter(output + ".meshuv-" + r.name + (written > 0 ? "-" + written : "") + ".tsv")) {
+                Vector3[] p = mesh.isReadable ? mesh.vertices : new Vector3[0];
+                Vector2[] u0 = mesh.isReadable ? mesh.uv : new Vector2[0], u1 = mesh.isReadable ? mesh.uv2 : new Vector2[0];
+                Vector2[] u2 = mesh.isReadable ? mesh.uv3 : new Vector2[0], u3 = mesh.isReadable ? mesh.uv4 : new Vector2[0];
+                Color32[] c = mesh.isReadable ? mesh.colors32 : new Color32[0];
+                w.WriteLine("# mesh=" + mesh.name + " readable=" + mesh.isReadable + " vertices=" + p.Length + " uv=" + u0.Length + " uv2=" + u1.Length +
+                    " uv3=" + u2.Length + " uv4=" + u3.Length + " colors32=" + c.Length);
+                w.WriteLine("i\tpx\tpy\tpz\tu0\tv0\tu1\tv1\tu2\tv2\tu3\tv3\tcr\tcg\tcb\tca");
+                Func<Vector2[], int, string> uv = (a, i) => i < a.Length ? R(a[i].x) + "\t" + R(a[i].y) : "nan\tnan";
+                for (int i = 0; i < p.Length; i++) {
+                    string cc = i < c.Length ? c[i].r + "\t" + c[i].g + "\t" + c[i].b + "\t" + c[i].a : "nan\tnan\tnan\tnan";
+                    w.WriteLine(i + "\t" + R(p[i].x) + "\t" + R(p[i].y) + "\t" + R(p[i].z) + "\t" + uv(u0, i) + "\t" + uv(u1, i) + "\t" + uv(u2, i) + "\t" + uv(u3, i) + "\t" + cc);
+                }
+            }
+            written++;
+        }
+        File.WriteAllText(output + ".mesh-dump.txt", "wanted\t" + names + "\nwritten\t" + written + "\n");
     }
 
     // OK_KK_BONES=1: <prefix>.bones.tsv, the arm chain and a few landmarks as the shot sees them (same pose, same frame),
@@ -401,20 +493,104 @@ public sealed class KKCardShot : BaseUnityPlugin {
     // _MainTex (2048簡, known different content) sits between the two normal maps: the positive control that a
     // same-size dump right after another one reads its own texture.
     private static readonly string[] DumpProps = { "_MatCap_Sampler", "_Set_MatcapMask", "_NormalMap", "_MainTex", "_NormalMapForMatCap", "_NormalMap" };
+    // OK_KK_DUMP_EXTRA=<prop>,<prop>: more texture properties dumped after the fixed list (run_kk_card_shot.lua
+    // --dump-props), e.g. _NormalMapDetail (2026-12-08: c08's body holds an 8x8 cf_body_00_n there and whether it is a
+    // flat normal decides if we miss a layer). Each dump also gets a dumpstats line, so "flat" is a reading, not a look.
+    private static string[] DumpList() {
+        string extra = Environment.GetEnvironmentVariable("OK_KK_DUMP_EXTRA");
+        if (string.IsNullOrEmpty(extra)) return DumpProps;
+        var list = new List<string>(DumpProps);
+        foreach (string p in extra.Split(',')) { string q = p.Trim(); if (q.Length > 0) list.Add(q); }
+        return list.ToArray();
+    }
+    // OK_KK_TEX_PROPS=<prop>,<prop>: the texture properties the "tex" lines read, instead of the fixed seven
+    // (run_kk_card_shot.lua --tex-props). 2026-12-08: a recipe's full slot table (KKUTSItemBindings.inl, 26 slots) is
+    // what closes a per-slot comparison; the fixed seven left 19 slots unread.
+    private static string[] EnvList(string name, string[] fallback) {
+        string v = Environment.GetEnvironmentVariable(name);
+        if (string.IsNullOrEmpty(v)) return fallback;
+        var list = new List<string>();
+        foreach (string p in v.Split(',')) { string q = p.Trim(); if (q.Length > 0) list.Add(q); }
+        return list.ToArray();
+    }
+    // OK_KK_UNIFORMS=<name>,<name>: one "uniform" line per name with the value as a Vector4 (GetVector covers float,
+    // range, color and vector properties). A name the material does not have is read as a shader global and marked
+    // so; a name neither holds prints the global's value with src=global (Unity returns zero for an unset global, so
+    // the line says which source it came from rather than guessing). Colors are the material's stored (gamma) values:
+    // in Linear space the shader receives them linearised, so a comparison applies that conversion, not this line.
+    private static void WriteUniforms(StreamWriter w, int m, Material mat) {
+        string[] names = EnvList("OK_KK_UNIFORMS", null);
+        if (names == null) return;
+        w.WriteLine("uniforms\t" + m + "\tcount=" + names.Length);
+        foreach (string u in names) {
+            try {
+                if (mat.HasProperty(u)) {
+                    // Unity keeps float and vector/color properties in separate tables: GetVector on a Float/Range
+                    // property answers 0,0,0,0 without any error (2026-12-08: every float of c06's body read 0 that
+                    // way, _Cutoff and _alpha_a included). So print GetFloat too; the reader picks the column by kind.
+                    Vector4 v = mat.GetVector(u);
+                    float f = mat.GetFloat(u);
+                    w.WriteLine("uniform\t" + m + "\t" + u + "\tsrc=material\t" + R(v.x) + "," + R(v.y) + "," + R(v.z) + "," + R(v.w) + "\tfloat=" + R(f));
+                } else {
+                    // Globals have the same float/vector table split as material properties: GetGlobalVector on a float
+                    // global (_linewidthG) answers 0,0,0,0. So print GetGlobalFloat too (2026-12-08, ledger 264-28).
+                    Vector4 v = Shader.GetGlobalVector(u);
+                    float f = Shader.GetGlobalFloat(u);
+                    w.WriteLine("uniform\t" + m + "\t" + u + "\tsrc=global\t" + R(v.x) + "," + R(v.y) + "," + R(v.z) + "," + R(v.w) + "\tfloat=" + R(f));
+                }
+            } catch (Exception e) { w.WriteLine("uniform\t" + m + "\t" + u + "\tERROR " + e.GetType().Name + ": " + e.Message); }
+        }
+        try { w.WriteLine("keywords\t" + m + "\t" + string.Join(" ", mat.shaderKeywords ?? new string[0])); }
+        catch (Exception e) { w.WriteLine("keywords\t" + m + "\tERROR " + e.GetType().Name + ": " + e.Message); }
+        // The material's shader passes (264-93): a keyword such as _OUTLINE_ON on the material does not say the shader
+        // has a pass that uses it. passCount always; the names through Material.GetPassName when this Unity has it
+        // (reflection, so an older runtime prints names=unavailable instead of failing to load the plugin).
+        try {
+            var sb = new System.Text.StringBuilder();
+            var getName = typeof(Material).GetMethod("GetPassName", new[] { typeof(int) });
+            for (int i = 0; i < mat.passCount; i++) {
+                if (i > 0) sb.Append(' ');
+                sb.Append(getName != null ? (string)getName.Invoke(mat, new object[] { i }) : "?");
+            }
+            w.WriteLine("passes\t" + m + "\tshader=" + (mat.shader != null ? mat.shader.name : "null") + "\tcount=" + mat.passCount +
+                "\tnames=" + (getName != null ? sb.ToString() : "unavailable"));
+        } catch (Exception e) { w.WriteLine("passes\t" + m + "\tERROR " + e.GetType().Name + ": " + e.Message); }
+    }
+    // Which ForwardBase variant the body can draw with depends on whether the main directional light casts shadows
+    // (SHADOWS_SCREEN): the quality level's shadow setting and every directional light's own shadows.
+    private static void WriteShadowState(StreamWriter w) {
+        try { w.WriteLine("quality\tshadows=" + QualitySettings.shadows + "\tshadowDistance=" + R(QualitySettings.shadowDistance) + "\tlevel=" + QualitySettings.GetQualityLevel() +
+            "\tanisotropicFiltering=" + QualitySettings.anisotropicFiltering + "\tmasterTextureLimit=" + QualitySettings.masterTextureLimit); }
+        catch (Exception e) { w.WriteLine("quality\tERROR " + e.GetType().Name + ": " + e.Message); }
+        try {
+            foreach (var l in UnityEngine.Object.FindObjectsOfType<Light>())
+                w.WriteLine("light\t" + PathOf(l.transform) + "\ttype=" + l.type + "\tenabled=" + (l.enabled && l.gameObject.activeInHierarchy) + "\tshadows=" + l.shadows + "\tstrength=" + R(l.shadowStrength) + "\tcullingMask=" + l.cullingMask);
+        } catch (Exception e) { w.WriteLine("light\tERROR " + e.GetType().Name + ": " + e.Message); }
+    }
+    // OK_KK_TEXINFO_FACE=1: the same lines for the face renderer (ChaInfo.rendFace, KK `ChaInfo.cs:122`) in
+    // <tag>.texinfo_face.tsv, the body's file unchanged. 2026-12-08: whether the reference's face `_DetailMask` is an sRGB
+    // texture decides if our face ME mask flag (srgb=1) is right; the body's answer cannot stand in for the face's.
     private static void WriteTexInfo(ChaControl cha, string output) {
-        using (var w = new StreamWriter(output + ".texinfo.tsv")) {
+        WriteTexInfoFor(cha, output, output + ".texinfo.tsv", false);
+        if (Environment.GetEnvironmentVariable("OK_KK_TEXINFO_FACE") == "1") WriteTexInfoFor(cha, output, output + ".texinfo_face.tsv", true);
+    }
+    private static void WriteTexInfoFor(ChaControl cha, string output, string file, bool face) {
+        string label = face ? "rendFace" : "rendBody";
+        using (var w = new StreamWriter(file)) {
+            if (Environment.GetEnvironmentVariable("OK_KK_UNIFORMS") != null) WriteShadowState(w);
             w.WriteLine("colorSpace\t" + QualitySettings.activeColorSpace);
             Renderer body = null;
-            try { body = cha.rendBody; } catch (Exception e) { w.WriteLine("rendBody\tERROR " + e.GetType().Name + ": " + e.Message); }
-            if (body == null) { w.WriteLine("rendBody\tnull"); }
+            try { body = face ? cha.rendFace : cha.rendBody; } catch (Exception e) { w.WriteLine(label + "\tERROR " + e.GetType().Name + ": " + e.Message); }
+            if (body == null) { w.WriteLine(label + "\tnull"); }
             else {
                 var mats = body.sharedMaterials;
-                w.WriteLine("rendBody\t" + PathOf(body.transform) + "\tmaterials=" + mats.Length);
+                w.WriteLine(label + "\t" + PathOf(body.transform) + "\tmaterials=" + mats.Length);
                 for (int m = 0; m < mats.Length; m++) {
                     var mat = mats[m];
                     if (mat == null) { w.WriteLine("material\t" + m + "\tnull"); continue; }
                     w.WriteLine("material\t" + m + "\t" + mat.name + "\t" + (mat.shader == null ? "" : mat.shader.name));
-                    foreach (string p in TexProps) {
+                    WriteUniforms(w, m, mat);
+                    foreach (string p in EnvList("OK_KK_TEX_PROPS", TexProps)) {
                         string info;
                         try { info = mat.HasProperty(p) ? TexInfo(mat.GetTexture(p)) : "no-property"; }
                         catch (Exception e) { info = "ERROR " + e.GetType().Name + ": " + e.Message; }
@@ -430,11 +606,11 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     catch (Exception e) { w.WriteLine("color\t" + m + "\t_MatCapColor\tERROR " + e.GetType().Name + ": " + e.Message); }
                     // The matcap texture's content as the sampler reads it (sRGB-decoded into a linear target, then
                     // written as stored bytes of an sRGB PNG): to compare with the texture we bind.
-                    foreach (string p in DumpProps) {
+                    foreach (string p in DumpList()) {
                         try {
                             Texture t = mat.HasProperty(p) ? mat.GetTexture(p) : null;
                             if (t == null) { w.WriteLine("dump\t" + m + "\t" + p + "\tnull"); continue; }
-                            string file = output + ".tex" + m + p + ".png";
+                            string png = output + (face ? ".face" : "") + ".tex" + m + p + ".png";
                             var rt = RenderTexture.GetTemporary(t.width, t.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
                             var prev = RenderTexture.active;
                             // GetTemporary hands back the RT the previous same-size dump used: clear it to magenta
@@ -449,8 +625,15 @@ public sealed class KKCardShot : BaseUnityPlugin {
                             ulong h = 14695981039346656037UL; int magenta = 0;
                             for (int i = 0; i < px.Length; i++) { h ^= px[i]; unchecked { h *= 1099511628211UL; } }
                             for (int i = 0; i + 3 < px.Length; i += 4) if (px[i] == 255 && px[i + 1] == 0 && px[i + 2] == 255) magenta++;
-                            File.WriteAllBytes(file, read.EncodeToPNG()); UnityEngine.Object.Destroy(read);
-                            w.WriteLine("dump\t" + m + "\t" + p + "\t" + file + "\tid=" + t.GetInstanceID() + "\tpixfnv=" + h.ToString("x16") + "\tmagenta_px=" + magenta + "/" + (px.Length / 4));
+                            File.WriteAllBytes(png, read.EncodeToPNG()); UnityEngine.Object.Destroy(read);
+                            w.WriteLine("dump\t" + m + "\t" + p + "\t" + png + "\tid=" + t.GetInstanceID() + "\tpixfnv=" + h.ToString("x16") + "\tmagenta_px=" + magenta + "/" + (px.Length / 4));
+                            // Per channel (RGBA, the stored bytes as read back): min / max / mean, with the pixel count.
+                            int n = px.Length / 4; var mn = new int[] { 255, 255, 255, 255 }; var mx = new int[4]; var sum = new long[4];
+                            for (int i = 0; i + 3 < px.Length; i += 4) for (int c = 0; c < 4; c++) { int v = px[i + c]; if (v < mn[c]) mn[c] = v; if (v > mx[c]) mx[c] = v; sum[c] += v; }
+                            var sb = new System.Text.StringBuilder("dumpstats\t" + m + "\t" + p + "\t" + t.width + "x" + t.height + "\tpx=" + n);
+                            string[] ch = { "R", "G", "B", "A" };
+                            for (int c = 0; c < 4; c++) sb.Append("\t" + ch[c] + "=" + mn[c] + ".." + mx[c] + " mean " + (n > 0 ? (sum[c] / (double)n).ToString("0.00") : "-"));
+                            w.WriteLine(sb.ToString());
                         } catch (Exception e) { w.WriteLine("dump\t" + m + "\t" + p + "\tERROR " + e.GetType().Name + ": " + e.Message); }
                     }
                     try {
@@ -462,6 +645,69 @@ public sealed class KKCardShot : BaseUnityPlugin {
             }
         }
     }
+    // OK_KK_FACE_CREATE=1: <prefix>.facecreate.tsv, the face compose's inputs (Koikano/create_skinface, ChaControl
+    // .CreateFaceTexture, ChaControl.cs:3572-3770 (KK CharaStudio)): _Color (skinMainColor) and _Color2 (skinSubColor)
+    // from the live matCreate, read with GetColor and GetVector (the getter is a column), the card's own values beside
+    // them; and the two textures it samples (_ColorMask, texMain), dumped the KKCardShot way (Blit into an sRGB RT, so
+    // sampled = srgb_decode(stored)). CreateFaceTexture can release its inputs right after the build
+    // (releaseCustomInputTexture -> ReleaseFaceCustomTexture, :3765-3767), so a texture that is no longer bound is loaded
+    // again through the same list keys and _low rule the build used (:3586-3603, :3625-3642), and the line says
+    // src=live or src=reloaded.
+    private static void WriteFaceCreate(ChaControl cha, string output) {
+        using (var w = new StreamWriter(output + ".facecreate.tsv")) {
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var create = cha.customTexCtrlFace;
+            if (create == null) { w.WriteLine("create\tnull"); return; }
+            var mat = (Material)typeof(CustomTextureCreate).GetField("matCreate", flags).GetValue(create);
+            var main = (Texture)typeof(CustomTextureCreate).GetField("texMain", flags).GetValue(create);
+            w.WriteLine("shader\t" + (mat == null ? "null" : mat.shader.name) + "\tbase=" + create.baseW + "x" + create.baseH + "\thiPoly=" + cha.hiPoly + "\tsex=" + cha.sex + "\texType=" + cha.exType + "\treleaseInput=" + cha.releaseCustomInputTexture);
+            if (mat == null) return;
+            foreach (string p in new[] { "_Color", "_Color2" }) {
+                Color c = mat.GetColor(p); Vector4 v = mat.GetVector(p);
+                w.WriteLine("color\t" + p + "\tgetter=GetColor\t" + R(c.r) + "," + R(c.g) + "," + R(c.b) + "," + R(c.a) + "\tgetter=GetVector\t" + R(v.x) + "," + R(v.y) + "," + R(v.z) + "," + R(v.w));
+            }
+            Color sm = cha.fileBody.skinMainColor, ss = cha.fileBody.skinSubColor;
+            w.WriteLine("card\tskinMainColor\t" + R(sm.r) + "," + R(sm.g) + "," + R(sm.b) + "," + R(sm.a));
+            w.WriteLine("card\tskinSubColor\t" + R(ss.r) + "," + R(ss.g) + "," + R(ss.b) + "," + R(ss.a));
+            ListInfoBase info = null;
+            try { var comp = cha.objHead == null ? null : cha.objHead.GetComponent<ListInfoComponent>(); info = comp == null ? null : comp.data; } catch (Exception) { }
+            if (cha.sex == 0 && cha.exType == 1) { try { info = cha.lstCtrl.GetListInfo(ChaListDefine.CategoryNo.ex_bo_head, 0); } catch (Exception) { } }
+            Func<ChaListDefine.KeyType, ChaListDefine.KeyType, Texture> reload = (abKey, texKey) => {
+                if (info == null) return null;
+                string ab = info.GetInfo(abKey), name = info.GetInfo(texKey), man = info.GetInfo(ChaListDefine.KeyType.MainManifest);
+                if ("0" != name && !cha.hiPoly) name += "_low";
+                w.WriteLine("reload\t" + texKey + "\tab=" + ab + "\tname=" + name + "\tmanifest=" + man);
+                return CommonLib.LoadAsset<Texture2D>(ab, name, false, man);
+            };
+            Texture mask = mat.GetTexture("_ColorMask");
+            string maskSrc = "live";
+            if (mask == null) { mask = reload(ChaListDefine.KeyType.ColorMaskAB, ChaListDefine.KeyType.ColorMaskTex); maskSrc = "reloaded"; }
+            string mainSrc = "live";
+            if (main == null) { main = reload(ChaListDefine.KeyType.MainTexAB, ChaListDefine.KeyType.MainTex); mainSrc = "reloaded"; }
+            foreach (var e in new[] { new KeyValuePair<string, Texture>("_ColorMask", mask), new KeyValuePair<string, Texture>("texMain", main) }) {
+                string src = e.Key == "_ColorMask" ? maskSrc : mainSrc;
+                Texture t = e.Value;
+                if (t == null) { w.WriteLine("dump\t" + e.Key + "\tsrc=" + src + "\tnull"); continue; }
+                w.WriteLine("tex\t" + e.Key + "\tsrc=" + src + "\t" + TexInfo(t) + "\tst=" + (e.Key == "_ColorMask" ? (mat.GetTextureScale("_ColorMask").ToString("R") + mat.GetTextureOffset("_ColorMask").ToString("R")) : "-"));
+                string png = output + ".facecreate" + e.Key + ".png";
+                var rt = RenderTexture.GetTemporary(t.width, t.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+                var prev = RenderTexture.active;
+                RenderTexture.active = rt; GL.Clear(true, true, new Color(1f, 0f, 1f, 1f));
+                Graphics.Blit(t, rt);
+                RenderTexture.active = rt;
+                var read = new Texture2D(t.width, t.height, TextureFormat.RGBA32, false);
+                read.ReadPixels(new Rect(0, 0, t.width, t.height), 0, 0); read.Apply();
+                RenderTexture.active = prev; RenderTexture.ReleaseTemporary(rt);
+                byte[] px = read.GetRawTextureData();
+                ulong h = 14695981039346656037UL; int magenta = 0;
+                for (int i = 0; i < px.Length; i++) { h ^= px[i]; unchecked { h *= 1099511628211UL; } }
+                for (int i = 0; i + 3 < px.Length; i += 4) if (px[i] == 255 && px[i + 1] == 0 && px[i + 2] == 255) magenta++;
+                File.WriteAllBytes(png, read.EncodeToPNG()); UnityEngine.Object.Destroy(read);
+                w.WriteLine("dump\t" + e.Key + "\tsrc=" + src + "\t" + png + "\tpixfnv=" + h.ToString("x16") + "\tmagenta_px=" + magenta + "/" + (px.Length / 4));
+            }
+        }
+    }
+
     private static string TexInfo(Texture tex) {
         if (tex == null) return "null";
         string s = tex.name + "\ttype=" + tex.GetType().Name + "\tid=" + tex.GetInstanceID() + "\tsize=" + tex.width + "x" + tex.height;
@@ -469,6 +715,9 @@ public sealed class KKCardShot : BaseUnityPlugin {
         if (rt != null) s += "\trt_sRGB=" + rt.sRGB + "\trt_format=" + rt.format + "\trt_mips=" + rt.useMipMap;
         var t2 = tex as Texture2D;
         if (t2 != null) s += "\tt2d_format=" + t2.format + "\tt2d_mips=" + t2.mipmapCount;
+        // The sampler state Unity draws this texture with, and every texture whose sampler register it owns (a KKUTS slot
+        // with no sampler of its own borrows the owner's: ERROR_LOG 264-50). Unity 5.6 has one wrapMode for both axes.
+        s += "\tfilter=" + tex.filterMode + "\twrap=" + tex.wrapMode + "\taniso=" + tex.anisoLevel + "\tmipbias=" + R(tex.mipMapBias);
         return s;
     }
 
@@ -693,6 +942,15 @@ public sealed class KKCardShot : BaseUnityPlugin {
             new object[] { "head", new Vector3(b.center.x, b.min.y + h * 0.86f, b.center.z), h * 0.15f, 0f },
             new object[] { "torso", new Vector3(b.center.x, b.min.y + h * 0.62f, b.center.z), h * 0.2f, 0f },
             new object[] { "back", b.center, h * 0.55f, 180f } };
+        // OK_KK_YAW=<deg>,<deg>: the full and torso views again with the camera turned <deg> about the vertical axis
+        // through the same centre, named full-y<deg> / torso-y<deg> (2026-12-09, ERROR_LOG 264-86). Studio's character
+        // light is fixed in the scene (264 of 12-04: under_main_camera=False), so n.v turns with the camera and n.l does not.
+        foreach (string s in EnvList("OK_KK_YAW", new string[0])) {
+            float deg;
+            if (!float.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out deg)) continue;
+            views.Add(new object[] { "full-y" + s, b.center, h * 0.55f, deg });
+            views.Add(new object[] { "torso-y" + s, new Vector3(b.center.x, b.min.y + h * 0.62f, b.center.z), h * 0.2f, deg });
+        }
         Component grade = null;
         if (Camera.main != null) foreach (Component c in Camera.main.GetComponents<Component>())
             if (c != null && c.GetType().Name == "AmplifyColorEffect" || c != null && c.GetType().BaseType != null && c.GetType().BaseType.Name == "AmplifyColorBase") { grade = c; break; }
@@ -706,13 +964,53 @@ public sealed class KKCardShot : BaseUnityPlugin {
         var rt = new RenderTexture(W, H, 24); camera.targetTexture = rt;
         var capture = new Texture2D(W, H, TextureFormat.RGB24, false);
         var previous = RenderTexture.active;
+        // OK_KK_LADDER=1: eight unlit patches along the top 10% of every shot, linear 0, 1/8 .. 7/8, so the original's
+        // output path (shader output -> this camera's RT -> ReadPixels -> PNG) is read level by level the same way
+        // ours was (ERROR_LOG 264-51, 264-54). Hidden/Internal-Colored outputs vertex colour * _Color; _Color is a
+        // colour property, linearised on upload in Linear space, so it is given the gamma value of k/8.
+        string ladder = null;
+        var ladderParts = new List<GameObject>();
+        if (Environment.GetEnvironmentVariable("OK_KK_LADDER") == "1") {
+            var shader = Shader.Find("Hidden/Internal-Colored");
+            if (shader == null) ladder = "FAILED no Hidden/Internal-Colored";
+            else {
+                ladder = shader.name;
+                for (int k = 0; k < 8; ++k) {
+                    var m = new Mesh();
+                    m.vertices = new[] { new Vector3(-0.5f, -0.5f, 0f), new Vector3(0.5f, -0.5f, 0f), new Vector3(0.5f, 0.5f, 0f), new Vector3(-0.5f, 0.5f, 0f) };
+                    m.colors = new[] { Color.white, Color.white, Color.white, Color.white };
+                    m.triangles = new[] { 0, 2, 1, 0, 3, 2 };
+                    var mat = new Material(shader);
+                    float lin = k / 8f;
+                    mat.SetColor("_Color", new Color(lin, lin, lin, 1f).gamma);
+                    mat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.One);
+                    mat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.Zero);
+                    mat.SetInt("_ZWrite", 1); mat.SetInt("_ZTest", (int)UnityEngine.Rendering.CompareFunction.Always);
+                    mat.SetInt("_Cull", 0);
+                    var go = new GameObject("OpenKoikatsu KK ladder " + k);
+                    go.layer = 10;
+                    go.AddComponent<MeshFilter>().sharedMesh = m;
+                    go.AddComponent<MeshRenderer>().sharedMaterial = mat;
+                    go.transform.SetParent(cameraObject.transform, false);
+                    ladderParts.Add(go);
+                    ladder += "\t" + k + "/8 gamma=" + R(mat.GetColor("_Color").r);
+                }
+            }
+        }
         using (var w = new StreamWriter(output + ".shots.tsv")) {
+            if (ladder != null) w.WriteLine("ladder\t" + ladder + "\tcullingMask=" + camera.cullingMask);
             w.WriteLine("bounds_min\t" + V(b.min)); w.WriteLine("bounds_max\t" + V(b.max)); w.WriteLine("height\t" + R(h));
             w.WriteLine("graded\t" + graded + "\t" + (grade == null ? "none" : grade.GetType().Name));
             w.WriteLine("colorSpace\t" + QualitySettings.activeColorSpace);
             foreach (var v in views) {
                 string name = (string)v[0]; Vector3 c = (Vector3)v[1]; float size = (float)v[2], pitch = (float)v[3] * Mathf.Deg2Rad;
                 camera.orthographicSize = size;
+                for (int k = 0; k < ladderParts.Count; ++k) {
+                    float width = 2f * size * W / H / 8f;
+                    ladderParts[k].transform.localPosition = new Vector3(-size * W / H + width * (k + 0.5f), size * 0.9f, 0.5f);
+                    ladderParts[k].transform.localRotation = Quaternion.identity;
+                    ladderParts[k].transform.localScale = new Vector3(width, size * 0.2f, 1f);
+                }
                 camera.transform.position = c + new Vector3(0f, 0f, 3f * Mathf.Cos(pitch)) + new Vector3(3f * Mathf.Sin(pitch), 0f, 0f);
                 camera.transform.LookAt(c);
                 camera.Render();
@@ -726,6 +1024,9 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     RenderTexture.ReleaseTemporary(g);
                 }
                 w.WriteLine("view\t" + name + "\t" + V(c) + "\t" + R(size) + "\t" + R((float)v[3]));
+                // The view matrix this view rendered with (UNITY_MATRIX_V = worldToCameraMatrix, row-major r0c0..r3c3),
+                // so ours (cb4[9..12], built from UE's ResolvedView) can be compared value by value (ERROR_LOG 264-72).
+                w.WriteLine("view_matrix\t" + name + "\t" + M(camera.worldToCameraMatrix));
                 // Where Studio's character light is while this view renders: its parent chain, its world forward and
                 // Studio's main camera forward (2026-12-04: is charaLight on the camera? CameraLightCtrl.cs:148 only
                 // sets a local rotation). The shot camera above is this probe's own, so the main camera never moves here.
@@ -761,8 +1062,209 @@ public sealed class KKCardShot : BaseUnityPlugin {
                     key.shadows = was;
                 }
             }
+            // OK_KK_HIDE_AB=<renderer name>[,...]: the torso view again with those renderers disabled (shot-torso.hide.png),
+            // so a profile can be taken along the reference's own silhouette; and one line per enabled renderer with its
+            // material's shader, pass count, whether the OUTLINE pass is enabled and the keywords (264-98: is the outline
+            // pass drawn, read directly rather than inferred from a perturbation).
+            string hideAb = Environment.GetEnvironmentVariable("OK_KK_HIDE_AB");
+            if (!string.IsNullOrEmpty(hideAb)) {
+                var hideNames = new HashSet<string>(hideAb.Split(','));
+                foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) {
+                    if (!r.enabled || !r.gameObject.activeInHierarchy) continue;
+                    foreach (Material m in r.sharedMaterials) {
+                        if (m == null || m.shader == null) continue;
+                        w.WriteLine("renderer_pass\t" + r.name + "\t" + m.shader.name + "\tpassCount=" + m.passCount + "\toutline_enabled=" + m.GetShaderPassEnabled("OUTLINE") + "\tqueue=" + m.renderQueue + "\tkeywords=" + string.Join(" ", m.shaderKeywords));
+                    }
+                }
+                // 264-106: the outline width's per-vertex inputs on those renderers: _DetailMask's _ST, the root bone's and
+                // the renderer's lossy scale, and the normal lengths of the shared mesh and of a BakeMesh (a proxy for the
+                // skinned v1 the outline vertex program reads; BakeMesh may renormalise, so all ~1.000 says nothing).
+                foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) {
+                    if (!r.enabled || !hideNames.Contains(r.name)) continue;
+                    var m = r.sharedMaterial;
+                    if (m != null && m.HasProperty("_DetailMask"))
+                        w.WriteLine("detailmask_st\t" + r.name + "\tscale=" + R(m.GetTextureScale("_DetailMask").x) + "," + R(m.GetTextureScale("_DetailMask").y) + "\toffset=" + R(m.GetTextureOffset("_DetailMask").x) + "," + R(m.GetTextureOffset("_DetailMask").y) + "\twrap=" + (m.GetTexture("_DetailMask") == null ? "none" : m.GetTexture("_DetailMask").wrapMode.ToString()));
+                    w.WriteLine("renderer_scale\t" + r.name + "\tlossy=" + V(r.transform.lossyScale));
+                    // 264-111: the KKUTS outline vertex program's own inputs (coordinator R46/R48), as the material holds them;
+                    // a property the shader does not declare prints "absent", not 0.
+                    if (m != null) {
+                        var ins = new List<string>();
+                        foreach (string f in new[] { "_Cutoff", "_alpha_a", "_alpha_b", "_linetexon", "_OutlineAdjust", "_Farthest_Distance", "_Nearest_Distance", "_Is_BakedNormal", "_Offset_Z", "_linewidthG" })
+                            ins.Add(f + "=" + (m.HasProperty(f) ? R(m.GetFloat(f)) : "absent"));
+                        foreach (string t in new[] { "_Outline_Sampler", "_BakedNormal", "_OutlineTex" }) {
+                            if (!m.HasProperty(t)) { ins.Add(t + "=absent"); continue; }
+                            var tex = m.GetTexture(t);
+                            ins.Add(t + "=" + (tex == null ? "null" : tex.name + "(" + tex.width + "x" + tex.height + ")") + " st=" + R(m.GetTextureScale(t).x) + "," + R(m.GetTextureScale(t).y) + "," + R(m.GetTextureOffset(t).x) + "," + R(m.GetTextureOffset(t).y));
+                        }
+                        var gs = Shader.GetGlobalTexture("_Outline_Sampler");
+                        ins.Add("global_Outline_Sampler=" + (gs == null ? "null" : gs.name));
+                        w.WriteLine("outline_inputs\t" + r.name + "\tshader=" + m.shader.name + "\t" + string.Join("\t", ins.ToArray()));
+                        // 264-129: the alpha the outline PS tests against _Cutoff comes from these two textures through an
+                        // implicit-derivative Sample; per mip level, the alpha min/mean/share below 0.5 (a GPU copy per level
+                        // into a readable texture; a level that cannot be copied prints why).
+                        foreach (string t in new[] { "_MainTex", "_AlphaMask" }) {
+                            if (!m.HasProperty(t)) { w.WriteLine("alpha_mips\t" + r.name + "\t" + t + "\tabsent"); continue; }
+                            var tx = m.GetTexture(t) as Texture2D;
+                            if (tx == null) { w.WriteLine("alpha_mips\t" + r.name + "\t" + t + "\t" + (m.GetTexture(t) == null ? "null" : "not2D:" + m.GetTexture(t).GetType().Name)); continue; }
+                            var lv = new List<string>();
+                            for (int mip = 0; mip < tx.mipmapCount; ++mip) {
+                                int mw = Math.Max(1, tx.width >> mip), mh = Math.Max(1, tx.height >> mip);
+                                try {
+                                    var dst = new Texture2D(mw, mh, tx.format, false);
+                                    Graphics.CopyTexture(tx, 0, mip, dst, 0, 0);
+                                    var px = dst.GetPixels(); float mn = 1f, sum = 0f; int lo = 0;
+                                    foreach (var p in px) { if (p.a < mn) mn = p.a; sum += p.a; if (p.a < 0.5f) ++lo; }
+                                    lv.Add(mip + ":" + mw + "x" + mh + " min=" + R(mn) + " mean=" + R(sum / px.Length) + " lt.5=" + R((float)lo / px.Length));
+                                    UnityEngine.Object.Destroy(dst);
+                                } catch (Exception e) { lv.Add(mip + ":" + mw + "x" + mh + " fail=" + e.GetType().Name); }
+                            }
+                            w.WriteLine("alpha_mips\t" + r.name + "\t" + t + "\t" + tx.name + "\tfmt=" + tx.format + "\tmips=" + tx.mipmapCount + "\tfilter=" + tx.filterMode + "\taniso=" + tx.anisoLevel + "\tbias=" + R(tx.mipMapBias) + "\t" + string.Join(" | ", lv.ToArray()));
+                        }
+                    }
+                    // What else runs on the shot camera (image effects are components on its GameObject; command buffers
+                    // ride on the camera itself) next to Camera.main's, which CopyFrom took its settings from (R51-1).
+                    Func<Camera, string> camInfo = cam => {
+                        if (cam == null) return "none";
+                        var names = new List<string>();
+                        foreach (var co in cam.gameObject.GetComponents<Component>()) names.Add(co.GetType().Name + ((co is Behaviour) ? ((((Behaviour)co).enabled) ? "" : "(off)") : ""));
+                        return cam.name + " components=" + string.Join(",", names.ToArray()) + " cmdbufs=" + cam.commandBufferCount + " hdr=" + cam.allowHDR + " path=" + cam.actualRenderingPath;
+                    };
+                    w.WriteLine("camera_effects\tshot=" + camInfo(camera) + "\tmain=" + camInfo(Camera.main));
+                    w.WriteLine("aa_state\tcamera_rt_aa="+ (camera.targetTexture == null ? "none" : camera.targetTexture.antiAliasing.ToString()) + "\tquality_aa=" + QualitySettings.antiAliasing + "\tallowMSAA=" + camera.allowMSAA);
+                    var smr = r as SkinnedMeshRenderer;
+                    if (smr == null) continue;
+                    w.WriteLine("root_bone\t" + r.name + "\t" + (smr.rootBone == null ? "none" : smr.rootBone.name + "\tlossy=" + V(smr.rootBone.lossyScale)));
+                    foreach (string which in new[] { "shared", "baked" }) {
+                        Mesh mesh = smr.sharedMesh;
+                        if (which == "baked") { mesh = new Mesh(); smr.BakeMesh(mesh); }
+                        var ns = mesh.normals; var lens = new float[ns.Length];
+                        for (int j = 0; j < ns.Length; ++j) lens[j] = ns[j].magnitude;
+                        Array.Sort(lens);
+                        Func<float, string> q = p => lens.Length == 0 ? "-" : R(lens[Math.Min(lens.Length - 1, (int)(lens.Length * p))]);
+                        w.WriteLine("normal_len\t" + r.name + "\t" + which + "\tn=" + lens.Length + "\tmin=" + q(0f) + "\tp10=" + q(.1f) + "\tp50=" + q(.5f) + "\tp90=" + q(.9f) + "\tmax=" + q(.9999f));
+                        // The vertices the torso view sees edge-on (|unit normal . view| < 0.2, the torso camera looks along
+                        // world -Z), selected on the normalised direction so the length is not part of the selection key
+                        // (coordinator R44-2); their raw lengths, and how many normals are too short to have a direction.
+                        var sil = new List<float>(); int zero = 0;
+                        for (int j = 0; j < ns.Length; ++j) {
+                            float len = ns[j].magnitude;
+                            if (len < 1e-4f) { ++zero; continue; }
+                            Vector3 nw = r.transform.TransformDirection(ns[j] / len);
+                            if (Mathf.Abs(Vector3.Dot(nw, new Vector3(0f, 0f, -1f))) < 0.2f) sil.Add(len);
+                        }
+                        sil.Sort();
+                        Func<float, string> sq = p => sil.Count == 0 ? "-" : R(sil[Math.Min(sil.Count - 1, (int)(sil.Count * p))]);
+                        w.WriteLine("normal_len_silhouette\t" + r.name + "\t" + which + "\tselected=" + sil.Count + "\tzero_len=" + zero + "\tp10=" + sq(.1f) + "\tp50=" + sq(.5f) + "\tp90=" + sq(.9f));
+                        if (which == "baked") UnityEngine.Object.Destroy(mesh);
+                    }
+                }
+                var hidden = new List<Renderer>();
+                foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true))
+                    if (r.enabled && hideNames.Contains(r.name)) { r.enabled = false; hidden.Add(r); }
+                foreach (var v in views) {
+                    if ((string)v[0] != "torso") continue;
+                    Vector3 c = (Vector3)v[1]; float size = (float)v[2];
+                    camera.orthographicSize = size;
+                    camera.transform.position = c + new Vector3(0f, 0f, 3f); camera.transform.LookAt(c);
+                    camera.Render();
+                    RenderTexture.active = rt; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
+                    File.WriteAllBytes(output + ".shot-torso.hide.png", capture.EncodeToPNG());
+                }
+                foreach (var r in hidden) r.enabled = true;
+                w.WriteLine("hide_ab\t" + hideAb + "\thidden=" + hidden.Count);
+                // The same triplet with every light's shadows off (shot-torso.ns.base / .ns.lw0 / .ns.hide): hiding the
+                // body also removes the shadow it casts on the clothes, so "no outline vs no body" outlines the body plus
+                // its shadow (264-99). Lights and _linewidthG are put back.
+                var shadowed = new List<KeyValuePair<Light, LightShadows>>();
+                foreach (Light l in Resources.FindObjectsOfTypeAll<Light>())
+                    if (l != null && l.gameObject.scene.name != null && l.shadows != LightShadows.None) { shadowed.Add(new KeyValuePair<Light, LightShadows>(l, l.shadows)); l.shadows = LightShadows.None; }
+                float lwWas = Shader.GetGlobalFloat("_linewidthG");
+                // "nool": only the hidden renderers' own OUTLINE pass off (Material.SetShaderPassEnabled), every other
+                // part keeps its outline; _linewidthG is global and takes every part's outline with it (264-100).
+                // 264-129: oa0 (_OutlineAdjust=0, only the outline cbuffer has it), lineoff (_linetexon=0, only the surface cbuffer),
+                // cut0 (_Cutoff=0, both): each as a MaterialPropertyBlock on the hidden renderers only, like nool.
+                var mpbArms = new Dictionary<string, KeyValuePair<string, float>> { { "nool", new KeyValuePair<string, float>("_linewidthG", 0f) }, { "oa0", new KeyValuePair<string, float>("_OutlineAdjust", 0f) }, { "lineoff", new KeyValuePair<string, float>("_linetexon", 0f) }, { "cut0", new KeyValuePair<string, float>("_Cutoff", 0f) } };
+                foreach (string arm in new[] { "base", "lw0", "nool", "oa0", "lineoff", "cut0", "hide" }) {
+                    Shader.SetGlobalFloat("_linewidthG", arm == "lw0" ? 0f : lwWas);
+                    // SetShaderPassEnabled goes by the LightMode tag and the OUTLINE pass has none, so it was a no-op (264-100);
+                    // a MaterialPropertyBlock with _linewidthG=0 on just those renderers overrides the global for them only.
+                    var passOff = new List<KeyValuePair<Renderer, MaterialPropertyBlock>>();
+                    if (mpbArms.ContainsKey(arm)) foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true))
+                        if (r.enabled && hideNames.Contains(r.name)) { var was = new MaterialPropertyBlock(); r.GetPropertyBlock(was); var mpb = new MaterialPropertyBlock(); r.GetPropertyBlock(mpb); mpb.SetFloat(mpbArms[arm].Key, mpbArms[arm].Value); r.SetPropertyBlock(mpb); passOff.Add(new KeyValuePair<Renderer, MaterialPropertyBlock>(r, was)); }
+                    var off = new List<Renderer>();
+                    if (arm == "hide") foreach (Renderer r in cha.GetComponentsInChildren<Renderer>(true)) if (r.enabled && hideNames.Contains(r.name)) { r.enabled = false; off.Add(r); }
+                    foreach (var v in views) {
+                        if ((string)v[0] != "torso") continue;
+                        Vector3 c = (Vector3)v[1]; float size = (float)v[2];
+                        camera.orthographicSize = size;
+                        camera.transform.position = c + new Vector3(0f, 0f, 3f); camera.transform.LookAt(c);
+                        camera.Render();
+                        RenderTexture.active = rt; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
+                        File.WriteAllBytes(output + ".shot-torso.ns." + arm + ".png", capture.EncodeToPNG());
+                        // OK_KK_ALSO_SCALE=<n>: the same arm again at n x the 1x pixels in this same run and state
+                        // (264-124: the 1x and 4x references came from different runs).
+                        foreach (string alsoS in (Environment.GetEnvironmentVariable("OK_KK_ALSO_SCALE") ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)) { int also; if (!int.TryParse(alsoS, out also) || also < 1 || also > 4) { w.WriteLine("also_scale_bad\t" + alsoS); continue; }
+                            int w2 = 1600 * also, h2 = 1000 * also;
+                            var rt2 = new RenderTexture(w2, h2, 24); camera.targetTexture = rt2; camera.Render();
+                            RenderTexture.active = rt2; var cap2 = new Texture2D(w2, h2, TextureFormat.RGB24, false);
+                            cap2.ReadPixels(new Rect(0, 0, w2, h2), 0, 0); cap2.Apply();
+                            File.WriteAllBytes(output + ".shot-torso.ns." + arm + ".x" + also + ".png", cap2.EncodeToPNG());
+                            camera.targetTexture = rt; RenderTexture.active = rt; UnityEngine.Object.Destroy(cap2); rt2.Release(); UnityEngine.Object.Destroy(rt2);
+                        }
+                    }
+                    foreach (var r in off) r.enabled = true;
+                    // Read back what the arm put on each renderer before restoring, and after (the arm must not leak into the next card).
+                    var during = new List<string>();
+                    foreach (var kv in passOff) { var now = new MaterialPropertyBlock(); kv.Key.GetPropertyBlock(now); during.Add(R(now.GetFloat(mpbArms[arm].Key))); }
+                    foreach (var kv in passOff) kv.Key.SetPropertyBlock(kv.Value.isEmpty ? null : kv.Value);
+                    var after = new List<string>();
+                    foreach (var kv in passOff) { var now = new MaterialPropertyBlock(); kv.Key.GetPropertyBlock(now); after.Add((now.isEmpty ? "empty" : R(now.GetFloat(mpbArms[arm].Key)))); }
+                    if (mpbArms.ContainsKey(arm)) w.WriteLine(arm + "_mpb\t" + mpbArms[arm].Key + "=" + R(mpbArms[arm].Value) + "\t" + passOff.Count + "\tduring=" + string.Join(",", during.ToArray()) + "\tafter=" + string.Join(",", after.ToArray()));
+                }
+                Shader.SetGlobalFloat("_linewidthG", lwWas);
+                foreach (var kv in shadowed) kv.Key.shadows = kv.Value;
+                w.WriteLine("hide_ab_noshadow\tlights_off=" + shadowed.Count + "\tlinewidth_restored=" + R(Shader.GetGlobalFloat("_linewidthG")));
+            }
+            // OK_KK_GLOBAL_AB=<label>:<global>=<value>[;...]: the torso view again with one shader global float set
+            // (Shader.SetGlobalFloat), named shot-torso.<label>.png; the value is read back before the shot and the
+            // global put back after it (ERROR_LOG 264-96: is the reference's body outline drawn at all? _linewidthG is a
+            // global, the body material has no property of that name, 264-93).
+            string globalAb = Environment.GetEnvironmentVariable("OK_KK_GLOBAL_AB");
+            if (!string.IsNullOrEmpty(globalAb)) {
+                foreach (string item in globalAb.Split(';')) {
+                    int colon = item.IndexOf(':'), eq = item.IndexOf('=');
+                    if (colon <= 0 || eq <= colon + 1) { w.WriteLine("global_ab\tFAILED unparsed " + item); continue; }
+                    string label = item.Substring(0, colon), global = item.Substring(colon + 1, eq - colon - 1);
+                    // A value with commas is a vector (Shader.SetGlobalVector, x,y,z,w), otherwise a float.
+                    string[] parts = item.Substring(eq + 1).Split(',');
+                    var vals = new float[parts.Length];
+                    bool parsed = parts.Length == 1 || parts.Length == 4;
+                    for (int j = 0; parsed && j < parts.Length; ++j)
+                        parsed = float.TryParse(parts[j], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out vals[j]);
+                    if (!parsed) { w.WriteLine("global_ab\tFAILED unparsed " + item); continue; }
+                    bool vec = parts.Length == 4;
+                    Vector4 wasV = Shader.GetGlobalVector(global);
+                    float wasF = Shader.GetGlobalFloat(global);
+                    if (vec) Shader.SetGlobalVector(global, new Vector4(vals[0], vals[1], vals[2], vals[3])); else Shader.SetGlobalFloat(global, vals[0]);
+                    string was = vec ? V4(wasV) : R(wasF);
+                    string now = vec ? V4(Shader.GetGlobalVector(global)) : R(Shader.GetGlobalFloat(global));
+                    foreach (var v in views) {
+                        if ((string)v[0] != "torso") continue;
+                        Vector3 c = (Vector3)v[1]; float size = (float)v[2];
+                        camera.orthographicSize = size;
+                        camera.transform.position = c + new Vector3(0f, 0f, 3f); camera.transform.LookAt(c);
+                        camera.Render();
+                        RenderTexture.active = rt; capture.ReadPixels(new Rect(0, 0, W, H), 0, 0); capture.Apply();
+                        File.WriteAllBytes(output + ".shot-torso." + label + ".png", capture.EncodeToPNG());
+                    }
+                    if (vec) Shader.SetGlobalVector(global, wasV); else Shader.SetGlobalFloat(global, wasF);
+                    string restored = vec ? V4(Shader.GetGlobalVector(global)) : R(Shader.GetGlobalFloat(global));
+                    w.WriteLine("global_ab\t" + label + "\t" + global + "\twas=" + was + "\tset=" + now + "\trestored=" + restored + "\trt_aa=" + rt.antiAliasing);
+                }
+            }
         }
         RenderTexture.active = previous; camera.targetTexture = null;
+        foreach (var go in ladderParts) UnityEngine.Object.Destroy(go);
         UnityEngine.Object.Destroy(capture); UnityEngine.Object.Destroy(rt); UnityEngine.Object.Destroy(cameraObject);
     }
 }

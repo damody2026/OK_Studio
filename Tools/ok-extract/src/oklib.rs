@@ -1658,7 +1658,38 @@ pub fn session_cache_location() -> Option<PathBuf> {
 /// (`mods::find_guids_inner`, the `modsindex::serves` branch). So in the reader those two are **not** examples of
 /// this rule, and which ids it reaches there is unmeasured: only one whose archive is in neither the installation
 /// nor the library index (2026-12-05).
-const SESSION_CACHE_REVISION: u32 = 56;
+/// 57: the body's MaterialEditor `DetailMask` keeps a record that says sRGB (extract::apply_me_body_detail_mask, the
+/// same `mark_material_editor_texture` the head's ME masks take). The record used to be removed, and a slot with no
+/// record takes the UE call site's linear default: the shader read the card's mask undecoded where the original's
+/// MaterialEditor texture is sRGB (c06: stored bytes identical to the reference's, seen values G/B 32/26 of 255 apart).
+/// 9 of the 12 KK reference cards hold this override (c01-c06, c09-c11). The body's ME `linemask`/`alphamask` take the
+/// same branch shape and are not part of this (2026-12-08).
+/// 58: the body's MaterialEditor shader switch also writes the shader's MaterialEditor XML `DefaultValue`s (Float and
+/// Color) after the card's draw settings and before its ME floats and colours, as KK `MaterialAPI.SetShader` does
+/// (accessories::apply_me_body_xml_defaults). KKUTS bodies gain about 93 values; c12 `_SpecularPower` -1 -> 0 (the
+/// reference reads 0), c01 `_rimV`/`_rimpower` 0.4/0.1 -> 0/0. On screen the body moves by one of them,
+/// `_2nd_ShadeColor` 0.6 -> 0.75 (ledger 264-10). Only the body; the face's switch is logged and left as it was. An OK
+/// card carries the answer as `me-shader-defaults`, optional (2026-12-08).
+/// 59: the face's MaterialEditor shader switch takes the same XML defaults (the 58 hold-back is gone, ledger 264-20):
+/// on the KKUTS face `_1st_ShadeColor` 0.75 -> 0.85 among them, lightening the face's shade on 7 cards (2026-12-08).
+/// 60: the face's main mesh `_NormalMap` carries an explicit runtime record `[1,w,w,1,1]` (extract::mark_face_normal_srgb,
+/// the head family's): it had no normal landing and sampled the author's sRGB bytes raw (y +0.46 on a flat normal,
+/// ledger 264-25/27). Bytes unchanged; only the record is new (2026-12-08).
+/// 61: a head pinned to a mod with no list row falls back to vanilla row 0 like the original (face_texture::
+/// resolve_face_entry), so the face is composed with that row's colour mask and both skin colours instead of the skin
+/// colour alone (ledger 264-29/30). Only cards whose head mod was absent change; 0 of the 101 crowd OK cards do
+/// (their head row always resolves, so the fallback never runs there). Who it protects: OK cards converted from KK
+/// cards whose head mod was absent at conversion -- a family that does not exist today; unmeasured, bounded
+/// (2026-12-08).
+/// 62: the body's MaterialEditor `_NormalMapDetail` is stored gamma-encoded with an explicit `[1,w,w,1,1]` record
+/// (clothes_texture::body_me_detail_normal_stored_png, the head family's form). It was linear bytes in a slot sampled
+/// as sRGB: a flat detail normal reached the shader as y −0.57 and tilted every such body's base-shade normal (ledger
+/// 264-87/88; c01/c03 D1 −37.7/−21.5 came from it). Only bodies holding this ME override change (2026-12-09).
+/// 63: the same encode now also covers the catalogue's (cat 420) bundle detail normal, and both are encoded only under
+/// the KKUTS/KKUSS condition that writes the record (clothes_texture::body_detail_normal_for_srgb_slot). The bundle's
+/// raw bytes sat in that sRGB slot too: c09 shader-seen y −0.553, D1 −27.9 (ledger 264-90). Changes KKUTS/KKUSS bodies
+/// with a catalogue detail normal; a non-KKUTS body's ME detail goes back to its unencoded (never sampled) form.
+const SESSION_CACHE_REVISION: u32 = 63;
 /// What the library contributes to an open, by content (not file times): the same library in another clone, after a
 /// git checkout or a copy gives the same identity, so its cached opens stay valid there. Memoized per process.
 fn library_identity(lib: &Path) -> String {

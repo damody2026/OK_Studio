@@ -7111,12 +7111,34 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 				Output.Followers.Add(Follow);
 				bGpu = true;
 				if (OKIsGenitalMesh(Lower)) Output.GenitalPrimitives.Add(Follow);
-				const bool bSkinOutline = Part.ShaderKind == 5 || Part.ShaderKind == 7;
+				// A body skin gets the outline shell when its source shader has an OUTLINE pass (PassState, the same
+				// source test bOutlinable reads), not only when the session tags it shader_kind 5/7: a body the card
+				// draws with KKUTS is shader_kind 0 and its source OUTLINE pass was dropped (ERROR_LOG 264-95, 264-101).
+				// OK_SKIN_SHELL_LEGACY=7105|7171|all puts one gate (or both) back on shader_kind, the negative arm.
+				static const FString SkinShellLegacy = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_SKIN_SHELL_LEGACY"));
+				const bool bSkinKind = Part.ShaderKind == 5 || Part.ShaderKind == 7;
+				const bool bSourceOutlinePass = PassState.bKnown ? PassState.bOutline : !OKShaderHasNoOutlinePass(ShaderName.Get(Source, i));
+				// Off by default as a scheduling decision, not a revert (264-101, coordinator R38): the source says these bodies
+				// have a shell (12/12 reference bodies _OUTLINE_ON), but our shell is still wider and darker than the source's
+				// (264-100: equivalent black width 1.09/0.69 px vs 0.15/0.31), so turning it on now moves the 9 cards' changed
+				// pixels away from the reference (mean|x-ref| 43 -> 68). Turn it on once the shell's width/darkness is at the
+				// reference's scale; the registered direction is that those 9 cards then come CLOSER. If they do not, that fix
+				// is incomplete; it does not mean this gate is wrong. OK_SKIN_SHELL_SOURCE=1 turns it on.
+				static const bool bSkinShellSourceOn = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_SKIN_SHELL_SOURCE")) == TEXT("1");
+				const bool bSourceSkinShell = bSkinShellSourceOn && bBody && bSourceOutlinePass;
+				if (Lower.StartsWith(TEXT("o_body")))
+					UE_LOG(LogTemp, Display, TEXT("OK skin shell inputs part=%s on=%d body=%d pass_known=%d pass_outline=%d source_outline=%d shader_kind=%d outlinable=%d"),
+						*Name, bSkinShellSourceOn ? 1 : 0, bBody ? 1 : 0, PassState.bKnown ? 1 : 0, PassState.bOutline ? 1 : 0, bSourceOutlinePass ? 1 : 0, Part.ShaderKind, bOutlinable ? 1 : 0);
+				const bool bSkinOutline = bSkinKind || bSourceSkinShell;
+				const bool bSkinOutline7105 = (SkinShellLegacy == TEXT("7105") || SkinShellLegacy == TEXT("all")) ? bSkinKind : bSkinOutline;
+				const bool bSkinOutline7171 = (SkinShellLegacy == TEXT("7171") || SkinShellLegacy == TEXT("all")) ? bSkinKind : bSkinOutline;
 				// A part on a shared parent whose family has no _Outline gets no shell (it would draw the default material).
 				const bool bNoSharedOutline = ShadowParams.CookedMaterial && OKSharedParents() && !ShadowParams.CookedOutline;
 				if (!bNoSharedOutline && bOutlinable && (Part.ShaderKind == 3 || Part.ShaderKind == 9 ||
-					(bSkinOutline && !bFaceSkin && Source.MorphCount(i) == 0)) && View.normals)
+					(bSkinOutline7105 && !bFaceSkin && Source.MorphCount(i) == 0)) && View.normals)
 				{
+					if (bSkinOutline7105 && !bSkinKind && !bFaceSkin && Source.MorphCount(i) == 0)
+						UE_LOG(LogTemp, Display, TEXT("OK skin shell gate=7105 source-outline part=%s shader_kind=%d"), *Name, Part.ShaderKind);
 					// Koikano/main_clothes_opaque has a separate outward Outline
 					// pass. Its reverse winding and original skin weights keep fold
 					// seams attached to the deforming garment.
@@ -7180,8 +7202,9 @@ bool AKKPreviewActor::BuildSessionPartRange(FOkSession& Source,FPartBuildOutput&
 					Slot.SessionPartIndex = Published;
 					Slot.bHideWhenClosed = bHideClosed;
 					Slot.InsideBit = LowName == TEXT("cf_o_tooth") ? 1 : LowName == TEXT("cf_o_canine") ? 2 : LowName == TEXT("o_tang") ? 4 : 0;
-					if (!bNoSharedOutline && bOutlinable && bSkinOutline && View.normals)
+					if (!bNoSharedOutline && bOutlinable && bSkinOutline7171 && View.normals)
 					{
+						if (!bSkinKind) UE_LOG(LogTemp, Display, TEXT("OK skin shell gate=7171 source-outline part=%s shader_kind=%d"), *Name, Part.ShaderKind);
 						// The face shell needs its own morph buffer, with exactly the
 						// surface's local pose and expression weights. Do not freeze it
 						// in reference pose or suppress the source alpha/detail mask.
@@ -13499,18 +13522,40 @@ void AKKPreviewActor::SetupStudioView(bool PreserveWorld)
 		GEngine->Exec(World, TEXT("show SkyAtmosphere 0"));
 		GEngine->Exec(World, TEXT("show VolumetricCloud 0"));
 	}
-	// Take our own volume from the last call down before spawning the next one (2026-12-08). This used to spawn one
-	// every time and destroy none: SetDisplayFilter counted 2 -> 3 -> 4 -> 5 post processes over four card opens, with
-	// no bound. The cleanup loop above does not cover it -- it only hides and disables collision, and an
-	// APostProcessVolume has no primitive to hide: a hidden one keeps grading (that run wrote to all five). It stayed
-	// invisible only because every volume carried identical settings; the tonemapper blends at most four user LUTs
-	// (PostProcessCombineLUTs.usf:208/212/216/220), so once they differ the picture is undefined and the fifth onwards
-	// cannot blend at all. By tag, not by a member: the ones already leaked in this session outlive an actor reload.
-	TArray<APostProcessVolume*> Ours;
-	for (TActorIterator<APostProcessVolume> It(World); It; ++It)
-		if (It->ActorHasTag(TEXT("OKStudioPostProcess"))) Ours.Add(*It);
-	for (APostProcessVolume* V : Ours) V->Destroy();   // gathered first: Destroy() takes the actor out from under the iterator
-	const int32 TakenDown = Ours.Num();
+	// Each card open calls this again. The studio's own post-process volume, lights and backdrop from the previous
+	// open were only hidden by the loop above, and an unbound volume applies while hidden: they piled up one set per
+	// card (ledger 264-95: 6 volumes by the fifth card, a D3D12 PageFault on the heaviest card after four opens;
+	// 2026-12-08 on the other tree: SetDisplayFilter counted 2 -> 3 -> 4 -> 5 post processes over four card opens).
+	// An APostProcessVolume has no primitive to hide, so hiding it does not stop it grading -- that run wrote to all
+	// five, and stayed invisible only because every volume carried identical settings; the tonemapper blends at most
+	// four user LUTs (PostProcessCombineLUTs.usf:208/212/216/220), so once they differ the picture is undefined and
+	// the fifth onwards cannot blend at all. By tag, not by a member: the ones already leaked in this session outlive
+	// an actor reload. **Both tag spellings are matched** -- the two trees spawned this volume as `OKStudioPP` and as
+	// `OKStudioPostProcess`, so a session that already leaked one under either name is still cleaned up (2026-12-11
+	// integration). OK_STUDIO_KEEP_OLD=1 keeps them (the negative arm of the guard below).
+	int32 TakenDown = 0;
+	{
+		static const bool bKeepOld = !FPlatformMisc::GetEnvironmentVariable(TEXT("OK_STUDIO_KEEP_OLD")).IsEmpty();
+		TArray<AActor*> Old;
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			if (It->ActorHasTag(TEXT("OKStudioPP")) || It->ActorHasTag(TEXT("OKStudioPostProcess"))
+				|| It->ActorHasTag(TEXT("OKStudioLight")) || It->ActorHasTag(TEXT("OKStudioBackdrop")))
+			{
+				Old.Add(*It);
+			}
+		}
+		if (!bKeepOld)
+		{
+			// Gathered first: Destroy() takes the actor out from under the iterator.
+			for (AActor* A : Old)
+			{
+				if (Cast<APostProcessVolume>(A)) ++TakenDown;
+				A->Destroy();
+			}
+		}
+		UE_LOG(LogTemp, Display, TEXT("OK studio scene cleanup: %d old studio actor(s) %s"), Old.Num(), bKeepOld ? TEXT("kept (OK_STUDIO_KEEP_OLD)") : TEXT("destroyed"));
+	}
 	for (TActorIterator<APostProcessVolume> It(World); It; ++It)
 	{
 		ApplyStudioExposure(It->Settings);
@@ -13519,6 +13564,8 @@ void AKKPreviewActor::SetupStudioView(bool PreserveWorld)
 	}
 	if (APostProcessVolume* StudioPP = World->SpawnActor<APostProcessVolume>(Rig.BodyCenter, FRotator::ZeroRotator))
 	{
+		// Both spellings: the cleanup above matches either, and the leak guard below counts `OKStudioPP`.
+		StudioPP->Tags.Add(TEXT("OKStudioPP"));
 		StudioPP->Tags.Add(TEXT("OKStudioPostProcess"));
 		StudioPP->bUnbound = true;
 		StudioPP->Priority = 100.f;
@@ -13527,7 +13574,41 @@ void AKKPreviewActor::SetupStudioView(bool PreserveWorld)
 		// UE's own color-grading LUT runs at the tonemapper's color stage. The
 		// table is generated from KKS BetterColorPicker's inverse filter, so it
 		// affects every card and the live viewport without per-material tuning.
-		ApplyRememberedDisplayFilter(StudioPP->Settings);
+		// A remembered display filter (the user's own choice, ApplyRememberedDisplayFilter -> true when it applied one)
+		// wins; with none remembered, the default KKS saturation LUT. The two trees had only one of these each, and
+		// they are not the same thing -- one is what the user picked, the other the shipped default (2026-12-11
+		// integration). OK_NO_LUT=1 takes both out.
+		if (FPlatformMisc::GetEnvironmentVariable(TEXT("OK_NO_LUT")) == TEXT("1"))
+		{
+			// The arm says so in the log ("OK arm NAME=VALUE", read back by kk_reader_shots); before 2026-12-09 it fell
+			// into the branch below and logged "LUT missing", which read like a broken install.
+			UE_LOG(LogTemp, Display, TEXT("OK arm OK_NO_LUT=1: ColorGradingLUT not applied"));
+		}
+		else if (!ApplyRememberedDisplayFilter(StudioPP->Settings))
+		{
+			UTexture2D* Lut = ColorLookupTextureFromPngFile(FPaths::ProjectContentDir() / TEXT("KKPreview/KKSDefaultSaturationLUT16.png"));
+			if (Lut)
+			{
+				StudioPP->Settings.bOverride_ColorGradingLUT = true;
+				StudioPP->Settings.ColorGradingLUT = Lut;
+				StudioPP->Settings.bOverride_ColorGradingIntensity = true;
+				StudioPP->Settings.ColorGradingIntensity = 1.f;
+			}
+			else
+			{
+				UE_LOG(LogTemp, Warning, TEXT("OK default KKS saturation LUT missing"));
+			}
+		}
+		// OK_NO_BLOOM=1: a comparison arm, like OK_NO_LUT. Nobody chose the reader's bloom -- no layer overrides it, so the
+		// engine default 0.675 (threshold -1) applies (read back 2026-12-08, ERROR_LOG ledger 一之三百四十九) -- and the
+		// KK reference probe renders without image effects. The product keeps its default; this only lets a
+		// comparison take bloom out on our side.
+		if (FPlatformMisc::GetEnvironmentVariable(TEXT("OK_NO_BLOOM")) == TEXT("1"))
+		{
+			StudioPP->Settings.bOverride_BloomIntensity = true;
+			StudioPP->Settings.BloomIntensity = 0.f;
+			UE_LOG(LogTemp, Display, TEXT("OK arm OK_NO_BLOOM=1: StudioPP BloomIntensity=0"));
+		}
 	}
 	UE_LOG(LogTemp, Display, TEXT("OK studio post process: took down %d, spawned 1"), TakenDown);
 	{
@@ -13538,6 +13619,7 @@ void AKKPreviewActor::SetupStudioView(bool PreserveWorld)
 			{
 				return nullptr;
 			}
+			L->Tags.Add(TEXT("OKStudioLight"));
 			if (UDirectionalLightComponent* C = Cast<UDirectionalLightComponent>(L->GetLightComponent()))
 			{
 				C->SetMobility(EComponentMobility::Movable);
@@ -13570,7 +13652,19 @@ void AKKPreviewActor::SetupStudioView(bool PreserveWorld)
 		for(int32 Section=0;Section<6;++Section) Shell->SetMaterial(Section,Gray);
 		OkUpdateStudioBackdrop(World,GetComponentsBoundingBox(true),{Rig.BodyLoc,Rig.FaceLoc,Rig.SideLoc});
 	}
-
+	// The guard's reading (ledger 264-95): after N opens, ours must be exactly 1 / 3 / 1 and every total equal to the
+	// first open's; with OK_STUDIO_KEEP_OLD=1 the totals grow by one set per open.
+	{
+		int32 Ppv = 0, OurPpv = 0, Dir = 0, OurDir = 0, Backdrops = 0;
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			if (It->IsActorBeingDestroyed()) continue;
+			if (Cast<APostProcessVolume>(*It)) { ++Ppv; OurPpv += It->ActorHasTag(TEXT("OKStudioPP")) ? 1 : 0; }
+			if (Cast<ADirectionalLight>(*It)) { ++Dir; OurDir += It->ActorHasTag(TEXT("OKStudioLight")) ? 1 : 0; }
+			Backdrops += It->ActorHasTag(TEXT("OKStudioBackdrop")) ? 1 : 0;
+		}
+		UE_LOG(LogTemp, Display, TEXT("OK studio scene actors ppv=%d (ours %d) dirlights=%d (ours %d) backdrops=%d"), Ppv, OurPpv, Dir, OurDir, Backdrops);
+	}
 }
 
 // ---------------------------------------------------------------------------

@@ -26,6 +26,7 @@
 #include "InputKeyEventArgs.h"
 #include "Misc/App.h"
 #include "Misc/CoreDelegates.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/StringOutputDevice.h"
 #include "Serialization/JsonReader.h"
@@ -241,10 +242,29 @@ void Routes()
   TArray<TWeakObjectPtr<UDreamWidget>> Hidden;
   if(!Ui)if(UWorld* W=World())if(UDreamScreenUISubsystem* Screens=UDreamScreenUISubsystem::Get(W))
    for(const int32 I:Screens->GetScreenPlayerIndices())if(UDreamWidget* Root=Screens->GetOrCreateScreenRootForUserIndex(I))if(Root->GetShown()){Root->SetShown(false);Hidden.Add(Root);}
-  if(Hidden.IsEmpty())FScreenshotRequest::RequestScreenshot(File,Ui,false);
-  else FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([File,Hidden,Until=FPlatformTime::Seconds()+5.,Frames=0,bRequested=false](float) mutable
+  // <png>.frame: the engine frame (GFrameCounter) the picture was read back on, written by the viewport once the request
+  // is processed (UGameViewportClient::ProcessScreenShots broadcasts OnScreenshotRequestProcessed in that frame). Two
+  // byte-identical shots were taken for a same-frame dither (2026-12-08, c11 torso floor 0, ERROR_LOG 264-31) with no
+  // way to read the frame back; this is that readback. It is the engine counter, not the view's StateFrameIndex.
+  const auto Request=[File](bool ShowUi)
   {
-   if(!bRequested){if(++Frames<2)return true;FScreenshotRequest::RequestScreenshot(File,false,false);bRequested=true;return true;}
+   TSharedRef<FDelegateHandle> Handle=MakeShared<FDelegateHandle>();
+   *Handle=FScreenshotRequest::OnScreenshotRequestProcessed().AddLambda([File,Handle,Asked=GFrameCounter]()
+   {
+    // Everything this needs is copied out first and Remove comes last: removing a delegate during its own broadcast
+    // destroys the lambda's captures (File, Handle) while it runs -- the first version removed first and wrote nothing.
+    const FString Out=File+TEXT(".frame");
+    const FString Line=FString::Printf(TEXT("frame=%llu asked=%llu file=%s\n"),(unsigned long long)GFrameCounter,(unsigned long long)Asked,*FPaths::GetCleanFilename(File));
+    const FDelegateHandle Mine=*Handle;
+    if(!FFileHelper::SaveStringToFile(Line,*Out))UE_LOG(LogTemp,Warning,TEXT("OKControl /screenshot: could not write %s"),*Out);
+    FScreenshotRequest::OnScreenshotRequestProcessed().Remove(Mine);
+   });
+   FScreenshotRequest::RequestScreenshot(File,ShowUi,false);
+  };
+  if(Hidden.IsEmpty())Request(Ui);
+  else FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([File,Request,Hidden,Until=FPlatformTime::Seconds()+5.,Frames=0,bRequested=false](float) mutable
+  {
+   if(!bRequested){if(++Frames<2)return true;Request(false);bRequested=true;return true;}
    if(IFileManager::Get().FileSize(*File)<=0&&FPlatformTime::Seconds()<Until)return true;
    for(const TWeakObjectPtr<UDreamWidget>& Root:Hidden)if(Root.IsValid())Root->SetShown(true);
    return false;

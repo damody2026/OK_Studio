@@ -1017,6 +1017,8 @@ pub(crate) fn extract_session(
     if let Ok(session) = session.as_ref() {
         crate::clothes_texture::dump_runtime_texture_settings(&session.parts);
         crate::skel_export::dump_uv_seams(&session.parts);
+        crate::skel_export::dump_tbn_full(&session.parts);
+        crate::skel_export::dump_bake_hop(session);
     }
     session
 }

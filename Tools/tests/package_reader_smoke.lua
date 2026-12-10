@@ -1,6 +1,7 @@
 -- Does the card reader in a PACKAGE still work? One shortest round trip, driven the way a person would drive it.
 --
 --   Tools\lua\lua.exe Tools\tests\package_reader_smoke.lua <package folder> [--card <png>] [--lane smoke]
+--     (--card default TestCards-20261118/crowd_C001.png under the package's Content/CharacterCards; see PINNED_CARD)
 --                                                          [--set <name>]... [--no-restart] [--keep]
 --                                                          [--original-card <png>]
 --
@@ -29,7 +30,49 @@ local smoke = require "package_smoke"
 local win, step = smoke.win, smoke.step
 
 local pkg, args = smoke.start(arg, "package_reader_smoke.lua",
-  { card = "", original_card = "", lane = "smoke", no_restart = false, keep = false })
+  { card = "", original_card = "", lane = "smoke", no_restart = false, keep = false, material_root = "", min_parts = "" })
+-- The card the walk measures is pinned, not "whatever .png sorts first" (that one changed with every --cards a
+-- package was made with, and each new one came with no calibration). Default PINNED_CARD, under the package's
+-- Content/CharacterCards; --card <png> (relative to that folder, or a full path) for another one. A package without
+-- the pinned card FAILs "opens an OK card": the card we check with is not in it, which is a real problem, not one to
+-- step round.
+local PINNED_CARD = "TestCards-20261118/crowd_C001.png"
+-- "draws every part": every part build must make at least the card's floor, read from PART_FLOORS by its file name
+-- ("0 left out" alone also passes a build of three). The table is the only way to set it for an integration run: a new
+-- card gets one measured run and its number written here, where the diff shows it. A card not in it FAILs that step.
+-- crowd_C001: 83 parts on its first open, 82 after the walk turns its top to the next state (o_top_ponc_b replaces
+-- o_top_ponc_a + o_inner_a; the same on all 5 logs of 2026-12-08). Both are determined, not noise, so the floor is the
+-- smaller one exactly: 82 (it once was 80, for a "varies by 1 across runs" that was this state change). 83 FAILs.
+-- --min-parts N overrides the table for local debugging only: the step says so, and an integration run that passes
+-- with it has NOT passed -- a number picked on the spot to make the step go green is the guard switched off.
+local PART_FLOORS = { ["crowd_c001.png"] = 82 }
+local min_parts = nil
+if args.min_parts ~= "" then
+  min_parts = tonumber(args.min_parts)
+  if not min_parts or min_parts < 0 then error("--min-parts takes a whole number >= 0, got " .. tostring(args.min_parts), 0) end
+end
+-- --material-root </Game/...>: draw with that shared-material root instead of the package's own. Only for the
+-- negative test of "draws every part": a root that lacks a parent the card needs must make that step FAIL.
+-- The packaged launcher passes -RuntimeMaterialRoot= from the package's Launch/materials.json BEFORE anything
+-- given after "--", and the engine takes the first one -- so an extra argument does nothing (2026-12-08: the
+-- first negative run drew with StreetDisplay27 and passed). The file itself is swapped for the first launch
+-- and put back as soon as the reader has started, and the step checks the root the reader really drew with.
+local materials_json = path.join(pkg, "Content/IndependentResources/StreetSocialData/Launch/materials.json")
+local materials_saved = nil
+local function swap_material_root()
+  if args.material_root == "" then return end
+  local f = assert(io.open(materials_json, "rb"), "no " .. win(materials_json))
+  materials_saved = f:read("a"); f:close()
+  local swapped, n = materials_saved:gsub('("root"%s*:%s*")[^"]*(")', "%1" .. args.material_root .. "%2", 1)
+  if n ~= 1 then error("could not find \"root\" in " .. win(materials_json), 0) end
+  local w = assert(io.open(materials_json, "wb")); w:write(swapped); w:close()
+end
+local function restore_material_root()
+  if not materials_saved then return end
+  local w = assert(io.open(materials_json, "wb")); w:write(materials_saved); w:close()
+  materials_saved = nil
+end
+local walk_started = os.time()
 -- --set may be given more than once; without any, every set the reader lists.
 local want_sets = {}
 for i, v in ipairs(arg) do if v == "--set" and arg[i + 1] then want_sets[#want_sets + 1] = arg[i + 1] end end
@@ -49,20 +92,10 @@ local pid = nil
 -- The card the walk uses, chosen before the reader starts: reader_launch opens it and loads it in 3D, and every
 -- reader_call that edits anything needs that (without it they all answer "Open character edit mode and load a 3D
 -- character first" -- 2026-11-29, the first time this ran against a package that HAS a library).
-local card = args.card
-if has_library and card == "" then
-  local dir = path.join(pkg, "Content/CharacterCards")
-  for _, name in ipairs(path.is_dir(dir) and path.list(dir) or {}) do
-    local full = path.join(dir, name)
-    if path.is_dir(full) then
-      for _, n in ipairs(path.list(full)) do
-        if n:lower():match("%.png$") then card = path.join(full, n); break end
-      end
-    end
-    if card ~= "" then break end
-  end
-end
-if card ~= "" then card = path.abs(card) end
+local card = args.card ~= "" and args.card or PINNED_CARD
+if not card:match("^%a:[/\\]") and not card:match("^[/\\]") then card = path.join(pkg, "Content/CharacterCards", card) end
+card = path.abs(card)
+local card_present = path.is_file(card)
 
 -- The module's caller already builds the repeat-command; these keep the old two-value shape.
 local function call(tool, payload)
@@ -131,7 +164,7 @@ local function launch(extra, card_override)
   if extra then payload.extra = extra end
   -- reader_launch with a card opens it AND loads it in 3D, which is what the original-card step wants: the
   -- refusal it is after happens at that open.
-  local open_this = card_override or (card ~= "" and card or nil)
+  local open_this = card_override or (card_present and card or nil)
   if open_this then payload.card = open_this; payload.card_directory = path.parent(open_this) end
   local out, repro = call("reader_launch", payload)
   return tonumber(out:match('"pid"%s*:%s*(%d+)')), out, repro
@@ -147,7 +180,10 @@ io.write(("package %s\n  reader driven with OK_ROOT + %s\n  resources: %s\n\n"):
 
 -- 1. It starts, and registers its channels under its own root.
 step("starts and answers", function()
-  local found, out, repro = launch()
+  swap_material_root()
+  local good, found, out, repro = pcall(launch)
+  restore_material_root()
+  if not good then error(found, 0) end
   pid = found
   if not pid then return false, (out:gsub("%s+", " "):sub(1, 200)), repro end
   return true, "pid " .. pid
@@ -188,7 +224,9 @@ if pid then
   local opened = false
   if has_library then
     step("opens an OK card", function()
-      if card == "" then return false, "no .png under " .. win(path.join(pkg, "Content/CharacterCards")), "" end
+      if not card_present then
+        return false, "the pinned card " .. win(card) .. " is not in this package: the walk checks with that card (--card <png> names another, which needs its own PART_FLOORS entry)", ""
+      end
       local out, repro = call("reader_call", { action = "state" })
       local has = out:match('"card"%s*:%s*"(.-)"') or ""
       if has == "" then return false, out:gsub("%s+", " "):sub(1, 200), repro end
@@ -220,6 +258,20 @@ if pid then
       if out:find('"error"', 1, true) or out:find("^Error", 1, false) then return false, out:gsub("%s+", " "):sub(1, 200), repro end
       local states = out:match('"clothing_states"%s*:%s*%[(.-)%]')
       return true, states and ("states " .. (states:gsub("%s+", ""))) or ""
+    end)
+    -- A part whose shared parent is not in the root the package draws with is dropped in a cooked build, with one
+    -- log line and nothing on the screen; the checkout's editor draws it with its own graph instead. So only a
+    -- package can show it, and only its log says it (package_smoke.no_part_left_out).
+    step("draws every part (none left out)", function()
+      if not opened then return true, "skipped: no card is open" end
+      local logs = smoke.logs_since({ path.join(pkg, "Saved/Logs") }, walk_started)
+      local floor = min_parts or PART_FLOORS[(card:match("[^/\\]+$") or ""):lower()]
+      if not floor then
+        return false, "no part floor for " .. win(card) .. ": measure one run of this card and write its number into PART_FLOORS (Tools/tests/package_reader_smoke.lua)"
+      end
+      local passed, said = smoke.no_part_left_out(logs, true, args.material_root ~= "" and args.material_root or nil, floor)
+      if min_parts then said = said .. " -- floor from --min-parts: local debugging only, not an integration pass" end
+      return passed, said
     end)
 
   end

@@ -3195,6 +3195,64 @@ mod tests {
         for (i, a) in info.accessory.iter().enumerate() { println!("ACC {i} {a:?}"); }
     }
 
+    /// MaterialEditor's MaterialShaderList as written in the card, without parse_material_editor_shaders' folding
+    /// (`unwrap_or("")` makes a nil ShaderName, an empty one and no key at all the same ""). OK_CARDS=<png>;<png>...
+    /// One line per entry, ShaderName as `str "<name>"` / `str ""` / `nil` / `absent` / `other <type>`, and per card
+    /// whether the plugin and the list are there at all (no entry for a material is then a real "not asked").
+    #[test]
+    #[ignore]
+    fn diag_me_shader_list_raw() {
+        let Ok(cards) = std::env::var("OK_CARDS") else { return; };
+        for card in cards.split(';').filter(|s| !s.is_empty()) {
+            let data = std::fs::read(card).unwrap();
+            let iend = find_iend_end(&data).unwrap();
+            let extra = &data[iend..];
+            let mut cur = Cursor::new(extra);
+            let _ = read_i32_le(&mut cur).unwrap();
+            let _ = read_dotnet_string(&mut cur).unwrap();
+            let _ = read_dotnet_string(&mut cur).unwrap();
+            let face_len = read_i32_le(&mut cur).unwrap();
+            { use std::io::{Seek, SeekFrom}; cur.seek(SeekFrom::Current(face_len as i64)).unwrap(); }
+            let header_len = read_i32_le(&mut cur).unwrap() as usize;
+            let pos = cur.position() as usize;
+            let header = rmpv::decode::read_value(&mut Cursor::new(&extra[pos..pos + header_len])).unwrap();
+            cur.set_position((pos + header_len) as u64);
+            let _ = read_i64_le(&mut cur).unwrap();
+            let base = cur.position() as usize;
+            let mut plugins = 0;
+            let mut lists = 0;
+            for (name, bpos, bsize) in lst_blocks(&header) {
+                if name != "KKEx" { continue; }
+                let slice = &extra[base + bpos as usize..base + bpos as usize + bsize as usize];
+                let Some(v) = read_msgpack(slice) else { println!("{card}\tKKEx undecodable"); continue; };
+                let Some(map) = v.as_map() else { println!("{card}\tKKEx not a map"); continue; };
+                for (k, kv) in map {
+                    let key = k.as_str().unwrap_or("?");
+                    if !key.to_ascii_lowercase().contains("materialeditor") { continue; }
+                    plugins += 1;
+                    let Some(inner) = me_plugin_data(kv) else { println!("{card}\tplugin {key}: no data"); continue; };
+                    let Some(bin) = map_get(inner, "MaterialShaderList").and_then(Value::as_slice) else { println!("{card}\tplugin {key}: no MaterialShaderList"); continue; };
+                    lists += 1;
+                    let Ok(list) = rmpv::decode::read_value(&mut Cursor::new(bin)) else { println!("{card}\tMaterialShaderList undecodable"); continue; };
+                    let Some(items) = list.as_array() else { println!("{card}\tMaterialShaderList not an array"); continue; };
+                    println!("{card}\tplugin {key}: MaterialShaderList {} entries", items.len());
+                    for item in items {
+                        let shader = match map_get(item, "ShaderName") {
+                            None => "absent".to_string(),
+                            Some(Value::Nil) => "nil".to_string(),
+                            Some(s) if s.as_str().is_some() => format!("str {:?}", s.as_str().unwrap()),
+                            Some(other) => format!("other {other}"),
+                        };
+                        let int = |f: &str| map_get(item, f).and_then(Value::as_i64).map_or("-".to_string(), |x| x.to_string());
+                        println!("{card}\tot={} coord={} slot={} material={:?} shader={shader} queue={}", int("ObjectType"), int("CoordinateIndex"), int("Slot"),
+                            map_get(item, "MaterialName").and_then(Value::as_str).unwrap_or("<none>"), int("RenderQueue"));
+                    }
+                }
+            }
+            println!("{card}\tsummary materialeditor_plugins={plugins} shader_lists={lists}");
+        }
+    }
+
     #[test]
     #[ignore]
     fn diag_kk384283_material_editor() {

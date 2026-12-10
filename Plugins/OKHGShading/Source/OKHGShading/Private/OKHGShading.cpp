@@ -25,7 +25,7 @@ EOKHGSurface OKHGSurfaceOf(EKKRuntimeMaterialRecipe R){
  case E::ForgeHair:case E::ForgeHairFront:case E::KKUTSHair:case E::KKUSSHair:return EOKHGSurface::Hair;
  // Eyes, brows and the nose line are drawn, not lit; glasses, depth-only
  // and effect shaders keep their own look.
- case E::ForgeEyeWhite:case E::ForgeEye:case E::KoikanoEyeWhite:case E::KoikanoEye:case E::ForgeEyeWhiteLod:case E::KKUTSEye:case E::KKUTSEyeWhite:
+ case E::ForgeEyeWhite:case E::ForgeEye:case E::KoikanoEyeWhite:case E::KoikanoEye:case E::ForgeEyeWhiteLod:case E::KKUTSEye:case E::KKUTSEyeWhite:case E::XukmiEyeWhite:
  case E::ForgeNose:case E::KoikanoNose:case E::KoikanoBrow:case E::ForgeGlasses:case E::IBLDepth:
  case E::ForgeDither:case E::ForgeEmission:case E::OilPainting:case E::Goo:case E::BetterMatcap:case E::None:
   return EOKHGSurface::None;

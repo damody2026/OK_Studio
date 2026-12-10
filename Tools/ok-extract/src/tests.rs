@@ -9284,3 +9284,199 @@ fn the_head_override_is_adopted_from_memory_and_asked_optionally() {
              was sealed before this question existed");
     }
 }
+/// Guard for `apply_me_body_detail_mask` (2026-12-08): a body's MaterialEditor `DetailMask` keeps a record, and that
+/// record says sRGB. The bundle's own mask is linear (`[1,0,0,0,11]`), so a record left alone or removed both fail here:
+/// the removed one is what the body path did before (no record -> the UE call site's linear default).
+#[test]
+fn me_body_detail_mask_is_recorded_as_srgb() {
+    let mut mesh = ExtractedMesh::default();
+    mesh.runtime_textures.insert("_DetailMask".into(), [1, 0, 0, 0, 11]);
+    crate::extract::apply_me_body_detail_mask(&mut mesh, vec![1, 2, 3]);
+    assert_eq!(mesh.detail_mask_png.as_deref(), Some(&[1u8, 2, 3][..]));
+    let record = mesh.runtime_textures.get("_DetailMask").copied();
+    assert!(record.is_some(), "the ME DetailMask slot has no record: UE would take its call site's linear default");
+    assert_eq!(record.unwrap()[3], 1, "the ME DetailMask slot is not marked sRGB: {record:?}");
+    // No bundle record at all (a body whose material had no mask): the slot still gets one.
+    let mut bare = ExtractedMesh::default();
+    crate::extract::apply_me_body_detail_mask(&mut bare, vec![9]);
+    assert_eq!(bare.runtime_textures.get("_DetailMask").map(|s| s[3]), Some(1));
+}
+
+/// Guard for the MaterialEditor XML defaults (`me_shader_defaults_from_block`, `apply_me_shader_xml_defaults`,
+/// 2026-12-08): KK `MaterialAPI.SetShader` writes every non-empty Float/Color `DefaultValue` after the switch, over a
+/// value the card's draw settings wrote (any key case), and the card's ME floats come after and win. Colours parse as
+/// `Extensions.ToColor` (KK): alpha 1 when not given, white when they do not parse. Texture and Keyword are counted, not
+/// applied.
+#[test]
+fn me_shader_xml_defaults_override_draw_settings_and_yield_to_card_me() {
+    let block = r#"<Shader Name="KKUTS" AssetBundle="chara/kkuts.unity3d">
+      <Property Name="HighColor_Power" Type="Float" Range="0,1" DefaultValue="0.1" />
+      <Property Name="1st_ShadeColor" Type="Color" DefaultValue="0.85,0.85,0.85" />
+      <Property Name="Odd" Type="Color" DefaultValue="x" />
+      <Property Name="SpecularPower" Type="Float" DefaultValue="0" />
+      <Property Name="NormalMap" Type="Texture" DefaultValue="tex" DefaultValueAssetBundle="b.unity3d" />
+      <Property Name="KW" Type="Keyword" DefaultValue="true" />
+      <Property Name="Empty" Type="Float" DefaultValue="" />
+      <Property Name="NoDefault" Type="Float" />
+    </Shader>"#;
+    let defaults = crate::accessories::me_shader_defaults_from_block(block);
+    assert_eq!(defaults.0, vec![("_HighColor_Power".to_string(), 0.1), ("_SpecularPower".to_string(), 0.0)]);
+    assert_eq!(defaults.1, vec![("_1st_ShadeColor".to_string(), [0.85, 0.85, 0.85, 1.0]), ("_Odd".to_string(), [1.0; 4])]);
+    assert_eq!(defaults.2, 2, "the Texture and the Keyword default are counted as not modelled");
+    let mut mesh = ExtractedMesh::default();
+    let mut mat = crate::unity::MeshMaterial { name: "cf_m_body".into(), shader: "KKUTS".into(), ..Default::default() };
+    // The card's draw setting, lowercase as some prefabs keep it, and our recipe's own value.
+    mat.floats.insert("_specularpower".into(), 0.7);
+    mat.floats.insert("_HighColor_Power".into(), 0.2);
+    mesh.mat = Some(mat);
+    let written = crate::accessories::apply_me_shader_xml_defaults(&defaults, mesh.mat.as_mut().unwrap());
+    assert_eq!(written, 4);
+    let mat = mesh.mat.as_ref().unwrap();
+    assert!(!mat.floats.contains_key("_specularpower"), "the draw setting's key survived next to the XML's: {:?}", mat.floats);
+    assert_eq!(mat.floats.get("_SpecularPower"), Some(&0.0), "the XML default did not replace the draw setting (c12 reads 0)");
+    assert_eq!(mat.floats.get("_HighColor_Power"), Some(&0.1));
+    assert_eq!(mat.colors.get("_1st_ShadeColor"), Some(&[0.85, 0.85, 0.85, 1.0]));
+    // The card's ME float, applied after (apply_native_skin_draw_settings' order), wins over the default.
+    let mut card_me: crate::card::MeFloatMap = Default::default();
+    card_me.insert((4, 0, 0, crate::card::me_mat_key("cf_m_body"), "specularpower".into()), 0.3);
+    crate::accessories::apply_me_floats(&card_me, 0, "body", None, &mut mesh);
+    let mat = mesh.mat.as_ref().unwrap();
+    let specular: Vec<_> = mat.floats.iter().filter(|(k, _)| k.eq_ignore_ascii_case("_SpecularPower")).collect();
+    assert_eq!(specular, vec![(&"_SpecularPower".to_string(), &0.3)], "the card's ME value must win over the XML default");
+}
+
+/// The face's main mesh `_NormalMap` (ledger 264-25/27): the record that makes UE sample the author's sRGB bytes as
+/// sRGB. Pure: what `mark_face_normal_srgb` writes. The flag is the thing the 264-27 cut changed, so it is asserted by
+/// name; `[1,w,w,0,0]` (the matcap family's) must fail here and say srgb.
+#[test]
+fn face_normal_record_is_the_head_family_srgb() {
+    let mut mesh = ExtractedMesh::default();
+    crate::extract::mark_face_normal_srgb(&mut mesh);
+    let rec = mesh.runtime_textures.get("_NormalMap").copied();
+    assert!(rec.is_some(), "the face _NormalMap has no runtime record: UE's Linear=true default samples it raw");
+    let rec = rec.unwrap();
+    assert_eq!(rec[3], 1, "face _NormalMap record srgb={} (want 1): the bytes are the author's sRGB picture", rec[3]);
+    assert_eq!(rec[4], 1, "face _NormalMap record mip_policy={} (want 1, the head family's encoded mips)", rec[4]);
+}
+
+/// Game oracle for the same cut, at the ABI of a real open: the face's `_NormalMap` bytes, the record UE reads for
+/// them, and the value the shader then samples, against the original's (KKCardShot dump, 264-25: pixel FNV
+/// `a24c3690da9758ba`, sampled mean G 0.4914, A 0.4970, identical on c01/c02/c04/c05/c10/c11). The card is c01, which
+/// does carry a face normal (a card without one would make "equal" vacuous). Needs a KK installation in
+/// `OK_TEST_GAME_ROOT` and this checkout's `Saved/KKCompatCards/c01.png`; prints SKIPPED otherwise.
+#[test]
+#[ignore = "game oracle: a KK installation in OK_TEST_GAME_ROOT and Saved/KKCompatCards/c01.png"]
+fn face_normal_samples_like_the_original_at_the_abi() {
+    let card = std::path::Path::new(crate::test_support::project_path!("Saved/KKCompatCards/c01.png"));
+    let game = crate::test_support::game();
+    if !card.is_file() || !game.join("abdata").is_dir() {
+        eprintln!("SKIPPED: card {} present={} game {} present={}", card.display(), card.is_file(), game.display(), game.join("abdata").is_dir());
+        return;
+    }
+    let card_c = std::ffi::CString::new(card.to_string_lossy().as_bytes()).unwrap();
+    let game_c = std::ffi::CString::new(game.to_string_lossy().as_bytes()).unwrap();
+    let mut raw: *mut crate::session::OkSession = std::ptr::null_mut();
+    let mut err = [0i8; 2048];
+    let status = unsafe { crate::ffi::session_open(game_c.as_ptr(), card_c.as_ptr(), 0, &mut raw, err.as_mut_ptr(), err.len() as i32) };
+    assert!(status == 0 && !raw.is_null(), "open failed: {}", unsafe { std::ffi::CStr::from_ptr(err.as_ptr()) }.to_string_lossy());
+    let s = unsafe { &mut *raw };
+    let faces: Vec<_> = s.parts.iter().filter(|p| p.name == "cf_O_face").collect();
+    assert_eq!(faces.len(), 1, "cf_O_face parts: {}", faces.len());
+    let p = faces[0];
+    let png = p.normal_map.as_ref().expect("c01's face carries a normal map (the positive control): it is absent");
+    let img = crate::teximg::load_from_memory(png).expect("face normal decodes").to_rgba8();
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in img.as_raw() { h = (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3); }
+    let rec = p.runtime_textures.get("_NormalMap").copied();
+    assert!(rec.is_some(), "the face _NormalMap reaches the ABI with no runtime record: UE's Linear=true default samples it raw");
+    let rec = rec.unwrap();
+    // The triple: the bytes (the original's, bit for bit), the flag, the mip policy.
+    assert_eq!(format!("{h:016x}"), "a24c3690da9758ba", "face _NormalMap pixels are no longer the original's");
+    assert_eq!(rec[3], 1, "face _NormalMap record srgb={} (want 1): the shader would read a flat normal's 186 as 0.73", rec[3]);
+    assert_eq!(rec[4], 1, "face _NormalMap record mip_policy={} (want 1)", rec[4]);
+    // The load-bearing quantity: what the shader samples, mip 0, under that flag.
+    let dec = |v: u8| { let c = f64::from(v) / 255.0; if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) } };
+    let n = (img.width() * img.height()) as f64;
+    let (mut g, mut a) = (0.0, 0.0);
+    for px in img.pixels() { g += if rec[3] == 1 { dec(px[1]) } else { f64::from(px[1]) / 255.0 }; a += f64::from(px[3]) / 255.0; }
+    let (g, a) = (g / n, a / n);
+    assert!((g - 0.4914).abs() < 0.0005, "face _NormalMap sampled mean G {g:.4} (srgb={}), the original samples 0.4914", rec[3]);
+    assert!((a - 0.4970).abs() < 0.0005, "face _NormalMap sampled mean A {a:.4}, the original samples 0.4970 (alpha is never decoded)");
+}
+/// ERROR_LOG 264-29／一之三百三十五: a head pinned to a mod with no row (not installed) falls back to row 0 like the
+/// original's `LoadCharaFbxDataAsync(..., defaultId 0)` (KK `CharaStudio_Data/Assembly-CSharp/ChaControl.cs:6721`,
+/// `:8576-8591`), so the face keeps `bo_head_00`'s colour mask and both skin colours. Three layers, each with its
+/// own failure message: the row (behaviour), the mask and main names (identity, the reference read
+/// `cf_face_00_mc`/`cf_face_00_t` from `chara/bo_head_00.unity3d` on all seven KK cards), and the composed face
+/// (pixels: c01's `skin_sub` is (1, .586, .435), so G and B drop and R does not; c11's is (.8, .8, .8), so its R
+/// guards the R channel). Without the fallback the face came out of the legacy compositor tinted by `skin` alone:
+/// c01 full-image mean R 249.28 / G 225.54 / B 218.78 against 249.28 / 211.00 / 199.66 with it, c11 R 237.07
+/// against 229.83. Positive control: c06's head mod is installed and must keep its own row.
+/// Needs `OK_TEST_GAME_ROOT` (KK) and this checkout's `Saved/KKCompatCards/c01.png`, `c06.png`, `c11.png`; prints
+/// SKIPPED without c01/c06 or the game, and fails without c11 (the R guard would be gone).
+#[test]
+#[ignore = "game oracle: a KK installation in OK_TEST_GAME_ROOT and Saved/KKCompatCards/c01.png, c06.png"]
+fn missing_head_mod_falls_back_to_row_zero_like_the_original() {
+    let dir = std::path::Path::new(crate::test_support::project_path!("Saved/KKCompatCards"));
+    let game = crate::test_support::game();
+    let (c01, c06) = (dir.join("c01.png"), dir.join("c06.png"));
+    if !c01.is_file() || !c06.is_file() || !game.join("abdata").is_dir() {
+        eprintln!("SKIPPED: cards present={} {} game {} present={}", c01.is_file(), c06.is_file(), game.display(), game.join("abdata").is_dir());
+        return;
+    }
+    let vanilla = crate::list::load_characustom_dir(&game.join("abdata/list/characustom"));
+    let index = crate::mods::find_guids(&game.join("mods"), None);
+    let mut lists = std::collections::HashMap::new();
+    // Behaviour: c01's HeadMod is not installed; the row is vanilla row 0, not none.
+    let card = crate::card::parse_card(&c01).unwrap();
+    // Every layer is checked and reported, so a broken fallback names all three, not the first.
+    let mut fail: Vec<String> = Vec::new();
+    let entry = crate::resolve_face_entry(&vanilla, &card, &index, &mut lists);
+    match &entry {
+        None => fail.push("behaviour: c01's head mod is not installed and resolve_face_entry gave no row (the face goes to the legacy compositor with no colour mask)".into()),
+        Some(e) if e.id != 0 => fail.push(format!("behaviour: fallback row id {} (want 0, the original's defaultId)", e.id)),
+        _ => {}
+    }
+    // Identity: the row's mask and main are what the reference read.
+    let ident = entry.as_ref().map(|e| (e.info("ColorMaskTex"), e.main_tex.clone(), e.main_ab.clone()));
+    if ident.as_ref().map(|(m, t, ab)| (m.as_str(), t.as_str(), ab.as_str())) != Some(("cf_face_00_mc", "cf_face_00_t", "chara/bo_head_00.unity3d")) {
+        fail.push(format!("identity: colour mask / main / bundle {ident:?} (want cf_face_00_mc / cf_face_00_t / chara/bo_head_00.unity3d)"));
+    }
+    // Pixels: skin_sub reaches the channels where it is below 1.
+    let face_mean = |card: &std::path::Path| -> [f64; 3] {
+        let card_c = std::ffi::CString::new(card.to_string_lossy().as_bytes()).unwrap();
+        let game_c = std::ffi::CString::new(game.to_string_lossy().as_bytes()).unwrap();
+        let mut raw: *mut crate::session::OkSession = std::ptr::null_mut();
+        let mut err = [0i8; 2048];
+        let status = unsafe { crate::ffi::session_open(game_c.as_ptr(), card_c.as_ptr(), 0, &mut raw, err.as_mut_ptr(), err.len() as i32) };
+        assert!(status == 0 && !raw.is_null(), "open {} failed: {}", card.display(), unsafe { std::ffi::CStr::from_ptr(err.as_ptr()) }.to_string_lossy());
+        let s = unsafe { &mut *raw };
+        let face = s.parts.iter().find(|p| p.name == "cf_O_face").expect("cf_O_face");
+        let img = crate::teximg::load_from_memory(face.png.as_ref().expect("face texture")).unwrap().to_rgba8();
+        let n = f64::from(img.width() * img.height());
+        let mut m = [0f64; 3];
+        for px in img.pixels() { for c in 0..3 { m[c] += f64::from(px[c]); } }
+        m.map(|v| v / n)
+    };
+    let m = face_mean(&c01);
+    eprintln!("c01 face mean R {:.3} G {:.3} B {:.3}", m[0], m[1], m[2]);
+    // c01's R is a control, not a guard: skin_sub.R is 1 there, so R is the same with or without the mask and this
+    // line cannot fire on a missing fallback (the negative arm leaves it silent). It fires only if the mask path
+    // moved a channel it must not. The R guard is c11's below, where skin_sub.R is 0.8.
+    if (m[0] - 249.28).abs() >= 0.5 { fail.push(format!("control: c01 face mean R {:.3}: skin_sub.R is 1, R must stay 249.28", m[0])); }
+    if (m[1] - 211.00).abs() >= 1.5 { fail.push(format!("pixels: c01 face mean G {:.3} (want 211.00; 225.54 = no colour mask, skin only)", m[1])); }
+    if (m[2] - 199.66).abs() >= 1.5 { fail.push(format!("pixels: c01 face mean B {:.3} (want 199.66; 218.78 = no colour mask, skin only)", m[2])); }
+    let c11 = dir.join("c11.png");
+    if c11.is_file() {
+        let m = face_mean(&c11);
+        eprintln!("c11 face mean R {:.3} G {:.3} B {:.3}", m[0], m[1], m[2]);
+        if (m[0] - 229.83).abs() >= 1.5 { fail.push(format!("pixels: c11 face mean R {:.3} (want 229.83; 237.07 = no colour mask, skin only)", m[0])); }
+    } else {
+        fail.push(format!("pixels: {} is missing, so no channel guards R", c11.display()));
+    }
+    assert!(fail.is_empty(), "head fallback:\n  {}", fail.join("\n  "));
+    // Positive control: an installed head mod keeps its own row.
+    let card6 = crate::card::parse_card(&c06).unwrap();
+    let e6 = crate::resolve_face_entry(&vanilla, &card6, &index, &mut lists).expect("c06: its head mod row");
+    assert_ne!(e6.id, 0, "c06: an installed head mod fell back to row 0 ({}): the fallback is wider than declared", e6.name);
+}

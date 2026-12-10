@@ -54,6 +54,7 @@ local function main()
   -- Every FAIL / noshot line is counted and any of them makes the exit code non-zero (2026-12-04: a run whose reader
   -- died printed FAIL for 11 of 12 cards and still exited 0, so anything reading the exit code saw a pass).
   local real_print, failed, failed_n, other_fails, tried = print, {}, 0, 0, 0
+  local ambg_landed = {}
   print = function(...)
     local parts = {}
     for i = 1, select("#", ...) do parts[i] = tostring((select(i, ...))) end
@@ -78,8 +79,10 @@ local function main()
   p:flag("--widgets", { help = "after each open, write reader_call controls and ui_widgets whole to <tag>.controls.txt / .widgets.txt" })
   p:opt("--control", { help = "'key=value;;key=value': reader controls set after each open (e.g. the outfit), read back before shooting" })
   p:opt("--game", { required = true })
+  p:opt("--root-after", { help = "the reader's game folder to set back at the end (a folder or 'default'); without it, the one read at start" })
   p:opt("--out", { required = true })
   p:opt("--views", { default = "full,head,torso,back" })
+  p:opt("--yaw-sign", { default = "1", help = "sign applied to a probe view's turn (not 0/180) when it becomes the reader's yaw" })
   p:opt("--scale", { default = "100" })
   p:opt("--offset", { default = "0" })
   p:opt("--offset-x", { default = "0" })
@@ -92,6 +95,7 @@ local function main()
   p:flag("--no-freeze-blink", { help = "leave the reader's automatic blink on (the reverse test of the blink freeze)" })
   p:flag("--no-warmup", { help = "do not open the first card once before shooting (the reverse test of the warm-up rule)" })
   p:opt("--check", { nargs = "+", help = "only test these PNGs with the bare-view guard and exit" })
+  p:opt("--bg-hi", { default = "155", help = "the bare-view guard's upper bound per channel; the background is brighter with the display LUT off (OK_NO_LUT=1: 154,162,158), so those runs pass 170" })
   p:opt("--launch-env", { help = "NAME=VALUE[;NAME=VALUE...] set for the reader only (e.g. OK_BASE_LIBRARY=X:/none: no base library, so an original card opens from the game folder as the CLI does)" })
   p:opt("--launch-extra", { help = "';;'-separated arguments for the reader itself (reader_launch extra), e.g. -ini:Game:[OpenKoikatsu.CharacterDisplay]:EnableShadows=True" })
   local a = p:parse(arg)
@@ -146,12 +150,16 @@ local function main()
   -- The 3D view's background is the flat gray the camera clears to; a corner that is not means a panel, a progress
   -- bar or another screen is in the picture (2026-12-04, E's reader: 5 of 12 `ui:false` shots had the UI or the
   -- street-heroine list in them).
+  -- 2026-12-08 (ledger 264-20): with the display LUT off the clear color is 154,162,158, so g>155 rejected all 7 clean
+  -- shots of every OK_NO_LUT=1 run as "ui-visible" -- the bound was calibrated on the LUT-on gray only. It is raised only
+  -- when asked (--bg-hi), so a default run still guards the same band.
+  local BG_HI = tonumber(a.bg_hi) or 155
   local function bare_view(file)
     local img = image.load(file, "RGB")
     -- Only the top corners: the panels reach them in every layout, and a close-up's bottom corners can be her arms.
     for _, c in ipairs({ { 2, 2 }, { img.width - 3, 2 } }) do
       local r, g, b = img:get(c[1], c[2])
-      if r < 120 or r > 155 or g < 120 or g > 155 or b < 120 or b > 155 or math.abs(r - b) > 12 then return false, ("%d,%d,%d"):format(r, g, b) end
+      if r < 120 or r > BG_HI or g < 120 or g > BG_HI or b < 120 or b > BG_HI or math.abs(r - b) > 12 then return false, ("%d,%d,%d"):format(r, g, b) end
     end
     return true
   end
@@ -180,7 +188,26 @@ local function main()
       local png = t:match("([A-Za-z]:/[^\"%s]+%.png)")
       if png then
         local ok_, corner = bare_view(png)
-        if ok_ then path.copy(png, file); return true end
+        if ok_ then
+          path.copy(png, file)
+          -- The frame the picture was read back on (OKGameControl /screenshot writes <png>.frame in that frame). Two
+          -- shots byte-identical from the same frame index read as a floor of 0 (2026-12-08, c11 torso, ERROR_LOG
+          -- 264-31): printed per shot so a pair can be told apart. Not there within 5 s: "unread", never a number.
+          local frame, t1 = nil, ok.time.time()
+          repeat
+            local h = io.open(png .. ".frame", "r")
+            if h then frame = h:read("l"); h:close() end
+            if not frame then ok.time.sleep(0.2) end
+          until frame or ok.time.time() > t1 + 5
+          if frame then
+            local fh = io.open(file .. ".frame", "w"); fh:write(frame, "\n"); fh:close()
+            local n = tonumber(frame:match("^frame=(%d+)"))
+            print(("  %s %s mod8=%s"):format(file, frame, n and tostring(n % 8) or "?"))
+          else
+            print(("  %s frame=unread (no %s.frame)"):format(file, png))
+          end
+          return true
+        end
         why = "ui-visible corner " .. corner .. " busy=" .. (screen_busy() or "-")
         -- Kept, not thrown away: a frame the guard rejected while the reader was idle (2026-12-04, 3 of them) is either
         -- a real short-lived overlay or a misjudging guard, and only the picture tells which.
@@ -264,6 +291,7 @@ local function main()
   pid = r:match('"pid":%s*(%d+)')
   if not pid then error("reader_launch: " .. r, 0) end
   print("reader pid " .. pid)
+  local reader_log = (r:match('"log":%s*"(.-)"') or ""):gsub("\\\\", "/")
   -- Which experiment these pictures belong to stays in the run's own output, not in anyone's memory.
   print("launch env: " .. (a.launch_env or "<none>") .. "  launch extra: " .. (a.launch_extra or "<none>")
     .. "  warmup: " .. (a.no_warmup and "off" or "on"))
@@ -275,6 +303,13 @@ local function main()
     if not root then error("cannot read the reader's game folder: " .. g, 0) end
     before = user == "yes" and root or "default"
     print("game root before: " .. root .. " user=" .. user)
+    -- A run stopped from outside (2026-12-08: TaskStop on the lua process) never reaches the restore below, and the
+    -- next run then reads the KK folder as "before" and restores to it. --root-after names the value to go back to
+    -- before the run starts, whatever the reader holds now; without it, a "before" equal to --game is called out.
+    if root:gsub("\\", "/"):lower() == a.game:gsub("\\", "/"):lower() then
+      print("WARN game root before is already --game: an earlier run did not restore it" .. (a.root_after and "" or "; pass --root-after"))
+    end
+    if a.root_after then before = a.root_after; print("game root after the run: " .. before .. " (--root-after)") end
     local s = call("ui_exec", { command = "ok.ReaderScreen gameroot " .. a.game })
     local now = s:match("gameroot=(.-) user=")
     if not now or now:gsub("\\", "/"):lower() ~= a.game:gsub("\\", "/"):lower() then error("game folder not set: " .. s, 0) end
@@ -318,6 +353,20 @@ local function main()
         if not s then print(tag .. "\tFAIL open: still busy " .. o:sub(1, 200)) goto continue end
         call("reader_call", { action = "control_set", key = "control.LightingPresetCombo", value = "原作預設" })
         wait_idle(60)
+        -- Bloom as it stands, per card, so an arm (OK_NO_BLOOM=1) is read back rather than assumed (ledger 一之三百五十):
+        -- every post-process volume's bOverride_BloomIntensity and BloomIntensity. A volume the answer cannot be parsed
+        -- for prints "unread", never a value.
+        do
+          local pp = call("ui_exec", { command = "getall PostProcessVolume Settings" })
+          local n = 0
+          for vol, body in pp:gmatch("PostProcessVolume ([^%s]-)%.Settings = (.-)\\r\\n") do
+            n = n + 1
+            local ov = body:match("bOverride_BloomIntensity=(%a+)")
+            local bi = body:match("[,(]BloomIntensity=([%d.%-]+)")
+            print(("%s\tbloom %s override=%s intensity=%s"):format(tag, vol:match("[^.:]+$") or vol, ov or "unread", bi or "unread"))
+          end
+          if n == 0 then print(tag .. "\tbloom unread: " .. pp:gsub("%s+", " "):sub(1, 200)) end
+        end
         -- --widgets: the reader's controls (reader_call controls) and everything on screen (ui_widgets), whole, to files,
         -- to find a control's key before driving it.
         if a.widgets then
@@ -393,10 +442,29 @@ local function main()
               local exfile = path.join(out, ("%s.exec%d.txt"):format(tag, n))
               path.write_text(exfile, cmd .. "\n" .. (ex:gsub("\\r\\n", "\n")))
               local last = ex:match("(ok %d+ [%w%s()]+)") or ex:match("(OK parts listed=%d+)") or ex:match("(failed[^\\\"]*)")
-              print(("%s\texec %s -> %s%d chars, end: %s -> %s"):format(tag, cmd, exgood and "" or "FAILED ", #ex,
-                last or "NO closing line (cut or failed)", exfile))
+              -- A cvar or command this build does not have is a reading ("absent"), not a failed arm: it used to print
+              -- FAILED and turn every card of the run into a failure (R41-5, 2026-12-09 r.PostProcessAAQuality 6/6).
+              if ex:find("not a known command", 1, true) then
+                print(("%s\texec %s -> absent (not a command or cvar in this build) -> %s"):format(tag, cmd, exfile))
+              else
+                print(("%s\texec %s -> %s%d chars, end: %s -> %s"):format(tag, cmd, exgood and "" or "FAILED ", #ex,
+                  last or "NO closing line (cut or failed)", exfile))
+              end
             end
           end
+        end
+        -- OK_ARM_AMBSHADOW: what landed at the downstream end (every body MID), not only what the arm says it set
+        -- (ERROR_LOG 264-71: a guard that reads one end is consistent with "set" and "landed" disagreeing). Checked
+        -- against the arm's own "set" values from the reader log at the end of the run.
+        if (a.launch_env or ""):match("OK_ARM_AMBSHADOW=") then
+          local mat = call("ui_exec", { command = "ok.Mat show o_body_a" })
+          local seen, list = {}, {}
+          for v in mat:gmatch("v _ambientshadowG = ([%d%.%-]+ [%d%.%-]+ [%d%.%-]+ [%d%.%-]+)") do
+            if not seen[v] then seen[v] = true; list[#list + 1] = v end
+          end
+          print(("%s\tarm landed (MID) _ambientshadowG: %s"):format(tag, #list > 0 and table.concat(list, " | ") or "unread"))
+          if #list == 0 then print(tag .. "\tFAIL arm landed: no _ambientshadowG in ok.Mat show o_body_a") end
+          for _, v in ipairs(list) do ambg_landed[#ambg_landed + 1] = { tag = tag, v = v } end
         end
         local st = state()
         local loaded = st and (st.card or st.card_path or st.path) or "?"
@@ -421,7 +489,10 @@ local function main()
               else
                 z = scale * v.y + offset + run.dz
                 w = K * scale * v.size / 500 * run.wk
-                cam = { action = "camera", focus = { -scale * v.x + offx, fy, z }, distance = 300, pitch = 0, yaw = v.pitch == 180 and 180 or 0,
+                -- Probe views turned about the vertical (KKCardShot OK_KK_YAW, 264-86) keep their angle; --yaw-sign maps
+                -- the probe's turn onto the reader's yaw (Unity x and UE x are opposite), checked by the silhouette fit.
+                local yaw = (v.pitch == 180 or v.pitch == 0) and v.pitch or (v.pitch or 0) * tonumber(a.yaw_sign)
+                cam = { action = "camera", focus = { -scale * v.x + offx, fy, z }, distance = 300, pitch = 0, yaw = yaw,
                   projection = "orthographic", ortho_width = w }
               end
               local c, good = call("reader_call", cam)
@@ -432,6 +503,50 @@ local function main()
               if not good or not cw or math.abs(cw - w) > 0.01 or after.camera.projection ~= "orthographic" then
                 print(("%s\t%s%s\tFAIL camera (asked w=%.3f, state %s) %s"):format(tag, v.name, run.suffix, w, tostring(cw), c:gsub("%s+", " "):sub(1, 160)))
               elseif not (function() local good, why = shot(file); if not good then print(("%s\t%s%s\tnoshot %s"):format(tag, v.name, run.suffix, tostring(why))) end; return good end)() then
+                -- printed above
+              elseif not (function()
+                -- Framing guard (2026-12-08, ledger 264-16): a shot can pass the camera read-back and the corner guard
+                -- and still be framed wrong (SH_On1a c01: EXIT=0, the camera stopped on the torso, head cut off, top y 0
+                -- against the probe's 392; only that cell's launch-to-launch floor caught it). The silhouette's top y is
+                -- compared with the probe picture of the same view: the normal gap on 7 cards was -38..+62 px, the bad
+                -- frame -354, so more than FRAME_DY px is a misframe. The camera is sent again and the view retaken, at
+                -- most twice; each rejected frame is kept as <file>.badframe-<n>.png. No probe picture of the same size
+                -- prints that the guard did not run, it never passes silently.
+                if v.auto_w then return true end
+                local FRAME_DY = 150
+                local ref = path.join(a.ref, tag .. ".shot-" .. v.name .. ".png")
+                local ob = path.exists(ref) and box(ref)
+                if not ob then print(("%s\t%s%s\tframe guard not run: no probe picture %s"):format(tag, v.name, run.suffix, ref)); return true end
+                -- Size guard (2026-12-08, ledger 264-20): the reader's view changed size inside a run (LT_G1_1a and LT_G0_0a:
+                -- c10..c12 came out 1136x696, an earlier LT_G0_1a frame 2247 wide, against the probe's 1600x1000) and the
+                -- top-y test passed some of them, the floors then jumping to 20 hp. A shot whose size is not the probe's is a
+                -- misframe too.
+                local function dims(f) local im = image.load(f, "RGB"); return im.width, im.height end
+                local pw, ph = dims(ref)
+                for try = 0, 2 do
+                  local rb = box(file)
+                  local dy = rb and (rb[2] - ob[2])
+                  local sw, sh = dims(file)
+                  if sw ~= pw or sh ~= ph then
+                    print(("%s\t%s%s\tframe size %dx%d, probe %dx%d"):format(tag, v.name, run.suffix, sw, sh, pw, ph))
+                    rb = nil
+                  end
+                  if rb and math.abs(dy) <= FRAME_DY then
+                    print(("%s\t%s%s\tframe ok dy=%d (probe top %d, reader top %d, tries %d)"):format(tag, v.name, run.suffix, dy, ob[2], rb[2], try))
+                    return true
+                  end
+                  local kept = file:gsub("%.png$", "") .. ".badframe-" .. (try + 1) .. ".png"
+                  path.copy(file, kept)
+                  print(("%s\t%s%s\tframe off dy=%s (probe top %d, reader top %s), kept %s"):format(tag, v.name, run.suffix, tostring(dy), ob[2], rb and tostring(rb[2]) or "none", kept))
+                  if try == 2 then break end
+                  call("reader_call", cam)
+                  ok.time.sleep(2)
+                  if not shot(file) then break end
+                end
+                print(("%s\t%s%s\tFAIL frame: still off after 2 retakes"):format(tag, v.name, run.suffix))
+                os.remove(file)
+                return false
+              end)() then
                 -- printed above
               else
                 local line = ("%s\t%s%s\tz=%.2f\tw=%.3f\t%s"):format(tag, v.name, run.suffix, z, w, file)
@@ -459,6 +574,12 @@ local function main()
                   end
                   for spec in (a.variants .. ";;"):gmatch("(.-);;") do
                     local label, cmd = spec:match("^%s*([%w_%-]+)%s*=%s*(.-)%s*$")
+                    -- A piece with no "label=" is not a variant: it is almost always a second command written inside a
+                    -- variant, which ";;" cut off and which used to be dropped without a word (2026-12-09: a hide arm
+                    -- never ran and its shot equalled the base). Say so; one variant is one command.
+                    if not label and spec:match("%S") then
+                      print(("%s\t%s\tFAIL variant: '%s' has no label= (one command per variant; ';;' separates variants), not run"):format(tag, v.name, spec:sub(1, 120)))
+                    end
                     if label then
                       if cmd:find("{GONE}", 1, true) then
                         local names, seen = {}, {}
@@ -546,6 +667,45 @@ local function main()
     end
   else
     print("game root NOT restored: the previous value was not read")
+  end
+  -- Which arms this run actually ran on, read back from the reader's own log rather than taken from --launch-env
+  -- (ERROR_LOG 264-67: an arm that silently drops out leaves every table of that run claiming a matched component it
+  -- did not have). Every arm (an OK_NO_* / OK_ARM_* variable) logs "OK arm NAME=VALUE" when it takes effect; a
+  -- requested arm with no such line is a FAIL, and the lines found are printed whether or not they were requested.
+  do
+    local text
+    if reader_log ~= "" then local f = io.open(reader_log, "rb"); if f then text = f:read("a"); f:close() end end
+    if not text then
+      print("FAIL arms: cannot read the reader log '" .. reader_log .. "'")
+    else
+      local seen, list = {}, {}
+      for name, value in text:gmatch("OK arm (OK_[%w_]+)=([^%s:]+)") do
+        local k = name .. "=" .. value
+        if not seen[k] then seen[k] = true; list[#list + 1] = k end
+      end
+      print("arms in the reader log: " .. (#list > 0 and table.concat(list, " ") or "<none>") .. "  (" .. reader_log .. ")")
+      -- The ambient-shadow arm's "set" value against what landed in each card's MIDs (above).
+      if #ambg_landed > 0 then
+        local sr, sg, sb, sa = text:match("OK arm OK_ARM_AMBSHADOW=[%w_]+: _ambientshadowG [^\n]-set rgb=([%d%.%-]+),([%d%.%-]+),([%d%.%-]+) a=([%d%.%-]+)")
+        if not sr then print("FAIL arm landed: the reader log has no 'set rgb=' value for OK_ARM_AMBSHADOW") else
+          local want = { tonumber(sr), tonumber(sg), tonumber(sb), tonumber(sa) }
+          for _, l in ipairs(ambg_landed) do
+            local got, k, worst = {}, 0, 0
+            for x in l.v:gmatch("[%d%.%-]+") do k = k + 1; got[k] = tonumber(x) end
+            for c = 1, 4 do worst = math.max(worst, math.abs((got[c] or 1e9) - want[c])) end
+            print(("%s\tarm set %s,%s,%s,%s vs landed %s: max diff %.2g %s"):format(l.tag, sr, sg, sb, sa, l.v, worst,
+              worst <= 1e-5 and "ok" or "FAIL arm landed differs from set"))
+          end
+        end
+      end
+      for pair in (a.launch_env or ""):gmatch("[^;]+") do
+        local name, value = pair:match("^(OK_[%w_]+)=(.*)$")
+        if name and (name:match("^OK_NO_") or name:match("^OK_ARM_")) then
+          if seen[name .. "=" .. value] then print("arm confirmed: " .. name .. "=" .. value)
+          else print("FAIL arm " .. name .. "=" .. value .. " requested but no 'OK arm " .. name .. "=" .. value .. "' line in the reader log") end
+        end
+      end
+    end
   end
   -- By pid: reader_stop with neither pid nor lane stops nothing (2026-12-04, the first run left its reader running).
   local stopped = call("reader_stop", { pid = tonumber(pid) })

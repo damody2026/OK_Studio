@@ -18826,3 +18826,7049 @@ but it was 1`、`'another slot's change is kept' to be 1, but it was 0`）。
 这和 2026-12-08 那笔「`0 action(s)` 不是证据」是同一个洞的两面：那次是没动作，这次是动作数不够。
 每一条臂自己的读数仍然有效（臂是**改**档案，mtime 变新，真的重编过）；
 坏掉的只有「臂跑完之后那一趟」。
+## 2026-12-07　c03 的 `_DetailNormalMapScale` 我们这侧最终值是 1，与原作相同 ⇒ 那一列关掉；1.534 是 miss log 那一阶段的值（F 组 f-yvonne）
+
+**读数**（四栏）：
+- 量的是什么：读卡器身体材质上的 `_DetailNormalMapScale`，`ok.Mat show Skel_0 DetailNormalMapScale`。
+- 哪一侧：我们。
+- 哪一阶段：UE 侧 MID 上的最终值，在 `apply_me_floats`（`accessories.rs:828`）之后。
+- 哪棵树：F 树，整合前那一版建置（HEAD `aba289171` 一带），读卡器游戏根目录临时指向 KK `F:/Koikatsu/Koikatsu1/Koikatu`，跑完已还原成 `D:/KoikatuSunshinezz`。
+
+**结果**：
+- c03：`Skel_0` 两个槽（`MID_M_KKUTS_0`、`MID_M_KKUTS_1`）都是 **1.000000**。
+- c10（活性对照）：`MID_M_KKUTS_3` 是 **2.000000**。
+- 和原作执行期读数逐值相同：c03 1、c10 2（`KKGI1204`），也和卡片的 ME float 覆写相同。
+
+**判定**（照上一条登记的三支）：
+- 读到 1 ⇒ 没有分歧，那一列关掉。
+- 1.534 来自协调者转述的 E 树计划文档 12600 行（引入提交 `da979b9f2`），是 `extract.rs:828` 的 `body normal detail unavailable` 那行 miss log 印的值。那一行在 `:806` 无条件写入 `body.detailPower` 之后、`apply_me_floats` 之前。
+  - ⇒ 它和原作的「材质最终值」不是同一阶段，从来不构成分歧。
+  - 1.534 也不等于卡片 ME 的 `ValueOriginal 1.129032`。这个第三个值是 `detailPower` 在那个阶段的值，没追，不影响这一列。
+- 活性：c10 读到 2，不是 1 ⇒ 这把尺分得开不同的值。
+
+## 2026-12-07　参考侧（KK CharaStudio）载不进的 shader：逐卡逐 shader 的表。真正落在画面部件上的只有 6 个；其中 c05／c11 的眼线我们画成一个不属于任何配方的材质（F 组 f-yvonne）
+
+**为什么要先有这张表**：
+- 参考那台 KK 的 MaterialEditor 载不进某个 shader 时，会保留原 shader；我们把那些 shader 编译进了读卡器。
+- 所以这类差异**不能**靠「同样缺 mod 时一致」结案。
+- 没有这张表，每一处这样的差异都会被当成缺陷回报。
+
+**读法**：
+- 第 1 栏：`Saved/Tests/KKGI1204/output_log.txt` 的 `[Material Editor] Could not load shader:X`。每一行按它前面最近的 `Sideloader Loading card [cNN.png]` 归卡。
+  - 脚本：scratchpad `unloadable.lua`。卡名缺失时直接报错，不归到「无」。
+- 第 3 栏：
+  1. 卡片 ME `MaterialShaderList` 里 `ShaderName` 等于那个 shader 的行（`F:\OpenKoikatsu\Saved\Tests\MECards1204\me_shader_all.txt`）。
+  2. 只取打开的那一套：`ObjectType` 1（Clothing）、2（Accessory）要 `CoordinateIndex=0`；3（Hair）、4（Character）不分服装。宣告见 KK `kk_decomp\...\KK_MaterialEditor\...\MaterialEditorCharaController.cs:25-32`。
+     - 我第一版把 2 当成头发，按宣告改正后重跑。
+  3. 再到参考的部件表 `CardNN.parts.tsv` 里找挂着那个材质的 active renderer。
+- 第 2 栏：读卡器实测，`ok.Debug.DumpParts live`（`KKPreviewDebug.cpp:97-134`）。
+  - 输出：`F:\OpenKoikatsu\Saved\Tests\MECards1204\reader_dump_parts_1207.txt`（c03 那一张另由 `ui_exec` 读出，内容记在下表）。
+  - 条件：F 树 `735be849a` 重建后（`EDITOR_EXIT=0`、`Result: Succeeded`），游戏根目录临时指向 KK，跑完已还原 `D:/KoikatuSunshinezz`。
+- 表：`F:\OpenKoikatsu\Saved\Tests\MECards1204\unloadable_table.txt`。
+
+**活性**：
+- 同一台 KK 载得进 KKUTS 系列：参考部件表里每张卡有 2～6 个 renderer 的材质是 `KKUTS*`。
+  - c07／c08 是 0，而这两张卡的 ME 也没有要求换任何载不进的 shader（c07 只有 1 行 ME shader，c08 有 23 行）。
+  - ⇒ 那 0 行是「没有要求」，不是「没录」。
+- 比对脚本命中了 KKUSS 与牙那几个部件 ⇒ 名字对得上。
+- 0 命中的那些行另用宽松子串在整份部件表（不限 active）再搜一次，仍是 0。
+
+**表**（分母：参考那张卡 active renderer 数）：
+
+| 卡 | 参考载不进 | log 行 | ME 行（全部服装／打开那套） | 参考画面上受影响的部件 | 我们这侧（实测） |
+|---|---|---|---|---|---|
+| c01 | Az/StandardCutoff | 4 | 14／2 | 0/19 | — |
+| c02 | Az/StandardCutoff | 2 | 13／1 | 0/19 | — |
+| c03 | Az/StandardCutoff | 2 | 13／1 | 0/19 | — |
+| c03 | **KKUSS** | 2 | 1／1 | **1/19** `cf_O_eyeline`（原 `toon_eyew_lod0`） | **`M_KKUSS_Flat`**，照卡片换了 |
+| c03 | **xukmi/HairPlusTess** | 2 | 1／1 | **1/19** `cf_O_tooth`（原 `main_item`） | **`base=Material_2` blend=0**，不属于任何配方 |
+| c04 | Az/StandardCutoff | 2 | 13／1 | 0/19 | — |
+| c05 | **Az/StandardAlphaAlt** | 2 | 1／1 | **1/19** `cf_O_eyeline`（原 `toon_eyew_lod0`） | **`base=Material_10` blend=2，visible=1**，不属于任何配方 |
+| c05 | Az/StandardCutoff | 2 | 13／1 | 0/19 | — |
+| c06 | Az/StandardCutoff | 2 | 13／1 | 0/20 | — |
+| c07 | （无） | 0 | — | 0/32 | 对照：眼线 `M_ForgeEyeWhiteLod_Fg_Flat`、牙 `M_ForgeItem_Flat` |
+| c08 | （无） | 0 | — | 0/24 | — |
+| c09 | Az/StandardCutoff | 2 | 13／1 | 0/19 | — |
+| c09 | **xukmi/HairPlusTess** | 2 | 1／1 | **1/19** `cf_O_tooth` | **`base=Material_2` blend=0**（对照：c09 眼线是 `M_ForgeEyeWhiteLod_Fg_Flat`） |
+| c10 | Az/StandardCutoff | 4 | 14／2 | 0/19 | — |
+| c11 | **Az/StandardAlphaAlt** | 2 | 1／1 | **1/19** `cf_O_eyeline` | **`base=Material_16` blend=2，visible=1** |
+| c11 | Az/StandardCutoff | 2 | 13／1 | 0/19 | — |
+| c12 | Az/StandardAlpha | 12 | 43／4 | 0/24 | — |
+| c12 | Az/StandardCutoff | 6 | 9／2 | 0/24 | — |
+| c12 | IBL_Shader_alpha | 3 | 8／1 | 0/24 | — |
+| c12 | **KKUSS** | 3 | 6／1 | **1/24** `cf_shoes_o_baseball`（原 `main_opaque`） | **`M_KKUSS`**，照卡片换了 |
+| c12 | xukmi/HairFrontPlusReflect | 3 | 7／1 | 0/24（那个材质 `[OoOoO]HAIR2` 挂在**配件**上，不在参考画面里） | — |
+
+**结论**：
+- 参考载不进、而且真的落在参考画面部件上的：**6 个部件**（c03 眼线＋牙、c05 眼线、c09 牙、c11 眼线、c12 鞋）。其余 `Az/*`、`IBL_Shader_alpha`、`HairFrontPlusReflect` 的行，要换的材质都不在参考打开那一套的画面里。
+- **更正一个前提**：`xukmi/HairPlusTess` 挂在 `cf_m_tooth`（牙），**不是头发**。「头发命中 c03／c09／c12、是大面积部件」不成立。
+  - c12 的 `HairFrontPlusReflect` 挂在一个配件材质上，参考画面里没有那个部件。
+- 这 6 个部件在这组参考里**不可比**：参考停在原 shader 是因为缺 shader 包。写成**明写的排除项**，和无阴影画风并列。
+
+**另立两列（第 2 栏顺带量到的）**：
+1. **c05／c11 的眼线（visible=1）与 c03／c09 的牙（目前 hidden）我们画成 `Material_N`**：一个由程序临时建的 `UMaterial`，不是任何共用配方。
+   - 对照：没换 shader 的卡，眼线是 `M_ForgeEyeWhiteLod_Fg_Flat`、牙是 `M_ForgeItem_Flat`。
+   - 读卡器 log：c03 的牙 `shader=0`（`session.rs:811-813`：0 = other）；同一趟 c07 的牙 `shader_kind=8`。
+   - ⇒ 我们**接受了**换到一个没有对应程序的 shader，然后退回一个通用材质。
+   - 和参考、也和「我们没换」都不同。这不是排除项，是**我们这侧的一条缺陷候选**：载得进但画不出来时，应该和原作一样保留原 shader。
+   - 哪一行接受了它**没读定**（推）：
+     - KK 根目录下没有 `kks_decomp\...\KK_Plugins.Resources.default.xml`，`accessories.rs:322` 在读不到那份 xml 时对**任何** shader 回 `(true, None)`。
+     - 而 `gamefs` 会不会从基础库提供那份 xml，没读。
+   - 范围：A 线（`Tools/ok-extract`），我没动。
+2. **牙目前 `hidden_in_game=1`**（5 张卡都是，含对照 c07），要嘴张开才看得到。同一个缺陷候选，在牙上今天量不出画面差。
+
+## 2026-12-07　12 张对照在 F 树 735be849a 上重拍：正控成立；9af22bc0d 让 c01/c05/c10/c11 整个身体变暗、出硬边色块（归属臂确认）；c21485054 读回 8302 而 c12 的画面症状还在（F 组 f-yvonne）
+
+**组态**（拍前登记：`Saved/Tests/Reshoot1207.prereg.txt`，只在本机；看完 A/B 之后、拍归属臂之前追加了一段。各刀的预测与兑现情况都写在本条，作为它进版控的落点）：
+- 我们这侧：F 树 `735be849a` 重建后的读卡器，`Tools/kk_reader_shots.lua --ref Saved/Tests/KKShotCoord12 --cards F:/OpenKoikatsu/Saved/KKCompatCards --game F:/Koikatsu/Koikatsu1/Koikatu --views full,head,torso`，k=1000。
+- 两趟：`Saved/Tests/Reshoot1207A`、`Saved/Tests/Reshoot1207B`。两趟都是 `cards: 0 failed / 12 tried`（A 的 c12 full 第一次 `stale revision`，用 `--only 12` 重拍，结束码 0）。
+- 改前基线：`Saved/Tests/KeyShadow1204/CardNN.shot-<view>.off.png`（整合前、产品默认）。
+- 读法：scratchpad `reshoot_cmp.lua`，按亮度、24 px 格，统计 mean、worstTile、changed>80。缺图印 MISSING，尺寸不符印 FAIL，不产生数字。
+- 表：`Saved/Tests/Reshoot1207.cmp.tsv`。噪声底取 A_vs_B，每张卡每个视角各一个。
+- 游戏根目录跑完已还原成 `D:/KoikatuSunshinezz`。
+
+**正控**：c07、c08、c09 三刀都不碰，九格改前 vs 改后 mean 0.081～0.097，对应的底 0.082～0.097，全部在底内 ⇒ 整合没带进别的画面改动，基线可比。
+
+**逐刀**：
+
+1. **9af22bc0d（身体 `_NormalMapDetail` 读卡片 ME 覆写）：画面变了，但方向远离原作。**
+   - torso 改前 vs 改后：c11 28.3、c05 20.6、c01 18.8、c10 15.1。head 视角 7.9～9.5（变化在颈肩与手臂）。底都约 0.09。
+   - 看原尺寸图：整个身体从浅肤色变成暗棕或粉棕，皮肤上有硬边色块。c10 出现了腹肌图样，但是一块块硬边的暗斑。
+   - 参考（`KKShotCoord12` 的 c10、c11 torso）是浅肤色，c10 的腹肌是干净的明暗。
+   - **归属臂**：同一个建置，`OK_NO_ME_BODY_NORMAL_DETAIL=1`（这一刀自带的反面开关），只拍 c10、c11（`Saved/Tests/Reshoot1207NoDetail`）。
+     - 臂 vs 改前：六格 mean 0.081～0.107，全在底内。
+       - c11 torso 剩一格 worst 36.3，在 (792,792)，是阴毛被取下，属于 73ce98d9a。
+     - 臂 vs 改后：mean 2.9～28.3，与改前 vs 改后相同。
+     - 正控：c10 的腹肌图样（目录不给 c10，只能来自 ME 覆写）在臂里消失 ⇒ 开关确实到了这条路径。
+     - ⇒ **变暗与硬边色块完全归属于 9af22bc0d 那个 ME detail 覆写。**
+   - 这不是「腹肌修好了」。图样进来了，而整个身体的受光变错。
+   - 成因没量（推，未验）：硬边色块像 toon 阶梯被大幅偏转的法线跨过，指向那张 ME 图的转换或编码与身体的取样器不配。
+   - 范围在 A 线（`Tools/ok-extract`），我没动。
+   - c06（scale 0.05）torso 1 格 worst 96.2，mean 0.208，没看图。c03（scale 1）torso mean 7.0、changed>80 为 0，没看图。
+   - c02、c04 改前 vs 改后很小（1.3～1.6），而它们**改前就已经是暗色身体**：A 的 c02 torso 和改前一样暗。这两张的目录本来就给 detail（commit 里写的 4/12：c02 c04 c09 c12）。
+     - 「目录那条路给的 detail 也会让身体变暗」**没量**：c09 目录也给，而 c09 是浅色、也没变。另立一列。
+
+2. **c21485054（卡片明写的 `Default.Body.*` 照用）：读回过了，画面预测没兑现。**
+   - 读回：
+     - 重建后的 CLI 印出 `card names body guid Default.Body.Female ... verts=8302 (was 6823)`、`skinned o_body_a nv=8302`。
+     - 读卡器那一趟（`Saved/Logs/CardReader/20261207-203537-49002896.log`）的第一个 `OK skel build verts=8302 ... boneMap=100`，与 CLI 的 `bones=100` 对得上。
+     - 参考 `Card12.parts.tsv` 的 o_body_a 也是 8302。
+   - 画面：c12 torso 改前 vs 改后 mean 0.32，worst 42.8 在 (792,528)。**外套前面那团圆形肉色还在**，只是形状略变。
+   - ⇒ 「身体从外套前面穿出来，是因为挂错了男体」这个归因**不成立**：身体换对了，症状照样在。成因回到未判。
+   - 同一张图的另一个差别（没有归因）：参考在外套下摆下面露出深色衬衫下摆（`o_inner_a`，参考 visible=True）；我们那里是皮肤。
+
+3. **73ce98d9a（被点名的 mod 不在时与原作一致）**：c11 torso 的阴毛不见了，参考也没有 ⇒ 预测兑现。c06 这一个取景看不到下体，写成「在这个取景不可观测」。
+
+**不可比，原因**（这几个部件出现差异时不当缺陷报；表见上一条「参考侧载不进的 shader」）：
+
+| 卡 | 部件 | 参考载不进 | 我们画成 | 栏 |
+|---|---|---|---|---|
+| c03 | cf_O_eyeline | KKUSS | M_KKUSS_Flat | 排除项（我们照卡片换了） |
+| c03 | cf_O_tooth | xukmi/HairPlusTess | Material_2 | 不可比／我们这侧已立案；今天 hidden，不可观测 |
+| c05 | cf_O_eyeline | Az/StandardAlphaAlt | Material_10 | 不可比／我们这侧已立案（A 线，`accessories.rs:322`） |
+| c09 | cf_O_tooth | xukmi/HairPlusTess | Material_2 | 不可比／我们这侧已立案；今天 hidden，不可观测 |
+| c11 | cf_O_eyeline | Az/StandardAlphaAlt | Material_16 | 不可比／我们这侧已立案（A 线） |
+| c12 | cf_shoes_o_baseball | KKUSS | M_KKUSS | 排除项（我们照卡片换了） |
+
+**旁问：参考侧 c12 上衣的 id**：
+- 读到的：`KKShotCoord12` 与 `KKGI1204` 两份 `Card12.coord.tsv` 都是 `clothes 0 now=2 card0=2`。
+- **这把尺答不了这一问**：`now=` 是 `nowCoordinate.clothes.parts[0].id`（`Tools/GamePoseProbe/KKCardShot.cs:482-485`）。
+  - 而 KK CharaStudio 那一份 `ChaControl.cs:8605-8616` 拒男时只把 `lib` 换成 defaultId 那一列，不写回 `parts.id`。
+  - 那份 decomp 在 `kk_decomp\Managed\CharaStudio_Data\Assembly-CSharp`。
+  - `ChangeClothesTopAsync`（同档 `:7164`）传的 defaultId 是 0。
+  - ⇒ 退回与不退回，这一栏都读成 2。
+- **答得了的尺是「载入的网格」**：
+  - 参考 12 张里，上衣 id 0 的 9 张在 `ct_clothesTop/.../clothes_00` 下一个 renderer 都没有。
+  - id 2 的 c07、c08（女卡，不会被拒）与 c12 都画出 `top_jacket/jacket01`＋`inner01`。
+  - 我们这侧把 id 2 解析为「ジャケットタイプ」，同一个 prefab 根。
+  - ⇒ 退回 id 0 会是「没有上衣」，而 c12 画的是 id 2 的 prefab ⇒ **原作在这个场景、这个安装上没有退回**。
+  - 活性：两种结果在这 12 张里各有成员（9 张无上衣、3 张 `top_jacket`），这把尺分得开。
+- 为什么按 `:8605` 该退回而没退回，有两支，都没读：这个安装上 id 2 的 `Sex` 栏不是 3，或者有外挂跳过了那段（同族先例：`KK_ExpandMaleMaker` 跳过身高锁）。
+- 场景只覆盖 CharaStudio，Maker 没量。
+
+## 2026-12-07　更正：「参考载不进的 shader」那张表里 c07／c08 的 0 行，意思是「要求了、参考载进去了」，不是「没要求」；c08 的眼部参考值（F 组 f-yvonne）
+
+**原来的写法**：「c07／c08 是 0……而这两张卡的 ME 也没有要求换任何载不进的 shader ⇒ 那 0 行是『没有要求』」。
+- 字面上是对的（没要求换「载不进的」那几个），但这句读起来像「没要求换 shader」。
+- 而 c07 有 1 行、c08 有 23 行 ME shader 要求。
+
+**读数**（参考侧，KK CharaStudio，`F:\Koikatsu\Koikatsu1\Koikatu`；`Saved/Tests/KKShotCoord12/CardNN.parts.tsv` 的材质|shader 栏，那是 renderer 当下的 shader）：
+
+| 卡 | 部件 | 卡片 ME 要求（`me_shader_all.txt`，ObjectType 4） | 参考实际 |
+|---|---|---|---|
+| c08 | cf_O_mayuge `cf_m_mayuge_00` | xukmi/EyeWPlus | **xukmi/EyeWPlus** |
+| c08 | cf_Ohitomi_L／R `cf_m_sirome_00` | xukmi/EyeWPlus | **xukmi/EyeWPlus** |
+| c08 | cf_O_eyeline `cf_m_eyeline_00_up` | xukmi/SkinPlus | **xukmi/SkinPlus** |
+| c08 | cf_O_eyeline `cf_m_eyeline_kage` | xukmi/EyeWPlus | **xukmi/EyeWPlus** |
+| c08 | cf_O_eyeline_low `cf_m_eyeline_down` | （无） | Shader Forge/toon_eyew_lod0 |
+| c08 | cf_Ohitomi_L02／R02 `cf_m_hitomi_00` | 卡片要求的是 `cf_m_hitomi_L_00`／`_R_00` → xukmi/EyePlus | Shader Forge/toon_eye_lod0（材质名对不上，没换） |
+| c07 | cf_Ohitomi_L／R `cf_m_sirome_00` | xukmi/MainAlphaPlus | **xukmi/MainAlphaPlus** |
+| c07 | 眉、眼线 | （无） | Shader Forge/toon_eyew_lod0 |
+
+- `KKGI1204/output_log.txt` 里没有一行 `Could not load shader:xukmi/EyeWPlus` 或 `xukmi/SkinPlus`。
+- 分母与活性：
+  - 同一份 log 对 c03、c09 报过 `xukmi/HairPlusTess` 载不进 ⇒ 那条 log 会记 xukmi 的失败。
+  - 同一份部件表在没要求的部件上读出 Forge ⇒ 那一栏分得开两种值。
+  - 最后一行（hitomi）是「要求了、但材质名对不上所以没换」的自然对照。
+
+**结论**：
+- c07／c08 的 0 行 ＝ **卡片要求了，参考载进去了**。
+- 参考 c08 的眉、眼白、眼线阴影是 `xukmi/EyeWPlus`，眼线上缘是 `xukmi/SkinPlus`。
+  - ⇒ 把这几列拒绝、退回 Forge，是**离开**参考，不是对上。
+- c07 的眼白参考是 `xukmi/MainAlphaPlus`。
+- 我们这侧 c08 那几个部件现在画成什么：`reader_dump_parts_1207.txt` 没有按卡分段，读不出归属 ⇒ 这里不报。
+**补记（钉住建置）**：上面「12 张对照在 F 树 735be849a 上重拍」那一轮，A、B 两趟和归属臂都拍在同一个读卡器建置上。
+- 建置的程序码就是 `735be849a`：之后 F 树只多了三笔 Docs 提交（`f2b9f09b8`、`0241c33ce`、`004d84613`）。
+- F 树没有 E 树的 `6ac052473`（`git cat-file` 回 `Not a valid object name`）。
+- `git log -S "KK_Shaders.unity3d" -- Tools/ok-extract` 是 0 笔 ⇒ `_rimV` 找 KK bundle 名那一笔不在这棵树上。
+- ⇒ 这一轮的任何差异都**不含**那 6 列 shader 拒绝，也**不含** `_rimV` 的宣告改动。
+**c06 `cf_m_eyeline_kage` 在参考侧宣不宣告 `_rimV`：无参考值**（F 组 f-yvonne，2026-12-07）
+- 读到的只有：参考 c06 的 `cf_O_eyeline` 第 1 槽材质 `cf_m_eyeline_kage`，shader 是 `Shader Forge/main_alpha`。
+  - 来源：`KKGI1204/Card06.matfloats.tsv`、`Card06.parts.tsv`，与 A 线说的 in-list 那一列对得上。
+- **`_rimV` 不在任何已有的参考 dump 里**：
+  - `CardNN.matfloats.tsv` 的表头只有两栏 property：`_GI_Intensity`、`_DetailNormalMapScale`。
+  - c06 整份 matfloats 没有一个 `rim`。
+  - `parts.tsv`／`coord.tsv` 不录 property。
+  - 我掃过的范围：`Saved/Tests` 下所有 `.tsv`／`.txt`。含 `_rimV` 的只有 KKS 的 `material-props.tsv`（`Alice*`、`Grade*`），以及 `Accept80da1204/kkroot/c01.exec1.txt`，都不是这张 KK 参考卡。
+- ⇒ 写成「无参考值」，不归任何一支。不从 shader 名推。
+- 要拿到它：参考探针 `Tools/GamePoseProbe/KKCardShot.cs` 的 matfloats 加一栏 `_rimV`（先 `HasProperty`，再取值），对 c06 跑一趟 KK。
+  - 「不宣告」要有活性对照：同一趟里一个已知宣告 `_rimV` 的材质必须读出值，否则 `absent` 分不开「没宣告」和「没读」。
+
+## 2026-12-07　c08 眼部四个部件我们画成 `Material_N`；参考 c06 的 `cf_m_eyeline_kage` 宣告 `_rimV`＝0.75；「载不进」表补上「卡片要求了吗」；重拍报告的差异格清单，并更正一格正控（F 组 f-yvonne）
+
+### 1. 我们这侧 c08 眼部画成什么
+
+- 读法：`ok.Debug.DumpParts live`，读卡器只开 c08 一张，没有分段问题。
+  - 建置：F 树 735be849a 那一版，没重建。
+  - 游戏根目录临时指向 KK，跑完已还原成 `D:/KoikatuSunshinezz`。
+  - log：`Saved/Logs/CardReader/20261207-234338-0fd845ef.log`。
+- 读数（我们这侧／参考侧）：
+
+| 参考材质 | 参考 shader | 我们的部件 | 我们画成 |
+|---|---|---|---|
+| `cf_m_mayuge_00` | xukmi/EyeWPlus | `cf_O_mayuge` | `base=Material_2` blend=2，visible=1 |
+| `cf_m_eyeline_kage` | xukmi/EyeWPlus | `cf_O_eyeline_kage`（我们把第 1 槽拆成独立部件） | `base=Material_4` blend=2 |
+| `cf_m_eyeline_00_up` | xukmi/SkinPlus | `cf_O_eyeline` | `base=Material_6` blend=2 |
+| `cf_m_sirome_00` | xukmi/EyeWPlus | `cf_Ohitomi_L`／`_R` | `base=Material_8` blend=2 |
+
+- 对照（同一份 dump）：没被 ME 换 shader 的部件是 Forge 配方。
+  - `cf_O_eyeline_low` → `M_ForgeEyeWhiteLod_Fg_Flat`。
+  - `cf_Ohitomi_L02`／`R02` → `M_ForgeEye_Fg_Flat`。
+  - ⇒ 这份 dump 分得开「配方」与「`Material_N`」。
+- ⇒ 这四个部件和 c05／c11 的眼线同一类：
+  - 一个程序临时建的 `UMaterial`，不属于任何共用配方，既不是参考的 xukmi，也不是 Forge。
+  - 分歧的量级：参考画 EyeWPlus／SkinPlus，我们画成通用材质。不是「两个配方之间的差别」。
+- log 的 `part png ... shader=0` 分不开这一类：同卡的 `cf_O_eyeline_low`（Forge）也印 `shader=0`。所以不拿它当判据。
+- A 线 6ac052473（眼线回到 Forge）不在 F 树，这一趟量的是没有它的树。
+
+### 2. 参考 c06 的 `cf_m_eyeline_kage` 宣不宣告 `_rimV`：宣告，值 0.75
+
+- 拍前登记：`Saved/Tests/KKRimV1207.prereg.txt`。
+- 第一趟 `KKRimV1207` 作废，不算读数：
+  - 我用环境变量 `OK_KK_MAT_FLOATS` 传开关。
+  - 而 `run_kk_card_shot.lua:153` 启动前会清掉所有 `OK_` 开头的环境变量，要用它自己的 `--mat-floats`（`:116`、`:167`）。
+  - 结果那一趟没有产生 matfloats 档。
+- 第二趟 `KKRimV1207b`：
+  - 指令：`--mat-floats _rimV,_GI_Intensity,_DetailNormalMapScale`，结束码 0。
+  - config 与 plugins 都是 0 differ（第一趟 config 有 3 档被游戏改写：`CheatTools.cfg`、`com.jim60105.kk.coordinateloadoption.cfg`、`marco.kkapi.cfg`；备份在 `Saved/Tests/KKRimV1207/bepinex_config_backup`）。
+- 读数：`Saved/Tests/KKRimV1207b/Card01.matfloats.tsv`，`cf_O_eyeline` 第 1 槽，`cf_m_eyeline_kage (Instance) (Instance)`，`Shader Forge/main_alpha`，**`_rimV` = 0.75**。
+- 活性：同一栏在 35 行里两种结果都有成员。
+  - 读出数值：main_skin（0、0.4）、main_hair（0.5）、main_item（0）、KKUTSitem（0）。
+  - 读出 absent：toon_eyew_lod0、toon_eye_lod0、toon_glasses_lod0、Standard、Custom/Silhouette 等。
+  - 登记的预测「main_skin 读出数值」兑现。
+- 可重现：35/35 行的 shader、`_GI_Intensity`、`_DetailNormalMapScale` 与 `KKGI1204/Card06.matfloats.tsv` 逐值相同。
+- 旁读（第 3 节那张表）：参考的 kage 是 `main_alpha`，是因为**卡片 ME 要求换成** `Shader Forge/main_alpha`（c06 那一行，1 个槽，画成 main_alpha）。
+  - kage 原本的 shader 是 `toon_eyew_lod0`（c01 的 ME 行 `ShaderNameOriginal`）。
+- ⇒ 按登记：宣告 ⇒ A 线把 bundle 名加回来，这一列有参考值 0.75。
+- 上一条（a52752e29）写的「无参考值」是当时手上 dump 的状态，现在由这一趟取代。
+- 上一条说要给 `KKCardShot.cs` 加一栏：其实不必改程序。`WriteMatFloats`（`:147-165`）本来就按 `--mat-floats` 给的名字逐个印 `HasProperty ? 值 : absent`，这一趟只是多传了 `_rimV`。
+
+### 3. 「载不进」表补第三栏：卡片要求了吗
+
+- 表：`Saved/Tests/MECards1204/requested_table.tsv`，脚本 scratchpad `requested.lua`。
+- 每张卡列出打开那一套里卡片 ME 要求的**每一个** shader，不只列载不进的：
+  - 要求了几行。
+  - 参考 log 有几行载入失败。
+  - 参考 active renderer 上挂着那些材质的槽，有几个真的画成那个 shader。
+- 于是一个 0 有了可读的意思：
+  - c07：要求 xukmi/MainAlphaPlus 1 行，失败 0，2/2 画成它。
+  - c08：要求 EyePlus 2、EyeWPlus 3、HairPlus 3、MainAlphaPlus 1、MainOpaquePlus 6、SkinPlus 2 行，失败全 0；EyeWPlus 4/4、SkinPlus 1/1 画成它。
+  - ⇒ 那两张的「载不进 0 行」是「要求了、载进去了」。
+- **这一栏有一个已知的洞，不拿它当读数**：配对只按材质名，不分 ObjectType 与槽。
+  - c01～c11 的 `KKUTShair` 21 行都是 `ObjectType=2`（配件）的槽。
+  - 名字配到的 5 个却是主头发 `ct_hairB/cf_hair_idol_b_*`（参考画成 `Shader Forge/main_hair`）。
+  - ⇒ 「0/5 画成 KKUTShair」不说明 KKUTShair 载不进，只说明那 5 个不是 ME 指的对象。
+  - 同类的还有 KKUTS／KKUTSitem 等「槽数 0」的行。
+
+### 4. 重拍报告（0241c33ce）的差异格清单
+
+- 表：`Saved/Tests/Reshoot1207.cmp.tsv`。改前 vs 改后，每格自己的 A-vs-B 底。
+- 36 格里落在本格底内的 9 格：c06 head、c07 full／torso、c08 三格、c09 三格。
+- **更正正控**：0241c33ce 写「c07／c08／c09 九格都在底内」，不成立。
+  - c07 head 的 A、B 两张逐位相同（sha 前缀 `3C58F234F3A9`），本格底是 0。
+  - 而改前 vs 改后是 mean 0.096、worst 0.30。
+  - 量级等于其他格的跨启动底（0.082～0.097）。按判准它在本格底外，不当变化报。
+  - 正控写成「8/9 在本格底内，1 格本格底为 0、无法判」。
+  - 同形的还有 c04 head（底 0.000／0.29）与 c12 full（底 0.000／0.00）：A、B 不同档但几乎相同。
+
+**其余差异格**，各归在哪（推 = 没拍归属臂，或没看图）：
+
+| 卡 | 视角 | mean／worst（底） | 归属 |
+|---|---|---|---|
+| c01 | full／head／torso | 3.69／7.87／18.85，worst 125～129（底 ≤0.10） | 推 9af22bc0d：外观与 c10／c11 同形，归属臂没拍 c01 |
+| c02 | full／head／torso | 0.27／1.39／1.27，worst 46～100 | 未归属、未看图。c02 改前就是暗色身体 |
+| c03 | full／head／torso | 1.51／2.35／7.02，worst 50～61，changed>80 = 0 | 未归属、未看图（登记预测 9af22bc0d scale 1） |
+| c04 | full／head／torso | 0.29／1.63／1.45，worst 48～101 | 未归属、未看图。改前就暗 |
+| c05 | full／head／torso | 4.15／7.88／20.57，worst 126～129 | 推 9af22bc0d：同形，归属臂没拍 c05 |
+| c06 | full | 0.103（底 0.087），worst 25.1 @ (792,528) | 未看图 |
+| c06 | torso | 0.208（底 0.086），worst 96.2 @ (792,936) | 未看图；73ce98d9a 在这个取景不可观测 |
+| c10 | full／head／torso | 2.80／9.45／15.09，worst 121～146 | **9af22bc0d**（归属臂确认） |
+| c11 | full／head／torso | 5.69／9.32／28.29，worst 125～130 | **9af22bc0d**（归属臂确认）；torso (792,792) 那一格是 73ce98d9a（阴毛取下） |
+| c12 | full | 0.137（底 0），worst 12.2 @ (792,408) | 推 c21485054（身体 6823→8302），未看图 |
+| c12 | head | 0.081（底 0），worst 2.15 | 推 c21485054，未看图 |
+| c12 | torso | 0.320，worst 42.8 @ (792,528) | c21485054：外套前那团形状略变、仍在 |
+
+**对参考的差异**，不是改前 vs 改后，另两列：
+- c12 外套前的肉色圆块：成因未判（身体换对之后仍在）。
+- c12 外套下摆下：参考是深色衬衫下摆 `o_inner_a`，我们是皮肤。未归因。
+
+## 2026-12-07　重拍差异表里「未看图」的 11 格看完：c02／c03／c04 全是身体部件上的真差异，c06 两格是阴毛取下（与参考一致，更正「不可观测」）；requested_table 补上 ObjectType 配对（F 组 f-yvonne）
+
+### 1. 原尺寸裁图
+
+- 读法：每格以 worstTile 为中心，裁 192×192 原尺寸，不缩放。左：改前 `KeyShadow1204/*.off.png`；中：改后 `Reshoot1207A`；右：|差|×4。
+- 图：`Saved/Tests/Reshoot1207Crops/`，脚本 scratchpad `crop_worst.lua`。
+- 范围：c02、c03、c04 各三个视角（9 格），c06 full、torso（2 格），共 11 格。
+
+| 卡 | 视角 | worstTile 位置 | 那一格是什么 | 判 |
+|---|---|---|---|---|
+| c02 | full／head／torso | 胸骨上窝与锁骨（(792,288)／(840,936)／(792,240)） | 改前锁骨中间是一块暗色硬边斑；改后锁骨与颈根的明暗起伏变清楚，斑没了 | 真差异，`o_body_a` 的身体明暗。脸、头发、介面不在格内 |
+| c03 | full | 腹部 (816,408) | 改后出现腹肌图样，整个身体偏粉、偏暗 | 真差异，`o_body_a` |
+| c03 | head | 颈根 (816,840) | 改后颈根出现暗粉色斑块 | 真差异，`o_body_a` |
+| c03 | torso | 肩到上臂 (936,216) | 改后肩部的明暗起伏更深 | 真差异，`o_body_a` |
+| c04 | full／head／torso | 胸骨上窝与锁骨（(792,264)／(744,888)／(768,192)） | 与 c02 同形：改前锁骨中间的暗斑没了，锁骨起伏变清楚 | 真差异，`o_body_a` |
+| c06 | full／torso | 下腹 (792,528)／(792,936) | 改前有阴毛，改后没有。同位置参考也没有（`KKShotCoord12/Card06.shot-torso.png`） | 73ce98d9a，预测兑现、与参考一致 |
+
+- 没有一格是眼睛、头发、介面或载入中的画面。
+- 归属：
+  - c02／c03／c04 都是身体法线明暗那一类，而 prereg 列这三张都有 body `NormalMapDetail` 覆写 ⇒ **推** 9af22bc0d。
+  - 归属臂只拍了 c10、c11，这三张没拍，所以不写「确认」。
+  - 方向（靠近还是远离参考）没量。
+- **更正 eeac58e17 那张表与 0241c33ce**：c06 torso 我写过「73ce98d9a 在这个取景不可观测」。实际 c06 的 full 与 torso 都看得到阴毛被取下，worstTile 就落在那里。
+  - 当时我没看图就照 prereg 的保留句写了，那一句不成立。
+
+### 2. requested_table 补 ObjectType 配对
+
+- 配对规则：ME 行按 `ObjectType`＋`Slot` 指定 renderer 必须在哪个容器下。
+  - 1 衣服：`ct_clothesTop`…`ct_shoes_outer`，按 Slot。
+  - 2 配件：`ca_slotNN`。
+  - 3 头发：`ct_hairB/F/S/O`。
+  - 4 角色：不在以上任何一个容器下。
+- 新增两栏 `typed_slots`、`typed_drawn_with_asked`，旧的只按名字配的两栏保留并列。
+- 活性：
+  - 原本就对的行全部不变：c01/c02/c10/c12 的 KKUTS 1/1，c06 main_alpha 1/1，c07 MainAlphaPlus 2/2，c08 EyeWPlus 4/4、SkinPlus 1/1，c12 KKUTSeye 2/2、KKUTSeyew 2/2。
+  - 载不进的 6 行仍是 1/0。
+  - ⇒ 过滤没有误伤正确配对。
+- 读数：c01～c11 的 `KKUTShair` 从名字配的 5 槽变成 **0 槽**。
+  - 那 21 行指的是配件槽 `ca_slot00..22`，那些槽在参考打开那一套的画面里一个 active renderer 都没有。
+  - ⇒ 「0/5」不再出现。这一列现在读作「对象不在参考画面」，不读作「载不进」。
+- 已知限制：容器名的 Slot 对照（衣服 9 个、头发 4 个）是照 KK 的命名写的。参考部件表里实际出现过的只有 `ct_clothesTop`、`ct_bra`、`ct_shorts`、`ct_socks`、`ct_shoes_inner`、`ct_shoes_outer`、`ct_hairB`、`ca_slot02`。
+  - 其余容器名在这 12 张里没有成员，对它们的配对未验。
+
+## 2026-12-08　改前／改后各自离参考多远：9af22bc0d 在 c01／c03／c05／c10／c11 每一格都是回归（离参考更远），c02 多数格回归、c04 无法判；c03 的变化不集中在腹部，是整片变暗偏粉，另立一列；c01／c05 的归属臂补上（F 组 f-yvonne）
+
+拍前登记：`Saved/Tests/RefDist1207.prereg.txt`（含一段「c07 试跑之后、量其余 11 张之前」的追加）。
+
+### 量法
+
+- 输入：
+  - 改前：`KeyShadow1204/*.off.png`。
+  - 改后：`Reshoot1207A`；第二张改后 `Reshoot1207B` 用来算底。
+  - 参考：`KKShotCoord12` 的未调色 `.png` 与调色 `.graded.png` 两份都量。
+  - 范围：12 张 × full／head／torso。
+- 对位：
+  - 两侧按背景色做前景遮罩。先用行／列的前景剖面找平移，再在 ±3 px 内按 IoU 细化。
+  - 72 格全部对位成功：IoU 0.875～0.993，最佳横向平移 dx 都在 −2～+3。
+  - 改前对参考的最佳平移与改后对参考的相同，或差 ≤2 px（表里 `dx_before/dy_before` 两栏）。
+  - 纵向平移 dy 从 −244 到 +37 不等，就是已知的「读卡器把人贴地、参考不贴地」。
+- 量：在两侧前景交集上算。
+  - `raw`：平均 |亮度差|。
+  - `hp`：每个 24 px 格先各自减去本格的平均亮度再比，去掉整体明暗，只留局部形状。
+  - `d = dist(改前) − dist(改后)`；正 = 改后更靠近参考。
+- 脚本：scratchpad `refdist.lua`。表：`Saved/Tests/RefDist1207.tsv`。
+
+### 先报底的问题（正控没过）
+
+- 登记的底是每格自己的 |dist(A) − dist(B)|。
+- 而三刀都不碰的 c08 head 以 d = +0.002 被判成「靠近」，c12 head 也以 −0.003～−0.007 被判成「回归」。
+- 原因：A 与 B 是同一建置连跑两趟，有些格逐位几乎相同，所以底小到 0.000。而「改前」是另一次启动、另一个建置，跨启动的噪声比这个底大。
+- ⇒ **登记的底在这组比较上偏小，正控（c07／c08／c09 应全部无法判）没过。**
+- 事后补一个对照底：c07／c08／c09 全部 18 格（含两份参考）里 |d_raw| 的最大值 = **0.245**（c09 head 调色参考，那一格本身的 A-vs-B 底也有 0.246，有眨眼相位）。
+- 这个对照底是看过结果之后才定的，所以只用来**把判定往「无法判」降**，不用来升。下表各格都写出它在两种底下各判什么。
+
+### 结果（d_raw／d_hp，未调色参考；调色参考同支、同量级的不重写）
+
+| 卡 | full | head | torso | 判（两份参考一致才写定） |
+|---|---|---|---|---|
+| c01 | −67.7／−4.2 | −34.1／−3.8 | −74.6／−2.8 | **回归**，三格 |
+| c02 | −0.79／+0.25 | −2.37／−0.47 | −1.21／−0.50 | full 无法判（raw 与 hp 反号）；head、torso **回归** |
+| c03 | −22.7／−3.4 | −8.2／−1.8 | −23.1／−1.5 | **回归**，三格 |
+| c04 | −0.83／+0.33 | −2.47／+0.33 | −1.22／+0.35 | **无法判**，三格：raw 变远、hp 变近，反号 |
+| c05 | −69.2／−4.1 | −37.6／−3.5 | −73.4／−2.5 | **回归**，三格 |
+| c06 | +0.21／+0.31 | 0.000 | +0.39／+0.25 | torso **靠近**（阴毛取下，73ce98d9a）；full 在对照底 0.245 内 ⇒ 无法判；head 无法判 |
+| c07 | ±0.001 | 底 0 | ±0.000 | 无法判（正控） |
+| c08 | ±0.002 | +0.002（登记底判「靠近」） | ±0.000 | 无法判（正控；head 在对照底内） |
+| c09 | ±0.002 | −0.13～−0.25 | ±0.001 | 无法判（正控） |
+| c10 | −31.2／−7.3 | −29.5／−5.5 | −38.1／−5.6 | **回归**，三格 |
+| c11 | −71.3／−4.4 | −41.2／−3.9 | −74.8／−2.0 | **回归**，三格 |
+| c12 | +0.51／+0.005 | −0.003 | +0.62／−0.19 | full **靠近**（hp 同号但很小）；torso 无法判（反号）；head 在对照底内 ⇒ 无法判 |
+
+- **回归要单独报**：9af22bc0d 在 c01、c03、c05、c10、c11 的 15 格全部是回归，两份参考一致，raw 与 hp 同号。
+  - 量级 raw −8～−75，远超任何一种底。
+  - 这把尺：改后身体整片变暗，而参考是浅肤色。hp 去掉每格平均亮度之后仍是回归（−1.5～−7.3）⇒ 不只是变暗，局部明暗形状也离参考更远。
+- c02／c04 的锁骨：协调者预测「最可能落在靠近」，**没有兑现**。
+  - c02 head、torso 是小幅回归（raw −2.4、−1.2，hp −0.5）。
+  - c04 三格的 raw 变远、hp 变近（+0.33）。按登记，反号就是无法判。
+  - 只能说：局部形状在 c04 上略靠近，整体亮度略变远。
+  - 量的是整格前景，不只锁骨，所以锁骨那一小块自己的方向**没单独量**。
+- **混淆（登记时就写了，结果出来没改）**：两侧打光未匹配，这组参考按用途边界答不了受光问题。
+  - 所以「回归」要写成「**在这组打光未匹配的参考上离得更远**」。
+  - 但量级（raw 几十阶、hp 同号）大到不像打光差能独自造成：改前对同一份参考的 raw 距离只有 10～25。
+
+### c03 的变化在哪里：整片，不只腹部
+
+- full 视角，腹部矩形 (732,324)–(924,516) 内外，在两张都是前景的像素上算 改后 − 改前 的每通道平均（`Saved/Tests/ColorShift1207.full.tsv`，脚本 scratchpad `colorshift.lua`）：
+
+| 卡 | 区域 | n | dR | dG | dB | d亮度 | 变化 >3 的比例 |
+|---|---|---|---|---|---|---|---|
+| c03 | 腹部内 | 22083 | −33.5 | −37.9 | −35.0 | −36.2 | 96.8% |
+| c03 | **腹部外** | 67048 | **−20.0** | **−22.5** | **−20.7** | **−21.5** | **72.3%** |
+| c01 | 腹部外 | 60331 | −55.7 | −62.1 | −57.9 | −59.7 | 78.2% |
+| c10 | 腹部外 | 64226 | −32.3 | −33.7 | −28.2 | −32.6 | 82.9% |
+| c07（对照） | 内／外 | 32823／38753 | 0.00 | 0.00 | 0.00 | 0.00 | 0.0% |
+| c09（对照） | 内／外 | 25262／70359 | 0.00 | 0.00 | 0.00 | 0.00 | 0.0% |
+
+- A-vs-B 同一栏都 ≤0.005 ⇒ 这些偏移不是跑与跑之间的噪声。
+- 整张前景的平均色（`ColorShift1207.fgmean.tsv`）：
+
+| c03 | R | G | B |
+|---|---|---|---|
+| 改前 | 223.4 | 185.1 | 177.4 |
+| 改后 | 200.3 | 158.9 | 153.3 |
+| 参考（未调色） | 219.9 | 197.5 | 189.7 |
+| 参考（调色） | 222.1 | 180.9 | 176.9 |
+
+  - 改后 ÷ 改前：R 0.897、G 0.858、B 0.864 ⇒ 变暗，而且 G、B 掉得比 R 多 ⇒ 偏粉。
+  - 参考两份的 G/R 都比改前高。改后的 G/R（0.793）比改前（0.829）离参考更远。
+- 判（照登记）：腹部以外也有同号的每通道偏移，量级远超 c07／c09 ⇒ **整体色偏，另立一列：「9af22bc0d 让整个身体变暗、偏粉，不只加了腹肌」**。
+  - 不归 A 线修法本身，也不归这一刀的预期效果。
+- 候选（协调者给的两支，都**没量**）：
+  - 强度：c03 的 `_DetailNormalMapScale` 最终值 1（与参考相同）是在 9af22bc0d **之前**的建置上量的（12-07 那一条，HEAD `aba289171` 一带）；带着这一刀之后没重量。
+  - sRGB／线性：没量。
+- 不修。
+
+### 归属臂补 c01、c05
+
+- 同建置，`--launch-env OK_NO_ME_BODY_NORMAL_DETAIL=1 --only 1,5` → `Saved/Tests/Reshoot1207NoDetail2`。
+- 两张都 `cards: 0 failed / 2 tried`，游戏根目录已还原。
+- 臂 vs 改前（`Reshoot1207NoDetail2.cmp.tsv`）：
+  - c01 full／head／torso mean 0.083／0.080／0.081。
+  - c05 0.000（逐位相同）／0.085／0.084。
+  - 都在该格 A-vs-B 底内（0.083～0.097）。
+- 臂 vs 改后：mean 3.7～20.5，与「改前 vs 改后」相同 ⇒ 开关到了那条路径。
+- ⇒ c01、c05 从「推 9af22bc0d」升为**确认**。c02／c03／c04 仍是推。
+
+## 2026-12-08　目标区域与其余前景分开量：9af22bc0d 在它自己的目标区域（锁骨／腹部）离参考最远，不是「改善被全域副作用盖掉」（F 组 f-yvonne）
+
+拍前登记：`Saved/Tests/RegionDist1208.prereg.txt`。表：`Saved/Tests/RegionDist1208.tsv`。脚本：scratchpad `regiondist.lua`。
+
+### 区域怎么定
+
+- 只在「改前」图上加 100 px 格线（`Saved/Tests/RegionGrid1208/`），按解剖位置手画矩形。没看改后，也没看参考。
+- 矩形是我们这侧的像素座标 [l,t,r,b)，改前、改后、B 三张共用。参考侧沿用 RefDist1207 同一套前景对位平移（同一份对位逻辑重跑）。
+- c02、c04（锁骨与胸骨上窝）：
+  - c02：full (740,280)-(860,325)；head (650,890)-(950,1000)；torso (690,195)-(910,265)。
+  - c04：full (740,265)-(860,315)；head (650,860)-(950,960)；torso (690,165)-(910,235)。
+- c01、c03、c05、c10、c11（腹部，乳下到阴毛上缘）：
+
+| 卡 | full | torso |
+|---|---|---|
+| c01 | (765,350)-(835,460) | (710,400)-(890,670) |
+| c03 | (765,375)-(835,480) | (710,450)-(890,740) |
+| c05 | (765,375)-(835,480) | (710,490)-(890,760) |
+| c10 | (765,370)-(835,485) | (710,440)-(890,760) |
+| c11 | (765,405)-(835,485) | (710,560)-(890,760) |
+
+  - head 视角腹部不在画面，只报整片，目标区写 N/A。
+- 其余前景 = 两侧前景交集 − 目标矩形。
+
+### 底
+
+- 判定只用对照底：同一个矩形、同一块（区内／区外），套在 c07、c08、c09（三刀都不碰）上算同样的 d，两份参考取 |d_raw| 最大值。
+- 区内对照底 0.001～0.020，区外 0.001～0.266（head 视角最大，有眨眼）。
+- 本块 A-vs-B 底只印出来描述，不拿它判。
+
+### 结果
+
+d = dist(改前) − dist(改后)，负 = 改后更远。数字是 raw，括号里是 hp。
+
+| 卡 | 视角 | 目标区（像素数） | 其余前景 | 判 |
+|---|---|---|---|---|
+| c02 | full | −6.0（−1.6），n=5112 | −0.44（+0.38） | 区内变远；区外无法判 |
+| c02 | head | −12.3（−2.2），n=32979 | −0.84（−0.23） | 区内变远；区外变远 |
+| c02 | torso | −15.1（−5.5），n=15385 | −0.59（−0.30） | 区内变远；区外变远 |
+| c04 | full | −6.8（png +0.59／调色 −0.38），n=5654 | −0.41（+0.31） | 区内无法判（两份参考 hp 反号）；区外无法判 |
+| c04 | head | −13.7（−3.7），n=29999 | −1.26（+0.78） | 区内变远；区外无法判 |
+| c04 | torso | −15.6（−2.2），n=15396 | −0.64（+0.42） | 区内变远；区外无法判 |
+| c01 | full／torso | −104.0（−3.7）／−103.5（−2.0） | −63.9／−70.2 | 区内、区外都变远，区内更远 |
+| c03 | full／torso | −34.4（+0.29）／−33.9（+0.39） | −21.6（−3.7）／−21.5（−1.8） | 区内无法判（raw 变远、hp 微近）；区外变远 |
+| c05 | full／torso | −94.6（−1.0）／−101.9（−1.5） | −66.9／−69.6 | 都变远，区内更远 |
+| c10 | full／torso | −36.5（−8.7）／−31.7（−4.8） | −30.6／−39.2 | 都变远 |
+| c11 | full／torso | −85.4（−1.4）／−92.0（−1.2） | −70.6／−73.5 | 都变远，区内更远 |
+| c01／c03／c05／c10／c11 | head | N/A | −34.1／−8.2／−37.6／−29.5／−41.2（hp 同号） | 整片变远 |
+
+- 上面是未调色参考，调色参考的同一格同支、同量级（c04 full 区内是唯一反号的一格）。
+- 对位：72 格的 IoU 与平移同 RefDist1207。
+
+### 判（照登记的三支）
+
+- **不是「真的改善被全域副作用盖掉」**：登记的第一支要「目标区靠近、其余变远」，没有一格是这样。
+- **落在第二支：那一刀连目标都没做对。**
+  - c02、c04 的锁骨区：在 5/6 格里变远，raw −6～−16，hp 同号。整片前景的变化只有 −0.4～−1.3。
+  - ⇒ 上一条 c02／c04 整格「无法判」里 hp 变近的那一半，来自**锁骨以外**的前景，不来自锁骨。协调者「hp 变近 = 纹理变好」那个解读，在锁骨上不成立。
+  - 腹部五张：区内比区外更远（c01 −104 对 −64、c05 −95 对 −67、c11 −85 对 −71）。只有 c10 两者相近，c03 区内 hp 微近（+0.3～+0.5）、raw 远 34 ⇒ 无法判。
+- 所以副作用的范围（给 A 线诊断用）：
+  - **全域**：每一张受影响卡的「其余前景」都变远，c01／c05／c11 −64～−74。
+  - **而且目标区更糟**：detail normal 实际起作用的地方，正是离参考最远的地方。
+  - ⇒ 这不像「对的细节 ＋ 一个无关的全域偏移」。更像那张细节法线本身被套错了（值、编码或强度），它在哪里起作用，哪里就最错。这是推，没量。
+- 混淆照旧：打光未匹配，写成「在这组参考上离得更远」。区内外用的是同一份参考、同一种打光，但不同部位受打光差的影响不一样，所以「区内比区外更远」这个对比受打光影响较小，并不是免疫。
+
+### 用途
+
+- A 线诊断的输入：副作用是全域的，而且在目标区更强。
+- 修完之后重量用同一把尺：同一组矩形、同一个脚本、同一个对照底。
+
+## 2026-12-08　c08 眼部 xukmi 缺口在画面上多大：原尺寸一眼看得出（参考是一层绿灰半透明膜盖住瞳，我们是中性灰、瞳在上面且更艳）；「对照」瞳被缺口本身污染，登记的数值判准不能用（F 组 f-yvonne）
+
+- 拍前登记：`Saved/Tests/EyeGap1208.prereg.txt`。
+- 资料夹：`Saved/Tests/EyeGap1208/`。
+- 表：`Saved/Tests/EyeGap1208.tsv`。
+- 脚本：scratchpad `eyegap.lua`。
+
+### 区域怎么定（偏离建议，理由已先登记）
+
+- 协调者建议在参考图上手画。c08 两侧的眼部都被放大成一大片面具状，眉、眼白、眼线在参考上用手分不清边界。
+- 改用部件遮罩：
+  - 读卡器同一次启动、同一个 head 机位（`kk_reader_shots --only 8 --views head --variants`），逐个 `ok.Debug.HideParts <部件>` 再拍。
+  - 每个指令都读回了设定值（`ok.Debug.HideParts = "cf_O_mayuge"` 等）。
+  - 与不藏的那张比，亮度差 > 8 的像素就是那个部件的覆盖范围。
+  - 落在两个以上遮罩里的 1015 px 不归任何一块。
+- 区域由部件身分决定，没看参考，也没看差 ⇒ 不是按结果框选的。
+- 负控：`HideParts none_xx`（不存在的名字）对不藏那张只有 10 px 变化 > 8。
+- 限制：遮罩来自我们这侧的几何。
+- 建置是 735be849a 那一版，游戏根目录已还原，slot 已释放。
+
+### 读数（我们 vs 参考，前景对位平移 dx=1, dy=−4，沿用 RefDist1207）
+
+| 部件 | 角色 | 像素数 | raw png／graded | hp png／graded |
+|---|---|---|---|---|
+| `cf_O_mayuge` 眉 | 缺口（Material_2） | 128 | 11.1／15.3 | 10.3／12.9 |
+| `cf_Ohitomi_L/R` 眼白 | 缺口（Material_8） | 4581 | 35.8／50.2 | 29.1／39.8 |
+| `cf_O_eyeline` 面具状上眼线 | 缺口（Material_6） | 20286 | 46.9／45.1 | 35.2／37.9 |
+| `cf_O_eyeline_kage` 眼线影 | 缺口（Material_4） | 0（遮罩 29 px，全部重叠） | 不可观测 | — |
+| `cf_O_eyeline_low` | 对照（Forge） | 77 | 106.3／83.7 | 19.6／19.6 |
+| `cf_Ohitomi_L02/R02` 瞳 | 对照（Forge） | 13082 | 73.2／77.4 | 44.5／52.6 |
+
+- 可重现：同一块用 12-07 的 `Reshoot1207A` 量，差 ≤0.03；同一次启动的 `none` 那张量，差 ≤0.06。
+- 按登记的判准（缺口 raw > 2 倍对照 ⇒ 差很大），数字上缺口反而比对照小。
+  - **但这个判准在这里不能用**：对照不干净。见下一节。
+
+### 原尺寸裁图
+
+- 图：`Saved/Tests/EyeGap1208/crop_ours_600_540.png`、`crop_ref_601_536.png`，各 400×180，同一个对位，不缩放。
+- **参考**：整片面具是一层带绿灰色调的**半透明膜**，**连瞳都被盖住**，瞳显得灰淡；面具上的花纹是绿灰色。
+- **我们**：面具是中性灰，花纹偏黑；**瞳浮在膜上方**，紫蓝色鲜艳、高光清楚。
+- 遮罩读数佐证：我们这侧藏眼线只改了 20886 px，与瞳的遮罩重叠只有 1015 px ⇒ 我们的眼线没有盖在瞳上面。
+- ⇒ 瞳那一块的大差，主要就是缺口部件（参考用 EyeWPlus 画的那层膜盖在瞳上）造成的：**缺口外溢到了「对照」区**。
+  - 对照 low 只有 77 px，都在边缘，量不出东西。
+  - ⇒ 这一趟没有干净的对照底。
+- **看得出来吗：看得出来，一眼就看得出，而且是整张脸最显眼的部位。**
+  - 受影响的范围：眼线＋眼白＋瞳约 3.8 万 px，约占 head 画面的 2.4%，而在脸上就是整个眼部。
+
+### 判与用途
+
+- 数值判准作废（对照被缺口污染），改用目视判：**差很大**。
+  - 色调、透明度、层次（膜在瞳上 vs 瞳在膜上）都不同。
+- 分母：这组 12 张参考里，卡片要求 xukmi `EyeWPlus`／`SkinPlus` 的只有 c08。
+  - c07 要求的是 `MainAlphaPlus`，参考 2/2 画成它；我们这侧画成什么没量。
+  - c08 这张卡的眼部是极端的 ME 改造（面具状），所以这里的「大」是这张卡的大，不能外推成「每张用 EyeWPlus 的卡都差这么多」。
+- 排序建议照协调者给的二分：差很大 ⇒ 排进主线，「我们缺 xukmi EyeWPlus／SkinPlus（以及 MainAlphaPlus 待量）」。
+- 没修。
+
+## 2026-12-08　xukmi `EyeWPlus`／`SkinPlus` 相对既有配方差多少（只读估成本，F 组 f-yvonne）
+
+结论：
+- EyeWPlus 和 Forge `toon_eyew_lod0` 是同一个程序骨架，差两处代码级的差别，加一处可忽略的差别，**不是纯参数差**。新做一个配方最便宜（codegen 生成）。
+- SkinPlus 我们手上有一份 KKS 1.7.2 的移植，但**不是 KK 卡要的那个版本**。KK 1.3.1 的程序少约 25% 指令，名字是 1.7.2 的严格子集。
+- 两者都没接线，读卡器今天一个都画不出来。
+
+### 0. 编进去了吗（读树，不从名字推）
+
+- **SkinPlus：有但没接线。**
+  - `Plugins/KKUnityBundle/Source/KKUnityBundle/Private/Shaders/` 有 14 个程序：`SkinPlusForward*.hlsl` ×8、`SkinPlusOutline*`、`SkinPlusShadowCaster*`，以及三份 `SkinPlus*Bindings.json`。
+  - `SkinPlusBindings.json` 自己写明 `scope = "Native pixel instructions and binding schema only; renderer integration remains separate"`。
+  - 我扫过的范围是 `Plugins/` 下的 `*.cpp,*.h,*.inl,*.cs,*.usf,*.ush,*.ini`：这个范围里引用 SkinPlus 的 0 笔。
+  - `Tools/ok-extract/src/accessories.rs:773-774` 注解写明「keep unintegrated xukmi/SkinPlus gated out」。
+  - 那份移植来自 KKS 1.7.2（`Docs/SKINPLUS_PROGRAMS327.md` 等），当时的 `.py` 生成器与 oracle 驱动已不在树里。只剩 `Tools/skinplus_oracle.cpp`。
+- **EyeWPlus：完全没有。**
+  - 我扫过的范围同上，再加 `Shaders/` 与 `SharedShaders/` 的档名：0 笔。
+  - `accessories.rs:395-400`：xukmi 家族只有 `MainItemPlus`（以及 `MainOpaquePlus`）可用，其余 `starts_with("xukmi/") ⇒ false`。
+
+### 1. 读的是哪一份
+
+- KK：`F:\Koikatsu\Koikatsu1\Koikatu\mods\KK_-ExclusivesAndUncensors\KK Exclusives\[xukmi][KK] Vanilla Plus v1.3.1.zipmod`。
+  - member `abdata/chara/xukmi/shaders/vanillaplus.unity3d`，sha256 `42158af2…976586`。
+  - Unity 5.6，sub-program 表 stride 8。
+- KKS：`D:\KoikatuSunshinezz\mods\Sideloader Modpack - Exclusive KKS\xukmi\[xukmi][KKS] Vanilla Plus v1.7.2.zipmod`，stride 12。
+- Forge 对照：`D:/KoikatuSunshinezz/kks_decomp/plugins/KKS_Plugins/KKS_MaterialEditor/KK_Plugins.Resources.EC_Shaders.unity3d`，sha256 `b16f172f…647f10`。
+  - 这就是 `Tools/generate_runtime_forge_eyew.lua` 生成 `ForgeEyeWhite*` 的来源。
+  - blob 8 的 sha256 `62324871…eba956`，与该生成器断言的值相同。
+- **踩到的坑**：KK 1.3.1 的 ParsedForm 里，`progFragment.m_SubPrograms` 混着 `m_GpuProgramType=12` 的项（顶点程序的 blob）。
+  - 第一趟用 `scan_dxbc` 顺序取 blob，KK 侧整列错位：同一 blob 号出现两次，片段指令数是顶点的。
+  - 这趟作废，改用 `cg.sub_program_at(raw, idx, 8)` 加上「只取 type 17」。
+  - KKS 侧用 scan 与 `sub_program_at` 两种取法，sha 相同。KKS Forward blob 6 的 sha `120e1410…` 与 `SkinPlusBindings.json` 记的一致，这就是正控。
+  - 用 ParsedForm 未过滤的并集做的槽表，和 type 17 过滤后的并集比：SkinPlus Forward 都是 16 贴图／70 uniform，一致。
+- 产物：
+  - `Saved/Tests/XukmiCost1208.{KK131,slots,diff,skindiff,blobs.KK131,blobs.KKS,cmp,cb,samplelines}.txt`
+  - asm 在 `Saved/Tests/XukmiCost1208/cmp/` 与 `…/{KK131,KKS}/blobs/`。
+
+### 2. EyeWPlus（KK 1.3.1）
+
+**属性表**（6 项，逐行，`m_Type`／默认值）：
+
+| 属性 | type | 默认值 |
+|---|---|---|
+| `_Color` | 1 | (0.5,0.5,0.5,1) |
+| `_MainTex` | 4 | white |
+| `_shadowcolor` | 1 | (0.6298,0.6403,0.7470,1) |
+| `_Cutoff` | 3 | 0.5 (0..1) |
+| `_CustomAmbient` | 0 | (0.6667,0.6667,0.6667,1) |
+| `_UseRampForLights` | 2 | 1 |
+
+- Forge `toon_eyew_lod0` 的 `_Color`／`_shadowcolor` 是 type 0，这里是 type 1。
+- 这个型别差在我们这侧有没有影响：未判，没读 ME 值的转换路径。
+
+**Pass 结构**：
+- pass 1 FORWARD
+  - tags：`IGNOREPROJECTOR=true, LIGHTMODE=FORWARDBASE, QUEUE=Transparent-1, RenderType=Transparent, SHADOWSUPPORT=true`。
+  - 混合与深度：blend `One/Zero`（常数，`<noninit>`），zwrite 0，ztest 4，cull 2。
+  - 片段：blob 2（无关键字，42 条指令）、blob 3（`VERTEXLIGHT_ON`，150 条）。
+- pass 2 SHADOWCASTER：blob 6／7。
+- 没有 outline pass。
+
+**槽**（每个都指回采样它的 asm 行）：
+- blob 2：`_MainTex[t0 s0]` 在 asm 第 37 行；`_RampG[t1 s1]` 在第 61 行。
+- blob 3：`_MainTex` 在第 38 行；`_RampG` 在第 126,128,136,146,155,168 行。
+
+**cbuffer**（blob 2）：`cb0[2]=_LightColor0 [5]=_MainTex_ST [9]=_RampG_ST [12]=_Color [13]=_CustomAmbient [14]=_shadowcolor [17]=_ambientshadowG`，`cb1[0]=_WorldSpaceLightPos0`。
+
+**对照三张表**（`Saved/Tests/XukmiCost1208.diff.txt`；列：ForgeEyeWLod／ForgeEyeW／KKUTSEyeW）：
+- 贴图：`_MainTex` 三者都有；`_RampG` 两个 Forge 有、KKUTSEyeW 没有。
+- uniform：三者都没有的 7 个是 `_CustomAmbient _UseRampForLights unity_4LightAtten0 unity_4LightPosX0/Y0/Z0 unity_LightColor`。
+  - 后 6 个只在 `VERTEXLIGHT_ON` 那支。
+- 属性：三者都没有的 2 个是 `_CustomAmbient _UseRampForLights`。
+
+**程序本体逐条对比**：blob 2 对 Forge blob 8 的 48 条（`cmp/xukmi_EyeWPlus.p1.b2.dxbc.asm.txt` 对 `cmp/ForgeEyeWLod0.p1.b8.dxbc.asm.txt`）。
+- 骨架逐条相同：
+  - `_MainTex` 采样；
+  - `alpha−0.5<0 ⇒ discard`；
+  - `_ambientshadowG` 混色；
+  - `_shadowcolor` overlay；
+  - `N·L` 查 `_RampG`；
+  - 最后 `max(...,_ambientshadowG)` 相乘。
+  - 只差 cb 偏移。
+- 差别 (a) **环境常数**：
+  - Forge：`_LightColor0*0.6 + 0.4`。`0.4` 是字面量，在我们 `SharedShaders/ForgeEyeWhiteLodProgram.inl:43`（`0x3ecccccd`）。
+  - EyeWPlus：`_LightColor0*0.6 + _CustomAmbient`，默认 0.6667。
+  - ⇒ 默认值下比 Forge 亮。字面量要换成 uniform。
+- 差别 (b) **输出 alpha 与混合**：
+  - Forge：`o0.w = 贴图 alpha`。我们的 `ForgeEyeWhiteLod` 走 `BLEND_AlphaComposite`（`KKRuntimeSharedMaterial.cpp:698`）。
+  - EyeWPlus：`o0.w = 1`，blend `One/Zero` ⇒ alpha ≥0.5 的地方**不透明**覆盖。
+  - 混合模式要换，这是配方层的改动，不是参数。
+  - 这和 12-08 在 c08 看到的「参考上那层膜盖住瞳」有没有关系：未判，没量。
+- 差别 (c) 像素里不再把内插后的法线归一化：
+  - Forge 有 `dp3/rsq/mul`；两边的顶点程序都在顶点里归一化过。
+  - ⇒ 只差三角形内的内插长度，预期很小，没量。
+- `VERTEXLIGHT_ON`（点光源 ×4 ＋ `_UseRampForLights`）：读卡器给不给点光源，没读，未判。
+  - 我们的 `ForgeEyeWhiteLod` 也只有 DIRECTIONAL 那支，处理方式可以一样。
+
+**判**：
+- 不是「既有配方＋参数差」：(a) 是字面量换 uniform，(b) 是混合模式。
+- 照 `generate_runtime_forge_eyew.lua`（71 行）的形式，另生成一个 EyeWPlus 配方（来源换成 KK Vanilla Plus blob 2）最省事：
+  - 程序由 `cg.translate` 生成，约 45 行；
+  - `KKRuntimeSharedMaterial.cpp` 加一个 recipe：enum、layout、program、名字、blend、单面，约 6 处单行；`:268` 按 AdditionalShader 名派发。
+  - 再加 `accessories.rs:395-400` 放行（A 线的档）。
+
+### 3. SkinPlus
+
+**KK 1.3.1 属性表**：60 项，逐行在 `Saved/Tests/XukmiCost1208.KK131.txt`。
+- 三个既有配方都没有的：`_CustomAmbient _EmissionColor _EmissionIntensity _EmissionMask _KKPRim{AsDiffuse,Color,Intensity,RotateX,RotateY,Soft} _LineWidthS _NormalMapScale _OutlineColor _OutlineOn _UseDetailRAsSpecularMap _UseKKPRim _UseLightColorSpecular _UseRampFor{Lights,Shadows,Specular}`。
+- 其余 39 项在 ForgeSkin／KKUTS 都有，KKUSS 少 `_ShadowColor _SpeclarHeight _linetexon`。
+
+**Pass 结构**：
+- pass 1 OUTLINE：queue AlphaTest-100，blend One/Zero，cull 1；片段 blob 1（127 条）。
+- pass 2 FORWARD：blend One/OneMinusSrcAlpha，zwrite 1，cull 0；片段 blob 6／7／8／9，即无关键字／`SHADOWS_SCREEN`／`VERTEXLIGHT_ON`／两者，各 378／384／598／604 条。
+- pass 3 SHADOWCASTER：blob 12／13。
+
+**槽**：
+- blob 7 的 16 个，每个都指回 asm 行（全表在 `XukmiCost1208.samplelines.txt`）：
+
+  | 槽 | asm 行 | 槽 | asm 行 |
+  |---|---|---|---|
+  | `_AlphaMask` | 80 | `_liquidmask` | 195 |
+  | `_overtex1` | 106 | `_Texture3` | 214 |
+  | `_MainTex` | 114 | `_DetailMask` | 233,290 |
+  | `_overtex2` | 119 | `_LineMask` | 238 |
+  | `_overtex3` | 124 | `_NormalMask` | 267 |
+  | `_NormalMapDetail` | 165 | `_ShadowMapTexture` | 270 |
+  | `_NormalMap` | 173 | `_RampG` | 279,322 |
+  | `_Texture2` | 188 | `_EmissionMask` | 405 |
+
+- 0 个「NOT SAMPLED」。
+
+**对照三张表**（`XukmiCost1208.skindiff.txt`；列：SkinPlusKKS172 移植／ForgeSkin／KKUTS／KKUSS）：
+- **贴图**：16 个里 `_EmissionMask`、`_ShadowMapTexture` 只有 KKS 移植有；`_RampG` 只有 Forge 有；其余 13 个四者都有。
+- **uniform**：70 个里三个既有配方都没有的 24 个：
+  - `_CustomAmbient`
+  - `_EmissionColor _EmissionIntensity _EmissionMask_ST`
+  - `_KKPRim*` ×6
+  - `_NormalMapScale _ShadowColor`
+  - `_UseDetailRAsSpecularMap _UseKKPRim _UseLightColorSpecular _UseRampFor{Lights,Shadows,Specular}`
+  - `unity_4Light*` ×4、`unity_LightColor`、`unity_WorldTransformParams`
+- **三张表里「四者都没有」都是 0**：KK 1.3.1 每个名字，KKS 1.7.2 的移植都有。
+
+**但移植不是同一个程序**：
+- KK 1.3.1 Forward blob 6：332 条运算、cb0[46]、15 贴图。
+- KKS 1.7.2 blob 6：442 条、cb0[55]、16 贴图。
+- 所有 blob 的 sha 都不相同。
+- KKS 多出来的是 `_ColMask`（贴图）、`_Saturation _ShadowHSV _SpecularNormalScale _SpecularDetailNormalScale _AdjustBackfaceNormals _rimReflectMode _ColMask_ST _Col0..3 Epsilon _EmissionMaskMode _EmissionKeepCol`（uniform），以及属性 `_DisablePointLights`。
+- ⇒ KK 1.3.1 的名字是 1.7.2 的**严格子集**。
+- 「1.7.2 的程序把这 14 个参数设成中性值，等不等于 1.3.1」：**未判**。名字是子集，不代表算法相同；要两份 DXBC 喂同样的输入比输出，今天没有现成驱动。
+
+**判**：需要新配方，量级像 `MainOpaquePlus` 那一刀（f1efbd11f），而且更大。
+- 两条路：
+  1. 照 `generate_mainopaqueplus.lua`（115 行）写一支 KK 1.3.1 SkinPlus 生成器（Forward 4 支 ＋ Outline），生成 Program／Bindings；
+  2. 接 KKS 1.7.2 那份现成移植，再补中性值，前提是上面那条未判先成立。
+- 不管哪条，都要做 f1efbd11f 那份整合：`KKMainOpaquePlus.cpp` 264 行、`KKPreviewActor.cpp` 22、`KKPreviewRuntimeMaterials.inl` 6、`accessories.rs` 57、`oklib.rs` 4、`push.rs` 1。
+  - SkinPlus 是脸／身体的 shader，走的是 `head_body.rs` 那条，不只 accessories。这几个都是 A 线的档。
+
+### 4. 一行成本
+
+- **EyeWPlus**：
+  - 一支约 70 行的生成器 ＋ 生成的约 45 行程序 ＋ `KKRuntimeSharedMaterial.cpp` 约 6 处单行 ＋ `accessories.rs` 一个放行分支。
+  - 缺的读数：读卡器有没有点光源（决定 `VERTEXLIGHT_ON` 那支要不要），以及 `_Color` type 1 对 type 0 在我们这侧有没有差。
+- **SkinPlus**：
+  - 新配方：生成器约 120 行、生成的程序约 600～700 行、整合约 300 行 C++，再加 `head_body.rs`／`accessories.rs` 放行。
+  - 今天拿不到的读数：「KKS 1.7.2 程序＋中性参数 ≡ KK 1.3.1 程序」的程序级等价。
+    - 当年 GPU oracle 对的是 KKS 1.7.2，驱动 `.py` 已删；要对 KK 1.3.1，得重写驱动，或在 KK 原作里拍。
+  - `SHADOWS_SCREEN` 那两支，按无阴影画风那条排除项可以不做，那是有文件的决定。
+- 没改任何程序。
+
+## 2026-12-08　EyeWPlus 前的三笔只读：参考那台 KK 只有 Vanilla Plus 1.3.1 提供这两支；读卡器没有点光源、没有配方消费 vertex light；`_Color` type 1 在我们这侧没有差（F 组 f-yvonne）
+
+### 1. 参考载的是哪一版（承重腿）
+
+- 读的是 `F:\Koikatsu\Koikatsu1\Koikatu\mods` 下全部 86 个 zipmod 的 `manifest.xml`：86/86 读到，`<Shader>` 登记总计 40 条（活性：非零）。
+- 登记 `xukmi/SkinPlus` 或 `xukmi/EyeWPlus` 的 **只有一个**：`[xukmi][KK] Vanilla Plus v1.3.1.zipmod`。
+  - 同一份还登记了 `SkinPlusReflect`、`SkinPlusTess`、`SkinPlusTessReflect`，`AssetBundle="chara/xukmi/shaders/vanillaplus.unity3d"`。
+- 插件侧：`BepInEx` 下 277 个 `*.dll,*.unity3d` 逐档找字串 `xukmi/SkinPlus|xukmi/EyeWPlus`，0 笔。
+  - 正控：同一把尺在 `KK_MaterialEditor.dll` 找得到 `toon_eyew_lod0`。
+  - 限制：压缩过的内嵌 bundle 这把尺看不见。
+- log 旁证：`Saved/Tests/KKBones1204/output_log.txt` 载过 c08。
+  - c08 那一段（第 1679577～1887089 行）`shader|MaterialEditor|xukmi` 0 行。
+  - 整份 log 的 `Could not load shader` 有 59 行，其中 xukmi 两支（`HairPlusTess` ×4、`HairFrontPlusReflect` ×3）⇒ 这份 log 对 xukmi 载入失败是会记的。
+  - 这份 log 不记成功载入，所以「实际载的就是它」靠的是「唯一提供者 ＋ 没有失败行」。
+- ⇒ **钉住：参考载的是 1.3.1。**
+
+### 2. 读卡器有没有点光源
+
+- 我扫过的范围是 `Source/`、`Plugins/KKUnityBundle`、`Plugins/KKRuntimePose` 的 `*.cpp,*.h,*.inl`，找 `UPointLightComponent|USpotLightComponent|URectLightComponent|APointLight|ASpotLight|ULocalLightComponent`。
+  - 命中只在 H 场景（`OKHScene.cpp:2649-2660` 皮肤主光／补光）和街区（`OKStreetSocialScene.cpp`、`OKStreetSocialPhotos.inl`）。
+  - 读卡器／`KKPreviewActor` 里 0 笔。
+- 消费端：同范围里没有任何配方的绑定表带 `unity_4LightPos*`、`unity_4LightAtten0`、`unity_LightColor`。
+  - 已接线的两个 xukmi 配方只生成 Forward 无关键字那一支（`generate_mainopaqueplus.lua` 的 `PASSES = {{2,6,"Forward"}}`），`_DisablePointLights` 只是被录成属性。
+- ⇒ **`VERTEXLIGHT_ON` 那支不必做**，和既有 xukmi 配方同一个处理。
+- 没量的一腿：参考那台 Studio 场景有没有非重要点光源（会让 Unity 选 `VERTEXLIGHT_ON` 那支）。
+  - 探针的 `light` 行只记角色光（`StudioScene/Light Chara/Directional Chara`）。
+  - 场景光源总数只有 KKS 捏人那一趟数过（`KKSSHRender1204`：`lights=2`）。
+  - 若参考有点光源，那是一个未匹配的成分，不是这一刀要做的。
+
+### 3. `_Color` type 1 对 Forge type 0：我们这侧没有差
+
+- 我们怎么用属性型别：`KKRuntimeSharedMaterial.cpp:101`
+  - `V.Gamma=P.Gamma||P.Type==0`，再 `Convert(...,V.Gamma)`（`:97`，sRGB→linear，alpha 不动）。
+  - 执行时卡片／ME 值也走同一个旗标：`:364`、`:377`、`:389`。
+- `P.Gamma` 由 codegen 从 `m_Flags & 32`（[Gamma]）来：`shader_program_codegen.lua` `property_line`。
+- EyeWPlus（KK 1.3.1）的 `m_Flags`：
+  - `_Color` type 1 flags 32；`_shadowcolor` type 1 flags 32 ⇒ `Gamma=true`，和 Forge 的 type 0 走同一个转换。
+  - ⇒ **型别差在我们这侧不产生任何差。**
+- 先例：xukmi 在 MainOpaquePlus 也是这样声明颜色：`_ShadowColor` type 1 flags 32、`_ReflectCol` type 0 flags 32。我们生成的表里 `MainOpaquePlusBindings.inl:152` 是 `1,true`。
+- 顺带读到、**不判对错**：`_CustomAmbient` type 0 flags 32 ⇒ 我们会把默认值 0.6667 转成 `Linear(0.6667)=0.40198`。
+  - Forge 程序里那个环境常数是**字面量** 0.4（`ForgeEyeWhiteLodProgram.inl:43`），不经 `Convert`。
+  - ⇒ 在我们的管线里，EyeWPlus 的默认环境与 Forge 的字面量只差 0.002；KK（gamma 色彩空间）里 Unity 不转换，是 0.667 对 0.4。
+  - 哪一个是「对上参考」的那个，取决于我们整条管线把 KK 的 gamma 数学当成什么。那是全局约定，不在这一刀，也没量。
+
+### 判
+
+- 三笔都有了：版本钉在 1.3.1；`VERTEXLIGHT_ON` 不做；`_Color` 型别无差。
+- EyeWPlus 那一刀可以排：
+  - 来源：KK Vanilla Plus 1.3.1 FORWARD blob 2 ＋ SHADOWCASTER；
+  - 差 Forge 的两处：`_CustomAmbient` uniform、输出 alpha=1／One-Zero。
+- 未量的残余两条：参考场景的点光源；`_CustomAmbient` 在我们管线里的转换是否该做。
+- 没改任何程序。
+
+## 2026-12-08　xukmi/EyeWPlus 配方（1.3.1）落地但不可选：三条守门各带反面臂；「先配方」不是 no-op 的那一半留给协调者（F 组 f-yvonne）
+
+### 做了什么
+
+**生成器** `Tools/generate_runtime_xukmi_eyew.lua`
+- 来源：KK Vanilla Plus 1.3.1 的 FORWARD blob 2。
+- 断言（任一项对不上就停）：
+  - bundle sha `42158af2…` 与 DXBC sha `5804b301…`；
+  - 按 `m_GpuProgramType==17` 取 blob，不按出现顺序；
+  - pass 状态是 One/Zero、ZWrite Off、Cull Back。
+- 产物：`SharedShaders/XukmiEyeWhite{Bindings,Program}.inl`，cb `{18,1}`，31 条语句。
+- `--check` 只比对、不写档。
+
+**recipe** `XukmiEyeWhite=71`（`KKRuntimeSharedMaterial.h`）：
+- layout／program 进 `AdditionalLayout`／`AdditionalProgram`；
+- 归为 translucent：program 写死 `o0.w=1`，半透明＋不透明度 1 就等于 One/Zero，也不写深度。不是 Forge 眼白那样的 AlphaComposite；
+- 单面；
+- varyings：`v3=wp`、`v4=wn`。
+
+**故意没做的**：
+- 不进 `OKRuntimeSharedMaterialRecipes()`；
+- 没有 parent 名；
+- 不按 shader 名派发（`:268` 那一族）；
+- `accessories.rs` 的放行是 A 线的，也没动。
+
+### 为什么「先配方」不能一步到位（协调者的前提有一半不成立）
+
+- 协调者的前提是「配方放在那里没人用 ⇒ no-op」。但 `OKCrowdRuntimeScene.cpp:1520-1521` 会逐个检查 `OKRuntimeSharedMaterialRecipes()` 里每个 recipe 在现用根的 parent。
+  - 缺任一个就报 `Common runtime material root %s lacks N of M recipe parents`，街区和人群直接失败。
+- parent 是 `Tools/prepare_runtime_shared_material.lua` 在烘焙 host 里按根烘出来的 `.uasset`。
+  - 现用根有 StreetDisplay27、StreetHG06、StudioDisplay31，外加 `_Fg`、`_Flat`、`_Bias`、`_Wrap`、`_Lit` 这些变体根。
+  - 这些根三组共用。
+- ⇒ 进目录要和烘新根同一刀，那是协调者的范围。这一刀把 recipe 放在目录外：
+  - 它能被测；
+  - 任何卡都选不到它；
+  - 人群／街区的 parent 检查也看不到它。
+
+### 守门（每条都有反面臂）
+
+1. **生成的程序逐行对上 1.3.1 的 asm**：`Tools/tests/test_xukmi_eyew_recipe.lua --zipmod <1.3.1>`。
+   - 检查：重新生成必须逐字等于已提交的档；语句数 == 指令数（31 == 31）；档头钉 sha。
+   - 正面：2/2 OK。
+   - 反面臂（档都还原过，hash 相同）：
+
+     | 臂 | 结果 |
+     |---|---|
+     | 改一个常数（`0x3f19999a`→`…9b`） | 重新生成那条 FAIL |
+     | 删一条语句 | 两条都 FAIL，`statements vs instructions: 30 != 31` |
+     | 不给 zipmod | FAIL，不是 skip |
+
+   - 删语句那一臂第一次没套上：档是 CRLF，我的字串只吃 LF，那一趟作废。
+
+2. **`_CustomAmbient` 送进去的值 == 0.4019778**：automation `OpenKoikatsu.Runtime.XukmiEyeWhite.CustomAmbient`。
+   - 读的是 `OKRuntimeSharedMaterialLayout` 实际产生的 uniform：cb0 偏移 208、Gamma=true、三个分量都 ±2e-6。
+   - 同时断言程序在环境项读的是 cb0[13]。
+   - 反面臂（bindings 改成 type 2、不转换、0.4）：`Expected '_CustomAmbient sent 0.4000000,…, want 0.4019778'` FAIL。
+
+3. **混合是 One/Zero，不是 AlphaComposite**：automation `…XukmiEyeWhite.BlendOneZero`。
+   - 断言：`BLEND_Translucent`；不是 AlphaComposite；对照 ForgeEyeWhiteLod 仍是 AlphaComposite；`o0.w` 只写一次、写的是常数 1；单面；不在目录里、没有 parent 名。
+   - 反面臂（加进 AlphaComposite 名单）：`Expected … to be 2, but it was 5` FAIL。
+
+**回归**：`OpenKoikatsu.RuntimeMaterial.*` 7/7、`OpenKoikatsu.Runtime.ShadowSubmit.*` 3/3 通过。
+
+**建置**：
+- `cargo check --release` 与 `--no-default-features` 都 EXIT=0（这一刀没动 Rust）；
+- `OpenKoikatsuEditor`、`OpenKoikatsu` Development 都 `Result: Succeeded`；
+- 先单独跑 `may-build` 得 `go`；slot 握约 12 分钟，Unreal 已关、已 release。
+
+### 这一趟自己踩到的两件
+
+- **还原后的档带着备份的旧修改时间，UBT 不重编**：`Copy-Item` 还原两个档之后重建（`Result: Succeeded`，38 秒），测试**仍是两条红**。
+  - DLL 还是变异版。那一趟作废。
+  - 把修改时间设成现在再重建（log 有 `Compile KKRuntimeSharedMaterial.cpp`），才变回绿。
+  - ⇒ 反面臂还原之后，**要有一行「这个档真的被重编了」**当凭据，不能只看建置成功。
+- **automation 失败时 `UnrealEditor-Cmd` 的结束码仍是 0**：两条红的那一趟 `UE_EXIT=0`。
+  - ⇒ 凭据是 log 里每条 `Test Completed. Result={…}`，而且要数行数（这一趟 2 行、回归 5＋7 行）。
+
+### 还没做的（有顺序）
+
+1. 进 `OKRuntimeSharedMaterialRecipes()`，同时把上界 70 那几处（`:473`、`:660`、`KKRuntimeShadowSubmit.cpp:20` 与它的 spec）改成 71；加 parent 名；在全部现用根烘 parent。要先裁新 tag 与烘哪些根。
+2. 按 `xukmi/EyeWPlus` 派发。
+3. A 线 `accessories.rs:395-400` 放行。
+
+- 1 与 2 必须同一刀；3 在它们之后。
+- 读卡器今天画面上没有任何变化，按设计如此。
+
+## 2026-12-08　A 线旗标那一刀（952ba2471）的 A/B：9 张预测会变的卡每一格都离参考更近，3 张对照逐像素在噪声里；c08 的 Forge 臂与 Material_N 几乎一样远（F 组 f-yvonne）
+
+### 怎么拍的（依协调者 R1～R4）
+
+- **两趟，F 树**：`Tools/ok-extract` 用 `git checkout <sha> -- Tools/ok-extract` 取成整个目录，再验 `git diff <sha> -- Tools/ok-extract` 为空（两趟都是 0 行）。
+  - 改前：`4e811c3c2`（撤回扣住；`952ba2471` 的 parent）→ `Saved/Tests/FlagFix_Before/`。
+  - 改后：`952ba2471` → `Saved/Tests/FlagFix_After/`。
+  - 两趟之间只差 `952ba2471` 一笔（3 档，+84/−2）。`a2b02cc25` 两趟都没进。
+  - 取之前 F 树的 `Tools/ok-extract` 是干净的：`git status` 空，`735be849a..HEAD` 0 笔。
+  - `mb..4e811c3c2` 在 ok-extract 与 Docs 之外只动了 `AGENTS.md`、`Tools/ok_cards.lua`，不影响画面。
+- **每趟的建置**：先单独 `may-build` 得 `go`，Editor 与 Game Development 都 `Result: Succeeded`。
+  - 两个目标的 log 都有 `Invalidating makefile … (ok_extract.lib modified)`，这就是「真的换了库」的凭据。
+- **拍摄**：`kk_reader_shots --views full,head,torso`，两趟都 `cards: 0 failed / 12 tried`，各 36 张，游戏根已还原。
+- **收尾**：`git checkout HEAD -- Tools/ok-extract`，diff 0 行；两个 UE 目标在 HEAD 重建并重新连结。
+- slot 两次各约 13 分钟、9 分钟，加上收尾一次，都已 release。
+- 拍前登记：`Saved/Tests/FlagFix.prereg.txt` 末节「补登」，写在拍任何一张之前。
+
+### 对照底由仪器读出，不按构造推（R2）
+
+- 仪器：`4e811c3c2` 的 CLI，`OK_TEXSET=1`，以 KK 安装为根逐张开卡（`Saved/Tests/TexSet1208/`）。
+- 读的是身体 `o_body_a` 那一行 `OKTEXSET-SLOTS` 的 `bytes_without_record`（有位元组、没有 sampler 纪录）：
+  - 含 `_NormalMapDetail` 的：c01 c02 c03 c04 c05 c09 c10 c11 c12，9 张，预测会变；
+  - 不含的：c06 c07 c08，3 张，这就是对照底。
+- c07／c08 的身体 `shader_textures` 只有 3 个、没有这个槽 ⇒ 目录那条路在这两张上也没有生产者。
+- **限定词**：c06 是「**对旗标那一刀**」读出不变。A 线下一刀（`extract.rs:1055` 的闸门加上 ForgeSkin／KoikanoSkin）会让 ForgeSkin 身体第一次拿到 detail normal ⇒ c06 对那一刀会变。
+- **改后的仪器对账**（`952ba2471` 的 CLI，`Saved/Tests/TexSet1208After/`），和拍前登记逐张对上：
+  - 9 张各 1 行 `OKTEXSET-WRITE at=src\extract.rs:1063 _NormalMapDetail filter=1 wrap=0,0 srgb=0 mip_policy=0`，`entries` 各 +1，身体的 `bytes_without_record` 由 1 变 0；
+  - c06/c07/c08 各 0 行，`entries` 不变（45／99／74）。
+  - 活性：12 张都印出 `OKTEXSET parts=` 总数行，EXIT=0。
+
+### 改前 vs 改后，直接比（不经参考）
+
+- 表：`Saved/Tests/FlagFix_DirectDiff.tsv`，分母 1,600,000 px／张。
+- 对照 c06/c07/c08 九张图：平均亮度差 ≤0.097，差 >8 的像素 ≤19 ⇒ **都在跨启动的噪声里，没有一块出底**。
+- 预测会变的 9 张：
+  - 躯干差 >8 的像素占 18–29%（c12 是 6.7%，身体被外套盖住）；
+  - 目标框内几乎全部超过 8，例如 c01 躯干 48479/48600。
+
+### 离参考的距离（登记的尺）
+
+- 表：`Saved/Tests/FlagFix_RefDist.tsv`。
+- 度量：d = dist(改前,参考) − dist(改后,参考)；对照底 = c06/c07/c08 同一矩形的 max|d_raw|，0.000～0.022。
+- 结果：
+  - c01 c02 c03 c04 c05 c09 c10 c11：full／head／torso × png／graded × 目标区／其余前景，**每一格都 closer**，raw 与 hp 同号，d_raw 远大于底。
+  - 目标区 raw 例：
+
+    | 卡 | 改前 → 改后 |
+    |---|---|
+    | c01 躯干 | 110.6 → 7.9 |
+    | c05 躯干 | 109.9 → 6.2 |
+    | c11 躯干 | 105.8 → 10.3 |
+    | c02 head | 54.0 → 7.0 |
+
+  - c12（只量整片）：graded 三格 closer；png 的 full 与 torso 两格 raw +24.0／+15.2 而 hp −0.13／−0.23，**异号 ⇒ undecided**；head ≈ +0.6，closer。
+- 自洽检查：c01 head 的改前距离 55.156，与 12-07 量的 Reshoot1207A（F 树今天）**逐位相同** ⇒ 改前就是 9af22bc0d 那个缺陷的状态。
+- 原尺寸裁图（改前｜改后｜参考，同对位、不缩放）：`Saved/Tests/FlagFix_Crops/Card01-torso-…png`、`Card11-…`、`Card02-…`。
+  - 改前：整片暗褐。
+  - 改后：肤色、明暗都接近参考；c01 腹部的细线淡淡出现，参考上也有。
+- 判：**按登记 1、2、3 全部成立**。修好的是「改前那个缺陷」。
+
+### 旁证：改后 vs 9af22bc0d 之前（KeyShadow1204），不判
+
+- 对比来源：`RegionDist1208.tsv` 的 raw_before。两者之间隔了很多 commit、多次启动，对照底不适用，只当旁证。
+- c02、c04：9af22bc0d 之前就已经很远（目标区 49／39），那是目录那条路的老缺陷；改后 4～9 ⇒ 大幅靠近。
+- c01 c03 c05 c10 c11：改后与 9af22bc0d 之前相差 ±1～5，有近有远。
+  - 目标区：c05、c11 较近；c01、c03、c10 较远。
+- ⇒ 「正确套上 detail normal 是否比从前没套更像参考」在这把尺上没有一致的方向，未判。
+
+### c08 的 Forge 臂（R1 的第二个问题）
+
+- **先证明那一臂真的是 Forge**（不从「回到拒绝」推）：`4e811c3c2` 的 CLI 对 c08 印
+  `me shader switch role=head material=cf_m_sirome_00 want=xukmi/EyeWPlus registered=false why=tree-no-usable-registration … became=Shader Forge/toon_eyew_lod0`。
+  - 眉（`cf_m_mayuge_00`）、眼线影（`cf_m_eyeline_kage`）同样是 EyeWPlus → Forge；上眼线（`cf_m_eyeline_00_up`）是 SkinPlus → Forge。
+  - HEAD 的 CLI 没有这一行（那个仪器是这一串才加的），提到 xukmi 的行 0/165 ⇒ 今天 F 树那一侧沿用 eeac58e17 在读卡器读到的 `Material_N`。
+- 用 EyeGap1208 的部件遮罩量离参考的距离（`Saved/Tests/FlagFix_C08ForgeArm.tsv`）：
+
+  | 部件 | Material_N − Forge（png／graded） | 判 |
+  |---|---|---|
+  | 眉 | +0.91／−1.13 | 方向随参考版本翻转 ⇒ 无法判 |
+  | 眼白 | +0.03／+0.01 | 在底内 ⇒ 无法判 |
+  | 眼线 | −0.76／−0.28 | Forge 略远 |
+
+  - 对照瞳：−0.01，在底内。
+  - 底：同组态（Forge 对 Forge，改前对改后）0.000；Material_N 对 Material_N 跨启动 ≤0.06。
+- 直接比较：两张 c08 head 差 >8 的像素 1723/1.6M，同组态底是 16。
+- 判：
+  - **撤回扣住在 c08 眼部近乎 no-op**：眼线略远（按登记是「回归」那一支，量级 <1 luma），其余无法判。
+  - 两者离参考都一样远（眼线约 46–47、眼白约 36／50）⇒ c08 的缺口只有 EyeWPlus／SkinPlus 的配方本身能关上，不是选 Forge 或 Material_N 的问题。
+  - 限定：这一臂跨版本（今天 F 树对 `4e811c3c2`，之间不止一个变因），不是单变因的 A/B。
+- 没改任何程序；这一趟只动了 `Docs/ERROR_LOG.md` 与 `Saved/Tests/FlagFix.prereg.txt`（后者不进版控）。
+
+## 2026-12-08　打包版缺共享母材质会静默拿掉部件，现在 package smoke 会挡（F 组 f-yvonne）
+
+### 缺口
+
+- 打包版（`!WITH_EDITOR`）里，部件的共享母材质若不在它用的根里，`KKPreviewRuntimeMaterials.inl:262` 只印一行 `Part <n> (<名>) left out: …`，那个部件不画。外框是 `:283` 的 `Outline of part … left out`。
+- editor 在 `:260` 改用部件自己的 graph，看起来一切正常 ⇒ checkout 里永远是绿的。
+- 对全部 70 个 recipe 都成立，不只新加的 71（XukmiEyeWhite）。
+- 这一刀之前没有任何东西守这一行。
+- 这一趟还看到：整个根都缺时，「opens an OK card」照样 ok，`OK load3d result ok=1`。所以这个错在原有的每一步里都长得像成功。
+
+### 守门
+
+- `package_smoke.no_part_left_out`：只认上面两种行。同一个字眼在别处还有：`Runtime tear renderer … left out`、`HairDeck reference: N accessory parts left out` 等，这些不算。
+- 凭据：必须读到 `High model cooked shared materials root=… parts=N own_graph=M`。
+  - 读卡器 smoke 开了卡却读不到这一行 ⇒ FAIL（建都没建，0 个 left out 不说明任何事）。
+  - Studio smoke 的流程只加一个 folder、不建部件 ⇒ 照实印「skipped: … the guard was not exercised」。
+- 反面专用 `--material-root </Game/…>`：
+  - 启动器会先把套件 `Launch/materials.json` 的 root 当 `-RuntimeMaterialRoot=` 传进去，而引擎取第一个出现的值。所以接在 `--` 后面的同名参数无效。
+  - 第一趟反面就这样画了 StreetDisplay27 而通过：开关根本没到。
+  - 改成：第一次启动前临时改写那个档，读卡器起来后立刻还原；守门再断言实际用的根就是指定的那个，不是就 FAIL「the root switch did not reach the reader」。
+- 离线：`leftout_unit.lua`（scratchpad）8/8 —— 通过、有 left out、缺凭据行（必须／可选）、诱饵行、指定根不符、符合且干净、符合且有 left out。
+
+### 套件上跑（`E:\OKPackage\overlay-test-1124f`，E 组的，这台机器上唯一带 base_v1 的读卡器套件，2026-11-30 那次 commit 打的）
+
+| 趟 | 设定 | 守门那一步 | 判 |
+|---|---|---|---|
+| 0 | 原样 | skipped：资源门挡下开卡（mod 索引 schema 1，程序要 2） | 这个套件不关门就开不了卡 |
+| 1 正面 | `OK_RESOURCES_CHECK=off` | ok：1 次建置，84 个部件，own_graph 0，根 StreetDisplay27 | 通过 |
+| 2 反面（作废） | 附加 `-RuntimeMaterialRoot=StudioDisplay26` | ok，根 StreetDisplay27 | 开关没到，见上 |
+| 3 反面 | `--material-root StudioDisplay26` | ok：2 次建置，167 个部件，根 StudioDisplay26 | 开关到了；这个根有 crowd_C001 要的全部 parent，所以不是反面 |
+| 4 反面 | `--material-root StreetDisplay23` | **FAIL**：83 个部件 left out，`Shared cooked material parent missing` | 守门响了 |
+
+- 每趟跑完 `materials.json` 的 hash 不变（`D9CEA8E7…`）。
+- 限定：第 4 趟是「整个根都缺」那一端，不是「只缺一个 parent」。只缺一个的形状要等 ② 漏烘一个既有 parent 那一臂。
+- Studio smoke（同一个套件）：all steps passed，守门那一步照实印 skipped。
+- 读卡器 smoke 的「changes one piece of clothing」在 4 趟里有 2 趟报 `busy`：开卡后读卡器还在忙就送出指令。原有的时序问题，与这一刀无关，没修，另立一列。
+- 关资源门只为让这个旧套件开得了卡；开着门的套件不需要。
+
+## 2026-12-08　c06／c07／c08 身体的 `_NormalMapDetail` 两侧逐张读：c07 一致；c08 原作多一张 8×8；c06 是 4096² 的 ME 图，而且原作身体是 KKUTSitem（F 组 f-yvonne）
+
+### 读法
+
+- **原作侧**：`run_kk_card_shot.lua --tex-info --tag KKTexInfo1208`，只跑 c06、c07、c08。
+  - 按 cards.tsv：Card01=c06、Card02=c07、Card03=c08。
+  - BepInEx config 3315 个档、plugins 510 个档，跑前跑后 0 差。
+- **我方侧**：`4e811c3c2` 的 CLI 加 `OK_TEXSET=1`，`Saved/Tests/TexSet1208/cNN.log`。
+- **作废一笔旧读数的适用范围**：`KKMatcapCtl1204` 的 Card06/Card07 按它自己的 cards.tsv 是 **c10/c11**。原作侧在这一天之前从来没有读过 c06、c07、c08。
+  - 同目录的 CardNN 编号不等于 cNN 编号，要先读 cards.tsv。
+
+### 读数
+
+| 卡 | 原作 body shader | 原作 `_NormalMapDetail` | 我方 | 判 |
+|---|---|---|---|---|
+| c06 | **KKUTSitem** | RenderTexture 4096×4096, rt_sRGB, ARGB32, mips | ME 覆写 56,973,485 bytes，在专用栏位、不在 shader_textures；scale 被 ME 改成 0.05；身体 shader 是 Forge main_skin | 尺寸两侧一致；**身体配方不一致**（我方只有脸切到 KKUTSitem，身体没有切换行）——原因未查，另立一列 |
+| c07 | Forge main_skin | null | 没有（cat 420 id=7427 的 mod 没装） | 两侧一致，关 |
+| c08 | Forge main_skin | `cf_body_00_n` Texture2D **8×8** DXT5 mips=1 | 没有（`detailId=0`，`unavailable stage=card_value id=0`） | 原作多一张；那张是不是平的法线**未读**（探针不导出 `_NormalMapDetail` 的像素），影响未判 |
+
+### c06 那张 4096² 是怎么认出来的
+
+- c06 卡内嵌 20 张 PNG，只有一张是 4096²（卡内 1,346,749 bytes）。
+- 我们送出的 56,973,485 bytes，超过任何 ≤2048² 图未压缩 RGBA 的大小，所以只能是那一张。
+- 原作那一格也是 4096²。
+- 卡内 1.35 MB，我们送出 57 MB，约 42 倍。UE 端怎么建这张图、VRAM 占多少，没读。
+
+## 2026-12-08　原作 c08 身体那张 8×8 `cf_body_00_n` 是平的法线：两侧在画面上等价，关；探针能导出任意贴图属性（F 组 f-yvonne）
+
+### 探针
+
+- 新开关 `run_kk_card_shot.lua --tex-info --dump-props <prop,...>`（KKCardShot.cs，环境变数 `OK_KK_DUMP_EXTRA`）。
+- 作用：在固定的导出清单之后，再导出指定的贴图属性；每张导出的图多印一行 `dumpstats`，内容是各通道（RGBA 读回位元组）的 min／max／mean 和像素数。
+- 所以「平不平」现在是一笔读数，不是看图判断。
+- 读法沿用原有那条：Blit 进先清成洋红的 sRGB RT 再读回，所以读到的是「取样后再 sRGB 编码」的位元组。
+- 只读，没改任何程序。
+
+### 读数（`Saved/Tests/KKTexInfo1208b/`，Card01=c08、Card02=c06，按该目录 cards.tsv）
+
+- **c08** `_NormalMapDetail` = `cf_body_00_n`（Texture2D 8×8 DXT5）：
+  - 64/64 像素逐值相同：**R=186 G=187 B=186 A=127**，洋红 0/64。
+  - 0.5^(1/2.2)×255 = 186.1；alpha 不做 sRGB 编码，所以是 127。
+  - DXT5nm 下 x 从 A、y 从 G 取值，都是 0.5，即法线 (0,0,1)。
+  - ⇒ **这是一张平的法线**。我们这侧什么都不送，原作送一张平的，两侧在画面上等价 ⇒ c08 这一格关掉。
+- **对照：同一条导出路径对有内容的图是灵敏的**：
+  - c06 `_NormalMapDetail`（4096² RT，ME 覆写）：G 125..223、A 77..167。
+  - c08 `_NormalMap`：G 79..252、A 17..251。
+  - c06 `_NormalMap`：G 105..252、A 0..255。
+- 附带：c06 那张 4096² 的 PNG 在 `KKTexInfo1208b\Card02.tex0_NormalMapDetail.png`，之后 E2 的方向读数可以直接用。
+- BepInEx config 3315 个档、plugins 510 个档，跑前跑后 0 差。
+
+## 2026-12-08　xukmi/EyeWPlus 进目录：三个现用根只补缺、既有 664 档逐档 0 差；HG 风格眼白不重新打光；守门按名字断言（F 组 f-yvonne）
+
+### 做了什么
+
+- 程序（14e110c1c 之后那一刀）：
+  - `XukmiEyeWhite=71` 进 `OKRuntimeSharedMaterialRecipes()`（上界 70→71），parent 名 `M_XukmiEyeWhite`（名字表加 `static_assert`：一个 recipe 一个名字）；varyings 上界与 `KKRuntimeShadowSubmit` 上界同步改到 71。
+  - `OKHGSurfaceOf`：71 加进 `None`。不加就落到预设的 `Surface`，HG 风格下眼白被重新打光。
+  - 还**不按 shader 名选它**（那是 ③）。
+- 烘焙：`prepare_runtime_shared_material.lua --missing-only`，三个根各「1 added, 98 kept as they were」：StreetDisplay27、StreetHG06（`--hg-shading`）、StudioDisplay31。之后 `prepare_face_materials.lua` 对 root／hg_root 各补 `_Fg` 1 个、`_Flat` 2 个（`M_XukmiEyeWhite_Flat`、`M_XukmiEyeWhite_Fg_Flat`）。
+  - StudioDisplay31 本来就没有任何 `_Fg`／`_Flat`（只有 `_Depth`），这次也没加。
+- 备份：`F:\OpenKoikatsu\Saved\Backups\RuntimeMaterials-20261208\`（三个根各一份，加 `<root>.sha256.tsv`）。
+
+### 「对既有 parent 是 no-op」是量到的
+
+- 用备份清单逐档对比：StreetDisplay27 280/280 相同、StreetHG06 280/280、StudioDisplay31 104/104；diff 0、missing 0。
+- 新档 9 个：两个街区根各 4 个（`M_XukmiEyeWhite` ＋ `_Fg` ＋ `_Flat` ＋ `_Fg_Flat`），Studio 根 1 个。
+- `git status`：Content 下只有这 9 个 `??`。
+- **第一趟比对是空的，当场作废重比**：TSV 里的路径已经带根名，我又 `Join-Path` 一次，结果 `missing=280`，`diff=0` 什么都没比到。missing 那一栏是印出来的，才看得出来。所以比对一律带 `same／diff／missing` 三栏。
+
+### 守门
+
+- `OpenKoikatsu.Runtime.XukmiEyeWhite.BlendOneZero`：改成断言「在目录里、parent 名是 `M_XukmiEyeWhite`」。
+- 新增 `…XukmiEyeWhite.ParentsBaked`：三个根载入的 parent **按名字**比。
+  - `OKLoadRuntimeSharedMaterialParent` 会沿 fallback 链往下找，所以只断言「非 null」在缺档时也可能通过。
+  - 对照：一个不存在的根必须回 null。
+  - 反面臂：把 `StudioDisplay31/M_XukmiEyeWhite.uasset` 搬走 ⇒ `Fail ParentsBaked`，报错 `…StudioDisplay31 parent … but it was "(none)"`；放回后 hash 相同。
+  - 两趟编辑器结束码都是 0，判读靠 `Result=` 行。
+- `OpenKoikatsu.Runtime.XukmiEyeWhite`、`OpenKoikatsu.RuntimeMaterial`、`OpenKoikatsu.Runtime.ShadowSubmit`：12/12 Success（Coverage 的回圈也跑到 71）。
+- 两个 UE 目标（`OpenKoikatsuEditor`、`OpenKoikatsu` Development）都是 `Result: Succeeded`。
+
+### 套件上
+
+- 新打的 program-only 套件：`F:\OKPackage\Studio-20261208-program-xukmi`（`package_studio_release.lua --tag Xukmi1208 --program-only`；stage `StudioXukmi1208`，commit 14e110c1c 加本机改动）。
+  - patch pak 里有那 16 个新档（`UnrealPak -List`）。
+  - 自检在资源那几条 FAIL：舊资源包 mods index 是 schema 1、没有 `RESOURCES.json`，10/10 张卡打不开。这是已知的资源闸门，和 ② 无关。
+- 跑的目录：`F:\OKPackage\Studio-20261208-xukmi-run`。
+  - 内容是套件的 1653 个档（逐个计数相同）。
+  - 资源（`base_v1`、BodyInteractions、MotionCatalogue、CharacterCards、KKPreview、Koikatsu、Scenes、HairDeckData）用 junction 指到 `E:\OKPackage\overlay-test-1124f`。
+  - `F:\OKPackage\Studio-20261128-regress2-run` 不能用：它的 `base_v1` junction 指向已删掉的 `E:\OKPackage\Studio-20261124-release-e`，0 个项目。
+- **以下正面臂都是在 `OK_RESOURCES_CHECK=off` 下跑的**（资源包是 schema 1，程序要 2）。
+- 读卡器（`Saved/Tests/Xukmi2_reader_pos.txt`）：EXIT=0，全部 ok。
+  - draws every part：`0 left out across 2 build(s), 165 parts, own_graph 0, root StreetDisplay27`。
+- OK Studio（`Xukmi2_studio_pos.txt`）：EXIT=0。
+  - 部件那一步是 skip：这趟走法不建部件，守门没被练到。
+- 街区（`Xukmi2_street_pos.txt`）：EXIT=0，整支 skip：Studio 套件按设计没有街区。
+  - ⇒ **街区／crowd 那条 `lacks` 检查（`OKCrowdRuntimeScene.cpp:1520-1522`，还会检查 `__OK_RuntimeRevealStart`）这一轮没在套件上跑到。**
+  - 要跑需要一个街区 stage；RenderStudio 也走这条，但它要 crowd selection。
+- 修了 smoke 自己的一个错（另一笔提交）：
+  - `package_smoke.lua` 的 `call(tool, {})` 把空表编成 `[]`。
+  - ok-game-mcp 自 `1d4411988`（12-02）起只收 object。
+  - 所以新套件上「switches through every language」与「takes a screenshot」两步 FAIL。
+  - 旧套件的 ok-game-mcp 比那笔早，所以没发作。
+  - 现在空表送 `"{}"`；同一个套件重跑全部 ok。
+
+### 漏烘一个既有 parent 的反面臂（＝`left out` 守门的第二个反面臂，「只缺一个」那一端）
+
+- 做法：
+  - 临时根 `ZzLeftOut01` 完整烘一次，加 `-PrepareForegroundMaterials` 补 `_Fg`（made 39）；
+  - 删掉 `M_KoikanoSkin` 一个（`_Outline` 留着）；
+  - 只 cook 这个根，打成 `RuntimeMaterialPatch-ZzLeftOut01_9_P.pak` 放进跑的目录的 stage Patch；
+  - `--material-root /Game/IndependentResources/RuntimeMaterials/ZzLeftOut01` 换根。
+  - KoikanoSkin 没有 fallback，`OKRuntimeSharedMaterialFallback` 只有 ForgeStudioOpaque→ForgeStudio 一条。
+- 读数（`Xukmi2_reader_neg.txt`）：EXIT=1，`draws every part` FAIL：`2 part(s) left out across 2 build(s) (root ZzLeftOut01): Part 0 (o_body_a) left out: Shared cooked material parent missing` ×2。
+  - **只有身体**，其余步骤全 ok。
+  - 其余部件都从同一个临时 pak 画出来 ⇒ pak 有挂上，缺的确实只有那一个 parent。
+- 跑完：`materials.json` 按 hash 还原；`ZzLeftOut01`（Content 与 bake host）、搬走的档、临时 pak 都删掉。
+
+### 补：街区／人群那一半的 `lacks`（同一天稍晚）
+
+- 套件是 Studio 套件、没有街区，所以改在 F 树用人群房间的 `--editor` 模式跑：未 cook，`editor_common_materials`，走的是同一个 `OKStartCrowdRuntimeScene`，街区与 RenderStudio 也走它。
+- 正面臂：`run_crowd_room100.lua --editor --count 1 --benchmark 5 --no-card-check`，root StreetDisplay27。
+  - 结果：`drawn 1 / failed 0`，game.log 里 `lacks` 0 行（`Saved/Crowd/Room100-20261208T030850`）。
+  - 这代表 `:1520-1522` 的检查过了，包括新 parent 要带 `__OK_RuntimeRevealStart` 那一条。
+- 反面臂：临时根 `ZzLeftOut02` 完整烘后删掉 `M_KoikanoSkin`；用同一份 selection.json，只改 `material_root`，同一条命令行。
+  - game.log：`Common runtime material root …/ZzLeftOut02 lacks 1 of 71 recipe parents: M_KoikanoSkin`（`Saved/Crowd/Room100-neg-ZzLeftOut02`）。
+  - 「71」同时证明目录已经含 XukmiEyeWhite。
+  - 编辑器行程的结束码是 0，所以判读靠那一行，不靠结束码。
+- 这一臂量的是编辑器（未 cook）路径的检查；cook 过的街区套件上没跑，手上没有街区 stage。
+- 临时根已删。
+## 2026-12-08　③ 按 shader 名派发 `xukmi/EyeWPlus` → XukmiEyeWhite；今天没有卡走得到（读，未量）；R3：`OK_RESOURCES_CHECK=off` 守什么（F 组 f-yvonne）
+
+### 做了什么
+
+- `OKRuntimeSharedMaterialRecipe`：在 `Shader Forge/toon_eyew_lod0` 那一行后面加一行，`xukmi/EyeWPlus`（不分大小写）→ `XukmiEyeWhite`。
+  - 只认这个名字。`xukmi/EyewPlusTess` 另外有顶点位移，不是这支 1.3.1 程序，所以不收。
+- `OKCrowdRuntimeScene.cpp:838`：把眼白排到瞳下面的那份 recipe 名单加上 `XukmiEyeWhite`。不加的话，街区／人群里这种眼白会压在瞳上面。
+- 读卡器（KKUnityBundle）与 OK Studio 没有按眼白 recipe 分流的地方：我 grep 了这两个插件的 Source，那三个眼白 recipe 都是 0 笔。
+- 计数器（`EyeWhiteInstances` 那一族）只是统计，没有动。
+
+### 守门
+
+- 新增 automation `OpenKoikatsu.Runtime.XukmiEyeWhite.Dispatch`：
+  - `xukmi/EyeWPlus` 与 `xukmi/eyewplus` 都要派发到 71；
+  - 对照一：`Shader Forge/toon_eyew_lod0` 仍是 ForgeEyeWhiteLod；
+  - 对照二：`xukmi/EyewPlusTess` 不派发到 71。
+- 反面臂：删掉派发那一行重建（log 有 `Compile KKRuntimeSharedMaterial.cpp`）⇒ `Fail Dispatch`，两条都报 `to be 71, but it was 0`。
+  - 也就是说，没有这一行时这个名字是 None。
+- 档案按备份还原，并把修改时间设为现在（hash 相同、log 有重编那一行）⇒ 变回绿。
+- 回归：`XukmiEyeWhite`／`RuntimeMaterial`／`ShadowSubmit` 共 14/14 Success（数的是 `Result=` 行）。
+- 建置：两个 UE 目标都 `Result: Succeeded`，log 里两个改到的 .cpp 都重编了。
+
+### 画面上今天不会变（读，未量）
+
+- ok-extract 的 `apply_me_shader` 只有在 `me_shader_registration` 回 true 时才把材质的 shader 换成 ME 指定的那支。
+- `xukmi/EyeWPlus` 没有 Forge stand-in（`xukmi_forge_stand_in` 只有 main_alpha／main_opaque），所以会走到 `me_shader_registration_in_tree`。
+  - 而 `accessories.rs:398-400` 对 `xukmi/` 开头、又不是 MainItemPlus 的一律回 false。
+  - ⇒ 材质留着 prefab 的 `Shader Forge/toon_eyew_lod0`，UE 永远收不到这个名字。
+- 打开那道门是 A 线的第 3 步。门开之前这一刀在画面上是 no-op，这是按设计的。
+- 画面 A/B 留到门打开那一刀一起拍（R5 那一趟），拍前登记 c08 的眼白。
+
+### R3：`OK_RESOURCES_CHECK=off` 守的是什么、关掉会不会盖住一个 `left out`
+
+- 这道闸（`Tools/ok-extract/src/resources.rs`）在开卡前检查：
+  - 资源包与程序是否相容：`RESOURCES.json` 的版本范围、`mods_index.db` 的 schema、`oklib.json` 版本、几个关键档、一个已知查询的自检；
+  - 起因是 2026-11-24：schema 1 的索引被读成 0 个 GUID，而原作卡照样开了，报成缺 42 个 mod。
+- 关掉它，盖住的是**「部件根本没被建出来」**（mod 解析错 ⇒ 卡少件），不是 `left out`：
+  - `left out` 是 UE 那一侧对**已经建出来的部件**找不到 parent；
+  - 它的分母（`165 parts`）与 `0 left out` 是同一趟实际读到的活性读数。
+- ⇒ 在闸关着时，`EXIT=0` 的意思只有：「建出来的部件没有一个缺 parent」。它**不代表**「这张卡的部件是齐的」。
+- 而 smoke 用的是 OK 卡（`crowd_C001`），资源在卡自己的 pack 里，mod 索引主要影响原作卡。
+## 2026-12-08　R1：版控里 64 个材质根逐根 `lacks N of 71`：② 没有让任何一个根第一次变成无效（F 组 f-yvonne）
+
+### 量法
+
+- 对 `git ls-files Content/IndependentResources/RuntimeMaterials` 列出的 64 个根，逐根检查目录的 71 个 parent 名（`OKRuntimeSharedMaterialParentName` 1..71，名字从源码抽出，71 个都不重复）有没有 `<root>/<name>.uasset`。
+  - 这是 `OKCrowdRuntimeScene.cpp:1520` 那个 `StaticLoadObject` 的**代理**。
+- 代理用真的检查（人群房间 `--editor`，同一份 selection 只换 `material_root`）对过三点，三点都对上：
+
+  | 根 | 文件扫描 | 真检查 |
+  |---|---|---|
+  | StreetDisplay27 | 0 | lacks 0 行 |
+  | ZzLeftOut02（删了 `M_KoikanoSkin`） | — | `lacks 1 of 71: M_KoikanoSkin` |
+  | StudioDisplay30 | 9 | `lacks 9 of 71`，名字逐个相同 |
+
+- 「Lacks70」= 拿掉 `M_XukmiEyeWhite` 之后的缺口数，也就是 ② 之前的目录（1..70）下的读数。
+- 原始表：`Saved/Tests/R1_root_lacks.csv`（不进版控），全表见下。
+
+### 结论
+
+- **完整的只有三个活根**（StreetDisplay27、StreetHG06、StudioDisplay31，71/71）。其余 61 个在 ② 之前就已经缺至少 8 个（Lacks70 ≥ 8）。
+  - ⇒ **没有一个根是 ② 第一次弄成无效的**。协调者那条「四个旧 `StudioDisplay26/28/29/30` 没烘」属于「本来就 lacks」那一支（8 of 70：KKUTS 六个 ＋ KKUSSAlpha／KKUSSHair），照旧那一列。
+- 最接近完整的分三组：
+  - **9 个根，缺 9 个**：StreetDisplay25／26、StreetHG04／05、StudioDisplay25／26／28／29／30。缺的是 KKUTS 系 6 个、KKUSSAlpha、KKUSSHair，加 Xukmi。
+  - **15 个根，缺 10 个**：上面那 9 个再加 `M_ForgeStudioOpaque`。包括 StreetDisplay19／20／23／24、StreetHG01-03、StreetOutline09／10、R803…R1145。
+  - **R789／R794 缺 11 个，R777 缺 13 个**。
+  - R516…R758 是更早的根，缺 20～70 个。
+- **StreetWrap01、StreetLit01／03、StreetBias01-03 缺 71/71**：这是按设计的变体根（只含 `_Wrap`／`_Lit`／`_Bias`），不会被当成 `material_root` 走 `:1520`。
+
+### R2（街区那一臂）的状态
+
+- 「那条 `lacks` 线会响」已经在**同一个函数**上量到：人群房间 `--editor` 走的就是 `OKStartCrowdRuntimeScene`，街区与 RenderStudio 也走它。读数是上表那三点。
+- **cook 过的街区 stage 上没跑**：F 树没有街区 base（只有两个 Studio base）。
+  - 要跑得先完整 cook 一次 StreetSocial 地图（约一小时）。
+  - 新 stage 还会变成 `StreetSocial.cmd` 挑的最新那个，要把 `staged_at` 改早。
+  - 它多验的只有 cook 路径那一段（`:1508` 的 shader library），交协调者决定要不要做。
+
+### 全表
+
+| 根 | Lacks71 | Lacks70 | .uasset 数 |
+|---|---|---|---|
+| StreetDisplay27 | 0 | 0 | 284 |
+| StreetHG06 | 0 | 0 | 284 |
+| StudioDisplay31 | 0 | 0 | 105 |
+| StreetDisplay25 | 9 | 8 | 113 |
+| StreetDisplay26 | 9 | 8 | 245 |
+| StreetHG04 | 9 | 8 | 113 |
+| StreetHG05 | 9 | 8 | 245 |
+| StudioDisplay25 | 9 | 8 | 90 |
+| StudioDisplay26 | 9 | 8 | 90 |
+| StudioDisplay28 | 9 | 8 | 90 |
+| StudioDisplay29 | 9 | 8 | 90 |
+| StudioDisplay30 | 9 | 8 | 90 |
+| R1145 | 10 | 9 | 67 |
+| R803 | 10 | 9 | 67 |
+| R835 | 10 | 9 | 67 |
+| R843 | 10 | 9 | 67 |
+| R851 | 10 | 9 | 67 |
+| R895 | 10 | 9 | 67 |
+| StreetDisplay19 | 10 | 9 | 89 |
+| StreetDisplay20 | 10 | 9 | 89 |
+| StreetDisplay23 | 10 | 9 | 112 |
+| StreetDisplay24 | 10 | 9 | 112 |
+| StreetHG01 | 10 | 9 | 89 |
+| StreetHG02 | 10 | 9 | 112 |
+| StreetHG03 | 10 | 9 | 112 |
+| StreetOutline09 | 10 | 9 | 89 |
+| StreetOutline10 | 10 | 9 | 89 |
+| R789 | 11 | 10 | 66 |
+| R794 | 11 | 10 | 66 |
+| R777 | 13 | 12 | 64 |
+| R758 | 20 | 19 | 57 |
+| R733 | 25 | 24 | 51 |
+| R737 | 25 | 24 | 51 |
+| R740 | 25 | 24 | 51 |
+| R705 | 45 | 44 | 31 |
+| R714 | 45 | 44 | 31 |
+| R686 | 46 | 45 | 30 |
+| R599 | 59 | 58 | 17 |
+| R607 | 59 | 58 | 17 |
+| R608 | 59 | 58 | 17 |
+| R617 | 59 | 58 | 17 |
+| R626 | 59 | 58 | 17 |
+| R631 | 59 | 58 | 17 |
+| R632 | 59 | 58 | 17 |
+| R638 | 59 | 58 | 17 |
+| R647 | 59 | 58 | 17 |
+| R653 | 59 | 58 | 17 |
+| R659 | 59 | 58 | 17 |
+| R666 | 59 | 58 | 17 |
+| R590 | 60 | 59 | 16 |
+| R581 | 61 | 60 | 14 |
+| R571 | 62 | 61 | 12 |
+| R562 | 63 | 62 | 11 |
+| R554 | 64 | 63 | 10 |
+| R543 | 65 | 64 | 9 |
+| R536 | 67 | 66 | 7 |
+| R528 | 68 | 67 | 6 |
+| R516 | 70 | 69 | 4 |
+| StreetBias01 | 71 | 70 | 86 |
+| StreetBias02 | 71 | 70 | 86 |
+| StreetBias03 | 71 | 70 | 87 |
+| StreetLit01 | 71 | 70 | 7 |
+| StreetLit03 | 71 | 70 | 41 |
+| StreetWrap01 | 71 | 70 | 9 |
+
+## 2026-12-08　R6：12 张 KK 卡的 MaterialEditor shader 要求逐条原值读出；c06 的卡片**确实要求**身体 `KKUTSitem`（F 组 f-yvonne）
+
+### 量法
+
+- 新增 `#[ignore]` 诊断 `card.rs` `diag_me_shader_list_raw`（`OK_CARDS=<png>;...`）。
+  - 直接解 KKEx 里 `com.deathweasel.bepinex.materialeditor` 的 `MaterialShaderList`，**不经过** `parse_material_editor_shaders`。
+  - 那个函数用 `unwrap_or("")`，会把 `ShaderName` 为 nil、空字串、没有这个键三种情况折成同一个 `""`。
+  - 每笔印 `str "<名字>"`／`str ""`／`nil`／`absent`／`other`。
+  - 每张卡另印 `materialeditor_plugins`／`shader_lists`：插件与清单都在，某个材质没有那一笔，才算一个真的「没要求」。
+- 卡：`F:\OpenKoikatsu\Saved\KKCompatCards\c01..c12.png`。原始输出：`Saved/Tests/R6_me_shader_raw.txt`。
+
+### 读数
+
+- 12 张卡都有一个 ME 插件、一份清单。共 **1640 笔**，**1640 笔都是有名字的字串**：nil／空字串／absent 都是 0。
+  - ⇒ 「要求了而名字是空的」那一态**在这 12 张上分母是 0**，这把尺没有在真资料上练到那一支。
+  - A 线在 E 侧 101 张 OK 卡上量到的 42 行空 `want=`，不在这组里。
+- 身体：
+  - 9 张要求 `KKUTS`：c01-c05、c09-c12（c12 的 `cf_m_body`、`cm_m_body` 都是）；
+  - **c06 要求 `cf_m_body → KKUTSitem`**（脸 `cf_m_face_00` 也是 `KKUTSitem`）；
+  - c07、c08：插件与清单都在（各 1 笔、23 笔），**身体没有这一笔**，是真的「没要求」。
+- ⇒ 「c06 的身体走 KKUTSitem」从「执行时读出来的结果 ＋ 机制预测」升成**卡片本身的要求**。
+  - 而在这 12 张里，会被 8 名白名单丢掉的身体要求只有这一张。
+
+### 逐张（只列 ObjectType 4，也就是身体与头那一类；「→」左边是材质，右边是要求的 shader）
+
+| 卡 | 清单笔数 | 身体 | 其他 ot=4 |
+|---|---|---|---|
+| c01 | 164 | cf_m_body→KKUTS | cf_m_face_00→KKUTS、cf_m_eyeline_kage→KKUTS |
+| c02 | 163 | cf_m_body→KKUTS | cf_m_face_00→KKUTS、cf_m_eyeline_kage→KKUTS |
+| c03 | 164 | cf_m_body→KKUTS | cf_m_face_00→KKUTS、cf_m_tooth→xukmi/HairPlusTess、cf_m_eyeline_00_up→KKUSS |
+| c04 | 162 | cf_m_body→KKUTS | cf_m_face_00→KKUTS |
+| c05 | 163 | cf_m_body→KKUTS | cf_m_face_00→KKUTS、cf_m_eyeline_00_up→Az/StandardAlphaAlt |
+| c06 | 163 | cf_m_body→KKUTSitem | cf_m_eyeline_kage→Shader Forge/main_alpha、cf_m_face_00→KKUTSitem |
+| c07 | 1 | （没有这一笔） | cf_m_sirome_00→xukmi/MainAlphaPlus |
+| c08 | 23 | （没有这一笔） | cf_m_sirome_00→xukmi/EyeWPlus、cf_hm_sirome_00→xukmi/SkinPlus、face_ex_alpha→xukmi/MainAlphaPlus、cf_m_mayuge_00→xukmi/EyeWPlus、cf_m_eyeline_00_up→xukmi/SkinPlus、cf_m_eyeline_kage→xukmi/EyeWPlus、cf_m_hitomi_L_00→xukmi/EyePlus、cf_m_hitomi_R_00→xukmi/EyePlus |
+| c09 | 163 | cf_m_body→KKUTS | cf_m_face_00→KKUTS、cf_m_tooth→xukmi/HairPlusTess |
+| c10 | 164 | cf_m_body→KKUTS | cf_m_face_00→KKUTS、cf_m_eyeline_kage→KKUTS |
+| c11 | 163 | cf_m_body→KKUTS | cf_m_face_00→KKUTS、cf_m_eyeline_00_up→Az/StandardAlphaAlt |
+| c12 | 147 | cf_m_body→KKUTS、cm_m_body→KKUTS | cf_m_hitomi_00→KKUTSeye、cf_m_eyeline_00_up→KKUTSeyew、cf_m_eyeline_kage→KKUTSeyew、cf_m_face_00→KKUTS、cf_m_tang→KKUTS、Face_Main→KKUTS |
+
+## 2026-12-08　② 的 cook 那一问：三个活根都在 `DirectoriesToAlwaysCook`，新 parent 由一般流程收进套件（F 组 f-yvonne）
+
+- `Config/DefaultGame.ini:32/37/38` 把 StreetDisplay27、StudioDisplay31、StreetHG06 都列在 `+DirectoriesToAlwaysCook`。
+- 量到的有两处：
+  - **StudioDisplay31**：一般 cook 出来的 base pak（`Saved/StreetSocial/BaseStudioXukmi1208/.../OpenKoikatsu-Windows.pak`，`UnrealPak -List`）里有 `StudioDisplay31/M_XukmiEyeWhite.uasset`／`.uexp`；对照是同一个 pak 里的 `M_KKUTS`。
+  - **StreetDisplay27／StreetHG06**：读卡器正面臂那个 patch pak 不是手打的。它是 `package_studio_release.lua` 的 stage 步骤跑 `rebuild_street_social_patch.lua` 产生的，`UnrealPak -List` 列出 16 个新档。
+- 手打的只有反面臂那一个 `RuntimeMaterialPatch-ZzLeftOut01_9_P.pak`。
+- ⇒ 「一般打包会不会收到 `M_XukmiEyeWhite`」这一格关掉。
+## 2026-12-08　材质根的可达性分母；smoke 加部件数下限；眼白／瞳名单改成一个函数并加守门（F 组 f-yvonne）
+
+### 61 个非活根有几个选得到 `material_root`（不是 ② 造成的，单独一列）
+
+- 扫描范围：
+  - `Source`、`Plugins`、`Config`、`Tools` 下的 `*.cpp/h/inl/ini/lua/rs/json/toml/cs`；
+  - `Content` 下的 `*.json/toml/ini/txt`；
+  - 字串 `RuntimeMaterials/<名字>`，以及 `RuntimeMaterialRoot=`／`"material_root"`／`hg_material_root`／`SharedMaterialRootOverride`。
+- **会被当成 `material_root` 的来源**：
+  - `Launch/materials.json` 的 `root`／`hg_root`：StreetDisplay27、StreetHG06。打包启动器、`street_stage.lua`、`prepare_street_social_selection.lua`、`run_crowd_room100.lua` 都读这一份。
+  - OK Studio 写死 StudioDisplay31（`OKSceneActor.cpp:451`）。
+  - 编辑器里没给的时候，预设是 StreetDisplay27／StreetHG06（`KKPreviewRuntimeMaterials.inl:159/185`、`OKGalleryWidget.cpp:1174`）。
+  - 命令列 `-RuntimeMaterialRoot=`：可以指向任何一个根，属于开发用。
+- **出现了、但不是 `material_root`** 的：
+  - Wrap／Lit／Bias 三个变体根（materials.json 另外三个栏位，`OKHScene.cpp`、`OKLitSwap.cpp`）；
+  - `OKHScene.cpp:2697`：没有 manifest 时的 **StreetDisplay26**，只用来取 `M_OKPuddleMirror`，不过 `:1520` 那个检查；
+  - `KKRuntimeStudioMaterial.spec.cpp` 拿 StreetDisplay26／StudioDisplay28／30 当测试素材，各取一个 parent；
+  - `DefaultGame.ini:33-36`：StudioDisplay26/28/29/30 只是被 cook，没有任何地方把它们选成根；
+  - `TestFixtures/Integration01`、`IntegrationCompletion02` 的 `selection.json` 写着 R1145，**而没有任何程式读那两份 selection**（唯一的引用 `OKStreetSocialRules.spec.cpp:34` 读的是同目录的 `dialogue.runtime.json`）。
+- ⇒ **按出货的设定，61 个里能被选成 `material_root` 的是 0 个**；只有手动给 `-RuntimeMaterialRoot=` 才选得到。
+
+### smoke 的部件数下限（`package_reader_smoke.lua --min-parts N`，预设 40）
+
+- `no_part_left_out` 现在会检查**最小的那一次 build** 的部件数是否 ≥ N。
+  - 原因：「0 left out」只说明建出来的部件都有 parent；一次只建出 3 个部件的 build 也会过（R3 那一句）。
+- `crowd_C001` 每次 build 是 82～83 个部件，预设 40 大约是一半。
+- 量到的：
+  - 正面（预设 40）：EXIT=0，`165 parts (smallest build 82, floor 40)`；
+  - 反面（`--min-parts 83`，比最小的 build 多一个）：EXIT=1，`the smallest of 2 build(s) made only 82 part(s), under the floor 83`。
+- 两趟都是 `OK_RESOURCES_CHECK=off`，套件是 `F:\OKPackage\Studio-20261208-xukmi-run`。
+
+### 眼白／瞳的名单
+
+- `OKCrowdRuntimeScene.cpp:837-838` 原本各有一份手写的 recipe 名单：瞳 3 个、眼白 5 个，而 ③ 时第一次就漏了 71。
+- 现在改成 `OKRuntimeSharedMaterialIsEyeWhite`／`IsIris`（`KKRuntimeSharedMaterial`），只有一份。
+- 守门 automation `XukmiEyeWhite.EyeRecipeLists`：
+  - 对目录里每个 recipe 的 parent 名比对：名字是 `M_*EyeWhite`／`M_*EyeWhiteLod` ⇔ 眼白，`M_*Eye` ⇔ 瞳；
+  - 另外断言找到的数目是 5／3：名字规则如果哪天一个都对不上，不会空洞地通过。
+- 反面臂：从 `IsEyeWhite` 拿掉 71 后重建 ⇒ `Fail EyeRecipeLists`：`M_XukmiEyeWhite is an eye white: The two values are not equal`。还原后 hash 相同、有重编，变回绿。
+- 回归 15/15；两个 UE 目标都 `Result: Succeeded`。
+- 我上一则说「读卡器与 OK Studio 没有按眼白 recipe 分流的地方（grep 0 笔）」，补上范围：
+  - 扫的是 `Plugins/KKUnityBundle/Source` 与 `Plugins/OKStudio/Source` 下全部档案（没有限副档名）；
+  - 字串 `EKKRuntimeMaterialRecipe::(KKUTSEyeWhite|ForgeEyeWhite\b|KoikanoEyeWhite)`；
+  - 另外对 `Plugins` 与 `Source` 下的 `*.cpp/h/inl` 用 `ForgeEyeWhiteLod|KKUTSEyeWhite|KoikanoEyeWhite` 扫了一次，在那两个插件里只命中 `OKStudioTransparencyTest.cpp` 的 `M_*` 材质名字串，不是按 recipe 分流。
+### 补：cook 那一问的表，分「在清单里（读到）」与「在 pak 里（量到）」两栏
+
+| 根 | `DirectoriesToAlwaysCook`（读，`DefaultGame.ini`） | 一般 cook 的 base pak（量，`BaseStudioXukmi1208/.../OpenKoikatsu-Windows.pak`） | patch pak（量，`rebuild_street_social_patch.lua` 产生的 `RuntimeMaterialPatch-StreetDisplay27_P.pak`） |
+|---|---|---|---|
+| StreetDisplay27 | 是（`:32`） | 568 个项目 ＝ 284 档 × (.uasset＋.uexp)，含 `M_XukmiEyeWhite`／`_Fg`／`_Flat`／`_Fg_Flat` 共 8 个 | 8 个 Xukmi 项目 |
+| StreetHG06 | 是（`:38`） | 568 ＝ 284 × 2，Xukmi 8 个 | 8 个 |
+| StudioDisplay31 | 是（`:37`） | 210 ＝ 105 × 2，Xukmi 2 个（这个根没有 `_Fg`／`_Flat`） | 0（不在 patch 的根清单里，按设计） |
+
+- 项目数正好是 Content 里那个根的档案数 × 2 ⇒ 整个根都被收进去了，不只新档。
+- 两个街区根的收录**已经量到**：Studio 的一般 cook 也会把 always-cook 的街区根收进 base pak，它们不只是在 patch 里。
+- ⇒ 剩下没验的只有 cook 过的**街区** stage 上 `OKCrowdRuntimeScene.cpp:1508` 那一段（街区自己的 shader library 路径）。照协调者裁决，搭下一次整合打包一起验。
+## 2026-12-08　A 线 ④⑤ 取提交前的拍前登记：12 张卡逐张读出谁会变、往哪个方向变、拿什么当底（F 组 f-yvonne）
+
+这一节在取提交之前写好，拍完照这里判，不事后改。读数来源：
+- `Saved/Tests/R6_me_shader_raw.txt`：卡片 ME `MaterialShaderList` 的逐条原值。
+- `Saved/Tests/TexSet1208/cNN.log`：`4e811c3c2` 的 CLI 加 `OK_TEXSET=1`，即改前。
+- A 线两份登记（协调者 notes 目录：`A-line-20261208-detailnormal-gate-registration.md`、`A-line-20261208-normalmapdetail-flag-registration.md`）。
+
+### R1 表一　⑤（ME shader 闸门：白名单改成按注册）
+
+| 卡 | 改前读到的（body 的 `me shader switch`） | 这一刀会不会改 |
+|---|---|---|
+| c06 | **没有 body 那一行**（卡片要 KKUTSitem，只有脸切过去） | **会**：body 切到 KKUTSitem |
+| 其余 11 张 | body 切到 KKUTS（c01–c05、c09–c12）；或卡片没要求换（c07、c08） | 不会，body 已经是卡片要的那支 |
+
+- 范围：只读 body。head 与衣服上 `registered=false` 的 xukmi 请求列在表二。
+
+### R1 表二　EyeWPlus：卡片要 `xukmi/EyeWPlus` 的材质
+
+12 张里只有 **c08**，三个材质（ot=4 coord=0），改前全是 `registered=false … became=Shader Forge/toon_eyew_lod0`：
+
+| 材质 | 部位 | 注 |
+|---|---|---|
+| `cf_m_sirome_00` | 眼白 | 本来就是目标 |
+| `cf_m_mayuge_00` | **眉毛** | ③ 按 shader 名选 recipe ⇒ 也会画成 `XukmiEyeWhite` |
+| `cf_m_eyeline_kage` | 眼线阴影 | 同上 |
+
+- 眉毛与眼线阴影跟着改，是照卡片要的 shader；原作那台 KK 装了 Vanilla Plus 1.3.1，所以画的也是同一支。
+- ⇒ c08 的「眼白缺口」与「眉毛／眼线阴影」是**同一刀里的三个对象，分区判，不合成一格**。
+- 不在这一表的 xukmi 请求（改前 `registered=false`，这一刀不动，记下分母）：
+  - c08：`cf_m_eyeline_00_up`、`cf_hm_sirome_00` 是 SkinPlus；`cf_m_hitomi_L/R_00` 是 EyePlus；HairPlus／MainOpaquePlus 若干。
+  - c03、c09：`cf_m_tooth` 是 HairPlusTess。
+  - c07：`cf_m_sirome_00` 是 MainAlphaPlus，改前已经 `registered=true why=xukmi-standin`。
+  - c12：coord 0 只有 `HairFrontPlusReflect`，其余在 coord 1/3/4/6，读卡器开 outfit 0 碰不到。
+
+### R1 表三　detail normal（④ 送不送 ＋ E2 死名字）
+
+| 卡 | body 改前 | detail normal 来源 | ME scale（送出值） | 这一刀 |
+|---|---|---|---|---|
+| c01 | KKUTS | ME 覆写 566,621 B（目录 id=4 没装） | 1.5 | ④ no-op（已经在取样的槽）；E2 预测不变 |
+| c02 | KKUTS | 目录 id=2 463,952 B，ME 覆写 566,621 B | 1.5 | 同 c01 |
+| c03 | KKUTS | ME 612,431 B（目录 id=400 没装） | 1.0 | 同 c01 |
+| c04 | KKUTS | 目录 id=2，ME 566,621 B | 1.5 | 同 c01 |
+| c05 | KKUTS | ME 566,621 B（目录 id=7427 没装） | 1.5 | 同 c01 |
+| **c06** | **Forge main_skin** | **ME 56,973,485 B（4096²）** | **0.05** | **第一次拿到**：改前只进 `_NormalDetail`（没人取样） |
+| c07 | Forge main_skin | 没有（id=7427 没装，ME 没给） | 0.75 | 不会 |
+| c08 | Forge main_skin | 没有（id=0；原作是 8×8 平法线，已关） | 0.75 | 不会 |
+| c09 | KKUTS | 目录 id=3 484,402 B | 1.2 | 同 c01 |
+| c10 | KKUTS | ME 626,051 B（目录 id=400 没装） | 2.0 | 同 c01 |
+| c11 | KKUTS | ME 566,621 B（目录 id=7426 没装） | 1.5 | 同 c01 |
+| c12 | KKUTS | 目录 id=3，ME 616,029 B | 1.0 | 同 c01 |
+
+- 「E2 预测不变」的依据：KKUTS 身体在 (a) `952ba2471` 之后，取样的槽已经拿到同一份位元且是线性的。E2 只是让死名字那一份也绑到取样的名字，**前提是 E2 绑的是同一份位元、同一个旗标**。
+  - 这个前提要从 E2 的提交读出来，**取提交时先读**。读不出来就不登记「不变」，那 9 张改成「方向未判」。
+- **c06 同时被 ⑤ 和 ④ 改到**：一张图分不开两刀。若 ⑤ 与 ④ 是分开的提交，c06 在两个提交点各拍一次（单卡，成本小）；若是同一个提交，c06 只判整体，归因写「未分」。
+
+### R2 方向（逐项分开）
+
+- **c08 眼白**：目标区内的缺口约 38,000 px ≈ 头框的 2.4%（协调者那一笔），**预测缩小**。
+  - 若缺口不变：先查 c08 的 `me shader switch … cf_m_sirome_00` 有没有变成 `registered=true`，确认开关到得了，再谈 recipe。
+- **c08 眉毛、眼线阴影**：**方向未判**，这一趟收方向。依据：没有原作对照的分区读数。
+- **c06 身体（⑤＋④）**：**方向未判**，这一趟收方向。
+  - 变远也是一笔读数。第一问是**来源 bundle** 里 KKUTSitem 宣不宣告 `_NormalMapDetail`，读 bundle 的 property 表，不读我们的绑定表。
+  - c06 的 scale 是 0.05，预期量级小，**落在底内不判「没生效」**。活性要另一笔证据：OK_TEXSET 看到 `OKTEXSET-WRITE … _NormalMapDetail` 出现，且送出两份变一份。
+- **9 张 KKUTS 身体**：登记成「落在底内」（条件见表三）；超出底 ⇒ E2 绑的不是同一份位元或旗标，去读那一行。
+
+### R3 底与对照
+
+- **跨启动噪声底**用三张表都说不会变的卡：
+  - **c07** 全身（三张表都没有它）；
+  - **c08 的身体框**（头框外，表三说不会变）。
+  - 每张同组态启动两次（A-vs-A），报 mean／worstTile／`changed_px`，`changed_px` 只当旁证。
+- 9 张 KKUTS 卡**不当底**（它们是被测的「预测不变」），c06 也不当底。
+- **区域**：在**改前图**上画框，座标写进这一节**之后**再拍改后。
+  - c08：头框、眼白框（左右各一）、眉毛框、身体框。
+  - c06：躯干框（锁骨到大腿）。
+  - 9 张 KKUTS：躯干框。
+  - c07：整个 3D 视窗。
+- **取图**：不用 `reader_call screenshot` 的裁切，那个矩形每轮会变。用固定机位整窗截图，只比 3D 视窗区域。
+- 每张 `worstTile` 最大那一格先裁原尺寸看是什么，再算不算读数。
+- 判断看原尺寸图，不看缩图。
+
+### R4 两行读
+
+1. `M_OKPuddleMirror` 在 StreetDisplay26：**档案在、进了版控**（`git ls-files` 列得到）。但 StreetDisplay26 **不在** `DirectoriesToAlwaysCook`（`Config/DefaultGame.ini:32-38` 只列 StreetDisplay27、StudioDisplay30/31、StreetHG06）。
+   - `OKHScene.cpp:2697` 只在命令列没有 `StreetSocialManifest=` 或 manifest 没有 `material_root` 时才用 StreetDisplay26。
+   - ⇒ 那条退路在 cook 过的套件里**很可能**拿不到（未量：没去 pak 里找）。退路的根也比现用的 27 旧一代。
+2. 两个 `TestFixtures/*/selection.json`（Integration01、IntegrationCompletion02）：
+   - **不进版控**，列在 `Tools/original_data_manifest.json:9618/:9642`，`original_data.lua restore` 会还原它们；
+   - `check_no_cards.lua:20` 把整个 TestFixtures 挡在提交外；
+   - 读取点：扫 `*.lua,cpp,h,inl,rs,ini,cs,json,cmd`，**0 个读 selection.json**。同目录的 `dialogue.runtime.json` 有人读（`OKStreetSocialRules.spec.cpp:34`、`ok-rules/tests/talk_data.rs:97`）。
+   - ⇒ 「删」要动跨树共用的 manifest 两条。这一轮**没动**，交协调者裁。
+
+### smoke 下限
+
+- `package_reader_smoke.lua` 的 `--min-parts` 预设 40 改成 **80**。
+- 不重跑套件，拿当天 5 份已录的 CardReader log 离线重判：
+  - 4 份正常的：floor 80 全 PASS（smallest 82）、floor 83 全 FAIL；
+  - ZzLeftOut01 那份：两个下限都 FAIL（4 个 `o_body_a` left out）。
+- 别的卡部件数不同，用 `--min-parts` 给它自己的数。
+### 补登（帐本 一之二百四十二之后）
+
+**潜伏：c08 的眉毛和眼线阴影可能被街区／人群当成眼白排序（这一轮不修）**
+- `OKRuntimeSharedMaterialIsEyeWhite` 问的是「这个 recipe 是不是眼白」，键在 recipe 上；它其实该问「这个部件是不是眼白」。
+- c08 把 `xukmi/EyeWPlus` 指给眼白、眉毛 `cf_m_mayuge_00`、眼线阴影 `cf_m_eyeline_kage` 三个材质。③ 按 shader 名选 recipe，所以三个都拿 71。
+- 后果：街区／人群的「眼白排在瞳前一位」（`OKCrowdRuntimeScene.cpp:838`）会把眉毛、眼线阴影也排进去，**眉毛可能被排到瞳下面**。
+- 触发条件：一张卡把 EyeWPlus 指给非眼白材质，而且在人群／街区里画。
+- 今天是潜伏的：EyeWPlus 在 ok-extract 还没放行，没有卡真的拿到 71。
+- 12 张读卡器对照**拍不到**它：读卡器与 OK Studio 没有按眼白 recipe 分流。这一趟全绿也不涵盖这一格。
+- 修法（另一刀）：身分谓词改成按材质槽／部件判断，不按 recipe。
+
+**c06 在三个提交点各拍一张（只这一张）**
+
+| 提交点 | 量的是什么 |
+|---|---|
+| E2 后 | detail normal 那一刀：c06 第一次在取样的槽拿到它 |
+| ④ 后 | 位元不变的预期：要落在同组态噪声底内。这是 4096² 那张卡，101 张 OK 卡那一族里没有这个尺寸，所以这是这条预期在真实卡上唯一的一次检查 |
+| ⑤ 后 | recipe 换成 KKUTSitem 那一刀 |
+
+- ④ 动 UE，那一次要建两个目标。最少也要把 E2 与 ⑤ 分开拍。
+- 三个点各是哪一笔提交，等协调者给。
+
+**`M_OKPuddleMirror` 退路：打包后不可达，而且 pak 里确实没有（潜伏，归街区组）**
+- `OKHScene.cpp:2697` 只在 manifest 没有 `material_root` 时退回 StreetDisplay26，出货的 `materials.json` 一定有，所以出货路径走不到这条退路。
+- 已量：`UnrealPak -List` 读 `Saved/StreetSocial/BaseStudioXukmi1208/.../OpenKoikatsu-Windows.pak`（4992 个档）：
+  - `RuntimeMaterials/StreetDisplay26/` 0 个；
+  - 对照：`StreetDisplay27/` 568 个，其中 `M_OKPuddleMirror` 2 个（.uasset ＋ .uexp）。
+- 触发条件：打包版 ＋ manifest 没有 root ⇒ 水洼材质载入失败。这条不在 KK 卡相容这条线修。
+
+**两份 `TestFixtures/*/selection.json`（这一轮不动）**
+- 没有程序读它们，按构造不会失败，看起来却像有覆盖。
+- 要删得动三组共用的 `Tools/original_data_manifest.json`（`:9618`、`:9642`），收益是零。等下次有人本来就要动那份 manifest 时一起删。
+
+**smoke 下限改成按卡给**
+- 这支 smoke 用的卡**不固定**：它取所测套件 `Content/CharacterCards` 里第一张 `.png`，或 `--card` 指定的卡。所以同一个下限不能套到所有卡上。
+- `package_reader_smoke.lua` 改成：
+  - 没给 `--min-parts` 时，按卡名查 `PART_FLOORS`（目前只有 `crowd_C001` = 80）；
+  - 查不到就让 "draws every part" 那一步 FAIL，并说明要给 `--min-parts`。
+  - 不退回一个别张卡的数。
+- 检查：解析过；查表规则对 `crowd_C001.png`（含大小写不同的写法）给 80，对 `c06.png` 给 nil（那一步会 FAIL）。没重跑套件。
+**登记修改（帐本 一之二百四十三，拍之前进帐）：c06 按提交点分开预期**
+
+| 提交点 | 预期 | 依据 |
+|---|---|---|
+| E2 后 | 方向未知 | 那时我们的身体 recipe 还是 KKUTS／Forge，原作是 KKUTSitem：detail normal 对上了、recipe 还没 ⇒ 混合，没有依据 |
+| ④ 后 | 落在同组态噪声底内 | 位元不变的预期（见上） |
+| ⑤ 后 | **更靠近原作** | 三个成分在这一点同时对上：① recipe 两侧都是 KKUTSitem；② 两侧都送同一张 4096² 的 `_NormalMapDetail`（原作 G 125..223，不是平的）；③ `_DetailNormalMapScale` 两侧都是卡片给的 0.05。在 ⑤ 之前，三者至少差一个 |
+
+- ⑤ 后若**变远**，第一问是 KKUTSitem 这支 recipe 的移植对不对（`KKUTSItemBindings.inl` 与程序），不回头怀疑 detail normal。
+- c08 的眉毛与眼线阴影维持方向未知。
+- 上面 R2 那一句「c06 身体（⑤＋④）方向未判」被这一列取代：同一张卡在不同提交点有不同强度的预期，合写成一句会丢掉能被否证的那一半。
+**补登（帐本 一之二百四十四）：套件第一张 png 与 `PART_FLOORS`；puddle 那一列的修法**
+
+reader smoke 取卡的规则：`Content/CharacterCards` 下按名字排序，第一个含 png 的子资料夹里排第一的那张。用同一规则在手上的套件读：
+
+| 套件 | 第一张 png | 有没有已录的部件数 | `PART_FLOORS` |
+|---|---|---|---|
+| Studio 全套件 `E:\OKPackage\overlay-test-1124f`（programs-only 套件的资源来源） | `TestCards-20261118/crowd_C001.png` | 有：当天 5 份 log，smallest 82 | 80（已在表里） |
+| Studio 运行目录 `F:\OKPackage\Studio-20261208-xukmi-run` | 同上（卡库 junction 到上一行） | 同上 | 80 |
+| `F:\OKPackage\Studio-20261128-*-run` 三个 | 没有：卡库 junction 指向已删的 `E:\OKPackage\Studio-20261124-release-e` | — | 不涉及（没卡 ⇒ 那一步是 skipped） |
+| 街区私有套件 `F:\Packages\OK_RefChars_20261112` | `StreetHeroines/klara.png` | **没有**：它的 log 早于 `High model cooked shared materials … parts=` 那一行（0 份 log 有它） | **填不了** |
+
+- **Studio 套件不会被这一刀弄红**：第一张就是已校准的 crowd_C001。
+- **街区私有套件会红**：
+  - 卡库是 `package_street_social.lua --cards <folder> --private` 每次给的名单（第一张按名字排序），不固定；
+  - 手上唯一一份的第一张是 klara，离线取不到它的部件数。
+  - ⇒ 下一次整合若对街区私有套件跑 `package_reader_smoke.lua`，"draws every part" 会 FAIL，讯息是「no part floor for …klara.png: pass --min-parts N」。
+  - 这是这一刀**已知会造成的红**：那一次要么先跑一次读出那张卡的部件数填进表，要么给 `--min-parts`。
+  - 公开街区套件不带卡 ⇒ 那一步是 skipped，不受影响。
+- `package_studio_smoke.lua` 调 `no_part_left_out(logs, false)` 不带下限，不受这一刀影响。
+
+**puddle 那一列补一句修法**：`M_OKPuddleMirror` 就在现用的 StreetDisplay27 里（同一份 base pak 有 2 个项目）。所以把 `OKHScene.cpp:2697` 的退路改成指向现用根就够了，接手的人不必再量一次。
+**补登（帐本 一之二百四十五）：reader smoke 的被测卡钉住；「应该有几个」那一问；更正「跨趟变异 1」**
+
+(R3) **有没有一个「应该有几个」的数**——读到的：
+- `parts=N` 不是建出来的数。它是 `To.Materials.SetNum(To.Source.PartCount())` 的长度，也就是 **loader 要建的数**（`KKPreviewRuntimeMaterials.inl:206`、`:303`）。
+  - 每一个没建成的部件都会印一行 `left out`（cooked）或计进 `own_graph`（editor）。
+  - ⇒ 「建出来的 == 要建的」**已经是现有的守门**（`left out` 0 且 cooked 下 `own_graph` 0），不需要表。
+- 再往上一层，「卡片要了几个」**没有一个数**。现有的只有零散的几行：
+  - 衣服每个槽的 `card clothes slot kind=K card_id=X picked=…`；
+  - `OK absent mods: N`；
+  - `OKMODS unanswered …`。
+  - 饰品、头发没有同形的那一行，所以「Rust 交付的部件数 == 卡片要的」这个不变式没法写。
+- 那个下限守的正是这一层：**交付少了**（例如一个 mod 没解析到，整件没进 `PartCount`）。
+  - 要换成自我校准的不变式，得先在 ok-extract 补一行「这个 outfit 每个槽：卡片要的 id／交付的部件数」。那一行不改行为。
+  - 它是跨树的 Rust 改动，这一轮没做，交协调者排。在那之前，下限表照旧是这一层唯一的守门。
+
+**更正：crowd_C001 的 83／82 不是「跨趟变异 1」**
+- 5 份 log 全是同一个顺序：第一次开卡 83；walk 的 "changes one piece of clothing"（`clothing_kind=0`）把上衣换到下一个状态再建一次，得到 82。
+- 用 `OK part png name=` 逐个比两次建置：
+  - 第二次少了 `o_top_ponc_a`、`o_inner_a`，多了 `o_top_ponc_b`；
+  - `OK part png` 那一行两次分别是 82／81 行，比 `parts=` 少 1，这一行不是逐部件都印。
+- 当中那行 `OKMODS unanswered override: abdata/chara/co_bra_00.unity3d` 只是时间上挨着；`o_bra_a` 两次都在。
+- ⇒ 82 是换过衣服状态之后的正确数，**不是噪声，也不是缺件**。下限 80 低于两种状态的数。
+- 先前写的「smallest 82 over the runs, varying by 1」把一个确定的状态差写成了变异，已在 smoke 注解里改掉。
+
+(R1) **被测卡钉住**
+- `package_reader_smoke.lua` 不再取「排第一的那张 png」。预设 `PINNED_CARD = TestCards-20261118/crowd_C001.png`（相对于套件的 `Content/CharacterCards`）；`--card` 可以给相对路径或完整路径。
+- 套件里没有那张卡 ⇒ "opens an OK card" FAIL，讯息写明「我们拿来验的那张卡不在套件里」。
+- 两个调用点写明 `--card`：
+  - `package_studio_release.lua` 打完包印出的那一行指令；
+  - `package_street_social.lua` 的用法注解（`--cards` 私有套件没有那张卡 ⇒ 先 FAIL，直到给一张已校准的卡）。
+- 离线核：
+  - `Studio-20261208-xukmi-run` 解析到 crowd_C001，档案存在；
+  - `OK_RefChars_20261112` 解析到同一路径，档案不存在 ⇒ 会 FAIL；
+  - 给 `StreetHeroines/klara.png` 或完整路径都能解析到。
+
+(R2) **`--min-parts` 只限本机除错**
+- 整合那一轮唯一正当的解除方式，是把期望值写进版控里的 `PART_FLOORS`，有人会在 diff 里看到那个数。
+- 用 `--min-parts` 通过的那一步，结果行会附上「floor from --min-parts: local debugging only, not an integration pass」。
+- 当场挑一个数让它变绿，就是替守门找一个听得通的理由把它关掉。
+
+(R4) **klara**
+- 不给 `--min-parts`。街区私有套件那一趟：要么用 `--card` 钉到一张已校准的卡（那个套件里要有它），要么先跑一次读出 klara 的 `parts=`，把数字写进 `PART_FLOORS`。
+- 这一轮两条都没做：手上没有现成的街区私有套件要验，klara 的数要开 Unreal 跑一次才拿得到。
+**补登（帐本 一之二百四十六）：crowd_C001 的下限 80 → 82**
+- 80 留的两点余量是为「跨趟变异 1」留的，而那一句已经撤回：83 与 82 是两个确定的状态（首次开卡／换上衣之后）。所以下限就是较小的那个，82。
+- 一条被撤回的主张，要回头看有哪些东西是靠它决定的，那些也要跟着重定。
+- 离线重判 5 份已录 log：
+  - 4 份正常的：floor 82 全 PASS（smallest 82）、floor 83 全 FAIL；
+  - ZzLeftOut01 那份：两个下限都 FAIL。
+- **街区私有套件的钉卡留给下一个真要验那个套件的人**。它的卡库每次由 `--cards` 给，所以那个调用点要一次自己定好两件：一张卡，以及那张卡在 `PART_FLOORS` 里的下限（量一次后写进表）。
+- 「卡片要了几个」那一行新仪器：协调者已排在主线之后，不给 A 线。
+**登记修改（帐本 一之二百四十八，取提交之前进帐）**
+
+A 线的提交（旧→新）：E2 `f95631f2a` → ⑤ `babfb12a8` → ④ `d44ae2212` → ① `4423b57c1`。
+
+1. **EyeWPlus 那一列这一轮拿掉。**
+   - A 线没落那一刀：`accessories.rs:586-588` 的闸门问的是「卡片那个 mod 的 bundle 带不带 DXBC」，不是「我们有没有那支 recipe」。
+   - ⇒ 这一趟 c08 的眼白、眉毛、眼线阴影都**预测不变**。「眼白缺口缩小」那一条是整合之后的事，这一趟不适用。
+   - 眉毛被当眼白排序的那一列潜伏照旧，触发条件没变。
+2. **新增一列：④ 让 `copy_body_material` 的目标第一次拿到 detail normal（例如 `o_thihisocks_thigh_L/R`）。** 12 张逐张读：
+   - 读的是 `952ba2471` CLI 的 `OK_TEXSET=1` log（`Saved/Tests/TexSet1208After/cNN.log`），outfit 0。
+   - 分母：每张的 `OKTEXSET-SLOTS` 部件数是 22／22／23／22／22／23／35／27／22／22／22／27。
+   - 名字含 thihi／thigh 的部件：**12 张都没有**。
+   - 带 `_NormalMapDetail` 的 `part texture` 行：10 张只出现在 `body/o_body_a`，c07、c08 0 行。这一行同时印 `shader_textures` 与 `normal_detail` 两处（A 线读数：一个部件一行），所以 copy target 若带着它也会出现。
+   - ⇒ **④ 在这 12 张上没有会变的 copy target**。整趟预测：落在底内（身体自 `952ba2471` 起已走取样的名字）。
+   - 活性：同一份 log 里 `o_body_a` 那一行有印，这把尺读得到这个属性。
+3. **c06 按 git 顺序三个点**：
+
+   | 提交点 | 预期 |
+   |---|---|
+   | E2 `f95631f2a` 后 | 方向未知 |
+   | ⑤ `babfb12a8` 后 | 更靠近原作（recipe、4096² 那张图、scale 0.05 三个成分同时对上） |
+   | ④ `d44ae2212` 后 | 落在底内 |
+
+- **底**：c07 全身，加上 c08 全部。c08 回到对照组：第 1 项拿掉了它会变的那一列，第 2 项读出它没有 copy target，身体也没有 detail normal。
+## 2026-12-08　A 线 ④⑤ 的 A/B（照拍前登记 54a0c9a46…3b2e372a7 判）：11 张在底内；c06 在 E2 后在底附近、⑤ 后变远（硬边白斑）、④ 后在底内（F 组 f-yvonne）
+
+### 怎么拍的
+
+- **改前与身分证**：
+  - F 树 `git checkout 952ba2471 -- Tools/ok-extract`，两个 UE 目标都 `Result: Succeeded`，log 有 `ok_extract.lib modified`。
+  - `kk_reader_shots --views full,head,torso` 12 张 → `Saved/Tests/R5_Before1/`。
+  - 身分证（对 `FlagFix_After`，同一个状态在 01:26 拍的）：
+    - 36 张直接比，平均亮度差 0.077～0.097，差 >8 的像素 ≤41，最差 24×24 格 ≤1.00 ⇒ 落在同组态底内；
+    - c01 躯干目标区离参考 **7.883 = 7.883**；
+    - c11 **10.260 对 10.261**（用旧那一趟的对位位移 dy=0）。
+  - **对位器自己挑的位移会跳 1 px**：c11 那张它挑了 dy=1，读数变成 10.069。所以改后与改前一律用同一个、在改前图上定的位移（`R5_Regions_*.tsv` 的 dx／dy 栏）。
+- **跨启动的底**：同组态再启动一次 → `R5_Before2/`。
+  - 拍到 c11 时读卡器 GPU hang（`DXGI_ERROR_DEVICE_HUNG`），c11、c12 由第三次启动补拍，原因未查。
+  - 结果：
+    - 整图平均差 ≤0.097、差 >8 的像素 ≤18、最差格 ≤0.42；
+    - 每个登记区域离参考的 raw 跨启动差 ≤0.015（c12 整片），其余 ≤0.009；
+    - 有几张跨启动逐位元相同（c03 torso、c07 full、c08 full、c11 torso）。
+- **三个提交点**：A 线提交用 `git fetch e master` 取进物件库，`git checkout <sha> -- Tools/ok-extract`。
+  - ④ 另外 `git apply` 了 `d44ae2212` 在 `KKRuntimeMaterial.cpp` 的那一个 hunk（`--check` 先过，+10/−2）。
+  - 每个点两个目标都建过、确认重新连结：
+    - E2 `f95631f2a` → `R5_E2/`（只拍 c06）
+    - ⑤ `babfb12a8` → `R5_P5/`（只拍 c06）
+    - ④ `d44ae2212` → `R5_P4/`（12 张）
+  - `4423b57c1` 只加仪器，没拍。
+  - 收尾：`git apply -R`、`git checkout HEAD -- Tools/ok-extract`，`git diff HEAD` 0 行，两个目标在 HEAD 重建（05:09）。
+- 区域照登记，框在改前图上（1600×1000）：
+  - c06 躯干 `{690,380,910,900}`；
+  - c08 身体 `{700,260,890,870}`（full 视角）、head 整张、眼白左右（按 x=800 切）、眉毛、上眼线（`EyeGap1208` 的 HideParts 部件遮罩；遮罩与今天的 head 图平均差 0.146，几何可用）；
+  - KKUTS 九张沿用 FlagFix 的目标框；c12 躯干整张；c07 三个视角整张。
+
+### 判（逐条对登记）
+
+| 登记 | 结果 | 判 |
+|---|---|---|
+| ⑤：只有 c06 会变 | c06 的 log 出现 `me shader switch role=body … want=KKUTSitem … became=KKUTSitem`（改前没有这一行） | 开关到达 |
+| c06 E2 后：方向未知 | 躯干框 raw 4.683 → 4.678、hp 0.946 → 0.943；直接差 box mean 0.096、差 >8 的 0/114400（底 0.088、0） | **在底附近，未判**。scale 0.05，按登记不判「没生效」；这张卡在 E2 点的活性**没有证明**（读卡器 log 没开 OK_TEXSET） |
+| c06 ⑤ 后：预期更靠近 | raw 4.678 → **4.448**（近）、hp 0.943 → **1.590**（远），异号 ⇒ 按规矩 undecided；原尺寸裁图（`R5_Crops/Card06-torso-B1-P5-ref.png`）：⑤ 后胸部出现**硬边、过曝的白斑**与乳晕明暗，参考上是平滑的 | **登记的「更靠近」不成立**：画面上多了参考没有的结构。按登记，第一问是 KKUTSitem 这支 recipe 的移植，未查，不配机制 |
+| c06 ④ 后：落在底内 | ⑤→④ 直接差 full 0.087／head 0.084／torso 0.089，差 >8 的 ≤6 | **成立** |
+| 9 张 KKUTS 身体：不变 | ④ 后对改前，整图 ≤0.090、区域 raw 差 ≤0.001 | **成立**（E2「同一份位元、同一个旗标」那个前提由此间接成立） |
+| c08（拿掉 EyeWPlus 后回到对照）、c07：不变 | 整图 ≤0.097；区域差 ≤0.003，只有 c08 眉毛 0.024（n=128，底 0.005） | 在底内；眉毛那一格分母小，记着不判 |
+| 襪子／copy target：12 张为 0 | — | 没有对象，无从判 |
+
+### 我自己犯的两笔
+
+- **`git checkout <sha> -- <dir>` 会把那个目录放进 index**，之后 `git add <别的档>; git commit` 会把它一起提交。
+  - 4fc353651 就这样把 952ba2471 的整个 `Tools/ok-extract`（12 档 +843/−91）带进一个只该改 ERROR_LOG 的提交。
+  - 当场 `git restore --staged --source=HEAD~1 -- Tools/ok-extract` 后 amend 成 3b2e372a7（只剩 ERROR_LOG）。本机、未推。
+  - 之后每次 checkout 紧接 `git restore --staged -- <dir>`，并印 `staged=0` 当凭据。
+- **对位器的位移不是读数的一部分，但会改读数**（c11 上 0.19）。A/B 比的两边一律用同一个位移，位移写进表。
+
+### 档案
+
+- 拍摄：`R5_Before1`、`R5_Before2`、`R5_E2`、`R5_P5`、`R5_P4`（都在 `Saved/Tests/`）。
+- 表：`R5_Identity.tsv`、`R5_Floor.tsv`、`R5_Regions_Before.tsv`、`R5_Regions_P4.tsv`、`R5_c06_points.tsv`、`R5_c06_P5_vs_P4.tsv`、`R5_P4_vs_Before1.tsv`。
+- 裁图：`R5_Crops/`。
+### 补登（帐本 一之二百五十／一之二百五十一）
+
+**(R1) 对位位移：R5 的表都用写定的位移；对位器自己的抖动量进来了**
+- `R5_Regions_*.tsv`、`R5_c06_points.tsv`、`R5_c06_split.tsv` 都在 `R5_Before1` 对参考的图上定一次位移（dx／dy 栏），所有组（B1／B2／E2／P5／P4）共用。**没有混用。**
+- 只有身分证那一格是各自对位的：c11 读成 10.069，固定位移是 10.260。
+- 对位器抖动（`R5_AlignJitter.tsv`）：10 个框 × 4 组（B1、B2、P4、FlagFix_After）各自重新对位，共 40 次。
+  - 38 次与写定位移相同；c03 两次跳 1 px（Δ0.017），c11 两次跳 1 px（Δ0.192）。
+  - 同一张图重跑对位结果相同（确定性）。抖动出在几乎相同的两张图之间。
+  - ⇒ **让对位器自己选时，底要加上 0.192**；写定位移时，这一项是 0。
+
+**(R2) ④ 那一趟改写**：12 张全部在底内（预期如此：12 张按构造没有会变的 copy target）。**画面那一半在这 12 张上不可验**；机制那一半见 A 线读数（`part texture` 6864 → 3432、`at=extract.rs` 3432 → 0）。
+
+**(R3) c06 的 E2 活性**（不开 Unreal，两支 CLI 在 `F:\okwt` 的 detached worktree 里建，用完 `git worktree remove`）
+
+| CLI | `part texture role=body … _NormalMapDetail` | `OKTEXSET-WRITE … _NormalMapDetail` | body 的 `shader_textures` | 结束码 |
+|---|---|---|---|---|
+| `952ba2471` | 1 行 | 0 | 3 | 0 |
+| `f95631f2a` | 2 行（同一份 56,973,485 bytes，fnv c520a856…） | 1 | 4 | 0 |
+
+- 改前那 1 行是没人取样的那个 `normal_detail` 落点（这一行两个落点都印），不是 0。
+- ⇒ **活性成立**：E2 之后 c06 的身体第一次在取样的槽拿到这张图。
+- 画面上在底附近（4.683 → 4.678，box mean 0.096 对底 0.088），写成「**在量到的动态范围内不可判**」，与 scale 0.05 的可见度上界一致，不写成「没有效果」。
+- 档案：`Saved/Tests/R5_E2cli/<sha>/c06.log`。
+
+**(R4) c06 ⑤：目标区与其余分开量**（`R5_c06_split.tsv`，固定位移 dy=−134）
+- 胸部框 `{690,380,910,560}` 是**看过 ⑤ 的图之后才定的**（白斑所在），不是拍前登记。
+
+| 区域 | n | raw 改前 → ⑤ | hp 改前 → ⑤ | 判 |
+|---|---|---|---|---|
+| 胸部 | 39,600 | 5.124 → 7.006 | 1.782 → 2.663 | 两者同号变远，远大于底 |
+| 框的其余部分 | 74,800 | 4.449 → 3.093 | 0.426 → 0.927 | 异号，未判 |
+
+- E2 与 ④ 在两个区域都在底上（≤0.008）。
+- 登记的「更靠近」不成立；胸部那块是可见的回归。
+- 帐上两列：
+  - (a) **⑤ 忠实、已结**：卡片自己的 ME 清单要 KKUTSitem。
+  - (b) **我们 KKUTSItem 的移植是一条可见的回归**：修好之前，c06 的身体比改前差。
+
+**(R5) F 树有袜子卡**
+- 扫法：`CrowdAPNG` 101 张，HEAD 的 ok-extract `--oklib strict-check` 加 `OK_TEXSET=1`，看所有服装的 `OKTEXSET-SLOTS`（`R5_SockScan.tsv`）。
+- 结果：
+  - C011 打不开（本来就在那三张里）；
+  - **25 张**有 `o_thihisocks*` 部件：C026 C032 C037 C038 C039 C040 C041 C042 C045 C046 C047 C048 C049 C051 C052 C053 C055 C056 C057 C058 C060 C063 C064 C065 C073。
+- 那 25 张没有再筛「outfit 0 有 `thigh_L/R`、而且身体有 detail normal」，所以和 A 线的 14 张没对过。补那一格时要先这样筛，再选一张拍 ④ 前后。
+
+**(R6) c11、c12 的第二次启动是重拍**
+- `R5_Before2` 的 c11、c12 是第三次启动拍的：第二次启动在 c11 GPU hang。
+- 标签：**拍了两次，留第二次**。丢弃的理由与被量的量无关。
+- 它支撑的读数：底表里 c11、c12 的六格，以及 c11 躯干、c12 躯干两个区域的 B2 栏。
+
+**R2 第 1 步：读过的 12-04 斑块帐，以及适用到哪里**
+
+| 条目（行号） | 内容 | 适用 |
+|---|---|---|
+| 12680 暗斑的成因 | 半径图读出 matcap UV 被推出球外，取到 `_MatCap_Sampler` 的白角；推手是 `_NormalMapForMatCap` 被当成未解码的 sRGB 读，经 `_Is_NormalMapForMatCap`=2 外推 | **最相关的同族先例**：⑤ 后 c06 的是过曝的白块 |
+| 12722、12762 | 值控（取样后强制平坦 ⇒ 黄色 → 0）；双重编码的数字 | 方法可照抄 |
+| 12481 饱和检查 | 在被削平到 253 的区域里，「没有边界」与「有边界」长得一样 | 直接适用：白斑是过曝的 ⇒ 下一步 |
+| 295／12321 毒化 mip≥1、never_stream 正控 | 量法 | 需要毒化时照抄 |
+| 348／492 | `_Is_NormalMapForMatCap` 的键名误读 | 读 KKUTSItem 槽表时防同一个误读 |
+
+- 先记下的限制：
+  - 12-04 的仪器 `OK_KKUTS_DEBUG`（`KKRuntimeSharedMaterial.cpp:523-542`，`OKKKUTSDebugParent`）**只替换 `M_KKUTS`**，不替换 KKUTSItem 的 parent ⇒ 半径图那一套目前到不了 c06 的新 recipe。
+  - c06 的 ME 身体只带 `detailmask`、`normalmap`、`normalmapdetail` 三张（`not_asked_for=normalmapdetail`），**没有 `normalmapformatcap`**。所以 12-04 那个推手（ME 的 ForMatCap）在 c06 上不一定存在。
+- 机制未配。
+### 帐本 一之二百五十二：袜子卡的筛，以及 KKUTSItem 逐槽表（第 3 步，纯读，F 树 HEAD 263871693）
+
+**R5 袜子卡的筛**
+- 筛法：对那 25 张，HEAD 的 ok-extract `--oklib strict-check` 加 `OK_TEXSET=1`，只读 **第一次打开那一段**（outfit 0 全穿着，在第一行 `OKPROGRESS` 之前；依据 `oklib.rs:3313-3323` 的回圈顺序）。
+- 三个条件：
+  - 那一段有 `OKTEXSET-SLOTS … name=o_thihisocks_thigh_L` 或 `_R`；
+  - 身体的 `OKTEXSET-FIELDS 0 role=body` 里 `_NormalDetail` 不是 `none`；
+  - 结束码 0。
+- 结果（`Saved/Tests/R5_SockFilter.tsv`，log 在 `Saved/Tests/R5_SockFilter/`）：25 张结束码都是 0。
+  - **2 张通过**：C026（L、R 各 1）、C055（只有 L）。
+  - 其余 23 张的 thigh 部件只出现在别套服装。
+  - 第三个条件 25/25 成立：身体都有 detail normal（C073 只有 175 bytes）。所以真正筛掉卡的只有 outfit 0 那一条。
+- 活性：C026 的第一段同时印出了 L、R 两行；全服装扫描里有 thigh 的卡，在这一段印出 0 行。两种结果都出现了。
+- 拍：按裁决延到下一次本来就要建置的那一轮，用 C026。
+
+**第 3 步：KKUTSItem 读到的版本**
+- 产生器：`Tools/generate_runtime_kkuts.lua:12` 是 `abdata/chara/kkutsitem.unity3d`、pass 2、blob 12。它从 `<game>/mods` 下第一个 `*KKUTS*.zipmod` 读（`:57-69`）。`.inl` 只写 shader 名，没写是哪一个 zipmod。
+- 参考那台：`F:\Koikatsu\Koikatsu1\Koikatu\mods`。扫了 86 个 zipmod 的 `manifest.xml`，**只有一个**注册 `KKUTSitem`：`[nHaruka] KKUTS v2.3.zipmod`（830,538 bytes，sha256 前缀 B177E95766223044，`chara/kkutsitem.unity3d`）。
+- KKS 那台：`[Pizdatyi] KKUTS 2.5.1B.zipmod`（535,940 bytes，A9F8AA8502F89865）。
+- 用产生器同一套读法（scratch 脚本，不写 Source）从两个 zipmod 各取 pass 2 blob 12 的像素 DXBC：
+
+| 来源 | KKUTSitem sha256 | KKUTS sha256 |
+|---|---|---|
+| nHaruka v2.3（参考那台） | a22134dd80658a60… | a22134dd80658a60… |
+| Pizdatyi 2.5.1B（KKS） | a22134dd80658a60… | a22134dd80658a60… |
+| 我们 `KKUTSItemProgram.inl:1` | a22134dd80658a60… | `KKUTSProgram.inl:1` 相同 |
+
+- 正控：同一支读法给 KKUTSalpha、hair、eye、eyew 的 sha 各不相同（9d05…／82ad…／dda2…／ac30…）。
+- ⇒ **不是「我们手上是另一版」**：两代 zipmod、两个 shader 名的这个 blob 逐位相同，和我们移植的相同。两份 `.inl` 程式本体 688 行、0 行不同。
+- **KKUTS 与 KKUTSItem 在我们这侧的差别只在属性表**（Bindings 逐行比，CBSize、Uniforms、Textures 都相同）：
+  - `_HighColor_Power`：KKUTS 0.2，Item **0.0**（`KKUTSItemBindings.inl:213`）；
+  - `_Is_SpecularToHighColor`：0.2 → **0.1**（`:214`）。两者都在 uniform 表里（`:30`、`:31`）；
+  - Item 另外多出 AngelRing 那 7 个属性，不在 uniform 表、不进这个 blob。
+- 版本限定：参考那台**跑的是哪一个 keyword 变体，没读**。这个 pass 有 4 个 ForwardBase 变体：
+  - blob 12（DIRECTIONAL）——我们移植的这个；
+  - blob 13（加 `SHADOWS_SCREEN`，sha 32b5…）；
+  - blob 14、15（`_EMISSIVE_ANIMATION`）。
+  - 参考开着阴影时预期走 13，与无阴影画风那个排除项同一件，没量。
+
+**第 3 步：逐槽表**（槽表逐字取自 `KKUTSItemBindings.inl:146-173`，与上面两个 zipmod 用同一读法读出的那张逐字相同）
+
+读法：
+- 第三栏是 sampler。`-1` 不是「没绑 sampler」：程式里那个槽的取样借别人的 sampler（下表「借」栏，从 `KKUTSItemProgram.inl` 的 `TextureN.Sample(SamplerM` 逐个读出）。`KKNativeSkin.cpp:97` 只替换 ≥0 的，借用的照原样留着。
+- 26 个槽在程式里**全部被取样**（26 个 `Sample`／`SampleLevel` 调用加上 t19 的另外两次，共 28 次）。
+- 未绑的槽：`KKNativeSkin.cpp:81-90` 用 `Slot.Default` 造 1×1。
+  - `white` → 白，`bump` → (128,128,255,128)，`gray` → 灰，**其余（含 `black`、空字串）→ 全 0**；Dim 3 → 全 0 的 volume。
+  - `Slot.Default` 来自 `KKRuntimeSharedMaterial.cpp:103`：先设 `white`，**同一行就被属性表的 `DefaultTexture` 覆写**；只有属性表里没有的槽才留 `white`。
+- c06 的绑定是 **⑤ 那一组图的状态**：
+  - Rust 用 E2 那支 CLI 的 log（`Saved/Tests/R5_E2cli/f95631f2a/c06.log`）；⑤ 的 diff 只改 `accessories.rs` 的 shader 闸门，不动贴图集合（**读 diff 推的，没在 ⑤ 上量**）。
+  - UE 端是 F 树 HEAD：④ 的 UE 那一半不在 F 树。
+  - 槽名对应走 `KKRuntimeSharedMaterial.cpp:396`：只收名字在 layout 里的。所以 field `_NormalDetail`（`KKRuntimeMaterial.cpp:325`）是死名字、被丢掉；`_RampG` 也不在这张表。
+- 参考栏来自 `Saved/Tests/KKTexInfo1208/Card01.texinfo.tsv`（= c06，`cards.tsv` 第 1 行）与 `KKTexInfo1208b/Card02.texinfo.tsv`（也是 c06）。那个探针**只读了 7 个槽**；其余写「未读」。
+
+| 槽 | 名字 | sampler | c06 在我们这侧 | 未绑时的预设（行号） | 参考（c06，KKUTSitem） |
+|---|---|---|---|---|---|
+| t0 | `_1st_ShadeMap` | s1 | 未绑 | white（Bindings:183） | 未读 |
+| t1 | `_ShadingGradeMap` | s3 | 未绑 | white（:206） | 未读 |
+| t2 | `_2nd_ShadeMap` | s2 | 未绑 | white（:187） | 未读 |
+| t3 | `_Set_HighColorMask` | s5 | 未绑 | white（:218） | 未读 |
+| t4 | `_HighColor_Tex` | s4 | 未绑 | white（:210） | 未读 |
+| t5 | `_Set_RimLightMask` | s6 | 未绑 | white（:234） | 未读 |
+| t6 | `_NormalMapForMatCap` | s8 | 未绑（CLI：`_NormalMapForMatCap MISS`） | bump（:246） | null |
+| t7 | `_MatCap_Sampler` | s7 | 未绑 | black ⇒ 全 0（:237） | null |
+| t8 | `_Set_MatcapMask` | s9 | 未绑 | white（:251） | null |
+| t9 | `_Emissive_Tex` | s10 | 未绑 | white（:263） | 未读 |
+| t10 | `unity_ProbeVolumeSH` | s0 | 未绑 | Dim 3 ⇒ 全 0 volume（KKNativeSkin:84/88） | 未读 |
+| t11 | `_overtex1` | s11 | 未绑 | black（:297） | 未读 |
+| t12 | `_overtex2` | **-1 借 s12**（`_overtex3` 的） | 未绑 | black（:299） | 未读 |
+| t13 | `_overtex3` | s12 | 未绑 | black（:301） | 未读 |
+| t14 | `_Texture2` | **-1 借 s14** | 绑：shader_textures 132,690 B，512²，srgb=1 | black（:322） | 未读 |
+| t15 | `_Texture3` | **-1 借 s14** | 绑：shader_textures 448,389 B，512²，srgb=0，filter=2 | bump（:323） | 未读 |
+| t16 | `_MainTex` | s13 | 绑：part png 504,551 B，2048²，srgb=1 | white（:179） | RT 2048² rt_sRGB=True |
+| t17 | `_NormalMap` | **-1 借 s14**（`_NormalMapDetail` 的） | 绑：field，ME override（卡内 492,396 B → 送出 551,546 B，1024²）；**无纪录 ⇒ Linear ⇒ srgb=0**；身体这个落点没有 sRGB 决定（`clothes_texture.rs:914-918`） | bump（:191） | **RT 1024² rt_sRGB=True**（ME；R=255、G 均值 187.5） |
+| t18 | `_AlphaMask` | **-1 借 s14** | 未绑 | white（:305） | 未读 |
+| t19 | `_DetailMask` | **-1 借 s13**（`_MainTex` 的，3 次取样） | 绑：field，ME 84,239 B；无纪录 ⇒ srgb=0 | black（:303） | **RT 512² rt_sRGB=True**（ME） |
+| t20 | `_NormalMapDetail` | s14 | 绑：shader_textures 56,973,485 B，4096²，srgb=0（E2 的那份；field `_NormalDetail` 是死名字） | bump（:302） | **RT 4096² rt_sRGB=True**（ME） |
+| t21 | `_ColorMask` | **-1 借 s13** | 未绑 | black（:336） | 未读 |
+| t22 | `_liquidmask` | **-1 借 s13** | 绑：shader_textures 75,232 B，512²，srgb=1 | black（:321） | 未读 |
+| t23 | `_LineMask` | **-1 借 s13** | 绑：field 31,985 B，Linear | black（:304） | 未读 |
+| t24 | `_RampGx` | **-1 借 s13** | 未绑 | white（:295） | 未读 |
+| t25 | `_NormalMask` | **-1 借 s13** | 未绑 | black（:332） | 未读 |
+
+- 分母：26 槽 = 8 绑 + 18 未绑；sampler 15 个自有、11 个借（借 s12 一个、s13 七个、s14 四个），与 12-04 的「26 槽里 11 个」一致。
+- **matcap 那一族在两侧都关着**（读到的，不是推的）：
+  - 参考 c06：`_MatCap`=0、`_Is_NormalMapForMatCap`=0、`_BumpScaleMatcap`=1、`_BlurLevelMatcap`=0、`_Is_BlendAddToMatCap`=1、`_Is_LightColor_MatCap`=1、`_Tweak_MatcapMaskLevel`=0、`_Inverse_MatcapMask`=0、`_Rotate_MatCapUV`=0、`_MatCapColor`=(1,1,1,1)。
+  - 我们的属性表预设逐个相同（Bindings:236-253），CLI 对 `_MatCap`／`_Is_NormalMapForMatCap`／`_Rotate_MatCapUV` 印 `(absent)` ⇒ 用预设。
+  - 「`_MatCap`=0 是不是在这个程式里把 matcap 项整个乘掉」**没读程式，未判**。
+- **跨实作的比法**：参考栏是 Unity 材质上那个物件的旗标（RenderTexture 的 rt_sRGB），我们这栏是送给 UE 的槽旗标加位元。
+  - 两边**不能逐值比**；要比的是 shader 拿到的值，那需要参考侧把 RT 读回来（`dumpstats` 只有 `_NormalMap`、`_MainTex`、`_NormalMapDetail` 三张）。
+  - 跨实作的 fnv 不比。
+- 只列、不配机制的几格：t17、t19、t20 三张 ME 贴图，参考是 sRGB 的 RT，我们送 srgb=0、位元未解码（t17 按 `clothes_texture.rs:914-918` 读；t19、t20 照旗标）。这几格在 ⑤ 之前（Forge main_skin）也是同一批位元，⑤ 换掉的是程式。
+
+**这张表的封闭性**
+- 我们这侧是封闭的：26 槽全列，加上 uniform 表 105+5+46+3+12+7 个 vec4，加上卡片的 ME float。
+- 参考栏 26 槽里只读了 7 个，**表没有封闭**。要封闭，下一步是参考探针把 26 个槽都读出来。不必建置我们这侧，要跑一次参考 KK。
+### 帐本 一之二百五十四：参考探针封闭逐槽表；blob 12 vs 13；⑤ 上的 c06 CLI
+
+**R2 参考探针**（KK `CharaStudio`，`Saved/Tests/KKUTSItemSlots1208/`，c06，BepInEx config／plugins 前后 0 差异）
+- 探针加了两个开关（`run_kk_card_shot.lua --tex-props`、`--uniforms`）：`tex` 行改读任意清单；每个 uniform 印一行，材质有就读材质（`src=material`），没有就读 shader 全域（`src=global`），另印材质 keyword、`QualitySettings.shadows` 与每盏灯的阴影。不给这两个开关时行为不变。
+- 清单逐字取自 `KKUTSItemBindings.inl`：26 个贴图槽，138 个非矩阵 uniform（矩阵另有 Rows>0 的不读）。
+- 活性：`tex` 26 行、`uniforms count=138`、26 个 dump 中有图的都带 `dumpstats`。
+
+**贴图栏（26 槽全读到）**：参考绑了 7 个，我们绑了 8 个。
+
+| 槽 | 参考 c06 | 我们（⑤，量到） |
+|---|---|---|
+| `_Texture2` | `liquid01_t` Texture2D 512² DXT1 | 绑，512²，srgb=1 |
+| `_Texture3` | `liquid01_n` Texture2D 512² DXT5 | 绑，512²，srgb=0 |
+| `_MainTex` | RT 2048² rt_sRGB=True | 绑，2048²，srgb=1 |
+| `_NormalMap` | RT 1024² rt_sRGB=True（ME） | 绑，1024²，srgb=0、位元未解码 |
+| `_DetailMask` | RT 512² rt_sRGB=True（ME） | 绑，srgb=0 |
+| `_NormalMapDetail` | RT 4096² rt_sRGB=True（ME） | 绑，4096²，srgb=0 |
+| `_liquidmask` | `cf_body_01_ml` Texture2D 512² DXT1 | 绑，512²，srgb=1 |
+| **`_LineMask`** | **null**（⇒ 宣告预设 `black`） | **绑 31,985 B**（field `_LineMask`） |
+| 其余 18 槽 | null（`unity_ProbeVolumeSH` 是 no-property） | 未绑，拿 1×1 预设 |
+
+- **分歧 1（真的）：`_LineMask`**。参考 null，我们送一张图。只列、不配机制；这一格是参考探针第一次读到的。
+- 其余 18 格两侧都没绑。我们拿的预设与参考宣告相同（同一份属性表），所以这 18 格两侧一致。
+- t17、t19、t20 的 sRGB 那一格没变：参考 rt_sRGB=True，我们 srgb=0。比 shader 拿到的值，要用 dump 的读回，这一趟各有一张 dump（`Card01.tex0*.png` 与 `dumpstats`），还没和我们的位元并排。
+
+**uniform 栏（138 个）**（`uniform_vs_ourdefault.tsv`）
+- 43 个是参考侧的全域量或 `_ST`：没有属性表可比。
+- 52 个与我们属性表的预设相同。
+- **43 个不同**，几乎全部是「参考读出 0、我们的预设非零」。例：`_Use_BaseAs1st`、`_Use_1stAs2nd`、`_Is_LightColor_Base` 0 对 1；`_1st_ShadeColor_Step` 0 对 0.5；`_1st_ShadeColor_Feather` 0 对 0.04；`_2nd_ShadeColor_Step` 0 对 0.8；`_Unlit_Intensity` 0 对 1；`_Is_SpecularToHighColor` 0 对 0.1；`_RimLight_Power` 0 对 0.1；`_Set_SystemShadowsToBase` 0 对 1。少数不是 0：`_overcolor2` 0.4286 对 1、`_LiquidTiling` (0,0,3.5,3.5) 对 (0,0,2,2)。
+  - **我们这一栏只到属性表预设那一层**。c06 的身体还会被来源材质（`cf_m_body`，main_skin）的值与卡片 ME float 覆写；这两层的实际值要 `OK_SHARED_DUMP`（⑤ 状态的读卡器，要建置），**未读**。所以这 43 格目前是「参考 vs 我们的预设」，不是「参考 vs 我们送出的值」。
+  - 候选 ① 那两个：参考 `_HighColor_Power`=0（与 Item 预设 0 相同）、`_Is_SpecularToHighColor`=0（Item 预设 0.1，KKUTS 预设 0.2）。
+- 参考侧状态：`QualitySettings.shadows=All`，`Directional Chara` shadows=Soft、strength 0.8；身体材质的 keyword 是 `_ALPHA_A_ON _ALPHA_B_ON _LINETEXON_ON _NIP_ON _OUTLINE_ON`（main_skin 留下的）。
+
+**R3 blob 12 vs 13（纯读，`Saved/Tests/KKUTSItemBlob12v13/`）**
+- 13 多一个 `_ShadowMapTexture`（t0／s1），之后每个贴图与 sampler 编号加 1；多一个 CB（`[26]`，插在第 3 个），uniform 141 → 143。
+- 把编号按名字对齐（t、s、CB 都改回 12 的编号）后：730 对 746 条指令，`Compare-Object` 52 行差异，**全部落在阴影衰减那一段**：
+  - 多出 `v13` 的 screen pos 输入；
+  - 用 `cbshadow[24]`／`[25]` 算阴影淡出；
+  - 取样 `_ShadowMapTexture`，与 probe occlusion 取 min；
+  - 其余是因此产生的暂存寄存器改名（r7 → r8）。
+- ⇒ **这一格关掉，归无阴影画风那个排除项**。判别式成立在「指令流」这一层；参考侧开着阴影，按上面那几行，预期跑的是 13。
+
+**R4 ⑤ 上的 c06 CLI**（`F:\okwt\ok-extract-babfb12a8.exe`，detached worktree 建完即移除，`Saved/Tests/R5_E2cli/babfb12a8/c06.log`，EXIT=0）
+- `me shader ask role=body … want=KKUTSitem supported=true`，以及 `switch … was=Shader Forge/main_skin became=KKUTSitem`：开关到达。
+- 贴图集合与 E2 那份逐项相同（8 个，同样的位元组数、同样的 fnv、同样的 srgb／size）。
+- ⇒ 逐槽表的 Rust 栏从「推」改成「**量到**」。
+- `_MatCap` 那个乘数：`KKUTSItemProgram.inl:660` 是 `r0.xyz = saturate(mad(cb0[28].yyy, r0 - r4, r4))`，`cb0[28].y` 就是 `_MatCap`（offset 452）⇒ **`_MatCap`=0 时 matcap 那一整段被 lerp 掉，输出是 r4**。两侧都是 0，所以那一格读成「两侧 matcap 都不进画面」。
+
+**R5**：照收，用 C026。
+### 帐本 一之二百五十六：那 43 个按形状分组；`_LineMask` 的三读
+
+**R2 那 43 个：`src=` 那一栏答不了「材质上有没有这个属性」**
+- 43/43 都是 `src=material`。而探针的 `src` 是 `mat.HasProperty(u)`：问的是 **shader 宣告了没有**，不是材质上有没有存值。⇒ 这一栏对那一问是瞎的，不能拿它分组。
+- 改用一个已经在手上、而且分得开的东西分组：「**原作身体的原材质 main_skin 宣告不宣告这个名字**」（我们的 `ForgeSkinBindings.inl` 属性表，40 个，来源是同一个 `Shader Forge/main_skin`）。`uniform_groups.tsv`：
+
+| 组 | 条件 | 数 | 参考读数 | 我们的预设 |
+|---|---|---|---|---|
+| **甲** | main_skin 不宣告，Float／Range | 31 不同 + 27 相同 = **58** | **58/58 全是 0** | 31 个非零（不同）、27 个本来就是 0（相同） |
+| 甲′ | main_skin 不宣告，Color | 11 | 11/11 等于宣告预设、非零 | 相同 |
+| **乙** | main_skin 宣告 | 12 不同 + 14 相同 | 不是一个常数：`_overcolor2` 0.4286、`_LiquidTiling` (0,0,3.5,3.5)，其余 0 | 用的是 main_skin 的宣告预设 |
+
+- ⇒ **甲是一个类别，不是 31 件**：KKUTS 独有的 Float／Range 在参考上**全部**是 0（58/58，含 27 个预设本来就是 0 的），Color 全部是宣告预设（11/11）。机制（为什么换 shader 后 float 是 0、color 是预设）**没读，不配**。
+- 乙那 12 个参考带的是 `cf_m_body` 自己存的值，我们那一栏只是 main_skin 的宣告预设，**中间少一层来源材质的值** ⇒ 乙只能等我们实际送出的值。
+- 候选 ①：`_HighColor_Power` 参考 0、Item 预设 0 ⇒ **不是分歧**；`_Is_SpecularToHighColor` 参考 0、Item 预设 0.1 ⇒ 属于甲类。它会不会被来源材质覆写：main_skin 不宣告它 ⇒ 来源材质那一层没有它，只剩卡片 ME 那一层，**未读**。
+- 限定照旧：这一张是「参考 vs 我们的预设」，不是「参考 vs 我们送出的值」。
+
+**R3 `_LineMask`：是第一候选，因为它是一张封闭表上唯一的槽分歧，不是因为它的名字**
+1. **ForgeSkin 有没有它：有**。`ForgeSkinBindings.inl:66`：`{_LineMask,13,5,2}`（自有 sampler），程式 `ForgeSkinProgram.inl:197` 取样。⇒ **「⑤ 给了它第一个消费者」不成立**：⑤ 之前 ForgeSkin 就在取样这张图。
+   - 两支程式用它的方式相同：
+     - `.zx` 进 `1 - LineMask.zx × _DetailNormalMapScale`：KKUTSItem `cb0[67].z`（`:201`），ForgeSkin `cb0[19].x`（`:198`）。
+     - `.y` 进线稿项 `pow(0.2 + 0.8·(1 − c), G)`，再由 `_linetexon` 混入：KKUTSItem `:305-309` 用 `cb0[53].y`，ForgeSkin `:302-306` 用 `cb0[19].y`。
+2. **我们那张 31,985 B 从哪来**：`extract.rs:735`，`mesh.line_mask_png = mat.slot("_LineMask")` —— **body bundle 材质 `cf_m_body` 自己的那个槽**（`body draw mat=cf_m_body shader=Shader Forge/main_skin … line=31985`）。
+   - 不是卡片给的：ME 身体只带 detailmask、normalmap、normalmapdetail。
+   - 同一份 log 里：`catalog resolve cat=420 id=7427 guid=com.Blanketman.AdditionalSkinMod … that archive is not installed`，`missing mod texture … so nothing is drawn (as the game does)`，以及 `catalog miss cat=420 id=7427 key=LineMask`。
+   - ⇒ **卡片的身体细节要的那张 LineMask 来自一个没装的 mod，我们说了「什么都不画」，而 bundle 材质原本那张照样送出**。参考那一格是 null。这一句是两行 log 并排，不配机制。
+3. **它的内容**（`Saved/Tests/R5_LineMask/parts/body__o_body_a___LineMask.png`，用 `OK_PART_TEX_SAVE` 落档，见下）：1024²，`R=0..0`、`B=0..0`、`A=255..255`，**`G=0..255 mean 0.33，>8 的 3,250/1,048,576`**。
+   - `.zx` 那一项：R、B 全 0 ⇒ `1 − 0 = 1`，**与参考的 black 等价**。
+   - `.y` 线稿那一项：G 有稀疏结构。参考是 G=0（black ⇒ `pow(x, 0)=1` ⇒ 没有线）**而且** `_linetexon`=0（乙类）。我们是 G 稀疏、`_linetexon` 送出值未读。
+   - ⇒ **这一格不能关**：`.zx` 等价，`.y` 是否等价取决于我们送出的 `_linetexon`（预设 1、来源 `cf_m_body` 的值未读）。
+   - G>8 的分布：bbox x=58..1015、y=1..685，按 128² 分格多在上排与第 4、5 排。这些格子落在身体哪里，没有 UV 对应，**未读**。
+- 仪器：`clothes_texture.rs` 的 `note_part_textures` 加了 `OK_PART_TEX_SAVE=<dir>` 落档，**只在 detached worktree（HEAD 735560a87）里建、跑完即移除，没有进主树**。主树不必为它建 UE 两个目标。cargo EXIT=0，c06 EXIT=0，8 张都落了档，大小与 log 的 bytes 逐个相符。
+
+**剩下的候选**
+- 甲类（含 `_Is_SpecularToHighColor`）：形状已定，要我们送出的值。
+- 乙类（含 `_linetexon`、`_ShadowExtend`、`_SpeclarHeight`）：要我们送出的值。`_ShadowExtend` 在两支程式里都进阴影那一段（KKUTSItem `cb0[79].z`，`:196`），参考是 0，我们的 log 印 `shadow_extend=Some(0.66)`，那是 bundle 材质的值，送出值未读。
+- `_LineMask` 的 `.y`：同上，取决于 `_linetexon`。
+- t17、t19、t20 的 sRGB：要并排 dump。
+- ⇒ 甲、乙、`_LineMask.y` 三格**都卡在同一个读数上：我们 c06 实际送出的 uniform 值**（`OK_SHARED_DUMP`，⑤ 状态的读卡器）。
+
+### 帐本 一之二百六十：c06 逐 uniform 的来源层；参考探针那一栏 Float 是瞎的（254／256 的甲、乙两组作废）
+
+**这一趟的组态（状态断言）**
+- Rust：babfb12a8（⑤）的 `Tools/ok-extract` ＋ 临时仪器 `OKMATLAYER`（`accessories.rs`，`OK_MATLAYER=1`，只看身体）。
+- UE：HEAD 661f9985a ＋ 临时仪器 `OKUNIFORMLAYER`（`KKRuntimeSharedMaterial.cpp`，`OK_UNIFORM_LAYER=o_body_a`）。
+- 两个仪器都没进主树：patch 留在 `Saved/Tests/R5_MatLayer/temp_*.patch`；跑完 `git checkout HEAD` 拿回，两个 UE 目标在 HEAD 上重建，`EDITOR_EXIT=0`、`GAME_EXIT=0`。
+- 读卡器（F 树编辑器，游戏目录临时指 `F:/Koikatsu/Koikatsu1/Koikatu`，跑完改回 `D:/KoikatuSunshinezz`）开 c06。log 里有 `me shader switch role=body material=cf_m_body … became=KKUTSitem`，`OKUNIFORMLAYER part=o_body_a recipe=64`（64＝`KKUTSItem`）。
+- CLI 同一份 Rust 跑 c06 也印出 `became=KKUTSitem`，EXIT=0。
+
+**逐 uniform 的来源（137 个，`uniform_layers.tsv`）**
+- Rust 一侧每个键印四层：来源 bundle 材质 → 卡片 draw 设定 → `apply_me_shader` → `apply_me_floats`，并标出最后改它的是哪一层。
+- UE 一侧每个 uniform 印分支：配方宣告预设／来源 JSON／skin 映射，以及是否被场景写过。
+
+| 最后一层 | 个数 |
+|---|---|
+| 配方宣告预设 | 100 |
+| 来源材质 `cf_m_body` | 20 |
+| 场景写入（光、SH、`*G` 全域） | 8 |
+| 卡片 ME float | 5（`_DetailNormalMapScale` 0.05、`_SpecularPower` 0.1、`_SpecularPowerNail` 0、`_ShadowExtend` 1、`_notusetexspecular` 1） |
+| 卡片 draw 设定 | 4（`_nipsize`、`_nip_specular`、`_overcolor1`、`_overcolor2`） |
+
+- 活性：ME 层 5 个、来源材质层 20 个，两层都有实例。
+- `_ShadowExtend`：来源 0.66，被 ME 改成 1。256 写的「我们的 log 印 0.66」是来源那一层，送出的是 1。
+
+**参考那一栏是瞎的，这一条是我自己的探针（735560a87）**
+- `KKCardShot.cs` 的 `WriteUniforms` 对每个 property 都调 `mat.GetVector(u)`。Unity 的 float 与 vector／color 分表存，对 Float／Range 调 `GetVector` 回 `0,0,0,0`，不报错。
+- 所以 254／256 里参考那一栏：**所有 Float 都读成 0**（含 `_Cutoff`、`_alpha_a`），Color／Vector 才是真值。
+- ⇒ 256 的「甲：58/58 全是 0」、「乙：12 个不同」**作废**：那是读法给的，不是参考的值。和「对 float 调 `GetTexture` 拿到 null」同一族，这次犯在我自己写的仪器上。
+- 修法：探针每个 property 多印一栏 `float=`（`GetFloat`）。重跑 c06（tag `KKUTSItemFloats1208`，plugins／config 跑前跑后 0 差异）。
+- 正控：`_Cutoff` 0.5、`_alpha_a` 1、`_nip` 1、`_SpeclarHeight` 0.985、`_Use_BaseAs1st` 1，都不再是 0。ME 那 5 个和我们逐值相同（0.05／0.1／0／1／1）。
+
+**用新的参考重比（`uniform_vs_ref_fixed.tsv`）**
+- 参考是 `colorSpace=Linear`，Color 送进 shader 前做 sRGB 解码，所以比的时候参考值也先解码。
+- 结果：相同 103，解码后相同 5（`_Color`、`_Color2`、`_Color3`、`_overcolor1`、`_overcolor2`），没有参考 18（场景全域），**不同 11**。
+
+| uniform | 我们这一层 | 我们 | 参考 |
+|---|---|---|---|
+| `_1st_ShadeColor` | 配方预设 | 0.75（解码 0.5225） | 0.85 |
+| `_2nd_ShadeColor` | 配方预设 | 0.6（解码 0.3185） | 0.75 |
+| `_1st_ShadeColor_Feather` | 配方预设 | 0.04 | 0.01 |
+| `_2nd_ShadeColor_Step` | 配方预设 | 0.8 | 0 |
+| `_2nd_ShadeColor_Feather` | 配方预设 | 0.1 | 0.01 |
+| `_Is_SpecularToHighColor` | 配方预设 | 0.1 | 0 |
+| `_Is_UseTweakHighColorOnShadow` | 配方预设 | 0 | 1 |
+| `_RimLight_Power` | 配方预设 | 0.1 | 0.2 |
+| `_DetailMaskScale` | 配方预设 | 0.5 | 0 |
+| `_rimpower` | 来源材质 | 0.1 | 0 |
+| `_rimV` | 来源材质 | 0.4 | 0 |
+
+- 9 个不同来自配方宣告预设，2 个来自来源材质。ME 层与 draw 设定层的 9 个**全部相同**。
+- 参考那 9 个值从哪来**没读**。两个候选：(a) 参考的 KKUTSitem（`[nHaruka] KKUTS v2.3`）宣告的预设和我们 `.inl` 那一份不同；(b) 卡片 ME 带着这些，而我们的 ME 层没读到。判别是读参考 shader 资产的 Properties 预设。
+- 11 个在 `KKUTSItemBindings.inl` 都有绑定，在 `KKUTSItemProgram.inl` 里按偏移 grep 都出现（例如 `_1st_ShadeColor` 在 `cb0[8]`、`_rimpower` 在 `cb0[55].x`）。这只说明**有读取点**，强度没量。
+
+**256 那几格现在的状态**
+- `_linetexon`：我们送出 0（来源材质），参考 0。按 256 登记的条件（`.y` 线稿项由 `_linetexon` 混入），`_LineMask` 的 `.y` 那一项也等价，**这一格关**。依据是程式读法（推）：混入权重是 `cb0[53].y`。
+- `_ShadowExtend`、`_SpeclarHeight`：两侧相同，关。
+- 高光与边缘光的闸门两侧相同：`_HighColor_Power` 0／0，`_RimLight` 0／0。所以 `_Is_SpecularToHighColor`、`_Is_UseTweakHighColorOnShadow`、`_RimLight_Power` 三个不同**可能被闸门乘掉**（推，没做毒化）。
+- 剩下有可能进画面的：阴影色、阶、羽化那 5 个，以及 `_DetailMaskScale`、`_rimpower`、`_rimV`。
+
+**三个症状（R3）**
+- 这一趟没有量强度，**不配归属**。只写方向：
+  - 我们的两个羽化（0.04／0.1）比参考（0.01／0.01）**软**。所以羽化本身不能让我们这一侧边更硬（推，方向论证）。
+  - 我们的两个阴影色比参考**暗**。这是整片阴影的色调，不是稀疏硬边，也不是过曝白斑。
+- 下一步要量的是这 8 个各自的影响：在读卡器里把它们逐个设成参考值，看哪一个碰到哪一个症状。
+
+**t17／t19／t20 的 sRGB 并排 dump**：这一趟没做，还排着。
+
+### 帐本 一之二百六十（续）：一之二百五十九 —— F 树的「共用清单对库」盘点
+
+- 用 F 树自己的 `Tools\lua\lua.exe Tools\oklib_missing_shared.lua`，库是 F 的 `base_v1`。KK、KKS 各跑一次，两次 EXIT=0。
+- 清单：`F:\OpenKoikatsu\Saved\Tests\OklibMissingShared1208\kks_missing.txt`（66 行）、`kk_missing.txt`（0 行）。
+
+**「缺」指的是哪一层**
+- 这支脚本只看 `converted.tsv`：共用 zipmod 里的 `.unity3d`，在 `converted.tsv` 没有那一列（label 小写比对），就算缺。
+- 模型档、`sources.okidx` 的纪录**没有看**。所以这里的「缺」是「没有转换纪录」，不是「模型档不在」。
+
+**KKS（`D:/KoikatuSunshinezz`）：共用 zipmod 81 个，库缺 66 个 bundle（15 个 zipmod）**
+- E 是 67，F 是 66，量级相同。
+- 66 个**全部在另一代的资料夹**：`sideloader modpack - kk_materialeditor` 46 个、`sideloader modpack - kk_uncensorselector` 20 个。KKS 自己那一代（`kks_*`、`exclusive kks`、`betterpenetration`）缺 0 个。
+- 81 个共用 zipmod 的组成：KK 那一代（装在 KKS 里的 `kk_*`）49 个 = `kk_materialeditor` 32 ＋ `kk_uncensorselector` 17；KKS 那一代 32 个。
+
+**KK（`F:/Koikatsu/Koikatsu1/Koikatu`）：共用 zipmod 0 个，库缺 0 个 —— 分母是 0，这个 0 不是读数**
+- 共用清单写的全是 KKS 安装的路径（`mods/sideloader modpack - …/`）。KK 安装的 mods 在 `mods/KK_-ExclusivesAndUncensors/…` 底下（86 个 zipmod），按路径一个都对不上。
+- 而 KK 安装里其实有同一族的 mod：`KK Uncensors/[KK_UncensorSelector]…` 33 个、`[nHaruka] KKUTS v2.3`、`[xukmi][KK] …` 两个、`[stinger722][KK]unc outline v1.1`。
+- ⇒ 这就是「按名字抓的扫描，按构造抓不到代的分叉」：清单在 KK 上什么都不问，所以 0 缺。
+
+**那 12 张参考卡：用到库缺的那几个的有 0 张，依据是开卡路径，不是比对清单**
+- 12 张都以 KK 根目录开卡。最近 15 份读卡器 log 里，`KKCompatCards/cNN.png: Koikatsu 1 card from the installation at F:/Koikatsu/Koikatsu1/Koikatu (not the OK base library …, which does not say which game it holds …)` 一共 258 行，**c01～c12 每张都有**；走基础库的行 0 行。
+- 那一行报的是一个判断（「库没说它装的是哪一代，所以不用它答 KK 的 id」）。判断的输入（库没有标代）**没有另外读**，也没做反面测试。
+- ⇒ 在这条开卡路径上，**库缺的 66 个碰不到这 12 张**；KK 那一侧库根本不被问。这 12 张的对照不受这一格影响。
+- 范围：这只对「原作卡 ＋ KK 根目录」这条路成立。把这 12 张转成 OK 卡、靠库作答时，KK 那一代的共用 mod 在清单里没有名字，会被当成非共用、录进卡内 —— **推**，没转卡验。
+
+**缺件三类（AGENTS e17d94386）在这里的位置**
+- KKS 那 66 个属于「我们的库没转进来」那一类。它们全在 `kk_*` 资料夹，影响的是在 KKS 里穿 KK 那一代 MaterialEditor 或 UncensorSelector 资源的 OK 卡。F 树上有几张这样的卡，**没量**。
+
+### 帐本 一之二百六十二：参考那 11 个值的来源是 MaterialEditor 的 XML 预设；`_DetailMask` 少一次 sRGB decode（9/12 张卡）
+
+**R1：参考 shader 的 Properties（纯读）—— 和我们的 `.inl` 一样，「另一个 variant」不成立**
+- 读法：从 `[nHaruka] KKUTS v2.3.zipmod` 取 `abdata/chara/kkutsitem.unity3d`，读 `m_ParsedForm.m_PropInfo`（167 个属性）。清单在 `F:\OpenKoikatsu\Saved\Tests\KKUTSItemProps1208\nharuka_props.tsv`。
+- 那 9 个的宣告预设：0.75／0.6／0.04／0.8／0.1／0.1／0／0.1／0.5。和我们 `KKUTSItemBindings.inl` **逐个相同**，所以「我们的属性表移植自另一个 variant」不成立。
+- 另外两层也排除了：
+  - 卡片 ME：c06 的 `cf_m_body` 只有 5 个 float（`SpecularPowerNail`、`SpecularPower`、`notusetexspecular`、`DetailNormalMapScale`、`ShadowExtend`）和 1 个颜色（`SpecularColor`），和我们 ME 层逐个相同。没有那 9 个。
+  - 来源材质：KK 的 `abdata/chara/mm_base.unity3d` 里的 `cf_m_body`（原版，以及两个带 `mm_base` 的 override：`[stinger722][KK]unc outline v1.1`、`[KK_UncensorSelector][Pussy] Highpoly`，三份相同）存了 67 个属性，没有那 9 个。`_rimV` 0.4、`_rimpower` 0.1，和我们来源层一样。读法是临时改 `tests.rs` 的 `probe_mat`（多读 pair 形状与 `m_Colors`），跑完已拿回 HEAD，patch 在 `temp_probe_mat.patch`。
+
+**来源找到了：zipmod `manifest.xml` 里 MaterialEditor 的 `<Shader Name="KKUTSitem">` 那一段 `DefaultValue`**
+- 那一段写的是 `1st_ShadeColor` 0.85、`2nd_ShadeColor` 0.75、`1st_ShadeColor_Feather` 0.01、`2nd_ShadeColor_Step` 0、`2nd_ShadeColor_Feather` 0.01、`Is_SpecularToHighColor` 0、`Is_UseTweakHighColorOnShadow` 1、`RimLight_Power` 0.2、`DetailMaskScale` 0、`rimV` 0、`rimpower` 0。**和参考那 11 个读数逐个相同。**
+- 机制（KK）：`kk_decomp\plugins\KK_Plugins\KK_MaterialEditor\MaterialEditorAPI\MaterialAPI.cs:626-666`（KK）。`val.shader = value.Shader` 之后，对 `XMLShaderProperties[shaderName]` 里每个有 `DefaultValue` 的项调 `SetFloat`／`SetColor`／`SetTexture`／`SetKeyword`。
+- 全表对照（`xml_vs_ref_vs_ours.tsv`）：那一段 93 个有 `DefaultValue`，两侧都量得到的 72 个。
+  - 参考等于 XML 预设：67 个。
+  - 参考不等于 XML 预设：5 个，正好是卡片 ME 后面覆盖的那 5 个（`DetailNormalMapScale`、`SpecularColor`、`SpecularPower`、`ShadowExtend`、`notusetexspecular`）。顺序对得上：先 XML 预设，再卡片 ME。
+  - 我们不等于 XML 预设：**11 个，就是那 11 个差异**。
+- ⇒ **11 个收敛成一个成因**：我们的 ME 换 shader（`apply_me_shader`）没有套 MaterialEditor XML 的 `DefaultValue`。
+- 影响面（按构造，推）：12 张卡里 10 张把身体换成 KKUTS 家族（9 张 KKUTS、c06 KKUTSitem；c07、c08 没换）。
+  - 同一份 manifest 里 `<Shader Name="KKUTS">` 那一段和我们 `KKUTSBindings.inl` 有 12 个不同：KKUTSitem 那 11 个，加上 `HighColor_Power`（XML 0.1，我们 0.2；它不是 0，不会被闸门乘掉）。`xml_vs_inl.txt`。
+  - 每张卡实际送出的值还要看来源材质与 ME 层盖掉哪几个（例如 c06 的 `_ShadowExtend`、`_rimpower`），**逐卡没量**。
+- 这一格是「我们的程式没做」那一类（规矩是卡片在原作里怎么换 shader），不是排除项。**修法没落刀**，等裁决。
+
+**R2：t17／t19／t20 并排 dump（⑤ 状态，纯读仪器）**
+- 组态：`Tools/ok-extract` 临时切到 babfb12a8（⑤），UE 是 HEAD；`OK_MATERIAL_BINDING_AUDIT=1`（`KKRuntimeMaterial.cpp:294-301`，印每张贴图最终的 sRGB 旗标，并落送进 UE 的位元组）。
+  - 状态断言：log 里 `became=KKUTSitem` 3 行，`OK material binding part=o_body_a recipe=64`。
+  - 先跑的那一趟是 HEAD 状态（`recipe=14` ForgeSkin，因为主树已经拿回 HEAD）。只作为 HEAD 的读数，留在 `audit_HEAD_forgeskin\`。两趟的贴图旗标相同。
+  - 跑完 `Tools/ok-extract` 拿回 HEAD，两个 UE 目标在 HEAD 上重建。
+- 参考那张 PNG 的读法：源 RT（sRGB）Blit 到 sRGB 暂存 RT，再 `ReadPixels`（`KKCardShot.cs:497-511`）。在 Linear 色彩空间下这一来一回是恒等的，所以 PNG 就是源 RT 的存储位元，shader 看到的是 decode 之后的值。
+  - 这个读法有正控：在它之下，`_NormalMap`、`_NormalMapDetail` 两张和我们对到 ≤0.28/255；`_MainTex` 在另一种组合下对到 0.02。
+- 结果（`audit_p5\srgb_compare.txt`，mip 0，每 4 像素取一个）：
+
+| 槽 | 我们存的位元 | 我们旗标 | 参考 | shader 看到的值 |
+|---|---|---|---|---|
+| t16 `_MainTex` | 等于参考存储位元 | 1 | sRGB RT | 一致（差 0.02/255） |
+| t17 `_NormalMap` | 等于 decode(参考) | 0 | sRGB RT | 一致（差 ≤0.28） |
+| t20 `_NormalMapDetail` | 等于 decode(参考) | 0 | sRGB RT | 一致（差 0.24） |
+| **t19 `_DetailMask`** | **等于参考存储位元**（差 0.00） | **0** | sRGB RT | **不一致**：差 R 1.0／G 32.0／B 25.9（/255），我们偏亮 |
+
+- 只比了 mip 0。mip>0 没比。
+- `_DetailMask` 的成因（读码）：`extract.rs:977-979`（HEAD 与 babfb12a8 同一段），身体的 ME `detailmask` 换上之后紧接着 `runtime_textures.remove("_DetailMask")`。那个槽变成「没有纪录」，UE 那一侧对它的预设是线性（实测 srgb=0）。
+  - 对照：头部同一个 ME 槽走 `head_body.rs:227-229` 的 `mark_material_editor_texture`（`catalog_textures.rs:246`），会标 srgb=1。
+  - 和「无纪录不是中性」同一族；ME 覆盖原作持有为 sRGB（`ImageHelper.cs:83`（KK））。12-04 那一刀改了 ME 法线，没有改 `_DetailMask`。
+  - 我们送出的这张就是卡片 TexID 126，原样，84239 位元组。
+- 影响面：12 张里 **9 张**带身体 ME `DetailMask`（c01–c06、c09–c11；`all12_me.txt`）。
+  - ForgeSkin 那一趟也是 srgb=0，所以这一格不是 ⑤ 带进来的，HEAD 就有。
+- `_DetailMask` 在 KKUTSItem 程式里的读取点（`KKUTSItemProgram.inl`，Texture19）：
+  - `:202-205`：`1 − DM.y/z/w` 进阴影与遮蔽；
+  - `:219` 之后：`DM.x` 进高光（`saturate(x·1.667)` 再三次方，乘 `cb0[73]`）；
+  - `:226` 附近：`DM.w`、`DM.y` 各乘一个常数；
+  - `:321-323`：`(cb0[82].y·DM.x − DM.y) × _DetailMaskScale`。这一项在参考上被 `_DetailMaskScale`=0（XML 预设）乘掉，我们是 0.5。
+- ⇒ 这一格同时碰到阴影与高光两类项。**三个症状照旧不配归属**：强度没量，`:321` 那一项还和 XML 预设那一格叠在一起。
+
+**R3 替换实验：这一趟没做，按裁决排最后。** 现在可以把两个成因各当一臂：XML 预设一臂（11 个值一起），`_DetailMask` sRGB 一臂。登记要先写 null 预期：高光与边缘光那三个、`_rimpower`、`_rimV` 被闸门乘掉。
+
+### 帐本 一之二百六十四之一：`_DetailMask` 那一刀的拍前登记（落刀前提交）
+
+- **刀**：`extract.rs` 身体 ME 贴图回圈（`ME_BODY_SLOTS` 的 `detailmask` 那一支）。原本是 `runtime_textures.remove("_DetailMask")`，改成 `mark_material_editor_texture(mesh, "_DetailMask")`（同族已经做对的那一支）。`linemask`、`alphamask` 不在这一刀。
+- **守门**：
+  ① 带 ME `detailmask` 的身体，那个槽有纪录且 srgb=1；
+  ② shader 看到的值与参考一致（`OK_MATERIAL_BINDING_AUDIT` ＋ `srgbcmp.lua`，c06，旗标 1 时 decode 后比，预期差 ≤1/255）；
+  ③ 反面臂：把标记改回 `remove` ⇒ ① 必须 FAILED。
+- **两个量测组态**：
+  - (H) F 树 HEAD 对 HEAD＋刀：12 张，`kk_reader_shots --views full,head,torso --k 1000`，用 `r5.lua regions` 的登记框，位移写定在 `R5_Before1` 上；
+  - (P) ⑤（babfb12a8）对 ⑤＋刀：只拍 c06，`r5.lua c06split` 的胸部框 `{690,380,910,560}` 与框的其余部分，dy=−134。改前用现成的 `R5_P5`。
+- **逐症状预期（P，c06，胸部框）**：
+  - **过曝白斑**：`DM.x` 进高光项，而我们送的是没 decode 的、偏亮的值 ⇒ 预期胸部框**离参考变近**：raw 与 hp 都比 `R5_P5` 的 7.006／2.663 小，而且超过底（B1 对 B2 的 0.001）。不变 ⇒ 这一刀不碰白斑。
+  - **硬边**：**没有候选，不认领**。不论变不变，都不拿这一刀解释硬边。
+  - **乳晕明暗**：`1 − DM.y/z/w` 进阴影项 ⇒ 预期会变，**方向不登记**。
+- **对照（H）**：
+  - c07、c08、c12 没有身体 ME `DetailMask` ⇒ 预期**在底内**（区域 raw 差 ≤0.015），不在底内就是这一刀碰到了不该碰的东西。
+  - c01–c06、c09–c11 这 9 张有 ⇒ 预期**超出底**；方向不登记，因为 HEAD 的身体配方各不相同。
+- **null 预期**：mip>0 不量；`:321` 那一项在 (H)（ForgeSkin／KKUTS）与 (P) 都被 `_DetailMaskScale`=0.5 打开，它的贡献和高光、阴影两项分不开，**不单独认领**。
+
+### 帐本 一之二百六十四之二：`_DetailMask` 那一刀落地，照 53e02f80e 的登记判
+
+- **落点（按符号）**：`extract.rs` 新增 `apply_me_body_detail_mask`，身体 ME 贴图回圈 `ME_BODY_SLOTS` 的 `detailmask` 分支改成调它。它调的是同族已经做对的 `catalog_textures::mark_material_editor_texture`，没有另写分支。`oklib.rs` 的 `SESSION_CACHE_REVISION` 56 → 57，变更清单第 57 条。
+- **守门**：
+  - ① `tests::me_body_detail_mask_is_recorded_as_srgb`：带 bundle 纪录 `[1,0,0,0,11]` 与不带纪录两种情况，槽都要有纪录且 srgb=1。ok。
+    - 反面臂：把那一行改回 `runtime_textures.remove("_DetailMask")` ⇒ FAILED（EXIT 101，`tests.rs:7911`），已改回。
+  - ② c06（HEAD＋刀，ForgeSkin）的 `OK_MATERIAL_BINDING_AUDIT`：`o_body_a _DetailMask srgb=1 bytes=84239`。`srgbcmp`：shader 看到的值与参考 decode 后差 **0.00/0.00/0.00**（改前 1.0/32.0/25.9）。`audit_H_after\`。
+  - ③ 全量 `cargo test --lib` 653 passed／0 failed；`cargo check --no-default-features` EXIT 0；两个 UE 目标在 HEAD＋刀都 `Result: Succeeded`（log 有 `ok_extract.lib modified`）。
+- **(H) HEAD 对 HEAD＋刀，12 张**（`dm_H_regions.tsv`、`dm_H_direct.tsv`；框与位移照 `r5.lua regions`）：
+
+| 卡 | 登记 | 区域 raw 改前 → 改后 | 判 |
+|---|---|---|---|
+| c07（三视角整张）、c08（身体框、头、眼白、眉、眼线）、c12（躯干整张） | 在底内 | 差 ≤0.007（c12 0.005，底 0.015）；直接差整图 ≤0.097、差 >8 的 ≤41 | **成立** |
+| c01 c02 c03 c04 c05 c09 c10 c11（目标框） | 超出底，方向不登记 | 110.585→104.202、55.834→54.055、40.917→33.682、53.718→52.210、109.936→103.492、48.303→43.189、46.754→44.584、105.924→99.082 | **成立**；8 张 raw 都变近（未登记的方向） |
+| c06（HEAD 是 ForgeSkin） | 超出底 | 4.683→4.700（底 0.001），hp 0.946→0.961 | **成立**；稍远 |
+
+- **(P) ⑤ 对 ⑤＋刀，c06**（`dm_P_c06split.tsv`，dy=−134）：
+  - 重拍的 ⑤ 改前（PB）与早上的 `R5_P5` 逐位相同（7.006／2.663、3.094／0.926），⑤ 状态的重现成立。
+
+| 区域 | raw PB → PA | hp PB → PA | 登记 | 判 |
+|---|---|---|---|---|
+| 胸部 `{690,380,910,560}` | 7.006 → **6.138** | 2.663 → **2.183** | 过曝白斑：两者都变近、超出底 | **成立** |
+| 框的其余部分 | 3.094 → 3.862 | 0.926 → 0.443 | 没登记方向 | 异号，未判 |
+
+- **饱和计数**（`dm_P_chest_saturation.txt`，胸部框 39,600 px，三通道都 ≥253）：⑤ 改前 **6195**、⑤＋刀 **1879**、参考 **0**。白斑少了约七成，**没有清零**。
+- **原尺寸裁图**（`dm_P_chest_before_after_ref.png`，左改前／中改后／右参考）：改前胸部有锯齿边的过曝白块，改后成了柔和的亮区；肚脐周围的亮晕也弱了。
+  - **硬边**：登记写的是「不认领」，这一条不改。读数照记：这张图上的锯齿硬边就是饱和区的边界，饱和像素从 6195 降到 1879 时，锯齿边跟着不见了。所以「硬边」在 c06 胸部是不是独立的症状，**回到未判**。剩下的 1879 个饱和像素没有归属。
+  - **乳晕明暗**：裁图上有变化，方向没登记，不判。
+- **只比了 mip 0**（R4 那一格照旧未判）。
+
+**同一族、不在这一刀里的三列**
+- **脸的 ME `detailmask`**：`extract.rs`「face/me masks」那一段同样是 `runtime_textures.remove("_DetailMask")`。⑤ 与 HEAD＋刀的 audit 都读到 `cf_O_face _DetailMask srgb=0 bytes=193891`，那正是卡片 TexID 100。**12/12 张卡都持有脸的 ME `DetailMask`**（`all12_me.txt`）。修法同一个呼叫，等放行。
+- **身体的 ME `linemask`、`alphamask`**：同一个回圈的 `1`、`3` 分支只换 PNG、不动纪录，所以沿用 bundle 那张的纪录。原作 ME 贴图是 sRGB。持有身体 ME `LineMask` 的：c03、c09、c10、c12（4 张）；`AlphaMask` 0 张。实际送出的旗标**没量**。
+- **XML 预设那一刀**：还没落。这一刀量到的值里，`:321` 那一项还开着（`_DetailMaskScale` 0.5，参考是 0）。
+
+### 帐本 一之二百六十四之三：XML 预设那一刀 (a) 的拍前登记（落刀前提交）
+
+- **来源（KK）**：`MaterialAPI.cs:604-671`（KK，`SetShader`）。`val.shader = value.Shader` 之后，对 `XMLShaderProperties[shaderName]` 每个 `DefaultValue` 非空的项按 Float／Color／Texture／Keyword 调 `SetFloat`／`SetColor`／`SetTexture`／`SetKeyword`。**每一次成功的 `SetShader` 都套**，不管换之前是不是同一个 shader。卡片 ME 的 float／color 在那之后再套。
+- **刀**：`accessories.rs`
+  - 新增 `me_shader_xml_defaults`：取那个 shader 的最后一笔注册的 `<Shader>` 那一段。注册的收集、排序与去重从 `me_shader_game_loads` 抽出来共用，不另写一份。
+  - 只套 Float 与 Color；Texture、Keyword 印一行后略过（不套，也不当成套了）。
+  - 落点在 `apply_native_skin_draw_settings` 的身体分支：`apply_me_shader` 换成功之后、`apply_me_floats` 之前。顺序照原作：draw 设定 → 换 shader ＋ XML 预设 → 卡片 ME。
+- **范围**：只有身体，因为只有身体在三张卡上量过 72/72（c12、c01 KKUTS，c06 KKUTSitem）。
+  - 脸、衣服、配件、头发的 ME 换 shader 这一刀不套，每次跳过印一行带计数。原作那几条路也会套，所以这是一列已知缺口，不是排除。
+- **(b) OK 卡**：问题 `me-shader-defaults`（键是 shader 名小写）做成可选答案。
+  - OK 卡严格开卡、又没有纪录时，回今天的行为（不套），不报缺口。
+  - 守门：今天的一张 OK 卡改完照样开得起来（`--oklib strict-check`）。
+  - 反面臂：把它改成必答，那张卡就要打不开，报 `okLt me-shader-defaults`。
+- **守门（值）**：CLI 开 c12、c01（KK 游戏目录），用临时仪器印身体材质最后的 float／color，和参考 `texinfo` 按「卡片 ME 有就用 ME，否则 XML 预设」的规则比。
+  - 预期改后：两侧都量得到的 XML 键**全部相同**。
+  - 改前：至少 `_1st_ShadeColor`、`_2nd_ShadeColor`、`HighColor_Power` 等几个不同（逐张列）。
+  - c12 的 `_SpecularPower` 预期变成 **0**：卡片没有 ME 值，XML 预设盖掉 draw 设定，参考读数就是 0。
+- **单元守门**：一份最小 manifest 套到身体材质上，断言 float、color 的值与 key 的大小写；卡片 ME 后套、会盖掉预设。
+  - 反面臂：把套预设那一行拿掉，测试必须 FAILED。
+- **(H) HEAD 对 HEAD＋刀，12 张**：同 264-2 的框、位移、`kk_reader_shots --views full,head,torso --k 1000`。
+  - **c06、c07、c08 在底内**（区域 raw 差 ≤0.015）。
+    - c06 在 F 树 HEAD 没有换成 KKUTSitem：`kkutsitem` 不在身体的支持清单，那是 babfb12a8（⑤）那一格，⑤ 不在 F 树。
+    - c07、c08 没有身体 ME shader。
+    - 不在底内，就是这一刀碰到了身体以外的东西。
+  - **c01 c02 c03 c04 c05 c09 c10 c11 c12（KKUTS，9 张）超出底**，而且**每一张的目标框 raw 都离参考变近**（方向登记）。理由：那 11～12 个值改后等于参考值。有一张变远，就照实写成反例，不找理由。
+  - **过曝白斑**：同一个方向（变近），不另立数字。
+  - **硬边**：没有候选，不认领。
+  - **乳晕明暗**：会变，方向不登记。
+- **R4，同一把尺量**：
+  - 「10/12 换成 KKUTS 家族」：在 F 树 HEAD 上，按改后那一趟 log 里身体的 `became=` 行数。预期是 **9/12**，因为 c06 没换。
+  - `HighColor_Power`：值守门那一趟读我们最后的值。预期改后 0.1 ＝ 参考。
+- **null 预期**：mip>0 不量。Texture、Keyword 预设没套，它们若有影响，这一刀之后仍然留着差。
+
+### 帐本 一之二百六十四之五：裁决 4adf1e3 之后的顺序；脸的 ME `detailmask` 那一刀的拍前登记（落刀前提交）
+
+**顺序照裁决改**
+- XML (a) 的程式先前已写好，没有提交。改动整份存成 `F:\OpenKoikatsu\Saved\Tests\XmlDefaults1208\xml_cut.patch`，三个档拿回 HEAD（那三个档只有我的改动）。脸这一刀落地之后再套回来。
+- 264 之三登记的值守门读数（c01 改前 2 个不同 → 改后 0 个；c12 改前 10 个 → 改后 5 个，剩下 5 个全是身体选错 `cm_m_body`／`cf_m_body` 那一列）是在「HEAD＋XML、没有脸那一刀」上量的。XML 重新落刀时要在新的 HEAD 上重量，不沿用。
+- 那一趟 (H) 的 12 张（`XML_H_After`）同理，只当作「HEAD＋XML」的一笔读数，不拿来判 264 之三的登记。
+- XML 的登记会补一份（264 之六）：照裁决加上 1879 个饱和像素那一条。
+
+**暖读那条反面臂（R2）的分母先量了**
+- session 快取只在经基础库开卡时才用：`session.rs` 的 `open` 只在 `oklib::ensure_library(game)` 为真时算键、读快取；`ensure_library` 要游戏目录里有 `oklib.json`（`oklib.rs:891-892`）。
+- 那 12 张参考卡在 KK 游戏目录 `F:/Koikatsu/Koikatsu1/Koikatu` 下开，**从来不走快取**。所以「c06 开两次」在那个组态下量不到暖读，分母是 0。
+- 改用一张 OK 卡，经基础库开。`CrowdAPNG\C001.png` 的身体和脸都持有 ME `DetailMask`，按原始位元组搜 `MaterialName` 后面跟 `Property` `DetailMask` 找到的。
+- 冷读、暖读的判别：冷读会跑提取，印 `ok-extract: body draw mat=…`；暖读从 `session_cache_load` 直接拿 session（`session.rs:5014-5017`），那几行不会印。
+- 另一个事实：快取的键除了 `SESSION_CACHE_REVISION` 还含提取器自己的原始码（`oklib.rs:1749-1751`）。所以在本机，「bump 有没有生效」和「改了原始码」分不开，这一条反面臂量的是「暖读拿到的也是新输出」。
+
+**刀**
+- 落点：`extract.rs`「face/me masks」那一段的 `detailmask` 分支，原本是 `runtime_textures.remove("_DetailMask")`。改成调身体那一刀的同一个 helper。
+- helper 从 `apply_me_body_detail_mask` 改名 `apply_me_detail_mask`，因为它不再只给身体用。
+- `linemask`、`normalmap`、`alphamask` 那几支不在这一刀。
+- `SESSION_CACHE_REVISION` 57 → 58。
+
+**守门**
+- ① 单元：沿用 `me_body_detail_mask_is_recorded_as_srgb`（helper 改名，断言不变）。反面臂照旧：改回 `remove` ⇒ FAILED。
+- ② audit：c06 在 KK 游戏目录下开，`OK_MATERIAL_BINDING_AUDIT=1`。
+  - 预期 `cf_O_face _DetailMask srgb=1 bytes=193891`，位元组就是卡片 TexID 100。
+  - 「shader 看到的值和参考比」**这一趟做不到**：参考探针只 dump 身体材质（`o_body_a`），没有脸的 RT。依据只能写在来源那一侧：ME 贴图原作持有为 sRGB（`ImageHelper.cs:83`（KK））。
+- ③ 暖读（R2）：C001 经基础库在读卡器连开两次，都带 `OK_MATERIAL_BINDING_AUDIT=1`。
+  - 第一次必须是冷读（印 `body draw mat=`）。
+  - 第二次必须是暖读（不印），而且身体与脸的 `_DetailMask` 都还是 srgb=1。
+  - 第二次若印出 srgb=0，就是快取把旧输出交了出来。
+- ④ `cargo test --lib` 全量、`cargo check --no-default-features`、两个 UE 目标。
+
+**逐症状预期 (H)：HEAD 对 HEAD＋刀，12 张**
+- 12/12 张都持有脸的 ME `DetailMask`，所以预期 **12 张的 head 视角整张都超出底**。
+- **方向：未知**。脸的 `_DetailMask` 在脸那支程式（ForgeSkin／KKUTS）里喂哪几项我没读，这一趟要收的就是那个方向，不借身体那一刀的方向。
+- 底：c07、c08、c12 的 head 视角在 `DM_H_Before` 对 `DM_H_After` 之间的差（那一刀不碰脸，是跨启动的底），取最大值。
+- 对照：c01–c11 的 torso 目标框（胸部）预期**在底内**（区域 raw 差 ≤0.015）。不在底内，就是这一刀碰到了脸以外的东西。
+- c12 的 torso 框是整张、含下巴，不当对照。
+- 这一刀之后 12/12 张的脸都动了，所以之后所有 (H) 的底要重取。
+- 只比 mip 0。
+
+### 帐本 一之二百六十四之六：脸的 ME `detailmask` 那一刀照 e0af63913 的登记判 —— 登记的 12/12 不成立，改到的像素多数离参考变远，**没有提交**
+
+**组态**：F 树 HEAD（866465e5e 的程式）＋这一刀（helper 改名 `apply_me_detail_mask`，脸的分支改调它，`SESSION_CACHE_REVISION` 57 → 58）。程式存成 `F:\OpenKoikatsu\Saved\Tests\FaceDM1208\face_dm_cut.patch`（去 BOM 版 `face_dm_cut.nobom.patch`，在 HEAD 上 `git apply --check` EXIT 0）。量完三个档拿回 HEAD，两个 UE 目标在 HEAD 上重建（`Result: Succeeded`，log 有 `ok_extract.lib modified`）。**树与 DLL 都回到 HEAD。**
+
+**守门**
+- ① 单元：`me_body_detail_mask_is_recorded_as_srgb`（helper 改名后）ok；全量 `cargo test --lib` 653 passed／0 failed；`--no-default-features` EXIT 0；两个 UE 目标 Succeeded。
+- ② audit（c06，KK 游戏目录，`OK_MATERIAL_BINDING_AUDIT=1`，`audit_c06.reader.log`）：`cf_O_face _DetailMask srgb=1 bytes=193891`；身体 `o_body_a _DetailMask srgb=1 bytes=84239`。**旗标到位**。shader 看到的值与参考的比**没做**（参考探针没有脸的 RT），照登记。
+- ③ 暖读（R2）：读卡器预设不开 session 快取，只有设了 `OK_LIBRARY_CACHE` 才开（`oklib.rs:1564-1566`，`session_cache_location`）⇒ 先前写的「c06 开两次」以及读卡器的日常开卡，**都没有暖读**。
+  - 第一次试：同一个读卡器里清单放两次 C001，只出一行 `OK load3d`（同一路径不重开），**作废**。
+  - 第二次：`OK_LIBRARY_CACHE` 指向全新的空资料夹，C001 经基础库、两个读卡器进程各开一次。
+    - 冷读：`LogOkExtract` 169 行、`card body identity` 3 行，写出 3 个 `.okpreview`。
+    - 暖读：`LogOkExtract` 5 行、`card body identity` **0** 行（从快取拿），身体 `_DetailMask srgb=1 bytes=108796`、脸 `srgb=1 bytes=247405`。
+  - ⇒ 「暖读拿到的也是新输出」成立。
+  - 限定：快取的键另外含提取器自己的原始码（`oklib.rs:1749-1751`），在本机分不开「revision bump 生效」与「原始码改了」，所以这一条**没有**单独证明 bump 本身。
+
+**(H) HEAD 对 HEAD＋刀，12 张**（`fdm_regions.tsv`，`r5.lua regions` 加 `R5_FACES=1`：12 张 head 整张，加 torso 目标框当对照）
+- 先更正一笔：264 之二写的「12/12 张都持有脸的 ME `DetailMask`」，这次重读 `all12_me.txt` 的 `tex[]` 列确认**成立**，c07、c08 也有。
+- 底：登记的是 c07、c08、c12 在 `DM_H_Before` 对 `DM_H_After` 的 head 差，取最大 **0.007**。跨启动的 `R5_Before1`／`R5_Before2` 那一栏，head 整张各卡 0.000～0.070（c10 0.070、c02 0.050）。
+
+| 卡 | head raw 改前 → 改后 | 差 | 判（登记：12/12 超出底 0.007） |
+|---|---|---|---|
+| c01 | 52.214 → 52.214 | 0.000（hp +0.032） | **反例**（raw 在底内） |
+| c02 | 49.521 → 49.534 | +0.013 | 超出；但在它自己跨启动的底 0.050 之内 |
+| c03 | 21.376 → 21.473 | +0.097 | 超出 |
+| c04 | 54.585 → 54.641 | +0.056 | 超出 |
+| c05 | 56.458 → 56.489 | +0.031 | 超出 |
+| c06 | 28.778 → 28.860 | +0.082 | 超出 |
+| c07 | 36.077 → 36.077 | 0.000 | **反例**：差 >4 的像素 **0 个** |
+| c08 | 19.789 → 19.787 | −0.002 | **反例**：差 >4 的像素 20 个 |
+| c09 | 27.521 → 27.720 | +0.199 | 超出 |
+| c10 | 52.568 → 52.599 | +0.031 | 超出；但在它自己的底 0.070 之内 |
+| c11 | 58.784 → 58.803 | +0.019 | 超出 |
+| c12 | 25.262 → 24.320 | −0.942 | 超出 |
+
+- ⇒ **登记的「12/12 超出底」不成立：c01、c07、c08 三张是反例。** c07 持有 ME 遮罩，而画面一个像素都没变 ⇒ 那张脸的程式要么不读 `_DetailMask`，要么读到的东西不受旗标影响。**没有候选，未判。**
+- 对照：c01–c11 的 torso 目标框全部在底内（差 ≤0.005，登记 ≤0.015）⇒ **成立**，这一刀只动到头部那一侧。
+
+**方向（这一趟要收的那一样）**
+- 整张 head 的 raw 是被参考的缺陷污染的：c09 的参考在眼睛周围是两块实心黑框（`c09_head_crop.png` 右）。
+- 改用只看「这一刀改到的像素」（差 >4），按参考同位置是不是近黑（luma <30）拆开，近黑的不算（`changed_split.txt`）：
+
+| 卡 | 改到 | 其中参考近黑 | 其余：\|改前−参考\| → \|改后−参考\| |
+|---|---|---|---|
+| c03 | 3914 | 36 | 25.19 → **31.75** |
+| c09 | 4790 | 2624 | 24.97 → **34.02** |
+| c06 | 817 | 6 | 75.76 → **93.57** |
+| c10 | 615 | 2 | 50.13 → **66.33** |
+| c04 | 4345 | 41 | 30.59 → 32.09 |
+| c02 | 3563 | 36 | 31.16 → 32.04 |
+| c01 | 4099 | 51 | 33.76 → 33.90 |
+| c05 | 4942 | 80 | 40.46 → 40.48 |
+| c11 | 5013 | 74 | 36.10 → 35.59 |
+| c08 | 20 | 0 | 36.45 → 32.69 |
+| c12 | 26577 | 84 | 28.45 → **17.42** |
+| c07 | 0 | 0 | — |
+
+- ⇒ **读数**：在这一刀改到的像素上，6 张离参考变远（c03、c09、c06、c10 明显），3 张持平，2 张变近（c12 明显）。
+- 原尺寸裁图（`c03_head_crop.png`、`c09_head_crop.png`，左改前、中改后、右参考）：改后鼻梁的高光更亮、脸颊阴影变平，眼影上的白色高光变弱；参考的脸两侧较暗。
+- c12 的身体本来就选错（`cm_m_body`／`cf_m_body` 那一列），它变近**不拿来支持**这一刀。
+
+**处置**
+- **没有提交程式。** 「ME 贴图原作持有为 sRGB」是来源那一侧的论证（`ImageHelper.cs:83`（KK）），而这一趟量到的是：照它做，多数脸离参考变远。两者冲突，**未解**。不拿「来源那样写」压过读数，也不拿读数否掉来源。
+- 能分开两者的东西（没做）：
+  - 参考探针加 dump 脸的材质（`cf_m_face_00` 的 `_DetailMask` RT 与 uniform），做和身体同一种值守门。
+  - 读脸那支程式（ForgeSkin 脸／KKUTS 脸）`_DetailMask` 的读取点，说出它喂哪几项。
+
+**连带：XML 预设那一刀（a）的读数（HEAD＋XML、没有脸那一刀，`xml_only_regions.tsv`，只是读数，不判 264 之三）**
+- 胸部目标框：c01 104.202 → 56.199、c05 103.492 → 53.658、c11 99.082 → 50.327、c04 52.210 → 31.243、c02 54.055 → 36.837、c10 44.584 → 25.686、c12（torso 整张）44.665 → 33.312。
+- **c03 33.682 → 33.681、c09 43.189 → 43.189：没动**（在底内）。为什么没动，没查。
+- c06、c07、c08 在底内。
+- 值守门（CLI，KK 目录，临时仪器 `OK_MATDUMP`，已拿掉，`matcmp.txt`）：c01 身体材质对参考，改前 2 个不同 → 改后 **0** 个（92 个相同）。c12 改前 10 → 改后 5，剩下 5 个全是身体选错那一列（参考画 `cf_m_body`、我们画 `cm_m_body`，卡片 ME 两个材质的值不同）。
+- (b) OK 卡：严格开卡会问到这一题的分母，在本机是 **0**。
+  - 现成的 OK 卡里只有 C065 的身体带 KKUTS，而它在 KKS 那棵树上不换 shader（身体停在 `Koikano/main_skin`）。
+  - KKS 女卡 146 张，身体带 KKUTS 的 1 张，转出来同样停在 `Koikano/main_skin`。
+  - KK 的 12 张经基础库转 OK 卡全部 EXIT 1（缺 mod 部件），身体同样是 `Koikano/main_skin`。
+  - ⇒ 「改成必答 ⇒ 打不开」那条反面臂在本机**做不出来**。
+  - 另立一列：**同一张 KK 卡直接开时身体是 KKUTS，经基础库转 OK 卡时是 `Koikano/main_skin`**（库那棵树载不进 KKUTS）。
+- 程式在 `F:\OpenKoikatsu\Saved\Tests\XmlDefaults1208\xml_cut.nobom.patch`（HEAD 上 `git apply --check` EXIT 0）。
+
+### 帐本 一之二百六十四之七：裁决 f289a5432 的 (a) —— 参考那一侧脸的 `_DetailMask` 是 sRGB、位元相同、KKUTS 脸的闸门不是 0 ⇒ 冲突仍然活着；c03／c09 在 XML 下没动的分母
+
+**仪器**：参考探针加了一个开关。
+- `KKCardShot.cs` 的 `WriteTexInfo`：`OK_KK_TEXINFO_FACE=1` 时，对 `rendFace`（`ChaInfo.cs:122`（KK））也写一份 `Card<i>.texinfo_face.tsv`，dump 档名带 `.face`。身体那份的输出不变。
+- `run_kk_card_shot.lua` 加 `--tex-info-face`。
+- 两趟（`FaceDMRef1208`：tex＋dump；`FaceDMRefU1208`：167 个 uniform）都在 CharaStudio、KK 游戏目录、12 张卡上跑。BepInEx 的 plugins（510 个档）与 config（3315 个档）跑前跑后各 0 差异。
+
+**① 旗标**：12/12 张脸的 `_DetailMask` 都是 `type=RenderTexture rt_sRGB=True`，`colorSpace Linear`。
+- c08 那张是 16×16，其余 1024×1024。
+- 身体那一刀的旗标比对，在脸上两侧一致。
+
+**③ 位元**：我们送出的脸遮罩（读卡器 HEAD、`OK_MATERIAL_BINDING_AUDIT=1`、`Saved/MaterialAudit/cf_O_face___DetailMask.png`）对参考 dump，`bitcmp.txt`：
+
+| 卡 | 原样 | 上下翻转（活性臂） |
+|---|---|---|
+| c06 | 1048576/1048576 逐位相同 | 202862 相同，G 差 31.9、B 差 89.8 |
+| c07 | 1048576/1048576 | 207324 |
+| c03 | 1048576/1048576 | 87990 |
+| c09 | 1048576/1048576 | 87990 |
+| 正控：c06 身体 | 262144/262144 | 66124 |
+
+- **限定**：c03 与 c09 送出的是**同一份档案**（SHA256 相同，616132 bytes），所以 KKUTS 那一族真正独立的位元样本只有 **1 份**。c01、c02、c04、c05、c10、c11、c12 没比。
+
+**② 闸门／乘数**：参考那一侧脸材质的值，`FaceDMRefU1208\Card<i>.texinfo_face.tsv` 的 `uniform` 行（float 栏）。
+
+| 族 | 卡 | `_DetailMaskScale` | `_SpecularPower` | `_HighColor_Power` |
+|---|---|---|---|---|
+| KKUTS | c01–c05、c09–c11 | **0.36** | 0.092 | 0 |
+| KKUTS | c12 | **0.72** | 0 | 0 |
+| KKUTSitem | c06 | **0** | 0 | 0 |
+| Forge `main_skin` | c07、c08 | 这支没有这个属性 | **0** | 这支没有这个属性 |
+
+- **KKUTS 脸（9 张）**：`_DetailMaskScale` 不是 0，所以那一项在参考那侧是开的 ⇒ 这个对照**适用**。旗标 sRGB、位元相同（1 份样本）、闸非 0 ⇒ **冲突仍然活着**：照来源做，这些脸离参考变远（c03 25.2→31.8、c09 25.0→34.0）。照裁决，下一步是 (b)：读 KKUTS 脸那支程式的 `_DetailMask` 读取点。
+- **c06（KKUTSitem 脸）**：`_DetailMaskScale`=0、`_SpecularPower`=0，所以经这两个乘数的那几项在参考那侧都是关的，这个对照**对那几项不适用**。`1−DM.y/z/w` 进阴影那几项（身体那支是 `KKUTSItemProgram.inl:202-205`）不经这两个乘数，脸那支有没有一样的结构没读。要让 c06 可验，需要读出脸那支程式里不经乘数的那几项。
+- **c07、c08（Forge `main_skin` 脸）**：`_SpecularPower`=0。若那支程式的 `_DetailMask` 只经 `_SpecularPower` 进画面，它在参考那侧一点都不贡献。**我们这一侧 c07 改到的像素是 0 个**，和「按构造不贡献」相容，但「只经 `_SpecularPower`」是**推的**（Forge 那支程式没读）。
+
+**R3：c07 那张遮罩不是中性的**
+- 参考 dump 的逐通道统计（1048576 px）：R 0..184、平均 0.08；G 0..255、平均 15.68；B 0..255、平均 124.46；A 0..255、平均 254.87。
+- ⇒ 「遮罩是常数，所以不会变」那个候选**不成立**。c07 的 0 像素现在的候选是上面那一条（`_SpecularPower`=0，推的）。
+
+**XML 那份读数的分母：c03／c09 为什么没动**（`matdiff_c03_c09_c05.txt`）
+- CLI（KK 目录，XML 版本＋临时仪器 `OK_MATDUMP`，仪器不在主树）比改前／改后的身体材质最终值：c03 改了 70 个键、c09 69 个、c05 73 个。三张都印 `me xml defaults role=body … shader=KKUTS … written=93`。⇒ 不是「没套上」。
+- 差别在 `_rimV`：
+  - c03、c09 的卡片 ME 自己就写了 `cf_m_body rimV=0.6420063`（`all12_me.txt`），XML 预设的 0 被卡片 ME 盖回，改前改后都是 0.642。
+  - c05、c01 的 `_rimV` 从 0.4（来源材质）变成 0。
+- ⇒ 胸部框掉一半的**第一候选**是边缘光那一项被 `_rimV`=0 关掉。c03、c09 的 `_rimpower` 也从 0.1 变 0，画面没动，这和「边缘光由 `_rimV` 闸住」相容。**这还是读数，没有单独的臂。**
+
+**(b) OK 卡那一格在本机不可建**（照 R7 明写）
+- 原因：转卡那条路不支援 KK 卡。KK 的 12 张经库转 OK 卡全部 EXIT 1，身体停在 `Koikano/main_skin`。
+- 和 A 线那一列是同一条：外来卡的闸 `card_is_foreign_to_library` 只在 `open_original_card`／`card_absent_mods`，不在转卡路上；`remake_ok_card` 的 doc 写的是 KKS 原作卡。
+- 它不在结案条件的路上（结案用直接开卡），但它正是那条反面臂做不出来的原因。
+
+### 帐本 一之二百六十四之八：裁决 376ca03d7 —— 脸的 uniform 两侧不封闭（全是 XML 预设那一族）；`_rimV` 单值臂归属不了；「c01 只差 2 个值」那个前提是比对范围给的
+
+**R1 脸的 uniform 并排**（`F:\OpenKoikatsu\Saved\Tests\FaceDM1208\facepair\face_matcmp.txt`）
+- 参考那一侧：`FaceDMRefU1208\Card<i>.texinfo_face.tsv`（167 个 uniform 的 float 栏）。
+- 我们这一侧：MaterialAudit 只存贴图、没有 uniform，所以**并排不是现成的**。加了临时仪器 `OK_MATDUMP`（`extract.rs` 脸的 `apply_native_skin_draw_settings` 之后印最终 float／color，已拿回 HEAD），CLI 在 KK 目录、HEAD 程式开 12 张。
+- 比对脚本 `matcmp.lua` 第一版用 `%S+` 切 shader 名，`Shader Forge/main_skin` 带空格，所以 c06／c07／c08 读成 0 个、**作废**。改成 `[^\t]+` 重跑。
+- **范围限定**：只比我们 Rust 材质里**有**的键。我们这侧缺的键会由 UE 配方预设补，那一部分没比。
+
+| 卡 | 两侧都有、相同 | 不同 | 不同的键 |
+|---|---|---|---|
+| c01 c02 c04 c05 c11（KKUTS） | 35～37 | 6 | `_outline` 1/0、`_rimV` 0.4/0、`_rimpower` 0.1/0、`_ShadowExtend` 0.66/0.5、`_SpecularPowerNail` ~0.6/0、`_DetailNormalMapScale` −1/0 |
+| c03 c09 c10（KKUTS） | 40～42 | 3 | `_outline`、`_rimV`、`_rimpower` |
+| c12（KKUTS） | 34 | 8 | 上面 6 个，加 `_SpecularPower` 0.242/0、`_SpecularColor` 0.784/1 |
+| c06（参考 KKUTSitem，我们 Forge `main_skin`：`kkutsitem` 不在支持清单） | 26 | 7 | 同族，加 `_SpecularColor` |
+| c07 c08（两侧都是 Forge `main_skin`，没换 shader） | 27 | **0** | — |
+
+- ⇒ **不封闭**。KKUTS 脸 9/9 都有分歧，而且每一个不同都是 **XML 预设那一族**：参考那侧是 manifest `DefaultValue`（0／0.5），我们是 draw 设定或来源材质的值。
+- ⇒ 照裁决的第二支：脸那一刀的「变远」**不能当表示法的证据**；**刀序翻过来，先落 XML，再在 XML 之上重量脸这一刀。**
+- 而 XML 那份 patch 只套身体，**脸的换 shader 也要套**（264 之三写的「只有身体」那条范围要改）。
+
+**R3 位元的独立样本**
+- 参考那一侧每张 dump 的 `pixfnv`：KKUTS 脸 c01–c05、c09、c11 是**同一张遮罩**（`e0bfad7248a0299d`），c10、c12 各自不同；c06、c07、c08 各自不同。
+- 我们送出的 c01 也是那一份（SHA256 同 c03／c09，`5D6FB800…`）。补 **c10**（SHA256 `E62B8108…`，独立的一份）：1048576/1048576 逐位相同，翻转臂 202728。
+- ⇒ 逐位相同的**独立档案共 4 份**（KKUTS 族的共用那份、c10、c06、c07），不是「5 张卡」。
+
+**R4 `_rimV` 单值臂：归属不了**（`rimv0_regions.tsv`）
+- 臂：临时在身体换 shader 之后只写 `_rimV`（在卡片 ME 之前，和 XML 预设同一个位置），其余 XML 不套；开关 `OK_ARM_RIMV0`，已拿回 HEAD。
+- CLI 证明这条 Rust 路走得到：`ARM rimV0 role=body material=cf_m_body shader=KKUTS`。读卡器的 log 不收 `eprintln`，那一行在读卡器里看不到。
+
+| 组 | c01 胸部框 raw | c05 胸部框 raw |
+|---|---|---|
+| HEAD（`DM_H_After`） | 104.202 | 103.492 |
+| 同建置、不开开关（`RimV0_Ctl`） | 104.201 | 103.492 |
+| `_rimV`=0（`RimV0_Arm`） | 104.201 | 103.492 |
+| `_rimV`=5，正控（`RimV5_Arm`，只拍 c01） | 104.202 | — |
+| XML 全套（`XML_H_After`，读数） | 56.199 | 53.658 |
+
+- 正控 `_rimV`=5 对同建置对照：full 0 个像素差 >2、torso 5 个、head 22 个。XML 全套对同建置对照：torso **338812** 个。
+- ⇒ **正控失败，这一臂归属不了**。CLI 那一行证明 Rust 那条路走得到，KKUTS 的 cbuffer 也绑了 `_rimV`（`KKUTSBindings.inl:90`，偏移 884），但**绑进 cbuffer 不等于 shader 读它**：可能程式不读那个位置，也可能读了而被别的东西乘掉。**没有候选，未判。**
+- ⇒ 胸部框掉一半的「第一候选是 `_rimV`」**撤回**。依据（R3 的 `rimV` 差别）是真的读数，但那条臂量出它在 UE 那一侧对画面没有作用（正控也一样）。c03／c09 不动的那个分母现在**回到未解释**：它们和 c01／c05 在 Rust 材质上的差别不只 `_rimV`（各 69～73 个键改动的组成不同），没有逐键排除。
+
+**「c01 改前只差 2 个值」这个前提是比对范围给的，不是读数**
+- 264 之三那次值守门（`matcmp.txt`）只比我们 Rust 材质里有的键：c01 是 40 相同、2 不同，**共 42 个，而参考有 119 个**。
+- 其余 77 个参考 uniform 在我们这一侧取 UE 配方预设（`KKUTSBindings.inl` 的宣告预设），**从来没比过**。
+- XML 预设正是把那一批键写进 Rust 材质（c01 改后 92 个相同、0 个不同：多出来的 50 个就是它们）。
+- ⇒ 「那一半的功劳落在至多两个值上」**不成立**。XML 写进的约 50 个原本走配方预设的键都是候选，其中 `KKUTSBindings.inl` 与 manifest 不同的有 12 个（264-262 `xml_vs_inl.txt`：`1st_ShadeColor`、`2nd_ShadeColor`、`HighColor_Power`、`RimLight_Power`…）。这一项归属要换成按组分臂（那 12 个一组、其余一组），**没做**。
+
+**R5 KK 眼线的 `_rimV`**（`EyelineRimV1208\Card<i>.matfloats.tsv`，`--mat-floats _rimV,_rimpower`，plugins／config 跑前跑后 0 差异）
+- c06：`cf_O_eyeline` slot 1 `cf_m_eyeline_kage`，shader `Shader Forge/main_alpha`，**宣告** `_rimV` = **0.75**，`_rimpower` 0.5。另外两个眼线材质（`cf_m_eyeline_00_up`、`cf_m_eyeline_down`，`toon_eyew_lod0`）没有这个属性（absent）。
+- c01：同一个材质被卡片 ME 换成 KKUTS，`_rimV` 0、`_rimpower` 0。
+- 这一栏就是 A 线 12-07 退出来那一刀要的参考侧读数。
+
+**树与 DLL**：两个临时仪器（`OK_MATDUMP` 脸、`OK_ARM_RIMV0`）都已 `git checkout HEAD` 拿回。`cargo build` lib＋bin 与两个 UE 目标都在 HEAD 上重建，`Result: Succeeded`。
+
+### 帐本 一之二百六十四之九：裁决 64d1f8684 —— R2 集合差只剩一个具名候选 `_2nd_ShadeColor`；XML 预设那一刀（身体＋脸）的拍前登记（落刀前提交）
+
+**R2 集合差**（纯读，`F:\OpenKoikatsu\Saved\Tests\XmlDefaults1208\matdiff_c03_c09_c05.txt`，264 之七那一趟 CLI 的 `before_*`／`after_*` 身体材质最终值）
+- 改动键数：c03 70、c09 69、c05 73。
+- **c05 改了、c03 或 c09 没改的键**（6 个），各自先对一次「那个键在 UE 那一侧本来是多少」（`KKUTSBindings.inl` 的宣告预设，`F:\OpenKoikatsu\Plugins\KKRuntimePose\Source\KKRuntimePose\Private\SharedShaders\KKUTSBindings.inl`）：
+
+| 键 | c05（c01 同） | c03／c09 | UE 配方预设 | 实际有没有变 |
+|---|---|---|---|---|
+| `_2nd_ShadeColor` | 缺 → 0.75 | 卡片 ME 自己写（c03 0.749、c09 0.8,0.712,0.68），改前改后相同 | **0.6**（`:189`） | c01／c05 **0.6 → 0.75**；c03／c09 不变 |
+| `_Unlit_Intensity` | 缺 → 1 | 卡片 ME 4／20，不变 | 1（`:282`） | 都不变 |
+| `_Is_BLD` | 缺 → 0 | c03 卡片 0.15 不变；c09 缺 → 0 | 0（`:284`） | 都不变 |
+| `_SpecularPowerNail` | c05 1.044 → 0；**c01 0 → 0** | 卡片值，不变 | — | 只有 c05 变；c01 也掉一半 ⇒ 解释不了 c01 |
+| `_LineColor` | a 0.125 → 0.251 | c03 也改了 | — | 不是判别键 |
+| `_rimV` | 0.4 → 0 | 卡片 ME 0.642，不变 | — | 单值臂 264 之八：0 与 0.4 逐值相同，正控也不动 ⇒ **未判**，不当候选 |
+
+- c03／c09 改了、c05 没改的：`_Rotate_MatCapUV` 缺 → 0、c03 `_SpecularColor` 0.882 → 1。三张都改、但改成不同值的：**0 个**。
+- ⇒ **在「哪些键实际改了」这一层，c01／c05 与 c03／c09 只差一个键：`_2nd_ShadeColor` 0.6 → 0.75。**
+- **范围限定**：这是按键的集合差。其余约 65 个键三张都改、改成同一个值，它们的效果可能被 c03／c09 各自的卡片值调大或压小（例如 `_Unlit_Intensity` 4／20 对 1）。集合差排除不了这种交互，所以它给的是一个候选，不是归属。
+- **验它的臂登记在下面「单值臂」那一节**，和这一刀同一趟量。
+
+**刀**（范围改成身体＋脸，264 之三的「只有身体」那条作废）
+- `accessories.rs`：`apply_me_body_xml_defaults` 改名 `apply_me_xml_defaults(game_root, target, role, mesh)`，拿掉 `if !body { 印一行; return }`。脸的换 shader（`apply_native_skin_draw_settings` 的 `role=head`）也套 XML 预设。
+- 顺序不变：draw 设定 → `apply_me_shader` → XML 预设 → 卡片 ME（`accessories.rs:945` 的 `apply_me_floats`，身体和脸都在这之后）。
+- 原作的依据：`MaterialAPI.SetShader`（KK `MaterialAPI.cs:604-671`）不问是哪个 renderer。
+- 其余照 264 之三：`me_shader_registrations` 抽出共用；只套 Float／Color；`SESSION_CACHE_REVISION` 57 → 58；OK 卡的问题 `me-shader-defaults` 可选。
+- 衣服、配件、头发的 ME 换 shader 仍然不套，是一列已知缺口，不是排除。
+- 程式草稿：`F:\OpenKoikatsu\Saved\Tests\XmlDefaults1208\xml_cut_face.patch`（在 HEAD d0932b7e6 上重新产生）。
+
+**守门（值）—— 第一条，先判它再看图**
+- CLI 开 12 张（KK 游戏目录），用临时仪器 `OK_MATDUMP`（不进主树）印身体与脸材质最终的 float／color，`matcmp.lua` 对参考的 `texinfo`／`texinfo_face`。
+- 每一行都报「比了几个键／参考那一侧共几个」。改前改后按三种状态分开数：**原本不同 → 相同**、**从未比过 → 相同**、**仍然不同**。
+- **身体**：
+  - c01 预期 92/92 相同（264 之三那一趟的读数，在新 HEAD 上重量，不沿用）。
+  - c12 预期只剩身体选错 `cm_m_body`／`cf_m_body` 那一列的 5 个。
+- **脸**（264 之八的分歧表）：
+  - 9 张 KKUTS 脸（c01–c05、c09–c12）：`_outline`、`_rimV`、`_rimpower`、`_ShadowExtend`、`_SpecularPowerNail`、`_DetailNormalMapScale`，c12 再加 `_SpecularPower`、`_SpecularColor`。预期**全部落进「原本不同 → 相同」**，「仍然不同」为 **0**。
+  - 每张 KKUTS 脸 log 一行 `me xml defaults role=head … shader=KKUTS … written=93` 左右。
+  - c06：脸没换（参考是 KKUTSitem，我们 Forge，`kkutsitem` 不在 HEAD 的支持清单）。预期**不印** `me xml defaults role=head`，那 7 个分歧原样（R3 那一列）。
+  - c07、c08：没有脸的 ME 换 shader。预期 27 相同／0 不同，原样。
+- **反面臂（值）**：把 `role=head` 的提早 return 放回去 ⇒ KKUTS 脸那 6～8 个分歧要回来。不回来就是仪器读的不是脸。
+
+**单元守门**
+- 沿用 `me_shader_xml_defaults_override_draw_settings_and_yield_to_card_me`。反面臂：拿掉套预设那一行 ⇒ FAILED。
+- 脸那一侧没有单元守门：会不会走到，要看 tree 里有没有注册，单元测试里造不出来。它的守门是上面的值守门和它的反面臂，这里明写。
+
+**(H) HEAD 对 HEAD＋刀，12 张**（`kk_reader_shots --views full,head,torso --k 1000`，框与位移照 `r5.lua regions`；脸用 `R5_FACES=1`，只算参考不是近黑的已改像素）
+- **c06、c07、c08 在底内**（区域 raw 差 ≤0.015）。c06 的身体与脸在 HEAD 都没换成 KKUTSitem，c07／c08 没有 ME 换 shader。
+- **9 张 KKUTS**：身体目标框与脸框都超出底。
+  - 身体框：c01、c05、c12 等离参考变近（`XML_H_After` 那一趟的 c01 104.2 → 56.2、c05 103.5 → 53.7 是旧 HEAD 上的读数，这一趟重量）。
+  - **c03、c09 的身体框预期仍然几乎不动**，理由是上面集合差那一节。
+  - 脸框：方向登记为**变近**，理由是值守门预期脸的那几个值改后等于参考。有一张变远，就照实写成反例。
+- 硬边、乳晕明暗：不认领、方向不登记。
+
+**单值臂：只写 `_2nd_ShadeColor`**（临时开关，不进主树；落点和 XML 预设同一个位置，其余 XML 不套）
+- c01、c05：预期身体胸部框的 raw 掉到全套 XML 那一趟的附近。判准：「改前 → 全套 XML」那段差的 **≥70%**。
+- 活性：CLI 那一行 `ARM 2nd role=body … shader=KKUTS`，加上值读回 0.75。
+- 结果分三支：
+  - ≥70%：`_2nd_ShadeColor` 是那一半的主体，c03／c09 不动由它解释（它们的卡片 ME 自己写了这个键）。
+  - 10%～70%：部分，剩下的做分组臂。
+  - <10%：候选死，回 264 之八说的分组臂（`xml_vs_inl` 那 12 个一组、其余一组，带「两臂合计对不对得上全套」的一致性检查）。
+
+**(P) 1879 个饱和像素**（HEAD＋⑤ babfb12a8 当 patch 套上，量完拿回）
+- **改前锚点**：HEAD 已经含身体 DM 那一刀，所以 (P) 的改前等于 264 之二的 **⑤＋刀**（`F:\OpenKoikatsu\Saved\Tests\DM_P_After`），不是 `R5_P5`（那是 DM 之前）。
+  - 预期 c06 三视角逐位相同；不相同就先查两趟差了什么，不判。
+- **改后**：HEAD＋⑤＋XML。c06 身体走 KKUTSitem 并套 XML 预设，其中 `_DetailMaskScale` 0.5 → 0（`:321` 那一项关掉）。
+  - 胸部框 39,600 px、三通道都 ≥253 的像素：预期从 **1879 往 0 降**（严格少于 1879）。数字不登记，参考是 0。
+- **⑤ 也作用在脸上**（它换的是 `apply_native_skin_draw_settings` 里身体与脸共用的那道闸门）。所以 (P) 里 c06 的脸很可能也换成 KKUTSitem 并套 XML。
+  - 预期 log 有 `role=head … shader=KKUTSitem`。没有就照实写。
+  - 脸框会变，方向不登记。这是 R3 那一列在 ⑤ 之下的读数，不算这一刀的功劳。
+
+**(b) OK 卡**：照 264 之七的写法，本机不可建，原因是转卡那条路不支援 KK 卡（和 A 线那一列合并）。可选答案的守门照 264 之三（今天的 OK 卡 `strict-check` 照样开得起来）。
+
+**新立一列（R3）**：c06 的脸在参考那侧是 `KKUTSitem`，我们 HEAD 没换。
+- 那是 ⑤ 那一族的另一半，按构造解释 c06 脸的 7 个分歧，不必动用 sRGB。
+- 不折进 XML。
+
+**押到 XML 之后**
+- 脸的 sRGB `_DetailMask` 那一刀：XML 落地后，在「其余都对上」的前提下重量。
+- 眼线 `_rimV`（R6）：参考 `cf_m_eyeline_kage` 宣告 `_rimV` 0.75、`_rimpower` 0.5。由 B 线在 XML 之后落；登记会写「眼线那一侧的画面效果未量」，身体 KKUTS 上 `_rimV` 不动画面那一笔不能替眼线背书。
+
+### 帐本 一之二百六十四之十：XML 预设那一刀（身体＋脸）照 264 之九的登记判 —— 身体全部成立、`_2nd_ShadeColor` 一个键就是那一半；脸的值对上而画面 7/7 变远；没有提交程式
+
+**组态**
+- 程式：`F:\OpenKoikatsu\Saved\Tests\XmlFace1208\xml_cut_face.patch`（刀），加上临时仪器（`OK_MATDUMP`；`OK_ARM_NOXML` 整个不套；`OK_ARM_BODYONLY` 只套身体；`OK_ARM_2ND` 只套 `_2nd_ShadeColor`），合起来是 `xml_cut_face_plus_instr.patch`。
+- 改前用同一个建置加 `OK_ARM_NOXML`，没有另建 HEAD。依据：
+  - 读卡器那一组（`XF_Before`）对 HEAD 那一组（`DM_H_After`），12 张的登记区域 raw 全部在 0.001 内（`xf_regions.tsv` 的 `raw_HEAD` 与 `raw_XB` 两栏），c06 torso 跨两次启动只差 13 个像素。
+  - 重构那一部分（`me_shader_registrations` 抽出）的行为等价，由既有单元测试守。
+- 树与 DLL：量完 `git checkout HEAD` 拿回三个档（只有我的改动），HEAD 上重建（`cargo build` bin 与两个 UE 目标 `Result: Succeeded`，`ok_extract.lib` 09:48:07 → exe 09:48:59）。最后的工作树存成 `final_tree_state.patch`。
+
+**① 值守门**（`gate_full.txt`；参考 `FaceDMRefU1208`，这一趟每个材质 160 或 167 个 uniform）
+- 每张卡都印出 `me xml defaults role=body … written=93` 和 `role=head … written=93`（KKUTS 9 张）。c06、c07、c08 两行都没有。
+- 三态计数（9 张 KKUTS，身体与脸）：
+  - 原本不同 → 相同：每个材质 1～7 个。
+  - 从未比过 → 相同：64～82 个。
+  - 原本相同 → 不同：**0**。
+  - 「比了几个键」：改前 36～50，改后 114。
+- **仍然不同**：每个 KKUTS 材质恰好 **1** 个，就是 `_outline`（我们 1、参考 0）。登记写的「脸的仍然不同为 0」**不成立**。
+  - 读出来的原因：参考那一栏的键是大写的 **`_OUTLINE`**，float=0，但同一份 dump 的 keywords 有 **`_OUTLINE_ON`**；我们的键是小写的 `_outline`=1。matcmp 不分大小写，把两个比到了一起。
+  - Unity 的属性名区分大小写，这两个是不是同一个属性**没读**，标**未判**。它不是 XML 写的（改前改后都是 1）。
+  - ⇒ **264 之八把 `_outline` 算进「XML 预设那一族」是错的**，那一行要更正：那一族在脸上是 5 个（c12 7 个），不是 6 个（8 个）。
+- c12 身体（`cm_m_body`）：仍然不同 5 个，就是身体选错 `cm_m_body`／`cf_m_body` 那一列（`_1st_shadecolor_step`、`_2nd_shadecolor_step`、`_color3`、`_liquidtiling`、`_outline`）。另外从未比过 → 不同 1 个：`_1st_ShadeColor` XML 0.85 对参考 0.902,0.824,0.812,0.804，同一列的成员。
+- c06（Forge，没换）：身体 3 个、脸 7 个仍然不同，原样，那是 R3 那一列。c07、c08：27/27 相同，原样。
+- **反面臂**（`OK_ARM_BODYONLY`，`gate_bodyonly.txt`）：KKUTS 脸的分歧回来了（c01、c02、c04、c05、c11 各 6 个，c03、c09、c10 各 3 个，c12 8 个），而且每张都印 `ARM bodyonly skip role=head`。⇒ 仪器读的确实是脸。
+
+**② 单元**：这一刀没有动单元测试的那一段，沿用 264 之三的守门。这一趟没跑全量 `cargo test`，因为程式没提交。
+
+**③ (H) 图**（`xf_regions.tsv`、`xf_faces.tsv`；`HEAD`＝`DM_H_After`，`XB`＝改前，`XA`＝改后，`XOLD`＝264 之三那一趟只套身体的 `XML_H_After`）
+- **c06、c07、c08 在底内**：区域 raw 差 ≤0.005，c08 的 eyeline 0.018（`XB` 48.906 对 `XA` 48.888；底 0.009）。c08 是 Forge、没有 ME 换 shader，这 0.018 没有候选，照实记。
+- **身体目标框**（改前 → 改后）：
+
+| 卡 | raw |
+|---|---|
+| c01 | 104.202 → 56.199 |
+| c02 | 54.055 → 36.830 |
+| c04 | 52.213 → 31.237 |
+| c05 | 103.492 → 53.659 |
+| c10 | 44.586 → 25.685 |
+| c11 | 99.082 → 50.326 |
+| c12 | 44.660 → 33.312 |
+| c03 | 33.681 → 33.681 |
+| c09 | 43.189 → 43.189 |
+
+  - 7 张变近，c03、c09 不动。**和登记一致**。
+  - 而且 `XA` 和 `XOLD`（只套身体）在身体框上到 0.007 内相同，所以脸那一侧不碰身体框。
+- **脸**：登记的「变近」**不成立，7/7 变远**。
+  - 整个 head 视角混了脖子与肩的改动，所以用「`XA` 对 `XOLD`」拆出只由脸造成的已改像素（`face_only_split.txt`，排除参考近黑的像素）。mean |·−参考| 从只套身体 → 身体＋脸：
+
+| 卡 | 已改像素 | 只套身体 → 身体＋脸 |
+|---|---|---|
+| c01 | 7239 | 24.87 → **29.76** |
+| c02 | 6781 | 25.91 → **32.18** |
+| c04 | 6721 | 16.13 → **28.12** |
+| c05 | 7489 | 22.44 → **27.48** |
+| c10 | 4277 | 33.78 → **39.22** |
+| c11 | 7150 | 20.80 → **24.76** |
+| c12 | 56 | 21.45 → **26.02** |
+
+  - c03 只改了 13 个像素、c09 10 个，它们的脸 XML 只改到 `_rimV`／`_rimpower`。
+  - 原尺寸裁图（`c01_face_after_bodyonly_ref.png`，左身体＋脸／中只套身体／右参考）：套了脸之后整张脸变白、变平，脸颊的阴影没了；参考的脸整体比我们暗。
+
+**④ 单值臂：只写 `_2nd_ShadeColor`**（`XF_Arm2nd`，c01 c03 c05 c09；`arm2nd_regions.tsv`）
+- 活性：
+  - CLI 印 `ARM 2nd role=body … colors=[("_2nd_ShadeColor", [0.75,0.75,0.75,1.0])]`。
+  - 值读回：c01、c05 是 0.75；c03 是 0.749、c09 是 0.8,0.712,0.68（卡片 ME 盖回）。
+  - 读卡器那一侧：这一臂和全套在 head 视角差 6567（c01）、6837（c05）个像素，和只套身体差 1744、1801 个。⇒ 环境变数确实传到读卡器了，**不是全套被拍了两次**。这一条是必要的，因为身体框读数和全套正好相同。
+- 身体目标框：c01 56.199（全套 56.199）、c05 53.658（全套 53.659）。改前 → 全套那段差，这一臂占了 **100%**，落在登记的「≥70%」那一支。c03、c09 不动。
+- ⇒ **c01／c05 胸部框掉一半，就是 `_2nd_ShadeColor` 0.6 → 0.75 这一个键**（UE 配方预设 0.6，`KKUTSBindings.inl:189`；XML 0.75）。c03／c09 不动，因为它们的卡片 ME 自己写了这个键。R2 那个分母**解释完了**。
+- **同一臂也拆了脸**（`face_2nd_split.txt`）：
+
+| 卡 | 只套 `_2nd_ShadeColor`（臂对只套身体） | XML 的其余部分（全套对臂） |
+|---|---|---|
+| c01 | 1741 px，33.12 → **12.20**（近） | 6563 px，20.37 → **31.25**（远） |
+| c05 | 1801 px，41.80 → **19.02**（近） | 6829 px，15.34 → **26.80**（远） |
+
+  - ⇒ 脸变远来自 XML 的其余键，不是 `_2nd_ShadeColor`。
+  - 候选（脸的「原本不同 → 相同」）：`_ShadowExtend` 0.66 → 0.5、`_DetailNormalMapScale` −1 → 0、`_SpecularPowerNail`、`_rimV`、`_rimpower`。
+  - 再加约 70 个「从未比过 → 相同」的键里，`xml_vs_inl` 那 12 个和 UE 配方预设不同的：`_1st_ShadeColor` 0.75 → 0.85、几个 Feather／Step、`HighColor_Power` 等。
+  - **没有分组臂，未判。**
+
+**⑤ (P) 1879**（`XFP_Before`／`XFP_After`，只拍 c06；`p_chest_saturation.txt`、`c06_chest_PB_PA_ref.png`）
+- ⑤ 的造法：E 树 babfb12a8 的整份 patch 套不上 F 树（`git apply --check` 在 `accessories.rs:356` 失败：F 树没有 `me_shader_why` 那一族）。所以在 HEAD 上只把 `apply_native_skin_draw_settings` 的支持清单换成 ⑤ 的谓词（`is_kkuts_shader || is_kkuss_shader || 两个 main_skin`），叫「⑤ 等价」。264 之二当时的 ⑤ 状态是整份 `Tools/ok-extract` checkout 成 babfb12a8。
+- **锚点没对上**。登记写的是「改前要和 `DM_P_After` 逐位相同」，这句本身写错了：截图跨启动本来就不逐位相同（同一份程式两次启动，full 有 49 万个像素差 >0、平均 0.28），判准应该是「在同组态的噪声底内」。按噪声底判也没对上：
+  - 胸部框 raw 6.139 对 6.138（底内）。
+  - hp 2.130 对 2.183、框的其余部分 raw 3.789 对 3.862（底 0.001）。
+  - 已改像素 >4：full 1785、torso 4533。
+  - ⇒ 「⑤ 等价」不是 264 之二那个 ⑤ 组态，两者差在 E 树 ok-extract 的其他改动。照登记，**(P) 不判**，下面只当未锚定的读数。
+- 饱和计数（胸部框 39,600 px，三通道都 ≥253）：「⑤ 等价」改前 **1929**（264 之二 ⑤＋DM 是 1879）→ 改后 **0**（参考 0）。
+  - 原尺寸裁图：改后胸部的过曝白斑整个不见了，和参考一样平。
+  - 胸部框 raw 6.139 → 5.029、hp 2.130 → 1.654（变近）；框的其余部分 3.789 → 4.374（变远）。
+- 同一组态的 CLI（`gate_p_c06.txt`）：c06 身体与脸都印 `shader=KKUTSitem … written=93`。脸的 7 个分歧剩下 `_outline` 1 个，所以 **R3 那一列在 ⑤ 之下按构造关掉（除了 `_outline`）**。
+
+**判与没提交的理由**
+- 身体：值守门、底、方向、c03／c09、`_2nd_ShadeColor` 臂都成立。
+- 脸：值守门成立（只剩 `_outline` 那个大小写的未判），画面方向 7/7 不成立。照 264 之六（脸的 DM 那一刀）的先例，**变远的那一半不落**，整刀交裁决。
+  - 不拆成「只落身体」自己先提交：64d1f8684 的 R1 写的是连脸一起套。
+- 「值对上了、画面变远」是第二次在脸上出现（264 之六是 DM，这里是 XML）。这两次共同的是：参考的脸整体比我们暗，让我们的脸变亮的改动都会量成变远。
+  - 那是一条线索，**不是**拿来关掉守门的理由：两次的值都是照来源改的，变远的原因没有量。
+  - 能分开它的是一个读数：参考脸那一侧的光照／环境光／`_ambientshadowG` 和我们的是不是同一组。那是成分清单上「受光与阴影」那一格，264 之前已标为未匹配。
+
+### 帐本 一之二百六十四之十一：裁决 606b190ee／cf19ceba9 —— 身体的 XML 预设落地；表的大小写分母；脸改用 `hp` 仍变远；`_OUTLINE` 三读；R6 在 F 树单独落不了
+
+**R1 身体落地**（`ff393aefb`）
+- 机制：我们没套 zipmod `manifest.xml` 的 `DefaultValue`（KK `MaterialAPI.cs:626-666`），这一刀照来源补上，范围是**身体**。
+- 画面：在这 12 张卡的身体上，效果 100% 是 `_2nd_ShadeColor`（UE 配方预设 0.6 → XML 0.75）。依据是 264 之十的单值臂：c01／c05 胸部框和全套逐值相同。XML 其余的身体键，在这一族上是**量到的 no-op**。
+- c08 眼线 0.018（底 0.009）没有候选，照实记，自成一列，不折进别的列。
+
+**R7 值守门那张表的大小写分母**（`casepairs.txt`，12 张 × 改前改后 × 每个材质）
+- **改后**：每个 KKUTS 材质两侧拼法逐字相同 113 个，只差大小写 **1 对**：`_outline~_OUTLINE`。
+- **改前**：KKUTS 材质只差大小写 **10～19 对**，例如我们来源材质的 `_highcolor_power` 对参考的 `_HighColor_Power`。原因是 Forge `main_skin` 来源材质的键是小写。
+- ⇒ 多于一对，照裁决用**大小写敏感**重跑（`MATCMP_CASE=1`，`gate_full_cs.txt`）：
+  - KKUTS 身体与脸「原本相同 → 不同」**0**、「仍然不同」**0**。
+  - c12 身体：仍然不同 2、从未比过 → 不同 3，全是身体选错 `cm_m_body` 那一列。
+  - c06 原样（R3／R10）；c07、c08 27/27。
+  - ⇒ 「原本相同 → 不同 0 个」这一句在大小写敏感下成立。
+- 两种比法各自对应的现实：
+  - Unity 区分大小写。Forge 来源材质的小写键，在换成 KKUTS 之后不会被 KKUTS 读到。
+  - 我们的 UE 把 float／color 放进 `TMap<FString>`（`KKRuntimeSharedMaterial.cpp:326`），`FString` 预设**不分大小写**，所以我们送进 KKUTS 的确实是那个小写键的值。
+  - ⇒ 「改前」那一侧，大小写不分的比法描述的是**我们实际送了什么**，大小写敏感的比法描述的是**原作的 KKUTS 会不会读到它**。两者都记，不合成一句。
+- **新立一列：我们每个材质同时带着 `_LineColor` 与 `_linecolor` 两个键**（12 张、身体与脸都是）。
+  - body 两个值不同：`_linecolor` alpha 0.125，`_LineColor` alpha 0.251（c12 0.502）。脸两个都是 0.251。
+  - 两次执行之间，log 里两者的先后顺序会变（Rust `HashMap` 的迭代顺序是随机的）。
+  - UE 那一侧它们撞进同一个不分大小写的键，**谁赢取决于顺序**。所以 body 的 `_LineColor` alpha 可能每次开卡都不同。**没量**。
+  - 264 之九集合差里「`_LineColor` c05、c03 改了、c09 没改」很可能就是这个翻转，不是 XML 改的：XML 不写 `_LineColor`，那一行的两个值正是这一对的两个值。那一行撤回，不当读数。
+  - 参考那侧没有 `_LineColor` 这个 uniform，所以它不影响值守门那张表。KKUTS／Forge 的程式读不读它，没查。
+
+**R8 脸改用 `hp`**（`face_hp.txt`；`xf_faces.tsv` 的 head 视角整格，只套身体 → 身体＋脸，两组之间只差脸的 XML）
+- **登记的问题**：这份 `hp` 在 264 之十那一趟的表里已经印出来了（我当时只读了 `raw`）。所以下面这两句**不是拍前登记**，是事后写的判准，照实标。
+  - ① 若 `hp` 也变远，这一刀在脸上照样有问题。
+  - ② 新尺要有活性：同一个区域上，身体 XML（HEAD → 只套身体）让 `hp` 动了 −2.1～−2.7（c01 −2.256、c02 −2.649、c04 −2.146、c05 −2.120、c10 −2.652、c11 −2.157）。⇒ 这把尺在这个区域上张得开。
+- 底：取 `|B1−B2|` 与 `|HEAD−XB|`（同组态两次启动）里较大的那个。
+- 结果：
+
+| 卡 | `hp` 只套身体 → 身体＋脸 | 底 | 判 |
+|---|---|---|---|
+| c01 | 10.941 → 11.051（+0.110） | 0.009 | **变远** |
+| c02 | 12.389 → 12.494（+0.105） | 0.037 | **变远** |
+| c04 | 10.273 → 10.437（+0.164） | 0.000 | **变远** |
+| c05 | 11.163 → 11.205（+0.042） | 0.001 | **变远** |
+| c11 | 9.889 → 9.931（+0.042） | 0.003 | **变远** |
+| c10 | +0.035 | 0.076 | 底内 |
+| c12 | +0.002 | 0.007 | 底内 |
+| c03 | 0.000 | 0.025 | 底内（脸 XML 只改 `_rimV`／`_rimpower`） |
+| c09 | −0.003 | 0.002 | 底内 |
+
+- ⇒ 换成对全域亮度偏移免疫的尺，**脸仍然变远**（5 张超出底，0 张变近），照 ①，这一刀在脸上仍有问题。
+
+**R9 `_OUTLINE` 三读**（读宣告与绑定表，没跑画面）
+- **① 是不是同一个参数：不是。**
+  - KKUTS 的 `_OUTLINE` 是 `KeywordEnum(NML,POS)`，float，预设 0，驱动 keyword `_OUTLINE_NML`／`_OUTLINE_POS`。读的是 `kkutsver\z1_kkuts.unity3d`、`z2_kkuts.unity3d` 两份 bundle 的 `m_PropInfo`，两份相同。
+  - 我们那个小写 `_outline`=1 来自 Forge `main_skin` 来源材质。KKUTS 的属性表里**没有**小写 `_outline`，只有 `_OUTLINE`、`_Outline_Width`、`_Outline_Sampler`、`_Is_LightColor_Outline`、`_Is_OutlineTex`、`_OutlineTex`、`_OutlineAdjust`、`_OutlineColor_Adjust`。
+- **② `_OUTLINE_ON` 闸不闸住一个会画在脸上的 pass：KKUTS 里它不闸任何 pass。**
+  - KKUTS 四个 pass（OUTLINE cull=1、FORWARD、FORWARD_DELTA、SHADOWCASTER），合计 46 个子程式，**没有一个**的 keyword 是 `_OUTLINE_ON`。
+  - OUTLINE pass 的变体只按 `_OUTLINE_NML`／`_OUTLINE_POS`、`_IS_OUTLINE_CLIPPING_NO` 分。
+  - 参考 12 张脸都带 `_OUTLINE_ON`（包括 Forge 的 c07、c08），它是 Forge `main_skin` 那个 toggle 的 keyword，换 shader 后留在材质上。
+  - OUTLINE pass 是 cull front 的外扩壳，宽度由 `_Outline_Width` 决定，而参考 9 张 KKUTS 脸的 `_Outline_Width` 全是 **0**。
+- **③ 我们这侧有没有它：有，宽度也是 0。**
+  - 我们有 KKUTS 的 OUTLINE 程式（`KKUTSOutlinePrograms.inl`，由 `OutlinePrograms.inl:1955/1972` 接上）。
+  - `_Outline_Width` 不在我们的 Rust 材质里，取配方预设 0（`KKUTSBindings.inl:270`）。
+  - `_OUTLINE` 只出现在各配方的**属性宣告表**里，不在任何一张 uniform（cbuffer）表里。所以我们的 `_outline`=1 就算在 UE 的不分大小写 TMap 里和它撞名，也送不进任何程式。
+- ⇒ 这一格在**成分**上也封闭：OUTLINE pass 两侧都在、宽度两侧都是 0，`_OUTLINE_ON` 在 KKUTS 里不闸任何东西。
+  - 没量的：宽度 0 的外扩壳在两侧是否都完全被正面盖住（推，没拍）。
+- ⇒ 照 R9 的顺序，`hp` 仍变远、`_OUTLINE` 也过了，**分组臂现在有决策价值**。还没做。
+
+**R6 眼线 `_rimV`：在 F 树单独落不了**
+- 那一刀是 E 树 A 线 `6ac052473` 里的一段：`_rimV` 宣告查找的 bundle 名加上 KK 的 `KK_Plugins.Resources.KK_Shaders.unity3d`，并数 `opened`。
+- 在 F 树，那段查找（`accessories.rs:323-335`）只在 KKS `default.xml` 清单读得到之后才走到。KK 根目录没有那个档，函数在 `:321` 就回 `(true, None)`。
+- ⇒ 只补 KK 的 bundle 名，在 KK 树上**按构造走不到**，是一个 no-op。它依赖 `6ac052473` 的主体（逐代读 ME 注册清单，11 列会翻、5 列扣住），那是 A 线一整刀，属于整合。
+- 参考值留在帐上：c06 `cf_m_eyeline_kage`（`Shader Forge/main_alpha`）宣告 `_rimV` 0.75、`_rimpower` 0.5。
+- 落它的那一天，登记要写「眼线那一侧的画面效果未量」：身体 KKUTS 上 `_rimV` 不动画面那一笔，不能替眼线背书。
+
+**R5、R10 照裁记**
+- (P) 改成「等整合」：未锚定的 1929 → 0 原样留着、标未判。整合后在同一棵树上，全套 XML 与单键臂各量一次饱和像素。单值臂的 100% 是在距离那把尺上成立的，饱和那把尺没被它量过。
+- c06 的脸在 ⑤ 之下也换成 `KKUTSitem`（`gate_p_c06.txt` 的 shader 栏），一之二百八十 R4 那一列关掉，标「待整合后确认」。
+
+### 帐本 一之二百六十四之十二：裁决 8d714799a —— `_LineColor` 在产品那条路上是确定的、而且脸与 KKUTS 身体没有人读；底都是跨启动量的；脸的分组臂：变远全在「XML 值 ≠ 我们配方预设」那 12 个键，没有交互作用
+
+**R3 `_LineColor`：两个读，取代「N 次开卡」**
+- **底是怎么量的**：264 之十一 R8 用的两个底，`|B1−B2|`（`R5_Before1` 对 `R5_Before2`）与 `|HEAD−XB|`（`DM_H_After` 对 `XF_Before`），都是**两次启动之间**量的。这一轮分组臂的底（改前两次、同一臂两次）也是跨启动。⇒ 不管它抖不抖，抖动都已经在底里，R8 的「5 张超出底」不必重读。
+- **产品那条路上它不抖（读出来的）**：
+  - 材质送进 UE 用 `ok_part_material_metadata`（`ffi.rs:2512`，`serde_json::json!({"material": p.source_material, …})`）。`colors` 在那里被转成 `serde_json::Map`。
+  - `Cargo.lock` 里 serde_json 1.0.151 的依赖只有 `itoa`／`memchr`／`serde`／`serde_core`／`zmij`，**没有 `indexmap`**，所以 `preserve_order` 没开（Cargo feature 合并之后也一样），Map 是 BTreeMap、按键的字节序排。
+  - ⇒ JSON 里 `_LineColor` 固定排在 `_linecolor` 前面（`L`=0x4C < `l`=0x6C）。UE 的 `FJsonObject::Values` 是不分大小写的 TMap，后出现的盖掉前面的。⇒ **UE 固定拿到 `_linecolor` 的值**（body alpha 0.125）。
+  - 「log 里顺序每次不同」来自**我的临时仪器**：它直接迭代 Rust 的 `HashMap` 来印。不是产品那条路，和 264 之十一写的「每次开卡可能都不同」相反，那一句更正。
+  - Rust 那侧算 `line_color` 栏位（`session.rs:1165`）用 `MeshMaterial::color`（`unity.rs:617-624`）：先找完全同名，找不到才按名字排序取最小 ⇒ 也是确定的，取到的是 `_LineColor`（alpha 0.251）。
+  - ⇒ 两条路**各自确定，但取到的是两个不同的值**：共用材质那条 JSON 路取 `_linecolor`，`line_color` 栏位那条取 `_LineColor`。这一点是读出来的，没量。
+- **谁读它**：
+  - `_LineColor` 是 uniform 的只有 `ForgeEmission`、`ForgeStudio`，以及 `ForgeHairFront`／`ForgeHair`／`KoikanoHairSun*` 的描边（`OutlinePrograms.inl:239/371/1663`）。
+  - **KKUTS、ForgeSkin 的 forward 与描边 uniform 表里都没有它。**
+  - ⇒ 这 12 张卡的身体与脸，没有程式读它；它不是脸那个结论的闸门。
+- 剩下的一列（立案，没量）：同一个材质的 `_LineColor` 在两条路上取到不同的值；头发、Studio、Emission 那几支会读它的配方，用的是哪一条路，没查。
+- 264 之九集合差里那一行是我的仪器顺序造出来的，照 R4 撤回。差集以后在同一组态跑两次、只留两次都出现的列。
+
+**R5 分层**：脸那个结论站得住，理由是**方向在 `raw` 与 `hp` 两把尺上一致**，加上**新尺张得开**（身体 XML 在同一区域让 `hp` 动 −2.1～−2.7）。不是那两句事后写的判准。
+
+**R6 脸的分组臂**（`fg_eval.txt`、`fg_regions.tsv`）
+- 临时开关 `OK_ARM_FACEGROUP=all|a|b`，只在脸的换 shader 那一支套 XML 的一部分，不进主树：`facegroup_instr.patch`。
+  - a：XML 值和我们 KKUTS 配方预设不同的 12 个键（`xml_vs_inl.txt`）。
+  - b：其余 81 个。
+  - CLI 读回 c01：a `written=12`、b `written=81`、all `written=93`。12＋81＝93，没有重叠也没有遗漏。
+- 拍法：HEAD（身体 XML 已落）上同一个建置，改前（不开）、全套、a、b 四臂**各两次启动**。只拍脸有变化的 7 张（c01 c02 c04 c05 c10 c11 c12）的 head 视角，共 8 趟。
+  - `FG_Base1` 那一趟 c12 相机失败（`stale revision`），脚本照规矩回了 EXIT=1；同一个建置补拍 c12 进同一个资料夹，EXIT=0。
+- 量：head 整格对参考的 `hp`／`raw`。
+  - 效果 ＝ 臂（两次平均）− 改前（两次平均）。
+  - 底 ＝ 改前两次、全套两次、a 两次、b 两次之间的最大差。
+- 读数（`hp`）：
+
+| 卡 | 底 | 全套 | a（12 键） | b（81 键） | a＋b − 全套 |
+|---|---|---|---|---|---|
+| c01 | 0.009 | +0.104 | +0.096 | +0.003 | −0.005 |
+| c02 | 0.032 | +0.145 | +0.128 | +0.033 | +0.015 |
+| c04 | 0.028 | +0.161 | +0.158 | +0.003 | 0.000 |
+| c05 | 0.001 | +0.041 | +0.039 | +0.004 | +0.001 |
+| c10 | 0.001 | +0.035 | +0.035 | −0.001 | −0.001 |
+| c11 | 0.006 | +0.043 | +0.045 | 0.000 | +0.001 |
+| c12 | 0.009 | +0.001 | 0.000 | −0.003 | −0.002 |
+
+  - `raw` 同形：a 占全套的 94～100%，b ≤ +0.022（c02，底 0.019），残差 ≤ 0.009。
+- 判：
+  - ① **一致性检查过**：a＋b 与全套的差，7/7 在底内 ⇒ 没有量到交互作用。
+  - ② **变远全在 a 组**。b 组 6/7 在底内，c02 的 +0.033 贴着底（0.032），不认领。
+  - ③ c12 三臂都在底内：它的脸在全套下本来就几乎不动（264 之十，53 个像素）。
+  - ④ 本轮的改前（HEAD）对 264 之十那一趟的「只套身体」：c01 `hp` 10.942 对 10.941 ⇒ 两趟可以并排。
+- 下一步候选（没做）：a 组 12 个键再切。其中 `_2nd_ShadeColor` 在脸上是**变近**的（264 之十），所以变远在其余 11 个里。按变化量大的可以先单独一臂：`_ShadowExtend` 0.66→0.5（脸原本由来源材质给值）；`_1st_ShadeColor` 0.75→0.85、`_1st/2nd_ShadeColor_Feather`、`_2nd_ShadeColor_Step`、`_HighColor_Power`、`_Is_SpecularToHighColor`、`_RimLight_Power`、`_Is_UseTweakHighColorOnShadow`、`_DetailMaskScale`（原本取配方预设）。
+- 一笔要放在帐上的读数：a 组正是「我们配方预设」（`KKUTSBindings.inl` 抄的是 shader `Properties` 区块自己的预设）与 MaterialEditor XML 预设**不同**的那 12 个。参考读到的是 XML 的值，而换成 XML 的值让脸离参考变远。值对上、画面变远，这个冲突收窄到了 12 个键，但**没有解释**。
+
+**R7、R8 照裁记**：R6（眼线 `_rimV`）跟着 A 线那一刀、在有那一刀的那棵树落；整合时谁落都要带「眼线那一侧的画面效果未量」。
+
+**树与 DLL**：临时开关 `git checkout HEAD` 拿回；`cargo build` 与两个 UE 目标在 HEAD 上重建。
+
+### 帐本 一之二百六十四之十三：裁决 dc2f13a9f —— a 组 12 个键的宣告三栏：没有一个 `[Gamma]`、12/12 都被 forward 程式读到 ⇒ 读法没有缩小范围，`[Gamma]` 那个机制在这 12 个键上死了
+
+**读法**（纯读，没跑画面；`groupa_reads.txt`）
+- 宣告：`kkutsver\z1_kkuts.unity3d`、`z2_kkuts.unity3d` 的 KKUTS `m_PropInfo`，两份逐项相同。
+- 「哪张表读」：先查 `KKUTSBindings.inl`（forward 的 uniform 表，141 条）与 `KKUTSOutlinePrograms.inl`（描边，93 条）里有没有这个键的 uniform 条目；再把偏移换成 `cb0[偏移/16]` 的分量，到 `KKUTSProgram.inl` 里找取值。
+
+**三栏**
+
+| 键 | 型别 | flags（Gamma＝32） | forward 读的位置 | 描边 |
+|---|---|---|---|---|
+| `_1st_ShadeColor` | Color | 0 | `cb0[8].xyz` | 无 |
+| `_2nd_ShadeColor` | Color | 0 | `cb0[11].xyz` | 无 |
+| `_1st_ShadeColor_Feather` | Range | 0 | `cb0[14].w` | 无 |
+| `_2nd_ShadeColor_Step` | Range | 0 | `cb0[15].x` | 无 |
+| `_2nd_ShadeColor_Feather` | Range | 0 | `cb0[15].y` | 无 |
+| `_HighColor_Power` | Range | 0 | `cb0[18].z` | 无 |
+| `_Is_SpecularToHighColor` | Float `Toggle(_)` | 0 | `cb0[18].w` | 无 |
+| `_Is_UseTweakHighColorOnShadow` | Float `Toggle(_)` | 0 | `cb0[19].y` | 无 |
+| `_RimLight_Power` | Range | 0 | `cb0[23].z` | 无 |
+| `_rimpower` | Range | 0 | `cb0[55].x` | 无 |
+| `_ShadowExtend` | Range | 0 | `cb0[79].z` | 无 |
+| `_DetailMaskScale` | Range | 0 | `cb0[82].x` | 无 |
+
+- **`[Gamma]`：0/12。** 整个 KKUTS 160 个属性里 Gamma 位元也是 0。
+  - flags 这一栏是活的：KKUTS 有 `flags=1` 9 个、`flags=16`（HDR）3 个。
+  - **正控**：同一支脚本读 KK 的 `[xukmi][KK] Vanilla Plus v1.3.1.zipmod` 里的 `xukmi/EyeWPlus`，读到 Gamma 3/6（`_Color`、`_shadowcolor`、`_CustomAmbient`），和帐上 16270～16273 行一致。
+  - ⇒ 「套上参考宣告的值、其实套了另一个值」的 `[Gamma]` 机制，**在这 12 个键上按构造不成立**。
+- **我们这侧的转换**：`KKRuntimeSharedMaterial.cpp:101` 是 `V.Gamma=P.Gamma||P.Type==0`。所以两个 Color（type 0）会做 sRGB→linear，其余 10 个纯量不转换。
+  - 参考 texinfo 写 `colorSpace Linear`，Unity 在线性空间也会把 Color 属性转成 linear。⇒ 两个 Color 的转换两侧一致（这一句是推论，没量）。
+- **哪张表读：12/12 都被 forward 程式读到**，描边 0 个。⇒ 「没有表读 ⇒ 按构造不是成因」这一刀缩不掉任何一个。
+  - 对照：`_rimV` 也在 `cb0[55].y` 被读（`mad(r2.www, cb0[55].yyy, r5.xyz)`），而 264 之八的单值臂量到它不动画面。所以「被读到」也不等于进得了画面，被乘成 0 那种情况这里分不开。
+- ⇒ 这一读**没有解释**，也**没有缩小**。三栏能给的分组只有「2 个 Color（有转换）」对「10 个纯量（无转换）」。其中 `_2nd_ShadeColor` 在脸上已知是变近的（264 之十）。
+
+**R5 写下来：一个按构造被排除的候选**
+- 「我们套 XML 预设的位置在卡片 ME 之后，把卡片自己的值盖掉了」：值守门的「原本相同 → 不同 0 个」（大小写不分与大小写敏感两种比法都是 0）按构造排除了它。
+- 落点本身也是读得到的：`apply_me_body_xml_defaults` 在 `apply_me_shader` 之后、`accessories.rs` 的 `apply_me_floats` 之前。
+
+**我这一轮的两个错（都在用之前作废）**
+- 第一版查 `[Gamma]` 是去 `m_Attributes` 里找字串，得到「0 个」。而 Unity 把 `[Gamma]` 编进 `m_Flags` 的 32 那一位，不放在 attributes 里 ⇒ **那把尺按构造恒为 0**。帐上 16273 行早就写着「flags 32」。改看 flags 并做正控之后才算数。
+- 第一版把偏移换成暂存器时，用了 PowerShell 的 `[int]`。它是四舍五入，不是取整（236/16 ＝ 14.75 被算成 15），三个键因此报了 `hits=0`。改用 `[math]::Floor` 重算，那张表作废。
+
+**R7 照裁**：脸那一刀不落。状态：值对上；成分封闭（`_OUTLINE` 三读）；两把尺同方向变远；收窄到 a 组 12 个键（`_2nd_ShadeColor` 变近，所以是其余 11 个）；顺序那个候选已排除；`[Gamma]` 那个机制在这 12 个键上排除。
+
+### 帐本 一之二百六十四之十四：裁决 5f46898ee —— a 组切成「2 个 Color」对「10 个纯量」：脸变远全在 Color 那一臂，落在 `_1st_ShadeColor` 0.75 → 0.85
+
+**做法**（`cs_eval.txt`、`cs_regions.tsv`；临时开关 `facegroup_cs_instr.patch`，不进主树）
+- `OK_ARM_FACEGROUP` 加两组：c ＝ a 里的 2 个 Color（`_1st_ShadeColor`、`_2nd_ShadeColor`），s ＝ a 里的 10 个纯量。c＋s 正好等于 a。
+- CLI 读回 c01：c `written=2`、s `written=10`、a `written=12`。
+  - 第一次连跑三组时，a 那一行没印出来；单独重跑印出 `written=12`、EXIT=0。没印的原因没查，照实记。
+- 拍法：HEAD 上同一个建置，改前／a／c／s 四臂各两次启动，7 张卡（c01 c02 c04 c05 c10 c11 c12）的 head 视角。
+  - `CS_S1` 那一趟 c12 相机报 `stale revision`、EXIT=1，作废，用同一个建置补拍 c12。
+  - 这是第二次在一批的最后一张（c12）遇到 stale（上一次是 264 之十二的 `FG_Base1`）：16 趟里 2 次，都在 c12。原因没查。
+- 量法同 264 之十二：head 整格的 `hp`／`raw`；效果 ＝ 两次平均 − 改前两次平均；底 ＝ 四臂各自两次之间的最大差。
+
+**读数**（`hp`）
+
+| 卡 | 底 | a | c（2 个 Color） | s（10 个纯量） | c＋s − a |
+|---|---|---|---|---|---|
+| c01 | 0.009 | +0.092 | +0.092 | −0.004 | −0.004 |
+| c02 | 0.003 | +0.131 | +0.130 | 0.000 | −0.001 |
+| c04 | 0.023 | +0.159 | +0.171 | −0.001 | +0.011 |
+| c05 | 0.001 | +0.040 | +0.040 | 0.000 | 0.000 |
+| c10 | 0.016 | +0.035 | +0.034 | +0.001 | 0.000 |
+| c11 | 0.006 | +0.044 | +0.047 | +0.001 | +0.003 |
+| c12 | 0.001 | 0.000 | 0.000 | 0.000 | 0.000 |
+
+- `raw` 同形：c 占 a 的 98～104%，s 全部 ≤0.001。
+- 一致性检查：c＋s 对 a，7/7 在底内 ⇒ 没有量到交互作用。这次和在同一批里，不跨趟。
+- ⇒ **脸变远落在 c 那一臂（2 个 Color）上**。s 那一臂 7/7 在底内。照 R3 的写法：这只代表那 10 个纯量**在这个组态下不进画面**，不代表它们是对的。
+
+**再切一刀是免费的**（照 R2）
+- 264 之十的单值臂量到：只套 `_2nd_ShadeColor` 时，脸上改到的像素离参考**变近**（c01 33.12 → 12.20、c05 41.80 → 19.02）。
+- 而 c 那一臂（`_1st` ＋ `_2nd`）是变远 ⇒ **变远落在 `_1st_ShadeColor` 上**。
+- 这一句只用了另一趟的**方向**，没有把两趟的数值相加。
+
+**这个键的值**（参考 `FaceDMRefU1208\Card<i>.texinfo_face.tsv`；我们这侧 `noxml_*`／`full_*` 的 CLI 读回）
+- 参考脸：`_1st_ShadeColor` = **0.85**（c01 c02 c04 c05 c10 c11），c12 = 0.9,0.82,0.81,0.80（卡片 ME 的值）。
+- 我们改前：c01 c02 c05 c10 c11 的 Rust 材质**没有这个键**，UE 取配方预设 **0.75**（`KKUTSBindings.inl:185`，抄自 shader `Properties` 的宣告预设，z1／z2 两份 bundle 都是 0.75）。
+- 我们改后：**0.85**，等于参考。
+- c04 改前也没有 `_1st_ShadeColor`（只有卡片的 `_2nd_shadecolor`）；c12 改前改后都由卡片 ME 自己写，所以 c12 三臂都在底内，对得上。
+- ⇒ 冲突的形状收窄成一个键：**第一阴影色从我们配方的 0.75 提到参考的 0.85，脸的阴影区变亮，而参考的脸整体比我们暗，于是离参考更远。** 值对上了，方向反了。
+
+**这一格还不能判成「这一刀错」**（照 R4）
+- 脸那一格未匹配的成分是**整套光**：读卡器用捏人 trilight，参考是 CharaStudio＋Skybox 1.5、光固定在场景里。
+- `hp` 只躲得开亮度偏移，对光的方向不免疫。⇒ 「变远 ⇒ 这一刀错」在光匹配之前仍然不安全。
+- 二分法本身照做：它定位的是「我们这一刀改了什么」，那个用途不受光影响。
+- ⇒ 脸那一刀继续不落。结案要先把光匹配（喂同一组光、搬对照、不改产品），那一笔早就在帐上。
+
+**树与 DLL**：临时开关 `git checkout HEAD` 拿回；`cargo build` 与两个 UE 目标在 HEAD 上重建。
+
+### 帐本 一之二百六十四之十五（登记，先于量）：开阴影那一趟当 `_1st_ShadeColor` 的判别式（裁决：协调者 R4，「0.75 在补偿偏亮的受光」）
+
+**派之前读的闸**（读码；`KKUTSBindings.inl`、`KKUTSProgram.inl`、`KKRuntimeSharedMaterial.cpp:377/381`、`KKPreviewActor.cpp:12448-12572`）
+- `EnableShadows` 在共用材质上管两件：`_ambientshadowG` 的 alpha（关 ⇒ 1，开 ⇒ `1−_ShadowDepth`）与 `_ShadowColor`（关 ⇒ 白）。
+  - KKUTS forward 的 uniform 表**有** `_ambientshadowG`（偏移 864 ⇒ `cb0[54]`，程式 257-263、286 行读它），**没有** `_ShadowColor`（它只在 property 预设表 298 行）⇒ 对 KKUTS 的脸，第二件按构造不进画面。
+- 投影（toon shadow capture）：强度 `__OK_ShadowStrength` 只由 `UpdateToonShadowProjection` 写，而它在 `bExplicitToonShadowLight` 为假时第一行就 return；HEAD 的读卡器**没有任何地方呼叫** `SetToonShadowLight` ⇒ 材质预设 0（`KKRuntimeStudioMaterial.spec.cpp:101` 守的就是这个预设）。
+  - ⇒ **只开 `-ini … EnableShadows=True` 而不套 12-04 的 key light 补丁，投影那一半按构造是 no-op**。这一趟套 `Saved/Tests/KeyShadowOn1204/keylight_shadow.patch`（`git apply --check` 结束码 0），和 12-04 决策包同一份；只在临时树，拍完拿回。
+- 还没读到的一格：脸的共用 MID 有没有 `KKShadowDepth` 这个参数（`KKPreviewRuntimeMaterials.inl:297` 只收有它的 MID）。读码定不了（参数在 parent 资产里）⇒ 拍之前开卡读回（`ok.Mat show`）：脸 MID 的 `KKShadowDepth`、`__OK_ShadowStrength`、`_ambientshadowG`、`_1st_ShadeColor`。
+  - 读回两件都不动（没有 `KKShadowDepth`，`_ambientshadowG` 开关前后相同）⇒ 这一臂对脸按构造是 no-op，**不拍、照实报**，不写成「抵销那个解释死」。
+
+**臂**（2×2，每格两次启动，7 张卡 c01 c02 c04 c05 c10 c11 c12，head 视角，hp／raw 对参考）
+- 阴影：关（HEAD 产品组态）／开（`EnableShadows=True` ＋ key light 0.8）。
+- 脸：不套 XML（`_1st_ShadeColor` 取配方 0.75）／只套这一个键（临时开关 `OK_ARM_FACEGROUP=1st`，0.85）。
+- 噪声底：每格两次启动之间的最大差。
+
+**预测**
+- 正控（必须先过）：阴影开对关（脸不套），head 整格的 hp 差要在多数卡上超出底；过不了 ⇒ 这把尺看不见开阴影，下面的判定不做。
+- 阴影关：只套 `_1st` ⇒ **变远**，量级接近 264 之十四的 c 臂（这一格直接量到「免费那一刀」原本是推出来的那一句）。
+- 阴影开：只套 `_1st` ⇒ **变近**（协调者的方向预期）。
+  - 变近 ⇒ 抵销那个解释确认：「忠实性成立；在无阴影的产品组态下这一格不可比」。
+  - 仍然变远 ⇒ 抵销那个解释死。
+  - 逐卡方向不一 ⇒ 记成「混合」，不判。
+- c12：卡片 ME 自己写 `_1st_ShadeColor`，两个阴影态下脸这一臂都在底内（对照）。
+- 这是**合成的对照**，不对应任何产品画面：读卡器的光仍是随相机转的 key light 加捏人 trilight，参考是 CharaStudio 固定场景光；hp 对光的方向不免疫这一条照旧。
+**264 之十五补登（协调者骑缝，仍先于结果；开拍后、任何一张读数之前写）**
+- 活性行：每一趟「阴影开」都要在读卡器 log 里有 `OK key light shadow taken display_shadows=1 strength=0.800 capture=1 targets=2`；「阴影关」那一趟同一行要是 `display_shadows=0`。少了或数字不对 ⇒ 那一趟作废，不进表。
+  - 开拍前的读回已经有一笔（`20261208-114618-0f26dddc.log`，c01，同一个建置）：`display_shadows=1 strength=0.800 capture=1 targets=2`；画面上那份脸 MID `MID_M_KKUTS_Flat_0` 读回 `KKShadowDepth` 已绑、`__OK_ShadowStrength=0.8`、`_ambientshadowG.a=0.218`（关时为 1）、`_1st_ShadeColor` 线性 0.692（＝sRGB 0.85，单键臂有套上）⇒ 两道闸都到得了脸。
+  - 同一份读回里另有两份 `M_KKUTS_Flat` MID 是 `__OK_ShadowStrength=0`、投影参数是预设值（中心 0,0,90），不是画面上那一份；是哪个 actor 的没查，照实记。
+- 底分格：四格各用自己两次启动的差；判「控制」用 off0／on0 两格的底，判阴影关那一格的 `_1st` 用 off 两格，判阴影开那一格用 on 两格。阴影开的底不沿用关的。
+- 读法：
+  - 要的那一句只有「阴影开之下 `_1st` 0.75→0.85 变近／仍变远／混合」。
+  - 「阴影开本身让脸整体离参考更远」（控制那一栏为正）是**另一件**（深度图品质、打死黑、眼白上的影，12-04 的瑕疵清单），分开报，不和 `_1st` 的方向合成一句。
+  - 交互（`inter` ＝ 开下的 `_1st` 效果 − 关下的 `_1st` 效果）照印，只当旁证。
+  - 「阴影开之下仍变远」只杀「0.75 在补偿偏亮受光」那个解释，不写成「这一刀错」；忠实性那一半（参考 0.85、我们改前没在设它）不受影响。
+- 「阴影开」是合成的对照，不对应读卡器任何产品画面；产品预设不动：开关只是那一趟的 `-ini:` 参数，拍完用 `git diff --quiet -- Config/DefaultGame.ini` 与 hash 验；临时补丁拍完 `git checkout HEAD` 拿回并重建。
+### 帐本 一之二百六十四之十六：开阴影那一趟照 264 之十五的登记判——阴影开之下 `_1st_ShadeColor` 0.75→0.85 仍然变远（6/6），「0.75 在补偿偏亮受光」那个解释在阴影这个成分上死了
+
+**合成的对照**：「阴影开」＝`-ini:Game:[OpenKoikatsu.CharacterDisplay]:EnableShadows=True`（只在那一趟）＋12-04 的 key light 补丁（`keylight_shadow.patch`，临时树）。它不对应读卡器任何产品画面。产品预设没动：拍后 `git diff --quiet -- Config/DefaultGame.ini` 结束码 0，hash `CB93319E…EEDB6` 与拍前相同。
+
+**活性**（每一趟各一行，读卡器 log 按时间对到每一趟的 `reader pid`）
+- 8 趟依序是 `display_shadows=0,0,1,1,0,0,1,1`，都是 `strength=0.800 capture=1 targets=2`，和臂的排法一一对上；两次补拍也各一行，值正确。
+- 开拍前在 c01 读回画面上那份脸 MID（`MID_M_KKUTS_Flat_0`）：`KKShadowDepth` 已绑、`__OK_ShadowStrength=0.8`、`_ambientshadowG.a=0.218`、`_1st_ShadeColor` 线性 0.692（＝sRGB 0.85）。
+- ⇒ 阴影这条路的两道闸都到得了脸，单键臂也有套上。
+
+**作废与补拍**（都用同一个建置）
+- `SH_Off1b` 的 c12：相机 `stale revision`，EXIT=1，补拍。这是第三次，三次都在一批的**最后一张**。
+- `SH_On1a` 的 c01：EXIT=0、守门没响，但取景整个错了（停在躯干、头切掉；hp 17.8 对同格另一次 12.7）。原图改名 `Card01.shot-head.badframe.png` 留着，补拍。
+  - 这一张是**第一张**，不是最后一张，形状和 stale 不同。
+  - 角落守门挡不住它：画面上没有介面，只是相机没到位。这是「守门只证明不含被守的那一样」的又一例。
+  - 只有这一格的底异常，补拍后回到 0.008，所以是被底抓出来的。
+
+**读数**（hp；括号里是那一格自己的底：控制用 off0／on0、关下用 off 两格、开下用 on 两格）
+
+| 卡 | 控制：阴影开 − 关 | 关下 `_1st` | 开下 `_1st` | 交互 |
+|---|---|---|---|---|
+| c01 | +1.628（0.009） | +0.167（0.009） | +0.107（0.008） | −0.061 |
+| c02 | +2.164（0.029） | +0.199（0.029） | +0.137（0.004） | −0.061 |
+| c04 | +1.633（0.045） | +0.159（0.000） | +0.098（0.045） | −0.061 |
+| c05 | +2.085（0.002） | +0.118（0.002） | +0.129（0.001） | +0.011 |
+| c10 | +2.013（0.000） | +0.083（0.016） | +0.046（0.000） | −0.037 |
+| c11 | +1.693（0.000） | +0.113（0.000） | +0.118（0.000） | +0.005 |
+| c12 | +3.359（0.022） | −0.005（0.008） | −0.012（0.022） | −0.007 |
+
+- `raw` 同方向：开下 `_1st` +0.022～+0.128，关下 +0.101～+0.254，控制 +6.2～+12.7。
+- 正控过了：开阴影在 7/7 张卡上都远超底 ⇒ 这把尺看得见开阴影。
+
+**判**（照登记）
+- 关下：只套 `_1st` 变远 6/6（c12 在底内）。264 之十四推出来的「免费那一刀」，现在是直接量到的。
+- **开下：只套 `_1st` 仍然变远 6/6**，没有一张变近；c12 在底内（卡片 ME 自己写，对照对得上）。
+  - ⇒ 「0.75 在补偿偏亮受光」那个解释，**在阴影这个成分上死了**。
+  - 它杀不掉的：光的其余成分（随相机转的 key light 方向、捏人 trilight 对 Skybox 1.5）。这一趟只换了阴影，这一句不往外推。
+- 交互只当旁证：c01 c02 c04 c10 是 −0.04～−0.06，c05 c11 在 ±0.01。开阴影让那个变远小了一点，但方向没反。
+- **另一件，分开报**：阴影开本身让脸整体离参考**更远**（hp +1.6～+3.4，raw +6～+13，7/7）。这属于 12-04 的瑕疵清单那一类（深度图品质、打死黑、眼白上的影），这一趟没逐张看原图，不归因。
+- 不写成「这一刀错」：忠实性那一半（参考 0.85、我们改前根本没在设它）不受这一趟影响。脸那一刀继续不落。
+
+**树与 DLL**：三个临时档 `git checkout HEAD` 拿回；`cargo build` 与两个 UE 目标在 HEAD 上重建。
+
+### 帐本 一之二百六十四之十七（登记，先于量）：喂同一组光——光的三个成分各自的状态，剩下的那一项（`_ambientshadowG`）做匹配臂，方向不预测（裁决：协调者 R4）
+
+**光的三个成分，在 head 视角（正面、pitch 0、正交）下的状态**
+- ① 主光方向／颜色／强度：**按构造已经匹配**（读码，拍时再读回）。
+  - 参考：`StudioScene/Light Chara/Directional Chara` 固定在场景里，forward `(0,-0.643,-0.766)`，白、强度 1（`Lights1204/Card01.lights.tsv`）。
+  - 读卡器：光是相机的子物件，`UpdateCameraKeyLight`（`KKPreviewActor.cpp:12223-12236`）取 `−Forward·cos40 + Up·sin40`。head 视角的相机 pitch 0、yaw 0（`kk_reader_shots.lua:424`），换成 Unity 正是 `(0,0.643,0.766)`。264 之十五读回的投影方向 UE `(0,0.766,0.643)` 和它一致。
+  - `_LightColor0` 取 `Scene.Light`，预设白（`KKRuntimeSharedMaterial.h:8`、`.cpp:370`）。
+  - ⇒ 「光随相机转」只在非正面视角才是分歧；head 这一格没有。
+- ③ 投影：264 之十五／十六已做（Soft 0.8、key light 补丁）。这一趟四臂都开着。
+- ② 环境光分两件：
+  - SH（`unity_SHA*`）：参考脸 `_GI_Intensity=0`（`FaceDMRefU1208/Card01.texinfo_face.tsv`）。我们这侧拍时读回；若也是 0，对 KKUTS 脸按构造不是成分，打包那一笔欠着也不挡这一格。
+  - **`_ambientshadowG`：没匹配，这一趟要补的就是它。**
+    - 参考 CharaStudio 是全局量（`SystemButtonCtrl.cs:1143`，KK CharaStudio）：rgb 取 `sceneInfo.ambientShadow`，预设 128 灰（`SceneInfo.cs:163`）；alpha 取 `1 − ambientShadowG`，而 `ambientShadowG = EtcData.shadowDepth`（`SceneInfo.cs:166`）。这个安装的 `UserData/config/system.xml` 是 `shadowDepth=0.2179487` ⇒ alpha 0.782。
+    - 我们是捏人公式（`KKRuntimeDisplayProfile.cpp:17-19`）：rgb `(0.019,0.027,0.039)`，alpha 0.218（264 之十五读回）。
+    - KKUTS 在 257-263 行读它，算 `1−(1−a)(1−rgb)` 那一支：我们约 0.23～0.25，参考约 0.83（rgb 取线性 0.216 时）。这里只写量级，不预测方向。
+    - 一件推的：rgb 用线性 0.2158645（Linear 空间下 `Shader.SetGlobalColor` 会把颜色转线性）。没读回参考那侧的值；若其实是 0.502，上式变 0.891，差 0.06。
+- 还有一件没匹配、也不在这一趟里：参考图带 AmplifyColor 调色（`shots.tsv` 写 `graded True`）。比对用哪一张，沿用 264 之十二起的同一套 r5 区域。
+
+**臂**（四臂都是阴影开＋key light 0.8；2×2，每格两次启动；7 张卡、head 视角；拍时有取景守门 1df1e7968）
+- 环境阴影：捏人（今天）／Studio（临时开关 `OK_ARM_AMBSHADOW=studio`：rgb 0.2158645，alpha＝session 的 `_ShadowDepth`，即 1−shadowDepth；只在阴影开时作用）。
+- 脸 `_1st_ShadeColor`：0.75／0.85（`OK_ARM_FACEGROUP=1st`）。
+
+**拍前读回**（c01，Studio 臂＋0.85，`ok.Mat show`）：脸 MID 的 `_ambientshadowG`＝`(0.2159×3, 0.782)`、`_GI_Intensity`、`_LightColor0`、`_WorldSpaceLightPos0`、`_1st_ShadeColor`。对不上就不拍。
+
+**要报的三个数**（照 R3）
+- 讯号：Studio 臂下的 `_1st` 效果。
+- 剩下那一项自己的扰动：环境阴影 Studio 对捏人（`_1st`=0.75）。
+- 交互。
+- 判法：
+  - 扰动／讯号 ≫1 ⇒ 写「按量级不可解读」。
+  - 若这一项匹配之后，在 head 这一格已经没有已知未匹配的光照成分（除了调色），Studio 臂下 `_1st` 的方向就是要收的那个方向。**不预测它。**
+- 这是合成的对照，不对应读卡器任何产品画面；产品预设不动（拍后 hash 验 `DefaultGame.ini`），临时档拍完拿回并重建。
+### 帐本 一之二百六十四之十八：喂同一组光照 264 之十七的登记判——光三个成分都匹配之后，`_1st_ShadeColor` 0.75→0.85 仍然变远 6/6；`_ambientshadowG` 本身是一个大的未匹配成分（匹配后脸靠近 hp −1.5～−2.9）
+
+**合成的对照**：四臂都是阴影开＋key light 0.8（同 264 之十六）；环境阴影两臂。不对应读卡器任何产品画面。产品预设没动：拍后 `git diff --quiet -- Config/DefaultGame.ini` 结束码 0，hash `CB93319E…EEDB6` 与 264 之十五拍前相同。
+
+**拍前读回**（c01，Studio 臂＋0.85，脸 MID `MID_M_KKUTS_Flat_0`，`ok.Mat show`）：全部对上登记。
+- `_ambientshadowG` = `0.215864×3, 0.782051`
+- `_GI_Intensity` = 0（参考脸也是 0 ⇒ SH 对 KKUTS 脸按构造不是成分，打包那一笔不挡这一格）
+- `_LightColor0` = 1,1,1
+- `_WorldSpaceLightPos0` = `0, 0.642788, 0.766045, 0`（＝参考 forward 取反）
+- `_1st_ShadeColor` 线性 0.692071（＝sRGB 0.85）
+- 同一臂的 Forge 眼、眼白、item 部件也读到同一个 `_ambientshadowG`：它在 Unity 里本来就是全局量，所以这一臂作用到全部部件，不只脸。
+
+**活性与失败**
+- 8 趟（加 1 次重跑）的 key light 行都是 `display_shadows=1 strength=0.800 capture=1 targets=2`；每趟的 `launch env` 和臂的排法一一对上。
+- 取景守门（1df1e7968）每张都印 `frame ok`，没有一张被拒。
+- 这一批没有出现 c12 的 `stale revision`。
+- `AM_M1b` 第一次：读卡器没起来（UI 通道 `127.0.0.1:48472` 拒绝连线，os error 10061），0 张、EXIT=1、游戏目录没被改；同一个建置整趟重跑，EXIT=0、7/7。
+
+**读数**（hp；括号里是那一格自己的底）
+
+| 卡 | 环境阴影 Studio − 捏人（`_1st`=0.75） | 捏人下 `_1st` | Studio 下 `_1st` | 交互 |
+|---|---|---|---|---|
+| c01 | −1.622（0.000） | +0.115（0.000） | +0.099（0.010） | −0.016 |
+| c02 | −2.030（0.000） | +0.137（0.001） | +0.129（0.027） | −0.009 |
+| c04 | −1.557（0.001） | +0.119（0.003） | +0.131（0.027） | +0.012 |
+| c05 | −1.890（0.002） | +0.124（0.007） | +0.092（0.010） | −0.032 |
+| c10 | −1.964（0.001） | +0.047（0.001） | +0.033（0.001） | −0.014 |
+| c11 | −1.514（0.005） | +0.123（0.001） | +0.100（0.005） | −0.022 |
+| c12 | −2.935（0.001） | +0.005（0.011） | −0.003（0.006） | −0.008 |
+
+- `raw` 同形：环境阴影 −4.8～−10.2；Studio 下 `_1st` +0.023～+0.164；交互 −0.011～+0.026。
+- 捏人臂这一趟对 264 之十六同组态（开阴影、0.75）：c01 hp 12.569 对 12.574，两趟可以并排。
+
+**三个数**（照 R3）
+- 讯号：Studio 下 `_1st` +0.033～+0.131（6 张）。
+- 环境阴影自己的扰动：−1.5～−2.9，是讯号的 12～59 倍。
+- 交互：−0.032～+0.012，最多改掉讯号的 26%（c05），符号逐卡不一。
+- 这一次比值 ≫1 的那个成分**已经被匹配**，它不是剩下的未匹配成分。它同时给了一个旁证：一个大到讯号 12～59 倍的成分，翻过来只把 `_1st` 的效果改掉 ≤26%、方向一张都没翻。264 之十六的阴影那一项也是 ≤45%、方向没翻。
+
+**判**（照登记）
+- head 这一格，光的三个成分（主光方向／颜色／强度、投影、环境）在这一臂下都对上了；SH 两侧 `_GI_Intensity` 都是 0、按构造不是成分；比对用的参考图是没调色的 `shot-head.png`（r5.lua 第 8／161 行），调色不在里面。
+- **在这个状态下，`_1st_ShadeColor` 0.75→0.85 仍然变远 6/6**，c12 对照在底内。
+- ⇒ 「0.75 在补偿光」这个解释，在 head 视角上，三个光的成分都排除了。
+- 还开着、不在这一趟里的：
+  - ① `ambientShadow` 的 rgb 我用线性 0.2159（推：Linear 空间下 `SetGlobalColor` 会转线性），没读回参考那侧的值。若其实是 0.502，257-263 行那一支从 0.829 变 0.891。
+  - ② 我们这侧的后处理（`OKApplyRuntimeDisplayProfile` 的 LUT、tone curve）对参考那侧的后处理，这一格没盘点。
+  - 两件都不是光。
+- 不写成「这一刀错」：忠实性那一半（参考 0.85、我们改前没在设它、读回对上）不受影响。脸那一刀照旧不落，交协调者裁。
+
+**另一件，分开报（不归因）**：在阴影开的组态里，把 `_ambientshadowG` 从捏人值换成 Studio 值，脸离参考近了 hp 1.5～2.9（7/7）。
+- 和 264 之十六「开阴影本身让脸更远 +1.6～+3.4」量级相当、方向相反：c01 Studio 臂 10.947，对 264 之十六阴影关 10.946。
+- 两件是同一个 alpha 在动：阴影关时我们强制 alpha=1；开时捏人公式是 0.218、Studio 是 0.782。
+- 这一列只记读数：读卡器用的是捏人模式（产品的选择），这一格是合成的。
+
+**树与 DLL**：四个临时档 `git checkout HEAD` 拿回；`cargo build` 与两个 UE 目标在 HEAD 上重建。
+
+### 帐本 一之二百六十四之十九（登记，先于量）：后处理（显示 LUT）× `_1st`，加上 `_ambientshadowG` rgb 的两个候选值（裁决：协调者 R4、R5）
+
+**R4 那一读做不到，改成量**
+- 我掃過的範圍是 `F:\Koikatsu\Koikatsu1\Koikatu\kk_decomp` 的 Assembly-CSharp／Managed／plugins（15194 个 `.cs`），这个范围里没有 UnityEngine 的 `Shader.cs`，`SetGlobalColor` 0 笔。
+- 而且 `SetGlobalColor` 在 C# 一侧是进原生层的 extern，转不转线性在原生层 ⇒ 读 decomp 答不了。
+- ⇒ 两个候选值各做一臂：线性 0.2158645 对 0.501961（128/255 不转换）。
+- 写法照 R4：**①③ 匹配、② 的 alpha 匹配，rgb 是两个候选之一**，直到这一趟量出它影不影响方向。
+
+**F 树的 LUT 开关**（读码）
+- 读卡器（非 `PreserveWorld`）那条路只有一张 LUT：`KKPreviewActor.cpp:13390-13401` 的 StudioPP，`KKSDefaultSaturationLUT16`。`OK_NO_LUT=1` 时它不设，走 else 印 `OK default KKS saturation LUT missing`（字面是「missing」，其实是开关关掉 ⇒ 当活性行用，照实记它的字面）。
+- `:13311-13312`（`PreserveWorld`，街区／一对一）那一支不看 `OK_NO_LUT`；读卡器不走那一支。
+- A2 那一笔（「一处总开关、两支都静」、「無」走 identity LUT）不在 F 树：`git log --all --grep LUT` 前 8 笔没有它；`OKGalleryLightingControls.cpp:41` 的「原作預設」是光的预设，不是 LUT。
+- ⇒ 这一趟用 F 树现有的 `OK_NO_LUT=1`，只关 StudioPP 那一张。
+
+**活性**
+- LUT：每一趟 log 里要有或没有那一行 warning（关 LUT 的趟要有、开的要没有）。另外看图左上角背景色：HANDOFF2:759 记过「无 LUT 背景约 (151,159,156)、有 LUT 约 (128,128,131)」。两件都要和臂对上，对不上那一趟作废。
+- rgb：拍前在 c01 上 `ok.Mat show` 读回 0.502 那一臂的脸 `_ambientshadowG`。
+- 光：同 264 之十八（key light 行、读回五个量）。
+- 取景守门照开。
+
+**臂**（全部阴影开＋key light 0.8＋环境阴影 Studio alpha 0.782；三个组态 × `_1st` 0.75／0.85，每格两次启动，共 12 趟；7 张卡、head 视角）
+- G1：LUT 开、rgb 0.2159（＝264 之十八的 Studio 臂，同一批重拍）。
+- G0：LUT 关、rgb 0.2159。
+- H0：LUT 关、rgb 0.502（临时开关 `OK_ARM_AMBRGB=0.502`）。
+
+**要报的数**（照 R3）
+- LUT：关 LUT 自己的扰动（G0−G1，`_1st`=0.75）、G0 下 `_1st` 的讯号、交互。
+- rgb：0.502 自己的扰动（H0−G0）、H0 下 `_1st` 的讯号、交互。
+
+**预先登记的两支**（照 R5，两边都可行动）
+- LUT 关掉（G0）之下 `_1st` 变近：那个不对称就是成因，脸那两刀（XML 与 `_DetailMask`）一起结；以后这条线每次画面比对都在 LUT 关掉的组态下做，这是方法上的改动，影响已经量过的每一格。
+- 不翻：所有可信的成分都匹配过了 ⇒ 真的冲突，由忠实性单独决定：落它，那一列写「方向未知」，并明写它让 7 张卡的脸阴影区变亮，「距离参考」从此不当这一格的结案条件。
+- rgb 两个候选下的方向一致 ⇒ rgb 那一件不影响方向；不一致 ⇒ 方向依赖一个没读到的值，写「未判」。
+- 混合（逐卡方向不一）⇒ 写「混合」，不判。
+- c12 对照在底内。
+- 合成的对照，不对应读卡器任何产品画面；产品预设不动（hash 验 `DefaultGame.ini`）；临时档拍完拿回并重建。
+### 帐本 一之二百六十四之二十：照 264 之十九的登记判——关掉显示 LUT，`_1st_ShadeColor` 0.75→0.85 仍然变远 6/6；`_ambientshadowG` rgb 的两个候选方向一致；走「不翻」那一支，脸那一刀落地（方向未知）
+
+**合成的对照**：12 趟全部是阴影开、key light 0.8、环境阴影 Studio（alpha 0.782），臂同 264 之十九。这组对照不对应读卡器的任何产品画面。产品预设没动：每批拍完都跑 `git diff --quiet -- Config/DefaultGame.ini`，结束码 0，hash `CB93319E…EEDB6` 不变。
+
+**拍前读回**（c01，H0 加 `_1st` 那一臂，脸 MID `ok.Mat show`）
+- `_ambientshadowG` = `0.501961×3, 0.782051`
+- log 有 `OK default KKS saturation LUT missing`
+- log 有 `key light shadow taken display_shadows=1 strength=0.800`
+
+**量测本身出的三个问题**（照实记，全部已重拍）
+1. **角落守门误判。** 关 LUT 时背景是 (154,162,158)，原守门要求每个通道 ≤155，于是 8 趟关 LUT 的干净图 7/7 都判成 ui-visible。我目视过被拒的图，没有介面。
+   - 修：`--bg-hi`，3b9a414bc，只在传参时放宽，默认仍是 155。
+   - 反面测试：在 155 下，关 LUT 的干净图判 UI；在 170 下它判 bare，167 张旧的有介面拒收图仍全判 UI，旧图里没有一张角落落在 156..170。
+2. **视窗尺寸在一趟中途变了。** LT_G1_1a 与 LT_G0_0a 的 c10..c12 拍成 1136x696，参考是 1600x1000。取景守门只比剪影顶端 y，放过了这几张，那几格的底跳到 20 hp，评估时才看出来。
+   - 修：守门加尺寸比对，3a7b7a3ea。
+   - 反面测试：1136x696 那张判 REJECT size，1600x1000 那张判 pass。
+   - 扫了最近 109 个目录、1138 张图，尺寸不对的只有这 6 张。264 之十六、十八的 SH_*／AM_* 没有这个问题，结论不受影响。
+3. **LT_G0_1a 第一次重拍整趟往下偏。** c01 dy=110（其他趟 −38），c02/c04/c05 被守门判 frame off，偏移逐张不同、每张在 3 次重拍里都相同。原因未查；整趟作废重拍，7/7 正常。
+   - 我当时先判「读卡器没换卡」，**错了**：关 LUT 后 c02 的紫色眼睛变灰、橘发变淡，看起来像 c01。拿关 LUT 而通过的 c02 对照后撤回。原因仍未判。
+   - c12 在 LT_G1_0a 与 LT_G0_0b 各出现一次 `stale revision`，单张重拍。
+
+**活性**（12 趟全部对上臂）
+- LUT warning：关 LUT 的趟（G0/H0）每趟 8 行（暖机 1 张＋7 张卡），开 LUT 的趟（G1）0 行。
+- 背景 (4,4)：开 LUT (133,134,137)，关 LUT (155,163,159)，12/12 与臂一致。
+- key light 行每趟都是 `display_shadows=1 strength=0.800`。
+- `launch env` 行与臂一致。
+- 取景守门全部 `frame ok`。
+
+**读数**（hp；底是同格两次启动之差，这一批全部 ≤0.017）
+
+| 卡 | 关 LUT 的扰动（G0−G1） | `_1st` 讯号 LUT 开 | `_1st` 讯号 LUT 关 | 交互 | rgb 0.502 的扰动（H0−G0） | `_1st` 讯号 rgb 0.502 | 交互 |
+|---|---|---|---|---|---|---|---|
+| c01 | −2.125 | +0.098 | +0.063 | −0.035 | +0.008 | +0.060 | −0.003 |
+| c02 | −2.631 | +0.109 | +0.083 | −0.026 | +0.010 | +0.075 | −0.008 |
+| c04 | −2.066 | +0.119 | +0.079 | −0.040 | −0.040 | +0.083 | +0.004 |
+| c05 | −2.056 | +0.101 | +0.057 | −0.043 | +0.024 | +0.046 | −0.011 |
+| c10 | −2.190 | +0.035 | +0.029 | −0.006 | +0.009 | +0.022 | −0.007 |
+| c11 | −1.896 | +0.096 | +0.063 | −0.033 | +0.037 | +0.037 | −0.026 |
+| c12 | −0.294 | −0.001 | +0.002 | +0.003 | −0.112 | +0.003 | +0.001 |
+
+- raw 同形：
+  - 关 LUT 的扰动 −10.6～−14.6。
+  - LUT 关下的 `_1st` 讯号 +0.046～+0.160（6 张），交互 +0.004～+0.040。
+  - rgb 0.502 的扰动 +0.03～+0.42，交互 ≤0.010。
+- hp 与 raw 的交互符号相反：hp 让讯号变小 6～43%，raw 让讯号变大。两把尺都没有翻方向。
+
+**三个数**（照 R3）
+- 显示 LUT：
+  - 关 LUT 本身的扰动是讯号的 19～63 倍，脸整体近参考约 2 hp。是支配项，但它是加性的。
+  - 交互最多改掉讯号的 43%（c05），方向一张都没翻。
+- rgb：0.502 对 0.2159 的扰动 −0.04～+0.04（c12 −0.11），交互 ≤0.026。小到可以不管。
+
+**判**（照登记）
+- **不翻**：LUT 关、rgb 两个候选下，`_1st_ShadeColor` 0.75→0.85 都让脸离参考变远 6/6，c12 对照在底内。
+- rgb 两个候选方向一致 ⇒ rgb 那一件不影响方向；R4 那一句可以写成「rgb 是两个候选之一，方向与它无关」。
+- 成分清单在 head 视角上已经封闭：
+  - 主光方向／颜色／强度匹配（264 之十七、十八）
+  - 投影（264 之十六）
+  - 环境阴影 alpha 匹配，rgb 两个候选都试过
+  - SH 按构造不是成分
+  - 显示 LUT 关掉（本帐）
+  - 参考图没调色
+- ⇒ 照 R5 第二支：真的冲突，由忠实性单独决定。**落它，方向未知。**
+- 这一刀让 7 张卡（KKUTS 脸）的脸阴影区变亮（`_1st_ShadeColor` 0.75→0.85）。「距离参考」从此不当这一格的结案条件。
+- 方法上，关 LUT 不改变以后的比对做法：它没有翻方向，只是加性地让脸整体近参考约 2 hp。那 2 hp 是我们这侧多一张调色 LUT 的读数，**另立一列**：「读卡器的 KKS 饱和度 LUT 在 KK 卡上让脸离参考 hp +1.9～+2.6（6/6）」，不归因、不在这一刀里修。
+
+**落刀**（39f06105b）
+- `accessories.rs` 的 `apply_me_body_xml_defaults` 拿掉 `!body` 那个提早返回，脸和身体一样套 XML 预设。log 改成 `role=head|body`。
+- `SESSION_CACHE_REVISION` 58 → 59。
+- 产品建置、没有临时开关：c01 脸 `_1st_ShadeColor` 冷读 0.692071（sRGB 0.85），换卡后暖读仍是 0.692071；改前要靠临时臂才读到这个值。
+- cargo test 654 passed／0 failed；`--no-default-features` check EXIT 0；UE 两个目标 Succeeded；ok_cards verify --sample 10：11 cards, 0 failed。
+
+**树与 DLL**：四个临时档已 `git checkout HEAD` 拿回；UE 两个目标在 39f06105b 的程式上建置（含这一刀）。
+
+**264 之二十 补（协调者 R3／R4 之后）：「KKS 饱和度 LUT」与「显示 LUT」是同一个成分，R4 那一趟已经在 G0 臂里**
+- 读码：读卡器那条路只有一张 LUT，`KKPreviewActor.cpp:13390-13401` StudioPP 的 `KKSDefaultSaturationLUT16`，`OK_NO_LUT=1` 关的就是它。我上面另立那一列的措辞把同一件写成两个名字，更正：**不是两个大成分，是一个。**
+- 所以「两个大成分都关的 2×2」＝本帐 G0 臂，不必重拍。用已有读数答 R4 的两支：脸整格的绝对距离（hp，`_1st`=0.75，LUT 开 → 关）
+  - c01 10.95→8.82；c02 12.51→9.88；c04 10.33→8.25；c05 11.36→9.30；c10 13.56→11.37；c11 10.06→8.16；c12 7.48→7.18
+  - LUT 只解释偏差的约 15～21%（c12 4%），关掉之后仍剩 7.2～11.4 hp ⇒ 照 R4 第二支算「**没掉下来**」：偏差那一列还有我方的成分没盘点。
+- 「我们这侧有什么、它们没有」重新逐项列（同一个 PostProcess 的 `ApplyStudioExposure`，`:12814-12839`，加上 viewport 设定 `:13360-13373`）：
+  - UE tonemapper：`ToneCurveAmount=0`、`ExpandGamut=0`，**tonemapper 本身仍在跑**（输出转换／白点），未量。
+  - 曝光手动 bias 0、min/max 1：意图上是中性，未量。
+  - TAA（`r.TemporalAA.Quality 2`）＋ `r.ScreenPercentage 200` 的 2×2 超采样：边缘会不同，参考那侧的 AA 没读。
+  - 动态模糊、暗角已关：不是成分。
+  - 参考那侧 KK CharaStudio 自己有没有后处理（色彩校正曲线、bloom）：**没盘点**。
+- 关 LUT 会搬动的东西（拍前问）：角落守门已用 `--bg-hi 170` 处理；身分检查（目视）会受颜色变淡影响 ⇒ 下一趟要比卡，拿同组态（关 LUT）的同一张卡比，不跨组态比。
+**264 之二十 补二（协调者 R3 ①②）：两侧背景不是同一个东西；参考那一侧的后处理栏按构造是空的；hp 按构造量不到全域偏移 ⇒ 7～11 hp 是脸这一格自己的**
+- ① 背景这把尺不成立：
+  - 参考：`KKCardShot.cs:775-794`，另开一台相机 `CopyFrom(Camera.main)`，清成 `Color.gray`，`shot-head.png` 的背景逐点 (128,128,128)。
+  - 我们：一块 unlit 背景网格（`KKPreviewActor.cpp:13438-13440`），输入刻意偏绿，线性 (0.31,0.347,0.331)，注解写「the game's neutral-gray background is also behind the color filter」，是为了过 LUT 之后成灰。
+  - ⇒ 两侧不是同一个东西，不能拿来比。
+- 但我们那块网格是一个**已知输入**的点（`MakeSolidMaterial` 是 `MSM_Unlit`，`:812-823`）：
+  - 线性 (0.31,0.347,0.331) 按 sRGB 换算应为 (151.1,159.1,155.7)。
+  - 关 LUT 量到 (155,163,159) ⇒ **我们的输出转换（tonemapper `ToneCurveAmount=0`＋手动曝光）在中灰处全域偏亮约 +3～4 阶**。
+  - 开 LUT 量到 (133,134,137)。
+- **hp 是 tile 高通**：`r5.lua:74-89` 两侧各减自己 tile 的平均再比 ⇒ 全域或缓变的亮度偏移按构造被拿掉。
+  - ⇒ 一个全域输出转换（tonemapper）按构造产生不了 7～11 hp，**降级**。
+  - 它对 raw 有份：关 LUT 后 raw 仍是 16～30（开 LUT 时 27～41，LUT 占 raw 的 27～40%）。
+- ② 参考那一侧的后处理清单：
+  - `KKCardShot.cs:777` 的 `CopyFrom` 不复制元件，所以 `shot-*.png` 没有 AmplifyColorEffect、没有 bloom、没有任何 OnRenderImage。
+  - Studio 的显示调色（`shots.tsv`：`graded True AmplifyColorEffect`、`colorSpace Linear`）只在 `.graded.png`；那张的背景是 (100,80,94)。
+  - ⇒ 参考那一侧的后处理栏**按构造是空的**，偏差不在那一侧。
+- 连带一件要照实记：264 之十六、十八用的是「LUT 开的读卡器 对 没调色的参考」，**LUT 是一个只在我们这侧的未匹配成分**。
+  - 那两帐的**方向**读数不受影响：同组态内的 2×2，而本帐已量到关 LUT 方向不翻。
+  - 那两帐的**绝对距离**含 LUT。
+  - 公平的配对是「关 LUT 对 `shot-*.png`」（本帐 G0），或「开 LUT 对 `.graded.png`」；后者不成立，因为我们的 LUT（KKS BetterColorPicker 的逆滤镜）不是 KK Studio 的 AmplifyColor。
+- ⇒ hp 偏差 7.2～11.4 是**脸这一格自己的**（tile 内的结构：受光与明暗交界、材质、轮廓线、边缘），不是全域色彩管理。
+  - 我们这侧在 tile 内有结构、对方没有的候选：TAA（`r.TemporalAA.Quality 2`）＋ `r.ScreenPercentage 200` 的边缘与轮廓线粗细，未量。
+  - 参考那侧的 AA：相机 `CopyFrom` 主相机的设定、RT `new RenderTexture(W,H,24)` 没设 antiAliasing ⇒ 推：无 MSAA，**未读回**。
+### 帐本 一之二百六十四之二十一（登记，先于量）：脸的 hp 偏差按「边缘 tile ／ 内部 tile」拆开（协调者 R6，不建置、不重拍）
+
+**材料**：G0（关 LUT、阴影开、Studio 环境阴影、`_1st`=0.75）两次启动 `LT_G0_0a`／`LT_G0_0b`，对 `KKShotCoord12` 的 `shot-head.png`（没调色）；7 张卡 c01 c02 c04 c05 c10 c11 c12。照 R5 的方法改动，用关 LUT 的组态。
+
+**hp 的算法不动**：照抄 `r5.lua` 的 `refdist`。24 px tile，两侧各减自己 tile（只算两侧都是前景的像素）的平均再比；位移每卡一次，和 r5 一样在 `R5_Before1` 对参考对齐。
+
+**分类**（按 tile，用整块 24×24 的遮罩判，不看 hp）
+- 边缘 tile：tile 内只要有一个像素「我方前景」与「参考前景（位移后）」不同，或任一侧在这块里同时有前景与背景 ⇒ 剪影边界经过这一块。
+- 内部 tile：tile 内每一个像素两侧都是前景。
+- 只有两侧都没有前景的 tile 不计。
+
+**报的数**（每卡、每次启动）
+- 分母：边缘 tile 数／内部 tile 数，以及各自的像素数。
+- 各类：每像素 hp（类内平均）、对整格 hp 总和的占比，以及「hp 占比 ÷ 像素占比」。比值 >1 表示这一类每个像素比整格平均更偏，不是因为它像素多。
+- 底：a 与 b 两次启动之差。
+
+**控制**
+- 对帐（正控）：边缘＋内部按像素加权必须重现整格 hp，并等于 `lut_regions.tsv` 里 `G0_0a`／`G0_0b` 的值（c01 8.823…），到 0.001 以内。对不上 ⇒ 这支脚本和 r5 不是同一把尺，作废。
+- 负控（遮一个不存在的东西）：从选区拿掉左上角 100×100（两侧都是背景）。整格 hp 必须逐位不变，否则选区接线错。
+
+**两支**（照 R6）
+- 边缘占大头，以比值判：边缘的「hp 占比 ÷ 像素占比」明显 >1（≥1.5），内部 <1 ⇒ 指向 AA／轮廓线（TAA＋200% 超采样对参考无 MSAA）。下一件：去参考那侧把相机／RT 的 AA 读回来，不从宣告推。
+- 内部占大头：内部的比值 ≥1，或边缘比值 <1.5 ⇒ 指向受光、明暗交界与材质。AA 那一读不做。
+- 逐卡不一 ⇒ 写「混合」，不判。
+
+**已知限制**：轮廓线、睫毛、眉毛这类「脸内部的线」落在内部 tile。这一刀只分得开剪影边缘，分不开脸内的线。若落在第二支，线那一层要另外拆，不在这一刀。
+**264 之二十一 结果**（照登记判；数据 `Saved/Tests/XmlFace1208/edgesplit.tsv`，负控 `edgesplit_neg.txt`，脚本是 scratch 的 `edgesplit.lua`，hp 算法照抄 `r5.lua`）
+- 对帐正控过：整格 hp 两次启动都重现 `lut_regions.tsv`（c01 8.823/8.822、c02 9.879/9.882、c04 8.253/8.270、c05 9.301/9.301、c10 11.375/11.371、c11 8.164/8.163、c12 7.189/7.184）；边缘＋内部加权 7/7 `ok`。
+- 负控过：拿掉左上角 100×100 之后，7 张的像素数与 hp 逐位不变。
+
+| 卡 | 边缘 tile／像素 | 内部 tile／像素 | 边缘每像素 hp | 内部每像素 hp | 边缘÷内部 | 边缘占比÷像素占比 | 内部比值 | 边缘占 hp 总和 |
+|---|---|---|---|---|---|---|---|---|
+| c01 | 267／91853 | 374／215040 | 14.29 | 6.49 | 2.20 | 1.620 | 0.735 | 48% |
+| c02 | 183／72208 | 321／171712 | 18.28 | 6.35 | 2.88 | 1.851 | 0.642 | 55% |
+| c04 | 243／81694 | 399／226752 | 12.36 | 6.77 | 1.83 | **1.498／1.503** | 0.82 | 40% |
+| c05 | 238／83854 | 368／211392 | 15.54 | 6.83 | 2.28 | 1.671 | 0.734 | 48% |
+| c10 | 206／66468 | 430／244416 | 17.74 | 9.64 | 1.84 | 1.559 | 0.848 | 33% |
+| c11 | 226／97020 | 391／222144 | 13.95 | 5.64 | 2.47 | 1.708 | 0.691 | 52% |
+| c12 | 253／88982 | 385／220992 | 17.84 | 2.90 | 6.15 | 2.481 | 0.404 | 71% |
+
+（两次启动之差：比值 ≤0.005，c04 那一格正好跨在 1.5 上。）
+
+**判**（照登记）
+- 6/7（c01 c02 c05 c10 c11 c12）边缘比值 ≥1.5、内部 <1 ⇒ 第一支：每个像素上，剪影边缘那一带比内部偏得多（1.8～2.9 倍，c12 6.2 倍）。
+- c04 的边缘比值两次启动是 1.498／1.503，跨在登记的门槛上、差距小于自己的底 ⇒ **c04 不判**。不改门槛；照登记的「逐卡不一」那一句，整体结论只能写成 6/7。
+- 要和它并排的另一个数：**按总量，内部仍然占 hp 总和的 29～67%**（边缘 33～71%）。
+  - ⇒ 「边缘每个像素更偏」成立，「偏差主要在边缘」只在 c02、c11、c12 成立。
+  - c10 内部占 67%，内部每像素 9.64 是 7 张里最高的。
+  - ⇒ 两件都要：边缘（AA／剪影）与内部（受光、材质、脸内的线）各有份，不是二选一。
+- 「边缘 tile」不只是 AA：剪影位置本身的几何差（发尾、头形），以及对齐后剩下的 1～2 px 位移，也落在这一带。这一刀分不开 AA 与几何。
+- 下一件（第一支）：去参考那侧把相机／RT 的 AA 读回来（不从宣告推）。并给这条线一个能分开 AA 与几何的量：在边缘 tile 里只取「两侧遮罩一致」的像素，与「只在一侧是前景」的像素分开报（几何差会集中在后者）。
+### 帐本 一之二百六十四之二十二（登记，先于量）：边缘 tile 再拆（协调者 R3 的 ②），加上 ±1 px 位移扫描
+
+**先更正 ② 的问法**（读码）：hp 只算「两侧都是前景」的像素（`r5.lua:82` 的 `mo[i]==1 and mr[j]==1`）⇒ 「只在一侧是前景」的像素**按构造不进 hp**，照字面拆那一群会得到 0。改成两件：
+- (a) **过渡带对带外**：边缘 tile 里的 hp 像素，按「离任一侧剪影边界 ≤2 px」（过渡带：AA 与对位残余会落在这里）对「>2 px」（带外）拆，各报像素数、每像素 hp、占整格 hp 总和的比例。
+- (b) **单侧像素数**（几何差＋对位残余的面积，不进 hp）：报它的数量，并除以我方剪影边界像素数 P ⇒ 平均「缝宽」（px）。
+
+**±1 px 扫描**（协调者 R3）：把钉住的位移 (dx,dy) 换成 (dx±1,dy) 与 (dx,dy±1)，四个邻点各重算 (a)(b)。tile 分类每个位移各自重算。
+
+**预期**（写在量之前）
+- 单侧像素数：r5 的 `align` 挑的是 IoU 最大的位移 ⇒ 0 处应是极小、±1 处增加。若「缝」主要是对位残余（≈1 px 量级），平均缝宽约 1～2 px，±1 的增量与 0 处本身同一个量级；若主要是几何差，0 处的缝宽 ≫2 px，±1 的增量相对很小（<20%）。
+- 过渡带每像素 hp：若是对位残余在驱动，±1 会明显改变它（≥10%，且某些方向可能反而变小 ⇒ IoU 最优不等于 hp 最优）；若是 AA／几何，±1 只造成小变化（<10%）。
+- 带外与内部：±1 几乎不动（tile 平均把它们吃掉）。
+- c12 是对照：它的边缘比值最大（2.48），先预期它的过渡带份额最大。
+- 判准门槛（10%、20%、2 px）都是登记的，量完不改；落在门槛上的卡照上一帐写「不判」。
+
+**控制**
+- 对帐：位移 0 那一格的整格 hp 必须重现 264 之二十一（c01 8.823…），带内＋带外＋内部加回去等于整格。
+- 负控：沿用拿掉空 100×100 那一个，逐位不变。
+**264 之二十二 结果**（数据 `Saved/Tests/XmlFace1208/edgeband_a.tsv`（含 ±1 扫描）、`edgeband_b.tsv`、`edgeband_neg.tsv`、`alignchk.txt`；脚本 scratch `edgeband.lua`，hp 照抄 r5）
+- 控制：
+  - 位移 0 的整格 hp 7/7 重现 264 之二十一。
+  - 带内＋带外＋内部加回去 35/35 `ok`。
+  - 负控逐位不变。
+  - a、b 两次启动：过渡带每像素 hp 差 ≤0.11，单侧像素数差 ≤0.3%。
+
+**(a) 过渡带对带外**（位移 0，hp 每像素／占整格总和）
+
+| 卡 | 过渡带 | 带外（边缘 tile 其余） | 内部 |
+|---|---|---|---|
+| c01 | 26.1／24% | 9.8／24% | 6.5／52% |
+| c02 | 34.8／28% | 12.3／27% | 6.3／45% |
+| c04 | 23.7／20% | 8.2／19% | 6.8／60% |
+| c05 | 28.4／24% | 10.8／24% | 6.8／53% |
+| c10 | 34.7／19% | 11.0／15% | 9.6／67% |
+| c11 | 25.9／22% | 10.5／30% | 5.6／48% |
+| c12 | 35.8／35% | 12.1／37% | 2.9／29% |
+
+- ⇒ 每像素最偏的是过渡带（内部的 4～5 倍），但它**只占整格 18～35%**。264 之二十一的「边缘」份额有一半是带外（离剪影 >2 px 的发丝、脸颊外缘）。
+
+**(b) 单侧像素与缝宽**（单侧像素数 ÷ 我方剪影边界像素数）
+- c01 3.54 px，±1 只增加 +4～+9%（<20%）⇒ 照登记：**几何差**（c01 的发型轮廓两侧不一样）。
+- 其余 6 张 0.94～1.65 px（对位量级）。±1 增加 +3～+72%，也有变小的方向（c02 y−1 −13%、c10 y−1 −6%、c12 y−1 −6%）⇒ 缝在对位残余的量级，不是几何差。
+
+**±1 px 扫描**
+- 登记的判准「±1 让过渡带每像素 hp 变 ≥10% ⇒ 对位残余在驱动」**分不开东西**：7/7 都至少有一个方向 ≥10%，包括钉住位移正好是极小值的 c01、c02、c04（四个方向都变大）。
+  - ⇒ 我登记的「AA／几何 <10%」那一支设错了：任何锐利边缘对 1 px 都会变 ≥10%。照实记，这一条不拿来判。
+- 分得开的是另一个读数：**有没有一个方向让 hp 变小**（钉住的位移不是 hp 的极小）。
+  - c05 y+1：整格 9.301→7.797（**−16%**），过渡带 −29%，内部也 −11%。
+  - c10 y−1：11.375→10.335（**−9%**），过渡带 −20%，内部 −6%。
+  - c12 y−1：7.189→6.923（−4%）。
+  - c02 y−1：9.879→9.791（−1%）。
+  - c11 y+1：过渡带 −7%，但整格变大。
+  - c01、c04：没有变小的方向。
+- 对位本身（`alignchk.txt`）：钉住的位移是在 `R5_Before1` 上按剪影 IoU 对的，在这批图上重对，只有 c02（−60→−61）与 c10（−13→−15）差 1～2 px；c05 的 IoU 极小仍在 dy=3，而 hp 极小在 dy=4。
+  - ⇒ **剪影最对齐的位置与脸内特征最对齐的位置差约 1 px（纵向）**。这是几何（五官相对剪影的位置）还是渲染的半像素差，这一刀分不开。
+- 内部也跟着动（c05 −11%）⇒ 登记的「带外与内部 ±1 几乎不动」**不成立**：内部的 hp 也含 1 px 的五官错位。
+
+**判**
+- 过渡带（AA 与对位残余住的地方）占整格 18～35%，不是大头。照协调者 R4 的排序，①（参考那侧的 AA 读回）的收益低：它最多回答 1/5～1/3。
+- hp 偏差这一列本身带着一个量测侧的不确定度：**钉住的位移离 hp 极小差 1 px，在 c05 上值 16%、c10 上 9%**。这一列引用 hp 绝对值时要带这一句。
+- 不改成「按 hp 极小去对位」：那是用被测的量当对位的键，会按构造把偏差压低（R1 那一条的镜像）。若要换对位的键，要用一个不是 hp 的、属于脸内的特征（例如眼睛的遮罩中心），另立一帐。
+- c01 是唯一一张缝宽 >2 px 的：它的边缘那一份有几何差（发型轮廓）在里面。
+### 帐本 一之二百六十四之二十三（登记，先于量）：换对位的键——眼睛（脸内、不是 hp）；重报 264-21／22 的三类份额，两组并列
+
+**键**（每张图自己算，不比两侧的像素值）
+- 剪影顶端 `top`：第一个前景行。
+- 中心列 `cx`：top..top+300 前景的平均 x。
+- 窗口：x ∈ cx±150，y ∈ [top+200, top+280)。
+- 窗口里前景且 luma<50 的像素，取形心 (ex, ey)。
+- 新位移 = (round(ex_ref − ex_ours), round(ey_ref − ey_ours))。
+- 窗口是看过「暗像素的行分布」才定的（`eyeprof`，只看暗像素在哪一行，没算 hp）：
+  - 6 张的眼睛落在 top+200～280（计数 200～1100）；top+120 那一群是眉毛或瀏海，排除。
+  - 参考那侧 top+320～440 有一串弱的暗像素（鼻／嘴线），我方没有，不在窗口里。
+  - **c12 黑发，整个窗口都是暗像素 ⇒ 这把键对 c12 不适用**，c12 不报新位移（写「键不适用」），只留旧位移的数。
+- 它是 luma 的阈值，但只用在各自一侧去找位置，不是两侧 luma 的距离 ⇒ 不是拿 hp 当键。
+
+**正控**（协调者 R3-2）：c01、c04 两种位移本来就一致（钉住的位移正好是 hp 的极小，264 之二十二）⇒ 新键在这两张必须重现钉住的 dy（差 0 px）。差 ≥1 ⇒ 这把键自己有偏，整帐作废，不拿去重报。
+
+**重报**（照协调者 R3-3）：旧的钉住位移留在帐上；同一批 `LT_G0_0a`／`b`，三类（过渡带／带外／内部）的每像素 hp 与份额，旧位移与新位移两组并列。
+
+**两支**（照 R3-4）
+- 内部那一份掉下来（新位移下内部每像素 hp 比旧位移下低 ≥5%，大于 a/b 两次启动的底）⇒ 先前的内部份额有一部分是对位给的。
+- 没掉（<5%，或新键与旧位移相同）⇒ 内部是真的，受光与材质那一族正式开工。
+- 新键与旧位移相同的卡，按构造两组读数相同，不计入「掉／没掉」的票，另列。
+
+**单列**：c01 的缝宽 3.54 px（几何差，发型轮廓）照 264 之二十二自己一列，不随这一帐变动。
+**264 之二十三 结果：正控没过 ⇒ 照登记整帐作废，不拿去重报**（数据 `Saved/Tests/XmlFace1208/eyekey_LT_G0_0a.txt`、`_0b.txt`、`edgeband_eye_*.tsv`）
+- 正控：c01、c04 的新键须重现钉住的 dy（差 0 px）。量到：
+  - c01：eye (−1,45) 对钉住 (0,37)，**差 8 px**
+  - c04：eye (−3,−11) 对钉住 (0,−14)，**差 3 px（x 也差 3）**
+  - ⇒ 这把键自己有偏。两次启动给出逐位相同的位移，所以偏差不是噪声，是键本身的。
+- 旁证（只记，不拿来判）：换成眼睛位移之后，缝宽从 0.94～3.54 px 涨到 2.7～7.9 px，整格 hp 6/6 变大（c01 8.82→12.74）。眼睛位移把剪影拉开了，和「键有偏」相容。
+- 为什么偏（推，未量）：窗口各自锚在自己的剪影顶端 `top`。两侧眼睛在窗口里的行分布不同（`eyeprof`：参考的暗像素集中在 top+240 那一档，我方分在 top+200～240），窗口边界切到眼睛的不同部分 ⇒ 形心被截断偏移。另外两侧眼睛的暗部内容（眼线粗细、睫毛、虹膜暗部）本来就不同，形心就不是同一个解剖点。
+  - ⇒ 一个「暗像素形心」把**眼睛画得不一样**（那正是被测的差别之一）读成了位置差：用一个含被测差异的特征当键，键会吸收那个差异。
+- c12：照登记不适用（黑发），不报。
+- **264 之二十二的结论不变**：钉住的位移离 hp 极小差 1 px（c05 16%、c10 9%）那一句仍是 hp 这一列的不确定度；内部那一份（29～67%）仍带着 1 px 的污染，仍不可以归因给受光或材质。
+- 下一把键要满足：在两侧是「同一个点」、而且不受「画得不一样」影响。候选（未做）：
+  - 两只眼睛之间的距离中点，用两侧各自的左右眼分开取形心、再取中点，对截断与粗细都对称；
+  - 用两侧都有的硬几何（例如脖子与肩线的剪影转折）。
+  - 两者都要先过同一个 c01/c04 正控才能用。
+### 帐本 一之二百六十四之二十四：hp 的对位误差棒落成数字（协调者 R3）＋钉住的位移从哪里来（R5，读码）
+
+**误差棒**（`Saved/Tests/XmlFace1208/errorbar.tsv`，来自 264 之二十二 `LT_G0_0a` 的 ±1 px 扫描）
+- 值 ＝ 钉住位移的读数，**不是**邻域极小。
+- 括号 ＝ 四个邻点（x±1、y±1）相对于值的最小与最大偏移。
+
+| 卡 | 整格 | 过渡带 | 带外 | 内部 |
+|---|---|---|---|---|
+| c01 | 8.82 [+0.51, +1.26] | 26.07 [+4.50, +6.30] | 9.81 [+0.49, +1.83] | 6.49 [+0.03, +0.53] |
+| c02 | 9.88 [−0.09, +1.08] | 34.81 [+1.57, +4.23] | 12.34 [−0.28, +1.81] | 6.35 [−0.33, +0.57] |
+| c04 | 8.25 [+0.10, +1.06] | 23.74 [+0.81, +6.81] | 8.24 [+0.16, +2.51] | 6.77 [+0.01, +0.43] |
+| c05 | 9.30 [−1.50, +0.81] | 28.44 [−8.14, +2.64] | 10.76 [−1.62, +1.30] | 6.83 [−0.73, +0.46] |
+| c10 | 11.38 [−1.04, +0.61] | 34.67 [−6.77, +2.60] | 11.01 [−1.34, +1.28] | 9.64 [−0.56, +0.52] |
+| c11 | 8.16 [+0.11, +1.15] | 25.87 [−1.82, +6.59] | 10.51 [−0.33, +1.33] | 5.64 [+0.33, +0.63] |
+| c12 | 7.19 [−0.27, +2.03] | 35.80 [−2.45, +9.76] | 12.11 [−0.08, +3.69] | 2.90 [−0.05, +0.78] |
+
+- 内部的误差棒：向下最多 −11%（c05），向上最多 +27%（c12）；7 张里 5 张向下 ≤0.33。
+- 照协调者 R3：以后这一族每一个 hp 数字旁边都要印这一栏。
+
+**钉住的位移从哪里来**（R5，读码）
+- `r5.lua` 的 `align`（`:66-73`）：两侧遮罩的行／列分布各求最佳平移（`best_shift`），再在 ±3 px 里找剪影 IoU 最大。在 regions 模式里每卡只对一次，是 `R5_Before1` 对参考（`:161-163`）。
+- ⇒ **影像对位（剪影）**，是登记的第二支。
+- 读卡器那一侧的拍照本身另有一层座标映射（`kk_reader_shots` 把参考的视角中心换算后钉住镜头），但映射之后两侧剪影仍差几十 px（钉住的 dy：c01 37、c02 −60、c04 −14），由 r5 的剪影对位补上。⇒ 座标映射本身不是 1 px 精度的。
+- ⇒ 照协调者 R5：「停止找键」维持在**务实**，不升级成结构性。「乾净的键只能来自两侧共有的输入」要另外想，例如把一个已知的 3D 点（头骨或两眼骨骼的世界座标）投影到两侧图上比对。那需要参考那侧读回骨骼并投影，要跑一次 KK，未做。
+
+**R4 的用途分开**：方向测试两臂钉同一个位移 ⇒ 这个误差棒大半是共模，可以带着它开受光与材质那一族。偏差的归属不可以结在误差棒以下；一个候选在某张卡上的效果落在误差棒以下，写「未判」。
+### 帐本 一之二百六十四之二十五（登记，先于量）：脸的贴图两侧并列（协调者 R4 四个条件）＋ `_OUTLINE_ON` 那一读（R5）
+
+**槽与取样行**（条件 1）：KKUTS 的像素程式（`KKUTSProgram.inl`，已安装 DXBC SHA256 a22134dd…）26 个槽都有取样行，`TextureN.Sample` 各 1 行（`_DetailMask`=Texture19 有 3 行：203／219／321）。槽号与名字的对照取自 `KKUTSBindings.inl:146-172` 的第二栏。⇒ 26 个槽都指得回一行；「有取样行」≠「这条路径会走到」（分支闸门），表上另记。
+
+**两侧各取什么、经过什么转换**（条件 2）
+- 参考：`KKCardShot.cs:500-520`，`Graphics.Blit(t, sRGB RT)` 再回读。存的是 **sRGB-encode（取样器读到的值）** ⇒ 取样值 = `srgb_decode(stored)`。
+  - 只 dump 了 `_MainTex`、`_NormalMap` 的像素；`_DetailMask` 只有元资料（RenderTexture 1024²、`rt_sRGB=True`）；其余 23 个槽**参考未读**。
+- 我方：同一个 `session_open` 路径（读卡器用的那一支），在 ABI 交付处取 `png`、`normal_map`、每个 `shader_textures` 与 `runtime_textures` 的旗标。临时 ignored 测试，不进主树。
+  - 取样值 = `srgb ? srgb_decode(stored) : stored`。旗标来源逐列写：有 runtime 纪录就用纪录；没有就写呼叫点预设（AGENTS 记过 `:306` body `_NormalMap` 传 `Linear=true`、`:302` 泛用回圈 `SRGB=true`），并标「预设，未读回 UE」。
+  - **到 ABI 为止**：UE 之后的处理（法线翻转、重取样）不在这一趟。
+- 比的是两侧的「取样值」（mip 0）。参考那侧经过一次 8 bit 的 sRGB encode，暗端有量化误差，另报。
+- 两侧转换不同、或版面不同（例如法线 AG 对 RGB）的列：**不宣告逐位相同或不同**，只比统计与结构（逐通道均值、分布、换回法线向量后的 xy）。
+
+**样本**（条件 3）：按内容杂凑去重，报「几份独立样本」（参考那侧用 `pixfnv`、我方用 png fnv），不报卡数。7 张：c01 c02 c04 c05 c10 c11 c12。
+
+**三态**（条件 4）：每个槽一列：我方有／参考有／两侧都有／参考未读。缺席不折进相同。
+
+**判**（先写）
+- 某个两侧都有的槽，在独立样本上一致地偏（取样值的逐通道均值差超过量化误差的 3 倍，方向在 ≥80% 的独立样本上相同）⇒ 内部偏差的第一候选，下一步做差分臂（把参考的贴图换进来、钉同一位移、带 264-24 的误差棒判）。
+- 两侧都有的槽全部落在量化误差内 ⇒ 这两个槽结掉；剩下的是「参考未读」的 23 个槽、著色程式与几何法线，以及 `_OUTLINE_ON`。
+
+**`_OUTLINE_ON`**（纯读）：参考那侧开着吗（`texinfo_face.tsv` 的 keywords 行）／我方脸的配方有没有描边 pass／那个 pass 画在剪影内还是只在边缘（读程式）。
+**264 之二十五 结果**（数据 `Saved/Tests/FaceTex1208/c<NN>/`（我方 ABI 交付的位元）、`facetexcmp.tsv`；读回 `Saved/Logs/CardReader/20261208-161608-7fdf26ce.log`；临时测试 `face_texture_abi_dump` 已 `git checkout HEAD` 拿回）
+
+**三态**（26 槽）
+- 两侧都有像素：`_MainTex`、`_NormalMap`。
+- 我方有、参考只有元资料：`_DetailMask`。我方 srgb=0（读回），参考 RenderTexture `rt_sRGB=True`。表示法不同，按条件 2 不宣告相同或不同，另立一列。
+- 我方有、参考未读：`_RampG`、`_Texture2`、`_Texture3`、`_liquidmask`、`_overtex2`、`_NormalMask`，c10 另有 `_MatCap_Sampler`。
+- 其余：两侧都没读到。
+
+**`_NormalMap`：一份独立样本（6 张卡同一个杂凑），一个确定的输入错误**
+- 我方交付的位元与参考 dump 的位元**逐位相同**（`a24c3690da9758ba`，c01 c02 c04 c05 c10 c11；c12 两侧都没有）。
+- 参考的 dump ＝ sRGB-encode(取样值) ⇒ 参考取样器读到 G=B=0.4914（平坦）。
+- 我方 UE **读回** `cf_O_face property=_NormalMap srgb=0 bytes=85412`（`OK_MATERIAL_BINDING_AUDIT`；没有 runtime 纪录，落到 `KKRuntimeMaterial.cpp:325` 的 `Add(…,true)` ⇒ `:287` 的 `SRGB=!Linear`）⇒ 我方取样值 G=B=0.7295。
+- KKUTS 解法线用 `.wy`（`KKUTSProgram.inl:106-107`，y＝G×2−1）⇒ 参考 y≈−0.017，我方 **y≈+0.459**：整张脸的切线空间法线往一个方向倾约 0.46。
+- 参考脸的 `_Is_NormalMapToBase／HighColor／RimLight` 都是 1、`_BumpScale`=1 ⇒ 这个法线进底色、高光与边缘光。
+- ⇒ 我们存的是 encode 过的位元，却按线性取样。和 AGENTS 记过的 matcap 落点「多做一次 encode」同形；它是一个**忠实性错误**，不依赖画面距离就成立。
+- 修法要成对：拿掉 encode，或旗标改 srgb=1，两者择一，并断言「送到著色器的值」。**未改，交协调者裁。**
+- 它是内部偏差的强候选，因为法线倾斜改的是 tile 内的明暗结构。但量级还没量：下一步是差分臂（只改这一槽、钉同一位移、带 264-24 的误差棒）。
+
+**`_MainTex`：6 份独立样本，一致偏亮偏淡**（取样值，我方减参考，RGBA 均值）
+- c01 (−0.000, +0.086, +0.092)；c02 (−0.000, +0.087, +0.080)；c04 (−0.000, +0.074, +0.072)；c05 (+0.033, +0.080, +0.090)；c10 (+0.000, +0.049, +0.055)；c11 (+0.047, +0.040, +0.038)；c12 (+0.000, +0.058, +0.068)。
+- G、B 7/7 为正（+0.04～+0.09），远大于 8 bit 量化（暗端 <0.005）；R 5/7 逐位相同到 4 位。⇒ 我方的脸底色在 G、B 偏高：肤色较淡、较不红。
+- 方法正控：两侧 R 与 A 逐值相同（c01、c02 的 R 0.9612／0.9612），说明两侧的转换（解码）一致。
+- 尺寸：c04 c05 c10 c11 c12 参考是 2048²、我方 1024²，另立一列（逐像素差只对同尺寸的 c01、c02 算：mean|ΔG| 0.089／0.090，mean|ΔB| 0.104／0.083）。
+- 它也是内部偏差的候选，但均匀的偏移大部分会被 hp 的 tile 平均拿掉，主要进 raw。⇒ 它更像 raw 那一列（16～30）的成分；对 hp 的贡献要看偏移在 tile 内是否均匀，未量。
+- 成因未查（肤色合成、妆容层、`_Texture2`／`_overtex2` 的叠法）。
+
+**`_OUTLINE_ON`**（纯读）
+- 参考：keywords 有 `_OUTLINE_ON`。
+- 我方：KKUTS 脸（shader_kind 5）不看 keyword、一律画描边 pass（`KKRuntimeMaterial.cpp:238-248`），只有 `_OutlineAdjust<=0` 或 `line_width<=0` 才关 ⇒ 两侧都画。
+- 描边是外扩的背面壳，主要落在剪影边缘与五官的折线；是否画进内部（鼻、下巴的折线）未量，记成「两侧都有，内部份额未判」。
+
+### 帐本 一之二百六十四之二十六（登记）：脸 `_NormalMap` 给 srgb=1 的差分臂；同一趟先做 body 那一读（R3，已量）
+
+**body 那一读**（R3；量在登记之前，因为它不是这一臂的预测，是决定这一臂的范围）
+- 量法：临时 ignored 测试在 ABI 取 `o_body_a` 的 `normal_map` 与 `_NormalMapForMatCap`（F 树，game `F:/Koikatsu/Koikatsu1/Koikatu`，测试已 `git checkout HEAD` 拿回），和参考 `FaceDMRefU1208/Card<NN>.tex0_{NormalMap,NormalMapForMatCap}.png` 在**取样值**上比：参考取样＝`decode(stored)`（Blit 进 sRGB RT），我们取样＝stored（audit 读回 `srgb=0`，runtime 纪录 `_NormalMapForMatCap [1,0,0,0,0]`）。
+- 按杂凑去重后三对：c01/02/04/05/11 同一张（我们 fnv `9b87abe9…`、2048²）、c10（4096²）、c12（2048²，无 ForMatCap，两侧都无）。
+- **位元不同、取样值相同**：三对的字节都不相同（pixfnv 不等），而逐像素取样差 mean|d| G 0.0006／0.0009／0.0011、max 0.0020（＝一阶量化）。分母：每对全部像素（4,194,304／16,777,216／4,194,304）。
+- 对照（同一份我们的字节若当 srgb=1 取样）：G 的 mean|d| 0.169／0.283／0.277 ⇒ 这把尺分得开两种表示。
+- ⇒ **body 的字节已经是线性化过的，按 srgb=0 取样是对的**。R3 那一支（「body 字节也是作者的 sRGB 字节 ⇒ 同一缺陷也在 body 上」）**不成立**；「良性」那一笔的结论成立，**理由换成这一筆**：不是巧合相消，是 body 那条路先解了码。
+- 由此多一件读数，不在这一刀里：**同一种槽（KKUTS 的 `_NormalMap`）两个部件走两种表示** —— body 送线性化的字节＋srgb=0，脸送作者的 sRGB 字节＋srgb=0（264 之二十五）。脸那一条是哪一层少解了码、body 那一条在哪一层解的，没读；裁决给的修法（脸加 srgb=1 的 runtime 纪录）与之不冲突，记成一列。
+
+**差分臂**（只动这一个槽）
+- 临时开关 `OK_ARM_FACENM_SRGB=1`：`KKRuntimeMaterial.cpp` 的 `Add` 里，`part=cf_O_face` 且 `property=_NormalMap` 时 `S.SRGB=true`，其余一律不动；不进主树，拍完拿回并重建。
+- 基底：HEAD（含 39f06105b 那一刀）＋关 LUT（`OK_NO_LUT=1`、`--bg-hi 170`）＋阴影开＋key light 0.8＋环境阴影 Studio（临时 `OK_ARM_AMBSHADOW=studio`，同 264 之十八）＋ audit（`OK_MATERIAL_BINDING_AUDIT=1`）。
+- 两臂 N0（今天）／N1（srgb=1），每臂两次启动（a/b），7 张卡，head 视角，取景守门＋尺寸守门。合成的对照，不对应产品画面；产品预设不动，每批后验 `DefaultGame.ini` hash＋`git diff --quiet`。
+- 两臂钉在同一个位移（r5 align，`R5_Before1` 对参考，每卡一次）。
+
+**活性与控制**（先于读数判）
+- 臂的活性：N1 的 audit 要有 `part=cf_O_face property=_NormalMap srgb=1`，N0 要是 `srgb=0`；同趟 body `_NormalMap` 两臂都要是 `srgb=0`（范围只到脸）。对不上整趟作废。
+- 负控：c12 脸没有 `_NormalMap`（264 之二十五）⇒ 它的 Δ 必须落在自己的底内；不在 ⇒ 开关作用过宽，整趟作废。
+- 底：同臂两次启动之差（每卡每臂各一个，取大者）。
+
+**判**（量的是内部格 hp，钉住位移；整格／过渡带／带外照列，不判）
+- Δ ＝ N1 均值 − N0 均值（负 ＝ 离参考变近）。
+- |Δ| ≤ 底，或 |Δ| 小于该卡 264 之二十四内部误差棒的较大一侧（c01 0.53、c02 0.57、c04 0.43、c05 0.73、c10 0.56、c11 0.63）⇒ 那张卡**未判**，不写「没效果」。误差棒量在 `LT_G0_0a`（`_1st` 0.75，那一刀之前）；这一趟基底已含那一刀，误差棒照用，这个差别写明。
+- **变近** ⇒ 内部那一格第一个具名成因（只说这一格的一部分，量级照列）。
+- **变远 ⇒ 不回退**：输入表示法错是确定的（我们的位元＝作者的 sRGB 位元，按线性取样，264 之二十五），忠实性成立。**第一候选是它在补偿 `_MainTex` 那个偏亮**（更斜的法线压暗受光区，正好抵掉我们 `_MainTex` G/B 偏高 +0.04～0.09 的那一部分）。这一支只登记候选，不配机制；要分开它得等 ② 的成因。
+- 卡与卡方向不一 ⇒ 照卡列，不合成一句。
+### 帐本 一之二百六十四之二十六（结果）：脸 `_NormalMap` srgb=1 —— 照登记 6/6 未判（|Δ| 在内部误差棒之内），但 6/6 同向变近、五个位移上不翻号；c12 负控在底内；③ 两件纯读：描边那一族已对上或按预设相同，KKUTS 描边不读 `_LineColor`
+
+**组态与活性**（F 树；读卡器 game `F:/Koikatsu/Koikatsu1/Koikatu`，拍完 root 回到 `D:/KoikatuSunshinezz`）
+- 四趟 NM_N0a／N1a／N0b／N1b，阴影开、key light 0.8、关 LUT、环境阴影 Studio、audit 开。每趟后 `git diff --quiet -- Config/DefaultGame.ini` 结束码 0，hash `CB93319E…EEDB6` 不变。
+- audit（每张卡 4 行，7 张＋暖机）：N1a、N1b 是 `cf_O_face _NormalMap srgb=1`×28，N0a、N0b 与重拍是 `srgb=0`；body `o_body_a _NormalMap` 在全部五份 log 都是 `srgb=0`（×37／×7）⇒ 开关到得了脸、没碰到 body。
+- 关 LUT 的 warning 每趟都有（13 行／重拍 3 行）。
+- 取景：c06、c07 每趟都 frame off（不在这 7 张里，tool 结束码 1 是因为它们）。N0b 的 c01、c02 `reader top none`，单张重拍（`--only 1,2`）`frame ok`，dy 与其他三趟相同（−38／62）。
+- 临时档（`KKRuntimeMaterial.cpp` 的臂、`KKRuntimeSharedMaterial.cpp` 的 `OK_ARM_AMBSHADOW`）已 `git checkout HEAD`，两个 UE 目标在 HEAD 重建 `Result: Succeeded`。
+
+**读数**（内部格 hp，钉住位移；`Saved/Tests/XmlFace1208/nm_eval.tsv`）
+
+| 卡 | N0 a/b | N1 a/b | 底 | Δ内部 | 误差棒 | 判 | Δ 在 x±1、y±1 | Δ整格 | Δ过渡带 | Δ带外 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| c01 | 6.533／6.533 | 6.406／6.406 | 0.000 | −0.127 | 0.531 | 未判 | −0.119 −0.096 −0.111 −0.139 | −0.347 | −0.950 | −0.885 |
+| c02 | 6.352／6.351 | 6.184／6.185 | 0.001 | −0.167 | 0.568 | 未判 | −0.190 −0.150 −0.153 −0.198 | −0.399 | −1.661 | −0.796 |
+| c04 | 6.737／6.682 | 6.325／6.269 | 0.056 | −0.413 | 0.432 | 未判 | −0.417 −0.387 −0.138 −0.419 | −0.384 | −0.620 | −0.442 |
+| c05 | 6.895／6.895 | 6.694／6.730 | 0.036 | −0.183 | 0.729 | 未判 | −0.193 −0.181 −0.156 −0.190 | −0.334 | −0.943 | −0.802 |
+| c10 | 9.661／9.661 | 9.568／9.569 | 0.001 | −0.092 | 0.564 | 未判 | −0.092 −0.089 −0.087 −0.111 | −0.299 | −0.849 | −1.030 |
+| c11 | 5.677／5.677 | 5.524／5.524 | 0.000 | −0.153 | 0.626 | 未判 | −0.149 −0.147 −0.160 −0.146 | −0.347 | −0.937 | −0.806 |
+| c12 | 2.865／2.864 | 2.866／2.865 | 0.001 | +0.001 | 0.782 | 负控 ✓ | +0.001 +0.001 +0.001 +0.000 | +0.001 | −0.023 | +0.001 |
+
+**判**（照登记）
+- 6/6 **未判**：|Δ| 都在该卡内部误差棒较大一侧之内（c04 −0.413 对 0.432 最接近）。不写「没效果」，也不写「变近」。
+- c12 负控在底内 ⇒ 开关没作用过宽。
+
+**照列、不改判的两件**（给裁决用）
+- Δ 的符号：6/6 是负（离参考变近），而且在五个位移（钉住＋四个邻点）上**一个都不翻号**；底（同臂两次启动）0.000～0.056，Δ 是底的 3～∞ 倍。整格、过渡带、带外三栏也是 6/6 负。
+- 误差棒量的是「钉住位移对不对」造成的**绝对值**不确定（264 之二十四）；两臂钉在同一个位移，那个不确定在 Δ 里大半相消 —— 量得到的是 Δ 自己随位移的变化：最大是 c04 的 y+1（−0.138 对钉住 −0.413），其余 ≤0.05。登记写的是拿绝对值的误差棒判 Δ，照登记判；换不换判准是裁决的事，我不在这一帐换。
+- 变远那一支没有出现，所以「补偿 `_MainTex` 偏亮」那个候选这一帐没有用到。
+
+**③ 两件纯读**
+1. 描边 uniform 在不在 264 之十／十一已比对的键里（KKUTS 描边程式的 uniform 清单 `KKUTSOutlinePrograms.inl:4-21`（像素）、`:252-261`（顶点），对 c01 脸，我们 `full_c01.log`、参考 `Card01.texinfo_face.tsv`）：
+   - 已比对且相同：`_OutlineAdjust` 2／2、`_OutlineColor_Adjust` 1,1,1,1、`_Is_LightColor_Outline` 1、`_Is_OutlineTex` 0、`_Is_BlendBaseColor` 1、`_BaseColor`、`_Color2`、`_Color3`、`_Unlit_Intensity` 1。
+   - 没进比对（我们的材质 dump 没有这个键）但走程式预设、预设等于参考：`_Farthest_Distance` 100、`_Nearest_Distance` 0.5、`_Offset_Z` 0（`KKUTSOutlinePrograms.inl:130/131/137`）。
+   - `_Outline_Width`：参考 0；我们的描边程式只把它当 property 宣告（`:129`），uniform 清单里没有 ⇒ 程式不读，不是成分。
+   - **没读的两个**：宽度与颜色走全域 `_linewidthG`（我们＝session `_LineWidth`，`KKRuntimeSharedMaterial.cpp:387`）与 `_LineColorG`（我们＝`(.5,.5,.5,1−_LineDepth)`，`:388`）。参考的 dump 只记材质 uniform，这两个全域值**参考那侧未读** ⇒ 描边宽度／颜色是否对上，未判。
+   - 「`line_width`／`_LineWidth`」在参考材质上没有这个 uniform（它在 KK 是全域）；我们 dump 的 `_linewidth` 0.5 是 session 值，不在比对里。
+2. 脸的描边 pass 读不读 `_LineColor`：**不读**。KKUTS 描边像素程式的 uniform 只有 `_LineColorG`（`KKUTSOutlinePrograms.inl:17`），主程式也只有 `_LineColorG`（`KKUTSBindings.inl:91`），整个 KKUTS 家族的绑定表没有 `_LineColor`。⇒ A 线那个 `_LineColor`／`_linecolor` 折叠（alpha 0.251 对 0.125）**落不到 KKUTS 脸上**，不是这一格的候选。读 `_LineColor` 的是 Forge 系（`ForgeEmissionBindings.inl:27`、`ForgeStudioBindings.inl:43`）与几个 Hair／KKUSS 的 property 预设。
+### 帐本 一之二百六十四之二十七：R3 那一读（body 在哪一层解码、脸漏在哪）＋照裁决落 (A′)——脸主网格 `_NormalMap` 照 head 家族明写纪录 `[1,w,w,1,1]`；body 法线那行 log 改印实际引数
+
+**那一读**（F 树，game `F:/Koikatsu/Koikatsu1/Koikatu`，c01；临时 ignored 测试读 ABI，已 `git checkout HEAD` 拿回）
+- body：`extract.rs` 的 body 落点调 `convert_runtime_normal_map_me_override`（`clothes_texture.rs:925-937`）。预设 `MeNormalSrgb::All` ⇒ `rows_effective(png, true, …)`，在 Rust 里线性化 G/B。不写纪录，UE 侧 `KKRuntimeMaterial.cpp:325` 的 `Linear=true` ⇒ srgb=0。来源是卡片 ME 的 override（`cf_body_00_base_n`，3539051 bytes）。
+- 脸：ABI 上 `cf_O_face normal_map` 85412 bytes，和参考 `Card01.face.tex0_NormalMap.png` 同大小、位元相同（264-25），runtime 纪录里**没有** `_NormalMap`，也没有 `_OKSourceNormalMap`。读码：脸主网格在 `extract.rs` 的 face 区块（合成 → `face/me masks` → overlays → emit），整条路**没有任何法线落点**；head 那边的转换（`head_body.rs:219-225`）在 `resolve_head_detail_texture` 里，脸主网格不是 head detail（`head_detail_source_spec` 对 `cf_o_face` 回 None），而且那个回圈在 face emit 之后。
+- 法线槽的约定是**按家族的三种**，不是一种：body `_NormalMap`（线性位元、无纪录、UE 预设线性）；matcap 族（线性位元、纪录 `[1,w,w,0,0]`）；head detail、配件、`push.rs` 的 `source_program||is_glasses` 那一支（`normal_map_stored_png_from` 的 `store_srgb=true` ⇒ sRGB 位元、纪录 `[1,w,w,1,1]`）。**缺陷是那个没有家族的对象**：脸主网格。
+- 一件仪器：body 那行 `body normal map OUT arm=me_override: rows(false,false)` 是写死的字面字串，而预设跑的是 `true` 那一支；`note_normal_map(…, false)` 是呼叫点的常数。两者读起来像那一趟的读数。
+- 立案、不承重：脸的位元为什么已经是 ME 转换后的形式（R=255、x 在 A）没追（`unity.rs:5730` 的 GPU readback 是候选）。而 body 的 ME override 走转换器、脸的 ME override 不走，两个都是 ME override——这个不对称自成一列。
+
+**落刀**（`6394964cf`，裁决 (A′)）
+- 脸：face 区块 `face_alpha_blend` 之后、emit 之前，`material_editor_converts_normals` 为真时 `mark_face_normal_srgb`（＝head 家族的 `mark_native_runtime_normal_texture`）明写 `[1,w,w,1,1]`。位元不动；UE 一行不改（纪录在 `:292` 盖掉预设，那三个 `Linear` 呼叫点不碰）。`SESSION_CACHE_REVISION` 59→60。
+- log：arm 名改印实际引数（`rows(source_srgb=true,flip=false)`），bundle 那支标 `(const)`；`note_normal_map` 传实际的 `src_srgb`。量到：改后 c01 印 `rows(source_srgb=true,flip=false)` 与 `src_srgb=true`。
+- 画面证据沿用 264-26（同值的 UE 侧开关，6/6 变近，裁决换判准后）；不重拍。
+
+**守门与反面臂**（`cargo test --release --lib`，F 树）
+- `face_normal_record_is_the_head_family_srgb`（纯，预设就跑）：纪录存在、srgb=1、mip_policy=1。
+- `face_normal_samples_like_the_original_at_the_abi`（game oracle，`OK_TEST_GAME_ROOT`＝KK、本机 `Saved/KKCompatCards/c01.png`；缺任一就印 SKIPPED）：正控是 c01 真有脸法线（85412 bytes）；三元组＝像素 FNV `a24c3690da9758ba`（原作那份）、srgb=1、mip_policy=1；承重的量＝取样平均 G 0.4914、A 0.4970（原作），容差 0.0005。两条都绿。
+- 反面臂一（拿掉那一行呼叫）：oracle FAILED「the face _NormalMap reaches the ABI with no runtime record」；纯测试照绿——它不看接线，接线由 oracle 守。
+- 反面臂二（纪录写成 `[1,w,w,0,0]`）：两条都 FAILED，讯息 `record srgb=0 (want 1)`。
+- 全量 655 passed／0 failed；`cargo check --no-default-features` 过；两个 UE 目标 `Result: Succeeded`（提交前最后一次在 HEAD 重建）。
+- **快取那一臂没量**：`SESSION_CACHE_REVISION` 是 OK 卡开卡快取的键（`oklib.rs:1732-1763`），而 c01 是原作卡、这条开卡路径不经那个快取 ⇒ oracle 连跑两次都绿，**不构成「暖读也拿到新输出」的读数**。要量它需要一张带脸法线的 OK 卡（从 KK 卡转、走 KK 的基础库），手上没有，记成未量。
+### 帐本 一之二百六十四之二十八：(R4) 描边的两个全域量——参考侧读到了，宽度两侧逐值相同、颜色两侧同值（我方那一半是读码＋同一份设定，未从 MID 读回）
+
+**参考侧**（KK CharaStudio 探针，`Saved/Tests/OutlineG1208`，c01、c12，`--tex-info --tex-info-face --uniforms _linewidthG,_LineColorG,_ambientshadowG,_LineWidthS,_OutlineAdjust`）
+- 探针先修了一行（`KKCardShot.cs` `WriteUniforms` 的全域分支）：原本只用 `Shader.GetGlobalVector` 读，而全域量和材质属性一样分 float／vector 两张表，float 全域用 vector 读会读成 0。改成两个都印（`float=`）。这一趟就是它的读数：`_linewidthG` 的 vector 读 `0,0,0,0`、float 读 **0.3025641**。
+- 正控：`_ambientshadowG` 读到 `0.5019608×3, 0.7820513`，就是 264 之十八已知的 Studio 值。
+- 读数（两张卡、身体与脸四份都相同）：`_linewidthG` float **0.3025641**；`_LineColorG` **`0.5,0.5,0.5,0`**；`_LineWidthS` 不是这两个材质的属性、全域也没设（0）。`_OutlineAdjust` 材质值：c01 身体 1.5、脸 2；c12 身体与脸 3。
+- 来源：这个安装的 `UserData/config/system.xml` 是 `lineWidth=0.3025641`、`lineDepth=1`；`_LineColorG.a = 1 − lineDepth = 0`，对上。
+- BepInEx：runner 开跑前把 config 逐档备份（3315 档，0 differ），跑后 config 3315 档 0 differ、plugins 510 档 0 differ。
+
+**我方**（读卡器，F 树，game `F:/Koikatsu/Koikatsu1/Koikatu`，c01、c12，`OK_OUTLINE_DUMP=1`，log `20261208-172645-78331b62.log`；拍完 root 回到 `D:/KoikatuSunshinezz`，`DefaultGame.ini` diff 0）
+- `_linewidthG` 从 MID 读回 **0.302564**（脸与身体都是）⇒ 和参考逐值相同。来源是同一份 `system.xml`（`material_editor.rs:475-483`）。
+- `_LineColorG`：**没有从 MID 读回**（那行 dump 只印宽度那一族）。按码（`KKRuntimeSharedMaterial.cpp:388`）是 `(.5,.5,.5,1−_LineDepth)`，`_LineDepth` 是 session 的 `configured_line_depth`，读同一份 `system.xml` 的 `lineDepth=1`（`material_editor.rs:487-495`）⇒ `0.5,0.5,0.5,0`，和参考同值。这一半标「读码＋同一份设定」，不是读数。
+- 我们的描边程式另有一个合成值 `__OK_OutlineWidth`（c01 脸 0.2017＝0.3026×2/3、c12 0.3026），是 `_linewidthG × _OutlineAdjust/3` 的近似（`:385`）；原作顶点程式直接读 `_linewidthG` 与 `_OutlineAdjust`，两个输入都已对上（`_OutlineAdjust` 见 264-26 结果那一节）。近似本身是不是和原作公式等价，不在这一读里。
+
+**判**：描边宽度那一格**关**（两个输入两侧逐值相同）；颜色那一格**同值、我方未读回**——要升成读数，只需把 `_LineColorG` 加进那行 dump。没有理由把描边列成内部格偏差的候选。
+**264-27／28 补记**（协调者 一之三百二十八 R2～R4）
+- **那个 bump 保护谁**：`SESSION_CACHE_REVISION` 60 只进 OK 卡开卡快取的键（`oklib.rs:1732-1763`）。它保护的族群是**以后从 KK 卡转出来、带脸法线的 OK 卡**；那一族今天不存在 ⇒ 未量、有界。c01 的 oracle 是原作卡，按构造不读那个键，所以那两趟绿不是它的读数。不回退：它对那一族是对的，代价是别的族群的暖读整批失效一次。
+- **profile**：264-27 的 `655 passed` 是 `--release`；debug 全量见下一行（跑完补）。
+- **参考读数的安装**（「原作」＝原作＋这台装的东西）：`F:\Koikatsu\Koikatsu1\Koikatu`，CharaStudio.exe／Koikatu.exe 的 Unity 5.6.2.10654012，BepInEx 5.4.22.0；plugins 目录 256 个 DLL（清单 `Saved/Tests/OutlineG1208/bepinex_plugins_dlls.tsv`，含版本与大小），这一趟 log 实际载入 169 个（`bepinex_loaded_plugins.txt`），其中跟材质／描边相关的有 Material Editor 4.0.2、Material Editor Studio 4.0.2、Eyebrow Outline Fix 22.1、Graphics Settings 1.3.1、Mass Shader Editor 1.0.1.4、Shader Swapper 1.8.1；mods 86 个 zipmod。游戏本体的版号这台没有可读的档，没记。
+- **哪一个 getter 答的**：探针每一行同时印 vector 栏与 `float=` 栏。`_linewidthG` 是 float 那栏答的（vector 0,0,0,0、float 0.3025641）；`_LineColorG` 与 `_ambientshadowG` 是 vector 那栏答的（float 栏 0）。我方同理：`_linewidthG` 从 MID 的 scalar 读回，`_LineColorG` 是向量（`KKRuntimeSharedMaterial.cpp:388`）。
+- **两条路的活性正控**：float 那条在 `_linewidthG` 本身张开（0 对 0.3025641，同一个名字两个 getter 给不同的值）；vector 那条在 `_ambientshadowG`（读到已知的 0.782）。
+- **三态**：`src=material`（`_OutlineAdjust`）／`src=global` 且非零（`_linewidthG`、`_LineColorG`、`_ambientshadowG`）／`src=global` 而两栏都 0（`_LineWidthS`）。第三态**分不开**「全域设了 0」与「全域根本没设」：Unity 对未设的全域回 0、不报错，探针没有别的出口可问 ⇒ `_LineWidthS` 记成「材质无此属性、全域读到 0，有无未判」。它不在 KKUTS 描边程式的 uniform 清单里，不承重。- **debug 全量**（`cargo test --lib -j 8`，F 树 HEAD＝86b9c1734 之后的工作树，log `Saved/Tests/XmlFace1208/debug_full_26427.log`）：**651 passed／4 failed／571 ignored，1513.78 s**。四个失败全是溢位那一族：三个 `clothes_texture::normal_entry_tests::*` 都在测试夹具 `clothes_texture.rs:1714`（`u16 × 257 + 3` 加法溢位，造输入图那一行，被测程式还没开始跑），`unity::bc7::tests::bc7_matches_reference_decoder` 在 `unity/bc7.rs:286`（左移溢位）。归属是读到的：panic 的两行都不在 264-27 改的码里，而那三个测试在夹具就停了。协调者说 A 线已修的那一族（`:1723`／`bc7.rs:286`）在 E 树，F 树还没同步，所以这里照样红；**264-27 的验证行补成「release 655/0；debug 651/4，4 个是 F 树未同步的溢位族、不在改动范围」**。
+- **`_LineColorG` 升成读数**：`OK_OUTLINE_DUMP` 那行加印 `_LineColorG`（向量，`GetVectorParameterValue`；纯仪器，`KKRuntimeSharedMaterial.cpp`）。读卡器（F 树，game KK，c01、c12，log `20261208-175753-637e38e5.log`）脸与身体的描边 MID 都是 **`_LineColorG=0.5,0.5,0.5,0`** ⇒ 与参考逐值相同。
+- **但这只钉住一个端点，写成有界潜伏**：`_LineColorG.a = 1 − lineDepth`，而这台的 `lineDepth=1` 正是端点 ⇒ `1−d`、`d−1`、`(1−d)²`、恒 0 在这一点全是 0，两侧相同分不开那一族公式。判别式是第二个 `lineDepth` 值（换一个安装或覆写 `system.xml`）；今天没症状、分母是这一个安装，**不现在取**。宽度那一格不同：`_linewidthG` 0.3025641 不是端点，逐值相同有判别力。
+- **合成值那一件**：两个输入（`_linewidthG`、`_OutlineAdjust`）都对上 ⇒ 分歧只可能在合成形式（我们 `×_OutlineAdjust/3`，`:385`；原作顶点程式里怎么用这两个量）。那是一次**读**，不是量测；今天没症状，排在主线之后。
+
+### 帐本 一之二百六十四之二十九：脸 `_MainTex` 的三个合成输入——这 7 张卡在我们这侧走 legacy、没有遮罩也没有 skin_sub；原作退回 bo_head_00 的遮罩与主图、两个颜色都套
+
+**我们这侧**（F 树 a9b0ef898 加临时仪器，量完已 `git checkout HEAD` 拿掉；`cargo test` 的 `face_create_inputs_dump`，game `F:/Koikatsu/Koikatsu1/Koikatu`；阶段＝合成之前的输入）
+- 7/7（c01/02/04/05/10/11/12）的 cat100 `headId` 都 resolve 到**没装**的 mod：`HeadMod`、`HeadMod_SharpTeeth`、`MrDelegado.Headmod01`，`guid_path` 都是 false。`resolve_face_entry`（`face_texture.rs:8-35`）的 resolve 分支直接回 `lookup_entry` 的 None，**没有** vanilla 分支那种 row 0 回退 ⇒ `face_create_source::compose` 拿到 `entry=false` 就退出 ⇒ 7/7 走 `compose_face_texture_legacy`。
+- legacy 拿到 entry=None 时：
+  - base＝`cf_face_00_t`（77384 bytes，colorSpace 0，先做 linear→sRGB）；
+  - `maskname` 从 entry 取，所以**没有遮罩**；
+  - 走 `None` 分支（`:393-397`）：`tint_png(base, skin)`，用卡片的 sRGB 值逐字节乘存储的 sRGB 字节；
+  - **`skin_sub` 没用到**，`mask.b` 的钳制也没有。
+- **A 线 264-26 那个对称分析读的是 GPU replay**，这 7 张卡一张都没走那条路。
+
+**原作那一侧**（KK CharaStudio 探针 `--face-create`，`Saved/Tests/KKFaceCreateB1208`；runner 跑前逐档备份 config，3315 档 0 differ；跑后 plugins 510／config 3315 都 0 differ）
+- shader `Shader Forge/create_head`，base 1024²。
+- 7/7 的 `_ColorMask`＝`chara/bo_head_00.unity3d` 的 `cf_face_00_mc`（reloaded，BC7、11 层，pixfnv `201bcb01dfdd1806`）；texMain＝`cf_face_00_t`（live，pixfnv `2aaf94d7b6b78a20`）⇒ **head mod 缺席时，原作退回原版 head 的那一列**，遮罩照样在。
+- `_Color`／`_Color2`：GetColor 与 GetVector 两个 getter 给出同一个值，**且与卡片的 skinMainColor／skinSubColor 逐值相同**（7/7）。
+- 主图两侧对上：参考 texMain 全图均值 R 249.35／G 245.94／B 245.92；我们的 raw 做 sRGB 编码后是 249.34／245.84／245.82（c01，每 4 像素取样）。
+- 遮罩的分布（每 4 像素取样，65536 个）：r≈1 且 g≈0 有 34333 个；g 渐变（1/8～7/8）约 19k；r=g=1 的黄区 8335；b=1 的嘴部矩形 3872。
+
+**登记的预测**（推，量之前写下；已先发给协调者）：原作在 g>0 的地方乘了 skin_sub、我们没乘 ⇒ 我们只在 skin_sub<1 的通道偏高。
+- G/B：7/7 偏高。
+- R：c05、c11 偏高；c01、c02、c04、c10、c12 相等（skin_sub.R＝1）。
+- 按遮罩换算（γ 2.2 近似；平均范围是 r>.5、b<.125 的全部像素，含 g=1 的黄区，所以量级偏大），我们÷原作：
+
+| 卡 | R | G | B |
+|---|---|---|---|
+| c01 | 1.000 | 1.134 | 1.224 |
+| c02 | 1.000 | 1.118 | 1.118 |
+| c04 | 1.000 | 1.118 | 1.118 |
+| c05 | 1.027 | 1.128 | 1.229 |
+| c10 | 1.000 | 1.058 | 1.077 |
+| c11 | 1.053 | 1.053 | 1.053 |
+| c12 | 1.000 | 1.069 | 1.087 |
+
+- 这个形状正好是「G/B 7/7 偏高、R 5/7 相等」。**那 5 张 R 相等的卡是不是这 5 张，要 A 线的逐卡表来核**：对上，候选变强；对不上，候选死。
+
+**判**：三个输入里，主图与两个颜色两侧逐值相同（主图在编码误差内），**差在遮罩**：原作有，我们这 7 张没有。成因是 resolve 分支缺了原版回退，legacy 合成只是它的下游。修法候选（**未落刀，等裁决**）：resolve 分支在 mod 缺席时照原作退回原版 head 的列，于是这些卡会改走 GPU replay、带着遮罩。
+**264-29 补记**（协调者 一之三百三十三）
+- **盲不盲**：写预测时我手上只有 A 线那一句「G/B 7/7 偏高、R 5/7 相等」，**没有逐卡的 R 明细**。「c05、c11 是那 2 张」是从卡片 skin_sub.R<1 推出来的 ⇒ **是盲的**。
+- **残差的方向，拿纹理空间模型核**：用原作遮罩与 texMain 逐像素算两侧（每 2 像素取样、r>.5 且 b<.5 的 246919 个；原作＝线性空间里 `src×max((1+r(skin−1))(1+g(sub−1)),b)` 再编码；我们＝`tint_png` 存储位元组 × 卡片 sRGB 值），取线性均值差 ÷ (1−skin_sub)：
+  - ratio（G／B）：c01 .306/.244；c02 .338/.302；c04 .299/.292；c05 .307/.241（R .448）；c10 .349/.305；c11 .310/.294（R .362）；c12 .358/.347。B<G 7/7；c05.R 最大；c11 是 R>G>B。三件都和协调者的量表同向。
+  - **量表÷模型**：16 格全在 **.645～.699**，平均 .661（量表自己是 ±23%）⇒ 残差塌到约 ±4%。剩下这一个常数是渲染取样这一层的因子（光照与取样区域），**不是覆盖率**：遮罩自己的 g 已经算进模型，岛内平均 g＝.223。
+- **而 B<G 不是位元组域相乘造成的（照登记的判准，协调者的命名死一半）**：对照臂把我们这一侧改成线性空间相乘（只套 mask.r 的 skin、不套 sub）⇒ B<G **照样 7/7**（.306/.258、.338/.323、.320/.292、.307/.254、.349/.305、.349/.294、.392/.375）。B<G 的来源是 sub 先转成线性：(1−lin(sub))/(1−sub) 在 sub 越小时越小，B 的 sub 又最小。
+  - **但位元组域那一项是真的**：线性对照臂的量表÷模型是 .574～.689（±9%），比位元组模型的 ±4% 差 ⇒ 它贡献的是**逐卡的散布**，不是 B<G 的方向。
+- **R4 已读**：原作在 head mod 缺席时退回 `bo_head_00` 那一列（`cf_face_00_mc`／`cf_face_00_t`，见上面那一节）⇒ 上游的成因是 resolve 分支没有回退，不必单独补 skin_sub。按三类分属**第三类：我们的程式没画**，不是排除项（原作同样没装，照样画得出脸）。
+- **R5**：五个检出的档已把修改时间设成现在，Rust 重建 `ok_extract.lib`（18:14），UE game（Link `OpenKoikatsu.exe`）与 editor（Link `KKUnityBundle`／`KKRuntimePose`）都重新连结、Succeeded。
+### 帐本 一之二百六十四之三十：head mod 缺席时照原作退回 row 0——脸带回遮罩与 skin_sub（协调者 一之三百三十五放行）
+
+**原作的规则（读码，KK `kk_decomp/Managed/CharaStudio_Data/Assembly-CSharp/ChaControl.cs`）**
+- `ChangeHeadAsync` 用 `LoadCharaFbxDataAsync(..., 100, _headId, ..., defaultId 0)` 载 head（`:6721`）。
+- id 不在清单里时，先取 `defaultId`，再取 row 0（`:8576-8591`）。
+- `CreateFaceTexture` 读的是**载进来的那个 head** 的 `MainTex`／`ColorMaskTex`（`:3582-3588`）。
+- 264-29 的参考读数（7/7 是 `bo_head_00` 的 `cf_face_00_mc`）与这条规则一致。
+
+**落刀**（`face_texture.rs` `resolve_face_entry`）
+- resolve 分支在 `lookup_entry` 回 None 时，退回 `vanilla.get(100, 0)`，并印一行 `face head guid=… has no list row; default head row 0 like the original (<row>)`。
+- `compose_face_texture` 加印 `face compose path=create_skinface|legacy`，作行为层的读数。
+- `SESSION_CACHE_REVISION` 60→61：只有 head mod 缺席的卡输出会变。
+
+**一个更正（对协调者的守门 ①）**：在 KK 安装下，这 7 张卡修完**仍走 legacy**，不是 GPU replay。
+- 原因：KK 的 `mm_base` 里 `cf_m_face_create` 的 shader 是 `Shader Forge/create_head`，不是 `Koikano/create_skinface`，`face_create_source::compose` 在 shader 检查那里就回 None（`:121`/`:125`）。所以 GPU replay 是 KKS 专用的，修法前后都一样。
+- 修后变的是 legacy 内部的分支：entry 有了，就走 `ColorMaskTex` 那一支（`:366-391`），遮罩、skin、skin_sub、mask.b 都套上；不再走 `tint_png` 整脸那一支。
+- 守门 ① 因此改成「解析出 row 0、且遮罩名对上」，`path=` 那一行照实记 legacy。
+
+**影响面（量到，两群分开）**
+- 12 张 KK compat 卡（CLI，game `F:/Koikatsu/Koikatsu1/Koikatu`，修后对负臂，负臂＝临时开关拿掉回退，量完已删）：
+  - fallback 触发 10 张：c01/02/03/04/05/09/10/11/12，加 c08。
+  - 9 张只有 `head.png` 变了（47～57 个输出档里只差这一档）。
+  - c08：脸用的是卡片 Material Editor 的 MainTex，不经合成，所有输出逐位元不变。
+  - c06、c07：head mod 装着（`Modified headmod`）＝正控，**所有输出逐位元不变**。
+  - 「拿不到原版列」那一群：0（10/10 都解析到 row 0 `タイプ０１`）。
+- 101 张 crowd OK 卡（`strict-check`，基础库 base_v1，各自的空 TMP，`OK_NOCACHE=1`）：
+  - fallback 触发 **0/101**；脸的路径 create_skinface 93、Material Editor 8 ⇒ 这一刀碰不到它们。
+  - strict 结果 100 ok／1 error。那 1 张是 C011：`okLt override abdata/chara/bo_hair_b_00.unity3d`，是头发不是脸。**在同一棵树只把 `face_texture.rs` 换回 HEAD、重建后照样失败（同一句）**⇒ 既有问题，不归这一刀。
+
+**画面（对参考输入算出的期望，纹理空间，岛内 246919 个样本）**：我们÷期望（线性均值）与 sRGB 平均绝对差，修前 → 修后：
+
+| 卡 | G | B | sRGB 平均绝对差 |
+|---|---|---|---|
+| c01 | 1.181 → 1.039 | 1.223 → 1.043 | 15.3 → 3.0 |
+| c02 | 1.171 → 1.038 | 1.165 → 1.035 | 12.5 → 2.6 |
+| c04 | 1.122 → 0.998 | 1.127 → 1.001 | 15.2 → 6.1 |
+| c05 | 1.135 → 1.002 | 1.182 → 1.009 | 19.9 → 6.7（R 1.031 → 0.991） |
+| c10 | 1.078 → 1.003 | 1.104 → 1.009 | 9.9 → 4.0 |
+| c11 | 1.054 → 0.985 | 1.057 → 0.988 | 12.6 → 5.7（R 1.068 → 0.999） |
+| c12 | 1.088 → 1.003 | 1.105 → 1.004 | 11.6 → 4.6 |
+
+- skin_sub.R＝1 的 5 张，R 修前修后都不动 ✓。
+- 剩下约 ±4% 的来源（未拆）：legacy 的遮罩公式在存储位元组上算、取最近邻，而原作在线性空间算；我们的输出还叠了腮红、唇线，期望里没有。
+
+**守门**：`tests.rs` 的 `missing_head_mod_falls_back_to_row_zero_like_the_original`（ignored game oracle，需要 `OK_TEST_GAME_ROOT`＋`c01`/`c06`，缺了就印 SKIPPED）。
+- 三层都检查、一次报完：
+  - 行为：row 是 0；
+  - 身分：`cf_face_00_mc`／`cf_face_00_t`／`chara/bo_head_00.unity3d`；
+  - 画面：c01 脸全图均值 R 249.28±0.5、G 211.00±1.5、B 199.66±1.5（负臂是 249.28／225.54／218.78）。
+- 正控：c06 的 row 不是 0。
+- 反面臂（临时开关拿掉回退，量完已删）：行为、身分、画面 G、画面 B **四行都响**，R 照预期不响。
+- 身分层用名字与 bundle，不用 pixfnv：探针的 fnv 是 Unity 读回 RT 的位元组，我们这边解码的是 BC7，两支实现的 hash 不可比。
+
+**AGENTS 那条更正（协调者 R5）**：`_NormalMapForMatCap` 两个写入者那句旧注解，留到改 matcap 那一族时一起改，这一刀没碰。- **没量的那一群**：KKS 安装下、head mod 缺席的**原作卡**。它们修后会走 GPU replay（`Koikano/create_skinface`，带遮罩），修前走 legacy 的 `tint_png`。这一刀在那一群上的画面没有读数；101 张 crowd OK 卡（KKS 来源）fallback 0 次，所以碰不到它们。
+**264-30 补记**（协调者 一之三百四十一）
+- **debug 那一笔**：`cargo test --lib -j 8 face_texture::`（debug）结果 **passed=1／ignored=1**。
+  - 那 1 个通过的是 `taken_off_tests`，**不经过 `resolve_face_entry`** ⇒ 按模组名过滤，涵盖不到这一刀。
+  - 真正涵盖它的是 game oracle 的 **debug 跑**：`missing_head_mod_falls_back_to_row_zero_like_the_original` 通过（22.03 s，开着溢位检查）。它走过回退那一支，也走过 c01、c11 的 legacy 遮罩合成。
+  - F 树的 debug 全量**在同步 E 树的溢位修正（`clothes_texture.rs:1723`、`unity/bc7.rs:286`）之前不可能全绿**。那 4 个失败与任何一刀无关（见 264-28 补记）。
+- **画面层的 R**：c01 的 `skin_sub.R`＝1，R 那一行在 c01 上**守不住回退**（反面臂不响，按构造）⇒ 改标成 `control:`，并在注解写明它只抓「遮罩路径动到不该动的通道」。
+  - 新增 **c11 的 R** 当 R 守门（skin_sub＝.8,.8,.8）：修后 229.83，负臂 237.07，容差 ±1.5。
+  - 反面臂再跑一次（临时开关，已删）：行为、身分、c01 G、c01 B、**c11 R** 五行都响；c01 R（control）不响。
+  - c11 缺档时 FAILED，不 SKIPPED（R 守门不能悄悄消失）。
+- **`SESSION_CACHE_REVISION` 61 保护谁**：101 张 OK 卡 fallback 0/101（它们的 head row 总是解析得到）⇒ 61 保护的是**以后从 KK 卡转出来、转换时 head mod 缺席的 OK 卡**。那一族今天不存在 ⇒ 未量、有界（注解已补）。
+- **没量的那一群立成一列**：KKS 安装下 head mod 缺席的**原作卡**。
+  - 触发条件：KKS 的 `mm_base` 有 `Koikano/create_skinface`，加上卡片 cat100 headId 的 resolve 指向没装的 mod。
+  - 修前走 legacy 的 `tint_png`，修后走 GPU replay，带 row 0 的遮罩与 skin_sub。
+  - 画面没有读数；判准是拿一张这样的卡，量修前修后的 `path=`，再对 KKS 参考。
+- **±4% 的成分清单（两栏）**：
+
+| 成分 | 我们这侧 | 期望（参考输入算的）那侧 |
+|---|---|---|
+| 遮罩合成的空间 | 存储 sRGB 位元组、遮罩取最近邻 | 线性空间、双线性 |
+| 腮红、唇线、痣、彩妆 | **有**（卡片的值） | **没有**（只算主图×颜色） |
+| KSOX 覆盖层 | 有就叠 | 没有 |
+
+  ⇒ 剩下的 ±4% 不可以整笔记成「我们错了 4%」：其中「我们有、期望没有」那几项按构造就会让两边不同。- **更正（所有者）**：我在给协调者的回复 一之三百三十八、三百四十一 里说「那张逐通道 diff 表不是我量的」，**这是错的**。那张表是 B 线自己在帐本 264-25 量的（登记 `ed61036f8`、结果 `ac19c1d80`，两笔都是这棵 F 树上 B 线的提交）。上下文压缩后来源丢了，而我没先读那一则登记的 commit 就答了。按协调者 一之三百四十二 ②，`.661` 已退场，所以不重印，只记对所有者。
+### 帐本 一之二百六十四之三十一：修后 12 张的整格／分区对参考（结案条件还差哪几格）——协调者 一之三百四十三
+
+**拍法**
+- 读卡器：F 树 HEAD（含 a518cc6aa、be62b01ce），`kk_reader_shots --ref Saved/Tests/KKShotCoord12 --views full,head,torso --bg-hi 170`。
+- 组态：`OK_NO_LUT=1;OK_ARM_AMBSHADOW=studio`，`-ini … EnableShadows=True`（和 264-2x 那几趟同一个合成基底：阴影开、环境阴影 Studio、关 LUT）。
+- 两次独立启动（`Close1208a`／`Close1208b`），各 12 张 × 3 视角。两趟都 **34/36**：c06、c07 的 head 视角被取景守门拦下（`frame: still off after 2 retakes`），原因是已知的读卡器贴地平移（12-04）。
+- 每趟后检查：`DefaultGame.ini` diff 0、hash 不变；游戏目录还原为 `D:/KoikatuSunshinezz`；slot 已 release。
+- 表：`Saved/Tests/Close1208.tsv`；脚本是 scratch 的 `close.lua`，hp／raw 照抄 `r5.lua`。
+
+**量法**
+- 每格先印底：a 对 b 的直接 luma 均值与 worst24。
+- 位移在 a 上对齐一次、固定不动，a、b 两趟各量一次对参考的 raw 与 hp。
+- 误差棒：a 在位移 x±1、y±1 下 hp 的最大变化。
+- torso 另量登记过的矩形（`r5.lua` 的 target box）。
+
+**底**
+- 34 格里 32 格在 0.040～0.069，worst24 ≤0.39（c07 torso 0.82）。
+- 两格离群：
+  - **c11 torso 0.0000**：两趟**逐位元相同**（同一 hash），原尺寸目视是正常的 c11 torso，不是坏图。为什么这一格是决定性的，未判。
+  - **c05 head 0.0001**：两趟 hash 不同、差极小。
+- 所有格 |hp_a−hp_b| ≤ 0.045 ⇒ **读数跨启动稳定**；误差棒（±1 px）0.04～4.4，大于跨启动差两个数量级以上 ⇒ **对位才是不确定度的大头**。
+
+**读数**（hp_a；括号里是 ±1 px 误差棒）
+
+| 卡 | full | head | torso | torso 矩形 |
+|---|---|---|---|---|
+| c01 | 13.24 (0.69) | 9.47 (1.28) | 7.09 (0.45) | 4.00 (0.11) |
+| c02 | 13.43 (0.50) | 10.77 (1.53) | 7.69 (0.47) | 11.64 (0.72) |
+| c03 | 8.74 (0.52) | 7.18 (1.58) | 5.31 (0.48) | 3.31 (0.05) |
+| c04 | 12.44 (0.57) | 8.93 (0.99) | 7.14 (0.34) | 9.45 (0.58) |
+| c05 | 13.19 (0.62) | 10.09 (1.48) | 6.98 (0.41) | 4.33 (0.08) |
+| c06 | 5.50 (3.32) | — | 5.55 (1.20) | 0.83 (0.04) |
+| c07 | 23.00 (4.39) | — | 32.63 (0.17) | — |
+| c08 | 7.72 (2.47) | 10.73 (1.68) | 7.82 (1.34) | — |
+| c09 | 9.28 (0.63) | 9.66 (1.24) | 6.04 (0.42) | 2.38 (0.07) |
+| c10 | 17.10 (0.85) | 12.70 (1.45) | 11.36 (0.45) | 9.31 (0.15) |
+| c11 | 10.90 (0.55) | 8.78 (1.15) | 6.10 (0.37) | 4.95 (0.11) |
+| c12 | 14.02 (1.15) | 8.88 (1.89) | 8.42 (1.24) | — |
+
+**判（照协调者的问法：离结案还差哪几格）**
+- **没有一格落在底内**：最小的 hp 是 c06 torso 矩形 0.83，底 0.06、误差棒 0.04 ⇒ 34 格全都开着。按结案条件，**一格都还不能结**。
+- 而**整套光是一个横跨每一格的未匹配成分**：读卡器是捏人 trilight 加我们的 key light，参考是 CharaStudio＋Skybox 1.5＋charaLight。所以这一趟的绝对距离**不能拿来判任何一格是不是缺陷**，只能排序、找离群。
+- 离群（每格单位面积偏得比别人多，值得先看）：
+  - **c07 torso 32.6／full 23.0**：iou .81、dy −126，贴地平移加 Q 版体型；对位本身就是大成分。
+  - **c10** 四格都最高：12-04 读到原作那一槽 `_NormalMapDetail` 是一张 RenderTexture，而我们那一槽是空的（腹肌那一列，在 ME override 那条线）。
+  - **c02、c04 的 torso 矩形 11.6／9.5**：这两张的矩形在锁骨带，比别人的矩形高 2～4 倍。264-1x 读过一半（锁骨以外的前景），锁骨那一块自己没单独量。
+
+**成分清单（两栏；读的是帐上已立案的，不是这一趟新量的）**
+
+| 范围 | 它们有、我们没有 | 我们有、它们没有 |
+|---|---|---|
+| 全部格 | CharaStudio 的光（Skybox 1.5 环境＋charaLight 方向）；不贴地（Studio 不贴） | 捏人 trilight SH（KKS 那一代，且打包少乘常数）；我们的 key light 方向与强度 |
+| 全部格的脸 | 原作合成在线性空间、遮罩双线性 | legacy 合成在 sRGB 位元组上算、遮罩最近邻（±4%，264-30） |
+| c06、c07 | — | 贴地后的位置（head 视角拍不到） |
+| c10（c01 也有） | `_NormalMapDetail` 有图（腹肌） | — |
+| c03、c12 | — | KKUSS 部件照卡片换 shader（参考那台载不进 KKUSS，停在 Shader Forge） |
+| c03、c09 | — | 头发照卡片换 shader（参考载不进 `xukmi/HairPlusTess`） |
+| c12 | — | `IBL_Shader_alpha` 照卡片（参考载不进）；缺件对帐 48／50 是不同层的数（已结） |
+| c08 | — | 脸用卡片 ME 的 MainTex（两侧应同，未逐格对） |
+| 多张 | — | `Az/Standard*` 照卡片（参考载不进；哪几张、几个部件，帐上没有分母） |
+
+- 「它们有、我们没有」里，**只有 c10 那一格**是我们这一侧的程式要补的（ME override 那条线），其余是场景差。「我们有、它们没有」那几行是**参考那台装的东西载不进**，不是我们的缺陷 ⇒ 那些部件在这组参考里不可比，要写成排除项。
+
+**「喂同一组光」的成本（只估，没做）**
+- 要改的东西：
+  - (1) 读卡器的 key light：光是相机的子物件（`KKPreviewActor.cpp:12099-12118`），所以要加一个**世界空间方向／颜色／强度**的覆写，对上 Studio charaLight `forward (0,−0.643,−0.766)`，强度与颜色从探针读回（还没读）。
+  - (2) 环境 SH 换成 KK Studio 那一组（12-04 已用方程式解出）。
+  - (3) 其实 KKUTS 身体与脸的 `_GI_Intensity=0`、Forge* 家族不绑 `unity_SH*` ⇒ (2) 对画面几乎是 no-op（264-1x 量过 GI=1 时 SHB/SHC 在底内）⇒ **主成分是 (1)**。
+- 趟数：一个 env 开关的临时臂（不改产品光），一次 UE 重建，两次启动当底，约 30 分钟；参考侧先跑一趟探针，读 charaLight 的强度与颜色（约 15 分钟、要时间窗）。
+- 产出：**一份合成对照**（「读卡器＋喂 Studio 的光」，不对应读卡器的任何产品画面），带成分清单；产品光照不动。
+**264-31 补记**（协调者 一之三百四十五）
+- **更正：「整套光横跨每一格、未匹配」是错的，那一节的「喂同一组光」成本估计跟着作废。**
+  - 帐本 264-17/18 已在**同一个合成基底**上把光的三个成分对过：
+    - ① 主光：正面视角（pitch 0、yaw 0）按构造已匹配。读卡器的光是相机子物件，取 `−Forward·cos40 + Up·sin40` ⇒ Unity `(0,0.643,0.766)`，与参考 charaLight forward `(0,−0.643,−0.766)` 一致；白、强度 1，`_LightColor0` 预设白；264-15 读回的投影方向也一致。
+    - ② 环境：`_ambientshadowG` 由 `OK_ARM_AMBSHADOW=studio` 匹配，264-18 拍前读回 `(0.2159×3, 0.782)` 全对上。SH 那一半：KKUTS 脸与身体 `_GI_Intensity=0`、Forge* 不绑 SH ⇒ 按构造不是成分。
+    - ③ 阴影：开（Soft 0.8）。
+  - 264-31 的 `Close1208a/b` 用的正是这个基底（`OK_NO_LUT=1;OK_ARM_AMBSHADOW=studio`＋`EnableShadows=True`），而 full／head／torso 三个视角都是正面。
+  - 我写 264-31 时沿用了「读卡器用捏人 trilight、参考在 Studio」那句话，那句说的是**产品组态**，不是这个合成基底，而我没回头读 264-17。
+  - 调色：参考的 `CardNN.shot-<view>.png` 是**未调色**那一张（`shots.tsv` 记 `graded True` 的是另存的 `.graded.png`），我们这边关 LUT ⇒ 也对上。
+  - ⇒ **协调者裁决要做的「喂同一组光」那一臂，在这三个视角上是 no-op**（主光已经是世界空间里同一个方向）。没有建，理由见「毒化／开关量出没变时，先证明开关在被跑的路径上」的反面：这里先证明了那个路径**本来就是对的**。
+  - **还开着的**：后处理链（UE tonemapper／曝光对 Unity 的输出）帐上没有两侧读数 ⇒ 「还有没有一个横跨每一格的成分」写成**未判**，不是「光照未匹配」。
+  - 34 格「一格都不能结」那句照旧成立；而「绝对距离只能排序」降为「绝对距离可解读，前提是后处理链两侧等价，那一项未判」。
+- **c11 torso 底 0.0000 的查证**：
+  - 不是档名碰撞：两个档路径不同、写入时间相差 8 分钟（19:05:41 对 19:13:36），在 `Saved/Tests` 下也没有第三个同大小的档。
+  - c11 另外两格不同：full 底 0.046（307115 像素变）、head 0.049（314359 像素变）。
+  - 常态的跨启动差**铺满整张图**，背景也有：c11 full 2/10 行十分位都有，c10、c01 torso 约 23% 像素变。所以 torso 那张连背景的抖动都逐位元相同，是两次启动在**同一组抖动**上取的图。
+  - 候选（推，未量）：那个抖动是帧序号的函数，两次刚好在同一个帧序号截图。没有读回帧序号。
+  - 处置：这一格的底**不可用**；在查清之前，借邻格的 torso 底（0.058～0.069）当它的底，并标「借的」。
+- **「参考那台载不进」的分母**：读的是卡片 ME 的 `MaterialShaderList`（`card.rs` `diag_me_shader_list_raw`），只取拍的那一套（coord 0）与角色本身（ot 4）。和参考 log `Could not load shader:` 的行数逐卡对得上（每个部件 2 行）。
+
+| 卡 | 参考载不进的部件（outfit 0＋角色） | 件数 |
+|---|---|---|
+| c01 | `cf_m_bodytights.003`、`air_D`（Az/StandardCutoff） | 2 |
+| c02 | `cf_m_bodytights.003`（Az/StandardCutoff） | 1 |
+| c03 | `cf_m_bodytights.003`（Az）、`cf_m_eyeline_00_up`（KKUSS）、`cf_m_tooth`（xukmi/HairPlusTess） | 3 |
+| c04 | `cf_m_bodytights.003`（Az） | 1 |
+| c05 | `cf_m_bodytights.003`（Az）、`cf_m_eyeline_00_up`（Az/StandardAlphaAlt） | 2 |
+| c06 | `cf_m_bodytights.003`（Az） | 1 |
+| c07 | — | 0 |
+| c08 | — | 0 |
+| c09 | `cf_m_bodytights.003`（Az）、`cf_m_tooth`（xukmi/HairPlusTess） | 2 |
+| c10 | `cf_m_bodytights.003`、`air_D`（Az） | 2 |
+| c11 | `cf_m_bodytights.003`（Az）、`cf_m_eyeline_00_up`（Az/StandardAlphaAlt） | 2 |
+| c12 | `C1-1`、`C1-3`（Az/StandardCutoff）、`cf_m_panst_01`（IBL_Shader_alpha）、`cf_m_shoes_baseball`（KKUSS）、`[OoOoO]HAIR2`（xukmi/HairFrontPlusReflect）、4 个 `mf_m_primmaterial`（Az/StandardAlpha） | 9 |
+
+  - 更正 264-31 的一行：c03、c09 的 xukmi 是**牙齿**（`cf_m_tooth`），不是头发。
+  - **我们这一侧怎么处理那些 Az 部件：未读。** 推测是「ME shader 载不进就不换」（12-02 那一刀），若成立就和参考一样停在原 shader，那几个部件**可比**；KKUSS、xukmi、IBL 那几个是我们照卡片换了、参考没换 ⇒ 不可比、要写成排除项。Az 那一栏要先读出来，才能定它属于哪一类。
+**264-31 补记二**（协调者 一之三百四十六 ③⑤，只读不拍）
+
+**⑤ Az 那一栏：读码＋活性**
+- **对象先问在不在**：`cf_m_bodytights.003`（slot 5）挂在连裤袜上，而那件连裤袜的 mod `[Frostation] Skin Tight Suit Pack` 没装。我们这侧在 10/11 张卡上照原作把它摘掉（`card opening outfit 0 item missing part=pantyhose cat=110 id=2`，c01～c06、c09～c11）。`air_D`（slot 7 内鞋，`pandaman_snekers` 没装）在 c01、c10 也一样摘掉。
+  - ⇒ 这几条 ME shader 指令**两侧都没有对象**（参考 log 照样印 `Could not load shader`，但那件部件不在）⇒ **不是成分、也不是排除项**。
+- **真有对象的 Az／换 shader 部件（活性，session 的 `source_material.shader`，KK 安装）**：
+  - c05、c11 `cf_O_eyeline`（`cf_m_eyeline_00_up`）＝**`Az/StandardAlphaAlt`**
+  - c03 `cf_O_eyeline`＝**`KKUSS`**；c03 `cf_O_tooth`／`cf_O_canine`（`cf_m_tooth`）＝**`xukmi/HairPlusTess`**
+  - c12 `cf_shoes_o_baseball`＝**`KKUSS`**
+  - 对照：c05、c11、c12 的 `cf_O_tooth` 是 `Shader Forge/main_item`（卡片没要求换）。
+- **码（为什么会换）**：`me_shader_registration_derive`（`accessories.rs:311-322`）先读 `game_root\kks_decomp\plugins\KKS_Plugins\KKS_MaterialEditor\KK_Plugins.Resources.default.xml`。**KK 安装没有这个路径**（它是 KKS 那一侧的 decomp 目录）⇒ `defaults` 是 None ⇒ **第 322 行直接回 `(true, None)`**。
+  - 临时测试读回（KK 安装，已 checkout 拿掉）：`Az/StandardCutoff`、`Az/StandardAlphaAlt`、`Az/StandardAlpha`、`KKUSS`、`IBL_Shader_alpha`、`xukmi/HairPlusTess`、`xukmi/HairFrontPlusReflect` **全部是 `(true, None)`，耗时 0.01 s**（树没读，`me_shader_game_loads` 也没被问到）。
+  - 于是 `accessories.rs:690-692` 把材质的 shader 换掉，而参考的 MaterialEditor 载不进、留在 prefab 的 shader。
+- **判**：这一类**不是「参考那台装的东西载不进」的场景差**，而是**我们在 KK 安装上的一道闸门短路**。和 `Convert Normal Maps`（KK 没有那个设定、我们 `unwrap_or(true)`）同一族：**一个 KKS 专用的来源，在 KK 上缺席时被读成「可以」**。
+  - 所以 c03、c05、c11、c12 那几个部件的「我们有、它们没有」要从排除项移到**我们的缺陷**那一栏：照原作，这些部件该停在 prefab 的 shader。
+  - 修法（未落刀，等裁决）：KK 安装上，这道闸门要问 KK 的 MaterialEditor 实际能载什么（KK 的资源与 manifest），不能因为 KKS 路径不在就回 true。最小形式是：缺 default.xml 时不短路，往下走 `me_shader_registration_in_tree`，它会问 `me_shader_game_loads`。
+  - 影响面要量：KK 安装上所有带 ME shader 切换的卡。
+
+**③ 后处理，两侧逐项（读码；读卡器的运行时值没读回）**
+- **参考侧**（`KKCardShot.cs:842-861`）：探针新建一台相机，`camera.CopyFrom(Camera.main)`。**CopyFrom 只复制相机设定，不复制相机上的 image effect 元件**；渲染目标是 `new RenderTexture(W,H,24)`，没有 MSAA。调色只在另存的 `.graded.png` 里套。⇒ 比对用的 `.png` 是 **shader 的原始输出：没有 AA、没有 bloom、没有任何后处理**。
+- **读卡器侧**（`KKPreviewActor.cpp:13341-13402`、`ApplyStudioExposure:12814-12839`）：
+
+| 项目 | 状态 | global／local |
+|---|---|---|
+| 曝光 | Manual、bias 0、min/max 1（`ApplyStudioExposure`），`r.DefaultFeature.AutoExposure 0` | global |
+| tone curve | `ToneCurveAmount 0`、`ExpandGamut 0` | global |
+| LUT | `OK_NO_LUT=1` 时不设 | global（这一趟关） |
+| 动态模糊、晕影 | 0 | 晕影是 local 但强度 0 |
+| AA | `r.AntiAliasingMethod` 跟 `ok.Viewport.AntiAliasing`，预设 **5 = SMAA**（`r.SMAA.Quality 3`） | **local（边缘）** |
+| 超采样 | `r.ScreenPercentage` 跟 `ok.Viewport.ScreenPercentage`，预设 **200**，降采样回视窗 | **local（高频）** |
+| **bloom** | 这条路径**没有覆写**（只有 `PreserveWorld` 那一支设 0，`:13310`；`r.DefaultFeature.Bloom 0` 在另一条路，`:14352`）⇒ 引擎预设强度，**推测开着** | **local（大核、低频为主）** |
+| tonemapper 量化抖动 | 引擎预设（推，未读回） | local，±0.5 阶；推测就是跨启动那层铺满整图的底，帧序号决定（c11 那一格） |
+
+- **哪一个 volume 生效**：每次开卡 spawn 一个 `StudioPP`（priority 100、unbound、不销毁），而且每次都对**所有**既有 volume 套一遍 `ApplyStudioExposure`。LUT 只看 `OK_NO_LUT`，那是行程级的常数 ⇒ **同一行程里所有 volume 的设定逐项相同**，所以生效的是哪一个不影响读数（推，靠读码；没有运行时逐 volume 的读回）。
+- **按 hp 的构造筛**：global 那几项（曝光、tone curve、LUT）hp 免疫。AA 与超采样落在边缘，已归给过渡带。**内部那一类唯一的 local 候选是 bloom**（核大，hp 的 24 px tile 高通会拿掉大部分，但小 mip 那一层的分量留得下来），其次是量化抖动（量级在底内）。
+- **下一步只要一读**（不拍）：读卡器运行时读回生效的 bloom 强度（`r.Bloom.*`／show flag `Bloom`／PPV 的 `BloomIntensity`）。是 0 ⇒ 内部没有 local 后处理成分，「后处理两侧等价」在 hp 上成立；非 0 ⇒ 立成一个**我们有、它们没有**的成分，再决定要不要做 A/B。
+
+### 帐本 一之二百六十四之三十二：读卡器的 bloom（生效值读回、关掉的那一臂）与截图帧序号读回——协调者 一之三百四十九／三百五十
+
+**① 生效的 bloom 强度（只读，2026-12-08，F 树，KK 安装 `F:/Koikatsu/Koikatsu1/Koikatu`，合成基底 `OK_NO_LUT=1;OK_ARM_AMBSHADOW=studio`＋`EnableShadows=True`，c01）**
+- 唯一的 `PostProcessVolume_0`（unbound）：`bOverride_BloomIntensity=False`、`BloomIntensity=0.675`、`BloomMethod=BM_SOG`、`BloomThreshold=-1`、`BloomSizeScale=4`。
+- 4 个 `CameraComponent`（三个 `KKPreviewActor_n.StudioLens`、`CameraActor_0`）的 `bOverride_BloomIntensity` 全是 False，`PostProcessBlendWeight` 都是 1。
+- 其他：`r.DefaultFeature.Bloom=1`（LastSetBy Constructor）、`ShowFlag.Bloom=2`（默认）、`r.BloomQuality=5`（Scalability）。
+- 活性证明：同一份 PPV dump 里，程式会设的五项读出来是 `override=True` 加上设下的值（ExpandGamut 0、ToneCurveAmount 0、AEM_Manual、Vignette 0、MotionBlur 0），所以 bloom 那一栏的 False 是量到的。
+- **判**：bloom 开着，**没有任何一层选过它**，是引擎预设。它是「我们有、参考没有」的成分（参考探针的 RT 不带 image effect，264-31 补记二 ③）。产品预设不动。
+
+**② 关掉它的那一臂：`OK_NO_BLOOM=1`**（`KKPreviewActor.cpp`，接在 `OK_NO_LUT` 后面，只设 `StudioPP` 的 `BloomIntensity=0`，开着时 log 印 `OK arm OK_NO_BLOOM=1`）
+- `kk_reader_shots.lua` 每张卡开卡后读回每个 PPV 的 `bOverride_BloomIntensity` 与 `BloomIntensity`，解析不到就印 `unread`。
+- 臂的活性：ON 那一趟 90/90 行是 `override=False intensity=0.675000`，OFF 那一趟 90/90 行是 `override=True intensity=0.000000`。PPV 会每张卡累加一个，所以是 90 行，每个都同值。
+- 拍了 `Saved/Tests/Bloom1208on` 与 `Saved/Tests/Bloom1208off`，同一个建置，各 12 张 × full/head/torso。c06/c07 的 head 两趟都过不了取景守门（dy 178／244），和 `Close1208` 一样是 noshot ⇒ 34 格。
+- 分析：`Saved/Tests/Bloom1208.tsv`（scratchpad `bloomarm.lua`），分区类别照 264-22（band＝离任一侧轮廓 ≤2 px／out＝边缘 tile 的其余部分／int＝两侧都全是前景的 tile），对位用 ON 那张对参考的轮廓。
+  - `pert_*`：ON 对 OFF，同一像素、同一组 tile。
+  - `sig_*`：ON 对参考（r5 refdist）。
+  - `d_hp`：|hp(ON,ref) − hp(OFF,ref)|。
+  - 底：`Close1208.tsv` 的 `floor_mean`；c11 torso 标「借的」。
+
+**读数**（34 格；比值＝`pert_hp / sig_hp`，没写方向）
+- **整图 direct**：mean 5.89～6.54、mean_in 6.58～8.01、worst24 8.06～23.53，对照底 0.040～0.069 ⇒ **每一格都远在底外**。所以这一臂到得了那条路，bloom 在画面上不是 0。
+  - 这主要是一个近乎全画面的抬亮：`pert_raw` 约 6.1～7.1 阶，而 `pert_hp` 小一个量级。这和 `BloomThreshold=-1`（整张 scene color 都参与）一致；「为什么」只读程式语义，没量。
+  - `changed_px` 只当旁证：1950～82469。
+- **hp 分区**：
+
+| 类别 | `pert_hp` 范围 | 比值 min／中位数／max | `d_hp` 范围 |
+|---|---|---|---|
+| band | 0.80～9.98 | 0.034／0.086／0.431 | 0.33～5.34 |
+| out | 0.40～3.15 | 0.033／0.077／0.366 | 0.10～1.92 |
+| **int** | 0.26～1.47 | **0.025／0.076／0.268** | 0.003～1.09 |
+
+  - int 比值最高的几格：c06 full 0.268（`sig_hp` 只有 1.34）、c08 full 0.249（1.85）、c06 torso 0.215、c07 full 0.198、c12 head 0.152、c08 torso 0.147。
+- **判**（照登记）：没有一格的比值 ≫1。bloom 在 hp 上的扰动比那几格还开着的讯号小一个量级左右（int 中位数 0.076）⇒ 那几格**按量级仍可解读**。
+  - 这不是「bloom 不是成分」：它在 raw 上是 6 阶的全画面抬亮，hp 上也不是 0。
+  - 也不是「bloom 是成因」：比值最大的几格（c06、c08 的 full／torso）正是 `sig_hp` 本身最小的几格。
+  - 要比较 hp 的那一栏（逐格对参考的数字），之后用 OFF 那一组做，或至少并列 ON／OFF 两栏；`d_hp` 就是两者的差。
+
+**③ 截图帧序号读回**
+- `OKGameControl.cpp` 的 `/screenshot` 挂一次性 `FScreenshotRequest::OnScreenshotRequestProcessed`，在截图那一帧写 `<png>.frame`：`frame=<GFrameCounter> asked=<请求那帧> file=<名字>`。这是**引擎帧计数器，不是视图的 StateFrameIndex**。
+- `kk_reader_shots.lua` 每张读回、复制成 `<输出>.frame`，印 `frame=… mod8=…`；5 秒内读不到就印 `frame=unread`，不印数字。
+- **自己踩的错**：第一版在 lambda 里先 `Remove(*Handle)` 再写档。在广播中移除自己会把 lambda 的 capture（`File`、`Handle`）销毁，结果一个档都没写。
+  - 那一趟每张都印出 `frame=unread (no …png.frame)` ⇒ **读回那一侧的反面测试就是这一趟**：没有 sidecar 时它没编数字。
+  - 改成先把要用的复制成局部变数、`Remove` 放最后、写失败印 Warning。重建之后两趟 40/40 读到、0 unread，帧号逐张递增（c01 full／head／torso＝14271／14744／15250，mod8 7／0／2）。
+- **新发现，未判**：`Close1208.tsv` 里 **c05 head 的 `floor_mean` 是 0.0001**，和 c11 torso 的 0 同一类（跨启动 A-vs-A 几乎逐位相同）。那两趟没有帧序号可读，所以这一格也标「借的」，要用有帧序号的新一对来重量。
+
+**④ 那台 KK 安装的 shader 包（只读，给 一之三百五十一）**
+- `F:/Koikatsu/Koikatsu1/Koikatu/mods` 下 86 个 zipmod 全部读得开；读不开的 4 个是我们自己的快取档（`.ok_*`）。
+- `[xukmi][KK] Vanilla Plus v1.3.1` 的 manifest 宣告 15 个 shader，**有 `xukmi/HairPlus`，没有 `xukmi/HairPlusTess`**；`[xukmi][KK] FX Shaders v1.0` 只有 `xukmi/Effects/*`。
+- 86 个 manifest 里**没有任何一个宣告 `Az/...`**。BepInEx/plugins 下也没有 xukmi／Az 的包（只有 `KK_ShaderSwapper`、`MassShaderEditor` 等工具）。
+- 和参考 log 的 `Could not load shader:xukmi/HairPlusTess` 一致 ⇒ 这一台上，那两支在原作侧按构造载不进。我们这侧落到 `tree` 那个出口时答什么，要 A 线读完（E 树）。
+
+**⑤ 单代资产标记（协调者 一之三百四十九 (2)）**
+- 264-31 补记二那一栏（Az／ME shader 闸门）是在 **F 树的单代 ok-extract** 上量的（开卡当下的闸门，不是转换）⇒ 标「旧程式」，整合之后重量。
+- 264-29／264-30 的 OK 卡 fallback 读数（`okcards_fallback.csv`）用的是既有 OK 卡，量的是 head 回退那一条，不在「按代分叉」那一族；标出来，不作废。
+
+### 帐本 一之二百六十四之三十三：带帧号的 A-vs-A 新一对（OFF 基底）——`GFrameCounter` 的 mod 8 钉住了底；OFF 组对参考的新基线——协调者 一之三百五十二
+
+**条件**：F 树 efcf27ddf 的建置，合成基底 `OK_NO_LUT=1;OK_ARM_AMBSHADOW=studio;OK_NO_BLOOM=1`＋`EnableShadows=True`，KK 安装。
+- `Saved/Tests/Bloom1208off` 与 `Saved/Tests/Bloom1208off2` 是两次启动，各 12×3，c06/c07 head 照旧 noshot ⇒ 34 格。
+- 两趟 bloom 读回都是 90/90 `override=True 0`，帧号都是 40/40 读到。
+- 分析：`Saved/Tests/Baseline1208off.tsv`（scratchpad `baseline.lua`）。
+
+**① 底与帧号（登记过的否证：两张逐位元相同而 frame 不同，或 frame 相同而图不同）**
+- **mod 8 相同的 6 格**：c02 full 7/7、c02 head 4/4、c03 head 2/2、c06 torso 1/1、c08 torso 4/4、c12 head 1/1。`floor_mean` 全部 ≤0.0002，worst24 ≤0.15。
+  - 其中 c06 torso 逐位元相同，而绝对帧号是 27889 对 28657，**不同**。
+- **mod 8 不同的 28 格**：`floor_mean` 0.0524～0.0674，没有一格例外。
+- **判**：「同一帧」那个候选，照登记的否证被否掉了一半——逐位元相同而 frame 不同（c06 torso），所以**键不是绝对帧号**。
+  - 而 `GFrameCounter mod 8` 在 34/34 格上把底分成两群（≤0.0002 对 ≥0.0524），所以**底由帧号 mod 8 决定**，这一点钉住了。
+  - 和 tonemapper 抖动按 8 帧循环的模式相容，这是推；视图的 `StateFrameIndex` 没读回。
+  - 「同 mod 8 ⇒ 近乎相同」不是「逐位元相同」：6 格里只有 1 格逐位元相同，其余差 ≤0.0002。
+- **旧的两格 0 的底**：c11 torso 现在 0.0641（mod8 0/4），c05 head 0.0594（7/4），都回到群内。
+  - ⇒ 264-31 那两格「借的」可以换成这一对量到的值。旧那两趟没有帧号，但按这条规律，它们几乎一定是同 mod 8。
+- **从此**：一对 A-vs-A 要先看 mod 8。相同的那一格**不是底**，要标出来、借邻格或重拍。`kk_reader_shots` 每张都印 mod8，所以拍完当场就能分类。
+
+**② OFF 组对参考的新基线（主线那一栏，ON 并列）**
+- whole 的 hp：OFF 对 ON 差 `d_hp` 0.005～2.07。最大几格是 c07 full 2.07、c07 torso 1.71、c06 full 1.67、c08 full 1.66。
+  - `d_hp` 是 bloom 在那一格的贡献（已量），**不是误差棒**，不和对位 ±1 的误差棒（0.07～4.48）相加。
+- int 的 hp：OFF 1.73～15.99，`d_hp` 0.013～0.97。
+- raw（不是 hp，含全局偏移）：OFF 对参考比 ON 对参考远的有 29 格（例 c01 full 32.13 对 27.63）；近的 5 格是 c06 full、c06 torso、c08 full、c08 torso、c12 head（c08 head 是远的，15.08 对 15.00）。
+  - 这只是 raw 的读数，**不写方向、不配机制**。hp 那一栏对全局偏移免疫，不受这一条影响。
+- 每一格的四类（whole／band／out／int）都在 tsv 里，ON、OFF 两栏并列。之后主线那张表就用这一份当基线。
+
+**③ `kk_reader_shots --root-after`（帐本 264-32 收尾那一条的第二次付钱）**
+- 开跑前就指定收尾时要还原成什么；读到的 before 已经等于 `--game` 时印 WARN。
+- 反面测试：手动把 ini 改成 KK 再跑一张，结果印了 `WARN game root before is already --game`，收尾仍然还原成 `D:/KoikatuSunshinezz`。
+
+### 帐本 一之二百六十四之三十四：前景亮度差的符号（ON／OFF 逐格）与 OFF 基底上逐格还开着的成分——协调者 一之三百五十三
+
+**① 符号判别式**（`Saved/Tests/Sign1208.tsv`，scratchpad `signdisc.lua`）
+- 每格算 我方均值 − 参考均值（luma），ON／OFF 各一个，分三个范围：
+  - whole：整张图，含背景。
+  - fg：两侧都是前景的像素，用 OFF 对参考的轮廓位移，ON 用同一个位移。
+  - bg：两侧都是背景的像素，当对照。
+- **bg**：OFF 每一格都是 +28.19（ON +34.0～34.2）⇒ 我们的背景板比参考亮，而且是常数；它就是 bloom 拿掉前后背景那一份。
+  - **whole 被它主导**（34/34 为正），所以「整图平均」这个量在这里**不能**拿来判角色的偏移。
+- **fg，OFF：34/34 为负**，−3.12～−36.24 ⇒ 照登记：符号一致为负 ⇒ 那个偏移是真的，立成一列「**我们的角色整体比参考暗**」（OFF 基底）。
+- **fg，ON**：27 格为负、7 格为正。为正的是 c06 full／torso、c07 full／torso、c08 full／torso、c12 head（+1.2～+3.8）。
+  - ⇒ bloom 在 raw 上那 6～7 阶的抬亮，把这几格的偏暗盖过去了。照裁，**不把 bloom 加回去**。
+- **量级按卡分两群（只列，不配机制）**：
+  - c06、c07、c08 每一格 −4.1～−9.3，c12 head −3.1。
+  - c01～c05、c09～c11 −12.8～−36.2；c12 full／torso −18.9／−13.8。
+  - 一条可以对照的旧读数：12-04 量到 c06、c07、c08 的身体走 ForgeSkin，有 SH 的 KKUTS 部件 0 个；其余卡的身体与脸是 KKUTS／KKUSS。分群和这个刚好对齐。
+  - 但那是另一组读数，这里**不拿它当成因**：要判，得逐部件分开量（身体、脸、衣服各自的 fg 偏移）。
+
+**② OFF 基底上逐格还开着的成分**（主线检查清单；底与 hp 都取自 264-33 的 `Baseline1208off.tsv`）
+
+成分代号（每一项带落点，以及它在哪一个组态下未匹配）：
+- **A 脸合成**：legacy 在 sRGB 位元组上算、遮罩最近邻；原作在线性空间、双线性。
+  - 落点：`face_texture.rs` 的 `compose_face_texture_legacy`。KK 安装上一律走它，因为 `face_create_source::compose` 遇到 Shader Forge/create_head 回 None。
+  - 组态：合成基底、产品都未匹配。
+  - 只标 full、head（torso 的取景里没有脸，没逐张核）。
+- **D 角色整体偏暗**：①的 fg 符号。落点未判。合成基底（OFF）未匹配；产品里被 bloom 部分盖住。
+- **E 贴地平移**：落点 `KKPreviewActor.cpp:8128-8129`，产品与合成基底都是（Studio 不贴）。
+  - c06、c07；head 视角被取景守门拦下，所以那两格没有读数。
+- **F `_NormalMapDetail`（腹肌）**：原作那一槽是一张 RenderTexture，我们的是空的（12-04）。落点在 ME override 那条线。
+  - c10 确定；c01 帐上有，标 `F?`。
+- **J c08 脸用卡片 ME 的 MainTex**：两侧应该相同，没逐格对过。
+- **K 锁骨带**：c02、c04 的 torso 矩形比别卡高 2～4 倍（264-31），没有归因。
+- **M 照卡片换了 ME shader 的部件**：参考那台载不进，停在原 shader。部件见 264-31 补记的表与补记二。
+  - KKUSS 那两件（c03 眼线、c12 鞋）走 `kkuss` 出口，是既定排除项 ⇒ 一列，不是一刀。
+  - Az／xukmi 那几件等 A 线读完 `tree` 出口再定类。
+  - 每件在哪个视角可见，没逐张核。
+- **每一格都有、不逐列重复的三项**：
+  - SMAA＋200% 超采样：只在 band（`KKPreviewActor.cpp` view setup）；参考没有 AA；产品与合成基底都未匹配。
+  - tonemapper 抖动：量级就是底；由 mod 8 决定，264-33。
+  - 轮廓对位：±1 px 误差棒那一栏。
+- **合成基底已匹配、只在产品组态开着**（不进下表）：
+  - bloom：引擎预设 0.675，产品开着；合成基底用 `OK_NO_BLOOM=1` 拿掉（264-32）。
+  - LUT：`OK_NO_LUT=1`。
+  - 主光：正面视角按构造已匹配；产品是捏人 trilight＋相机光（264-17）。
+  - `_ambientshadowG`：`OK_ARM_AMBSHADOW=studio`。
+  - SH：按构造不是成分。
+
+| 卡 | 视角 | hp OFF | hp ON | d_hp（bloom） | ±1 px 误差棒 | 底（OFF 对 OFF2） | fg 偏移 OFF | 还开着的成分 |
+|---|---|---|---|---|---|---|---|---|| c01 | full | 13.417 | 13.243 | 0.174 | 0.764 | 0.0524 | -30.76 | D、A、F? |
+| c01 | head | 9.863 | 9.467 | 0.397 | 1.334 | 0.0594 | -23.04 | D、A、F? |
+| c01 | torso | 7.129 | 7.090 | 0.039 | 0.507 | 0.0606 | -35.84 | D、F? |
+| c02 | full | 13.625 | 13.431 | 0.194 | 0.550 | 0.0000（同 mod8，不是底） | -31.31 | D、A |
+| c02 | head | 12.916 | 12.292 | 0.624 | 1.561 | 0.0001（同 mod8，不是底） | -23.40 | D、A |
+| c02 | torso | 7.779 | 7.691 | 0.088 | 0.488 | 0.0594 | -36.24 | D、K |
+| c03 | full | 8.839 | 8.724 | 0.115 | 0.621 | 0.0530 | -21.19 | D、A、M(眼线 KKUSS、牙 xukmi) |
+| c03 | head | 7.367 | 7.182 | 0.185 | 1.669 | 0.0000（同 mod8，不是底） | -12.84 | D、A、M(眼线 KKUSS、牙 xukmi) |
+| c03 | torso | 5.362 | 5.313 | 0.049 | 0.504 | 0.0620 | -21.63 | D、M(眼线 KKUSS、牙 xukmi) |
+| c04 | full | 12.468 | 12.437 | 0.031 | 0.572 | 0.0539 | -32.70 | D、A |
+| c04 | head | 9.203 | 8.924 | 0.279 | 1.073 | 0.0619 | -22.52 | D、A |
+| c04 | torso | 7.162 | 7.143 | 0.019 | 0.363 | 0.0674 | -36.19 | D、K |
+| c05 | full | 13.264 | 13.188 | 0.075 | 0.689 | 0.0531 | -30.92 | D、A、M(眼线 Az) |
+| c05 | head | 10.362 | 10.085 | 0.277 | 1.566 | 0.0594 | -23.00 | D、A、M(眼线 Az) |
+| c05 | torso | 7.031 | 6.977 | 0.054 | 0.441 | 0.0621 | -35.68 | D、M(眼线 Az) |
+| c06 | full | 7.163 | 5.496 | 1.667 | 3.174 | 0.0542 | -4.71 | D、A、E |
+| c06 | torso | 6.369 | 5.546 | 0.823 | 1.205 | 0.0000（同 mod8，不是底） | -4.08 | D、E |
+| c07 | full | 25.062 | 22.996 | 2.066 | 4.479 | 0.0524 | -4.77 | D、A、E |
+| c07 | torso | 34.535 | 32.822 | 1.713 | 0.072 | 0.0636 | -5.90 | D、E |
+| c08 | full | 9.369 | 7.714 | 1.655 | 2.333 | 0.0539 | -5.67 | D、A、J |
+| c08 | head | 11.585 | 10.731 | 0.853 | 1.948 | 0.0628 | -9.26 | D、A、J |
+| c08 | torso | 7.684 | 6.692 | 0.993 | 1.958 | 0.0002（同 mod8，不是底） | -6.33 | D、J |
+| c09 | full | 9.236 | 9.278 | 0.043 | 0.801 | 0.0530 | -32.09 | D、A、M(牙 xukmi) |
+| c09 | head | 9.938 | 9.657 | 0.281 | 1.303 | 0.0593 | -13.62 | D、A、M(牙 xukmi) |
+| c09 | torso | 6.056 | 6.042 | 0.014 | 0.444 | 0.0622 | -31.82 | D、M(牙 xukmi) |
+| c10 | full | 17.244 | 17.101 | 0.143 | 0.884 | 0.0527 | -19.39 | D、A、F |
+| c10 | head | 12.949 | 12.698 | 0.251 | 1.476 | 0.0599 | -26.25 | D、A、F |
+| c10 | torso | 11.373 | 11.359 | 0.014 | 0.479 | 0.0607 | -24.19 | D、F |
+| c11 | full | 10.886 | 10.914 | 0.028 | 0.661 | 0.0532 | -31.03 | D、A、M(眼线 Az) |
+| c11 | head | 9.029 | 8.781 | 0.248 | 1.199 | 0.0592 | -24.63 | D、A、M(眼线 Az) |
+| c11 | torso | 6.110 | 6.104 | 0.005 | 0.378 | 0.0641 | -34.85 | D、M(眼线 Az) |
+| c12 | full | 14.111 | 14.018 | 0.093 | 1.332 | 0.0527 | -18.90 | D、A、M(鞋 KKUSS、HAIR2 xukmi、panst IBL、prim Az) |
+| c12 | head | 9.163 | 8.878 | 0.285 | 2.239 | 0.0000（同 mod8，不是底） | -3.12 | D、A、M(鞋 KKUSS、HAIR2 xukmi、panst IBL、prim Az) |
+| c12 | torso | 8.647 | 8.407 | 0.240 | 1.383 | 0.0613 | -13.77 | D、M(鞋 KKUSS、HAIR2 xukmi、panst IBL、prim Az) |
+- c06、c07 的 head：noshot（E）。
+- **怎么读这张表**：
+  - 每一格都至少有 D 与「每一格都有」的那三项 ⇒ **34/34 格仍然开着**，没有一格可以按结案条件结。
+  - 除了 D 与 A 之外没有别的成分的格只有 c02、c04 的 full／head 四格，它们是把 D 拆开之后最先可能结的候选。M 那一栏是按卡标的：例如 c05 torso 也标了 M，而眼线在 torso 里看不看得到，没核。
+  - 有 M 的格要先定类（排除或可比），才能判。
+- 表里的底：同 mod8 的 6 格标「不是底」，判那几格时借同视角邻格的底（full 0.052～0.054、head 0.059～0.063、torso 0.060～0.067）。
+
+### 帐本 一之二百六十四之三十五：D 拆到部件层——偏暗跟着身体的材质家族走（KKUTS −10～−38 对 ForgeSkin −2～−5），脸与头发不分家族——协调者 一之三百五十四
+
+**拍法**
+- 合成基底：OFF（`OK_NO_LUT=1;OK_ARM_AMBSHADOW=studio;OK_NO_BLOOM=1`＋`EnableShadows=True`），KK 安装，F 树 efcf27ddf 的建置。
+- 三趟（每趟 4 张卡），各自 claim／release slot，`--root-after D:/KoikatuSunshinezz`。
+- 每一格在同一次启动里拍 7 张：
+  - 基底一张。
+  - 累加的 `ok.Debug.HideParts` 五张：neg（藏一个不存在的名字）→ body（`o_body_a`）→ +face 组（`cf_O_*`、`cf_Ohitomi*`、`o_tang`）→ +hair（`cf_hair_*`）→ +clothes（`o_top_*`、`o_bra_a` 等 13 个名字）。
+  - reset 一张（再藏那个不存在的名字，清掉堆叠，也当第二个负控）。
+- 部件名单取自同一基底的 `ok.Debug.DumpParts live`（`Saved/Tests/Parts1208dump`），12 张卡各自的 live actor。
+  - 九张是裸体测试卡，头发相同（`cf_hair_idol_b_*`），所以 hair 组跨卡是同一组部件。
+  - 只有 c07、c08、c12 有衣服。
+- 产出：`Saved/Tests/Parts1208`（244 张：34 格 × 7，加上 c06/c07 head 的 6 张 badframe）；表在 `Saved/Tests/Parts1208.tsv`（scratchpad `partsplit.lua`）。
+
+**同一把尺**
+- 一个部件的像素＝基底前景里，藏掉那一组时 luma 变化 >4 的像素，按 body→face→hair→clothes 的顺序归属；没有任何一组改到的前景记为 rest（配件，例如 `on_head_ribonmid`、`O_nosetama`）。
+- 对位：基底对参考的轮廓位移，每格一次。
+- 范围：fg∩fg，和 264-34 同一个定义。
+- hp 用整个 fg∩fg 的 tile 均值，所以每个部件用的是同一把尺。
+- 尺的校准：各部件加总的 `all` 那一列和 264-34 的 fg 偏移逐格对上（例 c01 full −30.78 对 −30.76）。
+
+**负控与正控**
+- neg 与基底之间变化 >4 的像素最多 59 个，reset 最多 17 个（每张 1.6M 像素）⇒ 藏一个不存在的名字不改画面，堆叠也清得掉。
+- 正控：body 组在每一格都抓到像素（c12 head 4400 个到 c11 torso 486106 个）。
+
+**读数**（offset＝我方 − 参考的平均 luma；只算 n_meas ≥1000 的格；ForgeSkin 那一栏排除 c07，理由见下）
+
+| 部件 | KKUTS 身体的卡（9 张，27 格） | ForgeSkin 身体的卡（c06、c08，5 格） |
+|---|---|---|
+| body | −38.41～−10.33，中位数 −32.69 | −4.56～−1.51，中位数 −3.31 |
+| face | −17.26～+34.76，中位数 −7.99 | −10.92～−2.09，中位数 −8.85 |
+| hair（两群都是 ForgeHair） | −25.45～+24.67，中位数 −14.87 | −23.20～−14.35，中位数 −17.20 |
+| clothes（Forge*） | c12：−7.78～−6.54 | c08：−8.39～−5.71 |
+
+- 判，照登记那两支：
+  - **body 按家族分开，一个数量级**（KKUTS 中位数 −32.7 对 ForgeSkin −3.3）。
+  - **face 与 hair 不分开**：两个身体家族的卡上，脸都在 −8～−9 附近，头发都在 −15～−17 附近。
+  - 所以 D 拆成具名的几列：
+    - **D1 KKUTS 身体偏暗**（−10～−38）。
+    - **D2 头发偏暗**（ForgeHair，所有卡，约 −15）。
+    - **D3 脸偏暗**（两个家族都有，约 −8）。
+    - **D4 衣服**（Forge*，约 −6）。
+  - 264-34 那个「按卡分两群」**几乎全是 D1**：身体占前景像素的大头；c12 head 的身体只有 4400 像素（衣服占大头），所以那一格只有 −3.1。
+- **前提怎么验的、还差什么**（协调者 一之三百五十四 (2)）：
+  - 这一次是部件层逐格并排，和 shader 家族那组读数可比。
+  - 但家族与卡仍然混在一起：ForgeSkin 只有 c06、c08 两张有效，肤色、卡片参数也不同。
+  - 所以「D1 由 KKUTS 那条路产生」是第一候选，**没有钉住**。要钉住，得在同一张卡上换家族（同一个身体分别走 KKUTS 与 ForgeSkin），只差那一项。
+- **离群，只列**：
+  - c09 face 是 +31～+35（三格都是，唯一明显偏亮的脸）。
+  - c12 hair +19～+25（三格；c12 的头发也是 `cf_hair_idol_b_*`，和其他卡同名，但偏亮）。
+  - c10 rest −65～−74（3500～14733 像素，比别卡的 rest 大一个量级；rest 是没有被任何组藏掉的前景，内容没核）。
+  - c03 face −4～+1，在 KKUTS 卡里偏亮。
+- **c07 排除**：c07 的对位本来就是大成分（264-31：iou .81、dy −126，贴地平移加 Q 版）。它的 body 只有 1397／9708 像素，而 face 是 +42～+53、clothes −36 ⇒ 位移没对上，部件读数不可用。
+
+**成分表（264-34）的更新**
+- D 换成 D1～D4 四列。c02、c04 的 full／head 四格是 D1＋D2＋D3＋A。
+- 「除了 D 与 A 没有别的成分」那句照旧成立，只是 D 现在有名字了。
+
+### 帐本 一之二百六十四之三十六：两个符号相反的离群值与「家族开关」那一读——参考那侧的身体本来就是 KKUTS，D1 是我们的 KKUTS 对原作的 KKUTS——协调者 一之三百六十
+
+全部是纯读（现有截图、`Parts1208dump`、参考的 `CardNN.parts.tsv`），没开读卡器，没拿 slot。
+
+**① c09 face +31～+35**
+- 并排看 head 视角：参考 c09 在两只眼睛周围各有一块**实心黑框**，我们没有（参考截图 `KKShotCoord12/Card09.shot-head.png`）。
+- 这一类帐上已有：13934 行把 c07、c09、c10 的眼部整块遮盖归入「污损不复制」，17745 行也记过 c09 head 被这块黑框污染。
+- ⇒ c09 脸「偏亮」是**参考那一侧的污损**，按既有裁决是排除项，不是新缺陷。D3 那一列的 c09 三格要标「被参考污损污染」，不进 D3 的统计。
+
+**② c12 hair +19～+25**
+- 两侧的头发网格相同：参考 `parts.tsv` 是 `cf_hair_idol_b_00..04`，`cf_m_hair_b_01_00`，`Shader Forge/main_hair`；我们是同名部件，`M_ForgeHair`。
+- 两侧的脸都是 KKUTS。
+- 并排看 head 视角：参考的头发近乎纯黑；我们的黑发上有一层**浅蓝的光泽／边光**，所以平均比参考亮。
+  - 别的卡是棕发，光泽在浅色底上被暗部的差盖过去；c12 是黑发，加上去的那一层就成了主项。
+  - 这是一笔**观察**，光泽那一项的值（髮光泽 cat 433、颜色、强度）没读。
+- 同一对图上顺带看到两件，各自一列、未量：
+  - 参考 c12 有灰色的粗眉毛（带一道蓝），我们的画面上看不到眉毛。
+  - 我们的鼻梁有一条灰色竖带，参考没有。
+
+**③ c10 rest −65～−74**
+- 「rest」＝藏掉 body、face 组、hair、clothes 四组之后都没变的前景。c10 head 有 19361 个这样的像素：集中在 y 800～1000，就是肩与手臂；平均 RGB (165,136,124)，是肤色偏暗。
+- 对照 c01 head 只有 2814 个，平均 (108,90,83)，是配件与发下暗部。
+- 并排看：我们 c10 的肩臂有一片片棕色斑驳，参考是光滑的浅色皮肤。
+- 推（未量）：那是一层**没有 OKPart 标签**的绘制物，盖在身体上。`ok.Debug.HideParts` 与 `DumpParts` 都只认带标签的部件，所以它在两个工具里都看不见。
+  - 帐上 c10 有 `cf_m_bodytights.003`、`air_D` 两个 ME 条目（264-31 补记）——那一层是不是它们，没核。
+  - 要核，得列出那个 actor **所有**的 primitive 元件，不只带标签的。这是一个新的小工具需求。
+
+**④ 「家族开关」那一读**（协调者 一之三百六十 (3)）
+- 现有开关：
+  - `OK_KKUTS_DEBUG`／`OK_KKUTS_PATCH` 只改 KKUTS 那支程式，不换配方。
+  - `OK_ME_SHADER_LOADS=0`（`accessories.rs:353/378`）只关掉「这台装得进吗」那一问，不是换家族。
+  - `OKRuntimeSharedMaterialRecipe`（`KKRuntimeSharedMaterial.cpp:232`）按 `SourceMetadataJson` 的 `shader` 挑配方，没有任何环境变数介入。
+  - ⇒ **没有现成的家族开关**。
+- **而读参考的 `parts.tsv` 之后，那个开关不需要了**——参考那侧身体与脸的 shader：
+
+| 卡 | 参考 | 我们 |
+|---|---|---|
+| c01～c05、c09～c12 | KKUTS | KKUTS |
+| c07、c08 | `Shader Forge/main_skin` | ForgeSkin |
+| c06 | **`KKUTSitem`** | ForgeSkin |
+
+  - ⇒ **D1 不是「家族不同」**：那 9 张卡两侧都是 KKUTS，而我们暗 −10～−38。D1 是**我们的 KKUTS 对原作的 KKUTS**，钉在 KKUTS 那条路上，而且不需要同卡换家族。
+  - 对照组：c08 两侧都是 main_skin，偏移 −1.5～−4.6。
+  - 「换家族」那一臂若做了，量到的会是「我们的 ForgeSkin 对原作的 KKUTS」，那是另一件事。
+  - **c06 是一列新的**：参考是 `KKUTSitem`，我们是 ForgeSkin ⇒ **我们这一侧没有照卡片换成 KKUTSitem**。
+    - 更正同日初稿：配方本身是有的——`KKRuntimeSharedMaterial.cpp:275` 把 `KKUTSitem`／`KKUTSitem_Tess` 映射到 `KKUTSItem`，绑定表也在（`KKUTSItemBindings.inl`）。所以缺的不是配方，而是上游没把这个 shader 名字交下来：Rust 侧对 c06 这个 ME 切换答了「不换」。是哪一个出口答的，没读；候选是 ME 闸门的 `tree`／`no-list` 出口，那正是 A 线在 E 树读的那一条。
+    - c06 的 body 偏移只有 −2～−3，所以这一列对亮度的影响小，它是一个**配方没对上**。
+- D1 的下一步，是 KKUTS 那条路上逐项对一次 uniform：卡片值、ramp、阴影色、`_ambientshadowG`、光的颜色与强度，取 c01 身体，两侧各读一次。范围交协调者。
+
+### 帐本 一之二百六十四之三十七：D1 的 KKUTS uniform 两侧逐项对——材质值 130/137 两侧相同；而前提检查挡下来了：`OK_ARM_AMBSHADOW` 那条臂从 264-2x 起就不在树上，「OFF 基底的环境阴影是 Studio」那半句从那时起都没生效——协调者 一之三百六十一 (6)、三百六十二
+
+**条件**：F 树 efcf27ddf 之后的建置，加一个临时 log（`OK_UNIFORM_SOURCE`，只在 `KKRuntimeSharedMaterial.cpp`，已拿回 HEAD、`git diff` 为空、未提交）。KK 安装 `F:/Koikatsu/Koikatsu1/Koikatu`。我们的组态写的是 OFF 基底（`OK_NO_LUT=1;OK_ARM_AMBSHADOW=studio;OK_NO_BLOOM=1`＋`EnableShadows=True`），但下面第 ② 节说明，其中 `OK_ARM_AMBSHADOW` 没有作用。
+- 我方：c01、c08 取 `Saved/Tests/Uni1208ours`；c03、c12 取 `Uni1208src2`；来源 log 在 `Uni1208src/reader.log`、`Uni1208src2/reader.log`。
+- 参考：`Saved/Tests/KKUni1208`，KK CharaStudio，`--tex-info --uniforms <141 个名字>`，Card01..04 依序是 c01、c03、c08、c12。BepInEx config 3315 档、plugins 510 档，跑前跑后都是 0 differ。
+- 每一趟之后 `Config/DefaultGame.ini` 的 hash 都是 `CB93319E…EEDB6`；读卡器的 root 回到 `D:/KoikatuSunshinezz`。
+- 表：`Saved/Tests/D1Uniforms1208.tsv`（scratchpad `d1cmp.lua`）。
+
+**范围与分母**
+- 程式实际读的 uniform：`GKKUTSUniforms` 141 个。这张表由产生器只列被读的，所以 141 个全在范围内。
+- 宣告层的大小写（读 `KKUTSBindings.inl`；两侧是同一个 zipmod 的同一个 shader）：
+  - 95 个与属性表逐字同名；只差大小写的 0 个；没有属性的 46 个（全域、`_ST`、引擎量）。95＋46＝141。
+  - uniform 表内的大小写对 0 个，属性表 160 个属性之内也是 0 个。
+  - ⇒ 跨侧那一半关掉了：原作按大小写敏感绑定，而这个 shader 没有任何一对只差大小写的名字。
+- 我方的大小写（临时 log，每个 uniform 印三样：卡片的 key 怎么拼、查找用的 key、值最后从哪里来）：
+  - c01 身体的来源 key 有 210 个，c03 有 214 个，c12 有 208 个。三张卡里「同一个 key 有两种拼法」都是 0 个。
+  - c01 每块 137 行：95 个 exact（卡片 key 与 uniform 逐字相同）、34 个是宣告预设、8 个是宣告预设再被场景覆写；lowercase 回退用到 0 次。c01 的 4 块逐字相同。
+  - 场景覆写那 8 个：`_LightColor0`、`_WorldSpaceLightPos0`、`_ambientshadowG`、`_linewidthG`、`_LineColorG`、`unity_SHAr/g/b`。`unity_OcclusionMaskSelector` 是呼叫点写死的 `(1,0,0,0)`，列为 (const)；log 里把它记成 default，是我那个旗标漏列了它。
+  - `_ST` 那一类记成 default，意思只是「没有同名 key」；`_ST_x` 那条按轴的回退没有进 log，读数全是 `1,1,0,0`。
+  - ⇒ 「大小写不敏感（我们送的）」与「大小写敏感（原作读的）」在这 4 张卡上没有任何一个 uniform 不同。
+
+**空间**：type 0（Color）在 Unity 线性空间由引擎转成线性，我们的 `Convert` 也转（`KKRuntimeSharedMaterial.cpp:101`，`Gamma = P.Gamma || Type==0`）。属性表里带 `[Gamma]` 的有 0 个。参考探针印的是材质存的 gamma 值，比对时把 type 0 换成线性；全域量照原值比。
+
+**读数（c01，137＋4）**：same 130、DIFF 7、我方没有的 4（`_WorldSpaceCameraPos` 与三个矩阵，是引擎量）。
+- 材质值（95 个 exact 加 34 个预设）两侧逐值相同，容差 1e-3，包括 ramp／阴影色／step／feather、`_MainTex` 色、`_GI_Intensity`。
+- 那 7 个全是全域量：
+
+| uniform | 我方 c01 | 参考（全域 getter） | 判 |
+|---|---|---|---|
+| `_ambientshadowG` | `0.019,0.027,0.039,0.218` | `0.502,0.502,0.502,0.782` | **前提检查失败**，见 ② |
+| `unity_SHAr/g/b`、`unity_SHC` | 捏人 trilight | 0 | getter 读不到 renderer 实际拿到的那一份（帐上已知）；`_GI_Intensity=0` 两侧相同 ⇒ 按构造不是成分 |
+| `unity_ProbeVolumeParams`、`SizeInv` | 0 | `0,1,1,0`／`1,1,1` | x＝0 ⇒ 两侧都没开 probe volume ⇒ 不是成分 |
+
+**① 光（前提检查）**：`_LightColor0` 都是 `1,1,1,1`；`_WorldSpaceLightPos0` 都是 `0,0.643,0.766,0` ⇒ 对上。
+
+**② `_ambientshadowG`——登记的前提这一次没有成立**
+- 帐上写它「已匹配」，依据是 264-18 那条临时臂 `OK_ARM_AMBSHADOW=studio`（rgb 0.2158645，alpha＝1−shadowDepth）。
+- 而 18865 行记着：那条臂和 `KKRuntimeSharedMaterial.cpp` 的改动一起「已 `git checkout HEAD`」。今天在整棵树的 `*.cpp/h/inl/rs/lua` 里 grep `ARM_AMBSHADOW`，0 笔。
+- ⇒ 从那一刻起，每一趟在组态里写 `OK_ARM_AMBSHADOW=studio` 的，那个变数都没有作用。受影响的是 264-31 的 Close1208a/b、bloom 那几趟、264-32～36 的 OFF 基底，以及今天这几趟。
+- 我方实际送出的是 Scene.Ambient `0.019/0.027/0.039`，alpha＝`1−_ShadowDepth`＝0.218。参考的 alpha 是 0.782（正好是我们的 1−x），rgb 是 128/255。
+- 参考 rgb 的空间未判：这是 `Shader.GetGlobalVector` 的原值；全域是用 SetGlobalColor 还是 SetGlobalVector 写进去的，没读。264-18 的臂当时按 gamma 解成了 0.2159。
+- 对照（照登记的规则）：
+  - c03、c12 我方送出的值与 c01 相同 ⇒ 解释不了卡之间 −10 到 −38 的散布，只可能是共同的那一份偏移。
+  - c08 我方也是这个值、参考也是 0.502/0.782，两侧也不同，而 c08 的偏移只有 −1.5～−4.6。照登记的规则，它不能单独解释 D1。但限定一句：c08 两侧是 main_skin／ForgeSkin，这个量在那两支程式里的权重和在 KKUTS 里一不一样，没量。所以 c08 只说明「这个差异不必然产生大偏移」，不说明「在 KKUTS 里也小」。
+- 不写成因。要判它是不是 D1 的成分，需要一条值的臂：把那条臂恢复，在 KKUTS 卡上 A/B。
+- 而这一笔本身就是一列：**OFF 基底的成分表从 264-2x 起就少了一项**。264-31 到 264-36 那些读数是在环境阴影没匹配的情况下量的，而那几节写的都是「环境阴影 Studio」。
+
+**③ c12 自己的一列（不进 D1）**：除了上面 7 个，还多 6 个材质值不同——`_1st_ShadeColor`（我方灰 0.692，参考偏肤色 0.791/0.644/0.624，a 0.804）、`_2nd_ShadeColor`（差 0.0015）、`_1st_ShadeColor_Step` 0.96 对 0.86、`_2nd_ShadeColor_Step` 0.88 对 1、`_Color3`、`_LiquidTiling` 2 对 3.5。
+- c12 的 D1（full/torso −34）和 c01 一样，而 c01 没有这 6 个差异 ⇒ 这 6 个解释不了 D1。来源（男卡的 ME，还是 KKUTS 换 shader 时的值）没读。
+
+**对照卡各自答哪一问**
+- c03：KKUTS 身体，逐卡偏移最小（−22.6／−15.2／−22.7）。答「哪些差异跟着量级走」——没有：c01 有差异的 key，c03 我方的值都与 c01 相同。
+- c12：协调者指定的 −10.33 那一格是 c12 **head**，那一格的身体只有 4364 px（衣服占大头）；c12 的 full/torso 是 −34.1／−34.5。所以 c12 不是「偏移小的卡」，这里照样列出。
+- c08：只对两个家族都读的 key（光、`_ambientshadowG`）。141 个里 c08 我方有值的 45 个；DIFF 只有 `_ambientshadowG` 1 个。
+- 没有一张对照卡回答「这个 key 是不是成因」。
+
+**keyword 状态**：参考身体材质的 keyword 是 `_ALPHA_A_ON _ALPHA_B_ON _LINETEXON_ON _NIP_ON _OUTLINE_ON`，四张卡相同，没有任何一个 KKUTS 的 shader_feature keyword ⇒ Unity 按每组的第一个选 variant。我方是 blob 12（`_IS_TRANSCLIPPING_OFF … _IS_ALPHA_OFF`，没有 `SHADOWS_SCREEN`）。参考侧这一 pass 的光有阴影（quality `shadows=All`、Directional Chara `Soft`），那里会不会选到带 `SHADOWS_SCREEN` 的 blob 13，没读（探针没有 variant 读回）。这一格写「未判」。
+
+
+### 帐本 一之二百六十四之三十八：两件 piggyback——c06 身体的出口是 skin 切换的允许清单（不含 `kkutsitem`），连 `me_shader_game_loads` 都没走到；Az 名字在 12 张 KK 卡上 outfit 0 请求 19 笔、部件在的 2 笔——协调者 一之三百六十二
+
+**条件**：F 树 HEAD 的 `ok-extract` CLI，KK 安装 `F:/Koikatsu/Koikatsu1/Koikatu`，每张卡开 outfit 0，`cmd /c … > file 2>&1`（不经 console 折行）。临时追踪印在 `apply_me_shader`／`me_shader_registration_derive` 里，用 `OK_ME_LOADS_TRACE` 开；已拿回 HEAD，`git diff --quiet` 结束码 0，再在 HEAD 重建一次。没开读卡器，没拿 slot。产出：`Saved/Tests/C06Trace1208/`、`Saved/Tests/AzMe1208/c01..c12.txt`。
+
+**(1) c06**
+- 卡片的 ME 表有 `(4,0,0,"cf_m_body") → KKUTSitem` 与 `(4,0,0,"cf_m_face_00") → KKUTSitem`。
+- 身体：`apply_me_shader` **从来没以 role=body 进入过**。函数顶上那一行入口印在 c06 是 0 行，c01 是 1 行（`bodyenter … overrides=164`），接着是 `hit role=body … want=KKUTS` 与 `me_shader_game_loads KKUTS: registrations=[("KKUTS", "…[nHaruka] KKUTS v2.3.zipmod")]`。
+- 原因读出来了：身体／脸的 skin 切换走 `switched_to_forge_skin`（HEAD `accessories.rs:894`），它只在目标属于允许清单时才呼叫 `apply_me_shader`。清单在 `:901`：`koikano/main_skin | shader forge/main_skin | kkuss | kkussalpha | kkuts | kkuts_tess | kkutsalpha | kkutsalpha_tess`，**没有 `kkutsitem`** ⇒ c06 的身体留在 prefab 的 `Shader Forge/main_skin`（CLI `body draw … shader=Shader Forge/main_skin`），读卡器那一侧就是 ForgeSkin。
+- ⇒ 在 F 树上，c06 身体的出口**不是** `why=kkuts`，也不是 `tree`／`no-list`：那几个出口都在 `me_shader_registration` 里，而这张卡的身体走不到那里。`KKUTSitem` 的 `registrations=[...]` 一行都没有印，因为没有被问到。
+- A 线在 E 树读到的 `why=kkuts` 与这里不一致。两棵树的这一段是不是同一份，没比。下一步是在 E 树跑同一个 CLI，或贴出 E 树那一行的位置；在那之前写「两树读数不一致、未解」。
+- 顺带读到的另一条（脸，不是这一问）：`cf_m_face_00 → KKUTSitem` 走 `head_body.rs` 直接呼叫 `apply_me_shader`。在这个 KK 根上，`me_shader_registration_derive` 读不到 `<root>\kks_decomp\plugins\KKS_Plugins\KKS_MaterialEditor\KK_Plugins.Resources.default.xml`（`defaults_read=false`），于是在 HEAD `:322` 直接回 `(true, None)` ⇒ **任何名字都答「已注册」**，KKUTS 分支与 `me_shader_game_loads` 都走不到。不管带不带基础库（`OK_BASE_LIBRARY=X:/none`）都一样。c01 的 log 里确实有 `me_shader_game_loads KKUTS` 那一行；在这个根上它不可能来自 derive，所以是从别的呼叫点来的（HEAD 里另有 `:773` 等呼叫点，具体是哪一个没读）。
+  - 影响面没量：KK 根上每一个 ME shader 切换都会从这个出口拿到 true。这是自己的一列。
+
+**(2) `Az/...` 在 12 张 KK 卡上的分母**（按名字；只数 ME 表，不看 guid）
+- 每张卡的 ME 表全数印出（`map` 行），看 outfit 0 的 key 在开卡时有没有被问到（`hit` 行 ＝ 那个部件真的在、而且走到了 `apply_me_shader`）。
+- `want=` 的正则：协调者给的 `(\S*)` 在含空白的 shader 名上**不匹配**（c06 的 `Shader Forge/main_alpha`、c12 的 `MatCap/Bumped/Textured Multiply`，各 1 行，`nomatch` 照印），所以计数改用 `(.*)$`，那两行不是 Az。
+
+| 卡 | ME 表条目 | Az 条目（全部服装） | 其中 outfit 0 | outfit 0 部件在（hit） | 名字 |
+|---|---|---|---|---|---|
+| c01 | 164 | 14 | 2 | 0 | StandardCutoff |
+| c02 | 163 | 13 | 1 | 0 | StandardCutoff |
+| c03 | 164 | 13 | 1 | 0 | StandardCutoff |
+| c04 | 162 | 13 | 1 | 0 | StandardCutoff |
+| c05 | 163 | 14 | 2 | **1**（`cf_m_eyeline_00_up` → `Az/StandardAlphaAlt`） | StandardAlphaAlt、StandardCutoff |
+| c06 | 163 | 13 | 1 | 0 | StandardCutoff |
+| c07 | 1 | 0 | 0 | 0 | — |
+| c08 | 23 | 0 | 0 | 0 | — |
+| c09 | 163 | 13 | 1 | 0 | StandardCutoff |
+| c10 | 164 | 14 | 2 | 0 | StandardCutoff |
+| c11 | 163 | 14 | 2 | **1**（`cf_m_eyeline_00_up` → `Az/StandardAlphaAlt`） | StandardAlphaAlt、StandardCutoff |
+| c12 | 147 | 52 | 6 | 0 | StandardAlpha、StandardCutoff |
+| **合计** | | **183** | **19** | **2** | 22 个名字里出现 3 个 |
+
+- 没 hit 的那 17 笔 outfit 0 条目，指向的是这张卡 outfit 0 没穿的部件（`cf_m_bodytights.003`、`air_d`、c12 的 `c1-1`／`c1-3`／`mf_m_primmaterial`）。
+- 范围：CLI 只开 outfit 0，其他服装的 166 笔没有判部件在不在。分母说的是「读卡器预设的那套服装」。
+
+
+### 帐本 一之二百六十四之三十九：`_ambientshadowG` 的值臂（`4f94ca8c1`，进版控、预设关）——D1 共同那一份几乎不动，候选被赶出 uniform 表；而同一个臂把 D2（头发）与 D4（衣服）大半消掉——协调者 一之三百六十四
+
+**条件**：F 树 `4f94ca8c1`（臂进版控、预设关；产品预设不动）。KK 安装 `F:/Koikatsu/Koikatsu1/Koikatu`。基底 `OK_NO_LUT=1;OK_NO_BLOOM=1`＋`EnableShadows=True`，两臂只差 `OK_ARM_AMBSHADOW=studio`。
+- 协定与 Parts1208 相同：12 张卡 × full/head/torso × 7 个变体（neg/body/face/hair/clothes/reset 加基底），同一组 HideParts 名单。
+- 尺与 D1 同一把：scratchpad `partsplit.lua`，逐部件 fg 偏移（我方减参考），每格一个位移，范围 fg∩fg，n_meas ≥1000。
+- 产出：
+  - `Saved/Tests/Parts1208arm`（+`.tsv`）：ARM，12 张。
+  - `Saved/Tests/Parts1208off2`（+`.tsv`）：同一个建置的 OFF，c01、c03。
+  - OFF 的全 12 张沿用 `Parts1208`。那一趟实际上也是「臂不在」：264-37 说明 `OK_ARM_AMBSHADOW` 那时没有作用。
+- 每趟之后：ini hash `CB93319E…EEDB6` 不变，root 回到 `D:/KoikatuSunshinezz`。
+- 失败只有 c06、c07 的 head 取景（frame off，重拍两次仍然 off），和 Parts1208 同样那两格。
+
+**活性**（照 ①，这一趟自己读回，不继承）：每张卡开完、拍之前，`ok.Mat show o_body_a` 读四个量，每张卡的每个槽都逐一读。
+- ARM：12/12 张、每个槽都是 `_ambientshadowG = 0.215861×3, 0.782051`。
+- OFF2：`0.019, 0.027, 0.039, 0.217949`。
+- 两臂相同：`_LightColor0 = 1,1,1,1`；`_WorldSpaceLightPos0 = 0, 0.642788, 0.766045, 0`；`_GI_Intensity = 0`。
+- 参考 rgb 的空间（顺手读的一句）：KK `Studio/SystemButtonCtrl.cs:1143` 是 `Shader.SetGlobalColor(ChaShader._ambientshadowG, ambientShadow)`，`a = 1 − ambientShadowG`（KK decomp，Assembly-CSharp／CharaStudio_Data／KoikatuVR_Data 三份相同）。是 Color ⇒ 按 Unity 绑 Color 的惯例转线性。探针读到的 0.50196 是存的值；同一个探针读的材质色也是存的 gamma 值，换线性后 130/137 两侧相同，所以这里也照转。臂喂的是 lin(128/255) = 0.215861。这是读加推，不是读回 GPU。
+
+**同建置对照**：OFF2 对 Parts1208，c01、c03 的 body 六格差 ≤0.02 ⇒ 建置差（拿掉 264-37 的临时 log、加上关着的臂）不改画面，Parts1208 可以当 OFF。
+
+**读数一：KKUTS 身体（D1）**，每格的 ARM−OFF：
+
+| 卡 | full | head | torso | OFF 偏移（full/head/torso） |
+|---|---|---|---|---|
+| c01 | +0.23 | +0.25 | +0.24 | −33.2／−30.5／−37.8 |
+| c02 | +0.19 | +0.19 | +0.21 | −33.6／−34.8／−38.4 |
+| c04 | +0.12 | +0.25 | +0.13 | −35.2／−30.2／−38.2 |
+| c05 | +0.19 | +0.31 | +0.17 | −33.1／−31.3／−37.8 |
+| c11 | +0.18 | +0.44 | +0.18 | −32.6／−32.3／−36.1 |
+| c03 | +1.39 | +1.49 | +1.38 | −22.6／−15.2／−22.7 |
+| c12 | +3.05 | +0.15（身体 4358 px） | +3.27 | −34.1／−10.3／−34.5 |
+| c10 | +5.63 | +7.29 | +6.38 | −17.8／−32.7／−22.7 |
+| c09 | +6.88 | +7.76 | +6.77 | −35.8／−25.9／−34.6 |
+
+- 27 格中位数：OFF −33.12 → ARM −31.09；每格的变化中位数 +0.25。
+- **共同那一份**：照登记那一支判——「餵 Studio 值 ⇒ 偏移几乎不动」。c01 是 −33.2 → −33.0，c03 是 −22.6 → −21.2；两张往同一个方向走，量级远小于 D1。⇒ **D1 共同那一份的成因不在 uniform 表里**（候选：keyword／变体、多一个 pass、shadow blob、程式本身的受光）。这一刀不是「没用」，它把 uniform 表从候选里拿掉了。
+- **散布**：臂的效果按卡分成三群——+0.1～0.4（c01/02/04/05/11）、+1.4（c03）、+3～8（c12、c10、c09）。它是一个**按卡变的灵敏度**，而共同偏移不按卡变 ⇒ 照登记，这算第二个机制的迹象。只列、不配机制：哪一个卡片量让 c09/c10 对 `_ambientshadowG` 敏感，没读。
+  - 即使按臂修正，c09/c10 也只是从 −35/−18 走到 −29/−12，离 0 仍远。
+
+**读数二：别的部件**，ARM−OFF 的中位数；c07 排除（位移，264-35），c09 脸排除（参考污损，264-36）。
+
+| 部件 | 家族 | 格数 | OFF 中位数 | ARM 中位数 | 变化中位数 |
+|---|---|---|---|---|---|
+| body | KKUTS | 27 | −33.12 | −31.09 | +0.25 |
+| body | ForgeSkin | 5 | −3.31 | −1.12 | +2.19 |
+| face | KKUTS | 24 | −8.74 | −7.16 | +2.14 |
+| face | ForgeSkin | 5 | −8.85 | −5.23 | +3.62 |
+| hair | KKUTS 卡 | 27 | −15.20 | **−5.07** | +9.65 |
+| hair | ForgeSkin 卡 | 5 | −17.20 | **−4.26** | +11.59 |
+| clothes | c12 | 3 | −6.60 | **−1.55** | +4.99 |
+| clothes | c08 | 3 | −6.17 | **−1.77** | +4.40 |
+
+- **D2（头发，ForgeHair）大半是 `_ambientshadowG` 没匹配**：两群都从 −15～−17 走到 −4～−5。
+- **D4（衣服，Forge*）**：−6 走到 −1.6，也大半消掉。
+- D3（脸）：只走了 +2～+3.6，大半还在。
+- ForgeSkin 身体（c06/c08）从 −3.3 走到 −1.1。
+- ⇒ 264-35 那个「D 拆成四列」要更新：D2 与 D4 的主体是这个未匹配的成分（264-37 已说明它从 264-2x 起就没匹配），不是产品缺陷；D1 与 D3 留下。
+- 负控与正控（同一把尺）：neg 最多 50 px、reset 最多 25 px（每张 1.6M px）。
+
+**c08 对照那一条的结论**（264-37 写的是「未判」）：c08 的 ForgeSkin 身体也只动了 +0.5～+2.4，和 KKUTS 身体同量级 ⇒ `_ambientshadowG` 在两个身体家族上都不是大偏移。那条排除现在由这一趟的值臂直接给出，不再靠 c08。
+
+**成分表的更新**：「环境阴影」那一栏从「264-2x 起实际未匹配」改成「可开（`OK_ARM_AMBSHADOW=studio`，每趟读回）」。以后的基底照写这个变数，**每趟附读回**。
+
+
+**264-39 补记：这条路上的乘数**（协调者那四件里的第 4 件。纯读 `KKUTSProgram.inl`，F 树 HEAD）
+- `_ambientshadowG` 是 `cb0[54]`（offset 864）。程式里有两处读它。
+- 第一处（`:257-264`）：先算 `tint = 1−(1−a)(1−rgb)`（`a>0.5` 那一支；另一支是 `2(0.5a+0.5)·rgb`），再算 `color = color·tint + r2.w·(color − color·tint)`，也就是 `lerp(color·tint, color, r2.w)`。
+  - ⇒ 它只作用在暗部，权重是 `1 − r2.w`。
+  - `r2.w` 是逐像素的积：
+    - `_RampGx` 在 N·L 处的取样：`:191-196`，Texture24，坐标经 `_RampGx_ST`。
+    - 乘以遮罩那一组：`:197-208`，含 `cb0[79]` 与 Texture19／23 的取样。
+    - 再乘以 `max(…,1)` 的 `r3.w`。
+  - **这条路上没有 `_GI_Intensity` 那一类的 uniform 闸。**乘数是贴图与几何给的，不是常数 0。
+- 第二处（`:292`）：`max(_LightColor0·0.6+0.4, _ambientshadowG.rgb)`。`_LightColor0 = 1` 时左边是 1.0 ⇒ **按构造是 no-op**。
+- ⇒ 这个对照在「`r2.w` ≈ 1 的像素」（受光面）上验不了这个值。264-39 那个 KKUTS 身体 +0.25，是在一个大部分受光的正面取景上量的。它说的是「在这几个取景的身体像素上，这一项的总权重小」，不是「它在 KKUTS 里没有作用」。
+  - c09/c10 的 +6～+8 与这个机制相容：暗部像素多，或 ramp／遮罩给的值低。两者哪一个，没量。
+- 顺带一列（未判）：`_RampGx` 是贴图，264-37 只比了 uniform，没比贴图。它决定受光与暗部的分界，所以是 D1 的候选之一，和 keyword／变体并列。
+
+
+### 帐本 一之二百六十四之四十：臂的逐卡灵敏度与 D1 的逐卡量级比序——不同序，两件分开——协调者 一之三百七十 (1)
+
+**条件**：没跑新的量。用 264-39 手上那两份输出（`Saved/Tests/Parts1208.tsv` 是 OFF，`Parts1208arm.tsv` 是 ARM），只取 KKUTS 身体那 9 张卡。c12 head 排除，理由是身体只有 4358 px（264-37 R4）。
+- 两栏的定义：
+  - D1＝OFF 的偏移（我方减参考）。
+  - 灵敏度＝ARM−OFF。
+- 臂喂的值 12/12 张逐值相同（264-39 活性），所以灵敏度变的只能是接收端：有多少环境阴影到得了身体像素，按 264-39 补记的读法，就是「暗部像素有多少」。
+
+**登记的判法**（协调者）：同一个接收端若同时驱动两者，暗部越多 ⇒ 臂越敏感、身体也越暗 ⇒ |D1| 与灵敏度应**正**相关（同序）。不同序 ⇒ 两件分开。
+
+**读数**（Spearman，|D1| 对灵敏度）：
+
+| 视角 | n | ρ |
+|---|---|---|
+| full | 9 | −0.02 |
+| head | 8 | −0.37 |
+| torso | 9 | −0.72 |
+| 逐卡平均（full/torso/head） | 9 | −0.72 |
+
+逐卡平均：
+
+| 卡 | D1 | 灵敏度 |
+|---|---|---|
+| c09 | −32.1 | +7.14 |
+| c10 | −24.4 | +6.43 |
+| c12 | −34.3 | +3.16 |
+| c03 | −20.2 | +1.42 |
+| c11 | −33.6 | +0.27 |
+| c01 | −33.8 | +0.24 |
+| c05 | −34.1 | +0.22 |
+| c02 | −35.6 | +0.20 |
+| c04 | −34.5 | +0.17 |
+
+- **不同序**：没有一个视角是正相关。灵敏度最高的两张里，c09 的 |D1| 大、c10 的 |D1| 小；|D1| 最小的 c03、c10，灵敏度一个低一个高。
+- ⇒ D1 的逐卡散布**不是**「有多少环境阴影到得了身体」这一个接收端驱动的。两件分开记：
+  - (a) 臂灵敏度的逐卡三群：+0.2／+1.4／+3～7。
+  - (b) D1 的散布：c03、c10 偏小，其余约 −33。
+- 限定：n＝8～9，且有同值。torso 那个 −0.72 主要来自 c10、c03 的位置。这里只用到「没有正相关」，不拿负相关推任何东西。
+
+
+### 帐本 一之二百六十四之四十一：变体与「多一个 pass」两个 D1 候选，按读可以先关掉——blob 13 只会让参考更暗（符号相反）；参考角色层只有一盏方向光（ForwardAdd 不画）——协调者 一之三百七十 (2)
+
+全部纯读，没跑新的量。
+
+**① 要比的是 pass 选中的 blob，不是 keyword 个数**（协调者换的那个键）
+- 264-37 那句「参考材质没有任何 KKUTS 的 shader_feature keyword」，数的是**材质的 keyword 清单**，也就是 `shader_feature` 那一族。`SHADOWS_SCREEN` 是 `multi_compile`，由管线逐 pass 设，不住在材质清单里 ⇒ 那一读对这个候选什么都没说。这里写明。
+- 我方：移植的是 blob 12（ForwardBase、无 `SHADOWS_SCREEN`），这是产生器的固定选择。
+- 参考：选中的 blob 没有读回，Unity 5.6 没有 API 读出 draw 时用的变体。条件读到了：quality `shadows=All`；角色光 `shadows=Soft`、strength 0.8。按 Unity 的规则推，预期跑 blob 13（帐 17381 同一句）。这一项是推。
+- **符号判别**（读，不依赖参考到底选哪个 blob）：帐 17374-17381（254 R3）已逐指令比过 blob 12 对 13——名字对齐之后 52 行差异**全部在阴影衰减那一段**：多读 screen pos、取样 `_ShadowMapTexture`、与 probe occlusion 取 min、加阴影淡出。衰减 ∈ [0,1]，乘进受光项 ⇒ 13 相对 12 **只会更暗或不变**。
+  - D1 是「我方比参考暗」。参考就算跑 13，也只会让参考更暗 ⇒ D1 变小，不会变大。
+  - ⇒ **变体这一个候选按符号解释不了 D1**。它只可能让真实的 D1 比量到的更大。
+
+**② 「多一个 pass」**
+- 能多一个加亮 pass 的路径，是额外的光触发 ForwardAdd。参考 `Card01.lights.tsv` 列出的场景灯**只有一盏**：`StudioScene/Light Chara/Directional Chara`，Directional，强度 1，Soft 0.8，cullingMask 1024（角色层）。`sceneInfo.mapLight` 有设定值，但场景灯清单里没有它的灯物件。
+- 只有一盏方向光 ⇒ 只有 ForwardBase 画，ForwardAdd 不画 ⇒ **这一个候选也关掉**。
+- 限定：这只看灯。环境光是 Skybox 1.5，那一项走 SH；`_GI_Intensity=0` ⇒ 按构造不是成分（264-37）。
+
+**剩下的 D1 候选**
+- **贴图**：264-37 只封闭了 uniform 表，没有比贴图。`_RampGx`（决定受光与暗部的分界，264-39 补记）、`_MainTex`、shade map 那几张两侧没并排过。下一步可以用参考探针的 `--tex-props <KKUTS 26 槽>` 加 dump，与我方送出的贴图并排；不需要读卡器的 slot。
+- 程式本身的受光：排在贴图之后。
+
+
+**264-40 补记**：协调者要的是逐格比序（卡×视角），合并 26 格算一次：Spearman(|D1|, 臂的逐格效果) = **−0.50** ⇒ 仍然不同序。照协调者 一之三百七十一 的分流：D1 住在**受光那条路**，不在暗部那条路 ⇒ _RampGx 不是第一候选。受光那条路上 264-41 已按读关掉变体与多一个 pass ⇒ 剩下的那一类是受光项取样的贴图（_MainTex 一路），其次是程式本身的受光。
+
+
+### 帐本 一之二百六十四之四十二：KKUTS 身体的 slot 24 `_RampGx` 实际绑到的是 `T_white(1x1)`——三张卡都是——协调者 一之三百七十二 (3)
+
+**条件**：纯读手上的输出，没跑新的量。读的是 `ok.Mat show o_body_a` 的贴图行（`t`）：c01 在 `Saved/Tests/Uni1208ours/Card01.exec2.txt`，c03／c12 在 `Uni1208src2/Card03.exec2.txt`、`Card12.exec2.txt`。组态是 264-37 那一组；`a7580ec48` 之后的建置。
+
+**读数**（`MID_M_KKUTS_*`，parent `M_KKUTS`）
+
+| 槽 | c01 | c03 | c12 |
+|---|---|---|---|
+| **`_RampGx`** | **`T_white(1x1)`** | **`T_white(1x1)`** | **`T_white(1x1)`** |
+| `_MainTex`（活性） | Texture2D 1024² sRGB | Texture2D 1024² sRGB | Texture2D 1024² sRGB |
+| `_LineMask`（活性） | Texture2D 1024² | Texture2D 1024² | Texture2D 1024² |
+| `_NormalMap`（活性） | Texture2D 1024² | Texture2D 1024² | Texture2D 1024² |
+
+- 活性：同一块列表里，有来源的槽都绑到真的贴图（c01 有 11 张 Texture2D）⇒ 这把尺看得见「绑到了」。`_RampGx` 那一格是宣告预设 `white`（`KKUTSBindings.inl:327`），不是一张角色的 ramp。
+- ⇒ 照协调者登记的那一支：「是 `white` 或空 ⇒ **一条具名缺陷**」。
+  - 机制（协调者的 grep，这一趟没重读）：`KKRuntimeMaterial.cpp:318/:333` 把 `ramp_png` 送进 `_RampG`，而 KKUTS 取样的是 `_RampGx`，全树没有任何一处设它。
+  - 而这一读量到的是结果端：KKUTS 程式那一格拿到的是白图。
+- **原作那一侧绑的是什么，没读。** 「原作在执行时才指派角色的 ramp」是协调者的推论。修法要照抄的那个值（哪一张 ramp、全域还是材质、srgb／wrap），要从参考探针读：`--tex-props _RampGx`；若材质上是 null，再读全域。贴图那一趟可以顺手带上。
+- 符号未判：白 ramp ⇒ `r2.w` 偏大 ⇒ 暗部权重 `1−r2.w` 偏小。这和「臂在 KKUTS 身体上只有 +0.25」相容，可以对帐。但它让我方更暗还是更亮没读，不拿来推 D1 的方向。
+- 影响面：KKUTS 家族的其他配方（KKUTSAlpha／Hair／Item／Eye）有没有同一个槽、是不是也是白的，没读。
+
+
+### 帐本 一之二百六十四之四十三：贴图两侧并排——`_MainTex` 两侧几乎逐位相同（受光那一路的贴图候选死）；参考 `_RampGx` 在材质上也是 null ⇒ 264-42 的「具名缺陷」降成「可能两侧都是 white」；c01 `_LineMask` 参考 null、我方绑一张——协调者 一之三百七十三 (2)
+
+**条件**
+- 参考：`Saved/Tests/KKTex1208`，KK CharaStudio，c01、c03。开关 `--tex-info --tex-props <KKUTS 26 槽>`，dump 8 张。BepInEx config 3315 档、plugins 510 档：runner 跑前档案复制、跑后逐字比，0 differ。
+- 我方：F 树 HEAD 的 `ok-extract` CLI 在 KK 根上开卡（`Saved/Tests/OursTex1208/<卡>/o_body_a_*.png`）。导出用的是一个临时 dump（`OK_PART_TEX_DUMP`，写在 `clothes_texture.rs` `note_part_textures` 里），已拿回 HEAD、`git diff --quiet` 0，并在 HEAD 重建。
+- 比法：两侧都解码成 RGBA 像素；尺寸不同就把大的一侧按整数比做 box 缩小。表在 `Saved/Tests/TexCmp1208.tsv`（scratchpad `texcmp.lua`）。
+- 比的是**送出的位元**对**参考 RT 的读回**，不是着色器拿到的值。旗标与取样那一行另列在下面。
+
+**正控**（照协调者：逐像素挑，不靠长度）：c01、c03 的 `_DetailMask`、`_MatCap_Sampler`、`_Set_MatcapMask`、`_Set_HighColorMask` 两侧**逐像素相同**（0/262144、0/16777216、0/4194304），c03 的 `_LineMask` 也是 ⇒ 这把尺在相同的贴图上给 0。
+
+**读数**
+
+| 槽 | c01 我方／参考 | 平均 \|差\|（RGBA） | 判 |
+|---|---|---|---|
+| `_MainTex` | 2048²／RT 2048² sRGB | 0.04, 0.27, 0.08, 0.02（c03 ≤0.02） | **几乎相同** ⇒ D1（−33）不可能来自它 |
+| `_RampGx` | 没有送（MID 上是 `T_white` 预设）／**材质上 null** | — | 见下 |
+| `_LineMask` | 绑一张 1024²／**null**（c03 两侧逐像素相同） | — | c01 一列分歧，同 c06 那一格的形状（254 R2） |
+| `_NormalMap` | 平坦区 G 179／214（c03 125／186） | 35.6（c03 60.4） | 已知的编码差（帐上 gamma 那几节），不是新的 |
+| `_Texture3`（liquid 法线） | 133／189 | 56 | 同上那一族（法线类编码），只列 |
+| `_Texture2` | 512²／RT 2048² | 25／44 | 来源不同（参考是 RT），只列 |
+| `_liquidmask` | 512² | 0.03～0.10 | 几乎相同 |
+
+**① 受光那一路的贴图（`_MainTex`）候选死**：两侧平均每通道差 <0.3 阶，D1 是 −33。
+
+**② `_RampGx`：264-42 降级**
+- 参考材质上的 `_RampGx` 是 **null**。dump 那一行是 `null`，`tex` 那一行也是 `null`。
+- Unity 对一个 Properties 区块里宣告过、材质上是 null 的贴图属性，画的时候用宣告的预设贴图。KKUTS 宣告的是 `white`（`KKUTSBindings.inl:327`，同一个 shader）⇒ 参考那侧很可能也是**白的**。这是按 Unity 的规则推的，没读回 GPU，也没读全域；按同一条规则，宣告过的属性不吃全域。
+- ⇒ 264-42 写的「一条具名缺陷」**降成「两侧可能都是 white，未判」**：
+  - 我方送进 `_RampG` 的那份 ramp 在 KKUTS 上没有落点——这是真的。
+  - 但「我方该把它放进 `_RampGx`」不成立，原作那侧也没放。
+  - 要把「可能」拿掉，需要一次 GPU 层的读回，或在参考侧读 `Shader.GetGlobalTexture("_RampGx")` 做旁证。
+- 分层：264-42 当时那样判，依据是「我方是白、而原作在执行时指派 ramp」，后半是推的；依据作废的原因是参考材质读到 null；现在的状态是未判（可能两侧相同）。
+- 和臂的 +0.25 对帐那一句照旧成立，它说的是我方。
+
+**③ c01 `_LineMask`**：参考 null、我方绑一张 31985 B 的线条遮罩；c03 两侧逐像素相同。自成一列，不进 D1（D1 是整片偏暗，线条遮罩只影响线条那几处）。来源没读。
+
+**剩下的 D1 候选**：uniform（264-37）、变体与 pass（264-41）、受光项的贴图（这一节）都已关 ⇒ 剩 **render state**（blend／ZWrite 等）与**程式本身的受光**（同一份程式、同样的输入，给出不同的结果 ⇒ 要么移植那一段有差，要么输入在别处，例如顶点法线／切线）。
+
+
+### 帐本 一之二百六十四之四十四：「原作执行时才指派 ramp」读出来了——指派的是全域 `_RampG`，**没有任何一处设 `_RampGx`** ⇒ 264-42 那条缺陷不成立（两侧的 KKUTS 都画宣告预设 white）——协调者 一之三百七十四
+
+**读的是哪一份**：KK decomp `F:/Koikatsu/Koikatsu1/Koikatu/kk_decomp`，纯读。
+- 扫描范围：全部 `*.cs`，**15194 个档**——`Assembly-CSharp` 2026、`Managed`（CharaStudio_Data／KoikatuVR_Data 等）6663、`plugins`（反编译出来的 BepInEx 外挂，含 KKAPI、KKUS、KK_* 等）6505。
+- 样式 `_RampG|RampG\b|rampG`（`_RampG` 也会当子字串命中 `_RampGx`），另用 `RampGx` 单独扫一次。
+
+**读数**
+- 设 ramp 的只有两处，两处都是**全域的 `_RampG`**：
+  - `Assembly-CSharp/ChaShader.cs:247`（KK）：`Shader.SetGlobalTexture(_RampG, texRamp)`，名字来自 `:237` 的 `Shader.PropertyToID("_RampG")`。
+  - `Assembly-CSharp/Studio/SystemButtonCtrl.cs:1124`（KK CharaStudio）：`Shader.SetGlobalTexture(ChaShader._RampG, texRamp)`，ramp 由 `sceneInfo.rampG` 查 `mt_ramp` 清单得到（`:1113`）。
+  - `CharaStudio_Data`、`KoikatuVR_Data` 两份副本是同样的两行。
+- **`RampGx`：15194 个档里 0 笔**。这个 0 的范围就是上面那个范围：zipmod 里的 shader 不在 decomp 里，没有 C# 可扫；而 KKUTS 那个 zipmod 只带 shader 资产（264-37）。
+- 参考侧读到的另一半（264-43）：KKUTS 身体材质上的 `_RampGx` 是 **null**。
+
+**合起来**
+- 「原作在执行时才指派 ramp」**是真的，但指派的是 `_RampG`**。KKUTS 的贴图表里没有 `_RampG`（26 槽，264-43），它取样的是 `_RampGx`，而没有任何东西设它。
+- ⇒ 原作的 KKUTS 身体拿到的是 `_RampGx` 的宣告预设 **white**。按 Unity「宣告过而材质是 null ⇒ 用宣告预设」的规则推，这一项没有读回 GPU。我方同样是 `T_white`（264-42）。
+- ⇒ **264-42 那条「具名缺陷」不成立**：两侧都是 white，我方忠实。264-43 的「两侧可能都是 white」升成「白，两侧相同」；依据是读出来的「没有设定者」，加上那条规则。
+- 「我方送进 `_RampG` 的 ramp 在 KKUTS 上没有落点」也和原作一致：原作的全域 `_RampG` 对 KKUTS 同样没有落点。
+- 协调者量到的影响面（宣告 `_RampGx` 的 5 张绑定表）因此不需要修法。宣告 `_RampG` 的三十几张（Forge*／Koikano*／Xukmi*）照旧吃我方那一份，那是对的。`KKUSS` 取样什么，仍然未读。
+- 修法登记的方向判（修了 D1 变大还是变小）不用落了：没有要修的东西。
+
+**全域 API 那一读**：没有改探针。decomp 已经给出读数（没有设定者），而按同一条规则，全域不会进一个宣告过的材质属性。`Shader.GetGlobalTexture` 在 Unity 5.6 有没有，没读、不假设。
+
+**config 逐字比**（KKTex1208 那一趟，`bepinex_compare.txt`）：config 3315 档 0 differ、plugins 510 档 0 differ ⇒ 没有档被改写，不需要还原。备份目录 `Saved/Tests/KKTex1208/bepinex_config_backup` 是档案复制。
+
+**D1 的候选清单**（按栏位种类取补集）：uniform（264-37）、keyword／变体与 pass 数（264-41）、受光项与 ramp 的贴图（264-43／44）已关 ⇒ 剩 **render state**、**程式本身的受光／输入**（顶点法线、切线）。
+
+
+### 帐本 一之二百六十四之四十五：264-43 那几笔「已知的编码差」逐一指名——法线两张都落在 264-26 已结的那一列（取样值相同）；`_Texture3` 取样值相同（新的一列，已结）；`_Texture2` 是唯一真的不同，在液体那一段——协调者 一之三百七十六 (1)
+
+**条件**：纯读手上的两份 dump（我方 `Saved/Tests/OursTex1208`、参考 `Saved/Tests/KKTex1208`），量法照 264-26。
+- 参考取样 = `decode_srgb(stored)`：参考是 Blit 进 sRGB RT 再读回的。
+- 我方取样 = `stored/255`：我方的槽是 `srgb=0`。
+- 对照 = 把我方的位元当成 srgb=1 取样。
+- 分母：每对的全部像素。脚本在 scratchpad `samplecmp.lua`。
+
+| 槽 | 卡 | mean\|d\|（G） | max | 对照（当 srgb=1） | 判 |
+|---|---|---|---|---|---|
+| `_NormalMap` | c01（2048²） | 0.0006 | 0.0020 | 0.169 | 取样值相同 |
+| `_NormalMap` | c03（4096²） | 0.0009 | 0.0020 | 0.283 | 取样值相同 |
+| `_Texture3`（`liquid01_n`） | c01、c03（512²） | 0.0024（RGB 0.0024～0.0025） | 0.0233 | 0.266 | 取样值相同（DXT5 解码的量化） |
+
+- **`_NormalMap` 两张都是 264-26 已结的那一列**（帐 18831-18838）：同样的 mean 0.0006／0.0009、max 0.0020，同样的对照 0.169／0.283。264-26 那三对是按杂凑去重的；c01 这一张的 fnv 是 `9b87abe9…`，就是那一组；c03 是 4096² 那一组的数字。⇒ 不是新的一列，**已结**。
+- **`_Texture3` 是新的一列，这一读把它结掉**：取样值相同，max 0.023 是 DXT5 区块解码的差，平均 0.0025。
+  - 取样它的是 `KKUTSProgram.inl:127`，`Texture15`（slot 15）借 `Sampler14`。
+  - UV 来自 `cb0[60]`（`_Texture3_ST`）。和它一组的 `Texture14`（`_Texture2`）在 `:126`，UV 来自 `cb0[59]`。两者都是液体那一段。
+- 264-43 那句「法线类是帐上已知的编码差，只列」**改正**：
+  - 法线是受光的输入，不能只列。
+  - 这一节逐一指名之后，两侧送进着色器的法线贴图取样值相同（≤0.002）⇒ **法线贴图这个输入不是 D1 的成因**。
+  - 顶点法线／切线是另一个输入，见下一节（协调者 (2)）。
+- **`_Texture2`**：我方 512² Texture2D，参考 RT 2048²；位元平均差 25／44，是这几张里唯一真的不同的一张。
+  - 取样在 `:126`，液体颜色那一段。液体那一项有没有被遮罩或强度乘进画面，没读。
+  - 自成一列，不进 D1：D1 是整片偏暗，液体遮罩 `_liquidmask` 平均只有 22～33／255。
+
+
+### 帐本 一之二百六十四之四十六（读，未量）：法线输入从 ABI 到 UE vertex buffer 那一段——画身体的那一支不重算法线；它是一次可逆的换空间，加上 8 位打包——协调者 一之三百七十六 (2)
+
+**这一节是读码，不是读回**。协调者要的是「读回 UE vertex buffer 的法线／切线，和送出的值并排」，那一读还没做；成本在最后。F 树 HEAD。
+
+**哪一支在画身体**（读数，Parts1208dump c01）：`o_body_a` 有两个元件。
+- `Mouth_0`，`class=KKRuntimeSkeletalMeshComponent`，`visible=1` ⇒ **画面上是它**。
+- `Skel_0`，`KKRuntimePoseableMeshComponent`，`visible=0`、`hidden_in_game=1`。
+
+**那一支的法线路径**（读）
+- 来源：`KKRuntimeMesh.cpp:137`，`Vertex.Normal = Inverse.TransformVector(Direction(V.normals))`。
+  - `V.normals` 是 ABI 送的；`Direction` 是换轴 `(−x, z, y)`。
+  - `Inverse = Blend.Inverse()`（`:126`），`Blend` 是这个顶点按权重混合的蒙皮 palette 矩阵（`:118-121`）。
+  - 位置走同一个 `Inverse.TransformPosition`（`:136`）⇒ 位置与法线一起被移进参考空间，GPU 蒙皮再乘回 `Blend`。在静止姿态 `Blend·Blend⁻¹ = I`，不管缩放是不是等向 ⇒ **这一段不改方向**。
+  - 姿态下与 Unity 的蒙皮法线是不是同一个近似（两边都是直接乘矩阵、不用逆转置），没读 Unity 那一侧。
+- 写进 vertex buffer：`KKRuntimeRenderMesh.cpp:309`。
+  - N 取单位向量；T 对 N 做 Gram-Schmidt；B = N×T·sign。**没有按三角形重算、没有逐顶点平均**。协调者说的「UE 按三角形算再平均」不在这一支上：它不调用 UE 的 build，直接 `SetVertexTangents`。
+  - `StaticMeshVertexBuffer.Init(n, 4, CPU)` 没设高精度切线 ⇒ UE 预设的 8 位打包法线，每分量约 1/127 的量化。
+
+**对 D1 的量级**（推）：8 位量化让 N·L 的误差在 1% 量级以内，造不出整片 −33（约 15%）；而且方向没有偏，它不会只往暗的那边偏。可逆换空间在静止姿态下不改方向。⇒ 按读，这一段不像 D1 的成因。但这是推，**协调者要的读回仍然开着**。
+
+**读回的成本**
+- 要加一个主控台指令：读 `Mouth_0` 那个 `USkeletalMesh` 的 LOD0 `StaticMeshVertexBuffer`。前提是 CPU 副本还在：`Init(…, CPU)` 的 `CPU` 旗标在这一支是不是 true，没读。不在就得在建 mesh 时留一份。
+- 印每个顶点的 N（解包后）对 ABI 的 N（同一个换轴、同一个 `Inverse`）的最大夹角与分布，加上 `OKTBN-OUT` 已有的切线那一半（`OK_UVSEAM=1`，`skel_export.rs:241`）。
+- 要建两个 UE 目标并占一个 slot 开读卡器。**协调者说的「不占 slot」在这一读不成立**：UE vertex buffer 只在读卡器里有。
+
+
+### 帐本 一之二百六十四之四十七：KKUTS 身体主 pass 的 render state 两侧并排——原作 FORWARD pass 是不透明、写深度、Cull 由 `_CullMode`；我方 `BLEND_Masked`＋两面 ⇒ 输入类最后一项关掉，D1 按排除法落在我们移植的那一段——协调者 一之三百七十八 (1)
+
+**原作那侧（读数，F 树 HEAD，纯读）**
+- 来源：KK 安装的 `F:\Koikatsu\Koikatsu1\Koikatu\mods\KK_-ExclusivesAndUncensors\KK Exclusives\[nHaruka] KKUTS v2.3.zipmod`，成员 `abdata/chara/kkuts.unity3d`，shader `KKUTS` 的 `m_ParsedForm`。
+  - 用的是生成器 `Tools/generate_runtime_kkuts.lua` 那一套解析（`cg.shader_tree`）。脚本在 scratchpad `kkuts_state.lua`，全文输出在 `kkuts_state.txt`。
+  - 这就是 `KKUTSBindings.inl` 第 1 行写的那一份（`Installed KKUTS: pass 2, blob 12`），也是 264-41 读变体的那一份。
+- SubShader 1 个，tags `Queue=AlphaTest`、`RenderType=TransparentCutout`。pass 4 个：`OUTLINE`、`FORWARD`（`LightMode=ForwardBase`）、`FORWARD_DELTA`（`ForwardAdd`）、`SHADOWCASTER`。
+- 身体画面那一 pass 是 pass 2 `FORWARD`，它的 `m_State`：
+
+| 栏 | 值 | 意义 |
+|---|---|---|
+| `rtBlend0` | src 1、dst 0、op 0、colMask 15 | `Blend One Zero`、`BlendOp Add`、`ColorMask RGBA` ⇒ 不透明，不混合 |
+| `rtSeparateBlend` | false | 8 个 RT 都同上 |
+| `zWrite` | 1 | `ZWrite On` |
+| `zTest` | 4 | `LEqual` |
+| `culling` | 名 `_CullMode`，内建值 0 | 由材质属性决定；宣告预设 0＝`Cull Off` |
+| `stencil*` | comp 8（Always）、pass/fail/zFail 0（Keep）、ref 0、read/write 255 | 不起作用 |
+| `alphaToMask` | 0 | 关 |
+| `offsetFactor`／`offsetUnits` | 0／0 | 没有深度偏移 |
+
+- 剪裁（`_Cutoff` 0.5）在程式里做，不在 render state 里；两侧 `_Cutoff` 都是 0.5（D1Uniforms1208，same）。
+
+**我方那侧（读码，读数）**
+- 身体是 `MID_M_KKUTS`，配方 `KKUTS`。
+- `OKRuntimeSharedMaterialBlendMode(KKUTS)` 回 `BLEND_Masked`（`KKRuntimeSharedMaterial.cpp:716`；KKUTS 不在 `:680` 那张 translucent 名单里）。UE 的 Masked 就是不透明＋剪裁、写深度，对应 `Blend One Zero`／`ZWrite On`。
+- `OKRuntimeSharedMaterialTwoSided(KKUTS)` 回 true（`:681`，KKUTS 不在排除名单里）⇒ `Cull Off`。
+- 这两项不是只读程式：`:458` 每次建材质都拿 parent 资产的 `GetBlendMode()`／`IsTwoSided()` 对这两个函数，不符就 `Fail("Shared material parent schema/render state differs")`。那个 `Fail`（`:445`）回 nullptr，这一份 MID 就建不出来。
+  - Uni1208ours `Card01.exec1.txt`（`ok.Mat show`）读到 `Mouth_0[0] MID_M_KKUTS_0 parent=M_KKUTS` ⇒ MID 建出来了 ⇒ 那个守门过了 ⇒ **资产上的 blend／两面就是上面两个值**。
+- 我方送出的材质键 `_CullMode=0`（Uni1208src `reader.log`，`OKUKEY part=o_body_a key=_CullMode`）。UE 的两面不读这个键，是上面那个函数定的。
+- ZTest 是 UE 的预设（reversed-Z 下的 GreaterEqual，对应 LEqual）；ColorMask 全开；没有 stencil 测试、没有深度偏移。
+
+**并排**
+- blend、ZWrite、ZTest、ColorMask、stencil、alphaToMask、offset：**两侧相同**。
+- Cull：我方两面（Off）。**原作材质上 `_CullMode` 的执行值没读**：探针只印 cbuffer 的 uniform，而 `_CullMode` 不进 cbuffer；`OK_KK_MAT_FLOATS=_CullMode` 能读，这一趟没跑。宣告预设是 0（Off），和我方一样。
+- 即使原作是 `Cull Back`，对 D1 也不成候选：身体是不透明、写深度的闭合网格，从外面看，背面在正面之后、过不了 LEqual，画面上的每个身体像素都来自正面。Cull 只会改轮廓、开口处与 OUTLINE 那一 pass，造不出整片 −33。
+- `FORWARD_DELTA`（只在有额外的像素光时才跑）、`SHADOWCASTER`（只画进阴影图）：264-41 已按「一盏光」关掉；这一读确认它们是独立的 pass，不改 FORWARD 的 render state。
+
+**合起来**
+- D1 的输入类全部量到相同：uniform（264-37）、keyword／变体与 pass 数（264-41）、受光项与 ramp 的贴图（264-43／44）、法线贴图（264-45）、render state（这一节）。
+- 顶点法线与切线：264-46 读码，按量级关掉系统性那一半；读回降级、不作废（协调者 一之三百七十八 (2)）。
+- ⇒ 按排除法，D1 落在**我们移植的那一段程式本身**（消费者那一类）。下一步是协调者定的：把我们的 KKUTS 受光段（`KKUTSProgram.inl`）和来源 blob 12 的同一段逐指令比，形式照 254 R3。
+- 第三类「输出后处理」：合成基底已经关 LUT 与 bloom（`OK_NO_LUT=1;OK_NO_BLOOM=1`），D2／D4 在同一基底下几乎被 `_ambientshadowG` 一项解释掉。若逐指令比完程式也相同，下一个就是它（曝光与 tonemapper），不是再找输入。
+
+
+### 帐本 一之二百六十四之四十八：KKUTS 移植段逐指令比（分母与正控）——程式本体与来源逐行相同；唯一的输入差是 `v3`（原作是不带平移的转置位置），臂量到它对 D1 身体 ≤0.03 阶 ⇒ 不是 D1 的成分——协调者 一之三百七十八 (2)、一之三百八十、一之三百八十一
+
+**1. 我方程式本体（分母、正控）**
+- 产生器 `Tools/generate_runtime_kkuts.lua` 的刻意替换（`replace_exact_once`）全档 **2 处**（`:235`、`:241`），**两处都在 outline 的 VS**（摄影机距离、`_Offset_Z`）。ForwardBase 的 PS 是 `cg.translate(cg.precise_lines(blob, asm))` 直出（`:147`），替换 **0 处**。
+- 正控（纯读，scratchpad `retrans.lua`）：
+  - 从 KK 安装的 `[nHaruka] KKUTS v2.3.zipmod` 重新取 pass 2／blob 12，SHA256 `a22134dd…a53e` 与 `KKUTSProgram.inl` 第 1 行相同。
+  - 重新翻译得 681 行，`.inl` 681 行，**0 行不同**。
+  - 反面臂：把重新翻译的一行 `-v3` 改成 `-v9`，比对报 **1 行不同**（第 172 行）⇒ 这把尺抓得到单行差。
+  - blob 12 非 dcl 指令 665 条；681 行＝665 条＋寄存器宣告与 return。
+- 资产那一层（读卡器实际用的 parent，`Content/IndependentResources/RuntimeMaterials/StreetDisplay27/M_KKUTS.uasset`，Custom 节点的文字直接从档案取出，scratchpad `assetcode.lua`／`assetdiff.lua`）：程式段 681 行里 **30 行**和 `.inl` 不同，逐行分类：
+  - **28 行**：取样器改名。`.inl` 借别的槽的取样器（`SamplerN`），资产里每张贴图用自己的（`TextureNSampler`）。这是 parent 建造器刻意做的，取样器状态（过滤、wrap、mip）可能和原作不同；量级上不改整片亮度，**未量**，自成一列。
+  - **1 行**：`:349` `r2.w=saturate(dot(r7.xyzw,cb2[45].xyzw));r2.w*=ok_atten;`，即我方阴影衰减，合成基底 EnableShadows 的那一项。
+  - **1 行**：最后 `return o0;` → `return float4(o0.rgb,1.0);`（Masked）。
+  - wrapper（`v1`～`v13` 的填法）逐字等于 `KKRuntimeSharedMaterial.cpp:703`。
+
+**2. 输入那一层：原作 VS 写什么、我方填什么**（读数，scratchpad `kkuts_vs.lua`，原作 VS blob 4＝PS blob 12 同一组 keyword `DIRECTIONAL _IS_TRANSCLIPPING_OFF _IS_ANGELRING_OFF _IS_PASS_FWDBASE _EMISSIVE_SIMPLE _IS_ALPHA_OFF`）
+- PS 的输入有 17 个寄存器。原作 VS 用两套矩阵写世界向量：
+  - o9～o12 用正确的 `O2W·p`、`n·W2O`、`O2W·t`、`cross(n,t)·w`；
+  - o3～o6 用**转置**：`o3.xyz = O2W^T·p`（**不带平移**）、`o4 = normalize(W2O·n)`、`o5 = normalize(O2W^T·t)`、`o6 = cross(o4,o5)·w`；
+  - `o4.w`（TEXCOORD13）是镜像旗标，由 view 矩阵的行列式定，一般摄影机给 1（推：Unity view 矩阵行列式为负）。
+- PS 读 o3～o6 的是 KK 皮肤受光段（`KKUTSProgram.inl:165-323`：`_rimpower`／`_rimV`、`_SpecularColor`、`_ambientshadowG`、`_ShadowExtend`、随 N·L 的暖色系数 `r9`）；读 o9～o12 的是 UTS 主受光段（`:324` 起）。
+- 我方 wrapper 两组都填正确的世界值。
+
+**3. 原作那个矩阵**（读数，KK 跑一趟 `KKRMat1208`，新探针栏位 `--render-matrix`；c01、c03、c12，每个 KKUTS renderer 一行，分母 rows 2／2／8）
+- 身体 `o_body_a`：renderer 与 transform 的 `localToWorldMatrix` **旋转是单位、缩放 1、平移 (0, 1.1435, 0)**，三张卡相同（c12 缩放 0.9999999）。
+- rootBone 是 `cf_j_hips`，等向缩放（c01 0.888、c03 1.072、c12 1.024），平移 y 0.987～1.226 m。
+- 两者的 3x3 去缩放后 **asym＝0**。反面：`n_tang` 的 root `cf_j_tang_01` asym＝0.676 ⇒ 这把尺会报非零。
+- ⇒ **法线框架两组相同**（旋转对称），o4～o6 等于 o10～o12，我方填法在这几个寄存器上正确。
+- ⇒ **o3 与 o9 不同**：原作 `v3` = 世界位置减 (0, 1.1435, 0)（若 GPU 用 renderer 矩阵）或减 hips 位置（若用 rootBone；等向缩放，o3 = p_world − T_root）。两种都是「世界减约 1 m 的偏移」。GPU 拿到哪一个，未判。
+- `v3` 只有一个读取点：`:176` `r6 = camPos − v3`，即视线向量，再进 rim、高光半向量、视差 UV 偏移。
+- 同一趟 `_CullMode`（`OK_KK_MAT_FLOATS`）：c01 `o_body_a` `cf_m_body` 是 **0**（Off），和我方两面一致 ⇒ 264-47 那一格补上了。
+- config 逐字比：config 3315 档、plugins 510 档，**0 differ**；备份是档案复制（`Saved/Tests/KKRMat1208/bepinex_config_backup`）。
+
+**4. 臂**（`Parts1208v3`，c01、c03，合成基底 `OK_NO_LUT=1;OK_ARM_AMBSHADOW=studio;OK_NO_BLOOM=1`＋EnableShadows=True，基线 `Parts1208arm` 同卡同视角）
+- 臂：在 `:176` 之后插 `r6.xyz=(-(v3.xyz-float3(0,1.1435,0))+cb1[4].xyz)`，用的是 `OK_KKUTS_DEBUG=keep`＋`OK_KKUTS_PATCH_AFTER`／`OK_KKUTS_PATCH`。
+- 正控：reader log `Saved/Logs/CardReader/20261208-231450-28c5de1d.log` 有 `OK kkuts debug parent: …/StreetDisplay27/M_KKUTS.M_KKUTS -> transient copy, mode=keep … patch after 'r6.xyz=(-v3.xyz+cb1[4].xyz)'` ⇒ 补丁上了。
+- 读数（逐部件亮度偏移，同一把尺，scratchpad `partsplit2.lua`；这一趟没有 hair／clothes 变体，那两格退到 face、计进 rest，身体那一格不受影响）：
+
+| 卡 视角 | 身体 基线 → 臂 | Δ | 脸 基线 → 臂 | Δ |
+|---|---|---|---|---|
+| c01 full | −32.97 → −32.98 | −0.01 | −10.12 → −10.41 | −0.29 |
+| c01 head | −30.29 → −30.32 | −0.03 | −9.93 → −10.05 | −0.12 |
+| c01 torso | −37.51 → −37.54 | −0.03 | −3.38 → −3.50 | −0.12 |
+| c03 full | −21.17 → −21.17 | 0.00 | −1.56 → −1.77 | −0.21 |
+| c03 head | −13.70 → −13.70 | 0.00 | −1.90 → −2.04 | −0.14 |
+| c03 torso | −21.31 → −21.31 | 0.00 | +2.35 → +2.22 | −0.13 |
+
+- 照登记落在**第 3 支**：身体 |Δ| ≤0.03 阶，在跨趟底内（整帧底 0.04～0.07）⇒ **`v3` 这一项不是 D1 的成分**。
+- 脸（同一个 `M_KKUTS`）动了 −0.1～−0.3 阶，往离参考的方向，也在 1 阶内 ⇒ 补丁到得了这个材质；身体不动，是皮肤受光段在身体上被遮罩或强度压掉，不是臂没上。
+- 登记里我推的第 1 支（rim 变大、原作更亮）没有发生。
+- **方向与量级没有先算**：协调者 一之三百八十一 (3) 要「带旋转或平移 ⇒ 先算再拍」，这一趟在那一则到之前就已经开跑。结果是第 3 支，没有因此多占画面。
+
+**5. 影响面（按来源数，协调者 一之三百八十一 (4)）**（纯读，scratchpad `vsscan.lua`）
+- 签名：转置那一组会把 O2W 的一行连同平移收进一个暂存（`mov rN.w, cb1[3].x|y|z`），并收 W2O 的行（`mov rN.x, cb1[4..6].x`）。
+- 扫描范围：KKUTS zipmod 的 6 个 bundle 与 KK 的 `abdata/chara/mm_base.unity3d`，共 22 个 shader、60 个带 VS 的 pass，每个 pass 取第一个 DX11 VS。
+- 命中 **6**：KKUTS、KKUTSitem、KKUTSalpha 的 FORWARD；KKUTShair、KKUTSeye、KKUTSeyew 的 FORWARD_DELTA。
+- `Shader Forge/main_skin` 等 mm_base 里的 Forge：**0**。
+- **D2（头发）／D4（衣服）用的 Forge main_hair／main_item 不在这个范围里**（它们在各部件的 bundle），所以「Forge 有没有同样写法」在这个范围之外，**未判**。
+- KKUTShair 的 FORWARD 第一个 VS 没命中、它的 FORWARD_DELTA 命中；「每个 pass 只取第一个 VS」可能漏掉同一 pass 的其他变体 ⇒ 这一栏是下限。
+
+**6. D1 现在的状态**
+- 输入类全部关完（264-37／41／43／44／45／47）。
+- 消费者类：程式本体与来源逐行相同（只差取样器、阴影衰减、alpha）；输入填法只有 `v3` 一处不同，而它量到不是成分。
+- 还开着的：
+  - 28 行取样器改名，未量；
+  - `v6`／`v12` 我方 binormal 的手性没在这一节读；
+  - 翻译器 `cg.translate` 对每一种指令的语义正确性：这一节只证明「`.inl` 等于翻译器输出」，没证明翻译器本身对；
+  - 第三类（输出转换在肤色亮度那一点，协调者 一之三百八十 (3b)）。
+
+
+### 帐本 一之二百六十四之四十九：12 张 KK 卡有没有点名那四个跨代同名 package guid——0／12（c12 那一笔命中是 `bp.balls.color_match`，另一个 package）——协调者 一之三百八十三（A 线 `820599316` 那张表的另外四行）
+
+**量法**（纯读，scratchpad `guidgrep.lua`、`guidctl.lua`）
+- 对 `F:/OpenKoikatsu/Saved/KKCompatCards/c01..c12.png` 整档做位元组搜寻（ExtendedSave 的 msgpack 字串是明文）。
+- 活性证明：每张卡数 `LocalSlot` 栏位（一个 resolve 一个）。c01 171、c03 169、c10 172，和帐上 `resolves=171／169／172` 相同；其余：c02 169、c04 169、c05 170、c06 171、c07 6、c08 12、c09 168、c11 171、c12 117。⇒ 这个搜法看得到 resolve 里的字串，0 是量到的。
+
+**读数**
+
+| guid | 命中的卡 |
+|---|---|
+| `balls.color_match` | 子字串命中 1：c12，是 UncensorSelector 的 `BallsGUID` 栏位（上下文：`PenisGUID..BallsGUID.bp.balls.color_match.DisplayPenis`）⇒ 值是 **`bp.balls.color_match`**（BetterPenetration 那一个），不是这个 guid。**精确命中 0** |
+| `ucs.evaan_musclebody` | 0 |
+| `uncensor.SoS` | 0 |
+| `xukmi.Shaders.VanillaPlus` | 0 |
+| `KK_UncensorSelector.Base`（第 2 行，对照） | 0。如协调者所说，它是对原版 `oo_base` 的 override，生效与卡片点不点名无关；这一格的 0 不说明它不生效 |
+
+- ⇒ 那四行在这 12 张卡上**按点名**不会被走到。第 2 行（`oo_base` 的跨代位元差）照协调者的安排等 A 线的读数，这边没有动。
+- 限定：只搜卡片点名（resolve 与 UncensorSelector 的栏位）。zipmod 若以覆写原版路径的方式生效（像第 2 行那样），点名的 0 不代表不生效；那四个 package 有没有覆写原版路径，是 A 线那张表的栏位，这一节没读。
+
+
+### 帐本 一之二百六十四之五十：264-48 那 30 行的来历——资产不旧、改名是刻意的，而且 28/28 按构造忠实；原作持有者的取样状态读出来了——协调者 一之三百八十三 (2)
+
+**1. 来历**（读数，git）
+- `Content/IndependentResources/RuntimeMaterials/StreetDisplay27/M_KKUTS.uasset` 只有一个提交 `37c3e7df8`（2026-11-09，Ermin610），和 `KKUTSProgram.inl`、`KKUTSBindings.inl` 是同一个提交，两者之后都没再改。
+- 产生器 `Tools/GpuPoseAudit/Source/GpuPoseAudit/PrepareRuntimeSharedMaterial.cpp` 在那之后有改动（11-11 `53c29df53`／`7ea1be001`／`0c73d286e`，12-08 `14e110c1c`）。`git diff 37c3e7df8 HEAD` 读过，每一处都在新的旗标之后（`-LitOnly`／`-BiasOnly`／`-MissingOnly`，预设关），预设那条路对 KKUTS 的文字没变。
+- 资产里的 wrapper 逐字等于今天的 `KKRuntimeSharedMaterial.cpp:703`，程式等于今天的 `.inl`（264-48）。
+- ⇒ **资产不旧**：今天用预设旗标重烘，KKUTS 会得到同样的文字（按读码，没重烘）。
+
+**2. 那 28 处改名是什么**（读码＋读数）
+- 规则 `PrepareRuntimeSharedMaterial.cpp:275`：对绑定表里每张 `Sampler>=0` 的贴图，把程式里所有的 `SamplerN,` 换成 `Texture{该贴图 index}Sampler,`。
+  - 绑定表第三栏是「这张贴图持有的 Unity 取样器暂存器」；`-1` 表示没有自己的、借别人的。
+  - UE 的 `TextureNSampler` 取自绑在那个参数上的贴图自己的设定（SSM_FromTextureAsset）。
+- 逐处列出 28 次取样（scratchpad `smptally.lua`），每一处都换到持有那个暂存器的贴图，**28/28**：
+  - s13 → `_MainTex`(16)：借用者 `_DetailMask`(19)×3、`_ColorMask`(21)、`_liquidmask`(22)、`_LineMask`(23)、`_RampGx`(24)、`_NormalMask`(25)；
+  - s14 → `_NormalMapDetail`(20)：借用者 `_Texture2`(14)、`_Texture3`(15)、`_NormalMap`(17)、`_AlphaMask`(18)；
+  - s12 → `_overtex3`(13)：借用者 `_overtex2`(12)；
+  - 其余 s0～s11 各回到持有者自己。
+- Unity 的语义：借用者用 `sampler_<持有者>`，状态来自持有者那张贴图的 filter／wrap／aniso。
+- ⇒ **这个变换本身没有差**。剩下要比的是两侧持有者贴图自己的状态。
+
+**3. 原作持有者的状态**（读数，KK 两趟 `KKSmp1208`（c01、c03）、`KKSmp1208b`（c01）；探针 `TexInfo` 新加 `filter`／`wrap`／`aniso`／`mipbias`，quality 那一行新加 `anisotropicFiltering`／`masterTextureLimit`）
+
+| 贴图（持有） | c01 | c03 |
+|---|---|---|
+| `_MainTex`（s13） | RT 2048²，Bilinear，**Clamp**，aniso 1，bias 0 | 同左 |
+| `_NormalMapDetail`（s14） | RT 1024²，Bilinear，Repeat，aniso 1，bias 0 | 同左 |
+| `_NormalMap`、`_NormalMapForMatCap`、`_MatCap_Sampler`、`_Set_MatcapMask`、`_DetailMask` | Bilinear，Repeat，aniso 1，bias 0 | 同左（`_NormalMap` 是 4096²） |
+
+- quality：`anisotropicFiltering=ForceEnable`、`masterTextureLimit=0`、level 2。
+  - ⇒ 每张贴图的 `aniso=1` 会被品质设定盖掉。被强制到哪一级没读，Unity 预设的强制下限是推的，不是读数。
+- config 逐字比：两趟都是 config 3315、plugins 510，0 differ。
+
+**4. 我方那一侧**（读码，没跑）
+- 执行期贴图的 filter／wrap 来自 ok-extract 送来的来源设定（`KKRuntimeMaterial.cpp:701`）。filter 经 `OKRuntimeSourceFilter`，`ok.Texture.ForceAniso` 预设 1 ⇒ 强制各向性（`:662`），和原作的 ForceEnable 同方向。
+- 我方身体 `_NormalMapDetail` 那一槽没绑（264-4x），s14 的状态因此来自预设贴图 `T_bump`（产生器的 1x1 资产）。它的 Address 预设是 Wrap，和原作的 Repeat 一致；它的 filter 没读。
+- 我方 `_MainTex` 的 wrap：原作是 Clamp，我方送的是哪一个，**没读**（ok-extract 的来源设定取自哪一张贴图未读）。
+
+**5. 对 D1 的量级**（推）
+- filter、wrap、aniso 都是取样核的形状，不改贴图的平均值。差别只在 UV 边界（Clamp 对 Repeat）、接缝与 mip 过渡带，造不出整片身体 −13～−37。
+- ⇒ 按量级关掉的是系统性那一份；局部那一份（边缘、接缝）仍开着，它是噪声，不是 D1 被问的那个偏移。
+- 留着的两格：我方 `_MainTex` 的 wrap（原作 Clamp）；`T_bump` 的 filter。
+
+
+### 帐本 一之二百六十四之五十一：第三类（输出转换）在 KKUTS 身体那条路上逐级量——从着色器输出到 PNG 是精确的 sRGB 编码，肤色亮度也一样 ⇒ 完整关闭，不是 D1 的成分——协调者 一之三百八十三 (2) 第二件
+
+**量法**（读卡器一趟 `Ladder1208`，c01 full、torso，合成基底 `OK_NO_LUT=1;OK_ARM_AMBSHADOW=studio;OK_NO_BLOOM=1`＋EnableShadows=True）
+- 臂：`OK_KKUTS_DEBUG=o0.xyz=floor(frac(v1.x)*8)/8`。`M_KKUTS` 的程式在 return 之前把输出换成线性灰阶 0、1/8、…、7/8 八级（按 u 分带）。
+  - 这一臂不需要建置（既有的诊断开关，`KKRuntimeSharedMaterial.cpp:534` 起）。
+  - 它量的是**身体那个材质的输出到 PNG 的整段**：emissive、我方 vertex ambient 那一层（若有乘进来）、tonemapper、曝光、截图编码。D1 那把尺走的正是这一段。
+- 正控：reader log `Saved/Logs/CardReader/` 最新那一份有 `OK kkuts debug parent: …/StreetDisplay27/M_KKUTS.M_KKUTS -> transient copy, mode=o0.xyz=floor(frac(v1.x)*8)/8` ⇒ 臂上了。
+- 读法：画面上 R=G=B（容差 1）的像素按值做直方图，取局部峰（≥300 像素）；输出单调 ⇒ 峰由小到大对应输入 0..7/8。脚本是 scratchpad `ladderpeaks.lua`。
+
+**读数**
+
+| 输入（线性） | 0 | 1/8 | 2/8 | 3/8 | 4/8 | 5/8 | 6/8 | 7/8 |
+|---|---|---|---|---|---|---|---|---|
+| 纯 sRGB 编码的期望 | 0.0 | 99.1 | 137.0 | 164.7 | 187.5 | 207.2 | 224.6 | 240.4 |
+| full 量到的峰（像素数） | 0 (23864) | 99 (27992) | 137 (4717) | 165 (868) | 188 (1446) | 208 (3297) | 225 (2920) | 241 (2644) |
+| torso 量到的峰 | 0 (93822) | 99 (150419) | 137 (19219) | 165 (3112) | 188 (7355) | 208 (24863) | 225 (22853) | 241 (20352) |
+
+- 8/8 级都在期望的 ±1 阶内（四舍五入），两个视角相同。
+- ⇒ 照登记的**第 1 支**：在 KKUTS 身体这条路上，输出转换在整个亮度范围（含肤色 0.5～0.875）是精确的 sRGB 编码，**没有偏亮也没有偏暗** ⇒ 第三类对 D1 **完整关闭**。
+
+**和背景板那一笔（264 之二十补二，中灰 +3～4 阶）不矛盾，但要分开记**
+- 背景板是另一个材质（`MakeSolidMaterial`，`KKPreviewActor.cpp:812`、`:13449`），它的 +3～4 阶是那个材质那条路的读数。
+- 身体材质这条路量到 0 ⇒ +3～4 不是全域的输出转换，而是那块背景板自己的路（它的输入、或它和身体材质在 emissive 之后的差别）。**为什么不同，未判**，不影响 D1。
+- 帐上「我们的输出转换在中灰处全域偏亮 +3～4 阶」那一句要改成「**那块背景板**在中灰处偏亮 +3～4 阶」。
+
+**D1 现在的状态**
+- 输入（uniform、贴图、keyword／变体、pass、render state）、程式本体、取样器、`v3`、输出转换都量到相同或不是成分。
+- ⇒ 差只能在 `o0` 本身的值上，而算出 `o0` 的程式与它的材质层输入都对上了。剩下的：
+  - 顶点法线／切线（264-46，读码按量级关掉系统性那一份，读回降级未作废）；
+  - 我方 binormal 手性（`v6`／`v12`）；
+  - 翻译器每种指令的语义（264-48 只证明 `.inl` 等于翻译器输出）；
+  - 阴影：参考那一侧若走 SHADOWS_SCREEN（blob 13），264-41 判它只会让参考更暗，不是我方更暗的方向；
+  - 参考那一侧的输出路（`KKCardShot.cs` 另开相机、线性色彩空间写进 sRGB）：按读码是纯编码，没有像这一节一样逐级量过。
+
+
+### 帐本 一之二百六十四之五十二：我方取样状态——SamplerSource 是 FromTextureAsset；两个有借用者的持有者（s13、s14）两侧 address 相同、过滤都是各向性 ⇒ 这一格关掉；s14 在我方是绑着的（更正）——协调者 一之三百八十九
+
+**1. SamplerSource**（读码，UE 5.8 源码，F:\UE5.8）
+- 产生器给 Custom 节点的是 `UMaterialExpressionTextureObjectParameter`（`PrepareRuntimeSharedMaterial.cpp:275`），不是 `TextureSampleParameter`。
+- 它的 `Compile`（`Engine/Private/Materials/MaterialExpressions.cpp:4134-4148`）呼叫 `Compiler->TextureParameter(ParameterName, Texture, SamplerType)`，不带 SamplerSource。预设是 **`SSM_FromTextureAsset`**（`Engine/Public/MaterialCompiler.h:348`）。
+- Custom 节点把每个贴图输入连同 `<ParamCode>Sampler` 一起传进去（`HLSLMaterialTranslator.cpp:14401-14406`），那一处没有共用取样器的替换。
+- ⇒ `TextureNSampler` 的状态就是**执行期绑在那个参数上的那张贴图**自己的 Filter／Address／LODBias。264-50 那一句「用资产的设定」成立，而且是执行期绑的那一张，不是 parent 里的预设资产。
+
+**2. 量法**（读卡器一趟 `SmpOurs1208`，c01、c03 torso，合成基底；`ok.Mat show o_body_a`）
+- 仪器：`Source/OpenKoikatsu/OKMaterialProbe.cpp` 的 `TextureName` 加印 `filter`／`lodbias`／`group`／`address`，以及 device profile 解析出来的 `resolved` 与 `groupMaxAniso`。
+- 两个 UE 目标都建过（`OpenKoikatsu`、`OpenKoikatsuEditor` Development，Succeeded）。
+
+**3. 逐持有者并排**（只列有借用者的三个；其余持有者只给自己用，状态不外溢）
+
+| 暂存器／持有者 | 借用者 | 原作（KKSmp1208，c01／c03） | 我方 c01 | 我方 c03 | 判 |
+|---|---|---|---|---|---|
+| s13 `_MainTex` | `_DetailMask`×3、`_ColorMask`、`_liquidmask`、`_LineMask`、`_RampGx`、`_NormalMask` | RT 2048²，Bilinear，**Clamp**，aniso 1＋品质 ForceEnable | `Texture2D_39` 1024²，filter Default → **AnisotropicPoint**，**Clamp,Clamp**，lodbias 0 | `Texture2D_84`，同左 | address 相同；过滤两侧都是各向性 |
+| s14 `_NormalMapDetail` | `_NormalMap`、`_AlphaMask`、`_Texture2`、`_Texture3` | RT 1024²，Bilinear，**Repeat**，aniso 1＋ForceEnable | `Texture2D_32` 1024² sRGB，AnisotropicPoint，**Wrap,Wrap**，lodbias 0 | `Texture2D_83`，同左 | address 相同；过滤两侧都是各向性 |
+| s12 `_overtex3` | `_overtex2` | 没读（探针预设清单不含它） | `T_black` 1x1，Bilinear，Wrap | `T_black` 1x1，Bilinear，Wrap（而 c03 的 `_overtex2` 是一张 512² 贴图） | **原作那一侧未判**；只在 c03 有实际的借用者 |
+
+- 「AnisotropicPoint」这个名字照帐上 12-02 那条：`D3D12State.cpp:262` 把它和 AnisotropicLinear 放在同一个 case，开了各向性就是 `FILTER_ANISOTROPIC` ⇒ 这一栏量的是「开没开各向性」，答案是开。两侧被强制到几级，都没读。
+- `groupMaxAniso=0` 表示该群组不另设上限，走 `r.MaxAnisotropy`（那个值这一趟没印）。
+
+**4. 更正与分母**
+- **更正**：协调者 (2) 的前提「我方 `_NormalMapDetail` 没绑、借它的 4 张跟着退」在 c01、c03 **不成立**：两张卡上那一槽都绑着一张 1024² 贴图。帐上那一句（264-4x）当时量的是 c10，或是这之后有一刀补上了，未判。
+- 分母：有借用者的持有者 3 个（s12、s13、s14），我方没绑的是 1 个（s12 `_overtex3`）。它的借用者 `_overtex2` 只在 c03 上有实际贴图。
+
+**5. 对 D1**
+- s13、s14 两行的 address 两侧逐值相同，过滤两侧都是各向性 ⇒ 这一格按读数关掉；协调者 (4) 问的「UV 出不出界」因此不必问（address 相同）。
+- s12 那一行只碰 c03 的 overlay，不是整片身体；原作那一侧未读，留一列。
+- 加上 264-51（输出转换精确）⇒ D1 剩下的：顶点法线／切线读回、`v6`／`v12` 手性、翻译器语义、参考那一侧的输出路。
+
+
+### 帐本 一之二百六十四之五十三：两侧的 colorSpace——都是 Linear，颜色 uniform 在 264-37 已按线性化比过而相同 ⇒ 登记的第 3 支，不是成分；另：264-50／52「不改平均值」那句理由作废、依据换成 12-04 的 mip 0 读数——协调者 一之三百九十一
+
+**1. colorSpace**（读数，没有新跑）
+- 原作：`QualitySettings.activeColorSpace` = **Linear**（KK 探针 texinfo 第一行，`Saved/Tests/KKUni1208/Card01.texinfo.tsv`、`Saved/Tests/KKSmp1208/Card01.texinfo.tsv`）。
+- 我方：UE 线性渲染；264-51 在身体那条路上量到着色器输出到 PNG 是精确的 sRGB 编码（8/8 级）。
+- 输入那一端：
+  - 颜色 uniform：`D1Uniforms1208.tsv` 有 `linearised` 一栏。原作的颜色是材质存的 gamma 值（探针注解 `KKCardShot.cs:467-468`），比较时先线性化再比。`_Color`、`_1st_ShadeColor`、`_2nd_ShadeColor`、`_HighColor`、`_MatCapColor` 等全部 `same`（maxdiff ≤5.1e-7）。
+  - 贴图：原作 `_MainTex` 等是 `rt_sRGB=True` 的 RT（取样时解码），我方 `_MainTex` 是 sRGB 旗标（`ok.Mat show`，264-52）⇒ 两侧都在线性空间运算。
+- ⇒ 协调者登记的**第 3 支**：两侧相同，colorSpace 不是 D1 的成分。
+- 第 1 支（原作 Gamma）按读数不成立；第 2 支（我方在已编码位元上乘）在身体这条路上，按上面输入与输出两端的读数也不成立。
+
+**2. 参考那一侧的输出路**（协调者 (4) 后半）
+- 已有一个点：参考的截图相机清成 `Color.gray`（gamma 0.5），`shot-head.png` 背景逐点 (128,128,128)（264 之二十补二）⇒ Linear 模式下从 gamma 0.5 到 PNG 128，那一级是纯编码。
+- 那一点是清除色，不是着色过的像素；要像 264-51 那样逐级量，原作那侧要放一个已知输出：探针在拍之前在相机前摆 8 块 unlit 方块（gamma 0、1/8……7/8 的灰）。要改 C#、建探针、跑一趟 KK，没做，等协调者决定。
+
+**3. 取样状态那一格的理由更正**（协调者 一之三百九十一 (1)(2)）
+- 264-50 §5 与 264-52 写的「filter、wrap、aniso 只改取样核的形状，不改平均值」**作废**。法线的消费链是 `normalize → max(0,N·L) → ramp`，三步都非线性 ⇒ 核变宽可以造成单向的亮度偏移。两侧各向性的强制级数都没读，「两边都开」只说明方向相同，不说明宽度相同。
+- 新的依据（量到的）：12-04 毒化 `_NormalMap` mip ≥1，差异全在轮廓的掠射角 ⇒ 这个取景上身体正面只採 mip 0 ⇒ 核宽度（mip、aniso）按构造只碰轮廓。**结论（不是 D1 的系统性成分）留着，依据换成这一笔。**
+- 残余，不排队：
+  - mip 0 上的 filter（阶梯化同样过那三步非线性）；
+  - address（只碰 UV 出界的边缘）；
+  - SamplerSource 在 264-52 已经读码（`SSM_FromTextureAsset`，`MaterialExpressions.cpp:4134`、`MaterialCompiler.h:348`），我方的状态来自执行期绑的那一张，已逐张印出。这一格可以从残余里拿掉；协调者那一则写在 264-52 之前。
+
+
+### 帐本 一之二百六十四之五十四：原作那一侧的输出路逐级量——原图 `.shot-*.png` 8/8 精确等于 sRGB 编码、四个视角相同 ⇒ 两侧输出路相同，第四类关掉；`.graded.png` 那条路是强烈的非线性调色（另记一列）——协调者「若读出 Linear 就逐级量原作那一侧」那一则
+
+**量法**（KK 本体一趟 `KKLadder1208`，c01；拍前登记在 scratchpad `pred264_54.md`）
+- 探针新增 `--ladder`（`OK_KK_LADDER=1`，`Tools/GamePoseProbe/KKCardShot.cs` 的 `Shoot`）：截图相机前、画面上缘 10% 摆 8 块方块。shader 是 `Hidden/Internal-Colored`，层 10，ZTest Always，Blend One Zero。
+  - `_Color` 设成 k/8 的 gamma 值。Linear 模式下颜色 property 上传时会线性化，所以着色器拿到的正好是 k/8。
+  - 正控：`Card01.shots.tsv` 第一行是 `ladder Hidden/Internal-Colored 0/8 gamma=0 … 7/8 gamma=0.9429 cullingMask=536874000`。cullingMask 含层 10，shader 找到了，8 个上传值都印出来了。
+- 读法：按位置读，每块中心取 21×21（n=441），记中位数、最小、最大，不靠直方图。脚本是 scratchpad `patchread.lua`。
+- config：`3315 files before, 0 differ`；plugins：`510 files before, 0 differ`。
+
+**读数**
+
+| 输入（线性） | 0 | 1/8 | 2/8 | 3/8 | 4/8 | 5/8 | 6/8 | 7/8 |
+|---|---|---|---|---|---|---|---|---|
+| 纯 sRGB 编码的期望 | 0.0 | 99.1 | 137.0 | 164.7 | 187.5 | 207.2 | 224.6 | 240.4 |
+| 原作 `.shot-*.png`（full／head／torso／back 四个视角） | 0 | 99 | 137 | 165 | 188 | 207 | 225 | 241 |
+| 我方（264-51，full／torso 的峰） | 0 | 99 | 137 | 165 | 188 | 208 | 225 | 241 |
+| 原作 `.shot-*.graded.png`（full、torso） | 0 | 32 | 94 | 137 | 171 | 198 | 222 | 244 |
+
+- 原图那一行：每块 441 个像素都同值（min=max），R=G=B（spread 0），四个视角逐值相同。同一张图角落的清除色是 (128,128,128)，264 之二十补二那一点还在。
+- 照登记的**第 1 支**：原作从着色器输出到 `.shot-*.png` 是精确的 sRGB 编码。
+- 和 264-51 并排：8 级里 7 级逐值相同。5/8 差 1 阶（207 对 208），两边都在期望 207.2 的 ±1 内，只是四舍五入落点不同。
+- ⇒ **第四类（参考那一侧的输出路）对 D1 关掉**。
+
+**`.graded.png` 那一行另记一列，不折进这一格**
+- 那是同一帧交给主相机的 AmplifyColorEffect（`KKCardShot.cs` 的 `Shoot`）。量到的是一条强烈的非线性调色：
+  - 暗部与中间调大幅压暗：1/8 从 99 到 32，4/8 从 188 到 171；
+  - 亮端略提：7/8 从 240 到 244；
+  - 带色偏：中间调 RGB spread 最多 20，角落清除色变成 (100,80,94)。
+- 合成基底（`OK_NO_LUT=1`）是拿掉我方 LUT 的版本，对照的是原图 `.png`。
+- 若 D1 有哪一笔是拿 `.graded.png` 比的，那个调色只会让参考**更暗**，方向和 D1（我方更暗）相反 ⇒ 解释不了 D1。
+- 这一列关系到「产品画面要不要对 AmplifyColor」，不是 D1 的成分，留给协调者归类。
+
+**D1 现在的状态**
+- 输出转换两侧都量到纯编码（264-51 我方、264-54 原作）⇒ 差只能在 `o0` 本身。
+- 剩下的，照协调者的顺序：顶点法线／切线读回 → `v6`／`v12` 手性 → 翻译器每种指令的语义。
+
+
+### 帐本 一之二百六十四之五十五：`v6`／`v12` 手性——读码两侧同式，GPU 上身体 98% 与原作同手性、0 个像素反号 ⇒ 对 D1 关掉；另：`.graded` 那一格的纯读——c09 脸、c12 头发那两笔比的是原图 `.png`——协调者 一之三百九十五前后两则
+
+**0. 协调者登记的判别式分不开手性**（先写，因为它决定这一格怎么量）
+- 「脸切线 y 参考 −0.017 对我方 +0.459」是 `_NormalMap` 取样值的 G 通道（`KKUTSProgram.inl:106-107`，y＝G×2−1）。它只由贴图位元与 sRGB 旗标决定，与 `v6`／`v12` 无关。
+- ⇒ A′ 落地后它对上是按构造（同位元＋srgb=1），手性正或反都会对上 ⇒「对上 ⇒ 手性没问题」那一支不成立。另外那是脸，D1 在身体；身体那一槽 264-26 已量到对上。
+- 换成直接读手性本身（下面 2、3）。
+
+**1. 原作的公式**（读，`kkuts.unity3d` pass 2 FORWARD 的 VS，scratchpad `kkutsvs/vs10.asm.txt`）
+- `o12 = normalize(cross(o10, o11) * v2.w)`，`o6 = normalize(cross(o4, o5) * v2.w)`；`v2.w` 是网格切线的 w。
+- `o4.w` 是视图矩阵 3×3 行列式的符号（`movc o4.w, r0.w, 1, -1`，算的是 cb2[9..11]），即镜像相机旗标，不是切线 w。我方 `v4=float4(wn,1)`，对一般相机相符。
+- ⇒ `dot(cross(n,t), b)` 的符号＝w（t 与 n 不正交也一样，因为 cross(n, t+αn)=cross(n,t)）。
+
+**2. 我方的公式**（读）
+- 画身体那一支（264-46：`Mouth_0`，`KKRuntimeSkeletalMeshComponent`）：`KKRuntimeRenderMesh.cpp:309`，`SetVertexTangents(T, cross(N,T)*TangentSign, N)`，`TangentSign = rest_tangents.w`（`KKRuntimeMesh.cpp:139`）。
+- 另两支同式：`KKSkeletalBuilder.cpp:889-895`（`w<0 ⇒ Bv=-Bv`），`KKStreamMeshProxy.cpp:110`（`bFlipTangentY ? -127 : 127`，`bFlipTangentY = w<0`）。
+- UE 用 `cross(Z,X)*sign` 重建 TangentY；材质的 `Bitangent` 是 `Transform(Tangent→World, (0,1,0))`（`PrepareRuntimeSharedMaterial.cpp:217`），换轴 `(−x,z,y)` det=+1 ⇒ 公式层与原作一致。
+- 唯一的公式差：我方 T 对 N 做 Gram-Schmidt（`KKRuntimeRenderMesh.cpp:309`），原作 `o11` 没有。它不碰 `v12`，只碰 `v11`（与 `v5`），量级未量，另立一列。
+
+**3. 读数**
+- CLI（`OK_UVSEAM=1`，c01，F 树 release，`Saved/Tests/TbnW1209/run.log`）：`OKTBN-OUT-W 0 name=o_body_a w_pos=168 w_neg=8880 w_zero=0 total=9048` ⇒ 身体 98% 的顶点 w=−1，没有 w=0。若哪一层把符号丢掉或反掉，正是整片的单向错。
+- GPU（读卡器 c01，合成基底，拍前登记 scratchpad `pred264_55.md`）：
+  - 臂 H12：`OK_KKUTS_DEBUG=o0.xyz=dot(cross(v10.xyz,v11.xyz),v12.xyz)*0.5+0.5`；臂 H6：同式换 `v4/v5/v6`。
+  - 正控：两趟 reader log 各有一行 `OK kkuts debug parent: …/M_KKUTS -> transient copy, mode=<该臂>`（`20261209-000131-1193cccb.log`、`20261209-000303-2b53b915.log`）。
+  - 读法：前景里 R=G=B（±2）的像素按值分三类，黑 ≤8（dot=−1）、白 ≥247（dot=+1）、中间。脚本 scratchpad `handcount.lua`；图在 `Saved/Tests/Hand1209H12`、`Hand1209H6`。
+
+| 臂／视角 | 中性前景 | 黑（−1） | 白（+1） | 中间 |
+|---|---|---|---|---|
+| H12 torso | 357905 | 351146（98.1%） | 0 | 6759（几乎全在 0..63） |
+| H12 head | 237569 | 222109（93.5%） | 0 | 15460 |
+| H6 torso | 357910 | 351156（98.1%） | 0 | 6754 |
+| H6 head | 237570 | 222125（93.5%） | 0 | 15445 |
+
+- ⇒ 照登记的**第 1 支**：身体（与脸）在 GPU 上 `dot(cross(n,t),b)` 是 −1，与 w=−1 的原作公式同号；没有白，也没有中间灰的大片（中间值几乎都在 0..63，是轮廓与描边的边缘）⇒ **手性对 D1 关掉**。
+- 残余，不排队：168 个 w=+1 的顶点在这两个视角里没有出现任何白像素。可能是它们不在取景里（位置没读），也可能是那一小撮的符号被统一成 −1。即使是后者，也只碰 2% 的顶点，造不出整片的 D1。要分开就得读出那 168 个顶点的位置再取一个看得到它们的视角，另立一列。
+
+**4. `.graded` 那一格的纯读**（协调者「c09 臉、c12 头发比的是哪一个档名」）
+- c09 face +31～+35、c12 hair +19～+25 出自 264-35 的 `partsplit.lua`／`partsplit2.lua`：参考载入 `("%s/Card%02d.shot-%s.png"):format(REF, ci, view)`（`:83`），对位用 `r5.lua`（同样是 `.png`）⇒ **两笔都是原图，不是 `.graded.png`** ⇒ `.graded` 按构造解释不了它们。
+- 那两笔在 264-36 已各有归因：c09 是参考那侧眼部的实心黑框（污损不复制）；c12 是我方黑发上多一层浅蓝光泽（观察，光泽值未读）。
+- 分母（粗）：264 号的 55 节（按 `### 帐本 一之二百六十四之` 标题切，粗扫关键词）里，正文写明参考档名是 `.png`／原图的有 8 节，写到 `.graded` 的有 4 节；其余没写。scratchpad 的比对脚本里，同时载入 `.graded` 的有 eyegap、eyegap_forge、fgmean、fixdist、refdist、regiondist、bgprobe（两份都量），D 那把尺（partsplit、r5、d1 系列）只载原图。
+- 那条曲线本身（低端 99→32、137→94）是「单调而非线性的输出路径会在低端把跳变压平」的量到实例，已在 264-54 记下读数。
+
+**D1 现在的状态**
+- 关掉：输入（uniform、贴图、变体、pass、render state）、程式本体、取样器、`v3`、两侧输出路、colorSpace、手性。
+- 剩下：顶点法线／切线读回（主控台指令＋两个目标＋slot）→ 翻译器逐指令语义。另有 `v11` 的正交化差（量级未量）可在读回那一趟一起量。
+
+
+### 帐本 一之二百六十四之五十六（更正 264-46、264-55 的引用）：读卡器画身体的是 `OKBuildSkeletalMesh`，不是 `KKRuntimeRenderMesh`；那一支的 CPU 副本在——读回前的纯读，协调者 一之三百九十六 (5)
+
+**哪一支在画身体**（读）
+- `Mouth_0`（264-46 读出它是画面上那一个）建在 `KKPreviewActor.cpp:7144`，挂的 mesh 是 `:7049` 的 `SkMesh = OKBuildSkeletalMesh(Source, View, …)`（`KKSkeletalBuilder.cpp:972`）。
+- 264-46 引的 `KKRuntimeMesh.cpp:137`（`Inverse.TransformVector`）与 `KKRuntimeRenderMesh.cpp:309` 属于 `OKCreateRuntimeRenderMesh`，它的呼叫者只有 `OKCrowdRuntimeScene.cpp:921/939` 与 `OKCrowdRuntimeGpuProbe.cpp:86`（人群），读卡器不走。
+- ⇒ 264-46「那一支的法线路径」整段与「可逆换空间在静止姿态不改方向」那一推**作废**（它讲的是人群那一支）；「8 位打包」那一句在新的那一支同样成立（`StaticMeshVertexBuffer` 没设高精度切线，未改）。
+- ⇒ 264-55 写的「画身体那一支 `KKRuntimeRenderMesh.cpp:309`」改成 **`KKSkeletalBuilder.cpp:889-895`**（`w<0 ⇒ Bv=-Bv`）。公式层仍与原作一致；GPU 读数（98.1% 黑、0 白）本来就不依赖是哪一支 ⇒ 手性关掉照旧。
+
+**那一支吃什么**（读）
+- `ffi.rs:1955-1972`：`skel_export` 的 `part_rest`／`part_ref_normals`／`part_ref_tangents` 交成 `rest_positions`／`reference_normals`／`rest_tangents` ⇒ 正是 `OKTBN-OUT` 打印的那一份。
+- 法线 `KKSkeletalBuilder.cpp:859-863`：`N = OkSkelToUeDir(reference_normals)` 再正规化，没有蒙皮逆矩阵、没有重算。
+- 切线 `:877-888`：`rest_tangents` 换轴后对 N 做 Gram-Schmidt 再正规化。`:837-855` 的按三角形 UV 切线只在 `rest_tangents` 为空时用；身体有 9048 个切线 ⇒ 不走。
+
+**CPU 副本**（读，协调者 (5) 第一件）
+- `PositionVertexBuffer.Init(Positions, true)`、`StaticMeshVertexBuffer.Init(NV, NumUV, true)`（`:815-816`），`SkinWeightVertexBuffer.SetNeedsCPUAccess(true)`（`:935`）⇒ CPU 副本在，读回不需要先改建 mesh 的程式。
+- `OKBuildSkeletalMesh` 有 mesh 快取（`:975-983`，键 `OKMeshKey`）⇒ 读回要从 `Mouth_0` 实际挂的 asset 读，不是另建一份。
+
+**读回的设计**（登记，未实作）
+- 主控台指令：取指定部件 `Mouth_N` 的 LOD0，逐顶点解出 TangentX／TangentZ／sign，与同一 session 的 View（`reference_normals`、`rest_tangents`，同一个 `OkSkelToUeDir`）比，印最大夹角与分布、sign 与 w 一致的个数。
+- 同一趟印来源的 |t·n|（Gram-Schmidt 前），再先算它对 N·L 的上界（它只碰 `v11`／`v5`）。
+- 正控：168 个 w=+1 的顶点读回的 sign 必须是 +1、其余 8880 个是 −1；对不上就是读错阵列。
+
+### 帐本 一之二百六十四之五十七：身体顶点法线／切线读回——vertex buffer 对 ABI 送出值：N、T 最大 0.37°（8 位打包量级）、sign 9048/9048 一致；来源 |t·n| 最大 0.0083 ⇒ Gram-Schmidt 那一格按上界关掉 ⇒ 静止姿态的几何输入对 D1 关掉——协调者 一之三百九十六 (5)
+
+**仪器**（拍前登记在 scratchpad `pred264_57.md`）
+- 新主控台指令 `ok.Debug.TbnReadback <part>`（`KKPreviewDebug.cpp`）：取该部件骨架元件的 LOD0 `StaticMeshVertexBuffer` CPU 副本（264-56 读到 `Init(…, true)`），逐顶点解出 TangentZ／TangentX／sign，和同一 session 的 `OkMeshView`（`reference_normals`、`rest_tangents`，同一个换轴 `(−x,z,y)`）比。
+  - T 比的是来源经 Gram-Schmidt 之后（builder 写进去的就是那个）。
+  - 另印来源在正交化之前的 |t·n|。
+- 两个 UE 目标都建过（Succeeded）。读卡器一趟 `TbnRb1209`，c01、c03，合成基底，`--exec 'ok.Debug.TbnReadback o_body_a'`。
+
+**正控**（先判）
+- `component=Mouth_0 class=KKRuntimeSkeletalMeshComponent visible=1`：读到的是画面上那一个元件。
+- `buffer_verts=9048` 等于 `n_verts=9048`，`cpu_copy=1` ⇒ 一对一。
+- sign：来源 `(+168,-8880)`，读回 `(+168,-8880)`，`agree=9048 differ=0` ⇒ 读的是对的阵列（168 个 w=+1 的顶点逐一对上），建造时没有丢号。
+
+**读数**（c01、c03 两个 actor、两份 mesh 物件，逐值相同，因为是同一份身体网格）
+
+| 量 | 最大 | 平均 | 其他 |
+|---|---|---|---|
+| N 夹角（读回 vs ABI） | 0.3747° | 0.1692° | 非单位长度 0/9048 |
+| T 夹角（读回 vs 来源 Gram-Schmidt） | 0.3756° | 0.1699° | 9048 个都比了 |
+| 来源 |t·n|（正交化前） | 0.008327 | 0.000163 | >0.1 的 0/9048 |
+
+- `high_precision=0`：8 位打包，每分量量化 1/127 ⇒ 最大夹角约 0.45° 量级；读到的 0.37° 落在里面，平均 0.17° 没有偏向 ⇒ 照登记，没有系统性的建造偏差。
+- **Gram-Schmidt 那一格**（先算上界）：法线贴图扰动对 T 的依赖是 x·T，正交化改的 T 量级 ≤ |t·n| ⇒ |Δ(N·L)| ≤ |x|·|t·n| ≤ 0.0083（取 |x|≤1 的最坏情况）。D1 是 −13～−37 阶（约 5～15%），这个上界小一个数量级以上 ⇒ **当场关掉**，不占画面。它只碰 `v11`／`v5`。
+
+**链条现在的状态**
+- 来源 bundle → ABI：264-46 `OKTBN-SRC`＝`OKTBN-OUT` 逐位相同。
+- ABI → UE vertex buffer：这一节，只差 8 位打包。
+- ⇒ **静止姿态下送进 GPU 的法线与切线就是原作网格的值**。
+- 没量的一段：姿态下的蒙皮。UE 的 GPU 蒙皮与 Unity 的蒙皮都直接用骨骼矩阵转法线（不用逆转置），读码一致，读回未做。两张参考都是 T-pose 附近的站姿，躯干骨骼几乎不转，这一段对 torso 的影响按构造很小，但未量。
+
+**D1 现在的状态**
+- 关掉：输入（uniform、贴图、变体、pass、render state）、程式本体、取样器、`v3`、两侧输出路、colorSpace、手性、静止姿态的法线与切线。
+- 剩下：翻译器逐指令语义；以及没量的姿态蒙皮法线（可以用同一个仪器在 GPU 蒙皮之后的位置读，成本另估）。
+
+### 帐本 一之二百六十四之五十八：几何那一栏两侧并排——身体顶点数 12/12 相同；而 12 张卡的身体网格没有一个来自 `oo_base`（都是 uncensor 的 bundle）⇒ 参考那座安装覆写 `oo_base` 碰不到身体网格——协调者 一之三百九十七（`975fa755e`）
+
+**读法**（纯读，不占 slot）
+- 参考：`Saved/Tests/KKShotCoord12/CardNN.parts.tsv` 的 `…/n_body/o_body_a` 那一行（`vertices` 栏）。
+- 我方：ok-extract CLI（F 树 release，`OK_UVSEAM=1`，`F:/Koikatsu/Koikatsu1/Koikatu`），每张卡一次，log 在 `Saved/Tests/TbnW1209all/cNN.log`，取 `OKTBN-OUT-W 0 name=o_body_a … total=`。同一份 log 里 `uncensor body guid=… <- <bundle> asset=p_cf_body_00 verts=…` 是网格来源。
+
+| 卡 | 参考 | 我方 | 我方身体网格来源 |
+|---|---|---|---|
+| c01 c05 c07 c08 c11 | 9048 | 9048 | `chara/oo_base_bp_sacinnie.unity3d`（bp.sac_innie） |
+| c03 c09 | 9048 | 9048 | `chara/oo_base_bp_sacinnie_nt.unity3d` |
+| c02 | 8681 | 8681 | `chara/oo_base_sacpuffy.unity3d`（SAC.puffy） |
+| c04 c06 | 8954 | 8954 | `chara/oo_base_KK_LO.unity3d`（KK_LO） |
+| c10 | 9007 | 9007 | `chara/oo_base_bp_sacclit2_nt.unity3d` |
+| c12 | 8302 | 8302 | `Default.Body.Female`（264 之前那一刀；log 第一行） |
+
+- 12/12 相同，含四种不同的顶点数 ⇒ 每张卡两侧挂的是同一个 uncensor 身体（照协调者：相同只收窄、不关掉；同一个数字 ≠ 同一个网格）。
+
+**对 `oo_base` 覆写那一腿**
+- 原版 `oo_base` 的 `p_cf_body_00` 是 6823 个顶点（log 每一行都印 `was 6823`）；12 张卡没有一张用它，身体全部来自各自的 uncensor bundle（另外的档案）⇒ 参考那座安装覆写 `oo_base`，**按构造碰不到这 12 张卡的身体网格**。
+- D1 出现在挂四种不同 uncensor 身体的卡上（c01/c03/c05/c09/c11 sac_innie 系、c02 sacpuffy、c04 KK_LO、c10 sacclit2）⇒ D1 不跟着某一个身体网格走。
+- `oo_base` 覆写仍可能碰到身体以外的东西（贴图那几栏已两侧量到：`_MainTex` ≤0.27、`_NormalMap` ≤0.0020，交付的位元），那一列留给 A 线。
+
+**两栏分开写**（协调者 (3)）
+- 贴图那几栏：两侧量到，封闭（264-25、264-26、264-45 等）。
+- 几何那一栏：
+  - 顶点数两侧 12/12 相同（这一节）；
+  - 我方 ABI → vertex buffer 只差 8 位打包（264-57）；bundle → ABI 逐位相同（264-46）；
+  - **两侧网格内容（法线／切线的值）没有直接比过**：同一个 uncensor bundle 两侧各自读，我方读的是 ok-extract 的解码。要直接比，得让 KK 探针印出 `o_body_a.sharedMesh` 的原始法线／切线（前几个顶点的原值＋全体统计），和 `OKTBN-OUT` 同一批顶点对原值（不比 hash）。成本：改探针、跑一趟 KK。
+
+### 帐本 一之二百六十四之五十九：`v11`／`v5` 的消费者逐行列出（Gram-Schmidt 那一格的上界改按消费者算，仍关掉）；264-57 的范围更正；挂着 264-46 的格子点名——协调者 一之三百九十八（与 264-57／58 交叉）
+
+**1. 谁吃 `v5`／`v11`**（读，`KKUTSProgram.inl`，F 树 HEAD；`v5`、`v11` 在整支程式里只有这 4 行）
+| 行 | 式子 | 用途 |
+|---|---|---|
+| `:166` | `r5.xyw = r5.x·v5 + r5.y·v6` | KK skin 那一段的 TBN：法线贴图的切线空间 x 乘 T |
+| `:211` | `r11.x = dot(v5, r7.xyw)` | 视线在 T、B 上的投影，`:217` 拿它按 `(cb0[79].y−1)·0.8` 位移 UV（视差类） |
+| `:332` | `r2.xyw = r2.x·v11 + r2.y·v12` | UTS 主段的 TBN（法线贴图 x 乘 T） |
+| `:597` | `r7.xyz = r1.z·v11 + …` | matcap 那条法线的 TBN（x 乘 T，再乘 `cb0[32].x`） |
+- ⇒ T 只经两种方式进画面：乘法线贴图的切线空间 x（3 处），或当视线投影的一个轴去位移 UV（1 处）。
+- Gram-Schmidt 只改 T 自己、改量 ≤ |t·n| ≤ 0.0083（264-57）⇒ TBN 那三处的法线改变 ≤ |x|·0.0083 ≤ 0.0083；UV 位移那一处改变 ≤ |系数|·0.0083 个视线单位，是 UV 上的次像素级位移。
+- ⇒ 两种消费方式的上界都小于 D1 一个数量级以上 ⇒ **这一格按消费者逐行算过之后关掉**（264-57 用的 |x|≤1 上界只涵盖 TBN 那三处；`:211` 是这一节补上的第四个消费者）。
+
+**2. 264-57 的范围更正**（协调者 (5)）
+- 264-57 写的「静止姿态下送进 GPU 的法线与切线就是原作网格的值」**过界**。那一趟比的是**我方 UE 读回对我方 View**，答的是「我方的传输有没有丢东西」。
+- 「bundle → ABI 逐位相同」比的是我方自己对 bundle 的解码（`OKTBN-SRC`）对我方送出（`OKTBN-OUT`），也是我方对我方。
+- **原作那侧执行期的法线／切线从来没读过**。
+- 改写成：**我方从 bundle 解码到 GPU vertex buffer 这一段没有丢东西（只差 8 位打包）**；「我方的 rest 资料对原作的」是开着的一腿。264-58 已经把它的一半夹住：两侧身体来自同一个 uncensor bundle、顶点数 12/12 相同、`oo_base` 覆写碰不到身体网格。剩下的就是两侧各自对同一个 bundle 的解码值有没有不同，要 KK 探针印 `sharedMesh` 原值才能比。
+- 另一处引用更正：264-57、264-58 写「bundle → ABI 逐位相同（264-46）」，**264-46 本身是读码、没量**；那一笔是 12-04 的读数（AGENTS 记载：`OKTBN-SRC` 与 `OKTBN-OUT` 两端都是 9048 笔，逐位相同）。
+
+**3. 挂着 264-46 的格子**（照「退回一个论证时，连同每一个挂着它的格子一起点名」）
+- 264-47 之前的 D1 状态清单（`ERROR_LOG.md` 第 19913 行）：「顶点法线与切线：264-46 读码，按量级关掉系统性那一半」——那个「按量级」的依据之一是人群那一支的读码，作废；**现在的依据换成 264-57 的读回**（8 位打包、平均 0.17° 无偏向）。
+- 264-51 的 D1 剩余清单（第 20079 行）「顶点法线／切线（264-46，读码按量级关掉系统性那一份，读回降级未作废）」——读回已做（264-57），这一列关掉；依据同上。
+- 264-55 的「画身体那一支（264-46：…`KKRuntimeRenderMesh.cpp:309`…）」——已由 264-56 更正。
+- 264-57、264-58 的「bundle → ABI 逐位相同（264-46）」——更正如上 2。
+- 其余没有引用 264-46 的格子（`Docs/` 全文 grep，264-46 字样出现 10 处，上面逐一点到）。
+
+### 帐本 一之二百六十四之六十：两侧网格内容逐值比（c01）——身体 `o_body_a` 相同；脸 `cf_O_face` 不同：位置差到 8.2 mm、124 个切线不同，而参考那座安装有 `[stinger722][KK]Face Fixes v2.0` 覆写 `bo_head_00`，我方读原版——协调者 一之三百九十九
+
+**仪器**（拍前登记在 scratchpad `pred264_60.md`）
+- 原作：探针新增 `--mesh-dump <名字,…>`（`OK_KK_MESH_DUMP`，`KKCardShot.cs` 的 `WriteMeshDump`），写出该 renderer 执行期 `sharedMesh` 的 vertices／normals／tangents，以及 readable 与各阵列长度。
+- 我方：ok-extract 新开关 `OK_TBN_FULL=<dir>`（`skel_export.rs` 的 `dump_tbn_full`，`lib.rs` 在 `dump_uv_seams` 旁边呼叫），写出每个部件解码后的 `rest_positions`／`rest_normals`／`rest_tangents`（`bake_part_dirs` 之前）。
+- `cargo check` 两种 feature 都过；release 建过；两个 UE 目标都 Succeeded（Rust 共用程式改动的规矩）。
+- KK 一趟 `KKMesh1209`（c01）：config 3315 / plugins 510，0 differ。我方 CLI 一趟 `TbnFull1209`（c01）。
+- 比对：scratchpad `meshcmp.lua`（按索引配对，加上按位置 1e-5 m 配对）、`facediff.lua`（分区）。
+
+**正控**
+- 两侧 readable=True，顶点数 9048／2695，各阵列长度齐。
+- 身体按索引配对：max|Δp| = 5.9e-8 ⇒ 两侧同一个空间、同一个顶点顺序，配对成立。
+- 按位置配对时，身体有 62 个顶点落在 1e-5 量化键的边界上没配到；两种配对给同一个结论。
+
+**读数**
+
+| 部件 | 位置 max|Δ| | 法线 max|Δ|（>1e-6 的个数） | 切线 max|Δ|（>1e-6 的个数） | w 不同 |
+|---|---|---|---|---|
+| `o_body_a` | 5.9e-8 | 6.3e-4（942/9048），平均 Δn ≈ (2e-7, 2e-7, −6e-8) | 3e-8（0） | 0 |
+| `cf_O_face` | **8.2e-3**（1112/2695 个 >1e-5 m） | 1.5e-7（0） | **2.0**（124） | 2 |
+
+- **身体**：位置、切线逐值相同；法线有 942 个差在 1e-6～6.3e-4，平均差约 0、没有方向 ⇒ 量级对 D1 无力（N·L 的改变 ≤ 6.3e-4）⇒ **身体网格内容这一腿关掉**。加上 264-57（我方传输只差 8 位打包）⇒ 静止姿态下 GPU 拿到的身体法线／切线就是原作执行期的值。bake 那一步按构造在静止姿态相等（264-59 读码），非静止姿态的跨骨混合未量。
+- **脸**：
+  - 位置：1112 个顶点差超过 1e-5 m，最大 8.2 mm（1 mm 级 217、2 mm 级 200、3～8 mm 共 178）。范围在脸的前下半部：y −0.030～0.111（整张脸 −0.030～0.210），z 0.047～0.105。
+  - 法线：两侧相同（max 1.5e-7）。
+  - 切线：124 个不同，其中 62 个同时位置也不同。中线（x=0）上数个顶点是 ty、tz 反号（例 i=322 原作 (0.150, 0.852, 0.502) 我方 (0.150, −0.852, −0.502)）。
+- **对上的来源**：在 KK 的 `mods/` 86 个 zipmod 里扫 `abdata/chara/{bo_head_00,oo_base,mm_base}.unity3d`：
+  - `bo_head_00` ← `KK Exclusives\[stinger722][KK]Face Fixes v2.0.zipmod`（3358025 bytes）
+  - `mm_base` ← `[stinger722][KK]unc outline v1.1.zipmod`、`KK Uncensors\[KK_UncensorSelector][Pussy] Highpoly.zipmod`
+  - `oo_base` ← `KK Uncensors\[KK_UncensorSelector][Base] Nude.zipmod`
+  - 我方 CLI log：10/12 张卡的头是 `ab=chara/bo_head_00.unity3d`，读原版（协调者 397：我方对这类 bundle 覆写没有呼叫点）。
+- ⇒ 推（未量）：脸网格的差就是 Face Fixes 覆写的内容。要升成读数：用我方解码器读那个 zipmod 里的 `bo_head_00.unity3d`，对原作 `sharedMesh` 再比一次；相同 ⇒ 差完全来自「我方没套 bundle 覆写」。
+
+**对 D 系列**
+- 这是一条**真的输入差**，属于「我方没对上使用者的安装」（覆写 mod 已安装），按结案条件在范围内。
+- D1（身体）：身体网格相同 ⇒ 这一条不是 D1 的成分。
+- D3（脸 −8）：脸的几何与 124 个切线不同 ⇒ **D3 的候选**。法线相同，所以它不是改法线方向；它改的是位置与切线框架（法线贴图的 TBN）。方向与量级没量。
+- `mm_base` 的两个覆写（描边、高面数阴部）与 `oo_base` 的覆写碰到什么，没读；身体网格来自 uncensor bundle，不受它们影响（264-58）。
+
+### 帐本 一之二百六十四之六十一：`:217` 那个乘数读出来——`(_SpeclarHeight − 1)·0.8`，两侧相同；第四个消费者从「按量级」升成「带数字」——协调者 一之四百 三
+
+- 乘数：`KKUTSProgram.inl:209-210` 是 `r4.w = (cb0[79].y − 1)·0.8`，`:217` 是 `r7.xy = r4.w·r11.xy + v1.xy`。`cb0[79].y`＝字节偏移 79×16+4＝1268 ⇒ `KKUTSBindings.inl:118` `{"_SpeclarHeight",0,1268,1,0,0}`（拼法照原作 shader）。
+- 值（两侧读数）：
+  - 原作：`FaceDMRefU1208/CardNN.texinfo.tsv`，身体 `_SpeclarHeight` c01/02/04/05/06 是 0.985、c03 是 0.9789194（脸是 0.99／1）。
+  - 我方：`D1Uniforms1208.tsv` 那一列 `same`（maxdiff ≤4e-7），`SmpOurs1208` 的 `ok.Mat show` 读到 `0.985000`。
+- ⇒ 乘数 c01 是 −0.012，c03 是 −0.0169，两侧相同。
+- Gram-Schmidt 对这一项的影响：`r11.x = dot(v5, 视线)` 的改变 ≤ |ΔT| ≤ 0.0083（264-57 的 |t·n| 最大）⇒ UV 位移的改变 ≤ 0.0169 × 0.0083 ≈ 1.4e-4 UV ⇒ 1024² 贴图上约 0.14 texel。
+- ⇒ 第四个消费者带数字关掉。264-59 写的「次像素级」是断言，这一节换成读数（0.14 texel 上界）。
+
+### 帐本 一之二百六十四之六十二：翻译器逐指令语义（读）——blob 12 的 37 种 opcode 全部有规则、读码与 DXBC 语义相符；读码排除不了的只剩「编译器层」，要排除就得用同一组输入执行两支程式——协调者 一之三百九十九 R5 第 3 件
+
+**分母**（纯读，`kkuts.unity3d` pass 2 FORWARD 的 PS blob 12，scratchpad `kkutsvs/ps12.asm.txt`）
+- 665 条指令、37 种 opcode：mad 201、mul 109、add 89、mov 31、dp3 27、sample 26、min 21、max 18、dp2 15、rsq 13、div 11、add_sat 10、exp 10、sqrt 9、lt 8、mad_sat 8、movc 8、ge 6、and 6、dp4 6、log 5、mov_sat 5、movc_sat 3、eq 2、max_sat 2、sincos 2、sample_l 2、mul_sat 2、frc 2、min_sat 1、else 1、ne 1、if_nz 1、endif 1、dp4_sat 1、ret 1、discard_nz 1。
+- 运算元修饰：取负 106 处、绝对值 8 处。
+
+**逐种对规则**（`Tools/shader_program_codegen.lua` 的 `M.translate`，`:273-459`）
+| opcode | 翻成 | DXBC 语义 | 判 |
+|---|---|---|---|
+| add／mul／mad／div／min／max | `+`、`*`、`mad()`、`/`、`min()`、`max()` | 逐分量 | 相符 |
+| dp2／dp3／dp4 | `dot()`，取来源前 2/3/4 个分量（`:420-422`） | 结果广播到目的遮罩 | 相符 |
+| rsq／sqrt／log／exp／frc | `rsqrt`／`sqrt`／`log2`／`exp2`／`frac`（`:269-270`） | DXBC 的 log、exp 是以 2 为底 | 相符 |
+| lt／ge／eq／ne | `asfloat((a op b)?0xffffffffu:0u)` 逐分量（`:425-433`） | 写全 1 位元遮罩，不是 1.0 | 相符 |
+| and | `asuint(a)&asuint(b)`（`:434`） | 位元 AND（这里用来把遮罩变 1.0） | 相符 |
+| movc | `asuint(c)!=0u ? a : b` 逐分量（`:443-448`） | 按 32 位元非零选（−0.0 也算非零） | 相符 |
+| `_sat` | 整个式子包 `saturate()`（`:365`、`:452`） | 夹到 [0,1]，NaN→0 | 相符 |
+| 取负／绝对值 | `-abs(x)` 顺序（`:232-235`、`:263`） | 先绝对值、再取负 | 相符 |
+| 来源 swizzle | 按目的分量的位置取（`:257-260`） | 同 | 相符 |
+| sample／sample_l | `Texture.Sample(Level)`，v 座标 `lerp(y,1−y,UVFlip)`（`:385-413`） | 我方插值 `v1=(u,1−v)`、再翻一次 ⇒ 取到原 v | 相符；贴图两侧位元已比（264-25／26／45） |
+| sincos | 两个目的各一行，来源被覆写时调换顺序（`:372-383`） | 两处实例 `sincos r7.x, r10.x, r4.w`、`sincos r3.x, r5.x, r3.w` 来源都不是目的 ⇒ 顺序无关；`.inl:580-581`、`:619-620` | 相符 |
+| if_nz／else／endif | `if(asuint(x)!=0u){…}else{…}` | 同 | 相符 |
+| discard_nz | `if(asuint(x)!=0u) clip(-1.0)` | 同 | 相符 |
+| ret | `return o0;`，再由 parent builder 换成 `return float4(o0.rgb,1.0)` | alpha 由剪裁另外处理（264-47） | 相符 |
+- 立即值：`precise_lines` 把每个 `l(...)` 换成 DXBC 里的原始位元（`:137-199`），并断言印出值与位元一致 ⇒ 常数没有印刷误差。
+- 暂存器全部宣告为 `precise`（`:285`、`:309`）⇒ 编译器不得重排结合律。
+- 264-48 已量到 `.inl` 等于翻译器对来源 681 行的输出、0 处不同 ⇒ 这一节读的规则就是画面上那一份程式的规则。
+
+**读码排除不了的**
+- 编译器层：原作是 FXC 编出的 DXBC，我方是 UE 材质编译器把 Custom 节点编成自己的程式（DXC／SM6）。`precise` 管得住重排结合律，管不住 `mad` 融合与否、`rsqrt`／`log2`／`exp2` 的近似精度。这些各自是 ulp 级的差，要累积到 D1 的 −13～−37 阶（5～15%）不合理，**但这是推，没有读数**。
+- 要量就得**同一组输入执行两支程式**：把原作的 DXBC 原样建成 D3D11 像素着色器，把 `.inl` 用同样的 cbuffer／贴图／插值值执行，逐像素比 `o0`。这排除翻译器加编译器；若要连 UE 那一层也涵盖，第三臂是读卡器用 `OK_KKUTS_PATCH` 把插值钉成同一组常数。
+- 成本：一支 D3D11 小工具（Rust，ok-extract 已有 D3D11 装置的程式可参考）、一份从 c01 量到的输入组（cbuffer 值已在 D1Uniforms1208、贴图位元已在 FaceTex／BodyTex 那几趟）。没开始，等协调者排。
+
+### 帐本 一之二百六十四之六十三：Face Fixes 的 bo_head_00 解释了脸的 124 个切线差（(a)，切线那一栏），解释不了 8.2 mm 的位置差（(c)，位置那一栏，另有改写者、成因未读）；(b) 没发火——协调者 一之四百零二
+
+**登记（量前，scratchpad `pred264_63.md`）**
+- (a) 位置／法线／切线三栏都对上（法线、切线 ≤1e-6，位置 ≤1e-5 m）⇒ 归因升成读数。
+- (b) 位置、切线对上而法线不同 ⇒ 原作执行期 `sharedMesh.normals` 不是资产的法线 ⇒ 法线那一栏要重看，连带身体那 942 笔。
+- (c) 位置也对不上 ⇒ 原作执行期的脸不是这个资产，还有别的改写者。
+- 中线 ty/tz 反号：只记，不推。
+
+**仪器**
+- 临时游戏根 `F:\OpenKoikatsu\Saved\Tests\FaceFixRoot1209`：只用链接（junction／硬链结）指向 KK 安装，`abdata/chara/bo_head_00.unity3d` 换成 `[stinger722][KK]Face Fixes v2.0.zipmod` 里那一份（解压出来的单档）。KK 安装本身没改。**这个资料夹有 junction，不要递回删除。**
+- ok-extract CLI ＋ `OK_TBN_FULL`（264-60 的仪器）⇒ `Saved/Tests/TbnFull1209/c01_facefix`；比对仍用 meshcmp.lua，按位置配对。
+- 原作侧：264-60 的 `Saved/Tests/KKMesh1209`（c01，执行期 `sharedMesh`）。
+
+**正控**
+- 换档真的被读到：我方原版 vs 我方 Face Fixes，脸的切线 **124 个不同、w 2 个不同**（就是 264-60 那 124 个）⇒ 那一趟读的是 mod 那一份。
+- 身体 `o_body_a` 没换来源，对原作仍是 264-60 的数：位置 5.9e-8、法线 942 笔 >1e-6（最大 6.3e-4）、切线 3e-8 ⇒ 这一趟的其余部分没动。
+- 脸的顶点数仍 2695。
+
+**读数（cf_O_face，c01）**
+| 比对 | 位置 max\|Δ\| | 法线 max\|Δ\| | 切线 max\|Δ\| | w 不同 |
+|---|---|---|---|---|
+| 我方原版 vs 我方 Face Fixes | 7.5e-8 | 0 | 124 个不同 | 2 |
+| 原作 vs 我方 Face Fixes | 0.00822 m（按位置配对，1125 个配不上） | 1.48e-7 | 3e-8（0 个不同） | 0 |
+| 原作 vs 我方原版（264-60） | 0.00822 m | — | 124 个不同 | — |
+
+**判**
+- 切线那一栏：**(a)**。原作的切线＝Face Fixes 资产的切线（3e-8，0 个不同）⇒ 264-60 的「124 个切线差来自 Face Fixes 覆写」从推升成读数。法线两个资产逐值相同（我方原版 vs Face Fixes 法线 0）⇒「法线没变」由那个 mod 自己的资料解释（它保留原版法线），和登记的附带预测相符。
+- 法线那一栏：**(b) 没发火**。原作对 Face Fixes 资产的法线 1.48e-7（≤1e-6）⇒ 原作执行期的脸法线就是资产的法线 ⇒ 身体那 942 笔的读法（264-60）不用重看。
+- 位置那一栏：**(c)**。两个资产的位置相同（7.5e-8）⇒ Face Fixes 不改位置；原作对两者都差 8.2 mm（264-60 那 1112 个顶点，下脸前方）⇒ **原作执行期的脸位置还有别的改写者，成因没读**，不归因（候选清单也不列，免得被当成读数）。
+- 中线 ty/tz 反号：照登记只记——原作 vs Face Fixes 资产切线 0 个不同、w 0 个不同 ⇒ 这一对里没有反号。不推。
+
+**这一节没说的**
+- 位置差的成因（另一个执行期改写者）；它对 D1 的量级——8.2 mm 的位置差不进法线／切线（两栏都对上），只影响几何，未量。
+- 我方要不要读 Face Fixes 覆写：那是 A 线的事（协调者 一之四百零二），这里不登记方向。
+- `mm_base`、`oo_base` 两个覆写（`unc outline v1.1`、`[Pussy] Highpoly`、`[Base] Nude`）的影响：没量。
+
+### 帐本 一之二百六十四之六十四：烘焙那一跳——clip 栏是空的（读数），但「clip 空 ⇒ 按构造关掉」不成立（bind 树不带 shape，女体 14 根胸骨 R·B 偏约 21°）⇒ 算：多骨顶点平均 0.04°～0.06°、最大 2.15°，男体 c12 是 0——协调者 一之四百零二后段
+
+**先读（不新跑）**
+- clip 栏：读卡器选动画时会印 `OK game animation clip=`（`KKPreviewActor.cpp` `SetGameAnimation`）、`OK Studio animation row=`（`SetStudioAnimation`）或 `OK external animation sequence=`。`Saved/Logs/CardReader` 里 12-08 00:00 到 12-09 00:40 的读卡器日志 **140 份、855 次开卡，这三种行 0 行** ⇒ D1 那几趟（`kk_reader_shots`，它本来就不选动画）全部是 `clip=""`。
+  - 正控：同一把 grep 在 12-04 的两份日志（`20261204-202141-7f878c2c.log`、`20261204-202327-2385d3e7.log`）抓到 `OK Studio animation row=r00000365`（PinScene1204 那一趟选的 Studio 动作）⇒ 这把尺抓得到选动画。
+  - 顺序：这一读是在登记（scratchpad `pred264_64.md`）之前做的。它是读，不是量。
+- 动态骨有没有把**身体**推离 rest：帐本里没有读数（只有「中性姿态会跑 240 步 warmup」）⇒ 判不了。
+- 读码（登记前写下）：`bind_body`（`skel_export.rs`）是「T-pose、无 shape／clip／ABM」，而 GPU 的姿态 `body_skel` 带 shape 与 ABMX ⇒ 即使 clip 空、动态骨不动，姿态对 bind 也不是恒等 ⇒ 「clip 空 ⇒ 按构造关掉」那一句不成立 ⇒ 走「算」那一支。
+
+**算（不拍）**
+- 仪器：`skel_export::dump_bake_hop`（`OK_TBN_FULL` 下印 `OKBAKEHOP`），ok-extract CLI，KK 安装，c01／c03／c12。CLI 开卡没有动态骨。
+- 我方两跳：baked = normalize(Σw R·B·n)（`bake_part_dirs`，R＝bind 树 worlds、B＝part.bind_poses）；GPU = normalize(Σw P·R⁻¹·baked)，P＝`body_skel` worlds（按骨名对）。
+- 原作一跳：normalize(Σw P·B·n)（Unity 用矩阵转法线、不用逆转置，264-57 读码）。
+- 地板：8 位打包 0.39°（½ 步 1/255 × √3 = 0.00679 rad）。
+- R·B 只看 3×3（平移不动方向）。
+
+**正控**
+- 单骨顶点两式代数上必相等（与 R·B 是否恒等无关）：c01 0.000012°、c03 0.000010°、c12 0.000010° ⇒ 算式与骨名对位都对。
+- 骨名对位：unmatched 0（三张）。
+- 仪器分得开：c12（男体，8302 顶点）的 R·B 3×3 偏差 9.0e-7、baked 对 n 4.2e-5° ⇒ 那一跳在 c12 上是恒等；女体两张不是。
+
+**读数（o_body_a）**
+| 卡 | 单骨／多骨 | R·B−I（3×3）最大 | 偏 >1e-3 的骨 | baked 对 n 最大 | 多骨：平均／最大 | 多骨 ≥0.39° |
+|---|---|---|---|---|---|---|
+| c01 | 390／8658 | 0.359 | 14 根 | 21.87° | 0.0388°／1.056° | 348（4.0%） |
+| c03 | 390／8658 | 0.359 | 14 根 | 21.87° | 0.0566°／2.155° | 526（6.1%） |
+| c12 | 656／7646 | 9.0e-7 | 0 | 0.00004° | 0.000002°／0.000016° | 0 |
+
+- 偏的 14 根全是胸：`cf_s_bust01/02/03`、`cf_s_bnip01/015/025`、`cf_j_bnip02`，左右各一（0.359 ≈ 21° 的旋转）。女体的 bindposes 在胸那一段和 bind 树不一致；位置那一跳（`bake_part` 的 `lbs`）用的是同一组矩阵。
+- ≥0.39° 的顶点按主导骨：c01 是 `cf_s_spine03` 128、`cf_s_bust02` 62×2、`cf_s_spine02` 60、`cf_s_bust01` 16×2、`cf_s_shoulder02` 2×2；c03 是 spine03 178、spine02 130、bust02 82×2、shoulder02 14×2、bust01 13×2 ⇒ 都在胸与胸骨周围，在 D1 的 torso 框里。c03 比 c01 大，原因没读（推：两张卡的 shape 不同）。
+
+**判**
+- c12：照 (i)，按构造关掉，对任何姿态（含动态骨）都成立。
+- 女体：照 (ii)。在 CLI 姿态（shape＋中性姿态，无动态骨）下，那一跳对 N·L 的影响：平均 ≤ sin(0.0566°) ≈ 0.001，单点最大 ≤ sin(2.155°) ≈ 0.038，只在 4～6% 的顶点上。D1 是 −13～−37 阶（约 5～15%），而且是大片的 ⇒ 平均量小两个数量级，**这一跳解释不了 D1**；它是一个真的分歧（局部最多约 3.8%，在胸周围），记成一列，不在 D1 的帐上。
+- 没算的：动态骨（胸的 Ver02）把胸骨转离中性姿态的那一份。误差随「胸骨对邻骨的相对旋转」放大，而那 21° 的 R·B 偏差就在胸骨上 ⇒ 若读卡器拍照时胸的动态骨偏得比 CLI 姿态多，胸周围的局部值会更大。要算就得取拍照那一帧的骨骼姿态（读卡器 dump 一次 palette，不拍）。
+
+**这一节没说的**
+- 修法方向（我方改成一跳，或让 bind 树对齐 bindposes）：不登记，交协调者。
+- 胸以外的女体骨 R·B 都在 1e-3 以内；其他部件（头、头发、衣服）没算。
+
+### 帐本 一之二百六十四之六十五：`ok_atten` 在读卡器里恰好是 1（读码＋执行期读数）；放大器扫描：受光那一段没有一个在身体像素上靠近奇点 ⇒ 编译器那一格按量级关掉——协调者 一之四百零三／零四
+
+**① `ok_atten`（`Tools/GpuPoseAudit/Source/GpuPoseAudit/PrepareRuntimeSharedMaterial.cpp`）**
+- 注入：KKUTS 的锚点是 `r2.w=saturate(dot(r7.xyzw,cb2[45].xyzw));`（`.inl:354`），后面接 `r2.w*=ok_atten;`（`:119-122`）。
+- 合成式（`:288`）：`float ok_atten=1.0; if(OKShadowStrength>0.0001){ … ok_atten=lerp(1.0,ok_vis,saturate(OKShadowStrength)); }` ⇒ 强度 ≤0.0001 时 `ok_atten` 是字面量 1.0，`r2.w*=1.0` 在 IEEE 里逐位不变。所以「0 强度 ⇒ 乘 1」读出来了，不是推的。
+- 强度从哪来：`__OK_ShadowStrength` 的参数预设是 0（`:280`）。唯一写它的是 `AKKPreviewActor::UpdateToonShadowProjection`（`KKPreviewActor.cpp:12546`），而那个函数第一行是 `if (!bExplicitToonShadowLight) return;`。`bExplicitToonShadowLight` 只由 `SetToonShadowLight` 设成 true，全树唯一的呼叫者是 `OKSceneActor.cpp:2978`（OK Studio）⇒ 读卡器从不写这个参数，`EnableShadows=True` 也一样。（12-04 那行 `OK key light shadow taken … strength=0.800` 的印出码现在全树搜不到，在 `*.cpp,*.h,*.inl` 范围内 0 笔。）
+- 执行期读数：`Saved/Tests/SmpOurs1208` 是合成基底（含 `EnableShadows=True`）下 `ok.Mat show o_body_a` 的输出。c01 8/8 个 MID、c03 6/6 个 MID 都是 `__OK_ShadowStrength = 0.000000`。同一把尺读到非零值，例如 `_SpeclarHeight 0.985`（264-61），证明它会读非零。
+- ⇒ 264-48 那 30 行差里最后一行（`r2.w*=ok_atten`）在读卡器的 D1 画面上是恒等。30 行全部关掉。
+
+**② clip 栏**：已在 264-64。12 张都是 `clip=""`，但「⇒ 按构造关掉」不成立，因为 bind 树不带 shape。已经改用算的：男体 c12 是 0；女体多骨顶点平均 0.04°～0.06°、最大 2.15°，在胸周围；动态骨那一份没算。
+
+**③ 放大器扫描（纯读，`KKUTSProgram.inl` 690 行，分母见 264-62：除法 11、rsq 13、log 5、exp 10、sqrt 9、比较 17、movc 8）**
+判法：一个 ulp 级的差要变成 5～15%，必须经过一个导数很大的运算（除以接近 0 的数、靠近奇点的 rsq／log／sqrt／acos、高次幂），或者一个不连续点（比较、movc、clip、frac）。`saturate`／`max`／`min` 的 Lipschitz 常数 ≤1，放大不了，所以不列。
+
+| 行 | 运算 | 分母／自变量（身体上） | 放大 |
+|---|---|---|---|
+| 79、82 | HSV 的色相、饱和度：÷(6·色度+1e-10)、÷(最大值+1e-10) | 肤色有色度（c01 `_Color` 0.957/0.732/0.617，色度约 0.34），离灰阶很远 | ≤ 约 3 倍 |
+| 117、136 | 法线叠加 ÷(n.z+1) | ≥1 | 无 |
+| **441** | 第一层阴影阶梯 ÷`_1st_ShadeColor_Feather` | 0.38（c01／c03 两侧相同） | **2.6 倍** |
+| **452** | 第二层阴影阶梯 ÷`_2nd_ShadeColor_Feather` | 0.21 | **4.8 倍** |
+| 510、531 | 边缘光 ÷(1−`_RimLight_InsideMask`) | 1−0.0001 | 无；而且整项乘 `_RimLight`＝0 |
+| 560 | 镜头滚转角 ÷\|a\|\|b\|，后面接 acos 近似（`:565-569`，在 \|x\|=1 处奇异） | 自变量是 uniform（视角矩阵） | 结果乘 `_CameraRolling_Stabilizer`＝0（`:577`）⇒ 无 |
+| 611 | matcap UV ÷(n_view.z+1) | 可见面 ≥1 | 无 |
+| 618 | ÷(1−2·`_Tweak_MatCapUV`) | 1 | 无 |
+| 168…401（rsq 13 处） | 归一化法线、视线（距离以米计）、光向（uniform）、半向量 V+L | 长度约 1 或远离 0；半向量要 L≈−V 才奇异，而两侧光与镜头约差 40° | 无 |
+| 103/112/132/315/595（sqrt） | 法线贴图 z 重建 √(1−\|xy\|²) | 输入是两侧逐位相同的贴图取样；奇点在 \|xy\|→1 | 误差 ≤ √ulp ≈ 2.4e-4，只在法线贴图的极陡 texel |
+| 241-247 | pow(N·H, 256·`_SpecularPower`) | 指数 ≤256 | 相对误差 ×256 |
+| 472-475 | pow(半兰伯特, 2^(11−10·`_HighColor_Power`)) | c03 的 power 是 0 ⇒ 指数 2048 | 相对误差 ×2048 ≈ 1.2e-4；乘在 `_HighColor`（≤0.32）上 ⇒ ≤ 0.01 阶 |
+| 216/277、304-306、504-507／523-526 | 边缘光／阴影 pow | 指数 ≤10、底数是 uniform ≥0.2、指数 ≤8 | 小 |
+| 比较（随像素变的） | 27 clip、61/68 HSV 分支（两支在边界上相等）、254 叠加分支（在 r3=0.5556 两支都等于 r7）、430 阴影 ≤0.001、431 渐变图 <0.95、470 高光硬软、511/532 边缘光（FeatherOff＝0 ⇒ 不连续那一支权重 0）、545/629 `v4.w` 号（两侧 9048/9048 相同，264-57） | — | 只会在落在门槛 1 ulp 以内的像素上翻转 ⇒ 只是一条线，不会是大片 |
+
+- 最大的连续放大是阴影阶梯的 1/0.21 ≈ 4.8 倍，和高光指数的 2048 倍（但只乘在 ≤0.32 的高光色上）。ulp 级（约 6e-8 相对）乘上去，最多 ≈ 3e-7（阶梯）／1.2e-4（高光），换成 8 位都远小于 1 阶。
+- 硬件近似（`log2`／`exp2`／`rsqrt`）的误差约 2^-22 相对，比 ulp 大约 4 倍，量级不变。FXC 与 DXC 在同一张卡上发出的是同一组硬件指令，这一句是推，不影响量级。
+- **判**：一个都没有在身体像素上靠近奇点 ⇒ 264-62 那句「累积到 5～15% 不合理」从推升成量级论证 ⇒ **编译器那一格按量级关掉**。照协调者 一之四百零三的登记，三臂不必建。
+- 留下的限定：不连续点会在门槛线上翻转像素，那是一条线不是大片；只有当 D1 的差集中在某一条门槛线上时才要回来看（D1 是大片，264-31）。
+
+**D1 现在剩下的**：输入、程式本体（读码）、编译器（量级）、`ok_atten`、取样器、两侧输出路、静止姿态的 N/T、网格内容都关掉了。没关的：烘焙那一跳的动态骨那一份（局部，在胸周围）、以及 Custom 节点到 framebuffer 之间的 UE 那一层。后者是协调者在三臂「相同」那一支事先登记的下一步；现在三臂不建，它就成了剩下的那一格。
+
+### 帐本 一之二百六十四之六十六：烘焙那一跳的支撑集——女体 2080/9048 个顶点（23%）、静止面积 8.2%，全在胸（那 14 根胸骨）；c12 是 0 ⇒ 不论动态骨把胸骨转多少，胸以外的面积误差恒为 0 ⇒ palette dump 不做——协调者 一之四百零六
+
+**仪器**：`dump_bake_hop` 加一行 `OKBAKEHOP-SUPPORT`（`OK_TBN_FULL`），ok-extract CLI，c01／c03／c12，跟 264-64 同一份程式。
+- 支撑集的定义：顶点对任一根 R·B 3×3 偏差 >1e-3 的骨有非零权重（≥1e-6）。
+- 面积：静止空间三角形面积，三个角任一在集合内就整个三角形算进去（上界）。
+
+**正控**：同一趟的 `OKBAKEHOP 0` 主行三张都和 264-64 逐字相同（c01 多骨平均 0.038833°、c03 0.056578°、c12 0.000002°）⇒ 加这一行没改到别的东西。
+
+**读数（o_body_a）**
+| 卡 | 顶点在集合内 | 三角形 | 面积在集合内 |
+|---|---|---|---|
+| c01 | 2080/9048（23.0%） | 15508 | 0.0995/1.2110（8.2%） |
+| c03 | 2080/9048（23.0%） | 15508 | 0.0995/1.2110（8.2%） |
+| c12 | 0/8302 | 14028 | 0/1.2103（0） |
+
+- 顶点比例大于面积比例，是因为胸的网格比较密。
+- 两张女卡的数字相同：支撑集只由网格权重和 bindposes 决定，不看卡片（同一份身体网格）。
+
+**判**
+- 照协调者 一之四百零六：放大会改量级，不会改支撑集。不在集合里的顶点误差恒为 0，不管胸骨转多少。
+- ⇒ 烘焙那一跳最多碰得到身体静止面积的 8.2%，全在胸。D1 是大片（264-31），胸以外的部分这一跳按构造碰不到 ⇒ **拍照那一帧的 palette dump 不做**。
+- 只有在 D1 的差被证明集中在胸上时，才需要回来做那个 dump。
+- 没量的：这 8.2% 在 full／torso 两个取景里占多少可见像素。torso 取景里胸占的比例会比 8.2% 高，要拍才知道，这一趟不拍。
+- 那一列（两跳合成不是 Unity 做的那件事）照协调者的写法：开着、带数字，不关；范围是 `clip=""`，有姿态的组态（街区、1 对 1、Studio）没量。
+
+### 帐本 一之二百六十四之六十七：输出转换的彩度那一半——肤色彩度阶梯逐通道对上纯 sRGB 编码（B 在最高级 −1.7 阶），正控（LUT 开）全部偏离 ⇒ 彩度那一族在 D1 基底上关掉；264-51 的基底帐上有写、和 D1 相同；两个臂早已进 F 的版控，每趟改成从读卡器日志读回——协调者 一之四百零七 (2)(3)
+
+**264-51 的基底**：帐上那一则的「量法」第一行写着 `OK_NO_LUT=1;OK_ARM_AMBSHADOW=studio;OK_NO_BLOOM=1`＋EnableShadows=True，和 D1 基底相同 ⇒ 它的恒等读数是在 D1 那条组态上取的。
+
+**两个臂的版控**：在 F 树 master，`OK_ARM_AMBSHADOW` 是 `4f94ca8c1`，`OK_NO_BLOOM` 是 `efcf27ddf`。两个都进了版控、预设关，`git grep` 在 HEAD 与工作树都是 3 笔／4 笔。协调者在 E 树量到 0 笔，意思是 E 还没合进这两笔，不是 F 没提交。
+
+**每趟印基底**（这一则的程式改动）
+- `kk_reader_shots.lua`：跑完后读读卡器自己的日志，印 `arms in the reader log: …`，再对 `--launch-env` 里每个 `OK_NO_*`／`OK_ARM_*` 印 `arm confirmed` 或 `FAIL arm … requested but no 'OK arm …' line`，FAIL 计入 other FAIL、结束码非 0。
+- `KKPreviewActor.cpp`：`OK_NO_LUT=1` 以前没有自己的一行，而且会落进 else 印 `OK default KKS saturation LUT missing`（读起来像安装坏了）。现在印 `OK arm OK_NO_LUT=1: ColorGradingLUT not applied`。
+- 守门的正面：Chroma1209A 三个臂都 confirmed。
+- 守门的反面测试：`ArmGuard1209` 要一个不存在的臂 `OK_ARM_NOPE=x` ⇒ `FAIL arm OK_ARM_NOPE=x …`、`other FAIL lines: 1`、结束码 1。
+
+**彩度阶梯**（登记 scratchpad `pred264_67.md`；读卡器、c01 full／torso；`OK_KKUTS_DEBUG=o0.xyz=floor(frac(v1.x)*8)/8*float3(1,0.75,0.6)`，彩度比照 c01 `_Color` 约 0.957:0.732:0.617）
+- 正控（臂上了）：reader log 有 `OK kkuts debug parent: …/M_KKUTS.M_KKUTS -> transient copy, mode=o0.xyz=…*float3(1,0.75,0.6)`。
+
+臂 A（D1 基底，`Chroma1209A`）：每级在期望 ±6 以内像素数最多的颜色
+| k | 期望 R,G,B（逐通道 sRGB） | 量到 | 对未四舍五入期望的偏差 |
+|---|---|---|---|
+| 1 | 99.1, 86.3, 77.4 | 99, 86, 77 | −0.1, −0.3, −0.4 |
+| 2 | 137.0, 119.9, 108.0 | 137, 120, 107 | 0, +0.1, −1.0 |
+| 3 | 164.7, 144.6, 130.5 | 165, 145, 130 | +0.3, +0.4, −0.5 |
+| 4 | 187.5, 164.7, 148.9 | 188, 165, 148 | +0.5, +0.3, −0.9 |
+| 5 | 207.2, 182.2, 164.7 | 208, 183, 165 | +0.8, +0.8, +0.3 |
+| 6 | 224.6, 197.7, 178.9 | 225, 198, 178 | +0.4, +0.3, −0.9 |
+| 7 | 240.4, 211.7, 191.7 | 241, 212, 190 | +0.6, +0.3, **−1.7** |
+- full 与 torso 两个视角，每一级量到的颜色逐值相同。
+
+臂 B（正控：同上但显示饱和度 LUT 开，`Chroma1209B`）：k=1..7 在期望 ±1 以内的像素数**全部是 0**（full、torso 都是）。第 1 级从 (99,86,77) 变成 (48,10,8)（torso 115775 个像素）⇒ 这把尺看得见彩度相依的转换。
+
+**判**
+- 照登记第 1 支：在 D1 基底上，输出转换逐通道独立，对纯 sRGB 编码 ±1 阶以内。唯一超过的一格是最高级的 B（−1.7 阶，B 线性值 0.525）。灰阶在线性 0.5 时是 +0.5（264-51）⇒ 那一格对灰阶的相对偏差约 2 阶，方向是 B 偏低（略增彩度）。
+- 量级：≤2 阶，而且只在 B 通道；D1 是亮度 −13～−37 阶 ⇒ **彩度那一族对 D1 关掉**。那 −1.7 阶记成一列（可能是中间缓冲的量化，成因未读）。
+- 照协调者 一之四百零七 (4)：①对上 ⇒ 下一步是补集重审，不是再找一个候选。
+
+### 帐本 一之二百六十四之六十八：补集重审（D1，KKUTS 身体，c01 为主）——两项新读数：UV0–3 与顶点色两侧逐值相同；`_ambientshadowG` 每趟读回改成印实际 alpha，这一趟 8/8、6/6 对上参考。整张表剩两格没有读数：视角矩阵／matcap 那一段、UE 顶点色的解码——协调者 一之四百零七 (4)
+
+**新读数 1：逐顶点 UV 与顶点色**（不拍）
+- 原作：探针 `WriteMeshDump` 多写一份 `.meshuv-<name>.tsv`（`mesh.uv/uv2/uv3/uv4/colors32`）。KK 一趟 `KKUv1209`，c01；config 3315 档、plugins 510 档 **0 differ**。
+- 我方：`OK_TBN_FULL` 多写一份 `<i>_<name>.uv.tsv`（`uvs/uv2/uv3/uv4/vertex_colors`），bake 之前。CLI，c01，`Saved/Tests/Uv1209/c01`。
+- 比法：scratchpad `uvcmp.lua`，按索引与按位置配对；nan 计数；颜色逐位元比。
+
+| 部件 | 配对 | uv0 | uv1 | uv2 | uv3 | 顶点色 |
+|---|---|---|---|---|---|---|
+| o_body_a | 索引 9048／9048 | ≤3e-8（>1e-6：0） | ≤4.8e-8（0） | ≤4.7e-8（0） | ≤3e-8（0） | 0 个不同 |
+| cf_O_face | 索引 2695／2695 | ≤3e-8（0） | ≤3e-8（0） | ≤3e-8（0） | ≤5.9e-8（0） | 两侧都没有顶点色（colors32=0、colors=0） |
+
+- 正控：同一份档的位置栏对上 264-60（身体 max|dp| 5.9e-8，脸 0.00822 m）⇒ 两边读的是同一份网格的同一列。
+- 身体顶点色的值：41 种，0,0,0 有 7109 个、255,0,0 有 782 个、0,0,255 有 309 个；R 249～254 约 730 个；灰 42/51/36 共 28 个。
+- 程式里 `v8` 只出现在 `:37-38`（`v8.x` 缩放 `_overtex1` 的 UV，乳头）和 `:50`（`v8.z` 缩放 `_overtex2` 的 UV，阴毛）。两个都是局部 overlay 的 UV 缩放，不碰受光 ⇒ 对 D1（大片）不是成分。
+- 没读：UE 的 GPU 蒙皮顶点工厂读顶点色时有没有 sRGB 解码。0 与 255 两种值在任何解码下都不变；受影响的只有 R 249～254 那约 730 个乳头附近顶点的 UV 缩放（差 ≤3%）和 28 个灰色顶点。
+
+**新读数 2：`_ambientshadowG` 在这一趟的值**
+- 臂的那一行以前只印 `a=_ShadowDepth`（名字，不是值）。改成印实际值：`OK arm OK_ARM_AMBSHADOW=studio: _ambientshadowG rgb=0.2158605 a=0.7820513 (_ShadowDepth found)`。
+- 执行期读回（`AmbG1209`，D1 基底，`--exec "ok.Mat show o_body_a"`）：c01 8/8 个 MID、c03 6/6 个 MID 都是 `0.215861 ×3, 0.782051`，`__A` 也是 0.782051。
+- 参考（264-37 的全域 getter）：`0.502, 0.502, 0.502, 0.782`。
+  - alpha 对上（0.782）。
+  - rgb：我方送 `Linear(128/255)`＝0.2159。依据是 KK `Studio/SystemButtonCtrl.cs:1143`（KK）`Shader.SetGlobalColor(ChaShader._ambientshadowG, ambientShadow)`，加上 KK 是线性色彩空间（Color 绑定时转线性）。**这一半是读码，不是量**：getter 读到的 0.502 是存的原值，GPU 拿到的是不是 0.2159 没有执行期读数。
+- 每趟的读回：kk_reader_shots 的 `arms in the reader log` 现在会带出这一行（含 a 值）；臂掉了就 FAIL（264-67）。
+
+**补集表**（进入一个 KKUTS 身体像素的每一个量；「边」写的是比的那两端）
+| 量 | 关掉它的读数 | 边与两端 | 状态 |
+|---|---|---|---|
+| 程式本体 | 264-48（`.inl`＝翻译器输出，0 处不同）、264-62（逐指令语义，读码）、264-65（编译器层，按量级） | 原作 DXBC ↔ 我方 Custom 节点字串 | 关（后两段是读码与量级，不是执行） |
+| 执行期注入的 30 行 | 264-48 枚举；28 行取样器改名 264-52；`return` 改写碰不到 rgb；`ok_atten` 264-65 | 资产字串 ↔ 执行期字串 | 关 |
+| 贴图位元（26 槽） | 264-25／26／45 | bundle 解码 ↔ GPU 资源 | 关 |
+| 取样器 | 264-50／52 | 资产设定 ↔ 执行期绑定 | 关 |
+| 材质 uniform（95 exact＋34 预设） | 264-37 D1Uniforms1208，130 same | 原作材质 ↔ 我方 MID | 关 |
+| 光（`_LightColor0`、`_WorldSpaceLightPos0`） | 264-37 ① | 原作全域 ↔ 我方 | 关 |
+| `_ambientshadowG` | 这一节（alpha 量到；rgb 读码） | 原作全域 getter ↔ 我方 MID | 关（rgb 一半是读码） |
+| SH（`unity_SH*`） | 264-37：`_GI_Intensity`＝0 两侧 ⇒ 程式 `:679` 整项乘 0 | — | 按构造不是成分 |
+| probe volume（`cb5`，`v9`） | 264-37：两侧都没开 ⇒ `:338` 走 else、`r7=1` | — | 按构造不是成分 |
+| `unity_OcclusionMaskSelector` | 264-37 不在 DIFF 里；`r2.w=saturate(dot(1,sel))` | — | 关 |
+| 阴影（我方 `ok_atten`、参考 SHADOWS_SCREEN 变体） | 264-65；参考侧 blob 13 只会让参考更暗（264-41） | — | 关（参考侧是按方向关，不是按值） |
+| render state、pass、keyword | 264-47、264-37 | — | 关 |
+| `v1`／`v2`（uv0–3） | 这一节（网格逐值相同）＋ UVFlip 规则（264-62） | 原作 sharedMesh ↔ 我方 bake 前 | 关 |
+| `v8` 顶点色 | 这一节（网格逐值相同；只进 overlay UV 缩放） | 同上 | 关；UE 解码没读（局部，见上） |
+| `v3` 世界位置 | 264-48 臂：身体 \|Δ\|≤0.03 阶 | — | 关 |
+| `cb1[4]` 镜头位置 | 同 264-48 那一臂（`:176` 视线原点平移 1.14 m 身体不动） | — | 关（同一臂涵盖） |
+| `v4`／`v5`／`v6`／`v10–12` 法线框架 | 264-60（网格）、264-57（传输到 VB）、264-59／61（Gram-Schmidt 的消费者）、264-64／66（bake 那一跳） | 原作 sharedMesh ↔ 我方 VB | 关（bake 那一跳记成一列，只碰胸 8.2%） |
+| `v13` 正反面 | 两侧 `_CullMode`＝0（264-48 §3） | — | 关 |
+| 输出（`o0` → PNG） | 264-51（灰阶）、264-67（彩度）；参考侧 264-54 | 两侧各自的 `o0` ↔ PNG | 关 |
+| **`cb4` 视角矩阵（`:355-364`、`:550-608`：matcap 的视空间法线、镜头滚转）** | 滚转那一支乘 `_CameraRolling_Stabilizer`＝0；**matcap 用的视空间旋转没有值的读数**（两侧机位由 kk_reader_shots 钉同一视角中心，旋转没有逐值比） | 原作 `UNITY_MATRIX_V` ↔ 我方 cb4 | **开** |
+
+**判**
+- 照协调者 一之四百零七 (4)：①对上之后做重审。重审找到一格没有读数：视角矩阵进 matcap 的那一段。
+- 它是不是 D1 的成分、量级多少：没量。要判就在 matcap 那一段做值的臂，或者两侧读回视角矩阵逐值比（探针已能读 renderer 矩阵，264-48 §3）。
+- 另外两格是「有读数但不完整」：`_ambientshadowG` 的 rgb（读码）、UE 顶点色解码（局部）。都不是大片的候选。
+- 若视角矩阵那一格也关掉而 D1 仍在，照协调者的登记，三臂回来。
+
+### 帐本 一之二百六十四之六十九：264-66 的两句补注——支撑集关掉的是形状不是量级；8.2% 的可见像素比不拍；23% 是那一份身体网格的性质——协调者 一之四百零八
+
+- **关掉的是形状那一半**：胸以外误差恒为 0，与放大无关 ⇒ 烘焙那一跳按构造不可能是大片的成因 ⇒ palette dump 不做。支撑集**不给量级的上界**：胸上的量级在放大之下没有上界 ⇒ 以后任何一列（不限 D1）的症状落在那个支撑集上（集中在胸），那个 dump 回来，而要量的是量级。
+- **8.2% 在 full／torso 占多少可见像素：不拍。** 两种结果都不改变下一步：不管那个比例多少，胸以外的覆盖都是 0（不可能是大片成因）；以后有一列集中在胸时，要量的是量级（dump），不是像素比例。⇒ 这一格没有消费者，不留成未判。
+- **范围**：支撑集只看网格权重与 bindposes、不看卡片（c01／c03 逐值相同就是证据）⇒ 2080/9048、8.2% 是 **9048 顶点那一份女体网格**的性质，涵盖共用这份网格的卡，不是 12 张。12 张挂着几种不同的身体网格（9048／8681／8954／9007／8302，一之三百九十七）；量到的只有 9048（c01、c03）与 8302（c12，0）。其余网格没量。
+- 那一列（两跳合成不是 Unity 做的那件事）照登记：开着、带数字、不关；范围只到 `clip=""`，有姿态的组态（街区、1 对 1、Studio）没量，自己一列。
+
+### 帐本 一之二百六十四之七十：补集表重写成三栏（读数／边／两个端点）；264-51 的基底由那一趟自己的日志补上读回；`_ambientshadowG` 两侧同一时段读回对上——协调者 一之四百零九 (3)(4)
+
+**264-51 的基底（补一行读回）**
+- 帐上那一则（264-51，`4f99ac15b` 提交）的「量法」写的是组态参数。这里补的是**那一趟自己的日志**（`Saved/Logs/CardReader/20261208-233434-3a8dd571.log`）：
+  - `OK arm OK_ARM_AMBSHADOW=studio`、`OK arm OK_NO_BLOOM=1` 两行都在；
+  - 命令列有 `-ini:Game:[OpenKoikatsu.CharacterDisplay]:EnableShadows=True`；
+  - `OK_NO_LUT=1` 那时还没有自己的一行（264-67 才补）。它生效的证据是旧 else 分支印的 `OK default KKS saturation LUT missing`：LUT 档在，那一行只在 `OK_NO_LUT=1` 时出现。
+  - 另：那一则里写的「log 确认臂上了」指的是除错 hook（`OK_KKUTS_DEBUG`），不是基底那三个臂。
+
+**`_ambientshadowG` 两侧同一时段**
+- 参考：KK 一趟 `KKAmbG1209`（c01、c03，`--tex-info --uniforms`），`colorSpace Linear`，`_ambientshadowG src=global 0.5019608×3, 0.7820513`（两张相同）。`_LightColor0` 为 `1,1,1,1`，`_WorldSpaceLightPos0` 为 `0,0.6427876,0.7660446,0`。config 3315 档、plugins 510 档 0 differ。
+- 我方：`AmbG1209`（同一小时，D1 基底）读到 `0.215861×3, 0.782051`；arm 那一行印 `rgb=0.2158605 a=0.7820513`。
+- alpha 逐值相同。rgb：Linear(0.5019608)＝0.2158605，对上。依据是 SetGlobalColor 加上线性色彩空间（读码）。GPU 端拿到的值没有读数。
+
+**补集表**（D1，KKUTS 身体，c01 为主）
+- 边：**两侧**＝原作对我方；**我方**＝我方对我方（传输链的两节）；**读码**＝读来源程式，没有执行期值。
+- 两个端点：比的是哪一个函式的输出、哪一个结构的栏位。
+
+| 量 | 读数 | 边 | 端点 A ↔ 端点 B |
+|---|---|---|---|
+| 程式本体 | 264-48 | 我方 | 翻译器 `M.translate` 的输出 ↔ `KKUTSProgram.inl` 字串（681 行，0 处不同） |
+| 　〃 指令语义 | 264-62 | 读码 | DXBC opcode 语义 ↔ `shader_program_codegen.lua:273-459` 的规则 |
+| 　〃 编译器层 | 264-65 | 读码＋量级 | 程式里每个除法／rsq／log／比较的自变量值域 |
+| 执行期注入 30 行 | 264-48 枚举、264-52、264-65 | 我方＋读码 | `.inl` 字串 ↔ `PrepareRuntimeSharedMaterial.cpp` 产出的 Custom 节点字串 |
+| `ok_atten` | 264-65 | 我方（执行期值） | `__OK_ShadowStrength` MID 参数（SmpOurs1208 读回 0）→ 合成式字面 1.0 |
+| 贴图位元 | 264-25／26／45 | 两侧 | 原作 `Texture` 物件 dump ↔ 我方送给 UE 的贴图 |
+| 取样器 | 264-50／52 | 两侧＋读码 | 原作 `Texture` 的 filter／wrap ↔ 我方执行期绑定那一张的设定 |
+| 材质 uniform 130 个 | 264-37 | 两侧 | 原作 `Material.GetFloat/GetColor`（gamma 值换线性）↔ 我方 `ok.Mat show` 读回的 MID |
+| 光两个 | 264-37、这一节 | 两侧 | 原作 `Shader.GetGlobalVector` ↔ 我方 MID |
+| `_ambientshadowG` | 这一节 | 两侧（alpha）＋读码（rgb 的色彩空间） | 原作 `Shader.GetGlobalVector` ↔ 我方 MID（`ok.Mat show`） |
+| SH | 264-37 | 两侧（权重）＋读码 | `_GI_Intensity` 两侧都是 0 ↔ 程式 `:679` 乘 `cb0[104].z` |
+| probe volume、`v9` | 264-37 | 两侧＋读码 | `unity_ProbeVolumeParams.x` 两侧都是 0 ↔ 程式 `:338` 的 if |
+| 阴影（参考侧变体） | 264-41 | 读码（方向） | blob 13 的 SHADOWS_SCREEN 项 ↔ 只会让参考更暗 |
+| render state／pass／keyword | 264-47、264-37 | 两侧 | 原作材质 keyword／`_CullMode` ↔ 我方 parent 的设定 |
+| `v1`／`v2`（uv0–3） | 264-68 | 两侧 | 原作 `sharedMesh.uv..uv4` ↔ 我方 `SessionPart.uvs..uv4`（bake 前）；按**索引**配对，身体 9048／9048、脸 2695／2695 |
+| 　〃 UV 翻转规则 | 264-62 | 读码 | 我方插值 `v1=(u,1−v)` ↔ 取样时 `lerp(y,1−y,UVFlip)` |
+| `v8` 顶点色 | 264-68 | 两侧（网格）；UE 解码未读 | `colors32` ↔ `vertex_colors`；按索引，9048／9048 |
+| `v3` 世界位置／`cb1[4]` 镜头位置 | 264-48 臂 | 我方（扰动） | `:176` 的视线原点平移 1.14 m ↔ 身体逐部件亮度 \|Δ\|≤0.03 阶 |
+| 法线、切线（网格） | 264-60、264-63 | 两侧 | 原作 `sharedMesh.normals/tangents` ↔ 我方 `rest_normals/rest_tangents`（bake 前）；按索引 |
+| 　〃 bake 那一跳 | 264-64／66 | 我方（算） | `rest_normals` ↔ `bake_part_dirs` 的输出，再经 GPU 姿态；形状关掉 |
+| 　〃 传输到 VB | 264-57 | 我方 | ABI 送出的 `reference_normals/rest_tangents` ↔ UE `StaticMeshVertexBuffer` 读回 |
+| 　〃 Gram-Schmidt 的消费者 | 264-59／61 | 读码＋量级 | `v5`／`v11` 的 4 个读取点 |
+| `v13` 正反面 | 264-48 §3 | 两侧 | 原作 `_CullMode`＝0 ↔ 我方两面 |
+| 输出（`o0`→PNG），灰轴 | 264-51 | 我方 | Custom 节点 `o0`（注入的阶梯）↔ 截图 PNG |
+| 　〃 肤色射线 | 264-67 | 我方 | 同上，彩度 1:0.75:0.6 |
+| 　〃 参考侧 | 264-54 | 原作对原作 | 探针注入的 unlit 阶梯 ↔ 参考 PNG |
+| **`cb4` 视角矩阵（matcap 那一段）** | 无 | — | 原作 `UNITY_MATRIX_V` ↔ 我方 cb4：**没有读数** |
+
+**这张表真正的产物**（照协调者 一之四百零九 (4)）
+- 若每一格都关掉而 D1 仍在，那不是「没东西可查」，而是某一笔「已关闭」的读数端点配错、或边标错。看这张表，最可疑的是边写着「我方」或「读码」、却被当成两侧关掉的格子：
+  - 输出转换：我方两格都是「我方对我方」。参考侧有 264-54，但两侧的阶梯不是同一个注入点（参考是 unlit patch，我方是 KKUTS 的 `o0`）⇒ 两边的端点不对称。
+  - 编译器层、指令语义：只有读码与量级。
+  - 剩一格没有读数：`cb4`。
+- 建议的下一步顺序：先补 `cb4`（两侧读回视角矩阵逐值比，便宜）；若关掉，就回头看上面三格里端点不对称的那一格（输出转换），然后才是三臂。
+
+### 帐本 一之二百六十四之七十一：matcap 整条路的量级臂——拿掉我方 matcap，身体框 c01 −3.35 阶、c03 −0.38 阶（D1 是 −37.5／−21.3），而且是空间结构的；D1 在同一框里约 90% 是低频 ⇒ 量级与形状两条理由各自独立 ⇒ `cb4`／视空间法线／镜头滚转那一格关掉。`OK_ARM_AMBSHADOW` 改成印「要的、原来的、设下去的」，每张卡对 MID 落地值——协调者 一之四百一十 ②③
+
+**② `_ambientshadowG` 那一跳**
+- 臂那一行现在印三个值：`requested rgb=Linear(128/255)=0.2158605 a=_ShadowDepth=0.7820513; before rgb=0.0190000,0.0270000,0.0390000 a=0.2179487; set rgb=0.2158605,0.2158605,0.2158605 a=0.7820513`（`Saved/Logs/CardReader/20261209-014848-75dc07de.log`）。
+  - ⇒ 臂改了 **rgb 与 alpha 四个分量**（before→set 四个都变）；臂要求的就是线性值 0.2159，不是 0.502 再被这条路多转一次。
+- kk_reader_shots：要了 `OK_ARM_AMBSHADOW` 时，每张卡开卡后读 `ok.Mat show o_body_a` 的 `_ambientshadowG`（下游那一端），跑完对日志的 `set` 值，差 >1e-5 就 FAIL。
+  - 这两趟 c01、c03 都是 `set 0.2158605…0.7820513 vs landed 0.215861…0.782051: max diff 5e-007 ok`。
+  - ⇒ 守门现在两端都读：要的值、设下去的值、MID 落地的值。参考 `0.5019608` 对 `Linear` 的那一跳仍是读码（SetGlobalColor＋线性色彩空间，264-70）。
+- 反面：守门的 FAIL 支（MID 读不到、或与 set 不同）这一趟没有触发，没有专门做反面测试。
+
+**③ matcap 量级臂**（登记 scratchpad `pred264_71.md`）
+- 臂：`OK_KKUTS_DEBUG=keep`，`OK_KKUTS_PATCH_AFTER=r0.w=saturate((r0.w+cb0[36].x))`（`KKUTSProgram.inl:636`，matcap 遮罩），`OK_KKUTS_PATCH=r0.w=0.0`。
+  - 读码：遮罩 0 ⇒ 加法支 `r5=r4`（`:648`）、乘法支 `r0.w=1`、`r1=0`（`:651-655`）⇒ `:658` 两支都等于不带 matcap 的 `r4` ⇒ 整条 matcap（含 `cb4` 视空间法线、镜头滚转）拿掉。
+- **这个臂量的是我方 matcap 那一项自己的量级（我方对我方），不是离参考多远**（参考那侧有 matcap，拿掉我们的会加一个新的不匹配）。
+- 两次启动：`Mcap1209base`（D1 基底）、`Mcap1209arm`（同基底＋patch）；c01、c03，full／head／torso；两趟都 `cards: 0 failed / 2 tried`，三个臂 confirmed。
+- 正控：reader log `OK kkuts debug parent: …/M_KKUTS.M_KKUTS -> transient copy, mode=keep stmt= | patch after 'r0.w=saturate((r0.w+cb0[36].x))': r0.w=0.0` ⇒ patch 上了；下面的改变量远大于跨启动底（Close1208 floor_mean 0.04～0.07）⇒ 到得了。
+
+| 卡 视角 | 区域 | n | 有号平均（臂−基线） | \|Δ\| 平均 | \|Δ\|>2 的像素 | \|Δ\| p95 |
+|---|---|---|---|---|---|---|
+| c01 full | 前景 | 80781 | −1.63 | 1.67 | 12278 | 9.19 |
+| c01 head | 前景 | 323309 | −0.49 | 0.57 | 11250 | 1.41 |
+| c01 torso | 前景 | 378271 | −1.76 | 1.80 | 60702 | 10.89 |
+| c01 torso | 身体框 {710,400,890,670} | 48600 | **−3.35** | 3.37 | 15383 | 16.03 |
+| c03 full | 前景 | 88176 | −0.60 | 0.64 | 3954 | 2.00 |
+| c03 head | 前景 | 318198 | −0.58 | 0.64 | 21229 | 2.41 |
+| c03 torso | 前景 | 405764 | −0.64 | 0.66 | 20579 | 2.00 |
+| c03 torso | 身体框 {710,450,890,740} | 52200 | **−0.38** | 0.39 | 134 | 1.00 |
+
+- 方向：拿掉 matcap 让我方更暗 ⇒ 我方的 matcap 是加亮的那一项。
+- 量级：c01 身体框我方 matcap 平均 3.35 阶（p95 16 阶：集中在部分像素，空间结构的），c03 0.38 阶。同一框的 D1（Close1208，我方对参考）是 c01 raw 39.70、c03 21.55。
+- 形状（免费那一个数）：同一框 D1 的 raw 对 hp 是 c01 39.70／4.00、c03 21.55／3.31 ⇒ D1 约 90% 在低频（大片）。matcap 查找位移造成的误差是空间结构的（高光移位），按形状对不上大片。
+
+**判**
+- 照登记第 1 支：我方 matcap 整项在身体框 ≤3.4 阶，比 D1 小一个数量级 ⇒ `cb4`／视空间法线／镜头滚转那一格**按量级关掉**，矩阵不必读。
+- 限定（要写出来）：这个上界是**我方 matcap 项的量级**。`cb4` 错只会让同一张 matcap 贴图（位元已比，264-25）在别的位置查找；它造成的差受「同一项在不同查找位置的变化范围」所限，而那个范围没有直接量。所以「按量级关掉」靠两条：(a) 我方这一项本身只有 3.4／0.38 阶；(b) D1 约 90% 是低频，而查找位移的误差是空间结构的。两条各自独立，都指向同一个结论。
+- 补集表（264-70）因此没有一格是「没有读数」了。照协调者 一之四百零七 (R4)，D1 仍在 ⇒ 下一步是看那张表里哪一笔「已关闭」的端点配错或边标错。264-70 点名的候选：输出转换那一格两侧注入点不对称（我方 KKUTS `o0` 对参考 unlit patch）。
+
+## 264-72（2026-12-09，F 树，f-yvonne）：`cb4`（`unity_MatrixV`）两侧逐值读回；更正 264-70 的「输出转换关掉」与 Ladder1208 的 LUT 论证强度
+
+**读码（F 树）**：我方 `cb4[9+c] = (vr[c], vu[c], vf[c], 0)`、`cb4[12] = (0,0,0,1)`（`Tools/GpuPoseAudit/Source/GpuPoseAudit/PrepareRuntimeSharedMaterial.cpp:237`）；`vr/vu` 是 `ResolvedView.ViewRight/ViewUp` 经 `(-x,z,y)`，`vf` 是 `ViewForward` 经 `(x,-z,-y)`（＝ −forward）。这就是 Unity 列主序 V 的结构（第 0 行 right、第 1 行 up、第 2 行 −forward）。**平移列恒为 0**，而程序只读 `cb4[9..11]`（`KKUTSProgram.inl:355-360、550-557、574、601-607`）⇒ 平移不进被测的项。
+
+**参考侧（原作，KK `F:/Koikatsu/Koikatsu1/Koikatu`，探针新增 `view_matrix` 一行＝渲染该视角时的 `camera.worldToCameraMatrix`，tag ViewMat1209）**：c01、c03 的 full／head／torso 三个视角都是 `-1 0 0 0 / 0 1 0 -cy / 0 0 1 -3 / 0 0 0 1`（cy ＝ 视角中心高度），back 视角是 `1 0 -8.7e-8 …/… -1`。⇒ 旋转部分 ＝ diag(−1,1,1)，和量前按 LookAt 推的一致。跑完 config 3315 个文件 0 处不同、plugins 510 个 0 处不同（跑前另存了文件副本 `Saved/Tests/KKConfigBackup_ViewMat1209`）。
+
+**我方（读卡器，D1 基底，c01 torso，`OK_KKUTS_DEBUG=at`，AFTER `r7.x=cb4[9].z`，EXPR ＝ V 的第 r 行 `*0.5+0.5`）**：每趟 reader log 都有 `OK kkuts debug parent: …M_KKUTS -> transient copy, mode=at …`（注入到位）。身体中央框 {760,450,840,600}，n=12000，按 sRGB 解回 v ＝ 2·lin−1：
+| 行 | 众数（计数/12000） | 解回值 |
+|---|---|---|
+| V0 | 0,188,186（7014）／0,188,187（4338） | (−1.000, +0.006, −0.018～−0.006) |
+| V1 | 187,255,188（5829）／188,255,188（3854） | (±0.006, 1.000, ±0.006) |
+| V2 | 187,187,255（7146）／188,187,255（4854） | (±0.006, −0.006, 1.000) |
+⇒ 我方旋转 ＝ diag(−1,1,1)，误差在量化内（0.5 附近一阶约 0.006，最大偏离 V0.z 约 −0.012±0.006 ⇒ ≤1°）。框内每个像素都是这四种颜色之一，说明整个框都在 KKUTS 身体上。
+
+**朝向控制（V 相同 ≠ 视空间法线相同，除非人物在两侧世界里朝向一致）**：同一基底 `OK_KKUTS_DEBUG=nrm`（v4 ＝ 世界法线，Unity 轴），胸前众数 (0.26～0.29, ±0.006, 0.947) ⇒ 身体朝 +z。参考相机在 +z（平移 z −3），看的是正面 ⇒ 两侧世界朝向一致。
+
+**判**：`cb4` 逐值对上（旋转到量化内，平移不被读）⇒ 那一格**按值关掉**，不再只靠 264-71 的量级论证。D1 同框 raw／hp 照旧：c01 39.70／4.00、c03 21.55／3.31（Close1208）。
+- 范围：只量了 c01 torso 这一个取景（正交、pitch 0）。别的取景是同一个构造（LookAt，pitch 0），但没读回。
+
+**更正 264-70**：「输出转换那一格关掉」是**错的**，撤回。两个端点不对称：我方测的是 KKUTS 的 `o0`，参考侧是一块 Hidden/Internal-Colored 的 unlit 色块；载入的 asset 与 `.inl` 还差 30 行。这一格回到**未判**，要等对称端点（参考侧在 KKUTS 身体材质输出处注入同一组阶梯）。
+**更正 Ladder1208 的 `OK_NO_LUT` 论证强度**：「那一趟 LUT 文件存在」是排除式论证，不是那一趟自己的读数。依据只有一条：「LUT missing」那一行只会在 `Lut` 非空、且 `OK_NO_LUT=1` 时出现。12-09 臂 B 套用了 LUT，只证明今天文件存在，不能替那一趟作证。从 264-67 起 `OK_NO_LUT=1` 自己印一行，往后的趟由那一行作证。
+## 264-73（2026-12-09，F 树，f-yvonne）：全域 uniform 枚举（纯读）、`_WorldSpaceCameraPos` 补读、raw 0.502 一发、读回守门的反面臂、matcap 全幅上限——协调者 一之四百一十四／四百一十五
+
+**① 全域枚举（读 `KKUTSBindings.inl`，F 树）**：程式读的 uniform 141 个＋贴图 26 个，属性表 160 个。去掉 `_ST` 后**不在属性表里的有 23 个**：`_LightColor0`、`_linewidthG`、`_ambientshadowG`、`_LineColorG`、`_FaceShadowG`、`_FaceNormalG`、`_WorldSpaceCameraPos`、`_WorldSpaceLightPos0`、`unity_SHAr/g/b`、`unity_SHBr/g/b`、`unity_SHC`、`unity_OcclusionMaskSelector`、`unity_ObjectToWorld`、`unity_MatrixV`、`unity_ProbeVolumeParams/SizeInv/Min/WorldToObject`、`unity_ProbeVolumeSH`（贴图）。
+- 来源的 `Shader.SetGlobal*` 呼叫点（KK `kk_decomp`，KK 本体与 CharaStudio_Data 两份相同）：`_ambientshadowG`（`ChaShader.cs:254`、`Studio/SystemButtonCtrl.cs:1143`）、`_LineColorG`（`ChaShader.cs:259`、`SystemButtonCtrl.cs:1131`）、`_linewidthG`（`ChaShader.cs:264`、`SystemButtonCtrl.cs:1136`）。`_FaceShadowG`／`_FaceNormalG` 在 `ItemShader.cs:93-94` 只有 `PropertyToID`，Assembly-CSharp 里**没有任何设置点**（扫过的范围：整个 `kk_decomp`，0 笔 SetGlobal）。其余是 Unity 引擎按 draw 设的内建量。
+- **这张表不是第一次比**：264-37 的 D1Uniforms1208 对这 23 个都有一行（参考侧 `HasProperty` 为假时探针改用全域 getter 读，`KKCardShot.cs:529-535`）。所以「材质那张表按构造看不见全域」对 264-37 不成立：那 7 个 DIFF 全是全域行。逐个状态（c01 身体）：
+| 全域 | 两侧 | 状态 |
+|---|---|---|
+| `_LightColor0`、`_WorldSpaceLightPos0` | 1,1,1,1／0,0.643,0.766,0 两侧相同 | 关（264-37） |
+| `_linewidthG`、`_LineColorG` | 0.30256／0.5,0.5,0.5,0 两侧相同；`_LineColorG.a` 落在端点（264-28 那条的有界潜伏） | 关 |
+| `_FaceShadowG`、`_FaceNormalG` | 我方取卡片 key（exact）0、参考 getter 0 | 关；程式 `:183` 用它们乘 `_NormalMask`（Texture25）的 .yz |
+| `unity_SH*` | getter 读不到 renderer 那一份；`_GI_Intensity=0` 两侧相同，毒化 SH 不变、GI 0→1 才变 | 按构造不是成分（带正控） |
+| `unity_ProbeVolume*` | `Params.x` 两侧 0 ⇒ `:337` 那支不走 | 关 |
+| `unity_OcclusionMaskSelector` | 1,0,0,0 两侧相同 | 关 |
+| `unity_MatrixV` | 264-72 两侧逐值 diag(−1,1,1) | 关 |
+| `unity_ObjectToWorld` | 我方未直接读；264-72 的 `nrm` 臂读到世界法线朝 +z，与参考一致（间接） | 间接 |
+| `_WorldSpaceCameraPos` | **264-37 我方 unread** ⇒ 这一趟补读，见下 | 关（分辨率内） |
+| `_ambientshadowG` | DIFF ⇒ 见 ③ | 关（量到的界） |
+
+**② `_WorldSpaceCameraPos` 补读**：我方由 UE `CameraPosition` 换轴乘 0.01（`Tools/GpuPoseAudit/Source/GpuPoseAudit/PrepareRuntimeSharedMaterial.cpp:241`）。`OK_KKUTS_DEBUG=at`，AFTER `r6.xyz=(-v3.xyz+cb1[4].xyz)`（`KKUTSProgram.inl:176`，相机减表面位置），EXPR `r6.xyz*0.05+0.5`，c01 torso，D1 基底，reader log 有注入行。胸前七个点都是 (±0.06, ±0.06, **2.89**) m（x、y 在 0.5 附近一阶约 0.12 m，z 一阶约 0.09 m）。参考：264-72 的矩阵解出相机在 (0, cy, 3)，胸前表面 z≈0.1 ⇒ 约 2.9 m。⇒ 分辨率内对上。
+
+**③ raw 0.502 一发**（`OK_ARM_AMBSHADOW=studio_raw`，新增，rgb＝128/255 不转换，a＝`_ShadowDepth`；对照 Mcap1209base＝studio 0.2159；c01、c03 三视角）。量前登记在先：读码预测变亮、只在暗部权重的像素起作用（`:286` 的 max 因 `_LightColor0=1` 仍是 no-op；`:257-262` a=0.782 ⇒ r7＝1−0.218(1−rgb)：0.829→0.891）。
+- 守门：两张卡 set＝landed，max diff 3e-7；log 有 `OK arm OK_ARM_AMBSHADOW=studio_raw`。
+- 读数（我方对我方，B−A，luma 阶）：身体框 c01 **+0.011**（|Δ| 0.104，|Δ|>2 的像素 4 个）、c03 **+0.175**（0 个）；整帧 +0.10～+0.38。同框我方对参考（ungraded 参考，同一把尺）c01 −45.84 → −45.83、c03 −26.74 → −26.56。
+- 判：方向如登记（变亮），量级比 D1 小两个数量级以上 ⇒ `_ambientshadowG` 的「来源不转换」那一支**按量到的界关掉**（一之四百一十五 ① 的外插撤回，这里换成读数）。
+
+**④ 读回守门的反面臂**（`OK_ARM_AMBSHADOW_POISON=1`：log 印 set 之后 rgb 再 +0.01）：c01 torso，`arm set 0.5019608… vs landed 0.511961…: max diff 0.01 FAIL arm landed differs from set`，`cards: 1 failed`，**结束码 1**。⇒ 守门有牙。
+
+**⑤ matcap 全幅上限**（`OK_KKUTS_DEBUG=keep`，PATCH_AFTER `r3.xyzw=(Texture7.SampleLevel(`，PATCH `r3.xyz=float3(1,1,1)`：`_MatCap_Sampler` 取样推到白；对照 Mcap1209arm＝遮罩 0、matcap 项为零；c01、c03 三视角，D1 基底；log 有注入行）。量前登记：|白−零| 是这一项在任何查找位置下的上限。
+- 读数（B−A）：身体框 c01 **+30.76**（p95 31.58，48600/48600 像素 >2）、c03 **+29.69**（p95 30.82）；整帧 torso +28.8／+26.2。
+- 判：照登记第 2 支：上限与 D1 同量级（D1 同框 c01 −45.8、c03 −26.7，ungraded 参考）⇒ **matcap 的量级论证不再成立，这条路回到候选**。264-71 的「按量级关掉」只说我方这一项在目前查找位置是 3.35／0.38 阶，不是这条路的上限。
+- 形状：框内 p95 与平均几乎相等 ⇒ 这一项若偏，给的是**近乎均匀**的偏移，正合 D1 约 90% 在低频的形状。
+- 已关的输入：`cb4`（264-72）、`_MatCap_Sampler` 位元（264-25）、材质值（264-37）。没量的是**取样到的 matcap 颜色本身**两侧是不是一样（查找 UV ＝ 视空间法线经 `:601-607`，含法线图与切线框架）。
+
+**更正 264-72 的一句**：撤回「输出转换」时我写了「载入的 asset 与 `.inl` 还差 30 行」当理由之一。那 30 行（264-48：28 行取样器改名、`ok_atten`、`return`）已在 264-50／264-52／264-65 逐行关掉，而且**没有一行带 `cb4` 的索引**；它不是那一格的理由。那一格真正的残余是一个具名代换：「参考那一段与哪一个材质写的像素无关」在参考侧成不成立（我方已量到不成立：unlit 板 +3～4 阶对身体材质 0 阶）。
+**KK 那一趟的 config 三个数**（264-72 补）：备份 3315 个档／现在 3315 个档／只在备份 0、只在现在 0（新增 0）、内容不同 0。
+## 264-74（2026-12-09，F 树，f-yvonne）：输出转换那一格的纯读——原作 KKUTS 各 pass 的逐材质状态对 unlit 色块；顺带读到 ForwardAdd 是 `Blend One One`，而参考场景只有一盏灯——协调者 一之四百一十七 ③
+
+**读法**：`shader_program_codegen.shader_tree` 读 KK 安装 `mods/KK_-ExclusivesAndUncensors/KK Exclusives/[nHaruka] KKUTS v2.3.zipmod` 的 `abdata/chara/kkuts.unity3d`，逐 pass 印 `m_ParsedForm.m_SubShaders[1].m_Passes[i].m_State`（scratchpad `passstate.lua`，输出 `kkuts_state.txt`）。
+| pass | tags | rtBlend0 | colMask | zWrite | zTest | cull |
+|---|---|---|---|---|---|---|
+| 1 OUTLINE | QUEUE=AlphaTest | One Zero | 15（RGBA） | On | 4（LEqual） | 1（Front） |
+| 2 FORWARD | LIGHTMODE=FORWARDBASE | **One Zero** | **15** | **On** | 4 | `[_CullMode]` |
+| 3 FORWARD_DELTA | LIGHTMODE=FORWARDADD | **One One** | 15 | On | 4 | `[_CullMode]` |
+| 4 SHADOWCASTER | — | One Zero | 15 | On | 4 | Off |
+
+**unlit 色块那一侧**（探针 `KKCardShot.cs:956-962`，Hidden/Internal-Colored）：`_SrcBlend=One`、`_DstBlend=Zero`、`_ZWrite=1`、`_ZTest=Always` 是探针**显式设的**；ColorMask 探针没设，按 Unity 内建着色器源码那支 shader 不宣告 ColorMask ⇒ RGBA。**限定**：这一半是读码（探针）＋ Unity 内建源码，不是从安装读出的——KK 安装的 `unity_builtin_extra`（28 个 Shader）与 `unity default resources`（5 个）没有 typetree，`unity_objects` 读不出它们的 `m_ParsedForm`。
+**sRGB write**：按 render target，不是按材质；色块与身体画在**同一台相机、同一个 RT、同一次 `camera.Render()`** 里（`KKCardShot.cs:937`、`:989`）⇒ 两者按构造相同。
+
+**判**：会打破「那一段与哪一个材质写的像素无关」的逐材质状态里，blend（One Zero 对 One Zero）、colour mask（RGBA 对 RGBA，后者读码）、ZWrite（On 对 On）两侧相同；ZTest 不同（LEqual 对 Always）只决定画不画，不改写入的值。⇒ 代换在参考侧成立 ⇒ **输出转换那一格用既有的 unlit 阶梯读数关闭**（264-54／264-67：参考与我方各自对纯 sRGB 编码在 ±1 阶内），不需要注入臂。残余：色块的 colour mask 是读码不是读数。
+
+**顺带：ForwardAdd（`Blend One One`）**：每一盏额外的逐像素灯会在 ForwardBase 之上再加一层，而我方只实作 ForwardBase 那支程式（`generate_runtime_kkuts.lua` 的 `pass = 2`）。若参考场景有第二盏灯，那就是一个近乎均匀的加亮，正合 D1 的方向与形状。读数：KKAmbG1209 与 ViewMat1209 两趟的 `Card0N.lights.tsv`（`FindObjectsOfType<Light>`，启用中的）都**只有一盏** `StudioScene/Light Chara/Directional Chara`（Directional，白，强度 1，cullingMask 1024）；`sceneInfo.mapLight` 有设定但场景里没有对应的启用灯物件。⇒ 唯一一盏方向光走 ForwardBase，FORWARD_DELTA 不会被画 ⇒ **按构造不是成分**（分母：一盏灯，两趟、两张卡相同）。
+
+**我方 `cb4` 另外两个取景**：264-72 只读回 c01 torso；参考侧三个取景旋转相同是量到的，我方 full／head 相同是推论（押在我方三个取景的 V 是同一种建构）。随下一趟读卡器补，不必 KK 时间窗。
+## 264-75（2026-12-09，F 树，f-yvonne）：matcap 查找 UV 误差的单侧界（a）×（b）——不需要参考侧；⑤ 符号登记；我方 cb4 补 full／head——协调者 一之四百一十八 ④⑤
+
+**登记在先**（scratchpad `pred264_75.md`，量前写下）。
+
+**读码（`KKUTSProgram.inl`，c01 材质值取自 D1Uniforms1208，两侧逐值相同）**：
+- 材质值：`_Tweak_MatCapUV` 0、`_BlurLevelMatcap` 0（`:631` lod＝cb0[36].w ⇒ mip 0）、`_Rotate_MatCapUV` −0.765、`_MatCapColor` 线性 0.355/0.252/0.195、`_Is_BlendAddToMatCap` 1、`_Is_NormalMapForMatCap` **2**、`_BumpScaleMatcap` 1。
+- 法线：`r3 = n + 2·(m − n)`（`:596-600`），m 由 `_NormalMapForMatCap` 组成、n 带 `_NormalMap`。
+- 视空间与 UV：经 cb4（264-72 两侧相同），UV ≈ 0.5 + 0.5·(视空间法线 xy)（`:604-615`），÷(1−2·tweak)=1（`:617-618`），再旋转（`:619-627`，保长度）⇒ |δUV| ≤ 0.5·|δn_xy|。
+- 进画面：加法支（`:637`、`:648`），之后 saturate，输出纯 sRGB（OK_NO_LUT，264-67）。
+
+**(a) UV 误差**：已量到的一致度是两张法线图取样值 max 0.0020（264-26，一阶量化，解码后每分量 ≤0.004）、几何法线 ≤6.3e-4、切线 3e-8、cb4 相同 ⇒ 最坏 |δn_xy| ≤ (1+2)·0.004·√2 + 6.3e-4 ≈ 0.018 ⇒ **|δUV| ≤ 0.009**。
+
+**(b) 颜色误差**：我方一趟读卡器（D1 基底，c01、c03 torso；`OK_KKUTS_DEBUG=at`，AFTER `r3.xyzw=(Texture7.SampleLevel(`；MatUV1209 输出 `float3(r1.z,r1.w,0)`，MatS1209 输出 `r3.xyz`；两趟 reader log 都有注入行）。贴图用 `OursTex1208/<卡>/o_body_a_MatCap_Sampler.png`（512²，位元两侧相同）。
+- **朝向与色彩空间是解出来的，不是假设的**：四种组合里只有「v→1−v、sRGB 解码」对上取样读回（mean |tex(uv) − sample|：c01 **0.0061**、c03 **0.0004**；次好 0.103／0.039）。
+- **每像素斜率是量到的**：slope ＝ 推白（McapWhite1209）− 归零（Mcap1209arm），线性。
+- **加法模型的正控**：(base − zero) 对 slope·s 的残差，c01 0.0027（|base − zero| 0.0186，即 14%）；c03 0.0024 对 0.0022 —— c03 的 matcap 项小到和跨启动噪声同级，这一张的正控**不判**。
+- 界（每像素取三个通道的最大，`255·sRGB'(L_base)·|slope|·max|∇M|(3×3)·δUV`，δUV＝0.009）：
+
+| 卡 | 框内 UV 范围 | 平均 \|∇M\|（每 UV） | 界平均 | p95 | 最大 |
+|---|---|---|---|---|---|
+| c01 | u 0～0.973、v 0～0.956 | 2.50 | **0.84 阶** | 3.52 | 148（单点） |
+| c03 | u 0.12～0.87、v 0.31～0.87 | 0.26 | **0.09 阶** | 0.24 | 3.55 |
+
+- c01 框内 UV 被输出压到 0 的像素 21／48600（0.04%）；最大值那一端是少数落在贴图陡边上的像素，是高频、局部的。
+
+**判**（照登记）：界的框内平均 c01 0.84、c03 0.09 阶，对 D1（同框 −45.8／−26.7）小一个半到两个半数量级 ⇒ **matcap 这条路在量到的一致度下按量级关闭**。形状上，界的尾巴是局部高频，和 D1 约 90% 在低频的形状也对不上。
+- 范围：一阶近似；δUV 取最坏（两分量同号、两张图都差一阶量化）；只算了 c01、c03 torso 一个取景。
+- 这个界不依赖参考侧任何读数：参考侧只经由「两张法线图取样值一致」「cb4 相同」「贴图位元相同」三条已量的事实进来。
+
+**⑤ 符号登记**（在任何对称读法之前）：推白让我方变亮 ⇒ matcap 要解释 D1（我方更暗），必须「我方取样到的 matcap 比参考暗」。将来若做对称读法，读回「我方更亮或相同」⇒ 这条路方向错，当场关闭。按上面的界，这一读已不需要排。
+
+**我方 cb4 补 full／head**（c01，同一趟三发 ViewMatFH0/1/2，注入行都在）：两个取景三行都是 (−1.000,0.006,−0.018)／(−0.006,1.000,0.006)／(−0.006,−0.006,1.000)，与 torso 相同 ⇒ 264-72 那个「另外两个取景是推论」升成读数。
+
+**到此为止的补集**：264-70 那张表的格子，加上 264-72～75，全部关掉了（各自关在值、量到的界、或按构造），而 D1（c01 −45.8、c03 −26.7，ungraded 参考，身体框）仍在。照协调者 一之四百零七 (R4)，下一步是回头找哪一笔「已关」的端点配错或边标错，不是再开新格子。
+## 264-76（2026-12-09，F 树，f-yvonne）：264-74 两条腿的补核（ColorMask 升成读数；ForwardAdd 的依据是继承的）＋ `_GI_Intensity` 在 264-37「相同」组——协调者 一之四百一十九
+
+**① unlit 色块的 ColorMask：读码 → 读数**（手上的图，没跑任何东西）。KKLadder1208（KK，`OK_KK_LADDER=1`，264-54 那一趟）的 c01 full／head／torso 三张 ungraded 图，八级阶梯每级中心像素逐通道读：
+`0/8 → 0,0,0`、`1/8 → 99`、`2/8 → 137`、`3/8 → 165`、`4/8 → 188`、`5/8 → 207`、`6/8 → 225`、`7/8 → 241`（三个通道每一级都相同，对纯 sRGB 编码期望 0／99.1／137.0／164.7／187.5／207.2／224.6／240.4 在 ±0.6 内），清除色（左下角背景）是 128,128,128。
+⇒ 若任何一个 RGB 通道被 ColorMask 遮掉，它会停在 128；第 0 级三个通道都是 0 ⇒ **R、G、B 都写了**。alpha 不在 PNG 的 RGB 里，不影响这个比较。⇒ 264-74 那一格的残余（「色块的 colour mask 是读码」）消掉。
+
+**② ForwardAdd 那一条腿：依据是继承的，要标着。** 264-74 的「只有一盏灯」读自 KKAmbG1209 与 ViewMat1209（12-09 的诊断趟）。**产生 D1 参考像素的那一趟是 KKShotCoord12（12-04）**：
+- 它的输出里**没有** `lights.tsv`，`shots.tsv` 也没有 `light` 行（那时探针还没写这两样）。`REFERENCE.md` 只记了光影预设，`output_log.txt` 里和灯有关的只有插件载入行 ⇒ **那一趟自己没有灯的读数**。
+- 旁证（不是读数）：同一座安装；三趟（KKShotCoord12、KKAmbG1209、ViewMat1209）`output_log.txt` 载入的 BepInEx 插件逐项相同（各 169 个，`Compare-Object` 0 差）；同一支探针、同一个启动路径（CharaStudio 新开、不载场景）；另一趟 KKLadder1208（12-08）也只有那一盏灯。
+- ⇒ 那一格写成：**关闭，而依据那一趟与参考像素不是同一趟（继承），旁证是插件集逐项相同**。要把它升成读数，得在参考那一侧重拍一趟、并且同时 dump 灯（要 KK 时间窗）；排不排由协调者定。
+- 留一句为什么这一条值得查：`Blend One One` 是加性的，会给出近乎均匀的加亮，方向与形状都正对上 D1。安装里载入了 `Light Manager 1.0.2.0`、`Unlimited Map Lights 22.1`、`Studio Chara Light Linked To Camera 20.8.5.0` 三个和灯有关的插件——它们在 12-09 两趟里都没有多出一盏启用中的灯，这是读数；在 12-04 那一趟里有没有，没有读数。
+
+**③ `_GI_Intensity` 在 264-37 的「相同」组里**：`D1Uniforms1208.tsv` 第 128／272／560 行（c01、c03、c12 的 KKUTS 身体）都是 `_GI_Intensity … exact  material  0  0  0  same`；第 416 行是 c08（不是 KKUTS），`ours-absent`。参考侧那一栏是探针用材质 getter（`GetFloat`）读到的 0，我方是卡片 key（exact）0。
+⇒ SH 那一格的闸是**两侧量到相同**（三张 KKUTS 卡），不是「两侧各自的宣告预设」；再加上 12-04 那次毒化证明闸是活的（设 1 ⇒ 身体染红）⇒ **SH 那一格的依据是读数**。
+- 限定：`src=material` 的意思是「这个名字在 shader 宣告了」，那个 0 是从材质上读到的值；它不说明 0 是卡片存的还是宣告预设，但两侧量到的值相同，这一格不需要那个分辨。
+## 264-77（2026-12-09，F 树，f-yvonne）：一之三百八十一那一格在 264-48 已执行（臂，不是算术）；「按量级关掉」那几格带符号加总；量 D1 的尺并存两把——协调者 一之四百二十二 (R2)(R3)
+
+**(R2) 一之三百八十一不是「从来没被执行」**：F 树帐本 264-48（`Docs/ERROR_LOG.md` 第 19918 行起，标题里就列着「协调者 一之三百七十八 (2)、一之三百八十、一之三百八十一」）执行过它，形式是一条臂，在「先算，再拍」那一则到之前就已开跑（第 19968 行自己写明）。逐腿：
+- **转置那一组的法线框架（暖色系数、高光、rim 的 N）**：原作矩阵读回（KKRMat1208，`--render-matrix`，c01／c03／c12）renderer 与 rootBone 的 3×3 去缩放后 **asym＝0**（反面：`cf_j_tang_01` 报 0.676，尺有牙）。旋转对称 ⇒ `O2W^T = O2W`、`W2O·n = n·W2O` 的方向相同，且 o4～o6 都经过 normalize ⇒ **o4～o6 等于 o10～o12**。那个「暖色系数每通道最多 ±15%」是 N·L 变了才会出现，而 N 两组相同 ⇒ **按值为 0**，不是算出来很小。
+- **o3（`v3`，不带平移的位置）**：这是唯一不同的输入，只有一个读点（`:176` 视线 `camPos − v3`）。臂把 `v3` 换成「世界减 (0,1.1435,0)」，身体 Δ：c01 −0.01／−0.03／−0.03，c03 0.00／0.00／0.00 阶（full／head／torso），在跨趟底内；脸动了 −0.1～−0.3 阶 ⇒ 补丁到得了这个材质。
+- 未判的一角：GPU 拿到的是 renderer 矩阵（偏移 1.1435）还是 rootBone（hips，偏移 0.987～1.226 m）没判；两者都是「世界减约 1 m」，臂量的是前者。若是 identity（偏移 0）⇒ 两组完全相同。
+- ⇒ 这一格**关着，依据是臂（读数）加矩阵读回**；方向那一腿登记的是「原作更亮」，实测是第 3 支（不动），登记里写着。
+
+**(R3)2 带符号加总**（只含帐上有「阶」数字的、按量级关掉的格；方向以「能解释我方更暗」为正）：
+| 格 | c01 | c03 | 出处 |
+|---|---|---|---|
+| `_ambientshadowG` raw 0.502 | +0.011 | +0.175 | 264-73 |
+| `v3`（转置位置） | −0.03（喂原作式让我方更暗 ⇒ 反向） | 0.00 | 264-48 |
+| matcap 查找 UV 界 | ≤ +0.84 | ≤ +0.09 | 264-75（无号，取最不利） |
+| 输出转换（阶梯对纯 sRGB） | ≤ +1.7 | ≤ +1.7 | 264-67（最高级 B −1.7，取最不利） |
+| `unity_SHB`／`SHC` 换成 Unity 值（GI=1） | ≤ +0.01 | ≤ +0.01 | 2026-12-04「(iv-b2) SHB／SHC 那一腿两端都量了」（c12，SHBReadback1204） |
+| **合计（最不利）** | **≈ +2.6** | **≈ +2.0** | |
+- 对 D1（c01 −37.5～−45.8、c03 −21.3～−26.7，依尺而定，见下）⇒ 合计小一个数量级以上 ⇒ **这一支关掉**。
+- 不在表里的（按值或按构造为 0，不加）：`cb4`、`_WorldSpaceCameraPos`、`_GI_Intensity`、`ok_atten`（恒为 1）、UV／顶点色、法线／切线、ForwardAdd（单灯，依据继承，264-76）、28 行取样器改名（264-50 按构造忠实）。
+- **没有阶数、所以没加进去的**：bake hop（264-64／66／69 只界定了支撑集：胸前 8.2% 面积，量级没换成阶）。它若要解释 D1，按形状也只能在胸前那 8.2% 里，对不上 D1 的整片低频。
+
+**(R3)3 审那把尺（纯读，部分）**：帐上的「D1」至少有两把尺，**两把都对 ungraded 参考**（`KKShotCoord12/CardNN.shot-<view>.png`，12-04 那一趟），但量的像素集合不同：
+- 尺 A（264-48 的 `partsplit2.lua`、Close1208 系列）：按剪影对位（行列剖面＋IoU 搜 dx,dy），只取被 HideParts 认作身体的像素 ⇒ c01 torso 身体 −37.51、c03 −21.31。
+- 尺 B（我 264-73／75 的 `armdelta.lua`／`mcapbound.lua`）：固定框 {710,400,890,670}／{710,450,890,740}，**不对位**、框内全部像素 ⇒ c01 −45.84、c03 −26.74。
+- 同一个框改对 graded 参考：c01 −42.22、c03 −19.61 ⇒ 参考档的选择本身就动 4～7 阶。
+- ⇒ 264-73～75 那几个「≪ D1」的判断两把尺下都成立，但**跨则引用 D1 数字时要带尺名**；尺 B 的框没有对位，它含不含非身体像素没量。
+- 「有多少笔读数的参考侧档名没被记下来」这个分母，这一则没做完：只核了 264-48、Close1208、264-73～75 这几笔都是 ungraded。
+## 264-78（2026-12-09，F 树，f-yvonne）：CharaStudio 新场景的灯从哪里来——写死的预设，不从磁碟载 ⇒ ForwardAdd 那一格按构造关闭——协调者 一之四百二十三 ③
+
+**纯读**（KK decomp，`F:\Koikatsu\Koikatsu1\Koikatu\kk_decomp\Managed\CharaStudio_Data\Assembly-CSharp`，CharaStudio 那一份；没跑游戏）：
+- `Studio/Studio.cs:890-893` `Studio.Init()`：`sceneInfo = new SceneInfo(); cameraLightCtrl.Init(); …`。
+- `Studio/SceneInfo.cs:115-128` 建构子最后呼叫 `Init()`；`:131-177` `Init()` 里 `map = -1`（不载地图）、`charaLight.Init()`、`mapLight.Init()`。
+- `Studio/CameraLightCtrl.cs:20-26` `LightInfo.Init()`：`color = ConvertColor(255,255,255)`、`intensity = 1`、`rot = 0,0`、`shadow = true`；`:52-55` `MapLightInfo.Init()` 另设 `type = Directional`。**全是写死的常数。**
+- 从磁碟读灯的只有 `LightInfo.Load(BinaryReader)`（`CameraLightCtrl.cs:40-44`），由 `SceneInfo.Load(_path)`（`SceneInfo.cs:439-440`）呼叫；`SceneInfo.Load` 的呼叫者只有 `Studio.LoadScene`／`LoadSceneCoroutine`（`Studio.cs:515`、`:554`），而 `LoadSceneCoroutine` 在这一份 Assembly-CSharp 里唯一的呼叫者是 UI 的读场景（`Studio/SceneLoadScene.cs:97`）。扫过的范围：CharaStudio_Data 的 Assembly-CSharp 整份，`.LoadScene(`／`LoadSceneCoroutine(`／`sceneInfo.Load(` 共 7 笔，其余 3 笔是 Unity 的 `SceneManager.LoadScene`（关卡，不是 Studio 场景档）。
+- 探针不按那个按钮、也不载场景（协调者读的 E 树 `KKCardShot.cs:229-248`；F 树同一支），只读灯。
+- 同一个 `Init()` 里**从设定档来的**只有 `lineColorG`、`lineWidthG`、`rampG`、`ambientShadowG`（`Manager.Config.EtcData`，即 `UserData/config/system.xml`）——都不是灯。
+
+**判**：12-04 那一趟（KKShotCoord12）的灯＝CharaStudio 新场景写死的预设 ＋ 场景 prefab 里的 `Directional Chara` ＋ 灯外挂；前两者是程式常数，外挂集三趟逐项相同（169/169，264-76），而 12-09 两趟量到那几个灯外挂没有多出灯。⇒ ForwardAdd 那一格从「继承」升成**按构造关闭**，具名的洞只剩「同一组外挂在 12-04 那天的执行期行为」，不需要 KK 时间窗、不需要重拍。
+- 范围：读的是 CharaStudio_Data 那一份 Assembly-CSharp（Koikatu_Data 那一份没读，探针跑的是 CharaStudio）；BepInEx 外挂会不会自动载场景，不在这次读的范围（由外挂集逐项相同＋12-09 读数间接覆盖）。
+
+**ColorMask 范围补一句**（264-76）：量到的是 **RGB** 三个通道都有写；alpha 在 PNG 这条路看不见，**没读**。这一项按构造不承重（`Blend One Zero`，下游没有东西读那个 RT 的 alpha），所以不记成「ColorMask 是 RGBA，量到的」。
+## 264-79（2026-12-09，F 树，f-yvonne）：尺 A 对尺 B 那 8.3／5.4 阶的分解——对位 ≈0.4 阶、框里的非身体像素 ≈0、两趟我方图相同；整个差来自取样范围：躯干正中比全身身体平均更暗 ⇒ D1 在身体上不均匀——协调者 一之四百二十四 (R4) 1
+
+**量法**（纯算，scratchpad `rulerdecomp.lua`；同一张我方图 `Parts1208arm/CardNN.shot-torso.png`，身体遮罩用同一趟的 `.body.png`（HideParts body，|Δluma|>4，与 `partsplit2.lua` 相同），对位函数逐字搬自 `partsplit2.lua`；参考 `KKShotCoord12/CardNN.shot-torso.png`（ungraded，12-04 那一趟））。
+**正控**：「整帧＋对位＋身体遮罩＋两侧前景」重现尺 A：c01 **−37.51**（差 0.00）、c03 **−21.31**（差 0.00）⇒ 器械本身没坏。
+
+| 组合 | c01 n | c01 | c03 n | c03 |
+|---|---|---|---|---|
+| A：整帧、对位、身体遮罩、两侧前景 | 329427 | **−37.51** | 365469 | **−21.31** |
+| 框、对位、身体遮罩、两侧前景 | 48515 | −46.29 | 52176 | −26.30 |
+| 框、对位、无遮罩、两侧前景 | 48600 | −46.28 | 52200 | −26.30 |
+| 框、对位、每个像素 | 48600 | −46.28 | 52200 | −26.30 |
+| 框、不对位、身体遮罩 | 48515 | −45.84 | 52176 | −26.73 |
+| B：框、不对位、每个像素 | 48600 | **−45.84** | 52200 | **−26.74** |
+| B 用 264-73 那一趟的图（Mcap1209base） | 48600 | −45.84 | 52200 | −26.74 |
+
+- 对位：c01 dx 0、dy 27（IoU 0.954），c03 dy −10（IoU 0.977）。在框里它只动 **0.44／0.43 阶**（方向相反）。
+- 框里的非身体像素：c01 框内 99.8% 是身体（48515/48600），c03 100.0% ⇒ 遮罩不遮掉什么，**≈0 阶**。
+- 两趟我方图（Parts1208arm 12-08、Mcap1209base 12-09，同一个 D1 基底）在框内读数逐位相同 ⇒ 这一项 0。
+- ⇒ **8.3／5.4 阶几乎全部是取样范围**：尺 B 只看躯干正中那一块（胸、腹），尺 A 看整个身体（含手臂、腿、侧面）。同样都是身体像素，正中那块比全身平均更暗 **8.8 阶（c01）、5.0 阶（c03）**。
+
+**这一笔改变了什么**：
+- D1 在身体上**不是均匀的偏移**：它在身体正中更大。这和「约 90% 在低频」不冲突（那是空间频率；这里是低频成分本身随身体部位变），但它说明 D1 是一个**随位置／朝向变的低频场**，不是一个常数。
+- 正中那块是**正对相机、正对主光**的面（主光 forward (0,−0.643,−0.766)，从前上方打）。这一句是观察，不配机制；下一步若要用它，判别式是「D1 对法线朝向（或 N·L）作图」，用手上的图与 `nrm`／`OK_KKUTS_DEBUG` 读回就做得到。
+- 以前各则的「≪ D1」判断在两把尺下都成立（最不利的加总 +2.6／+2.0 对 −37.5 与 −45.8 都小一个数量级）。
+- 以后引用 D1 写成「D1（尺 A，整身对位身体像素）」或「D1（尺 B，躯干正中框）」，并带参考档名与那一趟。
+
+**③ 那次纯读**（CharaStudio 新场景的灯）已在 264-78 交过：写死的预设，只有 UI 读场景才从磁碟载。
+## 264-80（2026-12-09，F 树，f-yvonne）：协调者对 264-79 的量前预测（一之四百二十五 ④）与结果对照——两支都没发生，落在没登记的第三支
+
+- 协调者登记的两支：「主要是框里的非身体像素（第一候选 `rest`）」／「主要是对位」。
+- 264-79 读数：框里属于身体（HideParts body 有变）的像素 c01 99.8%（48515/48600）、c03 100.0% ⇒ `rest`（没有任何一组藏起来会变的前景）在框里最多 0.2%，**非身体那一支 ≈0 阶**；对位在框里只动 0.44／0.43 阶 ⇒ **对位那一支也不是主因**。
+- 实际是第三支：**取样范围**——同为身体像素，躯干正中那一块比全身平均更暗 8.8／5.0 阶。
+- 正控（任何假设下都必须成立的那一腿）成立：对位＋遮罩重现 −37.51／−21.31，差 0.00。
+- ⇒ `rest` 那一列不受这一则牵连，维持原状（未核：那是什么）；尺 B 以后要不要配对位不是问题（0.4 阶）；要改的是**引用 D1 时写明取样范围**，因为两把尺量的是身体的不同区域，而 D1 在身体上不均匀。
+## 264-81（2026-12-09，F 树，f-yvonne）：D1 对法线朝向的场——D1 几乎是 n·v 的线性函数（掠角 ≈0，正对 c01 −50、c03 −29），是参考随朝向变亮、我方几乎平；跟 n·v 走不跟 n·l 走；matcap 按全幅排除——协调者 一之四百二十六 R14-1
+
+**登记在先**（scratchpad `pred264_81.md`）。**数据**：我方 luma＝`Parts1208arm`（D1 基底，尺 A 那一趟），身体遮罩＝同一趟 `.body.png`；我方几何世界法线＝这一趟新拍 `Nrm1209`（`OK_KKUTS_DEBUG=nrm`，v4，Unity 轴；reader log 有注入行 `mode=nrm stmt=o0.xyz=v4.xyz*.5+.5`；c01、c03，full、torso）；参考＝`KKShotCoord12` ungraded（12-04 那一趟），对位照 `partsplit2.lua`。**尺 A**（整身对位身体像素）。正控：同一套重现 D1(all) c01 torso −37.51、c03 torso −21.31（与 264-79 相同）；解码后法线长度平均 0.987～0.991。scratchpad `d1field.lua`／`d1field_ny.lua`。
+
+**绝对侧写（cosθ＝n.z，正交相机在 +z；c01 torso）**：
+| cosθ | n | 我方 | 参考 | D1 |
+|---|---|---|---|---|
+| 0.0–0.1 | 2240 | 182.28 | 182.27 | +0.01 |
+| 0.2–0.3 | 7001 | 191.09 | 196.21 | −5.12 |
+| 0.4–0.5 | 15013 | 187.02 | 202.47 | −15.44 |
+| 0.6–0.7 | 25418 | 186.63 | 212.16 | −25.53 |
+| 0.8–0.9 | 60739 | 180.93 | 222.50 | −41.57 |
+| 0.9–1.0 | 140151 | 176.40 | 226.71 | **−50.31** |
+- c01 full：0.0–0.1 +4.64 … 0.9–1.0 −49.67；c03 torso：+1.79 … **−29.42**；c03 full：+3.62 … −29.78。四组都**单调**。
+- **形状**：参考随 cosθ 从 182 升到 227（c01），我方几乎是平的（182→176，正对处反而略降）⇒ 「正中更暗」＝**参考在正对处更亮，我方没有那一段**。峰在 0°；掠角处两侧相同 ⇒ **候选 (c) rim 不成立**（rim 会在 90° 抬起）。
+
+**轴的分离（同一取景里朝向与位置相关）**：
+- 2D 分箱（cosθ 四分位 × 到身体中线的位置四分位）：同一个 cosθ 列里，位置从中心到边缘几乎不变（c01 torso 最高 cos 那列 −46.8／−46.7／−46.9／−41.8）；同一个位置行里，cosθ 从低到高 −0.6 → −46.8。
+- 最小平方 D1 = a + b·cos + c·pos：c01 torso `−65.5·cos −1.5·pos`、c01 full `−59.3·cos +3.3·pos`、c03 torso `−44.9·cos −10.0·pos`、c03 full `−33.2·cos −5.8·pos` ⇒ **朝向是那个轴**，位置的偏系数小一个数量级、符号不定。
+- **n·v 对 n·l**（主光 l＝(0,0.643,0.766)，相机 v＝(0,0,1)；n·l 的 ny/nz 权重比是 0.84，n·v 是 0）：D1 = a + b·nz + c·ny ⇒ 比值 c01 torso 0.20、c01 full 0.22、c03 torso 0.04、c03 full 0.07 ⇒ **跟 n·v 走，不跟 n·l 走**（半向量 n·h 的比值是 0.36，c01 落在 n·v 与 n·h 之间）。
+
+**候选 (a) matcap 按全幅排除**（我方对我方，手上的图）：
+| cosθ（c01 torso） | 我方 matcap 项（基底−归零） | 全幅（推白−归零） | 我方取样（线性 luma） |
+|---|---|---|---|
+| 0.0–0.1 | +4.03 | +29.91 | 0.104 |
+| 0.5–0.6 | +1.01 | +29.92 | 0.028 |
+| 0.9–1.0 | +2.27 | +31.95 | 0.067 |
+- c01 正对处 D1 −50.31，而 matcap 这一项的全幅只有 +32 ⇒ **参考就算取到纯白也补不满**。
+- c03 正对处 D1 −29.42、全幅 +30.20 ⇒ 要参考在球心取到几乎纯白，而我方在同一处取到 0.021；贴图位元相同（264-25）、UV 误差 ≤0.009（264-75）⇒ 不可能。
+- ⇒ (a) 不能是主体（最多是一部分）。范围：torso 一个取景，两张卡。
+
+**剩下的**：候选 (b) 高光（n·h，比值 0.36）与其他读视线的项。KK 皮肤受光段（`KKUTSProgram.inl:165-323`）读视线 `camPos − v3`，`:176`；`_SpecularColor`／`_SpecularPower`／`_rimpower`／`_rimV`。形状上要找的是**一个随 n·v 单调上升、正对处约 +30～+50 阶、掠角处为 0 的项**，而且在我方实际上没有出现。下一步的判别是我方对我方逐项毒化／归零，把每一项按 cosθ 分箱取全幅，看哪一项的形状和这条参考上升曲线相同。
+- 「正中正对主光」那一句不再成立为描述：D1 跟着相机走，不跟着主光走。
+## 264-82（2026-12-09，F 树，f-yvonne）：D1 没有「均匀 −30 ＋ 调变 ±5～9」的结构——整个 D1 都是朝向相依的；整身平均只是那个场在平均 cosθ 处的值——对协调者 R15 ③ 的更正（纯算，264-81 的分箱表）
+
+- 协调者 R15 ③ 的推论：整身平均 −37.5／−21.3、正中比平均再暗 8.8／5.0 ⇒「调变只有均值约 20%」⇒ D1 ≈ 均匀的 −30 级成分 ＋ ±5～9 的调变 ⇒ 角度相依的候选只解释得了调变。
+- 读数（264-81 的 cosθ 十箱，尺 A，scratchpad `meancos.lua`）：
+  - c01 torso：面积加权平均 D1 −37.95、平均 cosθ 0.786；对箱中心做线性拟合 `D1 = +8.12 − 56.43·cos`，在 cosθ=0 是 **+8.12**，在平均 cosθ 是 −36.23。
+  - c03 torso：平均 D1 −21.62、平均 cosθ 0.783；`D1 = +4.37 − 31.84·cos`，在 cosθ=0 是 **+4.37**，在平均 cosθ 是 −20.54。
+  - 掠角第一箱的原始读数：c01 +0.01、c03 +1.79（264-81）。
+- ⇒ 场在掠角处是 0（或略正），**没有一个 −30 级的常数项**。整身平均 −37.5 就是这个场按面积加权的平均：身体像素大多 cosθ 高（平均 0.79）。躯干正中框更暗 8.8 阶，是因为框里的 cosθ 更高（几乎全在 0.9–1.0 那一箱，−50）。
+- ⇒ 「均匀那一份没有开着的候选」这一句**不需要留**：那一份不存在。要找的是**一个与 n·v 成正比、在参考侧有、在我方没有的项**，它一项就解释整个 D1（量级：c01 正对处 −50、c03 −29；斜率 −56／−32 阶每单位 cosθ）。
+- 限定：线性拟合是对十个箱中心的不加权拟合，用来说截距；箱内读数本身是单调的，正对处两箱（0.8–1.0）比线性更陡（c01 −41.6、−50.3），曲线在高端略下弯。只有 c01、c03 torso，full 取景同形（264-81）。
+
+**c12 发光泽值（搭车项）**：手上没有两侧都有的 dump（参考探针的 uniform 行只 dump 了身体与脸材质，我方 `ok.Mat show` 也只在 kk_reader_shots 里对 `o_body_a` 跑过），所以不是纯读，没做；要做得两侧各加一行 dump（参考 `OK_KK_UNIFORMS` 对头发 renderer、我方 `ok.Mat show` 对头发部件），随下一趟带上。
+## 264-83（2026-12-09，F 树，f-yvonne）：R16-0——`o3` 不带平移的视线向量，逐 cosθ 箱算两种填法：符号反、形状跟 ny 走 ⇒ 当场死；补侧写每箱的像素数——协调者 一之四百二十八
+
+**算法**（纯算，scratchpad `viewshift.lua`）：我方法线＝Nrm1209（`nrm`），身体遮罩＝Parts1208arm `.body.png`；位置由正交取景反推（264-72 读回的相机 (0, cy, 3)、正交半高 0.3552／0.4288、画面右＝世界 −x），深度取 Z＝0.1 m（胸前），另跑 Z＝−0.1 m 看敏感度。我方 `v = normalize(cam − p)`；原作（264-48）`v' = normalize(cam − (p − T))`，T＝renderer 平移 (0, 1.1435, 0)。
+
+| cosθ（c01 torso） | n | 平均 ny | n·v 我方 | n·v 原作式 | Δ（原作−我方） |
+|---|---|---|---|---|---|
+| 0.0–0.1 | 2470 | +0.011 | 0.0206 | 0.0241 | +0.0035 |
+| 0.3–0.4 | 10868 | −0.003 | 0.3279 | 0.3062 | −0.0217 |
+| 0.6–0.7 | 26395 | +0.133 | 0.6272 | 0.6377 | +0.0105 |
+| 0.7–0.8 | 45446 | +0.197 | 0.7276 | 0.7576 | +0.0299 |
+| 0.8–0.9 | 62768 | +0.067 | 0.8397 | 0.8091 | −0.0306 |
+| 0.9–1.0 | 145022 | −0.047 | 0.9514 | 0.8648 | **−0.0866** |
+- c03 torso 同形：正对箱 Δ **−0.0922**；Δ 的变异由 ny 承担的比例 c01 0.860、c03 0.862（Z＝−0.1 时 0.873／0.875，正对箱 −0.078／−0.083）。
+- **判**（照协调者登记）：
+  - 符号：原作式在正对处的 n·v **更小**（视线往上偏约 21°）⇒ 任何随 n·v 上升的项会让原作在正对处**更暗**，而 D1 是原作在正对处更亮 ⇒ **符号相反**。
+  - 形状：Δ 不随 cosθ 单调，86% 由 ny 承担；而 D1 的 ny/nz 只有 0.04～0.22（264-81）⇒ 形状也对不上。
+  - ⇒ **这个候选当场死**；264-48 那条臂的 null 维持关闭，但关它的理由改写成「符号与形状都对不上」，不再只靠「臂没动」。
+- 范围：GPU 用 rootBone（hips，平移 y 0.987～1.226）时，T 的量级相同、方向相同（纯垂直）⇒ 同一结论。位置的深度是假设（Z），两个值读数一致。
+
+**侧写每箱的像素数**（协调者要的分母；264-81 的表，尺 A，对位后）：c01 torso 掠角箱 0.0–0.1 是 **2240** 像素、0.1–0.2 是 4348；c03 torso 是 **2880**／4764；full 视角 c01 552／1200、c03 653／1406。⇒ torso 的掠角零点有 2000 以上的像素；full 视角那一箱只有几百，较弱。
+## 264-84（2026-12-09，F 树，f-yvonne）：R16-1——逐项扫我方 KKUTS skin 段的视线相依项（归零／推满各一臂）：没有一项是 D1 的形状，第三支成立；补 ③ 的 cos^k 指数——协调者 R16-1、一之四百二十九 ③
+
+**登记在先**（scratchpad `pred264_84.md`，量前读 `KKUTSProgram.inl:165-323` 的角度形式，cb0 偏移对 `KKUTSBindings.inl`）：法线弯折 N' = N + a·(V−N)（a＝`_NormalMask`.y·`_FaceNormalG`）只进 N'·L，正交下 V·L 是常数 ⇒ 变化是 N·L 的函数；视差（`_SpeclarHeight`）正对处偏移 0；rim 正对处恒 0、且经 :283-284 以 r0.w（:163）门进来；高光 pow(N·H, 256·`_SpecularPower`) 窄瓣、经 `_notusetexspecular`（cb0[82].y）混入。预测：没有一项到得了正对 +45。
+
+**臂**：读卡器，c01、c03 torso，D1 基底（`OK_NO_LUT=1;OK_ARM_AMBSHADOW=studio;OK_NO_BLOOM=1` ＋ `EnableShadows=True`），每臂一次启动，`OK_KKUTS_DEBUG=keep` ＋ `OK_KKUTS_PATCH_AFTER`／`OK_KKUTS_PATCH`；输出 `Saved/Tests/Sweep1209<臂>`。十臂的 reader log 都有 `patch after '<锚点>': <句>` 注入行，22 张卡次 0 失败，两次占 slot 跑后 ini hash 不变。
+- rim0／rim1：:280 之后 `r2.w=0.0`／`1.0`；spec0／spec1：:249 之后 `r5.x=0.0`／`1.0`；bend0／bend1：:183 之后 `r4.z=0.0`／`1.0`；par0／par1：:210 之后 `r4.w=0.0`／`0.8`；gate0／gate1：:163 之后 `r0.w=0.0`／`1.0`。
+
+**量**（scratchpad `armsweep.lua`）：Δ＝luma(臂)−luma(基底)，身体像素（Parts1208arm `.body.png`），法线 Nrm1209，按 cos(n.z) 十箱。目标＝−D1（264-81 的拟合，c01 正对箱 +45.5）。
+- **尺的正控**：这一趟的基底对 Parts1208arm（同组态、另一趟）**每箱 0.00**，最大单像素差 1 ⇒ 取景与画面逐趟确定，每一个非零 Δ 都是臂造成的。
+
+| 臂 | c01 掠角箱 | c01 正对箱 | c01 对 cos 斜率 | c03 掠角箱 | c03 正对箱 | 读 |
+|---|---|---|---|---|---|---|
+| rim0／rim1 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | no-op（被 r0.w 门掉） |
+| spec0 | −0.03 | 0.00 | +0.18 | 0.00 | 0.00 | 本来就几乎没有 |
+| spec1 | +9.20 | +9.16 | −0.49 | +4.09 | +4.15 | **平的**（与 cos 无关） |
+| bend0／bend1 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | no-op（连 N':=V 都没变化） |
+| par0／par1 | 0.00 | +0.01 | ≈0 | 0.00 | 0.00 | no-op |
+| gate0 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | no-op ⇒ 我方 r0.w 本来就是 0 |
+| gate1 | −2.68 | −2.79 | −2.06 | **+9.19** | **+1.86** | c01 平、c03 **随 cos 下降**（相关 −0.91）⇒ 形状相反 |
+
+（每箱像素数：c01 掠角箱 2465、正对箱 145022；c03 3015／154577。全表在 `armsweep.lua` 输出。）
+
+- **判**：没有任何一项推满时在正对处到 +45、掠角 ≈0、对 cos 单调；有变化的两臂一个是平的（spec1），一个形状相反（gate1 在 c03）。
+  - ⇒ **第三支成立**：D1 是一个我方这段程式里**没有**、或整个被乘平的成分。
+  - 协调者给的第一候选 renderer 对 rootBone 的残余：它只经视线向量起作用，而 264-83 已经按符号与形状把视线向量那一端杀掉（两种平移填法、两个深度都一样）⇒ **按 264-83 已死，没有开着的那一端**。我不配新机制，候选回到「未判、名单空」。
+- **一个没登记的读数（只列不推）**：bend1 把 N' 设成 V，N'·L 就是全身常数，ramp（Texture24）与暖色 r9 应该全身一个值 —— **画面一个像素都没变**。⇒ 在这个组态下，:180-196 的 N'·L 支路**到不了输出**。程式里经过它的路是 :196 r2.w ⇒ :208 ⇒ :272 `lerp(r2·r3, r2, r2.w)`：若 r3≈1，r2.w 就不起作用；r3 是多少**没读**。限定：这是我方一侧的读数；它说明我方身体没有任何 N·L 明暗，而 264-81 量到 D1 跟视线不跟主光（ny/nz 0.04～0.22，N·L 应是 0.84）⇒ **它不直接是 D1 的候选**，但「我方 N·L 那一支被乘平」本身值得一列。
+
+**③ cos^k 指数**（协调者一之四百二十九 ③；同一张十箱表，尺 A，scratchpad `d1k.lua`，k 按 0.01 格点搜）：
+
+| 卡／视角 | 加权 b·c^k | 不加权 b·c^k | 不加权 a＋b·c^k |
+|---|---|---|---|
+| c01 torso | k 1.72 | k 1.71（b −54.8） | k 1.66（a +0.58） |
+| c01 full | k 2.04 | k 1.94 | k 1.70（a +2.53） |
+| c03 torso | k 1.89 | k 1.63（b −30.6） | k 1.56（a +0.50） |
+| c03 full | k 1.45 | k 1.32 | k 1.01（a +3.44） |
+
+- 加权＝按每箱像素数；箱位置取箱中心。端点照协调者的规矩引用那一箱：掠角 c01 +0.01（n 2240）、c03 +1.79（n 2880）；full 视角掠角箱只有 552／653 像素，较弱。
+- ⇒ **k 在 1.3～2.0**，torso 两卡约 1.6～1.9；**不是 ≫1** ⇒ 高光族（256·`_SpecularPower`，k 几十以上）按指数排除，与 spec1 推满是平的一致。k 约 2 的形状读起来像「两个约等于 n·v 的因子相乘」或「n·v 乘上一个随 cos 变的量」，这一句只是形状描述，不配机制。
+- 另：264-81 写的线性截距 +8.12／+4.37 是模型参数，不是读数（协调者 ② 已更正）；不加权 a＋b·c^k 的 a 是 +0.5～+0.6（torso），与掠角箱一致。
+## 264-85（2026-12-09，F 树，f-yvonne）：R17-0 按 n·l 再分箱——n·v 在单调性上胜、但顶端那一段 n·l 仍有条件斜率 ⇒ 一个视角分不开；R17-2 读 r3／r2.w——我方 N·L 支路的权重 r2.w 全身约 1、而且它的摆幅上限只有 1−r3 ≈ 3.5～8 %——协调者 一之四百三十
+
+**R17-0**（纯算，同 264-81 的逐像素资料：我方 Parts1208arm、身体遮罩 `.body.png`、法线 Nrm1209、参考 KKShotCoord12 ungraded、partsplit2 对位；scratchpad `d1axis.lua`）。n·v＝nz（正交相机在 +z）；n·l 用参考那盏固定在场景里的光，朝光方向 (0, 0.643, 0.766)。
+- 这两个预测子在这些像素上的相关：c01 torso 0.513、full 0.626；c03 0.490、0.606（0.766 是 n·l 里 nz 的系数，不是相关）。
+
+| | 按 n·v 分箱 | 按 n·l 分箱 |
+|---|---|---|
+| c01 torso | 单调；η² 0.415；k 1.71（rms 0.68） | **不单调**：−51.3 在 0.7–0.8 见底，0.9–1.0 回到 −39.8；η² 0.339；k 0.93（rms 7.00） |
+| c01 full | 单调；η² 0.483；k 1.94 | 不单调（−51.3 → −38.4）；η² 0.421；k 0.99（rms 7.10） |
+| c03 torso | 单调；η² 0.299；k 1.63 | 不单调（−32.2 → **−14.3**）；η² 0.299；k 0.69（rms 6.39） |
+| c03 full | 单调；η² 0.301；k 1.32 | 不单调（−32.4 → −13.7）；η² 0.306；k 0.56 |
+
+- 箱内 sd 两种分法相同（c01 约 16、c03 约 12），η² 只有 c01 n·v 明显较高；**分得开两者的是单调性**：按 n·l 分，最朝光的那一箱反而回升 10～18 阶，一个 N·L 成分应该在那里最大。
+- **条件斜率**（固定一轴的五分之一带，D1 对另一轴的 OLS 斜率）：
+  - 固定 n·l：高的两带里 D1 对 n·v 的斜率 c01 −56／−83、c03 −36／−65（full 同号同量级）。
+  - 固定 n·v：只有最高一带（0.8–1.0）里 D1 对 n·l 有斜率，c01 −49／−56、c03 −27／−27；其余各带 c03 约 0（−2～+3），c01 −7～−34。
+- **判**：n·v 在单调性与条件斜率上都胜；但正对相机那一带（占身体像素一半以上）里，n·l 仍有一个同号的条件斜率，而那一带的 n·l 变化几乎全是 ny（与画面上下位置同源）⇒ **一个视角分不开那一部分** ⇒ R17-1（第二个 yaw）理由成立。「D1 跟视线不跟主光」改写成「主要随 n·v；正对带内另有一个随 n·l（或画面上下位置）的成分，未判」。
+
+**R17-2**（读卡器一次，c01、c03 torso，D1 基底；`OK_KKUTS_DEBUG=at`，AFTER `r3.xyz=saturate(float3((asuint(r5.x)!=0u?r3.x:r6.x)`（:269），EXPR `float3(r3.x,r3.z,r2.w*0.25)`；reader log 有注入行；输出 `Saved/Tests/R3read1209`；身体像素 0 个洋红 ⇒ 那一行全跑到；按 lin 解回；scratchpad `r3read.lua`）：
+
+| | r3.x | r3.z | r2.w |
+|---|---|---|---|
+| c01 torso（341723 px） | 0.962（99 % 落在 0.9–1.0） | 0.915 | **0.988**（99.9 % 在 0.8–1.2，即 /4 后 0.2–0.3 那一格） |
+| c03 torso（367701 px） | 0.963 | 0.926 | **0.956** |
+
+- r2.w 逐 cos 箱：c01 0.984～0.990、c03 0.952～0.965 ⇒ **对角度是平的**。
+- ⇒ 两层都把 N·L 明暗关掉了：
+  1. :272 `lerp(r2·r3, r2, r2.w)` 的权重 r2.w 全身约 1 ⇒ 输出约等于 r2，ramp 的结果到不了画面（这就是 bend1 一个像素都没变的原因：r2.w 本来就在饱和端）。
+  2. 即使 r2.w 从 0 摆到 1，这一支的摆幅上限是 1−r3 ≈ 3.5 %（r3.x）～8 %（r3.z），约合 6～15 阶 ⇒ **按构造到不了 45**。
+- r3 由 :254-269 从 `_ambientshadowG`（cb0[54]，这个基底里是 `OK_ARM_AMBSHADOW=studio` 设的值）算出；参考那一侧的 r3、r2.w 是多少**没读**。限定：只有我方一侧、两张卡、一个取景；「我方 KKUTS 身体没有 N·L 明暗」对其他卡的分母未量。
+## 264-86（2026-12-09，F 树，f-yvonne）：R17-1 参考侧第二个 yaw——参考自己的绝对侧写按 n·l 分箱在两个视角间重合（差 0.5～0.8 阶），按 n·v 分箱差 4.4～4.8 阶 ⇒ 参考的明暗跟着固定在场景里的主光走；264-81「D1 跟视线不跟主光」是共线造成的，改判——协调者 一之四百三十 R17-1
+
+**参考侧**（KK CharaStudio，tag `KKYaw1209b`，c01、c03）：`KKCardShot.cs` 新加 `OK_KK_YAW=<deg>`（`run_kk_card_shot.lua --yaw 35`），在原有视角外加拍 `full-y35`／`torso-y35`：同一个中心，相机绕竖轴转 35°。
+- 第一趟 `KKYaw1209` 没拍到 yaw 视角：runner 会清掉所有 `OK_*` 环境变量，所以改成 runner 选项再跑。
+- 每个视角都读回光：`light_forward=0,-0.6427876,-0.7660446`，`under_main_camera=False`，五个视角逐值相同 ⇒ 光固定在场景里，相机转、光不转。
+- config 两趟都是：runner 自己 3315 个文件、0 differ；手动复制的备份（`Saved/Tests/KKConfigBackup_KKYaw1209b`）也是 3315／3315／0 differ。
+  - 第一次手核报 346 differ，是 `Get-FileHash -Path` 把档名里的 `[]` 当万用字元，改 `-LiteralPath` 后为 0。
+
+**我方**（读卡器，D1 基底；只用来提供逐像素世界法线与身体遮罩）：`kk_reader_shots.lua` 新加 `--yaw-sign`，把探针视角的 yaw（不是 0／180 的）带进读卡器相机。
+- 第一趟（`YawBody1209`／`YawNrm1209`）的 y35 是镜像的：可见法线平均 nx −0.36，剪影 IoU 0.26／0.38。
+  - 改 `--yaw-sign -1`（`YawBody1209m`／`YawNrm1209m`）后，可见法线朝 +x（相机那一侧的平均 n·v 0.727 对 0.41）。
+- 剪影还要水平平移，原因：读卡器绕的 pivot 在身体前方约 37 cm（AGENTS 记过同一件事）。正交下 pivot 深度只造成画面平移，量前可以算出来：c01 torso 约 0.37 m·sin35°·1408 px/m ≈ 299 px，c03 ≈ 247 px。
+  - 对位搜索放宽后量到 dx **−300**／**−248**，IoU **0.951**／**0.974**（正面 0.954／0.977）。
+- 正面那一组也是这一趟新拍（`YawBody1209`／`YawNrm1209`）。逐 cos 箱读数与 264-81 到小数点一致（c01 D1 正对箱 −50.3）⇒ 两趟可并排。
+
+**量**（scratchpad `yaw.lua`；参考 luma 对位到我方，身体像素按 HideParts `o_body_a`）：
+- 参考自己的绝对 luma，按 n·v（v＝该视角朝相机的方向）与 n·l（L＝(0, 0.643, 0.766)）各分十箱。
+- 比正面与 y35 两条曲线：两视角各自 ≥ 200 像素的箱，按较小的 n 加权平均 |差|。
+
+| | 参考按 n·v | 参考按 n·l | D1 按 n·v | D1 按 n·l |
+|---|---|---|---|---|
+| c01 torso | 4.40 | **0.78** | 7.02 | 1.89 |
+| c03 torso | 4.82 | **0.50** | 4.22 | 3.75 |
+
+- 参考按 n·l 的曲线：
+  - c01 正面 180.5、182.2、183.9、190.8、199.6、212.4、225.6、230.3、232.3、236.8；y35 177.9、180.7、184.3、191.5、200.3、212.4、225.5、231.9、234.1、236.4。
+  - c03 正面 178.7 → 238.9，y35 179.4 → 238.3，逐箱差 ≤ 1.2。
+- **判**：参考的明暗跟着 n·l 走，而且是单调、约 58～60 阶的全幅（掠光 ≈ 180，正对主光 ≈ 237）。按 n·v 分时，转 35° 以后曲线移动 4～5 阶。
+  - ⇒ 264-81 的「D1 跟视线不跟主光」**作废**：正面那一个取景里 n·v 与 n·l 共线（264-85 量到逐像素相关 0.49～0.63），回归系数比分不开它们，正如协调者 R17-0 的判断。
+  - 264-85 的「n·v 在单调性上胜」也要改写：参考按 n·l 是单调的。D1 按 n·l 不单调（正对主光那一箱回升），来自**我方**在高 n·l 处变亮（c01 正面 186.5→197.1、c03 206.7→224.6）——我方那一侧的光是相机的子物件，和参考的光不是同一个。
+- **和 R17-2 合起来**：参考有一个随 n·l 约 60 阶的明暗；我方这一支 r2.w 全身约 1、摆幅上限只有 1−r3（3.5～8 %）⇒ **D1 的主体就是我方没有的那一份 N·L 明暗**。这是第三支要找的形状。
+  - 「为什么我方 r2.w 饱和」**没读**：ramp 取样值、`max(r4.w,1)`、阴影衰减各是多少都没读。
+- 限定：
+  - 两张卡、torso、一个 yaw（35°）。
+  - 我方法线是 v4（几何法线），没有法线贴图；参考的像素用的是它自己的法线 ⇒ 箱内有散布，但两条曲线是同一组法线分的箱，比较成立。
+  - c12 发光泽 dump 这一趟没带（哪个 property 是发光泽没读）。
+**264-86 的更正（同日，读到协调者一之四百三十一之后）**：
+- 264-86「合 R17-2 ⇒ D1 的主体就是我方没有的那一份 N·L 明暗」那一句的**层次写错了**。
+  - r2.w ＝ `_RampGx`（slot 24，Texture24）在 N'·L 处的取样 × 遮罩那一组；那一槽两侧都拿宣告的预设 `white`（一之三百七十一）。
+  - ⇒ 那条支路**两侧一起按构造关掉**，我方 0.988／0.956 不是缺陷。
+  - 264-85 那个 1−r3 上界只界得住我方，界不住参考。
+- 264-86 自己的读数不受影响：参考的绝对侧写跟着 n·l 走，约 60 阶、单调、转 35° 不动。
+  - 照协调者在结果回来前写下的赌注读：它说的是**那个上升项属于光相依那一族**，而**不是**经 Texture24 的那一支。
+  - ⇒ 参考里有一个读 N·L（或主光方向）、而不经 `_RampGx` 的项，我方没有或被乘平。它是哪一项，未判。
+## 264-87（2026-12-09，F 树，f-yvonne）：R18-1 沿 skin 段把 r2 读到底——缺的 60 阶不在 :165-323，在 :324 起的 UTS 明暗段；那一段的底色法线 r12（法线贴图那一支）平均往 −y 倒 0.76／0.47，half-lambert 只有 0.15～0.66 ⇒ 几乎全身落在影色；把 r12 换成几何法线，D1 从 −37.7／−21.5 变成 +2.2／+2.4——协调者 R18
+
+**R18-1 读数**（读卡器，c01、c03 torso，D1 基底；`OK_KKUTS_DEBUG=at`，一次启动一个落点，10 个落点；每趟 reader log 都有注入行，身体像素 0 个洋红，2 卡 0 失败；ini hash 跑后不变；scratchpad `r2dump.ps1`、`r2chain.lua`、`shade.lua`、`nrmcmp.lua`）。每个读数解回线性、再按 sRGB 编码换成和画面同单位的 luma：
+
+| 落点 | c01（按 n·l 各箱） | c03 |
+|---|---|---|
+| :235 运算元 r0 | 230～236 | 239～240 |
+| :272 前 r2（r5/r3） | 230～236 | 239 |
+| :272 后 r2 | 230～236 | 239 |
+| :287 后 r2（×光色，未饱和） | 230～236 | 239 |
+| :323 skin 段结束 r0 | 229～235 | 237～238 |
+| 画面 | **174～197** | **178～225** |
+| 参考 | 180 → 237 | 179 → 239 |
+
+- ⇒ 我方 skin 段的输出**各箱都约等于参考受光端（237）**，而且对角度是平的。缺口不在 r2 里，而在 :324 之后。
+  - 协调者「输出 ≤ r2」的前提，被 :287 之后还有 :288-323 与 :324 起的另一段推翻。
+  - `alb`／`pre`／`post`／`fin` 有一个通道到 255 的像素不少（c03 alb 359212 个），那几栏是下界；`lit` 减半后没有饱和，而且和 `post` 差 ≤ 0.1 ⇒ 饱和对结论没有影响。
+- :324 起是 UTS 的明暗：底色 r10、1st 影色 r11，r1.y 在两者之间混合。half-lambert ＝ dot(r12, 光) ×0.5＋0.5（:424-425），再经 `_Set_SystemShadowsToBase`、`_1st_ShadeColor_Step`／`_Feather`（cb0[12]、cb0[14]）。
+  - 系统阴影 r2.w（:354，`unity_OcclusionMaskSelector`）：c01 0.9975、c03 0.9978 ⇒ 不是它。
+  - 光向量 r8（:393）：c01 (0.005, 0.642, 0.755) ⇒ 对。
+  - 底色权重 r1.y（:442，1＝全影色）：按 n·l 各箱，c01 0.994 → 0.483、c03 0.995 → 0.194 ⇒ 只有最朝光那一两箱离开影色。
+  - **r1.x（half-lambert）**：c01 0.144 → 0.657、c03 0.220 → 0.778，而 0.5＋0.5·n·l 应是 0.525 → 0.975。
+- **法线**：在 :424 读 r12（底色用的法线，`_Is_NormalMapToBase` 那一支，经 :311-336 的法线贴图）与 r3（normalize(v10)）。
+  - r3 对 v4 的平均 cos **1.000**；用 r3 算的 half-lambert 逐箱等于 0.5＋0.5·n·l（差 ≤ 0.008）。
+  - **r12 平均 (0.002, −0.758, 0.374)（c01）、(−0.002, −0.471, 0.614)（c03）**，长度约 1，对 v4 的平均 cos 只有 0.463／0.788 ⇒ 法线贴图那一支把底色法线整片往 −y 倒。
+
+**正控（介入臂）**：`OK_KKUTS_DEBUG=keep`，PATCH_AFTER `r12.xyz=mad(cb0[12].yyy,r2.xyz,r3.xyz)`，PATCH `r12.xyz=r3.xyz`（输出 `Saved/Tests/NoNmBase1209`；log 有注入行）。尺 A，与 264-81 同一套对位与遮罩。
+
+| | D1(all) 基底 → 臂 | η²（n·v／n·l），臂之后 |
+|---|---|---|
+| c01 torso | −37.70 → **+2.19** | 0.005／0.047 |
+| c01 full | −33.23 → **+3.74** | 0.018／0.043 |
+| c03 torso | −21.46 → **+2.41** | 0.023／0.022 |
+| c03 full | −21.21 → **+1.87** | 0.025／0.016 |
+
+- 逐箱 D1 落在 −2.7～+6.5。264-81 那条随角度的结构整个消失（η² 原本 0.30～0.48）。
+- **判**：D1 的主体是 :324 起那一段底色明暗用的法线 r12——法线贴图那一支在我方整片往 −y 倒。
+- **这是臂，不是修法**：
+  - 参考那一侧多半也开着 `_Is_NormalMapToBase`、也用法线贴图，只是用对了。参考侧的 r12 **没读**。
+  - 正确的修法在法线贴图那一支（:311-336），候选是：主法线贴图的解码、细节法线 r4.xy×`_DetailNormalMapScale`（cb0[67].z）、切线框架 v11／v12。三者未分。
+  - 下一步：各读一个落点，把 −y 的来源分开。
+- **R18-2（纯读，已有资料）**：参考探针的 `tex 0 _RampGx null` 只在 `HasProperty` 为真时印 `null`（否则印 `no-property`，`KKCardShot.cs:577`），同一份还有 `_RampGx_ST src=material 1,1,0,0`。
+  - ⇒ 原作 KKUTS 宣告的就是 `_RampGx`，名字没有移植错。
+  - 那一槽在 GPU 上绑的是什么，仍然是推。
+  - 而 R18-1 的结果让它不再承重。
+## 264-88（2026-12-09，F 树，f-yvonne）：R19-1——:311-336 吃三张法线，只有细节法线 `_NormalMapDetail` 在我方是「线性位元 ＋ sRGB」，解出来 y＝−0.571／−0.563（预测 −0.568）、x≈0；主法线与 `_Texture3` 是平的；逐卡大小由我方的 `_DetailNormalMapScale` 1.5／1.0 排序——协调者 R19
+
+**:311-336 吃哪几张**（读程式，`KKUTSProgram.inl:97-131`，槽号对 `KKUTSBindings.inl` 的贴图表）：
+- Texture17＝`_NormalMap`（:106-108，`.wy` 解码）。
+- Texture20＝`_NormalMapDetail`（:98-99，`.wy`），两者以 reoriented 方式合成，细节那一份乘 `_DetailNormalMapScale`（cb0[67].z，:120）。
+- Texture15＝`_Texture3`（:127-128，liquid 法线）。
+
+**我方：送到著色器的值**（读卡器，c01、c03 torso，D1 基底；`OK_KKUTS_DEBUG=at` 各一趟，log 有注入行，0 失败；输出 `Saved/Tests/NmDet1209`、`NmMain1209`、`NmTex3`；身体像素平均，按 lin 解回）：
+
+| 槽 | 落点 | c01 | c03 | 众数位元 |
+|---|---|---|---|---|
+| `_NormalMapDetail` 解码后 (x, y) | :99 之后 r4.xy | (−0.005, **−0.571**) | (0.002, **−0.563**) | alpha 188／G 128 |
+| `_NormalMap` 取样原值 (w, y, x) | :108 之后 r6 | (0.498, 0.488, 0.997) ⇒ 平 | (0.497, 0.487, 0.998) ⇒ 平 | 188／187 |
+| `_Texture3` 解码后 (x, y) | :128 之后 r9.xy | (−0.006, 0.043) | (−0.005, 0.044) | 188／188 |
+
+**旗标**（同一趟 `--exec ok.Mat show`，`Saved/Tests/NmMain1209/CardNN.exec*.txt`）：
+- `_NormalMapDetail = Texture2D_32(1024x1024 sRGB)`（c01）、`Texture2D_83(1024x1024 sRGB)`（c03）。
+- `_NormalMap = Texture2D_33／_86(1024x1024)`，无 sRGB。
+- `_Texture3 = Texture2D_37(512x512)`，无 sRGB。
+- `_Is_NormalMapToBase = 1`（两卡）；`_DetailNormalMapScale` c01 **1.5**、c03 **1.0**。
+
+- **判**：协调者 (i) 的预测成立。
+  - G 的位元是中灰 128（线性的平坦值），而槽旗标成 sRGB ⇒ 取样器把 G 解成 0.216 ⇒ y＝−0.568；alpha 不经 sRGB ⇒ x 不动。
+  - 量到 −0.571／−0.563，x 平均 ≤ 0.005，正是那个型态。
+  - (ii) 主法线：关着，与帐上读数一致（这一趟两卡都是平的）。
+  - 逐卡大小 (v)：c01 的 r12 歪得多（−0.758 对 −0.471），而我方 c01 的 scale 是 1.5、c03 是 1.0 ⇒ **同序**。帐上 1.058／1.534 是 miss log 那一阶段的数，不是最终值（264-87 之前的那种「阶段不同」）。
+- **参考侧**（已有 dump，`KKTex1208` Card01＝c01，`cards.tsv` 对过）：
+  - `_NormalMapDetail` 是 RenderTexture 1024² `rt_sRGB=True`（ME 那一份）；同一 tag 的 `_NormalMap` RT dump G 平均 214.73（gamma 位元，lin 后约中灰）。
+  - ⇒ 参考那一侧是「sRGB 编码的位元 ＋ sRGB 槽」，取样后是线性中灰、平坦。
+  - 参考 `_NormalMapDetail` 自己的 dumpstats 这个 tag 没有（`KKUTSItemSlots1208` 是另一张卡、4096²、G 平均 184.39）⇒ 这一格写成「旗标读到 sRGB，位元未逐卡读」。
+- **未做**：
+  - R19-2（`v11`／`v12` 的来源），在这个结果下不再承重，没做。
+  - R19-3（分母扫描）没做。
+  - R19-4（落刀）等协调者排。
+  - 修法要照帐上的规矩：位元与旗标成对改，守门断言送到著色器的值（`r4.y` 在平坦处 ≈ 0），三个呼叫点各一道守门与反面臂。
+## 264-89（2026-12-09，F 树，f-yvonne）：R20——R20-0 答了（188 是除错截取图的位元，不是贴图的 alpha；贴图 A≈127）；R20-1 落刀：身体 ME `_NormalMapDetail` 改存 sRGB 编码位元 ＋ 明写 `[1,w,w,1,1]` 纪录，旗标不动；D1 −37.70／−21.46 → +0.44／+0.62，η² 0.003～0.009
+
+**R20-0**：264-88 写的「众数位元 alpha 188／G 128」是**除错截取图**的位元——截取写的是 `encode(x·0.5+0.5)`，`encode(0.5)`＝188、`encode(0.216)`＝128——不是贴图的通道。我写成「位元」是把截取图当成了贴图，层次错。
+- 贴图自己（`Saved/Tests/OursTex1208/<卡>/o_body_a_NormalMapDetail.png`；c01 566621 bytes，就是这一趟 log 里 `property=_NormalMapDetail bytes=566621` 那一份）：
+  - c01：R 255、G 众数 127（48 %）、B 127、**A 众数 127（45 %）**，平均 127.35。
+  - c03：G 130、**A 129**。
+- ⇒ alpha 是中灰，x ≈ 0 与它相容（协调者的第②支）。只有 G/B 被取样器 de-gamma。
+
+**R20-1 落刀**：
+- `clothes_texture::body_me_detail_normal_stored_png`：沿用 override 那一支的转换（列序与 sRGB 判断不变），之后把 RGB 再编码回 sRGB（与 `normal_map_stored_png_from` 的 `store_srgb` 同一个式子），alpha 不动。
+- `extract.rs` 在 emit 前对 KKUTS／KKUSS 身体写 `mark_native_runtime_normal_texture(_NormalMapDetail)`，即 `[1,w,w,1,1]`，头部家族那一种。
+- `SESSION_CACHE_REVISION` 61 → 62。
+- 一个更正：`OK_ME_NORMAL_SRGB` 的预设是 `All` ⇒ 原本卡片 ME 那张 sRGB 图被我们**解成线性**存下、再被 sRGB 槽解一次（双重解码）。不是「原本就是线性的位元」。修法相同。
+- 参考那一侧的位元「已编码」是由它的 `rt_sRGB=True` **构造**出来的，不是读数。
+
+**验证**：
+- 守门（Rust）`a_flat_body_me_detail_normal_reaches_the_shader_flat`：断言的是**送到著色器的值**——平坦 ME 图经存储后，按 sRGB 槽解码的 (x, y) 两者都在 0.02 内。
+  - 反面臂：把编码那一行拿掉，同一个测试 FAILED，`shader sees (0.0039, −0.5683)`，之后还原。
+  - 另一条测试钉住旧路径在 sRGB 槽里就是 −0.568。
+- `cargo check --no-default-features` 通过；全量 `cargo test --lib` 657 passed、0 failed。
+- `may-build` 回 go；`OpenKoikatsuEditor` 与 `OpenKoikatsu` Development 都 Succeeded。
+- 读卡器（D1 基底，`OK_TEXSET=1`，输出 `Saved/Tests/DetFix1209`）：
+  - `OKTEXSET-WRITE at=src\extract.rs:1070 _NormalMapDetail filter=1 wrap=0,0 srgb=1 mip_policy=1`。
+  - `ok.Mat show` 仍是 `Texture2D_32(1024x1024 sRGB)` ⇒ 旗标没变。
+- 送到著色器的值（`DetFixNm1209`，at :99）：c01 (−0.006, **−0.001**)、c03 (0.000, **0.002**)。原本是 −0.571／−0.563。
+  - 这一趟是在 DetFix1209 之后另起行程开同一张卡 ⇒ 快取版本升级后的暖读也是新输出。
+- **D1**（尺 A，264-81 同一套对位与遮罩）：
+
+| | 修前 | `r12:=r3` 臂 | 修后 | η²（n·v／n·l）修后 |
+|---|---|---|---|---|
+| c01 torso | −37.70 | +2.19 | **+0.44** | 0.003／0.007 |
+| c01 full | −33.23 | +3.74 | **+0.34** | 0.007／0.006 |
+| c03 torso | −21.46 | +2.41 | **+0.62** | 0.006／0.005 |
+| c03 full | −21.21 | +1.87 | **+0.66** | 0.009／0.006 |
+
+- 箱内 sd 从约 12～16 降到 6～8（臂只到 10～12）⇒ 逐像素也比臂更靠近参考。
+- 按协调者的登记读：修对之后 D1 应在 +2 附近。实测 +0.3～+0.7，比臂更近 0，没有远过 +2 ⇒ **是它，而且没有第二项的迹象**。
+  - 落点比预期的 +2 更低：法线贴图的法线比 r3 更像参考，而参考本来就用法线贴图。
+- **没做**：
+  - UE 那一侧 `:302`／`:306`／`:325` 三个呼叫点各一道守门与反面臂（这一刀只动 Rust 的位元与纪录，三个呼叫点的预设都没碰）。
+  - R20-2 分母扫描：哪些卡身体走这一槽。
+  - 参考那张 RT 的位元 dump。
+
+## 264-90（2026-12-09，F 树，f-yvonne）：R21——①闸的域：位元那一半原本**没有**闸，纪录那一半有 KKUTS／KKUSS 闸；差集只有 c06（ME，ForgeSkin，槽是 `T_bump`、位元不被取样）；顺手量到 catalog 来源（c09，cat 420）是同一个 y −0.553 倾斜、D1 −27.86 ⇒ 落刀：编码移进同一个闸、两个来源都走；c09 → +0.15，其余 11 张逐像素不变；③ debug profile 与 UE 链接证据
+
+**R21-① (a) 位元那一半的域（读码，264-89 落刀时）**：
+- `extract.rs` ME 分支无条件调用 `body_me_detail_normal_stored_png` ⇒ **凡有 ME `normalmapdetail` 的身体都编码**，不看着色器。
+- 纪录（`mark_native_runtime_normal_texture`，`:1068-1071`）与 `shader_textures` 插入（`:1076-1079`）**只在 KKUTS／KKUSS**。
+- ⇒ 两个半边的域不同。
+
+**R21-① (b) 差集上实际是什么**（`Saved/Tests/DetFix12`，12 张，`OK_TEXSET=1`，`ok.Mat show o_body_a _NormalMapDetail`；读卡器 log `Saved/Logs/CardReader/20261209-052234-65389e1f.log`）：
+
+| 卡 | 来源（log） | `OKTEXSET-WRITE :1070` | 槽读回 |
+|---|---|---|---|
+| c01-c05、c10-c12 | `from=MaterialEditor` | 有，`srgb=1` | `Texture2D(1024² sRGB)` |
+| **c06** | `from=MaterialEditor`（53,561,917 bytes） | **无**（ForgeSkin） | **`T_bump(1x1)`** |
+| c07、c08 | **没有** ME 也没有 catalog 那一行 | 无 | `T_bump(1x1)` |
+| **c09** | **catalog** `cat=420 id=3 asset=cf_body_03_n`（不是 ME） | **有**，`srgb=1` | `Texture2D_266(1024² sRGB)` |
+
+- ⇒ 差集（有编码位元、无纪录）= **{c06}**，分母 12。c07／c08 不在位元的域里（它们根本没有细节法线来源），协调者点名的三张里只有 c06 是差集。
+- c06 上编码的位元只到了 `part.normal_detail` → UE `KKRuntimeMaterial.cpp:325` 的 `_NormalDetail`（`Linear=true`），**ForgeSkin／KoikanoSkin 取样的是 `_NormalMapDetail`**（`ForgeSkinBindings.inl:54/77`、`KoikanoSkinBindings.inl:70/102`），读回是宣告预设 `T_bump` ⇒ 位元**不被取样**。
+- 画面：修前（`Parts1208arm`）对修后（`DetFix12`）身体像素 c06／c07／c08 平均差 +0.00、|d|>8 为 0 像素 ⇒ 差集上无可见行为。
+
+**顺手量到（④ 的第一个命中）**：c09 修前修后像素**完全不变**（平均 −0.00），而它的槽是 sRGB、有纪录 ⇒ 位元从 catalog 来，没被 264-89 动到。
+- 预测（拍前登记）：bundle 法线的生位元（G≈128）在 sRGB 槽里 ⇒ y ≈ −0.57。
+- 读数（`Saved/Tests/DetNmC09`，at `r4.xy=mad(r4.wy,`，同 264-88 的式子）：**c09 (0.001, −0.553)**；对照 c01 (−0.006, −0.001)。
+- D1（尺 A，同 264-81 对位，`KKShotCoord12` torso，12 张，修 264-89 之后）：c01 +0.53、c02 +1.40、c03 +0.72、c04 +1.71、c05 +1.65、c06 +0.06、c07 −6.80、c08 −2.26、**c09 −27.86**、c10 −0.95、c11 +4.85、c12 −1.89。
+  - ⇒ 12 张里经 264-89 的 8 张都到 ±5 内；c09 是**唯一**剩下的同族大缺口。c07 −6.80（9.5k 像素，几乎全被衣服盖住）、c11 +4.85 另列，未判。
+- 这一条**早于 264-89**（264-89 没改它的位元，像素 0 差），不是那一刀引入的；但 264-89 在 `:1070` 明写的 `srgb=1` 也盖到它。
+
+**落刀（R21-① 选「把闸对齐」）**：
+- `clothes_texture::body_detail_normal_for_srgb_slot(values)`：把「着色器该读到的值」的 RGB 编成 sRGB，alpha（x）不动。
+- `extract.rs`：ME 分支只存值（`convert_runtime_normal_map_me_override`），catalog 分支照旧（`convert_runtime_normal_map`）；**编码搬进写纪录的那个 KKUTS／KKUSS 闸里，两个来源都过** ⇒ 编码位元与 sRGB 纪录**同一个域**。非 KKUTS 身体（c06）的位元回到不编码（本来就不被取样）。
+- 这个闸是不是「取样者」：在**这个分支**里，送进 `_NormalMapDetail` 这个槽的唯一一处就是同一个条件下的 `shader_textures` 插入（`:1077`）⇒ 写进槽的就是被取样的那一份；ForgeSkin／KoikanoSkin 这个槽在我们这边从来没被送过位元（读回 `T_bump`）⇒ 它们不在域里是**我们没送**，不是闸漏了。ForgeSkin 要不要也送 ME 细节法线是另一件事（原作 c06 那一槽有没有东西没读），另列，未判。
+- `SESSION_CACHE_REVISION` 62 → 63。
+
+**验证**：
+- 守门（Rust，`body_me_detail_normal_tests`）：新增 `a_flat_catalogue_detail_normal_reaches_the_shader_flat`（断言送到著色器的 (x, y) 都 < 0.02）与反面钉子 `the_raw_catalogue_store_in_an_srgb_slot_is_the_measured_tilt`（y ≈ −0.57）。
+  - 反面臂：把编码那一行改成恒等，`body_me_detail_normal_tests` 两条「flat」都 FAILED，`shader sees (0.003921628, -0.5682789)`（ME 与 catalog 各一行），结束码 101；还原后 4 passed、结束码 0，grep 无 `NEGARM`。
+- release profile 全量 `cargo test --lib`：**659 passed、0 failed、572 ignored**（= 264-89 的 657 ＋ 2 条新的）。264-89 写的「657 passed」也是 **release profile**。
+- **debug profile** 全量（`cargo test --lib`，`Saved/Tests/cargo264_90_debug.log`）：**655 passed、4 failed、572 ignored**。
+  - 4 条失败都是 debug 才开的溢位检查，在测试夹具里，不是这一刀：
+    - `clothes_texture.rs:1745`（`v(..) as u16 * 257 + 3`，255·257+3 溢出 u16；`d5cb96b904`，2026-11-30）⇒ `normal_entry_tests` 三条；
+    - `unity/bc7.rs:286`（`1 << (mode + 1)`，mode=7 时 u8 左移 8；`51126e0b82`，2026-11-19）⇒ `bc7_matches_reference_decoder`。
+  - ⇒ 这四条在 debug profile 下**从来没有守过东西**，另列一条修。
+  - 每模组 passed=N（102 个模组）：tests 82、appearance 58、dbone 38、anim 37、session 33、unity 31、pose 24、mods 21、okanim 20、card 18 ……（全表在 log）。**N=0（未涵盖，只有 ignored）**：body_articulation_audit(3)、crowd_native_tests(20)、dump_outfit_audit(5)、eye_look(2)、gpu_rig(11)、head_body(1)、multi_character_tests(1)、oklib_convert(3)、paired_library(1)、pv(1)、skinned_item(5)、studio_child_animation(1)。
+- `cargo check --no-default-features` 通过。
+- UE（`may-build` 回 go）：
+  - `OpenKoikatsuEditor`：`run 16 action(s)`，含 `[13/16] Link [x64] UnrealEditor-KKUnityBundle.dll`、`[15/16] Link [x64] UnrealEditor-OpenKoikatsu.dll`，Result: Succeeded，48.84 s。
+  - `OpenKoikatsu`：`run 4 action(s)`，`[3/4] Link [x64] OpenKoikatsu.exe`，Succeeded，30.07 s。
+- 读卡器 12 张（`Saved/Tests/DetFix12b`，D1 基底，`OK_TEXSET=1`）：
+  - 第一趟在 c10 中途 **D3D12 PageFault**（`Saved/Logs/CardReader/20261209-060700-6281b11b.log` 尾段，DRED 无 breadcrumb），c10-c12 FAIL；c10-c12 另起一趟重跑 0 failed / 3。PageFault 是否与这一刀有关**未判**（同一张 c10 在 DetFix12 那一趟走同样的 ME 编码位元没出事）。
+  - 槽读回与 DetFix12 相同（c06／c07／c08 `T_bump`，其余 `1024² sRGB`）；`OKTEXSET-WRITE …_NormalMapDetail` 两趟共 10＋22 行。
+  - 对 DetFix12 的身体像素差：**只有 c09 变**（平均 +27.99、89.1 % 像素 |d|>8）；其余 11 张平均 ±0.00、|d|>8 为 0 像素（剪影不一致 0～90／约 40 万像素）。⇒ 拍前登记「只有 c09 变」成立。
+  - D1：**c09 −27.86 → +0.15**；其余与上表逐位相同到小数两位。
+- 三次 ini hash 皆 `CB93…EDB6`。
+
+**没做**：
+- ④ 全槽谓词扫描（「位元已解码而旗标 sRGB／纪录与位元相反」）——这一条只扫了身体 `_NormalMapDetail` 这一槽（分母 12 张：ME＋KKUTS 8、catalog＋KKUTS 1、ME＋ForgeSkin 1、无来源 2）。
+- debug profile 那 4 条溢位夹具的修法。
+- c07 −6.80、c11 +4.85 两个残差。
+- **更正（R22，协调者）**：那 4 条 debug 红**不修**——E 树 `1c5a6aeee` 已修（`clothes_texture.rs` 的 `saturating_add(3)`、`bc7.rs` 的 `1u16 << (mode + 1)`），F 树缺那一笔，是**整合缺口**，等整合。
+
+## 264-91（2026-12-09，F 树，f-yvonne）：R22-② 全槽谓词扫描（键＝组合，不是来源路径）——12 张 × 856 个槽 × 86 个法线槽；P1「位元是值而槽是 sRGB」11 个（全是舌头 `o_tang` `_NormalMap`，ForgeItem 取样，y −0.568）、P2「位元已编码而槽是线性」9 个（全是身体 `_NormalDetail` 专用栏位，无取样者）；两把尺 20/20 对上；③ c07／c11 纯读；④ c06 那一列登记
+
+**仪器（`OK_TEXSEEN=1`，只在开关下跑）**：
+- 来源标签：每个法线转换器把输出的 fnv 登记成含义——`values:*`＝位元就是著色器要读的数（线性槽读回）、`encoded:*`＝编码过的值（sRGB 槽解回）；后缀写来源路径：`rows(raw-source)`／`rows(srgb-source)`（`convert_runtime_normal_map_rows`，bundle／catalog）、`me-override`、`stored(bundle)`／`stored(me)`／`stored-raw(*)`（`normal_map_stored_png_from`）、`body-detail`（264-90 的编码）。没登记的印 `untagged`，不猜。
+- 每个 (部件, 槽) 一行 `OKSEEN`：UE 会拿到的位元、会用的 sRGB 旗标、旗标来源（`record`／`default:shader_textures`／`default:field`）。旗标照 `KKRuntimeMaterial.cpp` CaptureRuntimeMaterials 镜像：同一 property 第一个 `Add` 赢（`shader_textures` 全部 `Linear=false` 在前，专用栏位各自的 `Linear` 在后），有纪录就盖过呼叫点（`S.SRGB=Raw.srgb!=0`）。
+- 法线槽另一把尺（位元本身）：平坦区（alpha 120..136）G 中位数按那个旗标解码 ⇒ `seen_y`；平坦区不到 0.5 % 就写 TOO-THIN、改报全图，不给平坦区的数。
+- 身体材质的最终 float／color 逐行 `OKSEEN-VAL`（③ 的纯读用）。
+- 跑法：CLI（`lib.rs:1018` 是 CLI 与读卡器共用的那一点，不必开 Unreal），`Saved/Tests/TexSeen1209/cNN.log`，12 张全部 exit 0。
+
+**分母**：856 个槽（法线 86、其他 770）。法线槽的来源标签：`encoded:stored(bundle)` 26、`encoded:body-detail` 18、`values:me-override` 16、`values:rows(raw-source)` 14、`values:stored-raw(me)` 13、`untagged` 9 ⇒ **涵盖 5 条已登记的来源路径**（bundle 的 stored、bundle／catalog 的 rows、ME override、ME 的 stored-raw、身体细节编码）＋1 类未登记（脸 `cf_O_face` `_NormalMap`，9 张）。catalog 与 bundle 共用 `rows(raw-source)` 这个标签，标签分不开它们（c09 的 catalog 细节在 264-90 后走 `body-detail`）。
+
+| 判定 | 个数 | 是谁 | 位元那把尺 |
+|---|---|---|---|
+| consistent | 57 | — | 全部 \|y\|<0.1 |
+| **P1 值在 sRGB 槽** | **11** | `head/o_tang/_NormalMap`，c01-c11（c12 没有） | c01-c03、c05-c11 y **−0.568**；c04 平坦区 TOO-THIN、全图 +0.303 |
+| **P2 编码在线性槽** | **9** | `body/o_body_a/_NormalDetail` 专用栏位，c01-c05、c09-c12 | y +0.467／+0.482 |
+| untagged | 9 | `head/cf_O_face/_NormalMap`，有纪录 srgb=1 | y −0.018／−0.006（平） |
+
+- **两把尺对上**：\|seen_y\|>0.25 的槽正好是标签判 P1／P2 的那 20 个，一个不多一个不少。
+- **P1（舌头）**：`head_body.rs:346` 的 item-draw 分支（`head_uses_item_draw`）只做 `convert_runtime_normal_map`（值，生 bundle 位元）、**不写纪录**；位元同时在 `shader_textures` 与专用栏位、无纪录 ⇒ UE 第一个 `Add`（`shader_textures`，sRGB）赢，专用栏位那一份的 `Linear=true` 根本没轮到。`shader_kind=8` ⇒ `ForgeItem`，`ForgeItemBindings.inl:35/76/88` **取样 `_NormalMap`**（宣告预设 `bump`）⇒ **活的**。原作舌头的 bundle 法线是线性 ⇒ 原作读平；我们读 y −0.568。c12（男）的舌头走另一支（专用栏位＋纪录 srgb=1＋`encoded:stored(bundle)`），平。
+  - 可见度：舌头在口内，12 张 D1 拍摄都闭口 ⇒ **这一组对照看不到它**，影响面未量（不是 0）。
+  - 修法候选（未落刀，等排序）：同 264-90 的形——item-draw 分支在写位元的地方明写纪录（线性 `[1,w,w,0,1]`，或编码＋`[1,w,w,1,1]`），反面测试是拿掉纪录 ⇒ 守门量到 −0.568。
+- **P2（身体 `_NormalDetail`）**：264-90 的编码也到了 `part.normal_detail`，UE `:325` 以 `Linear=true` 加成 `_NormalDetail` ⇒ 编码位元在线性槽。**影响面 0，理由是「按构造没有取样者」**：
+  - 全部 binding 表（`Plugins/**/*Bindings.inl`）**没有一个**取样 `_NormalDetail`（grep 0 笔，范围 `Plugins` 全部 `.inl/.cpp/.h/.usf/.ush` 与 `Source`）；
+  - 旧 `KKPreviewActor` 那条（`:6768-6775` 读 `normal_detail` 成线性、`:6901` 绑成 `_NormalMapDetail`）只在 `ShaderKind==5||7`、`WITH_EDITOR`、无共用 parent 时；KKUTS 身体是 **`shader_kind=0`**（`OKSEEN … shader_kind=0`）⇒ 到不了。
+  - ⇒ 哪天有人把 `_NormalDetail` 接给一个取样者（或让 KKUTS 身体走 kind 5／7 那条旧路），P2 会醒。
+
+**「纪录与位元矛盾」那一类**（`OKTEXSET-FIELDS both_without_record`，同一 property 两处都有、无纪录 ⇒ `shader_textures` 的 sRGB 赢）：100 个。
+- `_MainTex` 两边预设都是 sRGB ⇒ 无冲突。
+- `_NormalMap` 11 个＝上面的舌头 P1（同一个机制）。
+- **遮罩冲突**（`shader_textures` sRGB 赢、专用栏位本来要线性）：`_DetailMask` 舌头 c03／c04／c09；`_AlphaMask` c07 `o_bra_a`、c07 `o_inner_a`、c08 `o_bra_a`、c08 `o_inner_a`、c12 `o_inner_a`；`_LineMask` c07 `o_socks_high01`。遮罩的位元**判不了**（值域本来就是任意数），原作这些槽的旗标没读 ⇒ **未判**，列作 D4（衣服 −1.6／−1.8）与 c07 的候选。
+- `bytes_without_record` 100、`record_without_bytes` 346（多是 `_MainTex`、`_ColorMask/_DetailMask/_HairGloss` 的纪录先写、位元没来；`_OKSourceNormalMap` 36 是 Rust 内部的来源纪录，不跨 ABI，按设计）——只计数，没逐个判。
+- 其他 770 个非法线槽：旗标来源 record 539、default:field 142、default:shader_textures 89；**位元判不了含义**（颜色／遮罩），这一轮的扫描对它们**没有覆盖**。
+
+**正控**：这一刀没有一个能把 264-90 拿回去的开关；它的活性证明是**同一趟扫出 P1、P2 各一族、而位元那把尺在同一批槽上独立给出 −0.568／+0.47**（两把尺互不依赖：一把看生产者、一把看位元）。
+
+**③ 纯读（不配机制）**：
+- **c11（+4.85）**：槽集合与来源标签和 c01／c02／c04／c05 **逐项相同**（KKUTS，同样 8 个 ME 持有）。身体材质最终值（208 个）跟 c01／c02／c04／c05／c10 **全部都不同**的只有 `_nipsize` 0.92、`_overcolor1` (0.70,0.568,0.511,1)、`_overcolor2` (0.45,0.45,0.45,1)——乳头与 overlay，局部。其余差别在材质之外：`shapeBody0` 0.6、`detailPower` 2.000（c10 也是 2.000，D1 −0.95）、肤色合成的 `_MainTex`（394261 bytes）。⇒ **在槽、来源、材质值三层上没有 c11 独有的全身项**；下一层是 `_MainTex` 的肤色合成，未读。
+- **c07（−6.80，9535 像素）**：与 c08（−2.26）槽集合、来源标签、身体材质 124 个值**逐项相同**（都是 `Shader Forge/main_skin`、bundle `_NormalMap`、无细节法线）。不同处：`detailId` 7427 vs 0（两张都 unavailable）、`shapeBody0` −1.0 vs −1.5、肤色 `_MainTex` 112695 vs 426729 bytes、c07 衣服多（35 个部件对 27），身体可见像素只有 9.5k；c07 另有上面那三个遮罩冲突（bra／inner `_AlphaMask`、socks `_LineMask`）。⇒ c07 与 c08 **在身体材质上没有差别**，差别在肤色贴图、体型、遮盖。**两列都没配机制**。
+
+**④ c06 那一列（登记）**：c06 的 ME 细节法线（53,561,917 bytes）在 264-90 之后是**值**、只到 `_NormalDetail`（无取样者），而 ForgeSkin 取样的 `_NormalMapDetail` 读回 `T_bump`（AGENTS A315 的量到实例）。
+- 它的影响面 0 属于「**被另一个缺陷遮住**」：原作 c06 那一槽有没有东西**没读**，若有，那是一条「我们没送」的缺陷。
+- **顺序**：哪天把 ForgeSkin 的 `_NormalMapDetail` 接上（送 `shader_textures`），这份位元是值、而 `shader_textures` 无纪录时预设 sRGB ⇒ **会长出和 264-89／264-90 同一个 −0.57 倾斜**。接线那一刀必须同时决定编码＋纪录（264-90 的闸今天只对 KKUTS／KKUSS），守门照 `a_flat_*_reaches_the_shader_flat` 的形。
+
+**验证**：release `cargo test --lib` 659 passed、0 failed；`cargo check --no-default-features` 通过；`may-build` go；UE Editor `run 16 action(s)` 含 `Link UnrealEditor-KKUnityBundle.dll`、Game `run 4 action(s)` 含 `Link OpenKoikatsu.exe`，皆 Succeeded。仪器只在 `OK_TEXSEEN` 下登记／印，关着不改任何输出。
+
+**没做**：舌头 P1 的修法；遮罩冲突的原作旗标；770 个非法线槽的含义；c11 的 `_MainTex` 肤色合成；参考 RT dump。
+
+## 264-92（2026-12-09，F 树，f-yvonne）：R23——12 张逐卡内部／过渡带两栏；c07 −6.80 整个住在过渡带，内部 +4.73 与 c11 +4.70 同一列；身体 `_MainTex` 两侧 12/12 相同（候选死）；描边臂：拿掉我方描边 ⇒ ForgeSkin 三张过渡带由负翻正（c07 −45.85 → +4.47），KKUTS 九张几乎不动；遮罩衝突按位元多数无作用；两次 PageFault
+
+**R23-① 措辞收回**：264-91 的扫描是「**走过 856 个、判得出含义 86 个**」⇒ 覆盖是 **86/856**；770 个非法线槽上那个组合**没有被扫过**，遮罩那几笔「矛盾」也判不出方向。
+
+**R23-② 12 张逐卡两栏**（尺 A：D1＝我方 `DetFix12b` torso − 参考 `KKShotCoord12` torso，身体遮罩＝`Parts1208arm` 与它的 `.body.png`；过渡带＝离我方非身体像素 3 px（方框）内的身体像素；误差棒＝对位 ±1 px 八个位移的最大变化）：
+
+| 卡 | 家族 | 全部 n／D1 | 内部 n／D1 | 过渡带 n／D1 |
+|---|---|---|---|---|
+| c01 | KKUTS | 329427／+0.53±0.13 | 295811／+0.28±0.27 | 33616／+2.76±3.70 |
+| c02 | KKUTS | 322679／+1.40±0.16 | 297100／+1.09±0.29 | 25579／+5.04±5.34 |
+| c03 | KKUTS | 365469／+0.72±0.14 | 341078／+0.37±0.23 | 24391／+5.51±5.32 |
+| c04 | KKUTS | 364787／+1.71±0.36 | 338812／+1.67±0.25 | 25975／+2.35±2.38 |
+| c05 | KKUTS | 362844／+1.65±0.27 | 335464／+1.58±0.27 | 27380／+2.54±5.36 |
+| c06 | ForgeSkin | 297841／+0.06±0.23 | 281376／+1.11±0.24 | 16465／**−17.96**±7.38 |
+| c07 | ForgeSkin | **9535**／−6.80±1.21 | 7374／**+4.73**±0.69 | 2161／**−46.14**±2.64 |
+| c08 | ForgeSkin | 107989／−2.26±0.42 | 98398／+0.70±0.13 | 9591／**−32.63**±4.46 |
+| c09 | KKUTS | 409437／+0.15±0.25 | 391128／−0.25±0.21 | 18309／+8.74±10.23 |
+| c10 | KKUTS | 353260／−0.95±0.29 | 321624／−1.35±0.19 | 31636／+3.04±5.18 |
+| c11 | KKUTS | 480242／+4.85±0.11 | 448552／**+4.70**±0.19 | 31690／+7.06±4.23 |
+| c12 | KKUTS | 114919／−1.89±0.72 | 102420／−4.33±0.13 | 12499／+18.05±5.84 |
+
+- c07 的 −6.80：过渡带占总和 154 %，**内部是 +4.73**，与 c11 内部 +4.70 在误差棒内相同 ⇒ 不是两个符号相反的离群值，是**同一列「内部 +4.7」**，而 c07 的负号整个来自过渡带。
+- 整片 D1 是两个族群的混合、权重是衣物边界几何、逐卡不同 ⇒ **D1 的主栏改成内部那一栏**。内部那一栏的散布是 −4.33（c12）～+4.73（c07），未归因。
+- 过渡带的误差棒大（±2～±10），而 ForgeSkin 三张的量级（−18／−46／−33）远超它。
+
+**R23-④ 身体 `_MainTex` 两侧**（候选死）：
+- 参考：KK 本体一趟 12 张（`Saved/Tests/KKBodyTex1209`，`--tex-info --dump-props _MainTex`）；备份 config backup 3315／now 3315／differ 0、plugins 510／510／0；ini hash 不变。
+- **正控**：c01、c03 与 KKTex1208（那一趟的 `Card01`＝c01、`Card02`＝c03）**逐位元相同**（SHA-256 相同）。
+- 我方：新开关 `OK_TEXSEEN_DIR` 把每槽交给 UE 的位元落档（`Saved/Tests/OursTex1209/cNN/p00_o_body_a_MainTex.png`）。
+- 比法：两侧都是 sRGB 槽（我方纪录 srgb=1、参考 RT `rt_sRGB=True`）⇒ 取样值＝sRGB 解码；各降到 256² 线性面积平均，比整张线性均值与逐格平均 |Δ|。
+- 结果：12/12 逐格平均 |Δ| ≤ 0.0016（c02 的 B 0.0064 例外），均值差 ≤ 0.0062；**c11 0.0000、c07 0.0000**。⇒ 身体肤色贴图**不跟着内部 D1 走**，候选按它自己的判准死。（帐上那笔 G/B +0.04～0.09 是**脸**的 `_MainTex`，264-25/29、264-30 已修，不是身体。）
+- 另列：c12 参考 4096²、我方 2048²（尺寸，未判影响）。
+
+**R23-③ 描边（纯读 ＋ 一个臂）**：
+- 参考：`FaceDMRefU1208/CardNN.texinfo.tsv` 身体材质 keywords **12/12 都有 `_OUTLINE_ON`**。参考 shader：c01-c05、c09-c12 `KKUTS`，**c06 `KKUTSitem`**，c07／c08 `Shader Forge/main_skin`。**`main_skin` 本身有没有描边 pass 没读**（这里没有原版 main_skin 的 shader dump；keyword 在材质上不证明 pass 存在）。
+- 我方（读码）：`KKRuntimeMaterial.cpp:241` 非 2/3/9 的 kind 一律 `Outline=true` ⇒ ForgeSkin（kind 7）无条件；KKUTS 走 `:248`（`_OutlineAdjust<=0` 或 `line_width<=0` 才关）。
+- 我方（读回，`OK_OUTLINE_DUMP=1`，`Saved/Tests/OlBase1209`）：身体描边实例 ForgeSkin `M_ForgeSkin_Outline` `__OK_OutlineWidth=0.302564`（＝`_linewidthG`）；KKUTS `M_KKUTS_Outline` **0.151282**（一半）；`_LineColorG=0.5,0.5,0.5,0` 两者相同。
+- **臂**（`OK_OUTLINE=0`，`Saved/Tests/OlOff1209`；拍前登记：描边是那个家族分裂的来源 ⇒ ForgeSkin 过渡带由负往 0 走）：
+
+| 卡 | 过渡带 base → off | 内部 base → off |
+|---|---|---|
+| c06 | −17.96 → **+27.82** | +1.11 → +1.19 |
+| c07 | −45.85 → **+4.47** | +4.73 → +4.91 |
+| c08 | −32.64 → **+5.48** | +0.70 → +1.30 |
+| KKUTS 9 张 | 变动 +0.11～+0.25（c12 +3.05） | 0.00 |
+
+  - ⇒ ForgeSkin 三张过渡带的负号**由我方描边产生**：拿掉之后 c07 过渡带 +4.47 ≈ 它的内部 +4.91，c07 整片 +4.81 ≈ c11 +4.70。
+  - KKUTS 身体的描边在这一带几乎没有贡献（宽度是 ForgeSkin 的一半）。
+  - c06 拿掉后冲到 +27.82 ⇒ 参考那一侧（KKUTSitem）在那一带是有暗化的；c06 两侧 shader 不同（我方 ForgeSkin、参考 KKUTSitem）**另立一列**。
+  - 这个臂说的是「我方 ForgeSkin 描边让过渡带暗了 30～50 阶」，**没有**说参考 main_skin 有没有描边、宽多少——那要读 `main_skin` 的 pass 与参考的描边宽度（未读）。
+- 登记的预测里 KKUTS 那一半「再往正走」写得不够具体，实际几乎不动，照实记。
+
+**R23-⑥ 遮罩衝突**（纯读，`OursTex1209` 的位元）：
+- c07 独有的 socks `_LineMask`：**100 % 位元是 0 或 255** ⇒ sRGB 与线性解码逐位相同、|lin−raw| = 0 ⇒ **这个衝突按位元构造无作用**。
+- bra／inner `_AlphaMask`（c07、c08、c12）：99.1～99.8 % 是 0／255，平均 |lin−raw| ≤ 0.0011 ⇒ 可忽略。
+- 舌头 `_DetailMask`：不是二值（平均 |lin−raw| 0.04～0.09），舌头在口内。
+- 取样与否、参考旗标：没读（这几个的位元已经让方向不重要，只有舌头那个还开着）。
+
+**PageFault**：读卡器在一批中途 D3D12 PageFault 两次（264-90 的 c10、这一趟 `OK_OUTLINE=0` 的 c11，`DXGI_ERROR_DEVICE_HUNG`／`Error_DMA_PageFault`），都在同一个行程第 10～11 次开卡附近；重跑那几张都过。分母 2，只列。
+
+**仪器**：`OK_TEXSEEN_DIR=<dir>` 把每个 (部件, 槽) 交给 UE 的位元落档（只在 `OK_TEXSEEN` 下）。release `clothes_texture` 测试 9 passed、`cargo check --no-default-features` 通过；UE 两个目标重建（见提交）。
+
+**没做**：参考 `main_skin` 有没有描边 pass／宽度；c06 两侧 shader 不同那一列；内部那一栏的散布（−4.33～+4.73）未归因；舌头 P1。
+
+## 264-93（2026-12-09，F 树，f-yvonne）：描边——ForgeSkin 过渡带的负号就是我方身体描边（只关身体那条臂，正控在手）；参考侧宽度统一读回；第一条只关身体臂作废（开关没接到那条路径）——协调者 R24-①②／R25
+
+**R24-① 纯读**：KKUTS 身体的描边实例 9/9 张卡都建了、也画了（`OK_OUTLINE_DUMP=1`）。`__OK_OutlineWidth`：c01～c05、c11 是 0.151282，c09／c10 是 0.201709，c12 是 0.302564；ForgeSkin 身体是 0.302564。比值 1 : 4/3 : 2，所以它是一个乘积。
+**全关臂 `OK_OUTLINE=0`（OlOff1209）对 OlBase1209 的像素差**：KKUTS 卡变化 3.5k～5.2k px，几乎全在身体遮罩外（遮罩内 123～196）；ForgeSkin 遮罩内 c06 11515、c07 1181（遮罩共 9709）、c08 5772。c12 是 KKUTS、宽度同为 0.302564，遮罩内只有 626 ⇒ 决定落点的是家族，不是宽度。这一臂连衣服描边一起关，所以当时只是暂定。
+
+**第一条只关身体臂（OlBodyOff1209，`ok.Mat set o_body_a __OK_OutlineWidth 0`）作废**：读回在 c06／c07／c08 的 `SkinOutline_0` 上确实是 0，D1 的过渡带却没有动（c07 −45.85 → −46.14）。正控（OlBodyPC1209，宽度改成 1.5，约 5 倍）也只改了 16～73 px ⇒ 开关没接到那条路径。原因：外壳默认由安装的原作描边顶点程序挤出（`__OK_OutlineApprox=0`，`Tools/GpuPoseAudit/Source/GpuPoseAudit/PrepareRuntimeSharedMaterial.cpp:325-370`），那支程序不读 `__OK_OutlineWidth`，只有近似路径（`OutlineApprox>.5`）才读。**`__OK_OutlineWidth` 在默认组态下只是记账值，不是宽度。**
+**原生描边顶点程序读的是**（`SharedShaders/OutlinePrograms.inl:1093-1100`、`KKUTSOutlinePrograms.inl:252-265`）：
+- main_skin 只读 `_linewidthG`，挤出量 `(dist×0.1+0.3)×_linewidthG×0.005×(1−_DetailMask.b)`（:1129-1135）；
+- KKUTS／KKUTSitem／KKUTSHair 读 `_linewidthG`、`_OutlineAdjust`、`_Farthest_Distance`、`_Nearest_Distance`、`_Offset_Z`。
+**而 ForgeSkin 的表面程序也读 `_linewidthG`**（`ForgeSkinProgram.inl` 的 `cb0[30].x`，绑定偏移 480，`(1−w)·0.8+0.2` 之后取 `log2`）⇒ 按 `o_body_a` 过滤去改它，会连表面一起改；只能按组件名 `SkinOutline_0` 过滤。
+
+**重做（OlBodyLw1209，c06／c07／c08；变体 `l0`＝`ok.Mat set SkinOutline_0 _linewidthG 0`，`l5`＝改成 5）**：
+- 读回：每个 `SkinOutline_0` 实例的 `_linewidthG` 都是 0.302564。
+- 正控 `l5`：改了 41k～92k px（c07 41157、c08 71253、c06 91807）⇒ 开关接到了外壳。
+- `l0` 遮罩内改变的像素：c06 11383／c07 1195／c08 5230，全关臂是 11515／1181／5772 ⇒ 遮罩内的效应几乎全是身体描边。
+
+| 卡 | 过渡带 D1：基线 | 只关身体描边 | 全关（OlOff1209） | 内部 D1：基线 → 只关身体 |
+|---|---|---|---|---|
+| c06 | −17.96 | **+26.41**（±11.57） | +27.82 | +1.11 → +1.19 |
+| c07 | −45.85 | **+0.92**（±1.03） | +4.47 | +4.73 → +4.90 |
+| c08 | −32.64 | **+1.95**（±4.37） | +5.48 | +0.70 → +1.30 |
+
+⇒ **ForgeSkin 过渡带的负号是我方身体描边造成的，衣服描边那一支死了**（c07 的 bra／inner 也排除）。c06 关掉之后冲到 +26，和 KKUTS 那几张同号。
+
+**R24-② KK 本体一趟（KKOutline1209，CharaStudio，c01／c06／c07／c08，`--tex-info --uniforms --mat-floats`，加上新的 `passes` 行）**，按身体材质读：
+
+| 卡 | 参考身体 shader（passes 行） | pass | `_linewidthG`（global） | `_OutlineAdjust`（材质） | `_Outline_Width` | `_LineColorG`（global） |
+|---|---|---|---|---|---|---|
+| c01 | KKUTS | 4：OUTLINE FORWARD FORWARD_DELTA SHADOWCASTER | 0.3025641 | **1.5** | 0（材质） | 0.5,0.5,0.5 |
+| c06 | **KKUTSitem** | 4：同上 | 0.3025641 | **3** | 0（材质） | 0.5,0.5,0.5 |
+| c07 | Shader Forge/main_skin | 3：OUTLINE FORWARD SHADOWCASTER | 0.3025641 | —（global 0） | — | 0.5,0.5,0.5 |
+| c08 | Shader Forge/main_skin | 3：同上 | 0.3025641 | — | — | 0.5,0.5,0.5 |
+
+- **c07／c08 两侧的 `_linewidthG` 相同**（参考 0.3025641，我方 0.302564），而且两侧跑的是同一支程序（我方的是从参考的 DXBC 翻译的）⇒ **ForgeSkin 那一圈太强，原因不是宽度这个 uniform**。
+- 挤出量里还有一个距离项 `(dist×0.1+0.3)`，两侧的标称距离都是 3（参考 `view_matrix` 的 z 平移 −3；我方 `kk_reader_shots.lua:489` 设 distance=300 cm）。**UE 正交相机交给材质的 `CameraPosition` 是不是就是那个 300 cm 没读**（UE 正交相机可能自动推远视点）⇒ 那是下一条候选，要先读回。
+- c01 的 `_OutlineAdjust`=1.5 与我方 0.151282＝0.302564×1.5/3 对上 ⇒ **`/3` 从推升为读数**（KKUTS 的乘法因子；它只进了 `__OK_OutlineWidth` 这个记账值，原生程序直接读 `_OutlineAdjust`）。
+- **c06 的参考身体是 KKUTSitem，我方是 ForgeSkin**（A 线那一列），由 `passes` 行读出。
+- `m_State`（纯读，不占 KK 时间窗）：KK 原版 `abdata/chara/mm_base.unity3d` 里 `Shader Forge/main_skin` 的 OUTLINE pass 是 Cull Front（1）、ZWrite On、ZTest LEqual、Offset 0,0，和 264-74 读到的 KKUTS OUTLINE pass 相同 ⇒ 参考侧两个家族的 Cull／Offset 没有差别。附带一条只列不推：main_skin 的 FORWARD pass 是 `Blend One OneMinusSrcAlpha`（KKUTS 是 `One Zero`）。
+- KK config：备份 3315 个档／现在 3315 个档／内容不同 0；plugins 510 个档／内容不同 0。`DefaultGame.ini` 每一趟的 hash 都是 CB93…EDB6。
+
+**残余**：
+① 我方材质看到的 `CameraPosition` 和参考 `_WorldSpaceCameraPos` 的距离对照（第一候选：宽度 uniform 相同而那一圈更强）；
+② KKUTS 卡上，我方原生外壳的 `_OutlineAdjust`、`_Farthest_Distance`、`_Nearest_Distance`、`_Offset_Z` 和参考对照（参考侧后三个没读）；
+③ 遮罩外那一圈（3.5k～5.2k px）在参考侧在不在、有多宽，自成一列；
+④ c11、c12 在 OlBodyOff1209 那一趟失败（只列）。
+
+## 264-94（2026-12-09，F 树，f-yvonne）：我方 KKUTS 身体根本没有描边外壳——`shader_kind=0` 不过 `bSkinOutline` 那道闸；更正 264-93／R24-① 的「建了、也画了」——协调者 R26 ②③
+
+**更正**：264-93 与 R24-① 写的「KKUTS 身体的描边实例 9/9 张卡都建了、也画了」**后半句是错的**。`OK_OUTLINE_DUMP` 印的是材质实例建立的那一刻（`KKRuntimeSharedMaterial.cpp:483`），不是有组件在画它。
+**读法**：OlUniforms1209 这一趟（c01／c07／c09／c12，`OK_OUTLINE_DUMP=1`）跑了 `ok.Mat list`，并对 `Outline` 过滤 show 了 `_linewidthG`、`_OutlineAdjust`、`_Farthest_Distance`、`_Nearest_Distance`、`_Offset_Z`、`__OK_OutlineApprox`。
+- **c07（ForgeSkin，正控）**：身体外壳 `SkinOutline_0` 挂着 `MID_M_ForgeSkin_Outline_0/1` ⇒ 这份清单抓得到身体外壳。
+- **c01／c09／c12（KKUTS）**：所有组件上**没有任何非 Flat 的 `MID_M_KKUTS_Outline_*`**（描边 MID 共 28／21／29 个，全是头发、道具、脸）。同一趟 log 里 `OK outline instance o_body_a … M_KKUTS_Outline` 出现了 13 次 ⇒ **实例建了，没有组件挂它**。
+- KKUTS 卡上唯一的 KKUTS 外壳是 `SkinOutline_1`（`M_KKUTS_Outline_Flat`），也就是部件 1＝`cf_O_face`。
+
+**成因（读码）**：
+- 外壳的闸是 `bSkinOutline = ShaderKind == 5 || ShaderKind == 7`（`KKPreviewActor.cpp:7102`、`:7171`；身体有 morph，所以走 Mouth 那条路）。
+- `shader_kind` 在 `Tools/ok-extract/src/session.rs:1237-1268` 按 shader 名决定，身体只有两种情况能拿到 5 或 7：shader 名是 `main_skin`，或者 shader 名为空而角色是 body。卡片明写 KKUTS 的身体两样都不是 ⇒ 落到 0。
+- 脸走 `cf_O_face`＋材质名 `cf_m_face_00` 那一支 ⇒ 5 ⇒ 有外壳。
+- OKSEEN 读数（TexSeen1209）：c01 身体 `shader_kind=0`、脸 5；c07 身体 7。
+
+**于是 R25／R26 那条二分换了样子**：
+- 「我方 KKUTS 卡的 `_linewidthG`」问的是身体外壳，**而那个外壳不存在**，所以两支都不适用。
+- c12 那个「天然对照」（同宽度 0.302564、遮罩内只有 626 px）比的是一个不画的实例的记账值 ⇒ **作废**。
+- 「KKUTS 描边落在遮罩外」也要改写：遮罩外那 3.5k～5.2k px 是**脸、头发、衣服的描边**，身体在我方根本没有一圈。
+- 参考侧 c01 的 KKUTS 有 OUTLINE pass（264-93），`_OutlineAdjust`=1.5 ⇒ **参考有一圈身体描边，我方没有** ⇒ KKUTS 过渡带的正号（+2.35～+18.05，我方偏亮）在机制上对得上。**这一句是登记，没有量**：要量参考 KKUTS 身体那一圈在不在遮罩内，或者给我方加上外壳之后过渡带往哪个方向走。
+- 我方其余的 KKUTS 外壳（脸）：`_linewidthG` 0.302564；`_OutlineAdjust` c01／c09 是 2.0、c12 是 3.0；`_Farthest_Distance` 100、`_Nearest_Distance` 0.5、`_Offset_Z` 0、`__OK_OutlineApprox` 0。**这些是脸的值，参考侧的脸没读，不能拿来比。**
+
+**R26 ③ forward blend（纯读）**：`KKRuntimeSharedMaterial.cpp:691`（`OKRuntimeSharedMaterialTranslucent`）与 `:727`（`OKRuntimeSharedMaterialBlendMode`）里，ForgeSkin 与 KKUTS 都落到 `BLEND_Masked`（不透明写入加二值 alpha 裁切）。参考侧 main_skin FORWARD 是 `One OneMinusSrcAlpha`、KKUTS 是 `One Zero`。KKUTS 两侧在通过裁切的像素上等价；main_skin 只在参考输出 alpha<1 的像素上不同，而参考有没有输出 alpha<1 **没读**，只列。
+
+**没做**：给 KKUTS 身体补外壳（`session.rs` 的 `shader_kind` 闸或外壳那道闸）——等协调者裁决；那一刀改 `Tools/ok-extract`，两个 UE 目标都要建。
+
+## 264-95（2026-12-09，F 树，f-yvonne）：给 KKUTS 身体加外壳（实验臂）⇒ 过渡带从 +2.35～+8.74 拉到约 0；修掉 `SetupStudioView` 的 PPV／灯／背板洩漏，c11／c12 不再在第 11、12 位崩；ForgeSkin 的环宽度与参考相同、而暗度是参考的 2～10 倍 ⇒ 第一候选移到描边的颜色——协调者 R27～R31
+
+**`dist` 候选按构造死（R27-①）**：UE 的正交视图会移动 `ViewOrigin`。`r.Ortho.AllowNearPlaneCorrection` 默认 true，`SceneView.cpp:594/609` 做 `ViewOrigin += CameraToViewTarget + ViewForward×NearPlane`，材质的 `CameraPosition` 取自 `GetViewOrigin()`（`:2767`）。实际偏移多少读码读不出来，所以做成一条臂（OlOrtho1209，变体 `r.Ortho.AllowNearPlaneCorrection 0` ⇒ 距离强制为 3）：
+- c06 同趟：−17.96 → −16.07；
+- c07／c08 关掉修正对照 OlBase1209：−45.85 → −45.01、−32.64 → −31.14（跨趟噪声底 0.29）。
+⇒ 环几乎不变，三个登记的区间都没中。
+**仪器缺陷**：变体的 cvar 漏到了下一张卡（c07／c08 的 exec1 在变体之前就读到 `"false" LastSetBy: Console`），所以那一趟只有 c06 是有效的配对。此后每张卡开头重设并读回（`ok.Debug.HideParts none` → 读回）。
+
+**`_Offset_Z`／深度状态（R29-(1)，纯读）**：
+- main_skin 的描边顶点程序根本不读 `_Offset_Z`（`OutlinePrograms.inl:1093-1100`）。
+- 我方描边材质（`PrepareRuntimeSharedMaterial.cpp:205`、`:272`）：`BLEND_Masked`、TwoSided，像素程序 `clip(-FaceSign)` 只留背面，等于 Cull Front；深度写入、ZTest LEqual、无深度偏移；cooked 路径不反转绕序（`KKSkeletalBuilder.cpp:779`）。
+- ⇒ 和参考的 OUTLINE pass 一致。**限定**：这是读的建图代码，不是从资产读回。
+**遮罩含环（R29-(0)）**：`ok.Debug.HideParts` 按 `OKPart=` 标签或元件名匹配（`KKPreviewDebug.cpp:67-72`），外壳挂的是身体的部件名 ⇒ `HideParts o_body_a` 会连 `SkinOutline_0` 一起藏，Parts1208arm 的身体遮罩因此含环。
+**forward blend（R26 ③，纯读）**：ForgeSkin 与 KKUTS 在我方都落到 `BLEND_Masked`（`KKRuntimeSharedMaterial.cpp:691/727`）。
+
+**KKUTS 身体外壳臂**：`OK_KKUTS_BODY_OUTLINE=1`，`KKPreviewActor.cpp` 在 `:7171` 那道闸上开窄分支（`!bSkinOutline && o_body_a && CookedOutline`，默认关；不动 `shader_kind`——它有 250 个引用：C++ 20 个文件 128 处、Rust 21 个文件 122 处）。
+- 活性：8 张卡的 `SkinOutline_0` 都挂上非 Flat 的 `MID_M_KKUTS_Outline_N`，log 有 `OK kkuts body outline arm: shell for o_body_a`。
+- **c12 不生效**：男体没有 morph，走 `:7105` 的 SkelOutline 那条路，这个臂只开了 `:7171`。
+- 过渡带 D1，基线 → 臂（`hs`＝臂上再藏外壳）：
+
+| 卡 | 基线 | 臂 | hs |
+|---|---|---|---|
+| c01 | +2.76 | **−1.46** | +2.76 |
+| c02 | +5.04 | **−1.36** | +5.04 |
+| c03 | +5.51 | **−0.14** | +5.51 |
+| c04 | +2.35 | **−2.57** | +2.35 |
+| c05 | +2.54 | **−2.06** | +2.54 |
+| c09 | +8.74 | **+1.07** | +8.74 |
+| c10 | +3.04 | **−3.86** | +3.04 |
+| c11 | +7.06 | **+3.55** | +7.06 |
+
+  `hs` 逐张等于基线（负控）。内部几乎不动（±0.6 内）。⇒ 落在登记的分支 (a)：**外壳就是 KKUTS 那一半的全部**。移动量（8/8 同号，2.4～8.7）是读数；剩下的距离（平均 −0.85）落在对位误差 ±2.4～±12.5 内，不读。
+- **产品刀**还没落：要两道闸（`:7105`、`:7171`）都涵盖，并带分母（多少个身体走哪一条）。终态应该改成按「来源 shader 有没有 OUTLINE pass」判断，不按 `ShaderKind 5||7`。
+
+**PPV 洩漏修法（R30-(0)／R31-(0)）**：
+- 成因：`SetupStudioView`（`KKPreviewActor.cpp:13218`）每次开卡都跑，旧 actor 只被 `SetActorHiddenInGame` 藏起来（`:13245-13261`），**一个都不销毁**，然后又生一个 PPV、3 盏 `ADirectionalLight`、一块背板。unbound 的 PPV 藏起来也照样生效。
+- 修法：自己生的 actor 加标签（`OKStudioPP`／`OKStudioLight`，背板原本就有 `OKStudioBackdrop`），先收集、再销毁；每次开卡印 `OK studio scene actors ppv=N (ours n) dirlights=M (ours m) backdrops=K`。
+- 守门（OlLeakFix1209，12 张同一个行程）：13 次 setup 全是 `ppv=1 (ours 1) dirlights=4 (ours 3) backdrops=1`，和第一次相同；**12/12 成功，c11、c12 在第 11、12 位都没有 PageFault**。
+- 反面臂 `OK_STUDIO_KEEP_OLD=1`（OlLeakNeg1209）：ppv 1→2→3→4，自己的灯 3→6→9→12，背板 1→2→3→4 ⇒ 守门有牙。
+- c11 那个二分（修之前）：OlSplitB1209 里 c11 在第 5 位照样 PageFault（`Found 0 active tracked resources`）；c11、c12 单独开（第 1 位）都 EXIT=0 ⇒ 是「累积开卡 ≥4 次」加「最重的那张卡」同时成立才发生。
+
+**`_DetailMask` 身体那一槽（R30-(1)）**：着色器看到的 b 两侧相同。
+- c07／c08（ForgeSkin）：存原始位元，众数 5（41%），旗标 `srgb=0` ⇒ 平均 0.0507；
+- c01（KKUTS）：存的众数是 38（5 的 sRGB 编码），旗标 `srgb=1` ⇒ 解码后 0.0506；
+- 参考 c01 的 `tex0_DetailMask`（sRGB RT）：位元和我方 c01 **逐位相同** ⇒ 0.0506。
+⇒ `1−b` ≈ 0.95 ⇒ 这一列对宽度没有作用。**限定**：c07／c08 参考侧没有 dump，是按同源推的。
+
+**环的位置、宽度、暗度（R31-(1)，OlRingPos1209，c06／c07／c08，同一趟里拍 base／`hs`／`hb`＝外壳加身体都藏）**：真剪影 S＝|hs−hb|>4，环 R＝|base−hs|>2。
+| 卡 | 环像素 | 在剪影内／外 | 到剪影边界的距离 | 我方环的暗度 base−hs | 参考在同一批像素 ref−hs |
+|---|---|---|---|---|---|
+| c06 | 13452 | 50%／50% | 内 1～2（另有 566 个 >8 的内部折线），外 1～2 | **−64** | **−22** |
+| c07 | 1230 | 28%／72% | 内 1～2，外 1～3 | **−96** | **−47** |
+| c08 | 6027 | 47%／53% | 内 1～2，外 1～2 | **−78** | **−8** |
+⇒ 环跨在剪影上、宽 2～3 px，和按参考公式算的约 2.8 px 一致（`(3×0.1+0.3)×0.3026×0.005` m × 约 3064 px/m）⇒ **宽度对得上**。我方环把像素压暗的量是参考同一批像素的 2～10 倍 ⇒ **第一候选移到描边的颜色**（R30-(5)：我方描边像素程序输出的颜色没读回）。
+**限定**：ref−hs 没做 ±1 px 对位搜索，含几何对位误差；c06 的参考是 KKUTSitem（家族不符，另计）。
+
+**没做**：描边颜色的读回（两侧）；`_DetailMask_ST` 两侧并排；逐指令比对实际载入的描边程序与来源 blob；产品刀（两道闸）。
+
+## 264-96（2026-12-09，F 树，f-yvonne）：参考侧 main_skin 的描边颜色是黑色，而且「这一帧拿到的值等于读回值」量到了；剩下来的是**参考环在剪影内被 FORWARD 的 alpha 混合盖掉多少**——协调者 R32
+
+**探针加 `OK_KK_GLOBAL_AB`**（`KKCardShot.cs`，`run_kk_card_shot.lua --global-ab label:global=value[;...]`）：只设一个 shader 全域量（float 或 4 分量向量）再拍一次 torso，拍之前读回、拍完还原，`shots.tsv` 写 `was／set／restored／rt_aa`。KK 跑了两趟（KKOutlineAB1209、KKLineColor1209），config 3315 个档、plugins 510 个档都是 0 个不同；ini hash 没变。
+
+**全域量就是参考侧的宽度来源**：
+- c07 `lw0`（`_linewidthG=0`）改了 37674 个像素，`lw3`（0.9077）改了 65119 个；
+- c08 分别是 40570／56633；
+- `restored=0.3025641` ⇒ 参考环确实画了，`_linewidthG` 也确实控制它。
+- 基线和 KKShotCoord12 比：c08 0 个像素不同，c07 138 个 ⇒ 跨趟可以重现。
+
+**颜色（R32-(1)）**：
+- **程序相同**：KK `mm_base` 的 main_skin OUTLINE pass 有两个 DX11 像素变体（`SHADOWS_DEPTH`／`SHADOWS_CUBE`），两者的 DXBC sha256 都是 `fe9cc410…c9`，等于 `OutlinePrograms.inl` 的来源（stride 8 与 12 结果相同）。
+- **输出是黑色**：输出 `o0.rgb = r0.rgb × (_LightColor0.rgb×0.6+0.4)`（`OutlinePrograms.inl:1086-1087`）。在那之前，`_LineColorG.w` 的叠加（`:1079-1085`）在 w=0 时把 r0 乘以 0，条件也是假 ⇒ **输出正好是黑色**，`_MainTex`／overtex／`_ambientshadowG`／`_DetailMask.g` 全部被乘掉。
+- **我方读回**：c07／c08 的 `SkinOutline_0` 是 `_LightColor0=1,1,1,1`、`_LineColorG=0.5,0.5,0.5,0`。
+- **参考侧这一帧拿到的 `_LineColorG`**（这是正控）：臂 `lc0`（设成读回值 0.5,0.5,0.5,0）改了 **0** 个像素；臂 `lc5`（w=0.5）改了 **35958** 个，环的核心从比值中位数 0.54 变成 1.12 ⇒ 这一帧用的就是读回值，而且这条路有牙。
+⇒ **两侧的颜色按构造相同（黑）**。
+
+**pass 状态（参考 main_skin，passstate.lua）**：
+- OUTLINE：`One Zero`、ZWrite On、LEqual、Cull Front、Offset 0,0；
+- FORWARD：`One OneMinusSrcAlpha`（rtBlend0 dst=10）、Cull Off、ZWrite On、LEqual。
+⇒ 剪影内那一半的参考环，是身体 FORWARD 以 alpha 混合画在黑壳上面，透出来的量取决于身体输出的 alpha；我方身体是 `BLEND_Masked`（264-95）。**这一列没量**（身体 FORWARD 在环上的 alpha 两侧都没读回）。
+
+**暗度重做（R32-(2)，纯计算，`ringratio.lua`／`kkring.lua`／`kkbody.lua`，c08 为主）**：
+- **重做那一节的数作废**：在我方环的像素上比，参考的 out/in 是 0.974／1.058（扣掉环外一圈的局部差）或 0.936／0.904（参考自己 base÷lw0）。那是因为**两侧的环不在同一批像素上**（参考环在剪影边界 3 px 以内：内侧 2019 个、外侧 5288 个；我方环内侧 2852 个、外侧 3175 个；c06／c07 内侧那一圈的局部差是 −74／−107，判不了）。
+- **两侧各自在自己的环核心上比**（下降 >30，剪影 ±3 px 内）：
+
+| c08 | 像素数 | luma p10／p50／p90 | 比值 p10／p50／p90 |
+|---|---|---|---|
+| 我方 | 3477 | 0／33／128 | 0.00／**0.21**／0.73 |
+| 参考 | 1548 | 0／92／125 | 0.00／**0.54**／0.77 |
+
+⇒ 两侧都有纯黑像素（p10=0），**我方的中位数比参考暗 2.6 倍**。比值（不是差值）不受底下像素亮度影响，回应 R32 限制 1；但「参考在自己的环上」与「我方在自己的环上」是两个不同的像素族群，分母 n=1 张卡。
+
+**下一个候选**：剪影内，参考的身体 FORWARD 以 `One OneMinusSrcAlpha` 盖在黑壳上，我方用 Masked 盖。这一条要先读两侧身体在边缘的 alpha 输出，才能当成因。**没做**：那个读回；`_DetailMask_ST`（R32-(3) 已关）；产品刀。
+
+## 264-97（2026-12-09，F 树，f-yvonne）：R33 的三个免费读——我方环是真黑（量到）；参考两个家族都有 OUTLINE pass ⇒「来源有没有 OUTLINE pass」这个谓词分不开 main_skin 与 KKUTS；按我方剪影取的 ±8 px 侧写，c07 那一带在参考里根本不是身体
+
+**① 我方环核心（下降 >30）的绝对输出**（OlRingPos1209）：
+- c07：833 个像素，**纯黑 460 个（55%）**，RGB 的 p5／p50 都是 0；
+- c08：3904 个像素，**纯黑 1404 个（36%）**，p5 0、p50 约 34。
+⇒「我方的环是黑的」从读 `.inl` 升级成量到的；不是纯黑的那些是部分覆盖或被身体盖住。
+
+**③ pass 清单**（KKCardShot `passes` 行，KKOutline1209）：
+- KKUTS 与 KKUTSitem：`OUTLINE FORWARD FORWARD_DELTA SHADOWCASTER`；
+- `Shader Forge/main_skin`：`OUTLINE FORWARD SHADOWCASTER`。
+⇒ **两个家族都有 OUTLINE pass**。再加上 264-96 的 `lw0` 臂（c08 改了 40570 个像素）⇒ 参考在 main_skin 上也画描边。「我方在原作不画的地方画了、在原作画的地方没画」那个镜像说法**按读数死**。「来源有没有 OUTLINE pass」做成谓词，等于两个家族都给外壳；这在 KKUTS 那一半是对的（264-95 的臂），main_skin 那一半今天本来就有。产品刀的谓词仍然成立，只是它不解释 ForgeSkin 那一半的暗度。
+
+**② 按我方剪影的 ±8 px 亮度侧写**（d>0 在我方剪影内；四栏依序是我方 base／我方无外壳／参考 base／参考 lw0）：
+- **c07**：参考在 −8～+8 **整段平的**，约 130～136，两侧比值都是 0.98～0.99；我方剪影内是 236（皮肤）。⇒ **c07 那一带在参考里不是身体**（约 130 接近探针的灰背景或某块平色衣物）⇒ c07 的环比较（264-95 的 −96 对 −47、264-96 的表）**全部作废**：两侧在那里画的不是同一样东西。这是几何／覆盖的不一致，另立一列（没查是什么）。
+- **c08**：剪影内 +2～+8 两侧都约 225～233（同一片皮肤，对得上）。我方的环是窄而深的，−1 处 0.56、+1 处 0.84；参考的环（base÷lw0）是**宽而浅**的，−6～−1 处 0.93～0.97、+1 处 0.94，最深的地方在 −4～−5（177 对 191）⇒ 参考环坐在我方剪影外 3～6 px，按我方剪影平均时被位置差摊平了。⇒ 这个侧写**分不开**「参考环本来就浅」与「两侧剪影逐处错位、平均把它摊平」（264-96 参考环核心 p10=0，说明参考也有纯黑像素）。要分开得按**参考自己的剪影**取侧写，那需要一张参考侧把身体藏掉的图。
+
+**结论的身分**：在 n=1 张干净的卡（c08）上，「我方环比参考暗」**还不是读数**。那个比例比的是两个按不同剪影取的族群；c06（家族不符）与 c07（那一带不是身体）都不可比。
+
+## 264-98（2026-12-09，F 树，f-yvonne）：沿各自剪影的侧写——参考的环落在它剪影**内侧** 1～2 px，外侧几乎没有；我方的环主要在剪影**外侧** −2～−1，再加 +1
+
+**探针加 `OK_KK_HIDE_AB`**（`--hide-ab o_body_a`）：把指定的 renderer 关掉，再拍一张 torso（`shot-torso.hide.png`），拍完开回来；每个启用中的 renderer 印一行 `renderer_pass`（shader／passCount／`GetShaderPassEnabled("OUTLINE")`／queue／keywords）。KKHideBody1209（c07、c08）：config 3315 个档、plugins 510 个档都是 0 个不同；ini hash 没变。
+
+**pass 层的直接读数**：两张卡的 `o_body_a` 都是 `Shader Forge/main_skin`、`passCount=3`、**`outline_enabled=True`**、queue 2350、keywords 有 `_OUTLINE_ON`。⇒ 参考的身体描边 pass 是启用的，和 264-96 的 `lw0` 臂一致。
+
+**侧写**：剪影 S＝|无描边−无身体|>4，环＝有描边÷无描边。我方用 OlRingPos1209（base／hs／hb），参考用 base／`lw0`／`hide`。d>0 在剪影内。
+
+| | −2 | −1 | +1 | +2 | +3 |
+|---|---|---|---|---|---|
+| c07 我方 比值（下降>30 占比） | **0.62（38%）** | **0.48（45%）** | 0.86（26%） | 1.00 | 1.00 |
+| c07 参考 | 1.00（0%） | 1.00（0.3%） | **0.68（60%）** | **0.54（80%）** | 0.99 |
+| c08 我方 | 0.95（15%） | **0.56（48%）** | 0.84（32%） | 0.99 | 0.99 |
+| c08 参考 | 1.00（0.7%） | 0.98（4%） | **0.83（33%）** | 0.92（9%） | 0.97 |
+
+⇒ **两侧的环位置不同**：参考的压暗在剪影内侧 +1～+2，外侧不到 4%；我方的环大半在外侧 −1～−2，内侧只有 +1。这同时解释了 264-97 c08 那个「宽而浅、坐在外面」：那是拿我方剪影去量参考的结果。
+**限定**：参考的 S 被污染。关掉身体同时拿掉身体投在衣服上的影子，所以参考 S 是 44692／140690 个像素，我方是 8854／106580；参考 −1 那一带（39724／30349 个）里多数是影子像素，会把那里的环稀释掉。但下降>30 的绝对数也只有约 120（c07）／1240（c08）个，c07 对比我方外侧约 320 个，c08 我方外侧约 1680 个。
+**候选（没量）**：参考的外壳在剪影外侧那一半被盖掉或深度测试没过。例如在 queue 2350 之后画的衣服、头发会盖掉；或者我方外壳的深度比参考靠前（我方没有深度偏移，参考 Offset 0,0；外扩在正交视角下沿法线走）。我方剪影内的 +1 与参考的 +1～+2 量级相近（我方 0.84～0.86 对参考 0.54～0.83）。
+
+## 264-99（2026-12-09，F 树，f-yvonne）：「参考的剪影被身体投影污染」按读数死；参考 S 多出来的部分是一圈 1～2 px 的细结构，来源没查 ⇒ 264-98 的「参考环在剪影内侧」**降级为未判**
+
+**探针**：`--hide-ab` 再加一组三张，全部光源 `shadows=None` 之后拍 base／`_linewidthG=0`／关身体（`shot-torso.ns.*`），拍完把光源与 `_linewidthG` 都还原（`lights_off=1`、`linewidth_restored=0.3025641`）。KKNoShadow1209：config 备份那一侧 3315 个档、跑完之后数到 3315 个档、0 个不同；plugins 510 个档、0 个不同；ini hash 没变。
+
+**读数**：关掉阴影之后参考的 S 几乎没变（c07 44692 → **44701**，c08 140690 → **140688**），侧写也逐带相同（c07 +1 0.68／+2 0.54，c08 +1 0.83／+2 0.92）。⇒ **身体投影污染这个说法死**（264-98 的限定作废）。
+**但参考 S 的形状不对**：c07 的 +1 带有 32581 个像素、+2 有 3707、+3 有 659、+6 有 542；我方 +1 是 671、+6 是 517。⇒ 两侧身体内部（+6）的大小差不多，参考多出来的约 3.6 万个像素是**一圈 1～2 px 宽的细结构**，只在关掉 `o_body_a` 时才会消失。来源没查（候选：零宽外壳的背面从身体 `_AlphaMask` 裁掉的地方露出来；身体与衣服接缝的 z-fighting）。
+⇒ 参考环那个「+1／+2 在剪影内侧」的分类，可能只是因为**环本身落在那圈细结构上**。264-98 的「参考在内侧、我方在外侧」**降级为未判**。
+
+**`main_skin` FORWARD 的 alpha（纯读）**：`ForgeSkinProgram.inl:308` 是 `o0.w = 1.0`（常数）⇒ 在 `One OneMinusSrcAlpha` 下输出是 `src + dst×0`，身体完全盖住黑壳 ⇒ 「环心比值等于 alpha，约 0.54」那个机制**按构造死**（限定：读的是 `.inl` 翻译，载入的资产没有逐指令比）。
+
+**下一步**：把参考 S 的那圈细结构存成遮罩图，看原尺寸、指认它是什么，再重新分剪影；在那之前，两侧的环不拿位置来比。
+
+## 264-100（2026-12-09，F 树，f-yvonne）：参考侧终于只拿掉身体自己的描边——两侧的环**位置相同**（主要都在剪影外 1 px），**我方较宽也较深**；264-96～264-99 参考侧的环读数整批作废
+
+**仪器错误（两层）**：
+1. **`_linewidthG` 是全域量**：`lw0` 把**每一个部件**的描边都拿掉了（头发、手臂、耳朵、衣服）。所以 264-96～264-99 的参考「环」（base÷lw0）是全部部件的描边，我方（hs）只有身体外壳，比的不是同一个对象。参考 S（lw0 对 hide）多出来的那 3.6 万个像素，就是其他部件的描边（看过原尺寸遮罩，c07 那一圈黄线落在头发、手臂、耳朵上）。
+   ⇒ 作废的读数：环心 0.54、±8 px 侧写、「内侧／外侧」，以及 264-99「1～2 px 细结构，来源没查」这一句（现在知道是什么了）。
+   ⇒ 仍然成立的读数：`lc0`＝0 px／`lc5`＝35958 px（颜色读回）、宽度全域量真的控制参考描边（`lw0`／`lw3` 有改像素）。
+2. **`Material.SetShaderPassEnabled("OUTLINE")` 是 no-op**：它按 LightMode tag 认 pass，而 OUTLINE pass 没有 LightMode ⇒ setter 什么都不做、getter 恒为 True。KKNoOl1209 的 `nool` 臂改了 **0** 个像素；264-98 的 `outline_enabled=True` **从来不是读数**。
+**改法**：只在 `o_body_a` 上挂一个 `MaterialPropertyBlock(_linewidthG=0)`（只对那个 renderer 覆盖全域量，拍完还原原本的 block）。正控：c07 base 对 nool 改了 **408** 个像素，c08 改了 **3143** 个（lw0 是 37668／40310）⇒ 这一臂到得了、而且只动身体。剪影 S＝nool 对 hide，全部光源无阴影；参考 S 9643／107371，我方 8854／106580 ⇒ 同一个对象。KKMpb1209：config 备份 3315／现在 3315／0 个不同，plugins 510／0；ini hash 没变。
+
+**沿各自剪影，只算身体描边**（比值＝有描边÷无描边，括号内是下降>30 的占比，d>0 在剪影内）：
+
+| | −2 | −1 | +1 | +2 | 环像素（\|d\|>2） |
+|---|---|---|---|---|---|
+| c07 我方 | 0.62（38%） | 0.48（45%） | 0.86（26%） | 1.00 | 1230 |
+| c07 参考 | 1.00（0%） | 0.91（17%） | 0.94（18%） | 1.00 | 408 |
+| c08 我方 | 0.95（15%） | 0.56（48%） | 0.84（32%） | 0.99 | 6027 |
+| c08 参考 | 0.98（5%） | 0.77（38%） | 0.96（11%） | 0.99 | 3143 |
+
+⇒ **位置相同**：两侧都主要在 −1，+1 有一点。**我方较宽**：环像素是参考的 3.0×／1.9×，c07 我方还多一整条 −2 带。**我方较深**：−1 那一带我方 0.48／0.56，参考 0.91／0.77。
+⇒ 「宽度对上 2.8 px 预测」那一笔（264-95）只说了**我方**对上公式；**参考的环比公式窄**（约 1 px）。几何那一半**重新打开**：同一支顶点程式、同一个 `_linewidthG` 读回，参考却比较窄。候选（没量）：参考执行时那个程式的有效距离或 `_DetailMask.b`（c07／c08 参考侧没有 dump）；参考身体 FORWARD 的深度把外壳盖掉一部分；身体 mesh 不同（c07 参考那一带不是身体，264-97）。
+**限定**：n=2 张卡；我方那一侧沿用 OlRingPos1209（开阴影的组态，`hb` 也会拿掉身体的影子；我方 S 本来就干净，8854 对 9643）。
+
+## 264-101（2026-12-09，F 树，f-yvonne）：产品那一刀——身体外壳的闸从 `shader_kind` 改成「来源 shader 有没有 OUTLINE pass」；涵盖两道闸、各一条反面臂；**默认关**，因为在改到的像素上离参考更远
+
+**改动**（`KKPreviewActor.cpp`）：
+- `bSkinOutline` 从 `ShaderKind 5||7` 改成 `bSkinKind || (bBody && 来源有 OUTLINE pass)`。「来源有 OUTLINE pass」和 `bOutlinable` 读同一个来源测试：`PassState.bKnown ? bOutline : !OKShaderHasNoOutlinePass(shader 名)`。
+  - KKUTS 身体的 `pass_known=0`，所以只能靠 shader 名那一支 ⇒ 第一版只要求 `PassState.bKnown`，12 张都没发火，`inputs` 那行 log 抓到了。
+- 两道闸 `:7105`（没有 morph 的身体）与 `:7171`（有 morph 的身体）分别用 `bSkinOutline7105`／`bSkinOutline7171`。`OK_SKIN_SHELL_LEGACY=7105|7171|all` 把指定的闸放回 `shader_kind`，那是反面臂。走到新谓词的部件会印 `OK skin shell gate=…`。
+- 264-95 的实验臂 `OK_KKUTS_BODY_OUTLINE` 拿掉（被这一刀取代）。
+- **默认关**，`OK_SKIN_SHELL_SOURCE=1` 才开，理由在下面。
+- 建置：OpenKoikatsuEditor `[1/4] Compile KKPreviewActor.cpp` → Link `UnrealEditor-KKUnityBundle.lib/.dll`；OpenKoikatsu `[1/3]` → Link `OpenKoikatsu.exe`；两者 Result: Succeeded。
+
+**范围（数出来的）**：12 张，ShellNew1209b。
+- `:7171`：8 张（c01、c02、c03、c04、c05、c09、c10、c11 的 `o_body_a`，都是 `shader_kind=0`）；
+- `:7105`：1 张（c12，男体，没有 morph）；
+- c06／c07／c08（ForgeSkin，`shader_kind` 5／7）按构造不动：改前改后差 0／75／0 px。c07 那 75 px 不是这一刀造成的，它在噪声底附近，同组态两次跑分别是 2／16 px。
+**反面臂**（每道闸一条）：
+- `LEGACY=7105`：c12 和 old 差 **0** px、和 new 差 3644 px；同一趟的 c01 和 new 差 1 px ⇒ 只关掉了 7105 那道闸。
+- `LEGACY=7171`：c01 和 old 差 **0** px、和 new 差 12098 px；c12 和 new 差 0 px ⇒ 只关掉了 7171 那道闸。
+**泄漏计数**：三趟、19 次 setup，全是 `ppv=1 (ours 1) dirlights=4 (ours 3) backdrops=1`，12/12 成功（这个计数的分母累积到 4 趟）。
+
+**改前改后对参考（逐像素，只算改前改后变了 >2 的那些像素）**：mean|x−ref|
+
+| 卡 | 改到的像素 | 改前 | 改后 |
+|---|---|---|---|
+| c01 | 12091 | 43.1 | 67.6 |
+| c02 | 11160 | 42.7 | 66.6 |
+| c03 | 11368 | 38.8 | 62.0 |
+| c04 | 11657 | 40.1 | 65.2 |
+| c05 | 11687 | 34.6 | 50.7 |
+| c09 | 12807 | 42.6 | 75.4 |
+| c10 | 12249 | 42.7 | 72.7 |
+| c11 | 12660 | 37.6 | 47.0 |
+| c12 | 3643 | 47.1 | 55.5 |
+
+⇒ **9/9 张在改到的像素上离参考更远**。264-95 那个「过渡带有号平均移到约 0」是一个带内的平均，正负会互相抵消；逐像素的距离说的是：我方补上的环落在参考没有那么暗的像素上。这和 264-100 在 ForgeSkin 上量到的「我方的环比参考宽、也比参考深」是同一件事。⇒ 「有没有外壳」这一半照来源是对的，但**我方外壳本身的宽度／暗度缺陷（264-100）还没修**，在它修好之前打开这一刀，画面上的距离会变大 ⇒ **默认关，交给协调者裁决**。
+**限定**：逐像素距离对 1～2 px 的对位误差很敏感（参考的环是 0.15～0.31 px 等效黑宽，我方是 0.7～1.1）；这些卡没有做各自剪影的侧写。
+
+## 264-102（2026-12-09，F 树，f-yvonne）：c07 那 75 px 是 ShellOld1209 那一趟的一张坏图，不是这一刀；闸旁注解补上「翻开的条件与登记的方向」——协调者 R38
+
+**c07 那 75 px（R38-四）**：同一张 c07 在五趟里两两比较（|d|>2 的像素数）：
+- `ShellOld1209` 对其余四趟：73／75／73／72，区域都在 630,605–822,817；
+- 其余四趟两两之间：0～3 px。这四趟是 `ShellNew1209`（第一版谓词，没有发火）、`ShellNew1209b`（新谓词）、`C07Old2`（`LEGACY=all`，单卡重跑），以及 `C07Def2`（默认组态，单卡重跑）。
+- 关键对照：`C07Old2` 和 `ShellOld1209` 是同一个组态，却与新谓词那趟差 **0** px。
+⇒ 是 `ShellOld1209` 里 c07（12 张中第 7 张）那一张图跟别趟不同，**和这一刀无关**（三个候选：拿掉的臂、bra／inner 的建立条件、非决定性；那一张属于第三类）。
+**限定**：没有印 `GFrameCounter mod 8`。只能说同组态单卡重跑会回到多数那一边，非决定性的成因没查。
+
+**注解**：`KKPreviewActor.cpp` 的闸旁写明——默认关是**排程决定，不是回退**；翻开的条件是外壳宽度／暗度收到参考的量级；**登记的方向是翻开后那 9 张应该变近，不变近表示那个修法不完整，不表示这道闸错了**。两个目标重建：Editor `[1/4]` → Link `.lib/.dll`；Game `[1/3]` → Link `OpenKoikatsu.exe`，两者 Succeeded。
+
+**画序／深度（R38-五-1，纯读）**：
+- 我方外壳的父材质是 `BLEND_Masked`（`PrepareRuntimeSharedMaterial.cpp:205`），走不透明路径，`clip(-FaceSign)` 只留背面，没有深度偏移，靠 WPO 外扩。
+- ⇒ 外壳与身体的先后，**不由 translucency sort priority 决定**（Masked 不吃它），由深度预通道加 base pass 决定。在外壳背面与身体正面深度相等或几乎相等的地方（剪影边缘正是这种地方），由谁赢没有读出来。`DefaultEngine.ini` 里找不到 `EarlyZ`／`DepthPrePass` 的覆写。
+- 参考：OUTLINE 先画，FORWARD 是 LEqual、后画 ⇒ 平手时身体赢。
+⇒ 「我方外壳在边缘平手时赢，往内吃」**是候选，没量**。判别臂：只给外壳加一个往后推的深度偏移（Pixel Depth Offset 或 WPO 沿视线方向往后几个 mm）。登记：+1 那一带的压暗（0.84～0.86）回到参考的 0.94～0.96 ⇒ 成立；不动 ⇒ 死。
+
+## 264-103（2026-12-09，F 树，f-yvonne）：「我方外壳在剪影边缘赢了深度平手、往内吃」在 c08 上按读数死；`ShellOld1209` 那一趟只有 c07 一张坏图——协调者 R39
+
+**§2：扫完 `ShellOld1209` 那一趟的 12 张**（免费）：拿它和 `ShellNew1209`（第一版谓词，没有发火，等于旧组态）逐卡比 |d|>2 的像素：
+- c01 2、c02～c05 0、c06 **16**（框 695,9–915,57，图最上面那一条）、c07 **73**、c08 1、c09～c10 0、c11 1、c12 0。
+⇒ 那一趟只有 c07 那一张离群（c06 的 16 px 是图顶的一条细带，量级是底）。拿那一趟当基底的其余 11 张不受影响。
+
+**§6：深度预通道（读生效值，不是 grep ini）**：`r.EarlyZPass = "3"  LastSetBy: Constructor`；`r.EarlyZPassOnlyMaterialMasking = "1"  LastSetBy: Constructor`（引擎预设，没有人选过）。`r.EarlyZPassMovable` 在这个建置里不是 cvar（读它让那一趟报了 FAIL，图照样拍了）。外壳有没有进预通道**没有读出来**。
+
+**新旋钮 `ok.Debug.ShellPush <cm> [prefix]`**（`KKPreviewDebug.cpp`）：把名字以 prefix 开头（默认 `SkinOutline_`）的外壳元件沿相机前向往后移 `<cm>`。正交相机下这只改深度，不改落点；0 还原。每个元件印移动前后的位置。读回：`forward=(0,-1,0)`、`moved=6`（三个 actor 各 2 个 `SkinOutline_*`，身体与脸的外壳都被推了）、`after=(0,-10,-5.811)`。两个目标建置：Editor `[1/6]` → Link `.lib/.dll`；Game `[1/5]` → Link `OpenKoikatsu.exe`，两者 Succeeded。
+
+**两臂（同一个旋钮：0.3 cm 是恒等臂，10 cm 是非恒等臂），沿我方剪影（OlRingPos1209 的 hs／hb）**，比值＝该趟 base ÷ hs：
+
+| | −2 | −1 | +1 | +2 | 与 push0 差的像素 |
+|---|---|---|---|---|---|
+| c07 push 0 | 0.62 | 0.48 | 0.86 | 1.00 | 0 |
+| c07 push 0.3 cm | 0.62 | 0.48 | 0.86 | 1.00 | 484 |
+| c07 push 10 cm | 0.99 | 0.96 | 0.99 | 1.00 | 3576 |
+| c08 push 0 | 0.95 | 0.56 | 0.84 | 0.99 | 0 |
+| c08 push 0.3 cm | 0.95 | 0.56 | 0.84 | 1.00 | 153 |
+| c08 push 10 cm | **0.94** | **0.57** | **0.85** | 1.00 | 1903 |
+
+- **c08（判别式在这里）**：10 cm 臂改了 1903 px ⇒ 旋钮到得了外壳。−1 带的环**留着**（0.57），符合登记（剪影外那里没有更近的东西）。但 **+1 带的内侧压暗也没动（0.84 → 0.85）** ⇒ 外壳被推后 10 cm 之后，剪影内的背面整片输给身体，+1 却还是暗的 ⇒ **+1 那一带的压暗不是外壳赢平手造成的**。最可能是跨在剪影边界上、被 S 分到内侧的像素（没量）。⇒ 「一个机制同时解释『更宽』与『更深』」在 c08 上**按读数死**。
+- **c07**：10 cm 臂连 −1 那一带的环也拿掉了（0.48 → 0.96）⇒ c07 剪影外 10 cm 内另有几何体（衣服、裙子），推后就被盖住 ⇒ 这一张分不开内外，不能当判别式。
+- **0.3 cm 恒等臂**：两张的各带比值都不动（只改了 484／153 px，在别的地方）⇒ 和 10 cm 那一臂一致，平手不是成因。
+**限定**：n=1 张干净卡（c08）；脸的外壳也一起推了（只看身体剪影的带）。
+
+## 264-104（2026-12-09，F 树，f-yvonne）：−1 那一带的覆盖率——**我方的环是二值的（一半像素全黑、一半没碰），参考是部分覆盖**；+1 的压暗住在 4-邻接剪影外的那些像素上——协调者 R40
+
+全部从手上的图算（OlRingPos1209 我方、KKMpb1209 参考只拿掉身体描边、Push0b／Push10）。
+
+**④ −1 带的覆盖率**（剪影外第一圈；比值＝有描边÷无描边，按区间统计占比）：
+
+| | n | <0.1（全黑） | 0.1–0.4 | 0.4–0.7 | 0.7–0.95 | ≥0.95（没碰） |
+|---|---|---|---|---|---|---|
+| c07 我方 | 722 | **48%** | 1% | 0% | 1% | 51% |
+| c07 参考 | 682 | **0%** | 0% | 7% | 21% | 71% |
+| c08 我方 | 3547 | **48%** | 8% | 3% | 1% | 40% |
+| c08 参考 | 3262 | 24% | 0% | 9% | 17% | 50% |
+
+⇒ **我方的环是二值的**：要么全黑，要么没碰，中间几乎是空的（c07 0.1～0.95 只有 2%）。**参考有一大块部分覆盖**（c07 28%、c08 26% 落在 0.4～0.95），c07 参考没有任何一个全黑像素。⇒ 等效黑宽的 7×／2.2× 里，至少有一部分是「我方全不透明、参考部分覆盖」，不只是「我方更宽」。参考的部分覆盖从哪里来没查：参考 RT `antiAliasing=1`，没有 MSAA，所以不是 MSAA；候选是参考环的几何宽度小于 1 px 时的光栅化，或参考相机上的后处理。
+
+**③ +1 带重报**（剪影内第一圈，按「有没有 4-邻接的剪影外像素」拆）：
+
+| | 4-邻接剪影外 | 只有对角邻接 |
+|---|---|---|
+| c07 我方 | n=551、0.83 | n=120、**1.00** |
+| c07 参考 | n=553、0.93 | n=109、1.00 |
+| c08 我方 | n=2810、0.79 | n=827、**1.00** |
+| c08 参考 | n=2679、0.95 | n=726、1.00 |
+
+⇒ +1 的压暗全部落在**紧贴剪影外的那些像素**上，只有对角邻接的那些两侧都是 1.00 ⇒ 和「跨在边界上、被 S 分到内侧的像素」相容。这和 264-103「推后 10 cm 拿不掉 +1」一致：+1 是「更宽」那一半跨进边界的部分，不是外壳往内吃。
+
+**① 那 1903 px 落在哪里**（c08，push10 对 push0）：框是 0,52–1599,999（几乎整张），其中**画面上方 260 行（头部）有 1165 px**（脸的外壳也被推了，264-103 的 moved=6）。按身体剪影分带：−2 有 604、−1 有 329、+1 有 153、+2～+4 有 252，离边界 4 px 以外有 560。⇒ 身体边带上确实有像素被改（933 px 在 −2／−1），而那两带的比值只从 0.95／0.56 动到 0.94／0.57 ⇒ 改动小、方向不一致。那一死（+1 不动）**站得住**，但那 1903 px **大半不在身体剪影上**。
+
+**② c06 那 16 px**：原尺寸裁 660,0–960,80 看，是**头发的头顶**（两张肉眼看不出差别），不是介面那一条 ⇒ 第一候选是头发／动态骨的状态，不是中间状态的介面。§2 的结论按族群改写：九张 KKUTS 卡最大 2 px；ForgeSkin 三张中 c07 有一块 73 px 的补丁（264-102）、c06 有 16 px 落在头顶头发上、c08 1 px。c06 没有做单卡重拍。
+
+**⑤ 没做**：`kk_reader_shots.lua` 把「探不到的 cvar」报成 FAIL、影响结束码，应该改成报 absent。
+
+## 264-105（2026-12-09，F 树，f-yvonne）：alpha 候选按读数在两侧都死；环的截面说明参考的环**就是比较窄**（c07 参考没有任何内部像素），不是部分不透明——更正 264-104 的解读——协调者 R41
+
+**① 两侧描边 pass 的状态（纯读）**：
+- **参考**：main_skin OUTLINE pass 是 `rtBlend0 src=1 dst=0`（One Zero，264-96 passstate）⇒ 输出的 alpha 不参与混合。程序写 `o0.w=0`（`OutlinePrograms.inl:1088`），`_LineColorG.w` 作用在 **RGB** 上：`:1079-1085` 的 overlay，w=0 时把颜色乘以 0。**它不是 alpha。**
+- **我方**：外壳父材质是 `BLEND_Masked`，`OpacityMask` 接 `o0.a`。但非半透明的路径在 `PrepareRuntimeSharedMaterial.cpp:297` 把 `return o0;` 换成 `return float4(o0.rgb,1.0);` ⇒ **alpha 恒为 1**。
+⇒ 两侧的描边都是不透明写入 ⇒ 「部分 alpha」候选**按读数在两侧都死**。R40 的 `lc5` 臂改变环深浅，是因为 w 改了 RGB（overlay），不是透明度。
+
+**② 环的截面**（环像素＝比值<0.95 且下降>2；「内部」＝没有任何 4-邻接的未动像素）：
+
+| | 环像素 | 内部 n | 内部 p50／全黑占比 | 边界 n | 边界 p50／全黑占比 |
+|---|---|---|---|---|---|
+| c07 我方 | 934 | 364 | 0.00／**100%** | 570 | 0.47／25% |
+| c07 参考 | 400 | **0** | — | 400 | 0.81／0% |
+| c08 我方 | 4275 | 870 | 0.00／98% | 3405 | 0.44／24% |
+| c08 参考 | 2798 | 157 | 0.00／**86%** | 2641 | 0.72／23% |
+
+⇒ 参考的环**在够厚的地方就是全黑**（c08 内部 86% 全黑）；边界像素两侧都是部分值（我方 p50 0.44～0.47，参考 0.72～0.81），所以那不是参考独有的抗锯齿。**c07 参考没有任何内部像素**，说明它的环处处都不到 2 px 厚。
+⇒ 264-104 那句「参考部分覆盖」**改成**：参考的环**更窄**，所以它的像素几乎都是边界像素；不是比较透明。这和协调者 R41 的守恒论证一致：等效黑宽的 7×／2.2× 是**几何宽度**的差。
+
+**几何宽度候选（纯读，没量）**：参考的顶点程序（`GForgeSkinOutlineVertexProgram`）是 `宽度 = (dist×0.1+0.3) × _linewidthG(cb0[14].z) × 0.005 × (1−_DetailMask.b)`，按 `unity_WorldToObject` 各轴长度做物体缩放补偿，再沿 **`v1`（skinned 之后的法线）** 外推。我方在 Unity 世界空间、矩阵恒等地执行同一支程式，法线用我们送的 `OKNormal`。⇒ 两侧能不同的，是**法线的长度**（参考 skinned 法线带骨骼 scale、没有重新归一化的话，会是 ≠1 的长度）和**物体缩放**。
+
+**下一步（要一个 KK 窗口）**：在参考侧读 `o_body_a` 的 `rootBone.lossyScale`，以及 `BakeMesh` 之后法线长度的分布（p10／p50／p90）。我方读 `OKNormal` 的长度。登记：参考法线长度约 0.3～0.5 ⇒ 参考的环按构造比我方窄，那一刀就是归一化；≈1 ⇒ 这个候选死，回到距离与 `_DetailMask.b` 的执行时读回。
+
+## 264-106（2026-12-09，F 树，f-yvonne）：参考身体 skinned 之后的法线**长度远小于 1**（c07 p50 0.22、c08 p50 0.64）⇒ 参考的外扩按构造只有公式值的那个分数——「参考的环比较窄」的第一候选，量级对得上——协调者 R42
+
+**探针**：`--hide-ab` 对指定的 renderer 再印 `detailmask_st`（`_DetailMask` 的 scale／offset／wrap）、`renderer_scale`（renderer 的 lossyScale）、`root_bone`（rootBone 名称与 lossyScale），以及 `normal_len`：sharedMesh 与 `BakeMesh` 之后法线长度的 min／p10／p50／p90／max。KKNormLen1209（c07、c08）：config 备份 3315／现在 3315／0 个不同，plugins 510／0；ini hash 没变。
+
+**参考侧读数**（`o_body_a`）：
+
+| | `_DetailMask` ST／wrap | renderer lossy | rootBone lossy | sharedMesh 法线长度 p10／p50／p90 | BakeMesh 法线长度 min／p10／p50／p90／max |
+|---|---|---|---|---|---|
+| c07 | 1,1／0,0／Repeat | 1,1,1 | cf_j_hips 0.408 | 0.995／1.000／1.000 | 0／0.0001／**0.223**／0.327／0.664 |
+| c08 | 1,1／0,0／Repeat | 1,1,1 | cf_j_hips 0.600 | 0.996／1.000／1.000 | 0.302／0.415／**0.643**／1.020／1.294 |
+
+- **`_DetailMask_ST`**：参考是 1,1／0,0、Repeat；我方 `SkinOutline_0` 读回也是 `_DetailMask_ST = 1 1 0 0`（OlColor1209，264-96）⇒ **两侧相同，这一格关掉**。连同内容那一半（264-95），`(1−_DetailMask.b)` 整个关掉。
+- **按轴除法**：吃的是 renderer 的变换（`unity_WorldToObject`），参考 renderer 的 lossyScale 是 1,1,1 ⇒ 那个除法是恒等的，**不抵销任何东西**。
+- **法线长度**：sharedMesh 是单位长度（p50 1.000），BakeMesh 之后**有散布、远小于 1**（c07 p50 0.22、c08 p50 0.64）⇒ 这一读**有效**（登记的作废条件是「全部约 1.000」）。BakeMesh 是绘制时 `v1` 的代理：Unity 的蒙皮把骨骼 scale 带进法线而不重新归一化，绘制时的 `v1` 很可能也是这个长度（推，没有读到 GPU 的 `v1`）。
+- **我方**：外扩沿 `OKNormal` 走，那是 UE 打包后的切线基底，按构造是单位长度（**推，没有读回**）。
+
+⇒ **预测**：参考的外扩约为我方的 |v1| 倍 ⇒ 以全网格 p50 算，我方宽 1/0.22 ≈ **4.5 倍**（c07）、1/0.64 ≈ **1.6 倍**（c08）。量到的等效黑宽比是 **7×／2.2×**（264-100，含门槛那一半，量级只当方向）⇒ **方向与量级都对得上**，而且 c07（Q 版、hips 0.408）比 c08 大，这一点也对上。
+**限定**：全网格分布，环住在剪影那一圈，**没有按外扩的那几个顶点拆**（协调者 R42 补充③）；c07 有长度为 0 的法线（被缩成 0 的骨骼）。
+**判别臂**（只动我方）：让我方的外扩乘以 skinned 法线的长度（等于在蒙皮时不归一化外扩方向）。登记：c07／c08 的等效黑宽回到参考的量级 ⇒ 成立，这就是那一刀；不变 ⇒ 这个候选死。
+
+## 264-107（2026-12-09，F 树，f-yvonne）：我方描边顶点程式**明写 `normalize`**——外扩方向按构造是单位长度；骨 scale 怎么进我方的绘制法线，到描边这一层已经无关——协调者 R43-①
+
+**纯读**：`PrepareRuntimeSharedMaterial.cpp:332`，原生描边那一支的输入组装：
+`float3 okn=normalize(float3(-Normal.x,Normal.z,Normal.y)); float4 OKNormal=float4(okn,0);`
+⇒ 移植过来的来源顶点程式吃的 `v1` 在我方**一定是单位长度**，不管 UE 蒙皮之后的 `Normal` 带不带骨 scale。⇒ R43 担心的「双重套用」**按构造不会发生**：这个 `normalize` 就是我方唯一多做的那一步，臂要改的就是这一行（拿掉它，或换成一个长度因子），不是另外再乘一次。
+**限定**：UE 送进 WPO 的 `Normal` 本身已经被顶点工厂正规化过，所以拿掉 `normalize` **不会**自动拿回骨 scale。我方需要自己算出那个长度（|Σw·M·n|，或者一个代理，例如蒙皮骨的 scale）再乘上去。这件事两侧都没量（`ok.Debug.DumpPartDrawn` 那一支没跑，因为第 332 行已经决定了答案）。
+**帐上分开写（照 R43）**：
+- **机制**（参考的外扩带着没被补偿的骨 scale，这是原作的管线；我方正规化掉了）＝**方向上成立**（参考 BakeMesh 代理 p50 0.22／0.64；我方第 332 行读到）；
+- **量级**＝两侧都不可引用：量测那一侧有门槛，预测那一侧随百分位变（c07 3.1×～∞；c08 0.98×～2.4×，**跨过 1.0**）。
+
+## 264-108（2026-12-09，F 树，f-yvonne）：n=11 两侧环宽（门槛自由）——我方／参考的比值与 1／|n_剪影| 同向（Spearman ρ≈0.71），c07／c08 多出来的部分对上 |n|；**但每一张卡都还剩一个约 1.3～2.6 倍的共同因子**，|n| 解释不了——协调者 R43～R45
+
+**参考侧**（KKSil12_1209，12 张，config 备份 3315／现在 3315／0 个不同，plugins 510／0；ini hash 没变）：
+- 逐卡 MPB `nool` 臂读回 `during=0 after=empty`，12/12（这一臂逐卡套上、逐卡还原，没有漏到下一张）。
+- 剪影顶点按**正规化后的方向**挑（`|n̂·(0,0,−1)|<0.2`）。正控：sharedMesh 每张选中 1293～1884 个、长度 p50 1.000。BakeMesh 剪影顶点的长度 p50：c01 0.871、c02 0.936、c03 1.120、c04 0.980、c05 0.996、c06 0.835、**c07 0.225**（另有 764 个零长度、不进选择）、**c08 0.715**、c09 1.061、c10 0.993、c11 1.133、c12 1.008。
+
+**我方侧**（Our12AB，`OK_SKIN_SHELL_SOURCE=1`，同一个行程用 `--variants` 拍 base／hs（藏 `SkinOutline_0`）／hb（藏 `o_body_a`）／reset）：
+- **跨行程的那一版作废**：Our12Base／Hs／Hb 分三个行程拍，每张卡约 60 万个像素有 ±1 级的抖动。同一行程的 variants 也一样（c02 base 对 reset 只差 15 px，但 c07／c08 base 对 reset 差 61 万／68 万，平均差 0.00）。⇒ 这是逐帧的 ±1 抖动，只取正号就会被灌大。统计量改成**带号的** Σ(n−b)/n（抖动的期望值互相抵掉），两侧都用同一个式子。
+- c12 的外壳走 `:7105`，元件名是 `SkelOutline_N`，不是 `SkinOutline_0` ⇒ hs 没有藏到它 ⇒ **c12 排除**（我方 0）。
+
+**等效黑宽（世界单位，参考侧 m/px＝2×orthoSize／1000）**：
+
+| 卡 | 我方 mm | 参考 mm | 我方／参考 | 1／\|n_剪影\| | 量到÷预测 |
+|---|---|---|---|---|---|
+| c01 | 0.308 | 0.104 | 2.95 | 1.15 | 2.57 |
+| c02 | 0.401 | 0.181 | 2.21 | 1.07 | 2.07 |
+| c03 | 0.368 | 0.183 | 2.01 | 0.89 | 2.26 |
+| c04 | 0.407 | 0.218 | 1.87 | 1.02 | 1.83 |
+| c05 | 0.398 | 0.196 | 2.03 | 1.00 | 2.03 |
+| c06 | 0.819 | 0.421 | 1.95 | 1.20 | 1.63 |
+| c07 | 0.366 | 0.055 | **6.61** | **4.44** | 1.49 |
+| c08 | 0.473 | 0.225 | 2.11 | 1.40 | 1.51 |
+| c09 | 0.589 | 0.401 | 1.47 | 0.94 | 1.56 |
+| c10 | 0.449 | 0.238 | 1.89 | 1.01 | 1.87 |
+| c11 | 0.398 | 0.363 | 1.10 | 0.88 | 1.25 |
+
+⇒ **排序**：我方／参考与 1／|n_剪影| 的 Spearman ρ≈**0.71**（n=11）。最大的那一张（c07）两边都排第一。
+⇒ **两个成分**：
+- (a) |n| 那一份对得上 c07／c08 多出来的部分；
+- (b) **扣掉 |n| 之后每一张都还剩 1.25～2.57 倍**（中位数约 1.9），KKUTS 九张也一样，而那几张的 |n|≈1。⇒ |n| **不是**唯一的成因，还有一个和 |n| 无关、全部卡都有的宽度因子，没有归因。候选（没量）：KKUTS 与 main_skin 两支程序各自的输入（KKUTS 有 `_OutlineAdjust`、`_Farthest_Distance`／`_Nearest_Distance`），或我方送的 dist／`_linewidthG` 在绘制时与读回值不同。
+**限定**：这个等效黑宽量的是积分出来的暗度；剪影内边带的那一份（264-104，+1 跨界像素）也算在里面。BakeMesh 仍然是 `v1` 的代理，排序只能间接支持「两者成正比」。c12 排除。
+
+## 264-109（2026-12-09，F 树，f-yvonne）：R28 闸在 264-108 那一趟是开的（KKUTS 九张走 `:7171`，c12 走 `:7105`）；从消费者那一侧读：KKUTS 卡的外壳是 `M_KKUTS_Outline`，参数等于宣告预设；**而它的 `_DetailMask` 被标成 sRGB**，ForgeSkin 那一支不是——协调者 R46
+
+**闸（建立处的 log，Our12AB 那一趟）**：c01～c05、c09～c11 每次开卡都印 `OK skin shell gate=7171 source-outline part=o_body_a`，c12 印 `gate=7105`。c06／c07／c08 不印，因为它们本来就是 skin 种类，不走这个谓词。
+**消费者那一侧**（OlMat1209，c01／c07／c09，`ok.Mat show SkinOutline_0`）：
+- **c01**（KKUTS）：`MID_M_KKUTS_Outline_*`，parent `M_KKUTS_Outline` ⇒ 跑的是 `GKKUTSOutlineVertexProgram`，**不是** ForgeSkin 那一支。参数：`_linewidthG 0.302564`、`_OutlineAdjust 1.5`、`_Farthest_Distance 100`、`_Nearest_Distance 0.5`、`_Is_BakedNormal 0`、`_Offset_Z 0`，`_Outline_Sampler`／`_BakedNormal`＝`T_white`，ST 都是 1,1,0,0。**`_DetailMask = Texture2D_40(512x512 sRGB)`**。
+- **c07**（ForgeSkin）：`MID_M_ForgeSkin_Outline_*`，`_linewidthG 0.302564`，**`_DetailMask = Texture2D_85(512x512)`，线性**。
+- 两张卡都列出**两个**叫 `SkinOutline_0` 的元件，各一个材质（`_0`／`_1`），没查是不是同一个 actor（不透明重叠在同一处不会加深，但会影响 hs 臂藏的是哪一个）。
+
+⇒ **一个新的候选，只在 KKUTS 那一支上**：`(1−_DetailMask.b)` 在 VS 里逐顶点取样，sRGB 标记会把 b 先解码（数值变小）⇒ `(1−b)` 变大 ⇒ 我方外扩变宽。例如原始 b＝0.5 ⇒ 线性 (1−b)＝0.5、sRGB 解码后 (1−b)≈0.79 ⇒ **1.57 倍**。参考那侧 bundle 遮罩是线性（264-95 的内容比较是在 ForgeSkin 那张上做的）。**没量**：身体剪影那一带 b 的实际值；c09 的读数没逐行列出。
+**参考侧那几个 KKUTS 输入**（`_OutlineAdjust`、`_Farthest`／`_Nearest`、`_Is_BakedNormal`、`_Outline_Sampler`）**还没读** ⇒ 「我方等于宣告预设」只是一半，两侧相同要等参考侧读到才成立。
+
+## 264-110（2026-12-09，F 树，f-yvonne）：把等效黑宽拆成「延伸 × 强度」——KKUTS 九张的延伸比约 0.8～1.24（两侧差不多），差在**强度**（1.5～2.9 倍）；c07 两者都大。按名字藏的那一臂按构造藏到同名的每一个元件——协调者 R47
+
+**拆法**（OlRingPos 同一组图，参考 KKSil12_1209 的 ns.base／nool／hide，我方 Our12AB 的 base／hs／hb）：
+- 剪影长度＝自己那一侧的 S（no-outline 对 no-body 差 >4）的 4-邻接边界像素数；
+- 环像素＝`n−b > 2`（门槛设在被测的量上，只比 ±1 抖动高一级；照规矩，这一栏的大小**不是**一笔干净的读数）；
+- 延伸＝环像素数 ÷ 剪影长度，强度＝环内 Σ(n−b)/n ÷ 环像素数。
+**对帐**：延伸×强度＝环内的积分；它和整张的带号积分（264-108 的等效黑宽）只差环外那一份，我方约 +5%（例如 c01 0.461 对 0.433）、参考 0。⇒ 两栏的意思对得上。
+
+| 卡 | 我方 延伸／强度 | 参考 延伸／强度 | 比值 延伸 | 比值 强度 |
+|---|---|---|---|---|
+| c01 | 1.055／0.437 | 0.854／0.172 | 1.24 | 2.54 |
+| c02 | 1.322／0.431 | 1.506／0.151 | 0.88 | 2.86 |
+| c03 | 1.097／0.423 | 1.140／0.188 | 0.96 | 2.25 |
+| c04 | 1.374／0.419 | 1.653／0.165 | 0.83 | 2.54 |
+| c05 | 1.318／0.425 | 1.368／0.188 | 0.96 | 2.25 |
+| c06 | 2.208／0.566 | 1.793／0.350 | 1.23 | 1.62 |
+| c07 | 1.718／0.670 | 0.738／0.230 | **2.33** | 2.91 |
+| c08 | 1.587／0.636 | 1.173／0.399 | 1.35 | 1.59 |
+| c09 | 1.637／0.482 | 1.771／0.288 | 0.92 | 1.67 |
+| c10 | 1.300／0.470 | 1.243／0.247 | 1.05 | 1.90 |
+| c11 | 1.397／0.408 | 1.739／0.278 | 0.80 | 1.47 |
+
+⇒ **KKUTS 九张环的像素数两侧差不多，而我方每个环像素暗 1.5～2.9 倍**。c07 的延伸也多一倍（|n| 那一份）。
+**这不能读成「宽度对、颜色不对」**：两侧的环都只有 1～2 px，比一个像素窄的几何宽度只会表现成覆盖率，也就是强度（每个像素被盖住的比例），不会表现成像素数。而颜色两侧都已经关掉：内部像素两侧都全黑（264-105），alpha 两侧都不透明（264-105）。⇒ 强度差＝**亚像素级的几何宽度差**，量级只当方向（环那一栏有门槛）。264-108 那个约 1.9 倍的残差，主要住在这一半。
+
+**R47-② 按名字藏的那一臂藏到几个**（纯读，没量）：`ok.Debug.HideParts` 的 `ApplyAll`（`KKPreviewDebug.cpp`）对 `TObjectIterator<AKKPreviewActor>` 的**每一个** actor、每一个元件，按元件名或部件名**精确比对** ⇒ 名字叫 `SkinOutline_0` 的元件不管有几个都会被藏。`ok.Mat` 同样按迭代器列 ⇒ 那两个同名元件最可能是两个 actor（一个是还没被回收的旧 actor），各一个。⇒ **hs 臂按构造两个都藏到**，264-108 的量级不受这一条影响。没有用画面去证（例如藏完之后再列一次）；c12 的 `SkelOutline_N` 那一族仍然是那一臂的盲点。
+
+## 264-111（2026-12-09，F 树，f-yvonne）：参考的 KKUTS 描边输入逐卡等于我方（落在 R48 的 (a) 支）；参考的拍摄 RT 没有 MSAA，我方是 AA 方法 5 加 200% 屏幕百分比；我方宽度下扫：KKUTS 卡变暗量随宽度掉得比线性快（3.5～4.0），c08 第二步不掉——协调者 R48
+
+**参考侧**（KKOlIn12_1209，12 张，config 备份 3315／现在 3315／0 个不同，plugins 510／0；ini hash 没变）。`o_body_a` 材质：
+- KKUTS 卡（c01～c05、c11）：`_OutlineAdjust 1.5`；**c09、c10 是 2**；c12 是 3；c06（KKUTSitem）是 3。`_Farthest_Distance 100`、`_Nearest_Distance 0.5`、`_Is_BakedNormal 0`、`_Offset_Z 0`。`_Outline_Sampler`／`_BakedNormal`／`_OutlineTex` 都是 **null**（ST 1,1,0,0），全域 `_Outline_Sampler` 也是 null ⇒ 绘制时取 shader 宣告的预设。`_linewidthG` 在材质上 absent（它是全域值）。
+- c07／c08（main_skin）：这些属性全部 absent，符合「那支程序不读它们」。
+- **我方**（OlMat1209）：c01 `_OutlineAdjust 1.5`、c09 **2.0**，Far／Near／BakedNormal／Offset_Z 同上，三个贴图槽是 `T_white` ⇒ 和参考的 null＋宣告预设 white 等价（推：没有读参考 shader 宣告的预设字串）。
+⇒ **R48 的 (a) 支**：两侧同一支程序、同一组输入（c01、c09 已逐卡对上，其余 KKUTS 卡我方没逐卡读）⇒ 几何宽度按构造相同（|n| 那一份除外）⇒ 那个 1.5～2.9 倍的强度差**不是**输入造成的。
+
+**AA 状态**：
+- **参考**：拍摄 RT `antiAliasing=1`（没有 MSAA），`QualitySettings.antiAliasing=4` 对一张 aa=1 的 RT 不起作用；相机上的影像特效（FXAA／SMAA）**没读**。
+- **我方**（OlSweep1209 exec）：`r.AntiAliasingMethod = 5`（LastSetBy Console，读卡器设的），`r.ScreenPercentage = 200`（Console），`r.MSAACount = 4`（Constructor，方法不是 MSAA 时不用）。
+⇒ 我方有超采样，参考的拍摄 RT 没有 MSAA。这和「我方二元、参考部分覆盖」那个形状**方向相反**；R48 的「我方没有 AA、参考有」那个机制，在 RT 那一层**不成立**。参考相机后处理那一层没读，所以不能整个关掉。
+
+**我方宽度下扫**（OlSweep1209，同一行程，`ok.Mat set SkinOutline_0 _linewidthG` 设为 ×1／×0.5／×0.25）：
+| 卡 | D(1)−D(.5) | D(.5)−D(.25) | 比值 |
+|---|---|---|---|
+| c01 | 2160 | 596 | 3.63 |
+| c02 | 1897 | 530 | 3.58 |
+| c04 | 2038 | 509 | 4.01 |
+| c07 | 418 | 235 | 1.78 |
+| c08 | 1040 | 1005 | **1.03** |
+| c09 | 2827 | 804 | 3.52 |
+（D＝带号的 Σ(n−b)/n，较亮的那张当 n；变暗量和宽度成正比时，比值应是 2。）
+⇒ **KKUTS 卡变暗量掉得比宽度快**（3.5～4.0）：外壳越窄，被身体挡住的比例越大，所以不是一个「光栅化地板」（地板会让第二步趋近 0，比值趋向无穷，而不是稳定在 3.5～4）。**c08 的第二步和第一步一样大**，没有解释。
+**这一趟的缺陷**：`--variants` 用 `;;` 分隔变体，我在 hs 变体里写的第二条命令（`ok.Debug.HideParts SkinOutline_0`）被拆掉、没有执行 ⇒ hs 只是把宽度设回原值，等于 base（逐像素相同）⇒ 这一趟**没有「拿掉描边」的那一臂**，上面只用了相邻两档的差。6/6 张标 FAIL 是因为 exec 里的 `r.PostProcessAAQuality` 不是这个建置的 cvar（R41-⑤ 那一条还没修）。
+**没做**：R48 的「每张卡两侧内部有没有全黑像素」逐卡清单（只有 c07／c08 有，264-105）。
+
+## 264-112（2026-12-09，F 树，f-yvonne）：我方宽度下扫的绝对 D——要把我方的积分收到参考，KKUTS 卡需要把宽度乘 0.48～0.76，|n| 只给 0.87～1.06 ⇒ |n| 之外还缺约 0.5～0.7 倍的几何宽度；R49／R50 的四点；kk_reader_shots 两处会安静出错的地方——协调者 R49／R50
+
+**绝对 D**（D(w)＝Σ(n−b)/n，b＝OlSweep1209 的 ×w 那一张，n＝**Our12AB 的 hs（没有外壳）那一张**，跨行程）。**正控**：Our12AB 同一行程 base 对 hs 的积分和跨行程的 D(1) 只差 0～6（c01 3037 对 3036、c07 674 对 668）⇒ 跨行程的 no-outline 底可以用。
+| 卡 | D(1) | D(.5) | D(.25) | D(1)/D(.5) | D(1)/D(.25) | 264-108 我方／参考 | 收到参考需要的宽度倍数（对数内插） | 1/… 对照：参考剪影 \|n\| |
+|---|---|---|---|---|---|---|---|---|
+| c01 | 3036 | 1089 | 500 | 2.79 | 6.07 | 2.95 | **0.48** | 0.871 |
+| c02 | 2657 | 953 | 434 | 2.79 | 6.12 | 2.21 | **0.59** | 0.936 |
+| c04 | 2786 | 935 | 444 | 2.98 | 6.27 | 1.87 | **0.67** | 0.980 |
+| c09 | 3669 | 1364 | 588 | 2.69 | 6.24 | 1.47 | **0.76** | 1.061 |
+| c07 | 668 | 316 | 163 | 2.12 | 4.10 | 6.61 | **<0.25**（外插） | 0.225 |
+| c08 | 2759 | 1340 | 554 | 2.06 | 4.98 | 2.11 | **0.49** | 0.715 |
+
+⇒ **算术的答案**：把我方的几何宽度收窄到上表那个倍数，积分就会对上参考（这一步只用我方自己的传递函数，不需要再开一趟）。
+⇒ 而在 R48 的 (a) 支下，两侧几何宽度只差 |n| 那一份；|n| 在 KKUTS 卡给 0.87～1.06 ⇒ **还缺一个 0.5～0.7 倍的宽度因子**，输入表里没有它（输入已逐卡对上，代理 9/9）。c08（main_skin）0.49 对 |n| 0.715 ⇒ 同样缺约 0.7 倍。c07 两者都在 0.22～0.25 附近，c07 主要就是 |n|。
+⇒ 剩下的候选（没量）：实际载入的 KKUTS 描边 VS 和来源不同（R49-③：没有逐指令比）；或 dist 在绘制时不同（KKUTS 的 smoothstep 在 dist≈3 时约等于 1，载不了 2 倍；ForgeSkin 的 `dist×0.1+0.3` 最多 2 倍）。
+**和前一则的差别**：264-111 那个「3.5～4.0／c08 1.03」是用**较亮的那张当 n**、相邻两档相减算的，不是这里的绝对 D。换成固定的 no-outline 底之后，相邻两档的比值是 c01 1.79、c08 1.71（D(1)−D(.5) ÷ D(.5)−D(.25)）⇒ **264-111 的「超线性」与「c08 线性」两个读法都作废**（估计式不同；固定底的版本才是 R50 要的那一个）。
+
+**R49／R50 收下的四点**：
+- ① 参考拍摄 RT 的 aa=1 来自探针自己的 `KKCardShot.cs:960` `new RenderTexture(W, H, 24)`，那一行最后一次改是 `497864e61`（12-04），早于 KKSil12_1209 ⇒ RT 那一栏对产生参考像素的那一趟**按构造成立**，模一个具名的洞：那一趟的 DLL 是不是这份源码建的。`QualitySettings`／`allowMSAA` 只在这一趟读，不回填。
+- 光栅化地板那个机制两侧方向都反，而相机后处理是光栅化之后的重分配，按构造救不回覆盖率 ⇒ **按构造＋符号关闭**，那一读不做。
+- (a) 写成「输入相等＋读码同一支 ⇒ 几何宽度按构造相等，**模实际载入的那一份没有逐指令比**」。
+- 我方 `_OutlineAdjust` 用 `__OK_OutlineWidth = _linewidthG × _OutlineAdjust / 3` 反解：1.5（六张）／2.0（c09、c10）／3.0（c12），和参考逐卡分组 **9/9** 相同；**代理的正控 2/2**（c01、c09 直接读到）。null＋宣告预设＝white 仍然是推的。
+- `ok.Mat` 的读数没有 actor 那一维（c01 列出 4 个材质、跨两个同名元件，值都相同）。
+
+**kk_reader_shots.lua 两处修正**（这一刀只动工具，**反面测试还没跑**）：
+- `--variants` 里不带 `label=` 的那一段（几乎都是写在同一个变体里的第二条命令，被 `;;` 拆掉）以前**安静地丢掉**，现在印 `FAIL variant: ... has no label=`。264-111 那个 hs 臂就是这样没跑的。
+- `--exec` 的回答含 `not a known command` 时，印 `absent`，不再印 `FAILED`（R41-⑤）。以前一个这个建置没有的 cvar 会让整趟每一张卡都变成 FAIL，那道守门每趟都红，等于没有守门。
+
+## 264-113（2026-12-09，F 树，f-yvonne）：参考的拍摄相机上**只有 Transform 与 Camera**，0 个 command buffer，RT 没有 MSAA ⇒ 参考像素是未经任何平滑的单次采样光栅化；我方是 SMAA（`r.AntiAliasingMethod=5`）＋200% 屏幕百分比——协调者 R51
+
+**参考**（KKCamFx1209，c01／c07，config 备份 3315／现在 3315／0 个不同，plugins 510／0；ini hash 没变；探针 DLL `fnv1a32=3d81a55f`、79360 bytes）：
+- 拍摄相机 `OpenKoikatsu KK shot camera`：`components=Transform,Camera`，`cmdbufs=0`，`hdr=True`，Forward。RT `antiAliasing=1`。
+- `Camera.main`（探针只从它 `CopyFrom` 设定）挂着一串影像特效（AmplifyOcclusion、BloomAndFlares、AmplifyColor、Vignette、CrossFade 等，几个是关着的）和 1 个 command buffer。这些都是**元件**，`CopyFrom` 不会带过来 ⇒ 拍摄相机上一个都没有（**量到**，不是推的）。
+⇒ **参考那一侧的拆分栏没有被模糊**：每个像素是单次采样。R51-② 担心的「参考被平滑，所以环像素多、逐像素浅」**在参考侧不成立**。
+⇒ 那它边界上那些 0.4～0.95 的部分值（264-104／105）**不是**抗锯齿造成的。来源没读（候选：环边界像素里，身体在 nool 那张和 base 那张的明暗差）。
+**我方**：`r.AntiAliasingMethod = 5`＝**SMAA**（`SceneView.cpp:236-244` 的枚举：0 off／1 FXAA／2 TAA／3 MSAA／4 TSR／5 SMAA），`r.ScreenPercentage = 200`。⇒ **只有我方被平滑**：先在两倍解析度渲染，再缩回去，加上 SMAA。
+⇒ 拆分栏的混淆只在我方一侧，方向是：我方的环像素被摊开（延伸变大、逐像素变浅）⇒ ours/ref 的延伸比**偏高**、强度比**偏低**；和门槛偏向（延伸偏高）同号 ⇒ **对「延伸」栏，两个偏向同号，去偏之后的延伸比只会更低** ⇒ R51-③ 撤回的那一句在参考没有模糊之后**又成立**：「我方的环不比较宽」得到一个单向的界（延伸比 ≤ 量到的 0.80～1.35）。强度比也一样，去偏后**只会更高**。
+**积分**（R51-⑤）：对模糊免疫，264-112 的结论（|n| 之外缺 0.5～0.7 倍宽度）不受这一条影响。
+
+**264-108／111 那几趟的 AA 归属（R51-①）**：以前的趟没有留下 DLL 的 hash，KKSil12_1209 与 KKOlIn12_1209 之间我改过探针（加了 `outline_inputs` 那几行）⇒ **两趟的 DLL 按构造不同，hash 比对答不了**。拍摄相机与 RT 那几行（`KKCardShot.cs:955-959`）在两份源码里相同 ⇒ RT aa=1、无元件对 KKSil12_1209 仍然是「按构造」，没有升成「量到」。`run_kk_card_shot.lua` 从这一趟起把 DLL 的 fnv1a32 写进 `probe_dll.txt`，以后可以比。
+
+## 264-114（2026-12-09，F 树，f-yvonne）：**更正 264-112 的算术**——固定底的相邻两档比值是 c01 3.31、c08 1.81，不是 1.79／1.71；参考 `_DetailMask_ST` 12/12 都是 1,1／0,0、Repeat ⇒ 两侧 ST 那一格关掉；|n| 的阶段写明——协调者 R53
+
+**① 算术更正**：264-112 写「换成固定底之后，相邻两档的比值是 c01 1.79、c08 1.71」，**从同一张表重算不出来**。正确算式：c01 (3036−1089)／(1089−500)＝1947／589＝**3.31**；c08 (2759−1340)／(1340−554)＝1419／786＝**1.81**。⇒ 作废的只有 264-111 的「c08 1.03（线性）」；c01 的「超线性」**还在**（固定底 3.31，264-111 的移动底是 3.63）。**264-112 那句「两个读法都作废」撤回。**
+同一份资料、两个基底（移动的「较亮那张」对固定的 no-outline 图）给出不同的比值，而两者名字都叫「扫掠的步差比」。以后写比值要带基底。
+
+**② `(1−_DetailMask.b)`**：参考 `_DetailMask_ST` 在 KKSil12_1209 的 12 张都是 `scale=1,1 offset=0,0 wrap=Repeat`（264-106 那几行，当时只引了 c07／c08）；我方 c01／c07／c09 读回 `1 1 0 0`（OlMat1209）⇒ **ST 两侧相同，这一格关掉**。剩下的是 UV 来源（两侧都没读）和其余八张的逐卡位元。
+若残差全部由它承担，参考需要 `b≈0.32～0.48`。而 **c01 的残差最大（0.55）**，它的贴图位元两侧逐位元相同（帐本：解码后 0.0506 对 0.0507）⇒ 在 c01 上，除非两侧取样的 UV 不同，**这个候选载不了 c01**。
+**③ |n| 的阶段**：`BakeMesh` 在拍摄那一刻的姿态（上了动画姿势、蒙皮之后），法线**没有重新归一化**（有散布 0.715～1.061）。剪影按**归一化后**的方向挑（`|n̂·(0,0,−1)|<0.2`）。它是绘制时 `|Σw·M·n|` 的代理：同一个姿态、同一个骨骼，但 GPU 那一份没有读回。
+**④ 物件 scale**：参考 renderer 的 lossyScale 12/12 是 1；rootBone（cf_j_hips）的 lossyScale 逐卡是 0.84～1.07（c07 0.408、c08 0.600）。**我方**的原生描边程序在 WPO 里用单位矩阵、位置已经在世界空间（264-105 那一读）⇒ 我方的物件 scale 按构造是 1。
+**新的未读点**：Unity 对 SkinnedMeshRenderer 绘制时的 `unity_ObjectToWorld` 是 renderer 的变换还是 rootBone 的变换，没读。若是后者，KKUTS 那支没有逐轴补偿的程序会让参考宽度再乘上 hips 的 scale（c01 0.888）。这个量级载不了 0.55，**但它是公式里的一个乘数，而且两侧不对称**。
+
+## 264-115（2026-12-09，F 树，f-yvonne）：用**几何带**（剪影 ±4 px，不设门槛）拆扫掠——KKUTS 卡上的暗度两侧都只落在剪影两侧各一个像素（bin 0／+1）；我方**每个 bin 都更暗，而且偏向身体自己那一侧的边界像素**；收窄宽度时我方的分布不跟着变窄。R54 的 (a)／(b) 两支都不是——协调者 R54-③
+
+**做法**：S＝自己那一侧的 no-outline 对 no-body 差 >4。到剪影边的有号距离 d：里面那一侧 0／−1…−4（0＝身体最外一圈的像素），外面 +1…+5。逐 bin 加总 Σ(n−b)/n，n＝no-outline 那张（参考 nool；我方 Our12AB hs，跨行程，264-112 的正控差 0～6）。报每单位剪影长度的积分、暗度加权的质心与标准差（px）。
+
+| 卡 | 参考 积分／质心／散布 | 我方 ×1 | 我方 ×0.5 | 我方 ×0.25 |
+|---|---|---|---|---|
+| c01 | 0.140／+0.49／0.64 | 0.412（2.95）／+0.39／0.61 | 0.147（1.05）／+0.27／0.63 | 0.068（0.48）／+0.22／0.55 |
+| c02 | 0.208／+0.53／0.66 | 0.507（2.44）／+0.39／0.56 | 0.182（0.88）／+0.32／0.52 | 0.083（0.40）／+0.25／0.49 |
+| c04 | 0.246／+0.56／0.61 | 0.508（2.07）／+0.42／0.55 | 0.169（0.69）／+0.30／0.56 | 0.080（0.33）／+0.20／0.51 |
+| c09 | 0.455／+0.71／0.57 | 0.679（1.49）／+0.50／0.54 | 0.251（0.55）／+0.35／0.55 | 0.107（0.23）／+0.27／0.54 |
+| c08 | 0.449／+0.78／0.98 | 0.903（2.01）／+0.72／1.06 | 0.437（0.97）／+0.29／0.88 | 0.178（0.40）／+0.05／0.81 |
+| c07 | 0.170／+0.58／0.49 | 1.107（6.52）／**+1.43**／0.87 | 0.535（3.15）／+0.79／0.55 | 0.279（1.64）／+0.46／0.47 |
+
+逐 bin（c01）：参考 `0:483 +1:564`，其余 bin ≤10；我方 ×1 `0:1597 +1:1266`，×0.5 `0:695 +1:315`。
+⇒ **KKUTS 卡**：
+- 两侧的暗度都只在 bin 0 与 +1，散布约 0.6 px，收窄宽度时我方的散布几乎不动（c01 0.61→0.63→0.55）⇒ 环的几何延伸在这个解析度下**两侧都量不出差**。
+- 差别在两件事：(i) 我方**每个 bin 都更暗**（c01 bin 0 是 3.3 倍、+1 是 2.2 倍）；(ii) 我方的暗度**偏向 bin 0**，也就是身体自己最外一圈的像素。质心我方 +0.39～0.50 对参考 +0.49～0.71，宽度越窄越往里走。
+- ⇒ 积分在 ×0.5 对上（c01 1.05），但分布不同：×0.5 的 bin 0 是 695 对参考 483，+1 是 315 对 564。**那是只对上积分，不是对上环**，和 R54 的提醒一致。
+- ⇒ R54 的两支都不是：(a) 要求延伸与强度同时回到约 1，而质心对不上；(b) 预测延伸变成约 0.38，而几何带上的散布不随宽度变。剩下的形状是「**我方外壳在身体自己的边界像素上画得更多、更暗**」，和 264-104 的「+1 压暗只在 4-邻接剪影外的像素」是同一件事的两侧。候选（没量）：外壳与身体在剪影像素上的深度比较（参考 OUTLINE 是 Cull Front、LEqual、Offset 0；我方 Masked、TwoSided＋`clip(-FaceSign)`），以及我方 200%＋SMAA 缩回去时把外壳摊进边界像素。
+- **c07**：我方的暗度延伸到 +2／+3（质心 +1.43），参考只到 +1 ⇒ 那是真的几何宽度，也就是 |n| 那一份。c08 两侧都有 +2。
+
+## 264-116（2026-12-09，F 树，f-yvonne）：每个 bin 拆成「被画到的位置数」×「那些位置的平均暗度」——**位置数两侧一样，平均暗度我方是参考的 2～3 倍**；参考 KKUTS 卡的边界像素几乎没有一个全黑——协调者 R55-③
+
+**做法**：同 264-115 的几何带，只看 bin 0（身体最外一圈）与 +1（外面第一圈）。「被画到」＝`n−b>2`（比 ±1 抖动高一级；门槛只用来数位置，暗度均值只在这些位置上算）；「全黑」＝`b<0.15n`。参考是 KKSil12_1209，我方是 Our12AB ×1。
+
+| 卡 | bin | 参考：画到／总数、均值、全黑 | 我方：画到／总数、均值、全黑 |
+|---|---|---|---|
+| c01 | 0 | 3579/7668（47%）、0.135、4 | 3746/7015（53%）、**0.437**、50 |
+| c01 | +1 | 2529/6380（40%）、0.223、0 | 2991/6198（48%）、**0.453**、46 |
+| c02 | 0 | 70%、0.124、1 | 70%、0.430、11 |
+| c02 | +1 | 53%、0.226、3 | 51%、0.461、13 |
+| c04 | 0 | 72%、0.135、3 | 69%、0.418、13 |
+| c04 | +1 | 60%、0.244、14 | 56%、0.442、13 |
+| c09 | 0 | 75%、0.160、12 | 72%、0.452、191 |
+| c09 | +1 | 82%、0.397、555 | 71%、0.541、499 |
+| c08 | 0 | 42%、0.130、4 | 47%、0.511、240 |
+| c08 | +1 | 52%、0.641、627 | 52%、0.939、1209 |
+
+⇒ **位置数两侧相同**（差在几个百分点内）⇒ 深度／裁切／覆盖那一族（「画到更多位置」）**没有支撑**。
+⇒ **差全部在每个位置的平均暗度**：bin 0 是 0.12～0.16 对 0.42～0.51（约 3 倍），bin +1 是 0.22～0.40 对 0.44～0.54。
+⇒ **参考 KKUTS 卡的边界像素几乎从来不是全黑**（c01 的 bin 0 只有 4 个、bin +1 是 0 个），而参考拍摄是单次采样、没有平滑（264-113）。单次采样下，一个被描边盖住像素中心的像素应该是全黑。⇒ **参考那 47%～75% 被压暗 13%～24% 的边界像素，不是「被描边盖住」的像素**。来源没读（候选：base 对 nool 之间身体自己的明暗差，例如 MPB 改了 renderer 之后的批次或光照）。
+⇒ c09／c08 的 +1 有几百个全黑像素，那才是参考描边真正盖住的地方。
+
+**R55-⑤ 我方描边 pass 的深度状态（纯读）**：`PrepareRuntimeSharedMaterial.cpp:205` 外壳是 `BLEND_Masked`、`TwoSided`、`OpacityMaskClipValue 0.5`，没有设 depth test／depth write／depth offset ⇒ 用 Masked 的预设：深度测试、深度写入都开，走 prepass（`r.EarlyZPass=3`、`EarlyZPassOnlyMaterialMasking=1`）。prepass 有没有算 WPO **没读**（UE 的 depth-only 顶点着色器会跑 WPO，这是推的）。
+
+**下一步的意义改了**：「画到的位置数相同、每个位置多暗」⇒ 我方 200%＋SMAA 缩回去之后，一个被外壳盖住一部分的像素会得到部分暗度，这和参考单次采样的「全有或全无」不是同一种量。要比的那一臂（我方 `r.ScreenPercentage 100`＋`r.AntiAliasingMethod 0`）现在**最直接**：它让我方也变成单次采样。照 R55-④ 先登记：积分可能上升、分布会变锐；判准是 bin 0／+1 的「全黑」比例与均值是否靠近参考，不是积分。
+
+## 264-117（2026-12-09，F 树，f-yvonne）：KKUTS 描边的颜色与混合两侧都读到了——**w=0 时线色是黑的，不是 0.5 灰**；参考 KKUTS 的 OUTLINE pass 是 `One Zero`、ZWrite On、LEqual、Cull Front、Offset 0（不透明）；PS 在两侧都写 `o0.w=1` ⇒ 「步长不同」那个候选两侧都死——协调者 R56
+
+**纯读，KKUTS 描边像素程式**（`KKUTSOutlinePrograms.inl`，`GKKUTSOutlineProgram`，cb0 的位移按 `GKKUTSOutlineUniforms` 换成名字）：
+- `r0.xyz = mad(_LineColorG.rgb, _LineColorG.w, _LineColorG.w)` ⇒ **线色＝rgb×w＋w**；两侧 `_LineColorG=(0.5,0.5,0.5,0)` ⇒ **线色＝0（黑）**。R56-② 的「0.5 灰」漏了这一行：rgb 0.5 只有在 w>0 时才进得了颜色。
+- 之后乘 `_OutlineColor_Adjust`（1）。最终 `o0.xyz = mad(_Is_OutlineTex, …, r1)`，`r1 = mad(_Is_BlendBaseColor, …, r0×光照项)` ⇒ 两个开关都是 0 时（帐上两侧已比过相同），**输出就是黑**。
+- `o0.w = 1.0`（常数）。
+**纯读，参考 KKUTS shader 的 pass 状态**（`[nHaruka] KKUTS v2.3.zipmod` 的 `abdata/chara/kkuts.unity3d`，用 264-96 那支读法）：第一个 pass（没有 LightMode，即 OUTLINE）`rtBlend0 src=1 dst=0`（One Zero）、colMask 15、`zWrite=1`、`zTest=4`（LEqual）、`culling=1`（Front）、`offset=0,0`。FORWARDBASE 也是 One Zero。
+**我方**：外壳 `BLEND_Masked`、不透明、PS 输出 `float4(o0.rgb,1.0)`（264-105）。
+⇒ **两侧都是不透明的黑色写入** ⇒ R56-④ 的机制（参考在 w=0 是最浅的一端、我方忽略 alpha 按全强度写）**按读数不成立**：参考 w=0 写的是全黑，不是最浅。R56-② 的后半句（「c09／c08 的 +1 全黑像素，一个 0.5 灰的写入产生不了」）也跟着撤回：那些全黑正是黑色描边盖住像素中心的样子，和单次采样一致。
+⇒ **那么 264-116 的形状要重新读**：参考单次采样、描边是不透明的黑 ⇒ 一个被描边盖住像素中心的参考像素应该全黑。而参考 KKUTS 卡的边界像素几乎没有全黑（c01 bin 0 只有 4 个）⇒ **参考在 KKUTS 卡上几乎没有盖住任何边界像素的中心**；那 47%～75% 被压暗 13%～24% 的像素来源不明，不是描边覆盖。而我方 200%＋SMAA 下，次像素的外壳会摊成部分暗度（均值 0.43）。
+⇒ 剩下最直接的问题：**参考的 KKUTS 外壳在剪影上到底有没有露出来**。几乎没有全黑像素，说明它的外扩在这个取景下大多不到半个像素，或者被身体挡住。这又回到宽度，不过是在「是否越过像素中心」这个尺度上，而不是环宽的尺度。
+**没做**：R56-⑥ 的两个参考 base 对照（手上没有同组态的第二张 base）；我方 `_LineColorG.w` 的恒等臂（两侧都是不透明，那一臂按构造不动，已不必跑）。
+
+## 264-118（2026-12-09，F 树，f-yvonne）：参考以 **4 倍像素**重拍（同取景）——外壳显出一条真的全黑带，换回 1× 的覆盖宽度 c01 0.18、c04 0.45、c09 0.75 px；和我方 1×（200%＋SMAA）比，c04 1.12、c09 0.91，**只有 c01 还差 2.2 倍**。1× 参考的「几乎没有全黑」是单次采样把次像素外壳吃掉了——协调者 R57-⑥
+
+**探针**：`OK_KK_SCALE=<1..4>`（runner `--scale`）把每张拍摄放大成 n 倍像素，取景不变。KK4x1209：c01、c04、c09，6400×4000，config 备份 3315／现在 3315／0 个不同，plugins 510／0，ini hash 没变。
+**量法**：同 264-115 的几何带（4× 时带宽 ±12），逐 bin 印 Σ(n−b)/n／hit 数／全黑数；积分÷剪影长度，再 ÷4 换回 1× 像素。
+**正控（同一张图里的已知特征）**：剪影长度在 4× 应正好 ×4。c04 **4.07**、c09 **4.00** ✓；**c01 5.78** ✗：c01 的 4× 剪影比预期长，原因没查（可能是 S 遮罩在 4× 多抓了头发或衣缘）⇒ c01 的「每单位长度」分母偏大，它的宽度**偏低**，这一格未判。
+**参考 4× 逐 bin**（4× 像素；sum／hit／full）：
+- c01：`+1:18438/19035/18278 +2:10535/18052/6767 +3:430/2552/15` ⇒ 一条约 1.5 个 4× 像素的全黑带；
+- c04：`+1:18557/19029/18452 +2:13680/18244/10842 +3:1795/6876/498`；
+- c09：`+1…+3` 全黑，`+4:3084/7368/1783 +5:942/1638/626`。
+⇒ **参考的外壳在剪影上确实存在，是一条实心的黑带**；1× 下它比像素中心的间距窄，单次采样几乎抓不到，所以 264-116 的「参考边界几乎没有全黑」是**取样假象**，不是外壳不存在。
+
+| 卡 | 参考 4× 覆盖宽度（1× px） | 我方 1× 覆盖宽度（264-115 ×1） | 我方／参考 | `_OutlineAdjust` | 参考剪影 \|n\| |
+|---|---|---|---|---|---|
+| c01 | 0.184（正控失败，偏低） | 0.412 | 2.24 | 1.5 | 0.871 |
+| c04 | 0.454 | 0.508 | **1.12** | 1.5 | 0.980 |
+| c09 | 0.746 | 0.679 | **0.91** | 2.0 | 1.061 |
+
+⇒ **对 c04、c09，我方和参考差在 ±12% 之内**；264-108 的 1.9 倍「共同残差」**大部分来自参考 1× 单次采样把次像素外壳的覆盖抹成约 0**，不是我方真的宽。我方 1× 有 200%＋SMAA，覆盖被保留下来。
+⇒ **c07 那一份（|n|）不受这一条影响**：c07 的环在我方延伸到 +2／+3（264-115），是真的几何宽度。
+⇒ **对这一列的影响**：拿 1× 参考图判描边宽度或深浅，一律偏向「我方太暗」。参考要用 ≥4× 拍，或者两侧用同一种采样。12 张 KKShotCoord12 参考都是 1× 单次采样。
+**未判**：c01（正控没过）；c02／c03／c05／c10／c11 没拍 4×；c08（main_skin）没拍。
+
+## 264-119（2026-12-09，F 树，f-yvonne）：c01 的 4× 剪影长度正控失败，成因定位到画面下方两成——S 遮罩在那里破碎（面积比正常、边界多），不是取景或尺度错——协调者 R58-①
+
+**纯计算**（KK4x1209 对 KKSil12_1209，S＝nool 对 hide 差 >4）：
+- **面积比** 4×／1×：c01 **15.93**、c04 15.94、c09 15.95（应为 16）⇒ 三张的遮罩面积都正确缩放，c01 的取景和尺度没问题。
+- **剪影长度比**按画面高度十等分（4×／1×）：c04、c09 每一带都在 4.0～4.6。c01 第 2、3 带 4.7／5.7，**第 7、8 带 8.6／7.9**，其余带都是 4.0～4.2。
+⇒ 面积对、边界多 ⇒ c01 的 S 遮罩在下方（约第 7、8 带，躯干下部到大腿）和第 3 带**破碎**：那里的身体和它背后的东西亮度差接近 4 的门槛，4× 时会裂成很多小块。成因是遮罩的门槛，**不是描边**。
+⇒ 修法（没做）：分母改用填洞后的最大连通区的外边界，或在那几带把门槛换成颜色差。在那之前 c01 的 4× 宽度**不引用**。
+**1× 的污染（R58 的分母问题）**：同一个量在 1× 上没有真值可比。1× 的每带边界数是 c01 第 7、8 带 1564／1029，c04 同两带 200／343 ⇒ c01 在 1× 那两带的边界也明显偏多，**264-108、112、115、116 里 c01 那一列的「÷剪影长度」很可能也被灌大**（分母偏大 ⇒ c01 的数字偏低）。其余 11 张的 1× 有没有同样的破碎带**没逐张查**。
+
+**R58 收下的几件**：|n| 回到未判（r261 的 4/4 单调用的是 1× 全黑计数，正是 264-118 判成取样假象的那个量；4× 的 c04／c09 宽度比 1.64 对 |n| 比 1.08 不成比例）。R28 默认关的原始理由（参考等效黑宽 0.15／0.31）是 1× 的数，理由已经不存在；**不翻旗标**，等那 9 张的 4× 与我方 4×。不宣告「描边已匹配」。
+**我方 4×（R58-②）没做**：`kk_reader_shots` 的截图尺寸跟着读卡器视窗，`r.ScreenPercentage` 只改内部解析度、不改输出尺寸 ⇒ 要拍 4× 需要先找到怎么把读卡器的输出尺寸放大（视窗尺寸或 HighResShot），还没查。
+
+## 264-120（2026-12-09，F 树，f-yvonne）：填洞后最大连通区外边界当分母——三个正控在 4× 上都过（c01 也过了）；我方积分在 SP200/AA5、SP200/AA0、SP100/AA0 三种取样下差 ≤5%，只有 SP100＋SMAA 掉约 30%；同分母、积分对积分：我方／参考 4× ＝ c01 1.42、c04 1.08、c09 0.94——协调者 R59
+
+**新分母**（`fill.lua`）：S＝no-outline 对 no-body 差 >4，4-连通取最大元件，从画面边界往内淹没、填掉洞，取外边界像素数。逐卡报元件数与被丢掉的面积占比。
+**1×（两侧，11 张）**：丢掉的面积占比 c01～c06、c09～c11 都 ≤0.014% ⇒ 可用；**c07 49.4%／50.2%、c08 57.0%／57.7%** ⇒ 那两张（Q 版）的身体在 S 里分成两个大块，**按规则未判**，不进任何比值。c01 的分母从 7668 变成 **4959**（其余卡在 4750～4980），也就是 264-108／112／115／116 里 c01 那一列的旧分母大了约 1.55 倍 ⇒ 那几节 c01 的数字都偏低，**旧数与新数不混表**。
+**4× 参考的三个正控**（c01、c04、c09）：面积 ×15.94／15.94／15.95；剪影长度 ×4.07／4.00／4.00；逐带边界 c01 只有第 3 带 5.1，其余 4.0～4.1 ⇒ **三张都过**（c01 在 264-118 是 5.78）。
+**第三个正控（c04／c09 不能明显改变）没过，而那是一笔读数**：c04 0.454→0.533、c09 0.746→0.821（1× px）。这一次同时换了两件——分母（填洞）**和**积分范围（整张图，264-118 只积分 ±12 的几何带）⇒ 改变来自哪一件没拆开。
+
+**我方积分的取样不变性**（OlSamp1209，c01／c02／c04／c09，同一行程，`r.ScreenPercentage` 与 `r.AntiAliasingMethod` 用 `--variants` 逐一切换，每种组态各拍有外壳与藏外壳一对，exec 读回 SP 与 AA 生效；4/4 张 0 failed）。积分／剪影长度（1× px），括号是 hit／全黑像素数：
+| 卡 | SP200 AA5（产品） | SP100 AA5 | SP200 AA0 | SP100 AA0 |
+|---|---|---|---|---|
+| c01 | 0.595（7403／95） | **0.407** | 0.602 | 0.599（3054／3053） |
+| c02 | 0.560 | **0.401** | 0.569 | 0.593 |
+| c04 | 0.575 | **0.366** | 0.587 | 0.564 |
+| c09 | 0.772 | **0.605** | 0.764 | 0.820 |
+⇒ **三种组态的积分差 ≤5%**：SP100 AA0 是单次采样（hit 几乎全是全黑，c01 3054／3053），和 200% 超采样给出同一个积分。⇒ 「次像素外壳的积分对取样方式不变」在我方是**量到的**。
+⇒ **例外是 SP100＋SMAA**：掉 22%～36%。SMAA 在原生解析度下会把细线当锯齿抹掉，**不是单位和**（R59 那句「SMAA 近乎单位和」在 SP100 下不成立；SP200 下 AA5 对 AA0 差 ≤2%，成立）。产品组态是 SP200＋AA5 ⇒ 积分可用。
+⇒ R58-② 的「我方也拍 4×」**不必做**：积分已经和取样无关。分布的主张（全黑比例、hit%）仍然要同取样。
+
+**同分母、积分对积分**（参考 4× 换回 1× px，我方 SP200 AA5）：c01 0.419 对 0.595 ⇒ **1.42**；c04 0.533 对 0.575 ⇒ **1.08**；c09 0.821 对 0.772 ⇒ **0.94**。
+⇒ c04、c09 两侧在 ±8% 之内；c01 我方多 42%。三张，c07／c08 按规则未判，其余 7 张没有 4× 参考。**不宣告描边已匹配**。
+
+## 264-121（2026-12-09，F 树，f-yvonne）：2×2 拆开——c04／c09 第三个正控的移动**来自积分范围**（整图对 ±12 带），不是分母；而参考自己的 1× 积分（新分母、整图）比它的 4× 低 1.6～1.85 倍，**我方的单次采样却不丢积分** ⇒ 两侧不对称，冲突、未解——协调者 R60
+
+**① 2×2**（参考 4×，换回 1× px；分母 旧＝没填洞的 S 边界、新＝填洞外边界；范围 带＝±12 的几何带、整＝整张图）：
+| 卡 | 旧分母 | 新分母 | 带／旧 | 带／新 | 整／旧 | 整／新 |
+|---|---|---|---|---|---|---|
+| c01 | 44298 | 20205 | 0.184 | 0.404 | 0.191 | 0.419 |
+| c04 | 20366 | 19335 | 0.454 | 0.478 | 0.506 | 0.533 |
+| c09 | 19086 | 19086 | 0.746 | 0.746 | 0.821 | 0.821 |
+⇒ c09 的分母完全没变，0.746→0.821（+10%）**全部来自范围**；c04 分母 +5%、范围 +11%。⇒ 那个控制的失败是**范围**造成的：整张图多收了 ±12 带以外的暗度（远处的尾巴，或带外别的部件的差），**不是旧的 c04／c09 被污染过**。c01 的移动主要是分母（×2.2）。
+⇒ 以后的比值统一用「**带／新**」（几何带、填洞分母）；264-120 的同分母比值改成带对带重算（我方那一侧还没在 ±12 带上重算）。
+
+**② 参考自己的 1× 积分**（KKSil12_1209，新分母）：
+
+| 卡 | 1× 旧分母 | 1× 新分母 | 1× 带／新 | 1× 整／新 | 4× 整／新 | 4×／1×（整） |
+|---|---|---|---|---|---|---|
+| c01 | 7668 | 4959 | 0.216 | 0.227 | 0.419 | **1.85** |
+| c04 | 4998 | 4832 | 0.254 | 0.298 | 0.533 | **1.79** |
+| c09 | 4767 | 4767 | 0.455 | 0.510 | 0.821 | **1.61** |
+（其余卡 1×：c02 0.254、c03 0.272、c05 0.269、c06 0.629、c10 0.394、c11 0.486（整／新）；c07／c08 被规则判未判。）
+⇒ **参考的积分在 1× 就是比 4× 低 1.6～1.85 倍**。而我方 SP100 AA0（单次采样，c01 hit 3054、全黑 3053）的积分和 200% 超采样一样（264-120）。⇒ **两侧都是单次采样，一侧保住积分、一侧没有** ⇒ 264-118 的「1× 单次采样把参考的次像素外壳抹掉」**在我方这一侧被否证**：单次采样对一条随机位置的细线，期望上会保住积分（盖住像素中心的机率＝宽度），我方正是如此。
+⇒ **冲突、未解**。两个候选要分开：(i) 参考的 1×（KKSil12_1209）与 4×（KK4x1209）是**两趟**，姿势、时间、状态可能不同，这个差是**跨趟**的，不是解析度造成的；(ii) 参考在 1× 下外壳的位置**系统性地**避开像素中心（例如半像素偏移），所以单次采样的期望不成立。
+⇒ 判别式（一个 KK 窗口）：同一趟里拍 c04、c09 的 1× 与 4×（两次 `--scale`，或探针在一趟里各拍一张）。同趟仍然差 1.6 倍 ⇒ (ii)；同趟一致 ⇒ (i)，那 1.6～1.85 是跨趟的差，要找出是哪一项状态不同。
+**R28 那个 0.15／0.31 的定义**：264-100 的「等效黑宽」＝Σ_带 n(1−比值)÷剪影长度，**是每单位长度的积分**，用的是 1× 参考、旧分母 ⇒ 它同时受上面这个 1.6～1.85 倍的不对称、和 c01 型的分母问题影响，**偏低**；能不能救回来，取决于判别式落在哪一支。
+
+## 264-122（2026-12-09，F 树，f-yvonne）：参考 1× 与 4× 的压暗直方图——4× 是「轻度 0～0.4」加「全黑」两群，**1× 只有轻度那一群，全黑几乎消失**；那不是单次采样（我方单次采样是 100% 全黑），也不像 SMAA（我方 SP100＋AA5 的质量在 0.5～0.9）；两趟的身体平均亮度差 ≤0.15% ⇒ 粗的状态差排除。机制未定——协调者 R61
+
+**同一把尺**：±3（1×）／±12（4×）的几何带、填洞分母；直方图只算 hit（`n−b>2`）的像素，按压暗比例 (n−b)/n 分十格；「全黑」＝≥0.9。
+
+| 来源 | 带／新（1× px） | 全黑占比 | 直方图 0…9（%） | 身体平均亮度 |
+|---|---|---|---|---|
+| c01 参考 1× | 0.215 | 0% | 23 43 29 2 2 0 0 0 0 0 | 219.14 |
+| c01 参考 4× | 0.404 | 46% | 10 17 13 5 9 0 0 0 0 46 | 219.49 |
+| c01 我方 SP200 AA5 | 0.568 | 1% | 9 10 10 11 13 20 15 9 2 1 | 218.36 |
+| c01 我方 SP100 AA5 | 0.346 | 11% | 9 5 2 2 7 17 24 15 8 11 | 217.39 |
+| c01 我方 SP100 AA0 | 0.444 | 100% | 0 … 0 100 | 217.59 |
+| c04 参考 1× | 0.253 | 0% | 24 41 26 4 6 0 0 0 0 0 | 224.04 |
+| c04 参考 4× | 0.478 | 51% | 9 15 12 5 8 0 0 0 0 51 | 224.36 |
+| c04 我方 SP200 AA5 | 0.542 | 0% | 10 10 11 11 12 21 16 6 1 0 | 224.09 |
+| c09 参考 1× | 0.454 | 7% | 18 30 23 8 13 0 0 0 0 7 | 230.79 |
+| c09 参考 4× | 0.746 | 64% | 7 11 9 3 6 0 0 0 0 64 | 231.10 |
+| c09 我方 SP200 AA5 | 0.699 | 5% | 9 11 9 8 10 18 9 10 10 5 | 228.96 |
+
+⇒ **参考 4× 是二元的描边**（0.5～0.9 那几格是 0，全黑 46%～64%），再加一群和描边无关的轻度压暗（0～0.4，两侧都有，就是帐上那个没归因的 13～24%）。
+⇒ **参考 1× 的全黑几乎消失**（c01、c04 0%，c09 7%），只剩轻度那一群。照单次采样的期望，c01 应有约 0.4×4959≈2000 个全黑像素，实际约 0 个。
+⇒ **不是单次采样**：我方 SP100＋AA0 的直方图 100% 在全黑那一格，积分保住。**也不像后处理 AA**：我方 SP100＋AA5 的质量落在 0.5～0.9，而参考 1× 在 0.5 以上几乎没有东西。⇒ R61 的「原生解析度的后处理 AA」候选**按直方图不成立**；参考 1× 的样子是「描边在那一趟根本没画出来，或被挡住」，只剩轻度那一群。
+⇒ **(i) 的粗略版本死**：两趟的身体平均亮度差 0.16%～0.14%（c01 219.14／219.49），剪影长度差 0.1%～1.8%（264-121）。
+⇒ **机制未定**。剩下的：1× 那一趟里描边 pass 有没有画（例如那一趟有某个状态让外壳被身体挡住，或外扩为 0）。同一趟拍 1× 与 4× 现在是**判得开**的那一步：同趟 1× 也没有全黑 ⇒ 是 1× 解析度下的某个东西（深度精度、某个和 RT 尺寸有关的输入）；同趟 1× 有全黑 ⇒ 是 KKSil12_1209 那一趟的状态。
+**我方带／新**（±3，填洞分母）对参考 4×：c01 0.568／0.404＝**1.41**，c04 0.542／0.478＝**1.13**，c09 0.699／0.746＝**0.94**（n=3，不平均）。
+**R28 的两张**：264-100 的等效黑宽 1.09／0.69 对 0.15／0.31 是 **c07、c08**，正是被分母规则判未判的那两张 ⇒ 重判 R28 要先有多元件分母规则。
+**R61-④ 的算术**：4×≈1.42×1×＋0.097（c01／c09 两点定，c04 预测 0.520 对 0.533）是整图版本的数；在 1× 那一趟描边是否画出都不确定之前，不配机制。
+
+## 264-123（2026-12-09，F 树，f-yvonne）：参考 1× 在两趟之间**逐像素相同**（KKSil12_1209 与 KKCamFx1209，c01 每一个统计量都一样）⇒ 1× 是决定性的，「那一趟的状态」那一支死；c01 1× 剪影外侧的全黑是 0 个 ⇒ 遮挡那一支死，描边在 1× 根本没写；c09 外侧有 554 个——协调者 R62
+
+**① 纯读，探针两端**：`OK_KK_SCALE` 只改 `W`／`H`（`new RenderTexture(W, H, 24)` 与 `ReadPixels` 的尺寸），相机（同一个 `CopyFrom(Camera.main)` 后的拍摄相机）、`orthographicSize`、位置、`Render()` 路径、光源与 MPB 臂都不变。1× 与 4× 之间按源码**只差 RT 尺寸**（以及 4× 那一趟的 DLL 多了 `outline_inputs`／`camera_effects` 那几行纯读）。
+**免费的「同趟」替代**：KKCamFx1209（另一趟、最新的 DLL，1×）的 c01 和 KKSil12_1209 的 c01，**带／新 0.215、hit 6236、直方图、身体亮度 219.14 全部相同** ⇒ 参考 1× 跨趟、跨 DLL 版本都是**决定性的**，没有「那一趟的状态」可以造成差别 ⇒ R62-③ 的第二支（KKSil12_1209 那一趟的状态）**死**；剩下的是**随 RT 尺寸变、而且造成总量损失**的东西。
+**② 按带的符号拆全黑**（±3 带，KKSil12_1209）：c01 外侧（剪影外）**0** 个、内侧 4 个；c09 外侧 **554** 个、内侧 13 个。⇒ c01 在 1× 剪影外一个全黑都没有；Cull Front 的外壳按构造活在剪影外侧，身体挡不到那里 ⇒ **遮挡那一支死，c01 的描边在 1× 是「没写」**。c09（`_OutlineAdjust` 2、4× 宽 0.75 px）在 1× 有写。
+⇒ 形状像一个**门槛**：4× 宽约 0.4～0.5 px（1×）的卡在 1× 完全不写，0.75 px 的卡写出一部分。而我方 SP100＋AA0 对 0.44 px 的外壳照样 100% 全黑、积分保住（264-120／122）。
+**机制未定**。候选（没量）：Unity 那一侧在 1× 下外壳三角形退化（外扩小于一个像素时，背面那一圈被光栅化成零面积），或某个按屏幕尺寸缩放的输入（全域值、`_ScreenParams`）在 1× 把宽度再压小。
+**下一步（一个 KK 窗口，c01／c04／c09）**：同一张卡拍 `--scale` 1／2／3／4，画出「全黑数（÷剪影长度）对尺度」的曲线。门槛型会在某个尺度突然跳起来，按屏幕比例缩放的会平滑变化。
+**R62-4 收下**：我方／参考 4× 写成「逐卡 0.94～1.41，n=3」，c09 的 0.94 方向相反，自己一列。R28 旗标不翻。
+
+## 264-124（2026-12-09，F 树，f-yvonne）：剪影外侧的**整个分布**——c01 1× 外侧 20970 个像素里，压暗 ≥0.4 的只有 156 个，**没有一群落在 0.4～0.5 或更高** ⇒ 「部分覆盖写进去」也没有，「1× 没写」成立；两趟 1× 是不同的档、逐位元差 ≤1、只差 21～162 个位元组；KKUTS 描边 VS 没有任何随屏幕尺寸变的输入——协调者 R63
+
+**① 外侧族群的整个分布**（±3 带，d>0＝剪影外；按压暗 (n−b)/n 每 0.1 一格，−1＝负值）：
+- c01 1×：外侧 20970 px ⇒ `<0:0 | 0:18434 1:1211 2:1165 3:4 4:146 5:3 6:4 7:2 8:1 9:0`；
+- c09 1×：外侧 18999 px ⇒ `<0:0 | 0:14987 1:1167 2:1268 3:2 4:1018 5:0 6:0 7:0 8:2 9:554`。
+⇒ 若 c01 的外壳以部分覆盖写进去，按 R63-② 的算术应有约 4959 个像素落在 0.4～0.5 附近；实际 0.4 以上总共 156 个 ⇒ **部分覆盖的写入也没有**。外侧只有 0～0.3 那一群（轻度压暗，两侧都有、和描边无关的那一群）。⇒ **c01 的描边在参考 1× 确实没写**，R63-③ 担心的「只排除了满覆盖」在这里不成立。
+c09 有 554 个全黑（描边）和 1018 个落在 0.4～0.5。4× 的直方图在第 4 格也有 6%～9%，那是轻度压暗那一群的尾巴，**不是描边**（描边两端都只出现在第 9 格）。
+**「外侧」的定义**：参考的 S＝nool（只把身体的描边宽度设 0）对 hide（身体 renderer 关掉，身体与它的描边一起没了）差 >4 ⇒ S 是**不含外壳的身体** ⇒ 外壳若写，会落在 d>0 的外侧。这和我方那次 `HideParts o_body_a` 连外壳一起藏、遮罩含环的情形不同。
+
+**② 纯读，KKUTS 描边 VS 的输入**（`GKKUTSOutlineVertexUniforms`）：`_Farthest_Distance`、`_Nearest_Distance`、`_Outline_Sampler_ST`、`_Offset_Z`、`_BakedNormal_ST`、`_Is_BakedNormal`、`_DetailMask_ST`、`_linewidthG`、`_OutlineAdjust`、`_WorldSpaceCameraPos`、`unity_ObjectToWorld`、`unity_WorldToObject`、`unity_MatrixVP`；贴图 `_Outline_Sampler`、`_BakedNormal`、`_DetailMask`。**没有 `_ScreenParams`，没有任何裁剪空间的外扩**；外扩在物件空间、再乘 `unity_MatrixVP`（正交、与 RT 尺寸无关）⇒ R63 的 (ii) 族**按源码在 VS 里不存在**。
+**③ 两趟 1× 是不是同一个档**：KKSil12_1209（11:12:21）对 KKCamFx1209（12:31:57），三张图的 SHA 都不同、档案大小不同；逐像素比：base 162、nool 100、hide 21 个位元组不同，**最大差 1** ⇒ 两个不同的档，渲染跨趟只差 ±1 ⇒ 264-123 的「决定性」成立，不是同一个档被读两次。
+⇒ **还开着的**：4× 只有一趟（KK4x1209）⇒ 「4× 那一趟才是异常的」和「1× 丢了环」在帐上还分不开（R63-④）。下一步照 R63：同一趟拍 1× 与 4×。
+
+## 264-125（2026-12-09，F 树，f-yvonne）：**同一趟**拍 1× 与 4×——结果和两趟分开拍时一样：1× 没有描边、4× 有 ⇒ 差别是 RT 尺寸的函数，不是哪一趟的函数；两端都跨趟决定——协调者 R63-④
+
+**探针**：`OK_KK_ALSO_SCALE=<n>`（runner `--also-scale`）：`--hide-ab` 的每一个无阴影臂，拍完 1× 之后在**同一趟、同一个状态**下再用 n× 的 RT 拍一张（`.x<n>.png`）。KKSame1209：c01、c04、c09，`--also-scale 4`；config 备份 3315／现在 3315／0 个不同，plugins 510／0，ini hash 没变；探针 DLL `fnv1a32=4ec30340`。
+
+| 卡 | 1× 带／新 | 1× 全黑 外侧／内侧 | 4× 带／新（1× px） | 4× 全黑 外侧／内侧 |
+|---|---|---|---|---|
+| c01 | 0.215 | **0**／4 | 0.404 | 25065／453 |
+| c04 | 0.253 | 14／3 | 0.478 | 29786／281 |
+| c09 | 0.454 | 554／13 | 0.746 | 49979／428 |
+
+⇒ 同一趟里 1× 仍然几乎没有描边（c01 外侧 0、c04 14），4× 有一条实心带 ⇒ **R63-④ 的「4× 那一趟才是异常的」那一支死**，差别随 RT 尺寸而变。
+⇒ 1× 的数字（0.215／0.253／0.454）和 KKSil12_1209 的完全一样；4× 的数字（0.404／0.478／0.746）和 KK4x1209 的完全一样 ⇒ **两个尺度各自跨趟决定**。
+⇒ **机制未定，而按源码它不在 VS**（264-124：没有屏幕尺寸的输入，外扩在物件空间、正交投影）。在 4× 下 c01 外侧全黑约 25065／20205＝1.24 个 4× 像素＝0.31 个 1× 像素宽；单次采样的期望在 1× 应约有 0.31×4959≈1540 个外侧全黑像素，实际 0。
+候选（没量）：(a) 光栅化对外壳在剪影边缘那一圈的背面（几乎贴着视线的细长三角形）在 1× 系统性地不盖像素中心；(b) 某个随 RT 尺寸变的深度状态（例如 1× 时外壳背面的深度和身体正面在剪影像素上平手而输掉 LEqual），只在剪影外侧也成立才算数——而外侧没有身体，这一支要先说明外侧像素被谁挡。
+**下一步**：同一趟扫 `--also-scale` 2 与 3（y 轴＝带／新，1× px），三支先登记（R63-⑤）：升起然后饱和 ⇒ 光栅化；阶梯 ⇒ 门槛；到 4× 还在升 ⇒ 4× 没收敛（那时 264-122 的 1.41／1.13／0.94 的分母是下界）。
+
+## 264-126（2026-12-09，F 树，f-yvonne）：两件纯读——(1) KKUTS 的**表面程式也读 `_linewidthG`**（`KKUTSProgram.inl:302-309`，`cb0[53].z`）⇒ `nool` 臂（MPB 把身体的 `_linewidthG` 设 0）同时改了身体表面的明暗 ⇒ 那一群没归因的「轻度压暗 0～0.3」**最可能就是这个**；(2) KKUTS 描边 PS **有取样也有 `clip()`**：用 `_MainTex.a` 与 `_AlphaMask` 对 `_Cutoff` 做 alpha test，取样是带隐式导数的 `Sample` ⇒ R64 那个「PS 里随屏幕尺寸变」的族群**在源码里存在**——协调者 R64
+
+**① 外侧 bin 0 的最大落差**（±3 带，d>0，压暗 <0.1 的像素）：c01 n=18434，最大 **8.64 级**；c09 n=14987，最大 6.45 级 ⇒ 大于 ±1 噪声底，bin 0 里有讯号，量级很小（<10/255）。
+**② KKUTS 描边 PS**（`GKKUTSOutlineProgram`，264-117 读过颜色那一段；这一次读前半段）：
+```
+r0.xy = Texture0(_AlphaMask).xy  @ v1.xy·_AlphaMask_ST
+r1    = Texture1(_MainTex)       @ v1.xy·_MainTex_ST
+r0.zw = 1 − (_alpha_a, _alpha_b)
+r0.x  = min(r1.w, min(max(r0.xy, r0.zw)))      // 主贴图 alpha 与遮罩
+if (r0.x − _Cutoff < 0) clip(-1.0);
+```
+两个都是 `Sample`（隐式导数选 mip）。⇒ 一条贴着视线的外壳背面细三角形，屏幕上很窄、UV 跨度很大 ⇒ 导数大 ⇒ 选到很高的 mip；**1× 的导数是 4× 的四倍** ⇒ 1× 选到更高一级以上的 mip。若主贴图 alpha 或 `_AlphaMask` 在高 mip 平均到 `_Cutoff` 以下，**整个像素被 clip 掉，全有或全无**，而且越窄的外壳导数越大 ⇒ **按外壳宽度排序**（c01 最窄 ⇒ 0，c09 较宽 ⇒ 部分）。和量到的形状相符。**没量**：参考的 `_Cutoff`、`_alpha_a`／`_alpha_b`、身体 `_MainTex` 各级 mip 的 alpha、`_AlphaMask`。
+R64 说「我方那一支没有取样也没有 clip」**不对**：我方跑的是同一支移植的 PS，前半段一样有这两个取样和 `clip`；我方的导数来自 UE、200% 超采样，与参考 1× 不同。
+**③ KKUTS 表面程式读 `_linewidthG`**：`KKUTSBindings.inl:87` `_linewidthG` 在 cb0 位移 856（`cb0[53].z`）；`KKUTSProgram.inl:302-309`：
+```
+w = 1 − _linewidthG ;  w = w·0.8 + 0.2 ;  w = pow(w, r8.y) ;  w = min(w, r6.w) − 1 ;
+w = mad(_linetexon, w, 1) ;  color = lerp(..., w)        // 一个和线宽有关的明暗项
+```
+⇒ `nool` 把身体的 `_linewidthG` 设 0，**同一个 MPB 也送进了表面 pass** ⇒ 表面颜色改变 ⇒ `base − nool` 不只是描边。和 264-116 那 13～24% 的轻度压暗、各张卡都有、两侧都有的形状相符（推：我方 hs 臂只藏外壳元件、不动表面，我方那一群要另找来源）。
+
+## 264-127（2026-12-09，F 树，f-yvonne）：把参考的积分按像素的压暗分成「轻度 <0.5／中间 0.5～0.9／全黑 ≥0.9」——**中间那一段两个尺度都约等于 0**（参考两端都是二元，没有滤波）；全黑（外壳）1× 约 0、4× 0.31～0.66；轻度那一群 1× 0.21～0.33、4× 约 0.09，**它是 `_LineMask` 的表面线**（`_linewidthG` 调的那一项，264-126）——协调者 R65
+
+**同一趟 KKSame1209，±3／±12 带，每单位剪影长度（1× px）**：
+| 卡 | 1× 轻度／中间／全黑 | 4× 轻度／中间／全黑 |
+|---|---|---|
+| c01 | 0.212／0.002／**0.001** | 0.088／0.001／**0.314** |
+| c04 | 0.249／0.001／**0.004** | 0.090／0.000／**0.387** |
+| c09 | 0.334／0.001／**0.119** | 0.087／0.000／**0.659** |
+外侧计数（c04 1×，R65-①）：`<0:0 | 0:16406 1:1325 2:1254 3:4 4:366 5:1 6:0 7:1 8:0 9:14`。
+⇒ **中间段在两端都约等于 0** ⇒ 参考 1× 与 4× 都是二元的输出，**没有任何把覆盖摊开或丢掉的滤波** ⇒ R65 的 (C)（会丢覆盖的滤波／resolve）**死**；(B)（部分覆盖＋门槛）也死：1× 没有部分覆盖可以落在门槛下面，中间段是空的。和 264-113（参考拍摄相机上没有任何元件）一致。
+⇒ **外壳**（全黑那一份）：4× 量到 0.31～0.66 px，单次采样的期望在 1× 应大致保住；1× 实测 0.001～0.119 ⇒ 1× 真的少画了外壳，而且越窄的卡少得越多（c01 ≈0、c09 约 18%）。和 264-126 的 PS 候选（`Sample` 选高 mip 之后被 `_Cutoff` clip）形状相符，**没量**。
+⇒ **轻度那一群**：1× 0.21～0.33、4× 0.09，两个尺度不相等。读码：`KKUTSProgram.inl:302-309` 那一项的 `r8.y` 来自第 200 行 `Texture23.Sample(v1·cb0[64])`，而 `KKUTSBindings.inl` 里 slot 23＝**`_LineMask`**、`cb0[64]`（位移 1024）＝`_LineMask_ST` ⇒ 那是 KK 画在身体上的**线稿遮罩**，强度由 `_linewidthG` 调（`_linetexon` 开关）⇒ `nool` 把身体的 `_linewidthG` 设 0，同时关掉了这条表面线 ⇒ **`base − nool` 里的轻度那一群是表面线稿，不是描边外壳**。它在 1× 比 4× 大，原因没查（pow 在 mip 平均之后不守恒是一个候选）。
+⇒ **R65 的 (b) 撤回（依据）**：「c01 在 1× 有写、只是全落在部分覆盖」不成立 —— 那些部分值（bins 1～2）属于表面线稿；外壳在 1× 的全黑那一份是 0.001。
+⇒ **对我方比值的影响**：264-122 的 ours/ref（1.41／1.13／0.94）用的参考 4× 积分含轻度那一份（约 0.09）；只比外壳要用全黑那一栏（0.314／0.387／0.659），而我方那一侧的 hs 臂只藏外壳、不碰表面线 ⇒ 我方那一侧本来就只有外壳。重算（我方带／新 0.568／0.542／0.699 对参考全黑 0.314／0.387／0.659）＝ **1.81／1.40／1.06**，n=3，c07／c08 未判，**仍是上下界不明**（4× 是否收敛没量）。
+
+## 264-128（2026-12-09，F 树，f-yvonne）：纯读两张 uniform 表——`_OutlineAdjust` **只在描边 cbuffer**（`KKUTSOutlinePrograms.inl:261/620/980`，位移 304），**不在 KKUTS 表面的 cbuffer**（`KKUTSBindings.inl` 只在 `:333` 的属性预设表里出现，没有 cb0 位移）⇒ `_OutlineAdjust=0` 是**只拿掉外壳**的臂；`_Cutoff` **两边都读**（表面 `cb0[53].x` 位移 848，`KKUTSProgram.inl:26-28` `clip`；描边位移 228）⇒ `_Cutoff→0` 的臂会同时改表面的 alpha test——协调者 R66-①
+
+- 表面 cb0 表（`KKUTSBindings.inl:85-123`）：`_Cutoff` 848、`_linetexon` 852、`_linewidthG` 856、`_alpha_a` 1304、`_alpha_b` 1308；**没有 `_OutlineAdjust`**。
+- 描边 cb0 表（三支 outline 程式各一份）：`_Cutoff` 228、`_alpha_a` 232、`_alpha_b` 236、`_linewidthG` 272、`_OutlineAdjust` 304。
+⇒ **修仪器**：参考侧的「无描边」臂改用 `_OutlineAdjust=0`（外扩 ∝ 它，按源码只进描边 VS）⇒ 不再连带关掉 `_LineMask` 表面线稿（264-126／127 那个作用域问题）。
+⇒ `_Cutoff→0` 的臂**有作用域污染**：MPB 送到身体的每一个 pass，表面的 `clip(alpha−_Cutoff)` 也跟着放宽。自带的控制：身体内部（S 内、离剪影 ≥3 px）在 `_Cutoff=0` 与 base 之间必须相同；不同 ⇒ 表面本来就有被 clip 的像素，那一臂要另算。
+**对 R66 的「一个机制」**：它的前提是 1× 那些部分值是外壳的部分覆盖；264-127 量到中间段（0.5～0.9）两个尺度都约 0、轻度那群是 `_LineMask` 表面线稿 ⇒ 1× 的外壳只有全黑那一份（0.001～0.119），**没有部分覆盖** ⇒ 「clip＋覆盖」那个合成的读法没有依据；剩下的单一现象是「外壳在 1× 以整像素为单位被少画，越窄少得越多」，clip 是候选、没量。
+
+## 264-129（2026-12-09，F 树，f-yvonne）：同一趟 7 个臂 × 1/2/3/4×——**`nool` 与 `oa0`（`_OutlineAdjust=0`）逐像素相同、`_linetexon=0` 几乎不改任何东西** ⇒ 264-126／127 把轻度那群归给 `_LineMask` 表面线稿是**错的**，撤回：轻度那群出现在 `base − oa0` 里，**它跟着外壳走**；`_Cutoff=0` 对外壳与身体内部都**零变化** ⇒ clip 那个候选死；外壳的全黑份额随尺度**平滑单调上升、到 4× 还没饱和**，2× ≠ 3× ⇒ mip 阶梯的预测不成立——协调者 R66／R67
+
+KKArms1209（c01／c04／c09），`--also-scale 2,3,4`，探针 DLL `fnv1a32=cd17462d`；config 备份 3315／现在 3315／0 不同，plugins 510／0，ini hash 不变。各臂 MPB 读回 `during=0 after=empty`（每个臂 1 个 renderer）。
+**读值**（`o_body_a`，KKUTS）：`_Cutoff` 0.5、`_alpha_a`／`_alpha_b` 1、`_OutlineAdjust` 1.5／1.5／2；`_linetexon` c01／c04 **1**、c09 **0**；`_MainTex` 是 **RenderTexture**（不是 Texture2D，逐 mip 的 alpha 没读到，`useMipMap` 没印）、`_AlphaMask` **null**。
+**每单位剪影长度（1× px），±3s 带，S＝oa0 对 hide、填洞分母；full＝压暗 ≥0.9，mild＝<0.5**：
+
+| 卡 | 尺度 | 边长 | base−oa0 full | base−oa0 mild | full+mild |
+|---|---|---|---|---|---|
+| c01 | 1／2／3／4 | 4959／10019／15110／20205 | .001／.143／.258／.314 | .212／.170／.115／.088 | .213／.313／.373／.402 |
+| c04 | 1／2／3／4 | 4832／9668／14504／19336 | .004／.198／.332／.387 | .248／.177／.116／.089 | .252／.375／.448／.476 |
+| c09 | 1／2／3／4 | 4767／9543／14313／19086 | .119／.477／.596／.659 | .334／.172／.117／.087 | .453／.649／.713／.746 |
+
+**臂对臂**（每个尺度）：`nool − oa0` **0 个像素**（full、mild 都 0）；`base − lineoff` 最多 684 个、积分 ≤0.001；`cut0` 对 base：身体内部 31 万～642 万像素里 |差|>2 **0 个**、最大差 1，外壳那一份逐值相同。
+⇒ **撤回 264-126 的推论与 264-127 的归因**：表面程式确实读 `_linewidthG`，但在这些卡上 `nool` 和 `oa0` 画出完全一样的图 ⇒ 那一项没有作用（c09 的 `_linetexon` 本来就是 0）；`base − nool` 里的轻度那群**不是线稿**，它在 `base − oa0` 里一样大 ⇒ **它由外壳造成**。264-127 的「只比外壳 1.81／1.40／1.06」跟着作废（它扣掉的那 0.09 是外壳的一部分）。
+⇒ **clip 候选死**：`_Cutoff=0` 不改变任何像素（`_AlphaMask` null、`_MainTex` 是 RT）。MPB 这条路本身有效：同一机制的 `oa0` 臂把外壳整个拿掉。
+⇒ **尺度曲线**：full 份额 1→2→3→4 平滑上升（c01 .001→.143→.258→.314），**2× 与 3× 明显不同** ⇒ R66 的 mip 阶梯预测（value(2)≈value(3)）**不成立**；3→4 仍升 .056～.063 ⇒ **4× 没有收敛** ⇒ 参考 4× 是下界，任何 ours/ref 都是上界。mild 份额同时下降；两者之和也在升（c01 .213→.402）。
+⇒ **机制未定**。轻度那群跟着外壳、随尺度往全黑转移，形状像「外壳像素的颜色不是全黑、而是随解析度变浅／变深」，没量；下一个读是外壳 PS 的颜色那一半（`_LineColorG`、w 来自哪里）以及外壳像素在 1× 的实际 RGB。
+
+## 264-130（2026-12-09，F 树，f-yvonne）：参考外壳的部分值是**4 个取样的覆盖、在线性域合成**——灰底 128 上的外壳像素只取 **111／92／65／0** 四个值，正好是线性覆盖 0.25／0.5／0.75／1（sRGB 曲线算出 111.6／92.2／65.4／0）；同一趟 `aa_state` 读到 `quality_aa=4`、`camera_rt_aa=1`；在线性域重积，1→4× 的上升从编码域的 1.65～1.89 倍缩成 **1.14～1.18 倍**，增量逐级缩小——协调者 R69
+
+**① 外壳像素**（族群按臂定义：`base` 与 `oa0` 任一通道差 >2，不按压暗设门槛），KKArms1209，1×：c01 6547 个、c04 7118、c09 8443。base 亮度（每 16 一格）从 64 连续铺到 223，c09 另有 642 个在 0～15；线性 base/oa0 比值主要落在 0.2、0.4、0.7 那几格。
+**决定性的那一格**：oa0 是纯灰 128（背景）的像素，base 的值只出现
+- c01 1×：`111:1074 92:1052 65:134`；c09 1×：`111:1097 92:1200 65:976 0:540`；
+- c01 2×：`0:2586 65:1684 92:2226 111:1972`（另有 66、112 各约 250）；4×：多出 0 与 1～13 的连续尾巴、127。
+线性 lin(128)=0.2158：×0.75＝0.1619→sRGB **111.6**，×0.5→**92.2**，×0.25→**65.4**，×0→0 ⇒ **外壳的部分值是 1／4 一阶的覆盖，在线性域混合、再编码成 sRGB**。⇒ R69 的 (b)（颜色不是黑）死：满覆盖的那一格是 0；(d)（第三个颜色）死：灰底上的值全在覆盖阶上；**(a)＋(c) 成立，而且是量到的，不是拟合的**。`camera_rt_aa=1` 这一栏不描述这条路；同一行的 `quality_aa=4` 和量到的 4 阶对得上（哪一跳把 4 个取样带进来没读）。
+**② 线性域重积**（每单位剪影长度，1× px，±3s 带；编码域 → 线性域）：
+| 卡 | 1× | 2× | 3× | 4× | 4×／1× |
+|---|---|---|---|---|---|
+| c01 编码／线性 | .215／**.406** | .315／.446 | .375／.464 | .404／.472 | 1.88／**1.16** |
+| c04 编码／线性 | .252／**.463** | .376／.510 | .448／.536 | .477／.546 | 1.89／**1.18** |
+| c09 编码／线性 | .454／**.713** | .649／.781 | .713／.802 | .746／.814 | 1.65／**1.14** |
+⇒ 线性域里 1→4× 只升 14%～18%，增量 .040→.018→.008（c01）逐级减半 ⇒ **接近收敛**；编码域里那个「4× 没收敛」主要是量测空间造成的（sRGB 把部分覆盖的压暗压小）。剩下的 14%～18% 没归因（4 个取样对一条约 0.4 px 的细带，取样位置的偏差是候选，没量）。
+⇒ **后果**：从 264-108 起，凡是在编码域算的压暗积分与比值（包括 ours/ref 的 1.41／1.13／0.94、1.81／1.40／1.06）都要在线性域重算；我方 SP200+SMAA 几乎满覆盖、参考 1× 几乎全是部分覆盖 ⇒ 编码域偏向放大我方 ⇒ 那些比值是上界、量级待重算。
+
+## 264-131（2026-12-09，F 树，f-yvonne）：我方也在线性域重积——**我方产品（SP200＋SMAA）的线性／编码比是 1.35～1.46，不是 ≈1**（它不是近乎满覆盖）；线性的 ours/ref（对参考 4×）是 **1.73／1.45／1.16**，比编码域的 1.41／1.13／0.94 **更高** ⇒ 协调者 R70 登记的「线性会把比值压到 0.5～0.8 倍、落到 1 附近」**被推翻**；我方也没在 SP200 收敛——协调者 R70
+
+**我方**（OlSamp1209，±3 带；S＝各组态自己的「藏外壳」对 Our12AB 的 `hb`；表里的值已换成同一个分母＝SP200＋AA5 的边长 5069／4847／4755，换算前的原值与各自边长另记）：
+
+| 卡 | 组态 | 编码 | 线性 | 线性／编码 |
+|---|---|---|---|---|
+| c01 | SP200 AA5（产品） | .568 | **.816** | 1.44 |
+| c01 | SP200 AA0 | .576 | .769 | 1.34 |
+| c01 | SP100 AA0（单次采样） | .575 | .575 | 1.00 |
+| c04 | SP200 AA5 | .542 | **.793** | 1.46 |
+| c04 | SP200 AA0 | .549 | .745 | 1.36 |
+| c04 | SP100 AA0 | .533 | .533 | 1.00 |
+| c09 | SP200 AA5 | .699 | **.944** | 1.35 |
+| c09 | SP200 AA0 | .696 | .891 | 1.28 |
+| c09 | SP100 AA0 | .751 | .751 | 1.00 |
+（原值：SP200 AA0 c01 .733／边 5320、c04 .731／4939、c09 .884／4790；SP100 AA0 .444／6565、.437／5915、.628／5683。SP100 的边长偏大 15%～30%，因为它的 S 是拿 SP200 拍的 `hb` 去比，边缘取样不同 ⇒ 带的成员也不准，**SP100 那一行只当量级看**。SP100＋AA5 不进比较，原值 .440／.433／.637。）
+⇒ **我方在线性域也不是取样不变**：单次采样 .575 → 4 样本 SP200 AA0 .769 → 产品 .816（c01）。264-120 的「我方积分对取样不变（≤5%）」只在**编码域**成立，撤回它的适用范围。
+⇒ **参考侧 linear/encoded**（264-130）：1× 1.89／1.84／1.57，4× 1.17／1.14／1.09。我方产品 1.44／1.46／1.35。
+**线性的 ours/ref**：
+- 我方产品对参考 4×（.472／.546／.814）：**1.73／1.45／1.16**；对参考外插极限（.478／.555／.823，推）：1.71／1.43／1.15。
+- 同取样数（我方 SP200 AA0＝每像素 4 个样本，对参考 1×＝4 个 MSAA 样本）：.769／.745／.891 对 .406／.463／.713 ⇒ **1.89／1.61／1.25**。
+⇒ **三张卡都 >1**，而且比编码域的高：参考 4× 几乎全是满覆盖（编码已接近线性），我方产品有很多部分覆盖（编码压得多）⇒ 编码域其实是**低估**我方。「我方的描边比参考强」在 KKUTS 这三张上**仍然成立**，量级 1.16～1.73（n=3，c07／c08 未判）。我方本身没收敛（SP200 AA0→AA5 还升 6%），产品的那个值是使用者看到的，拿它比。
+
+## 264-132（2026-12-09，F 树，f-yvonne）：整批线性重算（我方产品 Our12AB 12 张、参考 1× KKSil12_1209 11 张）——可判的 9 张 ours/ref 线性比值全部 >1，**1.17～2.00**；并点名依赖过「我方积分对取样不变」那一句的几则——协调者 R71
+
+**依赖过 264-120「我方积分对取样不变（≤5%）」的读数**（那一句只在编码域成立）：
+- 264-120 本身的「我方不需要拍 4×」：线性域里我方随取样上升（.575→.769→.816），这一条撤回。
+- 264-121 的「两侧都单次采样、一侧保住积分一侧没有 ⇒ 冲突」：我方的「保住」是编码域的；参考 1× 也不是单次采样（264-130：4 个 MSAA 样本）⇒ 那个冲突的两条腿都不成立，作废。
+- 264-122 拿我方 SP100 AA0（100% 全黑）当「单次采样的签名」去判参考：签名本身对（单次采样确实是二元），但它推出的「参考 1× 不是单次采样」后来由 264-130 的覆盖阶直接量到，不再依赖它。
+- 264-123～264-125 的「1× 没写／门槛」都建在编码域的全黑计数上，已由 264-129／130 取代。
+
+**整批线性重算**（±3 带，填洞分母，每单位剪影长度 1× px；参考「无外壳」臂用 `nool`，264-129 在 c01／c04／c09 上量到它和 `oa0` 逐像素相同，其余卡是推）：
+
+| 卡 | 我方产品 编码／线性 | 参考 1× 编码／线性 | 线性 ours/ref 1× |
+|---|---|---|---|
+| c01 | .565／.811 | .215／.406 | **2.00** |
+| c02 | .533／.770 | .219／.412 | **1.87** |
+| c03 | .505／.741 | .251／.464 | **1.60** |
+| c04 | .542／.793 | .253／.465 | **1.71** |
+| c05 | .539／.782 | .242／.447 | **1.75** |
+| c06 | 1.191／1.468 | .620／.865 | **1.70** |
+| c09 | .699／.944 | .454／.713 | **1.32** |
+| c10 | .699／.958 | .369／.620 | **1.55** |
+| c11 | .540／.787 | .433／.671 | **1.17** |
+| c07 | 2.411／2.667（边 277） | .342／.614（边 274） | 未判（分母规则） |
+| c08 | 3.737／4.341（边 664） | 1.810／2.390（边 656） | 未判（分母规则） |
+| c12 | 0／0 | — | 我方 `hs` 臂在 c12 没有效果（`SkelOutline_N` 名字盲点那一列）、参考 c12 没拍 1× |
+
+⇒ 这是**产品对产品**（我方 SP200＋SMAA 对 KK 原生 4×MSAA 1×）。参考 1× 本身没收敛：在 c01／c04／c09 上 4× 比 1× 高 1.14～1.18 倍 ⇒ 若对参考的极限比，大约再除以 1.15（只在那三张量过，其余是推）⇒ 约 1.0～1.7。
+⇒ **「我方描边比参考强」在可判的 9 张上全部成立**，量级逐卡不同（c11 最小、c01 最大），不写平均。
+
+## 264-133（2026-12-09，F 树，f-yvonne）：c07／c08／c11 的 KK 窗口（同一趟 1～4×）＋多元件分母——c11 量到 **ours/ref 4× ＝ 1.03**；c07／c08 的身体是 `Shader Forge/main_skin`，**`oa0` 在它上面不被行使、`nool` 连表面一起改** ⇒ 改用「只算剪影外侧、base 对 hide」；而这个外侧积分在 KKUTS 卡上露出一件新事：**参考的外壳约 86% 在剪影外，我方只有约 43%** ——我方多出来的那份压暗在剪影**内侧**——协调者 R72
+
+KKArms2_1209（c07／c08／c11，`--also-scale 2,3,4`）：config 3315／3315／0，plugins 510／0，ini 不变；各臂 MPB 读回 `during=0 after=empty`。
+**读值**：c07、c08 `o_body_a` 是 `Shader Forge/main_skin`（`_OutlineAdjust` absent、`_linetexon` 0）；c11 是 KKUTS（`_OutlineAdjust` 1.5、`_linetexon` 0）。
+**臂的行使**：c11 `nool − oa0` ＝ 0（1×、4× 都是）⇒ c11 的 nool≡oa0 **量到**。c07／c08 `base − oa0` ＝ 0 ⇒ **oa0 臂未行使**（main_skin 没有那个旋钮）；`nool − oa0` 大幅为负 ⇒ nool 在 main_skin 上同时改了表面（`ForgeSkinBindings.inl:41` 表面也读 `_linewidthG`）。main_skin 描边 VS 的输入只有 `_DetailMask_ST`、`_linewidthG`、`_DetailMask` 与矩阵（`OutlinePrograms.inl` `GForgeSkinOutlineVertexUniforms`），三个表面都读 ⇒ **没有只碰描边的 MPB 旋钮**。
+**多元件分母**（`FILLMIN=0.01`：保留占 S ≥1% 的每个元件，各自填洞、边界相加）：9 张好卡的边长与改前**逐值相同**（只有一个元件）；c07 参考 1× 边 274→**553**（2 个元件，各 50.7%／49.4%）、c08 656→**2013**（5 个，0.43／0.43／0.057／0.057／0.019，丢 0.88%）；我方 c07 546、c08 2132。
+**c11 的 4×/1×**（线性，base−oa0）：.671 → .762 ＝ **1.136**（之前对 c11 用的 1.15 是推，现在是量到的）⇒ **ours/ref 4× ＝ .787／.762 ＝ 1.03**（量到）。
+**只算剪影外侧**（d>0，base 对 hide，线性，每单位剪影长度；外侧没有身体，hide 只少了外壳 ⇒ 不靠任何旋钮）：
+
+| 卡 | 我方产品 外侧 | 参考 1× 外侧 | 参考 4× 外侧 | 我方／参考 4×（外侧） | 全带 ours/ref 4×（对照） |
+|---|---|---|---|---|---|
+| c01 | .353 | .212 | .408 | 0.87 | 1.72 |
+| c04 | .348 | .264 | .481 | 0.72 | 1.45 |
+| c09 | .481 | .477 | .749 | 0.64 | 1.16 |
+| c11 | .358 | .440 | .691 | 0.52 | 1.03 |
+| c07 | 1.099 | .169 | .299 | **3.68** | 未判（臂） |
+| c08 | .890 | .604 | .762 | **1.17** | 未判（臂） |
+
+⇒ **KKUTS 四张**：参考外侧占全带约 86%～92%（c01 .408／.472），我方外侧只占 36%～51%（c01 .353／.811）。外侧这一半**我方比参考弱**（0.52～0.87），全带却比参考强（1.03～1.72）⇒ **我方多出来的压暗在剪影内侧**：我方的外壳画在身体边缘的像素上，参考的几乎不画在那里。机制没量（候选：深度／ZTest、外扩方向、我方 S 的边界偏移）。
+⇒ **ForgeSkin 两张**（外侧）：c07 3.68 倍、c08 1.17 倍（推测外侧是这两张唯一能用的量；内侧要等一个只碰描边的臂）。R28 的前置现在有一个量到的读数，但它是**只有外侧**的一半，不翻。
+
+## 264-134（2026-12-09，F 树，f-yvonne）：KK 探针的臂逐一是什么（没有 cvar）；c06 的 px/m 只比 c01 高 6%，**不是**那个两侧共用的约 1.9 倍——而它的 `_OutlineAdjust` 是 3（c01 1.5），宽度两倍——协调者 R73
+
+**探针的臂**（`KKCardShot.cs` 无阴影段）：`base`＝不动；`lw0`＝`Shader.SetGlobalFloat("_linewidthG",0)`（全域 shader 值，不是 cvar；每个臂开头都重设成 0 或原值，段尾还原，每张卡印 `linewidth_restored`，KKArms／KKArms2 六张都是 0.3025641）；`nool`／`oa0`／`lineoff`／`cut0`＝只套在被藏的 renderer 上的 MaterialPropertyBlock，每臂印 `during`（臂中读回）与 `after`（还原后读回，六张都是 `empty`）；`hide`＝`renderer.enabled=false`，臂尾还原。灯的阴影段前关、段尾还原（`lights_off=1`）。⇒ **KK 那一侧没有 cvar 臂**，跨卡泄漏的唯一候选是全域 `_linewidthG`，而它每张卡读回原值。（读卡器那一侧的 `--variants` 才是 cvar，264-120 那趟的 exec 读回是逐组态印的。）
+**c06 的 px/m**（`view torso` 的正交半高，H＝1000 px）：c01 0.3552 ⇒ 500／0.3552＝**1408** px/m；c06 0.3360 ⇒ **1488**（**1.057×**）；c04 0.3773 ⇒ 1325。⇒ 取景只解释约 6%，**R73 的「落在约 1.9 倍 ⇒ 归取景」那一支死**。
+**而读过的输入里有一个两倍**：264-111 读到参考 c06 的 `_OutlineAdjust` 是 **3**（KKUTSitem），c01 是 1.5；外扩 ∝ `_OutlineAdjust`、两侧读同一个卡片值 ⇒ 外壳宽度两倍、两侧一起。量到的放大：我方 1.468／.79≈1.85、参考 .865／.44≈1.95；加上取景 1.057 ⇒ 宽度 ×2 × 取景 ×1.06 ≈ 2.1。**只列不推**：线性积分在 1× 对宽度不一定成正比（覆盖与收敛都随宽度变，264-129／130），所以这是量级相容，不是量到的成因。
+
+## 264-135（2026-12-09，F 树，f-yvonne）：264-133 的「我方的环往内」**撤回**——它比的是我方 1× 的像素网格对参考 4× 的网格；同在 1× 上逐距离拆开，参考的外壳也有 32%～48% 落在剪影边界那一圈像素（d=0）上；我方多出来的那份主要在 **d=0 那一圈**（我方 .44～.47 对参考 .19～.23）。另答 R74：我方 S 不含外壳、`hide` 只藏身体部件、这几趟开着 R28 的臂——协调者 R74
+
+**① 我方 S**：`Our12AB` 的 `hs`＝`ok.Debug.HideParts SkinOutline_0`（只藏外壳，按元件名）、`hb`＝`HideParts o_body_a`；`KKPreviewDebug.cpp:67-72` 比对 `OKPart` 标签**或**元件名 ⇒ `hb` 把身体与挂同一标签的外壳一起藏。S＝|hs−hb|>4 ⇒ 两张都没有外壳 ⇒ **S 只是身体**。控制（两个 S 并排，多元件分母）：
+
+| 卡 | S＝hs 对 hb（用的） 边／面积 | S＝base 对 hb（含外壳） 边／面积 |
+|---|---|---|
+| c01 | 5101／349462 | 4979／354547 |
+| c04 | 4847／370754 | 4822／375231 |
+| c09 | 4756／411872 | 4746／417191 |
+| c11 | 4979／490917 | 5011／495723 |
+含外壳的面积大 4500～5300 px（约一圈 1 px）⇒ 用的那个 S 确实不含外壳，R74-① 的担心在我方这一侧不成立。参考 S＝nool（≡oa0，c01／c04／c09／c11 量到）对 hide，也不含外壳。
+**② `hide`**：参考 `hide`＝只把 `--hide-ab o_body_a` 那个 renderer 关掉；我方 `hb`＝只藏 `OKPart=o_body_a` 的元件（身体＋它的外壳）⇒ 剪影外的 base−hide 只是身体的外壳，不含头发与衣服的描边。
+**③ R28**：这几趟读卡器的环境带 `OK_SKIN_SHELL_SOURCE=1`（R28 的臂开着），而 `hs` 与 base 在 c01 有差 ⇒ 外壳存在。⇒ **每一个我方 KKUTS 行都是「臂，不是产品」**；产品（预设关）下我方 KKUTS 身体没有外壳。
+**④ 逐距离拆开**（线性，base 对无外壳，每单位剪影长度 1× px；d≤0 在 S 内，d=0 是身体最外那一圈像素，d≥1 在外）：
+- 我方（1×）：c01 `0:.462 1:.352`，c09 `0:.469 1:.500`，c11 `0:.435 1:.365`（其余各距离 |值|≤.022）。
+- 参考 1×：c01 `0:.192 1:.206`，c09 `0:.228 1:.467`，c11 `0:.226 1:.393 2:.047`。
+- 参考 4×（4× 像素，已换回 1× px／边）：c01 `0:.058 1:.231 2:.161 3:.010`，c09 `0:.058 1:.245 2:.239 3:.192 4:.054`，c11 `0:.063 1:.243 2:.221 3:.107 …`。
+⇒ 4× 的 d=0 只有 1／4 个 1× 像素宽，所以参考 4× 的「外侧占 86%～92%」是网格造成的；**同网格（1×）比，参考外侧也只占 52%～67%**，我方 43%～52%。264-133 的「外侧 ours/ref 0.52～0.87」与「我方的环往内」**撤回**（它拿我方 1× 对参考 4×）。
+⇒ **我方多出的压暗集中在 d=0 那一圈**（c01 .462 对 .192，约 2.4 倍；d=1 .352 对 .206，1.7 倍；c11 d=1 .365 对 .393 反而略低）。d=0 的像素一部分被身体盖、一部分在身体外；我方产品 SP200＋SMAA 在那一圈的混合方式和参考 4×MSAA 不同是候选，深度／`TwoSided` 也是候选，都没量。
+
+## 264-136（2026-12-09，F 树，f-yvonne）：深度状态纯读——我方共用描边母材质按源码等价于 Cull Front＋不透明＋深度写入与一般深度测试（`clip(-FaceSign)` 只留背面），**深度／剔除这一支按源码关掉**；另更正 R75 引用的「SMAA 守恒积分」只在编码域成立——协调者 R75
+
+**我方**：共用描边母材质由 `Tools/GpuPoseAudit/Source/GpuPoseAudit/PrepareRuntimeSharedMaterial.cpp` 建，`:205` `BlendMode=Outline?BLEND_Masked`、`TwoSided=Outline||…`、`OpacityMaskClipValue=.5`；`:272` 描边程式前插 `clip(-FaceSign);` ⇒ 正面（FaceSign>0）一律丢掉、只留背面 ⇒ **等价于 Unity 的 `Cull Front`**；`BLEND_Masked` 写深度、深度测试用引擎预设（等价于 LEqual），没有深度偏移；PS 输出 alpha 1、颜色黑（264-117）。执行时的检查在 `KKRuntimeSharedMaterial.cpp:469`（母材质的 BlendMode／TwoSided 不对就拒绝）。
+**参考**（264-117 读过）：KKUTS OUTLINE pass `One Zero`、`ZWrite On`、`ZTest LEqual`、`Cull Front`、`Offset 0`。
+⇒ **两侧按源码同一组深度／剔除状态** ⇒ 「深度状态放开遮挡、把外壳画到身体边缘那一圈」那一支**按源码死**（没量，读的是程式）。`TwoSided` 这个旗标本身不是差别：`clip(-FaceSign)` 把它变回单面。
+**更正 R75-三**：「SP200 上 AA5 对 AA0 ≤2% ⇒ SMAA 守恒积分」是**编码域**的数（264-120）；线性域里 c01 SP200 AA0 .769 对 AA5 .816（+6%）、c04 .745 对 .793（+6%）、c09 .891 对 .944（+6%）（264-131，分母换成同一个）⇒ 线性域里 SMAA **没有**守恒积分，它在 d=0 那一圈的超出量里**还是候选**，不能按构造排除。
+**还开着的候选**（d=0 那一圈我方约 2.4 倍）：(i) 我方外扩比参考宽（帐上 c07 的 |n| 与 :332 的正规化那一列）；(ii) 我方 SP200＋SMAA 与参考 4×MSAA 在边界像素的混合方式不同（线性域 +6% 是一个下限的量级）。下一步：同一把逐距离的尺跑我方 SP200 AA0 对 AA5（判准栏用线性积分与 d=0 的值），再加 c04。
+c06 我方身体走哪一个配方（R75-一-③(c)）**没读**。
+
+## 264-137（2026-12-09，F 树，f-yvonne）：我方 SP200 AA0 对 AA5 逐距离拆开（臂）——**关掉 SMAA 时 d=0 那一圈不降反略升、d=1 降约 20%～30%** ⇒ SMAA 只是把质量往外推一圈，**d=0 的超出量与 SMAA 无关**；AA0 下我方 d=1 已经和参考相当或更低，**多出来的几乎全在 d=0**——协调者 R76
+
+**R76-三 那个假设**：2.04／1.39／1.20 的我方那一侧是 `Our12AB`（产品组态 SP200＋AA5，带 R28 臂）——对。c04 Our12AB 与 OlSamp AA5 逐距离一致（d=0 .447／.446、d=1 .353／.354），两趟可以并排。
+**逐距离**（线性，每单位剪影长度 1× px；AA0 那一行已换成 AA5 的分母，换算前的原值与各自边长另记；全部是「臂」）：
+
+| 卡 | 我方 AA5 d=0／d=1 | 我方 AA0 d=0／d=1 | 参考 1× d=0／d=1 |
+|---|---|---|---|
+| c01 | .464／.355 | .485／.285 | .192／.206 |
+| c02 | .464／.312 | .512／.224 | — |
+| c04 | .446／.354 | .496／.260 | .195／.264 |
+| c09 | .470／.499 | .523／.395 | .228／.467 |
+（AA0 原值：c01 .462／.272 边 5320，c02 .501／.219 边 4854，c04 .487／.255 边 4939，c09 .519／.392 边 4790；AA5 边 5069／4747／4847／4755。c02 的参考 1× 这一趟没有逐距离的图。）
+⇒ **SMAA 把 d=0 的一部分推到 d=1**（d=0 −4%～−10%、d=1 +25%～+40%），积分净 +6% ⇒ 它不是 d=0 超出量的成因。
+⇒ **关掉 SMAA 后**：d=1 我方对参考 c01 1.38、c04 0.98、c09 0.85；**d=0 我方对参考 2.5／2.5／2.3** ⇒ 剩下的差异几乎全在**身体最外那一圈像素**，三张卡一致。
+⇒ R76 登记的 c11 判别式（关掉 SMAA 后 c11 的 d=1 是否比 c01 回得更多）**这一趟答不了**：OlSamp1209 只有 c01／c02／c04／c09。
+**R76-四 外壳 PS 的输入**（264-126 读过，KKUTS 描边 PS）：`_AlphaMask`（null）、`_MainTex`（RT）各一个带隐式导数的 `Sample`，`_alpha_a`／`_alpha_b`、`_Cutoff`、`clip()`，颜色 `_LineColorG`；参考侧 `_Cutoff=0` 零变化（264-129）。我方同一支移植的 PS 在 `_Cutoff=0` 下**没量**。d=0 的超出量在三张卡上一致、和 SMAA 无关，下一个候选是**身体边界像素本身**：我方 d=0 像素里非身体的那一份比参考大（身体剪影的覆盖方式不同），或外壳在剪影处比参考宽——都没量。
+**c06 我方配方**（R75-③(c)）：这一轮没读。
+
+## 264-138（2026-12-09，F 树，f-yvonne）：d=0 那一圈的身体覆盖两侧差不多（我方 .50～.58、参考 .56～.61）⇒ 候选 (a)「我方边界像素里非身体的份额大得多」**死**；而**我方的外壳几乎填满 d=0 里非身体的那一份（.46 对 .42～.50 ≈ 100%），参考只填了约一半（.19～.23 对 .39～.45 ≈ 48%～51%）**——协调者 R77
+
+**量法**（线性）：每个环的像素，身体覆盖 c＝(无外壳的身体图 − 无身体图)／(身体参考 − 无身体图)，身体参考＝该像素 3 px 内 d≤−2 的无外壳身体像素平均；分母 <0.05 的像素跳过并计数。我方遮罩：`hs`（只藏 `SkinOutline_0`，按元件名）对 `hb`（264-135：S 不含外壳，面积差约一圈的控制已做）；参考：`oa0` 对 `hide`。
+| 卡 | 我方 AA5（Our12AB）d=−1／0／1 | 参考 1× d=−1／0／1 |
+|---|---|---|
+| c01 | .917／**.566**／−.002（跳过 843） | .940／**.598**／.003（跳过 1486） |
+| c04 | .947／**.584**／−.011 | .965／**.607**／.001 |
+| c09 | .905／**.500**／−.007 | .946／**.555**／.000 |
+（我方 AA0 一行用的是 AA5 趟的 `hb`，边界像素不配对、d=0 跳过 2142～3034 个，只当量级：.534／.518／.423。）
+⇒ **非身体份额**（1−c，d=0）：我方 .43／.42／.50，参考 .40／.39／.45 ⇒ 只差 .03～.05，**解释不了 +.296** ⇒ (a) 死。
+⇒ **外壳占非身体份额的比例**（d=0 的外壳压暗 ÷ 非身体份额）：我方 AA5 .464／.434＝**1.07**、.446／.416＝1.07、.470／.500＝0.94；参考 .192／.402＝**0.48**、.195／.393＝0.50、.228／.445＝0.51。
+⇒ **我方外壳从身体剪影一开始就整块覆盖，参考外壳在 d=0 里只盖到约一半** ⇒ 参考的外壳在剪影处有一个约半像素的**缺口**或**变窄**，我方没有；而 d=1 两侧相近（264-137）⇒ 不是整体宽度，是**外壳的内缘**。机制没量。R77-六 的「把宽度减半」判别式按这个读数要改：它测的是整体宽度，而差别在内缘。
+
+## 264-139（2026-12-09，F 树，f-yvonne）：参考 4× 的逐环读数——**剪影外第一个 4× 环外壳就几乎填满**（c04 .96、c09 .98；c01 .68）⇒ 参考在剪影处**没有缝**，264-138 的「内缘缺口」**撤回**；同族群重算后填满比例我方 .87～1.03、参考 1× .38～.51——差别回到**宽度**：参考外壳在 1× 只有 0.3～0.75 px，盖不满 d=0 像素里那段最远可达 1 px 的非身体部分，我方盖满了——协调者 R78
+
+**同族群重算**（R78-四：外壳压暗只在没被跳过的像素上取，和身体覆盖同一批；「全部」那一栏是不限族群的值）：
+| 卡 | 我方 AA5 d=0 身体／外壳(kept)／填满 | 参考 1× d=0 身体／外壳(kept)／填满 |
+|---|---|---|
+| c01 | .566／.377（全部 .336）／**.87**（跳过 843／7015） | .598／.151（.124）／**.38**（跳过 1486／7668） |
+| c04 | .584／.428（.419）／**1.03**（143／5173） | .607／.190（.188）／**.48**（37／5007） |
+| c09 | .500／.459（.455）／**.92**（48／4906） | .555／.229（.228）／**.51**（5／4767） |
+264-138 的 1.07／0.49 混了两个族群，改用这一组。**跳过的判准**键在局部的「身体对背景」对比（身体参考取 d≤−2 的无外壳身体像素、背景取无身体图），**两项都不含外壳**，没有用被测的量分类。
+**参考 4× 逐环**（4× 像素；身体覆盖／外壳覆盖（kept）／填满；像素数＝kept／该环总数）：
+- c04：d=−1 .983／.005；**d=0 .616／.232／.605**（19955／20440）；**d=1 .002／.962／.963**（19492／20046）；d=2 外壳 .893；d=3 .452；d=4 .132。
+- c09：d=−1 .965／.003；**d=0 .597／.232／.576**（19067／19086）；**d=1 .000／.982／.982**（19076／19082）；d=2 .963；d=3 .911；d=4 .780。
+- c01：d=−1 .857／.006；**d=0 .492／.136／.269**（33930／44298）；**d=1 .009／.671／.677**（27491／37080）；d=2 .698；d=3 .195（c01 跳过多，4× 的 S 有破碎，264-120 那一类）。
+⇒ c04／c09：剪影外第一个 4× 像素（0.25 个 1× px）外壳就 96%～98% 覆盖 ⇒ **外壳贴着剪影、没有缝**；d=0 的 .58～.61 是那个边界像素里身体之外的部分被外壳盖住的份额，和「没有缝」相容（4× 下边界像素的非身体部分只有 0.25 px）。⇒ 264-138 的「参考约半像素的缺口或变窄」**撤回**，R78 两支里落在「没缝 ⇒ 那个 0.49 换一个机制」。
+⇒ **换上的机制（算术，没量）**：参考外壳在 1× 的宽度约 0.31（c01）～0.75（c09）px（264-125 的全黑宽度），而 d=0 像素里非身体的部分可以离剪影最远到 1 px ⇒ **参考的外壳盖不到那一段的远端** ⇒ 填满约一半是宽度不够，不是缝。我方 d=0 填满约 1、d=1 外壳 .32／.35／.49（参考 1× .19／.26／.47）⇒ **我方的外壳在 1× 上比参考宽**。R77 的「把宽度减半」判别式（R78 作废的那一个）按这个读数**又有意义了**：差别回到宽度这个自由度上。
+
+## 264-140（2026-12-09，F 树，f-yvonne）：回 R79——参考 4× 逐环用「全部」那一栏（不是 kept）读外壳延伸：c04 约 3 个 4× 环（≈.63 个 1× px）、c09 约 5 环（≈.89 px）；kept 那一栏在外环只剩几百个像素（选到凹处），264-139 引用 c09 d=4 的 .780 是 kept 值，**作废**；两侧 1× 的外壳都只落在 d=0..1 两环，**1× 量不出形状** ⇒ 要两侧都 4×
+
+**参考 4× 外壳覆盖，「全部」栏**（每环所有像素，不要求附近有身体参考）：
+- c04：d=0 .228、d=1 .936、d=2 .786、d=3 .148、d=4 .006 ⇒ 以 4× 像素加总约 2.1 ⇒ **≈.53 个 1× px**（d=0 只算非身体那份时约 .63）。
+- c09：d=0 .231、d=1 .982、d=2 .957、d=3 .770、d=4 .215、d=5 .061 ⇒ 约 3.2 ⇒ **≈.80 个 1× px**。
+- c01：排除（4× 过不了剪影长度 ×4 的正控，S 碎裂；R79-六-3）。
+⇒ 264-139 的「c09 d=4 .780」是 **kept** 栏（19055 个里只剩 249 个，选的是附近有身体参考的凹处），不代表那一环 ⇒ 作废；R79-四 的张力用「全部」栏重读：c09 外壳伸到约 1 个 1× px（d=4～5），c04 约 .75 px（d=3）⇒ 「参考外壳盖不满 d=0 远端」在 c04 成立，在 c09 **只成立一部分**（c09 的 d=0 填满 .51 不能全用宽度解释）。
+**两侧 1× 逐环**：我方 d=2 是 −.009～−.022、参考 d=2 .000～.047 ⇒ **两侧的外壳在 1× 都只落在 d=0 与 d=1** ⇒ 比值对 d 的形状在 1× 只有两个点、其中 d=0 我方饱和（R79-二）⇒ **1× 上量不出宽度**；要我方 4× 同取景。
+**我方 4× 同取景能不能拍**：`kk_reader_shots.lua` 没有输出解析度的选项（`--scale`、`--k` 是取景的座标换算）；可行的两条：(a) 每个变体里下 UE 的 `HighResShot 4`（同一个相机、同一个正交宽，输出 6400×4000，档落在 `Saved/Screenshots`，要另外取回）；(b) `--k 250` 把正交宽缩成四分之一、偏移焦点去拍剪影的一段（只有局部，参考 4× 要裁同一块）。(a) 较直接，**没试过**。
+
+## 264-141（2026-12-09，F 树，f-yvonne）：我方 4×（`HighResShot 4`，同相机同正交宽）对参考 4×，c04——**在同一个 4× 网格上，剪影外各环的外壳覆盖两侧几乎一样**（d=1 .860／.894、d=2 .780／.746、d=3 .159／.169），差别只在边界那一圈 d=0（.337／.191）；积分 ours/ref **1.13**。而 1× 是 **1.66**：**我方自己的 1× 比我方 4× 高 26%**，参考的 1× 比它的 4× 低 14% ⇒ 大部分 1× 差距来自两侧把一条细外壳画到 1× 像素上的方式，不是外壳的宽度——协调者 R80
+
+**趟**：OurHR1209（读卡器，c04，产品 SP200＋AA5，R28 臂与先前同一组环境：`OK_SKIN_SHELL_SOURCE=1;OK_NO_LUT=1;OK_ARM_AMBSHADOW=studio;OK_NO_BLOOM=1`＋EnableShadows；log 读回三个臂、ambient 设值对上）。slot 领了用完即还。变体依序：`HighResShot 1`、`HighResShot 4`、`HideParts SkinOutline_0`＋`HighResShot 4`、`HideParts o_body_a`＋`HighResShot 4`、复原；HighResShot 的档写到 `Saved/Screenshots/WindowsEditor/HighresScreenshot00007..10.png`，按时间对应、复制成 `Card04.hr.x{1,4}.*.png`。
+**② 前置（HighResShot 1 对既有路径）**：整张图差很多（2915405／4800000 个位元组不同、最大 233）——**HighResShot 的图带着读卡器的 UI 面板**（左右两栏、上方按钮列、FPS）。只比 3D 区域（x 470..1230、y 70..920）：位元组不同 231081、**最大 1、平均 0.119**，同区域 A-vs-A（同一趟前后两张普通截图）231339、最大 1、平均 0.119 ⇒ **在 3D 区域内与既有路径等价**（落在噪声底内）。⇒ 以下两侧一律只算这个区域（4× 时座标 ×4），参考那一侧也裁同一块。
+**③ ×4 控制（逐侧，同一个裁切）**：边长 我方 3406→13463（**×3.95**）、参考 3391→13567（×4.00）；面积 我方 288351→4594711（×15.93）、参考 292302→4659281（×15.94）⇒ 两侧都过。
+**逐环**（线性，每环平均外壳覆盖／像素数；积分＝每单位剪影长度、1× px）：
+- 我方 1×：d=0 .326、d=1 .329、d=2 −.007 ⇒ 积分 **.649**
+- 参考 1×：d=0 .152、d=1 .261、d=2 .000 ⇒ **.391**
+- 我方 4×：d=0 .337、**d=1 .860、d=2 .780、d=3 .159**、d=4 −.001 ⇒ **.514**
+- 参考 4×：d=0 .191、**d=1 .894、d=2 .746、d=3 .169**、d=4 .010 ⇒ **.455**
+⇒ **同一个 4× 网格上，d=1..3 的形状两侧几乎重合**（我方／参考 0.96、1.05、0.94）⇒ **外壳宽度两侧相同**（c04，n=1）。差别只剩 d=0（边界那一圈，我方 1.76 倍），换成积分是 4× 上 ours/ref **1.13**。
+⇒ **1× 的 1.66 大部分不是宽度**：我方 1×／我方 4× ＝ **1.26**（我方把细外壳画到 1× 像素上时比它的真实覆盖还多），参考 1×／参考 4× ＝ **0.86**（264-130 的 4 样本 MSAA）⇒ 两个方向相反的 1× 偏差相乘 ≈ 1.47，加上 4× 的 1.13 ≈ 1.66。我方 1× 为什么比 4× 多 26% 没量（候选：SP200＋SMAA 在细线上的混合、HighResShot 4 时 SP200 仍在而有效是 8×）。
+**还没做**：④ 的 AA0 那一组、c09。c01 照旧排除。
+
+## 264-142（2026-12-09，F 树，f-yvonne）：c04／c09 各三组态的 4× 与 1×（臂）——**我方 4× 积分对 SP200／SP100／AA0 不变（±3%），d=0 也不变** ⇒ 「HighResShot 4 仍套 SP200、实际是 8×」那一支死，c04 的 d=0 超出是真的覆盖差；**c09 在 4× 上我方反而比参考窄**（d=3 .683 对 .803、d=4 .044 对 .310，积分 0.93）⇒ 宽度两张给不同答案；**我方 1× 比自己 4× 多出的那一份只出现在 SP200（AA5、AA0 都有），SP100 没有** ⇒ 1× 的超出来自 200% 超采样那一层——协调者 R81
+
+**趟** OurHR2_1209（读卡器，c04、c09，同一组臂环境，slot 用完即还；cards: 0 failed / 2 tried）。每张卡依序三个组态 × {base、藏外壳、藏身体} 各一张 `HighResShot 4`（`HighresScreenshot00011..28`，按时间对应），组态之间用 cvar 切换并**逐一读回**：`r.ScreenPercentage` 起始 200（`LastSetBy: Console`）→ 设 100 读回 100 → 设回 200；`r.AntiAliasingMethod` 设 0 读回 0 → 设回 5 读回 5；每张卡结束时两个 cvar 都已复原，下一张卡起始读回 200。1× 那三组用同一趟工具自己拍的普通截图。全部裁 3D 区域（R81-一）。
+**逐环**（线性，平均外壳覆盖，括号＝该环覆盖 ≥0.95 的像素占比；积分＝每单位剪影长度、1× px）：
+
+| | 积分 | d=0 | d=1 | d=2 | d=3 | d=4 |
+|---|---|---|---|---|---|---|
+| c04 我方 4× SP200 AA5 | .514 | .338(6%) | .859(84%) | .778(62%) | .158(2%) | .00 |
+| c04 我方 4× SP100 AA5 | .530 | .342(5%) | .842(81%) | .779(60%) | .226(4%) | .006 |
+| c04 我方 4× SP200 AA0 | .496 | .377(12%) | .867(85%) | .747(57%) | .075(2%) | .00 |
+| c04 参考 4× | .455 | .191(1%) | .894(87%) | .746(53%) | .169(4%) | .010 |
+| c09 我方 4× SP200 AA5 | .647 | .358(6%) | .910(90%) | .881(86%) | .683(43%) | .044 |
+| c09 我方 4× SP100 AA5 | .666 | .388(7%) | .904(90%) | .875(85%) | .684(38%) | .084 |
+| c09 我方 4× SP200 AA0 | .628 | .405(13%) | .911(90%) | .877(86%) | .602(37%) | .00 |
+| c09 参考 4× | .699 | .189(0%) | .969(96%) | .927(90%) | .803(67%) | .310(16%)，d=5 .105、d=6 .020 |
+
+1×（每环平均覆盖）：c04 我方 SP200 AA5 **.650**（d0 .327、d1 .329）、SP100 AA5 **.356**（.195、.142）、SP200 AA0 **.618**（.381、.241）；参考 **.391**（.152、.261）。c09 我方 **.763**（.372、.457）、SP100 **.592**（.288、.302）、AA0 **.731**（.424、.352）；参考 **.620**（.184、.503）。
+⇒ **R81-三-② 的判别式**：我方 4× 的积分与 d=0 对 SP 与 AA 都不变（c04 .514／.530／.496、d=0 .338／.342／.377）⇒ 「4× 其实是 8×」那一支**死**；c04 的 d=0 超出（.34 对 .19）是**真的覆盖差**，按 R81 的登记指向内缘，不是宽度。
+⇒ **饱和**（R81-五）：d=1 两侧 81%～96% 满覆盖 ⇒ d=1 分不出宽度；宽度只看 d=2..4。c04：d=2 .778／.746、d=3 .158／.169 ⇒ **相同**。c09：d=3 .683／.803、d=4 .044／.310、参考还有 d=5、6 ⇒ **我方窄**，约少 0.1 个 1× px。⇒ 宽度在 n=2 上**两张给不同答案**（c04 相同、c09 我方窄），不是族群结论。4× 积分 ours/ref：c04 **1.13**、c09 **0.93**。
+⇒ **1× 的超出**：我方 1×／我方 4× ＝ c04 SP200 AA5 1.26、SP200 AA0 1.25、**SP100 0.67**；c09 1.18、1.16、**0.89** ⇒ 只在 **SP200** 出现，和 SMAA 无关 ⇒ **成因在 200% 超采样那一层**（没量为什么：box 降采样在线性域应守恒覆盖，而它没有）。而 SP100 的我方 1× 和参考 1× 接近：c04 .356 对 .391、c09 .592 对 .620。
+⇒ R81 那个恒等式照它的写法：参考 1×／4× ＝ c04 .86、c09 .89（和 264-131 的 1.14～1.18 互相印证）；我方 SP200 1×／4× 与 4× ours/ref 是这一趟的新读数。
+
+## 264-143（2026-12-09，F 树，f-yvonne）：`r.Upscale.Quality` 0／1／3（SP200→1× 那个 resolve，臂）——**最近邻（0）把我方 1×／4× 从 1.26／1.18 压到 1.11／1.09，双线性（1）反而升到 1.37／1.30** ⇒ 超出的大部分来自这个 pass 在**编码域**做平均（单位和、全正的双线性仍然放大 ⇒ 是域，不是核；Catmull-Rom 的负瓣反而抵掉一部分）；而正控**没有完全回到 1**（剩约 10%），那一份不在这个 pass——协调者 R82
+
+**趟** OurUQ1209（读卡器，c04、c09，SP200＋AA5，同一组臂环境；0 failed／2 tried；slot 用完即还）。每张卡：`r.Upscale.Quality` 起始读回 **3**（`Constructor 3 | Scalability 3 | Console 3`，LastSetBy Console）→ 设 0 读回 0 → 设 1 读回 1 → 设 3 读回 3，每个值下拍 base、藏外壳、藏身体三张（工具自己的 1× 截图）；卡尾读回 3、`r.ScreenPercentage` 200、`r.SecondaryScreenPercentage.GameViewport` **100**（⇒ secondary upscale 没在放大）。裁 3D 区域，±3 带，填洞分母。
+| 卡 | Q0 最近邻 | Q1 双线性 | Q3 Catmull-Rom（预设） | 我方 4×（264-142） |
+|---|---|---|---|---|
+| c04 积分 | .568（d0 .176、d1 .406） | .705（.347、.345） | .649（.329、.327） | .514 |
+| c04 ÷4× | **1.11** | **1.37** | **1.26** | — |
+| c09 积分 | .704（.216、.523） | .839（.406、.466） | .762（.372、.457） | .647 |
+| c09 ÷4× | **1.09** | **1.30** | **1.18** | — |
+⇒ **正控（Q0）**：回到 1.09～1.11，**不是 1** ⇒ 这个 pass 解释超出的大约六成（1.26→1.11），剩约 10% 不在这个 pass（候选：SP200 之前的 SMAA 在内部解析度产生的部分值被最近邻取到；没量）。照 R82 的登记，这一条**不作废**也**不算全中**，写成「部分」。
+⇒ **Q1 对 Q3**：双线性（单位和、全正、仍在编码域）比 Catmull-Rom **更大** ⇒ 超出不是负瓣造成的，**是编码域平均**；Catmull-Rom 的负瓣还把它压回一些。R82 那个「纯 box 编码域预测 1.57」：双线性量到 1.37／1.30，方向对、量级比纯 box 小。
+⇒ **Q0 的 d=0 掉到 .176／.216**（参考 1× .152／.184），**d=1 .406／.523**（参考 1× .261／.503）⇒ 去掉编码域平均之后，我方 d=0 和参考 1× 相近；264-142 起「d=0 是内缘、跨两张同号」的读数要分开：**4× 的 d=0 超出（1.77／1.89）**仍在，**1× 的 d=0 超出**大部分是这个 resolve。
+**R82-四 器械控制**：c04 SP200 AA5 的 1× 积分，`HighResShot 1`（264-141）.650、工具自己的截图（264-142）.649、这一趟 Q3 .649 ⇒ 三条取图路径一致。
+**没做**：R82-二 c09 宽度残余的物件 scale 算术。
+
+## 264-144（2026-12-10，F 树，f-yvonne）：12 张参考卡逐部件「资料还是画面」——**部件集合两侧几乎相同**（每卡 16～26 个共同部件）；资料侧的差异集中在 **ME shader（c）** 与 **eyelineUp 缺 mod 时的回退（a）**两类；(b) 跨代同名、(d) uncensor 在这几张表上**不可问**——协调者 R83
+
+**来源（没有新拍）**：参考侧 `KKShotCoord12/CardNN.parts.tsv`（节点路径／mesh／材质|shader，取 enabled 且 active）与 `FaceDMRef1208/output_log.txt` 的 `Could not load shader`（按 `Loading card` 分段）；我方 `Parts1208dump/CardNN.exec1.txt`（`ok.Debug.DumpParts live`，12-08，含 c21485054 之后的建置）的 visible 部件与 base 材质，及读卡器 log `20261209-113239-1f164597.log`（13 次开卡）的 `catalog resolve`／`missing mod part|texture`／`registered id` 行；卡片的 ME 清单由 `card.rs` 的 `diag_me_shader_list_raw`（`OK_CARDS`＝12 张）读出。逐列明细：`Saved/Tests/KKShotCoord12/part_diff_1210.tsv`、`me_join_1210.tsv`（不进版控）。**限制**：我方 dump 每个元件只印材质槽 0，ME 的 join 以材质名为键、ObjectType 2（配件）与 4（角色）要分开读。
+
+**一、部件集合**（mesh 名，参考 enabled+active 对我方 visible）：
+- 只在参考：`cf_O_tooth`、`o_tang`（c06／c12 另有 `cf_O_canine`）——我方部件存在但 `visible=0`（闭嘴时藏），参考 active 但在闭合的嘴里 ⇒ **(e) 状态，不是资料**；`o_shadowcaster` ——只投影不画 ⇒ 不是差异。
+- 只在我方：`cf_O_eyeline_kage`（c03、c06、c08、c12）——参考是 `cf_O_eyeline` 同一个 renderer 的第二个材质，我方拆成独立部件 ⇒ 表示法不同，不是差异。
+- **c08 `o_emblem_01_a`**（`.../ct_clothesTop/ct_top_parts_B/.../jacket01/n_top_a/o_emblem_01_a`，`cf_m_emblem|Shader Forge/main_emblem`）：参考有、我方**完全没有这个部件**，log 也没有 c08 的 emblem 纹理行（c07、c12 有 `catalog texture cat=431`）⇒ **资料侧，未判**（哪一层没问未读）。
+
+**二、(a) 缺 mod 的 resolve 回退**（读卡器 log；全部 `installed=false` ⇒ 都是「使用者没装」那一类）：
+- 部件整件拿掉（`missing mod part ... the part comes off`）：c01-c06、c09-c11 的 `cat=110 Skin Tight Suit Pack`、`cat=122 AccessoryHair*`；c06 `cat=424 id=12`、c11 `cat=424 id=3`（vanilla_row=true，仍拿掉）⇒ 与原作同样拿掉 ⇒ **一致**。
+- 纹理不画（`missing mod texture ... nothing is drawn`）：420／424／410／411／403／401 各卡 ⇒ **一致**。
+- `nipId`（c01-c06、c09-c12 `installed=false original=99999999`）：`extract.rs` 在 taken_off 时「we draw none either」⇒ **一致**。
+- **`eyelineUpId`**（c01-c07、c09-c11 `8246asdf.GS_UpperEye`／`yanmod`／`moderchan`，c12 `8246asdf.UpperEyes`；c12 另有 `eyelineDownId hod.froppy_eyeline`）：原作 `99999999` ⇒ `_MainTex` 为 null ⇒ shader 预设白 ⇒ **整块画成 `_Color`**；我方 `head_body.rs:402` 那一支「we keep the prefab's own (not yet changed)」⇒ **11 张卡不一致，属「我们的程式没做」，擋结案**（使用者没装 mod 是允许的那一半，回退行为不同是不允许的那一半）。另：那一行 log 的 `ours=` 是呼叫点传的常数（`face_texture.rs:1009` `ours={id}`），不是我方实际画的东西。
+
+**三、(c) ME shader**（卡片 ME 清单 × 参考载入失败 × 我方 recipe；只列角色本体与有画出来的部件）：
+| 卡 | 材质（mesh） | 卡片 ME | 参考 | 我方 | 类 |
+|---|---|---|---|---|---|
+| c03 | `cf_m_eyeline_00_up`（`cf_O_eyeline`） | KKUSS | 载不进 ⇒ `toon_eyew_lod0` | `M_KKUSS_Flat` | 参考载不进／我方载得进 ⇒ **排除项**（不可比） |
+| c12 | `cf_m_shoes_baseball`（`cf_shoes_o_baseball`） | KKUSS | 载不进 ⇒ `main_opaque` | `M_KKUSS` | 同上 ⇒ **排除项** |
+| c03、c09 | `cf_m_tooth`（`cf_O_tooth`） | xukmi/HairPlusTess | 载不进 ⇒ `main_item` | `Material_5／_29`（藏着） | 两侧都没画 ⇒ 无可见差 |
+| c05、c11 | `cf_m_eyeline_00_up`（`cf_O_eyeline`） | Az/StandardAlphaAlt | 载不进 ⇒ 保留 `toon_eyew_lod0` | `Material_13／_37`（log `shader=0`，通用材质） | 两侧都载不进，**回退方式不同**：原作留 prefab 的 shader，我方换通用材质 ⇒ **我们的程式，擋结案**（`shader=0` 是通用那一支为推，未读 recipe） |
+| c06 | `cf_m_body`、`cf_m_face_00` | KKUTSitem | 载入，画 `KKUTSitem` | `M_ForgeSkin`／`M_ForgeSkin_Flat` | 参考载得进／**我方没有那一支** ⇒ **擋结案**（库还是程式未分） |
+| c07 | `cf_m_sirome_00`（`cf_Ohitomi_L/R`） | xukmi/MainAlphaPlus | 载入 | `M_ForgeAlphaMasked_Flat` | 同上 ⇒ **擋结案** |
+| c08 | `cf_m_eyeline_00_up`／`_kage` | xukmi/SkinPlus／EyeWPlus | 载入 | `Material_22`（`shader=0`）／`M_XukmiEyeWhite_Flat` | eyeline_up 我方没有 SkinPlus ⇒ **擋结案**；kage 对上 |
+| c06 | `cf_m_eyeline_kage` | Shader Forge/main_alpha | 载入 | 只看得到槽 0（`M_ForgeEyeWhiteLod_Fg_Flat`） | 未判（dump 只印槽 0） |
+| 其余 | body／face KKUTS、c12 KKUTSeye／eyew、c08 EyeWPlus（瞳、眉） | — | 载入 | 同族 recipe | **一致** |
+- 参考载不进、但部件不在画面上的：各卡 `cf_m_bodytights.003`、`air_D` 的 `Az/StandardCutoff`（ObjectType 1，那件衣服是缺 mod 拿掉的那一套）；c12 的 `IBL_Shader_alpha`、`xukmi/HairFrontPlusReflect`、`Az/StandardAlpha` 都在 ObjectType 2（配件）上 ⇒ 这几张参考图上**没有可比的部件**。
+- ObjectType 2 slot 0 的 `cf_m_hair_b_01_00 ME=KKUTShair`（几乎每卡）是**配件**的材质，不是 `cf_hair_idol_b_*` 后发；按材质名 join 会误配到后发，**作废**。
+
+**四、(b) 跨代同名、(d) uncensor**：这几张表**不可问** ——我方 dump 没有资产来源（哪个 bundle／哪一代）与顶点数。(d) 只有 c12 有既有读数：`o_body_a` 6823 → 8302（c21485054，卡片明写 `Default.Body.*` 照用），参考 8302；其余 11 张 body 顶点数两侧没并排过。补这两类要一趟：我方 dump 加 `vertices` 与来源 bundle 栏（或 `ok-extract` CLI 逐卡印 `skinned <mesh> nv=`），和 parts.tsv 的 `vertices` 栏对。
+
+## 264-145（2026-12-10，F 树，f-yvonne）：264-144 的三个读与补正——**共同部件的顶点数 12 张全部逐个相同**（含 c12 `o_body_a`）；这 12 张卡我方读的是 **KK 安装本身**、不是基础库 ⇒ (b) 跨代同名**按构造排除**；`Material_N` 是 `MakePartMaterial` 的通用贴图图（没有原生程式时的那一支）；c06 kage 对上；c08 徽章很可能两侧都不可见——协调者 R83 续
+
+**补正（我自己的）**：264-144 写「我方 dump 每个元件只印材质槽 0」是**错的** —— `ok.Debug.DumpParts`（`KKPreviewDebug.cpp` 那支 lambda）对每个槽都印 `[slot name base= blend= twosided=]`，只读槽 0 的是**我的解析脚本**（正则只抓第一组）。
+**(b) 跨代同名**：读卡器 log 每张卡都印 `Koikatsu 1 card from the installation at F:/Koikatsu/Koikatsu1/Koikatu (not the OK base library ... the two games' ids are different lists)`（`20261209-113239` 里 13 次开卡共 37 行）⇒ 这 12 张卡的资产就是参考拍摄的那台 KK 的 abdata ⇒ **按构造不会拿到另一代的同名资产**。限定：只对「从 KK 安装开 KK 卡」这条路成立；从基础库开 KK 卡时那一问重新打开。
+**(d)／顶点数**：`ok-extract` CLI 以同一个 KK 安装把 12 张卡各转一次（`Saved/Converted/KKCompat1210/cNN`，全部 exit=0），数每个部件 OBJ 的 `v ` 行，和参考 `parts.tsv` 的 `vertices`（enabled＋active）逐 mesh 对（`Saved/Tests/KKShotCoord12/vertex_diff_1210.tsv`）：**两侧都有的部件 18～28 个／卡，顶点数全部相同**（c12 `o_body_a` 也是 8302，c21485054 之后）。只在一侧的：`cf_O_namida_S/M/L`、`cf_O_canine`（我方有、参考 inactive）、`o_shadowcaster`（参考只投影）、`cf_O_eyeline_kage`（我方拆出）、c08 的 `cf_O_tooth`／`o_tang`（参考 inactive）、c08 `o_emblem_01_a`。限定：CLI 与读卡器共用 `ok-extract`，但这是 CLI 的输出，不是读卡器那一次的 mesh。
+**`Material_N` 的程式路径**（读卡器 MatPath1210，c03/c05/c06/c08/c11，0 failed / 5 tried，slot 用完即还；`ok.Mat show cf_O_eyeline`）：c05 `parent=Material_12`、c11 `Material_27`、c08 `Material_20`，参数只有 `_MainTex_ST`、`__OK_UnityDrawRank*` 与一张 `KKAppearanceMain` ⇒ 是 `KKPreviewActor.cpp` 的 `MakePartMaterial`（F 树 `:1340`，图里唯一的贴图参数名 `KKAppearanceMain`，`KKPreviewLoading.cpp:391` 注解「The generic part graph (no native Forge program)」）⇒ **卡片 ME 点名的 shader 我们没有原生程式时，整个部件退到通用贴图图**；原作在载不进时保留 prefab 的 `toon_eyew_lod0`（c05/c11），载得进时用 `xukmi/SkinPlus`（c08）⇒ 两种情况我方都不对，**仍擋结案**。
+**c06 `cf_m_eyeline_kage`（ME `Shader Forge/main_alpha`）**：我方 `cf_O_eyeline_kage` 是 `M_ForgeAlphaTranslucent_Flat`（Forge MainAlpha 程式）⇒ **同族，对上**，264-144 的「未判」关掉。
+**c08 `o_emblem_01_a`**：CLI 也没产出它；`catalog_textures.rs` 的 `apply_clothes_emblems` 在徽章 id 没有贴图时把 mesh **拿掉**（注解：原作 shader 在没有贴图时 clip 掉徽章），而 c08 的 CLI log **没有** `catalog texture cat=431` 那一行（c12 有，id=9）⇒ c08 的 `emblemeId` 很可能是 0（**推**：由那一行的缺席推，card 欄位没直接读）⇒ 参考那个 renderer 虽 active 但被 clip ⇒ **两侧都不可见，很可能不是差异**。
+**`o_tang` 改类**（协调者 R83-二）：帐上 `head/o_tang/_NormalMap` 在 11 张卡 y=−0.568 且 `ForgeItemBindings.inl` 取样 `_NormalMap` ⇒ 部件是活的，只是这组参考是闭口拍 ⇒ **潜伏，触发条件是张嘴或别的取景**，不是 (e)。牙齿（`cf_O_tooth`、`cf_O_canine`）同一句。
+**`ours=` 按符号重引**：F 树 `face_texture::note_registered_texture_ids` 的 `crate::profile::line(format!("... original={} ours={id} colors={colors}"...))` —— `ours=` 就是迴圈里的 `id`（卡片值），不是画出来的东西；264-144 写的 `face_texture.rs:1009` 是 **F 树**行号，在 E 树落在测试 fixture。
+
+## 264-146（2026-12-10，F 树，f-yvonne）：协调者 R83 后续两件——①读卡器那一端的顶点数：**`ok.Debug.DumpPartObj` 量不到身体与头部**（145 个参考部件回 `none`，是仪器的范围，不是缺件），且它取「第一个 session 还开着的 actor」会**取到旧 actor**（14 笔）；量得到的 90 笔里 82 相同、4 个衣服 mesh 读卡器比参考多（未解释）⇒ **(d) 那条链没有补上**；②`own_graph` 扣掉两类负控之后：c03、c05、c08、c09、c11 各 1，其余 0，每一个都对上一个 `Material_N` 部件
+
+**① 趟** VtxReader1210（读卡器，12 张卡，0 failed / 12 tried，slot 用完即还）：每张卡 `ok.Debug.DumpParts live` ＋ 对参考 12 张里出现过的 36 个 mesh 名各一次 `ok.Debug.DumpPartObj <mesh> <tmp>`（印 `vertices=`＝`FKKLoadedPart::BaseVertices` 的数目）。和参考 `parts.tsv`（enabled＋active，同名加总）逐个对：
+- **`reader=none` 145 笔**：`o_body_a`、`cf_O_face`、眼睛、眉、眼线、鼻线、牙、舌 —— 每张卡都是这一批 ⇒ 它们不在 `AKKPreviewActor::Parts`（那支命令只走那张表）⇒ **仪器的范围漏洞**，不是读卡器少了这些部件（同一趟的 `DumpParts live` 里它们都在，`Skel_*`／`Mouth_*` 元件）。照「范围内 0 筆」：这个范围里量不到，不是没有。
+- **旧 actor 14 笔**（c01、c09、c11 的 `cf_hair_idol_b_*`、`on_head_ribonmid`，c12 `cf_shoes_o_baseball`）：答案的 `actor=` 不在同一趟 `DumpParts live` 的 live 名单里 ⇒ 那支命令挑「第一个 `Session.IsOpen()` 的 actor」，前一张卡的 actor 还开着 ⇒ **那几笔量的是上一张卡**，不计。
+- **量得到且 actor 是 live 的 90 笔：82 相同、8 不同**：`O_nosetama` c07 参考 1160＝4 份 × 290（参考把四个同名 renderer 加总、我方只取第一个）⇒ 实为相同；其余 7 笔都是衣服，**读卡器比参考多**：c07 `o_bot_skirt01_a` 979→2591、`o_top_jacket06_a` 3914→5593、`o_inner_a` 3434→3912；c08／c12 `o_top_jacket01_a` 3599→4842、`o_inner_a` 3434→3912。CLI（264-145）在这几个 mesh 上**和参考相同** ⇒ 差在 CLI 的 OBJ 与读卡器的 `BaseVertices` 之间 —— 是表示法（例如按材质分段时共用顶点被复制）还是真的多了几何，**未判**。
+⇒ **(d) 的链没补上**：身体／头部那一端量不到，衣服那一端两节端点不相同且未解释。要补得换仪器：`ok.Debug.DumpPartDrawn`（同一个档案，量画出来的每一段）或让 `DumpPartObj` 也走骨骼部件并只取 live actor。
+**② `own_graph`**（读卡器 log `20261209-113239` 每次开卡的 `High model cooked shared materials ... own_graph=`）：c01 0、c02 0、**c03 1**、c04 0、**c05 1**、c06 0、c07 0／0、**c08 1／1**、**c09 1**、c10 0、**c11 1**、c12 0／0（c07、c08、c12 各印两次，两次相同）。负控：`ItemAlpha<1` 那一支在 Studio 道具的分支里，角色部件走不到；`shader_kind==2`（MainOpaquePlus 带反射色）会造出 `KKMainOpaquePlus` 的图，而这 12 张里所有 base 是 `Material_N` 的部件（Parts1208dump 与 MatPath1210 逐槽扫，共 5 个）就是：c03／c09 `cf_O_tooth`（ME xukmi/HairPlusTess）、c05／c11 `cf_O_eyeline`（Az/StandardAlphaAlt）、c08 `cf_O_eyeline`（xukmi/SkinPlus），后三个 `ok.Mat show` 只有 `KKAppearanceMain` 一张贴图 ⇒ 通用图，不是 MainOpaquePlus ⇒ **扣掉负控后计数不变**，每张卡的 `own_graph` 都对上一个 recipe 表里没有的 ME shader。牙那两个的 `shader_kind` 没读（藏着、只按 ME 名字归类）。
+**一个仪器提醒**：协调者建议的 `OK_SHARED_DUMP` 印在 `if(!Parent&&Name.IsEmpty()){ ++Uncovered; return 1; }` **之后**（编辑器建置）⇒ 落到自己 graph 的部件**永远不会被它印出来**，「名字空就是落点」那个读法在这一支上读不到东西。
+
+## 264-147（2026-12-10，F 树，f-yvonne）：新指令 `ok.Debug.SessionVerts`（只认 live actor、逐 session part 印 `n_verts`、逐骨架元件印 LOD0 顶点数）——11 张卡：**参考 ↔ session 206 相同、5 不同（全是 264-146 那几件衣服，已归 A 线）**；**骨架那一节 session ↔ 画出的 LOD0 147／147 相同** ⇒ 身体／头那一批，链一路逐字相同到画面；c12 那趟 GPU 掛掉，没量到——协调者 R83 续
+
+**仪器**：`KKPreviewDebug.cpp` 新增 `ok.Debug.SessionVerts`。对每个 live 的 `AKKPreviewActor`（有效、非销毁中、未隐藏、session 开着）：`Session.PartAt(i)` 逐个印 `OK session part i name= role= n_verts= n_idx= skel_kind= render_visible=`；每个带 OKPart 名字的 `USkeletalMeshComponent` 印 `OK drawn skel name= component= lod0_verts= sections=`（`GetResourceForRendering()->LODRenderData[0].GetNumVertices()`）。补的是 264-146 那两个洞：不走 `AKKPreviewActor::Parts`、不会取到旧 actor。编辑器与游戏两个目标都建过（Build.bat，两个 `Result: Succeeded`）。
+**趟** SessVerts1210：c01..c11 每张一次（每张 `live_actors=1`）；**c12 在开卡途中 GPU 挂掉**（`LogD3D12RHI: Error: GPU crash detected: Device 0 Removed: DXGI_ERROR_DEVICE_HUNG`，`OK load3d card=...c12.png` 之后 10 秒，指令还没送出）⇒ c12 没有读数；工具卡在等它，手动停掉并还 slot。
+**参考 ↔ session**（参考 `parts.tsv` enabled＋active，两侧同名加总）：**206 相同**（含每张卡的 `o_body_a`、`cf_O_face`、眼、眉、眼线、鼻线、牙、舌，`O_nosetama` 4×290 也相同）；**5 不同**：c07 `o_inner_a` 3434→3912、`o_bot_skirt01_a` 979→2591、`o_top_jacket06_a` 3914→5593，c08 `o_inner_a` 3434→3912、`o_top_jacket01_a` 3599→4842 ⇒ 就是 264-146 那几件，**session 交出的 `n_verts` 本身就多**，读卡器没改过（协调者已归 A 线）；只在参考：c08 `o_emblem_01_a`（264-145，A 线）。
+**session ↔ 画出（骨架那一节）**：非描边的骨架元件 147 个，`lod0_verts` 与同名 session part 的 `n_verts` **全部相同**，每个 `sections=1` ⇒ `OKBuildSkeletalMesh` 在这 11 张卡上**没有在接缝拆点**。
+⇒ **(d) 的链**：参考 parts.tsv ↔ CLI OBJ（264-145 相同）↔ session `n_verts`（相同，除那 5 件衣服）↔ 画出的骨架 LOD0（147／147 相同）；程序化那一节由码保证（`BaseVertices` 一对一取 `n_verts`）。剩下的只有那 5 件衣服（A 线）与 c12（没量）。
+
+## 264-148（2026-12-11，F 树，f-yvonne）：那 5 件衣服的顶点数差 **是读卡器的布料细分**（`cloth_px::refine_mesh`）——两向都量到：CLI 强制开 `OK_CLOTH_PX_REFINE=1` 逐个重现读卡器的数，读卡器关掉 `OK_CLOTH_PX_REFINE=0` 逐个回到参考的数 ⇒ 不是 outfit 混淆、也不在 `entries.rs` ⇒ (d) 整条链除 c12 外结案——协调者 R83 续
+
+**先排除 outfit 混淆**（协调者提的候选）：三端各自的 outfit 都是 0 —— 参考 `KKShotCoord12/Card07.coord.tsv` `coordinateType 0`；CLI manifest `"outfit": 0`；读卡器 log `OK load3d card=.../c07.png ... outfit=0`。再用 CLI（`OK_OUTFIT=0..6`，KK 安装，全部 exit=0）把 c07／c08 每一套都转一次：c07 outfit 0／1 = `o_inner_a` 3434、`o_bot_skirt01_a` 979、`o_top_jacket06_a` 3914，outfit 2／4 `o_inner_a` 2489，其余套没有这几个 mesh；c08 outfit 0／1 = `o_inner_a` 3434、`o_top_jacket01_a` 3599 ⇒ **没有任何一套给出 3912／2591／5593／4842** ⇒ 不是 outfit 混淆。
+**成因**：`cloth_px.rs` 的 `refine_mesh`（`push.rs` 建 rig 之后呼叫）在「这台有 PhysX／FleX 布料 host（`host().is_some()`），或 `OK_CLOTH_PX_REFINE=1`」时，用 `cloth_refine::refine` 把会当布料模拟的区域（裙、袖）加三角形；`OK_CLOTH_PX_REFINE=0` 关掉。读卡器注册了 host（读卡器 UI 有「FleX 布料」那一栏，`OKGalleryWidget.cpp:2989` 注解「PhysX and FleX cut the cloth to different sizes as it loads (cloth_refine)」），CLI 没有 ⇒ 只有读卡器那一次开卡会细分。
+**两向量测**：
+- 正控（只动 CLI）：`OK_CLOTH_PX_REFINE=1` ⇒ c07 `o_inner_a` **3912**、`o_bot_skirt01_a` **2591**、`o_top_jacket06_a` **5593**；c08 `o_inner_a` **3912**、`o_top_jacket01_a` **4842** —— 与读卡器 264-147 的 5 笔**逐个相同**。
+- 负控（只动读卡器，SessVertsR0_1211，c07／c08，`--launch-env OK_CLOTH_PX_REFINE=0`，0 failed / 2 tried，slot 用完即还）：`ok.Debug.SessionVerts` ⇒ c07 979／3434／3914、c08 3434／3599 —— 与参考与 CLI **逐个相同**。
+⇒ 那 5 笔是**设计内的布料细分**（为物理布料加密网格），不是汇入缺陷，也不是 ok-extract 两条路径不一致；协调者先前的「`entries.rs` 穿着状态规则」与「ok-extract 内部两条路径」两个候选都死。它对忠实性的含义另算：画出来的布料比原作密，**轮廓在不模拟时应与原作重合**（新顶点是在原三角形内插的）—— 这一句是推，没量。
+⇒ **(d) 链**：参考 parts.tsv ＝ CLI OBJ ＝ session `n_verts`（细分关掉时；开着时差额全部由 `refine_mesh` 解释）＝ 画出的骨架 LOD0（147／147）。**只剩 c12 没量**（264-147，开卡时 GPU hang）。**方法面的后果（协调者 R83 续，补进 264-148）**：读卡器注册 cloth host、CLI 不注册 ⇒ **凡是落在会被当布料模拟的区域（裙、袖）上的顶点级或三角级对照，两端不把 `refine_mesh` 钉住就不是读数**。12 张卡那整套逐部件对照（264-144～264-147）里，非布料部件不进 refine，所以那 206 笔相符不受影响；但**那 206 笔的「相符」只在 refine 关着时成立**，以后每一次这种对照都要写明 refine 的状态（`OK_CLOTH_PX_REFINE`、有没有 host）。上面那句「未模拟时轮廓应与原作重合」**维持推论**：新顶点插在原三角形内部只保证不超出原三角形，不保证曲面轮廓重合；要变读数得拍一张未模拟的同机位对照，现在不做。

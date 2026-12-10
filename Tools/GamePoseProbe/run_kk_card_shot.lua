@@ -106,14 +106,27 @@ local function main()
   p:opt("--tag", { required = true })
   p:opt("--minutes", { type = "int", default = 20 })
   p:flag("--tex-info", { help = "also write Card<i>.texinfo.tsv: colorSpace, the body's texture objects (type, id, RenderTexture sRGB, format) and whether _NormalMap and _NormalMapForMatCap are one object" })
+  p:flag("--face-create", { help = "also write Card<i>.facecreate.tsv: the face compose's _Color/_Color2 (GetColor and GetVector), the card's skin colours, and _ColorMask / texMain dumped (live, or reloaded through the same list keys when the build released them)" })
   p:flag("--bones", { help = "also write Card<i>.bones.tsv: world / local position and scale of the arm chain and a few landmarks" })
+  p:opt("--mesh-dump", { help = "comma-separated renderer names: write Card<i>.mesh-<name>.tsv, every vertex of that renderer's sharedMesh (position, normal, tangent; ERROR_LOG 264-60)" })
+  p:flag("--ladder", { help = "eight unlit patches (linear 0..7/8) along the top 10% of every shot, to read the output path level by level (ERROR_LOG 264-54)" })
+  p:flag("--render-matrix", { help = "also write Card<i>.rmatrix.tsv: renderer / transform / rootBone localToWorldMatrix of every KKUTS renderer, and how far each 3x3 is from symmetric (asym)" })
   p:flag("--maker-limbs", { help = "CharaStudio with the maker's limb corrections on (enableCorrectArmSize/HandSize = true): a synthetic reference for the card reader's clip=\"\" (Maker) state" })
   p:flag("--no-expression", { help = "turn Studio's ExpressionBone off after the load (the maker never adds one)" })
   p:flag("--sh", { help = "also write Card<i>.sh.tsv: RenderSettings.ambientProbe and the SH interpolated at o_body_a (raw coefficients, and unity_SHA*/SHB*/SHC packed from them)" })
 p:flag("--coord-swap", { help = "after the load, change the outfit once (ChangeCoordinateTypeAndReload to 1) and write Card<i>.coordswap.tsv: the saved outfit index, sex, exType, the card's shapeValueBody[0], cf_n_height's local scale before and after" })
 p:flag("--shadow-ab", { help = "also shoot head and torso with the character light's shadows off (Card<i>.shot-<view>.noshadow.png) and list the renderers' layers in shots.tsv" })
   p:flag("--maker", { help = "Koikatu.exe instead of CharaStudio: the title's male maker, then each (male) card loaded with the maker's own load; writes <list>.maker.log, <first>.maker_default.sh.tsv / .uncensor.tsv and per card .parts.tsv, .sh.tsv, .uncensor.tsv (no shots)" })
+  p:flag("--tex-info-face", { help = "with --tex-info: the same lines for the face renderer (rendFace) in Card<i>.texinfo_face.tsv, its dumps as Card<i>.face.tex*.png" })
+  p:opt("--dump-props", { help = "with --tex-info: comma-separated texture properties dumped as PNG after the fixed ones, each with a dumpstats line (per-channel min/max/mean), e.g. _NormalMapDetail" })
+  p:opt("--tex-props", { help = "with --tex-info: comma-separated texture properties for the tex lines instead of the fixed seven (e.g. a recipe's whole slot table)" })
+  p:opt("--uniforms", { help = "with --tex-info: comma-separated uniform names; one line each with the material value (or the shader global, marked src=global), plus the material's keywords, the quality shadow setting and every light's shadows" })
+  p:opt("--scale", { help = "1..4: every shot at that many times the pixels, same framing (KKCardShot OK_KK_SCALE, 264-118)" })
+  p:opt("--also-scale", { help = "1..4: in --hide-ab, each no-shadow arm also shot at that many times the 1x pixels in the same run (KKCardShot OK_KK_ALSO_SCALE, 264-124)" })
+  p:opt("--hide-ab", { help = "comma-separated renderer names: shot-torso.hide.png with them disabled, plus each renderer's shader, pass count, OUTLINE enabled and keywords (264-98)" })
+  p:opt("--global-ab", { help = "label:global=value[;..]: the torso view again with that shader global set (float, or x,y,z,w for a vector), shot-torso.<label>.png (264-96)" })
   p:opt("--mat-floats", { help = "comma-separated float properties: Card<i>.matfloats.tsv lists them for every material of the character (absent = the shader has no such property)" })
+  p:opt("--yaw", { help = "comma-separated degrees: full-y<deg> and torso-y<deg> views with the camera turned about the vertical (the Studio light stays put)" })
   p:flag("--kks", { help = "with --maker: a KKS install's KoikatsuSunshine.exe and OpenKoikatsu.KKSCardShot.dll (build_kk.lua --kks)" })
   local a = p:parse(arg)
   if a.kks and not a.maker then p:fail("--kks only with --maker") end
@@ -155,8 +168,29 @@ p:flag("--shadow-ab", { help = "also shoot head and torso with the character lig
   fs.setenv("OK_KK_SHOT_LIST", list)
   -- --tex-info: Card<i>.texinfo.tsv, the body material's textures as the sampler sees them (KKCardShot.cs WriteTexInfo).
   if a.tex_info then fs.setenv("OK_KK_TEX_INFO", "1") end
+  if a.tex_info_face then
+    if not a.tex_info then p:fail("--tex-info-face only with --tex-info") end
+    fs.setenv("OK_KK_TEXINFO_FACE", "1")
+  end
+  if a.dump_props then
+    if not a.tex_info then p:fail("--dump-props only with --tex-info") end
+    fs.setenv("OK_KK_DUMP_EXTRA", a.dump_props)
+  end
+  for _, o in ipairs({ { a.tex_props, "--tex-props", "OK_KK_TEX_PROPS" }, { a.uniforms, "--uniforms", "OK_KK_UNIFORMS" } }) do
+    if o[1] then
+      if not a.tex_info then p:fail(o[2] .. " only with --tex-info") end
+      fs.setenv(o[3], o[1])
+    end
+  end
   -- --bones: Card<i>.bones.tsv, the arm chain and landmarks' world positions (KKCardShot.cs WriteBones).
   if a.bones then fs.setenv("OK_KK_BONES", "1") end
+  if a.render_matrix then fs.setenv("OK_KK_RENDER_MATRIX", "1") end
+  if a.ladder then fs.setenv("OK_KK_LADDER", "1") end
+  -- --yaw 35[,..]: full-y<deg> / torso-y<deg> views, the camera turned about the vertical (KKCardShot OK_KK_YAW).
+  if a.yaw then fs.setenv("OK_KK_YAW", a.yaw) end
+  if a.mesh_dump then fs.setenv("OK_KK_MESH_DUMP", a.mesh_dump) end
+  -- --face-create: Card<i>.facecreate.tsv and .facecreate_ColorMask/texMain.png, the face compose's inputs.
+  if a.face_create then fs.setenv("OK_KK_FACE_CREATE", "1") end
   -- --maker-limbs / --no-expression: each card writes Card<i>.flags.tsv with the flags it was actually read under.
   if a.maker_limbs then fs.setenv("OK_KK_MAKER_LIMBS", "1") end
   if a.no_expression then fs.setenv("OK_KK_NO_EXPRESSION", "1") end
@@ -165,6 +199,12 @@ if a.coord_swap then fs.setenv("OK_KK_COORD_SWAP", "1") end
 if a.sh then fs.setenv("OK_KK_SH", "1") end
   if a.maker then fs.setenv("OK_KK_MAKER", "1") end
   if a.mat_floats then fs.setenv("OK_KK_MAT_FLOATS", a.mat_floats) end
+  -- --global-ab lw0:_linewidthG=0;lw3:_linewidthG=0.9: shot-torso.<label>.png with one shader global set (KKCardShot OK_KK_GLOBAL_AB).
+  if a.global_ab then fs.setenv("OK_KK_GLOBAL_AB", a.global_ab) end
+  -- --hide-ab o_body_a: shot-torso.hide.png with those renderers off, plus renderer_pass lines (KKCardShot OK_KK_HIDE_AB).
+  if a.hide_ab then fs.setenv("OK_KK_HIDE_AB", a.hide_ab) end
+  if a.scale then fs.setenv("OK_KK_SCALE", a.scale) end
+  if a.also_scale then fs.setenv("OK_KK_ALSO_SCALE", a.also_scale) end
   -- Starting KK rewrites BepInEx/config (every cfg, every start) and may touch plugins: both are read by other lines'
   -- measurements of this install (2026-12-04, cfgs rewritten at 09:23 with no copy to compare). Snapshot both before,
   -- compare byte for byte after, and write the result into the run's folder.
@@ -189,6 +229,15 @@ if a.sh then fs.setenv("OK_KK_SH", "1") end
   end
   local owned
   path.copy(dll, installed)
+  -- Which probe build made this run's pixels: a reading about the probe in one run can only carry over to another run
+  -- with the same build (R51-1, 2026-12-09: no run before this kept its DLL's hash).
+  do
+    local fh = assert(io.open(dll, "rb")); local bytes = fh:read("a"); fh:close()
+    local h = 2166136261
+    for i = 1, #bytes do h = ((h ~ bytes:byte(i)) * 16777619) & 0xffffffff end
+    path.write_text(output .. "\\probe_dll.txt", ("fnv1a32=%08x bytes=%d path=%s\n"):format(h, #bytes, dll))
+    print(("probe dll fnv1a32=%08x bytes=%d"):format(h, #bytes))
+  end
   local okv, err = xpcall(function()
     owned = ok.proc.popen('"' .. exe .. '"', { shell = false, cwd = game, hide = true, stdout = "NUL", stderr = "NUL" })
     print(("CharaStudio PID=%d cards=%d"):format(owned:pid(), #lines))

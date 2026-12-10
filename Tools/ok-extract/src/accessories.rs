@@ -656,44 +656,10 @@ pub(crate) fn me_shader_registration_in_tree(game_root: &Path, shader: &str,
 /// `me_shader_table_vs_game`). Not modelled (None): registrations with an `Asset` prefab, a bundle whose container
 /// cannot be read, and archives that ship the same bundle path without registering the name.
 pub(crate) fn me_shader_game_loads(game_root: &Path, shader: &str) -> Option<bool> {
-    struct Registration { guid: String, version: crate::mods::ParsedModVersion, zip: PathBuf, bundle: String, asset: bool }
-    let kk = crate::is_kk_installation(game_root);
-    let wanted = format!("Name=\"{shader}\"");
-    let mut regs = Vec::new();
-    for (zip, section) in me_manifest_sections(game_root).iter() {
-        let mut rest = section.as_str();
-        while let Some(at) = rest.find(&wanted) {
-            let tag_start = rest[..at].rfind("<Shader ");
-            let tag_end = rest[at..].find('>').map(|e| at + e);
-            let (Some(s), Some(e)) = (tag_start, tag_end) else { break; };
-            let tag = &rest[s..e];
-            let attr = |name: &str| tag.split_once(&format!(" {name}=\"")).and_then(|(_, t)| t.split_once('"')).map(|(v, _)| v.to_string());
-            let manifest = crate::mods::zipmod_file_suffix(zip, "manifest.xml").map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-            let tag_text = |t: &str| manifest.split(&format!("<{t}>")).skip(1).filter_map(|r| r.split_once(&format!("</{t}>")).map(|(v, _)| v.trim().to_string())).collect::<Vec<_>>();
-            // Sideloader skips an archive whose <game> list names none of its games (PlatformNotSupportedException).
-            let games = tag_text("game");
-            let ours = ["koikatsu sunshine", "koikatu sunshine", "コイカツ sunshine"];
-            let skipped = !kk && !games.is_empty() && !games.iter().any(|g| ours.contains(&g.to_lowercase().as_str()));
-            if let (false, Some(guid)) = (skipped, tag_text("guid").into_iter().next()) {
-                let version = crate::mods::parse_manifest_version(&tag_text("version").into_iter().next().unwrap_or_default());
-                regs.push(Registration { guid, version, zip: zip.clone(), bundle: attr("AssetBundle").unwrap_or_default(),
-                    asset: attr("Asset").is_some_and(|a| !a.is_empty()) });
-            }
-            rest = &rest[e..];
-        }
-    }
-    if std::env::var_os("OK_ME_LOADS_TRACE").is_some() {
-        eprintln!("ok-extract: me_shader_game_loads {shader}: sections={} registrations={:?}", me_manifest_sections(game_root).len(),
-            regs.iter().map(|r| (&r.guid, r.zip.display().to_string())).collect::<Vec<_>>());
-    }
+    let regs = me_shader_registrations(game_root, shader);
     if regs.is_empty() { return None; }
-    // One archive per GUID: the highest version, then the longer file name (Sideloader's tie-break).
-    regs.sort_by(|a, b| a.guid.to_lowercase().cmp(&b.guid.to_lowercase()).then_with(|| a.guid.cmp(&b.guid))
-        .then_with(|| b.version.cmp(&a.version))
-        .then_with(|| b.zip.file_name().map_or(0, |n| n.len()).cmp(&a.zip.file_name().map_or(0, |n| n.len()))));
-    regs.dedup_by(|later, first| later.guid.eq_ignore_ascii_case(&first.guid));
     // The asset a registration resolves to: (archive, bundle path, container path); None = null; Err = cannot tell.
-    let resolve = |r: &Registration| -> Result<Option<(PathBuf, String, String)>, ()> {
+    let resolve = |r: &MeRegistration| -> Result<Option<(PathBuf, String, String)>, ()> {
         if r.asset || r.bundle.is_empty() || r.bundle.starts_with("Resources.") { return Err(()); }
         let path = r.bundle.replace('\\', "/").to_ascii_lowercase();
         let mut read = false;
@@ -726,6 +692,135 @@ pub(crate) fn me_shader_game_loads(game_root: &Path, shader: &str) -> Option<boo
         if resolve(earlier) == Ok(Some(found.clone())) { return Some(false); }
     }
     Some(true)
+}
+
+/// One `<Shader Name=...>` registration of the mods tree's MaterialEditor manifest sections: its archive, and the
+/// element's whole text (`block`, the tag through its `</Shader>`) for the properties it declares.
+pub(crate) struct MeRegistration { guid: String, version: crate::mods::ParsedModVersion, zip: PathBuf, bundle: String, asset: bool, block: String }
+
+/// The registrations of `shader` in the order MaterialEditorPlugin.LoadXML runs them: one archive per GUID (the
+/// highest version, then the longer file name: Sideloader's tie-break), archives meant for another game skipped, GUID
+/// order. The last one is the one that stands, both for the loaded Shader (`me_shader_game_loads`) and for its
+/// properties (`me_shader_xml_defaults`: LoadXML gives every registration a new XMLShaderProperties table).
+pub(crate) fn me_shader_registrations(game_root: &Path, shader: &str) -> Vec<MeRegistration> {
+    let kk = crate::is_kk_installation(game_root);
+    let wanted = format!("Name=\"{shader}\"");
+    let mut regs = Vec::new();
+    for (zip, section) in me_manifest_sections(game_root).iter() {
+        let mut rest = section.as_str();
+        while let Some(at) = rest.find(&wanted) {
+            let tag_start = rest[..at].rfind("<Shader ");
+            let tag_end = rest[at..].find('>').map(|e| at + e);
+            let (Some(s), Some(e)) = (tag_start, tag_end) else { break; };
+            let tag = &rest[s..e];
+            let attr = |name: &str| tag.split_once(&format!(" {name}=\"")).and_then(|(_, t)| t.split_once('"')).map(|(v, _)| v.to_string());
+            let manifest = crate::mods::zipmod_file_suffix(zip, "manifest.xml").map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+            let tag_text = |t: &str| manifest.split(&format!("<{t}>")).skip(1).filter_map(|r| r.split_once(&format!("</{t}>")).map(|(v, _)| v.trim().to_string())).collect::<Vec<_>>();
+            // Sideloader skips an archive whose <game> list names none of its games (PlatformNotSupportedException).
+            let games = tag_text("game");
+            let ours = ["koikatsu sunshine", "koikatu sunshine", "コイカツ sunshine"];
+            let skipped = !kk && !games.is_empty() && !games.iter().any(|g| ours.contains(&g.to_lowercase().as_str()));
+            if let (false, Some(guid)) = (skipped, tag_text("guid").into_iter().next()) {
+                let version = crate::mods::parse_manifest_version(&tag_text("version").into_iter().next().unwrap_or_default());
+                // The element through its `</Shader>` (a self-closed tag declares no properties).
+                let block = if rest[..e].ends_with('/') { rest[s..=e].to_string() } else {
+                    rest[e..].find("</Shader>").map_or_else(|| rest[s..=e].to_string(), |end| rest[s..e + end + "</Shader>".len()].to_string())
+                };
+                regs.push(MeRegistration { guid, version, zip: zip.clone(), bundle: attr("AssetBundle").unwrap_or_default(),
+                    asset: attr("Asset").is_some_and(|a| !a.is_empty()), block });
+            }
+            rest = &rest[e..];
+        }
+    }
+    if std::env::var_os("OK_ME_LOADS_TRACE").is_some() {
+        eprintln!("ok-extract: me_shader_game_loads {shader}: sections={} registrations={:?}", me_manifest_sections(game_root).len(),
+            regs.iter().map(|r| (&r.guid, r.zip.display().to_string())).collect::<Vec<_>>());
+    }
+    // One archive per GUID: the highest version, then the longer file name (Sideloader's tie-break).
+    regs.sort_by(|a, b| a.guid.to_lowercase().cmp(&b.guid.to_lowercase()).then_with(|| a.guid.cmp(&b.guid))
+        .then_with(|| b.version.cmp(&a.version))
+        .then_with(|| b.zip.file_name().map_or(0, |n| n.len()).cmp(&a.zip.file_name().map_or(0, |n| n.len()))));
+    regs.dedup_by(|later, first| later.guid.eq_ignore_ascii_case(&first.guid));
+    regs
+}
+
+/// What MaterialAPI.SetShader (KK `MaterialAPI.cs:604-671`) writes right after it switches a material to `shader`:
+/// every `<Property>` of the shader's XMLShaderProperties table with a non-empty `DefaultValue`, `SetFloat` /
+/// `SetColor` / `SetTexture` / `SetKeyword` by its `Type`. The table is the last registration's (LoadXML replaces it per
+/// registration, `MaterialEditorPlugin.cs:361-426`). The card's own ME floats and colours are applied after it, so a
+/// card value still wins; a value the card's draw settings wrote before it does not (c12's `_SpecularPower`: the game
+/// reads 0, the XML default, ledger 一之二百六十二).
+/// Floats and colours only: a Texture default is a bundle asset and a Keyword a shader keyword, neither modelled; they
+/// are counted in the third field and named in a line. Colours parse as `Extensions.ToColor` (KK) does: `r,g,b[,a]`,
+/// alpha 1 when not given, white when it does not parse. Keys keep the XML's case with a leading `_`, as SetFloat asks
+/// for `"_" + name`.
+pub(crate) type MeShaderDefaults = (Vec<(String, f32)>, Vec<(String, [f32; 4])>, u32);
+
+pub(crate) fn me_shader_defaults_from_block(block: &str) -> MeShaderDefaults {
+    let (mut floats, mut colors, mut skipped) = (Vec::new(), Vec::new(), 0u32);
+    for tag in block.split("<Property ").skip(1) {
+        let tag = tag.split_once('>').map_or(tag, |(t, _)| t);
+        let attr = |name: &str| tag.split_once(&format!("{name}=\"")).filter(|(before, _)| before.is_empty() || before.ends_with(char::is_whitespace))
+            .and_then(|(_, t)| t.split_once('"')).map(|(v, _)| v.to_string());
+        let (Some(name), Some(kind), Some(value)) = (attr("Name"), attr("Type"), attr("DefaultValue")) else { continue; };
+        if value.is_empty() { continue; }
+        let key = format!("_{name}");
+        match kind.as_str() {
+            "Float" => match value.trim().parse::<f32>() {
+                Ok(v) => floats.push((key, v)),
+                Err(_) => { skipped += 1; eprintln!("ok-extract: me xml default {key}={value:?} is not a float, not applied"); }
+            },
+            "Color" => {
+                let parts: Vec<&str> = value.split(',').collect();
+                let num = |i: usize| parts.get(i).and_then(|p| p.trim().parse::<f32>().ok());
+                let color = match (value.len() >= 3, num(0), num(1), num(2)) {
+                    (true, Some(r), Some(g), Some(b)) => [r, g, b, if parts.len() == 4 { num(3).unwrap_or(1.) } else { 1. }],
+                    _ => [1.; 4],
+                };
+                colors.push((key, color));
+            }
+            _ => skipped += 1,
+        }
+    }
+    (floats, colors, skipped)
+}
+
+/// `me_shader_defaults_from_block` of the registration that stands for `shader`; None when the tree registers none
+/// (MaterialEditor's own resources are not read here). An OK card answers it itself ("me-shader-defaults"); one
+/// converted before that answer was recorded opens as it always did, without the defaults (no gap, no tree read).
+pub(crate) fn me_shader_xml_defaults(game_root: &Path, shader: &str) -> Option<MeShaderDefaults> {
+    let question = shader.to_ascii_lowercase();
+    if let Some(found) = crate::tree_answers::lookup::<Option<MeShaderDefaults>>("me-shader-defaults", question.as_bytes()) { return found; }
+    if crate::okstrict::active().is_some() && !crate::tree_answers::recording() { return None; }
+    // Per tree view, as me_shader_registration_in_tree keeps its answers: the registrations read every matching
+    // archive's manifest again.
+    static MEMO: std::sync::Mutex<Option<std::collections::HashMap<String, Option<MeShaderDefaults>>>> = std::sync::Mutex::new(None);
+    let key = format!("{}\n{}\n{question}", crate::gamefs::normalize(game_root), crate::gamefs::fallback_identity());
+    let hit = MEMO.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&key).cloned());
+    let found = match hit {
+        Some(found) => found,
+        None => {
+            let found = crate::okstrict::scanning(|| me_shader_registrations(game_root, shader).last().map(|r| me_shader_defaults_from_block(&r.block)));
+            MEMO.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(key, found.clone());
+            found
+        }
+    };
+    crate::tree_answers::record("me-shader-defaults", question.as_bytes(), &found);
+    found
+}
+
+/// Apply `me_shader_xml_defaults` to a material MaterialEditor just switched to `shader`, replacing a key of any case
+/// with the XML's. Returns how many were written.
+pub(crate) fn apply_me_shader_xml_defaults(defaults: &MeShaderDefaults, mat: &mut crate::unity::MeshMaterial) -> usize {
+    for (key, value) in &defaults.0 {
+        mat.floats.retain(|k, _| !k.eq_ignore_ascii_case(key));
+        mat.floats.insert(key.clone(), *value);
+    }
+    for (key, value) in &defaults.1 {
+        mat.colors.retain(|k, _| !k.eq_ignore_ascii_case(key));
+        mat.colors.insert(key.clone(), *value);
+    }
+    defaults.0.len() + defaults.1.len()
 }
 
 /// The MaterialEditor / KKS_MaterialEditor (and KK_MaterialEditor when backed by a KK installation) manifest sections
@@ -985,6 +1080,30 @@ pub(crate) fn apply_me_floats(
     }
 }
 
+/// The XML defaults MaterialAPI.SetShader writes after the switch (`me_shader_xml_defaults`), on the body's and the
+/// face's material when the switch to `target` took (the material's shader is now `target`): after the card's draw
+/// settings, before its ME floats and colours, the game's order. Body (12 KK cards, ledger 一之二百六十四之十: every
+/// KKUTS body's values match the reference after it). What it changes on screen there is one key: `_2nd_ShadeColor` 0.6 (our
+/// recipe default) -> 0.75; a single-key arm moved the body exactly as far as all the defaults did, so the other body
+/// keys are a measured no-op on those cards. The face's switch runs the same SetShader in the game and takes the same
+/// defaults (ledger 264-20). Its values match the reference after it, yet the picture moves AWAY from the reference on
+/// 6/6 cards (`_1st_ShadeColor` 0.75 -> 0.85 lightens the face's shade). That held after the light (key light,
+/// cast shadow, ambient), the display LUT and both candidate `_ambientshadowG` rgb values were matched or removed
+/// (ledgers 264-16, -18, -20); no credible component was left. So this follows the source, and the direction of the
+/// remaining difference is unknown: distance to the reference is not this cut's closing condition.
+pub(crate) fn apply_me_body_xml_defaults(game_root: &Path, target: &str, body: bool, mesh: &mut ExtractedMesh) {
+    let Some(mat) = mesh.mat.as_mut() else { return; };
+    if !mat.shader.eq_ignore_ascii_case(target) { return; }
+    let role = if body { "body" } else { "head" };
+    let Some(defaults) = me_shader_xml_defaults(game_root, target) else {
+        eprintln!("ok-extract: me xml defaults none role={role} material={} shader={target}", mat.name);
+        return;
+    };
+    let written = apply_me_shader_xml_defaults(&defaults, mat);
+    eprintln!("ok-extract: me xml defaults role={role} material={} shader={target} floats={} colors={} written={written} not_modelled={}",
+        mat.name, defaults.0.len(), defaults.1.len(), defaults.2);
+}
+
 /// ChaControl writes CustomTextureControl.matDraw settings after texture
 /// creation, before MaterialEditor reload. Prefab values are not card gloss.
 pub(crate) fn apply_native_skin_draw_settings(
@@ -1070,6 +1189,7 @@ pub(crate) fn apply_native_skin_draw_settings(
             if supported {
                 let prev = mesh.mat.as_ref().map(|m| m.shader.clone()).unwrap_or_default();
                 apply_me_shader(game_root, Some(&card.me_shader), 0, role, None, mesh);
+                apply_me_body_xml_defaults(game_root, &target, body, mesh);
                 mesh.mat.as_ref().is_some_and(|m| {
                     m.shader.eq_ignore_ascii_case("Shader Forge/main_skin")
                         && !prev.eq_ignore_ascii_case("Shader Forge/main_skin")
