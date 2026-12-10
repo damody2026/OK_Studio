@@ -237,3 +237,187 @@ mod tests {
         assert_eq!(decode(b"").unwrap(), vec![]);
     }
 }
+
+// ─── 几何：挂到另一个饰品的骨上 ─────────────────────────────────────────────
+//
+// 这一格**没有外部权威**（原作连挂到饰品骨都没有），所以它必须命中判准 4 的例外：
+// **收口到一条已经对齐过的路上，而守门比的是那条路。**
+//
+// 那条路是 `placement::attachment_transform_chain`（#8a(i) 那一格已经对齐原作），
+// 它自己核对 fold 等於 `bone_world(body, head, name) * local`。
+// 于是这里的性质写得出来：
+//
+//   **「挂到饰品 X 的骨 B」算出的世界变换
+//     ≡ 「挂到 X 自己的身体挂点 P」（既有的路）∘ X 的本地摆放 ∘ X 私有骨架里 B 的那一段链**
+//
+// 守门比的就是这个等式 —— 而**矩阵复合的顺序**正是这一刀最可能错的地方。
+
+/// 饰品 X 私有骨架里，骨 `bone` 相对 X 自己根部的变换。
+/// `rig` 是 `AccessoryRuntime::private_rig()` 给的那个骨架（它的 world 已经是「相对 X 的根」）。
+pub fn bone_in_private_rig(rig: &crate::pose::Skeleton, bone: &str) -> Option<crate::pose::Mat4> {
+    rig.world_tf(bone)
+}
+
+/// **挂到饰品 X 的骨 B 上**：那个挂点的世界变换。
+///
+/// - `parent_world`：X 自己挂的那根身体骨的世界变换 —— **由既有那条路算出来**
+///   （`placement::bone_world(body, head, X 的 parentKey)`，而 `attachment_transform_chain`
+///   核对过它）。这一层刻意**不在这里重算**：收口到已对齐的路上，就是把它当输入收进来。
+/// - `x_local`：X 自己的本地摆放（`AccessoryRuntime` 的 `local_placement`）。
+/// - `rig`／`bone`：X 的私有骨架与那根骨。
+///
+/// 回传 `parent_world · x_local · rig_bone`。顺序就是性质，守门盯的是它。
+pub fn attach_point_on_accessory(
+    parent_world: &crate::pose::Mat4,
+    x_local: &crate::pose::Mat4,
+    rig: &crate::pose::Skeleton,
+    bone: &str,
+) -> Option<crate::pose::Mat4> {
+    let b = bone_in_private_rig(rig, bone)?;
+    Some(crate::pose::mat_mul_pub(&crate::pose::mat_mul_pub(parent_world, x_local), &b))
+}
+
+/// **解算顺序**：父饰品要先算完。回传槽号的拓扑序（只含 `outfit` 这一套、且参与挂接的那些），
+/// **有环就回 `None`** —— 呼叫端必须拒绝那一套的扩展挂点，
+/// 不可以挂死、不可以堆叠溢出、也不可以静默吃掉一帧。
+pub fn solve_order(outfit: usize, ext: &[AccBoneParent]) -> Option<Vec<usize>> {
+    let mine: Vec<&AccBoneParent> = ext.iter().filter(|e| e.outfit == outfit).collect();
+    if mine.is_empty() { return Some(Vec::new()) }
+    let mut order: Vec<usize> = Vec::new();
+    let mut state = std::collections::HashMap::<usize, u8>::new(); // 1 = 正在走, 2 = 完成
+    // 递回会被恶意深度打爆，所以用显式堆叠。
+    for start in mine.iter().map(|e| e.slot) {
+        if state.get(&start).copied().unwrap_or(0) == 2 { continue }
+        let mut stack = vec![(start, false)];
+        while let Some((at, children_done)) = stack.pop() {
+            if children_done {
+                state.insert(at, 2);
+                order.push(at);
+                continue;
+            }
+            match state.get(&at).copied().unwrap_or(0) {
+                2 => continue,
+                1 => return None,                       // 环
+                _ => { state.insert(at, 1); }
+            }
+            stack.push((at, true));
+            // 它依赖的那个饰品（挂点所属的那一个）要先完成。
+            if let Some(e) = mine.iter().find(|e| e.slot == at) {
+                if state.get(&e.target_slot).copied().unwrap_or(0) != 2 {
+                    stack.push((e.target_slot, false));
+                }
+            }
+        }
+    }
+    Some(order)
+}
+
+#[cfg(test)]
+mod geometry_tests {
+    use super::*;
+    use crate::pose::{Mat4, Skeleton, Tf};
+
+    fn rig(bones: &[(&str, Option<i64>, [f32; 3])]) -> Skeleton {
+        let mut tfs = std::collections::HashMap::new();
+        let mut bone_ids = Vec::new();
+        for (i, (name, parent, pos)) in bones.iter().enumerate() {
+            let id = (i + 1) as i64;
+            tfs.insert(id, Tf { sibling_index: None, name: name.to_string(), parent: *parent,
+                pos: *pos, rot: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3] });
+            bone_ids.push(id);
+        }
+        let mut sk = Skeleton { names: Vec::new(), worlds: Vec::new(), rest: Vec::new(),
+            smr_count: 0, tfs: tfs.into(), bone_ids, source_mesh: 0 };
+        sk.rebuild_worlds();
+        sk
+    }
+
+    fn close(a: &Mat4, b: &Mat4, what: &str) {
+        for (i, (x, y)) in a.iter().flatten().zip(b.iter().flatten()).enumerate() {
+            assert!(x.is_finite() && (x - y).abs() < 2e-5, "{what}: 第 {i} 项 {x} vs {y}");
+        }
+    }
+
+    /// **守门（判准 4 的例外：收口到一条已经对齐过的路）**：
+    /// 「挂到饰品 X 的骨 B」算出的世界变换，**必须等於**
+    /// 「挂到 X 自己的身体挂点 P」∘ X 的本地摆放 ∘ X 私有骨架里 B 的那一段链。
+    ///
+    /// 右边那一项的第一段走的是**既有、已对齐原作的那条路**
+    /// （`placement::attachment_transform_chain`，它自己核对 fold ≡ `bone_world(…) * local`）
+    /// ⇒ **守门比的是那条路，不是「看起来合理」。**
+    ///
+    /// 而它不是恒等式：左边由 `attach_point_on_accessory` 一次复合算出，
+    /// 右边由既有那条链的 fold 逐段复合 —— **复合的顺序错了，这条就会红**，
+    /// 而顺序正是这一刀最可能错的地方。
+    #[test]
+    fn an_attach_point_on_an_accessory_agrees_with_the_already_aligned_chain() {
+        // 身体：root → a_n_head（原作认得的挂点之一）。
+        let body = rig(&[("cf_j_root", None, [0.0, 0.0, 0.0]), ("a_n_head", Some(1), [0.0, 10.0, 0.0])]);
+        // 饰品 X 自己的私有骨架：X 的根 → 骨 B。
+        let x_rig = rig(&[("x_root", None, [0.0, 0.0, 0.0]), ("cf_j_hair_01", Some(1), [1.0, 2.0, 3.0])]);
+        // X 的本地摆放（原作的 N_move 一段）。
+        // **带旋转与非均匀缩放**：纯位移的矩阵是**交换的**，第一版夹具因此根本没有测到顺序
+        // —— 下面那条自检当场抓到了它（量测规矩「夹具以你没预料的方式失败时…」）。
+        let s30 = (std::f32::consts::PI / 6.0 / 2.0).sin();
+        let c30 = (std::f32::consts::PI / 6.0 / 2.0).cos();
+        let x_local = crate::pose::trs([0.5, 0.0, -0.25], [0.0, 0.0, s30, c30], [1.0, 0.75, 1.25]);
+
+        // 既有的路：「挂到 P」。chain 的 fold 就是它算出来的世界变换。
+        let chain = crate::attachment_transform_chain(Some(&body), None, "a_n_head", &crate::pose::ident())
+            .expect("既有那条路算不出 a_n_head，这条守门就没有权威可比");
+        let p_world = chain.iter().fold(crate::pose::ident(),
+            |m, tf| crate::pose::mat_mul_pub(&m, &crate::pose::trs(tf.pos, tf.rot, tf.scale)));
+        // 活性证明：既有那条路真的算出了东西（不是单位矩阵混过去）。
+        assert!(chain.len() >= 2, "既有链只有 {} 段，这个夹具没有在测复合", chain.len());
+        close(&p_world, &crate::bone_world(Some(&body), None, "a_n_head").unwrap(),
+            "既有那条路和 bone_world 不一致 —— 权威本身就对不上");
+
+        // 右边：既有的路 ∘ X 的本地摆放 ∘ B 在 X 私有骨架里的那一段。
+        let b_in_x = bone_in_private_rig(&x_rig, "cf_j_hair_01").expect("B 不在 X 的私有骨架里");
+        let expected = crate::pose::mat_mul_pub(&crate::pose::mat_mul_pub(&p_world, &x_local), &b_in_x);
+
+        // 左边：新的路。
+        let got = attach_point_on_accessory(&p_world, &x_local, &x_rig, "cf_j_hair_01").unwrap();
+        close(&got, &expected, "挂到饰品骨算出来的世界变换和既有那条路复合的结果不同");
+
+        // 顺序真的在被测：把复合反过来会不同（否则这条守门是恒等式）。
+        let reversed = crate::pose::mat_mul_pub(&crate::pose::mat_mul_pub(&b_in_x, &x_local), &p_world);
+        assert!(reversed.iter().flatten().zip(expected.iter().flatten()).any(|(a, b)| (a - b).abs() > 2e-5),
+            "这个夹具的三个矩阵交换得动 —— 换个有旋转／位移的夹具，否则顺序没有被测到");
+
+        // 骨不在那个骨架里 ⇒ None，不是回一个单位矩阵假装成功。
+        assert!(attach_point_on_accessory(&p_world, &x_local, &x_rig, "no_such_bone").is_none());
+    }
+
+    /// **环有自己的门，而且必须是「拒绝」** —— 不是挂死、不是堆叠溢出、不是静默吃掉一帧。
+    /// 反面臂：把 `solve_order` 里那个「正在走」的状态拿掉 ⇒ 这条要响在**拒绝**上。
+    #[test]
+    fn a_cycle_is_refused_and_a_chain_comes_back_parents_first() {
+        // 链：3 挂 2、2 挂 1 ⇒ 1 要排在 2 之前，2 要排在 3 之前。
+        let chain = vec![
+            AccBoneParent { outfit: 0, slot: 3, target_slot: 2, bone: "b".into() },
+            AccBoneParent { outfit: 0, slot: 2, target_slot: 1, bone: "b".into() },
+        ];
+        let order = solve_order(0, &chain).expect("没有环，该给得出顺序");
+        let at = |s: usize| order.iter().position(|x| *x == s);
+        assert!(at(1) < at(2) && at(2) < at(3), "顺序不是父先算：{order:?}");
+
+        // 环 ⇒ 拒绝（回 None），而且**这个呼叫本身要回得来** —— 挂死或崩都不算拒绝。
+        let ring = vec![
+            AccBoneParent { outfit: 0, slot: 0, target_slot: 1, bone: "b".into() },
+            AccBoneParent { outfit: 0, slot: 1, target_slot: 0, bone: "b".into() },
+        ];
+        assert_eq!(solve_order(0, &ring), None, "环没有被拒绝");
+        // 自己挂自己也是环。
+        let self_ring = vec![AccBoneParent { outfit: 0, slot: 4, target_slot: 4, bone: "b".into() }];
+        assert_eq!(solve_order(0, &self_ring), None, "自己挂自己没有被拒绝");
+        // 长链不该把堆叠打爆（显式堆叠，不是递回）。
+        let long: Vec<AccBoneParent> = (1..2000)
+            .map(|s| AccBoneParent { outfit: 0, slot: s, target_slot: s - 1, bone: "b".into() })
+            .collect();
+        assert!(solve_order(0, &long).is_some(), "两千层的链该算得出来");
+        // 别套的条目不参与（键带套号）。
+        assert_eq!(solve_order(1, &chain).unwrap(), Vec::<usize>::new());
+        assert_eq!(solve_order(0, &[]).unwrap(), Vec::<usize>::new());
+    }
+}
