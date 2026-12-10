@@ -424,6 +424,26 @@ pub(crate) fn resolve_head_detail_texture(
     // differ card by card; printed here so "the card has no such colour" and "the colour is not from the card"
     // stop looking alike.
     let prefab_color = mesh.mat.as_ref().and_then(|m| m.color("_Color"));
+    // **Every card colour whose blue beats its red**, unconditional. The eyeline shadow the original draws on
+    // some cards is measurably blue-dominant while every colour we feed it (`skinMainColor`, the prefab's
+    // authored `_Color`, `eyeshadowColor`) is red-dominant, so "no card field can produce it" is a claim about
+    // the whole card, not about the three fields we happened to print. Listing the field names that even have
+    // the right hue keeps "the card has no such colour" apart from "we only looked at three colours".
+    let blue_fields: Vec<String> = [
+        ("hairColor",card.hair_color),("skinMainColor",card.skin_color),("clothesColor",card.clothes_color),
+        ("eyeColor",card.eye_color),("eyeSubColor",card.eye_sub_color),("eyebrowColor",card.eyebrow_color),
+        ("eyelineColor",card.eyeline_color),("nipColor",card.nip_color),("underhairColor",card.underhair_color),
+        ("skinSubColor",card.skin_sub_color),("nailColor",card.nail_color),("moleColor",card.mole_color),
+        ("hlUpColor",card.hl_up_color),("hlDownColor",card.hl_down_color),
+        ("whiteBaseColor",card.white_base_color),("whiteSubColor",card.white_sub_color),
+        ("lipLineColor",card.lip_line_color),("eyeHiColor",card.eye_hi_color),("cheekColor",card.cheek_color),
+        ("eyeshadowColor",card.eyeshadow_color),("lipColor",card.lip_color),
+        ("paintColor0",card.paint_colors[0]),("paintColor1",card.paint_colors[1]),
+    ].into_iter().filter(|(_,c)| c[2] > c[0])
+        .map(|(n,c)| format!("{n}=({},{},{})", (c[0]*255.) as i32, (c[1]*255.) as i32, (c[2]*255.) as i32))
+        .collect();
+    crate::profile::line(format!("ok-extract: card blue-dominant colours n={} {}",
+        blue_fields.len(), blue_fields.join(" ")));
     crate::profile::line(format!("ok-extract: head detail slot part={ln} cat={cat} id={id} keys={keys:?} \
         material={} tint={tint:?} me_color={me_color:?} prefab_color={prefab_color:?} head_id={} \
         card.eyelineColor={:?} card.skinMainColor={:?} card.eyeshadowColor={:?}",

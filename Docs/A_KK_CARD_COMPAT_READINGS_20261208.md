@@ -1746,3 +1746,48 @@ c07 c09 的 slot 0（`cf_o_eyeline`）**prefab authored `_Color` 是白 `(1,1,1,
 - Forge/main_alpha 的完整属性表（c06 那 1 笔的定案）。
 - 淡紫那三张剩下的入口：原作那边 kage 的 `_MainTex` 是不是**真的落空**
   （若没落空，`out = 贴图 × skin` 就可能是 B 最高的淡紫）。
+
+## 2026-12-11（三）淡紫三张结案：**卡上没有这个颜色，来源在卡外**
+
+### 一、三张的 `skinMainColor` 都是暖的 ⇒ 那条推导对三张一起钉住
+
+c04 **(242,235,226)**、c05 **(249,233,227)**、c11 **(245,229,215)**，**全部 R > G > B**；
+而 `toon_eyew_lod0` 的式子是 `out = 1 × _Color`（`_MainTex` 落空代白），观测是 **B 最高**
+⇒ 已知的任何 `_Color` 候选（`skinMainColor`、prefab 那个暖值）**都给不出它**。
+（PowerShell 换算的坑：`[math]::Min(1, 0.95)` 的多载会把 `0.95` 先转成 int `1`，
+一整排变 255／0 而且**长得像真数字**；一律写 `1.0`／`0.0` 并附自检值。）
+
+### 二、`eyeshadowColor` 按数字出局
+
+三张都是 **(171,131,122)**（R 最高、B 最低）；对 c04 的目标 (196,178,220)
+Δ=(25,47,98)、欧氏 ≈ **111** ⇒ 不是它。
+（先前那个结构论证的洞也记下：「两组逐字相同」只在两组走同一条路时构成排除。）
+
+### 三、把卡上**每一个** B 最高的栏位扫一遍（新的无条件读数 `card blue-dominant colours n=`）
+
+| 卡 | 目标 | 卡上所有 B 最高栏位 | 最近 |
+|---|---|---|---|
+| c04 | (196,178,220) | `eyeSubColor`(126,131,151)、`whiteSubColor`(225,227,234) | **59** |
+| c05 | (203,175,222) | ＋`underhairColor`(161,177,179) | **58** |
+| c11 | (201,171,207) | ＋`nailColor`(121,211,242) | **67** |
+
+⇒ **一个都对不上**：最近的 `whiteSubColor` 还差 58–67，而它是近灰的眼白副色（B−R 只有 9，
+目标是 24／19／6）；`eyeSubColor`／`whiteSubColor` 在白组与淡紫组**逐字相同**，连分组都解释不了；
+唯二逐卡不同的（c05 `underhairColor`、c11 `nailColor`）在 c04 上根本不存在。
+⇒ **结论：那圈淡紫不是卡上任何颜色栏位，来源在卡外**（最活的候选仍是合成进脸贴图的眼影层，
+或原作那边 kage 的 `_MainTex` 其实没落空）。
+
+### 四、臂在那三张上的「形状更近」是落点巧合
+
+原作那圈淡紫既然不是 kage 画的（式子＋数字），而 B 线量过我们这侧的环「100% 是
+`cf_O_eyeline_kage`」⇒ **两侧画的是不同东西，落点碰巧重叠** ⇒ 那个「形状更近」不算这一刀的功劳，
+真正的缺口是「原作在那里画的那个东西，我们根本没画」。
+
+### 五、共用工作树那两处红的可复现条件（照 `985cafaf2` 记）
+
+当时 HEAD `1d1f4704c`，工作树上**别条线未提交**的改动：
+`Tools/ok-extract/src/appearance.rs`、`appearance/coordinate_ops.rs`、
+`Plugins/OKStudio/.../OKStudioAppearanceOpsTest.cpp`、`SOKStudioPanel.h`
+⇒ 红的 `appearance::accessory_ops::tests::moves_are_checked_before_anything_is_written`
+与 UE 的 `SOKStudioPanel.h(4043) C2660` 都落在那些档上；我这几笔只加无条件读数、没有行为改动
+⇒ **不是我造成的**，别人提交完大概自己绿，不追。
