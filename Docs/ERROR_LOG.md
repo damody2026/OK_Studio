@@ -22458,3 +22458,35 @@ c06 我方身体走哪一个配方（R75-一-③(c)）**没读**。
 ⇒ **Q0 的 d=0 掉到 .176／.216**（参考 1× .152／.184），**d=1 .406／.523**（参考 1× .261／.503）⇒ 去掉编码域平均之后，我方 d=0 和参考 1× 相近；264-142 起「d=0 是内缘、跨两张同号」的读数要分开：**4× 的 d=0 超出（1.77／1.89）**仍在，**1× 的 d=0 超出**大部分是这个 resolve。
 **R82-四 器械控制**：c04 SP200 AA5 的 1× 积分，`HighResShot 1`（264-141）.650、工具自己的截图（264-142）.649、这一趟 Q3 .649 ⇒ 三条取图路径一致。
 **没做**：R82-二 c09 宽度残余的物件 scale 算术。
+
+## 264-144（2026-12-10，F 树，f-yvonne）：12 张参考卡逐部件「资料还是画面」——**部件集合两侧几乎相同**（每卡 16～26 个共同部件）；资料侧的差异集中在 **ME shader（c）** 与 **eyelineUp 缺 mod 时的回退（a）**两类；(b) 跨代同名、(d) uncensor 在这几张表上**不可问**——协调者 R83
+
+**来源（没有新拍）**：参考侧 `KKShotCoord12/CardNN.parts.tsv`（节点路径／mesh／材质|shader，取 enabled 且 active）与 `FaceDMRef1208/output_log.txt` 的 `Could not load shader`（按 `Loading card` 分段）；我方 `Parts1208dump/CardNN.exec1.txt`（`ok.Debug.DumpParts live`，12-08，含 c21485054 之后的建置）的 visible 部件与 base 材质，及读卡器 log `20261209-113239-1f164597.log`（13 次开卡）的 `catalog resolve`／`missing mod part|texture`／`registered id` 行；卡片的 ME 清单由 `card.rs` 的 `diag_me_shader_list_raw`（`OK_CARDS`＝12 张）读出。逐列明细：`Saved/Tests/KKShotCoord12/part_diff_1210.tsv`、`me_join_1210.tsv`（不进版控）。**限制**：我方 dump 每个元件只印材质槽 0，ME 的 join 以材质名为键、ObjectType 2（配件）与 4（角色）要分开读。
+
+**一、部件集合**（mesh 名，参考 enabled+active 对我方 visible）：
+- 只在参考：`cf_O_tooth`、`o_tang`（c06／c12 另有 `cf_O_canine`）——我方部件存在但 `visible=0`（闭嘴时藏），参考 active 但在闭合的嘴里 ⇒ **(e) 状态，不是资料**；`o_shadowcaster` ——只投影不画 ⇒ 不是差异。
+- 只在我方：`cf_O_eyeline_kage`（c03、c06、c08、c12）——参考是 `cf_O_eyeline` 同一个 renderer 的第二个材质，我方拆成独立部件 ⇒ 表示法不同，不是差异。
+- **c08 `o_emblem_01_a`**（`.../ct_clothesTop/ct_top_parts_B/.../jacket01/n_top_a/o_emblem_01_a`，`cf_m_emblem|Shader Forge/main_emblem`）：参考有、我方**完全没有这个部件**，log 也没有 c08 的 emblem 纹理行（c07、c12 有 `catalog texture cat=431`）⇒ **资料侧，未判**（哪一层没问未读）。
+
+**二、(a) 缺 mod 的 resolve 回退**（读卡器 log；全部 `installed=false` ⇒ 都是「使用者没装」那一类）：
+- 部件整件拿掉（`missing mod part ... the part comes off`）：c01-c06、c09-c11 的 `cat=110 Skin Tight Suit Pack`、`cat=122 AccessoryHair*`；c06 `cat=424 id=12`、c11 `cat=424 id=3`（vanilla_row=true，仍拿掉）⇒ 与原作同样拿掉 ⇒ **一致**。
+- 纹理不画（`missing mod texture ... nothing is drawn`）：420／424／410／411／403／401 各卡 ⇒ **一致**。
+- `nipId`（c01-c06、c09-c12 `installed=false original=99999999`）：`extract.rs` 在 taken_off 时「we draw none either」⇒ **一致**。
+- **`eyelineUpId`**（c01-c07、c09-c11 `8246asdf.GS_UpperEye`／`yanmod`／`moderchan`，c12 `8246asdf.UpperEyes`；c12 另有 `eyelineDownId hod.froppy_eyeline`）：原作 `99999999` ⇒ `_MainTex` 为 null ⇒ shader 预设白 ⇒ **整块画成 `_Color`**；我方 `head_body.rs:402` 那一支「we keep the prefab's own (not yet changed)」⇒ **11 张卡不一致，属「我们的程式没做」，擋结案**（使用者没装 mod 是允许的那一半，回退行为不同是不允许的那一半）。另：那一行 log 的 `ours=` 是呼叫点传的常数（`face_texture.rs:1009` `ours={id}`），不是我方实际画的东西。
+
+**三、(c) ME shader**（卡片 ME 清单 × 参考载入失败 × 我方 recipe；只列角色本体与有画出来的部件）：
+| 卡 | 材质（mesh） | 卡片 ME | 参考 | 我方 | 类 |
+|---|---|---|---|---|---|
+| c03 | `cf_m_eyeline_00_up`（`cf_O_eyeline`） | KKUSS | 载不进 ⇒ `toon_eyew_lod0` | `M_KKUSS_Flat` | 参考载不进／我方载得进 ⇒ **排除项**（不可比） |
+| c12 | `cf_m_shoes_baseball`（`cf_shoes_o_baseball`） | KKUSS | 载不进 ⇒ `main_opaque` | `M_KKUSS` | 同上 ⇒ **排除项** |
+| c03、c09 | `cf_m_tooth`（`cf_O_tooth`） | xukmi/HairPlusTess | 载不进 ⇒ `main_item` | `Material_5／_29`（藏着） | 两侧都没画 ⇒ 无可见差 |
+| c05、c11 | `cf_m_eyeline_00_up`（`cf_O_eyeline`） | Az/StandardAlphaAlt | 载不进 ⇒ 保留 `toon_eyew_lod0` | `Material_13／_37`（log `shader=0`，通用材质） | 两侧都载不进，**回退方式不同**：原作留 prefab 的 shader，我方换通用材质 ⇒ **我们的程式，擋结案**（`shader=0` 是通用那一支为推，未读 recipe） |
+| c06 | `cf_m_body`、`cf_m_face_00` | KKUTSitem | 载入，画 `KKUTSitem` | `M_ForgeSkin`／`M_ForgeSkin_Flat` | 参考载得进／**我方没有那一支** ⇒ **擋结案**（库还是程式未分） |
+| c07 | `cf_m_sirome_00`（`cf_Ohitomi_L/R`） | xukmi/MainAlphaPlus | 载入 | `M_ForgeAlphaMasked_Flat` | 同上 ⇒ **擋结案** |
+| c08 | `cf_m_eyeline_00_up`／`_kage` | xukmi/SkinPlus／EyeWPlus | 载入 | `Material_22`（`shader=0`）／`M_XukmiEyeWhite_Flat` | eyeline_up 我方没有 SkinPlus ⇒ **擋结案**；kage 对上 |
+| c06 | `cf_m_eyeline_kage` | Shader Forge/main_alpha | 载入 | 只看得到槽 0（`M_ForgeEyeWhiteLod_Fg_Flat`） | 未判（dump 只印槽 0） |
+| 其余 | body／face KKUTS、c12 KKUTSeye／eyew、c08 EyeWPlus（瞳、眉） | — | 载入 | 同族 recipe | **一致** |
+- 参考载不进、但部件不在画面上的：各卡 `cf_m_bodytights.003`、`air_D` 的 `Az/StandardCutoff`（ObjectType 1，那件衣服是缺 mod 拿掉的那一套）；c12 的 `IBL_Shader_alpha`、`xukmi/HairFrontPlusReflect`、`Az/StandardAlpha` 都在 ObjectType 2（配件）上 ⇒ 这几张参考图上**没有可比的部件**。
+- ObjectType 2 slot 0 的 `cf_m_hair_b_01_00 ME=KKUTShair`（几乎每卡）是**配件**的材质，不是 `cf_hair_idol_b_*` 后发；按材质名 join 会误配到后发，**作废**。
+
+**四、(b) 跨代同名、(d) uncensor**：这几张表**不可问** ——我方 dump 没有资产来源（哪个 bundle／哪一代）与顶点数。(d) 只有 c12 有既有读数：`o_body_a` 6823 → 8302（c21485054，卡片明写 `Default.Body.*` 照用），参考 8302；其余 11 张 body 顶点数两侧没并排过。补这两类要一趟：我方 dump 加 `vertices` 与来源 bundle 栏（或 `ok-extract` CLI 逐卡印 `skinned <mesh> nv=`），和 parts.tsv 的 `vertices` 栏对。
