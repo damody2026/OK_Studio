@@ -2449,7 +2449,7 @@ category 100..111 的 总数/其中原版：
 | 1 | 装 mod 要开关游戏 | D1 `c91485325`、D2 `76a575a21` | Rust 7 条（`a_held_handle_makes_the_rebuild_fail_and_say_so`、`reindex_finds_a_mod_installed_while_the_process_runs`、`the_rebuilt_rows_keep_the_walk_order`、`the_cli_route_and_the_in_process_route_share_one_body`、`the_refusal_budget_is_per_card_and_says_how_many_it_swallowed`…）＋ UE 3 条（`ModsReindexWords`／`ModsReindexRefusesBeforeItWorks`／`ModsReindexRefusesDuringACardOpen`） | **有**：§D.4a 四道守门、**五条反面臂逐条跑过并读了输出** |
 | 2 | ME 重置贴图不即时 | **未开工**（计画 `1e228cb80` 判「不做，只补一条守门钉住它」） | 无 | 无 |
 | 3 | ME 复制贴上是添加 | **未开工**（我们没有这个动作） | — | — |
-| 4 | 工作室控制饰品 | E1 `a0c481c64`；洩漏修 `8d7e5fd94` ＋ `53d903b4e` | UE 4 条（`AppearanceOpsIsPartOfTheState`／`ReachesEveryOpen`／`SurvivesTheScene`／`IsNamedAtEveryCopy`）＋ §E.4 那道几何平均门槛；Rust `wearing_the_same_outfit_twice_does_not_add_the_same_texture_twice` | **有**（含那条「在满足区内移动」要重做的顺序臂、洩漏的两条臂各守一个失效模式、E2a 的四道各自的臂）。**E2a 已做**（`3079a5ed5`／`a28c4a84f`，四列 ＋ 画面上走过四步）；**E2b 换件已落**（`accessory_change`，三道守门 ＋ 四条反面臂；画面上是 no-op）；**E2c-a 挑素材的 Rust 那一半已落**（`accessory_items`：按分类 ＋ 分页 48 ＋ 精简六栏，两道守门各守一半 ＋ **五条反面臂逐条跑过并读了输出**，量到的一页 10,452 bytes 对完整 `Item` 的 51,534，§L.1）；**E2c-b 面板那一半已落**（OK Studio 的挑素材：分类 ＋ 一页 48 ＋ 换上／脱下，`AppearanceOpGroups` 把换件与逐欄 edits 切成 ok-extract 收得下的几趟 —— 不切那个角色整个开不起来；三道守门 ＋ **七条反面臂逐条跑过并读了输出**，一页 11,203 bytes，**画面上没有走过**，§L.2）；**实机走过一轮**（§L.3：读栏位 7.61／4.28 秒、素材 1819 件 38 页、脱下成功；**修掉一个只有实机看得到的 bug** —— 请求档被写成 UTF-16；**换上卡片没带过的素材开不了卡**，那是 OK 卡 `okLt` 的边界，不是这一刀的洞）；**E3 是有文件的产品决定**（见下） |
+| 4 | 工作室控制饰品 | E1 `a0c481c64`；洩漏修 `8d7e5fd94` ＋ `53d903b4e` | UE 4 条（`AppearanceOpsIsPartOfTheState`／`ReachesEveryOpen`／`SurvivesTheScene`／`IsNamedAtEveryCopy`）＋ §E.4 那道几何平均门槛；Rust `wearing_the_same_outfit_twice_does_not_add_the_same_texture_twice` | **有**（含那条「在满足区内移动」要重做的顺序臂、洩漏的两条臂各守一个失效模式、E2a 的四道各自的臂）。**E2a 已做**（`3079a5ed5`／`a28c4a84f`，四列 ＋ 画面上走过四步）；**E2b 换件已落**（`accessory_change`，三道守门 ＋ 四条反面臂；画面上是 no-op）；**E2c-a 挑素材的 Rust 那一半已落**（`accessory_items`：按分类 ＋ 分页 48 ＋ 精简六栏，两道守门各守一半 ＋ **五条反面臂逐条跑过并读了输出**，量到的一页 10,452 bytes 对完整 `Item` 的 51,534，§L.1）；**E2c-b 面板那一半已落**（OK Studio 的挑素材：分类 ＋ 一页 48 ＋ 换上／脱下，`AppearanceOpGroups` 把换件与逐欄 edits 切成 ok-extract 收得下的几趟 —— 不切那个角色整个开不起来；三道守门 ＋ **七条反面臂逐条跑过并读了输出**，一页 11,203 bytes，**画面上没有走过**，§L.2）；**实机走过一轮**（§L.3：读栏位 7.61／4.28 秒、素材 1819 件 38 页、脱下成功；**修掉一个只有实机看得到的 bug** —— 请求档被写成 UTF-16；**换上卡片没带过的素材开不了卡**，那是 OK 卡 `okLt` 的边界，不是这一刀的洞 —— 两条路与成本写在 §L.4，**等使用者定**）；**E3 是有文件的产品决定**（见下） |
 | 5 | 碰撞可视化 | B1 `b5cd25e4b`、按谓词命名 `24ea5ac39`、B2 `9aa0c0744`、`ecc0cc05c` | UE `ColliderOverlay`；Rust `collider_rows_match_the_authored_gizmo`、`collider_rows_draw_the_surface_the_solver_collides_against`、`collider_report_counts_follow_the_flags_that_path_actually_reads`、`collider_report_separates_unbound_colliders_from_a_card_without_any`、`m_bound_counts` | **有**（逐条 `EXIT=101` 读过输出） |
 | 6 | 舌头骨 | **不做（排除项，不是待办）** —— 判定与三栏在 §K.1，读数在 §K（`tests.rs::diag_tongue_mesh_bone_weights`：原版头的 `o_tang` 只挂一根骨 `cf_J_MouthCavity`、246/246 顶点权重 1.0 ⇒ 来源没有权重梯度，加链是从零造一个原作没有的东西）。**会翻掉它的那一格：head mod 的 `o_tang` 带不带链，未读** | — | — |
 | 7 | 怀孕＋饰品化衣服 | **未开工**（计画说是一支 `continue`） | — | — |
@@ -2929,3 +2929,102 @@ zipmod），**patch 加不了资源**：卡内的 `okLc`／`okLt` 录的是转�
 
 **这一轮的 slot**：握了约 30 分钟，超过 20 分钟的上限（期间没有人排队，但规矩是规矩）。
 下一次把「实机走一轮」拆成两段，中间 release。
+
+### §L.4　OK 卡的衣柜封顶：换上卡内没带过的素材开不了卡 —— **边界，不是洞**（等使用者定）
+
+§L.3 ③ 的那一条，写成结论：
+
+**现象**（2026-12-11，Studio 实机，C001）：
+`換上這一件` 一件这张 OK 卡从来没带过的髮飾 ⇒ 工作卡 patch 得出来，但开不起来：
+
+```
+the OK card has 1 unanswered question(s) its open needs
+(neither in its okLc/okLt nor shared resources of the base library):
+okLt override abdata/chara/ao_hair_00.unity3d
+```
+
+**脱下这一槽、以及换上卡内已有的件，都正常**（脱下已验，§L.3 ④；换上卡内已有的件未验，见下）。
+
+**成因是设计，不是漏**：OK 卡自给自足的方式是**把转卡当时用到的目录答案录在卡里**（`okLc`／`okLt`）。
+换一件卡里从来没有过的素材，开卡就会问一条这张卡没录、基础库也答不出的问题。
+而 `seal` **补不了 `okLt` 的缺口**（AGENTS.md 已写明：它带着 `X:/NoGame` 跑、只搬索引与纪录，
+答案不会多一条），要 `remake`。工作卡这一侧也帮不上：它是 `raw_card` 的**一次 patch**
+（§E.1a 量过 0.30 秒，而整张重做 16.2 秒并丢掉这台机器没有的 zipmod）—— **patch 加不了资源**。
+
+**所以边界的位置是使用者当初那两条硬规定决定的**：开卡不做每张卡的快取、OK 卡要自给自足。
+在那两条底下，「卡里没有的素材」本来就没有地方可查。
+
+**两条路，各自的成本 —— 等使用者定，这里不选**
+
+| | ① 衣柜只提供卡内已有的件 | ② 换件时触发 `remake` |
+|---|---|---|
+| 能换到什么 | 只有这张卡已经带着的那些（**Studio 的换件能力被卡的内容封顶**） | 任何一件 |
+| 要什么 | 什么都不要 | 原作资料 ＋ 对应 mods（这台机器要有游戏目录） |
+| 成本 | 一次 patch，量过 0.30 秒 | 重做一张卡：`okId`／语音／暱称／捏人参数保留，但**整张重转**（读卡器那条重做路径量过 16.2 秒，Studio 这条没量） |
+| 风险 | 零 | 失败时画面上是什么（现在是「角色不见了」）、什么时候触发（挑的当下？按套用时？）、这台机器没有那个 mod 时怎么说，都要先想清楚 |
+| 面板要怎么写 | 素材清单要先知道这张卡有哪些件 —— **今天的 `accessory_items` 答不出这个**（它列的是目录，不是卡） | 换件那一列要多一个「这会重做这张卡，约 N 秒」的告知 |
+
+**今天只验了一个方向**：一件卡片没带过的髮飾 ⇒ 失败。**换成卡内已有的件没有试过**
+（要先有办法知道「卡内已有哪些件」，而那正是路①自己要的那件东西）⇒
+「脱下正常、换成卡内已有的件也正常」这句话**目前只有前半是量到的**。
+
+**在使用者定之前，面板停在现在这样**：能挑、能换、能脱；换到卡外的件会开不起来，
+而画面上说的是 `studio_report` 那句原文。不要为了让它「看起来成功」而把那个错误吞掉。
+
+## §M　痛点 #7 落地（2026-12-11）　※ 这份文件原本只记 1／4／5／9，这一节是第五条：九条里接着做的那一条：饰品栏里的衣服也跟着肚子变形 —— 判断是权重，不是 role
+
+计画 `Docs/PAIN_POINTS_PLAN_20261207.md` §7 把这一刀指到一支 `continue`：
+`pregnancy.rs::apply` 的第一支只收 `role.starts_with("clothes")&&runtime_accessory.is_some()`，
+第二支 `if part.skel_kind!=1||part.runtime_accessory.is_some(){continue;}` ⇒
+**`role=="accessory"` 的部件一律跳过**，而「服装饰品化叠穿」的衣服正是这一类。
+
+**落刀**（`Tools/ok-extract/src/pregnancy.rs`，共用码）
+
+1. 第一支的条件改成 `part.runtime_accessory.is_some()` —— **任何挂在私有骨架上的部件**，
+   由它自己的权重决定动不动，不由 role 字串决定。
+2. 它前面加一个**按网格**的前置筛：那个部件的私有骨架里**根本没有腰骨**时，
+   连 `editor_bind_source` 的记录与重上传都不做（眼镜、耳环、头发属于这一类）。
+3. 顺手把四处写死的骨名收成一份 `BELLY`／`BUST`（`apply` 对身体骨架与私有骨架问的是同一个问题，
+   两份会各自漂）。
+
+**落刀前登记的预期（扫描，不是推论）**：`diag_accessory_parts_that_carry_belly_weights`
+（`#[ignore]`，印一行一个部件）在 C000..C011 上数出来：
+
+| | 数 |
+|---|---|
+| 挂私有骨架的饰品部件 | **200** |
+| 其中私有骨架带腰骨的 | **3** |
+| 其中真的有顶点挂在腰骨上（且不挂胸骨） | **3**（全是 C001 的 `o_normal_a`，2677 顶点里 734 个） |
+
+⇒ **其余 197 个按构造动不了**，这不是「我挑了一个保守的规则」，是那些网格根本没有腰骨。
+
+**落刀后量到的**（守门自己印的）：`BELLYACC accessory_parts=37 moved=3
+rows=[("o_normal_a",384),("o_normal_a",358),("o_normal_a",384)]`
+—— C001 的 37 个饰品部件里动了 3 个，各动 384／358／384 个顶点
+（734 个腰骨顶点里真正落在肚子球里的那些）。
+
+**守门**：`pregnancy::tests::accessorised_clothes_follow_the_belly_and_other_accessories_do_not`
+（纯测试，要 `Content/CharacterCards/CrowdAPNG/C001.png`）。它一次守四件事：
+饰品栏的衣服**要动**；**只有**扫描点名的那一个部件动；动的顶点数**逐字是量到的那三个**；
+动不了的部件**连记录都不该有**；以及关掉之后逐位元还原。
+
+**三条反面臂，逐条跑过并读了输出**
+
+| 臂 | 改什么 | 它印出来的 |
+|---|---|---|
+| A | 拿掉逐顶点的权重判断（`if !allowed||excluded{continue;}`） | `the belly reaches a different set of vertices than when this was measured`，`left: [480, 452, 480] right: [384, 358, 384]` |
+| B | 拿掉前置的腰骨筛 | `cf_hair_07_00_a moved no vertex yet its source was recorded` |
+| C | 把第一支的条件换回旧的 role 判断 | `clothes worn in an accessory slot must follow the belly (37 accessory parts, none moved)` |
+
+**而臂 A 的第一版没有响，那是一条读数**：原本那一条断言写的是「动的顶点数不超过 734（腰骨顶点数）」，
+而**拿掉权重判断之后它只到 480**，所以上界按构造守不住这个失效 —— 真正挡住其余顶点的是 `sculpt`
+自己的几何（肚子球外原样返回），不是权重判断。改成**钉住量到的那三个数**之后臂 A 才响。
+照「一条上界在饱和之前量不到那个量」：**这里是反过来的 —— 上界离实际值太远，所以它测不出变化**。
+
+**这一刀没做什么**
+- **画面上没有看过**：三条臂与守门都在 Rust 这一层；读卡器／Studio 里那三个部件长什么样没有拍。
+  而这一刀**会改画面**（今天不动的饰品明天会动），所以它单独落一笔，不和别的改动混在一起。
+- **只有一张卡有这个情形**：C000..C011 里只有 C001 的 `o_normal_a`。更多卡会不会有别的形状
+  （例如腰骨带但不该动的东西）**没有扫**。
+- **原作那支 PregnancyPlus 为什么会「时不时失效」仍然未读**（计画 §7 自己写的）：
+  我们这边的原因是一条明写的规则，和插件之间的时序竞争不是同一回事。
