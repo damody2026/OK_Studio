@@ -119,6 +119,11 @@ pub(crate) fn eyeline_shadow_mesh(source:&crate::unity::ParsedBundle,stroke:&Ext
     // early on `2 > rendEyelineUp.materials.Length`, so where there is no slot 1 the game never writes
     // `skinMainColor` and the material keeps its authored `_Color`. A kage built from the named fallback and
     // one built from slot 1 are indistinguishable downstream, and they answer that gate differently.
+    // Asking the renderer for slots it does not have is **not free**: enumerating 0..6 here (to answer "is the
+    // shadow material really at index 1", measured 2026-12-11: index 0 `cf_m_eyeline_00_up`, index 1
+    // `cf_m_eyeline_kage`, nothing beyond, on all twelve cards) turned 13 tests red, and reverting just this
+    // probe turned them green again -- a lookup for an absent slot perturbs state the suite compares. A probe
+    // that reads is still a probe that runs; park such questions in a one-off run, not in the open path.
     crate::profile::line(format!("ok-extract: eyeline shadow slot1_from={} renderer={:?}",
         if from_renderer.is_some() { "renderer" } else { "named-fallback" }, stroke.renderer_ids));
     shadow.mat=from_renderer

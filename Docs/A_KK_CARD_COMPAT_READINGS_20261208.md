@@ -1825,3 +1825,67 @@ c04 **(242,235,226)**、c05 **(249,233,227)**、c11 **(245,229,215)**，**全部
 原作在那里画的东西，与我们画的 `cf_O_eyeline_kage` 不是同一个（落点重叠）。
 ⇒ 臂的管辖范围再缩一次：**真正由它负责而且已经对上的只剩 slot 0（c07 c09，乘 `eyeline_color`，
 写入路径已证）**；白那三张要先确定「是谁画的」才谈得上颜色。分流仍不改。
+
+## 2026-12-11（五）槽号那个警报不成立：prefab 那端 `cf_O_eyeline` **只有两个槽**
+
+B 线从参考 `parts.tsv` 读到 kage 是「`cf_O_eyeline` 的 slot 2」，若真是 index 2，
+游戏那两笔按**字面 index** 的写入（`ChangeTexture(materials[0]/[1], …)` KK `ChaControl.cs:4122/4123`、
+`materials[0].SetColor(_Color, eyelineColor)` `:4054`、`materials[1].SetColor(_Color, skinMainColor)` `:4073`
+—— 都是 index，不是按材质名找）就碰不到它，我们给 kage 套 `skin_color` 会是按构造错、而且影响所有卡。
+
+新的无条件读数（`eyeline shadow … slots=`，把 0..5 槽的材质名全印出来）在 12 张上**全部**是：
+
+```
+index0 = cf_m_eyeline_00_up , index1 = cf_m_eyeline_kage , index2..5 = 无
+```
+
+⇒ **只有两个槽，kage 就在 index 1** ⇒ 我们的建模是对的，`head_body.rs:362-363` 与
+`face_texture.rs:1000-1001` 的注解不必改，**那个「影响所有卡」的按构造错不存在**。
+两端对账的提示：参考 `parts.tsv` 的槽号很可能是 **1-based**（他们的 slot 2 ＝ 我们的 index 1 ＝ kage）。
+⇒ 这也不会顺便解释那个白：kage 确实被游戏写了（闸不触发、写入落在 index 1）。
+
+## 2026-12-11（六）淡紫的**来源指认到了**：它在我们合成的脸贴图里，而且逐卡对上
+
+### 一、前提成立：原作那边 kage 的 `_MainTex` **是 null**
+
+既有日志里那一行，c01 c04 c05 c09 c11 **逐字相同**：
+
+```
+registered id property=eyelineUpId cat=412 card_id=9986 guid=8246asdf.GS_UpperEye
+local=100008797 rows=1 installed=false original=99999999 ours=9986
+```
+
+⇒ 那个 mod 没装（`installed=false`）⇒ 原作把 id 取下（`original=99999999`）
+⇒ `GetTexture` 的 `GetListInfo(type, 99999999)` 回 null ⇒ `mat.SetTexture(_MainTex, null)`
+（KK `ChaControl.cs:3444` 起的两个 `ChangeTexture` 多载与 `GetTexture`）
+⇒ **`out = 代入值 × _Color`**，而代入值重量过：`toon_eyew_lod0` 的 `_MainTex` **`deftex=white`**
+（同一批 `toon_nose_lod0` 是 **`black`**，正好佐证我们把这一栏建模成「代入宣告的那张」没错 ——
+鼻线我们就是写 `solid_png([0,0,0,0])`）。
+
+### 二、脸贴图那一半：**我们的脸贴图里有那个淡紫，而且分组逐卡对上**
+
+扫我们合成的 `head.png`（1024²，取样 262144 个不透明像素，阈值 B>R+8 且距目标 <40）：
+
+| 卡 | 近似淡紫的像素 | 最接近 | 原作观测环色 |
+|---|---:|---|---|
+| c04 | **7375** | d=8 (332,156) rgb=(198,170,218) | 淡紫 |
+| c05 | **7376** | d=8 **同一点** (332,156) | 淡紫 |
+| c11 | **7376** | d=8 **同一点** (332,156) | 淡紫 |
+| c01 | **0** | 整张连一个 B>R+8 的像素都没有 | 纯白 |
+| c10 | **0** | 同上 | 纯白 |
+
+bbox x=332..692、y=6..178。⇒ **原作环色的分组被我们自己的脸贴图逐卡复现**
+⇒ 那个颜色的**来源**是脸贴图里烘好的化妆层（`cf_O_face` 画它），
+**不是卡上任何颜色栏位、也不是 kage 的 `_Color`** ⇒ 先前「卡上没有、来源在卡外」那一笔的「卡外」具体化了。
+
+### 三、仍开着的一格（照实留）：代入白为什么没把它盖掉
+
+代入值是**不透明**白（a=1，`toon_eyew_lod0` 的 clip 在 `a<0.5` 不会丢），
+所以原作的 kage 按这条式子应该画出一圈 `1 × skinMainColor`（暖）把脸贴图盖掉；
+而 B 线量到的是脸贴图的颜色 ⇒ **还差一个机制**。两个候选：
+①那些淡紫像素落在 kage 网格**自己的洞里**（B 线 264-157 的三分类里有「在它的洞里」一栏，
+而「在外面」只 8%）⇒ 根本不矛盾，差别只在我们的环比原作胖；
+②原作那个部件另有不画的理由（`ChangeSettingEyelineUp` 里**没有**可见性分支，只有两次
+`ChangeTexture`，所以若是这一支，机制不在 `ChaControl`）。
+⇒ 这一格要的是「把淡紫像素按『在部件上／在洞里／在外面』数出来」，那是 B 线那一半。
+在它回来之前**不落刀**。
