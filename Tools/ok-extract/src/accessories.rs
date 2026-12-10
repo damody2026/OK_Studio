@@ -584,6 +584,24 @@ fn me_shader_registration_derive(game_root: &Path, shader: &str) -> (bool, Optio
     crate::okstrict::scanning(|| me_shader_registration_in_tree(game_root, shader, &MOD_RESULTS))
 }
 
+/// Whether Sideloader would hand this archive to the installation's generation: its manifest's `<game>` list through
+/// `mods::manifest_games_allow`, which holds the only copy of the spellings (`mods.rs:39-54`: an empty list means
+/// "any game", and a missing spelling reads as "this archive is for the other game"). An archive with no readable
+/// manifest is not excluded -- not being able to tell is not an answer.
+///
+/// It exists so the two consumers of `me_manifest_sections` ask the same question of the same archive: the sections
+/// list has a generation dimension only for *which manifest child* it reads, so `<game>` has to be asked per
+/// archive, in one place, by both.
+pub(crate) fn zipmod_for_game(zip: &Path, kk: bool) -> bool {
+    let Some(bytes) = crate::mods::zipmod_file_suffix(zip, "manifest.xml") else { return true; };
+    let manifest = String::from_utf8_lossy(&bytes);
+    let games: Vec<String> = manifest.split("<game>").skip(1)
+        .filter_map(|rest| rest.split_once("</game>").map(|(v, _)| v.trim().to_string()))
+        .filter(|g| !g.is_empty()).collect();
+    let games: Vec<&str> = games.iter().map(String::as_str).collect();
+    crate::mods::manifest_games_allow(&games, kk)
+}
+
 /// `me_shader_registration` for a shader MaterialEditor's own resources do not declare: the tree's manifests.
 pub(crate) fn me_shader_registration_in_tree(game_root: &Path, shader: &str,
     results: &std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (bool, Option<bool>)>>>) -> (bool, Option<bool>) {
@@ -608,8 +626,16 @@ pub(crate) fn me_shader_registration_in_tree(game_root: &Path, shader: &str,
     // KKS_MaterialEditor manifest children. A KK_MaterialEditor section may
     // contain a perfectly valid D3D shader but is ignored by the KKS plugin.
     let wanted = format!("Name=\"{shader}\"");
+    // The `<game>` dimension the sibling consumer of this same list already has
+    // (`me_shader_registrations`, which Sideloader-skips an archive meant for the other generation). The list
+    // itself carries only *which manifest child* to read per generation (`me_manifest_sections`'s `tags`), not
+    // the archive's own `<game>`, so without this line an archive for the other game could make a name `usable`
+    // here while the loaded-shader consumer never saw a registration at all: two answers for one input,
+    // disagreeing by construction. One predicate for both, so there is one copy.
+    let kk = crate::is_kk_installation(game_root);
     for (zip, section) in me_manifest_sections(game_root).iter() {
         let zip = zip.as_path();
+        if !zipmod_for_game(zip, kk) { continue; }
         let Some(at) = section.find(&wanted) else { continue; };
         let Some(start) = section[..at].rfind("<Shader ") else { continue; };
         let Some(end) = section[at..].find('>') else { continue; };
@@ -717,9 +743,11 @@ pub(crate) fn me_shader_registrations(game_root: &Path, shader: &str) -> Vec<MeR
             let manifest = crate::mods::zipmod_file_suffix(zip, "manifest.xml").map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
             let tag_text = |t: &str| manifest.split(&format!("<{t}>")).skip(1).filter_map(|r| r.split_once(&format!("</{t}>")).map(|(v, _)| v.trim().to_string())).collect::<Vec<_>>();
             // Sideloader skips an archive whose <game> list names none of its games (PlatformNotSupportedException).
-            let games = tag_text("game");
-            let ours = ["koikatsu sunshine", "koikatu sunshine", "コイカツ sunshine"];
-            let skipped = !kk && !games.is_empty() && !games.iter().any(|g| ours.contains(&g.to_lowercase().as_str()));
+            // Through `zipmod_for_game`, so this is `mods::manifest_games_allow`'s single copy of the spellings and
+            // not a fifth hand-written list: the one here held only the three Sunshine spellings *and* applied them
+            // under `!kk`, so on a Koikatsu 1 tree nothing was ever skipped and a Sunshine-only archive's
+            // registration counted (the asymmetry, not the spellings, is what a KK card feels).
+            let skipped = !zipmod_for_game(zip, kk);
             if let (false, Some(guid)) = (skipped, tag_text("guid").into_iter().next()) {
                 let version = crate::mods::parse_manifest_version(&tag_text("version").into_iter().next().unwrap_or_default());
                 // The element through its `</Shader>` (a self-closed tag declares no properties).
@@ -1787,5 +1815,62 @@ mod me_shader_recording_tests {
             .and_then(|v| bincode::deserialize(v).ok())
             .expect("the card carries an answer for this shader");
         assert_eq!(recorded, answered, "the recorded answer is the one the open used");
+    }
+}
+
+#[cfg(test)]
+mod me_shader_game_dimension_tests {
+    use std::io::Write;
+
+    /// `me_manifest_sections` is one input read by two consumers: `me_shader_registrations` (the order
+    /// MaterialEditorPlugin.LoadXML runs, which Sideloader-skips an archive meant for the other game) and the
+    /// `usable` loop in `me_shader_registration_in_tree`. The list's own generation dimension is only *which*
+    /// manifest child it reads, so the archive's `<game>` has to be asked per archive -- and the loop did not ask
+    /// it at all, while the registrations side asked with its own spelling list and only under `!kk`, so on a
+    /// Koikatsu 1 tree it skipped nothing. The discriminator is the two consumers' answers about one archive, not
+    /// reading the code: on a Koikatsu 1 tree a Sunshine-only archive must be out of both.
+    #[test]
+    fn an_archive_for_the_other_game_is_out_of_both_consumers() {
+        let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let package = |mods: &std::path::Path| {
+            let path = mods.join("kks_only.zipmod");
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            zip.start_file("manifest.xml", zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored)).unwrap();
+            write!(zip, "<manifest schema-ver=\"1\"><guid>test.kksonly</guid><game>Koikatsu Sunshine</game>\
+                <MaterialEditor><Shader Name=\"test/OnlyKKS\" AssetBundle=\"chara/onlykks.unity3d\"/></MaterialEditor>\
+                </manifest>").unwrap();
+            zip.finish().unwrap();
+            path
+        };
+        // A Koikatsu 1 installation as `is_kk_installation` tells one: `Koikatu.exe`, no `KoikatsuSunshine.exe`.
+        let kk_root = std::env::temp_dir().join(format!("ok-me-game-dim-kk-{unique}"));
+        std::fs::create_dir_all(kk_root.join("mods")).unwrap();
+        std::fs::write(kk_root.join("Koikatu.exe"), b"").unwrap();
+        let kk_zip = package(&kk_root.join("mods"));
+        assert!(crate::is_kk_installation(&kk_root), "the fixture is a Koikatsu 1 installation");
+
+        // The shared input: the section is in the list (`MaterialEditor` is read for both generations).
+        let sections = super::me_manifest_sections(&kk_root);
+        assert!(sections.iter().any(|(z, s)| *z == kk_zip && s.contains("test/OnlyKKS")),
+            "the archive's MaterialEditor section is in the list both consumers read");
+        // Consumer one: nothing to run -- the archive names only Sunshine.
+        assert!(super::me_shader_registrations(&kk_root, "test/OnlyKKS").is_empty(),
+            "a Sunshine-only archive registers nothing on a Koikatsu 1 tree");
+        // Consumer two: the same archive, through the predicate the `usable` loop now consults before reading it.
+        assert!(!super::zipmod_for_game(&kk_zip, true), "and the tree loop skips the same archive");
+
+        // Exercised and benign, so the filter is not blanket: on a Sunshine tree that archive is in for both.
+        let kks_root = std::env::temp_dir().join(format!("ok-me-game-dim-kks-{unique}"));
+        std::fs::create_dir_all(kks_root.join("mods")).unwrap();
+        std::fs::write(kks_root.join("KoikatsuSunshine.exe"), b"").unwrap();
+        let kks_zip = package(&kks_root.join("mods"));
+        assert!(!crate::is_kk_installation(&kks_root), "the second fixture is a Sunshine installation");
+        assert!(super::zipmod_for_game(&kks_zip, false), "the same archive is for this generation");
+        assert_eq!(super::me_shader_registrations(&kks_root, "test/OnlyKKS").len(), 1,
+            "and its registration is the one that stands there");
+
+        let _ = std::fs::remove_dir_all(&kk_root);
+        let _ = std::fs::remove_dir_all(&kks_root);
     }
 }
