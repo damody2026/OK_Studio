@@ -1818,6 +1818,74 @@ mod me_shader_recording_tests {
     }
 }
 
+/// The `xukmi/*` shader names whose MaterialEditor switch we honour, because the UE side has its own
+/// program for each. Kept pinned to that side by
+/// `me_shader_xukmi_gate_tests::the_two_hand_written_lists_have_not_drifted_apart`: the names here and
+/// the names `KKRuntimeSharedMaterial.cpp` compares against must agree in BOTH directions, because the
+/// drift measured on 2026-12-11 went both ways (`EyeWPlus` had a UE recipe while this side refused it;
+/// `MainAlphaPlus` is accepted here while UE has no program of its own for it).
+pub(crate) const XUKMI_WITH_UE_PROGRAM: &[&str] = &["xukmi/MainItemPlus"];
+
+/// Accepted without a UE program of its own, by a named stand-in recipe (`why=xukmi-standin`). Each entry
+/// is an exception to the gate above, and the gate also pins the exception the other way: a name here that
+/// *gains* a UE program must be moved to `XUKMI_WITH_UE_PROGRAM`, or the exception goes stale in silence.
+pub(crate) const XUKMI_STANDIN: &[&str] = &["xukmi/MainAlphaPlus"];
+
+#[cfg(test)]
+mod me_shader_xukmi_gate_tests {
+    /// Both forms the UE side writes the comparison in (`Shader==TEXT("x")` and
+    /// `Shader.Equals(TEXT("x"),ESearchCase::IgnoreCase)`). A rewrite into a table or a loop makes this find
+    /// nothing -- and a parser that finds nothing must FAIL, not pass vacuously, so the count and the anchors
+    /// below are asserted before any set comparison (reverse-armed 2026-12-11: breaking the match token makes
+    /// this test red with "parsed only 0 names", it does not pass).
+    fn ue_compared_shader_names() -> Vec<String> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../Plugins/KKRuntimePose/Source/KKRuntimePose/Private/KKRuntimeSharedMaterial.cpp");
+        let src = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("the UE recipe table is this gate's other half and could not be read: {} ({e})", path.display()));
+        let mut out = Vec::new();
+        for line in src.lines() {
+            if !line.contains("AdditionalShader") { continue; }
+            let mut rest = line;
+            while let Some(at) = rest.find("TEXT(\"") {
+                rest = &rest[at + 6..];
+                if let Some(end) = rest.find('"') { out.push(rest[..end].to_string()); }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_two_hand_written_lists_have_not_drifted_apart() {
+        let compared = ue_compared_shader_names();
+        // Liveness: a parser that found nothing (or almost nothing) is broken, not evidence of agreement.
+        assert!(compared.len() >= 20, "parsed only {} names out of the UE recipe table -- the comparison \
+            below would pass vacuously, so the parser is what is broken: {compared:?}", compared.len());
+        for anchor in ["KKUTS", "xukmi/EyeWPlus", "KKUSSitem"] {
+            assert!(compared.iter().any(|n| n == anchor),
+                "anchor {anchor:?} missing from the parsed UE names -- the parser no longer matches how that \
+                file is written ({} names parsed)", compared.len());
+        }
+        let ue: std::collections::BTreeSet<&str> = compared.iter()
+            .filter(|n| n.starts_with("xukmi/")).map(String::as_str).collect();
+        let ours: std::collections::BTreeSet<&str> = super::XUKMI_WITH_UE_PROGRAM.iter()
+            .chain(super::XUKMI_STANDIN).copied().collect();
+        let ue_only: Vec<&str> = ue.difference(&ours).copied().collect();
+        let ours_only: Vec<&str> = ours.difference(&ue).copied().collect();
+        // The stand-in exceptions are the only names allowed to be ours-only, and each must still need the
+        // exception: one that gained a UE program has to move, or this gate stops meaning anything.
+        let undeclared: Vec<&str> = ours_only.iter().copied()
+            .filter(|n| !super::XUKMI_STANDIN.contains(n)).collect();
+        let stale: Vec<&str> = super::XUKMI_STANDIN.iter().copied().filter(|n| ue.contains(n)).collect();
+        assert!(ue_only.is_empty() && undeclared.is_empty() && stale.is_empty(),
+            "the two hand-written lists have drifted apart.\n\
+             UE has a program, we refuse the switch: {ue_only:?}\n\
+             we accept, UE has no program and it is not a declared stand-in: {undeclared:?}\n\
+             declared stand-in that now HAS a UE program (move it): {stale:?}\n\
+             UE xukmi names parsed: {ue:?}; ours: {ours:?}");
+    }
+}
+
 #[cfg(test)]
 mod me_shader_game_dimension_tests {
     use std::io::Write;
