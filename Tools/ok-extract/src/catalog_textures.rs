@@ -18,6 +18,14 @@ pub(crate) fn apply_clothes_emblems(
 ) {
     let ids = card.clothes_emblem_ids.get(clothes_kind).copied().unwrap_or([0; 2]);
     let mut textures: [Option<Vec<u8>>; 2] = [None, None];
+    // One line per garment kind, **unconditional**, because the three cases have to stay
+    // apart: `not-asked` (the card names no emblem, `id == 0` -- which `card.rs`'s
+    // `unwrap_or(0)` also folds an absent field into), `loaded`, and `missing` (the card
+    // names one and the row or its asset did not arrive). A line that only speaks when a
+    // texture arrives cannot tell the middle case from the first, so c08's "no emblem
+    // texture line at all" was an inference, not a reading. Same reason as
+    // `note_catalog_miss`: silence is not a reading.
+    let mut got: [&str; 2] = ["not-asked"; 2];
     for (i, id) in ids.into_iter().enumerate() {
         if id != 0 {
             // Category 431 holds two resolves per garment kind, and `catalog_texture_rows` tells
@@ -27,8 +35,10 @@ pub(crate) fn apply_clothes_emblems(
                 game_root, vanilla, mod_catalog, Some(card), guid_index, 431, id,
                 "MainTex", "MainTexAB", head_texs, body_texs,
             );
+            got[i] = if textures[i].is_some() { "loaded" } else { "missing" };
         }
     }
+    let mut dropped = 0usize;
     meshes.retain_mut(|mesh| {
         let emblem = mesh.mat.as_ref().is_some_and(|mat| {
             mat.shader.to_ascii_lowercase().contains("main_clothes_emblem")
@@ -40,9 +50,17 @@ pub(crate) fn apply_clothes_emblems(
             mesh.texture_png = Some(png.clone());
             true
         } else {
+            // The part goes away here, so the count belongs on the same line as the ids:
+            // `dropped>0` with `got=not-asked` is the garment carrying an emblem renderer
+            // the card never dressed.
+            dropped += 1;
             false
         }
     });
+    crate::profile::line(format!(
+        "ok-extract: clothes emblem kind={clothes_kind} id1={} id2={} got1={} got2={} dropped={dropped}",
+        ids[0], ids[1], got[0], got[1]
+    ));
 }
 
 /// ChaControl.CreateClothesTexture (ChaControl.cs:10840-10920): the albedo and
