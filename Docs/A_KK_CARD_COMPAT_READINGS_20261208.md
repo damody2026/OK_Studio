@@ -1791,3 +1791,37 @@ c04 **(242,235,226)**、c05 **(249,233,227)**、c11 **(245,229,215)**，**全部
 ⇒ 红的 `appearance::accessory_ops::tests::moves_are_checked_before_anything_is_written`
 与 UE 的 `SOKStudioPanel.h(4043) C2660` 都落在那些档上；我这几笔只加无条件读数、没有行为改动
 ⇒ **不是我造成的**，别人提交完大概自己绿，不追。
+（2026-12-11 后续：UE 两个目标重建后**都 EXIT=0** —— 那条线把 `SOKStudioPanel.h(4043) C2660`
+修掉了，这本身就是那处红归属的证据。）
+
+## 2026-12-11（四）三个判别式做完：**没有任何机制能给出 `_Color = 1`**
+
+### 一、`SetShader` 不会把 `_Color` 打回预设（机制读，不是推论）
+
+`kk_decomp/plugins/KK_Plugins/KK_MaterialEditor/MaterialEditorAPI/MaterialAPI.cs:604` 起：
+`val.shader = value.Shader` —— **Unity 换 shader 时按名字保留既有属性值**；之后只有
+**XML 宣告了 `DefaultValue` 的属性**会被覆写（那个 `foreach (value4 in value2.Values)` 回圈，
+`Float`／`Color`／`Texture`／`Keyword` 四支）。
+而 KKUTS 的 ME XML **没有 `_Color`**（只有 `BaseColor`、`1st_ShadeColor` 等 13 个颜色预设，已量）
+⇒ **`_Color` 不被覆写** ⇒ 它留着 `UpdateEyelineShadowColor` 写进去的 `skinMainColor`（暖）。
+
+### 二、原作那边 KKUTS **载得进来**，所以切换真的发生
+
+`SetShader` 开头 `value?.Shader == null` 会直接 return（材质留在 prefab 的 shader），
+而我方对应的谓词是 `me_shader_game_loads`／标签 `tree-game-loads-false`。
+12 张的切换行里 **22 笔 KKUTS 全部 `registered=true`**（`why=kkuts` 10 笔、`memo-hit` 12 笔），
+**没有一笔**被 `tree-game-loads-false` 挡下 ⇒ 这个安装上它载得进来 ⇒ 切换成立。
+
+### 三、于是 `_Color = 1` 没有出口
+
+三个判别式的读数接起来：
+1. KKUTS 自己宣告 `_Color def=1,1,1,1`（白）—— 但那是**没人写过时**才生效的值；
+2. 写入**真的发生**（那道 `2 > materials.Length` 的闸全 12 张不触发），且 `SetShader` 不打回预设；
+3. 遮罩项 `_ColorMask` 落空代**黑** ⇒ `out = _MainTex × ((_Color−1)+0) × _BaseColor`
+   ⇒ `_Color` 为暖肤色时截断到 **0（黑）**。
+
+⇒ 这条路在 c01 c02 c10 上**既给不出白、也给不出暖，而是黑**；观测是**纯白 (255,255,255)**
+⇒ **那些像素不是这条式子产生的** ⇒ 白那三张与淡紫三张**是同一个形状**：
+原作在那里画的东西，与我们画的 `cf_O_eyeline_kage` 不是同一个（落点重叠）。
+⇒ 臂的管辖范围再缩一次：**真正由它负责而且已经对上的只剩 slot 0（c07 c09，乘 `eyeline_color`，
+写入路径已证）**；白那三张要先确定「是谁画的」才谈得上颜色。分流仍不改。
