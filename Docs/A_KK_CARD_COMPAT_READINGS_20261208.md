@@ -552,6 +552,58 @@ ok-extract: clothes emblem kind={clothes_kind} id1={} id2={} got1={} got2={} dro
 ——没有选图时原作的 shader 是**裁掉**徽章，而一张白色回退会反过来画出那片光秃的徽章多边形
 ⇒ 若 c08 真是 `not-asked`，「我们没有这个部件」可能是**忠实的**，参考那片徽章来自别处；
 这一条不可以从 `_MainTex` 那一侧的答案推过来（两个实例的正确答案不同向）。
+
+## 2026-12-11 那 7 件衣服的顶点数：三条 ok-extract 路径逐字相同，差不在它们之间
+
+量法（只读，没改码）：同一张卡、**同一个安装**（`F:\Koikatsu\Koikatsu1\Koikatu`，世代不是变量）、
+同一个 outfit，数两端的 `v ` 行：
+- `ok-extract <game> <out> <card>` —— `placement::write_mesh` 写的是 `mesh.obj`（decode 当时
+  由 `mesh_decode.rs:1017` 的 `mesh_to_obj(&pos,…)` 烘好的字串）；
+- `ok-extract <game> --posed-objs <dir> <card>` —— `lib.rs:1372` 写的是 `part.positions`，
+  **而 session push 的 `n_verts` 就是同一个阵列**（`ffi.rs:2033` `n_verts: p.positions.len()`）。
+
+c07（FOMO，outfit 0）：
+
+| mesh | extract 的 `mesh.obj` | `--posed-objs`（= `n_verts`） | 走基础库（`OK_READER_LIB`） |
+|---|---:|---:|---:|
+| `o_bot_skirt01_a` | **979** | **979** | **979** |
+| `o_top_inner_a` | **3434** | **3434** | **3434** |
+| `o_top_jacket06_a` | **3914** | **3914** | **3914** |
+| `o_bra_a` / `o_shorts_a` / `o_socks_high01` / `o_shoes_uwabaki01` | 2324 / 1000 / 956 / 1486 | 同 | 同 |
+
+35 个部件逐个比，**三条路径一个数都不差**。而这三个数正好是 B 线那张表的「参考」栏
+（979 / 3434 / 3914）⇒ **「CLI 的 OBJ vs session 的 `n_verts`」这个分歧按构造不存在**：
+两边读的是同一个 `positions`，`ffi.rs:2033` 就是那一行。所以 2591 / 3912 / 5593 只出现在
+**读卡器那一次开卡**上，不在 ok-extract 的这两条路径之间。
+
+### 跨世代同名那个假设是**按构造死的**，比那 37 行 log 更硬
+
+不必去读 F 树的 log：拿同一张 KK 卡对 KKS 安装开，CLI **直接拒绝**（结束码 1）：
+
+```
+ok-extract error: …FOMO_CCB-114.png is a Koikatsu 1 card and D:\KoikatuSunshinezz is a
+Koikatsu Sunshine installation. The two games' id lists are different lists, so opening it
+from there would draw other items that happen to have the same numbers.
+```
+
+（`oklib::refuse_card_of_another_game`。）⇒ 那一次开卡**根本没发生**，不是「发生了而取对了」。
+这和 R14 第 (3) 项不冲突：第 (3) 项是**同名资产在索引里只有 KKS 那一份**，走的是
+manifest／`sources.okidx` 那一层，不是这一层的安装守门。
+
+### 而「按名字比」这把尺本身有一个按构造的洞：同名 mesh 的顶点数**随 coordinate 变**
+
+同一张 c07：`o_top_inner_a` 在 outfit 0／1 是 **3434**，在 outfit 2 是 **2489**；
+bot 槽在 outfit 0／1 是 `o_bot_skirt01_a`（979），outfit 2 换成 `o_bot_pants01_a`（744）。
+⇒ **mesh 名字不是跨 coordinate 的身分**。所以「某件衣服比参考大」这个读数，只有在
+**两端的 outfit 都钉住**时才算读数；没钉住时它和「两端看的是不同的 list 列」分不开
+（和 `ours=` 那条同一个毛病：两个量不是同一个量）。
+
+### 下一步在 B 线那一端，不在这里
+
+要的是：**同一张卡、同一个安装、同一个 outfit**，`ok.Debug.SessionVerts` 的数与上表并排。
+若在钉住的 outfit 上仍然 2591，那么差出在**读卡器那一次开卡比 CLI 多做的事**
+（appearance 的即时服装可见度／状态变体那一族），而不在 `positions` 这个阵列上；
+`entries.rs` 的穿着状态规则仍是待验嫌疑，但目前**一个数都还没指到它**。
 Face Fixes 的 description 自己写着 mesh fix ⇒ **线索，不是证据**（它是一个人写的字串）。
 
 ### 而 (4a) 的红利：帐上「Face Fixes 省略 `cf_face_00_t`」那一句的范围是 **KKS**，而参考那一代**有**它
