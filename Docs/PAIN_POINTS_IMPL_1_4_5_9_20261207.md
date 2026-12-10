@@ -3733,3 +3733,43 @@ data.data["Overlays"] = MessagePackSerializer.Serialize<Dictionary<...>>(allOver
 ⇒ **索引表拿错时，读数照样「成立地」印出来**，而且荒谬到一眼看得出来是运气好；
 若它落在一个听起来合理的骨名上（例如挂到 `cf_J_MouthLow`），我就直接拿去定 #6 了。
 配套：诊断印出 `skel_kind` 与 `bones_in_skel`，让下一个人一眼看得出用的是哪一张表。
+
+## §W　挑下一条前的两个量测（2026-12-11）：#5 第二步与 #8a(ii)(iii)
+
+照规矩五「挑项目之前先量那一条」，两条各量一次。
+
+### #5 第二步（在画面上改碰撞）
+
+- **第一步真的做完了**：`Plugins/KKUnityBundle/.../KKColliderOverlay.cpp` 的 `KKTickColliderOverlay`
+  （`KKPreviewActor.cpp:12511` 每帧呼叫，姿势之後、只读）。
+- **第二步 0 笔**：`ColliderPick`／`PickCollider`／`ColliderDrag`／`SelectedCollider`
+  在 `Plugins/` ＋ `Source/` 里**一个都没有**（活性证明：同一把尺量 `ColliderOverlay`／`ShowColliders`
+  在 4 个档里有）。
+- **属於哪一类**：碰撞体**资料**原作有（ABMX 的 `cf_hit_*` 缩放），但**「点选拖动改它」这个互动原作没有**
+  （原作是滑块；外挂 `CollidersDebug.KK` 只画不改）。
+  ⇒ 守门能对照的不是原作，而是**我们自己已经和原作对齐的滑块路径**：
+  「拖动 ⇒ 那颗的数值 ⇒ 和直接把滑块设成那个值的结果逐位元相同」。**有内部权威，没有外部权威。**
+
+### #8a(ii)(iii)（挂到别的饰品的骨／衣服的骨）
+
+- **原作与它的外挂生态都没有**：`KK_MoreAccessoryParents` 的清单
+  （`InterfaceEntries.cs`）只有 **`cf_j_*` 32 个 ＋ `cf_s_*` 4 个身体骨**，
+  **没有任何 `ct_*`（衣服）或饰品骨**。⇒ 按判准 4 本来该结案不做 ——
+- **但使用者点名了**：痛点 #8 的标题逐字写著「饰品绑定**服装／饰品骨骼**」
+  ⇒ 命中判准 4 的例外（「除非使用者点名」）⇒ **不能用「原作没有」结案**，要按成本排。
+- **(ii) 缺在哪一层**：`placement.rs:443` 的 `attachment_transform_chain(body, head, name, …)`
+  **只认 body 与 head 两张骨架表**，而饰品的私有骨架在 `session.rs:263` 的 `private_rig()`
+  —— 它从来没有被当成挂点来源。⇒ 缺的是**能力**：要给那支函数第三个来源，
+  而且要解决**名字空间**（`a_n_*`／`cf_j_*` 是全域唯一名，饰品私有骨**不是** ——
+  两个饰品可以有同名骨，所以挂点要指名「哪一个饰品的哪根骨」）。
+- **(iii)**：`wardrobe.rs:4-5` 明写「clothes add no bone to it」（`skel_export::build` 的 rig
+  只有身体、头、头发树）⇒ 要先改骨架输出，而那会动 `SESSION_CACHE_REVISION`（影响每一张卡的开卡）。
+  **L ＋ 高风险，这一轮不碰。**
+
+### 挑哪一条
+
+**挑 #8a(ii)。** 理由三条：成本 M 比 #5 第二步的 M+ 低；使用者**点名**了；
+落点在 `placement.rs`／`session.rs`（这条线这几轮一直在的地方），
+而且**守门做得成不需要卡片的那种**（名字空间的解析是纯函数）。
+#5 第二步留著 —— 它是 UE 的重活（拾取、拖动、映射回滑块），而且要实机验证，
+更适合单独一轮或别条线。
