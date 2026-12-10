@@ -16,6 +16,34 @@ pub(super) fn append(blocks:&mut BTreeMap<String,Vec<u8>>,outfit:usize)->Result<
 ///
 /// `dst` must not have a set yet (appending a new outfit is the only caller): if it does, this refuses rather than
 /// merging two sets, because MoreAccessories reads the first match and the second would be silently dead.
+/// Copy one extra slot onto another (for `accessory_ops`): the destination `<accessory>` node becomes the source
+/// node's attributes **verbatim**, so `parentKey`, the three move sets, the colours and any attribute this build does
+/// not know travel together. Both slots must already exist; `slot` is the editor's number (20 and up).
+///
+/// It writes only this plugin's XML. The slot's `PartsInfo` in the `Coordinate` blob is the caller's half -- the card
+/// keeps an extra slot in BOTH places (measured on C001: outfit 0's blob holds 51 parts for 20 base + 31 extra slots),
+/// and the two have to agree or the plugin and the game read different accessories.
+pub(super) fn copy_slot(kkex:&mut Value,src_outfit:usize,src_slot:usize,dst_outfit:usize,dst_slot:usize)->Result<(),String>{
+ let value=xml(kkex).ok_or("缺少額外飾品資料")?;
+ let s=value.as_str().ok_or("額外飾品 XML 格式錯誤")?;
+ let doc=roxmltree::Document::parse(s).map_err(|e|e.to_string())?;
+ let node=|outfit:usize,slot:usize,doc:&roxmltree::Document|->Result<std::ops::Range<usize>,String>{
+  let index=slot.checked_sub(20).ok_or("額外飾品欄位錯誤")?;
+  doc.descendants().find(|n|n.has_tag_name("accessorySet")&&n.attribute("type").and_then(|v|v.parse::<usize>().ok())==Some(outfit))
+   .ok_or_else(||format!("服裝 {outfit} 沒有額外飾品資料"))?
+   .children().filter(|n|n.has_tag_name("accessory")).nth(index)
+   .map(|n|n.range()).ok_or_else(||format!("服裝 {outfit} 沒有第 {} 個額外飾品欄",index+1))
+ };
+ let (from,to)=(node(src_outfit,src_slot,&doc)?,node(dst_outfit,dst_slot,&doc)?);
+ if from==to {return Err("來源和目的是同一個額外飾品欄".into())}
+ let source=s[from].to_string();
+ let mut s=s.to_string();
+ s.replace_range(to,&source);
+ *xml(kkex).ok_or("無法寫回額外飾品資料")?=s.into();
+ Ok(())
+}
+#[cfg(test)]
+pub(super) fn xml_for_diag(kkex:&mut Value)->Option<String>{xml(kkex).and_then(|v|v.as_str().map(str::to_string))}
 pub(super) fn clone_set(kkex:&mut Value,src:usize,dst:usize)->Result<usize,String>{
  let Some(value)=xml(kkex) else{return Ok(0)};
  let Some(s)=value.as_str() else{return Ok(0)};

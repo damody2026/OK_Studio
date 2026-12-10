@@ -10,8 +10,14 @@
 //! (`outfit<o>.accessory<s>.ChaFileAccessory.PartsInfo.id`): without that row a mod accessory copied by id alone would
 //! open as whatever another mod numbers the same. Other plugins' per-slot data (Material Editor, ...) is theirs, as in
 //! the original, where each plugin copies its own on the copy/transfer event; a mod gets the same event as
-//! `reader.accessory_copy` / `reader.accessory_transfer` (Docs/OK_MOD_HOOKS.md). Only the card's 20 slots: the extra
-//! slots of MoreAccessories live in its KKEx XML and are refused rather than half-copied.
+//! `reader.accessory_copy` / `reader.accessory_transfer` (Docs/OK_MOD_HOOKS.md).
+//!
+//! **MoreAccessories' extra slots (20 and up) are included** since 痛点 §8c: such a slot lives in two places -- its
+//! `PartsInfo` in the `Coordinate` blob (the card keeps the whole array: measured on C001, outfit 0's blob holds 51
+//! parts for 20 base + 31 extra slots) and its `<accessory>` node in the plugin's own KKEx XML -- so `apply` writes
+//! both halves, and the sideloader resolve rows need nothing new (they already spell an extra slot the same way:
+//! `outfit0.accessory21.ChaFileAccessory.PartsInfo.id`). Copying **between** the two kinds (a base slot onto an extra
+//! one or back) is refused rather than half-done: it would mean building one record out of the other.
 use super::*;
 use serde_json::Value as J;
 
@@ -19,7 +25,10 @@ pub(super) const NAMES: &[&str] = &["accessory_transfer", "accessory_copy"];
 
 /// (source outfit, source slot, destination slot) for every op, the destination outfit being `outfit`.
 fn moves(outfit: usize, ops: &[J]) -> Result<Vec<(usize, usize, usize)>, String> {
-    let slot = |v: &J, what: &str| v.as_u64().map(|n| n as usize).filter(|n| *n < 20).ok_or_else(|| format!("{what} 只能是 0..19 的飾品欄"));
+    // The card's own 20 slots plus MoreAccessories' extra ones. The real upper bound is the card's -- how many slots
+    // that outfit actually has -- and it is checked in `apply`, against the data; this is only the syntactic bound
+    // (the same 20+4096 `changes` uses, whose 4096 is `extra`'s own guard).
+    let slot = |v: &J, what: &str| v.as_u64().map(|n| n as usize).filter(|n| *n < 20 + 4096).ok_or_else(|| format!("{what} 不是飾品欄"));
     let mut out = Vec::new();
     for op in ops {
         match op["op"].as_str().unwrap_or("") {
@@ -95,6 +104,23 @@ pub(super) fn apply(original: &[u8], outfit: usize, ops: &[J]) -> Result<Vec<u8>
     })?;
     if let Some(raw) = blocks.get("KKEx").cloned() {
         let mut kkex = decode(&raw)?;
+        // The extra slots of MoreAccessories (痛点 §8c). A slot of 20 and up is kept in **two** places: its
+        // `PartsInfo` in the `Coordinate` blob, which the loop above has already copied (measured on C001: outfit 0's
+        // blob holds 51 parts, 20 base + 31 extra), and its `<accessory>` node in this plugin's XML, which is what
+        // the plugin itself reads and which carries `parentKey`, the move sets and the colours. So an extra slot
+        // needs both halves, and this is the second one.
+        //
+        // **Mixed directions are refused, not half-done.** Copying a base slot onto an extra one (or back) would mean
+        // building one record out of the other -- the XML node out of a `PartsInfo` map, attribute by attribute -- and
+        // a mapping that silently drops a field is exactly how "it copied" and "it copied wrong" become
+        // indistinguishable. Refusing says so out loud; it is its own knife.
+        for &(o, s, to) in &moves {
+            match (s >= 20, to >= 20) {
+                (true, true) => super::extra::copy_slot(&mut kkex, o, s, outfit, to)?,
+                (false, false) => {}
+                _ => return Err(format!("飾品欄 {s} 和 {to} 一個是卡片本身的欄、一個是額外飾品欄，不能互相複製")),
+            }
+        }
         let rows = resolver_rows(&mut kkex)?;
         let old: Vec<(Option<String>, Value)> = rows.iter().map(|r| (row_property(r), r.clone())).collect();
         for &(o, s, to) in &moves {
@@ -110,6 +136,123 @@ pub(super) fn apply(original: &[u8], outfit: usize, ops: &[J]) -> Result<Vec<u8>
         blocks.insert("KKEx".into(), encode(&kkex)?);
     }
     write_blocks(original, blocks)
+}
+
+#[cfg(test)]
+mod extra_slot_diag {
+    use super::*;
+
+    /// **Where does the 20-slot wall actually sit, and what would a copy of an extra slot have to carry?**
+    /// (痛点 §8c: copy/transfer "對那些槽是明確拒絕的". Printed before deciding whether this is a missing ability or a
+    /// missing wire.)
+    fn c001() -> Option<Vec<u8>> {
+        crate::gamefs::read(std::path::Path::new(crate::test_support::project_path!("Content/CharacterCards/CrowdAPNG/C001.png"))).ok()
+    }
+    fn xml_node(bytes: &[u8], outfit: usize, slot: usize) -> Option<String> {
+        let blocks = blocks_from_card(bytes).ok()?;
+        let mut v = decode(blocks.get("KKEx")?).ok()?;
+        let xml = super::super::extra::xml_for_diag(&mut v)?;
+        let doc = roxmltree::Document::parse(&xml).ok()?;
+        let n = doc.descendants().find(|n| n.has_tag_name("accessorySet")
+            && n.attribute("type").and_then(|v| v.parse::<usize>().ok()) == Some(outfit))?
+            .children().filter(|n| n.has_tag_name("accessory")).nth(slot - 20)?;
+        Some(xml[n.range()].to_string())
+    }
+    fn resolver_props(bytes: &[u8]) -> Vec<String> {
+        let blocks = blocks_from_card(bytes).unwrap();
+        let mut kkex = decode(blocks.get("KKEx").unwrap()).unwrap();
+        resolver_rows(&mut kkex).unwrap().iter().filter_map(row_property).collect()
+    }
+
+    /// **Copying an extra slot copies both halves of it.** (痛点 §8c; before this, any slot of 20 and up was refused.)
+    ///
+    /// The denominator, measured on C001 and printed by the diagnostic above: outfit 0 has **31 extra slots** (19 of
+    /// them worn) and its blob holds **51 parts**; outfits 1..6 have **6 extra slots** (2 worn each). The two slots
+    /// this copies are chosen for what they test: **slot 20** is an original item (no sideloader resolve row) and
+    /// **slot 21** is a mod item (its row is `outfit0.accessory21.…`), so one copy exercises the row path and the
+    /// other proves it is not required.
+    #[test]
+    fn copying_an_extra_slot_carries_its_xml_node_and_its_resolve_row() {
+        let Some(bytes) = c001() else { return };
+        let blocks = blocks_from_card(&bytes).unwrap();
+        let before_src = super::super::extra::worn(&blocks, 0).unwrap();
+        let before_dst = super::super::extra::worn(&blocks, 1).unwrap();
+        // Liveness: the source wears these two, the destination does not.
+        assert!(before_src.iter().any(|(s, _, _)| *s == 20) && before_src.iter().any(|(s, _, _)| *s == 21),
+            "C001 outfit 0 no longer wears extra slots 20 and 21: {before_src:?}");
+        assert!(!before_dst.iter().any(|(s, _, _)| *s == 20 || *s == 21),
+            "C001 outfit 1 already wears those slots, so nothing would move: {before_dst:?}");
+        assert!(resolver_props(&bytes).iter().any(|p| p == "outfit0.accessory21.ChaFileAccessory.PartsInfo.id"),
+            "slot 21's resolve row is gone, so this test no longer covers the row path");
+        let ops = vec![serde_json::json!({"op":"accessory_copy","from_outfit":0,"slots":[20,21]})];
+        let after_bytes = apply(&bytes, 1, &ops).unwrap();
+        let after_blocks = blocks_from_card(&after_bytes).unwrap();
+        let after_dst = super::super::extra::worn(&after_blocks, 1).unwrap();
+        eprintln!("ACCCOPY src={before_src:?} dst_before={before_dst:?} dst_after={after_dst:?}");
+        for slot in [20usize, 21] {
+            let want = before_src.iter().find(|(s, _, _)| *s == slot).unwrap();
+            let got = after_dst.iter().find(|(s, _, _)| *s == slot)
+                .unwrap_or_else(|| panic!("outfit 1 did not get extra slot {slot}: {after_dst:?}"));
+            assert_eq!((got.1.as_str(), got.2.as_str()), (want.1.as_str(), want.2.as_str()), "extra slot {slot} came over wrong");
+            // The whole node, attribute for attribute: the move sets and colours travel too.
+            assert_eq!(xml_node(&after_bytes, 1, slot), xml_node(&bytes, 0, slot), "extra slot {slot}'s node is not the source's");
+        }
+        // The source outfit keeps its slots (the original's copy window does too).
+        assert_eq!(super::super::extra::worn(&after_blocks, 0).unwrap(), before_src, "the source outfit changed");
+        // The resolve row for the mod item now names the destination, and the one that never existed was not invented.
+        let props = resolver_props(&after_bytes);
+        assert!(props.iter().any(|p| p == "outfit1.accessory21.ChaFileAccessory.PartsInfo.id"), "slot 21's resolve row did not follow");
+        assert!(props.iter().any(|p| p == "outfit0.accessory21.ChaFileAccessory.PartsInfo.id"), "the source's resolve row was taken away");
+        // The card's own 20 slots of the destination outfit are untouched.
+        let (b0, b1) = (parts_of(&blocks, 1).unwrap(), parts_of(&after_blocks, 1).unwrap());
+        assert_eq!(b0.len(), b1.len(), "the destination outfit's parts array changed length");
+        for slot in 0..20 { assert!(b0[slot] == b1[slot], "base slot {slot} of the destination changed"); }
+        assert!(b0[20] != b1[20] || b0[21] != b1[21], "neither extra part changed in the blob, so only the XML moved");
+    }
+
+    /// Copying between the card's own slots and MoreAccessories' is refused, and says which two slots.
+    #[test]
+    fn copying_between_a_base_slot_and_an_extra_slot_is_refused() {
+        let Some(bytes) = c001() else { return };
+        // `unwrap_err` is deliberately not used here: the Ok side is a whole card, and a failing assertion would
+        // print every byte of it (a reverse arm did exactly that once).
+        let refused = |from: u64, to: u64| match apply(&bytes, 0, &[serde_json::json!({"op":"accessory_transfer","from":from,"to":to})]) {
+            Err(e) => e,
+            Ok(card) => panic!("copying slot {from} onto {to} was allowed ({} bytes written)", card.len()),
+        };
+        assert!(refused(0, 24).contains("一個是卡片本身的欄"), "{}", refused(0, 24));
+        assert!(refused(24, 0).contains("一個是卡片本身的欄"), "{}", refused(24, 0));
+    }
+
+    #[test]
+    #[ignore = "diagnostic: the shape of a MoreAccessories slot and its resolver rows (prints a table)"]
+    fn diag_what_an_extra_slot_copy_would_have_to_carry() {
+        let path = std::path::Path::new(crate::test_support::project_path!("Content/CharacterCards/CrowdAPNG/C001.png"));
+        let Ok(bytes) = crate::gamefs::read(path) else { eprintln!("ACCX no card"); return };
+        let blocks = blocks_from_card(&bytes).unwrap();
+        let outfits = crate::card::parse_card_bytes_mode(&bytes, 0, false).unwrap().coordinate_count;
+        for outfit in 0..outfits {
+            let base = parts_of(&blocks, outfit).map(|p| p.len()).unwrap_or(usize::MAX);
+            let extra = super::super::extra::count(&blocks, outfit).unwrap_or(usize::MAX);
+            let worn = super::super::extra::worn(&blocks, outfit).unwrap_or_default();
+            eprintln!("ACCX outfit={outfit} base_parts={base} extra_slots={extra} worn_extra={worn:?}");
+        }
+        // The resolver rows: which spelling names an extra slot, if any.
+        let mut kkex = decode(blocks.get("KKEx").expect("C001 has KKEx")).unwrap();
+        let rows = resolver_rows(&mut kkex).unwrap().clone();
+        let props: Vec<String> = rows.iter().filter_map(row_property).collect();
+        let accessory: Vec<&String> = props.iter().filter(|p| p.contains("accessory")).collect();
+        eprintln!("ACCX resolver_rows={} accessory_rows={}", props.len(), accessory.len());
+        for p in accessory.iter().take(8) { eprintln!("ACCX row={p}"); }
+        let extra_rows: Vec<&&String> = accessory.iter().filter(|p| (20..40).any(|n| p.contains(&format!("accessory{n}.")))).collect();
+        eprintln!("ACCX rows_naming_an_extra_slot={} {:?}", extra_rows.len(), extra_rows);
+        // The attributes one extra slot node carries: what a copy has to take along.
+        let mut v = decode(blocks.get("KKEx").unwrap()).unwrap();
+        let xml = super::super::extra::xml_for_diag(&mut v).unwrap_or_default();
+        if let Some(cut) = xml.find("<accessorySet") {
+            eprintln!("ACCX xml_len={} first_set={}", xml.len(), &xml[cut..(cut + 420).min(xml.len())]);
+        }
+    }
 }
 
 /// `{"op":"accessory_change","slot":s,"category":c,"id":n,"guid":"…","name":"…","parent":"…","hide_hair":b}`:

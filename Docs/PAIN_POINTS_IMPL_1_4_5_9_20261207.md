@@ -3156,3 +3156,64 @@ right: (…同样的衣服, 26, 27, 6)                     ← 来源那一套
 - **ME 以外、MoreAccessories 以外**还有没有别的外挂以 coordinate 为键，**没有扫**；
   守门的四项读数只看得到这两家。
 - 画面上没有开过这张 8 套的卡。
+
+## §P　痛点 #8c（复制那一半）落地（2026-12-11）：一个额外饰品槽存在两个地方
+
+计画 `Docs/PAIN_POINTS_PLAN_20261207.md` §8c 的第二件：
+「复制／转移支援 20+ 槽」。怀孕那一半是第 7 条，已经做完（§M）。
+
+**先量那个未读的格子**（`diag_what_an_extra_slot_copy_would_have_to_carry`，`#[ignore]`，C001）：
+
+```
+ACCX outfit=0 base_parts=51 extra_slots=31 worn_extra=[(20,"122","a_n_headside"), (21,"122","a_n_headtop"), … 19 个]
+ACCX outfit=1..6 base_parts=26 extra_slots=6 worn_extra=[(24,…), (25,…)]
+ACCX resolver_rows=164 accessory_rows=144 rows_naming_an_extra_slot=22
+ACCX row 例：outfit0.accessory21.ChaFileAccessory.PartsInfo.id
+```
+
+这一量**推翻了两个假设**：
+1. **`Coordinate` blob 里的 `parts` 阵列不是 20 个，是 20＋额外槽**（outfit 0 是 51 = 20+31，
+   其余是 26 = 20+6）⇒ 额外槽的 `PartsInfo` **本来就在 blob 里**，原本那条「额外槽只在 KKEx XML」
+   的注解只对了一半。
+2. **sideloader 的解析列对额外槽用的是同一个拼法**（`outfit0.accessory21.…`，22 列）
+   ⇒ 解析那一半**不用改一行**。
+
+⇒ 所以挡住这件事的只有一处：`moves()` 的 `.filter(|n| *n < 20)`。
+而「一个额外槽存在**两个**地方」才是这把刀真正要处理的：blob 里的 `PartsInfo`（游戏读的）
+与 XML 里的 `<accessory>` 节点（外挂读的，带 `parentKey`、三组 move、颜色），两边要一致。
+
+**落刀**
+- `moves()` 的上限改成语法上限 `20+4096`（和 `changes()` 同一个），
+  **真正的上限是那张卡自己的**，由 `apply` 对着资料检查（`parts.get_mut` 的「飾品欄超出範圍」）。
+- `apply()` 补第二半：`extra::copy_slot` 把目的的 `<accessory>` 节点换成来源节点的属性**原样**
+  （连不认识的属性一起）。
+- **混着抄（卡片本身的槽 ↔ 额外槽）明确拒绝**，不半套：那要拿一边的记录去造另一边
+  （`PartsInfo` → XML 属性，一个一个对），而一个会静默漏栏位的映射正是「抄了」与「抄错了」
+  在画面上分不开的来源。它是另一把刀。
+
+**守门两道**
+1. `copying_an_extra_slot_carries_its_xml_node_and_its_resolve_row`（C001，outfit 0 → outfit 1，槽 20 与 21）：
+   **那两个槽是挑过的** —— 20 是原作素材（**没有**解析列），21 是 mod 素材（有 `outfit0.accessory21.…`），
+   所以一次同时考到「解析列要跟过去」与「没有解析列也要能抄」。
+   断言：目的穿上了、`<accessory>` 节点**逐属性**等于来源的、来源那一套不变、
+   `outfit1.accessory21.…` 出现而 `outfit0.accessory21.…` 还在、
+   目的那一套的**卡片本身 20 个槽逐位元不变**、blob 里那两个额外 part 真的变了。
+   印 `ACCCOPY src=… dst_before=… dst_after=…`。
+2. `copying_between_a_base_slot_and_an_extra_slot_is_refused`：两个方向都要报出「一個是卡片本身的欄」。
+
+**三条反面臂，各自跑过并读了输出**
+
+| 臂 | 改什么 | 它印出来的 |
+|---|---|---|
+| A | 只抄 blob、不抄 XML 节点 | `outfit 1 did not get extra slot 20: [(24, "126", "a_n_headside"), (25, "126", "a_n_headside")]` |
+| B | 混着抄不挡 | `copying slot 0 onto 24 was allowed (78636930 bytes written)` |
+| C | 维持旧的 `< 20` 上限 | `called Result::unwrap() on an Err value: "slots 只能是 0..19 的飾品欄"` |
+
+**这一刀没做什么**
+- **混着抄仍然不行**（上面写了原因）。计画 §8c 的反面测试原本写「来源是 20+ 槽 ⇒ 今天必须拒绝」，
+  现在改成「**混着**才拒绝」，纯额外槽之间可以抄。
+- **UI 没动**：读卡器／Studio 的复制窗今天列的还是 0..19 那 20 个槽；
+  这一刀只是让后端收得下更大的槽号。
+- **只量了一张卡**（C001）。额外槽数不同的两套之间抄（来源有、目的没有那个槽）走的是
+  `extra::copy_slot` 的「服裝 N 沒有第 k 個額外飾品欄」那条，**没有实卡验过**。
+- 画面上没有看过抄过去的那两个饰品。
