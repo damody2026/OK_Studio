@@ -1588,3 +1588,49 @@ c04 c05 c11（淡紫）上**逐字相同** ⇒ 一个在两组上同值的栏位
 prefab／贴图内容本身、脸贴图的合成层（眼影以外）、以及卡上其他颜色栏位（唇、腮红、眼、发）。
 ⇒ 这一栏的正确读法是「**与环色同构的那 4 个栏位都比过了、都排掉了**」，
 不是「卡上任何东西都比过了」。
+
+## 2026-12-11 「KKUTS ⇒ 画不透明白」在程式里找不到依据：量出来的是第三种形状
+
+B 线 264-154 的反面控制把 `d085850d7` 打下来：c09（slot 0 黑环）对上，而
+**c01 c02 c10 的 kage 环从 `(255,255,255)` 变成 `(255,238,232)`／`(255,245,238)`／`(255,237,228)`**，
+原作是纯白 ⇒ 那三张**变远**。协调者提的分流是「kage 被 ME 切成 KKUTS ⇒ 不乘 `skin_color`」，
+并要求**不要照那条相关性硬写**，而是用立 `toon_eyew_lod0` 那套方法把 KKUTS 这一格量出来。量了：
+
+### 一、宣告那一格：**KKUTS 的 `_MainTex` 也是 `deftex=white`** ⇒ 分不开
+
+`--oklib shader-prop _MainTex kkuts`（`bundles=1`，仪器自报涵盖面）：
+`shader=KKUTS property=_MainTex type=4 deftex=white desc=BaseMap`，
+`KKUTSalpha`／`KKUTSeye`／`KKUTSeyew`／`KKUTShair`／`KKUTSitem` 同样 white
+⇒ 「贴图为 null 时代入白」**两族相同**，这一格不是判别式。
+（第一次跑用 `kkuts.unity3d` 当过滤，仪器回 `bundles=0 declarations=0` ——
+**那个 0 是没装上**，不是「没有宣告」；它自己把涵盖面印出来才看得出来。）
+
+### 二、「有没有宣告 `_Color`」也分不开：**KKUTS 两者都宣告**
+
+`shader-prop color kkuts`（`bundles=1 declarations=494`）：KKUTS 宣告 `_BaseColor`、
+`_Color`、`_Color2`、`_Color3`、`_overcolor1..3`、`_ColorMask`… ⇒ `_Color` **在**。
+
+### 三、程式实际乘的是什么：**`_MainTex × ((_Color − 1) + 遮罩) × _BaseColor`**
+
+`KKUTSBindings.inl` 给 cb 偏移（`_BaseColor` 64 ⇒ `cb0[4]`、`_Color` 80 ⇒ `cb0[5]`），
+而 `KKUTSProgram.inl:403-412`（装机 DXBC 的逐字转写）：
+
+```
+r10.xyz = _Color.xyz - 1
+r10.xyz = mad(r11.zzz, r11.xyw, r10.xyz)   // r11 = Texture21（颜色遮罩）的取样
+r10.xyz = r10.xyz * _BaseColor.xyz
+r10.xyz = r0.xyz   * r10.xyz               // r0 = _MainTex 的取样（:20）
+```
+
+⇒ **KKUTS 确实消费 `_Color`**，不是忽略它；它画出什么还取决于**那张颜色遮罩**与 `_BaseColor`
+（遮罩全 1 时 `r10 = _Color`；遮罩 0 时 `r10 = (_Color − 1) × _BaseColor`，对近白的 `_Color`
+会是近黑）⇒ **「KKUTS ⇒ 不乘 skin_color、画不透明白」在程式里没有依据**。
+
+### 四、所以这一刀**没有改**，而待验的候选换成了「那张遮罩与 `_BaseColor`」
+
+分流条件既不是「是不是 KKUTS」（相关性）、也不是「有没有宣告 `_Color`」（两者都有）、
+也不是「宣告预设是不是白」（两族都是白）。照「判别式要是机制，不是『那三张这样做才对』」，
+**在量到 KKUTS 那条路上 `_ColorMask` 与 `_BaseColor` 各是什么之前，不改分流**。
+下一步是**我方在一张 KKUTS-kage 上送出的 `_Color`／`_BaseColor`／`_ColorMask` 三个值**
+（前两个现成，遮罩那一张要看送没送）——那是这三张「原作纯白」唯一还没读的入口。
+而 c04 c05 c11 的淡紫**照协调者的交代不动**（两版都错、来源不明，去拟合它是往错模型上拟合）。
