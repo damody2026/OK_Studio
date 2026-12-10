@@ -4160,3 +4160,58 @@ InterfaceData 没有、我们按原作的另一条路补的。所以这一刀是
 以及开卡／存卡读写 `okAp`。⇒ **画面上仍然什么都不会变。**
 这一刀交付的是**几何的性质与它的守门**（协调者点名「这个形状答不出来就先别写每帧那一段」），
 形状答出来了，每帧那一段是下一刀。
+
+## §AD　那道门不覆盖被生成的档（补掉）＋ 两笔挂档与一次去号
+
+### ① 文字表那道门扫不到产生器 —— 补了，而**该量的不是「有没有中文」**
+
+协调者点出的洞：硬写的中文就坐在产生器里，而 `test_reader_text.lua` **11 tests OK**。
+两道既有的门都照不出来：
+- `test_reader_text.lua` 扫 `Source/OpenKoikatsu` 的 `.cpp`／`.inl` ⇒ **看不到产生器**；
+- UE 的 `OpenKoikatsu.Gallery.ChineseSettings` 检查「label 有没有中文」⇒
+  **我那个字已经是中文**，照样绿。
+
+**而协调者给的第一个选项（断言被生成的表里 label 不含非 ASCII）在这一格是错的**：
+那张表的标签**本来就是中文**，`M.translate_label` 在 emit 时翻的 —— 断言它没有非 ASCII 会把
+整张表判红。该量的是**产生器自己**：
+
+> **产生器里的程式必须是 ASCII** —— 画面上的字一律由词条表给。
+> 注解不算（它到不了标签），所以先去掉 Lua 注解再看。
+
+新门 `a_generated_table_does_not_smuggle_screen_text_past_the_term_table`
+（`Tools/tests/test_reader_text.lua`），含**活性证明**（档案真的读进来了、去掉注解后还有字串）。
+**12 tests OK**。**反面臂**：把一个中文标签塞回产生器 ⇒
+`['Tools/generate_bone_controls.lua: { "BodyLower", "腰部碰撞範圍 2", "cf_hit_waist02", "" },'] != []`
+—— **讯息直接印出那一行**。
+
+### ② `AnimatedChildPoint`：挂档，不修
+
+| | |
+|---|---|
+| 测试 | `OpenKoikatsu.Studio.AnimatedChildPoint` |
+| 档 | `Plugins/OKStudio/Source/OKStudio/Private/OKStudioChildAnimationTest.cpp` |
+| 唯一的 commit | **`13d407cb7`**（Studio 动画物件的附着变换从存档相位还原） |
+| 主人 | **`f-studio-ui`，停工待命** |
+| 处置 | **不修。** 协调者查过：**不是 `992115d8a` 那次整合带的** ⇒ 别的功能自己的测试 ⇒ `f-studio-ui` 复工时交回 |
+
+判准（已进量测规矩）：**一个没有主人的红灯，先问它是不是我们自己的改动弄红的。**
+是 ⇒ 归我们（`DisplayFilterOnePath` 就是，因果追到那次整合）；不是 ⇒ 挂上主人与 commit 存档。
+**否则这条线会变成全专案的测试清洁工。**
+
+### ③ `OpenKoikatsu` 整套 9/15 的范围（明写，免得被当成回归）
+
+**15 笔全部**错在 `Expected 'Persisted character' to be not null`
+（`SourceContract`、`Animator*` 八笔、`AnimatorParameterPropagation`、`AnimatorStateClock`、
+`AnimatorTriggerRestart`、`ExternalBodyDynamics`、`GpuCoatingProxy`）
+⇒ **需要本机匯入资产的那一族**（README 写过 UE 测试有本机资源依赖），**与这条线无关**。
+我负责的那两组是 `OpenKoikatsu.Reader` **12/0** 与 `Reader`＋`Studio` **34/1**（那 1 笔见 ②）。
+
+### ④ 规矩的号全部拿掉了（两条线撞号）
+
+A 线独立编了十～十三，和我的十／十一／十二**三个号全撞**。
+⇒ `Docs/MEASUREMENT_RULES.md` 里**我那 18 条带号的标题全部改成「形状」当名字、不带号**，
+并给这几轮的那几条补上**来源 commit**。**而去号时发现一条重复**：
+「以原始码文字为量的门…抓到一部分之后指错人」**A 线已经写过**（`b7fcf5993`），
+我又写了一条繁体的 ⇒ **把我的实例并进它那条、删掉重复的**
+（并上两件：修法优先往断言行为挪；**一次整合会让以「数量」为量的门过期，
+而它不会在整合当时就红** —— 等到下一个人跑整套才红，**那时现场已经凉了**）。
