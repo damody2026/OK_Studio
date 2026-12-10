@@ -2254,3 +2254,55 @@ c05 c11 的切换只落在 slot 0 而且被拒）⇒ 两槽的 **queue（3000）
 
 - **有** ⇒ 几何过了深度、slot 0 画得出来 ⇒ slot 1 没有理由被藏 ⇒ 这一族的成因不在渲染状态；
 - **没有** ⇒ 整片 `cf_O_eyeline` 在原作都没画出来，问题换成「为什么整片不画」（而那与我们**画了**它矛盾）。
+
+### 五、这一类论证自己成一类：**结构性的杀法**
+
+第一半是**从结构**（同 shader ⇒ 同 queue／zwrite／ZTest；`submesh=1` ⇒ 同一批三角形）杀掉的，
+**不需要任何新读数**就削掉一整族「渲染状态」机制 —— 比再跑一轮量测便宜得多。
+与「量后果链」（规矩四）并列：后果链要跑读数，结构性杀法只要两个已知事实互相矛盾。
+
+## 2026-12-11（十九）那个前提的形状：现在是这一格唯一还站着的候选
+
+我们一路把两件事当成同一件在用：
+
+> **A：bundle 里宣告的 `deftex`**（`shader-prop` 读到的那一栏，例如 `toon_eyew_lod0` 的 `_MainTex deftex=white`）
+> **B：Unity 在执行期拿给一个 `SetTexture(prop, null)` 之后的属性的那张贴图**
+
+而「两族都用 A 的白」已经被后果链证明与原作像素矛盾（淡紫三张会是暖环、白三张会是近黑或暖）
+⇒ **A = B 这个等号是错的**。B 线那一答（原作那三张看不看得到 slot 0 的黑笔画）会决定它错成什么样：
+
+| 若执行期代入的是 | `toon_eyew` 的后果 | 对得上吗 | **附带的矛盾（不要跳过）** |
+|---|---|---|---|
+| **透明（a=0）** | `_MainTex.a < 0.5` ⇒ 整片被裁 ⇒ slot 1 不画 ⇒ 淡紫露出 | 淡紫 ✔ | **c07 c09 的 slot 0 也落空、也该被裁，而它们的黑环看得到** ⇒ 这一支还欠一个解释 |
+| 黑（a=1） | 不被裁、`rgb = 0 × _Color` ⇒ 画出**黑**环 | 淡紫 ✘ | — |
+| 灰／其他 | `rgb = 灰 × _Color` ⇒ 暖灰环 | 淡紫 ✘ | — |
+| 属性没绑、采样成 0 | 同「透明」 | 淡紫 ✔ | 同上那个矛盾 |
+
+⇒ 目前唯一能解释淡紫的那一支，**同时与黑族的观测矛盾**；两半都要成立才算机制。
+
+## 2026-12-11（二十）`EyeWPlus` 那 4 笔：影响面与「去掉重复」的修法提案
+
+### 一、两张按名字走的表，漂移是**双向**的
+
+| | UE 那张配方表（`KKRuntimeSharedMaterial.cpp`，**11 个名字**） | Rust 那侧（`accessories.rs:649-665`） |
+|---|---|---|
+| 形状 | 逐名字的字串比对：`KKUSS`／`KKUSSalpha`／`KKUSShair`／`KKUSSitem`／`KKUTS`／`KKUTSalpha`／`KKUTSeye`／`KKUTSeyew`／`KKUTShair`／`KKUTSitem`、**`xukmi/EyeWPlus`** | **族规则**：`xukmi/MainItemPlus` 查 DXBC、其余 `xukmi/*` 一律 `false`、其他查 legacy DXBC；另有一条具名路 `xukmi-standin` |
+| `xukmi/EyeWPlus` | **有**配方（`:271` → `XukmiEyeWhite`，`:724` 有 vertex program） | **拒**（族规则）⇒ **过时** |
+| `xukmi/MainAlphaPlus` | **没有**配方 | **接受** 4 笔（`why=xukmi-standin`）⇒ 另一个方向的漂移 |
+
+### 二、影响面（结构那一半；不动程式，从既有日志读）
+
+那 4 笔若被接受，c08 上改变的是 **3 个材质 4 笔**：`cf_m_sirome_00`×2、`cf_m_mayuge_00`、`cf_m_eyeline_kage`
+⇒ 走 UE 的 `XukmiEyeWhite` 配方，而不是维持 prefab shader。
+（`cf_m_eyeline_00_up` 的 `xukmi/SkinPlus` **不在这一刀内**：UE 无配方 ⇒ 与族规则自己的前提一致。）
+12 张代表卡里**只有 c08** 命中；更大的分母（101 张 CrowdAPNG 里有多少张 ME 要 `EyeWPlus`）还没量。
+
+### 三、修法提案（**不落**，等协调者裁）
+
+照「一个拼法、没有第六个清单」：
+1. **首选 —— 从 UE 那份名单导出**：Rust 侧的 `usable` 对 `xukmi/*` 改成「**出现在 UE 配方名单里**就按 DXBC 判，否则 false」，
+   名单放**一个共同来源**（一份双方都读的资料档），而不是在 Rust 里再手写一次。
+2. **退一步 —— 一道钉住两份一致的门**：Rust 测试解析 `KKRuntimeSharedMaterial.cpp` 的
+   `AdditionalShader.Equals(TEXT("…"))`（11 个名字），与 Rust 侧的接受集合比对，不一致就红；
+   **反面臂**：从任一侧拿掉一个名字 ⇒ 门要红。成本低、无执行期代价，而且把**无声漂移**变成红灯。
+3. 两者都要带 `cargo check`（两种 feature）＋ UE 两个目标 ＋ debug 跑一次（动到共用码）。
