@@ -1973,3 +1973,38 @@ material_named … cf_m_eyeline_00_up`。那个名字（`_00_up`，不是 `_kage
 实作形状（提案）：把那两个 `load_catalog_png` 的目录查询改成「问而不记成必答」——
 `okstrict` 已有先例 `crate::okstrict::scanning(|| …)`（`accessories.rs:548`），
 或在 `list.rs:250` 那条 gap 上给这一类查询一个「可缺」标记。**落点与范围交协调者裁，我不动手。**
+
+## 2026-12-11（九）**撤回上一节的第 3 件与整个结论：`cat 420` 不是断口，那组读数来自带探针的旧 exe**
+
+### 一、怎么发现的：反面臂没有牙
+
+照 (a) 落完刀之后跑反面臂（撤掉 `okstrict::optional` 包装 ⇒ 旧卡该又开不了），结果**同样五张照样 0 失败**
+⇒ 让它们能开的不是那一刀。逐一排掉：`base_v1` 近 3 小时**零修改**（库没被动到）、
+卡档 mtime 还是 11-04（卡没被改）、近 90 分钟**没有任何提交**动过
+`list.rs`／`catalog_textures.rs`／`extract.rs`／`okstrict.rs`、`verify` 的抽样是确定的（同一组卡名）。
+
+### 二、真正的原因：**`cargo test --lib` 与 `build-release.cmd` 都不建 `ok-extract.exe`**
+
+而 `ok_cards.lua verify` 跑的正是那支 exe。`3aaca4f5e` 撤掉探针之后我只跑了 `cargo test --lib`
+与 UE 两个目标（后者走 `build-release.cmd`，只建 **lib**）⇒ **exe 还带着那条探针**
+⇒ 05:07–05:13 那几次 verify 量到的是「探针还在」的世界。
+重建 exe（05:23）之后，**既无探针、也无 `optional` 修复**的干净二进位上：
+`CrowdAPNG` **26/26 过**、`StreetHeroines` **3/3 过**。
+
+### 三、因此撤回与退回
+
+- **撤回**：「`okLt cat 420 7426` 让 25/29 张旧卡开不了」与由它推出的「产品核心路径断著」。
+  cat 420 在 HEAD 上**不是 gap**；那一行确实出现在当时 `seal` 的讯息里，但它**不致命**。
+- **退回**：`okstrict::optional` ＋ 两个呼叫点的包装 ＋ 那支测试**整个 `git checkout` 退掉**
+  （不留不需要的程式）。唯一真实的断口是**我那条从未提交的探针**，而它在 `3aaca4f5e` 已修。
+- 守门②那组读数仍是有用的副产品：`CrowdAPNG/C008` 的 pack **录了 cat 420（id 7429）**，
+  而 C036／C096／C100 没有 420 答案也能开 ⇒ **原版 id 0..3 由基础库作答，不需要卡自己录**。
+- `16 of 182 outfits lack items (5 severe)` 仍单独一列（与这一笔无关）。
+
+### 四、规矩的第三面（比前两面刺人）
+
+「加上去／撤掉两跑一致」这个检查，**必须重建受测的那个产物才算跑过**：
+我撤了探针、跑了 lib 的测试、建了 UE 两个目标，却**没重建 exe**，
+于是「撤掉之后」那一跑量到的还是「加上去」的世界 ⇒ 由此推出的影响面、分类、三条路的权衡**全部作废**。
+配套的检查很便宜：**报任何 CLI 读数之前，先核那支 exe 的 mtime 比改动新**
+（`cargo test --lib`／`cargo check`／`build-release.cmd` 都不会动它）。
