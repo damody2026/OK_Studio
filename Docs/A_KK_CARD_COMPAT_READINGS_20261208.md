@@ -1137,3 +1137,61 @@ uniform 回圈（`:375-406`）。全域有**三条**互不相同的通道，而�
 ⇒ 而上一节那句「对面那四个的值未读、要等 B 线」**撤回**：分寸对（不拿单侧的缺口推方向），
 **而那个等待是多餘的** —— 那笔读数两轮前就在另一条线的输出裡。
 照「两条线各自握着一个结论的一半，接起来是协调者的工作」：**排一个等待之前先搜那个题目**。
+
+## 2026-12-11 R14 第 (4) 项（ME `manifest.xml` 的 `DefaultValue`）：一半已经落了，另一半量到了 17 处
+
+### 落了的那一半：身体／脸的皮肤 shader 切换，20/20
+
+`me_shader_xml_defaults` + `apply_me_shader_xml_defaults` 已经在（读 `<Property … DefaultValue>`，
+Float／Color 两种套上去，Texture／Keyword 不建模而计进第三栏），录进卡内走
+`tree_answers::record("me-shader-defaults")`，而没录到那一份的旧卡**照旧开**（不是缺口）。
+呼叫点只有一个：`accessories.rs:1220` 的 `apply_me_body_xml_defaults`，在身体／脸那一次切换之后。
+
+12 张 KK 卡（`F:\Koikatsu\Koikatsu1\Koikatu`，`--posed-objs`，每张 EXIT=0）：
+24 个询问点里 **20 个 `supported=true` 且 `written=93`、`not_modelled=0`**，
+c07／c08 的 4 个是 `want=-`（卡没点名那两个材质的 ME shader，**按构造不在域里**）⇒ 那一半 **20/20**。
+
+### 没落的那一半：`apply_me_shader` 每一次成功切换都该套，而 **49 次切换里 17 次没有**
+
+仪器本来就在（`accessories.rs:965`，**每一次** ME 换 shader 都印一行），所以这是读数不是推论：
+
+| | 次数 |
+|---|---:|
+| `me shader switch` 行（12 张卡） | **49** |
+| 其中 `registered=true`（真的换成了那个名字） | **38** |
+| 其中有 `me xml defaults` 跟在后面 | **20** |
+| **其中没有** | **17** |
+
+（20 ＋ 17 ＝ 37，比 38 少 1：`(card, material)` 这把尺上有一个材质被切了两次而只有一行预设，
+**这是尺的粗糙，不是少掉一笔**，照实记。）
+
+没套到的那 17 次按材质（分母是 12 张卡）：
+
+| 材质 | 次数 | 卡 |
+|---|---:|---|
+| `cf_m_eyeline_kage` | 5 | c01 c02 c06 c10 c12 |
+| `cf_m_sirome_00`（`xukmi/MainAlphaPlus`） | 4 | c07 |
+| `cf_m_hitomi_00`（`KKUTSeye`） | 4 | c12 |
+| `cf_m_eyeline_00_up`（`KKUSS`／`KKUTSeyew`） | 2 | c03 c12 |
+| `cf_m_tang`（`KKUTS`） | 1 | c12 |
+| `cf_m_shoes_baseball`（`KKUSS`） | 1 | c12 |
+
+⇒ **影响面不是 0，而且全在眼睛那一族**（眼线、眼白、虹膜）。c07 正好是「身体／脸没点名、
+眼白切了 4 次」的那张 ⇒ 两个族群互不包含，不能拿身体那一半的 20/20 推这一半。
+
+### 为什么这一刀我不自己落
+
+身体那一半的注解已经记着：套上去之后**脸在 6/6 张上离参考更远**（`_1st_ShadeColor` 0.75→0.85），
+而光、LUT、`_ambientshadowG` 都排掉之后没有别的成分 —— 也就是「忠于原作」与「更像参考」在这里
+**已经分叉过一次**。眼睛那一族是同一个形状，而方向要一张图才知道
+⇒ 照第 (1) 项的处理：**读数在这里，图归 B 线**，落刀等图。
+闸门照 R14 写的那一个：拿一张今天的 OK 卡，改完之后还是开得了。
+
+### 顺带一条量测法的坑（自己踩到的）
+
+把 CLI 的 stderr 用 `Out-File` 存下来时，PowerShell **按主控台宽度折行**，于是
+`want=(\S+) … became=(.*)` 这个 regex 数到 **0 行** —— 而 0 看起来和「真的没有切换」一模一样。
+照「量测的解析失败绝对不能产生一个通过的值」：先把续行接回去（只有 `^ok-extract:` 开头的是新行）、
+再和 `Select-String -SimpleMatch` 数到的 **49** 对账，对不上就是解析坏了。
+第二个坑：`want=Shader Forge/main_alpha` 的**名字里有空白** ⇒ `(\S+)` 漏掉 1 笔（49→48），
+也是靠那个对账抓到的。
