@@ -26060,3 +26060,15 @@ MoreAccessories 是每套一个 `<accessorySet type="N">`。抄漏了的那一�
 2. **守门不是落刀之后的仪式**：这个缺口是守门找出来的，不是读码读出来的 ——
    而它找得出来的原因只有一个：那道门比较的是**新那一套对它的来源**，
    不是「有没有多一套」。一道只数数量的门会全绿。
+
+
+## 264-154（2026-12-11，F 树，f-yvonne）：修好的 head detail 臂（A 线 `d085850d7`，乘上 tint）重拍 —— **三条预测一对一错一不动：c09 对上原作黑环；反面控制 c01 c02 c10 反而变远（白 → 肤色）⇒ 照约定判这个修法在这三张上是错的；c04 c05 c11 两版都错**
+
+**输入**：E `d085850d7`（臂改成 `solid_png(me_color.unwrap_or(tint))`），F 合并 `8e2b73e64`（ERROR_LOG 两边都留、与 E 的差只有我这边的列），`may-build=go` 后 cargo lib＋bin、UE 两目标 Succeeded。读卡器，KK 安装，outfit 0，head 取景，refine 开（头部无布料）。**这一趟的「臂开」与 264-151（`33646c019`）不是同一个臂**，数字不直接相减；下面「旧」的环色是 264-151 的「显示」图对 264-153 的「藏 kage」图（同臂、跨趟噪声 7 px）取的。
+**趟**：`HeadTint1211_0`（关）／`HeadTint1211_1b`（开），c01 c02 c03 c04 c05 c07 c09 c10 c11，`--exec ok.Debug.DumpParts`、`--variants hidekage=ok.Debug.HideParts cf_O_eyeline_kage;;reset=ok.Debug.HideParts __none__`。**复位**：第一次用 `reset=ok.Debug.HideParts ""`，引号传不进去（`-> FAILED`），CVar 又留到下一张 ⇒ 那一趟（`HeadTint1211_1`）作废；改用不存在的名字 `__none__` 当复位，`_1b` 每张卡开卡后 DumpParts `debug_hidden=1` 的 live 元件 **0 个** ⇒ 一般图都是 kage 显示。c07 照旧 `FAIL frame` ⇒ **没有读数**。另：这一趟各卡取景 dy 从 −38 到 +62（之前约 −6），全部过了 frame 检查；因为取景跨趟不同，**这次不报逐像素距离**，改报环的颜色（mask = 一般图对藏 kage 图差 >30 的像素，取中位数），不受取景影响。
+**逐条对预测**：
+- **c09（预测：对上黑）**：开臂后 c09 两眼一圈**实心黑**，形状与颜色都与原作一致（裁切 `Saved/Tests/HeadTint1211_1b/tint_crops.png` 第二列）；藏 kage 只动 5 px ⇒ 环仍是 slot 0 `cf_O_eyeline` 画的（264-153）⇒ **对上**。
+- **c01 c02 c10（反面控制：预测几乎不动）**：kage 环中位色 旧 (255,255,255) → 新 c01 (255,238,232)、c02 (255,245,238)、c10 (255,237,228)；原作是纯白（目视，`tint_crops.png` 第一、四列）；新环跟肤色几乎分不出来（mask 从 8.9k／6.4k／8.4k 缩到 4.6k／4.2k／2.9k）⇒ **变远** ⇒ 照约定：这个修法在这三张上错。推论（没量）：这三张正是 kage 被 ME 切到 `KKUTS` 的三张（264-152），原作那里画的是 KKUTS 的白，不是 toon_eyew 的 `rgb=_Color`（`skinMainColor`）；修好的臂一律套 toon_eyew 的规则（`skin_color` tint），所以把它们拉向肤色。
+- **c04 c05 c11（预测：淡紫不受影响）**：kage 环中位色 旧 (247,220,216) → 新 c04 (237,193,179)、c05 (243,192,179)、c11 (239,185,163)，从淡粉变成鲑鱼色；原作是淡紫 ⇒ **两版都不对**，哪一版更近这一趟没量（没对原作取色）。
+- c03（对照）：kage mask 148 px，臂不写。
+⇒ 修好的臂**只在 slot 0 被换掉的卡（c07 c09）是对的**；在 kage 被切到 KKUTS 的卡上它把白拉成肤色。若要落刀，至少要按 kage 的实际 shader 分流（KKUTS ⇒ 不乘 `skin_color`）—— 这一句是从 264-152 的分界推的，要改的是 A 线。
