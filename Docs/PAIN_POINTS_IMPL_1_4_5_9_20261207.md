@@ -3212,8 +3212,85 @@ ACCX row 例：outfit0.accessory21.ChaFileAccessory.PartsInfo.id
 **这一刀没做什么**
 - **混着抄仍然不行**（上面写了原因）。计画 §8c 的反面测试原本写「来源是 20+ 槽 ⇒ 今天必须拒绝」，
   现在改成「**混着**才拒绝」，纯额外槽之间可以抄。
-- **UI 没动**：读卡器／Studio 的复制窗今天列的还是 0..19 那 20 个槽；
-  这一刀只是让后端收得下更大的槽号。
+- **UI 没动**：这一刀只是让后端收得下更大的槽号。
+  （**更正，2026-12-11 §Q**：这里原本写著「读卡器／Studio 的复制窗今天列的还是 0..19 那 20 个槽」，
+  那是推论不是读数，而且两处都错 —— 当时**根本没有任何 UI 组出这两种 op**，
+  而 Studio 面板的「槽」下拉早就是资料决定的。量过之后才知道，见 §Q。）
 - **只量了一张卡**（C001）。额外槽数不同的两套之间抄（来源有、目的没有那个槽）走的是
   `extra::copy_slot` 的「服裝 N 沒有第 k 個額外飾品欄」那条，**没有实卡验过**。
 - 画面上没有看过抄过去的那两个饰品。
+
+## §Q　Studio 面板的「複製到這一槽」（2026-12-11）：那個窗根本不存在，而槽的清單早就是資料決定的
+
+**先更正 §P 裡我自己写错的一句。** §P 的「没做」写著「读卡器／Studio 的复制窗今天列的还是
+0..19 那 20 个槽」—— **那句话是错的，两处都错**：
+
+```
+$ grep -rn 'accessory_transfer' --include=*.cpp --include=*.h --include=*.inl Source/ Plugins/
+Source/OpenKoikatsu/OKGalleryProperties.cpp:236   // 只是把已经做完的 ops 通知 mod
+Source/OpenKoikatsu/OKReaderMods.cpp:534,537      // mod hook：reader.accessory_transfer
+Plugins/OKStudio/.../OKSceneActor.cpp:86          // KindOf：把它归成第 2 类，切成自己一趟
+Plugins/OKStudio/.../OKSceneActor.h:245           // 注解
+```
+
+⇒ ① **没有任何 UI 组出这两种 op**，所以不是「窗只列 20 个」，是**根本没有那个窗**；
+② Studio 面板的「槽」下拉**早就是资料决定的**
+（`for (; AccRows.Contains(AccKey(Slots, "parentKey")); ++Slots)`，C001 的 outfit 0 报回 51 个）
+⇒ MoreAccessories 的额外槽**本来就在那个下拉里**。
+
+**于是刀又比原本以为的小**：要补的不是「让窗认得额外槽」，是**把那个窗接起来**，
+而它要用的槽清单与分组机制（`AppearanceOpGroups` 的第 2 类）都已经在了。
+
+**落刀**
+- Rust：`properties` 报告多一个 `outfits`（`coordinate_ops::count`）——
+  面板要列「从第几套复制」就得知道套数，而**那个数是卡片自己的，不是常数**（§O）。
+- 面板（`SOKStudioPanel.h`）：在「槽」那一段下面加三列 ——
+  `複製到這一槽`（现在排了什么）、`從同一套的哪一槽`＋「排進來」（`accessory_transfer`）、
+  `從哪一套服裝`＋「排進來（同槽號）」（`accessory_copy`），外加「取消這一槽的複製」。
+  暫存集 `AccMoveStaged`（目的槽 → 那一筆 op），和换件一样是**暫存不直写**
+  （每写一次 `AppearanceOps` 就重建一次角色）。
+- **一槽只排一件事**：这一槽已经排了换件就不给排复制。两笔写同一个槽，谁先谁后决定结果，
+  而那个顺序今天没有定义 ⇒ 宁可不给排，并在那一列写出来（「這一槽已經排了換件」）。
+
+**守门三道**
+1. `appearance::coordinate_ops::tests::the_properties_report_names_how_many_outfits_the_card_has`：
+   报告的 `outfits` 等于卡片的 `coordinate_count`，而且 >1（一套的卡证明不了这是读来的）。
+2. `OpenKoikatsu.Studio.AppearanceMovesMerge`（纯函数）：两种 op 的**目的槽在不同栏位**
+   （`to` 与 `slots[0]`），所以合并时要两种都认得。既有的一笔 transfer 被同槽的 copy 取代、
+   既有的一笔 copy 被同槽的 transfer 取代、别槽的 copy 留着、逐栏 edits 与换件留着、
+   空暫存集不写、非阵列不碰。
+3. `OpenKoikatsu.Studio.AppearanceOutfitCountIsTheCards`（原始码守门）：
+   套数只有一个赋值处且来自报告、下拉的上限是 `AccOutfits` 不是常数、
+   `AccMoveStaged.Reset()` 与 `AccChangeStaged.Reset()` 的处数相等（少一处 ⇒ 暫存会跟着角色漂）、
+   两个「排進來」按钮都在 `!bChangeHere` 底下。
+   它守的那个失效是**写死 7**（原作的固定套数）：七套的卡上看起来完全正常。
+
+**这一刀没做什么**
+- **画面上没有走过**：没有在 Studio 里真的排一笔复制、套用、看那个饰品过去
+  （这一轮只建置 ＋ automation）。
+- **读卡器那边还是没有这个窗**，只有 Studio 的面板有。
+- **跨套复制只支援同槽号**（`accessory_copy` 的语意就是同槽对同槽）；
+  「第 3 套的槽 5 复制到这一套的槽 9」要的是另一种 op，没做。
+- 一槽同时排换件与复制仍然不行（上面写了原因），而**哪一种顺序才对，没有量过**。
+
+**建置与守门的两件小事（都在这一轮内修掉）**
+- `OKStudioStyle::Text` 不是「做一个文字控件」的那一支（它回颜色），`Label` 才是 ⇒ 第一次建置
+  `error C2660`。
+- `AppearanceOutfitCountIsTheCards` 第一版断言「`AccOutfits =` 只有一处」，而**成员的初值也算一处**
+  ⇒ 它红在 `to be 1, but it was 2`。改成「读的那一处恰好一个、总共两处（初值＋读）」——
+  这就是「断言要带对分母」的同一条，第三次遇到。
+
+## §R　这几刀的形状（2026-12-11，协调者要求写成一句）
+
+**先量「这件事缺在哪一层」，刀几乎每次都比原本以为的小。**
+
+| 这一条 | 原本以为要做 | 量出来之后真正做的 |
+|---|---|---|
+| #8a(i) 身体关节当挂点 | 让挂点解析认得 `cf_j_*` | **本来就解析得到**（604 根骨、163 根 `cf_j_*`，解析是按名字走的）⇒ 只是没端出来：清单 55→91 笔 |
+| #8b 新增服装槽 | 突破 7 套的上限 | **本来就没有上限**（`coordinate_count = arr.len()`）⇒ 只缺「新增一套」这个动作；而守门又告诉我「抄一套」不是抄那一个 blob |
+| #8c 复制 20+ 槽 | 为额外槽做一套新机制 | **blob 的 parts 阵列本来就是 20＋额外槽、解析列用同一拼法** ⇒ 只缺 XML 节点那一半与放宽上限 |
+| §Q Studio 的复制列 | 让复制窗认得额外槽 | **根本没有那个窗**，而面板的槽下拉早就是资料决定的 ⇒ 只缺把窗接起来 |
+
+而这个形状有一个反面，§Q 自己踩到了：**「没做」那一栏也要量过才写**
+（我把「Rust 侧拒绝 < 20」顺着推成「UI 也只有 20 个」，写进了 #8c 的「没做」栏，而那是别人会拿去排工的地方）。
+守门只守已经做的事，没有任何一道门会抓到一句写错的「没做」。

@@ -329,6 +329,35 @@ bool FOKAppearanceCardPathTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKAppearanceOutfitCountTest, "OpenKoikatsu.Studio.AppearanceOutfitCountIsTheCards",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKAppearanceOutfitCountTest::RunTest(const FString&)
+{
+	// 「從第幾套複製」那一列要用**卡片自己的套數**。失效模式是寫死一個 7（原作的固定套數）：那在七套的卡上
+	// 看起來完全正常，而我們的卡沒有上限（`coordinate_ops`：`coordinate_count = arr.len()`）⇒ 八套的卡
+	// 第八套永遠列不出來，七套以下的卡列出不存在的套。這道門守的是「那個數字是讀來的，而且是從報告讀的」。
+	FString Why, Source;
+	if (!OKReadSource(TEXT("Plugins/OKStudio/Source/OKStudio/Private/SOKStudioPanel.h"), Source, Why)) { AddError(Why); return false; }
+	const FString Stripped = OKStripComments(Source);
+	const FString Read = OKFunctionBody(Stripped, TEXT("void ReadAccessoryRows(int32 Id, const FString& Card, int32 Outfit)"));
+	TestTrue(TEXT("the read body is one function"), Read.Len() > 1500 && Read.Len() < Source.Len() / 20);
+	TestEqual(TEXT("the outfit count comes from the report"), OKCount(Read, TEXT("TEXT(\"outfits\")")), 1);
+	// 两处：成员的初值（一套）与这一次读。多出第三处就是有人在别的地方猜这个数。
+	TestEqual(TEXT("the report is the only thing that sets it"), OKCount(Stripped, TEXT("AccOutfits = Data->TryGetNumberField")), 1);
+	TestEqual(TEXT("and nothing else assigns it but the member initialiser"), OKCount(Stripped, TEXT("AccOutfits =")), 2);
+	// 而那個數字真的走到那一列：下拉的上限是它，不是常數。
+	const FString Rows = OKFunctionBody(Stripped, TEXT("void CharacterAccessoryEdits(FOKSceneObject* O)"));
+	TestTrue(TEXT("the rows body is one function"), Rows.Len() > 3000);
+	TestEqual(TEXT("the outfit combo counts to AccOutfits"), OKCount(Rows, TEXT("I < AccOutfits")), 1);
+	TestEqual(TEXT("and the staged copy/transfer set is cleared wherever the change set is"),
+		OKCount(Stripped, TEXT("AccChangeStaged.Reset()")), OKCount(Stripped, TEXT("AccMoveStaged.Reset()")));
+	// 一槽只排一件事：排複製的那兩個按鈕都在 `bChangeHere` 的否定下面。
+	TestEqual(TEXT("a slot that already has a staged change is not offered a copy"), OKCount(Rows, TEXT("!bChangeHere")), 2);
+	UE_LOG(LogTemp, Display, TEXT("OK studio appearance outfits rows=%d resets=%d valid=1"),
+		Rows.Len(), OKCount(Stripped, TEXT("AccMoveStaged.Reset()")));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKAppearanceReadSecondsTest, "OpenKoikatsu.Studio.AppearanceReadSecondsAreMeasured",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FOKAppearanceReadSecondsTest::RunTest(const FString&)
@@ -349,6 +378,84 @@ bool FOKAppearanceReadSecondsTest::RunTest(const FString&)
 	TestTrue(TEXT("and the measured value reaches the note"), OKCount(Read, TEXT("Took")) >= 3);
 	UE_LOG(LogTemp, Display, TEXT("OK studio appearance seconds read=%d took=%d valid=1"),
 		Read.Len(), OKCount(Read, TEXT("Took")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKAppearanceMovesMergeTest, "OpenKoikatsu.Studio.AppearanceMovesMerge",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKAppearanceMovesMergeTest::RunTest(const FString&)
+{
+	// 複製／轉移（§Q）併進 `AppearanceOps` 的那一支。兩種 op 寫的是同一個東西 —— 目的那一槽 —— 所以
+	// 它們共用一個暫存集，而「目的槽」在兩種 op 裡是不同的欄位（`to` 與 `slots[0]`）。失效模式：
+	// ①同一槽留下兩筆（哪一筆贏看順序）②只認得其中一種 op，另一種的舊紀錄留著
+	// ③把逐欄 edits、換件或別槽的複製一起丟掉 ④既有文字不是陣列時照樣寫出去。
+	const FString Existing = TEXT("[{\"key\":\"accessory.parts.3.addMove.2.0.0\",\"value\":1.5},")
+		TEXT("{\"op\":\"accessory_change\",\"slot\":9,\"category\":121,\"id\":22,\"name\":\"Ribbon\"},")
+		TEXT("{\"op\":\"accessory_transfer\",\"from\":1,\"to\":3},")
+		TEXT("{\"op\":\"accessory_copy\",\"from_outfit\":0,\"slots\":[4]},")
+		TEXT("{\"op\":\"accessory_copy\",\"from_outfit\":2,\"slots\":[8]}]");
+	TMap<int32, TSharedPtr<FJsonObject>> Staged;
+	Staged.Add(3, SOKStudioPanel::AccessoryCopyOp(5, 3));        // 覆蓋一筆舊的 transfer：目的槽同一個
+	Staged.Add(4, SOKStudioPanel::AccessoryTransferOp(6, 4));    // 覆蓋一筆舊的 copy：另一種 op，同一個目的槽
+	FString Out;
+	if (!SOKStudioPanel::MergeAccessoryMoves(Existing, Staged, Out)) { AddError(TEXT("the merge refused a good input")); return false; }
+	TArray<TSharedPtr<FJsonValue>> Rows;
+	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Out), Rows)) { AddError(TEXT("the merge did not write a JSON array: ") + Out.Left(200)); return false; }
+	auto Destination = [](const TSharedPtr<FJsonObject>& O) -> int32
+	{
+		FString Name;
+		double To = 0;
+		if (!O.IsValid() || !O->TryGetStringField(TEXT("op"), Name)) return -1;
+		if (Name == TEXT("accessory_transfer")) return O->TryGetNumberField(TEXT("to"), To) ? int32(To) : -1;
+		if (Name != TEXT("accessory_copy")) return -1;
+		const TArray<TSharedPtr<FJsonValue>>* Slots = nullptr;
+		return O->TryGetArrayField(TEXT("slots"), Slots) && Slots && Slots->Num() > 0 ? int32((*Slots)[0]->AsNumber()) : -1;
+	};
+	auto MovesTo = [&Rows, &Destination](int32 Slot)
+	{
+		TArray<TSharedPtr<FJsonObject>> Found;
+		for (const TSharedPtr<FJsonValue>& V : Rows)
+		{
+			const TSharedPtr<FJsonObject>* O = nullptr;
+			if (V.IsValid() && V->TryGetObject(O) && O && Destination(*O) == Slot) Found.Add(*O);
+		}
+		return Found;
+	};
+	TestEqual(TEXT("five rows: the edit, the change, the other outfit's copy, and the two staged moves"), Rows.Num(), 5);
+	TestEqual(TEXT("slot 3 is written once, not twice"), MovesTo(3).Num(), 1);
+	TestEqual(TEXT("slot 4 is written once, not twice"), MovesTo(4).Num(), 1);
+	TestEqual(TEXT("another slot's copy is kept"), MovesTo(8).Num(), 1);
+	if (MovesTo(3).Num() == 1)
+	{
+		FString Name;
+		double FromOutfit = 0;
+		MovesTo(3)[0]->TryGetStringField(TEXT("op"), Name);
+		TestEqual(TEXT("slot 3's surviving row is the staged copy, not the old transfer"), Name, FString(TEXT("accessory_copy")));
+		TestTrue(TEXT("and it names the staged source outfit"), MovesTo(3)[0]->TryGetNumberField(TEXT("from_outfit"), FromOutfit) && int32(FromOutfit) == 5);
+	}
+	if (MovesTo(4).Num() == 1)
+	{
+		FString Name;
+		MovesTo(4)[0]->TryGetStringField(TEXT("op"), Name);
+		TestEqual(TEXT("slot 4's surviving row is the staged transfer, not the old copy"), Name, FString(TEXT("accessory_transfer")));
+	}
+	// The rows that are nobody's destination must all still be there.
+	int32 Edits = 0, Changes = 0;
+	for (const TSharedPtr<FJsonValue>& V : Rows)
+	{
+		const TSharedPtr<FJsonObject>* O = nullptr;
+		if (!(V.IsValid() && V->TryGetObject(O) && O)) continue;
+		FString Key, Name;
+		if ((*O)->TryGetStringField(TEXT("key"), Key)) ++Edits;
+		if ((*O)->TryGetStringField(TEXT("op"), Name) && Name == TEXT("accessory_change")) ++Changes;
+	}
+	TestEqual(TEXT("the per-field edit is kept"), Edits, 1);
+	TestEqual(TEXT("and so is the staged change for another slot"), Changes, 1);
+	// Empty staging writes nothing (an empty array is what the consumer refuses), and a non-array is not touched.
+	FString Untouched;
+	TMap<int32, TSharedPtr<FJsonObject>> Nothing;
+	TestFalse(TEXT("an empty staging set does not write"), SOKStudioPanel::MergeAccessoryMoves(Existing, Nothing, Untouched));
+	TestFalse(TEXT("a non-array is refused"), SOKStudioPanel::MergeAccessoryMoves(TEXT("{\"not\":\"an array\"}"), Staged, Untouched));
 	return true;
 }
 

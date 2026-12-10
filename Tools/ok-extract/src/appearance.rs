@@ -686,7 +686,10 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
    // The worn models' switches (colour layers, options, sleeves, emblems): a failure leaves the rows unmarked.
    let model=model_flags::annotate(root,cache,&original,outfit,&mut props).unwrap_or_else(|e|json!({"error":e}));
    mark_unknown_parents(&mut props,&parents);
-   return Ok(json!({"valid":true,"properties":props,"parents":parents,"model":model,"unknown_plugin_sections":unknown}));}
+   // `outfits`: how many wardrobe slots the card has. The panel needs it to offer "copy this slot from outfit k"
+   // (and a future "add an outfit" button): the number is the card's, not a constant -- `coordinate_ops` says why.
+   let outfits=coordinate_ops::count(&original)?;
+   return Ok(json!({"valid":true,"properties":props,"parents":parents,"model":model,"outfits":outfits,"unknown_plugin_sections":unknown}));}
   let output=Path::new(text(&r,"output")?);if output.ok_exists(){return Err("外觀輸出已存在".into());}
   // `ops`: one action of the original editor (a hair colour with its four settings, "reflect to eyebrow", a reset
   // button, copying one eye to the other) expanded into the fields it writes, then patched in ONE call -- so the
