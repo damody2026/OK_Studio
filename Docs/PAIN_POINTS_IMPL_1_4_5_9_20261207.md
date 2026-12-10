@@ -3670,3 +3670,29 @@ CrowdAPNG 的 C001／C006／C049 都不在名单里 ⇒ 基准另外三张不受
   原作的「添加」在那里是设计（§T 的读）。
 - **画面那一半**：和 #2 同一条前置条件（计划 §2 第 6 条）—— 这一刀也改 ME 的列，
   谁把套用改成增量，就要在同一笔里补 handle 计数门。
+
+### §U.2　那 2 处 last-wins 定性了：**不适用**（原作那侧是字典，不是 List）
+
+§T.2 留下「分母 2、题材已知、权威未读」。权威读到了 ——
+`D:\KoikatuSunshinezz\kks_decomp\plugins\KKS_OverlayMods\KoiClothesOverlayX\KoiClothesOverlayController.cs`：
+
+```csharp
+private Dictionary<CoordinateType, Dictionary<string, ClothesTexData>> _allOverlayTextures;   // :313
+data.data["Overlays"] = MessagePackSerializer.Serialize<Dictionary<...>>(allOverlayTextures); // :573
+```
+
+⇒ **和 ME 那五张不是同一个错法**：
+
+| | 原作那侧的容器 | 原作怎么读 | 我们怎么折 | 判定 |
+|---|---|---|---|---|
+| ME 五张清单 | **`List<T>`**（同身分可以有多列，真卡上确有 38／69 笔） | `FirstOrDefault` ⇒ **first-wins** | 曾是 `insert` ⇒ last-wins | **失配 ⇒ 已修（`fb4063ac9`）** |
+| `parse_clothes_masks:1375`／`parse_clothes_overlays:1394` | **`Dictionary`**（键唯一） | 字典查找 | `HashMap::insert` | **同一种容器、同一种语意 ⇒ 不适用** |
+
+重复键在序列化端**按构造不会产生**（C# 的字典不允许）；只有被第三方工具拼接过的卡才可能带，
+而那种情况 C# 的 MessagePack 字典 formatter 是 `dict[key] = value` ⇒ **last-wins，和我们一样**。
+（**这最后一句我没有核到权威** —— MessagePack-CSharp 的 formatter 不在本机反编译里。
+但它不影响结论：键唯一是常态，而两边都是字典语意。照「读不到权威」那一栏写，不猜。）
+**也没有去数真卡上那两个 map 有没有重复键** —— 不需要，因为两边语意相同。
+
+⇒ **那一族收口**：卡片 plugin 折叠点 8 处 = 5 已修 ＋ 1 不适用（`HashSet`，幂等）
+＋ **2 不适用（原作就是字典）**。**没有悬着的格子了。**
