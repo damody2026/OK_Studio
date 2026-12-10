@@ -102,6 +102,29 @@ function M.generate(source)
       rows[#rows + 1] = { category, custom or (label .. " Length"), bone, right, 3, 0.1, limit and float(limit) or float(hi) }
     end
   end
+  -- ABMX's basic interface (InterfaceData.cs) labels 11 of the body's `cf_hit_*` collider bones;
+  -- these seven it leaves out, and only its *advanced* GUI reaches them
+  -- (KKABMX_AdvancedGUI.cs:243 lists every bone on the skeleton via `BoneSearcher.GetAllBones`).
+  -- Their values were always applied (`pose::apply_abm` resolves any bone by name) -- what was
+  -- missing is a way for the user to change them. The read-only overlay already draws them:
+  -- 39 colliders drawn, 17 had a slider, and these seven were among the 22 that did not
+  -- (`dbone::collider_slider_diag`). Same shape as the maker finger block below: controls we add
+  -- because the original reaches them another way, not because InterfaceData.cs names them.
+  for _, b in ipairs({
+    { "BodyBreast", "胸部碰撞範圍", "cf_hit_bust00", "" },
+    { "BodyUpper", "頸部碰撞範圍", "cf_hit_neck", "" },
+    { "BodyUpper", "軀幹中段碰撞範圍", "cf_hit_spine02", "" },
+    { "BodyUpper", "軀幹上段碰撞範圍", "cf_hit_spine03", "" },
+    { "BodyUpper", "軀幹上段碰撞範圍 2", "cf_hit_spine03_2", "" },
+    { "BodyLower", "腰部碰撞範圍 1", "cf_hit_waist01", "" },
+    { "BodyLower", "腰部碰撞範圍 2", "cf_hit_waist02", "" },
+  }) do
+    local category, label, bone, right = table.unpack(b)
+    for _, axis in ipairs({ -1, 0, 1, 2 }) do
+      local kind = axis == -1 and " 縮放" or (" 縮放 " .. ("XYZ"):sub(axis + 1, axis + 1))
+      rows[#rows + 1] = { category, label .. kind, bone, right, axis, 0.0, 3.0 }
+    end
+  end
   -- Advanced Bonemod exposes position and Euler rotation on the same bones.
   local advanced, seen = {}, {}
   for _, r in ipairs(rows) do

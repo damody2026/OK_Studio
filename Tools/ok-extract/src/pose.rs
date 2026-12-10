@@ -4174,3 +4174,60 @@ mod limb_correction_audience_tests {
         assert_eq!(skel.tfs[&2].scale, [1.0, 0.9, 0.9], "hand: y and z only");
     }
 }
+
+#[cfg(test)]
+mod abm_any_bone_tests {
+    use super::*;
+
+    fn skel(bones: &[(&str, Option<i64>)]) -> Skeleton {
+        let mut tfs = std::collections::HashMap::new();
+        let mut bone_ids = Vec::new();
+        for (i, (name, parent)) in bones.iter().enumerate() {
+            let id = (i + 1) as i64;
+            tfs.insert(id, Tf { sibling_index: None, name: name.to_string(), parent: *parent,
+                pos: [0.0, 0.0, 0.0], rot: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3] });
+            bone_ids.push(id);
+        }
+        let mut sk = Skeleton { names: Vec::new(), worlds: Vec::new(), rest: Vec::new(),
+            smr_count: 0, tfs: tfs.into(), bone_ids, source_mesh: 0 };
+        sk.rebuild_worlds();
+        sk
+    }
+
+    /// **ABMX 的值我们按名字套用**整个骨架，**不是**只套读卡器滑桿清单里的那些。
+    ///
+    /// 这条写下来是因为痛点 #5 差点被我指认成「我们画错了那些卡」：
+    /// 那 7 根碰撞体骨（`cf_hit_waist01` 等）在读卡器的滑桿表里没有
+    /// （表是 `Tools/generate_bone_controls.lua` 从 ABMX 的**基本**介面 `InterfaceData.cs` 产生的，
+    /// 而那 7 根只在 ABMX 的**进阶**介面里），**但它们的值一直都套用得上** ——
+    /// 缺的是**使用者改不到**，不是画错。`apply_abm` 走 `rig_name_index`，所以
+    /// **任何一根在骨架上的骨都套得上**。
+    ///
+    /// 反面臂：把 `apply_abm` 改成只认滑桿清单，这条就会响。
+    #[test]
+    fn abm_applies_to_any_bone_in_the_skeleton_not_just_the_ones_with_a_slider() {
+        // `cf_hit_waist02` **不在**滑桿表里（它是那 7 根之一）。
+        let mut sk = skel(&[("cf_j_root", None), ("cf_hit_waist02", Some(1)), ("cf_hit_head", Some(1))]);
+        let abm = vec![
+            crate::abmx::AbmBone { name: "cf_hit_waist02".into(), location: 0,
+                coord: vec![crate::abmx::AbmData { scale: [2.0, 2.0, 2.0], ..Default::default() }] },
+            // 对照：一根**有**滑桿的，证明这把尺本身在动（活性证明）。
+            crate::abmx::AbmBone { name: "cf_hit_head".into(), location: 0,
+                coord: vec![crate::abmx::AbmData { scale: [3.0, 3.0, 3.0], ..Default::default() }] },
+        ];
+        let base = capture_abm_baseline(&sk, &abm);
+        assert!(!base.is_empty(), "baseline 空的话 apply_abm 会直接 return，这条就验不到东西");
+        apply_abm(&mut sk, &abm, 0, &base);
+
+        let scale_of = |sk: &Skeleton, name: &str| -> [f32; 3] {
+            sk.tfs.values().find(|t| t.name == name).expect(name).scale
+        };
+        // 没有滑桿的那一根**照样**被套用。
+        assert_eq!(scale_of(&sk, "cf_hit_waist02"), [2.0, 2.0, 2.0],
+            "没有滑桿的骨没有被套用 —— 那才是『我们画错了』");
+        // 有滑桿的那一根也对（同一把尺）。
+        assert_eq!(scale_of(&sk, "cf_hit_head"), [3.0, 3.0, 3.0]);
+        // 没有被 ABMX 提到的骨不动。
+        assert_eq!(scale_of(&sk, "cf_j_root"), [1.0, 1.0, 1.0]);
+    }
+}
