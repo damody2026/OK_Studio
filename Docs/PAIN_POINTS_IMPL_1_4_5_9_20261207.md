@@ -3773,3 +3773,65 @@ data.data["Overlays"] = MessagePackSerializer.Serialize<Dictionary<...>>(allOver
 而且**守门做得成不需要卡片的那种**（名字空间的解析是纯函数）。
 #5 第二步留著 —— 它是 UE 的重活（拾取、拖动、映射回滑块），而且要实机验证，
 更适合单独一轮或别条线。
+
+## §X　#8a(ii) 落刀前先撞到一个前提：挂点不是自由字串，是原作的一个 **enum**
+
+落刀之前照例读权威，结果读出一条**改变整条形状**的链（而且回头照出 §N 那一刀的一个代价）。
+
+### 一、原作的挂点是 `RefObjKey` 这个 enum，不是字串
+
+`ChaControl.cs:2373` 的 `ChangeAccessoryParent(slotNo, parentStr)`：
+
+```csharp
+try {
+    RefObjKey key = (RefObjKey)Enum.Parse(typeof(RefObjKey), parentStr);
+    GameObject referenceInfo = GetReferenceInfo(key);
+    if (null == referenceInfo) return false;
+    gameObject.transform.SetParent(referenceInfo.transform, false);
+    …
+} catch (ArgumentException) { return false; }      // :2410
+```
+
+⇒ **任何不在 enum 里的 `parentKey`，原作本体会抛 `ArgumentException`、`return false`
+—— 挂载失败，饰品留在它上一个父节点。** 不崩，但**东西在错的地方**。
+
+### 二、那 `cf_j_*` 身体关节（§N 已经落地的那 36 个）靠什么？靠外挂 patch 了 `Enum.Parse`
+
+`KK_MoreAccessoryParents/MoreAccParents.cs` 的 Harmony patch 清单：
+`Enum.Parse`（`:175`）、`Enum.GetValues`（`:117`）、`Enum.GetNames`（`:137`）、`Enum.GetName`（`:149`）、
+`ChaAccessoryDefine.GetReverseParent`（`:88`、`:98`）、`ChaReference.CreateReferenceInfo`（`:205`）…
+
+⇒ 它是**把 `cf_j_*` 塞进那个 enum 的行为里**做到的。
+
+**⇒ §N 那一刀有一个我当时没量、也没写明的代价**：我们写进卡片的 `cf_j_*` 挂点，
+**在没装 `KK_MoreAccessoryParents` 的原作里挂不上**（`return false`，饰品留在原处）。
+这不是 bug —— 那是那支外挂定义的扩展，卡片用了它就需要对方也装它。
+**但它是一句该写在 §N 旁边的话，而我当时只量了「我们这侧解不解析得到」。**
+（又一次「自己写下的断言」：我那时写「一张卡就能试出来」，试的是**我们**，不是**原作**。）
+
+### 三、而 #8a(ii)(iii) 连这个都没有
+
+`KK_MoreAccessoryParents` 的清单只有 `cf_j_*` 32 ＋ `cf_s_*` 4 个**身体**骨
+（§W 量过），**没有任何「挂到别的饰品／衣服的骨」的 key 格式**。
+⇒ 我们若要做 (ii)，得**自己发明一个 `parentKey` 的值**（例如 `acc:3/cf_j_hair_01`），
+而那个值：
+
+- 原作本体：`Enum.Parse` 抛 ⇒ 饰品留在原处；
+- 装了 `MoreAccessoryParents` 的原作：那支外挂的表里也没有 ⇒ 同样挂不上；
+- **只有我们读得懂。**
+
+⇒ **这是落刀的前提，不是实作细节**：要不要在卡片的 `parentKey` 里写一个只有 OK 读得懂的值？
+这条线的主线是「KK／KKS 卡正确匯入匯出」，而这一笔会让那张卡**只在 OK 里长得对**。
+
+**这一格交协调者裁**（它是前提，绕不过去）。三条路：
+1. **不做**（和 #6 同一个理由的变体：没有权威格式，写进卡片就破坏往返）；
+2. **只在 OK 卡里支援**（`okLc`／我们自己的扩展区，不碰 `parentKey`）⇒ 原作卡往返不受影响，
+   但「匯出成原作卡」时那个挂点会掉；
+3. **写进 `parentKey`**（功能完整，但那张卡在原作与现有外挂里都挂不上）。
+
+### 四、另外，实作成本我也估低了
+
+§W 我写 (ii) 是 **M**，依据是「`attachment_transform_chain` 只认 body／head 两张表」。
+再读一层：每帧的饰品解算（`session.rs:2698` 一带）有 **shared solve ／ leader 分组 ／
+particle ids ／ `acc_cache`**，而「饰品挂饰品」要在其中排**拓扑序**（父饰品先解算）
+并侦测**环**（A 挂 B、B 挂 A）。⇒ 实际是 **M+～L**，不是 M。**估低了，照实更正。**
