@@ -2454,6 +2454,61 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 ⇒ **白族「来自脸贴图」那个候选从来没有被真正排除过**（虽然二十三节已经用另一条路关掉了白族）。
 与「一个 0 是你量的那个样本上的 0」同族，这次换池子换的是**哪一侧**。
 
+## 2026-12-11（二十九）R14 (1)：`lookup_entry` 五个出口各自的读数（47 张开成功的 KK 卡）
+
+### 那条分支的五个出口（`push.rs:822-879`，唯读）
+
+| 出口 | 条件 | 结果 |
+|---|---|---|
+| ① | 卡点名的 zipmod**在**、而且有那一列 | 用 mod 的那列（正常） |
+| ② | zipmod 在、**但没有那一列** | `ERROR KKEx entry missing` ＋ **跳过**（**不**退回原版目录：那会拿同号的原版网格冒充并盖掉错误） |
+| ③ | 没有 zipmod，而命中的是**别的分类** | `other category` ＋ 跳过（号码碰撞，不是那件东西） |
+| ④ | 没有 zipmod、同分类，而那列是**纯原版 bundle** | `missing mod part` ＋ 跳过（**原作也是把那件脱掉**：99999999 ⇒ 回预设） |
+| ⑤ | 没有 zipmod、同分类，而那列**不是**纯原版 bundle | `vanilla stand-in` ＋ **真的穿上**（而且说出来，不静默） |
+
+### 分母（291 张卡池里开成功的 **47** 张 KK 人物卡，逐张开、逐类数）
+
+| 类别 | 笔数 | 命中卡数 |
+|---|---:|---:|
+| `outfit N item missing`（槽级报告） | **653** | **47／47（每一张都有）** |
+| `missing mod texture` | 66 | 33 |
+| **`other category`（③ 号码碰撞）** | **46** | **37** |
+| `missing mod part`（④ 原作脱掉） | 38 | 13 |
+| `vanilla stand-in`（⑤ 真的穿上） | **1** | 1 |
+| `ERROR KKEx entry missing`（②） | 0 | 0 |
+| `me shader list unavailable` | 0 | 0 |
+
+**读数的限界**：653 笔里只有 **216 笔**被我的 `why=` 取到（全是
+`no archive here declares its GUID`），其余 437 笔的尾巴没被这个正则吃到
+⇒ **「why 分布」只覆盖 216/653**，不要当成全貌。
+
+### 而这一轮我自己又造了一个假 0，当场抓到
+
+第一遍我用 `cross` 当匹配词数「号码碰撞」那一类 ⇒ 得到 **0**。
+而那条报告印的是 **`other category`**（`outfit_gaps.rs:268`）⇒ 正确数字是 **46 笔／37 张**。
+同一遍还漏掉 `missing mod texture`（66／33）。
+⇒ 与「101 张那个 0」同族，但错在**更前面一步**：不是分母里混进没量到的东西，
+而是**仪器根本没对准那一类**。
+⇒ **规矩**：数「某一类报告有几笔」之前，先从**印它的那一行程式**抄下行首字串，不要凭记忆写匹配词。
+
+## 2026-12-11（三十）`Shader Forge/main_alpha` 的完整属性表：**它不宣告 `_Color`**
+
+`--oklib shader-prop _ unity3d 8`（覆盖率 **bundles=1954、declarations=16221**；main_alpha 出现 728 行
+＝ 26 个属性 × 28 个 bundle，内容逐字相同）⇒ 它的 **26 个属性**是：
+
+`_MainTex`(white)、`_AlphaMask`(white)、`_AnotherRamp`(white)、`_NormalMap`(bump)、`_DetailMask`(black)、
+`_liquidmask`(black)、`_Texture2`(black)、`_Texture3`(bump)、
+`_ShadowColor`(0.628,0.628,0.628,1)、`_SpecularColor`(1,1,1,0)、
+`_SpeclarHeight`(0.985)、`_SpecularPower`(0)、`_rimpower`(0.5)、`_rimV`(0.75)、`_ShadowExtend`(0.5)、
+`_outline`(1，Back Culling)、`_DetailBLineGA`(0)、`_LiquidTiling`(0,0,2,2)、
+`_liquidftop`／`_liquidfbot`／`_liquidbtop`／`_liquidbbot`／`_liquidface`(0)、
+`_alpha_a`(1)、`_alpha_b`(1)、`_Cutoff`(0.5)。
+
+⇒ **表里没有 `_Color`** ⇒ **c06 那一笔（`cf_m_eyeline_kage` 被 ME 换成 `Shader Forge/main_alpha`）
+确实属于「游戏写 `_Color`、而目标 shader 不宣告它」那一类**（之前只是推论，现在有完整属性表）。
+⇒ 它是那一族里**唯一**由这张表确认的成员（另一笔 c03 走 KKUSS，宣告仍未量 ⇒ `bundles=0`，仪器没装上）。
+⇒ 这一格是底层盘点、不是主线，量到这里停。
+
 ## 2026-12-11（二十八）三条规矩的正确形式，与两个 UE／卡片侧的读数
 
 ### 规矩十：门的红要红在**自己的工作树**，推到共用分支的那一笔必须是绿的
