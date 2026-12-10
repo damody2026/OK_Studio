@@ -500,4 +500,33 @@ bool FOKAppearanceOpGroupsTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKAppearanceRequestEncodingTest, "OpenKoikatsu.Studio.AppearanceRequestsAreUtf8",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKAppearanceRequestEncodingTest::RunTest(const FString&)
+{
+	// 2026-12-11，在 Studio 里真的换了一件饰品才看见的：`SaveStringToFile` **按内容自己挑编码**，
+	// 而一笔带日文名字的换件（「大きなリボン」）写出去就是 UTF-16 ⇒ ok-extract 那边
+	// `expected value at line 1 column 1`，角色整个不出现。在这之前每一个请求刚好都是纯 ASCII，
+	// 所以三道纯函数守门、七条反面臂全绿 —— **这个失效模式按构造不在它们守的范围里**。
+	// 这道门数的是：这两个档里每一个 `SaveStringToFile` 都带 `ForceUTF8WithoutBOM`。
+	const TCHAR* Files[] = { TEXT("Plugins/OKStudio/Source/OKStudio/Private/OKSceneActor.cpp"),
+		TEXT("Plugins/OKStudio/Source/OKStudio/Private/SOKStudioPanel.h") };
+	int32 Writes = 0;
+	for (const TCHAR* Relative : Files)
+	{
+		FString Source, Why;
+		if (!OKReadSource(Relative, Source, Why)) { AddError(Why + TEXT("; this scan's silence would mean nothing")); return false; }
+		const FString Code = OKStripComments(Source);
+		TestTrue(FString::Printf(TEXT("%s was read whole"), Relative), Source.Len() > 50000);
+		TestTrue(FString::Printf(TEXT("%s: stripping comments removed something"), Relative), Code.Len() < Source.Len() - 1000);
+		const int32 Saves = OKCount(Code, TEXT("SaveStringToFile("));
+		const int32 Utf8 = OKCount(Code, TEXT("ForceUTF8WithoutBOM"));
+		TestTrue(FString::Printf(TEXT("%s writes at least one request"), Relative), Saves > 0);
+		TestEqual(FString::Printf(TEXT("%s: every write names the encoding (%d writes)"), Relative, Saves), Utf8, Saves);
+		Writes += Saves;
+	}
+	UE_LOG(LogTemp, Display, TEXT("OK studio appearance request writes=%d utf8=%d valid=1"), Writes, Writes);
+	return true;
+}
+
 #endif

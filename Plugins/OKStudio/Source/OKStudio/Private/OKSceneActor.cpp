@@ -338,7 +338,11 @@ namespace
 			const auto Writer = TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Json);
 			FJsonSerializer::Serialize(Request, Writer);
 			const FString RequestPath = Work + TEXT(".request.json"), ReportPath = Work + TEXT(".report.json");
-			if (!FFileHelper::SaveStringToFile(Json, *RequestPath)) { OutError = TEXT("appearance request not written: ") + RequestPath; return FString(); }
+			// **ForceUTF8WithoutBOM, always**: SaveStringToFile picks its own encoding by content, and a request that
+			// names a Japanese accessory ("大きなリボン") goes out as UTF-16 -- which ok-extract reads as
+			// `expected value at line 1 column 1` and the character then does not open at all (2026-12-11, found by
+			// changing an accessory in the Studio; every request before this one happened to be plain ASCII).
+			if (!FFileHelper::SaveStringToFile(Json, *RequestPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)) { OutError = TEXT("appearance request not written: ") + RequestPath; return FString(); }
 			const double Start = FPlatformTime::Seconds();
 			FString Error, Report;
 			const bool bApplied = FOkSession::AppearanceRequest(FString(), RequestPath, ReportPath, Error);

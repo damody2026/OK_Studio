@@ -3528,7 +3528,9 @@ public:
 		R->SetStringField(TEXT("cache"), Dir / TEXT("cache"));
 		FString Json;
 		FJsonSerializer::Serialize(R, TJsonWriterFactory<>::Create(&Json));
-		if (!FFileHelper::SaveStringToFile(Json, *(Stem + TEXT(".json")))) { SetStatus(TEXT("外觀請求寫不出來：") + Stem); return; }
+		// ForceUTF8WithoutBOM: ok-extract reads this with serde_json, and SaveStringToFile would otherwise pick
+		// UTF-16 for any request carrying a non-ASCII name (see OKSceneActor.cpp and ERROR_LOG 2026-12-11).
+		if (!FFileHelper::SaveStringToFile(Json, *(Stem + TEXT(".json")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)) { SetStatus(TEXT("外觀請求寫不出來：") + Stem); return; }
 		bAccBusy = true;
 		AccReadNote.Reset();
 		SetStatus(TEXT("讀飾品的可編輯欄位中…"));
@@ -3599,7 +3601,7 @@ public:
 		R->SetStringField(TEXT("cache"), Dir / TEXT("cache"));
 		FString Json;
 		FJsonSerializer::Serialize(R, TJsonWriterFactory<>::Create(&Json));
-		if (!FFileHelper::SaveStringToFile(Json, *(Stem + TEXT(".json")))) { SetStatus(TEXT("素材請求寫不出來：") + Stem); return; }
+		if (!FFileHelper::SaveStringToFile(Json, *(Stem + TEXT(".json")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)) { SetStatus(TEXT("素材請求寫不出來：") + Stem); return; }
 		bAccPickBusy = true;
 		SetStatus(TEXT("讀素材清單中…"));
 		TWeakPtr<SOKStudioPanel> Weak = StaticCastSharedRef<SOKStudioPanel>(AsShared());

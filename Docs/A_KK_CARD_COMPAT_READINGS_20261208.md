@@ -1137,3 +1137,334 @@ uniform 回圈（`:375-406`）。全域有**三条**互不相同的通道，而�
 ⇒ 而上一节那句「对面那四个的值未读、要等 B 线」**撤回**：分寸对（不拿单侧的缺口推方向），
 **而那个等待是多餘的** —— 那笔读数两轮前就在另一条线的输出裡。
 照「两条线各自握着一个结论的一半，接起来是协调者的工作」：**排一个等待之前先搜那个题目**。
+
+## 2026-12-11 R14 第 (4) 项（ME `manifest.xml` 的 `DefaultValue`）：一半已经落了，另一半量到了 17 处
+
+### 落了的那一半：身体／脸的皮肤 shader 切换，20/20
+
+`me_shader_xml_defaults` + `apply_me_shader_xml_defaults` 已经在（读 `<Property … DefaultValue>`，
+Float／Color 两种套上去，Texture／Keyword 不建模而计进第三栏），录进卡内走
+`tree_answers::record("me-shader-defaults")`，而没录到那一份的旧卡**照旧开**（不是缺口）。
+呼叫点只有一个：`accessories.rs:1220` 的 `apply_me_body_xml_defaults`，在身体／脸那一次切换之后。
+
+12 张 KK 卡（`F:\Koikatsu\Koikatsu1\Koikatu`，`--posed-objs`，每张 EXIT=0）：
+24 个询问点里 **20 个 `supported=true` 且 `written=93`、`not_modelled=0`**，
+c07／c08 的 4 个是 `want=-`（卡没点名那两个材质的 ME shader，**按构造不在域里**）⇒ 那一半 **20/20**。
+
+### 没落的那一半：`apply_me_shader` 每一次成功切换都该套，而 **49 次切换里 17 次没有**
+
+仪器本来就在（`accessories.rs:965`，**每一次** ME 换 shader 都印一行），所以这是读数不是推论：
+
+| | 次数 |
+|---|---:|
+| `me shader switch` 行（12 张卡） | **49** |
+| 其中 `registered=true`（真的换成了那个名字） | **38** |
+| 其中有 `me xml defaults` 跟在后面 | **20** |
+| **其中没有** | **17** |
+
+（20 ＋ 17 ＝ 37，比 38 少 1：`(card, material)` 这把尺上有一个材质被切了两次而只有一行预设，
+**这是尺的粗糙，不是少掉一笔**，照实记。）
+
+没套到的那 17 次按材质（分母是 12 张卡）：
+
+| 材质 | 次数 | 卡 |
+|---|---:|---|
+| `cf_m_eyeline_kage` | 5 | c01 c02 c06 c10 c12 |
+| `cf_m_sirome_00`（`xukmi/MainAlphaPlus`） | 4 | c07 |
+| `cf_m_hitomi_00`（`KKUTSeye`） | 4 | c12 |
+| `cf_m_eyeline_00_up`（`KKUSS`／`KKUTSeyew`） | 2 | c03 c12 |
+| `cf_m_tang`（`KKUTS`） | 1 | c12 |
+| `cf_m_shoes_baseball`（`KKUSS`） | 1 | c12 |
+
+⇒ **影响面不是 0**。c07 正好是「身体／脸没点名、眼白切了 4 次」的那张 ⇒ 两个族群互不包含，
+不能拿身体那一半的 20/20 推这一半。
+
+**而这 17 笔不是一族，分母是 13 + 2 + 1 + 1**（2026-12-11 两次修正：原本写「全在眼睛那一族」，
+和上表自己对不上 —— 舌与鞋不是眼睛族；而 B 线 264-150 又更正了 2 笔的归类，见下表）：
+
+| 子族 | 笔数 | 为什么 |
+|---|---:|---|
+| 真的有 ME XML 预设而没套 | **13** | 其中 c07 的 `sirome_00` 4 笔因两臂都坏帧**未量** |
+| **没有预设可套** | **2** | c06 kage 切到 `Shader Forge/main_alpha`、c03 `eyeline_00_up` 切到 `KKUSS`，**两者根本没有 ME XML 注册** ⇒ 原作也没有东西可写 ⇒ **不是「漏套」** |
+| `cf_m_tang`（舌）潜伏 | **1** | 闭嘴正面取景量不到 |
+| `cf_m_shoes_baseball`（鞋）排除 | **1** | B 线 264-144：c12 的 KKUSS 参考载不进，两侧不可比 |
+
+下面这张旧表是**切换次数**的分布（不是「漏套」的分母），留着当来源：
+
+| 子族 | 笔数 | 为什么不能一起裁 |
+|---|---:|---|
+| 眼睛族（`eyeline_kage`／`sirome_00`／`hitomi_00`／`eyeline_00_up`） | **15** | 同形状、同取景，B 线那张图裁的是这一族 |
+| `cf_m_tang`（舌） | **1** | 属已同意维持**潜伏**的那条（`head/o_tang/_NormalMap` y=−0.568、11 张卡，`ForgeItemBindings.inl:35/76/88` 真的采样它）：触发是**张嘴或另一个取景**，闭嘴正面图上恒为 0 |
+| `cf_m_shoes_baseball`（鞋） | **1** | B 线 264-144 的**排除项**（c12 的 KKUSS 参考载不进，两侧不可比） |
+
+### 裁决（2026-12-11，B 线 264-150 / `3d58311ce`）：**这一刀不落**，而且不是暂缓
+
+量测臂 `OK_ME_SWITCH_XML_DEFAULTS=1`（**预设关**，跟 R28 同一个形状：量得到、不生效）。
+臂真的有写：eyeline_kage c01/c02/c10 `moved=92`、c12 `eyeline_00_up`／kage 76、hitomi 77，
+c07 sirome 只动 `_Cutoff=0.1`。画面（abs-diff >9 的像素、读卡器、KK 安装、outfit 0、`head` 取景，
+两臂只差那一个环境变数，参考 `KKShotCoord12` head graded）：
+
+| 卡 | 动了几个像素 | \|off−ref\| → \|on−ref\| |
+|---|---:|---|
+| c01 | 11 px | 29.1 → **44.4** |
+| c02 | 15 px | 37.0 → **41.4** |
+| c12 | 2 px | 0.0 → **11.2** |
+| c10 | 0 px | — |
+| c03（控制，臂对它什么都不写） | 0 px | — |
+| c07 | 两臂都坏帧 ⇒ 未量 |
+
+两层结论，第二层比第一层重要：
+1. **量级上看不见**：每张 ≤15 px / 1.6M；
+2. **方向一致，而且这是第二次**：画面有动的三张**全部离原作更远，没有一张更近**；
+   配上身体那一半「套上后脸在 6/6 张上离参考更远」⇒ **合起来 9/9 往远离原作，0 往更近**。
+
+⇒ 这把这一项整条**翻转**了：不是「我们缺一个功能」，而是
+**mod 宣告的预设值不是原作画出来的东西**。照使用者的判准（有帮助就做、没帮助就不做），
+**不落**，而这是量过之后的决定，不是等图。
+
+**它只对「像原作」这个判准成立。**判准若改成「忠实于 mod 的宣告」，这一刀的答案会翻过来
+—— 这两个判准在这里**已经分叉两次**（身体那一半 6/6、眼睛这一半 3/3），别让后人以为是同一件事。
+
+**还开着、标著不追**：76–92 个键被写进去而画面几乎不动，B 线的推论是
+「读卡器给这些部件的材质大多不读这些键」，而**它自己标明 recipe 没核**
+⇒ 要用这句得去核 recipe 的参数表；在那之前它是推论，不能当成「所以这些键没用」。
+
+### 落刀之前写下的那一段（保留，它是裁决的前半）
+
+身体那一半的注解已经记着：套上去之后**脸在 6/6 张上离参考更远**（`_1st_ShadeColor` 0.75→0.85），
+而光、LUT、`_ambientshadowG` 都排掉之后没有别的成分 —— 也就是「忠于原作」与「更像参考」在这里
+**已经分叉过一次**。眼睛那一族是同一个形状，而方向要一张图才知道
+⇒ 照第 (1) 项的处理：**读数在这里，图归 B 线**，落刀等图。
+闸门照 R14 写的那一个：拿一张今天的 OK 卡，改完之后还是开得了。
+（**那张图已经回来了，答案是不落** —— 见上一节；这一段留着，因为它写的「方向要一张图才知道」
+正是那次裁决成立的理由：方向不是预设的，是量到的。）
+
+### 顺带一条量测法的坑（自己踩到的）
+
+把 CLI 的 stderr 用 `Out-File` 存下来时，PowerShell **按主控台宽度折行**，于是
+`want=(\S+) … became=(.*)` 这个 regex 数到 **0 行** —— 而 0 看起来和「真的没有切换」一模一样。
+照「量测的解析失败绝对不能产生一个通过的值」：先把续行接回去（只有 `^ok-extract:` 开头的是新行）、
+再和 `Select-String -SimpleMatch` 数到的 **49** 对账，对不上就是解析坏了。
+第二个坑：`want=Shader Forge/main_alpha` 的**名字里有空白** ⇒ `(\S+)` 漏掉 1 笔（49→48），
+也是靠那个对账抓到的。
+
+## 2026-12-11 R14 第 (2) 项：库的缺口，逐个艺品说清哪一样不在（三把尺并排）
+
+量的是这棵树的 `Content/IndependentResources/base_v1`（只读）与那个 KKS 安装
+`D:\KoikatuSunshinezz\mods`（只读）。**没有重建索引**。
+
+### 一、`missing.txt` 整份只有 4 行，而它量的是 gamefs 纪录那一样
+
+| 次数 | archive（这个安装里**档案都在**） | bundle | `converted.tsv` 有几列 |
+|---:|---|---|---:|
+| 1 | `…kk_materialeditor/[xukmi][kk] vanilla plus v1.7.2.zipmod` | `chara/xukmi/shaders/vanillaplus.unity3d` | **0** |
+| 1 | `…kk_materialeditor/[xukmi][kks] vanilla plus v1.7.2.zipmod` | 同上 | **0** |
+| 18 | `…modpack/nep/[nep] hibari stuff v1.0.zipmod` | `chara/hibari/hibari.unity3d` | **0** |
+| 2 | `…modpack/nep/[nep] klee stuff v1.0.zipmod` | `chara/klee/klee.unity3d` | **0** |
+
+而「vanilla plus」在 `converted.tsv` 里**有 9 列**，键是
+`…modpack - exclusive kks/xukmi/[xukmi][kks] vanilla plus v1.7.2.zipmod|chara/xukmi/shaders/vanillaplus.unity3d`
+（同一个 bundle 路径，只是 archive 路径不同）
+⇒ **同名 bundle 在另一个 archive 路径下已经转过**（就是「3 个同名档在别的路径已转过」那一类）
+⇒ 对这两个 xukmi：缺的是**这条 `archive|bundle` 键上的 gamefs 纪录**，不是内容。
+照「shader 包按设计没有模型列」，这里 `converted.tsv` 的 0 **按构造不是读数**；
+而 hibari／klee 各 7 MB 的角色 mod，0 列就是**真的没有模型**（18 次与 2 次问询都落空）。
+⇒ **补它的成本**：这 4 条都是「把那个 archive 转进库」，而 xukmi 那两条只要 gamefs 纪录
+（它的内容已经在库里，另一个键下）。
+
+### 二、KK 代 uncensor：**4 个 archive，三把尺全读 0**
+
+这个安装的 22 个 uncensor zipmod 里，**4 个在 `converted.tsv` 一列都没有**，而它们各自的
+KKS 双胞胎都有列：
+
+| KK 代 archive（0 列） | KKS 双胞胎（列数） |
+|---|---:|
+| `kk_uncensorselector/kk_uncensorselector base.zipmod` | `kks_…_base.zipmod` **9** |
+| `kk_uncensorselector/[kk][female]ev_musclebody.zipmod` | `[kks][female]ev_musclebody.zipmod` **38** |
+| `kk_uncensorselector/[sac] uncensor selector pack v0.9.2.zipmod` | 同名 KKS 那份 **126** |
+| `kk_uncensorselector/[deathweasel] color matching balls v1.0.zipmod` | 同名 KKS 那份 **1** |
+
+三把尺逐个：**`converted.tsv` 0 列**（读数）／**`missing.txt` 一行都没点名它们**
+（⇒ 没有任何一次读取失败过：问询在 guid／bundle 路径那一层就被双胞胎答掉了）／
+**`models/` 没有它们自己的产物**（0 列的推论，未逐档列举，标著）。
+⇒ 这正是「每一把『缺』的尺都读 0」被量到的那个样子。
+
+### 三、而「加一栏 `<game>`」只解得开 3 个里的 3 个，解不开 SAC 那一对
+
+逐字读那四对的 manifest（guid／`<game>`／bundle 路径）：
+
+| 对 | guid | `<game>` | bundle 路径 |
+|---|---|---|---|
+| UncensorSelector base | **同**（`KK_UncensorSelector.Base`） | 未读 | **同**（`chara/oo_base.unity3d`） |
+| EV_MuscleBody | **同**（`ucs.evaan_musclebody`） | `Koikatsu` ／ `Koikatsu Sunshine` | 重叠（KKS 那份另外多带 `chad_clothes` 等） |
+| DeathWeasel balls | **同**（`balls.color_match`） | `Koikatsu` ／ `Koikatsu Sunshine` | **同**（`chara/balls_color_match.unity3d`） |
+| **SAC ucspack** | **同**（`SAC.ucspack`） | **两份都写 `Koikatsu,Koikatsu Sunshine`** | **同** |
+
+⇒ 对前三对，**`<game>` 是唯一区分它们的东西**（guid 与 bundle 路径逐字相同）
+—— 和第 (3) 项加到 ME 那条路上的正是同一维；
+⇒ **而 SAC 那一对连 `<game>` 都分不开**（两份都宣告两代，只差资料夹名）
+⇒ 「索引加一栏 `<game>`」这个修法**按构造解不开它**。
+这一句一定要留着，否则下一个人会以为加完那一栏这一族就收干净了。
+
+**而「解不开」是哪一种，一定要讲准**（2026-12-11 改写；原本写成「那一对要别的键
+（archive 路径本身）」，那句照字面看像是在「按宣告判、不要按路径判」那条原则上
+开一个「遇到难的就回去看路径」的后门 —— 而那条原则正是这一族从 67 → 5 → 2+2 靠的那一刀）：
+
+- **宣告在它能区分的地方仍然是对的尺**：base／MuscleBody／balls 三对就是 `<game>` 分开的；
+- **SAC 那一对是宣告「真的分不开」，不是宣告「判错了」** —— 两份都写
+  `Koikatsu,Koikatsu Sunshine`，所以它们**按自己的宣告就是同样适用于两代**。
+  不是尺坏了，是**被量的东西本身没有那个区别**；
+- 所以要补的**不是改用路径当判准**，而是**索引的键要能同时容纳两份**：
+  键做成每个 `(archive, bundle)` 唯一，两代的副本就各自存在、不互相盖 ——
+  archive 在这里是**身分的一部分**，不是用来推断世代的线索。
+
+一句话：**宣告判得了的归宣告；宣告判不了的，不要改用路径去猜，要让键容得下两份。**
+
+## 2026-12-11 R14 第 (1) 项的 ①：回退呼叫点按符号逐个，带各自那个 0 的理由
+
+「缺 mod 时的 resolve 回退」要的是 **(b) 这一侧**：卡点名一个 mod、那个 mod 不在、
+原作写 99999999 而我们留着同号的原版列。按符号列（不按行号，行号两棵树与两天都会漂）：
+
+### 已经照原作做、而且三种结果都印得出来（不是开着的回退点）
+
+- **`catalog_textures::catalog_texture_rows_in`** —— 唯一那条「附上同号列」的路
+  （`rows.extend([mod_catalog.get(cat,id), vanilla.get(cat,id)])`），而它**只在
+  `face_texture::absent_mod_takes_the_id_off` 回 false 时才走到**；回 true 就
+  `ResolvedRow::TakenOff` 提早 return，并且经 `outfit_gaps::report_missing_mod_part` ／
+  `report_missing_mod_texture` **报给使用者看得到的那份清单**。三种结果各有一行
+  （装了而列里没那一列／没装而取下／没装而不取下）。
+  入口：`load_catalog_png`、`_ab`、`_allow0`，以及 **`load_catalog_display_texture`**。
+- **`load_catalog_display_texture`** —— 12-04 写的「它的 miss 路一行 log 都没有 ⇒
+  『423/424/401 没有 miss』不是读数」**现在过时了**：它三个落空分支各有一次
+  `note_catalog_miss`，`why=` 逐个不同（没有任何一列／第一列的贴图栏是空的、
+  `ChangeTexture(null)` 才是权威／有列但 bundle 解不开）⇒ 那三种沉默现在分得开。
+- **`extract.rs` 的身体乳首那一格**、**`list.rs`**、**`oklib.rs`** 的呼叫点：同一个谓词。
+
+### 开着、而且是**刻意**开着的一个
+
+- **`head_body::resolve_head_detail_texture`** —— 谓词问了、也印了
+  （「原作这里是 99999999、它的贴图是 null；我们留着 prefab 自己的（**尚未改**）」），
+  **画法没动**。理由记在原处：改成透明之后**12 张里有 8 张的部件数变了，而没有一张图解释得了**
+  ⇒ 等 B 线那张图。这一格的 0 是「**刀还没落**」，不是「落了而没有影响」。
+
+### 开着、而**按构造是忠实的**（0 的理由不是「没发生」）
+
+- **`accessories::select_card_clothes`** 的 `mod_catalog.get(cat,slot) → vanilla.get(cat,slot)`
+  —— 它**挂在 `guid.is_empty()` 底下**：只有「卡根本没点名任何 mod、那就是一个原版 id」
+  才会走到，而那正是 Sideloader 的作法 ⇒ **不是缺 mod 的回退**。
+  （卡点名了而 mod 不在那一支走 `lookup_entry`，`.filter(|e| … e.category_no == cat)` 把
+  跨类别的答案丢掉 —— 那一支**还没有自己的读数**，标著。）
+- **`accessories::select_card_top_subparts`** 的 `find(sid) → vanilla.get(cat,default) → vanilla.get(cat,0)`
+  —— 这三级是**原作自己的**（`ChaControl.ChangeClothesTopPartsAsync` →
+  `LoadCharaFbxDataNoAsync`，sailor `{0,0,1}`／jacket `{0,1,1}` 再到 0）
+  ⇒ 跟着它才是忠实；C071 的反例是我们**少画**（原作画预设衬衫、我们把部件丢了）。
+
+### 开着、未定性（要量，别先猜）
+
+- **`clothes_texture::build_clothes_patterns`** 的 `vanilla.get(430,id) → mod_catalog.get(430,id)`
+  （衣服图样）与 **`clothes_texture::studio_pattern_png`** 的 `vanilla.get(430,id)?`；
+- **`extract::extract_session_from_info`** 里配件那一行
+  `mod_catalog.get(a.type_id, a.id) … map(accessory_extract::by_number)`（**按号**取）。
+
+### 两个**按构造侦测不到**的盲点（要写进守门，不是量掉）
+
+1. 原作在「配件 ＋ 捏人场景 ＋ `Sideloader.KeepMissingAccessories` 开着」时写的是 **1**，不是
+   99999999（KK `UniversalAutoResolver.cs` 那两个分支）—— 而 **id 1 是一个真的原版列**
+   ⇒ 和「卡片真的要求它」**分不开、也侦测不到**。
+2. 卡上没有 Sideloader resolve 时，原作走 **`CompatibilityResolve`**（KK
+   `UniversalAutoResolver.cs:1231`）**按号**解析 ⇒ 同一个号在两边指向不同东西时，
+   「取下」这把尺按构造看不到。
+
+⇒ 所以 ② 那个「101 张上 `part=stand-in` 0 行」**不是「这一族没问题」**：它是
+「部件那一层的刀已经落了而这个族群里没有被行使」，而上面「刻意开着」那一格的 0
+是刀还没落 —— **两种 0 不可以写在同一栏里**。
+
+### 四、顺序是硬的：先有那一栏，才能转 KK 那一份
+
+因为 guid 与 bundle 路径逐字相同，**今天就把那 4 个 KK archive 转进库，会盖掉／别名掉
+KKS 那一份的纪录**（库是按那个键答问题的）⇒ 那是**比现在更坏**的状态
+（现在是「拿到另一代的资产」，转完会变成「两代互相盖」）。
+⇒ 成本不是转换的时间，是**索引的键要先容得下两份**（每个 `(archive, bundle)` 唯一，
+而不是只多一栏「代」—— 多一栏解不开 SAC 那一对，见上一节）；在那之前这 4 个不要转。
+
+## 2026-12-11 `resolve_head_detail_texture`：旧那一改**实验设计有误**，对的臂做好了，8 张卡列名
+
+### 一、旧读数「12 张里有 8 张部件数变了」作废，而它作废的理由不是量错
+
+`head_body.rs` 自己的注解就写着
+「Unity substitutes its own default for a null texture property, **which is not the same as a transparent one**」，
+而 `face_texture.rs` 已经量到：原作取下 id 时仍 `SetTexture(prop, null)`，Unity 代入
+**shader 宣告的**预设，而 `Shader Forge/toon_eyew_lod0` 实测 `deftex=white`
+（`bo_head_00`／`bo_head_50`／`chara/54/chara_data_00`），**两个内建代替品都不透明**。
+⇒ 「改成透明」是**第三种行为**，既不是原作也不是我们现在的做法
+⇒ **那不是「没有一张图解释得了」，是那个实验不该那样设**。
+两个臂各有自己的机制，**同一个 `_Cutoff` 的两个方向**，不互相矛盾，而证据等级不同
+（2026-12-11：先写成「机制反了」是错的 —— 那条机制讲的是**另一个臂**）：
+
+| 臂 | 机制 | 方向 | 证据等级 |
+|---|---|---|---|
+| 透明（**不存在于码里**） | 全透明的 texel 被 `_Cutoff` clip 掉（`ForgeEyeWhiteLodProgram.inl:11-13` 在 `_MainTex.a < 0.5` 上 clip） | 部件**整个消失** | **推论** —— 那个臂没进版控，旧的「8 of 12」无法重拍 |
+| 宣告预设＝不透明白（`OK_HEAD_DETAIL_TAKEN_OFF=1`） | `a=1` ⇒ 什么都不被 clip ⇒ 一个本来被 clip 掉的部件开始画 | **多画一个**（`cf_O_eyeline_kage`） | **读数**，8 张（本节三） |
+而且那个臂**没进版控、那 8 张也没列名** ⇒ 它是一个**重现不了的孤数**
+（教训：一个读数的输入没被记下来，它就不能被重拍）。
+
+### 二、对的臂：`OK_HEAD_DETAIL_TAKEN_OFF=1`，**预设关**
+
+代入的是 shader 宣告的预设（这一族就是**不透明白**），不是透明；形状与下面鼻线那一格
+（`cat==414` 的明确零选择，已经代入宣告的预设而不是留着 prefab 的贴图）相同。
+预设关 ⇒ 不开它什么都不变。
+
+### 三、12 张卡逐张 —— **这是「宣告预设（不透明白）」臂量到的**，不是透明臂
+
+哪一个臂，是这一格的关键，所以写死在这里：下表两列是
+**臂关（今天的行为：留着 prefab 自己的贴图）** 对 **`OK_HEAD_DETAIL_TAKEN_OFF=1`（代入
+shader 宣告的预设＝不透明白）**。**透明那个臂不存在于码里**（它没进版控，我也没有重建它）
+⇒ 「透明臂下部件数会不会变」**没有读数**（只有上一节那条标成推论的机制：全透明被 clip ⇒ 消失）。
+所以这 8 张是**对的域**，而旧那个「8 of 12」与这里的 8 张**数目相同纯属两回事**：
+旧的量的是第三种值、而且无从重现，**不要把两个 8 读成同一笔**。
+
+（同一支 release CLI、同一个安装、outfit 0，部件数＝`--posed-objs` 写出的 `.obj` 个数）
+
+| 卡 | 臂关 → 臂开 | 谓词触发 | 多出来的部件 | 那一格是什么 |
+|---|---|---:|---|---|
+| c01 c02 c04 c05 c10 c11 | **22 → 23** | 1 | `cf_O_eyeline_kage` | `cf_o_eyeline_kage` cat=412 id=9986 |
+| c09 | **22 → 23** | 2 | `cf_O_eyeline_kage` | `cf_o_eyeline` cat=412 id=9986 ＋ kage |
+| c07 | **35 → 36** | 2 | `cf_O_eyeline_kage` | `cf_o_eyeline` cat=412 id=1899 ＋ kage |
+| c03 c08 | 23 → 23 ／ 27 → 27 | **0** | — | **谓词一次都没触发**（按构造不在域里） |
+| c06 c12 | 23 → 23 ／ 27 → 27 | 1／2 | — | 只有 `cf_o_noseline` cat=414（那一格**本来就**代入宣告的预设，所以写白不会多出部件） |
+
+⇒ **那「8 张」是 c01 c02 c04 c05 c07 c09 c10 c11**，而方向是**多一个部件**（`cf_O_eyeline_kage`），
+不是少 —— 和透明那一改的方向相反，而且**逐张都有理由**，不再是谜。
+### 三之二、原作那一侧**长什么样**，是从编译出来的程式推出来的（而且已经和图对上）
+
+这一段原本埋在 `head_body.rs` 的注解里，搬上来，因为它决定了还要拍什么：
+`ForgeEyeWhiteLodProgram.inl:11-13` 在 `_MainTex.a < 0.5` 上 clip（0.5 是 `_Cutoff` 宣告的预设、
+烘进 blob 里），`:32` 写 `o0.w = _MainTex.a`，`:29/:31` 在不被 clip 时留下 `rgb = 1 * _Color`
+⇒ 白给 `a=1` ⇒ **原作把整片眼线画成该槽 `_Color` 的实心不透明环**，而颜色来自卡片
+（`registered id … colors=` 印得出来）。而 B 线拍的原作图**已经对上**（每只眼睛一圈实心不透明环）。
+⇒ 所以**原作那一侧不必再拍**；要拍的只剩**我们这一侧开臂之后像不像那个环**。
+
+### 四、接下来
+
+B 线可以拍了：两臂只差 `OK_HEAD_DETAIL_TAKEN_OFF`，判准和第 (4) 项一样是
+**「离原作更近还是更远」**，而这一次方向不要预设 —— 第 (4) 项的 9/9 正是「宣告的预设不等于
+原作画出来的东西」，而这一格的宣告预设是**由原作那一侧的机制（null ＋ Unity 代入）直接推出来的**，
+两者不是同一个来源，不可以互推。
+
+## 2026-12-11 第 (1) 项：「卡点名了而 mod 不在」那一支在 12 张 KK 卡上的读数
+
+`push::lookup_entry` 的三条分支（相异三元组，各报告函数自己去重）：
+
+| 分支 | 12 张合计 | 几张卡 | 意思 |
+|---|---:|---:|---|
+| `missing mod part`（取下，照原作） | **29** | 9 | mod 没装、而那个 id 落在一个**纯原版列**上 ⇒ 部件下架 |
+| `missing mod texture` | **34** | 11 | 没装、而那个类别**没有任何**该 id 的列 ⇒ 什么都不画 |
+| `other category`（号碰撞，丢掉） | **19** | 11 | 只有别的类别有那个 id ⇒ 不穿 |
+| **`vanilla stand-in`（穿上同号原版列）** | **0** | 0 | —— |
+| `KKEx entry missing` | **0** | 0 | —— |
+
+⇒ **(b) 那一侧「我们留着同号的原版列并穿上」在这 12 张上一次都没发生**，
+而它是 0 的理由是：每一次都先被前两条分支接走（纯原版列 ⇒ 取下／没有列 ⇒ 不画），
+或是跨类别的号碰撞被丢掉 —— **不是「这个族群里没有缺 mod」**（缺 mod 的事件有 29+34+19＝82 个）。
+这和 101 张 OK 卡上 `part=stand-in` 0 行是**两个族群、同一个结论**，
+而 OK 卡那一边的 0 还多一层（它重放录好的答案）。

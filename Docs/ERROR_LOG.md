@@ -25896,3 +25896,50 @@ c06 我方身体走哪一个配方（R75-一-③(c)）**没读**。
 - c07 两臂都是 badframe（取景失败，与臂无关）⇒ **未量**
 ⇒ **方向：更远，但量级可以忽略**（每张卡 1.6M 像素里 ≤15 个，落在眼线附近）。数据上动了七八十个键而画面不动 ⇒ 读卡器给这些部件的材质大多不读这些键 —— 这一句是推论，没去对 recipe。
 **另 2 笔的处置**：`cf_m_tang`（c12，舌）臂有写，但闭嘴的正面取景看不到舌 ⇒ **本轮未覆盖**（要张嘴取景）；`cf_m_shoes_baseball` 是 264-144 的排除项（c12 KKUSS 参考载不进）⇒ 排除，不入结论。**补（协调者 R83 续）**：①c07 两臂都坏帧 ⇒ **没有读数**，与 c10 的「0 px（量到没动）」不是同一栏；两臂同时坏多半是取景或开卡那一步的问题，不是臂的问题。②「读卡器这些部件的材质大多不读这些键」维持推论：76～92 个键确实写进去了，**没出现在这个取景的画面上 ≠ 不被读**；要变读数得核那几个 recipe 的参数表。裁决（协调者转 A 线）：第 (4) 项不落刀，根据是**方向**（画面有动的 3 张全部更远，配身体那一半 6/6 ⇒ 9/9 远离、0 更近），量级是第二层；臂保留、预设关。**补二（核码，纯读码不开卡）**：把「这些键大多没被读」往读数推一步。c01 与 c12 臂上 `moved` 的键取联集共 **94 个名字**；在 `Plugins/KKUnityBundle/Source/KKUnityBundle/Private` 全部 `.cpp/.inl/.h` 与 `Tools/ok-extract/src` 非测试 `.rs` 里找带引号的字面名（含 `TEXT("...")`）：**只有 17 个名字出现过**（`_1st_ShadeColor` `_2nd_ShadeColor` `_BaseColor` `_DetailNormalMapScale` `_Is_NormalMapForMatCap` `_MatCap` `_notusetexspecular` `_OutlineAdjust` `_rimpower` `_rimV` `_Rotate_MatCapUV` `_Rotate_NormalMapForMatCapUV` `_shadowcolor` `_ShadowExtend` `_SpecularColor` `_SpecularPower` `_SpecularPowerNail`），**另 77 个在码里一次都没被点名**。读卡器取材质值只有一条路 `ok_part_material_value(part, 名字)`（逐名查询，没有整包转发；Rust 侧两处整包 iterate 一处是 head detail 的快取 key、一处是 body 的 OKSEEN 日志）；动态名字的查询有三处：曝光覆写名单、`OK*UniformNames()` 那几份字面清单（已在扫描范围内）、`KKModMaterials`（OK mod 的资料驱动材质，名字来自 mod 档）——后者在这两趟只服务 `Shader Forge/toon_glasses_lod0`（`glass-shader/glass`），不碰 KKUTS／KKUTSeye／KKUTSeyew ⇒ **那 77 个键在这些部件上到不了画面，这是码上的读数**（前提：没有别的拼接名字的查询；我只扫了字面）。剩下 17 个「有被点名」不等于这几个部件的 recipe 会读，逐 recipe 没核。另：`lib.rs` 的 blend 对照把 `kkutseye`／`kkutseyew` 画成 `("translucent", unlit=true)` ⇒ c12 那几只眼睛／眼线在读卡器里是不打光的，跟光有关的键（影色、rim、高光）在它们身上本来就没有作用面 —— 这一句是从 unlit 旗标推的，没量。**补三（关前提：串接组名）**：协调者指出 `KKMaterialExposure.cpp` `OKItemPatternNames` 用串接组名（`_Patternuv`/`_patternrotator`/`_patternclamp`/`_PatternMask*_ST`/`_Color*_2`/`_PatternMask*`，3 槽 × 6 = 18 个），字面扫描按构造扫不到。逐个比对：94 个 moved 名字与这 18 个 **0 交集**。再把两边原始码里所有串接组名的地方都列出来（UE：`TEXT("_…")+`／`+TEXT("_…")`；Rust：`format!("_…{…}")`，非测试），归成族——`_overtexN`、`_overcolorN`、`_texcoordN_ST*`、`_ColorN`、`_Pattern*`、`_PatternRotatorN`、`_OKSource*`、`_OKReflectionPos*`、`_OKSun*`、`*__A`，以及资产名后缀 `_Fg/_Outline/_Lit/_Bias/_Wrap/_Depth` —— 94 个名字只有 `_Is_LightColor_Outline` 碰到 `*_Outline` 那一族的字尾，而那一族是「材质资产名＋`_Outline`」（`KKPreviewRuntimeMaterials.inl` 的 `OutlineName`），不是材质值的查询 ⇒ 不算 ⇒ **串接组名这一个前提对这 94 个名字已逐个关上，77 照旧**。
+## 2026-12-11（五）　一个按内容自己挑编码的写档，和一个纯函数守不住的失效模式
+
+E2c-b 的面板在 Studio 里第一次真的换一件饰品，角色**整个不出现**，`studio_report`：
+
+```
+appearance ops not applied (pass 1 of 1, 1 op(s), 0 edit(s)): expected value at line 1 column 1
+```
+
+那是 serde_json 读到一份它看不懂的档。原因：**`FFileHelper::SaveStringToFile` 按内容自己挑编码** ——
+纯 ASCII 写 ANSI，带非 ASCII 就写 **UTF-16**。而这一笔 op 里有素材的日文名字（「大きなリボン」）
+⇒ 整份请求以 UTF-16 写出去，ok-extract 那边一个字都读不懂。
+修：`OKSceneActor.cpp` 与 `SOKStudioPanel.h` 三处写请求全部带
+`FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM`（读卡器那一侧本来就带，
+`OKGalleryAppearance.cpp` 的 `RunAppearanceRequest`）。
+
+**而这一笔真正要记的是它为什么躲过了那一整套守门**：E2c-b 落地时有三道纯函数守门与七条反面臂，
+**全绿**。它们守的是「op 的内容对不对」「切成几趟对不对」「併进去会不会弄坏别人的列」——
+**没有一道碰得到「这份请求是怎么写到磁碟上的」那一跳**。在这之前每一个外观请求刚好都是纯 ASCII，
+所以这条路上的编码从来没有被试过；第一笔带日文名字的请求就是第一次试。
+
+这和 2026-12-08 那笔「两道守门（纯函数 ＋ 源码扫描）按构造都碰不到输入的那一跳」是同一个洞：
+**跨进程的边界（写档、编码、路径、参数）不在纯函数守门的范围里，而它们失败时的样子
+和「这个功能没做」一模一样**。补法有两种，这次两种都做了：
+① 加一道数得出来的门（`AppearanceRequestsAreUtf8`：这两个档里每个 `SaveStringToFile` 都要带
+`ForceUTF8WithoutBOM`，反面臂拿掉一处 ⇒ FAIL，原文 `every write names the encoding (1 writes)
+to be 1, but it was 0`）；② **真的在画面上走一轮** —— 这个 bug 是走那一轮才出现的，
+而不是任何一道门先说的。
+
+## 2026-12-11（五）　一条离实际值太远的上界，和一条没响的反面臂
+
+痛点 #7（饰品栏里的衣服跟着肚子变形）那道守门，第一版里有一条
+「动的顶点数 ≤ 734」——734 是那个部件挂在腰骨上的顶点数，看起来是个有根据的上界。
+
+**而它守不住这一刀真正的那个失效**：反面臂 A（拿掉逐顶点的权重判断）跑完 `ARM_EXIT=0`，
+守门是绿的。再量一次才知道为什么：拿掉权重判断之后动的顶点是 **480／452／480**，
+原本是 **384／358／384** —— 真的变多了，但**离 734 还很远**，因为挡住其余顶点的不是权重判断，
+是 `sculpt` 自己的几何（落在肚子球外的点原样返回）。
+⇒ 那条上界量的是「权重」，而变化发生在「几何 ∩ 权重」上，两者差了一大截。
+
+修：把那条改成**钉住量到的那三个数**（`assert_eq!(…, vec![384,358,384])`），臂 A 立刻响：
+`left: [480, 452, 480] right: [384, 358, 384]`。
+
+留下来的规矩（和 `Docs/MEASUREMENT_RULES.md` 里「一个有上界的比例在饱和之后不再量那个量」
+是同一族的另一面）：**一条上界只有在实际值贴着它的时候才测得出变化**。
+写守门时先问「我这个扰动会把这个数推到多少」——如果推到的位置仍在上界底下很远，
+那条断言就不是守门，是装饰。而发现它的方式仍然是老的那一条：**臂没响，第一问是我那个编辑真的套上了吗
+（这次套上了，`EDIT_HITS=1`），第二问就是我这条断言测的到底是不是那个量**。

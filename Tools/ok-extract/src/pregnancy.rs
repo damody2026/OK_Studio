@@ -15,6 +15,11 @@ impl Default for Settings {fn default()->Self{Self{enabled:true,values:Default::
 impl Settings {pub fn get(&self,key:&str)->f32{self.values.get(key).copied().unwrap_or(0.)}}
 #[derive(Clone,Default)]
 pub struct Runtime {pub settings:Settings,pub original:Vec<(Vec<[f32;3]>,Vec<[f32;3]>)>,pub private:Vec<Option<(Vec<[f32;3]>,Vec<[f32;3]>)>>}
+/// The belly bones the sculpt follows, and the bust bones it must not touch. **One list**: `apply` asks the
+/// same question of the body skeleton and of a part's own private rig, and a second copy would let the two
+/// drift apart with nothing noticing.
+pub(crate) const BELLY:[&str;3]=["cf_s_spine02","cf_s_waist01","cf_s_waist02"];
+pub(crate) const BUST:[&str;2]=["cf_s_bust03_L","cf_s_bust03_R"];
 fn add(a:[f32;3],b:[f32;3])->[f32;3]{std::array::from_fn(|i|a[i]+b[i])}
 fn sub(a:[f32;3],b:[f32;3])->[f32;3]{std::array::from_fn(|i|a[i]-b[i])}
 fn mul(a:[f32;3],b:f32)->[f32;3]{a.map(|x|x*b)}
@@ -83,20 +88,31 @@ pub fn apply(session:&mut OkSession,settings:&Settings)->bool{
  if session.editor_pregnancy.original.is_empty()&&(!settings.enabled||settings.get("inflationSize")==0.){session.editor_pregnancy.settings=settings.clone();return false;}
  if session.editor_pregnancy.original.is_empty(){session.editor_pregnancy.original=session.parts.iter().map(|p|(p.rest_positions.clone(),p.rest_normals.clone())).collect();}
  let Some(rest)=crate::skel_export::bind_body(session) else{return false;};
- let eligible:Vec<bool>=rest.names.iter().map(|n|["cf_s_spine02","cf_s_waist01","cf_s_waist02"].contains(&n.as_str())).collect();
- let excluded:Vec<bool>=rest.names.iter().map(|n|["cf_s_bust03_L","cf_s_bust03_R"].contains(&n.as_str())).collect();
+ let eligible:Vec<bool>=rest.names.iter().map(|n|BELLY.contains(&n.as_str())).collect();
+ let excluded:Vec<bool>=rest.names.iter().map(|n|BUST.contains(&n.as_str())).collect();
  for (i,part) in session.parts.iter_mut().enumerate(){
-  if part.role.starts_with("clothes")&&part.runtime_accessory.is_some(){
+  // **Any part on a private rig, judged by its weights -- not by its role** (痛点 §7). Clothes worn in an
+  // accessory slot ("服装饰品化叠穿") are `role=="accessory"` with a private rig, and before this they were
+  // skipped by the `skel_kind!=1||runtime_accessory.is_some()` line below, so the belly grew under them.
+  //
+  // What keeps a pair of glasses out of this is not a role string, it is the mesh: a part whose private rig
+  // does not even carry a belly bone can never be sculpted, so it is left alone before anything about it is
+  // recorded or re-uploaded. Measured over C000..C011 before this line changed: 200 accessory parts with a
+  // private rig, **3** of them carry a belly bone and belly-weighted vertices (all three `o_normal_a` on C001,
+  // 2677 verts of which 734 are belly-weighted); the other 197 cannot move. The scan is
+  // `diag_accessory_parts_that_carry_belly_weights`.
+  if part.runtime_accessory.is_some(){
    let runtime=part.runtime_accessory.as_mut().unwrap();
-   if let Some((mesh,matrices))=runtime.editor_bind_source(&rest){
+   if let Some((mesh,matrices))=runtime.editor_bind_source(&rest)
+    .filter(|(mesh,_)|mesh.smr_skel.as_ref().is_some_and(|s|s.names.iter().any(|n|BELLY.contains(&n.as_str())))){
     if session.editor_pregnancy.private.len()<=i {session.editor_pregnancy.private.resize(i+1,None);}
     let original=session.editor_pregnancy.private[i].get_or_insert_with(||(mesh.rest_positions.clone(),mesh.rest_normals.clone()));
     let mut changed=mesh.clone();changed.rest_positions.clone_from(&original.0);changed.rest_normals.clone_from(&original.1);
     if let Some(private)=&changed.smr_skel{
      for j in 0..changed.rest_positions.len(){
       let Some(indices)=changed.bone_idx.get(j) else{continue;};let Some(weights)=changed.weights.get(j) else{continue;};
-      let allowed=indices.iter().zip(weights).any(|(b,w)|*w>0.&&private.names.get(*b as usize).is_some_and(|n|["cf_s_spine02","cf_s_waist01","cf_s_waist02"].contains(&n.as_str())));
-      let excluded=indices.iter().zip(weights).any(|(b,w)|*w>0.&&private.names.get(*b as usize).is_some_and(|n|["cf_s_bust03_L","cf_s_bust03_R"].contains(&n.as_str())));
+      let allowed=indices.iter().zip(weights).any(|(b,w)|*w>0.&&private.names.get(*b as usize).is_some_and(|n|BELLY.contains(&n.as_str())));
+      let excluded=indices.iter().zip(weights).any(|(b,w)|*w>0.&&private.names.get(*b as usize).is_some_and(|n|BUST.contains(&n.as_str())));
       if !allowed||excluded{continue;}
       let mut skin=[[0.;4];4];for(b,w)in indices.iter().zip(weights){if let Some(m)=matrices.get(*b as usize){for a in 0..4{for k in 0..4{skin[a][k]+=m[a][k]*w;}}}}
       let p=point(&skin,original.0[j]);let v=sculpt(p,settings,0.13/120.+0.13/100.*settings.get("inflationClothOffset"));
@@ -131,6 +147,47 @@ pub fn apply(session:&mut OkSession,settings:&Settings)->bool{
 
 #[cfg(test)] mod tests {
  use super::*;
+ /// **Which accessory parts the belly judgment would let through, before the knife is anywhere near them**
+ /// (plan 痛点 §7: "这一刀要先列出哪些饰品会被这个判断放行 ... 拍前登记预期"). One line per part, so the
+ /// table can be compared with what the same cards do after the knife lands.
+ ///
+ /// It asks exactly what `apply` asks: does this part's private rig carry a belly bone at all, and how many of
+ /// its vertices are weighted to one (and not to a bust bone). A part with 0 can never be sculpted -- that is
+ /// the glasses-and-earrings case, and it is a property of the mesh, not of the role string.
+ #[test]
+ #[ignore = "diagnostic: which accessory parts carry belly weights (prints a table)"]
+ fn diag_accessory_parts_that_carry_belly_weights(){
+  let mut cards:Vec<std::path::PathBuf>=Vec::new();
+  for n in 0..12 {cards.push(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../Content/CharacterCards/CrowdAPNG/C{n:03}.png")));}
+  let (mut seen,mut with_bone,mut with_weights)=(0usize,0usize,0usize);
+  for card in &cards {
+   if !card.ok_is_file(){eprintln!("BELLYSCAN card={} missing",card.display());continue;}
+   let Ok(session)=crate::oklib::open_test_card(card,0) else {eprintln!("BELLYSCAN card={} open failed",card.display());continue;};
+   let Some(rest)=crate::skel_export::bind_body(&session) else {continue;};
+   for part in session.parts.iter(){
+    let Some(runtime)=&part.runtime_accessory else {continue;};
+    if part.role.starts_with("clothes"){continue;}   // those already follow the belly today
+    seen+=1;
+    let Some((mesh,_))=runtime.editor_bind_source(&rest) else {
+     eprintln!("BELLYSCAN card={} role={} name={} bind=none",card.file_name().unwrap().to_string_lossy(),part.role,part.name);continue;};
+    let names:Vec<String>=mesh.smr_skel.as_ref().map(|s|s.names.clone()).unwrap_or_default();
+    let bone=names.iter().any(|n|BELLY.contains(&n.as_str()));
+    let mut belly_verts=0usize;
+    for j in 0..mesh.rest_positions.len(){
+     let (Some(indices),Some(weights))=(mesh.bone_idx.get(j),mesh.weights.get(j)) else {continue;};
+     let allowed=indices.iter().zip(weights).any(|(b,w)|*w>0.&&names.get(*b as usize).is_some_and(|n|BELLY.contains(&n.as_str())));
+     let excluded=indices.iter().zip(weights).any(|(b,w)|*w>0.&&names.get(*b as usize).is_some_and(|n|BUST.contains(&n.as_str())));
+     if allowed&&!excluded{belly_verts+=1;}
+    }
+    if bone{with_bone+=1;}
+    if belly_verts>0{with_weights+=1;}
+    eprintln!("BELLYSCAN card={} role={} name={} verts={} belly_bone={} belly_verts={}",
+     card.file_name().unwrap().to_string_lossy(),part.role,part.name,mesh.rest_positions.len(),bone,belly_verts);
+   }
+  }
+  eprintln!("BELLYSCAN accessory_parts={seen} with_belly_bone={with_bone} with_belly_weights={with_weights}");
+  assert!(seen>0,"no accessory parts with a private rig in these cards: the scan proves nothing");
+ }
  #[test] fn every_control_changes_real_mesh_geometry_without_accumulation(){
   let path=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/CharacterCards/CrowdAPNG/C000.png");
   let mut session=crate::oklib::open_test_card(&path,0).unwrap();
@@ -143,6 +200,59 @@ pub fn apply(session:&mut OkSession,settings:&Settings)->bool{
    assert!(session.parts.iter().all(|p|p.rest_positions.iter().flatten().chain(p.rest_normals.iter().flatten()).all(|v|v.is_finite())),"control {key} creates invalid geometry");
    assert!(apply(&mut session,&base));assert_eq!(original,session.parts.iter().map(|p|p.rest_positions.clone()).collect::<Vec<_>>(),"control {key} accumulates deformation");
   }
+ }
+ /// **Clothes worn in an accessory slot follow the belly, and nothing else in that slot moves** (痛点 §7).
+ ///
+ /// The card is C001 because the scan says so: over C000..C011 it is the only one of 200 accessory parts with a
+ /// private rig that carries belly weights (three instances of `o_normal_a`, 2677 verts / 734 belly-weighted).
+ /// So this gate has both halves on one card -- the part that must move, and ~60 hair and ornament parts in the
+ /// same slots that must not -- and it prints the denominator, because "no accessory moved" and "accessories are
+ /// not reached at all" look identical without it.
+ ///
+ /// Arms (each one run and its output read, see §M of the plan): drop the per-vertex weight test ->
+ /// the hair parts deform too; drop the belly-bone filter in front -> the same; keep the old role test ->
+ /// `o_normal_a` moves no vertex.
+ #[test]
+ fn accessorised_clothes_follow_the_belly_and_other_accessories_do_not(){
+  let path=&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/CharacterCards/CrowdAPNG/C001.png");
+  assert!(path.ok_is_file(),"native fixture missing");
+  let mut session=crate::oklib::open_test_card(path,0).unwrap();
+  let original:Vec<_>=session.parts.iter().map(|p|(p.rest_positions.clone(),p.rest_normals.clone())).collect();
+  let mut settings=Settings::default();settings.values.insert("inflationSize".into(),40.);settings.values.insert("inflationMultiplier".into(),0.25);
+  assert!(apply(&mut session,&settings));
+  let rest=crate::skel_export::bind_body(&session).unwrap();
+  // One row per accessory part on a private rig: how many of its vertices moved.
+  let mut accessories=0usize;let mut moved:Vec<(String,usize)>=Vec::new();
+  for (i,part) in session.parts.iter().enumerate(){
+   let Some(runtime)=&part.runtime_accessory else {continue;};
+   if part.role.starts_with("clothes"){continue;}
+   accessories+=1;
+   let count=match (runtime.editor_bind_source(&rest),session.editor_pregnancy.private.get(i).and_then(|p|p.as_ref())){
+    (Some((mesh,_)),Some(before))=>mesh.rest_positions.iter().zip(&before.0).filter(|(a,b)|a!=b).count(),
+    _=>0,
+   };
+   if count>0{moved.push((part.name.clone(),count));}
+   // A part that cannot move is not recorded and not re-uploaded either: the belly-bone filter sits in front
+   // of `editor_bind_source`'s bookkeeping, so a hair part costs nothing at all here.
+   else{assert!(session.editor_pregnancy.private.get(i).and_then(|p|p.as_ref()).is_none(),
+    "{} moved no vertex yet its source was recorded",part.name);}
+  }
+  assert!(accessories>20,"this card must carry a crowd of accessory parts, it has {accessories}");
+  assert!(!moved.is_empty(),"clothes worn in an accessory slot must follow the belly ({accessories} accessory parts, none moved)");
+  // Only the one the scan named, and every instance of it.
+  assert!(moved.iter().all(|(name,_)|name=="o_normal_a"),
+   "only the belly-weighted part may move, {accessories} accessory parts in total: {moved:?}");
+  // **Pinned, because an upper bound has no teeth here**: 734 is how many vertices are belly-weighted, but the
+  // sculpt itself only reaches the ones inside the belly sphere, so dropping the per-vertex weight test
+  // leaves the count well under 734 (measured: 480/452/480 instead of 384/358/384 -- arm A). The three
+  // numbers are what this card does today; a change in them is exactly when someone should look.
+  assert_eq!(moved.iter().map(|(_,c)|*c).collect::<Vec<_>>(),vec![384usize,358,384],
+   "the belly reaches a different set of vertices than when this was measured: {moved:?}");
+  assert!(session.parts.iter().all(|p|p.rest_positions.iter().flatten().chain(p.rest_normals.iter().flatten()).all(|v|v.is_finite())));
+  eprintln!("BELLYACC accessory_parts={accessories} moved={} rows={moved:?}",moved.len());
+  // Off: every part back, byte for byte -- the newly reached ones included.
+  settings.enabled=false;assert!(apply(&mut session,&settings));
+  for (p,o) in session.parts.iter().zip(&original){assert_eq!(p.rest_positions,o.0);assert_eq!(p.rest_normals,o.1);}
  }
  #[test] fn portable_belly_updates_gpu_source_and_restores_exactly(){
   let path=&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Content/CharacterCards/CrowdAPNG/C000.png");
