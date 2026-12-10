@@ -1921,3 +1921,55 @@ material_named … cf_m_eyeline_00_up`。那个名字（`_00_up`，不是 `_kage
 （想做的那个实验 —— 在 `992115d8a` 的 detached worktree 里建一份 ok-extract 跑同一张卡 ——
 `git worktree add` 在 temp 磁碟上以 `Could not reset index file` 失败，没有残骸、主工作树未受影响；
 所以②的归属目前靠呼叫点与 `git log -L`，不是实验。）
+
+### 三、更正：②**也是我的债**，不是「4xx 别人那条线」
+
+`48969a7e5`（12-04 22:10）的标题是「整合前封存 E 樹工作區：4xx 目錄查找帶 resolve、共用落點與守門」，
+内文写明「A 線那一刀與隨行的儀器、守門，整合前一併提交（未驗證，使用者 2026-12-04 指示：
+編譯過就整合，測試修正留到整合之後）」⇒ **那是 A 线（我）自己的封存提交**，
+`extract.rs:883/889` 正是它那 11 个呼叫点里的两个。
+⇒ 延后的理由（使用者当时同意「測試修正留到整合之後」）在 **12-11 整合落地**（`992115d8a` 已上 master）后**到期**。
+
+## 2026-12-11（八）`okLt cat 420 7426` 的四件诊断（只诊断，范围交协调者）
+
+### 1. 这是什么问题、在什么条件下问
+
+`ChaListCatalog::get(420, 7426)`（`list.rs:247-253`）：在 OK 卡**录好的目录视图**上问
+「类别 420、id 7426 是哪一列」；严格模式下没录到就 `okstrict::gap(|| "okLt cat 420 7426")`（`list.rs:250`）。
+问它的是开卡路径上的 `extract.rs:883` 与 `:889`：
+`load_catalog_png(… 420, card.body_detail_id, "LineMask")` 与同一 id 的 `"NormallMapDetail"`，
+**条件只有「卡解析成功、身体 mesh 有材质」—— 没有旗标、没有 if，开卡必问**。
+类别 420 的原版只有 id 0..3（读数：`vanilla_ids=4 vanilla=[0,1,2,3]`）⇒ 7426 必是 mod 的列。
+
+### 2. 哪一类：**第三方 mod ⇒ 答案在每张卡自己的 pack，不是基础库作答**
+
+扫 KKS 安装的 mods：(420, 7426) 由 **`[Blanketman] Additional Skin Pack v2.3.zipmod`**
+（`abdata/list/characustom/00/mt_body_detail_ABSmodL.csv`）提供，**唯一命中**；
+而它**不在** `Tools/base_library_shared_mods.txt`（34 行逐行看过）
+⇒ 非共用 mod ⇒ 照 AGENTS.md，**刷库对它按构造无效**。
+而旧卡的 pack 是在这个查询**存在之前**录的 ⇒ 它们**永远不可能**有这条答案。
+
+### 3. 影响面
+
+| 卡资料夹 | 抽样 | 失败 |
+|---|---:|---:|
+| `Content/CharacterCards/CrowdAPNG` | 26 | **22**（85%） |
+| `Content/CharacterCards/StreetHeroines` | 3 | 3 |
+| 合计 | 29 | **25** |
+
+⇒ 不是全军覆没（4 张通过：`body_detail_id` 落在原版 0..3 或已录到的卡），但**产品核心路径对多数旧卡是断的**。
+（顺带读数，非本题：`16 of 182 outfits lack items (5 severe)`。）
+
+### 4. 三条路的代价与建议
+
+| 路 | 代价 | 判断 |
+|---|---|---|
+| **(a) 开卡路径不要求这条答案** | 旧卡立刻能开；**对旧卡画面零损失** —— 它们 pack 里本来就没有这张 `LineMask`／`NormallMapDetail`，要求它只把卡挡在门外、不会多画出任何东西。新卡（转换时录得到）行为不变 ⇒ 12-04 那一刀**只退掉「旧卡也要有它」这一半**，而那一半从来不存在 | **建议这一条** |
+| (b) 刷基础库 | 按构造无效（非共用 mod 的答案不在库里）；还要备份 `base_v1`、重录后可能让别的旧卡缺新问题 | 排除 |
+| (c) `remake` 每张卡 | 使用者层级代价（CrowdAPNG 101 张 ＋ StreetHeroines ＋ 工作卡） | 最后手段 |
+
+照 AGENTS.md 那句「**先說出不刷畫面會錯在哪，說不出就不刷**」的同一把尺：
+**说不出旧卡因此会错在哪**（没有那张贴图的卡，过去与现在都没有它）。
+实作形状（提案）：把那两个 `load_catalog_png` 的目录查询改成「问而不记成必答」——
+`okstrict` 已有先例 `crate::okstrict::scanning(|| …)`（`accessories.rs:548`），
+或在 `list.rs:250` 那条 gap 上给这一类查询一个「可缺」标记。**落点与范围交协调者裁，我不动手。**
