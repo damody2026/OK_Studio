@@ -1663,3 +1663,37 @@ KKUTS 是这 38 笔里最大的一族（22 笔）而它**宣告且采样 `_Color
 **不是 no-op 造成的**，那三张的成因仍然开着，唯一还没读的入口是
 我方在 KKUTS-kage 上送出的 `_BaseColor` 与 `_ColorMask`（见上一节的算式）。
 而 c06 那 1 笔要真的确认，还缺「Forge/main_alpha 的完整属性表」（本次只扫了 3 个 bundle）。
+
+### 六、三个判别式量完：**宣告那两格成立，遮罩那一格把推导推翻了一半，而顺序那一格给出一个可查的条件**
+
+**(1) KKUTS 自己 bundle 里的宣告**（不是 ME XML）：
+`_Color def=1,1,1,1`（白）、`_BaseColor def=1,1,1,1`、**`_ColorMask deftex=black`**。
+
+**(3) 遮罩那一项是 `_ColorMask`**（`KKUTSBindings.inl` 的附加贴图表第 **21** 号 ⇒ 程式里的 `Texture21`），
+**而它落空时代入黑（0），不是白** ⇒ 把算式代进去：
+`out = _MainTex × ((_Color − 1) + 遮罩) × _BaseColor`，`_MainTex=1`、`_BaseColor=1`、遮罩=0
+⇒ `out = _Color − 1`，而 `_Color=1` 时是 **0（黑）**。
+⇒ **「纯白 ⇒ 逼出 `_Color = 1`」这个推导不成立**：它假设遮罩落空代白。
+纯白要 `(_Color−1)+遮罩 = 1` ⇒ **遮罩必须真的在、而且是白**，同时 `_Color=1`
+⇒ 两个未知、一条方程，`_Color` 单独钉不住（但「`_Color` 白 ＋ 遮罩白」与纯白自洽）。
+
+**(2) 顺序／谁写 kage 的 `_Color`（KK 反编译 `ChaControl.cs`，唯读）**：
+- `ChangeSettingEyelineColor`（`:4127`）只写 **`materials[0]`**（stroke）的 `_Color`＝`eyelineColor`
+  —— **它根本不碰 `materials[1]`**；
+- kage 的颜色在紧接着的 **`UpdateEyelineShadowColor`（`:4140`）**：
+  `materials[1].SetColor(_Color, fileBody.skinMainColor)`，
+  **而它前面有一道闸**：`if (2 > base.rendEyelineUp.materials.Length) return false;`
+
+⇒ **一个按材质数就能查的条件**：若 `rendEyelineUp` 的材质数 **< 2**，kage 的 `_Color`
+**从来没有被写过** ⇒ 它留在 shader 自己宣告的**白** ⇒ 原作那三张的纯白就有机制，
+而且与 (1) 量到的 `_Color def=1,1,1,1` 吻合。**这一格还没量**（要读那三张在原作那边
+`rendEyelineUp.materials.Length`，或至少读我方 `renderer_material_slot(ids,1)` 拿不拿到第二槽）。
+
+### 七、KKUSS 那 2 笔从悬空拉出来了：**按构造不在这一类**
+
+不是修过滤 —— 扫了这个安装全部 **86** 个 zipmod 的 manifest，`Name="KKUSS"` 命中 **0**
+⇒ **没有任何 archive 注册 KKUSS** ⇒ 那 2 笔走的是「ME 注册清单没解析出来、于是任何名字都放行」
+那条**空闸**路（`me_shader_registration` 的那一支，`outfit_gaps` 另有报它），
+**根本没有 shader 可以宣告任何属性** ⇒ 它们属于已知的空闸族，不是「写了等于没写」那一类。
+⇒ **这一类在这个族群里恰好 1 笔**（c06 `cf_m_eyeline_kage` → Forge/main_alpha），
+而它定案仍缺 Forge/main_alpha 的完整属性表。
