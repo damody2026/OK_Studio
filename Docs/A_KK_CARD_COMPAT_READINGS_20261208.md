@@ -2306,3 +2306,36 @@ c05 c11 的切换只落在 slot 0 而且被拒）⇒ 两槽的 **queue（3000）
    `AdditionalShader.Equals(TEXT("…"))`（11 个名字），与 Rust 侧的接受集合比对，不一致就红；
    **反面臂**：从任一侧拿掉一个名字 ⇒ 门要红。成本低、无执行期代价，而且把**无声漂移**变成红灯。
 3. 两者都要带 `cargo check`（两种 feature）＋ UE 两个目标 ＋ debug 跑一次（动到共用码）。
+
+## 2026-12-11（二十一）`_Cutoff` 那条死（预测 B）；而**绘制顺序**与**贴图绑定**是新的已量事实
+
+**预测写在量之前**（规矩四，互斥两支）：A＝kage 的 `_Cutoff` > 1 或其 alpha 输入恒被裁 ⇒ 一个数字解释八张；
+B＝kage 的 `_Cutoff` 与 stroke 相同 ⇒ 这条死。**结果是 B。**
+
+一次性的跑（只印 `MeshMaterial` 上已有的 `floats`／`tex_slots`／`keywords`／`render_queue`，不新增查询；
+量完撤掉重建，两跑一致：c01 的部件数 22 = 22；exe 06:16:48）。八张卡（白 c01 c02 c10／淡紫 c04 c05 c11／黑 c07 c09）：
+
+| 读数 | slot 0 `cf_m_eyeline_00_up` | slot 1 `cf_m_eyeline_kage` |
+|---|---|---|
+| `_Cutoff` | **0.5** | **0.5**（八张逐字相同）⇒ **预测 B** |
+| `_alphaTest` | 0.5（**c07 例外：0**） | 0.5（八张全同） |
+| **材质自己的 `render_queue`** | **2903** | **2902** ⇒ **kage 先画、stroke 画在它上面** |
+| prefab 贴图槽 | **`tex=[]`** | **`tex=[]`** ⇒ prefab 里两个都**没有贴图** |
+| 混合状态 | `_SrcBlend=1`(One)、`_DstBlend=10`(OneMinusSrcAlpha)、`_Mode=3`、`_ALPHAPREMULTIPLY_ON`、`_ZWrite=0` | 同上 |
+| shader | `Shader Forge/toon_eyew_lod0` | 同上（白族被 ME 换成 KKUTS） |
+
+### 这组读数改掉了什么
+
+1. **`_Cutoff` 不是差别**：两个材质、八张卡，同一个 0.5 ⇒ 「kage 被自己的 `_Cutoff` 裁掉」**死**。
+   （而旧那条「`_Cutoff 0.5`」没写明材质 ⇒ 本来就不能当 kage 的值用：**一个属性值是你量的那个材质上的值**。）
+2. **绘制顺序是新的**：kage **2902**、stroke **2903** ⇒ 原作里 **kage 先、stroke 后**，
+   与 B 线量到的「深色细带**压在**淡紫上」一致 ⇒ 淡紫要露出来，只需要 **kage 在那片区域贡献为零**。
+3. **两个材质在 prefab 里都没有贴图**（`tex=[]`）⇒ 执行期只有 **slot 0 被游戏写进一张**
+   （`ChangeSettingEyelineUp` 的眼线 RT），**slot 1 从头到尾没有人给它贴图**
+   （`UpdateEyelineShadowColor` 只写 `_Color`）⇒ **在前提 3（同 shader／同状态／同几何）之下仍然存在的唯一不对称，是贴图绑定。**
+4. 混合是 **premultiplied One／OneMinusSrcAlpha、不写深度**：一张 `a=0, rgb=0` 的代入会让该片**完全不改变背景**
+   —— 不需要 clip 就看不见。这与「落空代入并不阻止绘制」（前提 2）不冲突，因为**那两个「落空」不是同一件**：
+   c07 c09 落空的是**我们**对 ME 指定贴图的解析，而游戏那侧 slot 0 仍有它自己的 RT。
+5. **而淡紫仍未解释完**：`toon_eyew_lod0` 宣告的是 `_MainTex deftex=white`（已量）⇒ 代入白 ⇒ `a=1` ⇒ 画得出来 ⇒ 暖环，与淡紫矛盾；
+   而白族要的是 `_MainTex=1 且遮罩=1`（KKUTS 的代数）⇒ **两族要求的代入互相反向** ⇒ 「A = B」那个等号错在哪，仍没定。
+6. 一个单卡离群值记下来：**c07 的 slot 0 `_alphaTest=0`**（其余七张 0.5），而 c07 正是黑族。
