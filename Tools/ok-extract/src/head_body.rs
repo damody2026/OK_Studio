@@ -113,7 +113,15 @@ pub(crate) fn apply_head_draw_material_overrides(card: &CardInfo, mesh: &mut Ext
 /// Keep its independent material identity and discard the stroke RT binding.
 pub(crate) fn eyeline_shadow_mesh(source:&crate::unity::ParsedBundle,stroke:&ExtractedMesh)->ExtractedMesh {
     let mut shadow=stroke.clone();shadow.name=format!("{}_kage",stroke.name);
-    shadow.mat=source.renderer_material_slot(&stroke.renderer_ids,1)
+    let from_renderer=source.renderer_material_slot(&stroke.renderer_ids,1);
+    // **Whether the renderer really has a second material slot**, unconditional. This is our side of the
+    // original's own gate: `UpdateEyelineShadowColor` (KK `ChaControl.cs:4140`, KKS `:4065-4073`) returns
+    // early on `2 > rendEyelineUp.materials.Length`, so where there is no slot 1 the game never writes
+    // `skinMainColor` and the material keeps its authored `_Color`. A kage built from the named fallback and
+    // one built from slot 1 are indistinguishable downstream, and they answer that gate differently.
+    crate::profile::line(format!("ok-extract: eyeline shadow slot1_from={} renderer={:?}",
+        if from_renderer.is_some() { "renderer" } else { "named-fallback" }, stroke.renderer_ids));
+    shadow.mat=from_renderer
         .or_else(||source.material_named("cf_m_eyeline_kage"));
     if shadow.mat.is_none() {
         eprintln!("ok-extract: eyeline shadow material slot1 missing renderer={:?}",stroke.renderer_ids);
@@ -408,10 +416,18 @@ pub(crate) fn resolve_head_detail_texture(
     // blamed on one. Read through `material_editor::me_material_color`, the same lookup the face's overcolours
     // use, so this is not a second spelling of the key.
     let me_color = crate::material_editor::me_material_color(Some(&card.me_color), 0, "head", None, mesh, "color");
+    // `prefab_color=` is the material's **authored** `_Color`, as the bundle ships it. It is the value the game
+    // keeps when nothing overwrites it -- and for the eyeline shadow something can fail to:
+    // `UpdateEyelineShadowColor` (KK `ChaControl.cs:4140`, KKS `:4065-4073`) returns early when
+    // `2 > rendEyelineUp.materials.Length`, so on a renderer with one material slot1's `_Color` is never
+    // written. It varies per head bundle, which no card field does, so it is the only candidate left that can
+    // differ card by card; printed here so "the card has no such colour" and "the colour is not from the card"
+    // stop looking alike.
+    let prefab_color = mesh.mat.as_ref().and_then(|m| m.color("_Color"));
     crate::profile::line(format!("ok-extract: head detail slot part={ln} cat={cat} id={id} keys={keys:?} \
-        material={} tint={tint:?} me_color={me_color:?} card.eyelineColor={:?} card.skinMainColor={:?} \
-        card.eyeshadowColor={:?}",
-        mesh.mat.as_ref().map_or("-", |m| m.name.as_str()), card.eyeline_color, card.skin_color,
+        material={} tint={tint:?} me_color={me_color:?} prefab_color={prefab_color:?} head_id={} \
+        card.eyelineColor={:?} card.skinMainColor={:?} card.eyeshadowColor={:?}",
+        mesh.mat.as_ref().map_or("-", |m| m.name.as_str()), card.head_id, card.eyeline_color, card.skin_color,
         card.eyeshadow_color));
     let pupil_property=if ln.contains("_r") {"ChaFileFace.Pupil2"}else{"ChaFileFace.Pupil1"};
     let property = (cat==408).then_some(pupil_property);
