@@ -421,3 +421,71 @@ mod geometry_tests {
         assert_eq!(solve_order(0, &[]).unwrap(), Vec::<usize>::new());
     }
 }
+
+/// **扩展挂点集合的指纹** —— 拓扑序**不每帧算**，而是挂在这个指纹上、**集合改变时**重算一次。
+///
+/// 失效点定在哪：`session.rs` 的 `acc_fingerprint`（`:2567`）已经 hash 了
+/// `parts.len()`（饰品增删）、`hidden_parts`、每个饰品的 `parent_key`（挂点改变）与
+/// `local_placement`，而**它还不含 `okAp` 的条目** —— 所以每帧解算那一刀要把这个指纹
+/// 也 hash 进去，顺序才会在「扩展挂点自己改了」时跟着失效。
+///
+/// 那个快取是**执行期**的（`OkSession::acc_cache`，按这一组饰品的组态，不写档、
+/// 不按卡片 id 建索引，session 一关就没）⇒ **不是「每张卡的快取」**，
+/// 符合 AGENTS.md「开卡不做每张卡的快取」那条硬规矩。
+///
+/// **条目的先后顺序不算组态的一部分**：同样的集合换个排列，指纹一样
+/// （否则一次无关的重排就会白白让顺序失效，而 1 对 1 场景有 120 FPS 的目标）。
+pub fn ext_fingerprint(outfit: usize, ext: &[AccBoneParent]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut rows: Vec<(usize, usize, &str)> = ext.iter()
+        .filter(|e| e.outfit == outfit)
+        .map(|e| (e.slot, e.target_slot, e.bone.as_str()))
+        .collect();
+    rows.sort_unstable();                   // 排列无关
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    outfit.hash(&mut h);
+    rows.hash(&mut h);
+    h.finish()
+}
+
+#[cfg(test)]
+mod order_cache_tests {
+    use super::*;
+
+    fn e(outfit: usize, slot: usize, target: usize, bone: &str) -> AccBoneParent {
+        AccBoneParent { outfit, slot, target_slot: target, bone: bone.into() }
+    }
+
+    /// **拓扑序的失效点有门守着**：集合改变 ⇒ 指纹不同；只是排列不同 ⇒ 指纹相同。
+    ///
+    /// 这条守的是「顺序不每帧算」那个决定：每帧只查，而**查的那把键必须在该失效的时候失效**。
+    /// 反面臂：把 `rows.sort_unstable()` 拿掉 ⇒ 「排列无关」那条会响；
+    /// 把 `rows.hash` 换成只 hash `rows.len()` ⇒ 「改 target／改骨」那两条会响。
+    #[test]
+    fn the_order_cache_key_changes_exactly_when_the_set_changes() {
+        let base = vec![e(0, 1, 0, "b1"), e(0, 2, 1, "b2")];
+        let k = ext_fingerprint(0, &base);
+
+        // 排列无关（一次无关的重排不该让顺序失效）。
+        let shuffled = vec![e(0, 2, 1, "b2"), e(0, 1, 0, "b1")];
+        assert_eq!(ext_fingerprint(0, &shuffled), k, "只是排列不同，指纹却变了");
+
+        // 增一条、删一条、改 target、改骨名 ⇒ 都要变。
+        let mut more = base.clone(); more.push(e(0, 3, 2, "b3"));
+        assert_ne!(ext_fingerprint(0, &more), k, "多了一条挂点，指纹没变");
+        assert_ne!(ext_fingerprint(0, &base[..1]), k, "少了一条挂点，指纹没变");
+        let retargeted = vec![e(0, 1, 9, "b1"), e(0, 2, 1, "b2")];
+        assert_ne!(ext_fingerprint(0, &retargeted), k, "改了挂到哪一个饰品，指纹没变");
+        let rebone = vec![e(0, 1, 0, "OTHER"), e(0, 2, 1, "b2")];
+        assert_ne!(ext_fingerprint(0, &rebone), k, "改了挂在哪根骨，指纹没变");
+
+        // 别套的条目不影响这一套的指纹（键带套号）。
+        let mut other = base.clone(); other.push(e(3, 7, 6, "zz"));
+        assert_eq!(ext_fingerprint(0, &other), k, "别套多了一条，这一套的指纹就变了");
+        assert_ne!(ext_fingerprint(3, &other), k);
+        // 空集合有自己的指纹，而且不等於有东西的。
+        assert_ne!(ext_fingerprint(0, &[]), k);
+        assert_eq!(ext_fingerprint(0, &[]), ext_fingerprint(0, &[e(5, 1, 0, "b")]),
+            "第 0 套都是空的，指纹该一样");
+    }
+}
