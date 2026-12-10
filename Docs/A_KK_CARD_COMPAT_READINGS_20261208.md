@@ -1176,8 +1176,17 @@ c07／c08 的 4 个是 `want=-`（卡没点名那两个材质的 ME shader，**�
 | `cf_m_tang`（`KKUTS`） | 1 | c12 |
 | `cf_m_shoes_baseball`（`KKUSS`） | 1 | c12 |
 
-⇒ **影响面不是 0，而且全在眼睛那一族**（眼线、眼白、虹膜）。c07 正好是「身体／脸没点名、
-眼白切了 4 次」的那张 ⇒ 两个族群互不包含，不能拿身体那一半的 20/20 推这一半。
+⇒ **影响面不是 0**。c07 正好是「身体／脸没点名、眼白切了 4 次」的那张 ⇒ 两个族群互不包含，
+不能拿身体那一半的 20/20 推这一半。
+
+**而这 17 笔不是一族，分母要拆成 15 + 1 + 1**（2026-12-11 修正：原本写「全在眼睛那一族」，
+和上表自己对不上 —— 舌与鞋不是眼睛族。一张眼睛的图裁决不了那 2 笔）：
+
+| 子族 | 笔数 | 为什么不能一起裁 |
+|---|---:|---|
+| 眼睛族（`eyeline_kage`／`sirome_00`／`hitomi_00`／`eyeline_00_up`） | **15** | 同形状、同取景，B 线那张图裁的是这一族 |
+| `cf_m_tang`（舌） | **1** | 属已同意维持**潜伏**的那条（`head/o_tang/_NormalMap` y=−0.568、11 张卡，`ForgeItemBindings.inl:35/76/88` 真的采样它）：触发是**张嘴或另一个取景**，闭嘴正面图上恒为 0 |
+| `cf_m_shoes_baseball`（鞋） | **1** | B 线 264-144 的**排除项**（c12 的 KKUSS 参考载不进，两侧不可比） |
 
 ### 为什么这一刀我不自己落
 
@@ -1195,3 +1204,68 @@ c07／c08 的 4 个是 `want=-`（卡没点名那两个材质的 ME shader，**�
 再和 `Select-String -SimpleMatch` 数到的 **49** 对账，对不上就是解析坏了。
 第二个坑：`want=Shader Forge/main_alpha` 的**名字里有空白** ⇒ `(\S+)` 漏掉 1 笔（49→48），
 也是靠那个对账抓到的。
+
+## 2026-12-11 R14 第 (2) 项：库的缺口，逐个艺品说清哪一样不在（三把尺并排）
+
+量的是这棵树的 `Content/IndependentResources/base_v1`（只读）与那个 KKS 安装
+`D:\KoikatuSunshinezz\mods`（只读）。**没有重建索引**。
+
+### 一、`missing.txt` 整份只有 4 行，而它量的是 gamefs 纪录那一样
+
+| 次数 | archive（这个安装里**档案都在**） | bundle | `converted.tsv` 有几列 |
+|---:|---|---|---:|
+| 1 | `…kk_materialeditor/[xukmi][kk] vanilla plus v1.7.2.zipmod` | `chara/xukmi/shaders/vanillaplus.unity3d` | **0** |
+| 1 | `…kk_materialeditor/[xukmi][kks] vanilla plus v1.7.2.zipmod` | 同上 | **0** |
+| 18 | `…modpack/nep/[nep] hibari stuff v1.0.zipmod` | `chara/hibari/hibari.unity3d` | **0** |
+| 2 | `…modpack/nep/[nep] klee stuff v1.0.zipmod` | `chara/klee/klee.unity3d` | **0** |
+
+而「vanilla plus」在 `converted.tsv` 里**有 9 列**，键是
+`…modpack - exclusive kks/xukmi/[xukmi][kks] vanilla plus v1.7.2.zipmod|chara/xukmi/shaders/vanillaplus.unity3d`
+（同一个 bundle 路径，只是 archive 路径不同）
+⇒ **同名 bundle 在另一个 archive 路径下已经转过**（就是「3 个同名档在别的路径已转过」那一类）
+⇒ 对这两个 xukmi：缺的是**这条 `archive|bundle` 键上的 gamefs 纪录**，不是内容。
+照「shader 包按设计没有模型列」，这里 `converted.tsv` 的 0 **按构造不是读数**；
+而 hibari／klee 各 7 MB 的角色 mod，0 列就是**真的没有模型**（18 次与 2 次问询都落空）。
+⇒ **补它的成本**：这 4 条都是「把那个 archive 转进库」，而 xukmi 那两条只要 gamefs 纪录
+（它的内容已经在库里，另一个键下）。
+
+### 二、KK 代 uncensor：**4 个 archive，三把尺全读 0**
+
+这个安装的 22 个 uncensor zipmod 里，**4 个在 `converted.tsv` 一列都没有**，而它们各自的
+KKS 双胞胎都有列：
+
+| KK 代 archive（0 列） | KKS 双胞胎（列数） |
+|---|---:|
+| `kk_uncensorselector/kk_uncensorselector base.zipmod` | `kks_…_base.zipmod` **9** |
+| `kk_uncensorselector/[kk][female]ev_musclebody.zipmod` | `[kks][female]ev_musclebody.zipmod` **38** |
+| `kk_uncensorselector/[sac] uncensor selector pack v0.9.2.zipmod` | 同名 KKS 那份 **126** |
+| `kk_uncensorselector/[deathweasel] color matching balls v1.0.zipmod` | 同名 KKS 那份 **1** |
+
+三把尺逐个：**`converted.tsv` 0 列**（读数）／**`missing.txt` 一行都没点名它们**
+（⇒ 没有任何一次读取失败过：问询在 guid／bundle 路径那一层就被双胞胎答掉了）／
+**`models/` 没有它们自己的产物**（0 列的推论，未逐档列举，标著）。
+⇒ 这正是「每一把『缺』的尺都读 0」被量到的那个样子。
+
+### 三、而「加一栏 `<game>`」只解得开 3 个里的 3 个，解不开 SAC 那一对
+
+逐字读那四对的 manifest（guid／`<game>`／bundle 路径）：
+
+| 对 | guid | `<game>` | bundle 路径 |
+|---|---|---|---|
+| UncensorSelector base | **同**（`KK_UncensorSelector.Base`） | 未读 | **同**（`chara/oo_base.unity3d`） |
+| EV_MuscleBody | **同**（`ucs.evaan_musclebody`） | `Koikatsu` ／ `Koikatsu Sunshine` | 重叠（KKS 那份另外多带 `chad_clothes` 等） |
+| DeathWeasel balls | **同**（`balls.color_match`） | `Koikatsu` ／ `Koikatsu Sunshine` | **同**（`chara/balls_color_match.unity3d`） |
+| **SAC ucspack** | **同**（`SAC.ucspack`） | **两份都写 `Koikatsu,Koikatsu Sunshine`** | **同** |
+
+⇒ 对前三对，**`<game>` 是唯一区分它们的东西**（guid 与 bundle 路径逐字相同）
+—— 和第 (3) 项加到 ME 那条路上的正是同一维；
+⇒ **而 SAC 那一对连 `<game>` 都分不开**（两份都宣告两代，只差资料夹名）
+⇒ 「索引加一栏 `<game>`」这个修法**按构造解不开它**，那一对要别的键（archive 路径本身）。
+这一句一定要留着，否则下一个人会以为加完那一栏这一族就收干净了。
+
+### 四、顺序是硬的：先有那一栏，才能转 KK 那一份
+
+因为 guid 与 bundle 路径逐字相同，**今天就把那 4 个 KK archive 转进库，会盖掉／别名掉
+KKS 那一份的纪录**（库是按那个键答问题的）⇒ 那是**比现在更坏**的状态
+（现在是「拿到另一代的资产」，转完会变成「两代互相盖」）。
+⇒ 成本不是转换的时间，是**索引的 schema 要先带代那一维**；在那之前这 4 个不要转。
