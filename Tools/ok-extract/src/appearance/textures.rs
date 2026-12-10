@@ -45,7 +45,7 @@ impl Row {
         Ok(Self { object, coordinate, slot: c["slot"].as_i64().unwrap_or(0), material, property })
     }
 }
-fn mget<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
+pub(super) fn mget<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
     v.as_map()?.iter().find(|(key, _)| key.as_str() == Some(k)).map(|(_, v)| v)
 }
 fn mset(v: &mut Value, k: &str, val: Value) -> Result<(), String> {

@@ -12,6 +12,7 @@ mod eye_overlay;
 mod ops;
 mod accessory_ops;
 mod coordinate_ops;
+mod material_ops;
 mod textures;
 mod overlays;
 mod model_flags;

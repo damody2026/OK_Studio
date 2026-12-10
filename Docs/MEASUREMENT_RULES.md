@@ -9601,5 +9601,31 @@
 - （同族：`b99024272` 自述「新增一條無條件讀數，**沒有行為改動**」—— 在開卡路徑上多問一個問題，
   不是「讀而已」。）
 
+**而一個「量到的 0」還要再加一件：給一個「這把尺在同樣條件下量得到東西」的證明。**
+（2026-12-11 痛點 #3 的起手：`appearance/` 裡材質層級的 copy/paste **0 筆** —— 旁邊附上
+同一個目錄的 `accessory_transfer`／`accessory_copy` 確實在 `accessory_ops.rs:18` 的 `NAMES` 裡
+⇒ 這個 0 是「真的沒有」，不是「我的尺沒裝上」。反例是同幾天 A 線的
+`shader-prop … kkuss` 回 `bundles=0`：儀器根本沒匹配到 bundle，兩筆讀數因此懸空。）
+**任何一個 0，都要同時給一個活性證明**：同一支工具、同樣的條件，在別處量得到非 0。
+
 **它特別危險的地方是：一句否定會讓人省掉一件該做的事** —— 估低一道門的價值、
 或是跑去做一件已經做好的事。所以碰到文檔裡的否定句，**先當成待量的斷言**，數一遍再用它做決定。
+
+### 一之三、「加上去／撤掉兩跑一致」只在「你改的東西真的在你跑的那個產物裡」時才成立
+
+2026-12-11 的第三面，比前兩面刺人：A 線撤掉探針後跑了 `cargo test --lib` 與兩個 UE 目標，
+而他們報的那組讀數來自 `ok_cards.lua verify` —— 它跑的是 **`ok-extract.exe`**，
+**`--lib` 與 `build-release.cmd` 都不建那支 exe** ⇒ 那幾次 verify 量到的是「探針還在」的世界，
+於是指認了一個根本不存在的斷口（`okLt cat 420 7426`，`eb045b7af` 已撤回整刀）。
+
+**這個專案有三個產物、三條重建路徑**：
+
+| 你的讀數來自 | 它吃的產物 | 誰建它 |
+|---|---|---|
+| `cargo test --lib`／`cargo check` | lib（`ok_extract.rlib`） | `cargo test`／`check` 自己 |
+| **任何 CLI 讀數**（`ok-extract.exe …`、`ok_cards.lua verify`、`okcard-check`…） | **`ok-extract.exe`** | **`cargo build --release --bin ok-extract`（`--lib` 與 `build-release.cmd` 都不建）** |
+| 讀卡器／OK Studio／實機 | UE 連結的靜態 lib ＋ 兩個 UE 目標 | `build-release.cmd` ＋ `Build.bat`（兩個目標） |
+
+**便宜的配套檢查：報讀數前先核那個產物的 mtime 比你的改動新。**
+（2026-12-11 的複跑就是這樣開場的：`ok_extract.lib` 05:36、`OpenKoikatsu.exe` 05:38、
+兩個編輯器 DLL 05:37，全部晚於撤回的 05:29 ⇒ 才敢說「跑的是沒有探針的二進位」。）
