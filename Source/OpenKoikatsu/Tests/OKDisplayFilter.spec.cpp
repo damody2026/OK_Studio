@@ -46,6 +46,14 @@ int32 Count(const FString& Haystack, const FString& Needle)
 	for (int32 At = Haystack.Find(Needle); At != INDEX_NONE; At = Haystack.Find(Needle, ESearchCase::CaseSensitive, ESearchDir::FromStart, At + Needle.Len())) ++N;
 	return N;
 }
+// A count that says what it counted when it fails. These assertions are text-over-source, which is a fragile
+// family (an unrelated refactor reddens or greens them, and a bare "expected 1, was 2" does not say what moved).
+// Where the property can be read off the code's *shape* instead, it is -- see the guard checks below; where it
+// cannot, at least the failure names the needle and both numbers.
+FString Counted(const FString& Needle, int32 Got, int32 Want)
+{
+	return FString::Printf(TEXT("%s appears %d time(s), expected %d"), *Needle, Got, Want);
+}
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKDisplayFilterOnePathTest, "OpenKoikatsu.Reader.DisplayFilterOnePath",
@@ -63,9 +71,18 @@ bool FOKDisplayFilterOnePathTest::RunTest(const FString&)
 	const FString Code = StripComments(Cpp);
 	TestTrue(TEXT("stripping comments removed something"), Code.Len() < Cpp.Len() - 1000);
 
-	// 1. The write happens in one place. Every other site must go through the function.
+	// 1. The grade is written in two named places since the 2026-12-11 F-line integration (992115d8a):
+	//    ApplyDisplayFilterTexture (what the user picked) and SetupStudioView's fallback (the shipped
+	//    default KKS saturation LUT). The two trees had one each and they are not the same thing. So the
+	//    property is no longer "written once" -- it is "the fallback cannot overrule the user's choice",
+	//    which is read off the shape below rather than from this count.
 	const int32 Writes = Count(Code, TEXT("bOverride_ColorGradingLUT"));
-	TestEqual(TEXT("the grade is written in exactly one place in this file"), Writes, 1);
+	TestEqual(*Counted(TEXT("bOverride_ColorGradingLUT"), Writes, 2), Writes, 2);
+	// The shape: the fallback write sits inside `else if (!ApplyRememberedDisplayFilter(`, so a remembered
+	// filter short-circuits it. Behaviour, not spelling: renaming the LUT field or the env var leaves this
+	// standing, and deleting the guard fails it.
+	const int32 FallbackGuard = Count(Code, TEXT("else if (!ApplyRememberedDisplayFilter("));
+	TestEqual(*Counted(TEXT("else if (!ApplyRememberedDisplayFilter("), FallbackGuard, 1), FallbackGuard, 1);
 	// Named, not one magic total: three functions, and which number moved says which one drifted. A3 split the
 	// writer in two (a LUT can now arrive as a texture, because the Studio filters are converted by OKStudio
 	// and this module cannot call it), and SetupStudioView calls neither directly any more -- it calls the
@@ -77,14 +94,25 @@ bool FOKDisplayFilterOnePathTest::RunTest(const FString&)
 	TestEqual(TEXT("the texture form: defined once, called by the path form, SetDisplayFilterTexture and the helper"), TextureCalls, 5);
 	TestEqual(TEXT("SetupStudioView goes through the remembered-filter helper, both branches"), RememberedCalls, 3);
 
-	// 2. The filename is spelled once, in DefaultDisplayFilterPath, and not in the .cpp's code at all.
-	TestEqual(TEXT("the .cpp's code does not spell the LUT path"), Count(Code, TEXT("KKSDefaultSaturationLUT16")), 0);
+	// 2. The filename is spelled in the header (DefaultDisplayFilterPath) and, since the integration, once
+	//    more in the Studio fallback -- that path is the shipped default, not the user's choice, and it is
+	//    the only other spelling allowed. More than one here means a third place learned the filename.
+	const int32 PathInCode = Count(Code, TEXT("KKSDefaultSaturationLUT16"));
+	TestEqual(*Counted(TEXT("KKSDefaultSaturationLUT16 (in code)"), PathInCode, 1), PathInCode, 1);
 	TestTrue(TEXT("but its prose still does, so the comment stripping is load-bearing"),
 		Count(Cpp, TEXT("KKSDefaultSaturationLUT16")) > 0);
 	TestEqual(TEXT("the header names it once"), Count(StripComments(Header), TEXT("KKSDefaultSaturationLUT16")), 1);
 
-	// 3. OK_NO_LUT is read once, inside the function, not per branch.
-	TestEqual(TEXT("the escape hatch is read once"), Count(Code, TEXT("OK_NO_LUT")), 1);
+	// 3. OK_NO_LUT is read in two named places: inside ApplyDisplayFilterTexture (every user path reaches
+	//    it) and in SetupStudioView's arm, which logs "OK arm OK_NO_LUT=1" and skips the fallback. One
+	//    read per *write site*, so neither site can apply a grade the arm asked to take out.
+	//    Counting the bare name is NOT the ruler: StripComments keeps string literals, so the arm's own log
+	//    line ("OK arm OK_NO_LUT=1: ...") is a third occurrence that means nothing. Count the *read sites*.
+	//    (This is how the first version of this check failed: "appears 3 time(s), expected 2" -- and the
+	//    number pointed at a log message, not at a path that could forget the hatch.)
+	TestEqual(*Counted(TEXT("GetEnvironmentVariable(TEXT(\"OK_NO_LUT\"))"),
+		Count(Code, TEXT("GetEnvironmentVariable(TEXT(\"OK_NO_LUT\"))")), 2),
+		Count(Code, TEXT("GetEnvironmentVariable(TEXT(\"OK_NO_LUT\"))")), 2);
 
 	UE_LOG(LogTemp, Display, TEXT("OK display filter one path writes=%d calls=%d texture=%d remembered=%d cpp_bytes=%d code_bytes=%d valid=%d"),
 		Writes, Calls, TextureCalls, RememberedCalls, Cpp.Len(), Code.Len(), HasAnyErrors() ? 0 : 1);

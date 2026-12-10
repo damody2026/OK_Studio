@@ -4046,3 +4046,68 @@ InterfaceData 没有、我们按原作的另一条路补的。所以这一刀是
 
 **代价确认**：格式**还没有任何生产者**（没有地方写或读 `okAp`）⇒ 这一改是零迁移成本。
 **几何那一半在键定下来之后才开始**（协调者的要求），而现在键定了。
+
+## §AB　那道没人管的红灯灭了，而实机一走就抓到我自己的一个真缺陷
+
+### ① `DisplayFilterOnePath`：数字过期，而**行为是对的**
+
+它红在三条「以原始码文字为量」的断言上。查出来：第二个写入点是
+**`992115d8a`「整合 F 线 217 笔进 E」**带进来的，而那段注解自己写明
+「两棵树只各有一个，而它们不是同一件事 —— 一个是使用者挑的，一个是出厂预设」
+⇒ **行为是整合後正确的形状，门的数字是过期的。**
+
+照协调者的优先序**往「断言行为」挪**，而不是单纯改数字：
+
+| 原本 | 现在 |
+|---|---|
+| `bOverride_ColorGradingLUT` 恰好 1 处 | **2 处，各具名**（使用者挑的那条 ＋ Studio 的出厂预设回退）＋ **一条形状断言**：那个回退写在 `else if (!ApplyRememberedDisplayFilter(` 里面 ⇒ **记住的濾鏡短路它** |
+| LUT 路径在 `.cpp` 的 code 里 0 次 | **1 次**（Studio 回退），并说明「再多一处就是第三个地方学会了档名」 |
+| `OK_NO_LUT` 裸名字出现 1 次 | **删掉这条** —— `StripComments` 保留字串，所以那支臂自己的日志行 `"OK arm OK_NO_LUT=1"` 是第三次出现、**毫无意义**；改数**读取点**（`GetEnvironmentVariable(TEXT("OK_NO_LUT"))` 两处，每个写入点一处） |
+
+**而「让失败讯息印出数到几次、期望几次」立刻还了债**：第一版修完还红一笔，
+讯息是 **`OK_NO_LUT (in code) appears 3 time(s), expected 2`** ——
+**那个数字直接指到一个日志字串，而不是指到一条可能忘记开关的路** ⇒ 一眼看出该删的是那条断言本身。
+（旧的讯息会是「expected 1, was 2」，什么也指不出来。）
+
+**反面臂**：把 `else if (!ApplyRememberedDisplayFilter(…))` 换成裸 `else` ⇒
+`else if (!ApplyRememberedDisplayFilter( appears 0 time(s), expected 1` ＋ 另一条也响。
+`OpenKoikatsu.Reader` 从 **11 Success／1 Fail → 12 Success／0 Fail**。
+
+### ② 实机走那 7 根滑桿 —— 走到了，而且抓到我自己写的一个真缺陷
+
+读卡器（`-OKLane=e-painpoints-sliders`，C001）→ `open` 进捏人 →
+`parameters bone.cf_hit_waist02` 回 **10 个参数、`supported: true`**、限制与分类都对；
+`set` 两根（`cf_hit_waist02.scale.uniform=2.5`、`cf_hit_neck.scale.uniform=1.8`）→
+`get` **原样读回 2.5／1.8**、revision 前进。**UI 入口真的走到了。**
+
+**而画面上那个标签是错的**：「腰部碰撞範圍 2 **縮放 位移 X**」。
+原因是我把**中文硬写进产生器**：
+- 产生器的 emit 才跑 `M.translate_label(label)` ⇒ **rows 里本来该放英文** ⇒
+  我那几行**绕过了词条表**，别的语言拿不到（而读卡器是多语言的，见 `Docs/READER_I18N.md`）；
+- `advanced` 那段用 `util.split(label, " Scale")[1]` 取 base ⇒ 我的中文标签切不掉「縮放」
+  ⇒ 位移／旋转的名字变成「縮放 位移 X」。
+
+**修法**：标签改回英文（`Waist Collider Range 2` 等），词条表 `editor_bone_terms_zh_tw.json`
+补 5 条（`Breast/Neck/Torso Mid/Torso Upper/Waist Collider Range`，keys 由长到短排序所以整段命中），
+产生器那段加注解说明**为什么这里必须写英文**。重新产生：列数仍 **1262**、七根仍各 **10 列**，
+标签变成「腰部碰撞範圍 2 位移 X」。`Tools/tests/test_reader_text.lua` **11 tests OK**。
+
+**这正是「守门照不出根本没走到写出来那一步」的一个变体**：
+守门验的是「表里有这 7 根、每根四轴」与「任意骨都套用」，**两条都绿**，
+而**画面上的字是错的** —— 因为没有一条门看那个字长什么样。
+
+### 自己踩的一个：编译失败是我自己开着读卡器
+
+实机之后直接建 editor ⇒ `Result: Failed (OtherCompilationError)`，讯息是
+**`Unable to build while Live Coding is active`**。是我自己启动的那支（pid 48640）锁着。
+停掉自己的 pid 再建就过。**AGENTS.md 的「用完立刻关掉 Unreal 并 release」不只是礼貌，
+它是下一步建置的前提。**
+
+### 其余的红灯（不是我的，照实报）
+
+- 整套 `OpenKoikatsu`：**9 Success／15 Fail**，那 15 笔是 `SourceContract` ＋ `Animator*` ＋
+  `ExternalBodyDynamics`／`GpuCoatingProxy`，错在 `Expected 'Persisted character' to be not null`
+  ⇒ **需要本机匯入资产的那一族**（README 写过 UE 测试有本机资源依赖），与这一轮无关。
+- `OpenKoikatsu.Reader` ＋ `OpenKoikatsu.Studio`：**34 Success／1 Fail**，
+  那一笔是 **`OpenKoikatsu.Studio.AnimatedChildPoint`**（`OKStudioChildAnimation`，别条线的子点时间轴）
+  ⇒ **交协调者派工**，照它对 `DisplayFilterOnePath` 的处理方式。

@@ -110,18 +110,22 @@ function M.generate(source)
   -- 39 colliders drawn, 17 had a slider, and these seven were among the 22 that did not
   -- (`dbone::collider_slider_diag`). Same shape as the maker finger block below: controls we add
   -- because the original reaches them another way, not because InterfaceData.cs names them.
+  -- Labels are English here on purpose: the emit below runs them through `M.translate_label`, and the
+  -- `advanced` block splits on " Scale" to build the position/rotation names. A Chinese literal written
+  -- here would skip the term table (so no other language could have it) and would come out as
+  -- "...縮放 位移 X" -- which is how this was first written, and what the live reader showed.
   for _, b in ipairs({
-    { "BodyBreast", "胸部碰撞範圍", "cf_hit_bust00", "" },
-    { "BodyUpper", "頸部碰撞範圍", "cf_hit_neck", "" },
-    { "BodyUpper", "軀幹中段碰撞範圍", "cf_hit_spine02", "" },
-    { "BodyUpper", "軀幹上段碰撞範圍", "cf_hit_spine03", "" },
-    { "BodyUpper", "軀幹上段碰撞範圍 2", "cf_hit_spine03_2", "" },
-    { "BodyLower", "腰部碰撞範圍 1", "cf_hit_waist01", "" },
-    { "BodyLower", "腰部碰撞範圍 2", "cf_hit_waist02", "" },
+    { "BodyBreast", "Breast Collider Range", "cf_hit_bust00", "" },
+    { "BodyUpper", "Neck Collider Range", "cf_hit_neck", "" },
+    { "BodyUpper", "Torso Mid Collider Range", "cf_hit_spine02", "" },
+    { "BodyUpper", "Torso Upper Collider Range", "cf_hit_spine03", "" },
+    { "BodyUpper", "Torso Upper Collider Range 2", "cf_hit_spine03_2", "" },
+    { "BodyLower", "Waist Collider Range 1", "cf_hit_waist01", "" },
+    { "BodyLower", "Waist Collider Range 2", "cf_hit_waist02", "" },
   }) do
     local category, label, bone, right = table.unpack(b)
     for _, axis in ipairs({ -1, 0, 1, 2 }) do
-      local kind = axis == -1 and " 縮放" or (" 縮放 " .. ("XYZ"):sub(axis + 1, axis + 1))
+      local kind = axis == -1 and " Scale" or (" Scale " .. ("XYZ"):sub(axis + 1, axis + 1))
       rows[#rows + 1] = { category, label .. kind, bone, right, axis, 0.0, 3.0 }
     end
   end
