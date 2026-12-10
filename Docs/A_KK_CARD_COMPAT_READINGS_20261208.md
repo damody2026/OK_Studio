@@ -2384,7 +2384,65 @@ B＝kage 的 `_Cutoff` 与 stroke 相同 ⇒ 这条死。**结果是 B。**
 **没有另加枚举探针**：枚举缺席槽会问出新查询，而那正是 12-11 那 13 个测试红的来源
 ⇒ 这一类自证改用「印出每个数字的来源路径」。
 
-### 白族现在缺的那个数字，讲得更紧了
+## 2026-12-11（二十三）**白族结案**：公式是以遮罩为权重的 lerp，而遮罩宣告是黑 ⇒ 纯白
+
+### 先更正我自己的读数（它改变结论）
+
+我先前把 KKUTS 的颜色链写成 `rgb = _MainTex × ((_Color−1) + _ColorMask) × _BaseColor` —— **读错了**。
+原文（`KKUTSProgram.inl:403-411`，绑定由 `KKUTSBindings.inl:5/6/107/108/168` 核对）：
+
+```
+r10 = cb0[5] − 1                 // _Color − 1          (offset 80 = cb0[5])
+r11 = Texture21.Sample(...)      // #21 = _ColorMask    (宣告 black)
+r10 = mad(r11.xxx, r10, 1)       // ← 1 + mask.r × (_Color − 1)
+… mask.y / mask.z 再往 cb0[71]=_Color2 / cb0[72]=_Color3 做两次同形 lerp …
+r10 = r10 × cb0[4]               // × _BaseColor        (offset 64 = cb0[4])
+r10 = r0  × r10                  // × _MainTex
+o0.w = 1.0                       // 常数（:687）
+```
+
+⇒ 它是**以遮罩为权重、从 1 往 `_Color` 做 lerp**，不是把遮罩加进去。
+
+### 于是白族关掉了，而且它解释了那个控制组
+
+ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 宣告 **white** = 1；
+`_ColorMask` 未绑（XML 无 `DefaultValue`，已量）⇒ 宣告 **black** = 0
+⇒ **三个颜色项的权重全是 0** ⇒ `r10 = 1` ⇒ ×`_BaseColor`（XML `1,1,1,1`）⇒ ×`_MainTex`(1)
+⇒ **rgb = 1**，而 `o0.w = 1.0` ⇒ **不透明纯白** ✔
+⇒ 并且 **`_Color`（＝游戏写的 `skinMainColor`，暖）的权重是 0、根本不进输出**
+⇒ 这正是「三张肤色互异的卡给出**逐位相同**的纯白」那个控制组读数的机制。
+
+### 作废的两节（不要再被引用）
+
+- 「`out = 1` ⇒ **遮罩 = 1 且 `_Color` = 1**」那个代数**作废**：它的前提是遮罩预设为白，而遮罩宣告是**黑**。
+- 「KKUTS 在全部预设之下给出**不透明的黑**」（本档二十二节第一列）**作废**：那是同一个读错的公式算出来的。
+  二十二节第二列（**没有新材质**）不受影响，仍然成立。
+
+## 2026-12-11（二十四）原作的 ME 换 shader **会套用 XML 的 `DefaultValue`**，而这把 R14 (4) 推回去重看
+
+`MaterialAPI.cs:634-650`：换 shader 之后
+`foreach (ShaderPropertyData …) { if (DefaultValue.IsNullOrEmpty()) continue; SetFloat / SetColor / SetTexture }`
+⇒ **原作对每个带 `DefaultValue` 的属性都会套**；KKUTS 是 **118 个属性里 93 个带值**，
+颜色链上带值的有 `BaseColor=1,1,1,1`、`Addcolor=1,1,1,1`、`HighColor=1,1,1,1`、
+`1st_ShadeColor=0.85`、`2nd_ShadeColor=0.75`、`Is_LightColor_Base=1` 等；
+而 **`MainTex`／`ColorMask` 没有 `DefaultValue`、`Color` 整个不在 XML 里** ⇒ 这三个维持原状
+（正是上一节用到的那三个）。
+
+⇒ **与 R14 (4) 的关系**：那一刀（`OK_ME_SWITCH_XML_DEFAULTS=1`）量的是
+「**我们**套用 XML 预设之后画面 9/9 更远」⇒ 裁定不落。
+现在这条读数说**原作是会套的** ⇒ 两者不矛盾，但 R14 (4) 的裁定要重看：
+**更可能是我们套的方式不对（套了哪些、顺序、是否连未带值的也动），而不是不该套。**
+这两件是同一批资料的两问，在帳本里要连着看。
+
+### 规矩九：在我们这侧量到「有」是证据，量到「没有」只说明我们没有
+
+淡紫那次能用「我们合成的 `head.png` 里有那层淡紫」当证据（逐卡复现）；
+但「近白在白那三张上是 0」（`367ddfff2`）量的是**我们自己合成的**脸贴图
+⇒ 它只说「**我们的**脸贴图那里没有近白」，**不能**排除原作那侧有
+⇒ **白族「来自脸贴图」那个候选从来没有被真正排除过**（虽然二十三节已经用另一条路关掉了白族）。
+与「一个 0 是你量的那个样本上的 0」同族，这次换池子换的是**哪一侧**。
+
+### （历史）白族当时缺的那个数字
 
 KKUTS 的代数要 **`_MainTex = 1` 且 `((_Color−1)+_ColorMask) = 1`**；
 已量：`_Color` 由游戏写成 `skinMainColor`（暖，而 ME 不写 `_Color`）、`_ColorMask` 宣告是**黑**、ME 不写它
