@@ -3835,3 +3835,29 @@ try {
 再读一层：每帧的饰品解算（`session.rs:2698` 一带）有 **shared solve ／ leader 分组 ／
 particle ids ／ `acc_cache`**，而「饰品挂饰品」要在其中排**拓扑序**（父饰品先解算）
 并侦测**环**（A 挂 B、B 挂 A）。⇒ 实际是 **M+～L**，不是 M。**估低了，照实更正。**
+
+### §X.2　协调者点名的两个读数（2026-12-11，它那封和 `444acd169` 交错了）
+
+**② 原作读到不认识的挂点值会怎样 —— 已经量完，而且是「静默」那一支。**
+`ChaControl.cs:2373` 的 `Enum.Parse` 抛 `ArgumentException` ⇒ `:2410` `return false`，
+**在 `SetParent` 之前就返回** ⇒ 饰品留在它被 instantiate 时的父节点，
+而那是 `:10448` 的 `trfParent`（角色的 `objTop`）⇒ **挂在角色根上**（看起来在脚下／原点），
+**不崩、不掉、不报错**。`KK_MoreAccessoryParents` 也只 patch `Enum.Parse` 的**已知清单**
+（`cf_j_*`／`cf_s_*`），我们自己发明的复合键它同样不认 ⇒ 同样的结果。
+
+⇒ 照协调者给的裁定规则（**原作静默 ⇒ 可以存**，并在计划里写明后果）：**可以存**，
+而计划要写的那句是：**「带这种挂点的卡拿回原作，那个饰品会挂在角色根上，不是指定的骨。」**
+
+**③ (ii) 要不要 bump `SESSION_CACHE_REVISION` —— 不用，而我 §W 那句也要更正。**
+快取键（`oklib.rs:1774` 一带）除了 `SESSION_CACHE_REVISION` 还 hash 了
+**`OK_EXTRACT_SOURCE_HASH`**（build.rs 算的整支 extractor 源码雜湊），注解明写
+「the cache is shared by every checkout and build on this machine … an entry stored by other code
+is never reused, **revision bump or not**」⇒ **任何 ok-extract 源码改动都已经让旧快取失效**，
+不是 (ii) 特有的，也不需要手动 bump（照惯例仍可 bump 并写一行注解，那是这个专案的记录方式）。
+
+**而 §W 我写「(iii) 要动 `SESSION_CACHE_REVISION`（影响每张卡的开卡）」是错的指认**：
+(iii) 的真正代价不是快取键，是**骨架输出变了** ⇒ 已经匯出的 Unreal 资产与 OK 卡的骨架不一致。
+快取只会重算一次，骨架不一致是永久的。**照实更正。**
+
+⇒ **(ii) 若只是让 `attachment_transform_chain` 多查一张 session 里本来就有的表
+（`private_rig()`），输出对不用这种挂点的卡逐位元不变** ⇒ **M 成立，不踩 (iii) 那颗雷。**
