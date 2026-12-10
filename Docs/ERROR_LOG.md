@@ -25881,3 +25881,18 @@ c06 我方身体走哪一个配方（R75-一-③(c)）**没读**。
 - 参考 ↔ session：21 相同；2 不同 —— `o_inner_a` 3434→**3912**、`o_top_jacket01_a` 3599→**4842**，和 c08 在 refine 开着时的数**逐个相同**（264-148）⇒ 读卡器的布料细分（这一趟 refine 开着、有 host），不是新的差。
 - session ↔ 画出（非描边骨架元件）：14／14 相同。
 ⇒ **(d) 链 12 张卡全部封上**：参考 parts.tsv ＝ CLI OBJ ＝ session `n_verts`（布料区域在 refine 关着时；开着时差额全由 `refine_mesh` 解释）＝ 画出的骨架 LOD0。
+
+## 264-150（2026-12-11，F 树，f-yvonne）：ME 切换的 XML 预设（`DefaultValue`）套到眼睛那一族 —— **画面上几乎不动：每张卡 ≤15 个像素，动的那几个都离参考更远**；数据上动了 76～92 个键 ⇒ 这些键大多没被读卡器这几个部件的材质读到 —— 协调者 R83 续，A 线 R14 第 (4) 项（E 树 `8192b0565`）
+
+**仪器**：`accessories.rs` `apply_me_shader` 里加量测臂 `OK_ME_SWITCH_XML_DEFAULTS=1`（**预设关**，不是落刀）：ME 切换成功时，对身体／脸以外的材质套 `me_shader_xml_defaults`，在卡的 ME floats 之前（游戏的顺序）；印 `me switch xml defaults arm ... written= moved= [键]`（`moved` 只数值真的变了的键）。身体／脸照旧由 `apply_me_body_xml_defaults` 管，臂不碰。
+**状态（照 264-148 的规矩）**：读卡器，KK 安装 `F:/Koikatsu/Koikatsu1/Koikatu`，outfit 0，`head` 取景，布料 refine 开着（有 host；头部取景不含布料区域），两臂只差 `--launch-env OK_ME_SWITCH_XML_DEFAULTS=0/1`。参考 `KKShotCoord12/CardNN.shot-head.graded.png`。
+**臂真的有写（CLI，KK 安装）**：c01／c02／c10 `cf_m_eyeline_kage`（KKUTS）moved=92；c12 `cf_m_eyeline_00_up`、`cf_m_eyeline_kage`（KKUTSeyew）moved=76、`cf_m_hitomi_00`（KKUTSeye）moved=77、`cf_m_tang`（KKUTS）moved=88；c07 `cf_m_sirome_00`（xukmi/MainAlphaPlus）只有 `_Cutoff=0.1` 一个。读卡器 log 里 c12 的臂行也在（`20261211-013306-1401bacd.log`）。
+**A 线 17 笔里有 2 笔没有预设可套**：c06 `cf_m_eyeline_kage` 切到 `Shader Forge/main_alpha`、c03 `cf_m_eyeline_00_up` 切到 `KKUSS` —— 两个都没有 ME XML 注册 ⇒ `me_shader_xml_defaults` 回 None，游戏那边也没东西可写 ⇒ 不是「漏套」，是这把尺把它们算进去了。
+**画面（全像素，三通道绝对差和 >9 才算动；c03 是对照：臂什么都没写）**：
+- c01 11 px，|关−参考| 29.12 → |开−参考| 44.36
+- c02 15 px，37.02 → 41.36
+- c10 0 px；c03（对照）0 px
+- c12 2 px，0.00 → 11.17
+- c07 两臂都是 badframe（取景失败，与臂无关）⇒ **未量**
+⇒ **方向：更远，但量级可以忽略**（每张卡 1.6M 像素里 ≤15 个，落在眼线附近）。数据上动了七八十个键而画面不动 ⇒ 读卡器给这些部件的材质大多不读这些键 —— 这一句是推论，没去对 recipe。
+**另 2 笔的处置**：`cf_m_tang`（c12，舌）臂有写，但闭嘴的正面取景看不到舌 ⇒ **本轮未覆盖**（要张嘴取景）；`cf_m_shoes_baseball` 是 264-144 的排除项（c12 KKUSS 参考载不进）⇒ 排除，不入结论。
