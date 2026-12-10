@@ -254,5 +254,183 @@
   {
     "key": "a_n_ana",
     "label": "下腹三"
+  },
+  {
+    "key": "cf_j_little01_L",
+    "label": "左小指根部",
+    "reverse": "cf_j_little01_R"
+  },
+  {
+    "key": "cf_j_little01_R",
+    "label": "右小指根部",
+    "reverse": "cf_j_little01_L"
+  },
+  {
+    "key": "cf_j_little02_L",
+    "label": "左小指中節",
+    "reverse": "cf_j_little02_R"
+  },
+  {
+    "key": "cf_j_little02_R",
+    "label": "右小指中節",
+    "reverse": "cf_j_little02_L"
+  },
+  {
+    "key": "cf_j_little03_L",
+    "label": "左小指指尖",
+    "reverse": "cf_j_little03_R"
+  },
+  {
+    "key": "cf_j_little03_R",
+    "label": "右小指指尖",
+    "reverse": "cf_j_little03_L"
+  },
+  {
+    "key": "cf_j_ring01_L",
+    "label": "左無名指根部",
+    "reverse": "cf_j_ring01_R"
+  },
+  {
+    "key": "cf_j_ring01_R",
+    "label": "右無名指根部",
+    "reverse": "cf_j_ring01_L"
+  },
+  {
+    "key": "cf_j_ring02_L",
+    "label": "左無名指中節",
+    "reverse": "cf_j_ring02_R"
+  },
+  {
+    "key": "cf_j_ring02_R",
+    "label": "右無名指中節",
+    "reverse": "cf_j_ring02_L"
+  },
+  {
+    "key": "cf_j_ring03_L",
+    "label": "左無名指指尖",
+    "reverse": "cf_j_ring03_R"
+  },
+  {
+    "key": "cf_j_ring03_R",
+    "label": "右無名指指尖",
+    "reverse": "cf_j_ring03_L"
+  },
+  {
+    "key": "cf_j_middle01_L",
+    "label": "左中指根部",
+    "reverse": "cf_j_middle01_R"
+  },
+  {
+    "key": "cf_j_middle01_R",
+    "label": "右中指根部",
+    "reverse": "cf_j_middle01_L"
+  },
+  {
+    "key": "cf_j_middle02_L",
+    "label": "左中指中節",
+    "reverse": "cf_j_middle02_R"
+  },
+  {
+    "key": "cf_j_middle02_R",
+    "label": "右中指中節",
+    "reverse": "cf_j_middle02_L"
+  },
+  {
+    "key": "cf_j_middle03_L",
+    "label": "左中指指尖",
+    "reverse": "cf_j_middle03_R"
+  },
+  {
+    "key": "cf_j_middle03_R",
+    "label": "右中指指尖",
+    "reverse": "cf_j_middle03_L"
+  },
+  {
+    "key": "cf_j_index01_L",
+    "label": "左食指根部",
+    "reverse": "cf_j_index01_R"
+  },
+  {
+    "key": "cf_j_index01_R",
+    "label": "右食指根部",
+    "reverse": "cf_j_index01_L"
+  },
+  {
+    "key": "cf_j_index02_L",
+    "label": "左食指中節",
+    "reverse": "cf_j_index02_R"
+  },
+  {
+    "key": "cf_j_index02_R",
+    "label": "右食指中節",
+    "reverse": "cf_j_index02_L"
+  },
+  {
+    "key": "cf_j_index03_L",
+    "label": "左食指指尖",
+    "reverse": "cf_j_index03_R"
+  },
+  {
+    "key": "cf_j_index03_R",
+    "label": "右食指指尖",
+    "reverse": "cf_j_index03_L"
+  },
+  {
+    "key": "cf_j_thumb01_L",
+    "label": "左拇指根部",
+    "reverse": "cf_j_thumb01_R"
+  },
+  {
+    "key": "cf_j_thumb01_R",
+    "label": "右拇指根部",
+    "reverse": "cf_j_thumb01_L"
+  },
+  {
+    "key": "cf_j_thumb02_L",
+    "label": "左拇指中節",
+    "reverse": "cf_j_thumb02_R"
+  },
+  {
+    "key": "cf_j_thumb02_R",
+    "label": "右拇指中節",
+    "reverse": "cf_j_thumb02_L"
+  },
+  {
+    "key": "cf_j_thumb03_L",
+    "label": "左拇指指尖",
+    "reverse": "cf_j_thumb03_R"
+  },
+  {
+    "key": "cf_j_thumb03_R",
+    "label": "右拇指指尖",
+    "reverse": "cf_j_thumb03_L"
+  },
+  {
+    "key": "cf_s_siri_L",
+    "label": "左臀",
+    "reverse": "cf_s_siri_R"
+  },
+  {
+    "key": "cf_s_siri_R",
+    "label": "右臀",
+    "reverse": "cf_s_siri_L"
+  },
+  {
+    "key": "cf_s_spine01",
+    "label": "上腰"
+  },
+  {
+    "key": "cf_s_spine02",
+    "label": "下腹"
+  },
+  {
+    "key": "cf_j_toes_L",
+    "label": "左腳趾",
+    "reverse": "cf_j_toes_R"
+  },
+  {
+    "key": "cf_j_toes_R",
+    "label": "右腳趾",
+    "reverse": "cf_j_toes_L"
   }
 ]

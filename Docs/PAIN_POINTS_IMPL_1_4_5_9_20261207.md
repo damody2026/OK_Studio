@@ -3028,3 +3028,131 @@ rows=[("o_normal_a",384),("o_normal_a",358),("o_normal_a",384)]`
   （例如腰骨带但不该动的东西）**没有扫**。
 - **原作那支 PregnancyPlus 为什么会「时不时失效」仍然未读**（计画 §7 自己写的）：
   我们这边的原因是一条明写的规则，和插件之间的时序竞争不是同一回事。
+
+## §N　痛点 #8a(i) 落地（2026-12-11）：身体关节可以当饰品挂点了 —— 而那一问是量出来的
+
+计画 `Docs/PAIN_POINTS_PLAN_20261207.md` §8a 把这一步钉在一个未读的格子上：
+「一个 `cf_j_*` 的名字在结构上**有机会**直接解析得到 —— **未量**，一张卡就能试出来」。
+
+**先量**（`placement::parent_tests::diag_body_joints_resolve_as_attach_points`，`#[ignore]`，C001）：
+
+```
+JOINTS body_bones=604 cf_j=163 a_n=40
+JOINTS name=cf_j_index01_L in_names=true world=true chain=true
+JOINTS name=cf_j_thumb01_L in_names=true world=true chain=true
+JOINTS name=cf_j_little03_R in_names=true world=true chain=true
+JOINTS name=cf_j_hand_L    in_names=true world=true chain=true
+JOINTS name=cf_j_head / cf_j_spine02 / cf_j_waist01 / cf_j_foot_L  world=true chain=true
+JOINTS name=a_n_hair_pony  in_names=false world=true chain=true
+JOINTS name=cf_j_not_a_bone in_names=false world=false chain=false
+JOINTS wanted=10 resolved=9
+```
+
+⇒ **答案是「本来就解析得到」**：这张卡的身体骨架有 604 根骨、其中 **163 根 `cf_j_*`**，
+而 `bone_world`／`attachment_transform_chain` 是**按名字**找的（`placement.rs:443`），
+不是按那张 `a_n_*` 清单找的。缺的从来不是能力，是**编辑器没有把这些名字端出来**
+（文字框一直收得下，只有下拉没有）。注意 `a_n_hair_pony` 的 `in_names=false／world=true`：
+`a_n_*` 不在 `names` 里但在 `tfs` 里，两条路都要走才看得全 —— 这也是这个量测要印三栏的原因。
+
+**落刀**：`Tools/ok-extract/data/editor_accessory_parents.json` 从 **55 笔加到 91 笔**
+（`""` ＋ 54 个 `a_n_*` ＋ **36 个身体关节**）。那 36 个取的是
+`KK_MoreAccessoryParents/InterfaceEntries.cs:57-83` **它自己的两组、它自己的顺序**：
+15 个手指关节 × 左右（小指／无名指／中指／食指／拇指 的 根部／中节／指尖）、
+`cf_s_siri_L`／`_R`、`cf_s_spine01`、`cf_s_spine02`、`cf_j_toes_L`／`_R`。
+`reverse` 跟着补（34 个成对，两根脊椎骨没有左右）⇒ 既有那条对称守门的 36 对变成 **70 对**。
+
+**守门**：`placement::parent_tests::every_offered_attach_point_resolves_on_a_real_card`
+—— **编辑器端出来的每一个挂点，都要在一张真卡上解析得到**（90 个非空的键，0 个解析不到），
+外加两条活性断言（`cf_j_index01_L` 解析得到、`cf_j_not_a_bone` 解析不到）。
+它守的那个失效是：下拉里端出一个没人解析得到的名字 ⇒ 卡片照收、部件挂回原点、**画面上什么都没说**。
+
+**两条反面臂，各自跑过并读了输出**
+
+| 臂 | 改什么 | 它印出来的 |
+|---|---|---|
+| 1b | 把 `cf_j_index01_L` **换成**一个不存在的名字（笔数不变 ⇒ 考的是 `missing` 那一条） | `the editor offers attach points this card cannot resolve: ["cf_j_ghost_bone"]` |
+| 2 | 把新加的 36 个拿掉（刀没落的样子） | `the list is 90 attach points plus the material default, left: 54 right: 90` |
+
+**而第一次的臂 1 打偏了**：原本是「**多加**一个鬼名字」，而它先撞到的是笔数那一条断言
+（`left: 91 right: 90`）—— 那条臂测的是「有没有多一笔」，不是「端出来的名字解不解析得到」。
+改成**替换**（笔数不变）之后才打中。照「一条反面臂要打在它想守的那条断言上」。
+
+**这一刀没做什么**
+- **挂点解析不到时，执行期是静默退回的**：`session.rs:536-539` 在 `attachment_transform_chain`
+  回 `None` 时走 `set_placement_for_step(&placement)`，而那个 `placement` 是从父矩阵算的
+  ⇒ 画面上是「挂回角色原点」，没有一行字。编辑器那一侧有 `mark_unknown_parents`
+  （清单外的值标 `out_of_range`，已有守门），但**清单内、这张卡却没有的骨**（例如只有男角有的）
+  仍然是静默的。这一刀用「清单里不许有解析不到的名字」把前半挡住了，**后半没做**。
+- **画面上没有走过**：没有在读卡器或 Studio 里把一个饰品挂到手指上拍下来。
+  按 §8a 的守门设计，那一步要「转 30° ⇒ 位移 > N cm」，**没做**。
+- **只量了一张卡**（C001，女角）。男角骨架、以及换头 mod 的卡会不会少掉其中几根，**没扫**。
+- 8a 的 (ii)(iii)（挂到别的饰品的骨／衣服的骨）**仍然不行**，原因在计画里写过：
+  衣服与饰品的骨不在共用 rig 上。
+
+## §O　痛点 #8b 落地（2026-12-11）：可以新增服装槽了 —— 而「抄一套服装」不是抄那一个 blob
+
+计画 `Docs/PAIN_POINTS_PLAN_20261207.md` §8b 的读数是：**我们这边没有上限**
+（`card.rs:2730` 是 `info.coordinate_count = arr.len();`，读卡器用 `Selected.Outfits.Num()`）
+⇒ 少的是「新增一套」这个动作，不是格式上的限制。它同时点名一个陷阱：
+`coordinate` 是好几处的身分栏位的一部分，**插入／删除一套会让后面那几套的号码整个位移**。
+
+**先量分母**（`diag_rows_that_key_on_the_outfit_number`，`#[ignore]`，C001）：
+
+```
+COORD outfits=7
+COORD outfit=0 me_texture_rows=55 more_accessory_slots=31
+COORD outfit=1..6 me_texture_rows=27 more_accessory_slots=6
+```
+
+**落刀**：新模组 `Tools/ok-extract/src/appearance/coordinate_ops.rs`
+（`count`／`append`）＋新动作 `coordinate_add`（走 `properties_apply` 那条，`raw_card` 也能用，
+不需要遊戲目錄）。**只准末尾新增**：`from` 预设最后一套，复制它。
+删除**没做**，而那是刻意的——删一套要搬动所有以 coordinate 为键的列，是另一把刀。
+文件里写了那句必须写的话：**超过 7 套的卡原作读不了**（它的阵列是固定长度），所以这是我们自己的卡。
+
+**这一刀中途改过一次形状，是守门改的**：第一版只抄 `Coordinate` 那个 blob，
+守门把新那一套和它的来源一比就印出来：
+
+```
+the new outfit is not a copy of the one it was taken from
+left: ([2, 5, 0, 2, 0, 0, 14, 0, 30], 26, 9, 0)    ← 新的那一套
+                                      ↑   ↑        9 列 ME、0 个额外饰品槽
+right: (…同样的衣服, 26, 27, 6)                     ← 来源那一套
+```
+
+⇒ **MaterialEditor 的列与 MoreAccessories 的额外槽不在那个 blob 里**：
+前者在 KKEx 自己那一节、以 `CoordinateIndex` 为键，后者是每套一个 `<accessorySet type="N">`。
+抄漏了的那一套会穿着同样的衣服、但贴图是预设的、额外槽整个不见 —— 看起来就是 bug，而它是。
+所以补了 `copy_sidecars`：
+- ME：**不按名字清单走**，而是走那一节里**每一个** packed 清单，抄 `ObjectType∈{1,2}`
+  且 `CoordinateIndex==来源` 的列（名字清单会在外挂加新家族时过期；
+  「一个 map 同时有 `ObjectType` 与 `CoordinateIndex`」才是这些列真正的共同形状）。
+- MoreAccessories：`extra::clone_set` 用**文字**复制那些 `<accessory .../>` 节点（原样，连不认识的属性一起），
+  并且**拒绝**已经有 set 的 outfit（外挂只读第一个同 type 的 set，第二个会是静默的死槽）。
+
+**守门三道**
+1. `adding_an_outfit_appends_and_leaves_every_existing_outfit_alone`（C001）：
+   7→8 套；**既有每一套的四项读数逐项相同**（衣服 id、饰品数、ME 列的内容、worn 的额外槽），
+   除 `Coordinate` 与 `KKEx` 以外每个区块逐位元相同、`KKEx` 必须变大、
+   既有每一套的 blob 逐位元相同、新那一套对得上来源。印 `COORDADD outfits 7->8 source=… new=…`。
+2. `the_action_writes_a_card_with_one_more_outfit`：整个动作端到端，`raw_card`、`X:/NoGame`，
+   写出来的卡真的多一套。
+3. `cloning_an_outfits_extra_slots_copies_unknown_attributes_and_refuses_an_occupied_outfit`：
+   纯测试，`unknown="keep"` 要跟着过去、空槽也算、已占用的 outfit 要拒绝、没有 set 的来源抄 0 个。
+
+**三条反面臂，各自跑过并读了输出**
+
+| 臂 | 改什么 | 它印出来的 |
+|---|---|---|
+| A | `push` 换成 `insert(1, …)`（插在中间） | `outfit 1 changed: before ([0, 0, 2, 1, …], 26, 27, 2) after ([2, 5, 0, 2, …], 26, 27, 2)` |
+| B | `copy_sidecars` 直接回 `(0,0)`（第一版的样子） | `the new outfit has 9 MaterialEditor rows, the one it was copied from has 27` |
+| C | `clone_set` 不挡已占用的 outfit | `called Result::unwrap_err() on an Ok value: 2` |
+
+**这一刀没做什么**
+- **UI 没做**：服装那一页还没有「新增一套」的按钮，今天只有 Rust 这一侧的动作（计画 §8b 的落点是两边）。
+- **删除／插入没做**，上面写了原因。
+- **只量了一张卡**（C001，7 套）；1 套的卡、`Coordinate` 不是阵列的卡走的是**拒绝**那条
+  （「這張卡的服裝區塊不是陣列」），没有实卡验过那条。
+- **ME 以外、MoreAccessories 以外**还有没有别的外挂以 coordinate 为键，**没有扫**；
+  守门的四项读数只看得到这两家。
+- 画面上没有开过这张 8 套的卡。

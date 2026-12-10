@@ -82,7 +82,7 @@ fn png_size(b: &[u8]) -> Option<[u32; 2]> {
 
 /// KKEx 里 MaterialEditor 那一节的 data map，可改。形状与 `card::me_plugin_data` 一样（`[版本, data]`，
 /// 旧卡是 map，还可能再包一层 `data`），两边要一起改。
-fn section_data(kkex: &mut Value) -> Result<&mut Value, String> {
+pub(super) fn section_data(kkex: &mut Value) -> Result<&mut Value, String> {
     let Value::Map(m) = kkex else { return Err("模组资料格式错误".into()) };
     let section = m.iter_mut()
         .find(|(k, _)| k.as_str().is_some_and(|k| k.eq_ignore_ascii_case(ME_SECTION)))
@@ -98,7 +98,7 @@ fn section_data(kkex: &mut Value) -> Result<&mut Value, String> {
 }
 /// 清单与字典都是「再包一层 msgpack bytes」。读不出来就当空的，不要把整张卡当坏卡：
 /// 一张没有任何贴图覆写的卡，这两个键可能根本不在，或是 nil。
-fn packed(data: &Value, name: &str) -> Vec<Value> {
+pub(super) fn packed(data: &Value, name: &str) -> Vec<Value> {
     mget(data, name).and_then(Value::as_slice)
         .and_then(|b| rmpv::decode::read_value(&mut Cursor::new(b)).ok())
         .and_then(|v| v.as_array().map(|a| a.to_vec())).unwrap_or_default()
