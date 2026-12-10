@@ -3396,3 +3396,46 @@ A 线那轮 `708 passed; 1 failed` 才把它照出来。已改成新的事实：
 **实机按了一次**（照 §Q.2 立下的那一步）：`studio_combo` 读到
 `current="槽 1"`／`"第 2 套"`（都在清单第一项上），**第一下按「排進來」就排进去了**
 （「＊從槽 1 複製過來」、複製 1）。
+
+## §S　痛点 #2（ME 清除贴图不即时）：实作早就对了，缺的是守门 —— 而计划估错了分母
+
+**先量缺在哪一层。** 三层分别是：
+- **语义**：原作 `RemoveMaterialTexture`（KK `MaterialEditorCharaController.cs:2920`）只把 `TexID` 设 null，
+  整列只在 `TexID`／`Offset`／`Scale` 三个都空时才被 `NullCheck` 删掉；它自己印
+  `"Save and reload character or change outfits to refresh textures."` —— **原作本来就不即时**。
+- **我们这侧的实作**：`textures.rs` 的 `apply` 第 186 行就是那条 `retain`，**语义已经逐字对上**；
+  而「清除之后画面回到原图」成立的理由是 `ApplyTextureChanges`（`OKGalleryProperties.cpp:282`）
+  写完就 `OnLoad3D()` **重开那张卡**。
+- **守门**：`textures.rs` 底下三支测试**全是 `#[ignore]`（要本机卡片）**，而且唯一碰清除的那支
+  `round_trip_on_a_real_card` 测的是「只有 TexID 的列清除后整列消失」——
+  **「带偏移的列清除后要留著」那一条，一道门都没有。**
+
+⇒ 缺的那一层是**守门**，不是功能。照计划 §2 第 3 条：不做新功能。
+
+**而计划 §2 第 5 条那句「目前没有任何一张卡带 `Offset`／`Scale`」是错的，我量翻了它。**
+新增 `#[ignore]` 诊断 `diag_rows_that_carry_offset_or_scale`（`OK_TEX_CARDS=<资料夹>`）：
+
+| 卡来源 | 卡 | ME 贴图列 | 带 TexID | 带 Offset | 带 Scale |
+|---|---:|---:|---:|---:|---:|
+| `Content/CharacterCards/CrowdAPNG` | 101 | 2953 | 2879 | **42** | **67** |
+| 本机原作卡 `UserData/chara/female` | 146 | 3749 | 3649 | **59** | **88** |
+
+而且 `rows − with_tex` = 74／100 列是**没有 TexID、只有 offset／scale** 的列 ——
+正是「清除不删列」留下来的那种列的形状。⇒ **这条分支在真卡上会走到**，这道门比计划估的值钱。
+
+**落刀**：把 `apply` 里「对著列与字典做修改 ＋ `NullCheck` ＋ `PurgeUnusedTextures`」那一段抽成
+纯函数 `edit_rows(rows, dict, outfit, changes)`。抽出来的理由是守门本身：`apply` 要一张真卡，
+而卡不进版控 ⇒ 任何钉清除语义的门都只能是 `#[ignore]`，等于没有门。
+
+**守门**（不需要卡片，平常就会跑）`clearing_a_texture_keeps_the_rows_offset_and_scale` 三件：
+① 带偏移的列清除后**列还在**、`TexID` 变 null、偏移**原封不动**、没人引用的字典项被 purge；
+② 只有 `TexID` 的列清除后整列消失（`NullCheck`）；③ 同材质别的属性不受波及、它的字典项不被 purge。
+
+**反面臂**：把清除实作成 `rows.remove(i)`（删整列）⇒ `带偏移的列被整列删掉了：[]`，还原后绿。
+
+**明写没做的那一半**：
+- **画面那一半守不住**（计划 §2 第 5 条本来就这么说）：这道门钉的是**资料**。
+  今天「清除之后画面回到原图」靠的仍是**重开整张卡**；以后有人为了省开卡时间改成增量套用，
+  这道门**不会响**（它只看 `edit_rows` 的结果）。真要守住画面，要的是「送到着色器的贴图 handle 变了」
+  那个计数，不是截图比对。
+- 没有回去用真卡跑一次 `round_trip`（它要 `OK_TEX_CARD`，而那条路这几天被工作卡的既有断口挡著）。
