@@ -25971,3 +25971,17 @@ to be 1, but it was 0`）；② **真的在画面上走一轮** —— 这个 bu
 - kage 保留 `Shader Forge/toon_eyew_lod0`：c04 c05 c11 → **淡紫**，c07 c09 → **黑**（5／5 有色）
 ⇒ 8／8 落在「kage 有没有被切 shader」这条线上。推论（没量）：原作 kage 在贴图为 null 时，KKUTS 画白、toon_eyew 画它自己的 `_Color`（或别的来源）；我们开臂一律近白，**在没被切的 5 张上必错**。淡紫与黑之间的分界（c04 c05 c11 vs c07 c09）**这份资料解释不了**：c04 只有 slot 0 的灰色覆写、c05 c11 是 slot 0 切 Az、c07 c09 什么都没有 —— 没有一个共同项把淡紫三张分出来 ⇒ 未解。
 **原作侧槽归属仍是推论**（264-151）：「环落在宽阴影块」是目视；`parts.tsv` 只记材质不记像素。
+
+## 264-153（2026-12-11，F 树，f-yvonne）：环是谁画的 —— **我们这侧：6 张的环 100% 来自 `cf_O_eyeline_kage`（藏掉它环整个消失）；c09（与 CLI 上的 c07）开臂还多涂了一个部件 `cf_O_eyeline`（slot 0 笔画）**，而这两张正是原作环是**黑**的那两张 ⇒ 黑环很可能是 slot 0 的笔画 mesh 被画成实心 `eyelineColor`（量到是 (0,0,0,1)）；原作侧的轮廓比对**没做成**（取景尺度不同、阈值失败），不报读数
+
+**输入**：读卡器，KK 安装，outfit 0，head 取景，refine 开（头部无布料区域）；臂 `OK_HEAD_DETAIL_TAKEN_OFF`（E `33646c019`，F 合并 `bf044e1c3`）。趟 `KageHide1211_1`／`_0`（两臂、c01 c02 c03 c04 c05 c09 c10 c11，`--exec ok.Debug.DumpParts`，`--variants hidekage=ok.Debug.HideParts cf_O_eyeline_kage`），各 0 failed / 8 tried。
+**工具的坑（已绕开，照实记）**：`--variants` 的命令会**留到下一张卡**——`ok.Debug.HideParts` 是 CVar，c01 之后每张卡的「一般」图开卡时 kage 已经 `debug_hidden=1`（DumpParts：c01 0、c02 1、c04 1）⇒ 这一趟只有 c01 的一般图是「kage 显示」。所以「显示」那一臂改用 `HeadDetail1211_1`（同臂、同码路径；卡片测试那笔 commit 只加 ignored 测试，lib 不变）；c01 同趟 vs 前一趟「显示」只差 7 px（>9），当跨趟噪声的量级。
+**切法一（我们这侧，藏掉 kage）**，两臂差 >9 的像素数：
+- 开臂「显示 vs 藏 kage」：c01 9211、c02 8597、c04 7880、c05 8130、c10 8662、c11 8184；且「开臂藏 kage vs 关臂」只剩 0～13 px ⇒ **这 6 张我们的环 100% 是 `cf_O_eyeline_kage` 画的**。
+- **c09 例外**：「显示 vs 藏 kage」只 16 px、「开臂藏 kage vs 关臂」9263 px ⇒ 藏掉 kage 环还在；目视开臂 c09 的睫毛笔画整个不见、换成白块。
+- c03（对照，臂不写）：三项都约 190～198 px，臂对它无作用。
+- 关臂：藏 kage 前后 0～18 px ⇒ 关臂时 kage 本来就画不出东西（被 clip 掉，与 A 线 `_Cutoff` 的说法一致）。
+**为什么 c09 不同**：CLI 开臂（`Saved/Converted/HdArm1211`）逐张列出臂换掉的部件：c01 c02 c04 c05 c10 c11 只有 `cf_o_eyeline_kage/412`；**c07 c09 还有 `cf_o_eyeline/412`**（slot 0 笔画）。对照 264-152：c07 c09 卡内**没有任何**眼线 ME 条目，其余 6 张都有 ME 换掉 `cf_m_eyeline_00_up` 的 `maintex` ⇒ 只有 c07 c09 的 slot 0 贴图也落到没装的 mod、变成 null。
+**而 c07 c09 正是原作环为黑的两张**，`materials[0]._Color=eyelineColor(0,0,0,1)`（264-151 读数）。配上 A 线读的 `ForgeEyeWhiteLodProgram`（白贴图 ⇒ 不 clip、`rgb=_Color`）⇒ **推论（没在原作侧逐材质量）：c07 c09 的黑环是 slot 0 笔画 mesh 被画成实心 `eyelineColor`**；我们开臂把同一个部件画成白 ⇒ 部件对、颜色错（我们没乘 `_Color`）。这推翻 264-151 里「我们的环是 slot 1」对 c09 的说法：c09 我们的环是 slot 0。
+**协调者的推导**（kage 留 toon_eyew 时原作 kage 画成近白的 `skinMainColor` ⇒ c04 c09 有色的环不是 kage 画的）：c09 这一半现在有了替代来源（slot 0，黑）；c04 c05 c11 的淡紫来源仍未解（A 线在量 `eyeshadowColor`）。
+**切法二（原作侧轮廓）没做成**：以「我们的环 mask」（显示 vs 藏 kage；c09 用开臂 vs 关臂）对「参考上按颜色阈值取的环 mask」，平移搜寻 ±12／±6 px 求 IoU：c01 0.15、c02 0.12、c10 0.81、c04 0.42、c05 0.40、c11 0.08、c09 0.62，**最佳平移多半撞到搜寻边界**、参考与读卡器的脸大小目视就不同（只平移不缩放），c11 的淡紫阈值只抓到 956 px ⇒ 这组数**不是读数**，不拿来下结论。要做对得先把参考对上读卡器的尺度（或在原作侧逐材质取图）。
