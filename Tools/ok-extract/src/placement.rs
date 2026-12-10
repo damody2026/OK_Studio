@@ -899,8 +899,8 @@ mod parent_tests {
                 body.names.iter().any(|n| n == name), world.is_some(), chain.is_some());
         }
         eprintln!("JOINTS wanted={} resolved={}", wanted.len(), resolved);
-        assert!(body.names.len() > 100, "this card's body skeleton is too small to prove anything: {}", body.names.len());
-    }
+        assert!(body.names.len() > 100, "this card's body skeleton is too small to prove anything: {}", body.names.len());
+    }
 
     /// **Every attach point the editor offers must actually resolve** -- and the list is now 91 entries, because
     /// 痛点 §8a(i) added the 36 body joints KK_MoreAccessoryParents offers (15 finger joints x L/R, the two
