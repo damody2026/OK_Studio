@@ -51,11 +51,17 @@ pub(crate) const CLOTHES_PART_IDS:[&str;9]=["reader.appearance.part_top","reader
  "reader.appearance.part_bra","reader.appearance.part_shorts","reader.appearance.part_gloves",
  "reader.appearance.part_pantyhose","reader.appearance.part_socks","reader.appearance.part_shoes_inner",
  "reader.appearance.part_shoes_outer"];
-/// The text-table id of each original accessory category (121..130), used as `{category}` of the slot rows.
-pub(crate) const ACCESSORY_CATEGORY_IDS:[(i32,&str);10]=[(121,"reader.appearance.acs_hair"),(122,"reader.appearance.acs_head"),
- (123,"reader.appearance.acs_face"),(124,"reader.appearance.acs_neck"),(125,"reader.appearance.acs_body"),
- (126,"reader.appearance.acs_waist"),(127,"reader.appearance.acs_leg"),(128,"reader.appearance.acs_arm"),
- (129,"reader.appearance.acs_hand"),(130,"reader.appearance.acs_private")];
+/// Each original accessory category (121..130): its number, the text-table id used as `{category}` of the slot
+/// rows, and the fallback name for a consumer with no text table of its own (OK Studio's panel is drawn in one
+/// language). **One list**: `targets()` below reads the names from here instead of keeping a second copy beside
+/// the ids, and the `accessory_items` action hands the same three columns to the panel, so a panel never writes
+/// its own list of the ten (plan §E.2c-b; same reason the attach points come from `properties`' `parents`).
+pub(crate) const ACCESSORY_CATEGORY_IDS:[(i32,&str,&str);10]=[
+ (121,"reader.appearance.acs_hair","髮飾"),(122,"reader.appearance.acs_head","頭飾"),
+ (123,"reader.appearance.acs_face","臉部配件"),(124,"reader.appearance.acs_neck","頸部配件"),
+ (125,"reader.appearance.acs_body","身體配件"),(126,"reader.appearance.acs_waist","腰部配件"),
+ (127,"reader.appearance.acs_leg","腿部配件"),(128,"reader.appearance.acs_arm","手臂配件"),
+ (129,"reader.appearance.acs_hand","手部配件"),(130,"reader.appearance.acs_private","私密部位配件")];
 pub fn targets()->Vec<Target>{
  let mut t=Vec::new();
  for (key,label,cat,section,path) in [
@@ -92,7 +98,7 @@ pub fn targets()->Vec<Target>{
   let mut c=target(&format!("sub{cat}"),label,&format!("sub{cat}"),cat,"clothes",&format!("subPartsId.{i}"));c.block="Coordinate".into();t.push(c);
  }
  // Every original accessory slot can select every original accessory category.
- for i in 0..20 {for ((cat,id),label) in ACCESSORY_CATEGORY_IDS.into_iter().zip(["髮飾","頭飾","臉部配件","頸部配件","身體配件","腰部配件","腿部配件","手臂配件","手部配件","私密部位配件"]){
+ for i in 0..20 {for (cat,id,label) in ACCESSORY_CATEGORY_IDS {
   let mut c=target(&format!("accessory{i}_{cat}"),&format!("配件欄 {}：{label}",i+1),"accessory",cat,"accessory",&format!("parts.{i}.id"))
    .with("n",J::from(i+1)).with("category",J::from(id));c.block="Coordinate".into();t.push(c);
  }}
@@ -203,6 +209,12 @@ pub(crate) const ITEM_PAGE_MAX:usize=48;
 /// `entry`'s `extra` map, `main_ab`, `main_data`, `main_tex` -- the picker needs none of them.
 ///
 /// Returns `(total in this category, the rows of this page)`.
+/// The ten accessory categories as the picker needs them: the number, the text-table id, and the name for a
+/// consumer with no text table of its own. **The one list** is `ACCESSORY_CATEGORY_IDS`, which `targets()` reads
+/// too -- a panel that kept its own copy is what this exists to prevent (plan §E.2c-b).
+fn accessory_categories()->Vec<J>{
+ ACCESSORY_CATEGORY_IDS.iter().map(|(id,label_id,label)|json!({"id":id,"label_id":label_id,"label":label})).collect()
+}
 fn accessory_item_rows(items:&[Item],category:i32,page:usize,page_size:usize)->(usize,Vec<J>){
  let page_size=page_size.clamp(1,ITEM_PAGE_MAX);
  let of_category=||items.iter().filter(|i|i.entry.category_no==category);
@@ -713,12 +725,14 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
   // watch, and the disk half is one `catalog-v1-<sig>.json` for that root.
   "accessory_items"=>{
    let category=r["category"].as_i64().map(|n|n as i32).ok_or("缺少飾品分類")?;
-   if !ACCESSORY_CATEGORY_IDS.iter().any(|(c,_)|*c==category){return Err(format!("不是飾品分類：{category}"));}
+   if !ACCESSORY_CATEGORY_IDS.iter().any(|(c,_,_)|*c==category){return Err(format!("不是飾品分類：{category}"));}
    let page=r["page"].as_u64().unwrap_or(0) as usize;
    let page_size=r["page_size"].as_u64().unwrap_or(ITEM_PAGE_MAX as u64) as usize;
    let (total,rows)=accessory_item_rows(&items,category,page,page_size);
+   // The ten categories ride along so the panel can offer them without a list of its own, and without the
+   // `catalog` action (43.5 MiB) whose targets would otherwise be the only place they are named.
    Ok(json!({"valid":true,"category":category,"total":total,"page":page,
-             "page_size":page_size.clamp(1,ITEM_PAGE_MAX),"items":rows}))},
+             "page_size":page_size.clamp(1,ITEM_PAGE_MAX),"items":rows,"categories":accessory_categories()}))},
   "thumbnails"=>{let keys=r["keys"].as_array().ok_or("缺少縮圖清單")?;if keys.len()>48{return Err("縮圖分頁超過上限".into());}let mut out=Vec::new();for k in keys {let key=k.as_str().ok_or("縮圖識別碼錯誤")?;if let Some(i)=items.iter().find(|i|i.key==key){out.push(json!({"key":key,"path":thumb(root,cache,i)?}));}}Ok(json!({"valid":true,"thumbnails":out}))},
   "verify"=>{
    let original=crate::gamefs::read(text(&r,"card")?).map_err(|e|e.to_string())?;
@@ -790,16 +804,51 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
   assert_eq!(other,1,"a category is a category");
  }
 
+ /// **The ten categories the picker offers are the list `targets()` already names them by, not a second one.**
+ ///
+ /// OK Studio's panel is drawn in one language and has no text table, so it needs the names; before this it would
+ /// have had to keep its own ten, and then the Studio's 頭飾 and the reader's 頭飾 could drift apart with nothing
+ /// noticing. So the names ride on the action, and the assertion that keeps them one list is the last one here:
+ /// every accessory target's label ends with its category's name. A second list in `targets()` fails it.
+ ///
+ /// Arms (2026-12-10, each one run and its output read, `EXIT=101` with its own message): `take(9)` in
+ /// `accessory_categories` -> `ten original accessory categories, left: 9 right: 10`; empty the name of 123 ->
+ /// `category 123 has no name for a consumer without a text table`; give `targets()` its own ten names again with
+ /// 頭飾 spelled 頭部飾品 -> `target accessory0_122 is named 配件欄 1：頭部飾品 but the picker is told 頭飾`.
+ /// That last one is the arm that matters: it is a second list, and it is what this gate is here to refuse.
+ #[test]
+ fn the_picker_is_offered_the_one_list_of_accessory_categories(){
+  let categories=accessory_categories();
+  assert_eq!(categories.len(),10,"ten original accessory categories");
+  let ids:Vec<i64>=categories.iter().map(|c|c["id"].as_i64().unwrap()).collect();
+  assert_eq!(ids,(121..=130).collect::<Vec<i64>>(),"121..130, in order");
+  let targets=targets();
+  for c in &categories {
+   let (id,label_id,label)=(c["id"].as_i64().unwrap() as i32,c["label_id"].as_str().unwrap_or(""),c["label"].as_str().unwrap_or(""));
+   assert!(!label.is_empty(),"category {id} has no name for a consumer without a text table");
+   assert!(label_id.starts_with("reader.appearance.acs_"),"category {id} label id is {label_id}");
+   // The agreement: slot 1's target for this category is named 「配件欄 1：<name>」 by `targets()`.
+   let t=targets.iter().find(|t|t.key==format!("accessory0_{id}")).unwrap_or_else(||panic!("no target for category {id}"));
+   assert!(t.label.ends_with(label),"target {} is named {} but the picker is told {label}",t.key,t.label);
+   assert_eq!(t.label_args.get("category").and_then(|v|v.as_str()),Some(label_id),"target {} names another id",t.key);
+  }
+ }
+
  /// **The measured bound on one page's payload, and it must not grow across repeated calls.** The second half is
  /// the one this project has already been bitten by: a count that creeps with each open (`posts` grew 2->3->4->5
  /// because every `SetupStudioView` spawned a volume and destroyed none). A single call cannot see that.
  ///
- /// The numbers, measured 2026-12-08 against `D:/KoikatuSunshinezz` (39,133 items, 53 categories, 17,595 of them
- /// in the ten accessory categories): the worst 48-row report over every accessory category and page is
- /// **10,452 bytes** (category 129, page 3; that is the whole report, this action's wrapper included), while the
- /// same page built from whole `Item`s is **51,534** -- arm D below, same ruler, same page -- and the whole
- /// `catalog` action is **45,564,490**. So the cap sits between the lean shape and the full one: **1.57x** above
- /// what this gate measures, **3.14x** under what the regression costs. It is not a round number picked by hand.
+ /// The numbers, measured against `D:/KoikatuSunshinezz` (39,133 items, 53 categories, 17,595 of them in the ten
+ /// accessory categories): the worst 48-row report over every accessory category and page is **11,203 bytes**
+ /// (category 129, page 3; that is the whole report, this action's wrapper included), while the same page built
+ /// from whole `Item`s is **51,534** -- arm D below, same ruler, same page -- and the whole `catalog` action is
+ /// **45,564,490**. So the cap sits between the lean shape and the full one: **1.46x** above what this gate
+ /// measures, **3.14x** under what the regression costs. It is not a round number picked by hand.
+ ///
+ /// 11,203 is 2026-12-11, after the ten categories started riding along (E2c-b needs them, and a panel with no
+ /// text table of its own would otherwise keep a second list): **751 bytes** more than the 10,452 this same gate
+ /// printed on 2026-12-08. Both came out of this gate, so the difference is the `categories` block and nothing
+ /// else; the cap did not move.
  ///
  /// A standalone script written while drafting this reported **11,038** for the same category and page. That
  /// script is gone; the two differ by 586 bytes and the difference is unread. The cap is set against the number
@@ -824,7 +873,7 @@ pub fn request(root:&Path,path:&Path)->Result<J,String>{
   // Four rounds in one process, which is how the panel calls it: round 1 fills the catalogue, 2..4 must cost the
   // same bytes. A leak would make the later rounds bigger.
   for round in 0..4 {
-   for (category,_) in ACCESSORY_CATEGORY_IDS {
+   for (category,_,_) in ACCESSORY_CATEGORY_IDS {
     for page in 0..4 {
      let body=json!({"action":"accessory_items","cache":dir.join("cache"),"category":category,"page":page});
      let path=dir.join("request.json");fs::write(&path,serde_json::to_vec(&body).unwrap()).unwrap();

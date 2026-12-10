@@ -18753,3 +18753,76 @@ E2c-a 的验证趟里我要「逐模组印 `passed=N`」，于是给了三个 `-
 **`0166566af` 的「22/6」作废，真正的数是 16/2**。
 照「同一笔提交里两处说法相反时，读的人照摘要走」—— 一个错的数字留在讯息里而更正只在对话里，
 下一个人读到的是那个错的。
+
+## 2026-12-11（五）　一条把双引号写在原生参数里的反面臂，和一个套不上去的编辑长得一模一样
+
+E2c-b（OK Studio 的飾品挑素材面板）的四条 UE 反面臂，第一轮三条都回 `EDIT_HITS=0`。
+而那个锚点**就在档案里**：`if (Name == TEXT("accessory_change")) return 1;` 在
+`OKSceneActor.cpp:85`，`grep -c` 数出来是 1。
+
+原因是**参数怎么到 python 的**：臂的壳是 PowerShell（建置要用它，见下一笔），
+而 PowerShell 把原生程式的参数重新拼一次字串，**内嵌的 `"` 会被吃掉**
+⇒ python 收到的 `old` 是 `if (Name == TEXT(accessory_change)) return 1;`，当然数到 0。
+同一轮还有一条是另一个原因：多行的锚点写的是 `\n`，而那两个档案是 CRLF。
+
+修正：**锚点与替换文字都走档案**，不走 argv（`uearm2.py` 读两个档案），
+而多行锚点不自己打字、**从档案本身按行切出来**（`lines[3653:3661]`）。
+四条臂重跑后各自响了，各自的讯息都读了（§L.2 的表）。
+
+而这一笔要记的是**那个症状**：`EDIT_HITS=0` 和「这一刀没有这个失效模式」长得一模一样 ——
+一条臂没响，第一问永远是「我那个编辑真的套上了吗」（2026-12-08 已经付过一次，那次是缩排少一格）。
+工具**大声拒绝**（`assert count==1`）而不是静默替换 0 处，是这两次都能被读出来的唯一原因。
+
+## 2026-12-11（五）　一个用字串比对找 JSON 栏位的断言，在程式没坏的时候就会红
+
+同一天，`AppearanceChangesMerge` 第一次跑就红一条：
+`Expected 'the first apply's change is still there' to be true`，
+而它写的是 `Twice.Contains(TEXT("\"slot\":3"))`。
+
+**红的是断言自己，不是程式**：`FJsonSerializer::Serialize(..., TJsonWriterFactory<>::Create(&Out))`
+预设是**有空白、有换行**的 writer ⇒ 写出来的是 `"slot": 3`，而比对找的是 `"slot":3`。
+同一道门里另外几条字串比对（`addMove.2.0.0`、`accessory_copy`、`Old Hat`）照样是绿的，
+因为那几个是**键名或值的文字**，不隔着 writer 的排版。
+
+修正：那一条改成**解析完再数**（走访 `Rows2`，数 `op == accessory_change && slot == 3` 的笔数 == 1）。
+留下来的规矩：**要断言 JSON 的结构就解析它**；字串比对只用在「这个名字还在不在」这种问题上，
+不要用在数字、空白、栏位顺序上 —— 那三样是 writer 的自由度，不是程式的行为。
+
+## 2026-12-11（五）　建置命令走 Bash 时反斜线被吃掉，而 UE 把 C4458 当错误
+
+两件小事，同一轮里各挡了一次：
+
+1. `Build.bat ... -project=E:\OpenKoikatsu\OpenKoikatsu.uproject` 经 Bash 工具送出去时
+   反斜线被吃掉，UBT 收到的是 `E:OpenKoikatsuOpenKoikatsu.uproject`，回
+   `Unable to find project file based on argument`、`Result: Failed (OtherCompilationError)`、
+   `Total execution time: 0.06 seconds` ⇒ **0.06 秒就结束的建置不是建置**。
+   建置一律走 PowerShell 工具（单引号包路径）。
+2. `void ReadAccessoryItems(int32 Category, int32 Page)` —— `Category`／`Page` 是
+   `SOKStudioPanel` 的成员名字，而这个专案的 UE 建置把 **C4458（宣告隐藏类别成员）当错误**，
+   同一行报了 10 次（每个 translation unit 一次）。改成 `InCategory`／`InPage`；
+   **把它们再指派给同名 local 也一样红**（第二轮就是这样又失败一次）。
+
+## 2026-12-11（五）　一个还原来源档的拷贝保留了 mtime，而建置就留着反面臂不放
+
+E2c-b 的四条 UE 反面臂逐条跑过、各自响了，臂与臂之间用 `Copy-Item "$sp\panel-e2cb.bak" $panel -Force`
+把档案还原。**然后最终那一趟建置是绿的，而十道 appearance 守门里有三道红**，
+而红的那几条的讯息**逐字就是臂 g1 与臂 m2 的讯息**（`'a change and an edit are two requests' to be 2,
+but it was 1`、`'another slot's change is kept' to be 1, but it was 0`）。
+
+而当下源码是对的：`grep` 数得出 `KindOf` 的那一行与 `RemoveAll` 的那一段都在，内容也对。
+⇒ **DLL 和源码不是同一份东西**。
+
+原因：**Windows 的 `Copy-Item` 保留来源档的 LastWriteTime**。`.bak` 是臂之前存的，
+所以还原之后那个档的 mtime **比臂编出来的 `.obj` 还旧** ⇒ UBT 看它是「已经是最新的」，
+整个不重编，连结出来的 DLL 里留着臂的程式码。建置回 `EDITOR_EXIT=0`、也印出
+`Link [x64] UnrealEditor-OKStudio.dll` —— **那两样都不是「这一份源码编过」的证据**。
+
+修正：还原之后**打一次时间戳**（`(Get-Item $f).LastWriteTime = Get-Date`），而且**前后各算一次 MD5**
+贴在输出里，证明动的只有时间不是内容（四个档四对雜凑逐字相同）。重建之后 40 actions、
+`Link UnrealEditor-OKStudio.dll`，十道门全绿。
+
+留下来的规矩：**一个「还原 → 重建 → 这是最终证据」的流程，还原那一步要动时间戳**；
+而「建置 exit 0 ＋ 有 Link 行」只说得出那一趟连结过，说不出**连结的是哪一份源码** ——
+这和 2026-12-08 那笔「`0 action(s)` 不是证据」是同一个洞的两面：那次是没动作，这次是动作数不够。
+每一条臂自己的读数仍然有效（臂是**改**档案，mtime 变新，真的重编过）；
+坏掉的只有「臂跑完之后那一趟」。

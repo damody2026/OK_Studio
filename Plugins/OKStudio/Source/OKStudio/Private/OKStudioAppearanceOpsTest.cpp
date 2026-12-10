@@ -3,6 +3,7 @@
 #include "Misc/Paths.h"
 #include "OKSceneDocument.h"
 #include "SOKStudioPanel.h"
+#include "OKSceneActor.h"
 #if WITH_DEV_AUTOMATION_TESTS
 
 // E1 (Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md §E.1a): a scene character carries her appearance edits, and the build
@@ -148,7 +149,14 @@ bool FOKAppearanceOpsReachesEveryOpenTest::RunTest(const FString&)
 	TestTrue(TEXT("the old work cards are dropped"), Drop != INDEX_NONE);
 	TestTrue(TEXT("and the request is written"), Write != INDEX_NONE);
 	TestTrue(FString::Printf(TEXT("dropped before the request is written (%d < %d)"), Drop, Write), Drop != INDEX_NONE && Write != INDEX_NONE && Drop < Write);
-	TestTrue(TEXT("and the work card is named by object id"), Resolve.Contains(TEXT("%d-%s.png")) && Resolve.Contains(TEXT("ObjectId,")));
+	// E2c-b: one character can need more than one pass (ok-extract refuses a change op beside edits), so the name
+	// is a stem plus the pass number, and the one-pass case keeps the old name. The bound is still the two things
+	// that make it a constant -- named by object id, old ones dropped before anything is written -- but the
+	// constant moved: up to one file per pass, and the passes come from the edits the person made, not from how
+	// many times she is rebuilt.
+	TestTrue(TEXT("and the work card is named by object id"), Resolve.Contains(TEXT("%d-%s")) && Resolve.Contains(TEXT("ObjectId,")));
+	TestTrue(TEXT("and each pass has its own file"), Resolve.Contains(TEXT("%s-%d.png")));
+	TestTrue(TEXT("the passes are the groups"), Resolve.Contains(TEXT("AppearanceOpGroups(")));
 	// The rebuild key: the hash, not the text (the key is printed into the log and used as a cache key).
 	const FString Key = OKFunctionBody(Code, TEXT("FString PrepareKey(const FOKSceneCharacter& C)"));
 	TestTrue(TEXT("the rebuild key was found"), Key.Len() > 100);
@@ -284,9 +292,15 @@ bool FOKAppearanceEditsStagedOnlyTest::RunTest(const FString&)
 	TestEqual(TEXT("and the rows touch AppearanceOps only in the clear button"), OKCount(Rows, TEXT("AppearanceOps")), 2);
 	TestEqual(TEXT("one apply writes it, through the merge"), OKCount(Apply, TEXT("MergeAppearanceEdits")), 1);
 	TestEqual(TEXT("and one rebuild per apply"), OKCount(Apply, TEXT("Changed()")), 1);
-	// 件不在這裡：這一段裡沒有任何 type／id 的欄位名。`"id"` 帶引號，因為 `Id`（物件編號）到處都是。
-	TestEqual(TEXT("no accessory type is staged"), OKCount(Rows, TEXT("type")), 0);
-	TestEqual(TEXT("no accessory id is staged"), OKCount(Rows, TEXT("\"id\"")), 0);
+	// 件**還是不走 `edits`**（送進去會被逐字拒絕，`找不到可編輯欄位`），而 E2c-b 之後它走的是一筆
+	// `accessory_change` op ⇒ 這兩條守的東西沒有變，變的是怎麼寫：這一段讀素材時出現的 `"id"` 是 op 的
+	// 欄位名，不是暫存的鍵。所以斷言的是**沒有一個暫存的鍵叫 type 或 id**，而件只從 `AccessoryChangeOp`
+	// 出去（換上一件與脫下各一處），而那一筆也是暫存的：按「套用」才寫。
+	TestEqual(TEXT("no accessory type is staged as a field"), OKCount(Rows, TEXT("TEXT(\"type\")")), 0);
+	TestEqual(TEXT("no accessory id is staged as a field"), OKCount(Rows, TEXT("AccKey(Slot, TEXT(\"id\")")), 0);
+	TestEqual(TEXT("the item leaves through the change op, once"), OKCount(Rows, TEXT("AccessoryChangeOp(Slot, AccPickCategory, AccPickItems[AccPickAt])")), 1);
+	TestEqual(TEXT("and taking it off through the same one"), OKCount(Rows, TEXT("AccessoryChangeOp(Slot, AccPickCategory, nullptr)")), 1);
+	TestEqual(TEXT("the change is staged too, not written"), OKCount(Apply, TEXT("MergeAccessoryChanges")), 1);
 	UE_LOG(LogTemp, Display, TEXT("OK studio appearance edits staged rows=%d apply=%d code=%d valid=1"), Rows.Len(), Apply.Len(), Code.Len());
 	return true;
 }
@@ -335,6 +349,154 @@ bool FOKAppearanceReadSecondsTest::RunTest(const FString&)
 	TestTrue(TEXT("and the measured value reaches the note"), OKCount(Read, TEXT("Took")) >= 3);
 	UE_LOG(LogTemp, Display, TEXT("OK studio appearance seconds read=%d took=%d valid=1"),
 		Read.Len(), OKCount(Read, TEXT("Took")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKAppearanceChangesMergeTest, "OpenKoikatsu.Studio.AppearanceChangesMerge",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKAppearanceChangesMergeTest::RunTest(const FString&)
+{
+	// 換件（E2c-b）併進 `AppearanceOps` 的那一支。失效模式四個，而每一個在「換一次件」上都正常：
+	// ①同一槽留下兩筆（舊的那一筆可能贏，使用者看到的是上一件）②把別槽的換件一起丟掉
+	// ③把逐欄 edits 或別的 op 丟掉（E2a 調好的位移就不見了）④既有文字不是陣列時照樣寫出去。
+	const FString Existing = TEXT("[{\"key\":\"accessory.parts.3.addMove.2.0.0\",\"value\":1.5},")
+		TEXT("{\"op\":\"accessory_change\",\"slot\":3,\"category\":122,\"id\":11,\"name\":\"Old Hat\"},")
+		TEXT("{\"op\":\"accessory_change\",\"slot\":7,\"category\":121,\"id\":22,\"name\":\"Ribbon\"},")
+		TEXT("{\"op\":\"accessory_copy\",\"from_outfit\":0,\"slots\":[1]}]");
+	TMap<int32, TSharedPtr<FJsonObject>> Staged;
+	Staged.Add(3, SOKStudioPanel::AccessoryChangeOp(3, 122, nullptr));
+	FString Out;
+	if (!SOKStudioPanel::MergeAccessoryChanges(Existing, Staged, Out)) { AddError(TEXT("the merge refused a good input")); return false; }
+	TArray<TSharedPtr<FJsonValue>> Rows;
+	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Out), Rows)) { AddError(TEXT("the merge did not write a JSON array: ") + Out.Left(200)); return false; }
+	auto Changes = [&Rows](int32 Slot)
+	{
+		TArray<TSharedPtr<FJsonObject>> Found;
+		for (const TSharedPtr<FJsonValue>& V : Rows)
+		{
+			const TSharedPtr<FJsonObject>* O = nullptr;
+			FString Name;
+			double At = 0;
+			if (V.IsValid() && V->TryGetObject(O) && O && (*O)->TryGetStringField(TEXT("op"), Name) && Name == TEXT("accessory_change")
+				&& (*O)->TryGetNumberField(TEXT("slot"), At) && int32(At) == Slot) Found.Add(*O);
+		}
+		return Found;
+	};
+	TestEqual(TEXT("four rows: the edit, the other slot, the copy op, and the one change"), Rows.Num(), 4);
+	TestEqual(TEXT("slot 3 is named once, not twice"), Changes(3).Num(), 1);
+	TestEqual(TEXT("another slot's change is kept"), Changes(7).Num(), 1);
+	TestTrue(TEXT("the plain edit survives"), Out.Contains(TEXT("addMove.2.0.0")));
+	TestTrue(TEXT("and so does another kind of op"), Out.Contains(TEXT("accessory_copy")));
+	TestFalse(TEXT("the replaced change is gone"), Out.Contains(TEXT("Old Hat")));
+	// 脫下那一筆要帶著分類（target key 是 `accessory<槽>_<分類>`），而 `id` 要是 null，不是 0。
+	const TArray<TSharedPtr<FJsonObject>> Off = Changes(3);
+	if (Off.Num() == 1)
+	{
+		double Category = 0;
+		TestTrue(TEXT("a take-off still carries its category"), Off[0]->TryGetNumberField(TEXT("category"), Category) && int32(Category) == 122);
+		const TSharedPtr<FJsonValue> Id = Off[0]->Values.FindRef(TEXT("id"));
+		TestTrue(TEXT("and its id is null, not zero"), Id.IsValid() && Id->Type == EJson::Null);
+	}
+	// 換上一件：六個欄位一個不多一個不少（`accessory_ops::changes` 讀的那幾個）。
+	const TSharedRef<FJsonObject> Item = MakeShared<FJsonObject>();
+	Item->SetStringField(TEXT("key"), TEXT("mod:test.mod:122:77"));
+	Item->SetNumberField(TEXT("id"), 77);
+	Item->SetStringField(TEXT("name"), TEXT("Test Hat"));
+	Item->SetStringField(TEXT("guid"), TEXT("test.mod"));
+	Item->SetStringField(TEXT("parent"), TEXT("a_n_headtop"));
+	Item->SetBoolField(TEXT("hide_hair"), true);
+	const TSharedPtr<FJsonObject> On = SOKStudioPanel::AccessoryChangeOp(5, 122, Item);
+	TArray<FString> Fields;
+	for (const TPair<FString, TSharedPtr<FJsonValue>>& Pair : On->Values) Fields.Add(Pair.Key);
+	Fields.Sort();
+	TestEqual(TEXT("the op carries exactly what patch needs"), FString::Join(Fields, TEXT(",")),
+		FString(TEXT("category,guid,hide_hair,id,name,op,parent,slot")));
+	// 累積：第二次只送別槽，前一次那一筆要還在。
+	TMap<int32, TSharedPtr<FJsonObject>> Again;
+	Again.Add(5, On);
+	FString Twice;
+	if (!SOKStudioPanel::MergeAccessoryChanges(Out, Again, Twice)) { AddError(TEXT("the second merge refused")); return false; }
+	TArray<TSharedPtr<FJsonValue>> Rows2;
+	FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Twice), Rows2);
+	TestEqual(TEXT("applying twice accumulates, it does not cover"), Rows2.Num(), 5);
+	// 不用字串比對找那一筆：預設的 writer 是有空白的（`"slot": 3`），而那會讓這一條在程式沒壞時就紅
+	// （2026-12-10 真的紅過一次，而紅的是這一條自己）⇒ 解析完再數。
+	int32 StillThere = 0;
+	for (const TSharedPtr<FJsonValue>& V : Rows2)
+	{
+		const TSharedPtr<FJsonObject>* O = nullptr;
+		FString Name;
+		double At = 0;
+		if (V.IsValid() && V->TryGetObject(O) && O && (*O)->TryGetStringField(TEXT("op"), Name) && Name == TEXT("accessory_change")
+			&& (*O)->TryGetNumberField(TEXT("slot"), At) && int32(At) == 3) ++StillThere;
+	}
+	TestEqual(TEXT("the first apply's change is still there, once"), StillThere, 1);
+	// 空的暫存集：那會寫出 `[]`，而消費者正是拒絕它的（OKSceneActor.cpp 的 AppearanceOpGroups）。
+	FString Empty = TEXT("untouched");
+	const TMap<int32, TSharedPtr<FJsonObject>> None;
+	TestFalse(TEXT("an empty staged set is refused"), SOKStudioPanel::MergeAccessoryChanges(Existing, None, Empty));
+	TestEqual(TEXT("and it did not write anything"), Empty, FString(TEXT("untouched")));
+	FString Kept = TEXT("untouched");
+	TestFalse(TEXT("a non-array existing value is refused"), SOKStudioPanel::MergeAccessoryChanges(TEXT("not an array"), Staged, Kept));
+	TestEqual(TEXT("and that one is not written either"), Kept, FString(TEXT("untouched")));
+	UE_LOG(LogTemp, Display, TEXT("OK studio accessory changes merge rows=%d twice=%d fields=%s valid=1"),
+		Rows.Num(), Rows2.Num(), *FString::Join(Fields, TEXT(",")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKAppearanceOpGroupsTest, "OpenKoikatsu.Studio.AppearanceOpsAreCutIntoRequests",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKAppearanceOpGroupsTest::RunTest(const FString&)
+{
+	// ok-extract **拒絕**把換件（`accessory_change`）或複製／轉移和別的東西放在同一個請求裡
+	// （「換飾品要單獨送出」／「飾品複製／轉移要單獨送出」）⇒ 一個角色只要同時有「挑了件」與「調了位移」，
+	// 一趟就開不起來，而畫面上看到的是她整個不出現。這道門守的是那個切法：順序不變、換件與複製各自一趟、
+	// 一般 op 與 edits 同一趟、每組不超過 64 筆。
+	auto Of = [this](const FString& Json, int32 Expected, const FString& What)
+	{
+		TArray<AOKSceneActor::FAppearanceGroup> Groups;
+		FString Error;
+		if (!AOKSceneActor::AppearanceOpGroups(Json, Groups, Error)) { AddError(What + TEXT(" was refused: ") + Error); return TArray<AOKSceneActor::FAppearanceGroup>(); }
+		TestEqual(What, Groups.Num(), Expected);
+		return Groups;
+	};
+	// 一筆逐欄 edit：一趟，和這個欄位還不存在之前一樣。
+	const TArray<AOKSceneActor::FAppearanceGroup> One = Of(TEXT("[{\"key\":\"accessory.parts.0.parentKey\",\"value\":\"a_n_head\"}]"), 1, TEXT("one edit is one request"));
+	if (One.Num() == 1) { TestEqual(TEXT("and it is an edit, not an op"), One[0].Edits.Num(), 1); TestEqual(TEXT("with no ops"), One[0].Ops.Num(), 0); }
+	// 挑了件 ＋ 調了位移：兩趟，順序照寫下來的順序。
+	const FString Mixed = TEXT("[{\"op\":\"accessory_change\",\"slot\":3,\"category\":122,\"id\":77},")
+		TEXT("{\"key\":\"accessory.parts.3.addMove.2.0.0\",\"value\":1.5},")
+		TEXT("{\"op\":\"hair_color\",\"key\":\"x\"}]");
+	const TArray<AOKSceneActor::FAppearanceGroup> Two = Of(Mixed, 2, TEXT("a change and an edit are two requests"));
+	if (Two.Num() == 2)
+	{
+		TestEqual(TEXT("the change goes alone"), Two[0].Ops.Num(), 1);
+		TestEqual(TEXT("with no edit beside it"), Two[0].Edits.Num(), 0);
+		// 一般 op 和 edits 本來就是同一趟（ok-extract 把 op 展開成它寫的欄位，而暫存的欄位贏）。
+		TestEqual(TEXT("the plain op and the edit share the second"), Two[1].Ops.Num(), 1);
+		TestEqual(TEXT("and the edit is in it"), Two[1].Edits.Num(), 1);
+	}
+	// 複製／轉移也是自己一趟，而它和換件不可以併在一起（那邊兩個分支互斥）。
+	const FString Three = TEXT("[{\"op\":\"accessory_change\",\"slot\":1,\"category\":121,\"id\":5},")
+		TEXT("{\"op\":\"accessory_copy\",\"from_outfit\":0,\"slots\":[1]},")
+		TEXT("{\"op\":\"accessory_change\",\"slot\":2,\"category\":121,\"id\":6}]");
+	const TArray<AOKSceneActor::FAppearanceGroup> Split = Of(Three, 3, TEXT("a copy between two changes splits into three"));
+	if (Split.Num() == 3) TestEqual(TEXT("and each carries one op"), Split[0].Ops.Num() + Split[1].Ops.Num() + Split[2].Ops.Num(), 3);
+	// 連著的換件可以同一趟（`changes` 收一個清單），但 64 是那邊的上限 ⇒ 65 筆要切成兩趟。
+	FString Many = TEXT("[");
+	for (int32 I = 0; I < 65; ++I) Many += FString::Printf(TEXT("%s{\"op\":\"accessory_change\",\"slot\":%d,\"category\":121,\"id\":%d}"), I ? TEXT(",") : TEXT(""), I, I + 1);
+	Many += TEXT("]");
+	const TArray<AOKSceneActor::FAppearanceGroup> Capped = Of(Many, 2, TEXT("65 changes are two requests, not one refusal"));
+	if (Capped.Num() == 2) { TestEqual(TEXT("64 in the first"), Capped[0].Ops.Num(), 64); TestEqual(TEXT("and one in the second"), Capped[1].Ops.Num(), 1); }
+	// 壞輸入：不是陣列、空陣列、元素不是物件 ⇒ 回 false 並說原因（呼叫端據此不開這個角色，而不是開錯的那一張）。
+	TArray<AOKSceneActor::FAppearanceGroup> Groups;
+	FString Error;
+	TestFalse(TEXT("a non-array is refused"), AOKSceneActor::AppearanceOpGroups(TEXT("not an array"), Groups, Error));
+	TestTrue(TEXT("and it says so"), Error.Contains(TEXT("not a JSON array")));
+	TestFalse(TEXT("an empty array is refused"), AOKSceneActor::AppearanceOpGroups(TEXT("[]"), Groups, Error));
+	TestFalse(TEXT("an element that is not an object is refused"), AOKSceneActor::AppearanceOpGroups(TEXT("[1]"), Groups, Error));
+	UE_LOG(LogTemp, Display, TEXT("OK studio appearance op groups one=%d two=%d three=%d capped=%d valid=1"),
+		One.Num(), Two.Num(), Split.Num(), Capped.Num());
 	return true;
 }
 

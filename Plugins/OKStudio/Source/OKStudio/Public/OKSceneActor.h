@@ -236,6 +236,19 @@ public:
 	/** The library model and prefab an item shows (its catalogue entry's, or its own). */
 	static bool ItemModel(const FOKSceneItem& Item, FString& OutModel, FString& OutPrefab, FString& OutError);
 
+	/** One ok-extract `properties_apply` request's worth of a character's appearance edits. */
+	struct FAppearanceGroup { TArray<TSharedPtr<FJsonValue>> Ops, Edits; };
+	/** A character's `AppearanceOps` cut into the requests it takes, in order (false with the reason in `OutError`
+	 *  for text that is not an array of objects).
+	 *
+	 *  **Not everything fits in one request, and ok-extract says so by refusing**: 換飾品（`accessory_change`）
+	 *  與 複製／轉移（`accessory_transfer`／`accessory_copy`）**各自要單獨送出**
+	 *  （`appearance.rs`「換飾品要單獨送出」／「飾品複製／轉移要單獨送出」），因為每一個都重寫一整槽；
+	 *  而一般的 op 與逐欄 edits 是同一個請求裡的正常情形。一個角色會兩種都有 —— 挑了件，再調它的位移 ——
+	 *  所以這一支按順序切成幾趟，每一趟都是那邊收得下的形狀，而不是讓第二種存在就整個角色開不起來。
+	 *  每一組上限 64 筆（`accessory_ops::changes`／`moves` 超過就回「動作清單數量錯誤」）。 */
+	static bool AppearanceOpGroups(const FString& Json, TArray<FAppearanceGroup>& OutGroups, FString& OutError);
+
 private:
 	/** A picture shown in the view (background or frame): its plane, texture and the file shown. */
 	struct FScenePicture

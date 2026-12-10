@@ -3474,6 +3474,14 @@ public:
 	TMap<FString, TSharedPtr<FJsonValue>> AccStaged;  // 暫存的 edits：key → value
 	int32 AccSlot = 0;
 	TArray<TSharedPtr<int32>> AccSlotOptions, AccParentOptions;
+	// 換件（E2c-b）：分類與這一頁的素材都來自 `accessory_items`，所以這裡**不留第二份清單**
+	TArray<TSharedPtr<FJsonObject>> AccCategories;    // 那十個分類：id／label_id／label（ok-extract 的那一份）
+	TArray<TSharedPtr<FJsonObject>> AccPickItems;     // 這一頁的素材（key／id／name／guid／parent／hide_hair）
+	TArray<TSharedPtr<int32>> AccCategoryOptions, AccPickOptions;
+	TMap<int32, TSharedPtr<FJsonObject>> AccChangeStaged; // 暫存的換件：槽 → 那一筆 `accessory_change`
+	int32 AccPickCategory = 121, AccPickPage = 0, AccPickTotal = 0, AccPickAt = 0;
+	FString AccPickNote;                              // 那一趟自己報的件數、頁與秒數
+	bool bAccPickBusy = false;
 	static FString AccKey(int32 Slot, const FString& Tail) { return FString::Printf(TEXT("accessory.parts.%d.%s"), Slot, *Tail); }
 	/** 這一列現在的值：暫存的優先，否則卡片讀回來的那一個（和 `appearance.rs` 的「staged row wins」同一條）。 */
 	TSharedPtr<FJsonValue> AccValue(const FString& Key) const
@@ -3566,6 +3574,121 @@ public:
 			});
 		});
 	}
+	/** 讀一個飾品分類的一頁素材（`accessory_items`，計畫 §L.1）。
+	 *
+	 *  **不是 `catalog`**：那個 action 一次回整個目錄、**45,564,490 bytes（43.5 MiB）**，而面板一頁只看 48 件
+	 *  ⇒ 這一趟回的是「一個分類 ＋ 一頁 ＋ 六個精簡欄位」，量到的最差一頁 10,452 bytes（§L.1；那六個欄位
+	 *  正好是 `accessory_ops::changes` 會從一個 op 讀出來的那幾個）。
+	 *
+	 *  **要遊戲目錄**：目錄（`catalog()`）是共用資源那一層的快取（鍵是正規化後的遊戲根 ＋ 一個檔案 watch），
+	 *  一個行程付一次（量到冷 7.44 秒／暖磁碟 1.94 秒）⇒ 第一次按下去會等，所以把真的花了多久印在頁面上，
+	 *  不要用估的（`elapsed_seconds` 走 FFI 這條路根本不存在，見 ReadAccessoryRows 的注解）。 */
+	void ReadAccessoryItems(int32 InCategory, int32 InPage)
+	{
+		// 參數不叫 Category／Page：那是這個類別的成員名字，而 UE 把 C4458（宣告隱藏類別成員）當錯誤。
+		if (bAccPickBusy) return;
+		const FString Root = AppearanceGameRoot();
+		if (Root.IsEmpty()) { SetStatus(TEXT("沒有遊戲目錄，列不出素材：OK_GAME_ROOT 或 ini 的 KKGameRoot（底下要有 mods）")); return; }
+		const FString Dir = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("OKStudio/AppearanceWork"));
+		IFileManager::Get().MakeDirectory(*Dir, true);
+		const FString Stem = Dir / TEXT("items");
+		const TSharedRef<FJsonObject> R = MakeShared<FJsonObject>();
+		R->SetStringField(TEXT("action"), TEXT("accessory_items"));
+		R->SetNumberField(TEXT("category"), InCategory);
+		R->SetNumberField(TEXT("page"), InPage);
+		R->SetStringField(TEXT("cache"), Dir / TEXT("cache"));
+		FString Json;
+		FJsonSerializer::Serialize(R, TJsonWriterFactory<>::Create(&Json));
+		if (!FFileHelper::SaveStringToFile(Json, *(Stem + TEXT(".json")))) { SetStatus(TEXT("素材請求寫不出來：") + Stem); return; }
+		bAccPickBusy = true;
+		SetStatus(TEXT("讀素材清單中…"));
+		TWeakPtr<SOKStudioPanel> Weak = StaticCastSharedRef<SOKStudioPanel>(AsShared());
+		Async(EAsyncExecution::Thread, [Weak, Stem, Root, InCategory, InPage]
+		{
+			FString Error, Report;
+			const double Began = FPlatformTime::Seconds();
+			const bool bOk = FOkSession::AppearanceRequest(Root, Stem + TEXT(".json"), Stem + TEXT(".report.json"), Error);
+			const double Took = FPlatformTime::Seconds() - Began;
+			FFileHelper::LoadFileToString(Report, *(Stem + TEXT(".report.json")));
+			AsyncTask(ENamedThreads::GameThread, [Weak, bOk, Error, Report, Took, InCategory, InPage]
+			{
+				const TSharedPtr<SOKStudioPanel> Self = Weak.Pin();
+				if (!Self) return;
+				Self->bAccPickBusy = false;
+				TSharedPtr<FJsonObject> Data;
+				if (!bOk || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Report), Data) || !Data)
+				{ Self->SetStatus(TEXT("讀素材清單失敗：") + Error + TEXT(" ") + Report.Left(300)); return; }
+				Self->AccPickItems.Reset();
+				Self->AccCategories.Reset();
+				const TArray<TSharedPtr<FJsonValue>>* Items = nullptr;
+				if (Data->TryGetArrayField(TEXT("items"), Items) && Items)
+					for (const TSharedPtr<FJsonValue>& V : *Items)
+					{ const TSharedPtr<FJsonObject>* O = nullptr; if (V.IsValid() && V->TryGetObject(O) && O) Self->AccPickItems.Add(*O); }
+				const TArray<TSharedPtr<FJsonValue>>* Cats = nullptr;
+				if (Data->TryGetArrayField(TEXT("categories"), Cats) && Cats)
+					for (const TSharedPtr<FJsonValue>& V : *Cats)
+					{ const TSharedPtr<FJsonObject>* O = nullptr; if (V.IsValid() && V->TryGetObject(O) && O) Self->AccCategories.Add(*O); }
+				double Total = 0;
+				Data->TryGetNumberField(TEXT("total"), Total);
+				Self->AccPickTotal = int32(Total);
+				Self->AccPickCategory = InCategory;
+				Self->AccPickPage = InPage;
+				Self->AccPickAt = 0;
+				Self->AccPickNote = FString::Printf(TEXT("%d 件／第 %d 頁／%.2f 秒"), Self->AccPickTotal, InPage + 1, Took);
+				Self->SetStatus(Self->AccPickItems.IsEmpty() ? FString(TEXT("這個分類這一頁沒有素材")) : TEXT("素材：") + Self->AccPickNote);
+				Self->RebuildProperties();
+			});
+		});
+	}
+	/** 把暫存的換件併進既有的 `AppearanceOps`：同一槽的舊 `accessory_change` 取代掉，別的列（含逐欄 edits
+	 *  與別的 op）原樣留著 ⇒ 挑了件、再調位移，兩種都在，而消費者（`AOKSceneActor::AppearanceOpGroups`）
+	 *  把它們切成 ok-extract 收得下的幾趟。
+	 *
+	 *  **這一支是純函數**，守門是 OKStudioAppearanceOpsTest.cpp 的 AppearanceChangesMerge。空的暫存集回
+	 *  false（那會寫出 `[]`，而消費者正是拒絕它的）；既有的文字不是 JSON 陣列時回 false，一個字都不動它。 */
+	static bool MergeAccessoryChanges(const FString& Existing, const TMap<int32, TSharedPtr<FJsonObject>>& Staged, FString& Out)
+	{
+		if (Staged.IsEmpty()) return false;
+		TArray<TSharedPtr<FJsonValue>> Merged;
+		if (!Existing.IsEmpty() && !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Existing), Merged)) return false;
+		Merged.RemoveAll([&Staged](const TSharedPtr<FJsonValue>& V)
+		{
+			const TSharedPtr<FJsonObject>* O = nullptr;
+			FString Name;
+			double Slot = 0;
+			return V.IsValid() && V->TryGetObject(O) && O && (*O)->TryGetStringField(TEXT("op"), Name)
+				&& Name == TEXT("accessory_change") && (*O)->TryGetNumberField(TEXT("slot"), Slot) && Staged.Contains(int32(Slot));
+		});
+		for (const TPair<int32, TSharedPtr<FJsonObject>>& Pair : Staged)
+			if (Pair.Value.IsValid()) Merged.Add(MakeShared<FJsonValueObject>(Pair.Value));
+		Out.Reset();
+		FJsonSerializer::Serialize(Merged, TJsonWriterFactory<>::Create(&Out));
+		return true;
+	}
+	/** 這一槽要換上哪一件：`accessory_change` 一筆（`id` 為 null ＝ 脫下，而分類照樣要帶，因為 target key
+	 *  是 `accessory<槽>_<分類>`）。欄位一個不多一個不少，就是 `accessory_ops::changes` 讀的那幾個。 */
+	static TSharedPtr<FJsonObject> AccessoryChangeOp(int32 Slot, int32 Category, const TSharedPtr<FJsonObject>& Item)
+	{
+		const TSharedRef<FJsonObject> Op = MakeShared<FJsonObject>();
+		Op->SetStringField(TEXT("op"), TEXT("accessory_change"));
+		Op->SetNumberField(TEXT("slot"), Slot);
+		Op->SetNumberField(TEXT("category"), Category);
+		if (!Item.IsValid()) { Op->SetField(TEXT("id"), MakeShared<FJsonValueNull>()); return Op; }
+		double Id = 0;
+		Item->TryGetNumberField(TEXT("id"), Id);
+		FString Name, Guid, Parent;
+		bool bHideHair = false;
+		Item->TryGetStringField(TEXT("name"), Name);
+		Item->TryGetStringField(TEXT("guid"), Guid);
+		Item->TryGetStringField(TEXT("parent"), Parent);
+		Item->TryGetBoolField(TEXT("hide_hair"), bHideHair);
+		Op->SetNumberField(TEXT("id"), Id);
+		Op->SetStringField(TEXT("name"), Name);
+		Op->SetStringField(TEXT("guid"), Guid);
+		Op->SetStringField(TEXT("parent"), Parent);
+		Op->SetBoolField(TEXT("hide_hair"), bHideHair);
+		return Op;
+	}
 	/** 把一批暫存的 edits 併進既有的 `AppearanceOps`：同 key 取代，別的（含 `op`）原樣留著
 	 *  ⇒ 套用兩次是累積，不是覆蓋。既有的文字不是 JSON 陣列時回 false，而且一個字都不動它。
 	 *
@@ -3596,15 +3719,28 @@ public:
 		FJsonSerializer::Serialize(Merged, TJsonWriterFactory<>::Create(&Out));
 		return true;
 	}
-	/** 套用暫存的那幾列：一次寫進 `AppearanceOps`、一次 `Changed()`、一次重建。 */
+	/** 套用暫存的那幾列與那幾筆換件：一次寫進 `AppearanceOps`、一次 `Changed()`、一次重建。 */
 	void ApplyStagedAccessoryEdits(FOKSceneObject& X)
 	{
-		if (AccStaged.IsEmpty()) return;
-		FString Json;
-		if (!MergeAppearanceEdits(X.Character.AppearanceOps, AccStaged, Json))
-		{ SetStatus(TEXT("這個角色既有的外觀編輯不是 JSON 陣列，沒有動它：") + X.Character.AppearanceOps.Left(120)); return; }
+		if (AccStaged.IsEmpty() && AccChangeStaged.IsEmpty()) return;
+		FString Json = X.Character.AppearanceOps;
+		if (!AccChangeStaged.IsEmpty())
+		{
+			FString WithChanges;
+			if (!MergeAccessoryChanges(Json, AccChangeStaged, WithChanges))
+			{ SetStatus(TEXT("這個角色既有的外觀編輯不是 JSON 陣列，沒有動它：") + X.Character.AppearanceOps.Left(120)); return; }
+			Json = WithChanges;
+		}
+		if (!AccStaged.IsEmpty())
+		{
+			FString WithEdits;
+			if (!MergeAppearanceEdits(Json, AccStaged, WithEdits))
+			{ SetStatus(TEXT("這個角色既有的外觀編輯不是 JSON 陣列，沒有動它：") + X.Character.AppearanceOps.Left(120)); return; }
+			Json = WithEdits;
+		}
 		X.Character.AppearanceOps = Json;
 		AccStaged.Reset();
+		AccChangeStaged.Reset();
 		Changed();
 	}
 	/** 飾品的外觀編輯（E2a，計畫 §E.2a）：掛點／位移／顏色／停止擺動 四列，一次看一個槽。
@@ -3639,6 +3775,98 @@ public:
 				return FString::Printf(TEXT("%s%d"), bStaged ? TEXT("＊飾品 ") : TEXT("飾品 "), I + 1);
 			}, [this] { return AccSlot; }, [this](int32 I) { AccSlot = I; RebuildProperties(); }), 0.3f);
 		const int32 Slot = AccSlot;
+		// 換件（E2c-b，計畫 §L.1）：分類與素材都來自 `accessory_items`（一個分類 ＋ 一頁 48 件 ＋ 六個精簡
+		// 欄位），不是 `catalog` 的 43.5 MiB，也不是這裡寫第二份分類清單。按下去才讀：第一次要建目錄（量到
+		// 冷 7.44 秒／暖磁碟 1.94 秒），而那一趟真的花了多久印在「素材」那一列上。
+		Row(bAccPickBusy ? TEXT("換件（讀取中）") : TEXT("換件"),
+			OKStudioStyle::Button(TAttribute<FText>::CreateLambda([this]
+				{ return FText::FromString(bAccPickBusy ? TEXT("讀取中…") : AccPickNote.IsEmpty() ? FString(TEXT("按一下讀素材")) : AccPickNote); }),
+				[this] { ReadAccessoryItems(AccPickCategory, AccPickPage); }, 0.f, 18.f, false, 10.f, OKStudioStyle::Input()), 0.3f);
+		if (!AccCategories.IsEmpty())
+		{
+			AccCategoryOptions.Reset();
+			for (int32 I = 0; I < AccCategories.Num(); ++I) AccCategoryOptions.Add(MakeShared<int32>(I));
+			auto Name = [this](int32 I)
+			{
+				FString Out;
+				if (AccCategories.IsValidIndex(I)) AccCategories[I]->TryGetStringField(TEXT("label"), Out);
+				return Out;
+			};
+			Row(TEXT("分類"), Combo(&AccCategoryOptions, Name, [this]
+				{
+					for (int32 I = 0; I < AccCategories.Num(); ++I)
+					{ double Id = 0; if (AccCategories[I]->TryGetNumberField(TEXT("id"), Id) && int32(Id) == AccPickCategory) return I; }
+					return 0;
+				}, [this](int32 I)
+				{
+					double Id = 0;
+					if (AccCategories.IsValidIndex(I) && AccCategories[I]->TryGetNumberField(TEXT("id"), Id)) ReadAccessoryItems(int32(Id), 0);
+				}), 0.3f);
+		}
+		if (!AccPickItems.IsEmpty())
+		{
+			AccPickOptions.Reset();
+			for (int32 I = 0; I < AccPickItems.Num(); ++I) AccPickOptions.Add(MakeShared<int32>(I));
+			auto ItemName = [this](int32 I)
+			{
+				if (!AccPickItems.IsValidIndex(I)) return FString();
+				FString Out, Guid;
+				double Id = 0;
+				AccPickItems[I]->TryGetStringField(TEXT("name"), Out);
+				AccPickItems[I]->TryGetNumberField(TEXT("id"), Id);
+				AccPickItems[I]->TryGetStringField(TEXT("guid"), Guid);
+				// 名字可以重複（兩個 mod 各一件同名），所以編號與 mod 一起寫上：身分是 id ＋ guid，不是名字。
+				const FString Mod = Guid.IsEmpty() ? FString() : FString(TEXT("／")) + Guid;
+				return FString::Printf(TEXT("%s（%d%s）"), Out.IsEmpty() ? TEXT("（無名）") : *Out, int32(Id), *Mod);
+			};
+			Row(TEXT("素材"), Combo(&AccPickOptions, ItemName, [this] { return AccPickAt; },
+				[this](int32 I) { AccPickAt = I; RebuildProperties(); }), 0.45f);
+			const int32 Pages = AccPickTotal <= 0 ? 1 : (AccPickTotal + 47) / 48;
+			Row(FString::Printf(TEXT("第 %d／%d 頁"), AccPickPage + 1, Pages), SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0.f, 0.f, 1.f, 0.f)
+				[
+					OKStudioStyle::Button(FText::FromString(TEXT("上一頁")), [this]
+						{ if (AccPickPage > 0) ReadAccessoryItems(AccPickCategory, AccPickPage - 1); }, 0.f, 18.f, false, 10.f)
+				]
+				+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0.f, 0.f, 1.f, 0.f)
+				[
+					OKStudioStyle::Button(FText::FromString(TEXT("下一頁")), [this, Pages]
+						{ if (AccPickPage + 1 < Pages) ReadAccessoryItems(AccPickCategory, AccPickPage + 1); }, 0.f, 18.f, false, 10.f)
+				]
+				+ SHorizontalBox::Slot().FillWidth(1.f)
+				[
+					OKStudioStyle::Button(FText::FromString(TEXT("換上這一件")), [this, Slot]
+						{
+							if (!AccPickItems.IsValidIndex(AccPickAt)) return;
+							AccChangeStaged.Add(Slot, AccessoryChangeOp(Slot, AccPickCategory, AccPickItems[AccPickAt]));
+							RebuildProperties();
+						}, 0.f, 18.f, false, 10.f, OKStudioStyle::Input())
+				], 0.3f);
+		}
+		// 脫下：`id` 為 null ＋ 一個飾品分類（120 是「這一槽是空的」，不是一個選得到的分類，所以空不能當分類送）。
+		// 送的是上面正在瀏覽的那個分類：十個分類的 target 寫的都是同一條 `parts.<槽>.id`，而 `id` 為 null 時
+		// `coordinate()` 寫的是 `type = 120` ⇒ 清空這一槽，和挑哪一個分類無關（`appearance.rs:267-281`）。
+		{
+			const TSharedPtr<FJsonObject>* Change = AccChangeStaged.Find(Slot);
+			FString Staged;
+			if (Change && Change->IsValid())
+			{
+				FString Name;
+				(*Change)->TryGetStringField(TEXT("name"), Name);
+				Staged = (*Change)->Values.Contains(TEXT("name")) ? TEXT("＊換上 ") + Name : FString(TEXT("＊脫下"));
+			}
+			Row(Staged.IsEmpty() ? TEXT("這一槽暫存") : Staged, SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0.f, 0.f, 1.f, 0.f)
+				[
+					OKStudioStyle::Button(FText::FromString(TEXT("脫下這一槽")), [this, Slot]
+						{ AccChangeStaged.Add(Slot, AccessoryChangeOp(Slot, AccPickCategory, nullptr)); RebuildProperties(); }, 0.f, 18.f, false, 10.f)
+				]
+				+ SHorizontalBox::Slot().FillWidth(1.f)
+				[
+					OKStudioStyle::Button(FText::FromString(TEXT("取消這一槽的換件")), [this, Slot]
+						{ AccChangeStaged.Remove(Slot); RebuildProperties(); }, 0.f, 18.f, false, 10.f)
+				], 0.3f);
+		}
 		// 掛點：清單是 ok-extract 那一份（`parents`），不是這裡寫第二份。
 		if (!AccParents.IsEmpty())
 		{
@@ -3717,7 +3945,7 @@ public:
 				{ const TSharedPtr<FJsonValue> V = AccValue(Key); bool bOn = false; return V.IsValid() && V->TryGetBool(bOn) && bOn; },
 				[this, Key](bool bOn) { AccStaged.Add(Key, MakeShared<FJsonValueBoolean>(bOn)); }), 0.3f);
 		}
-		Row(FString::Printf(TEXT("暫存 %d 筆"), AccStaged.Num()), SNew(SHorizontalBox)
+		Row(FString::Printf(TEXT("暫存 %d 筆／換件 %d"), AccStaged.Num(), AccChangeStaged.Num()), SNew(SHorizontalBox)
 			+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0.f, 0.f, 1.f, 0.f)
 			[
 				OKStudioStyle::Button(FText::FromString(TEXT("套用（重建角色）")), [this, Id]
@@ -3726,7 +3954,7 @@ public:
 			]
 			+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0.f, 0.f, 1.f, 0.f)
 			[
-				OKStudioStyle::Button(FText::FromString(TEXT("放棄暫存")), [this] { AccStaged.Reset(); RebuildProperties(); }, 0.f, 18.f, false, 10.f)
+				OKStudioStyle::Button(FText::FromString(TEXT("放棄暫存")), [this] { AccStaged.Reset(); AccChangeStaged.Reset(); RebuildProperties(); }, 0.f, 18.f, false, 10.f)
 			]
 			+ SHorizontalBox::Slot().FillWidth(1.f)
 			[
@@ -3736,6 +3964,7 @@ public:
 						if (!X || X->Id != Id || X->Character.AppearanceOps.IsEmpty()) return;
 						X->Character.AppearanceOps.Reset();
 						AccStaged.Reset();
+						AccChangeStaged.Reset();
 						Changed();
 						RebuildProperties();
 					}, 0.f, 18.f, false, 10.f)

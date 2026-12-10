@@ -148,7 +148,7 @@ pub(super) fn changes(ops: &[J]) -> Result<Vec<(String, Option<Item>)>, String> 
         // 120 is "the slot is empty", not a category you can select: taking the slot off is `id: null` with the
         // category whose target does the clearing (`coordinate` writes `type = 120` when the item is None).
         let category = op["category"].as_i64().map(|n| n as i32).ok_or("缺少飾品分類")?;
-        if !super::ACCESSORY_CATEGORY_IDS.iter().any(|(c, _)| *c == category) { return Err(format!("不是飾品分類：{category}")); }
+        if !super::ACCESSORY_CATEGORY_IDS.iter().any(|(c, _, _)| *c == category) { return Err(format!("不是飾品分類：{category}")); }
         let item = match op["id"].as_i64() {
             None => None,
             Some(id) => {

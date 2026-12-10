@@ -71,6 +71,35 @@ AOKSceneActor::AOKSceneActor()
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("SceneRoot"));
 }
 
+bool AOKSceneActor::AppearanceOpGroups(const FString& Json, TArray<FAppearanceGroup>& OutGroups, FString& OutError)
+{
+	OutGroups.Reset();
+	TArray<TSharedPtr<FJsonValue>> List;
+	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), List)) { OutError = TEXT("appearance ops is not a JSON array: ") + Json.Left(200); return false; }
+	if (List.Num() == 0) { OutError = TEXT("appearance ops is an empty array; leave the field empty for the card's own appearance"); return false; }
+	// 0 一般（其他 op 與逐欄 edits 同一趟）／1 換飾品／2 複製與轉移。1 與 2 各自單獨一趟，而且不和 edits 同行。
+	auto KindOf = [](const TSharedPtr<FJsonObject>& Object)
+	{
+		FString Name;
+		if (!Object->TryGetStringField(TEXT("op"), Name)) return 0;
+		if (Name == TEXT("accessory_change")) return 1;
+		return Name == TEXT("accessory_transfer") || Name == TEXT("accessory_copy") ? 2 : 0;
+	};
+	int32 Kind = -1;
+	for (const TSharedPtr<FJsonValue>& Value : List)
+	{
+		const TSharedPtr<FJsonObject>* Object = nullptr;
+		if (!Value.IsValid() || !Value->TryGetObject(Object) || !Object) { OutError = TEXT("appearance ops has an element that is not an object"); return false; }
+		const int32 This = KindOf(*Object);
+		// 64 is where ok-extract stops taking them (`accessory_ops`: 「動作清單數量錯誤」) ⇒ a long list of changes
+		// becomes several passes rather than one refusal.
+		const bool bFull = This != 0 && OutGroups.Num() && OutGroups.Last().Ops.Num() >= 64;
+		if (This != Kind || bFull) { OutGroups.AddDefaulted(); Kind = This; }
+		(((*Object)->HasField(TEXT("op"))) ? OutGroups.Last().Ops : OutGroups.Last().Edits).Add(Value);
+	}
+	return true;
+}
+
 FString AOKSceneActor::LibraryDirectory()
 {
 	const FString Configured = FPlatformMisc::GetEnvironmentVariable(TEXT("OK_BASE_LIBRARY"));
@@ -278,54 +307,56 @@ namespace
 	{
 		const FString Card = CardPath(C.Card);
 		if (C.AppearanceOps.IsEmpty()) return Card;
-		TArray<TSharedPtr<FJsonValue>> List;
-		const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(C.AppearanceOps);
-		if (!FJsonSerializer::Deserialize(Reader, List)) { OutError = TEXT("appearance ops is not a JSON array: ") + C.AppearanceOps.Left(200); return FString(); }
-		if (List.Num() == 0) { OutError = TEXT("appearance ops is an empty array; leave the field empty for the card's own appearance"); return FString(); }
 		// Editor actions (`op`) and plain field edits go in their own lists: ok-extract expands an action into the
 		// fields it writes and lets a staged field win (appearance.rs), and an action sent as an edit is simply not
-		// a field, so it would come back "no such editable field" instead of doing anything.
-		TArray<TSharedPtr<FJsonValue>> Ops, Edits;
-		for (const TSharedPtr<FJsonValue>& Value : List)
-		{
-			const TSharedPtr<FJsonObject>* Object = nullptr;
-			if (!Value.IsValid() || !Value->TryGetObject(Object) || !Object) { OutError = TEXT("appearance ops has an element that is not an object"); return FString(); }
-			((*Object)->HasField(TEXT("op")) ? Ops : Edits).Add(Value);
-		}
+		// a field, so it would come back "no such editable field" instead of doing anything. And some actions take
+		// a request of their own, so this is a list of requests, not one: AOKSceneActor::AppearanceOpGroups.
+		TArray<AOKSceneActor::FAppearanceGroup> Groups;
+		if (!AOKSceneActor::AppearanceOpGroups(C.AppearanceOps, Groups, OutError)) return FString();
 		const FString Dir = AppearanceWorkDirectory();
 		IFileManager::Get().MakeDirectory(*Dir, true);
 		DropAppearanceWork(ObjectId);
-		const FString Work = Dir / FString::Printf(TEXT("%d-%s.png"), ObjectId,
+		const FString Stem = Dir / FString::Printf(TEXT("%d-%s"), ObjectId,
 			*FMD5::HashAnsiString(*FString::Printf(TEXT("%s|%d|%s"), *Card, C.Outfit, *C.AppearanceOps)));
-		const TSharedRef<FJsonObject> Request = MakeShared<FJsonObject>();
-		Request->SetStringField(TEXT("action"), TEXT("properties_apply"));
-		Request->SetStringField(TEXT("card"), Card);
-		Request->SetNumberField(TEXT("outfit"), C.Outfit);
-		Request->SetStringField(TEXT("cache"), FPaths::ProjectSavedDir() / TEXT("OKStudio/AppearanceCache"));
-		Request->SetStringField(TEXT("output"), Work);
-		Request->SetBoolField(TEXT("raw_card"), true);
-		if (Ops.Num()) Request->SetArrayField(TEXT("ops"), Ops);
-		if (Edits.Num()) Request->SetArrayField(TEXT("edits"), Edits);
-		FString Json;
-		const auto Writer = TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Json);
-		FJsonSerializer::Serialize(Request, Writer);
-		const FString RequestPath = Work + TEXT(".request.json"), ReportPath = Work + TEXT(".report.json");
-		if (!FFileHelper::SaveStringToFile(Json, *RequestPath)) { OutError = TEXT("appearance request not written: ") + RequestPath; return FString(); }
-		const double Start = FPlatformTime::Seconds();
-		FString Error, Report;
-		const bool bApplied = FOkSession::AppearanceRequest(FString(), RequestPath, ReportPath, Error);
-		FFileHelper::LoadFileToString(Report, *ReportPath);
-		IFileManager::Get().Delete(*RequestPath, false, true, true);
-		IFileManager::Get().Delete(*ReportPath, false, true, true);
-		// The call says whether it ran; the report says what went wrong. Both go in the message, because one of them
-		// alone turns "this edit is not a field of this card" into a bare false.
-		if (!bApplied || !FPaths::FileExists(Work))
+		FString From = Card, Work;
+		for (int32 At = 0; At < Groups.Num(); ++At)
 		{
-			OutError = FString::Printf(TEXT("appearance ops not applied (%d op(s), %d edit(s)): %s %s"), Ops.Num(), Edits.Num(), *Error, *Report.Left(400));
-			return FString();
+			const AOKSceneActor::FAppearanceGroup& Group = Groups[At];
+			// Each pass reads the one before it and writes its own file: the intermediate ones are work cards like
+			// the last, and DropAppearanceWork clears them all by the object's id.
+			Work = Groups.Num() == 1 ? Stem + TEXT(".png") : FString::Printf(TEXT("%s-%d.png"), *Stem, At);
+			const TSharedRef<FJsonObject> Request = MakeShared<FJsonObject>();
+			Request->SetStringField(TEXT("action"), TEXT("properties_apply"));
+			Request->SetStringField(TEXT("card"), From);
+			Request->SetNumberField(TEXT("outfit"), C.Outfit);
+			Request->SetStringField(TEXT("cache"), FPaths::ProjectSavedDir() / TEXT("OKStudio/AppearanceCache"));
+			Request->SetStringField(TEXT("output"), Work);
+			Request->SetBoolField(TEXT("raw_card"), true);
+			if (Group.Ops.Num()) Request->SetArrayField(TEXT("ops"), Group.Ops);
+			if (Group.Edits.Num()) Request->SetArrayField(TEXT("edits"), Group.Edits);
+			FString Json;
+			const auto Writer = TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Json);
+			FJsonSerializer::Serialize(Request, Writer);
+			const FString RequestPath = Work + TEXT(".request.json"), ReportPath = Work + TEXT(".report.json");
+			if (!FFileHelper::SaveStringToFile(Json, *RequestPath)) { OutError = TEXT("appearance request not written: ") + RequestPath; return FString(); }
+			const double Start = FPlatformTime::Seconds();
+			FString Error, Report;
+			const bool bApplied = FOkSession::AppearanceRequest(FString(), RequestPath, ReportPath, Error);
+			FFileHelper::LoadFileToString(Report, *ReportPath);
+			IFileManager::Get().Delete(*RequestPath, false, true, true);
+			IFileManager::Get().Delete(*ReportPath, false, true, true);
+			// The call says whether it ran; the report says what went wrong. Both go in the message, because one of them
+			// alone turns "this edit is not a field of this card" into a bare false.
+			if (!bApplied || !FPaths::FileExists(Work))
+			{
+				OutError = FString::Printf(TEXT("appearance ops not applied (pass %d of %d, %d op(s), %d edit(s)): %s %s"),
+					At + 1, Groups.Num(), Group.Ops.Num(), Group.Edits.Num(), *Error, *Report.Left(400));
+				return FString();
+			}
+			UE_LOG(LogTemp, Display, TEXT("OK studio: appearance ops applied in %.2f s (pass %d of %d, %d op(s), %d edit(s)): %s"),
+				FPlatformTime::Seconds() - Start, At + 1, Groups.Num(), Group.Ops.Num(), Group.Edits.Num(), *Report.Left(300));
+			From = Work;
 		}
-		UE_LOG(LogTemp, Display, TEXT("OK studio: appearance ops applied in %.2f s (%d op(s), %d edit(s)): %s"),
-			FPlatformTime::Seconds() - Start, Ops.Num(), Edits.Num(), *Report.Left(300));
 		return Work;
 	}
 

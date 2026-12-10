@@ -2449,7 +2449,7 @@ category 100..111 的 总数/其中原版：
 | 1 | 装 mod 要开关游戏 | D1 `c91485325`、D2 `76a575a21` | Rust 7 条（`a_held_handle_makes_the_rebuild_fail_and_say_so`、`reindex_finds_a_mod_installed_while_the_process_runs`、`the_rebuilt_rows_keep_the_walk_order`、`the_cli_route_and_the_in_process_route_share_one_body`、`the_refusal_budget_is_per_card_and_says_how_many_it_swallowed`…）＋ UE 3 条（`ModsReindexWords`／`ModsReindexRefusesBeforeItWorks`／`ModsReindexRefusesDuringACardOpen`） | **有**：§D.4a 四道守门、**五条反面臂逐条跑过并读了输出** |
 | 2 | ME 重置贴图不即时 | **未开工**（计画 `1e228cb80` 判「不做，只补一条守门钉住它」） | 无 | 无 |
 | 3 | ME 复制贴上是添加 | **未开工**（我们没有这个动作） | — | — |
-| 4 | 工作室控制饰品 | E1 `a0c481c64`；洩漏修 `8d7e5fd94` ＋ `53d903b4e` | UE 4 条（`AppearanceOpsIsPartOfTheState`／`ReachesEveryOpen`／`SurvivesTheScene`／`IsNamedAtEveryCopy`）＋ §E.4 那道几何平均门槛；Rust `wearing_the_same_outfit_twice_does_not_add_the_same_texture_twice` | **有**（含那条「在满足区内移动」要重做的顺序臂、洩漏的两条臂各守一个失效模式、E2a 的四道各自的臂）。**E2a 已做**（`3079a5ed5`／`a28c4a84f`，四列 ＋ 画面上走过四步）；**E2b 换件已落**（`accessory_change`，三道守门 ＋ 四条反面臂；画面上是 no-op）；**E2c-a 挑素材的 Rust 那一半已落**（`accessory_items`：按分类 ＋ 分页 48 ＋ 精简六栏，两道守门各守一半 ＋ **五条反面臂逐条跑过并读了输出**，量到的一页 10,452 bytes 对完整 `Item` 的 51,534，§L.1）；**E2c-b 面板那一半未做**；**E3 是有文件的产品决定**（见下） |
+| 4 | 工作室控制饰品 | E1 `a0c481c64`；洩漏修 `8d7e5fd94` ＋ `53d903b4e` | UE 4 条（`AppearanceOpsIsPartOfTheState`／`ReachesEveryOpen`／`SurvivesTheScene`／`IsNamedAtEveryCopy`）＋ §E.4 那道几何平均门槛；Rust `wearing_the_same_outfit_twice_does_not_add_the_same_texture_twice` | **有**（含那条「在满足区内移动」要重做的顺序臂、洩漏的两条臂各守一个失效模式、E2a 的四道各自的臂）。**E2a 已做**（`3079a5ed5`／`a28c4a84f`，四列 ＋ 画面上走过四步）；**E2b 换件已落**（`accessory_change`，三道守门 ＋ 四条反面臂；画面上是 no-op）；**E2c-a 挑素材的 Rust 那一半已落**（`accessory_items`：按分类 ＋ 分页 48 ＋ 精简六栏，两道守门各守一半 ＋ **五条反面臂逐条跑过并读了输出**，量到的一页 10,452 bytes 对完整 `Item` 的 51,534，§L.1）；**E2c-b 面板那一半已落**（OK Studio 的挑素材：分类 ＋ 一页 48 ＋ 换上／脱下，`AppearanceOpGroups` 把换件与逐欄 edits 切成 ok-extract 收得下的几趟 —— 不切那个角色整个开不起来；三道守门 ＋ **七条反面臂逐条跑过并读了输出**，一页 11,203 bytes，**画面上没有走过**，§L.2）；**E3 是有文件的产品决定**（见下） |
 | 5 | 碰撞可视化 | B1 `b5cd25e4b`、按谓词命名 `24ea5ac39`、B2 `9aa0c0744`、`ecc0cc05c` | UE `ColliderOverlay`；Rust `collider_rows_match_the_authored_gizmo`、`collider_rows_draw_the_surface_the_solver_collides_against`、`collider_report_counts_follow_the_flags_that_path_actually_reads`、`collider_report_separates_unbound_colliders_from_a_card_without_any`、`m_bound_counts` | **有**（逐条 `EXIT=101` 读过输出） |
 | 6 | 舌头骨 | **不做（排除项，不是待办）** —— 判定与三栏在 §K.1，读数在 §K（`tests.rs::diag_tongue_mesh_bone_weights`：原版头的 `o_tang` 只挂一根骨 `cf_J_MouthCavity`、246/246 顶点权重 1.0 ⇒ 来源没有权重梯度，加链是从零造一个原作没有的东西）。**会翻掉它的那一格：head mod 的 `o_tang` 带不带链，未读** | — | — |
 | 7 | 怀孕＋饰品化衣服 | **未开工**（计画说是一支 `continue`） | — | — |
@@ -2789,3 +2789,83 @@ Rust 那一侧的目录成本仍在（第一次呼叫 7.44 s 冷／1.94 s 暖磁
   今天**只对 Rust 那一侧的序列化成立**。
 - **`catalog()` 是共用资源那一类的快取，不是逐卡快取**：它的键是**正规化后的游戏根 ＋ 一个档案 watch**，
   磁碟那一半是那个根的一份 `catalog-v1-<sig>.json` ⇒ 不碰「开卡不做每张卡的快取」那条硬规定。
+
+### §L.2　E2c-b 落地（2026-12-11，面板那一半）：OK Studio 的飾品挑素材，一个分类一页
+
+**那一刀在哪里（三处，一处是别人会踩到的）**
+
+| 改哪里 | 改了什么 |
+|---|---|
+| `appearance.rs` | `accessory_items` 的回报多一个 `categories`（十个分类的 `id`／`label_id`／`label`）；`ACCESSORY_CATEGORY_IDS` 从 `(i32,&str)` 变成 `(i32,&str,&str)`，**而 `targets()` 的那十个名字从此读它**（原本是一份 inline 的 `zip`）⇒ 一份清单，不是两份 |
+| `SOKStudioPanel.h` | 换件那一段：**分类 combo ＋ 一页 48 件的素材 combo ＋ 上／下一页 ＋ 换上这一件／脱下这一槽／取消这一槽的换件**；`MergeAccessoryChanges`（纯函数）与 `AccessoryChangeOp`（六栏那一笔）；「套用（重建角色）」现在一次写进逐欄 edits ＋ 换件，一次 `Changed()` |
+| `OKSceneActor.cpp`／`.h` | **`AppearanceOpGroups`**：把一个角色的 `AppearanceOps` 按顺序切成 ok-extract 收得下的几趟，`CardToOpen` 改成逐趟套用（每一趟读上一趟写出来的工作卡） |
+
+**第三处不是顺手加的，是这一刀不做就开不起来的那一段**：ok-extract **拒绝**把换件
+（`accessory_change`）或複製／轉移和别的东西放在同一个请求里（「換飾品要單獨送出」／
+「飾品複製／轉移要單獨送出」，`appearance.rs:692`／`702`），因为每一个都重写一整槽。
+而「挑了件、再调它的位移」正是这个面板的正常用法 ⇒ 不切，那个角色**整个开不起来**
+（画面上看到的是她不见了，而不是某一个编辑没生效）。切法：顺序不动，换件自己一趟、
+複製／轉移自己一趟、一般 op 与逐欄 edits 同一趟，每组上限 64（那边超过 64 回「動作清單數量錯誤」）。
+
+**量到的（同一把尺，就是守门自己印的那个数）**
+
+| 形状 | bytes | 怎么量到的 |
+|---|---|---|
+| `catalog` action（整个目录、完整 `Item`） | 45,564,490 | §L |
+| 一页 48 项、完整 `Item` | 51,534 | §L.1 反面臂 D |
+| 上限 `CAP` | 16,384 | 比现在量到的高 **1.46×**、比回归低 3.14× |
+| **一页 48 项 ＋ 十个分类（出货的形状）** | **11,203** | `ACCITEMS worst_page_bytes=11203 cat=129 page=3 accessory_items_total=70380 cap=16384` |
+
+⇒ `categories` 这一块是 **751 bytes**（11,203 − 10,452，§L.1 那个数同一道门印的），
+**上限没有动**。两个数都出自这一道门，所以差额就是那一块，没有第二个自由度。
+
+**三道守门，各守一半**
+
+| 守门 | 它守什么 | 它按构造守不住什么 |
+|---|---|---|
+| `appearance::tests::the_picker_is_offered_the_one_list_of_accessory_categories`（纯函数） | 十个分类、121..130 顺序、每个都有名字与 `reader.appearance.acs_*` id，**而且 `targets()` 对同一个分类叫同一个名字** | bytes；面板有没有真的用这一份 |
+| `OpenKoikatsu.Studio.AppearanceChangesMerge`（UE，纯函数） | 同一槽只留一笔、别槽的换件留着、逐欄 edits 与别的 op 留着、脱下那一笔的 `id` 是 **null 不是 0** 而分类照带、六栏一个不多一个不少、套两次是累积、空暫存与坏输入都拒绝且一个字不动 | 它不碰 `CardToOpen`，所以「切成几趟」不在它守的范围 |
+| `OpenKoikatsu.Studio.AppearanceOpsAreCutIntoRequests`（UE，纯函数） | 一笔 edit 一趟；换件 ＋ edit 两趟且换件那一趟没有 edit；複製夹在两笔换件中间切三趟；65 笔换件切两趟（64 ＋ 1）；不是陣列／空陣列／元素不是物件都拒绝并说原因 | 真的开一次角色（那要一张卡、一棵游戏树与一个 Studio） |
+
+**五条反面臂，逐条跑过并读了输出**
+
+| 臂 | 改什么 | 它印出来的 |
+|---|---|---|
+| R-A | `accessory_categories` 加 `take(9)` | `ten original accessory categories, left: 9 right: 10` |
+| R-B | 把 123 的名字清空 | `category 123 has no name for a consumer without a text table` |
+| R-C | 让 `targets()` 再自己带一份十个名字，其中 頭飾 写成 頭部飾品 | `target accessory0_122 is named 配件欄 1：頭部飾品 but the picker is told 頭飾` |
+| G-1 | `KindOf` 不再把换件分出来（让它和 edits 同趟） | `Expected 'a change and an edit are two requests' to be 2, but it was 1`（连带 65 笔那一条也红） |
+| G-2 | 拿掉每组 64 的上限 | `Expected '65 changes are two requests, not one refusal' to be 2, but it was 1` |
+| M-1 | 不移除同一槽的旧换件 | `'slot 3 is named once, not twice' to be 1, but it was 2`（连带四条） |
+| M-2 | 把 `RemoveAll` 的条件放成「任何一笔」 | `'another slot's change is kept' to be 1, but it was 0`、`'and so does another kind of op' to be true` |
+
+R-C 是其中最该在的一条：**它就是「第二份清单」本身**，而这道门存在的理由就是拒绝它。
+
+**而这一刀动到了两道既有的守门，两道都是 E2a 当时写对的不变式**
+
+| 守门 | 它原本断言什么 | 为什么要改，改成什么 |
+|---|---|---|
+| `AppearanceOpsReachesEveryOpen` | 工作卡的名字是 `%d-%s.png`（物件 id ＋ 编辑的雜凑）⇒ 一个角色一个档 | 一个角色现在可能要**好几趟**（ok-extract 拒绝换件和 edits 同一趟）⇒ 名字变成 stem ＋ 趟号（一趟的情形沿用旧名）。**那个上界的两个支柱没变**（按物件 id 命名、写之前先 `DropAppearanceWork`），变的是常数：**最多一趟一个档，而趟数来自使用者做了哪几种编辑，不是来自她被重建了几次**。断言改成这个形状，并多断言一条「趟就是 `AppearanceOpGroups` 切出来的组」 |
+| `AppearanceEditsAreStagedOnly` | 这一段里**没有任何 `type`／`"id"` 的欄位名** —— 件不能走 `edits`（送进去回「找不到可編輯欄位」） | 件**还是不走 `edits`**，它走一笔 `accessory_change` op ⇒ 守的东西没变，变的是怎麼数：读素材那一段出现的 `"id"` 是 **op 的欄位名**，不是暫存的鍵。断言改成「没有一个暫存的鍵叫 `type` 或 `id`」（`TEXT("type")` 与 `AccKey(Slot, TEXT("id")` 各 0 次），再加「件只从 `AccessoryChangeOp` 出去，换上与脱下各一处」与「换件也是暫存的（`MergeAccessoryChanges` 在 apply 里一次）」 |
+
+两道改完之后，`OpenKoikatsu.Studio.Appearance*` **十道全绿**（同一趟：`AppearanceCardPathIsResolved`、
+`AppearanceChangesMerge`、`AppearanceEditsAreStagedOnly`、`AppearanceEditsMerge`、
+`AppearanceOpsAreCutIntoRequests`、`AppearanceOpsIsNamedAtEveryCopy`、`AppearanceOpsIsPartOfTheState`、
+`AppearanceOpsReachesEveryOpen`、`AppearanceOpsSurvivesTheScene`、`AppearanceReadSecondsAreMeasured`）。
+
+**而那十道第一次跑的时候有三道红，红的不是程式** —— 还原反面臂用的 `Copy-Item` 保留了来源档的
+mtime，被还原的档案看起来比臂编出来的 `.obj` 还旧，UBT 整个没重编，DLL 里留着臂
+（讯息逐字就是臂 g1 与 m2 的）。打了时间戳（前后各一次 MD5 证明内容没动）重建之后才是上面那一趟。
+见 ERROR_LOG 同日那一笔：**「建置 exit 0 ＋ 有 Link 行」说得出连结过，说不出连结的是哪一份源码。**
+
+**这一刀答不了什么**
+
+- **画面上没有走过**：三道守门与七条臂都是纯函数层的。真的在 Studio 里挑一件换上去
+  （要一棵游戏树 ＋ 一张卡 ＋ 开 Studio），**没有做**，整合之后才测。
+  ⇒ 今天这一刀的证据是机制层的，不是画面。
+- **缩图没有接**：`thumbnails` 那个 action 已经在（48 键上限），而面板现在列的是文字
+  （名字 ＋ 编号 ＋ guid）。名字重复的两件靠编号与 guid 分，**但那不等于看得出长什么样**。
+- **多趟套用的成本没有量**：一趟 `properties_apply` 在 C001 上量过 0.30 秒（§E.1a），
+  而「挑了件 ＋ 调了位移」现在是两趟 ⇒ 按那个读数推是 0.6 秒，**那是推的，不是量的**。
+- **搜寻没有做**：一个分类 8052 件要翻 168 页。读卡器那一侧的挑选器有搜寻框，
+  这里没有 —— `accessory_items` 也还不收一个 `search` 参数。
