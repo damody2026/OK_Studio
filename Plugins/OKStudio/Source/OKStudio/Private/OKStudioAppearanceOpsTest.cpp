@@ -329,6 +329,33 @@ bool FOKAppearanceCardPathTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKAppearancePickableOtherTest, "OpenKoikatsu.Studio.AppearanceSourceDefaultIsPickable",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOKAppearancePickableOtherTest::RunTest(const FString&)
+{
+	// 來源下拉的預設值要**在清單裡**。失效模式是只 `Clamp`：預設 0 落在被排除掉的目的本身上
+	// ⇒ 下拉顯示「槽 0」而清單從「槽 1」開始，第一次按「排進來」一定無效。
+	// **這一條是實機按出來的**（§Q.2 ③）：守門與 automation 當時全綠，因為沒有一道在問那個預設值。
+	TestEqual(TEXT("the default skips the destination"), SOKStudioPanel::PickableOther(0, 51, 0), 1);
+	TestEqual(TEXT("and skips it from the other side too"), SOKStudioPanel::PickableOther(3, 7, 3), 0);
+	TestEqual(TEXT("a value that is already pickable is kept"), SOKStudioPanel::PickableOther(2, 7, 3), 2);
+	// 越界先夾回範圍（99 → 6），而 6 不是被排除的那一個 ⇒ 就用 6；跳過只在夾完**正好等於**它時才發生。
+	TestEqual(TEXT("out of range is brought back in"), SOKStudioPanel::PickableOther(99, 7, 3), 6);
+	TestEqual(TEXT("and when the clamp lands on the excluded one, it moves"), SOKStudioPanel::PickableOther(99, 7, 6), 0);
+	TestEqual(TEXT("and a negative one too"), SOKStudioPanel::PickableOther(-5, 7, 3), 0);
+	// 一套／一槽的卡：清單是空的，那兩列不畫，回的就是被排除的那一個（不假裝有別的可挑）。
+	TestEqual(TEXT("nothing else to pick"), SOKStudioPanel::PickableOther(0, 1, 0), 0);
+	TestEqual(TEXT("and none at all"), SOKStudioPanel::PickableOther(0, 0, 0), 0);
+	// 而那個值真的是下拉用的：這一段裡沒有別的地方再算一次。
+	FString Why, Source;
+	if (!OKReadSource(TEXT("Plugins/OKStudio/Source/OKStudio/Private/SOKStudioPanel.h"), Source, Why)) { AddError(Why); return false; }
+	const FString Rows = OKFunctionBody(OKStripComments(Source), TEXT("void CharacterAccessoryEdits(FOKSceneObject* O)"));
+	TestEqual(TEXT("both source defaults go through it"), OKCount(Rows, TEXT("PickableOther(")), 2);
+	TestEqual(TEXT("and neither is clamped on its own any more"), OKCount(Rows, TEXT("AccMoveFrom = FMath::Clamp")), 0);
+	UE_LOG(LogTemp, Display, TEXT("OK studio appearance source default rows=%d uses=%d valid=1"), Rows.Len(), OKCount(Rows, TEXT("PickableOther(")));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOKAppearanceOutfitCountTest, "OpenKoikatsu.Studio.AppearanceOutfitCountIsTheCards",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FOKAppearanceOutfitCountTest::RunTest(const FString&)

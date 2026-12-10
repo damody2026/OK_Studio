@@ -3706,6 +3706,21 @@ public:
 		FJsonSerializer::Serialize(Merged, TJsonWriterFactory<>::Create(&Out));
 		return true;
 	}
+	/** 這兩個來源下拉的值：`0..Count-1` 裡**跳過 `Excluded`**（目的本身不在清單裡）。
+	 *
+	 *  **這是實機那一趟抓到的**（§Q.2 ③）：原本只 `Clamp`，於是預設值 0 落在被排除掉的那一項上 ——
+	 *  下拉顯示「槽 0」而清單從「槽 1」開始，第一次按「排進來」一定無效（會被擋下並報
+	 *  「來源和目的是同一個槽」）。不會寫錯東西，但那一下使用者按了等於沒按。
+	 *
+	 *  沒有別的可挑時（`Count<=1`，或只有被排除的那一個）回 `Excluded`：那時清單是空的，
+	 *  那兩列本來就不畫。 */
+	static int32 PickableOther(int32 Current, int32 Count, int32 Excluded)
+	{
+		if (Count <= 1) return Excluded;
+		Current = FMath::Clamp(Current, 0, Count - 1);
+		if (Current != Excluded) return Current;
+		return Excluded == 0 ? 1 : 0;
+	}
 	/** 同一套裡把另一個槽複製到這一槽（原作的「轉移」窗，來源那一槽**留著**）。 */
 	static TSharedPtr<FJsonObject> AccessoryTransferOp(int32 From, int32 To)
 	{
@@ -4022,10 +4037,10 @@ public:
 		{
 			const bool bChangeHere = AccChangeStaged.Contains(Slot);
 			const TSharedPtr<FJsonObject>* Staged = AccMoveStaged.Find(Slot);
-			AccMoveFrom = FMath::Clamp(AccMoveFrom, 0, Slots - 1);
+			AccMoveFrom = PickableOther(AccMoveFrom, Slots, Slot);
 			AccMoveFromOptions.Reset();
 			for (int32 I = 0; I < Slots; ++I) if (I != Slot) AccMoveFromOptions.Add(MakeShared<int32>(I));
-			AccMoveOutfit = FMath::Clamp(AccMoveOutfit, 0, FMath::Max(AccOutfits - 1, 0));
+			AccMoveOutfit = PickableOther(AccMoveOutfit, AccOutfits, Outfit);
 			AccMoveOutfitOptions.Reset();
 			for (int32 I = 0; I < AccOutfits; ++I) if (I != Outfit) AccMoveOutfitOptions.Add(MakeShared<int32>(I));
 			FString Note = TEXT("沒有排");

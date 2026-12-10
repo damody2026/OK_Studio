@@ -3356,3 +3356,29 @@ A 线那轮 `708 passed; 1 failed` 才把它照出来。已改成新的事实：
 语法上限 `20+4096` 仍挡。**规矩：改了一条约定，要跑那个模组的全部测试，不是自己点名的那几支。**
 （跑全体 `appearance::` 的第一趟还出现过一批红、第二趟全绿 —— 那是并行跑共用 `Saved/…/cache`
 的抖动，不是修好了，记在这里。）
+
+### §Q.3　来源下拉的预设值（2026-12-11）：实机登记的那一条，修了并且回去按了一次
+
+§Q.2 ③ 登记的小瑕疵：两个来源下拉的预设值落在**被排除掉的那一项**上
+（「從同一套的哪一槽」显示「槽 0」而清单从「槽 1」开始，「從哪一套服裝」显示「第 1 套」而清单从
+「第 2 套」开始）⇒ **第一次按「排進來」一定无效**（会被挡下并报「來源和目的是同一個槽／套」）。
+
+**落刀**：抽成纯函数 `SOKStudioPanel::PickableOther(Current, Count, Excluded)` ——
+`0..Count-1` 里跳过 `Excluded`；越界先夹回范围（99 → 6），**夹完正好等于被排除的那一个时才跳**；
+`Count<=1` 回 `Excluded`（那时清单是空的，那两列本来就不画）。
+
+**守门**（第 14 道）`OpenKoikatsu.Studio.AppearanceSourceDefaultIsPickable`：
+七条值的断言 ＋ 两条原始码断言（两个预设都走它、没有人再自己 `Clamp` 一次）。
+**反面臂**（把跳过那一步拿掉 ⇒ 只剩 `Clamp`）响在三条上：
+`'the default skips the destination' to be 1, but it was 0`、
+`'and skips it from the other side too' to be 0, but it was 3`、
+`'and when the clamp lands on the excluded one, it moves' to be 0, but it was 6`。
+
+**而我第一版的断言自己写错过一次**：`PickableOther(99, 7, 3)` 我写成 0，实际是 6
+（夹回 6，而 6 不是被排除的 3 ⇒ 可挑）。automation 报
+`'out of range is brought back in' to be 0, but it was 6` —— **是断言错不是程式错**，
+改断言并补一条「夹完正好等于被排除的那一个」的case。
+
+**实机按了一次**（照 §Q.2 立下的那一步）：`studio_combo` 读到
+`current="槽 1"`／`"第 2 套"`（都在清单第一项上），**第一下按「排進來」就排进去了**
+（「＊從槽 1 複製過來」、複製 1）。
