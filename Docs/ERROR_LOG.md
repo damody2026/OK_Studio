@@ -25957,3 +25957,17 @@ to be 1, but it was 0`）；② **真的在画面上走一轮** —— 这个 bu
 - **透明度**：c04／c11 我们的环看起来半透、原作实心 —— 目视，没量 alpha。
 - c02 颜色对（白）却更远：我们的环比原作窄、下缘位置不同（目视），逐像素距离吃到边界错位。
 ⇒ **方向**：「有一圈环」这件事照原作改了之后更像；但只要环色不对（4／7），逐像素就会更远。所以落刀前要先解环色的来源，否则 c04 c05 c09 c11 会换成另一种错（颜色错的实心环）。
+
+## 264-152（2026-12-11，F 树，f-yvonne）：眼睛环色的来源 —— 协调者的预测「4 张有卡内 ME 对 `cf_m_eyeline_kage` 的 `_Color` 覆写、3 张没有」**死了**（8 张都没有任何对 kage 的颜色覆写，c09 连眼线条目都没有）；但同一份卡内 ME 资料给出一条 **8／8 对上的分界：kage 被 ME 切到 `KKUTS` 的 3 张（c01 c02 c10）原作环是白，没被切的 5 张（c04 c05 c07 c09 c11）原作环是有色（淡紫或黑）**
+
+**先关掉的**：264-151 的 slot 0 假设（原作环 = `materials[0]._Color=eyelineColor`）——读卡器 log `20261211-021647-0a4ec6dc` 8 张都印 `eyelineColor(0,0,0,1)`，只有黑环的 c09 对得上 ⇒ 死。
+**仪器**：`card.rs` 新增 ignored 测试 `diag_me_eyeline_entries`（`OK_CARDS=<png>;...`），印 `parse_card` 解析后的卡内 ME 四张表里材质名含 `eyeline` 的全部条目（颜色、贴图带尺寸与中心像素、浮点、shader 切换）与各表总数。
+**读数**（8 张，KK 卡原档 `Saved/KKCompatCards`）：
+- **对 `cf_m_eyeline_kage` 的颜色／贴图／浮点覆写：8 张都 0 条。** 只有 shader 切换：c01 c02 c10 `cf_m_eyeline_kage → KKUTS`。
+- 对 `cf_m_eyeline_00_up`（slot 0，笔画）：c01 c02 c10 `maintex` 512×512（中心像素 alpha 0）；c04 颜色 7 条（`_Color` 0.744 灰、`_ShadowColor` 0.149 等）＋`maintex` 1024²；c05 c11 `→ Az/StandardAlphaAlt`＋`basecolor` 0.777 灰＋`maintex` 1024²；c07 c09 无任何眼线条目。
+⇒ **预测死**：该有覆写的 c04 c05 c09 c11 在 kage 上一条都没有；c04 那 7 条颜色在 slot 0 上、而且是灰，不是淡紫。
+**新出现的分界**（相关，不是机制）：原作环色（目视；c07 用参考原图 `Saved/Tests/HeadDetail1211_1/ref_c07_full.png`，黑环）——
+- kage 被 ME 切到 KKUTS：c01 c02 c10 → **白**（3／3）
+- kage 保留 `Shader Forge/toon_eyew_lod0`：c04 c05 c11 → **淡紫**，c07 c09 → **黑**（5／5 有色）
+⇒ 8／8 落在「kage 有没有被切 shader」这条线上。推论（没量）：原作 kage 在贴图为 null 时，KKUTS 画白、toon_eyew 画它自己的 `_Color`（或别的来源）；我们开臂一律近白，**在没被切的 5 张上必错**。淡紫与黑之间的分界（c04 c05 c11 vs c07 c09）**这份资料解释不了**：c04 只有 slot 0 的灰色覆写、c05 c11 是 slot 0 切 Az、c07 c09 什么都没有 —— 没有一个共同项把淡紫三张分出来 ⇒ 未解。
+**原作侧槽归属仍是推论**（264-151）：「环落在宽阴影块」是目视；`parts.tsv` 只记材质不记像素。
