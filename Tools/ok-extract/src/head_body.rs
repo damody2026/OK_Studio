@@ -1107,3 +1107,65 @@ pub(crate) fn is_hidden_part(name: &str) -> bool {
         || n == "cf_o_tooth"
         || n == "o_tang"
 }
+
+#[cfg(test)]
+mod tongue_weight_diag {
+    use crate::gamefs::GamePath;
+
+    /// **痛点 #6 的那一格**（计划 §12：「舌头网格的顶点权重实际挂在哪几根骨」，
+    /// 而**它决定第 6 条做不做**）。
+    ///
+    /// 先量的理由：`cf_j_tang`／`tongue` 的骨骼在整棵 `src` 里**一个都没有**
+    /// （活性证明：同一把尺量 `cf_j_head` 有 3 个档）—— 但那只说明**我们没有**，
+    /// 不说明**原作有没有**。舌头在原作是靠一根自己的骨动，还是整块挂在下巴／头上，
+    /// 是两件完全不同的工作量。
+    ///
+    /// `cargo test --release --lib tongue_weight_diag -- --ignored --nocapture`
+    #[test]
+    #[ignore = "需要本机的卡片"]
+    fn diag_which_bones_the_tongue_mesh_is_weighted_to() {
+        let mut cards: Vec<std::path::PathBuf> = Vec::new();
+        for n in 1..=6 { cards.push(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../Content/CharacterCards/CrowdAPNG/C{n:03}.png"))); }
+        for card in &cards {
+            if !card.ok_is_file() { eprintln!("TONGUE card={} missing", card.display()); continue }
+            let Ok(session) = crate::oklib::open_test_card(card, 0) else {
+                eprintln!("TONGUE card={} open failed", card.display()); continue };
+            let name = card.file_name().unwrap().to_string_lossy().to_string();
+            // **骨名表要跟著 `part.skel_kind` 走**（1 身体／2 头）：第一版我一律用 `bind_body`，
+            // 於是舌头的 246 个顶点「全挂在 cf_s_forearm02_L（左前臂）」、牙齿挂「左大腿」——
+            // 那不是读数，那是**拿错了索引空间**。索引对不上时读出来的名字照样像真的，
+            // 这正是「不可以从行为反推」的同一个坑。
+            let body = crate::skel_export::bind_body(&session);
+            let head = crate::skel_export::bind_head(&session);
+            let mut any = false;
+            for part in session.parts.iter() {
+                // 原作的舌头网格叫 `o_tang`；嘴里那几块一起列出来，才知道舌头是不是单独一块。
+                let lower = part.name.to_ascii_lowercase();
+                if !(lower.contains("tang") || lower.contains("tongue") || lower.contains("tooth")) { continue }
+                any = true;
+                let Some(skel) = (match part.skel_kind { 1 => body.as_ref(), 2 => head.as_ref(), k => {
+                    println!("TONGUE {name} part={} skel_kind={k} (neither body nor head)", part.name); None } }) else { continue };
+                let names = &skel.names;
+                // 每根骨承了多少顶点（权重 > 0）与权重合计，由大到小。
+                let mut per_bone = std::collections::BTreeMap::<String, (usize, f32)>::new();
+                for j in 0..part.rest_positions.len() {
+                    let (Some(idx), Some(w)) = (part.bone_idx.get(j), part.weights.get(j)) else { continue };
+                    for (b, weight) in idx.iter().zip(w) {
+                        if *weight <= 0. { continue }
+                        let Some(n) = names.get(*b as usize) else { continue };
+                        let e = per_bone.entry(n.clone()).or_insert((0, 0.));
+                        e.0 += 1; e.1 += *weight;
+                    }
+                }
+                let mut rows: Vec<_> = per_bone.into_iter().collect();
+                rows.sort_by(|a, b| b.1.1.partial_cmp(&a.1.1).unwrap_or(std::cmp::Ordering::Equal));
+                let top: Vec<String> = rows.iter().take(6)
+                    .map(|(n, (c, w))| format!("{n}:{c}v/{w:.1}")).collect();
+                println!("TONGUE {name} part={} role={} skel_kind={} verts={} bones_in_skel={} bones_used={} top=[{}]",
+                    part.name, part.role, part.skel_kind, part.rest_positions.len(), names.len(), rows.len(), top.join(" "));
+            }
+            if !any { println!("TONGUE {name} no mouth part matched (tang/tongue/tooth)"); }
+        }
+    }
+}
