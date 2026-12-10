@@ -25872,3 +25872,12 @@ c06 我方身体走哪一个配方（R75-一-③(c)）**没读**。
 - 负控（只动读卡器，SessVertsR0_1211，c07／c08，`--launch-env OK_CLOTH_PX_REFINE=0`，0 failed / 2 tried，slot 用完即还）：`ok.Debug.SessionVerts` ⇒ c07 979／3434／3914、c08 3434／3599 —— 与参考与 CLI **逐个相同**。
 ⇒ 那 5 笔是**设计内的布料细分**（为物理布料加密网格），不是汇入缺陷，也不是 ok-extract 两条路径不一致；协调者先前的「`entries.rs` 穿着状态规则」与「ok-extract 内部两条路径」两个候选都死。它对忠实性的含义另算：画出来的布料比原作密，**轮廓在不模拟时应与原作重合**（新顶点是在原三角形内插的）—— 这一句是推，没量。
 ⇒ **(d) 链**：参考 parts.tsv ＝ CLI OBJ ＝ session `n_verts`（细分关掉时；开着时差额全部由 `refine_mesh` 解释）＝ 画出的骨架 LOD0（147／147）。**只剩 c12 没量**（264-147，开卡时 GPU hang）。**方法面的后果（协调者 R83 续，补进 264-148）**：读卡器注册 cloth host、CLI 不注册 ⇒ **凡是落在会被当布料模拟的区域（裙、袖）上的顶点级或三角级对照，两端不把 `refine_mesh` 钉住就不是读数**。12 张卡那整套逐部件对照（264-144～264-147）里，非布料部件不进 refine，所以那 206 笔相符不受影响；但**那 206 笔的「相符」只在 refine 关着时成立**，以后每一次这种对照都要写明 refine 的状态（`OK_CLOTH_PX_REFINE`、有没有 host）。上面那句「未模拟时轮廓应与原作重合」**维持推论**：新顶点插在原三角形内部只保证不超出原三角形，不保证曲面轮廓重合；要变读数得拍一张未模拟的同机位对照，现在不做。
+
+
+## 264-149（2026-12-11，F 树，f-yvonne）：整合后（HEAD `992115d8a`）补量 c12——**参考 ↔ session 21 相同、2 不同，骨架 session ↔ 画出 14／14 相同** ⇒ (d) 链 12 张卡全部封上
+
+**先重建**：整合把 E／C 的 Rust 与 UE 改动带进 F 树，`may-build=go` 之后 `cargo build --release --lib`（EXIT=0）、`--bin ok-extract`（EXIT=0）、`OpenKoikatsuEditor` 与 `OpenKoikatsu` Development 都 `Result: Succeeded`（8 执行绪）。我的提交都在 `992115d8a` 里（`git merge-base --is-ancestor 9175980d4 HEAD` 为真）。
+**趟** SessVertsC12_1211（读卡器，c12，`ok.Debug.SessionVerts`，0 failed / 1 tried，slot 用完即还；这次开卡没有 GPU hang）：`live_actors=1 session_parts=27 skel_components=15`；`o_body_a` `n_verts=8302`（参考 8302）。
+- 参考 ↔ session：21 相同；2 不同 —— `o_inner_a` 3434→**3912**、`o_top_jacket01_a` 3599→**4842**，和 c08 在 refine 开着时的数**逐个相同**（264-148）⇒ 读卡器的布料细分（这一趟 refine 开着、有 host），不是新的差。
+- session ↔ 画出（非描边骨架元件）：14／14 相同。
+⇒ **(d) 链 12 张卡全部封上**：参考 parts.tsv ＝ CLI OBJ ＝ session `n_verts`（布料区域在 refine 关着时；开着时差额全由 `refine_mesh` 解释）＝ 画出的骨架 LOD0。
