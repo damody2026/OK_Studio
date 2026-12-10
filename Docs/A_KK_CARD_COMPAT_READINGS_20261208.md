@@ -2363,6 +2363,27 @@ B＝kage 的 `_Cutoff` 与 stroke 相同 ⇒ 这条死。**结果是 B。**
 ⇒ 被换成 KKUTS 的 kage **很可能仍是 2902** ⇒ 仍先画、stroke（2903）后画
 ⇒ 与 B 线看到的「白环 ＋ 压在上面的深色细带」一致。
 
+### 规矩八：**一个名字是你用的那张索引表给的名字**
+
+（别条线 2026-12-11 的实例：一律用 `bind_body` 当骨名表，而 `part.bone_idx` 的索引空间跟著
+`part.skel_kind` 走 ⇒ 印出「舌头挂在左前臂」。**数字全对，错的只有名字**，而
+**一张错的索引表不会报错，它会给你一份格式完全正确的答案**。）
+⇒ 配套：**凡按索引取名字／取属性的读数，要同时印出「用的是哪张表」**。
+与规矩「一个属性值是你量的那个材质上的值」同族。
+
+#### 自证：槽号那三张表，没有错位（靠名字对上的）
+
+| 表 | 它是什么 | 我哪个数字来自它 |
+|---|---|---|
+| 一 | `renderer_material_names_unity()` 的 per-renderer **有序材质名单**（该 renderer 的 `m_Materials` 顺序；memo 名 `renderer_materials`） | **两个都来自它**：slot0 = `mats.first()`（`unity.rs:5657`）、slot1 = `slots.get(1)`（`unity.rs:3938`）⇒ 同一张表、同一个索引空间 |
+| 二 | B 线从 prefab 枚举的 `index0`／`index1` | 名字与表一**逐字一致**（`cf_m_eyeline_00_up`／`cf_m_eyeline_kage`，12/12 卡） |
+| 三 | 原作 `materials[0]`／`materials[1]`（KK `ChaControl.cs:4122/4123`）；Unity 的 `Renderer.materials` 是同一个 `m_Materials` 顺序的执行期实例阵列 | 名字也对上：slot0 被 `ChangeSettingEyelineColor` 写＝`cf_m_eyeline_00_up`；kage 由「长度 ≥ 2」那道闸门守着 |
+
+`parts.tsv` 的 1-based 是**显示偏移**，不是另一个索引空间；`cat 420`／`id 7426` 是 `get(cat,id)` 的**键**、不是位置索引；
+`render_queue=2902/2903` 的那条读数本来就把 queue 印在**材质名旁边**。
+**没有另加枚举探针**：枚举缺席槽会问出新查询，而那正是 12-11 那 13 个测试红的来源
+⇒ 这一类自证改用「印出每个数字的来源路径」。
+
 ### 白族现在缺的那个数字，讲得更紧了
 
 KKUTS 的代数要 **`_MainTex = 1` 且 `((_Color−1)+_ColorMask) = 1`**；
