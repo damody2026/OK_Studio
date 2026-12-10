@@ -63,6 +63,7 @@ mod tests {
         let mut per_list = BTreeMap::<&str, usize>::new();
         let mut dupes = BTreeMap::<&str, usize>::new();
         let mut conflicts = BTreeMap::<&str, usize>::new();
+        let mut conflict_cards = BTreeMap::<String, Vec<&str>>::new();
         // 每个 (卡, 材质) 上的列数，拿来给「覆盖会清掉多少」当分母。
         let mut per_material = Vec::<usize>::new();
         for e in fs::read_dir(&dir).expect("读资料夹").flatten() {
@@ -91,8 +92,9 @@ mod tests {
                             if prev == *r { *dupes.entry(name).or_default() += 1 }
                             else {
                                 *conflicts.entry(name).or_default() += 1;
-                                if conflicts[name] <= 1 { println!("MECONF {} {name} id={id:?}\n   first={prev}\n   later={r}",
-                                    p.file_name().unwrap_or_default().to_string_lossy()); }
+                                let card = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+                                if conflicts[name] <= 1 { println!("MECONF {card} {name} id={id:?}\n   first={prev}\n   later={r}"); }
+                                conflict_cards.entry(card).or_default().push(name);
                             }
                         }
                         None => {}
@@ -108,6 +110,8 @@ mod tests {
         let median = per_material.get(per_material.len() / 2).copied().unwrap_or(0);
         println!("MECOLL cards={cards} with_me={with_me} materials={} rows={total} median_rows_per_material={median} max={max}",
             per_material.len());
+        println!("MECARDS cards_with_conflicts={}", conflict_cards.len());
+        for (card, lists) in &conflict_cards { println!("MECARD {card} n={} {lists:?}", lists.len()); }
         for (name, n) in &per_list { println!("MECOLL list {name}={n} identical_dupes={} conflicts={}",
             dupes.get(name).copied().unwrap_or(0), conflicts.get(name).copied().unwrap_or(0)); }
     }
