@@ -643,10 +643,12 @@ pub(crate) fn me_shader_registration_in_tree(game_root: &Path, shader: &str,
         let Some((_, tail)) = tag.split_once("AssetBundle=\"") else { continue; };
         let Some((bundle_name, _)) = tail.split_once('"') else { continue; };
         let Some(bundle) = crate::mods::zipmod_bundle_named(&zip, bundle_name) else { continue; };
-        // Migrate nested-table registrations for the implemented native
-        // MainItemPlus adapter. Other new Vanilla+ families need their own UE
-        // programs before replacing the established preview shader path.
-        let usable=if shader.eq_ignore_ascii_case("xukmi/MainItemPlus") {
+        // Migrate nested-table registrations for the Vanilla+ families the UE side has its own program
+        // for -- `XUKMI_WITH_UE_PROGRAM`, which the gate keeps equal to the names that file compares
+        // against. Spelling the condition from that list instead of by hand is the point: the hand-written
+        // one refused `xukmi/EyeWPlus` for months after UE grew its program (measured 2026-12-11).
+        // The rest still need their own UE programs before replacing the established preview shader path.
+        let usable=if XUKMI_WITH_UE_PROGRAM.iter().any(|n|shader.eq_ignore_ascii_case(n)) {
             crate::unity::shader_bundle_has_dxbc(&bundle,shader)
         } else if shader.to_ascii_lowercase().starts_with("xukmi/") { false } else {crate::unity::shader_bundle_has_legacy_dxbc(&bundle,shader)};
         if usable {
@@ -1824,7 +1826,7 @@ mod me_shader_recording_tests {
 /// the names `KKRuntimeSharedMaterial.cpp` compares against must agree in BOTH directions, because the
 /// drift measured on 2026-12-11 went both ways (`EyeWPlus` had a UE recipe while this side refused it;
 /// `MainAlphaPlus` is accepted here while UE has no program of its own for it).
-pub(crate) const XUKMI_WITH_UE_PROGRAM: &[&str] = &["xukmi/MainItemPlus"];
+pub(crate) const XUKMI_WITH_UE_PROGRAM: &[&str] = &["xukmi/MainItemPlus", "xukmi/EyeWPlus"];
 
 /// Accepted without a UE program of its own, by a named stand-in recipe (`why=xukmi-standin`). Each entry
 /// is an exception to the gate above, and the gate also pins the exception the other way: a name here that
