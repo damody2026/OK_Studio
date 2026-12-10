@@ -1889,3 +1889,35 @@ bbox x=332..692、y=6..178。⇒ **原作环色的分组被我们自己的脸贴
 `ChangeTexture`，所以若是这一支，机制不在 `ChaControl`）。
 ⇒ 这一格要的是「把淡紫像素按『在部件上／在洞里／在外面』数出来」，那是 B 线那一半。
 在它回来之前**不落刀**。
+（后续：B 线 264-157 已经数过，不要重做：c04 60/1/39、c05 50/41/8、c11 51/40/8，
+c01 85/15/0、c09 75/9/15；c05 c11 有四成落在我们 kage 轮廓的洞里，**方向与候选①一致**，
+但那 40% 是**我们遮罩的性质**，不是原作的 ⇒ 旁证，不是证明。）
+
+## 2026-12-11（七）开卡那两个断口是**两件事**，归属与处置相反
+
+### 一、我的那一个：探针问了一个新问题，而卡的入场条件因此变了（已修）
+
+痛点线实机报 `the OK card has 3 unanswered question(s) … ok_extract::head_body::eyeline_shadow_mesh;
+material_named … cf_m_eyeline_00_up`。那个名字（`_00_up`，不是 `_kage`）只能来自**我那条列举
+0..6 槽的探针**：`renderer_material_slot(ids, 0)` 内部就是 `material_named("cf_m_eyeline_00_up")`。
+它**从未提交**，只活在我建出来的二进位里（所以 diff 里看不到），`3aaca4f5e` 撤掉并重建了 UE 两个目标。
+协调者把它归到 `b99024272`，但那一笔只是**提取变数**（`-shadow.mat=source.renderer_material_slot(…,1)`
+→ `+let from_renderer=…; +shadow.mat=from_renderer`），**没有新增查询**。
+⇒ 这是 `3aaca4f5e` 那条规矩的第二个实例，而且代价升级了：
+**在开卡路径上多问一个问题不是「读而已」，它改变了卡的入场条件**（`okLt` 多一条没人答得出的问题
+⇒ 既有 OK 卡与以它为底的工作卡开不了），而不只是「测试红」。
+
+### 二、别人的那一个：`okLt cat 420 7426`，而影响面是**所有既有 OK 卡**（仍在）
+
+`ok_cards.lua verify Content\CharacterCards\StreetHeroines --sample 6` ⇒ **3 张抽样全失败**
+（`3 cards, 3 failed`；`keqing.png`、`luo_tianyi_mz.png`、`alice.png`），
+而未答的问题里**完全没有眼线那一族**，是 **`okLt cat 420 7426`**。
+呼叫点在开卡路径上：`extract.rs:883`／`:889` 的
+`load_catalog_png(… 420, card.body_detail_id, "LineMask"／"NormallMapDetail" …)`，
+`git log -L` 指向 **`48969a7e5`（12-04 22:10「4xx 目錄查找帶 resolve、共用落點與守門」）**
+⇒ 4xx 那条线的工作（按**题材**归属：该提交的标题就是 4xx 目录查找）。
+⇒ 处置相反：**①要修（已修），②不追、交回那条线**；帳本里只写「卡开不了」，下一个人分不开这两件。
+
+（想做的那个实验 —— 在 `992115d8a` 的 detached worktree 里建一份 ok-extract 跑同一张卡 ——
+`git worktree add` 在 temp 磁碟上以 `Could not reset index file` 失败，没有残骸、主工作树未受影响；
+所以②的归属目前靠呼叫点与 `git log -L`，不是实验。）
