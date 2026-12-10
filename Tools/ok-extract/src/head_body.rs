@@ -460,7 +460,13 @@ pub(crate) fn resolve_head_detail_texture(
         let mode = std::env::var("OK_HEAD_DETAIL_TAKEN_OFF").unwrap_or_default();
         if mode == "1" || mode == "notint" {
             let color = me_color.unwrap_or(tint);
-            let written = if mode == "notint" { [1.; 4] } else { color };
+            // **rgb from the tint, alpha 1** -- "multiply by the tint" and "use the tint as the texture" are
+            // not the same thing, and the difference is alpha: the normal path multiplies a *white* PNG
+            // (`tint_png`, alpha 1) while `solid_png(color)` would take alpha from the colour field, and the
+            // program reads `o0.w = _MainTex.a` (`ForgeEyeWhiteLodProgram.inl:32`), not `_Color.a`. On the twelve
+            // cards every `eyeline_color.a` / `skin_color.a` is 1.0, so this is byte-for-byte the same today --
+            // it is written this way because the one it differs on is a card nobody has in hand yet.
+            let written = if mode == "notint" { [1.; 4] } else { [color[0], color[1], color[2], 1.] };
             mesh.texture_png = crate::unity::solid_png(written, 8, 8);
             eprintln!("ok-extract: head detail {ln} cat={cat} id={id}: arm={mode}, substituted the shader's \
                 declared default (opaque white) times the slot colour: written={written:?} \
