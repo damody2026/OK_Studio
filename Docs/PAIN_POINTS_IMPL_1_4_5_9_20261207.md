@@ -3031,6 +3031,16 @@ rows=[("o_normal_a",384),("o_normal_a",358),("o_normal_a",384)]`
 
 ## §N　痛点 #8a(i) 落地（2026-12-11）：身体关节可以当饰品挂点了 —— 而那一问是量出来的
 
+> **这一刀的边界（2026-12-11 补写，协调者点名要写在刀旁边）：那 36 个 `cf_j_*` 挂点
+> 依赖使用者装了 `KK_MoreAccessoryParents`。** 原作的挂点是 enum `RefObjKey`
+> （`ChaControl.cs:2373` 走 `Enum.Parse`，`:2410` `catch → return false`），
+> 身体关节**不在那个 enum 里** —— 那支外挂是靠 patch `Enum.Parse`（`MoreAccParents.cs:175`）
+> 与 `GetValues`／`GetNames`／`GetName`／`GetReverseParent`／`CreateReferenceInfo` 做到的。
+> ⇒ **我们写进卡片的这些挂点，在没装该外挂的原作里挂不上，饰品会留在角色根上。**
+> 这不是 bug（mod 生态的常态），但它是这一刀的边界。
+> **而我当时只量了「我们这侧解不解析得到」，没量「原作读不读得懂」** ——
+> 那个教训写成了通则，见 [量测规矩](MEASUREMENT_RULES.md)「写进卡片的值要答两个问题」。
+
 计画 `Docs/PAIN_POINTS_PLAN_20261207.md` §8a 把这一步钉在一个未读的格子上：
 「一个 `cf_j_*` 的名字在结构上**有机会**直接解析得到 —— **未量**，一张卡就能试出来」。
 
@@ -3767,6 +3777,13 @@ data.data["Overlays"] = MessagePackSerializer.Serialize<Dictionary<...>>(allOver
   **L ＋ 高风险，这一轮不碰。**
 
 ### 挑哪一条
+
+> **成本那一句后来被我自己推翻了，而教训是：估成本时读到哪一层，估出来的就是那一层的成本。**
+> 这里写 (ii) 是 **M**，依据只有一层（`attachment_transform_chain` 只认 body／head 两张表）；
+> 再读一层（每帧解算的 shared solve／leader 分组／particle ids／`acc_cache`，
+> 而饰品挂饰品要在其中排**拓扑序**并侦测**环**）之后是 **M+～L**。
+> 这和「一个属性值是你量的那个材质上的值」同族：**读的深度就是估的精度。**
+> （而 (ii) 最后没做成，不是因为成本——是因为格式，见计划 §10.5 第 3 条。）
 
 **挑 #8a(ii)。** 理由三条：成本 M 比 #5 第二步的 M+ 低；使用者**点名**了；
 落点在 `placement.rs`／`session.rs`（这条线这几轮一直在的地方），
