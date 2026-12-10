@@ -2191,3 +2191,35 @@ c01 c04 c07 三张逐字相同（364 verts 与 B 线的读数对上），而材�
 ⇒ 差别是**逐 shader 名**的，不是「那一包读不到」⇒ 那 5 笔要查（而 R14 (3) 的前例正是
 **我们自己手写的拼法让 KK 树上一笔都不跳过**，也就是拒绝谓词曾经是错的）。
 **先报分母与理由，没有动谓词。**
+
+## 2026-12-11（十七）cull 那条假设死了；而那 11 笔 = 6 预期 ＋ 1 一致 ＋ **4 笔过时的拒绝**
+
+### 一、kage 不是 front-cull 的描边第二 pass
+
+读库里**已经存在**的 `shader_states.json`（679 个 shader，mtime 11-03，**没有写库**）：
+
+| shader | cull | outline pass | zwrite | queue |
+|---|---|---|---|---|
+| `Shader Forge/toon_eyew_lod0`（kage 的 prefab shader） | **2＝Back** | **false** | **0** | **3000** |
+| `KKUTS` | **2＝Back** | true | 1 | 2450 |
+| 对照 `Shader Forge/main_alpha` | 0＝Off | true | 1 | 3040 |
+| 对照 `Shader Forge/toon_nose_lod0` | 2 | false | 0 | 3000 |
+
+⇒ **两族 cull 相同（都是 Back）**，而且有 outline pass 的是 **KKUTS、不是 kage 那一族**
+⇒ 「slot 1 是 front-cull 的描边第二 pass、被正面几何遮住」**不成立**。
+⇒ 这组读数掉出的两个**真实**差异是 **queue 与 zwrite**：
+kage 那族在 **3000（透明队列）且 `zwrite=0`**，KKUTS 在 **2450、`zwrite=1`** —— 下一个候选在这里。
+
+### 二、那 11 笔：两条路，而其中 4 笔的拒绝已经过时
+
+| 名字 | 笔数 | Rust 侧理由 | UE 那张表 | 判定 |
+|---|---:|---|---|---|
+| `xukmi/HairPlusTess` | 4（c03、c09） | `tree-no-usable-registration` | 无 | **预期**（0 个 archive 注册） |
+| `Az/StandardAlphaAlt` | 2（c05、c11） | 同上 | 无 | **预期**（0 个 archive） |
+| `xukmi/SkinPlus` | 1（c08） | **手写族规则**：`xukmi/*` 除 `MainItemPlus` 一律 `usable=false`（`accessories.rs:663`） | **无**配方 | 与它自己写的前提一致（「要先有 UE 程式」） |
+| **`xukmi/EyeWPlus`** | **4**（c08，含 1 笔 `tree-cached`） | 同一条族规则 | **有**：`KKRuntimeSharedMaterial.cpp:271` → `XukmiEyeWhite`（`:724` 另有它的 vertex program） | **过时的拒绝**：那条族规则的前提已经满足 |
+
+而 `MainAlphaPlus` 为何过得去也量到了：它走另一条具名路 **`why=xukmi-standin`**（3 笔 standin ＋ 1 笔 `memo-hit`）
+⇒ **不是同一个谓词自相矛盾，是两条路**；两张表的不同步方向与预期相反
+（**UE 有而 Rust 拒**，不是 Rust 有而 UE 漏）。
+⇒ 11 笔 = **6 预期 ＋ 1 与前提一致 ＋ 4 过时**。**没有动谓词。**
