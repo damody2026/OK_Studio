@@ -1260,12 +1260,86 @@ KKS 双胞胎都有列：
 ⇒ 对前三对，**`<game>` 是唯一区分它们的东西**（guid 与 bundle 路径逐字相同）
 —— 和第 (3) 项加到 ME 那条路上的正是同一维；
 ⇒ **而 SAC 那一对连 `<game>` 都分不开**（两份都宣告两代，只差资料夹名）
-⇒ 「索引加一栏 `<game>`」这个修法**按构造解不开它**，那一对要别的键（archive 路径本身）。
+⇒ 「索引加一栏 `<game>`」这个修法**按构造解不开它**。
 这一句一定要留着，否则下一个人会以为加完那一栏这一族就收干净了。
+
+**而「解不开」是哪一种，一定要讲准**（2026-12-11 改写；原本写成「那一对要别的键
+（archive 路径本身）」，那句照字面看像是在「按宣告判、不要按路径判」那条原则上
+开一个「遇到难的就回去看路径」的后门 —— 而那条原则正是这一族从 67 → 5 → 2+2 靠的那一刀）：
+
+- **宣告在它能区分的地方仍然是对的尺**：base／MuscleBody／balls 三对就是 `<game>` 分开的；
+- **SAC 那一对是宣告「真的分不开」，不是宣告「判错了」** —— 两份都写
+  `Koikatsu,Koikatsu Sunshine`，所以它们**按自己的宣告就是同样适用于两代**。
+  不是尺坏了，是**被量的东西本身没有那个区别**；
+- 所以要补的**不是改用路径当判准**，而是**索引的键要能同时容纳两份**：
+  键做成每个 `(archive, bundle)` 唯一，两代的副本就各自存在、不互相盖 ——
+  archive 在这里是**身分的一部分**，不是用来推断世代的线索。
+
+一句话：**宣告判得了的归宣告；宣告判不了的，不要改用路径去猜，要让键容得下两份。**
+
+## 2026-12-11 R14 第 (1) 项的 ①：回退呼叫点按符号逐个，带各自那个 0 的理由
+
+「缺 mod 时的 resolve 回退」要的是 **(b) 这一侧**：卡点名一个 mod、那个 mod 不在、
+原作写 99999999 而我们留着同号的原版列。按符号列（不按行号，行号两棵树与两天都会漂）：
+
+### 已经照原作做、而且三种结果都印得出来（不是开着的回退点）
+
+- **`catalog_textures::catalog_texture_rows_in`** —— 唯一那条「附上同号列」的路
+  （`rows.extend([mod_catalog.get(cat,id), vanilla.get(cat,id)])`），而它**只在
+  `face_texture::absent_mod_takes_the_id_off` 回 false 时才走到**；回 true 就
+  `ResolvedRow::TakenOff` 提早 return，并且经 `outfit_gaps::report_missing_mod_part` ／
+  `report_missing_mod_texture` **报给使用者看得到的那份清单**。三种结果各有一行
+  （装了而列里没那一列／没装而取下／没装而不取下）。
+  入口：`load_catalog_png`、`_ab`、`_allow0`，以及 **`load_catalog_display_texture`**。
+- **`load_catalog_display_texture`** —— 12-04 写的「它的 miss 路一行 log 都没有 ⇒
+  『423/424/401 没有 miss』不是读数」**现在过时了**：它三个落空分支各有一次
+  `note_catalog_miss`，`why=` 逐个不同（没有任何一列／第一列的贴图栏是空的、
+  `ChangeTexture(null)` 才是权威／有列但 bundle 解不开）⇒ 那三种沉默现在分得开。
+- **`extract.rs` 的身体乳首那一格**、**`list.rs`**、**`oklib.rs`** 的呼叫点：同一个谓词。
+
+### 开着、而且是**刻意**开着的一个
+
+- **`head_body::resolve_head_detail_texture`** —— 谓词问了、也印了
+  （「原作这里是 99999999、它的贴图是 null；我们留着 prefab 自己的（**尚未改**）」），
+  **画法没动**。理由记在原处：改成透明之后**12 张里有 8 张的部件数变了，而没有一张图解释得了**
+  ⇒ 等 B 线那张图。这一格的 0 是「**刀还没落**」，不是「落了而没有影响」。
+
+### 开着、而**按构造是忠实的**（0 的理由不是「没发生」）
+
+- **`accessories::select_card_clothes`** 的 `mod_catalog.get(cat,slot) → vanilla.get(cat,slot)`
+  —— 它**挂在 `guid.is_empty()` 底下**：只有「卡根本没点名任何 mod、那就是一个原版 id」
+  才会走到，而那正是 Sideloader 的作法 ⇒ **不是缺 mod 的回退**。
+  （卡点名了而 mod 不在那一支走 `lookup_entry`，`.filter(|e| … e.category_no == cat)` 把
+  跨类别的答案丢掉 —— 那一支**还没有自己的读数**，标著。）
+- **`accessories::select_card_top_subparts`** 的 `find(sid) → vanilla.get(cat,default) → vanilla.get(cat,0)`
+  —— 这三级是**原作自己的**（`ChaControl.ChangeClothesTopPartsAsync` →
+  `LoadCharaFbxDataNoAsync`，sailor `{0,0,1}`／jacket `{0,1,1}` 再到 0）
+  ⇒ 跟着它才是忠实；C071 的反例是我们**少画**（原作画预设衬衫、我们把部件丢了）。
+
+### 开着、未定性（要量，别先猜）
+
+- **`clothes_texture::build_clothes_patterns`** 的 `vanilla.get(430,id) → mod_catalog.get(430,id)`
+  （衣服图样）与 **`clothes_texture::studio_pattern_png`** 的 `vanilla.get(430,id)?`；
+- **`extract::extract_session_from_info`** 里配件那一行
+  `mod_catalog.get(a.type_id, a.id) … map(accessory_extract::by_number)`（**按号**取）。
+
+### 两个**按构造侦测不到**的盲点（要写进守门，不是量掉）
+
+1. 原作在「配件 ＋ 捏人场景 ＋ `Sideloader.KeepMissingAccessories` 开着」时写的是 **1**，不是
+   99999999（KK `UniversalAutoResolver.cs` 那两个分支）—— 而 **id 1 是一个真的原版列**
+   ⇒ 和「卡片真的要求它」**分不开、也侦测不到**。
+2. 卡上没有 Sideloader resolve 时，原作走 **`CompatibilityResolve`**（KK
+   `UniversalAutoResolver.cs:1231`）**按号**解析 ⇒ 同一个号在两边指向不同东西时，
+   「取下」这把尺按构造看不到。
+
+⇒ 所以 ② 那个「101 张上 `part=stand-in` 0 行」**不是「这一族没问题」**：它是
+「部件那一层的刀已经落了而这个族群里没有被行使」，而上面「刻意开着」那一格的 0
+是刀还没落 —— **两种 0 不可以写在同一栏里**。
 
 ### 四、顺序是硬的：先有那一栏，才能转 KK 那一份
 
 因为 guid 与 bundle 路径逐字相同，**今天就把那 4 个 KK archive 转进库，会盖掉／别名掉
 KKS 那一份的纪录**（库是按那个键答问题的）⇒ 那是**比现在更坏**的状态
 （现在是「拿到另一代的资产」，转完会变成「两代互相盖」）。
-⇒ 成本不是转换的时间，是**索引的 schema 要先带代那一维**；在那之前这 4 个不要转。
+⇒ 成本不是转换的时间，是**索引的键要先容得下两份**（每个 `(archive, bundle)` 唯一，
+而不是只多一栏「代」—— 多一栏解不开 SAC 那一对，见上一节）；在那之前这 4 个不要转。
