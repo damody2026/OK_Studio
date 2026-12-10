@@ -445,10 +445,26 @@ pub(crate) fn resolve_head_detail_texture(
         // `_Cutoff`, so the whole part disappears). That reading is the product of a mis-set experiment, not
         // a mystery; this arm is the one worth shooting. Same shape as the nose's explicit zero selection
         // below, which already substitutes the declared default rather than keeping the prefab's texture.
-        if std::env::var("OK_HEAD_DETAIL_TAKEN_OFF").as_deref() == Ok("1") {
-            mesh.texture_png = crate::unity::solid_png([1.; 4], 8, 8);
-            eprintln!("ok-extract: head detail {ln} cat={cat} id={id}: arm on, substituted the shader's \
-                declared default (opaque white)");
+        //
+        // **And the tint has to be multiplied in here.** In this family `_Color` is not left on the draw
+        // material: `:378-380` bakes it into the PNG with `tint_png`, after `:360-371` pick it (the part's own
+        // base colour, then the card's ME `_Color` over it). So an arm that writes plain white produces
+        // `rgb = 1` -- while the program this comment cites does `rgb = 1 * _Color` (`:434` above). The first
+        // version of this arm wrote the untinted white and returned before `:378` ever ran, so every ring came
+        // out near-white whatever the card said, and a shoot of it measured the instrument, not the behaviour
+        // (2026-12-11; the colour half of that verdict is void, the shape half is not).
+        // `tint` is `head_detail_source_spec`'s own choice -- the same selection as `:360-368`, one copy --
+        // and `me_color` above is the card's override of it, read through the same lookup as the face.
+        // `OK_HEAD_DETAIL_TAKEN_OFF=notint` is the reverse arm: it writes the untinted white again, so the
+        // one card whose slot colour is black must come out white. An arm with no reverse arm is not measured.
+        let mode = std::env::var("OK_HEAD_DETAIL_TAKEN_OFF").unwrap_or_default();
+        if mode == "1" || mode == "notint" {
+            let color = me_color.unwrap_or(tint);
+            let written = if mode == "notint" { [1.; 4] } else { color };
+            mesh.texture_png = crate::unity::solid_png(written, 8, 8);
+            eprintln!("ok-extract: head detail {ln} cat={cat} id={id}: arm={mode}, substituted the shader's \
+                declared default (opaque white) times the slot colour: written={written:?} \
+                tint={tint:?} me_color={me_color:?}");
             return;
         }
     }
