@@ -749,6 +749,15 @@ bool OKRuntimeSharedMaterialIsEyeWhite(EKKRuntimeMaterialRecipe R){using E=EKKRu
 bool OKRuntimeSharedMaterialIsIris(EKKRuntimeMaterialRecipe R){using E=EKKRuntimeMaterialRecipe;return R==E::KoikanoEye||R==E::ForgeEye||R==E::KKUTSEye;}
 bool OKRuntimeSharedMaterialTranslucent(EKKRuntimeMaterialRecipe R){return (R>=EKKRuntimeMaterialRecipe::KoikanoGlasses0&&R<=EKKRuntimeMaterialRecipe::KoikanoGlasses11)||R==EKKRuntimeMaterialRecipe::KKUSSAlpha||R==EKKRuntimeMaterialRecipe::KKUTSAlpha||R==EKKRuntimeMaterialRecipe::KKUTSEye||R==EKKRuntimeMaterialRecipe::KKUTSEyeWhite||R==EKKRuntimeMaterialRecipe::ForgeStudio||R==EKKRuntimeMaterialRecipe::KoikanoLowAlphaCull||R==EKKRuntimeMaterialRecipe::KoikanoLowAlpha||R==EKKRuntimeMaterialRecipe::ForgeEyeWhiteLod||R==EKKRuntimeMaterialRecipe::Goo||R==EKKRuntimeMaterialRecipe::BetterMatcap||R==EKKRuntimeMaterialRecipe::XukmiItem||R==EKKRuntimeMaterialRecipe::ForgeGlasses||R==EKKRuntimeMaterialRecipe::IBLAlpha||R==EKKRuntimeMaterialRecipe::KoikanoClothesItemTranslucent||R==EKKRuntimeMaterialRecipe::KoikanoClothesItemAlphaTranslucent||R==EKKRuntimeMaterialRecipe::KoikanoNose||R==EKKRuntimeMaterialRecipe::KoikanoBrow||R==EKKRuntimeMaterialRecipe::KoikanoClothesAlphaCull||R==EKKRuntimeMaterialRecipe::KoikanoClothesAlpha||R==EKKRuntimeMaterialRecipe::ForgeAlphaTranslucent||R==EKKRuntimeMaterialRecipe::ForgeStudioAlpha||R==EKKRuntimeMaterialRecipe::ForgeEyeWhite||R==EKKRuntimeMaterialRecipe::ForgeEye||R==EKKRuntimeMaterialRecipe::KoikanoEyeWhite||R==EKKRuntimeMaterialRecipe::KoikanoEye||R==EKKRuntimeMaterialRecipe::ForgeNose||R==EKKRuntimeMaterialRecipe::XukmiEyeWhite;}
 bool OKRuntimeSharedMaterialTwoSided(EKKRuntimeMaterialRecipe R){return R!=EKKRuntimeMaterialRecipe::KKUSSAlpha&&R!=EKKRuntimeMaterialRecipe::KKUTSEye&&R!=EKKRuntimeMaterialRecipe::KKUTSEyeWhite&&R!=EKKRuntimeMaterialRecipe::KoikanoLowAlphaCull&&R!=EKKRuntimeMaterialRecipe::Goo&&R!=EKKRuntimeMaterialRecipe::BetterMatcap&&R!=EKKRuntimeMaterialRecipe::ForgeEyeWhiteLod&&R!=EKKRuntimeMaterialRecipe::ForgeGlasses&&R!=EKKRuntimeMaterialRecipe::ForgeMDK&&R!=EKKRuntimeMaterialRecipe::IBLDepth&&R!=EKKRuntimeMaterialRecipe::IBLAlpha&&R!=EKKRuntimeMaterialRecipe::KoikanoSkin&&R!=EKKRuntimeMaterialRecipe::KoikanoNose&&R!=EKKRuntimeMaterialRecipe::KoikanoBrow&&R!=EKKRuntimeMaterialRecipe::KoikanoClothesAlphaCull&&R!=EKKRuntimeMaterialRecipe::ForgeStudioAlpha&&R!=EKKRuntimeMaterialRecipe::ForgeEyeWhite&&R!=EKKRuntimeMaterialRecipe::ForgeEye&&R!=EKKRuntimeMaterialRecipe::KoikanoEyeWhite&&R!=EKKRuntimeMaterialRecipe::KoikanoEye&&R!=EKKRuntimeMaterialRecipe::ForgeNose&&R!=EKKRuntimeMaterialRecipe::XukmiEyeWhite;}
+/// **Read this first: this function does not run while the game runs.** The varyings it returns are baked into
+/// the shared material assets under `/Game/IndependentResources/RuntimeMaterials/` by
+/// `Tools/GpuPoseAudit/.../PrepareRuntimeSharedMaterial.cpp:263`, and the reader then instances those assets
+/// (`MID_M_ForgeHair_* parent=M_ForgeHair`). The one runtime caller is `KKPreviewActor.cpp:6957`, and that is the
+/// skin shadow material, not hair. **So an environment switch here takes effect when the PREPARE TOOL runs and
+/// the assets are regenerated -- never by rebuilding the game and relaunching.** Setting it on the reader and
+/// measuring 0 px measures nothing: B 線 lost a pair of runs to exactly that on 2026-12-12, and `ok.Mat list`
+/// showing an asset parent rather than a generated material was the clue that said so.
+///
 /// **`OK_HAIR_UV2=1`: an arm, not a fix.** `ForgeHair` has no varyings case of its own, so it falls to `Packed`,
 /// which sets `v2/v3/v4` and leaves `v1.zw` at 0 -- while `ForgeHairProgram.inl:96` reads it
 /// (`r2.x = mad(r0.w, 0.005, v1.z)`), so that term is inert on every hair part and the deep-hair region does not
@@ -773,6 +782,14 @@ bool OKRuntimeSharedMaterialTwoSided(EKKRuntimeMaterialRecipe R){return R!=EKKRu
 static bool OKHairSecondaryUVArm()
 {
  static const bool On = !FPlatformMisc::GetEnvironmentVariable(TEXT("OK_HAIR_UV2")).IsEmpty();
+ // Say so where it engages -- which is inside whatever process bakes the material, so the line lands in the
+ // prepare tool's log, not the reader's. A silent arm is how the last pair of runs was wasted; and an arm that
+ // prints only when it is on also tells the other side, by its absence, that it did not engage.
+ if (On)
+ {
+  static bool Said = false;
+  if (!Said) { Said = true; UE_LOG(LogTemp, Display, TEXT("OK hair UV2 arm ENGAGED (OK_HAIR_UV2): ForgeHair/ForgeHairFront get v1.zw=UV2; this is baked into the material asset")); }
+ }
  return On;
 }
 
