@@ -10842,6 +10842,13 @@ bool AKKPreviewActor::AdvanceEyeLook(float DeltaSeconds)
 void AKKPreviewActor::AdvanceFaceAnimation(float DeltaSeconds)
 {
     if(!FMath::IsFinite(DeltaSeconds) || DeltaSeconds<0.f) return;
+    // This change detection compares the rate BEFORE this step with the rate AFTER it, inside one frame, so it does
+    // NOT cover an outside change that lands between frames (a console command, an MCP call, a cvar). Anything that
+    // changes these inputs from outside must therefore call ApplyMouth() itself -- and after adding such a control,
+    // toggle it once and check the picture really moves: when it does not, the trace and the screen disagree while
+    // both look normal, and whoever is measuring gets a confident wrong reading (2026-12-11: ok.EyeCorrect shipped
+    // without this and a reader on the other side withdrew a correct conclusion because of it).
+    // Controls known to change these inputs today: ok.EyeGaze (pays via SetEyeGaze) and ok.EyeCorrect (pays here).
     const int32 OldEye=OKFbsOpenPercent(EffectiveFaceRate(1)),OldBrow=OKFbsOpenPercent(EffectiveFaceRate(2));
     bool Changed=false;
     for(auto& Transition:FaceTransitions) Changed|=Transition.Advance(DeltaSeconds);
