@@ -26726,3 +26726,9 @@ release → released 0 slot(s)                          ← 因为我本来就�
 **③ 原作 kage**（`run_kk_card_shot.lua --tag StudioKage1211 --cards c02 c04 c09 --tex-info --tex-renderers cf_O_eyeline --uniforms _Color,_shadowcolor`，原作开一次，BepInEx 0 差；c01 取自 264-182）：`cf_O_eyeline` 第 1 号材质 `cf_m_eyeline_kage`：c01 **KKUTS**、c02 **KKUTS**（`_Color` (1, 0.945, 0.920)）、c04 **`Shader Forge/toon_eyew_lod0`**（`_Color` (0.951, 0.921, 0.887)）、c09 **`toon_eyew_lod0`**（`_Color` (1, 0.937, 0.917)）。
 ⇒ **四张卡两侧 shader 族一致**（白族 KKUTS、淡紫与黑族 toon_eyew）⇒ 协调者第二／三支：**那一行不是成因**，白族与淡紫族回到未答。
 **附**：c04 kage 的 `_Color` 原作 (0.951, 0.921, 0.887) 与我们 CLI 的 tint (0.95089287, 0.9213291, 0.887217) 同值；原作的淡紫环出自一个 `_MainTex` null、`_Color` 偏肤色的 `toon_eyew_lod0`——颜色只可能来自着色（`_shadowcolor` (0.630, 0.640, 0.747)），与 264-183「eyeline 阴影色让 c04 环往紫走」同向。没再往下量。
+## 264-185（2026-12-11，F 树，f-yvonne）：「参考眉毛下缘那道蓝紫是不是 eyeline／kage 盖上去的」——用最便宜的那支（原作 `--hide-ab cf_O_eyeline`）**量不到**：那个开关只拍 torso，而 torso 视角的画面上缘切在眼睛上方，眉毛不在框里
+
+**做法**：`run_kk_card_shot.lua --tag StudioHideEye1211 --cards c12.png --hide-ab cf_O_eyeline`（原作开一次，BepInEx 0 差）。`shot-torso.png` 对 `shot-torso.hide.png`：>8 阶 785 个，范围 x 728–871、**y 0–26**（贴着画面上缘）。放大图 `StudioHideEye1211/hide_eyeline_zoom.png`（x 740–859、y 0–79）：关掉 `cf_O_eyeline` 後眼线与上方那块消失，但**眉毛在画面之外**；变化区碰到 y=0，表示框外还有东西在变，这张图看不到。⇒ 协调者第三支：没有便宜的办法、**不为它改探针**，交回改派。
+**补记（协调者要的）**：
+- **预设下那几个材质的阴影项是纯白**：264-183 拍前读到眉毛／眼线（含 kage）全部 MID 的 `_shadowcolor` = (1,1,1,1)、`__A` = 1 ⇒ 无阴影画风在这几个材质上就是把阴影色洗成纯白（以前是推论，现在是读数）。
+- **眉毛那一笔的描述**：不是「颜色偏亮＋缺一道笔画」，而是「我们的眉毛没有受光／阴影的分界」（264-183）；淡紫环另算。
