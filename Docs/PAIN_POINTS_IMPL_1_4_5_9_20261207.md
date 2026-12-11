@@ -12811,3 +12811,45 @@ Either way the fix is not "add a null case"; it is to find which of those two is
 **This sits in `accessories.rs`, which is not in either line's assigned set -- raised to the coordinator
 rather than edited.**
 
+## AR202  `_MainTex`'s declared default is `white` -- so the hair cell closes on existence, not colour space
+
+### (1) The line
+
+`ForgeHairBindings.inl` (fields: `Name, Type, Gamma, Default, ForgeHairDefaultTexture`):
+```
+{TEXT("_MainTex"),   4,false,FLinearColor(0,0,0,0), TEXT("white")},
+{TEXT("_AlphaMask"), 4,false,...,                   TEXT("white")},
+{TEXT("_AnotherRamp"),4,false,...,                  TEXT("white")},
+{TEXT("_DetailMask"),4,false,...,                   TEXT("black")},
+{TEXT("_HairGloss"), 4,false,...,                   TEXT("black")},
+{TEXT("_ColorMask"), 4,false,...,                   TEXT("black")},
+```
+
+### (2) So (a) is settled and (b) has no object on this card
+
+* **Original:** `_MainTex` is null -> samples **white** -> `r1.xyz = 1,1,1` at `:91` -> multiplied by
+  `lerp(1, _Color, _ColorMask.r)` with `_Color` ~ 0.0196 and the mask real -> **~0**.
+  **So the original's 6.2 is made of the two additions (`:136` gloss, `:139` rim) and the floors, and
+  nothing else.**
+* **Ours:** a real 1024x1024 texture in that slot -> a bright albedo -> 47.
+
+**One cause, the whole head** -- not an edge, not a band, not a term.
+And **(b), "we read its sRGB as linear", has nothing to be about here**: there is no original texture in
+that slot to have a colour space. It can only return as a question on cards or parts where the original
+*does* bind a `_MainTex`.
+
+### (3) A note worth keeping
+
+The two additions we spent the evening on are not a side issue after all: **they are what the original's
+hair is made of.** Its visible hair is gloss + rim over an albedo that is white times black. So the UV2
+gap (which degenerates the gloss into a constant) sits exactly on one of the two terms that draw the
+original's hair -- it is simply invisible under our own far brighter albedo.
+
+### (4) "Identical by construction" -- what that step rests on
+
+The argument that the floors, `_ambientshadowG`, the back-face 1.32 and the shadow tail cannot differ
+rests on one fact: **both sides run the same installed DXBC**. That fact has four aligned sources
+(the rule from earlier tonight): the running shader name in the reader log, the recipe map in
+`KKRuntimeSharedMaterial.cpp`, the `Installed` line in the bindings `.inl`, and the program `.inl`'s own
+DXBC SHA256. It is not an assumption.
+
