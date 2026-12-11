@@ -2565,6 +2565,312 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百五十五）**眼线的颜色落了**（上下两条）；而髮族的签名扫描否掉了一整条推论
+
+### 一、那一刀（`head_body.rs`，上下眼线的 `_Color`）
+
+**成因**：写 `_Color` 的那一支的条件是 **`ln.ends_with("_kage")`** ⇒ **只有眼线阴影被写**，
+**而上／下眼线留着 prefab 的 1** —— 尽管 `head_detail_source_spec(:222/:226)` 早就替它们选了 `eyelineColor`，
+**而我们的 log 也印了那个颜色**。
+**落刀**：新增 `else if ln.contains("eyeline")`，写 `me_color.unwrap_or(tint)`、**原始值不转换**
+（B 线的臂：原始 0.35 对上 ⇒ 43,39,37 → 33,29,28，原作 29,27,25，差从 +14 收到 +4）。
+**实测**（klara，`OK_PROFILE=1`）：
+```
+eyeline color written=_Color part=cf_o_eyeline      prefab_was=Some([1,1,1,1]) tint=[0.976, 0.887, 0.662, 1]
+eyeline color written=_Color part=cf_o_eyeline_low  prefab_was=Some([1,1,1,1])
+EYEFAMILY part=cf_O_eyeline … mat_Color=Some([0.976, 0.887, 0.662, …])
+```
+⇒ **上下两条都涵盖**（B 线问的那一件）⇒ **而「17／19 对 24」那个未解项可能跟着关掉，要它在同一张图上量。**
+**两道门**：`the_eye_lines_colour_reaches_the_material`（**钉这一支自己的第一行注解当锚**，
+不是 `ln.contains("eyeline")` —— 那个拼法在档里有三处，钉它会把别人的分支算进窗口）
+＋ **只删我这一支的 insert 的反面臂 ⇒ 101**。
+
+### 二、而「我们算对了却没到材质上」这是今晚第三次 —— 有没有共同的窄口？**没有**
+
+| | 算对了的东西 | 它为什麼没到 |
+|---|---|---|
+| 1 | `_DetailMask` 的 srgb 位 | **落点那个函式，脸不经过它**（`resolve_head_detail_texture` 服务头部细节） |
+| 2 | 2048 的画布 | **下游另一层把它对折**（`OKRuntimeTextureMaxDimension=1024`，不同的层） |
+| 3 | `eyelineColor` | **写入那一支的条件漏了这个 case**（只有 `_kage`） |
+
+⇒ **三个形状互不相同：错的落点、下游的夹限、漏掉的分支** ⇒ **没有一个位置能一次修掉三格。**
+**而共同的那件事不在碼里，在仪器里**：
+> **三次的 log 印的都是「我们挑的值」，不是「材质上的值」 —— 所以一行 `我们送了 X` 从来不是证据。**
+**而那一半是可以修的，而且这一刀已经照做**：**新那行同时印 `prefab_was=`（写之前材质上的值）与写进去的值**
+⇒ **一行就能分辨「没送」与「送了被覆写」** ⇒ **请把这个形状当成这一类 log 的最低要求。**
+
+### 三、髮族的签名扫描（协调者③，纯读碼）：**没有一支符合**
+
+B 线的签名是「`_Color` 有效、`_ShadowColor` 无效」。扫我们手上全部髮族（bindings 的 cb 偏移 → program 的读取次数）：
+
+| 族 | `_Color` | 影色 | 符合？ |
+|---|---|---|---|
+| ForgeHair／ForgeHairFront | `cb0[12]` ×1 | **`cb0[6]` ×5** | ✗ |
+| KKUSSHair | `cb0[9]` ×1 | **`cb0[13]` ×5** | ✗ |
+| KKUTSHair | `cb0[5]` ×1 | **`cb0[63]` ×5** | ✗ |
+| KoikanoHairSun0／1 | `cb0[7]` ×1 | **`cb0[11]` ×5** | ✗ |
+
+⇒ **每一支都读影色五次，而只读 `_Color` 一次** ⇒ **「影色没有消费者」在任何一支上都不成立**
+⇒ **照协调者的第三支判读：那表示影色在那一支里被别的东西乘成 0、或被覆写** ⇒ **而那是「臂没反应」的第四种意思的变体。**
+**而一个附带的观察**：**五次读 对 一次读** ⇒ **影色参与的运算比 `_Color` 多**，
+**而那恰好是「它容易被某一项乘成 0」的形状**（例如一个 ramp 或 mask 在那一带是 0）。
+
+## 2026-12-12（一百五十四）**KK 卡的脸从来没有走过真正的合成** —— 挡住它的是一个 shader 名字
+
+### 一、读数（同一支 CLI、同一个指令，只换游戏树）
+
+| 树 | `cf_m_face_create` 的 shader | 结果 |
+|---|---|---|
+| **KK**（`F:/Koikatsu/Koikatsu1/Koikatu`） | **`Shader Forge/create_head`** | **`FACECREATE-REJECT` ⇒ `path=legacy`** |
+| **KKS**（`D:/KoikatuSunshinezz`） | `Koikano/create_skinface` | **`path=create_skinface`** |
+
+挡住它的那一行是 **`face_create_source.rs:130`**：
+`if material.shader != "Koikano/create_skinface" { return None; }`
+（**而同一个名字还在 `:176` 被用来找 pixel DXBC** ⇒ 两处都只认 KKS 的拼法。）
+
+### 二、而这不是「保真度差一点」，是两个不同的合成
+
+- **create 那一支**（`face_create::bake`）**画原作那一组分层**：mask 调制的 main ＋ **cheek ＋ lipline ＋ paint×2 ＋ mole**，
+  每层有自己的 UV 矩形与颜色（`face_create.rs:67-75`，顺序与 `ChaControl.cs:3610…3768` 一致）；
+- **legacy 那一支**（`compose_face_texture_legacy`）**是手写的近似**：基底贴图 ＋ tint ＋ **口腔填色**（`face_texture.rs:440-469`）
+  ⇒ **那几层它一层都不画。**
+⇒ **所以 B 线量到的「下唇线比较细、比较浅」（~1 px／最暗 194 对原作 ~3 px／176，而且 1024 与 2048 逐值相同）
+有了成因**：**我们显示的是基底贴图自带的那条线，而不是原作画上去的 lipline 那一层。**
+⇒ **而它一次解释一整族**：**cheek、paint、mole 同样没画** ⇒ **那张「我们少画了一层」的清单其实是「少画了五层」。**
+
+### 三、而四个出口原本全部无声（这一格的方法论）
+
+`path=legacy` 只说结果 ⇒ **它从不说是哪一个测试拒绝的**。这一趟补了四个名字：
+`FACECREATE-FALLBACK`（list entry／GPU quality）与 **`FACECREATE-REJECT`**（材质不存在／**shader 名字不符**）。
+⇒ **而找到它要四轮**，而其中两轮是我自己的错：
+**①我先答了「六层我们全都画」—— 那是 create 那一支的碼，而两张卡与读卡器走的都是 legacy**
+（**今晚第三次「答了另一条路」**）；
+**②而我扫 `?` 出口的 regex 窗口只到 `:92`，函式却长到 `:215`** ⇒ **漏掉真正的那一个**
+（**今晚第二次窗口太短**；上一次的教训是「先数出现次数」，这一次是「先确认窗口覆盖整个函式」）。
+
+### 四、修法的形状（未落刀，要协调者裁）
+
+**认 KK 的拼法**（`Shader Forge/create_head`）＋ **`:176` 的 DXBC 查询同样加上那个名字**
+⇒ **而那会让每一张 KK 卡的脸从「手写近似」换成「原作的合成」** ⇒ **那是一个很大的画面变化**，
+⇒ **所以要 B 线先量**：**换过去之後，脸整体与原作的差是变小还是变大**（**下唇线该变成 ~3 px／176 那一带**）
+⇒ **而这一刀落下去之前，`absent=`／`okLt` 那一类的影响也要想**（**create 那一支会去读 create 材质与它的贴图**）。
+
+## 2026-12-12（一百五十三）眉色那一刀：**Rust 送的就是原作那个值**，而多那一次解码在 UE，**而它带着一个成文的理由**
+
+### 一、我们这一侧的读数（klara，KK 树，`OK_PROFILE=1`）
+
+```
+EYECASE  part=cf_O_mayuge       material=cf_m_mayuge_00  shader=Shader Forge/toon_eyew_lod0
+         exact="_shadowcolor"=[0.6298235, 0.6403289, 0.747]
+EYEFAMILY part=cf_O_mayuge  delivered _ShadowColor=[0.6298235, 0.6403289, 0.747, 1.0]
+          mat_shadowcolor=Some([0.6298235, 0.6403289, 0.747, …])
+```
+⇒ **①资产序列化的拼法是小写 `_shadowcolor`，与那一族宣告的拼法一致**（`ForgeEyeWhiteLodBindings.inl:7`）
+⇒ **「孤儿值被我们用大小写 fallback 复活」那个嫌疑在这张卡上不成立**；
+⇒ **②值就是 B 线说的原作那三个数**；**③而 Rust 原值送出，一次都没转。**
+**而宣告预设也正是同一组**（`:19` `FLinearColor(0.6298235…, 0.6403289…, 0.747…)`）⇒ **三者同值。**
+
+### 二、多那一次解码在哪：**UE，而且是一条写明理由的碼**
+
+`KKRuntimeSharedMaterial.cpp:112-114`：
+```cpp
+// Unity Color properties are sRGB-authored even without [Gamma].
+float Linear(float V){return V<=.04045f?V/12.92f:FMath::Pow((V+.055f)/1.055f,2.4f);}
+```
+⇒ **精确的 sRGB 曲线** ⇒ **`Linear(0.6298235) = 0.3545`** ⇒ **就是 B 线量到的那个数。**
+（另有一处是旧的 UE 材质图：`KKPreviewActor.cpp:2091-2101` 对 `ShadowTint` 做 `Pow(…, 2.2)`，
+注解写「Convert the gamma-space material value for emissive output」⇒ **同一个意图的另一条路**。）
+
+### 三、而这让那一刀多一个必须先问的疑点（落刀前）
+
+Unity 的规则是：**Linear 专案里 `Color` 属性在上传时由 sRGB 转成 linear，除非 shader 宣告 `[Gamma]`。**
+⇒ **所以我们那条转换可能正是 Unity 的行为，而不是缺陷** ⇒ **分辨它的是一个问题**：
+> **B 线那个「原作 0.6298」是从哪里读的 —— 材质上存着的值（`material.GetColor`），还是 GPU 常数缓冲区里上传後的值？**
+- **存着的值 ⇒ 两侧都是 0.6298**（我们存的也是）⇒ **那个比较是「原作的存值 对 我们的上传值」，两个不同的量**
+  ⇒ **这一格可能根本没有缺陷，而那一刀会把一个正确的转换拆掉**；
+- **常数缓冲区的值 ⇒ 原作没有转** ⇒ **那麼那个属性应该是 `[Gamma]` 宣告的** ⇒ **我们的转换对它是错的**
+  ⇒ **而修法是「这一族不转」，而不是「全部不转」。**
+⇒ **这是「检查回答的是另一个问题」那一族的第九个**（**同一个名字的两个量：存值与上传值**）。
+
+### 四、而两件收尾（协调者的裁决与撤回）
+
+**①那个场景 env 整段撤掉了**（`AOKStreetSocialScene::BeginPlay`，-12 行，回到原状）：
+**UE 的 1024 比我的 2048 紧 ⇒ GPU 贴图本来就是 1024 ⇒ 那个夹限一点 VRAM 都没省**
+⇒ **而既然要绑住下游，那一层政策就是多余的** ⇒ **一层胜过两层，所以撤掉而不是改注解。**
+**②而合成那一侧的上限改成跟着下游**：`our_canvas_cap()` 的预设 **＝ 1024**，
+**而它读的是 UE 读的同一个变数 `OK_RUNTIME_TEXTURE_MAX`**（只接受 2048／4096）
+⇒ **一个旋钮同时动两层**，`OK_OVERLAY_CANVAS_CAP` 仍可覆写（给只量合成的臂）。
+> **一个夹限不该高过它下游那个夹限 —— 高出来的那一段是算了再丢掉。**
+**而那一刀的机制全部保留**（画布规则、`KSOX.cfg`、三道门、`INSTALLATION_SETTINGS`、两层快取键）
+⇒ **它是「正确但目前被下游夹住」，不是失败** ⇒ **UE 那个上限日後提高时它立刻有用。**
+**③而那个大小写我照①改了**（不是只加注解）：**`RTSITE` 印部件自己的拼法（`cf_O_face`），比对仍用小写**
+⇒ **因为下一个人不会先读注解再 grep。**
+
+### 五、而 2048 的臂正式结案（B 线量的，我的结论跟着改）
+
+**尺寸真的到了**（`OK runtime texture max side 2048`、脸三张卡都 `2048x2048 sRGB`）**而画面一个像素都不差**
+（眼／嘴的 `mean|dx|` 逐卡相同到小数第二位；c12 下唇线剖面逐值相同）⇒ **维持 1024。**
+> **而那支 2026-12-04 的量测臂在产品里当了八天的预设值 —— 这一条比今晚任何一条都更该被看见。**
+
+## 2026-12-12（一百五十二）头发的阴影色：**原作那个值是一个 mod 写进卡里的，而我们四个套用点里没有一个是头发**
+
+### 一、先把「我们少了阴影项」那一支判掉
+
+`ForgeHairBindings.inl` **routed**：`{"_ShadowColor", 0, 96, 4, 0, 0}` ⇒ **cb 偏移 96 ⇒ `cb0[6]`**；
+而 `ForgeHairProgram.inl`（**header 带 `Exact installed DXBC; SHA256 b756d52d…` ⇒ 它就是原作装着的那支**）
+**读 `cb0[6]` 五次** ⇒ **那一族确实消费这个参数** ⇒ **「我们少了那一项」死了。**
+**而宣告预设是 `0.628, 0.628, 0.628`**（`GForgeHairProperties`）⇒ **所以「我们是 1」不是预设，是被谁覆写的。**
+
+### 二、原作那个值从哪来：**一个角色编辑器的 mod**
+
+`kk_decomp\plugins\KK_Plugins\KK_HairShadowColorControl\HairShadowColorControlPlugin.cs`（**KK 世代**）：
+`:34 ShadowColorPropertyName = "ShadowColor"`、`:104 SetShadowColor(...)`、`:118`
+`component.SetMaterialColorProperty((int)kind, MaterialEditorCharaController.ObjectType.Hair, val.material, "ShadowColor", …)`
+⇒ **玩家在捏人画面选髮影色，plugin 把它写进 MaterialEditor 的角色资料** ⇒ **也就是存在卡里**
+（ObjectType **3 ＝ hair**，属性键 **`shadowcolor`** —— 没有底线，而我们那一侧 `trim_start_matches('_')` 正好对得上）。
+
+### 三、而我们那一侧少了什麼（候选，在我的区）
+
+`apply_me_shadow_color` 的**全部四个呼叫点**：`extract.rs:1196`（**body**）、`:1686`（**head**）、
+`:2003`（**head**）、`:2030`（**head**）⇒ **没有一个是 `hair`**，
+**而头发在 Rust 侧是自己的 role**（`extract.rs:2153/2161/2183/2230/2240/2245` 的 `role.contains("hair")`）
+⇒ **候选：卡里有髮影色，而我们从不套到头发** ⇒ 材质留在资产的 1 ⇒ **不压暗 ⇒ 深发区亮 3.5 倍。**
+
+### 四、而这个候选有一个前提要先量，不要直接落刀
+
+**它只解释「卡里真的有那一笔 ME 资料」的卡** ⇒ **要 B 线答一件**：
+**那几张卡的 ME 颜色里有没有 `ObjectType=3`（hair）、属性 `shadowcolor` 的项？**
+- **有 ⇒ 成因定案，修法是把那个套用点补到头发那一支**；
+- **没有 ⇒ 原作的 0.830／0.866／0.941 来自别处**（plugin 的 `_DefaultColor` 在载入时套、或资产本身）
+  ⇒ **而那时「补套用点」会是一个套不到东西的改动。**
+
+**而还有一件对不上，要 B 线一起答**：**它用 `ok.Mat set` 设了 40 个 slot 却一个像素都没动**
+⇒ **若绑的是 ForgeHair，`cb0[6]` 被读五次，设了该有变化** ⇒ **所以要它回报头发那些 slot 的材质名**
+（`ok.Mat show`）：**`KoikanoHairSun0..7`／`KKUSSHair`／`ForgeHairFront` 都是另一族、另一套 cb**
+⇒ **这正是「臂没反应有两种意思」的第三种：臂打在另一族上。**
+
+## 2026-12-12（一百五十一）停止猜落点：**让每一个 writer 自己报名** —— 而那个仪器一半已经存在
+
+### 一、为什麼不再猜
+
+**脸的 `_DetailMask` 在 B 线四张卡上都是 `srgb=0`，而 body 与五个头发部件都是 `srgb=1`**
+⇒ 那条路整体是通的，只有脸没拿到 ⇒ **而我已经猜错两次落点**（`resolve_head_detail_texture`、
+`attach_material_texs`），**每一次的代价是别人的一整趟开卡**。
+⇒ **所以改成：每一个会写 `runtime_textures` 的地方印出自己的名字。**
+
+### 二、而一半已经存在（又一次「先找现有的那个」）
+
+**`clothes_texture::set_runtime_texture` 本来就有 `OK_TEXSET=1`**，印 `OKTEXSET-WRITE at=<档>:<行>`，
+**而它带 `#[track_caller]`，连「每个 wrapper 都要带，否则站名指到 wrapper」都写在注解里**（264-91）。
+⇒ **它的缺口是**：**它只看那个漏斗** ⇒ **直接的 `.insert` 与 `.remove` 它一行都看不到**
+⇒ **而脸的设定正是在漏斗之外被决定的。**
+
+### 三、所以 `RTSITE` 补的是那个缺口（`OK_RTSITE=1`／`=<属性清单>`，`OK_CARD_TEX_SIZES` 时自动跟 `_DetailMask`）
+
+| 站 | 在哪 | 它能做的事 |
+|---|---|---|
+| `unity.attach_material_texs` | `unity.rs` | 写入条目（我那一刀的位置） |
+| `head_draw_overrides.me-detailmask.non-native` | `head_body.rs:99` | **删掉条目**（ME 有 detailmask 而材质不是 native item） |
+| `push.non-source-program` | `push.rs` | **删掉条目** |
+| `catalog.assign_display_texture_settings` | `catalog_textures.rs` | 写 **part**（不是 mesh），没有 sampling 时**删掉** |
+| `session.appearance-extend` | `session.rs` | mesh → part 的搬运 |
+| `<档>:<行>` | `set_runtime_texture` 的每个呼叫点 | helper 那一族（`mark_material_editor_texture` 等） |
+
+**而警报让它响过一次**（自己那条规矩）：以 `OK_RTSITE=_MainTex` 开 klara ⇒
+`catalog_textures.rs:448 ×8`、`head_body.rs:893/782/1032/524/977/521`、`extract.rs:1616` ⇒ **helper 那一族报名正常。**
+**本机 `_DetailMask` 的读数**：`cf_o_face cf_m_face_00` **只由 `unity.attach_material_texs` 写，`srgb=1`，没有任何 remove**
+⇒ **我这边是对的** ⇒ **所以 B 线那四张（KKUTS 脸）的 `RTSITE` 是答案所在。**
+
+### 四、而两件收尾（协调者裁的）
+
+**①多角色场景的夹限我自己接**（`AOKStreetSocialScene::BeginPlay`，街区与百人房走同一个入口）：
+`OK_OVERLAY_CANVAS_CAP=1024` ＋ 一行 `OK overlay canvas cap=1024 (multi-character scene)` ＋ 呼叫点旁写明理由
+（8 GB VRAM、十个角色、一张 2048² RGBA 脸 16 MB）；**而启动器给了明确值就不覆盖**（量测臂还能调高）。
+> **原则：是我的改动造成那个风险，收尾就是我的 —— 把自己制造的缺口交给别条线，等於让他们在不知情下替我付代价。**
+**②而那个 memo 洞硬化了**（不留「目前无害」）：`view_memo` 的键加上 `(KSOX 倍数, 我们的夹限)`
+⇒ **因为①之後夹限是由场景在启动时设的** ⇒ 旧的前提（一 process 一政策）已经只剩一半。
+
+## 2026-12-12（一百五十）**UE 自己有一个 1024 的上限**，而它就是「Rust 算出 2048、画面还是 1024」的全部解释
+
+### 一、那一行碼
+
+`KKRuntimeMaterial.h:4`：**`inline constexpr int32 OKRuntimeTextureMaxDimension = 1024;`**
+`KKRuntimeMaterial.cpp:152`（`OKBuildRuntimeTextureMips`）：
+```
+int32 TargetWidth=Width,TargetHeight=Height; const int32 MaxSide=OKRuntimeTextureMaxSide();
+while(TargetWidth>MaxSide||TargetHeight>MaxSide){ …对折… }
+if(TargetWidth!=Width||TargetHeight!=Height) M=Resize(M,Settings,TargetWidth,TargetHeight);
+```
+而 `OKRuntimeTextureMaxSide()`（`:44-50`）：**读 `OK_RUNTIME_TEXTURE_MAX`，而它只接受 2048 或 4096**，
+否则用那个常数 **1024**；**而它的注解自己写着那是 2026-12-04 的一支量测臂**
+（「whether shrinking 2048 sources to 1024 matters on screen」）。
+⇒ **所以每一张 runtime 贴图在 UE 这一侧都被夹到 1024** ⇒ **我们合成的 2048 回到 1024**
+⇒ **而 srgb 旗标活着（它是另一个栏位）** ⇒ **B 线那组读数（`1024x1024 sRGB`、画面只差 4／9 像素）一字不差地对上。**
+
+### 二、而这把两件事同时解决
+
+**①画布那一格的「没解释」解释完了**：**Rust 侧对（legacy 那条路会跟着长大 —— `face_texture.rs:297-306`
+把 KSOX FaceOver 先合成、`(w,h)` 才取尺寸）；UE 侧夹掉。**
+**②而那个一行的臂不必写碼**：**`OK_RUNTIME_TEXTURE_MAX=2048` 开读卡器** ⇒ 脸该变 2048、画面该变
+⇒ **若变 ⇒ 成因定案；若不变 ⇒ 还有第三道夹。**
+
+### 三、而协调者裁的「第二层」其实已经存在，而且在我下面一层
+
+**我加的 `OK_OVERLAY_CANVAS_CAP`（预设 2048）夹的是「合成的画布」**（影响合成成本与 OK 卡大小）；
+**而 UE 的 `OKRuntimeTextureMaxDimension`（1024）夹的是「GPU 贴图」**（影响 VRAM）。
+⇒ **两者都在，而现在 UE 那个更紧** ⇒ **所以多角色场景的保护「其实已经有了」**，
+而要让读卡器看到 2048，**该动的是 UE 那个常数／env，不是再加一个我的**。
+⇒ **而这正是今晚那条规矩的又一次**：
+> **在加一个夹限之前，先找现有的那个** —— 我加了一个 2048 的上限，而真正生效的是下游一个 1024 的上限，
+> **它比我的早八天，注解里还写着它自己的量测臂。**
+
+## 2026-12-12（一百四十九）脸贴图的生产者：**两条路都在 Rust**，而画布写死在 create 那一支
+
+### 一、生产者（协调者问的三件，读碼答）
+
+**①谁产生**：`face_texture.rs:208-227` 只有两条路，**都是 Rust**：
+`face_create_source::compose`（log `face compose path=create_skinface`）与 `compose_face_texture_legacy`（`path=legacy`）。
+**而 create 那一支里面有一个 GPU 烘焙**：`face_create_source.rs:180`
+`crate::face_create_gpu::bake(&shader, &textures, &inputs, size, size, quality)`
+⇒ **它不是另一个「最终贴图的生产者」，而是 create 这条路的实作** ⇒ **而 CLI 上它回 None、落到 legacy**
+（本机两张卡都印 `path=legacy`）⇒ **所以 CLI 与读卡器走的可能是不同的那一支，这一点本身要印出来才知道。**
+
+**②画布从哪里来**：**`face_create_source.rs:170` 写死 `if character_hi_poly() {1024} else {512}`**，
+而那个 `size` 直接喂给 `bake(size, size, …)` ⇒ **脸的 base 画布是 1024**；
+**而 KSOX 的 overlay 在 `:184` 之後才套**（`composite_overlay`）⇒ **我那一刀长大的是「合成的输出」，不是 create 的画布**
+⇒ **两件事都对、但不是同一个尺寸**：B 线在读卡器 log 读到的 `canvas=2048` 是合成那一步，**而 create 仍然在 1024 烘**。
+
+**③那个 srgb 位**：与 GPU 无关 —— 它走的是 part 的 `runtime_textures`（已修，一百四十八）。
+
+### 二、所以那一行 log 加了（协调者要的那个，永久挡掉这一类来回）
+
+**`FACETEX part= size= bytes= _MainTex=[srgb… mip…]`**（`report_face_main_texture`，**不behind env var，两边都写**）
+⇒ 它印的是**part 交出去的那份 bytes**（尺寸直接读 PNG 的 IHDR）⇒
+**读卡器里把它与 `ok.Mat show cf_O_face _MainTex` 并排，就把问题切成两半**：
+- **FACETEX 2048 而 UE 1024 ⇒ 掉在 UE 那一侧**；
+- **FACETEX 1024 ⇒ 掉在我们这一侧**（合成的输出没有成为 part 的贴图）。
+**本机读数**：`luo_tianyi_2024`／`klara` 都是 `size=1024x1024 _MainTex=[srgb1 mip1]`、`path=legacy`
+⇒ **而两张都没有脸 overlay** ⇒ **本机复现不了那个案例，那一行要在读卡器上读。**
+
+### 三、而顺手发现一个快取的洞（还没改）
+
+`face_texture.rs:221` 的 `view_memo` 键是 `card.source_digest ＋ skin ＋ skin_sub ＋ overlays 的雜凑`
+⇒ **不含 KSOX 的倍数、也不含我们的夹限** ⇒ **同一个 process 里若那个政策变了，会拿到旧尺寸的结果。**
+（`png_transform_cache` 那一层我已经把两者放进键了，而这一层没有。）
+⇒ **读卡器一个 process 一个政策 ⇒ 目前无害**；**而它是「新读一份设定要问三个地方」的第三个** ⇒ 见下一条规矩。
+
+### 四、规矩（协调者①要的那条，而它现在有三个洞不是两个）
+
+> **每多读一份那台机器上的设定，要同时问三件**：
+> **①它要不要进 OK 卡的清单**（`gamefs::INSTALLATION_SETTINGS` —— 否则卡不可携）
+> **②它要不要进快取的键**（`png_transform_cache` —— 否则跨设定互相污染）
+> **③它要不要进 process 内的 memo 键**（`view_memo` 那一族 —— 否则同一次执行里改了政策会拿到旧答案）。
+
+### 五、而那条画布规则现在有两处独立复现（协调者要的注明）
+
+**B 线归纳（7 点，有效样本 3）＋ 我这边 3 例（含「不长大」那一支的负例）** ⇒ **共 6 例、两处独立、含负例**
+⇒ **`canvas = clamp(max(base, 最大 overlay), base, base × mult)` 从归纳升级为可以依赖的规则。**
+
 ## 2026-12-12（一百四十八）那一刀的位元没走到画面 —— **而两道门全绿，因为它们守的是「我们写对了」**
 
 ### 一、读数（协调者的②，一行就分辨出来）

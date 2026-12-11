@@ -218,7 +218,15 @@ pub(crate) fn compose_face_texture(
             let [a, b] = h;
             overlay.map(|o| (o.len(), a.finalize(), b.finalize()))
         });
-        let composed = crate::view_memo(format!("compose_face|{:016x}|{skin:?}|{skin_sub:?}|{overlays:?}", card.source_digest),
+        // The canvas policy belongs in this key as well as in the transform cache's: the composite's size now
+        // depends on KSOX's `Texture size limit` and on our own cap, and a multi-character scene sets that cap
+        // at startup (`AOKStreetSocialScene::BeginPlay`). Without these two fields a value changed later in
+        // the same process -- a cvar, a measuring arm -- would be served the old size with nothing saying so.
+        let canvas_policy = (
+            crate::clothes_texture::ksox_size_limit_mult_active(),
+            crate::clothes_texture::canvas_cap_active(),
+        );
+        let composed = crate::view_memo(format!("compose_face|{:016x}|{skin:?}|{skin_sub:?}|{overlays:?}|{canvas_policy:?}", card.source_digest),
             || face_create_source::compose(game_root, vanilla, mod_catalog, card, skin, skin_sub, outfit, guid_index)
                 .map(|png| { crate::ok_log!("ok-extract: face compose path=create_skinface"); png })
                 .or_else(|| {

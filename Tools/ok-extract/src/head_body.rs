@@ -96,7 +96,7 @@ pub(crate) fn apply_head_draw_material_overrides(card: &CardInfo, mesh: &mut Ext
                 "detailmask" => {
                     mesh.detail_mask_png = Some(png);
                     if native_item {mark_material_editor_texture(mesh,"_DetailMask");}
-                    else {mesh.runtime_textures.remove("_DetailMask");}
+                    else {mesh.runtime_textures.remove("_DetailMask");crate::material_editor::log_rt_site("head_draw_overrides.me-detailmask.non-native",&mesh.name,"_DetailMask",None);}
                 },
                 "linemask" => {mesh.line_mask_png = Some(png);
                     if native_item {mark_material_editor_texture(mesh,"_LineMask");}},
@@ -142,6 +142,26 @@ pub(crate) fn eyeline_shadow_mesh(source:&crate::unity::ParsedBundle,stroke:&Ext
         eprintln!("ok-extract: eyeline shadow material slot1 missing renderer={:?}",stroke.renderer_ids);
         shadow.mat=stroke.mat.clone().map(|mut m| {m.name="cf_m_eyeline_kage".into();m});
     }
+    // **What we are clearing, and whose it is.** `shadow` is a clone of the stroke, so the texture it
+    // arrives with is the *stroke's lash texture*, not the kage's -- reporting that as "the kage had a
+    // texture" would be the wrong ruler for the decision made here (2026-12-12: the first version of this
+    // line did exactly that and read `had_tex=yes` on every card). What decides whether this clear can be
+    // wrong is the **kage material's own** `_MainTex` slot: the original's `cf_m_eyeline_kage`
+    // (`toon_eyew_lod0`) ships none, which is why clearing matches it; a mod or MaterialEditor that does
+    // supply one is the single case where the original would draw a texture and we would draw solid white.
+    // **Every texture slot the kage material names, not just `_MainTex`.** B 線 probed the live original
+    // on 2026-12-12 and read a real 512x512 `_MainTex` on `cf_m_eyeline_kage` (with `_Color`
+    // 1,0.9598,0.9598,1), while this side reads none in the serialized material -- the two readings are
+    // probably of different quantities (the asset vs. what the game assigns at runtime), and that question
+    // should be answerable from our own log instead of by comparing across trees. Printing the whole slot
+    // list also catches the case where the texture is there under another name.
+    let kage_slots = shadow.mat.as_ref().map(|m| m.tex_slots.iter()
+        .map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(",")).unwrap_or_default();
+    crate::ok_log!("ok-extract: kage clearing _MainTex part={} kage_mat={} kage_own_maintex={} slots=[{}] clone_brought={}",
+        shadow.name, shadow.mat.as_ref().map_or("-", |m| m.name.as_str()),
+        shadow.mat.as_ref().and_then(|m| m.slot("_MainTex")).unwrap_or("none"),
+        if kage_slots.is_empty() {"none"} else {kage_slots.as_str()},
+        if shadow.texture_png.is_some() {"the stroke's"} else {"nothing"});
     shadow.texture_png=None;shadow.runtime_textures.remove("_MainTex");shadow
 }
 
@@ -574,6 +594,25 @@ pub(crate) fn resolve_head_detail_texture(
         crate::profile::line(format!(
             "ok-extract: eyeline shadow color written=_Color tint={tint:?} me_color={me_color:?} \
              prefab_was={prefab_color:?} (ChaControl UpdateEyelineShadowColor)"));
+    } else if ln.contains("eyeline") {
+        // **And the eye lines themselves, which until now kept the prefab's white.**
+        //
+        // `head_detail_source_spec` already picks `eyelineColor` for the upper and lower line (`:222/:226`),
+        // and our own log printed it -- but only the `_kage` branch above ever wrote a colour, so the
+        // material kept the prefab's 1 and the lines came out as light as the texture. Measured by the B
+        // line on 2026-12-12: dark part 43,39,37 against the original's 29,27,25; `_Color`=0 drove it to
+        // 19,15,15 (so the material does consume it), and the card's own 0.35 landed on 33,29,28 -- the gap
+        // from +14 to +4. The value goes in **raw**: 0.35 as authored is what matched, so this is not the
+        // place for a colour-space conversion (and `KKRuntimeSharedMaterial.cpp:112` already decides that
+        // question one layer down, for every colour alike).
+        let color = me_color.unwrap_or(tint);
+        if let Some(mat) = mesh.mat.as_mut() {
+            // Alpha stays 1 for the same reason as the shadow above: opacity comes from `_MainTex.a`.
+            mat.colors.insert("_Color".to_string(), [color[0], color[1], color[2], 1.0]);
+        }
+        crate::profile::line(format!(
+            "ok-extract: eyeline color written=_Color part={ln} tint={tint:?} me_color={me_color:?} \
+             prefab_was={prefab_color:?} (the card's eyelineColor, raw)"));
     }
     // **Every card colour whose blue beats its red**, unconditional. The eyeline shadow the original draws on
     // some cards is measurably blue-dominant while every colour we feed it (`skinMainColor`, the prefab's
@@ -602,7 +641,19 @@ pub(crate) fn resolve_head_detail_texture(
         card.eyeshadow_color));
     let pupil_property=if ln.contains("_r") {"ChaFileFace.Pupil2"}else{"ChaFileFace.Pupil1"};
     let property = (cat==408).then_some(pupil_property);
-    // **Said, not acted on yet.** The id field itself is settled: the original puts 99999999 there and
+    // **Said, and done for one of the two consumers; the head's own slots are still not acted on.** This
+    // branch covers two of them and their state differs, so it is written per consumer: the **body nip**
+    // (`body nip id=...: ... we draw none either`) is aligned -- we draw nothing where the original draws
+    // nothing -- while the **head detail** slots below still keep the prefab's texture. Saying "not acted on"
+    // for the pair made the done half look undone, which costs the next reader a re-evaluation (2026-12-12,
+    // Docs/MEASUREMENT_RULES.md: a comment covering several consumers has a per-consumer answer).
+    //
+    // **Measured 2026-12-12**: 11 of the 12 KK compat cards hit this (3-6 slots each; c08 none), on
+    // `eyelineUpId` 412, `eyelineDownId` 413, `nipId` 423, `cf_o_mayuge` 406 and `cf_o_noseline` 414. The
+    // trigger is **a mod the card names not being installed here**, so a reference reading is only comparable
+    // from a machine missing the same mods: install it and both sides use the mod's texture, with no gap left
+    // to see.
+    // The id field itself is settled: the original puts 99999999 there and
     // `ChaControl.GetTexture` returns null for it (`face_texture::texture_id_taken_off` quotes the lines), while we
     // keep the prefab's own texture here. What a *null* sampler then draws is a different question -- Unity
     // substitutes its own default for a null texture property, which is not the same as a transparent one -- and

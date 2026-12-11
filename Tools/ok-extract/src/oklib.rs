@@ -2747,6 +2747,44 @@ pub fn card_zipmod_bytes(game: &Path, card: &Path) -> u64 {
     total
 }
 
+/// **Three outcomes, because this rule has a premise that can fail.** The denominator is "the original
+/// card plus the zipmods it names", which only answers "did the conversion bloat" while that material is
+/// actually here: `card_zipmod_bytes` counts only zipmods **this machine has**. Measured 2026-12-12: six KKS
+/// cards (library covers them, every zipmod installed) came out at 6.3%-23.5% of denominators of 72-891 MB,
+/// while 11 of 12 KK compat cards "exceeded" a denominator of ~3 MB -- their mods are not installed here, so
+/// the denominator collapsed rather than the card growing. A two-outcome gate has to call that FAIL, which
+/// says "this card is broken" about a machine's mod folder. So when a named zipmod is missing the verdict is
+/// **Unevaluated**: not a pass, not a failure (Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md SSAR159).
+pub enum SizeVerdict {
+    /// Sources were complete and the card is within the rule.
+    Pass(String),
+    /// The premise failed: some of the material the denominator names is not on this machine.
+    Unevaluated(String),
+    /// Sources were complete and the card is over the limit.
+    TooBig(String),
+}
+impl SizeVerdict {
+    pub fn message(&self) -> &str {
+        match self { Self::Pass(m) | Self::Unevaluated(m) | Self::TooBig(m) => m }
+    }
+    pub fn is_too_big(&self) -> bool { matches!(self, Self::TooBig(_)) }
+}
+
+/// `check_ok_card_size` plus the premise: `absent` is how many zipmods the card names that this machine
+/// lacks (`LAST_ABSENT_ZIPMODS`). Non-zero means the denominator is not the material this card was made
+/// from, so no verdict is given on it.
+pub fn check_ok_card_size_with_sources(original: u64, card: u64, pack: usize, zipmods: u64, absent: usize) -> SizeVerdict {
+    if absent > 0 {
+        return SizeVerdict::Unevaluated(format!(
+            "not evaluated: {absent} zipmod(s) this card names are missing here, so \"the original card plus \
+             its zipmods\" ({zipmods} bytes found) is not the material it was made from"));
+    }
+    match check_ok_card_size(original, card, pack, zipmods) {
+        Ok(message) => SizeVerdict::Pass(message),
+        Err(message) => SizeVerdict::TooBig(message),
+    }
+}
+
 /// Size rule of an OK card: ≤ 110% of the original card when the library covers it; with a pack of
 /// card-specific resources, ≤ the original card plus the zipmods it needed.
 pub fn check_ok_card_size(original: u64, card: u64, pack: usize, zipmods: u64) -> Result<String, String> {
@@ -2759,6 +2797,19 @@ pub fn check_ok_card_size(original: u64, card: u64, pack: usize, zipmods: u64) -
         if ratio > 1.0 { return Err(format!("OK card is {:.1}% of the original card plus its zipmods (limit 100%)", ratio * 100.)); }
         Ok(format!("{:.1}% of the original card plus its zipmods ({} bytes)", ratio * 100., zipmods))
     }
+}
+
+/// Where a conversion's bytes belong. **A conversion that fails its size rule must not leave something
+/// that looks like a finished product**: on this machine c12 came out at 115.2% of the card plus its
+/// zipmods, the run exited 1 -- and the file it had already written sat at the asked-for path, where
+/// opening it says only `this is an original card`, because an APNG without `okLc` is indistinguishable
+/// from one (2026-12-12, Docs/ERROR_LOG.md). The bytes are still written, under a name that cannot be
+/// mistaken for a card, so a refused run stays inspectable without leaving a plausible product.
+pub fn conversion_output_path(out: &Path, passed: bool) -> std::path::PathBuf {
+    if passed { return out.to_path_buf(); }
+    let mut name = out.file_name().unwrap_or_default().to_os_string();
+    name.push(".refused-not-a-card");
+    out.with_file_name(name)
 }
 
 /// An original card as an OK card: the library plus the card's zipmods, everything the library lacks
@@ -4114,18 +4165,27 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             let (digest, parts, bytes, pack_len) = remake_ok_card(&lib, game, &card)?;
             let models: Vec<String> = store.touched().iter().map(id_hex).collect();
             println!("OKCARD pack={pack_len} bytes");
-            std::fs::write(&out, &bytes).map_err(|e| e.to_string())?;
             let ratio = bytes.len() as f64 / original.len() as f64;
             println!("OKCARD {} parts={parts} digest={digest} models={} {:.1}s hits={} misses={} original={} card={} ratio={ratio:.4}",
                 card.display(), models.len(), started.elapsed().as_secs_f64(), store.hits.load(Ordering::Relaxed) - hits0,
                 store.misses.load(Ordering::Relaxed) - miss0, original.len(), bytes.len());
             store.flush();
-            let size_rule = check_ok_card_size(original.len() as u64, bytes.len() as u64, pack_len, card_zipmod_bytes(game, &card) + LAST_UNNAMED_ZIPMOD_BYTES.load(Ordering::Relaxed));
-            println!("OKCARD size {}", size_rule.clone().unwrap_or_else(|e| e));
             let absent = LAST_ABSENT_ZIPMODS.lock().unwrap().clone();
+            let size_rule = check_ok_card_size_with_sources(original.len() as u64, bytes.len() as u64, pack_len,
+                card_zipmod_bytes(game, &card) + LAST_UNNAMED_ZIPMOD_BYTES.load(Ordering::Relaxed), absent.len());
+            println!("OKCARD size {}", size_rule.message());
             if !absent.is_empty() { println!("OKCARD absent zipmods {}", absent.join(" | ")); }
             for row in crate::outfit_gaps::empty_slots() { println!("OKCARD missing {row}"); }
-            size_rule?;
+            // The write waits for the size rule: before 2026-12-12 it ran first, so a refused
+            // conversion left a file at `out` that opens as an original card (the reading is in
+            // `conversion_output_path`).
+            let written = conversion_output_path(&out, !size_rule.is_too_big());
+            std::fs::write(&written, &bytes).map_err(|e| e.to_string())?;
+            if size_rule.is_too_big() {
+                println!("OKCARD refused: the bytes went to {} -- that file is NOT a card, and nothing was \
+                    written to {}", written.display(), out.display());
+            }
+            if size_rule.is_too_big() { return Err(size_rule.message().to_owned()); }
         }
         "card-outfit" => {
             // card-outfit <lib> <card> <out> <outfit> [threads]: one explicitly selected saved outfit (Studio's saved
@@ -4229,18 +4289,40 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
                 let t0 = std::time::Instant::now();
                 crate::clothes_gpu::GPU_NANOS.store(0, Ordering::Relaxed);
                 crate::clothes_gpu::GPU_CALLS.store(0, Ordering::Relaxed);
+                let original_len = std::fs::metadata(&card).map(|m| m.len()).unwrap_or(0);
                 let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| remake_ok_card(&lib, game, &card))).unwrap_or_else(|_| Err("panic".into()));
                 match made {
                     Ok((digest, parts, bytes, pack_len)) => {
                         let out = out_dir.join(card.file_name().unwrap_or_default());
-                        std::fs::write(&out, &bytes).map_err(|e| e.to_string())?;
+                        let absent_names = LAST_ABSENT_ZIPMODS.lock().unwrap().clone();
+                        // **The batch gets the same gate as one card, and prints all three of its outcomes.**
+                        // It had none until 2026-12-12, so a card the single-card path refuses was produced here
+                        // in silence -- and before `conversion_output_path` it looked like a finished card. A
+                        // two-outcome gate could not be added: 11 of the 12 KK compat cards "exceed" a
+                        // denominator that collapsed because their mods are not installed, so the batch would
+                        // have started refusing almost every card for a reason about this machine (the readings
+                        // are in Docs/PAIN_POINTS_IMPL_1_4_5_9_20261207.md). Unevaluated cards are still
+                        // written and still counted as made; only a card with complete sources can fail here.
+                        let size = check_ok_card_size_with_sources(original_len, bytes.len() as u64, pack_len,
+                            card_zipmod_bytes(game, &card) + LAST_UNNAMED_ZIPMOD_BYTES.load(Ordering::Relaxed),
+                            absent_names.len());
+                        let written = conversion_output_path(&out, !size.is_too_big());
+                        std::fs::write(&written, &bytes).map_err(|e| e.to_string())?;
+                        if size.is_too_big() {
+                            failed += 1;
+                            println!("OKCARDS error\t{}\t{} (bytes went to {}, which is NOT a card)\t{:.1}s",
+                                card.display(), size.message(), written.display(), t0.elapsed().as_secs_f64());
+                            let _ = std::io::Write::flush(&mut std::io::stdout());
+                            continue;
+                        }
                         done += 1;
-                        let absent = LAST_ABSENT_ZIPMODS.lock().unwrap().join(" | ");
+                        let absent = absent_names.join(" | ");
                         // `absent` names zipmod files this machine lacks (other tools read it as file names, okAb);
                         // `missing` names the slots that made nothing, whatever the reason -- hair and hair
                         // accessories among them, which `absent` never showed.
                         let missing = crate::outfit_gaps::empty_slots().join(" | ");
-                        println!("OKCARDS ok\t{}\t{digest}\tparts={parts}\tpack={pack_len}\t{:.1}s\tabsent={absent}\tmissing={missing}", card.display(), t0.elapsed().as_secs_f64());
+                        println!("OKCARDS ok\t{}\t{digest}\tparts={parts}\tpack={pack_len}\t{:.1}s\tabsent={absent}\tmissing={missing}\tsize={}",
+                            card.display(), t0.elapsed().as_secs_f64(), size.message());
                         if std::env::var_os("OK_PROFILE").is_some() { eprintln!("OKPROFILE gpu {:.2}s in {} calls", crate::clothes_gpu::GPU_NANOS.load(Ordering::Relaxed) as f64 / 1e9, crate::clothes_gpu::GPU_CALLS.load(Ordering::Relaxed)); }
                     }
                     Err(e) => { failed += 1; println!("OKCARDS error\t{}\t{}\t{:.1}s", card.display(), e.replace(['\t', '\n'], " "), t0.elapsed().as_secs_f64()); }
@@ -4599,10 +4681,18 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             let original = std::fs::read(&input).map_err(|e| e.to_string())?;
             let (clothes, thumb) = crate::okclothes::import_coordinate(&original)?;
             let bytes = clothes.to_bytes(&thumb)?;
-            std::fs::write(&out, &bytes).map_err(|e| e.to_string())?;
             let ratio = bytes.len() as f64 / original.len() as f64;
             println!("OKCLOTHES import {} -> {} bytes={} original={} ratio={ratio:.4} dropped={:?}", input.display(), out.display(), bytes.len(), original.len(), clothes.dropped);
-            if ratio > 1.10 { return Err(format!("okclothes is {:.1}% of the coordinate card (limit 110%)", ratio * 100.)); }
+            let passed = ratio <= 1.10;
+            // The write waits for the rule, for the same reason the OK card one does
+            // (`conversion_output_path`): a refused conversion must not leave a plausible product.
+            let written = conversion_output_path(&out, passed);
+            std::fs::write(&written, &bytes).map_err(|e| e.to_string())?;
+            if !passed {
+                println!("OKCLOTHES refused: the bytes went to {} -- that file is NOT an okclothes, and \
+                    nothing was written to {}", written.display(), out.display());
+                return Err(format!("okclothes is {:.1}% of the coordinate card (limit 110%)", ratio * 100.));
+            }
         }
         "clothes-export" => {
             // clothes-export <card> <outfit> <out.okclothes>
@@ -5720,5 +5810,40 @@ mod record_search {
         lines.sort();
         eprintln!("DUMP models={} lines={}", ids.len(), lines.len());
         std::fs::write(out, lines.join("\n") + "\n").unwrap();
+    }
+}
+
+#[cfg(test)]
+mod refused_conversion_tests {
+    use super::conversion_output_path;
+    use std::path::Path;
+    #[test]
+    fn a_refused_conversion_does_not_write_to_the_asked_for_path() {
+        let out = Path::new("X:/cards/c12.png");
+        assert_eq!(conversion_output_path(out, true), out.to_path_buf(),
+            "a conversion that passed its size rule writes where it was asked to");
+        let refused = conversion_output_path(out, false);
+        assert_ne!(refused, out.to_path_buf(),
+            "a refused conversion must not leave a file at the asked-for path");
+        assert!(!refused.to_string_lossy().ends_with(".png"),
+            "and its name must not look like a card, or the next person opens it as one");
+    }
+
+    #[test]
+    fn the_size_gate_says_it_cannot_judge_when_the_sources_are_missing() {
+        use super::{check_ok_card_size_with_sources as judge, SizeVerdict};
+        assert!(matches!(judge(1000, 900, 1, 100, 0), SizeVerdict::Pass(_)),
+            "complete sources and a card inside the limit must pass");
+        assert!(matches!(judge(1000, 2000, 1, 100, 0), SizeVerdict::TooBig(_)),
+            "complete sources and a card over the limit must fail");
+        // **The same oversized card, but a zipmod it names is missing**: the denominator is not the material
+        // it was made from, so there is no verdict to give.
+        let unevaluated = judge(1000, 2000, 1, 100, 3);
+        assert!(matches!(unevaluated, SizeVerdict::Unevaluated(_)),
+            "a missing source must give no verdict, neither pass nor fail");
+        assert!(!unevaluated.is_too_big(),
+            "and it must not count as a failure: that blames the card for this machine's mod folder");
+        assert!(unevaluated.message().contains("3 zipmod"),
+            "and it must say how many are missing, or nobody can act on it");
     }
 }

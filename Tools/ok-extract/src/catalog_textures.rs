@@ -1202,6 +1202,10 @@ pub(crate) fn load_catalog_display_texture(
 pub(crate) fn assign_display_texture_settings(part: &mut crate::session::SessionPart, slot: &str, settings: Option<[i32; 5]>) {
     if let Some(settings) = settings { part.runtime_textures.insert(slot.into(), settings); }
     else { part.runtime_textures.remove(slot); }
+    // This one writes the *part* (not a mesh) and can erase what an earlier site wrote, which is why it has
+    // to name itself too: a catalog assignment with no sampling of its own removes the entry, and the renderer
+    // then falls back to its own default (2026-12-12, hunting the face's sRGB bit).
+    crate::material_editor::log_rt_site("catalog.assign_display_texture_settings", &part.name, slot, settings);
 }
 
 #[cfg(test)]

@@ -910,6 +910,58 @@ pub(crate) fn report_face_composite(png: &[u8]) {
 /// (`OK_FACE_UV_RECT`, the band `report_face_uv_rect` resolved to vertices), so the original's 92 has
 /// something to be compared against. `_notusetexspecular` is listed as `declared-default` when the material
 /// never carried it: our declared default is 0 (`KKUTSBindings.inl:311`), which removes the R term entirely.
+/// **Which site wrote (or erased) a texture's runtime settings, by name.**
+///
+/// There are at least nine places that write `runtime_textures`, and two guesses at "the one the face goes
+/// through" were both wrong -- each costing the B line a full card open to disprove (2026-12-12). So instead
+/// of a third guess, every writer says its own name: open a card, grep `RTSITE`, and the last line for a
+/// property is the one that decided it. The cost is one line per write; what it buys is that the next person
+/// to change a texture flag can see in one line whether they changed the path their card actually takes.
+///
+/// `OK_RTSITE=1` (or any of the texture-diagnostic vars) turns it on; `property` filters to the ones asked
+/// for, because a whole open writes hundreds of these.
+pub(crate) fn log_rt_site(site: &str, part: &str, property: &str, settings: Option<[i32; 5]>) {
+    static WANT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let want = WANT.get_or_init(|| {
+        std::env::var("OK_RTSITE").ok()
+            .or_else(|| std::env::var_os("OK_CARD_TEX_SIZES").map(|_| "_DetailMask".to_owned()))
+    });
+    let Some(want) = want.as_deref() else { return };
+    // "1" means every property; anything else is a comma-separated list of the ones to follow.
+    if want != "1" && !want.split(',').any(|p| p.trim().eq_ignore_ascii_case(property)) { return }
+    match settings {
+        Some(s) => crate::ok_log!("ok-extract: RTSITE site={site} part={part} property={property} \
+                                   srgb={} settings=[filter{} wrap{},{} mip{}]", s[3], s[0], s[1], s[2], s[4]),
+        None => crate::ok_log!("ok-extract: RTSITE site={site} part={part} property={property} REMOVED"),
+    }
+}
+
+/// **The face's final main texture: who made it, how big it is, and what sRGB it carries.**
+///
+/// This exists because of a whole night of "Rust is right and the picture did not move". The face's texture
+/// has two producers (`face_create_source::compose` -> `face_create_gpu::bake` at the hard-coded create
+/// canvas, else the legacy CPU path) and then the KSOX overlay composite may grow the canvas on top of that
+/// (`clothes_texture::overlay_canvas`); UE then creates its own texture from whatever reached the part. Three
+/// places, and a reading from any one of them answers something different. So this line reports the one that
+/// matters -- the bytes the part is handing over -- with its size read straight out of the PNG header and the
+/// sRGB entry the renderer will be given, printed on both sides (`ok_log!`) so the reader's log carries it too.
+pub(crate) fn report_face_main_texture(mesh: &crate::unity::ExtractedMesh) {
+    let Some(png) = mesh.texture_png.as_ref() else {
+        crate::ok_log!("ok-extract: FACETEX part={} NO MAIN TEXTURE", mesh.name);
+        return;
+    };
+    // IHDR, the same read `report_card_texture_sizes` uses: width and height without decoding the image.
+    let size = if png.len() >= 24 && png.starts_with(b"\x89PNG") {
+        let n = |o: usize| u32::from_be_bytes([png[o], png[o + 1], png[o + 2], png[o + 3]]);
+        format!("{}x{}", n(16), n(20))
+    } else { "?x?".to_owned() };
+    let rt = mesh.runtime_textures.get("_MainTex")
+        .map_or("<absent>".to_owned(), |s| format!("srgb{} mip{}", s[3], s[4]));
+    crate::ok_log!("ok-extract: FACETEX part={} size={size} bytes={} _MainTex=[{rt}] \
+                    (what the part hands over; UE creates its texture from this)",
+        mesh.name, png.len());
+}
+
 pub(crate) fn report_detail_mask(role: &str, mesh: &crate::unity::ExtractedMesh) {
     if std::env::var_os("OK_CARD_TEX_SIZES").is_none() && std::env::var_os("OK_FACE_DUMP").is_none() { return }
     let floats = mesh.mat.as_ref().map(|m| &m.floats);
@@ -1687,6 +1739,38 @@ mod kage_tint_tests {
         assert!(kage.2.contains(&"EyelineShadowTex"), "and the shadow texture, not the stroke's");
         let stroke = head_detail_source_spec(&card, "cf_o_eyeline_up").expect("stroke has a source spec");
         assert_eq!(stroke.3, card.eyeline_color, "control: the stroke stays on eyelineColor");
+    }
+
+    /// **The eye line's colour is written, not only chosen.**
+    ///
+    /// The test above guards the choice (`eyelineColor` for the stroke); this one guards that somebody writes
+    /// it onto the material -- the two are different claims, and for months only the first was true: the
+    /// branch that wrote `_Color` tested `ln.ends_with("_kage")`, so the lines themselves kept the prefab's
+    /// white while our log printed the colour we had picked. That is the third time in one night that a value
+    /// we computed never reached the material (the `_DetailMask` sRGB bit, the 2048 canvas, this), so the
+    /// write site is pinned here by name: delete the `else if ln.contains("eyeline")` arm and this fails.
+    #[test]
+    fn the_eye_lines_colour_reaches_the_material() {
+        let source = include_str!("head_body.rs");
+        // Anchored on this branch's own first line, not on `ln.contains("eyeline")`: that spelling occurs
+        // three times in the file, so `find` would have pinned somebody else's branch and the window would
+        // have spanned both -- a gate that passes because its window is too wide is as blind as one whose
+        // window is too narrow (2026-12-12).
+        let arm = "**And the eye lines themselves, which until now kept the prefab's white.**";
+        assert!(source.contains(arm),
+            "the eye line branch that writes `_Color` is gone: the lines would keep the prefab's white, \
+             which measured 43,39,37 against the original's 29,27,25 (B line, 2026-12-12)");
+        // And it must write the colour, not merely log it. The window is the branch's own text -- from the
+        // arm to the line that reports it -- and not a fixed number of characters: a fixed window is how this
+        // very gate first failed on a branch that was perfectly correct (2026-12-12, the third short window
+        // in one night). A window with a named end cannot be too short by accident.
+        let start = source.find(arm).unwrap();
+        let end = source[start..].find("ok-extract: eyeline color written=_Color part=")
+            .expect("the branch's own report line is gone, so this gate can no longer see its body");
+        let body = &source[start..start + end];
+        assert!(body.contains("colors.insert(\"_Color\""),
+            "the branch exists and reports a colour but writes nothing onto the material -- exactly the \
+             shape this gate was added for: a log that says we sent it while the material keeps its own value");
     }
 }
 

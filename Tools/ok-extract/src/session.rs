@@ -4254,6 +4254,7 @@ impl OkSession {
             // Catalog assignments replace only MainTex; preserve normal maps,
             // source material, UVs, bones, FBS and all other texture references.
             part.runtime_textures.extend(mesh.runtime_textures);
+        crate::material_editor::log_rt_site("session.appearance-extend",&part.name,"_DetailMask",part.runtime_textures.get("_DetailMask").copied());
             let raw=bincode::serialize(&png).map_err(|e|e.to_string())?;
             let id=crate::portable_resources::id("texture",&raw);
             changes.push((index,id,raw));

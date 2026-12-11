@@ -645,6 +645,14 @@ pub(crate) fn set_runtime_texture(map: &mut std::collections::BTreeMap<String, [
             at.file(), at.line(), v[0], v[1], v[2], v[3], v[4]));
     }
     map.insert(key.to_owned(), v);
+    // And the same write under `RTSITE`, so one variable covers the helper writes, the direct inserts and the
+    // removes together: `OK_TEXSET` only ever saw this funnel, and the face's settings turned out to be
+    // decided outside it (2026-12-12). The caller's file:line is the site name here -- `#[track_caller]` is
+    // what makes that the write site rather than this function.
+    let at = std::panic::Location::caller();
+    crate::material_editor::log_rt_site(
+        &format!("{}:{}", at.file().rsplit(['\\', '/']).next().unwrap_or(at.file()), at.line()),
+        "<map>", key, Some(v));
 }
 
 /// `OK_TEXSEEN=1` (264-91, the R22 predicate scan): what each normal converter's output **means**, keyed by the
@@ -1894,9 +1902,32 @@ fn ksox_config_text() -> Option<String> {
 /// machine of 16 GB RAM and 8 GB VRAM with ten characters in the street scene. So the game's rule is followed
 /// up to this, and past it we clamp and say so -- being faithful and being runnable are two different things,
 /// and saying "we clamped" is the honest half of choosing the second.
+/// **Our own ceiling on the composite canvas, which defaults to the cap downstream of us.**
+///
+/// A cap must never sit above the next cap down: the renderer halves every runtime texture above
+/// `OKRuntimeTextureMaxDimension` (1024, `KKRuntimeMaterial.h`), so a 2048 composite is computed, allocated,
+/// and then resized straight back -- CPU time and a peak allocation for pixels nothing can show. Measured on
+/// 2026-12-12: with the renderer's cap raised to 2048 the faces really arrive at 2048, and the picture is
+/// identical to the decimal place (eye and mouth `mean|dx|`, and c12's lower lip line value for value), so
+/// nothing was lost by the halving -- the cost was pure. `OK_RUNTIME_TEXTURE_MAX` is how that cap is raised
+/// (it accepts 2048 or 4096), so reading the same variable keeps the two layers in step from one knob, and a
+/// scene or launcher that raises one raises both. `OK_OVERLAY_CANVAS_CAP` still overrides, for an arm that
+/// wants to measure the composite alone.
 fn our_canvas_cap() -> u32 {
-    std::env::var("OK_OVERLAY_CANVAS_CAP").ok().and_then(|v| v.parse().ok()).unwrap_or(2048)
+    if let Some(v) = std::env::var("OK_OVERLAY_CANVAS_CAP").ok().and_then(|v| v.parse().ok()) {
+        return v;
+    }
+    match std::env::var("OK_RUNTIME_TEXTURE_MAX").ok().and_then(|v| v.parse().ok()) {
+        Some(n @ (2048 | 4096)) => n,
+        _ => 1024, // OKRuntimeTextureMaxDimension
+    }
 }
+
+/// The two numbers the canvas depends on, for callers that memoise a composite and therefore have to key on
+/// them. Every layer that remembers a composed texture needs both: the OK card's settings list, the transform
+/// cache's key, and any in-process memo (2026-12-12 -- the third was missed until it was asked for by name).
+pub(crate) fn canvas_cap_active() -> u32 { our_canvas_cap() }
+pub(crate) fn ksox_size_limit_mult_active() -> u32 { ksox_size_limit_mult(ksox_config_text().as_deref()) }
 
 /// **The canvas the composite runs on: the game's rule first, then our ceiling.**
 ///

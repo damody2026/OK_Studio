@@ -376,7 +376,7 @@ impl<'a, 's> PushCtx<'a, 's> {
             if let Some(png) = me_texture(me_tex, outfit, role, property.as_deref(), &mesh, "detailmask") {
                 mesh.detail_mask_png = Some(png.to_vec());
                 if source_program || is_kkuts || is_kkuss {mark_material_editor_texture(&mut mesh,"_DetailMask");}
-                else {mesh.runtime_textures.remove("_DetailMask");}
+                else {mesh.runtime_textures.remove("_DetailMask");crate::material_editor::log_rt_site("push.non-source-program",&mesh.name,"_DetailMask",None);}
             }
             if let Some(png) = me_texture(me_tex, outfit, role, property.as_deref(), &mesh, "linemask") {
                 mesh.line_mask_png = Some(png.to_vec());
