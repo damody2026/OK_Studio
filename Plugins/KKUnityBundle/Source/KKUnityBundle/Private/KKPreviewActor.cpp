@@ -9751,6 +9751,22 @@ int32 AKKPreviewActor::ApplyRigidFollowersFromSession()
 					*Entry.Key.ToString(), bExactFits?1:0, (ExactT-FitT).Size(), RotDeg,
 					2.0 * FMath::Sin(FMath::DegreesToRadians(RotDeg) * 0.5) * 100.0,
 					ExactS.X, ExactS.Y, ExactS.Z, FitS.X, FitS.Y, FitS.Z);
+				// **`FTransform` 到底丢了多少**（2026-12-11，协调者点的那一行）：
+				// `Residuals` ＝ `Exact * Component.Inverse()` 已经算好了 ⇒ 印它与单位矩阵的最大元素差。
+				// **位置那一腿对它是盲的**：一个线性变换把原点映到原点
+				// ⇒ 被丢掉的 shear 不移动 component 的原点（§AR66 附），只斜切它自己的姿态。
+				// **预期（协调者先写死）**：那根父骨的 scale 三轴最大／最小 ≈ 1.086
+				// ⇒ 非均匀只有约 8% ⇒ **最大元素差应在 0.0x 量级（约 0.05–0.10）**；
+				// ≈0 ⇒ 丢的不是 shear；远大於 0.1 ⇒ 不只是非均匀 scale。
+				const FMatrix& Res = Residuals.FindChecked(Entry.Key);
+				double Worst = 0.0;
+				for (int32 R = 0; R < 4; ++R)
+					for (int32 C = 0; C < 4; ++C)
+						Worst = FMath::Max(Worst,
+							FMath::Abs(Res.M[R][C] - FMatrix::Identity.M[R][C]));
+				UE_LOG(LogTemp, Display,
+					TEXT("okAp rigid-residual bone=%s worst_vs_identity=%.6f"),
+					*Entry.Key.ToString(), Worst);
 			}
 		}
 	}
