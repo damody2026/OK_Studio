@@ -9629,7 +9629,19 @@ void AKKPreviewActor::CaptureRigidFollowerNeutral()
 			// 裁决（协调者 2026-12-11）：**走 `Session.BoneWorldMatrix`，不要往共用骨架里加骨** ——
 			// 共用骨架上挂着 GPU skin palette、按骨索引的东西与别组的目标。
 			// 资料本来就在手（Rust 每帧解好挂接链），UE 侧只缺一个矩阵查询。
-			CpuRigidNeutralBones.Add(Part.RigidFollowBone, OKSkinPaletteToUnreal(Matrix));
+			// **neutral 要用「旧父的 world」，不是当下这根骨的姿势**（2026-12-11 第二版）：
+			// `delta = neutral⁻¹ × new_bone_world` 於是同时承担**搬过去 ＋ 跟着动**，
+			// **而且每帧重算 ⇒ 按构造幂等**。
+			// 第一版是把 `M` 套在顶点上 ＋ 一个旗标防重 ⇒ **开卡流程重建 `positions` 之後失效**
+			// （同一张卡两次执行，一次量到搬後、一次量到搬前）。
+			float Neutral[16];
+			const bool bReparented = Session.RigidReparentNeutral(
+				Part.RigidFollowBone.ToString(), Neutral);
+			CpuRigidNeutralBones.Add(Part.RigidFollowBone,
+				OKSkinPaletteToUnreal(bReparented ? Neutral : Matrix));
+			if (FPlatformMisc::GetEnvironmentVariable(TEXT("OK_OKAP_TRACE")) == TEXT("1"))
+				UE_LOG(LogTemp, Display, TEXT("okAp reparent-neutral follow=%s from_old_parent=%d"),
+					*Part.RigidFollowBone.ToString(), bReparented ? 1 : 0);
 			if (FPlatformMisc::GetEnvironmentVariable(TEXT("OK_OKAP_TRACE")) == TEXT("1"))
 				UE_LOG(LogTemp, Display, TEXT("okAp rigid-session-neutral follow=%s"),
 					*Part.RigidFollowBone.ToString());

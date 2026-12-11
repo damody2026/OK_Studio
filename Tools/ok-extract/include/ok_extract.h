@@ -627,6 +627,8 @@ int32_t ok_session_dynamic_chains_json(OkSession* session, uint8_t* out, int32_t
 /* Apply the okAp attach points at rest (no animation playing). Returns the number of
    parts that now carry an external parent, or -1 for an invalid session. */
 int32_t ok_session_apply_acc_parents_at_rest(OkSession* session);
+/* 刚性子换父的 neutral：旧父的世界矩阵（row-major 16 floats）。0 = 这根骨不是换父来的。 */
+int32_t ok_session_rigid_reparent_neutral(OkSession* session, const char* follow_bone, float* out16);
 int32_t ok_session_acc_parents_json(OkSession* session, uint8_t* out, int32_t cap);
 /* Her skin where he lifts it cut finer, one-on-one only: once, after opening, before the mesh is built. The vertices
  * added, -1 without a session. */

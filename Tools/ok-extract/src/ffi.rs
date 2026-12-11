@@ -3379,6 +3379,22 @@ pub unsafe extern "C" fn ok_session_apply_acc_parents_at_rest(s:*mut OkSession)-
     sess.apply_acc_parents_at_rest();
     sess.ext_parent_part_count()
 }
+/// **刚性子换父的 neutral**：回「这个跟随骨所属的刚性子，它**旧父**的世界矩阵」。
+///
+/// UE 的 `CaptureRigidFollowerNeutral` 拿它当 neutral ⇒
+/// `delta = neutral⁻¹ × new_bone_world` ＝ 「搬过去 ＋ 跟着动」，**每帧重算、按构造幂等**。
+/// 回 `0` ＝ 这根骨不是换父来的（照旧用当下的骨姿势当 neutral）。
+#[no_mangle]
+pub unsafe extern "C" fn ok_session_rigid_reparent_neutral(
+    s: *mut OkSession, name: *const std::os::raw::c_char, out: *mut f32) -> i32 {
+    let Some(sess) = sess_ref(s) else { return 0 };
+    if name.is_null() || out.is_null() { return 0 }
+    let Ok(n) = std::ffi::CStr::from_ptr(name).to_str() else { return 0 };
+    let Some(m) = sess.rigid_reparent_neutral(n) else { return 0 };
+    let dst = std::slice::from_raw_parts_mut(out, 16);
+    for r in 0..4 { for c in 0..4 { dst[r * 4 + c] = m[r][c]; } }
+    1
+}
 #[no_mangle]
 pub unsafe extern "C" fn ok_session_acc_parents_json(s:*mut OkSession,out:*mut u8,cap:i32)->i32 {
     let Some(s)=sess_ref(s) else{return -1;};
