@@ -9462,6 +9462,46 @@ mod eye_white_range_diag {
             .collect();
         println!("EYEW parts-seen={}", eyes.len());
         assert!(!eyes.is_empty(), "一个眼睛部件都没看到");
+        // **仪器的活性证明**：捏人一定会改身体与脸，所以这两个部件的 bbox 在
+        // `apply_shape` 前後**必须动** —— 不动就是那个呼叫无效，而不是「与捏人无关」。
+        let witness = |s: &crate::session::OkSession, tag: &str| {
+            for p in s.parts.iter().filter(|p| p.name == "cf_O_face"
+                || p.name.starts_with("o_body")) {
+                if let Some((lo, hi)) = bbox(&p.positions) {
+                    println!("EYEWW {} name={} wh=({:.3},{:.3})", tag, p.name,
+                        (hi[0] - lo[0]) * 1000.0, (hi[1] - lo[1]) * 1000.0);
+                }
+            }
+        };
+        let shot = |s: &crate::session::OkSession, tag: &str| {
+            for p in s.parts.iter().filter(|p| p.name.starts_with("cf_Ohitomi")
+                || p.name.starts_with("cf_O_eyeline")) {
+                let mm = |a: f32, b: f32| (b - a) * 1000.0;
+                if let (Some((rl, rh)), Some((dl, dh))) =
+                    (bbox(&p.rest_positions), bbox(&p.positions)) {
+                    let (rw, rh2) = (mm(rl[0], rh[0]), mm(rl[1], rh[1]));
+                    let (dw, dh2) = (mm(dl[0], dh[0]), mm(dl[1], dh[1]));
+                    println!("EYEW2 {} name={} rest_wh=({:.2},{:.2}) delivered_wh=({:.2},{:.2}) \
+                        w_ratio={:.4} h_ratio={:.4} aspect={:.4}",
+                        tag, p.name, rw, rh2, dw, dh2, dw / rw, dh2 / rh2, dw / dh2);
+                }
+            }
+        };
+        shot(&s, "card-shape");
+        witness(&s, "card-shape");
+        // **「全 0.5」，不叫「中性」** —— 不是每个滑杆的中点都是 0.5；
+        // 这一刀只问「换一组完全不同的捏人值，那三个比值会不会动」。
+        {
+            let mut s2 = s;
+            let nb = s2.shape_body.len();
+            let nf = s2.shape_face.len();
+            println!("EYEW2 shape-lens body={} face={}", nb, nf);
+            s2.apply_shape(&vec![0.5f32; nb], &vec![0.5f32; nf]);
+            witness(&s2, "all-half");
+            shot(&s2, "all-half");
+            return;
+        }
+        #[allow(unreachable_code)]
         for p in eyes {
             let mm = |a: f32, b: f32| (b - a) * 1000.0; // m → mm
             match (bbox(&p.rest_positions), bbox(&p.positions)) {
