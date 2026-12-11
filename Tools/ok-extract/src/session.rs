@@ -198,6 +198,20 @@ fn drop_part_images(source: &mut ExtractedMesh) {
     source.hair_gloss_png = None;
 }
 
+/// **为什么这个网格没能成为 runtime 饰品。**
+///
+/// 「刚性」不是一个选择，是 `from_placed_source` 回 `None` 的结果 ——
+/// 而 (a) 的两条做法（走 runtime 那条／每帧重烘焙）要由**这个原因**决定，不是由偏好决定
+/// （**两条实作之间的选择由「那个分支为什么被选中」决定，而那是一个读数，不是一个偏好**）。
+/// `OK_ACCNONE=1` 打开。
+fn acc_none(mesh: &str, why: &str) {
+    if std::env::var("OK_ACCNONE").is_err() { return }
+    // **两边都要有**：UE 里只有注册的 callback 进得了 log，而 CLI 里只有 stderr 看得到。
+    // （2026-12-11 这一个教训收了两次：先是「大声报」用 `eprintln!` 在 UE 里一声都没有，
+    // 接着这支诊断用 `ffi_log` 在 CLI 里一声都没有。⇒ **诊断要在你打算读它的那个行程里有效。**）
+    crate::ffi::ffi_log(0, &format!("accNone mesh={mesh} why={why}"));
+    eprintln!("ok-extract: accNone mesh={mesh} why={why}");
+}
 impl AccessoryRuntime {
     /// Diagnostics: (deferred DynamicBone components on the source, live particles (pos, prev)) when simulated.
     #[cfg(test)]
@@ -399,18 +413,20 @@ impl AccessoryRuntime {
 
     fn from_placed_source(raw: &ExtractedMesh, part_skel: Option<&Skeleton>, parent_key: &str,
         parent_world: &crate::pose::Mat4, placement: crate::pose::Mat4, allow_rigid: bool) -> Option<Self> {
-        if !raw.uses_skin_renderer() {return None;}
+        if !raw.uses_skin_renderer() { acc_none(&raw.name, "not-a-skinned-mesh-renderer"); return None; }
         let mut source = raw.clone();
-        let mut skel = source.smr_skel.clone().or_else(|| part_skel.cloned())?;
+        let Some(mut skel) = source.smr_skel.clone().or_else(|| part_skel.cloned()) else { acc_none(&raw.name, "no-private-rig (neither smr_skel nor part_skel)"); return None };
         let dbones = source.deferred_dbones.clone().unwrap_or_default().for_skeleton(&skel);
-        if (!allow_rigid && dbones.is_empty()) || source.weights.is_empty() { return None; }
+        if (!allow_rigid && dbones.is_empty()) || source.weights.is_empty() {
+            acc_none(&raw.name, if source.weights.is_empty() { "no-skin-weights" } else { "no-dynamic-bones (and rigid not allowed)" });
+            return None; }
         if !source.bone_names.is_empty() && skel.names != source.bone_names { skel.set_bone_order(&source.bone_names); }
         let local_placement = crate::pose::mat_mul_pub(
             &crate::pose::mat_inv_pub(parent_world), &placement);
         // Warm up only after the live socket ancestry and character colliders
         // have been supplied by update_render, not under an approximate TRS.
         let mut state = crate::dbone::AttachedDynamicSet::new_unsettled(&dbones, &skel, &placement);
-        if !dbones.is_empty() && state.is_none() { return None; }
+        if !dbones.is_empty() && state.is_none() { acc_none(&raw.name, "dynamic-bone-state-failed"); return None; }
         if let Some(state) = state.as_mut() { state.classify_chains(parent_key, &source.name); }
         drop_part_images(&mut source);
         source.smr_skel = Some(skel);
@@ -2876,12 +2892,18 @@ impl OkSession {
         // 放在之後，父饰品已经解完；循序段只需要在「参与的槽」之间维持拓扑序。
         // (b)「`involved` 取传递闭包」也正确，但会把父饰品从并行段抽走 ——
         // 而父饰品可能正是耗时大的那几个（那条按耗时排序的注解讲的就是这个代价）。
+        if std::env::var("OK_OKAP_TRACE").is_ok() {
+            crate::ffi::ffi_log(0, &format!("okAp trace rows={} ext_order={ext_order:?}", self.acc_parents.len()));
+        }
         if !ext_order.is_empty() {
             // 这一帧要解算的那些（和下面同一个筛法）。
             let here: Vec<usize> = self.parts.iter().enumerate()
                 .filter(|(i,p)| p.runtime_accessory.is_some() && leader_of[*i].is_none() && !hidden(*i) && pass.wants(*i))
                 .map(|(i,_)| i).collect();
             let (sequential, parallel_seen) = crate::acc_parent_ext::partition_for_solve(&ext_order, &here);
+            if std::env::var("OK_OKAP_TRACE").is_ok() {
+                crate::ffi::ffi_log(0, &format!("okAp trace ext_order={ext_order:?} here={here:?} sequential={sequential:?}"));
+            }
             debug_assert!(crate::acc_parent_ext::schedule_solves_each_once(&parallel_seen, &sequential, &here).is_ok(),
                 "{:?}", crate::acc_parent_ext::schedule_solves_each_once(&parallel_seen, &sequential, &here));
             for index in sequential {
@@ -5119,6 +5141,13 @@ pub fn open(game: &Path, card: Option<&Path>, outfit: i32) -> Result<OkSession, 
             let rows = crate::acc_parent_ext::decode(raw)?;
             let want = outfit.max(0) as usize;
             sess.acc_parents = rows.into_iter().filter(|e| e.outfit == want).collect();
+        // **活性锚**：这一行印在一个**我知道一定发生**的条件上（开卡读到了 `okAp`）。
+        // 没有它，下面那条每帧 trace 的沉默有**两个**原因（那段没跑／trace 没接上），
+        // 而「没有警报」的两个原因正是 2026-12-11 咬了我一次的那件事。
+        if std::env::var("OK_OKAP_TRACE").is_ok() {
+            crate::ffi::ffi_log(0, &format!("okAp trace OPEN outfit={want} rows={} (活性锚：这一行一定会有)",
+                sess.acc_parents.len()));
+        }
         }
         // An OK character card (okCh) replaces the base character's renderers with its authored parts.
         crate::okchara::apply(&mut sess, &bytes)?;
@@ -9104,6 +9133,18 @@ impl OkSession {
                 "ok".into()
             } else { "not-handed-off-this-frame".into() }
         };
+        // **`solved < rows` 要大声报**（协调者 2026-12-11）：
+        // 存卡那一侧的拒绝**今天没有输入**（(a) 没有「做不到的组合」）⇒ **不为它建门**
+        // （那是「一个今天没有输入的守门，它的错找不到」的近亲）。
+        // 改成这样：**挂不上就吵** ⇒ 「设了、存了、画面上什么都没发生」永远不会是安静的。
+        if solved < self.acc_parents.len() {
+            for e in &self.acc_parents {
+                // **在 UE 里 `eprintln!` 不会进 log** —— 那些 `LogOkExtract:` 行走的是**注册的 callback**。
+                // （2026-12-11：我用 `eprintln!` 写了这条「大声报」，而它在读卡器里一声都没有。）
+                crate::ffi::ffi_log(0, &format!("okAp NOT ATTACHED slot={} target={} bone={} why={}",
+                    e.slot, e.target_slot, e.bone, why(e)));
+            }
+        }
         serde_json::json!({
             "rows": self.acc_parents.len(),
             "solved": solved,
@@ -9111,5 +9152,63 @@ impl OkSession {
                 "slot": e.slot, "target_slot": e.target_slot, "bone": e.bone, "why": why(e),
             })).collect::<Vec<_>>(),
         })
+    }
+}
+
+#[cfg(test)]
+mod rigid_vs_runtime_diag {
+    /// **分母**：被当作「挂到饰品骨上」那一端的饰品，**刚性**与 **runtime** 各几笔。
+    ///
+    /// 协调者 2026-12-11 的裁决：先量这个再决定下一刀 ——
+    /// 若**刚性是多数**，那条一次性摆放才是主路，而每帧那条是特例（我这一刀接的是特例）。
+    ///
+    /// `OK_ACCMIX_GAME=<遊戲根>`、`OK_ACCMIX_CARDS=<卡片资料夹>`、`OK_ACCMIX_N=<张数>`。
+    /// 输出 `ACCMIX <卡> slot=<n> runtime=<0|1> bones=<n>`，最後一行 `ACCMIXSUM ...`。
+    #[test]
+    #[ignore]
+    fn diag_rigid_vs_runtime_accessories() {
+        let game = std::env::var("OK_ACCMIX_GAME").unwrap_or_default();
+        let dir = std::env::var("OK_ACCMIX_CARDS").unwrap_or_default();
+        let n: usize = std::env::var("OK_ACCMIX_N").ok().and_then(|v| v.parse().ok()).unwrap_or(12);
+        if game.is_empty() || dir.is_empty() { println!("ACCMIX no-input"); return }
+
+        let mut cards: Vec<std::path::PathBuf> = std::fs::read_dir(&dir).map(|rd| rd.flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("png"))
+            .filter(|p| !p.file_name().unwrap().to_string_lossy().starts_with('.'))
+            .collect()).unwrap_or_default();
+        cards.sort();
+        cards.truncate(n);
+        // **活性证明在输入那一侧**（规矩四之④）：读到 0 张就说出来，不要回一个 0 的分布。
+        println!("ACCMIX cards-read={}", cards.len());
+        assert!(!cards.is_empty(), "一张卡都没读到：{dir}");
+
+        let (mut rigid, mut runtime, mut opened, mut failed) = (0usize, 0usize, 0usize, 0usize);
+        let mut with_bones = 0usize;
+        for card in &cards {
+            let s = match crate::session::open(std::path::Path::new(&game), Some(card), 0) {
+                Ok(s) => s,
+                Err(e) => { failed += 1; println!("ACCMIX {} open-failed {}", card.display(), &e[..e.len().min(60)]); continue }
+            };
+            opened += 1;
+            let name = card.file_name().unwrap().to_string_lossy().to_string();
+            let mut seen: std::collections::BTreeMap<usize, (bool, usize)> = Default::default();
+            for p in &s.parts {
+                let Some(slot) = p.source_property.as_deref()
+                    .and_then(crate::accessory_slot_from_property) else { continue };
+                let is_runtime = p.runtime_accessory.is_some();
+                let bones = p.runtime_accessory.as_ref().map(|r| r.source.bone_names.len()).unwrap_or(0);
+                let e = seen.entry(slot).or_insert((false, 0));
+                e.0 |= is_runtime;
+                e.1 = e.1.max(bones);
+            }
+            for (slot, (is_runtime, bones)) in seen {
+                println!("ACCMIX {name} slot={slot} runtime={} bones={bones}", if is_runtime {1} else {0});
+                if is_runtime { runtime += 1; if bones > 0 { with_bones += 1; } } else { rigid += 1; }
+            }
+        }
+        let total = rigid + runtime;
+        println!("ACCMIXSUM cards={} opened={opened} failed={failed} slots={total} rigid={rigid} runtime={runtime} runtime_with_bones={with_bones}",
+            cards.len());
     }
 }
