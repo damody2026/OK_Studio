@@ -173,6 +173,20 @@ pub(crate) fn compose(game: &Path, vanilla: &ChaListCatalog, mods: &ChaListCatal
     let (bytes,bundle,material) = crate::mods::override_bundle(&game.join("mods"),ab).map(crate::unity::SourceBytes::from).and_then(candidate)
         .or_else(||crate::gamefs::read_source(game.join("abdata").join(ab)).ok().and_then(candidate))?;
     if !create_shader_names().contains(&material.shader.as_str()) { crate::ok_log!("face-create unexpected shader {}",material.shader);return None; }
+    // **The create material's own slots, because accepting its shader's name is not the same as knowing it.**
+    //
+    // 2026-12-12: with KK's `Shader Forge/create_head` accepted, the composite came out magenta -- in the CLI
+    // as well as in the reader (`FACECOMPOSITE rect_mean=(255,0,255)`), so the bake itself is wrong, not the
+    // binding. The textures below are handed to the shader **positionally** (`textures=[mask, cheek, main,
+    // lipline, paint0, paint_mask, paint1, mole, ...]`), an order taken from the KKS shader's registers. Two
+    // generations' shaders share a material name and a job, not a register layout or a property set -- so
+    // this prints what the material actually carries, which is the table that has to be compared before this
+    // path can mean anything on KK.
+    crate::ok_log!("ok-extract: FACECREATE-SLOTS shader={:?} tex_slots={:?} floats={:?} colors={:?}",
+        material.shader,
+        material.tex_slots.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>(),
+        { let mut k: Vec<&String> = material.floats.keys().collect(); k.sort(); k },
+        { let mut k: Vec<&String> = material.colors.keys().collect(); k.sort(); k });
     let paint_mask = material.slot("_paintmask").and_then(|name| {
         let (_, png) = crate::unity::named_png_from_bytes(bytes.clone(), &[name])?;
         let png = super::flip_runtime_blit_v(png);

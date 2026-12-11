@@ -2565,6 +2565,87 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百五十九）眼线那一格换了形状：**ME 过的部件把颜色烤进贴图**，而那让一支臂的数字作废
+
+### 一、真正的早退不是 `has_tex`
+
+**`head_body.rs:536 if let Some(png) = me_maintex(…) { … :573 return; }`** ⇒ **卡有那个部件的 ME 主贴图时走这一支**：
+```
+:537-545  base_color = mayuge→eyebrowColor / _kage→skinMainColor / eyeline→eyelineColor
+:546-548  draw_color = ME 的 color 覆写 .or(base_color)
+:555-557  mesh.texture_png = tint_png(png, draw_color)      ← 烤进贴图
+:573      return                                             ← 在颜色写入那一支之前
+```
+⇒ **`ok.Mat show eyeline _Color` ＝ 1 在那条路上是设计如此**，**而 `has_tex=false` 只是我 stamp 的栏位**
+（印的是 `texture_png.is_some()`，而这一支**之後**才填它）。
+
+### 二、而那让 B 线那支臂的数字作废
+
+**它的臂是在 UE 里设 `_Color=0.35`，而那个部件的贴图里已经乘过 `eyelineColor`** ⇒ **同一个颜色乘了两次** ⇒
+> **「43,39,37 → 33,29,28、差从 +14 收到 +4」不是「送对了值」的证据，而是双重套用刚好压到那个区间。**
+**⇒ 所以「把 `eyelineColor` 送到 `_Color`」在 ME 过的部件上是错的修法。**
+**而我那一刀的範围是对的**（它在 `:573` 之後 ⇒ **ME 过的部件永远到不了它**）⇒ **但它也因此解释不了那组读数。**
+
+### 三、新的候选（有机制、方向对、量级不足）
+
+`tint_png`（`unity/tints.rs:461-469`）**在贴图自己的 sRGB 编码空间逐通道相乘**（`p * c` 在 0..255，没有线性化），
+**而原作在 shader 里乘 `_Color`，也就是解码成 linear 之後**。
+**纯幂次下两者相等，而 sRGB 暗部有一段直线的 toe ⇒ 恰好在眼线住的亮度上不相等，而我们偏亮**
+（手算：贴图 128、颜色 0.35 ⇒ 我们 ≈45、原作 ≈41）⇒ **方向对，量级不足（B 量到 43 对 29）**
+⇒ **候选，不是结论**；**分辨它的臂**：把 `tint_png` 改成在 linear 乘再编码回去（**会动到所有 ME 过的头部细节 ⇒ 要裁**）。
+
+### 四、而 ME 换 shader 那一问（协调者②）：**我们有读、也有套，而它挂在「注册」上**
+
+- **卡里有那一类记录**：`card.rs:1060` 读 `ShaderName`（`card.me_shader`）；
+- **我们套**：`accessories.rs:943 apply_me_shader`，**头部在 `head_body.rs:372` 呼叫**（就在那个函式里）；
+- **而 `:961 if registered`** ⇒ **只有当 `me_shader_registration(game_root, shader)` 说那支 shader 已注册时才换**
+  ⇒ **那正是 `okLt me-shader` 那个被录的查询** ⇒ **若它答「没有」，我们静静留在原版材质上。**
+- **而诊断已经存在**：`me shader ask role= material= want= supported=`（本机卡上是 `want=- supported=-`，**这张卡没有请求**）。
+⇒ **所以那一问收成一条 grep，给 B 线**：**眼线那几个材质的 `me shader ask` 行里 `want=` 与 `supported=` 是什麼。**
+**`supported=no` ⇒ 成因定案**（我们还在原版材质上 ⇒ **而那一句同时解释第三类的「值从别的材质漏过来」与「我们的脸跑 `_Flat`」**）。
+
+## 2026-12-12（一百五十八）**洋红是合成本身**，而材质两代一样 ⇒ 认对 shader 名字不够
+
+### 一、那个便宜的分割：CLI 自己的输出就是洋红
+
+| 开关 | `path=` | `FACECOMPOSITE` |
+|---|---|---|
+| 关 | `legacy` | `rect_mean=(249,237,228)` `whole_mean=(243,226,217)`（正常的脸） |
+| **开** | `create_skinface` | **`rect_mean=(255,0,255)` `whole_mean=(240,34,255)`** |
+
+⇒ **合成的输出本身无效，不是 UE 那一侧的绑定** ⇒ **协调者的第二支判读成立**（而它倾向的也是这一支）。
+（`FACETEX bytes` 也从 179301 掉到 32270 —— **一张几乎单色的图压得小**，那是同一件事的第二个读数。）
+
+### 二、而材质两代一模一样 ⇒ 差别在 shader 程式
+
+`FACECREATE-SLOTS`（新加的一行，无条件）：
+```
+KK   shader="Shader Forge/create_head"    tex_slots=["_paintmask=cf_face_00_mp"]
+KKS  shader="Koikano/create_skinface"     tex_slots=["_paintmask=cf_face_00_mp"]
+```
+⇒ **材质带的东西完全一样** ⇒ **洋红不是「材质少了一个槽」。**
+**而真正的差别在我们怎麼喂它**：`face_create_source.rs:173-175` 的 `textures=[…]` 是**按位置**排的
+（`mask, cheek, main, lipline, paint0, paint_mask, paint1, mole, …`），**而那个顺序取自 KKS 那支 shader 的 register 配置**
+⇒
+> **认了 KK 那支的名字，不等於知道它的 register 配置与参数集 —— 两代的 shader 共用一个材质名与一个工作，
+> 不共用一份 register 配置。而那正是「我们假设两个世代的同一条路是同一个东西」。**
+
+### 三、所以那一格的状态（请照这个读）
+
+- **仍然成立**：**KK 卡的脸从来没有走过真正的合成**（`b40258c4c` 的那个对照读数没有被动摇）；
+- **被推翻**：**「只要认对 shader 名字就能走通」** —— 那是我那一刀隐含的假设，而它错了；
+- **而开关预设关着 ⇒ 没有任何回归**；**而「开」那一侧目前不可用，所以 B 线那六项画面读数不该在它上面做**；
+- **下一步要的不是名字，是表**：**`create_head` 自己的 register／参数配置**（texture 槽对到哪个 register、cb 的配置）
+  ⇒ **那和 `Forge*.inl` 那一族是同一种工作**（我们有产生那些表的工具），**而它同时是 `[Gamma]` 那一读要用的同一份资料。**
+
+### 四、而这一笔是今晚那条规矩最纯的一个实例（协调者的话）
+
+> **「GPU bake 跑了、没有 REJECT、`path=create_skinface`」全部是真的 —— 而那一关只有看画面才过得了。
+> 一个「流程跑完了」不是一个「结果对了」。**
+**而今晚三次是同一件事**：**门只读原始碼的文字**（那一行在档案里，不是会跑）、
+**log 只报流程的阶段**（跑完了，不是对了）、**而两者都不等於画面**
+⇒ **检查的对象比检查的结论浅一层。**
+
 ## 2026-12-12（一百五十七）髮的影色去了哪：**它被一个光照权重挡着，而权重 0 时那一项恰好变 1**
 
 ### 一、那五次读的去向（`ForgeHairProgram.inl`，带 installed DXBC SHA）

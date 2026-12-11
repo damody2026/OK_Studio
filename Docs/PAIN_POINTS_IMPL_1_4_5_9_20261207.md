@@ -11724,3 +11724,206 @@ for name in take_layers_not_drawn() { … part.render_visible = false; }
 **⇒ 而我那两行「动它会看到什麼」的注解要补第三条**：**它之所以看不出来，是因为那一层的颜色恰好等於
 它後面的东西 —— 换一个颜色或换一个背景，这一层就会出现。**（**待办，这一笔只改文档。**）
 
+## §AR173　**A 线那个「函式没跑」的嫌疑否掉了** —— 而否掉它的是我上一趟读卡器自己的 log
+
+### ① 读数（手上现成的，没有新跑任何东西）
+
+**我为了验 `ok.Mat hide` 开过一趟读卡器**（`Saved/Logs/CardReader/20261212-055318-4db4d015.log`），
+**而那个建置是我在 A 线的 stamp 被扫进 `c6706227d` 之後建的 ⇒ 它含那支 stamp。** 查那个 log：
+
+- **`HDET-ENTRY` 出现 12 次**，四个部件（`cf_O_mayuge`／`cf_O_eyeline`／`cf_O_eyeline_low`／
+  `cf_O_eyeline_kage`），全部 `shader=Some("Shader Forge/toon_eyew_lod0") has_tex=false has_spec=true`
+  ⇒ **与 CLI 上那四行一字不差** ⇒
+  > **`resolve_head_detail_texture` 在读卡器上有跑，而且它的 log 到得了读卡器的 log。**
+- **⇒ 所以之前那一趟没有这四行，解释只剩一个：那个建置里没有这支 stamp**（当时它还没提交、也还没进任何
+  建置）⇒ **不是管道、不是呼叫路径，是「那支碼还不在那个 exe 里」。**
+- **⇒ 而这是「两条路只有一条会沉默」的一个新变体**：**这次两条路都没问题，沉默的是时间**
+  —— **一个诊断的第一次读数，要先确认它在不在那个建置里。**
+
+### ② 顺带两个免费读数
+
+- **kage 的 clear 在同一个 log 里响 3 次，而 `clone_size=1024`**（KKS 卡），**不是 KK 卡上的 512²**
+  ⇒ **那个尺寸是每张卡的** ⇒ **「512×512 相同不是同一性」那条又多一个佐证：它连在自己这一侧都不是常数。**
+- **`not drawn by the original` 在这张 KKS 卡上 0 次** ⇒ **414 那一刀在「mod 都装着」的卡上完全静默**
+  ⇒ **那是一条我本来没有的对照臂，而它是免费的。**
+
+### ③ 而我那个 clear 与那支 stamp 是同一条路（协调者②问的）
+
+**`eyeline_shadow_mesh` 在 `extract.rs:1959` 被呼叫，而 `resolve_head_detail_texture` 就在下一行 `:1960`**
+——**两者都在 `extract_session_from_info` 里** ⇒ **同一条路、相邻两行。**
+**⇒ 而另外还有一个呼叫点**：**`session.rs:4246`（包在 `appearance::timings::measure("detail.resolve")` 里）**
+⇒ **那是读卡器的即时外观更新路，CLI 上没有** ⇒ **要比较两侧行为时，这第二个呼叫点要算进去。**
+
+## §AR174　**414 那一格结案：回退，而结论是「现有语料上没有可观测的缺陷」**
+
+### ① 回退（`093c3b0f5`，逐 hunk）
+
+**⚠ 不是整笔 revert**：`c6706227d` 里夹着 A 线的 `HDET-ENTRY`（见 §AR170）⇒ **整笔 revert 会连它一起删，
+而那正是现在要读的东西** ⇒ **手改回我自己那三段，并在脚本里加一条断言：删完若 `HDET-ENTRY` 不在就中止。**
+**5 insertions / 83 deletions，与手改的量相符。** 撤掉：收集器与那张表、分支里的登记、那道门、
+`extract.rs` 的套用回圈与 `let mut session`。**`ok.Mat hide|unhide` 留着**（工具，不是这一刀的一部分）。
+
+### ② 为什麼（B 线在含那一刀的建置上做像素级前後比）
+
+```
+c12：前後共 60 px（最大 19，y815–851 ＝ 衣领，不在鼻子）；鼻下 229.6 sd 12.1 逐字不变
+c06：43 px 散落（最大 17），鼻下无集中变化
+守门：c08 鼻框 0 px ✓   c03 最大差 2（舍入）✓   kage 带 0 px ✓   同高度脸颊 242 sd 0 ✓
+```
+⇒ **隐藏我们那一层，画面上几乎什麼都没变 ⇒ 我们那一层本来也没画出看得见的东西**
+⇒ **「原作不画、我们画」这个差在这 12 张卡上并不存在** ⇒ **这一刀对齐的是一个我们量不到的差。**
+**⇒ 而那道灰影不是它画的，也不在贴图里**（B 线查 c12 的 legacy 合成脸贴图：鼻下平的 248–251）
+⇒ **是着色画的（鼻子几何与法线的阴影／ramp）** ⇒ **那一格要比两侧的脸部着色，不是贴图，而它与
+B 线整晚量的「脸区平均 |diff|」很可能同源。**
+
+### ③ 而这一格的成果（不是白做），含那张表的内容
+
+| cat | 层 | 原作 | 我们 |
+|---|---|---|---|
+| **414** | `cf_o_noseline` | 贴图存在（c08）⇒ **画 28／23 px 的细鼻线**；null（c12）⇒ **0 px** | 退回 prefab 贴图，**而隐藏它 ≈ 0 px** |
+| 412 | `cf_o_eyeline` | 与我们一样的深色实心 | 同样 |
+| 412 | `cf_o_eyeline_kage` | runtime RT（整体近透明，而带上那条 strip 不透明） | 清掉贴图 ⇒ 不透明白，**而画面同色同面积** |
+| 406 | `cf_o_mayuge` | 实心（null × `_Color` 0.7） | 实质实心（8×8 全 178） |
+| 423 | `nipId` | 不画 | 不画（已对齐） |
+
+**⇒ 结论：现有语料上没有可观测的缺陷，而机制差异记录在案。**
+**⇒ 数值触发条件**：**哪张卡在头部取景下「`ok.Mat hide` 我们的 noseline」改变超过约 200 px、而原作
+那一层的贴图缺失 ⇒ 重开这一格**（一行指令，成本接近零）。
+
+### ④ 而协调者在一小时内改了三次同一个裁决，三次都是读数推动的
+
+**①影还在就回退 → ②它有独立理由（照原作行为）就保留 → ③像素差显示那个独立理由的前提本来就错
+（我们没画出那道影）⇒ 回退。**
+**⇒ 而我在那三版之间没有动手，等到最後一封才落刀** —— **那是「裁决只从协调者来、不照另一线的转达」
+这条规矩当场生效的第一个实例**（B 线先後直接转达了「请回退」与「不要回退」两版）。
+
+### ⑤ 而 `ok.Mat hide` 的说明照裁决改了（碼上）
+
+**最前面写「可见性不是参数、不会被忽略 —— 那正是它比塗红可靠的地方」**，与 `M_ForgeNose_Flat` 连
+`_Color` 都不消费那个失效实例并排；**并写明它是一支*排除*臂、不是*指认*臂**，**以及 0 px 要带取景**。
+
+## §AR175　**我自己的驗證行报高了一格，而那一格现在补上了**
+
+**`eee732ccd` 的驗證行写「UE 两目标 `Result: Succeeded`」** ⇒ **而那次建置是在那一笔里的 C++ 注解改动
+之前跑的**（那一笔含 `OKMaterialProbe.cpp` 的说明改写）⇒ **那一行当时涵盖不到它。**
+⇒ **补建了，两目标 `Result: Succeeded`**（2026-12-12）⇒ **结论不变，而那一行在它被写下的时刻是报高的。**
+
+### 而这是「先提交碼、驗證追於下一笔」那个新顺序的第一个副作用
+
+**那个顺序假定「追笔只有文档」** ⇒ **而我这一笔把一个 C++ 注解改动也放进了追笔**
+⇒ **它的驗證行引用的是上一轮的建置** ⇒
+> **「驗證：」行只能涵盖它之前跑过的那一次建置 —— 一笔里只要有一个碼档，那一行就要在那一笔自己的
+> 建置之後写。**
+**⇒ 操作面**：**追笔只放文档；要带碼就回到「先建再提交」。**
+
+## §AR176　**同一个 log 再 grep 一次，答掉三件（零次新跑）** —— 而其中一件命中「ME 换 shader」那条线索
+
+**来源**：同一个 `Saved/Logs/CardReader/20261212-055318-4db4d015.log`（KKS 卡 `Alice_keiyuu`，
+而它开头还有一次 c12 被挡下的纪录：读卡器的游戏目录指着 KKS）。
+
+### ① 写入那一行**在**：`eyeline color written` 出现 **3 次** ⇒ 那一支在读卡器上有跑
+
+⇒ **A 线那个「函式没跑／log 不通」的嫌疑第二次被否掉**（第一次是 `HDET-ENTRY`，§AR173）。
+**而三次都是同一个部件**：**`part=cf_o_eyeline_low`**（`tint=[0.3785,0.3381,0.3094,1]`、`me_color=None`、
+`prefab_was=Some([1,1,1,1])`）⇒ **`cf_o_eyeline`（上眼线）与 kage 一次都没有。**
+
+### ② 而为什麼只有 `_low` —— 两个 id 的登记形状就不一样
+
+```
+registered id property=eyelineUpId   cat=412 … colors=materials[0]._Color=eyelineColor(0.3785,0.3381,0.3094,1)
+                                               materials[1]._Color=skinMainColor(0.9800,0.9310,0.9383,1)
+registered id property=eyelineDownId cat=413 … colors=material._Color=eyelineColor(0.3785,0.3381,0.3094,1)
+```
+⇒ **412 是 `materials[N]`（两个 slot），413 是单数的 `material.`** ⇒
+> **「没有写入那一行」很可能不是「没写」，而是**那条多材质的路不印那一行** —— 两条路，只有一条会出声。**
+**⇒ 这是今晚那个形状的第六次**（**而这一次沉默的是*另一条实作路径*，不是时间、不是管道**）
+⇒ **判读要 A 线从碼上确认，我只给读数。**
+**⇒ 而顺带一件对 kage 那一格重要**：**412 的 slot 1 的 `_Color` 是 `skinMainColor`**
+⇒ **那正是「kage 那条带两侧都是肤色」的来源，而它是原作自己登记的。**
+
+### ③ 而「我们没套 ME 的 shader 替换」这个嫌疑，在这个 log 里是**反的**
+
+```
+me shader switch role=head material=cf_m_eyeline_00_up want=Shader Forge/main_alpha registered=true
+                  why=in-list rim=Some(true) was=Shader Forge/toon_eyew_lod0
+```
+⇒ **我们有套，而且有纪录：`toon_eyew_lod0` → `main_alpha`。**
+**⇒ 而 B 线量到原作那一侧活的是 `KKUTSeyew`** ⇒
+> **两侧都换了，而换到的不是同一支** ⇒ **缺口不是「我们不套」，是「我们换成另一支」。**
+**⇒ 那把那条线索的问题换掉了**：**不是「有没有套」，而是「那张卡要求的是哪一支、我们的清单（`why=in-list`）
+凭什麼选 `main_alpha`」。**
+**⇒ 而注意分母**：**这是 KKS 卡的读数** ⇒ **KK 卡上要另外 grep 同样三个字串才算。**
+
+## §AR177　**脸那一格的分界答了：两侧跑的是同一支 program** —— 而 `_Flat` 不是另一支 shader
+
+### ① 我们的脸跑哪一支（协调者派的第一件，零次新跑）
+
+| 来源 | 读数 |
+|---|---|
+| 读卡器 log | `SKINSHADE role=head part=cf_O_face material=cf_m_face_00 shader=Shader Forge/main_skin` |
+| `KKRuntimeSharedMaterial.cpp:255` | `AdditionalShader=="Shader Forge/main_skin"` ⇒ recipe `ForgeSkin` |
+| `ForgeSkinBindings.inl:1` | `// Installed Shader Forge/main_skin: pass 1, blob 12, ['DIRECTIONAL']` |
+| `ForgeSkinProgram.inl:1` | `Exact installed pixel DXBC SHA256 f5e2ae8460f3…9a9d2d` |
+
+⇒ **我们跑的就是原作那支 `Shader Forge/main_skin` 的装着 DXBC** ⇒ **协调者的第二支判读：同一支**
+⇒ **所以这一格要逐项追，而不是并进「ME 换 shader」那条线索。**
+
+### ② 而 B 线报的 `M_ForgeSkin_Flat` 不是另一支 shader —— 它是「脸压平」那个顶点位移的 parent 变体
+
+**`OKRuntimeFlatFaceParent`（`KKRuntimeSharedMaterial.cpp:567`）** 用 `<parent>_Flat` 载入压平用的 parent，
+**而 `ok.FaceFlatten` 预设 0**（`:554`）；**读卡器走 live 那条路，所以强度 0 也会挂上 `_Flat` parent**
+（碼上的理由：「它的滑桿要能随时打开」）⇒
+> **看到 `_Flat` 不表示脸被压平过 —— 强度是 0。**
+**⇒ 而一个未答的**：**那个 `_Flat` parent 除了顶点位移之外是不是与本尊完全一样？**
+**我没有验**（那是 UE 材质资产，不是文字）⇒ **在它被验之前，「强度 0 ⇒ 完全没差」是推论不是读数。**
+
+### ③ 而逐项追的候选，log 已经把输入念出来了
+
+```
+SKINSHADE role=head part=cf_O_face material=cf_m_face_00 shader=Shader Forge/main_skin
+          _ShadowColor=(1.0000,0.8963,0.8360) _1st_ShadeColor=absent _2nd_ShadeColor=…
+```
+⇒ **`_ShadowColor` 有值、两个 ShadeColor 缺席** ⇒ **而鼻下那道影是「几何＋法线 → 明暗」的产物**
+⇒ **下一步要的是同一张卡上两侧的这组输入并排**（原作那一侧要 B 线读活的材质），
+**以及法线那一支**（`normal detail scale stage=as_delivered role=head mesh=cf_O_face present=true value=0.449000`
+已经在同一个 log 里 —— **那是一个我们喂进去的值，而原作喂的是多少没有量过**）。
+
+## §AR178　**法线那一半排除掉了：我们的脸带的是原作自己写的法线**（协调者派的分界，纯读碼）
+
+### ① 读数链（每一环都指得出来）
+
+| 环节 | 碼 | 读数 |
+|---|---|---|
+| 解码 | `unity/mesh_channels.rs:103 decode_normals` | **读 Unity 的 normal 通道（VertexAttribute index 1）**，而那支函式的注解自己写着理由：**「Illusion 的脸有内腔三角形，所以几何法线算不出它们」** |
+| 传出 | `ffi.rs:1266` | `normals: if mesh.rest_normals.len()==n { … } else { ptr::null() }` |
+| 建 mesh | `KKSkeletalBuilder.cpp:696`／`:859` | 用 `View.reference_normals ? … : View.normals` |
+| 资产路 | `KKImportIndependentCardCommandlet.cpp:254` | **`bRecomputeNormals=false`** |
+
+**⇒ 三支判读里的第一支：带原作的，不是我们自己算的** ⇒ **法线／几何那一半排除**
+⇒ **而 ok-extract 里没有任何「重算部件法线」的碼**（`cross(` 的命中全在 `belly_bulge`，那是另一个功能）。
+
+### ② 而边界要写出来（它们是这条结论的条件）
+
+- **法线通道缺席时** `decode_normals` 回空 ⇒ **FFI 传 `null`** ⇒ **那时画面上的法线是 UE 给的，而那是一个差异来源**
+  —— **而脸不是这一种**（它的通道在，否则 `SKINSHADE` 那一带不会有明暗）；
+- **蒙皮会用 skin 矩阵变换法线** —— **那是两侧都做的事，不是差异**；
+- **`cloth_refine.rs:111` 会对衣物法线做 lerp、`card_plugins.rs:301` 在插件路上把 `rest_normals` 设成
+  `normals`** ⇒ **两者都不在脸这条路上**（明写，因为它们是「某些部件走另一条」的实例）。
+
+### ③ 而剩下那一半（detail）我这边有一个现成的指标可以交给 B 线
+
+同一个读卡器 log 里：
+```
+normal detail scale stage=as_delivered role=head mesh=cf_O_face present=true value=0.449000
+```
+（`session.rs:1311` 印的）⇒ **那是我们交付的法线细节强度** ⇒ **而原作喂多少没有量过**
+⇒ **若 B 线那支臂指向 `_DetailMask`／`_NormalMapDetail`，这个 0.449 就是第一个要并排的数。**
+
+### ④ 而 `ok.Mat` 的过滤规则照 B 线的要求写进说明了
+
+**它比对两样、都是不分大小写的子字串**：**component 的名字**（`Part_12`、`Mouth_2`）与
+**`OKPart=` 标签里的部件名**（`cf_O_noseline`）⇒ **不比对材质实例名、也不比对 parent**
+⇒ **所以 `hide KKUTS_Outline` 一个都碰不到，而 `hide SkinOutline` 透过标签碰到同样那四个**（B 線 2026-12-12）
+⇒ **而 `ok.Mat list <filter>` 会把两个名字与 parent 一起印，所以它是找「哪个字串碰得到」的那一步。**
+**⇒ 判準：一个过滤器要讲明它比对什麼，否则 0 永远分不出「没有」与「碰不到」。**
+

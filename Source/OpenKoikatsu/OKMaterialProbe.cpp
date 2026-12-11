@@ -31,6 +31,14 @@ namespace
 {
 // Every (component, slot, material) whose component name contains `Filter`. Components are iterated rather than
 // walked from an actor: the preview builds its meshes under several owners and this has to see all of them.
+//
+// **What the filter matches, so that a 0 can be told apart from "cannot reach it".** Two things, both
+// case-insensitive substrings: the **component's name** (`Part_12`, `Mouth_2`, `Skel_2`) and the **part name in
+// its `OKPart=` tag** (`cf_O_noseline`). It does **not** match the material instance's name (`MID_M_ForgeHair_0`)
+// and it does **not** match the **parent** material (`M_KKUTS_Outline_Flat`), which is why
+// `ok.Mat hide KKUTS_Outline` reaches nothing while `ok.Mat hide SkinOutline` reaches the same four components
+// through their `OKPart=` tag (B 線 2026-12-12). `ok.Mat list <filter>` prints both names next to each parent,
+// so it is the way to find the string that does reach a part.
 void ForEachMaterial(UWorld* World, const FString& Filter,
 	TFunctionRef<void(UMeshComponent&, int32, UMaterialInterface&)> Fn)
 {
@@ -172,6 +180,18 @@ FAutoConsoleCommandWithWorldArgsAndOutputDevice GMatCommand(TEXT("ok.Mat"),
 	}
 	if (Verb == TEXT("hide") || Verb == TEXT("unhide"))
 	{
+		// **Visibility is not a parameter, so it cannot be ignored -- that is the whole point of this arm.**
+		// The substitute was "set the layer's colour red and see what moves", and it fails silently when the
+		// material does not consume the parameter: `M_ForgeNose_Flat` ignores `_Color`, so
+		// `ok.Mat set noseline _Color 1 0 0 1` changed 0 px on a card that visibly has a smudge there, and
+		// that 0 px reads exactly like "it draws nothing" (2026-12-12). Hiding cannot lie that way.
+		//
+		// **But it is an EXCLUDING arm, not an identifying one.** Our head details are merged into grouped
+		// components (`ok.Mat hide noseline` hides a component called `Mouth_2`), so a reading says "nothing
+		// in this group draws that" or "something in it does" -- never "that layer draws it". And a 0 px
+		// result needs its framing: in a full-body view hiding that whole group changed 0 px, because the
+		// face is a few dozen pixels there. Put the camera on the head first.
+		//
 		// **"Hide a layer and see what disappears" -- the one arm the original side has had all along and we
 		// did not.** On the reference machine that arm settled three questions in one evening (whether the
 		// original draws its nose line, its eye line, its kage), while on this side the same question needed a
@@ -200,5 +220,6 @@ FAutoConsoleCommandWithWorldArgsAndOutputDevice GMatCommand(TEXT("ok.Mat"),
 		return;
 	}
 	Out.Log(TEXT("ok.Mat list [filter] | show <filter> [param] | set <filter> <param> <v [v v [v]]> | hide|unhide <filter>"));
+	Out.Log(TEXT("  filter = substring of the component name or of its OKPart= tag; NOT the material or its parent"));
 }));
 }
