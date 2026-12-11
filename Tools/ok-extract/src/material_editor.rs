@@ -1218,22 +1218,31 @@ mod kage_part_tests {
 
 #[cfg(test)]
 mod body_line_pass_tests {
-    use crate::material_editor::body_render_line_pass_flag;
-
+    /// **Both halves, and the flag's absence as well as the mask's.** The first attempt wrote `_linetexon = 0`
+    /// and the reader measured every body MID at 1, so a gate that only checked the mask would pass on a build
+    /// that still wrote the flag -- and writing it is a state the original never has.
     #[test]
-    fn the_renderers_body_line_pass_is_off_whatever_the_card_asks() {
-        // **Both arms of the card's field**, because the whole point is that the renderer's flag does not
-        // follow it: KK gives `body.drawAddLine` to the composite's material, not to the renderer's
-        // (`ChaControl.cs:4877`). A test that only checked the `true` card would pass just as well on the old
-        // `if draw { 1 } else { 0 }`, which is what this replaces.
-        assert_eq!(body_render_line_pass_flag(true), 0.0,
-            "the card asking for the added line must not turn on the render pass: that line belongs to the \
-             composite, and drawing it here is the collarbone we draw and the original does not");
-        assert_eq!(body_render_line_pass_flag(false), 0.0);
-        // And it must be *written*, not omitted: KKUTS declares `_linetexon` default 1, so an absent key
-        // leaves the pass on. This asserts the shape of the value, which is what the caller inserts.
-        assert!(body_render_line_pass_flag(true).to_bits() == 0.0f32.to_bits(),
-            "the flag has to be a real 0 the caller can insert, not a sentinel");
+    fn the_bodys_render_material_carries_neither_half_of_the_line_pass() {
+        let mut mesh = crate::unity::ExtractedMesh::default();
+        mesh.line_mask_png = Some(vec![1, 2, 3]);
+        mesh.runtime_textures.insert("_LineMask".into(), [1, 0, 0, 1, 0]);
+        let mut mat = crate::unity::MeshMaterial::default();
+        mat.floats.insert("_linetexon".into(), 1.0);
+        mat.floats.insert("_linewidthG".into(), 0.6);
+        mesh.mat = Some(mat);
+
+        crate::head_body::strip_body_render_line_inputs(&mut mesh);
+
+        assert!(mesh.line_mask_png.is_none(),
+            "the mask is what the original leaves unbound, and an unbound slot samples the declared black");
+        assert!(!mesh.runtime_textures.contains_key("_LineMask"),
+            "its sampler settings have to go with it, or the slot is still named in the delivered part");
+        let mat = mesh.mat.as_ref().expect("the material survives: only the pass comes off it");
+        assert!(!mat.floats.contains_key("_linetexon"),
+            "the flag is not written either: its declared default is 1 on both sides, and writing 0 reaches \
+             the same picture through a state the original never has");
+        assert_eq!(mat.floats.get("_linewidthG"), Some(&0.6),
+            "control: nothing else on the material is touched -- this must not become 'strip the line family'");
     }
 }
 
