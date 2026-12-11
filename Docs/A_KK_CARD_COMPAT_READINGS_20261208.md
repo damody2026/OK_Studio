@@ -2565,6 +2565,49 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-12（一百六十一）那三问答了：「注册」在两侧是两个意思，**而那是刻意的** —— c03 是具名的例外
+
+### 一、我们的判准（三层，按顺序）
+
+1. **`in-list`**（`accessories.rs:478`）：**MaterialEditor 自己的 `KK_Plugins.Resources.default.xml`**
+   （`kks_decomp\…KKS_MaterialEditor` 41 条／`kk_decomp\…KK_MaterialEditor` 23 条，两份都读、按序试）；
+2. **我们的族**（`:533 kkuss`／`:537 kkuts`／`:553 xukmi-standin`）：**「我们有一支程式画得出它」**；
+3. **tree 那条**（`:581` 起，`tree`／`tree-cached`／`tree-game-loads-false`／`tree-usable`／`tree-no-usable-registration`）：
+   **被录的 `me-shader` 答案**，而**它找不到就拒绝**。
+**而 `no-list`（`:474`）是「接受任何名字」那个出口** ⇒ **101 张 OK 卡上 0 行**（而它是 per-card 的性质：
+清单由卡自己的 pack 提供，84 张答出 KKS 的 41 条）。
+
+### 二、而原作的判准是另一个量
+
+`:956-957` 写着：**`MaterialAPI.SetShader` 在那支 shader 不在 `LoadedShaders` 里时回 false**
+⇒ **原作问的是「这台游戏实际载入了哪些 shader」，我们问的是「我们画不画得出来」** ⇒
+> **「注册」在两侧是两个意思 —— 今晚那一族的第五次，而这一次两个意思都是对的。**
+
+### 三、c03 那个例外：**碼里已经具名，而它是刻意的**
+
+`:529-532`（原文）：
+> **This branch sits after the list check and before the tree path, so a registration list that does not
+> name `KKUSS` cannot refuse it: our own program draws it, which is why c03's eyeline and c12's shoes are
+> a stated exclusion (we are more complete than the reference, whose KK could not load the package).**
+⇒ **所以 B 线那个例外 1（c03 的 kage：我们 `KKUSS`、原作 vanilla）不是缺陷，是一个写下来的刻意差异**：
+**那张卡的 ME 指名了一支 KK 那台游戏载入不了的 shader，原作因此退回 vanilla，而我们有那支程式。**
+**而预期的读数**：**c03 那一行的 `why=` 会是 `kkuss` 或 `xukmi-standin`**（不会是 `in-list`）。
+
+### 四、而一个顺手排除掉的候选（相减过了）
+
+**世代差那一条不解释 c03**：KKS 的 41 条减 KK 的 23 条 ＝ **18 条，全是 `Koikano/*` 加 `custom/silhouette`、
+`shader forge/shadowcast`、`shader forge/main_texture_studio`** ⇒ **没有一条是 `xukmi`／`KKUSS`**
+⇒ **所以「KK 卡被 KKS 的 41 条管」（`:470-472`，`Docs/GENERATION_SPLIT_PATHS.md` §4）只会误放 `Koikano/*`**
+⇒ **那是另一格的候选，不是这一格的成因。**
+
+### 五、所以 B 线那三个例外各归各位
+
+| 例外 | 判读 |
+|---|---|
+| c03 kage：我们 `KKUSS`／原作 vanilla | **刻意，碼里具名**（我们更完整）⇒ **不是缺陷** |
+| c08 kage：原作 `xukmi/SkinPlus`／我们 vanilla 族 | **真正的那一个** ⇒ 等那一行的 `want=／why=`（`no-request` ⇒ 键找不到；`tree-*` ⇒ 被录的答案拒绝） |
+| c07 眼白：原作 `xukmi/MainAlphaPlus`／我们 `ForgeAlphaMasked` | **已知的近似，不是缺陷**，而画面效果未量 ⇒ 修法取决於那一行的 `supported=` |
+
 ## 2026-12-12（一百六十）脸的 sRGB 那一刀到画面了，而它一刀修掉两个可见缺陷 —— 第四个落点
 
 ### 一、驗收（B 线 `6b645beed`）
