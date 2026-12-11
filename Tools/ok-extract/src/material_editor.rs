@@ -619,6 +619,37 @@ pub(crate) fn first_load_option(name: &str) -> bool {
 /// Prints a 10-bucket histogram plus min/max/mean, and **`texels-read=` first**: a run that decodes nothing must
 /// not read like "the mask is empty" (the fourth no-op shape -- the fixture never loaded). Both ways
 /// (stderr and `ffi_log`), so the same line can be read back from a CLI run or from the reader's own log.
+/// **How much a part's normals actually vary**, as `(max angle from the mean in degrees, how many distinct
+/// directions at 5-degree quantisation)`. Pure.
+///
+/// 2026-12-11, why: `ForgeEyeWhiteLodProgram.inl:33-42` -- the family that draws eyeline, kage and mayuge --
+/// takes `N·L` (`v3` dotted with `_WorldSpaceLightPos0`), uses it as the U into `_RampG`, and lerps the lit and
+/// shadowed colours by what the ramp returns. **So the normal is the only thing in that program that can vary
+/// across the part.** The shoot measures our brow coming out as one flat value, and the light direction is
+/// already proven identical on both sides, so "are our normals uniform" is the question, and a count of normals
+/// (`HDET … normals=298`) does not answer it: 298 copies of one direction count the same as 298 different ones.
+pub(crate) fn normal_spread(normals: &[[f32; 3]]) -> (f32, usize) {
+    if normals.is_empty() { return (0.0, 0); }
+    let unit = |n: &[f32; 3]| {
+        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        if l > 1e-6 { [n[0] / l, n[1] / l, n[2] / l] } else { [0.0, 0.0, 0.0] }
+    };
+    let mut mean = [0f32; 3];
+    for n in normals { let u = unit(n); for i in 0..3 { mean[i] += u[i]; } }
+    let mean = unit(&mean);
+    let mut max_deg = 0f32;
+    let mut seen: Vec<[i32; 3]> = Vec::new();
+    for n in normals {
+        let u = unit(n);
+        let dot = (u[0] * mean[0] + u[1] * mean[1] + u[2] * mean[2]).clamp(-1.0, 1.0);
+        max_deg = max_deg.max(dot.acos().to_degrees());
+        // 5-degree quantisation: a normal map's worth of tiny wobble is not "variation" for a ramp lookup.
+        let q = [(u[0] * 11.0).round() as i32, (u[1] * 11.0).round() as i32, (u[2] * 11.0).round() as i32];
+        if !seen.contains(&q) { seen.push(q); }
+    }
+    (max_deg, seen.len())
+}
+
 /// **Where** the green texels are, as text: a `cells`x`cells` occupancy grid over the whole mask, one character per
 /// cell (`.` none, `1`-`9` that many, `#` ten or more above `thresh`). Pure, so the gate can put a blob at a known
 /// place and read the grid back.
@@ -874,6 +905,42 @@ mod relief_tests {
 /// and it exists because of a real miss: a `late float write` was sent to answer a question about
 /// `_ambientshadowG` while that key was not in the float list at all, so one of three pre-written branches was
 /// decided by the instrument's reach instead of by the subject.
+/// The normal-spread instrument. Both ends have to be pinned: a flat strip must read ~0 and a curved one must
+/// not, or the reading cannot decide between "our normals are uniform" and "they vary and the defect is elsewhere".
+#[cfg(test)]
+mod normal_spread_tests {
+    use crate::material_editor::normal_spread;
+
+    #[test]
+    fn one_direction_reads_as_no_spread() {
+        let flat = vec![[0.0, 0.0, 1.0]; 64];
+        let (deg, dirs) = normal_spread(&flat);
+        assert!(deg < 0.01, "a single direction read {deg} degrees");
+        assert_eq!(dirs, 1);
+        // Unnormalised copies of the same direction are still one direction.
+        let scaled: Vec<[f32; 3]> = (1..=8).map(|i| [0.0, 0.0, i as f32]).collect();
+        assert!(normal_spread(&scaled).0 < 0.01);
+    }
+
+    #[test]
+    fn a_curved_strip_reads_as_spread() {
+        // A brow following the head's curvature: +-30 degrees about the mean.
+        let curved: Vec<[f32; 3]> = (-6..=6).map(|i| {
+            let a = (i as f32) * 5.0f32.to_radians();
+            [a.sin(), 0.0, a.cos()]
+        }).collect();
+        let (deg, dirs) = normal_spread(&curved);
+        assert!((28.0..=32.0).contains(&deg), "a +-30 degree fan read {deg}");
+        assert!(dirs >= 6, "a fan must not collapse to a couple of directions: {dirs}");
+    }
+
+    #[test]
+    fn an_empty_part_is_not_reported_as_flat() {
+        // No normals at all is its own finding (we delivered none), not "they are all the same".
+        assert_eq!(normal_spread(&[]), (0.0, 0));
+    }
+}
+
 #[cfg(test)]
 mod late_colour_write_tests {
     use crate::profile::{late_write_color_line, LATE_WRITE_COLOR_KEYS, LATE_WRITE_KEYS};

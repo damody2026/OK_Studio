@@ -1701,8 +1701,14 @@ pub(crate) fn extract_session_from_info(
             }
         }
         if std::env::var("OK_DIAG").is_ok() {
+            // `spread=` because the count alone cannot answer the question it keeps being asked: 298 copies of
+            // one direction and 298 different ones both print `normals=298`, and the family that draws eyeline,
+            // kage and mayuge shades **only** through `N·L` into `_RampG`
+            // (`ForgeEyeWhiteLodProgram.inl:33-42`) -- so a uniform normal is a uniform part by construction.
+            let (spread, dirs) = crate::material_editor::normal_spread(&mesh.normals);
             eprintln!(
-                "ok-extract: HDET {} path={} partskel={} binds={} verts={} normals={}",
+                "ok-extract: HDET {} path={} partskel={} binds={} verts={} normals={} spread={spread:.1}deg \
+                 dirs={dirs}",
                 mesh.name,
                 mesh.path_id,
                 part_skel.as_ref().map(|s| s.names.len()).unwrap_or(0),
