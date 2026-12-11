@@ -10298,3 +10298,38 @@ if !indices.iter().zip(weights).any(|(b,w)| *w>0. && eligible[*b])     // 要被
 ⇒ **而它照样要修**（`ChaControl.cs:5184-5186`／`:5235-5237` 有出处、只影响男卡、我们碼里自己写着「and we do not」），
 **验收是「c12 的身高／比例与原作一致」，不是腹部。**
 
+## §AR131　那份「写下来了、没人去做」的清单：**窄词 2 条、宽词 16 命中而真的 5 条**
+
+### ① 那个数字随 pattern 变，所以 pattern 要跟着数字一起报
+
+| pattern | 命中 | 其中真的缺口 |
+|---|---|---|
+| 窄：`and we do not｜not acted on yet｜not ported｜we do not implement` | **3**（一条伪命中） | **2** |
+| 宽：再加 `we don't｜we never｜TODO｜we approximate｜we ignore｜we skip｜needs its own measurement` | **16**（排除测试档） | **5** |
+
+⇒ **伪命中的形状都一样**：那些句子在讲「某个说法不成立」，而不是在讲缺口
+（例：`accessories.rs:490` 的 "a different claim from \"we never opened a bundle\""、
+`material_editor.rs:953` 的 "an overlay difference is never \"we do not implement KSOX\""、
+`placement.rs:783` 的 "so we don't double the…"）。
+
+### ② 真的 5 条（而**在开卡路径上的是 4 条**）
+
+| # | 位置 | 内容 | 在开卡路径 |
+|---|---|---|---|
+| 1 | **`extract.rs:208`** | 原作把男卡的 `shapeValueBody[0]`（身長）强制成 `exType != 0 ? 1 : 0.6` 并忽略卡里的值，**而我们没有**（出处 `ChaControl.cs:5184-5186`／`:5235-5237`） | **是** |
+| 2 | **`head_body.rs:558`** | **「Said, not acted on yet.」** —— 那个 id 栏位的判准已经定了（原作放 99999999），但只印不做 | **是** |
+| 3 | `face_texture.rs:540` | 原作的脸部合成我们**以同一个 face-UV 的 lerp 近似** | **是**（保真度） |
+| 4 | `material_editor.rs:667` | 参考侧有胸口中线、肋弧与内侧锁骨，**我们从不画** | **是**（保真度） |
+| 5 | `extract.rs:43`／`:224` | **明写不支援的 `exType` 状态**，而且**分母是 0**（这个安装产不出那种卡） | 是，但**已宣告不支援**，不是没注意到的缺口 |
+
+⇒ **所以「存量」与「候选」要分开**：**存量 5 条，而真正能排进工作的候选是 1 与 2**
+（3 与 4 是保真度、要先有一个「差多少」的读数；5 已宣告且分母 0）。
+
+### ③ 而身長那一条单独一格（协调者④）
+
+**出处**：`ChaControl.cs:5184-5186`／`:5235-5237`（而 `:239` 在 Initialize 时就写进卡）；
+**我们碼里那一句**：`extract.rs:208` 的「and we do not」；
+**范围**：**只影响男卡**（c12 是 `sex=0 exType=0 shapeBody0=1.1499999` ⇒ 原作用 0.6）；
+**而它不是腹部那一格的成因**（骨骼驱动 ⇒ 衣服会跟着一起变，协调者③的推论，我同意）；
+**验收**：**c12 的身高／比例与原作一致**，**不是**腹部。
+
