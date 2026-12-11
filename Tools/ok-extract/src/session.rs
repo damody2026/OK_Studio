@@ -9308,7 +9308,7 @@ impl OkSession {
             // ⇒ **偏差恒定 ⇒ 两格都在正确的相对位置上**（那 16.9 cm 是这个包的几何离那根骨的距离）。
             if child.runtime_accessory.is_none() {
                 return format!("rigid-child ({} part(s); UE follows it per frame since 2026-12-11; \
-                    the offset to the bone holds to 1 mm in both the rest and the playing frame)", any.len());
+                    drawn_xyz does NOT verify the per-frame follow: it is an AABB origin, whose distance to the bone is not invariant under rotation (2026-12-11: 2.085 rest / 2.201 / 2.434 cm across two loads; the earlier 1 mm reading was two near-identical poses))", any.len());
             }
             let targets = self.parts_of_accessory_slot_any(e.target_slot);
             let Some(&ti) = targets.first() else { return "target-has-no-renderer".into() };
