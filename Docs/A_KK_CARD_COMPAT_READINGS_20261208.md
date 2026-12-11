@@ -2565,6 +2565,51 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（一百一十四）kage 三问：**submesh 那一支死（而死因是结构性的）**、`_Color` 不是第四个实例、而形状剩一个候选
+
+### 一、submesh：**资料说只有一个**，而 Unity 的规则让这一支不可能成立
+
+**新栏位**（加在既有那条诊断上，开卡就有）：
+```
+ok-extract: eyeline shadow slot1_from=renderer renderer=[4843885811896750693] submeshes=1
+            ranges=[(0, 1716, 0)] indices=1716 clone_covers=whole mesh (the only submesh)
+```
+⇒ **没有 submesh 1 可以限制**；
+⇒ **而更强的一点在 Unity 的规则**：**材质数多於 submesh 数时，多出来的材质重画「最後一个」submesh**
+（**我们自己的注解早就记着**：`head_body.rs:112`「Unity renders slot1 of rendEyelineUp on the **same last
+submesh** as slot0」）⇒ **所以原作的材质 [1] 也覆盖整个 mesh** ⇒ **「原作只画 submesh 1」不成立**
+⇒ **协调者第二支** ⇒ **而覆盖面不是差别的来源。**
+**而边界要讲明**：**这个数字是 klara（KK1）的** —— **眼线 mesh 随卡／mod 不同**
+⇒ **请 B 线在 c04 上读同一行**；**若 c04 是 2，这一支复活。**
+
+### 二、而 alpha 也不是（读了那支程式的 alpha 链）
+
+`ForgeEyeWhiteLodProgram.inl`：
+```
+:9-10  r0 = Texture0.Sample(_MainTex, uv*_MainTex_ST…)
+:11-13 if (r0.w − 0.5 < 0) clip(-1)        // ← 对 _MainTex.a 的 0.5 alpha test
+:32    o0.w = r0.w                          // 输出 alpha 也是 _MainTex.a
+```
+⇒ **两侧的 kage `_MainTex` 都是 null ⇒ 取样成白 ⇒ alpha 1 ⇒ 不裁、也不渐变**
+⇒ **覆盖面与 alpha 两侧相同** ⇒ **形状差只剩「同一支程式里唯一随位置变的项」：`N·L` 查 `_RampG`**
+（`:33-42`，而那一族的着色**只**走这一条）⇒ **而 `_RampG` 是 session 层的贴图**（`clothes_texture.rs:669/691`：
+`CaptureRuntimeMaterials` 里第一个 `Add` 胜出）⇒ **它不是白、而且两侧都该是游戏的那张**
+⇒ **所以下一个要比的是「那个环上各处的法线」**，而那正好是我新仪器量的东西（一百一十三节），**只是要换到眼线那个零件上。**
+
+### 三、`_Color`：**不是第四个实例，根因的出生条件不触发**
+
+**`slot1_from=renderer`** ⇒ **我们拿的就是 renderer 的材质 [1]、就是原作那一张**
+⇒ **不是 draw material** ⇒ **「我们交付 draw material」那一格没有第四个实例。**
+**而那个值的差有一个机制候选，它也在我们自己的注解里**：
+**`materials[1] = EyelineShadowTex × skinMainColor`**（`extract.rs:1912`，`ChaControl.cs:4046/4073`）、
+而 **`UpdateEyelineShadowColor` 只在 `2 > materials.Length` 时提早返回**（`head_body.rs:462`，KK `:4140`／KKS `:4065-4073`）
+⇒ **这个 renderer 有 slot 1 ⇒ 原作那一侧「会」写 `skinMainColor`**
+⇒ **而原作读到的 (0.951,0.921,0.887) 比 c04 的肤色 (0.957,0.732,0.617) 淡得多**
+⇒ **所以要分辨的是「原作写进去的是什么」与「我们交付的是材质的 authored 值还是写过的值」**
+⇒ **而这两个数我们本来就印**（`head_body.rs:467` 的 `prefab_color=` ＝ 材质 authored 的 `_Color`，
+与那一行的 `skinMainColor`）⇒ **请 B 线在 c04 上报这两个数**：
+**ours ＝ authored ⇒ 我们少做那一次写入（成因有名字）；ours ＝ skinMainColor ⇒ 那原作写的不是它，要回头读 KKS 那一段。**
+
 ## 2026-12-11（一百一十三）逐区法线读完了：**额头的 N·L 比脸颊「高」** ⇒ 那一支不只不成立，方向是反的
 
 ### 一、读数（`OK_FACE_NORMALS=1`，klara 的 `cf_O_face`，as_emitted，unity 空间 +Y 上 +Z 前）
