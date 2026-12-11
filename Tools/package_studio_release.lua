@@ -195,8 +195,15 @@ local function main()
   if not a.program_only and (not path.is_dir(cards) or #path.list(cards) == 0) then missing[#missing + 1] = "OK cards in " .. win(cards) .. " (--cards)" end
   if a.program_only then
     resources_from = find_resources()
-    if not resources_from or not path.is_dir(path.join(resources_from, "Content/IndependentResources/base_v1")) then
-      missing[#missing + 1] = "a full package to check the program against (--resources-from <folder>; none found beside " .. win(out) .. ")"
+    -- Two different reasons, said apart (2026-12-11): the one message said "none found beside <out>" even when
+    -- --resources-from named a folder, and the real condition was that THAT folder carries no base library. Three
+    -- packages sat on the machine and two of them could not serve; the message sent the reader looking for a fourth.
+    if not resources_from then
+      missing[#missing + 1] = "a full package to check the program against (--resources-from <folder>; none beside "
+        .. win(out) .. " has a full PACKAGE.json with Content/IndependentResources/base_v1)"
+    elseif not path.is_dir(path.join(resources_from, "Content/IndependentResources/base_v1")) then
+      missing[#missing + 1] = win(resources_from) .. " has no Content/IndependentResources/base_v1, so the program"
+        .. " cannot be checked against it (--resources-from needs a FULL package, not a program-only one)"
     end
   end
   if not path.is_file(profile) then missing[#missing + 1] = "mod profile " .. win(profile) .. " (--profile)" end

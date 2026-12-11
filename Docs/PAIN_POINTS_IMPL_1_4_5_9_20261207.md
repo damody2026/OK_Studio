@@ -8997,3 +8997,382 @@ ok_cards.lua selftest ⇒ selftest: ok
 ⇒ **而这一族的规矩**：**一条判准在一条路上生效，不代表它在该用它的每一条路上都在**
 ⇒ **耐久的形式是把那些路点名写在判准旁边，而不是记住它。**
 
+## §AR99　回本线：那一栏（#1 与 #9 在真套件上）—— **完整套件卡在别条线的资料，而程式那一半有路，已开始**
+
+### ① 本线四条的状态（挑下一件的依据）
+
+| # | 状态 |
+|---|---|
+| 1 装 mod | **落了**（D1／D2 ＋ 7 条 Rust、3 条 UE、五条反面臂） |
+| 4 工作室饰品 | **E1／E2a／E2b／E2c-a／E2c-b 都落了**，剩 §L.4 两条路**等使用者定** |
+| 5 碰撞可视化 | **落了**（B1／B2 ＋ 五条 Rust ＋ UE 叠加层） |
+| 9 滤镜 | **落了**（A1／A2／A3 ＋ 7 条 UE ＋ 三条臂） |
+
+⇒ **计画表自己点名的下一件是「两欄还缺的那一欄」：#1 与 #9 都碰读卡器的出货路径，而从没在真套件上跑过。**
+
+### ② 完整套件在 preflight 就停了，停在**别条线的资料**上
+
+`package_studio_release.lua --cards <6 张>` ⇒
+**`missing:` 9 行 —— HairDeck 的 8 个权重档（`ckpt/*`、`data/*`、`third_party/weights/dinov3/model.safetensors`）
+＋ DINOv3 授权**（`HAIRDECK_FILES`，`:109-112`；`Docs/HAIRDECK.md`）
+⇒ **不在版控、是别条线的素材** ⇒ **完整套件要等那份资料，或由那条线打。**
+**而 preflight 这样停是对的**：它一次列全九个缺口并点名 `--hairdeck-data`。
+
+### ③ 而我上面那句「这棵树 0 个 `.exe`、0 个 `PACKAGE.json`」要更正
+
+**那是 `Saved/StudioRelease`（那是日志目录）**。**这台机器上有现成的完整套件**：
+
+| 套件 | `PACKAGE.json` | exe | 卡 |
+|---|---|---|---|
+| `E:/OKPackage/NoV1Check6` | 2026-11-30 15:11 | 2026-11-30 15:08 | 0 |
+| `E:/OKPackage/UiSetsCheck` | 2026-11-28 12:30 | 2026-11-28 11:58 | 0 |
+| `E:/OKPackage/overlay-test-1124f` | 2026-11-30 15:27 | 2026-11-29 00:25 | 0 |
+
+⇒ **它们全是 11 月底的** ⇒ **答不了这一栏**（#1 与 #9 是 12-07 之後落的）
+⇒ **但它们正是 `--program-only` 要的那个「完整套件来对照」**（`--resources-from`）。
+⇒ **而这一格的教训**：**「这棵树没有套件」与「这台机器没有套件」是两句话**，而我写成了一句。
+
+### ④ 所以走的是：`--program-only --resources-from E:/OKPackage/NoV1Check6`（已开始，背景）
+
+**它打的是「盖在一个安装上的程式」，而这一栏问的正是程式那一半。**
+两次 preflight 各挡一次（先是 HairDeck，再是「没有对照套件」），**两次都点名了该带的旗标。**
+
+### ⑤ 这一栏要问的两件，先写死（免得打完才想）
+
+- **#1**：套件里**「重建索引」那个控制在不在**（`ui_widgets` 找得到）、**按了会不会动**（它的回报 ＋ `mods_index.db` 的 mtime）；
+- **#9**：套件里**滤镜那一列有几项**（分母：目录 N 项、能用 M 项）、**选了画面变不变**（`image_diff`，取景与视线固定）。
+- **而两件都要在「套件的根」下跑**（`OK_ROOT` 指到套件，`reader_launch --root`）——
+  **AGENTS 那条写着：套件的读卡器把通道註册在那个根下，指错了会在 checkout 里找、而且永远是绿的。**
+
+## §AR100　而那三次 preflight 里的第三次，**讯息把原因说错了**（已修，两臂）
+
+打这个包试了三次，**每一次都被 preflight 挡住，而三次的原因不同**：
+
+| 次 | 讯息 | 真正缺的 |
+|---|---|---|
+| ① | `missing:` 9 行 HairDeck 权重 ＋ DINOv3 授权 | **别条线的资料**（不在版控） |
+| ② | `a full package to check the program against (--resources-from …; none found beside <out>)` | **我没带那个旗标** |
+| ③ | **同一句话**，而我**带了** `--resources-from E:/OKPackage/NoV1Check6` | **那个套件里没有 `base_v1`** |
+
+⇒ **第③次那句讯息把我送去找「第四个套件」** —— **而这台机器上的三个里本来就有一个合格**
+（`overlay-test-1124f` 有 `base_v1`，另两个没有）。
+⇒ **而那是「一个讯息把两个成因写成一句」**，正是今天那一族（`ok_cards.lua:340` 那一笔的同形）。
+
+**已修**（`package_studio_release.lua` 的 preflight 拆成两支），**两臂各跑一次**：
+
+```
+① --resources-from 指到没有 base_v1 的套件 ⇒
+   E:\OKPackage\NoV1Check6 has no Content/IndependentResources/base_v1, so the program cannot be
+   checked against it (--resources-from needs a FULL package, not a program-only one)
+② 不带它、旁边也没有合格的 ⇒
+   a full package to check the program against (--resources-from <folder>; none beside <out> has a
+   full PACKAGE.json with Content/IndependentResources/base_v1)
+```
+⇒ **而两句话里都说出了「合格」是什麼**（完整的 `PACKAGE.json` ＋ `base_v1`），
+**那是上一句没有的那一半。**
+
+**而包本身**（`--program-only --resources-from E:/OKPackage/overlay-test-1124f`）**正在跑**，
+那一栏的两问（#1 的重建索引控制、#9 的滤镜列）等它打完在**套件的根**下跑。
+
+## §AR101　外套的洞：读出成因候选 —— **「缺件落到同号的原版那一件」，而那条规则我们为贴图实作过一次、没套在衣服上**
+
+协调者③派的那一刀，照它说的**先读不动手**。三问里第 2 问读完了，而答案比它猜的更具体。
+
+### ① 罩跟着谁？跟着**我们选出来的那一件**
+
+`over_layer_mask_png_now`（`clothes_texture.rs:1600-1611`）
+⇒ `active_clothes_mask_entry`（`:1578-1589`）⇒ **它取的是 `select_card_clothes` 的第一件（上衣），
+必要时换成 subpart** ⇒ 再 `load_over_clothes_mask` 从**那一件自己的 bundle** 载入。
+⇒ **所以不是「照卡上写的 GUID 套罩」**（那件不在，连 bundle 都没有）。
+
+### ⇒ ② 而真正的机制在 `select_card_clothes`（`accessories.rs:229-241`）
+
+**卡上写着一个 mod 的 GUID，而那个 zipmod 不在这台机器上** ⇒ `zip_path = None` ⇒
+**那个 id 落到「这个分类自己的清单」**：先原版、再（没有 GUID 时）同号的 mod 项
+—— **注解自己写着「as in Sideloader」**，而它引的是 2026-11-29 C041 那一笔。
+⇒ **於是我们穿的／套罩的是「碰巧同号的另一件衣服」**
+⇒ **一个属於别件衣服的 `OverBodyMask` 就这样套在她身上** —— **而那正好会切出一块形状对不上的洞。**
+
+### ⇒ ③ 而原作的规则我们已经为**贴图**实作过一次，就是没套在**衣服**上
+
+`face_texture::absent_mod_takes_the_id_off`（`:962-979`）**逐字写着原作的三支**
+（`UniversalAutoResolver.cs:1057`／`:1040`／`:1045`，KK）：
+- **id 不在那个分类的任何清单里（`:1057`）⇒ 写 99999999 ⇒ 取下**；
+- **在、但那一列是「`MainAB` 剥成数字」的纯原版列（`:1040`）⇒ 也取下**；
+- **只有「Missing mod detected but matching ID found」（`:1045`）那一支** ⇒ **同号那一列真的就是原作会画的**。
+
+⇒ **而 `select_card_clothes` 不问这条规则** ⇒ **三支里的前两支在我们这边都变成了「穿同号的原版那件」**
+⇒ **这就是候选成因，而它与 2026-11 那个「卡片在游戏里是光的、我们穿上了同号的原版贴图」是同一个 bug 的衣服版。**
+
+### ④ 下一步（而不是现在动手）
+
+**一个诊断**：对 c12 逐 slot 印「卡上的 GUID／它装了没有／我们选中了哪一列（分类 + id + 来源）／
+那一列是不是 `id_is_a_vanilla_coincidence_keyed`」⇒ **若上衣（或它的 subpart）命中前两支 ⇒ 成因确认**，
+**而修法是把 `absent_mod_takes_the_id_off` 套进 `select_card_clothes`**（一处，三支语意不变）。
+⇒ **反面臂照协调者写的**：**把那件补上（或让它取下）⇒ 洞应该消失**，由 B 线拍同一个取景。
+⇒ **而影响范围要先量**：这台机器上 12 张卡全都有缺件（B 线的读数）⇒ **改这一处会动到每一张有缺件的卡**
+⇒ **所以要先有那个逐 slot 的读数，再决定**（这条是「改之前先说出画面会错在哪」那条规矩）。
+
+## §AR102　那条「取下」规则的呼叫点清单 —— **问了它的有四条，而「选哪一件」那一族一条都没问**
+
+协调者①要的那一次 grep（`absent_mod_takes_the_id_off`／`texture_id_taken_off`／那三个 UAR 行号）。
+
+### ① 问了它的四条（而其中两条**只印不改画面**）
+
+| 路 | 问了之後做什麼 |
+|---|---|
+| `catalog_textures.rs:925` 目录贴图 | **作用於画面**：取下，不落到同号的原版列（那一笔的修法已经在） |
+| `head_body.rs:564` 头部／瞳孔细节贴图 | **只印，不改画面** —— 注解自己写着「**Said, not acted on yet**」，理由是改成透明在 12 张里 8 张改了件数、**没有画面解释**，等 B 线拍 |
+| `extract.rs:1227` 身体 nip id | **印一行**（原作那个栏位是 99999999） |
+| `face_texture.rs:1007` 那份报告 | **诊断用**，按设计只报告（`ours=` 是我们今天画的） |
+
+⇒ **所以「我们知道原作怎麼做」今天分三级**：**作用於画面（1 条）／只印（2 条）／只报告（1 条）**
+—— **而协调者那句说得对**：**知道规则与在每一条该用它的路上都用它，是两件事。**
+
+### ⇒ ② 而「选哪一件」那一族，一条都没问它
+
+| 路 | 现在怎麼做 |
+|---|---|
+| `accessories.rs:213-243` `select_card_clothes`（七个服装 slot ＋ 第 8 类） | **缺 zipmod ⇒ 那个 id 落到这个分类自己的清单**（先原版、再同号的 mod 项） |
+| `accessories.rs:246+` `select_card_top_subparts`（sailor／jacket 的 subparts） | **同一个形状**，而 **`OverBodyMask`／`OverInnerMask` 正是从 subpart 取的**（`clothes_texture.rs:1586-1588`） |
+| `clothes_texture.rs:1382` 的 `lookup_entry` | **同一个 `lookup_entry`（`push.rs:822`）＋ `guid_path`** 的形状 |
+
+⇒ **三条都走同一个 fallback** ⇒ **这一刀的最小范围是这三条，而不是只有上衣。**
+
+### ③ 而这份清单的分母缺口（明写，不假装读过）
+
+- **饰品、头发、身体／头 的「选哪一件」我没有逐一读**（`guid_path` 的呼叫点有 15 处，
+  我只读了服装那三条）⇒ **要补这一格就把 `lookup_entry` 与 `guid_path` 的每一个呼叫点归类**：
+  **「选件」的归一类、「取贴图」的归另一类** ⇒ **前者才是这条规则该去的地方。**
+- **而 `outfit_gaps.rs:101/117` 是另一类**：它问「那个 zip 装了没有」是为了**报告缺口**（`absent=`／`okAb`），
+  **不是为了决定画什麼** ⇒ **不要把它算进这份清单。**
+
+### ④ 代价的形状（协调者②，写在动手之前）
+
+**套上「取下」那两支之後，现在画得出来的部件会消失** ⇒ **角色会少掉她现在身上穿着的衣服**
+⇒ **那是一个「看起来更糟」方向的使用者可见改变，即使它严格更忠实。**
+⇒ **所以那一趟逐 slot 的印要跑全部 12 张（不只 c12）**，一趟给两件：
+**①c12 那个洞的确认 ②这一刀的影响面表（几张卡、几个 slot 会从「穿着」变成「没穿」）。**
+⇒ **而那一趟还缺一样东西：那 12 张卡在哪**（这棵树上的 `Saved/Tests/KKCompat/c12` 是另一张卡，
+`.ok_stamp` 记的是 `D:\KKS…test\Koikatu_M_2026…`，男卡、而且没有 `clothes_top*` 部件）⇒ **已向协调者要路径。**
+
+## §AR103　**更正我自己的 §AR101／§AR102：那条规则在选件那一族已经实作了，只是用另一个名字**
+
+协调者②要我答一句「为什麼 c12 的下装取下了」。**答案推翻了我前两笔的结论。**
+
+### ① `lookup_entry`（`push.rs:856-878`）本来就有那三支
+
+**`zip_path` 是 None（卡上写了 GUID 而那个 zipmod 不在）那一支**：
+
+| 它读到的 | 它做什麼 |
+|---|---|
+| 跨分类的命中 | **拒绝**（`report_cross_category`）—— 注解引着 KK 卡「头侧饰品 cat 123 id 216 变成旗袍 top id 216」那一笔 |
+| **同分类、而那一列是纯原版列**（`list::id_is_a_vanilla_coincidence`） | **拒绝**（`report_missing_mod_part`）⇒ **这就是「取下」** |
+| 同分类、而那一列不是纯原版 bundle | **穿上，而且说出来**（`report_vanilla_stand_in`）⇒ **而那正是原作 `:1045` 那一支** |
+
+⇒ **所以 c12 的下装是「那条路上有这个判断」取下的**（不是「那个分类没有同号项」，
+而两者在 log 里分得开：`report_missing_mod_part` 有一行，查不到任何列则没有那一行）。
+
+### ⇒ ② 而我前两笔错在哪：**同一条规则在这棵树上有两个名字，而我的 grep 只认一个**
+
+- 贴图那一族叫 **`face_texture::absent_mod_takes_the_id_off`** ⇒ 它内部呼叫 `list::id_is_a_vanilla_coincidence_keyed`；
+- **选件那一族叫 `list::id_is_a_vanilla_coincidence`**（`lookup_entry` 直接呼叫）。
+
+⇒ **我 grep 的是前者的名字与那三个 UAR 行号** ⇒ **後者两处都没有那三个行号**
+⇒ **於是我报成「选件那一族一条都没问它」，而它一直在问。**
+⇒ **这是「没有」那一族的第③面（我的扫法扫不到）的一个教科书实例**
+—— **而它这次的代价是：我给协调者的影响面与修法范围都是错的。**
+
+### ⇒ ③ 所以那一刀的状态改成：**不是「没实作」，而是「只剩一个问号」**
+
+**`select_card_clothes` 这条路今天与原作同向**（取下 ＋ 跨分类拒绝 ＋ 代班时说出来）
+⇒ **「我们穿上同号的另一件衣服」只会发生在 `report_vanilla_stand_in` 那一支**，
+**而那一支原作也穿**（`:1045`）⇒ **按读碼，那不是缺陷。**
+
+**而那个「两个名字」的问号也读完了，它不是缺口**：`list.rs:99-109` ——
+**`id_is_a_vanilla_coincidence(e, cat)` 就是 `..._keyed(e, cat, category_key(cat))`，同一个函式**；
+**而 `_keyed` 存在的理由注解自己写着**：「*so the texture categories can ask it*
+（`category_key_with_textures`）*without `lookup_entry`'s answer changing with them*」
+⇒ **两族用不同的键是刻意的，而且是为了不让贴图那一族的扩张改到选件的答案**
+⇒ **一条规则、一份实作、两个刻意的键** ⇒ **这一格没有缺口可修。**
+
+⇒ **所以这一刀整个收掉**：**成因不成立**（选件那一族本来就与原作同向）、
+**影响面不必量**（没有要改的东西）、**而外套那个洞另有成因（见④）。**
+
+### ④ 而外套那个洞照协调者的更正从这一刀的验收里拿掉
+
+**B 线确认外套是同一件衣服**（剪裁、钮扣、口袋盖、驳头、徽章都对）⇒ **「别件衣服的罩」那个候选死**
+⇒ **而新的候选是「外套自己的开口下本来该有内层（`cpo_*` 子部件），我们没画」**
+⇒ **一个成因两个症状（开口处的皮肤 ＋ 下缘以下的裸皮）** ⇒ **那是另一条路，等 B 线确认後由协调者派。**
+
+## §AR104　c12 的 `--mask-report` 跑了（KK 根）：**`stand-in` 真的响了，而原作同一支也响** ⇒ 两个候选都关
+
+卡 `F:\OpenKoikatsu\Saved\KKCompatCards\c12.png`、根 `F:\Koikatsu\Koikatsu1\Koikatu`（KK，与开卡同一个根）。
+**除了 `.ok_cache.sqlite`，没有在 F 写任何东西。**
+
+### ① outfit 0 的三张罩（原样）
+
+```
+ok   c12.png outfit 0 OverBodyMask:  cf_inner01_body_mab  in chara/mt_mask_body_00.unity3d  (found)
+ok   c12.png outfit 0 OverBraMask:   cf_inner01_bra_mab   in chara/mt_mask_bra_00.unity3d   (found)
+ok   c12.png outfit 0 OverInnerMask: cf_jacket01_inner_mab in chara/mt_mask_inner_00.unity3d (found)
+```
+⇒ **三张都是原版 bundle、都找到了** ⇒ **没有「来自一个没有衣服的 slot 的罩」**
+⇒ **协调者那个「缺席下装的罩仍被套用」候选死**（下装两侧都空，而罩来自 inner01／jacket01）。
+
+### ② 而 `stand-in` 那一支真的响了 —— **而它正是原作 `:1045` 那一支**
+
+```
+vanilla stand-in part=stand-in cat=105 id=2 guid=[Frostation] Skin Tight Suit Pack source=vanilla:ジャケットタイプ
+vanilla stand-in part=stand-in cat=105 id=2 guid=Alvarna.YagyuJubei            source=vanilla:ジャケットタイプ
+vanilla stand-in part=stand-in cat=105 id=2 guid=com.DeathWeasel.Bras          source=vanilla:ジャケットタイプ
+```
+⇒ **三笔都是 cat 105（上衣）、id 2** ⇒ **我们穿的是原版「ジャケットタイプ」**
+⇒ **而 B 线量到「外套两侧是同一件衣服」正好与此相容：原作照 `:1045` 也穿同号那件。**
+⇒ **所以「我们穿错衣服」在这张卡上不成立** —— §AR103 的结论再得一个读数。
+
+### ③ c12 的两栏表（整份 log 计数，协调者要的那个分母）
+
+| 栏 | 数 |
+|---|---|
+| **取下了**（`part=missing-mod`，与原作 `:1040`／`:1057` 同向） | **11** |
+| **撞上了**（`part=stand-in`，原作 `:1045` 也穿） | **3**（全是 cat 105 id 2） |
+| 跨分类拒绝（`part=other-category`，我们自己的目录撞号） | 2 |
+
+⇒ **「撞上了」不是错的那一栏** —— **它与原作同向** ⇒ **这张卡上没有要修的东西。**
+
+### ④ 原作那三行的身分确认（协调者②）
+
+**那台机器自己的解包源码**：
+`F:\Koikatsu\Koikatsu1\Koikatu\kk_decomp\plugins\KK_BepisPlugins\Sideloader\Sideloader.AutoResolver\UniversalAutoResolver.cs`（1788 行），而我们注解引的那三行逐字对上：
+
+```
+:1040  item.Value.SetMethod(structure, 99999999);
+:1045  Sideloader.Logger.LogDebug(("Missing mod detected [" + resolveInfo.GUID + "] but matching ID found"));
+:1057  item.Value.SetMethod(structure, 99999999);
+```
+**而装着的 `Sideloader.dll` 是 21.1.2**（`BepInEx\plugins`）⇒ **同源，前提成立。**
+
+### ⑤ 而 `--mask-report` 印了什麼、少了什麼（照「先读它已经印了什麼」）
+
+**印**：卡／outfit／哪一个 key／贴图名／bundle／判定（`ok`／`ours`／`mod`／`none`／`in the card`）。
+**没印**：**那张罩来自哪一个 slot 或 subpart、以及那一件的 GUID** ⇒ **协调者③那一问它答不了**
+（而这次用名字推得出来：`cf_inner01_*`／`cf_jacket01_inner_mab` 都是原版 jacket01 那一套，
+与「上衣是原版 ジャケットタイプ」一致）⇒ **要严格答那一问得加一栏，而这次不必加。**
+**另外一个读数**：**outfit 4 整个没出现在报告里**（只有 0/1/2/3/5/6，`cards 1: none 5, ok 13`）
+⇒ **那一格没读，先记着。**
+
+### ⑥ 所以那两个症状（外套的洞、衬衫下半截）**两个候选都关掉了**
+
+**既不是「别件衣服的罩」**（外套两侧同一件）、**也不是「缺席那件的罪还被套上」**（罩是 jacket01／inner01 那一套）
+⇒ **剩下的方向是我们自己怎麼画那一套原版 jacket**：
+**上衣的 `_AlphaMask` 与 `clothes_alpha_state(top_state)`（`clothes_texture.rs:1616-1622`）、
+以及 inner 那个 subpart 的网格下半截** ⇒ **而那要拆部件看，是下一刀。**
+
+## §AR105　那张表（15 个呼叫点）—— **而它带出一件比表本身重要的事：原作对不同栏位用的不是同一条 fallback**
+
+协调者⑤要的那张表：**位置／它决定什麼／问不问那条规则／第几级**。
+
+| 位置 | 它决定什麼 | 问那条「缺件」规则吗 | 级 |
+|---|---|---|---|
+| `push.rs:822` `lookup_entry` | —（**它就是选件那一族的实作点**：跨分类拒绝／纯原版列取下／否则代班并说出来） | **是（本体）** | **1 作用於画面** |
+| `accessories.rs:228` `select_card_clothes` | 画哪一件（7 个服装 slot ＋ 第 8 类） | **是**（经 `lookup_entry`） | **1** |
+| `accessories.rs:260` `select_card_top_subparts` | 画哪一件（sailor／jacket 的 subpart） | **是**（经 `lookup_entry`）**＋ 另有原作的 defaultId fallback**（`:262-272`，2026-12-01 补的那一笔） | **1** |
+| `clothes_texture.rs:1382` `build_clothes_patterns` | 那一件长什麼样（图样） | **是**（经 `lookup_entry`） | **1** |
+| `catalog_textures.rs:892`／`:925` `catalog_texture_rows_in` | 那一件长什麼样（目录贴图） | **是**（`absent_mod_takes_the_id_off`） | **1** |
+| `face_texture.rs:17` `resolve_face_entry` | 画哪一件（**头**） | **不问它，而照原作另一条**：`LoadCharaFbxDataAsync` 的 `defaultId` → row 0（注解引 `ChaControl.cs:6721`／`:8576-8591`） | **1** |
+| `face_texture.rs:922` `face_detail_entry_for_property` | 画哪一列（脸部细节） | 它自己不判；**呼叫端 `head_body.rs:564` 问了，而只印** | **2 只印** |
+| `extract.rs:1227` 身体 nip id | 画不画那一块 | 问了，**只印一行** | **2 只印** |
+| `face_texture.rs:958` `texture_id_taken_off` | —（**规则本身**，贴图那一份） | **是（本体）** | — |
+| `face_texture.rs:1013` `note_registered_texture_ids` | —（诊断） | 问了，**只报告** | **3 只报告** |
+| `material_editor.rs:307`／`:309`／`:316` `selected_hair_gloss_texture` | 那一件长什麼样（头发 gloss 罩） | **不问「取下」** —— 它的语意**相反**：缺了就走 fallback 去补，而 `OK_NO_GLOSS_FALLBACK=1` 是它自己的反面臂开关（注解写明两臂同一个二进位、各自说出走了哪一支） | **1** |
+| `outfit_gaps.rs:101`／`:117` `of_outfit` | —（**只为报告缺口**：`absent=`／`okAb`） | 不适用 | **不算** |
+| `face_texture.rs:700` `load_card_makeup_png` | 那一件长什麼样（妆容贴图） | **未读** | **未读** |
+
+### ⇒ ① 而这张表带出的那件事：**「缺件」不是一条规则，是两条，按栏位分**
+
+- **贴图那一族**（目录贴图、registered properties）：**原作写 99999999 ⇒ `SetTexture(null)` ⇒ 取下**；
+- **部件那一族**（头、上衣 subpart）：**原作 `defaultId` → row 0 ⇒ 画预设那一件**，**而不是取下**
+  （`face_texture.rs:17` 与 `accessories.rs:262-272` 各自引了行号）。
+⇒ **所以「我们该不该取下」这个问题，答案取决於那是贴图还是部件** ——
+**而我前几笔把两族混成一条规则来谈，那也是那一刀框架错的一部分。**
+⇒ **而这也解释为什麼 c12 的下装两侧都空**：**下装那一栏走的是「纯原版列 ⇒ 取下」那一支，而原作的 UAR 也写 99999999。**
+
+### ⇒ ② 实例数更正（协调者③，这件比那一刀重要）
+
+**「判准在别处生效、没被搬过来」今天不是三次，是两次**：
+①`okId` 相同 ＋ 没有 `okAb` 在场景卡重转那边生效、**没搬进 `remake`**（§AR96，已修）；
+②同一个 ME 语意分散在四个 emit 点、**kage 那个漏了**（B 线那一笔）。
+**第三个作废**：`absent_mod_takes_the_id_off` **一直在选件那一族被问**（只是换了名字叫
+`list::id_is_a_vanilla_coincidence`，而那里没抄 UAR 行号）⇒ **它不是「没搬过来」。**
+⇒ **而一个被充数的实例会让一条规矩看起来比它实际上更有根据** ⇒ **所以撤回一个实例要和撤回一个结论一样明确。**
+
+### ⇒ ③ 而「没有」那一族补上第六面（协调者②）
+
+| 面 | 它长什麼样 | 处方 |
+|---|---|---|
+| ① | 按构造看不见 | 读那个扰动的规格 |
+| ② | 我读的那一行不含这个资讯 | 换一行读数 |
+| ③ | 我的扫法扫不到／找错范围 | 换扫法；说「没有」时说出找过的范围 |
+| ④ | 有人把它关掉了 | 去看呼叫端 |
+| ⑤ | 它被包进别人的讯息里 | 「先试 A、不行再试 B」时 A 的失败要自己有一行 |
+| **⑥** | **它在那里，而它没有我在找的那个名字或注解** | **去读那条路本身；两族各有一个名字时先问是不是同一条规则的两份拷贝** |
+
+**而第六面今天的代价最大**（一整刀的框架）⇒ **而它骗过我的正是协调者当成「最强」的那一点**：
+**注解里抄着原作的行号** —— **而那些行号只抄在贴图那一份** ⇒
+> **注解里的出处是一个方便，而它的缺席不是证据。**
+
+## §AR106　那一栏（#1／#9「在真套件上跑过没有」）**有读数了 —— 而它只答得了一半，而另一半的拦路者点名了**
+
+套件 `E:\OKPackage\Prog-20261211-painpoints`（`--program-only --resources-from E:/OKPackage/overlay-test-1124f`）。
+**那一跑的八步都走完、exe 建出来了（12-12 00:06），而它的自检挡住了**，四条断言：
+①那个对照套件的 mods 索引是 **schema 1、这支程式要 2**；②**10 张 OK 卡一张都开不了**；
+③那个套件**没有 `Content/IndependentResources/RESOURCES.json`**（铺在这支程式底下每次开卡都被拒）；
+④配种没试（那里没有两张带头发能开的卡）。
+⇒ **而套件资料夹与 `PACKAGE.json` 留着** ⇒ **所以程式本身可以在套件根下跑起来量** ——
+**而这正是「自检失败」与「程式不能用」是两件事的一个实例。**
+
+### ① #1：**「重新索引 mods」那个控制在，按了会动，而且拒绝时说出原因**
+
+`設定／介面 › 遊戲目錄` 里有 **「重新索引 mods」**（在套件根下用 `OK_ROOT=<套件> ok-game-mcp` 驱动，
+照它自己的提示：套件的读卡器登记在它自己的根下）。按下去 ⇒ `{"ok": true}` ⇒ **而套件自己的 log 写出**：
+
+```
+OK mods reindex: 先在上面設好遊戲目錄：要有那個目錄的 mods 資料夾才建得起來。
+```
+⇒ **「按了会不会动」答了：会，而它在没有游戏目录时不是静静地什麼都不做，它说出为什麼。**
+
+### ⇒ ② 而协调者那个「牙」的臂（搬走一个 zipmod ⇒ 那个 GUID 的列消失）**在这个套件上跑不了，而拦路者点名**
+
+**要有一个游戏目录 ＋ 一个基础库才建得起索引** ⇒ **而 `--program-only` 的套件两样都没有**
+（③那条自检讲的就是这件：没有 `RESOURCES.json`）⇒ **那一臂需要一次完整的包** ⇒
+**而完整的包卡在别条线的 HairDeck 权重（9 个档，不在版控）** ⇒ **那一格仍然空着，而空着的原因不是没跑。**
+
+### ③ #9：**「畫面濾鏡」那一列在，而分母读出来了 —— 而其中一列的分母暴露了资源缺席**
+
+| 控制 | key | 项数 | 现值 |
+|---|---|---|---|
+| **畫面濾鏡** | `LightingFilterCombo` | **3**（無／原作預設／自訂 PNG…） | 原作預設 |
+| 光影預設 | `LightingPresetCombo` | 7（原作預設／柔和卡通／強對比卡通／側光／逆光／無陰影（平光）／自訂） | 原作預設 |
+| **陰影風格** | `LightingRampCombo` | **1**（只有「角色卡原本的陰影」） | 同左 |
+| 渲染風格 | `LightingStyleCombo` | 2（原作（Koikatsu）／HG） | 原作 |
+
+⇒ **而「陰影風格 只有 1 项」就是资源缺席的样子**（ramp 那一族由资源提供）
+⇒ **所以一个选单的项数不是程式的性质，它一半来自资源** ⇒ **报分母时要连「这台机器上有什麼资源」一起报。**
+
+### ⇒ ④ 而「选了画面变不变」那一半**跑不了，而原因同一个**
+
+**这个套件开不了任何卡**（自检②：10 张 0 开）⇒ **没有画面可比** ⇒
+**协调者那个「两个不同滤镜要互相不同（不只与基线不同）」的臂需要完整的包。**
+
+### ⇒ ⑤ 所以那一栏现在写什麼（照「答得了什麼、答不了什麼」各写一句）
+
+| 问 | 答得了 | 答不了 |
+|---|---|---|
+| #1 重建索引 | **控制在、按了会动、拒绝时说出原因** | **它建出来的索引对不对**（要游戏目录 ＋ 基础库 ⇒ 完整包） |
+| #9 画面滤镜 | **那一列在、项数 3、现值、另三列的项数** | **选了画面会不会变、两个滤镜彼此不同**（要能开卡 ⇒ 完整包） |
+
+⇒ **而拦路者只有一个**：**这台机器上没有一个今天的完整套件**，
+**而打一个需要别条线的 HairDeck 权重**（`ckpt/*`、`data/token_stats_head.json`、
+`data/spring/chain_stats_head.json`、`third_party/weights/dinov3/model.safetensors` 等 9 个档）。
+

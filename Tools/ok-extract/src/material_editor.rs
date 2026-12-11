@@ -831,6 +831,38 @@ pub(crate) fn relief_stats(w: u32, h: u32, luma: &[u8], r: u32, cells: u32)
     (deepest, inner, c10, c20, c30, grid)
 }
 
+/// **Every texture the card itself carries, with its own size.** The question this answers is whether a bigger
+/// composite canvas would buy anything: the original's face canvas is 1024 and its body canvas 2048
+/// (`ChaControl.cs`, constants, identical in KK and KKS), and both sample a 1024 skin base into it -- so the
+/// larger canvas only preserves detail where some *input* is finer than that base. The card's MaterialEditor
+/// textures and KSOX overlays are those inputs, so their sizes decide whether the canvas is fidelity or pure
+/// cost (a 2048² RGBA is 16 MB, a 4096² is 64 MB, per part per character).
+///
+/// Sizes come from each PNG's own IHDR rather than a decode, the same way `catalog_textures.rs:590` reads them,
+/// and a header too short prints `?x?` so a parse failure can never be mistaken for a real size. Behind
+/// `OK_CARD_TEX_SIZES` because it is an inventory, not something an open needs.
+pub(crate) fn report_card_texture_sizes(card: &crate::card::CardInfo) {
+    if std::env::var_os("OK_CARD_TEX_SIZES").is_none() { return }
+    let dims = |b: &[u8]| -> (u32, u32, String) {
+        if b.len() < 24 || &b[1..4] != b"PNG" { return (0, 0, "?x?".to_owned()) }
+        let n = |o: usize| u32::from_be_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+        (n(16), n(20), format!("{}x{}", n(16), n(20)))
+    };
+    let mut widest = 0u32;
+    let mut keys: Vec<_> = card.me_tex.keys().collect();
+    keys.sort();
+    for k in keys {
+        let (w, h, text) = dims(card.me_tex[k].as_slice());
+        widest = widest.max(w.max(h));
+        crate::profile::line(format!(
+            "ok-extract: CARDTEX me_tex ot={} coord={} slot={} material={} property={} size={text}",
+            k.0, k.1, k.2, k.3, k.4));
+    }
+    crate::profile::line(format!(
+        "ok-extract: CARDTEX summary entries={} widest={widest} (a canvas larger than 1024 buys fidelity only \
+         above 1024)", card.me_tex.len()));
+}
+
 /// **The skin shading family as the material carries it**, for the two parts whose shading is KKUTS's own.
 ///
 /// The forehead (ours 25 steps darker than the reference) and the body's midline residual are their own item:
