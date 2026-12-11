@@ -26685,3 +26685,9 @@ release → released 0 slot(s)                          ← 因为我本来就�
 ⇒ **受光那一面是材质参数决定的、而且敏感**（`_BaseColor`、`_LightColor0` 线性、`_GI_Intensity` 偏蓝；`_Unlit_Intensity` 不吃）。缺口是 +19／+25／+25；`_BaseColor` 那 0.955 一项给 +4／+6／+7（≈1/0.955，按比例），**单独补不满**；`_LightColor0` ×1.1 给 +7／+12／+11。⇒ 协调者第一支的弱版：**动了、方向对、单一个量不够**。我们脸的 `_BaseColor` 0.955 而身体 1.0，这个 0.955 从哪来没查。
 **ramp**：我们身体与脸的 `_RampGx` 都绑 **`T_white(1x1)`**（`OurGlobals1211`、`FaceMat1211`）⇒ 参数 `_RampGx_ST` 扫了也只是在一张白图上移动，**这一族扫不了**；原作 `_RampG` 是贴图全域，`--uniforms` 的 `GetVector` 读不到贴图（264-176 那一行的 0,0,0,0 不是读数）⇒ 两侧 ramp 内容都未量。
 **没扫**：胸口中线／肋弧（这一趟只拍 c12 head）；眉毛（`cf_O_mayuge` 是另一个材质）。
+## 264-181（2026-12-11，F 树，f-yvonne）：ramp 候选死掉——原作 KKUTS 的 `_RampGx` 也是**没绑（null）**，等於 shader 预设白，和我们的 `T_white(1x1)` 相同；读卡器的「渲染风格／ramp」切换只写 `_RampG`，而 KKUTS 根本不读 `_RampG` ⇒ 这一档在 KKUTS 身体与脸上本来就没有作用，两侧一致
+
+**读码**：读卡器有 `ok.RenderStyle`（0 原作、1 HG；`-OKRenderStyle=` 只影响这一次，不写回）与 ramp 选单（`ok.RenderRamp`，`OKHGShading.cpp`：「empty = each card's own」，预设空＝卡自己的）。套用路径 `OKGalleryLightingControls.cpp:561` → `AKKPreviewActor::SetDisplayRamp`（`KKPreviewActor.cpp:12165-12187`）：**只对「parent 有 `_RampG` 贴图参数」的材质写 `_RampG`**。我们的 KKUTS 绑定表（`KKUTSBindings.inl:171`）只有 `_RampGx`（slot 24，预设 `"white"`，`:327`），**没有 `_RampG`** ⇒ 换 ramp 对 KKUTS 身体／脸不起作用，读卡器预设那一档也一样，不存在「预设没载游戏 ramp」这件事。
+**原作那一侧**：`run_kk_card_shot.lua --tag StudioRamp1211 --cards c01 c12 --tex-info --tex-info-face --tex-props _RampGx,_MainTex --dump-props _RampGx`（原作开一次，PID 54416，脚本自启自关；BepInEx config 3315、plugins 510 前後 0 差）⇒ c01 c12 身体与脸 **`tex 0 _RampGx null`／`dump 0 _RampGx null`**。264-176 那行 `_RampGx src=material 0,0,0,0` 也只是 `GetVector` 对贴图的空读，不是读数。
+⇒ **两侧都没有 ramp 贴图**：原作 null → Unity 用 shader 宣告的预设（我们绑定表抄的是 `"white"`）；我们绑 1×1 白。**这一格两侧相同，不是 6b 的成因**。限界：「原作 null 时用的是白」取自我们绑定表里抄下的 shader 预设，没在原作执行期读那个预设本身。
+**眉毛 ×0.955 那一笔这一趟没做**（读卡器没开；排下一趟）。
