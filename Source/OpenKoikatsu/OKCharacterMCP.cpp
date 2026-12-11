@@ -188,6 +188,8 @@ static FMCPObject State(UOKCharacterController* G,FOKCharacterMCPState& S,bool b
     // **两者都不是「被画出来的那个东西在那里」**（2026-12-11 栽过两次：`rows:1 solved:0`
     // 「读到了没挂上」，以及截图看不出差别那次）。这里报 component 自己的世界位置。
     // `drawn_role` 是那个索引对不对的 sanity check（对上了就该是 accessory 那一类）。
+    // UE 侧的 part 数：与 Rust 的 `parts_len` 对不上，这两个索引就不是同一个空间。
+    Parsed->SetNumberField(TEXT("drawn_parts_num"),G->PreviewActor->Parts.Num());
     const TArray<TSharedPtr<FJsonValue>>* Entries=nullptr;
     if(Parsed->TryGetArrayField(TEXT("entries"),Entries)&&Entries)
      for(const TSharedPtr<FJsonValue>& V:*Entries){
@@ -195,6 +197,9 @@ static FMCPObject State(UOKCharacterController* G,FOKCharacterMCPState& S,bool b
       int32 Index=-1; if(!(*E)->TryGetNumberField(TEXT("part_index"),Index)||!G->PreviewActor->Parts.IsValidIndex(Index)) continue;
       const FKKLoadedPart& Part=G->PreviewActor->Parts[Index];
       (*E)->SetStringField(TEXT("drawn_role"),Part.Role);
+      // **第三个索引空间的验钞机**：UE 的 `Parts` 与 Rust 的 `parts` 对不对齐，
+      // 在这之前没人验过。名字对得上才算这个索引是同一个东西。
+      if(IsValid(Part.Comp))(*E)->SetStringField(TEXT("drawn_comp"),Part.Comp->GetName());
       if(!IsValid(Part.Comp)) continue;
       // **component 的变换说不了话**：runtime 饰品的位置**在顶点里**
       // （UE 侧那段注解讲死了：「Runtime accessories already contain the animated socket

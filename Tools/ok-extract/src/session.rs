@@ -9233,7 +9233,22 @@ impl OkSession {
                     e.slot, e.target_slot, e.bone, why(e)));
             }
         }
+        // **到底是哪些 part 身上带着那个值** —— 2026-12-11 把挂点喂进渲染那一行时，
+        // **动的是父不是子** ⇒ 在知道这个之前不要再改那一行。
+        // 同时印每个槽解出来的 part 索引，**两个索引空间的错今天已经栽过四次**。
+        let ext_parts: Vec<i64> = self.parts.iter().enumerate()
+            .filter(|(_, p)| p.runtime_accessory.as_ref().is_some_and(|r| r.ext_parent_world.is_some()))
+            .map(|(i, _)| i as i64).collect();
+        let slot_parts: Vec<serde_json::Value> = self.acc_parents.iter().map(|e| serde_json::json!({
+            "slot": e.slot, "parts": self.parts_of_accessory_slot(e.slot),
+            "target_slot": e.target_slot, "target_parts": self.parts_of_accessory_slot(e.target_slot),
+        })).collect();
         serde_json::json!({
+            // **两边的 part 数**：UE 的 `Parts` 与 Rust 的 `parts` 是不是同一个索引空间，
+            // 在这之前没人验过 —— 而这一刀的读数就是靠那个索引去拿位置的。
+            "parts_len": self.parts.len() as i64,
+            "ext_parts": ext_parts,
+            "slot_parts": slot_parts,
             "rows": self.acc_parents.len(),
             "solved": solved,
             "entries": self.acc_parents.iter().map(|e| serde_json::json!({
@@ -9262,6 +9277,13 @@ impl OkSession {
             // **父自己画在哪** —— 用来分辨两个候选：画的那条路没吃挂点，
             // 还是**挂点本身算在错的空间**（父是头发饰品，它该在头附近）。
             "target_part_index": self.parts_of_accessory_slot(e.target_slot).first().map(|i| *i as i64),
+            // **第三个索引空间**：UE 的 `Parts` 与 Rust 的 `parts` 对不对齐，没人验过。
+            // 用名字对一次 —— 上一刀「父掉了 23.7 cm」而那个值接近挂接点，
+            // **嫌疑是我读错了是谁**。
+            "part_name": self.parts_of_accessory_slot(e.slot).first()
+                .and_then(|i| self.parts.get(*i)).map(|p| p.name.clone()),
+            "target_part_name": self.parts_of_accessory_slot(e.target_slot).first()
+                .and_then(|i| self.parts.get(*i)).map(|p| p.name.clone()),
             "attach_xyz": self.acc_parent_bone_world(&e.bone).map(|m| serde_json::json!(
                 [m[0][3], m[1][3], m[2][3]])),
             // **而 on／off 要在同一次跑里读得出来**：跨两次跑的截图比不了（相位不同），
