@@ -165,17 +165,40 @@ FAutoConsoleCommandWithWorldArgsAndOutputDevice GMatCommand(TEXT("ok.Mat"),
 		const FName Param(*Args[2]);
 		TArray<float> Values;
 		for (int32 i = 3; i < Args.Num(); ++i) Values.Add(FCString::Atof(*Args[i]));
-		int32 Changed = 0;
+		// **A parameter the material does not have must say so, not be counted as set.** `SetScalarParameterValue`
+		// on an unknown name is silent, so `ok.Mat set <part> _Cutoff 0` on a material with no `_Cutoff` reported
+		// "set on 24 slots" and moved 0 px -- which reads exactly like "the threshold is already right" and cost
+		// another arm to find out otherwise (B 線 2026-12-12). The same shape as the kage diagnostic: **print what
+		// the container does have**, because a bare failure cannot tell "no such parameter" from "it had no effect".
+		int32 Changed = 0, Absent = 0;
 		ForEachMaterial(World, Filter, [&](UMeshComponent& C, int32 Slot, UMaterialInterface& M)
 		{
 			UMaterialInstanceDynamic* Mid = Cast<UMaterialInstanceDynamic>(&M);
 			if (!Mid) { Out.Logf(TEXT("%s[%d] is not a dynamic instance, not changed"), *C.GetName(), Slot); return; }
-			if (Values.Num() == 1) Mid->SetScalarParameterValue(Param, Values[0]);
+			const bool bScalar = Values.Num() == 1;
+			float Probe = 0.f; FLinearColor VProbe = FLinearColor::Black;
+			const FHashedMaterialParameterInfo Info(Param);
+			if (!(bScalar ? Mid->GetScalarParameterValue(Info, Probe) : Mid->GetVectorParameterValue(Info, VProbe)))
+			{
+				++Absent;
+				TArray<FMaterialParameterInfo> Infos; TArray<FGuid> Ids; FString Has;
+				if (bScalar) Mid->GetAllScalarParameterInfo(Infos, Ids); else Mid->GetAllVectorParameterInfo(Infos, Ids);
+				for (int32 i = 0; i < Infos.Num() && i < 24; ++i) Has += (i ? TEXT(" ") : TEXT("")) + Infos[i].Name.ToString();
+				if (Infos.Num() > 24) Has += FString::Printf(TEXT(" (+%d more)"), Infos.Num() - 24);
+				Out.Logf(TEXT("%s[%d] %s has no %s parameter %s; it has: %s"), *C.GetName(), Slot, *M.GetName(),
+					bScalar ? TEXT("scalar") : TEXT("vector"), *Param.ToString(),
+					Infos.Num() ? *Has : TEXT("(none)"));
+				return;
+			}
+			if (bScalar) Mid->SetScalarParameterValue(Param, Values[0]);
 			else Mid->SetVectorParameterValue(Param, FLinearColor(Values[0], Values[1], Values[2],
 				Values.Num() > 3 ? Values[3] : 1.f));
 			++Changed;
 		});
-		Out.Logf(TEXT("ok %s set on %d material slot(s)"), *Param.ToString(), Changed);
+		if (Absent > 0)
+			Out.Logf(TEXT("ok %s set on %d material slot(s), NO SUCH PARAMETER on %d -- a 0 px result from those says nothing"),
+				*Param.ToString(), Changed, Absent);
+		else Out.Logf(TEXT("ok %s set on %d material slot(s)"), *Param.ToString(), Changed);
 		return;
 	}
 	if (Verb == TEXT("hide") || Verb == TEXT("unhide"))

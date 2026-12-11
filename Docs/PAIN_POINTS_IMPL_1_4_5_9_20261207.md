@@ -12081,3 +12081,40 @@ body draw mat=cf_m_body shader=Koikano/main_skin replaced=<none>     ← 我们�
 - **而 `v1` 是插值後的属性，它的 `.z` 未必是顶点色的 B** ⇒ **A 线那一半（哪一个属性映射到 `v1`）与这一份
   资料要拼起来才是一个判读。**
 
+## §AR183　**`ok.Mat set` 不再对不存在的参数说「设好了」** —— 而那个分母也拿到了
+
+### ① 缺陷与修法
+
+**`ok.Mat set <部件> _Cutoff 0` 在一个没有 `_Cutoff` 的材质上回报「set on 24 slots」、画面 0 px**
+（B 线 `ce595503e`）⇒ **那个 0 读起来像「阈值本来就对」，而它的真正意思是「碰不到」** ⇒ **工具骗了我们一支臂。**
+**⇒ 修法照我自己立的那条**（**印出同一个容器里还有什麼**，这一次容器是材质的参数表）：
+- **设之前先 `GetScalarParameterValue`／`GetVectorParameterValue` 探一次**，没有就**不设、不计数**；
+- **那一行印出那个 slot *实际有哪些*同型参数**（最多 24 个，其余报 `(+N more)`）；
+- **总结行分开报**：`set on M …, NO SUCH PARAMETER on N -- a 0 px result from those says nothing`。
+
+### ② 让它响了一次（两边都响）
+
+| 跑的 | 结果 |
+|---|---|
+| `ok.Mat set cf_O_face _NoSuchParamXyz 0` | **`set on 0 … NO SUCH PARAMETER on 3`**，并列出那 3 个 slot 实际有的参数名 |
+| `ok.Mat set cf_O_face _ShadowExtend 0.5` | **`set on 4 …, NO SUCH PARAMETER on 2`** ⇒ **部分成功分开报，而且点名是哪两个**（两个 `SkinOutline` 的 MID 没有这个参数） |
+| `ok.Mat set cf_O_face _Cutoff 0`（修法前的那支） | 当时回「set on 3」—— **而脸的材质真的有 `_Cutoff`**，所以那一次不是假的 |
+
+**⇒ 而第一次验证失败教了我一件**：**我只建了 game 目标，而 `reader_launch` 预设跑的是 editor 建置**
+⇒ **那一趟仍然是旧碼**（对不存在的参数照样说 set on 9）⇒ **补建 editor 之後才响**
+⇒ **「一个诊断的第一次读数，先确认它在不在那个建置里」今晚第二次救场，而这次是我自己踩的。**
+
+### ③ 而协调者要的那个分母（12 张 KK 卡的身体材质）
+
+| 卡 | 身体 | 脸 |
+|---|---|---|
+| c01–c05、c09–c12（9 张） | `KKUTS` | `KKUTS` |
+| c06 | `KKUTSitem` | `KKUTSitem` |
+| c07、c08 | `Shader Forge/main_skin` | `Shader Forge/main_skin` |
+
+⇒ **12/12 脸与身体同一支** ⇒ **「同一个人身上两种肤色逻辑」在这个语料里一个实例都没有**
+⇒ **那条颈部的缝在 KK 这 12 张上无从发生** ⇒ **它只出现在那张 KKS 卡（身体 `Koikano/main_skin`、脸原版），
+而那是卡自己的材质** ⇒ **触发条件照旧留着（身体材质是第三方家族的卡上，脖子那一圈我们与原作差 ±3）。**
+**⇒ 而顺带一个基础库那一侧会用的数**：**10/12 的身体材质来自第三方家族（KKUTS／KKUTSitem）**
+⇒ **这个语料里带 mod 身体材质是常态，不是例外。**
+
