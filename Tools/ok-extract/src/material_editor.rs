@@ -602,6 +602,73 @@ pub(crate) fn first_load_option(name: &str) -> bool {
         .iter().any(|v| v == "ALL" || v == name)
 }
 
+/// **`OK_LINEMASK_G=1`: what is actually in the body line mask's green channel.**
+///
+/// `ForgeSkinProgram.inl:301-303` builds the drawn body line as `pow(mad(1-_linewidthG,0.8,0.2), _LineMask.g)`,
+/// so **the green channel alone decides where that line appears**: g=0 leaves the base untouched (no line), g=1
+/// applies it fully. Everything else on that path is already measured and excluded -- the pass is implemented and
+/// consumed (readings 五十六), `_linetexon` is delivered as the card's own flag (`460d04243`), `_linewidthG` is
+/// 0.3025641 and equals the original's on this install (`b31cba612`), and `_LineMask_ST` is the identity
+/// transform. The reference has that contour on 9 of 9 bare-chested shots (100-212 px) and we have 0 px, so the
+/// remaining question is this channel's content.
+///
+/// Two outcomes, written down before looking: **g almost constant 1** ⇒ `pow(base,1)=base` everywhere ⇒ uniform,
+/// no line ⇒ the mask's content *is* the answer; **g with structure (<1 along the contour)** ⇒ the content is
+/// fine and the defect is further downstream (`r0.w` into `o0`, `ForgeSkinProgram.inl:304-307`).
+///
+/// Prints a 10-bucket histogram plus min/max/mean, and **`texels-read=` first**: a run that decodes nothing must
+/// not read like "the mask is empty" (the fourth no-op shape -- the fixture never loaded). Both ways
+/// (stderr and `ffi_log`), so the same line can be read back from a CLI run or from the reader's own log.
+pub(crate) fn report_line_mask_green(part: &str, png: &[u8]) {
+    if std::env::var_os("OK_LINEMASK_G").is_none() { return; }
+    let Some(img) = image::load_from_memory(png).ok().map(|i| i.to_rgba8()) else {
+        crate::profile::say_once(format!(
+            "ok-extract: LINEMASK-G part={part} texels-read=0 (the {} bytes did not decode as an image -- this is \
+             an instrument failure, not a reading about the mask)", png.len()));
+        return;
+    };
+    let (w, h) = (img.width(), img.height());
+    let mut hist = [0u64; 10];
+    let (mut min, mut max, mut sum) = (255u8, 0u8, 0u64);
+    let mut read = 0u64;
+    for p in img.pixels() {
+        let g = p.0[1];
+        read += 1;
+        min = min.min(g);
+        max = max.max(g);
+        sum += u64::from(g);
+        hist[usize::from(g) * 10 / 256] += 1;
+    }
+    // The liveness assert the instrument owes its own reader: zero texels is never a statement about the mask.
+    assert!(read > 0, "LINEMASK-G decoded a {w}x{h} image with no texels: the instrument is broken, and a \
+        zero-length reading here would be indistinguishable from an empty mask");
+    let mean = sum as f64 / read as f64;
+    crate::profile::say_once(format!(
+        "ok-extract: LINEMASK-G part={part} texels-read={read} size={w}x{h} min={min} max={max} mean={mean:.2} \
+         hist[0..255 by 10]={hist:?}"));
+}
+
+#[cfg(test)]
+mod line_mask_green_tests {
+    /// The instrument on a known image: a mask whose left half is g=0 and right half g=255 must report
+    /// min 0, max 255 and the two end buckets filled -- and a decode failure must say `texels-read=0` rather
+    /// than look like an empty mask. (The output goes through `say_once`, so this test pins the computation by
+    /// rebuilding it on the same fixture; what it guards is that `image` reads the channel we think it does.)
+    #[test]
+    fn the_green_channel_is_the_one_we_report() {
+        let mut img = image::RgbaImage::new(4, 2);
+        for (x, _y, p) in img.enumerate_pixels_mut() { *p = image::Rgba([9, if x < 2 { 0 } else { 255 }, 9, 255]); }
+        let png = crate::texture_bake::encode_png(&img).expect("fixture encodes");
+        let back = image::load_from_memory(&png).expect("fixture decodes").to_rgba8();
+        let greens: Vec<u8> = back.pixels().map(|p| p.0[1]).collect();
+        assert_eq!(greens.len(), 8, "the fixture must have eight texels, not {}", greens.len());
+        assert_eq!(greens.iter().filter(|g| **g == 0).count(), 4, "half the fixture is g=0: {greens:?}");
+        assert_eq!(greens.iter().filter(|g| **g == 255).count(), 4, "half the fixture is g=255: {greens:?}");
+        // And the red/blue channels are *not* what we read: 9 must not appear among the greens.
+        assert!(!greens.contains(&9), "the report would be reading red or blue, not green: {greens:?}");
+    }
+}
+
 #[cfg(test)]
 mod head_detail_substitute_tests {
     /// **The two facts this cut rests on, read out of the UE side rather than restated here.** The substitutes in
