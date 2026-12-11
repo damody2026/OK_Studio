@@ -27070,3 +27070,9 @@ release → released 0 slot(s)                          ← 因为我本来就�
 | | **我们** | 18,000 | **214.3** | **224.3** | 233.7 | 236.0 | 239.0 |
 ⇒ 中央与整个躯干：两侧（对无投影的原作）每个百分位差 ≤1.3 ⇒ **暗端没有整体走更远**；锁骨那一窗 p1 −8、p5 −3 ⇒ **局部**。⇒ 锁骨（我们深 13）与 `_1st` 峰值 29 对 18 要各自追；「`_2nd` 那一族值相同、用法不同」这个候选对锁骨仍可能，但不是全身的曲线。
 **补**（协调者裁定，264-207 那一格旁）：`_1st` 敏感度重做时**只拍 torso**（免得 head 视角的设定带过来，264-196 踩过）、**纯蓝 (0,0,1) 在 sRGB 与线性同值**（两侧设的是同一个颜色）。
+## 264-209（2026-12-11，F 树，f-yvonne）：原作 c01 身体（`cf_m_body`／`o_body_a`，KKUTS）的描边输入——**`_Outline_Sampler` null、`_BakedNormal` null、`_OutlineTex` null**，`_Is_BakedNormal` 0、`_Is_OutlineTex` 0 ⇒ 这两张原作也没供（走 shader 预设），**264-101 那个「我们的壳更宽更暗」不是这两张造成的**；**`_DetailMask` 原作是有内容的 RT（512²）**——A 线说我们那一侧走预设，这一张是两侧真的不同；另记：原作身体 `_LineMask` 也是 null
+
+**拍**：`run_kk_card_shot.lua --tag StudioOutlineTex1211 --cards c01.png --tex-info --tex-props _Outline_Sampler,_BakedNormal,_DetailMask,_OutlineTex,_LineMask,_MainTex --dump-props _Outline_Sampler,_BakedNormal,_OutlineTex --uniforms …`（BepInEx 0 差；`_MainTex` 的 `pixfnv` 与前几趟相同）。
+- 贴图：`_Outline_Sampler` **null**；`_BakedNormal` **null**；`_OutlineTex` **null**；`_LineMask` **null**；`_DetailMask` **RenderTexture 512²、ARGB32 sRGB**（内容见 264-204：R 0–203、G 0–237、B 0–255、A 0–255，均 252；胸口中线那一带是 0，乳下 y110 附近 13–38）；`_MainTex` RT 2048²。
+- 数值：`_Is_BakedNormal` 0、`_Is_OutlineTex` 0、`_Outline_Width` 0（材质）、`_OutlineAdjust` 1.5、`_Farthest_Distance` 100、`_Nearest_Distance` 0.5、`_Offset_Z` 0、`_Is_BlendBaseColor` 1；全域 `_linewidthG` 0.3025641。
+⇒ 协调者第二支（对 `_Outline_Sampler`／`_BakedNormal`）：**两侧都走预设 ⇒ 宽度的差在别处**，A 线那一读对这两张的价值是排除。**第三支（对 `_DetailMask`）**：原作供了一张有内容的 RT，我们走预设——这是两侧真的不同的一张；它在描边里用不用、用哪个通道，没读（KKUTS 的描边 vertex 程式里有没有取样它要看 DXBC），交 A 线。另：原作身体 `_LineMask` null，而我们读卡器绑的是 1024² 的 `Texture2D_40`（264-171／206 的 dump）——两侧不同的又一张，在 `_linetexon` 那一项（264-205 量过 `_linetexon` 0 在原作身体上一个像素都不动）。
