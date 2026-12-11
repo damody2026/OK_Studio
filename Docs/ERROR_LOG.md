@@ -26732,3 +26732,9 @@ release → released 0 slot(s)                          ← 因为我本来就�
 **补记（协调者要的）**：
 - **预设下那几个材质的阴影项是纯白**：264-183 拍前读到眉毛／眼线（含 kage）全部 MID 的 `_shadowcolor` = (1,1,1,1)、`__A` = 1 ⇒ 无阴影画风在这几个材质上就是把阴影色洗成纯白（以前是推论，现在是读数）。
 - **眉毛那一笔的描述**：不是「颜色偏亮＋缺一道笔画」，而是「我们的眉毛没有受光／阴影的分界」（264-183）；淡紫环另算。
+## 264-186（2026-12-11，F 树，f-yvonne）：眉毛／kage 的法线——**我们这一侧现成的工具读不到**（CLI 的 `head_cf_O_mayuge.obj`／`head_cf_O_eyeline_kage.obj` 只有 `v` 没有 `vn`，也没有逐部件印法线的开关）⇒ 照协调者第三支交回，请 A 线从 Rust 侧印
+
+**查过的**：`Saved/Tests/CliProbe1211/c12/head_cf_O_mayuge.obj`（298 顶点）、`head_cf_O_eyeline_kage.obj`／`head_cf_O_eyeline.obj`（364）、`MeKage1211/c04/head_cf_O_mayuge.obj`：`vn` 行数 0；`git grep OK_*NORMAL*` 只有身体法线贴图那几支（`OK_NORMAL_RAW`、`OK_ME_BODY_NORMAL_*` 等），没有部件顶点法线的输出。读卡器 `ok.Mat` 只读材质参数。
+**排除一个看起来像的**：我们眉毛的材质叫 `M_ForgeEyeWhiteLod_Fg_Flat`，MID 上有 `__OK_FaceFlatten`／`__OK_FaceFlatDir`——但 `__OK_FaceFlatten` = **0**（`ShadeBrowC12` 两个 MID 都是），所以那个「压平」没在作用，不是「整条一个值」的来源（读数，不是推论）。
+**类的写法（协调者裁定）**：眉毛受光／阴影分界、眉毛下缘蓝紫笔画、淡紫环＝**一个共同成因类别（阴影项套用到哪里、套多少），三笔各自的量**；不声称一个修法解三个。
+**又一笔「我们是忠实的」**：c04 kage `_Color` 两侧逐位元相同（264-184）——今天第四笔（rgb 常数、阴影开时的 alpha、`_shadowcolor` 换算後、这一笔）。
