@@ -27198,3 +27198,20 @@ release → released 0 slot(s)                          ← 因为我本来就�
 ⇒ 0.4 → 205/226≈0.91≈sRGB(0.8)、0.2 → 149/226≈0.66≈sRGB(0.4) ⇒ **我们乘的是约 `min(1, 2×_shadowcolor)`**（线性）；原作淡紫每通道 0.63–0.75，乘二后全过 1 ⇒ 被吃成白 ⇒ **就算我们的 kage 画出来、而且拿到原作的 `_shadowcolor`，也只会是一圈 `_Color` 的暖色环，不会是淡紫**。
 ⇒ **成因有名字**：我们 kage 材质（`M_ForgeEyeWhiteLod_Flat`）对 `_shadowcolor` 的用法跟原作 `toon_eyew_lod0` 不同（看起来多乘了 2，或是 0.5 为中点的 remap）——交 A 线读两侧的式子。另：我们 kage 的 `_Color` (0.871,0.700,0.657) 跟原作 c04 的 (0.951,0.921,0.887) 也不一样（偏暖偏暗；没查是不是色彩空间换算）。(a)「我们 kage 预设不画」（A 线：移除 `_MainTex` 实作成透明）与这一条是两件事：修 (a) 只会得到暖环。
 **表补满**（`StudioKageAB1211`，c05 c09 c11 的眼线本体 slot 0）：c05 slot0 `_MainTex` RT、`_Color` 黑；c09 slot0 **null**、`_Color` 黑；c11 slot0 RT、`_Color` 黑；四张 kage 都 null、`_shadowcolor` 都是 (0.630,0.640,0.747)。连同 c04（RT、灰）、c07（null、黑）：**眼线本体 slot0 贴图 null 的是 c07 c09＝原作黑环那两张；RT 的 c04 c05 c11＝淡紫那三张** ⇒ 264-152 那个「淡紫 vs 黑」的分界＝**眼线本体 slot0 的 `_MainTex` 是不是 null**（5／5）。
+## 264-219（2026-12-11，F 树，f-yvonne）：A 线 `_linetexon` 修法（E `897c800f5`＋`7758e326d`，合并到 F `bc9ac4054`、F 两目标重建）的修后验收——**两次开卡都不过、而且两次一样**：Rust 印 `ok-extract: body line pass _linetexon=0 stage=as_written_here`，**但读卡器身体的 MID 上 `_linetexon` 仍是 1**，身体那一步仍动 136／138 px（c01）、1,423／1,424 px（c12），与修前（136／1,157）同量级 ⇒ **0 在 Rust 写对了，到 MID 之前被改回 1**（两次相同 ⇒ 不是「只做一次」的重建覆盖，是一条稳定的下游路）；脸那 24 通道的正向验收**在噪声里**，不能当见证
+
+**建**：`git merge e/master`（F `bc9ac4054`，含 `897c800f5`、`7758e326d`、`0bd7934c7`），`may-build` go，`Build.bat OpenKoikatsuEditor` 0（185 s）、`OpenKoikatsu` 0（118 s）；`ok_extract.lib` 18:29:43 < `UnrealEditor-KKUnityBundle.dll` 18:30:40 < `UnrealEditor-OpenKoikatsu.dll` 18:31:45 < `OpenKoikatsu.exe` 18:33:47 ⇒ 含修法。
+**跑法**（协调者的两次开卡规矩）：同一支脚本（`scratchpad/after_open.ps1`）跑两次＝两次完整开卡：①full 视角 c01＋c12，修前基准 264-213 同一组叠加 `ok.Mat set <filter> _linetexon 0`；②c12 head `rep;;lt0=cf_O_face _linetexon 0`。①时 `OK_NO_LUT=1`＋tm0。第 1 次 slot 18:34–18:39、第 2 次 18:39–18:43，release；`Saved/Tests/LineAfter{1,2}_1211`、`FaceAfter{1,2}_1211`。
+| | 第 1 次 | 第 2 次 | 修前（264-213） |
+|---|---|---|---|
+| MID `o_body_a` `_linetexon`（`ok.Mat show`） | **1**（8／4 个 MID 全是 1） | **1** | 1 |
+| c01 身体那一步（px >8） | **138**（max 31） | **136** | 136 |
+| c12 身体那一步 | **1,424**（max 28） | **1,423** | 1,157 |
+| 非身体各步（头发、配件、衣、鞋） | 0–2 | 0–2 | 0–2 |
+| c12 head：rep 对原拍／lt0 对 rep（通道 >8） | 9／**6** | 24／**24** | （264-211：rep 0、lt0 24） |
+| 两次原拍互比 | c01 full 0 px、c12 full 1 px、c12 head 8 px | | |
+读卡器 log（`Saved/Logs/CardReader/20261211-183405-*.log`、`…183906-*.log`）各有一行 `LogOkExtract: ok-extract: body line pass _linetexon=0 stage=as_written_here (card.body_draw_add_line=true)` ⇒ 修法那一行执行了、写的是 0。
+⇒ **验收 1（身体 `lt0` 对原拍＝0）：两次都不过**；**MID 读回是 1** ⇒ 0 写进 Rust 的 `mat.floats` 之后、到读卡器 MID 之前，有一步把 `_linetexon` 换回 1（候选：C++ 建材质时对 `_linetexon` 的另一个来源，或宣告预设 1 在某条路上盖过 Rust 的值——没读）。**两次完全一样** ⇒ 不是协调者担心的「只做一次的旗标被重建覆盖」那一族。
+⇒ **验收 2（脸那 24 通道要留着）作废**：这一趟 rep（没改任何东西）对原拍就有 9／24 通道（max 17／42），lt0 对 rep 6／24 ⇒ 脸的线项改动量与噪声同级；264-211 那个「lt0 24 通道」当时 rep 是 0，但这一次证明 head 视角的噪声可以到 24 ⇒ 那 24 不能当「脸的线还在」的见证。要换一个正向读数（例如原作与我们都有的、脸线项画出来的某个具体位置的 ridge）。
+⇒ **验收 3（其他部件不受影响）**：0–2 px，与修前同 ⇒ 过（但它本来就抓不到东西，264-213）。
+另：c12 full 原拍修前对修后差 29,491 px（max 79）——这次合并带进来的别的改动（`session.rs`、`material_editor.rs` 等），不是 `_linetexon`（身体那一步的量没变）；没拆。
