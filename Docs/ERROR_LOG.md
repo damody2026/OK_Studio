@@ -26383,3 +26383,11 @@ AGENTS.md 已有的兄弟是同一句的另一个方向：`git commit -o <档>` 
   那次的 `EXIT=255` 不是工具失败。
 
 **规矩**：工具回的是**明确的错误讯息**时，先把它当「我的输入不合」读，不要当读数、也不要当工具坏了。
+
+
+## 264-162（2026-12-11，F 树，f-yvonne）：`cf_O_mayuge` 只有一个材质槽（原作与我们都是）⇒ 眉毛下缘蓝紫笔画（(丙)3，7 张）**不是**「两个槽我们只画一个」，与眼线那一格不是同一个结构
+
+**原作侧**（探针 `Saved/Tests/KKShotCoord12/CardNN.parts.tsv` 的 materials 栏，与我们的建置无关）：`cf_O_mayuge` 在 c01 c02 c04 c06 c09 都只有 `cf_m_mayuge_00 (Instance) (Instance)|Shader Forge/toon_eyew_lod0` 一个；同一档同一栏里 `cf_O_eyeline` 列两个（`cf_m_eyeline_00_up …|toon_eyew_lod0;cf_m_eyeline_kage …|KKUTS 或 toon_eyew_lod0`，`;` 分隔）⇒ 这一栏看得出两个槽，眉毛那里确实只有一个。有蓝线的（c01 c02 c09）与没有的对照（c04 c06）都一样。
+**我们侧**（`Saved/Tests/Pink1211/Card{04,09}.exec1.txt` 的 `DumpParts`，活 actor）：`cf_O_mayuge` 的 `Mouth_3` 列 `[0 MID_M_ForgeEyeWhiteLod_Fg_Flat_N base=M_ForgeEyeWhiteLod_Fg_Flat blend=5]` 一个。注意我们侧这一栏只列**我们画的**材质（`cf_O_eyeline` 在 HEAD 也只列一个，虽然原作有两个），所以槽数要以原作侧那一栏为准。
+**读数的有效期**：我们侧读数的建置是 exe 03:28／lib 03:27、HEAD `012de3144`；`3c5dda279`（细节法线强度改名）只改一个属性名、与材质槽枚举无关 ⇒ 这一条不受它影响，不必重量。原作侧那一栏是探针读的，与我们的建置无关。
+⇒ 蓝紫笔画的来源要往别处找（候选未量：眉毛贴图本身的颜色层、或 ME／卡片颜色），成因不在我这一侧。
