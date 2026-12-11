@@ -26691,3 +26691,13 @@ release → released 0 slot(s)                          ← 因为我本来就�
 **原作那一侧**：`run_kk_card_shot.lua --tag StudioRamp1211 --cards c01 c12 --tex-info --tex-info-face --tex-props _RampGx,_MainTex --dump-props _RampGx`（原作开一次，PID 54416，脚本自启自关；BepInEx config 3315、plugins 510 前後 0 差）⇒ c01 c12 身体与脸 **`tex 0 _RampGx null`／`dump 0 _RampGx null`**。264-176 那行 `_RampGx src=material 0,0,0,0` 也只是 `GetVector` 对贴图的空读，不是读数。
 ⇒ **两侧都没有 ramp 贴图**：原作 null → Unity 用 shader 宣告的预设（我们绑定表抄的是 `"white"`）；我们绑 1×1 白。**这一格两侧相同，不是 6b 的成因**。限界：「原作 null 时用的是白」取自我们绑定表里抄下的 shader 预设，没在原作执行期读那个预设本身。
 **眉毛 ×0.955 那一笔这一趟没做**（读卡器没开；排下一趟）。
+## 264-182（2026-12-11，F 树，f-yvonne）：原作眉毛材质量到了——c12 `cf_O_mayuge`：`_Color` **0.7**（与我们代入的 tint 同值）、`_MainTex` **null**（原作也缺那张眉毛贴图）、`_shadowcolor` (0.630, 0.640, 0.747)（＝我们开阴影时的 (0.354, 0.368, 0.518) 转线性）⇒ **眉毛的材质参数两侧相同，那个 ×0.955 不在眉毛参数上，与脸 `_BaseColor` 0.955 是巧合，排除**
+
+**探针一般化**：`KKCardShot.cs` 加 `OK_KK_TEX_RENDERERS`（`run_kk_card_shot.lua --tex-renderers a,b`）：依 GameObject 名字找角色身上的任一 renderer（含未启用），同一套 tex／uniform／dump 写进 `Card<i>.texinfo_<name>.tsv`、dump 为 `Card<i>.<name>.tex*.png`；身体与脸的旧路径不变（`WriteTexInfoFor` 改收标签与取 renderer 的函式）。`build_kk.lua` 重建。
+**跑**：`--tag StudioBrowMat1211 --cards c01 c12 --tex-info --tex-renderers cf_O_mayuge,cf_O_eyeline,cf_O_eyeline_kage --tex-props _MainTex --dump-props _MainTex --uniforms <KKUTS＋ForgeEyeWhite(Lod) 全部名字>`。原作开一次（PID 74184，脚本自启自关），BepInEx config 3315、plugins 510 前後 0 差。不占 Unreal slot。
+**眉毛 `cf_O_mayuge`**（shader `Shader Forge/toon_eyew_lod0`）：
+- c12：`_Color` (0.7, 0.7, 0.7, 1)、`_MainTex` **null**、`_shadowcolor` (0.6298, 0.6403, 0.747, 1)、`_Cutoff` 0.5。
+- c01：`_Color` (0.821³, 1)、`_MainTex` `cw_t_mayuge_010` 512×512 BC7（RGB 90..231 平均 102、A 平均 7.4）、`_shadowcolor` 同 c12。
+**对我们**：我们 c12 眉毛 tint／交付 `written` 也是 0.7（264-174），`_Color` 1、贴图是代入的 8×8 (0.7)；原作是 null 贴图 × `_Color` 0.7 ⇒ 乘积同值。`_shadowcolor`：原作材质值 (0.630, 0.640, 0.747) 转线性 ≈ (0.354, 0.367, 0.517)，与我们开阴影时 MID 上的 (0.354473, 0.367664, 0.517860) 相同（预设不开阴影时我们这一格的值没读）。
+⇒ **照协调者那两支：原作与我们同值 ⇒ 0.955 是巧合、写掉**——眉色那 −7…10 阶的差不在材质参数上，在着色（我们预设不开阴影、`_shadowcolor` 那一项在原作 Studio 里有作用）或别处，未量。**排除记下，省得下一个人再被 0.955 吸过去。**
+**顺带的事实**：原作的 eyeline kage **不是独立的 renderer**——`cf_O_eyeline_kage` 找不到（null），它是 `cf_O_eyeline` 的**第二个材质**（c01：`cf_m_eyeline_kage` shader `KKUTS`，`_Color` (1, 0.919, 0.893)、`_MainTex` null；c12：shader `KKUTSeyew`，`_Color` (1, 0.960, 0.960)、`_MainTex` 一张 512×512 RT 几乎全白）。我们是把它当一个单独部件 `cf_O_eyeline_kage`。眼线本体 c01 `Shader Forge/toon_eyew_lod0` `_Color` (0,0,0,1)；c12 `KKUTSeyew` `_Color` 0.35。这几笔只记、没比。

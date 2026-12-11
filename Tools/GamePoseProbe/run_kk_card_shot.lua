@@ -118,6 +118,7 @@ p:flag("--coord-swap", { help = "after the load, change the outfit once (ChangeC
 p:flag("--shadow-ab", { help = "also shoot head and torso with the character light's shadows off (Card<i>.shot-<view>.noshadow.png) and list the renderers' layers in shots.tsv" })
   p:flag("--maker", { help = "Koikatu.exe instead of CharaStudio: the title's male maker, then each (male) card loaded with the maker's own load; writes <list>.maker.log, <first>.maker_default.sh.tsv / .uncensor.tsv and per card .parts.tsv, .sh.tsv, .uncensor.tsv (no shots)" })
   p:flag("--tex-info-face", { help = "with --tex-info: the same lines for the face renderer (rendFace) in Card<i>.texinfo_face.tsv, its dumps as Card<i>.face.tex*.png" })
+  p:opt("--tex-renderers", { help = "with --tex-info: comma-separated renderer GameObject names (e.g. cf_O_mayuge,cf_O_eyeline): the same lines per renderer in Card<i>.texinfo_<name>.tsv, dumps as Card<i>.<name>.tex*.png" })
   p:opt("--dump-props", { help = "with --tex-info: comma-separated texture properties dumped as PNG after the fixed ones, each with a dumpstats line (per-channel min/max/mean), e.g. _NormalMapDetail" })
   p:opt("--tex-props", { help = "with --tex-info: comma-separated texture properties for the tex lines instead of the fixed seven (e.g. a recipe's whole slot table)" })
   p:opt("--uniforms", { help = "with --tex-info: comma-separated uniform names; one line each with the material value (or the shader global, marked src=global), plus the material's keywords, the quality shadow setting and every light's shadows" })
@@ -176,7 +177,7 @@ p:flag("--shadow-ab", { help = "also shoot head and torso with the character lig
     if not a.tex_info then p:fail("--dump-props only with --tex-info") end
     fs.setenv("OK_KK_DUMP_EXTRA", a.dump_props)
   end
-  for _, o in ipairs({ { a.tex_props, "--tex-props", "OK_KK_TEX_PROPS" }, { a.uniforms, "--uniforms", "OK_KK_UNIFORMS" } }) do
+  for _, o in ipairs({ { a.tex_props, "--tex-props", "OK_KK_TEX_PROPS" }, { a.uniforms, "--uniforms", "OK_KK_UNIFORMS" }, { a.tex_renderers, "--tex-renderers", "OK_KK_TEX_RENDERERS" } }) do
     if o[1] then
       if not a.tex_info then p:fail(o[2] .. " only with --tex-info") end
       fs.setenv(o[3], o[1])

@@ -570,17 +570,27 @@ public sealed class KKCardShot : BaseUnityPlugin {
     // OK_KK_TEXINFO_FACE=1: the same lines for the face renderer (ChaInfo.rendFace, KK `ChaInfo.cs:122`) in
     // <tag>.texinfo_face.tsv, the body's file unchanged. 2026-12-08: whether the reference's face `_DetailMask` is an sRGB
     // texture decides if our face ME mask flag (srgb=1) is right; the body's answer cannot stand in for the face's.
+    // OK_KK_TEX_RENDERERS=<name>,<name> (2026-12-11): the same lines for any renderer of the character found by its
+    // GameObject name (inactive ones included), in <tag>.texinfo_<name>.tsv with dumps as <tag>.<name>.tex*.png. Face
+    // and body have their own ChaInfo fields; the brow, eyeline and kage do not, and each new material question used
+    // to need a probe change.
     private static void WriteTexInfo(ChaControl cha, string output) {
-        WriteTexInfoFor(cha, output, output + ".texinfo.tsv", false);
-        if (Environment.GetEnvironmentVariable("OK_KK_TEXINFO_FACE") == "1") WriteTexInfoFor(cha, output, output + ".texinfo_face.tsv", true);
+        WriteTexInfoFor(cha, output, output + ".texinfo.tsv", "rendBody", "", () => cha.rendBody);
+        if (Environment.GetEnvironmentVariable("OK_KK_TEXINFO_FACE") == "1") WriteTexInfoFor(cha, output, output + ".texinfo_face.tsv", "rendFace", ".face", () => cha.rendFace);
+        foreach (string name in EnvList("OK_KK_TEX_RENDERERS", new string[0])) {
+            string n = name;
+            WriteTexInfoFor(cha, output, output + ".texinfo_" + n + ".tsv", n, "." + n, () => {
+                foreach (var r in cha.GetComponentsInChildren<Renderer>(true)) if (r.gameObject.name == n) return r;
+                return null;
+            });
+        }
     }
-    private static void WriteTexInfoFor(ChaControl cha, string output, string file, bool face) {
-        string label = face ? "rendFace" : "rendBody";
+    private static void WriteTexInfoFor(ChaControl cha, string output, string file, string label, string dumpTag, Func<Renderer> find) {
         using (var w = new StreamWriter(file)) {
             if (Environment.GetEnvironmentVariable("OK_KK_UNIFORMS") != null) WriteShadowState(w);
             w.WriteLine("colorSpace\t" + QualitySettings.activeColorSpace);
             Renderer body = null;
-            try { body = face ? cha.rendFace : cha.rendBody; } catch (Exception e) { w.WriteLine(label + "\tERROR " + e.GetType().Name + ": " + e.Message); }
+            try { body = find(); } catch (Exception e) { w.WriteLine(label + "\tERROR " + e.GetType().Name + ": " + e.Message); }
             if (body == null) { w.WriteLine(label + "\tnull"); }
             else {
                 var mats = body.sharedMaterials;
@@ -610,7 +620,7 @@ public sealed class KKCardShot : BaseUnityPlugin {
                         try {
                             Texture t = mat.HasProperty(p) ? mat.GetTexture(p) : null;
                             if (t == null) { w.WriteLine("dump\t" + m + "\t" + p + "\tnull"); continue; }
-                            string png = output + (face ? ".face" : "") + ".tex" + m + p + ".png";
+                            string png = output + dumpTag + ".tex" + m + p + ".png";
                             var rt = RenderTexture.GetTemporary(t.width, t.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
                             var prev = RenderTexture.active;
                             // GetTemporary hands back the RT the previous same-size dump used: clear it to magenta
