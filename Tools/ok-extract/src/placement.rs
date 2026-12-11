@@ -84,6 +84,28 @@ pub(crate) fn emit_part(
                 sp.shadow_color,
                 mesh.mat.as_ref().and_then(|m| m.color("_shadowcolor")),
                 mesh.mat.as_ref().and_then(|m| m.color("_Color"))));
+            // **The exact spelling the asset serializes, next to the shader that is on it now.**
+            // Unity resolves a shader property by its exact name: a material serializing `_ShadowColor` while
+            // its current shader declares `_shadowcolor` holds an *orphaned* value, and the original then shows
+            // the shader's declared default instead. Our `color()` falls back case-insensitively
+            // (`unity.rs:620-626`), so we would resurrect that orphan and deliver it as the shade colour --
+            // which is the shape of the one fixed lilac seen across every brow and kage, since
+            // `M_KKUTSEyeWhite_Flat` declares white (`KKUTSEyeWhiteBindings.inl:237`) and the lilac is
+            // `ForgeEyeWhiteLod`'s declared value. This line tells the two apart, so it prints every spelling
+            // the asset actually has rather than one lookup's answer.
+            if let Some(m) = mesh.mat.as_ref() {
+                let mut spellings = String::new();
+                for (k, v) in &m.colors {
+                    if k.eq_ignore_ascii_case("_shadowcolor") {
+                        spellings.push_str(&format!(" exact={k:?}={:?}", [v[0], v[1], v[2]]));
+                    }
+                }
+                crate::profile::line(format!(
+                    "ok-extract: EYECASE part={} material={} shader={} shadowcolor spellings:{}",
+                    mesh.name, m.name, m.shader,
+                    if spellings.is_empty() { " none (the shader's declared default applies)".to_string() }
+                    else { spellings }));
+            }
         }
     }
     if let Some(dir) = out_dir {
