@@ -10609,6 +10609,13 @@ static FAutoConsoleCommandWithWorldArgsAndOutputDevice GOkEyeCorrect(TEXT("ok.Ey
   if(Args.Num()>=1) CVarOKEyeCorrect->Set(FCString::Atoi(*Args[0]),ECVF_SetByConsole);
   const int32 Now=CVarOKEyeCorrect.GetValueOnAnyThread();
   for(TActorIterator<AKKPreviewActor> It(World);It;++It){AKKPreviewActor* A=*It;
+   // Why the refresh (2026-12-11, found when a reader on the other side measured "gate off" and the picture did not
+   // move): AdvanceFaceAnimation decides whether to rewrite the face by comparing the rate BEFORE and AFTER its own
+   // step, within one frame. A console change lands BETWEEN frames, so both reads see the new value, nothing looks
+   // changed, and ApplyMouth is never called -- the mesh keeps the weights of the last refresh while the trace and
+   // this command print the new rate. That is a reading that says one thing while the screen says another, so the
+   // command pays for its own refresh.
+   if(Args.Num()>=1) A->ApplyMouth();
    const float Asset=A->Session.FaceRuntimeSetting(11);
    Out.Logf(TEXT("%s: ok.EyeCorrect override=%d asset_flag=%.0f in_force=%d rate=%.6f gaze=(%.4f,%.4f,%.4f)"),
     *A->GetName(),Now,Asset,(Now<0?(Asset!=0.f?1:0):(Now!=0?1:0)),A->EffectiveFaceRate(1),

@@ -271,7 +271,14 @@ elseif cmd == "verify" and pos[1] then
       rows[#rows + 1] = "ABSENT\t" .. path.name(card) .. "\t" .. absent.describe(gone)
     else
       if not passed then failed = failed + 1 end
-      rows[#rows + 1] = (passed and "ok\t" or "FAIL\t") .. path.name(card) .. "\t" .. (passed and (gone and absent.describe(gone) or "") or line:gsub("\t", " "):sub(1, 4000))
+      -- `parts=` rides on the OKSTRICT ok line since 2026-12-11: "it opened" is not "nothing is missing" (a card
+      -- whose pack was stripped opened ok with five parts gone). Shown on every row so a drop is visible here;
+      -- the gate for it belongs to whoever claims to preserve parts (reseal, wear, edit-and-remake): parts must
+      -- not DECREASE across such an operation (equality is the wrong test -- wearing an outfit adds parts).
+      local parts = line:match("parts=(%S+)")
+      rows[#rows + 1] = (passed and "ok\t" or "FAIL\t") .. path.name(card) .. "\t"
+        .. (passed and ((parts and ("parts=" .. parts .. " ") or "") .. (gone and absent.describe(gone) or ""))
+            or line:gsub("\t", " "):sub(1, 4000))
     end
     results[path.name(card)] = rows[#rows]:gsub("\t", " "):sub(1, 200)
     keep(card, "strict-check", errtext)

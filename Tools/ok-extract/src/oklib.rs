@@ -4910,13 +4910,21 @@ pub fn cli(game: &Path, args: &[String]) -> Result<(), String> {
             let mut failed = 0;
             for card in args[2..].iter().filter(|a| !a.starts_with("--")).map(PathBuf::from) {
                 let t = std::time::Instant::now();
-                match std::fs::read(&card).map_err(|e| e.to_string()).and_then(|bytes| open_outfits_reporting(&lib, &bytes, "strict", report)) {
+                // The part count comes out of the same open either way, so this gate always asks for it (2026-12-11):
+                // `OKSTRICT ok` means "every outfit opened", NOT "nothing is missing" -- it accepts the gaps it has
+                // answers for. Measured that day: a card whose pack was stripped opened `ok` with 48 parts where the
+                // same card with its pack has 53, i.e. five parts gone and no line said so. A gate that only answers
+                // "ok" cannot answer "how many are missing", so the number travels on the ok line itself.
+                // The extra cost is hashing outfit 0 (the opens happen either way); OKSTRICTDIGEST / OKSTRICTMODELS
+                // stay behind --report, so nothing that parses those lines sees a new one.
+                match std::fs::read(&card).map_err(|e| e.to_string()).and_then(|bytes| open_outfits_reporting(&lib, &bytes, "strict", true)) {
                     Ok((digest, models)) => {
                         if report {
-                            if let Some((d, parts)) = digest { println!("OKSTRICTDIGEST {d} {parts}"); }
+                            if let Some((d, parts)) = &digest { println!("OKSTRICTDIGEST {d} {parts}"); }
                             println!("OKSTRICTMODELS {}", models.join(" "));
                         }
-                        println!("OKSTRICT ok\t{}\t{:.1}s", card.display(), t.elapsed().as_secs_f64());
+                        let parts = digest.as_ref().map(|(_, p)| format!("\tparts={p}")).unwrap_or_else(|| "\tparts=?".into());
+                        println!("OKSTRICT ok\t{}\t{:.1}s{parts}", card.display(), t.elapsed().as_secs_f64());
                     }
                     Err(e) => {
                         failed += 1;

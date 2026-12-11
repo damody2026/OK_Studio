@@ -1992,6 +1992,35 @@ pub(crate) fn extract_session_from_info(
         }
         let (p, tex) = { let _seg = crate::unity::segment("head_detail/emit");
             emit_part(out_dir, &mut session_parts, &stem, "head", &mesh, &blend, unlit)? };
+        // **The card's MaterialEditor shade colour, which only the clothes path was applying.**
+        // `push.rs:659` does exactly this for clothes and accessories; the head details are emitted here
+        // instead, so every ME `shadowcolor` a card sets on a head material was being dropped -- and cards set
+        // them in quantity (of `luo_tianyi_gsf`'s 109 ME colour entries, 72 are `shadowcolor`, and
+        // `luo_tianyi_sg` has one on `cf_m_mayuge_00`, the eyebrow). That is the mechanism behind the shade
+        // colours B line measured as ours-wrong where the original is neither our value nor the family's
+        // declared default: c06's brow (0.842, 0.879, 0.900) and c08's 0.835 grey are not any shader's default,
+        // so they can only have come from the card. (c12's kage is the other sub-cause -- the ME *shader*
+        // switch, where the new shader's own default is what the original keeps.)
+        // The property is stored without a leading underscore (`ShadowColor` -> key `shadowcolor`), which is
+        // why a lookup spelled `_ShadowColor` finds nothing; `me_shadow_color` already spells it correctly.
+        if let Some(card) = parsed_card.as_ref() {
+            if let Some(color) = crate::material_editor::me_shadow_color(
+                Some(&card.me_color), outfit, "head", None, &mesh) {
+                if let Some(part) = session_parts.last_mut() {
+                    let was = part.shadow_color;
+                    part.shadow_color = color;
+                    // **`now=` is read after the assignment, on purpose.** The `EYEFAMILY` line above is
+                    // printed inside `emit_part`, which runs *before* this override, so it shows the
+                    // pre-override value in both arms -- my first reverse arm here (drop the assignment, keep
+                    // the print) therefore produced identical output either way and proved nothing. A reading
+                    // that cannot tell the two arms apart is not an arm, so the discriminating number has to be
+                    // the one taken after the write.
+                    crate::profile::line(format!(
+                        "ok-extract: ME-SHADOW role=head part={} was={was:?} me={color:?} now={:?}",
+                        mesh.name, part.shadow_color));
+                }
+            }
+        }
         parts.push(ManifestPart {
             role: "head".into(),
             path: p,
