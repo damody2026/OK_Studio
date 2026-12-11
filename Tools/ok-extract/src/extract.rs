@@ -3352,6 +3352,17 @@ fn base_bundles_stage(game_root: &Path, parsed_card: &Option<CardInfo>, vanilla:
         body_meshes=male_meshes;
         eprintln!("ok-extract: selected male body prefab p_cm_body_00");
     }
+    // Which body asset this open actually used, **on both arms and in the game's log too**. B line asked
+    // for it by name: its acceptance shot could see that c12's belly still pokes through the jacket but
+    // not which body was picked, so it had to guess (and guessed the mesh, while the uncensor step had
+    // already replaced that). Two faces of "nothing was said" met here: the line above is `eprintln!`, so
+    // the reader never shows it, and it only printed on the male arm, so picking the female body said
+    // nothing at all. The vertex count is here because the next question is always *which* mesh: the
+    // stock male `o_body_a` is 6823 and `p_cf_body_00` is 8302 (`mods.rs`), so one line settles it.
+    crate::ok_log!("ok-extract: body base prefab {} (body sex {body_sex}, card sex {}), o_body_a {} verts",
+        if body_sex == 0 { "p_cm_body_00" } else { "p_cf_body_00" },
+        parsed_card.as_ref().map_or(-1, |card| card.sex),
+        body_meshes.iter().find(|m| m.name.eq_ignore_ascii_case("o_body_a")).map_or(0, |m| m.positions.len()));
     if let (Some(body), Some(bone_prefab)) = (
         body_skel.as_mut(), parsed_body.skeleton_for_prefab_name("p_cf_body_bone"),
     ) {

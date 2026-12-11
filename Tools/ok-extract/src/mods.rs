@@ -2243,9 +2243,6 @@ pub(crate) fn uncensor_genital_for_card(
 }
 
 #[test]
-fn uncensor_draw_source_uses_nested_metadata_and_sex_defaults() {
-    let xml="<body><guid>a</guid><sex>female</sex><oo_base><file>chara/a.unity3d</file><mm_base>chara/custom.unity3d</mm_base><material>custom_draw</material></oo_base></body><body><guid>b</guid><sex>male</sex><oo_base><file>chara/b.unity3d</file><mm_base> </mm_base><material></material></oo_base></body>";
-#[test]
 fn body_sex_follows_the_resolved_body_not_the_card() {
     // `UncensorSelector.cs:1209-1223` registers the asset, the body material and the colour mask per
     // registered body, and `:157` keeps a cross-sex GUID while Genderbender is allowed, so **a male card
@@ -2262,7 +2259,20 @@ fn body_sex_follows_the_resolved_body_not_the_card() {
     // is no body to follow). Without this line the assertions above also pass if the rule ignored the GUID.
     assert!(default_body_source(None, no_game).is_none(), "no GUID resolves to no registered body");
     assert!(default_body_source(Some("bp.sac_innie"), no_game).is_none(), "a third-party body is not this pair");
+    // **And the rule as the call sites ask it.** The assertions above only describe the descriptor table,
+    // which was already right before the fix: flipping `body_sex_for_card` back to the card's sex left
+    // them all green (2026-12-12, the negative arm), so they are not a gate for what the six call sites
+    // read. These two are: `Default.Body.Female` on a male card answers 1, and a card that names no
+    // registered body answers its own sex. `default_body_source` touches no file, so X:/NoGame is enough.
+    assert_eq!(body_sex_for_card(no_game, Some("Default.Body.Female"), 0), 1,
+        "a male card naming the female body is drawn with the female body's assets");
+    assert_eq!(body_sex_for_card(no_game, Some("Default.Body.Male"), 1), 0, "and the other way round");
+    assert_eq!(body_sex_for_card(no_game, None, 0), 0, "a card that names no body keeps its own sex");
 }
+
+#[test]
+fn uncensor_draw_source_uses_nested_metadata_and_sex_defaults() {
+    let xml="<body><guid>a</guid><sex>female</sex><oo_base><file>chara/a.unity3d</file><mm_base>chara/custom.unity3d</mm_base><material>custom_draw</material></oo_base></body><body><guid>b</guid><sex>male</sex><oo_base><file>chara/b.unity3d</file><mm_base> </mm_base><material></material></oo_base></body>";
     let sources=uncensor_body_descriptors(xml,Path::new("test.zipmod"));
     assert_eq!(sources.len(),2);
     assert_eq!(sources[0].mm_base,"chara/custom.unity3d");
