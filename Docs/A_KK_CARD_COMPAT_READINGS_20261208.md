@@ -2556,6 +2556,31 @@ ME 把 kage 换成 KKUTS ⇒ `_MainTex` 未绑（prefab `tex=[]`，已量）⇒ 
 
 **这一节写完即停**：它的用途是让使用者一页看懂「主线离收口差什么」，不是派工单。
 
+## 2026-12-11（五十二）`_linetexon` 自报的**活性证明**：它印得出来，而且**分得开**（1 与 0 都量到）
+
+同一支 release CLI、**KK 安装**（`F:\Koikatsu\Koikatsu1\Koikatu`）、`Content/CharacterCards/RefCards20261109`
+的 4 张**KK1 世代**卡，每张 EXIT=0：
+
+| 卡 | 自报那一行 |
+|---|---|
+| `klara` | `body line pass _linetexon=1 (card.body_draw_add_line=true)` |
+| `lan` | `body line pass _linetexon=1 (card.body_draw_add_line=true)` |
+| `qiu_wuji` | `body line pass _linetexon=0 (card.body_draw_add_line=false)` |
+| `luo_tianyi_ai` | `body line pass _linetexon=0 (card.body_draw_add_line=false)` |
+
+⇒ 三件事同时得到：**①那一行真的印**（4/4，不是「0 个档」那种空转）；
+**②它不是常数**（1 与 0 都出现 ⇒ 它**分得开**，一个永远印同一个值的仪器答不了这一问）；
+**③我们这侧的接线是通的** —— 交付值**等于**卡的 `body_draw_add_line`
+⇒ **线稿那一关在我们这侧不是被整体关掉的**。
+
+### 而 (丙)7 那 12 张的值**不在这台机器上**（明写）
+
+`F:\Koikatsu\Koikatsu1\Koikatu\UserData\chara\female` **现在是空的**
+⇒ 那 12 张今天我开不了 ⇒ **那一格的读数要从 B 线那一侧取**，而自报已经进了读卡器的 log，
+正是 `kk_reader_shots` 读回的地方。两条出路都已经先写死：
+- 那 7 张交付 **1** 而线仍没出现 ⇒ 往 **`_LineMask` 的内容**去问（那时才值得动那个 dump）；
+- 那 7 张交付 **0** ⇒ 问题在**我们为什么给 0**（卡的欄位解析，或原作并不看这个欄位）。
+
 ## 2026-12-11（五十一）那一行「目前开着哪些臂」补上环境变数臂：**修法在印的那一侧**
 
 ### 洞在哪（量到的）
