@@ -9566,3 +9566,51 @@ mod eye_white_range_diag {
         }
     }
 }
+
+
+#[cfg(test)]
+mod rigid_offset_selfcheck {
+    //! **自洽那一半**（2026-12-11 协调者派）：那个包的网格相对**它自己原本那根挂点骨**
+    //! 的 rest 偏移是多少？⇒ 若 ≈ 实机量到的 16.9 cm，**那我们的摆放与它自己的几何一致**
+    //! （剩下的才是「原作是不是也这样摆」，那一问很贵，延後）。
+    //! `OK_RIGID_GAME`／`OK_RIGID_CARD`／`OK_RIGID_PART`（预设 `MP40_bag`）。
+
+    #[test]
+    #[ignore = "需要原作游戏与一张带刚性饰品的卡"]
+    fn the_rigid_part_sits_where_its_own_geometry_puts_it() {
+        let game = std::env::var("OK_RIGID_GAME").unwrap_or_default();
+        let card = std::env::var("OK_RIGID_CARD").unwrap_or_default();
+        let want = std::env::var("OK_RIGID_PART").unwrap_or_else(|_| "MP40_bag".into());
+        // **OK_NO_OKAP=1：不读 okAp** ⇒ 这是那个包**原本**挂在哪里的状态。
+        std::env::set_var("OK_NO_OKAP", "1");
+        let s = crate::session::open(std::path::Path::new(&game),
+            Some(std::path::Path::new(&card)), 0).expect("开卡失败");
+        std::env::remove_var("OK_NO_OKAP");
+        let Some(p) = s.parts.iter().find(|p| p.name == want) else {
+            panic!("找不到部件 {want}（有的是：{:?}）",
+                s.parts.iter().map(|p| p.name.clone()).take(90).collect::<Vec<_>>())
+        };
+        let c = crate::acc_parent_ext::centroid_of(&p.positions);
+        println!("RIGOFF part={} verts={} centroid_cm=({:.3},{:.3},{:.3}) follow={:?}",
+            p.name, p.positions.len(), c[0] * 100.0, c[1] * 100.0, c[2] * 100.0,
+            p.rigid_follow_bone);
+        assert!(!p.positions.is_empty(), "那个部件没有顶点 ⇒ 质心的 0 是假的");
+        // 它原本那根骨，以及几个常见的降级点，一起印 —— **不猜，让读数挑**。
+        let mut names: Vec<String> = p.rigid_follow_bone.iter().cloned().collect();
+        for n in ["a_n_headside", "a_n_bust", "a_n_back", "cf_j_head"] {
+            if !names.iter().any(|x| x == n) { names.push(n.to_string()) }
+        }
+        for n in &names {
+            match crate::bone_world(s.body_skel.as_ref(), s.head_skel.as_ref(), n) {
+                Some(m) => {
+                    let b = [m[0][3] * 100.0, m[1][3] * 100.0, m[2][3] * 100.0];
+                    let d = ((c[0] * 100.0 - b[0]).powi(2) + (c[1] * 100.0 - b[1]).powi(2)
+                        + (c[2] * 100.0 - b[2]).powi(2)).sqrt();
+                    println!("RIGOFF bone={n} xyz_cm=({:.3},{:.3},{:.3}) dist_cm={:.3}",
+                        b[0], b[1], b[2], d);
+                }
+                None => println!("RIGOFF bone={n} not-in-body-or-head"),
+            }
+        }
+    }
+}
