@@ -231,7 +231,10 @@ pub fn fallback_active() -> bool { !FALLBACK.read().unwrap().is_empty() }
 /// read, because nothing announces it (2026-12-12, while weighing whether to follow KSOX's `Texture size
 /// limit`: the setting decides the composite canvas, so its absence here would silently halve or double a
 /// card's face texture elsewhere).
-const INSTALLATION_SETTINGS: &[&str] = &["userdata/config/system.xml", "bepinex/config/com.deathweasel.bepinex.uncensorselector.cfg"];
+const INSTALLATION_SETTINGS: &[&str] = &["userdata/config/system.xml", "bepinex/config/com.deathweasel.bepinex.uncensorselector.cfg",
+    // KSOX's `Texture size limit` decides the overlay composite's canvas (`clothes_texture::overlay_canvas`),
+    // so a card converted where it is `OriginalX2` has to open at that size anywhere.
+    "bepinex/config/ksox.cfg"];
 
 /// The game installation exposed by the current fallback, if any.
 pub fn fallback_installation() -> Option<PathBuf> {
