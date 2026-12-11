@@ -235,6 +235,10 @@ pub fn apply(session:&mut OkSession,settings:&Settings)->bool{
  // **Each part's own number, because "it was re-solved" and "its geometry changed" are not the same
  // claim** -- and a part whose garment the belly does not reach must print 0 here, which is this line's
  // own negative arm (the shoes and the chest emblem do).
+ // **The cost of the re-solve, because an open is always a cold read** (the user's rule: an open may not
+ // cache per card, so what it spends has to be visible). Only the parts whose source this call replaced
+ // are re-solved, so a card without Pregnancy+ pays nothing and this line does not print at all.
+ let resolve_began=std::time::Instant::now();
  let mut solved=0usize;
  for index in resolved {
   let before=session.parts.get(index).map(|p|p.positions.clone()).unwrap_or_default();
@@ -248,7 +252,7 @@ pub fn apply(session:&mut OkSession,settings:&Settings)->bool{
   crate::ok_log!("ok-extract: preg-resolved part={} role={} moved={moved}/{} max_disp={max:.2}mm",
    part.name,part.role,before.len());
  }
- if solved>0 {crate::ok_log!("ok-extract: preg-resolved private parts re-solved={solved}");}
+ if solved>0 {crate::ok_log!("ok-extract: preg-resolved private parts re-solved={solved} in {:.1}ms",resolve_began.elapsed().as_secs_f64()*1000.);}
  session.editor_pregnancy.settings=settings.clone();session.skel_export=Some(crate::skel_export::build(session));true
 }
 
