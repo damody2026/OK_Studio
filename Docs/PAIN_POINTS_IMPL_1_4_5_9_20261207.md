@@ -9703,7 +9703,7 @@ c12 `object=1 coord=0 slot=0` 的 10 笔，材质名是 **`c1-1`／`c1-3`／`cf_
 
 ### ⇒ ② 「我们套用那些 ME 可见度时，是循 GUID 还是循槽？」—— **循槽，GUID 一次都没出现**
 
-`me_hides_mesh`（`material_editor.rs:55-47`）：
+`me_hides_mesh`（`material_editor.rs:55-95`　**更正：原本写成 `55-47`，区间反了**）：
 ```rust
 let Some(ot) = me_object_type(role) else { … };      // 由部件的 role 来
 let Some(slot) = me_slot(role, property) else { … }; // 由 role ＋ property 来
@@ -9767,4 +9767,45 @@ normal map role=clothes_top name=o_top_jacket01_a … fnv=0f933cbe408170bc   （
 ⇒ **而那是 B 线的 `t:<name>` 能答的** ⇒ **已交给它。**
 ⇒ **而协调者那条「两个相邻的症状不一定同源」在这一笔里反过来用了一次**：
 **症状②（内层下半截）在我们这一侧根本不存在为「部件缺失」** ⇒ **它和症状①很可能是同一个 alpha 的两段。**
+
+## §AR117　**那道 alpha 是循「材质的 `_AlphaMask` 槽名」取的** —— 而 ME 被第三次排除
+
+B 线的新读数（`ef374aa4b`）：**c12 的衬衫有画**（胸口染红了），**而肚子那一块是衬衫与外套两层一起不见**
+⇒ **像同一道 alpha 切在两层上**；c08 的衬衫在下摆以下连续、没有缺口。
+
+### ① 而那道 alpha 在我们这一侧是怎麼来的（读碼，`material_editor.rs:238-261`）
+
+```rust
+pub(crate) fn resolve_material_alpha_masks(game_root: &Path, meshes: &mut [ExtractedMesh]) {
+    for mesh in meshes {
+        if mesh.alpha_mask_png.is_some() { continue; }
+        let Some(name) = mesh.mat.as_ref().and_then(|m| m.slot("_AlphaMask")) else { continue; };
+        let png = found.entry(name.to_ascii_lowercase()).or_insert_with(|| material_alpha_mask(game_root, name));
+        mesh.alpha_mask_png = png.clone();
+    }
+}
+```
+⇒ **名字来自那个 mesh 自己的材质的 `_AlphaMask` 槽**，**而图从 `abdata/chara/mt_mask_*.unity3d` 里循那个名字取**
+⇒ **两层各自取一张，而它们可能取到同一张**（名字相同时）⇒ **那正是「一道 alpha 切在两层上」的形状。**
+⇒ **而 manifest 证实两张卡的上衣都真的套了遮罩**：**c12 与 c08 的三件／两件全是 `blend = masked`。**
+
+### ⇒ ② 而 ME 被第三次排除
+
+| 这一次问的 | 结果 |
+|---|---|
+| ME 的 `renderer off` 有没有落在上衣槽 | **没有**（§AR114②） |
+| ME 的数值／颜色覆写能不能套到代班的衣服上 | **不能**（材质名是缺席那件自己的，§AR114③） |
+| **ME 的贴图覆写有没有落在上衣槽／有没有任何 alpha 相关的** | **两者都没有**（c12 与 c08 的 `OKMETEX` 里 `object=1 slot=0` 一笔都没有，全卡也没有 property 含 `alpha` 的） |
+
+⇒ **协调者那个「整族死」的判准在这里又对了一次**：
+**ME 的键里有名字（mesh 名／材质名）⇒ 换件之後名字不同 ⇒ ME 自动失效** ⇒ **整族死，三个入口都验过了。**
+
+### ⇒ ③ 所以下一个读数是**那个名字**，而它在读卡器那侧
+
+**我这侧看不到那张图**（输出目录只写 `body.png` 与各部件贴图，**遮罩没有被写出来**）
+⇒ **而 B 线的 `ok.Mat show o_inner_a`／`o_top_jacket01_a` 列得出绑上去的贴图**
+⇒ **要问的就一句**：**c12 与 c08 的那两个 mesh，绑的 `_AlphaMask` 是不是同一张？**
+- **不同 ⇒ 成因就是「c12 的材质指向另一张遮罩」**（而那是「来源列不同」带来的，不是 ME、不是 GUID）；
+- **相同 ⇒ 那就剩「同一张遮罩在 c12 上被套到不同的 UV／st」** ⇒ **而那也是那一侧看得到的**
+  （我这侧的 `alpha_mask_st` 诊断只对 body 生效）。
 
