@@ -10450,3 +10450,55 @@ if !indices.iter().zip(weights).any(|(b,w)| *w>0. && eligible[*b])     // 要被
 **「胸口不得多出形变」要留着** —— 现在它有两个数字可对：**衬衫 `verts_on_bust=525`、外套 736、贴布 130**
 （而贴布 `moved=0`，因为它 130 个顶点**全部**是胸权重 ⇒ **`BUST` 那一关对衣服是有效的**，这也是一个读数）。
 
+## §AR135　我那个 `excluded` 嫌疑**按语义死**，而真正那一段在 `RefreshEditorGeometry`
+
+### ① 协调者的矛盾成立：那个嫌疑预测的不是「衣服在、几何旧」
+
+`private_render_exclusions`（`ffi.rs:1217-1225`）在**任何一个** revision 不符时 **`return None`**
+⇒ 而两个呼叫者的处置是：
+- `ok_skin_display_except_private`（`:1203-1207`）⇒ `return false` ⇒ FFI 回 1，**`skin_display_except` 根本没被呼叫**
+  ⇒ **CPU 蒙皮继续送出全部部件（衣服也在）**；
+- `ok_session_set_scene_gpu_parts`（`:1211-1215`）⇒ **清空 `scene_gpu_parts`** ⇒ 退回 CPU。
+⇒ **所以它预测的是「衣服在、而且退回 CPU 蒙皮」，不是「衣服不出现」，也不是「衣服几何旧」**
+⇒ **这个嫌疑死，而杀它的是协调者从画面推出的那个预测矛盾（读碼只花了一次 grep）。**
+
+### ⇒ ② 而真正那一段找到了（在 UE 侧，`KKPreviewActor.cpp:8607`）
+
+```cpp
+bool AKKPreviewActor::RefreshEditorGeometry() {
+  …
+  OkMeshView View{}; if(!Session.PartAt(Index,View)||View.skel_kind!=1) continue;   // ← 两处都是
+  …
+  // Private clothing streams detect the native source revision and upload only
+  // changed buffers. Their materials and renderer components remain installed.
+  RefreshSkinnedDisplay(); return true;
+}
+```
+⇒ **`GeometryChanged` 为真时（`OKGalleryPregnancyControls.cpp:84-93`、`OKHScene.cpp:1549-1552`）**：
+**身体是「直接重建 SkeletalMesh」，而衣服靠「私有串流自己侦测 revision 再上传」**
+⇒ **两条路不一样，而只有後者会沉默地不发生。**
+（那个侦测确实存在：`KKPreviewActor.cpp:8780` 比对 `PrivateSkinSourceRevision` 再 `MarkQueryDirty`，
+`:8860` 在 `QuerySourceDirty` 时呼叫 `QueryPrivateSkinGeometry` ⇒ **所以不是按构造死，而是「有没有触发」要跑才知道。**）
+
+⇒ **所以 B 线那一行要印的改成**：**在 `:8780` 与 `:8860` 印 part 名、两个 revision、以及「这一帧有没有重上传顶点」**
+（协调者说得对：**要印的不只是两个 revision**）。
+
+### ③ 而 `moved` 的阈值与 235/1948 的落差（协调者①）
+
+**阈值是「完全相等就不算」**（`a!=b`，浮点逐位比较）⇒ **没有容差** ⇒ 所以那个数不会因为阈值而偏小。
+**而 1948 个「有资格」的顶点里只有 235 个动**，是 `sculpt` 自己的硬夹（`pregnancy.rs:44`）：
+`distance >= r+0.13/20.`、`p[2] < -0.045`、`p[1] < base[1]-0.13*1.5` 三者任一就原样返回
+⇒ **只有落在那颗球壳里的才动** ⇒ **235 是球壳的交集，不是筛选漏了。**
+
+### ④ 独立读数（与这一格无关，协调者③要求单列）：**有些卡转不成 OK 卡**
+
+c12（KK，128 MB 原作卡）转出来 **147,850,135 bytes = 原作卡加 zipmod 的 115.2%**，
+而 `--oklib card` 的闸门是 **100%** ⇒ **转换失败（exit 1）**，**而写出的档开起来被判成「原作卡」**
+⇒ **那个档不是有效 OK 卡** ⇒ **这是一条产品事实，与腹部那一格无关**：**卡太大（内含资源多）就转不出 OK 卡。**
+
+### ⑤ 而 `OK_PREG_APPLY` 的两个性质（协调者③要求确认）
+
+**①两边都写**：那三行用的是 `crate::ok_log!`（`eprintln!` ＋ `ffi_log`）⇒ CLI 与读卡器都看得到；
+**②不设它就完全不改变行为**：那一段在 `if let Ok(request) = std::env::var("OK_PREG_APPLY")` 里面，
+**不设 ⇒ 分支不进、`Ok(session)` 原样返回**（而读卡器从来不设它，它走编辑器那条把卡自己的设定推进来）。
+
