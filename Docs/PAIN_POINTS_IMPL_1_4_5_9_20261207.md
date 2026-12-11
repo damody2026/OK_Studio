@@ -9269,3 +9269,56 @@ vanilla stand-in part=stand-in cat=105 id=2 guid=com.DeathWeasel.Bras          s
 **上衣的 `_AlphaMask` 与 `clothes_alpha_state(top_state)`（`clothes_texture.rs:1616-1622`）、
 以及 inner 那个 subpart 的网格下半截** ⇒ **而那要拆部件看，是下一刀。**
 
+## §AR105　那张表（15 个呼叫点）—— **而它带出一件比表本身重要的事：原作对不同栏位用的不是同一条 fallback**
+
+协调者⑤要的那张表：**位置／它决定什麼／问不问那条规则／第几级**。
+
+| 位置 | 它决定什麼 | 问那条「缺件」规则吗 | 级 |
+|---|---|---|---|
+| `push.rs:822` `lookup_entry` | —（**它就是选件那一族的实作点**：跨分类拒绝／纯原版列取下／否则代班并说出来） | **是（本体）** | **1 作用於画面** |
+| `accessories.rs:228` `select_card_clothes` | 画哪一件（7 个服装 slot ＋ 第 8 类） | **是**（经 `lookup_entry`） | **1** |
+| `accessories.rs:260` `select_card_top_subparts` | 画哪一件（sailor／jacket 的 subpart） | **是**（经 `lookup_entry`）**＋ 另有原作的 defaultId fallback**（`:262-272`，2026-12-01 补的那一笔） | **1** |
+| `clothes_texture.rs:1382` `build_clothes_patterns` | 那一件长什麼样（图样） | **是**（经 `lookup_entry`） | **1** |
+| `catalog_textures.rs:892`／`:925` `catalog_texture_rows_in` | 那一件长什麼样（目录贴图） | **是**（`absent_mod_takes_the_id_off`） | **1** |
+| `face_texture.rs:17` `resolve_face_entry` | 画哪一件（**头**） | **不问它，而照原作另一条**：`LoadCharaFbxDataAsync` 的 `defaultId` → row 0（注解引 `ChaControl.cs:6721`／`:8576-8591`） | **1** |
+| `face_texture.rs:922` `face_detail_entry_for_property` | 画哪一列（脸部细节） | 它自己不判；**呼叫端 `head_body.rs:564` 问了，而只印** | **2 只印** |
+| `extract.rs:1227` 身体 nip id | 画不画那一块 | 问了，**只印一行** | **2 只印** |
+| `face_texture.rs:958` `texture_id_taken_off` | —（**规则本身**，贴图那一份） | **是（本体）** | — |
+| `face_texture.rs:1013` `note_registered_texture_ids` | —（诊断） | 问了，**只报告** | **3 只报告** |
+| `material_editor.rs:307`／`:309`／`:316` `selected_hair_gloss_texture` | 那一件长什麼样（头发 gloss 罩） | **不问「取下」** —— 它的语意**相反**：缺了就走 fallback 去补，而 `OK_NO_GLOSS_FALLBACK=1` 是它自己的反面臂开关（注解写明两臂同一个二进位、各自说出走了哪一支） | **1** |
+| `outfit_gaps.rs:101`／`:117` `of_outfit` | —（**只为报告缺口**：`absent=`／`okAb`） | 不适用 | **不算** |
+| `face_texture.rs:700` `load_card_makeup_png` | 那一件长什麼样（妆容贴图） | **未读** | **未读** |
+
+### ⇒ ① 而这张表带出的那件事：**「缺件」不是一条规则，是两条，按栏位分**
+
+- **贴图那一族**（目录贴图、registered properties）：**原作写 99999999 ⇒ `SetTexture(null)` ⇒ 取下**；
+- **部件那一族**（头、上衣 subpart）：**原作 `defaultId` → row 0 ⇒ 画预设那一件**，**而不是取下**
+  （`face_texture.rs:17` 与 `accessories.rs:262-272` 各自引了行号）。
+⇒ **所以「我们该不该取下」这个问题，答案取决於那是贴图还是部件** ——
+**而我前几笔把两族混成一条规则来谈，那也是那一刀框架错的一部分。**
+⇒ **而这也解释为什麼 c12 的下装两侧都空**：**下装那一栏走的是「纯原版列 ⇒ 取下」那一支，而原作的 UAR 也写 99999999。**
+
+### ⇒ ② 实例数更正（协调者③，这件比那一刀重要）
+
+**「判准在别处生效、没被搬过来」今天不是三次，是两次**：
+①`okId` 相同 ＋ 没有 `okAb` 在场景卡重转那边生效、**没搬进 `remake`**（§AR96，已修）；
+②同一个 ME 语意分散在四个 emit 点、**kage 那个漏了**（B 线那一笔）。
+**第三个作废**：`absent_mod_takes_the_id_off` **一直在选件那一族被问**（只是换了名字叫
+`list::id_is_a_vanilla_coincidence`，而那里没抄 UAR 行号）⇒ **它不是「没搬过来」。**
+⇒ **而一个被充数的实例会让一条规矩看起来比它实际上更有根据** ⇒ **所以撤回一个实例要和撤回一个结论一样明确。**
+
+### ⇒ ③ 而「没有」那一族补上第六面（协调者②）
+
+| 面 | 它长什麼样 | 处方 |
+|---|---|---|
+| ① | 按构造看不见 | 读那个扰动的规格 |
+| ② | 我读的那一行不含这个资讯 | 换一行读数 |
+| ③ | 我的扫法扫不到／找错范围 | 换扫法；说「没有」时说出找过的范围 |
+| ④ | 有人把它关掉了 | 去看呼叫端 |
+| ⑤ | 它被包进别人的讯息里 | 「先试 A、不行再试 B」时 A 的失败要自己有一行 |
+| **⑥** | **它在那里，而它没有我在找的那个名字或注解** | **去读那条路本身；两族各有一个名字时先问是不是同一条规则的两份拷贝** |
+
+**而第六面今天的代价最大**（一整刀的框架）⇒ **而它骗过我的正是协调者当成「最强」的那一点**：
+**注解里抄着原作的行号** —— **而那些行号只抄在贴图那一份** ⇒
+> **注解里的出处是一个方便，而它的缺席不是证据。**
+
