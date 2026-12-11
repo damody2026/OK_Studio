@@ -9426,3 +9426,53 @@ mod rigid_vs_runtime_diag {
             cards.len());
     }
 }
+
+#[cfg(test)]
+mod eye_white_range_diag {
+    //! **两端都印**（2026-12-11 协调者派的样式）：眼白网格在**我们处理之前**与**交付时**
+    //! 的顶点范围。`OK_EYEW_GAME`／`OK_EYEW_CARD`。
+    //!
+    //! **诚实的边界**：这里的「来源端」是 `rest_positions`
+    //! —— 它是**我们从 bundle 解码出来的 rest 几何**，不是独立再读一次 bundle。
+    //! 所以它抓得到「解码之後的任何处理改了范围」，**抓不到解码本身的偏差**。
+
+    fn bbox(v: &[[f32; 3]]) -> Option<([f32; 3], [f32; 3])> {
+        let first = *v.first()?;
+        let mut lo = first;
+        let mut hi = first;
+        for p in v {
+            for k in 0..3 {
+                if p[k] < lo[k] { lo[k] = p[k] }
+                if p[k] > hi[k] { hi[k] = p[k] }
+            }
+        }
+        Some((lo, hi))
+    }
+
+    #[test]
+    #[ignore = "需要原作游戏与一张卡"]
+    fn eye_white_source_and_delivered_ranges() {
+        let game = std::env::var("OK_EYEW_GAME").unwrap_or_default();
+        let card = std::env::var("OK_EYEW_CARD").unwrap_or_default();
+        let s = crate::session::open(std::path::Path::new(&game),
+            Some(std::path::Path::new(&card)), 0).expect("开卡失败");
+        // **活性证明在输入那一侧**：印出看到几个眼睛部件，0 个就喊出来。
+        let eyes: Vec<&crate::session::SessionPart> = s.parts.iter()
+            .filter(|p| p.name.starts_with("cf_Ohitomi") || p.name.starts_with("cf_O_eyeline"))
+            .collect();
+        println!("EYEW parts-seen={}", eyes.len());
+        assert!(!eyes.is_empty(), "一个眼睛部件都没看到");
+        for p in eyes {
+            let mm = |a: f32, b: f32| (b - a) * 1000.0; // m → mm
+            match (bbox(&p.rest_positions), bbox(&p.positions)) {
+                (Some((rl, rh)), Some((dl, dh))) => println!(
+                    "EYEW name={} verts={} rest_mm=({:.2},{:.2},{:.2}) delivered_mm=({:.2},{:.2},{:.2})",
+                    p.name, p.positions.len(),
+                    mm(rl[0], rh[0]), mm(rl[1], rh[1]), mm(rl[2], rh[2]),
+                    mm(dl[0], dh[0]), mm(dl[1], dh[1]), mm(dl[2], dh[2])),
+                _ => println!("EYEW name={} verts={} bbox=none（rest {} / delivered {}）",
+                    p.name, p.positions.len(), p.rest_positions.len(), p.positions.len()),
+            }
+        }
+    }
+}
