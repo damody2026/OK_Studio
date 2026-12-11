@@ -9685,3 +9685,39 @@ c12 `object=1 coord=0 slot=0` 的 10 笔，材质名是 **`c1-1`／`c1-3`／`cf_
 ⇒ **而下一个读数该先问哪一个，取决於那个洞「缺的是衣服还是透明」** ——
 **而那一问 B 线的像素图答得了**（洞里是皮肤 ⇒ 若同时内层衬衫整件不见 ⇒ 指向 subpart 那条路）。
 
+## §AR115　那份读数的**身分**、以及「循槽还是循 GUID」的答案
+
+### ① 身分（协调者②，而今天身分上已经踩过九次）
+
+**§AR114 那份 42 笔的读数，输出里的档名是 `KK_384283.png`，而那不是它的身分** ——
+**那是 c12 伪装成那支诊断钉死的档名**：
+
+| | |
+|---|---|
+| 真正的卡 | **`F:\OpenKoikatsu\Saved\KKCompatCards\c12.png`** |
+| 伪装成 | `<scratch root>\UserData\chara\female\KK_384283.png` |
+| scratch root | `C:\Users\Damody\AppData\Local\Temp\claude\s\042376596057\scratchpad\fakeroot`（`OK_TEST_GAME_ROOT`） |
+| 跑法 | `CARGO_TARGET_DIR=<scratch>\p7target cargo test --release --lib -j 8 diag_kk384283_material_editor -- --ignored --nocapture` |
+
+⇒ **而 `--oklib me-tex` 那一支不必伪装**（它吃卡片路径）⇒ **同一组数字两条路都拿得到，身分以 `me-tex` 那一条为准。**
+
+### ⇒ ② 「我们套用那些 ME 可见度时，是循 GUID 还是循槽？」—— **循槽，GUID 一次都没出现**
+
+`me_hides_mesh`（`material_editor.rs:55-47`）：
+```rust
+let Some(ot) = me_object_type(role) else { … };      // 由部件的 role 来
+let Some(slot) = me_slot(role, property) else { … }; // 由 role ＋ property 来
+let coord = if ot == 4 { 0 } else { outfit };
+off.contains(&(ot, coord, slot, name.clone()))       // name ＝ 那个 mesh 自己的名字
+```
+⇒ **键是 (物件类型, 服装编号, 槽, renderer 名)，没有一处用到卡上那个 GUID**
+⇒ **所以「缺席 mod 的 GUID 被带到代班衣服上」这条路到不了 ME**
+⇒ **ME 因此被排除两次**：**①没有一笔 `off` 落在上衣槽（§AR114②）②就算有，它也不是循 GUID 找到的。**
+⇒ **而若哪天真有一笔落在上衣槽 ⇒ 修法会是「stand-in 时要不要清掉那一槽的 ME」**，
+**不是「不要带 GUID」** —— **两种修法在今天就分开了，而那正是协调者要那一栏的理由。**
+
+### ③ 而反面臂（关掉那几笔 `off` 再开一次）**现在不必跑**
+
+**它要验的那个候选已经死了**（没有一笔落在上衣槽）⇒ **跑它只会得到「没有变化」，而那不说明任何事**
+⇒ **留着那一臂的设计，等下一个候选需要它时再用**（而它目前也需要改码才关得掉，照协调者④：先说一句，不为它动共用程式）。
+
