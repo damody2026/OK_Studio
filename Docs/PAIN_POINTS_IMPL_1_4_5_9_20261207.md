@@ -8431,6 +8431,10 @@ ok-extract error: 這不是遊戲資料夾……找不到 abdata（X:/NoGame）�
 | **B 剥过的 `edited2.png`** | `932edaee…` | **48** | **ok** |
 | C 对照 C006 原卡 | `b25f1f93…` | 55 | ok |
 
+**身分警告（协调者点的，否则下一个人会读出一个不存在的缺陷）**：
+**C 的 55 与 A 的 53 不可比** —— **A 是「C006 穿上 C010 的 outfit 0」** ⇒ **两套不同衣服，件数本来就不同**
+⇒ **唯一有效的比较是 A 对 B（同一张卡，只差剥过）。**
+
 ⇒ **B 比 A 少 5 件，而两张都印 `OKSTRICT ok`**
 ⇒ **「静静开出一张少东西的角色」是真的，而且就在读卡器走的那条路上**
 （`--oklib strict-check`，游戏目录 `X:/NoGame`、库只答得出原版与共用 mod）。
@@ -8468,4 +8472,43 @@ ok-extract error: 這不是遊戲資料夾……找不到 abdata（X:/NoGame）�
 ⇒ **两份不一样，而那本身是一条纪律**：**身分清单跟着「哪一条路」，不跟着「这个量」。**
 **我们这一侧多出来的两样是量出来的**：**闸门可被 `ok.EyeCorrect` 覆写**（§AR82）、
 **而场上有三个 `AKKPreviewActor`，同一时刻 `rate` 可以不同**（`_0` 0.577045 对 `_1`／`_2` 0.677123，差在眨眼）。
+
+## §AR87　闸门升级了：**`OKSTRICT ok` 现在带 `parts=`**，而那个缺陷以後每一次 verify 都会现形
+
+协调者③(a)。**那个数本来就算了，只是那支 CLI 自己把 `digest` 传了 `false`** ⇒ 改成一律要。
+
+### ① 改了两处（都最小）
+
+| 檔 | 改动 |
+|---|---|
+| `oklib.rs` 的 `strict-check` | **一律 `digest=true`**，`ok` 行尾加 **`parts=<n>`**；**`OKSTRICTDIGEST`／`OKSTRICTMODELS` 仍只在 `--report` 印**（解析那两行的东西看不到新行） |
+| `ok_cards.lua` | strict-check 那一列显示 **`parts=`** |
+
+**成本**：多的是「把 outfit 0 的 session 杂凑一次」（**那些 open 本来就会跑**）。
+
+### ② 验收 ＋ 那条免费的反面臂（协调者先写死的）
+
+```
+OKSTRICT ok  …/wear/worn.png            8.7s   parts=53
+OKSTRICT ok  …/e1/stripped2/edited2.png 14.3s  parts=48
+verify:  ok  A_worn.png     parts=53
+         ok  B_stripped.png parts=48
+```
+⇒ **两个数明显不同**（53 对 48）⇒ **那个数接的是实际组装出来的部件**
+（**若相同就要换一个数** —— 协调者写死的那一支没发生）；
+⇒ **而这个缺陷现在在每一次 `verify` 的那一列上看得见。**
+
+### ⇒ ③ 而「印出来」还不是闸门，判准要写对
+
+**凡是声称「保留」的操作（`reseal`、`clothes-wear`、`export_edited` → 封回），
+要比它前後的 `parts`，而判准是「不得减少」。**
+**不是「必须相等」** —— **`clothes-wear` 本来就会加件**（§AR79：record 9 → 766）
+⇒ **相等是错的判准，减少才是缺陷。**
+（这一条写在 `ok_cards.lua` 那一处的注解里，因为它属於那些操作自己的测试，verify 不知道谁声称保留。）
+
+### 没做的那一半（明写）
+
+- **那 5 件还没点名**（协调者③(b)，下一刀；产出要一行一件、带 `role`／`slot`）；
+- **`outfit-gaps` 对不作答的卡印一行「为什麼早退」还没做**（同一刀顺手）；
+- **`digest=true` 的额外成本没量**（只论证了「open 本来就跑」）。
 
