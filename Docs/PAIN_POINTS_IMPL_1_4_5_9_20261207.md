@@ -9933,3 +9933,60 @@ c08  body draw mat=cf_m_body  shader=Shader Forge/main_skin  replaced=<none>
   ⇒ **一份只有自己看的清单等於笔记，而一份别人会去看、会去改的清单才是机制。**
 - **而那一声我自己去听了**（§AR121）。
 
+## §AR122　**c12 是男娘卡，而 2026-12-04 修的那一半只修了来源 —— 下游三处还在循卡的性别**
+
+### ① 协调者要我核的那一笔：**那份 E 树上的输出就是 c12**（时间戳对上了）
+
+`E:\OpenKoikatsu\Saved\Tests\KKCompat\c12\.ok_stamp` 的位元数 **`128162986`**
+与 `F:\OpenKoikatsu\Saved\KKCompatCards\c12.png` 的 **128,162,986 B** 一字不差，
+而来源档名 `Koikatu_M_20261121000904970_LOGOS 男娘测试模_CCB-114.png` 里的时间对上那张卡的 mtime
+**2026-11-21 00:09** ⇒ **同一张卡，只是用它原本的档名。**
+⇒ **所以「它是男卡 ⇒ 那不是 c12」那个排除理由失效**（协调者指出的那一点对）。
+⇒ **而那份输出只有 20 件、一个 `clothes_top` 都没有**（只有 shorts、body、head）
+**而今天同一张卡对着 KK 的根开是 27 件、3 件 `clothes_top`** ⇒ **那是 2026-11-21 当时的程式状态，现在的程式解得出来。**
+⇒ **而「那次是对着 KKS 的根跑的」这个解释被工具自己否掉了**：
+`ok-extract D:/KoikatuSunshinezz … c12.png` **直接拒绝**（`is a Koikatsu 1 card and … is a Koikatsu Sunshine installation`）
+⇒ **所以那不是根的问题，是当时的程式。**
+
+### ⇒ ② 而那张卡的身分读出来了：**男娘卡（genderbender）**
+
+```
+card body identity sex=0 … genderbender=Some(true)
+selected male body prefab p_cm_body_00
+card names body guid Default.Body.Female (sex 1, asset p_cf_body_00): the base body of that sex … not the configured body (card sex 0)
+uncensor body guid=Default.Body.Female <- chara/oo_base.unity3d asset=p_cf_body_00 verts=8302 (was 6823)
+uncensor body skin cm_body_00_mc <- cf_body_00_mc
+body draw mat=cm_m_body
+```
+
+### ⇒ ③ **而这里有一个实际不符，而它有原作出处**
+
+`default_body_source`（`mods.rs:1738-1755`，**2026-12-04 修的那一半**）对 `Default.Body.Female`
+**正确地**给出 `asset=p_cf_body_00`、`body_material=cf_m_body`、`color_mask=cf_body_00_mc`
+（出处写在它上面的注解：`UncensorSelector.cs:1209-1223`，**而那三样属於 GUID 的性别，不是卡的**）。
+
+**但下游三处还在循卡的性别**：
+
+| 下游 | 它做了什麼 | 该是什麼（`UncensorSelector.cs`） |
+|---|---|---|
+| `extract.rs:3339` | **`if card.sex==0` ⇒ 强制挑 `p_cm_body_00`**（注解引 `ChaControl.Load`） | **`:1209`／`:1211`：asset 循 GUID 的性别** ⇒ 这张卡该是 `p_cf_body_00` |
+| 身体材质 | **画 `cm_m_body`** | **`:1221`／`:1223`** ⇒ 该是 `cf_m_body` |
+| 身体色罩 | **要 `cm_body_00_mc`**（而拿到的是 `cf_body_00_mc`） | **`:1215`／`:1217`** ⇒ 该是 `cf_body_00_mc` |
+
+⇒ **而卡自己的 ME 覆写指的正是 `cf_m_body`**（`me shader switch role=body material=cf_m_body … became=KKUTS`）
+⇒ **原作那侧的身体材质是女体那一个**，而我们画的是男体那一个
+⇒ **B 线量到的「c08 `M_ForgeSkin`／c12 `M_KKUTS`」那个差别是这件事的下游。**
+
+### ⇒ ④ 所以那个洞的形状对上了
+
+**男体几何（`p_cm_body_00` 的网格）＋ 女装 ＋ 为女体 UV 画的 `cf_inner01_body_mab`**
+⇒ **胸被盖住、腹部没被盖住**（B 线量到「罩打坏与不打坏，腹部那个洞一模一样」，正是这个形状）
+⇒ **而这不是「罩要加男女分支」**（原作选罩那一段 `ChaControl.cs:7271` **不分性别**，
+唯一的变体是 `hiPoly` 的 `_low`）⇒ **是「身体不该是男体」。**
+
+### ⑤ 修法与成本（**未动碼**）
+
+**把那三处改成循 GUID（也就是那个 `UncensorBodySource`）的性别**，而不是卡的 `sex`。
+**而这是共用程式**（`Tools/ok-extract`）⇒ **`cargo check` ×2 ＋ UE 两个目标** ⇒ **交协调者排谁落。**
+**验收**：c12 的腹部被藏住、外套完整、c08 不变；而反面臂是**把那三处改回卡的性别、确认洞回来**。
+
