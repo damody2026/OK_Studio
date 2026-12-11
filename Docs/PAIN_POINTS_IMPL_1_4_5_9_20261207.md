@@ -9809,3 +9809,51 @@ pub(crate) fn resolve_material_alpha_masks(game_root: &Path, meshes: &mut [Extra
 - **相同 ⇒ 那就剩「同一张遮罩在 c12 上被套到不同的 UV／st」** ⇒ **而那也是那一侧看得到的**
   （我这侧的 `alpha_mask_st` 诊断只对 body 生效）。
 
+## §AR118　协调者那个「循 52005 去找罩」的窄候选：**按构造不可能，而且实测两张卡的材质逐项相同**
+
+### ① 读碼：那两张 alpha 的键**都不是「被请求的 id」**
+
+| 哪一张 | 怎麼解 | 键是什麼 |
+|---|---|---|
+| 部件自己的 `_AlphaMask` | `resolve_material_alpha_masks`（`material_editor.rs:238-246`） | **那个 mesh 自己材质的 `_AlphaMask` 槽名** ⇒ 再去 `abdata/chara/mt_mask_*.unity3d` 循名字取 |
+| `OverBodyMask`／`OverInnerMask` | `load_over_clothes_mask`（`clothes_texture.rs:1438-1470`） | **解析後那一列的 `e.info(key)`／`e.info(keyAB)`／`e.extra["__zip"]`** |
+
+⇒ **两者都用「解析後拿到的东西」，没有一处用那个被请求的 subpart id（52005）或卡上的 GUID**
+⇒ **协调者那个候选按构造死。**
+
+### ⇒ ② 而实测也说同一件事：**两张卡的那两个材质逐项相同**（`OK_MATDIAG=1`，两次完整开卡）
+
+```
+c12  MAT o_inner_a        shader=Shader Forge/main_opaque  kw=_ALPHA_A_ON,_ALPHA_B_ON,_DETAILBLINEG_ON,_LINETEXON_ON,_OUTLINE_ON
+c08  MAT o_inner_a        （同上，逐字相同）
+c12  MAT o_top_jacket01_a shader=Shader Forge/main_opaque  kw=…_NOTUSETEXSPECULAR_ON,_OUTLINE_ON
+c08  MAT o_top_jacket01_a （同上，逐字相同）
+```
+| mesh | c12 的贴图槽 | c08 的贴图槽 | 差 |
+|---|---|---|---|
+| `o_inner_a` | `_DetailMask, _NormalMap, _Texture2, _Texture3, _liquidmask` | **完全相同** | **无** |
+| `o_top_jacket01_a` | `_AnotherRamp, _DetailMask, _NormalMap, _Texture2, _Texture3` | **完全相同** | **无** |
+
+⇒ **两边都没有 `_AlphaMask` 槽** ⇒ **`resolve_material_alpha_masks` 对这两件根本不作用**
+⇒ **而 `_ALPHA_A_ON`／`_ALPHA_B_ON` 两张卡都开着** ⇒ **alpha 的开关状态也相同。**
+
+### ⇒ ③ 所以**我这一侧每一层都查过了，而每一层两张卡都相同**
+
+| 层 | 读数 | 结论 |
+|---|---|---|
+| 选件 | 三件同名同数，都画了（§AR116①） | 相同 |
+| 来源 | 法线贴图 fnv 逐字节相同（§AR116②） | 相同 |
+| 合成 | MainTex 0.00% 透明（§AR116③） | 相同 |
+| ME | 三个入口全无（§AR114、§AR117②） | 整族排除 |
+| **材质／alpha 设定** | **shader、关键字、贴图槽逐项相同；两边都没有 `_AlphaMask` 槽** | **相同** |
+
+⇒ **所以那一刀不在 Rust 这一侧** ⇒ **它在 UE 的绑定或套用方式上**（`Plugins/KKUnityBundle`）
+⇒ **照协调者②那一句，这一格换手给 A 线，而验收仍由 B 线拍。**
+
+### ④ 而协调者③要的两句结论（免得日後被当成未查）
+
+- **c12 那个 emblem**（`cat=431 id=9 name=西 asset=emblem_08`）**已排除**：**它合成进 MainTex，而那张图 0.00% 透明**
+  ⇒ **它在，而且无害。**
+- **「两张卡走不同的合成路径」已排除**：**两张卡都走 `clothes CPU fallback key=MainTex`**（KK 的 create 那条）
+  ⇒ **不是差别，而这一句本身排掉了一个候选。**
+
