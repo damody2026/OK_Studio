@@ -26841,3 +26841,13 @@ release → released 0 slot(s)                          ← 因为我本来就�
 ⇒ 但原作的 `_BaseColor` 也是 1、`_Use_BaseAs1st`／`_Use_1stAs2nd` 也是 1，**原作却保有 37–66 阶的阴影** ⇒ 「旗标为 1 ⇒ 用 base 颜色当阴影色」这个读法如果成立，原作也该是平的 ⇒ **这个读法不成立**（至少不是「用 `_BaseColor` 值」）。旗标在原作 shader 里实际做什么没读（它可能换的是阴影的**贴图**来源而不是颜色——这是推测，未查）。
 ⇒ 另一个形状：s1（只把 1st 拉到 1）在 y520 得 41、接近原作 37；在 y450 得 76（原作 66）；但髋带（2nd 区）只有两个都改才消失 ⇒ 1st 与 2nd 各管一块，两块的「该有多深」要分开对。
 ⇒ 原作把 `_1st` 设纯蓝只动 max 18 阶（264-190）、我们改 `_1st` 动 40 阶 ⇒ **两侧对同一个参数的敏感度仍差一倍以上，而旗标值相同** ⇒ 差在 shader 怎么用它，照 264-192 交 A 线读 `M_KKUTS` 那一段对 UTS 原码。
+## 264-194（2026-12-11，F 树，f-yvonne）：阴影贴图槽——**两侧等价**：`_1st_ShadeMap`／`_2nd_ShadeMap` 原作 **null**、我们 **`T_white(1x1)`**（宣告预设 "white"，同义）；`_Use_BaseAs1st`／`_Use_1stAs2nd` 两侧都是 1、**两侧都生效**（设 0 ⇒ 原作 20.3 万通道 max 189、我们 24.8 万通道 max 192，噪声 0／1） ⇒ 协调者第二支：**绑的东西一样、旗标两侧都照做** ⇒ 差在之後怎么用，回 A 线
+
+**原作**（`run_kk_card_shot.lua --tex-info --tex-props … --dump-props _1st_ShadeMap,_2nd_ShadeMap`，c01 `cf_m_body` KKUTS，`--tag StudioShadeMap1211`，BepInEx 0 差）：`_MainTex` RenderTexture 2048²；`_1st_ShadeMap` **null**、`_2nd_ShadeMap` **null**、`_ShadingGradeMap` null、`_HighColor_Tex` null、`_Set_HighColorMask` RT 2048²、`_Set_RimLightMask` null、`_LineMask` null、`_RampGx` null、`_AnotherRamp` no-property。
+**我们**（读卡器 c01 `--exec 'ok.Mat show o_body_a ShadeMap;;…_MainTex;;…_Use_'`，slot 16:01–16:02，release；8 个 MID 同值）：`_1st_ShadeMap` = **`T_white(1x1)`**、`_2nd_ShadeMap` = **`T_white(1x1)`**（`_ST` 1,1,0,0）、`_MainTex` = `Texture2D_38` 1024² sRGB、`_Use_BaseAs1st` 1、`_Use_1stAs2nd` 1。
+**宣告**：`KKUTSBindings.inl` 绑定表有 `_Use_BaseAs1st`（7）、`_Use_1stAs2nd`（8）、`_1st_ShadeMap_ST`（10）、`_2nd_ShadeMap_ST`（13），贴图表有 `_1st_ShadeMap`（147）、`_2nd_ShadeMap`（149），属性预设 `_1st/_2nd_ShadeMap` 预设 "white"（183／187）⇒ 键在、绑了、预设是白 ⇒ 我们的 white 与原作的 null（Unity 取宣告预设）同义。
+**旗标生效吗**（照「名字不是语义」，两侧各量一次，对原拍 >8 阶通道）：
+- 原作 `--mat-ab`（`--tag StudioUseAB1211`，BepInEx 0 差）：same（`_Use_BaseAs1st`=1）0（max 1）；**`_Use_BaseAs1st`=0：203,312（max 189）**；`_Use_1stAs2nd`=0（单独）：152,211（max 189）。看图：设 0 後阴影区变成灰白、阴毛变浅 ⇒ 旗标为 1 时原作阴影区带着 `_MainTex` 的颜色（与「用 base **map** 当第 1 阴影 map」相符；这是看图的读法，shader 码没读）。
+- 我们（读卡器 `--variants 'rep=…;;u1=ok.Mat set o_body_a _Use_BaseAs1st 0;;u2=ok.Mat set o_body_a _Use_1stAs2nd 0'`，叠加，slot 16:04–16:06，release）：rep 1（max 13）；**u1：248,373（max 192）**；u2（叠在 u1 上）248,339 ⇒ 1st 已经换成白图後 2nd 跟不跟 1st 无差，单独的 u2 没量。
+⇒ **两侧都照这个旗标做、量级相同** ⇒ 协调者三支里的第二支：贴图槽与旗标两侧一样 ⇒ 「阴影里少了一张贴图」这个候选**划掉**；落差（82／50／52 对 66／37／43）与敏感度不对称仍在「之後怎么用」那一段，交 A 线读 `M_KKUTS` 对 UTS 原码。
+另记一个两侧不同、没追的：`_MainTex` 原作是 2048² RenderTexture、我们是 1024² Texture2D（解析度不同，只影响细节，不像会造成整片 6–12 阶）。
